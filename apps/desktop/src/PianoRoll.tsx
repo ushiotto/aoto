@@ -1,5 +1,5 @@
 import { useState, type CSSProperties, type MouseEvent } from "react";
-import { cellAt, lowestVisible, noteName, ROW_HEIGHT, ROWS, STEP_BEATS } from "./rollMath";
+import { cellAt, clampLowest, initialLowest, noteName, ROW_HEIGHT, ROWS, STEP_BEATS } from "./rollMath";
 import type { Command, Project } from "./types";
 
 interface Props {
@@ -10,9 +10,16 @@ interface Props {
 
 /** 選択中のクリップのノートを編集する。空いたマスをクリックで追加、ノートをクリックで削除。 */
 export function PianoRoll({ project, selected, run }: Props) {
-  const [octaveShift, setOctaveShift] = useState(0);
+  // 表示範囲はクリップを開いたときに一度だけ決める。ノートを足すたびに動くと狙いがずれる。
+  const [view, setView] = useState({ key: "", lowest: 36 });
   const track = selected ? project.tracks[selected.track - 1] : undefined;
   const clip = selected ? track?.clips[selected.scene - 1] : undefined;
+  const key = selected && clip ? `${selected.track}:${selected.scene}` : "";
+  if (clip && view.key !== key) {
+    setView({ key, lowest: initialLowest(clip.notes.map((n) => n.pitch)) });
+  }
+  const shiftOctave = (octaves: number) =>
+    setView((v) => ({ ...v, lowest: clampLowest(v.lowest + octaves * 12) }));
 
   if (!selected || !track || !clip) {
     return (
@@ -26,10 +33,7 @@ export function PianoRoll({ project, selected, run }: Props) {
 
   const at = selected;
   const steps = Math.max(1, Math.round(clip.length_beats / STEP_BEATS));
-  const lowest = lowestVisible(
-    clip.notes.map((n) => n.pitch),
-    octaveShift,
-  );
+  const lowest = view.lowest;
   const highest = lowest + ROWS - 1;
   const hidden = clip.notes.filter((n) => n.pitch < lowest || n.pitch > highest).length;
 
@@ -56,10 +60,10 @@ export function PianoRoll({ project, selected, run }: Props) {
           {clip.length_beats} 拍 · {clip.notes.length} ノート{hidden > 0 && ` (${hidden} 個は表示範囲外)`}
         </span>
         <div className="spacer" />
-        <button aria-label="表示を 1 オクターブ下げる" onClick={() => setOctaveShift((s) => s - 1)}>
+        <button aria-label="表示を 1 オクターブ下げる" onClick={() => shiftOctave(-1)}>
           ▼ Oct
         </button>
-        <button aria-label="表示を 1 オクターブ上げる" onClick={() => setOctaveShift((s) => s + 1)}>
+        <button aria-label="表示を 1 オクターブ上げる" onClick={() => shiftOctave(1)}>
           ▲ Oct
         </button>
         <button onClick={() => run({ type: "clip_set_length", ...at, beats: clip.length_beats / 2 })}>

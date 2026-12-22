@@ -13,10 +13,14 @@ export function noteName(pitch: number): string {
   return `${NAMES[pitch % 12]}${Math.floor(pitch / 12) - 2}`;
 }
 
-/** 表示する一番低い音。ノートがあればそれが収まる位置、なければ C1。 */
-export function lowestVisible(pitches: number[], octaveShift: number): number {
-  const base = pitches.length ? Math.min(...pitches) - 2 : 36;
-  return Math.max(0, Math.min(127 - (ROWS - 1), base + octaveShift * 12));
+/** 表示範囲の下端を 0〜127 に収める。 */
+export function clampLowest(lowest: number): number {
+  return Math.max(0, Math.min(127 - (ROWS - 1), lowest));
+}
+
+/** クリップを開いたときに表示する一番低い音。ノートがあればそれが収まる位置、なければ C1。 */
+export function initialLowest(pitches: number[]): number {
+  return clampLowest(pitches.length ? Math.min(...pitches) - 2 : 36);
 }
 
 /** グリッド内のクリック位置を、ノートの高さと開始位置 (拍) に変換する。 */

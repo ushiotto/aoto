@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { cellAt, lowestVisible, noteName, ROW_HEIGHT, ROWS } from "./rollMath";
+import { cellAt, clampLowest, initialLowest, noteName, ROW_HEIGHT, ROWS } from "./rollMath";
 
 test("note names", () => {
   expect(noteName(60)).toBe("C3");
@@ -8,10 +8,11 @@ test("note names", () => {
 });
 
 test("visible range follows the notes and stays inside 0-127", () => {
-  expect(lowestVisible([], 0)).toBe(36);
-  expect(lowestVisible([41, 53], 0)).toBe(39);
-  expect(lowestVisible([41], -10)).toBe(0);
-  expect(lowestVisible([41], 10)).toBe(127 - (ROWS - 1));
+  expect(initialLowest([])).toBe(36);
+  expect(initialLowest([41, 53])).toBe(39);
+  expect(initialLowest([1])).toBe(0);
+  expect(clampLowest(-12)).toBe(0);
+  expect(clampLowest(200)).toBe(127 - (ROWS - 1));
 });
 
 test("click position maps to pitch and start", () => {
