@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/aoto-core", "crates/aoto-cli", "apps/desktop/src-tauri"]
+members = ["crates/aoto-core", "crates/aoto-engine", "crates/aoto-cli", "apps/desktop/src-tauri"]
 
 [workspace.package]
 version = "0.1.0"
@@ -10,6 +10,7 @@ publish = false
 
 [workspace.dependencies]
 aoto-core = { path = "crates/aoto-core" }
+aoto-engine = { path = "crates/aoto-engine" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 thiserror = "2"

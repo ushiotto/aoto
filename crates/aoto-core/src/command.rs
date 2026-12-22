@@ -20,6 +20,8 @@ pub enum Command {
         #[cfg_attr(feature = "cli", arg(allow_negative_numbers = true))]
         db: f32,
     },
+    /// トラックの歪み (ウェーブフォルダー) の入力ゲインを dB で設定する。0 で歪みなし
+    TrackSetDrive { track: usize, db: f32 },
     /// トラックの再生を止める
     TrackStop { track: usize },
     /// シーンを末尾に追加する
@@ -34,6 +36,25 @@ pub enum Command {
     },
     /// スロットを空にする
     ClipClear { track: usize, scene: usize },
+    /// クリップの長さを拍数で設定する (はみ出すノートは削除)
+    ClipSetLength {
+        track: usize,
+        scene: usize,
+        beats: f64,
+    },
+    /// クリップにノートを足す。pitch は MIDI ノート番号、start / length は拍
+    NoteAdd {
+        track: usize,
+        scene: usize,
+        pitch: u8,
+        start: f64,
+        length: f64,
+        #[serde(default = "default_velocity")]
+        #[cfg_attr(feature = "cli", arg(default_value_t = 100))]
+        velocity: u8,
+    },
+    /// クリップのノートをすべて消す
+    NotesClear { track: usize, scene: usize },
     /// クリップを再生する
     ClipLaunch { track: usize, scene: usize },
     /// テンポを BPM で設定する
@@ -42,6 +63,10 @@ pub enum Command {
     Undo,
     /// 取り消した変更をやり直す
     Redo,
+}
+
+fn default_velocity() -> u8 {
+    100
 }
 
 #[derive(Debug, Clone, PartialEq, thiserror::Error)]
