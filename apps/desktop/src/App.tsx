@@ -1,10 +1,12 @@
 import { useCallback, useEffect, useState } from "react";
-import { dispatch, getProject } from "./api";
+import { dispatch, getProject, onExternalChange } from "./api";
 import { toCli } from "./cli";
 import type { Command, Project } from "./types";
 
 interface LastRun {
   line: string;
+  /** CLI など画面の外から実行された */
+  external?: boolean;
   error?: string;
 }
 
@@ -14,6 +16,10 @@ export function App() {
 
   useEffect(() => {
     getProject().then(setProject, (e) => setLast({ line: "aoto show", error: String(e) }));
+    return onExternalChange(({ project, command }) => {
+      setProject(project);
+      setLast({ line: toCli(command), external: true });
+    });
   }, []);
 
   const run = useCallback((command: Command) => {
@@ -138,7 +144,7 @@ export function App() {
       <footer className="status">
         <span className="dim">CLI</span>
         <span>$ {last.line}</span>
-        <span className={last.error ? "error" : "dim"}>{last.error ?? "ok"}</span>
+        <span className={last.error ? "error" : "dim"}>{last.error ?? (last.external ? "ok · CLI から" : "ok")}</span>
       </footer>
     </div>
   );

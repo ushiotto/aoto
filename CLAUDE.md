@@ -7,6 +7,7 @@
 
 - `crates/aoto-core` — プロジェクト状態、`Command`、Undo/Redo。I/O も UI も持たない。
 - `crates/aoto-engine` — 音声エンジン。`Engine::render` がプロジェクトから音を作る。内蔵シンセ (ノコギリ波) とウェーブフォルダー。
+- `crates/aoto-ipc` — 起動中のアプリと CLI をつなぐ Unix ソケット (1 行 1 JSON)。
 - `crates/aoto-cli` — `aoto` バイナリ。サブコマンドは `Command` を flatten したもの。出力は JSON。
 - `apps/desktop` — React フロントエンド。`src-tauri` が Tauri 側。
 
@@ -32,6 +33,9 @@ cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
 (cd apps/desktop && npm run build && npm test)
 ```
+
+`aoto --live <コマンド>` は起動中のアプリに対して実行され、画面と音にそのまま反映される
+(`--live` なしはプロジェクトファイルを編集)。`--live clip-launch` などは実際にスピーカーから音が出る。
 
 アプリの起動は `cd apps/desktop && npm run tauri dev`。
 

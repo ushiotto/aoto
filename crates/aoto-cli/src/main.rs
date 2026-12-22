@@ -4,8 +4,9 @@
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-use aoto_core::{Command, Session};
+use aoto_core::{Command, Project, Session};
 use aoto_engine::{analyze, render_offline, Stats};
+use aoto_ipc::{Request, Response};
 use clap::{Parser, Subcommand};
 
 #[derive(Debug, Parser)]
@@ -14,6 +15,9 @@ struct Cli {
     /// プロジェクトファイル (なければ空のプロジェクトとして作成)
     #[arg(long, global = true, default_value = "project.aoto")]
     project: PathBuf,
+    /// プロジェクトファイルではなく、起動中の aoto アプリに対して実行する
+    #[arg(long, global = true, conflicts_with = "project")]
+    live: bool,
     #[command(subcommand)]
     action: Action,
 }
@@ -46,8 +50,8 @@ fn load(path: &Path) -> Result<Session, String> {
 
 const MAX_RENDER_SECONDS: f64 = 600.0;
 
-fn render(session: &Session, out: &Path, bars: f64, sample_rate: u32) -> Result<Stats, String> {
-    let seconds = bars * 4.0 * 60.0 / session.project.tempo;
+fn render(project: &Project, out: &Path, bars: f64, sample_rate: u32) -> Result<Stats, String> {
+    let seconds = bars * 4.0 * 60.0 / project.tempo;
     if !seconds.is_finite() || seconds <= 0.0 || seconds > MAX_RENDER_SECONDS {
         return Err(format!(
             "render length must be above 0 and at most {MAX_RENDER_SECONDS} seconds"
@@ -57,7 +61,7 @@ fn render(session: &Session, out: &Path, bars: f64, sample_rate: u32) -> Result<
         return Err("sample rate must be between 8000 and 192000".to_owned());
     }
     let frames = (seconds * f64::from(sample_rate)).round() as usize;
-    let samples = render_offline(&session.project, sample_rate, frames);
+    let samples = render_offline(project, sample_rate, frames);
     std::fs::write(out, wav_bytes(&samples, sample_rate))
         .map_err(|e| format!("{}: {e}", out.display()))?;
     Ok(analyze(&samples, sample_rate))
@@ -86,25 +90,51 @@ fn wav_bytes(samples: &[f32], sample_rate: u32) -> Vec<u8> {
 }
 
 fn run(cli: &Cli) -> Result<String, String> {
-    let mut session = load(&cli.project)?;
-    match &cli.action {
-        Action::Show => {}
-        Action::Render {
-            out,
-            bars,
-            sample_rate,
-        } => {
-            let stats = render(&session, out, *bars, *sample_rate)?;
-            return serde_json::to_string_pretty(&stats).map_err(|e| e.to_string());
-        }
-        Action::Command(command) => {
-            session.dispatch(command).map_err(|e| e.to_string())?;
-            let text = serde_json::to_string(&session).map_err(|e| e.to_string())?;
-            std::fs::write(&cli.project, text)
-                .map_err(|e| format!("{}: {e}", cli.project.display()))?;
-        }
+    let project = if cli.live {
+        run_live(&cli.action)?
+    } else {
+        run_file(&cli.project, &cli.action)?
+    };
+    if let Action::Render {
+        out,
+        bars,
+        sample_rate,
+    } = &cli.action
+    {
+        let stats = render(&project, out, *bars, *sample_rate)?;
+        return serde_json::to_string_pretty(&stats).map_err(|e| e.to_string());
     }
-    serde_json::to_string_pretty(&session.project).map_err(|e| e.to_string())
+    serde_json::to_string_pretty(&project).map_err(|e| e.to_string())
+}
+
+/// プロジェクトファイルに対して実行する。
+fn run_file(path: &Path, action: &Action) -> Result<Project, String> {
+    let mut session = load(path)?;
+    if let Action::Command(command) = action {
+        session.dispatch(command).map_err(|e| e.to_string())?;
+        let text = serde_json::to_string(&session).map_err(|e| e.to_string())?;
+        std::fs::write(path, text).map_err(|e| format!("{}: {e}", path.display()))?;
+    }
+    Ok(session.project)
+}
+
+/// 起動中のアプリに対して実行する。画面と音にそのまま反映される。
+fn run_live(action: &Action) -> Result<Project, String> {
+    let request = match action {
+        Action::Command(command) => Request::Dispatch {
+            command: command.clone(),
+        },
+        Action::Show | Action::Render { .. } => Request::Show,
+    };
+    let path = aoto_ipc::socket_path();
+    match aoto_ipc::send(&path, &request) {
+        Ok(Response::Ok(project)) => Ok(project),
+        Ok(Response::Error(message)) => Err(message),
+        Err(e) => Err(format!(
+            "cannot reach the running aoto app at {}: {e}",
+            path.display()
+        )),
+    }
 }
 
 fn main() -> ExitCode {
@@ -157,6 +187,7 @@ mod tests {
         let _ = std::fs::remove_file(&project);
         let cli = |args: &[&str]| Cli {
             project: project.clone(),
+            live: false,
             action: parse(args),
         };
         run(&cli(&["track-add", "Bass"])).expect("add");
@@ -184,6 +215,7 @@ mod tests {
         let _ = std::fs::remove_file(&path);
         let cli = |args: &[&str]| Cli {
             project: path.clone(),
+            live: false,
             action: parse(args),
         };
         run(&cli(&["track-add", "Bass"])).expect("add");
