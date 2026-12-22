@@ -70,6 +70,31 @@ fn edit() -> impl Strategy<Value = Command> {
             scene,
             note
         }),
+        (0usize..9, 0usize..9, 0usize..20, 0u8..140, -1.0f64..8.0).prop_map(
+            |(track, scene, note, pitch, start)| Command::NoteMove {
+                track,
+                scene,
+                note,
+                pitch,
+                start
+            }
+        ),
+        (0usize..9, 0usize..9, 0usize..20, -1.0f64..4.0).prop_map(
+            |(track, scene, note, length)| Command::NoteSetLength {
+                track,
+                scene,
+                note,
+                length
+            }
+        ),
+        (0usize..9, 0usize..9, 0usize..20, 0u8..140).prop_map(|(track, scene, note, velocity)| {
+            Command::NoteSetVelocity {
+                track,
+                scene,
+                note,
+                velocity,
+            }
+        }),
         (0usize..9, 0usize..9).prop_map(|(track, scene)| Command::NotesClear { track, scene }),
         (0usize..9).prop_map(|track| Command::TrackStop { track }),
         name.prop_map(|name| Command::SceneAdd { name }),
@@ -105,6 +130,7 @@ fn assert_consistent(p: &Project) {
             assert!(clip.length_beats > 0.0);
             for n in &clip.notes {
                 assert!(n.start >= 0.0 && n.start < clip.length_beats && n.length > 0.0);
+                assert!(n.pitch <= 127 && (1..=127).contains(&n.velocity));
             }
         }
     }
@@ -188,4 +214,75 @@ fn project_files_from_before_sound_shaping_still_load() {
     assert_eq!(t.filter, Filter::Off);
     assert_eq!((t.crush_bits, t.crush_rate_hz), (0, 0.0));
     assert_eq!(t.cutoff_hz, 1000.0);
+}
+
+#[test]
+fn notes_can_be_moved_resized_and_given_a_velocity() {
+    let mut s = Session::new(Project::demo());
+    // デモの Bass / Drop は 8 個のノート (高さ 41、長さ 0.4)。
+    for c in [
+        Command::NoteMove {
+            track: 2,
+            scene: 3,
+            note: 2,
+            pitch: 48,
+            start: 3.75,
+        },
+        Command::NoteSetLength {
+            track: 2,
+            scene: 3,
+            note: 2,
+            length: 2.0,
+        },
+        Command::NoteSetVelocity {
+            track: 2,
+            scene: 3,
+            note: 2,
+            velocity: 30,
+        },
+    ] {
+        s.dispatch(&c).expect("edit");
+    }
+    let clip = s.project.tracks[1].clips[2].as_ref().expect("clip");
+    assert_eq!(clip.notes.len(), 8);
+    let n = &clip.notes[1];
+    assert_eq!(
+        (n.pitch, n.start, n.length, n.velocity),
+        (48, 3.75, 2.0, 30)
+    );
+    // 他のノートは変わらない。
+    assert_eq!((clip.notes[0].pitch, clip.notes[2].start), (41, 1.0));
+
+    for bad in [
+        Command::NoteMove {
+            track: 2,
+            scene: 3,
+            note: 2,
+            pitch: 48,
+            start: 4.0,
+        },
+        Command::NoteMove {
+            track: 2,
+            scene: 3,
+            note: 9,
+            pitch: 48,
+            start: 0.0,
+        },
+        Command::NoteSetLength {
+            track: 2,
+            scene: 3,
+            note: 2,
+            length: 0.0,
+        },
+        Command::NoteSetVelocity {
+            track: 2,
+            scene: 3,
+            note: 2,
+            velocity: 0,
+        },
+    ] {
+        let before = s.clone();
+        assert!(s.dispatch(&bad).is_err(), "{bad:?}");
+        assert_eq!(s, before);
+    }
 }

@@ -82,6 +82,28 @@ pub enum Command {
         scene: usize,
         note: usize,
     },
+    /// ノートを動かす。pitch と start は移動先 (番号は変わらない)
+    NoteMove {
+        track: usize,
+        scene: usize,
+        note: usize,
+        pitch: u8,
+        start: f64,
+    },
+    /// ノートの長さを拍数で設定する
+    NoteSetLength {
+        track: usize,
+        scene: usize,
+        note: usize,
+        length: f64,
+    },
+    /// ノートの強さ (velocity、1-127) を設定する
+    NoteSetVelocity {
+        track: usize,
+        scene: usize,
+        note: usize,
+        velocity: u8,
+    },
     /// クリップのノートをすべて消す
     NotesClear { track: usize, scene: usize },
     /// クリップを再生する
