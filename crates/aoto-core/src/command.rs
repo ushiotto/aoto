@@ -54,6 +54,12 @@ pub enum Command {
         #[cfg_attr(feature = "cli", arg(default_value_t = 100))]
         velocity: u8,
     },
+    /// クリップのノートを 1 つ消す。note はクリップ内の番号 (1 始まり、`show` の並び順)
+    NoteRemove {
+        track: usize,
+        scene: usize,
+        note: usize,
+    },
     /// クリップのノートをすべて消す
     NotesClear { track: usize, scene: usize },
     /// クリップを再生する

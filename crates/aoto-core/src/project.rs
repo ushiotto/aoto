@@ -276,6 +276,16 @@ impl Project {
                     velocity: *velocity,
                 });
             }
+            Command::NoteRemove { track, scene, note } => {
+                let clip = self.clip_mut(*track, *scene)?;
+                let index = note
+                    .checked_sub(1)
+                    .filter(|i| *i < clip.notes.len())
+                    .ok_or_else(|| {
+                        CommandError::InvalidValue(format!("note {note} does not exist"))
+                    })?;
+                clip.notes.remove(index);
+            }
             Command::NotesClear { track, scene } => {
                 self.clip_mut(*track, *scene)?.notes.clear();
             }

@@ -235,3 +235,92 @@ button:active {
   background: var(--panel2);
   border-top: var(--bw) solid var(--ink);
 }
+
+.clip.selected {
+  outline: 3px solid var(--ink);
+  outline-offset: -3px;
+}
+
+.clip.playing.selected {
+  outline-color: var(--warn);
+}
+
+/* ピアノロール */
+.roll {
+  height: 292px;
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  background: var(--panel);
+  border-top: var(--bw) solid var(--ink);
+}
+
+.roll-empty {
+  margin: auto;
+  max-width: 520px;
+  text-align: center;
+  line-height: 1.6;
+}
+
+.roll-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.roll-bar strong {
+  font-size: 13px;
+  text-transform: uppercase;
+}
+
+.roll-body {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  gap: 8px;
+}
+
+.roll-keys {
+  width: 34px;
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  font-size: 10px;
+  text-align: right;
+}
+
+.roll-grid {
+  flex: 1;
+  min-width: 0;
+  position: relative;
+  overflow: hidden;
+  cursor: crosshair;
+  border: var(--bw) solid var(--ink);
+  box-sizing: content-box;
+  background-color: var(--bg);
+  /* 縦線: 拍ごとに濃い線、16 分ごとに薄い線。横線: 音の高さごと。 */
+  background-image:
+    linear-gradient(to right, var(--ink) 0, var(--ink) 1px, transparent 1px),
+    linear-gradient(to right, rgba(10, 20, 64, 0.18) 0, rgba(10, 20, 64, 0.18) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(10, 20, 64, 0.12) 0, rgba(10, 20, 64, 0.12) 1px, transparent 1px);
+  background-size:
+    var(--beat) 100%,
+    var(--step) 100%,
+    100% var(--row);
+}
+
+.note {
+  position: absolute;
+  min-width: 4px;
+  padding: 0;
+  background: var(--accent);
+  border: 1px solid var(--ink);
+  cursor: pointer;
+}
+
+.note:active {
+  background: var(--warn);
+}
