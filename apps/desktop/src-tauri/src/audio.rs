@@ -42,7 +42,12 @@ fn run(live: Arc<ArcSwap<Project>>) -> Result<(), Box<dyn std::error::Error>> {
                 let frames = block.len() / channels;
                 let buf = &mut stereo[..frames * 2];
                 engine.render(&project, buf);
-                for (src, dst) in buf.chunks_exact(2).zip(block.chunks_exact_mut(channels)) {
+                for (src, dst) in buf
+                    .as_chunks::<2>()
+                    .0
+                    .iter()
+                    .zip(block.chunks_exact_mut(channels))
+                {
                     for (c, sample) in dst.iter_mut().enumerate() {
                         *sample = if channels == 1 {
                             (src[0] + src[1]) * 0.5

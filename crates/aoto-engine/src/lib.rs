@@ -43,7 +43,7 @@ impl Engine {
             let drive = db_to_gain(track.drive_db);
             let gain = db_to_gain(track.gain_db);
             let mut beat = self.beat;
-            for frame in out.chunks_exact_mut(2) {
+            for frame in out.as_chunks_mut::<2>().0 {
                 let mut x = voice_sum(clip, beat, seconds_per_beat);
                 if track.drive_db > 0.0 {
                     x = fold(x * drive);
