@@ -10,6 +10,33 @@ fn edit() -> impl Strategy<Value = Command> {
         (0usize..9).prop_map(|track| Command::TrackRemove { track }),
         (0usize..9, name).prop_map(|(track, name)| Command::TrackRename { track, name }),
         (0usize..9, -80.0f32..30.0).prop_map(|(track, db)| Command::TrackSetGain { track, db }),
+        (0usize..9, -6.0f32..60.0).prop_map(|(track, db)| Command::TrackSetDrive { track, db }),
+        (0usize..9, 0usize..9, -1.0f64..12.0).prop_map(|(track, scene, beats)| {
+            Command::ClipSetLength {
+                track,
+                scene,
+                beats,
+            }
+        }),
+        (
+            0usize..9,
+            0usize..9,
+            0u8..140,
+            -1.0f64..8.0,
+            -1.0f64..4.0,
+            0u8..140
+        )
+            .prop_map(
+                |(track, scene, pitch, start, length, velocity)| Command::NoteAdd {
+                    track,
+                    scene,
+                    pitch,
+                    start,
+                    length,
+                    velocity
+                }
+            ),
+        (0usize..9, 0usize..9).prop_map(|(track, scene)| Command::NotesClear { track, scene }),
         (0usize..9).prop_map(|track| Command::TrackStop { track }),
         name.prop_map(|name| Command::SceneAdd { name }),
         (0usize..9).prop_map(|scene| Command::SceneLaunch { scene }),
@@ -33,6 +60,12 @@ fn assert_consistent(p: &Project) {
         assert_eq!(t.clips.len(), p.scenes.len());
         if let Some(scene) = t.playing {
             assert!(t.clips[scene - 1].is_some(), "playing an empty slot");
+        }
+        for clip in t.clips.iter().flatten() {
+            assert!(clip.length_beats > 0.0);
+            for n in &clip.notes {
+                assert!(n.start >= 0.0 && n.start < clip.length_beats && n.length > 0.0);
+            }
         }
     }
 }

@@ -1,0 +1,64 @@
+//! 既定の出力デバイスへのリアルタイム再生。
+
+use std::sync::Arc;
+
+use aoto_core::Project;
+use aoto_engine::Engine;
+use arc_swap::ArcSwap;
+use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
+
+/// 1 回の render に渡す最大フレーム数 (作業用バッファの大きさ)。
+const MAX_BLOCK_FRAMES: usize = 4096;
+
+/// 音声用スレッドを起こす。失敗してもアプリは音なしで動き続ける。
+pub fn start(live: Arc<ArcSwap<Project>>) {
+    std::thread::spawn(move || {
+        if let Err(e) = run(live) {
+            eprintln!("audio disabled: {e}");
+        }
+    });
+}
+
+fn run(live: Arc<ArcSwap<Project>>) -> Result<(), Box<dyn std::error::Error>> {
+    let device = cpal::default_host()
+        .default_output_device()
+        .ok_or("no output device")?;
+    let supported = device.default_output_config()?;
+    if supported.sample_format() != cpal::SampleFormat::F32 {
+        return Err("output device does not take 32-bit float".into());
+    }
+    let config = supported.config();
+    let channels = usize::from(config.channels);
+    let mut engine = Engine::new(config.sample_rate.0);
+    let mut stereo = vec![0.0f32; MAX_BLOCK_FRAMES * 2];
+
+    let stream = device.build_output_stream(
+        &config,
+        move |data: &mut [f32], _: &cpal::OutputCallbackInfo| {
+            // TODO: 差し替え直後は古い Project の解放がこのスレッドで起きうる。
+            // 解放を別スレッドへ送る仕組みに替える。
+            let project = live.load();
+            for block in data.chunks_mut(MAX_BLOCK_FRAMES * channels) {
+                let frames = block.len() / channels;
+                let buf = &mut stereo[..frames * 2];
+                engine.render(&project, buf);
+                for (src, dst) in buf.chunks_exact(2).zip(block.chunks_exact_mut(channels)) {
+                    for (c, sample) in dst.iter_mut().enumerate() {
+                        *sample = if channels == 1 {
+                            (src[0] + src[1]) * 0.5
+                        } else {
+                            src.get(c).copied().unwrap_or(0.0)
+                        };
+                    }
+                }
+            }
+        },
+        |e| eprintln!("audio stream error: {e}"),
+        None,
+    )?;
+    stream.play()?;
+    // Stream は drop すると止まるので、このスレッドで持ち続ける。
+    loop {
+        std::thread::park();
+    }
+}

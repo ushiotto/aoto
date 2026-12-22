@@ -6,5 +6,5 @@ mod project;
 mod session;
 
 pub use command::{Command, CommandError};
-pub use project::{Clip, Project, Scene, Track};
+pub use project::{Clip, Note, Project, Scene, Track};
 pub use session::Session;

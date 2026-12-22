@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use aoto_core::{Command, Session};
+use aoto_engine::{analyze, render_offline, Stats};
 use clap::{Parser, Subcommand};
 
 #[derive(Debug, Parser)]
@@ -21,6 +22,16 @@ struct Cli {
 enum Action {
     /// 現在のプロジェクトを JSON で表示する (状態は変えない)
     Show,
+    /// 再生中のクリップを先頭から WAV (32-bit float ステレオ) に書き出し、音量の要約を JSON で返す
+    Render {
+        /// 出力先の .wav
+        out: PathBuf,
+        /// 書き出す長さ (4/4 の小節数)
+        #[arg(long, default_value_t = 4.0)]
+        bars: f64,
+        #[arg(long, default_value_t = 48_000)]
+        sample_rate: u32,
+    },
     #[command(flatten)]
     Command(Command),
 }
@@ -33,13 +44,65 @@ fn load(path: &Path) -> Result<Session, String> {
     }
 }
 
+const MAX_RENDER_SECONDS: f64 = 600.0;
+
+fn render(session: &Session, out: &Path, bars: f64, sample_rate: u32) -> Result<Stats, String> {
+    let seconds = bars * 4.0 * 60.0 / session.project.tempo;
+    if !seconds.is_finite() || seconds <= 0.0 || seconds > MAX_RENDER_SECONDS {
+        return Err(format!(
+            "render length must be above 0 and at most {MAX_RENDER_SECONDS} seconds"
+        ));
+    }
+    if !(8_000..=192_000).contains(&sample_rate) {
+        return Err("sample rate must be between 8000 and 192000".to_owned());
+    }
+    let frames = (seconds * f64::from(sample_rate)).round() as usize;
+    let samples = render_offline(&session.project, sample_rate, frames);
+    std::fs::write(out, wav_bytes(&samples, sample_rate))
+        .map_err(|e| format!("{}: {e}", out.display()))?;
+    Ok(analyze(&samples, sample_rate))
+}
+
+/// 32-bit float ステレオの WAV。0 dBFS を超えた値もそのまま残る。
+fn wav_bytes(samples: &[f32], sample_rate: u32) -> Vec<u8> {
+    let data_len = (samples.len() * 4) as u32;
+    let mut b = Vec::with_capacity(44 + samples.len() * 4);
+    b.extend_from_slice(b"RIFF");
+    b.extend_from_slice(&(36 + data_len).to_le_bytes());
+    b.extend_from_slice(b"WAVEfmt ");
+    b.extend_from_slice(&16u32.to_le_bytes());
+    b.extend_from_slice(&3u16.to_le_bytes()); // IEEE float
+    b.extend_from_slice(&2u16.to_le_bytes()); // channels
+    b.extend_from_slice(&sample_rate.to_le_bytes());
+    b.extend_from_slice(&(sample_rate * 8).to_le_bytes()); // bytes per second
+    b.extend_from_slice(&8u16.to_le_bytes()); // bytes per frame
+    b.extend_from_slice(&32u16.to_le_bytes()); // bits per sample
+    b.extend_from_slice(b"data");
+    b.extend_from_slice(&data_len.to_le_bytes());
+    for s in samples {
+        b.extend_from_slice(&s.to_le_bytes());
+    }
+    b
+}
+
 fn run(cli: &Cli) -> Result<String, String> {
     let mut session = load(&cli.project)?;
-    if let Action::Command(command) = &cli.action {
-        session.dispatch(command).map_err(|e| e.to_string())?;
-        let text = serde_json::to_string(&session).map_err(|e| e.to_string())?;
-        std::fs::write(&cli.project, text)
-            .map_err(|e| format!("{}: {e}", cli.project.display()))?;
+    match &cli.action {
+        Action::Show => {}
+        Action::Render {
+            out,
+            bars,
+            sample_rate,
+        } => {
+            let stats = render(&session, out, *bars, *sample_rate)?;
+            return serde_json::to_string_pretty(&stats).map_err(|e| e.to_string());
+        }
+        Action::Command(command) => {
+            session.dispatch(command).map_err(|e| e.to_string())?;
+            let text = serde_json::to_string(&session).map_err(|e| e.to_string())?;
+            std::fs::write(&cli.project, text)
+                .map_err(|e| format!("{}: {e}", cli.project.display()))?;
+        }
     }
     serde_json::to_string_pretty(&session.project).map_err(|e| e.to_string())
 }
@@ -84,6 +147,35 @@ mod tests {
             Action::Command(Command::TrackSetGain { track: 1, db: -6.5 })
         );
         assert_eq!(parse(&["undo"]), Action::Command(Command::Undo));
+    }
+
+    #[test]
+    fn render_writes_a_float_wav_and_reports_levels() {
+        let dir = std::env::temp_dir();
+        let project = dir.join(format!("aoto-render-{}.aoto", std::process::id()));
+        let wav = dir.join(format!("aoto-render-{}.wav", std::process::id()));
+        let _ = std::fs::remove_file(&project);
+        let cli = |args: &[&str]| Cli {
+            project: project.clone(),
+            action: parse(args),
+        };
+        run(&cli(&["track-add", "Bass"])).expect("add");
+        run(&cli(&["scene-add", "Drop"])).expect("scene");
+        run(&cli(&["clip-set", "1", "1", "Riff"])).expect("clip");
+        run(&cli(&["note-add", "1", "1", "41", "0", "2"])).expect("note");
+        run(&cli(&["clip-launch", "1", "1"])).expect("launch");
+        let wav_arg = wav.to_string_lossy().into_owned();
+        let stats = run(&cli(&["render", &wav_arg, "--bars", "1"])).expect("render");
+        let bytes = std::fs::read(&wav).expect("wav");
+        let _ = std::fs::remove_file(&project);
+        let _ = std::fs::remove_file(&wav);
+        // 120 BPM の 1 小節 = 2 秒 = 96000 フレーム
+        assert_eq!(bytes.len(), 44 + 96_000 * 8);
+        assert_eq!(&bytes[..4], b"RIFF");
+        assert!(
+            stats.contains("\"frames\": 96000") && stats.contains("peak_db"),
+            "{stats}"
+        );
     }
 
     #[test]

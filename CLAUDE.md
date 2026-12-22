@@ -6,6 +6,7 @@
 ## 構成
 
 - `crates/aoto-core` — プロジェクト状態、`Command`、Undo/Redo。I/O も UI も持たない。
+- `crates/aoto-engine` — 音声エンジン。`Engine::render` がプロジェクトから音を作る。内蔵シンセ (ノコギリ波) とウェーブフォルダー。
 - `crates/aoto-cli` — `aoto` バイナリ。サブコマンドは `Command` を flatten したもの。出力は JSON。
 - `apps/desktop` — React フロントエンド。`src-tauri` が Tauri 側。
 
@@ -18,6 +19,9 @@
 - 失敗したコマンドは状態を一切変えない。新しい variant は `crates/aoto-core/tests/properties.rs`
   の `edit()` に足して、性質テストの対象にする。
 - 0 dB を超える音を勝手に止めない (リミッターは任意)。
+- `Engine::render` は音声スレッドで動く。メモリ確保・ロック・I/O をしない (`tests/realtime.rs` が検査)。
+  ブロックの切り方で出力が変わってはいけない。
+- 音に関わる変更は `aoto render out.wav` で書き出し、返ってくる JSON (ピーク・RMS・0 dB 超えサンプル数) で確認する。
 - `unsafe` 禁止、`unwrap` 禁止 (workspace lints)。
 
 ## 変更後に必ず通すもの

@@ -84,8 +84,38 @@ export function App() {
               })}
             </div>
             <div className="strip">
-              <strong>{track.gain_db.toFixed(1)}</strong>
-              <span className="dim">dB</span>
+              <div className="param">
+                <span className="dim">Gain</span>
+                <button
+                  aria-label={`${track.name} のGainを下げる`}
+                  onClick={() => run({ type: "track_set_gain", track: ti + 1, db: track.gain_db - 3 })}
+                >
+                  −
+                </button>
+                <strong className={track.gain_db > 0 ? "hot" : undefined}>{track.gain_db.toFixed(0)}</strong>
+                <button
+                  aria-label={`${track.name} のGainを上げる`}
+                  onClick={() => run({ type: "track_set_gain", track: ti + 1, db: track.gain_db + 3 })}
+                >
+                  ＋
+                </button>
+              </div>
+              <div className="param">
+                <span className="dim">Drive</span>
+                <button
+                  aria-label={`${track.name} のDriveを下げる`}
+                  onClick={() => run({ type: "track_set_drive", track: ti + 1, db: track.drive_db - 6 })}
+                >
+                  −
+                </button>
+                <strong className={track.drive_db > 0 ? "hot" : undefined}>{track.drive_db.toFixed(0)}</strong>
+                <button
+                  aria-label={`${track.name} のDriveを上げる`}
+                  onClick={() => run({ type: "track_set_drive", track: ti + 1, db: track.drive_db + 6 })}
+                >
+                  ＋
+                </button>
+              </div>
             </div>
           </section>
         ))}

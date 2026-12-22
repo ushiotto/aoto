@@ -10,6 +10,9 @@ tauri-build = { version = "2", features = [] }
 
 [dependencies]
 aoto-core.workspace = true
+aoto-engine.workspace = true
+arc-swap = "1"
+cpal = "0.16"
 tauri = { version = "2", features = [] }
 serde.workspace = true
 serde_json.workspace = true
