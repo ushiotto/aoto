@@ -1,6 +1,6 @@
 //! ランダムなコマンド列で、コアが守るべき性質を検査する。
 
-use aoto_core::{Command, Project, Session};
+use aoto_core::{Command, Distortion, Filter, Instrument, Project, Session};
 use proptest::prelude::*;
 
 fn edit() -> impl Strategy<Value = Command> {
@@ -11,6 +11,35 @@ fn edit() -> impl Strategy<Value = Command> {
         (0usize..9, name).prop_map(|(track, name)| Command::TrackRename { track, name }),
         (0usize..9, -80.0f32..30.0).prop_map(|(track, db)| Command::TrackSetGain { track, db }),
         (0usize..9, -6.0f32..60.0).prop_map(|(track, db)| Command::TrackSetDrive { track, db }),
+        (
+            0usize..9,
+            prop::sample::select(vec![Instrument::Saw, Instrument::Kick, Instrument::Hat])
+        )
+            .prop_map(|(track, instrument)| Command::TrackSetInstrument { track, instrument }),
+        (
+            0usize..9,
+            prop::sample::select(vec![Distortion::Fold, Distortion::Clip])
+        )
+            .prop_map(|(track, distortion)| Command::TrackSetDistortion { track, distortion }),
+        (0usize..9, 0u8..20).prop_map(|(track, bits)| Command::TrackSetCrushBits { track, bits }),
+        (
+            0usize..9,
+            prop_oneof![Just(0.0f32), Just(-0.0f32), -100.0f32..60000.0]
+        )
+            .prop_map(|(track, hz)| Command::TrackSetCrushRate { track, hz }),
+        (
+            0usize..9,
+            prop::sample::select(vec![
+                Filter::Off,
+                Filter::Lowpass,
+                Filter::Highpass,
+                Filter::Bandpass
+            ])
+        )
+            .prop_map(|(track, filter)| Command::TrackSetFilter { track, filter }),
+        (0usize..9, 0.0f32..25000.0).prop_map(|(track, hz)| Command::TrackSetCutoff { track, hz }),
+        (0usize..9, -0.5f32..1.5)
+            .prop_map(|(track, amount)| Command::TrackSetResonance { track, amount }),
         (0usize..9, 0usize..9, -1.0f64..12.0).prop_map(|(track, scene, beats)| {
             Command::ClipSetLength {
                 track,
@@ -61,8 +90,14 @@ fn any_command() -> impl Strategy<Value = Command> {
 }
 
 fn assert_consistent(p: &Project) {
+    assert!(p.tracks.len() <= aoto_core::MAX_TRACKS);
     for t in &p.tracks {
         assert_eq!(t.clips.len(), p.scenes.len());
+        assert!(t.crush_bits <= aoto_core::MAX_CRUSH_BITS);
+        assert!(t.crush_rate_hz == 0.0 || t.crush_rate_hz >= aoto_core::MIN_CRUSH_RATE_HZ);
+        assert!(t.crush_rate_hz <= aoto_core::MAX_CRUSH_RATE_HZ);
+        assert!((aoto_core::MIN_CUTOFF_HZ..=aoto_core::MAX_CUTOFF_HZ).contains(&t.cutoff_hz));
+        assert!((0.0..=1.0).contains(&t.resonance));
         if let Some(scene) = t.playing {
             assert!(t.clips[scene - 1].is_some(), "playing an empty slot");
         }
@@ -122,4 +157,35 @@ proptest! {
         let back: Session = serde_json::from_str(&json).expect("deserialize");
         prop_assert_eq!(back, s);
     }
+}
+
+#[test]
+fn track_count_is_capped() {
+    let mut s = Session::default();
+    for i in 0..aoto_core::MAX_TRACKS {
+        s.dispatch(&Command::TrackAdd {
+            name: format!("T{i}"),
+        })
+        .expect("add");
+    }
+    let before = s.clone();
+    assert!(s
+        .dispatch(&Command::TrackAdd {
+            name: "one too many".to_owned()
+        })
+        .is_err());
+    assert_eq!(s, before);
+}
+
+#[test]
+fn project_files_from_before_sound_shaping_still_load() {
+    let old = r#"{"tempo":120.0,"scenes":[],"tracks":[
+        {"name":"Bass","gain_db":-3.0,"drive_db":12.0,"clips":[],"playing":null}]}"#;
+    let p: Project = serde_json::from_str(old).expect("old file");
+    let t = &p.tracks[0];
+    assert_eq!(t.instrument, Instrument::Saw);
+    assert_eq!(t.distortion, Distortion::Fold);
+    assert_eq!(t.filter, Filter::Off);
+    assert_eq!((t.crush_bits, t.crush_rate_hz), (0, 0.0));
+    assert_eq!(t.cutoff_hz, 1000.0);
 }
