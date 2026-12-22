@@ -116,6 +116,7 @@ version = "0.1.0"
 dependencies = [
  "aoto-core",
  "aoto-engine",
+ "aoto-ipc",
  "clap",
  "serde_json",
 ]
@@ -137,6 +138,7 @@ version = "0.1.0"
 dependencies = [
  "aoto-core",
  "aoto-engine",
+ "aoto-ipc",
  "arc-swap",
  "cpal",
  "serde",
@@ -152,6 +154,15 @@ dependencies = [
  "aoto-core",
  "assert_no_alloc",
  "serde",
+]
+
+[[package]]
+name = "aoto-ipc"
+version = "0.1.0"
+dependencies = [
+ "aoto-core",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
