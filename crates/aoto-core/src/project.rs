@@ -383,21 +383,10 @@ impl Project {
                 velocity,
             } => {
                 let clip = self.clip_mut(*track, *scene)?;
-                if *pitch > 127 || !(1..=127).contains(velocity) {
-                    return Err(CommandError::InvalidValue(
-                        "pitch must be 0-127 and velocity 1-127".to_owned(),
-                    ));
-                }
-                if !start.is_finite() || *start < 0.0 || *start >= clip.length_beats {
-                    return Err(CommandError::InvalidValue(
-                        "note start must be inside the clip".to_owned(),
-                    ));
-                }
-                if !length.is_finite() || *length <= 0.0 || *length > MAX_CLIP_BEATS {
-                    return Err(CommandError::InvalidValue(
-                        "note length must be above 0".to_owned(),
-                    ));
-                }
+                check_pitch(*pitch)?;
+                check_velocity(*velocity)?;
+                check_start(*start, clip)?;
+                check_length(*length)?;
                 if clip.notes.len() >= MAX_NOTES_PER_CLIP {
                     return Err(CommandError::InvalidValue(format!(
                         "a clip holds at most {MAX_NOTES_PER_CLIP} notes"
@@ -412,13 +401,44 @@ impl Project {
             }
             Command::NoteRemove { track, scene, note } => {
                 let clip = self.clip_mut(*track, *scene)?;
-                let index = note
-                    .checked_sub(1)
-                    .filter(|i| *i < clip.notes.len())
-                    .ok_or_else(|| {
-                        CommandError::InvalidValue(format!("note {note} does not exist"))
-                    })?;
+                let index = note_index(clip, *note)?;
                 clip.notes.remove(index);
+            }
+            Command::NoteMove {
+                track,
+                scene,
+                note,
+                pitch,
+                start,
+            } => {
+                let clip = self.clip_mut(*track, *scene)?;
+                let index = note_index(clip, *note)?;
+                check_pitch(*pitch)?;
+                check_start(*start, clip)?;
+                clip.notes[index].pitch = *pitch;
+                clip.notes[index].start = *start;
+            }
+            Command::NoteSetLength {
+                track,
+                scene,
+                note,
+                length,
+            } => {
+                let clip = self.clip_mut(*track, *scene)?;
+                let index = note_index(clip, *note)?;
+                check_length(*length)?;
+                clip.notes[index].length = *length;
+            }
+            Command::NoteSetVelocity {
+                track,
+                scene,
+                note,
+                velocity,
+            } => {
+                let clip = self.clip_mut(*track, *scene)?;
+                let index = note_index(clip, *note)?;
+                check_velocity(*velocity)?;
+                clip.notes[index].velocity = *velocity;
             }
             Command::NotesClear { track, scene } => {
                 self.clip_mut(*track, *scene)?.notes.clear();
@@ -446,6 +466,47 @@ impl Project {
         }
         Ok(())
     }
+}
+
+/// 1 始まりのノート番号を添字にする。
+fn note_index(clip: &Clip, note: usize) -> Result<usize, CommandError> {
+    note.checked_sub(1)
+        .filter(|i| *i < clip.notes.len())
+        .ok_or_else(|| CommandError::InvalidValue(format!("note {note} does not exist")))
+}
+
+fn check_pitch(pitch: u8) -> Result<(), CommandError> {
+    if pitch > 127 {
+        return Err(CommandError::InvalidValue("pitch must be 0-127".to_owned()));
+    }
+    Ok(())
+}
+
+fn check_velocity(velocity: u8) -> Result<(), CommandError> {
+    if !(1..=127).contains(&velocity) {
+        return Err(CommandError::InvalidValue(
+            "velocity must be 1-127".to_owned(),
+        ));
+    }
+    Ok(())
+}
+
+fn check_start(start: f64, clip: &Clip) -> Result<(), CommandError> {
+    if !start.is_finite() || start < 0.0 || start >= clip.length_beats {
+        return Err(CommandError::InvalidValue(
+            "note start must be inside the clip".to_owned(),
+        ));
+    }
+    Ok(())
+}
+
+fn check_length(length: f64) -> Result<(), CommandError> {
+    if !length.is_finite() || length <= 0.0 || length > MAX_CLIP_BEATS {
+        return Err(CommandError::InvalidValue(format!(
+            "note length must be above 0 and at most {MAX_CLIP_BEATS} beats"
+        )));
+    }
+    Ok(())
 }
 
 /// デモ用のパターン。トラック名ごとに決め打ち。

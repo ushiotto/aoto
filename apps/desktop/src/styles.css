@@ -184,13 +184,13 @@ button:active {
 }
 
 .strip {
-  height: 196px;
+  height: 186px;
   flex: none;
   display: flex;
   flex-direction: column;
   justify-content: center;
-  gap: 4px;
-  padding: 6px 8px;
+  gap: 3px;
+  padding: 4px 8px;
   background: var(--panel);
   border: var(--bw) solid var(--ink);
 }
@@ -271,7 +271,7 @@ button:active {
 
 /* ピアノロール */
 .roll {
-  height: 292px;
+  height: 310px;
   flex: none;
   display: flex;
   flex-direction: column;
@@ -300,8 +300,7 @@ button:active {
 }
 
 .roll-body {
-  flex: 1;
-  min-height: 0;
+  flex: none;
   display: flex;
   gap: 8px;
 }
@@ -342,9 +341,61 @@ button:active {
   padding: 0;
   background: var(--accent);
   border: 1px solid var(--ink);
-  cursor: pointer;
+  cursor: grab;
+  touch-action: none;
 }
 
 .note:active {
+  background: var(--accent);
+}
+
+.note.dragging {
+  background: var(--warn);
+  opacity: 1 !important;
+  z-index: 1;
+  cursor: grabbing;
+}
+
+/* ノートの右端: ここをドラッグすると長さが変わる。 */
+.note-edge {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  width: 6px;
+  max-width: 34%;
+  cursor: ew-resize;
+}
+
+/* 強さ (velocity) の欄。ノートごとに棒が 1 本立つ。 */
+.roll-velocity {
+  flex: 1;
+  min-width: 0;
+  position: relative;
+  overflow: hidden;
+  border: var(--bw) solid var(--ink);
+  box-sizing: content-box;
+  background: var(--bg);
+}
+
+.velocity {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 9px;
+  display: flex;
+  align-items: flex-end;
+  cursor: ns-resize;
+  touch-action: none;
+}
+
+.velocity div {
+  width: 5px;
+  min-height: 2px;
+  background: var(--accent);
+  border: 1px solid var(--ink);
+}
+
+.velocity.dragging div {
   background: var(--warn);
 }
