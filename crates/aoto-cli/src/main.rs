@@ -176,6 +176,20 @@ mod tests {
             parse(&["track-set-gain", "1", "-6.5"]),
             Action::Command(Command::TrackSetGain { track: 1, db: -6.5 })
         );
+        assert_eq!(
+            parse(&["track-set-instrument", "2", "kick"]),
+            Action::Command(Command::TrackSetInstrument {
+                track: 2,
+                instrument: aoto_core::Instrument::Kick
+            })
+        );
+        assert_eq!(
+            parse(&["track-set-filter", "1", "highpass"]),
+            Action::Command(Command::TrackSetFilter {
+                track: 1,
+                filter: aoto_core::Filter::Highpass
+            })
+        );
         assert_eq!(parse(&["undo"]), Action::Command(Command::Undo));
     }
 

@@ -10,6 +10,58 @@ pub const MAX_DRIVE_DB: f32 = 48.0;
 pub const MAX_CLIP_BEATS: f64 = 1024.0;
 pub const MAX_NOTES_PER_CLIP: usize = 4096;
 pub const DEFAULT_CLIP_BEATS: f64 = 4.0;
+/// トラック数の上限。エンジンがトラックごとの状態をあらかじめ確保するための値。
+pub const MAX_TRACKS: usize = 64;
+pub const MAX_CRUSH_BITS: u8 = 16;
+pub const MIN_CRUSH_RATE_HZ: f32 = 50.0;
+pub const MAX_CRUSH_RATE_HZ: f32 = 48_000.0;
+pub const MIN_CUTOFF_HZ: f32 = 20.0;
+pub const MAX_CUTOFF_HZ: f32 = 20_000.0;
+pub const DEFAULT_CUTOFF_HZ: f32 = 1_000.0;
+
+/// トラックの音源。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
+#[cfg_attr(feature = "cli", derive(clap::ValueEnum))]
+#[serde(rename_all = "snake_case")]
+pub enum Instrument {
+    /// ノコギリ波シンセ
+    #[default]
+    Saw,
+    /// キック。ノートの高さが基音になる
+    Kick,
+    /// ハイハット。ノートが長いほど開いた音になる
+    Hat,
+}
+
+/// 歪みの種類。強さは `drive_db`。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
+#[cfg_attr(feature = "cli", derive(clap::ValueEnum))]
+#[serde(rename_all = "snake_case")]
+pub enum Distortion {
+    /// ウェーブフォルダー (はみ出した分を折り返す)
+    #[default]
+    Fold,
+    /// ハードクリップ (±1 で切る)
+    Clip,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
+#[cfg_attr(feature = "cli", derive(clap::ValueEnum))]
+#[serde(rename_all = "snake_case")]
+pub enum Filter {
+    #[default]
+    Off,
+    Lowpass,
+    Highpass,
+    Bandpass,
+}
+
+fn default_cutoff_hz() -> f32 {
+    DEFAULT_CUTOFF_HZ
+}
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
@@ -48,8 +100,27 @@ impl Clip {
 pub struct Track {
     pub name: String,
     pub gain_db: f32,
-    /// ウェーブフォルダーの入力ゲイン (dB)。0 で歪みなし。
+    /// 歪みの入力ゲイン (dB)。0 で歪みなし。
     pub drive_db: f32,
+    // ここから下の音作りの項目は、古いプロジェクトファイルにはないので既定値で補う。
+    #[serde(default)]
+    pub instrument: Instrument,
+    #[serde(default)]
+    pub distortion: Distortion,
+    /// ビットクラッシャーのビット数 (1..=16)。0 でオフ。
+    #[serde(default)]
+    pub crush_bits: u8,
+    /// ビットクラッシャーのサンプルレート (Hz)。0 でオフ。
+    #[serde(default)]
+    pub crush_rate_hz: f32,
+    #[serde(default)]
+    pub filter: Filter,
+    /// フィルターのカットオフ (Hz)。
+    #[serde(default = "default_cutoff_hz")]
+    pub cutoff_hz: f32,
+    /// フィルターのレゾナンス (0..=1)。
+    #[serde(default)]
+    pub resonance: f32,
     /// シーンと同じ長さ。空スロットは `None`。
     pub clips: Vec<Option<Clip>>,
     /// 再生中のシーン番号 (1 始まり)。
@@ -68,6 +139,26 @@ pub struct Project {
     pub tempo: f64,
     pub tracks: Vec<Track>,
     pub scenes: Vec<Scene>,
+}
+
+impl Track {
+    /// 音作りの項目がすべて既定値 (ノコギリ波、歪みなし、フィルターなし) のトラック。
+    pub fn new(name: &str, scenes: usize) -> Self {
+        Self {
+            name: name.to_owned(),
+            gain_db: 0.0,
+            drive_db: 0.0,
+            instrument: Instrument::default(),
+            distortion: Distortion::default(),
+            crush_bits: 0,
+            crush_rate_hz: 0.0,
+            filter: Filter::default(),
+            cutoff_hz: DEFAULT_CUTOFF_HZ,
+            resonance: 0.0,
+            clips: vec![None; scenes],
+            playing: None,
+        }
+    }
 }
 
 impl Default for Project {
@@ -129,14 +220,16 @@ impl Project {
             tracks: grid
                 .iter()
                 .map(|(name, clips)| Track {
-                    name: (*name).to_owned(),
-                    gain_db: 0.0,
-                    drive_db: 0.0,
+                    instrument: match *name {
+                        "Kick" => Instrument::Kick,
+                        "Hats" => Instrument::Hat,
+                        _ => Instrument::Saw,
+                    },
                     clips: clips
                         .iter()
                         .map(|c| (!c.is_empty()).then(|| demo_clip(name, c)))
                         .collect(),
-                    playing: None,
+                    ..Track::new(name, 0)
                 })
                 .collect(),
         }
@@ -168,13 +261,12 @@ impl Project {
     pub(crate) fn apply(&mut self, command: &Command) -> Result<(), CommandError> {
         match command {
             Command::TrackAdd { name } => {
-                self.tracks.push(Track {
-                    name: name.clone(),
-                    gain_db: 0.0,
-                    drive_db: 0.0,
-                    clips: vec![None; self.scenes.len()],
-                    playing: None,
-                });
+                if self.tracks.len() >= MAX_TRACKS {
+                    return Err(CommandError::InvalidValue(format!(
+                        "a project holds at most {MAX_TRACKS} tracks"
+                    )));
+                }
+                self.tracks.push(Track::new(name, self.scenes.len()));
             }
             Command::TrackRemove { track } => {
                 self.track_mut(*track)?;
@@ -198,6 +290,48 @@ impl Project {
                     )));
                 }
                 self.track_mut(*track)?.drive_db = *db;
+            }
+            Command::TrackSetInstrument { track, instrument } => {
+                self.track_mut(*track)?.instrument = *instrument;
+            }
+            Command::TrackSetDistortion { track, distortion } => {
+                self.track_mut(*track)?.distortion = *distortion;
+            }
+            Command::TrackSetCrushBits { track, bits } => {
+                if *bits > MAX_CRUSH_BITS {
+                    return Err(CommandError::InvalidValue(format!(
+                        "crush bits must be 0 (off) or 1 to {MAX_CRUSH_BITS}"
+                    )));
+                }
+                self.track_mut(*track)?.crush_bits = *bits;
+            }
+            Command::TrackSetCrushRate { track, hz } => {
+                if *hz != 0.0 && !(MIN_CRUSH_RATE_HZ..=MAX_CRUSH_RATE_HZ).contains(hz) {
+                    return Err(CommandError::InvalidValue(format!(
+                        "crush rate must be 0 (off) or {MIN_CRUSH_RATE_HZ} to {MAX_CRUSH_RATE_HZ} Hz"
+                    )));
+                }
+                // -0.0 を保存しない (JSON を往復すると符号が変わりうる)
+                self.track_mut(*track)?.crush_rate_hz = hz.abs();
+            }
+            Command::TrackSetFilter { track, filter } => {
+                self.track_mut(*track)?.filter = *filter;
+            }
+            Command::TrackSetCutoff { track, hz } => {
+                if !(MIN_CUTOFF_HZ..=MAX_CUTOFF_HZ).contains(hz) {
+                    return Err(CommandError::InvalidValue(format!(
+                        "cutoff must be between {MIN_CUTOFF_HZ} and {MAX_CUTOFF_HZ} Hz"
+                    )));
+                }
+                self.track_mut(*track)?.cutoff_hz = *hz;
+            }
+            Command::TrackSetResonance { track, amount } => {
+                if !(0.0..=1.0).contains(amount) {
+                    return Err(CommandError::InvalidValue(
+                        "resonance must be between 0 and 1".to_owned(),
+                    ));
+                }
+                self.track_mut(*track)?.resonance = amount.abs();
             }
             Command::TrackStop { track } => {
                 self.track_mut(*track)?.playing = None;
@@ -323,7 +457,7 @@ fn demo_clip(track: &str, name: &str) -> Clip {
         velocity: 100,
     };
     let notes: Vec<Note> = match track {
-        "Kick" => (0..4).map(|i| note(36, f64::from(i), 0.25)).collect(),
+        "Kick" => (0..4).map(|i| note(33, f64::from(i), 0.75)).collect(),
         "Bass" => (0..8).map(|i| note(41, f64::from(i) * 0.5, 0.4)).collect(),
         "Lead" => (0..16u8)
             .map(|i| {
@@ -335,7 +469,7 @@ fn demo_clip(track: &str, name: &str) -> Clip {
             })
             .collect(),
         "Pad" => [53, 56, 60].iter().map(|p| note(*p, 0.0, 4.0)).collect(),
-        "Hats" => (0..4).map(|i| note(96, f64::from(i) + 0.5, 0.05)).collect(),
+        "Hats" => (0..4).map(|i| note(60, f64::from(i) + 0.5, 0.25)).collect(),
         _ => vec![note(84, 0.0, 2.0)],
     };
     Clip {

@@ -106,12 +106,13 @@ button:active {
   display: flex;
   gap: var(--gap);
   padding: 12px;
-  overflow-x: auto;
+  /* 窓が低いときはクリップをつぶさず、縦にスクロールする。 */
+  overflow: auto;
 }
 
 .column {
   flex: 1;
-  min-width: 120px;
+  min-width: 150px;
   display: flex;
   flex-direction: column;
   gap: var(--gap);
@@ -143,7 +144,6 @@ button:active {
 
 .slots {
   flex: 1;
-  min-height: 0;
   display: flex;
   flex-direction: column;
   gap: var(--gap);
@@ -152,7 +152,7 @@ button:active {
 .clip,
 .scene {
   flex: 1;
-  min-height: 0;
+  min-height: 22px;
   max-height: 72px;
   height: auto;
   display: flex;
@@ -184,13 +184,13 @@ button:active {
 }
 
 .strip {
-  height: 84px;
+  height: 196px;
   flex: none;
   display: flex;
   flex-direction: column;
   justify-content: center;
-  gap: 6px;
-  padding: 8px;
+  gap: 4px;
+  padding: 6px 8px;
   background: var(--panel);
   border: var(--bw) solid var(--ink);
 }
@@ -198,7 +198,7 @@ button:active {
 .param {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 5px;
 }
 
 .param .dim {
@@ -208,20 +208,44 @@ button:active {
 }
 
 .param button {
-  width: 26px;
-  height: 26px;
+  width: 22px;
+  height: 22px;
+  flex: none;
   padding: 0;
 }
 
 .param strong {
-  width: 28px;
+  width: 34px;
+  flex: none;
   text-align: right;
-  font-size: 13px;
+  font-size: 12px;
 }
 
 .param strong.hot {
   background: var(--warn);
   color: #1a0e00;
+}
+
+/* 種類を選ぶ項目 (音源・歪み・フィルター)。項目名の位置に置く。 */
+.param select {
+  flex: 1;
+  min-width: 0;
+  height: 22px;
+  padding: 0 4px;
+  font: inherit;
+  font-size: 10px;
+  color: inherit;
+  text-transform: uppercase;
+  background: var(--bg);
+  border: var(--bw) solid var(--ink);
+  border-radius: 0;
+  appearance: none;
+  -webkit-appearance: none;
+  cursor: pointer;
+}
+
+.param .dim + select {
+  flex: 2;
 }
 
 .status {

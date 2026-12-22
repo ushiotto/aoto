@@ -1,5 +1,7 @@
 use serde::{Deserialize, Serialize};
 
+use crate::project::{Distortion, Filter, Instrument};
+
 // 状態を変える唯一の手段。トラック番号・シーン番号はすべて 1 始まり。
 // ここに variant を足すと CLI のサブコマンドにも自動で現れる
 // (`aoto-cli` が `clap::Subcommand` として flatten している)。
@@ -21,8 +23,28 @@ pub enum Command {
         #[cfg_attr(feature = "cli", arg(allow_negative_numbers = true))]
         db: f32,
     },
-    /// トラックの歪み (ウェーブフォルダー) の入力ゲインを dB で設定する。0 で歪みなし
+    /// トラックの歪みの入力ゲインを dB で設定する。0 で歪みなし
     TrackSetDrive { track: usize, db: f32 },
+    /// トラックの音源を選ぶ (saw = ノコギリ波シンセ、kick、hat)
+    TrackSetInstrument {
+        track: usize,
+        instrument: Instrument,
+    },
+    /// トラックの歪みの種類を選ぶ (fold = 折り返し、clip = ハードクリップ)。強さは track-set-drive
+    TrackSetDistortion {
+        track: usize,
+        distortion: Distortion,
+    },
+    /// ビットクラッシャーのビット数を設定する (1-16)。0 でオフ
+    TrackSetCrushBits { track: usize, bits: u8 },
+    /// ビットクラッシャーのサンプルレートを Hz で設定する (50-48000)。0 でオフ
+    TrackSetCrushRate { track: usize, hz: f32 },
+    /// トラックのフィルターの種類を選ぶ (off、lowpass、highpass、bandpass)
+    TrackSetFilter { track: usize, filter: Filter },
+    /// フィルターのカットオフ周波数を Hz で設定する (20-20000)
+    TrackSetCutoff { track: usize, hz: f32 },
+    /// フィルターのレゾナンスを設定する (0-1)。高いと 0 dB を超えることがある
+    TrackSetResonance { track: usize, amount: f32 },
     /// トラックの再生を止める
     TrackStop { track: usize },
     /// シーンを末尾に追加する

@@ -1,8 +1,48 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { dispatch, getProject, onExternalChange } from "./api";
 import { toCli } from "./cli";
 import { PianoRoll } from "./PianoRoll";
-import type { Command, Project } from "./types";
+import { formatHz, stepBits, stepCutoff, stepRate, stepResonance } from "./sound";
+import type { Command, Distortion, Filter, Instrument, Project } from "./types";
+
+const INSTRUMENTS: Instrument[] = ["saw", "kick", "hat"];
+const DISTORTIONS: Distortion[] = ["fold", "clip"];
+const FILTERS: Filter[] = ["off", "lowpass", "highpass", "bandpass"];
+
+/** 種類を選ぶ項目。 */
+function Choice<T extends string>(props: { label: string; value: T; options: T[]; onChange: (value: T) => void }) {
+  return (
+    <select aria-label={props.label} value={props.value} onChange={(e) => props.onChange(e.target.value as T)}>
+      {props.options.map((o) => (
+        <option key={o} value={o}>
+          {o}
+        </option>
+      ))}
+    </select>
+  );
+}
+
+/** − 値 ＋ で動かす項目。`name` には項目名か、種類を選ぶ `Choice` を置く。 */
+function Stepper(props: {
+  name: ReactNode;
+  label: string;
+  value: string;
+  hot?: boolean;
+  onStep: (direction: -1 | 1) => void;
+}) {
+  return (
+    <div className="param">
+      {typeof props.name === "string" ? <span className="dim">{props.name}</span> : props.name}
+      <button aria-label={`${props.label}を下げる`} onClick={() => props.onStep(-1)}>
+        −
+      </button>
+      <strong className={props.hot ? "hot" : undefined}>{props.value}</strong>
+      <button aria-label={`${props.label}を上げる`} onClick={() => props.onStep(1)}>
+        ＋
+      </button>
+    </div>
+  );
+}
 
 interface LastRun {
   line: string;
@@ -101,37 +141,74 @@ export function App() {
             </div>
             <div className="strip">
               <div className="param">
-                <span className="dim">Gain</span>
-                <button
-                  aria-label={`${track.name} のGainを下げる`}
-                  onClick={() => run({ type: "track_set_gain", track: ti + 1, db: track.gain_db - 3 })}
-                >
-                  −
-                </button>
-                <strong className={track.gain_db > 0 ? "hot" : undefined}>{track.gain_db.toFixed(0)}</strong>
-                <button
-                  aria-label={`${track.name} のGainを上げる`}
-                  onClick={() => run({ type: "track_set_gain", track: ti + 1, db: track.gain_db + 3 })}
-                >
-                  ＋
-                </button>
+                <span className="dim">Src</span>
+                <Choice
+                  label={`${track.name} の音源`}
+                  value={track.instrument}
+                  options={INSTRUMENTS}
+                  onChange={(instrument) => run({ type: "track_set_instrument", track: ti + 1, instrument })}
+                />
               </div>
-              <div className="param">
-                <span className="dim">Drive</span>
-                <button
-                  aria-label={`${track.name} のDriveを下げる`}
-                  onClick={() => run({ type: "track_set_drive", track: ti + 1, db: track.drive_db - 6 })}
-                >
-                  −
-                </button>
-                <strong className={track.drive_db > 0 ? "hot" : undefined}>{track.drive_db.toFixed(0)}</strong>
-                <button
-                  aria-label={`${track.name} のDriveを上げる`}
-                  onClick={() => run({ type: "track_set_drive", track: ti + 1, db: track.drive_db + 6 })}
-                >
-                  ＋
-                </button>
-              </div>
+              <Stepper
+                name="Gain"
+                label={`${track.name} のGain`}
+                value={track.gain_db.toFixed(0)}
+                hot={track.gain_db > 0}
+                onStep={(d) => run({ type: "track_set_gain", track: ti + 1, db: track.gain_db + d * 3 })}
+              />
+              <Stepper
+                name={
+                  <Choice
+                    label={`${track.name} の歪みの種類`}
+                    value={track.distortion}
+                    options={DISTORTIONS}
+                    onChange={(distortion) => run({ type: "track_set_distortion", track: ti + 1, distortion })}
+                  />
+                }
+                label={`${track.name} のDrive`}
+                value={track.drive_db.toFixed(0)}
+                hot={track.drive_db > 0}
+                onStep={(d) => run({ type: "track_set_drive", track: ti + 1, db: track.drive_db + d * 6 })}
+              />
+              <Stepper
+                name="Bits"
+                label={`${track.name} のビット数`}
+                value={track.crush_bits === 0 ? "off" : String(track.crush_bits)}
+                hot={track.crush_bits > 0}
+                onStep={(d) =>
+                  run({ type: "track_set_crush_bits", track: ti + 1, bits: stepBits(track.crush_bits, d) })
+                }
+              />
+              <Stepper
+                name="Rate"
+                label={`${track.name} のクラッシャーのレート`}
+                value={track.crush_rate_hz === 0 ? "off" : formatHz(track.crush_rate_hz)}
+                hot={track.crush_rate_hz > 0}
+                onStep={(d) =>
+                  run({ type: "track_set_crush_rate", track: ti + 1, hz: stepRate(track.crush_rate_hz, d) })
+                }
+              />
+              <Stepper
+                name={
+                  <Choice
+                    label={`${track.name} のフィルター`}
+                    value={track.filter}
+                    options={FILTERS}
+                    onChange={(filter) => run({ type: "track_set_filter", track: ti + 1, filter })}
+                  />
+                }
+                label={`${track.name} のカットオフ`}
+                value={formatHz(track.cutoff_hz)}
+                onStep={(d) => run({ type: "track_set_cutoff", track: ti + 1, hz: stepCutoff(track.cutoff_hz, d) })}
+              />
+              <Stepper
+                name="Reso"
+                label={`${track.name} のレゾナンス`}
+                value={track.resonance.toFixed(1)}
+                onStep={(d) =>
+                  run({ type: "track_set_resonance", track: ti + 1, amount: stepResonance(track.resonance, d) })
+                }
+              />
             </div>
           </section>
         ))}
