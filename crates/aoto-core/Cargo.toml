@@ -7,11 +7,13 @@ publish.workspace = true
 
 [features]
 cli = ["dep:clap"]
+ts = ["dep:ts-rs"]
 
 [dependencies]
 serde.workspace = true
 thiserror.workspace = true
 clap = { workspace = true, optional = true }
+ts-rs = { version = "12.0.1", optional = true }
 
 [dev-dependencies]
 proptest = "1"

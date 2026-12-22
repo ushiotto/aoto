@@ -15,7 +15,8 @@
 
 - 状態を変える経路は `Session::dispatch(Command)` だけ。GUI 専用の変更経路を作らない。
   新しい操作は必ず `Command` の variant として足す (CLI には自動で現れる)。
-- `Command` を変えたら `apps/desktop/src/types.ts` も合わせる。
+- `Command` や `Project` の型を変えたら `scripts/gen-types.sh` を実行し、生成された
+  `apps/desktop/src/bindings/` をコミットする (CI が一致を検査する)。手で書き換えない。
 - 番号 (track / scene) はすべて 1 始まり。
 - 失敗したコマンドは状態を一切変えない。新しい variant は `crates/aoto-core/tests/properties.rs`
   の `edit()` に足して、性質テストの対象にする。
@@ -24,6 +25,12 @@
   ブロックの切り方で出力が変わってはいけない。
 - 音に関わる変更は `aoto render out.wav` で書き出し、返ってくる JSON (ピーク・RMS・0 dB 超えサンプル数) で確認する。
 - `unsafe` 禁止、`unwrap` 禁止 (workspace lints)。
+
+## ブランチ運用
+
+`main` へ直接 push しない。ブランチを切り、プルリクエストで CI を通してからマージする。
+クローン直後に `git config core.hooksPath .githooks` を実行すると、直接 push が手元で止まる
+(GitHub の無料プランではプライベートリポジトリにブランチ保護を掛けられないため)。
 
 ## 変更後に必ず通すもの
 

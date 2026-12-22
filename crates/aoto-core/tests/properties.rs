@@ -36,6 +36,11 @@ fn edit() -> impl Strategy<Value = Command> {
                     velocity
                 }
             ),
+        (0usize..9, 0usize..9, 0usize..20).prop_map(|(track, scene, note)| Command::NoteRemove {
+            track,
+            scene,
+            note
+        }),
         (0usize..9, 0usize..9).prop_map(|(track, scene)| Command::NotesClear { track, scene }),
         (0usize..9).prop_map(|track| Command::TrackStop { track }),
         name.prop_map(|name| Command::SceneAdd { name }),

@@ -5,6 +5,7 @@ use serde::{Deserialize, Serialize};
 // (`aoto-cli` が `clap::Subcommand` として flatten している)。
 // doc コメントにすると CLI の --help 冒頭に出てしまうので通常コメントにしている。
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
 #[cfg_attr(feature = "cli", derive(clap::Subcommand))]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Command {
@@ -52,6 +53,12 @@ pub enum Command {
         #[serde(default = "default_velocity")]
         #[cfg_attr(feature = "cli", arg(default_value_t = 100))]
         velocity: u8,
+    },
+    /// クリップのノートを 1 つ消す。note はクリップ内の番号 (1 始まり、`show` の並び順)
+    NoteRemove {
+        track: usize,
+        scene: usize,
+        note: usize,
     },
     /// クリップのノートをすべて消す
     NotesClear { track: usize, scene: usize },
