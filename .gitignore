@@ -1,0 +1,6 @@
+target/
+node_modules/
+dist/
+*.aoto
+.DS_Store
+apps/desktop/src-tauri/gen/
