@@ -12,6 +12,7 @@ pub const MAX_NOTES_PER_CLIP: usize = 4096;
 pub const DEFAULT_CLIP_BEATS: f64 = 4.0;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
 pub struct Note {
     /// MIDI ノート番号 (0..=127)
     pub pitch: u8,
@@ -24,6 +25,7 @@ pub struct Note {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
 pub struct Clip {
     pub name: String,
     /// ループの長さ (拍)
@@ -42,6 +44,7 @@ impl Clip {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
 pub struct Track {
     pub name: String,
     pub gain_db: f32,
@@ -54,11 +57,13 @@ pub struct Track {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
 pub struct Scene {
     pub name: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
 pub struct Project {
     pub tempo: f64,
     pub tracks: Vec<Track>,

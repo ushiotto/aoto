@@ -5,6 +5,7 @@ use serde::{Deserialize, Serialize};
 // (`aoto-cli` が `clap::Subcommand` として flatten している)。
 // doc コメントにすると CLI の --help 冒頭に出てしまうので通常コメントにしている。
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
 #[cfg_attr(feature = "cli", derive(clap::Subcommand))]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Command {

@@ -1,0 +1,10 @@
+#!/bin/sh
+# main への直接 push を止める。変更は必ずプルリクエストと CI を通す。
+# 有効化: git config core.hooksPath .githooks
+while read -r _local_ref _local_sha remote_ref _remote_sha; do
+  if [ "$remote_ref" = "refs/heads/main" ]; then
+    echo "main への直接 push は禁止です。ブランチを切ってプルリクエストを作ってください。" >&2
+    exit 1
+  fi
+done
+exit 0
