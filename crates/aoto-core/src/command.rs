@@ -1,0 +1,61 @@
+use serde::{Deserialize, Serialize};
+
+// 状態を変える唯一の手段。トラック番号・シーン番号はすべて 1 始まり。
+// ここに variant を足すと CLI のサブコマンドにも自動で現れる
+// (`aoto-cli` が `clap::Subcommand` として flatten している)。
+// doc コメントにすると CLI の --help 冒頭に出てしまうので通常コメントにしている。
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "cli", derive(clap::Subcommand))]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum Command {
+    /// トラックを末尾に追加する
+    TrackAdd { name: String },
+    /// トラックを削除する
+    TrackRemove { track: usize },
+    /// トラック名を変える
+    TrackRename { track: usize, name: String },
+    /// トラックのゲインを dB で設定する (0 dB 超えも可)
+    TrackSetGain {
+        track: usize,
+        #[cfg_attr(feature = "cli", arg(allow_negative_numbers = true))]
+        db: f32,
+    },
+    /// トラックの再生を止める
+    TrackStop { track: usize },
+    /// シーンを末尾に追加する
+    SceneAdd { name: String },
+    /// シーンを起動する (その行にクリップがないトラックは停止)
+    SceneLaunch { scene: usize },
+    /// スロットにクリップを置く (既存のクリップは置き換え)
+    ClipSet {
+        track: usize,
+        scene: usize,
+        name: String,
+    },
+    /// スロットを空にする
+    ClipClear { track: usize, scene: usize },
+    /// クリップを再生する
+    ClipLaunch { track: usize, scene: usize },
+    /// テンポを BPM で設定する
+    TempoSet { bpm: f64 },
+    /// 直前の変更を取り消す
+    Undo,
+    /// 取り消した変更をやり直す
+    Redo,
+}
+
+#[derive(Debug, Clone, PartialEq, thiserror::Error)]
+pub enum CommandError {
+    #[error("track {0} does not exist")]
+    NoSuchTrack(usize),
+    #[error("scene {0} does not exist")]
+    NoSuchScene(usize),
+    #[error("slot track {track} / scene {scene} is empty")]
+    EmptySlot { track: usize, scene: usize },
+    #[error("invalid value: {0}")]
+    InvalidValue(String),
+    #[error("nothing to undo")]
+    NothingToUndo,
+    #[error("nothing to redo")]
+    NothingToRedo,
+}

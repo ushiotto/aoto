@@ -1,0 +1,211 @@
+/* Blueprint テーマ: グレー寄りの青みの白 (Frost) + 濃紺の線 + コバルト青。角丸なし、等幅。 */
+:root {
+  --bg: #e6ecf5;
+  --panel: #f1f4f9;
+  --panel2: #d2dbea;
+  --ink: #0a1440;
+  --dim: #3f4a72;
+  --accent: #0038ff;
+  --on-accent: #ffffff;
+  --clip: rgba(0, 56, 255, 0.1);
+  --warn: #ff7a1a;
+  --bw: 1.5px;
+  --gap: 4px;
+  font-family: "JetBrains Mono", ui-monospace, "SF Mono", Menlo, monospace;
+  font-size: 12px;
+  color: var(--ink);
+  background: var(--bg);
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+  margin: 0;
+}
+
+body {
+  user-select: none;
+  -webkit-user-select: none;
+  cursor: default;
+}
+
+button {
+  font: inherit;
+  color: inherit;
+  text-transform: uppercase;
+  background: var(--panel);
+  border: var(--bw) solid var(--ink);
+  border-radius: 0;
+  padding: 0 10px;
+  height: 30px;
+  cursor: pointer;
+}
+
+button:active {
+  background: var(--panel2);
+}
+
+.dim {
+  color: var(--dim);
+}
+
+.error {
+  color: #a32100;
+  font-weight: 700;
+}
+
+.loading {
+  padding: 24px;
+}
+
+.app {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+}
+
+.bar {
+  height: 52px;
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 16px;
+  background: var(--panel);
+  border-bottom: var(--bw) solid var(--ink);
+}
+
+.bar h1 {
+  margin: 0 16px 0 0;
+  font-size: 19px;
+  letter-spacing: -0.02em;
+}
+
+.tempo {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.tempo strong {
+  font-size: 17px;
+}
+
+.spacer {
+  flex: 1;
+}
+
+.session {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  gap: var(--gap);
+  padding: 12px;
+  overflow-x: auto;
+}
+
+.column {
+  flex: 1;
+  min-width: 120px;
+  display: flex;
+  flex-direction: column;
+  gap: var(--gap);
+}
+
+.column.scenes {
+  flex: none;
+  width: 130px;
+}
+
+.head {
+  height: 30px;
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 10px;
+  font-weight: 700;
+  text-transform: uppercase;
+  background: var(--panel);
+  border: var(--bw) solid var(--ink);
+}
+
+.head.plain {
+  background: none;
+  border-color: transparent;
+  color: var(--dim);
+}
+
+.slots {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--gap);
+}
+
+.clip,
+.scene {
+  flex: 1;
+  min-height: 0;
+  max-height: 72px;
+  height: auto;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 11px;
+  text-align: left;
+  overflow: hidden;
+  white-space: nowrap;
+}
+
+.clip {
+  background: var(--clip);
+}
+
+.clip.empty {
+  background: var(--panel2);
+}
+
+.clip.playing {
+  background: var(--accent);
+  color: var(--on-accent);
+  font-weight: 700;
+}
+
+.scene {
+  justify-content: space-between;
+  font-weight: 700;
+}
+
+.strip {
+  height: 56px;
+  flex: none;
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  padding: 10px;
+  background: var(--panel);
+  border: var(--bw) solid var(--ink);
+}
+
+.strip strong {
+  font-size: 15px;
+}
+
+.status {
+  height: 30px;
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 0 16px;
+  font-size: 11px;
+  background: var(--panel2);
+  border-top: var(--bw) solid var(--ink);
+}

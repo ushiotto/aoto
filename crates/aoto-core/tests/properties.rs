@@ -1,0 +1,87 @@
+//! ランダムなコマンド列で、コアが守るべき性質を検査する。
+
+use aoto_core::{Command, Project, Session};
+use proptest::prelude::*;
+
+fn edit() -> impl Strategy<Value = Command> {
+    let name = "[a-z]{1,6}";
+    prop_oneof![
+        name.prop_map(|name| Command::TrackAdd { name }),
+        (0usize..9).prop_map(|track| Command::TrackRemove { track }),
+        (0usize..9, name).prop_map(|(track, name)| Command::TrackRename { track, name }),
+        (0usize..9, -80.0f32..30.0).prop_map(|(track, db)| Command::TrackSetGain { track, db }),
+        (0usize..9).prop_map(|track| Command::TrackStop { track }),
+        name.prop_map(|name| Command::SceneAdd { name }),
+        (0usize..9).prop_map(|scene| Command::SceneLaunch { scene }),
+        (0usize..9, 0usize..9, name).prop_map(|(track, scene, name)| Command::ClipSet {
+            track,
+            scene,
+            name
+        }),
+        (0usize..9, 0usize..9).prop_map(|(track, scene)| Command::ClipClear { track, scene }),
+        (0usize..9, 0usize..9).prop_map(|(track, scene)| Command::ClipLaunch { track, scene }),
+        (0.0f64..1200.0).prop_map(|bpm| Command::TempoSet { bpm }),
+    ]
+}
+
+fn any_command() -> impl Strategy<Value = Command> {
+    prop_oneof![8 => edit(), 1 => Just(Command::Undo), 1 => Just(Command::Redo)]
+}
+
+fn assert_consistent(p: &Project) {
+    for t in &p.tracks {
+        assert_eq!(t.clips.len(), p.scenes.len());
+        if let Some(scene) = t.playing {
+            assert!(t.clips[scene - 1].is_some(), "playing an empty slot");
+        }
+    }
+}
+
+proptest! {
+    #[test]
+    fn undo_restores_every_previous_state(cmds in prop::collection::vec(edit(), 0..40)) {
+        let mut s = Session::new(Project::demo());
+        let mut history = vec![s.project.clone()];
+        for c in &cmds {
+            if s.dispatch(c).is_ok() {
+                history.push(s.project.clone());
+            }
+        }
+        for expected in history.iter().rev().skip(1) {
+            s.dispatch(&Command::Undo).expect("undo");
+            prop_assert_eq!(&s.project, expected);
+        }
+        prop_assert!(s.dispatch(&Command::Undo).is_err());
+        for expected in history.iter().skip(1) {
+            s.dispatch(&Command::Redo).expect("redo");
+            prop_assert_eq!(&s.project, expected);
+        }
+    }
+
+    #[test]
+    fn state_stays_consistent_and_failures_change_nothing(
+        cmds in prop::collection::vec(any_command(), 0..60)
+    ) {
+        let mut s = Session::new(Project::demo());
+        for c in &cmds {
+            let before = s.clone();
+            if s.dispatch(c).is_err() {
+                prop_assert_eq!(&s, &before);
+            }
+            assert_consistent(&s.project);
+        }
+    }
+
+    #[test]
+    fn commands_and_sessions_survive_json(cmds in prop::collection::vec(any_command(), 0..30)) {
+        let mut s = Session::new(Project::demo());
+        for c in &cmds {
+            let json = serde_json::to_string(c).expect("serialize");
+            let back: Command = serde_json::from_str(&json).expect("deserialize");
+            let _ = s.dispatch(&back);
+        }
+        let json = serde_json::to_string(&s).expect("serialize");
+        let back: Session = serde_json::from_str(&json).expect("deserialize");
+        prop_assert_eq!(back, s);
+    }
+}
