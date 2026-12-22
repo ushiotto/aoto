@@ -8,7 +8,10 @@
 - `crates/aoto-core` — プロジェクト状態、`Command`、Undo/Redo。I/O も UI も持たない。
 - `crates/aoto-engine` — 音声エンジン。`Engine::render` がプロジェクトから音を作る。内蔵音源 (ノコギリ波・キック・ハット)、歪み (フォルド・ハードクリップ・ビットクラッシャー)、フィルター。
   トラックごとの状態 (フィルターなど) は `MAX_TRACKS` ぶんを最初に確保する。
+- `crates/aoto-file` — プロジェクトファイル (`.aoto` = `Session` の JSON、Undo 履歴つき) の読み書きと、
+  アプリが開いている 1 つのプロジェクト (`Document`: ファイルの場所と未保存の有無)。
 - `crates/aoto-ipc` — 起動中のアプリと CLI をつなぐ Unix ソケット (1 行 1 JSON)。
+  コマンドのほかに、新規・開く・保存 (`aoto --live new / open / save`) もここを通る。
 - `crates/aoto-cli` — `aoto` バイナリ。サブコマンドは `Command` を flatten したもの。出力は JSON。
 - `apps/desktop` — React フロントエンド。`src-tauri` が Tauri 側。
 

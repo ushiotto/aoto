@@ -1,6 +1,16 @@
 import { useCallback, useEffect, useState, type ReactNode } from "react";
-import { dispatch, getProject, onExternalChange } from "./api";
-import { toCli } from "./cli";
+import {
+  confirmDiscard,
+  dispatch,
+  file,
+  getView,
+  onExternalChange,
+  pickFileToOpen,
+  pickFileToSave,
+  type FileRequest,
+  type View,
+} from "./api";
+import { fileName, requestToCli, toCli } from "./cli";
 import { PianoRoll } from "./PianoRoll";
 import { formatHz, stepBits, stepCutoff, stepRate, stepResonance } from "./sound";
 import type { Command, Distortion, Filter, Instrument, Project } from "./types";
@@ -52,16 +62,19 @@ interface LastRun {
 }
 
 export function App() {
-  const [project, setProject] = useState<Project | null>(null);
+  const [view, setView] = useState<View | null>(null);
   const [last, setLast] = useState<LastRun>({ line: "aoto show" });
   /** ピアノロールで開いているクリップ (番号は 1 始まり)。画面だけの状態。 */
   const [selected, setSelected] = useState<{ track: number; scene: number } | null>(null);
+  const project: Project | null = view?.project ?? null;
 
   useEffect(() => {
-    getProject().then(setProject, (e) => setLast({ line: "aoto show", error: String(e) }));
-    return onExternalChange(({ project, command }) => {
-      setProject(project);
-      setLast({ line: toCli(command), external: true });
+    getView().then(setView, (e) => setLast({ line: "aoto show", error: String(e) }));
+    return onExternalChange(({ view, request }) => {
+      setView(view);
+      // 別のプロジェクトに替わったら、前のプロジェクトで開いていたクリップは閉じる。
+      if (request.op === "new" || request.op === "open") setSelected(null);
+      setLast({ line: requestToCli(request), external: true });
     });
   }, []);
 
@@ -69,14 +82,56 @@ export function App() {
     const line = toCli(command);
     dispatch(command).then(
       (next) => {
-        setProject(next);
+        setView(next);
         setLast({ line });
       },
       (e) => setLast({ line, error: String(e) }),
     );
   }, []);
 
-  if (!project) return <div className="loading">{last.error ?? "loading…"}</div>;
+  /** 新規・開く・保存。CLI の `aoto --live new / open / save` と同じ操作。 */
+  const runFile = useCallback(async (kind: "new" | "open" | "save" | "save_as") => {
+    let line = "aoto --live";
+    try {
+      const current = await getView();
+      if ((kind === "new" || kind === "open") && current.dirty && !(await confirmDiscard())) return;
+      let request: FileRequest;
+      if (kind === "new") {
+        request = { op: "new" };
+      } else if (kind === "open") {
+        const path = await pickFileToOpen();
+        if (path === null) return;
+        request = { op: "open", path };
+      } else if (kind === "save" && current.path !== null) {
+        request = { op: "save", path: null };
+      } else {
+        const path = await pickFileToSave(current.path);
+        if (path === null) return;
+        request = { op: "save", path };
+      }
+      line = requestToCli(request);
+      setView(await file(request));
+      if (request.op !== "save") setSelected(null);
+      setLast({ line });
+    } catch (e) {
+      setLast({ line, error: String(e) });
+    }
+  }, []);
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (!e.metaKey || e.altKey || e.ctrlKey) return;
+      const key = e.key.toLowerCase();
+      if (key === "s") void runFile(e.shiftKey ? "save_as" : "save");
+      else if (key === "o" && !e.shiftKey) void runFile("open");
+      else return;
+      e.preventDefault();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [runFile]);
+
+  if (!view || !project) return <div className="loading">{last.error ?? "loading…"}</div>;
 
   return (
     <div className="app">
@@ -92,6 +147,24 @@ export function App() {
             ＋
           </button>
         </div>
+        <div className="file" title={view.path ?? "まだ保存していないプロジェクト"}>
+          <strong>{view.path === null ? "未保存" : fileName(view.path)}</strong>
+          {view.dirty && (
+            <span className="unsaved" aria-label="保存していない変更があります">
+              ●
+            </span>
+          )}
+        </div>
+        <button onClick={() => void runFile("new")}>New</button>
+        <button title="⌘O" onClick={() => void runFile("open")}>
+          Open
+        </button>
+        <button title="⌘S" onClick={() => void runFile("save")}>
+          Save
+        </button>
+        <button title="⇧⌘S" onClick={() => void runFile("save_as")}>
+          Save As
+        </button>
         <div className="spacer" />
         <button onClick={() => run({ type: "undo" })}>Undo</button>
         <button onClick={() => run({ type: "redo" })}>Redo</button>

@@ -4,7 +4,7 @@
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-use aoto_core::{Command, Project, Session};
+use aoto_core::{Command, Project};
 use aoto_engine::{analyze, render_offline, Stats};
 use aoto_ipc::{Request, Response};
 use clap::{Parser, Subcommand};
@@ -36,16 +36,20 @@ enum Action {
         #[arg(long, default_value_t = 48_000)]
         sample_rate: u32,
     },
+    /// (--live のみ) 起動中のアプリを空のプロジェクトにする。保存していない変更は捨てる
+    New,
+    /// (--live のみ) 起動中のアプリでプロジェクトファイルを開く。保存していない変更は捨てる
+    Open {
+        /// 開く .aoto
+        path: PathBuf,
+    },
+    /// (--live のみ) 起動中のアプリのプロジェクトを保存する
+    Save {
+        /// 保存先の .aoto。省略すると、いま開いているファイルに上書きする
+        path: Option<PathBuf>,
+    },
     #[command(flatten)]
     Command(Command),
-}
-
-fn load(path: &Path) -> Result<Session, String> {
-    match std::fs::read_to_string(path) {
-        Ok(text) => serde_json::from_str(&text).map_err(|e| format!("{}: {e}", path.display())),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Session::default()),
-        Err(e) => Err(format!("{}: {e}", path.display())),
-    }
 }
 
 const MAX_RENDER_SECONDS: f64 = 600.0;
@@ -109,13 +113,26 @@ fn run(cli: &Cli) -> Result<String, String> {
 
 /// プロジェクトファイルに対して実行する。
 fn run_file(path: &Path, action: &Action) -> Result<Project, String> {
-    let mut session = load(path)?;
+    if matches!(
+        action,
+        Action::New | Action::Open { .. } | Action::Save { .. }
+    ) {
+        return Err(
+            "new / open / save act on the running app: add --live (without it, every command already reads and writes --project)"
+                .to_owned(),
+        );
+    }
+    let mut session = aoto_file::load_or_default(path)?;
     if let Action::Command(command) = action {
         session.dispatch(command).map_err(|e| e.to_string())?;
-        let text = serde_json::to_string(&session).map_err(|e| e.to_string())?;
-        std::fs::write(path, text).map_err(|e| format!("{}: {e}", path.display()))?;
+        aoto_file::save(path, &session)?;
     }
     Ok(session.project)
+}
+
+/// アプリは別の場所で動いているので、相対パスはここ (CLI を実行した場所) を基準に直して渡す。
+fn absolute(path: &Path) -> Result<PathBuf, String> {
+    std::path::absolute(path).map_err(|e| format!("{}: {e}", path.display()))
 }
 
 /// 起動中のアプリに対して実行する。画面と音にそのまま反映される。
@@ -125,6 +142,13 @@ fn run_live(action: &Action) -> Result<Project, String> {
             command: command.clone(),
         },
         Action::Show | Action::Render { .. } => Request::Show,
+        Action::New => Request::New,
+        Action::Open { path } => Request::Open {
+            path: absolute(path)?,
+        },
+        Action::Save { path } => Request::Save {
+            path: path.as_deref().map(absolute).transpose()?,
+        },
     };
     let path = aoto_ipc::socket_path();
     match aoto_ipc::send(&path, &request) {
@@ -191,6 +215,28 @@ mod tests {
             })
         );
         assert_eq!(parse(&["undo"]), Action::Command(Command::Undo));
+    }
+
+    #[test]
+    fn file_actions_need_the_running_app() {
+        assert_eq!(parse(&["save"]), Action::Save { path: None });
+        assert_eq!(
+            parse(&["open", "song.aoto"]),
+            Action::Open {
+                path: PathBuf::from("song.aoto")
+            }
+        );
+        let path = std::env::temp_dir().join(format!("aoto-nolive-{}.aoto", std::process::id()));
+        for args in [&["new"][..], &["save", "x.aoto"], &["open", "x.aoto"]] {
+            let cli = Cli {
+                project: path.clone(),
+                live: false,
+                action: parse(args),
+            };
+            let error = run(&cli).expect_err("needs --live");
+            assert!(error.contains("--live"), "{error}");
+        }
+        assert!(!path.exists());
     }
 
     #[test]

@@ -21,6 +21,9 @@ fn start(tag: &str) -> PathBuf {
                 Ok(()) => Response::Ok(s.project.clone()),
                 Err(e) => Response::Error(e.to_string()),
             },
+            Request::New | Request::Open { .. } | Request::Save { .. } => {
+                Response::Error("no files in this test".to_owned())
+            }
         }
     })
     .expect("serve");

@@ -235,6 +235,13 @@ impl Project {
         }
     }
 
+    /// すべてのトラックの再生を止める。ファイルを開いた直後に鳴り出さないようにするためのもの。
+    pub fn stop_all(&mut self) {
+        for t in &mut self.tracks {
+            t.playing = None;
+        }
+    }
+
     fn track_mut(&mut self, track: usize) -> Result<&mut Track, CommandError> {
         track
             .checked_sub(1)

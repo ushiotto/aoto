@@ -96,6 +96,25 @@ button:active {
   font-size: 17px;
 }
 
+/* 開いているファイルの名前。● は保存していない変更があるしるし。 */
+.file {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 260px;
+  margin-left: 16px;
+}
+
+.file strong {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.unsaved {
+  color: var(--warn);
+}
+
 .spacer {
   flex: 1;
 }

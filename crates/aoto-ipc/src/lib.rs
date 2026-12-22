@@ -21,6 +21,12 @@ pub enum Request {
     Show,
     /// コマンドを実行し、変更後のプロジェクトを返す
     Dispatch { command: Command },
+    /// 空のプロジェクトにする (保存していない変更は捨てる)
+    New,
+    /// プロジェクトファイルを開く (保存していない変更は捨てる)。再生は止まった状態で開く
+    Open { path: PathBuf },
+    /// プロジェクトファイルに保存する。`path` がなければ、いま開いているファイルに上書きする
+    Save { path: Option<PathBuf> },
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
