@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { dispatch, getProject, onExternalChange } from "./api";
 import { toCli } from "./cli";
+import { PianoRoll } from "./PianoRoll";
 import type { Command, Project } from "./types";
 
 interface LastRun {
@@ -13,6 +14,8 @@ interface LastRun {
 export function App() {
   const [project, setProject] = useState<Project | null>(null);
   const [last, setLast] = useState<LastRun>({ line: "aoto show" });
+  /** ピアノロールで開いているクリップ (番号は 1 始まり)。画面だけの状態。 */
+  const [selected, setSelected] = useState<{ track: number; scene: number } | null>(null);
 
   useEffect(() => {
     getProject().then(setProject, (e) => setLast({ line: "aoto show", error: String(e) }));
@@ -70,18 +73,25 @@ export function App() {
             <div className="slots">
               {track.clips.map((clip, si) => {
                 const playing = track.playing === si + 1;
+                const isSelected = selected?.track === ti + 1 && selected.scene === si + 1;
+                const at = { track: ti + 1, scene: si + 1 };
                 return (
                   <button
                     key={si}
-                    className={clip ? (playing ? "clip playing" : "clip") : "clip empty"}
+                    className={`clip${clip ? "" : " empty"}${playing ? " playing" : ""}${isSelected ? " selected" : ""}`}
                     aria-label={`${track.name} シーン${si + 1} ${clip?.name ?? "空"}`}
-                    onClick={() =>
-                      run(
-                        clip
-                          ? { type: "clip_launch", track: ti + 1, scene: si + 1 }
-                          : { type: "track_stop", track: ti + 1 },
-                      )
-                    }
+                    title={clip ? "クリックで再生して開く" : "クリックで停止。停止中なら新しいクリップを作る"}
+                    onClick={() => {
+                      if (clip) {
+                        setSelected(at);
+                        run({ type: "clip_launch", ...at });
+                      } else if (track.playing !== null) {
+                        run({ type: "track_stop", track: ti + 1 });
+                      } else {
+                        setSelected(at);
+                        run({ type: "clip_set", ...at, name: `Clip ${si + 1}` });
+                      }
+                    }}
                   >
                     {clip && <span aria-hidden="true">▶</span>}
                     {clip?.name}
@@ -140,6 +150,8 @@ export function App() {
           </div>
         </section>
       </main>
+
+      <PianoRoll project={project} selected={selected} run={run} />
 
       <footer className="status">
         <span className="dim">CLI</span>
