@@ -24,8 +24,8 @@ jobs:
           components: rustfmt, clippy
       - uses: Swatinem/rust-cache@v2
       - run: cargo fmt --all --check
-      - run: cargo clippy -p aoto-core -p aoto-engine -p aoto-ipc -p aoto-cli --all-targets -- -D warnings
-      - run: cargo test -p aoto-core -p aoto-engine -p aoto-ipc -p aoto-cli
+      - run: cargo clippy -p aoto-core -p aoto-engine -p aoto-file -p aoto-ipc -p aoto-cli --all-targets -- -D warnings
+      - run: cargo test -p aoto-core -p aoto-engine -p aoto-file -p aoto-ipc -p aoto-cli
       - name: TypeScript の型が Rust と一致しているか
         run: |
           ./scripts/gen-types.sh
