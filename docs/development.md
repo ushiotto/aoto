@@ -56,6 +56,9 @@ CI (`.github/workflows/ci.yml`) は同じスクリプトをジョブごとに呼
 | 失敗したコマンドは状態を一切変えない | 同 `state_stays_consistent_and_failures_change_nothing` | 3 |
 | Undo で前の状態に戻る / JSON を往復できる | 同 `undo_restores_every_previous_state` / `commands_and_sessions_survive_json` | 3 |
 | 番号は 1 始まり | 同 `numbers_are_one_based_so_zero_is_never_valid` / `number_one_is_the_first_and_the_count_is_the_last` | 3 |
+| ファイルの形を変えたら版を上げる (手順と見本を足す)。古いファイルは開け続ける | `aoto-file/tests/format.rs` (見本が読めなくなる / `every_version_has_a_fixture`) | 3 |
+| 手順は版 0 から抜けなく並ぶ | `aoto-file/src/migrations/mod.rs` の `the_chain_has_no_gap` | 3 |
+| 新しい版のファイルを開かない。知らない項目を読み飛ばさない | `aoto-file/tests/format.rs` | 3 |
 | `Engine::render` はメモリ確保をしない | `aoto-engine/tests/realtime.rs` | 3 |
 | ブロックの切り方で出力が変わらない | `aoto-engine/tests/render.rs` の `output_does_not_depend_on_block_size` | 3 |
 | 0 dB を超える音を勝手に止めない | 同 `gain_can_push_past_0db_and_nothing_limits_it` ほか | 3 |
@@ -79,8 +82,10 @@ CI (`.github/workflows/ci.yml`) は同じスクリプトをジョブごとに呼
 
 例: トラックのパンを設定する `TrackSetPan`。
 
-1. **状態** — `crates/aoto-core/src/project.rs` の `Track` に項目を足す。
-   古いプロジェクトファイルにはない項目なので `#[serde(default)]` を付け、`Track::new` にも既定値を書く。
+1. **状態** — `crates/aoto-core/src/project.rs` の `Track` に項目を足し、`Track::new` に既定値を書く。
+   保存したファイルの形が変わるので、ファイルの版を上げる: `crates/aoto-file/src/migrations/` に、
+   古いファイルへその項目を既定値で書き込む手順を足し、新しい版の見本を `crates/aoto-file/tests/fixtures/` に足す
+   (やり方は `migrations/mod.rs` の先頭。足さないと、いまの版の見本が「項目が足りない」で読めなくなり、テストが落ちる)。
 2. **Command** — `crates/aoto-core/src/command.rs` の `Command` に variant を足す。
    上に書いた `///` が CLI のヘルプになる。番号は 1 始まり。
 3. **適用** — `Project::apply` に腕を足す (足さないとコンパイルが通らない)。

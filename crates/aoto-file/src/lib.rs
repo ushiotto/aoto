@@ -1,8 +1,12 @@
 //! プロジェクトファイル (`.aoto`) の読み書き。CLI のファイルモードとアプリが同じ形式を使う。
 //!
-//! 中身は [`Session`] (プロジェクト + Undo/Redo 履歴) の JSON。
+//! 中身は、版つきの封筒に入った [`Session`] (プロジェクト + Undo/Redo 履歴) の JSON ([`format`])。
 //! 履歴ごと保存するので、開き直しても Undo できる。
+//! 古い版のファイルは、読むときにいまの版まで上げる ([`migrations`])。保存はいつもいまの版で書く。
 
+pub mod format;
+pub mod migrations;
+mod unique;
 pub mod validation;
 
 use std::io::Read;
@@ -10,6 +14,7 @@ use std::path::{Path, PathBuf};
 
 use aoto_core::{Command, CommandError, Session};
 
+pub use format::{FormatError, CURRENT_VERSION};
 pub use validation::{InvalidFile, MAX_FILE_BYTES};
 
 /// 読み書きの失敗。表示するとファイル名つきの文になる。
@@ -20,11 +25,8 @@ pub enum FileError {
         path: PathBuf,
         source: std::io::Error,
     },
-    #[error("{}: not an aoto project ({source})", path.display())]
-    NotAProject {
-        path: PathBuf,
-        source: serde_json::Error,
-    },
+    #[error("{}: {source}", path.display())]
+    Format { path: PathBuf, source: FormatError },
     #[error("{}: {source}", path.display())]
     Invalid { path: PathBuf, source: InvalidFile },
     #[error("{}: not a file name", path.display())]
@@ -43,6 +45,13 @@ impl FileError {
         }
     }
 
+    fn format(path: &Path) -> impl FnOnce(FormatError) -> Self + '_ {
+        |source| Self::Format {
+            path: path.to_owned(),
+            source,
+        }
+    }
+
     fn invalid(path: &Path) -> impl FnOnce(InvalidFile) -> Self + '_ {
         |source| Self::Invalid {
             path: path.to_owned(),
@@ -51,19 +60,16 @@ impl FileError {
     }
 }
 
-/// プロジェクトファイルを読む。コマンドでは作れない中身のファイルは断る ([`validation`])。
+/// プロジェクトファイルを読む。古い版のファイルは、いまの版まで上げて読む ([`format::decode`])。
+/// コマンドでは作れない中身のファイルは断る ([`validation`])。ファイルそのものは書き換えない。
 ///
 /// # Errors
 ///
 /// ファイルが読めないとき、大きすぎるとき、中身が aoto のプロジェクトでないとき、
-/// プロジェクトや履歴にコマンドでは作れない値があるとき。
+/// いまの aoto より新しい版のとき、プロジェクトや履歴にコマンドでは作れない値があるとき。
 pub fn load(path: &Path) -> Result<Session, FileError> {
     let text = read_within_limit(path)?;
-    let session: Session =
-        serde_json::from_str(&text).map_err(|source| FileError::NotAProject {
-            path: path.to_owned(),
-            source,
-        })?;
+    let session = format::decode(&text).map_err(FileError::format(path))?;
     validation::validate(&session).map_err(FileError::invalid(path))?;
     Ok(session)
 }
@@ -95,14 +101,14 @@ pub fn load_or_default(path: &Path) -> Result<Session, FileError> {
     }
 }
 
-/// 保存する。途中で失敗しても元のファイルを壊さないよう、隣に書いてから置き換える。
+/// いまの版 ([`CURRENT_VERSION`]) で保存する。途中で失敗しても元のファイルを壊さないよう、隣に書いてから置き換える。
 ///
 /// # Errors
 ///
 /// `path` がファイル名で終わっていないとき、書き込めないとき、[`load`] が読める大きさを超えるとき。
 /// 元のファイルはそのまま残る。
 pub fn save(path: &Path, session: &Session) -> Result<(), FileError> {
-    let text = serde_json::to_string(session).map_err(FileError::Encode)?;
+    let text = format::encode(session).map_err(FileError::Encode)?;
     // 開き直せないファイルは作らない。
     validation::check_size(text.len() as u64).map_err(FileError::invalid(path))?;
     let name = path.file_name().ok_or_else(|| FileError::NotAFileName {

@@ -16,10 +16,13 @@ proptest! {
         for c in &cmds {
             let _ = s.dispatch(c);
         }
-        let json = serde_json::to_string(&s).expect("serialize");
-        let loaded: Session = serde_json::from_str(&json).expect("deserialize");
+        let text = aoto_file::format::encode(&s).expect("encode");
+        let loaded = aoto_file::format::decode(&text).expect("decode");
         prop_assert_eq!(aoto_file::validation::validate(&loaded), Ok(()));
         prop_assert_eq!(&loaded, &s);
+        // 封筒ができる前のファイルは、裸の Session だった。その形でも同じものが読める。
+        let legacy = serde_json::to_string(&s).expect("serialize");
+        prop_assert_eq!(&aoto_file::format::decode(&legacy).expect("version 0"), &s);
 
         let mut engine = aoto_engine::Engine::new(48_000);
         let mut out = [0.0f32; 256];
