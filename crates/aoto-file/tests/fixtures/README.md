@@ -15,10 +15,19 @@
 | `v3-early.aoto` / `v3-history.aoto` | 版 3 (再生の状態をファイルから外した) にした最初の `aoto` で、同じスクリプトを実行。Undo 13 / 32、Redo 2 |
 | `v4-early.aoto` / `v4-history.aoto` | 版 4 (履歴を、プロジェクトの写しから変更の並びにした) にした最初の `aoto` で、同じスクリプトを実行。版 3 までの見本を上げた結果が、これと位置の番号まで一致する。大きさは版 3 の 8.1 KB / 33 KB に対して 4.2 KB / 10 KB |
 
+| `v5-early.aoto` / `v5-history.aoto` | 版 5 (トラックの音作りの項目を、デバイスチェーンにした) にした最初の `aoto` で、同じスクリプトを実行 (音作りの行は `device-set-param` になった。下)。版 4 までの見本を上げた結果は、これと ID の振り方だけが違う |
+
 版 2 までのスクリプトには、`tempo-set` のあとに `scene-launch` (early は `1`、history は `3`) の行があった。
 版 3 からは、プロジェクトファイルに対する起動は断られる (ファイルは何が鳴っているかを持たない) ので、その行は外してある。
 版 2 までの見本を上げると、`playing` と、起動だけを記録していた履歴 1 つが外れて、版 3 の見本と同じプロジェクト・履歴・ID になる。
 revision だけは、版 2 までが数えていた起動 1 つぶん大きい (`tests/format.rs` の `LAUNCHES_IN_THE_OLD_SCRIPTS`)。
+
+版 4 までのスクリプトは、音作りを `track-set-gain 1 -3` のようなトラックのコマンドで書いていた。版 5 でそのコマンドはなくなり、
+同じ値をデバイスのパラメータとして設定する (`device-set-param 1 5 gain_db -3`: トラック 1 の 5 番めのデバイス = 音量)。
+設定する値と順は前と同じなので、履歴の段の数も位置の番号も変わらない。違うのは ID だけ: 版 5 からの aoto は、トラックを足すときに
+デバイスの ID も配る (トラックのすぐあとの 5 つ)。版 4 までの見本を上げたときは、すでにある ID を動かさずに、デバイスの ID を
+`next_id` から足す (`src/migrations/v4_to_v5.rs`)。`tests/format.rs` は、ID を現れた順に振り直して比べる (`LAST_VERSION_BEFORE_DEVICES`)。
+版 4 の見本を上げた音が、版 4 の aoto が鳴らした音と 1 ビットも違わないことは、`aoto-harness/tests/legacy_audio.rs` が確かめる。
 
 ```sh
 AOTO=target/debug/aoto OUT=/tmp/v3-history.aoto sh crates/aoto-file/tests/fixtures/history.sh
