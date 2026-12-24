@@ -36,7 +36,7 @@ fn assert_consistent(p: &Project) {
 proptest! {
     #[test]
     fn undo_restores_every_previous_state(cmds in prop::collection::vec(edit(), 0..40)) {
-        let mut s = Session::new(Project::demo());
+        let mut s = Session::demo();
         let mut history = vec![s.project().clone()];
         for c in &cmds {
             if s.dispatch(c).is_ok() {
@@ -58,7 +58,7 @@ proptest! {
     fn state_stays_consistent_and_failures_change_nothing(
         cmds in prop::collection::vec(any_command(), 0..60)
     ) {
-        let mut s = Session::new(Project::demo());
+        let mut s = Session::demo();
         for c in &cmds {
             let before = s.clone();
             if s.dispatch(c).is_err() {
@@ -70,7 +70,7 @@ proptest! {
 
     #[test]
     fn commands_and_sessions_survive_json(cmds in prop::collection::vec(any_command(), 0..30)) {
-        let mut s = Session::new(Project::demo());
+        let mut s = Session::demo();
         for c in &cmds {
             let json = serde_json::to_string(c).expect("serialize");
             let back: Command = serde_json::from_str(&json).expect("deserialize");
@@ -118,7 +118,7 @@ fn edit_generates_every_command() {
 
 #[test]
 fn numbers_are_one_based_so_zero_is_never_valid() {
-    let start = Session::new(Project::demo());
+    let start = Session::demo();
     let mut checked = BTreeSet::new();
     for command in samples(edit(), 4000) {
         let json = serde_json::to_value(&command).expect("serialize");
@@ -144,7 +144,7 @@ fn numbers_are_one_based_so_zero_is_never_valid() {
 #[test]
 fn number_one_is_the_first_and_the_count_is_the_last() {
     // デモは 6 トラック x 6 シーン。Kick / Intro (1, 1) には 4 つのノートがある。
-    let mut s = Session::new(Project::demo());
+    let mut s = Session::demo();
     let rename = |track: usize| Command::TrackRename {
         track: track.into(),
         name: "X".to_owned(),
@@ -227,7 +227,7 @@ fn project_files_from_before_sound_shaping_still_load() {
 
 #[test]
 fn notes_can_be_moved_resized_and_given_a_velocity() {
-    let mut s = Session::new(Project::demo());
+    let mut s = Session::demo();
     // デモの Bass / Drop は 8 個のノート (高さ 41、長さ 0.4)。
     for c in [
         Command::NoteMove {

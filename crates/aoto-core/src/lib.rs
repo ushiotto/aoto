@@ -11,8 +11,8 @@ mod time;
 
 pub use command::{Command, CommandError};
 pub use ids::{
-    ClipId, ClipRef, InvalidSelector, NoteId, NoteRef, Ref, Revision, SceneId, SceneRef, TrackId,
-    TrackRef, MAX_COUNTER,
+    ClipId, ClipRef, Generation, InvalidSelector, NoteId, NoteRef, Ref, Revision, SceneId,
+    SceneRef, TrackId, TrackRef, MAX_COUNTER,
 };
 pub use project::{
     Clip, Distortion, Filter, Instrument, InvalidProject, Location, Note, Project, Scene, Track,

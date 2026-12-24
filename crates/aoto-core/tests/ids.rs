@@ -118,7 +118,7 @@ fn samples<T>(strategy: impl Strategy<Value = T>, count: usize) -> Vec<T> {
 
 /// デモに、コマンドで作ったもの (デモの続きの ID を持つ) を足したセッション。
 fn busy_session() -> Session {
-    let mut s = Session::new(Project::demo());
+    let mut s = Session::demo();
     for c in [
         json!({"type": "track_add", "name": "New"}),
         json!({"type": "scene_add", "name": "Late"}),
@@ -435,7 +435,7 @@ fn the_id_translation_used_by_the_equivalence_test_covers_every_selector() {
 /// 監査 (#15) の「競合で別 note を編集」: 番号を持ったまま、先に別のノートが消されると、別のノートを動かしていた。
 #[test]
 fn a_note_held_by_id_survives_the_removal_of_an_earlier_note() {
-    let mut s = Session::new(Project::demo());
+    let mut s = Session::demo();
     // Bass / Drop (2, 3) のノートは、0.5 拍ごとに 8 個。
     let clip = s.project().tracks[1].clips[2].clone().expect("clip");
     let held = clip.notes[2].id;
@@ -487,7 +487,7 @@ fn a_note_held_by_id_survives_the_removal_of_an_earlier_note() {
 
 #[test]
 fn a_removed_track_keeps_its_id_through_undo_and_never_lends_it_out() {
-    let mut s = Session::new(Project::demo());
+    let mut s = Session::demo();
     let (kick, bass) = (s.project().tracks[0].id, s.project().tracks[1].id);
     let rename = |track: TrackRef| Command::TrackRename {
         track,
@@ -524,7 +524,7 @@ fn a_removed_track_keeps_its_id_through_undo_and_never_lends_it_out() {
 
 #[test]
 fn a_replaced_clip_gets_a_new_id_and_the_old_one_stops_resolving() {
-    let mut s = Session::new(Project::demo());
+    let mut s = Session::demo();
     let track: TrackRef = s.project().tracks[0].id.into();
     let old = s.project().tracks[0].clips[0].as_ref().expect("clip").id;
     s.dispatch(&Command::ClipSet {
@@ -646,7 +646,7 @@ fn selectors_have_one_json_form_and_one_cli_form_each() {
 
 #[test]
 fn the_view_carries_the_revision_next_to_the_project() {
-    let mut s = Session::new(Project::demo());
+    let mut s = Session::demo();
     assert_eq!(s.revision(), Revision::default());
     s.dispatch(&Command::TempoSet { bpm: 140.0 })
         .expect("tempo");
@@ -667,10 +667,12 @@ fn the_view_carries_the_revision_next_to_the_project() {
 }
 
 #[test]
-fn a_session_started_from_a_project_continues_after_its_ids() {
-    let demo = Project::demo();
-    let last = entities(&demo).into_keys().next_back().expect("ids");
-    let mut s = Session::new(demo);
+fn a_new_session_hands_out_ids_after_the_ones_it_starts_with() {
+    let last = entities(&Project::demo())
+        .into_keys()
+        .next_back()
+        .expect("ids");
+    let mut s = Session::demo();
     s.dispatch(&Command::TrackAdd {
         name: "New".to_owned(),
     })

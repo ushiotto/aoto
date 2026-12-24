@@ -22,14 +22,13 @@ const TOLERANCE: f64 = 2e-5;
 const COLUMNS: [&str; 4] = ["peak", "rms", "mean", "diff_rms"];
 const UPDATE_ENV: &str = "AOTO_UPDATE_GOLDEN";
 
-fn session(start: Project, commands: &[Command]) -> Project {
-    let mut session = Session::new(start);
+fn session(mut session: Session, commands: &[Command]) -> Project {
     for command in commands {
         session
             .dispatch(command)
             .unwrap_or_else(|e| panic!("{command:?}: {e}"));
     }
-    session.into_project()
+    session.project().clone()
 }
 
 /// 1 トラックに 2 拍のノートを 1 つ置いて鳴らす (120 BPM なので 1 秒鳴って 1 秒休む)。
@@ -64,7 +63,7 @@ fn solo(instrument: Instrument, pitch: u8, shape: &[Command]) -> Project {
         },
     ];
     commands.extend_from_slice(shape);
-    session(Project::default(), &commands)
+    session(Session::default(), &commands)
 }
 
 /// 指紋を取るプロジェクト。音に関わる機能を足したら、それを通るものをここに足す。
@@ -72,12 +71,12 @@ fn cases() -> Vec<(&'static str, Project)> {
     vec![
         (
             "demo_drop",
-            session(Project::demo(), &[Command::SceneLaunch { scene: 3.into() }]),
+            session(Session::demo(), &[Command::SceneLaunch { scene: 3.into() }]),
         ),
         (
             "demo_shaped",
             session(
-                Project::demo(),
+                Session::demo(),
                 &[
                     Command::SceneLaunch { scene: 3.into() },
                     Command::TrackSetDrive {

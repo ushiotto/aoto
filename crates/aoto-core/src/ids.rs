@@ -296,6 +296,25 @@ impl IdAllocator {
     }
 }
 
+/// 再生する側 (エンジン) から見た、文書の世代。別のプロジェクトに切り替わる (新規・開く) たびに変わる。
+///
+/// ID は 1 つのプロジェクトの中でしか一意でないので、別のプロジェクトには同じ数の ID がある。
+/// ID に結びつけて覚えているもの (トラックごとの音の状態など) は、世代が変わったら捨てる。
+/// 保存はされない。開いているあいだだけのもの。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub struct Generation(u64);
+
+impl Generation {
+    /// 最初の世代。
+    pub const FIRST: Self = Self(0);
+
+    /// 次の世代。
+    #[must_use]
+    pub fn next(self) -> Self {
+        Self(self.0.wrapping_add(1))
+    }
+}
+
 /// プロジェクトの版。成功したコマンド 1 つごとに 1 増える ([`crate::Session::revision`])。
 #[derive(
     Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Default, Serialize, Deserialize,

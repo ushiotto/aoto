@@ -10,6 +10,26 @@ pub const MAX_HISTORY: usize = 200;
 /// プロジェクトと Undo/Redo 履歴。保存ファイルの中身もこの形。
 ///
 /// プロジェクトは外から読めるだけで、書き換えられない。変えるには [`Session::dispatch`] を通す。
+///
+/// 新しいセッションは、空 ([`Session::default`]) かデモ ([`Session::demo`]) から始める。
+/// すでにあるセッションのプロジェクトから、別のセッションを作り直す手段はない。作り直すと、
+/// 次に配る ID と revision が巻き戻り、消えたものの ID をもう一度配ってしまうため。
+/// セッションを写すには `clone`、ファイルを介すなら `aoto-file` (カウンタごと保存される) を使う。
+///
+/// ```compile_fail,E0599
+/// let session = aoto_core::Session::demo();
+/// let rebuilt = aoto_core::Session::new(session.project().clone());
+/// ```
+///
+/// ```compile_fail,E0599
+/// let project = aoto_core::Session::demo().into_project();
+/// ```
+///
+/// ```
+/// let session = aoto_core::Session::demo();
+/// let copy = session.clone();
+/// assert_eq!(copy.project(), &aoto_core::Project::demo());
+/// ```
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Session {
     project: Project,
@@ -21,8 +41,9 @@ pub struct Session {
 }
 
 impl Default for Session {
+    /// 空のプロジェクト。履歴は空、revision は 0、ID は 1 から配る。
     fn default() -> Self {
-        Self::new(Project::default())
+        Self::starting_from(Project::default())
     }
 }
 
@@ -37,9 +58,14 @@ pub struct ProjectView {
 }
 
 impl Session {
-    /// `project` から始める。履歴は空、revision は 0。ID は、`project` にあるものの続きから配る。
+    /// 画面確認用のデモプロジェクト ([`Project::demo`]) から始める。履歴は空、revision は 0。
     #[must_use]
-    pub fn new(project: Project) -> Self {
+    pub fn demo() -> Self {
+        Self::starting_from(Project::demo())
+    }
+
+    /// まだどのセッションにも属していない `project` から始める。ID は、`project` にあるものの続きから配る。
+    fn starting_from(project: Project) -> Self {
         let next_id = IdAllocator::after(project.max_id());
         Self {
             project,
@@ -54,12 +80,6 @@ impl Session {
     #[must_use]
     pub fn project(&self) -> &Project {
         &self.project
-    }
-
-    /// 履歴を捨てて、いまのプロジェクトだけを取り出す。
-    #[must_use]
-    pub fn into_project(self) -> Project {
-        self.project
     }
 
     /// いまの revision。

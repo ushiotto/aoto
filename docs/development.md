@@ -61,7 +61,11 @@ CI (`.github/workflows/ci.yml`) は同じスクリプトをジョブごとに呼
 | ID は同じものを指し続け、消えたあとはエラーになる (別のものを指さない) | 同 `an_edit_never_moves_an_id_to_another_entity` / `an_id_denotes_its_entity_until_that_is_removed_and_then_fails` | 3 |
 | 同じものを指す番号と ID は、同じ結果になる | 同 `a_position_and_an_id_that_denote_the_same_entity_do_the_same` | 3 |
 | revision は成功するたびに 1 増える。古い revision を前提にしたコマンドは何も変えない | 同 `the_revision_counts_successes_and_a_stale_expectation_changes_nothing` | 3 |
-| 古いファイルに振る ID は、いつも同じで、履歴の中でも同じものは同じ ID | `aoto-file/tests/format.rs`、`aoto-harness/tests/commands_to_file.rs` の `a_file_from_before_ids_migrates_to_what_the_commands_would_have_built` | 3 |
+| 古いファイルに振る ID は、いつも同じ。別々のもの 2 つに同じ ID を振らず、同じだと証明できるものは同じ ID のまま | `aoto-harness/tests/commands_to_file.rs` の `a_file_from_before_ids_migrates_to_what_the_commands_would_have_built` (1 つ 1 つを本物の ID と突き合わせる)、`aoto-file/tests/format.rs` の決まった例 | 3 |
+| 履歴の途中で、ID の指すものが替わるファイルは開かない | `aoto-file/tests/validation.rs` の `a_history_in_which_an_id_changes_what_it_names_is_refused` | 3 |
+| セッションをプロジェクトから作り直さない (ID と revision が巻き戻る) | 作り直す関数がない (`Session` の `compile_fail`)。新しいセッションは `Session::default()` / `Session::demo()` | 1 |
+| 同時に動いた aoto が、互いの保存を消さない | 読んで・変えて・書くのは `aoto_file::edit` だけ (排他つき)。`aoto-cli/tests/concurrent.rs`、`aoto-file` の `of_edits_racing_from_the_same_revision_exactly_one_is_saved` | 3 |
+| 別のプロジェクトに切り替えたとき、前のプロジェクトのトラックの音の状態を引き継がない | `Engine::render` は文書の世代を受け取る (渡さないとコンパイルできない)。`aoto-engine/tests/render.rs` の `another_document_with_the_same_track_id_does_not_inherit_the_filter_state` | 1 / 3 |
 | ファイルの ID は重ならず、配った範囲に収まる | `aoto-file/tests/validation.rs` の `ids_that_commands_could_not_have_produced_are_refused` | 3 |
 | トラックの音の状態 (フィルターなど) は、トラックを消しても別のトラックに渡らない | `aoto-engine/tests/render.rs` の `removing_a_track_does_not_hand_its_filter_state_to_the_next_track` ほか | 3 |
 | ファイルの形を変えたら版を上げる (手順と見本を足す)。古いファイルは開け続ける | `aoto-file/tests/format.rs` (見本が読めなくなる / `every_version_has_a_fixture`) | 3 |

@@ -5,7 +5,7 @@ use std::os::unix::net::UnixStream;
 use std::path::PathBuf;
 use std::sync::Mutex;
 
-use aoto_core::{Command, Project, Session};
+use aoto_core::{Command, Session};
 use aoto_ipc::{send, serve, Request, Response};
 
 fn temp_socket(tag: &str) -> PathBuf {
@@ -14,7 +14,7 @@ fn temp_socket(tag: &str) -> PathBuf {
 
 fn start(tag: &str) -> PathBuf {
     let path = temp_socket(tag);
-    let session = Mutex::new(Session::new(Project::demo()));
+    let session = Mutex::new(Session::demo());
     serve(&path, move |request| {
         let mut s = session.lock().expect("lock");
         match request {

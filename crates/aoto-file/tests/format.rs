@@ -62,7 +62,7 @@ fn temp(name: &str) -> PathBuf {
 
 /// 版の番号だけを書き換えた、いまの版の正しいファイル。
 fn current_file() -> Value {
-    let mut session = Session::new(Project::demo());
+    let mut session = Session::demo();
     session
         .dispatch(&Command::TempoSet { bpm: 140.0 })
         .expect("tempo");
@@ -220,7 +220,7 @@ fn a_file_from_a_newer_aoto_is_refused_and_left_alone() {
     let path = temp("newer");
     std::fs::write(&path, &text).expect("write");
 
-    let mut doc = Document::unsaved(Session::new(Project::demo()));
+    let mut doc = Document::unsaved(Session::demo());
     doc.dispatch(&Command::TempoSet { bpm: 99.0 })
         .expect("tempo");
     let before = doc.clone();
@@ -413,11 +413,202 @@ fn a_file_from_before_ids_gets_the_same_ids_every_time_and_keeps_them_through_it
 #[test]
 fn a_bare_session_that_already_has_ids_keeps_them() {
     // 封筒のない JSON は版 0 として、すべての手順を通る。すでに ID を持つものには、振り直さない。
-    let mut session = Session::new(Project::demo());
+    let mut session = Session::demo();
     session
         .dispatch(&Command::TrackRemove { track: 1.into() })
         .expect("remove");
     session.dispatch(&Command::Undo).expect("undo");
     let bare = serde_json::to_string(&session).expect("serialize");
     assert_eq!(decode(&bare).expect("decode"), session);
+}
+
+/// ID と revision ができる前 (版 1) のファイルにする: すべての `id` と、`revision`・`next_id` を取り除く。
+fn before_ids(session: &Session) -> String {
+    fn strip(value: &mut Value) {
+        match value {
+            Value::Object(fields) => {
+                fields.remove("id");
+                fields.values_mut().for_each(strip);
+            }
+            Value::Array(items) => items.iter_mut().for_each(strip),
+            _ => {}
+        }
+    }
+    let mut payload = serde_json::to_value(session).expect("serialize");
+    strip(&mut payload);
+    let fields = payload.as_object_mut().expect("object");
+    fields.remove("revision");
+    fields.remove("next_id");
+    json!({"format": FORMAT, "version": 1, "payload": payload}).to_string()
+}
+
+/// コマンド列を版 2 で実行したセッションと、それを版 1 の形にして読み直した (ID を振り直した) セッション。
+fn real_and_migrated(commands: &[Value]) -> (Session, Session) {
+    let mut real = Session::default();
+    for command in commands {
+        let command: Command = serde_json::from_value(command.clone()).expect("command");
+        real.dispatch(&command)
+            .unwrap_or_else(|e| panic!("{command:?}: {e}"));
+    }
+    let migrated = decode(&before_ids(&real)).expect("decode");
+    assert_eq!(aoto_file::validation::validate(&migrated), Ok(()));
+    (real, migrated)
+}
+
+/// 直前の状態 (Undo で戻る先) にあった ID。
+fn ids_before(session: &Session) -> Vec<u64> {
+    ids(session.undo_history().last().expect("history"))
+}
+
+// 独立レビュー (#68): 同じ名前で置き換えたクリップが、置き換える前のクリップと同じ ID になり、
+// Undo のあと「新しいクリップの ID」で指したコマンドが、古いクリップのノートを消した。
+#[test]
+fn a_clip_replaced_under_the_same_name_gets_a_fresh_id_when_migrated() {
+    let (real, mut migrated) = real_and_migrated(&[
+        json!({"type": "scene_add", "name": "A"}),
+        json!({"type": "track_add", "name": "T"}),
+        json!({"type": "clip_set", "track": 1, "scene": 1, "name": "C"}),
+        json!({"type": "note_add", "track": 1, "scene": 1, "pitch": 60, "start": 0.0, "length": 1.0}),
+        json!({"type": "clip_set", "track": 1, "scene": 1, "name": "C"}),
+    ]);
+    let clip = |session: &Session| {
+        session.project().tracks[0].clips[0]
+            .as_ref()
+            .expect("clip")
+            .id
+    };
+    assert!(!ids_before(&real).contains(&clip(&real).get()));
+    let replaced = clip(&migrated);
+    assert!(
+        !ids_before(&migrated).contains(&replaced.get()),
+        "置き換えたクリップが、置き換える前のクリップの ID {replaced} を引き継ぎました。\
+         同じものだと証明できない遷移では、新しい ID を振ってください (v1_to_v2.rs の先頭の規則)"
+    );
+    // ID まで、版 2 が配ったものと同じ。
+    assert_eq!(migrated, real);
+
+    // Undo で古いクリップに戻っても、新しいクリップの ID は古いクリップを指さない。
+    migrated.dispatch(&Command::Undo).expect("undo");
+    let track = migrated.project().tracks[0].id;
+    let clear = Command::NotesClear {
+        track: track.into(),
+        scene: replaced.into(),
+    };
+    assert!(migrated.dispatch(&clear).is_err());
+    let notes = &migrated.project().tracks[0].clips[0]
+        .as_ref()
+        .expect("clip")
+        .notes;
+    assert_eq!(notes.len(), 1);
+}
+
+#[test]
+fn a_clip_that_may_have_been_replaced_gets_a_fresh_id_when_migrated() {
+    // notes-clear の結果 (空で既定の長さ) は、同じ名前での clip-set の結果と区別できない。
+    let (real, migrated) = real_and_migrated(&[
+        json!({"type": "scene_add", "name": "A"}),
+        json!({"type": "track_add", "name": "T"}),
+        json!({"type": "clip_set", "track": 1, "scene": 1, "name": "C"}),
+        json!({"type": "note_add", "track": 1, "scene": 1, "pitch": 60, "start": 0.0, "length": 1.0}),
+        json!({"type": "notes_clear", "track": 1, "scene": 1}),
+    ]);
+    let clip = |session: &Session| {
+        session.project().tracks[0].clips[0]
+            .as_ref()
+            .expect("clip")
+            .id
+            .get()
+    };
+    assert!(
+        ids_before(&real).contains(&clip(&real)),
+        "本物は同じクリップ"
+    );
+    assert!(
+        !ids_before(&migrated).contains(&clip(&migrated)),
+        "証明できないので新しい ID"
+    );
+
+    // 何も変えないコマンド (止まっているトラックの track-stop) のあとの空のクリップも、
+    // 同じ名前での clip-set と区別できない。
+    let (_, migrated) = real_and_migrated(&[
+        json!({"type": "scene_add", "name": "A"}),
+        json!({"type": "track_add", "name": "T"}),
+        json!({"type": "clip_set", "track": 1, "scene": 1, "name": "C"}),
+        json!({"type": "track_stop", "track": 1}),
+    ]);
+    assert!(!ids_before(&migrated).contains(&clip(&migrated)));
+
+    // ほかの場所が変わっていれば、このクリップには触れていないと分かる。空でないクリップは置き換えの結果ではない。
+    let (real, migrated) = real_and_migrated(&[
+        json!({"type": "scene_add", "name": "A"}),
+        json!({"type": "track_add", "name": "T"}),
+        json!({"type": "clip_set", "track": 1, "scene": 1, "name": "C"}),
+        json!({"type": "tempo_set", "bpm": 140.0}),
+        json!({"type": "note_add", "track": 1, "scene": 1, "pitch": 60, "start": 0.0, "length": 1.0}),
+        json!({"type": "note_move", "track": 1, "scene": 1, "note": 1, "pitch": 62, "start": 1.0}),
+    ]);
+    assert_eq!(migrated, real);
+}
+
+// 独立レビュー (#68): 中身が等しいものの片方を消したとき、残ったのがどちらかは分からない。
+#[test]
+fn survivors_among_equal_siblings_get_fresh_ids_when_migrated() {
+    // 同じ名前 (中身が等しい) のトラック 3 つから、先頭を消す。
+    let (real, migrated) = real_and_migrated(&[
+        json!({"type": "track_add", "name": "Same"}),
+        json!({"type": "track_add", "name": "Same"}),
+        json!({"type": "track_add", "name": "Other"}),
+        json!({"type": "track_add", "name": "Same"}),
+        json!({"type": "track_remove", "track": 1}),
+    ]);
+    let tracks = |session: &Session| -> Vec<(String, u64)> {
+        let tracks = session.project().tracks.iter();
+        tracks.map(|t| (t.name.clone(), t.id.get())).collect()
+    };
+    assert_eq!(
+        tracks(&real),
+        [
+            ("Same".to_owned(), 2),
+            ("Other".to_owned(), 3),
+            ("Same".to_owned(), 4)
+        ]
+    );
+    let before = ids_before(&migrated);
+    for (name, id) in tracks(&migrated) {
+        assert_eq!(
+            before.contains(&id),
+            name == "Other",
+            "{name} (id {id}): 中身が等しいものの一部が消えたとき、残ったものは新しい ID。ほかは同じ ID のまま"
+        );
+    }
+
+    // 同じ中身のノート 2 つから、先頭を消す。残ったノートは、消されたノートの ID を名乗らない。
+    let (real, migrated) = real_and_migrated(&[
+        json!({"type": "scene_add", "name": "A"}),
+        json!({"type": "track_add", "name": "T"}),
+        json!({"type": "clip_set", "track": 1, "scene": 1, "name": "C"}),
+        json!({"type": "note_add", "track": 1, "scene": 1, "pitch": 60, "start": 0.0, "length": 1.0}),
+        json!({"type": "note_add", "track": 1, "scene": 1, "pitch": 60, "start": 0.0, "length": 1.0}),
+        json!({"type": "note_add", "track": 1, "scene": 1, "pitch": 72, "start": 2.0, "length": 1.0}),
+        json!({"type": "note_remove", "track": 1, "scene": 1, "note": 1}),
+    ]);
+    let notes = |session: &Session| -> Vec<(u8, u64)> {
+        let clip = session.project().tracks[0].clips[0].as_ref().expect("clip");
+        clip.notes.iter().map(|n| (n.pitch, n.id.get())).collect()
+    };
+    assert_eq!(notes(&real), [(60, 5), (72, 6)]);
+    let before = ids_before(&migrated);
+    for (pitch, id) in notes(&migrated) {
+        assert_eq!(before.contains(&id), pitch == 72, "pitch {pitch} (id {id})");
+    }
+
+    // 中身が違えば、どれが残ったかは決まる。ID まで本物と同じ。
+    let (real, migrated) = real_and_migrated(&[
+        json!({"type": "track_add", "name": "A"}),
+        json!({"type": "track_add", "name": "B"}),
+        json!({"type": "track_add", "name": "C"}),
+        json!({"type": "track_remove", "track": 2}),
+        json!({"type": "track_remove", "track": 1}),
+    ]);
+    assert_eq!(migrated, real);
 }

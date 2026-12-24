@@ -3,7 +3,9 @@
 //!
 //! 内部は 32-bit float で、0 dBFS を超えても止めない。リミッターは入れていない。
 
-use aoto_core::{Clip, Distortion, Filter, Instrument, Note, Project, Track, TrackId, MAX_TRACKS};
+use aoto_core::{
+    Clip, Distortion, Filter, Generation, Instrument, Note, Project, Track, TrackId, MAX_TRACKS,
+};
 use serde::Serialize;
 
 const ATTACK_SECONDS: f64 = 0.002;
@@ -58,6 +60,8 @@ pub struct Engine {
     sample_rate: f64,
     /// 再生開始からの位置 (拍)。
     beat: f64,
+    /// `slots` が、どの文書のトラックの状態か。
+    generation: Generation,
     /// トラックごとの状態。並び順ではなくトラックの ID に結びつくので、トラックを消したり並べ替えたりしても、
     /// 残ったトラックは自分の状態を使い続ける。render 中に確保しないよう、上限ぶんを最初に用意する。
     /// 上限を超えたトラック (コマンドでは作れない) は鳴らさない。
@@ -70,6 +74,7 @@ impl Engine {
         Self {
             sample_rate: f64::from(sample_rate),
             beat: 0.0,
+            generation: Generation::FIRST,
             slots: vec![Slot::FREE; MAX_TRACKS],
         }
     }
@@ -81,8 +86,15 @@ impl Engine {
 
     /// `out` (ステレオ interleaved) を次のブロックで上書きする。
     /// 同じ入力ならブロックの切り方によらず同じ出力になる。
-    pub fn render(&mut self, project: &Project, out: &mut [f32]) {
+    ///
+    /// `generation` は、`project` がどの文書のものか。前のブロックと違えば、別のプロジェクトに切り替わったので、
+    /// トラックごとの状態をすべて捨てる (別のプロジェクトの同じ数の `TrackId` は、別のトラック)。再生位置は続ける。
+    pub fn render(&mut self, generation: Generation, project: &Project, out: &mut [f32]) {
         out.fill(0.0);
+        if generation != self.generation {
+            self.generation = generation;
+            self.slots.fill(Slot::FREE);
+        }
         let beats_per_sample = project.tempo / 60.0 / self.sample_rate;
         let seconds_per_beat = 60.0 / project.tempo;
 
@@ -377,7 +389,7 @@ pub fn analyze(samples: &[f32], sample_rate: u32) -> Stats {
 #[must_use]
 pub fn render_offline(project: &Project, sample_rate: u32, frames: usize) -> Vec<f32> {
     let mut out = vec![0.0; frames * 2];
-    Engine::new(sample_rate).render(project, &mut out);
+    Engine::new(sample_rate).render(Generation::FIRST, project, &mut out);
     out
 }
 

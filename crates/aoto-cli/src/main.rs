@@ -189,12 +189,14 @@ fn run_file(
     ) {
         return Err(CliError::NeedsLive);
     }
-    let mut session = aoto_file::load_or_default(path)?;
-    if let Action::Command(command) = action {
+    let Action::Command(command) = action else {
+        return Ok(aoto_file::load_or_default(path)?.view());
+    };
+    // 読んでから保存し終えるまで、ファイルを排他する (同時に動いた別の aoto の変更を消さない)。
+    aoto_file::edit(path, |session| {
         session.dispatch_expecting(command, expected_revision)?;
-        aoto_file::save(path, &session)?;
-    }
-    Ok(session.view())
+        Ok(session.view())
+    })
 }
 
 /// アプリは別の場所で動いているので、相対パスはここ (CLI を実行した場所) を基準に直して渡す。

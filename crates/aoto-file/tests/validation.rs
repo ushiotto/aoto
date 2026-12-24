@@ -6,10 +6,10 @@
 use std::path::{Path, PathBuf};
 
 use aoto_core::{
-    Clip, Command, Distortion, Filter, Instrument, Note, Project, Scene, Session, Track, MAX_BPM,
-    MAX_CLIP_BEATS, MAX_CRUSH_BITS, MAX_CRUSH_RATE_HZ, MAX_CUTOFF_HZ, MAX_DRIVE_DB, MAX_GAIN_DB,
-    MAX_HISTORY, MAX_NOTES_PER_CLIP, MAX_TRACKS, MIN_BPM, MIN_CRUSH_RATE_HZ, MIN_CUTOFF_HZ,
-    MIN_GAIN_DB,
+    Clip, Command, Distortion, Filter, Generation, Instrument, Note, Project, Scene, Session,
+    Track, MAX_BPM, MAX_CLIP_BEATS, MAX_CRUSH_BITS, MAX_CRUSH_RATE_HZ, MAX_CUTOFF_HZ, MAX_DRIVE_DB,
+    MAX_GAIN_DB, MAX_HISTORY, MAX_NOTES_PER_CLIP, MAX_TRACKS, MIN_BPM, MIN_CRUSH_RATE_HZ,
+    MIN_CUTOFF_HZ, MIN_GAIN_DB,
 };
 use aoto_engine::Engine;
 use aoto_file::{Document, MAX_FILE_BYTES};
@@ -26,7 +26,7 @@ fn temp(name: &str) -> PathBuf {
 
 /// 保存していない変更と開いているファイルを持つ、空ではない Document。
 fn busy_document() -> Document {
-    let mut doc = Document::unsaved(Session::new(Project::demo()));
+    let mut doc = Document::unsaved(Session::demo());
     doc.path = Some(PathBuf::from("/somewhere/else.aoto"));
     doc.dispatch(&Command::TempoSet { bpm: 99.0 })
         .expect("tempo");
@@ -86,10 +86,24 @@ fn numbered(project: &Project) -> Project {
     serde_json::from_value(json).expect("deserialize")
 }
 
+/// 手で組み立てたプロジェクトだけを持つ (履歴のない) セッション。ファイルと同じ入口 (JSON) で作る。
+fn session_of(project: &Project) -> Session {
+    let project = serde_json::to_value(numbered(project)).expect("serialize");
+    let count = project.to_string().matches(r#""id":"#).count();
+    serde_json::from_value(json!({
+        "project": project,
+        "undo": [],
+        "redo": [],
+        "revision": 0,
+        "next_id": count + 1,
+    }))
+    .expect("session")
+}
+
 /// Undo 履歴 3 つ、Redo 履歴 1 つを持つ正しいファイルの中身 (いまの版の封筒)。
 /// トラック 2 / シーン 3 (Bass / Drop) はノート 8 個のクリップで、再生中。
 fn valid_file() -> Value {
-    let mut session = Session::new(Project::demo());
+    let mut session = Session::demo();
     for command in [
         Command::SceneLaunch { scene: 3.into() },
         Command::TrackSetCrushBits {
@@ -507,6 +521,97 @@ fn ids_that_commands_could_not_have_produced_are_refused() {
     }
 }
 
+/// コマンド列を実行したセッションのファイル。
+fn file_of(commands: &[Value]) -> Value {
+    let mut session = Session::default();
+    for command in commands {
+        let command: Command = serde_json::from_value(command.clone()).expect("command");
+        session
+            .dispatch(&command)
+            .unwrap_or_else(|e| panic!("{command:?}: {e}"));
+    }
+    let text = aoto_file::format::encode(&session).expect("encode");
+    serde_json::from_str(&text).expect("json")
+}
+
+// 独立レビュー (#68): 1 つ 1 つの状態は正しくても、履歴を通して見ると ID が別のものに付け替わっているファイルが読めた。
+#[test]
+fn a_history_in_which_an_id_changes_what_it_names_is_refused() {
+    // シーン 1、トラック A 2 (クリップ 4、ノート 5)、トラック B 3 (クリップ 6、ノート 7)。A を消して C 8 を足す。
+    let commands = [
+        json!({"type": "scene_add", "name": "S"}),
+        json!({"type": "track_add", "name": "A"}),
+        json!({"type": "track_add", "name": "B"}),
+        json!({"type": "clip_set", "track": 1, "scene": 1, "name": "a"}),
+        json!({"type": "note_add", "track": 1, "scene": 1, "pitch": 60, "start": 0.0, "length": 1.0}),
+        json!({"type": "clip_set", "track": 2, "scene": 1, "name": "b"}),
+        json!({"type": "note_add", "track": 2, "scene": 1, "pitch": 60, "start": 0.0, "length": 1.0}),
+        json!({"type": "track_remove", "track": 1}),
+        json!({"type": "track_add", "name": "C"}),
+        json!({"type": "tempo_set", "bpm": 90.0}),
+        json!({"type": "undo"}),
+    ];
+    let valid = file_of(&commands);
+    open_text("history-valid", &valid.to_string()).expect("the untouched file loads");
+    assert_eq!(valid["payload"]["project"]["tracks"][1]["id"], 8);
+    let edited = |pointer: &str, value: Value| {
+        let mut file = valid.clone();
+        *file["payload"].pointer_mut(pointer).expect("pointer") = value;
+        file
+    };
+
+    // 消えた A の ID 2 を、あとから足した C が名乗る (いまの状態と、Redo の先の両方で)。
+    let mut reused = edited("/project/tracks/1/id", json!(2));
+    reused["payload"]["redo"][0]["tracks"][1]["id"] = json!(2);
+    assert_refused(
+        "history-reappears",
+        &reused,
+        &[
+            "current project: track 2:",
+            "id 2",
+            "was removed earlier in the history",
+        ],
+    );
+    // Redo の先でだけ、消えたクリップの ID 4 が戻ってくる。
+    assert_refused(
+        "history-reappears-redo",
+        &edited("/redo/0/tracks/0/clips/0/id", json!(4)),
+        &[
+            "redo history entry 1: track 1 / scene 1:",
+            "id 4",
+            "was removed earlier in the history",
+        ],
+    );
+
+    // トラック B とそのクリップが、途中で ID を取り替える (ID 3 がトラックからクリップになる)。
+    let mut swapped = edited("/project/tracks/0/id", json!(6));
+    swapped["payload"]["project"]["tracks"][0]["clips"][0]["id"] = json!(3);
+    swapped["payload"]["redo"][0]["tracks"][0]["id"] = json!(6);
+    swapped["payload"]["redo"][0]["tracks"][0]["clips"][0]["id"] = json!(3);
+    assert_refused(
+        "history-kind",
+        &swapped,
+        &[
+            "current project: track 1:",
+            "id 6 was a clip earlier in the history",
+            "here it is a track",
+        ],
+    );
+
+    // ノートが、別のクリップへ移る (ID 5 は A のクリップのノートだった)。
+    let mut moved = edited("/undo/7/tracks/1/clips/0/notes/0/id", json!(5));
+    moved["payload"]["undo"][7]["tracks"][0]["clips"][0]["notes"][0]["id"] = json!(7);
+    assert_refused(
+        "history-parent",
+        &moved,
+        &[
+            "undo history entry 8: track 2 / scene 1 / note 1:",
+            "id 5 belonged to id 4 earlier in the history",
+            "here it belongs to id 6",
+        ],
+    );
+}
+
 #[test]
 fn a_file_over_the_size_limit_is_refused_before_it_is_read() {
     // 中身のない (ディスクを使わない) 大きなファイル。
@@ -543,7 +648,7 @@ fn numbers_survive_a_save_and_load_exactly() {
     });
     let project = numbered(&project);
     let path = temp("exact");
-    aoto_file::save(&path, &Session::new(project.clone())).expect("save");
+    aoto_file::save(&path, &session_of(&project)).expect("save");
     let loaded = aoto_file::load(&path);
     let _ = std::fs::remove_file(&path);
     assert_eq!(loaded.expect("load").project(), &project);
@@ -556,7 +661,7 @@ fn assert_renders(session: &Session) {
     let mut out = [0.0f32; 128];
     let mut render = |project: &Project| {
         for _ in 0..3 {
-            engine.render(project, &mut out);
+            engine.render(Generation::FIRST, project, &mut out);
             assert!(out.iter().all(|s| s.is_finite()), "{project:?}");
         }
     };
@@ -831,7 +936,7 @@ proptest! {
     fn every_project_that_passes_validation_renders_finite_audio(project in valid_project()) {
         prop_assert_eq!(project.validate(), Ok(()));
         let path = temp("fuzz-valid");
-        aoto_file::save(&path, &Session::new(project.clone())).expect("save");
+        aoto_file::save(&path, &session_of(&project)).expect("save");
         let loaded = aoto_file::load(&path);
         let _ = std::fs::remove_file(&path);
         let loaded = loaded.expect("a valid project loads back");
@@ -875,5 +980,5 @@ fn a_project_at_the_track_limit_renders_finite_audio() {
     };
     let project = numbered(&project);
     assert_eq!(project.validate(), Ok(()));
-    assert_renders(&Session::new(project));
+    assert_renders(&session_of(&project));
 }

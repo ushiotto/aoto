@@ -1,11 +1,11 @@
 #![cfg(test)]
-use aoto_core::{Command, Distortion, Filter, Instrument, Project, Session};
+use aoto_core::{Command, Distortion, Filter, Generation, Instrument, Project, Session};
 use aoto_engine::{analyze, render_offline, Engine};
 
 const SR: u32 = 48_000;
 
 fn playing_demo() -> Session {
-    let mut s = Session::new(Project::demo());
+    let mut s = Session::demo();
     s.dispatch(&Command::SceneLaunch { scene: 3.into() })
         .expect("launch");
     s
@@ -316,11 +316,11 @@ fn stopping_a_track_clears_its_filter_and_crusher_state() {
     let mut s = shaped_demo();
     let mut engine = Engine::new(SR);
     let mut first = vec![0.0f32; 9600];
-    engine.render(s.project(), &mut first);
+    engine.render(Generation::FIRST, s.project(), &mut first);
     s.dispatch(&Command::TrackStop { track: 3.into() })
         .expect("stop");
     let mut gap = vec![0.0f32; 512];
-    engine.render(s.project(), &mut gap);
+    engine.render(Generation::FIRST, s.project(), &mut gap);
     s.dispatch(&Command::ClipLaunch {
         track: 3.into(),
         scene: 3.into(),
@@ -328,20 +328,20 @@ fn stopping_a_track_clears_its_filter_and_crusher_state() {
     .expect("launch");
     engine.reset();
     let mut again = vec![0.0f32; 9600];
-    engine.render(s.project(), &mut again);
+    engine.render(Generation::FIRST, s.project(), &mut again);
     assert_eq!(first, again);
 }
 
 #[test]
 fn output_does_not_depend_on_block_size() {
-    let project = shaped_demo().into_project();
+    let project = shaped_demo().project().clone();
     let whole = render_offline(&project, SR, 10_000);
     let mut engine = Engine::new(SR);
     let mut chunked = vec![0.0f32; 20_000];
     let mut rest = chunked.as_mut_slice();
     for frames in [1usize, 63, 64, 512, 1000, 8360] {
         let (head, tail) = rest.split_at_mut(frames * 2);
-        engine.render(&project, head);
+        engine.render(Generation::FIRST, &project, head);
         rest = tail;
     }
     assert_eq!(rest, []);
@@ -367,7 +367,7 @@ fn gain_can_push_past_0db_and_nothing_limits_it() {
 
 #[test]
 fn drive_folds_instead_of_growing() {
-    let mut s = Session::new(Project::demo());
+    let mut s = Session::demo();
     s.dispatch(&Command::ClipLaunch {
         track: 2.into(),
         scene: 3.into(),
@@ -451,7 +451,7 @@ fn removing_a_track_does_not_hand_its_filter_state_to_the_next_track() {
     let mut s = ringing_then_quiet(false);
     let mut engine = Engine::new(SR);
     let mut out = vec![0.0f32; 8192];
-    engine.render(s.project(), &mut out);
+    engine.render(Generation::FIRST, s.project(), &mut out);
     assert!(
         analyze(&out, SR).peak_db.expect("sound") > -20.0,
         "トラック 1 が鳴って、フィルターに状態がたまっていること"
@@ -459,7 +459,7 @@ fn removing_a_track_does_not_hand_its_filter_state_to_the_next_track() {
 
     s.dispatch(&Command::TrackRemove { track: 1.into() })
         .expect("remove");
-    engine.render(s.project(), &mut out);
+    engine.render(Generation::FIRST, s.project(), &mut out);
     assert!(
         out.iter().all(|x| *x == 0.0),
         "残ったトラックの入力は無音なのに音が出ました (ピーク {:?} dB)。\
@@ -480,12 +480,12 @@ fn a_track_keeps_its_own_filter_state_when_an_earlier_track_is_removed() {
     // 途中でトラック 1 が消える再生と、最初からトラック 2 だけの再生。消えたあとの音は 1 ビットも違わない。
     let (mut removed, mut never_there) = (Engine::new(SR), Engine::new(SR));
     let (mut a, mut b) = (vec![0.0f32; 8192], vec![0.0f32; 8192]);
-    removed.render(&both, &mut a);
-    never_there.render(alone, &mut b);
+    removed.render(Generation::FIRST, &both, &mut a);
+    never_there.render(Generation::FIRST, alone, &mut b);
     assert_ne!(a, b);
     for _ in 0..3 {
-        removed.render(alone, &mut a);
-        never_there.render(alone, &mut b);
+        removed.render(Generation::FIRST, alone, &mut a);
+        never_there.render(Generation::FIRST, alone, &mut b);
         assert!(a.iter().any(|x| *x != 0.0));
         assert_eq!(a, b);
     }
@@ -560,17 +560,45 @@ fn a_full_project_has_room_for_the_track_that_replaces_a_removed_one() {
     // 置き場が上限ぶんしかなくても、消えたトラックのぶんが空いて、新しいトラックがまっさらな状態で鳴る。
     let (mut churned, mut reference) = (Engine::new(SR), Engine::new(SR));
     let (mut a, mut b) = (vec![0.0f32; 4096], vec![0.0f32; 4096]);
-    churned.render(&full, &mut a);
-    reference.render(&one_less, &mut b);
+    churned.render(Generation::FIRST, &full, &mut a);
+    reference.render(Generation::FIRST, &one_less, &mut b);
     assert_ne!(a, b);
-    churned.render(replaced, &mut a);
-    reference.render(replaced, &mut b);
+    churned.render(Generation::FIRST, replaced, &mut a);
+    reference.render(Generation::FIRST, replaced, &mut b);
     assert_eq!(a, b);
 
     // 新しいトラックが鳴っていること (置き場がなければ、63 トラックぶんの音になる)。
     let mut without = Engine::new(SR);
     let mut c = vec![0.0f32; 4096];
-    without.render(&one_less, &mut c);
-    without.render(&one_less, &mut c);
+    without.render(Generation::FIRST, &one_less, &mut c);
+    without.render(Generation::FIRST, &one_less, &mut c);
     assert_ne!(a, c);
+}
+
+// 独立レビュー (#68): 別のプロジェクトを開いた直後に鳴らすと、同じ数の TrackId を持つトラックが、
+// 前のプロジェクトのフィルターの状態を引き継いでいた (止まったブロックを 1 つも挟まないとき)。
+#[test]
+fn another_document_with_the_same_track_id_does_not_inherit_the_filter_state() {
+    // 別々に作った 2 つのプロジェクト。ID は、どちらも同じ順に配られるので一致する。
+    let ringing = ringing_then_quiet(true);
+    let mut quiet = ringing_then_quiet(false);
+    quiet
+        .dispatch(&Command::TrackRemove { track: 1.into() })
+        .expect("remove");
+    let (ringing, quiet) = (ringing.project(), quiet.project());
+    assert_eq!(ringing.tracks[1].id, quiet.tracks[0].id);
+
+    let mut engine = Engine::new(SR);
+    let mut out = vec![0.0f32; 512];
+    let first = Generation::FIRST;
+    engine.render(first, ringing, &mut out);
+    assert!(out.iter().any(|x| *x != 0.0));
+    engine.render(first.next(), quiet, &mut out);
+    assert!(
+        out.iter().all(|x| *x == 0.0),
+        "入力が無音のプロジェクトから音が出ました (ピーク {:?} dB)。\
+         前のプロジェクトのフィルターの状態が残っています。\
+         別の文書 (Generation が違う) に切り替わったら、Engine は状態を捨ててください",
+        analyze(&out, SR).peak_db
+    );
 }

@@ -8,16 +8,32 @@ use std::io::Write;
 use std::process::ExitCode;
 use std::sync::{Arc, Mutex, MutexGuard};
 
-use aoto_core::{Command, Project, ProjectView, Revision, Session};
+use aoto_core::{Command, Generation, Project, ProjectView, Revision, Session};
 use aoto_file::Document;
 use aoto_ipc::{ExternalChange, Request, Response, View};
 use arc_swap::ArcSwap;
 use tauri::{Emitter, Manager};
 
+/// 音声スレッドに渡す、ある時点のプロジェクト。
+struct Live {
+    /// `project` がどの文書のものか。別のプロジェクトに替わると変わり、エンジンがトラックごとの状態を捨てる。
+    generation: Generation,
+    project: Project,
+}
+
+impl Live {
+    fn of(document: &Document) -> Self {
+        Self {
+            generation: document.generation(),
+            project: document.session.project().clone(),
+        }
+    }
+}
+
 struct AppState {
     document: Mutex<Document>,
     /// 音声スレッドが読む最新のプロジェクト。変更のたびに差し替える。
-    live: Arc<ArcSwap<Project>>,
+    live: Arc<ArcSwap<Live>>,
 }
 
 impl AppState {
@@ -57,9 +73,7 @@ fn handle(state: &AppState, request: &Request) -> Result<View, String> {
         Request::Save { path } => document.save(path.as_deref()).map_err(|e| e.to_string())?,
     }
     if !matches!(request, Request::Save { .. }) {
-        state
-            .live
-            .store(Arc::new(document.session.project().clone()));
+        state.live.store(Arc::new(Live::of(&document)));
     }
     Ok(view_of(&document))
 }
@@ -124,14 +138,14 @@ fn report(message: std::fmt::Arguments<'_>) {
 }
 
 fn main() -> ExitCode {
-    let project = Project::demo();
-    let live = Arc::new(ArcSwap::from_pointee(project.clone()));
+    let document = Document::unsaved(Session::demo());
+    let live = Arc::new(ArcSwap::from_pointee(Live::of(&document)));
     audio::start(Arc::clone(&live));
 
     let result = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .manage(AppState {
-            document: Mutex::new(Document::unsaved(Session::new(project))),
+            document: Mutex::new(document),
             live,
         })
         .setup(|app| {

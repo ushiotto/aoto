@@ -12,7 +12,7 @@ pub mod validation;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 
-use aoto_core::{Command, CommandError, Revision, Session};
+use aoto_core::{Command, CommandError, Generation, Revision, Session};
 
 pub use format::{FormatError, CURRENT_VERSION};
 pub use validation::{InvalidFile, MAX_FILE_BYTES};
@@ -101,23 +101,78 @@ pub fn load_or_default(path: &Path) -> Result<Session, FileError> {
     }
 }
 
+/// `path` のプロジェクトファイルを書き換える権利。持っているあいだ、ほかの aoto (別のプロセスも) は
+/// 同じファイルを書き換えられず、[`lock`] で待つ。手放す (drop する) と、待っていた 1 つが進む。
+///
+/// 排他は、隣に置く `.<ファイル名>.lock` に対して掛ける。プロジェクトファイルそのものは保存のたびに
+/// 別のファイルで置き換わるので、掛ける相手にできない。lock ファイルは消さずに残す
+/// (消すと、消す前に開いたプロセスと、消したあとに作ったプロセスが、別々のファイルに掛けてしまう)。
+struct WriteLock {
+    _file: std::fs::File,
+}
+
+/// `path` と同じフォルダの、`.<ファイル名><suffix>`。
+fn sibling(path: &Path, suffix: &str) -> Result<PathBuf, FileError> {
+    let name = path.file_name().ok_or_else(|| FileError::NotAFileName {
+        path: path.to_owned(),
+    })?;
+    let mut hidden = std::ffi::OsString::from(".");
+    hidden.push(name);
+    hidden.push(suffix);
+    Ok(path.with_file_name(hidden))
+}
+
+/// `path` を書き換える権利を、取れるまで待って取る。
+fn lock(path: &Path) -> Result<WriteLock, FileError> {
+    let lock_path = sibling(path, ".lock")?;
+    let file = std::fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(&lock_path)
+        .map_err(FileError::io(&lock_path))?;
+    file.lock().map_err(FileError::io(&lock_path))?;
+    Ok(WriteLock { _file: file })
+}
+
+/// プロジェクトファイルを読み、`change` で書き換え、保存する。ファイルがなければ空のプロジェクトから始める。
+///
+/// 読む前から保存し終えるまで、ファイルを排他する。同じファイルを同時に書き換えようとした別の aoto は、
+/// こちらが保存し終えたあとの中身を読む。だから、同じ revision を前提にした書き換え
+/// ([`Session::dispatch_expecting`]) が 2 つ重なっても、成功するのは 1 つだけで、成功した変更が黙って消えることはない。
+///
+/// # Errors
+///
+/// [`load`] か [`save`] が失敗したとき、`change` が失敗したとき。`change` が失敗したら、ファイルは書き換えない。
+pub fn edit<T, E: From<FileError>>(
+    path: &Path,
+    change: impl FnOnce(&mut Session) -> Result<T, E>,
+) -> Result<T, E> {
+    let _lock = lock(path)?;
+    let mut session = load_or_default(path)?;
+    let value = change(&mut session)?;
+    write(path, &session)?;
+    Ok(value)
+}
+
 /// いまの版 ([`CURRENT_VERSION`]) で保存する。途中で失敗しても元のファイルを壊さないよう、隣に書いてから置き換える。
+/// ほかの aoto が同じファイルを [`edit`] しているあいだは、それが終わるのを待つ。
 ///
 /// # Errors
 ///
 /// `path` がファイル名で終わっていないとき、書き込めないとき、[`load`] が読める大きさを超えるとき。
 /// 元のファイルはそのまま残る。
 pub fn save(path: &Path, session: &Session) -> Result<(), FileError> {
+    let _lock = lock(path)?;
+    write(path, session)
+}
+
+/// 排他を取ったあとの保存。
+fn write(path: &Path, session: &Session) -> Result<(), FileError> {
     let text = format::encode(session).map_err(FileError::Encode)?;
     // 開き直せないファイルは作らない。
     validation::check_size(text.len() as u64).map_err(FileError::invalid(path))?;
-    let name = path.file_name().ok_or_else(|| FileError::NotAFileName {
-        path: path.to_owned(),
-    })?;
-    let mut temp_name = std::ffi::OsString::from(".");
-    temp_name.push(name);
-    temp_name.push(format!(".{}.tmp", std::process::id()));
-    let temp = path.with_file_name(temp_name);
+    let temp = sibling(path, &format!(".{}.tmp", std::process::id()))?;
     let result = std::fs::write(&temp, text).and_then(|()| std::fs::rename(&temp, path));
     if result.is_err() {
         let _ = std::fs::remove_file(&temp);
@@ -129,6 +184,9 @@ pub fn save(path: &Path, session: &Session) -> Result<(), FileError> {
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Document {
     pub session: Session,
+    /// いまのプロジェクトが、開いてから何番めの文書か。[`Document::reset`] と [`Document::open`] のたびに変わる。
+    /// エンジンには、プロジェクトと一緒にこれを渡す (`Engine::render`)。
+    generation: Generation,
     /// 開いている (最後に保存した) ファイル。まだ保存していなければ `None`。
     pub path: Option<PathBuf>,
     /// 最後に保存・読み込みしてから変更があるか。
@@ -141,9 +199,16 @@ impl Document {
     pub fn unsaved(session: Session) -> Self {
         Self {
             session,
+            generation: Generation::FIRST,
             path: None,
             dirty: false,
         }
+    }
+
+    /// いまのプロジェクトが、どの文書のものか。別のプロジェクトに替わる ([`Document::reset`]、[`Document::open`]) たびに変わる。
+    #[must_use]
+    pub fn generation(&self) -> Generation {
+        self.generation
     }
 
     /// コマンドを実行する。
@@ -173,7 +238,10 @@ impl Document {
 
     /// 空のプロジェクトにする。保存していない変更は捨てる。
     pub fn reset(&mut self) {
-        *self = Self::default();
+        *self = Self {
+            generation: self.generation.next(),
+            ..Self::default()
+        };
     }
 
     /// ファイルを開く。
@@ -187,6 +255,7 @@ impl Document {
         session.stop_all();
         *self = Self {
             session,
+            generation: self.generation.next(),
             path: Some(path.to_owned()),
             dirty: false,
         };
@@ -215,6 +284,9 @@ mod tests {
     use super::*;
     use aoto_core::{Command, Project};
 
+    /// テストの `edit` が返すエラー (ファイルの失敗も、コマンドの失敗も入る)。
+    type AnyError = Box<dyn std::error::Error + Send + Sync>;
+
     fn temp(name: &str) -> std::path::PathBuf {
         std::env::temp_dir().join(format!("aoto-file-{name}-{}.aoto", std::process::id()))
     }
@@ -222,7 +294,7 @@ mod tests {
     #[test]
     fn a_saved_session_loads_back_with_its_undo_history() {
         let path = temp("roundtrip");
-        let mut session = Session::new(Project::demo());
+        let mut session = Session::demo();
         session
             .dispatch(&Command::TempoSet { bpm: 140.0 })
             .expect("tempo");
@@ -240,7 +312,7 @@ mod tests {
         std::fs::create_dir_all(&dir).expect("dir");
         let path = dir.join("song.aoto");
         save(&path, &Session::default()).expect("first");
-        save(&path, &Session::new(Project::demo())).expect("second");
+        save(&path, &Session::demo()).expect("second");
         let names: Vec<_> = std::fs::read_dir(&dir)
             .expect("list")
             .flatten()
@@ -248,8 +320,98 @@ mod tests {
             .collect();
         let loaded = load(&path).expect("load");
         let _ = std::fs::remove_dir_all(&dir);
-        assert_eq!(names, ["song.aoto"]);
+        // 残るのは、プロジェクトファイルと、排他のための lock ファイルだけ (書きかけのファイルは残らない)。
+        assert_eq!(names, [".song.aoto.lock", "song.aoto"]);
         assert_eq!(loaded.project(), &Project::demo());
+    }
+
+    #[test]
+    fn a_document_is_a_new_generation_whenever_it_becomes_another_project() {
+        let path = temp("generation");
+        let mut doc = Document::unsaved(Session::demo());
+        let first = doc.generation();
+        doc.dispatch(&Command::TempoSet { bpm: 99.0 })
+            .expect("tempo");
+        doc.save(Some(&path)).expect("save");
+        assert_eq!(
+            doc.generation(),
+            first,
+            "編集と保存では、同じプロジェクトのまま"
+        );
+        assert!(doc.open(&temp("missing")).is_err());
+        assert_eq!(
+            doc.generation(),
+            first,
+            "開けなければ、同じプロジェクトのまま"
+        );
+
+        doc.open(&path).expect("open");
+        let _ = std::fs::remove_file(&path);
+        let opened = doc.generation();
+        assert_ne!(opened, first);
+        doc.reset();
+        assert!(doc.generation() != opened && doc.generation() != first);
+    }
+
+    #[test]
+    fn of_edits_racing_from_the_same_revision_exactly_one_is_saved() {
+        const WRITERS: usize = 16;
+        let dir = std::env::temp_dir().join(format!("aoto-file-race-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("dir");
+        let path = dir.join("song.aoto");
+        save(&path, &Session::demo()).expect("save");
+
+        for round in 0..5 {
+            let expected = load(&path).expect("load").revision();
+            let start = std::sync::Barrier::new(WRITERS);
+            let results: Vec<Result<aoto_core::ProjectView, String>> =
+                std::thread::scope(|scope| {
+                    let writers: Vec<_> = (0..WRITERS)
+                        .map(|writer| {
+                            let (path, start) = (&path, &start);
+                            scope.spawn(move || {
+                                let command = Command::TrackRename {
+                                    track: 1.into(),
+                                    name: format!("W{round}-{writer}"),
+                                };
+                                start.wait();
+                                edit(path, |session| -> Result<_, AnyError> {
+                                    session.dispatch_expecting(&command, Some(expected))?;
+                                    Ok(session.view())
+                                })
+                                .map_err(|error| error.to_string())
+                            })
+                        })
+                        .collect();
+                    writers
+                        .into_iter()
+                        .map(|writer| writer.join().expect("join"))
+                        .collect()
+                });
+            let won: Vec<_> = results.iter().filter_map(|r| r.as_ref().ok()).collect();
+            assert_eq!(won.len(), 1, "{results:?}");
+            assert!(results
+                .iter()
+                .filter_map(|r| r.as_ref().err())
+                .all(|error| error.contains("expected revision")));
+            assert_eq!(&load(&path).expect("load").view(), won[0]);
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn an_edit_that_fails_leaves_the_file_alone() {
+        let path = temp("edit-fails");
+        save(&path, &Session::demo()).expect("save");
+        let before = std::fs::read(&path).expect("read");
+        let result = edit(&path, |session| -> Result<(), AnyError> {
+            session.dispatch(&Command::TempoSet { bpm: 99.0 })?;
+            Err("changed my mind".into())
+        });
+        let after = std::fs::read(&path).expect("read");
+        let _ = std::fs::remove_file(&path);
+        assert_eq!(result.expect_err("refused").to_string(), "changed my mind");
+        assert_eq!(after, before);
     }
 
     #[test]
@@ -279,7 +441,7 @@ mod tests {
     fn a_document_tracks_its_file_and_unsaved_changes() {
         let path = temp("document");
         let other = temp("document-copy");
-        let mut doc = Document::unsaved(Session::new(Project::demo()));
+        let mut doc = Document::unsaved(Session::demo());
         assert!(doc.save(None).is_err(), "no file yet");
         assert!(!doc.dirty);
 
@@ -327,7 +489,7 @@ mod tests {
     #[test]
     fn a_failed_open_changes_nothing_and_reset_forgets_the_file() {
         let path = temp("reset");
-        let mut doc = Document::unsaved(Session::new(Project::demo()));
+        let mut doc = Document::unsaved(Session::demo());
         doc.save(Some(&path)).expect("save");
         doc.dispatch(&Command::TempoSet { bpm: 99.0 })
             .expect("tempo");
@@ -336,6 +498,9 @@ mod tests {
         assert_eq!(doc, before);
         doc.reset();
         let _ = std::fs::remove_file(&path);
-        assert_eq!(doc, Document::default());
+        assert_eq!(
+            (&doc.session, &doc.path, doc.dirty),
+            (&Session::default(), &None, false)
+        );
     }
 }
