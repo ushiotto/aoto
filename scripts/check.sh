@@ -1,0 +1,103 @@
+#!/bin/sh
+# 変更後に通すもの全部。CI (.github/workflows/ci.yml) も同じこのスクリプトを呼ぶので、
+# ここが通れば CI も通る。検査を足すときは、ここに足す (CI だけ・手元だけの検査を作らない)。
+#
+#   scripts/check.sh            全部 (PR を出す前に)
+#   scripts/check.sh fmt clippy 名前を並べると、その検査だけ
+#
+# 検査の名前:
+#   fmt       cargo fmt --check
+#   clippy    clippy (アプリ本体以外。Cargo.toml の [workspace.lints] と clippy.toml が中身)
+#   test      cargo test (アプリ本体以外。性質テスト・層の検査・音の指紋を含む)
+#   types     Rust から生成した TypeScript の型が、コミット済みのものと一致するか
+#   deny      cargo deny (ライセンス・脆弱性・禁止クレート)
+#   frontend  フロントエンドの検査 (apps/desktop)
+#   desktop   アプリ本体 (aoto-desktop) の clippy。macOS でだけ動く
+# まとめ:
+#   rust      fmt clippy test types
+#   all       rust deny frontend desktop (既定)
+set -eu
+cd "$(dirname "$0")/.."
+
+# アプリ本体は Tauri (macOS の WebView) に依存するので、Linux でも動く検査からは外す。
+PORTABLE="--workspace --exclude aoto-desktop"
+
+step() {
+  printf '\n== %s ==\n' "$1"
+}
+
+need_node_modules() {
+  [ -d apps/desktop/node_modules ] || (cd apps/desktop && npm ci)
+}
+
+run() {
+  case "$1" in
+    fmt)
+      step "fmt"
+      cargo fmt --all --check
+      ;;
+    clippy)
+      step "clippy"
+      # shellcheck disable=SC2086
+      cargo clippy $PORTABLE --all-targets --locked -- -D warnings
+      ;;
+    test)
+      step "test"
+      # shellcheck disable=SC2086
+      cargo test $PORTABLE --locked
+      ;;
+    types)
+      step "types"
+      ./scripts/gen-types.sh
+      if [ -n "$(git status --porcelain apps/desktop/src/bindings)" ]; then
+        git status --porcelain apps/desktop/src/bindings
+        git diff apps/desktop/src/bindings
+        echo "error: 生成された型がコミット済みのものと違います。scripts/gen-types.sh の結果 (apps/desktop/src/bindings) をコミットしてください。" >&2
+        exit 1
+      fi
+      ;;
+    deny)
+      step "deny"
+      command -v cargo-deny >/dev/null || {
+        echo "error: cargo-deny がありません。cargo install --locked cargo-deny で入れてください。" >&2
+        exit 1
+      }
+      cargo deny check
+      ;;
+    frontend)
+      step "frontend"
+      need_node_modules
+      # package.json に check があればそれが入口。なければビルド (型検査つき) とテスト。
+      if (cd apps/desktop && node -e 'process.exit(JSON.parse(require("fs").readFileSync("package.json", "utf8")).scripts.check ? 0 : 1)'); then
+        (cd apps/desktop && npm run check)
+      else
+        (cd apps/desktop && npm run build && npm test)
+      fi
+      ;;
+    desktop)
+      step "desktop"
+      if [ "$(uname)" != "Darwin" ]; then
+        echo "error: アプリ本体の検査は macOS でだけ動きます (CI では desktop ジョブ)。" >&2
+        exit 1
+      fi
+      # Tauri はビルド時にフロントエンドの成果物 (apps/desktop/dist) を取り込む。
+      need_node_modules
+      (cd apps/desktop && npm run build)
+      cargo clippy -p aoto-desktop --all-targets --locked -- -D warnings
+      ;;
+    rust)
+      for name in fmt clippy test types; do run "$name"; done
+      ;;
+    all)
+      for name in rust deny frontend desktop; do run "$name"; done
+      ;;
+    *)
+      echo "error: 知らない検査です: $1 (使えるもの: fmt clippy test types deny frontend desktop rust all)" >&2
+      exit 2
+      ;;
+  esac
+}
+
+[ $# -gt 0 ] || set -- all
+for name in "$@"; do run "$name"; done
+printf '\nok: %s\n' "$*"

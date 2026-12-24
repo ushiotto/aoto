@@ -86,6 +86,7 @@ pub struct Clip {
 }
 
 impl Clip {
+    #[must_use]
     pub fn empty(name: &str) -> Self {
         Self {
             name: name.to_owned(),
@@ -143,6 +144,7 @@ pub struct Project {
 
 impl Track {
     /// 音作りの項目がすべて既定値 (ノコギリ波、歪みなし、フィルターなし) のトラック。
+    #[must_use]
     pub fn new(name: &str, scenes: usize) -> Self {
         Self {
             name: name.to_owned(),
@@ -173,6 +175,7 @@ impl Default for Project {
 
 impl Project {
     /// 画面確認用のデモプロジェクト。
+    #[must_use]
     pub fn demo() -> Self {
         let scenes = ["Intro", "Build", "Drop", "Break", "Drop 2", "Outro"];
         let grid: [(&str, [&str; 6]); 6] = [
@@ -235,8 +238,7 @@ impl Project {
         }
     }
 
-    /// すべてのトラックの再生を止める。ファイルを開いた直後に鳴り出さないようにするためのもの。
-    pub fn stop_all(&mut self) {
+    pub(crate) fn stop_all(&mut self) {
         for t in &mut self.tracks {
             t.playing = None;
         }
@@ -256,9 +258,16 @@ impl Project {
             .ok_or(CommandError::NoSuchScene(scene))
     }
 
-    fn clip_mut(&mut self, track: usize, scene: usize) -> Result<&mut Clip, CommandError> {
+    fn slot_mut(&mut self, track: usize, scene: usize) -> Result<&mut Option<Clip>, CommandError> {
         let i = self.scene_index(scene)?;
-        self.track_mut(track)?.clips[i]
+        self.track_mut(track)?
+            .clips
+            .get_mut(i)
+            .ok_or(CommandError::NoSuchScene(scene))
+    }
+
+    fn clip_mut(&mut self, track: usize, scene: usize) -> Result<&mut Clip, CommandError> {
+        self.slot_mut(track, scene)?
             .as_mut()
             .ok_or(CommandError::EmptySlot { track, scene })
     }
@@ -280,7 +289,7 @@ impl Project {
                 self.tracks.remove(track - 1);
             }
             Command::TrackRename { track, name } => {
-                self.track_mut(*track)?.name = name.clone();
+                self.track_mut(*track)?.name.clone_from(name);
             }
             Command::TrackSetGain { track, db } => {
                 if !db.is_finite() || !(MIN_GAIN_DB..=MAX_GAIN_DB).contains(db) {
@@ -352,17 +361,19 @@ impl Project {
             Command::SceneLaunch { scene } => {
                 let i = self.scene_index(*scene)?;
                 for t in &mut self.tracks {
-                    t.playing = t.clips[i].is_some().then_some(*scene);
+                    t.playing = t
+                        .clips
+                        .get(i)
+                        .is_some_and(Option::is_some)
+                        .then_some(*scene);
                 }
             }
             Command::ClipSet { track, scene, name } => {
-                let i = self.scene_index(*scene)?;
-                self.track_mut(*track)?.clips[i] = Some(Clip::empty(name));
+                *self.slot_mut(*track, *scene)? = Some(Clip::empty(name));
             }
             Command::ClipClear { track, scene } => {
-                let i = self.scene_index(*scene)?;
+                *self.slot_mut(*track, *scene)? = None;
                 let t = self.track_mut(*track)?;
-                t.clips[i] = None;
                 if t.playing == Some(*scene) {
                     t.playing = None;
                 }
@@ -392,7 +403,7 @@ impl Project {
                 let clip = self.clip_mut(*track, *scene)?;
                 check_pitch(*pitch)?;
                 check_velocity(*velocity)?;
-                check_start(*start, clip)?;
+                check_start(*start, clip.length_beats)?;
                 check_length(*length)?;
                 if clip.notes.len() >= MAX_NOTES_PER_CLIP {
                     return Err(CommandError::InvalidValue(format!(
@@ -419,11 +430,12 @@ impl Project {
                 start,
             } => {
                 let clip = self.clip_mut(*track, *scene)?;
-                let index = note_index(clip, *note)?;
+                let length_beats = clip.length_beats;
+                let target = note_mut(clip, *note)?;
                 check_pitch(*pitch)?;
-                check_start(*start, clip)?;
-                clip.notes[index].pitch = *pitch;
-                clip.notes[index].start = *start;
+                check_start(*start, length_beats)?;
+                target.pitch = *pitch;
+                target.start = *start;
             }
             Command::NoteSetLength {
                 track,
@@ -431,10 +443,9 @@ impl Project {
                 note,
                 length,
             } => {
-                let clip = self.clip_mut(*track, *scene)?;
-                let index = note_index(clip, *note)?;
+                let target = note_mut(self.clip_mut(*track, *scene)?, *note)?;
                 check_length(*length)?;
-                clip.notes[index].length = *length;
+                target.length = *length;
             }
             Command::NoteSetVelocity {
                 track,
@@ -442,24 +453,16 @@ impl Project {
                 note,
                 velocity,
             } => {
-                let clip = self.clip_mut(*track, *scene)?;
-                let index = note_index(clip, *note)?;
+                let target = note_mut(self.clip_mut(*track, *scene)?, *note)?;
                 check_velocity(*velocity)?;
-                clip.notes[index].velocity = *velocity;
+                target.velocity = *velocity;
             }
             Command::NotesClear { track, scene } => {
                 self.clip_mut(*track, *scene)?.notes.clear();
             }
             Command::ClipLaunch { track, scene } => {
-                let i = self.scene_index(*scene)?;
-                let t = self.track_mut(*track)?;
-                if t.clips[i].is_none() {
-                    return Err(CommandError::EmptySlot {
-                        track: *track,
-                        scene: *scene,
-                    });
-                }
-                t.playing = Some(*scene);
+                self.clip_mut(*track, *scene)?;
+                self.track_mut(*track)?.playing = Some(*scene);
             }
             Command::TempoSet { bpm } => {
                 if !bpm.is_finite() || !(MIN_BPM..=MAX_BPM).contains(bpm) {
@@ -482,6 +485,14 @@ fn note_index(clip: &Clip, note: usize) -> Result<usize, CommandError> {
         .ok_or_else(|| CommandError::InvalidValue(format!("note {note} does not exist")))
 }
 
+/// 1 始まりのノート番号からノートを取り出す。
+fn note_mut(clip: &mut Clip, note: usize) -> Result<&mut Note, CommandError> {
+    let index = note_index(clip, note)?;
+    clip.notes
+        .get_mut(index)
+        .ok_or_else(|| CommandError::InvalidValue(format!("note {note} does not exist")))
+}
+
 fn check_pitch(pitch: u8) -> Result<(), CommandError> {
     if pitch > 127 {
         return Err(CommandError::InvalidValue("pitch must be 0-127".to_owned()));
@@ -498,8 +509,8 @@ fn check_velocity(velocity: u8) -> Result<(), CommandError> {
     Ok(())
 }
 
-fn check_start(start: f64, clip: &Clip) -> Result<(), CommandError> {
-    if !start.is_finite() || start < 0.0 || start >= clip.length_beats {
+fn check_start(start: f64, length_beats: f64) -> Result<(), CommandError> {
+    if !start.is_finite() || start < 0.0 || start >= length_beats {
         return Err(CommandError::InvalidValue(
             "note start must be inside the clip".to_owned(),
         ));
@@ -527,14 +538,11 @@ fn demo_clip(track: &str, name: &str) -> Clip {
     let notes: Vec<Note> = match track {
         "Kick" => (0..4).map(|i| note(33, f64::from(i), 0.75)).collect(),
         "Bass" => (0..8).map(|i| note(41, f64::from(i) * 0.5, 0.4)).collect(),
-        "Lead" => (0..16u8)
-            .map(|i| {
-                note(
-                    [65, 68, 72, 75][usize::from(i % 4)],
-                    f64::from(i) * 0.25,
-                    0.2,
-                )
-            })
+        "Lead" => [65, 68, 72, 75]
+            .iter()
+            .cycle()
+            .zip(0..16u8)
+            .map(|(pitch, i)| note(*pitch, f64::from(i) * 0.25, 0.2))
             .collect(),
         "Pad" => [53, 56, 60].iter().map(|p| note(*p, 0.0, 4.0)).collect(),
         "Hats" => (0..4).map(|i| note(60, f64::from(i) + 0.5, 0.25)).collect(),

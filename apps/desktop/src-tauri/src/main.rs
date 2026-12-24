@@ -4,6 +4,8 @@
 
 mod audio;
 
+use std::io::Write;
+use std::process::ExitCode;
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use aoto_core::{Command, Project, Session};
@@ -21,7 +23,9 @@ struct AppState {
 impl AppState {
     fn document(&self) -> MutexGuard<'_, Document> {
         // 他スレッドの panic で poison されても、状態自体は 1 操作単位で一貫している。
-        self.document.lock().unwrap_or_else(|e| e.into_inner())
+        self.document
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 }
 
@@ -38,7 +42,7 @@ struct View {
 impl View {
     fn of(document: &Document) -> Self {
         Self {
-            project: document.session.project.clone(),
+            project: document.session.project().clone(),
             path: document
                 .path
                 .as_ref()
@@ -55,11 +59,13 @@ fn handle(state: &AppState, request: &Request) -> Result<View, String> {
         Request::Show => return Ok(View::of(&document)),
         Request::Dispatch { command } => document.dispatch(command).map_err(|e| e.to_string())?,
         Request::New => document.reset(),
-        Request::Open { path } => document.open(path)?,
-        Request::Save { path } => document.save(path.as_deref())?,
+        Request::Open { path } => document.open(path).map_err(|e| e.to_string())?,
+        Request::Save { path } => document.save(path.as_deref()).map_err(|e| e.to_string())?,
     }
     if !matches!(request, Request::Save { .. }) {
-        state.live.store(Arc::new(document.session.project.clone()));
+        state
+            .live
+            .store(Arc::new(document.session.project().clone()));
     }
     Ok(View::of(&document))
 }
@@ -100,7 +106,7 @@ fn serve_cli(handle_: tauri::AppHandle) {
                 if request != Request::Show {
                     let change = ExternalChange { view, request };
                     if let Err(e) = handle_.emit("external_change", change) {
-                        eprintln!("could not notify the window: {e}");
+                        report(format_args!("could not notify the window: {e}"));
                     }
                 }
                 Response::Ok(project)
@@ -109,16 +115,22 @@ fn serve_cli(handle_: tauri::AppHandle) {
         }
     });
     if let Err(e) = result {
-        eprintln!("cli connection disabled: {e}");
+        report(format_args!("cli connection disabled: {e}"));
     }
 }
 
-fn main() {
+/// 画面に出せない不具合を標準エラーに書く (ターミナルから起動したときに見える)。
+fn report(message: std::fmt::Arguments<'_>) {
+    // 標準エラーが閉じていても、アプリは動かし続ける。
+    let _ = writeln!(std::io::stderr(), "{message}");
+}
+
+fn main() -> ExitCode {
     let project = Project::demo();
     let live = Arc::new(ArcSwap::from_pointee(project.clone()));
     audio::start(Arc::clone(&live));
 
-    tauri::Builder::default()
+    let result = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .manage(AppState {
             document: Mutex::new(Document::unsaved(Session::new(project))),
@@ -129,6 +141,12 @@ fn main() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![get_view, dispatch, file])
-        .run(tauri::generate_context!())
-        .expect("failed to run aoto");
+        .run(tauri::generate_context!());
+    match result {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(e) => {
+            report(format_args!("failed to run aoto: {e}"));
+            ExitCode::FAILURE
+        }
+    }
 }

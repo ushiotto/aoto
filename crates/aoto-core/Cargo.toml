@@ -16,6 +16,9 @@ clap = { workspace = true, optional = true }
 ts-rs = { version = "12.0.1", optional = true }
 
 [dev-dependencies]
+# テストは clap が知っている一覧 (全サブコマンド、enum の全値) を使って、漏れを検査する。
+aoto-core = { path = ".", features = ["cli"] }
+clap.workspace = true
 proptest = "1"
 serde_json.workspace = true
 

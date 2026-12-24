@@ -3,50 +3,44 @@
 エレクトロニック向けの DAW。macOS 専用。GUI (Tauri 2 + React + TypeScript) と CLI (`aoto`) があり、
 **GUI でできる操作はすべて CLI でもできる**ことが必須条件。
 
-## 構成
-
-- `crates/aoto-core` — プロジェクト状態、`Command`、Undo/Redo。I/O も UI も持たない。
-- `crates/aoto-engine` — 音声エンジン。`Engine::render` がプロジェクトから音を作る。内蔵音源 (ノコギリ波・キック・ハット)、歪み (フォルド・ハードクリップ・ビットクラッシャー)、フィルター。
-  トラックごとの状態 (フィルターなど) は `MAX_TRACKS` ぶんを最初に確保する。
-- `crates/aoto-file` — プロジェクトファイル (`.aoto` = `Session` の JSON、Undo 履歴つき) の読み書きと、
-  アプリが開いている 1 つのプロジェクト (`Document`: ファイルの場所と未保存の有無)。
-- `crates/aoto-ipc` — 起動中のアプリと CLI をつなぐ Unix ソケット (1 行 1 JSON)。
-  コマンドのほかに、新規・開く・保存 (`aoto --live new / open / save`) もここを通る。
-- `crates/aoto-cli` — `aoto` バイナリ。サブコマンドは `Command` を flatten したもの。出力は JSON。
-- `apps/desktop` — React フロントエンド。`src-tauri` が Tauri 側。
-
-## 守るルール
-
-- 状態を変える経路は `Session::dispatch(Command)` だけ。GUI 専用の変更経路を作らない。
-  新しい操作は必ず `Command` の variant として足す (CLI には自動で現れる)。
-- `Command` や `Project` の型を変えたら `scripts/gen-types.sh` を実行し、生成された
-  `apps/desktop/src/bindings/` をコミットする (CI が一致を検査する)。手で書き換えない。
-- 番号 (track / scene) はすべて 1 始まり。
-- 失敗したコマンドは状態を一切変えない。新しい variant は `crates/aoto-core/tests/properties.rs`
-  の `edit()` に足して、性質テストの対象にする。
-- 0 dB を超える音を勝手に止めない (リミッターは任意)。
-- `Engine::render` は音声スレッドで動く。メモリ確保・ロック・I/O をしない (`tests/realtime.rs` が検査)。
-  ブロックの切り方で出力が変わってはいけない。
-- 音に関わる変更は `aoto render out.wav` で書き出し、返ってくる JSON (ピーク・RMS・0 dB 超えサンプル数) で確認する。
-- `unsafe` 禁止、`unwrap` 禁止 (workspace lints)。
-
-## ブランチ運用
-
-`main` へ直接 push しない。ブランチを切り、プルリクエストで CI を通してからマージする。
-クローン直後に `git config core.hooksPath .githooks` を実行すると、直接 push が手元で止まる
-(GitHub の無料プランではプライベートリポジトリにブランチ保護を掛けられないため)。
+設計は [docs/architecture.md](docs/architecture.md)、進め方は [docs/development.md](docs/development.md)。
 
 ## 変更後に必ず通すもの
 
 ```sh
-cargo fmt --all --check
-cargo clippy --workspace --all-targets -- -D warnings
-cargo test --workspace
-(cd apps/desktop && npm run build && npm test)
+scripts/check.sh
 ```
 
-`aoto --live <コマンド>` は起動中のアプリに対して実行され、画面と音にそのまま反映される
-(`--live` なしはプロジェクトファイルを編集)。`--live clip-launch` などは実際にスピーカーから音が出る。
+CI も同じスクリプトを呼ぶ。決まりごとの大半はここで検査され、落ちたときのメッセージに直し方が書いてある。
+検査をよける (`#[allow]`、`--no-verify`、テストを消す) のではなく、原因を直す。
+
+## 検査が守っている決まり (覚えなくてよいが、知っておく)
+
+| 決まり | 落ちる検査 |
+| --- | --- |
+| 状態を変える経路は `Session::dispatch(Command)` だけ。新しい操作は `Command` の variant として足す | コンパイル (プロジェクトは外から書き換えられない) |
+| `Command` の variant はすべて性質テスト (`crates/aoto-core/tests/properties.rs` の `edit()`) の対象にする | `edit_generates_every_command` |
+| 失敗したコマンドは状態を一切変えない。番号 (track / scene / note) はすべて 1 始まり | 同じファイルの性質テスト |
+| `Command` や `Project` の型を変えたら `scripts/gen-types.sh` を実行し、`apps/desktop/src/bindings/` をコミットする (手で書き換えない) | `check.sh types` |
+| `aoto-core` と `aoto-engine` は I/O・スレッド・ロックを持たない。依存してよいクレートは層で決まる | clippy (`crates/*/clippy.toml`)、`aoto-harness/tests/layering.rs` |
+| `Engine::render` はメモリ確保をしない。ブロックの切り方で出力が変わらない | `aoto-engine/tests/realtime.rs`、`tests/render.rs` |
+| 0 dB を超える音を勝手に止めない (リミッターは任意) | `aoto-engine/tests/render.rs` |
+| 音を意図せず変えない。意図して変えたら `scripts/update-golden.sh` | `aoto-harness/tests/golden_audio.rs` |
+| `unsafe`・`unwrap`・`expect`・`panic!`・添字アクセス・`println!` 禁止 (テストは除く)。例外は `#[expect(..., reason = "...")]` | clippy (`Cargo.toml` の `[workspace.lints]`) |
+| `main` へ直接 push しない。ブランチを切り、プルリクエストで CI (`ci-ok`) を通す | `.githooks/pre-push` (`git config core.hooksPath .githooks` で有効) |
+| PR の本文に「検証」(実行したコマンドと結果) を書く | CI の `PR / body` |
+
+## 検査できない決まり
+
+- **GUI でできる操作はすべて CLI でもできる。** 画面に操作を足すときは、それが `Command` 1 つ
+  (または `aoto --live new / open / save`) で表せることを確かめる。フロントエンドだけで完結する状態変更を作らない。
+- **決まりを足すなら、文章より先に機械。** API の形 > lint・型 > テスト > 文章の順に考える (docs/development.md)。
+  このファイルに行を足すのは最後の手段。
+- **音は数値で確かめる。** 音に関わる変更は `aoto render out.wav` で書き出し、返ってくる JSON
+  (ピーク・RMS・0 dB 超えサンプル数) を PR の「検証」に貼る。
+- **音を鳴らすコマンドに注意。** `aoto --live <コマンド>` は起動中のアプリに対して実行され、画面と音にそのまま反映される
+  (`--live` なしはプロジェクトファイルを編集)。`--live clip-launch` などは実際にスピーカーから音が出る。
+- コードのコメントとドキュメントは日本語、コミットメッセージと PR の題は英語。
 
 アプリの起動は `cd apps/desktop && npm run tauri dev`。
 

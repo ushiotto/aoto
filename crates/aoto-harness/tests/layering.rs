@@ -1,0 +1,157 @@
+//! クレートの層を検査する。依存を足すと、ここの表に載っていなければ失敗する。
+//! 層の考え方は docs/architecture.md にある。
+
+#![cfg(test)]
+
+use std::collections::BTreeSet;
+use std::path::PathBuf;
+use std::process::Command;
+
+use serde_json::Value;
+
+/// 各クレートが (通常の依存として) 使ってよいもの。dev-dependencies は対象外。
+///
+/// 下の層ほど持てるものが少ない。ここに足す前に、その依存が本当にその層の仕事かを考える:
+/// - `aoto-core` は状態と Command だけ。I/O・スレッド・UI のクレートを入れない。
+/// - `aoto-engine` は `aoto-core` だけに依存する。音声スレッドで動くので I/O のクレートを入れない。
+/// - GUI (`tauri` など) と音声デバイス (`cpal`) は `aoto-desktop` だけ。
+const ALLOWED: &[(&str, &[&str])] = &[
+    ("aoto-core", &["clap", "serde", "thiserror", "ts-rs"]),
+    ("aoto-engine", &["aoto-core", "serde"]),
+    ("aoto-file", &["aoto-core", "serde_json", "thiserror"]),
+    ("aoto-ipc", &["aoto-core", "serde", "serde_json"]),
+    (
+        "aoto-cli",
+        &[
+            "aoto-core",
+            "aoto-engine",
+            "aoto-file",
+            "aoto-ipc",
+            "clap",
+            "serde_json",
+            "thiserror",
+        ],
+    ),
+    (
+        "aoto-desktop",
+        &[
+            "aoto-core",
+            "aoto-engine",
+            "aoto-file",
+            "aoto-ipc",
+            "arc-swap",
+            "cpal",
+            "serde",
+            "serde_json",
+            "tauri",
+            "tauri-plugin-dialog",
+        ],
+    ),
+    ("aoto-harness", &[]),
+];
+
+/// `aoto-core` の依存のうち、feature を有効にしたときだけ入るもの (CLI と型生成のため)。
+const CORE_OPTIONAL: &[&str] = &["clap", "ts-rs"];
+
+fn metadata() -> Value {
+    let cargo = std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
+    let output = Command::new(cargo)
+        .args(["metadata", "--format-version", "1", "--no-deps"])
+        .current_dir(env!("CARGO_MANIFEST_DIR"))
+        .output()
+        .expect("run cargo metadata");
+    assert!(
+        output.status.success(),
+        "cargo metadata failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    serde_json::from_slice(&output.stdout).expect("cargo metadata prints JSON")
+}
+
+fn text<'a>(value: &'a Value, key: &str) -> &'a str {
+    value[key]
+        .as_str()
+        .unwrap_or_else(|| panic!("`{key}` is missing in {value}"))
+}
+
+fn packages(metadata: &Value) -> &[Value] {
+    metadata["packages"].as_array().expect("packages")
+}
+
+/// 通常の依存 (dev でも build でもないもの)。
+fn normal_dependencies(package: &Value) -> impl Iterator<Item = &Value> {
+    package["dependencies"]
+        .as_array()
+        .expect("dependencies")
+        .iter()
+        .filter(|dependency| dependency["kind"].is_null())
+}
+
+#[test]
+fn crates_depend_only_on_what_their_layer_allows() {
+    let metadata = metadata();
+    let mut problems = Vec::new();
+    for package in packages(&metadata) {
+        let name = text(package, "name");
+        let Some((_, allowed)) = ALLOWED.iter().find(|(member, _)| *member == name) else {
+            problems.push(format!(
+                "{name}: 新しいクレートです。どの層かを docs/architecture.md に書き、\
+                 crates/aoto-harness/tests/layering.rs の ALLOWED に足してください"
+            ));
+            continue;
+        };
+        for dependency in normal_dependencies(package) {
+            let dependency = text(dependency, "name");
+            if !allowed.contains(&dependency) {
+                problems.push(format!(
+                    "{name} -> {dependency}: この層で使ってよい依存の表にありません。\
+                     もっと上の層 (aoto-cli / aoto-desktop) に置けないか考え、\
+                     本当に必要なら ALLOWED と docs/architecture.md を更新してください"
+                ));
+            }
+        }
+    }
+    assert!(problems.is_empty(), "\n{}", problems.join("\n"));
+
+    let members: BTreeSet<&str> = packages(&metadata)
+        .iter()
+        .map(|p| text(p, "name"))
+        .collect();
+    let listed: BTreeSet<&str> = ALLOWED.iter().map(|(name, _)| *name).collect();
+    assert_eq!(
+        members, listed,
+        "ALLOWED に、もうないクレートが残っています"
+    );
+}
+
+#[test]
+fn the_core_needs_no_cli_or_ui_crate_unless_a_feature_asks_for_it() {
+    let metadata = metadata();
+    let core = packages(&metadata)
+        .iter()
+        .find(|package| text(package, "name") == "aoto-core")
+        .expect("aoto-core");
+    for dependency in normal_dependencies(core) {
+        let name = text(dependency, "name");
+        assert_eq!(
+            dependency["optional"].as_bool(),
+            Some(CORE_OPTIONAL.contains(&name)),
+            "aoto-core -> {name}: clap と ts-rs だけが optional (feature つき) の依存です"
+        );
+    }
+}
+
+#[test]
+fn every_crate_inherits_the_workspace_lints() {
+    let metadata = metadata();
+    for package in packages(&metadata) {
+        let manifest = PathBuf::from(text(package, "manifest_path"));
+        let toml = std::fs::read_to_string(&manifest).expect("read Cargo.toml");
+        assert!(
+            toml.contains("[lints]\nworkspace = true"),
+            "{}: `[lints]` / `workspace = true` がありません。\
+             これがないと、ルートの Cargo.toml の lint が効きません",
+            manifest.display()
+        );
+    }
+}

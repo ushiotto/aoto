@@ -1,8 +1,23 @@
 //! ランダムなコマンド列で、コアが守るべき性質を検査する。
 
-use aoto_core::{Command, Distortion, Filter, Instrument, Project, Session};
-use proptest::prelude::*;
+#![cfg(test)]
 
+use std::collections::BTreeSet;
+
+use aoto_core::{Command, CommandError, Distortion, Filter, Instrument, Project, Session};
+use clap::ValueEnum;
+use proptest::prelude::*;
+use proptest::strategy::ValueTree;
+use proptest::test_runner::TestRunner;
+
+/// enum の値すべてから選ぶ。値を足しても、ここは書き換えなくてよい。
+fn any_value<T: ValueEnum + std::fmt::Debug + 'static>() -> impl Strategy<Value = T> {
+    prop::sample::select(T::value_variants())
+}
+
+/// すべての編集コマンドを、通るものも通らないものも含めて作る。
+/// Command に variant を足したら、ここにも足す (足し忘れは
+/// `edit_generates_every_command` が失敗して教えてくれる)。
 fn edit() -> impl Strategy<Value = Command> {
     let name = "[a-z]{1,6}";
     prop_oneof![
@@ -11,15 +26,9 @@ fn edit() -> impl Strategy<Value = Command> {
         (0usize..9, name).prop_map(|(track, name)| Command::TrackRename { track, name }),
         (0usize..9, -80.0f32..30.0).prop_map(|(track, db)| Command::TrackSetGain { track, db }),
         (0usize..9, -6.0f32..60.0).prop_map(|(track, db)| Command::TrackSetDrive { track, db }),
-        (
-            0usize..9,
-            prop::sample::select(vec![Instrument::Saw, Instrument::Kick, Instrument::Hat])
-        )
+        (0usize..9, any_value::<Instrument>())
             .prop_map(|(track, instrument)| Command::TrackSetInstrument { track, instrument }),
-        (
-            0usize..9,
-            prop::sample::select(vec![Distortion::Fold, Distortion::Clip])
-        )
+        (0usize..9, any_value::<Distortion>())
             .prop_map(|(track, distortion)| Command::TrackSetDistortion { track, distortion }),
         (0usize..9, 0u8..20).prop_map(|(track, bits)| Command::TrackSetCrushBits { track, bits }),
         (
@@ -27,15 +36,7 @@ fn edit() -> impl Strategy<Value = Command> {
             prop_oneof![Just(0.0f32), Just(-0.0f32), -100.0f32..60000.0]
         )
             .prop_map(|(track, hz)| Command::TrackSetCrushRate { track, hz }),
-        (
-            0usize..9,
-            prop::sample::select(vec![
-                Filter::Off,
-                Filter::Lowpass,
-                Filter::Highpass,
-                Filter::Bandpass
-            ])
-        )
+        (0usize..9, any_value::<Filter>())
             .prop_map(|(track, filter)| Command::TrackSetFilter { track, filter }),
         (0usize..9, 0.0f32..25000.0).prop_map(|(track, hz)| Command::TrackSetCutoff { track, hz }),
         (0usize..9, -0.5f32..1.5)
@@ -140,20 +141,20 @@ proptest! {
     #[test]
     fn undo_restores_every_previous_state(cmds in prop::collection::vec(edit(), 0..40)) {
         let mut s = Session::new(Project::demo());
-        let mut history = vec![s.project.clone()];
+        let mut history = vec![s.project().clone()];
         for c in &cmds {
             if s.dispatch(c).is_ok() {
-                history.push(s.project.clone());
+                history.push(s.project().clone());
             }
         }
         for expected in history.iter().rev().skip(1) {
             s.dispatch(&Command::Undo).expect("undo");
-            prop_assert_eq!(&s.project, expected);
+            prop_assert_eq!(s.project(), expected);
         }
         prop_assert!(s.dispatch(&Command::Undo).is_err());
         for expected in history.iter().skip(1) {
             s.dispatch(&Command::Redo).expect("redo");
-            prop_assert_eq!(&s.project, expected);
+            prop_assert_eq!(s.project(), expected);
         }
     }
 
@@ -167,7 +168,7 @@ proptest! {
             if s.dispatch(c).is_err() {
                 prop_assert_eq!(&s, &before);
             }
-            assert_consistent(&s.project);
+            assert_consistent(s.project());
         }
     }
 
@@ -183,6 +184,103 @@ proptest! {
         let back: Session = serde_json::from_str(&json).expect("deserialize");
         prop_assert_eq!(back, s);
     }
+}
+
+/// Command の名前 (JSON の `type`)。
+fn kind(command: &Command) -> String {
+    serde_json::to_value(command).expect("serialize")["type"]
+        .as_str()
+        .expect("type")
+        .to_owned()
+}
+
+/// `strategy` から決まった乱数で `count` 個取り出す。
+fn samples(strategy: impl Strategy<Value = Command>, count: usize) -> Vec<Command> {
+    let mut runner = TestRunner::deterministic();
+    (0..count)
+        .map(|_| strategy.new_tree(&mut runner).expect("generate").current())
+        .collect()
+}
+
+#[test]
+fn edit_generates_every_command() {
+    // Command の全 variant は、clap が CLI のサブコマンドとして知っている。
+    let all: BTreeSet<String> =
+        <Command as clap::Subcommand>::augment_subcommands(clap::Command::new("aoto"))
+            .get_subcommands()
+            .map(|sub| sub.get_name().replace('-', "_"))
+            .collect();
+    let generated: BTreeSet<String> = samples(any_command(), 4000).iter().map(kind).collect();
+    let missing: Vec<_> = all.difference(&generated).collect();
+    assert!(
+        missing.is_empty(),
+        "性質テストが作らない Command があります: {missing:?}\n\
+         crates/aoto-core/tests/properties.rs の edit() に、通る値と通らない値の両方を作る行を足してください。\n\
+         そうすると「失敗したコマンドは何も変えない」「Undo で戻る」「JSON を往復できる」が新しい Command にも検査されます。"
+    );
+}
+
+#[test]
+fn numbers_are_one_based_so_zero_is_never_valid() {
+    let start = Session::new(Project::demo());
+    let mut checked = BTreeSet::new();
+    for command in samples(edit(), 4000) {
+        let json = serde_json::to_value(&command).expect("serialize");
+        for field in ["track", "scene", "note"] {
+            if json.get(field).is_none() {
+                continue;
+            }
+            let mut zeroed = json.clone();
+            zeroed[field] = 0.into();
+            let zeroed: Command = serde_json::from_value(zeroed).expect("deserialize");
+            let mut session = start.clone();
+            assert!(
+                session.dispatch(&zeroed).is_err(),
+                "{zeroed:?}: {field} は 1 始まりなので、0 はエラーでなければいけません"
+            );
+            assert_eq!(session, start, "{zeroed:?}");
+            checked.insert((kind(&command), field));
+        }
+    }
+    assert!(checked.len() > 20, "{checked:?}");
+}
+
+#[test]
+fn number_one_is_the_first_and_the_count_is_the_last() {
+    // デモは 6 トラック x 6 シーン。Kick / Intro (1, 1) には 4 つのノートがある。
+    let mut s = Session::new(Project::demo());
+    let rename = |track: usize| Command::TrackRename {
+        track,
+        name: "X".to_owned(),
+    };
+    s.dispatch(&rename(1)).expect("first track");
+    s.dispatch(&rename(6)).expect("last track");
+    assert_eq!(s.dispatch(&rename(7)), Err(CommandError::NoSuchTrack(7)));
+    assert_eq!(s.dispatch(&rename(0)), Err(CommandError::NoSuchTrack(0)));
+    let names: Vec<_> = s.project().tracks.iter().map(|t| t.name.as_str()).collect();
+    assert_eq!(names, ["X", "Bass", "Lead", "Pad", "Hats", "X"]);
+
+    let launch = |scene: usize| Command::ClipLaunch { track: 1, scene };
+    s.dispatch(&launch(1)).expect("first scene");
+    assert_eq!(s.project().tracks[0].playing, Some(1));
+    s.dispatch(&launch(6)).expect("last scene");
+    assert_eq!(s.project().tracks[0].playing, Some(6));
+    assert_eq!(s.dispatch(&launch(7)), Err(CommandError::NoSuchScene(7)));
+    assert_eq!(s.dispatch(&launch(0)), Err(CommandError::NoSuchScene(0)));
+
+    let velocity = |note: usize| Command::NoteSetVelocity {
+        track: 1,
+        scene: 1,
+        note,
+        velocity: 1,
+    };
+    s.dispatch(&velocity(1)).expect("first note");
+    s.dispatch(&velocity(4)).expect("last note");
+    assert!(s.dispatch(&velocity(5)).is_err());
+    assert!(s.dispatch(&velocity(0)).is_err());
+    let clip = s.project().tracks[0].clips[0].as_ref().expect("clip");
+    let velocities: Vec<_> = clip.notes.iter().map(|n| n.velocity).collect();
+    assert_eq!(velocities, [1, 100, 100, 1]);
 }
 
 #[test]
@@ -243,7 +341,7 @@ fn notes_can_be_moved_resized_and_given_a_velocity() {
     ] {
         s.dispatch(&c).expect("edit");
     }
-    let clip = s.project.tracks[1].clips[2].as_ref().expect("clip");
+    let clip = s.project().tracks[1].clips[2].as_ref().expect("clip");
     assert_eq!(clip.notes.len(), 8);
     let n = &clip.notes[1];
     assert_eq!(

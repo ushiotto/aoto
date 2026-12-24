@@ -1,10 +1,20 @@
 #!/bin/sh
-# main への直接 push を止める。変更は必ずプルリクエストと CI を通す。
-# 有効化: git config core.hooksPath .githooks
-while read -r _local_ref _local_sha remote_ref _remote_sha; do
+# push 前の検査。有効化: git config core.hooksPath .githooks
+#
+# 1. main への直接 push を止める。変更は必ずプルリクエストと CI を通す
+#    (GitHub の無料プランではプライベートリポジトリにブランチ保護を掛けられない)。
+# 2. 整形と clippy を通す (CI で落ちると分かっているものを push しない)。
+#    テストまで含めた全部は scripts/check.sh。
+deleting_only=1
+while read -r _local_ref local_sha remote_ref _remote_sha; do
   if [ "$remote_ref" = "refs/heads/main" ]; then
     echo "main への直接 push は禁止です。ブランチを切ってプルリクエストを作ってください。" >&2
     exit 1
   fi
+  # ブランチを消すだけの push (local_sha がゼロ) は、検査するものがない。
+  case "$local_sha" in
+    *[!0]*) deleting_only=0 ;;
+  esac
 done
-exit 0
+[ "$deleting_only" = 0 ] || exit 0
+exec "$(git rev-parse --show-toplevel)/scripts/check.sh" fmt clippy </dev/null

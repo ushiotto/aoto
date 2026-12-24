@@ -1,0 +1,71 @@
+# 設計
+
+## 1 つの入口
+
+aoto の状態は `Project` (テンポ、トラック、シーン、クリップ、ノート) で、これを変える方法は 1 つしかない。
+
+```
+Command ─▶ Session::dispatch ─▶ Project
+```
+
+- `Command` (`crates/aoto-core/src/command.rs`) は「できる操作」の一覧そのもの。
+- `Session` はプロジェクトと Undo/Redo の履歴を持つ。プロジェクトは外から読めるだけで (`Session::project()`)、
+  書き換える手段は `dispatch` しか公開していない。GUI 専用の抜け道は、作ろうとしてもコンパイルが通らない。
+- 失敗した `dispatch` は状態を一切変えない (複製に適用して、成功したときだけ差し替える)。
+- 番号 (track / scene / note) はすべて 1 始まり。
+
+GUI も CLI もこの入口を使うので、**GUI でできる操作はすべて CLI でもできる**。
+CLI のサブコマンドは `Command` から自動で作られる (`clap` の flatten) ので、`Command` に variant を足せば CLI に現れる。
+フロントエンドの型も `Command` と `Project` から生成する (`scripts/gen-types.sh` → `apps/desktop/src/bindings/`)。
+
+## 層
+
+下の層ほど、できることが少ない。矢印は「依存してよい」向き。
+
+```
+aoto-desktop (Tauri、cpal)     aoto-cli (clap)      一番上: 下の 4 つすべてを使ってよい
+        └───────────┬───────────────┘
+   aoto-file     aoto-ipc     aoto-engine           真ん中: それぞれ aoto-core だけに依存する
+        └───────────┼───────────────┘
+                aoto-core                           一番下: 何にも依存しない
+```
+
+| クレート | 持つもの | 持たないもの |
+| --- | --- | --- |
+| `aoto-core` | `Project`、`Command`、`Session` (Undo/Redo) | I/O、スレッド、ロック、時計、環境変数、UI |
+| `aoto-engine` | `Engine::render`、音源、歪み、フィルター、`analyze` | I/O、スレッド、ロック。`render` の中ではメモリ確保も |
+| `aoto-file` | `.aoto` の読み書き、`Document` (ファイルの場所と未保存の有無) | 音、通信 |
+| `aoto-ipc` | Unix ソケット (1 行 1 JSON)、`Request` / `Response` | 状態 (受け取ったものを渡すだけ) |
+| `aoto-cli` | `aoto` バイナリ、WAV の書き出し | 独自の操作 (サブコマンドは `Command` そのもの) |
+| `aoto-desktop` (`apps/desktop/src-tauri`) | ウィンドウ、音声デバイス、CLI の待ち受け | 独自の状態変更 (`handle` がすべて `Document` に渡す) |
+| `aoto-harness` | リポジトリ全体の決まりを検査するテスト | 製品のコード |
+
+この表は 2 か所で検査される。
+
+- **どのクレートに依存してよいか**: `crates/aoto-harness/tests/layering.rs` の `ALLOWED`。
+  表にない依存を足すとテストが落ちる。
+- **下の 2 層が I/O などに触れないこと**: `crates/aoto-core/clippy.toml` と `crates/aoto-engine/clippy.toml` の
+  `disallowed-methods` / `disallowed-types`。`std::fs`、`std::thread::spawn`、`std::sync::Mutex` などを使うと clippy が落ちる。
+
+## 音声エンジン
+
+`Engine::render(&Project, &mut [f32])` が、ステレオ interleaved の次のブロックを書く。
+
+- 音声スレッドで呼ばれる。メモリ確保・ロック・I/O をしない。
+  トラックごとの状態 (フィルターなど) は `MAX_TRACKS` ぶんを `Engine::new` で確保しておく。
+- 同じ入力なら、ブロックをどう切っても同じ出力になる。音源は「ノート先頭からの経過時間」だけで波形を決め、
+  持ち越す状態はフィルターとサンプルホールドだけ。
+- 内部は 64-bit float、出力は 32-bit float。0 dBFS を超えても止めない。リミッターは入れていない。
+
+アプリでは、`dispatch` のたびに最新の `Project` を `ArcSwap` に入れ、音声スレッドがそれを読む (ロックなし)。
+
+## プロジェクトファイル
+
+`.aoto` は `Session` (プロジェクト + Undo/Redo 履歴) の JSON。履歴ごと保存するので、開き直しても Undo できる。
+古いファイルにない項目は既定値で補う (`#[serde(default)]`)。保存は隣に書いてから置き換えるので、途中で失敗しても元のファイルは残る。
+
+## 起動中のアプリと CLI
+
+`aoto --live <コマンド>` は、アプリが待ち受けている Unix ソケット (既定は一時フォルダの `aoto.sock`、`AOTO_SOCKET` で変更) に
+`Request` を 1 行の JSON で送る。アプリは GUI からの操作と同じ `handle` に渡し、結果を画面にも知らせる (`external_change` イベント)。
+コマンドのほかに、新規・開く・保存 (`aoto --live new / open / save`) もここを通る。

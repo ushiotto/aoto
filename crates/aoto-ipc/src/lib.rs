@@ -37,14 +37,17 @@ pub enum Response {
 }
 
 /// 既定のソケットの場所。`AOTO_SOCKET` で上書きできる。
+#[must_use]
 pub fn socket_path() -> PathBuf {
     std::env::var_os("AOTO_SOCKET")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| std::env::temp_dir().join("aoto.sock"))
+        .map_or_else(|| std::env::temp_dir().join("aoto.sock"), PathBuf::from)
 }
 
 /// `path` で待ち受け、リクエストを 1 つずつ `handler` に渡す。
-/// すでに別のアプリが同じ場所で待ち受けていればエラーを返す。
+///
+/// # Errors
+///
+/// すでに別のアプリが同じ場所で待ち受けているとき、ソケットを作れないとき。
 pub fn serve<F>(path: &Path, handler: F) -> io::Result<JoinHandle<()>>
 where
     F: Fn(Request) -> Response + Send + 'static,
@@ -87,6 +90,10 @@ where
 }
 
 /// リクエストを 1 つ送り、応答を待つ。
+///
+/// # Errors
+///
+/// アプリが待ち受けていないとき、時間内に応答がないとき、応答が読めないとき。
 pub fn send(path: &Path, request: &Request) -> io::Result<Response> {
     let stream = UnixStream::connect(path)?;
     stream.set_read_timeout(Some(CLIENT_TIMEOUT))?;
