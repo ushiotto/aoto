@@ -44,7 +44,7 @@ export function useSession(): Session {
   const run = useCallback((command: Command) => {
     const line = toCli(command);
     const perform = async () => {
-      emit({ kind: "ran", line, view: await dispatch(command) });
+      emit({ kind: "ran", line, command, view: await dispatch(command) });
     };
     perform().catch((error: unknown) => {
       emit({ kind: "failed", line, error: String(error) });

@@ -106,13 +106,13 @@ test("the grid has one column per sixteenth and a strong line per beat", () => {
 });
 
 test("notes are placed by start, pitch and velocity, and clipped at the end of the clip", () => {
-  const placed = noteBox({ pitch: 59, start: 1, length: 0.5, velocity: 127 }, 4, 36);
+  const placed = noteBox({ id: 1, pitch: 59, start: 1, length: 0.5, velocity: 127 }, 4, 36);
   expect(placed).toEqual({ left: "25%", width: "12.5%", top: 0, height: ROW_HEIGHT, opacity: 1 });
-  expect(noteBox({ pitch: 36, start: 3.5, length: 2, velocity: 127 }, 4, 36)).toMatchObject({
+  expect(noteBox({ id: 1, pitch: 36, start: 3.5, length: 2, velocity: 127 }, 4, 36)).toMatchObject({
     width: "12.5%",
     top: (ROWS - 1) * ROW_HEIGHT,
   });
-  expect(noteBox({ pitch: 36, start: 0, length: 1, velocity: 0 }, 4, 36).opacity).toBe(0.35);
+  expect(noteBox({ id: 1, pitch: 36, start: 0, length: 1, velocity: 0 }, 4, 36).opacity).toBe(0.35);
   expect(noteLeft({ start: 3 }, 4)).toBe("75%");
   expect(velocityBarHeight(127)).toBe("100%");
   expect(velocityBarHeight(0)).toBe("0%");

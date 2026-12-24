@@ -10,6 +10,7 @@ name = "aoto"
 path = "src/main.rs"
 
 [dependencies]
+aoto-audiofile.workspace = true
 aoto-core = { workspace = true, features = ["cli"] }
 aoto-engine.workspace = true
 aoto-file.workspace = true

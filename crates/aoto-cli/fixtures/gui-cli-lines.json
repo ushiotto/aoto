@@ -53,6 +53,63 @@
     "request": {
       "op": "dispatch",
       "command": {
+        "type": "track_remove",
+        "track": {
+          "id": 7
+        }
+      }
+    },
+    "line": "aoto --live track-remove id:7"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "scene_launch",
+        "scene": {
+          "id": 3
+        }
+      }
+    },
+    "line": "aoto --live scene-launch id:3"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "note_move",
+        "track": {
+          "id": 7
+        },
+        "scene": {
+          "clip": 8
+        },
+        "note": {
+          "id": 9
+        },
+        "pitch": 60,
+        "start": 1.5
+      }
+    },
+    "line": "aoto --live note-move id:7 clip:8 id:9 60 1.5"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "clip_launch",
+        "track": 2,
+        "scene": {
+          "id": 3
+        }
+      }
+    },
+    "line": "aoto --live clip-launch 2 id:3"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
         "type": "track_add",
         "name": "Sub Bass"
       }
@@ -467,5 +524,19 @@
       }
     },
     "line": "aoto --live redo"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "track_set_gain",
+        "track": {
+          "id": 7
+        },
+        "db": -6.5
+      },
+      "expected_revision": 12
+    },
+    "line": "aoto --live --expected-revision 12 track-set-gain -- id:7 -6.5"
   }
 ]

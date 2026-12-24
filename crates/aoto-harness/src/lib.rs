@@ -1,5 +1,10 @@
-//! リポジトリ全体の決まりを検査するテスト置き場。中身は `tests/` にある。
+//! リポジトリ全体の決まりを検査するテストと、性能の計測の置き場。製品には入らない。
 //!
 //! - `tests/layering.rs` — クレートの層 (どのクレートが何に依存してよいか)
 //! - `tests/golden_audio.rs` — 音の回帰 (決まったプロジェクトを書き出し、コミット済みの指紋と比べる)
 //! - `tests/commands_to_file.rs` — コマンドで作った状態が、ファイルの検査を通り、鳴らせること
+//! - [`bench`] と `src/bin/aoto-bench.rs` — エンジンの性能の計測 (`scripts/bench.sh`)
+//! - [`projects`] — 指紋と計測が使う、決まったプロジェクト
+
+pub mod bench;
+pub mod projects;

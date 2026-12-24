@@ -13,10 +13,11 @@
 #   deny      cargo deny (ライセンス・脆弱性・禁止クレート)
 #   frontend  フロントエンドの検査 (apps/desktop)
 #   visual    画面のスクリーンショット・機能地図・デザインの決まり (apps/desktop/visual)。画像を比べるのは Linux だけ
-#   desktop   アプリ本体 (aoto-desktop) の clippy。macOS でだけ動く
+#   desktop   アプリ本体 (aoto-desktop) の clippy とテスト。macOS でだけ動く
+#   bench     性能の計測が動くこと (scripts/bench.sh --smoke。時間は検査しない)
 # まとめ:
 #   rust      fmt clippy test types
-#   all       rust deny frontend visual desktop (既定)
+#   all       rust deny frontend visual desktop bench (既定)
 set -eu
 cd "$(dirname "$0")/.."
 
@@ -97,15 +98,20 @@ run() {
       need_node_modules
       (cd apps/desktop && npm run build)
       cargo clippy -p aoto-desktop --all-targets --locked -- -D warnings
+      cargo test -p aoto-desktop --locked
+      ;;
+    bench)
+      step "bench"
+      ./scripts/bench.sh --smoke
       ;;
     rust)
       for name in fmt clippy test types; do run "$name"; done
       ;;
     all)
-      for name in rust deny frontend visual desktop; do run "$name"; done
+      for name in rust deny frontend visual desktop bench; do run "$name"; done
       ;;
     *)
-      echo "error: 知らない検査です: $1 (使えるもの: fmt clippy test types deny frontend visual desktop rust all)" >&2
+      echo "error: 知らない検査です: $1 (使えるもの: fmt clippy test types deny frontend visual desktop bench rust all)" >&2
       exit 2
       ;;
   esac

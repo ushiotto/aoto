@@ -10,6 +10,11 @@ import { fileName, requestToCli, toCli } from "./cli";
  */
 const COMMANDS: Command[] = [
   { type: "track_add", name: "Bass" },
+  // 対象を ID で指す形 (id:17、clip:17)。
+  { type: "track_remove", track: { id: 7 } },
+  { type: "scene_launch", scene: { id: 3 } },
+  { type: "note_move", track: { id: 7 }, scene: { clip: 8 }, note: { id: 9 }, pitch: 60, start: 1.5 },
+  { type: "clip_launch", track: 2, scene: { id: 3 } },
   { type: "track_add", name: "Sub Bass" },
   { type: "track_add", name: "" },
   { type: "track_add", name: "--live" },
@@ -58,6 +63,7 @@ const EXAMPLES: Request[] = [
   { op: "save", path: null },
   { op: "save", path: "/tmp/-draft/ベース.aoto" },
   ...COMMANDS.map((command): Request => ({ op: "dispatch", command })),
+  { op: "dispatch", command: { type: "track_set_gain", track: { id: 7 }, db: -6.5 }, expected_revision: 12 },
 ];
 
 const lines = EXAMPLES.map((request) => ({ request, line: requestToCli(request) }));

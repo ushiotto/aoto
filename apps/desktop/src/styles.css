@@ -1,4 +1,22 @@
 /* Blueprint テーマ: グレー寄りの青みの白 (Frost) + 濃紺の線 + コバルト青。角丸なし、等幅。 */
+
+/* 画面の書体はアプリに入れてある (JetBrains Mono 2.304、SIL OFL 1.1: assets/fonts/OFL.txt)。使う太さは 400 と 700 だけ。 */
+@font-face {
+  font-family: "JetBrains Mono";
+  font-style: normal;
+  font-weight: 400;
+  font-display: block;
+  src: url("./assets/fonts/JetBrainsMono-Regular.woff2") format("woff2");
+}
+
+@font-face {
+  font-family: "JetBrains Mono";
+  font-style: normal;
+  font-weight: 700;
+  font-display: block;
+  src: url("./assets/fonts/JetBrainsMono-Bold.woff2") format("woff2");
+}
+
 :root {
   --bg: #e6ecf5;
   --panel: #f1f4f9;
@@ -154,6 +172,7 @@ button:active {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  gap: 6px;
   padding: 0 10px;
   font-weight: 700;
   text-transform: uppercase;
@@ -165,6 +184,78 @@ button:active {
   background: none;
   border-color: transparent;
   color: var(--dim);
+}
+
+/* トラックの名前。ダブルクリックか Enter で入力欄 (.track-name-input) に替わる。 */
+.track-name {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  padding: 0;
+  font-weight: inherit;
+  text-align: left;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  background: none;
+  border: 0;
+}
+
+.track-name:active {
+  background: none;
+}
+
+.track-name:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+/* body は選択できないので、入力欄だけ選択 (と入力) できるように戻す。 */
+.track-name-input {
+  flex: 1;
+  min-width: 0;
+  height: 22px;
+  margin-left: -5px;
+  padding: 0 4px;
+  font: inherit;
+  color: inherit;
+  background: var(--bg);
+  border: var(--bw) solid var(--accent);
+  border-radius: 0;
+  outline: none;
+  user-select: text;
+  -webkit-user-select: text;
+  cursor: text;
+}
+
+.track-remove {
+  width: 20px;
+  height: 20px;
+  flex: none;
+  margin-right: -5px;
+  padding: 0;
+}
+
+/* トラックを消す前の確認。見出しがそのまま問いに替わる。 */
+.head.confirm {
+  justify-content: flex-start;
+  color: var(--on-warn);
+  background: var(--warn);
+}
+
+.head.confirm span {
+  flex: 1;
+}
+
+.confirm-choice {
+  height: 20px;
+  flex: none;
+  padding: 0 6px;
+}
+
+.confirm-choice:focus-visible {
+  outline: 2px solid var(--ink);
+  outline-offset: 1px;
 }
 
 .slots {

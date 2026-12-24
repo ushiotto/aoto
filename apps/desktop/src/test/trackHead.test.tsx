@@ -1,0 +1,132 @@
+// トラックの見出し: 名前の書き換えと、確認つきの削除。送られる Command をそのまま確かめる。
+import { render, screen, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { expect, test, vi } from "vitest";
+import { TrackHead } from "../components/TrackHead";
+import type { Command } from "../types";
+import { track } from "./fixtures";
+
+/** 2 番めのトラック "Drums" の見出しを描く。 */
+function renderHead() {
+  const run = vi.fn<(command: Command) => void>();
+  render(<TrackHead track={track({ name: "Drums" })} number={2} run={run} />);
+  return { run, user: userEvent.setup() };
+}
+
+const nameButton = () => screen.getByRole("button", { name: "Drums の名前を変える" });
+const nameInput = () => screen.getByRole<HTMLInputElement>("textbox", { name: "Drums の新しい名前" });
+const confirmation = () => screen.getByRole("alertdialog", { name: "Drums を消しますか" });
+
+test("shows the name, the number and the remove button", () => {
+  renderHead();
+  expect(nameButton().textContent).toBe("Drums");
+  expect(screen.getByText("02")).toBeDefined();
+  expect(screen.getByRole("button", { name: "Drums を消す" })).toBeDefined();
+  expect(screen.queryByRole("textbox")).toBeNull();
+});
+
+test("double-click opens the name for editing with the text selected, and Enter renames the track", async () => {
+  const { run, user } = renderHead();
+  await user.dblClick(nameButton());
+
+  const input = nameInput();
+  expect(document.activeElement).toBe(input);
+  expect([input.value, input.selectionStart, input.selectionEnd]).toEqual(["Drums", 0, 5]);
+
+  await user.keyboard("Kick 909{Enter}");
+  expect(run).toHaveBeenCalledExactlyOnceWith({ type: "track_rename", track: 2, name: "Kick 909" });
+  expect(screen.queryByRole("textbox")).toBeNull();
+});
+
+test("Enter and F2 on the focused name open it for editing; a single click does not", async () => {
+  const { run, user } = renderHead();
+  await user.click(nameButton());
+  expect(screen.queryByRole("textbox")).toBeNull();
+
+  await user.keyboard("{Enter}");
+  await user.keyboard("Snare{Enter}");
+  expect(run).toHaveBeenCalledExactlyOnceWith({ type: "track_rename", track: 2, name: "Snare" });
+
+  await user.click(nameButton());
+  await user.keyboard("{F2}");
+  expect(nameInput()).toBeDefined();
+});
+
+test("Escape cancels the rename and sends nothing", async () => {
+  const { run, user } = renderHead();
+  await user.dblClick(nameButton());
+  await user.keyboard("Kick{Escape}");
+
+  expect(run).not.toHaveBeenCalled();
+  expect(screen.queryByRole("textbox")).toBeNull();
+  expect(nameButton().textContent).toBe("Drums");
+});
+
+test("leaving the field cancels the rename", async () => {
+  const { run, user } = renderHead();
+  await user.dblClick(nameButton());
+  await user.keyboard("Kick");
+  await user.tab();
+
+  expect(run).not.toHaveBeenCalled();
+  expect(screen.queryByRole("textbox")).toBeNull();
+});
+
+test("an empty name, a blank name and the same name are not sent", async () => {
+  const { run, user } = renderHead();
+
+  await user.dblClick(nameButton());
+  await user.clear(nameInput());
+  await user.keyboard("{Enter}");
+
+  await user.dblClick(nameButton());
+  await user.clear(nameInput());
+  await user.keyboard("   {Enter}");
+
+  await user.dblClick(nameButton());
+  await user.keyboard("{Enter}");
+
+  expect(run).not.toHaveBeenCalled();
+  expect(nameButton().textContent).toBe("Drums");
+});
+
+test("Enter that confirms an input-method conversion does not commit", async () => {
+  const { run, user } = renderHead();
+  await user.dblClick(nameButton());
+  nameInput().dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", isComposing: true, bubbles: true }));
+
+  expect(run).not.toHaveBeenCalled();
+  expect(nameInput()).toBeDefined();
+});
+
+test("remove asks first; Yes removes the track", async () => {
+  const { run, user } = renderHead();
+  await user.click(screen.getByRole("button", { name: "Drums を消す" }));
+
+  expect(run).not.toHaveBeenCalled();
+  expect(within(confirmation()).getByText("Remove?")).toBeDefined();
+  expect(document.activeElement).toBe(within(confirmation()).getByRole("button", { name: "No" }));
+
+  await user.click(within(confirmation()).getByRole("button", { name: "Yes" }));
+  expect(run).toHaveBeenCalledExactlyOnceWith({ type: "track_remove", track: 2 });
+  expect(screen.queryByRole("alertdialog")).toBeNull();
+});
+
+test("No and Escape keep the track", async () => {
+  const { run, user } = renderHead();
+
+  await user.click(screen.getByRole("button", { name: "Drums を消す" }));
+  await user.click(within(confirmation()).getByRole("button", { name: "No" }));
+  expect(screen.queryByRole("alertdialog")).toBeNull();
+
+  await user.click(screen.getByRole("button", { name: "Drums を消す" }));
+  await user.keyboard("{Escape}");
+  expect(screen.queryByRole("alertdialog")).toBeNull();
+
+  await user.click(screen.getByRole("button", { name: "Drums を消す" }));
+  await user.keyboard("{Enter}");
+  expect(screen.queryByRole("alertdialog")).toBeNull();
+
+  expect(run).not.toHaveBeenCalled();
+  expect(nameButton()).toBeDefined();
+});
