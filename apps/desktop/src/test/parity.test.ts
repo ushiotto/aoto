@@ -1,9 +1,10 @@
 // 「GUI でできる操作はすべて CLI でもできる」の裏側: CLI にしか無い操作を見えるようにする。
 // Rust の Command (生成された src/bindings/Command.ts) の variant は、画面のコードが組み立てているか、
 // src/cliOnly.ts に理由つきで載っているかの、どちらか一方でなければならない。
+// Command ではない操作 (新規・開く・保存など、生成された src/bindings/Request.ts の op) も同じ。
 import { expect, test } from "vitest";
-import { cliOnly } from "../cliOnly";
-import { commandBuilders, commandVariants, guiSources, isCalled } from "./sources";
+import { cliOnly, cliOnlyRequests } from "../cliOnly";
+import { commandBuilders, commandVariants, guiSources, isCalled, requestBuilders, requestOps } from "./sources";
 
 const variants = commandVariants();
 const listed = Object.keys(cliOnly);
@@ -19,6 +20,20 @@ const unknown = listed.filter((variant) => !variants.includes(variant));
 const unexplained = Object.entries(cliOnly)
   .filter(([, reason]) => reason.trim().length < 10)
   .map(([variant]) => variant);
+
+const ops = requestOps();
+const listedOps = Object.keys(cliOnlyRequests);
+const opBuilders = requestBuilders(sources, ops);
+/** 画面から送られる op。 */
+const sentOps = new Set(
+  opBuilders.filter((builder) => isCalled(builder, sources)).flatMap((builder) => builder.variants),
+);
+const missingOps = ops.filter((op) => !sentOps.has(op) && !listedOps.includes(op));
+const staleOps = listedOps.filter((op) => sentOps.has(op));
+const unknownOps = listedOps.filter((op) => !ops.includes(op));
+const unexplainedOps = Object.entries(cliOnlyRequests)
+  .filter(([, reason]) => reason.trim().length < 10)
+  .map(([op]) => op);
 
 test("the generated Command union is readable", () => {
   expect(variants.length).toBeGreaterThan(0);
@@ -63,4 +78,37 @@ test("every entry of src/cliOnly.ts says why", () => {
   expect(unexplained, `src/cliOnly.ts の ${unexplained.join(", ")} に、画面に無い理由を 1 行書いてください。`).toEqual(
     [],
   );
+});
+
+test("the generated Request union is readable", () => {
+  expect(ops.length).toBeGreaterThan(0);
+  expect(new Set(ops).size).toBe(ops.length);
+});
+
+test("every Request is sent by the GUI or listed in src/cliOnly.ts", () => {
+  expect(
+    missingOps,
+    [
+      `画面から送られず、src/cliOnly.ts の cliOnlyRequests にも載っていない依頼 (Request の op) があります: ${missingOps.join(", ")}`,
+      "直し方は 2 つあります。",
+      '  1. 画面に操作を足す: src/logic/ に依頼を返す関数 ({ op: "<名前>", ... }) を書いて単体テストを足し、',
+      "     フックから src/api.ts の関数に渡す。画面の下に出る行は src/logic/cli.ts の requestToCli に足す。",
+      '  2. いまは CLI だけにする: src/cliOnly.ts の cliOnlyRequests に `<名前>: "画面に無い理由"` を 1 行足す。',
+    ].join("\n"),
+  ).toEqual([]);
+});
+
+test("cliOnlyRequests lists only requests that really have no GUI", () => {
+  expect(
+    staleOps,
+    `cliOnlyRequests に載っているのに、画面から送られる依頼があります: ${staleOps.join(", ")}。src/cliOnly.ts からその行を消してください。`,
+  ).toEqual([]);
+  expect(
+    unknownOps,
+    `cliOnlyRequests に、Request に無い名前があります: ${unknownOps.join(", ")}。Rust 側で消えたか名前が変わったので、その行を消すか直してください。`,
+  ).toEqual([]);
+  expect(
+    unexplainedOps,
+    `cliOnlyRequests の ${unexplainedOps.join(", ")} に、画面に無い理由を 1 行書いてください。`,
+  ).toEqual([]);
 });

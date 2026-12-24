@@ -18,7 +18,7 @@ CI も同じスクリプトを呼ぶ。決まりごとの大半はここで検�
 
 | 決まり | 落ちる検査 |
 | --- | --- |
-| 状態を変える経路は `Session::dispatch(Command)` だけ。新しい操作は `Command` の variant として足す | コンパイル (プロジェクトは外から書き換えられない) |
+| 状態を変える経路は `aoto_app::App::execute(Request)` だけ (プロジェクトと再生は、その中の `Session::dispatch(Command)`)。新しい操作は `Command` か `Request` の variant として足す。失敗した依頼は何も変えない | コンパイル (文書もプロジェクトも外から書き換えられない)、`aoto-app/tests/execute.rs`、`aoto-cli/src/parity.rs` (どの variant も CLI から実行できる) |
 | `Command` の variant はすべて、編集か再生かを選ぶ (`Command::route`)。再生 (起動・停止) は Undo・revision・保存の対象外で、再生の状態はプロジェクトにもファイルにも入れない | コンパイル、`aoto-core/tests/runtime.rs` |
 | `Command` の variant はすべて性質テスト (`crates/aoto-core/src/strategies.rs` の `edit()` か `runtime()`) の対象にする | `the_strategies_generate_every_command_in_its_own_class` |
 | 失敗したコマンドは状態を一切変えない。番号 (track / scene / note) はすべて 1 始まり | 同じファイルの性質テスト |
@@ -27,7 +27,7 @@ CI も同じスクリプトを呼ぶ。決まりごとの大半はここで検�
 | フロントエンドの置き場所: Tauri に触るのは `src/api.ts` だけ、effect・タイマーは `src/hooks/` だけ、計算・整形・Command の組み立ては `src/logic/` (単体テストつき)、コンポーネントは薄く | `check.sh frontend` (oxlint、`apps/desktop/lint/aoto-plugin.ts`、`src/test/structure.test.ts`) |
 | フロントエンドで型の抜け道を使わない (`any`・`as`・`!`・`@ts-ignore`・理由のない disable)。Rust から生成された型と同じ名前の型を手で書かない (`src/types.ts` から import する) | `check.sh frontend` (oxlint、`aoto/no-handwritten-binding-type`、`tsc`) |
 | 色は `src/styles.css` の `:root` の CSS 変数だけ。角丸なし | `check.sh frontend` (stylelint、`aoto/no-color-outside-css`) |
-| `Command` はすべて、画面から実行できるか `src/cliOnly.ts` に理由つきで載っている | `check.sh frontend` (`src/test/parity.test.ts`) |
+| `Command` と `Request` はすべて、画面から実行できるか `src/cliOnly.ts` に理由つきで載っている | `check.sh frontend` (`src/test/parity.test.ts`) |
 | 画面の下に出る CLI の行は、実行すると画面の操作と同じ依頼になる (`aoto --live ...`) | `src/logic/cli.test.ts` と `aoto-cli` の `every_line_the_gui_shows_reproduces_its_request` |
 | フロントエンドの整形 (Prettier) | `check.sh frontend`、`.githooks/pre-commit` |
 | `Engine::render` はメモリ確保をしない。ブロックの切り方で出力が変わらない | `aoto-engine/tests/realtime.rs`、`tests/render.rs` |
@@ -40,8 +40,8 @@ CI も同じスクリプトを呼ぶ。決まりごとの大半はここで検�
 
 ## 検査できない決まり
 
-- **GUI でできる操作はすべて CLI でもできる。** 画面に操作を足すときは、それが `Command` 1 つ
-  (または `aoto --live new / open / save`) で表せることを確かめる。フロントエンドだけで完結する状態変更を作らない。
+- **GUI でできる操作はすべて CLI でもできる。** 画面に操作を足すときは、それが `Request` 1 つ
+  (`Command` 1 つか、`new` / `open` / `save`) で表せることを確かめる。フロントエンドだけで完結する状態変更を作らない。
 - **決まりを足すなら、文章より先に機械。** API の形 > lint・型 > テスト > 文章の順に考える (docs/development.md)。
   このファイルに行を足すのは最後の手段。
 - **音は数値で確かめる。** 音に関わる変更は `aoto render out.wav --scene <SCENE>` で書き出し、返ってくる JSON
