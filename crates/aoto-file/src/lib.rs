@@ -313,11 +313,13 @@ mod tests {
         let path = dir.join("song.aoto");
         save(&path, &Session::default()).expect("first");
         save(&path, &Session::demo()).expect("second");
-        let names: Vec<_> = std::fs::read_dir(&dir)
+        // 一覧の順は OS によって違うので、並べてから比べる。
+        let names: std::collections::BTreeSet<_> = std::fs::read_dir(&dir)
             .expect("list")
             .flatten()
             .map(|e| e.file_name())
             .collect();
+        let names: Vec<_> = names.into_iter().collect();
         let loaded = load(&path).expect("load");
         let _ = std::fs::remove_dir_all(&dir);
         // 残るのは、プロジェクトファイルと、排他のための lock ファイルだけ (書きかけのファイルは残らない)。
