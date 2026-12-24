@@ -58,15 +58,17 @@ async function gesturesOf(element: Locator, role: string): Promise<Gesture[]> {
   ];
 }
 
+/** 名前の入力欄を `start` で開き、入力して、`end` のキーで終える。 */
+const type =
+  (start: Act, end: string): Act =>
+  async (page) => {
+    await start(page);
+    await page.getByRole("textbox").fill("renamed");
+    await page.keyboard.press(end);
+  };
+
 /** トラックの名前: その場で入力欄に替わる。Enter で確定、Escape でやめる。 */
 function renameGestures(name: Locator): Gesture[] {
-  const type =
-    (start: Act, end: string): Act =>
-    async (page) => {
-      await start(page);
-      await page.getByRole("textbox").fill("renamed");
-      await page.keyboard.press(end);
-    };
   return [
     { gesture: "ダブルクリックして入力、Enter", act: type(() => name.dblclick(), "Enter") },
     { gesture: "Enter か F2 を押して入力、Enter", act: type(() => name.press("F2"), "Enter") },
