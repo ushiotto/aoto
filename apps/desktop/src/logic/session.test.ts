@@ -141,11 +141,22 @@ test("save reuses the current file, save as always asks", async () => {
 
 test("removing a track closes its clip and moves the selection on later tracks down by one", () => {
   const at = { track: 2, scene: 1 };
-  expect(selectionAfter(at, { type: "track_remove", track: 2 })).toBeNull();
-  expect(selectionAfter(at, { type: "track_remove", track: 1 })).toEqual({ track: 1, scene: 1 });
-  expect(selectionAfter(at, { type: "track_remove", track: 3 })).toEqual(at);
-  expect(selectionAfter(at, { type: "track_rename", track: 2, name: "Kick" })).toEqual(at);
-  expect(selectionAfter(null, { type: "track_remove", track: 1 })).toBeNull();
+  const before = [track({ id: 10 }), track({ id: 11 }), track({ id: 12 })];
+  expect(selectionAfter(at, { type: "track_remove", track: 2 }, before)).toBeNull();
+  expect(selectionAfter(at, { type: "track_remove", track: 1 }, before)).toEqual({ track: 1, scene: 1 });
+  expect(selectionAfter(at, { type: "track_remove", track: 3 }, before)).toEqual(at);
+  expect(selectionAfter(at, { type: "track_rename", track: 2, name: "Kick" }, before)).toEqual(at);
+  expect(selectionAfter(null, { type: "track_remove", track: 1 }, before)).toBeNull();
+});
+
+test("a track removed by its id moves the selection the same way as by its number", () => {
+  const at = { track: 2, scene: 1 };
+  const before = [track({ id: 10 }), track({ id: 11 }), track({ id: 12 })];
+  expect(selectionAfter(at, { type: "track_remove", track: { id: 11 } }, before)).toBeNull();
+  expect(selectionAfter(at, { type: "track_remove", track: { id: 10 } }, before)).toEqual({ track: 1, scene: 1 });
+  expect(selectionAfter(at, { type: "track_remove", track: { id: 12 } }, before)).toEqual(at);
+  // どのトラックが消えたか分からなければ、開いているクリップは閉じる。
+  expect(selectionAfter(at, { type: "track_remove", track: { id: 99 } }, before)).toBeNull();
 });
 
 test("the selection follows a track removed from the GUI or from the CLI", () => {
@@ -155,4 +166,12 @@ test("the selection follows a track removed from the GUI or from the CLI", () =>
   const later: SessionState = { ...open, selected: { track: 2, scene: 2 } };
   const external = { kind: "external", view: view(), request: { op: "dispatch", command } } as const;
   expect(sessionReducer(later, external).selected).toEqual({ track: 1, scene: 2 });
+  // CLI が ID で消しても (aoto --live track-remove id:10)、消える前の並びから番号を求める。
+  const byId = {
+    kind: "external",
+    view: view(),
+    request: { op: "dispatch", command: { type: "track_remove", track: { id: 10 } } },
+  } as const;
+  expect(sessionReducer(later, byId).selected).toEqual({ track: 1, scene: 2 });
+  expect(sessionReducer(open, byId).selected).toBeNull();
 });
