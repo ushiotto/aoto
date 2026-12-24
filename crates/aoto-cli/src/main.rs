@@ -425,6 +425,19 @@ mod tests {
         let wav_arg = wav.to_string_lossy().into_owned();
         let stats = run(&cli(&["render", &wav_arg, "--bars", "1"])).expect("render");
         let bytes = std::fs::read(&wav).expect("wav");
+        for (format, bits) in [("f32", 32u16), ("i24", 24), ("i16", 16)] {
+            let levels = run(&cli(&[
+                "render", &wav_arg, "--bars", "1", "--format", format,
+            ]))
+            .unwrap();
+            assert_eq!(levels, stats);
+            let encoded = std::fs::read(&wav).unwrap();
+            assert_eq!(&encoded[34..36], &bits.to_le_bytes());
+            assert_eq!(encoded.len(), 44 + 96_000 * 2 * usize::from(bits / 8));
+            if format == "f32" {
+                assert!(encoded == bytes);
+            }
+        }
         let _ = std::fs::remove_file(&project);
         let _ = std::fs::remove_file(&wav);
         // 120 BPM の 1 小節 = 2 秒 = 96000 フレーム

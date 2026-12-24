@@ -144,3 +144,22 @@ fn odd_pcm_and_float_overload() {
         }
     }
 }
+
+#[test]
+fn tpdf_on_silence_is_centered_and_spans_one_lsb_each_way() {
+    let mut writer = WavWriter::new(Cursor::new(Vec::new()), 1, 48_000, Format::I16)
+        .unwrap()
+        .with_dither();
+    for _ in 0..16 {
+        writer.write(&[0.; 1024]).unwrap();
+    }
+    let mut reader = WavReader::new(writer.finish().unwrap()).unwrap();
+    let mut samples = vec![0.; 16_384];
+    assert_eq!(reader.read(&mut samples).unwrap(), samples.len());
+    // 一様乱数の差が ±0.5 を超える確率はそれぞれ 1/8。
+    for sign in [-1., 1.] {
+        let n = samples.iter().filter(|&&x| x == sign / 32768.).count();
+        assert!((1800..2300).contains(&n));
+    }
+    assert!(samples.iter().all(|x| x.abs() <= 1. / 32768.));
+}
