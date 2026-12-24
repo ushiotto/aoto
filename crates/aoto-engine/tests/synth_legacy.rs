@@ -17,7 +17,7 @@
 
 #![cfg(test)]
 
-use aoto_core::{Clip, Instrument, Note, Project, Scene, Track};
+use aoto_core::{Command, Generation, Instrument, Project, Session};
 use aoto_engine::synth::legacy::{LegacyHat, LegacyKick, LegacySaw, RELEASE_SECONDS};
 use aoto_engine::synth::noise::white;
 use aoto_engine::synth::{EventQueue, NoteKey, NoteOn, SynthEvent, Voice, VoicePool};
@@ -33,27 +33,56 @@ const HAT_OUTLIERS: f64 = 1e-4;
 /// hat のノートがフレームの境目に乗るときの、ブロック (2048 フレーム) ごとの RMS の差の上限 (dB)。
 const HAT_LEVEL_DB: f64 = 0.5;
 
-fn project(instrument: Instrument, tempo: f64, length_beats: f64, notes: &[Note]) -> Project {
-    let mut track = Track::new("T", 1);
-    track.instrument = instrument;
-    track.clips = vec![Some(Clip {
-        name: "C".to_owned(),
-        length_beats,
-        notes: notes.to_vec(),
-    })];
-    track.playing = Some(1);
-    Project {
-        tempo,
-        tracks: vec![track],
-        scenes: vec![Scene {
+/// まだ ID のないノート (pitch、start、length、velocity)。ID はコマンドが振る。
+type NoteSpec = (u8, f64, f64, u8);
+
+fn project(instrument: Instrument, tempo: f64, length_beats: f64, notes: &[NoteSpec]) -> Project {
+    let (track, scene) = (1.into(), 1.into());
+    let mut commands = vec![
+        Command::TrackAdd {
+            name: "T".to_owned(),
+        },
+        Command::SceneAdd {
             name: "S".to_owned(),
-        }],
+        },
+        Command::ClipSet {
+            track,
+            scene: 1.into(),
+            name: "C".to_owned(),
+        },
+        Command::ClipSetLength {
+            track,
+            scene,
+            beats: length_beats,
+        },
+        Command::TrackSetInstrument { track, instrument },
+        Command::TempoSet { bpm: tempo },
+        Command::ClipLaunch { track, scene },
+    ];
+    commands.extend(
+        notes
+            .iter()
+            .map(|&(pitch, start, length, velocity)| Command::NoteAdd {
+                track,
+                scene,
+                pitch,
+                start,
+                length,
+                velocity,
+            }),
+    );
+    let mut session = Session::default();
+    for command in &commands {
+        session
+            .dispatch(command)
+            .unwrap_or_else(|e| panic!("{command:?}: {e}"));
     }
+    session.project().clone()
 }
 
 fn stateless(project: &Project, frames: usize) -> Vec<f64> {
     let mut out = vec![0.0f32; frames * 2];
-    Engine::new(SR).render(project, &mut out);
+    Engine::new(SR).render(Generation::FIRST, project, &mut out);
     out.as_chunks::<2>()
         .0
         .iter()
@@ -146,7 +175,7 @@ fn block_rms(x: &[f64]) -> Vec<f64> {
 }
 
 /// 種から決まるノートの並び。`on_grid` なら 16 分音符の格子に乗せる。
-fn random_notes(seed: u64, count: usize, length_beats: f64, on_grid: bool) -> Vec<Note> {
+fn random_notes(seed: u64, count: usize, length_beats: f64, on_grid: bool) -> Vec<NoteSpec> {
     let unit = |n: u64| f64::midpoint(white(n, seed), 1.0);
     let byte = |x: f64| u8::try_from(whole(x)).expect("0..=255");
     (0..count as u64)
@@ -162,12 +191,12 @@ fn random_notes(seed: u64, count: usize, length_beats: f64, on_grid: bool) -> Ve
                     0.02 + unit(i * 4 + 1) * 2.0,
                 )
             };
-            Note {
-                pitch: 24 + byte(unit(i * 4 + 2) * 84.0),
+            (
+                24 + byte(unit(i * 4 + 2) * 84.0),
                 start,
                 length,
-                velocity: 1 + byte(unit(i * 4 + 3) * 126.0),
-            }
+                1 + byte(unit(i * 4 + 3) * 126.0),
+            )
         })
         .collect()
 }
