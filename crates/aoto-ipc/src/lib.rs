@@ -1,18 +1,28 @@
 //! 起動中のアプリと CLI をつなぐ Unix ドメインソケット。
 //! 1 行 1 JSON のリクエストに、1 行 1 JSON で答える。
+//!
+//! サーバーが使う資源には、すべて上限がある ([`Limits`])。
+//!
+//! - 1 行の長さ: 上限を超えた分は読まずに [`Failure::LineTooLong`] を返して閉じる。
+//! - 同時に開いている接続の数: 超えた接続には [`Failure::Busy`] を返して閉じる。
+//! - 1 つの接続の寿命: リクエストの数と、1 行がそろうまで・応答を書き終えるまでの時間に上限がある。
+//!
+//! 接続ごとに読み書きのスレッドを持つので、黙っている接続がほかの接続を待たせることはない。
+//! ハンドラーを呼ぶのは 1 本のスレッドだけで、リクエストは届いた順に 1 つずつ渡る。
+
+mod server;
 
 use std::io::{self, BufRead, BufReader, Write};
-use std::os::unix::net::{UnixListener, UnixStream};
+use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
-use std::thread::JoinHandle;
 use std::time::Duration;
 
 use aoto_core::{Command, Project, ProjectView, Revision, Runtime};
 use serde::{Deserialize, Serialize};
 
+pub use server::{serve, serve_with, Server};
+
 const CLIENT_TIMEOUT: Duration = Duration::from_secs(5);
-/// 何も送ってこない接続に、サーバーが付き合う上限。
-const IDLE_TIMEOUT: Duration = Duration::from_secs(2);
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
@@ -42,7 +52,82 @@ pub enum Request {
 pub enum Response {
     /// プロジェクトと、その revision、再生の状態。
     Ok(ProjectView),
-    Error(String),
+    Error(Failure),
+}
+
+/// リクエストが通らなかった理由。`kind` で見分ける (`{"error":{"kind":"busy"}}`)。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, thiserror::Error)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum Failure {
+    /// 1 行が長すぎる。サーバーは残りを読まずに接続を閉じる。
+    #[error("the request line is longer than {limit} bytes")]
+    LineTooLong { limit: usize },
+    /// 行が `Request` の JSON として読めない。接続は続く。
+    #[error("bad request: {message}")]
+    BadRequest { message: String },
+    /// 時間内に 1 行がそろわなかった。サーバーは接続を閉じる。
+    #[error("no complete request line arrived in time")]
+    Timeout,
+    /// 同時に開ける接続の数を超えた。サーバーは接続を閉じる。
+    #[error("the app is serving too many connections; try again")]
+    Busy,
+    /// アプリがリクエストを断った (存在しないトラック、読めないファイルなど)。状態は変わっていない。
+    #[error("{message}")]
+    Rejected { message: String },
+}
+
+/// サーバーが 1 つの接続・1 つのリクエストに使う資源の上限。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Limits {
+    /// リクエスト 1 行のバイト数 (改行は数えない)。
+    pub max_request_bytes: usize,
+    /// 同時に開いておく接続の数。接続ごとのスレッドの数でもある。
+    pub max_connections: usize,
+    /// 1 つの接続で答えるリクエストの数。答え終えたら閉じる。
+    pub max_requests_per_connection: usize,
+    /// 接続してから (または前の応答から) 次の 1 行がそろうまでの時間。
+    pub request_timeout: Duration,
+    /// 応答 1 つを書き終えるまでの時間。
+    pub write_timeout: Duration,
+}
+
+impl Default for Limits {
+    fn default() -> Self {
+        Self {
+            max_request_bytes: 64 * 1024,
+            max_connections: 16,
+            max_requests_per_connection: 64,
+            request_timeout: Duration::from_secs(2),
+            write_timeout: Duration::from_secs(2),
+        }
+    }
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum ServeError {
+    #[error("another aoto is already listening on {}", path.display())]
+    AlreadyRunning { path: PathBuf },
+    #[error("cannot listen on {}: {source}", path.display())]
+    Io { path: PathBuf, source: io::Error },
+}
+
+/// サーバーのスレッドが panic で終わっていた。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+#[error("the ipc server thread panicked")]
+pub struct ServerPanicked;
+
+#[derive(Debug, thiserror::Error)]
+pub enum SendError {
+    /// アプリが待ち受けていない。
+    #[error("cannot connect: {0}")]
+    Connect(#[source] io::Error),
+    /// 送受信の失敗。時間切れもここ。
+    #[error(transparent)]
+    Io(#[from] io::Error),
+    #[error("the app closed the connection without answering")]
+    NoResponse,
+    #[error("cannot read the response: {0}")]
+    BadResponse(#[from] serde_json::Error),
 }
 
 /// 既定のソケットの場所。`AOTO_SOCKET` で上書きできる。
@@ -52,67 +137,28 @@ pub fn socket_path() -> PathBuf {
         .map_or_else(|| std::env::temp_dir().join("aoto.sock"), PathBuf::from)
 }
 
-/// `path` で待ち受け、リクエストを 1 つずつ `handler` に渡す。
-///
-/// # Errors
-///
-/// すでに別のアプリが同じ場所で待ち受けているとき、ソケットを作れないとき。
-pub fn serve<F>(path: &Path, handler: F) -> io::Result<JoinHandle<()>>
-where
-    F: Fn(Request) -> Response + Send + 'static,
-{
-    if UnixStream::connect(path).is_ok() {
-        return Err(io::Error::new(
-            io::ErrorKind::AddrInUse,
-            format!("another aoto is already listening on {}", path.display()),
-        ));
-    }
-    // 前回の異常終了で残ったソケットファイルを片付ける。
-    let _ = std::fs::remove_file(path);
-    let listener = UnixListener::bind(path)?;
-    Ok(std::thread::spawn(move || {
-        for stream in listener.incoming().flatten() {
-            // 1 つの接続の失敗でサーバーを止めない。
-            let _ = handle_connection(stream, &handler);
-        }
-    }))
-}
-
-fn handle_connection<F>(stream: UnixStream, handler: &F) -> io::Result<()>
-where
-    F: Fn(Request) -> Response,
-{
-    stream.set_read_timeout(Some(IDLE_TIMEOUT))?;
-    stream.set_write_timeout(Some(IDLE_TIMEOUT))?;
-    let mut writer = stream.try_clone()?;
-    for line in BufReader::new(stream).lines() {
-        let line = line?;
-        let response = match serde_json::from_str::<Request>(&line) {
-            Ok(request) => handler(request),
-            Err(e) => Response::Error(format!("bad request: {e}")),
-        };
-        let mut text = serde_json::to_string(&response)?;
-        text.push('\n');
-        writer.write_all(text.as_bytes())?;
-    }
-    Ok(())
-}
-
 /// リクエストを 1 つ送り、応答を待つ。
 ///
 /// # Errors
 ///
 /// アプリが待ち受けていないとき、時間内に応答がないとき、応答が読めないとき。
-pub fn send(path: &Path, request: &Request) -> io::Result<Response> {
-    let stream = UnixStream::connect(path)?;
-    stream.set_read_timeout(Some(CLIENT_TIMEOUT))?;
-    stream.set_write_timeout(Some(CLIENT_TIMEOUT))?;
+pub fn send(path: &Path, request: &Request) -> Result<Response, SendError> {
+    let stream = UnixStream::connect(path).map_err(SendError::Connect)?;
+    // 相手がすでに閉じた接続では、待ち時間の設定を OS が断る (macOS)。
+    // その接続の読み書きは待たずに戻るので、設定できなくても待ち続けることはない。
+    let _ = stream.set_read_timeout(Some(CLIENT_TIMEOUT));
+    let _ = stream.set_write_timeout(Some(CLIENT_TIMEOUT));
     let mut text = serde_json::to_string(request)?;
     text.push('\n');
-    (&stream).write_all(text.as_bytes())?;
+    // サーバーが先に断って閉じる (busy など) と、書き込みは失敗するが、断りの応答は届いている。
+    // 書けなくても応答を読み、応答がなかったときにだけ書き込みの失敗を返す。
+    let written = (&stream).write_all(text.as_bytes());
     let mut line = String::new();
-    BufReader::new(&stream).read_line(&mut line)?;
-    Ok(serde_json::from_str(&line)?)
+    match (written, BufReader::new(&stream).read_line(&mut line)) {
+        (_, Ok(read)) if read > 0 => Ok(serde_json::from_str(&line)?),
+        (Err(e), _) | (Ok(()), Err(e)) => Err(e.into()),
+        (Ok(()), Ok(_)) => Err(SendError::NoResponse),
+    }
 }
 
 /// 画面が描くのに必要なものすべて。
