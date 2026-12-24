@@ -13,7 +13,11 @@ ts = ["dep:ts-rs", "aoto-core/ts"]
 aoto-core.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+thiserror.workspace = true
 ts-rs = { version = "12.0.1", optional = true }
+
+[dev-dependencies]
+proptest = "1"
 
 [lints]
 workspace = true

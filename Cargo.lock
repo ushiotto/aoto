@@ -200,8 +200,10 @@ name = "aoto-ipc"
 version = "0.1.0"
 dependencies = [
  "aoto-core",
+ "proptest",
  "serde",
  "serde_json",
+ "thiserror 2.0.21",
  "ts-rs",
 ]
 
