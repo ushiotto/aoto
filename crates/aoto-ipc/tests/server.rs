@@ -16,7 +16,8 @@ use std::time::{Duration, Instant};
 
 use aoto_core::{Command, Session};
 use aoto_ipc::{
-    send, serve, serve_with, Failure, Limits, Request, Response, SendError, ServeError, Server,
+    send, serve, serve_with, Answer, Failure, Limits, Request, Response, SendError, ServeError,
+    Server,
 };
 use proptest::collection::vec;
 use proptest::prelude::*;
@@ -35,6 +36,13 @@ struct Fixture {
     calls: Arc<AtomicUsize>,
     /// ハンドラーが 2 つ同時に動いたことがあるか。
     overlapped: Arc<AtomicBool>,
+}
+
+fn answer(session: &Session) -> Answer {
+    Answer {
+        view: session.view(),
+        path: None,
+    }
 }
 
 fn socket() -> PathBuf {
@@ -63,12 +71,12 @@ fn start(limits: Limits) -> Fixture {
             let mut s = session.lock().expect("lock");
             let rejected = |message: String| Response::Error(Failure::Rejected { message });
             let response = match request {
-                Request::Show => Response::Ok(s.view()),
+                Request::Show => Response::Ok(answer(&s)),
                 Request::Dispatch {
                     command,
                     expected_revision,
                 } => match s.dispatch_expecting(&command, expected_revision) {
-                    Ok(()) => Response::Ok(s.view()),
+                    Ok(()) => Response::Ok(answer(&s)),
                     Err(e) => rejected(e.to_string()),
                 },
                 Request::Open { path } => rejected(path.display().to_string()),
@@ -179,9 +187,10 @@ fn commands_reach_the_running_session() {
         command,
         expected_revision: None,
     };
-    let Response::Ok(after) = send(&fixture.path, &request).expect("send") else {
+    let Response::Ok(answer) = send(&fixture.path, &request).expect("send") else {
         panic!("expected ok");
     };
+    let after = &answer.view;
     // 起動は再生の状態だけを変える。プロジェクトの revision は進まない。
     let bass = &after.project.tracks[1];
     assert_eq!(
@@ -194,7 +203,7 @@ fn commands_reach_the_running_session() {
     assert_eq!(after.runtime.revision().get(), 1);
     assert_eq!(
         send(&fixture.path, &Request::Show).expect("show"),
-        Response::Ok(after)
+        Response::Ok(answer.clone())
     );
     fixture.stop();
 }
@@ -250,7 +259,7 @@ fn a_request_can_expect_a_revision_and_old_clients_need_not_send_one() {
 
     assert!(matches!(
         send(path, &dispatch(Some(0))),
-        Ok(Response::Ok(view)) if view.revision.get() == 1
+        Ok(Response::Ok(view)) if view.view.revision.get() == 1
     ));
     let Ok(Response::Error(Failure::Rejected { message })) = send(path, &dispatch(Some(0))) else {
         panic!("a stale request was accepted");
@@ -261,7 +270,7 @@ fn a_request_can_expect_a_revision_and_old_clients_need_not_send_one() {
     );
     assert!(matches!(
         send(path, &Request::Show),
-        Ok(Response::Ok(view)) if view.revision.get() == 1 && view.project.tempo == 140.0
+        Ok(Response::Ok(view)) if view.view.revision.get() == 1 && view.view.project.tempo == 140.0
     ));
     fixture.stop();
 }
@@ -316,7 +325,7 @@ fn the_wire_format_is_one_json_object_per_line() {
             response
         );
     }
-    let ok = serde_json::to_string(&Response::Ok(Session::demo().view())).expect("json");
+    let ok = serde_json::to_string(&Response::Ok(answer(&Session::demo()))).expect("json");
     assert!(ok.starts_with(r#"{"ok":{"#), "{ok}");
     assert!(!ok.contains('\n'), "応答は 1 行");
 }

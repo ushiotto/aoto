@@ -1,5 +1,5 @@
 #![cfg(test)]
-use aoto_core::{Command, Distortion, Filter, Generation, Instrument, Session};
+use aoto_core::{Command, Distortion, Filter, Generation, Instrument, Runtime, Session};
 use aoto_engine::{analyze, render_offline, Engine};
 
 const SR: u32 = 48_000;
@@ -622,6 +622,129 @@ fn another_document_with_the_same_track_id_does_not_inherit_the_filter_state() {
          別の文書 (Generation が違う) に切り替わったら、Engine は状態を捨ててください",
         analyze(&out, SR).peak_db
     );
+}
+
+/// 状態を持つ処理 (フィルター・クラッシャー) を通した [`solo`]。どの高さで作っても、トラックとクリップの ID は同じ。
+fn resonant_solo(pitch: u8) -> Session {
+    let mut s = solo(Instrument::Saw, pitch);
+    for c in [
+        Command::TrackSetFilter {
+            track: 1.into(),
+            filter: Filter::Lowpass,
+        },
+        Command::TrackSetCutoff {
+            track: 1.into(),
+            hz: 700.0,
+        },
+        Command::TrackSetResonance {
+            track: 1.into(),
+            amount: 0.9,
+        },
+        Command::TrackSetCrushRate {
+            track: 1.into(),
+            hz: 5000.0,
+        },
+    ] {
+        s.dispatch(&c).expect("shape");
+    }
+    s
+}
+
+// 独立レビュー (#77): 別々の文書でも、トラックとクリップの ID は同じ順に配られるので一致する。
+#[test]
+fn another_document_with_the_same_ids_sounds_as_if_nothing_had_played_before() {
+    const BEFORE: usize = 5000;
+    const AFTER: usize = 6000;
+    let (low, high) = (resonant_solo(36), resonant_solo(72));
+    assert_eq!(low.runtime().playing(), high.runtime().playing());
+    assert_ne!(low.project(), high.project());
+    let second = Generation::FIRST.next();
+
+    // 文書 low を鳴らしている途中で、文書 high に切り替える (世代が進む)。
+    let mut engine = Engine::new(SR);
+    let mut before = vec![0.0f32; BEFORE * 2];
+    engine.render(Generation::FIRST, low.project(), low.runtime(), &mut before);
+    assert!(before.iter().any(|x| *x != 0.0));
+    let mut switched = vec![0.0f32; AFTER * 2];
+    engine.render(second, high.project(), high.runtime(), &mut switched);
+
+    // 同じ時間だけ何も鳴らさずにいたエンジンで、high を鳴らしたとき (再生位置は続く)。
+    let mut fresh = Engine::new(SR);
+    let mut silence = vec![0.0f32; BEFORE * 2];
+    fresh.render(second, high.project(), &Runtime::default(), &mut silence);
+    assert!(silence.iter().all(|x| *x == 0.0));
+    let mut expected = vec![0.0f32; AFTER * 2];
+    fresh.render(second, high.project(), high.runtime(), &mut expected);
+    assert!(expected.iter().any(|x| *x != 0.0));
+    assert_eq!(
+        switched, expected,
+        "ID が同じ別の文書に、前の文書の音の状態 (発振・フィルター・クラッシャー) が残っています。\
+         Generation が変わったら、Engine はトラックごとの状態をすべて捨ててください"
+    );
+
+    // 世代が同じなら、同じ ID は同じトラック: 状態は続くので、切り替えた直後の音は上と違う。
+    let mut same = Engine::new(SR);
+    same.render(Generation::FIRST, low.project(), low.runtime(), &mut before);
+    let mut continued = vec![0.0f32; AFTER * 2];
+    same.render(
+        Generation::FIRST,
+        high.project(),
+        high.runtime(),
+        &mut continued,
+    );
+    assert_ne!(continued, expected);
+}
+
+// 独立レビュー (#77): ブロックの切り方の検査は、再生の状態が変わらない場合だけだった。
+#[test]
+fn switching_the_runtime_at_the_same_frame_does_not_depend_on_block_size() {
+    let scene_3 = shaped_demo();
+    let mut other = scene_3.clone();
+    // 止まるトラック、クリップが替わるトラック、鳴り出すトラックがある切り替え。
+    other
+        .dispatch(&Command::SceneLaunch { scene: 1.into() })
+        .expect("launch");
+    other
+        .dispatch(&Command::ClipLaunch {
+            track: 2.into(),
+            scene: 3.into(),
+        })
+        .expect("launch");
+    assert_eq!(scene_3.project(), other.project());
+    assert_ne!(scene_3.runtime(), other.runtime());
+
+    // フレーム 3001 で other に、フレーム 7500 で元に戻す。区間ごとのブロックの切り方だけを変える。
+    let segments = [(&scene_3, 3001usize), (&other, 4499), (&scene_3, 2500)];
+    let render = |splits: [&[usize]; 3]| {
+        let mut engine = Engine::new(SR);
+        let mut out = Vec::new();
+        for ((session, frames), blocks) in segments.iter().zip(splits) {
+            assert_eq!(blocks.iter().sum::<usize>(), *frames);
+            for block in blocks {
+                let mut samples = vec![0.0f32; block * 2];
+                engine.render(
+                    Generation::FIRST,
+                    session.project(),
+                    session.runtime(),
+                    &mut samples,
+                );
+                out.extend(samples);
+            }
+        }
+        out
+    };
+    let whole = render([&[3001], &[4499], &[2500]]);
+    assert_eq!(
+        whole,
+        render([&[1, 63, 937, 2000], &[64, 512, 1000, 2923], &[2499, 1]])
+    );
+    assert_eq!(whole, render([&[3000, 1], &[1, 4498], &[1250, 1250]]));
+
+    // 切り替えが聞こえていること (切り替えなかったときと違う)。
+    let unswitched = render_offline(scene_3.project(), scene_3.runtime(), SR, 10_000);
+    assert_eq!(whole.len(), unswitched.len());
+    assert_eq!(whole[..3001 * 2], unswitched[..3001 * 2]);
+    assert_ne!(whole[3001 * 2..7500 * 2], unswitched[3001 * 2..7500 * 2]);
 }
 
 #[test]

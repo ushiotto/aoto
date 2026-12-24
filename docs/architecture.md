@@ -42,6 +42,7 @@ Command ─▶ Session::dispatch ──┤
 - **書き出しは、何を鳴らすかを言う。** `aoto render out.wav --scene 3` や `--clip 2 3` (何度でも) は、
   セッションを変えずに「これを起動したら」の `Runtime` を作って書き出す (`Runtime::launching`)。
   `--live` で何も指さなければ、起動中のアプリでいま鳴っているものを書き出す。
+  書き出し先が、書き出すプロジェクトのファイル (`--live` ならアプリが開いているファイル) なら、何も書かずに断る。
 
 ## ID と revision
 
@@ -201,6 +202,11 @@ CLI のファイルモードもアプリも、読むときは `aoto_file::load`�
 
 ## 起動中のアプリと CLI
 
-`aoto --live <コマンド>` は、アプリが待ち受けている Unix ソケット (既定は一時フォルダの `aoto.sock`、`AOTO_SOCKET` で変更) に
+`aoto --live <コマンド>` は、アプリが待ち受けている Unix ソケット (既定は一時フォルダの `aoto-v<版>.sock`、`AOTO_SOCKET` で変更) に
 `Request` を 1 行の JSON で送る。アプリは GUI からの操作と同じ `handle` に渡し、結果を画面にも知らせる (`external_change` イベント)。
 コマンドのほかに、新規・開く・保存 (`aoto --live new / open / save`) もここを通る。
+
+ソケットの名前には、やりとりする JSON の形の版 (`aoto_ipc::PROTOCOL_VERSION`) が入る。版の違う CLI とアプリは互いを見つけられないので、
+読めない応答で失敗するのは、依頼が実行されたあとではなく、何も変わる前になる。形を変えたら版を上げる
+(上げ忘れると `aoto-ipc/tests/protocol.rs` が落ちる。指紋の書き直しは `scripts/update-protocol.sh`)。
+`AOTO_SOCKET` で場所を指したときは、版を確かめない。

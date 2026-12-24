@@ -90,9 +90,23 @@ proptest! {
                     );
                 }
                 CommandClass::Edit => {
-                    // 編集 (Undo / Redo を含む) で鳴り出すものはない。止まることはある (鳴っていたクリップが消えたとき)。
-                    let (now, was) = (playing(&s), playing(&before));
-                    prop_assert!(now.is_subset(&was), "{:?} で鳴り出しました: {:?} -> {:?}", c, was, now);
+                    // 編集 (Undo / Redo を含む) のあとも鳴っているのは、鳴っていたもののうち、同じトラックにまだあるクリップ。
+                    // それより多ければ編集で鳴り出していて、少なければ関係のないトラックが止まっている。
+                    let still_there: BTreeSet<(u64, u64)> = s
+                        .project()
+                        .tracks
+                        .iter()
+                        .flat_map(|track| {
+                            track.clips.iter().flatten().map(|clip| (track.id.get(), clip.id.get()))
+                        })
+                        .collect();
+                    let was = playing(&before);
+                    let expected: BTreeSet<(u64, u64)> =
+                        was.intersection(&still_there).copied().collect();
+                    prop_assert_eq!(
+                        playing(&s), expected,
+                        "{:?} のあとの再生が、鳴っていたもの {:?} のうち残っているクリップと一致しません", c, was
+                    );
                     prop_assert_eq!(s.revision().get(), before.revision().get() + 1);
                     prop_assert_eq!(s.runtime().revision(), before.runtime().revision());
                 }

@@ -119,4 +119,4 @@ scripts/check.sh    # 変更後に通すもの全部。CI も同じスクリプ�
 - 守るべきことの大半は `scripts/check.sh` が検査する。エージェントには「`scripts/check.sh` が通るまで直す」と頼めばよい。
   失敗したときのメッセージには、どう直すかが書いてある。
 - `.claude/settings.json` に、よく使うコマンドの許可、`main` への push と強制 push の禁止、編集後の自動整形が入っている。
-- 音は耳ではなく数値で確かめる: `aoto render out.wav` の JSON と、音の指紋のテスト。
+- 音は耳ではなく数値で確かめる: `aoto render out.wav --scene 1` の JSON と、音の指紋のテスト。

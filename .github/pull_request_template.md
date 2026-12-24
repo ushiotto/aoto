@@ -13,7 +13,7 @@
 実際に実行したコマンドと、その結果を書いてください。「動くはず」ではなく、見たものを書く。
 
 - コードを変えた: `scripts/check.sh` の最後の行
-- 音を変えた: `aoto render out.wav` が返した JSON (ピーク・RMS・0 dB 超えサンプル数)。
+- 音を変えた: `aoto render out.wav --scene 1` が返した JSON (ピーク・RMS・0 dB 超えサンプル数)。
   音の指紋 (crates/aoto-harness/tests/golden) が変わったなら、何がどう変わったか
 - 画面を変えた: スクリーンショット (変更前と変更後)
 - Command を足した: CLI での実行例と、GUI のどこから同じ操作ができるか

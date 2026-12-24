@@ -5,12 +5,13 @@
 mod audio;
 
 use std::io::Write;
+use std::path::PathBuf;
 use std::process::ExitCode;
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use aoto_core::{Command, Generation, Project, ProjectView, Revision, Runtime, Session};
 use aoto_file::Document;
-use aoto_ipc::{ExternalChange, Failure, Request, Response, View};
+use aoto_ipc::{Answer, ExternalChange, Failure, Request, Response, View};
 use arc_swap::ArcSwap;
 use tauri::{Emitter, Manager};
 
@@ -116,10 +117,13 @@ fn serve_cli(handle_: tauri::AppHandle) -> Option<aoto_ipc::Server> {
         let state = handle_.state::<AppState>();
         match handle(&state, &request) {
             Ok(view) => {
-                let shown = ProjectView {
-                    revision: view.revision,
-                    project: view.project.clone(),
-                    runtime: view.runtime.clone(),
+                let shown = Answer {
+                    view: ProjectView {
+                        revision: view.revision,
+                        project: view.project.clone(),
+                        runtime: view.runtime.clone(),
+                    },
+                    path: view.path.as_deref().map(PathBuf::from),
                 };
                 if request != Request::Show {
                     let change = ExternalChange { view, request };

@@ -11,7 +11,7 @@ use aoto_core::{
     TrackRef,
 };
 use aoto_engine::{render_blocks, Stats};
-use aoto_ipc::{Request, Response};
+use aoto_ipc::{Answer, Request, Response};
 use clap::{Parser, Subcommand};
 
 #[derive(Debug, Parser)]
@@ -132,7 +132,12 @@ enum CliError {
         "--expected-revision goes with a command that changes the project (not with show, render, new, open or save)"
     )]
     NothingToExpect,
-    #[error("cannot reach the running aoto app at {}: {source}", path.display())]
+    #[error(
+        "{} is the project that is being rendered: writing the audio there would replace it. Choose another output file",
+        out.display()
+    )]
+    RenderOverProject { out: PathBuf },
+    #[error("cannot reach the running aoto app at {}: {source}{}", path.display(), version_hint(source))]
     AppUnreachable {
         path: PathBuf,
         source: aoto_ipc::SendError,
@@ -140,6 +145,24 @@ enum CliError {
     /// 起動中のアプリがリクエストを通さなかった。
     #[error(transparent)]
     App(#[from] aoto_ipc::Failure),
+}
+
+/// アプリに届かなかった・応答が読めなかったときに、版の違いを疑ってもらう。
+fn version_hint(source: &aoto_ipc::SendError) -> String {
+    use aoto_ipc::SendError;
+    match source {
+        SendError::Connect(_) => format!(
+            ". Is the app running? A different version of the app may be running: \
+             this aoto speaks IPC protocol {} and only finds an app that speaks the same one",
+            aoto_ipc::PROTOCOL_VERSION
+        ),
+        SendError::BadResponse(_) => {
+            ". A different version of the app may be running. \
+             The request may already have been carried out: look at the app before sending it again"
+                .to_owned()
+        }
+        SendError::Io(_) | SendError::NoResponse => String::new(),
+    }
 }
 
 impl CliError {
@@ -180,8 +203,28 @@ fn launches(scene: Option<SceneRef>, clip: &[String]) -> Result<Vec<Launch>, Cli
     Ok(launches)
 }
 
+/// 2 つのパスが同じファイルを指すか。シンボリックリンクとハードリンクもたどる。
+fn same_file(a: &Path, b: &Path) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    let identity = |path: &Path| {
+        std::fs::metadata(path)
+            .ok()
+            .map(|file| (file.dev(), file.ino()))
+    };
+    match (identity(a), identity(b)) {
+        (Some(a), Some(b)) => a == b,
+        // どちらかがまだない。同じ場所を指す名前かどうかだけを見る。
+        _ => matches!(
+            (std::path::absolute(a), std::path::absolute(b)),
+            (Ok(a), Ok(b)) if a == b
+        ),
+    }
+}
+
+/// `source` は、`project` を読んだファイル (あれば)。そこには書き出さない。
 fn render(
     project: &Project,
+    source: Option<&Path>,
     runtime: &Runtime,
     out: &Path,
     bars: f64,
@@ -200,6 +243,12 @@ fn render(
         Encoding::I24 => Format::I24,
         Encoding::I16 => Format::I16,
     };
+    // 出力先を空にする前に確かめる。
+    if source.is_some_and(|source| same_file(out, source)) {
+        return Err(CliError::RenderOverProject {
+            out: out.to_owned(),
+        });
+    }
     let file = std::fs::File::create(out).map_err(CliError::io(out))?;
     let mut writer = WavWriter::new(file, 2, sample_rate, format)?;
     let stats = render_blocks(
@@ -214,13 +263,21 @@ fn render(
 }
 
 fn run(cli: &Cli) -> Result<String, CliError> {
+    run_with(cli, &aoto_ipc::socket_path())
+}
+
+/// `socket` は、--live のときに起動中のアプリを探す場所。
+fn run_with(cli: &Cli, socket: &Path) -> Result<String, CliError> {
     if cli.expected_revision.is_some() && !matches!(cli.action, Action::Command(_)) {
         return Err(CliError::NothingToExpect);
     }
-    let view = if cli.live {
-        run_live(&cli.action, cli.expected_revision)?
+    // `source` は、プロジェクトが入っているファイル。
+    let (view, source) = if cli.live {
+        let answer = run_live(socket, &cli.action, cli.expected_revision)?;
+        (answer.view, answer.path)
     } else {
-        run_file(&cli.project, &cli.action, cli.expected_revision)?
+        let view = run_file(&cli.project, &cli.action, cli.expected_revision)?;
+        (view, Some(cli.project.clone()))
     };
     if let Action::Render {
         out,
@@ -238,7 +295,15 @@ fn run(cli: &Cli) -> Result<String, CliError> {
             (true, false) => return Err(CliError::NothingToPlay),
             (false, _) => Runtime::launching(&view.project, &launches)?,
         };
-        let stats = render(&view.project, &runtime, out, *bars, *sample_rate, *format)?;
+        let stats = render(
+            &view.project,
+            source.as_deref(),
+            &runtime,
+            out,
+            *bars,
+            *sample_rate,
+            *format,
+        )?;
         return Ok(serde_json::to_string_pretty(&stats)?);
     }
     Ok(serde_json::to_string_pretty(&view)?)
@@ -307,13 +372,19 @@ fn live_request(action: &Action, expected_revision: Option<Revision>) -> Result<
 }
 
 /// 起動中のアプリに対して実行する。画面と音にそのまま反映される。
-fn run_live(action: &Action, expected_revision: Option<Revision>) -> Result<ProjectView, CliError> {
+fn run_live(
+    socket: &Path,
+    action: &Action,
+    expected_revision: Option<Revision>,
+) -> Result<Answer, CliError> {
     let request = live_request(action, expected_revision)?;
-    let path = aoto_ipc::socket_path();
-    match aoto_ipc::send(&path, &request) {
-        Ok(Response::Ok(view)) => Ok(view),
+    match aoto_ipc::send(socket, &request) {
+        Ok(Response::Ok(answer)) => Ok(answer),
         Ok(Response::Error(failure)) => Err(CliError::App(failure)),
-        Err(source) => Err(CliError::AppUnreachable { path, source }),
+        Err(source) => Err(CliError::AppUnreachable {
+            path: socket.to_owned(),
+            source,
+        }),
     }
 }
 
@@ -560,6 +631,326 @@ mod tests {
             "{stats}"
         );
         assert!(!stats.contains("\"peak_db\": null"), "{stats}");
+    }
+
+    fn temp(name: &str) -> PathBuf {
+        std::env::temp_dir().join(format!("aoto-{name}-{}", std::process::id()))
+    }
+
+    fn live(args: &[&str]) -> Cli {
+        Cli {
+            project: PathBuf::from("project.aoto"),
+            live: true,
+            expected_revision: None,
+            action: parse(args),
+        }
+    }
+
+    /// 起動中のアプリの代わり。どの依頼にも `answer` を返し、届いた依頼を覚える。
+    struct MockApp {
+        socket: PathBuf,
+        requests: std::sync::Arc<std::sync::Mutex<Vec<Request>>>,
+        _server: aoto_ipc::Server,
+    }
+
+    impl MockApp {
+        fn answering(name: &str, answer: Answer) -> Self {
+            let socket = temp(name).with_extension("sock");
+            let requests = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+            let server = aoto_ipc::serve(&socket, {
+                let requests = std::sync::Arc::clone(&requests);
+                move |request| {
+                    requests.lock().expect("lock").push(request);
+                    Response::Ok(answer.clone())
+                }
+            })
+            .expect("serve");
+            Self {
+                socket,
+                requests,
+                _server: server,
+            }
+        }
+
+        fn requests(&self) -> Vec<Request> {
+            self.requests.lock().expect("lock").clone()
+        }
+    }
+
+    // 独立レビュー (#77): `aoto --project x.aoto render x.aoto --scene 3` が成功し、
+    // プロジェクトが履歴ごと WAV に置き換わっていた。
+    #[test]
+    fn render_never_writes_over_the_project_it_renders() {
+        let fixture = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../aoto-file/tests/fixtures/v3-history.aoto");
+        let dir = temp("render-over");
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("sub")).expect("dir");
+        let project = dir.join("song.aoto");
+        std::fs::copy(&fixture, &project).expect("copy");
+        let saved = std::fs::read(&project).expect("read");
+        let symlink = dir.join("symlink.wav");
+        std::os::unix::fs::symlink(&project, &symlink).expect("symlink");
+        let hard_link = dir.join("hard-link.wav");
+        std::fs::hard_link(&project, &hard_link).expect("hard link");
+        let roundabout = dir.join("sub").join("..").join("song.aoto");
+        let elsewhere = dir.join("out.wav");
+
+        let app = MockApp::answering(
+            "render-over",
+            Answer {
+                view: aoto_file::load_or_default(&project).expect("load").view(),
+                path: Some(project.clone()),
+            },
+        );
+        let render = |is_live: bool, out: &Path| {
+            let out = out.to_string_lossy();
+            let args = ["render", &*out, "--scene", "3", "--bars", "0.01"];
+            let cli = if is_live {
+                live(&args)
+            } else {
+                Cli {
+                    project: project.clone(),
+                    live: false,
+                    expected_revision: None,
+                    action: parse(&args),
+                }
+            };
+            run_with(&cli, &app.socket)
+        };
+        for is_live in [false, true] {
+            for out in [&project, &symlink, &hard_link, &roundabout] {
+                let error = render(is_live, out)
+                    .expect_err("プロジェクトの上に書き出しました")
+                    .to_string();
+                assert!(
+                    error.contains("Choose another output file"),
+                    "live {is_live}, {}: {error}",
+                    out.display()
+                );
+                for file in [&project, &symlink, &hard_link] {
+                    assert_eq!(
+                        std::fs::read(file).expect("read"),
+                        saved,
+                        "live {is_live}: {} に書き出そうとして、{} が変わりました",
+                        out.display(),
+                        file.display()
+                    );
+                }
+            }
+            // ほかの場所へは書き出せる。プロジェクトは変わらない。
+            render(is_live, &elsewhere).expect("render");
+            assert_eq!(&std::fs::read(&elsewhere).expect("wav")[..4], b"RIFF");
+            assert_eq!(std::fs::read(&project).expect("read"), saved);
+        }
+        // アプリには、見せてもらっただけ。
+        assert!(app
+            .requests()
+            .iter()
+            .all(|request| *request == Request::Show));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn render_launches_the_scene_first_and_then_each_clip_in_the_order_given() {
+        // トラック 1 はシーン 1・2 に別々のクリップ、トラック 2 はシーン 1 だけ。
+        const SETUP: [&[&str]; 10] = [
+            &["track-add", "Bass"],
+            &["track-add", "Lead"],
+            &["scene-add", "A"],
+            &["scene-add", "B"],
+            &["clip-set", "1", "1", "a"],
+            &["note-add", "1", "1", "41", "0", "2"],
+            &["clip-set", "1", "2", "b"],
+            &["note-add", "1", "2", "53", "0", "2"],
+            &["clip-set", "2", "1", "c"],
+            &["note-add", "2", "1", "60", "0", "2"],
+        ];
+        let project = temp("render-order").with_extension("aoto");
+        let wav = temp("render-order").with_extension("wav");
+        let _ = std::fs::remove_file(&project);
+        let file = |args: &[&str]| Cli {
+            project: project.clone(),
+            live: false,
+            expected_revision: None,
+            action: parse(args),
+        };
+        let mut session = aoto_core::Session::default();
+        for args in SETUP {
+            run(&file(args)).expect("setup");
+            let Action::Command(command) = parse(args) else {
+                panic!("{args:?}");
+            };
+            session.dispatch(&command).expect("setup");
+        }
+        let saved = std::fs::read(&project).expect("project");
+        let wav_arg = wav.to_string_lossy().into_owned();
+        let rendered = |cli: &dyn Fn(&[&str]) -> Cli, socket: &Path, selection: &[&str]| {
+            let args = [&["render", &wav_arg, "--bars", "1"][..], selection].concat();
+            run_with(&cli(&args), socket).unwrap_or_else(|error| panic!("{selection:?}: {error}"));
+            std::fs::read(&wav).expect("wav")
+        };
+        let nowhere = temp("render-order-nowhere").with_extension("sock");
+        let of = |selection: &[&str]| rendered(&file, &nowhere, selection);
+
+        let scene_1 = of(&["--scene", "1"]);
+        let scene_2 = of(&["--scene", "2"]);
+        let bass_a = of(&["--clip", "1", "1"]);
+        let lead = of(&["--clip", "2", "1"]);
+        let distinct = [&scene_1, &scene_2, &bass_a, &lead];
+        for (i, a) in distinct.iter().enumerate() {
+            for b in distinct.iter().skip(i + 1) {
+                assert_ne!(a, b, "別のものを鳴らしたのに、同じ音です");
+            }
+        }
+        // シーン 2 の行にはトラック 1 のクリップしかない (トラック 2 は鳴らない)。
+        assert_eq!(of(&["--clip", "1", "2"]), scene_2);
+        // --clip は --scene のあと。書いた順には関係なく、そのトラックだけを置き換える。
+        let b_and_lead = of(&["--clip", "1", "2", "--clip", "2", "1"]);
+        assert_ne!(b_and_lead, scene_1);
+        assert_ne!(b_and_lead, scene_2);
+        assert_eq!(of(&["--scene", "1", "--clip", "1", "2"]), b_and_lead);
+        assert_eq!(of(&["--clip", "1", "2", "--scene", "1"]), b_and_lead);
+        assert_eq!(of(&["--scene", "2", "--clip", "2", "1"]), b_and_lead);
+        // 同じトラックを 2 度指したら、あとのほう。
+        assert_eq!(of(&["--clip", "1", "1", "--clip", "1", "2"]), scene_2);
+        assert_eq!(of(&["--clip", "1", "2", "--clip", "1", "1"]), bass_a);
+        assert_eq!(std::fs::read(&project).expect("project"), saved);
+
+        // 起動中のアプリ (シーン 1 を再生中) に対して。
+        session
+            .dispatch(&Command::SceneLaunch { scene: 1.into() })
+            .expect("launch");
+        let app = MockApp::answering(
+            "render-order",
+            Answer {
+                view: session.view(),
+                path: None,
+            },
+        );
+        let on_app = |selection: &[&str]| rendered(&live, &app.socket, selection);
+        // 指さなければ、いま鳴っているもの。
+        assert_eq!(on_app(&[]), scene_1);
+        // 指せば、それだけ (いま鳴っているものに重ねない)。ファイルに対するのと同じ音。
+        assert_eq!(on_app(&["--scene", "2"]), scene_2);
+        assert_eq!(on_app(&["--clip", "2", "1"]), lead);
+        assert_eq!(on_app(&["--scene", "1", "--clip", "1", "2"]), b_and_lead);
+        // アプリの再生は変えない (見せてもらうだけ)。
+        assert_eq!(app.requests(), vec![Request::Show; 4]);
+        let _ = std::fs::remove_file(&project);
+        let _ = std::fs::remove_file(&wav);
+    }
+
+    #[test]
+    fn an_app_that_cannot_be_found_may_be_another_version() {
+        let socket = temp("no-app").with_extension("sock");
+        let _ = std::fs::remove_file(&socket);
+        let error = run_with(&live(&["track-add", "Bass"]), &socket)
+            .expect_err("no app")
+            .to_string();
+        for part in [
+            "A different version of the app may be running",
+            &format!("IPC protocol {}", aoto_ipc::PROTOCOL_VERSION),
+            &*socket.to_string_lossy(),
+        ] {
+            assert!(error.contains(part), "{error:?} lacks {part:?}");
+        }
+    }
+
+    /// `dir` より下の、説明とスクリプト (.md / .sh / .yml)。
+    fn documents(dir: &Path, found: &mut Vec<PathBuf>) {
+        for entry in std::fs::read_dir(dir).expect("read dir") {
+            let path = entry.expect("entry").path();
+            let name = path
+                .file_name()
+                .expect("name")
+                .to_string_lossy()
+                .into_owned();
+            if path.is_dir() {
+                let skipped = ["target", "node_modules", "dist"].contains(&&*name)
+                    || (name.starts_with('.') && name != ".github");
+                if !skipped {
+                    documents(&path, found);
+                }
+            } else if ["md", "sh", "yml"]
+                .iter()
+                .any(|ext| path.extension().is_some_and(|e| e == *ext))
+            {
+                found.push(path);
+            }
+        }
+    }
+
+    /// 行に書かれた `aoto ... render ...` の例。`` `...` `` で囲んだものと、コードの行そのもの。
+    /// `aoto render` とだけ書いたものは、名前を挙げただけなので除く。
+    fn render_examples(line: &str) -> Vec<String> {
+        let spans: Vec<&str> = if line.contains('`') {
+            line.split('`').skip(1).step_by(2).collect()
+        } else {
+            vec![line]
+        };
+        spans
+            .into_iter()
+            .map(|span| span.split(" #").next().unwrap_or(span).trim())
+            .filter(|span| {
+                span.starts_with("aoto ")
+                    && span.split_whitespace().any(|word| word == "render")
+                    && *span != "aoto render"
+            })
+            .map(str::to_owned)
+            .collect()
+    }
+
+    // 独立レビュー (#77): --scene / --clip が要るようになったあとも、README などに `aoto render out.wav` が残っていた。
+    #[test]
+    fn every_documented_render_line_says_what_to_play() {
+        const FIX: &str = "ファイルに対する render は、何を鳴らすかを言わないと断られます。\
+            例を `aoto render out.wav --scene 1` のように直してください \
+            (置き換えてよい記号は <SCENE>・<TRACK>・<out.wav>)。";
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let mut files = Vec::new();
+        documents(&root, &mut files);
+        let mut with_examples = std::collections::BTreeSet::new();
+        for file in files {
+            let text = std::fs::read_to_string(&file).expect("read");
+            let name = file
+                .strip_prefix(&root)
+                .expect("prefix")
+                .to_string_lossy()
+                .into_owned();
+            for (number, line) in text.lines().enumerate() {
+                for example in render_examples(line) {
+                    let at = format!("{name}:{}: `{example}`", number + 1);
+                    let words = example
+                        .replace("<SCENE>", "1")
+                        .replace("<TRACK>", "1")
+                        .replace("<out.wav>", "out.wav");
+                    let cli = Cli::try_parse_from(words.split_whitespace())
+                        .unwrap_or_else(|error| panic!("{at} を CLI が読めません: {error}\n{FIX}"));
+                    let Action::Render { scene, clip, .. } = &cli.action else {
+                        panic!("{at} は render ではありません");
+                    };
+                    assert!(
+                        cli.live || scene.is_some() || !clip.is_empty(),
+                        "{at} は、何を鳴らすかを言っていません。\n{FIX}"
+                    );
+                    with_examples.insert(name.clone());
+                }
+            }
+        }
+        // 探し方が壊れて、何も見つけなくなっていないこと。
+        for expected in [
+            "CLAUDE.md",
+            "README.md",
+            ".github/pull_request_template.md",
+            "scripts/check-pr-body.sh",
+            "docs/development.md",
+        ] {
+            assert!(
+                with_examples.contains(expected),
+                "{expected} に render の例が見つかりません (見つけたのは {with_examples:?})"
+            );
+        }
     }
 
     #[test]

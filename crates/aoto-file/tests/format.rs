@@ -252,6 +252,109 @@ fn a_version_2_file_loses_playing_and_the_history_entries_that_only_launched() {
     }
 }
 
+/// 版 2 のプロジェクト 1 つ。トラックは 1 つで、`playing` は再生中のシーン番号 (止まっていれば null)。
+fn v2_project(tempo: f64, name: &str, playing: Value) -> Value {
+    json!({"tempo": tempo, "scenes": [], "tracks": [{
+        "id": 1, "name": name, "gain_db": 0.0, "drive_db": 0.0, "instrument": "saw",
+        "distortion": "fold", "crush_bits": 0, "crush_rate_hz": 0.0, "filter": "off",
+        "cutoff_hz": 1000.0, "resonance": 0.0, "clips": [], "playing": playing,
+    }]})
+}
+
+fn v2_file(undo: Value, project: Value, redo: Value, revision: u64) -> String {
+    json!({
+        "format": FORMAT,
+        "version": 2,
+        "payload": {"project": project, "undo": undo, "redo": redo, "revision": revision, "next_id": 2},
+    })
+    .to_string()
+}
+
+/// (テンポ, トラック名)。
+fn state(project: &aoto_core::Project) -> (f64, String) {
+    (project.tempo, project.tracks[0].name.clone())
+}
+
+// 独立レビュー (#77): それまでの例は `playing` がすべて null で、起動・停止の記録が実際に消えるところを見ていなかった。
+#[test]
+fn launches_on_both_sides_of_the_cursor_leave_the_history_and_only_edits_remain() {
+    // 版 2 での操作: テンポ 111 → 174.5 に編集 → 起動 (いま) → [取り消した] 停止 → [取り消した] テンポ 144 に編集。
+    let file = v2_file(
+        json!([
+            v2_project(111.0, "A", json!(null)),
+            v2_project(174.5, "A", json!(null))
+        ]),
+        v2_project(174.5, "A", json!(1)),
+        // redo は、末尾がいまの状態の隣。
+        json!([
+            v2_project(144.0, "A", json!(null)),
+            v2_project(174.5, "A", json!(null))
+        ]),
+        37,
+    );
+    let mut session = decode(&file).expect("decode");
+    assert_eq!(aoto_file::validation::validate(&session), Ok(()));
+    // 起動と停止の 1 つずつが外れて、Undo / Redo の深さは 2 / 2 から 1 / 1 になる。revision は変わらない。
+    assert_eq!(
+        (
+            session.undo_depth(),
+            session.redo_history().len(),
+            session.revision().get()
+        ),
+        (1, 1, 37)
+    );
+    assert_eq!(state(session.project()), (174.5, "A".to_owned()));
+    let mut walked = Vec::new();
+    for command in [Command::Undo, Command::Redo, Command::Redo] {
+        session.dispatch(&command).expect("history");
+        assert_eq!(session.runtime().playing(), [], "{command:?}");
+        walked.push((session.project().tempo, session.revision().get()));
+    }
+    assert_eq!(walked, [(111.0, 38), (174.5, 39), (144.0, 40)]);
+    assert_eq!((session.undo_depth(), session.redo_history().len()), (2, 0));
+    assert!(session.dispatch(&Command::Redo).is_err());
+}
+
+#[test]
+fn equal_states_that_are_not_neighbours_stay_in_the_history() {
+    // 履歴 (古い順): A → A (起動) → B → A | B (いま) | A (起動したまま編集) → B → B (停止)。
+    // 隣り合う同じ中身だけが 1 つになる。A → B → A → B の行き来は、同じ中身が離れて並ぶだけなので残る。
+    let file = v2_file(
+        json!([
+            v2_project(120.0, "A", json!(null)),
+            v2_project(120.0, "A", json!(1)),
+            v2_project(120.0, "B", json!(1)),
+            v2_project(120.0, "A", json!(null)),
+        ]),
+        v2_project(120.0, "B", json!(null)),
+        json!([
+            v2_project(120.0, "B", json!(null)),
+            v2_project(120.0, "B", json!(1)),
+            v2_project(120.0, "A", json!(1)),
+        ]),
+        12,
+    );
+    let mut session = decode(&file).expect("decode");
+    assert_eq!(aoto_file::validation::validate(&session), Ok(()));
+    let names = |history: &[aoto_core::Project]| -> Vec<String> {
+        history.iter().map(|project| state(project).1).collect()
+    };
+    assert_eq!(names(session.undo_history()), ["A", "B", "A"]);
+    assert_eq!(state(session.project()).1, "B");
+    assert_eq!(names(session.redo_history()), ["B", "A"]);
+    assert_eq!(session.revision().get(), 12);
+
+    // 端から端までたどると、1 つ進むごとに中身が変わる (何も変えない Undo / Redo は残っていない)。
+    while session.dispatch(&Command::Undo).is_ok() {}
+    let mut walked = vec![state(session.project()).1];
+    while session.dispatch(&Command::Redo).is_ok() {
+        assert_eq!(session.runtime().playing(), []);
+        walked.push(state(session.project()).1);
+    }
+    assert_eq!(walked, ["A", "B", "A", "B", "A", "B"]);
+    assert_eq!(session.revision().get(), 12 + 3 + 5);
+}
+
 #[test]
 fn dropping_playing_keeps_the_current_project_and_merges_only_equal_neighbours() {
     let track = |name: &str, playing: Value| {
