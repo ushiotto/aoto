@@ -1,5 +1,6 @@
 // 画面のスクリーンショットと、動いている画面に対する検査 (visual/)。`npm run visual` が読む。
 import { defineConfig } from "@playwright/test";
+import { DEFAULT_WINDOW, MIN_WINDOW } from "./visual/windows";
 
 /**
  * 画像を基準 (visual/baseline) と比べるのは Linux (CI の Playwright コンテナ) だけ。
@@ -24,9 +25,9 @@ export default defineConfig({
   expect: { toHaveScreenshot: { threshold: 0.01, maxDiffPixels: 0, animations: "disabled", caret: "hide" } },
   use: { browserName: "chromium", deviceScaleFactor: 1, colorScheme: "light", locale: "ja-JP", timezoneId: "UTC" },
   projects: [
-    // アプリの窓の既定の大きさと最小の大きさ (src-tauri/tauri.conf.json)。
-    { name: "laptop", ...tour, use: { viewport: { width: 1440, height: 900 } } },
-    { name: "small", ...tour, use: { viewport: { width: 1000, height: 640 } } },
-    { name: "map", testMatch: "featureMap.spec.ts", use: { viewport: { width: 1440, height: 900 } } },
+    // アプリの窓の既定の大きさと最小の大きさ (visual/windows.ts)。
+    { name: "laptop", ...tour, use: { viewport: DEFAULT_WINDOW } },
+    { name: "small", ...tour, use: { viewport: MIN_WINDOW } },
+    { name: "map", testMatch: "featureMap.spec.ts", use: { viewport: DEFAULT_WINDOW } },
   ],
 });

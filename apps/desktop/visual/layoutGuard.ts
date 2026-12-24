@@ -1,0 +1,195 @@
+// 配置の決まりを、描かれた結果 (computed style と要素の位置) で確かめる。画像の比較ではない。
+// どの状態・どの窓の大きさでも成り立つこと:
+//   1. ページそのものはスクロールしない (あふれた分を持つのは、中のスクロールする領域)。
+//   2. 中身が箱からあふれるのは、スクロールする領域か、… で省略する文字 (全文が title にある) だけ。
+//   3. 操作できる部品は、スクロールすれば全体が見える (overflow: hidden で切れない、固定された見出しの下に残らない)。
+//   4. 操作できる部品どうしが重ならない。
+import type { Page } from "@playwright/test";
+import { CONTROLS } from "./controls";
+
+export const LAYOUT_MESSAGE = [
+  "配置が崩れている要素があります (下の一覧)。apps/desktop/src/styles.css を直してください。",
+  "  ページがスクロールする: あふれる中身は、スクロールする領域 (.session、.roll) の中に置く。flex の子には `min-width: 0` を書かないと、中身の幅まで広がる。",
+  "  あふれている: 長さの決まらない文字 (名前、CLI の行、エラー) には `min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap` を書き、全文を title に入れる。",
+  "    縮んではいけない部品 (ボタン、番号) には `flex: none` を書く。",
+  "  見えない・切れている: 部品を `overflow: hidden` の箱からはみ出させない。固定 (position: sticky) した部品の下をくぐる部品には、",
+  "    固定した部品の大きさの `scroll-margin` を付ける (:root の --head-h、--strip-h、--scene-w)。",
+  "  スクロールが動く: スクロールする領域に `scroll-padding` を書かない (固定した部品にフォーカスが移っただけで領域が動く)。くぐる側に `scroll-margin` を付ける。",
+  "  重なっている: 同じ行の部品に、縮む順 (flex) と最小の幅を決める。窓の最小の大きさ (visual/windows.ts) で収まること。",
+].join("\n");
+
+/** 位置の比較で許す誤差 (px)。小数の位置の丸めのぶん。 */
+const SLACK = 1;
+
+// ここから下の 2 つの関数はブラウザの中で動く (page.evaluate)。外の変数は使えないので、道具は関数の中の `dom` に持つ。
+
+/** 決まり 1. と 2.: ページと、中身があふれている箱。 */
+function boxProblems(slack: number): string[] {
+  const dom = {
+    who(element: Element): string {
+      const classes = element.classList.length > 0 ? `.${Array.from(element.classList).join(".")}` : "";
+      const label = element.getAttribute("aria-label") ?? element.textContent.trim();
+      const text = label === "" ? "" : ` "${label.length > 40 ? `${label.slice(0, 40)}…` : label}"`;
+      return `<${element.tagName.toLowerCase()}${classes}>${text}`;
+    },
+    scrolls: (overflow: string) => overflow === "auto" || overflow === "scroll",
+  };
+  const problems = new Set<string>();
+
+  const root = document.documentElement;
+  if (root.scrollWidth > root.clientWidth)
+    problems.add(`ページがスクロールする: 横に ${root.scrollWidth - root.clientWidth}px あふれている`);
+  if (root.scrollHeight > root.clientHeight)
+    problems.add(`ページがスクロールする: 縦に ${root.scrollHeight - root.clientHeight}px あふれている`);
+
+  for (const element of document.body.querySelectorAll("*")) {
+    const style = getComputedStyle(element);
+    // <option> は開いたときにだけ描かれる。
+    if (style.display === "inline" || element instanceof HTMLOptionElement) continue;
+    const overX = element.scrollWidth - element.clientWidth;
+    const overY = element.scrollHeight - element.clientHeight;
+    if (overX > slack && !dom.scrolls(style.overflowX)) {
+      const ellipsis =
+        style.overflowX === "hidden" && style.textOverflow === "ellipsis" && style.whiteSpace === "nowrap";
+      const full = element.closest("[title]")?.getAttribute("title") ?? "";
+      if (!ellipsis) problems.add(`あふれている: ${dom.who(element)} の中身が横に ${overX}px はみ出している`);
+      else if (!full.includes(element.textContent.trim()))
+        problems.add(`あふれている: ${dom.who(element)} は … で省略されているのに、全文が title に無い`);
+    }
+    if (overY > slack && !dom.scrolls(style.overflowY))
+      problems.add(
+        `あふれている: ${dom.who(element)} の中身が縦に ${overY}px はみ出している (折り返し、または高さの不足)`,
+      );
+    // scrollWidth / scrollHeight は右と下しか数えない。中央にそろえた中身は上と左にもはみ出すので、子の位置でも確かめる。
+    const box = element.getBoundingClientRect();
+    for (const child of element.children) {
+      const inner = child.getBoundingClientRect();
+      // 描かれていない子 (閉じている <select> の <option> など) に位置は無い。
+      if (inner.width === 0 && inner.height === 0) continue;
+      const left = box.left + element.clientLeft - inner.left;
+      const top = box.top + element.clientTop - inner.top;
+      if (left > slack && !dom.scrolls(style.overflowX))
+        problems.add(`あふれている: ${dom.who(child)} が ${dom.who(element)} の左に ${left}px はみ出している`);
+      if (top > slack && !dom.scrolls(style.overflowY))
+        problems.add(
+          `あふれている: ${dom.who(child)} が ${dom.who(element)} の上に ${top}px はみ出している (折り返し、または高さの不足)`,
+        );
+    }
+  }
+  return Array.from(problems);
+}
+
+/** 決まり 3. と 4.: 操作できる部品が見えること、重ならないこと。スクロールの位置は元に戻す。 */
+function controlProblems({ selector, slack }: { selector: string; slack: number }): string[] {
+  const dom = {
+    who(element: Element): string {
+      const classes = element.classList.length > 0 ? `.${Array.from(element.classList).join(".")}` : "";
+      const label = element.getAttribute("aria-label") ?? element.textContent.trim();
+      const text = label === "" ? "" : ` "${label.length > 40 ? `${label.slice(0, 40)}…` : label}"`;
+      return `<${element.tagName.toLowerCase()}${classes}>${text}`;
+    },
+    scrolls: (overflow: string) => overflow === "auto" || overflow === "scroll",
+    ancestorsOf(element: Element): Element[] {
+      const ancestors: Element[] = [];
+      for (let parent = element.parentElement; parent; parent = parent.parentElement) ancestors.push(parent);
+      return ancestors;
+    },
+    /** 先祖のスクロールの位置の合計。 */
+    scrollOf(element: Element): { left: number; top: number } {
+      let [left, top] = [0, 0];
+      for (let parent = element.parentElement; parent; parent = parent.parentElement) {
+        left += parent.scrollLeft;
+        top += parent.scrollTop;
+      }
+      return { left, top };
+    },
+  };
+  const problems = new Set<string>();
+  const controls = Array.from(document.querySelectorAll(selector));
+  const scrolled = Array.from(document.querySelectorAll("*"), (element) => ({
+    element,
+    left: element.scrollLeft,
+    top: element.scrollTop,
+  }));
+
+  // 3. 操作できる部品は、スクロールすれば全体が見える。
+  for (const control of controls) {
+    // 固定された箱 (position: sticky) の中の部品は、固定された向きにはいつも見えている。フォーカスが移っても、その向きには動かないこと。
+    const pins = dom.ancestorsOf(control).map((ancestor) => getComputedStyle(ancestor));
+    const pinnedX = pins.some(
+      (style) => style.position === "sticky" && (style.left !== "auto" || style.right !== "auto"),
+    );
+    const pinnedY = pins.some(
+      (style) => style.position === "sticky" && (style.top !== "auto" || style.bottom !== "auto"),
+    );
+    const before = dom.scrollOf(control);
+    control.scrollIntoView({ block: "nearest", inline: "nearest", behavior: "instant" });
+    const after = dom.scrollOf(control);
+    if ((pinnedX && before.left !== after.left) || (pinnedY && before.top !== after.top))
+      problems.add(`スクロールが動く: 固定された ${dom.who(control)} にフォーカスが移ると、スクロールする領域が動く`);
+    const box = control.getBoundingClientRect();
+    // scrollIntoView は、人には動かせない箱 (overflow: hidden) やページそのものも動かす。動いたなら、そこからはみ出している。
+    const pushed = dom.ancestorsOf(control).find((ancestor) => {
+      const style = getComputedStyle(ancestor);
+      const fixed = ancestor === document.documentElement || !dom.scrolls(style.overflowX);
+      const fixedY = ancestor === document.documentElement || !dom.scrolls(style.overflowY);
+      return (fixed && ancestor.scrollLeft !== 0) || (fixedY && ancestor.scrollTop !== 0);
+    });
+    if (pushed) {
+      problems.add(
+        `切れている: ${dom.who(control)} は <${pushed.tagName.toLowerCase()}> (スクロールできない箱) からはみ出している`,
+      );
+      pushed.scrollTo(0, 0);
+      continue;
+    }
+    // 四隅と中央の、いちばん手前にあるものがその部品であること (ほかの要素の下に残っていない、箱の外に出ていない)。
+    const points = [
+      [box.left + slack, box.top + slack],
+      [box.right - slack, box.top + slack],
+      [box.left + slack, box.bottom - slack],
+      [box.right - slack, box.bottom - slack],
+      [(box.left + box.right) / 2, (box.top + box.bottom) / 2],
+    ] as const;
+    const covers = points
+      .map(([x, y]) => document.elementFromPoint(x, y))
+      .find((top) => top === null || !control.contains(top));
+    if (box.width <= 2 * slack || box.height <= 2 * slack)
+      problems.add(`見えない: ${dom.who(control)} の大きさが ${box.width}×${box.height}px`);
+    else if (covers === null) problems.add(`見えない: ${dom.who(control)} が窓の外にあり、スクロールしても届かない`);
+    else if (covers) problems.add(`見えない: ${dom.who(control)} が、スクロールしても ${dom.who(covers)} の下に残る`);
+  }
+  for (const { element, left, top } of scrolled) element.scrollTo(left, top);
+
+  // 4. 操作できる部品どうしが重ならない。一緒に動くもの (同じスクロールする領域の、同じ固定された箱の中) どうしを比べる。
+  //    固定された見出しと、その下をくぐる部品の重なりは 3. が見る。
+  const layers = new Map<Element, { control: Element; box: DOMRect }[]>();
+  for (const control of controls) {
+    const layer =
+      dom.ancestorsOf(control).find((ancestor) => {
+        const style = getComputedStyle(ancestor);
+        return style.position === "sticky" || style.overflowX !== "visible" || style.overflowY !== "visible";
+      }) ?? document.body;
+    layers.set(layer, [...(layers.get(layer) ?? []), { control, box: control.getBoundingClientRect() }]);
+  }
+  for (const members of layers.values()) {
+    for (const [index, a] of members.entries()) {
+      for (const b of members.slice(index + 1)) {
+        const overlapX = Math.min(a.box.right, b.box.right) - Math.max(a.box.left, b.box.left);
+        const overlapY = Math.min(a.box.bottom, b.box.bottom) - Math.max(a.box.top, b.box.top);
+        if (overlapX > slack && overlapY > slack)
+          problems.add(
+            `重なっている: ${dom.who(a.control)} と ${dom.who(b.control)} が ${Math.round(overlapX)}×${Math.round(overlapY)}px`,
+          );
+      }
+    }
+  }
+  return Array.from(problems);
+}
+
+/** 決まりに合わない要素を「どの要素がどうなっているか」の文にして返す。無ければ空。 */
+export async function layoutProblems(page: Page): Promise<string[]> {
+  return [
+    ...(await page.evaluate(boxProblems, SLACK)),
+    ...(await page.evaluate(controlProblems, { selector: CONTROLS, slack: SLACK })),
+  ];
+}

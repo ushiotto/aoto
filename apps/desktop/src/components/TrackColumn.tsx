@@ -29,7 +29,7 @@ export function TrackColumn({ track, number, playing, selected, run, select }: P
               key={si}
               className={`clip${clip ? "" : " empty"}${isPlaying ? " playing" : ""}${isSelected ? " selected" : ""}`}
               aria-label={`${track.name} シーン${at.scene} ${clip?.name ?? "空"}`}
-              title={clip ? "クリックで再生して開く" : "クリックで停止。停止中なら新しいクリップを作る"}
+              title={clip ? `${clip.name} — クリックで再生して開く` : "クリックで停止。停止中なら新しいクリップを作る"}
               onClick={() => {
                 const click = clipClick(track, at, playing);
                 if (click.select) select(at);
@@ -37,7 +37,7 @@ export function TrackColumn({ track, number, playing, selected, run, select }: P
               }}
             >
               {clip && <span aria-hidden="true">▶</span>}
-              {clip?.name}
+              {clip && <span className="fit">{clip.name}</span>}
             </button>
           );
         })}

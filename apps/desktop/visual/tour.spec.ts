@@ -1,11 +1,12 @@
 // 画面の状態を 1 つずつ作り、スクリーンショットを撮って、基準の画像・デザインの決まり・機能地図と突き合わせる。
 import { join } from "node:path";
 import { expect, test } from "@playwright/test";
-import { toCli } from "../src/logic/cli";
+import { requestToCli, toCli } from "../src/logic/cli";
 import { open } from "./app";
 import { listControls } from "./controls";
 import { DESIGN_MESSAGE, designProblems } from "./designGuard";
 import { unmapped } from "./featureMap";
+import { LAYOUT_MESSAGE, layoutProblems } from "./layoutGuard";
 import { SCRIPTS } from "./scripts/index";
 import { SHOTS } from "./shots";
 
@@ -25,12 +26,23 @@ for (const shot of SHOTS) {
       await expect(status.getByText(`$ ${toCli(step.command)}`, { exact: true })).toBeVisible();
       await expect(status.locator("span").last()).toHaveText("error" in step ? step.error : "ok");
     }
+    if (shot.saveAs) {
+      await page.getByRole("button", { name: "Save As", exact: true }).click();
+      const line = requestToCli({ op: "save", path: shot.path ?? null });
+      await expect(status.getByText(`$ ${line}`, { exact: true })).toBeVisible();
+    }
+    if (shot.scrolled) {
+      await page.getByRole("main").evaluate((session) => {
+        session.scrollTo({ left: session.scrollWidth, top: session.scrollHeight, behavior: "instant" });
+      });
+    }
     await page.mouse.move(0, 0);
 
     const image = `${shot.name}.png`;
     await page.screenshot({ path: join(OUT, testInfo.project.name, image), animations: "disabled", caret: "hide" });
 
     expect.soft(await designProblems(page), DESIGN_MESSAGE).toEqual([]);
+    expect.soft(await layoutProblems(page), LAYOUT_MESSAGE).toEqual([]);
     expect
       .soft(
         unmapped(await listControls(page)),
