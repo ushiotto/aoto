@@ -60,6 +60,23 @@ aoto-desktop (Tauri、cpal)     aoto-cli (clap)      一番上: 下の 4 つす�
 
 アプリでは、`dispatch` のたびに最新の `Project` を `ArcSwap` に入れ、音声スレッドがそれを読む (ロックなし)。
 
+## 時間
+
+時間の型は `crates/aoto-core/src/time.rs` にまとめてある。契約はモジュール先頭のコメントが正。
+(`Project`・`Command`・エンジンは、まだこの型を使っていない。つなぐのは別の変更。)
+
+- **フレームと拍は別の型。** `SampleFrame` は整数のフレーム位置、`Beats` は整数の tick (1 拍 = `TICKS_PER_BEAT`)。
+  単位をまたぐ演算子はなく、行き来は `TempoClock` (`TempoMap::clock(SampleRate)` で作る) の
+  `beats_at` / `frame_at` だけ。浮動小数の拍を足し込んで時計にしない。
+- **変換は正確。** フレーム → 拍 → フレームは元に戻る。拍 → フレーム → 拍のずれは 1 フレーム未満で、時間がたっても増えない。
+  テンポの変更は、その拍に届いた最初のフレームちょうどで起きる。
+- **イベントは、その拍を含むフレームで起きる。** ブロック `[s, e)` が受け持つ拍は `[beats_at(s), beats_at(e))`。
+  隣のブロックとすき間なくつながるので、ブロックをどう切っても、同じイベントが同じフレームで起きる (`TempoClock::events_in`)。
+- **ループと頭出しは、ブロックを区間に切る。** `LoopRegion::split` / `Seek::split` が返す区間を順に処理する。
+  ループの終わりちょうどのイベントは鳴らず、始まりちょうどのイベントは折り返したフレームで鳴る。
+- **格子へそろえる。** `Grid` (1 小節・1/4・1/8・1/16・なし) と `TimeSignature` から次の境界を求める
+  (`Grid::at_or_after`、フレームなら `TempoClock::next_grid_frame`)。
+
 ## プロジェクトファイル
 
 `.aoto` は、版つきの封筒に入った `Session` (プロジェクト + Undo/Redo 履歴) の JSON。履歴ごと保存するので、開き直しても Undo できる。
