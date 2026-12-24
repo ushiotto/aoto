@@ -275,3 +275,53 @@ fn there_is_no_fingerprint_without_a_case() {
          使われなくなった指紋は消してください"
     );
 }
+
+// 旧 CLI の一括エンコードを比較用に残す。
+fn wav_bytes(samples: &[f32], sample_rate: u32) -> Vec<u8> {
+    // WAV はデータの大きさを 32 bit で持つ。
+    let data_len = u32::try_from(samples.len() * 4).unwrap();
+    let mut b = Vec::with_capacity(44 + samples.len() * 4);
+    b.extend_from_slice(b"RIFF");
+    b.extend_from_slice(&(36 + data_len).to_le_bytes());
+    b.extend_from_slice(b"WAVEfmt ");
+    b.extend_from_slice(&16u32.to_le_bytes());
+    b.extend_from_slice(&3u16.to_le_bytes()); // IEEE float
+    b.extend_from_slice(&2u16.to_le_bytes()); // channels
+    b.extend_from_slice(&sample_rate.to_le_bytes());
+    b.extend_from_slice(&(sample_rate * 8).to_le_bytes()); // bytes per second
+    b.extend_from_slice(&8u16.to_le_bytes()); // bytes per frame
+    b.extend_from_slice(&32u16.to_le_bytes()); // bits per sample
+    b.extend_from_slice(b"data");
+    b.extend_from_slice(&data_len.to_le_bytes());
+    for s in samples {
+        b.extend_from_slice(&s.to_le_bytes());
+    }
+    b
+}
+
+#[test]
+fn streamed_export_matches_legacy_wav_and_json() {
+    use aoto_audiofile::{Format, WavWriter};
+    use aoto_engine::{analyze, render_blocks};
+    for (name, project) in cases() {
+        let samples = render_offline(&project, SAMPLE_RATE, FRAMES);
+        let mut writer = WavWriter::new(
+            std::io::Cursor::new(Vec::new()),
+            2,
+            SAMPLE_RATE,
+            Format::F32,
+        )
+        .unwrap();
+        let stats =
+            render_blocks(&project, SAMPLE_RATE, FRAMES, |block| writer.write(block)).unwrap();
+        assert!(
+            writer.finish().unwrap().into_inner() == wav_bytes(&samples, SAMPLE_RATE),
+            "{name}"
+        );
+        assert_eq!(
+            serde_json::to_string_pretty(&stats).unwrap(),
+            serde_json::to_string_pretty(&analyze(&samples, SAMPLE_RATE)).unwrap(),
+            "{name}"
+        );
+    }
+}
