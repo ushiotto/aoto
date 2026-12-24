@@ -51,6 +51,6 @@ export function view(overrides: Partial<View> = {}): View {
 }
 
 /** `track` (ID) が `clip` (ID) を鳴らしている再生の状態。 */
-export function playing(track: number, clip: number): View["runtime"] {
-  return { revision: 1, playing: [{ track, clip }] };
+export function playing(trackId: number, clipId: number): View["runtime"] {
+  return { revision: 1, playing: [{ track: trackId, clip: clipId }] };
 }

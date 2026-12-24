@@ -25,7 +25,7 @@ export function TrackColumn({ track, number, playing, selected, run, select }: P
       <div className="slots">
         {track.clips.map((clip, si) => {
           const at = { track: number, scene: si + 1 };
-          const isPlaying = clip !== null && clip.id === playing;
+          const isPlaying = playing !== null && clip?.id === playing;
           const isSelected = selected?.track === at.track && selected.scene === at.scene;
           return (
             <button
