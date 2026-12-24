@@ -19,6 +19,7 @@ fn dispatch(command: Command) -> Request {
     Request::Dispatch {
         command,
         expected_revision: None,
+        gesture: None,
     }
 }
 

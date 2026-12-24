@@ -9,4 +9,4 @@ import type { Revision } from "./Revision";
  * 文書そのもの (どのファイルか、保存) や設定なら、ここに variant を足す。
  * 足した variant は [`Request::class`] で分類を選ぶまでコンパイルできない。
  */
-export type Request = { "op": "show" } | { "op": "dispatch", command: Command, expected_revision?: Revision, } | { "op": "new" } | { "op": "open", path: string, } | { "op": "save", path: string | null, };
+export type Request = { "op": "show" } | { "op": "dispatch", command: Command, expected_revision?: Revision, gesture?: string, } | { "op": "batch", commands: Array<Command>, expected_revision?: Revision, gesture?: string, } | { "op": "new" } | { "op": "open", path: string, } | { "op": "save", path: string | null, };

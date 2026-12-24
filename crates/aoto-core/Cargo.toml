@@ -24,7 +24,8 @@ proptest = { version = "1", optional = true }
 aoto-core = { path = ".", features = ["cli", "proptest"] }
 clap.workspace = true
 proptest = "1"
-serde_json.workspace = true
+# float_roundtrip: 履歴ごと JSON を往復させるテストが、数を 1 桁もずらさずに読む (aoto-file と同じ)。
+serde_json = { workspace = true, features = ["float_roundtrip"] }
 
 [lints]
 workspace = true

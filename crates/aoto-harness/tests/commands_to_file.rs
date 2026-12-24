@@ -22,11 +22,12 @@ fn before_ids(session: &Session) -> Value {
             _ => {}
         }
     }
-    let mut payload = serde_json::to_value(session).expect("serialize");
+    // 版 3 までの履歴は、プロジェクトの写しの並びだった (Redo は、最後に取り消したものが末尾)。
+    let states = timeline(session);
+    let (undo, redo) = states.split_at(session.undo_depth());
+    let redo: Vec<&Project> = redo.iter().skip(1).rev().collect();
+    let mut payload = json!({"project": session.project(), "undo": undo, "redo": redo});
     strip(&mut payload);
-    let fields = payload.as_object_mut().expect("object");
-    fields.remove("revision");
-    fields.remove("next_id");
     json!({"format": "aoto-project", "version": 1, "payload": payload})
 }
 
@@ -47,11 +48,17 @@ fn plain<T: serde::Serialize>(value: &T) -> Value {
     value
 }
 
-/// 古い順に並べた、セッションの中のすべての状態。
-fn timeline(session: &Session) -> Vec<&Project> {
-    let mut states: Vec<&Project> = session.undo_history().iter().collect();
-    states.push(session.project());
-    states.extend(session.redo_history().iter().rev());
+/// 古い順に並べた、セッションの中のすべての状態 (Undo で戻れる状態、いまの状態、Redo で進める状態)。
+fn timeline(session: &Session) -> Vec<Project> {
+    let mut walker = session.clone();
+    while walker.undo_depth() > 0 {
+        walker.dispatch(&Command::Undo).expect("undo");
+    }
+    let mut states = vec![walker.project().clone()];
+    while walker.redo_depth() > 0 {
+        walker.dispatch(&Command::Redo).expect("redo");
+        states.push(walker.project().clone());
+    }
     states
 }
 
@@ -144,8 +151,11 @@ proptest! {
         // プロジェクトと履歴は同じ。再生の状態はファイルに入らないので、読んだほうは何も鳴っていない。
         prop_assert_eq!(aoto_file::format::encode(&loaded).expect("encode"), text);
         prop_assert_eq!(loaded.project(), s.project());
-        prop_assert_eq!(loaded.undo_history(), s.undo_history());
-        prop_assert_eq!(loaded.redo_history(), s.redo_history());
+        prop_assert_eq!(
+            (loaded.undo_depth(), loaded.redo_depth(), loaded.position()),
+            (s.undo_depth(), s.redo_depth(), s.position())
+        );
+        prop_assert!(timeline(&loaded) == timeline(&s), "Undo / Redo でたどる状態が違います");
         prop_assert_eq!(loaded.revision(), s.revision());
         prop_assert_eq!(loaded.runtime(), &Runtime::default());
         // 封筒ができる前のファイルは、裸の Session だった。その形でも同じものが読める。
@@ -270,7 +280,7 @@ proptest! {
                 }
             }
             let ids = all.iter().map(|entity| (entity.real, entity.migrated)).collect();
-            before = Some((*was, ids));
+            before = Some((was, ids));
         }
 
         // revision は、本物が進んだ数を超えない。ID も、どれも引き継げたなら、本物が配った数を超えない

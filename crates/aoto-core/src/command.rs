@@ -144,7 +144,7 @@ pub(crate) enum RuntimeCommand {
 
 /// コマンドの行き先。[`crate::Session::dispatch`] は、これで処理を分ける。
 pub(crate) enum Route<'a> {
-    /// [`crate::Project::apply`] が適用する編集。
+    /// [`crate::Project::plan`] が変更の並びにする編集。
     Edit(&'a Command),
     Undo,
     Redo,
@@ -235,6 +235,23 @@ pub enum CommandError {
     },
     #[error("this project has run out of {0}")]
     Exhausted(&'static str),
+    /// バッチの中のコマンドが通らなかった。`position` は 1 始まりで、何番めのコマンドか。何も変えていない。
+    #[error("command {position} of the batch: {source} (nothing was changed)")]
+    InBatch {
+        position: usize,
+        source: Box<CommandError>,
+    },
+    /// バッチにまとめられるのは編集だけ。
+    #[error("only edits can go into a batch, not undo, redo or playback commands")]
+    NotAnEdit,
+    #[error("a batch needs at least one command")]
+    EmptyBatch,
+    /// ジェスチャーの合言葉を、編集ではないコマンドに付けた。
+    #[error("a gesture key goes with an edit, not with undo, redo or playback commands")]
+    GestureNeedsEdit,
+    /// 履歴の中の変更が、いまのプロジェクトに合わない。コマンドが作った履歴では起きない。何も変えていない。
+    #[error("the history does not fit the project: {0}")]
+    BrokenHistory(String),
     #[error("nothing to undo")]
     NothingToUndo,
     #[error("nothing to redo")]

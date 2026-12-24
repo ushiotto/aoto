@@ -76,8 +76,8 @@ proptest! {
                 CommandClass::Runtime => {
                     // 起動・停止は、プロジェクトも、Undo / Redo の履歴も、プロジェクトの revision も変えない。
                     prop_assert_eq!(s.project(), before.project(), "{:?}", c);
-                    prop_assert_eq!(s.undo_history(), before.undo_history(), "{:?}", c);
-                    prop_assert_eq!(s.redo_history(), before.redo_history(), "{:?}", c);
+                    prop_assert_eq!(s.position(), before.position(), "{:?}", c);
+                    prop_assert_eq!(s.history_bytes(), before.history_bytes(), "{:?}", c);
                     prop_assert_eq!(s.revision(), before.revision(), "{:?}", c);
                     prop_assert_eq!(
                         serde_json::to_string(&s).expect("json"),
@@ -124,7 +124,7 @@ proptest! {
         }
         let json = serde_json::to_value(&s).expect("serialize");
         let keys: Vec<&String> = json.as_object().expect("object").keys().collect();
-        prop_assert_eq!(keys, ["next_id", "project", "redo", "revision", "undo"]);
+        prop_assert_eq!(keys, ["history", "next_id", "project", "revision"]);
         prop_assert!(!json.to_string().contains("playing"));
 
         // 読んだセッション (開いたファイル) では何も鳴っておらず、Undo / Redo をどれだけしても鳴り出さない。

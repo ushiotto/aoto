@@ -27,9 +27,9 @@ const fake: typeof Api = {
   onExternalChange: () => () => {},
   getView: () => Promise.resolve(stage().view),
 
-  dispatch(command) {
+  dispatch(command, gesture) {
     const current = stage();
-    current.received.push({ op: "dispatch", command });
+    current.received.push(gesture === undefined ? { op: "dispatch", command } : { op: "dispatch", command, gesture });
     if (current.lenient) return Promise.resolve(current.view);
     const [next] = current.steps;
     if (!next || !sameCommand(next.command, command)) {

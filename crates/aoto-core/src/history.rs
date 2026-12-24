@@ -1,0 +1,1501 @@
+//! Undo / Redo の履歴。プロジェクトの写しではなく、「何がどう変わったか」([`Change`]) を持つ。
+//!
+//! # 変更 ([`Change`])
+//!
+//! 編集コマンドは、まず [`crate::Project::plan`] で「変更の並び」になり、それを [`Change::apply`] が適用する。
+//! 取り消すときは、同じ並びを逆順に、逆向き ([`Direction::Back`]) で適用する。やり直すときは、もう一度前向きに適用する。
+//! 最初の適用とやり直しが同じ関数を通るので、やり直した結果は最初の結果と 1 ビットも違わない
+//! (作ったものの ID も、変更の中に入っている)。
+//!
+//! 変更は、適用する前に「いまの状態が、この変更の前提どおりか」を確かめる。合わなければ、何も変えずに断る
+//! ([`CommandError::BrokenHistory`])。コマンドが作った履歴では起きない。ファイルから読んだ履歴は、
+//! 開くときに端から端まで適用して確かめる ([`History::validate`])。
+//!
+//! # 履歴の位置 ([`Position`])
+//!
+//! 履歴の中の状態 1 つ 1 つに、別々の番号が付く。編集のたびに新しい番号ができ、Undo / Redo は前後の番号へ動く。
+//! 「保存したときの位置」と「いまの位置」が同じなら、保存してから何も変わっていない。
+//! revision からは決まらない (revision は Undo / Redo でも増える)。
+//!
+//! # 大きさの上限 ([`HISTORY_BYTE_BUDGET`])
+//!
+//! 編集のたびに、履歴の大きさ ([`History::bytes`]) が上限に収まるまで、いちばん古い変更から捨てる。
+//! 直前の編集 1 つは、それだけで上限を超えていても残す (いま行った編集は必ず取り消せる)。
+//!
+//! # ジェスチャー
+//!
+//! つまみを動かしているあいだの細かい編集は、呼ぶ側が同じ合言葉 (gesture) を付けて送る。
+//! 直前の段が同じ合言葉で作られていて、次の条件をすべて満たすときだけ、新しい段を作らずに 1 つにまとめる
+//! (Undo 1 回で、動かす前に戻る)。
+//!
+//! - 直前の段も今回の編集も、変更が **ちょうど 1 つ** で、どちらも値の書き換え
+//!   (テンポ、トラックの設定、クリップの長さ、ノートの値)。
+//! - 2 つの変更の宛先 (どのトラック・クリップ・ノートか) が同じ。
+//! - 2 つの変更が書き換えた **パラメータが同じ** ([`Change::touched`])。同じトラックでも Gain と Drive は別、
+//!   同じノートでも位置 (高さ・開始) と長さと強さは別。値を変えなかった変更は、どのパラメータとも合う。
+//! - 直前の変更の「あとの値」と、今回の変更の「まえの値」が、ビットまで同じ。
+//!
+//! まとめた段は「まえの値は直前の変更のもの、あとの値は今回の変更のもの」の変更 1 つになる ([`Change::followed_by`])。
+//! 変更が 1 つで宛先もパラメータも同じなので、これは「直前の段のあとに今回の編集を適用したもの」とちょうど同じ働きをする。
+//! それ以外 (変更が 2 つ以上あるバッチ、足す・消す・入れ替える編集、はみ出すノートを消すクリップの長さの変更、
+//! 別のパラメータ) は、まとめずに新しい段にする: まとめないのは、いつでも安全。
+//! 合言葉は続いたままなので、そのあとの同じパラメータの編集は、新しい段にまとまる。
+//!
+//! ジェスチャーは、合言葉のない編集か、別の合言葉の編集か、Undo / Redo で終わる。再生のコマンドや保存では終わらない。
+//! 続いているジェスチャーの合言葉は、ファイルにも入る: ファイルを 1 コマンドずつ編集する CLI は、
+//! 起動のたびに別のプロセスになるが、同じ合言葉を付ければ、起動中のアプリと同じようにまとまる (そういう決まり)。
+
+use std::collections::{BTreeMap, VecDeque};
+
+use serde::{Deserialize, Serialize};
+
+use crate::command::CommandError;
+use crate::ids::{Raw, MAX_COUNTER};
+use crate::project::{
+    check_clip, check_clip_length, check_note, check_note_count, check_settings, check_tempo,
+    check_track_count, Clip, Distortion, Filter, Instrument, Note, Project, SameBits, Scene, Track,
+};
+
+/// 履歴 (Undo と Redo を合わせたもの) の大きさの上限 (バイト)。[`History::bytes`] で数える。
+///
+/// 16 MiB。ノート 1 つの編集は 100 バイトほどなので、ふつうの編集なら 10 万回ぶんを超える。
+/// 4096 ノートのクリップを丸ごと消す編集 (130 KiB ほど) でも、100 回ぶんは残る。
+pub const HISTORY_BYTE_BUDGET: usize = 16 * 1024 * 1024;
+
+/// ジェスチャーの合言葉の長さの上限 (バイト)。
+pub const MAX_GESTURE_BYTES: usize = 64;
+
+/// 履歴の中の、状態 1 つの番号。同じ番号なら、同じ状態 (同じプロジェクトの中身)。
+///
+/// 編集のたびに新しい番号ができる。Undo / Redo は、前後の番号へ動く。保存される。
+/// 大小に意味はない (比べられるのは、同じかどうかだけ)。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct Position(u64);
+
+/// 変更を適用する向き。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Direction {
+    /// 最初の適用と、やり直し (Redo)。
+    Forward,
+    /// 取り消し (Undo)。
+    Back,
+}
+
+impl Direction {
+    /// (適用する前の値, 適用したあとの値)。
+    fn pick<'a, T: ?Sized>(self, before: &'a T, after: &'a T) -> (&'a T, &'a T) {
+        match self {
+            Self::Forward => (before, after),
+            Self::Back => (after, before),
+        }
+    }
+}
+
+/// トラックの設定値 (名前と音作り)。ID とクリップ以外のすべて。比べるときは、小数をビットまで見る。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub(crate) struct TrackSettings {
+    pub(crate) name: String,
+    pub(crate) gain_db: f32,
+    pub(crate) drive_db: f32,
+    pub(crate) instrument: Instrument,
+    pub(crate) distortion: Distortion,
+    pub(crate) crush_bits: u8,
+    pub(crate) crush_rate_hz: f32,
+    pub(crate) filter: Filter,
+    pub(crate) cutoff_hz: f32,
+    pub(crate) resonance: f32,
+}
+
+impl PartialEq for TrackSettings {
+    fn eq(&self, other: &Self) -> bool {
+        self.differing(other) == 0
+    }
+}
+
+impl TrackSettings {
+    /// `other` と違う項目の集まり (1 ビットが 1 項目)。小数はビットで比べる。
+    fn differing(&self, other: &Self) -> u16 {
+        let bit = |differs: bool, bit: u16| if differs { 1 << bit } else { 0 };
+        // `..` を書かない: 設定値を足すと、ここで比べ方と、そのパラメータの番号を決めることになる。
+        let Self {
+            name,
+            gain_db,
+            drive_db,
+            instrument,
+            distortion,
+            crush_bits,
+            crush_rate_hz,
+            filter,
+            cutoff_hz,
+            resonance,
+        } = self;
+        bit(*name != other.name, 0)
+            | bit(!gain_db.same_bits(&other.gain_db), 1)
+            | bit(!drive_db.same_bits(&other.drive_db), 2)
+            | bit(*instrument != other.instrument, 3)
+            | bit(*distortion != other.distortion, 4)
+            | bit(*crush_bits != other.crush_bits, 5)
+            | bit(!crush_rate_hz.same_bits(&other.crush_rate_hz), 6)
+            | bit(*filter != other.filter, 7)
+            | bit(!cutoff_hz.same_bits(&other.cutoff_hz), 8)
+            | bit(!resonance.same_bits(&other.resonance), 9)
+    }
+
+    /// `track` のいまの設定値。
+    pub(crate) fn of(track: &Track) -> Self {
+        // `..` を書かない: Track に項目を足すと、ここがコンパイルできなくなる
+        // (設定値なら TrackSettings に足す。そうしないと、その項目の編集が Undo で戻らない)。
+        let Track {
+            id: _,
+            name,
+            gain_db,
+            drive_db,
+            instrument,
+            distortion,
+            crush_bits,
+            crush_rate_hz,
+            filter,
+            cutoff_hz,
+            resonance,
+            clips: _,
+        } = track;
+        Self {
+            name: name.clone(),
+            gain_db: *gain_db,
+            drive_db: *drive_db,
+            instrument: *instrument,
+            distortion: *distortion,
+            crush_bits: *crush_bits,
+            crush_rate_hz: *crush_rate_hz,
+            filter: *filter,
+            cutoff_hz: *cutoff_hz,
+            resonance: *resonance,
+        }
+    }
+
+    fn write(&self, track: &mut Track) {
+        let Self {
+            name,
+            gain_db,
+            drive_db,
+            instrument,
+            distortion,
+            crush_bits,
+            crush_rate_hz,
+            filter,
+            cutoff_hz,
+            resonance,
+        } = self;
+        track.name.clone_from(name);
+        track.gain_db = *gain_db;
+        track.drive_db = *drive_db;
+        track.instrument = *instrument;
+        track.distortion = *distortion;
+        track.crush_bits = *crush_bits;
+        track.crush_rate_hz = *crush_rate_hz;
+        track.filter = *filter;
+        track.cutoff_hz = *cutoff_hz;
+        track.resonance = *resonance;
+    }
+}
+
+/// プロジェクトへの変更 1 つ。逆向きにも適用できるだけの中身を持つ。
+///
+/// `track` / `scene` / `note` は 1 始まりの番号で、その変更を適用する時点の並びでの位置。
+/// 足す変更では「足したあとの位置」、消す変更では「消す前の位置」。
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub(crate) enum Change {
+    Tempo {
+        before: f64,
+        after: f64,
+    },
+    TrackAdded {
+        track: usize,
+        value: Box<Track>,
+    },
+    TrackRemoved {
+        track: usize,
+        value: Box<Track>,
+    },
+    TrackSettings {
+        track: usize,
+        before: Box<TrackSettings>,
+        after: Box<TrackSettings>,
+    },
+    /// シーンを足す。どのトラックにも、その位置に空のスロットが入る。
+    SceneAdded {
+        scene: usize,
+        value: Scene,
+    },
+    /// シーンを消す。その位置のスロットは、どのトラックでも空でなければならない。
+    SceneRemoved {
+        scene: usize,
+        value: Scene,
+    },
+    /// スロットの中身を、丸ごと入れ替える (クリップを置く・消す・置き換える・ノートをすべて消す)。
+    Slot {
+        track: usize,
+        scene: usize,
+        before: Option<Box<Clip>>,
+        after: Option<Box<Clip>>,
+    },
+    /// クリップの長さ。短くするときは、はみ出すノートを先に `NoteRemoved` で消しておく。
+    ClipLength {
+        track: usize,
+        scene: usize,
+        before: f64,
+        after: f64,
+    },
+    NoteAdded {
+        track: usize,
+        scene: usize,
+        note: usize,
+        value: Note,
+    },
+    NoteRemoved {
+        track: usize,
+        scene: usize,
+        note: usize,
+        value: Note,
+    },
+    /// ノートの値 (高さ・位置・長さ・強さ) の書き換え。ID は変わらない。
+    Note {
+        track: usize,
+        scene: usize,
+        note: usize,
+        before: Note,
+        after: Note,
+    },
+}
+
+fn broken(what: impl Into<String>) -> CommandError {
+    CommandError::BrokenHistory(what.into())
+}
+
+/// 1 始まりの番号を、`len` 個の並びの位置 (0 始まり) にする。
+fn position(number: usize, len: usize, what: &str) -> Result<usize, CommandError> {
+    number
+        .checked_sub(1)
+        .filter(|index| *index < len)
+        .ok_or_else(|| broken(format!("there is no {what} {number}")))
+}
+
+/// 1 始まりの番号を、`len` 個の並びに 1 つ足すときの位置 (0 始まり) にする。末尾の次まで。
+fn insertion(number: usize, len: usize, what: &str) -> Result<usize, CommandError> {
+    number
+        .checked_sub(1)
+        .filter(|index| *index <= len)
+        .ok_or_else(|| {
+            broken(format!(
+                "{what} {number} cannot be added: there are only {len}"
+            ))
+        })
+}
+
+fn track_at(project: &mut Project, track: usize) -> Result<&mut Track, CommandError> {
+    let index = position(track, project.tracks.len(), "track")?;
+    project
+        .tracks
+        .get_mut(index)
+        .ok_or_else(|| broken(format!("there is no track {track}")))
+}
+
+fn slot_at(
+    project: &mut Project,
+    track: usize,
+    scene: usize,
+) -> Result<&mut Option<Clip>, CommandError> {
+    let scene_index = position(scene, project.scenes.len(), "scene")?;
+    track_at(project, track)?
+        .clips
+        .get_mut(scene_index)
+        .ok_or_else(|| broken(format!("track {track} has no slot {scene}")))
+}
+
+fn clip_at(project: &mut Project, track: usize, scene: usize) -> Result<&mut Clip, CommandError> {
+    slot_at(project, track, scene)?
+        .as_mut()
+        .ok_or_else(|| broken(format!("slot track {track} / scene {scene} is empty")))
+}
+
+fn insert_track(project: &mut Project, track: usize, value: &Track) -> Result<(), CommandError> {
+    let index = insertion(track, project.tracks.len(), "track")?;
+    check_track_count(project.tracks.len() + 1)?;
+    if value.clips.len() != project.scenes.len() {
+        return Err(broken(format!(
+            "track {track} comes back with {} slots for {} scenes",
+            value.clips.len(),
+            project.scenes.len()
+        )));
+    }
+    check_settings(value)?;
+    for clip in value.clips.iter().flatten() {
+        check_clip(clip)?;
+    }
+    project.tracks.insert(index, value.clone());
+    Ok(())
+}
+
+fn remove_track(project: &mut Project, track: usize, value: &Track) -> Result<(), CommandError> {
+    let index = position(track, project.tracks.len(), "track")?;
+    if project.tracks.get(index) != Some(value) {
+        return Err(broken(format!(
+            "track {track} is not the one that was recorded"
+        )));
+    }
+    project.tracks.remove(index);
+    Ok(())
+}
+
+fn insert_scene(project: &mut Project, scene: usize, value: &Scene) -> Result<(), CommandError> {
+    let index = insertion(scene, project.scenes.len(), "scene")?;
+    project.scenes.insert(index, value.clone());
+    for track in &mut project.tracks {
+        track.clips.insert(index, None);
+    }
+    Ok(())
+}
+
+fn remove_scene(project: &mut Project, scene: usize, value: &Scene) -> Result<(), CommandError> {
+    let index = position(scene, project.scenes.len(), "scene")?;
+    if project.scenes.get(index) != Some(value) {
+        return Err(broken(format!(
+            "scene {scene} is not the one that was recorded"
+        )));
+    }
+    let empty = |track: &Track| track.clips.get(index).is_some_and(Option::is_none);
+    if !project.tracks.iter().all(empty) {
+        return Err(broken(format!("scene {scene} still holds a clip")));
+    }
+    project.scenes.remove(index);
+    for track in &mut project.tracks {
+        track.clips.remove(index);
+    }
+    Ok(())
+}
+
+fn insert_note(
+    project: &mut Project,
+    (track, scene, note): (usize, usize, usize),
+    value: &Note,
+) -> Result<(), CommandError> {
+    let clip = clip_at(project, track, scene)?;
+    let index = insertion(note, clip.notes.len(), "note")?;
+    check_note_count(clip.notes.len() + 1)?;
+    check_note(value, clip.length_beats)?;
+    clip.notes.insert(index, value.clone());
+    Ok(())
+}
+
+fn remove_note(
+    project: &mut Project,
+    (track, scene, note): (usize, usize, usize),
+    value: &Note,
+) -> Result<(), CommandError> {
+    let clip = clip_at(project, track, scene)?;
+    let index = position(note, clip.notes.len(), "note")?;
+    if clip.notes.get(index) != Some(value) {
+        return Err(broken(format!(
+            "note {note} of track {track} / scene {scene} is not the one that was recorded"
+        )));
+    }
+    clip.notes.remove(index);
+    Ok(())
+}
+
+impl Change {
+    /// 変更を `project` に適用する。`Back` なら、逆向きに (取り消す)。
+    ///
+    /// # Errors
+    ///
+    /// いまの状態が、この変更の前提と合わないとき ([`CommandError::BrokenHistory`])、
+    /// 適用したあとの値がコマンドの範囲の外になるとき。その場合、`project` は変わらない。
+    pub(crate) fn apply(
+        &self,
+        project: &mut Project,
+        direction: Direction,
+    ) -> Result<(), CommandError> {
+        use Direction::{Back, Forward};
+        match (self, direction) {
+            (Self::Tempo { before, after }, _) => {
+                let (from, to) = direction.pick(before, after);
+                if !project.tempo.same_bits(from) {
+                    return Err(broken(format!("the tempo is not {from}")));
+                }
+                check_tempo(*to)?;
+                project.tempo = *to;
+                Ok(())
+            }
+            (Self::TrackAdded { track, value }, Forward)
+            | (Self::TrackRemoved { track, value }, Back) => insert_track(project, *track, value),
+            (Self::TrackAdded { track, value }, Back)
+            | (Self::TrackRemoved { track, value }, Forward) => {
+                remove_track(project, *track, value)
+            }
+            (
+                Self::TrackSettings {
+                    track,
+                    before,
+                    after,
+                },
+                _,
+            ) => {
+                let (from, to) = direction.pick(before, after);
+                let target = track_at(project, *track)?;
+                if TrackSettings::of(target) != **from {
+                    return Err(broken(format!(
+                        "the settings of track {track} are not the ones that were recorded"
+                    )));
+                }
+                let mut changed = target.clone_settings_only();
+                to.write(&mut changed);
+                check_settings(&changed)?;
+                to.write(target);
+                Ok(())
+            }
+            (Self::SceneAdded { scene, value }, Forward)
+            | (Self::SceneRemoved { scene, value }, Back) => insert_scene(project, *scene, value),
+            (Self::SceneAdded { scene, value }, Back)
+            | (Self::SceneRemoved { scene, value }, Forward) => {
+                remove_scene(project, *scene, value)
+            }
+            (
+                Self::Slot {
+                    track,
+                    scene,
+                    before,
+                    after,
+                },
+                _,
+            ) => {
+                let (from, to) = direction.pick(before, after);
+                let slot = slot_at(project, *track, *scene)?;
+                if slot.as_ref() != from.as_deref() {
+                    return Err(broken(format!(
+                        "slot track {track} / scene {scene} does not hold what was recorded"
+                    )));
+                }
+                if let Some(clip) = to {
+                    check_clip(clip)?;
+                }
+                *slot = to.as_deref().cloned();
+                Ok(())
+            }
+            (
+                Self::ClipLength {
+                    track,
+                    scene,
+                    before,
+                    after,
+                },
+                _,
+            ) => {
+                let (from, to) = direction.pick(before, after);
+                let clip = clip_at(project, *track, *scene)?;
+                if !clip.length_beats.same_bits(from) {
+                    return Err(broken(format!(
+                        "the clip at track {track} / scene {scene} is not {from} beats long"
+                    )));
+                }
+                check_clip_length(*to)?;
+                if clip.notes.iter().any(|note| note.start >= *to) {
+                    return Err(broken(format!(
+                        "the clip at track {track} / scene {scene} has notes beyond {to} beats"
+                    )));
+                }
+                clip.length_beats = *to;
+                Ok(())
+            }
+            (
+                Self::NoteAdded {
+                    track,
+                    scene,
+                    note,
+                    value,
+                },
+                Forward,
+            )
+            | (
+                Self::NoteRemoved {
+                    track,
+                    scene,
+                    note,
+                    value,
+                },
+                Back,
+            ) => insert_note(project, (*track, *scene, *note), value),
+            (
+                Self::NoteAdded {
+                    track,
+                    scene,
+                    note,
+                    value,
+                },
+                Back,
+            )
+            | (
+                Self::NoteRemoved {
+                    track,
+                    scene,
+                    note,
+                    value,
+                },
+                Forward,
+            ) => remove_note(project, (*track, *scene, *note), value),
+            (
+                Self::Note {
+                    track,
+                    scene,
+                    note,
+                    before,
+                    after,
+                },
+                _,
+            ) => {
+                let (from, to) = direction.pick(before, after);
+                let clip = clip_at(project, *track, *scene)?;
+                let length_beats = clip.length_beats;
+                let index = position(*note, clip.notes.len(), "note")?;
+                let target = clip
+                    .notes
+                    .get_mut(index)
+                    .filter(|target| *target == from && from.id == to.id)
+                    .ok_or_else(|| {
+                        broken(format!(
+                            "note {note} of track {track} / scene {scene} is not the one that was recorded"
+                        ))
+                    })?;
+                check_note(to, length_beats)?;
+                target.clone_from(to);
+                Ok(())
+            }
+        }
+    }
+
+    /// 値の書き換えなら、書き換えたパラメータの集まり (1 ビットが 1 つのパラメータ)。値が変わっていなければ 0。
+    /// 足す・消す・入れ替える変更は `None`。
+    ///
+    /// パラメータの分け方: テンポとクリップの長さは 1 つずつ。トラックの設定は項目ごと。
+    /// ノートは「位置 (高さと開始)」「長さ」「強さ」の 3 つ (`note-move` が高さと開始を一緒に動かすので、位置は 1 つに数える)。
+    fn touched(&self) -> Option<u16> {
+        let bit = |differs: bool, bit: u16| if differs { 1 << bit } else { 0 };
+        match self {
+            Self::Tempo { before, after } | Self::ClipLength { before, after, .. } => {
+                Some(bit(!before.same_bits(after), 0))
+            }
+            Self::TrackSettings { before, after, .. } => Some(before.differing(after)),
+            Self::Note { before, after, .. } => {
+                let Note {
+                    id,
+                    pitch,
+                    start,
+                    length,
+                    velocity,
+                } = before;
+                let moved = *pitch != after.pitch || !start.same_bits(&after.start);
+                (*id == after.id).then_some(
+                    bit(moved, 0)
+                        | bit(!length.same_bits(&after.length), 1)
+                        | bit(*velocity != after.velocity, 2),
+                )
+            }
+            Self::TrackAdded { .. }
+            | Self::TrackRemoved { .. }
+            | Self::SceneAdded { .. }
+            | Self::SceneRemoved { .. }
+            | Self::Slot { .. }
+            | Self::NoteAdded { .. }
+            | Self::NoteRemoved { .. } => None,
+        }
+    }
+
+    /// この変更のすぐあとに `next` を適用したのと同じ働きをする、1 つの変更。そう言い切れるときだけ `Some`:
+    /// どちらも同じ宛先の同じパラメータの書き換えで、この変更のあとの値が `next` のまえの値とビットまで同じとき
+    /// (モジュールの説明の「ジェスチャー」)。
+    fn followed_by(&self, next: &Self) -> Option<Self> {
+        let (mine, theirs) = (self.touched()?, next.touched()?);
+        if mine != 0 && theirs != 0 && mine != theirs {
+            return None;
+        }
+        match (self, next) {
+            (
+                Self::Tempo { before, after },
+                Self::Tempo {
+                    before: joint,
+                    after: newer,
+                },
+            ) if after.same_bits(joint) => Some(Self::Tempo {
+                before: *before,
+                after: *newer,
+            }),
+            (
+                Self::TrackSettings {
+                    track,
+                    before,
+                    after,
+                },
+                Self::TrackSettings {
+                    track: same,
+                    before: joint,
+                    after: newer,
+                },
+            ) if track == same && after == joint => Some(Self::TrackSettings {
+                track: *track,
+                before: before.clone(),
+                after: newer.clone(),
+            }),
+            (
+                Self::ClipLength {
+                    track,
+                    scene,
+                    before,
+                    after,
+                },
+                Self::ClipLength {
+                    track: same_track,
+                    scene: same_scene,
+                    before: joint,
+                    after: newer,
+                },
+            ) if (track, scene) == (same_track, same_scene) && after.same_bits(joint) => {
+                Some(Self::ClipLength {
+                    track: *track,
+                    scene: *scene,
+                    before: *before,
+                    after: *newer,
+                })
+            }
+            (
+                Self::Note {
+                    track,
+                    scene,
+                    note,
+                    before,
+                    after,
+                },
+                Self::Note {
+                    track: same_track,
+                    scene: same_scene,
+                    note: same_note,
+                    before: joint,
+                    after: newer,
+                },
+            ) if (track, scene, note) == (same_track, same_scene, same_note) && after == joint => {
+                Some(Self::Note {
+                    track: *track,
+                    scene: *scene,
+                    note: *note,
+                    before: before.clone(),
+                    after: newer.clone(),
+                })
+            }
+            _ => None,
+        }
+    }
+
+    /// この変更が占める大きさの見積もり (バイト)。同じ変更なら、いつ数えても同じ数になる。
+    ///
+    /// 数えるのは中身の大きさ (文字列の長さ、ノートの数) で、確保してある容量ではない
+    /// (保存して開き直しても同じ数になるように)。変更を作る側は、中身より大きな容量を持つ値を入れない
+    /// (`notes-clear` の「あと」は、容量 0 の空の並び)。
+    fn bytes(&self) -> usize {
+        let heap = match self {
+            Self::Tempo { .. }
+            | Self::ClipLength { .. }
+            | Self::NoteAdded { .. }
+            | Self::NoteRemoved { .. }
+            | Self::Note { .. } => 0,
+            Self::TrackAdded { value, .. } | Self::TrackRemoved { value, .. } => track_bytes(value),
+            Self::TrackSettings { before, after, .. } => {
+                2 * size_of::<TrackSettings>() + before.name.len() + after.name.len()
+            }
+            Self::SceneAdded { value, .. } | Self::SceneRemoved { value, .. } => value.name.len(),
+            Self::Slot { before, after, .. } => [before, after]
+                .into_iter()
+                .flatten()
+                .map(|clip| size_of::<Clip>() + clip_heap_bytes(clip))
+                .sum(),
+        };
+        size_of::<Self>() + heap
+    }
+}
+
+fn clip_heap_bytes(clip: &Clip) -> usize {
+    clip.name.len() + clip.notes.len() * size_of::<Note>()
+}
+
+fn track_bytes(track: &Track) -> usize {
+    let clips: usize = track.clips.iter().flatten().map(clip_heap_bytes).sum();
+    size_of::<Track>() + track.name.len() + track.clips.len() * size_of::<Option<Clip>>() + clips
+}
+
+impl Track {
+    /// 設定値だけを写したトラック (クリップは持たない)。値の検査に使う。
+    fn clone_settings_only(&self) -> Self {
+        let mut copy = Self::new(self.id, "", 0);
+        TrackSettings::of(self).write(&mut copy);
+        copy
+    }
+}
+
+/// `changes` を順に適用する (`Back` なら、逆順に逆向きで)。途中で失敗したら、適用したぶんを戻す。
+///
+/// # Errors
+///
+/// [`Change::apply`] が失敗したとき。その場合、`project` は変わらない。
+pub(crate) fn apply_all(
+    changes: &[Change],
+    project: &mut Project,
+    direction: Direction,
+) -> Result<(), CommandError> {
+    let opposite = match direction {
+        Direction::Forward => Direction::Back,
+        Direction::Back => Direction::Forward,
+    };
+    let order: Vec<&Change> = match direction {
+        Direction::Forward => changes.iter().collect(),
+        Direction::Back => changes.iter().rev().collect(),
+    };
+    for (done, change) in order.iter().enumerate() {
+        if let Err(error) = change.apply(project, direction) {
+            for applied in order.iter().take(done).rev() {
+                applied.apply(project, opposite)?;
+            }
+            return Err(error);
+        }
+    }
+    Ok(())
+}
+
+/// 履歴の 1 段。Undo 1 回で取り消される変更のまとまり (コマンド 1 つ、バッチ 1 つ、ジェスチャー 1 つ)。
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+struct Entry {
+    /// この変更を適用したあとの状態の位置。
+    position: Position,
+    changes: Vec<Change>,
+}
+
+impl Entry {
+    fn bytes(&self) -> usize {
+        size_of::<Self>() + self.changes.iter().map(Change::bytes).sum::<usize>()
+    }
+
+    /// この段のすぐあとに `changes` を適用したのと同じ働きをする、変更 1 つ。この段も `changes` も変更が
+    /// ちょうど 1 つで、それが 1 つにできる ([`Change::followed_by`]) ときだけ `Some`。
+    fn followed_by(&self, changes: &[Change]) -> Option<Change> {
+        match (self.changes.as_slice(), changes) {
+            ([mine], [next]) => mine.followed_by(next),
+            _ => None,
+        }
+    }
+}
+
+/// Undo / Redo の履歴。[`crate::Session`] が 1 つ持つ。
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(from = "Stored")]
+pub(crate) struct History {
+    /// いちばん古い変更 (`undo` の先頭) を取り消したあとの状態の位置。
+    base: Position,
+    /// 取り消せる変更 (古い順)。
+    undo: VecDeque<Entry>,
+    /// やり直せる変更 (最後に取り消したものが末尾)。
+    redo: Vec<Entry>,
+    /// 次に付ける位置の番号。
+    next_position: u64,
+    /// 続いているジェスチャーの合言葉。`undo` の末尾の段が、このジェスチャーで作られた。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    gesture: Option<String>,
+    /// `undo` と `redo` の大きさの合計。保存しない (読んだときに数え直す)。
+    #[serde(skip)]
+    bytes: usize,
+}
+
+/// ファイルの中の [`History`] (大きさの合計を持たない)。
+#[derive(Deserialize)]
+struct Stored {
+    base: Position,
+    undo: VecDeque<Entry>,
+    redo: Vec<Entry>,
+    next_position: u64,
+    #[serde(default)]
+    gesture: Option<String>,
+}
+
+impl From<Stored> for History {
+    fn from(stored: Stored) -> Self {
+        let bytes = stored
+            .undo
+            .iter()
+            .chain(&stored.redo)
+            .map(Entry::bytes)
+            .sum();
+        Self {
+            base: stored.base,
+            undo: stored.undo,
+            redo: stored.redo,
+            next_position: stored.next_position,
+            gesture: stored.gesture,
+            bytes,
+        }
+    }
+}
+
+impl Default for History {
+    fn default() -> Self {
+        Self {
+            base: Position(0),
+            undo: VecDeque::new(),
+            redo: Vec::new(),
+            next_position: 1,
+            gesture: None,
+            bytes: 0,
+        }
+    }
+}
+
+/// 読み込んだ履歴の、どこがおかしいか。番号は 1 始まりで、ファイルに並んでいる順。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HistoryPlace {
+    /// 履歴全体 (位置の番号)。
+    Whole,
+    /// Undo をすべて行ったあとの、いちばん古い状態。
+    Oldest,
+    Undo(usize),
+    Redo(usize),
+}
+
+impl std::fmt::Display for HistoryPlace {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Whole => write!(f, "history"),
+            Self::Oldest => write!(f, "the state before the whole undo history"),
+            Self::Undo(n) => write!(f, "undo history entry {n}"),
+            Self::Redo(n) => write!(f, "redo history entry {n}"),
+        }
+    }
+}
+
+/// 読み込んだ履歴が、コマンドでは作れないものだった理由。
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error("{place}: {problem}")]
+pub struct InvalidHistory {
+    pub place: HistoryPlace,
+    pub problem: String,
+}
+
+impl History {
+    /// いまの状態の位置。
+    pub(crate) fn position(&self) -> Position {
+        self.undo.back().map_or(self.base, |entry| entry.position)
+    }
+
+    pub(crate) fn undo_depth(&self) -> usize {
+        self.undo.len()
+    }
+
+    pub(crate) fn redo_depth(&self) -> usize {
+        self.redo.len()
+    }
+
+    /// 履歴が占める大きさの見積もり (バイト)。
+    pub(crate) fn bytes(&self) -> usize {
+        self.bytes
+    }
+
+    /// 次の編集に付ける位置。番号が尽きていれば断る。
+    ///
+    /// # Errors
+    ///
+    /// 位置の番号が上限 ([`MAX_COUNTER`]) に達しているとき。
+    pub(crate) fn fresh_position(&self) -> Result<Position, CommandError> {
+        if !(1..=MAX_COUNTER).contains(&self.next_position) {
+            return Err(CommandError::Exhausted("history positions"));
+        }
+        Ok(Position(self.next_position))
+    }
+
+    /// 適用し終えた編集を、履歴に 1 段として残す。Redo は消える。`position` は [`History::fresh_position`] で取ったもの。
+    ///
+    /// `gesture` が直前の段と同じで、直前の段と `changes` が 1 つの変更にできる ([`Entry::followed_by`]) なら、
+    /// 新しい段を作らずにまとめる。できなければ、新しい段にする。
+    /// そのあと、大きさが `budget` に収まるまで古い段を捨てる (いま残した段は捨てない)。
+    pub(crate) fn record(
+        &mut self,
+        position: Position,
+        changes: Vec<Change>,
+        gesture: Option<&str>,
+        budget: usize,
+    ) {
+        self.next_position = position.0 + 1;
+        self.bytes -= self
+            .redo
+            .drain(..)
+            .map(|entry| entry.bytes())
+            .sum::<usize>();
+        let continues = gesture.is_some() && self.gesture.as_deref() == gesture;
+        self.gesture = gesture.map(str::to_owned);
+        let merged = self
+            .undo
+            .back_mut()
+            .filter(|_| continues)
+            .and_then(|last| Some((last.followed_by(&changes)?, last)));
+        if let Some((change, last)) = merged {
+            // まとめると、段の大きさが変わることがある (名前の長さなど)。数え直す。
+            let before = last.bytes();
+            last.changes = vec![change];
+            last.position = position;
+            let after = last.bytes();
+            self.bytes = self.bytes - before + after;
+        } else {
+            let entry = Entry { position, changes };
+            self.bytes += entry.bytes();
+            self.undo.push_back(entry);
+        }
+        while self.bytes > budget && self.undo.len() > 1 {
+            if let Some(oldest) = self.undo.pop_front() {
+                self.bytes -= oldest.bytes();
+                self.base = oldest.position;
+            }
+        }
+    }
+
+    /// 直前の変更を取り消す。
+    ///
+    /// # Errors
+    ///
+    /// 取り消すものがないとき、変更がいまの状態に合わないとき。その場合、何も変わらない。
+    pub(crate) fn undo(&mut self, project: &mut Project) -> Result<(), CommandError> {
+        let last = self.undo.back().ok_or(CommandError::NothingToUndo)?;
+        apply_all(&last.changes, project, Direction::Back)?;
+        if let Some(entry) = self.undo.pop_back() {
+            self.redo.push(entry);
+        }
+        self.gesture = None;
+        Ok(())
+    }
+
+    /// 取り消した変更をやり直す。
+    ///
+    /// # Errors
+    ///
+    /// やり直すものがないとき、変更がいまの状態に合わないとき。その場合、何も変わらない。
+    pub(crate) fn redo(&mut self, project: &mut Project) -> Result<(), CommandError> {
+        let next = self.redo.last().ok_or(CommandError::NothingToRedo)?;
+        apply_all(&next.changes, project, Direction::Forward)?;
+        if let Some(entry) = self.redo.pop() {
+            self.undo.push_back(entry);
+        }
+        self.gesture = None;
+        Ok(())
+    }
+
+    /// ファイルから読んだ履歴を、端から端まで適用して確かめる。`project` はいまのプロジェクト (検査済みのもの)、
+    /// `next_id` は次に配る ID。
+    ///
+    /// 確かめること: どの変更も、その時点の状態に合っていて、適用したあとの値がコマンドの範囲に収まること。
+    /// 履歴を古い順にたどったとき、ID の指すものが途中で替わらないこと (消えた ID が、あとの段でまた現れない。
+    /// 種類や入っている先が変わらない。同じ状態に同じ ID が 2 つない。まだ配っていない ID がない)。
+    /// 位置の番号が、どれも別々で、次に付ける番号より小さいこと。続いているジェスチャーに、その編集があること。
+    /// いまの状態から端まで戻って、進んで、また戻ったとき、いまの状態とビットまで同じものに帰ってくること。
+    ///
+    /// # Errors
+    ///
+    /// 上のどれかが崩れているとき。最初に見つけた 1 つを、場所つきで返す。
+    pub(crate) fn validate(&self, project: &Project, next_id: u64) -> Result<(), InvalidHistory> {
+        self.validate_positions()?;
+        if let Some(key) = &self.gesture {
+            // 続いているジェスチャーは、直前の段を作ったもの。合言葉の長さは、コマンドが受け付ける範囲。
+            let problem = if self.undo.is_empty() {
+                Some("a gesture is open, but there is no edit it could belong to".to_owned())
+            } else if key.is_empty() || key.len() > MAX_GESTURE_BYTES {
+                Some(format!(
+                    "a gesture key must be 1 to {MAX_GESTURE_BYTES} bytes long"
+                ))
+            } else {
+                None
+            };
+            if let Some(problem) = problem {
+                return Err(InvalidHistory {
+                    place: HistoryPlace::Whole,
+                    problem,
+                });
+            }
+        }
+        let invalid = |place| move |problem: String| InvalidHistory { place, problem };
+        let undo_place = |index: usize| HistoryPlace::Undo(index + 1);
+        let redo_place = |index: usize| HistoryPlace::Redo(index + 1);
+
+        // いちばん古い状態まで戻る。
+        let mut state = project.clone();
+        for (index, entry) in self.undo.iter().enumerate().rev() {
+            apply_all(&entry.changes, &mut state, Direction::Back)
+                .map_err(|error| invalid(undo_place(index))(error.to_string()))?;
+        }
+        state
+            .validate()
+            .map_err(|error| invalid(HistoryPlace::Oldest)(error.to_string()))?;
+        let mut ids = Ids::of(&state, next_id).map_err(invalid(HistoryPlace::Oldest))?;
+
+        // そこから、いちばん新しい状態まで進む。途中でいまの状態を通るとき、ファイルにあるものと
+        // ビットまで同じでなければならない (Undo → Redo で、保存したものと違う状態になる履歴を断る)。
+        let stored = |state: &Project, place| {
+            if state == project {
+                return Ok(());
+            }
+            Err(invalid(place)(
+                "undoing and redoing from here does not lead back to the current project"
+                    .to_owned(),
+            ))
+        };
+        let undo = self
+            .undo
+            .iter()
+            .enumerate()
+            .map(|(i, e)| (undo_place(i), e));
+        let redo = self.redo.iter().enumerate().rev();
+        for (place, entry) in undo.chain(redo.map(|(i, e)| (redo_place(i), e))) {
+            if matches!(place, HistoryPlace::Redo(n) if n == self.redo.len()) {
+                stored(&state, HistoryPlace::Whole)?;
+            }
+            ids.begin_entry();
+            for change in &entry.changes {
+                change
+                    .apply(&mut state, Direction::Forward)
+                    .map_err(|error| invalid(place)(error.to_string()))?;
+                ids.follow(change, &state).map_err(invalid(place))?;
+            }
+        }
+        // いちばん新しい状態から、いまの状態まで戻る。
+        for (index, entry) in self.redo.iter().enumerate() {
+            apply_all(&entry.changes, &mut state, Direction::Back)
+                .map_err(|error| invalid(redo_place(index))(error.to_string()))?;
+        }
+        stored(&state, HistoryPlace::Whole)
+    }
+
+    fn validate_positions(&self) -> Result<(), InvalidHistory> {
+        let whole = |problem: String| InvalidHistory {
+            place: HistoryPlace::Whole,
+            problem,
+        };
+        if !(1..=MAX_COUNTER + 1).contains(&self.next_position) {
+            return Err(whole(format!(
+                "the next position is {}, but it must be between 1 and {}",
+                self.next_position,
+                MAX_COUNTER + 1
+            )));
+        }
+        let entries = self.undo.iter().chain(&self.redo);
+        let mut seen = std::collections::BTreeSet::new();
+        for position in std::iter::once(self.base).chain(entries.map(|entry| entry.position)) {
+            if position.0 >= self.next_position {
+                return Err(whole(format!(
+                    "it uses position {}, but the next position to hand out is {}",
+                    position.0, self.next_position
+                )));
+            }
+            if !seen.insert(position.0) {
+                return Err(whole(format!(
+                    "position {} names two different states",
+                    position.0
+                )));
+            }
+        }
+        Ok(())
+    }
+}
+
+/// ID を持つものの種類。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Kind {
+    Scene,
+    Track,
+    Clip,
+    Note,
+}
+
+impl std::fmt::Display for Kind {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::Scene => "scene",
+            Self::Track => "track",
+            Self::Clip => "clip",
+            Self::Note => "note",
+        })
+    }
+}
+
+/// ID 1 つが指すもの: 種類と、それが入っているもの (クリップならトラック、ノートならクリップ) の ID。
+type Named = (Kind, Option<u64>);
+
+/// 履歴を古い順にたどりながら、ID の指すものを追う ([`History::validate`])。
+struct Ids {
+    next_id: u64,
+    /// これまでに現れた ID すべて。
+    known: BTreeMap<u64, Named>,
+    /// いまの状態にある ID。
+    alive: BTreeMap<u64, Named>,
+    /// いまの段の中で消えた ID。同じ段の中でなら、同じものとして戻ってよい (スロットの入れ替えなど)。
+    removed_here: BTreeMap<u64, Named>,
+}
+
+fn clip_ids(clip: &Clip, track: u64, out: &mut Vec<(u64, Named)>) {
+    out.push((clip.id.raw(), (Kind::Clip, Some(track))));
+    let notes = clip.notes.iter();
+    out.extend(notes.map(|note| (note.id.raw(), (Kind::Note, Some(clip.id.raw())))));
+}
+
+fn track_ids(track: &Track, out: &mut Vec<(u64, Named)>) {
+    out.push((track.id.raw(), (Kind::Track, None)));
+    for clip in track.clips.iter().flatten() {
+        clip_ids(clip, track.id.raw(), out);
+    }
+}
+
+impl Ids {
+    fn of(project: &Project, next_id: u64) -> Result<Self, String> {
+        let mut all = Vec::new();
+        all.extend(
+            project
+                .scenes
+                .iter()
+                .map(|scene| (scene.id.raw(), (Kind::Scene, None))),
+        );
+        for track in &project.tracks {
+            track_ids(track, &mut all);
+        }
+        let mut ids = Self {
+            next_id,
+            known: BTreeMap::new(),
+            alive: BTreeMap::new(),
+            removed_here: BTreeMap::new(),
+        };
+        ids.add(&all)?;
+        Ok(ids)
+    }
+
+    fn begin_entry(&mut self) {
+        self.removed_here.clear();
+    }
+
+    fn add(&mut self, added: &[(u64, Named)]) -> Result<(), String> {
+        for &(id, named) in added {
+            if id >= self.next_id {
+                return Err(format!(
+                    "it uses id {id}, but the next id to hand out is {}: ids at or above it are not in use yet",
+                    self.next_id
+                ));
+            }
+            if self.alive.contains_key(&id) {
+                return Err(format!(
+                    "id {id} is used more than once, but every track, scene, clip and note needs its own id"
+                ));
+            }
+            if let Some(&(was_kind, was_parent)) = self.known.get(&id) {
+                let (kind, parent) = named;
+                if !self.removed_here.contains_key(&id) {
+                    return Err(format!(
+                        "id {id} was removed earlier in the history, but it is back here: an id is never used again"
+                    ));
+                }
+                if was_kind != kind {
+                    return Err(format!(
+                        "id {id} was a {was_kind} earlier in the history, but here it is a {kind}"
+                    ));
+                }
+                if was_parent != parent {
+                    let name = |parent: Option<u64>| {
+                        parent.map_or_else(|| "nothing".to_owned(), |p| format!("id {p}"))
+                    };
+                    return Err(format!(
+                        "id {id} belonged to {} earlier in the history, but here it belongs to {}",
+                        name(was_parent),
+                        name(parent)
+                    ));
+                }
+            }
+            self.known.insert(id, named);
+            self.alive.insert(id, named);
+        }
+        Ok(())
+    }
+
+    fn remove(&mut self, removed: &[(u64, Named)]) {
+        for (id, _) in removed {
+            if let Some(named) = self.alive.remove(id) {
+                self.removed_here.insert(*id, named);
+            }
+        }
+    }
+
+    /// 前向きに適用し終えた `change` で、消えた ID と現れた ID を追う。`project` は適用したあとの状態。
+    fn follow(&mut self, change: &Change, project: &Project) -> Result<(), String> {
+        let track_id = |track: usize| {
+            let found = track.checked_sub(1).and_then(|i| project.tracks.get(i));
+            found.map(|track| track.id.raw())
+        };
+        let clip_id = |track: usize, scene: usize| {
+            let track = track.checked_sub(1).and_then(|i| project.tracks.get(i))?;
+            let slot = scene.checked_sub(1).and_then(|i| track.clips.get(i))?;
+            slot.as_ref().map(|clip| clip.id.raw())
+        };
+        let (mut removed, mut added) = (Vec::new(), Vec::new());
+        match change {
+            Change::Tempo { .. }
+            | Change::TrackSettings { .. }
+            | Change::ClipLength { .. }
+            | Change::Note { .. } => {}
+            Change::TrackAdded { value, .. } => track_ids(value, &mut added),
+            Change::TrackRemoved { value, .. } => track_ids(value, &mut removed),
+            Change::SceneAdded { value, .. } => added.push((value.id.raw(), (Kind::Scene, None))),
+            Change::SceneRemoved { value, .. } => {
+                removed.push((value.id.raw(), (Kind::Scene, None)));
+            }
+            Change::Slot {
+                track,
+                before,
+                after,
+                ..
+            } => {
+                if let Some(track) = track_id(*track) {
+                    if let Some(clip) = before {
+                        clip_ids(clip, track, &mut removed);
+                    }
+                    if let Some(clip) = after {
+                        clip_ids(clip, track, &mut added);
+                    }
+                }
+            }
+            Change::NoteAdded {
+                track,
+                scene,
+                value,
+                ..
+            } => added.push((value.id.raw(), (Kind::Note, clip_id(*track, *scene)))),
+            Change::NoteRemoved {
+                track,
+                scene,
+                value,
+                ..
+            } => removed.push((value.id.raw(), (Kind::Note, clip_id(*track, *scene)))),
+        }
+        self.remove(&removed);
+        self.add(&added)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{Command, Session};
+
+    fn tempo(before: f64, after: f64) -> Vec<Change> {
+        vec![Change::Tempo { before, after }]
+    }
+
+    /// 上限を小さくして、古い段から捨てられることを見る。
+    #[test]
+    fn the_oldest_entries_are_evicted_and_the_rest_still_undo_and_redo() {
+        let one = Entry {
+            position: Position(1),
+            changes: tempo(1.0, 2.0),
+        }
+        .bytes();
+        let budget = one * 3;
+        let mut history = History::default();
+        let mut project = Project::default();
+        let mut states = vec![project.clone()];
+        for step in 0..10 {
+            let changes = tempo(project.tempo, 100.0 + f64::from(step));
+            apply_all(&changes, &mut project, Direction::Forward).expect("apply");
+            let position = history.fresh_position().expect("position");
+            history.record(position, changes, None, budget);
+            states.push(project.clone());
+            assert!(
+                history.bytes() <= budget,
+                "step {step}: {}",
+                history.bytes()
+            );
+        }
+        assert_eq!(history.undo_depth(), 3);
+        assert_eq!(history.bytes(), one * 3);
+        // 残った 3 段は、取り消せて、やり直せる。捨てた段より前には戻れない。
+        for expected in states.iter().rev().skip(1).take(3) {
+            history.undo(&mut project).expect("undo");
+            assert_eq!(&project, expected);
+        }
+        assert_eq!(history.undo(&mut project), Err(CommandError::NothingToUndo));
+        assert_eq!(
+            history.position(),
+            Position(7),
+            "捨てた最後の段のあとの位置"
+        );
+        for expected in states.iter().skip(8) {
+            history.redo(&mut project).expect("redo");
+            assert_eq!(&project, expected);
+        }
+        history
+            .validate(&project, 1)
+            .expect("捨てたあとの履歴も検査を通る");
+    }
+
+    #[test]
+    fn the_newest_entry_stays_even_when_it_alone_is_over_the_budget() {
+        let mut history = History::default();
+        for step in 0..3 {
+            let position = history.fresh_position().expect("position");
+            history.record(position, tempo(1.0, f64::from(step)), None, 1);
+            assert_eq!(history.undo_depth(), 1);
+        }
+        assert_eq!(history.position(), Position(3));
+    }
+
+    #[test]
+    fn the_byte_count_is_the_sum_of_the_entries_through_edits_undo_redo_and_json() {
+        let mut session = Session::demo();
+        let sum = |session: &Session| {
+            let history = &session.history;
+            history
+                .undo
+                .iter()
+                .chain(&history.redo)
+                .map(Entry::bytes)
+                .sum::<usize>()
+        };
+        let commands = [
+            Command::TempoSet { bpm: 100.0 },
+            Command::TrackRemove { track: 2.into() },
+            Command::Undo,
+            Command::NotesClear {
+                track: 1.into(),
+                scene: 1.into(),
+            },
+            Command::Undo,
+            Command::Redo,
+            Command::TrackAdd {
+                name: "New".to_owned(),
+            },
+        ];
+        for command in &commands {
+            session.dispatch(command).expect("dispatch");
+            assert_eq!(session.history_bytes(), sum(&session), "{command:?}");
+            let json = serde_json::to_string(&session).expect("json");
+            let back: Session = serde_json::from_str(&json).expect("back");
+            assert_eq!(back.history_bytes(), session.history_bytes());
+        }
+        assert!(session.history_bytes() > 0);
+    }
+
+    /// レビュー (#82): `notes-clear` の「あと」は、ノートの並びを写してから空にしていたので、
+    /// 4096 ノートぶんの容量を持ったままだった。履歴の大きさ ([`History::bytes`]) は中身で数えるので、
+    /// 数えられないメモリが残る。容量は、メモリの確保のしかたによらず 0 と言える。
+    #[test]
+    fn a_cleared_clip_in_the_history_holds_no_spare_capacity() {
+        let mut session = Session::demo();
+        let (track, scene) = (1.into(), 1.into());
+        let notes = session.project().tracks[0].clips[0]
+            .as_ref()
+            .expect("clip")
+            .notes
+            .len();
+        assert!(notes > 0);
+        session
+            .dispatch(&Command::NotesClear { track, scene })
+            .expect("clear");
+        let entry = session.history.undo.back().expect("entry");
+        let [Change::Slot {
+            before: Some(before),
+            after: Some(after),
+            ..
+        }] = entry.changes.as_slice()
+        else {
+            panic!("{:?}", entry.changes);
+        };
+        assert_eq!(before.notes.len(), notes);
+        assert_eq!(after.notes.capacity(), 0);
+        // 数えた大きさは、中身の大きさ (ノート `notes` 個ぶんが 1 度だけ入る)。
+        let counted = size_of::<Entry>()
+            + size_of::<Change>()
+            + 2 * size_of::<Clip>()
+            + before.name.len()
+            + after.name.len()
+            + notes * size_of::<Note>();
+        assert_eq!(session.history_bytes(), counted);
+    }
+
+    /// まとめた変更は、2 つを続けて適用したのと同じ。まとめられないものは `None`。
+    #[test]
+    fn two_changes_become_one_only_when_the_one_does_exactly_what_the_two_do() {
+        let tempo = |before: f64, after: f64| Change::Tempo { before, after };
+        assert_eq!(
+            tempo(120.0, 100.0).followed_by(&tempo(100.0, 90.0)),
+            Some(tempo(120.0, 90.0))
+        );
+        assert_eq!(
+            tempo(120.0, 100.0).followed_by(&tempo(110.0, 90.0)),
+            None,
+            "値がつながっていない"
+        );
+        let length = |scene: usize, before: f64, after: f64| Change::ClipLength {
+            track: 1,
+            scene,
+            before,
+            after,
+        };
+        assert_eq!(
+            length(1, 4.0, 8.0).followed_by(&length(1, 8.0, 2.0)),
+            Some(length(1, 4.0, 2.0))
+        );
+        assert_eq!(length(1, 4.0, 8.0).followed_by(&length(2, 8.0, 2.0)), None);
+        assert_eq!(length(1, 4.0, 8.0).followed_by(&tempo(8.0, 2.0)), None);
+        let settings = |gain_db: f32, drive_db: f32| {
+            let mut settings = TrackSettings::of(&Track::new(crate::TrackId::from_raw(1), "t", 0));
+            (settings.gain_db, settings.drive_db) = (gain_db, drive_db);
+            Box::new(settings)
+        };
+        let retune = |before: (f32, f32), after: (f32, f32)| Change::TrackSettings {
+            track: 1,
+            before: settings(before.0, before.1),
+            after: settings(after.0, after.1),
+        };
+        assert_eq!(
+            retune((0.0, 0.0), (4.0, 0.0)).followed_by(&retune((4.0, 0.0), (5.0, 0.0))),
+            Some(retune((0.0, 0.0), (5.0, 0.0)))
+        );
+        assert_eq!(
+            retune((0.0, 0.0), (4.0, 0.0)).followed_by(&retune((4.0, 0.0), (4.0, 6.0))),
+            None,
+            "Gain のあとの Drive"
+        );
+        assert_eq!(
+            retune((0.0, 0.0), (0.0, 0.0)).followed_by(&retune((-0.0, 0.0), (1.0, 0.0))),
+            None,
+            "0.0 と -0.0 はつながっていない"
+        );
+        // 値を変えなかった変更は、どのパラメータの続きにもなる (適用しても何も変わらないので)。
+        assert_eq!(
+            retune((0.0, 0.0), (4.0, 0.0)).followed_by(&retune((4.0, 0.0), (4.0, 0.0))),
+            Some(retune((0.0, 0.0), (4.0, 0.0)))
+        );
+    }
+
+    #[test]
+    fn a_change_that_does_not_fit_the_project_is_refused_and_changes_nothing() {
+        let mut project = Project::demo();
+        let before = project.clone();
+        let changes = vec![
+            Change::Tempo {
+                before: 174.0,
+                after: 100.0,
+            },
+            Change::Tempo {
+                before: 999.0,
+                after: 120.0,
+            },
+        ];
+        let error = apply_all(&changes, &mut project, Direction::Forward).expect_err("mismatch");
+        assert!(matches!(error, CommandError::BrokenHistory(_)), "{error}");
+        assert_eq!(project, before, "先に適用した変更も戻る");
+    }
+}

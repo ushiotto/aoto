@@ -81,8 +81,8 @@ proptest! {
         // (tests/runtime.rs の `the_runtime_is_not_written_and_a_session_read_back_plays_nothing`)。
         prop_assert_eq!(serde_json::to_string(&back).expect("serialize"), json);
         prop_assert_eq!(back.project(), s.project());
-        prop_assert_eq!(back.undo_history(), s.undo_history());
-        prop_assert_eq!(back.redo_history(), s.redo_history());
+        prop_assert_eq!((back.undo_depth(), back.redo_depth()), (s.undo_depth(), s.redo_depth()));
+        prop_assert_eq!(back.position(), s.position());
         prop_assert_eq!(back.revision(), s.revision());
     }
 }

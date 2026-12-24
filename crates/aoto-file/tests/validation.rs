@@ -8,8 +8,8 @@ use std::path::{Path, PathBuf};
 use aoto_core::{
     Clip, Command, Distortion, Filter, Generation, Instrument, Note, Project, Scene, Session,
     Track, MAX_BPM, MAX_CLIP_BEATS, MAX_CRUSH_BITS, MAX_CRUSH_RATE_HZ, MAX_CUTOFF_HZ, MAX_DRIVE_DB,
-    MAX_GAIN_DB, MAX_HISTORY, MAX_NOTES_PER_CLIP, MAX_TRACKS, MIN_BPM, MIN_CRUSH_RATE_HZ,
-    MIN_CUTOFF_HZ, MIN_GAIN_DB,
+    MAX_GAIN_DB, MAX_NOTES_PER_CLIP, MAX_TRACKS, MIN_BPM, MIN_CRUSH_RATE_HZ, MIN_CUTOFF_HZ,
+    MIN_GAIN_DB,
 };
 use aoto_engine::Engine;
 use aoto_file::MAX_FILE_BYTES;
@@ -75,8 +75,7 @@ fn session_of(project: &Project) -> Session {
     let count = project.to_string().matches(r#""id":"#).count();
     serde_json::from_value(json!({
         "project": project,
-        "undo": [],
-        "redo": [],
+        "history": {"base": 0, "undo": [], "redo": [], "next_position": 1},
         "revision": 0,
         "next_id": count + 1,
     }))
@@ -113,7 +112,16 @@ fn valid_file() -> Value {
 /// ペイロードの `pointer` の場所を `value` に置き換えたファイルの中身。
 fn with(pointer: &str, value: Value) -> Value {
     let mut file = valid_file();
-    *file["payload"].pointer_mut(pointer).expect("pointer") = value;
+    let payload = &mut file["payload"];
+    if let Some(target) = payload.pointer_mut(pointer) {
+        *target = value;
+    } else {
+        // まだない項目は、足す (入れ物は、もうあること)。
+        let (parent, key) = pointer.rsplit_once('/').expect("pointer");
+        let parent = payload.pointer_mut(parent).expect("pointer");
+        let parent = parent.as_object_mut().expect("object");
+        parent.insert(key.to_owned(), value);
+    }
     file
 }
 
@@ -131,8 +139,8 @@ fn assert_refused(name: &str, file: &Value, expected: &[&str]) {
 fn the_valid_file_loads_with_its_history() {
     let session = open_text("valid", &valid_file().to_string()).expect("open");
     assert_eq!(session.project().tempo, 140.0);
-    assert_eq!(session.undo_history().len(), 3);
-    assert_eq!(session.redo_history().len(), 1);
+    assert_eq!(session.undo_depth(), 3);
+    assert_eq!(session.redo_depth(), 1);
 }
 
 #[test]
@@ -284,29 +292,74 @@ const BROKEN: &[(&str, &str, &str)] = &[
         "2000",
         "track 2 / scene 3 / note 5: invalid value: note length must be",
     ),
-    // 履歴の中のプロジェクトも同じように検査する。
+    // 履歴の中の変更も、適用した結果を同じように検査する (取り消した結果も、やり直した結果も)。
     (
-        "/undo/1/tracks/0/crush_bits",
+        "/history/undo/1/changes/0/before/crush_bits",
         "32",
-        "undo history entry 2: track 1: invalid value: crush",
+        "undo history entry 2: invalid value: crush",
     ),
     (
-        "/undo/2/tracks/3/clips",
-        "[]",
-        "undo history entry 3: track 4: a track needs one clip",
-    ),
-    (
-        "/redo/0/tempo",
+        "/history/undo/2/changes/0/before",
         "0",
-        "redo history entry 1: invalid value: tempo must be",
+        "undo history entry 3: invalid value: tempo must be",
     ),
+    (
+        "/history/redo/0/changes/0/after/gain_db",
+        "99",
+        "redo history entry 1: invalid value: gain must be",
+    ),
+    // 変更の前提が、その時点の状態と合わない。
+    (
+        "/history/undo/2/changes/0/after",
+        "141",
+        "undo history entry 3: the history does not fit the project: the tempo is not 141",
+    ),
+    (
+        "/history/redo/0/changes/0/track",
+        "9",
+        "redo history entry 1: the history does not fit the project: there is no track 9",
+    ),
+    (
+        "/history/redo/0/changes/0/track",
+        "0",
+        "redo history entry 1: the history does not fit the project: there is no track 0",
+    ),
+    // 位置の番号は、状態ごとに別々で、次に付ける番号より小さい。
+    (
+        "/history/undo/1/position",
+        "1",
+        "history: position 1 names two different states",
+    ),
+    (
+        "/history/redo/0/position",
+        "0",
+        "history: position 0 names two different states",
+    ),
+    (
+        "/history/base",
+        "77",
+        "history: it uses position 77, but the next position to hand out is 5",
+    ),
+    (
+        "/history/next_position",
+        "0",
+        "history: the next position is 0",
+    ),
+    // 続いているジェスチャーの合言葉は、コマンドが受け付ける長さ。
+    (
+        "/history/gesture",
+        "\"\"",
+        "history: a gesture key must be 1 to 64 bytes long",
+    ),
+    ("/history/gesture", "7", "not an aoto project"),
     // f32 に入りきらない数は、JSON の読み取りで断られるか、無限大になって検査で断られる。
     ("T/gain_db", "1e39", ""),
     ("T/crush_rate_hz", "1e39", ""),
     ("T/cutoff_hz", "1e39", ""),
     // 型が合わないものは JSON の読み取りで断られる。
     ("T/crush_bits", "256", "not an aoto project"),
-    ("/undo", "null", "not an aoto project"),
+    ("/history/undo", "null", "not an aoto project"),
+    ("/history", "null", "not an aoto project"),
 ];
 
 #[test]
@@ -344,21 +397,6 @@ fn too_many_tracks_or_notes_are_refused() {
 }
 
 #[test]
-fn a_history_deeper_than_commands_can_make_is_refused() {
-    let mut file = valid_file();
-    let snapshot = json!({"tempo": 120.0, "scenes": [], "tracks": []});
-    file["payload"]["undo"] = Value::Array(vec![snapshot.clone(); MAX_HISTORY]);
-    file["payload"]["redo"] = json!([]);
-    open_text("history-full", &file.to_string()).expect("a full history is fine");
-    file["payload"]["redo"] = json!([snapshot]);
-    assert_refused(
-        "history",
-        &file,
-        &["history hold 200 + 1 entries", "at most 200"],
-    );
-}
-
-#[test]
 fn text_that_is_not_a_project_is_refused() {
     for (index, text) in [
         "",
@@ -391,7 +429,6 @@ fn ids_that_commands_could_not_have_produced_are_refused() {
         file["payload"]["project"]["tracks"][0]["clips"][0]["notes"][0]["id"],
         9
     );
-    let next = file["payload"]["next_id"].as_u64().expect("next_id");
     let too_big = (1u64 << 53) + 1;
     for (name, pointer, value, expected) in [
         (
@@ -405,21 +442,6 @@ fn ids_that_commands_could_not_have_produced_are_refused() {
             "/project/scenes/0/id",
             json!(8),
             &["current project: track 1 / scene 1: id 8 is used more than once"],
-        ),
-        (
-            "dup-note",
-            "/undo/0/tracks/0/clips/0/notes/1/id",
-            json!(9),
-            &["undo history entry 1: track 1 / scene 1 / note 2: id 9 is used more than once"],
-        ),
-        (
-            "unallocated",
-            "/redo/0/tracks/0/id",
-            json!(next),
-            &[
-                "redo history entry 1: it uses id",
-                "the next id to hand out is",
-            ],
         ),
         (
             "counter-behind",
@@ -467,8 +489,8 @@ fn ids_that_commands_could_not_have_produced_are_refused() {
 
     for pointer in [
         "/project/tracks/0",
-        "/undo/1/scenes/2",
-        "/redo/0/tracks/1/clips/2/notes/0",
+        "/project/scenes/2",
+        "/project/tracks/1/clips/2/notes/0",
     ] {
         let mut file = valid_file();
         let entity = file["payload"].pointer_mut(pointer).expect("pointer");
@@ -506,10 +528,21 @@ fn file_of(commands: &[Value]) -> Value {
     serde_json::from_str(&text).expect("json")
 }
 
+/// `file` の履歴の末尾に、手で書いた 1 段を足す (位置の番号は、次に付ける番号を使う)。
+fn append_entry(file: &mut Value, changes: Value) {
+    let history = &mut file["payload"]["history"];
+    let position = history["next_position"].as_u64().expect("next_position");
+    history["next_position"] = json!(position + 1);
+    let undo = history["undo"].as_array_mut().expect("undo");
+    undo.push(json!({"position": position, "changes": changes}));
+}
+
 // 独立レビュー (#68): 1 つ 1 つの状態は正しくても、履歴を通して見ると ID が別のものに付け替わっているファイルが読めた。
+// 履歴が変更の並びになっても同じ: 変更を古い順に適用しながら、ID の指すものを追う。
 #[test]
 fn a_history_in_which_an_id_changes_what_it_names_is_refused() {
     // シーン 1、トラック A 2 (クリップ 4、ノート 5)、トラック B 3 (クリップ 6、ノート 7)。A を消して C 8 を足す。
+    // 履歴の段 (1 始まり): 1 シーン、2 A、3 B、4 クリップ a、5 ノート 5、6 クリップ b、7 ノート 7、8 A を消す、9 C。
     let commands = [
         json!({"type": "scene_add", "name": "S"}),
         json!({"type": "track_add", "name": "A"}),
@@ -526,62 +559,209 @@ fn a_history_in_which_an_id_changes_what_it_names_is_refused() {
     let valid = file_of(&commands);
     open_text("history-valid", &valid.to_string()).expect("the untouched file loads");
     assert_eq!(valid["payload"]["project"]["tracks"][1]["id"], 8);
-    let edited = |pointer: &str, value: Value| {
+    assert_eq!(valid["payload"]["next_id"], 9);
+    let edited = |edits: &[(&str, Value)]| {
         let mut file = valid.clone();
-        *file["payload"].pointer_mut(pointer).expect("pointer") = value;
+        for (pointer, value) in edits {
+            *file["payload"].pointer_mut(pointer).expect("pointer") = value.clone();
+        }
         file
     };
 
-    // 消えた A の ID 2 を、あとから足した C が名乗る (いまの状態と、Redo の先の両方で)。
-    let mut reused = edited("/project/tracks/1/id", json!(2));
-    reused["payload"]["redo"][0]["tracks"][1]["id"] = json!(2);
+    // 消えた A の ID 2 を、あとから足した C が名乗る。
     assert_refused(
         "history-reappears",
-        &reused,
+        &edited(&[
+            ("/project/tracks/1/id", json!(2)),
+            ("/history/undo/8/changes/0/value/id", json!(2)),
+        ]),
         &[
-            "current project: track 2:",
-            "id 2",
-            "was removed earlier in the history",
+            "undo history entry 9:",
+            "id 2 was removed earlier in the history",
+        ],
+    );
+    // 同じ状態の中に、同じ ID が 2 つある (A のノート 5 がまだあるうちに、B のノートも 5 を名乗る)。
+    assert_refused(
+        "history-twice",
+        &edited(&[
+            ("/project/tracks/0/clips/0/notes/0/id", json!(5)),
+            ("/history/undo/6/changes/0/value/id", json!(5)),
+        ]),
+        &["undo history entry 7:", "id 5 is used more than once"],
+    );
+    // まだ配っていない ID が、履歴の中にだけある (A が、消える前は 99 だった)。
+    assert_refused(
+        "history-unallocated",
+        &edited(&[
+            ("/history/undo/1/changes/0/value/id", json!(99)),
+            ("/history/undo/7/changes/0/value/id", json!(99)),
+        ]),
+        &[
+            "undo history entry 2:",
+            "it uses id 99, but the next id to hand out is 9",
         ],
     );
     // Redo の先でだけ、消えたクリップの ID 4 が戻ってくる。
+    let mut back = valid.clone();
+    let redo = back["payload"]["history"]["redo"]
+        .as_array_mut()
+        .expect("redo");
+    let clip = json!({"id": 4, "name": "again", "length_beats": 4.0, "notes": []});
+    redo[0]["changes"] = json!([
+        {"type": "slot", "track": 2, "scene": 1, "before": null, "after": clip},
+    ]);
     assert_refused(
         "history-reappears-redo",
-        &edited("/redo/0/tracks/0/clips/0/id", json!(4)),
+        &back,
         &[
-            "redo history entry 1: track 1 / scene 1:",
-            "id 4",
-            "was removed earlier in the history",
+            "redo history entry 1:",
+            "id 4 was removed earlier in the history",
         ],
     );
+    // 履歴の中のものに ID がない。
+    let mut nameless = valid.clone();
+    let value = &mut nameless["payload"]["history"]["undo"][1]["changes"][0]["value"];
+    value.as_object_mut().expect("object").remove("id");
+    assert_refused(
+        "history-no-id",
+        &nameless,
+        &["not an aoto project", "missing field `id`"],
+    );
 
-    // トラック B とそのクリップが、途中で ID を取り替える (ID 3 がトラックからクリップになる)。
-    let mut swapped = edited("/project/tracks/0/id", json!(6));
-    swapped["payload"]["project"]["tracks"][0]["clips"][0]["id"] = json!(3);
-    swapped["payload"]["redo"][0]["tracks"][0]["id"] = json!(6);
-    swapped["payload"]["redo"][0]["tracks"][0]["clips"][0]["id"] = json!(3);
+    // 1 つの段の中で、クリップとそのノートが ID を取り替える (ID 7 がノートからクリップになる)。
+    let b_clip = valid["payload"]["project"]["tracks"][0]["clips"][0].clone();
+    assert_eq!(
+        (&b_clip["id"], &b_clip["notes"][0]["id"]),
+        (&json!(6), &json!(7))
+    );
+    let mut swapped_clip = b_clip.clone();
+    swapped_clip["id"] = json!(7);
+    swapped_clip["notes"][0]["id"] = json!(6);
+    let mut swapped = edited(&[("/project/tracks/0/clips/0", swapped_clip.clone())]);
+    append_entry(
+        &mut swapped,
+        json!([{"type": "slot", "track": 1, "scene": 1, "before": b_clip, "after": swapped_clip}]),
+    );
     assert_refused(
         "history-kind",
         &swapped,
         &[
-            "current project: track 1:",
-            "id 6 was a clip earlier in the history",
-            "here it is a track",
+            "undo history entry 10:",
+            "id 7 was a note earlier in the history",
+            "here it is a clip",
         ],
     );
+    // 同じ段の中で、同じものとして戻るのはよい (スロットを丸ごと入れ替える変更は、そうなる)。
+    let mut renamed_clip = b_clip.clone();
+    renamed_clip["name"] = json!("renamed");
+    let mut renamed = edited(&[("/project/tracks/0/clips/0", renamed_clip.clone())]);
+    append_entry(
+        &mut renamed,
+        json!([{"type": "slot", "track": 1, "scene": 1, "before": b_clip, "after": renamed_clip}]),
+    );
+    let mut session = open_text("history-same-entry", &renamed.to_string()).expect("loads");
+    session.dispatch(&Command::Undo).expect("undo");
+    let clip = session.project().tracks[0].clips[0].as_ref().expect("clip");
+    assert_eq!(clip.name, "b");
 
-    // ノートが、別のクリップへ移る (ID 5 は A のクリップのノートだった)。
-    let mut moved = edited("/undo/7/tracks/1/clips/0/notes/0/id", json!(5));
-    moved["payload"]["undo"][7]["tracks"][0]["clips"][0]["notes"][0]["id"] = json!(7);
+    // ノートが、別のクリップへ移る (ID 7 は B のクリップのノートだった)。
+    let c_clip = json!({"id": 9, "name": "c", "length_beats": 4.0, "notes": []});
+    let note = b_clip["notes"][0].clone();
+    let mut moved = valid.clone();
+    moved["payload"]["project"]["tracks"][0]["clips"][0]["notes"] = json!([]);
+    // C (トラック 2) に新しいクリップ (ID 9) を置いて、そこへ移す。次に配る ID も進めておく。
+    moved["payload"]["next_id"] = json!(10);
+    let new_clip = c_clip;
+    let mut filled = new_clip.clone();
+    filled["notes"] = json!([note]);
+    moved["payload"]["project"]["tracks"][1]["clips"][0] = filled;
+    append_entry(
+        &mut moved,
+        json!([
+            {"type": "slot", "track": 2, "scene": 1, "before": null, "after": new_clip},
+            {"type": "note_removed", "track": 1, "scene": 1, "note": 1, "value": note},
+            {"type": "note_added", "track": 2, "scene": 1, "note": 1, "value": note},
+        ]),
+    );
     assert_refused(
         "history-parent",
         &moved,
         &[
-            "undo history entry 8: track 2 / scene 1 / note 1:",
-            "id 5 belonged to id 4 earlier in the history",
-            "here it belongs to id 6",
+            "undo history entry 10:",
+            "id 7 belonged to id 6 earlier in the history",
+            "here it belongs to id 9",
         ],
     );
+}
+
+/// 続いているジェスチャーは、ファイルを開き直しても続く (同じ合言葉の次の書き換えが、同じ段にまとまる)。
+#[test]
+fn an_open_gesture_survives_the_file() {
+    let mut session = Session::demo();
+    let tempo = |bpm: f64| Command::TempoSet { bpm };
+    session
+        .dispatch_with(&tempo(100.0), None, Some("tempo"))
+        .expect("tempo");
+    let text = aoto_file::format::encode(&session).expect("encode");
+    assert!(text.contains(r#""gesture":"tempo""#), "{text}");
+    let mut loaded = open_text("gesture", &text).expect("loads");
+    assert_eq!(loaded, session);
+    loaded
+        .dispatch_with(&tempo(101.0), None, Some("tempo"))
+        .expect("tempo");
+    assert_eq!(loaded.undo_depth(), 1);
+    // ジェスチャーが終われば、合言葉はファイルに残らない。
+    loaded.dispatch(&Command::Undo).expect("undo");
+    let text = aoto_file::format::encode(&loaded).expect("encode");
+    assert!(!text.contains("gesture"), "{text}");
+    // 編集が 1 つもないのに、ジェスチャーが続いていることはない。
+    let mut file: Value = serde_json::from_str(&text).expect("json");
+    file["payload"]["history"]["gesture"] = json!("tempo");
+    file["payload"]["history"]["redo"] = json!([]);
+    assert_refused(
+        "gesture-without-an-edit",
+        &file,
+        &["history: a gesture is open, but there is no edit it could belong to"],
+    );
+}
+
+/// 履歴の大きさは、読み込みでは断らない (上限を超えていても、次の編集で古い段から捨てられる)。
+#[test]
+fn a_history_over_the_budget_loads_and_the_next_edit_trims_it() {
+    let mut file = valid_file();
+    // 4096 ノートのクリップを置いては消す段を、上限を超えるまで足す。
+    let empty = file["payload"]["project"]["tracks"][0]["clips"][3].clone();
+    assert!(empty.is_null(), "デモのトラック 1 / シーン 4 は空");
+    let mut next_id = file["payload"]["next_id"].as_u64().expect("next_id");
+    let mut bytes = 0;
+    while bytes <= aoto_core::HISTORY_BYTE_BUDGET {
+        let notes: Vec<Value> = (0..MAX_NOTES_PER_CLIP as u64)
+            .map(|n| json!({"id": next_id + 1 + n, "pitch": 60, "start": 0.0, "length": 1.0, "velocity": 100}))
+            .collect();
+        let clip = json!({"id": next_id, "name": "big", "length_beats": 4.0, "notes": notes});
+        next_id += 1 + MAX_NOTES_PER_CLIP as u64;
+        append_entry(
+            &mut file,
+            json!([
+                {"type": "slot", "track": 1, "scene": 4, "before": null, "after": clip},
+                {"type": "slot", "track": 1, "scene": 4, "before": clip, "after": null},
+            ]),
+        );
+        bytes += 2 * MAX_NOTES_PER_CLIP * size_of::<Note>();
+    }
+    file["payload"]["next_id"] = json!(next_id);
+    // Redo があると、手で足した段が「いまの状態」の次に来ない。Redo を空にしておく。
+    file["payload"]["history"]["redo"] = json!([]);
+    let mut session = open_text("history-over-budget", &file.to_string()).expect("loads");
+    assert!(session.history_bytes() > aoto_core::HISTORY_BYTE_BUDGET);
+    let depth = session.undo_depth();
+    session
+        .dispatch(&Command::TempoSet { bpm: 100.0 })
+        .expect("edit");
+    assert!(session.history_bytes() <= aoto_core::HISTORY_BYTE_BUDGET);
+    assert!(session.undo_depth() < depth);
+    session.dispatch(&Command::Undo).expect("undo");
+    assert_eq!(session.project().tempo, 140.0);
 }
 
 #[test]

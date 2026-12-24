@@ -9,6 +9,7 @@ use super::Step;
 
 pub const STEP: Step = Step {
     from: 0,
+    check: None,
     run: migrate,
 };
 

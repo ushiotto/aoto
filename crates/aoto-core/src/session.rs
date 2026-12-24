@@ -1,12 +1,13 @@
 use serde::{Deserialize, Serialize};
 
 use crate::command::{Command, CommandError, Route};
+use crate::history::{
+    apply_all, Change, Direction, History, InvalidHistory, Position, HISTORY_BYTE_BUDGET,
+    MAX_GESTURE_BYTES,
+};
 use crate::ids::{IdAllocator, Revision, MAX_COUNTER};
 use crate::project::{InvalidProject, Location, Project};
 use crate::runtime::Runtime;
-
-/// Undo と Redo を合わせた履歴の上限。
-pub const MAX_HISTORY: usize = 200;
 
 /// プロジェクトと Undo/Redo 履歴、それに再生の状態 ([`Runtime`])。
 ///
@@ -37,8 +38,8 @@ pub const MAX_HISTORY: usize = 200;
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Session {
     project: Project,
-    undo: Vec<Project>,
-    redo: Vec<Project>,
+    /// Undo / Redo の履歴。プロジェクトの写しではなく、変更を持つ ([`crate::history`])。
+    pub(crate) history: History,
     revision: Revision,
     /// 次に配る ID。履歴の外にあるので、Undo しても戻らない (消えたものの ID を、別のものが使うことはない)。
     next_id: IdAllocator,
@@ -81,8 +82,7 @@ impl Session {
         let next_id = IdAllocator::after(project.max_id());
         Self {
             project,
-            undo: Vec::new(),
-            redo: Vec::new(),
+            history: History::default(),
             revision: Revision::default(),
             next_id,
             runtime: Runtime::default(),
@@ -150,7 +150,7 @@ impl Session {
         Ok(())
     }
 
-    /// `project` (いまのプロジェクトか、履歴の中の 1 つ) の ID が、すべてこのセッションが配ったものか。
+    /// `project` (いまのプロジェクト) の ID が、すべてこのセッションが配ったものか。
     ///
     /// # Errors
     ///
@@ -168,21 +168,43 @@ impl Session {
         }
     }
 
-    /// Undo で戻れる状態 (古い順)。
-    #[must_use]
-    pub fn undo_history(&self) -> &[Project] {
-        &self.undo
+    /// 履歴の変更を、端から端まで適用して確かめる (ファイルから読んだセッションのためのもの)。
+    /// いまのプロジェクトは、先に [`Project::validate`] と [`Session::validate_ids_of`] を通しておく。
+    ///
+    /// # Errors
+    ///
+    /// 変更がその時点の状態に合わないとき、適用した結果がコマンドでは作れない値になるとき、
+    /// 履歴の途中で ID の指すものが替わっているとき、位置の番号が重なっているとき。
+    pub fn validate_history(&self) -> Result<(), InvalidHistory> {
+        self.history.validate(&self.project, self.next_id.next())
     }
 
-    /// Redo で進める状態 (最後に取り消したものが末尾)。
-    #[must_use]
-    pub fn redo_history(&self) -> &[Project] {
-        &self.redo
-    }
-
+    /// Undo できる回数。
     #[must_use]
     pub fn undo_depth(&self) -> usize {
-        self.undo.len()
+        self.history.undo_depth()
+    }
+
+    /// Redo できる回数。
+    #[must_use]
+    pub fn redo_depth(&self) -> usize {
+        self.history.redo_depth()
+    }
+
+    /// 履歴 (Undo と Redo) が占める大きさの見積もり (バイト)。編集のあとは [`HISTORY_BYTE_BUDGET`] 以下
+    /// (直前の編集 1 つだけで超えるときを除く)。プロジェクトの大きさではなく、変更の大きさで決まる。
+    #[must_use]
+    pub fn history_bytes(&self) -> usize {
+        self.history.bytes()
+    }
+
+    /// いまの状態の、履歴の中での位置。同じ位置なら、プロジェクトの中身も同じ。
+    ///
+    /// 編集のたびに新しい位置になり、Undo / Redo で前後の位置へ動く。保存した時点の位置と比べれば、
+    /// 保存してから変わったかどうかが分かる。revision とは別の数 (revision は Undo / Redo でも増える)。
+    #[must_use]
+    pub fn position(&self) -> Position {
+        self.history.position()
     }
 
     /// コマンドを実行する。
@@ -197,7 +219,7 @@ impl Session {
     ///
     /// 指したものが存在しない、値が範囲外、戻す履歴がない、などのとき。その場合、状態は一切変わらない。
     pub fn dispatch(&mut self, command: &Command) -> Result<(), CommandError> {
-        self.dispatch_expecting(command, None)
+        self.dispatch_with(command, None, None)
     }
 
     /// コマンドを実行する。`expected_revision` があれば、いまのプロジェクトの revision がそれと同じときだけ実行する。
@@ -215,52 +237,147 @@ impl Session {
         command: &Command,
         expected_revision: Option<Revision>,
     ) -> Result<(), CommandError> {
-        if let Some(expected) = expected_revision.filter(|expected| *expected != self.revision) {
-            return Err(CommandError::StaleRevision {
+        self.dispatch_with(command, expected_revision, None)
+    }
+
+    /// コマンドを実行する。`gesture` があれば、その合言葉のジェスチャーの一部として実行する。
+    ///
+    /// つまみを動かしているあいだの編集のように、細かい編集がいくつも続くとき、呼ぶ側は同じ合言葉を付ける。
+    /// 直前の履歴が同じ合言葉の編集で、今回が同じものの同じパラメータの書き換え (テンポ、同じトラックの Gain、
+    /// 同じノートの位置、同じクリップの長さ、など) なら、履歴は 1 段のまま、あとの値だけが替わる:
+    /// Undo 1 回で、ジェスチャーの前に戻る。そうでなければ (別のパラメータ、変更が 2 つ以上のバッチ、足す・消す編集)、
+    /// ふつうの編集と同じく新しい段になる。どちらでも revision は 1 進む。決まりの全体は [`crate::history`] の「ジェスチャー」。
+    /// 合言葉は呼ぶ側が決める (コアは時計を持たない)。
+    ///
+    /// 続いている合言葉は、セッションと一緒に保存される。ファイルを 1 コマンドずつ編集する CLI は、
+    /// 起動のたびに別のプロセスになるが、同じ合言葉を続けて付ければ 1 段にまとまる (そういう決まり)。
+    /// ジェスチャーを切るのは、合言葉のない編集、別の合言葉の編集、Undo / Redo。再生のコマンドと保存では切れない
+    /// (保存をまたいでまとめたくない呼び手は、保存のあとで合言葉を替える。画面はそうする)。
+    ///
+    /// # Errors
+    ///
+    /// [`Session::dispatch_expecting`] が失敗するとき、合言葉が空か長すぎる ([`MAX_GESTURE_BYTES`]) とき、
+    /// 合言葉を編集ではないコマンドに付けたとき ([`CommandError::GestureNeedsEdit`])。その場合、状態は一切変わらない。
+    pub fn dispatch_with(
+        &mut self,
+        command: &Command,
+        expected_revision: Option<Revision>,
+        gesture: Option<&str>,
+    ) -> Result<(), CommandError> {
+        self.expect_revision(expected_revision)?;
+        let not_in_a_gesture = || match gesture {
+            Some(_) => Err(CommandError::GestureNeedsEdit),
+            None => Ok(()),
+        };
+        match command.route() {
+            Route::Edit(_) => self.commit(std::slice::from_ref(command), gesture),
+            Route::Runtime(runtime) => {
+                not_in_a_gesture()?;
+                self.runtime.apply(&self.project, runtime)
+            }
+            Route::Undo => {
+                not_in_a_gesture()?;
+                self.step(History::undo)
+            }
+            Route::Redo => {
+                not_in_a_gesture()?;
+                self.step(History::redo)
+            }
+        }
+    }
+
+    /// 編集コマンドの並びを、1 つのまとまり (トランザクション) として実行する。
+    ///
+    /// コマンドは順に適用され、あとのコマンドは前のコマンドの結果を見る (足したトラックに、続けてクリップを置ける)。
+    /// すべて通ったときだけ確定し、そのとき履歴は 1 段、revision は 1、再生の状態の合わせ直しも 1 度だけ:
+    /// Undo 1 回で、まとまりの前に戻る。1 つでも通らなければ、何も変わらない (途中まで適用したぶんも戻る)。
+    ///
+    /// `expected_revision` と `gesture` は [`Session::dispatch_with`] と同じ。
+    ///
+    /// # Errors
+    ///
+    /// 並びが空のとき ([`CommandError::EmptyBatch`])、通らないコマンドがあるとき
+    /// (コマンドが 2 つ以上なら、[`CommandError::InBatch`] が何番めかと理由を持つ。編集ではないコマンドは [`CommandError::NotAnEdit`])、
+    /// revision が違うとき、合言葉が空か長すぎるとき。その場合、状態は一切変わらない。
+    pub fn transact(
+        &mut self,
+        commands: &[Command],
+        expected_revision: Option<Revision>,
+        gesture: Option<&str>,
+    ) -> Result<(), CommandError> {
+        self.expect_revision(expected_revision)?;
+        if commands.is_empty() {
+            return Err(CommandError::EmptyBatch);
+        }
+        self.commit(commands, gesture)
+    }
+
+    fn expect_revision(&self, expected_revision: Option<Revision>) -> Result<(), CommandError> {
+        match expected_revision.filter(|expected| *expected != self.revision) {
+            Some(expected) => Err(CommandError::StaleRevision {
                 expected,
                 actual: self.revision,
-            });
-        }
-        match command.route() {
-            Route::Runtime(runtime) => self.runtime.apply(&self.project, runtime),
-            Route::Edit(edit) => self.edit(edit),
-            Route::Undo => self.undo(),
-            Route::Redo => self.redo(),
+            }),
+            None => Ok(()),
         }
     }
 
-    fn edit(&mut self, edit: &Command) -> Result<(), CommandError> {
+    /// 編集の並びを適用し、すべて通ったら確定する。確定の前に、失敗しうることをすべて済ませる:
+    /// 番号 (revision・位置・ID) の確保、どのコマンドも編集であること、すべてのコマンドの検査と適用。
+    /// 確定は、確保した番号を書き込み、履歴に 1 段残し、再生の状態を 1 度合わせ直すだけで、失敗しない。
+    ///
+    /// 途中の状態は `self.project` に直に作る (プロジェクトの写しを作らない)。通らないコマンドがあれば、
+    /// それまでの変更を逆向きに適用して元に戻す。ID・revision・履歴・再生の状態は、確定まで触らない。
+    fn commit(&mut self, commands: &[Command], gesture: Option<&str>) -> Result<(), CommandError> {
+        if gesture.is_some_and(|key| key.is_empty() || key.len() > MAX_GESTURE_BYTES) {
+            return Err(CommandError::InvalidValue(format!(
+                "a gesture key must be 1 to {MAX_GESTURE_BYTES} bytes long"
+            )));
+        }
         let revision = self.revision.next()?;
-        let mut next = self.project.clone();
+        let position = self.history.fresh_position()?;
         let mut next_id = self.next_id;
-        next.apply(edit, &mut next_id)?;
-        self.next_id = next_id;
-        self.undo.push(std::mem::replace(&mut self.project, next));
-        self.redo.clear();
-        if self.undo.len() > MAX_HISTORY {
-            self.undo.remove(0);
+        let mut changes: Vec<Change> = Vec::new();
+        for (index, command) in commands.iter().enumerate() {
+            let applied = match command.route() {
+                Route::Edit(edit) => self.project.plan(edit, &mut next_id).and_then(|planned| {
+                    apply_all(&planned, &mut self.project, Direction::Forward).map(|()| planned)
+                }),
+                Route::Undo | Route::Redo | Route::Runtime(_) => Err(CommandError::NotAnEdit),
+            };
+            match applied {
+                Ok(planned) => changes.extend(planned),
+                Err(error) => {
+                    apply_all(&changes, &mut self.project, Direction::Back)?;
+                    return Err(match commands {
+                        [_] => error,
+                        _ => CommandError::InBatch {
+                            position: index + 1,
+                            source: Box::new(error),
+                        },
+                    });
+                }
+            }
         }
+        self.next_id = next_id;
+        self.history
+            .record(position, changes, gesture, HISTORY_BYTE_BUDGET);
         self.project_changed(revision);
         Ok(())
     }
 
-    fn undo(&mut self) -> Result<(), CommandError> {
+    /// Undo か Redo を 1 つ行う。
+    fn step(
+        &mut self,
+        step: impl FnOnce(&mut History, &mut Project) -> Result<(), CommandError>,
+    ) -> Result<(), CommandError> {
         let revision = self.revision.next()?;
-        let prev = self.undo.pop().ok_or(CommandError::NothingToUndo)?;
-        self.redo.push(std::mem::replace(&mut self.project, prev));
+        step(&mut self.history, &mut self.project)?;
         self.project_changed(revision);
         Ok(())
     }
 
-    fn redo(&mut self) -> Result<(), CommandError> {
-        let revision = self.revision.next()?;
-        let next = self.redo.pop().ok_or(CommandError::NothingToRedo)?;
-        self.undo.push(std::mem::replace(&mut self.project, next));
-        self.project_changed(revision);
-        Ok(())
-    }
-
-    /// プロジェクトを替えたあとに必ず通る。revision を進め、もうないクリップを鳴らしていたトラックを止める。
+    /// プロジェクトを変えたあとに必ず通る (確定 1 つにつき 1 度)。revision を進め、もうないクリップを鳴らしていたトラックを止める。
     fn project_changed(&mut self, revision: Revision) {
         self.revision = revision;
         self.runtime.reconcile(&self.project);
