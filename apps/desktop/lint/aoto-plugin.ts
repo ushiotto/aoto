@@ -9,7 +9,7 @@ const bindingsDir = join(import.meta.dirname, "../src/bindings");
 /** Rust から生成された型の名前 (Command, Project, ...)。 */
 const bindingTypes = new Set(
   readdirSync(bindingsDir)
-    .filter((file) => file.endsWith(".ts"))
+    .filter((file) => file.endsWith(".ts") && file !== "index.ts")
     .map((file) => basename(file, ".ts")),
 );
 
