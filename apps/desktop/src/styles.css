@@ -34,6 +34,20 @@
   --bw: 1.5px;
   --gap: 4px;
 
+  /* 配置の寸法。固定 (sticky) する部品の大きさは、その下をくぐる部品の scroll-margin にも使う。 */
+  --bar-h: 52px;
+  --status-h: 30px;
+  --head-h: 30px;
+  --strip-h: 186px;
+  --row-min-h: 22px;
+  --track-w: 150px;
+  --scene-w: 130px;
+  --session-pad: 12px;
+
+  /* セッションの領域の最小の高さ: 見出しと音作りを固定したまま、クリップが 3 段見える。 */
+  --session-min-h: calc(var(--head-h) + var(--strip-h) + 3 * (var(--row-min-h) + var(--gap)) + var(--gap));
+  --roll-bar-h: 48px;
+
   font-family: "JetBrains Mono", ui-monospace, "SF Mono", Menlo, monospace;
   font-size: 12px;
   color: var(--ink);
@@ -42,6 +56,8 @@
 
 * {
   box-sizing: border-box;
+  scrollbar-color: var(--dim) var(--panel2);
+  scrollbar-width: thin;
 }
 
 html,
@@ -66,7 +82,16 @@ button {
   border-radius: 0;
   padding: 0 10px;
   height: 30px;
+  white-space: nowrap;
   cursor: pointer;
+}
+
+/* 長さの決まらない文字 (名前、CLI の行、エラー)。収まらなければ … で省略する。全文は title に入れる。 */
+.fit {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 button:active {
@@ -86,14 +111,17 @@ button:active {
   padding: 24px;
 }
 
+/* 上の帯・セッション・ピアノロール・下の帯を縦に積む。ページはスクロールしない: あふれた分はセッションとピアノロールが持つ。 */
 .app {
   height: 100%;
+  min-width: 0;
   display: flex;
   flex-direction: column;
 }
 
+/* 幅が足りないときに縮むのはファイルの名前だけ。ボタンは縮まない。 */
 .bar {
-  height: 52px;
+  height: var(--bar-h);
   flex: none;
   display: flex;
   align-items: center;
@@ -104,12 +132,18 @@ button:active {
 }
 
 .bar h1 {
+  flex: none;
   margin: 0 16px 0 0;
   font-size: 19px;
   letter-spacing: -0.02em;
 }
 
+.bar button {
+  flex: none;
+}
+
 .tempo {
+  flex: none;
   display: flex;
   align-items: center;
   gap: 8px;
@@ -121,41 +155,59 @@ button:active {
 
 /* 開いているファイルの名前。● は保存していない変更があるしるし。 */
 .file {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 260px;
   display: flex;
   align-items: center;
   gap: 6px;
-  max-width: 260px;
   margin-left: 16px;
 }
 
-.file strong {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
 .unsaved {
+  flex: none;
   color: var(--warn);
 }
 
 .spacer {
-  flex: 1;
+  flex: 1 1 0;
+  min-width: 0;
 }
 
+/*
+ * セッション: トラックの列 (.tracks) とシーンの列を並べた、縦横にスクロールする領域。
+ * スクロールしても、トラックの見出し (上)、音作り (下)、シーンの列 (右) はその場に残る (position: sticky)。
+ * その下をくぐる部品には、残る部品の大きさの scroll-margin を付ける。フォーカスが移った部品が下に隠れたままにならない。
+ * (scroll-padding は使わない: 残る部品そのものにフォーカスが移ったときにも領域が動いてしまう。)
+ * 行の高さは中身で決まる (grid の auto)。列はその高さいっぱいに伸びるので、sticky が端まで効く。
+ */
 .session {
-  flex: 1;
-  min-height: 0;
-  display: flex;
-  gap: var(--gap);
-  padding: 12px;
-
-  /* 窓が低いときはクリップをつぶさず、縦にスクロールする。 */
+  flex: 1 0 var(--session-min-h);
+  min-width: 0;
+  margin: var(--session-pad);
+  display: grid;
+  grid-template-columns: minmax(max-content, 1fr) calc(var(--scene-w) + var(--gap));
+  row-gap: 0;
   overflow: auto;
 }
 
+.tracks {
+  display: flex;
+  gap: var(--gap);
+}
+
+/* トラックの列の部品は、シーンの列の下をくぐる。 */
+.tracks button,
+.tracks select,
+.tracks input {
+  scroll-margin-right: calc(var(--scene-w) + 2 * var(--gap));
+}
+
+/* トラックの列。幅は名前の長さによらない: 余った幅を等しく分け、足りなければ --track-w のまま横にスクロールする。 */
 .column {
-  flex: 1;
-  min-width: 150px;
+  flex: 1 0 auto;
+  width: var(--track-w);
+  min-width: 0;
   display: flex;
   flex-direction: column;
   gap: var(--gap);
@@ -163,12 +215,22 @@ button:active {
 
 .column.scenes {
   flex: none;
-  width: 130px;
+  width: auto;
+  position: sticky;
+  right: 0;
+  z-index: 2;
+
+  /* 下をくぐるトラックの列との間に、列どうしと同じすき間を空ける (そのぶん .session の列を広げてある)。 */
+  padding-left: var(--gap);
+  background: var(--bg);
 }
 
 .head {
-  height: 30px;
+  height: var(--head-h);
   flex: none;
+  position: sticky;
+  top: 0;
+  z-index: 1;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -181,9 +243,13 @@ button:active {
 }
 
 .head.plain {
-  background: none;
+  background: var(--bg);
   border-color: transparent;
   color: var(--dim);
+}
+
+.head .dim {
+  flex: none;
 }
 
 /* トラックの名前。ダブルクリックか Enter で入力欄 (.track-name-input) に替わる。 */
@@ -194,9 +260,6 @@ button:active {
   padding: 0;
   font-weight: inherit;
   text-align: left;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
   background: none;
   border: 0;
 }
@@ -245,6 +308,7 @@ button:active {
 
 .head.confirm span {
   flex: 1;
+  min-width: 0;
 }
 
 .confirm-choice {
@@ -268,7 +332,7 @@ button:active {
 .clip,
 .scene {
   flex: 1;
-  min-height: 22px;
+  min-height: var(--row-min-h);
   max-height: 72px;
   height: auto;
   display: flex;
@@ -276,8 +340,21 @@ button:active {
   gap: 7px;
   font-size: 11px;
   text-align: left;
-  overflow: hidden;
-  white-space: nowrap;
+}
+
+/* クリップとシーンのボタンは、見出しと音作りの下をくぐる。 */
+.slots > button {
+  scroll-margin-top: calc(var(--head-h) + var(--gap));
+  scroll-margin-bottom: calc(var(--strip-h) + var(--gap));
+}
+
+.clip .fit,
+.scene .fit {
+  flex: 1;
+}
+
+.scene .dim {
+  flex: none;
 }
 
 .clip {
@@ -300,8 +377,11 @@ button:active {
 }
 
 .strip {
-  height: 186px;
+  height: var(--strip-h);
   flex: none;
+  position: sticky;
+  bottom: 0;
+  z-index: 1;
   display: flex;
   flex-direction: column;
   justify-content: center;
@@ -319,6 +399,7 @@ button:active {
 
 .param .dim {
   flex: 1;
+  min-width: 0;
   font-size: 10px;
   text-transform: uppercase;
 }
@@ -364,8 +445,9 @@ button:active {
   flex: 2;
 }
 
+/* 下の帯。CLI の行と結果は、収まらなければ … で省略する (.fit)。 */
 .status {
-  height: 30px;
+  height: var(--status-h);
   flex: none;
   display: flex;
   align-items: center;
@@ -374,6 +456,20 @@ button:active {
   font-size: 11px;
   background: var(--panel2);
   border-top: var(--bw) solid var(--ink);
+}
+
+.status .label {
+  flex: none;
+}
+
+/* 先に縮むのは CLI の行。結果 (ok、エラー) は帯の 6 割までを使え、それを超える分だけ省略する。 */
+.status .line {
+  flex: 0 1000 auto;
+}
+
+.status .result {
+  flex: 0 1 auto;
+  max-width: 60%;
 }
 
 .clip.selected {
@@ -385,40 +481,57 @@ button:active {
   outline-color: var(--warn);
 }
 
-/* ピアノロール */
+/*
+ * ピアノロール。高さは中身で決まる (クリップを開いていなければ案内の 1 行だけ)。
+ * 窓が低くてセッションの最小の高さ (--session-min-h) を割りそうなときは、こちらが縮んで縦にスクロールする。上の帯は残る。
+ */
 .roll {
-  height: 310px;
-  flex: none;
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  padding: 10px 12px;
+  flex: 0 1 auto;
+  min-height: 0;
+  padding: 0 12px 10px;
+  overflow-y: auto;
   background: var(--panel);
   border-top: var(--bw) solid var(--ink);
 }
 
 .roll-empty {
-  margin: auto;
-  max-width: 520px;
+  padding-top: 10px;
   text-align: center;
   line-height: 1.6;
 }
 
 .roll-bar {
+  height: var(--roll-bar-h);
+  position: sticky;
+  top: 0;
+  z-index: 2;
   display: flex;
   align-items: center;
   gap: 8px;
+  background: var(--panel);
 }
 
 .roll-bar strong {
+  flex: 0 1 auto;
   font-size: 13px;
   text-transform: uppercase;
 }
 
-.roll-body {
+.roll-bar .dim {
+  flex: 0 4 auto;
+}
+
+.roll-bar button {
   flex: none;
+}
+
+.roll-body {
   display: flex;
   gap: 8px;
+}
+
+.roll-body + .roll-body {
+  margin-top: 8px;
 }
 
 .roll-keys {
@@ -454,6 +567,7 @@ button:active {
 
 .note {
   position: absolute;
+  scroll-margin-top: var(--roll-bar-h);
   min-width: 4px;
   padding: 0;
   background: var(--accent);
@@ -497,6 +611,7 @@ button:active {
 
 .velocity {
   position: absolute;
+  scroll-margin-top: var(--roll-bar-h);
   top: 0;
   bottom: 0;
   width: 9px;

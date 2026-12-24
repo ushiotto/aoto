@@ -45,9 +45,9 @@ export function TrackHead({ track, number, run }: Props) {
         />
       ) : (
         <button
-          className="track-name"
+          className="track-name fit"
           aria-label={`${track.name} の名前を変える`}
-          title="ダブルクリックか Enter で名前を変える"
+          title={`${track.name} — ダブルクリックか Enter で名前を変える`}
           onDoubleClick={() => {
             setMode("renaming");
           }}

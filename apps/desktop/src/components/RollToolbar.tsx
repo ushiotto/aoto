@@ -15,13 +15,14 @@ interface Props {
 /** ピアノロールの上の帯: 開いているクリップと、表示範囲・長さ・消去のボタン。 */
 export function RollToolbar({ track, clip, at, lowest, onShiftOctave, run }: Props) {
   const hidden = hiddenCount(clip.notes, lowest);
+  const info = `${clip.length_beats} 拍 · ${clip.notes.length} ノート${hidden > 0 ? ` (${hidden} 個は表示範囲外)` : ""}`;
   return (
     <div className="roll-bar">
-      <strong>
+      <strong className="fit" title={`${track.name} › ${clip.name}`}>
         {track.name} › {clip.name}
       </strong>
-      <span className="dim">
-        {clip.length_beats} 拍 · {clip.notes.length} ノート{hidden > 0 && ` (${hidden} 個は表示範囲外)`}
+      <span className="dim fit" title={info}>
+        {info}
       </span>
       <div className="spacer" />
       <button
