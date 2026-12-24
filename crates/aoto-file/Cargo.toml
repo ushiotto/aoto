@@ -7,8 +7,13 @@ publish.workspace = true
 
 [dependencies]
 aoto-core.workspace = true
-serde_json.workspace = true
+# float_roundtrip: 保存した数を、開き直したときに 1 桁もずらさずに読む。
+serde_json = { workspace = true, features = ["float_roundtrip"] }
 thiserror.workspace = true
+
+[dev-dependencies]
+aoto-engine.workspace = true
+proptest = "1"
 
 [lints]
 workspace = true

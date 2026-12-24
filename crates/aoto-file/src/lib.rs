@@ -3,9 +3,14 @@
 //! 中身は [`Session`] (プロジェクト + Undo/Redo 履歴) の JSON。
 //! 履歴ごと保存するので、開き直しても Undo できる。
 
+pub mod validation;
+
+use std::io::Read;
 use std::path::{Path, PathBuf};
 
 use aoto_core::{Command, CommandError, Session};
+
+pub use validation::{InvalidFile, MAX_FILE_BYTES};
 
 /// 読み書きの失敗。表示するとファイル名つきの文になる。
 #[derive(Debug, thiserror::Error)]
@@ -20,6 +25,8 @@ pub enum FileError {
         path: PathBuf,
         source: serde_json::Error,
     },
+    #[error("{}: {source}", path.display())]
+    Invalid { path: PathBuf, source: InvalidFile },
     #[error("{}: not a file name", path.display())]
     NotAFileName { path: PathBuf },
     #[error("this project has no file yet: give a path to save to")]
@@ -35,19 +42,44 @@ impl FileError {
             source,
         }
     }
+
+    fn invalid(path: &Path) -> impl FnOnce(InvalidFile) -> Self + '_ {
+        |source| Self::Invalid {
+            path: path.to_owned(),
+            source,
+        }
+    }
 }
 
-/// プロジェクトファイルを読む。
+/// プロジェクトファイルを読む。コマンドでは作れない中身のファイルは断る ([`validation`])。
 ///
 /// # Errors
 ///
-/// ファイルが読めないとき、中身が aoto のプロジェクトでないとき。
+/// ファイルが読めないとき、大きすぎるとき、中身が aoto のプロジェクトでないとき、
+/// プロジェクトや履歴にコマンドでは作れない値があるとき。
 pub fn load(path: &Path) -> Result<Session, FileError> {
-    let text = std::fs::read_to_string(path).map_err(FileError::io(path))?;
-    serde_json::from_str(&text).map_err(|source| FileError::NotAProject {
-        path: path.to_owned(),
-        source,
-    })
+    let text = read_within_limit(path)?;
+    let session: Session =
+        serde_json::from_str(&text).map_err(|source| FileError::NotAProject {
+            path: path.to_owned(),
+            source,
+        })?;
+    validation::validate(&session).map_err(FileError::invalid(path))?;
+    Ok(session)
+}
+
+/// 上限 ([`MAX_FILE_BYTES`]) を超えるファイルは、中身を読み込む前に断る。
+fn read_within_limit(path: &Path) -> Result<String, FileError> {
+    let size = |bytes: u64| validation::check_size(bytes).map_err(FileError::invalid(path));
+    let file = std::fs::File::open(path).map_err(FileError::io(path))?;
+    size(file.metadata().map_err(FileError::io(path))?.len())?;
+    // 大きさを確かめたあとで伸びるファイルや、大きさを答えないファイルも上限で止める。
+    let mut text = String::new();
+    file.take(MAX_FILE_BYTES + 1)
+        .read_to_string(&mut text)
+        .map_err(FileError::io(path))?;
+    size(text.len() as u64)?;
+    Ok(text)
 }
 
 /// ファイルがなければ空のプロジェクトを返す (CLI のファイルモード用)。
@@ -67,9 +99,12 @@ pub fn load_or_default(path: &Path) -> Result<Session, FileError> {
 ///
 /// # Errors
 ///
-/// `path` がファイル名で終わっていないとき、書き込めないとき。元のファイルはそのまま残る。
+/// `path` がファイル名で終わっていないとき、書き込めないとき、[`load`] が読める大きさを超えるとき。
+/// 元のファイルはそのまま残る。
 pub fn save(path: &Path, session: &Session) -> Result<(), FileError> {
     let text = serde_json::to_string(session).map_err(FileError::Encode)?;
+    // 開き直せないファイルは作らない。
+    validation::check_size(text.len() as u64).map_err(FileError::invalid(path))?;
     let name = path.file_name().ok_or_else(|| FileError::NotAFileName {
         path: path.to_owned(),
     })?;

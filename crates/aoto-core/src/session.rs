@@ -3,7 +3,8 @@ use serde::{Deserialize, Serialize};
 use crate::command::{Command, CommandError};
 use crate::project::Project;
 
-const MAX_HISTORY: usize = 200;
+/// Undo と Redo を合わせた履歴の上限。
+pub const MAX_HISTORY: usize = 200;
 
 /// プロジェクトと Undo/Redo 履歴。保存ファイルの中身もこの形。
 ///
@@ -41,6 +42,18 @@ impl Session {
     /// 編集ではないので、Undo の履歴には残らない。
     pub fn stop_all(&mut self) {
         self.project.stop_all();
+    }
+
+    /// Undo で戻れる状態 (古い順)。
+    #[must_use]
+    pub fn undo_history(&self) -> &[Project] {
+        &self.undo
+    }
+
+    /// Redo で進める状態 (最後に取り消したものが末尾)。
+    #[must_use]
+    pub fn redo_history(&self) -> &[Project] {
+        &self.redo
     }
 
     #[must_use]

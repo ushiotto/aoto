@@ -19,6 +19,9 @@ ts-rs = { version = "12.0.1", optional = true }
 # テストは clap が知っている一覧 (全サブコマンド、enum の全値) を使って、漏れを検査する。
 aoto-core = { path = ".", features = ["cli"] }
 clap.workspace = true
+# tests/properties.rs が、コマンドで作ったプロジェクトを読み込み時の検査に通し、実際に鳴らす。
+aoto-engine.workspace = true
+aoto-file.workspace = true
 proptest = "1"
 serde_json.workspace = true
 
