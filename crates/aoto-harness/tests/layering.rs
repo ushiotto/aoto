@@ -22,6 +22,7 @@ const ALLOWED: &[(&str, &[&str])] = &[
         &["clap", "proptest", "serde", "thiserror", "ts-rs"],
     ),
     ("aoto-audiofile", &["thiserror"]),
+    ("aoto-midifile", &["thiserror"]),
     ("aoto-engine", &["aoto-core", "serde"]),
     (
         "aoto-file",
