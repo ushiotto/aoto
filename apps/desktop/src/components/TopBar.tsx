@@ -36,7 +36,7 @@ export function TopBar({ view, run, runFile }: Props) {
         </button>
       </div>
       <div className="file" title={view.path ?? "まだ保存していないプロジェクト"}>
-        <strong>{view.path === null ? "未保存" : fileName(view.path)}</strong>
+        <strong className="fit">{view.path === null ? "未保存" : fileName(view.path)}</strong>
         {view.dirty && (
           <span className="unsaved" aria-label="保存していない変更があります">
             ●

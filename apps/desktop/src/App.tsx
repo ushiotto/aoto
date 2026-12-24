@@ -17,17 +17,19 @@ export function App() {
       <TopBar view={view} run={run} runFile={runFile} />
 
       <main className="session">
-        {project.tracks.map((track, ti) => (
-          <TrackColumn
-            key={ti}
-            track={track}
-            number={ti + 1}
-            playing={playingClip(view.runtime, track)}
-            selected={selected}
-            run={run}
-            select={select}
-          />
-        ))}
+        <div className="tracks">
+          {project.tracks.map((track, ti) => (
+            <TrackColumn
+              key={ti}
+              track={track}
+              number={ti + 1}
+              playing={playingClip(view.runtime, track)}
+              selected={selected}
+              run={run}
+              select={select}
+            />
+          ))}
+        </div>
         <SceneColumn scenes={project.scenes} run={run} />
       </main>
 

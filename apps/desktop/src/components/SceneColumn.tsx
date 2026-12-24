@@ -16,11 +16,12 @@ export function SceneColumn({ scenes, run }: Props) {
           <button
             key={si}
             className="scene"
+            title={scene.name}
             onClick={() => {
               run(launchScene(si + 1));
             }}
           >
-            <span>{scene.name}</span>
+            <span className="fit">{scene.name}</span>
             <span className="dim">{si + 1}</span>
           </button>
         ))}

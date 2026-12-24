@@ -4,9 +4,13 @@ import { statusText, type LastRun } from "../logic/session";
 export function StatusBar({ last }: { last: LastRun }) {
   return (
     <footer className="status">
-      <span className="dim">CLI</span>
-      <span>$ {last.line}</span>
-      <span className={last.error === undefined ? "dim" : "error"}>{statusText(last)}</span>
+      <span className="label dim">CLI</span>
+      <span className="line fit" title={`$ ${last.line}`}>
+        $ {last.line}
+      </span>
+      <span className={`result fit ${last.error === undefined ? "dim" : "error"}`} title={statusText(last)}>
+        {statusText(last)}
+      </span>
     </footer>
   );
 }

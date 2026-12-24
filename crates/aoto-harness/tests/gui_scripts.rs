@@ -132,6 +132,26 @@ fn long_names() -> Vec<Command> {
     ]
 }
 
+/// 32 トラック × 32 シーン (縦にも横にもあふれる)。四隅と対角にクリップを置き、端のトラックを鳴らしておく。
+fn grid_32x32() -> Vec<Command> {
+    let mut commands: Vec<Command> = (1..=32).map(|n| track_add(&format!("Track {n}"))).collect();
+    commands.extend((1..=32).map(|n| scene_add(&format!("Scene {n}"))));
+    commands.extend((1..=32).map(|n| clip_set(n, n, &format!("Clip {n}"))));
+    commands.extend([
+        clip_set(1, 32, "Bottom Left"),
+        clip_set(32, 1, "Top Right"),
+        Command::ClipLaunch {
+            track: 1.into(),
+            scene: 1.into(),
+        },
+        Command::ClipLaunch {
+            track: 32.into(),
+            scene: 32.into(),
+        },
+    ]);
+    commands
+}
+
 /// 機能地図 (docs/feature-map.md) 用。名前がそのまま表の「何の名前が入るか」になる。
 fn map_names() -> Vec<Command> {
     vec![
@@ -173,6 +193,7 @@ fn scripts() -> Vec<Script> {
                 track: 1.into(),
                 scene: 1.into(),
             }]),
+        script("grid_32x32", Session::default()).setup(grid_32x32()),
         script("empty", Session::default()),
         script("map_stopped", Session::default()).setup(map_names()),
         script("map_playing", Session::default()).setup({

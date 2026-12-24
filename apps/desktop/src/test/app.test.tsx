@@ -166,7 +166,7 @@ test("a rejected command leaves the project as it was and shows the error", asyn
   await user.click(screen.getByRole("button", { name: "テンポを上げる" }));
 
   const error = await screen.findByText("tempo must be between 20 and 999");
-  expect(error.className).toBe("error");
+  expect(error.classList.contains("error")).toBe(true);
   expect(screen.getByText("$ aoto --live tempo-set 121")).toBeDefined();
   expect(screen.getByText("120.00")).toBeDefined();
 });

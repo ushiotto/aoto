@@ -13,9 +13,16 @@ export interface Shot {
   path?: string;
   /** 順に押すボタン (アクセシブルな名前)。 */
   clicks?: string[];
+  /** 最後に「Save As」を押し、いまのファイルに保存する (下の帯に、ファイルの場所が入った CLI の行が出る)。 */
+  saveAs?: true;
+  /** 撮る前に、セッションの領域を右下の端までスクロールする。 */
+  scrolled?: true;
 }
 
 const SONG = "/Users/demo/Music/night drive.aoto";
+/** 下の帯に 1 行では収まらない長さ (最小の窓で 3 行ぶん)。 */
+const LONG_PATH =
+  "/Users/demo/Music/projects/2026/drafts and sketches/collaborations with a very long folder name/another deeply nested folder for the bounced stems and resampled takes/a very long project file name that does not fit in the bar (final, really final, v12, mastered at 174 bpm, do not delete).aoto";
 
 export const SHOTS: Shot[] = [
   { name: "demo-idle", shows: "デモプロジェクト。何も再生していない", script: "demo" },
@@ -52,7 +59,21 @@ export const SHOTS: Shot[] = [
     shows: "長い名前 (トラック・シーン・クリップ・ファイル)",
     script: "long_names",
     clicks: ["Sub Bass With A Very Long Descriptive Name シーン1 Reese Fold Variation 12 (resampled, bounced)"],
-    path: "/Users/demo/Music/a very long project file name that does not fit in the bar.aoto",
+    path: LONG_PATH,
+  },
+  {
+    name: "long-status",
+    shows: "下の帯の CLI の行が長い (長い場所へ保存した)",
+    script: "long_names",
+    path: LONG_PATH,
+    saveAs: true,
+  },
+  { name: "grid-32x32", shows: "32 トラック × 32 シーン。左上", script: "grid_32x32" },
+  {
+    name: "grid-32x32-scrolled",
+    shows: "32 トラック × 32 シーン。右下までスクロールしても、見出し・音作り・シーンの列が残る",
+    script: "grid_32x32",
+    scrolled: true,
   },
   { name: "empty", shows: "空のプロジェクト", script: "empty" },
 ];
