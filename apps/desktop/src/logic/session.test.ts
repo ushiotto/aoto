@@ -12,7 +12,7 @@ import {
 } from "./session";
 
 const AT = { track: 1, scene: 1 };
-const open: SessionState = { view: view(), last: { line: "aoto show" }, selected: AT };
+const open: SessionState = { view: view(), last: { line: "aoto --live show" }, selected: AT };
 
 test("a loaded project is shown without touching the last command", () => {
   const loaded = view();
@@ -24,17 +24,17 @@ test("a loaded project is shown without touching the last command", () => {
 
 test("a command that ran replaces the view and becomes the last command", () => {
   const next = view({ dirty: true });
-  expect(sessionReducer(open, { kind: "ran", line: "aoto undo", view: next })).toEqual({
+  expect(sessionReducer(open, { kind: "ran", line: "aoto --live undo", view: next })).toEqual({
     view: next,
-    last: { line: "aoto undo" },
+    last: { line: "aoto --live undo" },
     selected: AT,
   });
 });
 
 test("a failed command keeps the view and records the error", () => {
-  const failed = sessionReducer(open, { kind: "failed", line: "aoto tempo-set 0", error: "out of range" });
+  const failed = sessionReducer(open, { kind: "failed", line: "aoto --live tempo-set 0", error: "out of range" });
   expect(failed.view).toBe(open.view);
-  expect(failed.last).toEqual({ line: "aoto tempo-set 0", error: "out of range" });
+  expect(failed.last).toEqual({ line: "aoto --live tempo-set 0", error: "out of range" });
 });
 
 test("external commands are marked and keep the open clip", () => {
@@ -43,7 +43,7 @@ test("external commands are marked and keep the open clip", () => {
     view: view(),
     request: { op: "dispatch", command: { type: "undo" } },
   });
-  expect(next.last).toEqual({ line: "aoto undo", external: true });
+  expect(next.last).toEqual({ line: "aoto --live undo", external: true });
   expect(next.selected).toEqual(AT);
 });
 

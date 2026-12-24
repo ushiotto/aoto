@@ -35,7 +35,7 @@ CI (`.github/workflows/ci.yml`) は同じスクリプトをジョブごとに呼
 
 フック (`git config core.hooksPath .githooks` で有効になる):
 
-- `pre-commit` — Rust の整形だけ (1 秒かからない)。
+- `pre-commit` — 整形だけ (Rust は全体、フロントエンドはコミットするファイルだけ。1 秒ほど)。
 - `pre-push` — `main` への直接 push を止める。それ以外のブランチでは `scripts/check.sh fmt clippy`。
 
 ## 決まりごとと、それを守らせているもの

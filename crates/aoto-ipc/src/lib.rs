@@ -15,6 +15,7 @@ const CLIENT_TIMEOUT: Duration = Duration::from_secs(5);
 const IDLE_TIMEOUT: Duration = Duration::from_secs(2);
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
 #[serde(tag = "op", rename_all = "snake_case")]
 pub enum Request {
     /// 現在のプロジェクトを返す (状態は変えない)
@@ -104,4 +105,23 @@ pub fn send(path: &Path, request: &Request) -> io::Result<Response> {
     let mut line = String::new();
     BufReader::new(&stream).read_line(&mut line)?;
     Ok(serde_json::from_str(&line)?)
+}
+
+/// 画面が描くのに必要なものすべて。
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
+pub struct View {
+    pub project: Project,
+    /// 開いているファイル。まだ保存していなければ null。
+    pub path: Option<String>,
+    /// 保存していない変更があるか。
+    pub dirty: bool,
+}
+
+/// CLI など、画面の外から来た操作をフロントエンドに知らせるイベント。
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
+pub struct ExternalChange {
+    pub view: View,
+    pub request: Request,
 }
