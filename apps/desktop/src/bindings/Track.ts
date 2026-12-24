@@ -3,8 +3,9 @@ import type { Clip } from "./Clip";
 import type { Distortion } from "./Distortion";
 import type { Filter } from "./Filter";
 import type { Instrument } from "./Instrument";
+import type { TrackId } from "./TrackId";
 
-export type Track = { name: string, gain_db: number, 
+export type Track = { id: TrackId, name: string, gain_db: number, 
 /**
  * 歪みの入力ゲイン (dB)。0 で歪みなし。
  */

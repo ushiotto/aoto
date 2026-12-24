@@ -7,7 +7,7 @@
 
 use std::time::{Duration, Instant};
 
-use aoto_core::Project;
+use aoto_core::{Generation, Project};
 use aoto_engine::Engine;
 use serde::{Deserialize, Serialize};
 
@@ -240,14 +240,14 @@ fn measure_block(project: &Project, block_frames: usize, plan: Plan) -> (BlockRe
     let mut engine = Engine::new(SAMPLE_RATE);
     let warm_up = Instant::now();
     while warm_up.elapsed() < plan.warm_up {
-        engine.render(project, &mut out);
+        engine.render(Generation::FIRST, project, &mut out);
     }
     let mut runs = Vec::with_capacity(plan.runs);
     for _ in 0..plan.runs {
         engine.reset();
         for time in &mut times {
             let start = Instant::now();
-            engine.render(project, &mut out);
+            engine.render(Generation::FIRST, project, &mut out);
             *time = micros(start.elapsed());
             // NaN は max で消えるので、無限大に置き換えて残す。
             peak = out.iter().fold(peak, |peak, sample| {

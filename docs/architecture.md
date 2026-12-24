@@ -14,6 +14,32 @@ Command ─▶ Session::dispatch ─▶ Project
 - 失敗した `dispatch` は状態を一切変えない (複製に適用して、成功したときだけ差し替える)。
 - 番号 (track / scene / note) はすべて 1 始まり。
 
+## ID と revision
+
+並び順 (`Vec` の位置) は表示のためのもので、「どれか」は ID が決める (`crates/aoto-core/src/ids.rs`)。
+
+- **ID** — トラック・シーン・クリップ・ノートは、それぞれ `TrackId` / `SceneId` / `ClipId` / `NoteId` を持つ。
+  種類ごとに別の型で、数から作る手段は公開していない (プロジェクトの中にあるものを受け取って使う)。
+  `Session` が持つ 1 つのカウンタ (`next_id`、ファイルに保存される) から配り、履歴の外にあるので Undo しても戻らない。
+  だから、消えたものの ID を別のものが使うことはない。Undo で戻ってきたものは、前と同じ ID を持つ。
+- **selector** — コマンドは対象を、1 始まりの番号か ID で指す。解決は `dispatch` の中で 1 度だけ、そのときの状態に対して行う
+  (`Project` の `track_index` から `clip_mut` まで)。番号は並びが変われば別のものを指し、ID は同じものを指し続け、消えたあとはエラーになる。
+
+  | 指し方 | CLI | JSON | 型 |
+  | --- | --- | --- | --- |
+  | 番号 (1 始まり) | `3` | `3` | `Ref::Position` |
+  | ID | `id:17` | `{"id":17}` | `Ref::Id` |
+  | クリップの ID (クリップを指す `scene` に) | `clip:17` | `{"clip":17}` | `ClipRef::Clip` |
+
+  クリップは「トラックの、どのシーンの行か」で指す (`track` と `scene`)。`scene` にクリップの ID を書くと、
+  そのクリップが置き換えられたり消されたりしたあとはエラーになる。
+- **revision** — `Session::revision` は、成功したコマンド 1 つごとに 1 増える。失敗したコマンドでは変わらない。
+  Undo / Redo も成功したコマンドなので、中身が前と同じに戻っても revision は戻らずに増える
+  (revision は「何番めに見えた状態か」で、大きいほうが必ず新しい)。ファイルに保存され、開き直しても続きから数える。
+  コマンドには「この revision を見て出した」という前提を添えられる (`Session::dispatch_expecting`、
+  CLI は `--expected-revision`、アプリへの依頼は `expected_revision`)。違っていれば、何も変えずに `StaleRevision` で断る。
+- `show` とコマンドの結果は、プロジェクト (すべての `id` を含む) と `revision` を返す (`ProjectView`)。
+
 GUI も CLI もこの入口を使うので、**GUI でできる操作はすべて CLI でもできる**。
 CLI のサブコマンドは `Command` から自動で作られる (`clap` の flatten) ので、`Command` に variant を足せば CLI に現れる。
 フロントエンドの型も `Command` と `Project` から生成する (`scripts/gen-types.sh` → `apps/desktop/src/bindings/`)。
@@ -35,7 +61,7 @@ aoto-desktop (Tauri、cpal)     aoto-cli (clap)      一番上: 下の 4 つす�
 | `aoto-core` | `Project`、`Command`、`Session` (Undo/Redo) | I/O、スレッド、ロック、時計、環境変数、UI |
 | `aoto-engine` | `Engine::render`、音源、歪み、フィルター、`analyze` | I/O、スレッド、ロック。`render` の中ではメモリ確保も |
 | `aoto-file` | `.aoto` の読み書き、`Document` (ファイルの場所と未保存の有無) | 音、通信 |
-| `aoto-ipc` | Unix ソケット (1 行 1 JSON)、`Request` / `Response` | 状態 (受け取ったものを渡すだけ) |
+| `aoto-ipc` | Unix ソケット (1 行 1 JSON)、`Request` / `Response`、サーバーの上限 (`Limits`) | 状態 (受け取ったものを渡すだけ)。上限のない読み込み・接続・待ち時間 |
 | `aoto-cli` | `aoto` バイナリ、WAV の書き出し | 独自の操作 (サブコマンドは `Command` そのもの) |
 | `aoto-desktop` (`apps/desktop/src-tauri`) | ウィンドウ、音声デバイス、CLI の待ち受け | 独自の状態変更 (`handle` がすべて `Document` に渡す) |
 | `aoto-harness` | リポジトリ全体の決まりを検査するテスト、性能の計測 (`scripts/bench.sh`) | 製品のコード |
@@ -50,15 +76,20 @@ aoto-desktop (Tauri、cpal)     aoto-cli (clap)      一番上: 下の 4 つす�
 
 ## 音声エンジン
 
-`Engine::render(&Project, &mut [f32])` が、ステレオ interleaved の次のブロックを書く。
+`Engine::render(Generation, &Project, &mut [f32])` が、ステレオ interleaved の次のブロックを書く。
 
 - 音声スレッドで呼ばれる。メモリ確保・ロック・I/O をしない。
   トラックごとの状態 (フィルターなど) は `MAX_TRACKS` ぶんを `Engine::new` で確保しておく。
+- トラックごとの状態は、並び順ではなく `TrackId` に結びつく。トラックを消しても、残ったトラックは自分の状態を使い続ける
+  (ブロックの先頭で、いなくなったトラックの置き場を空け、新しいトラックにまっさらな状態を割り当てる)。
+- ID は 1 つのプロジェクトの中でしか一意でない。別のプロジェクト (新規・開く) には同じ数の `TrackId` があるので、
+  プロジェクトと一緒に「どの文書か」(`Generation`) を受け取り、前のブロックと違えば、トラックごとの状態をすべて捨てる。
 - 同じ入力なら、ブロックをどう切っても同じ出力になる。音源は「ノート先頭からの経過時間」だけで波形を決め、
   持ち越す状態はフィルターとサンプルホールドだけ。
 - 内部は 64-bit float、出力は 32-bit float。0 dBFS を超えても止めない。リミッターは入れていない。
 
-アプリでは、`dispatch` のたびに最新の `Project` を `ArcSwap` に入れ、音声スレッドがそれを読む (ロックなし)。
+アプリでは、`dispatch` のたびに最新の `Project` と、その文書の世代 (`Document::generation`。新規・開くのたびに変わる) を
+1 組にして `ArcSwap` に入れ、音声スレッドがそれを読む (ロックなし)。
 
 ## 時間
 
@@ -79,13 +110,14 @@ aoto-desktop (Tauri、cpal)     aoto-cli (clap)      一番上: 下の 4 つす�
 
 ## プロジェクトファイル
 
-`.aoto` は、版つきの封筒に入った `Session` (プロジェクト + Undo/Redo 履歴) の JSON。履歴ごと保存するので、開き直しても Undo できる。
+`.aoto` は、版つきの封筒に入った `Session` (プロジェクト + Undo/Redo 履歴 + revision + 次に配る ID) の JSON。履歴ごと保存するので、開き直しても Undo できる。
 
 ```json
-{"format":"aoto-project","version":1,"payload":{"project":{…},"undo":[…],"redo":[…]}}
+{"format":"aoto-project","version":2,"payload":{"project":{…},"undo":[…],"redo":[…],"revision":12,"next_id":40}}
 ```
 
 CLI のファイルモードもアプリも、読むときは `aoto_file::load`、書くときは `aoto_file::save` だけを通る。
+読んで・変えて・書く (CLI のファイルモードのコマンド) は `aoto_file::edit` を通る。
 
 読み込みは次の順に進み、どこで断っても、開いているプロジェクトもファイルも変わらない。
 
@@ -96,10 +128,20 @@ CLI のファイルモードもアプリも、読むときは `aoto_file::load`�
 3. **型つきで読む** — いまの版が知らない項目、足りない項目、2 度書かれた項目があれば断る。
    知らない項目を読み飛ばすと、次の保存で黙って消えるため。足りない項目を既定値で補うのは、古い版からの手順だけ。
 4. **値を検査する** (`aoto-file/src/validation.rs`) — 読み込みは `Command` を通らないので、いまのプロジェクトと履歴のすべてを検査する。
-   コマンドでは作れない中身 (範囲外の値、シーン数と合わないスロット、長すぎる履歴、大きすぎるファイル) は、場所つきのエラーで断る。
+   コマンドでは作れない中身 (範囲外の値、シーン数と合わないスロット、長すぎる履歴、大きすぎるファイル、
+   2 度使われている ID、まだ配っていない ID) は、場所つきのエラーで断る。
+   履歴は古い順にも通して見る: 消えた ID がまた現れる、ID の種類や入っている先 (親) が途中で変わるファイルも断る。
    値の範囲は `aoto-core` の `check_*` が唯一の定義で、コマンドと `Project::validate` の両方がそれを呼ぶ。
 
 保存はいつもいまの版で書く。隣に書いてから置き換えるので、途中で失敗しても元のファイルは残る。
+
+書き換えは、ファイルごとに 1 つずつ。`save` と `edit` は、隣の `.<ファイル名>.lock` を排他してから進む
+(プロジェクトファイルそのものは保存のたびに置き換わるので、排他の相手にできない。lock ファイルは消さない)。
+`edit` は読む前から書き終えるまで排他を持つので、同じ revision を前提にした書き換え (`--expected-revision`) が重なっても、
+成功するのは 1 つで、ほかは保存後の中身を読んで `StaleRevision` で断られる。読むだけ (`show`、`render`) は排他を待たない。
+
+版 1 までのファイルには ID がないので、上げるときに振る (`migrations/v1_to_v2.rs`)。履歴の中の同じものには同じ ID を振るが、
+同じだと証明できない遷移 (同じ名前でのクリップの置き換え、中身が等しいものの片方を消したあと) では、引き継がずに新しい ID を振る。
 
 ファイルの形を変える (項目を足す・消す・意味を変える) ときは版を上げる: 手順を 1 つと、新しい版で保存した見本を 1 つ足す
 (`aoto-file/src/migrations/mod.rs`、`aoto-file/tests/fixtures/README.md`)。

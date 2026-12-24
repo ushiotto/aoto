@@ -53,8 +53,7 @@
       "Bash(git push * main)",
       "Bash(git push *:main)",
       "Bash(git push *:refs/heads/main)",
-      "Bash(git config --unset core.hooksPath:*)",
-      "Bash(gh pr merge:*)"
+      "Bash(git config --unset core.hooksPath:*)"
     ]
   },
   "hooks": {
