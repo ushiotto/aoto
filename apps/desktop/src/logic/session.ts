@@ -1,6 +1,6 @@
 // 画面全体の状態と、その移り変わり。React にも Tauri にも依存しない。
 import type { FileRequest } from "../api";
-import type { ClipId, Command, Request, Runtime, Track, View } from "../types";
+import type { ClipId, Command, Ref, Request, Runtime, Track, TrackId, View } from "../types";
 import { requestToCli } from "./cli";
 
 /** クリップの位置 (番号は 1 始まり)。 */
@@ -32,7 +32,7 @@ export const INITIAL_SESSION: SessionState = {
 
 export type SessionEvent =
   | { kind: "loaded"; view: View }
-  | { kind: "ran"; line: string; view: View }
+  | { kind: "ran"; line: string; command: Command; view: View }
   | { kind: "failed"; line: string; error: string }
   | { kind: "external"; view: View; request: Request }
   | { kind: "file_done"; view: View; request: FileRequest }
@@ -41,19 +41,51 @@ export type SessionEvent =
 /** 別のプロジェクトに替わる操作か。替わったら、開いていたクリップは閉じる。 */
 const replacesProject = (request: Request) => request.op === "new" || request.op === "open";
 
+/** selector が指すトラックの番号 (1 始まり)。ID は `tracks` の並びから探す。見つからなければ null。 */
+function trackNumber(ref: Ref<TrackId>, tracks: readonly Track[]): number | null {
+  if (typeof ref === "number") return ref;
+  const index = tracks.findIndex((track) => track.id === ref.id);
+  return index === -1 ? null : index + 1;
+}
+
+/**
+ * Command が通ったあと、開いているクリップがどこにあるか。`before` は Command が通る前のトラックの並び。
+ * トラックを消すと、その後ろのトラックの番号が 1 つずつ詰まる。消したトラックのクリップは閉じる。
+ * どのトラックが消えたか分からないときも閉じる (別のトラックのクリップを編集しないため)。
+ */
+export function selectionAfter(selected: ClipAt | null, command: Command, before: readonly Track[]): ClipAt | null {
+  if (selected === null || command.type !== "track_remove") return selected;
+  const removed = trackNumber(command.track, before);
+  if (removed === null || selected.track === removed) return null;
+  return selected.track > removed ? { ...selected, track: selected.track - 1 } : selected;
+}
+
+/** 画面の外からの依頼のあと、開いているクリップがどこにあるか。 */
+function selectionAfterRequest(selected: ClipAt | null, request: Request, before: readonly Track[]): ClipAt | null {
+  if (replacesProject(request)) return null;
+  return request.op === "dispatch" ? selectionAfter(selected, request.command, before) : selected;
+}
+
+/** いま画面にあるトラックの並び。 */
+const tracksOf = (state: SessionState): readonly Track[] => state.view?.project.tracks ?? [];
+
 export function sessionReducer(state: SessionState, event: SessionEvent): SessionState {
   switch (event.kind) {
     case "loaded":
       return { ...state, view: event.view };
     case "ran":
-      return { ...state, view: event.view, last: { line: event.line } };
+      return {
+        view: event.view,
+        last: { line: event.line },
+        selected: selectionAfter(state.selected, event.command, tracksOf(state)),
+      };
     case "failed":
       return { ...state, last: { line: event.line, error: event.error } };
     case "external":
       return {
         view: event.view,
         last: { line: requestToCli(event.request), external: true },
-        selected: replacesProject(event.request) ? null : state.selected,
+        selected: selectionAfterRequest(state.selected, event.request, tracksOf(state)),
       };
     case "file_done":
       return {

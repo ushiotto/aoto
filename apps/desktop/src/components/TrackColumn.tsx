@@ -1,6 +1,6 @@
 import { clipClick, type ClipAt } from "../logic/session";
-import { formatTrackNumber } from "../logic/trackCommands";
 import type { ClipId, Command, Track } from "../types";
+import { TrackHead } from "./TrackHead";
 import { TrackStrip } from "./TrackStrip";
 
 interface Props {
@@ -18,10 +18,7 @@ interface Props {
 export function TrackColumn({ track, number, playing, selected, run, select }: Props) {
   return (
     <section className="column">
-      <div className="head">
-        <span>{track.name}</span>
-        <span className="dim">{formatTrackNumber(number)}</span>
-      </div>
+      <TrackHead key={track.name} track={track} number={number} run={run} />
       <div className="slots">
         {track.clips.map((clip, si) => {
           const at = { track: number, scene: si + 1 };

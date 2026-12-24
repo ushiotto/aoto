@@ -1,29 +1,12 @@
 // 画面全体の主な流れ。Tauri との境界 (src/api.ts) だけを差し替え、ボタンを押して送られる Command を確かめる。
-import { render, screen, within } from "@testing-library/react";
-import userEvent from "@testing-library/user-event";
+import { render, screen } from "@testing-library/react";
 import { beforeEach, expect, test, vi } from "vitest";
 import * as api from "../api";
 import { App } from "../App";
+import { renderApp, sent, serve } from "./appHarness";
 import { clip, playing, project, track, view } from "./fixtures";
 
 vi.mock(import("../api"));
-
-/** アプリが返す今の状態。dispatch は中身を変えずにこれを返す。 */
-function serve(current = view()) {
-  vi.mocked(api.getView).mockResolvedValue(current);
-  vi.mocked(api.dispatch).mockResolvedValue(current);
-  vi.mocked(api.file).mockResolvedValue(current);
-  vi.mocked(api.onExternalChange).mockReturnValue(vi.fn<() => void>());
-}
-
-/** 最後に送られた Command。 */
-const sent = () => vi.mocked(api.dispatch).mock.lastCall?.[0];
-
-async function renderApp() {
-  render(<App />);
-  await screen.findByRole("heading", { name: "aoto" });
-  return userEvent.setup();
-}
 
 beforeEach(() => {
   serve();
@@ -134,6 +117,32 @@ test("every control of the track strip sends its own command", async () => {
   expect(sent()).toEqual({ type: "track_set_resonance", track: 1, amount: 0.4 });
 });
 
+test("renaming and removing a track from its header send the commands and show the CLI lines", async () => {
+  const user = await renderApp();
+
+  await user.dblClick(screen.getByRole("button", { name: "Drums の名前を変える" }));
+  await user.keyboard("Kick 909{Enter}");
+  expect(api.dispatch).toHaveBeenCalledExactlyOnceWith({ type: "track_rename", track: 2, name: "Kick 909" });
+  expect(await screen.findByText("$ aoto --live track-rename 2 'Kick 909'")).toBeDefined();
+
+  await user.click(screen.getByRole("button", { name: "Bass を消す" }));
+  expect(api.dispatch).toHaveBeenCalledOnce();
+  await user.click(screen.getByRole("button", { name: "Yes" }));
+  expect(sent()).toEqual({ type: "track_remove", track: 1 });
+  expect(await screen.findByText("$ aoto --live track-remove 1")).toBeDefined();
+});
+
+test("removing the track of the open clip closes the piano roll", async () => {
+  const user = await renderApp();
+  await user.click(screen.getByRole("button", { name: "Bass シーン1 Riff" }));
+  expect(await screen.findByText("Bass › Riff")).toBeDefined();
+
+  await user.click(screen.getByRole("button", { name: "Bass を消す" }));
+  await user.click(screen.getByRole("button", { name: "Yes" }));
+  expect(await screen.findByText("$ aoto --live track-remove 1")).toBeDefined();
+  expect(screen.queryByText("Bass › Riff")).toBeNull();
+});
+
 test("the top bar changes tempo, history, tracks and scenes", async () => {
   const user = await renderApp();
 
@@ -182,43 +191,4 @@ test("opening another project from the CLI closes the piano roll", async () => {
   notify?.({ view: view({ path: "/tmp/other.aoto" }), request: { op: "open", path: "/tmp/other.aoto" } });
   expect(await screen.findByText("$ aoto --live open /tmp/other.aoto")).toBeDefined();
   expect(screen.queryByText("Bass › Riff")).toBeNull();
-});
-
-test("Save on an unsaved project asks where to save, then saves there", async () => {
-  vi.mocked(api.pickFileToSave).mockResolvedValue("/Users/me/song.aoto");
-  const user = await renderApp();
-  await user.click(screen.getByRole("button", { name: "Save" }));
-
-  expect(await screen.findByText("$ aoto --live save /Users/me/song.aoto")).toBeDefined();
-  expect(api.pickFileToSave).toHaveBeenCalledExactlyOnceWith(null);
-  expect(api.file).toHaveBeenCalledExactlyOnceWith({ op: "save", path: "/Users/me/song.aoto" });
-});
-
-test("⌘S saves to the current file and ⌘O opens after confirming unsaved changes", async () => {
-  serve(view({ path: "/Users/me/song.aoto", dirty: true }));
-  vi.mocked(api.confirmDiscard).mockResolvedValue(true);
-  vi.mocked(api.pickFileToOpen).mockResolvedValue("/Users/me/other.aoto");
-  const user = await renderApp();
-
-  await user.keyboard("{Meta>}s{/Meta}");
-  expect(await screen.findByText("$ aoto --live save")).toBeDefined();
-  expect(api.file).toHaveBeenLastCalledWith({ op: "save", path: null });
-
-  await user.keyboard("{Meta>}o{/Meta}");
-  expect(await screen.findByText("$ aoto --live open /Users/me/other.aoto")).toBeDefined();
-  expect(api.confirmDiscard).toHaveBeenCalledOnce();
-  expect(api.file).toHaveBeenLastCalledWith({ op: "open", path: "/Users/me/other.aoto" });
-});
-
-test("New keeps the project when the user declines to discard changes", async () => {
-  serve(view({ dirty: true }));
-  vi.mocked(api.confirmDiscard).mockResolvedValue(false);
-  const user = await renderApp();
-  await user.click(screen.getByRole("button", { name: "New" }));
-
-  await vi.waitFor(() => {
-    expect(api.confirmDiscard).toHaveBeenCalledOnce();
-  });
-  expect(api.file).not.toHaveBeenCalled();
-  expect(within(screen.getByRole("contentinfo")).getByText("$ aoto --live show")).toBeDefined();
 });

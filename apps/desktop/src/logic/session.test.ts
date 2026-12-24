@@ -5,6 +5,7 @@ import {
   fileRequestFor,
   fileShortcut,
   INITIAL_SESSION,
+  selectionAfter,
   sessionReducer,
   statusText,
   type FilePrompts,
@@ -24,7 +25,9 @@ test("a loaded project is shown without touching the last command", () => {
 
 test("a command that ran replaces the view and becomes the last command", () => {
   const next = view({ dirty: true });
-  expect(sessionReducer(open, { kind: "ran", line: "aoto --live undo", view: next })).toEqual({
+  expect(
+    sessionReducer(open, { kind: "ran", line: "aoto --live undo", command: { type: "undo" }, view: next }),
+  ).toEqual({
     view: next,
     last: { line: "aoto --live undo" },
     selected: AT,
@@ -137,4 +140,41 @@ test("save reuses the current file, save as always asks", async () => {
     op: "save",
     path: "/c.aoto",
   });
+});
+
+test("removing a track closes its clip and moves the selection on later tracks down by one", () => {
+  const at = { track: 2, scene: 1 };
+  const before = [track({ id: 10 }), track({ id: 11 }), track({ id: 12 })];
+  expect(selectionAfter(at, { type: "track_remove", track: 2 }, before)).toBeNull();
+  expect(selectionAfter(at, { type: "track_remove", track: 1 }, before)).toEqual({ track: 1, scene: 1 });
+  expect(selectionAfter(at, { type: "track_remove", track: 3 }, before)).toEqual(at);
+  expect(selectionAfter(at, { type: "track_rename", track: 2, name: "Kick" }, before)).toEqual(at);
+  expect(selectionAfter(null, { type: "track_remove", track: 1 }, before)).toBeNull();
+});
+
+test("a track removed by its id moves the selection the same way as by its number", () => {
+  const at = { track: 2, scene: 1 };
+  const before = [track({ id: 10 }), track({ id: 11 }), track({ id: 12 })];
+  expect(selectionAfter(at, { type: "track_remove", track: { id: 11 } }, before)).toBeNull();
+  expect(selectionAfter(at, { type: "track_remove", track: { id: 10 } }, before)).toEqual({ track: 1, scene: 1 });
+  expect(selectionAfter(at, { type: "track_remove", track: { id: 12 } }, before)).toEqual(at);
+  // どのトラックが消えたか分からなければ、開いているクリップは閉じる。
+  expect(selectionAfter(at, { type: "track_remove", track: { id: 99 } }, before)).toBeNull();
+});
+
+test("the selection follows a track removed from the GUI or from the CLI", () => {
+  const command = { type: "track_remove", track: 1 } as const;
+  const line = "aoto --live track-remove 1";
+  expect(sessionReducer(open, { kind: "ran", line, command, view: view() }).selected).toBeNull();
+  const later: SessionState = { ...open, selected: { track: 2, scene: 2 } };
+  const external = { kind: "external", view: view(), request: { op: "dispatch", command } } as const;
+  expect(sessionReducer(later, external).selected).toEqual({ track: 1, scene: 2 });
+  // CLI が ID で消しても (aoto --live track-remove id:10)、消える前の並びから番号を求める。
+  const byId = {
+    kind: "external",
+    view: view(),
+    request: { op: "dispatch", command: { type: "track_remove", track: { id: 10 } } },
+  } as const;
+  expect(sessionReducer(later, byId).selected).toEqual({ track: 1, scene: 2 });
+  expect(sessionReducer(open, byId).selected).toBeNull();
 });
