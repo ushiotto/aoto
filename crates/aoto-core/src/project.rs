@@ -244,6 +244,67 @@ impl Project {
         }
     }
 
+    /// コマンドだけで作れる状態かどうかを検査する。ファイルのように、コマンドを通らずに
+    /// 入ってきたプロジェクトは、使う前に必ずこれを通す。
+    /// 値の範囲はコマンドと同じ `check_*` で判定する。
+    ///
+    /// # Errors
+    ///
+    /// コマンドが断る値、シーン数と合わないスロット、空のスロットを指す `playing`、
+    /// 上限を超えるトラック数・ノート数があるとき。最初に見つけた 1 つを、場所つきで返す。
+    pub fn validate(&self) -> Result<(), InvalidProject> {
+        let whole = Location::Project;
+        located(whole, &self.tempo, check_tempo(self.tempo))?;
+        let count = self.tracks.len();
+        located(whole, &count, check_track_count(count))?;
+        for (index, track) in self.tracks.iter().enumerate() {
+            self.validate_track(index + 1, track)?;
+        }
+        Ok(())
+    }
+
+    fn validate_track(&self, number: usize, track: &Track) -> Result<(), InvalidProject> {
+        let here = Location::Track(number);
+        located(here, &track.gain_db, check_gain(track.gain_db))?;
+        located(here, &track.drive_db, check_drive(track.drive_db))?;
+        located(here, &track.crush_bits, check_crush_bits(track.crush_bits))?;
+        located(
+            here,
+            &track.crush_rate_hz,
+            check_crush_rate(track.crush_rate_hz),
+        )?;
+        located(here, &track.cutoff_hz, check_cutoff(track.cutoff_hz))?;
+        located(here, &track.resonance, check_resonance(track.resonance))?;
+        if track.clips.len() != self.scenes.len() {
+            return Err(InvalidProject {
+                location: here,
+                problem: format!(
+                    "a track needs one clip slot per scene, but it has {} slots for {} scenes",
+                    track.clips.len(),
+                    self.scenes.len()
+                ),
+            });
+        }
+        if let Some(scene) = track.playing {
+            let index = self.scene_index(scene).map_err(|e| InvalidProject {
+                location: here,
+                problem: format!("it is playing scene {scene}, but {e}"),
+            })?;
+            if !track.clips.get(index).is_some_and(Option::is_some) {
+                return Err(InvalidProject {
+                    location: here,
+                    problem: format!("it is playing scene {scene}, but that slot is empty"),
+                });
+            }
+        }
+        for (index, clip) in track.clips.iter().enumerate() {
+            if let Some(clip) = clip {
+                validate_clip(number, index + 1, clip)?;
+            }
+        }
+        Ok(())
+    }
+
     fn track_mut(&mut self, track: usize) -> Result<&mut Track, CommandError> {
         track
             .checked_sub(1)
@@ -277,11 +338,7 @@ impl Project {
     pub(crate) fn apply(&mut self, command: &Command) -> Result<(), CommandError> {
         match command {
             Command::TrackAdd { name } => {
-                if self.tracks.len() >= MAX_TRACKS {
-                    return Err(CommandError::InvalidValue(format!(
-                        "a project holds at most {MAX_TRACKS} tracks"
-                    )));
-                }
+                check_track_count(self.tracks.len() + 1)?;
                 self.tracks.push(Track::new(name, self.scenes.len()));
             }
             Command::TrackRemove { track } => {
@@ -292,19 +349,11 @@ impl Project {
                 self.track_mut(*track)?.name.clone_from(name);
             }
             Command::TrackSetGain { track, db } => {
-                if !db.is_finite() || !(MIN_GAIN_DB..=MAX_GAIN_DB).contains(db) {
-                    return Err(CommandError::InvalidValue(format!(
-                        "gain must be between {MIN_GAIN_DB} and {MAX_GAIN_DB} dB"
-                    )));
-                }
+                check_gain(*db)?;
                 self.track_mut(*track)?.gain_db = *db;
             }
             Command::TrackSetDrive { track, db } => {
-                if !db.is_finite() || !(0.0..=MAX_DRIVE_DB).contains(db) {
-                    return Err(CommandError::InvalidValue(format!(
-                        "drive must be between 0 and {MAX_DRIVE_DB} dB"
-                    )));
-                }
+                check_drive(*db)?;
                 self.track_mut(*track)?.drive_db = *db;
             }
             Command::TrackSetInstrument { track, instrument } => {
@@ -314,19 +363,11 @@ impl Project {
                 self.track_mut(*track)?.distortion = *distortion;
             }
             Command::TrackSetCrushBits { track, bits } => {
-                if *bits > MAX_CRUSH_BITS {
-                    return Err(CommandError::InvalidValue(format!(
-                        "crush bits must be 0 (off) or 1 to {MAX_CRUSH_BITS}"
-                    )));
-                }
+                check_crush_bits(*bits)?;
                 self.track_mut(*track)?.crush_bits = *bits;
             }
             Command::TrackSetCrushRate { track, hz } => {
-                if *hz != 0.0 && !(MIN_CRUSH_RATE_HZ..=MAX_CRUSH_RATE_HZ).contains(hz) {
-                    return Err(CommandError::InvalidValue(format!(
-                        "crush rate must be 0 (off) or {MIN_CRUSH_RATE_HZ} to {MAX_CRUSH_RATE_HZ} Hz"
-                    )));
-                }
+                check_crush_rate(*hz)?;
                 // -0.0 を保存しない (JSON を往復すると符号が変わりうる)
                 self.track_mut(*track)?.crush_rate_hz = hz.abs();
             }
@@ -334,19 +375,11 @@ impl Project {
                 self.track_mut(*track)?.filter = *filter;
             }
             Command::TrackSetCutoff { track, hz } => {
-                if !(MIN_CUTOFF_HZ..=MAX_CUTOFF_HZ).contains(hz) {
-                    return Err(CommandError::InvalidValue(format!(
-                        "cutoff must be between {MIN_CUTOFF_HZ} and {MAX_CUTOFF_HZ} Hz"
-                    )));
-                }
+                check_cutoff(*hz)?;
                 self.track_mut(*track)?.cutoff_hz = *hz;
             }
             Command::TrackSetResonance { track, amount } => {
-                if !(0.0..=1.0).contains(amount) {
-                    return Err(CommandError::InvalidValue(
-                        "resonance must be between 0 and 1".to_owned(),
-                    ));
-                }
+                check_resonance(*amount)?;
                 self.track_mut(*track)?.resonance = amount.abs();
             }
             Command::TrackStop { track } => {
@@ -383,11 +416,7 @@ impl Project {
                 scene,
                 beats,
             } => {
-                if !beats.is_finite() || *beats <= 0.0 || *beats > MAX_CLIP_BEATS {
-                    return Err(CommandError::InvalidValue(format!(
-                        "clip length must be above 0 and at most {MAX_CLIP_BEATS} beats"
-                    )));
-                }
+                check_clip_length(*beats)?;
                 let clip = self.clip_mut(*track, *scene)?;
                 clip.length_beats = *beats;
                 clip.notes.retain(|n| n.start < *beats);
@@ -405,11 +434,7 @@ impl Project {
                 check_velocity(*velocity)?;
                 check_start(*start, clip.length_beats)?;
                 check_length(*length)?;
-                if clip.notes.len() >= MAX_NOTES_PER_CLIP {
-                    return Err(CommandError::InvalidValue(format!(
-                        "a clip holds at most {MAX_NOTES_PER_CLIP} notes"
-                    )));
-                }
+                check_note_count(clip.notes.len() + 1)?;
                 clip.notes.push(Note {
                     pitch: *pitch,
                     start: *start,
@@ -465,17 +490,95 @@ impl Project {
                 self.track_mut(*track)?.playing = Some(*scene);
             }
             Command::TempoSet { bpm } => {
-                if !bpm.is_finite() || !(MIN_BPM..=MAX_BPM).contains(bpm) {
-                    return Err(CommandError::InvalidValue(format!(
-                        "tempo must be between {MIN_BPM} and {MAX_BPM} BPM"
-                    )));
-                }
+                check_tempo(*bpm)?;
                 self.tempo = *bpm;
             }
             Command::Undo | Command::Redo => {}
         }
         Ok(())
     }
+}
+
+/// プロジェクトの中の場所。番号は 1 始まり。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Location {
+    Project,
+    Track(usize),
+    Slot {
+        track: usize,
+        scene: usize,
+    },
+    Note {
+        track: usize,
+        scene: usize,
+        note: usize,
+    },
+}
+
+impl std::fmt::Display for Location {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Project => write!(f, "whole project"),
+            Self::Track(track) => write!(f, "track {track}"),
+            Self::Slot { track, scene } => write!(f, "track {track} / scene {scene}"),
+            Self::Note { track, scene, note } => {
+                write!(f, "track {track} / scene {scene} / note {note}")
+            }
+        }
+    }
+}
+
+/// [`Project::validate`] が見つけた、コマンドでは作れない状態。どこの何がおかしいかを持つ。
+#[derive(Debug, Clone, PartialEq)]
+pub struct InvalidProject {
+    pub location: Location,
+    pub problem: String,
+}
+
+impl std::error::Error for InvalidProject {}
+
+impl std::fmt::Display for InvalidProject {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self.location {
+            Location::Project => write!(f, "{}", self.problem),
+            location => write!(f, "{location}: {}", self.problem),
+        }
+    }
+}
+
+/// `check_*` の結果に、場所と実際の値を添える。
+fn located(
+    location: Location,
+    found: &dyn std::fmt::Display,
+    result: Result<(), CommandError>,
+) -> Result<(), InvalidProject> {
+    result.map_err(|e| InvalidProject {
+        location,
+        problem: format!("{e} (found {found})"),
+    })
+}
+
+fn validate_clip(track: usize, scene: usize, clip: &Clip) -> Result<(), InvalidProject> {
+    let here = Location::Slot { track, scene };
+    located(
+        here,
+        &clip.length_beats,
+        check_clip_length(clip.length_beats),
+    )?;
+    let count = clip.notes.len();
+    located(here, &count, check_note_count(count))?;
+    for (index, n) in clip.notes.iter().enumerate() {
+        let here = Location::Note {
+            track,
+            scene,
+            note: index + 1,
+        };
+        located(here, &n.pitch, check_pitch(n.pitch))?;
+        located(here, &n.velocity, check_velocity(n.velocity))?;
+        located(here, &n.start, check_start(n.start, clip.length_beats))?;
+        located(here, &n.length, check_length(n.length))?;
+    }
+    Ok(())
 }
 
 /// 1 始まりのノート番号を添字にする。
@@ -491,6 +594,99 @@ fn note_mut(clip: &mut Clip, note: usize) -> Result<&mut Note, CommandError> {
     clip.notes
         .get_mut(index)
         .ok_or_else(|| CommandError::InvalidValue(format!("note {note} does not exist")))
+}
+
+// ここから下の check_* が値の範囲の唯一の定義。コマンド ([`Project::apply`]) と
+// 読み込んだファイルの検査 ([`Project::validate`]) の両方がこれを呼ぶ。
+
+fn check_track_count(count: usize) -> Result<(), CommandError> {
+    if count > MAX_TRACKS {
+        return Err(CommandError::InvalidValue(format!(
+            "a project holds at most {MAX_TRACKS} tracks"
+        )));
+    }
+    Ok(())
+}
+
+fn check_tempo(bpm: f64) -> Result<(), CommandError> {
+    if !bpm.is_finite() || !(MIN_BPM..=MAX_BPM).contains(&bpm) {
+        return Err(CommandError::InvalidValue(format!(
+            "tempo must be between {MIN_BPM} and {MAX_BPM} BPM"
+        )));
+    }
+    Ok(())
+}
+
+fn check_gain(db: f32) -> Result<(), CommandError> {
+    if !db.is_finite() || !(MIN_GAIN_DB..=MAX_GAIN_DB).contains(&db) {
+        return Err(CommandError::InvalidValue(format!(
+            "gain must be between {MIN_GAIN_DB} and {MAX_GAIN_DB} dB"
+        )));
+    }
+    Ok(())
+}
+
+fn check_drive(db: f32) -> Result<(), CommandError> {
+    if !db.is_finite() || !(0.0..=MAX_DRIVE_DB).contains(&db) {
+        return Err(CommandError::InvalidValue(format!(
+            "drive must be between 0 and {MAX_DRIVE_DB} dB"
+        )));
+    }
+    Ok(())
+}
+
+fn check_crush_bits(bits: u8) -> Result<(), CommandError> {
+    if bits > MAX_CRUSH_BITS {
+        return Err(CommandError::InvalidValue(format!(
+            "crush bits must be 0 (off) or 1 to {MAX_CRUSH_BITS}"
+        )));
+    }
+    Ok(())
+}
+
+fn check_crush_rate(hz: f32) -> Result<(), CommandError> {
+    if hz != 0.0 && !(MIN_CRUSH_RATE_HZ..=MAX_CRUSH_RATE_HZ).contains(&hz) {
+        return Err(CommandError::InvalidValue(format!(
+            "crush rate must be 0 (off) or {MIN_CRUSH_RATE_HZ} to {MAX_CRUSH_RATE_HZ} Hz"
+        )));
+    }
+    Ok(())
+}
+
+fn check_cutoff(hz: f32) -> Result<(), CommandError> {
+    if !(MIN_CUTOFF_HZ..=MAX_CUTOFF_HZ).contains(&hz) {
+        return Err(CommandError::InvalidValue(format!(
+            "cutoff must be between {MIN_CUTOFF_HZ} and {MAX_CUTOFF_HZ} Hz"
+        )));
+    }
+    Ok(())
+}
+
+fn check_resonance(amount: f32) -> Result<(), CommandError> {
+    if !(0.0..=1.0).contains(&amount) {
+        return Err(CommandError::InvalidValue(
+            "resonance must be between 0 and 1".to_owned(),
+        ));
+    }
+    Ok(())
+}
+
+fn check_clip_length(beats: f64) -> Result<(), CommandError> {
+    if !beats.is_finite() || beats <= 0.0 || beats > MAX_CLIP_BEATS {
+        return Err(CommandError::InvalidValue(format!(
+            "clip length must be above 0 and at most {MAX_CLIP_BEATS} beats"
+        )));
+    }
+    Ok(())
+}
+
+fn check_note_count(count: usize) -> Result<(), CommandError> {
+    if count > MAX_NOTES_PER_CLIP {
+        return Err(CommandError::InvalidValue(format!(
+            "a clip holds at most {MAX_NOTES_PER_CLIP} notes"
+        )));
+    }
+    Ok(())
 }
 
 fn check_pitch(pitch: u8) -> Result<(), CommandError> {
