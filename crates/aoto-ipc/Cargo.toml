@@ -14,7 +14,9 @@ proptest = ["dep:proptest", "aoto-core/proptest"]
 [dependencies]
 aoto-core.workspace = true
 serde.workspace = true
-serde_json.workspace = true
+# `raw_value`: 封筒の中の依頼を、届いたバイト列のまま取り出す (覚えている依頼と、バイト単位で比べる)。
+# `float_roundtrip`: 依頼と応答の数を、1 桁もずらさずに読む (aoto-file と同じ。なければ、テンポなどが最後の 1 桁でずれうる)。
+serde_json = { workspace = true, features = ["raw_value", "float_roundtrip"] }
 thiserror.workspace = true
 ts-rs = { version = "12.0.1", optional = true }
 proptest = { version = "1", optional = true }

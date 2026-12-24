@@ -2,13 +2,22 @@
 //!
 //! 1 つの接続は、こう進む。
 //!
-//! 1. **版を交わす。** クライアントの最初の 1 行は [`Greeting::Hello`] (`{"hello":{"protocol":4}}`)。
-//!    サーバーは、自分の版 ([`PROTOCOL_VERSION`]) と同じなら同じ形の 1 行で答え、違えば
+//! 1. **版を交わす。** クライアントの最初の 1 行は [`Greeting::Hello`] (`{"hello":{"protocol":5}}`)。
+//!    サーバーは、自分の版 ([`PROTOCOL_VERSION`]) と同じなら、同じ形の 1 行に、この待ち受けの名前
+//!    ([`Hello::instance`]) を添えて答え、違えば
 //!    [`Failure::ProtocolMismatch`] を返して閉じる。最初の 1 行が版でなければ (版を交わさない古いクライアント)、
 //!    それも同じ断りになる。ここまで、依頼は 1 つも読まれない。
 //! 2. **依頼。** 1 行に [`Envelope`] (`{"id":"…","request":{…}}`) を 1 つ。応答は [`Response`] が 1 行。
 //!    何かを変える依頼には `id` が要る。サーバーは答え終えた `id` と応答を覚えていて、同じ `id` がもう 1 度来たら、
-//!    実行せずに前の応答を返す (応答を受け取る前に接続が切れても、送り直せば 2 度は実行されない。[`call`])。
+//!    実行せずに前の応答を返す。
+//!
+//! # 送り直しは、決して実行されない
+//!
+//! 実行されるのは、最初に送った 1 通だけ。応答を受け取る前に接続が切れたら、クライアント ([`call`]) は同じ `id` に
+//! 送り直しの印 ([`Envelope::retry`]) を付けて、もう 1 度だけ尋ねる。サーバーは、印の付いた依頼を実行しない:
+//! 覚えていれば前の応答を返し、覚えていなければ [`Failure::OutcomeUnknown`] と答える。つなぎ直した相手が別の待ち受け
+//! (起動し直したアプリ、同じ場所の別のアプリ) なら、クライアントは送り直しを送らずに、同じ「結果は分からない」を返す。
+//! 最初の 1 通がどうなったか分からないときは、当てずっぽうで決めずに、分からないと言う。
 //!
 //! サーバーが使う資源には、すべて上限がある ([`Limits`])。
 //!
@@ -27,18 +36,23 @@ mod server;
 #[cfg(feature = "proptest")]
 pub mod strategies;
 
-use std::io::{self, BufRead, BufReader, Write};
+use std::io::{self, Read, Write};
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use aoto_core::{Command, CommandClass, Project, ProjectView, Revision, Runtime};
 use serde::{Deserialize, Serialize};
 
-pub use identity::{DocumentId, InvalidDocumentId, InvalidRequestId, RequestId};
+pub use identity::{
+    DocumentId, InstanceId, InvalidDocumentId, InvalidInstanceId, InvalidRequestId, RequestId,
+};
 pub use server::{serve, serve_with, Server};
 
+/// クライアントが、1 度の読み書きを待つ時間。版を交わす 1 行は、全体でこの時間まで。
 const CLIENT_TIMEOUT: Duration = Duration::from_secs(5);
+/// クライアントが、版を交わす 1 行への答えとして読む長さの上限。これより長い 1 行は、版の答えではない。
+const GREETING_BYTES: usize = 4096;
 
 /// アプリに頼めることのすべて。画面も CLI も、これを `aoto_app::App::execute` に渡す。
 ///
@@ -194,17 +208,48 @@ pub enum Greeting {
 pub struct Hello {
     /// [`PROTOCOL_VERSION`]。
     pub protocol: u32,
+    /// この待ち受けの名前。サーバーだけが名乗る (待ち受けを始めるたびに変わる)。覚えている `id` は、同じ名前のあいだだけ通じる。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub instance: Option<InstanceId>,
+}
+
+impl Hello {
+    /// クライアントの名乗り (版だけ)。
+    #[must_use]
+    pub const fn client(protocol: u32) -> Self {
+        Self {
+            protocol,
+            instance: None,
+        }
+    }
 }
 
 /// 依頼 1 つを包む封筒。依頼そのもの ([`Request`]) の外側に、送り直しを見分けるための `id` を持つ。
 ///
 /// 何かを変える依頼 ([`Request::class`] が [`RequestClass::Read`] でないもの) には `id` が要る
 /// (なければ、実行せずに [`Failure::BadRequest`])。読むだけの依頼には要らない。
+///
+/// 封筒に書けるのは、ここにある項目だけ。知らない項目 (封筒の階層に書いてしまった `expected_revision` など) があれば、
+/// 黙って無視せずに、実行せずに断る。
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Envelope {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub id: Option<RequestId>,
+    /// 送り直しの印。応答を受け取り損ねた依頼を、同じ `id` でもう 1 度尋ねるときに `true` にする。
+    /// サーバーは、印の付いた依頼を決して実行しない: 覚えていれば前の応答を返し、覚えていなければ
+    /// [`Failure::OutcomeUnknown`] と答える。
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub retry: bool,
     pub request: Request,
+}
+
+#[expect(
+    clippy::trivially_copy_pass_by_ref,
+    reason = "serde の skip_serializing_if が渡すのは参照"
+)]
+fn is_false(flag: &bool) -> bool {
+    !*flag
 }
 
 impl Envelope {
@@ -212,7 +257,11 @@ impl Envelope {
     #[must_use]
     pub fn new(request: Request) -> Self {
         let id = (request.class() != RequestClass::Read).then(RequestId::fresh);
-        Self { id, request }
+        Self {
+            id,
+            retry: false,
+            request,
+        }
     }
 }
 
@@ -276,14 +325,98 @@ pub enum Failure {
     /// サーバーは、依頼を 1 つも読まずに接続を閉じる。
     #[error("{}", mismatch(*.server, *.client))]
     ProtocolMismatch { server: u32, client: Option<u32> },
-    /// 同じ `id` の依頼は、もう実行してある (`succeeded` は、通ったかどうか)。応答は、覚えておく量の上限
-    /// ([`Limits::max_recorded_bytes`]) を超えたので残っていない。送り直しは実行されていない。
+    /// 同じ `id` の依頼は、もう実行してある。応答そのものは残っていない (覚えておく量の上限
+    /// [`Limits::max_recorded_bytes`] を超えたか、そのあとで文書が替わった) ので、分かっていることだけを答える:
+    /// 通ったか (`succeeded`)、通らなかったならその種類 (`failure`。[`Failure::kind`])、通ったなら、
+    /// そのあとの文書・revision・通し番号。今回は何も実行していない。
+    #[error("{}", already_done(*.succeeded, .failure.as_deref(), *.document, *.revision, *.sequence))]
+    AlreadyDone {
+        succeeded: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        failure: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        document: Option<DocumentId>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        revision: Option<Revision>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        sequence: Option<u64>,
+    },
+    /// 最初に送った依頼がどうなったか、分からない (実行されたかもしれないし、されなかったかもしれない)。
+    /// 送り直しは実行されていない。サーバーが答えるのは、送り直しの印 ([`Envelope::retry`]) の付いた `id` を
+    /// 覚えていないとき。クライアント ([`call`]) が作るのは、送り直しを尋ねられなかったとき
+    /// (つなぎ直せない、別の待ち受けが答えた、混んでいて断られた、など)。`message` は、その理由。
     #[error(
-        "this request was already carried out ({}), but its response is no longer kept: \
-         nothing was done again. Read the current state with show",
-        if *.succeeded { "it succeeded" } else { "it failed and changed nothing" }
+        "the request was sent, but whether it was carried out is unknown: {message}. \
+         It was not carried out a second time. Look at the current state (`aoto --live show`) before repeating it"
     )]
-    AlreadyDone { succeeded: bool },
+    OutcomeUnknown { message: String },
+}
+
+impl Failure {
+    /// JSON の `kind` に書かれる名前。
+    #[must_use]
+    pub fn kind(&self) -> &'static str {
+        match self {
+            Self::LineTooLong { .. } => "line_too_long",
+            Self::BadRequest { .. } => "bad_request",
+            Self::Timeout => "timeout",
+            Self::Busy => "busy",
+            Self::Rejected { .. } => "rejected",
+            Self::Stale { .. } => "stale",
+            Self::ProtocolMismatch { .. } => "protocol_mismatch",
+            Self::AlreadyDone { .. } => "already_done",
+            Self::OutcomeUnknown { .. } => "outcome_unknown",
+        }
+    }
+
+    /// 送り直しへの答えとして届いたとき、これが最初の 1 通について何かを言っているか。
+    /// 接続そのものへの断り (混んでいる、版が合わない、時間切れ…) は、最初の 1 通が通らなかったことを意味しない。
+    fn tells_about_the_first_attempt(&self) -> bool {
+        match self {
+            Self::Rejected { .. }
+            | Self::Stale { .. }
+            | Self::AlreadyDone { .. }
+            | Self::OutcomeUnknown { .. } => true,
+            Self::LineTooLong { .. }
+            | Self::BadRequest { .. }
+            | Self::Timeout
+            | Self::Busy
+            | Self::ProtocolMismatch { .. } => false,
+        }
+    }
+}
+
+/// [`Failure::AlreadyDone`] の文。分かっていることを、すべて言う。
+fn already_done(
+    succeeded: bool,
+    failure: Option<&str>,
+    document: Option<DocumentId>,
+    revision: Option<Revision>,
+    sequence: Option<u64>,
+) -> String {
+    use std::fmt::Write as _;
+    let mut known = if succeeded {
+        "it succeeded".to_owned()
+    } else {
+        format!(
+            "it failed ({}) and changed nothing",
+            failure.unwrap_or("the kind of failure is not kept")
+        )
+    };
+    // `String` への書き込みは失敗しない。
+    if let Some(document) = document {
+        let _ = write!(known, ", document {document}");
+    }
+    if let Some(revision) = revision {
+        let _ = write!(known, ", revision {revision}");
+    }
+    if let Some(sequence) = sequence {
+        let _ = write!(known, ", sequence {sequence}");
+    }
+    format!(
+        "this request was already carried out ({known}), but its response is no longer kept: \
+         nothing was done again. Read the current state with show"
+    )
 }
 
 /// 版が合わないときの文。どちらが古いかを言う。
@@ -327,9 +460,11 @@ pub struct Limits {
     /// 上限いっぱいの 1 行を受け取るには、`reserved_bytes_per_connection + shared_request_bytes` が
     /// `max_request_bytes + 1` 以上であること。
     pub shared_request_bytes: usize,
-    /// 答え終えた依頼の `id` を覚えておく数。古いものから忘れる (忘れた `id` の送り直しは、新しい依頼として実行される)。
+    /// 答え終えた依頼の `id` を覚えておく数。枠は 2 列あり、それぞれこの数: 何かを変えた依頼 (通った、読むだけでない依頼) の列と、
+    /// 何も変えなかった依頼 (通らなかった依頼、`id` を付けた読むだけの依頼) の列。それぞれ、古いものから忘れる。
+    /// 忘れた `id` の送り直し ([`Envelope::retry`]) は実行されず、答えは [`Failure::OutcomeUnknown`]。
     pub max_recorded_requests: usize,
-    /// 覚えておく応答の合計バイト数。超えたら、古い応答から捨てる (`id` は残り、送り直しには
+    /// 覚えておく依頼と応答の 1 行の、合計バイト数。超えたら、古いものから捨てる (結果は残り、同じ `id` には
     /// [`Failure::AlreadyDone`] と答える)。
     pub max_recorded_bytes: usize,
 }
@@ -373,7 +508,8 @@ pub enum SendError {
     /// 送受信の失敗。時間切れもここ。
     #[error(transparent)]
     Io(#[from] io::Error),
-    #[error("the app closed the connection without answering")]
+    /// 応答の 1 行がそろう前に、アプリが接続を閉じた (1 バイトも来なかったときも、行の途中で切れたときも)。
+    #[error("the app closed the connection before its response was complete")]
     NoResponse,
     #[error("cannot read the response: {0}")]
     BadResponse(#[from] serde_json::Error),
@@ -391,7 +527,7 @@ pub enum SendError {
 /// 既定のソケットの名前にも入る ([`default_socket_name`]) ので、版の違う CLI とアプリは、ふつうは互いを見つけない。
 ///
 /// 形を変えたら 1 上げる。上げ忘れると `tests/protocol.rs` が落ちる。
-pub const PROTOCOL_VERSION: u32 = 4;
+pub const PROTOCOL_VERSION: u32 = 5;
 
 /// 版 `version` のアプリが、既定で待ち受けるソケットの名前。版が違えば名前も違う。
 /// 版 1 (この数ができる前) の名前は `aoto.sock`。
@@ -412,17 +548,77 @@ pub fn socket_path() -> PathBuf {
     std::env::var_os("AOTO_SOCKET").map_or_else(default_socket_path, PathBuf::from)
 }
 
-/// 依頼を 1 つ実行してもらう。何かを変える依頼には `id` を付け、接続が途中で切れたら、同じ `id` で 1 度だけ送り直す
-/// (アプリは同じ `id` を 2 度は実行しないので、応答を受け取り損ねた依頼が 2 度実行されることはない)。
+/// 依頼を 1 つ実行してもらう。
+///
+/// 実行されうるのは、最初に送った 1 通だけ。その応答がそろう前に接続が切れたら:
+///
+/// - 読むだけの依頼は、もう 1 度送る (何も変えないので、何度読んでもよい)。
+/// - 何かを変える依頼は、同じ `id` に送り直しの印 ([`Envelope::retry`]) を付けて、もう 1 度だけ尋ねる。
+///   アプリは印の付いた依頼を実行しないので、返ってくるのは、最初の 1 通の応答か、「結果は分からない」。
+///   つなぎ直した相手が、最初の 1 通を送った待ち受けと同じ名前 ([`Hello::instance`]) を名乗らなければ、送り直しは送らない。
+///
+/// 最初の 1 通がどうなったか分からないときは、`Ok(Response::Error(Failure::OutcomeUnknown { .. }))` を返す
+/// (つなぎ直せない、別の待ち受けだった、混んでいて断られた、アプリがその `id` を覚えていない、のどれでも)。
+///
+/// 版を交わしている途中で切れたときは、まだ依頼を送っていないので、1 度だけつなぎ直す。
 ///
 /// # Errors
 ///
-/// [`send`] と同じ。送り直しても届かなければ、2 度めの失敗を返す。
+/// 依頼を送る前に失敗したとき ([`send`] と同じ)、応答が JSON として読めないとき。
 pub fn call(path: &Path, request: &Request) -> Result<Response, SendError> {
-    let envelope = Envelope::new(request.clone());
-    match send(path, &envelope) {
-        Err(SendError::Io(_) | SendError::NoResponse) => send(path, &envelope),
-        result => result,
+    let mut envelope = Envelope::new(request.clone());
+    let greeted = match Connection::greet(path) {
+        Err(SendError::Io(_) | SendError::NoResponse) => Connection::greet(path),
+        greeted => greeted,
+    };
+    let mut first = match greeted? {
+        Ok(connection) => connection,
+        Err(refusal) => return Ok(refusal),
+    };
+    let lost = match first.exchange(&envelope) {
+        Err(lost @ (SendError::Io(_) | SendError::NoResponse)) => lost,
+        answered => return answered,
+    };
+    if envelope.id.is_none() {
+        return send(path, &envelope);
+    }
+    let unknown = |message: String| Ok(Response::Error(Failure::OutcomeUnknown { message }));
+    let mut second = match Connection::greet(path) {
+        Ok(Ok(connection)) => connection,
+        Ok(Err(Response::Error(refusal))) => {
+            return unknown(format!(
+                "the connection broke ({lost}), and the app refused the connection made to ask again ({refusal})"
+            ))
+        }
+        Ok(Err(Response::Ok(_))) => {
+            return unknown(format!(
+                "the connection broke ({lost}), and what answered afterwards did not answer the handshake"
+            ))
+        }
+        Err(error) => {
+            return unknown(format!(
+                "the connection broke ({lost}), and the app could not be reached again ({error})"
+            ))
+        }
+    };
+    match (first.instance, second.instance) {
+        (Some(before), Some(now)) if before == now => {}
+        _ => {
+            return unknown(format!(
+                "the connection broke ({lost}), and the app that answers now is not the one the request was sent to \
+                 (it was restarted, or another app listens at the same place), so it was not asked"
+            ))
+        }
+    }
+    envelope.retry = true;
+    match second.exchange(&envelope) {
+        Ok(Response::Error(failure)) if !failure.tells_about_the_first_attempt() => unknown(
+            format!("the connection broke ({lost}), and asking again was refused ({failure})"),
+        ),
+        Ok(response) => Ok(response),
+        Err(error) => unknown(format!(
+            "the connection broke ({lost}), and asking again failed too ({error})"
+        )),
     }
 }
 
@@ -432,56 +628,149 @@ pub fn call(path: &Path, request: &Request) -> Result<Response, SendError> {
 ///
 /// # Errors
 ///
-/// アプリが待ち受けていないとき、時間内に応答がないとき、応答が読めないとき、アプリが版を交わさないとき。
+/// アプリが待ち受けていないとき、時間内に応答がないとき、応答の 1 行がそろう前に接続が切れたとき
+/// ([`SendError::NoResponse`])、そろった 1 行が読めないとき ([`SendError::BadResponse`])、アプリが版を交わさないとき。
 pub fn send(path: &Path, envelope: &Envelope) -> Result<Response, SendError> {
-    let stream = UnixStream::connect(path).map_err(SendError::Connect)?;
-    // 相手がすでに閉じた接続では、待ち時間の設定を OS が断る (macOS)。
-    // その接続の読み書きは待たずに戻るので、設定できなくても待ち続けることはない。
-    let _ = stream.set_read_timeout(Some(CLIENT_TIMEOUT));
-    let _ = stream.set_write_timeout(Some(CLIENT_TIMEOUT));
-    let mut reader = BufReader::new(&stream);
-
-    let hello = Greeting::Hello(Hello {
-        protocol: PROTOCOL_VERSION,
-    });
-    match serde_json::from_str(&exchange(&stream, &mut reader, &hello)?) {
-        Ok(Greeting::Hello(hello)) if hello.protocol == PROTOCOL_VERSION => {}
-        Ok(Greeting::Hello(hello)) => {
-            return Ok(Response::Error(Failure::ProtocolMismatch {
-                server: hello.protocol,
-                client: Some(PROTOCOL_VERSION),
-            }))
-        }
-        // 版を交わさないアプリは、最初の 1 行を依頼として読もうとして、こう答える。
-        Ok(Greeting::Error(Failure::BadRequest { .. })) | Err(_) => {
-            return Err(SendError::NoHandshake)
-        }
-        Ok(Greeting::Error(failure)) => return Ok(Response::Error(failure)),
+    match Connection::greet(path)? {
+        Ok(mut connection) => connection.exchange(envelope),
+        Err(refusal) => Ok(refusal),
     }
-    Ok(serde_json::from_str(&exchange(
-        &stream,
-        &mut reader,
-        envelope,
-    )?)?)
 }
 
-/// 1 行書いて、1 行読む。
-fn exchange(
-    stream: &UnixStream,
-    reader: &mut BufReader<&UnixStream>,
-    message: &impl Serialize,
-) -> Result<String, SendError> {
-    let mut text = serde_json::to_string(message)?;
-    text.push('\n');
-    // サーバーが先に断って閉じる (busy など) と、書き込みは失敗するが、断りの応答は届いている。
-    // 書けなくても応答を読み、応答がなかったときにだけ書き込みの失敗を返す。
-    let mut to = stream;
-    let written = to.write_all(text.as_bytes());
-    let mut line = String::new();
-    match (written, reader.read_line(&mut line)) {
-        (_, Ok(read)) if read > 0 => Ok(line),
-        (Err(e), _) | (Ok(()), Err(e)) => Err(e.into()),
-        (Ok(()), Ok(_)) => Err(SendError::NoResponse),
+/// 版を交わし終えた接続。
+struct Connection {
+    lines: Lines,
+    /// 相手の待ち受けの名前。
+    instance: Option<InstanceId>,
+}
+
+impl Connection {
+    /// 接続して、版を交わす。断られたら (版が合わない、混んでいる)、その断りを `Ok(Err(..))` で返す。
+    /// どの場合も、依頼は送っていない。
+    fn greet(path: &Path) -> Result<Result<Self, Response>, SendError> {
+        let stream = UnixStream::connect(path).map_err(SendError::Connect)?;
+        // 相手がすでに閉じた接続では、待ち時間の設定を OS が断る (macOS)。
+        // その接続の読み書きは待たずに戻るので、設定できなくても待ち続けることはない。
+        let _ = stream.set_write_timeout(Some(CLIENT_TIMEOUT));
+        let mut lines = Lines::new(stream);
+        let hello = Greeting::Hello(Hello::client(PROTOCOL_VERSION));
+        // 版の答えは短い 1 行。長さと、全体の時間を限る (細かく送られても、待つ時間は延びない)。
+        let deadline = Instant::now().checked_add(CLIENT_TIMEOUT);
+        let line = match lines.exchange(&hello, GREETING_BYTES, deadline)? {
+            Received::Line(line) => line,
+            Received::TooLong => return Err(SendError::NoHandshake),
+        };
+        match serde_json::from_slice(&line) {
+            Ok(Greeting::Hello(hello)) if hello.protocol == PROTOCOL_VERSION => Ok(Ok(Self {
+                lines,
+                instance: hello.instance,
+            })),
+            Ok(Greeting::Hello(hello)) => Ok(Err(Response::Error(Failure::ProtocolMismatch {
+                server: hello.protocol,
+                client: Some(PROTOCOL_VERSION),
+            }))),
+            // 版を交わさないアプリは、最初の 1 行を依頼として読もうとして、こう答える。
+            Ok(Greeting::Error(Failure::BadRequest { .. })) | Err(_) => Err(SendError::NoHandshake),
+            Ok(Greeting::Error(failure)) => Ok(Err(Response::Error(failure))),
+        }
+    }
+
+    /// 封筒を 1 つ送って、応答の 1 行を待つ。
+    fn exchange(&mut self, envelope: &Envelope) -> Result<Response, SendError> {
+        match self.lines.exchange(envelope, usize::MAX, None)? {
+            Received::Line(line) => Ok(serde_json::from_slice(&line)?),
+            // 長さを限っていない。
+            Received::TooLong => Err(SendError::NoResponse),
+        }
+    }
+}
+
+/// 読めたもの。
+#[derive(Debug, PartialEq, Eq)]
+enum Received {
+    /// 改行までの 1 行 (改行は含まない)。
+    Line(Vec<u8>),
+    /// 上限を超えても改行が来ない。
+    TooLong,
+}
+
+/// 1 行ずつ読み書きする、クライアントの側の接続。
+struct Lines {
+    stream: UnixStream,
+    /// 読んだが、まだ行として返していないバイト。
+    buffer: Vec<u8>,
+}
+
+impl Lines {
+    fn new(stream: UnixStream) -> Self {
+        Self {
+            stream,
+            buffer: Vec::new(),
+        }
+    }
+
+    /// 1 行書いて、1 行読む。
+    fn exchange(
+        &mut self,
+        message: &impl Serialize,
+        max: usize,
+        deadline: Option<Instant>,
+    ) -> Result<Received, SendError> {
+        let mut text = serde_json::to_vec(message)?;
+        text.push(b'\n');
+        // サーバーが先に断って閉じる (busy など) と、書き込みは失敗するが、断りの応答は届いている。
+        // 書けなくても応答を読み、応答がなかったときにだけ書き込みの失敗を返す。
+        let written = self.stream.write_all(&text);
+        match (written, self.read_line(max, deadline)) {
+            (_, Ok(Some(received))) => Ok(received),
+            (Err(e), _) | (Ok(()), Err(e)) => Err(e.into()),
+            (Ok(()), Ok(None)) => Err(SendError::NoResponse),
+        }
+    }
+
+    /// 改行までの 1 行を読む。改行が来る前に相手が閉じたら `None` (途中まで届いていても: 途中で切れた 1 行は、応答ではない)。
+    /// `max` バイトを超えても改行が来なければ、そこで読むのをやめる。`deadline` があれば、全体でその時刻まで。
+    /// なければ、1 度の読み込みごとに [`CLIENT_TIMEOUT`] まで。
+    fn read_line(&mut self, max: usize, deadline: Option<Instant>) -> io::Result<Option<Received>> {
+        let mut chunk = [0_u8; 4096];
+        let mut searched = 0;
+        loop {
+            let fresh = self.buffer.get(searched..).unwrap_or_default();
+            if let Some(offset) = fresh.iter().position(|byte| *byte == b'\n') {
+                let end = searched.saturating_add(offset);
+                if end > max {
+                    return Ok(Some(Received::TooLong));
+                }
+                let rest = self.buffer.split_off(end.saturating_add(1));
+                let mut line = std::mem::replace(&mut self.buffer, rest);
+                line.truncate(end);
+                return Ok(Some(Received::Line(line)));
+            }
+            searched = self.buffer.len();
+            if searched > max {
+                return Ok(Some(Received::TooLong));
+            }
+            let timeout = match deadline {
+                None => CLIENT_TIMEOUT,
+                Some(deadline) => match deadline.checked_duration_since(Instant::now()) {
+                    Some(left) if !left.is_zero() => left,
+                    _ => return Err(io::ErrorKind::TimedOut.into()),
+                },
+            };
+            // 設定できないのは相手が閉じたときだけで、そのときは読み込みが待たずに戻る。
+            let _ = self.stream.set_read_timeout(Some(timeout));
+            // 上限を 1 バイト超えるところまでしか読まない。
+            let room = max.saturating_sub(searched).saturating_add(1);
+            let want = chunk.get_mut(..room.min(4096)).unwrap_or_default();
+            match self.stream.read(want) {
+                Ok(0) => return Ok(None),
+                Ok(read) => self
+                    .buffer
+                    .extend_from_slice(want.get(..read).unwrap_or_default()),
+                Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
+                Err(e) => return Err(e),
+            }
+        }
     }
 }
 
@@ -515,4 +804,96 @@ pub struct View {
 pub struct ExternalChange {
     pub view: View,
     pub request: Request,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::thread;
+
+    fn pair() -> (Lines, UnixStream) {
+        let (ours, theirs) = UnixStream::pair().expect("pair");
+        (Lines::new(ours), theirs)
+    }
+
+    #[test]
+    fn lines_come_one_by_one_and_a_line_cut_short_is_not_a_line() {
+        let (mut lines, mut app) = pair();
+        app.write_all(b"one\ntwo\n\nthr").expect("write");
+        let line = |text: &[u8]| Some(Received::Line(text.to_vec()));
+        assert_eq!(lines.read_line(100, None).expect("read"), line(b"one"));
+        assert_eq!(lines.read_line(100, None).expect("read"), line(b"two"));
+        assert_eq!(lines.read_line(100, None).expect("read"), line(b""));
+        // レビュー (#84): 行の途中で相手が閉じたものを、1 行として読んでいた。
+        drop(app);
+        assert_eq!(lines.read_line(100, None).expect("read"), None);
+        let (mut lines, app) = pair();
+        drop(app);
+        assert_eq!(lines.read_line(100, None).expect("read"), None);
+    }
+
+    /// レビュー (#84): 版の答えを、長さの上限なしに読んでいた。
+    #[test]
+    fn a_line_longer_than_the_limit_is_given_up_without_reading_the_rest() {
+        let (mut lines, mut app) = pair();
+        let writer = thread::spawn(move || {
+            // 読まれなくなったら、書き込みは止まるか失敗する。
+            let _ = app.set_write_timeout(Some(Duration::from_millis(200)));
+            let mut written = 0_usize;
+            while written < 64 * 1024 * 1024 && app.write_all(&[b'x'; 4096]).is_ok() {
+                written += 4096;
+            }
+            written
+        });
+        assert_eq!(
+            lines.read_line(GREETING_BYTES, None).expect("read"),
+            Some(Received::TooLong)
+        );
+        assert!(
+            lines.buffer.len() <= GREETING_BYTES + 1,
+            "{}",
+            lines.buffer.len()
+        );
+        assert!(writer.join().expect("writer") < 64 * 1024 * 1024);
+        // ちょうど上限の 1 行は読める。1 バイト長ければ、改行が届いていても読まない。
+        for (len, fits) in [(8, true), (9, false)] {
+            let (mut lines, mut app) = pair();
+            app.write_all(&[&vec![b'x'; len][..], b"\n"].concat())
+                .expect("write");
+            let read = lines.read_line(8, None).expect("read");
+            assert_eq!(matches!(read, Some(Received::Line(_))), fits, "{len}");
+        }
+    }
+
+    /// レビュー (#84): 待つ時間は 1 度の読み込みごとだったので、細かく送り続ける相手を、いつまでも待った。
+    #[test]
+    fn trickled_bytes_do_not_extend_the_total_deadline() {
+        let (mut lines, mut app) = pair();
+        let writer = thread::spawn(move || {
+            // 100 ms ごとに 1 バイト。改行は送らない。
+            while app.write_all(b"x").is_ok() {
+                thread::sleep(Duration::from_millis(100));
+            }
+        });
+        let started = Instant::now();
+        let deadline = started.checked_add(Duration::from_millis(450));
+        let error = lines
+            .read_line(GREETING_BYTES, deadline)
+            .expect_err("期限を過ぎても読み続けた");
+        assert!(
+            matches!(
+                error.kind(),
+                io::ErrorKind::TimedOut | io::ErrorKind::WouldBlock
+            ),
+            "{error}"
+        );
+        assert!(
+            started.elapsed() < Duration::from_secs(2),
+            "{:?}",
+            started.elapsed()
+        );
+        assert!(lines.buffer.len() >= 2, "細かく届いていたはず");
+        drop(lines);
+        writer.join().expect("writer");
+    }
 }

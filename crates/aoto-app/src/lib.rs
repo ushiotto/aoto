@@ -119,7 +119,7 @@ use aoto_core::{CommandClass, CommandError, ProjectView, Session};
 use aoto_file::FileError;
 use aoto_ipc::{Answer, DocumentId, Failure, Request, RequestClass, Response, View};
 
-pub use document::{file_document, Document};
+pub use document::{file_document, Document, ProjectFile};
 
 /// 依頼が通らなかった理由。
 #[derive(Debug, thiserror::Error)]
@@ -297,34 +297,46 @@ fn reaches_the_sound(request: &Request) -> bool {
     }
 }
 
-/// プロジェクトファイル `path` に対して、依頼を 1 つ実行する (CLI のファイルモード)。
-/// ファイルがなければ、空のプロジェクトから始める。
-///
-/// 文書の名前は、ファイルの場所から決まる ([`file_document`])。依頼の前提 (`expected`) は、起動中のアプリと同じように、
-/// 何かを変える前に確かめる (ファイルを排他したあと、書く前)。
-///
-/// 読むだけの依頼はファイルを変えない。編集は、読んで・[`App::execute`] で実行して・保存する。
-/// そのあいだファイルを排他するので、同時に動いた別の aoto の変更を消さない ([`aoto_file::edit`])。
+/// プロジェクトファイル `path` に対して、依頼を 1 つ実行する ([`ProjectFile::execute`])。
 ///
 /// # Errors
 ///
-/// [`App::execute`] が失敗したとき、ファイルが読めない・書けないとき。
-/// 再生のコマンド ([`Error::PlaybackNeedsApp`]) と文書の操作 ([`Error::DocumentNeedsApp`]) は、
-/// ファイルに残るものがないので、実行せずに断る。どの場合も、ファイルは変わらない。
+/// [`ProjectFile::execute`] と同じ。
 pub fn execute_on_file(path: &Path, request: &Request) -> Result<ProjectView, Error> {
-    let run = |session: Session| -> Result<Session, Error> {
-        let mut app = App::opening(Document::on_file(path, session), |_| {});
-        app.execute(request)?;
-        Ok(app.document.into_session())
-    };
-    match request.class() {
-        RequestClass::Read => Ok(run(aoto_file::load_or_default(path)?)?.view()),
-        RequestClass::Command(CommandClass::Edit) => aoto_file::edit(path, |session| {
-            *session = run(std::mem::take(session))?;
-            Ok(session.view())
-        }),
-        RequestClass::Command(CommandClass::Runtime) => Err(Error::PlaybackNeedsApp),
-        RequestClass::Document => Err(Error::DocumentNeedsApp),
+    ProjectFile::at(path).execute(request)
+}
+
+impl ProjectFile {
+    /// このファイルに対して、依頼を 1 つ実行する (CLI のファイルモード)。
+    /// ファイルがなければ、空のプロジェクトから始める。
+    ///
+    /// 文書の名前は、ファイルの場所から決まる ([`ProjectFile::document`])。依頼の前提 (`expected`) は、起動中のアプリと
+    /// 同じように、何かを変える前に確かめる (ファイルを排他したあと、書く前)。
+    ///
+    /// 読むだけの依頼はファイルを変えない。編集は、読んで・[`App::execute`] で実行して・保存する。
+    /// そのあいだファイルを排他するので、同時に動いた別の aoto の変更を消さない ([`aoto_file::edit`])。
+    ///
+    /// # Errors
+    ///
+    /// [`App::execute`] が失敗したとき、ファイルが読めない・書けないとき。
+    /// 再生のコマンド ([`Error::PlaybackNeedsApp`]) と文書の操作 ([`Error::DocumentNeedsApp`]) は、
+    /// ファイルに残るものがないので、実行せずに断る。どの場合も、ファイルは変わらない。
+    pub fn execute(&self, request: &Request) -> Result<ProjectView, Error> {
+        let path = self.path();
+        let run = |session: Session| -> Result<Session, Error> {
+            let mut app = App::opening(Document::on_file(self, session), |_| {});
+            app.execute(request)?;
+            Ok(app.document.into_session())
+        };
+        match request.class() {
+            RequestClass::Read => Ok(run(aoto_file::load_or_default(path)?)?.view()),
+            RequestClass::Command(CommandClass::Edit) => aoto_file::edit(path, |session| {
+                *session = run(std::mem::take(session))?;
+                Ok(session.view())
+            }),
+            RequestClass::Command(CommandClass::Runtime) => Err(Error::PlaybackNeedsApp),
+            RequestClass::Document => Err(Error::DocumentNeedsApp),
+        }
     }
 }
 

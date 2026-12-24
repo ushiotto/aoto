@@ -27,6 +27,7 @@ fn index(failure: &Failure) -> usize {
         Failure::Stale { .. } => 5,
         Failure::ProtocolMismatch { .. } => 6,
         Failure::AlreadyDone { .. } => 7,
+        Failure::OutcomeUnknown { .. } => 8,
     }
 }
 
@@ -43,17 +44,36 @@ fn failures() -> Vec<Failure> {
             server: 0,
             client: None,
         },
-        Failure::AlreadyDone { succeeded: false },
+        Failure::AlreadyDone {
+            succeeded: false,
+            failure: None,
+            document: None,
+            revision: None,
+            sequence: None,
+        },
+        Failure::AlreadyDone {
+            succeeded: true,
+            failure: Some(String::new()),
+            document: Some(DocumentId::named(b"")),
+            revision: Some(0.into()),
+            sequence: Some(0),
+        },
+        Failure::OutcomeUnknown { message: message() },
     ]
 }
 
 /// 応答と依頼の見本。中身は空のプロジェクト (デモの中身を変えても、形は変わらない)。
 fn samples() -> Vec<String> {
     let failures = failures();
-    assert_eq!(
-        failures.iter().map(index).collect::<Vec<_>>(),
-        (0..failures.len()).collect::<Vec<_>>()
-    );
+    // どの variant も、少なくとも 1 つ。
+    let mut kinds: Vec<usize> = failures.iter().map(index).collect();
+    kinds.dedup();
+    assert_eq!(kinds, (0..=8).collect::<Vec<_>>());
+    // `Failure::kind` は、JSON の `kind` と同じ名前。
+    for failure in &failures {
+        let json = serde_json::to_value(failure).expect("json");
+        assert_eq!(json["kind"], failure.kind(), "{failure:?}");
+    }
     let answer = |path: Option<&str>| {
         Response::Ok(Answer {
             view: Session::default().view(),
@@ -97,14 +117,17 @@ fn samples() -> Vec<String> {
     ];
     // 接続の最初の 1 行と、依頼を包む封筒。
     let frames = [
-        serde_json::to_string(&Greeting::Hello(Hello { protocol: 0 })).expect("json"),
+        serde_json::to_string(&Greeting::Hello(Hello::client(0))).expect("json"),
+        r#"{"hello":{"protocol":0,"instance":"0000000000000001"}}"#.to_owned(),
         serde_json::to_string(&Envelope {
             id: None,
+            retry: false,
             request: Request::Show,
         })
         .expect("json"),
         serde_json::to_string(&Envelope {
             id: Some("0".parse().expect("id")),
+            retry: true,
             request: Request::Show,
         })
         .expect("json"),
@@ -171,35 +194,100 @@ fn record(version: u32, fingerprint: &str) -> String {
     format!("version {version}\nfingerprint {fingerprint}\n")
 }
 
+/// 記録と、いまの形を比べた結果。
+#[derive(Debug, PartialEq, Eq)]
+enum Verdict {
+    /// 記録のとおり。
+    Unchanged,
+    /// 版は同じなのに、形が変わった。版を上げる。
+    BumpTheVersion,
+    /// 版が変わった (記録がまだない場合も)。記録を書き直す。
+    RecordTheNewVersion,
+}
+
+/// `recorded` は記録のファイルの中身。`version` と `fingerprint` は、いまのもの。
+fn compare(recorded: &str, version: u32, fingerprint: &str) -> Verdict {
+    if recorded == record(version, fingerprint) {
+        return Verdict::Unchanged;
+    }
+    let same_version = recorded
+        .lines()
+        .next()
+        .is_some_and(|line| line == format!("version {version}"));
+    if same_version {
+        Verdict::BumpTheVersion
+    } else {
+        Verdict::RecordTheNewVersion
+    }
+}
+
 #[test]
 fn the_wire_shape_does_not_change_without_a_new_protocol_version() {
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join(FINGERPRINT);
     let recorded = std::fs::read_to_string(&path).unwrap_or_default();
     let now = record(PROTOCOL_VERSION, &fingerprint());
-    if recorded == now {
-        return;
+    match compare(&recorded, PROTOCOL_VERSION, &fingerprint()) {
+        Verdict::Unchanged => {}
+        Verdict::BumpTheVersion => panic!(
+            "アプリと CLI が交わす JSON の形が変わりました。bump PROTOCOL_VERSION:\n\
+             1. crates/aoto-ipc/src/lib.rs の PROTOCOL_VERSION を 1 上げる \
+             (古い CLI と新しいアプリが、互いを見つけられなくなります。上げないと、\
+             依頼が実行されたあとで応答が読めずに失敗します)\n\
+             2. scripts/update-protocol.sh を実行し、{FINGERPRINT} をコミットする\n\
+             (apps/desktop/src/bindings が古いだけなら、先に scripts/gen-types.sh)\n\
+             記録:\n{recorded}いま:\n{now}"
+        ),
+        Verdict::RecordTheNewVersion => {
+            if std::env::var_os("AOTO_UPDATE_PROTOCOL").is_some() {
+                std::fs::write(&path, &now).expect("write");
+                return;
+            }
+            panic!(
+                "PROTOCOL_VERSION を変えたら、scripts/update-protocol.sh を実行して \
+                 {FINGERPRINT} をコミットしてください。\n記録:\n{recorded}いま:\n{now}"
+            );
+        }
     }
-    let same_version = recorded
-        .lines()
-        .next()
-        .is_some_and(|line| line == format!("version {PROTOCOL_VERSION}"));
-    assert!(
-        !same_version,
-        "アプリと CLI が交わす JSON の形が変わりました。bump PROTOCOL_VERSION:\n\
-         1. crates/aoto-ipc/src/lib.rs の PROTOCOL_VERSION を 1 上げる \
-         (古い CLI と新しいアプリが、互いを見つけられなくなります。上げないと、\
-         依頼が実行されたあとで応答が読めずに失敗します)\n\
-         2. scripts/update-protocol.sh を実行し、{FINGERPRINT} をコミットする\n\
-         (apps/desktop/src/bindings が古いだけなら、先に scripts/gen-types.sh)\n\
-         記録:\n{recorded}いま:\n{now}"
+}
+
+/// 上の検査の 3 つの分かれ道。レビュー (#84): 「同じ版のまま形が変わった」の道は、どのテストも通っていなかった
+/// (版を戻す変異は、記録の書き直しを求める道で落ちる)。
+#[test]
+fn a_changed_shape_under_the_same_version_asks_for_a_bump_and_a_new_version_asks_for_a_new_record()
+{
+    let recorded = record(7, "00000000000000aa");
+    assert_eq!(
+        compare(&recorded, 7, "00000000000000aa"),
+        Verdict::Unchanged
     );
-    if std::env::var_os("AOTO_UPDATE_PROTOCOL").is_some() {
-        std::fs::write(&path, &now).expect("write");
-        return;
+    // 形だけが変わった: 記録を書き直させない。版を上げさせる。
+    assert_eq!(
+        compare(&recorded, 7, "00000000000000bb"),
+        Verdict::BumpTheVersion
+    );
+    // 版を上げた (形が同じでも違っても)・下げた・記録がない・記録が壊れている: 記録を書き直す。
+    for (recorded, version) in [
+        (recorded.as_str(), 8),
+        (recorded.as_str(), 6),
+        ("", 7),
+        ("fingerprint 00000000000000aa\n", 7),
+        ("version 70\nfingerprint 00000000000000aa\n", 7),
+    ] {
+        for fingerprint in ["00000000000000aa", "00000000000000bb"] {
+            assert_eq!(
+                compare(recorded, version, fingerprint),
+                Verdict::RecordTheNewVersion,
+                "{recorded:?} {version}"
+            );
+        }
     }
-    panic!(
-        "PROTOCOL_VERSION を変えたら、scripts/update-protocol.sh を実行して \
-         {FINGERPRINT} をコミットしてください。\n記録:\n{recorded}いま:\n{now}"
+    // いまの記録は、いまの版のもの (形を変えたら、上のテストが「版を上げる」で落ちる)。
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join(FINGERPRINT);
+    let recorded = std::fs::read_to_string(path).expect("the fingerprint file");
+    assert_ne!(
+        compare(&recorded, PROTOCOL_VERSION, "a shape that is not this one"),
+        Verdict::RecordTheNewVersion,
+        "記録が、いまの版のものではありません: scripts/update-protocol.sh"
     );
 }
 

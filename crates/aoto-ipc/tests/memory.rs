@@ -42,7 +42,10 @@ fn connect(path: &Path) -> BufReader<UnixStream> {
     reader.get_mut().write_all(hello.as_bytes()).expect("hello");
     let mut greeting = String::new();
     reader.read_line(&mut greeting).expect("greeting");
-    assert_eq!(greeting, hello);
+    assert!(
+        greeting.starts_with(&format!("{{\"hello\":{{\"protocol\":{PROTOCOL_VERSION},")),
+        "{greeting}"
+    );
     reader
 }
 

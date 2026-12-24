@@ -18,8 +18,8 @@ use aoto_core::{Command, Session};
 use aoto_ipc::strategies::dispatch;
 use aoto_ipc::{
     call, send, serve, serve_with, Answer, DocumentId, Envelope, Expected, Failure, Greeting,
-    Hello, Limits, Request, RequestClass, RequestId, Response, SendError, ServeError, Server,
-    PROTOCOL_VERSION,
+    Hello, InstanceId, Limits, Request, RequestClass, RequestId, Response, SendError, ServeError,
+    Server, PROTOCOL_VERSION,
 };
 use proptest::collection::vec;
 use proptest::prelude::*;
@@ -34,18 +34,110 @@ const SHOW: &[u8] = br#"{"request":{"op":"show"}}"#;
 struct Fixture {
     path: PathBuf,
     server: Server,
+    state: Arc<State>,
+}
+
+/// サーバーの後ろにあるもの (アプリの代わり)。サーバーを止めて起動し直しても、同じものを渡せる。
+struct State {
+    session: Mutex<Session>,
+    /// いまの文書が、何番めか (`new` のたびに進む)。
+    generation: AtomicUsize,
     /// ハンドラーが呼ばれた回数。
-    calls: Arc<AtomicUsize>,
+    calls: AtomicUsize,
+    /// そのうち、読むだけでない依頼の回数。応答の通し番号には、これを入れる (呼ばれずに返った応答を見分けるため)。
+    runs: AtomicUsize,
+    /// いまハンドラーの中にいる数。
+    inside: AtomicUsize,
     /// ハンドラーが 2 つ同時に動いたことがあるか。
-    overlapped: Arc<AtomicBool>,
+    overlapped: AtomicBool,
 }
 
-/// このテストのサーバーが持つ文書の名前 (文書は 1 つだけで、替わらない)。
+impl State {
+    fn new() -> Arc<Self> {
+        Arc::new(Self {
+            session: Mutex::new(Session::demo()),
+            generation: AtomicUsize::new(0),
+            calls: AtomicUsize::new(0),
+            runs: AtomicUsize::new(0),
+            inside: AtomicUsize::new(0),
+            overlapped: AtomicBool::new(false),
+        })
+    }
+
+    fn document(&self) -> DocumentId {
+        nth_document(self.generation.load(Ordering::SeqCst))
+    }
+
+    /// 画面の「新規」と同じ: サーバーを通さずに、別の文書に替える。
+    fn replace_document(&self) {
+        *self.session.lock().expect("lock") = Session::default();
+        self.generation.fetch_add(1, Ordering::SeqCst);
+    }
+
+    fn answer(&self, session: &Session) -> Answer {
+        Answer {
+            view: session.view(),
+            path: None,
+            document: self.document(),
+            sequence: self.runs.load(Ordering::SeqCst) as u64,
+        }
+    }
+
+    /// デモのプロジェクトを持つアプリの代わり。`open` は、渡された path をそのままエラー文にして返す
+    /// (どのリクエストへの応答かを見分けるため)。`new` は、空のプロジェクトの、次の文書に替える。
+    fn handle(&self, request: Request) -> Response {
+        if self.inside.fetch_add(1, Ordering::SeqCst) != 0 {
+            self.overlapped.store(true, Ordering::SeqCst);
+        }
+        self.calls.fetch_add(1, Ordering::SeqCst);
+        if request.class() != RequestClass::Read {
+            self.runs.fetch_add(1, Ordering::SeqCst);
+        }
+        thread::yield_now();
+        let mut s = self.session.lock().expect("lock");
+        let rejected = |message: String| Response::Error(Failure::Rejected { message });
+        let response = match request {
+            Request::Show => Response::Ok(self.answer(&s)),
+            Request::Dispatch {
+                command,
+                expected,
+                gesture,
+            } => match s.dispatch_with(&command, expected.revision, gesture.as_deref()) {
+                Ok(()) => Response::Ok(self.answer(&s)),
+                Err(e) => rejected(e.to_string()),
+            },
+            Request::Batch {
+                commands,
+                expected,
+                gesture,
+            } => match s.transact(&commands, expected.revision, gesture.as_deref()) {
+                Ok(()) => Response::Ok(self.answer(&s)),
+                Err(e) => rejected(e.to_string()),
+            },
+            Request::Open { path, .. } => rejected(path.display().to_string()),
+            Request::New { .. } => {
+                *s = Session::default();
+                self.generation.fetch_add(1, Ordering::SeqCst);
+                Response::Ok(self.answer(&s))
+            }
+            Request::Save { .. } => rejected("no files in this test".to_owned()),
+        };
+        self.inside.fetch_sub(1, Ordering::SeqCst);
+        response
+    }
+}
+
+/// このテストのサーバーが持つ、`n` 番めの文書の名前。
+fn nth_document(n: usize) -> DocumentId {
+    DocumentId::named(format!("the session of this test, document {n}").as_bytes())
+}
+
+/// 最初の文書の名前。
 fn document() -> DocumentId {
-    DocumentId::named(b"the session of this test")
+    nth_document(0)
 }
 
-/// 応答。通し番号には、ハンドラーが呼ばれた回数を入れる (呼ばれずに返った応答を見分けるため)。
+/// 最初の文書についての応答。通し番号は、それまでに実行した、読むだけでない依頼の数。
 fn answer(session: &Session, sequence: usize) -> Answer {
     Answer {
         view: session.view(),
@@ -61,64 +153,33 @@ fn socket() -> PathBuf {
     std::env::temp_dir().join(format!("aoto-{}-{n}.sock", std::process::id()))
 }
 
-/// デモのプロジェクトを持つサーバー。`open` は、渡された path をそのままエラー文にして返す
-/// (どのリクエストへの応答かを見分けるため)。
 fn start(limits: Limits) -> Fixture {
-    let path = socket();
-    let calls = Arc::new(AtomicUsize::new(0));
-    let overlapped = Arc::new(AtomicBool::new(false));
-    let session = Mutex::new(Session::demo());
-    let inside = AtomicUsize::new(0);
+    start_at(socket(), limits, State::new())
+}
+
+/// `path` で、`state` を後ろに持つサーバーを始める。
+fn start_at(path: PathBuf, limits: Limits, state: Arc<State>) -> Fixture {
     let server = serve_with(&path, limits, {
-        let calls = Arc::clone(&calls);
-        let overlapped = Arc::clone(&overlapped);
-        move |request| {
-            if inside.fetch_add(1, Ordering::SeqCst) != 0 {
-                overlapped.store(true, Ordering::SeqCst);
-            }
-            let call = calls.fetch_add(1, Ordering::SeqCst) + 1;
-            thread::yield_now();
-            let mut s = session.lock().expect("lock");
-            let rejected = |message: String| Response::Error(Failure::Rejected { message });
-            let response = match request {
-                Request::Show => Response::Ok(answer(&s, call)),
-                Request::Dispatch {
-                    command,
-                    expected,
-                    gesture,
-                } => match s.dispatch_with(&command, expected.revision, gesture.as_deref()) {
-                    Ok(()) => Response::Ok(answer(&s, call)),
-                    Err(e) => rejected(e.to_string()),
-                },
-                Request::Batch {
-                    commands,
-                    expected,
-                    gesture,
-                } => match s.transact(&commands, expected.revision, gesture.as_deref()) {
-                    Ok(()) => Response::Ok(answer(&s, call)),
-                    Err(e) => rejected(e.to_string()),
-                },
-                Request::Open { path, .. } => rejected(path.display().to_string()),
-                Request::New { .. } | Request::Save { .. } => {
-                    rejected("no files in this test".to_owned())
-                }
-            };
-            inside.fetch_sub(1, Ordering::SeqCst);
-            response
-        }
+        let state = Arc::clone(&state);
+        move |request| state.handle(request)
     })
     .expect("serve");
     Fixture {
         path,
         server,
-        calls,
-        overlapped,
+        state,
     }
 }
 
 impl Fixture {
+    /// ハンドラーが呼ばれた回数。
     fn calls(&self) -> usize {
-        self.calls.load(Ordering::SeqCst)
+        self.state.calls.load(Ordering::SeqCst)
+    }
+
+    /// 読むだけでない依頼が実行された回数。
+    fn runs(&self) -> usize {
+        self.state.runs.load(Ordering::SeqCst)
     }
 
     /// 止める。スレッドが panic していたら落ちる。
@@ -129,7 +190,7 @@ impl Fixture {
             .expect("サーバーのスレッドが panic した");
         assert!(started.elapsed() < DEADLINE, "止まるのが遅い");
         assert!(
-            !self.overlapped.load(Ordering::SeqCst),
+            !self.state.overlapped.load(Ordering::SeqCst),
             "ハンドラーが同時に 2 つ動いた"
         );
         assert!(!self.path.exists(), "ソケットファイルが残っている");
@@ -139,6 +200,8 @@ impl Fixture {
 /// 生のバイト列を送れるクライアント。
 struct Client {
     reader: BufReader<UnixStream>,
+    /// 版を交わしたときに、サーバーが名乗った名前。
+    instance: Option<InstanceId>,
 }
 
 impl Client {
@@ -146,11 +209,13 @@ impl Client {
     fn connect(fixture: &Fixture) -> Self {
         let mut client = Self::raw(fixture);
         client.line(&hello(PROTOCOL_VERSION));
-        assert_eq!(
-            client.text().as_deref(),
-            Some(&*String::from_utf8_lossy(&hello(PROTOCOL_VERSION))),
-            "サーバーは、同じ版で答えるはず"
-        );
+        let greeting = client.text().expect("greeting");
+        let Ok(Greeting::Hello(theirs)) = serde_json::from_str(&greeting) else {
+            panic!("サーバーは、版で答えるはず: {greeting}");
+        };
+        assert_eq!(theirs.protocol, PROTOCOL_VERSION, "同じ版で答えるはず");
+        assert!(theirs.instance.is_some(), "待ち受けの名前を名乗るはず");
+        client.instance = theirs.instance;
         client
     }
 
@@ -162,6 +227,7 @@ impl Client {
         let _ = stream.set_write_timeout(Some(DEADLINE));
         Self {
             reader: BufReader::new(stream),
+            instance: None,
         }
     }
 
@@ -213,7 +279,7 @@ fn open(path: &str) -> Request {
 
 /// 版を名乗る 1 行 (改行なし)。
 fn hello(protocol: u32) -> Vec<u8> {
-    serde_json::to_vec(&Greeting::Hello(Hello { protocol })).expect("json")
+    serde_json::to_vec(&Greeting::Hello(Hello::client(protocol))).expect("json")
 }
 
 /// 依頼を、新しい `id` の封筒に入れた 1 行 (改行なし)。
@@ -225,8 +291,18 @@ fn envelope(request: &Request) -> Vec<u8> {
 fn with_id(id: &str, request: &Request) -> Envelope {
     Envelope {
         id: Some(id.parse().expect("id")),
+        retry: false,
         request: request.clone(),
     }
+}
+
+/// 同じ封筒に、送り直しの印を付けた 1 行 (改行なし)。
+fn retry_of(envelope: &Envelope) -> Vec<u8> {
+    let retry = Envelope {
+        retry: true,
+        ..envelope.clone()
+    };
+    serde_json::to_vec(&retry).expect("json")
 }
 
 fn tempo(bpm: f64) -> Request {
@@ -456,11 +532,37 @@ fn the_wire_format_is_one_json_object_per_line() {
             },
         ),
         (
-            r#"{"kind":"already_done","succeeded":true}"#,
-            Failure::AlreadyDone { succeeded: true },
+            r#"{"kind":"already_done","succeeded":false,"failure":"stale"}"#,
+            Failure::AlreadyDone {
+                succeeded: false,
+                failure: Some("stale".to_owned()),
+                document: None,
+                revision: None,
+                sequence: None,
+            },
+        ),
+        (
+            r#"{"kind":"already_done","succeeded":true,"document":"86b0e2ab0b7d0a25.3","revision":7,"sequence":41}"#,
+            Failure::AlreadyDone {
+                succeeded: true,
+                failure: None,
+                document: Some(seen),
+                revision: Some(7.into()),
+                sequence: Some(41),
+            },
+        ),
+        (
+            r#"{"kind":"outcome_unknown","message":"m"}"#,
+            Failure::OutcomeUnknown {
+                message: "m".to_owned(),
+            },
         ),
     ];
     for (text, failure) in failures {
+        assert!(
+            text.starts_with(&format!(r#"{{"kind":"{}""#, failure.kind())),
+            "{text}"
+        );
         let text = format!(r#"{{"error":{text}}}"#);
         let response = Response::Error(failure);
         assert_eq!(serde_json::to_string(&response).expect("json"), text);
@@ -472,7 +574,7 @@ fn the_wire_format_is_one_json_object_per_line() {
     let ok = serde_json::to_string(&Response::Ok(answer(&Session::demo(), 5))).expect("json");
     assert!(ok.starts_with(r#"{"ok":{"#), "{ok}");
     assert!(
-        ok.ends_with(r#","path":null,"document":"c1df27fc78cc0eb9.0","sequence":5}}"#),
+        ok.ends_with(r#","path":null,"document":"4ff92b72da108f6c.0","sequence":5}}"#),
         "{ok}"
     );
     assert!(!ok.contains('\n'), "応答は 1 行");
@@ -486,6 +588,7 @@ fn the_wire_format_is_one_json_object_per_line() {
     );
     let read = Envelope {
         id: None,
+        retry: false,
         request: Request::Show,
     };
     assert_eq!(
@@ -1151,7 +1254,11 @@ fn a_request_that_changes_something_needs_an_id_and_a_read_does_not() {
         },
     ] {
         assert_ne!(request.class(), RequestClass::Read);
-        let bare = Envelope { id: None, request };
+        let bare = Envelope {
+            id: None,
+            retry: false,
+            request,
+        };
         client.line(&serde_json::to_vec(&bare).expect("json"));
         let Failure::BadRequest { message } = client.failure() else {
             panic!("{bare:?}: id のない依頼が通った");
@@ -1191,14 +1298,14 @@ fn the_same_id_again_gets_the_recorded_response_and_runs_nothing() {
         second,
         r#"{"error":{"kind":"rejected","message":"track 99 does not exist"}}"#
     );
-    assert_eq!(fixture.calls(), 2);
+    assert_eq!(fixture.runs(), 2);
 
     // あいだに、ほかの依頼が状態を変える。
     assert!(matches!(
         call(&fixture.path, &tempo(120.0)),
         Ok(Response::Ok(_))
     ));
-    assert_eq!(fixture.calls(), 3);
+    assert_eq!(fixture.runs(), 3);
 
     // 同じ id の送り直しは、同じ接続でも別の接続でも、1 バイトも違わない前の応答。通らなかった依頼も同じ。
     let mut other = Client::connect(&fixture);
@@ -1214,7 +1321,7 @@ fn the_same_id_again_gets_the_recorded_response_and_runs_nothing() {
         send(&fixture.path, &ok).expect("send"),
         serde_json::from_str(&first).expect("json")
     );
-    assert_eq!(fixture.calls(), 3, "送り直しが実行された");
+    assert_eq!(fixture.runs(), 3, "送り直しが実行された");
 
     // 同じ id で別の依頼を送ると、どちらも実行せずに断る。
     client.line(&line(&with_id("first", &tempo(91.0))));
@@ -1225,7 +1332,7 @@ fn the_same_id_again_gets_the_recorded_response_and_runs_nothing() {
         message.contains("first") && message.contains("already used for a different request"),
         "{message}"
     );
-    assert_eq!(fixture.calls(), 3);
+    assert_eq!(fixture.runs(), 3);
     let Response::Ok(shown) = call(&fixture.path, &Request::Show).expect("show") else {
         panic!("expected ok");
     };
@@ -1233,68 +1340,487 @@ fn the_same_id_again_gets_the_recorded_response_and_runs_nothing() {
     fixture.stop();
 }
 
-/// 覚えておく量の上限を超えたら: 古い応答は捨てるが実行はしない。古い id は忘れて、新しい依頼として実行する。
+/// 覚えておく量の上限を超えたら: 古い中身は捨てるが、結果は残り、実行はしない。古い `id` は忘れる。
+/// 忘れた `id` でも、送り直しの印が付いていれば実行しない。
 #[test]
 fn what_is_remembered_is_bounded_and_says_so() {
-    let small = serde_json::to_vec(&rejected("track 99 does not exist"))
-        .expect("json")
-        .len()
+    let fails = Request::Dispatch {
+        command: Command::TrackRemove { track: 99.into() },
+        expected: Expected::NOTHING,
+        gesture: None,
+    };
+    // 通らなかった依頼 1 つの中身 (依頼と、応答の 1 行)。
+    let small = serde_json::to_vec(&fails).expect("json").len()
+        + serde_json::to_vec(&rejected("track 99 does not exist"))
+            .expect("json")
+            .len()
         + 1;
     let limits = Limits {
         max_recorded_requests: 4,
-        // 通らなかった依頼の応答が 3 つ入る。プロジェクトの入った応答は、1 つも入らない。
+        // 通らなかった依頼の中身が 3 つ入る。プロジェクトの入った応答は、1 つも入らない。
         max_recorded_bytes: small * 3,
         max_requests_per_connection: usize::MAX,
         ..Limits::default()
     };
     let fixture = start(limits);
     let mut client = Client::connect(&fixture);
+    let mut ask = |envelope: &[u8]| {
+        client.line(envelope);
+        client.reply().expect("response")
+    };
+    let line =
+        |id: &str, request: &Request| serde_json::to_vec(&with_id(id, request)).expect("json");
+
+    // 大きな応答は残らない。同じ id には、分かっていること (通った、どの文書の、どの revision・通し番号か) だけを答える。
+    let Response::Ok(big) = ask(&line("big", &tempo(90.0))) else {
+        panic!("expected ok");
+    };
+    let done = Failure::AlreadyDone {
+        succeeded: true,
+        failure: None,
+        document: Some(document()),
+        revision: Some(big.view.revision),
+        sequence: Some(1),
+    };
+    assert_eq!(
+        ask(&line("big", &tempo(90.0))),
+        Response::Error(done.clone())
+    );
+    let message = done.to_string();
+    assert!(
+        message.contains("nothing was done again")
+            && message.contains("it succeeded")
+            && message.contains(&format!("document {}", document()))
+            && message.contains("sequence 1"),
+        "{message}"
+    );
+    assert_eq!(fixture.runs(), 1);
+
+    // 小さな中身は 3 つまで残る。4 つめを覚えると、いちばん古い中身が捨てられる (結果は残る)。
+    for id in ["a", "b", "c"] {
+        assert_eq!(ask(&line(id, &fails)), rejected("track 99 does not exist"));
+    }
+    assert_eq!(ask(&line("a", &fails)), rejected("track 99 does not exist"));
+    assert_eq!(ask(&line("d", &fails)), rejected("track 99 does not exist"));
+    assert_eq!(fixture.runs(), 5);
+    let failed = Failure::AlreadyDone {
+        succeeded: false,
+        failure: Some("rejected".to_owned()),
+        document: None,
+        revision: None,
+        sequence: None,
+    };
+    assert_eq!(ask(&line("a", &fails)), Response::Error(failed.clone()));
+    assert!(
+        failed
+            .to_string()
+            .contains("it failed (rejected) and changed nothing"),
+        "{failed}"
+    );
+    for id in ["b", "c", "d"] {
+        assert_eq!(ask(&line(id, &fails)), rejected("track 99 does not exist"));
+    }
+    assert_eq!(fixture.runs(), 5, "覚えている id の依頼が実行された");
+
+    // 通らなかった依頼の枠は 4 つ。5 つめで、いちばん古い a を忘れる。通った big は、別の列なので覚えている。
+    assert_eq!(ask(&line("e", &fails)), rejected("track 99 does not exist"));
+    assert_eq!(ask(&line("big", &tempo(90.0))), Response::Error(done));
+    assert_eq!(fixture.runs(), 6);
+    // 忘れた id でも、送り直しの印が付いていれば実行しない。答えは「結果は分からない」。
+    let Response::Error(Failure::OutcomeUnknown { message }) =
+        ask(&retry_of(&with_id("a", &fails)))
+    else {
+        panic!("忘れた id の送り直しに、結果を答えた");
+    };
+    assert!(message.contains("no record of request id a"), "{message}");
+    assert_eq!(fixture.runs(), 6, "送り直しが実行された");
+    // 印のない依頼は、最初の 1 通。忘れた id なら、新しい依頼として実行される。
+    assert_eq!(ask(&line("a", &fails)), rejected("track 99 does not exist"));
+    assert_eq!(fixture.runs(), 7);
+    drop(client);
+    fixture.stop();
+}
+
+/// レビュー (#84) の 2: 覚えている数を超えたあとの送り直しが、新しい依頼として実行された (ハンドラーが 1,026 回)。
+/// 送り直しの印の付いた依頼は、覚えていてもいなくても、実行しない。
+#[test]
+fn a_request_marked_as_a_retry_is_never_run() {
+    let limits = Limits {
+        max_recorded_requests: 4,
+        max_requests_per_connection: usize::MAX,
+        ..Limits::default()
+    };
+    let fixture = start(limits);
+    let mut client = Client::connect(&fixture);
+    let change = with_id("the-change", &tempo(90.0));
+    let first = serde_json::to_vec(&change).expect("json");
+    let again = retry_of(&change);
+    let unknown = |client: &mut Client, line: &[u8]| {
+        client.line(line);
+        let failure = client.failure();
+        assert!(
+            matches!(failure, Failure::OutcomeUnknown { .. }),
+            "{failure:?}"
+        );
+        let message = failure.to_string();
+        assert!(
+            message.contains("whether it was carried out is unknown")
+                && message.contains("not carried out a second time"),
+            "{message}"
+        );
+    };
+
+    // 最初の 1 通がまだ届いていない: 送り直しは実行されず、結果は分からない。
+    unknown(&mut client, &again);
+    assert_untouched(&fixture);
+    // あとから届いた最初の 1 通は、1 度だけ実行される。そのあとの送り直しには、その応答を 1 バイトも変えずに返す。
+    client.line(&first);
+    let response = client.text().expect("response");
+    assert!(response.contains(r#""tempo":90.0"#), "{response}");
+    assert_eq!(fixture.runs(), 1);
+    for _ in 0..3 {
+        client.line(&again);
+        assert_eq!(client.text().as_deref(), Some(&*response));
+    }
+    assert_eq!(fixture.runs(), 1);
+
+    // 何かを変えた依頼を、覚えている数 (4) だけ通す。最初の id は忘れられる。
+    for n in 0..4 {
+        assert!(matches!(
+            call(&fixture.path, &tempo(100.0 + f64::from(n))),
+            Ok(Response::Ok(_))
+        ));
+    }
+    assert_eq!(fixture.runs(), 5);
+    unknown(&mut client, &again);
+    assert_eq!(fixture.runs(), 5, "忘れた id の送り直しが実行された");
+    let Response::Ok(shown) = call(&fixture.path, &Request::Show).expect("show") else {
+        panic!("expected ok");
+    };
+    assert_eq!(shown.view.project.tempo, 103.0);
+
+    // id のない送り直しは、何を尋ねているのか分からない。読むだけの依頼でも実行しない。
+    let calls = fixture.calls();
+    client.line(br#"{"retry":true,"request":{"op":"show"}}"#);
+    let Failure::BadRequest { message } = client.failure() else {
+        panic!("id のない送り直しが通った");
+    };
+    assert!(message.contains("a retry needs the \"id\""), "{message}");
+    assert_eq!(fixture.calls(), calls);
+    drop(client);
+    fixture.stop();
+}
+
+/// 枠を使うのは何か: 何かを変えた依頼は 1 つめの列の枠を、通らなかった依頼と id を付けた読むだけの依頼は 2 つめの列の枠を使う。
+/// レビュー (#84) の再現 (変更のあとに、id を付けた show を 16 接続 × 64 件) では、変更の覚え書きが押し出されていた。
+#[test]
+fn refusals_and_reads_do_not_push_out_the_record_of_a_change() {
+    const CONNECTIONS: usize = 40;
+    let fixture = start(Limits::default());
+    let change = with_id("the-change", &tempo(90.0));
+    let mut client = Client::connect(&fixture);
+    client.line(&serde_json::to_vec(&change).expect("json"));
+    let response = client.text().expect("response");
+    drop(client);
+
     let fails = Request::Dispatch {
         command: Command::TrackRemove { track: 99.into() },
         expected: Expected::NOTHING,
         gesture: None,
     };
-    let mut ask = |id: &str, request: &Request| {
-        client.line(&serde_json::to_vec(&with_id(id, request)).expect("json"));
-        client.reply().expect("response")
-    };
-
-    // 大きな応答は残らない。送り直しには、通ったことだけを答える。
-    assert!(matches!(ask("big", &tempo(90.0)), Response::Ok(_)));
-    let done = Failure::AlreadyDone { succeeded: true };
-    assert_eq!(ask("big", &tempo(90.0)), Response::Error(done.clone()));
-    assert!(
-        done.to_string().contains("nothing was done again"),
-        "{done}"
-    );
-    assert_eq!(fixture.calls(), 1);
-
-    // 小さな応答は 3 つまで残る。4 つめを覚えると、いちばん古い応答が捨てられる (id は残る)。
-    for id in ["a", "b", "c"] {
-        assert_eq!(ask(id, &fails), rejected("track 99 does not exist"));
+    let limits = Limits::default();
+    for connection in 0..CONNECTIONS {
+        let mut client = Client::connect(&fixture);
+        for n in 0..limits.max_requests_per_connection / 2 {
+            client.line(
+                &serde_json::to_vec(&with_id(&format!("show-{connection}-{n}"), &Request::Show))
+                    .expect("json"),
+            );
+            assert!(matches!(client.reply(), Some(Response::Ok(_))));
+            client.line(
+                &serde_json::to_vec(&with_id(&format!("fail-{connection}-{n}"), &fails))
+                    .expect("json"),
+            );
+            assert!(matches!(
+                client.reply(),
+                Some(Response::Error(Failure::Rejected { .. }))
+            ));
+        }
     }
-    assert_eq!(fixture.calls(), 4);
-    // ここまでで覚えている id は 4 つ (big, a, b, c)。
-    assert_eq!(ask("a", &fails), rejected("track 99 does not exist"));
-    assert_eq!(ask("d", &fails), rejected("track 99 does not exist"));
-    assert_eq!(fixture.calls(), 5);
-    // big は忘れられた (5 つめで押し出された)。a の応答は捨てられたが、id は覚えている。
+    assert!(CONNECTIONS * limits.max_requests_per_connection > 2 * limits.max_recorded_requests);
     assert_eq!(
-        ask("a", &fails),
-        Response::Error(Failure::AlreadyDone { succeeded: false })
+        fixture.runs(),
+        1 + CONNECTIONS * limits.max_requests_per_connection / 2
     );
-    for id in ["b", "c", "d"] {
-        assert_eq!(ask(id, &fails), rejected("track 99 does not exist"));
+
+    // 変更は覚えている: 印があってもなくても、もう 1 度は実行されない。応答の中身は、そのあとの show の応答
+    // (合わせて 4 MiB を超える) に押し出されたので、返るのは結果だけ。
+    let runs = fixture.runs();
+    let Response::Ok(changed) = serde_json::from_str(&response).expect("json") else {
+        panic!("expected ok");
+    };
+    let mut client = Client::connect(&fixture);
+    for line in [
+        serde_json::to_vec(&change).expect("json"),
+        retry_of(&change),
+    ] {
+        client.line(&line);
+        assert_eq!(
+            client.failure(),
+            Failure::AlreadyDone {
+                succeeded: true,
+                failure: None,
+                document: Some(document()),
+                revision: Some(changed.view.revision),
+                sequence: Some(1),
+            }
+        );
     }
-    assert_eq!(fixture.calls(), 5, "覚えている id の送り直しが実行された");
-    // 忘れた id は、新しい依頼として実行される。
-    assert!(matches!(ask("big", &tempo(90.0)), Response::Ok(_)));
-    assert_eq!(fixture.calls(), 6);
+    assert_eq!(
+        fixture.runs(),
+        runs,
+        "覚えているはずの変更が、もう 1 度実行された"
+    );
+    // 何も変えなかった依頼のほうは、古いものから忘れている。
+    client.line(&retry_of(&with_id("fail-0-0", &fails)));
+    assert!(matches!(client.failure(), Failure::OutcomeUnknown { .. }));
+    assert_eq!(fixture.runs(), runs);
     drop(client);
     fixture.stop();
 }
 
-/// 接続を切る場所。
+/// 最初の 1 通を実行している最中に、同じ id の送り直しが届いても、2 度は実行されない。
+/// 決めたこと: 送り直しは、最初の 1 通が終わるのを待って、その応答を受け取る。
+#[test]
+fn a_retry_that_arrives_while_the_first_attempt_is_running_waits_for_it_and_runs_nothing() {
+    use std::sync::mpsc;
+    // 止める場所は、このテストのハンドラーの中だけにある (サーバーには、止めるための仕掛けを入れていない)。
+    let (entered, running) = mpsc::channel::<()>();
+    let (release, released) = mpsc::channel::<()>();
+    let state = State::new();
+    let path = socket();
+    let server = serve_with(&path, Limits::default(), {
+        let state = Arc::clone(&state);
+        let released = Mutex::new(released);
+        let entered = Mutex::new(entered);
+        move |request| {
+            if request.class() != RequestClass::Read {
+                entered.lock().expect("lock").send(()).expect("entered");
+                released
+                    .lock()
+                    .expect("lock")
+                    .recv_timeout(DEADLINE)
+                    .expect("テストが、実行を先へ進めなかった");
+            }
+            state.handle(request)
+        }
+    })
+    .expect("serve");
+    let fixture = Fixture {
+        path,
+        server,
+        state,
+    };
+
+    let change = with_id("the-change", &tempo(90.0));
+    let mut first = Client::connect(&fixture);
+    first.line(&serde_json::to_vec(&change).expect("json"));
+    running
+        .recv_timeout(DEADLINE)
+        .expect("最初の 1 通が実行されない");
+
+    // 最初の 1 通は、いまハンドラーの中。そこへ、別の接続から送り直しが届く。
+    let mut second = Client::connect(&fixture);
+    second.line(&retry_of(&change));
+    // もう 1 度ハンドラーに入ることはない (入れば、ここで知らせが届く)。
+    assert!(
+        running.recv_timeout(Duration::from_millis(300)).is_err(),
+        "送り直しが実行された"
+    );
+    second
+        .reader
+        .get_ref()
+        .set_read_timeout(Some(Duration::from_millis(50)))
+        .expect("timeout");
+    let mut early = String::new();
+    assert!(
+        second.reader.read_line(&mut early).is_err() && early.is_empty(),
+        "最初の 1 通が終わる前に、送り直しに答えた: {early}"
+    );
+    second
+        .reader
+        .get_ref()
+        .set_read_timeout(Some(DEADLINE))
+        .expect("timeout");
+
+    release.send(()).expect("release");
+    let response = first.text().expect("response");
+    assert!(response.contains(r#""tempo":90.0"#), "{response}");
+    assert_eq!(second.text().as_deref(), Some(&*response));
+    assert!(running.try_recv().is_err(), "送り直しが実行された");
+    assert_eq!(fixture.runs(), 1);
+    drop((first, second));
+    fixture.stop();
+}
+
+/// レビュー (#84) の 4: 版の 1 行と一緒に届いた依頼の 1 行は、長さの上限を超えていても実行された
+/// (上限 16 バイトで再現。版のための先読みに改行まで入っていると、長さを見る前に 1 行として扱っていた)。
+#[test]
+fn a_line_that_arrives_together_with_the_hello_is_held_to_the_same_limit() {
+    let change = serde_json::to_vec(&with_id("x", &tempo(90.0))).expect("json");
+    for max in [16, SHOW.len(), change.len() - 1] {
+        let limits = Limits {
+            max_request_bytes: max,
+            ..Limits::default()
+        };
+        let fixture = start(limits);
+        let mut client = Client::raw(&fixture);
+        // 1 度の書き込みで、版の 1 行と依頼の 1 行を続けて送る。
+        let together = [&hello(PROTOCOL_VERSION)[..], b"\n", &change, b"\n"].concat();
+        client.write(&together).expect("write");
+        assert!(client.text().is_some_and(|line| line.contains("hello")));
+        assert_eq!(client.failure(), Failure::LineTooLong { limit: max });
+        client.expect_closed();
+        assert_eq!(fixture.calls(), 0, "長すぎる 1 行が実行された");
+        fixture.stop();
+    }
+    // 上限ちょうどの 1 行は、版と一緒に届いても通る。そのあとの、分けて届いた長い 1 行は断る。
+    let fixture = start(Limits {
+        max_request_bytes: SHOW.len(),
+        ..Limits::default()
+    });
+    let mut client = Client::raw(&fixture);
+    let together = [&hello(PROTOCOL_VERSION)[..], b"\n", SHOW, b"\n"].concat();
+    client.write(&together).expect("write");
+    assert!(client.text().is_some_and(|line| line.contains("hello")));
+    assert!(matches!(client.reply(), Some(Response::Ok(_))));
+    client.line(&change);
+    assert_eq!(client.failure(), Failure::LineTooLong { limit: SHOW.len() });
+    assert_eq!(fixture.runs(), 0);
+    fixture.stop();
+}
+
+/// レビュー (#84): 封筒の階層に書いてしまった前提 (`expected_revision`) は、黙って無視されて、無条件に実行された。
+/// 依頼に混ぜた別の版の `hello` も。封筒に知らない項目があれば、実行せずに断る。
+#[test]
+fn an_envelope_with_a_key_it_does_not_know_is_refused_and_nothing_runs() {
+    let fixture = start(Limits::default());
+    let mut client = Client::connect(&fixture);
+    let request = serde_json::to_string(&tempo(90.0)).expect("json");
+    for stray in [
+        r#""expected_revision":99"#,
+        r#""expected_document":"86b0e2ab0b7d0a25.3""#,
+        r#""hello":{"protocol":3}"#,
+        r#""gesture":"g""#,
+        r#""retries":true"#,
+    ] {
+        for line in [
+            format!(r#"{{"id":"x",{stray},"request":{request}}}"#),
+            format!(r#"{{"id":"x","request":{request},{stray}}}"#),
+            format!(r#"{{{stray},"request":{{"op":"show"}}}}"#),
+        ] {
+            client.line(line.as_bytes());
+            let Failure::BadRequest { message } = client.failure() else {
+                panic!("知らない項目のある封筒が通った: {line}");
+            };
+            assert!(message.contains("unknown field"), "{message}");
+            assert!(
+                serde_json::from_str::<Envelope>(&line).is_err(),
+                "クライアントの側の型は読めてしまう: {line}"
+            );
+        }
+    }
+    assert_untouched(&fixture);
+    // 正しい場所 (依頼の中) に書いた前提は、確かめられる。
+    let placed = Request::Dispatch {
+        command: Command::TempoSet { bpm: 90.0 },
+        expected: Expected::revision(99.into()),
+        gesture: None,
+    };
+    client.line(&serde_json::to_vec(&with_id("x", &placed)).expect("json"));
+    assert!(matches!(client.failure(), Failure::Rejected { .. }));
+    assert_eq!(fixture.runs(), 1);
+    drop(client);
+    fixture.stop();
+}
+
+/// レビュー (#84): 文書 A で id「1」の show → 新規 → 別のクライアントが同じ id の同じ行を送ると、A の中身がすべて返った。
+/// 文書が替わったら、覚えている応答の中身は捨てて、結果 (通ったか、文書、revision、通し番号) だけを残す。
+#[test]
+fn a_reused_id_does_not_hand_out_the_content_of_a_document_that_was_replaced() {
+    for replaced_by_the_window in [false, true] {
+        let fixture = start(Limits::default());
+        let read = serde_json::to_vec(&with_id("1", &Request::Show)).expect("json");
+        let change = serde_json::to_vec(&with_id("2", &tempo(90.0))).expect("json");
+        let mut a = Client::connect(&fixture);
+        a.line(&read);
+        let shown = a.text().expect("response");
+        assert!(
+            shown.contains(r#""tracks":[{"#),
+            "デモの中身が入っているはず: {shown}"
+        );
+        a.line(&change);
+        let Some(Response::Ok(changed)) = a.reply() else {
+            panic!("expected ok");
+        };
+        // 替わる前は、同じ id の同じ行に、同じ応答。
+        a.line(&read);
+        assert_eq!(a.text().as_deref(), Some(&*shown));
+
+        if replaced_by_the_window {
+            // 画面の「新規」: サーバーを通らずに、文書が替わる。
+            fixture.state.replace_document();
+        } else {
+            let new = Request::New {
+                expected: Expected::NOTHING,
+            };
+            assert!(matches!(call(&fixture.path, &new), Ok(Response::Ok(_))));
+        }
+
+        let mut b = Client::connect(&fixture);
+        b.line(&read);
+        let answered = b.text().expect("response");
+        assert!(
+            !answered.contains("tracks") && !answered.contains("Kick"),
+            "前の文書の中身が返った: {answered}"
+        );
+        assert_eq!(
+            serde_json::from_str::<Response>(&answered).expect("json"),
+            Response::Error(Failure::AlreadyDone {
+                succeeded: true,
+                failure: None,
+                document: Some(nth_document(0)),
+                revision: Some(Session::demo().revision()),
+                sequence: Some(0),
+            })
+        );
+        // 変更の結果も残っている: もう 1 度は実行されず、どの文書のどこまで進んだかが分かる。
+        let runs = fixture.runs();
+        for line in [change.clone(), retry_of(&with_id("2", &tempo(90.0)))] {
+            b.line(&line);
+            assert_eq!(
+                b.failure(),
+                Failure::AlreadyDone {
+                    succeeded: true,
+                    failure: None,
+                    document: Some(nth_document(0)),
+                    revision: Some(changed.view.revision),
+                    sequence: Some(1),
+                }
+            );
+        }
+        assert_eq!(fixture.runs(), runs);
+        // 替わったあとの文書は、ふつうに読める。
+        let Response::Ok(now) = call(&fixture.path, &Request::Show).expect("show") else {
+            panic!("expected ok");
+        };
+        assert_eq!(now.document, nth_document(1));
+        drop((a, b));
+        fixture.stop();
+    }
+}
+
+/// 接続を切る場所 (手で送り直す性質テスト用)。
 #[derive(Debug, Clone, Copy)]
 enum Cut {
     /// 切らない。
@@ -1319,8 +1845,8 @@ fn cut() -> impl Strategy<Value = Cut> {
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(48))]
 
-    /// 接続がどこで切れても、同じ id で送り直せば、依頼はちょうど 1 度だけ実行され、
-    /// 返ってくるのは、その 1 度の実行の応答。手本は、依頼を 1 つずつ 1 度だけ実行した Session。
+    /// 接続がどこで切れても、同じ id の同じ 1 行をもう 1 度送れば、依頼はちょうど 1 度だけ実行され、
+    /// 返ってくるのは、その 1 度の実行の応答 (覚えている数の内側での話)。手本は、依頼を 1 つずつ 1 度だけ実行した Session。
     #[test]
     fn a_request_resent_after_a_lost_connection_runs_exactly_once(
         steps in vec((dispatch(), cut()), 1..10),
@@ -1369,11 +1895,11 @@ proptest! {
                     Err(e) => rejected(&e.to_string()),
                 };
             prop_assert_eq!(&response, &expected_response, "{:?} {:?}", cut, request);
-            prop_assert_eq!(fixture.calls(), executed, "{:?} {:?}", cut, request);
+            prop_assert_eq!(fixture.runs(), executed, "{:?} {:?}", cut, request);
             // もう 1 度送り直しても同じ。
             prop_assert_eq!(&send(&fixture.path, &envelope).expect("send"), &expected_response);
         }
-        prop_assert_eq!(fixture.calls(), executed);
+        prop_assert_eq!(fixture.runs(), executed);
         let Response::Ok(shown) = call(&fixture.path, &Request::Show).expect("show") else {
             panic!("expected ok");
         };
@@ -1395,85 +1921,654 @@ impl Drop for StopOnDrop<'_> {
     }
 }
 
-/// `call` は、応答を受け取る前に接続が切れたら、同じ id で 1 度だけ送り直す。
+/// アプリの代わりの相手が、接続 1 本でやること。
+#[derive(Debug, Clone)]
+struct Turn {
+    /// 版の 1 行への答え (改行なし)。`None` なら、答えずに閉じる。
+    greeting: Option<String>,
+    /// 依頼の 1 行を受け取ったあとに書くバイト列 (改行も、書くならここに入れる)。書いたら閉じる。
+    reply: &'static str,
+}
+
+/// 版が合い、`instance` と名乗る答え。
+fn greets(instance: &str) -> String {
+    format!(r#"{{"hello":{{"protocol":{PROTOCOL_VERSION},"instance":"{instance}"}}}}"#)
+}
+
+const ONE: &str = "00000000000000a1";
+const OTHER: &str = "00000000000000b2";
+
+/// 通った応答の 1 行。
+fn ok_line() -> &'static str {
+    let ok = serde_json::to_string(&Response::Ok(answer(&Session::demo(), 1))).expect("json");
+    format!("{ok}\n").leak()
+}
+
+/// アプリの代わりに、接続ごとに `turns` のとおりに答える相手を立てて、`exchange` を実行する。
+/// 返すのは、接続ごとの、版のあとに届いた 1 行 (改行は除く。何も届かなければ空)。`turns` より多い接続は、すぐ閉じる。
+fn scripted(turns: &[Turn], exchange: impl FnOnce(&std::path::Path)) -> Vec<String> {
+    let path = socket();
+    let listener = std::os::unix::net::UnixListener::bind(&path).expect("bind");
+    let stop = AtomicBool::new(false);
+    let lines = thread::scope(|scope| {
+        let app = scope.spawn(|| {
+            let mut lines = Vec::new();
+            for (index, stream) in listener.incoming().enumerate() {
+                if stop.load(Ordering::SeqCst) {
+                    break;
+                }
+                let stream = stream.expect("accept");
+                stream.set_read_timeout(Some(DEADLINE)).expect("timeout");
+                let mut reader = BufReader::new(stream);
+                let mut line = String::new();
+                reader.read_line(&mut line).expect("hello");
+                assert_eq!(
+                    line.as_bytes(),
+                    [&hello(PROTOCOL_VERSION)[..], b"\n"].concat()
+                );
+                let Some(turn) = turns.get(index) else {
+                    lines.push("(a connection that was not expected)".to_owned());
+                    continue;
+                };
+                let Some(greeting) = &turn.greeting else {
+                    lines.push(String::new());
+                    continue;
+                };
+                reader
+                    .get_mut()
+                    .write_all(format!("{greeting}\n").as_bytes())
+                    .expect("write");
+                line.clear();
+                reader
+                    .read_line(&mut line)
+                    .expect("a line, or the client hangs up");
+                lines.push(line.trim_end_matches('\n').to_owned());
+                let _ = reader.get_mut().write_all(turn.reply.as_bytes());
+            }
+            lines
+        });
+        // `exchange` の中で落ちても、待ち受けを止める (止めないと、テストが落ちずに待ち続ける)。
+        let stopping = StopOnDrop {
+            stop: &stop,
+            path: &path,
+        };
+        exchange(&path);
+        drop(stopping);
+        app.join().expect("app")
+    });
+    let _ = std::fs::remove_file(&path);
+    lines
+}
+
+fn unknown_outcome(result: Result<Response, SendError>) -> String {
+    match result {
+        Ok(Response::Error(failure @ Failure::OutcomeUnknown { .. })) => failure.to_string(),
+        other => panic!("「結果は分からない」のはず: {other:?}"),
+    }
+}
+
+/// `call` は、応答を受け取る前に接続が切れたら、同じ id に送り直しの印を付けて、1 度だけ尋ねる。
 #[test]
-fn call_resends_once_with_the_same_id_when_the_connection_breaks() {
-    use std::io::Read;
-    // 最初の `breaks` 本の接続では、依頼を受け取ったところで切る相手。届いた依頼の行を返す。
-    fn flaky(breaks: usize, exchange: impl FnOnce(&std::path::Path)) -> Vec<String> {
+fn call_asks_again_once_with_the_same_id_marked_as_a_retry() {
+    let lost = Turn {
+        greeting: Some(greets(ONE)),
+        reply: "",
+    };
+    let answers = Turn {
+        greeting: Some(greets(ONE)),
+        reply: ok_line(),
+    };
+    let envelope = |line: &String| serde_json::from_str::<Envelope>(line).expect("an envelope");
+
+    // 1 度切れても、尋ね直して応答を受け取る。2 本めで送ったのは、同じ id の同じ依頼に、印を付けたもの。
+    let lines = scripted(&[lost.clone(), answers.clone()], |path| {
+        assert!(matches!(call(path, &tempo(90.0)), Ok(Response::Ok(_))));
+    });
+    assert_eq!(lines.len(), 2);
+    let (first, second) = (envelope(&lines[0]), envelope(&lines[1]));
+    assert!(first.id.is_some() && !first.retry, "{first:?}");
+    assert_eq!(
+        second,
+        Envelope {
+            retry: true,
+            ..first
+        }
+    );
+
+    // 尋ねるのは 1 度だけ。2 度切れたら「結果は分からない」。3 本めはつながない。
+    let lines = scripted(&[lost.clone(), lost.clone(), answers.clone()], |path| {
+        let message = unknown_outcome(call(path, &tempo(90.0)));
+        assert!(message.contains("asking again failed too"), "{message}");
+    });
+    assert_eq!(lines.len(), 2);
+    assert!(!envelope(&lines[0]).retry && envelope(&lines[1]).retry);
+
+    // 読むだけの依頼は、そのままもう 1 度送る (id も印もない)。別々の依頼には、別々の id。
+    let lines = scripted(
+        &[
+            lost.clone(),
+            answers.clone(),
+            answers.clone(),
+            answers.clone(),
+        ],
+        |path| {
+            assert!(matches!(call(path, &Request::Show), Ok(Response::Ok(_))));
+            assert!(matches!(call(path, &tempo(90.0)), Ok(Response::Ok(_))));
+            assert!(matches!(call(path, &tempo(90.0)), Ok(Response::Ok(_))));
+        },
+    );
+    assert_eq!(lines.len(), 4);
+    assert_eq!(lines[0], lines[1]);
+    assert_eq!(
+        (envelope(&lines[0]).id, envelope(&lines[0]).retry),
+        (None, false)
+    );
+    assert!(envelope(&lines[2]).id.is_some() && envelope(&lines[2]).id != envelope(&lines[3]).id);
+
+    // 版を交わしている途中で切れたら、まだ何も送っていないので、つなぎ直して最初の 1 通を送る (印なし)。
+    let silent = Turn {
+        greeting: None,
+        reply: "",
+    };
+    let lines = scripted(&[silent, answers], |path| {
+        assert!(matches!(call(path, &tempo(90.0)), Ok(Response::Ok(_))));
+    });
+    assert_eq!(lines.len(), 2);
+    assert_eq!(lines[0], "");
+    assert!(!envelope(&lines[1]).retry);
+}
+
+/// レビュー (#84) の 3: 応答の先頭 1 バイト `{` を書いて閉じる相手を「応答が読めない」として扱い、尋ね直さなかった
+/// (手で実行し直すと、新しい id でもう 1 度実行される)。改行の前に切れた応答は、切れた接続。
+#[test]
+fn a_response_cut_short_is_a_broken_connection_and_a_complete_line_that_is_not_json_is_not() {
+    let answers = Turn {
+        greeting: Some(greets(ONE)),
+        reply: ok_line(),
+    };
+    let whole = ok_line();
+    for partial in ["{", r#"{"ok":{"project":"#, whole.trim_end_matches('\n')] {
+        let cut_short = Turn {
+            greeting: Some(greets(ONE)),
+            reply: partial.to_owned().leak(),
+        };
+        // `send` は、途中で切れたことを、読めない応答とは別のものとして返す。
+        let lines = scripted(std::slice::from_ref(&cut_short), |path| {
+            let error = send(path, &Envelope::new(tempo(90.0))).expect_err("cut short");
+            assert!(matches!(error, SendError::NoResponse), "{partial}: {error}");
+        });
+        assert_eq!(lines.len(), 1);
+        // `call` は、同じ id に印を付けて尋ね直す。
+        let lines = scripted(&[cut_short, answers.clone()], |path| {
+            assert!(
+                matches!(call(path, &tempo(90.0)), Ok(Response::Ok(_))),
+                "{partial}"
+            );
+        });
+        assert_eq!(lines.len(), 2, "{partial}");
+        let first: Envelope = serde_json::from_str(&lines[0]).expect("an envelope");
+        let second: Envelope = serde_json::from_str(&lines[1]).expect("an envelope");
+        assert_eq!(
+            second,
+            Envelope {
+                retry: true,
+                ..first
+            }
+        );
+    }
+    // 改行までそろった 1 行が JSON として読めないのは、切れた接続ではない。尋ね直さない。
+    for garbage in ["{\n", "what?\n", "{\"ok\":{}}\n"] {
+        let garbled = Turn {
+            greeting: Some(greets(ONE)),
+            reply: garbage,
+        };
+        let lines = scripted(&[garbled, answers.clone()], |path| {
+            let error = call(path, &tempo(90.0)).expect_err("garbage");
+            assert!(
+                matches!(error, SendError::BadResponse(_)),
+                "{garbage}: {error}"
+            );
+        });
+        assert_eq!(lines.len(), 1, "{garbage}");
+    }
+}
+
+/// レビュー (#84) の 1 (クライアントの側): つなぎ直した相手が、最初の 1 通を送った待ち受けでなければ、送り直しを送らない。
+/// 混んでいる・版が合わない、という断りを「最初の 1 通は通らなかった」とは読まない。
+#[test]
+fn call_does_not_ask_another_server_and_does_not_read_a_refusal_as_the_first_attempt_failing() {
+    let lost = Turn {
+        greeting: Some(greets(ONE)),
+        reply: "",
+    };
+    // つなぎ直した相手が、別の名前を名乗る・名乗らない・断る・版を交わさない。どれも、2 本めには何も送らない。
+    let mismatch = format!(
+        r#"{{"error":{{"kind":"protocol_mismatch","server":{},"client":{PROTOCOL_VERSION}}}}}"#,
+        PROTOCOL_VERSION + 1
+    );
+    for (greeting, says) in [
+        (
+            Some(greets(OTHER)),
+            "is not the one the request was sent to",
+        ),
+        (
+            Some(format!(r#"{{"hello":{{"protocol":{PROTOCOL_VERSION}}}}}"#)),
+            "is not the one the request was sent to",
+        ),
+        (
+            Some(r#"{"error":{"kind":"busy"}}"#.to_owned()),
+            "the app is busy with other connections",
+        ),
+        (Some(mismatch), "the app speaks IPC protocol"),
+        (Some("what?".to_owned()), "did not answer the handshake"),
+        (None, "could not be reached again"),
+    ] {
+        let second = Turn {
+            greeting: greeting.clone(),
+            reply: ok_line(),
+        };
+        let lines = scripted(&[lost.clone(), second], |path| {
+            let message = unknown_outcome(call(path, &tempo(90.0)));
+            assert!(message.contains(says), "{greeting:?}: {message}");
+            assert!(
+                message.contains("not carried out a second time"),
+                "{message}"
+            );
+        });
+        assert_eq!(lines.len(), 2, "{greeting:?}");
+        assert_eq!(lines[1], "", "{greeting:?}: 別の相手に、送り直しを送った");
+    }
+    // 最初の相手が名前を名乗らなかったときも、送り直さない。
+    let nameless = Turn {
+        greeting: Some(format!(r#"{{"hello":{{"protocol":{PROTOCOL_VERSION}}}}}"#)),
+        reply: "",
+    };
+    let lines = scripted(&[nameless.clone(), nameless], |path| {
+        unknown_outcome(call(path, &tempo(90.0)));
+    });
+    assert_eq!(lines[1], "");
+
+    // 尋ね直しへの答えが、接続への断り (混んでいる、時間切れ、長すぎる、読めない) なら、最初の 1 通については何も分からない。
+    for refusal in [
+        "{\"error\":{\"kind\":\"busy\"}}\n",
+        "{\"error\":{\"kind\":\"timeout\"}}\n",
+        "{\"error\":{\"kind\":\"line_too_long\",\"limit\":8}}\n",
+        "{\"error\":{\"kind\":\"bad_request\",\"message\":\"m\"}}\n",
+        "{\"error\":{\"kind\":\"protocol_mismatch\",\"server\":9,\"client\":null}}\n",
+    ] {
+        let refuses = Turn {
+            greeting: Some(greets(ONE)),
+            reply: refusal,
+        };
+        scripted(&[lost.clone(), refuses], |path| {
+            let message = unknown_outcome(call(path, &tempo(90.0)));
+            assert!(
+                message.contains("asking again was refused"),
+                "{refusal}: {message}"
+            );
+        });
+    }
+    // 最初の 1 通についての答え (覚えていた断り、結果だけ、分からない) は、そのまま返す。
+    for told in [
+        Failure::Rejected {
+            message: "m".to_owned(),
+        },
+        Failure::Stale {
+            message: "m".to_owned(),
+        },
+        Failure::AlreadyDone {
+            succeeded: true,
+            failure: None,
+            document: Some(document()),
+            revision: Some(3.into()),
+            sequence: Some(4),
+        },
+        Failure::OutcomeUnknown {
+            message: "m".to_owned(),
+        },
+    ] {
+        let reply: &'static str = format!(
+            "{}\n",
+            serde_json::to_string(&Response::Error(told.clone())).expect("json")
+        )
+        .leak();
+        let tells = Turn {
+            greeting: Some(greets(ONE)),
+            reply,
+        };
+        scripted(&[lost.clone(), tells], |path| {
+            assert_eq!(
+                call(path, &tempo(90.0)).expect("call"),
+                Response::Error(told.clone())
+            );
+        });
+    }
+}
+
+// ---- 本物のサーバーと、途中で切れる中継 ----
+
+/// 中継が、次の接続でやること。
+struct Plan {
+    cut: Break,
+    /// 最初の 1 通がサーバーで片付いたあと、クライアントの側を閉じる前に呼ぶ。
+    then: Option<Box<dyn FnOnce() + Send>>,
+}
+
+/// 中継が接続を切る場所。
+#[derive(Debug, Clone, Copy)]
+enum Break {
+    /// 依頼の 1 行を、この割合 (1/256 刻み) までサーバーに渡したところ。最後の `}` と改行は渡らない。
+    RequestPart(u8),
+    /// 依頼の 1 行を、改行の手前までサーバーに渡したところ (サーバーは、そこまでを 1 行として実行する)。
+    RequestWithoutTheNewline,
+    /// 依頼は渡し、応答を、このバイト数だけクライアントに渡したところ (改行は渡さない)。
+    Response(usize),
+}
+
+/// クライアントとサーバーのあいだに入る中継。ふだんは 1 行ずつそのまま渡す。[`Relay::next`] で決めたときだけ、
+/// 次の接続を途中で切る。切るのは、最初の 1 通がサーバーで片付いた (実行されたか、読めずに断られた) あと。
+struct Relay {
+    path: PathBuf,
+    /// 中継する先。
+    target: Arc<Mutex<PathBuf>>,
+    plan: Arc<Mutex<Option<Plan>>>,
+    stop: Arc<AtomicBool>,
+    thread: Option<thread::JoinHandle<()>>,
+}
+
+impl Relay {
+    fn to(target: PathBuf) -> Self {
         let path = socket();
         let listener = std::os::unix::net::UnixListener::bind(&path).expect("bind");
-        let stop = AtomicBool::new(false);
-        let lines = thread::scope(|scope| {
-            let app = scope.spawn(|| {
-                let mut lines = Vec::new();
-                for (index, stream) in listener.incoming().enumerate() {
+        let target = Arc::new(Mutex::new(target));
+        let plan = Arc::new(Mutex::new(None::<Plan>));
+        let stop = Arc::new(AtomicBool::new(false));
+        let thread = thread::spawn({
+            let (target, plan, stop) = (Arc::clone(&target), Arc::clone(&plan), Arc::clone(&stop));
+            move || {
+                for client in listener.incoming() {
                     if stop.load(Ordering::SeqCst) {
                         break;
                     }
-                    let mut reader = BufReader::new(stream.expect("accept"));
-                    let mut line = String::new();
-                    reader.read_line(&mut line).expect("hello");
-                    let greeting = [&hello(PROTOCOL_VERSION)[..], b"\n"].concat();
-                    reader.get_mut().write_all(&greeting).expect("write");
-                    line.clear();
-                    reader.read_line(&mut line).expect("request");
-                    lines.push(line);
-                    if index >= breaks {
-                        let ok =
-                            serde_json::to_string(&Response::Ok(answer(&Session::demo(), index)));
-                        let _ = reader
-                            .get_mut()
-                            .write_all(format!("{}\n", ok.expect("json")).as_bytes());
-                        let _ = reader.read_to_end(&mut Vec::new());
-                    }
+                    let Ok(client) = client else { continue };
+                    let plan = plan.lock().expect("lock").take();
+                    let target = target.lock().expect("lock").clone();
+                    // 中継できなければ、クライアントの側を閉じるだけ。
+                    let _ = Self::carry(&client, &target, plan);
                 }
-                lines
-            });
-            // `exchange` の中で落ちても、待ち受けを止める (止めないと、テストが落ちずに待ち続ける)。
-            let stopping = StopOnDrop {
-                stop: &stop,
-                path: &path,
-            };
-            exchange(&path);
-            drop(stopping);
-            app.join().expect("app")
+            }
         });
-        let _ = std::fs::remove_file(&path);
-        lines
+        Self {
+            path,
+            target,
+            plan,
+            stop,
+            thread: Some(thread),
+        }
     }
-    let id_of = |line: &String| {
-        serde_json::from_str::<Envelope>(line)
-            .expect("an envelope")
-            .id
+
+    /// 次の接続を、`cut` で切る。
+    fn next(&self, cut: Break, then: Option<Box<dyn FnOnce() + Send>>) {
+        *self.plan.lock().expect("lock") = Some(Plan { cut, then });
+    }
+
+    /// 1 行読む。相手が閉じていたら `None`。
+    fn line(from: &mut impl BufRead) -> io::Result<Option<Vec<u8>>> {
+        let mut line = Vec::new();
+        from.read_until(b'\n', &mut line)?;
+        Ok(line.ends_with(b"\n").then_some(line))
+    }
+
+    fn carry(client: &UnixStream, target: &std::path::Path, plan: Option<Plan>) -> io::Result<()> {
+        use std::io::Read;
+        let server = UnixStream::connect(target)?;
+        for stream in [client, &server] {
+            stream.set_read_timeout(Some(DEADLINE))?;
+            stream.set_write_timeout(Some(DEADLINE))?;
+        }
+        let mut from_client = BufReader::new(client);
+        let mut from_server = BufReader::new(&server);
+        // 版の 1 行ずつ。
+        let (mut to_server, mut to_client) = (&server, client);
+        let Some(hello) = Self::line(&mut from_client)? else {
+            return Ok(());
+        };
+        to_server.write_all(&hello)?;
+        let Some(greeting) = Self::line(&mut from_server)? else {
+            return Ok(());
+        };
+        to_client.write_all(&greeting)?;
+
+        let Some(Plan { cut, then }) = plan else {
+            while let Some(request) = Self::line(&mut from_client)? {
+                to_server.write_all(&request)?;
+                let Some(response) = Self::line(&mut from_server)? else {
+                    break;
+                };
+                to_client.write_all(&response)?;
+            }
+            return Ok(());
+        };
+        let Some(request) = Self::line(&mut from_client)? else {
+            return Ok(());
+        };
+        let whole = request.len() - 1;
+        let mut delivered = Vec::new();
+        match cut {
+            Break::RequestPart(_) | Break::RequestWithoutTheNewline => {
+                let sent = match cut {
+                    Break::RequestPart(part) => whole * usize::from(part) / 256,
+                    _ => whole,
+                };
+                to_server.write_all(&request[..sent])?;
+                server.shutdown(Shutdown::Write)?;
+                // サーバーが、届いた分を片付けて閉じるまで待つ。
+                from_server.read_to_end(&mut Vec::new())?;
+            }
+            Break::Response(bytes) => {
+                to_server.write_all(&request)?;
+                let response = Self::line(&mut from_server)?.unwrap_or_default();
+                delivered = response[..bytes.min(response.len().saturating_sub(1))].to_vec();
+            }
+        }
+        if let Some(then) = then {
+            then();
+        }
+        to_client.write_all(&delivered)
+    }
+}
+
+impl Drop for Relay {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::SeqCst);
+        let _ = UnixStream::connect(&self.path);
+        if let Some(thread) = self.thread.take() {
+            let _ = thread.join();
+        }
+        let _ = std::fs::remove_file(&self.path);
+    }
+}
+
+/// レビュー (#84) の 1: 最初の 1 通がアプリ A で通り、応答が届く前に、同じ場所が別のアプリ B に替わった。
+/// 自動の送り直しが B でも実行され、1 度の `call` で A と B のハンドラーが 1 回ずつ動いた。
+#[test]
+fn a_retry_never_runs_on_another_app_that_took_the_same_place() {
+    let (a, b) = (start(Limits::default()), start(Limits::default()));
+    let relay = Relay::to(a.path.clone());
+    // B は、保存していない編集を持っている。
+    assert!(matches!(call(&b.path, &tempo(77.0)), Ok(Response::Ok(_))));
+    for request in [
+        tempo(90.0),
+        Request::New {
+            expected: Expected::NOTHING,
+        },
+    ] {
+        *relay.target.lock().expect("lock") = a.path.clone();
+        let (a_runs, b_runs) = (a.runs(), b.runs());
+        // A が応答を書いたところで、応答を捨てて、中継の先を B に替える。
+        let switch = {
+            let (target, b) = (Arc::clone(&relay.target), b.path.clone());
+            move || *target.lock().expect("lock") = b
+        };
+        relay.next(Break::Response(0), Some(Box::new(switch)));
+        let message = unknown_outcome(call(&relay.path, &request));
+        assert!(
+            message.contains("is not the one the request was sent to"),
+            "{message}"
+        );
+        assert_eq!(a.runs(), a_runs + 1, "最初の 1 通は、A で 1 度だけ");
+        assert_eq!(b.runs(), b_runs, "送り直しが、別のアプリで実行された");
+    }
+    // B の編集は、捨てられていない。
+    let Response::Ok(shown) = call(&b.path, &Request::Show).expect("show") else {
+        panic!("expected ok");
     };
+    assert_eq!(shown.view.project.tempo, 77.0);
+    assert_eq!(shown.document, nth_document(0));
+    drop(relay);
+    a.stop();
+    b.stop();
+}
 
-    // 1 度切れても、送り直しが届く。2 本の接続で送ったのは、同じ id の同じ 1 行。
-    let lines = flaky(1, |path| {
-        assert!(matches!(call(path, &tempo(90.0)), Ok(Response::Ok(_))));
-    });
-    assert_eq!(lines.len(), 2);
-    assert_eq!(lines[0], lines[1]);
-    assert!(id_of(&lines[0]).is_some());
+/// 起動し直したサーバーは、前の待ち受けとは別の名前を名乗る (覚えていた id は、もうない)。
+#[test]
+fn every_start_of_a_server_has_another_instance_id() {
+    let state = State::new();
+    let path = socket();
+    let mut seen = std::collections::HashSet::new();
+    for _ in 0..8 {
+        let fixture = start_at(path.clone(), Limits::default(), Arc::clone(&state));
+        let (one, another) = (Client::connect(&fixture), Client::connect(&fixture));
+        assert_eq!(one.instance, another.instance, "同じ待ち受けは、同じ名前");
+        assert!(
+            seen.insert(one.instance.expect("instance")),
+            "名前が重なった"
+        );
+        drop((one, another));
+        fixture.stop();
+    }
+}
 
-    // 送り直しは 1 度だけ。2 度切れたら、失敗を返す。
-    let lines = flaky(2, |path| {
-        assert!(matches!(
-            call(path, &tempo(90.0)),
-            Err(SendError::NoResponse | SendError::Io(_))
-        ));
-    });
-    assert_eq!(lines.len(), 2);
-    assert_eq!(lines[0], lines[1]);
+/// 性質テストの 1 歩で起きること。
+#[derive(Debug, Clone, Copy)]
+enum Fault {
+    /// 何も起きない。
+    Nothing,
+    /// 接続が、この場所で切れる。
+    Broken(Break),
+    /// 最初の 1 通が通ったあと、応答が届く前に、アプリが起動し直す (新しい待ち受けの名前)。
+    Restarted,
+    /// 最初の 1 通が通ったあと、応答が届く前に、覚えている数を超えるだけの依頼がほかから通る。
+    Forgotten,
+}
 
-    // 読むだけの依頼も送り直す (id はない)。別々の依頼には、別々の id。
-    let lines = flaky(1, |path| {
-        assert!(matches!(call(path, &Request::Show), Ok(Response::Ok(_))));
-        assert!(matches!(call(path, &tempo(90.0)), Ok(Response::Ok(_))));
-        assert!(matches!(call(path, &tempo(90.0)), Ok(Response::Ok(_))));
-    });
-    assert_eq!(lines.len(), 4);
-    assert_eq!(id_of(&lines[0]), None);
-    assert_eq!(lines[0], lines[1]);
-    assert!(id_of(&lines[2]).is_some() && id_of(&lines[2]) != id_of(&lines[3]));
+fn fault() -> impl Strategy<Value = Fault> {
+    prop_oneof![
+        2 => Just(Fault::Nothing),
+        2 => any::<u8>().prop_map(|part| Fault::Broken(Break::RequestPart(part))),
+        1 => Just(Fault::Broken(Break::RequestWithoutTheNewline)),
+        2 => Just(Fault::Broken(Break::Response(0))),
+        3 => (1_usize..400).prop_map(|bytes| Fault::Broken(Break::Response(bytes))),
+        2 => Just(Fault::Restarted),
+        2 => Just(Fault::Forgotten),
+    ]
+}
+
+/// 覚えている数 (性質テストでは小さくする)。
+const WINDOW: usize = 3;
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(32))]
+
+    /// 本物の `call` を、途中で切れる中継ごしに使う。依頼は、どこで何が起きても、多くて 1 度しか実行されず、
+    /// `call` が返すのは、その 1 度の実行の応答か「結果は分からない」。「結果は分からない」でよいのは、
+    /// 決めてある場合だけ: 依頼がサーバーに届ききらなかった (実行されていない)、アプリが起動し直した、
+    /// 覚えている数を超えた (どちらも、実行されている)。手本は、依頼を 1 つずつ 1 度だけ実行した Session。
+    #[test]
+    fn call_through_a_breaking_connection_runs_each_request_at_most_once_and_says_unknown_only_where_it_must(
+        steps in vec((dispatch(), fault()), 1..8),
+    ) {
+        let limits = Limits { max_recorded_requests: WINDOW, ..Limits::default() };
+        let state = State::new();
+        let path = socket();
+        let app = Arc::new(Mutex::new(Some(start_at(path.clone(), limits, Arc::clone(&state)))));
+        let relay = Relay::to(path.clone());
+        let mut oracle = Session::demo();
+        let mut runs = 0;
+        let fails = Request::Dispatch {
+            command: Command::TrackRemove { track: 99.into() },
+            expected: Expected::NOTHING,
+            gesture: None,
+        };
+        for (step, (request, fault)) in steps.iter().enumerate() {
+            let Request::Dispatch { command, expected, gesture } = request else {
+                panic!("dispatch() が作るのは dispatch だけ");
+            };
+            // この 1 歩で、依頼が実行されるか。`call` が結果を知るか。
+            let (executed, known) = match *fault {
+                Fault::Broken(Break::RequestPart(_)) => (false, false),
+                Fault::Nothing
+                | Fault::Broken(Break::RequestWithoutTheNewline | Break::Response(_)) => (true, true),
+                Fault::Restarted | Fault::Forgotten => (true, false),
+            };
+            match *fault {
+                Fault::Nothing => {}
+                Fault::Broken(cut) => relay.next(cut, None),
+                Fault::Restarted => {
+                    let (app, path, state) = (Arc::clone(&app), path.clone(), Arc::clone(&state));
+                    relay.next(Break::Response(0), Some(Box::new(move || {
+                        let mut app = app.lock().expect("lock");
+                        app.take().expect("running").stop();
+                        *app = Some(start_at(path, limits, state));
+                    })));
+                }
+                Fault::Forgotten => {
+                    let (path, fails) = (path.clone(), fails.clone());
+                    relay.next(Break::Response(0), Some(Box::new(move || {
+                        // 通る依頼と通らない依頼を、それぞれ覚えている数だけ (どちらの列からも押し出す)。
+                        for n in 0..WINDOW {
+                            let bpm = 100.0 + (step * WINDOW + n) as f64;
+                            assert!(matches!(call(&path, &tempo(bpm)), Ok(Response::Ok(_))));
+                            assert!(matches!(call(&path, &fails), Ok(Response::Error(_))));
+                        }
+                    })));
+                }
+            }
+            let response = call(&relay.path, request).expect("call");
+
+            let mut expected_response = None;
+            if executed {
+                runs += 1;
+                expected_response = Some(
+                    match oracle.dispatch_with(command, expected.revision, gesture.as_deref()) {
+                        Ok(()) => Response::Ok(answer(&oracle, runs)),
+                        Err(e) => rejected(&e.to_string()),
+                    },
+                );
+            }
+            if matches!(fault, Fault::Forgotten) {
+                for n in 0..WINDOW {
+                    let bpm = 100.0 + (step * WINDOW + n) as f64;
+                    oracle.dispatch(&Command::TempoSet { bpm }).expect("tempo");
+                }
+                runs += 2 * WINDOW;
+            }
+            if known {
+                prop_assert_eq!(Some(&response), expected_response.as_ref(), "{:?} {:?}", fault, request);
+            } else {
+                prop_assert!(
+                    matches!(response, Response::Error(Failure::OutcomeUnknown { .. })),
+                    "{:?} {:?}: {:?}", fault, request, response
+                );
+            }
+            prop_assert_eq!(state.runs.load(Ordering::SeqCst), runs, "{:?} {:?}", fault, request);
+            let Response::Ok(shown) = call(&path, &Request::Show).expect("show") else {
+                panic!("expected ok");
+            };
+            prop_assert_eq!(&shown.view, &oracle.view(), "{:?} {:?}", fault, request);
+        }
+        drop(relay);
+        let app = app.lock().expect("lock").take().expect("running");
+        app.stop();
+    }
 }

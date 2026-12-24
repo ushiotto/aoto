@@ -3,7 +3,8 @@
 //! - 受付 (1 本): 接続を受け取り、空きがあれば接続のスレッドを起こす。空きがなければ断る。
 //! - 接続 (`Limits::max_connections` 本まで): 版を交わし、1 行読み、実行係に渡し、応答を書く。
 //! - 実行係 (1 本): 行を依頼として読み解き、ハンドラーを呼ぶ。リクエストは届いた順に 1 つずつ。
-//!   答え終えた依頼の `id` と応答を覚えていて、同じ `id` の送り直しには、ハンドラーを呼ばずに前の応答を返す。
+//!   答え終えた依頼の `id` と応答を覚えていて、同じ `id` がもう 1 度来たら、その依頼を実行せずに前の応答を返す。
+//!   送り直しの印 (`Envelope::retry`) の付いた依頼は、覚えていなくても実行しない (`answer`)。
 //!
 //! # 使うメモリ
 //!
@@ -23,11 +24,13 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
-use crate::identity::fnv1a;
-use crate::recorded::{Known, Recorded};
+use serde::Deserialize;
+use serde_json::value::RawValue;
+
+use crate::recorded::{Known, Outcome, Recorded};
 use crate::{
-    Envelope, Failure, Greeting, Hello, Limits, Request, RequestClass, Response, ServeError,
-    ServerPanicked, PROTOCOL_VERSION,
+    Failure, Greeting, Hello, InstanceId, Limits, Request, RequestClass, RequestId, Response,
+    ServeError, ServerPanicked, PROTOCOL_VERSION,
 };
 
 /// 版を交わす 1 行の長さの上限。これより長い最初の 1 行は、版ではない。
@@ -62,6 +65,8 @@ struct Shared {
     connections: Mutex<Vec<Option<UnixStream>>>,
     /// 受け取りのバッファのうち、接続ごとの取り分を超えた分の合計 (`Limits::shared_request_bytes` まで)。
     borrowed_bytes: AtomicUsize,
+    /// この待ち受けの名前。版を交わす 1 行で名乗る。覚えている `id` は、この名前のあいだだけのもの。
+    instance: InstanceId,
 }
 
 /// 実行係に渡す 1 件。
@@ -121,6 +126,7 @@ where
         stopped_changed: Condvar::new(),
         connections: Mutex::new((0..limits.max_connections).map(|_| None).collect()),
         borrowed_bytes: AtomicUsize::new(0),
+        instance: InstanceId::fresh(),
     });
     // 接続 1 つが同時に持つリクエストは 1 つなので、この長さで足りる (送る側は待たされない)。
     let (jobs, queue) = mpsc::sync_channel::<Job>(limits.max_connections);
@@ -308,47 +314,101 @@ fn encode(message: &impl serde::Serialize) -> Arc<[u8]> {
     text.into()
 }
 
+/// 届いた封筒。形は [`crate::Envelope`] と同じで、依頼は、届いたバイト列のまま持つ
+/// (覚えている依頼と、1 バイトずつ比べるため)。知らない項目があれば、読めない。
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Arrived<'a> {
+    #[serde(default)]
+    id: Option<RequestId>,
+    #[serde(default)]
+    retry: bool,
+    #[serde(borrow)]
+    request: &'a RawValue,
+}
+
 /// 行を依頼として読み解き、実行して、応答の 1 行にする。実行係のスレッドだけが呼ぶ。
 ///
-/// `id` のある依頼は、答えを `recorded` に覚える。同じ `id` がもう 1 度来たら、`handler` を呼ばずに、
+/// `id` のある依頼は、答えを `recorded` に覚える。同じ `id` がもう 1 度来たら、その依頼は実行せずに、
 /// 覚えている応答をそのまま返す。
+///
+/// **送り直しの印 (`retry`) の付いた依頼は、決して実行しない。** 覚えていれば前の応答を返し、覚えていなければ
+/// [`Failure::OutcomeUnknown`] と答える。最初の 1 通がまだ順番を待っている・実行中のときは、実行係が 1 本なので、
+/// 送り直しはそのあとに読まれる (最初の 1 通の応答が返る)。最初の 1 通がまだ実行係に届いていなければ、
+/// 答えは「結果は分からない」で、あとから届いた最初の 1 通が 1 度だけ実行される。
 fn answer<F>(handler: &F, recorded: &mut Recorded, line: &[u8]) -> Arc<[u8]>
 where
     F: Fn(Request) -> Response,
 {
     let bad = |message: String| encode(&Response::Error(Failure::BadRequest { message }));
-    let Envelope { id, request } = match serde_json::from_slice(line) {
-        Ok(envelope) => envelope,
+    let Arrived { id, retry, request } = match serde_json::from_slice(line) {
+        Ok(arrived) => arrived,
+        Err(e) => return bad(e.to_string()),
+    };
+    let raw = request.get().as_bytes();
+    let request: Request = match serde_json::from_slice(raw) {
+        Ok(request) => request,
         Err(e) => return bad(e.to_string()),
     };
     let Some(id) = id else {
+        if retry {
+            return bad(
+                "a retry needs the \"id\" of the request it asks about: nothing was carried out"
+                    .to_owned(),
+            );
+        }
         if request.class() == RequestClass::Read {
-            return encode(&handler(request));
+            return encode(&run(handler, recorded, request));
         }
         return bad(
             "a request that changes something needs an \"id\" next to \"request\" \
-             (a fresh random string; send the same one again to retry): nothing was carried out"
+             (a fresh random string; to ask again after a lost response, send the same id with \"retry\":true): \
+             nothing was carried out"
                 .to_owned(),
         );
     };
-    let print = fnv1a(line);
-    match recorded.find(&id, print) {
+    let mut known = recorded.find(&id, raw);
+    if matches!(known, Some(Known::Response(_))) {
+        // 覚えている応答には、そのときの文書の内容が入っている。画面の操作で文書が替わっていないかを、
+        // 渡す前に確かめる (読むだけ)。替わっていたら、中身は捨てられて、結果だけが残る。
+        run(handler, recorded, Request::Show);
+        known = recorded.find(&id, raw);
+    }
+    match known {
         Some(Known::Response(response)) => response,
-        Some(Known::Dropped { succeeded }) => {
-            encode(&Response::Error(Failure::AlreadyDone { succeeded }))
-        }
+        Some(Known::Outcome(outcome)) => encode(&Response::Error(outcome.already_done())),
         Some(Known::Different) => bad(format!(
             "request id {id} was already used for a different request: nothing was carried out. \
              Use a fresh id for each new request"
         )),
+        None if retry => encode(&Response::Error(Failure::OutcomeUnknown {
+            message: format!(
+                "the app has no record of request id {id} (the first attempt may not have arrived, \
+                 or too many requests were answered since)"
+            ),
+        })),
         None => {
-            let response = handler(request);
-            let succeeded = matches!(response, Response::Ok(_));
+            let reads = request.class() == RequestClass::Read;
+            let response = run(handler, recorded, request);
+            let changed = !reads && matches!(response, Response::Ok(_));
+            let outcome = Outcome::of(&response);
             let response = encode(&response);
-            recorded.insert(id, print, succeeded, &response);
+            recorded.insert(id, raw, changed, outcome, &response);
             response
         }
     }
+}
+
+/// ハンドラーを呼ぶ。答えから、いまの文書を `recorded` に知らせる (替わっていたら、前の文書の応答は捨てられる)。
+fn run<F>(handler: &F, recorded: &mut Recorded, request: Request) -> Response
+where
+    F: Fn(Request) -> Response,
+{
+    let response = handler(request);
+    if let Response::Ok(answer) = &response {
+        recorded.observe(answer.document);
+    }
+    response
 }
 
 fn serve_connection(
@@ -375,6 +435,7 @@ fn serve_connection(
             buffer.consume_line();
             write(&encode(&Greeting::Hello(Hello {
                 protocol: PROTOCOL_VERSION,
+                instance: Some(shared.instance),
             })))?;
             None
         }
@@ -600,7 +661,8 @@ impl<'a> LineBuffer<'a> {
 
 /// 1 行読む。行は `buffer` の先頭に置いたままで、処理し終えたら [`LineBuffer::consume_line`] で取り除く。
 /// `buffer` には次の行の先頭が続くことがあるので、同じ接続では同じものを渡す。
-/// `buffer` が `max + 1` バイトを超えることはない。
+/// 読み足すのは `buffer` が `max + 1` バイトになるまで。前の行と一緒に届いていた分があっても、
+/// 改行が `max` バイトより先にある行は、長すぎる行 (どう届いたかで、上限は変わらない)。
 fn read_line(
     stream: &UnixStream,
     buffer: &mut LineBuffer<'_>,
@@ -610,7 +672,11 @@ fn read_line(
     let mut chunk = [0_u8; 4096];
     loop {
         if let Some(end) = buffer.find_line() {
-            return Ok(Line::Complete(end));
+            return Ok(if end > max {
+                Line::TooLong
+            } else {
+                Line::Complete(end)
+            });
         }
         if buffer.len() > max {
             return Ok(Line::TooLong);
@@ -694,6 +760,7 @@ mod tests {
             stopped_changed: Condvar::new(),
             connections: Mutex::new(Vec::new()),
             borrowed_bytes: AtomicUsize::new(0),
+            instance: InstanceId::fresh(),
         }
     }
 

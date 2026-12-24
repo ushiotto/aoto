@@ -14,7 +14,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{channel, Receiver};
 
-use aoto_app::{execute_on_file, file_document, App, Document, Error};
+use aoto_app::{execute_on_file, file_document, App, Document, Error, ProjectFile};
 use aoto_core::{Command, CommandClass, CommandError, Project, Runtime, Session};
 use aoto_ipc::strategies::{aim, any_request, ANOTHER_DOCUMENT};
 use aoto_ipc::{DocumentId, Expected, Failure, Request, RequestClass, Response};
@@ -1556,4 +1556,51 @@ fn on_a_file_the_document_is_named_after_the_place_and_expectations_are_checked_
         let error = execute_on_file(&a, &expecting(&request, current)).expect_err("needs the app");
         assert!(matches!(error, Error::DocumentNeedsApp), "{error}");
     }
+}
+
+/// レビュー (#84): CLI は、ファイルを読んだあとで、文書の名前のために場所を決め直していた。そのあいだにフォルダのリンクを
+/// 付け替えられると、ファイル A の中身に、ファイル B の名前が付いた。場所を決めるのは 1 度だけで、読むのも、書くのも、
+/// 名前も、その 1 つの場所から。
+#[test]
+fn a_project_file_is_read_written_and_named_from_one_place_resolved_once() {
+    let workspace = Workspace::new("one-place");
+    let (a, b) = (workspace.dir.join("a"), workspace.dir.join("b"));
+    for (dir, bpm) in [(&a, 101.0), (&b, 202.0)] {
+        std::fs::create_dir_all(dir).expect("dir");
+        execute_on_file(&dir.join("p.aoto"), &dispatch(Command::TempoSet { bpm })).expect("create");
+    }
+    let link = workspace.dir.join("link");
+    std::os::unix::fs::symlink(&a, &link).expect("symlink");
+
+    // 場所を決める (リンクは A を指している)。そのあとで、リンクを B に付け替える。
+    let file = ProjectFile::at(&link.join("p.aoto"));
+    std::fs::remove_file(&link).expect("remove");
+    std::os::unix::fs::symlink(&b, &link).expect("symlink");
+
+    // 読むのは A。名前も A のもの (B の名前ではない)。
+    let shown = file.execute(&Request::Show).expect("show");
+    assert_eq!(shown.project.tempo, 101.0);
+    assert_eq!(file.document(), file_document(&a.join("p.aoto")));
+    assert_ne!(file.document(), file_document(&b.join("p.aoto")));
+    assert_eq!(
+        file.path(),
+        std::fs::canonicalize(a.join("p.aoto")).expect("a")
+    );
+    // その名前と revision を前提にした編集は、A に当たる。B は変わらない。
+    let b_before = std::fs::read(b.join("p.aoto")).expect("b");
+    let edit = Request::Dispatch {
+        command: Command::TempoSet { bpm: 111.0 },
+        expected: Expected::seen(file.document(), shown.revision),
+        gesture: None,
+    };
+    assert_eq!(file.execute(&edit).expect("edit").project.tempo, 111.0);
+    assert_eq!(std::fs::read(b.join("p.aoto")).expect("b"), b_before);
+    let a_now = execute_on_file(&a.join("p.aoto"), &Request::Show).expect("show");
+    assert_eq!(a_now.project.tempo, 111.0);
+    // いまのリンクから決め直した場所は B で、名前も B のもの。A で見た名前を前提にした編集は断られる。
+    let relinked = ProjectFile::at(&link.join("p.aoto"));
+    assert_eq!(relinked.document(), file_document(&b.join("p.aoto")));
+    let error = relinked.execute(&edit).expect_err("stale");
+    assert!(error.is_stale(), "{error}");
+    assert_eq!(std::fs::read(b.join("p.aoto")).expect("b"), b_before);
 }

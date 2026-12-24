@@ -167,6 +167,51 @@ impl From<RequestId> for String {
     }
 }
 
+/// 待ち受け 1 回の名前。サーバーが待ち受けを始めるたびに新しく決め、版を交わす 1 行で名乗る ([`crate::Hello::instance`])。
+///
+/// 覚えている `id` ([`RequestId`]) は、この待ち受けのあいだだけのもの。クライアントは、送り直しのためにつなぎ直した相手が
+/// 同じ名前を名乗るときだけ、送り直す ([`crate::call`])。書き方は 16 桁の 16 進。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(try_from = "String", into = "String")]
+pub struct InstanceId(u64);
+
+impl InstanceId {
+    /// 新しい名前。呼ぶたびに別の値になる (プロセスが違っても)。
+    #[must_use]
+    pub fn fresh() -> Self {
+        Self(random())
+    }
+}
+
+impl fmt::Display for InstanceId {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{:016x}", self.0)
+    }
+}
+
+/// [`InstanceId`] として読めない文字列。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+#[error("an instance id is 16 lowercase hexadecimal digits")]
+pub struct InvalidInstanceId;
+
+impl TryFrom<String> for InstanceId {
+    type Error = InvalidInstanceId;
+
+    fn try_from(text: String) -> Result<Self, Self::Error> {
+        let id = u64::from_str_radix(&text, 16).map(Self);
+        // 読めたものは、書き直すと同じ文字列になる (`+1` や大文字は通さない)。
+        id.ok()
+            .filter(|id| id.to_string() == text)
+            .ok_or(InvalidInstanceId)
+    }
+}
+
+impl From<InstanceId> for String {
+    fn from(id: InstanceId) -> Self {
+        id.to_string()
+    }
+}
+
 /// OS の乱数から作る 64 ビット (標準ライブラリがハッシュの鍵に使うもの)。0 にはならない。
 fn random() -> u64 {
     static CALLS: AtomicU64 = AtomicU64::new(0);
@@ -229,6 +274,32 @@ mod tests {
             (0..1000).map(|_| RequestId::fresh()).collect();
         assert_eq!(requests.len(), 1000);
         assert!(documents.iter().all(|id| id.origin != 0));
+        let instances: std::collections::HashSet<InstanceId> =
+            (0..1000).map(|_| InstanceId::fresh()).collect();
+        assert_eq!(instances.len(), 1000);
+    }
+
+    #[test]
+    fn an_instance_id_reads_back_from_what_it_prints_and_nothing_else_is_read() {
+        let id = InstanceId::fresh();
+        assert_eq!(InstanceId::try_from(id.to_string()), Ok(id));
+        assert_eq!(
+            serde_json::to_string(&id).expect("json"),
+            format!("\"{id}\"")
+        );
+        for bad in [
+            "",
+            "0",
+            "+6b0e2ab0b7d0a25",
+            "86B0E2AB0B7D0A25",
+            "86b0e2ab0b7d0a250",
+        ] {
+            assert_eq!(
+                InstanceId::try_from(bad.to_owned()),
+                Err(InvalidInstanceId),
+                "{bad}"
+            );
+        }
     }
 
     #[test]

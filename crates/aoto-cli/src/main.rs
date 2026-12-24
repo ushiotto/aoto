@@ -26,7 +26,18 @@ mod parity;
     about = "aoto DAW command line",
     after_help = "TRACK / SCENE / NOTE は、1 始まりの番号 (show の並び順) か id:<n> (show の \"id\") で指す。\n\
         番号は並びが変わると別のものを指す。id は同じものを指し続け、消えたあとはエラーになる。\n\
-        クリップを指す SCENE には clip:<n> (クリップの id) も書ける。"
+        クリップを指す SCENE には clip:<n> (クリップの id) も書ける。\n\n\
+        show とコマンドの結果の \"document\" は、文書の名前 (--expected-document に書ける)。\n\
+        プロジェクトファイル (--project) の名前が表すのは、ファイルの場所だけ: その場所のファイルが別のプロジェクトに\n\
+        置き換えられたことは、名前からは分からない (--live の名前は、新規・開くのたびに替わる)。\n\n\
+        終了コード:\n  \
+        0  通った。結果の JSON が標準出力に出る\n  \
+        1  通らなかった。何も変わっていない。エラーの JSON が標準エラーに出る\n  \
+        2  コマンドラインの書き方が違う。何も実行していない\n  \
+        3  (--live) 結果が分からない (\"kind\":\"outcome_unknown\")。依頼は送ったが、応答が届く前に接続が切れ、\n     \
+        尋ね直しても分からなかった。実行されたかもしれない。もう 1 度は実行していない。aoto --live show で確かめる\n  \
+        4  (--live) もう実行してある (\"kind\":\"already_done\")。同じ依頼は前に実行済みで、今回は何も実行していない。\n     \
+        標準エラーの \"succeeded\" が、そのとき通ったかどうか。通っていれば \"document\" \"revision\" \"sequence\" も出る"
 )]
 struct Cli {
     /// プロジェクトファイル (なければ空のプロジェクトとして作成)
@@ -196,10 +207,10 @@ fn version_hint(source: &aoto_ipc::SendError) -> String {
              The request may already have been carried out: look at the app before sending it again"
                 .to_owned()
         }
+        // 読むだけの依頼か、依頼を送る前。何かを変える依頼を送ったあとなら、ここではなく「結果は分からない」になる
+        // (`aoto_ipc::call`)。
         SendError::Io(_) | SendError::NoResponse => {
-            ". The request was sent twice with the same id, so it was carried out at most once: \
-             look at the app (`aoto --live show`) before sending it again"
-                .to_owned()
+            ". Nothing was changed. Is the app still running? Try again".to_owned()
         }
         SendError::NoHandshake => String::new(),
     }
@@ -310,6 +321,8 @@ fn run(cli: &Cli) -> Result<String, CliError> {
 fn run_with(cli: &Cli, socket: &Path) -> Result<String, CliError> {
     let request = request(cli, std::io::stdin().lock())?;
     // `source` は、プロジェクトが入っているファイル。
+    // ファイルモードでは、場所を 1 度だけ決める。読むのも、書くのも、文書の名前も、そこから。
+    let file = aoto_app::ProjectFile::at(&cli.project);
     let (shown, source) = if cli.live {
         let answer = run_live(socket, &absolute_paths(request)?)?;
         let shown = Shown {
@@ -320,11 +333,11 @@ fn run_with(cli: &Cli, socket: &Path) -> Result<String, CliError> {
         (shown, answer.path)
     } else {
         let shown = Shown {
-            view: run_file(&cli.project, &request)?,
-            document: aoto_app::file_document(&cli.project),
+            view: run_file(&file, &request)?,
+            document: file.document(),
             sequence: None,
         };
-        (shown, Some(cli.project.clone()))
+        (shown, Some(file.path().to_owned()))
     };
     let view = &shown.view;
     if let Action::Render {
@@ -416,16 +429,17 @@ fn batch_commands(
 }
 
 /// プロジェクトファイルに対して実行する。
-fn run_file(path: &Path, request: &Request) -> Result<ProjectView, CliError> {
-    aoto_app::execute_on_file(path, request).map_err(|error| match (error, request) {
-        (aoto_app::Error::PlaybackNeedsApp, Request::Dispatch { command, .. }) => {
-            CliError::PlaybackNeedsLive {
-                name: subcommand_name(command),
+fn run_file(file: &aoto_app::ProjectFile, request: &Request) -> Result<ProjectView, CliError> {
+    file.execute(request)
+        .map_err(|error| match (error, request) {
+            (aoto_app::Error::PlaybackNeedsApp, Request::Dispatch { command, .. }) => {
+                CliError::PlaybackNeedsLive {
+                    name: subcommand_name(command),
+                }
             }
-        }
-        (aoto_app::Error::DocumentNeedsApp, _) => CliError::NeedsLive,
-        (error, _) => CliError::OnFile(error),
-    })
+            (aoto_app::Error::DocumentNeedsApp, _) => CliError::NeedsLive,
+            (error, _) => CliError::OnFile(error),
+        })
 }
 
 /// コマンドのサブコマンド名 (`clip-launch` など)。
@@ -459,7 +473,8 @@ fn absolute_paths(request: Request) -> Result<Request, CliError> {
 }
 
 /// 起動中のアプリに対して実行する。画面と音にそのまま反映される。
-/// 接続が途中で切れたら、同じ `id` で 1 度だけ送り直す (2 度は実行されない。`aoto_ipc::call`)。
+/// 実行されうるのは、最初に送った 1 通だけ。応答が届く前に接続が切れたら、同じ `id` で 1 度だけ尋ね直し、
+/// それでも分からなければ「結果は分からない」で終わる (`aoto_ipc::call`)。
 fn run_live(socket: &Path, request: &Request) -> Result<Answer, CliError> {
     match aoto_ipc::call(socket, request) {
         Ok(Response::Ok(answer)) => Ok(answer),
@@ -479,12 +494,50 @@ fn emit(mut to: impl Write, line: &str, code: ExitCode) -> ExitCode {
     }
 }
 
+/// 終了コード。`aoto --help` の「終了コード」と同じ。
+const EXIT_FAILED: u8 = 1;
+/// 結果が分からない (`outcome_unknown`)。
+const EXIT_OUTCOME_UNKNOWN: u8 = 3;
+/// もう実行してある (`already_done`)。
+const EXIT_ALREADY_DONE: u8 = 4;
+
+/// 失敗を、標準エラーに書く 1 行 (JSON) と終了コードにする。
+///
+/// どの失敗にも `error` (文)。起動中のアプリが返した断りには `kind` (種類) も付く。「もう実行してある」には、
+/// 分かっていること (`succeeded`、通らなかったならその種類 `failure`、通ったなら `document` / `revision` / `sequence`) が並ぶ。
+fn failure_report(error: &CliError) -> (String, u8) {
+    let mut report = serde_json::Map::new();
+    report.insert("error".to_owned(), error.to_string().into());
+    let mut code = EXIT_FAILED;
+    if let CliError::App(failure) = error {
+        // 断りの JSON は `{"kind": …, ほかの項目}`。文 (`message`) は `error` に入っているので、写さない。
+        let known = serde_json::to_value(failure).unwrap_or_default();
+        for (key, value) in known.as_object().into_iter().flatten() {
+            if key != "message" {
+                report.insert(key.clone(), value.clone());
+            }
+        }
+        code = match failure {
+            aoto_ipc::Failure::OutcomeUnknown { .. } => EXIT_OUTCOME_UNKNOWN,
+            aoto_ipc::Failure::AlreadyDone { .. } => EXIT_ALREADY_DONE,
+            aoto_ipc::Failure::LineTooLong { .. }
+            | aoto_ipc::Failure::BadRequest { .. }
+            | aoto_ipc::Failure::Timeout
+            | aoto_ipc::Failure::Busy
+            | aoto_ipc::Failure::Rejected { .. }
+            | aoto_ipc::Failure::Stale { .. }
+            | aoto_ipc::Failure::ProtocolMismatch { .. } => EXIT_FAILED,
+        };
+    }
+    (serde_json::Value::Object(report).to_string(), code)
+}
+
 fn main() -> ExitCode {
     match run(&Cli::parse()) {
         Ok(json) => emit(std::io::stdout(), &json, ExitCode::SUCCESS),
         Err(error) => {
-            let line = serde_json::json!({ "error": error.to_string() }).to_string();
-            emit(std::io::stderr(), &line, ExitCode::FAILURE)
+            let (line, code) = failure_report(&error);
+            emit(std::io::stderr(), &line, ExitCode::from(code))
         }
     }
 }

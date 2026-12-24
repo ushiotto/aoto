@@ -33,10 +33,10 @@ impl Document {
         Self::first(DocumentId::fresh(), session, None)
     }
 
-    /// プロジェクトファイル `path` を、アプリなしで読んだもの (CLI のファイルモード)。
-    /// どの文書かは、ファイルの場所で決まる ([`file_document`])。
-    pub(crate) fn on_file(path: &Path, session: Session) -> Self {
-        Self::first(file_document(path), session, Some(path.to_owned()))
+    /// プロジェクトファイル `file` を、アプリなしで読んだもの (CLI のファイルモード)。
+    /// どの文書かは、ファイルの場所で決まる ([`ProjectFile::document`])。
+    pub(crate) fn on_file(file: &ProjectFile, session: Session) -> Self {
+        Self::first(file.document(), session, Some(file.path().to_owned()))
     }
 
     fn first(id: DocumentId, session: Session, path: Option<PathBuf>) -> Self {
@@ -184,21 +184,49 @@ impl Document {
     }
 }
 
-/// プロジェクトファイル `path` を、アプリなしで読み書きするとき (CLI のファイルモード) の文書の名前。
+/// アプリなしで読み書きするプロジェクトファイル (CLI のファイルモード) の、場所。
 ///
-/// ファイルの場所から決まる: 同じファイルなら、いつ実行しても同じ名前。別のファイルなら別の名前。
-/// 場所は、フォルダのシンボリックリンクをたどったもので比べる (ファイルがまだなくても決まるよう、たどるのはフォルダまで)。
-///
-/// ファイルの中身が別のプロジェクトに置き換えられたこと (上書きコピーなど) は、名前からは分からない。
-/// 分かるのは、起動中のアプリの文書だけ ([`Document::id`])。
+/// 場所は、作るときに 1 度だけ決める: フォルダのシンボリックリンクをたどったもの (ファイルがまだなくても決まるよう、
+/// たどるのはフォルダまで)。読むのも、書くのも、文書の名前を決めるのも、この 1 つの場所から
+/// (別々に決め直すと、そのあいだにリンクを付け替えられて、あるファイルの中身に別のファイルの名前が付く)。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProjectFile {
+    path: PathBuf,
+}
+
+impl ProjectFile {
+    /// `path` が、いま指している場所。
+    #[must_use]
+    pub fn at(path: &Path) -> Self {
+        let absolute = std::path::absolute(path).unwrap_or_else(|_| path.to_owned());
+        let path = match (absolute.parent(), absolute.file_name()) {
+            (Some(folder), Some(name)) => std::fs::canonicalize(folder)
+                .map(|folder| folder.join(name))
+                .unwrap_or(absolute),
+            _ => absolute,
+        };
+        Self { path }
+    }
+
+    /// 決めた場所。読み書きは、ここに対して行う。
+    #[must_use]
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+
+    /// 文書の名前。場所から決まる: 同じ場所なら、いつ実行しても同じ名前。別の場所なら別の名前。
+    ///
+    /// **名前が表すのは、場所だけ。** その場所のファイルが別のプロジェクトに置き換えられたこと (上書きコピー、
+    /// 別のファイルへのリンクの付け替えなど) は、名前からは分からない。分かるのは、起動中のアプリの文書だけ
+    /// ([`Document::id`])。
+    #[must_use]
+    pub fn document(&self) -> DocumentId {
+        DocumentId::named(self.path.as_os_str().as_encoded_bytes())
+    }
+}
+
+/// プロジェクトファイル `path` の、いまの場所から決まる文書の名前 ([`ProjectFile::document`])。
 #[must_use]
 pub fn file_document(path: &Path) -> DocumentId {
-    let absolute = std::path::absolute(path).unwrap_or_else(|_| path.to_owned());
-    let located = match (absolute.parent(), absolute.file_name()) {
-        (Some(folder), Some(name)) => std::fs::canonicalize(folder)
-            .map(|folder| folder.join(name))
-            .unwrap_or(absolute),
-        _ => absolute,
-    };
-    DocumentId::named(located.as_os_str().as_encoded_bytes())
+    ProjectFile::at(path).document()
 }

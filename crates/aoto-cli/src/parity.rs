@@ -225,6 +225,29 @@ impl LiveApp {
     fn app(&self) -> MutexGuard<'_, App> {
         self.app.lock().expect("lock")
     }
+
+    /// 待ち受けをやめて、同じ場所で始め直す (アプリの状態はそのまま。覚えていた依頼の `id` は、なくなる)。
+    fn listening_again(self) -> Self {
+        let Self {
+            socket,
+            app,
+            _server: server,
+        } = self;
+        server.shutdown().expect("shutdown");
+        let server = aoto_ipc::serve(&socket, {
+            let app = Arc::clone(&app);
+            move |request| {
+                let result = app.lock().expect("lock").execute(&request);
+                aoto_app::response(&result)
+            }
+        })
+        .expect("serve");
+        Self {
+            socket,
+            app,
+            _server: server,
+        }
+    }
 }
 
 /// 文書の操作に出てくる場所の名前: 保存できる 2 つ、開けない中身のもの、フォルダがないもの。
@@ -1088,6 +1111,16 @@ fn through_a_relay_that_loses_responses(
     lost: usize,
     exchange: impl FnOnce(&Path),
 ) {
+    through_a_relay_that_loses_responses_and_then(upstream, lost, &|| {}, exchange);
+}
+
+/// [`through_a_relay_that_loses_responses`] と同じ。応答を捨てるたびに、CLI の側を切る前に `then` を呼ぶ。
+fn through_a_relay_that_loses_responses_and_then(
+    upstream: &Path,
+    lost: usize,
+    then: &(dyn Fn() + Sync),
+    exchange: impl FnOnce(&Path),
+) {
     let workspace = Workspace::new();
     let socket = workspace.dir.join("relay.sock");
     let listener = UnixListener::bind(&socket).expect("bind");
@@ -1112,6 +1145,7 @@ fn through_a_relay_that_loses_responses(
                     let mut reply = String::new();
                     from_app.read_line(&mut reply).expect("reply");
                     if index < lost && line_number == 1 {
+                        then();
                         break;
                     }
                     let _ = (&client).write_all(reply.as_bytes());
@@ -1172,18 +1206,150 @@ fn a_command_whose_response_was_lost_is_resent_and_runs_once() {
             }
         }
     }
-    // 送り直しは 1 度だけ。2 度切れたら、実行されたかもしれないことを言って失敗する (実行は 1 度)。
+    // 尋ね直すのは 1 度だけ。2 度切れたら「結果は分からない」で終わる (実行は 1 度)。
     let (_, _, before) = state(&live);
     through_a_relay_that_loses_responses(&live.socket, 2, |relay| {
         let error = run_with(&cli(&["--live"], &words(&["track-add", "Sub"])), relay)
-            .expect_err("2 度切れた")
-            .to_string();
+            .expect_err("2 度切れた");
+        let (text, code) = failure_report(&error);
+        assert_eq!(code, 3, "{text}");
+        let report: serde_json::Value = serde_json::from_str(&text).expect("json");
+        assert_eq!(report["kind"], "outcome_unknown", "{text}");
+        let message = report["error"].as_str().expect("error");
         assert!(
-            error.contains("carried out at most once") && error.contains("aoto --live show"),
-            "{error}"
+            message.contains("whether it was carried out is unknown")
+                && message.contains("aoto --live show"),
+            "{message}"
         );
     });
     assert_eq!(state(&live).2.sequence, before.sequence + 1);
+}
+
+/// レビュー (#84) の 1: 最初の 1 通が通ったあと、応答が届く前にアプリが待ち受けを始め直すと、覚えていた id はなくなる。
+/// CLI は、始め直したアプリに送り直しを送らず (送れば、もう 1 度実行される)、「結果は分からない」を種類つきで言って、
+/// 終了コード 3 で終わる。
+#[test]
+fn when_the_app_started_listening_again_the_cli_says_the_outcome_is_unknown_and_nothing_runs_twice()
+{
+    let workspace = Workspace::new();
+    let (live, _file) = live_app_with_a_saved_project(&workspace);
+    let socket = live.socket.clone();
+    let app = Arc::clone(&live.app);
+    let live = Mutex::new(Some(live));
+    let view = || app.lock().expect("lock").view();
+    for arguments in [&["track-add", "Sub"][..], &["new"], &["track-remove", "99"]] {
+        let before = view();
+        let again = || {
+            let mut live = live.lock().expect("lock");
+            *live = live.take().map(LiveApp::listening_again);
+        };
+        let mut output = None;
+        through_a_relay_that_loses_responses_and_then(&socket, 1, &again, |relay| {
+            output = Some(run_with(&cli(&["--live"], &words(arguments)), relay));
+        });
+        let error = output.expect("ran").expect_err("結果は分からないはず");
+        let (text, code) = failure_report(&error);
+        assert_eq!(code, 3, "{arguments:?}: {text}");
+        let report: serde_json::Value = serde_json::from_str(&text).expect("json");
+        assert_eq!(report["kind"], "outcome_unknown", "{text}");
+        assert!(
+            report["error"]
+                .as_str()
+                .is_some_and(|error| error.contains("is not the one the request was sent to")),
+            "{text}"
+        );
+        // 実行は、最初の 1 通の 1 度だけ (通らない依頼は、0 度)。
+        let ran = u64::from(arguments != ["track-remove", "99"]);
+        assert_eq!(view().sequence, before.sequence + ran, "{arguments:?}");
+    }
+}
+
+/// 最初の 1 通が通ったあと、応答が届く前に文書が替わると (画面の「新規」)、アプリは応答の中身を捨てていて、
+/// 結果だけを覚えている。CLI は、種類 (`already_done`) と分かっていること (通ったか、文書、revision、通し番号) を
+/// 標準エラーに書いて、終了コード 4 で終わる。
+#[test]
+fn a_result_that_is_no_longer_kept_is_reported_with_its_kind_and_what_is_known() {
+    let workspace = Workspace::new();
+    let (live, _file) = live_app_with_a_saved_project(&workspace);
+    let (_, _, before) = state(&live);
+    let replace = || {
+        let new = Request::New {
+            expected: Expected::NOTHING,
+        };
+        live.app().execute(&new).expect("new");
+    };
+    let mut output = None;
+    through_a_relay_that_loses_responses_and_then(&live.socket, 1, &replace, |relay| {
+        output = Some(run_with(
+            &cli(&["--live"], &words(&["track-add", "Sub"])),
+            relay,
+        ));
+    });
+    let error = output.expect("ran").expect_err("中身は残っていないはず");
+    let (text, code) = failure_report(&error);
+    assert_eq!(code, 4, "{text}");
+    let report: serde_json::Value = serde_json::from_str(&text).expect("json");
+    assert_eq!(
+        report,
+        serde_json::json!({
+            "error": error.to_string(),
+            "kind": "already_done",
+            "succeeded": true,
+            "document": before.document.to_string(),
+            "revision": before.revision.get() + 1,
+            "sequence": before.sequence + 1,
+        }),
+        "{text}"
+    );
+    assert!(
+        error.to_string().contains("nothing was done again"),
+        "{error}"
+    );
+    // 実行は、最初の 1 通と、画面の「新規」だけ。
+    assert_eq!(state(&live).2.sequence, before.sequence + 2);
+
+    // ほかの失敗は、終了コード 1。アプリが返した断りには、種類が付く。
+    let stale = run_with(
+        &cli(&["--live", "--expected-revision", "999"], &words(&["undo"])),
+        &live.socket,
+    )
+    .expect_err("stale");
+    let (text, code) = failure_report(&stale);
+    let report: serde_json::Value = serde_json::from_str(&text).expect("json");
+    assert_eq!(
+        (code, &report["kind"]),
+        (1, &serde_json::json!("stale")),
+        "{text}"
+    );
+    assert_eq!(
+        report.as_object().map(serde_json::Map::len),
+        Some(2),
+        "{text}"
+    );
+    let usage = run_with(&cli(&[], &words(&["new"])), &live.socket).expect_err("needs --live");
+    let (text, code) = failure_report(&usage);
+    assert_eq!(
+        (code, text),
+        (
+            1,
+            serde_json::json!({ "error": usage.to_string() }).to_string()
+        )
+    );
+}
+
+/// `aoto --help` が、終了コードと、ファイルの文書の名前が場所だけを表すことを言う。
+#[test]
+fn the_help_states_the_exit_codes_and_what_a_file_document_id_identifies() {
+    use clap::CommandFactory;
+    let help = Cli::command().render_long_help().to_string();
+    for said in [
+        "終了コード",
+        "3  (--live) 結果が分からない (\"kind\":\"outcome_unknown\")",
+        "4  (--live) もう実行してある (\"kind\":\"already_done\")",
+        "名前が表すのは、ファイルの場所だけ",
+    ] {
+        assert!(help.contains(said), "{said}\n{help}");
+    }
 }
 
 /// `show` が書き出す "document" と "revision" を、そのまま前提に書ける。起動中のアプリでも、プロジェクトファイルでも。
