@@ -27,8 +27,8 @@ pub use project::{
 pub use runtime::{Launch, Playing, Runtime};
 pub use session::{ProjectView, Session, MAX_HISTORY};
 pub use time::{
-    BeatRange, Beats, BlockEvent, BlockEvents, BlockSegment, BlockSplit, Bpm, FrameRange, Grid,
-    LoopRegion, SampleFrame, SampleRate, Seek, TempoChange, TempoClock, TempoMap, TimeError,
-    TimeSignature, MAX_SAMPLE_RATE_HZ, MAX_TIME_SIGNATURE_DENOMINATOR,
+    BeatRange, Beats, BeatsFrom, BlockEvent, BlockEvents, BlockSegment, BlockSplit, Bpm,
+    FrameRange, Grid, LoopRegion, SampleFrame, SampleRate, Seek, TempoChange, TempoClock, TempoMap,
+    TimeError, TimeSignature, MAX_SAMPLE_RATE_HZ, MAX_TIME_SIGNATURE_DENOMINATOR,
     MAX_TIME_SIGNATURE_NUMERATOR, MIN_SAMPLE_RATE_HZ, TICKS_PER_BEAT,
 };

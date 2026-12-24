@@ -1,26 +1,32 @@
 //! いまの音源 (`Engine::render` の中の saw / kick / hat) と、状態を持つ移植 (`synth::legacy`) が
 //! 同じ音を出すことを確かめる。
 //!
-//! 比べるのはテンポが変わらない再生。拍からフレームへの変換は、いまのエンジンと同じ足し込みをここで再現する
-//! (発音するフレーム、その端数、ノートの長さを移植に渡す)。
+//! 比べるのはテンポが変わらない再生。発音するフレームとノートの長さは、エンジンと同じ時計
+//! (`aoto_engine::timeline` のイベント) から求めて移植に渡す。ノートはフレームちょうどで始まるので、端数は 0。
 //!
 //! - saw と kick は、どのノートでも 1 サンプルずつ一致する ([`TOLERANCE`] 以内)。
-//! - hat は、ノートの始まりがフレームの境目に乗らなければ一致する。ただし段差をならしていない矩形波の
-//!   段差がフレームの境目すれすれに来たサンプルは、丸めの向きで符号が変わる ([`HAT_OUTLIERS`] 以内)。
-//! - hat のノートの始まりがフレームの境目に乗ると (120 BPM の 16 分音符など)、いまのエンジンは雑音の番号
-//!   `floor(t * sample_rate)` が丸めの向きで前後に揺れる。状態を持つ発音はフレームを数えるので揺れない。
-//!   このときは 1 サンプルずつは一致せず、ブロックごとの音量だけが一致する ([`HAT_LEVEL_DB`] 以内)。
-//!   エンジンを移植に切り替えると、この場合の hat の音の指紋は変わる。
+//! - hat も、1 サンプルずつ一致する ([`TOLERANCE`] 以内)。例外は、鳴っている hat の矩形波 (6 本のどれか) の段差が
+//!   フレームの頭ちょうどに来たサンプルだけ ([`on_a_square_edge`]): 発音からの経過が、その矩形波の周期の整数倍か
+//!   半整数倍になるフレーム。エンジンは位相を `経過時間 × 周波数` で求め、移植は 1 フレームずつ足し込むので、
+//!   位相がちょうど 0 か 0.5 のところでは、丸めの向きで `位相 < 0.5` の答え (符号) が分かれる。
+//!   ノートがフレームちょうどで始まるので、矩形波の周波数がサンプルレートと整数比になる高さ
+//!   (ノート 60 とそのオクターブ) では、これが周期的に起きる。それ以外のサンプルの違いは、1 つでも落とす。
+//!   エンジンを移植に切り替えると、その高さの hat の音の指紋は、段差ちょうどのサンプルのぶんだけ変わる (#26)。
+//! - hat の音量は、ブロックごとに一致する ([`HAT_LEVEL_DB`] 以内)。
 //!
 //! 落ちたら: `synth::legacy` の定数や式が `lib.rs` とずれている。音を意図して変えたのなら、
 //! 変えたほうに合わせてもう一方も直す。
 
 #![cfg(test)]
 
-use aoto_core::{Command, Generation, Instrument, Launch, Project, Runtime, Session};
-use aoto_engine::synth::legacy::{LegacyHat, LegacyKick, LegacySaw, RELEASE_SECONDS};
+use aoto_core::{
+    Bpm, Command, FrameRange, Generation, Instrument, Launch, Project, Runtime, SampleFrame,
+    SampleRate, Session,
+};
+use aoto_engine::synth::legacy::{LegacyHat, LegacyKick, LegacySaw, HAT_PARTIALS, RELEASE_SECONDS};
 use aoto_engine::synth::noise::white;
 use aoto_engine::synth::{EventQueue, NoteKey, NoteOn, SynthEvent, Voice, VoicePool};
+use aoto_engine::timeline::{EventBuffer, EventKind, Playback, Timeline};
 use aoto_engine::Engine;
 
 const SR: u32 = 48_000;
@@ -28,9 +34,10 @@ const SR: u32 = 48_000;
 /// saw と kick の、1 サンプルあたりの差の上限。出力は 32-bit float (1 の近くで 6e-8 刻み) なので、
 /// その数倍までを同じとみなす。
 const TOLERANCE: f64 = 2e-6;
-/// hat で、矩形波の段差がフレームの境目すれすれに来て符号が変わってよいサンプルの割合。
-const HAT_OUTLIERS: f64 = 1e-4;
-/// hat のノートがフレームの境目に乗るときの、ブロック (2048 フレーム) ごとの RMS の差の上限 (dB)。
+/// 位相 (周期の何倍か) が、0 か 0.5 からこれ以内なら「段差ちょうど」とみなす。足し込みの誤差
+/// (数十万フレームで 1e-10 ほど) より大きく、段差でないフレームがたまたま入るには小さすぎる幅。
+const EDGE_PHASE: f64 = 1e-9;
+/// hat の、ブロック (2048 フレーム) ごとの RMS の差の上限 (dB)。
 const HAT_LEVEL_DB: f64 = 0.5;
 
 /// まだ ID のないノート (pitch、start、length、velocity)。ID はコマンドが振る。
@@ -90,42 +97,40 @@ fn stateless(project: &Project, frames: usize) -> Vec<f64> {
         .collect()
 }
 
-/// いまのエンジンと同じ時計 (拍を浮動小数で足し込む) で、ノートが鳴り始めるフレームを求める。
+/// エンジンと同じ時計 (`aoto_engine::timeline`) で、ノートが鳴り始めるフレームと長さを求める。
 fn note_ons(project: &Project, frames: usize) -> Vec<(u64, SynthEvent)> {
     let clip = project.tracks[0].clips[0].as_ref().expect("clip");
-    let sample_rate = f64::from(SR);
-    let beats_per_sample = project.tempo / 60.0 / sample_rate;
-    let seconds_per_beat = 60.0 / project.tempo;
-    let mut sounding = vec![false; clip.notes.len()];
+    let timeline = Timeline::new(
+        SampleRate::new(SR).expect("rate"),
+        Bpm::new(project.tempo).expect("tempo"),
+    );
+    let playback = Playback::looping(clip);
+    let mut buffer = EventBuffer::new();
     let mut events = Vec::new();
-    let mut beat = 0.0f64;
-    for frame in 0..frames {
-        let pos = beat.rem_euclid(clip.length_beats);
-        for (index, note) in clip.notes.iter().enumerate() {
-            let end = (note.start + note.length).min(clip.length_beats);
-            let inside = pos >= note.start && pos < end;
-            // ループで先頭に戻ると、鳴りっぱなしのノートも頭から鳴り直す。
-            let restarted = inside && sounding[index] && {
-                let previous = (beat - beats_per_sample).rem_euclid(clip.length_beats);
-                previous > pos
+    let mut start = SampleFrame::ZERO;
+    let end = SampleFrame::new(frames as u64);
+    while start < end {
+        let rest = FrameRange::new(start, end).expect("range");
+        start = buffer.fill(&timeline, &playback, rest).end();
+        for event in buffer.events() {
+            let EventKind::On { until } = event.kind else {
+                continue;
             };
-            if inside && (!sounding[index] || restarted) {
-                let key = NoteKey {
-                    channel: 0,
-                    id: u32::try_from(index).expect("index"),
-                };
-                let note = NoteOn {
-                    pitch: f64::from(note.pitch),
-                    velocity: f64::from(note.velocity) / 127.0,
-                    seed: index as u64,
-                    sub_frame: (pos - note.start) * seconds_per_beat * sample_rate,
-                    gate_seconds: Some((end - note.start) * seconds_per_beat),
-                };
-                events.push((frame as u64, SynthEvent::NoteOn { key, note }));
-            }
-            sounding[index] = inside;
+            let note = &clip.notes[event.note];
+            let key = NoteKey {
+                channel: 0,
+                id: u32::try_from(event.note).expect("index"),
+            };
+            let gate = until.frames_since(event.frame).expect("off after on");
+            let note = NoteOn {
+                pitch: f64::from(note.pitch),
+                velocity: f64::from(note.velocity) / 127.0,
+                seed: event.note as u64,
+                sub_frame: 0.0,
+                gate_seconds: Some(gate as f64 / f64::from(SR)),
+            };
+            events.push((event.frame.get(), SynthEvent::NoteOn { key, note }));
         }
-        beat += beats_per_sample;
     }
     events
 }
@@ -206,12 +211,12 @@ const TEMPOS: [f64; 4] = [174.0, 120.0, 97.3, 999.0];
 const CLIP_BEATS: f64 = 4.0;
 
 /// テンポごとに、24 個のノート (和音、5 ms より短いノート、クリップの終わりで切れるノートを含む) を
-/// 2 周半鳴らして比べる。`check` には (いまのエンジンの出力, 移植の出力) が渡る。
+/// 2 周半鳴らして比べる。`check` には (プロジェクト, いまのエンジンの出力, 移植の出力) が渡る。
 fn for_each_case<V: Voice<Params = ()>>(
     instrument: Instrument,
     on_grid: bool,
     make: impl Fn() -> V + Copy,
-    mut check: impl FnMut(f64, &[f64], &[f64]),
+    mut check: impl FnMut(&Project, &[f64], &[f64]),
 ) {
     for (case, tempo) in TEMPOS.into_iter().enumerate() {
         let notes = random_notes(case as u64 + 1, 24, CLIP_BEATS, on_grid);
@@ -220,7 +225,7 @@ fn for_each_case<V: Voice<Params = ()>>(
         let expected = stateless(&project, frames);
         let peak = expected.iter().fold(0.0f64, |m, x| m.max(x.abs()));
         assert!(peak > 0.05, "{instrument:?} at {tempo} BPM is silent");
-        check(tempo, &expected, &stateful(&project, frames, make));
+        check(&project, &expected, &stateful(&project, frames, make));
     }
 }
 
@@ -271,29 +276,76 @@ fn kick_matches_the_stateless_engine_sample_by_sample() {
     }
 }
 
-#[test]
-fn hat_matches_the_stateless_engine_off_the_sample_grid() {
-    let d = difference(Instrument::Hat, false, || LegacyHat::new(f64::from(SR)));
-    println!(
-        "hat off grid: {} of {} samples differ by more than {TOLERANCE:e} (max {:e})",
-        d.over, d.frames, d.max
-    );
-    assert!(
-        (d.over as f64) <= d.frames as f64 * HAT_OUTLIERS,
-        "LegacyHat differs from Engine::render at {} of {} samples",
-        d.over,
-        d.frames
-    );
+/// `frame` が、そこで鳴っている hat のどれかの矩形波の段差ちょうどにあるか: 発音からの経過フレームが、
+/// 6 本の矩形波のどれかの周期の整数倍か半整数倍 (位相が 0 か 0.5) になっている。
+/// `sounding` は (発音のフレーム, 消音のフレーム, ノートの高さ)。
+fn on_a_square_edge(sounding: &[(u64, u64, f64)], frame: u64) -> bool {
+    sounding
+        .iter()
+        .filter(|(on, off, _)| (*on..*off).contains(&frame))
+        .any(|(on, _, pitch)| {
+            let scale = ((pitch - 60.0) / 12.0).exp2();
+            let seconds = (frame - on) as f64 / f64::from(SR);
+            HAT_PARTIALS.iter().any(|partial| {
+                let half_periods = seconds * partial * scale * 2.0;
+                (half_periods - half_periods.round()).abs() <= EDGE_PHASE * 2.0
+            })
+        })
 }
 
 #[test]
-fn hat_keeps_its_level_on_the_sample_grid() {
+fn hat_matches_the_stateless_engine_except_exactly_on_square_edges() {
+    for on_grid in [false, true] {
+        let (mut edges, mut frames, mut max) = (0usize, 0usize, 0.0f64);
+        for_each_case(
+            Instrument::Hat,
+            on_grid,
+            || LegacyHat::new(f64::from(SR)),
+            |project, expected, actual| {
+                let sounding: Vec<(u64, u64, f64)> = note_ons(project, expected.len())
+                    .into_iter()
+                    .map(|(frame, event)| {
+                        let SynthEvent::NoteOn { note, .. } = event else {
+                            panic!("note_ons は発音だけを返す");
+                        };
+                        let gate = note.gate_seconds.expect("gate") * f64::from(SR);
+                        (frame, frame + whole(gate.round()) as u64, note.pitch)
+                    })
+                    .collect();
+                for (frame, (x, y)) in (0u64..).zip(expected.iter().zip(actual)) {
+                    let diff = (x - y).abs();
+                    if diff <= TOLERANCE {
+                        continue;
+                    }
+                    assert!(
+                        on_a_square_edge(&sounding, frame),
+                        "LegacyHat differs from Engine::render by {diff:e} at frame {frame} \
+                         ({} BPM, on_grid={on_grid}), which is not on a square-wave edge of any sounding note. \
+                         Only frames where a partial's phase is exactly 0 or 0.5 may differ (the sign tie); \
+                         fix synth::legacy or lib.rs so they agree again instead of widening this test",
+                        project.tempo
+                    );
+                    edges += 1;
+                    max = max.max(diff);
+                }
+                frames += expected.len();
+            },
+        );
+        println!(
+            "hat on_grid={on_grid}: {edges} of {frames} samples differ, all exactly on a square edge (max {max:e})"
+        );
+    }
+}
+
+#[test]
+fn hat_keeps_its_level() {
     let mut worst = 0.0f64;
     for_each_case(
         Instrument::Hat,
         true,
         || LegacyHat::new(f64::from(SR)),
-        |tempo, expected, actual| {
+        |project, expected, actual| {
+            let tempo = project.tempo;
             for (block, (x, y)) in block_rms(expected)
                 .iter()
                 .zip(block_rms(actual))

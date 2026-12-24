@@ -39,6 +39,8 @@ fn time_conversions_never_allocate() {
     };
     let signature = TimeSignature::new(7, 8).expect("7/8");
 
+    let mut live = clock.clone();
+
     let fired = assert_no_alloc(|| {
         let mut fired = 0usize;
         // ループの中を、ループより長いブロックで何度も折り返しながら進む。
@@ -69,6 +71,13 @@ fn time_conversions_never_allocate() {
             assert!(map.bpm_at(clock.beats_at(playhead)) >= bpm(100.0));
         }
         assert!(!FrameRange::block(playhead, 512).is_empty());
+        // テンポの付け替えと、続いたフレームの拍。
+        for step in 1..=200u64 {
+            let at = SampleFrame::new(step * 128);
+            live.retempo(at, bpm(if step % 2 == 0 { 120.0 } else { 121.0 }));
+            fired += live.beats_from(at).take(128).count();
+            assert!(live.frames_since(Beats::ZERO, at) > 0);
+        }
         fired
     });
     assert!(fired > 0);
