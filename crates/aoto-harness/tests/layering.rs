@@ -28,7 +28,7 @@ const ALLOWED: &[(&str, &[&str])] = &[
     ),
     (
         "aoto-ipc",
-        &["aoto-core", "serde", "serde_json", "thiserror"],
+        &["aoto-core", "serde", "serde_json", "thiserror", "ts-rs"],
     ),
     (
         "aoto-cli",

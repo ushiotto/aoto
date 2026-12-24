@@ -181,9 +181,9 @@ fn absolute(path: &Path) -> Result<PathBuf, CliError> {
     std::path::absolute(path).map_err(CliError::io(path))
 }
 
-/// 起動中のアプリに対して実行する。画面と音にそのまま反映される。
-fn run_live(action: &Action) -> Result<Project, CliError> {
-    let request = match action {
+/// 起動中のアプリに送る依頼。
+fn live_request(action: &Action) -> Result<Request, CliError> {
+    Ok(match action {
         Action::Command(command) => Request::Dispatch {
             command: command.clone(),
         },
@@ -195,7 +195,12 @@ fn run_live(action: &Action) -> Result<Project, CliError> {
         Action::Save { path } => Request::Save {
             path: path.as_deref().map(absolute).transpose()?,
         },
-    };
+    })
+}
+
+/// 起動中のアプリに対して実行する。画面と音にそのまま反映される。
+fn run_live(action: &Action) -> Result<Project, CliError> {
+    let request = live_request(action)?;
     let path = aoto_ipc::socket_path();
     match aoto_ipc::send(&path, &request) {
         Ok(Response::Ok(project)) => Ok(project),
@@ -263,6 +268,79 @@ mod tests {
             })
         );
         assert_eq!(parse(&["undo"]), Action::Command(Command::Undo));
+    }
+
+    /// ターミナルに貼り付けたときと同じように、シェル (`sh`) に行を語へ分けさせる。
+    fn shell_words(line: &str) -> Vec<String> {
+        let output = std::process::Command::new("sh")
+            .args(["-c", &format!("printf '%s\\0' {line}")])
+            .output()
+            .expect("run sh");
+        assert!(output.status.success(), "sh could not read: {line}");
+        String::from_utf8(output.stdout)
+            .expect("utf-8")
+            .split_terminator('\0')
+            .map(str::to_owned)
+            .collect()
+    }
+
+    /// 画面の下に出る行 (apps/desktop/src/logic/cli.ts が作る) を、そのまま実行したときにアプリへ届く依頼。
+    fn request_from_line(line: &str) -> Request {
+        let words = shell_words(line);
+        assert_eq!(
+            words.first().map(String::as_str),
+            Some("aoto"),
+            "`aoto` で始まっていません: {line}"
+        );
+        let cli = Cli::try_parse_from(&words).unwrap_or_else(|error| {
+            panic!(
+                "画面に出る行を CLI が読めません: {line}\n{error}\n\
+                 apps/desktop/src/logic/cli.ts の POSITIONALS (引数の並び) を \
+                 crates/aoto-core/src/command.rs の項目の順に合わせ、\
+                 apps/desktop で `npx vitest run -u src/logic/cli.test.ts` を実行してください。"
+            )
+        });
+        assert!(
+            cli.live,
+            "--live がありません (プロジェクトファイルを書き換えてしまいます): {line}"
+        );
+        live_request(&cli.action).expect("request")
+    }
+
+    #[test]
+    fn every_line_the_gui_shows_reproduces_its_request() {
+        const FIX: &str = "apps/desktop/src/logic/cli.ts (行を作る関数) を直すか、\
+            apps/desktop/src/logic/cli.test.ts の EXAMPLES に例を足して、\
+            apps/desktop で `npx vitest run -u src/logic/cli.test.ts` を実行してください \
+            (crates/aoto-cli/fixtures/gui-cli-lines.json が書き直されます)。";
+        let entries: Vec<serde_json::Value> =
+            serde_json::from_str(include_str!("../fixtures/gui-cli-lines.json")).expect("fixture");
+        let mut seen = std::collections::BTreeSet::new();
+        for entry in entries {
+            let line = entry["line"].as_str().expect("line");
+            let request: Request = serde_json::from_value(entry["request"].clone())
+                .unwrap_or_else(|error| panic!("{line}: 依頼として読めません: {error}\n{FIX}"));
+            assert_eq!(
+                request_from_line(line),
+                request,
+                "画面に出る行を実行しても、画面の操作と同じ依頼になりません: {line}\n{FIX}"
+            );
+            let name = match &entry["request"]["command"]["type"] {
+                serde_json::Value::String(kind) => kind.replace('_', "-"),
+                _ => entry["request"]["op"].as_str().expect("op").to_owned(),
+            };
+            seen.insert(name);
+        }
+        // render は画面に無い (書き出すだけで、アプリの状態を変えない)。
+        let missing: Vec<String> = Cli::command()
+            .get_subcommands()
+            .map(|sub| sub.get_name().to_owned())
+            .filter(|name| name != "render" && !seen.contains(name))
+            .collect();
+        assert!(
+            missing.is_empty(),
+            "画面に出る行の例が無いサブコマンドがあります: {missing:?}\n{FIX}"
+        );
     }
 
     #[test]

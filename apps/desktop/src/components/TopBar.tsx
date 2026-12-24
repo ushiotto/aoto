@@ -1,8 +1,7 @@
-import type { View } from "../api";
 import { fileName } from "../logic/cli";
 import type { FileAction } from "../logic/session";
 import { addScene, addTrack, formatTempo, REDO, stepTempo, UNDO } from "../logic/trackCommands";
-import type { Command } from "../types";
+import type { Command, View } from "../types";
 
 interface Props {
   view: View;

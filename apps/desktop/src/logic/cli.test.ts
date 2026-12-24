@@ -1,23 +1,115 @@
 import { expect, test } from "vitest";
+import { commandVariants } from "../test/sources";
+import type { Command, Request } from "../types";
 import { fileName, requestToCli, toCli } from "./cli";
 
-test("command becomes the equivalent CLI line", () => {
-  expect(toCli({ type: "clip_launch", track: 2, scene: 3 })).toBe("aoto clip-launch 2 3");
-  expect(toCli({ type: "undo" })).toBe("aoto undo");
+/**
+ * 画面の下に出る行の例。Command の variant と、enum の値を 1 つ残らず含める。
+ * ここから作った行は crates/aoto-cli/fixtures/gui-cli-lines.json に書き出され、
+ * crates/aoto-cli のテストが実際の CLI で読んで、同じ依頼に戻ることを確かめる。
+ */
+const COMMANDS: Command[] = [
+  { type: "track_add", name: "Bass" },
+  { type: "track_add", name: "Sub Bass" },
+  { type: "track_add", name: "" },
+  { type: "track_add", name: "--live" },
+  { type: "track_add", name: "it's $HOME `x` \\ * ; #1" },
+  { type: "track_remove", track: 2 },
+  { type: "track_rename", track: 3, name: "-12 dB キック" },
+  { type: "track_set_gain", track: 1, db: 3 },
+  { type: "track_set_gain", track: 2, db: -6.5 },
+  { type: "track_set_drive", track: 1, db: 24.25 },
+  { type: "track_set_instrument", track: 1, instrument: "saw" },
+  { type: "track_set_instrument", track: 2, instrument: "kick" },
+  { type: "track_set_instrument", track: 3, instrument: "hat" },
+  { type: "track_set_distortion", track: 1, distortion: "fold" },
+  { type: "track_set_distortion", track: 2, distortion: "clip" },
+  { type: "track_set_crush_bits", track: 4, bits: 6 },
+  { type: "track_set_crush_rate", track: 4, hz: 8000 },
+  { type: "track_set_filter", track: 1, filter: "off" },
+  { type: "track_set_filter", track: 2, filter: "lowpass" },
+  { type: "track_set_filter", track: 3, filter: "highpass" },
+  { type: "track_set_filter", track: 4, filter: "bandpass" },
+  { type: "track_set_cutoff", track: 5, hz: 440.5 },
+  { type: "track_set_resonance", track: 5, amount: 0.75 },
+  { type: "track_stop", track: 6 },
+  { type: "scene_add", name: "Drop 2" },
+  { type: "scene_launch", scene: 7 },
+  { type: "clip_set", track: 1, scene: 2, name: "Clip 2" },
+  { type: "clip_clear", track: 3, scene: 4 },
+  { type: "clip_set_length", track: 5, scene: 6, beats: 7.5 },
+  { type: "note_add", track: 1, scene: 2, pitch: 41, start: 0.25, length: 1.5, velocity: 96 },
+  { type: "note_remove", track: 1, scene: 2, note: 3 },
+  { type: "note_move", track: 1, scene: 2, note: 3, pitch: 60, start: 3.75 },
+  { type: "note_set_length", track: 4, scene: 5, note: 6, length: 0.125 },
+  { type: "note_set_velocity", track: 7, scene: 8, note: 9, velocity: 127 },
+  { type: "notes_clear", track: 2, scene: 1 },
+  { type: "clip_launch", track: 2, scene: 3 },
+  { type: "tempo_set", bpm: 174.5 },
+  { type: "undo" },
+  { type: "redo" },
+];
+
+const EXAMPLES: Request[] = [
+  { op: "show" },
+  { op: "new" },
+  { op: "open", path: "/Users/me/song.aoto" },
+  { op: "open", path: '/Users/me/my song\'s "final" mix.aoto' },
+  { op: "save", path: null },
+  { op: "save", path: "/tmp/-draft/ベース.aoto" },
+  ...COMMANDS.map((command): Request => ({ op: "dispatch", command })),
+];
+
+const lines = EXAMPLES.map((request) => ({ request, line: requestToCli(request) }));
+
+test("every Command has an example line", () => {
+  const shown = new Set<string>(COMMANDS.map((command) => command.type));
+  const missing = commandVariants().filter((variant) => !shown.has(variant));
+  expect(
+    missing,
+    `例の無い Command があります: ${missing.join(", ")}。この上の EXAMPLES に 1 つ足してください。`,
+  ).toEqual([]);
 });
 
-test("names with spaces are quoted", () => {
-  expect(toCli({ type: "track_add", name: "Sub Bass" })).toBe("aoto track-add 'Sub Bass'");
+test("the lines the GUI shows are the ones the real CLI is tested against", async () => {
+  await expect(
+    `${JSON.stringify(lines, null, 2)}\n`,
+    [
+      "画面に出る CLI の行が、crates/aoto-cli/fixtures/gui-cli-lines.json (実際の CLI で読めることを確かめた行) と違います。",
+      "意図した変更なら `npx vitest run -u src/logic/cli.test.ts` で書き直し、`cargo test -p aoto-cli` が通ることを確かめてコミットしてください。",
+    ].join("\n"),
+  ).toMatchFileSnapshot("../../../../crates/aoto-cli/fixtures/gui-cli-lines.json");
+});
+
+test("every line runs against the running app", () => {
+  for (const { line } of lines) expect(line).toMatch(/^aoto --live [a-z-]+( |$)/u);
+});
+
+test("arguments follow the order of the CLI, not of the object", () => {
+  expect(toCli({ scene: 3, type: "clip_launch", track: 2 })).toBe("aoto --live clip-launch 2 3");
+  expect(toCli({ type: "undo" })).toBe("aoto --live undo");
+});
+
+test("words the shell would split or expand are quoted", () => {
+  expect(toCli({ type: "track_add", name: "Sub Bass" })).toBe("aoto --live track-add 'Sub Bass'");
+  expect(toCli({ type: "track_add", name: "it's" })).toBe("aoto --live track-add 'it'\\''s'");
+  expect(toCli({ type: "track_add", name: "" })).toBe("aoto --live track-add ''");
+});
+
+test("arguments starting with - are kept from being read as options", () => {
+  expect(toCli({ type: "track_set_gain", track: 1, db: -6.5 })).toBe("aoto --live track-set-gain -- 1 -6.5");
+  expect(toCli({ type: "track_add", name: "--live" })).toBe("aoto --live track-add -- --live");
 });
 
 test("file actions become live CLI lines", () => {
+  expect(requestToCli({ op: "show" })).toBe("aoto --live show");
   expect(requestToCli({ op: "new" })).toBe("aoto --live new");
   expect(requestToCli({ op: "save", path: null })).toBe("aoto --live save");
   expect(requestToCli({ op: "open", path: "/Users/me/song.aoto" })).toBe("aoto --live open /Users/me/song.aoto");
   expect(requestToCli({ op: "save", path: "/Users/me/my song.aoto" })).toBe(
     "aoto --live save '/Users/me/my song.aoto'",
   );
-  expect(requestToCli({ op: "dispatch", command: { type: "undo" } })).toBe("aoto undo");
+  expect(requestToCli({ op: "dispatch", command: { type: "undo" } })).toBe("aoto --live undo");
 });
 
 test("file name is the last part of the path", () => {

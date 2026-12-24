@@ -15,7 +15,7 @@ import { useViewSync } from "./useViewSync";
 import { useWindowKeydown } from "./useWindowKeydown";
 
 export interface Session extends SessionState {
-  /** プロジェクトを変える唯一の経路。CLI の `aoto <コマンド>` と同じ操作。 */
+  /** プロジェクトを変える唯一の経路。CLI の `aoto --live <コマンド>` と同じ操作。 */
   run: (command: Command) => void;
   /** 新規・開く・保存。CLI の `aoto --live new / open / save` と同じ操作。 */
   runFile: (action: FileAction) => void;
@@ -34,7 +34,7 @@ export function useSession(): Session {
       emit({ kind: "loaded", view });
     },
     onLoadFailed: (error) => {
-      emit({ kind: "failed", line: "aoto show", error: String(error) });
+      emit({ kind: "failed", line: requestToCli({ op: "show" }), error: String(error) });
     },
     onExternal: ({ view, request }) => {
       emit({ kind: "external", view, request });

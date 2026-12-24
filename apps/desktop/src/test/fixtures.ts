@@ -1,6 +1,5 @@
 // テスト用のプロジェクト。必要なところだけ上書きして使う。
-import type { View } from "../api";
-import type { Clip, Note, Project, Track } from "../types";
+import type { Clip, Note, Project, Track, View } from "../types";
 
 export function note(overrides: Partial<Note> = {}): Note {
   return { pitch: 48, start: 1, length: 0.25, velocity: 100, ...overrides };

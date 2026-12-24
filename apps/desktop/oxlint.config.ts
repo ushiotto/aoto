@@ -17,7 +17,7 @@ const TAURI: RestrictedImport = {
 const BINDINGS: RestrictedImport = {
   group: ["**/bindings/**"],
   message:
-    "src/bindings/ は Rust から生成される (scripts/gen-types.sh)。直接 import せず、src/types.ts から import する。足りない型は src/types.ts に再 export を足す。",
+    "src/bindings/ は Rust から生成される (scripts/gen-types.sh)。直接 import せず、src/types.ts から import する (生成された型はすべてそこから出ている)。",
 };
 
 const API_VALUES: RestrictedImport = {

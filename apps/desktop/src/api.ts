@@ -1,26 +1,14 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { ask, open, save } from "@tauri-apps/plugin-dialog";
-import type { Command, Project } from "./types";
-
-/** 画面が描くのに必要なものすべて。 */
-export interface View {
-  project: Project;
-  /** 開いているファイル。まだ保存していなければ null。 */
-  path: string | null;
-  /** 保存していない変更があるか。 */
-  dirty: boolean;
-}
+import type { Command, ExternalChange, Request, View } from "./types";
 
 /** 新規・開く・保存。CLI (`aoto --live new / open / save`) が送るものと同じ形。 */
-export type FileRequest = { op: "new" } | { op: "open"; path: string } | { op: "save"; path: string | null };
-
-/** 画面の外 (CLI) から来た操作。 */
-export type ExternalRequest = FileRequest | { op: "dispatch"; command: Command };
+export type FileRequest = Exclude<Request, { op: "show" | "dispatch" }>;
 
 /** CLI など、画面の外から来た変更を受け取る。戻り値は購読解除の関数。 */
-export function onExternalChange(handler: (change: { view: View; request: ExternalRequest }) => void) {
-  const unlisten = listen<{ view: View; request: ExternalRequest }>("external_change", (e) => {
+export function onExternalChange(handler: (change: ExternalChange) => void) {
+  const unlisten = listen<ExternalChange>("external_change", (e) => {
     handler(e.payload);
   });
   const stop = async () => {

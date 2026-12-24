@@ -1,6 +1,6 @@
 // 画面全体の状態と、その移り変わり。React にも Tauri にも依存しない。
-import type { ExternalRequest, FileRequest, View } from "../api";
-import type { Command, Track } from "../types";
+import type { FileRequest } from "../api";
+import type { Command, Request, Track, View } from "../types";
 import { requestToCli } from "./cli";
 
 /** クリップの位置 (番号は 1 始まり)。 */
@@ -24,18 +24,22 @@ export interface SessionState {
   selected: ClipAt | null;
 }
 
-export const INITIAL_SESSION: SessionState = { view: null, last: { line: "aoto show" }, selected: null };
+export const INITIAL_SESSION: SessionState = {
+  view: null,
+  last: { line: requestToCli({ op: "show" }) },
+  selected: null,
+};
 
 export type SessionEvent =
   | { kind: "loaded"; view: View }
   | { kind: "ran"; line: string; view: View }
   | { kind: "failed"; line: string; error: string }
-  | { kind: "external"; view: View; request: ExternalRequest }
+  | { kind: "external"; view: View; request: Request }
   | { kind: "file_done"; view: View; request: FileRequest }
   | { kind: "selected"; at: ClipAt };
 
 /** 別のプロジェクトに替わる操作か。替わったら、開いていたクリップは閉じる。 */
-const replacesProject = (request: ExternalRequest) => request.op === "new" || request.op === "open";
+const replacesProject = (request: Request) => request.op === "new" || request.op === "open";
 
 export function sessionReducer(state: SessionState, event: SessionEvent): SessionState {
   switch (event.kind) {
