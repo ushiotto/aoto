@@ -7,8 +7,8 @@
 
 use std::time::{Duration, Instant};
 
-use aoto_core::{Generation, SampleFrame, Session};
-use aoto_engine::plan::RenderPlan;
+use aoto_core::{Command, Generation, SampleFrame, Session};
+use aoto_engine::plan::{Planner, RenderPlan};
 use aoto_engine::Engine;
 use serde::{Deserialize, Serialize};
 
@@ -18,12 +18,14 @@ pub const SAMPLE_RATE: u32 = 48_000;
 /// 計測するブロックの大きさ (フレーム)。小さいほど締め切りが近い。
 pub const BLOCK_SIZES: [usize; 2] = [128, 512];
 /// 結果の形を変えたら上げる。基準値 (`docs/perf-baseline.md`) は `scripts/bench.sh --update` で作り直す。
-pub const SCHEMA: u32 = 2;
+pub const SCHEMA: u32 = 3;
 
 /// 基準と比べて「落ちた」とみなす境。同じ機種で繰り返し測ったときの揺れより外側に置いてある。
 pub const MIN_REALTIME_RATIO: f64 = 0.8;
 pub const MAX_WORST_BLOCK_RATIO: f64 = 1.5;
 pub const MAX_RSS_RATIO: f64 = 1.2;
+/// 計画を作る時間 (中央値) が、基準の何倍を超えたら落ちたとみなすか。
+pub const MAX_BUILD_RATIO: f64 = 1.5;
 
 const BUSY: &str = "all_tracks_busy";
 const WORST: &str = "all_notes_sounding";
@@ -140,6 +142,125 @@ pub fn plan(name: &str, mode: Mode) -> Plan {
     }
 }
 
+/// 計画 (`RenderPlan`) を作る時間を測る例。アプリでは、編集が通るたびに、`App` の `Mutex` を持ったまま作る
+/// (そのあいだ、画面と CLI からのほかの依頼は待つ)。どれも、上限の数のトラックで上限の数のノートが
+/// ばらばらの順に散らばるプロジェクト ([`projects::all_notes_scattered`])。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Build {
+    /// いちから作る (ファイルを開いた直後、シーンを起動した直後)。ノートの長さは 0.0008 拍。
+    Fresh,
+    /// 音量を動かす: クリップは変わっていないので、索引は使い回す (全ノートを比べるだけ)。
+    GainEdit,
+    /// テンポを 120 と 180 BPM のあいだで行き来する。ノートの長さは 0.00005 拍で、120 BPM では 1 フレームより長く、
+    /// 180 BPM では短い。索引の分かれ方が変わるので、鳴っているクリップの索引をすべて作り直す。
+    TempoAlternating,
+}
+
+impl Build {
+    pub const ALL: [Self; 3] = [Self::Fresh, Self::GainEdit, Self::TempoAlternating];
+
+    #[must_use]
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Fresh => "plan_scattered_fresh",
+            Self::GainEdit => "plan_scattered_gain_edit",
+            Self::TempoAlternating => "plan_tempo_alternating",
+        }
+    }
+
+    const fn note_length(self) -> f64 {
+        match self {
+            Self::Fresh | Self::GainEdit => 0.000_8,
+            Self::TempoAlternating => 0.000_05,
+        }
+    }
+
+    /// `round` 回めに計画を作る前の編集。`None` なら、編集せずに、いちから作る。
+    fn edit(self, round: usize) -> Option<Command> {
+        let odd = round % 2 == 1;
+        match self {
+            Self::Fresh => None,
+            Self::GainEdit => Some(Command::TrackSetGain {
+                track: 1.into(),
+                db: if odd { -48.0 } else { -47.0 },
+            }),
+            Self::TempoAlternating => Some(Command::TempoSet {
+                bpm: if odd { 120.0 } else { 180.0 },
+            }),
+        }
+    }
+}
+
+/// 計画を作る時間の計測 1 つ。
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct BuildReport {
+    pub name: String,
+    pub tracks: usize,
+    /// 鳴っているクリップのノート数の合計。
+    pub notes: usize,
+    /// 測った回数。
+    pub runs: usize,
+    /// `Planner::plan` 1 回の時間の中央値。編集そのもの (`Session::dispatch`) と、前の計画の解放は含まない。
+    pub median_us: f64,
+    pub worst_us: f64,
+}
+
+impl BuildReport {
+    /// 測り直した結果 `again` と比べ、項目ごとに良いほうを残す ([`CaseReport::keep_best`] と同じ考え方)。
+    pub fn keep_best(&mut self, again: &Self) {
+        self.median_us = self.median_us.min(again.median_us);
+        self.worst_us = self.worst_us.min(again.worst_us);
+    }
+}
+
+/// 計画を作る時間を測る。
+///
+/// # Errors
+///
+/// プロジェクトを組み立てられなかったとき、編集が通らなかったとき。
+pub fn measure_build(build: Build, mode: Mode) -> Result<BuildReport, BuildError> {
+    let runs = match mode {
+        Mode::Full => 21,
+        Mode::Smoke => 2,
+    };
+    let mut session = projects::all_notes_scattered(build.note_length())?;
+    let mut planner = Planner::new(SAMPLE_RATE);
+    // 編集のあとで作る例は、前の計画がある状態から測る。
+    let mut previous = build
+        .edit(0)
+        .map(|_| planner.plan(Generation::FIRST, session.project(), session.runtime()));
+    let mut times = Vec::with_capacity(runs);
+    for round in 0..runs {
+        match build.edit(round) {
+            Some(command) => session
+                .dispatch(&command)
+                .map_err(|source| BuildError::Command { command, source })?,
+            None => planner = Planner::new(SAMPLE_RATE),
+        }
+        let start = Instant::now();
+        let plan = planner.plan(Generation::FIRST, session.project(), session.runtime());
+        times.push(micros(start.elapsed()));
+        // 前の計画の解放は、測らない (アプリでは、音声スレッドが手放したあとで、制御側が別に解放する)。
+        previous = Some(plan);
+    }
+    drop(previous);
+    let project = session.project();
+    let playing = project
+        .tracks
+        .iter()
+        .filter_map(|track| session.runtime().playing_clip(track));
+    let notes = playing.map(|clip| clip.notes.len()).sum();
+    let run = summarize(&mut times);
+    Ok(BuildReport {
+        name: build.name().to_owned(),
+        tracks: project.tracks.len(),
+        notes,
+        runs,
+        median_us: rounded(run.median),
+        worst_us: rounded(run.worst),
+    })
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Report {
     pub schema: u32,
@@ -150,6 +271,8 @@ pub struct Report {
     pub os: String,
     pub sample_rate: u32,
     pub cases: Vec<CaseReport>,
+    /// 計画を作る時間 ([`Build`])。
+    pub builds: Vec<BuildReport>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -438,6 +561,8 @@ pub struct Comparison {
     pub regressions: Vec<String>,
     /// 落ちた項目があるプロジェクトの名前。
     pub regressed_cases: Vec<String>,
+    /// 計画を作る時間が落ちた例の名前。
+    pub regressed_builds: Vec<String>,
     /// 基準にないプロジェクト。
     pub missing: Vec<String>,
 }
@@ -448,6 +573,7 @@ pub fn compare(baseline: &Report, current: &Report) -> Comparison {
         rows: Vec::new(),
         regressions: Vec::new(),
         regressed_cases: Vec::new(),
+        regressed_builds: Vec::new(),
         missing: Vec::new(),
     };
     for case in &current.cases {
@@ -512,6 +638,24 @@ pub fn compare(baseline: &Report, current: &Report) -> Comparison {
             result.regressed_cases.push(case.name.clone());
         }
     }
+    for build in &current.builds {
+        let Some(old) = baseline.builds.iter().find(|old| old.name == build.name) else {
+            result.missing.push(build.name.clone());
+            continue;
+        };
+        let row = format!(
+            "{}: 計画を作る時間 (median) {} -> {} us ({})",
+            build.name,
+            old.median_us,
+            build.median_us,
+            percent(old.median_us, build.median_us)
+        );
+        if build.median_us > old.median_us * MAX_BUILD_RATIO {
+            result.regressions.push(row.clone());
+            result.regressed_builds.push(build.name.clone());
+        }
+        result.rows.push(row);
+    }
     result
 }
 
@@ -539,7 +683,7 @@ pub fn comparison_text(baseline: &Report, current: &Report, source: &str) -> Str
     }
     let thresholds = format!(
         "realtime factor が基準の {MIN_REALTIME_RATIO} 倍未満、worst block が {MAX_WORST_BLOCK_RATIO} 倍超、\
-         peak RSS が {MAX_RSS_RATIO} 倍超、または締め切りに間に合わなくなった"
+         peak RSS が {MAX_RSS_RATIO} 倍超、計画を作る時間が {MAX_BUILD_RATIO} 倍超、または締め切りに間に合わなくなった"
     );
     if comparison.regressions.is_empty() {
         lines.push(format!(
@@ -558,7 +702,8 @@ pub fn comparison_text(baseline: &Report, current: &Report, source: &str) -> Str
         );
         lines.push(
             "  測り直しても同じでした。ほかの重い処理 (ビルド、テスト) が動いていないなら、いまの変更が原因です。\
-             変更の前 (main) でも測って確かめ、Engine::render とそこから呼ぶ関数を直してください。\n  \
+             変更の前 (main) でも測って確かめ、Engine::render とそこから呼ぶ関数 (計画を作る時間なら \
+             aoto-engine/src/plan.rs の Planner::plan と ClipPlan::new) を直してください。\n  \
              意図した変化 (機能を足して重くなった) なら、scripts/bench.sh --update で docs/perf-baseline.md を\
              作り直し、PR の「検証」に前後の数値と理由を書いてください"
                 .to_owned(),
@@ -610,6 +755,16 @@ pub fn baseline_markdown(report: &Report) -> Result<String, serde_json::Error> {
             }
         }
     }
+    let builds: Vec<String> = report
+        .builds
+        .iter()
+        .map(|build| {
+            format!(
+                "| `{}` | {} | {} | {} | {} | {} |\n",
+                build.name, build.tracks, build.notes, build.runs, build.median_us, build.worst_us
+            )
+        })
+        .collect();
     let late = if late.is_empty() {
         "なし。\n".to_owned()
     } else {
@@ -660,6 +815,7 @@ pub fn baseline_markdown(report: &Report) -> Result<String, serde_json::Error> {
          - worst が基準の {MAX_WORST_BLOCK_RATIO} 倍超\n\
          - peak RSS が基準の {MAX_RSS_RATIO} 倍超\n\
          - 基準では締め切りに間に合っていたものが、間に合わなくなった\n\
+         - 計画を作る時間 (median) が基準の {MAX_BUILD_RATIO} 倍超\n\
          \n\
          CI では比べない。CI のマシンは回ごとに速さが違い、時間で落とすと理由のない失敗になる。\n\
          CI (macOS のジョブ) は `scripts/check.sh bench` で、計測が動くことだけを確かめる。\n\
@@ -675,6 +831,22 @@ pub fn baseline_markdown(report: &Report) -> Result<String, serde_json::Error> {
          \n\
          {late}\
          \n\
+         ## 計画を作る時間\n\
+         \n\
+         `Planner::plan` 1 回の時間 (µs)。アプリでは、編集が通るたびに、`App` の `Mutex` を持ったまま (画面と CLI からの\n\
+         ほかの依頼を待たせて) 作る。音声スレッドの締め切りとは関係がない (音声スレッドは、できた計画を受け取るだけ)。\n\
+         どれも、上限の数のトラックで、上限の数のノートが 4 拍のクリップにばらばらの順で散らばるプロジェクト (120 BPM)。\n\
+         \n\
+         - `plan_scattered_fresh` — いちから作る (長さ 0.0008 拍)。ファイルを開いた直後や、シーンを起動した直後。\n\
+         - `plan_scattered_gain_edit` — 音量を動かしたあと。クリップは変わっていないので索引は使い回すが、\n  \
+         使い回せるかを決めるのに、全ノートの位置を tick にして比べている。\n\
+         - `plan_tempo_alternating` — テンポを 120 と 180 BPM のあいだで行き来したあと (長さ 0.00005 拍。120 BPM では\n  \
+         1 フレームより長く、180 BPM では短い)。索引の分かれ方が変わるので、鳴っているクリップの索引をすべて作り直す。\n\
+         \n\
+         | 例 | トラック | ノート | 回数 | median µs | worst µs |\n\
+         | --- | ---: | ---: | ---: | ---: | ---: |\n\
+         {builds}\
+         \n\
          ## データ\n\
          \n\
          `scripts/bench.sh` が比較に使う。\n\
@@ -685,6 +857,7 @@ pub fn baseline_markdown(report: &Report) -> Result<String, serde_json::Error> {
         cpu = report.cpu,
         os = report.os,
         rows = rows.concat(),
+        builds = builds.concat(),
         json = serde_json::to_string_pretty(report)?,
     ))
 }
@@ -717,6 +890,12 @@ impl std::fmt::Display for BaselineError {
 
 impl std::error::Error for BaselineError {}
 
+/// 結果の形の番号だけ。
+#[derive(Deserialize)]
+struct Versioned {
+    schema: u32,
+}
+
 /// [`baseline_markdown`] が書いたファイルから、結果を取り出す。
 ///
 /// # Errors
@@ -727,11 +906,12 @@ pub fn parse_baseline(markdown: &str) -> Result<Report, BaselineError> {
         .split_once(JSON_OPEN)
         .ok_or(BaselineError::NoData)?;
     let (json, _) = rest.split_once(JSON_CLOSE).ok_or(BaselineError::NoData)?;
-    let report: Report = serde_json::from_str(json).map_err(BaselineError::Json)?;
-    if report.schema != SCHEMA {
-        return Err(BaselineError::Schema(report.schema));
+    // 形の番号を先に見る (古い形のデータは、いまの項目がそろっていないので、全体としては読めない)。
+    let Versioned { schema } = serde_json::from_str(json).map_err(BaselineError::Json)?;
+    if schema != SCHEMA {
+        return Err(BaselineError::Schema(schema));
     }
-    Ok(report)
+    serde_json::from_str(json).map_err(BaselineError::Json)
 }
 
 #[cfg(test)]
@@ -756,6 +936,14 @@ mod tests {
             os: "TestOS 1".to_owned(),
             sample_rate: SAMPLE_RATE,
             cases,
+            builds: vec![BuildReport {
+                name: "plan_scattered_fresh".to_owned(),
+                tracks: 64,
+                notes: 262_144,
+                runs: 21,
+                median_us: 30_000.0,
+                worst_us: 40_000.0,
+            }],
         }
     }
 
@@ -866,12 +1054,73 @@ mod tests {
         assert!(late.to_string().contains("plan.rs"), "{late}");
     }
 
+    /// 計画を作る時間の例: どれも上限いっぱいのプロジェクトで、音量の編集は索引を使い回し、
+    /// テンポの行き来は作り直す (測る時間の意味が、名前のとおりであること)。
+    #[test]
+    fn the_plan_build_cases_measure_what_their_names_say() {
+        let names: Vec<&str> = Build::ALL.iter().map(|build| build.name()).collect();
+        assert_eq!(
+            names,
+            [
+                "plan_scattered_fresh",
+                "plan_scattered_gain_edit",
+                "plan_tempo_alternating"
+            ]
+        );
+        for build in Build::ALL {
+            let report = measure_build(build, Mode::Smoke).expect("measure");
+            assert_eq!(
+                (report.tracks, report.notes, report.runs),
+                (
+                    aoto_core::MAX_TRACKS,
+                    aoto_core::MAX_TRACKS * aoto_core::MAX_NOTES_PER_CLIP,
+                    2
+                ),
+                "{}",
+                report.name
+            );
+            assert!(report.median_us > 0.0 && report.median_us <= report.worst_us);
+        }
+
+        // テンポの行き来は、索引の分かれ方を変える (120 BPM では長いノート、180 BPM では短いノート)。
+        let mut session =
+            projects::all_notes_scattered(Build::TempoAlternating.note_length()).expect("build");
+        let mut planner = Planner::new(SAMPLE_RATE);
+        let mut plan = |session: &Session| {
+            planner.plan(Generation::FIRST, session.project(), session.runtime())
+        };
+        let same_index = |a: &RenderPlan, b: &RenderPlan| {
+            std::ptr::eq(
+                a.clips().next().expect("clip"),
+                b.clips().next().expect("clip"),
+            )
+        };
+        let slow = plan(&session);
+        session
+            .dispatch(&Command::TempoSet { bpm: 180.0 })
+            .expect("tempo");
+        let fast = plan(&session);
+        assert!(!same_index(&slow, &fast), "作り直すはず");
+        // 音量の編集は、使い回す。
+        session
+            .dispatch(&Command::TrackSetGain {
+                track: 1.into(),
+                db: -47.0,
+            })
+            .expect("gain");
+        assert!(same_index(&fast, &plan(&session)), "使い回すはず");
+    }
+
     #[test]
     fn the_baseline_file_round_trips() {
         let report = measured();
         let markdown = baseline_markdown(&report).expect("markdown");
         assert_eq!(parse_baseline(&markdown).expect("parse"), report);
         assert!(markdown.contains("| `demo_drop` | 6 |"), "{markdown}");
+        assert!(
+            markdown.contains("| `plan_scattered_fresh` | 64 | 262144 | 21 | 30000 | 40000 |"),
+            "{markdown}"
+        );
 
         assert!(matches!(
             parse_baseline("# no data"),
@@ -882,6 +1131,11 @@ mod tests {
             parse_baseline(&old),
             Err(BaselineError::Schema(0))
         ));
+        // 古い形 (いまの項目がない) も、「読めない」ではなく「形が古い」と知らせる。
+        assert!(matches!(
+            parse_baseline("```json\n{\"schema\": 2, \"cases\": []}\n```"),
+            Err(BaselineError::Schema(2))
+        ));
     }
 
     #[test]
@@ -889,7 +1143,7 @@ mod tests {
         let report = measured();
         let comparison = compare(&report, &report);
         assert_eq!(comparison.regressions, Vec::<String>::new());
-        assert_eq!(comparison.rows.len(), BLOCK_SIZES.len() + 1);
+        assert_eq!(comparison.rows.len(), BLOCK_SIZES.len() + 2);
         let text = comparison_text(&report, &report, "docs/perf-baseline.md");
         assert!(text.contains("ok: 基準からの後退はありません"), "{text}");
         assert!(!text.contains("CPU が基準と違います"), "{text}");
@@ -929,6 +1183,26 @@ mod tests {
         assert!(regressions[0].contains("締め切り"), "{regressions:?}");
 
         assert_eq!(compare(&baseline, &slower).regressed_cases, ["demo_drop"]);
+
+        // 計画を作る時間: 1.5 倍までは揺れ、それを超えたら後退。基準にない例は、そう知らせる。
+        let mut building = baseline.clone();
+        building.builds[0].median_us *= 1.4;
+        assert_eq!(
+            compare(&baseline, &building).regressions,
+            Vec::<String>::new()
+        );
+        building.builds[0].median_us = baseline.builds[0].median_us * 1.6;
+        let comparison = compare(&baseline, &building);
+        assert_eq!(comparison.regressed_builds, ["plan_scattered_fresh"]);
+        assert_eq!(comparison.regressions.len(), 1, "{comparison:?}");
+        assert!(
+            comparison.regressions[0].starts_with(
+                "plan_scattered_fresh: 計画を作る時間 (median) 30000 -> 48000 us (+60%)"
+            ),
+            "{comparison:?}"
+        );
+        building.builds[0].name = "plan_new".to_owned();
+        assert_eq!(compare(&baseline, &building).missing, ["plan_new"]);
 
         // 測り直して良いほうを残すと、外乱で遅く出ただけの項目は消える。
         let mut retried = slower.clone();

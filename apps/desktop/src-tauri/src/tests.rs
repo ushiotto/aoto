@@ -1,13 +1,23 @@
 //! 依頼 (`Request`) の処理が、ドキュメントと音声スレッドの両方に正しく届くこと。
 //! ウィンドウも音声デバイスも使わない。
+//!
+//! 音声デバイスのスレッドで動くもの (`audio::Renderer::fill`、`audio::Faults::record`) は、アプリが実際に
+//! コールバックに渡すものを `assert_no_alloc` の中で呼ぶ: 確保か解放が起きると、その場でプロセスが止まる
+//! (解放でも止まることは `aoto-harness/tests/realtime_guard.rs`)。落ちたら、確保を `audio::Output::open` か
+//! 制御側 (`audio::Feed::publish`) へ移す。
 
 use std::path::PathBuf;
 
 use aoto_core::{Bpm, Command, Generation, Project, Runtime, Session};
 use aoto_engine::plan::RenderPlan;
+use aoto_engine::Engine;
 use aoto_ipc::{Request, View};
+use assert_no_alloc::{assert_no_alloc, AllocDisabler};
 
 use super::{audio, handle, AppState};
+
+#[global_allocator]
+static ALLOCATOR: AllocDisabler = AllocDisabler;
 
 /// 起動直後と同じ状態 (`main` が作るもの) と、音声スレッドが計画を受け取る口。デバイスは開かない。
 fn state() -> (AppState, audio::Output) {
@@ -161,6 +171,200 @@ fn a_burst_of_requests_leaves_the_audio_thread_on_the_last_state() {
     output.latest();
     output.reclaim();
     assert_sounds_like(&mut output, &last);
+}
+
+/// `frames` フレームを、同じ計画で、エンジンに 1 度に書かせたもの (ステレオ)。`from` フレームめから。
+fn stereo_of(plan: &RenderPlan, from: usize, frames: usize) -> Vec<f32> {
+    let mut engine = Engine::new(plan.sample_rate().hz());
+    let mut out = vec![0.0f32; (from + frames) * 2];
+    engine.render(plan, &mut out);
+    out.split_off(from * 2)
+}
+
+/// ステレオを、デバイスの `channels` チャンネルに割り当てたもの (`audio::Renderer::fill` の決まり)。
+fn laid_out(stereo: &[f32], channels: usize) -> Vec<u32> {
+    stereo
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .flat_map(|frame| {
+            (0..channels).map(move |channel| match (channels, channel) {
+                (1, _) => f32::midpoint(frame[0], frame[1]),
+                (_, 0 | 1) => frame[channel],
+                _ => 0.0,
+            })
+        })
+        .map(f32::to_bits)
+        .collect()
+}
+
+/// アプリがデバイスのコールバックに渡す中身そのもの (`Renderer::fill`) は、確保も解放もしない:
+/// 最初の呼び出し (計画を受け取る)、4096 フレームを超えるバッファ (分けて書く)、計画が替わった直後の呼び出しでも、
+/// 1・2・6 チャンネルのどれでも。書かれる音は、エンジンに 1 度に書かせたものを、チャンネルに割り当てたもの。
+#[test]
+fn the_device_callback_body_never_allocates_or_frees_for_any_channel_layout() {
+    for channels in [1usize, 2, 6] {
+        let (state, output) = state();
+        handle(&state, &dispatch(Command::SceneLaunch { scene: 3.into() })).expect("launch");
+        let (mut renderer, upkeep) = output.open(audio::DEFAULT_SAMPLE_RATE, channels);
+        let first_plan = {
+            // App の Mutex は 1 度だけ取る (同じ文で 2 度取ると、自分を待って止まる)。
+            let app = state.app();
+            let document = app.document();
+            plan_of(
+                document.generation(),
+                document.session().project(),
+                document.session().runtime(),
+            )
+        };
+
+        // 最初の呼び出し (届いている計画を受け取る)。小さいバッファ、ちょうど 4096、4096 を超えるもの。
+        let sizes = [
+            480,
+            audio::MAX_BLOCK_FRAMES,
+            audio::MAX_BLOCK_FRAMES + 1,
+            10_000,
+        ];
+        let mut buffers: Vec<Vec<f32>> = sizes
+            .iter()
+            .map(|frames| vec![1.0f32; frames * channels])
+            .collect();
+        assert_no_alloc(|| {
+            for buffer in &mut buffers {
+                renderer.fill(buffer);
+            }
+        });
+        let mut from = 0;
+        for (frames, buffer) in sizes.into_iter().zip(&buffers) {
+            let heard: Vec<u32> = buffer.iter().map(|sample| sample.to_bits()).collect();
+            assert_eq!(
+                heard,
+                laid_out(&stereo_of(&first_plan, from, frames), channels),
+                "{channels} チャンネル、{from} フレームめから {frames} フレーム"
+            );
+            assert!(buffer.iter().any(|sample| *sample != 0.0));
+            from += frames;
+        }
+
+        // 計画が替わる (制御側: 確保してよい) → 次の呼び出しが切り替える (音声スレッド: 確保も解放もしない)。
+        for round in 0..20u8 {
+            let command = if round % 2 == 0 {
+                Command::TrackSetGain {
+                    track: 1.into(),
+                    db: -f32::from(round),
+                }
+            } else {
+                Command::TempoSet {
+                    bpm: 100.0 + f64::from(round),
+                }
+            };
+            let view = handle(&state, &dispatch(command)).expect("edit");
+            let mut buffer = vec![1.0f32; 5_000 * channels];
+            assert_no_alloc(|| renderer.fill(&mut buffer));
+            // 古い計画を片づけるのは、制御側。
+            upkeep.tick(|message| panic!("エラーは起きていないはず: {message}"));
+            assert!(buffer.iter().any(|sample| *sample != 0.0));
+            if round == 19 {
+                // 最後の計画 (テンポ 119) で鳴っている。
+                assert_eq!(view.project.tempo, 119.0);
+            }
+        }
+    }
+}
+
+/// 計画がまだ 1 つも届いていない (か、レートが合わない) あいだ、コールバックは無音を書く。確保も解放もしない。
+#[test]
+fn the_device_callback_body_writes_silence_without_a_plan() {
+    let (_feed, output) = audio::feed();
+    let (mut renderer, _upkeep) = output.open(44_100, 2);
+    let mut buffer = vec![1.0f32; 9_000 * 2];
+    assert_no_alloc(|| renderer.fill(&mut buffer));
+    assert!(buffer.iter().all(|sample| sample.to_bits() == 0));
+}
+
+/// エラーのコールバックの中身 (`Faults::record`) は、数えるだけ: 確保も解放も、書式化も I/O もしない。
+/// 書くのは制御側の刻みで、たまったエラーを種類ごとに 1 度ずつ。書いたものは、2 度書かない。
+#[test]
+fn stream_errors_are_counted_on_the_audio_thread_and_printed_once_by_the_control_side() {
+    use cpal::ErrorKind;
+
+    let (_feed, output) = audio::feed();
+    let (_renderer, upkeep) = output.open(audio::DEFAULT_SAMPLE_RATE, 2);
+    let faults = upkeep.faults();
+    let printed = |upkeep: &audio::Upkeep| {
+        let mut lines = Vec::new();
+        upkeep.tick(|message| lines.push(message.to_string()));
+        lines
+    };
+    assert_eq!(printed(&upkeep), [""; 0]);
+
+    // 音声デバイスのスレッドから来るエラー (処理が間に合わなかった) は、文を持たない。アプリがコールバックに渡す
+    // 閉包と同じこと (種類を取り出して数え、エラーを捨てる) を、確保も解放もせずにできる。
+    assert_no_alloc(|| {
+        for _ in 0..3 {
+            let error = cpal::Error::new(ErrorKind::Xrun);
+            faults.record(error.kind());
+            drop(error);
+        }
+        faults.record(ErrorKind::DeviceNotAvailable);
+    });
+    assert_eq!(
+        printed(&upkeep),
+        [
+            format!("audio stream error: {} (3 times)", ErrorKind::Xrun),
+            format!("audio stream error: {}", ErrorKind::DeviceNotAvailable),
+        ]
+    );
+    assert_eq!(printed(&upkeep), [""; 0], "同じエラーを 2 度書かない");
+
+    assert_no_alloc(|| faults.record(ErrorKind::Xrun));
+    assert_eq!(
+        printed(&upkeep),
+        [format!("audio stream error: {}", ErrorKind::Xrun)]
+    );
+}
+
+/// デバイスが開く前に (仮の 48 kHz で) 作った計画は、44.1 kHz のデバイスでは鳴らない。レートが分かったときに
+/// いまの文書を送り直すと、鳴る。レートが仮のものと同じなら、送り直さない。
+#[test]
+fn a_device_rate_learned_late_republishes_the_current_document() {
+    // 44.1 kHz のデバイス: 起動 (文書を開く、再生を始める) のほうが先に済んでいる。
+    let (state, output) = state();
+    let view = handle(&state, &dispatch(Command::SceneLaunch { scene: 3.into() })).expect("launch");
+    let (mut renderer, upkeep) = output.open(44_100, 2);
+    let mut buffer = vec![1.0f32; 2_048];
+    renderer.fill(&mut buffer);
+    assert!(
+        buffer.iter().all(|sample| *sample == 0.0),
+        "48 kHz のための計画は、44.1 kHz のエンジンでは鳴らさない"
+    );
+
+    assert!(upkeep.rate_determined(44_100), "送り直しが要る");
+    state.app().republish();
+    renderer.fill(&mut buffer);
+    assert!(
+        buffer.iter().any(|sample| *sample != 0.0),
+        "送り直した計画は、デバイスのレートで作られていて、鳴る"
+    );
+    assert!(!upkeep.rate_determined(44_100), "もう合っている");
+    // 送り直しても、文書は変わらない。そのあとの依頼の計画も、デバイスのレートで作られる。
+    assert_eq!(handle(&state, &Request::Show).expect("show"), view);
+    handle(&state, &dispatch(Command::TempoSet { bpm: 90.0 })).expect("tempo");
+    renderer.fill(&mut buffer);
+    assert!(buffer.iter().any(|sample| *sample != 0.0));
+
+    // 仮のレートと同じ 48 kHz のデバイス: 送り直さなくても鳴る。
+    let (state, output) = self::state();
+    handle(&state, &dispatch(Command::SceneLaunch { scene: 3.into() })).expect("launch");
+    let (mut renderer, upkeep) = output.open(audio::DEFAULT_SAMPLE_RATE, 2);
+    assert!(!upkeep.rate_determined(audio::DEFAULT_SAMPLE_RATE));
+    renderer.fill(&mut buffer);
+    assert!(buffer.iter().any(|sample| *sample != 0.0));
+
+    // まだ 1 つも送っていない (文書を開く前にデバイスが開いた) ときは、送り直しを頼む。
+    let (_feed, output) = audio::feed();
+    let (_renderer, upkeep) = output.open(audio::DEFAULT_SAMPLE_RATE, 2);
+    assert!(upkeep.rate_determined(audio::DEFAULT_SAMPLE_RATE));
 }
 
 /// 画面からアプリへの入口は 1 つ。`src/api.ts` が呼ぶ名前と引数は、`main` が登録した `execute` と同じ。

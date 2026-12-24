@@ -88,15 +88,19 @@ fn report(message: std::fmt::Arguments<'_>) {
 }
 
 fn main() -> ExitCode {
-    // デバイスを開いてから (レートが分かってから) 文書を開く: 最初の計画を、デバイスのレートで作る。
+    // 文書を開いてから、デバイスを開く (待たない)。最初の計画は仮のレートで作り、デバイスのレートが
+    // 分かったときに違っていれば、音声用スレッドがいまの文書を送り直させる。
     let (feed, output) = audio::feed();
-    audio::start(output);
     let state = AppState::starting_from(Session::demo(), feed);
 
     let result = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .manage(state)
         .setup(|app| {
+            let handle = app.handle().clone();
+            audio::start(output, move || {
+                handle.state::<AppState>().app().republish();
+            });
             // アプリが終わるまで待ち受ける。
             app.manage(serve_cli(app.handle().clone()));
             Ok(())

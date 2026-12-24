@@ -177,6 +177,7 @@ dependencies = [
  "aoto-core",
  "aoto-engine",
  "aoto-ipc",
+ "assert_no_alloc",
  "cpal",
  "serde",
  "serde_json",

@@ -9,7 +9,7 @@
 #![cfg(test)]
 
 use aoto_core::{Command, Distortion, Filter, Generation, Session};
-use aoto_engine::exchange::exchange;
+use aoto_engine::exchange::{exchange, Capacity};
 use aoto_engine::plan::{ClipPlan, EventList, RenderPlan};
 use aoto_engine::Engine;
 use assert_no_alloc::{assert_no_alloc, AllocDisabler};
@@ -284,7 +284,7 @@ fn a_new_plan_arriving_mid_stream_costs_the_callback_no_allocation_and_no_free()
     let mut s = Session::demo();
     s.dispatch(&Command::SceneLaunch { scene: 3.into() })
         .expect("launch");
-    let (mut sender, mut receiver) = exchange(8);
+    let (mut sender, mut receiver) = exchange(Capacity::of::<8>());
     let mut engine = Engine::new(48_000);
     let mut out = vec![0.0f32; 512];
     // まだ何も届いていないコールバック。
@@ -338,7 +338,7 @@ fn many_plans_between_two_callbacks_cost_the_callback_no_allocation_and_no_free(
     let mut s = Session::demo();
     s.dispatch(&Command::SceneLaunch { scene: 3.into() })
         .expect("launch");
-    let (mut sender, mut receiver) = exchange(CAPACITY);
+    let (mut sender, mut receiver) = exchange(Capacity::of::<CAPACITY>());
     let mut engine = Engine::new(48_000);
     let mut out = vec![0.0f32; 512];
     let mut newest = 0;

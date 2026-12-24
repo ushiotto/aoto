@@ -112,6 +112,14 @@ impl Timeline {
         self.clock.beats_from(frame)
     }
 
+    /// 時計の起点のフレーム: 最後に [`retempo`](Self::retempo) したフレーム (していなければ 0)。
+    /// これより前のフレームは、どれも起点の拍になる (拍が進まない) ので、そこではイベントは起きない:
+    /// 起点より前から始まる範囲のイベントは、すべて起点のフレーム以降に来る。
+    #[must_use]
+    pub const fn origin(&self) -> SampleFrame {
+        self.clock.origin()
+    }
+
     #[must_use]
     pub const fn bpm(&self) -> Bpm {
         self.bpm

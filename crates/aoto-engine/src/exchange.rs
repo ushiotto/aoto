@@ -33,6 +33,10 @@
 //!   持っている値をすべて帰りの列に入れる。そのあとの `reclaim` (か [`Sender`] を捨てること) が、制御側で解放する。
 //!   受け手がいなくなったあとの `send` は、値をその場で解放する。
 //!   [`Sender`] を先に捨てた場合だけは、残った値は `Receiver` を捨てるスレッドが解放する (もう返す相手がいない)。
+//!   `Receiver` を捨てている最中に `send` が通ると、その値は行きの列に残ることがある (受け手は、もう取り出さない)。
+//!   `reclaim` では拾えず ([`Sender::lent`] に数えられたまま)、[`Sender`] を捨てたときに、そのスレッドで解放される。
+//!   だから、音声の流れを止めてやり直すときは、`Sender` も捨てて、新しい対を作る。
+//! - **容量は 2 以上** ([`Capacity`])。1 つでは、いまの値が枠をふさいで、新しい値が永久に届かない。
 //!
 //! 列は `rtrb` (送り手 1 人・受け手 1 人の輪。出し入れは待たない)。このモジュール自身は `unsafe` もロックも持たない。
 
@@ -47,10 +51,70 @@ struct Sent<T> {
     value: T,
 }
 
-/// 受け渡しの口を作る。音声スレッドの手もとに同時に置ける値は `capacity` 個まで (0 は 1 として扱う)。
+/// 音声スレッドの手もとに同時に置ける値の数。[`Capacity::MIN`] 以上。
+///
+/// 1 つでは足りない: 音声スレッドがいまの値を使っているあいだ、その 1 枠がふさがったままになり、
+/// 次の値を送れない。次の値が届かなければ、いまの値は返ってこない。だから、新しい値が永久に届かなくなる。
+/// 2 つあれば、いまの値のほかに次の値を 1 つ送れて、切り替えたあとに前の値が返る。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Capacity(usize);
+
+impl Capacity {
+    /// いちばん小さい数 (いまの値と、次の値)。
+    pub const MIN: Self = Self(2);
+
+    /// # Errors
+    ///
+    /// `count` が [`Capacity::MIN`] より小さいとき。
+    pub const fn new(count: usize) -> Result<Self, CapacityTooSmall> {
+        if count < Self::MIN.0 {
+            Err(CapacityTooSmall { asked: count })
+        } else {
+            Ok(Self(count))
+        }
+    }
+
+    /// 決まった数 `N`。[`Capacity::MIN`] より小さければ、コンパイルが通らない。
+    #[must_use]
+    pub const fn of<const N: usize>() -> Self {
+        const {
+            assert!(
+                N >= Capacity::MIN.0,
+                "exchange の容量は 2 以上にしてください (1 つでは、新しい値が永久に届きません)"
+            );
+        }
+        Self(N)
+    }
+
+    #[must_use]
+    pub const fn get(self) -> usize {
+        self.0
+    }
+}
+
+/// [`Capacity::new`] に、小さすぎる数を渡した。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CapacityTooSmall {
+    pub asked: usize,
+}
+
+impl std::fmt::Display for CapacityTooSmall {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "exchange の容量 {} は小さすぎます。{} 以上にしてください (いまの値と、次の値のぶん)",
+            self.asked,
+            Capacity::MIN.0
+        )
+    }
+}
+
+impl std::error::Error for CapacityTooSmall {}
+
+/// 受け渡しの口を作る。音声スレッドの手もとに同時に置ける値は `capacity` 個まで。
 #[must_use]
-pub fn exchange<T>(capacity: usize) -> (Sender<T>, Receiver<T>) {
-    let capacity = capacity.max(1);
+pub fn exchange<T>(capacity: Capacity) -> (Sender<T>, Receiver<T>) {
+    let capacity = capacity.get();
     let (outgoing, incoming) = RingBuffer::new(capacity);
     let (returning, returned) = RingBuffer::new(capacity);
     let acknowledged = Arc::new(AtomicU64::new(0));

@@ -1,5 +1,5 @@
-//! 準備済みの計画 (`aoto_engine::plan`) と受け渡し (`aoto_engine::exchange`) が守る性質。
-//! 契約は、それぞれのモジュール先頭のコメント。
+//! 準備済みの計画 (`aoto_engine::plan`) が守る性質。契約は、モジュール先頭のコメント。
+//! 受け渡し (`aoto_engine::exchange`) の性質は `tests/exchange.rs`。
 //!
 //! 期待値は、計画を使わない別の経路で求める:
 //!
@@ -11,15 +11,12 @@
 
 #![cfg(test)]
 
-use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::Arc;
-
 use aoto_core::strategies::any_command;
 use aoto_core::{
     Beats, Bpm, Clip, Command, Filter, FrameRange, Generation, Instrument, SampleFrame, SampleRate,
     Session, MAX_NOTES_PER_CLIP,
 };
-use aoto_engine::exchange::exchange;
+use aoto_engine::exchange::{exchange, Capacity};
 use aoto_engine::plan::{ClipPlan, EventList, Planner, RenderPlan};
 use aoto_engine::timeline::{Event, EventBuffer, EventKind, Playback, SoundingNote, Timeline};
 use aoto_engine::Engine;
@@ -224,8 +221,8 @@ fn indexed(timeline: &Timeline, plan: &ClipPlan, list: &mut EventList, whole: Fr
 
 proptest! {
     /// (c)(d) 索引で引いたものは、全ノートをなめたものと同じ (先頭で鳴っているノート、イベントの順序、`until`)。
-    /// テンポを途中で付け替えた時計 (起点に tick の端数がある) でも、どこから始めても、どう切っても。
-    /// 読むノートの数は、鳴らないノートの数に比例しない。
+    /// テンポを途中で付け替えた時計 (起点に tick の端数がある) でも、どこから始めても (起点より前からでも、
+    /// 起点をまたいでも)、どう切っても。読むノートの数は、鳴らないノートの数に比例しない。
     #[test]
     fn the_index_finds_exactly_what_scanning_every_note_finds(
         (length, notes) in clip(),
@@ -233,8 +230,10 @@ proptest! {
         tempo in tempo(),
         retempo_at in 0u64..5_000,
         rate in prop::sample::select(&RATES),
-        start in 0u64..300_000,
-        sizes in blocks(),
+        start in prop_oneof![0u64..300_000, 0u64..40],
+        // 時計の起点 (テンポを付け替えたフレーム) より、これだけ前から始める。
+        lead in prop_oneof![Just(0u64), 0u64..3_000, 0u64..40],
+        sizes in prop_oneof![blocks(), prop::collection::vec(1usize..=12, 1..12)],
     ) {
         let session = session(length, &notes, tempo, Instrument::Saw);
         let clip = clip_of(&session);
@@ -247,7 +246,7 @@ proptest! {
         prop_assert!(plan.fits(timeline.whole_ticks_per_frame()));
         let mut buffer = EventBuffer::new();
         let mut list = EventList::new();
-        let mut at = retempo_at + start;
+        let mut at = (retempo_at + start).saturating_sub(lead);
         for frames in sizes {
             let whole = range(at, at + frames as u64);
             at += frames as u64;
@@ -345,7 +344,7 @@ proptest! {
         let mut engine = Engine::new(rate);
         let mut switched = Vec::new();
         let mut through_exchange = Engine::new(rate);
-        let (mut sender, mut receiver) = exchange(4);
+        let (mut sender, mut receiver) = exchange(Capacity::of::<4>());
         let mut exchanged = Vec::new();
         for frames in partition(total, &sizes) {
             let mut block = vec![0.0f32; frames * 2];
@@ -359,6 +358,155 @@ proptest! {
         }
         prop_assert_eq!(bits(&switched), bits(&expected));
         prop_assert_eq!(bits(&exchanged), bits(&expected));
+    }
+
+    /// (e) 中身の違う計画に取り替えると、新しい計画の値は、取り替えたコールバックの最初のフレームから効く (それより後ではない)。
+    /// 受け渡しの口 (`exchange`) を通して、鳴っている計画・音量とテンポの違う計画・何も鳴らさない計画を行き来する。
+    /// 古い計画を 1 ブロックでも使い続ければ、無音のはずのブロックに音が残り、`Project` を直接読む書き出しとも食い違う。
+    #[test]
+    fn a_different_plan_takes_effect_at_the_first_frame_after_the_switch(
+        scene in 1usize..=4,
+        rate in prop::sample::select(&RATES),
+        steps in prop::collection::vec((0usize..3, 1usize..700), 2..24),
+    ) {
+        let silent = Session::demo();
+        let mut playing = silent.clone();
+        playing.dispatch(&Command::SceneLaunch { scene: scene.into() }).expect("launch");
+        let mut changed = playing.clone();
+        changed.dispatch(&Command::TempoSet { bpm: 141.0 }).expect("tempo");
+        for track in 1..=changed.project().tracks.len() {
+            changed
+                .dispatch(&Command::TrackSetGain { track: track.into(), db: -9.0 })
+                .expect("gain");
+        }
+        let sessions = [&playing, &changed, &silent];
+
+        let (mut sender, mut receiver) = exchange(Capacity::MIN);
+        let mut engine = Engine::new(rate);
+        let mut reference = Engine::new(rate);
+        let mut previous = None;
+        for (which, frames) in steps {
+            let session = sessions[which];
+            let (project, runtime) = (session.project(), session.runtime());
+            // 制御側: 送る。音声スレッド: 次のコールバックで、届いた計画に切り替えて鳴らす。
+            let sequence = sender.send(RenderPlan::new(Generation::FIRST, project, runtime, rate));
+            let mut actual = vec![1.0f32; frames * 2];
+            engine.render(receiver.latest().expect("a plan"), &mut actual);
+            prop_assert_eq!(sender.acknowledged(), Some(sequence));
+
+            let mut expected = vec![0.0f32; frames * 2];
+            reference.render_reference(Generation::FIRST, project, runtime, &mut expected);
+            prop_assert_eq!(
+                bits(&actual), bits(&expected),
+                "計画 {} (前は {:?}) に取り替えたブロック", which, previous
+            );
+            if which == 2 {
+                // 何も鳴らさない計画は、取り替えた最初のフレームから無音 (エンジンの部品に頼らない期待値)。
+                prop_assert!(actual.iter().all(|sample| sample.to_bits() == 0));
+            }
+            previous = Some(which);
+        }
+    }
+}
+
+/// (e) の前提: 上のテストが行き来する 3 つの計画は、同じ位置から鳴らすと、どれも違う音になる
+/// (同じ音なら、古い計画を使い続けても見分けられない)。
+#[test]
+fn the_plans_the_switch_test_alternates_between_sound_different() {
+    let silent = Session::demo();
+    let mut playing = silent.clone();
+    playing
+        .dispatch(&Command::SceneLaunch { scene: 3.into() })
+        .expect("launch");
+    let mut changed = playing.clone();
+    changed
+        .dispatch(&Command::TrackSetGain {
+            track: 1.into(),
+            db: -9.0,
+        })
+        .expect("gain");
+    let first_block = |session: &Session| {
+        let plan = RenderPlan::new(
+            Generation::FIRST,
+            session.project(),
+            session.runtime(),
+            48_000,
+        );
+        let mut engine = Engine::new(48_000);
+        // 最初の 1 フレームだけでは、どの音源も立ち上がりで 0 に近い。少し先の 64 フレームを見る。
+        engine.locate(SampleFrame::new(4_000));
+        let mut out = vec![0.0f32; 128];
+        engine.render(&plan, &mut out);
+        bits(&out)
+    };
+    let (a, b, c) = (
+        first_block(&playing),
+        first_block(&changed),
+        first_block(&silent),
+    );
+    assert!(a != b && b != c && a != c);
+    assert!(c.iter().all(|sample| *sample == 0));
+}
+
+/// レビューで見つかった例: 時計の起点 (テンポを付け替えたフレーム 1000) より前から始まる範囲。
+/// 起点より前のフレームでは拍が進まないので、起点の拍をまたいでいる短いノートが消音するのも、
+/// 次の短いノートが発音するのも、起点のフレーム (範囲の先頭の 990 ではない)。
+#[test]
+fn a_range_starting_before_the_clock_origin_places_short_notes_at_the_origin() {
+    // 48 kHz・120 BPM は 1 フレーム 1/24000 拍。フレーム 1000 の境と 1001 の境を、0.6 フレームぶんのノートがまたぐ。
+    let frame = 1.0 / 24_000.0;
+    let notes = [(999.5 * frame, 0.6 * frame), (1000.5 * frame, 0.6 * frame)];
+    let session = session(1.0, &notes, 121.0, Instrument::Saw);
+    let clip = clip_of(&session);
+    let mut timeline = Timeline::new(SampleRate::clamped(48_000), Bpm::clamped(120.0));
+    timeline.retempo(SampleFrame::new(1000), Bpm::clamped(121.0));
+    assert_eq!(timeline.origin(), SampleFrame::new(1000));
+    let plan = ClipPlan::new(clip, timeline.whole_ticks_per_frame());
+    let mut buffer = EventBuffer::new();
+    let mut list = EventList::new();
+
+    let whole = range(990, 1100);
+    let (sounding, events) = indexed(&timeline, &plan, &mut list, whole);
+    let at = SampleFrame::new;
+    assert_eq!(
+        sounding
+            .iter()
+            .map(|note| (note.note, note.until))
+            .collect::<Vec<_>>(),
+        [(0, at(1000))]
+    );
+    assert_eq!(
+        events
+            .iter()
+            .map(|(frame, _, kind, note)| (*frame, *kind, *note))
+            .collect::<Vec<_>>(),
+        [
+            (at(1000), EventKind::Off, 0),
+            (at(1000), EventKind::On { until: at(1001) }, 1),
+            (at(1001), EventKind::Off, 1),
+        ]
+    );
+    assert_eq!(
+        (sounding, events),
+        scanned(&timeline, clip, &mut buffer, whole)
+    );
+
+    // 起点の前で終わる範囲、起点で終わる範囲、起点をまたぐ短い範囲、起点から始まる範囲でも、全ノートをなめた結果と同じ。
+    for (start, end) in [
+        (990, 995),
+        (990, 1000),
+        (999, 1001),
+        (999, 1000),
+        (1000, 1001),
+        (1000, 1100),
+        (0, 2000),
+    ] {
+        let asked = range(start, end);
+        assert_eq!(
+            indexed(&timeline, &plan, &mut list, asked),
+            scanned(&timeline, clip, &mut buffer, asked),
+            "{asked:?}"
+        );
     }
 }
 
@@ -550,172 +698,4 @@ fn a_plan_for_another_sample_rate_is_silence() {
     assert_eq!(engine.position(), SampleFrame::new(256));
     engine.render(&plan(48_000), &mut out);
     assert!(out.iter().any(|sample| *sample != 0.0));
-}
-
-/// 受け渡しで運ぶ値。解放された数を数える。
-struct Counted {
-    id: u64,
-    dropped: Arc<AtomicUsize>,
-}
-
-impl Drop for Counted {
-    fn drop(&mut self) {
-        self.dropped.fetch_add(1, Ordering::SeqCst);
-    }
-}
-
-fn counted(dropped: &Arc<AtomicUsize>) -> impl FnMut(u64) -> Counted + '_ {
-    |id| Counted {
-        id,
-        dropped: Arc::clone(dropped),
-    }
-}
-
-/// 速く送っても、いちばん新しいものが勝つ。飛ばされた値は使われないまま戻り、制御側が解放する。
-/// 生きている値は、`capacity + 1` 個を超えない。
-#[test]
-fn the_newest_value_wins_and_memory_stays_bounded() {
-    const CAPACITY: usize = 4;
-    let dropped = Arc::new(AtomicUsize::new(0));
-    let mut make = counted(&dropped);
-    let (mut sender, mut receiver) = exchange(CAPACITY);
-    assert!(receiver.latest().is_none());
-    assert_eq!(sender.acknowledged(), None);
-
-    // 行きの列に入るぶん。
-    for id in 1..=3 {
-        assert_eq!(sender.send(make(id)), id);
-    }
-    assert_eq!((sender.lent(), sender.is_waiting()), (3, false));
-    assert_eq!(dropped.load(Ordering::SeqCst), 0);
-    assert_eq!(receiver.latest().expect("value").id, 3);
-    assert_eq!(sender.acknowledged(), Some(3));
-    // 飛ばされた 1 と 2 は、戻ってくるまで生きている。解放するのは reclaim。
-    assert_eq!(dropped.load(Ordering::SeqCst), 0);
-    assert_eq!(sender.reclaim(), 2);
-    assert_eq!(dropped.load(Ordering::SeqCst), 2);
-    assert_eq!(sender.lent(), 1);
-
-    // 音声スレッドが動かないあいだに、たくさん送る。
-    for id in 4..=1_000 {
-        sender.send(make(id));
-        let alive = usize::try_from(id).expect("fits") - dropped.load(Ordering::SeqCst);
-        assert!(alive <= CAPACITY + 1, "{alive} 個が生きています");
-        assert!(sender.lent() <= CAPACITY);
-    }
-    assert!(sender.is_waiting());
-    // まだ切り替えていないので、前の値を使い続けている。
-    assert_eq!(sender.acknowledged(), Some(3));
-
-    // 次のコールバックは、届いているうちでいちばん新しいものに切り替える。待ちの値は、そのあとの reclaim が送る。
-    let seen = receiver.latest().expect("value").id;
-    assert_eq!(sender.acknowledged(), Some(seen));
-    assert!(seen < 1_000);
-    sender.reclaim();
-    assert!(!sender.is_waiting());
-    assert_eq!(receiver.latest().expect("value").id, 1_000);
-    assert_eq!(sender.acknowledged(), Some(1_000));
-    sender.reclaim();
-    assert_eq!(
-        dropped.load(Ordering::SeqCst),
-        999,
-        "使っている 1 つだけが残る"
-    );
-    assert_eq!(sender.lent(), 1);
-}
-
-/// 前の値が制御側に戻る (解放できる) のは、音声スレッドが次の値に切り替えたあとだけ。
-#[test]
-fn a_value_comes_back_only_after_the_audio_side_switched_away_from_it() {
-    let dropped = Arc::new(AtomicUsize::new(0));
-    let mut make = counted(&dropped);
-    let (mut sender, mut receiver) = exchange(2);
-    sender.send(make(1));
-    assert_eq!(receiver.latest().expect("value").id, 1);
-    for _ in 0..3 {
-        // 使っている値は、何度 reclaim しても戻らない。
-        assert_eq!(sender.reclaim(), 0);
-        assert_eq!(receiver.latest().expect("value").id, 1);
-    }
-    sender.send(make(2));
-    // 送っただけでは、まだ切り替わっていない。
-    assert_eq!(sender.reclaim(), 0);
-    assert_eq!(sender.acknowledged(), Some(1));
-    assert_eq!(dropped.load(Ordering::SeqCst), 0);
-    assert_eq!(receiver.latest().expect("value").id, 2);
-    assert_eq!(sender.acknowledged(), Some(2));
-    assert_eq!(sender.reclaim(), 1);
-    assert_eq!(dropped.load(Ordering::SeqCst), 1);
-}
-
-/// 帰りの列がいっぱいなら (制御側が reclaim していない)、音声スレッドは次の値を受け取らずに待つ。値は捨てない。
-#[test]
-fn the_audio_side_never_drops_when_nobody_reclaims() {
-    let dropped = Arc::new(AtomicUsize::new(0));
-    let mut make = counted(&dropped);
-    let (mut sender, mut receiver) = exchange(1);
-    sender.send(make(1));
-    assert_eq!(receiver.latest().expect("value").id, 1);
-    // 枠は 1 つで、音声スレッドが使っている。次の値は待ちに置かれる。
-    sender.send(make(2));
-    assert!(sender.is_waiting());
-    sender.send(make(3));
-    assert_eq!(
-        dropped.load(Ordering::SeqCst),
-        1,
-        "待ちの 2 は、送られないまま制御側で解放される"
-    );
-    for _ in 0..5 {
-        assert_eq!(receiver.latest().expect("value").id, 1);
-    }
-    assert_eq!(dropped.load(Ordering::SeqCst), 1);
-}
-
-/// 終わるとき: 受け手を先に捨てれば、持っていた値はすべて制御側に戻る。そのあとの send は、その場で解放する。
-#[test]
-fn dropping_the_receiver_hands_everything_back() {
-    let dropped = Arc::new(AtomicUsize::new(0));
-    let mut make = counted(&dropped);
-    let (mut sender, mut receiver) = exchange(4);
-    sender.send(make(1));
-    receiver.latest();
-    sender.send(make(2));
-    sender.send(make(3));
-    drop(receiver);
-    assert_eq!(dropped.load(Ordering::SeqCst), 0, "受け手は解放しない");
-    assert_eq!(sender.reclaim(), 3);
-    assert_eq!(dropped.load(Ordering::SeqCst), 3);
-    assert_eq!(sender.lent(), 0);
-    sender.send(make(4));
-    assert_eq!(dropped.load(Ordering::SeqCst), 4);
-    assert!(!sender.is_waiting());
-}
-
-/// 終わるとき: どちらを先に捨てても、漏れない (どの値も、ちょうど 1 度解放される)。
-#[test]
-fn nothing_leaks_whichever_side_goes_first() {
-    for sender_first in [false, true] {
-        let dropped = Arc::new(AtomicUsize::new(0));
-        let mut make = counted(&dropped);
-        let (mut sender, mut receiver) = exchange(3);
-        for id in 1..=2 {
-            sender.send(make(id));
-        }
-        receiver.latest();
-        for id in 3..=9 {
-            sender.send(make(id));
-        }
-        if sender_first {
-            drop(sender);
-            drop(receiver);
-        } else {
-            drop(receiver);
-            drop(sender);
-        }
-        assert_eq!(
-            dropped.load(Ordering::SeqCst),
-            9,
-            "sender_first = {sender_first}"
-        );
-    }
 }

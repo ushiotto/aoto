@@ -177,6 +177,14 @@ impl App {
         &self.document
     }
 
+    /// いまの文書を、もう 1 度 `publish` に渡す。文書は何も変わらない (依頼ではない)。
+    ///
+    /// 音を鳴らす側の都合で、同じ状態から作り直してもらうためのもの: 音声デバイスが開いてサンプルレートが分かったとき、
+    /// それまでに渡した状態を、そのレートで作り直す。
+    pub fn republish(&mut self) {
+        (self.publish)(&self.document);
+    }
+
     /// 画面が描くのに必要なものの写し。
     #[must_use]
     pub fn view(&self) -> View {

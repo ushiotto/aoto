@@ -27,6 +27,7 @@
 //!
 //! # 仕事の量
 //!
+//! 走査がノートの位置を読む道は 1 つだけで、読むたびに数える (`table` モジュール。数えずには読めない)。
 //! 1 回の走査で読むノートの数 ([`EventList::visited`]) は、`n` をクリップのノート数として
 //!
 //! ```text
@@ -107,15 +108,51 @@ struct Span {
     note: Id,
 }
 
-/// 添字 `id` のノートの位置。
-fn span_of(table: &[Entry], id: Id) -> Option<Span> {
-    let entry = table.get(usize::from(id))?;
-    Some(Span {
-        start: entry.start,
-        end: entry.end,
-        note: id,
-    })
+/// ノートの表を、読んだ数を数えずには読めないようにする囲い。
+///
+/// 走査 ([`ClipPlan::fill_sounding`] など) がノートの位置を知る道は [`Table::span`] だけで、呼ぶたびに 1 つ数える。
+/// 中の列はこのモジュールの外から見えないので、数えずに全ノートをなめる走査は書けない
+/// (`tests/plan.rs` が、数えた値 [`EventList::visited`] に上限をかけている)。
+mod table {
+    use super::{Entry, Id, Span};
+
+    /// ノートの位置 (tick) と音。クリップの中の並び順。
+    #[derive(Debug, Clone, PartialEq, Eq)]
+    pub(super) struct Table(Vec<Entry>);
+
+    impl Table {
+        pub(super) const fn new(entries: Vec<Entry>) -> Self {
+            Self(entries)
+        }
+
+        pub(super) fn len(&self) -> usize {
+            self.0.len()
+        }
+
+        /// 添字 `id` のノートの位置。読んだ数として `visited` に 1 つ足す。
+        pub(super) fn span(&self, id: Id, visited: &mut u64) -> Option<Span> {
+            *visited += 1;
+            let entry = self.0.get(usize::from(id))?;
+            Some(Span {
+                start: entry.start,
+                end: entry.end,
+                note: id,
+            })
+        }
+
+        /// 添字 `note` のノートの高さと強さ (位置は分からない。鳴らすと決まったノートの音を作るのに使う)。
+        pub(super) fn tone(&self, note: usize) -> Option<(u8, u8)> {
+            self.0.get(note).map(|entry| (entry.pitch, entry.velocity))
+        }
+
+        /// 中身が `entries` と同じか (制御側で、索引を使い回せるかを決めるのに使う)。
+        pub(super) fn holds(&self, entries: impl ExactSizeIterator<Item = Entry>) -> bool {
+            self.0.len() == entries.len() && self.0.iter().copied().eq(entries)
+        }
+    }
 }
+
+use table::Table;
 
 /// 区間の木の節。`center` をまたぐノート (`start < center <= end`) を持つ。
 /// 左の子は `center` より前で終わるもの、右の子は `center` 以降に始まるもの。
@@ -214,7 +251,7 @@ impl StabTree {
     }
 
     /// `start < point <= end` のノートを `found` に渡す (順は決まっていない)。読んだノートの数を `visited` に足す。
-    fn stab(&self, table: &[Entry], point: u64, visited: &mut u64, mut found: impl FnMut(Span)) {
+    fn stab(&self, table: &Table, point: u64, visited: &mut u64, mut found: impl FnMut(Span)) {
         let mut next = self.root;
         while let Some(node) = self.nodes.get(usize::from(next)) {
             let side = point.cmp(&node.center);
@@ -225,8 +262,7 @@ impl StabTree {
                 std::cmp::Ordering::Less | std::cmp::Ordering::Equal => &self.by_start,
             };
             for id in ids.get(range).unwrap_or_default() {
-                *visited += 1;
-                let Some(span) = span_of(table, *id) else {
+                let Some(span) = table.span(*id, visited) else {
                     break;
                 };
                 let crosses = match side {
@@ -251,7 +287,7 @@ impl StabTree {
 /// `ids` (`key` の小さい順) のうち、`key` が `from` 以上 `to` 未満のもの。
 fn between<'a>(
     ids: &'a [Id],
-    table: &[Entry],
+    table: &Table,
     key: impl Fn(&Span) -> u64,
     from: u64,
     to: u64,
@@ -259,8 +295,9 @@ fn between<'a>(
 ) -> &'a [Id] {
     let mut lower = |bound: u64| {
         ids.partition_point(|id| {
-            *visited += 1;
-            span_of(table, *id).is_some_and(|span| key(&span) < bound)
+            table
+                .span(*id, visited)
+                .is_some_and(|span| key(&span) < bound)
         })
     };
     let (first, last) = (lower(from), lower(to));
@@ -277,7 +314,7 @@ fn between<'a>(
 pub struct ClipPlan {
     id: ClipId,
     /// ノートの位置 (tick) と音。クリップの先頭から [`MAX_NOTES_PER_CLIP`] 個まで、並び順。イベントの `note` は、この添字。
-    table: Vec<Entry>,
+    table: Table,
     /// 実際に回すループの長さ (tick)。
     length: u64,
     /// 長いノートを、発音の tick の順 (同じならノートの並び順) に。
@@ -299,15 +336,19 @@ impl ClipPlan {
     #[must_use]
     pub fn new(clip: &Clip, frame_ticks: u64) -> Self {
         let playback = Playback::looping(clip);
-        let table: Vec<Entry> = playback
+        let entries: Vec<Entry> = playback
             .notes()
             .iter()
             .map(|note| Entry::of(&playback, note))
             .collect();
         let spans = (0..NONE)
-            .zip(&table)
+            .zip(&entries)
             .filter(|(_, entry)| entry.sounds())
-            .filter_map(|(id, _)| span_of(&table, id));
+            .map(|(id, entry)| Span {
+                start: entry.start,
+                end: entry.end,
+                note: id,
+            });
         let (short, long): (Vec<Span>, Vec<Span>) =
             spans.partition(|span| span.end - span.start <= frame_ticks);
         let sorted_by = |key: fn(&Span) -> u64| -> Vec<Id> {
@@ -326,7 +367,7 @@ impl ClipPlan {
             shortest_long: long.iter().map(length_of).min().unwrap_or(u64::MAX),
             long: StabTree::new(long),
             short: StabTree::new(short),
-            table,
+            table: Table::new(entries),
         }
     }
 
@@ -343,12 +384,12 @@ impl ClipPlan {
         let playback = Playback::looping(clip);
         self.id == clip.id
             && self.length == playback.loop_length().ticks()
-            && self.table.len() == playback.notes().len()
-            && self
-                .table
-                .iter()
-                .zip(playback.notes())
-                .all(|(entry, note)| *entry == Entry::of(&playback, note))
+            && self.table.holds(
+                playback
+                    .notes()
+                    .iter()
+                    .map(|note| Entry::of(&playback, note)),
+            )
     }
 
     /// 鳴らすノートの数 (クリップの先頭から [`MAX_NOTES_PER_CLIP`] 個まで)。イベントの `note` は、この中の添字。
@@ -359,10 +400,9 @@ impl ClipPlan {
 
     /// 添字 `note` のノートの音。
     pub(crate) fn tone(&self, note: usize) -> Option<Tone> {
-        self.table.get(note).map(|entry| Tone {
-            pitch: entry.pitch,
-            velocity: entry.velocity,
-        })
+        self.table
+            .tone(note)
+            .map(|(pitch, velocity)| Tone { pitch, velocity })
     }
 
     /// 実際に回すループの長さ。
@@ -373,6 +413,9 @@ impl ClipPlan {
 
     /// `range` の先頭で鳴っているノートを [`EventList::sounding`] に、`range` の中の音になるイベントを
     /// [`EventList::events`] に入れる。返すのは、埋めた範囲 ([`crate::timeline::EventBuffer::fill_sounding`] と同じ決まり)。
+    ///
+    /// `range` は、時計の起点 ([`Timeline::origin`]) より前から始まってもよい: 起点より前のフレームでは拍が進まないので、
+    /// イベントはすべて起点のフレーム以降に来る (`EventBuffer` と同じ)。
     ///
     /// `timeline` でこの索引を引けなければ ([`fits`](Self::fits))、何も入れずに `None`。
     pub fn fill_sounding(
@@ -423,6 +466,10 @@ impl ClipPlan {
         let start = timeline.beats_at(range.start()).ticks();
         let end = timeline.beats_at(range.end()).ticks();
         let first = self.first_base(start);
+        // 時計の起点より前のフレームでは拍が進まない (どのフレームの頭も、起点の拍)。そこにはフレームの境をまたぐ
+        // ノートがないので、短いノートのために境を見るのは、起点のフレームから。range が起点より前から始まっていれば、
+        // 先頭で鳴っている短いノートが消音するのも、range の先頭ではなく起点のフレームになる。
+        let head = range.start().max(timeline.origin());
         if with_sounding {
             let EventList {
                 sounding, visited, ..
@@ -442,10 +489,10 @@ impl ClipPlan {
             self.long.stab(&self.table, start - first, visited, |span| {
                 found(span, None);
             });
-            // 先頭の境をまたいでいる短いノートは、先頭のフレームで消音する (またぐ境は 1 つまで)。
+            // 先頭の境をまたいでいる短いノートは、その境のフレームで消音する (またぐ境は 1 つまで)。
             self.short
                 .stab(&self.table, start - first, visited, |span| {
-                    found(span, Some(range.start()));
+                    found(span, Some(head));
                 });
         }
 
@@ -455,10 +502,10 @@ impl ClipPlan {
         let mut covered = range.end();
         let mut room = EVENT_CAPACITY;
         let mut base = first;
-        // 短いノートのために見る、フレームの境 (フレームと、その頭の tick)。range の先頭から終わりまで。
+        // 短いノートのために見る、フレームの境 (フレームと、その頭の tick)。range の先頭 (起点より前なら起点) から終わりまで。
         let mut boundaries = (!self.short.is_empty()).then(|| {
-            (range.start().get()..=range.end().get())
-                .zip(timeline.beats_from(range.start()))
+            (head.get()..=range.end().get())
+                .zip(timeline.beats_from(head))
                 .peekable()
         });
         while base < end {
@@ -484,14 +531,19 @@ impl ClipPlan {
                 break;
             }
             let before = list.events.len();
-            list.visited += u64::try_from(ons.len() + offs.len()).unwrap_or(u64::MAX);
+            let EventList {
+                events, visited, ..
+            } = &mut *list;
             // 長いノート: この回の、範囲に入る発音と消音。
-            for span in ons.iter().filter_map(|id| span_of(&self.table, *id)) {
+            for id in ons {
+                let Some(span) = self.table.span(*id, visited) else {
+                    continue;
+                };
                 let on = Beats::from_ticks(base + span.start);
                 let off = Beats::from_ticks(base.saturating_add(span.end));
                 let frame = timeline.frame_at(on);
                 push(
-                    &mut list.events,
+                    events,
                     Event {
                         offset: offset_in(range, frame),
                         frame,
@@ -503,11 +555,14 @@ impl ClipPlan {
                     },
                 );
             }
-            for span in offs.iter().filter_map(|id| span_of(&self.table, *id)) {
+            for id in offs {
+                let Some(span) = self.table.span(*id, visited) else {
+                    continue;
+                };
                 let off = Beats::from_ticks(base + span.end);
                 let frame = timeline.frame_at(off);
                 push(
-                    &mut list.events,
+                    events,
                     Event {
                         offset: offset_in(range, frame),
                         frame,
@@ -518,20 +573,17 @@ impl ClipPlan {
                 );
             }
             // 短いノート: この回の中にあるフレームの境ごとに、その境をまたいでいるものを引く。
-            // 境の手前のフレームで発音し、境のフレームで消音する。range の先頭の境をまたいでいるものの発音と、
+            // 境の手前のフレームで発音し、境のフレームで消音する。先頭の境 (`head`) をまたいでいるものの発音と、
             // range の終わりの境をまたいでいるものの消音は、range の外。
             let loop_end = base.saturating_add(self.length);
             while let Some((frame, boundary)) = boundaries.as_mut().and_then(|boundaries| {
                 boundaries.next_if(|(_, boundary)| boundary.ticks() <= loop_end)
             }) {
                 let frame = SampleFrame::new(frame);
-                let EventList {
-                    events, visited, ..
-                } = list;
                 let point = boundary.ticks().saturating_sub(base);
                 self.short.stab(&self.table, point, visited, |span| {
                     if let Some(before) = frame.get().checked_sub(1).map(SampleFrame::new) {
-                        if frame > range.start() {
+                        if frame > head {
                             push(
                                 events,
                                 Event {

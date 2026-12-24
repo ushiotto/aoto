@@ -444,6 +444,31 @@ pub fn short_notes_crossing() -> Result<Session, BuildError> {
     })
 }
 
+/// 計画を作る重さを見るもの: 上限の数のトラックすべてで、上限の数のノートが、4 拍のクリップにばらばらの順で
+/// 散らばる (`index` 番めのノートは `index * 2053 mod 4096` 番めの位置。並べ直しが、いちばん仕事になる)。
+/// ノートの長さは、どれも `length` 拍。120 BPM。
+///
+/// # Errors
+///
+/// 値の範囲が変わって、この状態がコマンドでは作れなくなったとき。
+pub fn all_notes_scattered(length: f64) -> Result<Session, BuildError> {
+    let stress = Stress {
+        tempo: 120.0,
+        ..Stress::FULL
+    };
+    every_track_playing(stress, |track| {
+        (0..MAX_NOTES_PER_CLIP)
+            .map(|index| Tone {
+                pitch: pitch_of(track + index),
+                start: (index * 2053 % MAX_NOTES_PER_CLIP) as f64 / MAX_NOTES_PER_CLIP as f64
+                    * STRESS_CLIP_BEATS,
+                length,
+                velocity: 100,
+            })
+            .collect()
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -459,6 +484,8 @@ mod tests {
         aoto_file::validation::validate(&all_notes_unheard().expect("build"))
             .expect("a valid file");
         aoto_file::validation::validate(&short_notes_crossing().expect("build"))
+            .expect("a valid file");
+        aoto_file::validation::validate(&all_notes_scattered(0.000_8).expect("build"))
             .expect("a valid file");
         let project = session.project().clone();
         assert_eq!(project.tracks.len(), MAX_TRACKS);
