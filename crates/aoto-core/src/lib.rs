@@ -5,6 +5,7 @@
 //! どのコマンドがどちらを変えるかは [`Command::class`] が決める。
 
 mod command;
+mod history;
 mod ids;
 mod project;
 mod runtime;
@@ -14,6 +15,7 @@ pub mod strategies;
 mod time;
 
 pub use command::{Command, CommandClass, CommandError};
+pub use history::{HistoryPlace, InvalidHistory, Position, HISTORY_BYTE_BUDGET, MAX_GESTURE_BYTES};
 pub use ids::{
     ClipId, ClipRef, Generation, InvalidSelector, NoteId, NoteRef, Ref, Revision, SceneId,
     SceneRef, TrackId, TrackRef, MAX_COUNTER,
@@ -25,7 +27,7 @@ pub use project::{
     MIN_GAIN_DB,
 };
 pub use runtime::{Launch, Playing, Runtime};
-pub use session::{ProjectView, Session, MAX_HISTORY};
+pub use session::{ProjectView, Session};
 pub use time::{
     BeatRange, Beats, BlockEvent, BlockEvents, BlockSegment, BlockSplit, Bpm, FrameRange, Grid,
     LoopRegion, SampleFrame, SampleRate, Seek, TempoChange, TempoClock, TempoMap, TimeError,

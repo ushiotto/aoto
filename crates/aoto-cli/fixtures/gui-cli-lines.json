@@ -538,5 +538,98 @@
       "expected_revision": 12
     },
     "line": "aoto --live --expected-revision 12 track-set-gain -- id:7 -6.5"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "tempo_set",
+        "bpm": 175
+      },
+      "gesture": "tempo:12"
+    },
+    "line": "aoto --live --gesture tempo:12 tempo-set 175"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "track_set_gain",
+        "track": 2,
+        "db": -3
+      },
+      "gesture": "track_set_gain:2:40"
+    },
+    "line": "aoto --live --gesture track_set_gain:2:40 track-set-gain -- 2 -3"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "tempo_set",
+        "bpm": 90
+      },
+      "expected_revision": 3,
+      "gesture": "my gesture's key"
+    },
+    "line": "aoto --live --expected-revision 3 --gesture 'my gesture'\\''s key' tempo-set 90"
+  },
+  {
+    "request": {
+      "op": "batch",
+      "commands": []
+    },
+    "line": "aoto --live batch '[]'"
+  },
+  {
+    "request": {
+      "op": "batch",
+      "commands": [
+        {
+          "type": "track_add",
+          "name": "Sub Bass"
+        },
+        {
+          "type": "track_set_gain",
+          "track": 1,
+          "db": -6.5
+        },
+        {
+          "type": "clip_set",
+          "track": {
+            "id": 7
+          },
+          "scene": 2,
+          "name": "it's"
+        },
+        {
+          "type": "note_move",
+          "track": 1,
+          "scene": {
+            "clip": 8
+          },
+          "note": {
+            "id": 9
+          },
+          "pitch": 60,
+          "start": 1.5
+        }
+      ]
+    },
+    "line": "aoto --live batch '[{\"type\":\"track_add\",\"name\":\"Sub Bass\"},{\"type\":\"track_set_gain\",\"track\":1,\"db\":-6.5},{\"type\":\"clip_set\",\"track\":{\"id\":7},\"scene\":2,\"name\":\"it'\\''s\"},{\"type\":\"note_move\",\"track\":1,\"scene\":{\"clip\":8},\"note\":{\"id\":9},\"pitch\":60,\"start\":1.5}]'"
+  },
+  {
+    "request": {
+      "op": "batch",
+      "commands": [
+        {
+          "type": "tempo_set",
+          "bpm": 120
+        }
+      ],
+      "expected_revision": 12,
+      "gesture": "sweep"
+    },
+    "line": "aoto --live --expected-revision 12 --gesture sweep batch '[{\"type\":\"tempo_set\",\"bpm\":120}]'"
   }
 ]

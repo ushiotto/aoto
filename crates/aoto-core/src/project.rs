@@ -3,6 +3,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 
 use crate::command::{Command, CommandError};
+use crate::history::{Change, TrackSettings};
 use crate::ids::{
     ClipId, ClipRef, IdAllocator, NoteId, NoteRef, Raw, Ref, SceneId, SceneRef, TrackId, TrackRef,
 };
@@ -352,7 +353,7 @@ impl Project {
         Ok(())
     }
 
-    // ここから clip_mut までが、selector (番号か ID) を「いまの状態での位置」にする唯一の場所。
+    // ここから clip_position までが、selector (番号か ID) を「いまの状態での位置」にする唯一の場所。
 
     pub(crate) fn track_index(&self, track: TrackRef) -> Result<usize, CommandError> {
         position_of(&self.tracks, track).ok_or(CommandError::NoSuchTrack(track))
@@ -382,13 +383,6 @@ impl Project {
             .ok_or(CommandError::EmptySlot { track, scene })
     }
 
-    fn track_mut(&mut self, track: TrackRef) -> Result<&mut Track, CommandError> {
-        let index = self.track_index(track)?;
-        self.tracks
-            .get_mut(index)
-            .ok_or(CommandError::NoSuchTrack(track))
-    }
-
     /// トラックと、その中のスロットの位置 (0 始まりのシーン位置)。
     fn slot_index(&self, track: TrackRef, clip: ClipRef) -> Result<(usize, usize), CommandError> {
         let track_index = self.track_index(track)?;
@@ -407,94 +401,168 @@ impl Project {
         Ok((track_index, scene_index))
     }
 
-    fn clip_mut(&mut self, track: TrackRef, scene: ClipRef) -> Result<&mut Clip, CommandError> {
+    /// スロットのクリップと、その位置 (0 始まりのトラック位置・シーン位置)。
+    fn clip_position(
+        &self,
+        track: TrackRef,
+        scene: ClipRef,
+    ) -> Result<(usize, usize, &Clip), CommandError> {
         let (track_index, scene_index) = self.slot_index(track, scene)?;
         self.tracks
-            .get_mut(track_index)
-            .and_then(|t| t.clips.get_mut(scene_index))
-            .and_then(Option::as_mut)
+            .get(track_index)
+            .and_then(|t| t.clips.get(scene_index))
+            .and_then(Option::as_ref)
+            .map(|clip| (track_index, scene_index, clip))
             .ok_or(CommandError::EmptySlot { track, scene })
     }
 
-    /// 編集コマンドを適用する。`Undo` / `Redo` と再生のコマンドは [`crate::Session`] が処理する。
-    /// 失敗時に中途半端な状態を残さないよう、Session は複製に対して呼ぶ。
-    /// 新しく作るものの ID は `ids` から取る。
-    pub(crate) fn apply(
-        &mut self,
+    /// トラックの設定値を `set` で書き換える変更。
+    fn retune(
+        &self,
+        track: TrackRef,
+        set: impl FnOnce(&mut TrackSettings),
+    ) -> Result<Vec<Change>, CommandError> {
+        let index = self.track_index(track)?;
+        let before = TrackSettings::of(self.track(track)?);
+        let mut after = before.clone();
+        set(&mut after);
+        Ok(vec![Change::TrackSettings {
+            track: index + 1,
+            before: Box::new(before),
+            after: Box::new(after),
+        }])
+    }
+
+    /// ノート 1 つの値を `set` で書き換える変更。`check` は、ノートが見つかったあとに値を確かめる。
+    fn renote(
+        &self,
+        (track, scene, note): (TrackRef, ClipRef, NoteRef),
+        check: impl FnOnce(&Clip) -> Result<(), CommandError>,
+        set: impl FnOnce(&mut Note),
+    ) -> Result<Vec<Change>, CommandError> {
+        let (track_index, scene_index, clip) = self.clip_position(track, scene)?;
+        let index = note_index(clip, note)?;
+        let before = clip
+            .notes
+            .get(index)
+            .ok_or(CommandError::NoSuchNote(note))?;
+        check(clip)?;
+        let mut after = before.clone();
+        set(&mut after);
+        Ok(vec![Change::Note {
+            track: track_index + 1,
+            scene: scene_index + 1,
+            note: index + 1,
+            before: before.clone(),
+            after,
+        }])
+    }
+
+    /// 編集コマンドを、いまの状態に対する変更の並び ([`Change`]) にする。プロジェクトは変えない。
+    /// 並びを順に適用すると、コマンドを実行したことになる。逆順に逆向きで適用すると、取り消したことになる。
+    ///
+    /// **`Command` に編集の variant を足したら、ここに腕を足して、取り消せるだけの中身を持つ変更を返す。**
+    /// 「それ以外」の腕 (`_ =>`) は書けない (コンパイルが通らない) ので、変更を持たない編集は作れない。
+    /// 新しく作るものの ID は `ids` から取る。`Undo` / `Redo` と再生のコマンドは [`crate::Session`] が処理し、ここへは来ない。
+    #[deny(
+        clippy::wildcard_enum_match_arm,
+        clippy::match_wildcard_for_single_variants,
+        reason = "Command に variant を足したら、その変更 (Undo で戻すための中身) をここで選ぶ"
+    )]
+    pub(crate) fn plan(
+        &self,
         command: &Command,
         ids: &mut IdAllocator,
-    ) -> Result<(), CommandError> {
+    ) -> Result<Vec<Change>, CommandError> {
         match command {
             Command::TrackAdd { name } => {
                 check_track_count(self.tracks.len() + 1)?;
-                self.tracks
-                    .push(Track::new(ids.allocate()?, name, self.scenes.len()));
+                Ok(vec![Change::TrackAdded {
+                    track: self.tracks.len() + 1,
+                    value: Box::new(Track::new(ids.allocate()?, name, self.scenes.len())),
+                }])
             }
             Command::TrackRemove { track } => {
                 let index = self.track_index(*track)?;
-                self.tracks.remove(index);
+                Ok(vec![Change::TrackRemoved {
+                    track: index + 1,
+                    value: Box::new(self.track(*track)?.clone()),
+                }])
             }
             Command::TrackRename { track, name } => {
-                self.track_mut(*track)?.name.clone_from(name);
+                self.retune(*track, |settings| settings.name.clone_from(name))
             }
             Command::TrackSetGain { track, db } => {
                 check_gain(*db)?;
-                self.track_mut(*track)?.gain_db = *db;
+                self.retune(*track, |settings| settings.gain_db = *db)
             }
             Command::TrackSetDrive { track, db } => {
                 check_drive(*db)?;
-                self.track_mut(*track)?.drive_db = *db;
+                self.retune(*track, |settings| settings.drive_db = *db)
             }
             Command::TrackSetInstrument { track, instrument } => {
-                self.track_mut(*track)?.instrument = *instrument;
+                self.retune(*track, |settings| settings.instrument = *instrument)
             }
             Command::TrackSetDistortion { track, distortion } => {
-                self.track_mut(*track)?.distortion = *distortion;
+                self.retune(*track, |settings| settings.distortion = *distortion)
             }
             Command::TrackSetCrushBits { track, bits } => {
                 check_crush_bits(*bits)?;
-                self.track_mut(*track)?.crush_bits = *bits;
+                self.retune(*track, |settings| settings.crush_bits = *bits)
             }
             Command::TrackSetCrushRate { track, hz } => {
                 check_crush_rate(*hz)?;
                 // -0.0 を保存しない (JSON を往復すると符号が変わりうる)
-                self.track_mut(*track)?.crush_rate_hz = hz.abs();
+                self.retune(*track, |settings| settings.crush_rate_hz = hz.abs())
             }
             Command::TrackSetFilter { track, filter } => {
-                self.track_mut(*track)?.filter = *filter;
+                self.retune(*track, |settings| settings.filter = *filter)
             }
             Command::TrackSetCutoff { track, hz } => {
                 check_cutoff(*hz)?;
-                self.track_mut(*track)?.cutoff_hz = *hz;
+                self.retune(*track, |settings| settings.cutoff_hz = *hz)
             }
             Command::TrackSetResonance { track, amount } => {
                 check_resonance(*amount)?;
-                self.track_mut(*track)?.resonance = amount.abs();
+                self.retune(*track, |settings| settings.resonance = amount.abs())
             }
-            Command::SceneAdd { name } => {
-                self.scenes.push(Scene {
+            Command::SceneAdd { name } => Ok(vec![Change::SceneAdded {
+                scene: self.scenes.len() + 1,
+                value: Scene {
                     id: ids.allocate()?,
                     name: name.clone(),
-                });
-                for t in &mut self.tracks {
-                    t.clips.push(None);
-                }
-            }
+                },
+            }]),
             Command::ClipSet { track, scene, name } => {
                 let (track_index, scene_index) = self.slot_index(*track, ClipRef::Scene(*scene))?;
-                let slot = self
+                let before = self
                     .tracks
-                    .get_mut(track_index)
-                    .and_then(|t| t.clips.get_mut(scene_index))
+                    .get(track_index)
+                    .and_then(|t| t.clips.get(scene_index))
                     .ok_or(CommandError::NoSuchScene(*scene))?;
-                *slot = Some(Clip::empty(ids.allocate()?, name));
+                Ok(vec![Change::Slot {
+                    track: track_index + 1,
+                    scene: scene_index + 1,
+                    before: before.clone().map(Box::new),
+                    after: Some(Box::new(Clip::empty(ids.allocate()?, name))),
+                }])
             }
             Command::ClipClear { track, scene } => {
-                let (_, scene_index) = self.slot_index(*track, *scene)?;
-                let t = self.track_mut(*track)?;
-                if let Some(slot) = t.clips.get_mut(scene_index) {
-                    *slot = None;
-                }
+                let (track_index, scene_index) = self.slot_index(*track, *scene)?;
+                let before = self
+                    .tracks
+                    .get(track_index)
+                    .and_then(|t| t.clips.get(scene_index))
+                    .ok_or(CommandError::EmptySlot {
+                        track: *track,
+                        scene: *scene,
+                    })?;
+                Ok(vec![Change::Slot {
+                    track: track_index + 1,
+                    scene: scene_index + 1,
+                    before: before.clone().map(Box::new),
+                    after: None,
+                }])
             }
             Command::ClipSetLength {
                 track,
@@ -502,9 +570,26 @@ impl Project {
                 beats,
             } => {
                 check_clip_length(*beats)?;
-                let clip = self.clip_mut(*track, *scene)?;
-                clip.length_beats = *beats;
-                clip.notes.retain(|n| n.start < *beats);
+                let (track_index, scene_index, clip) = self.clip_position(*track, *scene)?;
+                let (track, scene) = (track_index + 1, scene_index + 1);
+                // はみ出すノートを、後ろから順に消してから、長さを変える。
+                let dropped = clip.notes.iter().enumerate().rev();
+                let mut changes: Vec<Change> = dropped
+                    .filter(|(_, note)| note.start >= *beats)
+                    .map(|(index, note)| Change::NoteRemoved {
+                        track,
+                        scene,
+                        note: index + 1,
+                        value: note.clone(),
+                    })
+                    .collect();
+                changes.push(Change::ClipLength {
+                    track,
+                    scene,
+                    before: clip.length_beats,
+                    after: *beats,
+                });
+                Ok(changes)
             }
             Command::NoteAdd {
                 track,
@@ -514,24 +599,38 @@ impl Project {
                 length,
                 velocity,
             } => {
-                let clip = self.clip_mut(*track, *scene)?;
+                let (track_index, scene_index, clip) = self.clip_position(*track, *scene)?;
                 check_pitch(*pitch)?;
                 check_velocity(*velocity)?;
                 check_start(*start, clip.length_beats)?;
                 check_length(*length)?;
                 check_note_count(clip.notes.len() + 1)?;
-                clip.notes.push(Note {
-                    id: ids.allocate()?,
-                    pitch: *pitch,
-                    start: *start,
-                    length: *length,
-                    velocity: *velocity,
-                });
+                Ok(vec![Change::NoteAdded {
+                    track: track_index + 1,
+                    scene: scene_index + 1,
+                    note: clip.notes.len() + 1,
+                    value: Note {
+                        id: ids.allocate()?,
+                        pitch: *pitch,
+                        start: *start,
+                        length: *length,
+                        velocity: *velocity,
+                    },
+                }])
             }
             Command::NoteRemove { track, scene, note } => {
-                let clip = self.clip_mut(*track, *scene)?;
+                let (track_index, scene_index, clip) = self.clip_position(*track, *scene)?;
                 let index = note_index(clip, *note)?;
-                clip.notes.remove(index);
+                let value = clip
+                    .notes
+                    .get(index)
+                    .ok_or(CommandError::NoSuchNote(*note))?;
+                Ok(vec![Change::NoteRemoved {
+                    track: track_index + 1,
+                    scene: scene_index + 1,
+                    note: index + 1,
+                    value: value.clone(),
+                }])
             }
             Command::NoteMove {
                 track,
@@ -539,50 +638,62 @@ impl Project {
                 note,
                 pitch,
                 start,
-            } => {
-                let clip = self.clip_mut(*track, *scene)?;
-                let length_beats = clip.length_beats;
-                let target = note_mut(clip, *note)?;
-                check_pitch(*pitch)?;
-                check_start(*start, length_beats)?;
-                target.pitch = *pitch;
-                target.start = *start;
-            }
+            } => self.renote(
+                (*track, *scene, *note),
+                |clip| {
+                    check_pitch(*pitch)?;
+                    check_start(*start, clip.length_beats)
+                },
+                |target| {
+                    target.pitch = *pitch;
+                    target.start = *start;
+                },
+            ),
             Command::NoteSetLength {
                 track,
                 scene,
                 note,
                 length,
-            } => {
-                let target = note_mut(self.clip_mut(*track, *scene)?, *note)?;
-                check_length(*length)?;
-                target.length = *length;
-            }
+            } => self.renote(
+                (*track, *scene, *note),
+                |_| check_length(*length),
+                |target| target.length = *length,
+            ),
             Command::NoteSetVelocity {
                 track,
                 scene,
                 note,
                 velocity,
-            } => {
-                let target = note_mut(self.clip_mut(*track, *scene)?, *note)?;
-                check_velocity(*velocity)?;
-                target.velocity = *velocity;
-            }
+            } => self.renote(
+                (*track, *scene, *note),
+                |_| check_velocity(*velocity),
+                |target| target.velocity = *velocity,
+            ),
             Command::NotesClear { track, scene } => {
-                self.clip_mut(*track, *scene)?.notes.clear();
+                let (track_index, scene_index, clip) = self.clip_position(*track, *scene)?;
+                let mut cleared = clip.clone();
+                cleared.notes.clear();
+                Ok(vec![Change::Slot {
+                    track: track_index + 1,
+                    scene: scene_index + 1,
+                    before: Some(Box::new(clip.clone())),
+                    after: Some(Box::new(cleared)),
+                }])
             }
             Command::TempoSet { bpm } => {
                 check_tempo(*bpm)?;
-                self.tempo = *bpm;
+                Ok(vec![Change::Tempo {
+                    before: self.tempo,
+                    after: *bpm,
+                }])
             }
             // 編集ではないコマンド。Session が、ここへは渡さずに処理する (`Command::route`)。
             Command::TrackStop { .. }
             | Command::SceneLaunch { .. }
             | Command::ClipLaunch { .. }
             | Command::Undo
-            | Command::Redo => {}
+            | Command::Redo => Ok(Vec::new()),
         }
-        Ok(())
     }
 }
 
@@ -707,17 +818,10 @@ fn note_index(clip: &Clip, note: NoteRef) -> Result<usize, CommandError> {
     position_of(&clip.notes, note).ok_or(CommandError::NoSuchNote(note))
 }
 
-fn note_mut(clip: &mut Clip, note: NoteRef) -> Result<&mut Note, CommandError> {
-    let index = note_index(clip, note)?;
-    clip.notes
-        .get_mut(index)
-        .ok_or(CommandError::NoSuchNote(note))
-}
-
-// ここから下の check_* が値の範囲の唯一の定義。コマンド ([`Project::apply`]) と
+// ここから下の check_* が値の範囲の唯一の定義。コマンド ([`Project::plan`]) と
 // 読み込んだファイルの検査 ([`Project::validate`]) の両方がこれを呼ぶ。
 
-fn check_track_count(count: usize) -> Result<(), CommandError> {
+pub(crate) fn check_track_count(count: usize) -> Result<(), CommandError> {
     if count > MAX_TRACKS {
         return Err(CommandError::InvalidValue(format!(
             "a project holds at most {MAX_TRACKS} tracks"
@@ -726,7 +830,7 @@ fn check_track_count(count: usize) -> Result<(), CommandError> {
     Ok(())
 }
 
-fn check_tempo(bpm: f64) -> Result<(), CommandError> {
+pub(crate) fn check_tempo(bpm: f64) -> Result<(), CommandError> {
     if !bpm.is_finite() || !(MIN_BPM..=MAX_BPM).contains(&bpm) {
         return Err(CommandError::InvalidValue(format!(
             "tempo must be between {MIN_BPM} and {MAX_BPM} BPM"
@@ -789,7 +893,7 @@ fn check_resonance(amount: f32) -> Result<(), CommandError> {
     Ok(())
 }
 
-fn check_clip_length(beats: f64) -> Result<(), CommandError> {
+pub(crate) fn check_clip_length(beats: f64) -> Result<(), CommandError> {
     if !beats.is_finite() || beats <= 0.0 || beats > MAX_CLIP_BEATS {
         return Err(CommandError::InvalidValue(format!(
             "clip length must be above 0 and at most {MAX_CLIP_BEATS} beats"
@@ -798,7 +902,7 @@ fn check_clip_length(beats: f64) -> Result<(), CommandError> {
     Ok(())
 }
 
-fn check_note_count(count: usize) -> Result<(), CommandError> {
+pub(crate) fn check_note_count(count: usize) -> Result<(), CommandError> {
     if count > MAX_NOTES_PER_CLIP {
         return Err(CommandError::InvalidValue(format!(
             "a clip holds at most {MAX_NOTES_PER_CLIP} notes"
@@ -839,6 +943,33 @@ fn check_length(length: f64) -> Result<(), CommandError> {
         )));
     }
     Ok(())
+}
+
+/// トラックの設定値 (音作りの項目) が、コマンドの範囲に収まっているか。
+pub(crate) fn check_settings(track: &Track) -> Result<(), CommandError> {
+    check_gain(track.gain_db)?;
+    check_drive(track.drive_db)?;
+    check_crush_bits(track.crush_bits)?;
+    check_crush_rate(track.crush_rate_hz)?;
+    check_cutoff(track.cutoff_hz)?;
+    check_resonance(track.resonance)
+}
+
+/// ノート 1 つが、長さ `clip_beats` のクリップに置ける値か。
+pub(crate) fn check_note(note: &Note, clip_beats: f64) -> Result<(), CommandError> {
+    check_pitch(note.pitch)?;
+    check_velocity(note.velocity)?;
+    check_start(note.start, clip_beats)?;
+    check_length(note.length)
+}
+
+/// クリップ 1 つ (長さ、ノートの数、ノートの値) が、コマンドの範囲に収まっているか。
+pub(crate) fn check_clip(clip: &Clip) -> Result<(), CommandError> {
+    check_clip_length(clip.length_beats)?;
+    check_note_count(clip.notes.len())?;
+    clip.notes
+        .iter()
+        .try_for_each(|note| check_note(note, clip.length_beats))
 }
 
 /// デモの ID。シーン、トラック、クリップ、ノートの順に 1 から振る。

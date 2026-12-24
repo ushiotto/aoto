@@ -75,7 +75,16 @@ fn start(limits: Limits) -> Fixture {
                 Request::Dispatch {
                     command,
                     expected_revision,
-                } => match s.dispatch_expecting(&command, expected_revision) {
+                    gesture,
+                } => match s.dispatch_with(&command, expected_revision, gesture.as_deref()) {
+                    Ok(()) => Response::Ok(answer(&s)),
+                    Err(e) => rejected(e.to_string()),
+                },
+                Request::Batch {
+                    commands,
+                    expected_revision,
+                    gesture,
+                } => match s.transact(&commands, expected_revision, gesture.as_deref()) {
                     Ok(()) => Response::Ok(answer(&s)),
                     Err(e) => rejected(e.to_string()),
                 },
@@ -186,6 +195,7 @@ fn commands_reach_the_running_session() {
     let request = Request::Dispatch {
         command,
         expected_revision: None,
+        gesture: None,
     };
     let Response::Ok(answer) = send(&fixture.path, &request).expect("send") else {
         panic!("expected ok");
@@ -214,6 +224,7 @@ fn a_rejected_command_comes_back_as_a_typed_error() {
     let bad = Request::Dispatch {
         command: Command::TrackRemove { track: 99.into() },
         expected_revision: None,
+        gesture: None,
     };
     assert_eq!(
         send(&fixture.path, &bad).expect("send"),
@@ -248,6 +259,7 @@ fn a_request_can_expect_a_revision_and_old_clients_need_not_send_one() {
     let dispatch = |expected: Option<u64>| Request::Dispatch {
         command: Command::TempoSet { bpm: 140.0 },
         expected_revision: expected.map(Into::into),
+        gesture: None,
     };
     // revision のない依頼は、これまでと同じ 1 行。
     let plain = r#"{"op":"dispatch","command":{"type":"tempo_set","bpm":140.0}}"#;
@@ -288,6 +300,7 @@ fn the_wire_format_is_one_json_object_per_line() {
             Request::Dispatch {
                 command: Command::TrackRemove { track: 2.into() },
                 expected_revision: None,
+                gesture: None,
             },
         ),
     ];

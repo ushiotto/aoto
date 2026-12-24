@@ -189,7 +189,11 @@ fn app() -> (App, Receiver<Document>) {
 fn locked_by(request: &Request, before: &Document) -> Option<PathBuf> {
     match request {
         Request::Save { path } => path.as_deref().or(before.path()).map(Path::to_owned),
-        Request::Show | Request::Dispatch { .. } | Request::New | Request::Open { .. } => None,
+        Request::Show
+        | Request::Dispatch { .. }
+        | Request::Batch { .. }
+        | Request::New
+        | Request::Open { .. } => None,
     }
 }
 
@@ -197,6 +201,7 @@ fn dispatch(command: Command) -> Request {
     Request::Dispatch {
         command,
         expected_revision: None,
+        gesture: None,
     }
 }
 
@@ -213,6 +218,41 @@ fn open(path: &Path) -> Request {
 }
 
 /// 保存されるもの (プロジェクト・履歴・revision・次に配る ID)。再生の状態は入らない。
+/// プロジェクトだけの JSON (未保存の印が比べる相手)。
+fn project_bytes(session: &Session) -> String {
+    let session: serde_json::Value = serde_json::from_str(&saved_form(session)).expect("json");
+    session["payload"]["project"].to_string()
+}
+
+/// 未保存の印の手本: 最後に保存・読み込みした (まだなら、作った) ときの状態。
+struct Saved {
+    /// そのときの、Undo で戻れる段の数。その状態にもう戻れないなら `None`。
+    depth: Option<usize>,
+    /// そのときのプロジェクト。
+    project: String,
+}
+
+impl Saved {
+    fn now(document: &Document) -> Self {
+        Self {
+            depth: Some(document.session().undo_depth()),
+            project: project_bytes(document.session()),
+        }
+    }
+
+    /// 通った新しい編集 (Undo / Redo ではないもの) のあと。`was` は実行する前。
+    fn after_an_edit(&mut self, was: &Session, now: &Session) {
+        // 新しい編集は、いまの位置より先 (Redo の側) を捨てる。ジェスチャーの続きは、いまの位置の状態を書き換える。
+        let merged = now.undo_depth() == was.undo_depth();
+        if self
+            .depth
+            .is_some_and(|depth| depth > was.undo_depth() || (merged && depth == was.undo_depth()))
+        {
+            self.depth = None;
+        }
+    }
+}
+
 fn saved_form(session: &Session) -> String {
     aoto_file::format::encode(session).expect("encode")
 }
@@ -282,6 +322,32 @@ fn a_document_tracks_its_file_and_unsaved_changes() {
     // 失敗した編集は、保存していない変更にならない。
     assert!(app.execute(&refused).is_err());
     assert!(!app.document().dirty());
+    // 編集して Undo で保存したときの状態に戻れば、変更なしに戻る。Redo でまた変更あり。保存より前へ戻っても変更あり。
+    let tempo = dispatch(Command::TempoSet { bpm: 99.0 });
+    let (undo, redo) = (dispatch(Command::Undo), dispatch(Command::Redo));
+    assert!(app.execute(&tempo).expect("tempo").dirty);
+    assert!(!app.execute(&undo).expect("undo").dirty);
+    assert!(app.execute(&redo).expect("redo").dirty);
+    assert!(!app.execute(&undo).expect("undo").dirty);
+    assert!(app.execute(&undo).expect("undo past the save").dirty);
+    assert!(!app.execute(&redo).expect("redo").dirty);
+    // 保存したときの状態から Undo して別の編集をすると、保存したときの状態にはもう戻れない (保存するまで変更あり)。
+    assert!(app.execute(&undo).expect("undo").dirty);
+    let gain = dispatch(Command::TrackSetGain {
+        track: 1.into(),
+        db: -3.0,
+    });
+    // 中身は保存したものと同じに戻るが、別の編集でたどり着いた状態は、保存した状態とは数えない。
+    assert!(app.execute(&gain).expect("the same gain again").dirty);
+    assert!(app.execute(&undo).expect("undo").dirty);
+    assert!(app.execute(&redo).expect("redo").dirty);
+    assert!(
+        !app.execute(&Request::Save { path: None })
+            .expect("save")
+            .dirty
+    );
+    assert!(app.execute(&undo).expect("undo").dirty);
+    assert!(!app.execute(&redo).expect("redo").dirty);
 
     // 2 回目からは場所を言わなくても同じファイルに保存される。
     app.execute(&dispatch(Command::TempoSet { bpm: 99.0 }))
@@ -299,6 +365,19 @@ fn a_document_tracks_its_file_and_unsaved_changes() {
     assert_ne!(app.document().session().runtime().playing(), []);
     assert_eq!(session.runtime().playing(), []);
     assert_eq!(session.undo_depth(), 2);
+    // 開いたファイルも、Undo して Redo すれば変更なしに戻る。
+    assert!(
+        opened
+            .execute(&dispatch(Command::Undo))
+            .expect("undo")
+            .dirty
+    );
+    assert!(
+        !opened
+            .execute(&dispatch(Command::Redo))
+            .expect("redo")
+            .dirty
+    );
 }
 
 #[test]
@@ -350,6 +429,7 @@ fn every_kind_of_failure_changes_nothing_and_reaches_nobody() {
             Request::Dispatch {
                 command: Command::TempoSet { bpm: 120.0 },
                 expected_revision: Some(0.into()),
+                gesture: None,
             },
         ),
         ("nothing to redo", dispatch(Command::Redo)),
@@ -601,6 +681,7 @@ fn on_a_file_an_edit_is_read_executed_and_saved_and_everything_else_leaves_the_f
         Request::Dispatch {
             command: Command::Undo,
             expected_revision: Some(0.into()),
+            gesture: None,
         },
         launch,
         Request::New,
@@ -627,6 +708,9 @@ proptest! {
     ) {
         let workspace = Workspace::occupied("property", &occupied);
         let (mut app, published) = app();
+        // 未保存の印の手本。履歴を「いまの位置までの段の数」だけで数え、最後に保存・読み込みしたときの数と、
+        // そのときのプロジェクトを覚えておく (その位置がもう履歴にないなら `None`)。
+        let mut saved = Saved::now(app.document());
         for request in requests.iter().map(|request| workspace.resolve(request)) {
             let (before, files) = (app.document().clone(), workspace.files());
             let locked = locked_by(&request, &before);
@@ -648,9 +732,13 @@ proptest! {
                 (session.project(), session.revision(), session.runtime(), document.dirty())
             );
             // 音を鳴らす側には、変わったあとの文書がちょうど 1 度渡る。読むだけ・保存では渡らない。
+            // バッチは、コマンドがいくつ入っていても 1 度。
             let reaches_the_sound = match &request {
                 Request::Show | Request::Save { .. } => false,
-                Request::Dispatch { .. } | Request::New | Request::Open { .. } => true,
+                Request::Dispatch { .. }
+                | Request::Batch { .. }
+                | Request::New
+                | Request::Open { .. } => true,
             };
             if reaches_the_sound {
                 prop_assert_eq!(&now, std::slice::from_ref(&document), "{:?}", request);
@@ -668,10 +756,13 @@ proptest! {
                     prop_assert_eq!(workspace.files(), files, "{:?}", command);
                     match command.class() {
                         CommandClass::Edit => {
-                            prop_assert!(document.dirty(), "{:?}", command);
                             prop_assert_eq!(
                                 session.revision().get(), was.revision().get() + 1, "{:?}", command
                             );
+                            // Undo / Redo は、履歴の中を動くだけ。
+                            if !matches!(command, Command::Undo | Command::Redo) {
+                                saved.after_an_edit(was, session);
+                            }
                         }
                         CommandClass::Runtime => {
                             prop_assert_eq!(document.dirty(), before.dirty(), "{:?}", command);
@@ -679,11 +770,29 @@ proptest! {
                         }
                     }
                 }
+                Request::Batch { commands, .. } => {
+                    prop_assert_eq!(document.generation(), before.generation());
+                    prop_assert_eq!(document.path(), before.path());
+                    prop_assert_eq!(workspace.files(), files);
+                    // いくつ入っていても、revision は 1 つ、履歴は 1 段 (ジェスチャーの続きなら 0 段)。再生は変えない。
+                    prop_assert!(!commands.is_empty());
+                    prop_assert_eq!(session.revision().get(), was.revision().get() + 1);
+                    prop_assert!(session.undo_depth() <= was.undo_depth() + 1);
+                    prop_assert_eq!(session.redo_depth(), 0);
+                    // 同じコマンドを 1 つずつ実行したのと同じプロジェクトになる。
+                    let mut one_by_one = was.clone();
+                    for command in commands {
+                        one_by_one.dispatch(command).expect("通ったバッチの中のコマンド");
+                    }
+                    prop_assert_eq!(session.project(), one_by_one.project());
+                    saved.after_an_edit(was, session);
+                }
                 Request::New => {
                     prop_assert_eq!(session, &Session::default());
                     prop_assert_eq!((document.path(), document.dirty()), (None, false));
                     prop_assert_ne!(document.generation(), before.generation());
                     prop_assert_eq!(workspace.files(), files);
+                    saved = Saved::now(&document);
                 }
                 Request::Open { path } => {
                     prop_assert_eq!(session, &aoto_file::load(path).expect("load"));
@@ -693,6 +802,7 @@ proptest! {
                     );
                     prop_assert_ne!(document.generation(), before.generation());
                     prop_assert_eq!(workspace.files(), files);
+                    saved = Saved::now(&document);
                 }
                 Request::Save { path } => {
                     let target = path.as_deref().or(before.path()).expect("saved somewhere");
@@ -711,8 +821,15 @@ proptest! {
                     prop_assert_eq!(
                         saved_form(&aoto_file::load(target).expect("load")), saved_form(session)
                     );
+                    saved = Saved::now(&document);
                 }
             }
+            // 未保存の印は、手本と同じ。印がなければ、プロジェクトは最後に保存・読み込みしたものと 1 バイトも違わない。
+            prop_assert_eq!(document.dirty(), saved.depth != Some(session.undo_depth()), "{:?}", request);
+            if !document.dirty() {
+                prop_assert!(project_bytes(session) == saved.project, "{:?}", request);
+            }
+            prop_assert_eq!(view.dirty, document.dirty());
             prop_assert_eq!(request.class() == RequestClass::Read, request == Request::Show);
         }
     }
@@ -796,7 +913,9 @@ impl Workspace {
             Request::Save { path } => Request::Save {
                 path: path.as_deref().map(real),
             },
-            Request::Show | Request::Dispatch { .. } | Request::New => request.clone(),
+            Request::Show | Request::Dispatch { .. } | Request::Batch { .. } | Request::New => {
+                request.clone()
+            }
         }
     }
 }

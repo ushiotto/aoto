@@ -60,6 +60,43 @@ fn temp(name: &str) -> PathBuf {
     ))
 }
 
+/// Undo で戻れる状態 (古い順) と、Redo で進める状態 (すぐやり直すものが末尾)。履歴は変更の並びなので、
+/// 写しの上で実際に取り消し・やり直しをして集める。
+fn states(session: &Session) -> (Vec<Project>, Vec<Project>) {
+    let mut walker = session.clone();
+    let mut undo = Vec::new();
+    while walker.dispatch(&Command::Undo).is_ok() {
+        undo.push(walker.project().clone());
+    }
+    undo.reverse();
+    let mut walker = session.clone();
+    let mut redo = Vec::new();
+    while walker.dispatch(&Command::Redo).is_ok() {
+        redo.push(walker.project().clone());
+    }
+    redo.reverse();
+    (undo, redo)
+}
+
+/// 版 3 の形のペイロード: 履歴が、プロジェクトの写しの並び (`undo` / `redo`) になっている。
+fn snapshot_payload(session: &Session) -> Value {
+    let (undo, redo) = states(session);
+    let mut payload = serde_json::to_value(session).expect("serialize");
+    let fields = payload.as_object_mut().expect("object");
+    fields.remove("history");
+    fields.insert("undo".to_owned(), json!(undo));
+    fields.insert("redo".to_owned(), json!(redo));
+    payload
+}
+
+fn undo_states(session: &Session) -> Vec<Project> {
+    states(session).0
+}
+
+fn redo_states(session: &Session) -> Vec<Project> {
+    states(session).1
+}
+
 /// 版の番号だけを書き換えた、いまの版の正しいファイル。
 fn current_file() -> Value {
     let mut session = Session::demo();
@@ -133,10 +170,7 @@ fn every_fixture_loads_migrates_the_same_way_every_time_and_saves_back() {
         assert_eq!(decode(&migrated).expect("migrated"), session, "{at}");
         assert_eq!(aoto_file::validation::validate(&session), Ok(()), "{at}");
         assert!(session.undo_depth() > 0, "{at}: 見本には Undo 履歴を入れる");
-        assert!(
-            !session.redo_history().is_empty(),
-            "{at}: 見本には Redo 履歴を入れる"
-        );
+        assert!(session.redo_depth() > 0, "{at}: 見本には Redo 履歴を入れる");
 
         // 保存し直すと、いまの版になり、開けば同じもの。見本そのものは書き換わらない。
         let saved = temp(&format!("{}-{}", fixture.version, fixture.name));
@@ -229,9 +263,10 @@ fn a_version_2_file_loses_playing_and_the_history_entries_that_only_launched() {
         let after: Value = serde_json::from_str(&migrated).expect("json");
         let (before, after) = (&before["payload"], &after["payload"]);
         // 起動 1 つぶんの履歴が外れる。revision と次に配る ID は変わらない。
-        let depth = |payload: &Value, key: &str| payload[key].as_array().expect("history").len();
-        assert_eq!(depth(after, "undo"), depth(before, "undo") - 1, "{at}");
-        assert_eq!(depth(after, "redo"), depth(before, "redo"), "{at}");
+        let depth = |history: &Value, key: &str| history[key].as_array().expect("history").len();
+        let history = &after["history"];
+        assert_eq!(depth(history, "undo"), depth(before, "undo") - 1, "{at}");
+        assert_eq!(depth(history, "redo"), depth(before, "redo"), "{at}");
         assert_eq!(after["revision"], before["revision"], "{at}");
         assert_eq!(after["next_id"], before["next_id"], "{at}");
 
@@ -298,7 +333,7 @@ fn launches_on_both_sides_of_the_cursor_leave_the_history_and_only_edits_remain(
     assert_eq!(
         (
             session.undo_depth(),
-            session.redo_history().len(),
+            session.redo_depth(),
             session.revision().get()
         ),
         (1, 1, 37)
@@ -311,7 +346,7 @@ fn launches_on_both_sides_of_the_cursor_leave_the_history_and_only_edits_remain(
         walked.push((session.project().tempo, session.revision().get()));
     }
     assert_eq!(walked, [(111.0, 38), (174.5, 39), (144.0, 40)]);
-    assert_eq!((session.undo_depth(), session.redo_history().len()), (2, 0));
+    assert_eq!((session.undo_depth(), session.redo_depth()), (2, 0));
     assert!(session.dispatch(&Command::Redo).is_err());
 }
 
@@ -339,9 +374,9 @@ fn equal_states_that_are_not_neighbours_stay_in_the_history() {
     let names = |history: &[aoto_core::Project]| -> Vec<String> {
         history.iter().map(|project| state(project).1).collect()
     };
-    assert_eq!(names(session.undo_history()), ["A", "B", "A"]);
+    assert_eq!(names(&undo_states(&session)), ["A", "B", "A"]);
     assert_eq!(state(session.project()).1, "B");
-    assert_eq!(names(session.redo_history()), ["B", "A"]);
+    assert_eq!(names(&redo_states(&session)), ["B", "A"]);
     assert_eq!(session.revision().get(), 12);
 
     // 端から端までたどると、1 つ進むごとに中身が変わる (何も変えない Undo / Redo は残っていない)。
@@ -383,29 +418,20 @@ fn dropping_playing_keeps_the_current_project_and_merges_only_equal_neighbours()
     });
     let migrated: Value =
         serde_json::from_str(&migrate(&file.to_string()).expect("migrate")).expect("json");
-    let names = |history: &Value| -> Vec<String> {
-        history
-            .as_array()
-            .expect("history")
-            .iter()
-            .map(|project| {
-                project["tracks"][0]["name"]
-                    .as_str()
-                    .expect("name")
-                    .to_owned()
-            })
-            .collect()
+    let names = |history: &[Project]| -> Vec<String> {
+        let name = |project: &Project| project.tracks[0].name.clone();
+        history.iter().map(name).collect()
     };
     let payload = &migrated["payload"];
     assert_eq!(migrated["version"], CURRENT_VERSION);
     assert_eq!(payload["project"]["tracks"][0]["name"], "B");
-    assert_eq!(names(&payload["undo"]), ["A"]);
-    assert_eq!(names(&payload["redo"]), ["C"]);
     assert_eq!(
         (&payload["revision"], &payload["next_id"]),
         (&json!(9), &json!(2))
     );
     let session = decode(&file.to_string()).expect("decode");
+    assert_eq!(names(&undo_states(&session)), ["A"]);
+    assert_eq!(names(&redo_states(&session)), ["C"]);
     assert_eq!(aoto_file::validation::validate(&session), Ok(()));
 
     // いまの版のファイルは、同じ中身が隣り合っていても、そのまま (何も変えない編集も履歴に残る)。
@@ -441,7 +467,7 @@ fn a_file_from_before_sound_shaping_gets_the_defaults_and_keeps_its_history() {
     assert!(!early.text.contains("instrument"));
     let mut session = decode(&early.text).expect("decode");
     assert_eq!(
-        (session.undo_depth(), session.redo_history().len()),
+        (session.undo_depth(), session.redo_depth()),
         // スクリプトは 14 個の編集と起動 1 つのあと、Undo を 2 回。起動は履歴に残らない (版 2 → 3 の手順が外す)。
         (13, 2)
     );
@@ -523,12 +549,12 @@ fn a_broken_envelope_is_refused() {
 
 #[test]
 fn unknown_and_missing_fields_are_refused_in_the_current_version() {
-    let pointer = "/payload/undo/0/tracks/1";
+    let pointer = "/payload/project/tracks/1";
     let mut unknown = current_file();
     unknown.pointer_mut(pointer).expect("track")["pan"] = json!(0.5);
     let error = refusal(&unknown);
     assert!(
-        error.contains("unknown field at /undo/0/tracks/1/pan"),
+        error.contains("unknown field at /project/tracks/1/pan"),
         "{error}"
     );
 
@@ -537,18 +563,41 @@ fn unknown_and_missing_fields_are_refused_in_the_current_version() {
     track.as_object_mut().expect("object").remove("cutoff_hz");
     let error = refusal(&missing);
     assert!(
-        error.contains("missing field at /undo/0/tracks/1/cutoff_hz"),
+        error.contains("missing field at /project/tracks/1/cutoff_hz"),
         "{error}"
     );
 
-    // 版 0 のファイルで足りないのは、項目がまだなかった頃のファイルだから。手順が補う。
-    let legacy = missing["payload"].to_string();
-    let session = decode(&legacy).expect("version 0");
-    assert_eq!(session.undo_history()[0].tracks[1].cutoff_hz, 1000.0);
-    // 知らない項目は、版 0 でも断る。
-    let error = refusal(&unknown["payload"]);
+    // 履歴の中の変更も同じ。
+    let change = "/payload/history/undo/0/changes/0";
+    let mut unknown_change = current_file();
+    unknown_change.pointer_mut(change).expect("change")["because"] = json!("?");
+    let error = refusal(&unknown_change);
     assert!(
-        error.contains("unknown field at /undo/0/tracks/1/pan"),
+        error.contains("unknown field at /history/undo/0/changes/0/because"),
+        "{error}"
+    );
+    let mut missing_change = current_file();
+    let fields = missing_change.pointer_mut(change).expect("change");
+    fields.as_object_mut().expect("object").remove("before");
+    assert!(refusal(&missing_change).contains("not an aoto project"));
+    // 版 3 までの `undo` / `redo` は、いまの版にはない項目。
+    let mut old_history = current_file();
+    old_history["payload"]["undo"] = json!([]);
+    let error = refusal(&old_history);
+    assert!(error.contains("unknown field at /undo"), "{error}");
+
+    // 版 0 のファイルで足りないのは、項目がまだなかった頃のファイルだから。手順が補う。
+    let session = decode(&current_file()["payload"].to_string()).expect("current");
+    let mut legacy = snapshot_payload(&session);
+    let track = legacy.pointer_mut("/undo/0/tracks/1").expect("track");
+    track.as_object_mut().expect("object").remove("cutoff_hz");
+    let session = decode(&legacy.to_string()).expect("version 0");
+    assert_eq!(undo_states(&session)[0].tracks[1].cutoff_hz, 1000.0);
+    // 知らない項目は、版 0 でも断る。
+    legacy.pointer_mut("/undo/0/tracks/1").expect("track")["pan"] = json!(0.5);
+    let error = refusal(&legacy);
+    assert!(
+        error.contains("unknown field at") && error.contains("/pan"),
         "{error}"
     );
 }
@@ -603,7 +652,7 @@ fn a_file_from_before_ids_gets_the_same_ids_every_time_and_keeps_them_through_it
 
     // いまは 3 トラック。Redo の先 (track-remove 3 のあと) は 2 トラックで、残った 2 つは同じ ID のまま。
     let now: Vec<_> = session.project().tracks.iter().map(|t| t.id).collect();
-    let removed: Vec<_> = session.redo_history()[0]
+    let removed: Vec<_> = redo_states(&session)[0]
         .tracks
         .iter()
         .map(|t| t.id)
@@ -676,7 +725,7 @@ fn before_ids(session: &Session) -> String {
             _ => {}
         }
     }
-    let mut payload = serde_json::to_value(session).expect("serialize");
+    let mut payload = snapshot_payload(session);
     strip(&mut payload);
     let fields = payload.as_object_mut().expect("object");
     fields.remove("revision");
@@ -699,7 +748,7 @@ fn real_and_migrated(commands: &[Value]) -> (Session, Session) {
 
 /// 直前の状態 (Undo で戻る先) にあった ID。
 fn ids_before(session: &Session) -> Vec<u64> {
-    ids(session.undo_history().last().expect("history"))
+    ids(undo_states(session).last().expect("history"))
 }
 
 // 独立レビュー (#68): 同じ名前で置き換えたクリップが、置き換える前のクリップと同じ ID になり、
@@ -853,4 +902,251 @@ fn survivors_among_equal_siblings_get_fresh_ids_when_migrated() {
         json!({"type": "track_remove", "track": 1}),
     ]);
     assert_eq!(migrated, real);
+}
+
+/// 版 3 のファイルにする: 履歴を、プロジェクトの写しの並びに書き直す。
+fn version_3(payload: &Value) -> String {
+    json!({"format": FORMAT, "version": 3, "payload": payload}).to_string()
+}
+
+// 監査 (#15) の「snapshot Undo」: 版 3 までのファイルは、履歴の段ごとにプロジェクトを丸ごと持っていた。
+#[test]
+fn a_version_3_file_keeps_its_history_on_both_sides_of_the_cursor_as_changes() {
+    for fixture in fixtures() {
+        if fixture.version != 3 {
+            continue;
+        }
+        let at = fixture.path.display();
+        let before: Value = serde_json::from_str(&fixture.text).expect("json");
+        let before = &before["payload"];
+        let snapshots = |key: &str| -> Vec<Project> {
+            serde_json::from_value(before[key].clone()).expect("snapshots")
+        };
+        let session = decode(&fixture.text).expect("decode");
+        // Undo / Redo でたどる状態は、版 3 のファイルに入っていた写しと同じ。
+        let (undo, redo) = states(&session);
+        assert_eq!(undo, snapshots("undo"), "{at}");
+        assert_eq!(redo, snapshots("redo"), "{at}");
+        assert!(!undo.is_empty() && !redo.is_empty(), "{at}");
+        let project: Project = serde_json::from_value(before["project"].clone()).expect("project");
+        assert_eq!(session.project(), &project, "{at}");
+        assert_eq!(json!(session.revision()), before["revision"], "{at}");
+        // 写しはもう入っていない: 上げたファイルは、元より小さい。
+        let migrated = migrate(&fixture.text).expect("migrate");
+        assert!(!migrated.contains(r#""undo":[{"tempo""#), "{at}");
+        assert!(migrated.len() < fixture.text.len(), "{at}");
+        // 位置は、古い順に 0 から。いまの位置は Undo の段の数。
+        let after: Value = serde_json::from_str(&migrated).expect("json");
+        let history = &after["payload"]["history"];
+        assert_eq!(history["base"], 0, "{at}");
+        assert_eq!(history["undo"][0]["position"], 1, "{at}");
+        assert_eq!(
+            history["next_position"],
+            undo.len() + redo.len() + 1,
+            "{at}"
+        );
+    }
+}
+
+/// シーン 1 つ、トラック 2 つ (それぞれクリップとノートを持つ) のプロジェクト。ID は 1 から 9。
+fn two_tracks() -> Value {
+    let note = |id: u64, start: f64| json!({"id": id, "pitch": 60, "start": start, "length": 0.5, "velocity": 100});
+    let track = |id: u64, name: &str, clip: Value| {
+        json!({
+            "id": id, "name": name, "gain_db": 0.0, "drive_db": 0.0, "instrument": "saw",
+            "distortion": "fold", "crush_bits": 0, "crush_rate_hz": 0.0, "filter": "off",
+            "cutoff_hz": 1000.0, "resonance": 0.0, "clips": [clip],
+        })
+    };
+    let clip =
+        |id: u64, notes: Value| json!({"id": id, "name": "c", "length_beats": 4.0, "notes": notes});
+    json!({
+        "tempo": 120.0,
+        "scenes": [{"id": 1, "name": "S"}],
+        "tracks": [
+            track(2, "A", clip(4, json!([note(5, 0.0), note(6, 1.0), note(7, 2.0)]))),
+            track(3, "B", clip(8, json!([note(9, 0.0)]))),
+        ],
+    })
+}
+
+/// 状態の並び (古い順) と、いまの状態の位置から、版 3 のファイルを作って読む。
+fn open_version_3(states: &[Value], current: usize) -> Result<Session, String> {
+    let redo: Vec<&Value> = states[current + 1..].iter().rev().collect();
+    let file = version_3(&json!({
+        "project": states[current],
+        "undo": states[..current],
+        "redo": redo,
+        "revision": 20,
+        "next_id": 40,
+    }));
+    let session = decode(&file).map_err(|error| error.to_string())?;
+    aoto_file::validation::validate(&session).map_err(|error| error.to_string())?;
+    Ok(session)
+}
+
+/// コマンドでは起きない違い (手で書き換えたファイル) も、変更にできるかぎり変更にして読む。
+#[test]
+fn version_3_neighbours_that_no_command_produces_still_become_changes() {
+    let base = two_tracks();
+    let edit = |edits: &[(&str, Value)]| {
+        let mut state = base.clone();
+        for (pointer, value) in edits {
+            *state.pointer_mut(pointer).expect("pointer") = value.clone();
+        }
+        state
+    };
+    let note = |id: u64, start: f64| json!({"id": id, "pitch": 60, "start": start, "length": 0.5, "velocity": 100});
+    let swapped_tracks = json!([base["tracks"][1], base["tracks"][0]]);
+    let cases: Vec<(&str, Value)> = vec![
+        // いくつもの値が 1 度に変わる。
+        (
+            "several",
+            edit(&[
+                ("/tempo", json!(90.0)),
+                ("/tracks/0/gain_db", json!(-6.0)),
+                ("/tracks/1/name", json!("Z")),
+                ("/tracks/0/clips/0/notes/1/pitch", json!(72)),
+            ]),
+        ),
+        // ノートが消え、足され、動き、クリップが縮む。
+        (
+            "notes",
+            edit(&[
+                ("/tracks/0/clips/0/length_beats", json!(2.0)),
+                (
+                    "/tracks/0/clips/0/notes",
+                    json!([note(5, 1.5), note(20, 0.25), note(6, 1.0), note(21, 0.0)]),
+                ),
+            ]),
+        ),
+        // クリップが伸びて、伸びたところへノートが動く。
+        (
+            "grow",
+            edit(&[
+                ("/tracks/0/clips/0/length_beats", json!(16.0)),
+                ("/tracks/0/clips/0/notes/2/start", json!(12.0)),
+            ]),
+        ),
+        // ノートの並び順が変わる (スロットの入れ替えになる)。
+        (
+            "note-order",
+            edit(&[(
+                "/tracks/0/clips/0/notes",
+                json!([note(7, 2.0), note(5, 0.0), note(6, 1.0)]),
+            )]),
+        ),
+        // クリップの名前が変わる。
+        (
+            "clip-name",
+            edit(&[("/tracks/1/clips/0/name", json!("renamed"))]),
+        ),
+        // トラックの並び順が変わる (トラックとシーンを丸ごと入れ替える)。
+        ("track-order", edit(&[("/tracks", swapped_tracks)])),
+        // シーンの名前が変わる。
+        ("scene-name", edit(&[("/scenes/0/name", json!("T"))])),
+        // クリップの入ったシーンが消える。
+        (
+            "scene-gone",
+            edit(&[
+                ("/scenes", json!([])),
+                ("/tracks/0/clips", json!([])),
+                ("/tracks/1/clips", json!([])),
+            ]),
+        ),
+        // シーンが先頭に足され、トラックが先頭に足される。
+        (
+            "in-front",
+            edit(&[
+                (
+                    "/scenes",
+                    json!([{"id": 30, "name": "First"}, {"id": 1, "name": "S"}]),
+                ),
+                (
+                    "/tracks/0/clips",
+                    json!([null, base["tracks"][0]["clips"][0]]),
+                ),
+                (
+                    "/tracks/1/clips",
+                    json!([null, base["tracks"][1]["clips"][0]]),
+                ),
+            ]),
+        ),
+    ];
+    for (name, other) in cases {
+        // 前から後ろへ、後ろから前へ。どちらの向きの違いも、取り消せて、やり直せる。
+        for states in [[base.clone(), other.clone()], [other.clone(), base.clone()]] {
+            for current in 0..states.len() {
+                let session = open_version_3(&states, current)
+                    .unwrap_or_else(|error| panic!("{name} / {current}: {error}"));
+                let (undo, redo) = super_states(&session);
+                let mut walked = undo;
+                walked.push(json!(session.project()));
+                walked.extend(redo.into_iter().rev());
+                assert_eq!(walked, states, "{name} / {current}");
+            }
+        }
+    }
+    // 消えた ID が戻ってくる並びは、変更にはなるが、検査が断る (版 3 の検査と同じ)。
+    let gone = edit(&[("/tracks/0/clips/0/notes", json!([]))]);
+    let error = open_version_3(&[base.clone(), gone, base.clone()], 2).expect_err("an id is back");
+    assert!(
+        error.contains("undo history entry 2:")
+            && error.contains("was removed earlier in the history"),
+        "{error}"
+    );
+    // 値がおかしい写しは、段の番号つきで断る。
+    let loud = edit(&[("/tracks/0/gain_db", json!(99.0))]);
+    let error = open_version_3(&[loud, base.clone()], 1).expect_err("out of range");
+    assert!(
+        error.contains("undo history entry 1:") && error.contains("gain must be"),
+        "{error}"
+    );
+    // 形が合わない履歴は、触らずに残り、いまの版にない項目として断られる。
+    let error = decode(&version_3(&json!({
+        "project": base, "undo": [7], "redo": [], "revision": 1, "next_id": 40,
+    })))
+    .expect_err("not a project");
+    assert!(error.to_string().contains("not an aoto project"), "{error}");
+}
+
+/// [`states`] を JSON で (比べる相手が JSON のとき)。
+fn super_states(session: &Session) -> (Vec<Value>, Vec<Value>) {
+    let (undo, redo) = states(session);
+    let json = |projects: Vec<Project>| projects.iter().map(|project| json!(project)).collect();
+    (json(undo), json(redo))
+}
+
+proptest::proptest! {
+    /// ランダムなコマンド列の履歴を版 3 の形 (写しの並び) にして読むと、同じ状態を同じ順にたどれる。
+    /// 途中の写しを抜いて、隣どうしがコマンドいくつかぶん違っていても同じ。
+    #[test]
+    fn a_version_3_history_of_any_commands_walks_the_same_states_after_the_migration(
+        commands in proptest::collection::vec(aoto_core::strategies::any_command(), 0..40),
+        dropped in proptest::collection::vec(proptest::bool::weighted(0.3), 40),
+    ) {
+        let mut session = Session::demo();
+        for command in &commands {
+            let _ = session.dispatch(command);
+        }
+        let mut payload = snapshot_payload(&session);
+        for key in ["undo", "redo"] {
+            let mut drop = dropped.iter().cycle();
+            let history = payload[key].as_array_mut().expect("history");
+            history.retain(|_| !*drop.next().expect("cycle"));
+        }
+        let expected = |key: &str| -> Vec<Project> {
+            serde_json::from_value(payload[key].clone()).expect("snapshots")
+        };
+        let migrated = decode(&version_3(&payload)).expect("decode");
+        proptest::prop_assert_eq!(aoto_file::validation::validate(&migrated), Ok(()));
+        let (undo, redo) = states(&migrated);
+        proptest::prop_assert!(undo == expected("undo"), "Undo でたどる状態が違います");
+        proptest::prop_assert!(redo == expected("redo"), "Redo でたどる状態が違います");
+        proptest::prop_assert_eq!(migrated.project(), session.project());
+        proptest::prop_assert_eq!(migrated.revision(), session.revision());
+        // 上げた結果は、何度やっても同じで、保存し直しても同じ。
+        let text = encode(&migrated).expect("encode");
+        proptest::prop_assert_eq!(&decode(&text).expect("again"), &migrated);
+    }
 }

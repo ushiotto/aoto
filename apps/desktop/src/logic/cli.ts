@@ -58,14 +58,25 @@ function argument(value: unknown): string {
   return String(value);
 }
 
-/** GUI の操作を、起動中のアプリに対してそのまま再現する CLI の行を返す (画面下部に表示する)。 */
-export function toCli(command: Command, expectedRevision?: number): string {
+/** サブコマンドの前に置くオプション (`--expected-revision 12 --gesture tempo:12`)。 */
+function optionWords(expectedRevision?: number, gesture?: string): string[] {
+  return [
+    ...(expectedRevision === undefined ? [] : ["--expected-revision", String(expectedRevision)]),
+    ...(gesture === undefined ? [] : ["--gesture", quote(gesture)]),
+  ];
+}
+
+/**
+ * GUI の操作を、起動中のアプリに対してそのまま再現する CLI の行を返す (画面下部に表示する)。
+ * `gesture` は、つまみを続けて動かしたときの合言葉 (src/logic/gesture.ts)。
+ */
+export function toCli(command: Command, expectedRevision?: number, gesture?: string): string {
   const fields: Record<string, unknown> = command;
   const order: readonly string[] = POSITIONALS[command.type];
   return liveLine(
     command.type.replaceAll("_", "-"),
     order.map((field) => argument(fields[field])),
-    expectedRevision === undefined ? [] : ["--expected-revision", String(expectedRevision)],
+    optionWords(expectedRevision, gesture),
   );
 }
 
@@ -73,7 +84,14 @@ export function toCli(command: Command, expectedRevision?: number): string {
 export function requestToCli(request: Request): string {
   switch (request.op) {
     case "dispatch":
-      return toCli(request.command, request.expected_revision);
+      return toCli(request.command, request.expected_revision, request.gesture);
+    case "batch":
+      // まとめて実行するコマンドは、依頼と同じ形の JSON で渡す (`aoto batch '[{"type":"tempo_set","bpm":120}]'`)。
+      return liveLine(
+        request.op,
+        [JSON.stringify(request.commands)],
+        optionWords(request.expected_revision, request.gesture),
+      );
     case "show":
     case "new":
       return liveLine(request.op, []);

@@ -40,11 +40,29 @@ pub enum Request {
     /// コマンドを実行し、変更後のプロジェクトを返す。
     /// `expected_revision` があれば、アプリのプロジェクトがその revision のときだけ実行する
     /// (違えば何も変えずにエラー)。
+    /// `gesture` は、つまみを動かしているあいだの編集に付ける合言葉。同じ合言葉で続けた、同じものの値の書き換えは、
+    /// Undo の履歴で 1 段にまとまる (`aoto_core::Session::dispatch_with`)。編集にだけ付けられる。
     Dispatch {
         command: Command,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         #[cfg_attr(feature = "ts", ts(optional))]
         expected_revision: Option<Revision>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(feature = "ts", ts(optional))]
+        gesture: Option<String>,
+    },
+    /// 編集コマンドの並びを、1 つのまとまりとして実行する (`aoto_core::Session::transact`)。
+    /// すべて通ったときだけ確定し、Undo の履歴は 1 段、revision は 1 だけ進む。1 つでも通らなければ、何も変わらない。
+    /// 並べられるのは編集だけ (Undo / Redo と再生のコマンドは入れられない)。
+    /// `expected_revision` と `gesture` は `dispatch` と同じ。
+    Batch {
+        commands: Vec<Command>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(feature = "ts", ts(optional))]
+        expected_revision: Option<Revision>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(feature = "ts", ts(optional))]
+        gesture: Option<String>,
     },
     /// 空のプロジェクトにする (保存していない変更は捨てる)
     New,
@@ -77,6 +95,8 @@ impl Request {
         match self {
             Self::Show => RequestClass::Read,
             Self::Dispatch { command, .. } => RequestClass::Command(command.class()),
+            // バッチに入るのは編集だけ (ほかのコマンドが入っていれば、実行のときに断られる)。
+            Self::Batch { .. } => RequestClass::Command(CommandClass::Edit),
             Self::New | Self::Open { .. } | Self::Save { .. } => RequestClass::Document,
         }
     }
@@ -139,7 +159,8 @@ pub struct Limits {
 impl Default for Limits {
     fn default() -> Self {
         Self {
-            max_request_bytes: 64 * 1024,
+            // 4096 ノートのクリップを 1 度に作るバッチ (400 KiB ほど) が 1 行に収まる大きさ。
+            max_request_bytes: 1024 * 1024,
             max_connections: 16,
             max_requests_per_connection: 64,
             request_timeout: Duration::from_secs(2),
@@ -181,7 +202,7 @@ pub enum SendError {
 /// 読めない応答が返るのは、依頼が実行されたあとではなく、何も変わる前になる。
 ///
 /// 形を変えたら 1 上げる。上げ忘れると `tests/protocol.rs` が落ちる。
-pub const PROTOCOL_VERSION: u32 = 2;
+pub const PROTOCOL_VERSION: u32 = 3;
 
 /// 版 `version` のアプリが、既定で待ち受けるソケットの名前。版が違えば名前も違う。
 /// 版 1 (この数ができる前) の名前は `aoto.sock`。

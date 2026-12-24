@@ -73,6 +73,15 @@ CI (`.github/workflows/ci.yml`) は同じスクリプトをジョブごとに呼
 | 版 2 までのファイルの `playing` と、起動だけの履歴は、上げるときに消える | `aoto-file/tests/format.rs` の `a_version_2_file_loses_playing_and_the_history_entries_that_only_launched` ほか | 3 |
 | 失敗したコマンドは状態を一切変えない | 同 `state_stays_consistent_and_failures_change_nothing` | 3 |
 | Undo で前の状態に戻る / JSON を往復できる | 同 `undo_restores_every_previous_state` / `commands_and_sessions_survive_json` | 3 |
+| 編集は、必ず取り消せる変更になる (`Command` の variant ごとに) | `Project::plan` の `match` に「それ以外」の腕がない (足した variant の変更を書くまでコンパイルできない。`_ =>` を書くと clippy が落ちる) | 2 |
+| Undo を n 回、Redo を n 回で、どの段でも同じ状態 (プロジェクトの JSON が ID まで 1 バイトも違わない)。位置が同じなら中身も同じ | `aoto-core/tests/history.rs` の `undo_and_redo_walk_the_same_states_byte_for_byte` | 3 |
+| バッチは、どこで失敗しても何も変えない (プロジェクト、再生、履歴、revision、未保存の印、ディスク)。通れば履歴 1 段・revision 1 つ・音声スレッドへ 1 度 | 同 `a_batch_with_a_failing_command_anywhere_changes_nothing`、`aoto-app/tests/execute.rs` の性質テスト | 3 |
+| 同じ合言葉で続けた k 回の書き換えは、Undo 1 回でジェスチャーの前に戻る | `aoto-core/tests/history.rs` の `k_edits_in_one_gesture_are_one_undo_step_back_to_before_the_gesture` | 3 |
+| 履歴の大きさは編集の数で決まり (64 トラック × 4096 ノートでも 1 編集 256 バイト以下、ファイルは 512 バイト以下)、上限 (`HISTORY_BYTE_BUDGET`) を超えない | 同 `history_grows_with_the_edits_and_not_with_the_size_of_the_project` / `history_stays_under_the_byte_budget_by_dropping_the_oldest_entries` | 3 |
+| 依頼のたびに保存して開き直しても (ファイルモードの CLI)、メモリの上で続けたのと同じセッションになる (ジェスチャーも) | 同 `a_session_saved_and_loaded_between_every_request_ends_up_the_same` | 3 |
+| 未保存の印は、履歴の位置が保存したときと違うこと (revision からは決めない)。印がなければ、プロジェクトは保存したものと 1 バイトも違わない | `aoto-app/tests/execute.rs` の `a_failed_request_changes_nothing_and_a_successful_one_only_what_its_class_may` (手本 `Saved` と突き合わせる) | 3 |
+| 版 3 までのファイル (写しの履歴) を上げても、Undo / Redo でたどる状態は変わらない | `aoto-file/tests/format.rs` の `a_version_3_history_of_any_commands_walks_the_same_states_after_the_migration` ほか | 3 |
+| 画面のつまみ (− / ＋) は、Command を足すたびに「続けて動かすとまとまるか」を選ぶ | `apps/desktop/src/logic/gesture.ts` の `STEPPED` (選ぶまで型が通らない) | 2 |
 | 番号は 1 始まり | 同 `numbers_are_one_based_so_zero_is_never_valid` / `number_one_is_the_first_and_the_count_is_the_last` | 3 |
 | ID の種類 (track / scene / clip / note) を取り違えない。ID を数から作らない | 種類ごとに別の型で、中身は非公開 (`aoto-core/src/ids.rs`。先頭の `compile_fail` が確かめる) | 1 |
 | ID は一意で、Undo / Redo を挟んでも 2 度配られない | `aoto-core/tests/ids.rs` の `ids_are_unique_and_never_handed_out_twice` | 3 |
@@ -162,9 +171,20 @@ CI (`.github/workflows/ci.yml`) は同じスクリプトをジョブごとに呼
    (選ばないとコンパイルが通らない。プロジェクトを変えるなら編集。この例は編集)。
    上に書いた `///` が CLI のヘルプになる。対象は selector (`TrackRef` / `SceneRef` / `ClipRef` / `NoteRef`) で受ける。
    そうすれば、1 始まりの番号でも ID でも指せる。
-3. **適用** — `Project::apply` に腕を足す (足さないとコンパイルが通らない)。
-   selector は `track_mut` / `clip_mut` などで解決する (自分で位置を数えない)。新しく作るものの ID は `ids.allocate()` で取る。
-   値の範囲を検査し、だめなら `CommandError` を返す。失敗するなら、何も変える前に返す。
+3. **変更 (Undo できる形)** — 編集は、プロジェクトを直に書き換えない。`crates/aoto-core/src/project.rs` の `Project::plan` に腕を足し、
+   コマンドを変更 (`crates/aoto-core/src/history.rs` の `Change`) の並びにして返す (足さないとコンパイルが通らない。
+   「それ以外」の腕 `_ =>` を書くと clippy が落ちる)。`plan` はプロジェクトを変えない: selector を `clip_position` などで解決し
+   (自分で位置を数えない)、値の範囲を検査し、だめなら `CommandError` を返す。新しく作るものの ID は `ids.allocate()` で取る。
+   - いまある `Change` で足りるなら、それを返す。トラックの項目なら、`TrackSettings` に項目を足して `retune` を使う
+     (`TrackSettings::of` / `write` は項目を 1 つずつ書き出してあるので、足し忘れるとコンパイルが通らない)。
+     この例はそれで済む。ノートの項目なら `renote`。
+   - 足りなければ `Change` に variant を足す。取り消せるだけの中身 (前の値と後の値、消したものそのもの) を持たせ、
+     `Change::apply` に両方の向きを、`Change::bytes` に大きさを、`Ids::follow` に ID の出入りを書く (どれも、書くまでコンパイルが通らない)。
+     続けて動かす値なら `Change::address` と `absorb` に足すと、ジェスチャーでまとまる。
+     ファイルの履歴の形が変わるので、項目を足したときと同じくファイルの版を上げる。
+   - 書き終えるまで落ちるテスト: `aoto-core/tests/history.rs` の `undo_and_redo_walk_the_same_states_byte_for_byte`
+     (Undo で戻らない・Redo で違う状態になる)、`a_batch_with_a_failing_command_anywhere_changes_nothing` (途中で失敗したときに戻らない)、
+     `aoto-core/tests/properties.rs` と `ids.rs` の性質テスト、`aoto-harness/tests/commands_to_file.rs` (保存して開き直した履歴が検査を通らない)。
 4. **性質テスト** — `crates/aoto-core/src/strategies.rs` の `edit()` (再生のコマンドなら `runtime()`) に、通る値と通らない値の両方を作る行を足す
    (足さないと `the_strategies_generate_every_command_in_its_own_class` が落ちる)。不変条件があれば `assert_consistent` に足す。
 5. **音** — 音に関わるなら `crates/aoto-engine/src/lib.rs` で使う。`render` の中で確保・ロック・I/O をしない。

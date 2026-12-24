@@ -1,6 +1,7 @@
-import { useCallback, useReducer } from "react";
+import { useCallback, useReducer, useRef } from "react";
 import { confirmDiscard, dispatch, file, getView, pickFileToOpen, pickFileToSave } from "../api";
 import { requestToCli, toCli } from "../logic/cli";
+import { nextGesture, type Gesture } from "../logic/gesture";
 import {
   fileRequestFor,
   fileShortcut,
@@ -41,15 +42,25 @@ export function useSession(): Session {
     },
   });
 
-  const run = useCallback((command: Command) => {
-    const line = toCli(command);
-    const perform = async () => {
-      emit({ kind: "ran", line, command, view: await dispatch(command) });
-    };
-    perform().catch((error: unknown) => {
-      emit({ kind: "failed", line, error: String(error) });
-    });
-  }, []);
+  // 続いているジェスチャー (つまみを続けて動かしているあいだ)。画面には出さないので、state にはしない。
+  const gesture = useRef<Gesture | null>(null);
+  const revision = state.view?.revision ?? 0;
+
+  const run = useCallback(
+    (command: Command) => {
+      gesture.current = nextGesture(gesture.current, command, revision, Date.now());
+      const key = gesture.current?.key;
+      const line = toCli(command, undefined, key);
+      const perform = async () => {
+        const view = await (key === undefined ? dispatch(command) : dispatch(command, key));
+        emit({ kind: "ran", line, command, view });
+      };
+      perform().catch((error: unknown) => {
+        emit({ kind: "failed", line, error: String(error) });
+      });
+    },
+    [revision],
+  );
 
   const runFile = useCallback((action: FileAction) => {
     let line = "aoto --live";

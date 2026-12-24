@@ -38,6 +38,10 @@ struct Cli {
     /// プロジェクトがこの revision (show の "revision") のときだけコマンドを実行する。違えば何も変えずに失敗する
     #[arg(long, global = true, value_name = "REVISION")]
     expected_revision: Option<Revision>,
+    /// この編集を、KEY という名前のジェスチャーの一部にする。同じ KEY で続けた、同じものの値の書き換え
+    /// (つまみを少しずつ動かすなど) は、Undo 1 回でまとめて戻る。ジェスチャーは、ほかの編集か Undo / Redo で終わる
+    #[arg(long, global = true, value_name = "KEY")]
+    gesture: Option<String>,
     #[command(subcommand)]
     action: Action,
 }
@@ -85,6 +89,14 @@ enum Action {
     Save {
         /// 保存先の .aoto。省略すると、いま開いているファイルに上書きする
         path: Option<PathBuf>,
+    },
+    /// 編集コマンドをまとめて実行する。すべて通ったときだけ反映され、Undo 1 回でまとめて戻る
+    /// (1 つでも通らなければ、何も変わらない)。COMMANDS は、コマンドの JSON の配列。
+    /// 形は --live の依頼と同じで、`type` がサブコマンド名 (`-` を `_` に)、ほかは引数の名前:
+    /// `aoto batch '[{"type":"track_add","name":"Bass"},{"type":"track_set_gain","track":1,"db":-6}]'`
+    Batch {
+        /// コマンドの JSON の配列。省略するか `-` にすると、標準入力から読む
+        commands: Option<String>,
     },
     #[command(flatten)]
     Command(Command),
@@ -138,6 +150,17 @@ enum CliError {
         "--expected-revision goes with a command that changes the project (not with show, render, new, open or save)"
     )]
     NothingToExpect,
+    #[error(
+        "--gesture goes with a command that edits the project, or with batch (not with show, render, new, open or save)"
+    )]
+    NothingToGesture,
+    #[error(
+        "batch needs a JSON array of commands, like '[{{\"type\":\"tempo_set\",\"bpm\":120}}]' \
+         (as the argument, or on standard input): {0}"
+    )]
+    BatchCommands(serde_json::Error),
+    #[error("cannot read the batch from standard input: {0}")]
+    BatchInput(std::io::Error),
     #[error(
         "{} is the project that is being rendered: writing the audio there would replace it. Choose another output file",
         out.display()
@@ -274,10 +297,7 @@ fn run(cli: &Cli) -> Result<String, CliError> {
 
 /// `socket` は、--live のときに起動中のアプリを探す場所。
 fn run_with(cli: &Cli, socket: &Path) -> Result<String, CliError> {
-    if cli.expected_revision.is_some() && !matches!(cli.action, Action::Command(_)) {
-        return Err(CliError::NothingToExpect);
-    }
-    let request = request(&cli.action, cli.expected_revision);
+    let request = request(cli, std::io::stdin().lock())?;
     // `source` は、プロジェクトが入っているファイル。
     let (view, source) = if cli.live {
         let answer = run_live(socket, &absolute_paths(request)?)?;
@@ -317,17 +337,50 @@ fn run_with(cli: &Cli, socket: &Path) -> Result<String, CliError> {
 }
 
 /// 操作を、`aoto-app` に渡す依頼にする。`show` と `render` は、どちらも見せてもらうだけ。
-fn request(action: &Action, expected_revision: Option<Revision>) -> Request {
-    match action {
+/// `input` は、`batch` がコマンドを読む標準入力。
+fn request(cli: &Cli, input: impl std::io::Read) -> Result<Request, CliError> {
+    let changes_the_project = matches!(cli.action, Action::Command(_) | Action::Batch { .. });
+    if cli.expected_revision.is_some() && !changes_the_project {
+        return Err(CliError::NothingToExpect);
+    }
+    if cli.gesture.is_some() && !changes_the_project {
+        return Err(CliError::NothingToGesture);
+    }
+    let (expected_revision, gesture) = (cli.expected_revision, cli.gesture.clone());
+    Ok(match &cli.action {
         Action::Command(command) => Request::Dispatch {
             command: command.clone(),
             expected_revision,
+            gesture,
+        },
+        Action::Batch { commands } => Request::Batch {
+            commands: batch_commands(commands.as_deref(), input)?,
+            expected_revision,
+            gesture,
         },
         Action::Show | Action::Render { .. } => Request::Show,
         Action::New => Request::New,
         Action::Open { path } => Request::Open { path: path.clone() },
         Action::Save { path } => Request::Save { path: path.clone() },
-    }
+    })
+}
+
+/// `batch` のコマンドの並び。引数がないか `-` なら、`input` (標準入力) から読む。
+fn batch_commands(
+    argument: Option<&str>,
+    mut input: impl std::io::Read,
+) -> Result<Vec<Command>, CliError> {
+    let mut read = String::new();
+    let text = match argument {
+        Some(text) if text != "-" => text,
+        _ => {
+            input
+                .read_to_string(&mut read)
+                .map_err(CliError::BatchInput)?;
+            &read
+        }
+    };
+    serde_json::from_str(text).map_err(CliError::BatchCommands)
 }
 
 /// プロジェクトファイルに対して実行する。
@@ -365,7 +418,7 @@ fn absolute_paths(request: Request) -> Result<Request, CliError> {
         Request::Save { path } => Request::Save {
             path: path.as_deref().map(absolute).transpose()?,
         },
-        Request::Show | Request::Dispatch { .. } | Request::New => request,
+        Request::Show | Request::Dispatch { .. } | Request::Batch { .. } | Request::New => request,
     })
 }
 
@@ -482,7 +535,7 @@ mod tests {
             cli.live,
             "--live がありません (プロジェクトファイルを書き換えてしまいます): {line}"
         );
-        absolute_paths(request(&cli.action, cli.expected_revision)).expect("request")
+        absolute_paths(request(&cli, std::io::empty()).expect("request")).expect("request")
     }
 
     #[test]
@@ -536,6 +589,7 @@ mod tests {
                 project: path.clone(),
                 live: false,
                 expected_revision: None,
+                gesture: None,
                 action: parse(args),
             };
             let error = run(&cli).expect_err("needs --live").to_string();
@@ -554,6 +608,7 @@ mod tests {
             project: project.clone(),
             live: false,
             expected_revision: None,
+            gesture: None,
             action: parse(args),
         };
         run(&cli(&["track-add", "Bass"])).expect("add");
@@ -635,6 +690,7 @@ mod tests {
             project: PathBuf::from("project.aoto"),
             live: true,
             expected_revision: None,
+            gesture: None,
             action: parse(args),
         }
     }
@@ -706,6 +762,7 @@ mod tests {
                     project: project.clone(),
                     live: false,
                     expected_revision: None,
+                    gesture: None,
                     action: parse(&args),
                 }
             };
@@ -766,6 +823,7 @@ mod tests {
             project: project.clone(),
             live: false,
             expected_revision: None,
+            gesture: None,
             action: parse(args),
         };
         let mut session = aoto_core::Session::default();
@@ -954,6 +1012,7 @@ mod tests {
             project: path.clone(),
             live: false,
             expected_revision: None,
+            gesture: None,
             action: parse(args),
         };
         run(&cli(&["track-add", "Bass"])).expect("add");
@@ -981,12 +1040,177 @@ mod tests {
 
         // --live なら、そのまま依頼になる。
         assert_eq!(
-            request(&parse(&["scene-launch", "1"]), None),
+            request(&cli(&["--live", "scene-launch", "1"]), std::io::empty()).expect("request"),
             Request::Dispatch {
                 command: Command::SceneLaunch { scene: 1.into() },
                 expected_revision: None,
+                gesture: None,
             }
         );
+    }
+
+    /// `aoto` に続く語から、依頼を作る (`input` は標準入力)。
+    fn request_of(args: &[&str], input: &str) -> Result<Request, String> {
+        let cli = Cli::try_parse_from(std::iter::once("aoto").chain(args.iter().copied()))
+            .map_err(|error| error.to_string())?;
+        request(&cli, input.as_bytes()).map_err(|error| error.to_string())
+    }
+
+    #[test]
+    fn batch_reads_its_commands_from_the_argument_or_from_standard_input() {
+        const COMMANDS: &str = r#"[{"type":"track_add","name":"Bass"},
+            {"type":"track_set_gain","track":1,"db":-6},
+            {"type":"note_move","track":1,"scene":{"clip":15},"note":{"id":20},"pitch":60,"start":1.5}]"#;
+        let expected = Request::Batch {
+            commands: vec![
+                Command::TrackAdd {
+                    name: "Bass".to_owned(),
+                },
+                Command::TrackSetGain {
+                    track: 1.into(),
+                    db: -6.0,
+                },
+                Command::NoteMove {
+                    track: 1.into(),
+                    scene: "clip:15".parse().expect("clip id"),
+                    note: "id:20".parse().expect("note id"),
+                    pitch: 60,
+                    start: 1.5,
+                },
+            ],
+            expected_revision: None,
+            gesture: None,
+        };
+        assert_eq!(request_of(&["batch", COMMANDS], ""), Ok(expected.clone()));
+        assert_eq!(request_of(&["batch"], COMMANDS), Ok(expected.clone()));
+        assert_eq!(request_of(&["batch", "-"], COMMANDS), Ok(expected.clone()));
+        // 引数があれば、標準入力は読まない。
+        assert_eq!(
+            request_of(&["batch", COMMANDS], "not json"),
+            Ok(expected.clone())
+        );
+        let Request::Batch { commands, .. } = expected else {
+            panic!("a batch")
+        };
+        assert_eq!(
+            request_of(
+                &[
+                    "--expected-revision",
+                    "7",
+                    "--gesture",
+                    "drag",
+                    "batch",
+                    COMMANDS
+                ],
+                ""
+            ),
+            Ok(Request::Batch {
+                commands,
+                expected_revision: Some(7.into()),
+                gesture: Some("drag".to_owned()),
+            })
+        );
+        // 読めないものは、形の例つきで断る。
+        for (argument, input) in [
+            (Some("{}"), ""),
+            (Some("[{\"type\":\"nope\"}]"), ""),
+            (Some("[{\"type\":\"tempo_set\"}]"), ""),
+            (None, ""),
+            (Some("-"), "tempo-set 120"),
+        ] {
+            let args: Vec<&str> = std::iter::once("batch").chain(argument).collect();
+            let error = request_of(&args, input).expect_err("not commands");
+            assert!(
+                error.contains("batch needs a JSON array of commands")
+                    && error.contains("tempo_set"),
+                "{args:?}: {error}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_gesture_goes_with_edits_only() {
+        assert_eq!(
+            request_of(&["--gesture", "tempo", "tempo-set", "140"], ""),
+            Ok(Request::Dispatch {
+                command: Command::TempoSet { bpm: 140.0 },
+                expected_revision: None,
+                gesture: Some("tempo".to_owned()),
+            })
+        );
+        // オプションは、サブコマンドのあとにも書ける。
+        assert_eq!(
+            request_of(&["tempo-set", "140", "--gesture", "tempo"], ""),
+            request_of(&["--gesture", "tempo", "tempo-set", "140"], "")
+        );
+        for args in [
+            &["--gesture", "k", "show"][..],
+            &["--gesture", "k", "new"],
+            &["--gesture", "k", "save"],
+            &["--gesture", "k", "open", "a.aoto"],
+            &["--gesture", "k", "render", "out.wav", "--scene", "1"],
+        ] {
+            let error = request_of(args, "").expect_err("nothing to merge");
+            assert!(
+                error.contains("--gesture goes with a command that edits"),
+                "{args:?}: {error}"
+            );
+        }
+    }
+
+    #[test]
+    fn on_a_file_a_batch_is_one_step_and_a_failing_one_leaves_the_file_alone() {
+        let path = std::env::temp_dir().join(format!("aoto-batch-{}.aoto", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        let run_on_file = |args: &[&str]| {
+            let mut cli = Cli::try_parse_from(std::iter::once("aoto").chain(args.iter().copied()))
+                .expect("parse");
+            cli.project.clone_from(&path);
+            run(&cli)
+        };
+        let shown =
+            |text: String| -> serde_json::Value { serde_json::from_str(&text).expect("json") };
+        let made = run_on_file(&[
+            "batch",
+            r#"[{"type":"scene_add","name":"A"},{"type":"track_add","name":"Bass"},
+                {"type":"clip_set","track":1,"scene":1,"name":"Line"},
+                {"type":"note_add","track":1,"scene":1,"pitch":36,"start":0,"length":1}]"#,
+        ])
+        .expect("batch");
+        let made = shown(made);
+        assert_eq!(made["revision"], 1, "コマンド 4 つで、revision は 1 つ");
+        assert_eq!(made["tracks"][0]["clips"][0]["notes"][0]["pitch"], 36);
+        let saved = std::fs::read(&path).expect("read");
+
+        // 3 つ目が通らない。何番目かを言って、ファイルはそのまま。
+        let error = run_on_file(&[
+            "batch",
+            r#"[{"type":"tempo_set","bpm":90},{"type":"track_add","name":"Lead"},
+                {"type":"track_remove","track":9}]"#,
+        ])
+        .expect_err("no track 9")
+        .to_string();
+        assert!(error.contains("command 3 of the batch"), "{error}");
+        assert!(error.contains("nothing was changed"), "{error}");
+        assert_eq!(std::fs::read(&path).expect("read"), saved);
+        for refused in [
+            "[]",
+            r#"[{"type":"undo"}]"#,
+            r#"[{"type":"scene_launch","scene":1}]"#,
+        ] {
+            assert!(run_on_file(&["batch", refused]).is_err(), "{refused}");
+            assert_eq!(std::fs::read(&path).expect("read"), saved, "{refused}");
+        }
+
+        // Undo 1 回で、4 つとも戻る。
+        let undone = shown(run_on_file(&["undo"]).expect("undo"));
+        assert_eq!(undone["tracks"], serde_json::json!([]));
+        assert_eq!(undone["scenes"], serde_json::json!([]));
+        let _ = std::fs::remove_file(&path);
+        let _ = std::fs::remove_file(path.with_file_name(format!(
+            ".{}.lock",
+            path.file_name().and_then(|name| name.to_str()).expect("name")
+        )));
     }
 
     #[test]
@@ -1028,6 +1252,7 @@ mod tests {
                 project: path.clone(),
                 live: false,
                 expected_revision: revision.map(|r| r.parse().expect("revision")),
+                gesture: None,
                 action: parse(args),
             })
         };
@@ -1074,6 +1299,7 @@ mod tests {
             project: path.clone(),
             live: false,
             expected_revision: None,
+            gesture: None,
             action: parse(args),
         };
         run(&cli(&["track-add", "Bass"])).expect("add");

@@ -16,6 +16,7 @@
 mod v0_to_v1;
 mod v1_to_v2;
 mod v2_to_v3;
+mod v3_to_v4;
 
 use serde_json::Value;
 
@@ -27,7 +28,12 @@ pub struct Step {
 }
 
 /// すべての手順。`STEPS[n]` が版 n を版 n + 1 にする。
-pub const STEPS: &[Step] = &[v0_to_v1::STEP, v1_to_v2::STEP, v2_to_v3::STEP];
+pub const STEPS: &[Step] = &[
+    v0_to_v1::STEP,
+    v1_to_v2::STEP,
+    v2_to_v3::STEP,
+    v3_to_v4::STEP,
+];
 
 /// 版 `version` のペイロードを、いまの版まで上げる。
 pub(crate) fn upgrade(version: u64, payload: &mut Value) {

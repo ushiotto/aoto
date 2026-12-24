@@ -86,14 +86,27 @@ test("gain steps by 3 dB and the new value is shown hot above 0 dB", async () =>
   vi.mocked(api.dispatch).mockResolvedValue(louder);
 
   await user.click(screen.getByRole("button", { name: "Bass のGainを上げる" }));
-  expect(api.dispatch).toHaveBeenCalledExactlyOnceWith({ type: "track_set_gain", track: 1, db: 3 });
-  expect(await screen.findByText("$ aoto --live track-set-gain 1 3")).toBeDefined();
+  // つまみの操作には、ジェスチャーの合言葉が付く (対象と、始めたときの revision)。
+  expect(api.dispatch).toHaveBeenCalledExactlyOnceWith(
+    { type: "track_set_gain", track: 1, db: 3 },
+    "track_set_gain:1:0",
+  );
+  expect(await screen.findByText("$ aoto --live --gesture track_set_gain:1:0 track-set-gain 1 3")).toBeDefined();
   const gain = screen.getByRole("button", { name: "Bass のGainを上げる" }).previousElementSibling;
   expect(gain?.textContent).toBe("3");
   expect(gain?.className).toBe("hot");
 
   await user.click(screen.getByRole("button", { name: "Bass のGainを下げる" }));
-  expect(api.dispatch).toHaveBeenLastCalledWith({ type: "track_set_gain", track: 1, db: 0 });
+  // 続けて動かすと、同じ合言葉のまま (アプリは、Undo の 1 段にまとめる)。
+  expect(api.dispatch).toHaveBeenLastCalledWith({ type: "track_set_gain", track: 1, db: 0 }, "track_set_gain:1:0");
+
+  // ほかの操作をはさむと、ジェスチャーは終わる。次に動かすときは、そのときの revision の合言葉になる。
+  vi.mocked(api.dispatch).mockResolvedValue({ ...louder, revision: 5 });
+  await user.click(screen.getByRole("button", { name: "Undo" }));
+  expect(api.dispatch).toHaveBeenLastCalledWith({ type: "undo" });
+  await screen.findByText("$ aoto --live undo");
+  await user.click(screen.getByRole("button", { name: "Bass のGainを上げる" }));
+  expect(api.dispatch).toHaveBeenLastCalledWith({ type: "track_set_gain", track: 1, db: 6 }, "track_set_gain:1:5");
 });
 
 test("every control of the track strip sends its own command", async () => {
@@ -167,7 +180,7 @@ test("a rejected command leaves the project as it was and shows the error", asyn
 
   const error = await screen.findByText("tempo must be between 20 and 999");
   expect(error.classList.contains("error")).toBe(true);
-  expect(screen.getByText("$ aoto --live tempo-set 121")).toBeDefined();
+  expect(screen.getByText("$ aoto --live --gesture tempo:0 tempo-set 121")).toBeDefined();
   expect(screen.getByText("120.00")).toBeDefined();
 });
 

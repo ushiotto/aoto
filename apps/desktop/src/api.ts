@@ -4,7 +4,7 @@ import { ask, open, save } from "@tauri-apps/plugin-dialog";
 import type { Command, ExternalChange, Request, View } from "./types";
 
 /** 新規・開く・保存。CLI (`aoto --live new / open / save`) が送るものと同じ形。 */
-export type FileRequest = Exclude<Request, { op: "show" | "dispatch" }>;
+export type FileRequest = Exclude<Request, { op: "show" | "dispatch" | "batch" }>;
 
 /** CLI など、画面の外から来た変更を受け取る。戻り値は購読解除の関数。 */
 export function onExternalChange(handler: (change: ExternalChange) => void) {
@@ -24,8 +24,11 @@ const execute = (request: Request) => invoke<View>("execute", { request });
 
 export const getView = () => execute({ op: "show" });
 
-/** プロジェクトの中身を変える唯一の入口。 */
-export const dispatch = (command: Command) => execute({ op: "dispatch", command });
+/**
+ * プロジェクトの中身を変える唯一の入口。`gesture` は、つまみを続けて動かしたときの合言葉 (src/logic/gesture.ts)。
+ */
+export const dispatch = (command: Command, gesture?: string) =>
+  execute(gesture === undefined ? { op: "dispatch", command } : { op: "dispatch", command, gesture });
 
 export const file = (request: FileRequest) => execute(request);
 

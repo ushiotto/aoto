@@ -34,16 +34,39 @@ fn arguments(request: &Request) -> Vec<String> {
         Request::Dispatch {
             command,
             expected_revision,
-        } => expected_revision
-            .iter()
-            .flat_map(|revision| ["--expected-revision".to_owned(), revision.to_string()])
+            gesture,
+        } => options(*expected_revision, gesture.as_deref())
             .chain(command_arguments(command))
+            .collect(),
+        Request::Batch {
+            commands,
+            expected_revision,
+            gesture,
+        } => options(*expected_revision, gesture.as_deref())
+            .chain([
+                "batch".to_owned(),
+                serde_json::to_string(commands).expect("json"),
+            ])
             .collect(),
         Request::New => words(&["new"]),
         Request::Open { path } => words(&["open", &path.to_string_lossy()]),
         Request::Save { path: None } => words(&["save"]),
         Request::Save { path: Some(path) } => words(&["save", &path.to_string_lossy()]),
     }
+}
+
+/// サブコマンドの前に置くオプション (`--expected-revision 12 --gesture drag`)。
+fn options(
+    expected_revision: Option<Revision>,
+    gesture: Option<&str>,
+) -> impl Iterator<Item = String> + use<'_> {
+    let expected = expected_revision
+        .into_iter()
+        .flat_map(|revision| ["--expected-revision".to_owned(), revision.to_string()]);
+    let gesture = gesture
+        .into_iter()
+        .flat_map(|key| ["--gesture".to_owned(), key.to_owned()]);
+    expected.chain(gesture)
 }
 
 /// enum の値の、CLI での名前。
@@ -228,7 +251,9 @@ impl Side {
             Request::Save { path } => Request::Save {
                 path: path.as_deref().map(|path| self.dir.join(path)),
             },
-            Request::Show | Request::Dispatch { .. } | Request::New => request.clone(),
+            Request::Show | Request::Dispatch { .. } | Request::Batch { .. } | Request::New => {
+                request.clone()
+            }
         }
     }
 
@@ -404,7 +429,7 @@ impl Rig {
         let on_app = cli(&["--live"], &arguments);
 
         // CLI が読むと、元の依頼に戻る。
-        let read = absolute_paths(super::request(&on_app.action, on_app.expected_revision));
+        let read = super::request(&on_app, std::io::empty()).and_then(absolute_paths);
         prop_assert_eq!(read.expect("request"), on_live, "{:?}\n{}", arguments, FIX);
 
         // --live は、App::execute で直に実行したのと同じ。保存先は別々で、書いた中身は同じ。
@@ -498,6 +523,7 @@ impl Rig {
             }
             Request::Show
             | Request::Dispatch { .. }
+            | Request::Batch { .. }
             | Request::New
             | Request::Open { .. }
             | Request::Save { .. } => {}
@@ -521,6 +547,7 @@ fn variant(request: &Request) -> String {
     match request {
         Request::Show => "show".to_owned(),
         Request::Dispatch { command, .. } => command_arguments(command).remove(0),
+        Request::Batch { .. } => "batch".to_owned(),
         Request::New => "new".to_owned(),
         Request::Open { .. } => "open".to_owned(),
         Request::Save { path: None } => "save".to_owned(),
@@ -629,11 +656,37 @@ fn table() -> Vec<(Request, bool)> {
             Request::Dispatch {
                 command: Command::TempoSet { bpm: 150.0 },
                 expected_revision: Some(0.into()),
+                gesture: None,
             },
             false,
         ),
         ok(Command::Undo),
         ok(Command::Redo),
+        // 同じ合言葉で続けた書き換えは 1 段にまとまり、Undo 1 回で両方戻る。
+        (gesture(Command::TempoSet { bpm: 141.0 }, "tempo"), true),
+        (gesture(Command::TempoSet { bpm: 142.0 }, "tempo"), true),
+        ok(Command::Undo),
+        (gesture(Command::Undo, "tempo"), false),
+        (gesture(Command::TempoSet { bpm: 143.0 }, ""), false),
+        // まとめて実行する。途中で通らないコマンドがあれば、何も変わらない。
+        (
+            batch(vec![
+                Command::TempoSet { bpm: 144.0 },
+                note_add(),
+                Command::TrackSetGain { track, db: -9.5 },
+            ]),
+            true,
+        ),
+        (
+            batch(vec![
+                Command::TempoSet { bpm: 145.0 },
+                Command::TrackRemove { track: 99.into() },
+            ]),
+            false,
+        ),
+        (batch(vec![Command::Undo]), false),
+        (batch(Vec::new()), false),
+        ok(Command::Undo),
         ok(Command::ClipClear { track, scene: clip }),
         ok(bass()),
         ok(Command::TrackRemove { track: 2.into() }),
@@ -655,6 +708,23 @@ fn dispatch(command: Command) -> Request {
     Request::Dispatch {
         command,
         expected_revision: None,
+        gesture: None,
+    }
+}
+
+fn gesture(command: Command, key: &str) -> Request {
+    Request::Dispatch {
+        command,
+        expected_revision: None,
+        gesture: Some(key.to_owned()),
+    }
+}
+
+fn batch(commands: Vec<Command>) -> Request {
+    Request::Batch {
+        commands,
+        expected_revision: None,
+        gesture: None,
     }
 }
 

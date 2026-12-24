@@ -22,6 +22,7 @@ CI も同じスクリプトを呼ぶ。決まりごとの大半はここで検�
 | `Command` の variant はすべて、編集か再生かを選ぶ (`Command::route`)。再生 (起動・停止) は Undo・revision・保存の対象外で、再生の状態はプロジェクトにもファイルにも入れない | コンパイル、`aoto-core/tests/runtime.rs` |
 | `Command` の variant はすべて性質テスト (`crates/aoto-core/src/strategies.rs` の `edit()` か `runtime()`) の対象にする | `the_strategies_generate_every_command_in_its_own_class` |
 | 失敗したコマンドは状態を一切変えない。番号 (track / scene / note) はすべて 1 始まり | 同じファイルの性質テスト |
+| 編集の `Command` はすべて、取り消せる変更 (`Project::plan` が返す `Change`) にする。プロジェクトの写しを履歴に持たない。Undo → Redo は ID まで同じ状態に戻り、まとめて実行 (`batch`) はどこで失敗しても何も変えない | コンパイル (`plan` に「それ以外」の腕がない)、`aoto-core/tests/history.rs` |
 | `Command` や `Project`、アプリと画面の間の型 (`aoto-ipc` の `Request` / `View`) を変えたら `scripts/gen-types.sh` を実行し、`apps/desktop/src/bindings/` をコミットする (手で書き換えない) | `check.sh types` |
 | `aoto-core` と `aoto-engine` は I/O・スレッド・ロックを持たない。依存してよいクレートは層で決まる | clippy (`crates/*/clippy.toml`)、`aoto-harness/tests/layering.rs` |
 | フロントエンドの置き場所: Tauri に触るのは `src/api.ts` だけ、effect・タイマーは `src/hooks/` だけ、計算・整形・Command の組み立ては `src/logic/` (単体テストつき)、コンポーネントは薄く | `check.sh frontend` (oxlint、`apps/desktop/lint/aoto-plugin.ts`、`src/test/structure.test.ts`) |
