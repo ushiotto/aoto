@@ -32,7 +32,7 @@ export const INITIAL_SESSION: SessionState = {
 
 export type SessionEvent =
   | { kind: "loaded"; view: View }
-  | { kind: "ran"; line: string; view: View }
+  | { kind: "ran"; line: string; command: Command; view: View }
   | { kind: "failed"; line: string; error: string }
   | { kind: "external"; view: View; request: Request }
   | { kind: "file_done"; view: View; request: FileRequest }
@@ -41,19 +41,35 @@ export type SessionEvent =
 /** 別のプロジェクトに替わる操作か。替わったら、開いていたクリップは閉じる。 */
 const replacesProject = (request: Request) => request.op === "new" || request.op === "open";
 
+/**
+ * Command が通ったあと、開いているクリップがどこにあるか。
+ * トラックを消すと、その後ろのトラックの番号が 1 つずつ詰まる。消したトラックのクリップは閉じる。
+ */
+export function selectionAfter(selected: ClipAt | null, command: Command): ClipAt | null {
+  if (selected === null || command.type !== "track_remove") return selected;
+  if (selected.track === command.track) return null;
+  return selected.track > command.track ? { ...selected, track: selected.track - 1 } : selected;
+}
+
+/** 画面の外からの依頼のあと、開いているクリップがどこにあるか。 */
+function selectionAfterRequest(selected: ClipAt | null, request: Request): ClipAt | null {
+  if (replacesProject(request)) return null;
+  return request.op === "dispatch" ? selectionAfter(selected, request.command) : selected;
+}
+
 export function sessionReducer(state: SessionState, event: SessionEvent): SessionState {
   switch (event.kind) {
     case "loaded":
       return { ...state, view: event.view };
     case "ran":
-      return { ...state, view: event.view, last: { line: event.line } };
+      return { view: event.view, last: { line: event.line }, selected: selectionAfter(state.selected, event.command) };
     case "failed":
       return { ...state, last: { line: event.line, error: event.error } };
     case "external":
       return {
         view: event.view,
         last: { line: requestToCli(event.request), external: true },
-        selected: replacesProject(event.request) ? null : state.selected,
+        selected: selectionAfterRequest(state.selected, event.request),
       };
     case "file_done":
       return {

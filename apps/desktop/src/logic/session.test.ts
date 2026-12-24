@@ -5,6 +5,7 @@ import {
   fileRequestFor,
   fileShortcut,
   INITIAL_SESSION,
+  selectionAfter,
   sessionReducer,
   statusText,
   type FilePrompts,
@@ -24,7 +25,9 @@ test("a loaded project is shown without touching the last command", () => {
 
 test("a command that ran replaces the view and becomes the last command", () => {
   const next = view({ dirty: true });
-  expect(sessionReducer(open, { kind: "ran", line: "aoto --live undo", view: next })).toEqual({
+  expect(
+    sessionReducer(open, { kind: "ran", line: "aoto --live undo", command: { type: "undo" }, view: next }),
+  ).toEqual({
     view: next,
     last: { line: "aoto --live undo" },
     selected: AT,
@@ -134,4 +137,22 @@ test("save reuses the current file, save as always asks", async () => {
     op: "save",
     path: "/c.aoto",
   });
+});
+
+test("removing a track closes its clip and moves the selection on later tracks down by one", () => {
+  const at = { track: 2, scene: 1 };
+  expect(selectionAfter(at, { type: "track_remove", track: 2 })).toBeNull();
+  expect(selectionAfter(at, { type: "track_remove", track: 1 })).toEqual({ track: 1, scene: 1 });
+  expect(selectionAfter(at, { type: "track_remove", track: 3 })).toEqual(at);
+  expect(selectionAfter(at, { type: "track_rename", track: 2, name: "Kick" })).toEqual(at);
+  expect(selectionAfter(null, { type: "track_remove", track: 1 })).toBeNull();
+});
+
+test("the selection follows a track removed from the GUI or from the CLI", () => {
+  const command = { type: "track_remove", track: 1 } as const;
+  const line = "aoto --live track-remove 1";
+  expect(sessionReducer(open, { kind: "ran", line, command, view: view() }).selected).toBeNull();
+  const later: SessionState = { ...open, selected: { track: 2, scene: 2 } };
+  const external = { kind: "external", view: view(), request: { op: "dispatch", command } } as const;
+  expect(sessionReducer(later, external).selected).toEqual({ track: 1, scene: 2 });
 });
