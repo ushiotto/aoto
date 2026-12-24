@@ -10,7 +10,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 
 use aoto_core::{Command, Project, Session};
 use aoto_file::Document;
-use aoto_ipc::{Request, Response};
+use aoto_ipc::{Failure, Request, Response};
 use arc_swap::ArcSwap;
 use tauri::{Emitter, Manager};
 
@@ -96,7 +96,8 @@ struct ExternalChange {
     request: Request,
 }
 
-fn serve_cli(handle_: tauri::AppHandle) {
+/// 返ってきた `Server` を持っているあいだ、待ち受けが続く。
+fn serve_cli(handle_: tauri::AppHandle) -> Option<aoto_ipc::Server> {
     let path = aoto_ipc::socket_path();
     let result = aoto_ipc::serve(&path, move |request| {
         let state = handle_.state::<AppState>();
@@ -111,11 +112,15 @@ fn serve_cli(handle_: tauri::AppHandle) {
                 }
                 Response::Ok(project)
             }
-            Err(message) => Response::Error(message),
+            Err(message) => Response::Error(Failure::Rejected { message }),
         }
     });
-    if let Err(e) = result {
-        report(format_args!("cli connection disabled: {e}"));
+    match result {
+        Ok(server) => Some(server),
+        Err(e) => {
+            report(format_args!("cli connection disabled: {e}"));
+            None
+        }
     }
 }
 
@@ -137,7 +142,8 @@ fn main() -> ExitCode {
             live,
         })
         .setup(|app| {
-            serve_cli(app.handle().clone());
+            // アプリが終わるまで待ち受ける。
+            app.manage(serve_cli(app.handle().clone()));
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![get_view, dispatch, file])

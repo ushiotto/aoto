@@ -35,7 +35,7 @@ aoto-desktop (Tauri、cpal)     aoto-cli (clap)      一番上: 下の 4 つす�
 | `aoto-core` | `Project`、`Command`、`Session` (Undo/Redo) | I/O、スレッド、ロック、時計、環境変数、UI |
 | `aoto-engine` | `Engine::render`、音源、歪み、フィルター、`analyze` | I/O、スレッド、ロック。`render` の中ではメモリ確保も |
 | `aoto-file` | `.aoto` の読み書き、`Document` (ファイルの場所と未保存の有無) | 音、通信 |
-| `aoto-ipc` | Unix ソケット (1 行 1 JSON)、`Request` / `Response` | 状態 (受け取ったものを渡すだけ) |
+| `aoto-ipc` | Unix ソケット (1 行 1 JSON)、`Request` / `Response`、サーバーの上限 (`Limits`) | 状態 (受け取ったものを渡すだけ)。上限のない読み込み・接続・待ち時間 |
 | `aoto-cli` | `aoto` バイナリ、WAV の書き出し | 独自の操作 (サブコマンドは `Command` そのもの) |
 | `aoto-desktop` (`apps/desktop/src-tauri`) | ウィンドウ、音声デバイス、CLI の待ち受け | 独自の状態変更 (`handle` がすべて `Document` に渡す) |
 | `aoto-harness` | リポジトリ全体の決まりを検査するテスト | 製品のコード |
