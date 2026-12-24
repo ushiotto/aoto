@@ -643,3 +643,116 @@ fn a_constant_clock_is_the_clock_of_a_map_without_changes() {
         }
     }
 }
+
+fn micro_bpm() -> impl Strategy<Value = u32> {
+    prop_oneof![
+        Just(120_000_000u32),
+        Just(121_000_000),
+        20_000_000u32..=999_000_000
+    ]
+}
+
+fn from_micro(micro: u32) -> Bpm {
+    bpm(f64::from(micro) / 1e6)
+}
+
+proptest! {
+    /// `retempo` を何度くり返しても、位置は「区間ごとの進みをそのまま足した有理数」の切り捨てちょうど
+    /// (期待値は、変更のたびに丸めない別の式)。逆変換も同じ時計の逆で、続いたフレームの拍も同じ値。
+    #[test]
+    fn retempo_carries_the_fraction_so_any_number_of_changes_never_drifts(
+        hz in prop::sample::select(RATES.to_vec()),
+        first in micro_bpm(),
+        changes in prop::collection::vec((1u64..200_000, micro_bpm()), 1..40),
+        probe in 0u64..400_000,
+        extra in 0u64..TICKS_PER_BEAT,
+        back in 0u64..TICKS_PER_BEAT * 4,
+    ) {
+        // 1 フレームで進む拍は (TICKS_PER_BEAT × micro BPM) / span tick。
+        let span = 60_000_000 * u128::from(hz);
+        let speed = |micro: u32| u128::from(TICKS_PER_BEAT) * u128::from(micro);
+        let whole = |ticks: u128| u64::try_from(ticks).expect("fits");
+        let mut clock = TempoClock::constant(from_micro(first), rate(hz));
+        let (mut numerator, mut at, mut micro) = (0u128, 0u64, first);
+        for (gap, next) in changes {
+            numerator += u128::from(gap) * speed(micro);
+            at += gap;
+            micro = next;
+            clock.retempo(SampleFrame::new(at), from_micro(next));
+            prop_assert_eq!(clock.beats_at(SampleFrame::new(at)).ticks(), whole(numerator / span));
+        }
+        let exact = |frame: u64| whole((numerator + u128::from(frame - at) * speed(micro)) / span);
+
+        let frame = SampleFrame::new(at + probe);
+        prop_assert_eq!(clock.beats_at(frame).ticks(), exact(frame.get()));
+        prop_assert_eq!(clock.frame_at(clock.beats_at(frame)), frame);
+        let beats = clock.beats_at(frame).saturating_add(Beats::from_ticks(extra));
+        let found = clock.frame_at(beats).get();
+        prop_assert!(exact(found) <= beats.ticks() && beats.ticks() < exact(found + 1));
+        let stepped: Vec<u64> = clock.beats_from(frame).take(300).map(Beats::ticks).collect();
+        let direct: Vec<u64> = (0..300).map(|step| exact(frame.get() + step)).collect();
+        prop_assert_eq!(stepped, direct);
+
+        // いまと同じテンポへの変更は、そこから先の変換を何も変えない。変更より前のイベントからのフレーム数も同じ。
+        let mut same = clock.clone();
+        same.retempo(frame, from_micro(micro));
+        let later = SampleFrame::new(frame.get() + extra % 5_000);
+        prop_assert_eq!(same.beats_at(later), clock.beats_at(later));
+        prop_assert_eq!(same.frame_at(beats), clock.frame_at(beats));
+        let since = Beats::from_ticks(clock.beats_at(SampleFrame::new(at)).ticks() + back);
+        prop_assert_eq!(same.frames_since(since, later), clock.frames_since(since, later));
+    }
+
+    /// 続いたフレームの拍 (`beats_from`) は、テンポの変更をまたいでも `beats_at` と同じ値。
+    #[test]
+    fn stepping_through_frames_matches_the_direct_conversion(
+        (clock, frame) in any_clock().prop_flat_map(|(_, clock)| {
+            let frame = any_frame(&clock);
+            (Just(clock), frame)
+        }),
+        near_start in 0u64..2_000_000,
+    ) {
+        for start in [frame, SampleFrame::new(near_start)] {
+            let stepped: Vec<Beats> = clock.beats_from(start).take(3_000).collect();
+            let direct: Vec<Beats> = (0..3_000)
+                .map(|step| clock.beats_at(start.saturating_add(step)))
+                .collect();
+            prop_assert_eq!(stepped, direct);
+        }
+    }
+}
+
+/// レビューで測った例: 192 kHz で 120 と 121 BPM を 128 フレームごとに交互に 10,000 区間。
+/// 終わりは、有理数で計算した 129,561,600 tick ちょうど (端数を捨てていたときは 129,555,000)。
+#[test]
+fn alternating_tempos_every_128_frames_end_on_the_exact_tick() {
+    let mut clock = TempoClock::constant(bpm(120.0), rate(192_000));
+    for segment in 1..10_000u64 {
+        let next = if segment % 2 == 1 { 121.0 } else { 120.0 };
+        clock.retempo(SampleFrame::new(segment * 128), bpm(next));
+    }
+    let end = SampleFrame::new(10_000 * 128);
+    assert_eq!(clock.beats_at(end), Beats::from_ticks(129_561_600));
+    assert_eq!(clock.frame_at(Beats::from_ticks(129_561_600)), end);
+}
+
+/// テンポを変える前に起きたイベントからのフレーム数は、新しいテンポが前から続いていたものとして数える。
+#[test]
+fn frames_since_an_event_before_the_change_use_the_new_tempo() {
+    // 48 kHz・120 BPM は 1 拍 24,000 フレーム。1 秒 (2 拍) のところで 60 BPM (1 拍 48,000 フレーム) にする。
+    let mut clock = TempoClock::constant(bpm(120.0), rate(48_000));
+    let change = SampleFrame::new(48_000);
+    clock.retempo(change, bpm(60.0));
+    // 拍 1 のイベントは、変更の 1 拍前。60 BPM では 48,000 フレーム前。
+    assert_eq!(clock.frames_since(Beats::whole(1), change), 48_000);
+    assert_eq!(
+        clock.frames_since(Beats::whole(1), SampleFrame::new(48_010)),
+        48_010
+    );
+    // 変更のあとのイベントは、そのフレームから数える。
+    assert_eq!(
+        clock.frames_since(Beats::whole(3), SampleFrame::new(96_005)),
+        5
+    );
+    assert_eq!(clock.frames_since(Beats::whole(3), change), 0);
+}

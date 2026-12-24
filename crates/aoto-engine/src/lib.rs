@@ -18,7 +18,7 @@ use timeline::{EventBuffer, EventKind, Playback, Timeline};
 
 /// 1 度に処理するフレーム数の上限。これより長いブロックは、この長さに切って処理する
 /// (どこで切っても出力は同じ)。
-const CHUNK_FRAMES: usize = 1024;
+const CHUNK_FRAMES: usize = timeline::TABLE_FRAMES;
 
 const ATTACK_SECONDS: f64 = 0.002;
 const RELEASE_SECONDS: f64 = 0.005;
@@ -86,7 +86,7 @@ impl Sounding {
 }
 
 /// いま処理しているトラックの、鳴っているノートの集合。ノートの並び順 (クリップ内の添字) で引く。
-/// ブロックをまたいで持ち越さない: 処理する範囲の先頭で [`Timeline::sounding`] から作り直し、
+/// ブロックをまたいで持ち越さない: 処理する範囲の先頭で [`EventBuffer::fill_sounding`] から作り直し、
 /// 範囲の中のイベントで更新する。だから、クリップを編集しても、鳴りっぱなしのノートは残らない。
 struct Voices {
     /// 添字のノートが鳴っているなら、そのビットが 1。
@@ -309,27 +309,32 @@ struct Voicing<'a> {
 impl Voicing<'_> {
     /// `block` のぶんの音を `dry` (同じ長さ) に書く。
     ///
-    /// 先頭で鳴っているノートを [`Timeline::sounding`] から作り、[`EventBuffer::fill`] のイベントのフレームで
+    /// 先頭で鳴っているノートを [`EventBuffer::fill_sounding`] から作り、音になるイベントのフレームで
     /// 区切りながら進む。区切りの間は、鳴っているノートの集合が変わらない。
     fn render(self, playback: &Playback<'_>, block: FrameRange, dry: &mut [f64]) {
         dry.fill(0.0);
         self.voices.clear();
-        for note in self.timeline.sounding(playback, block.start()) {
-            self.voices.start(
-                note.note,
-                Sounding {
-                    frame: block.start(),
-                    age: note.age,
-                    until: note.until,
-                },
-            );
-        }
         let mut position = block.start();
         while position < block.end() {
             let Ok(rest) = FrameRange::new(position, block.end()) else {
                 return;
             };
-            let filled = self.events.fill(self.timeline, playback, rest);
+            let filled = if position == block.start() {
+                let filled = self.events.fill_sounding(self.timeline, playback, rest);
+                for note in self.events.sounding() {
+                    self.voices.start(
+                        note.note,
+                        Sounding {
+                            frame: block.start(),
+                            age: note.age,
+                            until: note.until,
+                        },
+                    );
+                }
+                filled
+            } else {
+                self.events.fill_audible(self.timeline, playback, rest)
+            };
             for event in self.events.events() {
                 self.voice(playback, block, position, event.frame, dry);
                 position = event.frame;

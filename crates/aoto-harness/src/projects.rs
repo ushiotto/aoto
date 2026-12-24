@@ -182,6 +182,23 @@ const DISTORTIONS: [Distortion; 2] = [Distortion::Fold, Distortion::Clip];
 /// 計測用のクリップの長さ (拍)。
 const STRESS_CLIP_BEATS: f64 = 4.0;
 
+/// 計測用のプロジェクトの形。
+#[derive(Debug, Clone, Copy)]
+struct Stress {
+    tempo: f64,
+    tracks: usize,
+    clip_beats: f64,
+}
+
+impl Stress {
+    /// 上限の数のトラックで、[`STRESS_CLIP_BEATS`] のクリップを鳴らす。
+    const FULL: Self = Self {
+        tempo: 174.0,
+        tracks: MAX_TRACKS,
+        clip_beats: STRESS_CLIP_BEATS,
+    };
+}
+
 /// 計測用のノート 1 つ (ID は組み立てるときに振る)。
 #[derive(Debug, Clone, Copy)]
 struct Tone {
@@ -228,7 +245,7 @@ fn json(value: &impl serde::Serialize) -> Result<String, BuildError> {
     serde_json::to_string(value).map_err(|e| BuildError::Json(e.to_string()))
 }
 
-/// 上限 ([`MAX_TRACKS`]) の数のトラックが、歪み・ビットクラッシャー・フィルターをすべて使い、
+/// `stress.tracks` 個のトラックが、歪み・ビットクラッシャー・フィルターをすべて使い、
 /// 1 シーンのクリップを鳴らしているセッション。クリップの中身は `tones` (トラック番号を受け取る) が決める。
 ///
 /// コマンドを 1 つずつ通すと、上限のノート数では履歴の複製だけで数分かかる。ID は数から作れないので、
@@ -236,13 +253,21 @@ fn json(value: &impl serde::Serialize) -> Result<String, BuildError> {
 /// ([`aoto_core::Project::validate`]、[`Session::validate_counters`]、[`Session::validate_ids_of`]) を通す。
 /// ID は 1 から順に振る (シーン、続けてトラックごとにトラック・クリップ・ノート)。
 /// ファイルの検査 (`aoto_file::validation::validate`) をすべて通ることは、下のテストで確かめる。
-fn every_track_playing(tones: impl Fn(usize) -> Vec<Tone>) -> Result<Session, BuildError> {
+fn every_track_playing(
+    stress: Stress,
+    tones: impl Fn(usize) -> Vec<Tone>,
+) -> Result<Session, BuildError> {
     const SCENE_ID: u64 = 1;
+    let Stress {
+        tempo,
+        tracks: count,
+        clip_beats,
+    } = stress;
     // 次に振る ID。JSON を先頭から読ませながら進め、最後に `next_id` として書く。
     let next_id = Cell::new(SCENE_ID + 1);
     let take_id = || next_id.replace(next_id.get() + 1);
-    let mut heads = Vec::with_capacity(MAX_TRACKS);
-    let shapes = (0..MAX_TRACKS)
+    let mut heads = Vec::with_capacity(count);
+    let shapes = (0..count)
         .zip(INSTRUMENTS.iter().cycle())
         .zip(FILTERS.iter().cycle())
         .zip(DISTORTIONS.iter().cycle());
@@ -258,13 +283,13 @@ fn every_track_playing(tones: impl Fn(usize) -> Vec<Tone>) -> Result<Session, Bu
     }
 
     let before = format!(
-        r#"{{"revision":0,"undo":[],"redo":[],"project":{{"tempo":174.0,"scenes":[{{"id":{SCENE_ID},"name":"A"}}],"tracks":["#
+        r#"{{"revision":0,"undo":[],"redo":[],"project":{{"tempo":{tempo:?},"scenes":[{{"id":{SCENE_ID},"name":"A"}}],"tracks":["#
     );
     let tracks = heads.into_iter().enumerate().flat_map(|(index, head)| {
         let separator = if index == 0 { "" } else { "," };
         let (track_id, clip_id) = (take_id(), take_id());
         let open = format!(
-            r#"{separator}{{"id":{track_id},{head},"clips":[{{"id":{clip_id},"name":"Stress","length_beats":{STRESS_CLIP_BEATS:?},"notes":["#
+            r#"{separator}{{"id":{track_id},{head},"clips":[{{"id":{clip_id},"name":"Stress","length_beats":{clip_beats:?},"notes":["#
         );
         let notes = tones(index).into_iter().enumerate().map(|(nth, tone)| {
             let Tone {
@@ -313,7 +338,7 @@ fn pitch_of(index: usize) -> u8 {
 ///
 /// 値の範囲が変わって、この状態がコマンドでは作れなくなったとき。
 pub fn all_tracks_busy() -> Result<Session, BuildError> {
-    every_track_playing(|track| {
+    every_track_playing(Stress::FULL, |track| {
         (0..16u8)
             .flat_map(|step| {
                 [0usize, 4, 7, 11].into_iter().map(move |interval| Tone {
@@ -334,12 +359,59 @@ pub fn all_tracks_busy() -> Result<Session, BuildError> {
 ///
 /// 値の範囲が変わって、この状態がコマンドでは作れなくなったとき。
 pub fn all_notes_sounding() -> Result<Session, BuildError> {
-    every_track_playing(|track| {
+    every_track_playing(Stress::FULL, |track| {
         (0..MAX_NOTES_PER_CLIP)
             .map(|index| Tone {
                 pitch: pitch_of(track + index),
                 start: 0.0,
                 length: STRESS_CLIP_BEATS,
+                velocity: 127,
+            })
+            .collect()
+    })
+}
+
+/// ノートが始まるまでの拍 ([`all_notes_waiting`])。
+pub const WAITING_BEATS: f64 = 3.0;
+
+/// 鳴っていないノートを数えるだけの重さ: 上限の数のトラックすべてで、上限の数のノートが
+/// [`WAITING_BEATS`] 拍めから始まる。それまでは無音で、エンジンの仕事は「いま鳴るノートがあるか」を調べることだけ。
+///
+/// # Errors
+///
+/// 値の範囲が変わって、この状態がコマンドでは作れなくなったとき。
+pub fn all_notes_waiting() -> Result<Session, BuildError> {
+    every_track_playing(Stress::FULL, |track| {
+        (0..MAX_NOTES_PER_CLIP)
+            .map(|index| Tone {
+                pitch: pitch_of(track + index),
+                start: WAITING_BEATS,
+                length: STRESS_CLIP_BEATS - WAITING_BEATS,
+                velocity: 127,
+            })
+            .collect()
+    })
+}
+
+/// 1 フレームも鳴らないノートの洪水: 上限のテンポ (999 BPM) で、1/480 拍 (48 kHz で約 6 フレーム) のクリップが回り、
+/// 上限の数のノートがすべてループの頭で始まって、同じフレームの中で終わる。
+/// 128 フレームのブロックに、発音と消音が 17 万個以上来るが、音は出ない。
+///
+/// # Errors
+///
+/// 値の範囲が変わって、この状態がコマンドでは作れなくなったとき。
+pub fn all_notes_unheard() -> Result<Session, BuildError> {
+    let stress = Stress {
+        tempo: 999.0,
+        tracks: 1,
+        clip_beats: 1.0 / 480.0,
+    };
+    every_track_playing(stress, |track| {
+        (0..MAX_NOTES_PER_CLIP)
+            .map(|index| Tone {
+                pitch: pitch_of(track + index),
+                start: 0.0,
+                length: 1e-7,
                 velocity: 127,
             })
             .collect()
@@ -356,6 +428,10 @@ mod tests {
         // 手で組み立てたものが、プロジェクトファイルとして受け付けられる (ID が重ならない、など)。
         aoto_file::validation::validate(&session).expect("a valid file");
         aoto_file::validation::validate(&all_tracks_busy().expect("build")).expect("a valid file");
+        aoto_file::validation::validate(&all_notes_waiting().expect("build"))
+            .expect("a valid file");
+        aoto_file::validation::validate(&all_notes_unheard().expect("build"))
+            .expect("a valid file");
         let project = session.project().clone();
         assert_eq!(project.tracks.len(), MAX_TRACKS);
         assert!(project.tracks.iter().all(|track| {

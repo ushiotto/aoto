@@ -4,12 +4,16 @@
 //!
 //! - **時計は整数のフレーム。** 拍は、フレームから [`Timeline::beats_at`] で求める (`aoto_core` の `time` の正確な変換)。
 //!   浮動小数の拍を足し込まないので、何時間たってもノートは同じフレームに来る。
-//! - **テンポの変更は、時計を付け替える。** [`Timeline::retempo`] は、変更のフレームと、そこでの拍 (tick) を新しい起点にする。
-//!   そのフレームの拍は変更の前後で同じ値なので、位置は途切れず、変更をまたいでもイベントは増えも減りもしない。
-//!   捨てるのは 1 tick 未満の端数だけで、時間がたっても増えない。
+//! - **テンポの変更は、時計を付け替える。** [`Timeline::retempo`] は、変更のフレームと、そこでの拍を新しい起点にする。
+//!   起点の拍は tick に満たない端数まで持ち越すので、位置は途切れず、変更をまたいでもイベントは増えも減りもせず、
+//!   何度変えても遅れない (終わりの位置は、区間ごとの進みを有理数のまま足して切り捨てた値ちょうど)。
+//!   いまと同じテンポへの変更は、何も変えない。
 //! - **フレームと拍の丸め。** 拍 `b` のイベントは、その拍を含むフレーム ([`Timeline::frame_at`]) で起きる。
 //!   フレーム範囲 `[s, e)` が受け持つ拍は `[beats_at(s), beats_at(e))` で、隣の範囲とすき間も重なりもなくつながる。
 //!   だから、ブロックをどう切っても、同じイベントが同じフレームで起きる。
+//!   フレームの頭の拍は tick に切り捨てるので、「拍 `b` を含むフレーム」は `beats_at(f) <= b` を満たす最後の `f`。
+//!   48 kHz・120 BPM (1 フレーム = 403.2 tick) なら、フレーム 1 の頭は tick 403 で、tick 403 のイベントは
+//!   (実時間ではフレーム 0 の終わり 0.2 tick 手前だが) フレーム 1 で起きる。
 //! - **拍から tick への丸め。** クリップの長さ、ノートの位置と長さ (どれも浮動小数の拍) は、いちばん近い tick にする。
 //!   ノートは 1 tick 以上鳴り (長さが 0 に丸まっても、発音と消音が 1 つずつ、この順に出る)、ループの終わりを越えない。
 //!   位置がループの外に丸まったノートと、値が数でないノートは鳴らない。
@@ -27,12 +31,27 @@
 //!   埋めて、どこまで埋めたかを返す ([`EventBuffer::fill`])。続きは、そこからもう一度呼ぶ。
 //!   クリップのノートは、先頭から `MAX_NOTES_PER_CLIP` 個までを鳴らす (コマンドでは、それより多くは作れない)。
 //!
+//! - **音になるイベントだけの走査。** [`EventBuffer::fill_sounding`] と [`EventBuffer::fill_audible`] は、
+//!   [`EventBuffer::fill`] のイベントから、同じフレームで発音して消音するノート (1 フレームも鳴らない) の
+//!   発音と消音の組を除いたものを、同じ順序で返す。エンジンはこちらを使う: 鳴らないノートを並べ替えない。
+//!
+//! # 仕事の量
+//!
+//! 走査 1 回の仕事は「範囲に入るループの回数 × ノートの数」の足し算と比較で、割り算をするのは
+//! 範囲の外で消音するノート (`until`) と、範囲の先頭で鳴っているノートだけ。フレームと拍の対応は、範囲の先頭から
+//! [`TABLE_FRAMES`] フレームぶんを足し算で表にして引く。ノートの位置 (浮動小数の拍) を tick にするのは、
+//! 走査 1 回につきノートごとに 1 度。
+//!
 //! 確保するのは [`EventBuffer::new`] だけ。ほかは確保・ロック・I/O をしない。
 
 use aoto_core::{
     Beats, Bpm, Clip, FrameRange, Note, SampleFrame, SampleRate, TempoClock, MAX_BPM,
     MAX_NOTES_PER_CLIP, MIN_SAMPLE_RATE_HZ, TICKS_PER_BEAT,
 };
+
+/// フレームと拍の対応を表にして引く範囲 (走査する範囲の先頭から)。エンジンが 1 度に処理するフレーム数と同じ。
+/// これより長い範囲を頼んでもよい (表の先は、1 つずつ割り算で求める)。
+pub const TABLE_FRAMES: usize = 1024;
 
 /// ループの長さの下限 (1/480 拍)。これより短いクリップは、この長さで回す。
 ///
@@ -55,11 +74,9 @@ const EVENT_CAPACITY: usize = MAX_NOTES_PER_CLIP * 4;
 /// 拍で並んだ変更の列 (`aoto_core::TempoMap`) を持つようにしても、呼ぶ側が使う変換は同じ。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Timeline {
-    /// 起点から数える、テンポが 1 つの時計。
+    /// いまのテンポの時計。頭は、最後にテンポを変えたフレーム (変えていなければフレーム 0)。
     clock: TempoClock,
     bpm: Bpm,
-    anchor_frame: SampleFrame,
-    anchor_beats: Beats,
 }
 
 impl Timeline {
@@ -69,8 +86,6 @@ impl Timeline {
         Self {
             clock: TempoClock::constant(bpm, sample_rate),
             bpm,
-            anchor_frame: SampleFrame::ZERO,
-            anchor_beats: Beats::ZERO,
         }
     }
 
@@ -84,44 +99,31 @@ impl Timeline {
         self.clock.sample_rate()
     }
 
-    /// `at` から先のテンポを `bpm` にする。`at` での拍は変わらない (そこを新しい起点にする)。
+    /// `at` から先のテンポを `bpm` にする。`at` での位置は、tick に満たない端数まで変わらない (そこを新しい起点にする)。
     ///
     /// `at` は、前の変更と同じか、それより後のフレーム (前なら、前の変更のフレームで起きたことにする)。
     pub fn retempo(&mut self, at: SampleFrame, bpm: Bpm) {
-        let at = at.max(self.anchor_frame);
-        self.anchor_beats = self.beats_at(at);
-        self.anchor_frame = at;
-        self.clock = TempoClock::constant(bpm, self.clock.sample_rate());
+        self.clock.retempo(at, bpm);
         self.bpm = bpm;
     }
 
     /// フレームの頭での拍 (tick 未満は切り捨て)。起点より前のフレームは、起点の拍になる。
     #[must_use]
     pub fn beats_at(&self, frame: SampleFrame) -> Beats {
-        let frames = frame.frames_since(self.anchor_frame).unwrap_or(0);
-        self.anchor_beats
-            .saturating_add(self.clock.beats_at(SampleFrame::new(frames)))
+        self.clock.beats_at(frame)
     }
 
     /// その拍を含むフレーム。拍 `beats` のイベントはこのフレームで起きる。起点より前の拍は、起点のフレームになる。
     #[must_use]
     pub fn frame_at(&self, beats: Beats) -> SampleFrame {
-        let since = beats.checked_sub(self.anchor_beats).unwrap_or(Beats::ZERO);
-        self.anchor_frame
-            .saturating_add(self.clock.frame_at(since).get())
+        self.clock.frame_at(beats)
     }
 
     /// 拍 `since` のイベントから `now` までに進んだフレーム数。
     ///
     /// `since` が起点より前 (発音のあとでテンポが変わった) なら、いまのテンポがずっと続いていたものとして数える。
     fn frames_since(&self, since: Beats, now: SampleFrame) -> u64 {
-        match self.anchor_beats.checked_sub(since) {
-            Some(before) if before > Beats::ZERO => now
-                .frames_since(self.anchor_frame)
-                .unwrap_or(0)
-                .saturating_add(self.clock.frame_at(before).get()),
-            _ => now.frames_since(self.frame_at(since)).unwrap_or(0),
-        }
+        self.clock.frames_since(since, now)
     }
 
     /// `frame` より前のイベントをすべて済ませた時点で鳴っているノート (ノートの並び順)。
@@ -227,23 +229,39 @@ impl<'a> Playback<'a> {
             .saturating_add(iteration.saturating_mul(self.length))
     }
 
-    /// `base` から始まるループでの `note`。鳴らないノートは `None`。
-    fn instance(&self, base: u64, note: &Note) -> Option<Instance> {
+    /// ループの中での `note` の位置。鳴らないノートは `None`。浮動小数の拍を tick にするのは、ここだけ。
+    fn span(&self, note: &Note) -> Option<Span> {
         let start = Beats::from_f64(note.start).ok()?.ticks();
         let length = Beats::from_f64(note.length).ok()?.ticks().max(1);
-        if start >= self.length {
-            return None;
-        }
-        let on = base.checked_add(start)?;
+        (start < self.length).then(|| Span {
+            start,
+            end: start.saturating_add(length).min(self.length),
+        })
+    }
+
+    /// `base` から始まるループでの `span`。発音が鳴らす範囲の外なら `None`。
+    fn place(&self, base: u64, span: Span) -> Option<Instance> {
+        let on = base.checked_add(span.start)?;
         if on < self.from || on >= self.until {
             return None;
         }
-        let end = start.saturating_add(length).min(self.length);
         Some(Instance {
             on,
-            off: base.saturating_add(end).min(self.until),
+            off: base.saturating_add(span.end).min(self.until),
         })
     }
+
+    /// `base` から始まるループでの `note`。鳴らないノートは `None`。
+    fn instance(&self, base: u64, note: &Note) -> Option<Instance> {
+        self.place(base, self.span(note)?)
+    }
+}
+
+/// ループの中でのノートの位置 (ループの頭からの tick)。`start < end`、`end` はループの長さ以下。
+#[derive(Debug, Clone, Copy)]
+struct Span {
+    start: u64,
+    end: u64,
 }
 
 /// ループ 1 回の中のノート 1 つ。`on < off`。
@@ -330,10 +348,80 @@ impl Iterator for Sounding<'_> {
     }
 }
 
+/// 走査する範囲の先頭から続くフレームの、頭の tick の表。`starts[i]` が `first + i` フレームの頭。
+/// 表の中の tick は、割り算をせずにフレームへ直せる。
+#[derive(Debug)]
+struct FrameTable {
+    first: SampleFrame,
+    starts: Vec<u64>,
+}
+
+impl FrameTable {
+    fn new() -> Self {
+        Self {
+            first: SampleFrame::ZERO,
+            starts: Vec::with_capacity(TABLE_FRAMES + 1),
+        }
+    }
+
+    /// `range` の先頭から [`TABLE_FRAMES`] フレーム (`range` がそれより短ければ `range` の終わり) までを表にする。
+    fn rebuild(&mut self, timeline: &Timeline, range: FrameRange) {
+        let frames = usize::try_from(range.len()).map_or(TABLE_FRAMES, |len| len.min(TABLE_FRAMES));
+        self.first = range.start();
+        self.starts.clear();
+        self.starts.extend(
+            timeline
+                .clock
+                .beats_from(range.start())
+                .take(frames + 1)
+                .map(Beats::ticks),
+        );
+    }
+
+    /// `tick` を含むフレームと、その次のフレームの頭の tick。表の外なら `None`。
+    fn locate(&self, tick: u64) -> Option<(SampleFrame, u64)> {
+        let (first, last) = (*self.starts.first()?, *self.starts.last()?);
+        if tick < first || tick >= last {
+            return None;
+        }
+        // 1 フレームの tick 数はほぼ一定なので、比例で当たりをつけて、前後に直す。
+        let frames = u64::try_from(self.starts.len() - 1).ok()?;
+        let guess = (tick - first).saturating_mul(frames) / (last - first);
+        let mut index = usize::try_from(guess).ok()?;
+        while *self.starts.get(index)? > tick {
+            index = index.checked_sub(1)?;
+        }
+        loop {
+            let next = *self.starts.get(index + 1)?;
+            if tick < next {
+                let frame = self.first.saturating_add(u64::try_from(index).ok()?);
+                return Some((frame, next));
+            }
+            index += 1;
+        }
+    }
+}
+
+/// 走査で何を集めるか。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Scan {
+    /// 範囲の中のイベントすべて。
+    All,
+    /// 音になるイベントだけ。
+    Audible,
+    /// 音になるイベントと、範囲の先頭で鳴っているノート。
+    AudibleAndSounding,
+}
+
 /// 範囲の中のイベントを、順に並べて持つ置き場。大きさは決まっていて、作るときにだけ確保する。
 #[derive(Debug)]
 pub struct EventBuffer {
     events: Vec<Event>,
+    /// 最後の [`fill_sounding`](Self::fill_sounding) の範囲の先頭で鳴っていたノート。
+    sounding: Vec<SoundingNote>,
+    /// 走査のあいだだけ使う: 鳴るノートの添字と、ループの中での位置。
+    spans: Vec<(usize, Span)>,
+    table: FrameTable,
 }
 
 impl Default for EventBuffer {
@@ -347,13 +435,23 @@ impl EventBuffer {
     pub fn new() -> Self {
         Self {
             events: Vec::with_capacity(EVENT_CAPACITY),
+            sounding: Vec::with_capacity(MAX_NOTES_PER_CLIP),
+            spans: Vec::with_capacity(MAX_NOTES_PER_CLIP),
+            table: FrameTable::new(),
         }
     }
 
-    /// 最後の [`fill`](Self::fill) が埋めたイベント。順序はモジュール先頭の「イベントの順序」。
+    /// 最後の走査 ([`fill`](Self::fill) など) が埋めたイベント。順序はモジュール先頭の「イベントの順序」。
     #[must_use]
     pub fn events(&self) -> &[Event] {
         &self.events
+    }
+
+    /// 最後の [`fill_sounding`](Self::fill_sounding) の範囲の先頭で鳴っていたノート (ノートの並び順)。
+    /// [`Timeline::sounding`] と同じもの。ほかの走査のあとは空。
+    #[must_use]
+    pub fn sounding(&self) -> &[SoundingNote] {
+        &self.sounding
     }
 
     /// `range` の中で起きる `playback` のイベントを、順に並べて入れる。返すのは、埋めた範囲。
@@ -367,31 +465,121 @@ impl EventBuffer {
         playback: &Playback<'_>,
         range: FrameRange,
     ) -> FrameRange {
+        self.scan(timeline, playback, range, Scan::All)
+    }
+
+    /// [`fill`](Self::fill) と同じだが、音になるイベントだけを入れる: 同じフレームで発音して消音するノート
+    /// (1 フレームも鳴らない) の発音と消音は、どちらも入れない。順序は `fill` と同じ。
+    ///
+    /// 返る範囲は `fill` と違ってよい (入れるイベントが少ないぶん、長く進める)。続きの頼み方は同じ。
+    pub fn fill_audible(
+        &mut self,
+        timeline: &Timeline,
+        playback: &Playback<'_>,
+        range: FrameRange,
+    ) -> FrameRange {
+        self.scan(timeline, playback, range, Scan::Audible)
+    }
+
+    /// [`fill_audible`](Self::fill_audible) に加えて、`range` の先頭で鳴っているノートを
+    /// [`sounding`](Self::sounding) に入れる。ノートを見るのは 1 度だけ。
+    ///
+    /// 音を作る側は、範囲の最初にこれを呼んで鳴っているノートを作り、イベントを順に当てる。
+    /// 入りきらなかった続きは `fill_audible` で頼む (鳴っているノートは、当ててきたイベントが持っている)。
+    pub fn fill_sounding(
+        &mut self,
+        timeline: &Timeline,
+        playback: &Playback<'_>,
+        range: FrameRange,
+    ) -> FrameRange {
+        self.scan(timeline, playback, range, Scan::AudibleAndSounding)
+    }
+
+    fn scan(
+        &mut self,
+        timeline: &Timeline,
+        playback: &Playback<'_>,
+        range: FrameRange,
+        scan: Scan,
+    ) -> FrameRange {
         self.events.clear();
+        self.sounding.clear();
+        // ノートの位置を tick にするのは 1 度だけにして、ループの回ごとに使い回す。
+        self.spans.clear();
+        self.spans.extend(
+            playback
+                .notes
+                .iter()
+                .enumerate()
+                .filter_map(|(index, note)| Some((index, playback.span(note)?))),
+        );
+        if self.spans.is_empty() {
+            return range;
+        }
+        self.table.rebuild(timeline, range);
         let start = timeline.beats_at(range.start()).ticks();
         let end = timeline.beats_at(range.end()).ticks();
         let mut covered = range;
         let mut base = playback.first_base(start);
-        while base < end {
+        // 範囲の先頭で鳴っているのは、最初の回のノートだけ (ノートはループの終わりを越えない)。
+        let mut at_start = scan == Scan::AudibleAndSounding;
+        while base < end || at_start {
             // ループ 1 回ぶんが入らなければ、その回の頭を含むフレームの手前までで切る。
             // 最初の 2 回は必ず入り、2 回めの終わりは range の先頭より 1 フレーム以上先にある (MIN_LOOP)。
-            if EVENT_CAPACITY - self.events.len() < playback.notes.len() * 2 {
+            if EVENT_CAPACITY - self.events.len() < self.spans.len() * 2 {
                 let stop = timeline.frame_at(Beats::from_ticks(base)).min(range.end());
                 covered = FrameRange::new(range.start(), stop).unwrap_or(range);
                 break;
             }
-            for (index, note) in playback.notes.iter().enumerate() {
-                let Some(instance) = playback.instance(base, note) else {
+            for (index, span) in &self.spans {
+                let Some(Instance { on, off }) = playback.place(base, *span) else {
                     continue;
                 };
-                if (start..end).contains(&instance.on) {
-                    let until = timeline.frame_at(Beats::from_ticks(instance.off));
-                    self.push(timeline, range, instance.on, EventKind::On { until }, index);
+                if at_start && on < start && start <= off {
+                    self.sounding.push(SoundingNote {
+                        note: *index,
+                        age: timeline.frames_since(Beats::from_ticks(on), range.start()),
+                        until: frame_of(&self.table, timeline, off),
+                    });
                 }
-                if (start..end).contains(&instance.off) {
-                    self.push(timeline, range, instance.off, EventKind::Off, index);
+                let starts_here = (start..end).contains(&on);
+                let stops_here = (start..end).contains(&off);
+                if !starts_here && !stops_here {
+                    continue;
+                }
+                let off_frame = frame_of(&self.table, timeline, off);
+                if starts_here {
+                    // 表にあれば: 次のフレームの頭より前に消音するなら、同じフレーム。
+                    let (on_frame, same_frame) = self.table.locate(on).map_or_else(
+                        || {
+                            let frame = timeline.frame_at(Beats::from_ticks(on));
+                            (frame, frame == off_frame)
+                        },
+                        |(frame, next)| (frame, off < next),
+                    );
+                    // 1 フレームも鳴らないノートは、音になるイベントだけの走査では、発音も消音も入れない。
+                    if same_frame && scan != Scan::All {
+                        continue;
+                    }
+                    self.events.push(Event {
+                        offset: offset_in(range, on_frame),
+                        frame: on_frame,
+                        beats: Beats::from_ticks(on),
+                        kind: EventKind::On { until: off_frame },
+                        note: *index,
+                    });
+                }
+                if stops_here {
+                    self.events.push(Event {
+                        offset: offset_in(range, off_frame),
+                        frame: off_frame,
+                        beats: Beats::from_ticks(off),
+                        kind: EventKind::Off,
+                        note: *index,
+                    });
                 }
             }
+            at_start = false;
             let Some(next) = base.checked_add(playback.length) else {
                 break;
             };
@@ -405,24 +593,17 @@ impl EventBuffer {
         self.events.truncate(kept);
         covered
     }
+}
 
-    fn push(
-        &mut self,
-        timeline: &Timeline,
-        range: FrameRange,
-        ticks: u64,
-        kind: EventKind,
-        note: usize,
-    ) {
-        let beats = Beats::from_ticks(ticks);
-        let frame = timeline.frame_at(beats);
-        let offset = frame.frames_since(range.start()).unwrap_or(0);
-        self.events.push(Event {
-            offset: usize::try_from(offset).unwrap_or(usize::MAX),
-            frame,
-            beats,
-            kind,
-            note,
-        });
-    }
+/// `tick` を含むフレーム。表にあれば表から、なければ割り算で求める。
+fn frame_of(table: &FrameTable, timeline: &Timeline, tick: u64) -> SampleFrame {
+    table.locate(tick).map_or_else(
+        || timeline.frame_at(Beats::from_ticks(tick)),
+        |(frame, _)| frame,
+    )
+}
+
+/// `frame` が `range` の先頭から何フレームめか。
+fn offset_in(range: FrameRange, frame: SampleFrame) -> usize {
+    usize::try_from(frame.frames_since(range.start()).unwrap_or(0)).unwrap_or(usize::MAX)
 }

@@ -18,9 +18,10 @@ use aoto_engine::Engine;
 use proptest::prelude::*;
 
 const RATES: [u32; 4] = [8_000, 44_100, 48_000, 96_000];
-/// 24 時間ぶんのフレームを測るレート。
-const LONG_RATES: [u32; 3] = [44_100, 48_000, 96_000];
-const DAY_SECONDS: u64 = 24 * 60 * 60;
+/// 長い時間ぶんのフレームを測るレート。
+const LONG_RATES: [u32; 4] = [44_100, 48_000, 96_000, 192_000];
+/// 長く回したときの検査の範囲 (25 時間)。
+const LONG_SECONDS: u64 = 25 * 60 * 60;
 
 /// 0 以上の値の整数部分。
 #[expect(
@@ -36,32 +37,57 @@ fn count(frames: u64) -> usize {
     usize::try_from(frames).expect("fits")
 }
 
-/// 一定のテンポでの、フレームと tick の正確な対応 (エンジンとは別の式)。
+/// フレームと tick の正確な対応 (エンジンとは別の式)。位置を、丸めない有理数
+/// (`frames` 分のいくつ、という 128 bit の分子) のまま持ち、tick にするときだけ切り捨てる。
+/// テンポを変えても、分子に区間ごとの進みを足すだけで、途中では丸めない。
 #[derive(Debug, Clone, Copy)]
 struct Model {
-    /// `frames` フレームあたり `ticks` tick 進む。
+    /// いまのテンポでは、`frames` フレームあたり `ticks` tick 進む。
     ticks: u128,
     frames: u128,
+    /// 最後にテンポを変えたフレームと、そこでの位置 (`frames` 分の `carried` tick)。
+    anchor: u64,
+    carried: u128,
 }
 
 impl Model {
     fn new(rate: u32, tempo: f64) -> Self {
-        let micro_bpm = u128::from(whole((tempo * 1e6).round()));
         Self {
-            ticks: u128::from(TICKS_PER_BEAT) * micro_bpm,
+            ticks: Self::speed(tempo),
             frames: 60_000_000 * u128::from(rate),
+            anchor: 0,
+            carried: 0,
         }
+    }
+
+    fn speed(tempo: f64) -> u128 {
+        u128::from(TICKS_PER_BEAT) * u128::from(whole((tempo * 1e6).round()))
+    }
+
+    /// `at` (いまの起点より後) から先のテンポを `tempo` にしたもの。
+    fn retempo(self, at: u64, tempo: f64) -> Self {
+        Self {
+            ticks: Self::speed(tempo),
+            anchor: at,
+            carried: self.position(at),
+            ..self
+        }
+    }
+
+    /// フレームの頭での位置 (`frames` 分のいくつ tick か)。
+    fn position(self, frame: u64) -> u128 {
+        self.carried + u128::from(frame - self.anchor) * self.ticks
     }
 
     /// フレームの頭での tick (切り捨て)。
     fn tick_at(self, frame: u64) -> u64 {
-        u64::try_from(u128::from(frame) * self.ticks / self.frames).expect("fits")
+        u64::try_from(self.position(frame) / self.frames).expect("fits")
     }
 
-    /// その tick を含むフレーム。
+    /// その tick を含むフレーム (起点より後の tick)。
     fn frame_of(self, tick: u64) -> u64 {
-        let frame = ((u128::from(tick) + 1) * self.frames).div_ceil(self.ticks) - 1;
-        u64::try_from(frame).expect("fits")
+        let frames = ((u128::from(tick) + 1) * self.frames - self.carried).div_ceil(self.ticks) - 1;
+        self.anchor + u64::try_from(frames).expect("fits")
     }
 }
 
@@ -235,6 +261,11 @@ fn render(engine: &mut Engine, session: &Session, blocks: &[usize]) -> Vec<f32> 
     out
 }
 
+/// 音を 1 ビットずつ比べるための形。`f32` の `==` は 0.0 と -0.0 を同じとみなすので、ビットで比べる。
+fn bits(samples: &[f32]) -> Vec<u32> {
+    samples.iter().map(|sample| sample.to_bits()).collect()
+}
+
 /// `total` フレームを、`sizes` を順に使って切る (足りなければ繰り返す)。
 fn partition(total: usize, sizes: &[usize]) -> Vec<usize> {
     let mut blocks = Vec::new();
@@ -354,13 +385,13 @@ proptest! {
 
         let one = render(&mut Engine::new(rate), &session, &[total]);
         let cut = render(&mut Engine::new(rate), &session, &blocks);
-        prop_assert!(one == cut, "ブロックの切り方で音が変わった: {:?}", blocks);
+        prop_assert!(bits(&one) == bits(&cut), "ブロックの切り方で音が変わった: {:?}", blocks);
     }
 
-    /// (b) 24 時間のどこでも、イベントは式で求めたフレームちょうどに来る (ずれがたまらない)。
+    /// (b) 25 時間のどこでも (192 kHz まで)、イベントは式で求めたフレームちょうどに来る (ずれがたまらない)。
     /// 途中のフレームを 1 つずつ進めずに、その場所だけを調べる。
     #[test]
-    fn events_sit_on_the_closed_form_frame_anywhere_in_24_hours(
+    fn events_sit_on_the_closed_form_frame_anywhere_in_25_hours(
         (length, notes) in clip(),
         tempo in tempo(),
         rate in prop::sample::select(&LONG_RATES),
@@ -371,7 +402,7 @@ proptest! {
         let clip = clip_of(&session);
         let timeline = timeline(rate, tempo);
         let model = Model::new(rate, tempo);
-        let day = DAY_SECONDS * u64::from(rate);
+        let day = LONG_SECONDS * u64::from(rate);
         let start = whole(position * day as f64);
         let block = range(start, start + frames);
 
@@ -395,7 +426,7 @@ proptest! {
         let timeline = timeline(rate, tempo);
         let playback = Playback::looping(clip_of(&session));
         let model = Model::new(rate, tempo);
-        let last = model.tick_at(DAY_SECONDS * u64::from(rate)) / TICKS_PER_BEAT;
+        let last = model.tick_at(LONG_SECONDS * u64::from(rate)) / TICKS_PER_BEAT;
         let beat = whole(position * last as f64).max(1);
         let frame = model.frame_of(beat * TICKS_PER_BEAT);
         let mut buffer = EventBuffer::new();
@@ -457,70 +488,155 @@ proptest! {
         }
     }
 
-    /// (d) テンポの変更: そのフレームの拍は変更の前後で同じで、変更をまたいでもイベントは増えも減りもしない。
+    /// (d) テンポの変更 (何度でも): そのフレームの拍は変更の前後で同じで、変更をまたいでもイベントは増えも減りもせず、
+    /// 終わりの位置は、区間ごとの進みを丸めずに足した値ちょうど (変更の回数に比例して遅れない)。
     #[test]
-    fn a_tempo_change_keeps_the_position_and_every_event(
+    fn tempo_changes_keep_the_position_and_every_event(
         (length, notes) in clip(),
-        before in tempo(),
-        after in tempo(),
+        first in tempo(),
+        changes in prop::collection::vec((0u64..6_000, tempo()), 1..12),
         rate in prop::sample::select(&RATES),
-        at in 0u64..20_000,
-        tail in 1u64..20_000,
+        tail in 1u64..12_000,
         sizes in blocks(),
     ) {
-        let session = session(length, &notes, before, Instrument::Saw);
+        let session = session(length, &notes, first, Instrument::Saw);
         let clip = clip_of(&session);
         let playback = Playback::looping(clip);
-        let old = timeline(rate, before);
-        let mut new = old.clone();
-        new.retempo(SampleFrame::new(at), Bpm::new(after).expect("tempo"));
-        let change = SampleFrame::new(at);
-        let end = at + tail;
-
-        // 位置は途切れない。変更のあとは、変更のフレームと拍を起点に、新しいテンポの式どおりに進む。
-        prop_assert_eq!(new.beats_at(change), old.beats_at(change));
-        let (old_model, new_model) = (Model::new(rate, before), Model::new(rate, after));
-        let anchor = old_model.tick_at(at);
-        prop_assert_eq!(new.beats_at(change).ticks(), anchor);
-        prop_assert_eq!(new.beats_at(SampleFrame::new(end)).ticks(), anchor + new_model.tick_at(tail));
-        prop_assert_eq!(new.frame_at(new.beats_at(SampleFrame::new(end))).get(), end);
-
-        // 変更の前は古い時計、後は新しい時計。イベントは、拍の全体を 1 度ずつ覆う。
-        let mut buffer = EventBuffer::new();
-        let (mut events, _) = collect(&old, &playback, &mut buffer, range(0, at));
-        let split = events.len();
-        events.extend(collect(&new, &playback, &mut buffer, range(at, end)).0);
-        let expected = reference(clip, 0, 0, anchor + new_model.tick_at(tail));
-        prop_assert_eq!(events.iter().map(key).collect::<Vec<_>>(), expected);
-        for (index, event) in events.iter().enumerate() {
-            let tick = event.beats.ticks();
-            let frame = if index < split {
-                old_model.frame_of(tick)
-            } else {
-                at + new_model.frame_of(tick - anchor)
+        // 区間ごとの (始まりのフレーム, 終わりのフレーム, そこで使う時計, 期待値の式, テンポ)。
+        let mut pieces = Vec::new();
+        let (mut timeline, mut model) = (timeline(rate, first), Model::new(rate, first));
+        let (mut start, mut bpm) = (0u64, first);
+        for (gap, next) in &changes {
+            let at = start + gap;
+            pieces.push((start, at, timeline.clone(), model, bpm));
+            let change = SampleFrame::new(at);
+            let old = timeline.clone();
+            timeline.retempo(change, Bpm::new(*next).expect("tempo"));
+            model = model.retempo(at, *next);
+            // 位置は途切れない。変更のフレームで鳴っているノートは、どちらの時計で見ても同じ。
+            prop_assert_eq!(timeline.beats_at(change), old.beats_at(change));
+            prop_assert_eq!(timeline.beats_at(change).ticks(), model.tick_at(at));
+            let sounding = |timeline: &Timeline| -> Vec<usize> {
+                timeline.sounding(&playback, change).map(|note| note.note).collect()
             };
-            prop_assert_eq!(event.frame.get(), frame);
+            prop_assert_eq!(sounding(&old), sounding(&timeline));
+            (start, bpm) = (at, *next);
         }
-        // 変更のフレームで鳴っているノートは、どちらの時計で見ても同じ。
-        let notes = |timeline: &Timeline| -> Vec<usize> {
-            timeline.sounding(&playback, change).map(|note| note.note).collect()
-        };
-        prop_assert_eq!(notes(&old), notes(&new));
+        let end = start + tail;
+        pieces.push((start, end, timeline.clone(), model, bpm));
+        prop_assert_eq!(timeline.beats_at(SampleFrame::new(end)).ticks(), model.tick_at(end));
+        prop_assert_eq!(timeline.frame_at(timeline.beats_at(SampleFrame::new(end))).get(), end);
 
-        // エンジン: 同じフレームでテンポを変えれば、前後をどう切っても音は同じ。
-        let mut changed = session.clone();
-        changed.dispatch(&Command::TempoSet { bpm: after }).expect("tempo");
-        let play = |head: &[usize], rest: &[usize]| {
+        // 区間ごとに、そのときの時計で集めたイベントは、拍の全体を 1 度ずつ覆い、式で求めたフレームに来る。
+        let mut buffer = EventBuffer::new();
+        let mut keys = Vec::new();
+        for (from, to, timeline, model, _) in &pieces {
+            for event in collect(timeline, &playback, &mut buffer, range(*from, *to)).0 {
+                prop_assert_eq!(event.frame.get(), model.frame_of(event.beats.ticks()));
+                keys.push(key(&event));
+            }
+        }
+        prop_assert_eq!(keys, reference(clip, 0, 0, model.tick_at(end)));
+
+        // エンジン: 同じフレームでテンポを変えれば、区間の中をどう切っても音は同じ。
+        let play = |sizes: Option<&[usize]>| {
             let mut engine = Engine::new(rate);
-            let mut out = render(&mut engine, &session, head);
-            out.extend(render(&mut engine, &changed, rest));
+            let mut out = Vec::new();
+            for (from, to, _, _, bpm) in &pieces {
+                let mut changed = session.clone();
+                changed.dispatch(&Command::TempoSet { bpm: *bpm }).expect("tempo");
+                let frames = count(to - from);
+                out.extend(render(&mut engine, &changed, &partition(frames, sizes.unwrap_or(&[frames.max(1)]))));
+            }
             prop_assert_eq!(engine.position().get(), end);
             Ok(out)
         };
-        let (at, tail) = (count(at), count(tail));
-        let whole = play(&partition(at, &[at]), &[tail])?;
-        let cut = play(&partition(at, &sizes), &partition(tail, &sizes))?;
-        prop_assert!(whole == cut, "テンポ変更の前後の切り方で音が変わった");
+        prop_assert!(bits(&play(None)?) == bits(&play(Some(&sizes))?), "テンポ変更の前後の切り方で音が変わった");
+    }
+
+    /// いまと同じテンポへの変更は、何も変えない: そこから先の拍・フレーム・イベント・鳴っているノートの
+    /// 経過フレームが、変えなかった時計と同じ。前にテンポを変えていても同じ。
+    #[test]
+    fn a_tempo_change_to_the_same_tempo_changes_nothing(
+        (length, notes) in clip(),
+        before in tempo(),
+        tempo in tempo(),
+        rate in prop::sample::select(&RATES),
+        earlier in 0u64..20_000,
+        at in 0u64..20_000,
+        frames in 1u64..6_000,
+    ) {
+        let session = session(length, &notes, tempo, Instrument::Saw);
+        let playback = Playback::looping(clip_of(&session));
+        let mut plain = timeline(rate, before);
+        plain.retempo(SampleFrame::new(earlier), Bpm::new(tempo).expect("tempo"));
+        let at = earlier + at;
+        let mut same = plain.clone();
+        same.retempo(SampleFrame::new(at), Bpm::new(tempo).expect("tempo"));
+
+        let block = range(at, at + frames);
+        prop_assert_eq!(same.beats_at(block.end()), plain.beats_at(block.end()));
+        let mut buffer = EventBuffer::new();
+        let (expected, _) = collect(&plain, &playback, &mut buffer, block);
+        let (events, _) = collect(&same, &playback, &mut buffer, block);
+        prop_assert_eq!(events, expected);
+        for frame in [block.start(), block.end()] {
+            let sounding = |timeline: &Timeline| timeline.sounding(&playback, frame).collect::<Vec<_>>();
+            prop_assert_eq!(sounding(&same), sounding(&plain));
+        }
+    }
+
+    /// 音になるイベントだけの走査 (`fill_sounding` / `fill_audible`) は、`fill` のイベントから、同じフレームで
+    /// 発音して消音するノートの組を除いたものと、順序も含めて同じ。先頭で鳴っているノートは `Timeline::sounding` と同じ。
+    #[test]
+    fn the_audible_scan_is_fill_without_the_notes_that_end_in_their_first_frame(
+        (length, notes) in clip(),
+        tempo in tempo(),
+        rate in prop::sample::select(&RATES),
+        start in 0u64..30_000,
+        frames in 1u64..9_000,
+    ) {
+        let session = session(length, &notes, tempo, Instrument::Saw);
+        let timeline = timeline(rate, tempo);
+        let playback = Playback::looping(clip_of(&session));
+        let block = range(start, start + frames);
+        let mut buffer = EventBuffer::new();
+        let (all, _) = collect(&timeline, &playback, &mut buffer, block);
+
+        // 期待値: 発音のフレームで消音するノートは、発音と、その次の同じノートの消音を落とす。
+        let mut unheard = Vec::new();
+        let mut expected = Vec::new();
+        for event in &all {
+            match event.kind {
+                EventKind::On { until } if until == event.frame => unheard.push(event.note),
+                EventKind::Off if unheard.contains(&event.note) => unheard.retain(|note| *note != event.note),
+                _ => expected.push(Event { offset: 0, ..*event }),
+            }
+        }
+
+        let mut audible = Vec::new();
+        let mut position = block.start();
+        while position < block.end() {
+            let rest = FrameRange::new(position, block.end()).expect("range");
+            let filled = if position == block.start() {
+                let filled = buffer.fill_sounding(&timeline, &playback, rest);
+                let stated: Vec<_> = timeline.sounding(&playback, block.start()).collect();
+                prop_assert_eq!(buffer.sounding(), stated);
+                filled
+            } else {
+                let filled = buffer.fill_audible(&timeline, &playback, rest);
+                prop_assert_eq!(buffer.sounding(), []);
+                filled
+            };
+            prop_assert!(filled.start() == position && !filled.is_empty() && filled.end() <= block.end());
+            for event in buffer.events() {
+                prop_assert!(filled.contains(event.frame));
+                prop_assert_eq!(event.offset as u64, event.frame.get() - position.get());
+                audible.push(Event { offset: 0, ..*event });
+            }
+            position = filled.end();
+        }
+        prop_assert_eq!(audible, expected);
     }
 
     /// 起動・停止・切り替えがブロックの途中にあっても、どう切っても同じイベントになり、
@@ -610,10 +726,10 @@ proptest! {
         }
     }
 
-    /// (b) エンジンの音も、24 時間たった場所で、頭からの音と 1 ビットも変わらない
+    /// (b) エンジンの音も、25 時間までのどの場所でも、頭からの音と 1 ビットも変わらない
     /// (ループがちょうど整数フレームになるテンポで比べる)。
     #[test]
-    fn audio_after_24_hours_is_bit_identical_to_the_first_loop(
+    fn audio_after_25_hours_is_bit_identical_to_the_first_loop(
         rate in prop::sample::select(&LONG_RATES),
         loops in 0.0..1.0f64,
         frames in 1usize..6_000,
@@ -622,15 +738,16 @@ proptest! {
         // 120 BPM の 4 拍は 2 秒。どのレートでも整数フレーム。
         let session = session(4.0, &[(0.0, 0.25), (0.5, 1.0), (1.75, 0.5), (3.0, 1.0)], 120.0, instrument);
         let loop_frames = u64::from(rate) * 2;
-        let day = DAY_SECONDS * u64::from(rate) / loop_frames;
+        let day = LONG_SECONDS * u64::from(rate) / loop_frames;
         let start = whole(loops * day as f64) * loop_frames;
         let mut far = Engine::new(rate);
         far.locate(SampleFrame::new(start));
-        prop_assert!(render(&mut far, &session, &[frames]) == render(&mut Engine::new(rate), &session, &[frames]));
+        let near = render(&mut Engine::new(rate), &session, &[frames]);
+        prop_assert!(bits(&render(&mut far, &session, &[frames])) == bits(&near));
         prop_assert_eq!(far.position().get(), start + frames as u64);
     }
 
-    /// 24 時間たった場所でも、手前から続けて書き出した音と、その場所から書き出した音は同じ
+    /// 25 時間までのどの場所でも、手前から続けて書き出した音と、その場所から書き出した音は同じ
     /// (エフェクトを使わなければ、音はフレームの位置だけで決まる)。
     #[test]
     fn audio_far_from_the_start_depends_only_on_the_frame(
@@ -642,13 +759,13 @@ proptest! {
         frames in 1usize..3_000,
     ) {
         let session = session(length, &notes, tempo, Instrument::Saw);
-        let start = whole(position * (DAY_SECONDS * u64::from(rate)) as f64) + lead as u64;
+        let start = whole(position * (LONG_SECONDS * u64::from(rate)) as f64) + lead as u64;
         let mut led = Engine::new(rate);
         led.locate(SampleFrame::new(start - lead as u64));
         let with_lead = render(&mut led, &session, &[lead, frames]);
         let mut direct = Engine::new(rate);
         direct.locate(SampleFrame::new(start));
-        prop_assert!(with_lead[lead * 2..] == render(&mut direct, &session, &[frames]));
+        prop_assert!(bits(&with_lead[lead * 2..]) == bits(&render(&mut direct, &session, &[frames])));
     }
 }
 
@@ -817,7 +934,7 @@ fn the_engine_keeps_going_when_one_chunk_overflows_the_buffer() {
             &session,
             &partition(20_000, sizes),
         );
-        assert!(one == cut, "{sizes:?}");
+        assert!(bits(&one) == bits(&cut), "{sizes:?}");
     }
     assert!(one[30_000..].iter().any(|x| *x != 0.0));
 }
@@ -901,6 +1018,268 @@ fn filtered_tracks_do_not_depend_on_block_size_either() {
             &session,
             &partition(30_000, sizes),
         );
-        assert!(one == cut, "{sizes:?}");
+        assert!(bits(&one) == bits(&cut), "{sizes:?}");
+    }
+}
+
+/// テンポを何度変えても遅れない。192 kHz で、120 と 121 BPM を 128 フレームごとに交互に 10,000 区間。
+/// 終わりの位置は、有理数で計算した値 (640,000 フレームずつを 120 と 121 BPM で進んだ拍) ちょうど。
+/// 変更のたびに tick 未満の端数を捨てると、1 回につき最大 1 tick ずつ遅れていく。
+#[test]
+fn ten_thousand_tempo_changes_end_on_the_exact_tick() {
+    let mut timeline = timeline(192_000, 120.0);
+    for segment in 1..10_000u64 {
+        let bpm = if segment % 2 == 1 { 121.0 } else { 120.0 };
+        timeline.retempo(
+            SampleFrame::new(segment * 128),
+            Bpm::new(bpm).expect("tempo"),
+        );
+    }
+    let end = SampleFrame::new(10_000 * 128);
+    // 640,000 フレーム = 10/3 秒。(120 + 121) / 60 拍毎秒 × 10/3 秒 × 9,676,800 tick。
+    assert_eq!(timeline.beats_at(end).ticks(), 129_561_600);
+    assert_eq!(timeline.frame_at(Beats::from_ticks(129_561_600)), end);
+}
+
+/// 丸めの約束を、式ではなく数で固定する。48 kHz・120 BPM では 1 フレームが 403.2 tick。
+/// フレームの頭の拍は tick に切り捨てるので、フレーム 1 の頭は tick 403 (実際は 403.2)。
+/// だから tick 403 のイベントは、実時間ではフレーム 0 の終わり (0.2 tick 手前) にあるが、**フレーム 1** で起きる。
+/// 「拍 `b` のイベントは `beats_at(f) <= b` を満たす最後のフレーム `f` で起きる」という約束の、端の例。
+#[test]
+fn tick_403_at_48k_and_120_bpm_belongs_to_frame_1() {
+    let timeline = timeline(48_000, 120.0);
+    let tick_of = |frame: u64| timeline.beats_at(SampleFrame::new(frame)).ticks();
+    assert_eq!(
+        [tick_of(0), tick_of(1), tick_of(2), tick_of(3), tick_of(5)],
+        [0, 403, 806, 1209, 2016]
+    );
+    let frame_of = |tick: u64| timeline.frame_at(Beats::from_ticks(tick)).get();
+    assert_eq!(
+        [frame_of(0), frame_of(402), frame_of(403), frame_of(805)],
+        [0, 0, 1, 1]
+    );
+    assert_eq!([frame_of(806), frame_of(2015), frame_of(2016)], [2, 4, 5]);
+
+    // tick 403 で始まり tick 806 で終わるノートは、フレーム 1 で発音し、フレーム 2 で消音する。
+    let unit = 1.0 / TICKS_PER_BEAT as f64;
+    let session = session(1.0, &[(403.0 * unit, 403.0 * unit)], 120.0, Instrument::Saw);
+    let (events, _) = collect(
+        &timeline,
+        &Playback::looping(clip_of(&session)),
+        &mut EventBuffer::new(),
+        range(0, 8),
+    );
+    assert_eq!(
+        events
+            .iter()
+            .map(|event| (event.frame.get(), event.offset, key(event)))
+            .collect::<Vec<_>>(),
+        vec![(1, 1, (403, 1, 0)), (2, 2, (806, 0, 0))]
+    );
+    // フレーム 0 だけ、フレーム 1 だけを頼んでも、発音はフレーム 1 の側にだけ出る。
+    let mut buffer = EventBuffer::new();
+    let playback = Playback::looping(clip_of(&session));
+    buffer.fill(&timeline, &playback, range(0, 1));
+    assert_eq!(buffer.events(), []);
+    buffer.fill(&timeline, &playback, range(1, 2));
+    assert_eq!(buffer.events().len(), 1);
+}
+
+/// レビューで測った例 (999 BPM、1/480 拍のループ、上限の数のノートが頭で始まって 1e-7 拍で終わる) は、
+/// 128 フレームのブロックに 17 万個を超えるイベントがあるが、音になるものは 1 つもない。
+/// 音になるイベントだけの走査は、それを 1 度で読み飛ばす (並べ替えるものがない)。
+#[test]
+fn a_flood_of_notes_that_end_in_their_first_frame_leaves_nothing_to_sort() {
+    let notes = vec![(0.0, 1e-7); MAX_NOTES_PER_CLIP];
+    let session = session(1.0 / 480.0, &notes, 999.0, Instrument::Saw);
+    let timeline = timeline(48_000, 999.0);
+    let playback = Playback::looping(clip_of(&session));
+    let mut buffer = EventBuffer::new();
+    let block = range(0, 128);
+
+    let (all, fills) = collect(&timeline, &playback, &mut buffer, block);
+    assert!(all.len() > 170_000 && fills > 10, "{} / {fills}", all.len());
+    assert_eq!(buffer.fill_sounding(&timeline, &playback, block), block);
+    assert_eq!((buffer.events(), buffer.sounding()), (&[][..], &[][..]));
+    assert_eq!(buffer.fill_audible(&timeline, &playback, block), block);
+    assert_eq!(buffer.events(), []);
+
+    let audio = render(&mut Engine::new(48_000), &session, &[128, 512, 4096]);
+    assert!(audio.iter().all(|sample| sample.to_bits() == 0));
+}
+
+/// クリップの切り替え: 同じフレームで、止まるクリップのイベントが先、始まるクリップのイベントが後。
+/// 2 つのクリップのイベントを混ぜた列は、どう切っても同じ順になる。
+#[test]
+fn a_switch_orders_the_stopping_clip_before_the_starting_clip_in_any_partition() {
+    // 止まる側: 切り替えの拍 (拍 1) をまたいで鳴るノートと、切り替えの拍ちょうどで始まるはずだったノート。
+    let first = session(
+        2.0,
+        &[(0.0, 2.0), (0.5, 0.25), (1.0, 0.5)],
+        120.0,
+        Instrument::Saw,
+    );
+    // 始まる側: 頭で始まるノートが 2 つと、後から始まるノート。
+    let second = session(
+        1.0,
+        &[(0.0, 0.5), (0.0, 1.0), (0.25, 0.25)],
+        120.0,
+        Instrument::Saw,
+    );
+    let timeline = timeline(48_000, 120.0);
+    let switch = Beats::whole(1);
+    let stopping = Playback::looping(clip_of(&first)).stopped(switch);
+    let starting = Playback::looping(clip_of(&second)).launched(switch);
+    let beat = TICKS_PER_BEAT;
+
+    // (フレーム, 止まる側なら 0・始まる側なら 1, tick, 種類, ノート)
+    let mixed = |sizes: &[usize]| {
+        let mut buffer = EventBuffer::new();
+        let mut merged = Vec::new();
+        let mut start = 0u64;
+        for frames in partition(40_000, sizes) {
+            let block = range(start, start + frames as u64);
+            // トラックの並び順に 1 つずつ: 止まるクリップ、始まるクリップ。フレームの順は、安定な並べ替えで作る。
+            let mut here = Vec::new();
+            for (clip, playback) in [(0u8, &stopping), (1, &starting)] {
+                for event in collect(&timeline, playback, &mut buffer, block).0 {
+                    let (tick, kind, note) = key(&event);
+                    here.push((event.frame.get(), clip, tick, kind, note));
+                }
+            }
+            here.sort_by_key(|event| event.0);
+            merged.extend(here);
+            start = block.end().get();
+        }
+        merged
+    };
+    let whole = mixed(&[40_000]);
+    assert_eq!(
+        whole,
+        vec![
+            (0, 0, 0, 1, 0),
+            (12_000, 0, beat / 2, 1, 1),
+            (18_000, 0, beat * 3 / 4, 0, 1),
+            // 切り替えのフレーム: 止まる側の消音 (拍 1 で切られたノート 0) が先。拍 1 で始まるはずのノート 2 は鳴らない。
+            (24_000, 0, beat, 0, 0),
+            (24_000, 1, beat, 1, 0),
+            (24_000, 1, beat, 1, 1),
+            (30_000, 1, beat * 5 / 4, 1, 2),
+            (36_000, 1, beat * 3 / 2, 0, 0),
+            (36_000, 1, beat * 3 / 2, 0, 2),
+        ]
+    );
+    for sizes in [
+        &[1usize][..],
+        &[24_000, 1],
+        &[23_999, 2, 4096],
+        &[1024],
+        &[7, 333],
+    ] {
+        assert_eq!(mixed(sizes), whole, "{sizes:?}");
+    }
+    // 切り替えのあと、止まった側は何も鳴っていない。
+    assert_eq!(
+        timeline
+            .sounding(&stopping, SampleFrame::new(24_001))
+            .count(),
+        0
+    );
+    assert_eq!(
+        timeline
+            .sounding(&starting, SampleFrame::new(24_001))
+            .count(),
+        2
+    );
+}
+
+/// 同じクリップを鳴らし直す: 前の起動のノートは起動し直した拍で消音し、同じノートが、その後で頭から発音する。
+/// 経過フレームは、起動し直したフレームから数え直す。
+#[test]
+fn relaunching_the_same_clip_stops_the_old_notes_before_starting_them_again() {
+    let session = session(4.0, &[(0.0, 4.0), (1.0, 0.5)], 120.0, Instrument::Saw);
+    let clip = clip_of(&session);
+    let timeline = timeline(48_000, 120.0);
+    // フレーム 30,000 (拍 1.25) で起動し直す。ノート 1 (拍 1〜1.5) も鳴っている最中。
+    let again = timeline.beats_at(SampleFrame::new(30_000));
+    let old = Playback::looping(clip).stopped(again);
+    let new = Playback::looping(clip).launched(again);
+    let mut buffer = EventBuffer::new();
+    let relaunch = range(30_000, 30_001);
+
+    let (stops, _) = collect(&timeline, &old, &mut buffer, relaunch);
+    let (starts, _) = collect(&timeline, &new, &mut buffer, relaunch);
+    let ticks = again.ticks();
+    assert_eq!(
+        stops.iter().map(key).collect::<Vec<_>>(),
+        vec![(ticks, 0, 0), (ticks, 0, 1)]
+    );
+    assert_eq!(
+        starts.iter().map(key).collect::<Vec<_>>(),
+        vec![(ticks, 1, 0)]
+    );
+    // 同じ拍なので、止まる側 → 始まる側の順に当てると、ノート 0 は「消音してから発音」になる。
+    assert!(stops
+        .iter()
+        .chain(&starts)
+        .all(|event| event.frame.get() == 30_000));
+    assert_eq!(
+        starts[0].kind,
+        EventKind::On {
+            until: SampleFrame::new(30_000 + 96_000)
+        }
+    );
+
+    let after = SampleFrame::new(30_100);
+    assert_eq!(timeline.sounding(&old, after).count(), 0);
+    let sounding: Vec<_> = timeline
+        .sounding(&new, after)
+        .map(|note| (note.note, note.age, note.until.get()))
+        .collect();
+    assert_eq!(sounding, vec![(0, 100, 126_000)]);
+    // 起動し直したあとのノート 1 は、新しい頭から 1 拍 (24,000 フレーム) 後。
+    let (later, _) = collect(&timeline, &new, &mut buffer, range(30_001, 60_000));
+    assert_eq!(
+        later
+            .iter()
+            .map(|event| (event.frame.get(), event.note))
+            .collect::<Vec<_>>(),
+        vec![(54_000, 1)]
+    );
+}
+
+/// 止めたトラックは、止めたブロックから 1 サンプルも出さない (ビットがすべて 0)。
+/// 止める前の音は、止めなかったときと 1 ビットも変わらず、ブロックの切り方にも依らない。
+#[test]
+fn stopping_a_track_silences_the_audio_from_that_block_on() {
+    for instrument in [Instrument::Saw, Instrument::Kick, Instrument::Hat] {
+        let playing = session(2.0, &[(0.0, 2.0), (0.5, 1.0)], 174.0, instrument);
+        let mut stopped = playing.clone();
+        stopped
+            .dispatch(&Command::TrackStop { track: 1.into() })
+            .expect("stop");
+        let uninterrupted = render(&mut Engine::new(48_000), &playing, &[10_000]);
+        for sizes in [&[10_000usize][..], &[1], &[1024, 77], &[4096]] {
+            let mut engine = Engine::new(48_000);
+            let before = render(&mut engine, &playing, &partition(10_000, sizes));
+            let after = render(&mut engine, &stopped, &partition(5_000, sizes));
+            assert!(
+                bits(&before) == bits(&uninterrupted),
+                "{instrument:?} {sizes:?}"
+            );
+            assert!(before[19_000..].iter().any(|sample| *sample != 0.0));
+            assert!(
+                after.iter().all(|sample| sample.to_bits() == 0),
+                "{instrument:?} {sizes:?}: 止めたあとに音が残った"
+            );
+            // 鳴らし直すと、時計は進んだまま (位置 15,000 から) 続く。
+            let resumed = render(&mut engine, &playing, &[1_000]);
+            let mut direct = Engine::new(48_000);
+            direct.locate(SampleFrame::new(15_000));
+            assert!(
+                bits(&resumed) == bits(&render(&mut direct, &playing, &[1_000])),
+                "{instrument:?} {sizes:?}: 鳴らし直した音が、その位置から書き出した音と違う"
+            );
+        }
     }
 }
