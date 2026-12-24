@@ -112,8 +112,9 @@ struct Client {
 impl Client {
     fn connect(fixture: &Fixture) -> Self {
         let stream = UnixStream::connect(&fixture.path).expect("connect");
-        stream.set_read_timeout(Some(DEADLINE)).expect("timeout");
-        stream.set_write_timeout(Some(DEADLINE)).expect("timeout");
+        // サーバーがもう閉じていると設定できない (macOS) が、そのときは読み書きが待たずに戻る。
+        let _ = stream.set_read_timeout(Some(DEADLINE));
+        let _ = stream.set_write_timeout(Some(DEADLINE));
         Self {
             reader: BufReader::new(stream),
         }
@@ -509,6 +510,33 @@ fn send_reports_the_refusal_even_when_the_server_closed_before_reading() {
         );
     }
     assert_eq!(fixture.calls(), 0);
+    fixture.stop();
+}
+
+/// リクエストを書いてすぐ閉じる相手 (応答を待たない) のリクエストも、実行される。
+#[test]
+fn a_request_from_a_client_that_hangs_up_at_once_is_still_handled() {
+    const CLIENTS: usize = 200;
+    let fixture = start(Limits::default());
+    for _ in 0..CLIENTS {
+        let mut client = Client::connect(&fixture);
+        client.line(SHOW);
+        drop(client);
+        // 次の接続の場所が空くのを待つ代わりに、応答を待つクライアントを 1 つはさむ。
+        while send(&fixture.path, &open("/sync")).expect("send") == Response::Error(Failure::Busy) {
+            thread::yield_now();
+        }
+    }
+    let started = Instant::now();
+    while fixture.calls() < CLIENTS * 2 {
+        assert!(
+            started.elapsed() < DEADLINE,
+            "{} / {}",
+            fixture.calls(),
+            CLIENTS * 2
+        );
+        thread::yield_now();
+    }
     fixture.stop();
 }
 

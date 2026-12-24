@@ -339,7 +339,9 @@ fn read_line(
         let Ok(timeout) = remaining(deadline) else {
             return Ok(Line::TimedOut);
         };
-        stream.set_read_timeout(timeout)?;
+        // 相手がすでに閉じた接続では、待ち時間の設定を OS が断る (macOS)。その接続の読み書きは
+        // 待たずに戻るので、設定できなくても待ち続けることはない。届いている分は読む。
+        let _ = stream.set_read_timeout(timeout);
         // 上限を 1 バイト超えるところまでしか読まない。
         let room = max.saturating_sub(buffer.len()).saturating_add(1);
         let want = chunk.get_mut(..room.min(4096)).unwrap_or_default();
@@ -362,7 +364,8 @@ fn write_response(stream: &UnixStream, response: &Response, timeout: Duration) -
     let mut rest = text.as_slice();
     while !rest.is_empty() {
         let timeout = remaining(deadline).map_err(|Expired| io::ErrorKind::TimedOut)?;
-        stream.set_write_timeout(timeout)?;
+        // 設定できないのは相手が閉じたときだけで、そのときは書き込みがすぐ失敗する (`read_line` と同じ)。
+        let _ = stream.set_write_timeout(timeout);
         match (&*stream).write(rest) {
             Ok(0) => return Err(io::ErrorKind::WriteZero.into()),
             Ok(written) => rest = rest.get(written..).unwrap_or_default(),

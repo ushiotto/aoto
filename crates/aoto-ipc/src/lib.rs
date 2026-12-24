@@ -136,8 +136,10 @@ pub fn socket_path() -> PathBuf {
 /// アプリが待ち受けていないとき、時間内に応答がないとき、応答が読めないとき。
 pub fn send(path: &Path, request: &Request) -> Result<Response, SendError> {
     let stream = UnixStream::connect(path).map_err(SendError::Connect)?;
-    stream.set_read_timeout(Some(CLIENT_TIMEOUT))?;
-    stream.set_write_timeout(Some(CLIENT_TIMEOUT))?;
+    // 相手がすでに閉じた接続では、待ち時間の設定を OS が断る (macOS)。
+    // その接続の読み書きは待たずに戻るので、設定できなくても待ち続けることはない。
+    let _ = stream.set_read_timeout(Some(CLIENT_TIMEOUT));
+    let _ = stream.set_write_timeout(Some(CLIENT_TIMEOUT));
     let mut text = serde_json::to_string(request)?;
     text.push('\n');
     // サーバーが先に断って閉じる (busy など) と、書き込みは失敗するが、断りの応答は届いている。
