@@ -156,7 +156,7 @@ impl App {
     /// - **`App` に戻らない。** 同じ `App` の `execute` や `document` を呼ぶ (その `Mutex` を取る) と、自分を待って止まる。
     /// - **待たない。** ファイル・通信・ほかのロックを待つあいだ、画面と CLI からの依頼がすべて止まる。
     ///
-    /// 受け取った文書から要るものを写して、待たずに置ける場所 (`ArcSwap` など) に置くだけにする。
+    /// 受け取った文書から要るものを写して、待たずに置ける場所 (待たない列など) に置くだけにする。
     #[must_use]
     pub fn new(session: Session, publish: impl FnMut(&Document) + Send + 'static) -> Self {
         Self::opening(Document::unsaved(session), publish)

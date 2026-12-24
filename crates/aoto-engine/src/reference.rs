@@ -23,7 +23,10 @@ struct Scanned<'a> {
 
 impl Source for Scanned<'_> {
     fn tone(&self, note: usize) -> Option<Tone> {
-        self.playback.notes().get(note).map(Tone::of)
+        self.playback.notes().get(note).map(|note| Tone {
+            pitch: note.pitch,
+            velocity: note.velocity,
+        })
     }
 
     fn fill(&mut self, timeline: &Timeline, range: FrameRange, with_sounding: bool) -> FrameRange {

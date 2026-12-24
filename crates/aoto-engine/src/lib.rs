@@ -17,8 +17,8 @@ pub mod synth;
 pub mod timeline;
 
 use aoto_core::{
-    Bpm, Distortion, Filter, FrameRange, Generation, Instrument, Note, Project, Runtime,
-    SampleFrame, SampleRate, Track, TrackId, MAX_NOTES_PER_CLIP, MAX_TRACKS,
+    Bpm, Distortion, Filter, FrameRange, Generation, Instrument, Project, Runtime, SampleFrame,
+    SampleRate, Track, TrackId, MAX_NOTES_PER_CLIP, MAX_TRACKS,
 };
 use plan::{ClipPlan, EventList, RenderPlan, TrackPlan};
 use serde::Serialize;
@@ -345,15 +345,6 @@ impl TrackPlan {
 pub(crate) struct Tone {
     pub(crate) pitch: u8,
     pub(crate) velocity: u8,
-}
-
-impl Tone {
-    const fn of(note: &Note) -> Self {
-        Self {
-            pitch: note.pitch,
-            velocity: note.velocity,
-        }
-    }
 }
 
 /// [`Voicing`] が、鳴らすノートと、そのイベントを受け取る口。

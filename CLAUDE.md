@@ -34,7 +34,7 @@ CI も同じスクリプトを呼ぶ。決まりごとの大半はここで検�
 | `Command` と `Request` はすべて、画面から実行できるか `src/cliOnly.ts` に理由つきで載っている | `check.sh frontend` (`src/test/parity.test.ts`) |
 | 画面の下に出る CLI の行は、実行すると画面の操作と同じ依頼になる (`aoto --live ...`) | `src/logic/cli.test.ts` と `aoto-cli` の `every_line_the_gui_shows_reproduces_its_request` |
 | フロントエンドの整形 (Prettier) | `check.sh frontend`、`.githooks/pre-commit` |
-| `Engine::render` はメモリ確保をしない。ブロックの切り方で出力が変わらない | `aoto-engine/tests/realtime.rs`、`tests/render.rs` |
+| 音声スレッドの経路 (`Engine::render` と計画の受け取り) は、メモリの確保も解放もしない。ブロックの切り方でも、計画の取り替えでも出力が変わらない。計画を解放するのは制御側だけ | `aoto-engine/tests/realtime.rs`、`tests/render.rs`、`tests/plan.rs`、`aoto-harness/tests/plan_exchange.rs` |
 | 0 dB を超える音を勝手に止めない (リミッターは任意) | `aoto-engine/tests/render.rs` |
 | 音を意図せず変えない。意図して変えたら `scripts/update-golden.sh` | `aoto-harness/tests/golden_audio.rs` |
 | `unsafe`・`unwrap`・`expect`・`panic!`・添字アクセス・`println!` 禁止 (テストは除く)。例外は `#[expect(..., reason = "...")]` | clippy (`Cargo.toml` の `[workspace.lints]`) |
