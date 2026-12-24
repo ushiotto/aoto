@@ -19,7 +19,9 @@ export default defineConfig({
   timeout: 15_000,
   reporter: [["list"], ["html", { open: "never", outputFolder: "visual/report" }]],
   ignoreSnapshots: !COMPARES_IMAGES,
-  expect: { toHaveScreenshot: { threshold: 0.1, maxDiffPixels: 0, animations: "disabled", caret: "hide" } },
+  // 同じコンテナなら描いた結果は 1 画素まで同じになるので、許すのは色のごく小さな揺れ (threshold) だけ。
+  // パレットの色を少し変えただけでも落ちる。
+  expect: { toHaveScreenshot: { threshold: 0.01, maxDiffPixels: 0, animations: "disabled", caret: "hide" } },
   use: { browserName: "chromium", deviceScaleFactor: 1, colorScheme: "light", locale: "ja-JP", timezoneId: "UTC" },
   projects: [
     // アプリの窓の既定の大きさと最小の大きさ (src-tauri/tauri.conf.json)。
