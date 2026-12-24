@@ -59,6 +59,9 @@ jobs:
           cache: npm
           cache-dependency-path: apps/desktop/package-lock.json
       - run: scripts/check.sh desktop
+      # 性能の計測が動くことだけを確かめる。CI のマシンは速さが揃わないので、時間では落とさない
+      # (基準値との比較は手元で scripts/bench.sh)。
+      - run: scripts/check.sh bench
 
   # マージしてよいかは、このジョブ 1 つを見れば分かる。ジョブを足したら needs にも足す。
   ci-ok:
