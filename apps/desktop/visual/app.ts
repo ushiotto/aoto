@@ -1,0 +1,49 @@
+// スクリーンショット用のビルド (visual/dist) を、台本つきでページに開く。
+import { join } from "node:path";
+import type { Page } from "@playwright/test";
+import type { Script, Stage } from "./stage";
+
+const DIST = join(import.meta.dirname, "dist");
+/** サーバーは立てない。この架空の場所への要求に、visual/dist のファイルを返す。 */
+const ORIGIN = "http://aoto.test";
+/** 画面が使う字の太さ (src/styles.css)。 */
+const FONTS = ['400 12px "JetBrains Mono"', '700 12px "JetBrains Mono"'];
+
+interface Options {
+  path?: string | null;
+  lenient?: boolean;
+}
+
+/** 台本の最初の状態で画面を開き、描き終わる (プロジェクトが出て、フォントが読み込まれる) まで待つ。 */
+export async function open(page: Page, script: Script, { path = null, lenient = false }: Options = {}) {
+  const stage: Stage = {
+    view: { project: script.project, path, dirty: false },
+    steps: script.steps,
+    lenient,
+    received: [],
+  };
+  await page.route(`${ORIGIN}/**`, (route) => {
+    const { pathname } = new URL(route.request().url());
+    return route.fulfill({ path: join(DIST, pathname === "/" ? "index.html" : pathname) });
+  });
+  await page.addInitScript((initial) => {
+    window.aotoStage = initial;
+  }, stage);
+  await page.goto(ORIGIN);
+  await page.getByRole("heading", { name: "aoto" }).waitFor();
+  const missing = await page.evaluate(async (fonts) => {
+    await Promise.all(fonts.map((font) => document.fonts.load(font)));
+    await document.fonts.ready;
+    return fonts.filter((font) => !document.fonts.check(font));
+  }, FONTS);
+  if (missing.length > 0) {
+    throw new Error(
+      `フォントを読み込めませんでした: ${missing.join(", ")}。visual/main.ts の import を確かめてください。`,
+    );
+  }
+}
+
+/** 画面から届いた依頼を取り出し、記録を空にする。 */
+export function takeReceived(page: Page) {
+  return page.evaluate(() => window.aotoStage?.received.splice(0) ?? []);
+}

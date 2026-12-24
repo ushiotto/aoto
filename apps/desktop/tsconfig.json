@@ -26,5 +26,6 @@
     "skipLibCheck": true,
     "isolatedModules": true
   },
-  "include": ["src", "lint", "vite.config.ts", "stylelint.config.js"]
+  "exclude": ["visual/dist", "visual/report", "visual/test-results"],
+  "include": ["src", "lint", "visual", "vite.config.ts", "playwright.config.ts", "stylelint.config.js"]
 }

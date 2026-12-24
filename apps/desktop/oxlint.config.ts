@@ -57,8 +57,15 @@ export default defineConfig({
   plugins: ["typescript", "react", "unicorn", "oxc", "import", "promise", "jsx-a11y", "vitest"],
   jsPlugins: ["./lint/aoto-plugin.ts"],
   options: { typeAware: true, reportUnusedDisableDirectives: "error" },
-  // src/bindings/ は生成物なので検査しない (中身は CI が Rust と突き合わせる)。
-  ignorePatterns: ["src/bindings/**", "src-tauri/**", "dist/**"],
+  // src/bindings/ と visual/scripts/ は生成物なので検査しない (中身は CI が Rust と突き合わせる)。
+  ignorePatterns: [
+    "src/bindings/**",
+    "src-tauri/**",
+    "dist/**",
+    "visual/dist/**",
+    "visual/report/**",
+    "visual/scripts/**",
+  ],
   categories: { correctness: "error", suspicious: "error", pedantic: "error", perf: "error" },
   rules: {
     // --- このリポジトリの構造の決まり ---
@@ -184,6 +191,11 @@ export default defineConfig({
         "aoto/no-color-outside-css": "off",
         "max-lines-per-function": "off",
       },
+    },
+    {
+      // ブラウザを動かすテスト (Playwright)。操作は 1 つずつ順に行い、結果を待ってから次へ進む。
+      files: ["visual/**/*.spec.ts"],
+      rules: { "no-await-in-loop": "off", "max-lines-per-function": "off" },
     },
     {
       // ルールのテストは RuleTester が describe / it を組み立て、検証も RuleTester の中で行う。

@@ -25,7 +25,10 @@ CI も同じスクリプトを呼ぶ。決まりごとの大半はここで検�
 | `aoto-core` と `aoto-engine` は I/O・スレッド・ロックを持たない。依存してよいクレートは層で決まる | clippy (`crates/*/clippy.toml`)、`aoto-harness/tests/layering.rs` |
 | フロントエンドの置き場所: Tauri に触るのは `src/api.ts` だけ、effect・タイマーは `src/hooks/` だけ、計算・整形・Command の組み立ては `src/logic/` (単体テストつき)、コンポーネントは薄く | `check.sh frontend` (oxlint、`apps/desktop/lint/aoto-plugin.ts`、`src/test/structure.test.ts`) |
 | フロントエンドで型の抜け道を使わない (`any`・`as`・`!`・`@ts-ignore`・理由のない disable)。Rust から生成された型と同じ名前の型を手で書かない (`src/types.ts` から import する) | `check.sh frontend` (oxlint、`aoto/no-handwritten-binding-type`、`tsc`) |
-| 色は `src/styles.css` の `:root` の CSS 変数だけ。角丸なし | `check.sh frontend` (stylelint、`aoto/no-color-outside-css`) |
+| 色は `src/styles.css` の `:root` の CSS 変数だけ。角丸なし。フォントは UI のフォントだけ | `check.sh frontend` (stylelint、`aoto/no-color-outside-css`)、`check.sh visual` (描かれた結果を見る `visual/designGuard.ts`) |
+| 画面の見た目を意図せず変えない。意図して変えたら `scripts/update-visual.sh` (基準の画像は CI が撮る: `--from-ci`) | `check.sh visual` (CI の frontend。画像は artifact `visual`) |
+| 画面の部品を足した・消した・名前を変えたら `scripts/update-visual.sh` で `docs/feature-map.md` を作り直す (手で書き換えない) | `check.sh visual` (`visual/featureMap.spec.ts`) |
+| スクリーンショット用の台本 (`apps/desktop/visual/scripts/`) は Rust のモデルから作る (手で書き換えない) | `aoto-harness/tests/gui_scripts.rs` |
 | `Command` はすべて、画面から実行できるか `src/cliOnly.ts` に理由つきで載っている | `check.sh frontend` (`src/test/parity.test.ts`) |
 | 画面の下に出る CLI の行は、実行すると画面の操作と同じ依頼になる (`aoto --live ...`) | `src/logic/cli.test.ts` と `aoto-cli` の `every_line_the_gui_shows_reproduces_its_request` |
 | フロントエンドの整形 (Prettier) | `check.sh frontend`、`.githooks/pre-commit` |

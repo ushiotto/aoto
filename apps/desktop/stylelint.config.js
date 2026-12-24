@@ -13,7 +13,7 @@ const COLOR_VALUES = [/#[0-9a-f]{3,8}\b/iu, /\b(rgba?|hsla?|hwb|lab|lch|oklab|ok
 /** @type {import("stylelint").Config} */
 export default {
   extends: ["stylelint-config-standard"],
-  ignoreFiles: ["dist/**", "src-tauri/**", "node_modules/**"],
+  ignoreFiles: ["dist/**", "src-tauri/**", "node_modules/**", "visual/dist/**", "visual/report/**"],
   reportDescriptionlessDisables: true,
   reportInvalidScopeDisables: true,
   reportNeedlessDisables: true,

@@ -3,3 +3,9 @@ src/bindings/
 src-tauri/
 dist/
 package-lock.json
+# スクリーンショット用の台本 (Rust が作る)、基準の画像、実行のたびに作り直すもの。
+visual/scripts/
+visual/baseline/
+visual/out/
+visual/report/
+visual/test-results/
