@@ -8,7 +8,7 @@ use std::io::Write;
 use std::process::ExitCode;
 use std::sync::{Arc, Mutex, MutexGuard};
 
-use aoto_core::{Command, Project, Session};
+use aoto_core::{Command, Project, ProjectView, Revision, Session};
 use aoto_file::Document;
 use aoto_ipc::{ExternalChange, Request, Response, View};
 use arc_swap::ArcSwap;
@@ -32,6 +32,7 @@ impl AppState {
 fn view_of(document: &Document) -> View {
     View {
         project: document.session.project().clone(),
+        revision: document.session.revision(),
         path: document
             .path
             .as_ref()
@@ -45,7 +46,12 @@ fn handle(state: &AppState, request: &Request) -> Result<View, String> {
     let mut document = state.document();
     match request {
         Request::Show => return Ok(view_of(&document)),
-        Request::Dispatch { command } => document.dispatch(command).map_err(|e| e.to_string())?,
+        Request::Dispatch {
+            command,
+            expected_revision,
+        } => document
+            .dispatch_expecting(command, *expected_revision)
+            .map_err(|e| e.to_string())?,
         Request::New => document.reset(),
         Request::Open { path } => document.open(path).map_err(|e| e.to_string())?,
         Request::Save { path } => document.save(path.as_deref()).map_err(|e| e.to_string())?,
@@ -64,8 +70,16 @@ fn get_view(state: tauri::State<'_, AppState>) -> View {
 }
 
 #[tauri::command]
-fn dispatch(state: tauri::State<'_, AppState>, command: Command) -> Result<View, String> {
-    handle(&state, &Request::Dispatch { command })
+fn dispatch(
+    state: tauri::State<'_, AppState>,
+    command: Command,
+    expected_revision: Option<Revision>,
+) -> Result<View, String> {
+    let request = Request::Dispatch {
+        command,
+        expected_revision,
+    };
+    handle(&state, &request)
 }
 
 /// 新規・開く・保存。`request` は CLI が送るものと同じ形。
@@ -83,14 +97,17 @@ fn serve_cli(handle_: tauri::AppHandle) {
         let state = handle_.state::<AppState>();
         match handle(&state, &request) {
             Ok(view) => {
-                let project = view.project.clone();
+                let shown = ProjectView {
+                    revision: view.revision,
+                    project: view.project.clone(),
+                };
                 if request != Request::Show {
                     let change = ExternalChange { view, request };
                     if let Err(e) = handle_.emit("external_change", change) {
                         report(format_args!("could not notify the window: {e}"));
                     }
                 }
-                Response::Ok(project)
+                Response::Ok(shown)
             }
             Err(message) => Response::Error(message),
         }

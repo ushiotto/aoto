@@ -14,6 +14,7 @@
 //! 出したことのある手順は書き換えない。直したいときは、次の版の手順として足す。
 
 mod v0_to_v1;
+mod v1_to_v2;
 
 use serde_json::Value;
 
@@ -25,7 +26,7 @@ pub struct Step {
 }
 
 /// すべての手順。`STEPS[n]` が版 n を版 n + 1 にする。
-pub const STEPS: &[Step] = &[v0_to_v1::STEP];
+pub const STEPS: &[Step] = &[v0_to_v1::STEP, v1_to_v2::STEP];
 
 /// 版 `version` のペイロードを、いまの版まで上げる。
 pub(crate) fn upgrade(version: u64, payload: &mut Value) {

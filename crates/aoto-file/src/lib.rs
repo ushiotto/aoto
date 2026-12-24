@@ -12,7 +12,7 @@ pub mod validation;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 
-use aoto_core::{Command, CommandError, Session};
+use aoto_core::{Command, CommandError, Revision, Session};
 
 pub use format::{FormatError, CURRENT_VERSION};
 pub use validation::{InvalidFile, MAX_FILE_BYTES};
@@ -152,7 +152,21 @@ impl Document {
     ///
     /// [`Session::dispatch`] が失敗したとき。その場合は何も変わらない。
     pub fn dispatch(&mut self, command: &Command) -> Result<(), CommandError> {
-        self.session.dispatch(command)?;
+        self.dispatch_expecting(command, None)
+    }
+
+    /// コマンドを実行する。`expected_revision` があれば、いまの revision がそれと同じときだけ実行する。
+    ///
+    /// # Errors
+    ///
+    /// [`Session::dispatch_expecting`] が失敗したとき。その場合は何も変わらない。
+    pub fn dispatch_expecting(
+        &mut self,
+        command: &Command,
+        expected_revision: Option<Revision>,
+    ) -> Result<(), CommandError> {
+        self.session
+            .dispatch_expecting(command, expected_revision)?;
         self.dirty = true;
         Ok(())
     }

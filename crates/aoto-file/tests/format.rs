@@ -314,14 +314,110 @@ fn unknown_and_missing_fields_are_refused_in_the_current_version() {
 #[test]
 fn a_field_given_twice_is_refused_at_any_depth() {
     let file = encode(&Session::default()).expect("encode");
+    let version = format!(r#""version":{CURRENT_VERSION}"#);
     for (from, to) in [
-        (r#""version":1"#, r#""version":1,"version":1"#),
-        (r#""tempo":120.0"#, r#""tempo":120.0,"tempo":120.0"#),
+        (version.as_str(), format!("{version},{version}")),
+        (
+            r#""tempo":120.0"#,
+            r#""tempo":120.0,"tempo":120.0"#.to_owned(),
+        ),
+        (r#""next_id":1"#, r#""next_id":1,"next_id":1"#.to_owned()),
     ] {
-        let twice = file.replace(from, to);
+        let twice = file.replace(from, &to);
         assert_ne!(twice, file);
         let error = decode(&twice).expect_err("duplicate").to_string();
         assert!(error.contains("duplicate field"), "{error}");
         assert!(migrate(&twice).is_err());
     }
+}
+
+/// プロジェクトの中のすべての ID (シーン、トラック、クリップ、ノート)。
+fn ids(project: &Project) -> Vec<u64> {
+    let mut all: Vec<u64> = project.scenes.iter().map(|scene| scene.id.get()).collect();
+    for track in &project.tracks {
+        all.push(track.id.get());
+        for clip in track.clips.iter().flatten() {
+            all.push(clip.id.get());
+            all.extend(clip.notes.iter().map(|note| note.id.get()));
+        }
+    }
+    all
+}
+
+#[test]
+fn a_file_from_before_ids_gets_the_same_ids_every_time_and_keeps_them_through_its_history() {
+    let old = fixtures()
+        .into_iter()
+        .find(|fixture| fixture.version == 1 && fixture.name == "history")
+        .expect("v1-history.aoto");
+    assert!(!old.text.contains(r#""id""#) && !old.text.contains("next_id"));
+    let mut session = decode(&old.text).expect("decode");
+    assert_eq!(decode(&old.text).expect("again"), session);
+
+    // history.sh は 37 個のコマンド (最後の 2 つは undo) で、16 個のものを作る。
+    let payload: Value = serde_json::from_str(&migrate(&old.text).expect("migrate")).expect("json");
+    assert_eq!(payload["payload"]["revision"], 37);
+    assert_eq!(payload["payload"]["next_id"], 17);
+
+    // いまは 3 トラック。Redo の先 (track-remove 3 のあと) は 2 トラックで、残った 2 つは同じ ID のまま。
+    let now: Vec<_> = session.project().tracks.iter().map(|t| t.id).collect();
+    let removed: Vec<_> = session.redo_history()[0]
+        .tracks
+        .iter()
+        .map(|t| t.id)
+        .collect();
+    assert_eq!(now.len(), 3);
+    assert_eq!(removed, now[..2]);
+
+    // 履歴をどこまで戻っても、ID は重ならず、同じものは同じ ID。新しく作るものは、どれとも重ならない。
+    let mut seen: BTreeMap<u64, String> = BTreeMap::new();
+    let mut check = |project: &Project| {
+        let all = ids(project);
+        let unique: std::collections::BTreeSet<_> = all.iter().collect();
+        assert_eq!(unique.len(), all.len(), "{all:?}");
+        for track in &project.tracks {
+            let name = seen
+                .entry(track.id.get())
+                .or_insert_with(|| track.name.clone());
+            // history.sh がトラックの名前を変えるのは 1 度 (Bass → Reese)。
+            assert!(
+                *name == track.name || (name.as_str(), track.name.as_str()) == ("Reese", "Bass"),
+                "id {} は {name} だったのに、{} になりました",
+                track.id,
+                track.name
+            );
+        }
+        for scene in &project.scenes {
+            let name = seen
+                .entry(scene.id.get())
+                .or_insert_with(|| scene.name.clone());
+            assert_eq!(*name, scene.name);
+        }
+    };
+    check(session.project());
+    while session.dispatch(&Command::Redo).is_ok() {
+        check(session.project());
+    }
+    while session.dispatch(&Command::Undo).is_ok() {
+        check(session.project());
+    }
+    assert_eq!(session.project(), &Project::default());
+    session
+        .dispatch(&Command::SceneAdd {
+            name: "New".to_owned(),
+        })
+        .expect("add");
+    assert_eq!(session.project().scenes[0].id.get(), 17);
+}
+
+#[test]
+fn a_bare_session_that_already_has_ids_keeps_them() {
+    // 封筒のない JSON は版 0 として、すべての手順を通る。すでに ID を持つものには、振り直さない。
+    let mut session = Session::new(Project::demo());
+    session
+        .dispatch(&Command::TrackRemove { track: 1.into() })
+        .expect("remove");
+    session.dispatch(&Command::Undo).expect("undo");
+    let bare = serde_json::to_string(&session).expect("serialize");
+    assert_eq!(decode(&bare).expect("decode"), session);
 }

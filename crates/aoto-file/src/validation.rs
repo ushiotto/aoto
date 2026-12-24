@@ -1,7 +1,7 @@
 //! 読み込んだプロジェクトファイルの検査。
 //!
 //! ファイルは [`aoto_core::Command`] を通らずに入ってくるので、コマンドでは作れない中身
-//! (範囲外の値、シーン数と合わないスロット、長すぎる履歴など) をここで断る。
+//! (範囲外の値、シーン数と合わないスロット、長すぎる履歴、2 度使われた ID、まだ配っていない ID など) をここで断る。
 //! 値の範囲そのものは `aoto-core` が持っていて ([`Project::validate`])、ここには書かない。
 
 use aoto_core::{InvalidProject, Project, Session, MAX_HISTORY};
@@ -60,7 +60,8 @@ pub fn check_size(bytes: u64) -> Result<(), InvalidFile> {
 /// # Errors
 ///
 /// 履歴がコマンドで作れる長さ ([`MAX_HISTORY`]) を超えるとき、
-/// どれかのプロジェクトが [`Project::validate`] を通らないとき。
+/// どれかのプロジェクトが [`Project::validate`] を通らないとき、
+/// revision や次に配る ID が範囲の外のとき、どれかのプロジェクトがまだ配っていない ID を使っているとき。
 pub fn validate(session: &Session) -> Result<(), InvalidFile> {
     let (undo, redo) = (session.undo_history(), session.redo_history());
     if undo.len() + redo.len() > MAX_HISTORY {
@@ -72,8 +73,15 @@ pub fn validate(session: &Session) -> Result<(), InvalidFile> {
     let check = |snapshot: Snapshot, project: &Project| {
         project
             .validate()
+            .and_then(|()| session.validate_ids_of(project))
             .map_err(|problem| InvalidFile::Project { snapshot, problem })
     };
+    session
+        .validate_counters()
+        .map_err(|problem| InvalidFile::Project {
+            snapshot: Snapshot::Current,
+            problem,
+        })?;
     check(Snapshot::Current, session.project())?;
     for (index, project) in undo.iter().enumerate() {
         check(Snapshot::Undo(index + 1), project)?;

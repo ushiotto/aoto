@@ -18,9 +18,12 @@ fn start(tag: &str) -> PathBuf {
     serve(&path, move |request| {
         let mut s = session.lock().expect("lock");
         match request {
-            Request::Show => Response::Ok(s.project().clone()),
-            Request::Dispatch { command } => match s.dispatch(&command) {
-                Ok(()) => Response::Ok(s.project().clone()),
+            Request::Show => Response::Ok(s.view()),
+            Request::Dispatch {
+                command,
+                expected_revision,
+            } => match s.dispatch_expecting(&command, expected_revision) {
+                Ok(()) => Response::Ok(s.view()),
                 Err(e) => Response::Error(e.to_string()),
             },
             Request::New | Request::Open { .. } | Request::Save { .. } => {
@@ -39,10 +42,15 @@ fn commands_reach_the_running_session() {
         track: 2.into(),
         scene: 3.into(),
     };
-    let Response::Ok(after) = send(&path, &Request::Dispatch { command }).expect("send") else {
+    let request = Request::Dispatch {
+        command,
+        expected_revision: None,
+    };
+    let Response::Ok(after) = send(&path, &request).expect("send") else {
         panic!("expected ok");
     };
-    assert_eq!(after.tracks[1].playing, Some(3));
+    assert_eq!(after.project.tracks[1].playing, Some(3));
+    assert_eq!(after.revision.get(), 1);
     assert_eq!(
         send(&path, &Request::Show).expect("show"),
         Response::Ok(after)
@@ -54,6 +62,7 @@ fn errors_come_back_and_the_server_keeps_running() {
     let path = start("err");
     let bad = Request::Dispatch {
         command: Command::TrackRemove { track: 99.into() },
+        expected_revision: None,
     };
     assert_eq!(
         send(&path, &bad).expect("send"),
@@ -73,4 +82,36 @@ fn errors_come_back_and_the_server_keeps_running() {
 fn a_second_server_on_the_same_socket_is_refused() {
     let path = start("dup");
     assert!(serve(&path, |_| Response::Error("unused".to_owned())).is_err());
+}
+
+#[test]
+fn a_request_can_expect_a_revision_and_old_clients_need_not_send_one() {
+    let path = start("rev");
+    let dispatch = |expected: Option<u64>| Request::Dispatch {
+        command: Command::TempoSet { bpm: 140.0 },
+        expected_revision: expected.map(Into::into),
+    };
+    // revision のない依頼は、これまでと同じ 1 行。
+    let plain = r#"{"op":"dispatch","command":{"type":"tempo_set","bpm":140.0}}"#;
+    assert_eq!(serde_json::to_string(&dispatch(None)).expect("json"), plain);
+    assert_eq!(
+        serde_json::from_str::<Request>(plain).expect("parse"),
+        dispatch(None)
+    );
+
+    assert!(matches!(
+        send(&path, &dispatch(Some(0))),
+        Ok(Response::Ok(view)) if view.revision.get() == 1
+    ));
+    let Ok(Response::Error(message)) = send(&path, &dispatch(Some(0))) else {
+        panic!("a stale request was accepted");
+    };
+    assert!(
+        message.contains("revision 1") && message.contains("expected revision 0"),
+        "{message}"
+    );
+    assert!(matches!(
+        send(&path, &Request::Show),
+        Ok(Response::Ok(view)) if view.revision.get() == 1 && view.project.tempo == 140.0
+    ));
 }

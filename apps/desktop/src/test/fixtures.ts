@@ -2,15 +2,16 @@
 import type { Clip, Note, Project, Track, View } from "../types";
 
 export function note(overrides: Partial<Note> = {}): Note {
-  return { pitch: 48, start: 1, length: 0.25, velocity: 100, ...overrides };
+  return { id: 100, pitch: 48, start: 1, length: 0.25, velocity: 100, ...overrides };
 }
 
 export function clip(overrides: Partial<Clip> = {}): Clip {
-  return { name: "Clip 1", length_beats: 4, notes: [], ...overrides };
+  return { id: 50, name: "Clip 1", length_beats: 4, notes: [], ...overrides };
 }
 
 export function track(overrides: Partial<Track> = {}): Track {
   return {
+    id: 10,
     name: "Bass",
     gain_db: 0,
     drive_db: 0,
@@ -30,12 +31,15 @@ export function track(overrides: Partial<Track> = {}): Track {
 export function project(overrides: Partial<Project> = {}): Project {
   return {
     tempo: 120,
-    tracks: [track({ clips: [clip({ name: "Riff" }), null] }), track({ name: "Drums", instrument: "kick" })],
-    scenes: [{ name: "Intro" }, { name: "Drop" }],
+    tracks: [track({ clips: [clip({ name: "Riff" }), null] }), track({ id: 11, name: "Drums", instrument: "kick" })],
+    scenes: [
+      { id: 1, name: "Intro" },
+      { id: 2, name: "Drop" },
+    ],
     ...overrides,
   };
 }
 
 export function view(overrides: Partial<View> = {}): View {
-  return { project: project(), path: null, dirty: false, ...overrides };
+  return { project: project(), revision: 0, path: null, dirty: false, ...overrides };
 }

@@ -54,6 +54,38 @@ fn open(path: &Path) -> Result<Document, String> {
     }
 }
 
+/// 手で組み立てるものの、仮の ID。ファイルから読むのと同じ入口 (JSON) で作る。
+/// 組み立て終えたプロジェクトは [`numbered`] に通して、1 つずつ別の ID にする。
+fn id<T: serde::de::DeserializeOwned>() -> T {
+    serde_json::from_value(json!(0)).expect("id")
+}
+
+/// 手で組み立てたプロジェクトの ID を、1 から順に振り直す。
+fn numbered(project: &Project) -> Project {
+    let mut json = serde_json::to_value(project).expect("serialize");
+    let mut next = 0;
+    let mut fresh = |entity: &mut Value| {
+        next += 1;
+        entity["id"] = json!(next);
+    };
+    for scene in json["scenes"].as_array_mut().expect("scenes") {
+        fresh(scene);
+    }
+    for track in json["tracks"].as_array_mut().expect("tracks") {
+        fresh(track);
+        for clip in track["clips"].as_array_mut().expect("clips") {
+            if clip.is_null() {
+                continue;
+            }
+            fresh(clip);
+            for note in clip["notes"].as_array_mut().expect("notes") {
+                fresh(note);
+            }
+        }
+    }
+    serde_json::from_value(json).expect("deserialize")
+}
+
 /// Undo 履歴 3 つ、Redo 履歴 1 つを持つ正しいファイルの中身 (いまの版の封筒)。
 /// トラック 2 / シーン 3 (Bass / Drop) はノート 8 個のクリップで、再生中。
 fn valid_file() -> Value {
@@ -365,6 +397,117 @@ fn text_that_is_not_a_project_is_refused() {
 }
 
 #[test]
+fn ids_that_commands_could_not_have_produced_are_refused() {
+    // デモの ID: シーンが 1-6、トラック 1 が 7、そのクリップ (シーン 1) が 8、そのノートが 9 から。
+    let file = valid_file();
+    assert_eq!(file["payload"]["project"]["tracks"][0]["id"], 7);
+    assert_eq!(
+        file["payload"]["project"]["tracks"][0]["clips"][0]["notes"][0]["id"],
+        9
+    );
+    let next = file["payload"]["next_id"].as_u64().expect("next_id");
+    let too_big = (1u64 << 53) + 1;
+    for (name, pointer, value, expected) in [
+        (
+            "dup-track",
+            "/project/tracks/1/id",
+            json!(7),
+            &["current project: track 2: id 7 is used more than once"][..],
+        ),
+        (
+            "dup-kinds",
+            "/project/scenes/0/id",
+            json!(8),
+            &["current project: track 1 / scene 1: id 8 is used more than once"],
+        ),
+        (
+            "dup-note",
+            "/undo/0/tracks/0/clips/0/notes/1/id",
+            json!(9),
+            &["undo history entry 1: track 1 / scene 1 / note 2: id 9 is used more than once"],
+        ),
+        (
+            "unallocated",
+            "/redo/0/tracks/0/id",
+            json!(next),
+            &[
+                "redo history entry 1: it uses id",
+                "the next id to hand out is",
+            ],
+        ),
+        (
+            "counter-behind",
+            "/next_id",
+            json!(5),
+            &[
+                "current project: it uses id",
+                "the next id to hand out is 5",
+            ],
+        ),
+        ("counter-zero", "/next_id", json!(0), &["the next id is 0"]),
+        (
+            "counter-huge",
+            "/next_id",
+            json!(too_big),
+            &["the next id is 9007199254740993"],
+        ),
+        (
+            "revision-huge",
+            "/revision",
+            json!(too_big),
+            &["the revision is 9007199254740993"],
+        ),
+        (
+            "revision-negative",
+            "/revision",
+            json!(-1),
+            &["not an aoto project"],
+        ),
+        (
+            "id-text",
+            "/project/tracks/0/id",
+            json!("7"),
+            &["not an aoto project"],
+        ),
+        (
+            "id-negative",
+            "/project/scenes/0/id",
+            json!(-1),
+            &["not an aoto project"],
+        ),
+    ] {
+        assert_refused(name, &with(pointer, value), expected);
+    }
+
+    for pointer in [
+        "/project/tracks/0",
+        "/undo/1/scenes/2",
+        "/redo/0/tracks/1/clips/2/notes/0",
+    ] {
+        let mut file = valid_file();
+        let entity = file["payload"].pointer_mut(pointer).expect("pointer");
+        entity.as_object_mut().expect("object").remove("id");
+        assert_refused(
+            "no-id",
+            &file,
+            &["not an aoto project", "missing field `id`"],
+        );
+    }
+    for counter in ["revision", "next_id"] {
+        let mut file = valid_file();
+        file["payload"]
+            .as_object_mut()
+            .expect("object")
+            .remove(counter);
+        assert_refused(
+            "no-counter",
+            &file,
+            &["not an aoto project", &format!("missing field `{counter}`")],
+        );
+    }
+}
+
+#[test]
 fn a_file_over_the_size_limit_is_refused_before_it_is_read() {
     // 中身のない (ディスクを使わない) 大きなファイル。
     let path = temp("large");
@@ -380,9 +523,10 @@ fn a_file_over_the_size_limit_is_refused_before_it_is_read() {
 // 保存して開き直すだけでノートの位置が変わっていた (`float_roundtrip` で正確に読む)。
 #[test]
 fn numbers_survive_a_save_and_load_exactly() {
-    let mut clip = Clip::empty("tiny");
+    let mut clip = Clip::empty(id(), "tiny");
     clip.length_beats = f64::MIN_POSITIVE;
     clip.notes.push(Note {
+        id: id(),
         pitch: 0,
         start: 1.053_257_813_750_945e-308,
         length: 0.1,
@@ -390,12 +534,14 @@ fn numbers_survive_a_save_and_load_exactly() {
     });
     let mut project = Project::default();
     project.scenes.push(Scene {
+        id: id(),
         name: "A".to_owned(),
     });
     project.tracks.push(Track {
         clips: vec![Some(clip)],
-        ..Track::new("T", 0)
+        ..Track::new(id(), "T", 0)
     });
+    let project = numbered(&project);
     let path = temp("exact");
     aoto_file::save(&path, &Session::new(project.clone())).expect("save");
     let loaded = aoto_file::load(&path);
@@ -417,7 +563,9 @@ fn assert_renders(session: &Session) {
     render(session.project());
     for scene in 1..=session.project().scenes.len() {
         session
-            .dispatch(&Command::SceneLaunch { scene })
+            .dispatch(&Command::SceneLaunch {
+                scene: scene.into(),
+            })
             .expect("launch");
         render(session.project());
     }
@@ -537,6 +685,7 @@ fn valid_note(clip_beats: f64) -> impl Strategy<Value = Note> {
         prop_oneof![Just(1u8), Just(127), 1u8..=127],
     )
         .prop_map(|(pitch, start, length, velocity)| Note {
+            id: id(),
             pitch,
             start,
             length,
@@ -548,6 +697,7 @@ fn valid_clip() -> impl Strategy<Value = Clip> {
     prop_oneof![Just(f64::MIN_POSITIVE), Just(MAX_CLIP_BEATS), 0.01f64..16.0].prop_flat_map(
         |length_beats| {
             prop::collection::vec(valid_note(length_beats), 0..6).prop_map(move |notes| Clip {
+                id: id(),
                 name: "clip".to_owned(),
                 length_beats,
                 notes,
@@ -587,6 +737,7 @@ fn valid_track(scenes: usize) -> impl Strategy<Value = Track> {
                 .filter(|scene| clips[scene - 1].is_some())
                 .collect();
             Track {
+                id: id(),
                 name: "track".to_owned(),
                 gain_db: source.0,
                 drive_db: source.1,
@@ -610,15 +761,18 @@ fn valid_project() -> impl Strategy<Value = Project> {
         0usize..4,
     )
         .prop_flat_map(|(tempo, scenes)| {
-            prop::collection::vec(valid_track(scenes), 0..5).prop_map(move |tracks| Project {
-                tempo,
-                scenes: vec![
-                    Scene {
-                        name: "scene".to_owned()
-                    };
-                    scenes
-                ],
-                tracks,
+            prop::collection::vec(valid_track(scenes), 0..5).prop_map(move |tracks| {
+                numbered(&Project {
+                    tempo,
+                    scenes: vec![
+                        Scene {
+                            id: id(),
+                            name: "scene".to_owned()
+                        };
+                        scenes
+                    ],
+                    tracks,
+                })
             })
         })
 }
@@ -691,6 +845,7 @@ fn a_project_at_the_track_limit_renders_finite_audio() {
     let clip = Clip {
         notes: vec![
             Note {
+                id: id(),
                 pitch: 127,
                 start: 0.0,
                 length: MAX_CLIP_BEATS,
@@ -698,7 +853,7 @@ fn a_project_at_the_track_limit_renders_finite_audio() {
             };
             32
         ],
-        ..Clip::empty("loud")
+        ..Clip::empty(id(), "loud")
     };
     let track = Track {
         gain_db: MAX_GAIN_DB,
@@ -708,15 +863,17 @@ fn a_project_at_the_track_limit_renders_finite_audio() {
         resonance: 1.0,
         clips: vec![Some(clip)],
         playing: Some(1),
-        ..Track::new("T", 0)
+        ..Track::new(id(), "T", 0)
     };
     let project = Project {
         tempo: MAX_BPM,
         scenes: vec![Scene {
+            id: id(),
             name: "A".to_owned(),
         }],
         tracks: vec![track; MAX_TRACKS],
     };
+    let project = numbered(&project);
     assert_eq!(project.validate(), Ok(()));
     assert_renders(&Session::new(project));
 }

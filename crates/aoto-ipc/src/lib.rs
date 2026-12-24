@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use std::thread::JoinHandle;
 use std::time::Duration;
 
-use aoto_core::{Command, Project};
+use aoto_core::{Command, Project, ProjectView, Revision};
 use serde::{Deserialize, Serialize};
 
 const CLIENT_TIMEOUT: Duration = Duration::from_secs(5);
@@ -20,8 +20,15 @@ const IDLE_TIMEOUT: Duration = Duration::from_secs(2);
 pub enum Request {
     /// 現在のプロジェクトを返す (状態は変えない)
     Show,
-    /// コマンドを実行し、変更後のプロジェクトを返す
-    Dispatch { command: Command },
+    /// コマンドを実行し、変更後のプロジェクトを返す。
+    /// `expected_revision` があれば、アプリのプロジェクトがその revision のときだけ実行する
+    /// (違えば何も変えずにエラー)。
+    Dispatch {
+        command: Command,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(feature = "ts", ts(optional))]
+        expected_revision: Option<Revision>,
+    },
     /// 空のプロジェクトにする (保存していない変更は捨てる)
     New,
     /// プロジェクトファイルを開く (保存していない変更は捨てる)。再生は止まった状態で開く
@@ -33,7 +40,8 @@ pub enum Request {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Response {
-    Ok(Project),
+    /// プロジェクトと、その revision。
+    Ok(ProjectView),
     Error(String),
 }
 
@@ -112,6 +120,8 @@ pub fn send(path: &Path, request: &Request) -> io::Result<Response> {
 #[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
 pub struct View {
     pub project: Project,
+    /// `project` の revision。成功したコマンド 1 つごとに増える (`aoto_core::Session::revision`)。
+    pub revision: Revision,
     /// 開いているファイル。まだ保存していなければ null。
     pub path: Option<String>,
     /// 保存していない変更があるか。
