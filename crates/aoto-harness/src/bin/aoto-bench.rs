@@ -1,0 +1,243 @@
+//! エンジンの性能を測る。入口は `scripts/bench.sh` (引数の意味もそこに書いてある)。
+//!
+//! プロジェクトごとに自分自身を子プロセスとして起こし (`--case 名前`)、最大メモリをプロジェクト単位で測る。
+
+use std::io::Write;
+use std::path::PathBuf;
+use std::process::{Command, ExitCode};
+
+use aoto_harness::bench::{self, CaseReport, Mode, Report};
+
+#[derive(Debug, Default)]
+struct Args {
+    smoke: bool,
+    update: bool,
+    case: Option<String>,
+    baseline: Option<PathBuf>,
+    commit: String,
+    cpu: String,
+    os: String,
+    date: String,
+}
+
+impl Args {
+    fn parse(mut raw: impl Iterator<Item = String>) -> Result<Self, String> {
+        let mut args = Self::default();
+        while let Some(flag) = raw.next() {
+            let mut value = || raw.next().ok_or_else(|| format!("{flag} には値が要ります"));
+            match flag.as_str() {
+                "--smoke" => args.smoke = true,
+                "--update" => args.update = true,
+                "--case" => args.case = Some(value()?),
+                "--baseline" => args.baseline = Some(PathBuf::from(value()?)),
+                "--commit" => args.commit = value()?,
+                "--cpu" => args.cpu = value()?,
+                "--os" => args.os = value()?,
+                "--date" => args.date = value()?,
+                _ => {
+                    return Err(format!(
+                    "知らない引数です: {flag} (scripts/bench.sh で使えるのは --smoke と --update)"
+                ))
+                }
+            }
+        }
+        if args.smoke && args.update {
+            return Err(
+                "--smoke の結果は基準値にできません。--update だけで実行してください".to_owned(),
+            );
+        }
+        Ok(args)
+    }
+
+    fn mode(&self) -> Mode {
+        if self.smoke {
+            Mode::Smoke
+        } else {
+            Mode::Full
+        }
+    }
+}
+
+/// 子プロセスの中身。プロジェクトを 1 つ組み立てて測る。
+fn measure_case(name: &str, mode: Mode) -> Result<CaseReport, String> {
+    let project = bench::project(name)
+        .map_err(|e| format!("{name}: プロジェクトを組み立てられません ({e})"))?
+        .ok_or_else(|| format!("{name}: 知らないプロジェクトです"))?;
+    bench::measure(name, &project, bench::plan(name, mode)).map_err(|e| format!("{name}: {e}"))
+}
+
+/// `/usr/bin/time -l` の出力から、最大メモリ (バイト) を取り出す。
+fn peak_rss(time_output: &str) -> Option<u64> {
+    time_output
+        .lines()
+        .find(|line| line.contains("maximum resident set size"))?
+        .split_whitespace()
+        .next()?
+        .parse()
+        .ok()
+}
+
+/// プロジェクトを 1 つ、子プロセスで測る。
+fn run_case(name: &str, mode: Mode) -> Result<CaseReport, String> {
+    let exe = std::env::current_exe().map_err(|e| format!("自分の場所が分かりません: {e}"))?;
+    // 最大メモリを答えてくれるのは macOS の time だけ。ほかの OS では測らない (null)。
+    let mut command = if cfg!(target_os = "macos") {
+        let mut time = Command::new("/usr/bin/time");
+        time.arg("-l").arg(&exe);
+        time
+    } else {
+        Command::new(&exe)
+    };
+    command.args(["--case", name]);
+    if mode == Mode::Smoke {
+        command.arg("--smoke");
+    }
+    let output = command
+        .output()
+        .map_err(|e| format!("{name}: 計測のプロセスを起こせません: {e}"))?;
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    if !output.status.success() {
+        return Err(format!("{name}: 計測が失敗しました\n{stderr}"));
+    }
+    let mut case: CaseReport = serde_json::from_slice(&output.stdout)
+        .map_err(|e| format!("{name}: 計測の結果を読めません: {e}"))?;
+    case.peak_rss_bytes = peak_rss(&stderr);
+    Ok(case)
+}
+
+fn note(line: &str) {
+    // 標準エラーが閉じていても、計測は続ける。
+    let _ = writeln!(std::io::stderr(), "{line}");
+}
+
+/// 基準より落ちて見えたプロジェクトを測り直す回数の上限。基準値を作るときは、全部をこの回数だけ測り直す。
+const RETRIES: usize = 2;
+
+/// `names` のプロジェクトを測り直し、項目ごとに良いほうを `report` に残す。
+fn measure_again(report: &mut Report, names: &[String]) -> Result<(), String> {
+    for case in &mut report.cases {
+        if names.contains(&case.name) {
+            note(&format!("測り直し: {}", case.name));
+            case.keep_best(&run_case(&case.name, report.mode)?);
+        }
+    }
+    Ok(())
+}
+
+fn run_all(args: &Args) -> Result<String, String> {
+    let mode = args.mode();
+    let names = bench::case_names().map_err(|e| e.to_string())?;
+    let mut cases = Vec::with_capacity(names.len());
+    for name in &names {
+        note(&format!("計測中: {name}"));
+        cases.push(run_case(name, mode)?);
+    }
+    let mut report = Report {
+        schema: bench::SCHEMA,
+        mode,
+        date: args.date.clone(),
+        commit: args.commit.clone(),
+        cpu: args.cpu.clone(),
+        os: args.os.clone(),
+        sample_rate: bench::SAMPLE_RATE,
+        cases,
+    };
+    let to_json = |report: &Report| serde_json::to_string_pretty(report).map_err(|e| e.to_string());
+    let Some(path) = &args.baseline else {
+        return to_json(&report);
+    };
+    let shown = path.display();
+    if args.update {
+        for _ in 0..RETRIES {
+            measure_again(&mut report, &names)?;
+        }
+        let markdown = bench::baseline_markdown(&report).map_err(|e| e.to_string())?;
+        std::fs::write(path, markdown).map_err(|e| format!("{shown}: {e}"))?;
+        note(&format!(
+            "基準値を書きました: {shown} (差分をコミットしてください)"
+        ));
+    } else if mode == Mode::Smoke {
+        note(
+            "ok: 計測は動きました (smoke。時間は短すぎて比べられないので、基準とは比べていません)",
+        );
+    } else {
+        match std::fs::read_to_string(path) {
+            Ok(markdown) => {
+                let baseline =
+                    bench::parse_baseline(&markdown).map_err(|e| format!("{shown}: {e}"))?;
+                for _ in 0..RETRIES {
+                    let regressed = bench::compare(&baseline, &report).regressed_cases;
+                    if regressed.is_empty() {
+                        break;
+                    }
+                    note("基準より落ちて見える項目があります。外乱かどうかを確かめます");
+                    measure_again(&mut report, &regressed)?;
+                }
+                note(&bench::comparison_text(
+                    &baseline,
+                    &report,
+                    &shown.to_string(),
+                ));
+            }
+            Err(e) => note(&format!(
+                "note: 基準値がありません ({shown}: {e})。scripts/bench.sh --update で作ってください"
+            )),
+        }
+    }
+    to_json(&report)
+}
+
+fn run() -> Result<String, String> {
+    let args = Args::parse(std::env::args().skip(1))?;
+    match &args.case {
+        Some(name) => {
+            serde_json::to_string(&measure_case(name, args.mode())?).map_err(|e| e.to_string())
+        }
+        None => run_all(&args),
+    }
+}
+
+fn main() -> ExitCode {
+    match run() {
+        Ok(json) => match writeln!(std::io::stdout(), "{json}") {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(_) => ExitCode::FAILURE,
+        },
+        Err(message) => {
+            note(&format!("error: {message}"));
+            ExitCode::FAILURE
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn parse(args: &[&str]) -> Result<Args, String> {
+        Args::parse(args.iter().map(|arg| (*arg).to_owned()))
+    }
+
+    #[test]
+    fn arguments_select_the_mode_and_reject_what_makes_no_sense() {
+        let args = parse(&["--smoke", "--commit", "abc", "--baseline", "b.md"]).expect("parse");
+        assert_eq!(args.mode(), Mode::Smoke);
+        assert_eq!(
+            (args.commit.as_str(), args.baseline),
+            ("abc", Some(PathBuf::from("b.md")))
+        );
+        assert_eq!(parse(&[]).expect("parse").mode(), Mode::Full);
+        assert!(parse(&["--smoke", "--update"]).is_err());
+        assert!(parse(&["--case"]).is_err());
+        assert!(parse(&["--fast"]).is_err());
+    }
+
+    #[test]
+    fn peak_rss_is_read_from_the_output_of_time() {
+        let output = "        0.01 real         0.00 user         0.00 sys\n\
+                      \x20            1589248  maximum resident set size\n\
+                      \x20                  0  average shared memory size\n";
+        assert_eq!(peak_rss(output), Some(1_589_248));
+        assert_eq!(peak_rss("no such line"), None);
+    }
+}

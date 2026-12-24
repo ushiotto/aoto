@@ -54,7 +54,10 @@ const ALLOWED: &[(&str, &[&str])] = &[
             "tauri-plugin-dialog",
         ],
     ),
-    ("aoto-harness", &[]),
+    (
+        "aoto-harness",
+        &["aoto-core", "aoto-engine", "serde", "serde_json"],
+    ),
 ];
 
 /// `aoto-core` の依存のうち、feature を有効にしたときだけ入るもの (CLI、型生成、テスト用のコマンド生成器)。

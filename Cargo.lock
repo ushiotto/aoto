@@ -191,6 +191,7 @@ dependencies = [
  "aoto-engine",
  "aoto-file",
  "proptest",
+ "serde",
  "serde_json",
 ]
 

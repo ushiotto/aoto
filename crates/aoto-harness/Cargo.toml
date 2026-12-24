@@ -1,17 +1,21 @@
 [package]
 name = "aoto-harness"
-description = "リポジトリ全体の決まりを検査するテスト置き場 (層の依存関係、音の回帰)。製品には入らない。"
+description = "リポジトリ全体の決まりを検査するテストと、性能の計測の置き場 (層の依存関係、音の回帰、scripts/bench.sh)。製品には入らない。"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 publish.workspace = true
 
+[dependencies]
+aoto-core.workspace = true
+aoto-engine.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+
 [dev-dependencies]
 aoto-core = { workspace = true, features = ["proptest"] }
-aoto-engine.workspace = true
 aoto-file.workspace = true
 proptest = "1"
-serde_json.workspace = true
 
 [lints]
 workspace = true

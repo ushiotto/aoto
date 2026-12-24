@@ -38,7 +38,7 @@ aoto-desktop (Tauri、cpal)     aoto-cli (clap)      一番上: 下の 4 つす�
 | `aoto-ipc` | Unix ソケット (1 行 1 JSON)、`Request` / `Response` | 状態 (受け取ったものを渡すだけ) |
 | `aoto-cli` | `aoto` バイナリ、WAV の書き出し | 独自の操作 (サブコマンドは `Command` そのもの) |
 | `aoto-desktop` (`apps/desktop/src-tauri`) | ウィンドウ、音声デバイス、CLI の待ち受け | 独自の状態変更 (`handle` がすべて `Document` に渡す) |
-| `aoto-harness` | リポジトリ全体の決まりを検査するテスト | 製品のコード |
+| `aoto-harness` | リポジトリ全体の決まりを検査するテスト、性能の計測 (`scripts/bench.sh`) | 製品のコード |
 
 この表は 2 か所で検査される。
 

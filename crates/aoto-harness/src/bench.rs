@@ -1,0 +1,813 @@
+//! エンジンの性能の計測。決まったプロジェクトをオフラインで書き出し、音声スレッドの締め切り
+//! (1 ブロックぶんの時間) に対してどれだけ余裕があるかを数値にする。入口は `scripts/bench.sh`。
+//!
+//! - **realtime factor** — 壁時計 1 秒で何秒ぶんの音を作れるか。1 を下回ると、鳴らしながらは間に合わない。
+//! - **worst block** — 1 ブロックの `Engine::render` にかかった最長の時間。締め切りに対する比が load。
+//! - **peak RSS** — プロジェクトを組み立てて書き出すまでの、プロセスの最大メモリ (bin が子プロセスごとに測る)。
+
+use std::time::{Duration, Instant};
+
+use aoto_core::Project;
+use aoto_engine::Engine;
+use serde::{Deserialize, Serialize};
+
+use crate::projects::{self, BuildError};
+
+pub const SAMPLE_RATE: u32 = 48_000;
+/// 計測するブロックの大きさ (フレーム)。小さいほど締め切りが近い。
+pub const BLOCK_SIZES: [usize; 2] = [128, 512];
+/// 結果の形を変えたら上げる。基準値 (`docs/perf-baseline.md`) は `scripts/bench.sh --update` で作り直す。
+pub const SCHEMA: u32 = 1;
+
+/// 基準と比べて「落ちた」とみなす境。同じ機種で繰り返し測ったときの揺れより外側に置いてある。
+pub const MIN_REALTIME_RATIO: f64 = 0.8;
+pub const MAX_WORST_BLOCK_RATIO: f64 = 1.5;
+pub const MAX_RSS_RATIO: f64 = 1.2;
+
+const BUSY: &str = "all_tracks_busy";
+const WORST: &str = "all_notes_sounding";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Mode {
+    /// 基準値と比べられる計測。
+    Full,
+    /// 動くことだけを確かめる短い計測 (CI)。時間の数値に意味はない。
+    Smoke,
+}
+
+/// 1 つのプロジェクトをどれだけ書き出すか。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Plan {
+    /// 1 回に書き出すフレーム数。どのブロックの大きさでも割り切れる数にする。
+    pub frames: usize,
+    /// 繰り返す回数。割り込みなどの外乱を、回をまたいだ中央値・最小値で落とす。
+    pub runs: usize,
+    /// 測る前に、これだけの時間、同じプロジェクトを書き出しておく (CPU が速い状態に上がるのを待つ)。
+    pub warm_up: Duration,
+}
+
+/// 計測するプロジェクトの名前。音の指紋と同じもの、続けて上限のトラック数のもの 2 つ。
+///
+/// # Errors
+///
+/// 指紋用のプロジェクトを組み立てられなかったとき。
+pub fn case_names() -> Result<Vec<String>, BuildError> {
+    let mut names: Vec<String> = projects::golden()?
+        .into_iter()
+        .map(|(name, _)| name.to_owned())
+        .collect();
+    names.extend([BUSY.to_owned(), WORST.to_owned()]);
+    Ok(names)
+}
+
+/// 名前からプロジェクトを組み立てる。知らない名前は `None`。
+///
+/// # Errors
+///
+/// プロジェクトを組み立てられなかったとき。
+pub fn project(name: &str) -> Result<Option<Project>, BuildError> {
+    Ok(match name {
+        BUSY => Some(projects::all_tracks_busy()?),
+        WORST => Some(projects::all_notes_sounding()?),
+        _ => projects::golden()?
+            .into_iter()
+            .find(|(golden, _)| *golden == name)
+            .map(|(_, project)| project),
+    })
+}
+
+/// いちばん重いプロジェクトは 1 フレームに数ミリ秒かかるので、ほかより短く測る。
+/// どれも 1 つのブロックの大きさにつき数秒以内で終わる長さにしてある。
+#[must_use]
+pub fn plan(name: &str, mode: Mode) -> Plan {
+    let (frames, runs) = match (name, mode) {
+        (WORST, Mode::Full) => (1_024, 2),
+        (WORST, Mode::Smoke) => (512, 1),
+        (BUSY, Mode::Full) => (98_304, 5),
+        // 軽いプロジェクトは 1 回が 1 ミリ秒ほどで終わる。回数を増やして、中央値を外乱から守る。
+        (_, Mode::Full) => (98_304, 50),
+        (_, Mode::Smoke) => (4_096, 1),
+    };
+    Plan {
+        frames,
+        runs,
+        warm_up: match mode {
+            Mode::Full => Duration::from_millis(200),
+            Mode::Smoke => Duration::ZERO,
+        },
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Report {
+    pub schema: u32,
+    pub mode: Mode,
+    pub date: String,
+    pub commit: String,
+    pub cpu: String,
+    pub os: String,
+    pub sample_rate: u32,
+    pub cases: Vec<CaseReport>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct CaseReport {
+    pub name: String,
+    pub tracks: usize,
+    /// 鳴っているクリップのノート数の合計。
+    pub notes: usize,
+    /// 1 回に書き出した音の長さ (秒)。
+    pub audio_seconds: f64,
+    /// 書き出した音のピーク (dBFS)。無音を測っていないことの確認用。
+    pub peak_db: f64,
+    /// プロセスの最大メモリ (バイト)。測れない OS では null。
+    pub peak_rss_bytes: Option<u64>,
+    pub blocks: Vec<BlockReport>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct BlockReport {
+    pub block_frames: usize,
+    /// 1 ブロックぶんの時間。`render` はこれより早く終わらないと音が途切れる。
+    pub deadline_us: f64,
+    /// 音の秒数 / 壁時計の秒数 (回をまたいだ中央値)。
+    pub realtime_factor: f64,
+    pub mean_block_us: f64,
+    pub p99_block_us: f64,
+    /// いちばん遅かったブロック。回ごとの最大のうち最小のもの (外乱を除いた、処理そのものの最悪値)。
+    pub worst_block_us: f64,
+    /// 全部の回を通していちばん遅かったブロック (外乱を含む)。
+    pub worst_block_us_any_run: f64,
+    /// `worst_block_us / deadline_us`。1 を超えると締め切りに間に合わない。
+    pub worst_block_load: f64,
+}
+
+impl CaseReport {
+    /// 同じプロジェクトを測り直した結果 `again` と比べ、項目ごとに良いほうを残す。
+    /// 外乱 (ほかのプロセス、省電力のコア) は遅くする方向にしか働かないので、良いほうが処理そのものの速さに近い。
+    pub fn keep_best(&mut self, again: &Self) {
+        for (block, again) in self.blocks.iter_mut().zip(&again.blocks) {
+            block.realtime_factor = block.realtime_factor.max(again.realtime_factor);
+            block.mean_block_us = block.mean_block_us.min(again.mean_block_us);
+            block.p99_block_us = block.p99_block_us.min(again.p99_block_us);
+            block.worst_block_us = block.worst_block_us.min(again.worst_block_us);
+            block.worst_block_us_any_run = block
+                .worst_block_us_any_run
+                .max(again.worst_block_us_any_run);
+            block.worst_block_load = block.worst_block_load.min(again.worst_block_load);
+        }
+        self.peak_rss_bytes = match (self.peak_rss_bytes, again.peak_rss_bytes) {
+            (Some(a), Some(b)) => Some(a.min(b)),
+            (a, b) => a.or(b),
+        };
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum MeasureError {
+    /// 無音を書き出した。時間を測っても、鳴っているときの重さが分からない。
+    Silent,
+    /// 出力に NaN か無限大がある。
+    NotFinite,
+    /// フレーム数がブロックの大きさで割り切れない、または 0 回・0 フレーム。
+    BadPlan(Plan),
+}
+
+impl std::fmt::Display for MeasureError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Silent => write!(
+                f,
+                "無音でした。計測するプロジェクトは、クリップを鳴らしている状態にしてください"
+            ),
+            Self::NotFinite => write!(
+                f,
+                "出力に NaN か無限大があります。エンジンの不具合です (aoto render で確かめてください)"
+            ),
+            Self::BadPlan(plan) => write!(
+                f,
+                "計測の設定が正しくありません ({plan:?})。frames は {BLOCK_SIZES:?} のどれでも割り切れる 1 以上の数、runs は 1 以上にしてください"
+            ),
+        }
+    }
+}
+
+impl std::error::Error for MeasureError {}
+
+/// 表に出す数値は有効数字 4 桁にする (それより下は測るたびに変わる)。
+fn rounded(x: f64) -> f64 {
+    format!("{x:.3e}").parse().unwrap_or(x)
+}
+
+fn micros(duration: Duration) -> f64 {
+    duration.as_secs_f64() * 1e6
+}
+
+fn median(values: &mut [f64]) -> f64 {
+    values.sort_by(f64::total_cmp);
+    values.get(values.len() / 2).copied().unwrap_or(f64::NAN)
+}
+
+/// 1 回ぶん (ブロックごとの時間) の要約。
+struct Run {
+    total: f64,
+    mean: f64,
+    p99: f64,
+    worst: f64,
+}
+
+fn summarize(times: &mut [f64]) -> Run {
+    times.sort_by(f64::total_cmp);
+    let total: f64 = times.iter().sum();
+    Run {
+        total,
+        mean: total / times.len() as f64,
+        p99: times
+            .get(times.len().saturating_sub(1) * 99 / 100)
+            .copied()
+            .unwrap_or(f64::NAN),
+        worst: times.last().copied().unwrap_or(f64::NAN),
+    }
+}
+
+/// 1 つのブロックの大きさで `plan.runs` 回書き出す。返すのは要約と、出力のピーク (絶対値)。
+fn measure_block(project: &Project, block_frames: usize, plan: Plan) -> (BlockReport, f32) {
+    let blocks = plan.frames / block_frames;
+    let mut out = vec![0.0f32; block_frames * 2];
+    let mut times = vec![0.0f64; blocks];
+    let mut peak = 0.0f32;
+    let mut engine = Engine::new(SAMPLE_RATE);
+    let warm_up = Instant::now();
+    while warm_up.elapsed() < plan.warm_up {
+        engine.render(project, &mut out);
+    }
+    let mut runs = Vec::with_capacity(plan.runs);
+    for _ in 0..plan.runs {
+        engine.reset();
+        for time in &mut times {
+            let start = Instant::now();
+            engine.render(project, &mut out);
+            *time = micros(start.elapsed());
+            // NaN は max で消えるので、無限大に置き換えて残す。
+            peak = out.iter().fold(peak, |peak, sample| {
+                peak.max(if sample.is_finite() {
+                    sample.abs()
+                } else {
+                    f32::INFINITY
+                })
+            });
+        }
+        runs.push(summarize(&mut times));
+    }
+    let audio_us = plan.frames as f64 / f64::from(SAMPLE_RATE) * 1e6;
+    let deadline_us = block_frames as f64 / f64::from(SAMPLE_RATE) * 1e6;
+    let pick = |field: fn(&Run) -> f64| runs.iter().map(field).collect::<Vec<f64>>();
+    let worst = pick(|run| run.worst);
+    let worst_block_us = worst.iter().copied().fold(f64::INFINITY, f64::min);
+    let report = BlockReport {
+        block_frames,
+        deadline_us: (deadline_us * 10.0).round() / 10.0,
+        realtime_factor: rounded(audio_us / median(&mut pick(|run| run.total))),
+        mean_block_us: rounded(median(&mut pick(|run| run.mean))),
+        p99_block_us: rounded(median(&mut pick(|run| run.p99))),
+        worst_block_us: rounded(worst_block_us),
+        worst_block_us_any_run: rounded(worst.iter().copied().fold(0.0, f64::max)),
+        worst_block_load: rounded(worst_block_us / deadline_us),
+    };
+    (report, peak)
+}
+
+/// `project` を [`BLOCK_SIZES`] のそれぞれで書き出して測る。`peak_rss_bytes` は呼び出し側が埋める。
+///
+/// # Errors
+///
+/// 計測の設定が正しくないとき、出力が無音か、数でないとき。
+pub fn measure(name: &str, project: &Project, plan: Plan) -> Result<CaseReport, MeasureError> {
+    if plan.runs == 0
+        || plan.frames == 0
+        || BLOCK_SIZES
+            .iter()
+            .any(|block| !plan.frames.is_multiple_of(*block))
+    {
+        return Err(MeasureError::BadPlan(plan));
+    }
+    let mut peak = 0.0f32;
+    let mut blocks = Vec::with_capacity(BLOCK_SIZES.len());
+    for block_frames in BLOCK_SIZES {
+        let (report, block_peak) = measure_block(project, block_frames, plan);
+        peak = peak.max(block_peak);
+        blocks.push(report);
+    }
+    if !peak.is_finite() {
+        return Err(MeasureError::NotFinite);
+    }
+    if peak == 0.0 {
+        return Err(MeasureError::Silent);
+    }
+    let playing = project.tracks.iter().filter_map(|track| {
+        let scene = track.playing?.checked_sub(1)?;
+        track.clips.get(scene)?.as_ref()
+    });
+    Ok(CaseReport {
+        name: name.to_owned(),
+        tracks: project.tracks.len(),
+        notes: playing.map(|clip| clip.notes.len()).sum(),
+        audio_seconds: rounded(plan.frames as f64 / f64::from(SAMPLE_RATE)),
+        peak_db: rounded(20.0 * f64::from(peak).log10()),
+        peak_rss_bytes: None,
+        blocks,
+    })
+}
+
+fn percent(before: f64, after: f64) -> String {
+    format!("{:+.0}%", (after / before - 1.0) * 100.0)
+}
+
+fn mebibytes(bytes: u64) -> f64 {
+    bytes as f64 / (1024.0 * 1024.0)
+}
+
+/// 基準 (`baseline`) と今回 (`current`) を比べた結果。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Comparison {
+    /// 項目ごとの「基準 → 今回」。
+    pub rows: Vec<String>,
+    /// しきい値を超えて落ちた項目。空なら後退なし。
+    pub regressions: Vec<String>,
+    /// 落ちた項目があるプロジェクトの名前。
+    pub regressed_cases: Vec<String>,
+    /// 基準にないプロジェクト。
+    pub missing: Vec<String>,
+}
+
+#[must_use]
+pub fn compare(baseline: &Report, current: &Report) -> Comparison {
+    let mut result = Comparison {
+        rows: Vec::new(),
+        regressions: Vec::new(),
+        regressed_cases: Vec::new(),
+        missing: Vec::new(),
+    };
+    for case in &current.cases {
+        let regressions_before = result.regressions.len();
+        let Some(old) = baseline.cases.iter().find(|old| old.name == case.name) else {
+            result.missing.push(case.name.clone());
+            continue;
+        };
+        for block in &case.blocks {
+            let Some(old) = old
+                .blocks
+                .iter()
+                .find(|old| old.block_frames == block.block_frames)
+            else {
+                result
+                    .missing
+                    .push(format!("{} / {}", case.name, block.block_frames));
+                continue;
+            };
+            let what = format!("{} / {}", case.name, block.block_frames);
+            let realtime = format!(
+                "realtime factor {} -> {} ({})",
+                old.realtime_factor,
+                block.realtime_factor,
+                percent(old.realtime_factor, block.realtime_factor)
+            );
+            let worst = format!(
+                "worst block {} -> {} us ({}, load {})",
+                old.worst_block_us,
+                block.worst_block_us,
+                percent(old.worst_block_us, block.worst_block_us),
+                block.worst_block_load
+            );
+            result.rows.push(format!("{what}: {realtime}; {worst}"));
+            if block.realtime_factor < old.realtime_factor * MIN_REALTIME_RATIO {
+                result.regressions.push(format!("{what}: {realtime}"));
+            }
+            if block.worst_block_us > old.worst_block_us * MAX_WORST_BLOCK_RATIO {
+                result.regressions.push(format!("{what}: {worst}"));
+            }
+            if block.worst_block_load > 1.0 && old.worst_block_load <= 1.0 {
+                result.regressions.push(format!(
+                    "{what}: 締め切り ({} us) に間に合わなくなりました (worst block {} us)",
+                    block.deadline_us, block.worst_block_us
+                ));
+            }
+        }
+        if let (Some(before), Some(after)) = (old.peak_rss_bytes, case.peak_rss_bytes) {
+            let rss = format!(
+                "{}: peak RSS {:.1} -> {:.1} MiB ({})",
+                case.name,
+                mebibytes(before),
+                mebibytes(after),
+                percent(before as f64, after as f64)
+            );
+            if after as f64 > before as f64 * MAX_RSS_RATIO {
+                result.regressions.push(rss.clone());
+            }
+            result.rows.push(rss);
+        }
+        if result.regressions.len() > regressions_before {
+            result.regressed_cases.push(case.name.clone());
+        }
+    }
+    result
+}
+
+/// 比較を、人と AI エージェントが読める文にする。`source` は基準値のファイル。
+#[must_use]
+pub fn comparison_text(baseline: &Report, current: &Report, source: &str) -> String {
+    let comparison = compare(baseline, current);
+    let mut lines = vec![format!(
+        "基準との比較: {source} ({}、{}、{})",
+        baseline.date, baseline.commit, baseline.cpu
+    )];
+    lines.extend(comparison.rows.iter().map(|row| format!("  {row}")));
+    if baseline.cpu != current.cpu {
+        lines.push(format!(
+            "note: CPU が基準と違います (基準 {}、今回 {})。差は機種の違いを含むので、\
+             同じ機種で変更の前後を測って比べてください",
+            baseline.cpu, current.cpu
+        ));
+    }
+    if !comparison.missing.is_empty() {
+        lines.push(format!(
+            "note: 基準にない項目があります ({})。scripts/bench.sh --update で基準を作り直してください",
+            comparison.missing.join(", ")
+        ));
+    }
+    let thresholds = format!(
+        "realtime factor が基準の {MIN_REALTIME_RATIO} 倍未満、worst block が {MAX_WORST_BLOCK_RATIO} 倍超、\
+         peak RSS が {MAX_RSS_RATIO} 倍超、または締め切りに間に合わなくなった"
+    );
+    if comparison.regressions.is_empty() {
+        lines.push(format!(
+            "ok: 基準からの後退はありません (後退とみなす境: {thresholds})"
+        ));
+    } else {
+        lines.push(format!(
+            "warning: 基準より落ちた項目が {} つあります (後退とみなす境: {thresholds})",
+            comparison.regressions.len()
+        ));
+        lines.extend(
+            comparison
+                .regressions
+                .iter()
+                .map(|row| format!("  - {row}")),
+        );
+        lines.push(
+            "  測り直しても同じでした。ほかの重い処理 (ビルド、テスト) が動いていないなら、いまの変更が原因です。\
+             変更の前 (main) でも測って確かめ、Engine::render とそこから呼ぶ関数を直してください。\n  \
+             意図した変化 (機能を足して重くなった) なら、scripts/bench.sh --update で docs/perf-baseline.md を\
+             作り直し、PR の「検証」に前後の数値と理由を書いてください"
+                .to_owned(),
+        );
+    }
+    lines.join("\n")
+}
+
+const JSON_OPEN: &str = "```json\n";
+const JSON_CLOSE: &str = "\n```";
+
+/// 基準値のファイル (`docs/perf-baseline.md`) の中身を作る。
+///
+/// # Errors
+///
+/// 結果を JSON にできなかったとき。
+pub fn baseline_markdown(report: &Report) -> Result<String, serde_json::Error> {
+    let mut rows = Vec::new();
+    let mut late = Vec::new();
+    for case in &report.cases {
+        let rss = case.peak_rss_bytes.map_or_else(
+            || "-".to_owned(),
+            |bytes| format!("{:.1}", mebibytes(bytes)),
+        );
+        for block in &case.blocks {
+            rows.push(format!(
+                "| `{}` | {} | {} | {} | {} | {} | {} | {} | {} | {} |\n",
+                case.name,
+                case.tracks,
+                case.notes,
+                block.block_frames,
+                block.realtime_factor,
+                block.mean_block_us,
+                block.p99_block_us,
+                block.worst_block_us,
+                block.worst_block_load,
+                rss,
+            ));
+            if block.worst_block_load > 1.0 {
+                late.push(format!(
+                    "- `{}` ({} フレーム): いちばん遅いブロックが {} µs で、締め切り {} µs の {} 倍。\n",
+                    case.name,
+                    block.block_frames,
+                    block.worst_block_us,
+                    block.deadline_us,
+                    block.worst_block_load
+                ));
+            }
+        }
+    }
+    let late = if late.is_empty() {
+        "なし。\n".to_owned()
+    } else {
+        late.concat()
+    };
+    Ok(format!(
+        "# 性能の基準値\n\
+         \n\
+         <!-- scripts/bench.sh --update が書いたファイル。手で書き換えない。 -->\n\
+         \n\
+         `scripts/bench.sh` が、決まったプロジェクトを {SAMPLE_RATE} Hz でオフラインに書き出して測った値。\n\
+         同じスクリプトを引数なしで実行すると、いまのコードを測り、ここの値と比べる。\n\
+         \n\
+         | | |\n\
+         | --- | --- |\n\
+         | 日付 | {date} |\n\
+         | commit | `{commit}` |\n\
+         | CPU | {cpu} |\n\
+         | OS | {os} |\n\
+         \n\
+         ## 読み方\n\
+         \n\
+         - **realtime factor** — 壁時計 1 秒で作れる音の秒数。1 を下回ると、鳴らしながらは間に合わない。\n\
+         - **mean / p99 / worst (µs)** — 1 ブロックの `Engine::render` にかかった時間。worst は、繰り返した回ごとの\n  \
+         最大のうち最小のもの (割り込みなどの外乱を除いた、処理そのものの最悪値)。\n\
+         - **load** — worst を、そのブロックの締め切り (128 フレームで 2666.7 µs、512 フレームで 10666.7 µs) で割ったもの。\n  \
+         1 を超えると音が途切れる。\n\
+         - **peak RSS (MiB)** — プロジェクトを組み立てて書き出し終えるまでの、プロセスの最大メモリ。\n  \
+         `render` の中ではメモリを確保しない (`aoto-engine/tests/realtime.rs`) ので、ほぼ `Project` とエンジンの大きさ。\n\
+         - `all_` で始まらないものは、音の指紋 (`aoto-harness/tests/golden_audio.rs`) と同じプロジェクト。`all_tracks_busy` は上限の数の\n  \
+         トラックがすべて 4 和音を鳴らし続けるもの、`all_notes_sounding` はコマンドが許す上限いっぱい\n  \
+         (全トラックで上限の数のノートが同時に鳴る) のもの (`aoto-harness/src/projects.rs`)。\n\
+         \n\
+         ## 後退とみなす境\n\
+         \n\
+         同じ機種で比べて、次のどれかに当たると `scripts/bench.sh` が warning を出す (終了コードは変えない)。\n\
+         当たったプロジェクトは 2 回まで測り直し、項目ごとに良いほうの値で比べる (外乱で遅く出ただけのものを落とす)。\n\
+         \n\
+         - realtime factor が基準の {MIN_REALTIME_RATIO} 倍未満\n\
+         - worst が基準の {MAX_WORST_BLOCK_RATIO} 倍超\n\
+         - peak RSS が基準の {MAX_RSS_RATIO} 倍超\n\
+         - 基準では締め切りに間に合っていたものが、間に合わなくなった\n\
+         \n\
+         CI では比べない。CI のマシンは回ごとに速さが違い、時間で落とすと理由のない失敗になる。\n\
+         CI (macOS のジョブ) は `scripts/check.sh bench` で、計測が動くことだけを確かめる。\n\
+         性能に関わる変更をしたら、手元の同じ機種で `scripts/bench.sh` を実行し、結果を PR の「検証」に貼る。\n\
+         \n\
+         ## 結果\n\
+         \n\
+         | プロジェクト | トラック | ノート | ブロック | realtime factor | mean µs | p99 µs | worst µs | load | peak RSS MiB |\n\
+         | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |\n\
+         {rows}\
+         \n\
+         ## 締め切りに間に合わないもの\n\
+         \n\
+         {late}\
+         \n\
+         ## データ\n\
+         \n\
+         `scripts/bench.sh` が比較に使う。\n\
+         \n\
+         {JSON_OPEN}{json}{JSON_CLOSE}\n",
+        date = report.date,
+        commit = report.commit,
+        cpu = report.cpu,
+        os = report.os,
+        rows = rows.concat(),
+        json = serde_json::to_string_pretty(report)?,
+    ))
+}
+
+#[derive(Debug)]
+pub enum BaselineError {
+    /// JSON のブロックがない。
+    NoData,
+    Json(serde_json::Error),
+    /// 結果の形がいまと違う。
+    Schema(u32),
+}
+
+impl std::fmt::Display for BaselineError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let fix = "scripts/bench.sh --update で作り直してください (手で書き換えない)";
+        match self {
+            Self::NoData => write!(
+                f,
+                "基準値のファイルに ```json のブロックがありません。{fix}"
+            ),
+            Self::Json(e) => write!(f, "基準値のデータを読めません ({e})。{fix}"),
+            Self::Schema(found) => write!(
+                f,
+                "基準値の形が古いか新しすぎます (schema {found}、いまは {SCHEMA})。{fix}"
+            ),
+        }
+    }
+}
+
+impl std::error::Error for BaselineError {}
+
+/// [`baseline_markdown`] が書いたファイルから、結果を取り出す。
+///
+/// # Errors
+///
+/// データのブロックがない、読めない、結果の形がいまと違うとき。
+pub fn parse_baseline(markdown: &str) -> Result<Report, BaselineError> {
+    let (_, rest) = markdown
+        .split_once(JSON_OPEN)
+        .ok_or(BaselineError::NoData)?;
+    let (json, _) = rest.split_once(JSON_CLOSE).ok_or(BaselineError::NoData)?;
+    let report: Report = serde_json::from_str(json).map_err(BaselineError::Json)?;
+    if report.schema != SCHEMA {
+        return Err(BaselineError::Schema(report.schema));
+    }
+    Ok(report)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const TINY: Plan = Plan {
+        frames: 1_024,
+        runs: 2,
+        warm_up: Duration::ZERO,
+    };
+
+    fn report(cases: Vec<CaseReport>) -> Report {
+        Report {
+            schema: SCHEMA,
+            mode: Mode::Full,
+            date: "2026-01-01".to_owned(),
+            commit: "abc1234".to_owned(),
+            cpu: "Test CPU".to_owned(),
+            os: "TestOS 1".to_owned(),
+            sample_rate: SAMPLE_RATE,
+            cases,
+        }
+    }
+
+    fn measured() -> Report {
+        let project = project("demo_drop").expect("build").expect("known");
+        let mut case = measure("demo_drop", &project, TINY).expect("measure");
+        case.peak_rss_bytes = Some(8 << 20);
+        report(vec![case])
+    }
+
+    #[test]
+    fn every_case_builds_and_has_a_plan_that_divides_into_whole_blocks() {
+        let names = case_names().expect("names");
+        assert!(names.len() > 2);
+        for name in &names {
+            for mode in [Mode::Full, Mode::Smoke] {
+                let plan = plan(name, mode);
+                assert!(plan.runs > 0, "{name}");
+                for block in BLOCK_SIZES {
+                    assert!(
+                        plan.frames > 0 && plan.frames.is_multiple_of(block),
+                        "{name}"
+                    );
+                }
+            }
+        }
+        assert!(project("no such case").expect("build").is_none());
+    }
+
+    #[test]
+    fn measuring_reports_each_block_size_against_its_deadline() {
+        let case = &measured().cases[0];
+        assert_eq!((case.tracks, case.audio_seconds), (6, 0.02133));
+        assert!(case.notes > 0 && case.peak_db.is_finite());
+        let frames: Vec<usize> = case.blocks.iter().map(|b| b.block_frames).collect();
+        assert_eq!(frames, BLOCK_SIZES);
+        for block in &case.blocks {
+            assert!(block.realtime_factor > 0.0);
+            assert!(block.p99_block_us <= block.worst_block_us_any_run);
+            assert!(block.worst_block_us <= block.worst_block_us_any_run);
+            assert!(
+                (block.worst_block_load - block.worst_block_us / block.deadline_us).abs() < 1e-3
+            );
+        }
+        assert_eq!(case.blocks[0].deadline_us, 2666.7);
+        assert_eq!(case.blocks[1].deadline_us, 10666.7);
+    }
+
+    #[test]
+    fn silence_and_plans_that_split_a_block_are_refused() {
+        let demo = Project::demo();
+        assert_eq!(measure("x", &demo, TINY), Err(MeasureError::Silent));
+        let odd = Plan {
+            frames: 1_000,
+            ..TINY
+        };
+        let playing = project("solo_saw").expect("build").expect("known");
+        assert_eq!(measure("x", &playing, odd), Err(MeasureError::BadPlan(odd)));
+    }
+
+    #[test]
+    fn the_baseline_file_round_trips() {
+        let report = measured();
+        let markdown = baseline_markdown(&report).expect("markdown");
+        assert_eq!(parse_baseline(&markdown).expect("parse"), report);
+        assert!(markdown.contains("| `demo_drop` | 6 |"), "{markdown}");
+
+        assert!(matches!(
+            parse_baseline("# no data"),
+            Err(BaselineError::NoData)
+        ));
+        let old = markdown.replace("\"schema\": 1", "\"schema\": 0");
+        assert!(matches!(
+            parse_baseline(&old),
+            Err(BaselineError::Schema(0))
+        ));
+    }
+
+    #[test]
+    fn the_same_numbers_are_not_a_regression() {
+        let report = measured();
+        let comparison = compare(&report, &report);
+        assert_eq!(comparison.regressions, Vec::<String>::new());
+        assert_eq!(comparison.rows.len(), BLOCK_SIZES.len() + 1);
+        let text = comparison_text(&report, &report, "docs/perf-baseline.md");
+        assert!(text.contains("ok: 基準からの後退はありません"), "{text}");
+        assert!(!text.contains("CPU が基準と違います"), "{text}");
+    }
+
+    #[test]
+    fn slower_rendering_later_blocks_more_memory_and_missed_deadlines_are_flagged() {
+        let baseline = measured();
+        let within = {
+            let mut report = baseline.clone();
+            for block in &mut report.cases[0].blocks {
+                block.realtime_factor *= 0.85;
+                block.worst_block_us *= 1.4;
+            }
+            report.cases[0].peak_rss_bytes = Some(9 << 20);
+            report
+        };
+        assert_eq!(
+            compare(&baseline, &within).regressions,
+            Vec::<String>::new()
+        );
+
+        let mut slower = baseline.clone();
+        slower.cases[0].blocks[0].realtime_factor *= 0.7;
+        slower.cases[0].blocks[1].worst_block_us *= 1.6;
+        slower.cases[0].peak_rss_bytes = Some(10 << 20);
+        let regressions = compare(&baseline, &slower).regressions;
+        assert_eq!(regressions.len(), 3, "{regressions:?}");
+        assert!(regressions[0].starts_with("demo_drop / 128: realtime factor"));
+        assert!(regressions[1].starts_with("demo_drop / 512: worst block"));
+        assert!(regressions[2].starts_with("demo_drop: peak RSS 8.0 -> 10.0 MiB (+25%)"));
+
+        let mut late = baseline.clone();
+        late.cases[0].blocks[0].worst_block_load = 1.1;
+        let regressions = compare(&baseline, &late).regressions;
+        assert_eq!(regressions.len(), 1, "{regressions:?}");
+        assert!(regressions[0].contains("締め切り"), "{regressions:?}");
+
+        assert_eq!(compare(&baseline, &slower).regressed_cases, ["demo_drop"]);
+
+        // 測り直して良いほうを残すと、外乱で遅く出ただけの項目は消える。
+        let mut retried = slower.clone();
+        retried.cases[0].keep_best(&baseline.cases[0]);
+        assert_eq!(retried, baseline);
+        retried.cases[0].keep_best(&slower.cases[0]);
+        assert_eq!(retried, baseline);
+
+        let text = comparison_text(&baseline, &slower, "docs/perf-baseline.md");
+        assert!(
+            text.contains("warning: 基準より落ちた項目が 3 つ"),
+            "{text}"
+        );
+        assert!(text.contains("scripts/bench.sh --update"), "{text}");
+    }
+
+    #[test]
+    fn a_different_machine_and_cases_without_a_baseline_are_called_out() {
+        let baseline = measured();
+        let mut current = baseline.clone();
+        current.cpu = "Another CPU".to_owned();
+        current.cases[0].name = "new_case".to_owned();
+        let text = comparison_text(&baseline, &current, "docs/perf-baseline.md");
+        assert!(text.contains("CPU が基準と違います"), "{text}");
+        assert!(
+            text.contains("基準にない項目があります (new_case)"),
+            "{text}"
+        );
+    }
+
+    #[test]
+    fn the_committed_baseline_is_readable_and_was_measured_in_full() {
+        let path =
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/perf-baseline.md");
+        let markdown = std::fs::read_to_string(&path).expect("docs/perf-baseline.md");
+        let baseline =
+            parse_baseline(&markdown).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+        assert_eq!(
+            baseline.mode,
+            Mode::Full,
+            "基準値は scripts/bench.sh --update (smoke ではない) で作ってください"
+        );
+    }
+}
