@@ -1,0 +1,33 @@
+name: 機能の追加・変更
+description: 新しい操作、音源、エフェクト、画面の変更
+labels: [enhancement]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: 何ができるようになるか
+      description: 使う人の言葉で。実装の方法ではなく、できるようになることを書く。
+    validations:
+      required: true
+  - type: textarea
+    id: commands
+    attributes:
+      label: 操作 (Command / CLI)
+      description: GUI でできる操作はすべて CLI でもできることが条件です。足す Command の名前と引数の案を書く。
+      placeholder: |
+        aoto track-set-pan <track> <-1..1>
+    validations:
+      required: false
+  - type: textarea
+    id: done
+    attributes:
+      label: できたと言える条件
+      description: 何をどう確認すれば完成か (テスト、`aoto render` の数値、画面の見え方)。
+    validations:
+      required: true
+  - type: textarea
+    id: out
+    attributes:
+      label: やらないこと
+    validations:
+      required: false

@@ -6,14 +6,17 @@ use crate::project::Project;
 const MAX_HISTORY: usize = 200;
 
 /// プロジェクトと Undo/Redo 履歴。保存ファイルの中身もこの形。
+///
+/// プロジェクトは外から読めるだけで、書き換えられない。変えるには [`Session::dispatch`] を通す。
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 pub struct Session {
-    pub project: Project,
+    project: Project,
     undo: Vec<Project>,
     redo: Vec<Project>,
 }
 
 impl Session {
+    #[must_use]
     pub fn new(project: Project) -> Self {
         Self {
             project,
@@ -22,11 +25,34 @@ impl Session {
         }
     }
 
+    /// いまのプロジェクト。
+    #[must_use]
+    pub fn project(&self) -> &Project {
+        &self.project
+    }
+
+    /// 履歴を捨てて、いまのプロジェクトだけを取り出す。
+    #[must_use]
+    pub fn into_project(self) -> Project {
+        self.project
+    }
+
+    /// すべてのトラックの再生を止める。ファイルを開いた直後に鳴り出さないようにするためのもの。
+    /// 編集ではないので、Undo の履歴には残らない。
+    pub fn stop_all(&mut self) {
+        self.project.stop_all();
+    }
+
+    #[must_use]
     pub fn undo_depth(&self) -> usize {
         self.undo.len()
     }
 
-    /// コマンドを実行する。失敗した場合、状態は一切変わらない。
+    /// コマンドを実行する。
+    ///
+    /// # Errors
+    ///
+    /// 番号が存在しない、値が範囲外、戻す履歴がない、などのとき。その場合、状態は一切変わらない。
     pub fn dispatch(&mut self, command: &Command) -> Result<(), CommandError> {
         match command {
             Command::Undo => {

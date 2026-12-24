@@ -120,12 +120,14 @@ dependencies = [
  "aoto-ipc",
  "clap",
  "serde_json",
+ "thiserror 2.0.21",
 ]
 
 [[package]]
 name = "aoto-core"
 version = "0.1.0"
 dependencies = [
+ "aoto-core",
  "clap",
  "proptest",
  "serde",
@@ -165,6 +167,16 @@ name = "aoto-file"
 version = "0.1.0"
 dependencies = [
  "aoto-core",
+ "serde_json",
+ "thiserror 2.0.21",
+]
+
+[[package]]
+name = "aoto-harness"
+version = "0.1.0"
+dependencies = [
+ "aoto-core",
+ "aoto-engine",
  "serde_json",
 ]
 

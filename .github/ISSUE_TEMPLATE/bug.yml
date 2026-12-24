@@ -1,0 +1,35 @@
+name: 不具合
+description: 期待と違う動き、クラッシュ、音がおかしい
+labels: [bug]
+body:
+  - type: textarea
+    id: steps
+    attributes:
+      label: 再現手順
+      description: できれば CLI のコマンド列で。プロジェクトファイル (.aoto) があれば添付する。
+      placeholder: |
+        aoto track-add Bass
+        aoto scene-add Drop
+        aoto clip-launch 1 1
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: 期待した結果
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: 実際の結果
+      description: エラーの JSON、`aoto render` が返した JSON、スクリーンショットなど。
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: 版
+      description: "`git rev-parse --short HEAD` と macOS の版"
+    validations:
+      required: false

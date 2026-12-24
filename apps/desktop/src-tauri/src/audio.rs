@@ -14,7 +14,7 @@ const MAX_BLOCK_FRAMES: usize = 4096;
 pub fn start(live: Arc<ArcSwap<Project>>) {
     std::thread::spawn(move || {
         if let Err(e) = run(live) {
-            eprintln!("audio disabled: {e}");
+            crate::report(format_args!("audio disabled: {e}"));
         }
     });
 }
@@ -40,7 +40,11 @@ fn run(live: Arc<ArcSwap<Project>>) -> Result<(), Box<dyn std::error::Error>> {
             let project = live.load();
             for block in data.chunks_mut(MAX_BLOCK_FRAMES * channels) {
                 let frames = block.len() / channels;
-                let buf = &mut stereo[..frames * 2];
+                // block は MAX_BLOCK_FRAMES 以下に切ってあるので、必ず取れる。
+                let Some(buf) = stereo.get_mut(..frames * 2) else {
+                    block.fill(0.0);
+                    continue;
+                };
                 engine.render(&project, buf);
                 for (src, dst) in buf
                     .as_chunks::<2>()
@@ -58,7 +62,7 @@ fn run(live: Arc<ArcSwap<Project>>) -> Result<(), Box<dyn std::error::Error>> {
                 }
             }
         },
-        |e| eprintln!("audio stream error: {e}"),
+        |e| crate::report(format_args!("audio stream error: {e}")),
         None,
     )?;
     stream.play()?;

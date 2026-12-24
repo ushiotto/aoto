@@ -1,0 +1,43 @@
+# 依存クレートの検査 (scripts/check.sh deny、CI の deny ジョブ)。
+# aoto は macOS 専用なので、macOS で実際に入るクレートだけを見る。
+[graph]
+targets = ["aarch64-apple-darwin", "x86_64-apple-darwin"]
+all-features = true
+
+[advisories]
+version = 2
+yanked = "deny"
+# 無視する勧告は、理由と見直す条件を書いてここに足す。
+ignore = []
+
+[licenses]
+version = 2
+# 配布物に入れてよいライセンス。足すときは、アプリに同梱して配れるかを確認する。
+allow = [
+    "MIT",
+    "Apache-2.0",
+    "BSD-3-Clause",
+    "Zlib",
+    "Unicode-3.0",
+    # ファイル単位のコピーレフト。Tauri の WebView まわり (cssparser、selectors など) が使う。
+    "MPL-2.0",
+]
+confidence-threshold = 0.9
+
+[licenses.private]
+# このリポジトリのクレート (publish = false) は対象外。
+ignore = true
+
+[bans]
+# 同じクレートの複数バージョンは、ビルドが重くなるので知らせるだけ (Tauri の依存で避けられないものがある)。
+multiple-versions = "warn"
+wildcards = "deny"
+allow-wildcard-paths = true
+deny = [
+    # TLS は OS のものを使う。入ってきたら、どの依存が連れてきたかを確認する。
+    { crate = "openssl-sys", reason = "macOS のアプリに OpenSSL を同梱しない" },
+]
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"

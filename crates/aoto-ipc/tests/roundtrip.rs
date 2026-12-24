@@ -1,3 +1,5 @@
+#![cfg(test)]
+
 use std::io::{BufRead, BufReader, Write};
 use std::os::unix::net::UnixStream;
 use std::path::PathBuf;
@@ -16,9 +18,9 @@ fn start(tag: &str) -> PathBuf {
     serve(&path, move |request| {
         let mut s = session.lock().expect("lock");
         match request {
-            Request::Show => Response::Ok(s.project.clone()),
+            Request::Show => Response::Ok(s.project().clone()),
             Request::Dispatch { command } => match s.dispatch(&command) {
-                Ok(()) => Response::Ok(s.project.clone()),
+                Ok(()) => Response::Ok(s.project().clone()),
                 Err(e) => Response::Error(e.to_string()),
             },
             Request::New | Request::Open { .. } | Request::Save { .. } => {
