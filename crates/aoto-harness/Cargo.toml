@@ -13,6 +13,7 @@ serde.workspace = true
 serde_json.workspace = true
 
 [dev-dependencies]
+aoto-audiofile.workspace = true
 aoto-core = { workspace = true, features = ["proptest"] }
 aoto-file.workspace = true
 proptest = "1"

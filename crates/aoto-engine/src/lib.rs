@@ -360,29 +360,75 @@ pub struct Stats {
 
 #[must_use]
 pub fn analyze(samples: &[f32], sample_rate: u32) -> Stats {
-    let mut peak = 0f64;
-    let mut sum_sq = 0f64;
-    let mut over = 0usize;
-    for s in samples {
-        let a = f64::from(s.abs());
-        peak = peak.max(a);
-        sum_sq += a * a;
-        over += usize::from(a > 1.0);
+    let mut levels = Levels::default();
+    levels.add(samples);
+    levels.stats(sample_rate)
+}
+
+#[derive(Default)]
+struct Levels {
+    peak: f64,
+    sum_sq: f64,
+    over: usize,
+    count: usize,
+}
+
+impl Levels {
+    fn add(&mut self, samples: &[f32]) {
+        self.count += samples.len();
+        for s in samples {
+            let a = f64::from(s.abs());
+            self.peak = self.peak.max(a);
+            self.sum_sq += a * a;
+            self.over += usize::from(a > 1.);
+        }
     }
-    let to_db = |v: f64| (v > 0.0).then(|| 20.0 * v.log10());
-    let rms = if samples.is_empty() {
-        0.0
-    } else {
-        (sum_sq / samples.len() as f64).sqrt()
-    };
-    let frames = samples.len() / 2;
-    Stats {
-        frames,
-        seconds: frames as f64 / f64::from(sample_rate),
-        peak_db: to_db(peak),
-        rms_db: to_db(rms),
-        samples_over_0db: over,
+    fn stats(self, sample_rate: u32) -> Stats {
+        let Self {
+            peak,
+            sum_sq,
+            over,
+            count,
+        } = self;
+        let to_db = |v: f64| (v > 0.0).then(|| 20.0 * v.log10());
+        let rms = if count == 0 {
+            0.0
+        } else {
+            (sum_sq / count as f64).sqrt()
+        };
+        let frames = count / 2;
+        Stats {
+            frames,
+            seconds: frames as f64 / f64::from(sample_rate),
+            peak_db: to_db(peak),
+            rms_db: to_db(rms),
+            samples_over_0db: over,
+        }
     }
+}
+
+/// 先頭から一定長ずつ渡し、量子化前の音量を返す。
+/// # Errors
+/// 受け取り側のエラーで即座に中断する。
+pub fn render_blocks<E>(
+    project: &Project,
+    sample_rate: u32,
+    frames: usize,
+    mut emit: impl FnMut(&[f32]) -> Result<(), E>,
+) -> Result<Stats, E> {
+    let mut engine = Engine::new(sample_rate);
+    let mut levels = Levels::default();
+    let mut block = [0.; 4096];
+    let mut remaining = frames;
+    while remaining > 0 {
+        let n = remaining.min(block.len() / 2);
+        let (samples, _) = block.split_at_mut(n * 2);
+        engine.render(Generation::FIRST, project, samples);
+        levels.add(samples);
+        emit(samples)?;
+        remaining -= n;
+    }
+    Ok(levels.stats(sample_rate))
 }
 
 /// プロジェクトを先頭から `frames` フレームぶん書き出す (オフライン)。
