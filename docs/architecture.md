@@ -85,7 +85,7 @@ CLI のサブコマンドは `Command` から自動で作られる (`clap` の f
 下の層ほど、できることが少ない。矢印は「依存してよい」向き。
 
 ```
-aoto-desktop (Tauri、cpal)     aoto-cli (clap)      一番上: 下の 4 つすべてを使ってよい
+aoto-desktop (Tauri、cpal)     aoto-cli (clap)      一番上: CLI は aoto-audiofile にも依存する
         └───────────┬───────────────┘
    aoto-file     aoto-ipc     aoto-engine           真ん中: それぞれ aoto-core だけに依存する
         └───────────┼───────────────┘
@@ -97,6 +97,7 @@ aoto-desktop (Tauri、cpal)     aoto-cli (clap)      一番上: 下の 4 つす�
 | `aoto-core` | `Project`、`Runtime`、`Command`、`Session` (Undo/Redo) | I/O、スレッド、ロック、時計、環境変数、UI |
 | `aoto-engine` | `Engine::render`、音源、歪み、フィルター、`analyze` | I/O、スレッド、ロック。`render` の中ではメモリ確保も |
 | `aoto-file` | `.aoto` の読み書き、`Document` (ファイルの場所と未保存の有無) | 音、通信 |
+| `aoto-audiofile` | WAV の逐次読み書き、オフラインのレート変換 | ワークスペース内の依存、プロジェクトの知識 |
 | `aoto-ipc` | Unix ソケット (1 行 1 JSON)、`Request` / `Response`、サーバーの上限 (`Limits`) | 状態 (受け取ったものを渡すだけ)。上限のない読み込み・接続・待ち時間 |
 | `aoto-cli` | `aoto` バイナリ、WAV の書き出し | 独自の操作 (サブコマンドは `Command` そのもの) |
 | `aoto-desktop` (`apps/desktop/src-tauri`) | ウィンドウ、音声デバイス、CLI の待ち受け | 独自の状態変更 (`handle` がすべて `Document` に渡す) |
@@ -127,6 +128,13 @@ aoto-desktop (Tauri、cpal)     aoto-cli (clap)      一番上: 下の 4 つす�
 
 アプリでは、`dispatch` のたびに最新の `Project` と `Runtime`、その文書の世代 (`Document::generation`。新規・開くのたびに変わる) を
 1 組にして `ArcSwap` に入れ、音声スレッドがそれを読む (ロックなし)。
+
+### WAV 書き出し
+
+`aoto render` は `render_blocks` が渡すステレオ 2,048 フレーム以下のブロックを順に書く。
+ピーク、二乗和、0 dB 超のサンプル数は量子化前に集計する。既定の `--format f32` は 0 dB 超も保持する。
+`i24` と `i16` は PCM の表現範囲に収める。TPDF ディザーはライブラリで明示的に有効化できる。
+RIFF の長さは `finish` で確定し、4 GiB を超える書き込みは `Error::TooLarge` で断る。
 
 ## 時間
 

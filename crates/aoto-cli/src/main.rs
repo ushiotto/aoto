@@ -5,11 +5,12 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
+use aoto_audiofile::{Format, WavWriter};
 use aoto_core::{
     ClipRef, Command, CommandClass, Launch, Project, ProjectView, Revision, Runtime, SceneRef,
     TrackRef,
 };
-use aoto_engine::{analyze, render_offline, Stats};
+use aoto_engine::{render_blocks, Stats};
 use aoto_ipc::{Request, Response};
 use clap::{Parser, Subcommand};
 
@@ -36,11 +37,18 @@ struct Cli {
     action: Action,
 }
 
+#[derive(Debug, PartialEq, Clone, Copy, clap::ValueEnum)]
+enum Encoding {
+    F32,
+    I24,
+    I16,
+}
+
 #[derive(Debug, PartialEq, Subcommand)]
 enum Action {
     /// 現在のプロジェクトを JSON で表示する (状態は変えない)
     Show,
-    /// クリップを先頭から WAV (32-bit float ステレオ) に書き出し、音量の要約を JSON で返す。
+    /// クリップを先頭から WAV (ステレオ) に書き出し、音量の要約を JSON で返す。
     /// 何を鳴らすかは --scene / --clip で指す (プロジェクトファイルは、何が鳴っているかを持たない)。
     /// --live で --scene も --clip も付けなければ、起動中のアプリでいま鳴っているものを書き出す
     Render {
@@ -57,6 +65,9 @@ enum Action {
         bars: f64,
         #[arg(long, default_value_t = 48_000)]
         sample_rate: u32,
+        /// PCM (i24/i16) は範囲外をクリップする。統計は変換前の値
+        #[arg(long, value_enum, default_value = "f32")]
+        format: Encoding,
     },
     /// (--live のみ) 起動中のアプリを空のプロジェクトにする。保存していない変更は捨てる
     New,
@@ -92,6 +103,8 @@ enum CliError {
     },
     #[error("render length must be above 0 and at most {MAX_RENDER_SECONDS} seconds")]
     RenderLength,
+    #[error(transparent)]
+    Wav(#[from] aoto_audiofile::Error),
     #[error("sample rate must be between {} and {}", SAMPLE_RATES.start(), SAMPLE_RATES.end())]
     SampleRate,
     #[error(
@@ -173,6 +186,7 @@ fn render(
     out: &Path,
     bars: f64,
     sample_rate: u32,
+    format: Encoding,
 ) -> Result<Stats, CliError> {
     let seconds = bars * 4.0 * 60.0 / project.tempo;
     if !seconds.is_finite() || seconds <= 0.0 || seconds > MAX_RENDER_SECONDS {
@@ -181,37 +195,22 @@ fn render(
     if !SAMPLE_RATES.contains(&sample_rate) {
         return Err(CliError::SampleRate);
     }
-    let samples = render_offline(
+    let format = match format {
+        Encoding::F32 => Format::F32,
+        Encoding::I24 => Format::I24,
+        Encoding::I16 => Format::I16,
+    };
+    let file = std::fs::File::create(out).map_err(CliError::io(out))?;
+    let mut writer = WavWriter::new(file, 2, sample_rate, format)?;
+    let stats = render_blocks(
         project,
         runtime,
         sample_rate,
         frame_count(seconds, sample_rate),
-    );
-    std::fs::write(out, wav_bytes(&samples, sample_rate)?).map_err(CliError::io(out))?;
-    Ok(analyze(&samples, sample_rate))
-}
-
-/// 32-bit float ステレオの WAV。0 dBFS を超えた値もそのまま残る。
-fn wav_bytes(samples: &[f32], sample_rate: u32) -> Result<Vec<u8>, CliError> {
-    // WAV はデータの大きさを 32 bit で持つ。
-    let data_len = u32::try_from(samples.len() * 4).map_err(|_| CliError::RenderLength)?;
-    let mut b = Vec::with_capacity(44 + samples.len() * 4);
-    b.extend_from_slice(b"RIFF");
-    b.extend_from_slice(&(36 + data_len).to_le_bytes());
-    b.extend_from_slice(b"WAVEfmt ");
-    b.extend_from_slice(&16u32.to_le_bytes());
-    b.extend_from_slice(&3u16.to_le_bytes()); // IEEE float
-    b.extend_from_slice(&2u16.to_le_bytes()); // channels
-    b.extend_from_slice(&sample_rate.to_le_bytes());
-    b.extend_from_slice(&(sample_rate * 8).to_le_bytes()); // bytes per second
-    b.extend_from_slice(&8u16.to_le_bytes()); // bytes per frame
-    b.extend_from_slice(&32u16.to_le_bytes()); // bits per sample
-    b.extend_from_slice(b"data");
-    b.extend_from_slice(&data_len.to_le_bytes());
-    for s in samples {
-        b.extend_from_slice(&s.to_le_bytes());
-    }
-    Ok(b)
+        |samples| writer.write(samples),
+    )?;
+    writer.finish()?;
+    Ok(stats)
 }
 
 fn run(cli: &Cli) -> Result<String, CliError> {
@@ -229,6 +228,7 @@ fn run(cli: &Cli) -> Result<String, CliError> {
         clip,
         bars,
         sample_rate,
+        format,
     } = &cli.action
     {
         let launches = launches(*scene, clip)?;
@@ -238,7 +238,7 @@ fn run(cli: &Cli) -> Result<String, CliError> {
             (true, false) => return Err(CliError::NothingToPlay),
             (false, _) => Runtime::launching(&view.project, &launches)?,
         };
-        let stats = render(&view.project, &runtime, out, *bars, *sample_rate)?;
+        let stats = render(&view.project, &runtime, out, *bars, *sample_rate, *format)?;
         return Ok(serde_json::to_string_pretty(&stats)?);
     }
     Ok(serde_json::to_string_pretty(&view)?)
@@ -537,6 +537,19 @@ mod tests {
             assert_eq!(std::fs::read(&wav).expect("wav"), bytes, "{same:?}");
         }
         assert_eq!(std::fs::read(&project).expect("project"), saved);
+        for (format, bits) in [("f32", 32u16), ("i24", 24), ("i16", 16)] {
+            let levels = run(&cli(&[
+                "render", &wav_arg, "--bars", "1", "--scene", "1", "--format", format,
+            ]))
+            .unwrap();
+            assert_eq!(levels, stats);
+            let encoded = std::fs::read(&wav).unwrap();
+            assert_eq!(&encoded[34..36], &bits.to_le_bytes());
+            assert_eq!(encoded.len(), 44 + 96_000 * 2 * usize::from(bits / 8));
+            if format == "f32" {
+                assert!(encoded == bytes);
+            }
+        }
         let _ = std::fs::remove_file(&project);
         let _ = std::fs::remove_file(&wav);
         // 120 BPM の 1 小節 = 2 秒 = 96000 フレーム

@@ -90,6 +90,9 @@ CI (`.github/workflows/ci.yml`) は同じスクリプトをジョブごとに呼
 | 時間の変換・分割・反復はメモリ確保をしない | `aoto-engine/tests/time_realtime.rs` | 3 |
 | ブロックの切り方で出力が変わらない | `aoto-engine/tests/render.rs` の `output_does_not_depend_on_block_size` | 3 |
 | 0 dB を超える音を勝手に止めない | 同 `gain_can_push_past_0db_and_nothing_limits_it` ほか | 3 |
+| WAV の往復精度、不正入力と書き込み時のメモリ確保 | `aoto-audiofile/tests/wav.rs` | 3 |
+| レート変換の通過域・阻止域と往復誤差 | `aoto-audiofile/tests/resample.rs` | 3 |
+| 逐次書き出しの WAV と JSON が旧方式に一致 | `aoto-harness/tests/golden_audio.rs` の `streamed_export_matches_legacy_wav_and_json` | 3 |
 | 音が意図せず変わらない | `aoto-harness/tests/golden_audio.rs` (音の指紋) | 3 |
 | IPC のサーバーは、長すぎる行・終わらない行・読まない相手・多すぎる接続を型つきのエラー (`Failure`) で断り、黙っている接続がほかを待たせない | `aoto-ipc/tests/server.rs` | 3 |
 | IPC のハンドラーは 1 度に 1 つ。どんなバイト列でもサーバーは panic せず止まらない。止めるとスレッドもソケットも残らない | 同 `many_concurrent_clients_...` / `arbitrary_bytes_never_panic_or_hang_the_server` / `shutdown_leaves_nothing_behind_...` | 3 |
