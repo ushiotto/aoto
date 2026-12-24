@@ -14,7 +14,9 @@ test("file actions become live CLI lines", () => {
   expect(requestToCli({ op: "new" })).toBe("aoto --live new");
   expect(requestToCli({ op: "save", path: null })).toBe("aoto --live save");
   expect(requestToCli({ op: "open", path: "/Users/me/song.aoto" })).toBe("aoto --live open /Users/me/song.aoto");
-  expect(requestToCli({ op: "save", path: "/Users/me/my song.aoto" })).toBe("aoto --live save '/Users/me/my song.aoto'");
+  expect(requestToCli({ op: "save", path: "/Users/me/my song.aoto" })).toBe(
+    "aoto --live save '/Users/me/my song.aoto'",
+  );
   expect(requestToCli({ op: "dispatch", command: { type: "undo" } })).toBe("aoto undo");
 });
 

@@ -204,21 +204,20 @@ fn run_live(action: &Action) -> Result<Project, CliError> {
     }
 }
 
-/// 1 行書く。書き込めなければ (パイプの先が閉じたなど) 失敗で終わる。
-fn emit(mut to: impl Write, line: &str) -> ExitCode {
+/// 1 行書いて、書けたら `code` で終わる。書き込めなければ (パイプの先が閉じたなど) 失敗で終わる。
+fn emit(mut to: impl Write, line: &str, code: ExitCode) -> ExitCode {
     match writeln!(to, "{line}") {
-        Ok(()) => ExitCode::SUCCESS,
+        Ok(()) => code,
         Err(_) => ExitCode::FAILURE,
     }
 }
 
 fn main() -> ExitCode {
     match run(&Cli::parse()) {
-        Ok(json) => emit(std::io::stdout(), &json),
+        Ok(json) => emit(std::io::stdout(), &json, ExitCode::SUCCESS),
         Err(error) => {
             let line = serde_json::json!({ "error": error.to_string() }).to_string();
-            emit(std::io::stderr(), &line);
-            ExitCode::FAILURE
+            emit(std::io::stderr(), &line, ExitCode::FAILURE)
         }
     }
 }
