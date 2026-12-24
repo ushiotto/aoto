@@ -11,30 +11,28 @@ concurrency:
 
 env:
   CARGO_TERM_COLOR: always
-  RUSTFLAGS: -D warnings
 
+# ジョブは scripts/check.sh を呼ぶ。検査の中身はそこにあり、手元でも同じものが動く。
+# コンパイラの版は rust-toolchain.toml が決める。
 jobs:
   # コアと CLI は OS に依存しないので、安い Linux ランナーで回す。
   core:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          components: rustfmt, clippy
+      - run: rustup toolchain install
       - uses: Swatinem/rust-cache@v2
-      - run: cargo fmt --all --check
-      - run: cargo clippy -p aoto-core -p aoto-engine -p aoto-file -p aoto-ipc -p aoto-cli --all-targets -- -D warnings
-      - run: cargo test -p aoto-core -p aoto-engine -p aoto-file -p aoto-ipc -p aoto-cli
-      - name: TypeScript の型が Rust と一致しているか
-        run: |
-          ./scripts/gen-types.sh
-          test -z "$(git status --porcelain apps/desktop/src/bindings)" || {
-            git status --porcelain apps/desktop/src/bindings
-            git diff apps/desktop/src/bindings
-            echo "::error::生成された型がコミット済みのものと違います。scripts/gen-types.sh を実行してコミットしてください。"
-            exit 1
-          }
+      - run: scripts/check.sh rust
+
+  deny:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-deny
+      - run: scripts/check.sh deny
 
   frontend:
     runs-on: ubuntu-latest
@@ -57,17 +55,24 @@ jobs:
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          components: clippy
+      - run: rustup toolchain install
       - uses: Swatinem/rust-cache@v2
       - uses: actions/setup-node@v4
         with:
           node-version: 24
           cache: npm
           cache-dependency-path: apps/desktop/package-lock.json
-      - run: npm ci
-        working-directory: apps/desktop
-      - run: npm run build
-        working-directory: apps/desktop
-      - run: cargo clippy -p aoto-desktop --all-targets -- -D warnings
+      - run: scripts/check.sh desktop
+
+  # マージしてよいかは、このジョブ 1 つを見れば分かる。ジョブを足したら needs にも足す。
+  ci-ok:
+    if: always()
+    needs: [core, deny, frontend, desktop]
+    runs-on: ubuntu-latest
+    steps:
+      - name: すべてのジョブが成功したか
+        env:
+          RESULTS: ${{ toJSON(needs) }}
+        run: |
+          echo "$RESULTS" | jq -r 'to_entries[] | "\(.key): \(.value.result)"'
+          echo "$RESULTS" | jq -e 'all(.[]; .result == "success")' > /dev/null

@@ -50,6 +50,7 @@ pub struct Engine {
 }
 
 impl Engine {
+    #[must_use]
     pub fn new(sample_rate: u32) -> Self {
         Self {
             sample_rate: f64::from(sample_rate),
@@ -111,7 +112,7 @@ impl Engine {
                 if let Some(svf) = &svf {
                     x = svf.tick(x, state);
                 }
-                let s = (x * gain) as f32;
+                let s = to_sample(x * gain);
                 frame[0] += s;
                 frame[1] += s;
                 beat += beats_per_sample;
@@ -122,6 +123,25 @@ impl Engine {
             self.beat += beats_per_sample;
         }
     }
+}
+
+/// 出力形式の 32-bit float にする。大きさは止めない (0 dBFS を超えてもそのまま)。
+#[expect(
+    clippy::cast_possible_truncation,
+    reason = "出力は f32 と決まっている。ここで桁を落とすのがこの関数の役目"
+)]
+fn to_sample(x: f64) -> f32 {
+    x as f32
+}
+
+/// ノート先頭からの経過時間 `t` (0 以上、秒) が何サンプルめか。
+#[expect(
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    reason = "t は 0 以上で、クリップの長さの上限からサンプル番号は u64 に収まる"
+)]
+fn sample_index(t: f64, sample_rate: f64) -> u64 {
+    (t * sample_rate) as u64
 }
 
 fn playing_clip(track: &Track) -> Option<&Clip> {
@@ -217,7 +237,7 @@ fn note_hz(note: &Note) -> f64 {
     440.0 * 2f64.powf((f64::from(note.pitch) - 69.0) / 12.0)
 }
 
-/// ノコギリ波。段差を PolyBLEP でならして、折り返し雑音 (エイリアシング) を抑える。
+/// ノコギリ波。段差を `PolyBLEP` でならして、折り返し雑音 (エイリアシング) を抑える。
 fn saw(note: &Note, t: f64, sample_rate: f64) -> f64 {
     let freq = note_hz(note);
     let phase = (t * freq).fract();
@@ -258,7 +278,7 @@ fn hat(note: &Note, index: usize, t: f64, length_seconds: f64, sample_rate: f64)
         };
     }
     // 隣り合うサンプルの差を取ると低域が消える。
-    let n = (t * sample_rate) as u64;
+    let n = sample_index(t, sample_rate);
     let seed = index as u64;
     let hiss = (white(n, seed) - white(n.wrapping_sub(1), seed)) * 0.5;
     let decay = (length_seconds / 4.0).clamp(0.005, 0.5);
@@ -289,6 +309,7 @@ pub struct Stats {
     pub samples_over_0db: usize,
 }
 
+#[must_use]
 pub fn analyze(samples: &[f32], sample_rate: u32) -> Stats {
     let mut peak = 0f64;
     let mut sum_sq = 0f64;
@@ -316,6 +337,7 @@ pub fn analyze(samples: &[f32], sample_rate: u32) -> Stats {
 }
 
 /// プロジェクトを先頭から `frames` フレームぶん書き出す (オフライン)。
+#[must_use]
 pub fn render_offline(project: &Project, sample_rate: u32, frames: usize) -> Vec<f32> {
     let mut out = vec![0.0; frames * 2];
     Engine::new(sample_rate).render(project, &mut out);

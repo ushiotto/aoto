@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/aoto-core", "crates/aoto-engine", "crates/aoto-file", "crates/aoto-ipc", "crates/aoto-cli", "apps/desktop/src-tauri"]
+members = ["crates/aoto-core", "crates/aoto-engine", "crates/aoto-file", "crates/aoto-ipc", "crates/aoto-cli", "crates/aoto-harness", "apps/desktop/src-tauri"]
 
 [workspace.package]
 version = "0.1.0"
@@ -21,9 +21,38 @@ clap = { version = "4", features = ["derive"] }
 [workspace.lints.rust]
 unsafe_code = "forbid"
 
+# ここで deny したものは scripts/check.sh (= CI) が `-D warnings` つきで検査する。
+# 例外が要るときは、その場所に `#[expect(clippy::..., reason = "...")]` を書く
+# (`#[allow]` と理由なしの例外は下の lint が止める)。
 [workspace.lints.clippy]
 all = { level = "deny", priority = -1 }
+pedantic = { level = "deny", priority = -1 }
+
+# pedantic のうち採らないもの。増やすときは理由を 1 行書く。
+# - 音の計算ではフレーム数 (2^53 未満) を f64 にする。標準ライブラリに損失なしの変換がない。
+cast_precision_loss = "allow"
+# - 書き出しはビット単位で決まっていて、テストは値が完全に一致することを検査する。
+float_cmp = "allow"
+# - `Project::apply` は Command の全 variant を 1 つの match で受ける。分けると網羅性が見えなくなる。
+too_many_lines = "allow"
+# - Tauri のコマンド (`#[tauri::command]`) は引数を値で受け取る決まり。
+needless_pass_by_value = "allow"
+
+# 落ちうるコード・消し忘れ・握りつぶしを止める (テスト内の緩和は clippy.toml)。
 unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"
+todo = "deny"
+unimplemented = "deny"
+unreachable = "deny"
+dbg_macro = "deny"
+indexing_slicing = "deny"
+string_slice = "deny"
+print_stdout = "deny"
+print_stderr = "deny"
+mem_forget = "deny"
+allow_attributes = "deny"
+allow_attributes_without_reason = "deny"
 
 [profile.release]
 lto = "thin"

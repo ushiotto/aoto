@@ -7,15 +7,55 @@ use std::path::{Path, PathBuf};
 
 use aoto_core::{Command, CommandError, Session};
 
-/// 読み込みの失敗を、ファイル名つきの文で返す。
-pub fn load(path: &Path) -> Result<Session, String> {
-    let text = std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
-    serde_json::from_str(&text)
-        .map_err(|e| format!("{}: not an aoto project ({e})", path.display()))
+/// 読み書きの失敗。表示するとファイル名つきの文になる。
+#[derive(Debug, thiserror::Error)]
+pub enum FileError {
+    #[error("{}: {source}", path.display())]
+    Io {
+        path: PathBuf,
+        source: std::io::Error,
+    },
+    #[error("{}: not an aoto project ({source})", path.display())]
+    NotAProject {
+        path: PathBuf,
+        source: serde_json::Error,
+    },
+    #[error("{}: not a file name", path.display())]
+    NotAFileName { path: PathBuf },
+    #[error("this project has no file yet: give a path to save to")]
+    NoFileYet,
+    #[error(transparent)]
+    Encode(serde_json::Error),
+}
+
+impl FileError {
+    fn io(path: &Path) -> impl FnOnce(std::io::Error) -> Self + '_ {
+        |source| Self::Io {
+            path: path.to_owned(),
+            source,
+        }
+    }
+}
+
+/// プロジェクトファイルを読む。
+///
+/// # Errors
+///
+/// ファイルが読めないとき、中身が aoto のプロジェクトでないとき。
+pub fn load(path: &Path) -> Result<Session, FileError> {
+    let text = std::fs::read_to_string(path).map_err(FileError::io(path))?;
+    serde_json::from_str(&text).map_err(|source| FileError::NotAProject {
+        path: path.to_owned(),
+        source,
+    })
 }
 
 /// ファイルがなければ空のプロジェクトを返す (CLI のファイルモード用)。
-pub fn load_or_default(path: &Path) -> Result<Session, String> {
+///
+/// # Errors
+///
+/// ファイルはあるのに [`load`] が失敗したとき。
+pub fn load_or_default(path: &Path) -> Result<Session, FileError> {
     if path.exists() {
         load(path)
     } else {
@@ -24,11 +64,15 @@ pub fn load_or_default(path: &Path) -> Result<Session, String> {
 }
 
 /// 保存する。途中で失敗しても元のファイルを壊さないよう、隣に書いてから置き換える。
-pub fn save(path: &Path, session: &Session) -> Result<(), String> {
-    let text = serde_json::to_string(session).map_err(|e| e.to_string())?;
-    let name = path
-        .file_name()
-        .ok_or_else(|| format!("{}: not a file name", path.display()))?;
+///
+/// # Errors
+///
+/// `path` がファイル名で終わっていないとき、書き込めないとき。元のファイルはそのまま残る。
+pub fn save(path: &Path, session: &Session) -> Result<(), FileError> {
+    let text = serde_json::to_string(session).map_err(FileError::Encode)?;
+    let name = path.file_name().ok_or_else(|| FileError::NotAFileName {
+        path: path.to_owned(),
+    })?;
     let mut temp_name = std::ffi::OsString::from(".");
     temp_name.push(name);
     temp_name.push(format!(".{}.tmp", std::process::id()));
@@ -37,7 +81,7 @@ pub fn save(path: &Path, session: &Session) -> Result<(), String> {
     if result.is_err() {
         let _ = std::fs::remove_file(&temp);
     }
-    result.map_err(|e| format!("{}: {e}", path.display()))
+    result.map_err(FileError::io(path))
 }
 
 /// アプリが開いている 1 つのプロジェクト。どのファイルか、保存していない変更があるかを覚えている。
@@ -52,6 +96,7 @@ pub struct Document {
 
 impl Document {
     /// まだどのファイルにも結びついていないプロジェクト。
+    #[must_use]
     pub fn unsaved(session: Session) -> Self {
         Self {
             session,
@@ -60,7 +105,11 @@ impl Document {
         }
     }
 
-    /// コマンドを実行する。失敗したら何も変わらない。
+    /// コマンドを実行する。
+    ///
+    /// # Errors
+    ///
+    /// [`Session::dispatch`] が失敗したとき。その場合は何も変わらない。
     pub fn dispatch(&mut self, command: &Command) -> Result<(), CommandError> {
         self.session.dispatch(command)?;
         self.dirty = true;
@@ -72,11 +121,15 @@ impl Document {
         *self = Self::default();
     }
 
-    /// ファイルを開く。失敗したら何も変わらない。
+    /// ファイルを開く。
     /// 再生状態もファイルに入っているが、開いた瞬間に鳴り出さないよう止めた状態にする。
-    pub fn open(&mut self, path: &Path) -> Result<(), String> {
+    ///
+    /// # Errors
+    ///
+    /// [`load`] が失敗したとき。その場合は何も変わらない。
+    pub fn open(&mut self, path: &Path) -> Result<(), FileError> {
         let mut session = load(path)?;
-        session.project.stop_all();
+        session.stop_all();
         *self = Self {
             session,
             path: Some(path.to_owned()),
@@ -86,10 +139,14 @@ impl Document {
     }
 
     /// 保存する。`path` がなければ、いま開いているファイルに上書きする。
-    pub fn save(&mut self, path: Option<&Path>) -> Result<(), String> {
+    ///
+    /// # Errors
+    ///
+    /// 保存先がまだ決まっていないとき、[`save`] が失敗したとき。
+    pub fn save(&mut self, path: Option<&Path>) -> Result<(), FileError> {
         let path = path
             .or(self.path.as_deref())
-            .ok_or("this project has no file yet: give a path to save to")?
+            .ok_or(FileError::NoFileYet)?
             .to_owned();
         save(&path, &self.session)?;
         self.path = Some(path);
@@ -119,7 +176,7 @@ mod tests {
         let _ = std::fs::remove_file(&path);
         assert_eq!(back, session);
         back.dispatch(&Command::Undo).expect("undo");
-        assert_eq!(back.project.tempo, 174.0);
+        assert_eq!(back.project().tempo, 174.0);
     }
 
     #[test]
@@ -137,13 +194,15 @@ mod tests {
         let loaded = load(&path).expect("load");
         let _ = std::fs::remove_dir_all(&dir);
         assert_eq!(names, ["song.aoto"]);
-        assert_eq!(loaded.project, Project::demo());
+        assert_eq!(loaded.project(), &Project::demo());
     }
 
     #[test]
     fn a_failed_save_keeps_the_error_readable_and_the_old_file_intact() {
         let missing = std::env::temp_dir().join("aoto-no-such-dir/song.aoto");
-        let error = save(&missing, &Session::default()).expect_err("no directory");
+        let error = save(&missing, &Session::default())
+            .expect_err("no directory")
+            .to_string();
         assert!(error.contains("song.aoto"), "{error}");
     }
 
@@ -151,11 +210,14 @@ mod tests {
     fn files_that_are_not_projects_are_refused() {
         let path = temp("garbage");
         std::fs::write(&path, "not json").expect("write");
-        let error = load(&path).expect_err("garbage");
+        let error = load(&path).expect_err("garbage").to_string();
         let _ = std::fs::remove_file(&path);
         assert!(error.contains("not an aoto project"), "{error}");
         assert!(load(&temp("missing")).is_err());
-        assert_eq!(load_or_default(&temp("missing")), Ok(Session::default()));
+        assert_eq!(
+            load_or_default(&temp("missing")).expect("no file"),
+            Session::default()
+        );
     }
 
     #[test]
@@ -187,18 +249,18 @@ mod tests {
         opened.open(&path).expect("open");
         let _ = std::fs::remove_file(&path);
         let _ = std::fs::remove_file(&other);
-        assert_eq!(opened.session.project.tempo, 99.0);
+        assert_eq!(opened.session.project().tempo, 99.0);
         assert!(!opened.dirty);
         // 保存したときは鳴っていたが、開いた直後は止まっている。Undo 履歴は残る。
         assert!(doc
             .session
-            .project
+            .project()
             .tracks
             .iter()
             .any(|t| t.playing.is_some()));
         assert!(opened
             .session
-            .project
+            .project()
             .tracks
             .iter()
             .all(|t| t.playing.is_none()));

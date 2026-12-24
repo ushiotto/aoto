@@ -1,0 +1,55 @@
+# テストでは、失敗をその場で panic にしてよい (ルートの clippy.toml と同じ。
+# clippy は一番近い clippy.toml だけを読むので、ここにも書く)。
+allow-unwrap-in-tests = true
+allow-expect-in-tests = true
+allow-panic-in-tests = true
+allow-indexing-slicing-in-tests = true
+allow-print-in-tests = true
+allow-dbg-in-tests = true
+
+# aoto-core は状態と Command だけを持つ。I/O・スレッド・ロック・時計・環境変数に触れない
+# (同じ Command 列からは、いつどこで実行しても同じ状態になる)。
+disallowed-methods = [
+    { path = "std::fs::read", reason = "aoto-core は I/O・スレッド・時計・環境に触れない。ファイルは aoto-file、通信は aoto-ipc、それ以外は aoto-cli / aoto-desktop に置く" },
+    { path = "std::fs::read_to_string", reason = "aoto-core は I/O・スレッド・時計・環境に触れない。ファイルは aoto-file、通信は aoto-ipc、それ以外は aoto-cli / aoto-desktop に置く" },
+    { path = "std::fs::read_dir", reason = "aoto-core は I/O・スレッド・時計・環境に触れない。ファイルは aoto-file、通信は aoto-ipc、それ以外は aoto-cli / aoto-desktop に置く" },
+    { path = "std::fs::write", reason = "aoto-core は I/O・スレッド・時計・環境に触れない。ファイルは aoto-file、通信は aoto-ipc、それ以外は aoto-cli / aoto-desktop に置く" },
+    { path = "std::fs::copy", reason = "aoto-core は I/O・スレッド・時計・環境に触れない。ファイルは aoto-file、通信は aoto-ipc、それ以外は aoto-cli / aoto-desktop に置く" },
+    { path = "std::fs::rename", reason = "aoto-core は I/O・スレッド・時計・環境に触れない。ファイルは aoto-file、通信は aoto-ipc、それ以外は aoto-cli / aoto-desktop に置く" },
+    { path = "std::fs::remove_file", reason = "aoto-core は I/O・スレッド・時計・環境に触れない。ファイルは aoto-file、通信は aoto-ipc、それ以外は aoto-cli / aoto-desktop に置く" },
+    { path = "std::fs::remove_dir_all", reason = "aoto-core は I/O・スレッド・時計・環境に触れない。ファイルは aoto-file、通信は aoto-ipc、それ以外は aoto-cli / aoto-desktop に置く" },
+    { path = "std::fs::create_dir", reason = "aoto-core は I/O・スレッド・時計・環境に触れない。ファイルは aoto-file、通信は aoto-ipc、それ以外は aoto-cli / aoto-desktop に置く" },
+    { path = "std::fs::create_dir_all", reason = "aoto-core は I/O・スレッド・時計・環境に触れない。ファイルは aoto-file、通信は aoto-ipc、それ以外は aoto-cli / aoto-desktop に置く" },
+    { path = "std::fs::metadata", reason = "aoto-core は I/O・スレッド・時計・環境に触れない。ファイルは aoto-file、通信は aoto-ipc、それ以外は aoto-cli / aoto-desktop に置く" },
+    { path = "std::thread::spawn", reason = "aoto-core は I/O・スレッド・時計・環境に触れない。ファイルは aoto-file、通信は aoto-ipc、それ以外は aoto-cli / aoto-desktop に置く" },
+    { path = "std::thread::sleep", reason = "aoto-core は I/O・スレッド・時計・環境に触れない。ファイルは aoto-file、通信は aoto-ipc、それ以外は aoto-cli / aoto-desktop に置く" },
+    { path = "std::thread::scope", reason = "aoto-core は I/O・スレッド・時計・環境に触れない。ファイルは aoto-file、通信は aoto-ipc、それ以外は aoto-cli / aoto-desktop に置く" },
+    { path = "std::thread::park", reason = "aoto-core は I/O・スレッド・時計・環境に触れない。ファイルは aoto-file、通信は aoto-ipc、それ以外は aoto-cli / aoto-desktop に置く" },
+    { path = "std::env::var", reason = "aoto-core は I/O・スレッド・時計・環境に触れない。ファイルは aoto-file、通信は aoto-ipc、それ以外は aoto-cli / aoto-desktop に置く" },
+    { path = "std::env::var_os", reason = "aoto-core は I/O・スレッド・時計・環境に触れない。ファイルは aoto-file、通信は aoto-ipc、それ以外は aoto-cli / aoto-desktop に置く" },
+    { path = "std::env::vars", reason = "aoto-core は I/O・スレッド・時計・環境に触れない。ファイルは aoto-file、通信は aoto-ipc、それ以外は aoto-cli / aoto-desktop に置く" },
+    { path = "std::env::args", reason = "aoto-core は I/O・スレッド・時計・環境に触れない。ファイルは aoto-file、通信は aoto-ipc、それ以外は aoto-cli / aoto-desktop に置く" },
+    { path = "std::env::current_dir", reason = "aoto-core は I/O・スレッド・時計・環境に触れない。ファイルは aoto-file、通信は aoto-ipc、それ以外は aoto-cli / aoto-desktop に置く" },
+    { path = "std::env::temp_dir", reason = "aoto-core は I/O・スレッド・時計・環境に触れない。ファイルは aoto-file、通信は aoto-ipc、それ以外は aoto-cli / aoto-desktop に置く" },
+    { path = "std::io::stdin", reason = "aoto-core は I/O・スレッド・時計・環境に触れない。ファイルは aoto-file、通信は aoto-ipc、それ以外は aoto-cli / aoto-desktop に置く" },
+    { path = "std::io::stdout", reason = "aoto-core は I/O・スレッド・時計・環境に触れない。ファイルは aoto-file、通信は aoto-ipc、それ以外は aoto-cli / aoto-desktop に置く" },
+    { path = "std::io::stderr", reason = "aoto-core は I/O・スレッド・時計・環境に触れない。ファイルは aoto-file、通信は aoto-ipc、それ以外は aoto-cli / aoto-desktop に置く" },
+    { path = "std::time::Instant::now", reason = "aoto-core は I/O・スレッド・時計・環境に触れない。ファイルは aoto-file、通信は aoto-ipc、それ以外は aoto-cli / aoto-desktop に置く" },
+    { path = "std::time::SystemTime::now", reason = "aoto-core は I/O・スレッド・時計・環境に触れない。ファイルは aoto-file、通信は aoto-ipc、それ以外は aoto-cli / aoto-desktop に置く" },
+    { path = "std::sync::mpsc::channel", reason = "aoto-core は I/O・スレッド・時計・環境に触れない。ファイルは aoto-file、通信は aoto-ipc、それ以外は aoto-cli / aoto-desktop に置く" },
+]
+disallowed-types = [
+    { path = "std::fs::File", reason = "aoto-core は I/O・スレッド・時計・環境に触れない。ファイルは aoto-file、通信は aoto-ipc、それ以外は aoto-cli / aoto-desktop に置く" },
+    { path = "std::fs::OpenOptions", reason = "aoto-core は I/O・スレッド・時計・環境に触れない。ファイルは aoto-file、通信は aoto-ipc、それ以外は aoto-cli / aoto-desktop に置く" },
+    { path = "std::net::TcpStream", reason = "aoto-core は I/O・スレッド・時計・環境に触れない。ファイルは aoto-file、通信は aoto-ipc、それ以外は aoto-cli / aoto-desktop に置く" },
+    { path = "std::net::TcpListener", reason = "aoto-core は I/O・スレッド・時計・環境に触れない。ファイルは aoto-file、通信は aoto-ipc、それ以外は aoto-cli / aoto-desktop に置く" },
+    { path = "std::net::UdpSocket", reason = "aoto-core は I/O・スレッド・時計・環境に触れない。ファイルは aoto-file、通信は aoto-ipc、それ以外は aoto-cli / aoto-desktop に置く" },
+    { path = "std::os::unix::net::UnixStream", reason = "aoto-core は I/O・スレッド・時計・環境に触れない。ファイルは aoto-file、通信は aoto-ipc、それ以外は aoto-cli / aoto-desktop に置く" },
+    { path = "std::os::unix::net::UnixListener", reason = "aoto-core は I/O・スレッド・時計・環境に触れない。ファイルは aoto-file、通信は aoto-ipc、それ以外は aoto-cli / aoto-desktop に置く" },
+    { path = "std::os::unix::net::UnixDatagram", reason = "aoto-core は I/O・スレッド・時計・環境に触れない。ファイルは aoto-file、通信は aoto-ipc、それ以外は aoto-cli / aoto-desktop に置く" },
+    { path = "std::process::Command", reason = "aoto-core は I/O・スレッド・時計・環境に触れない。ファイルは aoto-file、通信は aoto-ipc、それ以外は aoto-cli / aoto-desktop に置く" },
+    { path = "std::thread::Builder", reason = "aoto-core は I/O・スレッド・時計・環境に触れない。ファイルは aoto-file、通信は aoto-ipc、それ以外は aoto-cli / aoto-desktop に置く" },
+    { path = "std::sync::Mutex", reason = "aoto-core は I/O・スレッド・時計・環境に触れない。ファイルは aoto-file、通信は aoto-ipc、それ以外は aoto-cli / aoto-desktop に置く" },
+    { path = "std::sync::RwLock", reason = "aoto-core は I/O・スレッド・時計・環境に触れない。ファイルは aoto-file、通信は aoto-ipc、それ以外は aoto-cli / aoto-desktop に置く" },
+    { path = "std::sync::Condvar", reason = "aoto-core は I/O・スレッド・時計・環境に触れない。ファイルは aoto-file、通信は aoto-ipc、それ以外は aoto-cli / aoto-desktop に置く" },
+]

@@ -1,0 +1,21 @@
+name: PR
+
+# PR の本文に「検証」(実行したコマンドと結果) が書いてあるかを見る。本文を直すたびに動く。
+on:
+  pull_request:
+    types: [opened, edited, reopened, synchronize]
+
+concurrency:
+  group: pr-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  body:
+    # dependabot の PR は本文を自分で書けない。検証は CI の結果そのもの。
+    if: github.actor != 'dependabot[bot]'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - env:
+          PR_BODY: ${{ github.event.pull_request.body }}
+        run: scripts/check-pr-body.sh

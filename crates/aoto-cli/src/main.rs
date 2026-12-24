@@ -1,6 +1,7 @@
 //! `aoto` CLI。サブコマンドは `aoto_core::Command` そのもの (flatten) なので、
 //! コアにコマンドを足せば CLI にも必ず現れる。出力は常に JSON。
 
+use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
@@ -53,27 +54,75 @@ enum Action {
 }
 
 const MAX_RENDER_SECONDS: f64 = 600.0;
+const SAMPLE_RATES: std::ops::RangeInclusive<u32> = 8_000..=192_000;
 
-fn render(project: &Project, out: &Path, bars: f64, sample_rate: u32) -> Result<Stats, String> {
+#[derive(Debug, thiserror::Error)]
+enum CliError {
+    #[error(transparent)]
+    Command(#[from] aoto_core::CommandError),
+    #[error(transparent)]
+    File(#[from] aoto_file::FileError),
+    #[error(transparent)]
+    Json(#[from] serde_json::Error),
+    #[error("{}: {source}", path.display())]
+    Io {
+        path: PathBuf,
+        source: std::io::Error,
+    },
+    #[error("render length must be above 0 and at most {MAX_RENDER_SECONDS} seconds")]
+    RenderLength,
+    #[error("sample rate must be between {} and {}", SAMPLE_RATES.start(), SAMPLE_RATES.end())]
+    SampleRate,
+    #[error(
+        "new / open / save act on the running app: add --live (without it, every command already reads and writes --project)"
+    )]
+    NeedsLive,
+    #[error("cannot reach the running aoto app at {}: {source}", path.display())]
+    AppUnreachable {
+        path: PathBuf,
+        source: std::io::Error,
+    },
+    /// 起動中のアプリが返したエラー文。
+    #[error("{0}")]
+    App(String),
+}
+
+impl CliError {
+    fn io(path: &Path) -> impl FnOnce(std::io::Error) -> Self + '_ {
+        |source| Self::Io {
+            path: path.to_owned(),
+            source,
+        }
+    }
+}
+
+/// 書き出すフレーム数。`seconds` は 0 より大きく [`MAX_RENDER_SECONDS`] 以下。
+#[expect(
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    reason = "呼び出し側が範囲を検査済みで、最大でも 600 秒 x 192 kHz = 1.2 億フレーム"
+)]
+fn frame_count(seconds: f64, sample_rate: u32) -> usize {
+    (seconds * f64::from(sample_rate)).round() as usize
+}
+
+fn render(project: &Project, out: &Path, bars: f64, sample_rate: u32) -> Result<Stats, CliError> {
     let seconds = bars * 4.0 * 60.0 / project.tempo;
     if !seconds.is_finite() || seconds <= 0.0 || seconds > MAX_RENDER_SECONDS {
-        return Err(format!(
-            "render length must be above 0 and at most {MAX_RENDER_SECONDS} seconds"
-        ));
+        return Err(CliError::RenderLength);
     }
-    if !(8_000..=192_000).contains(&sample_rate) {
-        return Err("sample rate must be between 8000 and 192000".to_owned());
+    if !SAMPLE_RATES.contains(&sample_rate) {
+        return Err(CliError::SampleRate);
     }
-    let frames = (seconds * f64::from(sample_rate)).round() as usize;
-    let samples = render_offline(project, sample_rate, frames);
-    std::fs::write(out, wav_bytes(&samples, sample_rate))
-        .map_err(|e| format!("{}: {e}", out.display()))?;
+    let samples = render_offline(project, sample_rate, frame_count(seconds, sample_rate));
+    std::fs::write(out, wav_bytes(&samples, sample_rate)?).map_err(CliError::io(out))?;
     Ok(analyze(&samples, sample_rate))
 }
 
 /// 32-bit float ステレオの WAV。0 dBFS を超えた値もそのまま残る。
-fn wav_bytes(samples: &[f32], sample_rate: u32) -> Vec<u8> {
-    let data_len = (samples.len() * 4) as u32;
+fn wav_bytes(samples: &[f32], sample_rate: u32) -> Result<Vec<u8>, CliError> {
+    // WAV はデータの大きさを 32 bit で持つ。
+    let data_len = u32::try_from(samples.len() * 4).map_err(|_| CliError::RenderLength)?;
     let mut b = Vec::with_capacity(44 + samples.len() * 4);
     b.extend_from_slice(b"RIFF");
     b.extend_from_slice(&(36 + data_len).to_le_bytes());
@@ -90,10 +139,10 @@ fn wav_bytes(samples: &[f32], sample_rate: u32) -> Vec<u8> {
     for s in samples {
         b.extend_from_slice(&s.to_le_bytes());
     }
-    b
+    Ok(b)
 }
 
-fn run(cli: &Cli) -> Result<String, String> {
+fn run(cli: &Cli) -> Result<String, CliError> {
     let project = if cli.live {
         run_live(&cli.action)?
     } else {
@@ -106,37 +155,34 @@ fn run(cli: &Cli) -> Result<String, String> {
     } = &cli.action
     {
         let stats = render(&project, out, *bars, *sample_rate)?;
-        return serde_json::to_string_pretty(&stats).map_err(|e| e.to_string());
+        return Ok(serde_json::to_string_pretty(&stats)?);
     }
-    serde_json::to_string_pretty(&project).map_err(|e| e.to_string())
+    Ok(serde_json::to_string_pretty(&project)?)
 }
 
 /// プロジェクトファイルに対して実行する。
-fn run_file(path: &Path, action: &Action) -> Result<Project, String> {
+fn run_file(path: &Path, action: &Action) -> Result<Project, CliError> {
     if matches!(
         action,
         Action::New | Action::Open { .. } | Action::Save { .. }
     ) {
-        return Err(
-            "new / open / save act on the running app: add --live (without it, every command already reads and writes --project)"
-                .to_owned(),
-        );
+        return Err(CliError::NeedsLive);
     }
     let mut session = aoto_file::load_or_default(path)?;
     if let Action::Command(command) = action {
-        session.dispatch(command).map_err(|e| e.to_string())?;
+        session.dispatch(command)?;
         aoto_file::save(path, &session)?;
     }
-    Ok(session.project)
+    Ok(session.into_project())
 }
 
 /// アプリは別の場所で動いているので、相対パスはここ (CLI を実行した場所) を基準に直して渡す。
-fn absolute(path: &Path) -> Result<PathBuf, String> {
-    std::path::absolute(path).map_err(|e| format!("{}: {e}", path.display()))
+fn absolute(path: &Path) -> Result<PathBuf, CliError> {
+    std::path::absolute(path).map_err(CliError::io(path))
 }
 
 /// 起動中のアプリに対して実行する。画面と音にそのまま反映される。
-fn run_live(action: &Action) -> Result<Project, String> {
+fn run_live(action: &Action) -> Result<Project, CliError> {
     let request = match action {
         Action::Command(command) => Request::Dispatch {
             command: command.clone(),
@@ -153,22 +199,25 @@ fn run_live(action: &Action) -> Result<Project, String> {
     let path = aoto_ipc::socket_path();
     match aoto_ipc::send(&path, &request) {
         Ok(Response::Ok(project)) => Ok(project),
-        Ok(Response::Error(message)) => Err(message),
-        Err(e) => Err(format!(
-            "cannot reach the running aoto app at {}: {e}",
-            path.display()
-        )),
+        Ok(Response::Error(message)) => Err(CliError::App(message)),
+        Err(source) => Err(CliError::AppUnreachable { path, source }),
+    }
+}
+
+/// 1 行書く。書き込めなければ (パイプの先が閉じたなど) 失敗で終わる。
+fn emit(mut to: impl Write, line: &str) -> ExitCode {
+    match writeln!(to, "{line}") {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(_) => ExitCode::FAILURE,
     }
 }
 
 fn main() -> ExitCode {
     match run(&Cli::parse()) {
-        Ok(json) => {
-            println!("{json}");
-            ExitCode::SUCCESS
-        }
-        Err(message) => {
-            eprintln!("{}", serde_json::json!({ "error": message }));
+        Ok(json) => emit(std::io::stdout(), &json),
+        Err(error) => {
+            let line = serde_json::json!({ "error": error.to_string() }).to_string();
+            emit(std::io::stderr(), &line);
             ExitCode::FAILURE
         }
     }
@@ -233,7 +282,7 @@ mod tests {
                 live: false,
                 action: parse(args),
             };
-            let error = run(&cli).expect_err("needs --live");
+            let error = run(&cli).expect_err("needs --live").to_string();
             assert!(error.contains("--live"), "{error}");
         }
         assert!(!path.exists());
