@@ -36,6 +36,9 @@ jobs:
 
   frontend:
     runs-on: ubuntu-latest
+    # 画面のスクリーンショットを基準の画像と比べるので、ブラウザとフォントが決まっているコンテナで動かす。
+    # 版は apps/desktop/package.json の @playwright/test と同じにする (違うと src/test/visual.test.ts が落ちる)。
+    container: mcr.microsoft.com/playwright:v1.66.1-noble
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
@@ -43,8 +46,20 @@ jobs:
           node-version: 24
           cache: npm
           cache-dependency-path: apps/desktop/package-lock.json
-      # apps/desktop の `npm run check` (整形・型情報つき lint・CSS の lint・型検査・テスト・ビルド) を呼ぶ。
-      - run: scripts/check.sh frontend
+      # apps/desktop の `npm run check` (整形・型情報つき lint・CSS の lint・型検査・テスト・ビルド) と、
+      # `npm run visual` (画面のスクリーンショット・機能地図・デザインの決まり) を呼ぶ。
+      - run: scripts/check.sh frontend visual
+      # 画面を見て確かめるためのもの。out/ がすべての画像、report/ が基準との差 (expected / actual / diff)。
+      # 基準を更新するときは、scripts/update-visual.sh --from-ci がここから画像を取ってくる。
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: visual
+          if-no-files-found: error
+          path: |
+            apps/desktop/visual/out
+            apps/desktop/visual/report
+            apps/desktop/visual/test-results
 
   # Tauri アプリ本体は macOS でしかビルドしない。
   desktop:

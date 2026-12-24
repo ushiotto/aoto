@@ -12,11 +12,12 @@
 #   types     Rust から生成した TypeScript の型が、コミット済みのものと一致するか
 #   deny      cargo deny (ライセンス・脆弱性・禁止クレート)
 #   frontend  フロントエンドの検査 (apps/desktop)
+#   visual    画面のスクリーンショット・機能地図・デザインの決まり (apps/desktop/visual)。画像を比べるのは Linux だけ
 #   desktop   アプリ本体 (aoto-desktop) の clippy とテスト。macOS でだけ動く
 #   bench     性能の計測が動くこと (scripts/bench.sh --smoke。時間は検査しない)
 # まとめ:
 #   rust      fmt clippy test types
-#   all       rust deny frontend desktop bench (既定)
+#   all       rust deny frontend visual desktop bench (既定)
 set -eu
 cd "$(dirname "$0")/.."
 
@@ -75,6 +76,18 @@ run() {
         (cd apps/desktop && npm run build && npm test)
       fi
       ;;
+    visual)
+      step "visual"
+      need_node_modules
+      # ブラウザは 1 度入れれば、2 度めからは何もしない。
+      (cd apps/desktop && npx playwright install chromium --only-shell && npm run visual)
+      echo "画像: apps/desktop/visual/out/ (窓の大きさごと)、レポート: apps/desktop/visual/report/index.html"
+      if [ "$(uname)" != "Linux" ]; then
+        echo "注意: この OS では画像を作っただけで、基準の画像 (apps/desktop/visual/baseline) とは比べていません。"
+        echo "      文字の描き方が OS で違うので、比べるのは CI (Linux の Playwright コンテナ) だけです。"
+        echo "      機能地図とデザインの決まり (角丸・フォント・色) は、ここでも検査しました。"
+      fi
+      ;;
     desktop)
       step "desktop"
       if [ "$(uname)" != "Darwin" ]; then
@@ -95,10 +108,10 @@ run() {
       for name in fmt clippy test types; do run "$name"; done
       ;;
     all)
-      for name in rust deny frontend desktop bench; do run "$name"; done
+      for name in rust deny frontend visual desktop bench; do run "$name"; done
       ;;
     *)
-      echo "error: 知らない検査です: $1 (使えるもの: fmt clippy test types deny frontend desktop bench rust all)" >&2
+      echo "error: 知らない検査です: $1 (使えるもの: fmt clippy test types deny frontend visual desktop bench rust all)" >&2
       exit 2
       ;;
   esac

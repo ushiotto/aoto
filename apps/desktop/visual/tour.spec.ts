@@ -1,0 +1,45 @@
+// 画面の状態を 1 つずつ作り、スクリーンショットを撮って、基準の画像・デザインの決まり・機能地図と突き合わせる。
+import { join } from "node:path";
+import { expect, test } from "@playwright/test";
+import { toCli } from "../src/logic/cli";
+import { open } from "./app";
+import { listControls } from "./controls";
+import { DESIGN_MESSAGE, designProblems } from "./designGuard";
+import { unmapped } from "./featureMap";
+import { SCRIPTS } from "./scripts/index";
+import { SHOTS } from "./shots";
+
+const OUT = join(import.meta.dirname, "out");
+
+for (const shot of SHOTS) {
+  test(`${shot.name}: ${shot.shows}`, async ({ page }, testInfo) => {
+    const script = SCRIPTS[shot.script];
+    await open(page, script, { path: shot.path ?? null });
+
+    const status = page.getByRole("contentinfo");
+    for (const [index, name] of (shot.clicks ?? []).entries()) {
+      const step = script.steps[index];
+      if (!step)
+        throw new Error(`台本 ${shot.script} に ${index + 1} 手めがありません (visual/shots.ts の clicks が多い)。`);
+      await page.getByRole("button", { name, exact: true }).click();
+      await expect(status.getByText(`$ ${toCli(step.command)}`, { exact: true })).toBeVisible();
+      await expect(status.locator("span").last()).toHaveText("error" in step ? step.error : "ok");
+    }
+    await page.mouse.move(0, 0);
+
+    const image = `${shot.name}.png`;
+    await page.screenshot({ path: join(OUT, testInfo.project.name, image), animations: "disabled", caret: "hide" });
+
+    expect.soft(await designProblems(page), DESIGN_MESSAGE).toEqual([]);
+    expect
+      .soft(
+        unmapped(await listControls(page)),
+        "docs/feature-map.md に載っていない部品が画面にあります。scripts/update-visual.sh で機能地図を作り直してください (どの状態でも出ない部品なら、機能地図用の台本 map_* に、その部品が出る状態を足す)。",
+      )
+      .toEqual([]);
+    await expect(
+      page,
+      "画面が基準の画像と違います。変えるつもりがなかったなら、いまの変更が見た目を変えています。意図した変更なら、CI の artifact `visual` (report/index.html に expected / actual / diff) で違いを確かめ、scripts/update-visual.sh --from-ci で基準を CI の画像に置き換えて、画像の差分をコミットしてください。",
+    ).toHaveScreenshot([testInfo.project.name, image]);
+  });
+}

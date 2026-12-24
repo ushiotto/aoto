@@ -13,6 +13,8 @@
     "lint:css": "stylelint \"**/*.css\"",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
+    "visual": "vite build --config visual/vite.config.ts --logLevel warn && playwright test",
+    "visual:update": "npm run visual -- --update-snapshots",
     "tauri": "tauri"
   },
   "dependencies": {
@@ -23,6 +25,7 @@
   },
   "devDependencies": {
     "@oxlint/plugins": "^1.99.0",
+    "@playwright/test": "1.66.1",
     "@tauri-apps/cli": "^2.13.1",
     "@testing-library/react": "^16.3.3",
     "@testing-library/user-event": "^14.6.15",

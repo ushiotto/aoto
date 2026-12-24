@@ -1,0 +1,292 @@
+//! 画面のスクリーンショット (apps/desktop/visual) が使う台本を、実際のモデルから作る。
+//!
+//! 台本 (apps/desktop/visual/scripts/*.ts) は「最初のプロジェクト (と revision、再生の状態)」と「この `Command` を送るとこうなる」の並び。
+//! ブラウザの中の偽の API (apps/desktop/visual/fakeApi.ts) は、送られた `Command` に台本の結果を返すだけで、
+//! モデルを TypeScript で作り直さない。結果はここで `Session::dispatch` が出したものなので、
+//! モデルを変えると台本が合わなくなり、このテストが落ちる。直すには `scripts/update-visual.sh`。
+
+#![cfg(test)]
+
+use std::path::PathBuf;
+
+use aoto_core::{Command, Distortion, Filter, Instrument, Session};
+use serde_json::{json, Value};
+
+const UPDATE_ENV: &str = "AOTO_UPDATE_GUI_SCRIPTS";
+
+/// 1 つの台本。`setup` を済ませた状態から始まり、`steps` を順に送る。
+struct Script {
+    name: &'static str,
+    start: Session,
+    setup: Vec<Command>,
+    steps: Vec<Command>,
+}
+
+fn script(name: &'static str, start: Session) -> Script {
+    Script {
+        name,
+        start,
+        setup: Vec::new(),
+        steps: Vec::new(),
+    }
+}
+
+impl Script {
+    fn setup(mut self, commands: Vec<Command>) -> Self {
+        self.setup = commands;
+        self
+    }
+
+    fn steps(mut self, commands: Vec<Command>) -> Self {
+        self.steps = commands;
+        self
+    }
+}
+
+fn track_add(name: &str) -> Command {
+    Command::TrackAdd {
+        name: name.to_owned(),
+    }
+}
+
+fn scene_add(name: &str) -> Command {
+    Command::SceneAdd {
+        name: name.to_owned(),
+    }
+}
+
+fn clip_set(track: usize, scene: usize, name: &str) -> Command {
+    Command::ClipSet {
+        track: track.into(),
+        scene: scene.into(),
+        name: name.to_owned(),
+    }
+}
+
+fn note_add(track: usize, scene: usize, pitch: u8, start: f64, length: f64) -> Command {
+    Command::NoteAdd {
+        track: track.into(),
+        scene: scene.into(),
+        pitch,
+        start,
+        length,
+        velocity: 100,
+    }
+}
+
+/// デモに 10 トラック足して 16 トラックにする (横にあふれる)。音作りの値もいくつか動かしておく。
+fn many_tracks() -> Vec<Command> {
+    let mut commands: Vec<Command> = (7..=16).map(|n| track_add(&format!("Track {n}"))).collect();
+    commands.extend([
+        Command::TrackSetGain {
+            track: 7.into(),
+            db: 6.0,
+        },
+        Command::TrackSetDrive {
+            track: 8.into(),
+            db: 24.0,
+        },
+        Command::TrackSetInstrument {
+            track: 9.into(),
+            instrument: Instrument::Hat,
+        },
+        Command::TrackSetCrushBits {
+            track: 10.into(),
+            bits: 4,
+        },
+        clip_set(12, 2, "Clip 2"),
+        clip_set(16, 6, "Clip 6"),
+    ]);
+    commands
+}
+
+/// デモに 18 シーン足して 24 シーンにする (縦にあふれる)。
+fn many_scenes() -> Vec<Command> {
+    let mut commands: Vec<Command> = (7..=24).map(|n| scene_add(&format!("Scene {n}"))).collect();
+    commands.extend([
+        clip_set(1, 12, "Kick 12"),
+        clip_set(3, 18, "Lead 18"),
+        clip_set(6, 24, "FX 24"),
+    ]);
+    commands
+}
+
+/// 名前が欄に収まらないとき。
+fn long_names() -> Vec<Command> {
+    vec![
+        track_add("Sub Bass With A Very Long Descriptive Name"),
+        track_add("とても長い名前のトラックその二番目"),
+        track_add("X"),
+        scene_add("Introduction Before The First Drop"),
+        scene_add("ブレイクのあとの長い長いビルドアップ"),
+        scene_add("B"),
+        clip_set(1, 1, "Reese Fold Variation 12 (resampled, bounced)"),
+        clip_set(2, 2, "グラニュラーで引き伸ばしたパッドの素材"),
+        clip_set(3, 3, "C"),
+        note_add(1, 1, 36, 0.0, 1.0),
+        note_add(1, 1, 43, 1.5, 0.5),
+        Command::ClipLaunch {
+            track: 2.into(),
+            scene: 2.into(),
+        },
+    ]
+}
+
+/// 機能地図 (docs/feature-map.md) 用。名前がそのまま表の「何の名前が入るか」になる。
+fn map_names() -> Vec<Command> {
+    vec![
+        track_add("<track>"),
+        scene_add("<scene>"),
+        scene_add("<scene>"),
+        clip_set(1, 1, "<clip>"),
+        note_add(1, 1, 48, 1.0, 1.0),
+        Command::TrackSetFilter {
+            track: 1.into(),
+            filter: Filter::Lowpass,
+        },
+        Command::TrackSetDistortion {
+            track: 1.into(),
+            distortion: Distortion::Fold,
+        },
+    ]
+}
+
+/// 台本の一覧。画面の状態を足すときは、ここに足して `scripts/update-visual.sh` を実行する。
+fn scripts() -> Vec<Script> {
+    vec![
+        script("demo", Session::demo()),
+        script("demo_clip_launch", Session::demo()).steps(vec![Command::ClipLaunch {
+            track: 2.into(),
+            scene: 2.into(),
+        }]),
+        script("demo_scene_launch", Session::demo())
+            .steps(vec![Command::SceneLaunch { scene: 3.into() }]),
+        script("demo_tempo_up", Session::demo()).steps(vec![Command::TempoSet { bpm: 175.0 }]),
+        script("tempo_limit", Session::demo())
+            .setup(vec![Command::TempoSet { bpm: 999.0 }])
+            .steps(vec![Command::TempoSet { bpm: 1000.0 }]),
+        script("many_tracks", Session::demo()).setup(many_tracks()),
+        script("many_scenes", Session::demo()).setup(many_scenes()),
+        script("long_names", Session::default())
+            .setup(long_names())
+            .steps(vec![Command::ClipLaunch {
+                track: 1.into(),
+                scene: 1.into(),
+            }]),
+        script("empty", Session::default()),
+        script("map_stopped", Session::default()).setup(map_names()),
+        script("map_playing", Session::default()).setup({
+            let mut commands = map_names();
+            commands.push(Command::ClipLaunch {
+                track: 1.into(),
+                scene: 1.into(),
+            });
+            commands
+        }),
+    ]
+}
+
+const GENERATED: &str = "// This file was generated by crates/aoto-harness/tests/gui_scripts.rs (scripts/update-visual.sh). Do not edit this file manually.";
+
+/// 台本を TypeScript のファイルにする (型は生成された `Project` / `Command` と突き合わされる)。
+/// 差分が読めるよう 1 手を 1 行にする (プロジェクトは 1 行に詰める)。
+fn to_text(script: &Script) -> String {
+    let mut session = script.start.clone();
+    for command in &script.setup {
+        session
+            .dispatch(command)
+            .unwrap_or_else(|e| panic!("{} の準備 {command:?}: {e}", script.name));
+    }
+    let start = json!(session.project());
+    let revision = session.revision();
+    let runtime = json!(session.runtime());
+    let steps: Vec<String> = script
+        .steps
+        .iter()
+        .map(|command| {
+            let step: Value = match session.dispatch(command) {
+                Ok(()) => json!({
+                    "command": command,
+                    "project": session.project(),
+                    "revision": session.revision(),
+                    "runtime": session.runtime(),
+                }),
+                Err(error) => json!({ "command": command, "error": error.to_string() }),
+            };
+            format!("    {step},\n")
+        })
+        .collect();
+    format!(
+        "{GENERATED}\nimport type {{ Script }} from \"../stage\";\n\n\
+         export const script: Script = {{\n  project: {start},\n  revision: {},\n  runtime: {runtime},\n  steps: [\n{}  ],\n}};\n",
+        json!(revision),
+        steps.concat()
+    )
+}
+
+/// すべての台本を名前で引けるようにする `index.ts`。
+fn index_text(scripts: &[Script]) -> String {
+    let imports: Vec<String> = scripts
+        .iter()
+        .map(|script| format!("import {{ script as {0} }} from \"./{0}\";\n", script.name))
+        .collect();
+    let names: Vec<&str> = scripts.iter().map(|script| script.name).collect();
+    format!(
+        "{GENERATED}\n{}\nexport const SCRIPTS = {{ {} }};\n",
+        imports.concat(),
+        names.join(", ")
+    )
+}
+
+fn dir() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../apps/desktop/visual/scripts")
+}
+
+/// 台本のファイル (名前, 中身)。
+fn files() -> Vec<(String, String)> {
+    let scripts = scripts();
+    let mut files: Vec<(String, String)> = scripts
+        .iter()
+        .map(|script| (format!("{}.ts", script.name), to_text(script)))
+        .collect();
+    files.push(("index.ts".to_owned(), index_text(&scripts)));
+    files
+}
+
+#[test]
+fn gui_scripts_match_the_model() {
+    let update = std::env::var_os(UPDATE_ENV).is_some();
+    let mut stale = Vec::new();
+    for (name, actual) in files() {
+        let path = dir().join(&name);
+        if update {
+            std::fs::write(&path, actual).expect("write script");
+        } else if std::fs::read_to_string(&path).unwrap_or_default() != actual {
+            stale.push(name);
+        }
+    }
+    assert!(
+        stale.is_empty(),
+        "\n画面のスクリーンショット用の台本 (apps/desktop/visual/scripts/) が、いまのモデルの結果と違います: {}\n\n\
+         モデル (Project / Command) か台本の一覧 (crates/aoto-harness/tests/gui_scripts.rs) を変えたなら、\n\
+         scripts/update-visual.sh を実行し、台本と画像の差分をコミットしてください。\n",
+        stale.join(", ")
+    );
+}
+
+#[test]
+fn there_is_no_gui_script_without_a_case() {
+    let mut found: Vec<String> = std::fs::read_dir(dir())
+        .expect("apps/desktop/visual/scripts")
+        .flatten()
+        .map(|entry| entry.file_name().to_string_lossy().into_owned())
+        .collect();
+    found.sort();
+    let mut expected: Vec<String> = files().into_iter().map(|(name, _)| name).collect();
+    expected.sort();
+    assert_eq!(
+        found, expected,
+        "apps/desktop/visual/scripts/ のファイルと scripts() が合いません。scripts/update-visual.sh を実行し、\
+         使われなくなった台本は消してください"
+    );
+}

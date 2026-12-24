@@ -1,0 +1,184 @@
+// 機能地図 (docs/feature-map.md) を、動いている画面から作る。
+// 部品を 1 つずつ実際に操作し、偽の API に届いた依頼を「送るもの」として記録する。
+import { readFileSync, writeFileSync } from "node:fs";
+import { expect, test, type Locator, type Page } from "@playwright/test";
+import { cliOnly } from "../src/cliOnly";
+import { noteName } from "../src/logic/rollMath";
+import { commandVariants } from "../src/test/sources";
+import { open, takeReceived } from "./app";
+import { componentOf, CONTROLS, describeControl, REGIONS, type Control } from "./controls";
+import { FEATURE_MAP, formatFeatureMap, type Region, type Row } from "./featureMap";
+import { SCRIPTS } from "./scripts/index";
+import type { Script } from "./stage";
+
+/** 機能地図用の台本。名前が `<track>` などになっていて、そのまま表に出る。 */
+const STATES = [SCRIPTS.map_stopped, SCRIPTS.map_playing];
+const CLIP = "<track> シーン1 <clip>";
+
+type Act = (page: Page) => Promise<unknown>;
+interface Gesture {
+  gesture: string;
+  act: Act;
+}
+
+async function centerOf(element: Locator) {
+  const box = await element.boundingBox();
+  if (!box) throw new Error("部品が画面に出ていません");
+  return { x: box.x + box.width / 2, y: box.y + box.height / 2, right: box.x + box.width };
+}
+
+const drag =
+  (from: { x: number; y: number }, dx: number, dy: number): Act =>
+  async (page) => {
+    await page.mouse.move(from.x, from.y);
+    await page.mouse.down();
+    await page.mouse.move(from.x + dx, from.y + dy, { steps: 4 });
+    await page.mouse.up();
+  };
+
+/** その部品にできる操作。 */
+async function gesturesOf(element: Locator, role: string): Promise<Gesture[]> {
+  if (role === "combobox") {
+    const other = await element.evaluate((node) =>
+      node instanceof HTMLSelectElement ? (node.selectedIndex + 1) % node.options.length : 0,
+    );
+    return [{ gesture: "選択", act: () => element.selectOption({ index: other }) }];
+  }
+  const center = await centerOf(element);
+  if (role === "slider") return [{ gesture: "上下にドラッグ", act: drag(center, 0, -12) }];
+  const click = { gesture: "クリック", act: () => element.click() };
+  const classes = await element.evaluate((node) => Array.from(node.classList));
+  if (classes.includes("track-name")) return renameGestures(element);
+  if (classes.includes("track-remove")) return removeGestures(element);
+  if (!classes.includes("note")) return [click];
+  return [
+    click,
+    { gesture: "ドラッグ", act: drag(center, 100, 0) },
+    { gesture: "右端をドラッグ", act: drag({ x: center.right - 2, y: center.y }, 100, 0) },
+  ];
+}
+
+/** 名前の入力欄を `start` で開き、入力して、`end` のキーで終える。 */
+const type =
+  (start: Act, end: string): Act =>
+  async (page) => {
+    await start(page);
+    await page.getByRole("textbox").fill("renamed");
+    await page.keyboard.press(end);
+  };
+
+/** トラックの名前: その場で入力欄に替わる。Enter で確定、Escape でやめる。 */
+function renameGestures(name: Locator): Gesture[] {
+  return [
+    { gesture: "ダブルクリックして入力、Enter", act: type(() => name.dblclick(), "Enter") },
+    { gesture: "Enter か F2 を押して入力、Enter", act: type(() => name.press("F2"), "Enter") },
+    { gesture: "ダブルクリックして入力、Escape", act: type(() => name.dblclick(), "Escape") },
+  ];
+}
+
+/** トラックを消すボタン: 見出しがその場で確認 (Yes / No) に替わる。 */
+function removeGestures(remove: Locator): Gesture[] {
+  const answer =
+    (choice: string): Act =>
+    async (page) => {
+      await remove.click();
+      await page.getByRole("alertdialog").getByRole("button", { name: choice, exact: true }).click();
+    };
+  return [
+    { gesture: "クリックして Yes", act: answer("Yes") },
+    { gesture: "クリックして No", act: answer("No") },
+  ];
+}
+
+const keyPress = (name: string, press: string): Control & Gesture => ({
+  component: "(ウィンドウ全体)",
+  role: "(キー)",
+  name,
+  gesture: "押す",
+  act: (page) => page.keyboard.press(press),
+});
+
+/** 部品ではない操作 (役割を持たない場所のクリックと、キー)。 */
+async function otherRows(page: Page): Promise<(Control & Gesture)[]> {
+  const grid = page.locator(".roll-grid");
+  return [
+    {
+      component: await componentOf(grid),
+      role: "(マス目)",
+      name: "ノートのグリッドの空いたマス",
+      gesture: "クリック",
+      act: () => grid.click({ position: { x: 8, y: 8 } }),
+    },
+    keyPress("⌘S", "Meta+s"),
+    keyPress("⇧⌘S", "Meta+Shift+s"),
+    keyPress("⌘O", "Meta+o"),
+  ];
+}
+
+/** 1 つの状態で、すべての部品を操作して回る。 */
+async function survey(page: Page, state: Script): Promise<{ regions: Region[]; rows: Row[] }> {
+  await open(page, state, { lenient: true });
+  const rows: Row[] = [];
+  /** 操作の前に、ピアノロールを開いた状態へ戻す (空のスロットを押すと閉じる)。 */
+  const perform = async (control: Control, { gesture, act }: Gesture) => {
+    if ((await page.locator(".roll-bar").count()) === 0) await page.getByRole("button", { name: CLIP }).click();
+    await takeReceived(page);
+    await act(page);
+    const sends = (await takeReceived(page)).map((request) =>
+      request.op === "dispatch" ? request.command.type : request.op,
+    );
+    rows.push({ ...control, name: control.name.replaceAll(noteName(48), "<pitch>"), gesture, sends });
+  };
+
+  await page.getByRole("button", { name: CLIP }).click();
+  const count = await page.locator(CONTROLS).count();
+  for (let index = 0; index < count; index += 1) {
+    const element = page.locator(CONTROLS).nth(index);
+    const control = await describeControl(element);
+    for (const gesture of await gesturesOf(element, control.role)) await perform(control, gesture);
+  }
+  for (const { gesture, act, ...control } of await otherRows(page)) await perform(control, { gesture, act });
+
+  const regions: Region[] = [];
+  for (const element of await page.locator(REGIONS).all()) {
+    regions.push({
+      element: await element.evaluate((node) => [node.tagName.toLowerCase(), ...node.classList].join(".")),
+      component: await componentOf(element),
+    });
+  }
+  return { regions, rows };
+}
+
+/** 同じ部品の同じ操作を 1 行にまとめる (状態によって送るものが違えば、両方を並べる)。 */
+function merge(rows: Row[]): Row[] {
+  const merged = new Map<string, Row>();
+  for (const row of rows) {
+    const key = [row.component, row.role, row.name, row.gesture].join("\n");
+    const sends = [...(merged.get(key)?.sends ?? []), ...row.sends];
+    merged.set(key, { ...row, sends: Array.from(new Set(sends)) });
+  }
+  return Array.from(merged.values());
+}
+
+test("docs/feature-map.md lists every control of the running GUI and what it sends", async ({ page }, testInfo) => {
+  const surveys = [];
+  for (const state of STATES) surveys.push(await survey(page, state));
+  const rows = merge(surveys.flatMap((found) => found.rows));
+  const actual = formatFeatureMap(surveys[0]?.regions ?? [], rows);
+
+  const reachable = commandVariants().filter((variant) => !Object.keys(cliOnly).includes(variant));
+  const sent = new Set(rows.flatMap((row) => row.sends));
+  expect(
+    reachable.filter((variant) => !sent.has(variant)),
+    "画面から送れるはずの Command (src/cliOnly.ts に無いもの) のうち、機能地図のどの操作からも送られなかったものがあります。新しい操作がボタン・選択・スライダー以外 (ドラッグやキーなど) なら visual/featureMap.spec.ts の gesturesOf / otherRows に足し、特定の状態でしか出ないなら crates/aoto-harness/tests/gui_scripts.rs の map_* に、その状態を足してください。",
+  ).toEqual([]);
+
+  if (testInfo.config.updateSnapshots === "all" || testInfo.config.updateSnapshots === "changed") {
+    writeFileSync(FEATURE_MAP, actual);
+    return;
+  }
+  expect(
+    actual,
+    "docs/feature-map.md が、動いている画面と違います。画面の部品を足した・消した・名前を変えたなら、scripts/update-visual.sh で作り直し、差分をコミットしてください (手で書き換えない)。",
+  ).toBe(readFileSync(FEATURE_MAP, "utf8"));
+});
