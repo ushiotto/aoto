@@ -1,5 +1,5 @@
 //! プロジェクトファイルの読み込みが、コマンドでは作れない中身を必ず断ること。
-//! 断ったときは開いているプロジェクト ([`Document`]) が一切変わらないこと。
+//! (断ったときに、開いているプロジェクトが一切変わらないことは `aoto-app/tests/execute.rs` が確かめる。)
 
 #![cfg(test)]
 
@@ -12,7 +12,7 @@ use aoto_core::{
     MIN_CUTOFF_HZ, MIN_GAIN_DB,
 };
 use aoto_engine::Engine;
-use aoto_file::{Document, MAX_FILE_BYTES};
+use aoto_file::MAX_FILE_BYTES;
 use proptest::prelude::*;
 use serde_json::{json, Value};
 
@@ -24,17 +24,8 @@ fn temp(name: &str) -> PathBuf {
     ))
 }
 
-/// 保存していない変更と開いているファイルを持つ、空ではない Document。
-fn busy_document() -> Document {
-    let mut doc = Document::unsaved(Session::demo());
-    doc.path = Some(PathBuf::from("/somewhere/else.aoto"));
-    doc.dispatch(&Command::TempoSet { bpm: 99.0 })
-        .expect("tempo");
-    doc
-}
-
-/// `text` を中身とするファイルを開く。断られたら Document が変わっていないことも確かめる。
-fn open_text(name: &str, text: &str) -> Result<Document, String> {
+/// `text` を中身とするファイルを読む。
+fn open_text(name: &str, text: &str) -> Result<Session, String> {
     let path = temp(name);
     std::fs::write(&path, text).expect("write");
     let result = open(&path);
@@ -42,16 +33,8 @@ fn open_text(name: &str, text: &str) -> Result<Document, String> {
     result
 }
 
-fn open(path: &Path) -> Result<Document, String> {
-    let mut doc = busy_document();
-    let before = doc.clone();
-    match doc.open(path) {
-        Ok(()) => Ok(doc),
-        Err(error) => {
-            assert_eq!(doc, before, "a refused file changed the document: {error}");
-            Err(error.to_string())
-        }
-    }
+fn open(path: &Path) -> Result<Session, String> {
+    aoto_file::load(path).map_err(|error| error.to_string())
 }
 
 /// 手で組み立てるものの、仮の ID。ファイルから読むのと同じ入口 (JSON) で作る。
@@ -146,10 +129,10 @@ fn assert_refused(name: &str, file: &Value, expected: &[&str]) {
 
 #[test]
 fn the_valid_file_loads_with_its_history() {
-    let doc = open_text("valid", &valid_file().to_string()).expect("open");
-    assert_eq!(doc.session.project().tempo, 140.0);
-    assert_eq!(doc.session.undo_history().len(), 3);
-    assert_eq!(doc.session.redo_history().len(), 1);
+    let session = open_text("valid", &valid_file().to_string()).expect("open");
+    assert_eq!(session.project().tempo, 140.0);
+    assert_eq!(session.undo_history().len(), 3);
+    assert_eq!(session.redo_history().len(), 1);
 }
 
 #[test]
@@ -159,16 +142,12 @@ fn files_from_before_sound_shaping_still_load() {
             {"name":"Riff","length_beats":4.0,"notes":[
                 {"pitch":41,"start":0.0,"length":0.5,"velocity":100}]}]}]},
         "undo":[{"tempo":120.0,"scenes":[],"tracks":[]}],"redo":[]}"#;
-    let doc = open_text("old", old).expect("old file");
-    let track = &doc.session.project().tracks[0];
+    let session = open_text("old", old).expect("old file");
+    let track = &session.project().tracks[0];
     assert_eq!(track.instrument, Instrument::Saw);
     assert_eq!(track.cutoff_hz, 1000.0);
-    assert_eq!(
-        doc.session.runtime().playing(),
-        [],
-        "opening stops playback"
-    );
-    assert!(doc.session.runtime().playing_clip(track).is_none());
+    assert_eq!(session.runtime().playing(), [], "opening stops playback");
+    assert!(session.runtime().playing_clip(track).is_none());
 }
 
 // 監査 (#15) の P0: scenes が 1 つで clips が空のファイルを開いてシーンを起動すると、範囲外で panic した。
@@ -886,22 +865,22 @@ fn valid_project() -> impl Strategy<Value = Project> {
 
 proptest! {
     #[test]
-    fn arbitrary_text_never_panics_and_never_changes_the_document(text in ".{0,200}") {
-        if let Ok(doc) = open_text("fuzz-text", &text) {
-            assert_renders(&doc.session);
+    fn arbitrary_text_never_panics_and_what_loads_is_safe_to_play(text in ".{0,200}") {
+        if let Ok(session) = open_text("fuzz-text", &text) {
+            assert_renders(&session);
         }
     }
 
     #[test]
-    fn arbitrary_bytes_never_panic_and_never_change_the_document(
+    fn arbitrary_bytes_never_panic_and_what_loads_is_safe_to_play(
         bytes in prop::collection::vec(any::<u8>(), 0..200)
     ) {
         let path = temp("fuzz-bytes");
         std::fs::write(&path, &bytes).expect("write");
         let result = open(&path);
         let _ = std::fs::remove_file(&path);
-        if let Ok(doc) = result {
-            assert_renders(&doc.session);
+        if let Ok(session) = result {
+            assert_renders(&session);
         }
     }
 
@@ -918,9 +897,9 @@ proptest! {
         for (at, mutation) in &mutations {
             mutate(&mut file, *at, mutation);
         }
-        if let Ok(doc) = open_text("fuzz-mutated", &file.to_string()) {
-            prop_assert_eq!(aoto_file::validation::validate(&doc.session), Ok(()));
-            assert_renders(&doc.session);
+        if let Ok(session) = open_text("fuzz-mutated", &file.to_string()) {
+            prop_assert_eq!(aoto_file::validation::validate(&session), Ok(()));
+            assert_renders(&session);
         }
     }
 

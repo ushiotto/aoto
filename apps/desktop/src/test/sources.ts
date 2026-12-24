@@ -34,6 +34,12 @@ export function commandVariants(): string[] {
   return Array.from(generated.matchAll(/"type": "(\w+)"/gu), (match) => match[1] ?? "");
 }
 
+/** 生成された `Request` の op 名 (アプリに頼めることのすべて)。 */
+export function requestOps(): string[] {
+  const generated = readFileSync(join(SRC, "bindings/Request.ts"), "utf8");
+  return Array.from(generated.matchAll(/"op": "(\w+)"/gu), (match) => match[1] ?? "");
+}
+
 /** src/logic/ の、Command を組み立てている宣言。 */
 export interface CommandBuilder {
   path: string;
@@ -45,8 +51,9 @@ export interface CommandBuilder {
 
 const DECLARATION = /^(export )?(?:async )?(?:function|const) (\w+)/u;
 
-/** ファイルをトップレベルの宣言ごとに区切り、Command を組み立てているものを返す。 */
-function buildersIn({ path, text }: Source, variants: string[]): CommandBuilder[] {
+/** ファイルをトップレベルの宣言ごとに区切り、`tag: "<variant>"` を組み立てているものを返す。 */
+function buildersIn({ path, text }: Source, variants: string[], tag: "type" | "op"): CommandBuilder[] {
+  const built = new RegExp(`\\b${tag}: "(\\w+)"`, "gu");
   const builders: CommandBuilder[] = [];
   let current: CommandBuilder | null = null;
   for (const line of text.split("\n")) {
@@ -55,7 +62,7 @@ function buildersIn({ path, text }: Source, variants: string[]): CommandBuilder[
       current = { path, name: declaration[2] ?? "", exported: declaration[1] !== undefined, variants: [] };
       builders.push(current);
     }
-    for (const match of line.matchAll(/\btype: "(\w+)"/gu)) {
+    for (const match of line.matchAll(built)) {
       const variant = match[1] ?? "";
       if (current && variants.includes(variant)) current.variants.push(variant);
     }
@@ -65,7 +72,12 @@ function buildersIn({ path, text }: Source, variants: string[]): CommandBuilder[
 
 /** 手書きのコードの中で Command を組み立てている宣言すべて。 */
 export function commandBuilders(sources: Source[], variants: string[]): CommandBuilder[] {
-  return sources.flatMap((source) => buildersIn(source, variants));
+  return sources.flatMap((source) => buildersIn(source, variants, "type"));
+}
+
+/** 手書きのコードの中で Request (`{ op: "<名前>", ... }`) を組み立てている宣言すべて。 */
+export function requestBuilders(sources: Source[], ops: string[]): CommandBuilder[] {
+  return sources.flatMap((source) => buildersIn(source, ops, "op"));
 }
 
 /** その宣言が、ほかのファイルから名前で使われているか。export していない宣言は同じファイルの中で使われる。 */

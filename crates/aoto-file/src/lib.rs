@@ -10,10 +10,10 @@ pub mod migrations;
 mod unique;
 pub mod validation;
 
-use std::io::Read;
+use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 
-use aoto_core::{Command, CommandClass, CommandError, Generation, Revision, Session};
+use aoto_core::Session;
 
 pub use format::{FormatError, CURRENT_VERSION};
 pub use validation::{InvalidFile, MAX_FILE_BYTES};
@@ -123,6 +123,39 @@ fn sibling(path: &Path, suffix: &str) -> Result<PathBuf, FileError> {
     Ok(path.with_file_name(hidden))
 }
 
+/// 書きかけを置く名前を、いくつまで試すか。
+const TEMPORARY_ATTEMPTS: u32 = 1024;
+
+/// 書きかけを置く、`attempt` 番めの名前 (`path` と同じフォルダ。置き換えは同じフォルダの中でしかできない)。
+fn temporary_sibling(path: &Path, attempt: u32) -> Result<PathBuf, FileError> {
+    let pid = std::process::id();
+    if attempt == 0 {
+        sibling(path, &format!(".{pid}.tmp"))
+    } else {
+        sibling(path, &format!(".{pid}.{attempt}.tmp"))
+    }
+}
+
+/// 書きかけを置くファイルを、`path` の隣に新しく作る。すでにある名前は使わず、別の名前を試す。
+/// だから、返したファイルはこの呼び出しが作ったもので、ほかの誰のものでもない。
+fn create_temporary(path: &Path) -> Result<(PathBuf, std::fs::File), FileError> {
+    let mut taken = None;
+    for attempt in 0..TEMPORARY_ATTEMPTS {
+        let temporary = temporary_sibling(path, attempt)?;
+        match std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&temporary)
+        {
+            Ok(file) => return Ok((temporary, file)),
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => taken = Some(error),
+            Err(error) => return Err(FileError::io(path)(error)),
+        }
+    }
+    let error = taken.unwrap_or_else(|| std::io::ErrorKind::AlreadyExists.into());
+    Err(FileError::io(path)(error))
+}
+
 /// `path` を書き換える権利を、取れるまで待って取る。
 fn lock(path: &Path) -> Result<WriteLock, FileError> {
     let lock_path = sibling(path, ".lock")?;
@@ -138,8 +171,8 @@ fn lock(path: &Path) -> Result<WriteLock, FileError> {
 
 /// プロジェクトファイルを読み、`change` で書き換え、保存する。ファイルがなければ空のプロジェクトから始める。
 ///
-/// 保存されるのはプロジェクトと履歴だけ。`change` の中で再生のコマンド ([`CommandClass::Runtime`]) を実行しても、
-/// ファイルには何も残らない (CLI は、ファイルに対する再生のコマンドを、ここへ来る前に断る)。
+/// 保存されるのはプロジェクトと履歴だけ。`change` の中で再生のコマンド ([`aoto_core::CommandClass::Runtime`]) を実行しても、
+/// ファイルには何も残らない (`aoto_app::execute_on_file` は、ファイルに対する再生のコマンドを、ここへ来る前に断る)。
 ///
 /// 読む前から保存し終えるまで、ファイルを排他する。同じファイルを同時に書き換えようとした別の aoto は、
 /// こちらが保存し終えたあとの中身を読む。だから、同じ revision を前提にした書き換え
@@ -159,132 +192,35 @@ pub fn edit<T, E: From<FileError>>(
     Ok(value)
 }
 
-/// いまの版 ([`CURRENT_VERSION`]) で保存する。途中で失敗しても元のファイルを壊さないよう、隣に書いてから置き換える。
+/// いまの版 ([`CURRENT_VERSION`]) で保存する。途中で失敗しても元のファイルを壊さないよう、隣に新しく作ったファイルに書いてから置き換える。
 /// ほかの aoto が同じファイルを [`edit`] しているあいだは、それが終わるのを待つ。
 ///
 /// # Errors
 ///
 /// `path` がファイル名で終わっていないとき、書き込めないとき、[`load`] が読める大きさを超えるとき。
-/// 元のファイルはそのまま残る。
+/// 元のファイルも、ほかのファイルも、そのまま残る。失敗しても増えうるのは、排他のための `.<ファイル名>.lock` だけ。
 pub fn save(path: &Path, session: &Session) -> Result<(), FileError> {
     let _lock = lock(path)?;
     write(path, session)
 }
 
 /// 排他を取ったあとの保存。
+///
+/// この呼び出しが新しく作ったファイルに書き、それを `path` に置き換える。失敗したら、作ったファイルだけを消す。
+/// 書きかけを置く名前にすでにファイルがあっても、それには触らない (消さない、書かない、置き換えない)。
 fn write(path: &Path, session: &Session) -> Result<(), FileError> {
     let text = format::encode(session).map_err(FileError::Encode)?;
     // 開き直せないファイルは作らない。
     validation::check_size(text.len() as u64).map_err(FileError::invalid(path))?;
-    let temp = sibling(path, &format!(".{}.tmp", std::process::id()))?;
-    let result = std::fs::write(&temp, text).and_then(|()| std::fs::rename(&temp, path));
+    let (temporary, mut file) = create_temporary(path)?;
+    let result = file.write_all(text.as_bytes()).and_then(|()| {
+        drop(file);
+        std::fs::rename(&temporary, path)
+    });
     if result.is_err() {
-        let _ = std::fs::remove_file(&temp);
+        let _ = std::fs::remove_file(&temporary);
     }
     result.map_err(FileError::io(path))
-}
-
-/// アプリが開いている 1 つのプロジェクト。どのファイルか、保存していない変更があるかを覚えている。
-#[derive(Debug, Clone, PartialEq, Default)]
-pub struct Document {
-    pub session: Session,
-    /// いまのプロジェクトが、開いてから何番めの文書か。[`Document::reset`] と [`Document::open`] のたびに変わる。
-    /// エンジンには、プロジェクトと一緒にこれを渡す (`Engine::render`)。
-    generation: Generation,
-    /// 開いている (最後に保存した) ファイル。まだ保存していなければ `None`。
-    pub path: Option<PathBuf>,
-    /// 最後に保存・読み込みしてから、プロジェクトに変更があるか。再生 (起動・停止) では変わらない。
-    pub dirty: bool,
-}
-
-impl Document {
-    /// まだどのファイルにも結びついていないプロジェクト。
-    #[must_use]
-    pub fn unsaved(session: Session) -> Self {
-        Self {
-            session,
-            generation: Generation::FIRST,
-            path: None,
-            dirty: false,
-        }
-    }
-
-    /// いまのプロジェクトが、どの文書のものか。別のプロジェクトに替わる ([`Document::reset`]、[`Document::open`]) たびに変わる。
-    #[must_use]
-    pub fn generation(&self) -> Generation {
-        self.generation
-    }
-
-    /// コマンドを実行する。
-    ///
-    /// # Errors
-    ///
-    /// [`Session::dispatch`] が失敗したとき。その場合は何も変わらない。
-    pub fn dispatch(&mut self, command: &Command) -> Result<(), CommandError> {
-        self.dispatch_expecting(command, None)
-    }
-
-    /// コマンドを実行する。`expected_revision` があれば、いまの revision がそれと同じときだけ実行する。
-    ///
-    /// 編集は「保存していない変更」になる。再生のコマンドは、保存するものを変えないので、ならない。
-    ///
-    /// # Errors
-    ///
-    /// [`Session::dispatch_expecting`] が失敗したとき。その場合は何も変わらない。
-    pub fn dispatch_expecting(
-        &mut self,
-        command: &Command,
-        expected_revision: Option<Revision>,
-    ) -> Result<(), CommandError> {
-        self.session
-            .dispatch_expecting(command, expected_revision)?;
-        match command.class() {
-            CommandClass::Edit => self.dirty = true,
-            CommandClass::Runtime => {}
-        }
-        Ok(())
-    }
-
-    /// 空のプロジェクトにする。保存していない変更は捨てる。再生は止まり、世代が進む。
-    pub fn reset(&mut self) {
-        *self = Self {
-            generation: self.generation.next(),
-            ..Self::default()
-        };
-    }
-
-    /// ファイルを開く。再生の状態はファイルに入っていないので、開いた直後は何も鳴っていない
-    /// (前のプロジェクトで鳴っていたものも止まる)。世代が進む。
-    ///
-    /// # Errors
-    ///
-    /// [`load`] が失敗したとき。その場合は何も変わらない。
-    pub fn open(&mut self, path: &Path) -> Result<(), FileError> {
-        let session = load(path)?;
-        *self = Self {
-            session,
-            generation: self.generation.next(),
-            path: Some(path.to_owned()),
-            dirty: false,
-        };
-        Ok(())
-    }
-
-    /// 保存する。`path` がなければ、いま開いているファイルに上書きする。
-    ///
-    /// # Errors
-    ///
-    /// 保存先がまだ決まっていないとき、[`save`] が失敗したとき。
-    pub fn save(&mut self, path: Option<&Path>) -> Result<(), FileError> {
-        let path = path
-            .or(self.path.as_deref())
-            .ok_or(FileError::NoFileYet)?
-            .to_owned();
-        save(&path, &self.session)?;
-        self.path = Some(path);
-        self.dirty = false;
-        Ok(())
-    }
 }
 
 #[cfg(test)]
@@ -335,32 +271,69 @@ mod tests {
         assert_eq!(loaded.project(), &Project::demo());
     }
 
-    #[test]
-    fn a_document_is_a_new_generation_whenever_it_becomes_another_project() {
-        let path = temp("generation");
-        let mut doc = Document::unsaved(Session::demo());
-        let first = doc.generation();
-        doc.dispatch(&Command::TempoSet { bpm: 99.0 })
-            .expect("tempo");
-        doc.save(Some(&path)).expect("save");
-        assert_eq!(
-            doc.generation(),
-            first,
-            "編集と保存では、同じプロジェクトのまま"
-        );
-        assert!(doc.open(&temp("missing")).is_err());
-        assert_eq!(
-            doc.generation(),
-            first,
-            "開けなければ、同じプロジェクトのまま"
-        );
+    /// `dir` の下のファイルすべてと、その中身。
+    fn listing(dir: &Path) -> std::collections::BTreeMap<String, Vec<u8>> {
+        std::fs::read_dir(dir)
+            .expect("list")
+            .flatten()
+            .filter(|entry| entry.path().is_file())
+            .map(|entry| {
+                (
+                    entry.file_name().to_string_lossy().into_owned(),
+                    std::fs::read(entry.path()).expect("read"),
+                )
+            })
+            .collect()
+    }
 
-        doc.open(&path).expect("open");
-        let _ = std::fs::remove_file(&path);
-        let opened = doc.generation();
-        assert_ne!(opened, first);
-        doc.reset();
-        assert!(doc.generation() != opened && doc.generation() != first);
+    // 独立レビュー (#79): 書きかけを置く名前に別のファイルがあると、保存がその中身を消していた。
+    // その名前が保存済みの曲へのハードリンクだと、失敗した別名保存が曲を書き換えた。
+    #[test]
+    fn writing_never_touches_a_file_that_already_has_the_temporary_name() {
+        let dir = std::env::temp_dir().join(format!("aoto-file-collide-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("folder.aoto")).expect("dir");
+        let song = dir.join("song.aoto");
+        let first = format!(".song.aoto.{}.tmp", std::process::id());
+        assert_eq!(
+            temporary_sibling(&song, 0).expect("name"),
+            dir.join(&first),
+            "ほかのテスト (aoto-app/tests/execute.rs) も、最初に試す名前がこれだと決めて衝突を作っている"
+        );
+        std::fs::write(dir.join(&first), "someone else's").expect("occupy");
+
+        // 成功する保存も、`edit` も、その名前のファイルに触らない。書きかけも残さない。
+        save(&song, &Session::demo()).expect("save");
+        edit(&song, |session| -> Result<(), AnyError> {
+            session.dispatch(&Command::TempoSet { bpm: 120.0 })?;
+            Ok(())
+        })
+        .expect("edit");
+        let saved = std::fs::read(&song).expect("read");
+        let files = listing(&dir);
+        let expected = [
+            (".song.aoto.lock".to_owned(), Vec::new()),
+            (first.clone(), b"someone else's".to_vec()),
+            ("song.aoto".to_owned(), saved.clone()),
+        ];
+        assert_eq!(files, expected.into());
+
+        // 失敗する保存 (保存先がフォルダ) も同じ。その名前が曲へのハードリンクでも、曲は変わらない。
+        let folder = dir.join("folder.aoto");
+        let link = temporary_sibling(&folder, 0).expect("name");
+        std::fs::hard_link(&song, &link).expect("hard link");
+        let mut files = listing(&dir);
+        let mut changed = load(&song).expect("load");
+        changed
+            .dispatch(&Command::TempoSet { bpm: 145.0 })
+            .expect("tempo");
+        save(&folder, &changed).expect_err("a folder");
+        assert_eq!(std::fs::read(&song).expect("read"), saved);
+        assert_eq!(std::fs::read(&link).expect("read"), saved);
+        // 増えてよいのは、排他のためのファイルだけ。
+        files.insert(".folder.aoto.lock".to_owned(), Vec::new());
+        assert_eq!(listing(&dir), files);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
@@ -444,99 +417,6 @@ mod tests {
         assert_eq!(
             load_or_default(&temp("missing")).expect("no file"),
             Session::default()
-        );
-    }
-
-    #[test]
-    fn a_document_tracks_its_file_and_unsaved_changes() {
-        let path = temp("document");
-        let other = temp("document-copy");
-        let mut doc = Document::unsaved(Session::demo());
-        assert!(doc.save(None).is_err(), "no file yet");
-        assert!(!doc.dirty);
-
-        // 起動は、保存するものを変えない。
-        doc.dispatch(&Command::SceneLaunch { scene: 3.into() })
-            .expect("launch");
-        assert!(!doc.dirty);
-        doc.dispatch(&Command::TrackSetGain {
-            track: 1.into(),
-            db: -3.0,
-        })
-        .expect("gain");
-        assert!(doc.dirty);
-        assert!(doc
-            .dispatch(&Command::TrackRemove { track: 99.into() })
-            .is_err());
-        doc.save(Some(&path)).expect("save as");
-        assert_eq!(
-            (doc.path.as_deref(), doc.dirty),
-            (Some(path.as_path()), false)
-        );
-        // 失敗した編集は、保存していない変更にならない。
-        assert!(doc
-            .dispatch(&Command::TrackRemove { track: 99.into() })
-            .is_err());
-        assert!(!doc.dirty);
-
-        // 2 回目からは場所を言わなくても同じファイルに保存される。
-        doc.dispatch(&Command::TempoSet { bpm: 99.0 })
-            .expect("tempo");
-        doc.save(None).expect("save");
-        doc.save(Some(&other)).expect("save a copy");
-        assert_eq!(doc.path.as_deref(), Some(other.as_path()));
-
-        let mut opened = Document::default();
-        opened.open(&path).expect("open");
-        let _ = std::fs::remove_file(&path);
-        let _ = std::fs::remove_file(&other);
-        assert_eq!(opened.session.project().tempo, 99.0);
-        assert!(!opened.dirty);
-        // 保存したときは鳴っていたが、開いた直後は止まっている。Undo 履歴は残る (起動は履歴に入らない)。
-        assert_ne!(doc.session.runtime().playing(), []);
-        assert_eq!(opened.session.runtime().playing(), []);
-        assert_eq!(opened.session.undo_depth(), 2);
-    }
-
-    #[test]
-    fn opening_or_resetting_stops_what_the_previous_project_was_playing() {
-        let path = temp("stops");
-        save(&path, &Session::demo()).expect("save");
-        let playing = || {
-            let mut doc = Document::unsaved(Session::demo());
-            doc.dispatch(&Command::SceneLaunch { scene: 3.into() })
-                .expect("launch");
-            assert_ne!(doc.session.runtime().playing(), []);
-            doc
-        };
-        let mut opened = playing();
-        let before = opened.generation();
-        opened.open(&path).expect("open");
-        let _ = std::fs::remove_file(&path);
-        assert_eq!(opened.session.runtime(), &aoto_core::Runtime::default());
-        assert_ne!(opened.generation(), before);
-
-        let mut reset = playing();
-        reset.reset();
-        assert_eq!(reset.session.runtime(), &aoto_core::Runtime::default());
-        assert_ne!(reset.generation(), before);
-    }
-
-    #[test]
-    fn a_failed_open_changes_nothing_and_reset_forgets_the_file() {
-        let path = temp("reset");
-        let mut doc = Document::unsaved(Session::demo());
-        doc.save(Some(&path)).expect("save");
-        doc.dispatch(&Command::TempoSet { bpm: 99.0 })
-            .expect("tempo");
-        let before = doc.clone();
-        assert!(doc.open(&temp("missing")).is_err());
-        assert_eq!(doc, before);
-        doc.reset();
-        let _ = std::fs::remove_file(&path);
-        assert_eq!(
-            (&doc.session, &doc.path, doc.dirty),
-            (&Session::default(), &None, false)
         );
     }
 }

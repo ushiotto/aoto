@@ -3,7 +3,7 @@
 エレクトロニック向けの DAW。macOS 専用。歪んだ音・割れた音を作ることを止めない (0 dB を超えても勝手に抑えない)。
 
 GUI (Tauri 2 + React) と CLI (`aoto`) があり、**GUI でできる操作はすべて CLI でもできる**。
-どちらも同じ `Command` を同じ入口 (`Session::dispatch`) に渡すだけなので、人が画面で触っても、
+どちらも同じ依頼を同じ入口 (`aoto_app::App::execute`。プロジェクトの中身は、その中の `Session::dispatch(Command)`) に渡すだけなので、人が画面で触っても、
 スクリプトや AI エージェントがコマンドで触っても、同じ結果になる。
 
 ## いまできること
@@ -84,7 +84,7 @@ aoto --live save song.aoto
 
 ```
 apps/desktop (React)  ──┐
-                        ├─▶ Command ─▶ Session::dispatch ─▶ Project ─▶ Engine::render ─▶ 音
+                        ├─▶ Request ─▶ App::execute ─▶ Session::dispatch(Command) ─▶ Project ─▶ Engine::render ─▶ 音
 aoto (CLI)  ────────────┘
 ```
 
@@ -93,7 +93,8 @@ aoto (CLI)  ────────────┘
 | `crates/aoto-core` | プロジェクトの状態、`Command`、Undo/Redo。I/O も UI も持たない |
 | `crates/aoto-engine` | 音声エンジン。`Engine::render` がプロジェクトから音を作る |
 | `crates/aoto-file` | プロジェクトファイル (`.aoto`) の読み書き |
-| `crates/aoto-ipc` | 起動中のアプリと CLI をつなぐ Unix ソケット |
+| `crates/aoto-ipc` | 起動中のアプリと CLI をつなぐ Unix ソケット、依頼の型 (`Request`) |
+| `crates/aoto-app` | 開いている文書と、状態を変える唯一の入口 (`App::execute`) |
 | `crates/aoto-cli` | `aoto` コマンド |
 | `apps/desktop` | GUI (React)。`src-tauri` が Tauri 側 |
 | `crates/aoto-harness` | リポジトリ全体の決まりを検査するテスト (層の依存関係、音の回帰) |

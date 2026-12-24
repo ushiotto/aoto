@@ -9,9 +9,9 @@ publish.workspace = true
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
+aoto-app.workspace = true
 aoto-core.workspace = true
 aoto-engine.workspace = true
-aoto-file.workspace = true
 aoto-ipc.workspace = true
 arc-swap = "1"
 cpal = "0.18"
