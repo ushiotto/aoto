@@ -4,7 +4,7 @@
 
 決まりごとは、守られる確かさの順に 4 段ある。**上の段で守れるものを、下の段に書かない。**
 
-1. **API の形** — 間違った使い方が書けない。例: `Session` のプロジェクトは読めるだけで、変えるには `dispatch` しかない。
+1. **API の形** — 間違った使い方が書けない。例: `App` の文書も `Session` のプロジェクトも読めるだけで、変えるには `App::execute` しかない。
 2. **lint と型** — 書けるが、コンパイルや clippy が通らない。例: `unwrap` 禁止、`aoto-core` で `std::fs` 禁止。
 3. **テストと検証** — 通るが、実行すると落ちる。例: 性質テスト、音の指紋、層の検査。
 4. **文章** — 読んだ人が守る。CLAUDE.md。最後の手段。
@@ -44,7 +44,16 @@ CI (`.github/workflows/ci.yml`) は同じスクリプトをジョブごとに呼
 
 | 決まり | 守らせているもの | 段 |
 | --- | --- | --- |
-| 状態を変える経路は `Session::dispatch(Command)` だけ | `Session` のプロジェクトは非公開で、読み取りの `project()` しかない | 1 |
+| 状態を変える経路は `aoto_app::App::execute(Request)` だけ | `App` の `Document` は `&` でしか見えず、変える関数は `aoto-app` の中からしか呼べない (`aoto-app/src/lib.rs` の `compile_fail`)。`aoto-cli` と `aoto-desktop` は `aoto-file` に依存できない (`layering.rs`) | 1 / 3 |
+| プロジェクトと再生を変える経路は、その中の `Session::dispatch(Command)` だけ | `Session` のプロジェクトは非公開で、読み取りの `project()` しかない | 1 |
+| `Request` の variant はすべて、分類され、実行され、CLI での書き方を持つ | `Request::class`・`App::execute`・`aoto-cli/src/parity.rs` の `arguments` の `match` に「それ以外」の腕がない | 2 |
+| 失敗した依頼は何も変えない (プロジェクト、再生、未保存の印、ファイルの場所、世代、revision、ディスクのファイル。増えてよいのは、排他した場所の lock ファイルだけ)。成功した依頼は、分類が許すものだけを変える | `aoto-app/tests/execute.rs` の `a_failed_request_changes_nothing_and_a_successful_one_only_what_its_class_may` (読めないファイル・書けない場所・書きかけの名前にもとからあるファイルを含む)、ファイルモードは `on_a_file_a_failed_request_changes_nothing_and_an_edit_writes_only_that_file` | 3 |
+| 保存は、書きかけを置く名前にもとからあるファイルに触らない | `aoto-file` の `writing_never_touches_a_file_that_already_has_the_temporary_name`、`aoto-app/tests/execute.rs` の `a_failed_save_as_never_writes_through_a_file_that_has_the_temporary_name` | 3 |
+| 音を鳴らす側に渡るのは、鳴らすものが変わりうる依頼が通ったときに、ちょうど 1 度。渡すかどうかは variant ごとに選ぶ | `aoto-app` の `reaches_the_sound` (「それ以外」の腕がない `match`)、`aoto-app/tests/execute.rs` の `the_sound_hears_every_successful_change_exactly_once_and_nothing_else` | 2 |
+| 音声スレッドには、鳴らすものが変わりうる依頼のたびに、変わったあとの文書がちょうど 1 度渡る | 同上、`apps/desktop/src-tauri/src/tests.rs` | 3 |
+| `Request` の variant はすべて性質テストの対象 | `aoto-ipc/tests/strategies.rs` の `the_strategies_generate_every_request_in_every_class` | 3 |
+| どの依頼も CLI から実行できる: CLI が読むと元の依頼に戻り、`--live` は `App::execute` と同じ結果、ファイルモードは `--live` と同じ結果 (再生と文書の操作は、何も変えずに断る) | `aoto-cli/src/parity.rs` の `every_variant_runs_at_least_once_from_the_cli_with_the_same_bytes_on_disk` (どの variant も 1 度は通る決まった表) と `every_request_runs_from_the_cli_like_the_executor_and_file_mode_agrees_with_the_running_app` (ランダムな並び)。どちらも、依頼 1 つごとにディスクの中身をバイトで比べる | 3 |
+| `Command` と `Request` はすべて、画面から実行できるか `src/cliOnly.ts` に理由つきで載っている | `apps/desktop/src/test/parity.test.ts` | 3 |
 | 新しい操作は CLI にも現れる | CLI のサブコマンドは `Command` を flatten したもの | 1 |
 | `unsafe` 禁止 | `unsafe_code = "forbid"` | 2 |
 | `unwrap` / `expect` / `panic!` / 添字アクセス / `todo!` / `dbg!` / `println!` 禁止 (テストは除く) | `[workspace.lints.clippy]` | 2 |
@@ -137,6 +146,15 @@ CI (`.github/workflows/ci.yml`) は同じスクリプトをジョブごとに呼
 - テストのコードでは `unwrap` / `expect` / `panic!` / 添字が使える (`clippy.toml`)。
   `tests/*.rs` は先頭に `#![cfg(test)]` を書くと、ファイル全体がテストとして扱われる。
 
+## 操作を足す
+
+状態を変える操作は、どれも `Request` 1 つで表す。足す場所は 1 つだけで、どちらに足すかは、何を変えるかで決まる。
+
+| 変えるもの | 足す場所 | 例 |
+| --- | --- | --- |
+| プロジェクトの中身 (保存され、Undo できる) か、再生の状態 | `Command` の variant (`crates/aoto-core/src/command.rs`)。次の節 | トラックのパン、クリップの起動 |
+| 文書そのもの (どのファイルか、保存) や、プロジェクトに入らない設定 | `Request` の variant (`crates/aoto-ipc/src/lib.rs`)。その次の節 | 別名で保存、最近使ったファイル |
+
 ## Command を足す
 
 例: トラックのパンを設定する `TrackSetPan`。
@@ -158,12 +176,41 @@ CI (`.github/workflows/ci.yml`) は同じスクリプトをジョブごとに呼
    効果を確かめるテストを `crates/aoto-engine/tests/render.rs` に、指紋を取るプロジェクトを
    `crates/aoto-harness/tests/golden_audio.rs` の `cases()` に足し、`scripts/update-golden.sh` を実行する。
 6. **型** — `scripts/gen-types.sh` を実行し、`apps/desktop/src/bindings/` の差分をコミットする。
-7. **画面** — `apps/desktop` に操作を足す。フロントエンドは `dispatch` に `Command` を渡すだけ。
-8. **確かめる** — `scripts/check.sh`。CLI には何もしなくても現れている:
+7. **CLI の書き方** — CLI には何もしなくても現れている。`crates/aoto-cli/src/parity.rs` の `command_arguments` に、
+   その書き方 (引数の順) を 1 行足し (足さないとコンパイルが通らない)、`table` に、そのコマンドが通る行を足す
+   (足さないと `every_variant_runs_at_least_once_from_the_cli_with_the_same_bytes_on_disk` が落ちる)。
+   これで、ファイルモードと `--live` が同じ結果になり、ディスクに同じ中身を書くことが検査される。
+8. **画面** — `apps/desktop` に操作を足す。フロントエンドは `dispatch` に `Command` を渡すだけ。
+   画面の下に出る行は `src/logic/cli.ts` の `POSITIONALS` と `cli.test.ts` の例に足す
+   (足すまで、型検査と `every_line_the_gui_shows_reproduces_its_request` が落ちる)。
+   まだ画面に出さないなら、`src/cliOnly.ts` に理由つきで載せる (どちらもしないと `parity.test.ts` が落ちる)。
+9. **確かめる** — `scripts/check.sh`。
 
    ```sh
    cargo run -p aoto-cli -- track-set-pan --help
    ```
+
+## Command ではない操作 (文書・設定) を足す
+
+例: いまの文書を閉じずに写しを書き出す `Request::Export { path }`。
+
+1. **依頼** — `crates/aoto-ipc/src/lib.rs` の `Request` に variant を足し、`Request::class` で分類を選ぶ (選ばないとコンパイルが通らない)。
+   アプリと CLI が交わす JSON の形が変わるので、`PROTOCOL_VERSION` を上げて `scripts/update-protocol.sh` (上げ忘れると `tests/protocol.rs` が落ちる)。
+2. **実行** — `crates/aoto-app/src/lib.rs` の `App::execute` に腕を足し、`reaches_the_sound` で、通ったあと音を鳴らす側へ渡すかを選ぶ
+   (どちらも、足さないとコンパイルが通らない)。
+   `Document` を変える関数は `crates/aoto-app/src/document.rs` に `pub(crate)` で書く。失敗するなら、何も変える前に返す。
+   ファイルモードで意味があるか (なければ断る) は `execute_on_file` が分類で決める。
+3. **性質テスト** — `crates/aoto-ipc/src/strategies.rs` の `any_request` に、通るものと通らないものの両方を作る行を足す
+   (足さないと `the_strategies_generate_every_request_in_every_class` が落ちる)。
+   `crates/aoto-app/tests/execute.rs` の性質テストの `match` に、成功したときに変わってよいものを書く (書かないとコンパイルが通らない)。
+4. **CLI** — `crates/aoto-cli/src/main.rs` の `Action` にサブコマンドを足し、`request` で依頼にする。
+   `crates/aoto-cli/src/parity.rs` の `table` に、その依頼が通る行を足す (足さないと `every_variant_runs_at_least_once_from_the_cli_with_the_same_bytes_on_disk` が落ちる)。
+   `crates/aoto-cli/src/parity.rs` の `arguments` に、その書き方を足す (足さないとコンパイルが通らない)。
+5. **型** — `scripts/gen-types.sh`。
+6. **画面** — `src/logic/` に依頼を返す関数を書き、フックから `src/api.ts` に渡す。画面の下に出る行は `src/logic/cli.ts` の `requestToCli`
+   (足さないと型検査が落ちる) と `cli.test.ts` の例に足す。まだ画面に出さないなら、`src/cliOnly.ts` の `cliOnlyRequests` に理由つきで載せる
+   (どちらもしないと `parity.test.ts` が落ちる)。
+7. **確かめる** — `scripts/check.sh`。
 
 ## 音を確かめる
 

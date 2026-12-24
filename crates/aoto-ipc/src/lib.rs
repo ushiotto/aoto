@@ -11,19 +11,26 @@
 //! ハンドラーを呼ぶのは 1 本のスレッドだけで、リクエストは届いた順に 1 つずつ渡る。
 
 mod server;
+#[cfg(feature = "proptest")]
+pub mod strategies;
 
 use std::io::{self, BufRead, BufReader, Write};
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use aoto_core::{Command, Project, ProjectView, Revision, Runtime};
+use aoto_core::{Command, CommandClass, Project, ProjectView, Revision, Runtime};
 use serde::{Deserialize, Serialize};
 
 pub use server::{serve, serve_with, Server};
 
 const CLIENT_TIMEOUT: Duration = Duration::from_secs(5);
 
+/// アプリに頼めることのすべて。画面も CLI も、これを `aoto_app::App::execute` に渡す。
+///
+/// 状態を変える操作を足すときは、プロジェクトの中身か再生なら [`Command`] に、
+/// 文書そのもの (どのファイルか、保存) や設定なら、ここに variant を足す。
+/// 足した variant は [`Request::class`] で分類を選ぶまでコンパイルできない。
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
 #[serde(tag = "op", rename_all = "snake_case")]
@@ -45,6 +52,34 @@ pub enum Request {
     Open { path: PathBuf },
     /// プロジェクトファイルに保存する。`path` がなければ、いま開いているファイルに上書きする
     Save { path: Option<PathBuf> },
+}
+
+/// [`Request`] が何を変えるか。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RequestClass {
+    /// 読むだけ。何も変えない。
+    Read,
+    /// プロジェクト (編集) か再生の状態を変える [`Command`]。
+    Command(CommandClass),
+    /// 文書そのものの操作 (新規・開く・保存)。プロジェクトファイルに対しては実行できず、起動中のアプリが要る。
+    Document,
+}
+
+impl Request {
+    /// この依頼の分類。
+    #[must_use]
+    #[deny(
+        clippy::wildcard_enum_match_arm,
+        clippy::match_wildcard_for_single_variants,
+        reason = "variant を足したら、ここで分類を選ぶ (「それ以外」の腕を書かない)"
+    )]
+    pub fn class(&self) -> RequestClass {
+        match self {
+            Self::Show => RequestClass::Read,
+            Self::Dispatch { command, .. } => RequestClass::Command(command.class()),
+            Self::New | Self::Open { .. } | Self::Save { .. } => RequestClass::Document,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

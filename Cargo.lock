@@ -120,6 +120,17 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "2cb931c189b85683d69a5cfad41d4d418671e1ac413dd209f3f2fc31e3cfd902"
 
 [[package]]
+name = "aoto-app"
+version = "0.1.0"
+dependencies = [
+ "aoto-core",
+ "aoto-file",
+ "aoto-ipc",
+ "proptest",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "aoto-audiofile"
 version = "0.1.0"
 dependencies = [
@@ -132,12 +143,14 @@ dependencies = [
 name = "aoto-cli"
 version = "0.1.0"
 dependencies = [
+ "aoto-app",
  "aoto-audiofile",
  "aoto-core",
  "aoto-engine",
  "aoto-file",
  "aoto-ipc",
  "clap",
+ "proptest",
  "serde_json",
  "thiserror 2.0.21",
 ]
@@ -159,9 +172,9 @@ dependencies = [
 name = "aoto-desktop"
 version = "0.1.0"
 dependencies = [
+ "aoto-app",
  "aoto-core",
  "aoto-engine",
- "aoto-file",
  "aoto-ipc",
  "arc-swap",
  "cpal",
@@ -199,10 +212,12 @@ dependencies = [
 name = "aoto-harness"
 version = "0.1.0"
 dependencies = [
+ "aoto-app",
  "aoto-audiofile",
  "aoto-core",
  "aoto-engine",
  "aoto-file",
+ "aoto-ipc",
  "proptest",
  "serde",
  "serde_json",
@@ -213,6 +228,7 @@ name = "aoto-ipc"
 version = "0.1.0"
 dependencies = [
  "aoto-core",
+ "aoto-ipc",
  "proptest",
  "serde",
  "serde_json",

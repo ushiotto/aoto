@@ -2,4 +2,11 @@
 import type { Command } from "./Command";
 import type { Revision } from "./Revision";
 
+/**
+ * アプリに頼めることのすべて。画面も CLI も、これを `aoto_app::App::execute` に渡す。
+ *
+ * 状態を変える操作を足すときは、プロジェクトの中身か再生なら [`Command`] に、
+ * 文書そのもの (どのファイルか、保存) や設定なら、ここに variant を足す。
+ * 足した variant は [`Request::class`] で分類を選ぶまでコンパイルできない。
+ */
 export type Request = { "op": "show" } | { "op": "dispatch", command: Command, expected_revision?: Revision, } | { "op": "new" } | { "op": "open", path: string, } | { "op": "save", path: string | null, };

@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 
 use aoto_core::{Command, Instrument, Project, Session};
 use aoto_file::format::{decode, encode, migrate, FORMAT};
-use aoto_file::{Document, CURRENT_VERSION};
+use aoto_file::CURRENT_VERSION;
 use serde_json::{json, Value};
 
 /// 見本 1 つ。ファイル名は `v<版>-<名前>.aoto`。
@@ -467,12 +467,7 @@ fn a_file_from_a_newer_aoto_is_refused_and_left_alone() {
     let path = temp("newer");
     std::fs::write(&path, &text).expect("write");
 
-    let mut doc = Document::unsaved(Session::demo());
-    doc.dispatch(&Command::TempoSet { bpm: 99.0 })
-        .expect("tempo");
-    let before = doc.clone();
-    let error = doc.open(&path).expect_err("newer").to_string();
-    assert_eq!(doc, before);
+    let error = aoto_file::load(&path).expect_err("newer").to_string();
     // CLI のファイルモードが通る入口も同じ。ここで断るので、古い aoto が上書きすることはない。
     assert!(aoto_file::load_or_default(&path).is_err());
     let after = std::fs::read_to_string(&path).expect("read");

@@ -8,6 +8,8 @@ publish.workspace = true
 [features]
 # TypeScript の型を生成する (scripts/gen-types.sh)。
 ts = ["dep:ts-rs", "aoto-core/ts"]
+# テスト用の依頼の生成器 (`strategies`)。
+proptest = ["dep:proptest", "aoto-core/proptest"]
 
 [dependencies]
 aoto-core.workspace = true
@@ -15,8 +17,10 @@ serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
 ts-rs = { version = "12.0.1", optional = true }
+proptest = { version = "1", optional = true }
 
 [dev-dependencies]
+aoto-ipc = { path = ".", features = ["proptest"] }
 proptest = "1"
 
 [lints]

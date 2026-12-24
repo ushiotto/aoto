@@ -1,0 +1,20 @@
+[package]
+name = "aoto-app"
+description = "アプリケーション層。開いている文書を持ち、状態を変える依頼をすべて App::execute で受ける。"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+aoto-core.workspace = true
+aoto-file.workspace = true
+aoto-ipc.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+aoto-ipc = { workspace = true, features = ["proptest"] }
+proptest = "1"
+
+[lints]
+workspace = true

@@ -1,0 +1,278 @@
+//! アプリケーション層。開いている文書 ([`Document`]) を持ち、状態を変える依頼をすべて 1 つの入口で受ける。
+//!
+//! ```text
+//! 画面 (Tauri) ───────────────┐
+//! aoto --live (IPC) ──────────┼─▶ App::execute(Request) ─▶ Document ─▶ Session::dispatch(Command)
+//! aoto (ファイル) ─ execute_on_file ─┘                          └─▶ 音声スレッドへ渡す (publish)
+//! ```
+//!
+//! - 依頼の型は [`aoto_ipc::Request`] そのもの。アプリと CLI が交わす型と、実行の入口が受ける型を分けない
+//!   (2 つの enum を手でそろえ続けることになるため)。
+//! - [`App::execute`] が失敗したら、何も変わらない (プロジェクト、再生、未保存の印、ファイルの場所、世代、ディスクのファイル)。
+//!   ディスクについての例外は 1 つだけ: 保存しようとした場所の隣に、排他のための `.<ファイル名>.lock` が新しくできることがある
+//!   (消さない決まり。[`aoto_file::save`])。ほかのファイルは、書きかけを置く名前にもとからあったものも含めて、変わらない。
+//! - 成功して、鳴らすものが変わりうる依頼のあとは、`App::new` に渡した `publish` が必ず 1 度呼ばれる
+//!   (音声スレッドへの受け渡しは、ここ 1 か所)。渡すかどうかは、依頼の variant ごとに `reaches_the_sound` が決める。
+//! - ファイルは読み書きするが、スレッド・ロック・音声デバイス・ウィンドウは持たない。
+//!
+//! # 外からは変えられない
+//!
+//! [`App`] が見せる [`Document`] は読めるだけ。中の `Session` も `&` でしか届かないので、
+//! `execute` を通らずにコマンドを実行する書き方は、どれもコンパイルできない。
+//!
+//! ```compile_fail,E0596
+//! let app = aoto_app::App::new(aoto_core::Session::demo(), |_| {});
+//! app.document().session().dispatch(&aoto_core::Command::Undo);
+//! ```
+//!
+//! ```compile_fail,E0594
+//! let app = aoto_app::App::new(aoto_core::Session::demo(), |_| {});
+//! app.document().session().project().tempo = 1.0;
+//! ```
+//!
+//! ```compile_fail,E0616
+//! let mut app = aoto_app::App::new(aoto_core::Session::demo(), |_| {});
+//! app.document.session.dispatch(&aoto_core::Command::Undo);
+//! ```
+//!
+//! ```compile_fail,E0599
+//! let mut app = aoto_app::App::new(aoto_core::Session::demo(), |_| {});
+//! app.document_mut();
+//! ```
+//!
+//! `Document` を作る関数は、このクレートの外からは呼べない。外で手に入る自分の `Document` は、
+//! `App` が持っているものの写し (`clone`) だけ。
+//!
+//! ```compile_fail,E0624
+//! aoto_app::Document::unsaved(aoto_core::Session::demo());
+//! ```
+//!
+//! ```compile_fail,E0599
+//! aoto_app::Document::default();
+//! ```
+//!
+//! その写しも、外からは変えられない: 項目は非公開で、変える関数は呼べない
+//! (写しを変えても `App` は変わらないが、変えた写しを「いまの文書」として扱う書き方を作らせない)。
+//!
+//! ```compile_fail,E0616
+//! let app = aoto_app::App::new(aoto_core::Session::demo(), |_| {});
+//! let mut document = app.document().clone();
+//! document.session.dispatch(&aoto_core::Command::Undo);
+//! ```
+//!
+//! ```compile_fail,E0616
+//! let app = aoto_app::App::new(aoto_core::Session::demo(), |_| {});
+//! let mut document = app.document().clone();
+//! document.dirty = true;
+//! ```
+//!
+//! ```compile_fail,E0624
+//! let app = aoto_app::App::new(aoto_core::Session::demo(), |_| {});
+//! let mut document = app.document().clone();
+//! document.dispatch_expecting(&aoto_core::Command::Undo, None);
+//! ```
+//!
+//! ```compile_fail,E0624
+//! let app = aoto_app::App::new(aoto_core::Session::demo(), |_| {});
+//! let mut document = app.document().clone();
+//! document.reset();
+//! ```
+//!
+//! ```compile_fail,E0624
+//! let app = aoto_app::App::new(aoto_core::Session::demo(), |_| {});
+//! let mut document = app.document().clone();
+//! document.open(std::path::Path::new("song.aoto"));
+//! ```
+//!
+//! ```compile_fail,E0624
+//! let app = aoto_app::App::new(aoto_core::Session::demo(), |_| {});
+//! let mut document = app.document().clone();
+//! document.save(None);
+//! ```
+//!
+//! `execute` が返す [`View`] は写し。書き換えても、アプリの状態は変わらない。
+//!
+//! ```
+//! use aoto_ipc::Request;
+//!
+//! let mut app = aoto_app::App::new(aoto_core::Session::demo(), |_| {});
+//! let mut view = app.execute(&Request::Show).expect("show");
+//! view.project.tempo = 1.0;
+//! view.dirty = true;
+//! assert_eq!(app.document().session().project(), &aoto_core::Project::demo());
+//! assert!(!app.document().dirty());
+//! ```
+
+mod document;
+
+use std::path::Path;
+
+use aoto_core::{CommandClass, CommandError, ProjectView, Session};
+use aoto_file::FileError;
+use aoto_ipc::{Answer, Failure, Request, RequestClass, Response, View};
+
+pub use document::Document;
+
+/// 依頼が通らなかった理由。
+#[derive(Debug, thiserror::Error)]
+pub enum Error {
+    #[error(transparent)]
+    Command(#[from] CommandError),
+    #[error(transparent)]
+    File(#[from] FileError),
+    /// 再生のコマンドを、プロジェクトファイルに対して実行しようとした ([`execute_on_file`])。
+    #[error("a project file does not store what is playing: playback needs the running app")]
+    PlaybackNeedsApp,
+    /// 新規・開く・保存を、プロジェクトファイルに対して実行しようとした ([`execute_on_file`])。
+    #[error("new / open / save act on the running app, not on a project file")]
+    DocumentNeedsApp,
+}
+
+/// 開いている文書と、それを変える 1 つの入口。
+pub struct App {
+    document: Document,
+    /// 鳴らすものが変わりうる依頼が通るたびに、変わったあとの文書を受け取る。
+    publish: Box<dyn FnMut(&Document) + Send>,
+}
+
+impl App {
+    /// `session` を、まだ保存していない文書として開いた状態から始める。
+    ///
+    /// `publish` は、音を鳴らす側へいまの状態を渡すためのもの。ここで 1 度 (最初の状態)、そのあとは
+    /// プロジェクト・再生の状態・世代のどれかが変わりうる依頼が通るたびに、ちょうど 1 度呼ばれる
+    /// (失敗した依頼、読むだけの依頼、保存では呼ばれない)。渡す先がなければ `|_| {}`。
+    ///
+    /// `publish` は [`App::execute`] の中から、`App` を `&mut` で借りたまま呼ばれる
+    /// (アプリ本体では、`App` を入れた `Mutex` を持ったまま)。だから、`publish` の中では:
+    ///
+    /// - **`App` に戻らない。** 同じ `App` の `execute` や `document` を呼ぶ (その `Mutex` を取る) と、自分を待って止まる。
+    /// - **待たない。** ファイル・通信・ほかのロックを待つあいだ、画面と CLI からの依頼がすべて止まる。
+    ///
+    /// 受け取った文書から要るものを写して、待たずに置ける場所 (`ArcSwap` など) に置くだけにする。
+    #[must_use]
+    pub fn new(session: Session, publish: impl FnMut(&Document) + Send + 'static) -> Self {
+        Self::opening(Document::unsaved(session), publish)
+    }
+
+    fn opening(document: Document, publish: impl FnMut(&Document) + Send + 'static) -> Self {
+        let mut app = Self {
+            document,
+            publish: Box::new(publish),
+        };
+        (app.publish)(&app.document);
+        app
+    }
+
+    /// いまの文書 (読むだけ)。
+    #[must_use]
+    pub fn document(&self) -> &Document {
+        &self.document
+    }
+
+    /// 画面が描くのに必要なものの写し。
+    #[must_use]
+    pub fn view(&self) -> View {
+        let session = self.document.session();
+        View {
+            project: session.project().clone(),
+            revision: session.revision(),
+            runtime: session.runtime().clone(),
+            path: self
+                .document
+                .path()
+                .map(|path| path.to_string_lossy().into_owned()),
+            dirty: self.document.dirty(),
+        }
+    }
+
+    /// 依頼を実行し、そのあとの状態を返す。画面からも CLI からも、状態を変える操作はすべてここを通る。
+    ///
+    /// # Errors
+    ///
+    /// コマンドが通らないとき ([`Error::Command`])、ファイルが読めない・書けないとき ([`Error::File`])。
+    /// その場合、何も変わらず、`publish` も呼ばれない。
+    pub fn execute(&mut self, request: &Request) -> Result<View, Error> {
+        match request {
+            Request::Show => {}
+            Request::Dispatch {
+                command,
+                expected_revision,
+            } => self
+                .document
+                .dispatch_expecting(command, *expected_revision)?,
+            Request::New => self.document.reset(),
+            Request::Open { path } => self.document.open(path)?,
+            Request::Save { path } => self.document.save(path.as_deref())?,
+        }
+        // ここへ来るのは、依頼が通ったときだけ。
+        if reaches_the_sound(request) {
+            (self.publish)(&self.document);
+        }
+        Ok(self.view())
+    }
+}
+
+/// 通った依頼のあと、音を鳴らす側へいまの文書を渡すか。
+///
+/// 渡すのは、プロジェクト・再生の状態・世代のどれかが変わりうる依頼。迷ったら渡す
+/// (渡しすぎは同じものをもう 1 度渡すだけだが、渡し忘れると、画面と違うものが鳴る)。
+#[deny(
+    clippy::wildcard_enum_match_arm,
+    clippy::match_wildcard_for_single_variants,
+    reason = "Request に variant を足したら、音を鳴らす側へ渡すかどうかをここで選ぶ (「それ以外」の腕を書かない)"
+)]
+fn reaches_the_sound(request: &Request) -> bool {
+    match request {
+        // 読むだけ。保存も、鳴らすものを変えない。
+        Request::Show | Request::Save { .. } => false,
+        // 編集・Undo・Redo はプロジェクトを、再生のコマンドは再生の状態を変える。
+        // 新規と開くは、別のプロジェクトに替わり、再生が止まり、世代が進む。
+        Request::Dispatch { .. } | Request::New | Request::Open { .. } => true,
+    }
+}
+
+/// プロジェクトファイル `path` に対して、依頼を 1 つ実行する (CLI のファイルモード)。
+/// ファイルがなければ、空のプロジェクトから始める。
+///
+/// 読むだけの依頼はファイルを変えない。編集は、読んで・[`App::execute`] で実行して・保存する。
+/// そのあいだファイルを排他するので、同時に動いた別の aoto の変更を消さない ([`aoto_file::edit`])。
+///
+/// # Errors
+///
+/// [`App::execute`] が失敗したとき、ファイルが読めない・書けないとき。
+/// 再生のコマンド ([`Error::PlaybackNeedsApp`]) と文書の操作 ([`Error::DocumentNeedsApp`]) は、
+/// ファイルに残るものがないので、実行せずに断る。どの場合も、ファイルは変わらない。
+pub fn execute_on_file(path: &Path, request: &Request) -> Result<ProjectView, Error> {
+    let run = |session: Session| -> Result<Session, Error> {
+        let mut app = App::opening(Document::read_from(path, session), |_| {});
+        app.execute(request)?;
+        Ok(app.document.into_session())
+    };
+    match request.class() {
+        RequestClass::Read => Ok(run(aoto_file::load_or_default(path)?)?.view()),
+        RequestClass::Command(CommandClass::Edit) => aoto_file::edit(path, |session| {
+            *session = run(std::mem::take(session))?;
+            Ok(session.view())
+        }),
+        RequestClass::Command(CommandClass::Runtime) => Err(Error::PlaybackNeedsApp),
+        RequestClass::Document => Err(Error::DocumentNeedsApp),
+    }
+}
+
+/// [`App::execute`] の結果を、CLI に返す応答にする。
+#[must_use]
+pub fn response(result: &Result<View, Error>) -> Response {
+    match result {
+        Ok(view) => Response::Ok(Answer {
+            view: ProjectView {
+                revision: view.revision,
+                project: view.project.clone(),
+                runtime: view.runtime.clone(),
+            },
+            path: view.path.as_deref().map(std::path::PathBuf::from),
+        }),
+        Err(error) => Response::Error(Failure::Rejected {
+            message: error.to_string(),
+        }),
+    }
+}
