@@ -12,10 +12,11 @@
 #   types     Rust から生成した TypeScript の型が、コミット済みのものと一致するか
 #   deny      cargo deny (ライセンス・脆弱性・禁止クレート)
 #   frontend  フロントエンドの検査 (apps/desktop)
-#   desktop   アプリ本体 (aoto-desktop) の clippy。macOS でだけ動く
+#   desktop   アプリ本体 (aoto-desktop) の clippy とテスト。macOS でだけ動く
+#   bench     性能の計測が動くこと (scripts/bench.sh --smoke。時間は検査しない)
 # まとめ:
 #   rust      fmt clippy test types
-#   all       rust deny frontend desktop (既定)
+#   all       rust deny frontend desktop bench (既定)
 set -eu
 cd "$(dirname "$0")/.."
 
@@ -84,15 +85,20 @@ run() {
       need_node_modules
       (cd apps/desktop && npm run build)
       cargo clippy -p aoto-desktop --all-targets --locked -- -D warnings
+      cargo test -p aoto-desktop --locked
+      ;;
+    bench)
+      step "bench"
+      ./scripts/bench.sh --smoke
       ;;
     rust)
       for name in fmt clippy test types; do run "$name"; done
       ;;
     all)
-      for name in rust deny frontend desktop; do run "$name"; done
+      for name in rust deny frontend desktop bench; do run "$name"; done
       ;;
     *)
-      echo "error: 知らない検査です: $1 (使えるもの: fmt clippy test types deny frontend desktop rust all)" >&2
+      echo "error: 知らない検査です: $1 (使えるもの: fmt clippy test types deny frontend desktop bench rust all)" >&2
       exit 2
       ;;
   esac

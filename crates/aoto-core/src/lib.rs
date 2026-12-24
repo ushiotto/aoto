@@ -2,6 +2,7 @@
 //! [`Session::dispatch`] に渡す。これ以外に状態を変える経路は作らない。
 
 mod command;
+mod ids;
 mod project;
 mod session;
 #[cfg(feature = "proptest")]
@@ -9,13 +10,17 @@ pub mod strategies;
 mod time;
 
 pub use command::{Command, CommandError};
+pub use ids::{
+    ClipId, ClipRef, Generation, InvalidSelector, NoteId, NoteRef, Ref, Revision, SceneId,
+    SceneRef, TrackId, TrackRef, MAX_COUNTER,
+};
 pub use project::{
     Clip, Distortion, Filter, Instrument, InvalidProject, Location, Note, Project, Scene, Track,
     MAX_BPM, MAX_CLIP_BEATS, MAX_CRUSH_BITS, MAX_CRUSH_RATE_HZ, MAX_CUTOFF_HZ, MAX_DRIVE_DB,
     MAX_GAIN_DB, MAX_NOTES_PER_CLIP, MAX_TRACKS, MIN_BPM, MIN_CRUSH_RATE_HZ, MIN_CUTOFF_HZ,
     MIN_GAIN_DB,
 };
-pub use session::{Session, MAX_HISTORY};
+pub use session::{ProjectView, Session, MAX_HISTORY};
 pub use time::{
     BeatRange, Beats, BlockEvent, BlockEvents, BlockSegment, BlockSplit, Bpm, FrameRange, Grid,
     LoopRegion, SampleFrame, SampleRate, Seek, TempoChange, TempoClock, TempoMap, TimeError,

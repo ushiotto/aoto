@@ -3,16 +3,138 @@
 
 #![cfg(test)]
 
+use std::collections::BTreeMap;
+
 use aoto_core::strategies::any_command;
-use aoto_core::{Project, Session};
+use aoto_core::{Command, Generation, Project, Session};
 use proptest::prelude::*;
+use serde_json::{json, Value};
+
+/// ID と revision ができる前 (版 1) のファイルの形にする: すべての `id` と、`revision`・`next_id` を取り除く。
+fn before_ids(session: &Session) -> Value {
+    fn strip(value: &mut Value) {
+        match value {
+            Value::Object(fields) => {
+                fields.remove("id");
+                fields.values_mut().for_each(strip);
+            }
+            Value::Array(items) => items.iter_mut().for_each(strip),
+            _ => {}
+        }
+    }
+    let mut payload = serde_json::to_value(session).expect("serialize");
+    strip(&mut payload);
+    let fields = payload.as_object_mut().expect("object");
+    fields.remove("revision");
+    fields.remove("next_id");
+    json!({"format": "aoto-project", "version": 1, "payload": payload})
+}
+
+/// `value` から、すべての `id` を取り除いた形 (中身だけの比較に使う)。
+fn plain<T: serde::Serialize>(value: &T) -> Value {
+    fn strip(value: &mut Value) {
+        match value {
+            Value::Object(fields) => {
+                fields.remove("id");
+                fields.values_mut().for_each(strip);
+            }
+            Value::Array(items) => items.iter_mut().for_each(strip),
+            _ => {}
+        }
+    }
+    let mut value = serde_json::to_value(value).expect("serialize");
+    strip(&mut value);
+    value
+}
+
+/// 古い順に並べた、セッションの中のすべての状態。
+fn timeline(session: &Session) -> Vec<&Project> {
+    let mut states: Vec<&Project> = session.undo_history().iter().collect();
+    states.push(session.project());
+    states.extend(session.redo_history().iter().rev());
+    states
+}
+
+/// ある状態の中の 1 つのもの。版 2 の aoto が配った ID (`real`) と、版 1 から上げたときに振られた ID (`migrated`)。
+#[derive(Debug, Clone)]
+struct Entity {
+    what: String,
+    real: u64,
+    migrated: u64,
+    /// 1 つ前の状態のものと同じだと、版 1 のファイルからは証明できない (新しい ID になってよい)。
+    unprovable: bool,
+}
+
+/// 並び `now` の中の `this` が、1 つ前の並び `before` のどれなのか決められないか:
+/// 並びが短くなり、`this` と中身が等しいものの数が前後で違う。
+fn lost_among_equals<T: serde::Serialize>(before: &[T], now: &[T], this: &T) -> bool {
+    let this = plain(this);
+    let count = |list: &[T]| list.iter().filter(|other| plain(other) == this).count();
+    before.len() > now.len() && count(before) != count(now)
+}
+
+/// `real` と `migrated` (ID のほかは同じ状態) の、すべてのものの対応。`before` は、`real` の 1 つ前の状態。
+fn entities(real: &Project, migrated: &Project, before: Option<&Project>) -> Vec<Entity> {
+    let unchanged = before.is_some_and(|before| plain(before) == plain(real));
+    let mut all = Vec::new();
+    for (index, (scene, other)) in real.scenes.iter().zip(&migrated.scenes).enumerate() {
+        all.push(Entity {
+            what: format!("scene {}", index + 1),
+            real: scene.id.get(),
+            migrated: other.id.get(),
+            // シーンを消すコマンドはない。
+            unprovable: false,
+        });
+    }
+    for (t, (track, other)) in real.tracks.iter().zip(&migrated.tracks).enumerate() {
+        let lost_track =
+            before.is_some_and(|before| lost_among_equals(&before.tracks, &real.tracks, track));
+        all.push(Entity {
+            what: format!("track {}", t + 1),
+            real: track.id.get(),
+            migrated: other.id.get(),
+            unprovable: lost_track,
+        });
+        let track_before = before.and_then(|b| b.tracks.iter().find(|x| x.id == track.id));
+        for (s, (clip, other)) in track.clips.iter().zip(&other.clips).enumerate() {
+            let (Some(clip), Some(other)) = (clip, other) else {
+                continue;
+            };
+            let clip_before = track_before
+                .and_then(|track| track.clips.get(s))
+                .and_then(Option::as_ref)
+                .filter(|before| before.id == clip.id);
+            // clip-set が作る形 (空で 4 拍) は、ほかの場所が変わったときにだけ、触れていないと分かる。
+            let fresh_shape = clip.notes.is_empty() && clip.length_beats == 4.0;
+            let touched = clip_before.is_none_or(|before| plain(before) != plain(clip));
+            let lost_clip = lost_track || (fresh_shape && (touched || unchanged));
+            all.push(Entity {
+                what: format!("track {} / scene {}", t + 1, s + 1),
+                real: clip.id.get(),
+                migrated: other.id.get(),
+                unprovable: lost_clip,
+            });
+            for (n, (note, other)) in clip.notes.iter().zip(&other.notes).enumerate() {
+                let lost_note = clip_before
+                    .is_some_and(|before| lost_among_equals(&before.notes, &clip.notes, note));
+                all.push(Entity {
+                    what: format!("track {} / scene {} / note {}", t + 1, s + 1, n + 1),
+                    real: note.id.get(),
+                    migrated: other.id.get(),
+                    unprovable: lost_clip || lost_note,
+                });
+            }
+        }
+    }
+    all
+}
 
 proptest! {
     #[test]
     fn whatever_commands_build_passes_the_file_checks_and_plays(
         cmds in prop::collection::vec(any_command(), 0..60)
     ) {
-        let mut s = Session::new(Project::demo());
+        let mut s = Session::demo();
         for c in &cmds {
             let _ = s.dispatch(c);
         }
@@ -27,8 +149,133 @@ proptest! {
         let mut engine = aoto_engine::Engine::new(48_000);
         let mut out = [0.0f32; 256];
         for _ in 0..4 {
-            engine.render(loaded.project(), &mut out);
+            engine.render(Generation::FIRST, loaded.project(), &mut out);
             prop_assert!(out.iter().all(|x| x.is_finite()));
+        }
+    }
+}
+
+/// 見分けのつかないものができやすいコマンド: 名前は 2 通り、ノートは 2 通り、場所は先頭の 2 つだけ。
+/// 同じ名前でのクリップの置き換えや、中身が等しいトラック・ノートの片方を消す場面が、すぐに起きる。
+fn lookalike_command() -> impl Strategy<Value = Command> {
+    let name = || prop_oneof![Just("a".to_owned()), Just("b".to_owned())];
+    let place = || (1usize..=2, 1usize..=2);
+    prop_oneof![
+        1 => name().prop_map(|name| Command::TrackAdd { name }),
+        1 => name().prop_map(|name| Command::SceneAdd { name }),
+        1 => (1usize..=3).prop_map(|track| Command::TrackRemove { track: track.into() }),
+        1 => (1usize..=2, name()).prop_map(|(track, name)| Command::TrackRename {
+            track: track.into(),
+            name
+        }),
+        1 => (1usize..=2).prop_map(|track| Command::TrackStop { track: track.into() }),
+        3 => (place(), name()).prop_map(|((track, scene), name)| Command::ClipSet {
+            track: track.into(),
+            scene: scene.into(),
+            name
+        }),
+        3 => (place(), prop_oneof![Just(60u8), Just(72u8)]).prop_map(|((track, scene), pitch)| {
+            Command::NoteAdd {
+                track: track.into(),
+                scene: scene.into(),
+                pitch,
+                start: 0.0,
+                length: 1.0,
+                velocity: 100,
+            }
+        }),
+        2 => (place(), 1usize..=3).prop_map(|((track, scene), note)| Command::NoteRemove {
+            track: track.into(),
+            scene: scene.into(),
+            note: note.into()
+        }),
+        1 => place().prop_map(|(track, scene)| Command::NotesClear {
+            track: track.into(),
+            scene: scene.into()
+        }),
+        1 => place().prop_map(|(track, scene)| Command::ClipClear {
+            track: track.into(),
+            scene: scene.into()
+        }),
+        1 => (place(), prop_oneof![Just(4.0), Just(8.0)]).prop_map(|((track, scene), beats)| {
+            Command::ClipSetLength {
+                track: track.into(),
+                scene: scene.into(),
+                beats,
+            }
+        }),
+        1 => Just(Command::Undo),
+        1 => Just(Command::Redo),
+    ]
+}
+
+proptest! {
+    /// 版 1 のファイル (ID なし) を上げた結果が、版 2 の aoto が同じコマンドで作るものと食い違わないこと。
+    #[test]
+    fn a_file_from_before_ids_migrates_to_what_the_commands_would_have_built(
+        cmds in prop::collection::vec(prop_oneof![any_command(), lookalike_command()], 0..60),
+        from_demo in any::<bool>(),
+    ) {
+        let mut real = if from_demo { Session::demo() } else { Session::default() };
+        for c in &cmds {
+            let _ = real.dispatch(c);
+        }
+        let old = before_ids(&real).to_string();
+        let migrated = aoto_file::format::decode(&old).expect("decode");
+        prop_assert_eq!(aoto_file::validation::validate(&migrated), Ok(()));
+        // 何度上げても同じ。
+        prop_assert_eq!(&aoto_file::format::decode(&old).expect("again"), &migrated);
+        prop_assert_eq!(
+            aoto_file::format::migrate(&old).expect("migrate"),
+            aoto_file::format::migrate(&old).expect("migrate")
+        );
+
+        // ID のほかは何も変わらない。
+        let (was, now) = (timeline(&real), timeline(&migrated));
+        prop_assert_eq!(was.len(), now.len());
+        for (was, now) in was.iter().zip(&now) {
+            prop_assert_eq!(plain(was), plain(now));
+        }
+
+        // 1 つ 1 つのものについて、本物の ID と、上げたときの ID を突き合わせる。
+        let mut named: BTreeMap<u64, u64> = BTreeMap::new();
+        let mut before: Option<(&Project, BTreeMap<u64, u64>)> = None;
+        let mut every_identity_was_provable = true;
+        for (state, (was, now)) in was.iter().zip(&now).enumerate() {
+            let all = entities(was, now, before.as_ref().map(|(project, _)| *project));
+            for entity in &all {
+                // 上げたときの ID 1 つが、別々のもの 2 つを指さない (指すと、ID で指したコマンドが別のものを書き換える)。
+                let first = *named.entry(entity.migrated).or_insert(entity.real);
+                prop_assert_eq!(
+                    first, entity.real,
+                    "状態 {} の {}: 上げたときの ID {} は、本物の ID {} のものにすでに使われています",
+                    state + 1, &entity.what, entity.migrated, first
+                );
+                // 1 つ前の状態にもあったものは、同じだと証明できるかぎり、同じ ID のまま。
+                let kept = before.as_ref().and_then(|(_, ids)| ids.get(&entity.real));
+                if let Some(kept) = kept {
+                    every_identity_was_provable &= !entity.unprovable;
+                    prop_assert!(
+                        entity.unprovable || *kept == entity.migrated,
+                        "状態 {} の {}: 1 つ前の状態と同じものなのに、ID が {} から {} に変わりました",
+                        state + 1, &entity.what, kept, entity.migrated
+                    );
+                }
+            }
+            let ids = all.iter().map(|entity| (entity.real, entity.migrated)).collect();
+            before = Some((*was, ids));
+        }
+
+        // revision は、本物が進んだ数を超えない。ID も、どれも引き継げたなら、本物が配った数を超えない
+        // (最初から履歴が残っていれば一致する。aoto-file/tests/format.rs の決まった例で確かめている)。
+        let counters = |session: &Session| {
+            let json = serde_json::to_value(session).expect("serialize");
+            (json["next_id"].as_u64().expect("next_id"), json["revision"].as_u64().expect("revision"))
+        };
+        let (real_counters, migrated_counters) = (counters(&real), counters(&migrated));
+        prop_assert!(migrated_counters.1 <= real_counters.1, "{migrated_counters:?} / {real_counters:?}");
+        if every_identity_was_provable {
+            prop_assert!(migrated_counters.0 <= real_counters.0, "{migrated_counters:?} / {real_counters:?}");
         }
     }
 }

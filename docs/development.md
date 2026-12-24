@@ -31,7 +31,8 @@ CI (`.github/workflows/ci.yml`) は同じスクリプトをジョブごとに呼
 | `types` | `scripts/gen-types.sh` の結果が、コミット済みの `apps/desktop/src/bindings/` と一致するか |
 | `deny` | `cargo deny check` (ライセンス・脆弱性・禁止クレート。設定は `deny.toml`)。`cargo install --locked cargo-deny` が必要 |
 | `frontend` | `apps/desktop` の検査 (`npm run check` があればそれ、なければビルドとテスト) |
-| `desktop` | アプリ本体 (`aoto-desktop`) の clippy。macOS のみ |
+| `desktop` | アプリ本体 (`aoto-desktop`) の clippy とテスト (依頼の処理がドキュメントと音声スレッドに届くこと)。macOS のみ |
+| `bench` | 性能の計測が動くこと (`scripts/bench.sh --smoke`)。時間は検査しない |
 
 フック (`git config core.hooksPath .githooks` で有効になる):
 
@@ -56,6 +57,18 @@ CI (`.github/workflows/ci.yml`) は同じスクリプトをジョブごとに呼
 | 失敗したコマンドは状態を一切変えない | 同 `state_stays_consistent_and_failures_change_nothing` | 3 |
 | Undo で前の状態に戻る / JSON を往復できる | 同 `undo_restores_every_previous_state` / `commands_and_sessions_survive_json` | 3 |
 | 番号は 1 始まり | 同 `numbers_are_one_based_so_zero_is_never_valid` / `number_one_is_the_first_and_the_count_is_the_last` | 3 |
+| ID の種類 (track / scene / clip / note) を取り違えない。ID を数から作らない | 種類ごとに別の型で、中身は非公開 (`aoto-core/src/ids.rs`。先頭の `compile_fail` が確かめる) | 1 |
+| ID は一意で、Undo / Redo を挟んでも 2 度配られない | `aoto-core/tests/ids.rs` の `ids_are_unique_and_never_handed_out_twice` | 3 |
+| ID は同じものを指し続け、消えたあとはエラーになる (別のものを指さない) | 同 `an_edit_never_moves_an_id_to_another_entity` / `an_id_denotes_its_entity_until_that_is_removed_and_then_fails` | 3 |
+| 同じものを指す番号と ID は、同じ結果になる | 同 `a_position_and_an_id_that_denote_the_same_entity_do_the_same` | 3 |
+| revision は成功するたびに 1 増える。古い revision を前提にしたコマンドは何も変えない | 同 `the_revision_counts_successes_and_a_stale_expectation_changes_nothing` | 3 |
+| 古いファイルに振る ID は、いつも同じ。別々のもの 2 つに同じ ID を振らず、同じだと証明できるものは同じ ID のまま | `aoto-harness/tests/commands_to_file.rs` の `a_file_from_before_ids_migrates_to_what_the_commands_would_have_built` (1 つ 1 つを本物の ID と突き合わせる)、`aoto-file/tests/format.rs` の決まった例 | 3 |
+| 履歴の途中で、ID の指すものが替わるファイルは開かない | `aoto-file/tests/validation.rs` の `a_history_in_which_an_id_changes_what_it_names_is_refused` | 3 |
+| セッションをプロジェクトから作り直さない (ID と revision が巻き戻る) | 作り直す関数がない (`Session` の `compile_fail`)。新しいセッションは `Session::default()` / `Session::demo()` | 1 |
+| 同時に動いた aoto が、互いの保存を消さない | 読んで・変えて・書くのは `aoto_file::edit` だけ (排他つき)。`aoto-cli/tests/concurrent.rs`、`aoto-file` の `of_edits_racing_from_the_same_revision_exactly_one_is_saved` | 3 |
+| 別のプロジェクトに切り替えたとき、前のプロジェクトのトラックの音の状態を引き継がない | `Engine::render` は文書の世代を受け取る (渡さないとコンパイルできない)。`aoto-engine/tests/render.rs` の `another_document_with_the_same_track_id_does_not_inherit_the_filter_state` | 1 / 3 |
+| ファイルの ID は重ならず、配った範囲に収まる | `aoto-file/tests/validation.rs` の `ids_that_commands_could_not_have_produced_are_refused` | 3 |
+| トラックの音の状態 (フィルターなど) は、トラックを消しても別のトラックに渡らない | `aoto-engine/tests/render.rs` の `removing_a_track_does_not_hand_its_filter_state_to_the_next_track` ほか | 3 |
 | ファイルの形を変えたら版を上げる (手順と見本を足す)。古いファイルは開け続ける | `aoto-file/tests/format.rs` (見本が読めなくなる / `every_version_has_a_fixture`) | 3 |
 | 手順は版 0 から抜けなく並ぶ | `aoto-file/src/migrations/mod.rs` の `the_chain_has_no_gap` | 3 |
 | 新しい版のファイルを開かない。知らない項目を読み飛ばさない | `aoto-file/tests/format.rs` | 3 |
@@ -74,7 +87,15 @@ CI (`.github/workflows/ci.yml`) は同じスクリプトをジョブごとに呼
 | エフェクトの部品は、約束した音になっている (周波数応答、遅れ、時定数、残響時間、天井) | `aoto-engine/tests/dsp_contract.rs` | 3 |
 | エフェクトの部品を足したら、上の 3 つのテストにも足す | `aoto-harness/tests/dsp_blocks.rs` | 3 |
 | 0 dB を超える音を勝手に止めない | 同 `gain_can_push_past_0db_and_nothing_limits_it` ほか | 3 |
+| WAV の往復精度、不正入力と書き込み時のメモリ確保 | `aoto-audiofile/tests/wav.rs` | 3 |
+| SMF の往復、破損入力での確保量、絶対 tick の変換精度 | `aoto-midifile/src/tests.rs` | 3 |
+| レート変換の通過域・阻止域と往復誤差 | `aoto-audiofile/tests/resample.rs` | 3 |
+| 逐次書き出しの WAV と JSON が旧方式に一致 | `aoto-harness/tests/golden_audio.rs` の `streamed_export_matches_legacy_wav_and_json` | 3 |
 | 音が意図せず変わらない | `aoto-harness/tests/golden_audio.rs` (音の指紋) | 3 |
+| アプリの依頼 (`Request`) は、画面に返すものと音声スレッドが読むものを同じにする。失敗は何も変えない | `apps/desktop/src-tauri/src/tests.rs` | 3 |
+| 性能の計測が動き続ける (基準値は読める形でコミットされている) | `scripts/check.sh bench`、`aoto-harness/src/bench.rs` のテスト | 3 |
+| IPC のサーバーは、長すぎる行・終わらない行・読まない相手・多すぎる接続を型つきのエラー (`Failure`) で断り、黙っている接続がほかを待たせない | `aoto-ipc/tests/server.rs` | 3 |
+| IPC のハンドラーは 1 度に 1 つ。どんなバイト列でもサーバーは panic せず止まらない。止めるとスレッドもソケットも残らない | 同 `many_concurrent_clients_...` / `arbitrary_bytes_never_panic_or_hang_the_server` / `shutdown_leaves_nothing_behind_...` | 3 |
 | 生成した TypeScript の型が Rust と一致 | `scripts/check.sh types` | 3 |
 | 依存のライセンス・脆弱性 | `scripts/check.sh deny` | 3 |
 | `main` へ直接 push しない | `.githooks/pre-push`、`.claude/settings.json` の deny | 3 |
@@ -99,8 +120,10 @@ CI (`.github/workflows/ci.yml`) は同じスクリプトをジョブごとに呼
    古いファイルへその項目を既定値で書き込む手順を足し、新しい版の見本を `crates/aoto-file/tests/fixtures/` に足す
    (やり方は `migrations/mod.rs` の先頭。足さないと、いまの版の見本が「項目が足りない」で読めなくなり、テストが落ちる)。
 2. **Command** — `crates/aoto-core/src/command.rs` の `Command` に variant を足す。
-   上に書いた `///` が CLI のヘルプになる。番号は 1 始まり。
+   上に書いた `///` が CLI のヘルプになる。対象は selector (`TrackRef` / `SceneRef` / `ClipRef` / `NoteRef`) で受ける。
+   そうすれば、1 始まりの番号でも ID でも指せる。
 3. **適用** — `Project::apply` に腕を足す (足さないとコンパイルが通らない)。
+   selector は `track_mut` / `clip_mut` などで解決する (自分で位置を数えない)。新しく作るものの ID は `ids.allocate()` で取る。
    値の範囲を検査し、だめなら `CommandError` を返す。失敗するなら、何も変える前に返す。
 4. **性質テスト** — `crates/aoto-core/src/strategies.rs` の `edit()` に、通る値と通らない値の両方を作る行を足す
    (足さないと `edit_generates_every_command` が落ちる)。不変条件があれば `assert_consistent` に足す。
@@ -152,6 +175,51 @@ aoto render out.wav --bars 4
   ```
 
   指紋の差分は PR に現れるので、音が変わったことがレビューで見える。
+
+## 性能を確かめる
+
+```sh
+scripts/bench.sh            # 測って、基準値 (docs/perf-baseline.md) と比べる
+scripts/bench.sh --update   # 測って、基準値を書き直す
+scripts/bench.sh --smoke    # 短く測り、動くことだけを確かめる (scripts/check.sh bench、CI)
+```
+
+決まったプロジェクト (音の指紋と同じ 6 つ、上限の数のトラックが鳴り続けるもの、コマンドが許す上限いっぱいのもの) を
+release ビルドで 48 kHz のオフラインに書き出し、128 フレームと 512 フレームのブロックそれぞれについて測る。
+結果の JSON は標準出力、基準値との比較は標準エラーに出る (20 秒ほど。基準値を作り直すときは 1 分ほど)。プロジェクト 1 つぶんの抜粋:
+
+```json
+{
+  "name": "all_tracks_busy",
+  "tracks": 64,
+  "notes": 4096,
+  "peak_rss_bytes": 2048000,
+  "blocks": [
+    {
+      "block_frames": 128,
+      "deadline_us": 2666.7,
+      "realtime_factor": 5.073,
+      "worst_block_us": 586.8,
+      "worst_block_load": 0.22
+    }
+  ]
+}
+```
+
+- `realtime_factor` — 壁時計 1 秒で作れる音の秒数。1 を下回ると、鳴らしながらは間に合わない。
+- `worst_block_us` / `worst_block_load` — いちばん遅かったブロックの時間と、締め切り (`deadline_us`) に対する比。
+  1 を超えると音が途切れる。
+- `peak_rss_bytes` — プロジェクトごとに別のプロセスで測った最大メモリ (macOS のみ。ほかの OS では null)。
+
+比較は、基準より落ちた項目を warning として並べる (境は `docs/perf-baseline.md` と `aoto-harness/src/bench.rs` の定数)。
+終了コードは変えない。CI も時間では落とさない (CI のマシンは回ごとに速さが違う)。だから:
+
+- `Engine::render` や音源・エフェクトを変えたら、**同じ機種で** `scripts/bench.sh` を実行し、比較を PR の「検証」に貼る。
+  ほかの重い処理 (ビルド、テスト) を止めてから測る。
+- warning は、落ちて見えた項目を 2 回まで測り直しても残ったときだけ出る。出たら、変更の前でも測って確かめ、原因を直す。
+- 意図して重くなった (機能を足した) なら `scripts/bench.sh --update` で基準値を作り直し、前後の数値と理由を「検証」に書く。
+  機種が基準と違うとき (比較の先頭に CPU が出る) は、基準値を書き換えず、変更の前後を自分で測って比べる。
+- 計測するプロジェクトを足すのは `crates/aoto-harness/src/projects.rs` (指紋用に足したものは自動で計測にも入る)。
 
 ## AI エージェントに頼むとき
 

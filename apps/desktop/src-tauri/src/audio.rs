@@ -2,7 +2,6 @@
 
 use std::sync::Arc;
 
-use aoto_core::Project;
 use aoto_engine::Engine;
 use arc_swap::ArcSwap;
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
@@ -11,7 +10,7 @@ use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 const MAX_BLOCK_FRAMES: usize = 4096;
 
 /// 音声用スレッドを起こす。失敗してもアプリは音なしで動き続ける。
-pub fn start(live: Arc<ArcSwap<Project>>) {
+pub fn start(live: Arc<ArcSwap<crate::Live>>) {
     std::thread::spawn(move || {
         if let Err(e) = run(live) {
             crate::report(format_args!("audio disabled: {e}"));
@@ -19,7 +18,7 @@ pub fn start(live: Arc<ArcSwap<Project>>) {
     });
 }
 
-fn run(live: Arc<ArcSwap<Project>>) -> Result<(), Box<dyn std::error::Error>> {
+fn run(live: Arc<ArcSwap<crate::Live>>) -> Result<(), Box<dyn std::error::Error>> {
     let device = cpal::default_host()
         .default_output_device()
         .ok_or("no output device")?;
@@ -37,7 +36,7 @@ fn run(live: Arc<ArcSwap<Project>>) -> Result<(), Box<dyn std::error::Error>> {
         move |data: &mut [f32], _: &cpal::OutputCallbackInfo| {
             // TODO: 差し替え直後は古い Project の解放がこのスレッドで起きうる。
             // 解放を別スレッドへ送る仕組みに替える。
-            let project = live.load();
+            let live = live.load();
             for block in data.chunks_mut(MAX_BLOCK_FRAMES * channels) {
                 let frames = block.len() / channels;
                 // block は MAX_BLOCK_FRAMES 以下に切ってあるので、必ず取れる。
@@ -45,7 +44,7 @@ fn run(live: Arc<ArcSwap<Project>>) -> Result<(), Box<dyn std::error::Error>> {
                     block.fill(0.0);
                     continue;
                 };
-                engine.render(&project, buf);
+                engine.render(live.generation, &live.project, buf);
                 for (src, dst) in buf
                     .as_chunks::<2>()
                     .0
