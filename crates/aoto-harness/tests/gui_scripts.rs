@@ -1,6 +1,6 @@
 //! 画面のスクリーンショット (apps/desktop/visual) が使う台本を、実際のモデルから作る。
 //!
-//! 台本 (apps/desktop/visual/scripts/*.ts) は「最初のプロジェクト (と revision)」と「この `Command` を送るとこうなる」の並び。
+//! 台本 (apps/desktop/visual/scripts/*.ts) は「最初のプロジェクト (と revision、再生の状態)」と「この `Command` を送るとこうなる」の並び。
 //! ブラウザの中の偽の API (apps/desktop/visual/fakeApi.ts) は、送られた `Command` に台本の結果を返すだけで、
 //! モデルを TypeScript で作り直さない。結果はここで `Session::dispatch` が出したものなので、
 //! モデルを変えると台本が合わなくなり、このテストが落ちる。直すには `scripts/update-visual.sh`。
@@ -199,6 +199,7 @@ fn to_text(script: &Script) -> String {
     }
     let start = json!(session.project());
     let revision = session.revision();
+    let runtime = json!(session.runtime());
     let steps: Vec<String> = script
         .steps
         .iter()
@@ -208,6 +209,7 @@ fn to_text(script: &Script) -> String {
                     "command": command,
                     "project": session.project(),
                     "revision": session.revision(),
+                    "runtime": session.runtime(),
                 }),
                 Err(error) => json!({ "command": command, "error": error.to_string() }),
             };
@@ -216,7 +218,7 @@ fn to_text(script: &Script) -> String {
         .collect();
     format!(
         "{GENERATED}\nimport type {{ Script }} from \"../stage\";\n\n\
-         export const script: Script = {{\n  project: {start},\n  revision: {},\n  steps: [\n{}  ],\n}};\n",
+         export const script: Script = {{\n  project: {start},\n  revision: {},\n  runtime: {runtime},\n  steps: [\n{}  ],\n}};\n",
         json!(revision),
         steps.concat()
     )

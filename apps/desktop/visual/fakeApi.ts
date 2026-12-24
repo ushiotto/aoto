@@ -39,7 +39,15 @@ const fake: typeof Api = {
     }
     current.steps.shift();
     if ("error" in next) return refuse(next.error);
-    current.view = { ...current.view, project: next.project, revision: next.revision, dirty: true };
+    // 再生 (起動・停止) は project の revision を進めず、未保存にもしない。
+    const edited = next.revision !== current.view.revision;
+    current.view = {
+      ...current.view,
+      project: next.project,
+      revision: next.revision,
+      runtime: next.runtime,
+      dirty: current.view.dirty || edited,
+    };
     return Promise.resolve(current.view);
   },
 

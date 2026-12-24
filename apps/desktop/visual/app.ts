@@ -17,7 +17,7 @@ interface Options {
 /** 台本の最初の状態で画面を開き、描き終わる (プロジェクトが出て、フォントが読み込まれる) まで待つ。 */
 export async function open(page: Page, script: Script, { path = null, lenient = false }: Options = {}) {
   const stage: Stage = {
-    view: { project: script.project, revision: script.revision, path, dirty: false },
+    view: { project: script.project, revision: script.revision, runtime: script.runtime, path, dirty: false },
     steps: script.steps,
     lenient,
     received: [],
