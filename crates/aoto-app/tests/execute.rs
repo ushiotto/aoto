@@ -14,10 +14,10 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{channel, Receiver};
 
-use aoto_app::{execute_on_file, App, Document, Error};
-use aoto_core::{Command, CommandClass, Project, Runtime, Session};
-use aoto_ipc::strategies::any_request;
-use aoto_ipc::{Request, RequestClass};
+use aoto_app::{execute_on_file, file_document, App, Document, Error};
+use aoto_core::{Command, CommandClass, CommandError, Project, Runtime, Session};
+use aoto_ipc::strategies::{aim, any_request, ANOTHER_DOCUMENT};
+use aoto_ipc::{DocumentId, Expected, Failure, Request, RequestClass, Response};
 use proptest::prelude::*;
 
 /// ディスクにあるファイルと、その中身。
@@ -188,11 +188,11 @@ fn app() -> (App, Receiver<Document>) {
 /// `App::execute` が、この依頼のために排他する場所。保存だけが排他する (保存先)。
 fn locked_by(request: &Request, before: &Document) -> Option<PathBuf> {
     match request {
-        Request::Save { path } => path.as_deref().or(before.path()).map(Path::to_owned),
+        Request::Save { path, .. } => path.as_deref().or(before.path()).map(Path::to_owned),
         Request::Show
         | Request::Dispatch { .. }
         | Request::Batch { .. }
-        | Request::New
+        | Request::New { .. }
         | Request::Open { .. } => None,
     }
 }
@@ -200,7 +200,7 @@ fn locked_by(request: &Request, before: &Document) -> Option<PathBuf> {
 fn dispatch(command: Command) -> Request {
     Request::Dispatch {
         command,
-        expected_revision: None,
+        expected: Expected::NOTHING,
         gesture: None,
     }
 }
@@ -208,13 +208,50 @@ fn dispatch(command: Command) -> Request {
 fn save_to(path: &Path) -> Request {
     Request::Save {
         path: Some(path.to_owned()),
+        expected: Expected::NOTHING,
     }
 }
 
 fn open(path: &Path) -> Request {
     Request::Open {
         path: path.to_owned(),
+        expected: Expected::NOTHING,
     }
+}
+
+const NEW: Request = Request::New {
+    expected: Expected::NOTHING,
+};
+
+const SAVE: Request = Request::Save {
+    path: None,
+    expected: Expected::NOTHING,
+};
+
+/// 依頼の前提 (`show` には、ない)。
+fn expected_of(request: &Request) -> Expected {
+    match request {
+        Request::Show => Expected::NOTHING,
+        Request::Dispatch { expected, .. }
+        | Request::Batch { expected, .. }
+        | Request::New { expected }
+        | Request::Open { expected, .. }
+        | Request::Save { expected, .. } => *expected,
+    }
+}
+
+/// 同じ依頼に、前提を付ける。
+fn expecting(request: &Request, expected: Expected) -> Request {
+    let mut request = request.clone();
+    match &mut request {
+        Request::Show => panic!("show に前提は付かない"),
+        Request::Dispatch { expected: slot, .. }
+        | Request::Batch { expected: slot, .. }
+        | Request::New { expected: slot }
+        | Request::Open { expected: slot, .. }
+        | Request::Save { expected: slot, .. } => *slot = expected,
+    }
+    request
 }
 
 /// 保存されるもの (プロジェクト・履歴・revision・次に配る ID)。再生の状態は入らない。
@@ -281,7 +318,7 @@ fn a_document_is_a_new_generation_whenever_it_becomes_another_project() {
     app.execute(&open(&path)).expect("open");
     let opened = app.document().generation();
     assert_ne!(opened, first);
-    app.execute(&Request::New).expect("new");
+    app.execute(&NEW).expect("new");
     let emptied = app.document().generation();
     assert!(emptied != opened && emptied != first);
 }
@@ -293,7 +330,7 @@ fn a_document_tracks_its_file_and_unsaved_changes() {
     let (mut app, _published) = app();
     assert!(
         matches!(
-            app.execute(&Request::Save { path: None }),
+            app.execute(&SAVE),
             Err(Error::File(aoto_file::FileError::NoFileYet))
         ),
         "no file yet"
@@ -341,18 +378,14 @@ fn a_document_tracks_its_file_and_unsaved_changes() {
     assert!(app.execute(&gain).expect("the same gain again").dirty);
     assert!(app.execute(&undo).expect("undo").dirty);
     assert!(app.execute(&redo).expect("redo").dirty);
-    assert!(
-        !app.execute(&Request::Save { path: None })
-            .expect("save")
-            .dirty
-    );
+    assert!(!app.execute(&SAVE).expect("save").dirty);
     assert!(app.execute(&undo).expect("undo").dirty);
     assert!(!app.execute(&redo).expect("redo").dirty);
 
     // 2 回目からは場所を言わなくても同じファイルに保存される。
     app.execute(&dispatch(Command::TempoSet { bpm: 99.0 }))
         .expect("tempo");
-    app.execute(&Request::Save { path: None }).expect("save");
+    app.execute(&SAVE).expect("save");
     app.execute(&save_to(&other)).expect("save a copy");
     assert_eq!(app.document().path(), Some(other.as_path()));
 
@@ -383,7 +416,7 @@ fn a_document_tracks_its_file_and_unsaved_changes() {
 #[test]
 fn opening_or_resetting_stops_what_the_previous_project_was_playing() {
     let workspace = Workspace::new("stops");
-    for request in [open(&workspace.read_only()), Request::New] {
+    for request in [open(&workspace.read_only()), NEW] {
         let (mut app, published) = app();
         app.execute(&dispatch(Command::SceneLaunch { scene: 3.into() }))
             .expect("launch");
@@ -428,7 +461,7 @@ fn every_kind_of_failure_changes_nothing_and_reaches_nobody() {
             "stale revision",
             Request::Dispatch {
                 command: Command::TempoSet { bpm: 120.0 },
-                expected_revision: Some(0.into()),
+                expected: Expected::revision(0.into()),
                 gesture: None,
             },
         ),
@@ -466,7 +499,7 @@ fn every_kind_of_failure_changes_nothing_and_reaches_nobody() {
         app.execute(&dispatch(Command::TempoSet { bpm: 99.0 }))
             .expect("tempo");
         let (before, files) = (app.document().clone(), workspace.files());
-        assert!(app.execute(&Request::Save { path: None }).is_err());
+        assert!(app.execute(&SAVE).is_err());
         assert_eq!((app.document(), workspace.files()), (&before, files));
     }
 }
@@ -512,7 +545,7 @@ fn a_file_that_has_the_temporary_name_keeps_its_bytes() {
     // 成功する保存 (別名、上書き)、失敗する保存、ファイルに対する編集。
     app.execute(&save_to(&path)).expect("save as");
     app.execute(&tempo).expect("tempo");
-    app.execute(&Request::Save { path: None }).expect("save");
+    app.execute(&SAVE).expect("save");
     assert!(kept());
     assert!(app.execute(&save_to(&folder)).is_err());
     assert!(kept());
@@ -581,7 +614,7 @@ fn the_sound_hears_every_successful_change_exactly_once_and_nothing_else() {
             "runtime",
             dispatch(Command::SceneLaunch { scene: 3.into() }),
         ),
-        ("new", Request::New),
+        ("new", NEW),
         ("open", open(&workspace.read_only())),
     ];
     for (what, request) in changes {
@@ -594,7 +627,7 @@ fn the_sound_hears_every_successful_change_exactly_once_and_nothing_else() {
     let silent = [
         ("show", Request::Show),
         ("save as", save_to(&workspace.file("a.aoto"))),
-        ("save", Request::Save { path: None }),
+        ("save", SAVE),
     ];
     for (what, request) in silent {
         app.execute(&request).expect(what);
@@ -630,7 +663,7 @@ fn counting_app(session: Session) -> (App, std::sync::Arc<AtomicUsize>) {
 fn batch(commands: Vec<Command>, gesture: Option<&str>) -> Request {
     Request::Batch {
         commands,
-        expected_revision: None,
+        expected: Expected::NOTHING,
         gesture: gesture.map(str::to_owned),
     }
 }
@@ -699,7 +732,7 @@ fn the_unsaved_mark_agrees_with_the_bytes_on_disk_through_eviction_undo_redo_and
     while app.execute(&dispatch(Command::Redo)).is_ok() {
         assert!(!check(&app, "枝分かれのあとの Redo"));
     }
-    run(&mut app, Request::Save { path: None });
+    run(&mut app, SAVE);
     assert!(check(&app, "枝の先で保存"));
     // ここから先の状態は、どれも Gain が違うので、保存したものと同じバイトにはならない。
     run(&mut app, gain(-3.0));
@@ -746,7 +779,7 @@ fn the_unsaved_mark_agrees_with_the_bytes_on_disk_through_eviction_undo_redo_and
     run(&mut app, gain(-9.0));
     assert_eq!(app.document().session().redo_depth(), 0);
     assert!(!check(&app, "上限のあとの枝分かれ"));
-    run(&mut app, Request::Save { path: None });
+    run(&mut app, SAVE);
     assert!(check(&app, "上限のあとの保存"));
     run(&mut app, dispatch(Command::Undo));
     assert!(!check(&app, "保存より前"));
@@ -761,7 +794,7 @@ fn a_failing_batch_leaves_the_open_gesture_and_the_sound_alone() {
     let tempo = |bpm: f64| Command::TempoSet { bpm };
     let with_key = |command: Command, key: &str| Request::Dispatch {
         command,
-        expected_revision: None,
+        expected: Expected::NOTHING,
         gesture: Some(key.to_owned()),
     };
     app.execute(&with_key(tempo(100.0), "k")).expect("tempo");
@@ -848,7 +881,7 @@ fn a_new_document_forgets_the_file() {
         .expect("save");
     app.execute(&dispatch(Command::TempoSet { bpm: 99.0 }))
         .expect("tempo");
-    let view = app.execute(&Request::New).expect("new");
+    let view = app.execute(&NEW).expect("new");
     assert_eq!(
         (&view.project, &view.path, view.dirty),
         (&Project::default(), &None, false)
@@ -878,7 +911,7 @@ fn on_a_file_an_edit_is_read_executed_and_saved_and_everything_else_leaves_the_f
         execute_on_file(&path, &launch),
         Err(Error::PlaybackNeedsApp)
     ));
-    for request in [Request::New, open(&path), save_to(&path)] {
+    for request in [NEW, open(&path), save_to(&path)] {
         assert!(matches!(
             execute_on_file(&path, &request),
             Err(Error::DocumentNeedsApp)
@@ -904,11 +937,11 @@ fn on_a_file_an_edit_is_read_executed_and_saved_and_everything_else_leaves_the_f
         dispatch(Command::TrackRemove { track: 9.into() }),
         Request::Dispatch {
             command: Command::Undo,
-            expected_revision: Some(0.into()),
+            expected: Expected::revision(0.into()),
             gesture: None,
         },
         launch,
-        Request::New,
+        NEW,
     ] {
         assert!(execute_on_file(&path, &request).is_err(), "{request:?}");
         assert_eq!(workspace.files(), saved, "{request:?}");
@@ -936,12 +969,35 @@ proptest! {
         // そのときのプロジェクトを覚えておく (その位置がもう履歴にないなら `None`)。
         let mut saved = Saved::now(app.document());
         for request in requests.iter().map(|request| workspace.resolve(request)) {
+            // 「いまの文書」を前提にした依頼は、このアプリの、いまの文書の名前で。
+            let request = aim(&request, app.document().id());
             let (before, files) = (app.document().clone(), workspace.files());
+            let shown = app.view();
             let locked = locked_by(&request, &before);
             let result = app.execute(&request);
             let document = app.document().clone();
             let now: Vec<Document> = published.try_iter().collect();
+            // 前提がいまと違う依頼は、必ず断られる。文書が先、revision があと。
+            let expected = expected_of(&request);
+            if expected.document.is_some_and(|expected| expected != before.id()) {
+                prop_assert!(
+                    matches!(result, Err(Error::StaleDocument { expected: e, actual })
+                        if Some(e) == expected.document && actual == before.id()),
+                    "{:?}", request
+                );
+            } else if expected.revision.is_some_and(|expected| expected != before.session().revision()) {
+                prop_assert!(
+                    matches!(result, Err(Error::Command(CommandError::StaleRevision { .. }))),
+                    "{:?}", request
+                );
+            }
+            if let Err(error) = &result {
+                let stale = matches!(aoto_app::response(&result), Response::Error(Failure::Stale { .. }));
+                prop_assert_eq!(error.is_stale(), stale);
+            }
             let Ok(view) = result else {
+                // 表示は、通し番号まで同じ。
+                prop_assert_eq!(&app.view(), &shown, "{:?}", request);
                 prop_assert_eq!(&document, &before, "{:?}", request);
                 prop_assert_eq!(
                     workspace.files_but_a_new_lock(&files, locked.as_deref()), files, "{:?}", request
@@ -950,6 +1006,19 @@ proptest! {
                 continue;
             };
             prop_assert_eq!(&view, &app.view());
+            // 通し番号は、読むだけでない依頼が通るたびに 1 増える。読むだけなら、表示は何も変わらない。
+            if request.class() == RequestClass::Read {
+                prop_assert_eq!(&view, &shown);
+            } else {
+                prop_assert_eq!(view.sequence, shown.sequence + 1, "{:?}", request);
+            }
+            // 文書の名前は、世代と一緒に変わる (別のプロジェクトに替わったときだけ、次の名前になる)。
+            prop_assert_eq!(view.document, document.id());
+            if document.generation() == before.generation() {
+                prop_assert_eq!(document.id(), before.id(), "{:?}", request);
+            } else {
+                prop_assert_eq!(document.id(), before.id().next(), "{:?}", request);
+            }
             let (session, was) = (document.session(), before.session());
             prop_assert_eq!(
                 (&view.project, view.revision, &view.runtime, view.dirty),
@@ -961,7 +1030,7 @@ proptest! {
                 Request::Show | Request::Save { .. } => false,
                 Request::Dispatch { .. }
                 | Request::Batch { .. }
-                | Request::New
+                | Request::New { .. }
                 | Request::Open { .. } => true,
             };
             if reaches_the_sound {
@@ -1011,14 +1080,14 @@ proptest! {
                     prop_assert_eq!(session.project(), one_by_one.project());
                     saved.after_an_edit(was, session);
                 }
-                Request::New => {
+                Request::New { .. } => {
                     prop_assert_eq!(session, &Session::default());
                     prop_assert_eq!((document.path(), document.dirty()), (None, false));
                     prop_assert_ne!(document.generation(), before.generation());
                     prop_assert_eq!(workspace.files(), files);
                     saved = Saved::now(&document);
                 }
-                Request::Open { path } => {
+                Request::Open { path, .. } => {
                     prop_assert_eq!(session, &aoto_file::load(path).expect("load"));
                     prop_assert_eq!(session.runtime(), &Runtime::default());
                     prop_assert_eq!(
@@ -1028,7 +1097,7 @@ proptest! {
                     prop_assert_eq!(workspace.files(), files);
                     saved = Saved::now(&document);
                 }
-                Request::Save { path } => {
+                Request::Save { path, .. } => {
                     let target = path.as_deref().or(before.path()).expect("saved somewhere");
                     // 保存しても、同じ文書のまま鳴り続ける。
                     prop_assert_eq!(session, was);
@@ -1075,14 +1144,28 @@ proptest! {
             // 実行する前の中身に、同じ依頼を `App` で実行したもの (読めない・通らないなら `None`)。
             // ファイルに対して実行できない依頼 (ディスクに触るものがある) は、手本でも実行しない。
             let session = aoto_file::load_or_default(&path).ok().filter(|_| on_file);
+            let readable = session.is_some();
             let expected = session.and_then(|session| {
                 let mut app = App::new(session, |_| {});
+                let request = aim(&request, app.document().id());
                 app.execute(&request).ok().map(|_| app.document().session().clone())
             });
+            // ファイルの文書の名前は、場所で決まる。何度きいても同じで、依頼の前後でも変わらない。
+            let document = file_document(&path);
+            let request = aim(&request, document);
+            let stale = expected_of(&request).document.is_some_and(|expected| expected != document);
             // 排他するのは、編集のときの、そのファイルだけ。
             let locked = (request.class() == RequestClass::Command(CommandClass::Edit))
                 .then_some(path.as_path());
             let result = execute_on_file(&path, &request);
+            prop_assert_eq!(file_document(&path), document);
+            if stale && readable {
+                // 断られる。ファイルを排他できない場所 (フォルダがないなど) では、前提を確かめる前に。
+                prop_assert!(
+                    matches!(result, Err(Error::StaleDocument { .. } | Error::File(_))),
+                    "{:?}", request
+                );
+            }
             let now = workspace.files_but_a_new_lock(&files, locked);
             let Ok(view) = result else {
                 // 読めない・通らないときも、保存の段階で失敗したとき (書けないフォルダ) も、何も変わらない。
@@ -1133,13 +1216,344 @@ impl Workspace {
             self.paths()[index].clone()
         };
         match request {
-            Request::Open { path } => Request::Open { path: real(path) },
-            Request::Save { path } => Request::Save {
-                path: path.as_deref().map(real),
+            Request::Open { path, expected } => Request::Open {
+                path: real(path),
+                expected: *expected,
             },
-            Request::Show | Request::Dispatch { .. } | Request::Batch { .. } | Request::New => {
-                request.clone()
-            }
+            Request::Save { path, expected } => Request::Save {
+                path: path.as_deref().map(real),
+                expected: *expected,
+            },
+            Request::Show
+            | Request::Dispatch { .. }
+            | Request::Batch { .. }
+            | Request::New { .. } => request.clone(),
         }
+    }
+}
+
+// ---- 文書の名前と、依頼の前提 ----
+
+/// レビュー (#79) で再現したもの: 文書 A の revision 0 を見たあとに「新規」が挟まると、別の文書 B も revision 0。
+/// revision だけを前提にした編集は B に当たってしまう。文書も前提にすれば、何も変えずに断られる。
+#[test]
+fn an_edit_that_expects_a_document_replaced_in_between_changes_nothing() {
+    let workspace = Workspace::new("stale-document");
+    let (mut app, published) = app();
+    let seen = app.execute(&Request::Show).expect("show");
+    assert_eq!(seen.revision.get(), 0);
+    let edit = dispatch(Command::TempoSet { bpm: 99.0 });
+    let on_what_i_saw = expecting(&edit, Expected::seen(seen.document, seen.revision));
+
+    // 誰かが「新規」にした。別の文書だが、revision は同じ 0。
+    let replaced = app.execute(&NEW).expect("new");
+    assert_eq!(replaced.revision, seen.revision);
+    assert_ne!(replaced.document, seen.document);
+    let _ = published.try_iter().count();
+
+    let (before, shown, files) = (app.document().clone(), app.view(), workspace.files());
+    let error = app.execute(&on_what_i_saw).expect_err("別の文書に当たった");
+    assert!(
+        matches!(error, Error::StaleDocument { expected, actual }
+            if expected == seen.document && actual == replaced.document),
+        "{error}"
+    );
+    let message = error.to_string();
+    assert!(
+        message.contains(&seen.document.to_string())
+            && message.contains(&replaced.document.to_string())
+            && message.contains("read the project again"),
+        "{message}"
+    );
+    assert_eq!(
+        aoto_app::response(&Err(error)),
+        Response::Error(Failure::Stale { message })
+    );
+    assert_eq!((app.document(), app.view()), (&before, shown.clone()));
+    assert_eq!(published.try_iter().count(), 0);
+
+    // バッチも、新規・開く・保存も同じ: 見ていない文書を捨てないし、保存もしない。
+    let target = workspace.file("song.aoto");
+    for request in [
+        batch(vec![Command::TempoSet { bpm: 99.0 }], None),
+        NEW,
+        open(&workspace.garbage()),
+        save_to(&target),
+    ] {
+        for stale in [
+            Expected::seen(seen.document, seen.revision),
+            Expected {
+                document: Some(seen.document),
+                revision: None,
+            },
+            Expected {
+                document: Some(ANOTHER_DOCUMENT),
+                revision: None,
+            },
+            // 文書は合っていても、revision が違えば同じ。
+            Expected::seen(replaced.document, 7.into()),
+            Expected::revision(7.into()),
+        ] {
+            let request = expecting(&request, stale);
+            let error = app.execute(&request).expect_err("前提が違うのに通った");
+            assert!(error.is_stale(), "{request:?}: {error}");
+            assert_eq!((app.document(), app.view()), (&before, shown.clone()));
+            assert_eq!(workspace.files(), files, "{request:?}");
+            assert_eq!(published.try_iter().count(), 0);
+        }
+    }
+    assert!(!target.exists());
+
+    // 文書を前提にしなければ通ってしまう (だから文書も添える)。いまの文書を前提にすれば通る。
+    let revision_only = expecting(&edit, Expected::revision(seen.revision));
+    assert!(app.execute(&revision_only).is_ok());
+    let now = app.view();
+    let current = Expected::seen(now.document, now.revision);
+    let saved = app
+        .execute(&expecting(&save_to(&target), current))
+        .expect("save");
+    assert_eq!(
+        (saved.document, saved.revision),
+        (now.document, now.revision)
+    );
+    let edited = app.execute(&expecting(&edit, current)).expect("edit");
+    assert_eq!(edited.document, now.document);
+    // 見ていた状態から変わったあとは、捨てさせない。
+    let error = app
+        .execute(&expecting(&NEW, current))
+        .expect_err("見ていない変更を捨てた");
+    assert!(matches!(
+        error,
+        Error::Command(CommandError::StaleRevision { .. })
+    ));
+    let current = Expected::seen(edited.document, edited.revision);
+    let opened = app
+        .execute(&expecting(&open(&target), current))
+        .expect("open");
+    assert_eq!(opened.document, edited.document.next());
+    assert!(app.execute(&expecting(&NEW, current)).is_err());
+}
+
+/// 文書の名前は、文書が替わるたびに変わり、ほかでは変わらない。起動し直したアプリの文書とも重ならない。
+#[test]
+fn a_document_id_names_one_document_of_one_run_of_the_app() {
+    let workspace = Workspace::new("document-id");
+    let file = workspace.file("song.aoto");
+    let (mut app, _published) = app();
+    let first = app.view().document;
+    assert_eq!(first, app.document().id());
+    let mut seen = vec![first];
+    for (request, replaces) in [
+        (dispatch(Command::TempoSet { bpm: 99.0 }), false),
+        (dispatch(Command::SceneLaunch { scene: 1.into() }), false),
+        (dispatch(Command::Undo), false),
+        (save_to(&file), false),
+        (SAVE, false),
+        (NEW, true),
+        (dispatch(Command::TempoSet { bpm: 98.0 }), false),
+        // 同じファイルを開き直しても、別の文書 (保存していなかった変更は消えている)。
+        (open(&file), true),
+        (open(&file), true),
+        (NEW, true),
+    ] {
+        let before = app.view().document;
+        let view = app.execute(&request).expect("execute");
+        assert_eq!(view.document != before, replaces, "{request:?}");
+        assert_eq!(view.document, app.document().id());
+        if replaces {
+            assert_eq!(view.document, before.next());
+            assert!(!seen.contains(&view.document), "同じ名前がもう 1 度出た");
+            seen.push(view.document);
+        }
+        // 失敗した依頼では変わらない。
+        assert!(app.execute(&open(&workspace.garbage())).is_err());
+        assert_eq!(app.view().document, view.document);
+    }
+    // 名前は、文字列にして読み直せる。
+    for id in &seen {
+        assert_eq!(id.to_string().parse::<DocumentId>().as_ref(), Ok(id));
+    }
+    // 別の起動 (別の `App`) の文書は、世代が同じでも別の名前。
+    let (other, _published) = self::app();
+    assert_eq!(other.document().generation(), aoto_core::Generation::FIRST);
+    assert!(!seen.contains(&other.view().document));
+}
+
+/// 通し番号は、何かを変えうる依頼が通るたびに、ちょうど 1 増える。読むだけの依頼と、通らなかった依頼では増えない
+/// (番号を使わない)。だから、同じ番号の表示は同じ中身で、番号が大きいほうが新しい。文書が替わっても戻らない。
+#[test]
+fn the_sequence_number_counts_every_request_that_went_through_and_nothing_else() {
+    let workspace = Workspace::new("sequence");
+    let file = workspace.file("song.aoto");
+    let (mut app, _published) = app();
+    assert_eq!(app.view().sequence, 0);
+    let mut views = vec![app.view()];
+    let steps: Vec<(&str, Request, bool)> = vec![
+        ("show", Request::Show, true),
+        ("edit", dispatch(Command::TempoSet { bpm: 99.0 }), true),
+        (
+            "failed edit",
+            dispatch(Command::TrackRemove { track: 99.into() }),
+            false,
+        ),
+        (
+            "playback",
+            dispatch(Command::SceneLaunch { scene: 1.into() }),
+            true,
+        ),
+        (
+            "failed playback",
+            dispatch(Command::SceneLaunch { scene: 99.into() }),
+            false,
+        ),
+        ("undo", dispatch(Command::Undo), true),
+        ("redo", dispatch(Command::Redo), true),
+        ("nothing to redo", dispatch(Command::Redo), false),
+        (
+            "batch",
+            batch(vec![Command::TempoSet { bpm: 98.0 }], None),
+            true,
+        ),
+        ("failed batch", batch(Vec::new(), None), false),
+        ("save without a file", SAVE, false),
+        ("save as", save_to(&file), true),
+        // 何も変わっていなくても、通った保存は番号を使う。
+        ("save again", SAVE, true),
+        (
+            "stale edit",
+            expecting(&dispatch(Command::Undo), Expected::revision(0.into())),
+            false,
+        ),
+        (
+            "stale new",
+            expecting(
+                &NEW,
+                Expected {
+                    document: Some(ANOTHER_DOCUMENT),
+                    revision: None,
+                },
+            ),
+            false,
+        ),
+        ("new", NEW, true),
+        ("show", Request::Show, true),
+        ("open nothing", open(&workspace.garbage()), false),
+        ("open", open(&file), true),
+        (
+            "playback",
+            dispatch(Command::SceneLaunch { scene: 1.into() }),
+            true,
+        ),
+        ("new", NEW, true),
+    ];
+    for (name, request, passes) in steps {
+        let before = app.view();
+        let result = app.execute(&request);
+        assert_eq!(
+            result.is_ok(),
+            passes,
+            "{name}: {:?}",
+            result.err().map(|e| e.to_string())
+        );
+        let after = app.view();
+        if let Ok(view) = &result {
+            assert_eq!(view, &after, "{name}");
+        }
+        let counted = passes && request.class() != RequestClass::Read;
+        assert_eq!(
+            after.sequence,
+            before.sequence + u64::from(counted),
+            "{name}"
+        );
+        if !counted {
+            assert_eq!(after, before, "{name}: 番号が同じなら、表示も同じ");
+        }
+        views.push(after);
+    }
+    // 新規・開くで revision は巻き戻るが、通し番号は戻らない。
+    assert!(views
+        .windows(2)
+        .all(|pair| pair[0].sequence <= pair[1].sequence));
+    assert!(views
+        .windows(2)
+        .any(|pair| pair[1].revision < pair[0].revision));
+    for (a, b) in views.iter().zip(views.iter().skip(1)) {
+        assert_eq!(a.sequence == b.sequence, a == b);
+    }
+    // 応答にも同じ番号と名前が入る。
+    let view = app.view();
+    let Response::Ok(answer) = aoto_app::response(&Ok(view.clone())) else {
+        panic!("expected ok");
+    };
+    assert_eq!(
+        (answer.sequence, answer.document),
+        (view.sequence, view.document)
+    );
+    assert_eq!(view.sequence, 11);
+}
+
+/// プロジェクトファイルの文書の名前は、ファイルの場所で決まる。前提は、起動中のアプリと同じように確かめる。
+#[test]
+fn on_a_file_the_document_is_named_after_the_place_and_expectations_are_checked_before_writing() {
+    let workspace = Workspace::new("file-document");
+    let (a, b) = (workspace.file("a.aoto"), workspace.file("b.aoto"));
+    // まだないファイルにも名前がある。作ったあとも同じ名前。
+    let named = file_document(&a);
+    assert_ne!(named, file_document(&b));
+    let edit = dispatch(Command::TempoSet { bpm: 99.0 });
+    execute_on_file(&a, &edit).expect("create");
+    execute_on_file(&b, &edit).expect("create");
+    assert_eq!(file_document(&a), named);
+    // 同じファイルは、どう書いても同じ名前 (相対の書き方、フォルダのシンボリックリンク)。
+    let roundabout = workspace.dir.join("sub").join("..").join("a.aoto");
+    std::fs::create_dir_all(workspace.dir.join("sub")).expect("dir");
+    let link = workspace.dir.with_extension("link");
+    let _ = std::fs::remove_file(&link);
+    std::os::unix::fs::symlink(&workspace.dir, &link).expect("symlink");
+    assert_eq!(file_document(&link.join("a.aoto")), named);
+    assert_eq!(
+        file_document(&link.join("new.aoto")),
+        file_document(&workspace.file("new.aoto"))
+    );
+    std::fs::remove_file(&link).expect("remove");
+    assert_eq!(
+        file_document(&std::fs::canonicalize(&roundabout).expect("canonical")),
+        named
+    );
+
+    // 別のファイルで見た名前を前提にした編集は、ファイルを変えない。revision が同じでも。
+    let seen = execute_on_file(&b, &Request::Show).expect("show");
+    let files = workspace.files();
+    for request in [
+        edit.clone(),
+        batch(vec![Command::TempoSet { bpm: 98.0 }], None),
+        dispatch(Command::Undo),
+    ] {
+        for stale in [
+            Expected::seen(file_document(&b), seen.revision),
+            Expected {
+                document: Some(file_document(&b)),
+                revision: None,
+            },
+            Expected::seen(named, 7.into()),
+        ] {
+            let error = execute_on_file(&a, &expecting(&request, stale)).expect_err("stale");
+            assert!(error.is_stale(), "{error}");
+            assert_eq!(
+                workspace.files_but_a_new_lock(&files, Some(&a)),
+                files,
+                "{request:?}"
+            );
+        }
+    }
+    // 同じファイルの名前と revision を前提にすれば通り、ファイルが変わる。
+    let current = Expected::seen(named, seen.revision);
+    let view = execute_on_file(&a, &expecting(&edit, current)).expect("edit");
+    assert_eq!(view.revision.get(), seen.revision.get() + 1);
+    assert_ne!(workspace.files_but_a_new_lock(&files, Some(&a)), files);
+    // 新規・開く・保存は、前提があっても、ファイルに対しては実行できない。
+    for request in [NEW, open(&b), save_to(&b)] {
+        let error = execute_on_file(&a, &expecting(&request, current)).expect_err("needs the app");
+        assert!(matches!(error, Error::DocumentNeedsApp), "{error}");
     }
 }

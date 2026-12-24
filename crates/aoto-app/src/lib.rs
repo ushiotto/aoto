@@ -8,7 +8,7 @@
 //!
 //! - 依頼の型は [`aoto_ipc::Request`] そのもの。アプリと CLI が交わす型と、実行の入口が受ける型を分けない
 //!   (2 つの enum を手でそろえ続けることになるため)。
-//! - [`App::execute`] が失敗したら、何も変わらない (プロジェクト、再生、未保存の印、ファイルの場所、世代、ディスクのファイル)。
+//! - [`App::execute`] が失敗したら、何も変わらない (プロジェクト、再生、未保存の印、ファイルの場所、世代、通し番号、ディスクのファイル)。
 //!   ディスクについての例外は 1 つだけ: 保存しようとした場所の隣に、排他のための `.<ファイル名>.lock` が新しくできることがある
 //!   (消さない決まり。[`aoto_file::save`])。ほかのファイルは、書きかけを置く名前にもとからあったものも含めて、変わらない。
 //! - 成功して、鳴らすものが変わりうる依頼のあとは、`App::new` に渡した `publish` が必ず 1 度呼ばれる
@@ -117,9 +117,9 @@ use std::path::Path;
 
 use aoto_core::{CommandClass, CommandError, ProjectView, Session};
 use aoto_file::FileError;
-use aoto_ipc::{Answer, Failure, Request, RequestClass, Response, View};
+use aoto_ipc::{Answer, DocumentId, Failure, Request, RequestClass, Response, View};
 
-pub use document::Document;
+pub use document::{file_document, Document};
 
 /// 依頼が通らなかった理由。
 #[derive(Debug, thiserror::Error)]
@@ -134,11 +134,34 @@ pub enum Error {
     /// 新規・開く・保存を、プロジェクトファイルに対して実行しようとした ([`execute_on_file`])。
     #[error("new / open / save act on the running app, not on a project file")]
     DocumentNeedsApp,
+    /// 依頼が前提にした文書が、いまの文書と違う。何も変えていない。
+    #[error(
+        "this is document {actual}, but the request expected document {expected} \
+         (another project was opened or created since it was read, or it was read somewhere else): \
+         read the project again and retry"
+    )]
+    StaleDocument {
+        expected: DocumentId,
+        actual: DocumentId,
+    },
+}
+
+impl Error {
+    /// 依頼の前提 (文書か revision) が、いまと違ったのか。
+    #[must_use]
+    pub fn is_stale(&self) -> bool {
+        matches!(
+            self,
+            Self::StaleDocument { .. } | Self::Command(CommandError::StaleRevision { .. })
+        )
+    }
 }
 
 /// 開いている文書と、それを変える 1 つの入口。
 pub struct App {
     document: Document,
+    /// 状態の通し番号 ([`View::sequence`])。何かを変えうる依頼が通るたびに 1 増える。
+    sequence: u64,
     /// 鳴らすものが変わりうる依頼が通るたびに、変わったあとの文書を受け取る。
     publish: Box<dyn FnMut(&Document) + Send>,
 }
@@ -165,6 +188,7 @@ impl App {
     fn opening(document: Document, publish: impl FnMut(&Document) + Send + 'static) -> Self {
         let mut app = Self {
             document,
+            sequence: 0,
             publish: Box::new(publish),
         };
         (app.publish)(&app.document);
@@ -182,6 +206,8 @@ impl App {
     pub fn view(&self) -> View {
         let session = self.document.session();
         View {
+            document: self.document.id(),
+            sequence: self.sequence,
             project: session.project().clone(),
             revision: session.revision(),
             runtime: session.runtime().clone(),
@@ -195,32 +221,52 @@ impl App {
 
     /// 依頼を実行し、そのあとの状態を返す。画面からも CLI からも、状態を変える操作はすべてここを通る。
     ///
+    /// 依頼に前提 (`expected`: 文書と revision) があれば、何かを変える前に、いまの文書と比べる。
+    ///
+    /// 通し番号 ([`View::sequence`]) は、読むだけでない依頼が通るたびに 1 増える。失敗した依頼と、読むだけの依頼では増えない。
+    ///
     /// # Errors
     ///
-    /// コマンドが通らないとき ([`Error::Command`])、ファイルが読めない・書けないとき ([`Error::File`])。
-    /// その場合、何も変わらず、`publish` も呼ばれない。
+    /// 前提がいまと違うとき ([`Error::is_stale`])、コマンドが通らないとき ([`Error::Command`])、
+    /// ファイルが読めない・書けないとき ([`Error::File`])。その場合、何も変わらず、`publish` も呼ばれない。
     pub fn execute(&mut self, request: &Request) -> Result<View, Error> {
         match request {
             Request::Show => {}
             Request::Dispatch {
                 command,
-                expected_revision,
+                expected,
                 gesture,
-            } => self
-                .document
-                .dispatch(command, *expected_revision, gesture.as_deref())?,
+            } => {
+                self.document.expect(*expected)?;
+                self.document
+                    .dispatch(command, expected.revision, gesture.as_deref())?;
+            }
             Request::Batch {
                 commands,
-                expected_revision,
+                expected,
                 gesture,
-            } => self
-                .document
-                .transact(commands, *expected_revision, gesture.as_deref())?,
-            Request::New => self.document.reset(),
-            Request::Open { path } => self.document.open(path)?,
-            Request::Save { path } => self.document.save(path.as_deref())?,
+            } => {
+                self.document.expect(*expected)?;
+                self.document
+                    .transact(commands, expected.revision, gesture.as_deref())?;
+            }
+            Request::New { expected } => {
+                self.document.expect(*expected)?;
+                self.document.reset();
+            }
+            Request::Open { path, expected } => {
+                self.document.expect(*expected)?;
+                self.document.open(path)?;
+            }
+            Request::Save { path, expected } => {
+                self.document.expect(*expected)?;
+                self.document.save(path.as_deref())?;
+            }
         }
         // ここへ来るのは、依頼が通ったときだけ。
+        if request.class() != RequestClass::Read {
+            self.sequence = self.sequence.saturating_add(1);
+        }
         if reaches_the_sound(request) {
             (self.publish)(&self.document);
         }
@@ -244,14 +290,18 @@ fn reaches_the_sound(request: &Request) -> bool {
         // 編集・Undo・Redo はプロジェクトを、再生のコマンドは再生の状態を変える。
         // バッチは、中のコマンドがいくつあっても 1 つの依頼なので、渡すのも 1 度。
         // 新規と開くは、別のプロジェクトに替わり、再生が止まり、世代が進む。
-        Request::Dispatch { .. } | Request::Batch { .. } | Request::New | Request::Open { .. } => {
-            true
-        }
+        Request::Dispatch { .. }
+        | Request::Batch { .. }
+        | Request::New { .. }
+        | Request::Open { .. } => true,
     }
 }
 
 /// プロジェクトファイル `path` に対して、依頼を 1 つ実行する (CLI のファイルモード)。
 /// ファイルがなければ、空のプロジェクトから始める。
+///
+/// 文書の名前は、ファイルの場所から決まる ([`file_document`])。依頼の前提 (`expected`) は、起動中のアプリと同じように、
+/// 何かを変える前に確かめる (ファイルを排他したあと、書く前)。
 ///
 /// 読むだけの依頼はファイルを変えない。編集は、読んで・[`App::execute`] で実行して・保存する。
 /// そのあいだファイルを排他するので、同時に動いた別の aoto の変更を消さない ([`aoto_file::edit`])。
@@ -263,7 +313,7 @@ fn reaches_the_sound(request: &Request) -> bool {
 /// ファイルに残るものがないので、実行せずに断る。どの場合も、ファイルは変わらない。
 pub fn execute_on_file(path: &Path, request: &Request) -> Result<ProjectView, Error> {
     let run = |session: Session| -> Result<Session, Error> {
-        let mut app = App::opening(Document::read_from(path, session), |_| {});
+        let mut app = App::opening(Document::on_file(path, session), |_| {});
         app.execute(request)?;
         Ok(app.document.into_session())
     };
@@ -289,6 +339,11 @@ pub fn response(result: &Result<View, Error>) -> Response {
                 runtime: view.runtime.clone(),
             },
             path: view.path.as_deref().map(std::path::PathBuf::from),
+            document: view.document,
+            sequence: view.sequence,
+        }),
+        Err(error) if error.is_stale() => Response::Error(Failure::Stale {
+            message: error.to_string(),
         }),
         Err(error) => Response::Error(Failure::Rejected {
             message: error.to_string(),

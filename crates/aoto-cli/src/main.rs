@@ -13,7 +13,7 @@ use aoto_core::{
     ClipRef, Command, Launch, Project, ProjectView, Revision, Runtime, SceneRef, TrackRef,
 };
 use aoto_engine::{render_blocks, Stats};
-use aoto_ipc::{Answer, Request, Response};
+use aoto_ipc::{Answer, DocumentId, Expected, Request, Response, Shown};
 use clap::{Parser, Subcommand};
 
 #[cfg(test)]
@@ -38,6 +38,11 @@ struct Cli {
     /// プロジェクトがこの revision (show の "revision") のときだけコマンドを実行する。違えば何も変えずに失敗する
     #[arg(long, global = true, value_name = "REVISION")]
     expected_revision: Option<Revision>,
+    /// 文書がこれ (show の "document") のときだけコマンドを実行する。違えば何も変えずに失敗する。
+    /// 起動中のアプリの文書は、新規・開くのたびに替わる。--expected-revision と一緒に書くと、
+    /// 見ていたのと同じ文書の同じ状態にだけ当たる (new / open / save にも書ける)
+    #[arg(long, global = true, value_name = "DOCUMENT")]
+    expected_document: Option<DocumentId>,
     /// この編集を、KEY という名前のジェスチャーの一部にする。同じ KEY で続けた、同じものの値の書き換え
     /// (つまみを少しずつ動かすなど) は、Undo 1 回でまとめて戻る。ジェスチャーは、ほかの編集か Undo / Redo で終わる
     #[arg(long, global = true, value_name = "KEY")]
@@ -147,7 +152,8 @@ enum CliError {
     )]
     NeedsLive,
     #[error(
-        "--expected-revision goes with a command that changes the project (not with show, render, new, open or save)"
+        "--expected-revision and --expected-document go with a command that changes something \
+         (not with show or render, which only read)"
     )]
     NothingToExpect,
     #[error(
@@ -190,7 +196,12 @@ fn version_hint(source: &aoto_ipc::SendError) -> String {
              The request may already have been carried out: look at the app before sending it again"
                 .to_owned()
         }
-        SendError::Io(_) | SendError::NoResponse => String::new(),
+        SendError::Io(_) | SendError::NoResponse => {
+            ". The request was sent twice with the same id, so it was carried out at most once: \
+             look at the app (`aoto --live show`) before sending it again"
+                .to_owned()
+        }
+        SendError::NoHandshake => String::new(),
     }
 }
 
@@ -299,13 +310,23 @@ fn run(cli: &Cli) -> Result<String, CliError> {
 fn run_with(cli: &Cli, socket: &Path) -> Result<String, CliError> {
     let request = request(cli, std::io::stdin().lock())?;
     // `source` は、プロジェクトが入っているファイル。
-    let (view, source) = if cli.live {
+    let (shown, source) = if cli.live {
         let answer = run_live(socket, &absolute_paths(request)?)?;
-        (answer.view, answer.path)
+        let shown = Shown {
+            view: answer.view,
+            document: answer.document,
+            sequence: Some(answer.sequence),
+        };
+        (shown, answer.path)
     } else {
-        let view = run_file(&cli.project, &request)?;
-        (view, Some(cli.project.clone()))
+        let shown = Shown {
+            view: run_file(&cli.project, &request)?,
+            document: aoto_app::file_document(&cli.project),
+            sequence: None,
+        };
+        (shown, Some(cli.project.clone()))
     };
+    let view = &shown.view;
     if let Action::Render {
         out,
         scene,
@@ -318,7 +339,7 @@ fn run_with(cli: &Cli, socket: &Path) -> Result<String, CliError> {
         let launches = launches(*scene, clip)?;
         let runtime = match (launches.is_empty(), cli.live) {
             // 起動中のアプリで、いま鳴っているもの。
-            (true, true) => view.runtime,
+            (true, true) => view.runtime.clone(),
             (true, false) => return Err(CliError::NothingToPlay),
             (false, _) => Runtime::launching(&view.project, &launches)?,
         };
@@ -333,35 +354,46 @@ fn run_with(cli: &Cli, socket: &Path) -> Result<String, CliError> {
         )?;
         return Ok(serde_json::to_string_pretty(&stats)?);
     }
-    Ok(serde_json::to_string_pretty(&view)?)
+    Ok(serde_json::to_string_pretty(&shown)?)
 }
 
 /// 操作を、`aoto-app` に渡す依頼にする。`show` と `render` は、どちらも見せてもらうだけ。
 /// `input` は、`batch` がコマンドを読む標準入力。
 fn request(cli: &Cli, input: impl std::io::Read) -> Result<Request, CliError> {
-    let changes_the_project = matches!(cli.action, Action::Command(_) | Action::Batch { .. });
-    if cli.expected_revision.is_some() && !changes_the_project {
+    let expected = Expected {
+        document: cli.expected_document,
+        revision: cli.expected_revision,
+    };
+    let reads = matches!(cli.action, Action::Show | Action::Render { .. });
+    if expected != Expected::NOTHING && reads {
         return Err(CliError::NothingToExpect);
     }
-    if cli.gesture.is_some() && !changes_the_project {
+    let edits = matches!(cli.action, Action::Command(_) | Action::Batch { .. });
+    if cli.gesture.is_some() && !edits {
         return Err(CliError::NothingToGesture);
     }
-    let (expected_revision, gesture) = (cli.expected_revision, cli.gesture.clone());
+    let gesture = cli.gesture.clone();
     Ok(match &cli.action {
         Action::Command(command) => Request::Dispatch {
             command: command.clone(),
-            expected_revision,
+            expected,
             gesture,
         },
         Action::Batch { commands } => Request::Batch {
             commands: batch_commands(commands.as_deref(), input)?,
-            expected_revision,
+            expected,
             gesture,
         },
         Action::Show | Action::Render { .. } => Request::Show,
-        Action::New => Request::New,
-        Action::Open { path } => Request::Open { path: path.clone() },
-        Action::Save { path } => Request::Save { path: path.clone() },
+        Action::New => Request::New { expected },
+        Action::Open { path } => Request::Open {
+            path: path.clone(),
+            expected,
+        },
+        Action::Save { path } => Request::Save {
+            path: path.clone(),
+            expected,
+        },
     })
 }
 
@@ -412,19 +444,24 @@ fn absolute(path: &Path) -> Result<PathBuf, CliError> {
 /// 起動中のアプリに送る形にする。
 fn absolute_paths(request: Request) -> Result<Request, CliError> {
     Ok(match request {
-        Request::Open { path } => Request::Open {
+        Request::Open { path, expected } => Request::Open {
             path: absolute(&path)?,
+            expected,
         },
-        Request::Save { path } => Request::Save {
+        Request::Save { path, expected } => Request::Save {
             path: path.as_deref().map(absolute).transpose()?,
+            expected,
         },
-        Request::Show | Request::Dispatch { .. } | Request::Batch { .. } | Request::New => request,
+        Request::Show | Request::Dispatch { .. } | Request::Batch { .. } | Request::New { .. } => {
+            request
+        }
     })
 }
 
 /// 起動中のアプリに対して実行する。画面と音にそのまま反映される。
+/// 接続が途中で切れたら、同じ `id` で 1 度だけ送り直す (2 度は実行されない。`aoto_ipc::call`)。
 fn run_live(socket: &Path, request: &Request) -> Result<Answer, CliError> {
-    match aoto_ipc::send(socket, request) {
+    match aoto_ipc::call(socket, request) {
         Ok(Response::Ok(answer)) => Ok(answer),
         Ok(Response::Error(failure)) => Err(CliError::App(failure)),
         Err(source) => Err(CliError::AppUnreachable {
@@ -589,6 +626,7 @@ mod tests {
                 project: path.clone(),
                 live: false,
                 expected_revision: None,
+                expected_document: None,
                 gesture: None,
                 action: parse(args),
             };
@@ -608,6 +646,7 @@ mod tests {
             project: project.clone(),
             live: false,
             expected_revision: None,
+            expected_document: None,
             gesture: None,
             action: parse(args),
         };
@@ -690,6 +729,7 @@ mod tests {
             project: PathBuf::from("project.aoto"),
             live: true,
             expected_revision: None,
+            expected_document: None,
             gesture: None,
             action: parse(args),
         }
@@ -750,6 +790,8 @@ mod tests {
             Answer {
                 view: aoto_app::execute_on_file(&project, &Request::Show).expect("load"),
                 path: Some(project.clone()),
+                document: DocumentId::named(b"mock"),
+                sequence: 0,
             },
         );
         let render = |is_live: bool, out: &Path| {
@@ -762,6 +804,7 @@ mod tests {
                     project: project.clone(),
                     live: false,
                     expected_revision: None,
+                    expected_document: None,
                     gesture: None,
                     action: parse(&args),
                 }
@@ -823,6 +866,7 @@ mod tests {
             project: project.clone(),
             live: false,
             expected_revision: None,
+            expected_document: None,
             gesture: None,
             action: parse(args),
         };
@@ -877,6 +921,8 @@ mod tests {
             Answer {
                 view: session.view(),
                 path: None,
+                document: DocumentId::named(b"mock"),
+                sequence: 0,
             },
         );
         let on_app = |selection: &[&str]| rendered(&live, &app.socket, selection);
@@ -1012,6 +1058,7 @@ mod tests {
             project: path.clone(),
             live: false,
             expected_revision: None,
+            expected_document: None,
             gesture: None,
             action: parse(args),
         };
@@ -1043,7 +1090,7 @@ mod tests {
             request(&cli(&["--live", "scene-launch", "1"]), std::io::empty()).expect("request"),
             Request::Dispatch {
                 command: Command::SceneLaunch { scene: 1.into() },
-                expected_revision: None,
+                expected: Expected::NOTHING,
                 gesture: None,
             }
         );
@@ -1078,7 +1125,7 @@ mod tests {
                     start: 1.5,
                 },
             ],
-            expected_revision: None,
+            expected: Expected::NOTHING,
             gesture: None,
         };
         assert_eq!(request_of(&["batch", COMMANDS], ""), Ok(expected.clone()));
@@ -1106,7 +1153,7 @@ mod tests {
             ),
             Ok(Request::Batch {
                 commands,
-                expected_revision: Some(7.into()),
+                expected: Expected::revision(7.into()),
                 gesture: Some("drag".to_owned()),
             })
         );
@@ -1134,7 +1181,7 @@ mod tests {
             request_of(&["--gesture", "tempo", "tempo-set", "140"], ""),
             Ok(Request::Dispatch {
                 command: Command::TempoSet { bpm: 140.0 },
-                expected_revision: None,
+                expected: Expected::NOTHING,
                 gesture: Some("tempo".to_owned()),
             })
         );
@@ -1252,6 +1299,7 @@ mod tests {
                 project: path.clone(),
                 live: false,
                 expected_revision: revision.map(|r| r.parse().expect("revision")),
+                expected_document: None,
                 gesture: None,
                 action: parse(args),
             })
@@ -1299,6 +1347,7 @@ mod tests {
             project: path.clone(),
             live: false,
             expected_revision: None,
+            expected_document: None,
             gesture: None,
             action: parse(args),
         };

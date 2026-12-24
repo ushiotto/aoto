@@ -10,7 +10,8 @@ use std::path::{Path, PathBuf};
 
 use aoto_core::{Command, Session};
 use aoto_ipc::{
-    default_socket_name, default_socket_path, Answer, Failure, Request, Response, PROTOCOL_VERSION,
+    default_socket_name, default_socket_path, Answer, DocumentId, Envelope, Expected, Failure,
+    Greeting, Hello, Request, Response, PROTOCOL_VERSION,
 };
 
 const FINGERPRINT: &str = "tests/protocol.fingerprint";
@@ -23,6 +24,9 @@ fn index(failure: &Failure) -> usize {
         Failure::Timeout => 2,
         Failure::Busy => 3,
         Failure::Rejected { .. } => 4,
+        Failure::Stale { .. } => 5,
+        Failure::ProtocolMismatch { .. } => 6,
+        Failure::AlreadyDone { .. } => 7,
     }
 }
 
@@ -34,6 +38,12 @@ fn failures() -> Vec<Failure> {
         Failure::Timeout,
         Failure::Busy,
         Failure::Rejected { message: message() },
+        Failure::Stale { message: message() },
+        Failure::ProtocolMismatch {
+            server: 0,
+            client: None,
+        },
+        Failure::AlreadyDone { succeeded: false },
     ]
 }
 
@@ -48,30 +58,56 @@ fn samples() -> Vec<String> {
         Response::Ok(Answer {
             view: Session::default().view(),
             path: path.map(PathBuf::from),
+            document: DocumentId::named(b""),
+            sequence: 0,
         })
     };
+    let expected = Expected::seen(DocumentId::named(b""), 0.into());
     let requests = [
         Request::Show,
         Request::Dispatch {
             command: Command::Undo,
-            expected_revision: None,
+            expected: Expected::NOTHING,
             gesture: None,
         },
         Request::Dispatch {
             command: Command::Undo,
-            expected_revision: Some(0.into()),
+            expected,
             gesture: Some(String::new()),
         },
         Request::Batch {
             commands: vec![Command::Undo],
-            expected_revision: None,
+            expected: Expected::NOTHING,
             gesture: None,
         },
         Request::Batch {
             commands: Vec::new(),
-            expected_revision: Some(0.into()),
+            expected,
             gesture: Some(String::new()),
         },
+        Request::New { expected },
+        Request::Open {
+            path: PathBuf::new(),
+            expected,
+        },
+        Request::Save {
+            path: None,
+            expected,
+        },
+    ];
+    // 接続の最初の 1 行と、依頼を包む封筒。
+    let frames = [
+        serde_json::to_string(&Greeting::Hello(Hello { protocol: 0 })).expect("json"),
+        serde_json::to_string(&Envelope {
+            id: None,
+            request: Request::Show,
+        })
+        .expect("json"),
+        serde_json::to_string(&Envelope {
+            id: Some("0".parse().expect("id")),
+            request: Request::Show,
+        })
+        .expect("json"),
     ];
     [answer(None), answer(Some("a.aoto"))]
         .into_iter()
@@ -82,6 +118,7 @@ fn samples() -> Vec<String> {
                 .iter()
                 .map(|request| serde_json::to_string(request).expect("json")),
         )
+        .chain(frames)
         .collect()
 }
 

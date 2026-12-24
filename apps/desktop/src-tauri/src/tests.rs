@@ -4,7 +4,7 @@
 use std::path::PathBuf;
 
 use aoto_core::{Command, Project, Runtime, Session};
-use aoto_ipc::Request;
+use aoto_ipc::{Expected, Request};
 
 use super::{handle, AppState};
 
@@ -16,7 +16,7 @@ fn state() -> AppState {
 fn dispatch(command: Command) -> Request {
     Request::Dispatch {
         command,
-        expected_revision: None,
+        expected: Expected::NOTHING,
         gesture: None,
     }
 }
@@ -76,6 +76,7 @@ fn saving_keeps_playing_and_opening_starts_silent() {
         &state,
         &Request::Save {
             path: Some(path.clone()),
+            expected: Expected::NOTHING,
         },
     )
     .expect("save");
@@ -89,14 +90,27 @@ fn saving_keeps_playing_and_opening_starts_silent() {
     let first = state.live.load().generation;
     assert_eq!(first, state.app().document().generation());
 
-    let empty = handle(&state, &Request::New).expect("new");
+    let empty = handle(
+        &state,
+        &Request::New {
+            expected: Expected::NOTHING,
+        },
+    )
+    .expect("new");
     assert_eq!((&empty.project, &empty.path), (&Project::default(), &None));
     assert_eq!(state.live.load().project, Project::default());
     // 別のプロジェクトに替わったことが、音声スレッドにも届く (エンジンがトラックごとの状態を捨てる)。
     let emptied = state.live.load().generation;
     assert_ne!(emptied, first);
 
-    let opened = handle(&state, &Request::Open { path: path.clone() }).expect("open");
+    let opened = handle(
+        &state,
+        &Request::Open {
+            path: path.clone(),
+            expected: Expected::NOTHING,
+        },
+    )
+    .expect("open");
     let _ = std::fs::remove_file(&path);
     assert_eq!(opened.path.as_deref(), path.to_str());
     assert!(!opened.dirty);
@@ -115,13 +129,25 @@ fn a_failed_open_or_save_reports_the_file_and_changes_nothing() {
         handle(&state, &dispatch(Command::SceneLaunch { scene: 3.into() })).expect("launch");
 
     let missing = temp("missing");
-    let error = handle(&state, &Request::Open { path: missing })
-        .expect_err("no such file")
-        .to_string();
+    let error = handle(
+        &state,
+        &Request::Open {
+            path: missing,
+            expected: Expected::NOTHING,
+        },
+    )
+    .expect_err("no such file")
+    .to_string();
     assert!(error.contains("aoto-desktop-missing"), "{error}");
-    let error = handle(&state, &Request::Save { path: None })
-        .expect_err("no file yet")
-        .to_string();
+    let error = handle(
+        &state,
+        &Request::Save {
+            path: None,
+            expected: Expected::NOTHING,
+        },
+    )
+    .expect_err("no file yet")
+    .to_string();
     assert!(error.contains("give a path"), "{error}");
 
     assert_eq!(handle(&state, &Request::Show).expect("show"), before);

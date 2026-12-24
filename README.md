@@ -78,6 +78,18 @@ aoto --live scene-launch 3
 aoto --live save song.aoto
 ```
 
+`show` とコマンドの結果には、いまの文書の名前 (`document`) と `revision` が入っている。
+見たものを次のコマンドに添えると、そのあいだに誰かが変えていたら、何も変えずに失敗する
+(`--live` では、アプリが別のプロジェクトに替わっていたときも)。
+
+```sh
+aoto --live show                        # … "revision": 12, "document": "9f3c2a1b00e4d571.2", "sequence": 41
+aoto --live --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12 track-remove 2
+```
+
+`--live` のコマンドは、アプリと版 (IPC protocol) が合っているときだけ実行される。応答を受け取る前に接続が切れたら、
+CLI が同じ依頼をもう 1 度だけ送り直す (アプリは同じ依頼を 2 度は実行しない)。
+
 コマンドの一覧は `aoto --help`、引数は `aoto <コマンド> --help`。
 
 ## しくみ

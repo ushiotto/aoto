@@ -21,6 +21,7 @@ proptest = { version = "1", optional = true }
 
 [dev-dependencies]
 aoto-ipc = { path = ".", features = ["proptest"] }
+cap = { version = "0.1.2", features = ["stats"] }
 proptest = "1"
 
 [lints]

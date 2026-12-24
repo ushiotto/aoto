@@ -12,7 +12,7 @@ use aoto_app::{App, Document};
 use aoto_core::strategies::any_command;
 use aoto_core::{Command, CommandClass, Runtime, Session};
 use aoto_engine::{analyze, Engine};
-use aoto_ipc::Request;
+use aoto_ipc::{Expected, Request};
 use proptest::prelude::*;
 
 const SAMPLE_RATE: u32 = 48_000;
@@ -39,7 +39,7 @@ fn peak_db(engine: &mut Engine, doc: &Document) -> Option<f64> {
 fn dispatch(command: &Command) -> Request {
     Request::Dispatch {
         command: command.clone(),
-        expected_revision: None,
+        expected: Expected::NOTHING,
         gesture: None,
     }
 }
@@ -47,6 +47,7 @@ fn dispatch(command: &Command) -> Request {
 fn save(path: Option<&PathBuf>) -> Request {
     Request::Save {
         path: path.cloned(),
+        expected: Expected::NOTHING,
     }
 }
 
@@ -102,8 +103,11 @@ fn play_edit_save_open_undo_is_silent() {
     );
 
     // 同じアプリで開き直す (エンジンは鳴らしていたときのまま)。
-    app.execute(&Request::Open { path: path.clone() })
-        .expect("open");
+    app.execute(&Request::Open {
+        path: path.clone(),
+        expected: Expected::NOTHING,
+    })
+    .expect("open");
     let _ = std::fs::remove_file(&path);
     assert_eq!(
         peak_db(&mut engine, app.document()),
@@ -178,9 +182,14 @@ proptest! {
         app.execute(&save(None)).expect("save");
         let _ = peak_db(&mut engine, app.document());
         let replace = if new {
-            Request::New
+            Request::New {
+            expected: Expected::NOTHING,
+        }
         } else {
-            Request::Open { path: path.clone() }
+            Request::Open {
+            path: path.clone(),
+            expected: Expected::NOTHING,
+        }
         };
         app.execute(&replace).expect("replace");
         let _ = std::fs::remove_file(&path);

@@ -1,20 +1,39 @@
 //! 待ち受ける側。スレッドは 3 種類ある。
 //!
 //! - 受付 (1 本): 接続を受け取り、空きがあれば接続のスレッドを起こす。空きがなければ断る。
-//! - 接続 (`Limits::max_connections` 本まで): 1 行読み、実行係に渡し、応答を書く。
-//! - 実行係 (1 本): ハンドラーを呼ぶ。リクエストは届いた順に 1 つずつ。
+//! - 接続 (`Limits::max_connections` 本まで): 版を交わし、1 行読み、実行係に渡し、応答を書く。
+//! - 実行係 (1 本): 行を依頼として読み解き、ハンドラーを呼ぶ。リクエストは届いた順に 1 つずつ。
+//!   答え終えた依頼の `id` と応答を覚えていて、同じ `id` の送り直しには、ハンドラーを呼ばずに前の応答を返す。
+//!
+//! # 使うメモリ
+//!
+//! - 受け取りかけの行: 接続 1 つにつき、バッファが 1 つ。大きさは [`Room`] が数えていて、
+//!   すべての接続を合わせて `max_connections * reserved_bytes_per_connection + shared_request_bytes` を超えない。
+//! - 読み解いた依頼 ([`Envelope`]) と、ハンドラーが返した応答: 実行係が 1 つずつ扱うので、同時にあるのは 1 つ。
+//! - 書きかけの応答: 接続 1 つにつき 1 つ。大きさはプロジェクトの大きさで決まる。
+//! - 覚えている `id` と応答: `max_recorded_requests` 個と `max_recorded_bytes` バイトまで ([`Recorded`])。
 
 use std::io::{self, Read, Write};
 use std::net::Shutdown;
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc::{self, SyncSender};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
-use crate::{Failure, Limits, Request, Response, ServeError, ServerPanicked};
+use crate::identity::fnv1a;
+use crate::recorded::{Known, Recorded};
+use crate::{
+    Envelope, Failure, Greeting, Hello, Limits, Request, RequestClass, Response, ServeError,
+    ServerPanicked, PROTOCOL_VERSION,
+};
+
+/// 版を交わす 1 行の長さの上限。これより長い最初の 1 行は、版ではない。
+const HELLO_BYTES: usize = 256;
+/// 受け取りのバッファの、最初の大きさ。
+const FIRST_CAPACITY: usize = 4096;
 
 /// 受付のスレッドが止まったと知らせてくるまで、`Server::shutdown` が待つ時間。
 const STOP_TIMEOUT: Duration = Duration::from_secs(1);
@@ -41,12 +60,25 @@ struct Shared {
     stopped_changed: Condvar,
     /// 開いている接続。長さは `Limits::max_connections` で、空きは `None`。
     connections: Mutex<Vec<Option<UnixStream>>>,
+    /// 受け取りのバッファのうち、接続ごとの取り分を超えた分の合計 (`Limits::shared_request_bytes` まで)。
+    borrowed_bytes: AtomicUsize,
 }
 
 /// 実行係に渡す 1 件。
 struct Job {
-    request: Request,
-    reply: SyncSender<Response>,
+    /// 接続のバッファ。先頭の `end` バイトが、依頼の 1 行 (改行は含まない)。
+    /// 写しを作らずに済むよう、バッファごと渡して、応答と一緒に返してもらう。
+    bytes: Vec<u8>,
+    end: usize,
+    reply: SyncSender<Done>,
+}
+
+/// 実行係の答え。
+struct Done {
+    /// 応答の 1 行 (改行つき)。
+    response: Arc<[u8]>,
+    /// 渡したバッファ。
+    bytes: Vec<u8>,
 }
 
 /// 既定の上限 ([`Limits::default`]) で待ち受ける。
@@ -88,6 +120,7 @@ where
         stopped: Mutex::new(false),
         stopped_changed: Condvar::new(),
         connections: Mutex::new((0..limits.max_connections).map(|_| None).collect()),
+        borrowed_bytes: AtomicUsize::new(0),
     });
     // 接続 1 つが同時に持つリクエストは 1 つなので、この長さで足りる (送る側は待たされない)。
     let (jobs, queue) = mpsc::sync_channel::<Job>(limits.max_connections);
@@ -95,9 +128,16 @@ where
     let dispatcher = thread::Builder::new()
         .name("aoto-ipc-dispatch".to_owned())
         .spawn(move || {
+            let mut recorded =
+                Recorded::new(limits.max_recorded_requests, limits.max_recorded_bytes);
             for job in queue {
+                let line = job.bytes.get(..job.end).unwrap_or_default();
+                let response = answer(&handler, &mut recorded, line);
                 // 接続が先に閉じていたら、応答の行き先がないだけ。
-                let _ = job.reply.send(handler(job.request));
+                let _ = job.reply.send(Done {
+                    response,
+                    bytes: job.bytes,
+                });
             }
         })
         .map_err(io)?;
@@ -250,13 +290,64 @@ fn accept_loop(listener: &UnixListener, limits: Limits, shared: &Shared, jobs: &
 
 /// 空きがない接続に、待たずに断りを書いて閉じる。
 fn refuse(stream: &UnixStream) {
-    let Ok(mut text) = serde_json::to_vec(&Response::Error(Failure::Busy)) else {
-        return;
-    };
-    text.push(b'\n');
+    let text = encode(&Response::Error(Failure::Busy));
     // 受付のスレッドを止めないよう、書き込めなければあきらめる。
     if stream.set_nonblocking(true).is_ok() {
         let _ = (&*stream).write(&text);
+    }
+}
+
+/// 1 行 (改行つき) にする。
+fn encode(message: &impl serde::Serialize) -> Arc<[u8]> {
+    let mut text = serde_json::to_vec(message).unwrap_or_else(|_| {
+        // 文字列と数だけの型なので、JSON にできないことはない。
+        br#"{"error":{"kind":"rejected","message":"the response could not be written as JSON"}}"#
+            .to_vec()
+    });
+    text.push(b'\n');
+    text.into()
+}
+
+/// 行を依頼として読み解き、実行して、応答の 1 行にする。実行係のスレッドだけが呼ぶ。
+///
+/// `id` のある依頼は、答えを `recorded` に覚える。同じ `id` がもう 1 度来たら、`handler` を呼ばずに、
+/// 覚えている応答をそのまま返す。
+fn answer<F>(handler: &F, recorded: &mut Recorded, line: &[u8]) -> Arc<[u8]>
+where
+    F: Fn(Request) -> Response,
+{
+    let bad = |message: String| encode(&Response::Error(Failure::BadRequest { message }));
+    let Envelope { id, request } = match serde_json::from_slice(line) {
+        Ok(envelope) => envelope,
+        Err(e) => return bad(e.to_string()),
+    };
+    let Some(id) = id else {
+        if request.class() == RequestClass::Read {
+            return encode(&handler(request));
+        }
+        return bad(
+            "a request that changes something needs an \"id\" next to \"request\" \
+             (a fresh random string; send the same one again to retry): nothing was carried out"
+                .to_owned(),
+        );
+    };
+    let print = fnv1a(line);
+    match recorded.find(&id, print) {
+        Some(Known::Response(response)) => response,
+        Some(Known::Dropped { succeeded }) => {
+            encode(&Response::Error(Failure::AlreadyDone { succeeded }))
+        }
+        Some(Known::Different) => bad(format!(
+            "request id {id} was already used for a different request: nothing was carried out. \
+             Use a fresh id for each new request"
+        )),
+        None => {
+            let response = handler(request);
+            let succeeded = matches!(response, Response::Ok(_));
+            let response = encode(&response);
+            recorded.insert(id, print, succeeded, &response);
+            response
+        }
     }
 }
 
@@ -266,82 +357,203 @@ fn serve_connection(
     shared: &Shared,
     jobs: &SyncSender<Job>,
 ) -> io::Result<()> {
-    let mut buffer = LineBuffer::default();
+    let mut buffer = LineBuffer::new(Room::new(shared, limits));
+    let write = |message: &Arc<[u8]>| write_line(stream, message, limits.write_timeout);
+    let fail = |failure: Failure| write(&encode(&Response::Error(failure)));
+
+    // 版を交わす。合うまで、依頼は読まない。
+    let deadline = Instant::now().checked_add(limits.request_timeout);
+    let greeting = match read_line(stream, &mut buffer, HELLO_BYTES, deadline)? {
+        Line::Complete(end) => serde_json::from_slice::<Greeting>(buffer.line(end)).ok(),
+        Line::Closed => return Ok(()),
+        // 版より長い 1 行は、版を交わさないクライアントの依頼。残りは読まない。
+        Line::TooLong | Line::NoRoom => None,
+        Line::TimedOut => return fail(Failure::Timeout),
+    };
+    let client = match greeting {
+        Some(Greeting::Hello(hello)) if hello.protocol == PROTOCOL_VERSION => {
+            buffer.consume_line();
+            write(&encode(&Greeting::Hello(Hello {
+                protocol: PROTOCOL_VERSION,
+            })))?;
+            None
+        }
+        Some(Greeting::Hello(hello)) => Some(Some(hello.protocol)),
+        Some(Greeting::Error(_)) | None => Some(None),
+    };
+    if let Some(client) = client {
+        return fail(Failure::ProtocolMismatch {
+            server: PROTOCOL_VERSION,
+            client,
+        });
+    }
+
     for _ in 0..limits.max_requests_per_connection {
         let deadline = Instant::now().checked_add(limits.request_timeout);
         let failure = match read_line(stream, &mut buffer, limits.max_request_bytes, deadline)? {
-            Line::Complete(line) => {
+            Line::Complete(end) => {
                 if shared.stopping() {
                     return Ok(());
                 }
-                let response = match serde_json::from_slice::<Request>(&line) {
-                    Ok(request) => {
-                        let Some(response) = dispatch(jobs, request) else {
-                            return Ok(());
-                        };
-                        response
-                    }
-                    Err(e) => Response::Error(Failure::BadRequest {
-                        message: e.to_string(),
-                    }),
+                let Some(response) = dispatch(jobs, &mut buffer, end) else {
+                    return Ok(());
                 };
-                write_response(stream, &response, limits.write_timeout)?;
+                buffer.consume_line();
+                write(&response)?;
                 continue;
             }
             Line::Closed => return Ok(()),
             Line::TooLong => Failure::LineTooLong {
                 limit: limits.max_request_bytes,
             },
+            Line::NoRoom => Failure::Busy,
             Line::TimedOut => Failure::Timeout,
         };
-        return write_response(stream, &Response::Error(failure), limits.write_timeout);
+        return fail(failure);
     }
     Ok(())
 }
 
 /// 実行係に渡して応答を待つ。実行係がもういなければ `None`。
-fn dispatch(jobs: &SyncSender<Job>, request: Request) -> Option<Response> {
-    let (reply, response) = mpsc::sync_channel(1);
-    jobs.send(Job { request, reply }).ok()?;
-    response.recv().ok()
+fn dispatch(jobs: &SyncSender<Job>, buffer: &mut LineBuffer<'_>, end: usize) -> Option<Arc<[u8]>> {
+    let (reply, done) = mpsc::sync_channel(1);
+    let bytes = std::mem::take(&mut buffer.bytes);
+    jobs.send(Job { bytes, end, reply }).ok()?;
+    let done = done.recv().ok()?;
+    buffer.bytes = done.bytes;
+    Some(done.response)
 }
 
 enum Line {
-    /// 改行までの 1 行 (改行は含まない)。改行なしで相手が書き終えたときは、そこまで。
-    Complete(Vec<u8>),
+    /// 改行までの 1 行がそろった。バッファの先頭の、この長さ (改行は含まない)。
+    /// 改行なしで相手が書き終えたときは、そこまで。
+    Complete(usize),
     /// 何も送らずに相手が閉じた。
     Closed,
     /// `max` バイトを超えても改行が来ない。
     TooLong,
     /// 期限までに改行が来ない。
     TimedOut,
+    /// 受け取るためのメモリが、いまは足りない ([`Room`])。
+    NoRoom,
 }
 
-/// 接続 1 つの、読んだがまだ行になっていないバイト。
+/// 接続 1 つが受け取りのバッファに使ってよいバイト数の勘定。
+///
+/// `Limits::reserved_bytes_per_connection` までは、いつでも使える。それを超える分は、すべての接続で分け合う
+/// `Limits::shared_request_bytes` から借りる。借りられなければ、バッファを大きくしない。手放すと、借りた分を返す。
+struct Room<'a> {
+    shared: &'a Shared,
+    limits: Limits,
+    /// いま数に入れているバッファの大きさ。
+    held: usize,
+}
+
+impl<'a> Room<'a> {
+    fn new(shared: &'a Shared, limits: Limits) -> Self {
+        Self {
+            shared,
+            limits,
+            held: 0,
+        }
+    }
+
+    /// 分け合う分から借りている量。
+    fn borrowed(&self, capacity: usize) -> usize {
+        capacity.saturating_sub(self.limits.reserved_bytes_per_connection)
+    }
+
+    /// バッファの大きさを `capacity` にすると申し出る。借りられなければ `false` (何も変わらない)。
+    fn resize(&mut self, capacity: usize) -> bool {
+        let (had, want) = (self.borrowed(self.held), self.borrowed(capacity));
+        let pool = &self.shared.borrowed_bytes;
+        if want > had {
+            let more = want.saturating_sub(had);
+            let limit = self.limits.shared_request_bytes;
+            let taken = pool.try_update(Ordering::SeqCst, Ordering::SeqCst, |used| {
+                used.checked_add(more).filter(|total| *total <= limit)
+            });
+            if taken.is_err() {
+                return false;
+            }
+        } else {
+            pool.fetch_sub(had.saturating_sub(want), Ordering::SeqCst);
+        }
+        self.held = capacity;
+        true
+    }
+}
+
+impl Drop for Room<'_> {
+    fn drop(&mut self) {
+        self.resize(0);
+    }
+}
+
+/// 接続 1 つの、読んだがまだ処理していないバイト。
 ///
 /// 改行は、まだ探していないところからだけ探す (`searched` より前に改行はない)。読むたびに先頭から探し直すと、
 /// 長い 1 行を細かく送られたときに、行の長さの 2 乗に比例する仕事になる (1 MiB を 4 KiB ずつで、のべ 129 MiB)。
-#[derive(Default)]
-struct LineBuffer {
+///
+/// 確保する大きさは自分で決め、[`Room`] に数えてもらってから大きくする (`Vec` に任せると、最大で必要な量の 2 倍になる)。
+struct LineBuffer<'a> {
     bytes: Vec<u8>,
     /// `bytes` のうち、改行がないと分かっている先頭の長さ。
     searched: usize,
+    /// 見つけた行の長さ (改行は含まない)。その行を処理し終えるまで覚えておく。
+    line: Option<usize>,
+    room: Room<'a>,
     /// 改行を探して見たバイトの、のべ数。
     #[cfg(test)]
     examined: usize,
 }
 
-impl LineBuffer {
+impl<'a> LineBuffer<'a> {
+    fn new(room: Room<'a>) -> Self {
+        Self {
+            bytes: Vec::new(),
+            searched: 0,
+            line: None,
+            room,
+            #[cfg(test)]
+            examined: 0,
+        }
+    }
+
     fn len(&self) -> usize {
         self.bytes.len()
+    }
+
+    /// あと `more` バイト入るようにする。`max + 1` バイトより大きくはしない。メモリを借りられなければ `false`。
+    fn reserve(&mut self, more: usize, max: usize) -> bool {
+        let needed = self.bytes.len().saturating_add(more);
+        if needed <= self.bytes.capacity() {
+            return true;
+        }
+        // 倍々に大きくする。ただし、1 行の上限 (と改行 1 つ) を超える大きさにはしない。
+        let ceiling = max.saturating_add(1).max(needed);
+        let capacity = needed
+            .max(self.bytes.capacity().saturating_mul(2))
+            .max(FIRST_CAPACITY)
+            .min(ceiling);
+        // 倍にするぶんを借りられなければ、要るぶんだけ。
+        let Some(capacity) = [capacity, needed]
+            .into_iter()
+            .find(|capacity| self.room.resize(*capacity))
+        else {
+            return false;
+        };
+        self.bytes
+            .reserve_exact(capacity.saturating_sub(self.bytes.len()));
+        true
     }
 
     fn extend(&mut self, bytes: &[u8]) {
         self.bytes.extend_from_slice(bytes);
     }
 
-    /// 改行までの 1 行 (改行は含まない) を取り出す。残りは次の行の先頭。改行がまだなければ `None`。
-    fn take_line(&mut self) -> Option<Vec<u8>> {
+    /// 改行までの 1 行 (改行は含まない) の長さ。改行がまだなければ `None`。
+    fn find_line(&mut self) -> Option<usize> {
         let fresh = self.bytes.get(self.searched..).unwrap_or_default();
         let found = fresh.iter().position(|byte| *byte == b'\n');
         #[cfg(test)]
@@ -353,32 +565,52 @@ impl LineBuffer {
             return None;
         };
         let end = self.searched.saturating_add(offset);
-        let rest = self.bytes.split_off(end.saturating_add(1));
-        let mut line = std::mem::replace(&mut self.bytes, rest);
-        line.pop();
-        self.searched = 0;
-        Some(line)
+        self.line = Some(end);
+        Some(end)
     }
 
-    /// 改行なしで相手が書き終えたときの、残りすべて。
-    fn take_rest(&mut self) -> Vec<u8> {
+    /// 改行なしで相手が書き終えたときの、残りすべてを 1 行とする。
+    fn rest_is_the_line(&mut self) -> usize {
+        self.bytes.push(b'\n');
+        let end = self.bytes.len().saturating_sub(1);
+        self.line = Some(end);
+        end
+    }
+
+    /// 先頭の `end` バイト。
+    fn line(&self, end: usize) -> &[u8] {
+        self.bytes.get(..end).unwrap_or_default()
+    }
+
+    /// 見つけた行を (改行ごと) 取り除く。残りは次の行の先頭。残りが小さければ、バッファも小さくする。
+    fn consume_line(&mut self) {
+        let Some(end) = self.line.take() else {
+            return;
+        };
+        self.bytes
+            .drain(..end.saturating_add(1).min(self.bytes.len()));
         self.searched = 0;
-        std::mem::take(&mut self.bytes)
+        let capacity = self.bytes.len().max(FIRST_CAPACITY);
+        if capacity < self.bytes.capacity() {
+            self.bytes.shrink_to(capacity);
+            self.room.resize(self.bytes.capacity());
+        }
     }
 }
 
-/// 1 行読む。`buffer` には次の行の先頭が残ることがあるので、同じ接続では同じものを渡す。
+/// 1 行読む。行は `buffer` の先頭に置いたままで、処理し終えたら [`LineBuffer::consume_line`] で取り除く。
+/// `buffer` には次の行の先頭が続くことがあるので、同じ接続では同じものを渡す。
 /// `buffer` が `max + 1` バイトを超えることはない。
 fn read_line(
     stream: &UnixStream,
-    buffer: &mut LineBuffer,
+    buffer: &mut LineBuffer<'_>,
     max: usize,
     deadline: Option<Instant>,
 ) -> io::Result<Line> {
     let mut chunk = [0_u8; 4096];
     loop {
-        if let Some(line) = buffer.take_line() {
-            return Ok(Line::Complete(line));
+        if let Some(end) = buffer.find_line() {
+            return Ok(Line::Complete(end));
         }
         if buffer.len() > max {
             return Ok(Line::TooLong);
@@ -394,8 +626,18 @@ fn read_line(
         let want = chunk.get_mut(..room.min(4096)).unwrap_or_default();
         match (&*stream).read(want) {
             Ok(0) if buffer.len() == 0 => return Ok(Line::Closed),
-            Ok(0) => return Ok(Line::Complete(buffer.take_rest())),
-            Ok(read) => buffer.extend(want.get(..read).unwrap_or_default()),
+            Ok(0) => {
+                if !buffer.reserve(1, max) {
+                    return Ok(Line::NoRoom);
+                }
+                return Ok(Line::Complete(buffer.rest_is_the_line()));
+            }
+            Ok(read) => {
+                if !buffer.reserve(read, max) {
+                    return Ok(Line::NoRoom);
+                }
+                buffer.extend(want.get(..read).unwrap_or_default());
+            }
             Err(e) if timed_out(&e) => return Ok(Line::TimedOut),
             Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
             Err(e) => return Err(e),
@@ -403,12 +645,10 @@ fn read_line(
     }
 }
 
-/// 応答を 1 行書く。全体で `timeout` を超えたら失敗する (読まない相手を待ち続けない)。
-fn write_response(stream: &UnixStream, response: &Response, timeout: Duration) -> io::Result<()> {
-    let mut text = serde_json::to_vec(response)?;
-    text.push(b'\n');
+/// 1 行書く。全体で `timeout` を超えたら失敗する (読まない相手を待ち続けない)。
+fn write_line(stream: &UnixStream, text: &[u8], timeout: Duration) -> io::Result<()> {
     let deadline = Instant::now().checked_add(timeout);
-    let mut rest = text.as_slice();
+    let mut rest = text;
     while !rest.is_empty() {
         let timeout = remaining(deadline).map_err(|Expired| io::ErrorKind::TimedOut)?;
         // 設定できないのは相手が閉じたときだけで、そのときは書き込みがすぐ失敗する (`read_line` と同じ)。
@@ -447,42 +687,141 @@ fn timed_out(error: &io::Error) -> bool {
 mod tests {
     use super::*;
 
+    fn shared() -> Shared {
+        Shared {
+            stopping: AtomicBool::new(false),
+            stopped: Mutex::new(false),
+            stopped_changed: Condvar::new(),
+            connections: Mutex::new(Vec::new()),
+            borrowed_bytes: AtomicUsize::new(0),
+        }
+    }
+
+    /// 届いたバイトを、ソケットから読んだときと同じ手順で入れる。
+    fn feed(buffer: &mut LineBuffer<'_>, bytes: &[u8], max: usize) -> bool {
+        let fits = buffer.reserve(bytes.len(), max);
+        if fits {
+            buffer.extend(bytes);
+        }
+        fits
+    }
+
+    /// 次の 1 行を取り出す。
+    fn take_line(buffer: &mut LineBuffer<'_>) -> Option<Vec<u8>> {
+        let end = buffer.find_line()?;
+        let line = buffer.line(end).to_vec();
+        buffer.consume_line();
+        Some(line)
+    }
+
     /// レビュー (#82): 読むたびに先頭から改行を探し直していた。上限いっぱいの 1 行 (1 MiB) を 4 KiB ずつ
     /// 受け取ると、のべ 129 MiB を見ることになる。見るのは、届いたバイトそれぞれ 1 度だけ。
     #[test]
     fn a_long_line_that_arrives_in_small_pieces_is_searched_once() {
-        let limit = Limits::default().max_request_bytes;
+        let limits = Limits::default();
+        let limit = limits.max_request_bytes;
         let mut line = vec![b'x'; limit - 1];
         line.push(b'\n');
-        let mut buffer = LineBuffer::default();
-        let mut taken = None;
+        let shared = shared();
+        let mut buffer = LineBuffer::new(Room::new(&shared, limits));
+        let mut found = None;
         for piece in line.chunks(4096) {
-            assert!(taken.is_none());
-            buffer.extend(piece);
-            taken = buffer.take_line();
+            assert!(found.is_none());
+            assert!(feed(&mut buffer, piece, limit));
+            found = buffer.find_line();
+            // 確保した大きさは、1 行の上限 (と改行) を超えない。数えている量と同じ。
+            assert!(buffer.bytes.capacity() <= limit + 1);
+            assert_eq!(buffer.room.held, buffer.bytes.capacity());
         }
-        assert_eq!(taken.map(|line| line.len()), Some(limit - 1));
+        assert_eq!(found, Some(limit - 1));
         assert_eq!(buffer.examined, limit, "届いたバイトの数だけ");
+        buffer.consume_line();
         assert_eq!(buffer.len(), 0);
+        // 行を処理し終えたら、バッファは小さく戻り、借りた分も返っている。
+        assert!(buffer.bytes.capacity() <= FIRST_CAPACITY);
+        assert_eq!(shared.borrowed_bytes.load(Ordering::SeqCst), 0);
     }
 
     #[test]
     fn lines_come_out_one_by_one_and_the_rest_stays_for_the_next_read() {
-        let mut buffer = LineBuffer::default();
-        buffer.extend(b"one\ntwo\nthr");
-        assert_eq!(buffer.take_line().as_deref(), Some(&b"one"[..]));
-        assert_eq!(buffer.take_line().as_deref(), Some(&b"two"[..]));
-        assert_eq!(buffer.take_line(), None);
-        assert_eq!(buffer.take_line(), None);
-        buffer.extend(b"ee\n\nlast");
-        assert_eq!(buffer.take_line().as_deref(), Some(&b"three"[..]));
-        assert_eq!(buffer.take_line().as_deref(), Some(&b""[..]));
-        assert_eq!(buffer.take_line(), None);
-        assert_eq!(buffer.take_rest(), b"last");
+        let shared = shared();
+        let mut buffer = LineBuffer::new(Room::new(&shared, Limits::default()));
+        let max = 100;
+        assert!(feed(&mut buffer, b"one\ntwo\nthr", max));
+        assert_eq!(take_line(&mut buffer).as_deref(), Some(&b"one"[..]));
+        assert_eq!(take_line(&mut buffer).as_deref(), Some(&b"two"[..]));
+        assert_eq!(take_line(&mut buffer), None);
+        assert_eq!(take_line(&mut buffer), None);
+        assert!(feed(&mut buffer, b"ee\n\nlast", max));
+        assert_eq!(take_line(&mut buffer).as_deref(), Some(&b"three"[..]));
+        assert_eq!(take_line(&mut buffer).as_deref(), Some(&b""[..]));
+        assert_eq!(take_line(&mut buffer), None);
+        // 改行なしで相手が書き終えたら、残りが 1 行。
+        assert!(buffer.reserve(1, max));
+        let end = buffer.rest_is_the_line();
+        assert_eq!(buffer.line(end), b"last");
+        buffer.consume_line();
         assert_eq!(buffer.len(), 0);
-        buffer.extend(b"again\n");
-        assert_eq!(buffer.take_line().as_deref(), Some(&b"again"[..]));
+        assert!(feed(&mut buffer, b"again\n", max));
+        assert_eq!(take_line(&mut buffer).as_deref(), Some(&b"again"[..]));
         // 見たバイトは、届いたバイト (25) を超えない。
         assert!(buffer.examined <= 25, "{}", buffer.examined);
+        // 行を取り除かずにもう 1 度探しても、同じ行。取り除くのは 1 度だけ。
+        assert!(feed(&mut buffer, b"a\nb\n", max));
+        assert_eq!(buffer.find_line(), Some(1));
+        buffer.consume_line();
+        buffer.consume_line();
+        assert_eq!(take_line(&mut buffer).as_deref(), Some(&b"b"[..]));
+    }
+
+    /// 受け取りのバッファは、接続ごとの取り分までは必ず取れ、それを超える分は、分け合う量の中でだけ取れる。
+    #[test]
+    fn the_room_lends_only_what_the_connections_share_and_takes_it_back() {
+        let limits = Limits {
+            max_request_bytes: 1000,
+            reserved_bytes_per_connection: 100,
+            shared_request_bytes: 1500,
+            ..Limits::default()
+        };
+        let shared = shared();
+        let used = || shared.borrowed_bytes.load(Ordering::SeqCst);
+        let mut first = Room::new(&shared, limits);
+        let mut second = Room::new(&shared, limits);
+        let mut third = Room::new(&shared, limits);
+        // 取り分の中は、数えない。
+        assert!(first.resize(100) && second.resize(100) && third.resize(100));
+        assert_eq!(used(), 0);
+        assert!(first.resize(1001));
+        assert_eq!(used(), 901);
+        // 2 つめは、残り (599) に収まらないので断られ、何も変わらない。
+        assert!(!second.resize(1001));
+        assert_eq!((second.held, used()), (100, 901));
+        assert!(second.resize(699));
+        assert_eq!(used(), 1500);
+        // 分け合う分が尽きていても、取り分は取れる。
+        assert!(!third.resize(101));
+        assert!(third.resize(50) && third.resize(100));
+        // 小さくすると返る。手放しても返る。
+        assert!(first.resize(200));
+        assert_eq!(used(), 699);
+        drop(second);
+        assert_eq!(used(), 100);
+        drop(first);
+        drop(third);
+        assert_eq!(used(), 0);
+
+        // バッファは、借りられなければ大きくならない。
+        let mut holder = Room::new(&shared, limits);
+        assert!(holder.resize(100 + 1500 - 400));
+        let mut buffer = LineBuffer::new(Room::new(&shared, limits));
+        assert!(feed(&mut buffer, &[b'x'; 500], 1000));
+        assert!(!feed(&mut buffer, &[b'x'; 1], 1000));
+        assert_eq!(buffer.len(), 500);
+        assert_eq!(buffer.bytes.capacity(), 500);
+        drop(holder);
+        assert!(feed(&mut buffer, &[b'x'; 501], 1000));
+        assert_eq!(buffer.bytes.capacity(), 1001);
+        drop(buffer);
+        assert_eq!(used(), 0);
     }
 }
