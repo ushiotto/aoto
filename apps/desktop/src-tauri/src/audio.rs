@@ -44,7 +44,7 @@ fn run(live: Arc<ArcSwap<crate::Live>>) -> Result<(), Box<dyn std::error::Error>
                     block.fill(0.0);
                     continue;
                 };
-                engine.render(live.generation, &live.project, buf);
+                engine.render(live.generation, &live.project, &live.runtime, buf);
                 for (src, dst) in buf
                     .as_chunks::<2>()
                     .0

@@ -15,7 +15,7 @@ error: PR の本文に「## 検証」がないか、実行したコマンドが�
 
 「## 検証」という見出しの下に、実際に実行したコマンドを `...` で囲んで書き、その結果を添えてください。
   - コードを変えた: `scripts/check.sh` の結果
-  - 音を変えた: `aoto render out.wav` が返した JSON (ピーク・RMS・0 dB 超えサンプル数) と、音の指紋の差分
+  - 音を変えた: `aoto render out.wav --scene 1` が返した JSON (ピーク・RMS・0 dB 超えサンプル数) と、音の指紋の差分
   - 画面を変えた: スクリーンショット
 書き方は .github/pull_request_template.md にあります。
 MESSAGE

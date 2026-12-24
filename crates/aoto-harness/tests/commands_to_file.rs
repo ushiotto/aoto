@@ -6,7 +6,7 @@
 use std::collections::BTreeMap;
 
 use aoto_core::strategies::any_command;
-use aoto_core::{Command, Generation, Project, Session};
+use aoto_core::{Command, Generation, Project, Runtime, Session};
 use proptest::prelude::*;
 use serde_json::{json, Value};
 
@@ -141,15 +141,22 @@ proptest! {
         let text = aoto_file::format::encode(&s).expect("encode");
         let loaded = aoto_file::format::decode(&text).expect("decode");
         prop_assert_eq!(aoto_file::validation::validate(&loaded), Ok(()));
-        prop_assert_eq!(&loaded, &s);
+        // プロジェクトと履歴は同じ。再生の状態はファイルに入らないので、読んだほうは何も鳴っていない。
+        prop_assert_eq!(aoto_file::format::encode(&loaded).expect("encode"), text);
+        prop_assert_eq!(loaded.project(), s.project());
+        prop_assert_eq!(loaded.undo_history(), s.undo_history());
+        prop_assert_eq!(loaded.redo_history(), s.redo_history());
+        prop_assert_eq!(loaded.revision(), s.revision());
+        prop_assert_eq!(loaded.runtime(), &Runtime::default());
         // 封筒ができる前のファイルは、裸の Session だった。その形でも同じものが読める。
         let legacy = serde_json::to_string(&s).expect("serialize");
-        prop_assert_eq!(&aoto_file::format::decode(&legacy).expect("version 0"), &s);
+        prop_assert_eq!(&aoto_file::format::decode(&legacy).expect("version 0"), &loaded);
 
         let mut engine = aoto_engine::Engine::new(48_000);
         let mut out = [0.0f32; 256];
         for _ in 0..4 {
-            engine.render(Generation::FIRST, loaded.project(), &mut out);
+            // 保存する前に鳴っていたものを、読んだプロジェクトで鳴らす。
+            engine.render(Generation::FIRST, loaded.project(), s.runtime(), &mut out);
             prop_assert!(out.iter().all(|x| x.is_finite()));
         }
     }

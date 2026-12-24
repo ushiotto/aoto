@@ -1,7 +1,8 @@
 //! プロジェクトファイル (`.aoto`) の読み書き。CLI のファイルモードとアプリが同じ形式を使う。
 //!
 //! 中身は、版つきの封筒に入った [`Session`] (プロジェクト + Undo/Redo 履歴) の JSON ([`format`])。
-//! 履歴ごと保存するので、開き直しても Undo できる。
+//! 履歴ごと保存するので、開き直しても Undo できる。再生の状態 (何が鳴っているか) は保存しない。
+//! 読んだ直後は何も鳴っておらず、Undo / Redo で鳴り出すこともない。
 //! 古い版のファイルは、読むときにいまの版まで上げる ([`migrations`])。保存はいつもいまの版で書く。
 
 pub mod format;
@@ -12,7 +13,7 @@ pub mod validation;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 
-use aoto_core::{Command, CommandError, Generation, Revision, Session};
+use aoto_core::{Command, CommandClass, CommandError, Generation, Revision, Session};
 
 pub use format::{FormatError, CURRENT_VERSION};
 pub use validation::{InvalidFile, MAX_FILE_BYTES};
@@ -137,6 +138,9 @@ fn lock(path: &Path) -> Result<WriteLock, FileError> {
 
 /// プロジェクトファイルを読み、`change` で書き換え、保存する。ファイルがなければ空のプロジェクトから始める。
 ///
+/// 保存されるのはプロジェクトと履歴だけ。`change` の中で再生のコマンド ([`CommandClass::Runtime`]) を実行しても、
+/// ファイルには何も残らない (CLI は、ファイルに対する再生のコマンドを、ここへ来る前に断る)。
+///
 /// 読む前から保存し終えるまで、ファイルを排他する。同じファイルを同時に書き換えようとした別の aoto は、
 /// こちらが保存し終えたあとの中身を読む。だから、同じ revision を前提にした書き換え
 /// ([`Session::dispatch_expecting`]) が 2 つ重なっても、成功するのは 1 つだけで、成功した変更が黙って消えることはない。
@@ -189,7 +193,7 @@ pub struct Document {
     generation: Generation,
     /// 開いている (最後に保存した) ファイル。まだ保存していなければ `None`。
     pub path: Option<PathBuf>,
-    /// 最後に保存・読み込みしてから変更があるか。
+    /// 最後に保存・読み込みしてから、プロジェクトに変更があるか。再生 (起動・停止) では変わらない。
     pub dirty: bool,
 }
 
@@ -222,6 +226,8 @@ impl Document {
 
     /// コマンドを実行する。`expected_revision` があれば、いまの revision がそれと同じときだけ実行する。
     ///
+    /// 編集は「保存していない変更」になる。再生のコマンドは、保存するものを変えないので、ならない。
+    ///
     /// # Errors
     ///
     /// [`Session::dispatch_expecting`] が失敗したとき。その場合は何も変わらない。
@@ -232,11 +238,14 @@ impl Document {
     ) -> Result<(), CommandError> {
         self.session
             .dispatch_expecting(command, expected_revision)?;
-        self.dirty = true;
+        match command.class() {
+            CommandClass::Edit => self.dirty = true,
+            CommandClass::Runtime => {}
+        }
         Ok(())
     }
 
-    /// 空のプロジェクトにする。保存していない変更は捨てる。
+    /// 空のプロジェクトにする。保存していない変更は捨てる。再生は止まり、世代が進む。
     pub fn reset(&mut self) {
         *self = Self {
             generation: self.generation.next(),
@@ -244,15 +253,14 @@ impl Document {
         };
     }
 
-    /// ファイルを開く。
-    /// 再生状態もファイルに入っているが、開いた瞬間に鳴り出さないよう止めた状態にする。
+    /// ファイルを開く。再生の状態はファイルに入っていないので、開いた直後は何も鳴っていない
+    /// (前のプロジェクトで鳴っていたものも止まる)。世代が進む。
     ///
     /// # Errors
     ///
     /// [`load`] が失敗したとき。その場合は何も変わらない。
     pub fn open(&mut self, path: &Path) -> Result<(), FileError> {
-        let mut session = load(path)?;
-        session.stop_all();
+        let session = load(path)?;
         *self = Self {
             session,
             generation: self.generation.next(),
@@ -447,8 +455,15 @@ mod tests {
         assert!(doc.save(None).is_err(), "no file yet");
         assert!(!doc.dirty);
 
+        // 起動は、保存するものを変えない。
         doc.dispatch(&Command::SceneLaunch { scene: 3.into() })
             .expect("launch");
+        assert!(!doc.dirty);
+        doc.dispatch(&Command::TrackSetGain {
+            track: 1.into(),
+            db: -3.0,
+        })
+        .expect("gain");
         assert!(doc.dirty);
         assert!(doc
             .dispatch(&Command::TrackRemove { track: 99.into() })
@@ -458,6 +473,11 @@ mod tests {
             (doc.path.as_deref(), doc.dirty),
             (Some(path.as_path()), false)
         );
+        // 失敗した編集は、保存していない変更にならない。
+        assert!(doc
+            .dispatch(&Command::TrackRemove { track: 99.into() })
+            .is_err());
+        assert!(!doc.dirty);
 
         // 2 回目からは場所を言わなくても同じファイルに保存される。
         doc.dispatch(&Command::TempoSet { bpm: 99.0 })
@@ -472,20 +492,34 @@ mod tests {
         let _ = std::fs::remove_file(&other);
         assert_eq!(opened.session.project().tempo, 99.0);
         assert!(!opened.dirty);
-        // 保存したときは鳴っていたが、開いた直後は止まっている。Undo 履歴は残る。
-        assert!(doc
-            .session
-            .project()
-            .tracks
-            .iter()
-            .any(|t| t.playing.is_some()));
-        assert!(opened
-            .session
-            .project()
-            .tracks
-            .iter()
-            .all(|t| t.playing.is_none()));
+        // 保存したときは鳴っていたが、開いた直後は止まっている。Undo 履歴は残る (起動は履歴に入らない)。
+        assert_ne!(doc.session.runtime().playing(), []);
+        assert_eq!(opened.session.runtime().playing(), []);
         assert_eq!(opened.session.undo_depth(), 2);
+    }
+
+    #[test]
+    fn opening_or_resetting_stops_what_the_previous_project_was_playing() {
+        let path = temp("stops");
+        save(&path, &Session::demo()).expect("save");
+        let playing = || {
+            let mut doc = Document::unsaved(Session::demo());
+            doc.dispatch(&Command::SceneLaunch { scene: 3.into() })
+                .expect("launch");
+            assert_ne!(doc.session.runtime().playing(), []);
+            doc
+        };
+        let mut opened = playing();
+        let before = opened.generation();
+        opened.open(&path).expect("open");
+        let _ = std::fs::remove_file(&path);
+        assert_eq!(opened.session.runtime(), &aoto_core::Runtime::default());
+        assert_ne!(opened.generation(), before);
+
+        let mut reset = playing();
+        reset.reset();
+        assert_eq!(reset.session.runtime(), &aoto_core::Runtime::default());
+        assert_ne!(reset.generation(), before);
     }
 
     #[test]

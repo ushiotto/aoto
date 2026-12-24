@@ -74,12 +74,15 @@ test("status shows the error, or ok with the origin", () => {
 
 test("clicking a slot launches a clip, stops a playing track, or creates a clip", () => {
   const withClip = track({ clips: [clip(), null] });
-  expect(clipClick(withClip, AT)).toEqual({ command: { type: "clip_launch", track: 1, scene: 1 }, select: true });
-  expect(clipClick({ ...withClip, playing: 1 }, { track: 1, scene: 2 })).toEqual({
+  expect(clipClick(withClip, AT, null)).toEqual({
+    command: { type: "clip_launch", track: 1, scene: 1 },
+    select: true,
+  });
+  expect(clipClick(withClip, { track: 1, scene: 2 }, 50)).toEqual({
     command: { type: "track_stop", track: 1 },
     select: false,
   });
-  expect(clipClick(withClip, { track: 1, scene: 2 })).toEqual({
+  expect(clipClick(withClip, { track: 1, scene: 2 }, null)).toEqual({
     command: { type: "clip_set", track: 1, scene: 2, name: "Clip 2" },
     select: true,
   });

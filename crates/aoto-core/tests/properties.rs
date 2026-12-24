@@ -5,8 +5,10 @@
 
 use std::collections::BTreeSet;
 
-use aoto_core::strategies::{any_command, edit};
-use aoto_core::{Command, CommandError, Distortion, Filter, Instrument, Project, Session};
+use aoto_core::strategies::{any_command, direct, edit, runtime};
+use aoto_core::{
+    Command, CommandClass, CommandError, Distortion, Filter, Instrument, Project, Session,
+};
 use proptest::prelude::*;
 use proptest::strategy::ValueTree;
 use proptest::test_runner::TestRunner;
@@ -20,9 +22,6 @@ fn assert_consistent(p: &Project) {
         assert!(t.crush_rate_hz <= aoto_core::MAX_CRUSH_RATE_HZ);
         assert!((aoto_core::MIN_CUTOFF_HZ..=aoto_core::MAX_CUTOFF_HZ).contains(&t.cutoff_hz));
         assert!((0.0..=1.0).contains(&t.resonance));
-        if let Some(scene) = t.playing {
-            assert!(t.clips[scene - 1].is_some(), "playing an empty slot");
-        }
         for clip in t.clips.iter().flatten() {
             assert!(clip.length_beats > 0.0);
             for n in &clip.notes {
@@ -78,7 +77,13 @@ proptest! {
         }
         let json = serde_json::to_string(&s).expect("serialize");
         let back: Session = serde_json::from_str(&json).expect("deserialize");
-        prop_assert_eq!(back, s);
+        // プロジェクト・履歴・revision・次に配る ID は往復する。再生の状態は書かれない
+        // (tests/runtime.rs の `the_runtime_is_not_written_and_a_session_read_back_plays_nothing`)。
+        prop_assert_eq!(serde_json::to_string(&back).expect("serialize"), json);
+        prop_assert_eq!(back.project(), s.project());
+        prop_assert_eq!(back.undo_history(), s.undo_history());
+        prop_assert_eq!(back.redo_history(), s.redo_history());
+        prop_assert_eq!(back.revision(), s.revision());
     }
 }
 
@@ -99,7 +104,7 @@ fn samples(strategy: impl Strategy<Value = Command>, count: usize) -> Vec<Comman
 }
 
 #[test]
-fn edit_generates_every_command() {
+fn the_strategies_generate_every_command_in_its_own_class() {
     // Command の全 variant は、clap が CLI のサブコマンドとして知っている。
     let all: BTreeSet<String> =
         <Command as clap::Subcommand>::augment_subcommands(clap::Command::new("aoto"))
@@ -111,16 +116,31 @@ fn edit_generates_every_command() {
     assert!(
         missing.is_empty(),
         "性質テストが作らない Command があります: {missing:?}\n\
-         crates/aoto-core/src/strategies.rs の edit() に、通る値と通らない値の両方を作る行を足してください。\n\
+         crates/aoto-core/src/strategies.rs に、通る値と通らない値の両方を作る行を足してください \
+         (プロジェクトを変える編集なら edit()、再生の状態だけを変えるなら runtime())。\n\
          そうすると「失敗したコマンドは何も変えない」「Undo で戻る」「JSON を往復できる」が新しい Command にも検査されます。"
     );
+    // 生成器の分け方は、型の分類 (Command::class) と同じ。
+    for (strategy, class, name) in [
+        (edit().boxed(), CommandClass::Edit, "edit()"),
+        (runtime().boxed(), CommandClass::Runtime, "runtime()"),
+    ] {
+        for command in samples(strategy, 2000) {
+            assert_eq!(
+                command.class(),
+                class,
+                "{command:?} は strategies.rs の {name} が作りますが、Command::class は別の分類です。\n\
+                 crates/aoto-core/src/command.rs の Command::route と、生成器の置き場所をそろえてください。"
+            );
+        }
+    }
 }
 
 #[test]
 fn numbers_are_one_based_so_zero_is_never_valid() {
     let start = Session::demo();
     let mut checked = BTreeSet::new();
-    for command in samples(edit(), 4000) {
+    for command in samples(direct(), 4000) {
         let json = serde_json::to_value(&command).expect("serialize");
         for field in ["track", "scene", "note"] {
             if json.get(field).is_none() {
@@ -166,10 +186,11 @@ fn number_one_is_the_first_and_the_count_is_the_last() {
         track: 1.into(),
         scene: scene.into(),
     };
+    let playing = |s: &Session| s.runtime().playing_clip(&s.project().tracks[0]).cloned();
     s.dispatch(&launch(1)).expect("first scene");
-    assert_eq!(s.project().tracks[0].playing, Some(1));
+    assert_eq!(playing(&s), s.project().tracks[0].clips[0]);
     s.dispatch(&launch(6)).expect("last scene");
-    assert_eq!(s.project().tracks[0].playing, Some(6));
+    assert_eq!(playing(&s), s.project().tracks[0].clips[5]);
     assert_eq!(
         s.dispatch(&launch(7)),
         Err(CommandError::NoSuchScene(7.into()))
@@ -215,7 +236,7 @@ fn track_count_is_capped() {
 #[test]
 fn project_files_from_before_sound_shaping_still_load() {
     let old = r#"{"tempo":120.0,"scenes":[],"tracks":[
-        {"id":1,"name":"Bass","gain_db":-3.0,"drive_db":12.0,"clips":[],"playing":null}]}"#;
+        {"id":1,"name":"Bass","gain_db":-3.0,"drive_db":12.0,"clips":[]}]}"#;
     let p: Project = serde_json::from_str(old).expect("old file");
     let t = &p.tracks[0];
     assert_eq!(t.instrument, Instrument::Saw);

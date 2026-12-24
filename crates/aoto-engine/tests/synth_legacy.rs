@@ -17,7 +17,7 @@
 
 #![cfg(test)]
 
-use aoto_core::{Command, Generation, Instrument, Project, Session};
+use aoto_core::{Command, Generation, Instrument, Launch, Project, Runtime, Session};
 use aoto_engine::synth::legacy::{LegacyHat, LegacyKick, LegacySaw, RELEASE_SECONDS};
 use aoto_engine::synth::noise::white;
 use aoto_engine::synth::{EventQueue, NoteKey, NoteOn, SynthEvent, Voice, VoicePool};
@@ -57,7 +57,6 @@ fn project(instrument: Instrument, tempo: f64, length_beats: f64, notes: &[NoteS
         },
         Command::TrackSetInstrument { track, instrument },
         Command::TempoSet { bpm: tempo },
-        Command::ClipLaunch { track, scene },
     ];
     commands.extend(
         notes
@@ -82,7 +81,8 @@ fn project(instrument: Instrument, tempo: f64, length_beats: f64, notes: &[NoteS
 
 fn stateless(project: &Project, frames: usize) -> Vec<f64> {
     let mut out = vec![0.0f32; frames * 2];
-    Engine::new(SR).render(Generation::FIRST, project, &mut out);
+    let playing = Runtime::launching(project, &[Launch::Scene(1.into())]).expect("launch");
+    Engine::new(SR).render(Generation::FIRST, project, &playing, &mut out);
     out.as_chunks::<2>()
         .0
         .iter()

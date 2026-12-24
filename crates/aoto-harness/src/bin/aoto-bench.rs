@@ -63,8 +63,7 @@ fn measure_case(name: &str, mode: Mode) -> Result<CaseReport, String> {
     let session = bench::session(name)
         .map_err(|e| format!("{name}: プロジェクトを組み立てられません ({e})"))?
         .ok_or_else(|| format!("{name}: 知らないプロジェクトです"))?;
-    bench::measure(name, session.project(), bench::plan(name, mode))
-        .map_err(|e| format!("{name}: {e}"))
+    bench::measure(name, &session, bench::plan(name, mode)).map_err(|e| format!("{name}: {e}"))
 }
 
 /// `/usr/bin/time -l` の出力から、最大メモリ (バイト) を取り出す。

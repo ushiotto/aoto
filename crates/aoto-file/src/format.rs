@@ -1,12 +1,13 @@
 //! `.aoto` の中身の形: 版つきの封筒と、古い版からの読み取り。ここは文字列だけを扱い、ファイルには触れない。
 //!
 //! ```json
-//! {"format":"aoto-project","version":2,"payload":{"project":{…},"undo":[…],"redo":[…],"revision":12,"next_id":40}}
+//! {"format":"aoto-project","version":3,"payload":{"project":{…},"undo":[…],"redo":[…],"revision":12,"next_id":40}}
 //! ```
 //!
 //! - `format` — aoto のプロジェクトファイルであることの印 ([`FORMAT`])。
 //! - `version` — ペイロードの形の版 (1 以上の整数)。保存はいつも [`CURRENT_VERSION`] で書く。
 //! - `payload` — [`Session`] (プロジェクト + Undo/Redo 履歴 + revision + 次に配る ID)。
+//!   再生の状態 (何が鳴っているか) は入らない。
 //!
 //! 封筒ができる前のファイルは、裸の `Session` だった。`format` のない JSON オブジェクトは、その「版 0」として読む。
 //!

@@ -13,7 +13,6 @@ a clip-set-length 1 1 8
 a clip-set 2 2 Scream
 a note-add 2 2 77 0.25 2
 a tempo-set 174
-a scene-launch 1
 a track-rename 2 Acid
 a track-set-gain 2 6
 a undo
