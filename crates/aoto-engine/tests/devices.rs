@@ -190,8 +190,23 @@ fn moving_a_device_does_not_reset_any_state() {
 
 #[test]
 fn a_device_that_left_the_chain_leaves_no_state_behind() {
-    let with = playing();
-    for device in [FILTER, CRUSH] {
+    // チェーンの途中のデバイスと、末尾のデバイス (抜くと、残りの並びは前と同じ先頭部分になる)。
+    for (device, at_the_end) in [
+        (FILTER, false),
+        (CRUSH, false),
+        (FILTER, true),
+        (CRUSH, true),
+    ] {
+        let (with, device) = if at_the_end {
+            let to_the_end = Command::DeviceMove {
+                track: 1.into(),
+                device: device.into(),
+                position: 5,
+            };
+            (edited(&playing(), &[to_the_end]), 5)
+        } else {
+            (playing(), device)
+        };
         let removed = edited(
             &with,
             &[Command::DeviceRemove {
