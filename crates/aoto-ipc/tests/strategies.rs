@@ -6,8 +6,10 @@ use std::collections::BTreeSet;
 use std::path::PathBuf;
 
 use aoto_core::CommandClass;
-use aoto_ipc::strategies::{any_request, batch, dispatch, document};
-use aoto_ipc::{Request, RequestClass};
+use aoto_ipc::strategies::{
+    aim, any_request, batch, dispatch, document, ANOTHER_DOCUMENT, CURRENT_DOCUMENT,
+};
+use aoto_ipc::{DocumentId, Expected, Request, RequestClass};
 use proptest::prelude::*;
 use proptest::strategy::ValueTree;
 use proptest::test_runner::TestRunner;
@@ -20,10 +22,22 @@ fn index(request: &Request) -> usize {
     match request {
         Request::Show => 0,
         Request::Dispatch { .. } => 1,
-        Request::New => 2,
+        Request::New { .. } => 2,
         Request::Open { .. } => 3,
         Request::Save { .. } => 4,
         Request::Batch { .. } => 5,
+    }
+}
+
+/// 依頼の前提 (`show` には、ない)。
+fn expected_of(request: &Request) -> Expected {
+    match request {
+        Request::Show => Expected::NOTHING,
+        Request::Dispatch { expected, .. }
+        | Request::Batch { expected, .. }
+        | Request::New { expected }
+        | Request::Open { expected, .. }
+        | Request::Save { expected, .. } => *expected,
     }
 }
 
@@ -53,13 +67,48 @@ fn the_strategies_generate_every_request_in_every_class() {
     assert!(all.iter().any(|request| matches!(
         request,
         Request::Dispatch {
-            expected_revision: Some(_),
+            expected: Expected {
+                revision: Some(_),
+                ..
+            },
             ..
         }
     )));
+    // 文書を前提にした依頼は、どの種類にも、当たるものと外れるものがある。
+    for (name, of_kind) in [
+        ("dispatch", index(&Request::Show) + 1),
+        ("new", 2),
+        ("open", 3),
+        ("save", 4),
+        ("batch", 5),
+    ] {
+        for document in [CURRENT_DOCUMENT, ANOTHER_DOCUMENT] {
+            assert!(
+                all.iter().any(|request| index(request) == of_kind
+                    && expected_of(request).document == Some(document)),
+                "{name}: {document} を前提にした依頼がありません"
+            );
+        }
+    }
+    // 置き換えるのは「いまの文書」だけ。
+    let here = DocumentId::fresh();
+    for request in &all {
+        let aimed = expected_of(&aim(request, here));
+        let was = expected_of(request);
+        assert_eq!(aimed.revision, was.revision);
+        assert_eq!(
+            aimed.document,
+            was.document
+                .map(|document| if document == CURRENT_DOCUMENT {
+                    here
+                } else {
+                    document
+                })
+        );
+    }
     assert!(all
         .iter()
-        .any(|request| matches!(request, Request::Save { path: None })));
+        .any(|request| matches!(request, Request::Save { path: None, .. })));
 
     // 生成器の分け方は、型の分類 (Request::class) と同じ。
     for request in samples(document(paths()), 500) {

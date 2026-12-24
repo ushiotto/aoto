@@ -64,7 +64,8 @@ aoto render out.wav --bars 1 --clip 1 1 # クリップを鳴らして書き出�
 }
 ```
 
-失敗したコマンドは何も変えず、エラーを JSON で標準エラーに出して終了コード 1 で終わる。
+失敗したコマンドは何も変えず、エラーを JSON で標準エラーに出して終了コード 1 で終わる
+(終了コードの一覧は `aoto --help`)。
 
 ```sh
 $ aoto track-remove 9
@@ -77,6 +78,35 @@ $ aoto track-remove 9
 aoto --live scene-launch 3
 aoto --live save song.aoto
 ```
+
+`show` とコマンドの結果には、いまの文書の名前 (`document`) と `revision` が入っている。
+見たものを次のコマンドに添えると、そのあいだに誰かが変えていたら、何も変えずに失敗する
+(`--live` では、アプリが別のプロジェクトに替わっていたときも)。
+
+```sh
+aoto --live show                        # … "revision": 12, "document": "9f3c2a1b00e4d571.2", "sequence": 41
+aoto --live --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12 track-remove 2
+```
+
+`--live` のコマンドは、アプリと版 (IPC protocol) が合っているときだけ実行される。実行されうるのは、最初に送った 1 通だけ。
+応答を受け取る前に接続が切れたら、CLI は同じ依頼に「送り直し」の印を付けて 1 度だけ尋ね直す (アプリは、印の付いた依頼を実行しない)。
+それでも結果が分からなければ (アプリが起動し直した、つなぎ直せない、など)、当てずっぽうで決めずに、そう言って終わる。
+
+```sh
+$ aoto --live track-add Sub; echo $?
+{"error":"the request was sent, but whether it was carried out is unknown: … Look at the current state (`aoto --live show`) before repeating it","kind":"outcome_unknown"}
+3
+```
+
+| 終了コード | 意味 |
+| --- | --- |
+| 0 | 通った。結果の JSON が標準出力に出る |
+| 1 | 通らなかった。何も変わっていない |
+| 2 | コマンドラインの書き方が違う。何も実行していない |
+| 3 | (`--live`) 結果が分からない (`"kind":"outcome_unknown"`)。実行されたかもしれない。もう 1 度は実行していない。`aoto --live show` で確かめる |
+| 4 | (`--live`) もう実行してある (`"kind":"already_done"`)。今回は何も実行していない。標準エラーに `succeeded` と、通っていれば `document`・`revision`・`sequence` |
+
+プロジェクトファイルの `document` が表すのは、ファイルの場所だけ (その場所のファイルが別のプロジェクトに置き換えられたことは分からない)。
 
 コマンドの一覧は `aoto --help`、引数は `aoto <コマンド> --help`。
 

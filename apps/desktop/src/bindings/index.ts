@@ -6,6 +6,8 @@ export type { ClipId } from "./ClipId";
 export type { ClipRef } from "./ClipRef";
 export type { Command } from "./Command";
 export type { Distortion } from "./Distortion";
+export type { DocumentId } from "./DocumentId";
+export type { Expected } from "./Expected";
 export type { ExternalChange } from "./ExternalChange";
 export type { Filter } from "./Filter";
 export type { Instrument } from "./Instrument";
