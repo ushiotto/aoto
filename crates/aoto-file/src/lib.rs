@@ -269,10 +269,12 @@ mod tests {
         assert!(doc.save(None).is_err(), "no file yet");
         assert!(!doc.dirty);
 
-        doc.dispatch(&Command::SceneLaunch { scene: 3 })
+        doc.dispatch(&Command::SceneLaunch { scene: 3.into() })
             .expect("launch");
         assert!(doc.dirty);
-        assert!(doc.dispatch(&Command::TrackRemove { track: 99 }).is_err());
+        assert!(doc
+            .dispatch(&Command::TrackRemove { track: 99.into() })
+            .is_err());
         doc.save(Some(&path)).expect("save as");
         assert_eq!(
             (doc.path.as_deref(), doc.dirty),

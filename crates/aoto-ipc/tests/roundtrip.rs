@@ -35,7 +35,10 @@ fn start(tag: &str) -> PathBuf {
 #[test]
 fn commands_reach_the_running_session() {
     let path = start("cmd");
-    let command = Command::ClipLaunch { track: 2, scene: 3 };
+    let command = Command::ClipLaunch {
+        track: 2.into(),
+        scene: 3.into(),
+    };
     let Response::Ok(after) = send(&path, &Request::Dispatch { command }).expect("send") else {
         panic!("expected ok");
     };
@@ -50,7 +53,7 @@ fn commands_reach_the_running_session() {
 fn errors_come_back_and_the_server_keeps_running() {
     let path = start("err");
     let bad = Request::Dispatch {
-        command: Command::TrackRemove { track: 99 },
+        command: Command::TrackRemove { track: 99.into() },
     };
     assert_eq!(
         send(&path, &bad).expect("send"),

@@ -6,7 +6,7 @@ const SR: u32 = 48_000;
 
 fn playing_demo() -> Session {
     let mut s = Session::new(Project::demo());
-    s.dispatch(&Command::SceneLaunch { scene: 3 })
+    s.dispatch(&Command::SceneLaunch { scene: 3.into() })
         .expect("launch");
     s
 }
@@ -29,34 +29,40 @@ fn launched_scene_makes_sound() {
 fn shaped_demo() -> Session {
     let mut s = playing_demo();
     for c in [
-        Command::TrackSetDrive { track: 1, db: 18.0 },
+        Command::TrackSetDrive {
+            track: 1.into(),
+            db: 18.0,
+        },
         Command::TrackSetDistortion {
-            track: 1,
+            track: 1.into(),
             distortion: Distortion::Clip,
         },
-        Command::TrackSetCrushBits { track: 2, bits: 4 },
+        Command::TrackSetCrushBits {
+            track: 2.into(),
+            bits: 4,
+        },
         Command::TrackSetCrushRate {
-            track: 2,
+            track: 2.into(),
             hz: 6000.0,
         },
         Command::TrackSetFilter {
-            track: 3,
+            track: 3.into(),
             filter: Filter::Lowpass,
         },
         Command::TrackSetCutoff {
-            track: 3,
+            track: 3.into(),
             hz: 900.0,
         },
         Command::TrackSetResonance {
-            track: 3,
+            track: 3.into(),
             amount: 0.9,
         },
         Command::TrackSetFilter {
-            track: 5,
+            track: 5.into(),
             filter: Filter::Highpass,
         },
         Command::TrackSetCrushRate {
-            track: 5,
+            track: 5.into(),
             hz: 11025.0,
         },
     ] {
@@ -76,23 +82,26 @@ fn solo(instrument: Instrument, pitch: u8) -> Session {
             name: "A".to_owned(),
         },
         Command::ClipSet {
-            track: 1,
-            scene: 1,
+            track: 1.into(),
+            scene: 1.into(),
             name: "One".to_owned(),
         },
         Command::NoteAdd {
-            track: 1,
-            scene: 1,
+            track: 1.into(),
+            scene: 1.into(),
             pitch,
             start: 0.0,
             length: 2.0,
             velocity: 127,
         },
         Command::TrackSetInstrument {
-            track: 1,
+            track: 1.into(),
             instrument,
         },
-        Command::ClipLaunch { track: 1, scene: 1 },
+        Command::ClipLaunch {
+            track: 1.into(),
+            scene: 1.into(),
+        },
     ] {
         s.dispatch(&c).expect("setup");
     }
@@ -150,11 +159,14 @@ fn kick_is_low_and_hat_is_high() {
 fn longer_hat_notes_ring_longer() {
     let mut s = solo(Instrument::Hat, 60);
     let open = render_offline(s.project(), SR, 12_000);
-    s.dispatch(&Command::NotesClear { track: 1, scene: 1 })
-        .expect("clear");
+    s.dispatch(&Command::NotesClear {
+        track: 1.into(),
+        scene: 1.into(),
+    })
+    .expect("clear");
     s.dispatch(&Command::NoteAdd {
-        track: 1,
-        scene: 1,
+        track: 1.into(),
+        scene: 1.into(),
         pitch: 60,
         start: 0.0,
         length: 0.25,
@@ -187,19 +199,25 @@ fn hard_clip_stops_at_0db_and_gain_still_goes_past_it() {
     let mut s = solo(Instrument::Saw, 41);
     let clean = rms_db(&s, 48_000);
     s.dispatch(&Command::TrackSetDistortion {
-        track: 1,
+        track: 1.into(),
         distortion: Distortion::Clip,
     })
     .expect("clip");
-    s.dispatch(&Command::TrackSetDrive { track: 1, db: 36.0 })
-        .expect("drive");
+    s.dispatch(&Command::TrackSetDrive {
+        track: 1.into(),
+        db: 36.0,
+    })
+    .expect("drive");
     let clipped = analyze(&render_offline(s.project(), SR, 48_000), SR);
     assert_eq!(clipped.peak_db, Some(0.0));
     assert_eq!(clipped.samples_over_0db, 0);
     assert!(clipped.rms_db.expect("sound") > clean + 12.0);
     // 歪みのあとのゲインは止めない。
-    s.dispatch(&Command::TrackSetGain { track: 1, db: 6.0 })
-        .expect("gain");
+    s.dispatch(&Command::TrackSetGain {
+        track: 1.into(),
+        db: 6.0,
+    })
+    .expect("gain");
     let loud = analyze(&render_offline(s.project(), SR, 48_000), SR);
     assert!(loud.samples_over_0db > 0);
 }
@@ -207,18 +225,24 @@ fn hard_clip_stops_at_0db_and_gain_still_goes_past_it() {
 #[test]
 fn crush_bits_quantize_and_crush_rate_holds_samples() {
     let mut s = solo(Instrument::Saw, 41);
-    s.dispatch(&Command::TrackSetCrushBits { track: 1, bits: 3 })
-        .expect("bits");
+    s.dispatch(&Command::TrackSetCrushBits {
+        track: 1.into(),
+        bits: 3,
+    })
+    .expect("bits");
     let out = render_offline(s.project(), SR, 24_000);
     // 3 ビット = 0.25 刻み
     assert!(out.iter().all(|v| (v * 4.0).fract() == 0.0));
     assert!(out.iter().any(|v| *v != 0.0));
 
-    s.dispatch(&Command::TrackSetCrushBits { track: 1, bits: 0 })
-        .expect("bits off");
+    s.dispatch(&Command::TrackSetCrushBits {
+        track: 1.into(),
+        bits: 0,
+    })
+    .expect("bits off");
     let smooth = left(&render_offline(s.project(), SR, 24_000));
     s.dispatch(&Command::TrackSetCrushRate {
-        track: 1,
+        track: 1.into(),
         hz: 1000.0,
     })
     .expect("rate");
@@ -233,10 +257,16 @@ fn crush_bits_quantize_and_crush_rate_holds_samples() {
 fn filters_remove_the_right_end_of_the_spectrum() {
     let mut s = solo(Instrument::Saw, 57); // 220 Hz
     let run = |s: &mut Session, filter, hz| {
-        s.dispatch(&Command::TrackSetFilter { track: 1, filter })
-            .expect("filter");
-        s.dispatch(&Command::TrackSetCutoff { track: 1, hz })
-            .expect("cutoff");
+        s.dispatch(&Command::TrackSetFilter {
+            track: 1.into(),
+            filter,
+        })
+        .expect("filter");
+        s.dispatch(&Command::TrackSetCutoff {
+            track: 1.into(),
+            hz,
+        })
+        .expect("cutoff");
         let out = render_offline(s.project(), SR, 48_000);
         (level_at(&out, 220.0), level_at(&out, 220.0 * 20.0))
     };
@@ -253,13 +283,16 @@ fn filters_remove_the_right_end_of_the_spectrum() {
 fn resonance_boosts_the_cutoff_and_is_not_limited() {
     let mut s = solo(Instrument::Saw, 57);
     for c in [
-        Command::TrackSetGain { track: 1, db: 12.0 },
+        Command::TrackSetGain {
+            track: 1.into(),
+            db: 12.0,
+        },
         Command::TrackSetFilter {
-            track: 1,
+            track: 1.into(),
             filter: Filter::Lowpass,
         },
         Command::TrackSetCutoff {
-            track: 1,
+            track: 1.into(),
             hz: 880.0,
         },
     ] {
@@ -267,7 +300,7 @@ fn resonance_boosts_the_cutoff_and_is_not_limited() {
     }
     let flat = analyze(&render_offline(s.project(), SR, 48_000), SR);
     s.dispatch(&Command::TrackSetResonance {
-        track: 1,
+        track: 1.into(),
         amount: 1.0,
     })
     .expect("resonance");
@@ -284,11 +317,15 @@ fn stopping_a_track_clears_its_filter_and_crusher_state() {
     let mut engine = Engine::new(SR);
     let mut first = vec![0.0f32; 9600];
     engine.render(s.project(), &mut first);
-    s.dispatch(&Command::TrackStop { track: 3 }).expect("stop");
+    s.dispatch(&Command::TrackStop { track: 3.into() })
+        .expect("stop");
     let mut gap = vec![0.0f32; 512];
     engine.render(s.project(), &mut gap);
-    s.dispatch(&Command::ClipLaunch { track: 3, scene: 3 })
-        .expect("launch");
+    s.dispatch(&Command::ClipLaunch {
+        track: 3.into(),
+        scene: 3.into(),
+    })
+    .expect("launch");
     engine.reset();
     let mut again = vec![0.0f32; 9600];
     engine.render(s.project(), &mut again);
@@ -316,8 +353,11 @@ fn gain_can_push_past_0db_and_nothing_limits_it() {
     let mut s = playing_demo();
     let before = analyze(&render_offline(s.project(), SR, 48_000), SR);
     for track in 1..=6 {
-        s.dispatch(&Command::TrackSetGain { track, db: 24.0 })
-            .expect("gain");
+        s.dispatch(&Command::TrackSetGain {
+            track: track.into(),
+            db: 24.0,
+        })
+        .expect("gain");
     }
     let after = analyze(&render_offline(s.project(), SR, 48_000), SR);
     let diff = after.peak_db.expect("sound") - before.peak_db.expect("sound");
@@ -328,13 +368,209 @@ fn gain_can_push_past_0db_and_nothing_limits_it() {
 #[test]
 fn drive_folds_instead_of_growing() {
     let mut s = Session::new(Project::demo());
-    s.dispatch(&Command::ClipLaunch { track: 2, scene: 3 })
-        .expect("launch");
+    s.dispatch(&Command::ClipLaunch {
+        track: 2.into(),
+        scene: 3.into(),
+    })
+    .expect("launch");
     let clean = analyze(&render_offline(s.project(), SR, 48_000), SR);
-    s.dispatch(&Command::TrackSetDrive { track: 2, db: 36.0 })
-        .expect("drive");
+    s.dispatch(&Command::TrackSetDrive {
+        track: 2.into(),
+        db: 36.0,
+    })
+    .expect("drive");
     let driven = analyze(&render_offline(s.project(), SR, 48_000), SR);
     assert!(driven.peak_db.expect("sound") <= 0.001);
     assert!(driven.rms_db.expect("sound") > clean.rms_db.expect("sound") + 6.0);
     assert_eq!(driven.samples_over_0db, 0);
+}
+
+/// トラック 1 は共鳴するフィルターとサンプルホールドで状態をためる。トラック 2 は同じフィルターを通るが、
+/// `second_note` がなければ入力が無音なので、自分の状態がまっさらなかぎり何も出さない。
+fn ringing_then_quiet(second_note: bool) -> Session {
+    let note = |track: usize, pitch: u8| Command::NoteAdd {
+        track: track.into(),
+        scene: 1.into(),
+        pitch,
+        start: 0.0,
+        length: 4.0,
+        velocity: 127,
+    };
+    let mut commands = vec![
+        Command::SceneAdd {
+            name: "A".to_owned(),
+        },
+        Command::TrackAdd {
+            name: "Ringing".to_owned(),
+        },
+        Command::TrackAdd {
+            name: "Quiet".to_owned(),
+        },
+    ];
+    for track in [1, 2] {
+        commands.extend([
+            Command::ClipSet {
+                track: track.into(),
+                scene: 1.into(),
+                name: "Clip".to_owned(),
+            },
+            Command::TrackSetCrushRate {
+                track: track.into(),
+                hz: 3000.0,
+            },
+            Command::TrackSetFilter {
+                track: track.into(),
+                filter: Filter::Lowpass,
+            },
+            Command::TrackSetCutoff {
+                track: track.into(),
+                hz: 220.0,
+            },
+            Command::TrackSetResonance {
+                track: track.into(),
+                amount: 1.0,
+            },
+        ]);
+    }
+    commands.push(note(1, 45));
+    if second_note {
+        commands.push(note(2, 57));
+    }
+    commands.push(Command::SceneLaunch { scene: 1.into() });
+    let mut s = Session::default();
+    for c in commands {
+        s.dispatch(&c).unwrap_or_else(|e| panic!("{c:?}: {e}"));
+    }
+    s
+}
+
+// 監査 (#15) の「DSP state の誤帰属」: 状態を並び順で持っていたので、トラック 1 を消すと、
+// 元のトラック 2 がトラック 1 のフィルターとサンプルホールドの状態を引き継いでいた。
+#[test]
+fn removing_a_track_does_not_hand_its_filter_state_to_the_next_track() {
+    let mut s = ringing_then_quiet(false);
+    let mut engine = Engine::new(SR);
+    let mut out = vec![0.0f32; 8192];
+    engine.render(s.project(), &mut out);
+    assert!(
+        analyze(&out, SR).peak_db.expect("sound") > -20.0,
+        "トラック 1 が鳴って、フィルターに状態がたまっていること"
+    );
+
+    s.dispatch(&Command::TrackRemove { track: 1.into() })
+        .expect("remove");
+    engine.render(s.project(), &mut out);
+    assert!(
+        out.iter().all(|x| *x == 0.0),
+        "残ったトラックの入力は無音なのに音が出ました (ピーク {:?} dB)。\
+         消したトラックのフィルターの状態が、別のトラックに渡っています。\
+         状態は並び順ではなく TrackId に結びつけてください (aoto-engine の Slot)",
+        analyze(&out, SR).peak_db
+    );
+}
+
+#[test]
+fn a_track_keeps_its_own_filter_state_when_an_earlier_track_is_removed() {
+    let mut s = ringing_then_quiet(true);
+    let both = s.project().clone();
+    s.dispatch(&Command::TrackRemove { track: 1.into() })
+        .expect("remove");
+    let alone = s.project();
+
+    // 途中でトラック 1 が消える再生と、最初からトラック 2 だけの再生。消えたあとの音は 1 ビットも違わない。
+    let (mut removed, mut never_there) = (Engine::new(SR), Engine::new(SR));
+    let (mut a, mut b) = (vec![0.0f32; 8192], vec![0.0f32; 8192]);
+    removed.render(&both, &mut a);
+    never_there.render(alone, &mut b);
+    assert_ne!(a, b);
+    for _ in 0..3 {
+        removed.render(alone, &mut a);
+        never_there.render(alone, &mut b);
+        assert!(a.iter().any(|x| *x != 0.0));
+        assert_eq!(a, b);
+    }
+}
+
+/// 上限いっぱいのトラック。どれも同じノートを、共鳴するフィルターを通して鳴らす。
+fn full_house() -> Session {
+    let mut s = Session::default();
+    s.dispatch(&Command::SceneAdd {
+        name: "A".to_owned(),
+    })
+    .expect("scene");
+    for _ in 0..aoto_core::MAX_TRACKS {
+        add_voice(&mut s);
+    }
+    s
+}
+
+/// 末尾に、鳴っているトラックを 1 つ足す。
+fn add_voice(s: &mut Session) {
+    s.dispatch(&Command::TrackAdd {
+        name: "Voice".to_owned(),
+    })
+    .expect("track");
+    let track = s.project().tracks.last().expect("track").id;
+    for c in [
+        Command::ClipSet {
+            track: track.into(),
+            scene: 1.into(),
+            name: "Clip".to_owned(),
+        },
+        Command::NoteAdd {
+            track: track.into(),
+            scene: 1.into(),
+            pitch: 45,
+            start: 0.0,
+            length: 4.0,
+            velocity: 100,
+        },
+        Command::TrackSetFilter {
+            track: track.into(),
+            filter: Filter::Bandpass,
+        },
+        Command::TrackSetResonance {
+            track: track.into(),
+            amount: 0.9,
+        },
+        Command::TrackSetGain {
+            track: track.into(),
+            db: -30.0,
+        },
+        Command::ClipLaunch {
+            track: track.into(),
+            scene: 1.into(),
+        },
+    ] {
+        s.dispatch(&c).expect("voice");
+    }
+}
+
+#[test]
+fn a_full_project_has_room_for_the_track_that_replaces_a_removed_one() {
+    let mut s = full_house();
+    let full = s.project().clone();
+    s.dispatch(&Command::TrackRemove { track: 1.into() })
+        .expect("remove");
+    let one_less = s.project().clone();
+    add_voice(&mut s);
+    let replaced = s.project();
+    assert_eq!(replaced.tracks.len(), aoto_core::MAX_TRACKS);
+
+    // 置き場が上限ぶんしかなくても、消えたトラックのぶんが空いて、新しいトラックがまっさらな状態で鳴る。
+    let (mut churned, mut reference) = (Engine::new(SR), Engine::new(SR));
+    let (mut a, mut b) = (vec![0.0f32; 4096], vec![0.0f32; 4096]);
+    churned.render(&full, &mut a);
+    reference.render(&one_less, &mut b);
+    assert_ne!(a, b);
+    churned.render(replaced, &mut a);
+    reference.render(replaced, &mut b);
+    assert_eq!(a, b);
+
+    // 新しいトラックが鳴っていること (置き場がなければ、63 トラックぶんの音になる)。
+    let mut without = Engine::new(SR);
+    let mut c = vec![0.0f32; 4096];
+    without.render(&one_less, &mut c);
+    without.render(&one_less, &mut c);
+    assert_ne!(a, c);
 }

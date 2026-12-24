@@ -146,28 +146,43 @@ fn number_one_is_the_first_and_the_count_is_the_last() {
     // デモは 6 トラック x 6 シーン。Kick / Intro (1, 1) には 4 つのノートがある。
     let mut s = Session::new(Project::demo());
     let rename = |track: usize| Command::TrackRename {
-        track,
+        track: track.into(),
         name: "X".to_owned(),
     };
     s.dispatch(&rename(1)).expect("first track");
     s.dispatch(&rename(6)).expect("last track");
-    assert_eq!(s.dispatch(&rename(7)), Err(CommandError::NoSuchTrack(7)));
-    assert_eq!(s.dispatch(&rename(0)), Err(CommandError::NoSuchTrack(0)));
+    assert_eq!(
+        s.dispatch(&rename(7)),
+        Err(CommandError::NoSuchTrack(7.into()))
+    );
+    assert_eq!(
+        s.dispatch(&rename(0)),
+        Err(CommandError::NoSuchTrack(0.into()))
+    );
     let names: Vec<_> = s.project().tracks.iter().map(|t| t.name.as_str()).collect();
     assert_eq!(names, ["X", "Bass", "Lead", "Pad", "Hats", "X"]);
 
-    let launch = |scene: usize| Command::ClipLaunch { track: 1, scene };
+    let launch = |scene: usize| Command::ClipLaunch {
+        track: 1.into(),
+        scene: scene.into(),
+    };
     s.dispatch(&launch(1)).expect("first scene");
     assert_eq!(s.project().tracks[0].playing, Some(1));
     s.dispatch(&launch(6)).expect("last scene");
     assert_eq!(s.project().tracks[0].playing, Some(6));
-    assert_eq!(s.dispatch(&launch(7)), Err(CommandError::NoSuchScene(7)));
-    assert_eq!(s.dispatch(&launch(0)), Err(CommandError::NoSuchScene(0)));
+    assert_eq!(
+        s.dispatch(&launch(7)),
+        Err(CommandError::NoSuchScene(7.into()))
+    );
+    assert_eq!(
+        s.dispatch(&launch(0)),
+        Err(CommandError::NoSuchScene(0.into()))
+    );
 
     let velocity = |note: usize| Command::NoteSetVelocity {
-        track: 1,
-        scene: 1,
-        note,
+        track: 1.into(),
+        scene: 1.into(),
+        note: note.into(),
         velocity: 1,
     };
     s.dispatch(&velocity(1)).expect("first note");
@@ -200,7 +215,7 @@ fn track_count_is_capped() {
 #[test]
 fn project_files_from_before_sound_shaping_still_load() {
     let old = r#"{"tempo":120.0,"scenes":[],"tracks":[
-        {"name":"Bass","gain_db":-3.0,"drive_db":12.0,"clips":[],"playing":null}]}"#;
+        {"id":1,"name":"Bass","gain_db":-3.0,"drive_db":12.0,"clips":[],"playing":null}]}"#;
     let p: Project = serde_json::from_str(old).expect("old file");
     let t = &p.tracks[0];
     assert_eq!(t.instrument, Instrument::Saw);
@@ -216,22 +231,22 @@ fn notes_can_be_moved_resized_and_given_a_velocity() {
     // デモの Bass / Drop は 8 個のノート (高さ 41、長さ 0.4)。
     for c in [
         Command::NoteMove {
-            track: 2,
-            scene: 3,
-            note: 2,
+            track: 2.into(),
+            scene: 3.into(),
+            note: 2.into(),
             pitch: 48,
             start: 3.75,
         },
         Command::NoteSetLength {
-            track: 2,
-            scene: 3,
-            note: 2,
+            track: 2.into(),
+            scene: 3.into(),
+            note: 2.into(),
             length: 2.0,
         },
         Command::NoteSetVelocity {
-            track: 2,
-            scene: 3,
-            note: 2,
+            track: 2.into(),
+            scene: 3.into(),
+            note: 2.into(),
             velocity: 30,
         },
     ] {
@@ -249,29 +264,29 @@ fn notes_can_be_moved_resized_and_given_a_velocity() {
 
     for bad in [
         Command::NoteMove {
-            track: 2,
-            scene: 3,
-            note: 2,
+            track: 2.into(),
+            scene: 3.into(),
+            note: 2.into(),
             pitch: 48,
             start: 4.0,
         },
         Command::NoteMove {
-            track: 2,
-            scene: 3,
-            note: 9,
+            track: 2.into(),
+            scene: 3.into(),
+            note: 9.into(),
             pitch: 48,
             start: 0.0,
         },
         Command::NoteSetLength {
-            track: 2,
-            scene: 3,
-            note: 2,
+            track: 2.into(),
+            scene: 3.into(),
+            note: 2.into(),
             length: 0.0,
         },
         Command::NoteSetVelocity {
-            track: 2,
-            scene: 3,
-            note: 2,
+            track: 2.into(),
+            scene: 3.into(),
+            note: 2.into(),
             velocity: 0,
         },
     ] {

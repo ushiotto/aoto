@@ -242,23 +242,29 @@ mod tests {
     fn subcommands_map_to_core_commands() {
         assert_eq!(
             parse(&["clip-launch", "2", "3"]),
-            Action::Command(Command::ClipLaunch { track: 2, scene: 3 })
+            Action::Command(Command::ClipLaunch {
+                track: 2.into(),
+                scene: 3.into()
+            })
         );
         assert_eq!(
             parse(&["track-set-gain", "1", "-6.5"]),
-            Action::Command(Command::TrackSetGain { track: 1, db: -6.5 })
+            Action::Command(Command::TrackSetGain {
+                track: 1.into(),
+                db: -6.5
+            })
         );
         assert_eq!(
             parse(&["track-set-instrument", "2", "kick"]),
             Action::Command(Command::TrackSetInstrument {
-                track: 2,
+                track: 2.into(),
                 instrument: aoto_core::Instrument::Kick
             })
         );
         assert_eq!(
             parse(&["track-set-filter", "1", "highpass"]),
             Action::Command(Command::TrackSetFilter {
-                track: 1,
+                track: 1.into(),
                 filter: aoto_core::Filter::Highpass
             })
         );

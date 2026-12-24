@@ -1,0 +1,338 @@
+//! 並び順に左右されない識別子 (ID) と、コマンドが対象を指すための selector、そして revision。
+//!
+//! # ID
+//!
+//! トラック・シーン・クリップ・ノートは、それぞれ自分の ID を持つ。ID は [`crate::Session`] が持つ
+//! 1 つのカウンタから採番され、プロジェクトの中で 2 度使われることがない (Undo してもカウンタは戻らない)。
+//! 並び順 (`Vec` の位置) は表示のためのもので、ID とは関係なく変わる。
+//!
+//! 種類ごとに別の型なので、取り違えるとコンパイルが通らない。
+//!
+//! ```compile_fail,E0308
+//! use aoto_core::{Project, SceneId, TrackId};
+//! let project = Project::demo();
+//! let track: TrackId = project.tracks[0].id;
+//! let scene: SceneId = track; // トラックの ID はシーンの ID ではない
+//! ```
+//!
+//! ```compile_fail,E0277
+//! use aoto_core::{Project, Ref, SceneId, TrackId};
+//! let project = Project::demo();
+//! let scene: Ref<SceneId> = Ref::from(project.tracks[0].id); // selector も種類ごとに別
+//! ```
+//!
+//! ID は、モデルが採番したもの (プロジェクトの中にあるもの) を受け取って使う。数から作る手段は公開していない。
+//!
+//! ```compile_fail,E0423
+//! let track = aoto_core::TrackId(1); // 中身は非公開
+//! ```
+//!
+//! ```compile_fail,E0277
+//! let track = aoto_core::TrackId::from(1u64); // 数からの変換はない
+//! ```
+//!
+//! 上の 4 つが「別の理由で」コンパイルに失敗しているのではないことは、同じ形の正しい使い方が通ることで確かめる。
+//!
+//! ```
+//! use aoto_core::{NoteId, Project, Ref, SceneId, TrackId};
+//! let project = Project::demo();
+//! let track: TrackId = project.tracks[0].id;
+//! let scene: SceneId = project.scenes[0].id;
+//! let by_id: Ref<SceneId> = Ref::from(scene);
+//! let by_position: Ref<NoteId> = Ref::from(1);
+//! assert_ne!(track.get(), scene.get());
+//! assert_ne!(by_id.to_string(), by_position.to_string());
+//! ```
+//!
+//! # selector
+//!
+//! コマンドは対象を、1 始まりの番号 (いまの並び順) か ID のどちらかで指す。
+//!
+//! | 指し方 | CLI | JSON |
+//! | --- | --- | --- |
+//! | 番号 (1 始まり) | `3` | `3` |
+//! | ID | `id:17` | `{"id":17}` |
+//! | クリップの ID (シーンの代わりに) | `clip:17` | `{"clip":17}` |
+//!
+//! どちらも [`crate::Session::dispatch`] の中で 1 度だけ、そのときの状態に対して解決される。
+//! 番号は並びが変われば別のものを指すが、ID は同じものを指し続け、消えたあとはエラーになる。
+//!
+//! # revision
+//!
+//! [`Revision`] は、成功したコマンド 1 つごとに 1 増える。詳しくは [`crate::Session::revision`]。
+
+use std::fmt;
+use std::str::FromStr;
+
+use serde::{Deserialize, Serialize};
+
+use crate::command::CommandError;
+
+/// ID と revision の上限。JavaScript の数 (`Number.MAX_SAFE_INTEGER`) で正確に表せる範囲に収める。
+pub const MAX_COUNTER: u64 = (1 << 53) - 1;
+
+/// 数と行き来できるのはこのクレートの中だけ。
+pub(crate) trait Raw: Copy {
+    fn from_raw(raw: u64) -> Self;
+    fn raw(self) -> u64;
+}
+
+/// CLI に書かれた selector が読めなかった理由。
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error("{0}")]
+pub struct InvalidSelector(String);
+
+/// `digits` (`whole` から `id:` などを除いた残り) を数として読む。`forms` は、その場所に書ける形の説明。
+fn parse_number<T: FromStr>(digits: &str, whole: &str, forms: &str) -> Result<T, InvalidSelector> {
+    digits
+        .parse()
+        .map_err(|_| InvalidSelector(format!("expected {forms}, found \"{whole}\"")))
+}
+
+macro_rules! entity_id {
+    ($(#[$doc:meta])* $name:ident, $noun:literal) => {
+        $(#[$doc])*
+        #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+        #[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export, type = "number"))]
+        pub struct $name(u64);
+
+        impl $name {
+            /// ID の数。表示や、ID をキーにした対応表のためのもの。
+            #[must_use]
+            pub fn get(self) -> u64 {
+                self.0
+            }
+        }
+
+        impl Raw for $name {
+            fn from_raw(raw: u64) -> Self {
+                Self(raw)
+            }
+
+            fn raw(self) -> u64 {
+                self.0
+            }
+        }
+
+        impl fmt::Display for $name {
+            fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                write!(f, "id:{}", self.0)
+            }
+        }
+
+        impl From<$name> for Ref<$name> {
+            fn from(id: $name) -> Self {
+                Self::Id { id }
+            }
+        }
+
+        impl FromStr for Ref<$name> {
+            type Err = InvalidSelector;
+
+            fn from_str(text: &str) -> Result<Self, Self::Err> {
+                let forms = concat!("a ", $noun, " as a 1-based number or id:<n>");
+                match text.strip_prefix("id:") {
+                    Some(id) => Ok(Self::Id {
+                        id: $name(parse_number(id, text, forms)?),
+                    }),
+                    None => Ok(Self::Position(parse_number(text, text, forms)?)),
+                }
+            }
+        }
+    };
+}
+
+entity_id!(
+    /// トラックの ID。
+    TrackId,
+    "track"
+);
+entity_id!(
+    /// シーンの ID。
+    SceneId,
+    "scene"
+);
+entity_id!(
+    /// クリップの ID。スロットのクリップを置き換える (`clip-set`) と、新しい ID になる。
+    ClipId,
+    "clip"
+);
+entity_id!(
+    /// ノートの ID。
+    NoteId,
+    "note"
+);
+
+/// 対象の指し方: 1 始まりの番号 (いまの並び順) か、ID。
+///
+/// JSON では、番号はそのままの数、ID は `{"id": 17}`。CLI では `3` と `id:17`。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
+#[serde(
+    untagged,
+    deny_unknown_fields,
+    expecting = "a 1-based number, or {\"id\": <n>} to select by id"
+)]
+pub enum Ref<I> {
+    /// 1 始まりの番号。
+    Position(usize),
+    Id {
+        id: I,
+    },
+}
+
+impl<I> From<usize> for Ref<I> {
+    fn from(position: usize) -> Self {
+        Self::Position(position)
+    }
+}
+
+impl<I: fmt::Display> fmt::Display for Ref<I> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Position(position) => write!(f, "{position}"),
+            Self::Id { id } => write!(f, "{id}"),
+        }
+    }
+}
+
+/// トラックの指し方。
+pub type TrackRef = Ref<TrackId>;
+/// シーンの指し方。
+pub type SceneRef = Ref<SceneId>;
+/// ノートの指し方 (クリップの中で)。
+pub type NoteRef = Ref<NoteId>;
+
+/// クリップの指し方 (トラックの中で)。シーン (番号か ID) で「その行のスロット」を指すか、クリップの ID で直接指す。
+///
+/// シーンで指すと、スロットのクリップが置き換わったあとは新しいクリップを指す。
+/// クリップの ID で指すと、そのクリップがなくなったあとはエラーになる。
+///
+/// JSON では `3`、`{"id": 9}` (シーンの ID)、`{"clip": 17}`。CLI では `3`、`id:9`、`clip:17`。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
+#[serde(
+    untagged,
+    deny_unknown_fields,
+    expecting = "a 1-based scene number, {\"id\": <n>} for a scene id, or {\"clip\": <n>} for a clip id"
+)]
+pub enum ClipRef {
+    Scene(SceneRef),
+    Clip { clip: ClipId },
+}
+
+impl From<usize> for ClipRef {
+    fn from(position: usize) -> Self {
+        Self::Scene(Ref::Position(position))
+    }
+}
+
+impl From<SceneRef> for ClipRef {
+    fn from(scene: SceneRef) -> Self {
+        Self::Scene(scene)
+    }
+}
+
+impl From<SceneId> for ClipRef {
+    fn from(id: SceneId) -> Self {
+        Self::Scene(Ref::Id { id })
+    }
+}
+
+impl From<ClipId> for ClipRef {
+    fn from(clip: ClipId) -> Self {
+        Self::Clip { clip }
+    }
+}
+
+impl fmt::Display for ClipRef {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Scene(scene) => write!(f, "{scene}"),
+            Self::Clip { clip } => write!(f, "clip:{}", clip.0),
+        }
+    }
+}
+
+impl FromStr for ClipRef {
+    type Err = InvalidSelector;
+
+    fn from_str(text: &str) -> Result<Self, Self::Err> {
+        let forms = "a scene as a 1-based number or id:<n>, or a clip as clip:<n>";
+        match (text.strip_prefix("id:"), text.strip_prefix("clip:")) {
+            (Some(id), _) => Ok(Self::Scene(Ref::Id {
+                id: SceneId(parse_number(id, text, forms)?),
+            })),
+            (_, Some(clip)) => Ok(Self::Clip {
+                clip: ClipId(parse_number(clip, text, forms)?),
+            }),
+            _ => Ok(Self::Scene(Ref::Position(parse_number(text, text, forms)?))),
+        }
+    }
+}
+
+/// 次に配る ID。[`crate::Session`] が 1 つだけ持ち、保存される。Undo しても戻らない。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct IdAllocator(u64);
+
+impl IdAllocator {
+    /// `max` (いま使われている最大の ID) の次から配る。何もなければ 1 から。
+    pub(crate) fn after(max: Option<u64>) -> Self {
+        Self(max.map_or(1, |max| max.saturating_add(1)))
+    }
+
+    /// 次に配る数。これより小さい ID だけが採番済み。
+    pub(crate) fn next(self) -> u64 {
+        self.0
+    }
+
+    pub(crate) fn allocate<I: Raw>(&mut self) -> Result<I, CommandError> {
+        if !(1..=MAX_COUNTER).contains(&self.0) {
+            return Err(CommandError::Exhausted("ids"));
+        }
+        let id = I::from_raw(self.0);
+        self.0 += 1;
+        Ok(id)
+    }
+}
+
+/// プロジェクトの版。成功したコマンド 1 つごとに 1 増える ([`crate::Session::revision`])。
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Default, Serialize, Deserialize,
+)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export, type = "number"))]
+pub struct Revision(u64);
+
+impl Revision {
+    #[must_use]
+    pub fn get(self) -> u64 {
+        self.0
+    }
+
+    pub(crate) fn next(self) -> Result<Self, CommandError> {
+        if self.0 >= MAX_COUNTER {
+            return Err(CommandError::Exhausted("revisions"));
+        }
+        Ok(Self(self.0 + 1))
+    }
+}
+
+impl From<u64> for Revision {
+    fn from(revision: u64) -> Self {
+        Self(revision)
+    }
+}
+
+impl fmt::Display for Revision {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}", self.0)
+    }
+}
+
+impl FromStr for Revision {
+    type Err = std::num::ParseIntError;
+
+    fn from_str(text: &str) -> Result<Self, Self::Err> {
+        text.parse().map(Self)
+    }
+}

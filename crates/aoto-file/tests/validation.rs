@@ -59,10 +59,16 @@ fn open(path: &Path) -> Result<Document, String> {
 fn valid_file() -> Value {
     let mut session = Session::new(Project::demo());
     for command in [
-        Command::SceneLaunch { scene: 3 },
-        Command::TrackSetCrushBits { track: 2, bits: 8 },
+        Command::SceneLaunch { scene: 3.into() },
+        Command::TrackSetCrushBits {
+            track: 2.into(),
+            bits: 8,
+        },
         Command::TempoSet { bpm: 140.0 },
-        Command::TrackSetGain { track: 1, db: 3.0 },
+        Command::TrackSetGain {
+            track: 1.into(),
+            db: 3.0,
+        },
         Command::Undo,
     ] {
         session.dispatch(&command).expect("command");

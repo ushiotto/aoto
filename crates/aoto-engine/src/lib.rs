@@ -3,7 +3,7 @@
 //!
 //! 内部は 32-bit float で、0 dBFS を超えても止めない。リミッターは入れていない。
 
-use aoto_core::{Clip, Distortion, Filter, Instrument, Note, Project, Track, MAX_TRACKS};
+use aoto_core::{Clip, Distortion, Filter, Instrument, Note, Project, Track, TrackId, MAX_TRACKS};
 use serde::Serialize;
 
 const ATTACK_SECONDS: f64 = 0.002;
@@ -40,13 +40,28 @@ impl TrackState {
     };
 }
 
+/// トラック 1 つぶんの状態の置き場。`owner` が、いまこの状態を使っているトラック。
+#[derive(Clone, Copy)]
+struct Slot {
+    owner: Option<TrackId>,
+    state: TrackState,
+}
+
+impl Slot {
+    const FREE: Self = Self {
+        owner: None,
+        state: TrackState::CLEAN,
+    };
+}
+
 pub struct Engine {
     sample_rate: f64,
     /// 再生開始からの位置 (拍)。
     beat: f64,
-    /// トラック番号順。render 中に確保しないよう、上限ぶんを最初に用意する。
+    /// トラックごとの状態。並び順ではなくトラックの ID に結びつくので、トラックを消したり並べ替えたりしても、
+    /// 残ったトラックは自分の状態を使い続ける。render 中に確保しないよう、上限ぶんを最初に用意する。
     /// 上限を超えたトラック (コマンドでは作れない) は鳴らさない。
-    states: Vec<TrackState>,
+    slots: Vec<Slot>,
 }
 
 impl Engine {
@@ -55,13 +70,13 @@ impl Engine {
         Self {
             sample_rate: f64::from(sample_rate),
             beat: 0.0,
-            states: vec![TrackState::CLEAN; MAX_TRACKS],
+            slots: vec![Slot::FREE; MAX_TRACKS],
         }
     }
 
     pub fn reset(&mut self) {
         self.beat = 0.0;
-        self.states.fill(TrackState::CLEAN);
+        self.slots.fill(Slot::FREE);
     }
 
     /// `out` (ステレオ interleaved) を次のブロックで上書きする。
@@ -71,7 +86,18 @@ impl Engine {
         let beats_per_sample = project.tempo / 60.0 / self.sample_rate;
         let seconds_per_beat = 60.0 / project.tempo;
 
-        for (track, state) in project.tracks.iter().zip(&mut self.states) {
+        // いなくなったトラックの置き場を空ける。空けてから割り当てるので、上限ぶんのトラックには必ず置き場がある。
+        let tracks = project.tracks.get(..MAX_TRACKS).unwrap_or(&project.tracks);
+        for slot in &mut self.slots {
+            if !tracks.iter().any(|track| slot.owner == Some(track.id)) {
+                *slot = Slot::FREE;
+            }
+        }
+
+        for track in tracks {
+            let Some(state) = state_of(&mut self.slots, track.id) else {
+                continue;
+            };
             let Some(clip) = playing_clip(track) else {
                 // 止めたトラックは、次に鳴らすとき前の残響を引きずらない。
                 *state = TrackState::CLEAN;
@@ -123,6 +149,17 @@ impl Engine {
             self.beat += beats_per_sample;
         }
     }
+}
+
+/// `track` の状態。まだ置き場がなければ、空いているところをまっさらな状態で割り当てる。
+fn state_of(slots: &mut [Slot], track: TrackId) -> Option<&mut TrackState> {
+    let index = slots
+        .iter()
+        .position(|slot| slot.owner == Some(track))
+        .or_else(|| slots.iter().position(|slot| slot.owner.is_none()))?;
+    let slot = slots.get_mut(index)?;
+    slot.owner = Some(track);
+    Some(&mut slot.state)
 }
 
 /// 出力形式の 32-bit float にする。大きさは止めない (0 dBFS を超えてもそのまま)。
