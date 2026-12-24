@@ -39,7 +39,7 @@
 //!
 //! 走査 1 回の仕事は「範囲に入るループの回数 × ノートの数」の足し算と比較で、割り算をするのは
 //! 範囲の外で消音するノート (`until`) と、範囲の先頭で鳴っているノートだけ。フレームと拍の対応は、範囲の先頭から
-//! [`TABLE_FRAMES`] フレームぶんを足し算で表にして引く。ノートの位置 (浮動小数の拍) を tick にするのは、
+//! [`TABLE_FRAMES`] フレームぶんを足し算で表にして引く (イベントがまばらなら表を作らず、その数回だけ割り算をする)。ノートの位置 (浮動小数の拍) を tick にするのは、
 //! 走査 1 回につきノートごとに 1 度。
 //!
 //! 確保するのは [`EventBuffer::new`] だけ。ほかは確保・ロック・I/O をしない。
@@ -348,44 +348,65 @@ impl Iterator for Sounding<'_> {
     }
 }
 
+/// 表を作る手間 (フレームごとに足し算 1 回) に見合うだけ引かれてから、表を作る: 表のフレーム数を
+/// この数で割った回数までは、表なしで (割り算で) 答える。イベントのまばらなクリップでは、表を作らずに済む。
+const FRAMES_PER_LOOKUP: usize = 16;
+
 /// 走査する範囲の先頭から続くフレームの、頭の tick の表。`starts[i]` が `first + i` フレームの頭。
 /// 表の中の tick は、割り算をせずにフレームへ直せる。
 #[derive(Debug)]
 struct FrameTable {
     first: SampleFrame,
+    /// 表にするフレーム数 ([`TABLE_FRAMES`] 以下)。
+    frames: usize,
+    /// まだ作っていなければ空。
     starts: Vec<u64>,
+    /// 表を作る前に引かれた回数。
+    lookups: usize,
 }
 
 impl FrameTable {
     fn new() -> Self {
         Self {
             first: SampleFrame::ZERO,
+            frames: 0,
             starts: Vec::with_capacity(TABLE_FRAMES + 1),
+            lookups: 0,
         }
     }
 
-    /// `range` の先頭から [`TABLE_FRAMES`] フレーム (`range` がそれより短ければ `range` の終わり) までを表にする。
-    fn rebuild(&mut self, timeline: &Timeline, range: FrameRange) {
-        let frames = usize::try_from(range.len()).map_or(TABLE_FRAMES, |len| len.min(TABLE_FRAMES));
+    /// `range` の先頭から [`TABLE_FRAMES`] フレーム (`range` がそれより短ければ `range` の終わり) までを受け持つ。
+    /// 表は、何度か引かれてから作る。
+    fn reset(&mut self, range: FrameRange) {
         self.first = range.start();
+        self.frames =
+            usize::try_from(range.len()).map_or(TABLE_FRAMES, |len| len.min(TABLE_FRAMES));
         self.starts.clear();
-        self.starts.extend(
-            timeline
-                .clock
-                .beats_from(range.start())
-                .take(frames + 1)
-                .map(Beats::ticks),
-        );
+        self.lookups = 0;
     }
 
-    /// `tick` を含むフレームと、その次のフレームの頭の tick。表の外なら `None`。
-    fn locate(&self, tick: u64) -> Option<(SampleFrame, u64)> {
+    /// `tick` を含むフレームと、その次のフレームの頭の tick。表の外か、表をまだ作っていなければ `None`
+    /// (呼ぶ側は、割り算で求める)。
+    fn locate(&mut self, timeline: &Timeline, tick: u64) -> Option<(SampleFrame, u64)> {
+        if self.starts.is_empty() {
+            self.lookups += 1;
+            if self.lookups.saturating_mul(FRAMES_PER_LOOKUP) < self.frames {
+                return None;
+            }
+            self.starts.extend(
+                timeline
+                    .clock
+                    .beats_from(self.first)
+                    .take(self.frames + 1)
+                    .map(Beats::ticks),
+            );
+        }
         let (first, last) = (*self.starts.first()?, *self.starts.last()?);
         if tick < first || tick >= last {
             return None;
         }
         // 1 フレームの tick 数はほぼ一定なので、比例で当たりをつけて、前後に直す。
-        let frames = u64::try_from(self.starts.len() - 1).ok()?;
+        let frames = u64::try_from(self.frames).ok()?;
         let guess = (tick - first).saturating_mul(frames) / (last - first);
         let mut index = usize::try_from(guess).ok()?;
         while *self.starts.get(index)? > tick {
@@ -399,6 +420,14 @@ impl FrameTable {
             }
             index += 1;
         }
+    }
+
+    /// `tick` を含むフレーム。表にあれば表から、なければ割り算で求める。
+    fn frame_of(&mut self, timeline: &Timeline, tick: u64) -> SampleFrame {
+        self.locate(timeline, tick).map_or_else(
+            || timeline.frame_at(Beats::from_ticks(tick)),
+            |(frame, _)| frame,
+        )
     }
 }
 
@@ -516,7 +545,7 @@ impl EventBuffer {
         if self.spans.is_empty() {
             return range;
         }
-        self.table.rebuild(timeline, range);
+        self.table.reset(range);
         let start = timeline.beats_at(range.start()).ticks();
         let end = timeline.beats_at(range.end()).ticks();
         let mut covered = range;
@@ -539,7 +568,7 @@ impl EventBuffer {
                     self.sounding.push(SoundingNote {
                         note: *index,
                         age: timeline.frames_since(Beats::from_ticks(on), range.start()),
-                        until: frame_of(&self.table, timeline, off),
+                        until: self.table.frame_of(timeline, off),
                     });
                 }
                 let starts_here = (start..end).contains(&on);
@@ -547,10 +576,10 @@ impl EventBuffer {
                 if !starts_here && !stops_here {
                     continue;
                 }
-                let off_frame = frame_of(&self.table, timeline, off);
+                let off_frame = self.table.frame_of(timeline, off);
                 if starts_here {
                     // 表にあれば: 次のフレームの頭より前に消音するなら、同じフレーム。
-                    let (on_frame, same_frame) = self.table.locate(on).map_or_else(
+                    let (on_frame, same_frame) = self.table.locate(timeline, on).map_or_else(
                         || {
                             let frame = timeline.frame_at(Beats::from_ticks(on));
                             (frame, frame == off_frame)
@@ -593,14 +622,6 @@ impl EventBuffer {
         self.events.truncate(kept);
         covered
     }
-}
-
-/// `tick` を含むフレーム。表にあれば表から、なければ割り算で求める。
-fn frame_of(table: &FrameTable, timeline: &Timeline, tick: u64) -> SampleFrame {
-    table.locate(tick).map_or_else(
-        || timeline.frame_at(Beats::from_ticks(tick)),
-        |(frame, _)| frame,
-    )
 }
 
 /// `frame` が `range` の先頭から何フレームめか。
