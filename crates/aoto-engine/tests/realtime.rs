@@ -115,3 +115,99 @@ fn render_never_allocates_while_tracks_come_and_go() {
         add(&mut s);
     }
 }
+
+/// 時計とイベントの経路 (`aoto_engine::timeline`) も確保しない: テンポの変更で時計を付け替えるとき、
+/// 1 度に入りきらない数のイベントを続きから頼み直すとき、ループの境界をまたぐとき。
+#[test]
+fn render_never_allocates_on_the_timeline_path() {
+    use aoto_core::{Bpm, FrameRange, SampleFrame, SampleRate};
+    use aoto_engine::timeline::{EventBuffer, Playback, Timeline};
+
+    let mut s = Session::default();
+    let mut commands = vec![
+        Command::TrackAdd {
+            name: "Busy".to_owned(),
+        },
+        Command::SceneAdd {
+            name: "A".to_owned(),
+        },
+        Command::ClipSet {
+            track: 1.into(),
+            scene: 1.into(),
+            name: "Clip".to_owned(),
+        },
+        // 下限の長さ (1/480 拍) のループに 64 ノート。999 BPM では 1 秒に 8,000 回近くまわり、
+        // エンジンが 1 度に処理する 1,024 フレームのイベントが、置き場に入りきらない。
+        Command::ClipSetLength {
+            track: 1.into(),
+            scene: 1.into(),
+            beats: 0.002,
+        },
+        Command::TempoSet { bpm: 999.0 },
+    ];
+    commands.extend((0..64u8).map(|index| Command::NoteAdd {
+        track: 1.into(),
+        scene: 1.into(),
+        pitch: 40 + index,
+        start: f64::from(index) * 0.000_03,
+        length: 0.001_5,
+        velocity: 100,
+    }));
+    commands.push(Command::ClipLaunch {
+        track: 1.into(),
+        scene: 1.into(),
+    });
+    for command in &commands {
+        s.dispatch(command).expect("setup");
+    }
+    let mut slower = s.clone();
+    slower
+        .dispatch(&Command::TempoSet { bpm: 173.25 })
+        .expect("tempo");
+
+    let mut engine = Engine::new(48_000);
+    let mut long = vec![0.0f32; 96_000];
+    let mut short = vec![0.0f32; 256];
+    assert_no_alloc(|| {
+        engine.render(Generation::FIRST, s.project(), s.runtime(), &mut long);
+        for round in 0..40 {
+            let session = if round % 2 == 0 { &slower } else { &s };
+            engine.render(
+                Generation::FIRST,
+                session.project(),
+                session.runtime(),
+                &mut short,
+            );
+        }
+    });
+    assert!(long.iter().any(|x| *x != 0.0));
+    assert!(short.iter().any(|x| *x != 0.0));
+
+    // 部品を直接呼んでも確保しない (置き場を作る EventBuffer::new だけが確保する)。
+    let clip = s.project().tracks[0].clips[0].as_ref().expect("clip");
+    let mut buffer = EventBuffer::new();
+    let events = assert_no_alloc(|| {
+        let mut timeline =
+            Timeline::new(SampleRate::clamped(48_000), Bpm::clamped(s.project().tempo));
+        let mut events = 0usize;
+        let mut start = SampleFrame::ZERO;
+        for round in 0..20u32 {
+            timeline.retempo(start, Bpm::clamped(900.0 + f64::from(round)));
+            let playback = Playback::looping(clip)
+                .entered(timeline.beats_at(start))
+                .stopped(timeline.beats_at(start.saturating_add(100_000)));
+            events += timeline.sounding(&playback, start).count();
+            let end = start.saturating_add(200_000);
+            let mut fills = 0;
+            while start < end {
+                let rest = FrameRange::new(start, end).expect("range");
+                start = buffer.fill(&timeline, &playback, rest).end();
+                events += buffer.events().len();
+                fills += 1;
+            }
+            assert!(fills > 1, "1 度に入りきる大きさでは、あふれを試せない");
+        }
+        events
+    });
+    assert!(events > 100_000);
+}

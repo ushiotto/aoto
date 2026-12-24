@@ -608,3 +608,38 @@ proptest! {
         prop_assert_eq!(Beats::from_f64(beats.to_f64()), Ok(beats));
     }
 }
+
+#[test]
+fn clamped_values_land_on_the_nearest_end_of_the_range() {
+    use aoto_core::{MAX_BPM, MIN_BPM};
+    for (value, expected) in [
+        (f64::NAN, MIN_BPM),
+        (f64::NEG_INFINITY, MIN_BPM),
+        (0.0, MIN_BPM),
+        (133.25, 133.25),
+        (1e9, MAX_BPM),
+        (f64::INFINITY, MAX_BPM),
+    ] {
+        assert_eq!(Bpm::clamped(value), bpm(expected), "{value}");
+    }
+    for (hz, expected) in [
+        (0, MIN_SAMPLE_RATE_HZ),
+        (44_100, 44_100),
+        (u32::MAX, MAX_SAMPLE_RATE_HZ),
+    ] {
+        assert_eq!(SampleRate::clamped(hz).hz(), expected);
+    }
+}
+
+#[test]
+fn a_constant_clock_is_the_clock_of_a_map_without_changes() {
+    for hz in [8_000, 44_100, 48_000, 96_000] {
+        let rate = SampleRate::new(hz).expect("rate");
+        for tempo in [20.0, 120.0, 133.333_333, 999.0] {
+            assert_eq!(
+                TempoClock::constant(bpm(tempo), rate),
+                TempoMap::constant(bpm(tempo)).clock(rate)
+            );
+        }
+    }
+}

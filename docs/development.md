@@ -81,7 +81,7 @@ CI (`.github/workflows/ci.yml`) は同じスクリプトをジョブごとに呼
 | ファイルの形を変えたら版を上げる (手順と見本を足す)。古いファイルは開け続ける | `aoto-file/tests/format.rs` (見本が読めなくなる / `every_version_has_a_fixture`) | 3 |
 | 手順は版 0 から抜けなく並ぶ | `aoto-file/src/migrations/mod.rs` の `the_chain_has_no_gap` | 3 |
 | 新しい版のファイルを開かない。知らない項目を読み飛ばさない | `aoto-file/tests/format.rs` | 3 |
-| `Engine::render` はメモリ確保をしない | `aoto-engine/tests/realtime.rs` | 3 |
+| `Engine::render` はメモリ確保をしない (テンポの変更、ループの境界、イベントが置き場に入りきらないときも) | `aoto-engine/tests/realtime.rs` | 3 |
 | フレームと拍を混ぜて計算しない | `SampleFrame` / `Beats` は別の型で、単位をまたぐ演算子がない (`aoto-core/src/time.rs`) | 1 |
 | 範囲の外のテンポ・サンプルレート・拍子、順序の乱れたテンポ変更は作れない (JSON からも) | `Bpm::new` などが `Result` を返し、中身は非公開。`aoto-core/tests/time.rs` の `json_cannot_smuggle_in_invalid_values` | 1 |
 | 1 フレームは 1 tick 以上 (フレーム → 拍 → フレームが元に戻る前提) | `time.rs` の `const` の `assert!` (コンパイルが通らない) | 2 |
@@ -91,6 +91,13 @@ CI (`.github/workflows/ci.yml`) は同じスクリプトをジョブごとに呼
 | 格子へそろえた位置は格子の上にあり、元の位置より前にならない | 同 `quantised_positions_are_on_the_grid_and_never_earlier` | 3 |
 | 時間の変換・分割・反復はメモリ確保をしない | `aoto-engine/tests/time_realtime.rs` | 3 |
 | ブロックの切り方で出力が変わらない | `aoto-engine/tests/render.rs` の `output_does_not_depend_on_block_size` | 3 |
+| エンジンの時計は整数のフレーム。ブロックをどう切っても (1〜4096 フレームの乱数)、同じイベントが同じフレームで起き、音は 1 ビットも変わらない | `aoto-engine/tests/timeline.rs` の `any_partition_yields_the_same_events_and_the_same_audio` | 3 |
+| 24 時間たっても、イベントは式で求めたフレームちょうどに来る (44.1 / 48 / 96 kHz、整数でないテンポ)。音も頭からの音と変わらない | 同 `events_sit_on_the_closed_form_frame_anywhere_in_24_hours` / `the_note_on_beat_k_starts_on_the_closed_form_frame` / `audio_after_24_hours_is_bit_identical_to_the_first_loop` | 3 |
+| ループのどの回も、どのノートも、発音 1 つと消音 1 つ。境界のイベントは次の回の頭にだけ出る。同じ拍では消音が先 | 同 `every_loop_iteration_emits_every_note_exactly_once` / `events_on_the_same_beat_come_offs_first_then_in_note_order` | 3 |
+| テンポを変えても位置は途切れず、イベントは増えも減りもしない。鳴っているノートは鳴り直さない | 同 `a_tempo_change_keeps_the_position_and_every_event` / `a_tempo_change_does_not_restart_the_sounding_notes` | 3 |
+| ブロックの途中の起動・停止・切り替えでも、どのノートも発音 1 つと消音 1 つ | 同 `launch_stop_and_switch_inside_a_block_emit_each_note_once` | 3 |
+| イベントが置き場に入りきらなくても捨てない (範囲の前のほうだけを埋めて、続きを頼める)。上限を超えた数のノートは、丸ごと鳴らさない | 同 `a_full_buffer_covers_a_shorter_range_and_drops_nothing` / `the_engine_keeps_going_when_one_chunk_overflows_the_buffer` / `notes_beyond_the_limit_are_left_out_whole` | 3 |
+| 1 フレームの中でループが 2 回以上始まらない (イベントの置き場が、いつも 1 フレーム以上進める前提) | `aoto-engine/src/timeline.rs` の `const` の `assert!` (コンパイルが通らない) | 2 |
 | エフェクトの部品 (`aoto_engine::dsp`) は、処理と設定変更でメモリ確保をしない | `aoto-engine/tests/dsp_realtime.rs` | 3 |
 | エフェクトの部品は、ブロックの切り方で出力が変わらず、入力が有限なら出力も有限 (範囲の外の設定でも) | `aoto-engine/tests/dsp_properties.rs` | 3 |
 | エフェクトの部品は、約束した音になっている (周波数応答、遅れ、時定数、残響時間、天井) | `aoto-engine/tests/dsp_contract.rs` | 3 |

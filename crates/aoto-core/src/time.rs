@@ -16,7 +16,8 @@
 //!   192 kHz で 300 万年、拍は 999 BPM で 3000 年以上先なので、上の性質はその手前で成り立つ。
 //!
 //! 変換・分割・反復はメモリを確保しないので、音声スレッドから呼べる。
-//! 確保するのは [`TempoMap`] を作るときと [`TempoMap::clock`] だけ。
+//! 確保するのは [`TempoMap`] を作るときと [`TempoMap::clock`] だけ
+//! (テンポが 1 つの [`TempoClock::constant`] は確保しない)。
 
 use serde::de::Error as _;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
@@ -201,6 +202,18 @@ impl SampleRate {
         Ok(Self(hz))
     }
 
+    /// 範囲の外の値を、近いほうの端に寄せる (音声デバイスが言ってきた値を、断らずに受けるとき)。
+    #[must_use]
+    pub const fn clamped(hz: u32) -> Self {
+        if hz < MIN_SAMPLE_RATE_HZ {
+            Self(MIN_SAMPLE_RATE_HZ)
+        } else if hz > MAX_SAMPLE_RATE_HZ {
+            Self(MAX_SAMPLE_RATE_HZ)
+        } else {
+            Self(hz)
+        }
+    }
+
     #[must_use]
     pub const fn hz(self) -> u32 {
         self.0
@@ -220,13 +233,26 @@ impl Bpm {
         if !bpm.is_finite() || !(MIN_BPM..=MAX_BPM).contains(&bpm) {
             return Err(TimeError::BpmOutOfRange);
         }
+        Ok(Self::clamped(bpm))
+    }
+
+    /// 範囲の外の値を、近いほうの端に寄せる。NaN は `MIN_BPM` になる
+    /// (音声スレッドのように、断る相手がいないところで使う)。
+    #[must_use]
+    pub fn clamped(bpm: f64) -> Self {
+        // NaN は、どの比較も偽になるので下の端に落ちる。
+        let bpm = if bpm >= MIN_BPM {
+            bpm.min(MAX_BPM)
+        } else {
+            MIN_BPM
+        };
         #[expect(
             clippy::cast_possible_truncation,
             clippy::cast_sign_loss,
-            reason = "直前で MIN_BPM..=MAX_BPM にあることを確かめていて、100 万倍しても u32 に収まる"
+            reason = "直前で MIN_BPM..=MAX_BPM に寄せていて、100 万倍しても u32 に収まる"
         )]
         let micro = (bpm * MICRO).round() as u32;
-        Ok(Self(micro))
+        Self(micro)
     }
 
     #[must_use]
@@ -541,15 +567,14 @@ impl TempoMap {
             .map_or(self.initial, |change| change.bpm)
     }
 
-    /// このサンプルレートでの変換表を作る (メモリを確保する。音声スレッドの外で呼ぶ)。
+    /// このサンプルレートでの変換表を作る (変更があればメモリを確保する。音声スレッドの外で呼ぶ)。
     #[must_use]
     pub fn clock(&self, sample_rate: SampleRate) -> TempoClock {
-        let frames_per_span = MICRO_SECONDS_PER_MINUTE * u64::from(sample_rate.hz());
-        let head = Segment {
-            tick: 0,
-            frame: 0,
-            ticks_per_span: self.initial.ticks_per_span(),
-        };
+        let TempoClock {
+            frames_per_span,
+            head,
+            ..
+        } = TempoClock::constant(self.initial, sample_rate);
         let mut tail = Vec::with_capacity(self.changes.len());
         let mut previous = head;
         for change in &self.changes {
@@ -624,6 +649,21 @@ pub struct TempoClock {
 }
 
 impl TempoClock {
+    /// テンポが変わらない時計。メモリを確保しないので、音声スレッドでも作れる。
+    #[must_use]
+    pub fn constant(bpm: Bpm, sample_rate: SampleRate) -> Self {
+        Self {
+            sample_rate,
+            frames_per_span: MICRO_SECONDS_PER_MINUTE * u64::from(sample_rate.hz()),
+            head: Segment {
+                tick: 0,
+                frame: 0,
+                ticks_per_span: bpm.ticks_per_span(),
+            },
+            tail: Vec::new(),
+        }
+    }
+
     #[must_use]
     pub const fn sample_rate(&self) -> SampleRate {
         self.sample_rate

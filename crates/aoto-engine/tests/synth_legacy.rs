@@ -1,26 +1,30 @@
 //! いまの音源 (`Engine::render` の中の saw / kick / hat) と、状態を持つ移植 (`synth::legacy`) が
 //! 同じ音を出すことを確かめる。
 //!
-//! 比べるのはテンポが変わらない再生。拍からフレームへの変換は、いまのエンジンと同じ足し込みをここで再現する
-//! (発音するフレーム、その端数、ノートの長さを移植に渡す)。
+//! 比べるのはテンポが変わらない再生。発音するフレームとノートの長さは、エンジンと同じ時計
+//! (`aoto_engine::timeline` のイベント) から求めて移植に渡す。ノートはフレームちょうどで始まるので、端数は 0。
 //!
 //! - saw と kick は、どのノートでも 1 サンプルずつ一致する ([`TOLERANCE`] 以内)。
-//! - hat は、ノートの始まりがフレームの境目に乗らなければ一致する。ただし段差をならしていない矩形波の
-//!   段差がフレームの境目すれすれに来たサンプルは、丸めの向きで符号が変わる ([`HAT_OUTLIERS`] 以内)。
-//! - hat のノートの始まりがフレームの境目に乗ると (120 BPM の 16 分音符など)、いまのエンジンは雑音の番号
-//!   `floor(t * sample_rate)` が丸めの向きで前後に揺れる。状態を持つ発音はフレームを数えるので揺れない。
-//!   このときは 1 サンプルずつは一致せず、ブロックごとの音量だけが一致する ([`HAT_LEVEL_DB`] 以内)。
-//!   エンジンを移植に切り替えると、この場合の hat の音の指紋は変わる。
+//! - hat も一致する。ただし段差をならしていない矩形波の段差がフレームの境目ちょうどに来たサンプルは、
+//!   丸めの向きで符号が変わる ([`HAT_OUTLIERS`] 以内)。エンジンは位相を `経過時間 × 周波数` で求め、移植は
+//!   1 フレームずつ足し込むので、ちょうど半周期のところで結果が分かれる。ノートがフレームちょうどで始まるので、
+//!   矩形波の周波数がサンプルレートと整数比になる高さ (ノート 60 とそのオクターブ) では、これが周期的に起きる。
+//!   エンジンを移植に切り替えると、その高さの hat の音の指紋は、このサンプルのぶんだけ変わる。
+//! - hat の音量は、ブロックごとに一致する ([`HAT_LEVEL_DB`] 以内)。
 //!
 //! 落ちたら: `synth::legacy` の定数や式が `lib.rs` とずれている。音を意図して変えたのなら、
 //! 変えたほうに合わせてもう一方も直す。
 
 #![cfg(test)]
 
-use aoto_core::{Command, Generation, Instrument, Launch, Project, Runtime, Session};
+use aoto_core::{
+    Bpm, Command, FrameRange, Generation, Instrument, Launch, Project, Runtime, SampleFrame,
+    SampleRate, Session,
+};
 use aoto_engine::synth::legacy::{LegacyHat, LegacyKick, LegacySaw, RELEASE_SECONDS};
 use aoto_engine::synth::noise::white;
 use aoto_engine::synth::{EventQueue, NoteKey, NoteOn, SynthEvent, Voice, VoicePool};
+use aoto_engine::timeline::{EventBuffer, EventKind, Playback, Timeline};
 use aoto_engine::Engine;
 
 const SR: u32 = 48_000;
@@ -28,9 +32,9 @@ const SR: u32 = 48_000;
 /// saw と kick の、1 サンプルあたりの差の上限。出力は 32-bit float (1 の近くで 6e-8 刻み) なので、
 /// その数倍までを同じとみなす。
 const TOLERANCE: f64 = 2e-6;
-/// hat で、矩形波の段差がフレームの境目すれすれに来て符号が変わってよいサンプルの割合。
-const HAT_OUTLIERS: f64 = 1e-4;
-/// hat のノートがフレームの境目に乗るときの、ブロック (2048 フレーム) ごとの RMS の差の上限 (dB)。
+/// hat で、矩形波の段差がフレームの境目ちょうどに来て符号が変わってよいサンプルの割合。
+const HAT_OUTLIERS: f64 = 2.5e-3;
+/// hat の、ブロック (2048 フレーム) ごとの RMS の差の上限 (dB)。
 const HAT_LEVEL_DB: f64 = 0.5;
 
 /// まだ ID のないノート (pitch、start、length、velocity)。ID はコマンドが振る。
@@ -90,42 +94,40 @@ fn stateless(project: &Project, frames: usize) -> Vec<f64> {
         .collect()
 }
 
-/// いまのエンジンと同じ時計 (拍を浮動小数で足し込む) で、ノートが鳴り始めるフレームを求める。
+/// エンジンと同じ時計 (`aoto_engine::timeline`) で、ノートが鳴り始めるフレームと長さを求める。
 fn note_ons(project: &Project, frames: usize) -> Vec<(u64, SynthEvent)> {
     let clip = project.tracks[0].clips[0].as_ref().expect("clip");
-    let sample_rate = f64::from(SR);
-    let beats_per_sample = project.tempo / 60.0 / sample_rate;
-    let seconds_per_beat = 60.0 / project.tempo;
-    let mut sounding = vec![false; clip.notes.len()];
+    let timeline = Timeline::new(
+        SampleRate::new(SR).expect("rate"),
+        Bpm::new(project.tempo).expect("tempo"),
+    );
+    let playback = Playback::looping(clip);
+    let mut buffer = EventBuffer::new();
     let mut events = Vec::new();
-    let mut beat = 0.0f64;
-    for frame in 0..frames {
-        let pos = beat.rem_euclid(clip.length_beats);
-        for (index, note) in clip.notes.iter().enumerate() {
-            let end = (note.start + note.length).min(clip.length_beats);
-            let inside = pos >= note.start && pos < end;
-            // ループで先頭に戻ると、鳴りっぱなしのノートも頭から鳴り直す。
-            let restarted = inside && sounding[index] && {
-                let previous = (beat - beats_per_sample).rem_euclid(clip.length_beats);
-                previous > pos
+    let mut start = SampleFrame::ZERO;
+    let end = SampleFrame::new(frames as u64);
+    while start < end {
+        let rest = FrameRange::new(start, end).expect("range");
+        start = buffer.fill(&timeline, &playback, rest).end();
+        for event in buffer.events() {
+            let EventKind::On { until } = event.kind else {
+                continue;
             };
-            if inside && (!sounding[index] || restarted) {
-                let key = NoteKey {
-                    channel: 0,
-                    id: u32::try_from(index).expect("index"),
-                };
-                let note = NoteOn {
-                    pitch: f64::from(note.pitch),
-                    velocity: f64::from(note.velocity) / 127.0,
-                    seed: index as u64,
-                    sub_frame: (pos - note.start) * seconds_per_beat * sample_rate,
-                    gate_seconds: Some((end - note.start) * seconds_per_beat),
-                };
-                events.push((frame as u64, SynthEvent::NoteOn { key, note }));
-            }
-            sounding[index] = inside;
+            let note = &clip.notes[event.note];
+            let key = NoteKey {
+                channel: 0,
+                id: u32::try_from(event.note).expect("index"),
+            };
+            let gate = until.frames_since(event.frame).expect("off after on");
+            let note = NoteOn {
+                pitch: f64::from(note.pitch),
+                velocity: f64::from(note.velocity) / 127.0,
+                seed: event.note as u64,
+                sub_frame: 0.0,
+                gate_seconds: Some(gate as f64 / f64::from(SR)),
+            };
+            events.push((event.frame.get(), SynthEvent::NoteOn { key, note }));
         }
-        beat += beats_per_sample;
     }
     events
 }
@@ -272,22 +274,24 @@ fn kick_matches_the_stateless_engine_sample_by_sample() {
 }
 
 #[test]
-fn hat_matches_the_stateless_engine_off_the_sample_grid() {
-    let d = difference(Instrument::Hat, false, || LegacyHat::new(f64::from(SR)));
-    println!(
-        "hat off grid: {} of {} samples differ by more than {TOLERANCE:e} (max {:e})",
-        d.over, d.frames, d.max
-    );
-    assert!(
-        (d.over as f64) <= d.frames as f64 * HAT_OUTLIERS,
-        "LegacyHat differs from Engine::render at {} of {} samples",
-        d.over,
-        d.frames
-    );
+fn hat_matches_the_stateless_engine_except_on_square_edges() {
+    for on_grid in [false, true] {
+        let d = difference(Instrument::Hat, on_grid, || LegacyHat::new(f64::from(SR)));
+        println!(
+            "hat on_grid={on_grid}: {} of {} samples differ by more than {TOLERANCE:e} (max {:e})",
+            d.over, d.frames, d.max
+        );
+        assert!(
+            (d.over as f64) <= d.frames as f64 * HAT_OUTLIERS,
+            "LegacyHat differs from Engine::render at {} of {} samples (on_grid={on_grid})",
+            d.over,
+            d.frames
+        );
+    }
 }
 
 #[test]
-fn hat_keeps_its_level_on_the_sample_grid() {
+fn hat_keeps_its_level() {
     let mut worst = 0.0f64;
     for_each_case(
         Instrument::Hat,
