@@ -830,6 +830,14 @@ impl Planner {
         }
     }
 
+    /// `clip` の索引。前の計画に同じものがあれば、使い回す。
+    ///
+    /// 使い回せるかは中身で決める ([`ClipPlan::is_plan_of`]): 全ノートの位置を tick にして比べるので、変わっていない
+    /// クリップでもノートの数に比例する仕事がある (64 × 4096 ノートで 0.4 ms。`docs/perf-baseline.md` の
+    /// `plan_scattered_gain_edit`)。また、テンポを動かして短い・長いの分かれ方が変わると ([`ClipPlan::fits`] が偽)、
+    /// 中身が同じでも作り直す (同 `plan_tempo_alternating`、26 ms)。
+    /// 比べずに済ますには、`Clip` に編集の印 (Undo の枝をまたいでも重ならないもの) が要り、作り直さずに済ますには、
+    /// 分かれ方ごとの索引を持つか、索引を時計に依らない形にする必要がある。どちらも #25 で扱う。
     fn clip(&self, clip: &Clip, frame_ticks: u64) -> Arc<ClipPlan> {
         self.clips
             .iter()
