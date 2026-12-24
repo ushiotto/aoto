@@ -1,0 +1,689 @@
+//! ID・selector・revision の性質。
+//!
+//! - ID はプロジェクトの中で一意で、Undo / Redo を挟んでも 2 度配られない。
+//! - ID は、ほかのものを足したり消したりしても同じものを指し続け、消えたあとはエラーになる (別のものを指さない)。
+//! - 同じものを指す番号と ID は、同じ結果になる。
+//! - 古い revision を前提にしたコマンドは断られ、何も変えない。
+//!
+//! ID の種類を取り違えるとコンパイルが通らないことは、`src/ids.rs` の先頭の `compile_fail` が確かめる。
+
+#![cfg(test)]
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use aoto_core::strategies::{any_command, edit};
+use aoto_core::{
+    ClipRef, Command, CommandError, NoteRef, Project, ProjectView, Ref, Revision, SceneRef,
+    Session, TrackRef,
+};
+use proptest::prelude::*;
+use proptest::strategy::ValueTree;
+use proptest::test_runner::TestRunner;
+use serde_json::{json, Value};
+
+/// ID を持つもの 1 つ。`own` は、それ自身の項目 (子と再生状態は入れない)。
+#[derive(Debug, Clone, PartialEq)]
+struct Entity {
+    kind: &'static str,
+    own: Value,
+    /// 親をたどるための ID (トラック、クリップ)。
+    track: Option<u64>,
+    clip: Option<u64>,
+}
+
+/// プロジェクトの中のすべての ID と、その持ち主。同じ ID が 2 度出てきたら失敗する。
+fn entities(project: &Project) -> BTreeMap<u64, Entity> {
+    let mut all = BTreeMap::new();
+    let mut add = |id: u64, entity: Entity| {
+        assert!(
+            all.insert(id, entity).is_none(),
+            "id {id} が 2 度使われています"
+        );
+    };
+    for scene in &project.scenes {
+        let own = json!({ "name": scene.name });
+        add(
+            scene.id.get(),
+            Entity {
+                kind: "scene",
+                own,
+                track: None,
+                clip: None,
+            },
+        );
+    }
+    for track in &project.tracks {
+        let mut own = serde_json::to_value(track).expect("track");
+        for child in ["id", "clips", "playing"] {
+            own.as_object_mut().expect("object").remove(child);
+        }
+        add(
+            track.id.get(),
+            Entity {
+                kind: "track",
+                own,
+                track: None,
+                clip: None,
+            },
+        );
+        for clip in track.clips.iter().flatten() {
+            let own = json!({ "name": clip.name, "length_beats": clip.length_beats });
+            add(
+                clip.id.get(),
+                Entity {
+                    kind: "clip",
+                    own,
+                    track: Some(track.id.get()),
+                    clip: None,
+                },
+            );
+            for note in &clip.notes {
+                let mut own = serde_json::to_value(note).expect("note");
+                own.as_object_mut().expect("object").remove("id");
+                add(
+                    note.id.get(),
+                    Entity {
+                        kind: "note",
+                        own,
+                        track: Some(track.id.get()),
+                        clip: Some(clip.id.get()),
+                    },
+                );
+            }
+        }
+    }
+    all
+}
+
+fn ids(project: &Project) -> BTreeSet<u64> {
+    entities(project).into_keys().collect()
+}
+
+/// JSON から作った selector つきのコマンド。
+fn command(json: Value) -> Command {
+    serde_json::from_value(json.clone()).unwrap_or_else(|e| panic!("{json}: {e}"))
+}
+
+fn by_id(id: u64) -> Value {
+    json!({ "id": id })
+}
+
+/// `strategy` から決まった乱数で `count` 個取り出す。
+fn samples<T>(strategy: impl Strategy<Value = T>, count: usize) -> Vec<T> {
+    let mut runner = TestRunner::deterministic();
+    (0..count)
+        .map(|_| strategy.new_tree(&mut runner).expect("generate").current())
+        .collect()
+}
+
+/// デモに、コマンドで作ったもの (デモの続きの ID を持つ) を足したセッション。
+fn busy_session() -> Session {
+    let mut s = Session::demo();
+    for c in [
+        json!({"type": "track_add", "name": "New"}),
+        json!({"type": "scene_add", "name": "Late"}),
+        json!({"type": "clip_set", "track": 7, "scene": 7, "name": "Fresh"}),
+        json!({"type": "note_add", "track": 7, "scene": 7, "pitch": 60, "start": 0.0, "length": 1.0}),
+        json!({"type": "note_add", "track": 7, "scene": 7, "pitch": 62, "start": 1.0, "length": 1.0}),
+        json!({"type": "note_add", "track": 7, "scene": 7, "pitch": 64, "start": 2.0, "length": 1.0}),
+    ] {
+        s.dispatch(&command(c)).expect("build");
+    }
+    s
+}
+
+/// 番号で指しているところを、いまの状態で同じものを指す ID に書き換える。書き換えた数も返す。
+/// `clip_ids` のときは、クリップのあるスロットを (シーンの ID ではなく) クリップの ID で指す。
+fn with_ids(original: &Command, project: &Project, clip_ids: bool) -> (Command, usize) {
+    let mut json = serde_json::to_value(original).expect("serialize");
+    let mut replaced = 0;
+    let number = |value: &Value| value.as_u64().and_then(|n| usize::try_from(n).ok());
+    let track = number(&json["track"])
+        .and_then(|n| n.checked_sub(1))
+        .and_then(|i| project.tracks.get(i));
+    let scene_index = number(&json["scene"])
+        .and_then(|n| n.checked_sub(1))
+        .filter(|i| *i < project.scenes.len());
+    let clip = track
+        .zip(scene_index)
+        .and_then(|(t, i)| t.clips.get(i)?.as_ref());
+    let addresses_a_slot = !matches!(
+        original,
+        Command::SceneLaunch { .. } | Command::ClipSet { .. }
+    );
+    let note = number(&json["note"])
+        .and_then(|n| n.checked_sub(1))
+        .and_then(|i| clip?.notes.get(i));
+    if let Some(note) = note {
+        json["note"] = by_id(note.id.get());
+        replaced += 1;
+    }
+    if let Some(index) = scene_index {
+        json["scene"] = match clip {
+            Some(clip) if clip_ids && addresses_a_slot => json!({ "clip": clip.id.get() }),
+            _ => by_id(project.scenes[index].id.get()),
+        };
+        replaced += 1;
+    }
+    if let Some(track) = track {
+        json["track"] = by_id(track.id.get());
+        replaced += 1;
+    }
+    (command(json), replaced)
+}
+
+proptest! {
+    #[test]
+    fn ids_are_unique_and_never_handed_out_twice(
+        cmds in prop::collection::vec(any_command(), 0..80)
+    ) {
+        let mut s = busy_session();
+        // これまでに見たすべての ID と、その種類。
+        let mut ever: BTreeMap<u64, &'static str> = BTreeMap::new();
+        let remember = |ever: &mut BTreeMap<u64, &'static str>, project: &Project| {
+            for (id, entity) in entities(project) {
+                let kind = *ever.entry(id).or_insert(entity.kind);
+                assert_eq!(kind, entity.kind, "id {id} が別の種類のものに使われました");
+            }
+        };
+        remember(&mut ever, s.project());
+        for c in &cmds {
+            let before = ids(s.project());
+            let newest = ever.keys().next_back().copied().unwrap_or(0);
+            if s.dispatch(c).is_err() {
+                continue;
+            }
+            let created: Vec<u64> = ids(s.project()).difference(&before).copied().collect();
+            if !matches!(c, Command::Undo | Command::Redo) {
+                // 編集で現れた ID は、Undo で消えたものも含め、これまでのどの ID よりも新しい。
+                for id in &created {
+                    prop_assert!(*id > newest, "{c:?}: id {id} は前に使われています (最新は {newest})");
+                }
+                prop_assert!(created.len() <= 1, "{c:?}: {created:?}");
+            }
+            remember(&mut ever, s.project());
+        }
+    }
+
+    #[test]
+    fn an_edit_never_moves_an_id_to_another_entity(
+        cmds in prop::collection::vec(edit(), 0..60)
+    ) {
+        let mut s = busy_session();
+        for c in &cmds {
+            let project = s.project().clone();
+            let before = entities(&project);
+            if s.dispatch(c).is_err() {
+                continue;
+            }
+            let after = entities(s.project());
+            // 残ったものは、同じ ID・同じ種類・同じ親のまま。中身が変わるのは、コマンドが指した 1 つまで。
+            let mut changed = 0;
+            for (id, was) in &before {
+                let Some(now) = after.get(id) else { continue };
+                prop_assert_eq!(
+                    (was.kind, was.track, was.clip),
+                    (now.kind, now.track, now.clip),
+                    "{:?}: id {}", c, id
+                );
+                changed += usize::from(was.own != now.own);
+            }
+            prop_assert!(changed <= 1, "{c:?} が {changed} 個の中身を変えました");
+
+            // 消すコマンドは、指したものとその中身だけを消す。
+            let gone: BTreeSet<u64> = before.keys().filter(|id| !after.contains_key(id)).copied().collect();
+            match c {
+                Command::TrackRemove { track } => {
+                    let target = match *track {
+                        Ref::Position(number) => project.tracks[number - 1].id.get(),
+                        Ref::Id { id } => id.get(),
+                    };
+                    let expected: BTreeSet<u64> = before
+                        .iter()
+                        .filter(|(id, entity)| **id == target || entity.track == Some(target))
+                        .map(|(id, _)| *id)
+                        .collect();
+                    prop_assert_eq!(gone, expected, "{:?}", c);
+                }
+                Command::NoteRemove { .. } => {
+                    prop_assert_eq!(gone.len(), 1, "{:?}", c);
+                    prop_assert!(gone.iter().all(|id| before[id].kind == "note"));
+                }
+                Command::ClipClear { .. } | Command::ClipSet { .. } => {
+                    // スロットのクリップ 1 つと、そのノート。
+                    let clips: Vec<u64> = gone.iter().filter(|id| before[id].kind == "clip").copied().collect();
+                    prop_assert!(clips.len() <= 1, "{:?}", c);
+                    prop_assert!(gone.iter().all(|id| clips.contains(id) || before[id].clip == clips.first().copied()));
+                }
+                Command::ClipSetLength { .. } | Command::NotesClear { .. } => {
+                    prop_assert!(gone.iter().all(|id| before[id].kind == "note"), "{:?}", c);
+                }
+                _ => prop_assert!(gone.is_empty(), "{c:?} が {gone:?} を消しました"),
+            }
+        }
+    }
+
+    #[test]
+    fn an_id_denotes_its_entity_until_that_is_removed_and_then_fails(
+        setup in prop::collection::vec(edit(), 0..20),
+        pick in any::<prop::sample::Index>(),
+        cmds in prop::collection::vec(edit(), 0..40),
+    ) {
+        let mut s = busy_session();
+        for c in &setup {
+            let _ = s.dispatch(c);
+        }
+        // シーンは消せないので、消えうるもの (トラック・クリップ・ノート) から選ぶ。
+        let candidates: Vec<(u64, Entity)> = entities(s.project())
+            .into_iter()
+            .filter(|(_, entity)| entity.kind != "scene")
+            .collect();
+        let (target, picked) = pick.get(&candidates).clone();
+        let probe = |project: &Project| {
+            // その ID のものだけを変える、ID で指したコマンド。
+            let now = entities(project).remove(&target);
+            command(match picked.kind {
+                "track" => json!({"type": "track_rename", "track": by_id(target), "name": "probe!"}),
+                "clip" => {
+                    let beats = now.map_or(4.0, |e| e.own["length_beats"].as_f64().expect("beats"));
+                    json!({
+                        "type": "clip_set_length",
+                        "track": by_id(picked.track.expect("track")),
+                        "scene": {"clip": target},
+                        "beats": if beats == 8.0 { 4.0 } else { 8.0 },
+                    })
+                }
+                _ => {
+                    let velocity = now.map_or(1, |e| e.own["velocity"].as_u64().expect("velocity"));
+                    json!({
+                        "type": "note_set_velocity",
+                        "track": by_id(picked.track.expect("track")),
+                        "scene": {"clip": picked.clip.expect("clip")},
+                        "note": by_id(target),
+                        "velocity": velocity % 127 + 1,
+                    })
+                }
+            })
+        };
+        for c in std::iter::once(None).chain(cmds.iter().map(Some)) {
+            if let Some(c) = c {
+                let _ = s.dispatch(c);
+            }
+            let before = entities(s.project());
+            let mut probed = s.clone();
+            let result = probed.dispatch(&probe(s.project()));
+            if before.contains_key(&target) {
+                prop_assert_eq!(&result, &Ok(()), "id {} はまだあるのに指せません", target);
+                let after = entities(probed.project());
+                for (id, was) in &before {
+                    let Some(now) = after.get(id) else { continue };
+                    prop_assert_eq!(
+                        was.own != now.own,
+                        *id == target,
+                        "id {} を指したコマンドが id {} を変えました (または何も変えませんでした)", target, id
+                    );
+                }
+            } else {
+                // 消えたあとは、いつまでもエラー。別のものを指すことはない。
+                prop_assert!(
+                    matches!(
+                        result,
+                        Err(CommandError::NoSuchTrack(_)
+                            | CommandError::NoSuchClip { .. }
+                            | CommandError::NoSuchNote(_))
+                    ),
+                    "消えた id {} を指したコマンドの結果: {:?}", target, result
+                );
+                prop_assert_eq!(&probed, &s);
+            }
+        }
+    }
+
+    #[test]
+    fn a_position_and_an_id_that_denote_the_same_entity_do_the_same(
+        setup in prop::collection::vec(any_command(), 0..30),
+        c in edit(),
+        clip_ids in any::<bool>(),
+    ) {
+        let mut s = busy_session();
+        for c in &setup {
+            let _ = s.dispatch(c);
+        }
+        let (same, _) = with_ids(&c, s.project(), clip_ids);
+        let (mut by_position, mut by_id) = (s.clone(), s.clone());
+        let (first, second) = (by_position.dispatch(&c), by_id.dispatch(&same));
+        prop_assert_eq!(first.is_ok(), second.is_ok(), "{:?} / {:?}: {:?} / {:?}", c, same, first, second);
+        prop_assert_eq!(by_position, by_id, "{:?} / {:?}", c, same);
+    }
+
+    #[test]
+    fn the_revision_counts_successes_and_a_stale_expectation_changes_nothing(
+        cmds in prop::collection::vec((any_command(), 1u64..4, any::<bool>()), 0..60)
+    ) {
+        let mut s = busy_session();
+        for (c, off_by, older) in &cmds {
+            let before = s.clone();
+            let current = s.revision();
+            let stale = if *older {
+                current.get().saturating_sub(*off_by)
+            } else {
+                current.get() + off_by
+            };
+            if stale != current.get() {
+                let stale = Revision::from(stale);
+                prop_assert_eq!(
+                    s.dispatch_expecting(c, Some(stale)),
+                    Err(CommandError::StaleRevision { expected: stale, actual: current })
+                );
+                prop_assert_eq!(&s, &before);
+            }
+
+            // いまの revision を前提にすれば、前提なしと同じ結果。
+            let mut expecting = s.clone();
+            let expected = expecting.dispatch_expecting(c, Some(current));
+            let result = s.dispatch(c);
+            prop_assert_eq!(&expected, &result);
+            prop_assert_eq!(&expecting, &s);
+
+            // 成功すれば 1 増え (Undo / Redo でも戻らない)、失敗すれば変わらない。
+            let grown = u64::from(result.is_ok());
+            prop_assert_eq!(s.revision().get(), current.get() + grown);
+        }
+    }
+}
+
+#[test]
+fn the_id_translation_used_by_the_equivalence_test_covers_every_selector() {
+    let s = busy_session();
+    let mut kinds = BTreeSet::new();
+    for c in samples(edit(), 3000) {
+        for clip_ids in [false, true] {
+            let (same, replaced) = with_ids(&c, s.project(), clip_ids);
+            if replaced == 0 {
+                continue;
+            }
+            assert_ne!(same, c);
+            let json = serde_json::to_value(&same).expect("serialize");
+            for field in ["track", "scene", "note"] {
+                for key in ["id", "clip"] {
+                    if json[field].get(key).is_some() {
+                        kinds.insert((json["type"].as_str().expect("type").to_owned(), field, key));
+                    }
+                }
+            }
+        }
+    }
+    // 22 個のコマンドが track を、11 個が scene を、4 個が note を取る。クリップの ID で指せるのは 9 個。
+    let count = |field: &str, key: &str| {
+        kinds
+            .iter()
+            .filter(|(_, f, k)| *f == field && *k == key)
+            .count()
+    };
+    assert_eq!(
+        (
+            count("track", "id"),
+            count("scene", "id"),
+            count("scene", "clip"),
+            count("note", "id")
+        ),
+        (22, 11, 9, 4),
+        "{kinds:?}"
+    );
+}
+
+/// 監査 (#15) の「競合で別 note を編集」: 番号を持ったまま、先に別のノートが消されると、別のノートを動かしていた。
+#[test]
+fn a_note_held_by_id_survives_the_removal_of_an_earlier_note() {
+    let mut s = Session::demo();
+    // Bass / Drop (2, 3) のノートは、0.5 拍ごとに 8 個。
+    let clip = s.project().tracks[1].clips[2].clone().expect("clip");
+    let held = clip.notes[2].id;
+    let (track, scene): (TrackRef, ClipRef) = (s.project().tracks[1].id.into(), clip.id.into());
+
+    // ほかの誰か (CLI) が、先頭のノートを番号で消す。
+    s.dispatch(&Command::NoteRemove {
+        track: 2.into(),
+        scene: 3.into(),
+        note: 1.into(),
+    })
+    .expect("remove the first note");
+    s.dispatch(&Command::NoteMove {
+        track,
+        scene,
+        note: held.into(),
+        pitch: 72,
+        start: 3.75,
+    })
+    .expect("move the held note");
+    let notes = &s.project().tracks[1].clips[2].as_ref().expect("clip").notes;
+    let moved: Vec<_> = notes.iter().filter(|n| n.pitch == 72).collect();
+    assert_eq!(moved.len(), 1);
+    assert_eq!((moved[0].id, moved[0].start), (held, 3.75));
+    // 持っていた番号 (3) は、いまは隣のノートを指している。
+    assert_eq!(notes[1].id, held);
+    assert_ne!(notes[2].id, held);
+
+    // そのノート自体が消されたあとは、エラーになり、何も変わらない。
+    s.dispatch(&Command::NoteRemove {
+        track,
+        scene,
+        note: held.into(),
+    })
+    .expect("remove the held note");
+    let before = s.clone();
+    let gone = Command::NoteSetVelocity {
+        track,
+        scene,
+        note: held.into(),
+        velocity: 1,
+    };
+    assert_eq!(
+        s.dispatch(&gone),
+        Err(CommandError::NoSuchNote(NoteRef::from(held)))
+    );
+    assert_eq!(s, before);
+}
+
+#[test]
+fn a_removed_track_keeps_its_id_through_undo_and_never_lends_it_out() {
+    let mut s = Session::demo();
+    let (kick, bass) = (s.project().tracks[0].id, s.project().tracks[1].id);
+    let rename = |track: TrackRef| Command::TrackRename {
+        track,
+        name: "X".to_owned(),
+    };
+    s.dispatch(&Command::TrackRemove { track: 1.into() })
+        .expect("remove Kick");
+    // 番号 1 は Bass になったが、Kick の ID は Bass を指さない。
+    assert_eq!(
+        s.dispatch(&rename(kick.into())),
+        Err(CommandError::NoSuchTrack(kick.into()))
+    );
+    s.dispatch(&rename(bass.into())).expect("rename Bass");
+    assert_eq!(s.project().tracks[0].name, "X");
+
+    s.dispatch(&Command::TrackAdd {
+        name: "New".to_owned(),
+    })
+    .expect("add");
+    let new = s.project().tracks.last().expect("track").id;
+    assert!(new > kick && new > bass);
+
+    // Undo で戻ってきた Kick は、前と同じ ID。そのあとに作るものは、取り消した New の ID を使わない。
+    for _ in 0..3 {
+        s.dispatch(&Command::Undo).expect("undo");
+    }
+    assert_eq!(s.project().tracks[0].id, kick);
+    s.dispatch(&Command::TrackAdd {
+        name: "Newer".to_owned(),
+    })
+    .expect("add");
+    assert!(s.project().tracks.last().expect("track").id > new);
+}
+
+#[test]
+fn a_replaced_clip_gets_a_new_id_and_the_old_one_stops_resolving() {
+    let mut s = Session::demo();
+    let track: TrackRef = s.project().tracks[0].id.into();
+    let old = s.project().tracks[0].clips[0].as_ref().expect("clip").id;
+    s.dispatch(&Command::ClipSet {
+        track,
+        scene: 1.into(),
+        name: "Other".to_owned(),
+    })
+    .expect("replace");
+    let new = s.project().tracks[0].clips[0].as_ref().expect("clip").id;
+    assert!(new > old);
+    let clear = |clip: ClipRef| Command::NotesClear { track, scene: clip };
+    assert_eq!(
+        s.dispatch(&clear(old.into())),
+        Err(CommandError::NoSuchClip {
+            track,
+            clip: old.into()
+        })
+    );
+    s.dispatch(&clear(new.into())).expect("the new clip");
+    // シーンで指せば、いつでも「その行にいまあるクリップ」。
+    s.dispatch(&clear(1.into())).expect("by scene number");
+    s.dispatch(&clear(s.project().scenes[0].id.into()))
+        .expect("by scene id");
+    // 別のトラックのクリップは、ID が合っていても指せない。
+    let elsewhere: TrackRef = 2.into();
+    assert!(matches!(
+        s.dispatch(&Command::NotesClear {
+            track: elsewhere,
+            scene: new.into()
+        }),
+        Err(CommandError::NoSuchClip { .. })
+    ));
+}
+
+#[test]
+fn selectors_have_one_json_form_and_one_cli_form_each() {
+    let project = Project::demo();
+    let (track, scene) = (project.tracks[0].id, project.scenes[0].id);
+    let clip = project.tracks[0].clips[0].as_ref().expect("clip").id;
+    assert_eq!((scene.get(), track.get(), clip.get()), (1, 7, 8));
+
+    // JSON: 番号は数、ID は {"id": n}、クリップの ID は {"clip": n}。
+    let by_number = Command::ClipLaunch {
+        track: 1.into(),
+        scene: 1.into(),
+    };
+    let by_id = Command::ClipLaunch {
+        track: track.into(),
+        scene: scene.into(),
+    };
+    let by_clip = Command::ClipLaunch {
+        track: track.into(),
+        scene: clip.into(),
+    };
+    for (command, json) in [
+        (
+            &by_number,
+            json!({"type": "clip_launch", "track": 1, "scene": 1}),
+        ),
+        (
+            &by_id,
+            json!({"type": "clip_launch", "track": {"id": 7}, "scene": {"id": 1}}),
+        ),
+        (
+            &by_clip,
+            json!({"type": "clip_launch", "track": {"id": 7}, "scene": {"clip": 8}}),
+        ),
+    ] {
+        assert_eq!(serde_json::to_value(command).expect("serialize"), json);
+        assert_eq!(
+            &serde_json::from_value::<Command>(json).expect("parse"),
+            command
+        );
+    }
+    for bad in [
+        json!({"id": 7, "clip": 8}),
+        json!({"id": 7, "position": 1}),
+        json!({"position": 1}),
+        json!({"id": "7"}),
+        json!({"id": -1}),
+        json!("id:7"),
+        json!(-1),
+        json!(1.5),
+        json!(null),
+        json!([1]),
+    ] {
+        let error = serde_json::from_value::<ClipRef>(bad.clone())
+            .expect_err("accepted")
+            .to_string();
+        assert!(error.contains("1-based scene number"), "{bad}: {error}");
+        assert!(
+            serde_json::from_value::<TrackRef>(bad.clone()).is_err(),
+            "{bad}"
+        );
+    }
+    // シーンそのものを指すところ (scene-launch、clip-set) に、クリップの ID は書けない。
+    assert!(serde_json::from_value::<SceneRef>(json!({"clip": 8})).is_err());
+
+    // CLI: 3、id:17、clip:17。表示も同じ形。
+    for (text, selector) in [
+        ("3", ClipRef::from(3)),
+        ("id:1", scene.into()),
+        ("clip:8", clip.into()),
+    ] {
+        assert_eq!(text.parse::<ClipRef>().expect("parse"), selector);
+        assert_eq!(selector.to_string(), text);
+    }
+    assert_eq!("id:7".parse::<TrackRef>().expect("parse"), track.into());
+    assert_eq!("12".parse::<NoteRef>().expect("parse"), Ref::Position(12));
+    for bad in [
+        "", "-1", "1.5", "id:", "id:x", "ID:1", "clip:", "track:1", "one",
+    ] {
+        let error = bad.parse::<ClipRef>().expect_err(bad).to_string();
+        assert!(error.contains("id:<n>") && error.contains(bad), "{error}");
+        assert!(bad.parse::<TrackRef>().is_err(), "{bad}");
+    }
+    assert!("clip:8".parse::<SceneRef>().is_err());
+}
+
+#[test]
+fn the_view_carries_the_revision_next_to_the_project() {
+    let mut s = Session::demo();
+    assert_eq!(s.revision(), Revision::default());
+    s.dispatch(&Command::TempoSet { bpm: 140.0 })
+        .expect("tempo");
+    s.dispatch(&Command::Undo).expect("undo");
+    // 中身はデモに戻ったが、revision は戻らない。
+    assert_eq!(s.project(), &Project::demo());
+    let view = s.view();
+    assert_eq!((view.revision.get(), &view.project), (2, s.project()));
+    let json = serde_json::to_value(&view).expect("serialize");
+    assert_eq!(json["revision"], 2);
+    assert_eq!(json["tempo"], 174.0);
+    assert_eq!(json["tracks"][0]["id"], 7);
+    assert_eq!(json["tracks"][0]["clips"][0]["notes"][0]["id"], 9);
+    assert_eq!(
+        serde_json::from_value::<ProjectView>(json).expect("parse"),
+        view
+    );
+}
+
+#[test]
+fn a_new_session_hands_out_ids_after_the_ones_it_starts_with() {
+    let last = entities(&Project::demo())
+        .into_keys()
+        .next_back()
+        .expect("ids");
+    let mut s = Session::demo();
+    s.dispatch(&Command::TrackAdd {
+        name: "New".to_owned(),
+    })
+    .expect("add");
+    assert_eq!(s.project().tracks.last().expect("track").id.get(), last + 1);
+
+    let mut empty = Session::default();
+    empty
+        .dispatch(&Command::SceneAdd {
+            name: "A".to_owned(),
+        })
+        .expect("add");
+    assert_eq!(empty.project().scenes[0].id.get(), 1);
+}

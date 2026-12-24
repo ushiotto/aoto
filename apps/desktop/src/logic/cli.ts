@@ -38,21 +38,34 @@ const POSITIONALS: { readonly [T in Command["type"]]: readonly Fields<T>[] } = {
 };
 
 /** シェルが 1 語として読む形にする。 */
-const quote = (word: string) => (/^[\w.+\-/]+$/u.test(word) ? word : `'${word.replaceAll("'", "'\\''")}'`);
+const quote = (word: string) => (/^[\w.+\-/:]+$/u.test(word) ? word : `'${word.replaceAll("'", "'\\''")}'`);
 
-/** 起動中のアプリに対して実行する CLI の行。`-` で始まる引数がオプションと読まれないよう、その前に `--` を置く。 */
-function liveLine(subcommand: string, words: readonly string[]): string {
+/**
+ * 起動中のアプリに対して実行する CLI の行。`-` で始まる引数がオプションと読まれないよう、その前に `--` を置く。
+ * `options` (`--expected-revision 12` など) はサブコマンドの前に置く。
+ */
+function liveLine(subcommand: string, words: readonly string[], options: readonly string[] = []): string {
   const separator = words.some((word) => word.startsWith("-")) ? ["--"] : [];
-  return ["aoto", "--live", subcommand, ...separator, ...words.map((word) => quote(word))].join(" ");
+  return ["aoto", "--live", ...options, subcommand, ...separator, ...words.map((word) => quote(word))].join(" ");
+}
+
+/** 引数 1 つを CLI の書き方にする。対象を ID で指す `{ id }` / `{ clip }` は `id:17` / `clip:17`、ほかはそのまま。 */
+function argument(value: unknown): string {
+  if (typeof value === "object" && value !== null) {
+    if ("id" in value) return `id:${String(value.id)}`;
+    if ("clip" in value) return `clip:${String(value.clip)}`;
+  }
+  return String(value);
 }
 
 /** GUI の操作を、起動中のアプリに対してそのまま再現する CLI の行を返す (画面下部に表示する)。 */
-export function toCli(command: Command): string {
+export function toCli(command: Command, expectedRevision?: number): string {
   const fields: Record<string, unknown> = command;
   const order: readonly string[] = POSITIONALS[command.type];
   return liveLine(
     command.type.replaceAll("_", "-"),
-    order.map((field) => String(fields[field])),
+    order.map((field) => argument(fields[field])),
+    expectedRevision === undefined ? [] : ["--expected-revision", String(expectedRevision)],
   );
 }
 
@@ -60,7 +73,7 @@ export function toCli(command: Command): string {
 export function requestToCli(request: Request): string {
   switch (request.op) {
     case "dispatch":
-      return toCli(request.command);
+      return toCli(request.command, request.expected_revision);
     case "show":
     case "new":
       return liveLine(request.op, []);
