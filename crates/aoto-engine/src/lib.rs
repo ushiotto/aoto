@@ -3,6 +3,8 @@
 //!
 //! 内部は 32-bit float で、0 dBFS を超えても止めない。リミッターは入れていない。
 
+pub mod dsp;
+
 use aoto_core::{Clip, Distortion, Filter, Instrument, Note, Project, Track, MAX_TRACKS};
 use serde::Serialize;
 
