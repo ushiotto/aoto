@@ -54,7 +54,7 @@ fn open(path: &Path) -> Result<Document, String> {
     }
 }
 
-/// Undo 履歴 3 つ、Redo 履歴 1 つを持つ正しいファイルの中身。
+/// Undo 履歴 3 つ、Redo 履歴 1 つを持つ正しいファイルの中身 (いまの版の封筒)。
 /// トラック 2 / シーン 3 (Bass / Drop) はノート 8 個のクリップで、再生中。
 fn valid_file() -> Value {
     let mut session = Session::new(Project::demo());
@@ -67,13 +67,14 @@ fn valid_file() -> Value {
     ] {
         session.dispatch(&command).expect("command");
     }
-    serde_json::to_value(&session).expect("serialize")
+    let text = aoto_file::format::encode(&session).expect("encode");
+    serde_json::from_str(&text).expect("json")
 }
 
-/// `pointer` の場所を `value` に置き換えたファイルの中身。
+/// ペイロードの `pointer` の場所を `value` に置き換えたファイルの中身。
 fn with(pointer: &str, value: Value) -> Value {
     let mut file = valid_file();
-    *file.pointer_mut(pointer).expect("pointer") = value;
+    *file["payload"].pointer_mut(pointer).expect("pointer") = value;
     file
 }
 
@@ -300,8 +301,8 @@ fn every_value_a_command_would_refuse_is_refused_with_its_location() {
 #[test]
 fn too_many_tracks_or_notes_are_refused() {
     let mut file = valid_file();
-    let track = file["project"]["tracks"][0].clone();
-    file["project"]["tracks"] = Value::Array(vec![track; MAX_TRACKS + 1]);
+    let track = file["payload"]["project"]["tracks"][0].clone();
+    file["payload"]["project"]["tracks"] = Value::Array(vec![track; MAX_TRACKS + 1]);
     assert_refused(
         "tracks",
         &file,
@@ -309,7 +310,7 @@ fn too_many_tracks_or_notes_are_refused() {
     );
 
     let mut file = valid_file();
-    let notes = &mut file["project"]["tracks"][1]["clips"][2]["notes"];
+    let notes = &mut file["payload"]["project"]["tracks"][1]["clips"][2]["notes"];
     *notes = Value::Array(vec![notes[0].clone(); MAX_NOTES_PER_CLIP + 1]);
     assert_refused(
         "notes",
@@ -322,10 +323,10 @@ fn too_many_tracks_or_notes_are_refused() {
 fn a_history_deeper_than_commands_can_make_is_refused() {
     let mut file = valid_file();
     let snapshot = json!({"tempo": 120.0, "scenes": [], "tracks": []});
-    file["undo"] = Value::Array(vec![snapshot.clone(); MAX_HISTORY]);
-    file["redo"] = json!([]);
+    file["payload"]["undo"] = Value::Array(vec![snapshot.clone(); MAX_HISTORY]);
+    file["payload"]["redo"] = json!([]);
     open_text("history-full", &file.to_string()).expect("a full history is fine");
-    file["redo"] = json!([snapshot]);
+    file["payload"]["redo"] = json!([snapshot]);
     assert_refused(
         "history",
         &file,
@@ -639,9 +640,14 @@ proptest! {
 
     #[test]
     fn mutated_files_are_refused_or_safe_to_play(
-        mutations in prop::collection::vec((any::<prop::sample::Index>(), mutation()), 1..4)
+        mutations in prop::collection::vec((any::<prop::sample::Index>(), mutation()), 1..4),
+        legacy in any::<bool>(),
     ) {
         let mut file = valid_file();
+        if legacy {
+            // 封筒ができる前の形 (裸の Session)。
+            file = file["payload"].take();
+        }
         for (at, mutation) in &mutations {
             mutate(&mut file, *at, mutation);
         }

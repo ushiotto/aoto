@@ -49,11 +49,16 @@ CI (`.github/workflows/ci.yml`) は同じスクリプトをジョブごとに呼
 | lint の例外には理由を書く | `allow_attributes` と `allow_attributes_without_reason` (`#[expect(..., reason = "...")]` だけが通る) | 2 |
 | `aoto-core` と `aoto-engine` は I/O・スレッド・ロック・時計・環境変数に触れない | 各クレートの `clippy.toml` | 2 |
 | クレートの層 (何が何に依存してよいか) | `aoto-harness/tests/layering.rs` | 3 |
+| 下の層のテストが上の層を使わない (クレートをまたぐテストは `aoto-harness`) | `layering.rs` の `tests_do_not_reach_up_the_layers` | 3 |
+| コマンドで作れる状態は、保存して開き直せて、鳴らせる | `aoto-harness/tests/commands_to_file.rs` | 3 |
 | どのクレートもワークスペースの lint を使う | `layering.rs` の `every_crate_inherits_the_workspace_lints` | 3 |
 | `Command` の variant はすべて性質テストの対象 | `aoto-core/tests/properties.rs` の `edit_generates_every_command` | 3 |
 | 失敗したコマンドは状態を一切変えない | 同 `state_stays_consistent_and_failures_change_nothing` | 3 |
 | Undo で前の状態に戻る / JSON を往復できる | 同 `undo_restores_every_previous_state` / `commands_and_sessions_survive_json` | 3 |
 | 番号は 1 始まり | 同 `numbers_are_one_based_so_zero_is_never_valid` / `number_one_is_the_first_and_the_count_is_the_last` | 3 |
+| ファイルの形を変えたら版を上げる (手順と見本を足す)。古いファイルは開け続ける | `aoto-file/tests/format.rs` (見本が読めなくなる / `every_version_has_a_fixture`) | 3 |
+| 手順は版 0 から抜けなく並ぶ | `aoto-file/src/migrations/mod.rs` の `the_chain_has_no_gap` | 3 |
+| 新しい版のファイルを開かない。知らない項目を読み飛ばさない | `aoto-file/tests/format.rs` | 3 |
 | `Engine::render` はメモリ確保をしない | `aoto-engine/tests/realtime.rs` | 3 |
 | フレームと拍を混ぜて計算しない | `SampleFrame` / `Beats` は別の型で、単位をまたぐ演算子がない (`aoto-core/src/time.rs`) | 1 |
 | 範囲の外のテンポ・サンプルレート・拍子、順序の乱れたテンポ変更は作れない (JSON からも) | `Bpm::new` などが `Result` を返し、中身は非公開。`aoto-core/tests/time.rs` の `json_cannot_smuggle_in_invalid_values` | 1 |
@@ -85,13 +90,15 @@ CI (`.github/workflows/ci.yml`) は同じスクリプトをジョブごとに呼
 
 例: トラックのパンを設定する `TrackSetPan`。
 
-1. **状態** — `crates/aoto-core/src/project.rs` の `Track` に項目を足す。
-   古いプロジェクトファイルにはない項目なので `#[serde(default)]` を付け、`Track::new` にも既定値を書く。
+1. **状態** — `crates/aoto-core/src/project.rs` の `Track` に項目を足し、`Track::new` に既定値を書く。
+   保存したファイルの形が変わるので、ファイルの版を上げる: `crates/aoto-file/src/migrations/` に、
+   古いファイルへその項目を既定値で書き込む手順を足し、新しい版の見本を `crates/aoto-file/tests/fixtures/` に足す
+   (やり方は `migrations/mod.rs` の先頭。足さないと、いまの版の見本が「項目が足りない」で読めなくなり、テストが落ちる)。
 2. **Command** — `crates/aoto-core/src/command.rs` の `Command` に variant を足す。
    上に書いた `///` が CLI のヘルプになる。番号は 1 始まり。
 3. **適用** — `Project::apply` に腕を足す (足さないとコンパイルが通らない)。
    値の範囲を検査し、だめなら `CommandError` を返す。失敗するなら、何も変える前に返す。
-4. **性質テスト** — `crates/aoto-core/tests/properties.rs` の `edit()` に、通る値と通らない値の両方を作る行を足す
+4. **性質テスト** — `crates/aoto-core/src/strategies.rs` の `edit()` に、通る値と通らない値の両方を作る行を足す
    (足さないと `edit_generates_every_command` が落ちる)。不変条件があれば `assert_consistent` に足す。
 5. **音** — 音に関わるなら `crates/aoto-engine/src/lib.rs` で使う。`render` の中で確保・ロック・I/O をしない。
    効果を確かめるテストを `crates/aoto-engine/tests/render.rs` に、指紋を取るプロジェクトを
