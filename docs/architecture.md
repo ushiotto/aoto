@@ -43,7 +43,8 @@ aoto-desktop (Tauri、cpal)     aoto-cli (clap)      一番上: 下の 4 つす�
 この表は 2 か所で検査される。
 
 - **どのクレートに依存してよいか**: `crates/aoto-harness/tests/layering.rs` の `ALLOWED`。
-  表にない依存を足すとテストが落ちる。
+  表にない依存を足すとテストが落ちる。テスト用の依存 (dev-dependencies) も、上の層を指すと落ちる。
+  複数のクレートをまたぐテストは `aoto-harness` に置く。
 - **下の 2 層が I/O などに触れないこと**: `crates/aoto-core/clippy.toml` と `crates/aoto-engine/clippy.toml` の
   `disallowed-methods` / `disallowed-types`。`std::fs`、`std::thread::spawn`、`std::sync::Mutex` などを使うと clippy が落ちる。
 
@@ -78,11 +79,32 @@ aoto-desktop (Tauri、cpal)     aoto-cli (clap)      一番上: 下の 4 つす�
 
 ## プロジェクトファイル
 
-`.aoto` は `Session` (プロジェクト + Undo/Redo 履歴) の JSON。履歴ごと保存するので、開き直しても Undo できる。
-古いファイルにない項目は既定値で補う (`#[serde(default)]`)。
-読み込みは `Command` を通らないので、開くときに、いまのプロジェクトと履歴のすべてを検査する (`aoto-file/src/validation.rs`)。
-コマンドでは作れない中身 (範囲外の値、シーン数と合わないスロット、長すぎる履歴、大きすぎるファイル) は、場所つきのエラーで断る。
-値の範囲は `aoto-core` の `check_*` が唯一の定義で、コマンドと `Project::validate` の両方がそれを呼ぶ。保存は隣に書いてから置き換えるので、途中で失敗しても元のファイルは残る。
+`.aoto` は、版つきの封筒に入った `Session` (プロジェクト + Undo/Redo 履歴) の JSON。履歴ごと保存するので、開き直しても Undo できる。
+
+```json
+{"format":"aoto-project","version":1,"payload":{"project":{…},"undo":[…],"redo":[…]}}
+```
+
+CLI のファイルモードもアプリも、読むときは `aoto_file::load`、書くときは `aoto_file::save` だけを通る。
+
+読み込みは次の順に進み、どこで断っても、開いているプロジェクトもファイルも変わらない。
+
+1. **封筒を開く** (`aoto-file/src/format.rs`) — `format` のない JSON は、封筒ができる前の裸の `Session` (版 0) として読む。
+   いまの aoto より新しい版は、ここで断る。読める部分だけで開くと、保存したときに新しい版の中身を壊すため。
+2. **いまの版まで上げる** (`aoto-file/src/migrations/`) — 版 N を版 N+1 にする手順を順に通す。
+   手順は型のない JSON を書き換えるので、古い版の形を Rust の型として残さなくてよい。
+3. **型つきで読む** — いまの版が知らない項目、足りない項目、2 度書かれた項目があれば断る。
+   知らない項目を読み飛ばすと、次の保存で黙って消えるため。足りない項目を既定値で補うのは、古い版からの手順だけ。
+4. **値を検査する** (`aoto-file/src/validation.rs`) — 読み込みは `Command` を通らないので、いまのプロジェクトと履歴のすべてを検査する。
+   コマンドでは作れない中身 (範囲外の値、シーン数と合わないスロット、長すぎる履歴、大きすぎるファイル) は、場所つきのエラーで断る。
+   値の範囲は `aoto-core` の `check_*` が唯一の定義で、コマンドと `Project::validate` の両方がそれを呼ぶ。
+
+保存はいつもいまの版で書く。隣に書いてから置き換えるので、途中で失敗しても元のファイルは残る。
+
+ファイルの形を変える (項目を足す・消す・意味を変える) ときは版を上げる: 手順を 1 つと、新しい版で保存した見本を 1 つ足す
+(`aoto-file/src/migrations/mod.rs`、`aoto-file/tests/fixtures/README.md`)。
+見本はそれぞれの版の aoto が実際に保存したファイルで、すべての見本が「読める・上げた結果がいつも同じ・検査を通る・保存し直しても同じ」ことを
+`aoto-file/tests/format.rs` が確かめる。版を上げずに `Project` の項目を変えると、いまの版の見本が読めなくなって落ちる。
 
 ## 起動中のアプリと CLI
 

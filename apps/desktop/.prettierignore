@@ -1,0 +1,5 @@
+# Rust から生成される型 (scripts/gen-types.sh)。手でも整形ツールでも書き換えない。
+src/bindings/
+src-tauri/
+dist/
+package-lock.json

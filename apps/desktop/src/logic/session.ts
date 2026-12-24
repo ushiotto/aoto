@@ -1,0 +1,126 @@
+// 画面全体の状態と、その移り変わり。React にも Tauri にも依存しない。
+import type { ExternalRequest, FileRequest, View } from "../api";
+import type { Command, Track } from "../types";
+import { requestToCli } from "./cli";
+
+/** クリップの位置 (番号は 1 始まり)。 */
+export interface ClipAt {
+  track: number;
+  scene: number;
+}
+
+/** 画面下部に出す、最後に実行した操作。 */
+export interface LastRun {
+  line: string;
+  /** CLI など画面の外から実行された */
+  external?: boolean;
+  error?: string;
+}
+
+export interface SessionState {
+  view: View | null;
+  last: LastRun;
+  /** ピアノロールで開いているクリップ。画面だけの状態。 */
+  selected: ClipAt | null;
+}
+
+export const INITIAL_SESSION: SessionState = { view: null, last: { line: "aoto show" }, selected: null };
+
+export type SessionEvent =
+  | { kind: "loaded"; view: View }
+  | { kind: "ran"; line: string; view: View }
+  | { kind: "failed"; line: string; error: string }
+  | { kind: "external"; view: View; request: ExternalRequest }
+  | { kind: "file_done"; view: View; request: FileRequest }
+  | { kind: "selected"; at: ClipAt };
+
+/** 別のプロジェクトに替わる操作か。替わったら、開いていたクリップは閉じる。 */
+const replacesProject = (request: ExternalRequest) => request.op === "new" || request.op === "open";
+
+export function sessionReducer(state: SessionState, event: SessionEvent): SessionState {
+  switch (event.kind) {
+    case "loaded":
+      return { ...state, view: event.view };
+    case "ran":
+      return { ...state, view: event.view, last: { line: event.line } };
+    case "failed":
+      return { ...state, last: { line: event.line, error: event.error } };
+    case "external":
+      return {
+        view: event.view,
+        last: { line: requestToCli(event.request), external: true },
+        selected: replacesProject(event.request) ? null : state.selected,
+      };
+    case "file_done":
+      return {
+        view: event.view,
+        last: { line: requestToCli(event.request) },
+        selected: event.request.op === "save" ? state.selected : null,
+      };
+    case "selected":
+      return { ...state, selected: event.at };
+    default:
+      return event satisfies never;
+  }
+}
+
+/** 画面下部の右端に出す結果。 */
+export function statusText(last: LastRun): string {
+  return last.error ?? (last.external === true ? "ok · CLI から" : "ok");
+}
+
+/**
+ * クリップのスロットをクリックしたときの操作。
+ * クリップがあれば再生して開く。空なら再生中のトラックを止め、止まっていれば新しいクリップを作って開く。
+ */
+export function clipClick(track: Track, at: ClipAt): { command: Command; select: boolean } {
+  if (track.clips[at.scene - 1]) return { command: { type: "clip_launch", ...at }, select: true };
+  if (track.playing !== null) return { command: { type: "track_stop", track: at.track }, select: false };
+  return { command: { type: "clip_set", ...at, name: `Clip ${at.scene}` }, select: true };
+}
+
+export type FileAction = "new" | "open" | "save" | "save_as";
+
+interface KeyPress {
+  key: string;
+  metaKey: boolean;
+  altKey: boolean;
+  ctrlKey: boolean;
+  shiftKey: boolean;
+}
+
+/** ⌘S = 保存、⇧⌘S = 別名で保存、⌘O = 開く。それ以外は null。 */
+export function fileShortcut(e: KeyPress): FileAction | null {
+  if (!e.metaKey || e.altKey || e.ctrlKey) return null;
+  const key = e.key.toLowerCase();
+  if (key === "s") return e.shiftKey ? "save_as" : "save";
+  if (key === "o" && !e.shiftKey) return "open";
+  return null;
+}
+
+/** ファイル操作の途中で人に尋ねること。 */
+export interface FilePrompts {
+  confirmDiscard: () => Promise<boolean>;
+  pickFileToOpen: () => Promise<string | null>;
+  pickFileToSave: (current: string | null) => Promise<string | null>;
+}
+
+/**
+ * ファイル操作を、アプリに送る依頼にする。途中でやめたら null。
+ * 保存していない変更があるときに新規・開くをするなら、先に捨ててよいか確かめる。
+ */
+export async function fileRequestFor(
+  action: FileAction,
+  current: View,
+  prompts: FilePrompts,
+): Promise<FileRequest | null> {
+  if ((action === "new" || action === "open") && current.dirty && !(await prompts.confirmDiscard())) return null;
+  if (action === "new") return { op: "new" };
+  if (action === "open") {
+    const path = await prompts.pickFileToOpen();
+    return path === null ? null : { op: "open", path };
+  }
+  if (action === "save" && current.path !== null) return { op: "save", path: null };
+  const path = await prompts.pickFileToSave(current.path);
+  return path === null ? null : { op: "save", path };
+}

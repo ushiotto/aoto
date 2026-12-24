@@ -7,8 +7,10 @@ license.workspace = true
 publish.workspace = true
 
 [dev-dependencies]
-aoto-core.workspace = true
+aoto-core = { workspace = true, features = ["proptest"] }
 aoto-engine.workspace = true
+aoto-file.workspace = true
+proptest = "1"
 serde_json.workspace = true
 
 [lints]

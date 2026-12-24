@@ -20,8 +20,15 @@ export type ExternalRequest = FileRequest | { op: "dispatch"; command: Command }
 
 /** CLI など、画面の外から来た変更を受け取る。戻り値は購読解除の関数。 */
 export function onExternalChange(handler: (change: { view: View; request: ExternalRequest }) => void) {
-  const unlisten = listen<{ view: View; request: ExternalRequest }>("external_change", (e) => handler(e.payload));
-  return () => void unlisten.then((stop) => stop());
+  const unlisten = listen<{ view: View; request: ExternalRequest }>("external_change", (e) => {
+    handler(e.payload);
+  });
+  const stop = async () => {
+    (await unlisten)();
+  };
+  return () => {
+    void stop();
+  };
 }
 
 export const getView = () => invoke<View>("get_view");

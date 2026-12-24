@@ -6,11 +6,16 @@
   --ink: #0a1440;
   --dim: #3f4a72;
   --accent: #0038ff;
-  --on-accent: #ffffff;
-  --clip: rgba(0, 56, 255, 0.1);
+  --on-accent: #fff;
+  --clip: rgb(0 56 255 / 10%);
   --warn: #ff7a1a;
+  --on-warn: #1a0e00;
+  --error: #a32100;
+  --grid-step: rgb(10 20 64 / 18%);
+  --grid-row: rgb(10 20 64 / 12%);
   --bw: 1.5px;
   --gap: 4px;
+
   font-family: "JetBrains Mono", ui-monospace, "SF Mono", Menlo, monospace;
   font-size: 12px;
   color: var(--ink);
@@ -55,7 +60,7 @@ button:active {
 }
 
 .error {
-  color: #a32100;
+  color: var(--error);
   font-weight: 700;
 }
 
@@ -125,6 +130,7 @@ button:active {
   display: flex;
   gap: var(--gap);
   padding: 12px;
+
   /* 窓が低いときはクリップをつぶさず、縦にスクロールする。 */
   overflow: auto;
 }
@@ -242,7 +248,7 @@ button:active {
 
 .param strong.hot {
   background: var(--warn);
-  color: #1a0e00;
+  color: var(--on-warn);
 }
 
 /* 種類を選ぶ項目 (音源・歪み・フィルター)。項目名の位置に置く。 */
@@ -343,11 +349,12 @@ button:active {
   border: var(--bw) solid var(--ink);
   box-sizing: content-box;
   background-color: var(--bg);
+
   /* 縦線: 拍ごとに濃い線、16 分ごとに薄い線。横線: 音の高さごと。 */
   background-image:
     linear-gradient(to right, var(--ink) 0, var(--ink) 1px, transparent 1px),
-    linear-gradient(to right, rgba(10, 20, 64, 0.18) 0, rgba(10, 20, 64, 0.18) 1px, transparent 1px),
-    linear-gradient(to bottom, rgba(10, 20, 64, 0.12) 0, rgba(10, 20, 64, 0.12) 1px, transparent 1px);
+    linear-gradient(to right, var(--grid-step) 0, var(--grid-step) 1px, transparent 1px),
+    linear-gradient(to bottom, var(--grid-row) 0, var(--grid-row) 1px, transparent 1px);
   background-size:
     var(--beat) 100%,
     var(--step) 100%,
