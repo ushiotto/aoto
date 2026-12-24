@@ -34,7 +34,7 @@
   --bw: 1.5px;
   --gap: 4px;
 
-  /* 配置の寸法。固定 (sticky) する部品の大きさは、スクロールする領域の scroll-padding にも使う。 */
+  /* 配置の寸法。固定 (sticky) する部品の大きさは、その下をくぐる部品の scroll-margin にも使う。 */
   --bar-h: 52px;
   --status-h: 30px;
   --head-h: 30px;
@@ -177,7 +177,8 @@ button:active {
 /*
  * セッション: トラックの列 (.tracks) とシーンの列を並べた、縦横にスクロールする領域。
  * スクロールしても、トラックの見出し (上)、音作り (下)、シーンの列 (右) はその場に残る (position: sticky)。
- * 残る部品の大きさを scroll-padding に入れてあるので、フォーカスが移った部品はその下に隠れない。
+ * その下をくぐる部品には、残る部品の大きさの scroll-margin を付ける。フォーカスが移った部品が下に隠れたままにならない。
+ * (scroll-padding は使わない: 残る部品そのものにフォーカスが移ったときにも領域が動いてしまう。)
  * 行の高さは中身で決まる (grid の auto)。列はその高さいっぱいに伸びるので、sticky が端まで効く。
  */
 .session {
@@ -188,12 +189,18 @@ button:active {
   grid-template-columns: minmax(max-content, 1fr) calc(var(--scene-w) + var(--gap));
   row-gap: 0;
   overflow: auto;
-  scroll-padding: calc(var(--head-h) + var(--gap)) calc(var(--scene-w) + var(--gap)) calc(var(--strip-h) + var(--gap)) 0;
 }
 
 .tracks {
   display: flex;
   gap: var(--gap);
+}
+
+/* トラックの列の部品は、シーンの列の下をくぐる。 */
+.tracks button,
+.tracks select,
+.tracks input {
+  scroll-margin-right: calc(var(--scene-w) + 2 * var(--gap));
 }
 
 /* トラックの列。幅は名前の長さによらない: 余った幅を等しく分け、足りなければ --track-w のまま横にスクロールする。 */
@@ -333,6 +340,12 @@ button:active {
   gap: 7px;
   font-size: 11px;
   text-align: left;
+}
+
+/* クリップとシーンのボタンは、見出しと音作りの下をくぐる。 */
+.slots > button {
+  scroll-margin-top: calc(var(--head-h) + var(--gap));
+  scroll-margin-bottom: calc(var(--strip-h) + var(--gap));
 }
 
 .clip .fit,
@@ -477,7 +490,6 @@ button:active {
   min-height: 0;
   padding: 0 12px 10px;
   overflow-y: auto;
-  scroll-padding-top: var(--roll-bar-h);
   background: var(--panel);
   border-top: var(--bw) solid var(--ink);
 }
@@ -555,6 +567,7 @@ button:active {
 
 .note {
   position: absolute;
+  scroll-margin-top: var(--roll-bar-h);
   min-width: 4px;
   padding: 0;
   background: var(--accent);
@@ -598,6 +611,7 @@ button:active {
 
 .velocity {
   position: absolute;
+  scroll-margin-top: var(--roll-bar-h);
   top: 0;
   bottom: 0;
   width: 9px;

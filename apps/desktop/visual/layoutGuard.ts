@@ -12,8 +12,9 @@ export const LAYOUT_MESSAGE = [
   "  ページがスクロールする: あふれる中身は、スクロールする領域 (.session、.roll) の中に置く。flex の子には `min-width: 0` を書かないと、中身の幅まで広がる。",
   "  あふれている: 長さの決まらない文字 (名前、CLI の行、エラー) には `min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap` を書き、全文を title に入れる。",
   "    縮んではいけない部品 (ボタン、番号) には `flex: none` を書く。",
-  "  見えない・切れている: 部品を `overflow: hidden` の箱からはみ出させない。固定 (position: sticky) した見出しの大きさは、",
-  "    スクロールする領域の `scroll-padding` に入れる (:root の --head-h、--strip-h、--scene-w)。",
+  "  見えない・切れている: 部品を `overflow: hidden` の箱からはみ出させない。固定 (position: sticky) した部品の下をくぐる部品には、",
+  "    固定した部品の大きさの `scroll-margin` を付ける (:root の --head-h、--strip-h、--scene-w)。",
+  "  スクロールが動く: スクロールする領域に `scroll-padding` を書かない (固定した部品にフォーカスが移っただけで領域が動く)。くぐる側に `scroll-margin` を付ける。",
   "  重なっている: 同じ行の部品に、縮む順 (flex) と最小の幅を決める。窓の最小の大きさ (visual/windows.ts) で収まること。",
 ].join("\n");
 
@@ -93,6 +94,15 @@ function controlProblems({ selector, slack }: { selector: string; slack: number 
       for (let parent = element.parentElement; parent; parent = parent.parentElement) ancestors.push(parent);
       return ancestors;
     },
+    /** 先祖のスクロールの位置の合計。 */
+    scrollOf(element: Element): { left: number; top: number } {
+      let [left, top] = [0, 0];
+      for (let parent = element.parentElement; parent; parent = parent.parentElement) {
+        left += parent.scrollLeft;
+        top += parent.scrollTop;
+      }
+      return { left, top };
+    },
   };
   const problems = new Set<string>();
   const controls = Array.from(document.querySelectorAll(selector));
@@ -104,7 +114,19 @@ function controlProblems({ selector, slack }: { selector: string; slack: number 
 
   // 3. 操作できる部品は、スクロールすれば全体が見える。
   for (const control of controls) {
+    // 固定された箱 (position: sticky) の中の部品は、固定された向きにはいつも見えている。フォーカスが移っても、その向きには動かないこと。
+    const pins = dom.ancestorsOf(control).map((ancestor) => getComputedStyle(ancestor));
+    const pinnedX = pins.some(
+      (style) => style.position === "sticky" && (style.left !== "auto" || style.right !== "auto"),
+    );
+    const pinnedY = pins.some(
+      (style) => style.position === "sticky" && (style.top !== "auto" || style.bottom !== "auto"),
+    );
+    const before = dom.scrollOf(control);
     control.scrollIntoView({ block: "nearest", inline: "nearest", behavior: "instant" });
+    const after = dom.scrollOf(control);
+    if ((pinnedX && before.left !== after.left) || (pinnedY && before.top !== after.top))
+      problems.add(`スクロールが動く: 固定された ${dom.who(control)} にフォーカスが移ると、スクロールする領域が動く`);
     const box = control.getBoundingClientRect();
     // scrollIntoView は、人には動かせない箱 (overflow: hidden) やページそのものも動かす。動いたなら、そこからはみ出している。
     const pushed = dom.ancestorsOf(control).find((ancestor) => {
