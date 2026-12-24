@@ -89,7 +89,7 @@ fn project(instrument: Instrument, tempo: f64, length_beats: f64, notes: &[NoteS
 fn stateless(project: &Project, frames: usize) -> Vec<f64> {
     let mut out = vec![0.0f32; frames * 2];
     let playing = Runtime::launching(project, &[Launch::Scene(1.into())]).expect("launch");
-    Engine::new(SR).render(Generation::FIRST, project, &playing, &mut out);
+    Engine::new(SR).render_project(Generation::FIRST, project, &playing, &mut out);
     out.as_chunks::<2>()
         .0
         .iter()

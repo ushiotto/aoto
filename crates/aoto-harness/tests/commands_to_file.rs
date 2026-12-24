@@ -166,7 +166,7 @@ proptest! {
         let mut out = [0.0f32; 256];
         for _ in 0..4 {
             // 保存する前に鳴っていたものを、読んだプロジェクトで鳴らす。
-            engine.render(Generation::FIRST, loaded.project(), s.runtime(), &mut out);
+            engine.render_project(Generation::FIRST, loaded.project(), s.runtime(), &mut out);
             prop_assert!(out.iter().all(|x| x.is_finite()));
         }
     }

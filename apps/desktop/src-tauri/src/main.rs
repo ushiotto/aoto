@@ -8,51 +8,23 @@ mod tests;
 
 use std::io::Write;
 use std::process::ExitCode;
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::{Mutex, MutexGuard};
 
-use aoto_app::{App, Document};
-use aoto_core::{Generation, Project, Runtime, Session};
+use aoto_app::App;
+use aoto_core::Session;
 use aoto_ipc::{ExternalChange, Request, RequestClass, View};
-use arc_swap::ArcSwap;
 use tauri::{Emitter, Manager};
-
-/// 音声スレッドに渡す、ある時点のプロジェクトと再生の状態。
-#[derive(Default)]
-struct Live {
-    /// `project` がどの文書のものか。別のプロジェクトに替わると変わり、エンジンがトラックごとの状態を捨てる。
-    generation: Generation,
-    project: Project,
-    /// 何が鳴っているか。`project` と同じ時点のもの。
-    runtime: Runtime,
-}
-
-impl Live {
-    fn of(document: &Document) -> Self {
-        Self {
-            generation: document.generation(),
-            project: document.session().project().clone(),
-            runtime: document.session().runtime().clone(),
-        }
-    }
-}
 
 struct AppState {
     app: Mutex<App>,
-    /// 音声スレッドが読む最新のプロジェクト。`app` が、変更のたびに差し替える。
-    live: Arc<ArcSwap<Live>>,
 }
 
 impl AppState {
-    /// `session` を開いた状態から始める。音声スレッドが読むものは、ここで `App` につなぐ 1 か所だけが書く。
-    fn starting_from(session: Session) -> Self {
-        let live = Arc::new(ArcSwap::from_pointee(Live::default()));
-        let app = App::new(session, {
-            let live = Arc::clone(&live);
-            move |document| live.store(Arc::new(Live::of(document)))
-        });
+    /// `session` を開いた状態から始める。音声スレッドへ渡すのは、ここで `App` につなぐ `feed` の 1 か所だけ:
+    /// 変更が通るたびに、世代・プロジェクト・再生の状態を 1 つの計画にまとめて送る。
+    fn starting_from(session: Session, mut feed: audio::Feed) -> Self {
         Self {
-            app: Mutex::new(app),
-            live,
+            app: Mutex::new(App::new(session, move |document| feed.publish(document))),
         }
     }
 
@@ -116,13 +88,19 @@ fn report(message: std::fmt::Arguments<'_>) {
 }
 
 fn main() -> ExitCode {
-    let state = AppState::starting_from(Session::demo());
-    audio::start(Arc::clone(&state.live));
+    // 文書を開いてから、デバイスを開く (待たない)。最初の計画は仮のレートで作り、デバイスのレートが
+    // 分かったときに違っていれば、音声用スレッドがいまの文書を送り直させる。
+    let (feed, output) = audio::feed();
+    let state = AppState::starting_from(Session::demo(), feed);
 
     let result = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .manage(state)
         .setup(|app| {
+            let handle = app.handle().clone();
+            audio::start(output, move || {
+                handle.state::<AppState>().app().republish();
+            });
             // アプリが終わるまで待ち受ける。
             app.manage(serve_cli(app.handle().clone()));
             Ok(())

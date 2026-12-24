@@ -692,6 +692,11 @@ proptest! {
         let stepped: Vec<u64> = clock.beats_from(frame).take(300).map(Beats::ticks).collect();
         let direct: Vec<u64> = (0..300).map(|step| exact(frame.get() + step)).collect();
         prop_assert_eq!(stepped, direct);
+        // 起点 (最後にテンポを変えたフレーム) より前から歩いても、`beats_at` と同じ: 起点までは、起点の拍のまま。
+        let early = SampleFrame::new(at.saturating_sub(back % 200));
+        let stepped: Vec<Beats> = clock.beats_from(early).take(300).collect();
+        let direct: Vec<Beats> = (0..300).map(|step| clock.beats_at(early.saturating_add(step))).collect();
+        prop_assert_eq!(stepped, direct);
 
         // いまと同じテンポへの変更は、そこから先の変換を何も変えない。変更より前のイベントからのフレーム数も同じ。
         let mut same = clock.clone();

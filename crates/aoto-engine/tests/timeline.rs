@@ -250,7 +250,7 @@ fn render(engine: &mut Engine, session: &Session, blocks: &[usize]) -> Vec<f32> 
     let mut out = Vec::new();
     for frames in blocks {
         let mut block = vec![0.0f32; frames * 2];
-        engine.render(
+        engine.render_project(
             Generation::FIRST,
             session.project(),
             session.runtime(),

@@ -1,20 +1,28 @@
 //! 音声エンジン。[`Engine::render`] は音声スレッドから呼ばれるので、
-//! メモリ確保・ロック・I/O をしてはいけない (tests/realtime.rs が検査する)。
+//! メモリの確保と解放・ロック・I/O をしてはいけない (tests/realtime.rs が検査する)。
+//!
+//! 鳴らすものは、制御側が前もって作った計画 ([`plan::RenderPlan`]) で受け取る。
+//! 計画を音声スレッドに渡し、古いものを制御側に返す口は [`exchange`]。
 //!
 //! 内部は 32-bit float で、0 dBFS を超えても止めない。リミッターは入れていない。
 //!
 //! 時計は整数のフレーム。ノートの発音と消音のフレームは [`timeline`] が決める。
 
 pub mod dsp;
+pub mod exchange;
+pub mod plan;
+#[cfg(feature = "reference")]
+pub mod reference;
 pub mod synth;
 pub mod timeline;
 
 use aoto_core::{
-    Bpm, Distortion, Filter, FrameRange, Generation, Instrument, Note, Project, Runtime,
-    SampleFrame, SampleRate, Track, TrackId, MAX_NOTES_PER_CLIP, MAX_TRACKS,
+    Bpm, Distortion, Filter, FrameRange, Generation, Instrument, Project, Runtime, SampleFrame,
+    SampleRate, Track, TrackId, MAX_NOTES_PER_CLIP, MAX_TRACKS,
 };
+use plan::{ClipPlan, EventList, RenderPlan, TrackPlan};
 use serde::Serialize;
-use timeline::{EventBuffer, EventKind, Playback, Timeline};
+use timeline::{Event, EventKind, SoundingNote, Timeline};
 
 /// 1 度に処理するフレーム数の上限。これより長いブロックは、この長さに切って処理する
 /// (どこで切っても出力は同じ)。
@@ -86,7 +94,7 @@ impl Sounding {
 }
 
 /// いま処理しているトラックの、鳴っているノートの集合。ノートの並び順 (クリップ内の添字) で引く。
-/// ブロックをまたいで持ち越さない: 処理する範囲の先頭で [`EventBuffer::fill_sounding`] から作り直し、
+/// ブロックをまたいで持ち越さない: 処理する範囲の先頭で [`ClipPlan::fill_sounding`] から作り直し、
 /// 範囲の中のイベントで更新する。だから、クリップを編集しても、鳴りっぱなしのノートは残らない。
 struct Voices {
     /// 添字のノートが鳴っているなら、そのビットが 1。
@@ -149,8 +157,10 @@ pub struct Engine {
     slots: Vec<Slot>,
     /// 処理中のトラックの、エフェクトに入る前の音 (`CHUNK_FRAMES` ぶん)。
     dry: Vec<f64>,
-    events: EventBuffer,
+    events: EventList,
     voices: Voices,
+    #[cfg(feature = "reference")]
+    scanned: timeline::EventBuffer,
 }
 
 impl Engine {
@@ -167,8 +177,10 @@ impl Engine {
             generation: Generation::FIRST,
             slots: vec![Slot::FREE; MAX_TRACKS],
             dry: vec![0.0; CHUNK_FRAMES],
-            events: EventBuffer::new(),
+            events: EventList::new(),
             voices: Voices::new(),
+            #[cfg(feature = "reference")]
+            scanned: timeline::EventBuffer::new(),
         }
     }
 
@@ -194,59 +206,38 @@ impl Engine {
     /// `out` (ステレオ interleaved) を次のブロックで上書きする。
     /// 同じ入力ならブロックの切り方によらず同じ出力になる。
     ///
-    /// 何を鳴らすかは `runtime` (どのトラックがどのクリップを鳴らしているか)、どう鳴るかは `project` が決める。
-    /// どちらも読むだけ。`runtime` が指すクリップが `project` になければ、そのトラックは鳴らない。
+    /// 何をどう鳴らすかは `plan` がすべて決める (読むだけ)。確保も解放もしない。
+    /// `plan` は、前のブロックと別のものでよい。持ち越す状態 (トラックごとのフィルターなど、再生位置、時計の起点) は
+    /// エンジンが持っていて、計画を取り替えても途切れない: 中身が同じ計画に取り替えても、出力は 1 ビットも変わらない。
     ///
-    /// `generation` は、`project` がどの文書のものか。前のブロックと違えば、別のプロジェクトに切り替わったので、
-    /// トラックごとの状態をすべて捨てる (別のプロジェクトの同じ数の `TrackId` は、別のトラック)。再生位置は続ける。
+    /// - 世代 ([`RenderPlan::generation`]) が前のブロックと違えば、別のプロジェクトに切り替わったので、
+    ///   トラックごとの状態をすべて捨てる (別のプロジェクトの同じ数の `TrackId` は、別のトラック)。再生位置は続ける。
+    /// - テンポが前のブロックと違えば、このブロックの先頭で時計を付け替える (位置は途切れない)。
+    /// - 計画のサンプルレートがエンジンのものと違えば、このブロックは無音にする (位置は進める)。
+    ///   違うレートのために作った係数と索引で鳴らすと、高さも長さも違う音になるため。
     ///
     /// 時計は整数のフレームで、ノートの発音と消音は [`timeline`] が決めたフレームちょうどで起きる。
-    /// テンポが前のブロックと違えば、このブロックの先頭で時計を付け替える (位置は途切れない)。
-    pub fn render(
-        &mut self,
-        generation: Generation,
-        project: &Project,
-        runtime: &Runtime,
-        out: &mut [f32],
-    ) {
+    pub fn render(&mut self, plan: &RenderPlan, out: &mut [f32]) {
         out.fill(0.0);
-        if generation != self.generation {
-            self.generation = generation;
-            self.slots.fill(Slot::FREE);
+        let frames = u64::try_from(out.len() / 2).unwrap_or(u64::MAX);
+        if plan.sample_rate() != self.rate {
+            self.frame = self.frame.saturating_add(frames);
+            return;
         }
-        let bpm = Bpm::clamped(project.tempo);
-        let timeline = self
-            .timeline
-            .get_or_insert_with(|| Timeline::new(self.rate, bpm));
-        if bpm != timeline.bpm() {
-            timeline.retempo(self.frame, bpm);
-        }
-        let timeline = &*timeline;
+        self.settle(plan.generation(), |owner| {
+            plan.tracks().iter().any(|track| track.id == owner)
+        });
+        let timeline = clock(&mut self.timeline, self.rate, self.frame, plan.bpm());
 
-        // いなくなったトラックの置き場を空ける。空けてから割り当てるので、上限ぶんのトラックには必ず置き場がある。
-        let tracks = project.tracks.get(..MAX_TRACKS).unwrap_or(&project.tracks);
-        for slot in &mut self.slots {
-            if !tracks.iter().any(|track| slot.owner == Some(track.id)) {
-                *slot = Slot::FREE;
-            }
-        }
-
-        for track in tracks {
+        for track in plan.tracks() {
             let Some(state) = state_of(&mut self.slots, track.id) else {
                 continue;
             };
-            let Some(clip) = runtime.playing_clip(track) else {
+            let Some(clip) = track.clip.as_deref() else {
                 // 止めたトラックは、次に鳴らすとき前の残響を引きずらない。
                 *state = TrackState::CLEAN;
                 continue;
             };
-            let drive = db_to_gain(track.drive_db);
-            let gain = db_to_gain(track.gain_db);
-            let crush_step =
-                (track.crush_bits > 0).then(|| 2.0 / f64::from(1u32 << track.crush_bits));
-            let hold_per_sample = f64::from(track.crush_rate_hz) / self.sample_rate;
-            let svf = Svf::new(track, self.sample_rate);
-            let playback = Playback::looping(clip);
             let mut start = self.frame;
             for chunk in out.chunks_mut(CHUNK_FRAMES * 2) {
                 let block = FrameRange::block(start, chunk.len() / 2);
@@ -256,62 +247,161 @@ impl Engine {
                 };
                 Voicing {
                     timeline,
-                    events: &mut self.events,
+                    source: Indexed {
+                        clip,
+                        list: &mut self.events,
+                    },
                     voices: &mut self.voices,
                     instrument: track.instrument,
                     sample_rate: self.sample_rate,
                 }
-                .render(&playback, block, dry);
-                for (frame, x) in chunk.as_chunks_mut::<2>().0.iter_mut().zip(dry.iter()) {
-                    let mut x = *x;
-                    if track.drive_db > 0.0 {
-                        x = match track.distortion {
-                            Distortion::Fold => fold(x * drive),
-                            Distortion::Clip => (x * drive).clamp(-1.0, 1.0),
-                        };
-                    }
-                    if hold_per_sample > 0.0 {
-                        if state.hold_phase >= 1.0 {
-                            state.hold_phase -= state.hold_phase.floor();
-                            state.held = x;
-                        }
-                        state.hold_phase += hold_per_sample;
-                        x = state.held;
-                    }
-                    if let Some(step) = crush_step {
-                        x = (x / step).round() * step;
-                    }
-                    if let Some(svf) = &svf {
-                        x = svf.tick(x, state);
-                    }
-                    let s = to_sample(x * gain);
-                    frame[0] += s;
-                    frame[1] += s;
-                }
+                .render(block, dry);
+                track.shape(state, dry, chunk);
             }
         }
 
-        self.frame = self
-            .frame
-            .saturating_add(u64::try_from(out.len() / 2).unwrap_or(u64::MAX));
+        self.frame = self.frame.saturating_add(frames);
+    }
+
+    /// ブロックの先頭で、トラックごとの状態を片づける: 世代が変わっていたらすべて捨て、
+    /// いなくなったトラック (`remains` が偽) の置き場を空ける。
+    fn settle(&mut self, generation: Generation, remains: impl Fn(TrackId) -> bool) {
+        if generation != self.generation {
+            self.generation = generation;
+            self.slots.fill(Slot::FREE);
+        }
+        // 空けてから割り当てるので、上限ぶんのトラックには必ず置き場がある。
+        for slot in &mut self.slots {
+            if !slot.owner.is_some_and(&remains) {
+                *slot = Slot::FREE;
+            }
+        }
+    }
+
+    /// `project` を `runtime` が鳴らしているもので鳴らす計画を作って、[`render`](Self::render) する。
+    ///
+    /// 計画を作るので確保する。テストやオフラインの書き出しのように、1 ブロックだけ書きたいときのためのもの。
+    /// 音声スレッドでは、前もって作った計画を `render` に渡す。
+    pub fn render_project(
+        &mut self,
+        generation: Generation,
+        project: &Project,
+        runtime: &Runtime,
+        out: &mut [f32],
+    ) {
+        let plan = RenderPlan::new(generation, project, runtime, self.rate.hz());
+        self.render(&plan, out);
+    }
+}
+
+/// このブロックの時計。まだなければ頭から数えるものを作り、テンポが変わっていたら `frame` で付け替える。
+fn clock(
+    timeline: &mut Option<Timeline>,
+    rate: SampleRate,
+    frame: SampleFrame,
+    bpm: Bpm,
+) -> &Timeline {
+    let timeline = timeline.get_or_insert_with(|| Timeline::new(rate, bpm));
+    if bpm != timeline.bpm() {
+        timeline.retempo(frame, bpm);
+    }
+    timeline
+}
+
+impl TrackPlan {
+    /// エフェクトに入る前の音 `dry` を、このトラックの設定で加工して `chunk` (ステレオ) に足す。
+    fn shape(&self, state: &mut TrackState, dry: &[f64], chunk: &mut [f32]) {
+        for (frame, x) in chunk.as_chunks_mut::<2>().0.iter_mut().zip(dry.iter()) {
+            let mut x = *x;
+            if let Some(drive) = self.drive {
+                x = match drive.distortion {
+                    Distortion::Fold => fold(x * drive.gain),
+                    Distortion::Clip => (x * drive.gain).clamp(-1.0, 1.0),
+                };
+            }
+            if self.hold_per_sample > 0.0 {
+                if state.hold_phase >= 1.0 {
+                    state.hold_phase -= state.hold_phase.floor();
+                    state.held = x;
+                }
+                state.hold_phase += self.hold_per_sample;
+                x = state.held;
+            }
+            if let Some(step) = self.crush_step {
+                x = (x / step).round() * step;
+            }
+            if let Some(svf) = &self.svf {
+                x = svf.tick(x, state);
+            }
+            let s = to_sample(x * self.gain);
+            frame[0] += s;
+            frame[1] += s;
+        }
+    }
+}
+
+/// ノート 1 つの、音を決める値。
+#[derive(Clone, Copy)]
+pub(crate) struct Tone {
+    pub(crate) pitch: u8,
+    pub(crate) velocity: u8,
+}
+
+/// [`Voicing`] が、鳴らすノートと、そのイベントを受け取る口。
+trait Source {
+    /// 添字 `note` のノート。
+    fn tone(&self, note: usize) -> Option<Tone>;
+    /// `range` の中の音になるイベントを用意し、埋めた範囲を返す。`with_sounding` なら、先頭で鳴っているノートも。
+    fn fill(&mut self, timeline: &Timeline, range: FrameRange, with_sounding: bool) -> FrameRange;
+    fn sounding(&self) -> &[SoundingNote];
+    fn events(&self) -> &[Event];
+}
+
+/// 計画の索引から引く。
+struct Indexed<'a> {
+    clip: &'a ClipPlan,
+    list: &'a mut EventList,
+}
+
+impl Source for Indexed<'_> {
+    fn tone(&self, note: usize) -> Option<Tone> {
+        self.clip.tone(note)
+    }
+
+    fn fill(&mut self, timeline: &Timeline, range: FrameRange, with_sounding: bool) -> FrameRange {
+        let filled = if with_sounding {
+            self.clip.fill_sounding(timeline, range, self.list)
+        } else {
+            self.clip.fill_audible(timeline, range, self.list)
+        };
+        // 引けない索引 (別のテンポのために作ったもの) は、鳴らさない。エンジンは、計画のテンポで時計を作るので、ここには来ない。
+        filled.unwrap_or(range)
+    }
+
+    fn sounding(&self) -> &[SoundingNote] {
+        self.list.sounding()
+    }
+
+    fn events(&self) -> &[Event] {
+        self.list.events()
     }
 }
 
 /// トラック 1 つの、エフェクトに入る前の音を作る。
-struct Voicing<'a> {
+struct Voicing<'a, S> {
     timeline: &'a Timeline,
-    events: &'a mut EventBuffer,
+    source: S,
     voices: &'a mut Voices,
     instrument: Instrument,
     sample_rate: f64,
 }
 
-impl Voicing<'_> {
+impl<S: Source> Voicing<'_, S> {
     /// `block` のぶんの音を `dry` (同じ長さ) に書く。
     ///
-    /// 先頭で鳴っているノートを [`EventBuffer::fill_sounding`] から作り、音になるイベントのフレームで
+    /// 先頭で鳴っているノートを作り、音になるイベントのフレームで
     /// 区切りながら進む。区切りの間は、鳴っているノートの集合が変わらない。
-    fn render(self, playback: &Playback<'_>, block: FrameRange, dry: &mut [f64]) {
+    fn render(mut self, block: FrameRange, dry: &mut [f64]) {
         dry.fill(0.0);
         self.voices.clear();
         let mut position = block.start();
@@ -319,9 +409,10 @@ impl Voicing<'_> {
             let Ok(rest) = FrameRange::new(position, block.end()) else {
                 return;
             };
-            let filled = if position == block.start() {
-                let filled = self.events.fill_sounding(self.timeline, playback, rest);
-                for note in self.events.sounding() {
+            let at_start = position == block.start();
+            let filled = self.source.fill(self.timeline, rest, at_start);
+            if at_start {
+                for note in self.source.sounding() {
                     self.voices.start(
                         note.note,
                         Sounding {
@@ -331,12 +422,18 @@ impl Voicing<'_> {
                         },
                     );
                 }
-                filled
-            } else {
-                self.events.fill_audible(self.timeline, playback, rest)
-            };
-            for event in self.events.events() {
-                self.voice(playback, block, position, event.frame, dry);
+            }
+            for event in self.source.events() {
+                voice(
+                    &self.source,
+                    self.voices,
+                    self.instrument,
+                    self.sample_rate,
+                    block,
+                    position,
+                    event.frame,
+                    dry,
+                );
                 position = event.frame;
                 match event.kind {
                     EventKind::On { until } => self.voices.start(
@@ -350,56 +447,71 @@ impl Voicing<'_> {
                     EventKind::Off => self.voices.stop(event.note),
                 }
             }
-            self.voice(playback, block, position, filled.end(), dry);
+            voice(
+                &self.source,
+                self.voices,
+                self.instrument,
+                self.sample_rate,
+                block,
+                position,
+                filled.end(),
+                dry,
+            );
             position = filled.end();
         }
     }
+}
 
-    /// `[from, to)` のフレームに、いま鳴っているノートを足す。
-    /// ノートの並び順に足すので、どのフレームも、区切り方によらず同じ順で合計される。
-    fn voice(
-        &self,
-        playback: &Playback<'_>,
-        block: FrameRange,
-        from: SampleFrame,
-        to: SampleFrame,
-        dry: &mut [f64],
-    ) {
-        let offset = |frame: SampleFrame| {
-            usize::try_from(frame.frames_since(block.start()).unwrap_or(0)).unwrap_or(usize::MAX)
+/// `[from, to)` のフレームに、いま鳴っているノートを足す。
+/// ノートの並び順に足すので、どのフレームも、区切り方によらず同じ順で合計される。
+#[expect(
+    clippy::too_many_arguments,
+    reason = "Voicing の項目を、イベントを読んでいる最中に 1 つずつ借りる (まとめて借りると、鳴っているノートを書き換えられない)"
+)]
+fn voice(
+    source: &impl Source,
+    voices: &Voices,
+    instrument: Instrument,
+    sample_rate: f64,
+    block: FrameRange,
+    from: SampleFrame,
+    to: SampleFrame,
+    dry: &mut [f64],
+) {
+    let offset = |frame: SampleFrame| {
+        usize::try_from(frame.frames_since(block.start()).unwrap_or(0)).unwrap_or(usize::MAX)
+    };
+    let Some(dry) = dry.get_mut(offset(from)..offset(to)) else {
+        return;
+    };
+    // 同じフレームにイベントが重なると、区切りの間が空になる。鳴っているノートを数えるまでもない。
+    if dry.is_empty() {
+        return;
+    }
+    for (index, sounding) in voices.sounding() {
+        let Some(tone) = source.tone(index) else {
+            continue;
         };
-        let Some(dry) = dry.get_mut(offset(from)..offset(to)) else {
-            return;
-        };
-        // 同じフレームにイベントが重なると、区切りの間が空になる。鳴っているノートを数えるまでもない。
-        if dry.is_empty() {
-            return;
-        }
-        for (index, sounding) in self.voices.sounding() {
-            let Some(note) = playback.notes().get(index) else {
-                continue;
-            };
-            let age = sounding
-                .age
-                .saturating_add(from.frames_since(sounding.frame).unwrap_or(0));
-            let left = sounding.until.frames_since(from).unwrap_or(0);
-            let velocity = f64::from(note.velocity) / 127.0;
-            for (step, x) in (0u64..).zip(dry.iter_mut()) {
-                let age = age + step;
-                let left = left.saturating_sub(step);
-                let t = age as f64 / self.sample_rate;
-                let release = (left as f64 / self.sample_rate / RELEASE_SECONDS).min(1.0);
-                *x += release
-                    * velocity
-                    * match self.instrument {
-                        Instrument::Saw => saw(note, t, self.sample_rate),
-                        Instrument::Kick => kick(note, t),
-                        Instrument::Hat => {
-                            let length = (age + left) as f64 / self.sample_rate;
-                            hat(note, index, t, age, length)
-                        }
-                    };
-            }
+        let age = sounding
+            .age
+            .saturating_add(from.frames_since(sounding.frame).unwrap_or(0));
+        let left = sounding.until.frames_since(from).unwrap_or(0);
+        let velocity = f64::from(tone.velocity) / 127.0;
+        for (step, x) in (0u64..).zip(dry.iter_mut()) {
+            let age = age + step;
+            let left = left.saturating_sub(step);
+            let t = age as f64 / sample_rate;
+            let release = (left as f64 / sample_rate / RELEASE_SECONDS).min(1.0);
+            *x += release
+                * velocity
+                * match instrument {
+                    Instrument::Saw => saw(tone.pitch, t, sample_rate),
+                    Instrument::Kick => kick(tone.pitch, t),
+                    Instrument::Hat => {
+                        let length = (age + left) as f64 / sample_rate;
+                        hat(tone.pitch, index, t, age, length)
+                    }
+                };
         }
     }
 }
@@ -424,7 +536,7 @@ fn to_sample(x: f64) -> f32 {
     x as f32
 }
 
-fn db_to_gain(db: f32) -> f64 {
+pub(crate) fn db_to_gain(db: f32) -> f64 {
     10f64.powf(f64::from(db) / 20.0)
 }
 
@@ -434,7 +546,8 @@ fn fold(x: f64) -> f64 {
 }
 
 /// ステートバリアブルフィルター (台形積分)。カットオフやレゾナンスをどう動かしても発散しない。
-struct Svf {
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct Svf {
     kind: Filter,
     k: f64,
     a1: f64,
@@ -443,7 +556,7 @@ struct Svf {
 }
 
 impl Svf {
-    fn new(track: &Track, sample_rate: f64) -> Option<Self> {
+    pub(crate) fn new(track: &Track, sample_rate: f64) -> Option<Self> {
         if track.filter == Filter::Off {
             return None;
         }
@@ -476,13 +589,13 @@ impl Svf {
     }
 }
 
-fn note_hz(note: &Note) -> f64 {
-    440.0 * 2f64.powf((f64::from(note.pitch) - 69.0) / 12.0)
+fn note_hz(pitch: u8) -> f64 {
+    440.0 * 2f64.powf((f64::from(pitch) - 69.0) / 12.0)
 }
 
 /// ノコギリ波。段差を `PolyBLEP` でならして、折り返し雑音 (エイリアシング) を抑える。
-fn saw(note: &Note, t: f64, sample_rate: f64) -> f64 {
-    let freq = note_hz(note);
+fn saw(pitch: u8, t: f64, sample_rate: f64) -> f64 {
+    let freq = note_hz(pitch);
     let phase = (t * freq).fract();
     // 1 サンプルで進む位相。段差の前後 1 サンプルだけ補正する。
     let dt = (freq / sample_rate).min(0.5);
@@ -500,8 +613,8 @@ fn saw(note: &Note, t: f64, sample_rate: f64) -> f64 {
 }
 
 /// キック。高いところから基音 (ノートの高さ) まで一気に落ちるサイン波。
-fn kick(note: &Note, t: f64) -> f64 {
-    let base = note_hz(note);
+fn kick(pitch: u8, t: f64) -> f64 {
+    let base = note_hz(pitch);
     // 周波数 base * (1 + R * exp(-t / S)) を積分したもの (周回数)。
     let cycles = base
         * (t + KICK_SWEEP_RATIO * KICK_SWEEP_SECONDS * (1.0 - (-t / KICK_SWEEP_SECONDS).exp()));
@@ -511,8 +624,8 @@ fn kick(note: &Note, t: f64) -> f64 {
 /// ハイハット。倍音関係にない矩形波 6 本 (金属音) と高域の雑音を混ぜる。
 /// 音量の減り方はノートの長さに比例するので、長いノートほど開いた音になる。
 /// `n` は、発音してから何フレームめか (`t` と同じ時刻)。
-fn hat(note: &Note, index: usize, t: f64, n: u64, length_seconds: f64) -> f64 {
-    let scale = 2f64.powf((f64::from(note.pitch) - 60.0) / 12.0);
+fn hat(pitch: u8, index: usize, t: f64, n: u64, length_seconds: f64) -> f64 {
+    let scale = 2f64.powf((f64::from(pitch) - 60.0) / 12.0);
     let mut metal = 0.0;
     for partial in HAT_PARTIALS {
         metal += if (t * partial * scale).fract() < 0.5 {
@@ -612,13 +725,14 @@ pub fn render_blocks<E>(
     mut emit: impl FnMut(&[f32]) -> Result<(), E>,
 ) -> Result<Stats, E> {
     let mut engine = Engine::new(sample_rate);
+    let plan = RenderPlan::new(Generation::FIRST, project, runtime, sample_rate);
     let mut levels = Levels::default();
     let mut block = [0.; 4096];
     let mut remaining = frames;
     while remaining > 0 {
         let n = remaining.min(block.len() / 2);
         let (samples, _) = block.split_at_mut(n * 2);
-        engine.render(Generation::FIRST, project, runtime, samples);
+        engine.render(&plan, samples);
         levels.add(samples);
         emit(samples)?;
         remaining -= n;
@@ -635,7 +749,8 @@ pub fn render_offline(
     frames: usize,
 ) -> Vec<f32> {
     let mut out = vec![0.0; frames * 2];
-    Engine::new(sample_rate).render(Generation::FIRST, project, runtime, &mut out);
+    let plan = RenderPlan::new(Generation::FIRST, project, runtime, sample_rate);
+    Engine::new(sample_rate).render(&plan, &mut out);
     out
 }
 

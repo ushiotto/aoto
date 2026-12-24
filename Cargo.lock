@@ -177,7 +177,7 @@ dependencies = [
  "aoto-core",
  "aoto-engine",
  "aoto-ipc",
- "arc-swap",
+ "assert_no_alloc",
  "cpal",
  "serde",
  "serde_json",
@@ -191,8 +191,10 @@ name = "aoto-engine"
 version = "0.1.0"
 dependencies = [
  "aoto-core",
+ "aoto-engine",
  "assert_no_alloc",
  "proptest",
+ "rtrb",
  "serde",
  "serde_json",
 ]
@@ -219,6 +221,7 @@ dependencies = [
  "aoto-engine",
  "aoto-file",
  "aoto-ipc",
+ "assert_no_alloc",
  "proptest",
  "serde",
  "serde_json",
@@ -244,15 +247,6 @@ version = "0.1.0"
 dependencies = [
  "proptest",
  "thiserror 2.0.21",
-]
-
-[[package]]
-name = "arc-swap"
-version = "1.9.5"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "84a22b5d51209f6de83d37a0b33d320acb8da88823e42a94c075140708f032a5"
-dependencies = [
- "rustversion",
 ]
 
 [[package]]
@@ -2859,6 +2853,12 @@ dependencies = [
  "web-sys",
  "windows-sys 0.61.2",
 ]
+
+[[package]]
+name = "rtrb"
+version = "0.4.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "5974e397833d890f2f74963408e0d4a6cd8eda2f6a445ae06750291b5d7a997e"
 
 [[package]]
 name = "rustc-hash"

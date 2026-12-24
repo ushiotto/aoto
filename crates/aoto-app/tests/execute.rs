@@ -787,6 +787,24 @@ fn the_unsaved_mark_agrees_with_the_bytes_on_disk_through_eviction_undo_redo_and
     assert!(check(&app, "保存した位置"));
 }
 
+/// `republish` は、いまの文書をそのまま、もう 1 度だけ音を鳴らす側に渡す。文書は何も変わらない。
+#[test]
+fn republishing_hands_over_the_same_document_once_and_changes_nothing() {
+    let (mut app, published) = app();
+    app.execute(&dispatch(Command::TempoSet { bpm: 99.0 }))
+        .expect("tempo");
+    let _ = published.try_iter().count();
+    let before = app.document().clone();
+    let view = app.view();
+    app.republish();
+    assert_eq!(
+        published.try_iter().collect::<Vec<_>>(),
+        std::slice::from_ref(&before)
+    );
+    assert_eq!(app.document(), &before);
+    assert_eq!(app.view(), view);
+}
+
 // レビュー (#82): 通らなかったバッチの前後で、続いているジェスチャーと、音を鳴らす側に渡った回数が変わらないこと。
 #[test]
 fn a_failing_batch_leaves_the_open_gesture_and_the_sound_alone() {

@@ -27,7 +27,7 @@ fn temp(name: &str) -> PathBuf {
 /// アプリの音声スレッドと同じ入力 (世代・プロジェクト・再生の状態) で、次の 1 ブロックを書いたときのピーク (dBFS)。
 fn peak_db(engine: &mut Engine, doc: &Document) -> Option<f64> {
     let mut out = vec![0.0f32; 4096];
-    engine.render(
+    engine.render_project(
         doc.generation(),
         doc.session().project(),
         doc.session().runtime(),
