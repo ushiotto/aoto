@@ -9,8 +9,10 @@
 //! - 依頼の型は [`aoto_ipc::Request`] そのもの。アプリと CLI が交わす型と、実行の入口が受ける型を分けない
 //!   (2 つの enum を手でそろえ続けることになるため)。
 //! - [`App::execute`] が失敗したら、何も変わらない (プロジェクト、再生、未保存の印、ファイルの場所、世代、ディスクのファイル)。
+//!   ディスクについての例外は 1 つだけ: 保存しようとした場所の隣に、排他のための `.<ファイル名>.lock` が新しくできることがある
+//!   (消さない決まり。[`aoto_file::save`])。ほかのファイルは、書きかけを置く名前にもとからあったものも含めて、変わらない。
 //! - 成功して、鳴らすものが変わりうる依頼のあとは、`App::new` に渡した `publish` が必ず 1 度呼ばれる
-//!   (音声スレッドへの受け渡しは、ここ 1 か所)。
+//!   (音声スレッドへの受け渡しは、ここ 1 か所)。渡すかどうかは、依頼の variant ごとに `reaches_the_sound` が決める。
 //! - ファイルは読み書きするが、スレッド・ロック・音声デバイス・ウィンドウは持たない。
 //!
 //! # 外からは変えられない
@@ -38,35 +40,54 @@
 //! app.document_mut();
 //! ```
 //!
-//! `Document` を変える関数は、このクレートの外からは呼べない。`Document` を外で組み立てることもできない。
-//!
-//! ```compile_fail,E0624
-//! let mut document = aoto_app::Document::default();
-//! document.dispatch_expecting(&aoto_core::Command::Undo, None);
-//! ```
-//!
-//! ```compile_fail,E0624
-//! let mut document = aoto_app::Document::default();
-//! document.reset();
-//! ```
-//!
-//! ```compile_fail,E0624
-//! let mut document = aoto_app::Document::default();
-//! document.open(std::path::Path::new("song.aoto"));
-//! ```
-//!
-//! ```compile_fail,E0624
-//! let mut document = aoto_app::Document::default();
-//! document.save(None);
-//! ```
+//! `Document` を作る関数は、このクレートの外からは呼べない。外で手に入る自分の `Document` は、
+//! `App` が持っているものの写し (`clone`) だけ。
 //!
 //! ```compile_fail,E0624
 //! aoto_app::Document::unsaved(aoto_core::Session::demo());
 //! ```
 //!
+//! ```compile_fail,E0599
+//! aoto_app::Document::default();
+//! ```
+//!
+//! その写しも、外からは変えられない: 項目は非公開で、変える関数は呼べない
+//! (写しを変えても `App` は変わらないが、変えた写しを「いまの文書」として扱う書き方を作らせない)。
+//!
 //! ```compile_fail,E0616
-//! let mut document = aoto_app::Document::default();
+//! let app = aoto_app::App::new(aoto_core::Session::demo(), |_| {});
+//! let mut document = app.document().clone();
+//! document.session.dispatch(&aoto_core::Command::Undo);
+//! ```
+//!
+//! ```compile_fail,E0616
+//! let app = aoto_app::App::new(aoto_core::Session::demo(), |_| {});
+//! let mut document = app.document().clone();
 //! document.dirty = true;
+//! ```
+//!
+//! ```compile_fail,E0624
+//! let app = aoto_app::App::new(aoto_core::Session::demo(), |_| {});
+//! let mut document = app.document().clone();
+//! document.dispatch_expecting(&aoto_core::Command::Undo, None);
+//! ```
+//!
+//! ```compile_fail,E0624
+//! let app = aoto_app::App::new(aoto_core::Session::demo(), |_| {});
+//! let mut document = app.document().clone();
+//! document.reset();
+//! ```
+//!
+//! ```compile_fail,E0624
+//! let app = aoto_app::App::new(aoto_core::Session::demo(), |_| {});
+//! let mut document = app.document().clone();
+//! document.open(std::path::Path::new("song.aoto"));
+//! ```
+//!
+//! ```compile_fail,E0624
+//! let app = aoto_app::App::new(aoto_core::Session::demo(), |_| {});
+//! let mut document = app.document().clone();
+//! document.save(None);
 //! ```
 //!
 //! `execute` が返す [`View`] は写し。書き換えても、アプリの状態は変わらない。
@@ -118,7 +139,16 @@ impl App {
     /// `session` を、まだ保存していない文書として開いた状態から始める。
     ///
     /// `publish` は、音を鳴らす側へいまの状態を渡すためのもの。ここで 1 度 (最初の状態)、そのあとは
-    /// プロジェクト・再生の状態・世代のどれかが変わりうる依頼が通るたびに呼ばれる。渡す先がなければ `|_| {}`。
+    /// プロジェクト・再生の状態・世代のどれかが変わりうる依頼が通るたびに、ちょうど 1 度呼ばれる
+    /// (失敗した依頼、読むだけの依頼、保存では呼ばれない)。渡す先がなければ `|_| {}`。
+    ///
+    /// `publish` は [`App::execute`] の中から、`App` を `&mut` で借りたまま呼ばれる
+    /// (アプリ本体では、`App` を入れた `Mutex` を持ったまま)。だから、`publish` の中では:
+    ///
+    /// - **`App` に戻らない。** 同じ `App` の `execute` や `document` を呼ぶ (その `Mutex` を取る) と、自分を待って止まる。
+    /// - **待たない。** ファイル・通信・ほかのロックを待つあいだ、画面と CLI からの依頼がすべて止まる。
+    ///
+    /// 受け取った文書から要るものを写して、待たずに置ける場所 (`ArcSwap` など) に置くだけにする。
     #[must_use]
     pub fn new(session: Session, publish: impl FnMut(&Document) + Send + 'static) -> Self {
         Self::opening(Document::unsaved(session), publish)
@@ -163,7 +193,7 @@ impl App {
     /// その場合、何も変わらず、`publish` も呼ばれない。
     pub fn execute(&mut self, request: &Request) -> Result<View, Error> {
         match request {
-            Request::Show => return Ok(self.view()),
+            Request::Show => {}
             Request::Dispatch {
                 command,
                 expected_revision,
@@ -172,14 +202,32 @@ impl App {
                 .dispatch_expecting(command, *expected_revision)?,
             Request::New => self.document.reset(),
             Request::Open { path } => self.document.open(path)?,
-            Request::Save { path } => {
-                // 保存は、鳴らすものを変えない。
-                self.document.save(path.as_deref())?;
-                return Ok(self.view());
-            }
+            Request::Save { path } => self.document.save(path.as_deref())?,
         }
-        (self.publish)(&self.document);
+        // ここへ来るのは、依頼が通ったときだけ。
+        if reaches_the_sound(request) {
+            (self.publish)(&self.document);
+        }
         Ok(self.view())
+    }
+}
+
+/// 通った依頼のあと、音を鳴らす側へいまの文書を渡すか。
+///
+/// 渡すのは、プロジェクト・再生の状態・世代のどれかが変わりうる依頼。迷ったら渡す
+/// (渡しすぎは同じものをもう 1 度渡すだけだが、渡し忘れると、画面と違うものが鳴る)。
+#[deny(
+    clippy::wildcard_enum_match_arm,
+    clippy::match_wildcard_for_single_variants,
+    reason = "Request に variant を足したら、音を鳴らす側へ渡すかどうかをここで選ぶ (「それ以外」の腕を書かない)"
+)]
+fn reaches_the_sound(request: &Request) -> bool {
+    match request {
+        // 読むだけ。保存も、鳴らすものを変えない。
+        Request::Show | Request::Save { .. } => false,
+        // 編集・Undo・Redo はプロジェクトを、再生のコマンドは再生の状態を変える。
+        // 新規と開くは、別のプロジェクトに替わり、再生が止まり、世代が進む。
+        Request::Dispatch { .. } | Request::New | Request::Open { .. } => true,
     }
 }
 

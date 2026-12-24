@@ -7,8 +7,9 @@ use aoto_file::FileError;
 
 /// アプリが開いている 1 つのプロジェクト。どのファイルか、保存していない変更があるかを覚えている。
 ///
-/// 外からは読めるだけ。作るのも変えるのも [`crate::App`] だけで、変える入口は [`crate::App::execute`] しかない。
-#[derive(Debug, Clone, PartialEq, Default)]
+/// 外からは読めるだけ。作るのも変えるのも [`crate::App`] だけで、変える入口は [`crate::App::execute`] しかない
+/// (`Default` を付けない: 付けると、外で作れてしまう)。
+#[derive(Debug, Clone, PartialEq)]
 pub struct Document {
     session: Session,
     /// いまのプロジェクトが、開いてから何番めの文書か。新規と開くのたびに変わる。
@@ -92,7 +93,7 @@ impl Document {
     pub(crate) fn reset(&mut self) {
         *self = Self {
             generation: self.generation.next(),
-            ..Self::default()
+            ..Self::unsaved(Session::default())
         };
     }
 

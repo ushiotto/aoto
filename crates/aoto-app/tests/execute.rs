@@ -1,6 +1,8 @@
 //! 実行の入口 ([`App::execute`]、[`execute_on_file`]) の決まり。
 //!
 //! - 失敗した依頼は何も変えない: プロジェクト、再生の状態、未保存の印、ファイルの場所、世代、revision、ディスクのファイル。
+//!   ディスクで増えてよいのは、その依頼が排他した場所の lock ファイル (`.<ファイル名>.lock`) だけ。
+//!   書きかけを置く名前にもとからあったファイルも変わらない。
 //! - 成功した依頼は、その分類が変えてよいものだけを変える。
 //! - 鳴らすものが変わりうる依頼のあとは、音を鳴らす側に、いまの文書がちょうど 1 度渡る。
 
@@ -17,6 +19,29 @@ use aoto_core::{Command, CommandClass, Project, Runtime, Session};
 use aoto_ipc::strategies::any_request;
 use aoto_ipc::{Request, RequestClass};
 use proptest::prelude::*;
+
+/// ディスクにあるファイルと、その中身。
+type Files = BTreeMap<PathBuf, Vec<u8>>;
+
+/// `path` と同じフォルダの、`.<ファイル名><suffix>`。
+fn sibling(path: &Path, suffix: &str) -> PathBuf {
+    let name = path.file_name().expect("file name").to_string_lossy();
+    path.with_file_name(format!(".{name}{suffix}"))
+}
+
+/// `path` の保存が排他に使うファイル (`docs/architecture.md` の「プロジェクトファイル」)。
+fn lock_of(path: &Path) -> PathBuf {
+    sibling(path, ".lock")
+}
+
+/// `path` の保存が、書きかけを置くのに最初に試す名前
+/// (名前が変わったら `aoto-file` の `writing_never_touches_a_file_that_already_has_the_temporary_name` が落ちる)。
+fn temporary_of(path: &Path) -> PathBuf {
+    sibling(path, &format!(".{}.tmp", std::process::id()))
+}
+
+/// 書きかけを置く名前に、もとからあるファイルの中身。
+const SOMEONE_ELSES: &str = "someone else's";
 
 /// テスト 1 回ぶんの作業フォルダ。読めないファイル・書けない場所も用意する。
 struct Workspace {
@@ -73,6 +98,18 @@ impl Workspace {
         self.file("read-only/song.aoto")
     }
 
+    /// [`Workspace::paths`] の数。
+    const PATHS: usize = 6;
+
+    /// `occupied` が真の場所 ([`Workspace::paths`] の順) で、書きかけを置く名前に別のファイルがある作業フォルダ。
+    fn occupied(name: &str, occupied: &[bool]) -> Self {
+        let workspace = Self::new(name);
+        for (index, _) in occupied.iter().enumerate().filter(|(_, &is)| is) {
+            workspace.occupy(index);
+        }
+        workspace
+    }
+
     /// 依頼に出てくる場所すべて。
     fn paths(&self) -> Vec<PathBuf> {
         vec![
@@ -85,15 +122,25 @@ impl Workspace {
         ]
     }
 
-    /// 作業フォルダの下にあるファイルすべてと、その中身。
-    /// 排他のための lock ファイルは数えない (保存を試みるだけで作られ、消さない決まり)。
-    fn files(&self) -> BTreeMap<PathBuf, Vec<u8>> {
-        fn walk(dir: &Path, found: &mut BTreeMap<PathBuf, Vec<u8>>) {
+    /// `paths()` の `index` 番めの保存が書きかけを置く名前に、別のファイルを置いておく。
+    /// フォルダがない場所には置けないので、何もしない。
+    fn occupy(&self, index: usize) {
+        let temporary = temporary_of(&self.paths()[index]);
+        self.set_read_only(false);
+        if temporary.parent().is_some_and(Path::is_dir) {
+            std::fs::write(temporary, SOMEONE_ELSES).expect("occupy");
+        }
+        self.set_read_only(true);
+    }
+
+    /// 作業フォルダの下にあるファイルすべて (lock ファイルも、書きかけの名前のファイルも) と、その中身。
+    fn files(&self) -> Files {
+        fn walk(dir: &Path, found: &mut Files) {
             for entry in std::fs::read_dir(dir).expect("list").flatten() {
                 let path = entry.path();
                 if path.is_dir() {
                     walk(&path, found);
-                } else if path.extension().is_none_or(|extension| extension != "lock") {
+                } else {
                     found.insert(path.clone(), std::fs::read(&path).expect("read"));
                 }
             }
@@ -101,6 +148,21 @@ impl Workspace {
         let mut found = BTreeMap::new();
         walk(&self.dir, &mut found);
         found
+    }
+
+    /// いまのファイルすべて。ただし、依頼の前 (`before`) にはなかった `locked` の lock ファイルは数えない。
+    ///
+    /// 排他した場所の lock ファイルは、保存を試みるだけで作られ、消さない決まり
+    /// (消すと、待っている別の aoto と別々のファイルを排他してしまう)。
+    /// 「失敗した依頼はディスクを変えない」から外れてよいのは、これだけ。
+    fn files_but_a_new_lock(&self, before: &Files, locked: Option<&Path>) -> Files {
+        let mut now = self.files();
+        if let Some(lock) = locked.map(lock_of) {
+            if !before.contains_key(&lock) && now.get(&lock).is_some_and(Vec::is_empty) {
+                now.remove(&lock);
+            }
+        }
+        now
     }
 }
 
@@ -121,6 +183,14 @@ fn app() -> (App, Receiver<Document>) {
     let first: Vec<Document> = published.try_iter().collect();
     assert_eq!(first, [app.document().clone()], "最初の状態が渡る");
     (app, published)
+}
+
+/// `App::execute` が、この依頼のために排他する場所。保存だけが排他する (保存先)。
+fn locked_by(request: &Request, before: &Document) -> Option<PathBuf> {
+    match request {
+        Request::Save { path } => path.as_deref().or(before.path()).map(Path::to_owned),
+        Request::Show | Request::Dispatch { .. } | Request::New | Request::Open { .. } => None,
+    }
 }
 
 fn dispatch(command: Command) -> Request {
@@ -294,11 +364,21 @@ fn every_kind_of_failure_changes_nothing_and_reaches_nobody() {
         refused.push(("save: read-only folder", save_to(&workspace.read_only())));
     }
     for (what, request) in refused {
+        let now = workspace.files();
         let error = app.execute(&request).expect_err(what);
         assert_eq!(app.document(), &before, "{what}: {error}");
-        assert_eq!(workspace.files(), files, "{what}: {error}");
+        let locked = locked_by(&request, &before);
+        assert_eq!(
+            workspace.files_but_a_new_lock(&now, locked.as_deref()),
+            now,
+            "{what}: {error}"
+        );
         assert_eq!(published.try_iter().count(), 0, "{what}: {error}");
     }
+    // 保存先がフォルダのときだけ、排他のためのファイルが残る (フォルダがない・書けない場所には作れない)。
+    let mut left = files.clone();
+    left.insert(lock_of(&workspace.folder()), Vec::new());
+    assert_eq!(workspace.files(), left);
 
     // 開いているファイルに書けなくなったときの保存も、未保存の印を消さない。
     if read_only_holds {
@@ -308,6 +388,151 @@ fn every_kind_of_failure_changes_nothing_and_reaches_nobody() {
         let (before, files) = (app.document().clone(), workspace.files());
         assert!(app.execute(&Request::Save { path: None }).is_err());
         assert_eq!((app.document(), workspace.files()), (&before, files));
+    }
+}
+
+// 独立レビュー (#79): 120 BPM で保存し、145 にしてから、フォルダへの別名保存に失敗すると、
+// 書きかけを置く名前が保存済みの曲へのハードリンクだったとき、曲が 145 に書き換わっていた。
+#[test]
+fn a_failed_save_as_never_writes_through_a_file_that_has_the_temporary_name() {
+    let workspace = Workspace::new("hard-link");
+    let (song, folder) = (workspace.file("song.aoto"), workspace.folder());
+    let (mut app, _published) = app();
+    app.execute(&dispatch(Command::TempoSet { bpm: 120.0 }))
+        .expect("tempo");
+    app.execute(&save_to(&song)).expect("save");
+    app.execute(&dispatch(Command::TempoSet { bpm: 145.0 }))
+        .expect("tempo");
+    std::fs::hard_link(&song, temporary_of(&folder)).expect("hard link");
+    let (before, files) = (app.document().clone(), workspace.files());
+
+    let error = app.execute(&save_to(&folder)).expect_err("a folder");
+    assert!(matches!(error, Error::File(_)), "{error}");
+    assert_eq!(aoto_file::load(&song).expect("load").project().tempo, 120.0);
+    assert_eq!(app.document(), &before);
+    assert_eq!(workspace.files_but_a_new_lock(&files, Some(&folder)), files);
+}
+
+#[test]
+fn a_file_that_has_the_temporary_name_keeps_its_bytes() {
+    let workspace = Workspace::new("temporary-name");
+    let (path, folder) = (workspace.file("a.aoto"), workspace.folder());
+    let taken = [temporary_of(&path), temporary_of(&folder)];
+    for temporary in &taken {
+        std::fs::write(temporary, SOMEONE_ELSES).expect("occupy");
+    }
+    let kept = || {
+        taken
+            .iter()
+            .all(|temporary| std::fs::read(temporary).expect("read") == SOMEONE_ELSES.as_bytes())
+    };
+    let (mut app, _published) = app();
+    let tempo = dispatch(Command::TempoSet { bpm: 99.0 });
+
+    // 成功する保存 (別名、上書き)、失敗する保存、ファイルに対する編集。
+    app.execute(&save_to(&path)).expect("save as");
+    app.execute(&tempo).expect("tempo");
+    app.execute(&Request::Save { path: None }).expect("save");
+    assert!(kept());
+    assert!(app.execute(&save_to(&folder)).is_err());
+    assert!(kept());
+    execute_on_file(&path, &tempo).expect("edit");
+    assert!(kept());
+
+    // 残るのは、保存したファイル、排他のためのファイル、もとからあったファイルだけ (書きかけは残らない)。
+    let names: Vec<PathBuf> = workspace.files().into_keys().collect();
+    let mut expected = vec![
+        path.clone(),
+        lock_of(&path),
+        lock_of(&folder),
+        temporary_of(&path),
+        temporary_of(&folder),
+        workspace.garbage(),
+        workspace.read_only(),
+        lock_of(&workspace.read_only()),
+    ];
+    expected.sort();
+    assert_eq!(names, expected);
+    assert_eq!(aoto_file::load(&path).expect("load").project().tempo, 99.0);
+}
+
+#[test]
+fn on_a_file_an_edit_that_cannot_be_saved_changes_nothing() {
+    let workspace = Workspace::new("on-file-save-fails");
+    let path = workspace.read_only();
+    // 書きかけを置く名前に別のファイルがあっても同じ。
+    workspace.occupy(Workspace::PATHS - 1);
+    assert_eq!(workspace.paths().last(), Some(&path));
+    let files = workspace.files();
+    // root で動かしていると、書き込めないフォルダにも書ける。
+    let read_only_holds = std::fs::write(workspace.file("read-only/probe"), "").is_err();
+    let _ = std::fs::remove_file(workspace.file("read-only/probe"));
+    let tempo = dispatch(Command::TempoSet { bpm: 99.0 });
+    // 読めて、コマンドも通る。失敗するのは保存だけ。
+    execute_on_file(&path, &Request::Show).expect("show");
+    let result = execute_on_file(&path, &tempo);
+    if read_only_holds {
+        assert!(
+            matches!(result, Err(Error::File(aoto_file::FileError::Io { .. }))),
+            "{result:?}"
+        );
+        // lock ファイルは前からあるので、ディスクは 1 バイトも変わらない。
+        assert_eq!(workspace.files(), files);
+    }
+}
+
+// 音を鳴らす側に渡るのは、鳴らすものが変わりうる依頼が通ったときに、ちょうど 1 度。
+#[test]
+fn the_sound_hears_every_successful_change_exactly_once_and_nothing_else() {
+    let workspace = Workspace::new("publish");
+    let (mut app, published) = app();
+    let heard = |app: &App| -> Vec<Document> {
+        let heard: Vec<Document> = published.try_iter().collect();
+        // 渡るのは、いつも変わったあとの文書。
+        assert!(heard.iter().all(|document| document == app.document()));
+        heard
+    };
+    let tempo = dispatch(Command::TempoSet { bpm: 99.0 });
+    let changes = [
+        ("edit", tempo.clone()),
+        ("undo", dispatch(Command::Undo)),
+        ("redo", dispatch(Command::Redo)),
+        (
+            "runtime",
+            dispatch(Command::SceneLaunch { scene: 3.into() }),
+        ),
+        ("new", Request::New),
+        ("open", open(&workspace.read_only())),
+    ];
+    for (what, request) in changes {
+        app.execute(&request).expect(what);
+        assert_eq!(heard(&app).len(), 1, "{what}");
+    }
+
+    app.execute(&tempo).expect("tempo");
+    assert_eq!(heard(&app).len(), 1);
+    let silent = [
+        ("show", Request::Show),
+        ("save as", save_to(&workspace.file("a.aoto"))),
+        ("save", Request::Save { path: None }),
+    ];
+    for (what, request) in silent {
+        app.execute(&request).expect(what);
+        assert_eq!(heard(&app).len(), 0, "{what}");
+    }
+    let refused = [
+        ("edit", dispatch(Command::TrackRemove { track: 99.into() })),
+        ("redo", dispatch(Command::Redo)),
+        (
+            "runtime",
+            dispatch(Command::SceneLaunch { scene: 99.into() }),
+        ),
+        ("open", open(&workspace.missing())),
+        ("save as", save_to(&workspace.folder())),
+    ];
+    for (what, request) in refused {
+        assert!(app.execute(&request).is_err(), "{what}");
+        assert_eq!(heard(&app).len(), 0, "{what}");
     }
 }
 
@@ -385,7 +610,11 @@ fn on_a_file_an_edit_is_read_executed_and_saved_and_everything_else_leaves_the_f
     }
     assert!(execute_on_file(&workspace.garbage(), &add).is_err());
     assert!(execute_on_file(&workspace.garbage(), &Request::Show).is_err());
-    assert_eq!(workspace.files(), saved);
+    // 読めなかった編集が残すのは、排他のためのファイルだけ。
+    assert_eq!(
+        workspace.files_but_a_new_lock(&saved, Some(&workspace.garbage())),
+        saved
+    );
 }
 
 proptest! {
@@ -393,17 +622,22 @@ proptest! {
     fn a_failed_request_changes_nothing_and_a_successful_one_only_what_its_class_may(
         // 場所は仮の名前で作り、作業フォルダを作ってから本物の場所に読み替える。
         requests in prop::collection::vec(any_request(Workspace::placeholders()), 0..40),
+        // 書きかけを置く名前に、もとから別のファイルがある場所。
+        occupied in prop::collection::vec(any::<bool>(), Workspace::PATHS),
     ) {
-        let workspace = Workspace::new("property");
+        let workspace = Workspace::occupied("property", &occupied);
         let (mut app, published) = app();
         for request in requests.iter().map(|request| workspace.resolve(request)) {
             let (before, files) = (app.document().clone(), workspace.files());
+            let locked = locked_by(&request, &before);
             let result = app.execute(&request);
             let document = app.document().clone();
             let now: Vec<Document> = published.try_iter().collect();
             let Ok(view) = result else {
                 prop_assert_eq!(&document, &before, "{:?}", request);
-                prop_assert_eq!(workspace.files(), files, "{:?}", request);
+                prop_assert_eq!(
+                    workspace.files_but_a_new_lock(&files, locked.as_deref()), files, "{:?}", request
+                );
                 prop_assert_eq!(now, [], "{:?}", request);
                 continue;
             };
@@ -468,10 +702,12 @@ proptest! {
                     prop_assert_eq!(
                         (document.path(), document.dirty()), (Some(target), false)
                     );
-                    // 書いたのは保存先だけで、中身は開き直せば同じプロジェクトと履歴。
+                    // 書いたのは保存先 (と、その排他のためのファイル) だけで、中身は開き直せば同じプロジェクトと履歴。
+                    prop_assert!(lock_of(target).is_file());
+                    let now = workspace.files_but_a_new_lock(&files, Some(target));
                     let mut expected = files;
                     expected.insert(target.to_owned(), saved_form(session).into_bytes());
-                    prop_assert_eq!(workspace.files(), expected);
+                    prop_assert_eq!(now, expected);
                     prop_assert_eq!(
                         saved_form(&aoto_file::load(target).expect("load")), saved_form(session)
                     );
@@ -480,12 +716,68 @@ proptest! {
             prop_assert_eq!(request.class() == RequestClass::Read, request == Request::Show);
         }
     }
+
+    #[test]
+    fn on_a_file_a_failed_request_changes_nothing_and_an_edit_writes_only_that_file(
+        steps in prop::collection::vec((0..Workspace::PATHS, on_file_request()), 0..24),
+        occupied in prop::collection::vec(any::<bool>(), Workspace::PATHS),
+    ) {
+        let workspace = Workspace::occupied("on-file-property", &occupied);
+        for (index, request) in steps {
+            let path = workspace.paths()[index].clone();
+            let request = workspace.resolve(&request);
+            let files = workspace.files();
+            let on_file = match request.class() {
+                RequestClass::Read | RequestClass::Command(CommandClass::Edit) => true,
+                RequestClass::Command(CommandClass::Runtime) | RequestClass::Document => false,
+            };
+            // 実行する前の中身に、同じ依頼を `App` で実行したもの (読めない・通らないなら `None`)。
+            // ファイルに対して実行できない依頼 (ディスクに触るものがある) は、手本でも実行しない。
+            let session = aoto_file::load_or_default(&path).ok().filter(|_| on_file);
+            let expected = session.and_then(|session| {
+                let mut app = App::new(session, |_| {});
+                app.execute(&request).ok().map(|_| app.document().session().clone())
+            });
+            // 排他するのは、編集のときの、そのファイルだけ。
+            let locked = (request.class() == RequestClass::Command(CommandClass::Edit))
+                .then_some(path.as_path());
+            let result = execute_on_file(&path, &request);
+            let now = workspace.files_but_a_new_lock(&files, locked);
+            let Ok(view) = result else {
+                // 読めない・通らないときも、保存の段階で失敗したとき (書けないフォルダ) も、何も変わらない。
+                prop_assert_eq!(now, files, "{}: {:?}", path.display(), request);
+                continue;
+            };
+            let expected = expected.expect("App::execute でも通る依頼");
+            prop_assert_eq!(&view, &expected.view());
+            match request.class() {
+                RequestClass::Read => prop_assert_eq!(workspace.files(), files),
+                RequestClass::Command(CommandClass::Edit) => {
+                    prop_assert!(lock_of(&path).is_file());
+                    let mut written = files;
+                    written.insert(path.clone(), saved_form(&expected).into_bytes());
+                    prop_assert_eq!(now, written, "{}: {:?}", path.display(), request);
+                }
+                RequestClass::Command(CommandClass::Runtime) | RequestClass::Document => {
+                    prop_assert!(false, "ファイルに対して実行できてしまいました: {:?}", request);
+                }
+            }
+        }
+    }
+}
+
+/// ファイルに対して実行する依頼。保存の段階まで進むものが多く出るよう、必ず通る編集を混ぜる。
+fn on_file_request() -> impl Strategy<Value = Request> {
+    prop_oneof![
+        3 => any_request(Workspace::placeholders()),
+        2 => (60u32..200).prop_map(|bpm| dispatch(Command::TempoSet { bpm: f64::from(bpm) })),
+    ]
 }
 
 impl Workspace {
     /// 生成器に渡す、作業フォルダを決める前の名前。[`Workspace::resolve`] で本物の場所に読み替える。
     fn placeholders() -> Vec<PathBuf> {
-        (0..6)
+        (0..Self::PATHS)
             .map(|index| PathBuf::from(index.to_string()))
             .collect()
     }

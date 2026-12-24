@@ -10,7 +10,7 @@ pub mod migrations;
 mod unique;
 pub mod validation;
 
-use std::io::Read;
+use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 
 use aoto_core::Session;
@@ -123,6 +123,39 @@ fn sibling(path: &Path, suffix: &str) -> Result<PathBuf, FileError> {
     Ok(path.with_file_name(hidden))
 }
 
+/// 書きかけを置く名前を、いくつまで試すか。
+const TEMPORARY_ATTEMPTS: u32 = 1024;
+
+/// 書きかけを置く、`attempt` 番めの名前 (`path` と同じフォルダ。置き換えは同じフォルダの中でしかできない)。
+fn temporary_sibling(path: &Path, attempt: u32) -> Result<PathBuf, FileError> {
+    let pid = std::process::id();
+    if attempt == 0 {
+        sibling(path, &format!(".{pid}.tmp"))
+    } else {
+        sibling(path, &format!(".{pid}.{attempt}.tmp"))
+    }
+}
+
+/// 書きかけを置くファイルを、`path` の隣に新しく作る。すでにある名前は使わず、別の名前を試す。
+/// だから、返したファイルはこの呼び出しが作ったもので、ほかの誰のものでもない。
+fn create_temporary(path: &Path) -> Result<(PathBuf, std::fs::File), FileError> {
+    let mut taken = None;
+    for attempt in 0..TEMPORARY_ATTEMPTS {
+        let temporary = temporary_sibling(path, attempt)?;
+        match std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&temporary)
+        {
+            Ok(file) => return Ok((temporary, file)),
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => taken = Some(error),
+            Err(error) => return Err(FileError::io(path)(error)),
+        }
+    }
+    let error = taken.unwrap_or_else(|| std::io::ErrorKind::AlreadyExists.into());
+    Err(FileError::io(path)(error))
+}
+
 /// `path` を書き換える権利を、取れるまで待って取る。
 fn lock(path: &Path) -> Result<WriteLock, FileError> {
     let lock_path = sibling(path, ".lock")?;
@@ -159,27 +192,33 @@ pub fn edit<T, E: From<FileError>>(
     Ok(value)
 }
 
-/// いまの版 ([`CURRENT_VERSION`]) で保存する。途中で失敗しても元のファイルを壊さないよう、隣に書いてから置き換える。
+/// いまの版 ([`CURRENT_VERSION`]) で保存する。途中で失敗しても元のファイルを壊さないよう、隣に新しく作ったファイルに書いてから置き換える。
 /// ほかの aoto が同じファイルを [`edit`] しているあいだは、それが終わるのを待つ。
 ///
 /// # Errors
 ///
 /// `path` がファイル名で終わっていないとき、書き込めないとき、[`load`] が読める大きさを超えるとき。
-/// 元のファイルはそのまま残る。
+/// 元のファイルも、ほかのファイルも、そのまま残る。失敗しても増えうるのは、排他のための `.<ファイル名>.lock` だけ。
 pub fn save(path: &Path, session: &Session) -> Result<(), FileError> {
     let _lock = lock(path)?;
     write(path, session)
 }
 
 /// 排他を取ったあとの保存。
+///
+/// この呼び出しが新しく作ったファイルに書き、それを `path` に置き換える。失敗したら、作ったファイルだけを消す。
+/// 書きかけを置く名前にすでにファイルがあっても、それには触らない (消さない、書かない、置き換えない)。
 fn write(path: &Path, session: &Session) -> Result<(), FileError> {
     let text = format::encode(session).map_err(FileError::Encode)?;
     // 開き直せないファイルは作らない。
     validation::check_size(text.len() as u64).map_err(FileError::invalid(path))?;
-    let temp = sibling(path, &format!(".{}.tmp", std::process::id()))?;
-    let result = std::fs::write(&temp, text).and_then(|()| std::fs::rename(&temp, path));
+    let (temporary, mut file) = create_temporary(path)?;
+    let result = file.write_all(text.as_bytes()).and_then(|()| {
+        drop(file);
+        std::fs::rename(&temporary, path)
+    });
     if result.is_err() {
-        let _ = std::fs::remove_file(&temp);
+        let _ = std::fs::remove_file(&temporary);
     }
     result.map_err(FileError::io(path))
 }
@@ -230,6 +269,71 @@ mod tests {
         // 残るのは、プロジェクトファイルと、排他のための lock ファイルだけ (書きかけのファイルは残らない)。
         assert_eq!(names, [".song.aoto.lock", "song.aoto"]);
         assert_eq!(loaded.project(), &Project::demo());
+    }
+
+    /// `dir` の下のファイルすべてと、その中身。
+    fn listing(dir: &Path) -> std::collections::BTreeMap<String, Vec<u8>> {
+        std::fs::read_dir(dir)
+            .expect("list")
+            .flatten()
+            .filter(|entry| entry.path().is_file())
+            .map(|entry| {
+                (
+                    entry.file_name().to_string_lossy().into_owned(),
+                    std::fs::read(entry.path()).expect("read"),
+                )
+            })
+            .collect()
+    }
+
+    // 独立レビュー (#79): 書きかけを置く名前に別のファイルがあると、保存がその中身を消していた。
+    // その名前が保存済みの曲へのハードリンクだと、失敗した別名保存が曲を書き換えた。
+    #[test]
+    fn writing_never_touches_a_file_that_already_has_the_temporary_name() {
+        let dir = std::env::temp_dir().join(format!("aoto-file-collide-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("folder.aoto")).expect("dir");
+        let song = dir.join("song.aoto");
+        let first = format!(".song.aoto.{}.tmp", std::process::id());
+        assert_eq!(
+            temporary_sibling(&song, 0).expect("name"),
+            dir.join(&first),
+            "ほかのテスト (aoto-app/tests/execute.rs) も、最初に試す名前がこれだと決めて衝突を作っている"
+        );
+        std::fs::write(dir.join(&first), "someone else's").expect("occupy");
+
+        // 成功する保存も、`edit` も、その名前のファイルに触らない。書きかけも残さない。
+        save(&song, &Session::demo()).expect("save");
+        edit(&song, |session| -> Result<(), AnyError> {
+            session.dispatch(&Command::TempoSet { bpm: 120.0 })?;
+            Ok(())
+        })
+        .expect("edit");
+        let saved = std::fs::read(&song).expect("read");
+        let files = listing(&dir);
+        let expected = [
+            (".song.aoto.lock".to_owned(), Vec::new()),
+            (first.clone(), b"someone else's".to_vec()),
+            ("song.aoto".to_owned(), saved.clone()),
+        ];
+        assert_eq!(files, expected.into());
+
+        // 失敗する保存 (保存先がフォルダ) も同じ。その名前が曲へのハードリンクでも、曲は変わらない。
+        let folder = dir.join("folder.aoto");
+        let link = temporary_sibling(&folder, 0).expect("name");
+        std::fs::hard_link(&song, &link).expect("hard link");
+        let mut files = listing(&dir);
+        let mut changed = load(&song).expect("load");
+        changed
+            .dispatch(&Command::TempoSet { bpm: 145.0 })
+            .expect("tempo");
+        save(&folder, &changed).expect_err("a folder");
+        assert_eq!(std::fs::read(&song).expect("read"), saved);
+        assert_eq!(std::fs::read(&link).expect("read"), saved);
+        // 増えてよいのは、排他のためのファイルだけ。
+        files.insert(".folder.aoto.lock".to_owned(), Vec::new());
+        assert_eq!(listing(&dir), files);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
