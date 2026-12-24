@@ -39,7 +39,7 @@ for (const shot of SHOTS) {
       .toEqual([]);
     await expect(
       page,
-      "画面が基準の画像と違います。変えるつもりがなかったなら、いまの変更が見た目を変えています。意図した変更なら scripts/update-visual.sh で基準を更新し、画像の差分をコミットしてください。",
+      "画面が基準の画像と違います。変えるつもりがなかったなら、いまの変更が見た目を変えています。意図した変更なら、CI の artifact `visual` (report/index.html に expected / actual / diff) で違いを確かめ、scripts/update-visual.sh --from-ci で基準を CI の画像に置き換えて、画像の差分をコミットしてください。",
     ).toHaveScreenshot([testInfo.project.name, image]);
   });
 }
