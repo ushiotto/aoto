@@ -86,6 +86,8 @@ CI (`.github/workflows/ci.yml`) は同じスクリプトをジョブごとに呼
 | レート変換の通過域・阻止域と往復誤差 | `aoto-audiofile/tests/resample.rs` | 3 |
 | 逐次書き出しの WAV と JSON が旧方式に一致 | `aoto-harness/tests/golden_audio.rs` の `streamed_export_matches_legacy_wav_and_json` | 3 |
 | 音が意図せず変わらない | `aoto-harness/tests/golden_audio.rs` (音の指紋) | 3 |
+| IPC のサーバーは、長すぎる行・終わらない行・読まない相手・多すぎる接続を型つきのエラー (`Failure`) で断り、黙っている接続がほかを待たせない | `aoto-ipc/tests/server.rs` | 3 |
+| IPC のハンドラーは 1 度に 1 つ。どんなバイト列でもサーバーは panic せず止まらない。止めるとスレッドもソケットも残らない | 同 `many_concurrent_clients_...` / `arbitrary_bytes_never_panic_or_hang_the_server` / `shutdown_leaves_nothing_behind_...` | 3 |
 | 生成した TypeScript の型が Rust と一致 | `scripts/check.sh types` | 3 |
 | 依存のライセンス・脆弱性 | `scripts/check.sh deny` | 3 |
 | `main` へ直接 push しない | `.githooks/pre-push`、`.claude/settings.json` の deny | 3 |

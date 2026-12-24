@@ -107,11 +107,11 @@ enum CliError {
     #[error("cannot reach the running aoto app at {}: {source}", path.display())]
     AppUnreachable {
         path: PathBuf,
-        source: std::io::Error,
+        source: aoto_ipc::SendError,
     },
-    /// 起動中のアプリが返したエラー文。
-    #[error("{0}")]
-    App(String),
+    /// 起動中のアプリがリクエストを通さなかった。
+    #[error(transparent)]
+    App(#[from] aoto_ipc::Failure),
 }
 
 impl CliError {
@@ -237,7 +237,7 @@ fn run_live(action: &Action, expected_revision: Option<Revision>) -> Result<Proj
     let path = aoto_ipc::socket_path();
     match aoto_ipc::send(&path, &request) {
         Ok(Response::Ok(view)) => Ok(view),
-        Ok(Response::Error(message)) => Err(CliError::App(message)),
+        Ok(Response::Error(failure)) => Err(CliError::App(failure)),
         Err(source) => Err(CliError::AppUnreachable { path, source }),
     }
 }
