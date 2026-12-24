@@ -867,9 +867,15 @@ pub struct View {
 
 /// `u64` を、JSON の 10 進の文字列として読み書きする ([`View::sequence`])。
 mod decimal {
+    use std::fmt::Display;
+
     use serde::{Deserialize, Deserializer, Serializer};
 
-    pub(super) fn serialize<S: Serializer>(value: &u64, serializer: S) -> Result<S::Ok, S::Error> {
+    /// 数を、その 10 進の表記で書く。
+    pub(super) fn serialize<T: Display, S: Serializer>(
+        value: &T,
+        serializer: S,
+    ) -> Result<S::Ok, S::Error> {
         serializer.collect_str(value)
     }
 

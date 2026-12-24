@@ -195,20 +195,23 @@ test("a note that the CLI deletes in the middle of a drag is not edited: no requ
 });
 
 // 断りは種類 (kind) で見分ける。文面は読まない。
-test.each<[Refusal, string, number]>([
-  [{ kind: "rejected", message: "no such track" }, "no such track", 1],
-  [{ kind: "stale", message: "moved on" }, "実行せずに読み直しました: moved on", 2],
-  [{ kind: "outcome_unknown", message: "lost" }, "もう 1 度は実行せずに読み直しました: lost", 2],
-  [{ kind: "protocol_mismatch", message: "v6" }, "aoto を更新してください: v6", 1],
-])("a refusal of kind $0.kind is shown and reloads only when the state is in doubt", async (refusal, text, read) => {
+test.each<{ refusal: Refusal; text: string; read: number }>([
+  { refusal: { kind: "rejected", message: "no such track" }, text: "no such track", read: 1 },
+  { refusal: { kind: "stale", message: "moved on" }, text: "実行せずに読み直しました: moved on", read: 2 },
+  { refusal: { kind: "outcome_unknown", message: "lost" }, text: "もう 1 度は実行せずに読み直しました: lost", read: 2 },
+  { refusal: { kind: "protocol_mismatch", message: "v6" }, text: "aoto を更新してください: v6", read: 1 },
+])("a refusal of kind $refusal.kind is shown and reloads only when the state is in doubt", async (row) => {
   const user = await renderApp();
-  answering(refusal);
+  answering(row.refusal);
   await user.click(screen.getByRole("button", { name: "Undo" }));
   await vi.waitFor(() => {
-    expect(status()).toContain(text);
+    expect(status()).toContain(row.text);
   });
   expect(requests()).toHaveLength(1);
   await vi.waitFor(() => {
-    expect(reads()).toBe(read);
+    expect(reads()).toBe(row.read);
   });
+  // 読み直しは 1 回だけ。少し待っても増えない。
+  await Promise.resolve();
+  expect(reads()).toBe(row.read);
 });

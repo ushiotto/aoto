@@ -41,10 +41,16 @@ fn handle(state: &AppState, request: &Request) -> Result<View, aoto_app::Error> 
     state.app().execute(request)
 }
 
-/// 画面からの依頼。`request` は CLI が送るものと同じ形。断りは、CLI への応答と同じ種類つき (`aoto_ipc::Refusal`)。
+/// 画面への答え。通らなかった理由は、CLI への応答と同じ種類つきの断り (`{"kind":"stale","message":"…"}`) にする。
+/// 画面は、種類で反応を選ぶ (前提が違っていたら読み直す。文面は読まない)。
+fn answer(state: &AppState, request: &Request) -> Result<View, Refusal> {
+    handle(state, request).map_err(|error| aoto_app::refusal(&error))
+}
+
+/// 画面からの依頼。`request` は CLI が送るものと同じ形。
 #[tauri::command]
 fn execute(state: tauri::State<'_, AppState>, request: Request) -> Result<View, Refusal> {
-    handle(&state, &request).map_err(|error| aoto_app::refusal(&error))
+    answer(&state, &request)
 }
 
 /// 返ってきた `Server` を持っているあいだ、待ち受けが続く。
