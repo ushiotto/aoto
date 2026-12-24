@@ -5,3 +5,5 @@ dist/
 .DS_Store
 apps/desktop/src-tauri/gen/
 *.wav
+# 見本のプロジェクトファイルはコミットする。
+!crates/aoto-file/tests/fixtures/*.aoto

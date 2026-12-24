@@ -19,7 +19,7 @@ CI も同じスクリプトを呼ぶ。決まりごとの大半はここで検�
 | 決まり | 落ちる検査 |
 | --- | --- |
 | 状態を変える経路は `Session::dispatch(Command)` だけ。新しい操作は `Command` の variant として足す | コンパイル (プロジェクトは外から書き換えられない) |
-| `Command` の variant はすべて性質テスト (`crates/aoto-core/tests/properties.rs` の `edit()`) の対象にする | `edit_generates_every_command` |
+| `Command` の variant はすべて性質テスト (`crates/aoto-core/src/strategies.rs` の `edit()`) の対象にする | `edit_generates_every_command` |
 | 失敗したコマンドは状態を一切変えない。番号 (track / scene / note) はすべて 1 始まり | 同じファイルの性質テスト |
 | `Command` や `Project` の型を変えたら `scripts/gen-types.sh` を実行し、`apps/desktop/src/bindings/` をコミットする (手で書き換えない) | `check.sh types` |
 | `aoto-core` と `aoto-engine` は I/O・スレッド・ロックを持たない。依存してよいクレートは層で決まる | clippy (`crates/*/clippy.toml`)、`aoto-harness/tests/layering.rs` |

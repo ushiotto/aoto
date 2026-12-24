@@ -1,0 +1,78 @@
+//! 古い版のペイロードを、いまの版まで 1 つずつ上げる手順。
+//!
+//! 手順は型のない JSON ([`Value`]) を書き換える。古い版の形を Rust の型として残さなくてよいようにするため。
+//! いまの版まで上げたあとで、[`crate::format`] が型つきで読み、検査する。
+//!
+//! # 版を上げる (ファイルの形を変える) とき
+//!
+//! 1. `vN_to_vM.rs` を足す。中身は `pub const STEP` と、ペイロードを書き換える関数 1 つ。
+//!    入力だけで結果が決まるようにする (時計・乱数・環境を見ない)。形が合わないところは触らずに残す
+//!    (あとの型つきの読み取りが、場所つきで断る)。
+//! 2. [`STEPS`] の末尾に足す。[`crate::format::CURRENT_VERSION`] は `STEPS` の長さなので、自動で上がる。
+//! 3. 新しい版で保存したファイルを `tests/fixtures/vM-<名前>.aoto` として足す (`tests/fixtures/README.md`)。
+//!
+//! 出したことのある手順は書き換えない。直したいときは、次の版の手順として足す。
+
+mod v0_to_v1;
+
+use serde_json::Value;
+
+/// 版 `from` のペイロードを、版 `from + 1` のペイロードに書き換える手順。
+#[derive(Debug, Clone, Copy)]
+pub struct Step {
+    pub from: u64,
+    pub run: fn(&mut Value),
+}
+
+/// すべての手順。`STEPS[n]` が版 n を版 n + 1 にする。
+pub const STEPS: &[Step] = &[v0_to_v1::STEP];
+
+/// 版 `version` のペイロードを、いまの版まで上げる。
+pub(crate) fn upgrade(version: u64, payload: &mut Value) {
+    for step in STEPS.iter().filter(|step| step.from >= version) {
+        (step.run)(payload);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_chain_has_no_gap() {
+        let from: Vec<u64> = STEPS.iter().map(|step| step.from).collect();
+        let expected: Vec<u64> = (0..STEPS.len() as u64).collect();
+        assert_eq!(
+            from, expected,
+            "STEPS は版 0 から順に、抜けなく並べてください (STEPS[n].from == n)。\
+             新しい手順は末尾に足し、from には 1 つ前の版の番号を書きます"
+        );
+    }
+
+    #[test]
+    fn every_step_has_its_own_file() {
+        let directory = concat!(env!("CARGO_MANIFEST_DIR"), "/src/migrations");
+        let mut files: Vec<String> = std::fs::read_dir(directory)
+            .expect("list src/migrations")
+            .map(|entry| {
+                entry
+                    .expect("entry")
+                    .file_name()
+                    .into_string()
+                    .expect("name")
+            })
+            .filter(|name| name != "mod.rs")
+            .collect();
+        files.sort();
+        let mut expected: Vec<String> = STEPS
+            .iter()
+            .map(|step| format!("v{}_to_v{}.rs", step.from, step.from + 1))
+            .collect();
+        expected.sort();
+        assert_eq!(
+            files, expected,
+            "src/migrations/ のファイルと STEPS が合いません。\
+             手順 1 つにつき vN_to_vM.rs を 1 つ置き、その STEP を STEPS に並べてください"
+        );
+    }
+}
