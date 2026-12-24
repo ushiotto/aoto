@@ -34,7 +34,7 @@ CI も同じスクリプトを呼ぶ。決まりごとの大半はここで検�
 | 音を意図せず変えない。意図して変えたら `scripts/update-golden.sh` | `aoto-harness/tests/golden_audio.rs` |
 | `unsafe`・`unwrap`・`expect`・`panic!`・添字アクセス・`println!` 禁止 (テストは除く)。例外は `#[expect(..., reason = "...")]` | clippy (`Cargo.toml` の `[workspace.lints]`) |
 | `main` へ直接 push しない。ブランチを切り、プルリクエストで CI (`ci-ok`) を通す | `.githooks/pre-push` (`git config core.hooksPath .githooks` で有効) |
-| PR は `scripts/merge-pr.sh <番号>` でマージする (いまの `main` を含む先頭の commit で `ci-ok` が通っているときだけマージされる) | `scripts/merge-pr.sh`、`.claude/settings.json` の deny (`gh pr merge`) |
+| PR は `scripts/merge-pr.sh <番号>` でマージする (いまの `main` を含む先頭の commit で `ci-ok` が通っているときだけマージされる) | `scripts/merge-pr.sh` |
 | PR の本文に「検証」(実行したコマンドと結果) を書く | CI の `PR / body` |
 
 ## 検査できない決まり
