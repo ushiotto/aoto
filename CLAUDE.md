@@ -19,7 +19,8 @@ CI も同じスクリプトを呼ぶ。決まりごとの大半はここで検�
 | 決まり | 落ちる検査 |
 | --- | --- |
 | 状態を変える経路は `Session::dispatch(Command)` だけ。新しい操作は `Command` の variant として足す | コンパイル (プロジェクトは外から書き換えられない) |
-| `Command` の variant はすべて性質テスト (`crates/aoto-core/src/strategies.rs` の `edit()`) の対象にする | `edit_generates_every_command` |
+| `Command` の variant はすべて、編集か再生かを選ぶ (`Command::route`)。再生 (起動・停止) は Undo・revision・保存の対象外で、再生の状態はプロジェクトにもファイルにも入れない | コンパイル、`aoto-core/tests/runtime.rs` |
+| `Command` の variant はすべて性質テスト (`crates/aoto-core/src/strategies.rs` の `edit()` か `runtime()`) の対象にする | `the_strategies_generate_every_command_in_its_own_class` |
 | 失敗したコマンドは状態を一切変えない。番号 (track / scene / note) はすべて 1 始まり | 同じファイルの性質テスト |
 | `Command` や `Project`、アプリと画面の間の型 (`aoto-ipc` の `Request` / `View`) を変えたら `scripts/gen-types.sh` を実行し、`apps/desktop/src/bindings/` をコミットする (手で書き換えない) | `check.sh types` |
 | `aoto-core` と `aoto-engine` は I/O・スレッド・ロックを持たない。依存してよいクレートは層で決まる | clippy (`crates/*/clippy.toml`)、`aoto-harness/tests/layering.rs` |
@@ -43,7 +44,7 @@ CI も同じスクリプトを呼ぶ。決まりごとの大半はここで検�
   (または `aoto --live new / open / save`) で表せることを確かめる。フロントエンドだけで完結する状態変更を作らない。
 - **決まりを足すなら、文章より先に機械。** API の形 > lint・型 > テスト > 文章の順に考える (docs/development.md)。
   このファイルに行を足すのは最後の手段。
-- **音は数値で確かめる。** 音に関わる変更は `aoto render out.wav` で書き出し、返ってくる JSON
+- **音は数値で確かめる。** 音に関わる変更は `aoto render out.wav --scene <SCENE>` で書き出し、返ってくる JSON
   (ピーク・RMS・0 dB 超えサンプル数) を PR の「検証」に貼る。
 - **音を鳴らすコマンドに注意。** `aoto --live <コマンド>` は起動中のアプリに対して実行され、画面と音にそのまま反映される
   (`--live` なしはプロジェクトファイルを編集)。`--live clip-launch` などは実際にスピーカーから音が出る。

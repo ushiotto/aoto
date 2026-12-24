@@ -49,8 +49,16 @@ fn commands_reach_the_running_session() {
     let Response::Ok(after) = send(&path, &request).expect("send") else {
         panic!("expected ok");
     };
-    assert_eq!(after.project.tracks[1].playing, Some(3));
-    assert_eq!(after.revision.get(), 1);
+    // 起動は再生の状態だけを変える。プロジェクトの revision は進まない。
+    let bass = &after.project.tracks[1];
+    assert_eq!(
+        after.runtime.playing_clip(bass),
+        bass.clips[2].as_ref(),
+        "{:?}",
+        after.runtime
+    );
+    assert_eq!(after.revision.get(), 0);
+    assert_eq!(after.runtime.revision().get(), 1);
     assert_eq!(
         send(&path, &Request::Show).expect("show"),
         Response::Ok(after)

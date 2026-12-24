@@ -23,7 +23,6 @@ export function track(overrides: Partial<Track> = {}): Track {
     cutoff_hz: 1000,
     resonance: 0.5,
     clips: [null, null],
-    playing: null,
     ...overrides,
   };
 }
@@ -41,5 +40,17 @@ export function project(overrides: Partial<Project> = {}): Project {
 }
 
 export function view(overrides: Partial<View> = {}): View {
-  return { project: project(), revision: 0, path: null, dirty: false, ...overrides };
+  return {
+    project: project(),
+    revision: 0,
+    runtime: { revision: 0, playing: [] },
+    path: null,
+    dirty: false,
+    ...overrides,
+  };
+}
+
+/** `track` (ID) が `clip` (ID) を鳴らしている再生の状態。 */
+export function playing(track: number, clip: number): View["runtime"] {
+  return { revision: 1, playing: [{ track, clip }] };
 }

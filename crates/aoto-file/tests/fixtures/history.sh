@@ -31,7 +31,6 @@ a track-set-resonance 2 0.85
 a clip-set 3 3 Ticks
 a note-add 3 3 90 0.5 0.1 64
 a tempo-set 174.5
-a scene-launch 3
 a track-rename 2 Reese
 a track-set-gain 1 -- -1.5
 a track-remove 3

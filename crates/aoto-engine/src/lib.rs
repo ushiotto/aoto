@@ -4,7 +4,8 @@
 //! 内部は 32-bit float で、0 dBFS を超えても止めない。リミッターは入れていない。
 
 use aoto_core::{
-    Clip, Distortion, Filter, Generation, Instrument, Note, Project, Track, TrackId, MAX_TRACKS,
+    Clip, Distortion, Filter, Generation, Instrument, Note, Project, Runtime, Track, TrackId,
+    MAX_TRACKS,
 };
 use serde::Serialize;
 
@@ -87,9 +88,18 @@ impl Engine {
     /// `out` (ステレオ interleaved) を次のブロックで上書きする。
     /// 同じ入力ならブロックの切り方によらず同じ出力になる。
     ///
+    /// 何を鳴らすかは `runtime` (どのトラックがどのクリップを鳴らしているか)、どう鳴るかは `project` が決める。
+    /// どちらも読むだけ。`runtime` が指すクリップが `project` になければ、そのトラックは鳴らない。
+    ///
     /// `generation` は、`project` がどの文書のものか。前のブロックと違えば、別のプロジェクトに切り替わったので、
     /// トラックごとの状態をすべて捨てる (別のプロジェクトの同じ数の `TrackId` は、別のトラック)。再生位置は続ける。
-    pub fn render(&mut self, generation: Generation, project: &Project, out: &mut [f32]) {
+    pub fn render(
+        &mut self,
+        generation: Generation,
+        project: &Project,
+        runtime: &Runtime,
+        out: &mut [f32],
+    ) {
         out.fill(0.0);
         if generation != self.generation {
             self.generation = generation;
@@ -110,7 +120,7 @@ impl Engine {
             let Some(state) = state_of(&mut self.slots, track.id) else {
                 continue;
             };
-            let Some(clip) = playing_clip(track) else {
+            let Some(clip) = runtime.playing_clip(track) else {
                 // 止めたトラックは、次に鳴らすとき前の残響を引きずらない。
                 *state = TrackState::CLEAN;
                 continue;
@@ -191,11 +201,6 @@ fn to_sample(x: f64) -> f32 {
 )]
 fn sample_index(t: f64, sample_rate: f64) -> u64 {
     (t * sample_rate) as u64
-}
-
-fn playing_clip(track: &Track) -> Option<&Clip> {
-    let scene = track.playing?;
-    track.clips.get(scene.checked_sub(1)?)?.as_ref()
 }
 
 fn db_to_gain(db: f32) -> f64 {
@@ -385,11 +390,16 @@ pub fn analyze(samples: &[f32], sample_rate: u32) -> Stats {
     }
 }
 
-/// プロジェクトを先頭から `frames` フレームぶん書き出す (オフライン)。
+/// `runtime` が鳴らしているクリップを、先頭から `frames` フレームぶん書き出す (オフライン)。
 #[must_use]
-pub fn render_offline(project: &Project, sample_rate: u32, frames: usize) -> Vec<f32> {
+pub fn render_offline(
+    project: &Project,
+    runtime: &Runtime,
+    sample_rate: u32,
+    frames: usize,
+) -> Vec<f32> {
     let mut out = vec![0.0; frames * 2];
-    Engine::new(sample_rate).render(Generation::FIRST, project, &mut out);
+    Engine::new(sample_rate).render(Generation::FIRST, project, runtime, &mut out);
     out
 }
 

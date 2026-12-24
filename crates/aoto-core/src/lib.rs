@@ -1,15 +1,19 @@
 //! aoto のコア。GUI も CLI も、状態を変えるときは必ず [`Command`] を
 //! [`Session::dispatch`] に渡す。これ以外に状態を変える経路は作らない。
+//!
+//! 状態は 2 つに分かれている: 保存されて Undo で戻る [`Project`] (文書) と、保存されない [`Runtime`] (再生)。
+//! どのコマンドがどちらを変えるかは [`Command::class`] が決める。
 
 mod command;
 mod ids;
 mod project;
+mod runtime;
 mod session;
 #[cfg(feature = "proptest")]
 pub mod strategies;
 mod time;
 
-pub use command::{Command, CommandError};
+pub use command::{Command, CommandClass, CommandError};
 pub use ids::{
     ClipId, ClipRef, Generation, InvalidSelector, NoteId, NoteRef, Ref, Revision, SceneId,
     SceneRef, TrackId, TrackRef, MAX_COUNTER,
@@ -20,6 +24,7 @@ pub use project::{
     MAX_GAIN_DB, MAX_NOTES_PER_CLIP, MAX_TRACKS, MIN_BPM, MIN_CRUSH_RATE_HZ, MIN_CUTOFF_HZ,
     MIN_GAIN_DB,
 };
+pub use runtime::{Launch, Playing, Runtime};
 pub use session::{ProjectView, Session, MAX_HISTORY};
 pub use time::{
     BeatRange, Beats, BlockEvent, BlockEvents, BlockSegment, BlockSplit, Bpm, FrameRange, Grid,

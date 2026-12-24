@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use std::thread::JoinHandle;
 use std::time::Duration;
 
-use aoto_core::{Command, Project, ProjectView, Revision};
+use aoto_core::{Command, Project, ProjectView, Revision, Runtime};
 use serde::{Deserialize, Serialize};
 
 const CLIENT_TIMEOUT: Duration = Duration::from_secs(5);
@@ -40,7 +40,7 @@ pub enum Request {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Response {
-    /// プロジェクトと、その revision。
+    /// プロジェクトと、その revision、再生の状態。
     Ok(ProjectView),
     Error(String),
 }
@@ -120,11 +120,14 @@ pub fn send(path: &Path, request: &Request) -> io::Result<Response> {
 #[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
 pub struct View {
     pub project: Project,
-    /// `project` の revision。成功したコマンド 1 つごとに増える (`aoto_core::Session::revision`)。
+    /// `project` の revision。成功した編集 1 つごとに増える (`aoto_core::Session::revision`)。
+    /// 再生 (起動・停止) では増えない。そちらは `runtime.revision` が数える。
     pub revision: Revision,
+    /// 何が鳴っているか。2 つの表示のどちらが新しいかは、`revision` が大きいほう、同じなら `runtime.revision` が大きいほう。
+    pub runtime: Runtime,
     /// 開いているファイル。まだ保存していなければ null。
     pub path: Option<String>,
-    /// 保存していない変更があるか。
+    /// 保存していない変更があるか。再生 (起動・停止) では変わらない。
     pub dirty: bool,
 }
 

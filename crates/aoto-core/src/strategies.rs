@@ -47,9 +47,9 @@ fn note() -> impl Strategy<Value = NoteRef> {
     selector::<NoteId>(20)
 }
 
-/// すべての編集コマンドを、通るものも通らないものも含めて作る。
-/// Command に variant を足したら、ここにも足す (足し忘れは
-/// `edit_generates_every_command` が失敗して教えてくれる)。
+/// すべての編集コマンド (Undo / Redo を除く) を、通るものも通らないものも含めて作る。
+/// Command に編集の variant を足したら、ここにも足す。再生の variant なら [`runtime`] に足す
+/// (足し忘れは `the_strategies_generate_every_command_in_its_own_class` が失敗して教えてくれる)。
 pub fn edit() -> impl Strategy<Value = Command> {
     let name = "[a-z]{1,6}";
     prop_oneof![
@@ -129,21 +129,37 @@ pub fn edit() -> impl Strategy<Value = Command> {
             }
         }),
         (track(), clip()).prop_map(|(track, scene)| Command::NotesClear { track, scene }),
-        (track()).prop_map(|track| Command::TrackStop { track }),
         name.prop_map(|name| Command::SceneAdd { name }),
-        scene().prop_map(|scene| Command::SceneLaunch { scene }),
         (track(), scene(), name).prop_map(|(track, scene, name)| Command::ClipSet {
             track,
             scene,
             name
         }),
         (track(), clip()).prop_map(|(track, scene)| Command::ClipClear { track, scene }),
-        (track(), clip()).prop_map(|(track, scene)| Command::ClipLaunch { track, scene }),
         (0.0f64..1200.0).prop_map(|bpm| Command::TempoSet { bpm }),
     ]
 }
 
-/// 編集コマンドに Undo / Redo を混ぜたもの。
+/// すべての再生のコマンド (起動・停止) を、通るものも通らないものも含めて作る。
+pub fn runtime() -> impl Strategy<Value = Command> {
+    prop_oneof![
+        (track()).prop_map(|track| Command::TrackStop { track }),
+        scene().prop_map(|scene| Command::SceneLaunch { scene }),
+        (track(), clip()).prop_map(|(track, scene)| Command::ClipLaunch { track, scene }),
+    ]
+}
+
+/// Undo / Redo 以外のすべて (編集と再生)。対象を selector で指すコマンドは、すべてここから出る。
+pub fn direct() -> impl Strategy<Value = Command> {
+    prop_oneof![8 => edit(), 3 => runtime()]
+}
+
+/// 編集に、再生のコマンドと Undo / Redo を混ぜたもの。
 pub fn any_command() -> impl Strategy<Value = Command> {
-    prop_oneof![8 => edit(), 1 => Just(Command::Undo), 1 => Just(Command::Redo)]
+    prop_oneof![
+        8 => edit(),
+        3 => runtime(),
+        1 => Just(Command::Undo),
+        1 => Just(Command::Redo)
+    ]
 }

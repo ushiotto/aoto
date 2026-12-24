@@ -1,6 +1,6 @@
 // 画面全体の状態と、その移り変わり。React にも Tauri にも依存しない。
 import type { FileRequest } from "../api";
-import type { Command, Request, Track, View } from "../types";
+import type { ClipId, Command, Request, Runtime, Track, View } from "../types";
 import { requestToCli } from "./cli";
 
 /** クリップの位置 (番号は 1 始まり)。 */
@@ -73,13 +73,18 @@ export function statusText(last: LastRun): string {
   return last.error ?? (last.external === true ? "ok · CLI から" : "ok");
 }
 
+/** トラックが鳴らしているクリップの ID。止まっていれば null。再生の状態はプロジェクトの外 (`view.runtime`) にある。 */
+export function playingClip(runtime: Runtime, track: Track): ClipId | null {
+  return runtime.playing.find((entry) => entry.track === track.id)?.clip ?? null;
+}
+
 /**
- * クリップのスロットをクリックしたときの操作。
+ * クリップのスロットをクリックしたときの操作。`playing` は、そのトラックが鳴らしているクリップ ({@link playingClip})。
  * クリップがあれば再生して開く。空なら再生中のトラックを止め、止まっていれば新しいクリップを作って開く。
  */
-export function clipClick(track: Track, at: ClipAt): { command: Command; select: boolean } {
+export function clipClick(track: Track, at: ClipAt, playing: ClipId | null): { command: Command; select: boolean } {
   if (track.clips[at.scene - 1]) return { command: { type: "clip_launch", ...at }, select: true };
-  if (track.playing !== null) return { command: { type: "track_stop", track: at.track }, select: false };
+  if (playing !== null) return { command: { type: "track_stop", track: at.track }, select: false };
   return { command: { type: "clip_set", ...at, name: `Clip ${at.scene}` }, select: true };
 }
 

@@ -8,13 +8,19 @@
 
 | 見本 | 作り方 |
 | --- | --- |
-| `v0-early.aoto` | #2 (`adcf4dc`) の `aoto` で `early.sh` を実行。音作りの項目 (`instrument` など) がまだない頃の形。Undo 14、Redo 2 |
-| `v0-history.aoto` | 封筒を入れる直前 (`0285773`) の `aoto` で `history.sh` を実行。Undo 33、Redo 2 |
+| `v0-early.aoto` | #2 (`adcf4dc`) の `aoto` で `early.sh` を実行。音作りの項目 (`instrument` など) がまだない頃の形。Undo 14 (うち 1 つは起動)、Redo 2 |
+| `v0-history.aoto` | 封筒を入れる直前 (`0285773`) の `aoto` で `history.sh` を実行。Undo 33 (うち 1 つは起動)、Redo 2 |
 | `v1-early.aoto` / `v1-history.aoto` | 版 1 にした最初の `aoto` で、同じスクリプトを実行 |
 | `v2-early.aoto` / `v2-history.aoto` | 版 2 (ID と revision) にした最初の `aoto` で、同じスクリプトを実行。版 0・1 の見本を上げた結果が、これと ID まで一致する |
+| `v3-early.aoto` / `v3-history.aoto` | 版 3 (再生の状態をファイルから外した) にした最初の `aoto` で、同じスクリプトを実行。Undo 13 / 32、Redo 2 |
+
+版 2 までのスクリプトには、`tempo-set` のあとに `scene-launch` (early は `1`、history は `3`) の行があった。
+版 3 からは、プロジェクトファイルに対する起動は断られる (ファイルは何が鳴っているかを持たない) ので、その行は外してある。
+版 2 までの見本を上げると、`playing` と、起動だけを記録していた履歴 1 つが外れて、版 3 の見本と同じプロジェクト・履歴・ID になる。
+revision だけは、版 2 までが数えていた起動 1 つぶん大きい (`tests/format.rs` の `LAUNCHES_IN_THE_OLD_SCRIPTS`)。
 
 ```sh
-AOTO=target/debug/aoto OUT=/tmp/v2-history.aoto sh crates/aoto-file/tests/fixtures/history.sh
+AOTO=target/debug/aoto OUT=/tmp/v3-history.aoto sh crates/aoto-file/tests/fixtures/history.sh
 ```
 
 ## 版を上げたとき

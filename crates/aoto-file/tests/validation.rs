@@ -101,11 +101,15 @@ fn session_of(project: &Project) -> Session {
 }
 
 /// Undo 履歴 3 つ、Redo 履歴 1 つを持つ正しいファイルの中身 (いまの版の封筒)。
-/// トラック 2 / シーン 3 (Bass / Drop) はノート 8 個のクリップで、再生中。
+/// トラック 2 / シーン 3 (Bass / Drop) はノート 8 個のクリップ。保存したときは再生中 (ファイルには入らない)。
 fn valid_file() -> Value {
     let mut session = Session::demo();
     for command in [
         Command::SceneLaunch { scene: 3.into() },
+        Command::TrackSetDrive {
+            track: 6.into(),
+            db: 6.0,
+        },
         Command::TrackSetCrushBits {
             track: 2.into(),
             bits: 8,
@@ -159,7 +163,12 @@ fn files_from_before_sound_shaping_still_load() {
     let track = &doc.session.project().tracks[0];
     assert_eq!(track.instrument, Instrument::Saw);
     assert_eq!(track.cutoff_hz, 1000.0);
-    assert_eq!(track.playing, None, "opening stops playback");
+    assert_eq!(
+        doc.session.runtime().playing(),
+        [],
+        "opening stops playback"
+    );
+    assert!(doc.session.runtime().playing_clip(track).is_none());
 }
 
 // 監査 (#15) の P0: scenes が 1 つで clips が空のファイルを開いてシーンを起動すると、範囲外で panic した。
@@ -240,21 +249,6 @@ const BROKEN: &[(&str, &str, &str)] = &[
     ),
     ("T/clips", "[]", "0 slots for 6 scenes"),
     (
-        "T/playing",
-        "0",
-        "track 2: it is playing scene 0, but scene 0 does not exist",
-    ),
-    (
-        "T/playing",
-        "7",
-        "track 2: it is playing scene 7, but scene 7 does not exist",
-    ),
-    (
-        "T/playing",
-        "1",
-        "track 2: it is playing scene 1, but that slot is empty",
-    ),
-    (
         "C/length_beats",
         "0",
         "track 2 / scene 3: invalid value: clip length must be",
@@ -333,7 +327,6 @@ const BROKEN: &[(&str, &str, &str)] = &[
     ("T/cutoff_hz", "1e39", ""),
     // 型が合わないものは JSON の読み取りで断られる。
     ("T/crush_bits", "256", "not an aoto project"),
-    ("T/playing", "-1", "not an aoto project"),
     ("/undo", "null", "not an aoto project"),
 ];
 
@@ -659,26 +652,42 @@ fn assert_renders(session: &Session) {
     let mut session = session.clone();
     let mut engine = Engine::new(48_000);
     let mut out = [0.0f32; 128];
-    let mut render = |project: &Project| {
+    let mut render = |session: &Session| {
         for _ in 0..3 {
-            engine.render(Generation::FIRST, project, &mut out);
-            assert!(out.iter().all(|s| s.is_finite()), "{project:?}");
+            engine.render(
+                Generation::FIRST,
+                session.project(),
+                session.runtime(),
+                &mut out,
+            );
+            assert!(out.iter().all(|s| s.is_finite()), "{session:?}");
         }
     };
-    render(session.project());
+    render(&session);
     for scene in 1..=session.project().scenes.len() {
         session
             .dispatch(&Command::SceneLaunch {
                 scene: scene.into(),
             })
             .expect("launch");
-        render(session.project());
+        render(&session);
     }
+    // 履歴のどの状態でも、起動してから鳴らす (Undo / Redo だけでは何も鳴り出さない)。
+    let mut launch_and_render = |session: &mut Session| {
+        for scene in 1..=session.project().scenes.len() {
+            session
+                .dispatch(&Command::SceneLaunch {
+                    scene: scene.into(),
+                })
+                .expect("launch");
+            render(session);
+        }
+    };
     while session.dispatch(&Command::Undo).is_ok() {
-        render(session.project());
+        launch_and_render(&mut session);
     }
     while session.dispatch(&Command::Redo).is_ok() {
-        render(session.project());
+        launch_and_render(&mut session);
     }
 }
 
@@ -835,27 +844,20 @@ fn valid_track(scenes: usize) -> impl Strategy<Value = Track> {
             edges_f32(0.0, 1.0),
         ),
         prop::collection::vec(prop::option::weighted(0.7, valid_clip()), scenes),
-        any::<prop::sample::Index>(),
     )
-        .prop_map(|(source, filter, clips, playing)| {
-            let filled: Vec<usize> = (1..=clips.len())
-                .filter(|scene| clips[scene - 1].is_some())
-                .collect();
-            Track {
-                id: id(),
-                name: "track".to_owned(),
-                gain_db: source.0,
-                drive_db: source.1,
-                instrument: source.2,
-                distortion: source.3,
-                crush_bits: source.4,
-                crush_rate_hz: source.5,
-                filter: filter.0,
-                cutoff_hz: filter.1,
-                resonance: filter.2,
-                playing: (!filled.is_empty()).then(|| *playing.get(&filled)),
-                clips,
-            }
+        .prop_map(|(source, filter, clips)| Track {
+            id: id(),
+            name: "track".to_owned(),
+            gain_db: source.0,
+            drive_db: source.1,
+            instrument: source.2,
+            distortion: source.3,
+            crush_bits: source.4,
+            crush_rate_hz: source.5,
+            filter: filter.0,
+            cutoff_hz: filter.1,
+            resonance: filter.2,
+            clips,
         })
 }
 
@@ -967,7 +969,6 @@ fn a_project_at_the_track_limit_renders_finite_audio() {
         filter: Filter::Bandpass,
         resonance: 1.0,
         clips: vec![Some(clip)],
-        playing: Some(1),
         ..Track::new(id(), "T", 0)
     };
     let project = Project {

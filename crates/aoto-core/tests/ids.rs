@@ -11,10 +11,10 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use aoto_core::strategies::{any_command, edit};
+use aoto_core::strategies::{any_command, direct, edit};
 use aoto_core::{
-    ClipRef, Command, CommandError, NoteRef, Project, ProjectView, Ref, Revision, SceneRef,
-    Session, TrackRef,
+    ClipRef, Command, CommandClass, CommandError, NoteRef, Project, ProjectView, Ref, Revision,
+    SceneRef, Session, TrackRef,
 };
 use proptest::prelude::*;
 use proptest::strategy::ValueTree;
@@ -54,7 +54,7 @@ fn entities(project: &Project) -> BTreeMap<u64, Entity> {
     }
     for track in &project.tracks {
         let mut own = serde_json::to_value(track).expect("track");
-        for child in ["id", "clips", "playing"] {
+        for child in ["id", "clips"] {
             own.as_object_mut().expect("object").remove(child);
         }
         add(
@@ -207,7 +207,7 @@ proptest! {
 
     #[test]
     fn an_edit_never_moves_an_id_to_another_entity(
-        cmds in prop::collection::vec(edit(), 0..60)
+        cmds in prop::collection::vec(direct(), 0..60)
     ) {
         let mut s = busy_session();
         for c in &cmds {
@@ -342,7 +342,7 @@ proptest! {
     #[test]
     fn a_position_and_an_id_that_denote_the_same_entity_do_the_same(
         setup in prop::collection::vec(any_command(), 0..30),
-        c in edit(),
+        c in direct(),
         clip_ids in any::<bool>(),
     ) {
         let mut s = busy_session();
@@ -385,9 +385,18 @@ proptest! {
             prop_assert_eq!(&expected, &result);
             prop_assert_eq!(&expecting, &s);
 
-            // 成功すれば 1 増え (Undo / Redo でも戻らない)、失敗すれば変わらない。
+            // 編集が成功すれば 1 増え (Undo / Redo でも戻らない)、失敗すれば変わらない。
+            // 再生のコマンドは、プロジェクトの revision ではなく、再生の revision を 1 増やす。
             let grown = u64::from(result.is_ok());
-            prop_assert_eq!(s.revision().get(), current.get() + grown);
+            let (edit, runtime) = match c.class() {
+                CommandClass::Edit => (grown, 0),
+                CommandClass::Runtime => (0, grown),
+            };
+            prop_assert_eq!(s.revision().get(), current.get() + edit);
+            prop_assert_eq!(
+                s.runtime().revision().get(),
+                before.runtime().revision().get() + runtime
+            );
         }
     }
 }
@@ -396,7 +405,7 @@ proptest! {
 fn the_id_translation_used_by_the_equivalence_test_covers_every_selector() {
     let s = busy_session();
     let mut kinds = BTreeSet::new();
-    for c in samples(edit(), 3000) {
+    for c in samples(direct(), 3000) {
         for clip_ids in [false, true] {
             let (same, replaced) = with_ids(&c, s.project(), clip_ids);
             if replaced == 0 {

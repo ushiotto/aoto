@@ -4,7 +4,7 @@ import userEvent from "@testing-library/user-event";
 import { beforeEach, expect, test, vi } from "vitest";
 import * as api from "../api";
 import { App } from "../App";
-import { clip, project, track, view } from "./fixtures";
+import { clip, playing, project, track, view } from "./fixtures";
 
 vi.mock(import("../api"));
 
@@ -51,10 +51,18 @@ test("shows the error when the project cannot be read", async () => {
 });
 
 test("marks the playing clip and shows the file name with its unsaved mark", async () => {
-  const playing = track({ clips: [clip({ name: "Riff" }), null], playing: 1 });
-  serve(view({ project: project({ tracks: [playing] }), path: "/Users/me/my song.aoto", dirty: true }));
+  const bass = track({ clips: [clip({ name: "Riff" }), clip({ id: 51, name: "Fill" })] });
+  serve(
+    view({
+      project: project({ tracks: [bass] }),
+      runtime: playing(bass.id, 50),
+      path: "/Users/me/my song.aoto",
+      dirty: true,
+    }),
+  );
   await renderApp();
   expect(screen.getByRole("button", { name: "Bass シーン1 Riff" }).className).toBe("clip playing");
+  expect(screen.getByRole("button", { name: "Bass シーン2 Fill" }).className).toBe("clip");
   expect(screen.getByText("my song.aoto")).toBeDefined();
   expect(screen.getByLabelText("保存していない変更があります")).toBeDefined();
 });
@@ -70,7 +78,8 @@ test("clicking a clip launches it, opens it in the piano roll and shows the CLI 
 });
 
 test("clicking an empty slot stops a playing track", async () => {
-  serve(view({ project: project({ tracks: [track({ clips: [clip(), null], playing: 1 })] }) }));
+  const bass = track({ clips: [clip(), null] });
+  serve(view({ project: project({ tracks: [bass] }), runtime: playing(bass.id, 50) }));
   const user = await renderApp();
   await user.click(screen.getByRole("button", { name: "Bass シーン2 空" }));
   expect(api.dispatch).toHaveBeenCalledExactlyOnceWith({ type: "track_stop", track: 1 });

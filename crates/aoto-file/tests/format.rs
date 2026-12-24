@@ -160,30 +160,173 @@ fn every_fixture_loads_migrates_the_same_way_every_time_and_saves_back() {
     }
 }
 
+/// 起動・停止がプロジェクトの revision を進めていた、最後の版。
+const LAST_VERSION_COUNTING_PLAYBACK: u64 = 2;
+
+/// 見本のスクリプト (`early.sh` / `history.sh`) が版 2 まで実行していた起動の数。
+/// 版 3 からは、ファイルに対する起動は断られるので、スクリプトから外してある。
+const LAUNCHES_IN_THE_OLD_SCRIPTS: u64 = 1;
+
 #[test]
 fn fixtures_with_the_same_name_hold_the_same_session_in_every_version() {
-    let mut by_name: BTreeMap<String, Vec<(PathBuf, Session)>> = BTreeMap::new();
+    let mut by_name: BTreeMap<String, Vec<(PathBuf, u64, Session)>> = BTreeMap::new();
     for fixture in fixtures() {
         let session = decode(&fixture.text).expect("decode");
         by_name
             .entry(fixture.name)
             .or_default()
-            .push((fixture.path, session));
+            .push((fixture.path, fixture.version, session));
     }
     assert!(by_name.values().any(|versions| versions.len() > 1));
+    // revision だけを除いた、保存される中身。
+    let without_revision = |session: &Session| {
+        let mut json = serde_json::to_value(session).expect("serialize");
+        json.as_object_mut().expect("object").remove("revision");
+        json
+    };
     for versions in by_name.values() {
-        let (first_path, first) = &versions[0];
-        for (path, session) in versions {
-            assert_eq!(
-                session,
-                first,
+        let (last_path, _, last) = versions.last().expect("fixture");
+        for (path, version, session) in versions {
+            let message = format!(
                 "{} と {} は同じコマンド列から作ったのに、読んだ結果が違います。\
                  手順 (src/migrations/) が中身を変えています",
                 path.display(),
-                first_path.display()
+                last_path.display()
+            );
+            // プロジェクト・履歴・ID は、どの版から読んでも同じ。
+            assert_eq!(
+                without_revision(session),
+                without_revision(last),
+                "{message}"
+            );
+            // revision も同じ。ただし版 2 までは起動も数えていたので、そのぶんだけ大きい (手順は revision を減らさない)。
+            let counted = if *version <= LAST_VERSION_COUNTING_PLAYBACK {
+                LAUNCHES_IN_THE_OLD_SCRIPTS
+            } else {
+                0
+            };
+            assert_eq!(
+                session.revision().get(),
+                last.revision().get() + counted,
+                "{message}"
             );
         }
     }
+}
+
+// 監査 (#15) の A3: 版 2 までは `playing` がプロジェクトと履歴に入っていて、起動のたびに履歴が 1 つ増えていた。
+#[test]
+fn a_version_2_file_loses_playing_and_the_history_entries_that_only_launched() {
+    for fixture in fixtures() {
+        if fixture.version != 2 {
+            continue;
+        }
+        let at = fixture.path.display();
+        let before: Value = serde_json::from_str(&fixture.text).expect("json");
+        assert!(fixture.text.contains(r#""playing":3"#) || fixture.text.contains(r#""playing":1"#));
+        let migrated = migrate(&fixture.text).expect("migrate");
+        assert!(!migrated.contains("playing"), "{at}");
+        let after: Value = serde_json::from_str(&migrated).expect("json");
+        let (before, after) = (&before["payload"], &after["payload"]);
+        // 起動 1 つぶんの履歴が外れる。revision と次に配る ID は変わらない。
+        let depth = |payload: &Value, key: &str| payload[key].as_array().expect("history").len();
+        assert_eq!(depth(after, "undo"), depth(before, "undo") - 1, "{at}");
+        assert_eq!(depth(after, "redo"), depth(before, "redo"), "{at}");
+        assert_eq!(after["revision"], before["revision"], "{at}");
+        assert_eq!(after["next_id"], before["next_id"], "{at}");
+
+        // 開いた直後は何も鳴っておらず、Undo / Redo をどれだけしても鳴り出さない。どの Undo も何かを変える。
+        let mut session = decode(&fixture.text).expect("decode");
+        assert_eq!(session.runtime(), &aoto_core::Runtime::default(), "{at}");
+        while session.dispatch(&Command::Redo).is_ok() {}
+        let mut previous = session.project().clone();
+        while session.dispatch(&Command::Undo).is_ok() {
+            assert_eq!(session.runtime().playing(), [], "{at}");
+            assert_ne!(
+                session.project(),
+                &previous,
+                "{at}: 何も変えない Undo が残っています"
+            );
+            previous = session.project().clone();
+        }
+    }
+}
+
+#[test]
+fn dropping_playing_keeps_the_current_project_and_merges_only_equal_neighbours() {
+    let track = |name: &str, playing: Value| {
+        json!({
+            "id": 1, "name": name, "gain_db": 0.0, "drive_db": 0.0, "instrument": "saw",
+            "distortion": "fold", "crush_bits": 0, "crush_rate_hz": 0.0, "filter": "off",
+            "cutoff_hz": 1000.0, "resonance": 0.0, "clips": [], "playing": playing,
+        })
+    };
+    let project = |tempo: f64, name: &str, playing: Value| json!({"tempo": tempo, "scenes": [], "tracks": [track(name, playing)]});
+    // 履歴 (古い順): A → A (停止の記録) → B → B (いま) → B (取り消した停止) → C (取り消した編集)。
+    let file = json!({
+        "format": FORMAT,
+        "version": 2,
+        "payload": {
+            "project": project(120.0, "B", json!(null)),
+            "undo": [
+                project(120.0, "A", json!(null)),
+                project(120.0, "A", json!(null)),
+                project(120.0, "B", json!(null)),
+            ],
+            "redo": [project(130.0, "C", json!(null)), project(120.0, "B", json!(null))],
+            "revision": 9,
+            "next_id": 2,
+        },
+    });
+    let migrated: Value =
+        serde_json::from_str(&migrate(&file.to_string()).expect("migrate")).expect("json");
+    let names = |history: &Value| -> Vec<String> {
+        history
+            .as_array()
+            .expect("history")
+            .iter()
+            .map(|project| {
+                project["tracks"][0]["name"]
+                    .as_str()
+                    .expect("name")
+                    .to_owned()
+            })
+            .collect()
+    };
+    let payload = &migrated["payload"];
+    assert_eq!(migrated["version"], CURRENT_VERSION);
+    assert_eq!(payload["project"]["tracks"][0]["name"], "B");
+    assert_eq!(names(&payload["undo"]), ["A"]);
+    assert_eq!(names(&payload["redo"]), ["C"]);
+    assert_eq!(
+        (&payload["revision"], &payload["next_id"]),
+        (&json!(9), &json!(2))
+    );
+    let session = decode(&file.to_string()).expect("decode");
+    assert_eq!(aoto_file::validation::validate(&session), Ok(()));
+
+    // いまの版のファイルは、同じ中身が隣り合っていても、そのまま (何も変えない編集も履歴に残る)。
+    let mut session = Session::demo();
+    for _ in 0..2 {
+        session
+            .dispatch(&Command::TempoSet { bpm: 174.0 })
+            .expect("tempo");
+    }
+    let text = encode(&session).expect("encode");
+    let value = |text: &str| serde_json::from_str::<Value>(text).expect("json");
+    assert_eq!(value(&migrate(&text).expect("migrate")), value(&text));
+    assert_eq!(decode(&text).expect("decode").undo_depth(), 2);
+    // いまの版のファイルに `playing` があれば、知らない項目として断る (消すのは、版 2 までのファイルだけ)。
+    let mut stray = value(&text);
+    stray["payload"]["project"]["tracks"][0]["playing"] = json!(1);
+    let error = refusal(&stray);
+    assert!(
+        error.contains("unknown field at /project/tracks/0/playing"),
+        "{error}"
+    );
+    // 封筒のない裸の Session は版 0 としてすべての手順を通るが、いまの版の形なら変わらない。
+    let bare = serde_json::from_str::<Value>(&text).expect("json")["payload"].to_string();
+    assert_eq!(decode(&bare).expect("bare").undo_depth(), 2);
 }
 
 #[test]
@@ -196,7 +339,8 @@ fn a_file_from_before_sound_shaping_gets_the_defaults_and_keeps_its_history() {
     let mut session = decode(&early.text).expect("decode");
     assert_eq!(
         (session.undo_depth(), session.redo_history().len()),
-        (14, 2)
+        // スクリプトは 14 個の編集と起動 1 つのあと、Undo を 2 回。起動は履歴に残らない (版 2 → 3 の手順が外す)。
+        (13, 2)
     );
     let bass = &session.project().tracks[0];
     assert_eq!((bass.gain_db, bass.drive_db), (-3.0, 18.0));

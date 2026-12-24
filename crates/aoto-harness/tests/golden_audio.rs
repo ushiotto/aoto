@@ -11,7 +11,7 @@
 use std::fmt::Write as _;
 use std::path::PathBuf;
 
-use aoto_core::{Command, Distortion, Filter, Instrument, Project, Session};
+use aoto_core::{Command, Distortion, Filter, Instrument, Session};
 use aoto_engine::render_offline;
 
 const SAMPLE_RATE: u32 = 48_000;
@@ -22,17 +22,17 @@ const TOLERANCE: f64 = 2e-5;
 const COLUMNS: [&str; 4] = ["peak", "rms", "mean", "diff_rms"];
 const UPDATE_ENV: &str = "AOTO_UPDATE_GOLDEN";
 
-fn session(mut session: Session, commands: &[Command]) -> Project {
+fn session(mut session: Session, commands: &[Command]) -> Session {
     for command in commands {
         session
             .dispatch(command)
             .unwrap_or_else(|e| panic!("{command:?}: {e}"));
     }
-    session.project().clone()
+    session
 }
 
 /// 1 トラックに 2 拍のノートを 1 つ置いて鳴らす (120 BPM なので 1 秒鳴って 1 秒休む)。
-fn solo(instrument: Instrument, pitch: u8, shape: &[Command]) -> Project {
+fn solo(instrument: Instrument, pitch: u8, shape: &[Command]) -> Session {
     let mut commands = vec![
         Command::TrackAdd {
             name: "Solo".to_owned(),
@@ -66,8 +66,8 @@ fn solo(instrument: Instrument, pitch: u8, shape: &[Command]) -> Project {
     session(Session::default(), &commands)
 }
 
-/// 指紋を取るプロジェクト。音に関わる機能を足したら、それを通るものをここに足す。
-fn cases() -> Vec<(&'static str, Project)> {
+/// 指紋を取るプロジェクト (と、そこで鳴らすもの)。音に関わる機能を足したら、それを通るものをここに足す。
+fn cases() -> Vec<(&'static str, Session)> {
     vec![
         (
             "demo_drop",
@@ -229,8 +229,13 @@ fn rendered_audio_matches_the_committed_fingerprints() {
     let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/golden");
     let update = std::env::var_os(UPDATE_ENV).is_some();
     let mut failures = Vec::new();
-    for (name, project) in cases() {
-        let actual = fingerprint(&render_offline(&project, SAMPLE_RATE, FRAMES));
+    for (name, session) in cases() {
+        let actual = fingerprint(&render_offline(
+            session.project(),
+            session.runtime(),
+            SAMPLE_RATE,
+            FRAMES,
+        ));
         assert!(
             actual.iter().any(|row| row[0] > 0.0),
             "{name}: 無音です。指紋を取る意味がありません"

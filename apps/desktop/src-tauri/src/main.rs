@@ -8,17 +8,19 @@ use std::io::Write;
 use std::process::ExitCode;
 use std::sync::{Arc, Mutex, MutexGuard};
 
-use aoto_core::{Command, Generation, Project, ProjectView, Revision, Session};
+use aoto_core::{Command, Generation, Project, ProjectView, Revision, Runtime, Session};
 use aoto_file::Document;
 use aoto_ipc::{ExternalChange, Request, Response, View};
 use arc_swap::ArcSwap;
 use tauri::{Emitter, Manager};
 
-/// 音声スレッドに渡す、ある時点のプロジェクト。
+/// 音声スレッドに渡す、ある時点のプロジェクトと再生の状態。
 struct Live {
     /// `project` がどの文書のものか。別のプロジェクトに替わると変わり、エンジンがトラックごとの状態を捨てる。
     generation: Generation,
     project: Project,
+    /// 何が鳴っているか。`project` と同じ時点のもの。
+    runtime: Runtime,
 }
 
 impl Live {
@@ -26,6 +28,7 @@ impl Live {
         Self {
             generation: document.generation(),
             project: document.session.project().clone(),
+            runtime: document.session.runtime().clone(),
         }
     }
 }
@@ -49,6 +52,7 @@ fn view_of(document: &Document) -> View {
     View {
         project: document.session.project().clone(),
         revision: document.session.revision(),
+        runtime: document.session.runtime().clone(),
         path: document
             .path
             .as_ref()
@@ -114,6 +118,7 @@ fn serve_cli(handle_: tauri::AppHandle) {
                 let shown = ProjectView {
                     revision: view.revision,
                     project: view.project.clone(),
+                    runtime: view.runtime.clone(),
                 };
                 if request != Request::Show {
                     let change = ExternalChange { view, request };

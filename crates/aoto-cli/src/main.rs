@@ -5,7 +5,10 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-use aoto_core::{Command, Project, ProjectView, Revision};
+use aoto_core::{
+    ClipRef, Command, CommandClass, Launch, Project, ProjectView, Revision, Runtime, SceneRef,
+    TrackRef,
+};
 use aoto_engine::{analyze, render_offline, Stats};
 use aoto_ipc::{Request, Response};
 use clap::{Parser, Subcommand};
@@ -37,10 +40,18 @@ struct Cli {
 enum Action {
     /// 現在のプロジェクトを JSON で表示する (状態は変えない)
     Show,
-    /// 再生中のクリップを先頭から WAV (32-bit float ステレオ) に書き出し、音量の要約を JSON で返す
+    /// クリップを先頭から WAV (32-bit float ステレオ) に書き出し、音量の要約を JSON で返す。
+    /// 何を鳴らすかは --scene / --clip で指す (プロジェクトファイルは、何が鳴っているかを持たない)。
+    /// --live で --scene も --clip も付けなければ、起動中のアプリでいま鳴っているものを書き出す
     Render {
         /// 出力先の .wav
         out: PathBuf,
+        /// このシーンの行を鳴らす (scene-launch と同じ。その行にクリップがないトラックは鳴らない)
+        #[arg(long, value_name = "SCENE")]
+        scene: Option<SceneRef>,
+        /// このクリップを鳴らす (clip-launch と同じ)。何度でも書ける。--scene のあとに適用する
+        #[arg(long, num_args = 2, value_names = ["TRACK", "SCENE"], action = clap::ArgAction::Append)]
+        clip: Vec<String>,
         /// 書き出す長さ (4/4 の小節数)
         #[arg(long, default_value_t = 4.0)]
         bars: f64,
@@ -84,6 +95,23 @@ enum CliError {
     #[error("sample rate must be between {} and {}", SAMPLE_RATES.start(), SAMPLE_RATES.end())]
     SampleRate,
     #[error(
+        "nothing to play: a project file does not store what is playing. \
+         Say what to render with --scene <SCENE> and/or --clip <TRACK> <SCENE> (e.g. `aoto render out.wav --scene 1`)"
+    )]
+    NothingToPlay,
+    #[error("--clip {track} {scene}: {source}")]
+    ClipSelector {
+        track: String,
+        scene: String,
+        source: aoto_core::InvalidSelector,
+    },
+    #[error(
+        "{name} changes what is playing, and a project file does not store playback (nothing was changed). \
+         To run it on the running app, add --live. To hear a project file, use \
+         `aoto render <out.wav> --scene <SCENE>` or `--clip <TRACK> <SCENE>`"
+    )]
+    PlaybackNeedsLive { name: String },
+    #[error(
         "new / open / save act on the running app: add --live (without it, every command already reads and writes --project)"
     )]
     NeedsLive,
@@ -120,7 +148,32 @@ fn frame_count(seconds: f64, sample_rate: u32) -> usize {
     (seconds * f64::from(sample_rate)).round() as usize
 }
 
-fn render(project: &Project, out: &Path, bars: f64, sample_rate: u32) -> Result<Stats, CliError> {
+/// `render` の --scene / --clip を、起動の並びにする (--scene が先)。
+fn launches(scene: Option<SceneRef>, clip: &[String]) -> Result<Vec<Launch>, CliError> {
+    let mut launches: Vec<Launch> = scene.map(Launch::Scene).into_iter().collect();
+    // clap が 2 つずつ受け取っているので、端数は出ない。
+    for pair in clip.as_chunks::<2>().0 {
+        let [track, scene] = pair;
+        let invalid = |source| CliError::ClipSelector {
+            track: track.clone(),
+            scene: scene.clone(),
+            source,
+        };
+        launches.push(Launch::Clip {
+            track: track.parse::<TrackRef>().map_err(invalid)?,
+            scene: scene.parse::<ClipRef>().map_err(invalid)?,
+        });
+    }
+    Ok(launches)
+}
+
+fn render(
+    project: &Project,
+    runtime: &Runtime,
+    out: &Path,
+    bars: f64,
+    sample_rate: u32,
+) -> Result<Stats, CliError> {
     let seconds = bars * 4.0 * 60.0 / project.tempo;
     if !seconds.is_finite() || seconds <= 0.0 || seconds > MAX_RENDER_SECONDS {
         return Err(CliError::RenderLength);
@@ -128,7 +181,12 @@ fn render(project: &Project, out: &Path, bars: f64, sample_rate: u32) -> Result<
     if !SAMPLE_RATES.contains(&sample_rate) {
         return Err(CliError::SampleRate);
     }
-    let samples = render_offline(project, sample_rate, frame_count(seconds, sample_rate));
+    let samples = render_offline(
+        project,
+        runtime,
+        sample_rate,
+        frame_count(seconds, sample_rate),
+    );
     std::fs::write(out, wav_bytes(&samples, sample_rate)?).map_err(CliError::io(out))?;
     Ok(analyze(&samples, sample_rate))
 }
@@ -167,11 +225,20 @@ fn run(cli: &Cli) -> Result<String, CliError> {
     };
     if let Action::Render {
         out,
+        scene,
+        clip,
         bars,
         sample_rate,
     } = &cli.action
     {
-        let stats = render(&view.project, out, *bars, *sample_rate)?;
+        let launches = launches(*scene, clip)?;
+        let runtime = match (launches.is_empty(), cli.live) {
+            // 起動中のアプリで、いま鳴っているもの。
+            (true, true) => view.runtime,
+            (true, false) => return Err(CliError::NothingToPlay),
+            (false, _) => Runtime::launching(&view.project, &launches)?,
+        };
+        let stats = render(&view.project, &runtime, out, *bars, *sample_rate)?;
         return Ok(serde_json::to_string_pretty(&stats)?);
     }
     Ok(serde_json::to_string_pretty(&view)?)
@@ -192,11 +259,28 @@ fn run_file(
     let Action::Command(command) = action else {
         return Ok(aoto_file::load_or_default(path)?.view());
     };
+    // ファイルは再生の状態を持たない。実行しても何も残らないので、黙って成功させずに断る。
+    match command.class() {
+        CommandClass::Edit => {}
+        CommandClass::Runtime => {
+            return Err(CliError::PlaybackNeedsLive {
+                name: subcommand_name(command),
+            })
+        }
+    }
     // 読んでから保存し終えるまで、ファイルを排他する (同時に動いた別の aoto の変更を消さない)。
     aoto_file::edit(path, |session| {
         session.dispatch_expecting(command, expected_revision)?;
         Ok(session.view())
     })
+}
+
+/// コマンドのサブコマンド名 (`clip-launch` など)。
+fn subcommand_name(command: &Command) -> String {
+    serde_json::to_value(command)
+        .ok()
+        .and_then(|json| Some(json.get("type")?.as_str()?.replace('_', "-")))
+        .unwrap_or_default()
 }
 
 /// アプリは別の場所で動いているので、相対パスはここ (CLI を実行した場所) を基準に直して渡す。
@@ -412,10 +496,47 @@ mod tests {
         run(&cli(&["scene-add", "Drop"])).expect("scene");
         run(&cli(&["clip-set", "1", "1", "Riff"])).expect("clip");
         run(&cli(&["note-add", "1", "1", "41", "0", "2"])).expect("note");
-        run(&cli(&["clip-launch", "1", "1"])).expect("launch");
         let wav_arg = wav.to_string_lossy().into_owned();
-        let stats = run(&cli(&["render", &wav_arg, "--bars", "1"])).expect("render");
+        let saved = std::fs::read(&project).expect("project");
+
+        // ファイルは何が鳴っているかを持たないので、何を鳴らすかを言わない書き出しは断る。
+        let error = run(&cli(&["render", &wav_arg, "--bars", "1"]))
+            .expect_err("nothing to play")
+            .to_string();
+        assert!(
+            error.contains("--scene <SCENE>") && error.contains("--clip <TRACK> <SCENE>"),
+            "{error}"
+        );
+        assert!(!wav.exists());
+        for bad in [
+            &["--scene", "2"][..],
+            &["--clip", "2", "1"],
+            &["--clip", "1", "clip:999"],
+            &["--clip", "x", "1"],
+        ] {
+            let args = [&["render", &wav_arg][..], bad].concat();
+            assert!(run(&cli(&args)).is_err(), "{bad:?}");
+            assert!(!wav.exists(), "{bad:?}");
+        }
+
+        let stats =
+            run(&cli(&["render", &wav_arg, "--bars", "1", "--scene", "1"])).expect("render");
         let bytes = std::fs::read(&wav).expect("wav");
+        // クリップを 1 つずつ指しても、ID で指しても、同じ音。書き出しはファイルを変えない。
+        let clip = serde_json::from_str::<serde_json::Value>(&run(&cli(&["show"])).expect("show"))
+            .expect("json")["tracks"][0]["clips"][0]["id"]
+            .as_u64()
+            .expect("clip id");
+        for same in [
+            &["--clip", "1", "1"][..],
+            &["--clip", "1", &format!("clip:{clip}")],
+            &["--scene", "id:2", "--clip", "id:1", "id:2"],
+        ] {
+            let args = [&["render", &wav_arg, "--bars", "1"][..], same].concat();
+            assert_eq!(run(&cli(&args)).expect("render"), stats, "{same:?}");
+            assert_eq!(std::fs::read(&wav).expect("wav"), bytes, "{same:?}");
+        }
+        assert_eq!(std::fs::read(&project).expect("project"), saved);
         let _ = std::fs::remove_file(&project);
         let _ = std::fs::remove_file(&wav);
         // 120 BPM の 1 小節 = 2 秒 = 96000 フレーム
@@ -424,6 +545,51 @@ mod tests {
         assert!(
             stats.contains("\"frames\": 96000") && stats.contains("peak_db"),
             "{stats}"
+        );
+        assert!(!stats.contains("\"peak_db\": null"), "{stats}");
+    }
+
+    #[test]
+    fn playback_commands_are_refused_on_a_project_file_and_point_to_live_and_render() {
+        let path = std::env::temp_dir().join(format!("aoto-playback-{}.aoto", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        let cli = |args: &[&str]| Cli {
+            project: path.clone(),
+            live: false,
+            expected_revision: None,
+            action: parse(args),
+        };
+        run(&cli(&["track-add", "Bass"])).expect("add");
+        run(&cli(&["scene-add", "Drop"])).expect("scene");
+        run(&cli(&["clip-set", "1", "1", "Riff"])).expect("clip");
+        let saved = std::fs::read(&path).expect("read");
+        for args in [
+            &["clip-launch", "1", "1"][..],
+            &["scene-launch", "1"],
+            &["track-stop", "1"],
+            // 指したものがなくても、同じ理由で断る (ファイルを読む前に分かる)。
+            &["scene-launch", "9"],
+        ] {
+            let error = run(&cli(args)).expect_err("refused").to_string();
+            for part in [args[0], "--live", "aoto render", "--scene <SCENE>"] {
+                assert!(error.contains(part), "{args:?}: {error:?} lacks {part:?}");
+            }
+            assert_eq!(std::fs::read(&path).expect("read"), saved, "{args:?}");
+        }
+        let _ = std::fs::remove_file(&path);
+
+        // ファイルがまだなければ、作りもしない。
+        assert!(run(&cli(&["scene-launch", "1"])).is_err());
+        assert!(!path.exists());
+
+        // --live なら、そのまま依頼になる。
+        let request = live_request(&parse(&["scene-launch", "1"]), None).expect("request");
+        assert_eq!(
+            request,
+            Request::Dispatch {
+                command: Command::SceneLaunch { scene: 1.into() },
+                expected_revision: None,
+            }
         );
     }
 
@@ -516,7 +682,7 @@ mod tests {
         };
         run(&cli(&["track-add", "Bass"])).expect("add");
         run(&cli(&["tempo-set", "174"])).expect("tempo");
-        assert!(run(&cli(&["clip-launch", "1", "1"])).is_err());
+        assert!(run(&cli(&["clip-set", "1", "1", "Riff"])).is_err());
         run(&cli(&["undo"])).expect("undo");
         let shown = run(&cli(&["show"])).expect("show");
         let _ = std::fs::remove_file(&path);
