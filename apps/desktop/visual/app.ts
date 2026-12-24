@@ -17,7 +17,7 @@ interface Options {
 /** 台本の最初の状態で画面を開き、描き終わる (プロジェクトが出て、フォントが読み込まれる) まで待つ。 */
 export async function open(page: Page, script: Script, { path = null, lenient = false }: Options = {}) {
   const stage: Stage = {
-    view: { project: script.project, path, dirty: false },
+    view: { project: script.project, revision: script.revision, path, dirty: false },
     steps: script.steps,
     lenient,
     received: [],
@@ -38,7 +38,7 @@ export async function open(page: Page, script: Script, { path = null, lenient = 
   }, FONTS);
   if (missing.length > 0) {
     throw new Error(
-      `フォントを読み込めませんでした: ${missing.join(", ")}。visual/main.ts の import を確かめてください。`,
+      `フォントを読み込めませんでした: ${missing.join(", ")}。src/styles.css の @font-face と src/assets/fonts を確かめてください。`,
     );
   }
 }

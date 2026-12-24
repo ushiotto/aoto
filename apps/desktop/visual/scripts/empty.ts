@@ -3,6 +3,7 @@ import type { Script } from "../stage";
 
 export const script: Script = {
   project: {"scenes":[],"tempo":120.0,"tracks":[]},
+  revision: 0,
   steps: [
   ],
 };

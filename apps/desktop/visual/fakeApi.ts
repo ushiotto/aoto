@@ -39,7 +39,7 @@ const fake: typeof Api = {
     }
     current.steps.shift();
     if ("error" in next) return refuse(next.error);
-    current.view = { ...current.view, project: next.project, dirty: true };
+    current.view = { ...current.view, project: next.project, revision: next.revision, dirty: true };
     return Promise.resolve(current.view);
   },
 

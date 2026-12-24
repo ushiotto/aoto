@@ -47,11 +47,44 @@ async function gesturesOf(element: Locator, role: string): Promise<Gesture[]> {
   const center = await centerOf(element);
   if (role === "slider") return [{ gesture: "上下にドラッグ", act: drag(center, 0, -12) }];
   const click = { gesture: "クリック", act: () => element.click() };
-  if (!(await element.evaluate((node) => node.classList.contains("note")))) return [click];
+  const classes = await element.evaluate((node) => Array.from(node.classList));
+  if (classes.includes("track-name")) return renameGestures(element);
+  if (classes.includes("track-remove")) return removeGestures(element);
+  if (!classes.includes("note")) return [click];
   return [
     click,
     { gesture: "ドラッグ", act: drag(center, 100, 0) },
     { gesture: "右端をドラッグ", act: drag({ x: center.right - 2, y: center.y }, 100, 0) },
+  ];
+}
+
+/** トラックの名前: その場で入力欄に替わる。Enter で確定、Escape でやめる。 */
+function renameGestures(name: Locator): Gesture[] {
+  const type =
+    (start: Act, end: string): Act =>
+    async (page) => {
+      await start(page);
+      await page.getByRole("textbox").fill("renamed");
+      await page.keyboard.press(end);
+    };
+  return [
+    { gesture: "ダブルクリックして入力、Enter", act: type(() => name.dblclick(), "Enter") },
+    { gesture: "Enter か F2 を押して入力、Enter", act: type(() => name.press("F2"), "Enter") },
+    { gesture: "ダブルクリックして入力、Escape", act: type(() => name.dblclick(), "Escape") },
+  ];
+}
+
+/** トラックを消すボタン: 見出しがその場で確認 (Yes / No) に替わる。 */
+function removeGestures(remove: Locator): Gesture[] {
+  const answer =
+    (choice: string): Act =>
+    async (page) => {
+      await remove.click();
+      await page.getByRole("alertdialog").getByRole("button", { name: choice, exact: true }).click();
+    };
+  return [
+    { gesture: "クリックして Yes", act: answer("Yes") },
+    { gesture: "クリックして No", act: answer("No") },
   ];
 }
 

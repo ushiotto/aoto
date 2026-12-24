@@ -1,6 +1,6 @@
 // スクリーンショット用のビルド (visual/dist)。アプリに入るビルド (../vite.config.ts → dist) とは別物。
-// 本物の画面 (src/main.tsx) をそのまま使い、違いは 2 つだけ: Tauri との境界 (src/api.ts) を、台本どおりに答える偽物
-// (visual/fakeApi.ts) に差し替えることと、UI のフォントを一緒に読み込むこと (visual/fonts.ts)。
+// 本物の画面 (src/main.tsx) をそのまま使い、違いは 1 つだけ: Tauri との境界 (src/api.ts) を、台本どおりに答える偽物
+// (visual/fakeApi.ts) に差し替える。フォントは、アプリが同梱しているもの (src/styles.css の @font-face) がそのまま使われる。
 import { join } from "node:path";
 import react from "@vitejs/plugin-react";
 import { defineConfig, type Plugin } from "vite";

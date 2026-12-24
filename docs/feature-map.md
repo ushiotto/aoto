@@ -27,6 +27,11 @@
 | TopBar | button | `Redo` | クリック | `redo` |
 | TopBar | button | `+ Track` | クリック | `track_add` |
 | TopBar | button | `+ Scene` | クリック | `scene_add` |
+| TrackColumn › TrackHead | button | `<track> の名前を変える` | ダブルクリックして入力、Enter | `track_rename` |
+| TrackColumn › TrackHead | button | `<track> の名前を変える` | Enter か F2 を押して入力、Enter | `track_rename` |
+| TrackColumn › TrackHead | button | `<track> の名前を変える` | ダブルクリックして入力、Escape | — (画面の中だけ) |
+| TrackColumn › TrackHead | button | `<track> を消す` | クリックして Yes | `track_remove` |
+| TrackColumn › TrackHead | button | `<track> を消す` | クリックして No | — (画面の中だけ) |
 | TrackColumn | button | `<track> シーン1 <clip>` | クリック | `clip_launch` |
 | TrackColumn | button | `<track> シーン2 空` | クリック | `clip_set` `track_stop` |
 | TrackColumn › TrackStrip › Choice | combobox | `<track> の音源` | 選択 | `track_set_instrument` |

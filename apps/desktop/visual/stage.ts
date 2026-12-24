@@ -2,11 +2,13 @@
 import type { Command, Project, Request, View } from "../src/types";
 
 /** 台本の 1 手: この Command を送ると、こうなる。crates/aoto-harness/tests/gui_scripts.rs が実際のモデルから作る。 */
-export type Step = { command: Command; project: Project } | { command: Command; error: string };
+export type Step = { command: Command; project: Project; revision: number } | { command: Command; error: string };
 
 /** 台本 (visual/scripts/<名前>.ts)。 */
 export interface Script {
   project: Project;
+  /** `project` の revision (成功した Command の数)。 */
+  revision: number;
   steps: Step[];
 }
 

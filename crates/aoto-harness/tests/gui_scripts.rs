@@ -1,6 +1,6 @@
 //! 画面のスクリーンショット (apps/desktop/visual) が使う台本を、実際のモデルから作る。
 //!
-//! 台本 (apps/desktop/visual/scripts/*.ts) は「最初のプロジェクト」と「この `Command` を送るとこうなる」の並び。
+//! 台本 (apps/desktop/visual/scripts/*.ts) は「最初のプロジェクト (と revision)」と「この `Command` を送るとこうなる」の並び。
 //! ブラウザの中の偽の API (apps/desktop/visual/fakeApi.ts) は、送られた `Command` に台本の結果を返すだけで、
 //! モデルを TypeScript で作り直さない。結果はここで `Session::dispatch` が出したものなので、
 //! モデルを変えると台本が合わなくなり、このテストが落ちる。直すには `scripts/update-visual.sh`。
@@ -9,7 +9,7 @@
 
 use std::path::PathBuf;
 
-use aoto_core::{Command, Distortion, Filter, Instrument, Project, Session};
+use aoto_core::{Command, Distortion, Filter, Instrument, Session};
 use serde_json::{json, Value};
 
 const UPDATE_ENV: &str = "AOTO_UPDATE_GUI_SCRIPTS";
@@ -17,12 +17,12 @@ const UPDATE_ENV: &str = "AOTO_UPDATE_GUI_SCRIPTS";
 /// 1 つの台本。`setup` を済ませた状態から始まり、`steps` を順に送る。
 struct Script {
     name: &'static str,
-    start: Project,
+    start: Session,
     setup: Vec<Command>,
     steps: Vec<Command>,
 }
 
-fn script(name: &'static str, start: Project) -> Script {
+fn script(name: &'static str, start: Session) -> Script {
     Script {
         name,
         start,
@@ -57,16 +57,16 @@ fn scene_add(name: &str) -> Command {
 
 fn clip_set(track: usize, scene: usize, name: &str) -> Command {
     Command::ClipSet {
-        track,
-        scene,
+        track: track.into(),
+        scene: scene.into(),
         name: name.to_owned(),
     }
 }
 
 fn note_add(track: usize, scene: usize, pitch: u8, start: f64, length: f64) -> Command {
     Command::NoteAdd {
-        track,
-        scene,
+        track: track.into(),
+        scene: scene.into(),
         pitch,
         start,
         length,
@@ -78,13 +78,22 @@ fn note_add(track: usize, scene: usize, pitch: u8, start: f64, length: f64) -> C
 fn many_tracks() -> Vec<Command> {
     let mut commands: Vec<Command> = (7..=16).map(|n| track_add(&format!("Track {n}"))).collect();
     commands.extend([
-        Command::TrackSetGain { track: 7, db: 6.0 },
-        Command::TrackSetDrive { track: 8, db: 24.0 },
+        Command::TrackSetGain {
+            track: 7.into(),
+            db: 6.0,
+        },
+        Command::TrackSetDrive {
+            track: 8.into(),
+            db: 24.0,
+        },
         Command::TrackSetInstrument {
-            track: 9,
+            track: 9.into(),
             instrument: Instrument::Hat,
         },
-        Command::TrackSetCrushBits { track: 10, bits: 4 },
+        Command::TrackSetCrushBits {
+            track: 10.into(),
+            bits: 4,
+        },
         clip_set(12, 2, "Clip 2"),
         clip_set(16, 6, "Clip 6"),
     ]);
@@ -116,7 +125,10 @@ fn long_names() -> Vec<Command> {
         clip_set(3, 3, "C"),
         note_add(1, 1, 36, 0.0, 1.0),
         note_add(1, 1, 43, 1.5, 0.5),
-        Command::ClipLaunch { track: 2, scene: 2 },
+        Command::ClipLaunch {
+            track: 2.into(),
+            scene: 2.into(),
+        },
     ]
 }
 
@@ -129,11 +141,11 @@ fn map_names() -> Vec<Command> {
         clip_set(1, 1, "<clip>"),
         note_add(1, 1, 48, 1.0, 1.0),
         Command::TrackSetFilter {
-            track: 1,
+            track: 1.into(),
             filter: Filter::Lowpass,
         },
         Command::TrackSetDistortion {
-            track: 1,
+            track: 1.into(),
             distortion: Distortion::Fold,
         },
     ]
@@ -142,24 +154,33 @@ fn map_names() -> Vec<Command> {
 /// 台本の一覧。画面の状態を足すときは、ここに足して `scripts/update-visual.sh` を実行する。
 fn scripts() -> Vec<Script> {
     vec![
-        script("demo", Project::demo()),
-        script("demo_clip_launch", Project::demo())
-            .steps(vec![Command::ClipLaunch { track: 2, scene: 2 }]),
-        script("demo_scene_launch", Project::demo()).steps(vec![Command::SceneLaunch { scene: 3 }]),
-        script("demo_tempo_up", Project::demo()).steps(vec![Command::TempoSet { bpm: 175.0 }]),
-        script("tempo_limit", Project::demo())
+        script("demo", Session::demo()),
+        script("demo_clip_launch", Session::demo()).steps(vec![Command::ClipLaunch {
+            track: 2.into(),
+            scene: 2.into(),
+        }]),
+        script("demo_scene_launch", Session::demo())
+            .steps(vec![Command::SceneLaunch { scene: 3.into() }]),
+        script("demo_tempo_up", Session::demo()).steps(vec![Command::TempoSet { bpm: 175.0 }]),
+        script("tempo_limit", Session::demo())
             .setup(vec![Command::TempoSet { bpm: 999.0 }])
             .steps(vec![Command::TempoSet { bpm: 1000.0 }]),
-        script("many_tracks", Project::demo()).setup(many_tracks()),
-        script("many_scenes", Project::demo()).setup(many_scenes()),
-        script("long_names", Project::default())
+        script("many_tracks", Session::demo()).setup(many_tracks()),
+        script("many_scenes", Session::demo()).setup(many_scenes()),
+        script("long_names", Session::default())
             .setup(long_names())
-            .steps(vec![Command::ClipLaunch { track: 1, scene: 1 }]),
-        script("empty", Project::default()),
-        script("map_stopped", Project::default()).setup(map_names()),
-        script("map_playing", Project::default()).setup({
+            .steps(vec![Command::ClipLaunch {
+                track: 1.into(),
+                scene: 1.into(),
+            }]),
+        script("empty", Session::default()),
+        script("map_stopped", Session::default()).setup(map_names()),
+        script("map_playing", Session::default()).setup({
             let mut commands = map_names();
-            commands.push(Command::ClipLaunch { track: 1, scene: 1 });
+            commands.push(Command::ClipLaunch {
+                track: 1.into(),
+                scene: 1.into(),
+            });
             commands
         }),
     ]
@@ -170,19 +191,24 @@ const GENERATED: &str = "// This file was generated by crates/aoto-harness/tests
 /// 台本を TypeScript のファイルにする (型は生成された `Project` / `Command` と突き合わされる)。
 /// 差分が読めるよう 1 手を 1 行にする (プロジェクトは 1 行に詰める)。
 fn to_text(script: &Script) -> String {
-    let mut session = Session::new(script.start.clone());
+    let mut session = script.start.clone();
     for command in &script.setup {
         session
             .dispatch(command)
             .unwrap_or_else(|e| panic!("{} の準備 {command:?}: {e}", script.name));
     }
     let start = json!(session.project());
+    let revision = session.revision();
     let steps: Vec<String> = script
         .steps
         .iter()
         .map(|command| {
             let step: Value = match session.dispatch(command) {
-                Ok(()) => json!({ "command": command, "project": session.project() }),
+                Ok(()) => json!({
+                    "command": command,
+                    "project": session.project(),
+                    "revision": session.revision(),
+                }),
                 Err(error) => json!({ "command": command, "error": error.to_string() }),
             };
             format!("    {step},\n")
@@ -190,7 +216,8 @@ fn to_text(script: &Script) -> String {
         .collect();
     format!(
         "{GENERATED}\nimport type {{ Script }} from \"../stage\";\n\n\
-         export const script: Script = {{\n  project: {start},\n  steps: [\n{}  ],\n}};\n",
+         export const script: Script = {{\n  project: {start},\n  revision: {},\n  steps: [\n{}  ],\n}};\n",
+        json!(revision),
         steps.concat()
     )
 }
