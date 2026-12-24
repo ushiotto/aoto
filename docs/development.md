@@ -90,12 +90,21 @@ CI (`.github/workflows/ci.yml`) は同じスクリプトをジョブごとに呼
 | 格子へそろえた位置は格子の上にあり、元の位置より前にならない | 同 `quantised_positions_are_on_the_grid_and_never_earlier` | 3 |
 | 時間の変換・分割・反復はメモリ確保をしない | `aoto-engine/tests/time_realtime.rs` | 3 |
 | ブロックの切り方で出力が変わらない | `aoto-engine/tests/render.rs` の `output_does_not_depend_on_block_size` | 3 |
+| エフェクトの部品 (`aoto_engine::dsp`) は、処理と設定変更でメモリ確保をしない | `aoto-engine/tests/dsp_realtime.rs` | 3 |
+| エフェクトの部品は、ブロックの切り方で出力が変わらず、入力が有限なら出力も有限 (範囲の外の設定でも) | `aoto-engine/tests/dsp_properties.rs` | 3 |
+| エフェクトの部品は、約束した音になっている (周波数応答、遅れ、時定数、残響時間、天井) | `aoto-engine/tests/dsp_contract.rs` | 3 |
+| エフェクトの部品を足したら、上の 3 つのテストにも足す | `aoto-harness/tests/dsp_blocks.rs` | 3 |
 | 0 dB を超える音を勝手に止めない | 同 `gain_can_push_past_0db_and_nothing_limits_it` ほか | 3 |
 | WAV の往復精度、不正入力と書き込み時のメモリ確保 | `aoto-audiofile/tests/wav.rs` | 3 |
 | SMF の往復、破損入力での確保量、絶対 tick の変換精度 | `aoto-midifile/src/tests.rs` | 3 |
 | レート変換の通過域・阻止域と往復誤差 | `aoto-audiofile/tests/resample.rs` | 3 |
 | 逐次書き出しの WAV と JSON が旧方式に一致 | `aoto-harness/tests/golden_audio.rs` の `streamed_export_matches_legacy_wav_and_json` | 3 |
 | 音が意図せず変わらない | `aoto-harness/tests/golden_audio.rs` (音の指紋) | 3 |
+| 音源の部品 (`aoto_engine::synth`) は、イベントの追加・発音・消音・処理でメモリ確保をしない | `aoto-engine/tests/synth_realtime.rs` | 3 |
+| 待ち行列と発音プールは、ブロックの切り方で出力が変わらない。同時に鳴る数は容量まで。離したノートは必ず鳴り終わる | `aoto-engine/tests/synth_pool.rs` | 3 |
+| オシレーターの音程・折り返し雑音・位相のつながり、フィルターの効き方が約束どおり | `aoto-engine/tests/synth_osc.rs` | 3 |
+| 状態を持つ saw / kick / hat は、いまのエンジンと同じ音を出す | `aoto-engine/tests/synth_legacy.rs` | 3 |
+| 発音 (`impl Voice`) を足したら、確保なしと分割一致のテストにも足す | `aoto-harness/tests/synth_voices.rs` | 3 |
 | アプリの依頼 (`Request`) は、画面に返すものと音声スレッドが読むものを同じにする。失敗は何も変えない | `apps/desktop/src-tauri/src/tests.rs` | 3 |
 | 性能の計測が動き続ける (基準値は読める形でコミットされている) | `scripts/check.sh bench`、`aoto-harness/src/bench.rs` のテスト | 3 |
 | IPC のサーバーは、長すぎる行・終わらない行・読まない相手・多すぎる接続を型つきのエラー (`Failure`) で断り、黙っている接続がほかを待たせない | `aoto-ipc/tests/server.rs` | 3 |

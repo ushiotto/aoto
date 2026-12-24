@@ -178,6 +178,7 @@ version = "0.1.0"
 dependencies = [
  "aoto-core",
  "assert_no_alloc",
+ "proptest",
  "serde",
 ]
 
