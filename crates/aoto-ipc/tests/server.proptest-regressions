@@ -1,0 +1,8 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc 492e04d5e8c7108393128e8924273af0153f1b5aac55a76f50d5d773183ef03e # shrinks to steps = [(Dispatch { command: TempoSet { bpm: 969.7184141503901 }, expected: Expected { document: None, revision: None }, gesture: None }, Nowhere)]
+cc fdc989127b942dd219a2e96d8ceafdfe4c739f6a8d6dc31aa7c3900925a2a78f # shrinks to steps = [(Dispatch { command: TrackAdd { name: "a" }, expected: Expected { document: None, revision: None }, gesture: None }, Forgotten)]

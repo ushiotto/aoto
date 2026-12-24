@@ -20,7 +20,7 @@ use aoto_app::{App, Document};
 use aoto_core::{
     CommandClass, DeviceKind, Distortion, Filter, Generation, Instrument, ParamId, Session,
 };
-use aoto_ipc::strategies::any_request;
+use aoto_ipc::strategies::{aim, any_request, ANOTHER_DOCUMENT, CURRENT_DOCUMENT};
 use aoto_ipc::RequestClass;
 use clap::{CommandFactory, ValueEnum};
 use proptest::prelude::*;
@@ -31,44 +31,57 @@ use super::*;
 /// variant を足したら、CLI での書き方をここに足す (CLI に無ければ、`Action` にサブコマンドを足す)。
 fn arguments(request: &Request) -> Vec<String> {
     let words = |words: &[&str]| words.iter().map(|&word| word.to_owned()).collect();
+    let with = |expected: &Expected, gesture: &Option<String>, rest: Vec<String>| {
+        options(*expected, gesture.as_deref()).chain(rest).collect()
+    };
     match request {
         Request::Show => words(&["show"]),
         Request::Dispatch {
             command,
-            expected_revision,
+            expected,
             gesture,
-        } => options(*expected_revision, gesture.as_deref())
-            .chain(command_arguments(command))
-            .collect(),
+        } => with(expected, gesture, command_arguments(command)),
         Request::Batch {
             commands,
-            expected_revision,
+            expected,
             gesture,
-        } => options(*expected_revision, gesture.as_deref())
-            .chain([
+        } => with(
+            expected,
+            gesture,
+            vec![
                 "batch".to_owned(),
                 serde_json::to_string(commands).expect("json"),
-            ])
-            .collect(),
-        Request::New => words(&["new"]),
-        Request::Open { path } => words(&["open", &path.to_string_lossy()]),
-        Request::Save { path: None } => words(&["save"]),
-        Request::Save { path: Some(path) } => words(&["save", &path.to_string_lossy()]),
+            ],
+        ),
+        Request::New { expected } => with(expected, &None, words(&["new"])),
+        Request::Open { path, expected } => {
+            with(expected, &None, words(&["open", &path.to_string_lossy()]))
+        }
+        Request::Save {
+            path: None,
+            expected,
+        } => with(expected, &None, words(&["save"])),
+        Request::Save {
+            path: Some(path),
+            expected,
+        } => with(expected, &None, words(&["save", &path.to_string_lossy()])),
     }
 }
 
-/// サブコマンドの前に置くオプション (`--expected-revision 12 --gesture drag`)。
-fn options(
-    expected_revision: Option<Revision>,
-    gesture: Option<&str>,
-) -> impl Iterator<Item = String> + use<'_> {
-    let expected = expected_revision
+/// サブコマンドの前に置くオプション (`--expected-document 9f3c2a1b00e4d571.2 --expected-revision 12 --gesture drag`)。
+fn options(expected: Expected, gesture: Option<&str>) -> impl Iterator<Item = String> + use<'_> {
+    let document = expected
+        .document
+        .into_iter()
+        .flat_map(|document| ["--expected-document".to_owned(), document.to_string()]);
+    let revision = expected
+        .revision
         .into_iter()
         .flat_map(|revision| ["--expected-revision".to_owned(), revision.to_string()]);
     let gesture = gesture
         .into_iter()
         .flat_map(|key| ["--gesture".to_owned(), key.to_owned()]);
-    expected.chain(gesture)
+    document.chain(revision).chain(gesture)
 }
 
 /// enum の値の、CLI での名前。
@@ -220,6 +233,29 @@ impl LiveApp {
     fn app(&self) -> MutexGuard<'_, App> {
         self.app.lock().expect("lock")
     }
+
+    /// 待ち受けをやめて、同じ場所で始め直す (アプリの状態はそのまま。覚えていた依頼の `id` は、なくなる)。
+    fn listening_again(self) -> Self {
+        let Self {
+            socket,
+            app,
+            _server: server,
+        } = self;
+        server.shutdown().expect("shutdown");
+        let server = aoto_ipc::serve(&socket, {
+            let app = Arc::clone(&app);
+            move |request| {
+                let result = app.lock().expect("lock").execute(&request);
+                aoto_app::response(&result)
+            }
+        })
+        .expect("serve");
+        Self {
+            socket,
+            app,
+            _server: server,
+        }
+    }
 }
 
 /// 文書の操作に出てくる場所の名前: 保存できる 2 つ、開けない中身のもの、フォルダがないもの。
@@ -253,15 +289,18 @@ impl Side {
     /// 依頼の中の場所 (名前) を、この側のフォルダの中の場所にする。
     fn resolve(&self, request: &Request) -> Request {
         match request {
-            Request::Open { path } => Request::Open {
+            Request::Open { path, expected } => Request::Open {
                 path: self.dir.join(path),
+                expected: *expected,
             },
-            Request::Save { path } => Request::Save {
+            Request::Save { path, expected } => Request::Save {
                 path: path.as_deref().map(|path| self.dir.join(path)),
+                expected: *expected,
             },
-            Request::Show | Request::Dispatch { .. } | Request::Batch { .. } | Request::New => {
-                request.clone()
-            }
+            Request::Show
+            | Request::Dispatch { .. }
+            | Request::Batch { .. }
+            | Request::New { .. } => request.clone(),
         }
     }
 
@@ -335,11 +374,33 @@ fn cli(target: &[&str], arguments: &[String]) -> Cli {
     })
 }
 
-/// CLI の出力から、プロジェクトと revision だけを取り出す (再生の状態は、起動中のアプリにしかない)。
+/// CLI の出力から、プロジェクトと revision だけを取り出す (再生の状態と通し番号は、起動中のアプリにしかない。
+/// 文書の名前は、アプリとファイルで別のもの)。
 fn saved_part(output: &str) -> serde_json::Value {
     let mut json: serde_json::Value = serde_json::from_str(output).expect("json");
-    json["runtime"].take();
+    for key in ["runtime", "document", "sequence"] {
+        json[key].take();
+    }
     json
+}
+
+/// 文書の名前の、出どころの部分 (アプリの起動ごと・ファイルごとに違う)。
+fn origin(document: DocumentId) -> String {
+    let name = document.to_string();
+    name.split('.').next().expect("an origin").to_owned()
+}
+
+/// 出どころを、どの側でも同じ書き方にする (世代は残す)。
+fn without_origin(text: &str, document: DocumentId) -> String {
+    text.replace(&origin(document), "<origin>")
+}
+
+/// [`without_origin`] を通した文の中の、文書 `document` の名前を、どの側でも同じ書き方にする (世代も消す)。
+fn without_document(text: &str, document: DocumentId) -> String {
+    text.replace(
+        &without_origin(&document.to_string(), document),
+        "<document>",
+    )
 }
 
 const FIX: &str =
@@ -394,7 +455,10 @@ impl Rig {
         let live = LiveApp::start(workspace.dir.join("app.sock"));
         let mut direct = App::new(Session::default(), |_| {});
 
-        let open = Request::Open { path: SEED.into() };
+        let open = Request::Open {
+            path: SEED.into(),
+            expected: Expected::NOTHING,
+        };
         let on_live = arguments(&live_side.resolve(&open));
         run_with(&cli(&["--live"], &on_live), &live.socket).expect("open");
         direct.execute(&direct_side.resolve(&open)).expect("open");
@@ -420,7 +484,7 @@ impl Rig {
         self.file = self
             .file_side
             .path(&format!("project-{}.aoto", self.files_used));
-        if let Some(Request::Open { path }) = opened.map(|open| self.live_side.resolve(open)) {
+        if let Some(Request::Open { path, .. }) = opened.map(|open| self.live_side.resolve(open)) {
             std::fs::copy(path, &self.file).expect("copy");
         }
     }
@@ -431,8 +495,10 @@ impl Rig {
     }
 
     /// 依頼を 1 つ、3 通りに実行して比べる。返すのは、起動中のアプリで通ったかどうか。
+    /// 依頼が「いまの文書」を前提にしていたら、それぞれの側の、いまの文書の名前にして実行する。
     fn step(&mut self, request: &Request) -> Result<bool, TestCaseError> {
-        let on_live = self.live_side.resolve(request);
+        let live_document = self.live.app().document().id();
+        let on_live = aim(&self.live_side.resolve(request), live_document);
         let arguments = arguments(&on_live);
         let on_app = cli(&["--live"], &arguments);
 
@@ -441,17 +507,36 @@ impl Rig {
         prop_assert_eq!(read.expect("request"), on_live, "{:?}\n{}", arguments, FIX);
 
         // --live は、App::execute で直に実行したのと同じ。保存先は別々で、書いた中身は同じ。
+        // (アプリの鍵は、1 つの文の中で 2 度取らない。)
+        let view_before = self.live.app().view();
         let before = (
             self.live.app().document().clone(),
             self.direct.document().clone(),
             self.live_side.files(),
+            view_before,
         );
+        let neutral =
+            |side: &Side, text: &str, document| without_origin(&side.neutral(text), document);
         let from_cli = run_with(&on_app, &self.live.socket)
-            .map_err(|error| self.live_side.neutral(&error.to_string()));
-        let on_direct = self.direct_side.resolve(request);
+            .map(|output| neutral(&self.live_side, &output, live_document))
+            .map_err(|error| neutral(&self.live_side, &error.to_string(), live_document));
+        let direct_document = self.direct.document().id();
+        let on_direct = aim(&self.direct_side.resolve(request), direct_document);
         let expected = match aoto_app::response(&self.direct.execute(&on_direct)) {
-            Response::Ok(answer) => Ok(serde_json::to_string_pretty(&answer.view).expect("json")),
-            Response::Error(failure) => Err(self.direct_side.neutral(&failure.to_string())),
+            Response::Ok(answer) => {
+                let shown = Shown {
+                    view: answer.view,
+                    document: answer.document,
+                    sequence: Some(answer.sequence),
+                };
+                let output = serde_json::to_string_pretty(&shown).expect("json");
+                Ok(without_origin(&output, direct_document))
+            }
+            Response::Error(failure) => Err(neutral(
+                &self.direct_side,
+                &failure.to_string(),
+                direct_document,
+            )),
         };
         prop_assert_eq!(&from_cli, &expected, "aoto --live {:?}\n{}", arguments, FIX);
         let on_live_now = self.live.app().document().clone();
@@ -470,22 +555,43 @@ impl Rig {
             arguments,
             FIX
         );
-        if from_cli.is_err() {
-            // 失敗した依頼は、文書もディスクも変えない。
+        let live_view = self.live.app().view();
+        if let Ok(output) = &from_cli {
+            // CLI が書き出す文書の名前と通し番号は、アプリのいまのもの。
+            let json: serde_json::Value = serde_json::from_str(output).expect("json");
+            let document = without_origin(&live_view.document.to_string(), live_document);
+            prop_assert_eq!(&json["document"], &serde_json::json!(document));
+            prop_assert_eq!(&json["sequence"], &serde_json::json!(live_view.sequence));
+        } else {
+            // 失敗した依頼は、文書もディスクも、通し番号も変えない。
             prop_assert_eq!(&on_live_now, &before.0, "aoto --live {:?}", arguments);
             prop_assert_eq!(self.direct.document(), &before.1, "{:?}", arguments);
             prop_assert_eq!(&live_files, &before.2, "aoto --live {:?}", arguments);
+            prop_assert_eq!(&live_view, &before.3, "aoto --live {:?}", arguments);
         }
 
         // ファイルモード。
+        // 文書の名前は、ファイルの場所から決まるもの。前提は、起動中のアプリと同じように効く。
         let file_arg = self.file.to_string_lossy().into_owned();
+        let file_document = aoto_app::file_document(&self.file);
         let on_file = cli(
             &["--project", &file_arg],
-            &self::arguments(&self.file_side.resolve(request)),
+            &self::arguments(&aim(&self.file_side.resolve(request), file_document)),
         );
         let disk = self.file_side.files();
-        let from_file = run_with(&on_file, &self.live.socket)
-            .map_err(|error| self.file_side.neutral(&error.to_string()));
+        let from_file = run_with(&on_file, &self.live.socket).map_err(|error| {
+            let error = neutral(&self.file_side, &error.to_string(), file_document);
+            without_document(&error, file_document)
+        });
+        if let Ok(output) = &from_file {
+            let json: serde_json::Value = serde_json::from_str(output).expect("json");
+            prop_assert_eq!(
+                &json["document"],
+                &serde_json::json!(file_document.to_string())
+            );
+            prop_assert!(json.get("sequence").is_none(), "ファイルに通し番号はない");
+        }
+        let from_cli = from_cli.map_err(|error| without_document(&error, live_document));
         match request.class() {
             RequestClass::Read | RequestClass::Command(CommandClass::Edit) => {
                 prop_assert_eq!(
@@ -516,7 +622,7 @@ impl Rig {
 
         let passed = from_cli.is_ok();
         match request {
-            Request::New if passed => self.follow(None),
+            Request::New { .. } if passed => self.follow(None),
             Request::Open { .. } if passed => self.follow(Some(request)),
             Request::Save { .. } if passed => {
                 // 起動中のアプリが実際に書いたファイルも、ファイルモードのファイルと同じ中身。
@@ -532,7 +638,7 @@ impl Rig {
             Request::Show
             | Request::Dispatch { .. }
             | Request::Batch { .. }
-            | Request::New
+            | Request::New { .. }
             | Request::Open { .. }
             | Request::Save { .. } => {}
         }
@@ -556,10 +662,10 @@ fn variant(request: &Request) -> String {
         Request::Show => "show".to_owned(),
         Request::Dispatch { command, .. } => command_arguments(command).remove(0),
         Request::Batch { .. } => "batch".to_owned(),
-        Request::New => "new".to_owned(),
+        Request::New { .. } => "new".to_owned(),
         Request::Open { .. } => "open".to_owned(),
-        Request::Save { path: None } => "save".to_owned(),
-        Request::Save { path: Some(_) } => "save <path>".to_owned(),
+        Request::Save { path: None, .. } => "save".to_owned(),
+        Request::Save { path: Some(_), .. } => "save <path>".to_owned(),
     }
 }
 
@@ -569,13 +675,25 @@ fn table() -> Vec<(Request, bool)> {
     fn last<T: ValueEnum>(values: &[T]) -> T {
         values.last().cloned().expect("a value")
     }
+    let here = Expected {
+        document: Some(CURRENT_DOCUMENT),
+        revision: None,
+    };
+    let elsewhere = Expected {
+        document: Some(ANOTHER_DOCUMENT),
+        revision: None,
+    };
     let ok = |command| (dispatch(command), true);
     let no = |command| (dispatch(command), false);
     let (track, scene, clip, note) = (1.into(), 1.into(), 1.into(), 1.into());
     let save = |name: Option<&str>| Request::Save {
         path: name.map(PathBuf::from),
+        expected: Expected::NOTHING,
     };
-    let open = |name: &str| Request::Open { path: name.into() };
+    let open = |name: &str| Request::Open {
+        path: name.into(),
+        expected: Expected::NOTHING,
+    };
     let bass = || Command::TrackAdd {
         name: "Bass".to_owned(),
     };
@@ -588,7 +706,7 @@ fn table() -> Vec<(Request, bool)> {
         velocity: 100,
     };
     vec![
-        (Request::New, true),
+        (new(), true),
         (save(None), false),
         (Request::Show, true),
         ok(bass()),
@@ -689,11 +807,37 @@ fn table() -> Vec<(Request, bool)> {
         (
             Request::Dispatch {
                 command: Command::TempoSet { bpm: 150.0 },
-                expected_revision: Some(0.into()),
+                expected: Expected::revision(0.into()),
                 gesture: None,
             },
             false,
         ),
+        // いまの文書を前提にした編集は通り、別の文書を前提にしたものは通らない。
+        (
+            expecting(dispatch(Command::TempoSet { bpm: 139.0 }), here),
+            true,
+        ),
+        (
+            expecting(dispatch(Command::TempoSet { bpm: 138.0 }), elsewhere),
+            false,
+        ),
+        (
+            expecting(batch(vec![Command::TempoSet { bpm: 137.0 }]), here),
+            true,
+        ),
+        (
+            expecting(batch(vec![Command::TempoSet { bpm: 136.0 }]), elsewhere),
+            false,
+        ),
+        (
+            expecting(dispatch(Command::SceneLaunch { scene }), here),
+            true,
+        ),
+        (
+            expecting(dispatch(Command::SceneLaunch { scene }), elsewhere),
+            false,
+        ),
+        ok(Command::TempoSet { bpm: 140.0 }),
         ok(Command::Undo),
         ok(Command::Redo),
         // 同じ合言葉で続けた書き換えは 1 段にまとまり、Undo 1 回で両方戻る。
@@ -725,23 +869,51 @@ fn table() -> Vec<(Request, bool)> {
         ok(bass()),
         ok(Command::TrackRemove { track: 2.into() }),
         no(Command::TrackRemove { track: 99.into() }),
+        (expecting(save(Some("a.aoto")), elsewhere), false),
         (save(Some("a.aoto")), true),
         ok(Command::TempoSet { bpm: 150.0 }),
+        (expecting(save(None), elsewhere), false),
+        (expecting(save(None), here), true),
         (save(None), true),
         (save(Some("no-such-folder/c.aoto")), false),
         (open("missing.aoto"), false),
         (open("garbage.aoto"), false),
+        // 見ていない文書は、捨てない。
+        (expecting(open("a.aoto"), elsewhere), false),
+        (expecting(new(), elsewhere), false),
+        (expecting(new(), Expected::revision(0.into())), false),
+        (expecting(open("a.aoto"), here), true),
         (open("a.aoto"), true),
         // 開き直しても、履歴は続いている。
         ok(Command::Undo),
-        (Request::New, true),
+        (expecting(new(), here), true),
+        (new(), true),
     ]
+}
+
+fn new() -> Request {
+    Request::New {
+        expected: Expected::NOTHING,
+    }
+}
+
+/// 同じ依頼に、前提を付ける。
+fn expecting(mut request: Request, expected: Expected) -> Request {
+    match &mut request {
+        Request::Show => panic!("show に前提は付かない"),
+        Request::Dispatch { expected: slot, .. }
+        | Request::Batch { expected: slot, .. }
+        | Request::New { expected: slot }
+        | Request::Open { expected: slot, .. }
+        | Request::Save { expected: slot, .. } => *slot = expected,
+    }
+    request
 }
 
 fn dispatch(command: Command) -> Request {
     Request::Dispatch {
         command,
-        expected_revision: None,
+        expected: Expected::NOTHING,
         gesture: None,
     }
 }
@@ -749,7 +921,7 @@ fn dispatch(command: Command) -> Request {
 fn gesture(command: Command, key: &str) -> Request {
     Request::Dispatch {
         command,
-        expected_revision: None,
+        expected: Expected::NOTHING,
         gesture: Some(key.to_owned()),
     }
 }
@@ -757,7 +929,7 @@ fn gesture(command: Command, key: &str) -> Request {
 fn batch(commands: Vec<Command>) -> Request {
     Request::Batch {
         commands,
-        expected_revision: None,
+        expected: Expected::NOTHING,
         gesture: None,
     }
 }
@@ -808,4 +980,571 @@ proptest! {
             rig.step(request)?;
         }
     }
+}
+
+// ---- 版・送り直し・前提を、CLI から本物のアプリ (`App`) まで通して確かめる ----
+
+use std::io::{BufRead, BufReader};
+use std::os::unix::net::{UnixListener, UnixStream};
+
+/// 起動中のアプリの代わり ([`LiveApp`]) を、保存済みのプロジェクトを開いた状態で始める。返すのは、そのファイルも。
+fn live_app_with_a_saved_project(workspace: &Workspace) -> (LiveApp, PathBuf) {
+    let live = LiveApp::start(workspace.dir.join("app.sock"));
+    let file = workspace.dir.join("song.aoto");
+    aoto_file::save(&file, &Session::demo()).expect("save");
+    let open = ["open".to_owned(), file.to_string_lossy().into_owned()];
+    run_with(&cli(&["--live"], &open), &live.socket).expect("open");
+    let edit = ["tempo-set".to_owned(), "99".to_owned()];
+    run_with(&cli(&["--live"], &edit), &live.socket).expect("edit");
+    (live, file)
+}
+
+/// アプリの状態のうち、依頼が変えうるものすべて: 保存したら書かれる中身、revision、表示 (通し番号と文書の名前を含む)。
+fn state(live: &LiveApp) -> (Vec<u8>, Revision, aoto_ipc::View) {
+    let app = live.app();
+    let session = app.document().session();
+    (saved_form(session), session.revision(), app.view())
+}
+
+fn words(words: &[&str]) -> Vec<String> {
+    words.iter().map(|&word| word.to_owned()).collect()
+}
+
+/// 版の違うクライアントも、版を交わさないクライアント (版 3 までの CLI) も、アプリの何も変えられない。
+#[test]
+fn a_client_of_another_version_or_without_a_handshake_changes_nothing_in_the_app() {
+    use aoto_ipc::{Failure, PROTOCOL_VERSION};
+    let workspace = Workspace::new();
+    let (live, file) = live_app_with_a_saved_project(&workspace);
+    let before = (state(&live), std::fs::read(&file).expect("read"));
+    // どれも、版 3 の CLI なら通っていた依頼。
+    let requests = [
+        r#"{"op":"dispatch","command":{"type":"tempo_set","bpm":61.0}}"#.to_owned(),
+        r#"{"op":"dispatch","command":{"type":"tempo_set","bpm":62.0},"expected_revision":1}"#
+            .to_owned(),
+        r#"{"op":"new"}"#.to_owned(),
+        r#"{"op":"save","path":null}"#.to_owned(),
+        format!(r#"{{"id":"a","request":{{"op":"save","path":{file:?}}}}}"#),
+    ];
+    let hellos = [
+        None,
+        Some(PROTOCOL_VERSION - 1),
+        Some(PROTOCOL_VERSION + 1),
+        Some(1),
+    ];
+    for request in &requests {
+        for hello in hellos {
+            let stream = UnixStream::connect(&live.socket).expect("connect");
+            let mut reader = BufReader::new(&stream);
+            let mut sent = hello.map_or_else(String::new, |protocol| {
+                format!("{{\"hello\":{{\"protocol\":{protocol}}}}}\n")
+            });
+            sent.push_str(request);
+            sent.push('\n');
+            // アプリが先に閉じると、書き込みは途中で失敗してよい。
+            let _ = (&stream).write_all(sent.as_bytes());
+            let mut reply = String::new();
+            reader.read_line(&mut reply).expect("a reply");
+            assert_eq!(
+                serde_json::from_str::<Response>(&reply).expect("json"),
+                Response::Error(Failure::ProtocolMismatch {
+                    server: PROTOCOL_VERSION,
+                    client: hello,
+                }),
+                "{hello:?} {request}"
+            );
+            reply.clear();
+            assert_eq!(reader.read_line(&mut reply).unwrap_or(0), 0, "閉じるはず");
+            assert_eq!(
+                (state(&live), std::fs::read(&file).expect("read")),
+                before,
+                "{hello:?} {request}: 版の合わない依頼が、アプリを変えました"
+            );
+        }
+    }
+}
+
+/// 最初の 1 行に `greeting` と答えるだけの相手に対して、CLI を実行する。返すのは、CLI の結果と、そのあとに相手へ届いた行。
+fn against_an_app_that_greets(
+    greeting: &str,
+    arguments: &[&str],
+) -> (Result<String, String>, String) {
+    let workspace = Workspace::new();
+    let socket = workspace.dir.join("other.sock");
+    let listener = UnixListener::bind(&socket).expect("bind");
+    std::thread::scope(|scope| {
+        let app = scope.spawn(|| {
+            let (stream, _) = listener.accept().expect("accept");
+            let mut reader = BufReader::new(&stream);
+            let mut line = String::new();
+            reader.read_line(&mut line).expect("hello");
+            (&stream)
+                .write_all(format!("{greeting}\n").as_bytes())
+                .expect("write");
+            line.clear();
+            reader.read_line(&mut line).expect("a line, or the end");
+            line
+        });
+        let result = run_with(&cli(&["--live"], &words(arguments)), &socket)
+            .map_err(|error| error.to_string());
+        (result, app.join().expect("app"))
+    })
+}
+
+/// 版が合わないとき、CLI は依頼を送らず、どちらが古いかを言う。
+#[test]
+fn the_cli_sends_nothing_to_an_app_of_another_version_and_says_which_side_is_older() {
+    use aoto_ipc::PROTOCOL_VERSION as OURS;
+    let refused = |server: u32| {
+        format!(r#"{{"error":{{"kind":"protocol_mismatch","server":{server},"client":{OURS}}}}}"#)
+    };
+    let cases = [
+        // 新しいアプリ: CLI のほうが古い。
+        (refused(OURS + 1), "the aoto command line is older than the app"),
+        // 古いアプリ (版を交わすが、版が違う): アプリのほうが古い。
+        (refused(OURS - 1), "the app is older than the aoto command line"),
+        (format!(r#"{{"hello":{{"protocol":{}}}}}"#, OURS + 1), "the aoto command line is older than the app"),
+        // 版を交わさないアプリ (版 3 まで) は、版の 1 行を依頼として読もうとして、こう答える。
+        (
+            r#"{"error":{"kind":"bad_request","message":"missing field `op` at line 1 column 24"}}"#.to_owned(),
+            "it is older than this aoto command line",
+        ),
+    ];
+    for (greeting, older) in cases {
+        for arguments in [&["tempo-set", "61"][..], &["new"], &["show"]] {
+            let (result, sent) = against_an_app_that_greets(&greeting, arguments);
+            let error = result.expect_err("版が合わないのに通った");
+            assert!(error.contains(older), "{greeting}: {error}");
+            assert!(
+                error.contains(&format!("IPC protocol {OURS}"))
+                    || error.contains(&format!("speaks {OURS}")),
+                "{greeting}: {error}"
+            );
+            assert_eq!(sent, "", "{greeting}: 依頼を送った");
+        }
+    }
+}
+
+/// 手放すと、`socket` で接続を待っているスレッドに、やめるよう知らせる。
+struct StopOnDrop<'a> {
+    stop: &'a std::sync::atomic::AtomicBool,
+    socket: &'a Path,
+}
+
+impl Drop for StopOnDrop<'_> {
+    fn drop(&mut self) {
+        self.stop.store(true, std::sync::atomic::Ordering::SeqCst);
+        let _ = UnixStream::connect(self.socket);
+    }
+}
+
+/// アプリの手前で中継する。ただし、最初の `lost` 本の接続では、依頼への応答を CLI に渡さずに切る
+/// (アプリは実行し終えている)。`exchange` には、中継のソケットの場所を渡す。
+fn through_a_relay_that_loses_responses(
+    upstream: &Path,
+    lost: usize,
+    exchange: impl FnOnce(&Path),
+) {
+    through_a_relay_that_loses_responses_and_then(upstream, lost, &|| {}, exchange);
+}
+
+/// [`through_a_relay_that_loses_responses`] と同じ。応答を捨てるたびに、CLI の側を切る前に `then` を呼ぶ。
+fn through_a_relay_that_loses_responses_and_then(
+    upstream: &Path,
+    lost: usize,
+    then: &(dyn Fn() + Sync),
+    exchange: impl FnOnce(&Path),
+) {
+    let workspace = Workspace::new();
+    let socket = workspace.dir.join("relay.sock");
+    let listener = UnixListener::bind(&socket).expect("bind");
+    let stop = std::sync::atomic::AtomicBool::new(false);
+    std::thread::scope(|scope| {
+        scope.spawn(|| {
+            for (index, client) in listener.incoming().enumerate() {
+                if stop.load(std::sync::atomic::Ordering::SeqCst) {
+                    break;
+                }
+                let client = client.expect("accept");
+                let app = UnixStream::connect(upstream).expect("connect");
+                let (mut from_client, mut from_app) =
+                    (BufReader::new(&client), BufReader::new(&app));
+                // 1 行めは版、2 行めが依頼。
+                for line_number in 0.. {
+                    let mut line = String::new();
+                    if from_client.read_line(&mut line).unwrap_or(0) == 0 {
+                        break;
+                    }
+                    (&app).write_all(line.as_bytes()).expect("forward");
+                    let mut reply = String::new();
+                    from_app.read_line(&mut reply).expect("reply");
+                    if index < lost && line_number == 1 {
+                        then();
+                        break;
+                    }
+                    let _ = (&client).write_all(reply.as_bytes());
+                }
+            }
+        });
+        // `exchange` の中で落ちても、中継を止める (止めないと、テストが落ちずに待ち続ける)。
+        let stopping = StopOnDrop {
+            stop: &stop,
+            socket: &socket,
+        };
+        exchange(&socket);
+        drop(stopping);
+    });
+}
+
+/// レビュー (#79): アプリは実行してから応答を書くので、その前に接続が切れると、CLI には通ったかどうかが分からない。
+/// CLI は同じ id で送り直し、アプリは 2 度めを実行せずに、最初の応答を返す。
+#[test]
+fn a_command_whose_response_was_lost_is_resent_and_runs_once() {
+    let workspace = Workspace::new();
+    let (live, _file) = live_app_with_a_saved_project(&workspace);
+    for arguments in [
+        // 2 度実行されると結果が変わるもの。
+        &["track-add", "Lead"][..],
+        &["scene-add", "Break"],
+        &["undo"],
+        &["scene-launch", "1"],
+        &["batch", r#"[{"type":"track_add","name":"Pad"}]"#],
+        &["new"],
+        // 通らないものも、同じ断りが 1 度だけ。
+        &["track-remove", "99"],
+    ] {
+        let (_, revision, before) = state(&live);
+        let mut output = None;
+        through_a_relay_that_loses_responses(&live.socket, 1, |relay| {
+            output = Some(run_with(&cli(&["--live"], &words(arguments)), relay));
+        });
+        let (_, revision_now, after) = state(&live);
+        match output.expect("ran") {
+            Ok(output) => {
+                // 実行は 1 度だけ。返ってきたのは、その 1 度の結果。
+                assert_eq!(after.sequence, before.sequence + 1, "{arguments:?}");
+                let json: serde_json::Value = serde_json::from_str(&output).expect("json");
+                assert_eq!(json["sequence"], after.sequence, "{arguments:?}");
+                assert_eq!(json["revision"], revision_now.get(), "{arguments:?}");
+                assert_eq!(
+                    json["document"],
+                    after.document.to_string(),
+                    "{arguments:?}"
+                );
+                assert!(revision_now.get() <= revision.get() + 1 || arguments == ["new"]);
+            }
+            Err(error) => {
+                assert_eq!(arguments, ["track-remove", "99"], "{error}");
+                assert_eq!(error.to_string(), "track 99 does not exist");
+                assert_eq!(after, before);
+            }
+        }
+    }
+    // 尋ね直すのは 1 度だけ。2 度切れたら「結果は分からない」で終わる (実行は 1 度)。
+    let (_, _, before) = state(&live);
+    through_a_relay_that_loses_responses(&live.socket, 2, |relay| {
+        let error = run_with(&cli(&["--live"], &words(&["track-add", "Sub"])), relay)
+            .expect_err("2 度切れた");
+        let (text, code) = failure_report(&error);
+        assert_eq!(code, 3, "{text}");
+        let report: serde_json::Value = serde_json::from_str(&text).expect("json");
+        assert_eq!(report["kind"], "outcome_unknown", "{text}");
+        let message = report["error"].as_str().expect("error");
+        assert!(
+            message.contains("whether it was carried out is unknown")
+                && message.contains("aoto --live show"),
+            "{message}"
+        );
+    });
+    assert_eq!(state(&live).2.sequence, before.sequence + 1);
+}
+
+/// レビュー (#84) の 1: 最初の 1 通が通ったあと、応答が届く前にアプリが待ち受けを始め直すと、覚えていた id はなくなる。
+/// CLI は、始め直したアプリに送り直しを送らず (送れば、もう 1 度実行される)、「結果は分からない」を種類つきで言って、
+/// 終了コード 3 で終わる。
+#[test]
+fn when_the_app_started_listening_again_the_cli_says_the_outcome_is_unknown_and_nothing_runs_twice()
+{
+    let workspace = Workspace::new();
+    let (live, _file) = live_app_with_a_saved_project(&workspace);
+    let socket = live.socket.clone();
+    let app = Arc::clone(&live.app);
+    let live = Mutex::new(Some(live));
+    let view = || app.lock().expect("lock").view();
+    for arguments in [&["track-add", "Sub"][..], &["new"], &["track-remove", "99"]] {
+        let before = view();
+        let again = || {
+            let mut live = live.lock().expect("lock");
+            *live = live.take().map(LiveApp::listening_again);
+        };
+        let mut output = None;
+        through_a_relay_that_loses_responses_and_then(&socket, 1, &again, |relay| {
+            output = Some(run_with(&cli(&["--live"], &words(arguments)), relay));
+        });
+        let error = output.expect("ran").expect_err("結果は分からないはず");
+        let (text, code) = failure_report(&error);
+        assert_eq!(code, 3, "{arguments:?}: {text}");
+        let report: serde_json::Value = serde_json::from_str(&text).expect("json");
+        assert_eq!(report["kind"], "outcome_unknown", "{text}");
+        assert!(
+            report["error"]
+                .as_str()
+                .is_some_and(|error| error.contains("is not the one the request was sent to")),
+            "{text}"
+        );
+        // 実行は、最初の 1 通の 1 度だけ (通らない依頼は、0 度)。
+        let ran = u64::from(arguments != ["track-remove", "99"]);
+        assert_eq!(view().sequence, before.sequence + ran, "{arguments:?}");
+    }
+}
+
+/// 最初の 1 通が通ったあと、応答が届く前に文書が替わると (画面の「新規」)、アプリは応答の中身を捨てていて、
+/// 結果だけを覚えている。CLI は、種類 (`already_done`) と分かっていること (通ったか、文書、revision、通し番号) を
+/// 標準エラーに書いて、終了コード 4 で終わる。
+#[test]
+fn a_result_that_is_no_longer_kept_is_reported_with_its_kind_and_what_is_known() {
+    let workspace = Workspace::new();
+    let (live, _file) = live_app_with_a_saved_project(&workspace);
+    let (_, _, before) = state(&live);
+    let replace = || {
+        let new = Request::New {
+            expected: Expected::NOTHING,
+        };
+        live.app().execute(&new).expect("new");
+    };
+    let mut output = None;
+    through_a_relay_that_loses_responses_and_then(&live.socket, 1, &replace, |relay| {
+        output = Some(run_with(
+            &cli(&["--live"], &words(&["track-add", "Sub"])),
+            relay,
+        ));
+    });
+    let error = output.expect("ran").expect_err("中身は残っていないはず");
+    let (text, code) = failure_report(&error);
+    assert_eq!(code, 4, "{text}");
+    let report: serde_json::Value = serde_json::from_str(&text).expect("json");
+    assert_eq!(
+        report,
+        serde_json::json!({
+            "error": error.to_string(),
+            "kind": "already_done",
+            "succeeded": true,
+            "document": before.document.to_string(),
+            "revision": before.revision.get() + 1,
+            "sequence": before.sequence + 1,
+        }),
+        "{text}"
+    );
+    assert!(
+        error.to_string().contains("nothing was done again"),
+        "{error}"
+    );
+    // 実行は、最初の 1 通と、画面の「新規」だけ。
+    assert_eq!(state(&live).2.sequence, before.sequence + 2);
+
+    // ほかの失敗は、終了コード 1。アプリが返した断りには、種類が付く。
+    let stale = run_with(
+        &cli(&["--live", "--expected-revision", "999"], &words(&["undo"])),
+        &live.socket,
+    )
+    .expect_err("stale");
+    let (text, code) = failure_report(&stale);
+    let report: serde_json::Value = serde_json::from_str(&text).expect("json");
+    assert_eq!(
+        (code, &report["kind"]),
+        (1, &serde_json::json!("stale")),
+        "{text}"
+    );
+    assert_eq!(
+        report.as_object().map(serde_json::Map::len),
+        Some(2),
+        "{text}"
+    );
+    let usage = run_with(&cli(&[], &words(&["new"])), &live.socket).expect_err("needs --live");
+    let (text, code) = failure_report(&usage);
+    assert_eq!(
+        (code, text),
+        (
+            1,
+            serde_json::json!({ "error": usage.to_string() }).to_string()
+        )
+    );
+}
+
+/// `aoto --help` が、終了コードと、ファイルの文書の名前が場所だけを表すことを言う。
+#[test]
+fn the_help_states_the_exit_codes_and_what_a_file_document_id_identifies() {
+    use clap::CommandFactory;
+    let help = Cli::command().render_long_help().to_string();
+    for said in [
+        "終了コード",
+        "3  (--live) 結果が分からない (\"kind\":\"outcome_unknown\")",
+        "4  (--live) もう実行してある (\"kind\":\"already_done\")",
+        "名前が表すのは、ファイルの場所だけ",
+    ] {
+        assert!(help.contains(said), "{said}\n{help}");
+    }
+}
+
+/// `show` が書き出す "document" と "revision" を、そのまま前提に書ける。起動中のアプリでも、プロジェクトファイルでも。
+#[test]
+fn what_show_prints_can_be_expected_by_the_next_command_on_the_app_and_on_a_file() {
+    let workspace = Workspace::new();
+    let (live, file) = live_app_with_a_saved_project(&workspace);
+    let other = workspace.dir.join("other.aoto");
+    std::fs::copy(&file, &other).expect("copy");
+    let file_arg = file.to_string_lossy().into_owned();
+    let other_arg = other.to_string_lossy().into_owned();
+    let targets: [&[&str]; 2] = [&["--live"], &["--project", &file_arg]];
+    for target in targets {
+        let run = |arguments: &[&str]| {
+            run_with(&cli(target, &words(arguments)), &live.socket).map_err(|e| e.to_string())
+        };
+        let shown =
+            |output: String| -> serde_json::Value { serde_json::from_str(&output).expect("json") };
+        let seen = shown(run(&["show"]).expect("show"));
+        let document = seen["document"].as_str().expect("a document").to_owned();
+        let revision = seen["revision"].to_string();
+        let on_what_i_saw = |rest: &[&str]| -> Vec<String> {
+            let seen = [
+                "--expected-document",
+                &document,
+                "--expected-revision",
+                &revision,
+            ];
+            words(&[&seen[..], rest].concat())
+        };
+        let run_seen = |rest: &[&str]| {
+            run_with(&cli(target, &on_what_i_saw(rest)), &live.socket).map_err(|e| e.to_string())
+        };
+        // 見たままなら通る。答えにも、同じ文書の名前が入っている。
+        let edited = shown(run_seen(&["tempo-set", "101"]).expect("edit"));
+        assert_eq!(edited["document"], seen["document"], "{target:?}");
+        // 見たあとに変わっていれば、通らない。何も変わらない。
+        let before = (state(&live), workspace_files(&workspace));
+        let error = run_seen(&["tempo-set", "102"]).expect_err("stale revision");
+        assert!(error.contains("expected revision"), "{error}");
+        // 別の文書を見ていたのなら、revision が合っていても通らない。
+        let elsewhere = aoto_app::file_document(&other).to_string();
+        let now = edited["revision"].to_string();
+        for stale in [
+            &["--expected-document", &elsewhere, "tempo-set", "103"][..],
+            &[
+                "--expected-document",
+                &elsewhere,
+                "--expected-revision",
+                &now,
+                "tempo-set",
+                "103",
+            ],
+            &[
+                "--expected-document",
+                &elsewhere,
+                "batch",
+                r#"[{"type":"tempo_set","bpm":103}]"#,
+            ],
+            &["--expected-document", &elsewhere, "undo"],
+        ] {
+            let error = run(stale).expect_err("stale document");
+            assert!(
+                error.contains(&format!("expected document {elsewhere}"))
+                    && error.contains(&format!("this is document {document}")),
+                "{target:?} {stale:?}: {error}"
+            );
+        }
+        assert_eq!(
+            (state(&live), workspace_files(&workspace)),
+            before,
+            "{target:?}"
+        );
+        // 読むだけの操作には付けられない。文書の名前として読めないものは、形を言って断る。
+        for reads in [&["show"][..], &["render", "out.wav", "--scene", "1"]] {
+            let error = run(&[&["--expected-document", &document][..], reads].concat())
+                .expect_err("nothing to expect");
+            assert!(error.contains("--expected-document"), "{error}");
+        }
+        let unreadable = Cli::try_parse_from(["aoto", "--expected-document", "mine", "undo"])
+            .expect_err("not a document id")
+            .to_string();
+        assert!(
+            unreadable.contains("copy the \"document\" that show prints"),
+            "{unreadable}"
+        );
+    }
+
+    // 起動中のアプリ: 見たあとに「新規」が挟まると、別の文書も revision 0 から始まる (レビュー #79 で再現したもの)。
+    let run = |arguments: &[&str]| {
+        run_with(&cli(&["--live"], &words(arguments)), &live.socket).map_err(|e| e.to_string())
+    };
+    run(&["new"]).expect("new");
+    let seen: serde_json::Value =
+        serde_json::from_str(&run(&["show"]).expect("show")).expect("json");
+    assert_eq!(seen["revision"], 0);
+    let document = seen["document"].as_str().expect("a document").to_owned();
+    run(&["new"]).expect("new");
+    let before = state(&live);
+    for refused in [
+        &["tempo-set", "61"][..],
+        &["batch", r#"[{"type":"tempo_set","bpm":61}]"#],
+        // 見ていない文書は、捨てないし、保存もしない。
+        &["new"],
+        &["open", &other_arg],
+        &["save", &other_arg],
+    ] {
+        let expecting = ["--expected-document", &document, "--expected-revision", "0"];
+        let error = run(&[&expecting[..], refused].concat()).expect_err("another document");
+        assert!(
+            error.contains(&format!("expected document {document}")),
+            "{refused:?}: {error}"
+        );
+        assert_eq!(state(&live), before, "{refused:?}");
+    }
+    // revision だけを前提にすると、通ってしまう。
+    run(&["--expected-revision", "0", "tempo-set", "61"])
+        .expect("the revision alone is not enough");
+    // 文書を前提にした新規・開く・保存は、見たままなら通る。ファイルに対しては、--live が要ると言って断る。
+    let now: serde_json::Value =
+        serde_json::from_str(&run(&["show"]).expect("show")).expect("json");
+    let document = now["document"].as_str().expect("a document").to_owned();
+    run(&[
+        "--expected-document",
+        &document,
+        "--expected-revision",
+        "1",
+        "save",
+        &other_arg,
+    ])
+    .expect("save");
+    run(&[
+        "--expected-document",
+        &document,
+        "--expected-revision",
+        "1",
+        "new",
+    ])
+    .expect("new");
+    for needs_the_app in [&["new"][..], &["open", &other_arg], &["save"]] {
+        let arguments = [&["--expected-document", &document][..], needs_the_app].concat();
+        let error = run_with(
+            &cli(&["--project", &file_arg], &words(&arguments)),
+            &live.socket,
+        )
+        .expect_err("needs --live")
+        .to_string();
+        assert!(error.contains("--live"), "{error}");
+    }
+}
+
+/// 作業フォルダの下の、プロジェクトファイル (.aoto) とその中身。
+fn workspace_files(workspace: &Workspace) -> Files {
+    std::fs::read_dir(&workspace.dir)
+        .expect("list")
+        .flatten()
+        .map(|entry| entry.path())
+        .filter(|path| {
+            path.extension()
+                .is_some_and(|extension| extension == "aoto")
+        })
+        .map(|path| (path.clone(), std::fs::read(&path).expect("read")))
+        .collect()
 }

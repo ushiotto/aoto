@@ -114,6 +114,8 @@ export function project(overrides: Partial<Project> = {}): Project {
 
 export function view(overrides: Partial<View> = {}): View {
   return {
+    document: "00000000000000a1.0",
+    sequence: 0,
     project: project(),
     revision: 0,
     runtime: { revision: 0, playing: [] },

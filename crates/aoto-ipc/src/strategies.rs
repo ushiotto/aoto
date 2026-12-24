@@ -9,23 +9,63 @@ use aoto_core::strategies::{any_command, batch as commands, gesture};
 use aoto_core::Revision;
 use proptest::prelude::*;
 
-use crate::Request;
+use crate::{DocumentId, Expected, Request};
 
-/// 前提にする revision。たいていは付けない。付けるなら、当たることも外れることもある小さな数。
-fn expected() -> impl Strategy<Value = Option<Revision>> {
-    prop_oneof![
-        4 => Just(None),
-        1 => (0u64..40).prop_map(|revision| Some(Revision::from(revision))),
-    ]
+/// 生成器が「いまの文書」の代わりに書く、仮の名前。どのアプリの、どのファイルの文書でもない (出どころが 0)。
+/// 実行する前に [`aim`] で、実行する側のいまの文書の名前に置き換える
+/// (アプリの文書の名前は起動するたびに違うので、生成器は知らない)。
+pub const CURRENT_DOCUMENT: DocumentId = DocumentId {
+    origin: 0,
+    generation: 0,
+};
+
+/// 生成器が「別の文書」として書く名前。[`aim`] は置き換えないので、これを前提にした依頼は必ず断られる。
+pub const ANOTHER_DOCUMENT: DocumentId = DocumentId {
+    origin: 0,
+    generation: 1,
+};
+
+/// 依頼の前提のうち、[`CURRENT_DOCUMENT`] を `current` (実行する側の、いまの文書) に置き換える。
+#[must_use]
+pub fn aim(request: &Request, current: DocumentId) -> Request {
+    let mut request = request.clone();
+    match &mut request {
+        Request::Show => {}
+        Request::Dispatch { expected, .. }
+        | Request::Batch { expected, .. }
+        | Request::New { expected }
+        | Request::Open { expected, .. }
+        | Request::Save { expected, .. } => {
+            if expected.document == Some(CURRENT_DOCUMENT) {
+                expected.document = Some(current);
+            }
+        }
+    }
+    request
 }
 
-/// [`aoto_core::Command`] を実行する依頼。通るものも通らないものも、古い revision を前提にしたものも、
+/// 前提。たいていは付けない。revision は、当たることも外れることもある小さな数。
+/// 文書は、いまの文書 ([`CURRENT_DOCUMENT`]) か、別の文書 ([`ANOTHER_DOCUMENT`])。
+pub fn expected() -> impl Strategy<Value = Expected> {
+    let revision = prop_oneof![
+        4 => Just(None),
+        1 => (0u64..40).prop_map(|revision| Some(Revision::from(revision))),
+    ];
+    let document = prop_oneof![
+        6 => Just(None),
+        2 => Just(Some(CURRENT_DOCUMENT)),
+        1 => Just(Some(ANOTHER_DOCUMENT)),
+    ];
+    (document, revision).prop_map(|(document, revision)| Expected { document, revision })
+}
+
+/// [`aoto_core::Command`] を実行する依頼。通るものも通らないものも、古い revision や別の文書を前提にしたものも、
 /// ジェスチャーの合言葉つきのものも含む。
 pub fn dispatch() -> impl Strategy<Value = Request> {
-    (any_command(), expected(), gesture()).prop_map(|(command, expected_revision, gesture)| {
+    (any_command(), expected(), gesture()).prop_map(|(command, expected, gesture)| {
         Request::Dispatch {
             command,
-            expected_revision,
+            expected,
             gesture,
         }
     })
@@ -33,28 +73,37 @@ pub fn dispatch() -> impl Strategy<Value = Request> {
 
 /// 編集をまとめて実行する依頼。通るものも、途中のコマンドが通らないものも、空のものも含む。
 pub fn batch() -> impl Strategy<Value = Request> {
-    (commands(), expected(), gesture()).prop_map(|(commands, expected_revision, gesture)| {
-        Request::Batch {
-            commands,
-            expected_revision,
-            gesture,
-        }
+    (commands(), expected(), gesture()).prop_map(|(commands, expected, gesture)| Request::Batch {
+        commands,
+        expected,
+        gesture,
     })
 }
 
 /// 文書の操作 (新規・開く・保存)。場所は `paths` から選ぶ。
-/// 読めないファイル・書けない場所を `paths` に混ぜておけば、失敗する依頼も出る。
+/// 読めないファイル・書けない場所を `paths` に混ぜておけば、失敗する依頼も出る。前提つきのものも含む。
 ///
 /// # Panics
 ///
 /// `paths` が空のとき。
 pub fn document(paths: Vec<PathBuf>) -> impl Strategy<Value = Request> {
     let path = prop::sample::select(paths);
+    // 文書の操作の前提は、たいてい付けないか、いまの文書。revision は、外れることが多いので少なめに。
+    // 別の文書を前提にしたもの (必ず断られる) は、`expected()` 任せにすると 2000 個に 1 つも出ないことがあるので、じかに混ぜる
+    // (`tests/strategies.rs` は、どの種類の操作にも、当たる前提と外れる前提の両方があることを確かめる)。
+    let expected = prop_oneof![
+        6 => Just(Expected::NOTHING),
+        2 => Just(Expected { document: Some(CURRENT_DOCUMENT), revision: None }),
+        1 => Just(Expected { document: Some(ANOTHER_DOCUMENT), revision: None }),
+        1 => expected(),
+    ];
     prop_oneof![
-        1 => Just(Request::New),
-        3 => path.clone().prop_map(|path| Request::Open { path }),
-        2 => Just(Request::Save { path: None }),
-        3 => path.prop_map(|path| Request::Save { path: Some(path) }),
+        1 => expected.clone().prop_map(|expected| Request::New { expected }),
+        3 => (path.clone(), expected.clone())
+            .prop_map(|(path, expected)| Request::Open { path, expected }),
+        2 => expected.clone().prop_map(|expected| Request::Save { path: None, expected }),
+        3 => (path, expected)
+            .prop_map(|(path, expected)| Request::Save { path: Some(path), expected }),
     ]
 }
 
