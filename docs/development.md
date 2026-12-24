@@ -71,6 +71,11 @@ CI (`.github/workflows/ci.yml`) は同じスクリプトをジョブごとに呼
 | ブロックの切り方で出力が変わらない | `aoto-engine/tests/render.rs` の `output_does_not_depend_on_block_size` | 3 |
 | 0 dB を超える音を勝手に止めない | 同 `gain_can_push_past_0db_and_nothing_limits_it` ほか | 3 |
 | 音が意図せず変わらない | `aoto-harness/tests/golden_audio.rs` (音の指紋) | 3 |
+| 音源の部品 (`aoto_engine::synth`) は、イベントの追加・発音・消音・処理でメモリ確保をしない | `aoto-engine/tests/synth_realtime.rs` | 3 |
+| 待ち行列と発音プールは、ブロックの切り方で出力が変わらない。同時に鳴る数は容量まで。離したノートは必ず鳴り終わる | `aoto-engine/tests/synth_pool.rs` | 3 |
+| オシレーターの音程・折り返し雑音・位相のつながり、フィルターの効き方が約束どおり | `aoto-engine/tests/synth_osc.rs` | 3 |
+| 状態を持つ saw / kick / hat は、いまのエンジンと同じ音を出す | `aoto-engine/tests/synth_legacy.rs` | 3 |
+| 発音 (`impl Voice`) を足したら、確保なしと分割一致のテストにも足す | `aoto-harness/tests/synth_voices.rs` | 3 |
 | 生成した TypeScript の型が Rust と一致 | `scripts/check.sh types` | 3 |
 | 依存のライセンス・脆弱性 | `scripts/check.sh deny` | 3 |
 | `main` へ直接 push しない | `.githooks/pre-push`、`.claude/settings.json` の deny | 3 |
