@@ -14,7 +14,8 @@ use serde_json::Value;
 ///
 /// 下の層ほど持てるものが少ない。ここに足す前に、その依存が本当にその層の仕事かを考える:
 /// - `aoto-core` は状態と Command だけ。I/O・スレッド・UI のクレートを入れない。
-/// - `aoto-engine` は `aoto-core` だけに依存する。音声スレッドで動くので I/O のクレートを入れない。
+/// - `aoto-engine` は `aoto-core` と、計画を音声スレッドに渡す待たない列 (`rtrb`) だけに依存する。
+///   音声スレッドで動くので I/O のクレートを入れない。
 /// - `aoto-app` はファイルの読み書きまで。スレッド・音声デバイス・ウィンドウのクレートを入れない。
 /// - `aoto-cli` と `aoto-desktop` は `aoto-file` に依存しない。文書を開く・変える・保存するのは
 ///   `aoto-app` (`App::execute`、`execute_on_file`) に頼む。
@@ -26,7 +27,7 @@ const ALLOWED: &[(&str, &[&str])] = &[
     ),
     ("aoto-audiofile", &["thiserror"]),
     ("aoto-midifile", &["thiserror"]),
-    ("aoto-engine", &["aoto-core", "serde"]),
+    ("aoto-engine", &["aoto-core", "rtrb", "serde"]),
     (
         "aoto-file",
         &["aoto-core", "serde", "serde_json", "thiserror"],
@@ -66,7 +67,6 @@ const ALLOWED: &[(&str, &[&str])] = &[
             "aoto-core",
             "aoto-engine",
             "aoto-ipc",
-            "arc-swap",
             "cpal",
             "serde",
             "serde_json",

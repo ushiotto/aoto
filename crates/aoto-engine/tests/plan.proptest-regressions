@@ -1,0 +1,9 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc 54cb928feb46722970664e17725ac535c6a96d2881927e5e9c5ec3aa48d8eecf # shrinks to (length, notes) = (4.0, [(0.0, 0.0015524128860322608)]), before = 174.0, tempo = 999.0, retempo_at = 1165, rate = 8000, start = 2111, sizes = [1530]
+cc eb5b801976a4a78f2a8e8e29b863ab056224709dc923aa6a4bdd32662eb257e5 # shrinks to (length, notes) = (4.0, [(2.8938392363008516, 0.0013095343660261818)]), tempo = 999.0, rate = 8000, instrument = Hat, total = 1391, sizes = [1]
+cc b6db1da6d169129912c9b97d5c9196ab7e99d3ee0e5a9667a48e269d84c78625 # shrinks to steps = [(TrackAdd { name: "a" }, 2), (TempoSet { bpm: 965.6795069202616 }, 1)], rate = 8000, scene = 1

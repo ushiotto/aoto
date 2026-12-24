@@ -418,6 +418,32 @@ pub fn all_notes_unheard() -> Result<Session, BuildError> {
     })
 }
 
+/// フレームの境をまたぐ短いノートの洪水: [`all_notes_unheard`] と同じ速いループに、1 フレームに満たない長さ
+/// (48 kHz で約 0.87 フレーム) のノートが、上限の数だけ少しずつずれて並ぶ。多くがフレームの境をまたいで、
+/// 1 フレームだけ鳴る (ノコギリ波は立ち上がりの最初のフレームが振幅 0 なので、出力は無音)。
+/// 鳴らすノートを探す索引が、境ごとに引いて並べ替える重さを測る。
+///
+/// # Errors
+///
+/// 値の範囲が変わって、この状態がコマンドでは作れなくなったとき。
+pub fn short_notes_crossing() -> Result<Session, BuildError> {
+    let stress = Stress {
+        tempo: 999.0,
+        tracks: 1,
+        clip_beats: 1.0 / 480.0,
+    };
+    every_track_playing(stress, |track| {
+        (0..MAX_NOTES_PER_CLIP)
+            .map(|index| Tone {
+                pitch: pitch_of(track + index),
+                start: index as f64 / MAX_NOTES_PER_CLIP as f64 / 480.0,
+                length: 0.000_3,
+                velocity: 20,
+            })
+            .collect()
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -431,6 +457,8 @@ mod tests {
         aoto_file::validation::validate(&all_notes_waiting().expect("build"))
             .expect("a valid file");
         aoto_file::validation::validate(&all_notes_unheard().expect("build"))
+            .expect("a valid file");
+        aoto_file::validation::validate(&short_notes_crossing().expect("build"))
             .expect("a valid file");
         let project = session.project().clone();
         assert_eq!(project.tracks.len(), MAX_TRACKS);

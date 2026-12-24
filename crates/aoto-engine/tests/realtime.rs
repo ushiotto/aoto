@@ -1,10 +1,28 @@
-//! 音声スレッドで呼ぶ `Engine::render` がメモリ確保をしないことを検査する。
+//! 音声スレッドで通る経路 (計画の受け取り `exchange::Receiver::latest` と `Engine::render`) が、
+//! メモリの確保も解放もしないことを検査する。
+//!
+//! `assert_no_alloc` の中で確保か解放が起きると、その場でプロセスが止まる (`AllocDisabler` は、確保・解放・
+//! 大きさの変更のどれも数える。解放で止まることは `aoto-harness/tests/realtime_guard.rs` が確かめる)。
+//! 落ちたら、確保を計画を作る側 (`plan::Planner`、制御側) か `Engine::new` へ移す。
+//! 計画は音声スレッドでは解放しない: いらなくなったものは `exchange` が制御側へ返す。
 
 #![cfg(test)]
 
 use aoto_core::{Command, Distortion, Filter, Generation, Session};
+use aoto_engine::exchange::exchange;
+use aoto_engine::plan::{ClipPlan, EventList, RenderPlan};
 use aoto_engine::Engine;
 use assert_no_alloc::{assert_no_alloc, AllocDisabler};
+
+/// `session` の、いまの状態の計画 (48 kHz)。確保するので、`assert_no_alloc` の外で作る。
+fn plan(session: &Session) -> RenderPlan {
+    RenderPlan::new(
+        Generation::FIRST,
+        session.project(),
+        session.runtime(),
+        48_000,
+    )
+}
 
 #[global_allocator]
 static ALLOCATOR: AllocDisabler = AllocDisabler;
@@ -47,10 +65,11 @@ fn render_never_allocates() {
     ] {
         s.dispatch(&c).expect("shape");
     }
+    let plan = plan(&s);
     let mut engine = Engine::new(48_000);
     let mut out = vec![0.0f32; 2048];
     for _ in 0..50 {
-        assert_no_alloc(|| engine.render(Generation::FIRST, s.project(), s.runtime(), &mut out));
+        assert_no_alloc(|| engine.render(&plan, &mut out));
     }
     assert!(out.iter().any(|x| *x != 0.0));
 }
@@ -101,16 +120,16 @@ fn render_never_allocates_while_tracks_come_and_go() {
     let mut engine = Engine::new(48_000);
     let mut out = vec![0.0f32; 512];
     for round in 0..8 {
-        assert_no_alloc(|| engine.render(Generation::FIRST, s.project(), s.runtime(), &mut out));
+        let before = plan(&s);
+        assert_no_alloc(|| engine.render(&before, &mut out));
         assert!(out.iter().any(|x| *x != 0.0));
         s.dispatch(&Command::TrackRemove {
             track: (round * 7 % 60 + 1).into(),
         })
         .expect("remove");
         if round % 2 == 0 {
-            assert_no_alloc(|| {
-                engine.render(Generation::FIRST, s.project(), s.runtime(), &mut out);
-            });
+            let removed = plan(&s);
+            assert_no_alloc(|| engine.render(&removed, &mut out));
         }
         add(&mut s);
     }
@@ -165,19 +184,14 @@ fn render_never_allocates_on_the_timeline_path() {
         .dispatch(&Command::TempoSet { bpm: 173.25 })
         .expect("tempo");
 
+    let (fast, slow) = (plan(&s), plan(&slower));
     let mut engine = Engine::new(48_000);
     let mut long = vec![0.0f32; 96_000];
     let mut short = vec![0.0f32; 256];
     assert_no_alloc(|| {
-        engine.render(Generation::FIRST, s.project(), s.runtime(), &mut long);
+        engine.render(&fast, &mut long);
         for round in 0..40 {
-            let session = if round % 2 == 0 { &slower } else { &s };
-            engine.render(
-                Generation::FIRST,
-                session.project(),
-                session.runtime(),
-                &mut short,
-            );
+            engine.render(if round % 2 == 0 { &slow } else { &fast }, &mut short);
         }
     });
     assert!(long.iter().any(|x| *x != 0.0));
@@ -210,4 +224,144 @@ fn render_never_allocates_on_the_timeline_path() {
         events
     });
     assert!(events > 100_000);
+
+    // 索引で引く側も確保しない (置き場を作る EventList::new だけが確保する)。
+    // ノートを 1 フレームに満たない長さにして、フレームの境をまたぐものだけを木で引く経路も通す。
+    let mut shorter = s.clone();
+    for note in 1..=64 {
+        shorter
+            .dispatch(&Command::NoteSetLength {
+                track: 1.into(),
+                scene: 1.into(),
+                note: note.into(),
+                length: 0.000_2,
+            })
+            .expect("shorter");
+    }
+    let mut list = EventList::new();
+    for session in [&s, &shorter] {
+        let clip = session.project().tracks[0].clips[0].as_ref().expect("clip");
+        let timeline = Timeline::new(
+            SampleRate::clamped(48_000),
+            Bpm::clamped(session.project().tempo),
+        );
+        let index = ClipPlan::new(clip, timeline.whole_ticks_per_frame());
+        let events = assert_no_alloc(|| {
+            let mut events = 0usize;
+            let mut start = SampleFrame::new(12_345);
+            let end = start.saturating_add(200_000);
+            let mut fills = 0;
+            while start < end {
+                let rest = FrameRange::new(start, end).expect("range");
+                let filled = index.fill_sounding(&timeline, rest, &mut list);
+                start = filled.map_or(end, FrameRange::end);
+                events += list.events().len() + list.sounding().len();
+                fills += 1;
+            }
+            assert!(fills > 1, "1 度に入りきる大きさでは、あふれを試せない");
+            events
+        });
+        assert!(events > 100_000);
+    }
+}
+
+/// 音声コールバックがすること: 届いている計画のうちいちばん新しいものを借りて、次のブロックを書く。
+fn callback(
+    receiver: &mut aoto_engine::exchange::Receiver<RenderPlan>,
+    engine: &mut Engine,
+    out: &mut [f32],
+) {
+    match receiver.latest() {
+        Some(plan) => engine.render(plan, out),
+        None => out.fill(0.0),
+    }
+}
+
+/// 鳴らしている最中に新しい計画が届いても、コールバックは確保も解放もしない。
+/// 古い計画を解放するのは、制御側の `send` / `reclaim` (ここでは `assert_no_alloc` の外)。
+#[test]
+fn a_new_plan_arriving_mid_stream_costs_the_callback_no_allocation_and_no_free() {
+    let mut s = Session::demo();
+    s.dispatch(&Command::SceneLaunch { scene: 3.into() })
+        .expect("launch");
+    let (mut sender, mut receiver) = exchange(8);
+    let mut engine = Engine::new(48_000);
+    let mut out = vec![0.0f32; 512];
+    // まだ何も届いていないコールバック。
+    assert_no_alloc(|| callback(&mut receiver, &mut engine, &mut out));
+    assert!(out.iter().all(|x| *x == 0.0));
+
+    let mut heard = 0;
+    for round in 0..200u16 {
+        // 制御側: 編集して、計画を作って送る (ノートを足す・消す、音量、テンポ、トラックの出入り)。
+        let command = match round % 5 {
+            0 => Command::TrackSetGain {
+                track: 1.into(),
+                db: -f32::from(round % 12),
+            },
+            1 => Command::TempoSet {
+                bpm: 120.0 + f64::from(round),
+            },
+            2 => Command::NoteAdd {
+                track: 1.into(),
+                scene: 3.into(),
+                pitch: 40,
+                start: 0.0,
+                length: 0.5,
+                velocity: 90,
+            },
+            3 => Command::TrackAdd {
+                name: "More".to_owned(),
+            },
+            _ => Command::Undo,
+        };
+        s.dispatch(&command).expect("edit");
+        sender.send(plan(&s));
+        // 音声スレッド: 2 回のコールバック (1 回めで切り替わり、2 回めは同じ計画を使い続ける)。
+        assert_no_alloc(|| {
+            callback(&mut receiver, &mut engine, &mut out);
+            callback(&mut receiver, &mut engine, &mut out);
+        });
+        heard += usize::from(out.iter().any(|x| *x != 0.0));
+    }
+    assert!(
+        heard > 100,
+        "ほとんどのブロックで音が出ているはず ({heard} / 200)"
+    );
+    assert_eq!(sender.acknowledged(), Some(200));
+}
+
+/// 2 回のコールバックのあいだにたくさんの計画が届いても、コールバックは確保も解放もせず、いちばん新しいものを鳴らす。
+#[test]
+fn many_plans_between_two_callbacks_cost_the_callback_no_allocation_and_no_free() {
+    const CAPACITY: usize = 8;
+    let mut s = Session::demo();
+    s.dispatch(&Command::SceneLaunch { scene: 3.into() })
+        .expect("launch");
+    let (mut sender, mut receiver) = exchange(CAPACITY);
+    let mut engine = Engine::new(48_000);
+    let mut out = vec![0.0f32; 512];
+    let mut newest = 0;
+    for burst in 1..=20u16 {
+        // 列に入りきる数のときも、入りきらずに待ちができる数のときも。
+        for step in 0..burst * 3 {
+            s.dispatch(&Command::TempoSet {
+                bpm: 100.0 + f64::from(burst) + f64::from(step) / 100.0,
+            })
+            .expect("tempo");
+            newest = sender.send(plan(&s));
+        }
+        assert_no_alloc(|| callback(&mut receiver, &mut engine, &mut out));
+        if usize::from(burst * 3) < CAPACITY {
+            assert_eq!(sender.acknowledged(), Some(newest));
+        }
+        // 待ちに残った計画は、次の reclaim が送り、その次のコールバックが切り替える。
+        sender.reclaim();
+        assert_no_alloc(|| callback(&mut receiver, &mut engine, &mut out));
+        assert_eq!(sender.acknowledged(), Some(newest));
+        assert_eq!(
+            receiver.latest().map(RenderPlan::bpm),
+            Some(aoto_core::Bpm::clamped(s.project().tempo))
+        );
+    }
 }

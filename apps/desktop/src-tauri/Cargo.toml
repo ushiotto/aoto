@@ -13,7 +13,6 @@ aoto-app.workspace = true
 aoto-core.workspace = true
 aoto-engine.workspace = true
 aoto-ipc.workspace = true
-arc-swap = "1"
 cpal = "0.18"
 tauri = { version = "2", features = [] }
 serde.workspace = true
