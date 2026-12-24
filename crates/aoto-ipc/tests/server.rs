@@ -14,7 +14,7 @@ use std::sync::{Arc, Barrier, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use aoto_core::{Command, Project, Session};
+use aoto_core::{Command, Session};
 use aoto_ipc::{
     send, serve, serve_with, Failure, Limits, Request, Response, SendError, ServeError, Server,
 };
@@ -49,7 +49,7 @@ fn start(limits: Limits) -> Fixture {
     let path = socket();
     let calls = Arc::new(AtomicUsize::new(0));
     let overlapped = Arc::new(AtomicBool::new(false));
-    let session = Mutex::new(Session::new(Project::demo()));
+    let session = Mutex::new(Session::demo());
     let inside = AtomicUsize::new(0);
     let server = serve_with(&path, limits, {
         let calls = Arc::clone(&calls);
@@ -63,9 +63,12 @@ fn start(limits: Limits) -> Fixture {
             let mut s = session.lock().expect("lock");
             let rejected = |message: String| Response::Error(Failure::Rejected { message });
             let response = match request {
-                Request::Show => Response::Ok(s.project().clone()),
-                Request::Dispatch { command } => match s.dispatch(&command) {
-                    Ok(()) => Response::Ok(s.project().clone()),
+                Request::Show => Response::Ok(s.view()),
+                Request::Dispatch {
+                    command,
+                    expected_revision,
+                } => match s.dispatch_expecting(&command, expected_revision) {
+                    Ok(()) => Response::Ok(s.view()),
                     Err(e) => rejected(e.to_string()),
                 },
                 Request::Open { path } => rejected(path.display().to_string()),
@@ -168,12 +171,19 @@ fn rejected(message: &str) -> Response {
 #[test]
 fn commands_reach_the_running_session() {
     let fixture = start(Limits::default());
-    let command = Command::ClipLaunch { track: 2, scene: 3 };
-    let Response::Ok(after) = send(&fixture.path, &Request::Dispatch { command }).expect("send")
-    else {
+    let command = Command::ClipLaunch {
+        track: 2.into(),
+        scene: 3.into(),
+    };
+    let request = Request::Dispatch {
+        command,
+        expected_revision: None,
+    };
+    let Response::Ok(after) = send(&fixture.path, &request).expect("send") else {
         panic!("expected ok");
     };
-    assert_eq!(after.tracks[1].playing, Some(3));
+    assert_eq!(after.project.tracks[1].playing, Some(3));
+    assert_eq!(after.revision.get(), 1);
     assert_eq!(
         send(&fixture.path, &Request::Show).expect("show"),
         Response::Ok(after)
@@ -185,7 +195,8 @@ fn commands_reach_the_running_session() {
 fn a_rejected_command_comes_back_as_a_typed_error() {
     let fixture = start(Limits::default());
     let bad = Request::Dispatch {
-        command: Command::TrackRemove { track: 99 },
+        command: Command::TrackRemove { track: 99.into() },
+        expected_revision: None,
     };
     assert_eq!(
         send(&fixture.path, &bad).expect("send"),
@@ -213,6 +224,40 @@ fn a_second_server_on_the_same_socket_is_refused() {
     fixture.stop();
 }
 
+#[test]
+fn a_request_can_expect_a_revision_and_old_clients_need_not_send_one() {
+    let fixture = start(Limits::default());
+    let path = &fixture.path;
+    let dispatch = |expected: Option<u64>| Request::Dispatch {
+        command: Command::TempoSet { bpm: 140.0 },
+        expected_revision: expected.map(Into::into),
+    };
+    // revision のない依頼は、これまでと同じ 1 行。
+    let plain = r#"{"op":"dispatch","command":{"type":"tempo_set","bpm":140.0}}"#;
+    assert_eq!(serde_json::to_string(&dispatch(None)).expect("json"), plain);
+    assert_eq!(
+        serde_json::from_str::<Request>(plain).expect("parse"),
+        dispatch(None)
+    );
+
+    assert!(matches!(
+        send(path, &dispatch(Some(0))),
+        Ok(Response::Ok(view)) if view.revision.get() == 1
+    ));
+    let Ok(Response::Error(Failure::Rejected { message })) = send(path, &dispatch(Some(0))) else {
+        panic!("a stale request was accepted");
+    };
+    assert!(
+        message.contains("revision 1") && message.contains("expected revision 0"),
+        "{message}"
+    );
+    assert!(matches!(
+        send(path, &Request::Show),
+        Ok(Response::Ok(view)) if view.revision.get() == 1 && view.project.tempo == 140.0
+    ));
+    fixture.stop();
+}
+
 /// CLI とアプリがいま送っている形。変えると、版の違う CLI とアプリが話せなくなる。
 #[test]
 fn the_wire_format_is_one_json_object_per_line() {
@@ -224,7 +269,8 @@ fn the_wire_format_is_one_json_object_per_line() {
         (
             r#"{"op":"dispatch","command":{"type":"track_remove","track":2}}"#,
             Request::Dispatch {
-                command: Command::TrackRemove { track: 2 },
+                command: Command::TrackRemove { track: 2.into() },
+                expected_revision: None,
             },
         ),
     ];
@@ -262,7 +308,7 @@ fn the_wire_format_is_one_json_object_per_line() {
             response
         );
     }
-    let ok = serde_json::to_string(&Response::Ok(Project::demo())).expect("json");
+    let ok = serde_json::to_string(&Response::Ok(Session::demo().view())).expect("json");
     assert!(ok.starts_with(r#"{"ok":{"#), "{ok}");
     assert!(!ok.contains('\n'), "応答は 1 行");
 }

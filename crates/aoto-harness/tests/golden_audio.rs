@@ -22,14 +22,13 @@ const TOLERANCE: f64 = 2e-5;
 const COLUMNS: [&str; 4] = ["peak", "rms", "mean", "diff_rms"];
 const UPDATE_ENV: &str = "AOTO_UPDATE_GOLDEN";
 
-fn session(start: Project, commands: &[Command]) -> Project {
-    let mut session = Session::new(start);
+fn session(mut session: Session, commands: &[Command]) -> Project {
     for command in commands {
         session
             .dispatch(command)
             .unwrap_or_else(|e| panic!("{command:?}: {e}"));
     }
-    session.into_project()
+    session.project().clone()
 }
 
 /// 1 トラックに 2 拍のノートを 1 つ置いて鳴らす (120 BPM なので 1 秒鳴って 1 秒休む)。
@@ -42,26 +41,29 @@ fn solo(instrument: Instrument, pitch: u8, shape: &[Command]) -> Project {
             name: "A".to_owned(),
         },
         Command::ClipSet {
-            track: 1,
-            scene: 1,
+            track: 1.into(),
+            scene: 1.into(),
             name: "One".to_owned(),
         },
         Command::NoteAdd {
-            track: 1,
-            scene: 1,
+            track: 1.into(),
+            scene: 1.into(),
             pitch,
             start: 0.0,
             length: 2.0,
             velocity: 127,
         },
         Command::TrackSetInstrument {
-            track: 1,
+            track: 1.into(),
             instrument,
         },
-        Command::ClipLaunch { track: 1, scene: 1 },
+        Command::ClipLaunch {
+            track: 1.into(),
+            scene: 1.into(),
+        },
     ];
     commands.extend_from_slice(shape);
-    session(Project::default(), &commands)
+    session(Session::default(), &commands)
 }
 
 /// 指紋を取るプロジェクト。音に関わる機能を足したら、それを通るものをここに足す。
@@ -69,45 +71,54 @@ fn cases() -> Vec<(&'static str, Project)> {
     vec![
         (
             "demo_drop",
-            session(Project::demo(), &[Command::SceneLaunch { scene: 3 }]),
+            session(Session::demo(), &[Command::SceneLaunch { scene: 3.into() }]),
         ),
         (
             "demo_shaped",
             session(
-                Project::demo(),
+                Session::demo(),
                 &[
-                    Command::SceneLaunch { scene: 3 },
-                    Command::TrackSetDrive { track: 1, db: 18.0 },
+                    Command::SceneLaunch { scene: 3.into() },
+                    Command::TrackSetDrive {
+                        track: 1.into(),
+                        db: 18.0,
+                    },
                     Command::TrackSetDistortion {
-                        track: 1,
+                        track: 1.into(),
                         distortion: Distortion::Clip,
                     },
-                    Command::TrackSetCrushBits { track: 2, bits: 4 },
+                    Command::TrackSetCrushBits {
+                        track: 2.into(),
+                        bits: 4,
+                    },
                     Command::TrackSetCrushRate {
-                        track: 2,
+                        track: 2.into(),
                         hz: 6000.0,
                     },
                     Command::TrackSetFilter {
-                        track: 3,
+                        track: 3.into(),
                         filter: Filter::Lowpass,
                     },
                     Command::TrackSetCutoff {
-                        track: 3,
+                        track: 3.into(),
                         hz: 900.0,
                     },
                     Command::TrackSetResonance {
-                        track: 3,
+                        track: 3.into(),
                         amount: 0.9,
                     },
                     Command::TrackSetFilter {
-                        track: 5,
+                        track: 5.into(),
                         filter: Filter::Highpass,
                     },
                     Command::TrackSetCrushRate {
-                        track: 5,
+                        track: 5.into(),
                         hz: 11025.0,
                     },
-                    Command::TrackSetGain { track: 2, db: 12.0 },
+                    Command::TrackSetGain {
+                        track: 2.into(),
+                        db: 12.0,
+                    },
                     Command::TempoSet { bpm: 140.0 },
                 ],
             ),
@@ -121,20 +132,26 @@ fn cases() -> Vec<(&'static str, Project)> {
                 Instrument::Saw,
                 33,
                 &[
-                    Command::TrackSetDrive { track: 1, db: 30.0 },
+                    Command::TrackSetDrive {
+                        track: 1.into(),
+                        db: 30.0,
+                    },
                     Command::TrackSetFilter {
-                        track: 1,
+                        track: 1.into(),
                         filter: Filter::Bandpass,
                     },
                     Command::TrackSetCutoff {
-                        track: 1,
+                        track: 1.into(),
                         hz: 1200.0,
                     },
                     Command::TrackSetResonance {
-                        track: 1,
+                        track: 1.into(),
                         amount: 1.0,
                     },
-                    Command::TrackSetGain { track: 1, db: 18.0 },
+                    Command::TrackSetGain {
+                        track: 1.into(),
+                        db: 18.0,
+                    },
                 ],
             ),
         ),

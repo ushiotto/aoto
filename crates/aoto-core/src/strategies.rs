@@ -6,11 +6,45 @@
 use clap::ValueEnum;
 use proptest::prelude::*;
 
-use crate::{Command, Distortion, Filter, Instrument};
+use crate::ids::Raw;
+use crate::{
+    ClipId, ClipRef, Command, Distortion, Filter, Instrument, NoteId, NoteRef, Ref, SceneId,
+    SceneRef, TrackId, TrackRef,
+};
 
 /// enum の値すべてから選ぶ。値を足しても、ここは書き換えなくてよい。
 pub fn any_value<T: ValueEnum + std::fmt::Debug + 'static>() -> impl Strategy<Value = T> {
     prop::sample::select(T::value_variants())
+}
+
+/// ID で指すときの数の範囲。デモの ID (1 から 150 ほど) と、そのあと配られる ID に当たるようにする。
+const IDS: std::ops::Range<u64> = 0..200;
+
+/// 番号 (0 と、ありそうにない大きさを含む) か ID。ID は、別の種類のものや、もうないものにも当たる。
+fn selector<I: Raw + std::fmt::Debug>(positions: usize) -> impl Strategy<Value = Ref<I>> {
+    prop_oneof![
+        3 => (0..positions).prop_map(Ref::Position),
+        1 => IDS.prop_map(|raw| Ref::Id { id: I::from_raw(raw) }),
+    ]
+}
+
+fn track() -> impl Strategy<Value = TrackRef> {
+    selector::<TrackId>(9)
+}
+
+fn scene() -> impl Strategy<Value = SceneRef> {
+    selector::<SceneId>(9)
+}
+
+fn clip() -> impl Strategy<Value = ClipRef> {
+    prop_oneof![
+        4 => scene().prop_map(ClipRef::Scene),
+        1 => IDS.prop_map(|raw| ClipRef::Clip { clip: ClipId::from_raw(raw) }),
+    ]
+}
+
+fn note() -> impl Strategy<Value = NoteRef> {
+    selector::<NoteId>(20)
 }
 
 /// すべての編集コマンドを、通るものも通らないものも含めて作る。
@@ -20,26 +54,26 @@ pub fn edit() -> impl Strategy<Value = Command> {
     let name = "[a-z]{1,6}";
     prop_oneof![
         name.prop_map(|name| Command::TrackAdd { name }),
-        (0usize..9).prop_map(|track| Command::TrackRemove { track }),
-        (0usize..9, name).prop_map(|(track, name)| Command::TrackRename { track, name }),
-        (0usize..9, -80.0f32..30.0).prop_map(|(track, db)| Command::TrackSetGain { track, db }),
-        (0usize..9, -6.0f32..60.0).prop_map(|(track, db)| Command::TrackSetDrive { track, db }),
-        (0usize..9, any_value::<Instrument>())
+        (track()).prop_map(|track| Command::TrackRemove { track }),
+        (track(), name).prop_map(|(track, name)| Command::TrackRename { track, name }),
+        (track(), -80.0f32..30.0).prop_map(|(track, db)| Command::TrackSetGain { track, db }),
+        (track(), -6.0f32..60.0).prop_map(|(track, db)| Command::TrackSetDrive { track, db }),
+        (track(), any_value::<Instrument>())
             .prop_map(|(track, instrument)| Command::TrackSetInstrument { track, instrument }),
-        (0usize..9, any_value::<Distortion>())
+        (track(), any_value::<Distortion>())
             .prop_map(|(track, distortion)| Command::TrackSetDistortion { track, distortion }),
-        (0usize..9, 0u8..20).prop_map(|(track, bits)| Command::TrackSetCrushBits { track, bits }),
+        (track(), 0u8..20).prop_map(|(track, bits)| Command::TrackSetCrushBits { track, bits }),
         (
-            0usize..9,
+            track(),
             prop_oneof![Just(0.0f32), Just(-0.0f32), -100.0f32..60000.0]
         )
             .prop_map(|(track, hz)| Command::TrackSetCrushRate { track, hz }),
-        (0usize..9, any_value::<Filter>())
+        (track(), any_value::<Filter>())
             .prop_map(|(track, filter)| Command::TrackSetFilter { track, filter }),
-        (0usize..9, 0.0f32..25000.0).prop_map(|(track, hz)| Command::TrackSetCutoff { track, hz }),
-        (0usize..9, -0.5f32..1.5)
+        (track(), 0.0f32..25000.0).prop_map(|(track, hz)| Command::TrackSetCutoff { track, hz }),
+        (track(), -0.5f32..1.5)
             .prop_map(|(track, amount)| Command::TrackSetResonance { track, amount }),
-        (0usize..9, 0usize..9, -1.0f64..12.0).prop_map(|(track, scene, beats)| {
+        (track(), clip(), -1.0f64..12.0).prop_map(|(track, scene, beats)| {
             Command::ClipSetLength {
                 track,
                 scene,
@@ -47,8 +81,8 @@ pub fn edit() -> impl Strategy<Value = Command> {
             }
         }),
         (
-            0usize..9,
-            0usize..9,
+            track(),
+            clip(),
             0u8..140,
             -1.0f64..8.0,
             -1.0f64..4.0,
@@ -64,12 +98,12 @@ pub fn edit() -> impl Strategy<Value = Command> {
                     velocity
                 }
             ),
-        (0usize..9, 0usize..9, 0usize..20).prop_map(|(track, scene, note)| Command::NoteRemove {
+        (track(), clip(), note()).prop_map(|(track, scene, note)| Command::NoteRemove {
             track,
             scene,
             note
         }),
-        (0usize..9, 0usize..9, 0usize..20, 0u8..140, -1.0f64..8.0).prop_map(
+        (track(), clip(), note(), 0u8..140, -1.0f64..8.0).prop_map(
             |(track, scene, note, pitch, start)| Command::NoteMove {
                 track,
                 scene,
@@ -78,15 +112,15 @@ pub fn edit() -> impl Strategy<Value = Command> {
                 start
             }
         ),
-        (0usize..9, 0usize..9, 0usize..20, -1.0f64..4.0).prop_map(
-            |(track, scene, note, length)| Command::NoteSetLength {
+        (track(), clip(), note(), -1.0f64..4.0).prop_map(|(track, scene, note, length)| {
+            Command::NoteSetLength {
                 track,
                 scene,
                 note,
-                length
+                length,
             }
-        ),
-        (0usize..9, 0usize..9, 0usize..20, 0u8..140).prop_map(|(track, scene, note, velocity)| {
+        }),
+        (track(), clip(), note(), 0u8..140).prop_map(|(track, scene, note, velocity)| {
             Command::NoteSetVelocity {
                 track,
                 scene,
@@ -94,17 +128,17 @@ pub fn edit() -> impl Strategy<Value = Command> {
                 velocity,
             }
         }),
-        (0usize..9, 0usize..9).prop_map(|(track, scene)| Command::NotesClear { track, scene }),
-        (0usize..9).prop_map(|track| Command::TrackStop { track }),
+        (track(), clip()).prop_map(|(track, scene)| Command::NotesClear { track, scene }),
+        (track()).prop_map(|track| Command::TrackStop { track }),
         name.prop_map(|name| Command::SceneAdd { name }),
-        (0usize..9).prop_map(|scene| Command::SceneLaunch { scene }),
-        (0usize..9, 0usize..9, name).prop_map(|(track, scene, name)| Command::ClipSet {
+        scene().prop_map(|scene| Command::SceneLaunch { scene }),
+        (track(), scene(), name).prop_map(|(track, scene, name)| Command::ClipSet {
             track,
             scene,
             name
         }),
-        (0usize..9, 0usize..9).prop_map(|(track, scene)| Command::ClipClear { track, scene }),
-        (0usize..9, 0usize..9).prop_map(|(track, scene)| Command::ClipLaunch { track, scene }),
+        (track(), clip()).prop_map(|(track, scene)| Command::ClipClear { track, scene }),
+        (track(), clip()).prop_map(|(track, scene)| Command::ClipLaunch { track, scene }),
         (0.0f64..1200.0).prop_map(|bpm| Command::TempoSet { bpm }),
     ]
 }

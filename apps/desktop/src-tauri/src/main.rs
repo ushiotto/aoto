@@ -8,16 +8,32 @@ use std::io::Write;
 use std::process::ExitCode;
 use std::sync::{Arc, Mutex, MutexGuard};
 
-use aoto_core::{Command, Project, Session};
+use aoto_core::{Command, Generation, Project, ProjectView, Revision, Session};
 use aoto_file::Document;
 use aoto_ipc::{ExternalChange, Failure, Request, Response, View};
 use arc_swap::ArcSwap;
 use tauri::{Emitter, Manager};
 
+/// 音声スレッドに渡す、ある時点のプロジェクト。
+struct Live {
+    /// `project` がどの文書のものか。別のプロジェクトに替わると変わり、エンジンがトラックごとの状態を捨てる。
+    generation: Generation,
+    project: Project,
+}
+
+impl Live {
+    fn of(document: &Document) -> Self {
+        Self {
+            generation: document.generation(),
+            project: document.session.project().clone(),
+        }
+    }
+}
+
 struct AppState {
     document: Mutex<Document>,
     /// 音声スレッドが読む最新のプロジェクト。変更のたびに差し替える。
-    live: Arc<ArcSwap<Project>>,
+    live: Arc<ArcSwap<Live>>,
 }
 
 impl AppState {
@@ -32,6 +48,7 @@ impl AppState {
 fn view_of(document: &Document) -> View {
     View {
         project: document.session.project().clone(),
+        revision: document.session.revision(),
         path: document
             .path
             .as_ref()
@@ -45,15 +62,18 @@ fn handle(state: &AppState, request: &Request) -> Result<View, String> {
     let mut document = state.document();
     match request {
         Request::Show => return Ok(view_of(&document)),
-        Request::Dispatch { command } => document.dispatch(command).map_err(|e| e.to_string())?,
+        Request::Dispatch {
+            command,
+            expected_revision,
+        } => document
+            .dispatch_expecting(command, *expected_revision)
+            .map_err(|e| e.to_string())?,
         Request::New => document.reset(),
         Request::Open { path } => document.open(path).map_err(|e| e.to_string())?,
         Request::Save { path } => document.save(path.as_deref()).map_err(|e| e.to_string())?,
     }
     if !matches!(request, Request::Save { .. }) {
-        state
-            .live
-            .store(Arc::new(document.session.project().clone()));
+        state.live.store(Arc::new(Live::of(&document)));
     }
     Ok(view_of(&document))
 }
@@ -64,8 +84,16 @@ fn get_view(state: tauri::State<'_, AppState>) -> View {
 }
 
 #[tauri::command]
-fn dispatch(state: tauri::State<'_, AppState>, command: Command) -> Result<View, String> {
-    handle(&state, &Request::Dispatch { command })
+fn dispatch(
+    state: tauri::State<'_, AppState>,
+    command: Command,
+    expected_revision: Option<Revision>,
+) -> Result<View, String> {
+    let request = Request::Dispatch {
+        command,
+        expected_revision,
+    };
+    handle(&state, &request)
 }
 
 /// 新規・開く・保存。`request` は CLI が送るものと同じ形。
@@ -84,14 +112,17 @@ fn serve_cli(handle_: tauri::AppHandle) -> Option<aoto_ipc::Server> {
         let state = handle_.state::<AppState>();
         match handle(&state, &request) {
             Ok(view) => {
-                let project = view.project.clone();
+                let shown = ProjectView {
+                    revision: view.revision,
+                    project: view.project.clone(),
+                };
                 if request != Request::Show {
                     let change = ExternalChange { view, request };
                     if let Err(e) = handle_.emit("external_change", change) {
                         report(format_args!("could not notify the window: {e}"));
                     }
                 }
-                Response::Ok(project)
+                Response::Ok(shown)
             }
             Err(message) => Response::Error(Failure::Rejected { message }),
         }
@@ -112,14 +143,14 @@ fn report(message: std::fmt::Arguments<'_>) {
 }
 
 fn main() -> ExitCode {
-    let project = Project::demo();
-    let live = Arc::new(ArcSwap::from_pointee(project.clone()));
+    let document = Document::unsaved(Session::demo());
+    let live = Arc::new(ArcSwap::from_pointee(Live::of(&document)));
     audio::start(Arc::clone(&live));
 
     let result = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .manage(AppState {
-            document: Mutex::new(Document::unsaved(Session::new(project))),
+            document: Mutex::new(document),
             live,
         })
         .setup(|app| {

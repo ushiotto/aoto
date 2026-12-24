@@ -56,6 +56,18 @@ CI (`.github/workflows/ci.yml`) は同じスクリプトをジョブごとに呼
 | 失敗したコマンドは状態を一切変えない | 同 `state_stays_consistent_and_failures_change_nothing` | 3 |
 | Undo で前の状態に戻る / JSON を往復できる | 同 `undo_restores_every_previous_state` / `commands_and_sessions_survive_json` | 3 |
 | 番号は 1 始まり | 同 `numbers_are_one_based_so_zero_is_never_valid` / `number_one_is_the_first_and_the_count_is_the_last` | 3 |
+| ID の種類 (track / scene / clip / note) を取り違えない。ID を数から作らない | 種類ごとに別の型で、中身は非公開 (`aoto-core/src/ids.rs`。先頭の `compile_fail` が確かめる) | 1 |
+| ID は一意で、Undo / Redo を挟んでも 2 度配られない | `aoto-core/tests/ids.rs` の `ids_are_unique_and_never_handed_out_twice` | 3 |
+| ID は同じものを指し続け、消えたあとはエラーになる (別のものを指さない) | 同 `an_edit_never_moves_an_id_to_another_entity` / `an_id_denotes_its_entity_until_that_is_removed_and_then_fails` | 3 |
+| 同じものを指す番号と ID は、同じ結果になる | 同 `a_position_and_an_id_that_denote_the_same_entity_do_the_same` | 3 |
+| revision は成功するたびに 1 増える。古い revision を前提にしたコマンドは何も変えない | 同 `the_revision_counts_successes_and_a_stale_expectation_changes_nothing` | 3 |
+| 古いファイルに振る ID は、いつも同じ。別々のもの 2 つに同じ ID を振らず、同じだと証明できるものは同じ ID のまま | `aoto-harness/tests/commands_to_file.rs` の `a_file_from_before_ids_migrates_to_what_the_commands_would_have_built` (1 つ 1 つを本物の ID と突き合わせる)、`aoto-file/tests/format.rs` の決まった例 | 3 |
+| 履歴の途中で、ID の指すものが替わるファイルは開かない | `aoto-file/tests/validation.rs` の `a_history_in_which_an_id_changes_what_it_names_is_refused` | 3 |
+| セッションをプロジェクトから作り直さない (ID と revision が巻き戻る) | 作り直す関数がない (`Session` の `compile_fail`)。新しいセッションは `Session::default()` / `Session::demo()` | 1 |
+| 同時に動いた aoto が、互いの保存を消さない | 読んで・変えて・書くのは `aoto_file::edit` だけ (排他つき)。`aoto-cli/tests/concurrent.rs`、`aoto-file` の `of_edits_racing_from_the_same_revision_exactly_one_is_saved` | 3 |
+| 別のプロジェクトに切り替えたとき、前のプロジェクトのトラックの音の状態を引き継がない | `Engine::render` は文書の世代を受け取る (渡さないとコンパイルできない)。`aoto-engine/tests/render.rs` の `another_document_with_the_same_track_id_does_not_inherit_the_filter_state` | 1 / 3 |
+| ファイルの ID は重ならず、配った範囲に収まる | `aoto-file/tests/validation.rs` の `ids_that_commands_could_not_have_produced_are_refused` | 3 |
+| トラックの音の状態 (フィルターなど) は、トラックを消しても別のトラックに渡らない | `aoto-engine/tests/render.rs` の `removing_a_track_does_not_hand_its_filter_state_to_the_next_track` ほか | 3 |
 | ファイルの形を変えたら版を上げる (手順と見本を足す)。古いファイルは開け続ける | `aoto-file/tests/format.rs` (見本が読めなくなる / `every_version_has_a_fixture`) | 3 |
 | 手順は版 0 から抜けなく並ぶ | `aoto-file/src/migrations/mod.rs` の `the_chain_has_no_gap` | 3 |
 | 新しい版のファイルを開かない。知らない項目を読み飛ばさない | `aoto-file/tests/format.rs` | 3 |
@@ -97,8 +109,10 @@ CI (`.github/workflows/ci.yml`) は同じスクリプトをジョブごとに呼
    古いファイルへその項目を既定値で書き込む手順を足し、新しい版の見本を `crates/aoto-file/tests/fixtures/` に足す
    (やり方は `migrations/mod.rs` の先頭。足さないと、いまの版の見本が「項目が足りない」で読めなくなり、テストが落ちる)。
 2. **Command** — `crates/aoto-core/src/command.rs` の `Command` に variant を足す。
-   上に書いた `///` が CLI のヘルプになる。番号は 1 始まり。
+   上に書いた `///` が CLI のヘルプになる。対象は selector (`TrackRef` / `SceneRef` / `ClipRef` / `NoteRef`) で受ける。
+   そうすれば、1 始まりの番号でも ID でも指せる。
 3. **適用** — `Project::apply` に腕を足す (足さないとコンパイルが通らない)。
+   selector は `track_mut` / `clip_mut` などで解決する (自分で位置を数えない)。新しく作るものの ID は `ids.allocate()` で取る。
    値の範囲を検査し、だめなら `CommandError` を返す。失敗するなら、何も変える前に返す。
 4. **性質テスト** — `crates/aoto-core/src/strategies.rs` の `edit()` に、通る値と通らない値の両方を作る行を足す
    (足さないと `edit_generates_every_command` が落ちる)。不変条件があれば `assert_consistent` に足す。
