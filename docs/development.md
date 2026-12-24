@@ -49,6 +49,8 @@ CI (`.github/workflows/ci.yml`) は同じスクリプトをジョブごとに呼
 | lint の例外には理由を書く | `allow_attributes` と `allow_attributes_without_reason` (`#[expect(..., reason = "...")]` だけが通る) | 2 |
 | `aoto-core` と `aoto-engine` は I/O・スレッド・ロック・時計・環境変数に触れない | 各クレートの `clippy.toml` | 2 |
 | クレートの層 (何が何に依存してよいか) | `aoto-harness/tests/layering.rs` | 3 |
+| 下の層のテストが上の層を使わない (クレートをまたぐテストは `aoto-harness`) | `layering.rs` の `tests_do_not_reach_up_the_layers` | 3 |
+| コマンドで作れる状態は、保存して開き直せて、鳴らせる | `aoto-harness/tests/commands_to_file.rs` | 3 |
 | どのクレートもワークスペースの lint を使う | `layering.rs` の `every_crate_inherits_the_workspace_lints` | 3 |
 | `Command` の variant はすべて性質テストの対象 | `aoto-core/tests/properties.rs` の `edit_generates_every_command` | 3 |
 | 失敗したコマンドは状態を一切変えない | 同 `state_stays_consistent_and_failures_change_nothing` | 3 |
@@ -83,7 +85,7 @@ CI (`.github/workflows/ci.yml`) は同じスクリプトをジョブごとに呼
    上に書いた `///` が CLI のヘルプになる。番号は 1 始まり。
 3. **適用** — `Project::apply` に腕を足す (足さないとコンパイルが通らない)。
    値の範囲を検査し、だめなら `CommandError` を返す。失敗するなら、何も変える前に返す。
-4. **性質テスト** — `crates/aoto-core/tests/properties.rs` の `edit()` に、通る値と通らない値の両方を作る行を足す
+4. **性質テスト** — `crates/aoto-core/src/strategies.rs` の `edit()` に、通る値と通らない値の両方を作る行を足す
    (足さないと `edit_generates_every_command` が落ちる)。不変条件があれば `assert_consistent` に足す。
 5. **音** — 音に関わるなら `crates/aoto-engine/src/lib.rs` で使う。`render` の中で確保・ロック・I/O をしない。
    効果を確かめるテストを `crates/aoto-engine/tests/render.rs` に、指紋を取るプロジェクトを

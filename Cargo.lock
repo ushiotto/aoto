@@ -128,8 +128,6 @@ name = "aoto-core"
 version = "0.1.0"
 dependencies = [
  "aoto-core",
- "aoto-engine",
- "aoto-file",
  "clap",
  "proptest",
  "serde",
@@ -181,6 +179,8 @@ version = "0.1.0"
 dependencies = [
  "aoto-core",
  "aoto-engine",
+ "aoto-file",
+ "proptest",
  "serde_json",
 ]
 

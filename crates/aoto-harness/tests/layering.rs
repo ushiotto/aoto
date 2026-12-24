@@ -9,14 +9,18 @@ use std::process::Command;
 
 use serde_json::Value;
 
-/// 各クレートが (通常の依存として) 使ってよいもの。dev-dependencies は対象外。
+/// 各クレートが (通常の依存として) 使ってよいもの。
+/// dev-dependencies は、層をさかのぼるものだけを止める (`tests_do_not_reach_up_the_layers`)。
 ///
 /// 下の層ほど持てるものが少ない。ここに足す前に、その依存が本当にその層の仕事かを考える:
 /// - `aoto-core` は状態と Command だけ。I/O・スレッド・UI のクレートを入れない。
 /// - `aoto-engine` は `aoto-core` だけに依存する。音声スレッドで動くので I/O のクレートを入れない。
 /// - GUI (`tauri` など) と音声デバイス (`cpal`) は `aoto-desktop` だけ。
 const ALLOWED: &[(&str, &[&str])] = &[
-    ("aoto-core", &["clap", "serde", "thiserror", "ts-rs"]),
+    (
+        "aoto-core",
+        &["clap", "proptest", "serde", "thiserror", "ts-rs"],
+    ),
     ("aoto-engine", &["aoto-core", "serde"]),
     ("aoto-file", &["aoto-core", "serde_json", "thiserror"]),
     ("aoto-ipc", &["aoto-core", "serde", "serde_json"]),
@@ -50,8 +54,8 @@ const ALLOWED: &[(&str, &[&str])] = &[
     ("aoto-harness", &[]),
 ];
 
-/// `aoto-core` の依存のうち、feature を有効にしたときだけ入るもの (CLI と型生成のため)。
-const CORE_OPTIONAL: &[&str] = &["clap", "ts-rs"];
+/// `aoto-core` の依存のうち、feature を有効にしたときだけ入るもの (CLI、型生成、テスト用のコマンド生成器)。
+const CORE_OPTIONAL: &[&str] = &["clap", "proptest", "ts-rs"];
 
 fn metadata() -> Value {
     let cargo = std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
@@ -124,6 +128,45 @@ fn crates_depend_only_on_what_their_layer_allows() {
     );
 }
 
+/// `upper` が `lower` に (通常の依存を何段かたどって) 依存してよいか。
+fn may_depend_on(upper: &str, lower: &str) -> bool {
+    ALLOWED
+        .iter()
+        .find(|(member, _)| *member == upper)
+        .is_some_and(|(_, allowed)| {
+            allowed
+                .iter()
+                .any(|dependency| *dependency == lower || may_depend_on(dependency, lower))
+        })
+}
+
+#[test]
+fn tests_do_not_reach_up_the_layers() {
+    let metadata = metadata();
+    let mut problems = Vec::new();
+    for package in packages(&metadata) {
+        let name = text(package, "name");
+        let dev_dependencies = package["dependencies"]
+            .as_array()
+            .expect("dependencies")
+            .iter()
+            .filter(|dependency| dependency["kind"] == "dev")
+            .map(|dependency| text(dependency, "name"));
+        for dependency in dev_dependencies {
+            if may_depend_on(dependency, name) {
+                problems.push(format!(
+                    "{name} -> {dependency} (dev-dependency): {dependency} は {name} より上の層です。\
+                     下の層のテストから上の層を使わないでください。\
+                     クレートをまたぐテストは crates/aoto-harness/tests/ に置きます \
+                     (コマンドの生成器は aoto_core::strategies にあります)。\
+                     テストを移し、{name} の Cargo.toml の [dev-dependencies] から {dependency} を消してください"
+                ));
+            }
+        }
+    }
+    assert!(problems.is_empty(), "\n{}", problems.join("\n"));
+}
+
 #[test]
 fn the_core_needs_no_cli_or_ui_crate_unless_a_feature_asks_for_it() {
     let metadata = metadata();
@@ -136,7 +179,7 @@ fn the_core_needs_no_cli_or_ui_crate_unless_a_feature_asks_for_it() {
         assert_eq!(
             dependency["optional"].as_bool(),
             Some(CORE_OPTIONAL.contains(&name)),
-            "aoto-core -> {name}: clap と ts-rs だけが optional (feature つき) の依存です"
+            "aoto-core -> {name}: {CORE_OPTIONAL:?} だけが optional (feature つき) の依存です"
         );
     }
 }

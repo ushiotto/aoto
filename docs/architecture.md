@@ -43,7 +43,8 @@ aoto-desktop (Tauri、cpal)     aoto-cli (clap)      一番上: 下の 4 つす�
 この表は 2 か所で検査される。
 
 - **どのクレートに依存してよいか**: `crates/aoto-harness/tests/layering.rs` の `ALLOWED`。
-  表にない依存を足すとテストが落ちる。
+  表にない依存を足すとテストが落ちる。テスト用の依存 (dev-dependencies) も、上の層を指すと落ちる。
+  複数のクレートをまたぐテストは `aoto-harness` に置く。
 - **下の 2 層が I/O などに触れないこと**: `crates/aoto-core/clippy.toml` と `crates/aoto-engine/clippy.toml` の
   `disallowed-methods` / `disallowed-types`。`std::fs`、`std::thread::spawn`、`std::sync::Mutex` などを使うと clippy が落ちる。
 

@@ -4,6 +4,8 @@
 mod command;
 mod project;
 mod session;
+#[cfg(feature = "proptest")]
+pub mod strategies;
 
 pub use command::{Command, CommandError};
 pub use project::{
