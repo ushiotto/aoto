@@ -22,18 +22,15 @@ export interface Gesture {
  */
 export const STEPPED: Readonly<Record<Command["type"], boolean>> = {
   tempo_set: true,
-  track_set_gain: true,
-  track_set_drive: true,
-  track_set_crush_bits: true,
-  track_set_crush_rate: true,
-  track_set_cutoff: true,
-  track_set_resonance: true,
+  // 数のパラメータだけ ({@link gestureTarget})。種類を選ぶパラメータ (音源など) は 1 回が 1 段。
+  device_set_param: true,
+  device_insert: false,
+  device_remove: false,
+  device_move: false,
+  device_set_bypass: false,
   track_add: false,
   track_remove: false,
   track_rename: false,
-  track_set_instrument: false,
-  track_set_distortion: false,
-  track_set_filter: false,
   track_stop: false,
   scene_add: false,
   scene_launch: false,
@@ -51,11 +48,16 @@ export const STEPPED: Readonly<Record<Command["type"], boolean>> = {
   redo: false,
 };
 
-/** 続けて動かすと 1 つにまとまる操作なら、その対象 (「テンポ」「トラック 2 の Gain」)。まとまらない操作は null。 */
+/**
+ * 続けて動かすと 1 つにまとまる操作なら、その対象 (「テンポ」「トラック 2 のデバイス 5 の gain_db」)。まとまらない操作は null。
+ * アプリがまとめるのも、同じトラック・同じデバイス・同じパラメータの書き換えだけ。
+ */
 export function gestureTarget(command: Command): string | null {
   if (!STEPPED[command.type]) return null;
-  if (!("track" in command)) return "tempo";
-  return typeof command.track === "number" ? `${command.type}:${command.track}` : null;
+  if (command.type !== "device_set_param") return "tempo";
+  const { track, device, param, value } = command;
+  const numbered = typeof track === "number" && typeof device === "number";
+  return numbered && typeof value === "number" ? `param:${track}:${device}:${param}` : null;
 }
 
 /**

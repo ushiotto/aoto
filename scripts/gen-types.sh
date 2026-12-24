@@ -10,8 +10,10 @@ rm -rf "$out"
 TS_RS_EXPORT_DIR="$out" cargo test -q -p aoto-core --features ts export_bindings
 TS_RS_EXPORT_DIR="$out" cargo test -q -p aoto-ipc --features ts export_bindings
 
+# PARAMETERS.ts は型ではなく値 (パラメータの表)。index.ts は型だけを再 export するので、載せない。
 exports=$(for file in "$out"/*.ts; do
   name=$(basename "$file" .ts)
+  [ "$name" = PARAMETERS ] && continue
   printf 'export type { %s } from "./%s";\n' "$name" "$name"
 done)
 printf '%s\n%s\n' \

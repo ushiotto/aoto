@@ -126,15 +126,47 @@ fn separate_processes_continue_a_gesture_on_the_same_parameter_and_not_across_pa
     let project = Project::new("parameters");
     project.run(&["track-add", "T"]);
     let mut states = vec![project.state()];
-    project.run(&["--gesture", "k", "track-set-gain", "1", "2"]);
-    project.run(&["--gesture", "k", "track-set-gain", "1", "4"]);
+    project.run(&[
+        "--gesture",
+        "k",
+        "device-set-param",
+        "1",
+        "5",
+        "gain_db",
+        "2",
+    ]);
+    project.run(&[
+        "--gesture",
+        "k",
+        "device-set-param",
+        "1",
+        "5",
+        "gain_db",
+        "4",
+    ]);
     states.push(project.state());
-    project.run(&["--gesture", "k", "track-set-drive", "1", "3"]);
-    project.run(&["--gesture", "k", "track-set-drive", "1", "6"]);
+    project.run(&[
+        "--gesture",
+        "k",
+        "device-set-param",
+        "1",
+        "2",
+        "drive_db",
+        "3",
+    ]);
+    project.run(&[
+        "--gesture",
+        "k",
+        "device-set-param",
+        "1",
+        "2",
+        "drive_db",
+        "6",
+    ]);
     states.push(project.state());
-    let track = &states[2]["tracks"][0];
+    let devices = &states[2]["tracks"][0]["devices"];
     assert_eq!(
-        (&track["gain_db"], &track["drive_db"]),
+        (&devices[4]["gain_db"], &devices[1]["drive_db"]),
         (&4.0.into(), &6.0.into())
     );
     // Gain の 2 回で 1 段、Drive の 2 回で 1 段。

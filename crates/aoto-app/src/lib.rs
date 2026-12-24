@@ -295,6 +295,7 @@ pub fn response(result: &Result<View, Error>) -> Response {
                 revision: view.revision,
                 project: view.project.clone(),
                 runtime: view.runtime.clone(),
+                parameters: aoto_core::Catalog,
             },
             path: view.path.as_deref().map(std::path::PathBuf::from),
         }),

@@ -1,5 +1,6 @@
 // トラック・シーン・テンポを画面から動かすときの Command と、値の表示。DOM に依存しない。
-import type { Command, Distortion, Filter, Instrument, Project, Track } from "../types";
+import type { Command, Distortion, Filter, Instrument, ParamId, ParamValue, Project } from "../types";
+import type { Placed } from "./chain";
 import { formatHz, stepBits, stepCutoff, stepRate, stepResonance } from "./sound";
 
 /** − / ＋ ボタンの向き。 */
@@ -34,55 +35,41 @@ export const launchScene = (scene: number): Command => ({ type: "scene_launch", 
 export const UNDO: Command = { type: "undo" };
 export const REDO: Command = { type: "redo" };
 
-export const setInstrument = (track: number, instrument: Instrument): Command => ({
-  type: "track_set_instrument",
+/** デバイスのパラメータ 1 つを書き換える。デバイスは、チェーンの中の番号で指す (画面の下に出る CLI の行も同じ番号)。 */
+const setParam = (track: number, device: number, param: ParamId, value: ParamValue): Command => ({
+  type: "device_set_param",
   track,
-  instrument,
+  device,
+  param,
+  value,
 });
 
-export const setDistortion = (track: number, distortion: Distortion): Command => ({
-  type: "track_set_distortion",
-  track,
-  distortion,
-});
+export const setInstrument = (track: number, device: Placed<"instrument">, instrument: Instrument): Command =>
+  setParam(track, device.position, "instrument", instrument);
 
-export const setFilter = (track: number, filter: Filter): Command => ({ type: "track_set_filter", track, filter });
+export const setDistortion = (track: number, device: Placed<"drive">, distortion: Distortion): Command =>
+  setParam(track, device.position, "distortion", distortion);
 
-export const stepGain = (track: number, state: Track, direction: Direction): Command => ({
-  type: "track_set_gain",
-  track,
-  db: state.gain_db + direction * GAIN_STEP_DB,
-});
+export const setFilter = (track: number, device: Placed<"filter">, filter: Filter): Command =>
+  setParam(track, device.position, "filter", filter);
 
-export const stepDrive = (track: number, state: Track, direction: Direction): Command => ({
-  type: "track_set_drive",
-  track,
-  db: state.drive_db + direction * DRIVE_STEP_DB,
-});
+export const stepGain = (track: number, device: Placed<"gain">, direction: Direction): Command =>
+  setParam(track, device.position, "gain_db", device.gain_db + direction * GAIN_STEP_DB);
 
-export const stepCrushBits = (track: number, state: Track, direction: Direction): Command => ({
-  type: "track_set_crush_bits",
-  track,
-  bits: stepBits(state.crush_bits, direction),
-});
+export const stepDrive = (track: number, device: Placed<"drive">, direction: Direction): Command =>
+  setParam(track, device.position, "drive_db", device.drive_db + direction * DRIVE_STEP_DB);
 
-export const stepCrushRate = (track: number, state: Track, direction: Direction): Command => ({
-  type: "track_set_crush_rate",
-  track,
-  hz: stepRate(state.crush_rate_hz, direction),
-});
+export const stepCrushBits = (track: number, device: Placed<"crush">, direction: Direction): Command =>
+  setParam(track, device.position, "crush_bits", stepBits(device.crush_bits, direction));
 
-export const stepTrackCutoff = (track: number, state: Track, direction: Direction): Command => ({
-  type: "track_set_cutoff",
-  track,
-  hz: stepCutoff(state.cutoff_hz, direction),
-});
+export const stepCrushRate = (track: number, device: Placed<"crush">, direction: Direction): Command =>
+  setParam(track, device.position, "crush_rate_hz", stepRate(device.crush_rate_hz, direction));
 
-export const stepTrackResonance = (track: number, state: Track, direction: Direction): Command => ({
-  type: "track_set_resonance",
-  track,
-  amount: stepResonance(state.resonance, direction),
-});
+export const stepTrackCutoff = (track: number, device: Placed<"filter">, direction: Direction): Command =>
+  setParam(track, device.position, "cutoff_hz", stepCutoff(device.cutoff_hz, direction));
+
+export const stepTrackResonance = (track: number, device: Placed<"filter">, direction: Direction): Command =>
+  setParam(track, device.position, "resonance", stepResonance(device.resonance, direction));
 
 /** テンポの表示 ("120.00")。 */
 export const formatTempo = (bpm: number): string => bpm.toFixed(2);

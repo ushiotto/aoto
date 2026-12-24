@@ -34,21 +34,21 @@
 | TrackColumn › TrackHead | button | `<track> を消す` | クリックして No | — (画面の中だけ) |
 | TrackColumn | button | `<track> シーン1 <clip>` | クリック | `clip_launch` |
 | TrackColumn | button | `<track> シーン2 空` | クリック | `clip_set` `track_stop` |
-| TrackColumn › TrackStrip › Choice | combobox | `<track> の音源` | 選択 | `track_set_instrument` |
-| TrackColumn › TrackStrip › Stepper | button | `<track> のGainを下げる` | クリック | `track_set_gain` |
-| TrackColumn › TrackStrip › Stepper | button | `<track> のGainを上げる` | クリック | `track_set_gain` |
-| TrackColumn › TrackStrip › Stepper › Choice | combobox | `<track> の歪みの種類` | 選択 | `track_set_distortion` |
-| TrackColumn › TrackStrip › Stepper | button | `<track> のDriveを下げる` | クリック | `track_set_drive` |
-| TrackColumn › TrackStrip › Stepper | button | `<track> のDriveを上げる` | クリック | `track_set_drive` |
-| TrackColumn › TrackStrip › Stepper | button | `<track> のビット数を下げる` | クリック | `track_set_crush_bits` |
-| TrackColumn › TrackStrip › Stepper | button | `<track> のビット数を上げる` | クリック | `track_set_crush_bits` |
-| TrackColumn › TrackStrip › Stepper | button | `<track> のクラッシャーのレートを下げる` | クリック | `track_set_crush_rate` |
-| TrackColumn › TrackStrip › Stepper | button | `<track> のクラッシャーのレートを上げる` | クリック | `track_set_crush_rate` |
-| TrackColumn › TrackStrip › Stepper › Choice | combobox | `<track> のフィルター` | 選択 | `track_set_filter` |
-| TrackColumn › TrackStrip › Stepper | button | `<track> のカットオフを下げる` | クリック | `track_set_cutoff` |
-| TrackColumn › TrackStrip › Stepper | button | `<track> のカットオフを上げる` | クリック | `track_set_cutoff` |
-| TrackColumn › TrackStrip › Stepper | button | `<track> のレゾナンスを下げる` | クリック | `track_set_resonance` |
-| TrackColumn › TrackStrip › Stepper | button | `<track> のレゾナンスを上げる` | クリック | `track_set_resonance` |
+| TrackColumn › TrackStrip › Choice | combobox | `<track> の音源` | 選択 | `device_set_param` |
+| TrackColumn › TrackStrip › Stepper | button | `<track> のGainを下げる` | クリック | `device_set_param` |
+| TrackColumn › TrackStrip › Stepper | button | `<track> のGainを上げる` | クリック | `device_set_param` |
+| TrackColumn › TrackStrip › Stepper › Choice | combobox | `<track> の歪みの種類` | 選択 | `device_set_param` |
+| TrackColumn › TrackStrip › Stepper | button | `<track> のDriveを下げる` | クリック | `device_set_param` |
+| TrackColumn › TrackStrip › Stepper | button | `<track> のDriveを上げる` | クリック | `device_set_param` |
+| TrackColumn › TrackStrip › CrushSteppers › Stepper | button | `<track> のビット数を下げる` | クリック | `device_set_param` |
+| TrackColumn › TrackStrip › CrushSteppers › Stepper | button | `<track> のビット数を上げる` | クリック | `device_set_param` |
+| TrackColumn › TrackStrip › CrushSteppers › Stepper | button | `<track> のクラッシャーのレートを下げる` | クリック | `device_set_param` |
+| TrackColumn › TrackStrip › CrushSteppers › Stepper | button | `<track> のクラッシャーのレートを上げる` | クリック | `device_set_param` |
+| TrackColumn › TrackStrip › FilterSteppers › Stepper › Choice | combobox | `<track> のフィルター` | 選択 | `device_set_param` |
+| TrackColumn › TrackStrip › FilterSteppers › Stepper | button | `<track> のカットオフを下げる` | クリック | `device_set_param` |
+| TrackColumn › TrackStrip › FilterSteppers › Stepper | button | `<track> のカットオフを上げる` | クリック | `device_set_param` |
+| TrackColumn › TrackStrip › FilterSteppers › Stepper | button | `<track> のレゾナンスを下げる` | クリック | `device_set_param` |
+| TrackColumn › TrackStrip › FilterSteppers › Stepper | button | `<track> のレゾナンスを上げる` | クリック | `device_set_param` |
 | SceneColumn | button | `<scene> 1` | クリック | `scene_launch` |
 | SceneColumn | button | `<scene> 2` | クリック | `scene_launch` |
 | PianoRoll › ClipEditor › RollToolbar | button | `表示を 1 オクターブ下げる` | クリック | — (画面の中だけ) |

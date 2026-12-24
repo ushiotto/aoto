@@ -5,7 +5,7 @@ use std::cell::Cell;
 use std::io::{BufReader, Read};
 
 use aoto_core::{
-    Command, CommandError, Distortion, Filter, Instrument, InvalidProject, Session,
+    Command, CommandError, Distortion, Filter, Instrument, InvalidProject, ParamId, Session,
     MAX_NOTES_PER_CLIP, MAX_TRACKS,
 };
 
@@ -67,10 +67,7 @@ fn solo(instrument: Instrument, pitch: u8, shape: &[Command]) -> Result<Session,
             length: 2.0,
             velocity: 127,
         },
-        Command::TrackSetInstrument {
-            track: 1.into(),
-            instrument,
-        },
+        Command::tune(1, ParamId::Instrument, instrument),
         Command::ClipLaunch {
             track: 1.into(),
             scene: 1.into(),
@@ -97,46 +94,16 @@ pub fn golden() -> Result<Vec<(&'static str, Session)>, BuildError> {
                 Session::demo(),
                 &[
                     Command::SceneLaunch { scene: 3.into() },
-                    Command::TrackSetDrive {
-                        track: 1.into(),
-                        db: 18.0,
-                    },
-                    Command::TrackSetDistortion {
-                        track: 1.into(),
-                        distortion: Distortion::Clip,
-                    },
-                    Command::TrackSetCrushBits {
-                        track: 2.into(),
-                        bits: 4,
-                    },
-                    Command::TrackSetCrushRate {
-                        track: 2.into(),
-                        hz: 6000.0,
-                    },
-                    Command::TrackSetFilter {
-                        track: 3.into(),
-                        filter: Filter::Lowpass,
-                    },
-                    Command::TrackSetCutoff {
-                        track: 3.into(),
-                        hz: 900.0,
-                    },
-                    Command::TrackSetResonance {
-                        track: 3.into(),
-                        amount: 0.9,
-                    },
-                    Command::TrackSetFilter {
-                        track: 5.into(),
-                        filter: Filter::Highpass,
-                    },
-                    Command::TrackSetCrushRate {
-                        track: 5.into(),
-                        hz: 11025.0,
-                    },
-                    Command::TrackSetGain {
-                        track: 2.into(),
-                        db: 12.0,
-                    },
+                    Command::tune(1, ParamId::DriveDb, 18.0),
+                    Command::tune(1, ParamId::Distortion, Distortion::Clip),
+                    Command::tune(2, ParamId::CrushBits, 4),
+                    Command::tune(2, ParamId::CrushRateHz, 6000.0),
+                    Command::tune(3, ParamId::Filter, Filter::Lowpass),
+                    Command::tune(3, ParamId::CutoffHz, 900.0),
+                    Command::tune(3, ParamId::Resonance, 0.9),
+                    Command::tune(5, ParamId::Filter, Filter::Highpass),
+                    Command::tune(5, ParamId::CrushRateHz, 11025.0),
+                    Command::tune(2, ParamId::GainDb, 12.0),
                     Command::TempoSet { bpm: 140.0 },
                 ],
             )?,
@@ -150,26 +117,11 @@ pub fn golden() -> Result<Vec<(&'static str, Session)>, BuildError> {
                 Instrument::Saw,
                 33,
                 &[
-                    Command::TrackSetDrive {
-                        track: 1.into(),
-                        db: 30.0,
-                    },
-                    Command::TrackSetFilter {
-                        track: 1.into(),
-                        filter: Filter::Bandpass,
-                    },
-                    Command::TrackSetCutoff {
-                        track: 1.into(),
-                        hz: 1200.0,
-                    },
-                    Command::TrackSetResonance {
-                        track: 1.into(),
-                        amount: 1.0,
-                    },
-                    Command::TrackSetGain {
-                        track: 1.into(),
-                        db: 18.0,
-                    },
+                    Command::tune(1, ParamId::DriveDb, 30.0),
+                    Command::tune(1, ParamId::Filter, Filter::Bandpass),
+                    Command::tune(1, ParamId::CutoffHz, 1200.0),
+                    Command::tune(1, ParamId::Resonance, 1.0),
+                    Command::tune(1, ParamId::GainDb, 18.0),
                 ],
             )?,
         ),
@@ -251,7 +203,7 @@ fn json(value: &impl serde::Serialize) -> Result<String, BuildError> {
 /// コマンドを 1 つずつ通すと、上限のノート数では履歴の複製だけで数分かかる。ID は数から作れないので、
 /// プロジェクトファイルと同じ入口 (JSON) から読み込み、コマンドと同じ範囲の検査
 /// ([`aoto_core::Project::validate`]、[`Session::validate_counters`]、[`Session::validate_ids_of`]) を通す。
-/// ID は 1 から順に振る (シーン、続けてトラックごとにトラック・クリップ・ノート)。
+/// ID は 1 から順に振る (シーン、続けてトラックごとにトラック・デバイス 5 つ・クリップ・ノート)。
 /// ファイルの検査 (`aoto_file::validation::validate`) をすべて通ることは、下のテストで確かめる。
 fn every_track_playing(
     stress: Stress,
@@ -273,12 +225,11 @@ fn every_track_playing(
         .zip(DISTORTIONS.iter().cycle());
     for (((index, instrument), filter), distortion) in shapes {
         // gain は、足し合わせても桁があふれない大きさにする (処理の重さは変わらない)。
-        heads.push(format!(
-            r#""name":"T{number}","gain_db":-48.0,"drive_db":12.0,"instrument":{instrument},"distortion":{distortion},"crush_bits":8,"crush_rate_hz":12000.0,"filter":{filter},"cutoff_hz":1200.0,"resonance":0.5"#,
-            number = index + 1,
-            instrument = json(instrument)?,
-            distortion = json(distortion)?,
-            filter = json(filter)?,
+        heads.push((
+            index + 1,
+            json(instrument)?,
+            json(distortion)?,
+            json(filter)?,
         ));
     }
 
@@ -287,9 +238,28 @@ fn every_track_playing(
     );
     let tracks = heads.into_iter().enumerate().flat_map(|(index, head)| {
         let separator = if index == 0 { "" } else { "," };
-        let (track_id, clip_id) = (take_id(), take_id());
+        let (number, instrument, distortion, filter) = head;
+        let track_id = take_id();
+        // チェーンは、新しいトラックと同じ並び (音源、歪み、クラッシャー、フィルター、音量)。
+        let device = |settings: String| {
+            let id = take_id();
+            format!(r#"{{"id":{id},"bypassed":false,{settings}}}"#)
+        };
+        let devices = [
+            device(format!(r#""kind":"instrument","instrument":{instrument}"#)),
+            device(format!(
+                r#""kind":"drive","drive_db":12.0,"distortion":{distortion}"#
+            )),
+            device(r#""kind":"crush","crush_bits":8,"crush_rate_hz":12000.0"#.to_owned()),
+            device(format!(
+                r#""kind":"filter","filter":{filter},"cutoff_hz":1200.0,"resonance":0.5"#
+            )),
+            device(r#""kind":"gain","gain_db":-48.0"#.to_owned()),
+        ]
+        .join(",");
+        let clip_id = take_id();
         let open = format!(
-            r#"{separator}{{"id":{track_id},{head},"clips":[{{"id":{clip_id},"name":"Stress","length_beats":{clip_beats:?},"notes":["#
+            r#"{separator}{{"id":{track_id},"name":"T{number}","devices":[{devices}],"clips":[{{"id":{clip_id},"name":"Stress","length_beats":{clip_beats:?},"notes":["#
         );
         let notes = tones(index).into_iter().enumerate().map(|(nth, tone)| {
             let Tone {

@@ -9,7 +9,7 @@
 
 use std::path::PathBuf;
 
-use aoto_core::{Command, Distortion, Filter, Instrument, Session};
+use aoto_core::{Command, Distortion, Filter, Instrument, ParamId, Session};
 use serde_json::{json, Value};
 
 const UPDATE_ENV: &str = "AOTO_UPDATE_GUI_SCRIPTS";
@@ -78,22 +78,10 @@ fn note_add(track: usize, scene: usize, pitch: u8, start: f64, length: f64) -> C
 fn many_tracks() -> Vec<Command> {
     let mut commands: Vec<Command> = (7..=16).map(|n| track_add(&format!("Track {n}"))).collect();
     commands.extend([
-        Command::TrackSetGain {
-            track: 7.into(),
-            db: 6.0,
-        },
-        Command::TrackSetDrive {
-            track: 8.into(),
-            db: 24.0,
-        },
-        Command::TrackSetInstrument {
-            track: 9.into(),
-            instrument: Instrument::Hat,
-        },
-        Command::TrackSetCrushBits {
-            track: 10.into(),
-            bits: 4,
-        },
+        Command::tune(7, ParamId::GainDb, 6.0),
+        Command::tune(8, ParamId::DriveDb, 24.0),
+        Command::tune(9, ParamId::Instrument, Instrument::Hat),
+        Command::tune(10, ParamId::CrushBits, 4),
         clip_set(12, 2, "Clip 2"),
         clip_set(16, 6, "Clip 6"),
     ]);
@@ -160,14 +148,8 @@ fn map_names() -> Vec<Command> {
         scene_add("<scene>"),
         clip_set(1, 1, "<clip>"),
         note_add(1, 1, 48, 1.0, 1.0),
-        Command::TrackSetFilter {
-            track: 1.into(),
-            filter: Filter::Lowpass,
-        },
-        Command::TrackSetDistortion {
-            track: 1.into(),
-            distortion: Distortion::Fold,
-        },
+        Command::tune(1, ParamId::Filter, Filter::Lowpass),
+        Command::tune(1, ParamId::Distortion, Distortion::Fold),
     ]
 }
 

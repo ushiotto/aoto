@@ -1,3 +1,4 @@
+import { chainOf, type Placed } from "../logic/chain";
 import { formatHz } from "../logic/sound";
 import {
   DISTORTIONS,
@@ -28,91 +29,127 @@ interface Props {
   run: (command: Command) => void;
 }
 
-/** トラックの音作り: 音源、Gain、歪み、ビットクラッシャー、フィルター。 */
+/**
+ * トラックの音作り: 音源、Gain、歪み、ビットクラッシャー、フィルター。
+ * それぞれ、チェーンの中で最初のその種類のデバイスを動かす。その種類のデバイスがなければ、その項目は出ない。
+ */
 export function TrackStrip({ track, number, run }: Props) {
+  const { instrument, drive, crush, filter, gain } = chainOf(track);
   return (
     <div className="strip">
-      <div className="param">
-        <span className="dim">Src</span>
-        <Choice
-          label={`${track.name} の音源`}
-          value={track.instrument}
-          options={INSTRUMENTS}
-          onChange={(instrument) => {
-            run(setInstrument(number, instrument));
-          }}
-        />
-      </div>
-      <Stepper
-        name="Gain"
-        label={`${track.name} のGain`}
-        value={formatDb(track.gain_db)}
-        hot={track.gain_db > 0}
-        onStep={(d) => {
-          run(stepGain(number, track, d));
-        }}
-      />
-      <Stepper
-        name={
+      {instrument && (
+        <div className="param">
+          <span className="dim">Src</span>
           <Choice
-            label={`${track.name} の歪みの種類`}
-            value={track.distortion}
-            options={DISTORTIONS}
-            onChange={(distortion) => {
-              run(setDistortion(number, distortion));
+            label={`${track.name} の音源`}
+            value={instrument.instrument}
+            options={INSTRUMENTS}
+            onChange={(value) => {
+              run(setInstrument(number, instrument, value));
             }}
           />
-        }
-        label={`${track.name} のDrive`}
-        value={formatDb(track.drive_db)}
-        hot={track.drive_db > 0}
-        onStep={(d) => {
-          run(stepDrive(number, track, d));
-        }}
-      />
+        </div>
+      )}
+      {gain && (
+        <Stepper
+          name="Gain"
+          label={`${track.name} のGain`}
+          value={formatDb(gain.gain_db)}
+          hot={gain.gain_db > 0}
+          onStep={(d) => {
+            run(stepGain(number, gain, d));
+          }}
+        />
+      )}
+      {drive && (
+        <Stepper
+          name={
+            <Choice
+              label={`${track.name} の歪みの種類`}
+              value={drive.distortion}
+              options={DISTORTIONS}
+              onChange={(value) => {
+                run(setDistortion(number, drive, value));
+              }}
+            />
+          }
+          label={`${track.name} のDrive`}
+          value={formatDb(drive.drive_db)}
+          hot={drive.drive_db > 0}
+          onStep={(d) => {
+            run(stepDrive(number, drive, d));
+          }}
+        />
+      )}
+      {crush && <CrushSteppers name={track.name} number={number} crush={crush} run={run} />}
+      {filter && <FilterSteppers name={track.name} number={number} filter={filter} run={run} />}
+    </div>
+  );
+}
+
+interface DeviceProps {
+  /** トラックの名前 (ボタンの読み上げに使う) */
+  name: string;
+  /** トラック番号 (1 始まり) */
+  number: number;
+  run: (command: Command) => void;
+}
+
+/** ビットクラッシャー: ビット数とレート。 */
+function CrushSteppers({ name, number, crush, run }: DeviceProps & { crush: Placed<"crush"> }) {
+  return (
+    <>
       <Stepper
         name="Bits"
-        label={`${track.name} のビット数`}
-        value={formatBits(track.crush_bits)}
-        hot={track.crush_bits > 0}
+        label={`${name} のビット数`}
+        value={formatBits(crush.crush_bits)}
+        hot={crush.crush_bits > 0}
         onStep={(d) => {
-          run(stepCrushBits(number, track, d));
+          run(stepCrushBits(number, crush, d));
         }}
       />
       <Stepper
         name="Rate"
-        label={`${track.name} のクラッシャーのレート`}
-        value={formatRate(track.crush_rate_hz)}
-        hot={track.crush_rate_hz > 0}
+        label={`${name} のクラッシャーのレート`}
+        value={formatRate(crush.crush_rate_hz)}
+        hot={crush.crush_rate_hz > 0}
         onStep={(d) => {
-          run(stepCrushRate(number, track, d));
+          run(stepCrushRate(number, crush, d));
         }}
       />
+    </>
+  );
+}
+
+/** フィルター: 種類、カットオフ、レゾナンス。 */
+function FilterSteppers({ name, number, filter, run }: DeviceProps & { filter: Placed<"filter"> }) {
+  return (
+    <>
       <Stepper
         name={
           <Choice
-            label={`${track.name} のフィルター`}
-            value={track.filter}
+            label={`${name} のフィルター`}
+            value={filter.filter}
             options={FILTERS}
-            onChange={(filter) => {
-              run(setFilter(number, filter));
+            onChange={(value) => {
+              run(setFilter(number, filter, value));
             }}
           />
         }
-        label={`${track.name} のカットオフ`}
-        value={formatHz(track.cutoff_hz)}
+        label={`${name} のカットオフ`}
+        value={formatHz(filter.cutoff_hz)}
         onStep={(d) => {
-          run(stepTrackCutoff(number, track, d));
+          run(stepTrackCutoff(number, filter, d));
         }}
       />
       <Stepper
         name="Reso"
-        label={`${track.name} のレゾナンス`}
-        value={formatResonance(track.resonance)}
+        label={`${name} のレゾナンス`}
+        value={formatResonance(filter.resonance)}
         onStep={(d) => {
-          run(stepTrackResonance(number, track, d));
+          run(stepTrackResonance(number, filter, d));
         }}
       />
-    </div>
+    </>
   );
 }

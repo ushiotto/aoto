@@ -28,7 +28,43 @@ fn before_ids(session: &Session) -> Value {
     let redo: Vec<&Project> = redo.iter().skip(1).rev().collect();
     let mut payload = json!({"project": session.project(), "undo": undo, "redo": redo});
     strip(&mut payload);
+    before_devices(&mut payload);
     json!({"format": "aoto-project", "version": 1, "payload": payload})
+}
+
+/// デバイスができる前 (版 4 まで) の形にする: トラックの `devices` を、トラックの音作りの項目に戻す。
+/// チェーンが、版 4 までのトラックと同じ並び (音源、歪み、クラッシャー、フィルター、音量。バイパスなし) であること。
+fn before_devices(value: &mut Value) {
+    match value {
+        Value::Object(fields) => {
+            if let Some(Value::Array(devices)) = fields.remove("devices") {
+                let kinds: Vec<&Value> = devices.iter().map(|device| &device["kind"]).collect();
+                assert_eq!(kinds, ["instrument", "drive", "crush", "filter", "gain"]);
+                for device in devices {
+                    assert_eq!(device["bypassed"], false);
+                    let Value::Object(device) = device else {
+                        panic!("a device is an object")
+                    };
+                    let own = |key: &String| !["id", "bypassed", "kind"].contains(&key.as_str());
+                    fields.extend(device.into_iter().filter(|(key, _)| own(key)));
+                }
+            }
+            fields.values_mut().for_each(before_devices);
+        }
+        Value::Array(items) => items.iter_mut().for_each(before_devices),
+        _ => {}
+    }
+}
+
+/// 版 4 までのトラックには書けない編集: チェーンの並びやバイパスを変える。
+fn reshapes_the_chain(command: &Command) -> bool {
+    matches!(
+        command,
+        Command::DeviceInsert { .. }
+            | Command::DeviceRemove { .. }
+            | Command::DeviceMove { .. }
+            | Command::DeviceSetBypass { .. }
+    )
 }
 
 /// `value` から、すべての `id` を取り除いた形 (中身だけの比較に使う)。
@@ -102,6 +138,15 @@ fn entities(real: &Project, migrated: &Project, before: Option<&Project>) -> Vec
             migrated: other.id.get(),
             unprovable: lost_track,
         });
+        // デバイスは、トラックと運命をともにする (トラックが同じ ID なら、デバイスも同じ ID)。
+        for (d, (device, other)) in track.devices.iter().zip(&other.devices).enumerate() {
+            all.push(Entity {
+                what: format!("track {} / device {}", t + 1, d + 1),
+                real: device.id.get(),
+                migrated: other.id.get(),
+                unprovable: lost_track,
+            });
+        }
         let track_before = before.and_then(|b| b.tracks.iter().find(|x| x.id == track.id));
         for (s, (clip, other)) in track.clips.iter().zip(&other.clips).enumerate() {
             let (Some(clip), Some(other)) = (clip, other) else {
@@ -121,7 +166,7 @@ fn entities(real: &Project, migrated: &Project, before: Option<&Project>) -> Vec
                 migrated: other.id.get(),
                 unprovable: lost_clip,
             });
-            for (n, (note, other)) in clip.notes.iter().zip(&other.notes).enumerate() {
+            for (n, (note, other)) in clip.notes.iter().zip(other.notes.iter()).enumerate() {
                 let lost_note = clip_before
                     .is_some_and(|before| lost_among_equals(&before.notes, &clip.notes, note));
                 all.push(Entity {
@@ -234,7 +279,7 @@ proptest! {
         from_demo in any::<bool>(),
     ) {
         let mut real = if from_demo { Session::demo() } else { Session::default() };
-        for c in &cmds {
+        for c in cmds.iter().filter(|c| !reshapes_the_chain(c)) {
             let _ = real.dispatch(c);
         }
         let old = before_ids(&real).to_string();

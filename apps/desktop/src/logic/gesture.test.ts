@@ -1,21 +1,38 @@
 import { expect, test } from "vitest";
 import { commandVariants } from "../test/sources";
-import type { Command } from "../types";
+import type { Command, ParamId, ParamValue } from "../types";
 import { GESTURE_WINDOW_MS, gestureTarget, nextGesture, STEPPED } from "./gesture";
 
 const tempo = (bpm: number): Command => ({ type: "tempo_set", bpm });
-const gain = (track: number, db: number): Command => ({ type: "track_set_gain", track, db });
+const param = (track: number, device: number, name: ParamId, value: ParamValue): Command => ({
+  type: "device_set_param",
+  track,
+  device,
+  param: name,
+  value,
+});
+const gain = (track: number, db: number): Command => param(track, 5, "gain_db", db);
 
 test("stepped values have a target, everything else has none", () => {
   expect(gestureTarget(tempo(120))).toBe("tempo");
-  expect(gestureTarget(gain(2, -3))).toBe("track_set_gain:2");
-  expect(gestureTarget({ type: "track_set_drive", track: 2, db: 6 })).toBe("track_set_drive:2");
-  expect(gestureTarget({ type: "track_set_crush_bits", track: 1, bits: 8 })).toBe("track_set_crush_bits:1");
-  expect(gestureTarget({ type: "track_set_crush_rate", track: 1, hz: 8000 })).toBe("track_set_crush_rate:1");
-  expect(gestureTarget({ type: "track_set_cutoff", track: 1, hz: 800 })).toBe("track_set_cutoff:1");
-  expect(gestureTarget({ type: "track_set_resonance", track: 1, amount: 0.5 })).toBe("track_set_resonance:1");
+  // 数のパラメータは、トラック・デバイス・パラメータごとに別の対象。
+  expect(gestureTarget(gain(2, -3))).toBe("param:2:5:gain_db");
+  expect(gestureTarget(param(2, 2, "drive_db", 6))).toBe("param:2:2:drive_db");
+  expect(gestureTarget(param(1, 3, "crush_bits", 8))).toBe("param:1:3:crush_bits");
+  expect(gestureTarget(param(1, 3, "crush_rate_hz", 8000))).toBe("param:1:3:crush_rate_hz");
+  expect(gestureTarget(param(1, 4, "cutoff_hz", 800))).toBe("param:1:4:cutoff_hz");
+  expect(gestureTarget(param(1, 4, "resonance", 0.5))).toBe("param:1:4:resonance");
+  // 同じパラメータでも、別のデバイスなら別の対象 (アプリも、デバイスが違えばまとめない)。
+  expect(gestureTarget(param(1, 6, "cutoff_hz", 800))).toBe("param:1:6:cutoff_hz");
   expect(gestureTarget({ type: "track_add", name: "Bass" })).toBeNull();
-  expect(gestureTarget({ type: "track_set_filter", track: 1, filter: "lowpass" })).toBeNull();
+  // 種類を選ぶパラメータは、1 回が 1 段。
+  expect(gestureTarget(param(1, 4, "filter", "lowpass"))).toBeNull();
+  expect(gestureTarget(param(1, 1, "instrument", "kick"))).toBeNull();
+  expect(gestureTarget({ type: "device_set_bypass", track: 1, device: 4, bypassed: true })).toBeNull();
+  // 番号ではなく ID で指した依頼 (CLI から来る) には、画面は合言葉を付けない。
+  expect(
+    gestureTarget({ type: "device_set_param", track: { id: 7 }, device: 5, param: "gain_db", value: 1 }),
+  ).toBeNull();
   expect(gestureTarget({ type: "undo" })).toBeNull();
   expect(gestureTarget({ type: "clip_launch", track: 1, scene: 1 })).toBeNull();
 });
@@ -42,15 +59,17 @@ test("steps on the same control in quick succession share one key", () => {
 
 test("another control, or any other command, ends the gesture", () => {
   const first = nextGesture(null, gain(1, 3), 5, 0);
-  expect(nextGesture(first, gain(2, 3), 6, 10)?.key).toBe("track_set_gain:2:6");
+  expect(nextGesture(first, gain(2, 3), 6, 10)?.key).toBe("param:2:5:gain_db:6");
+  expect(nextGesture(first, param(1, 2, "drive_db", 3), 6, 10)?.key).toBe("param:1:2:drive_db:6");
   expect(nextGesture(first, tempo(100), 6, 10)?.key).toBe("tempo:6");
   expect(nextGesture(first, { type: "undo" }, 6, 10)).toBeNull();
   // Undo のあとは、同じつまみでも新しいジェスチャー。
-  expect(nextGesture(null, gain(1, 6), 7, 20)?.key).toBe("track_set_gain:1:7");
+  expect(nextGesture(null, gain(1, 6), 7, 20)?.key).toBe("param:1:5:gain_db:7");
 });
 
 test("a key fits what the app accepts", () => {
-  const key = nextGesture(null, { type: "track_set_crush_rate", track: 64, hz: 1 }, 9_007_199_254_740_991, 0)?.key;
+  const key = nextGesture(null, param(64, 16, "crush_rate_hz", 1), 9_007_199_254_740_991, 0)?.key;
+  expect(key).toBe("param:64:16:crush_rate_hz:9007199254740991");
   expect(key?.length).toBeLessThanOrEqual(64);
 });
 

@@ -6,7 +6,8 @@
 //! # 入っているもの
 //!
 //! - **世代・テンポ・サンプルレート。** どれも、同じ時点の 1 組 (別々の文書のものが混ざらない)。
-//! - **トラックごとの設定を、計算に使う形にしたもの。** 歪みの倍率、フィルターの係数、音量の倍率など。
+//! - **トラックごとの音源と、エフェクトの並び ([`crate::chain`])。** エフェクトは、デバイスの ID・バイパス・設定値
+//!   (エンジンが向かう目標値) で、係数にはしていない: 係数は、エンジンが「いまの値」から作る (値は、目標値へなめらかに向かう)。
 //!   トラックの並びは `Project` と同じで、[`aoto_core::MAX_TRACKS`] まで。
 //! - **鳴らしているクリップ ([`ClipPlan`])。** 止まっているトラックにはない。ノートの位置は tick にして並べてあり、
 //!   索引がついている。ID を引くのも、浮動小数の拍を tick にするのも、作るときに済んでいる。
@@ -53,15 +54,17 @@
 use std::sync::Arc;
 
 use aoto_core::{
-    Beats, Bpm, Clip, ClipId, Distortion, FrameRange, Generation, Instrument, Note, Project,
-    Runtime, SampleFrame, SampleRate, TrackId, MAX_NOTES_PER_CLIP, MAX_TRACKS,
+    Beats, Bpm, Clip, ClipId, FrameRange, Generation, Instrument, Note, Project, Runtime,
+    SampleFrame, SampleRate, TrackId, MAX_NOTES_PER_CLIP, MAX_TRACKS,
 };
+
+use crate::chain::{DevicePlan, MAX_EFFECTS};
 
 use crate::timeline::{
     offset_in, whole_ticks_per_frame, Event, EventKind, Playback, SoundingNote, Timeline,
     EVENT_CAPACITY,
 };
-use crate::{db_to_gain, Svf, Tone};
+use crate::Tone;
 
 // ノートの添字を 16 bit で持つ (索引の大きさを、ノート 1 つにつき数十バイトに抑える)。
 const _: () = assert!(
@@ -143,11 +146,6 @@ mod table {
         /// 添字 `note` のノートの高さと強さ (位置は分からない。鳴らすと決まったノートの音を作るのに使う)。
         pub(super) fn tone(&self, note: usize) -> Option<(u8, u8)> {
             self.0.get(note).map(|entry| (entry.pitch, entry.velocity))
-        }
-
-        /// 中身が `entries` と同じか (制御側で、索引を使い回せるかを決めるのに使う)。
-        pub(super) fn holds(&self, entries: impl ExactSizeIterator<Item = Entry>) -> bool {
-            self.0.len() == entries.len() && self.0.iter().copied().eq(entries)
         }
     }
 }
@@ -376,20 +374,6 @@ impl ClipPlan {
     #[must_use]
     pub const fn fits(&self, frame_ticks: u64) -> bool {
         self.longest_short <= frame_ticks && frame_ticks < self.shortest_long
-    }
-
-    /// `clip` を鳴らすのに、この索引をそのまま使えるか: ループの長さと、どのノートの位置 (tick に丸めたもの)・
-    /// 高さ・強さも同じ。音を決めるのはこれだけなので、同じなら、同じ音になる。
-    fn is_plan_of(&self, clip: &Clip) -> bool {
-        let playback = Playback::looping(clip);
-        self.id == clip.id
-            && self.length == playback.loop_length().ticks()
-            && self.table.holds(
-                playback
-                    .notes()
-                    .iter()
-                    .map(|note| Entry::of(&playback, note)),
-            )
     }
 
     /// 鳴らすノートの数 (クリップの先頭から [`MAX_NOTES_PER_CLIP`] 個まで)。イベントの `note` は、この中の添字。
@@ -683,25 +667,13 @@ impl EventList {
     }
 }
 
-/// 歪みの設定 (かかっているときだけ)。
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub(crate) struct Drive {
-    pub(crate) distortion: Distortion,
-    pub(crate) gain: f64,
-}
-
-/// トラック 1 つの、計算に使う形にした設定と、鳴らしているクリップ。
+/// トラック 1 つの音源と、エフェクトの並び、鳴らしているクリップ。
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct TrackPlan {
     pub(crate) id: TrackId,
     pub(crate) instrument: Instrument,
-    pub(crate) drive: Option<Drive>,
-    /// ビットクラッシャーが、1 サンプルで進む位相 (0 でオフ)。
-    pub(crate) hold_per_sample: f64,
-    /// ビットクラッシャーの段の幅 (オフなら `None`)。
-    pub(crate) crush_step: Option<f64>,
-    pub(crate) svf: Option<Svf>,
-    pub(crate) gain: f64,
+    /// 音源のあとに並ぶエフェクト (チェーンの順。[`MAX_EFFECTS`] 個まで)。
+    pub(crate) effects: Vec<DevicePlan>,
     /// 鳴らしているクリップ。止まっていれば `None`。
     pub(crate) clip: Option<Arc<ClipPlan>>,
 }
@@ -758,16 +730,53 @@ impl RenderPlan {
     }
 }
 
-/// 計画を続けて作る。前の計画と同じクリップ (ノートと長さが同じで、索引がいまのテンポでも引ける) は、
-/// 索引を作り直さずに使い回す。だから、音量やフィルターを動かすたびに全ノートを並べ直すことはない。
+/// 1 つのクリップについて控えておく索引の数。テンポを行き来して短い・長いの分かれ方 ([`ClipPlan::fits`]) が
+/// 2 通りを行き来しても、作り直さずに済む数。
+const KEPT_INDEXES: usize = 2;
+
+/// 最後に作った計画で鳴らしていたクリップ 1 つの、索引の控え。
+#[derive(Debug)]
+struct Kept {
+    /// 索引を作ったときのノートの並びそのもの。握っているあいだ、この `Arc` の中身は変わらない
+    /// (書き換える側は `Arc::make_mut` で写しを作り、別の `Arc` になる)。だから、同じ `Arc` なら、同じノート。
+    /// 中身を比べないので、Undo の枝をまたいでも取り違えない (同じ中身に戻っても、別の `Arc` なら作り直すだけ)。
+    notes: Arc<Vec<Note>>,
+    /// ループの長さ (拍) のビット。
+    length_bits: u64,
+    /// 索引 (最後に使ったものが先頭。[`KEPT_INDEXES`] 個まで)。分かれ方が違うものを、1 つずつ。
+    indexes: Vec<Arc<ClipPlan>>,
+}
+
+impl Kept {
+    fn is_of(&self, clip: &Clip) -> bool {
+        Arc::ptr_eq(&self.notes, &clip.notes) && self.length_bits == clip.length_beats.to_bits()
+    }
+
+    /// `frame_ticks` の時計で引ける索引。控えになければ作り、先頭に置く。
+    fn index(&mut self, clip: &Clip, frame_ticks: u64) -> Arc<ClipPlan> {
+        let found = self.indexes.iter().position(|plan| plan.fits(frame_ticks));
+        let plan = match found {
+            Some(position) => self.indexes.remove(position),
+            None => Arc::new(ClipPlan::new(clip, frame_ticks)),
+        };
+        self.indexes.insert(0, Arc::clone(&plan));
+        self.indexes.truncate(KEPT_INDEXES);
+        plan
+    }
+}
+
+/// 計画を続けて作る。ノートを書き換えていないクリップは、索引を作り直さずに使い回す:
+/// 音量やフィルターを動かしても、ほかのクリップを編集しても、そのクリップのノートは 1 つも読まない。
+/// 書き換えたかどうかは、ノートの並びの `Arc` が同じかどうかで決める (中身は比べない)。
+/// テンポを動かして短い・長いの分かれ方が変わったときは、分かれ方ごとに [`KEPT_INDEXES`] 個まで控える。
 ///
 /// 制御側で使う (確保する)。使い回す索引は `Arc` で前の計画と分け合うが、音声スレッドは参照を増やしも減らしもしない
 /// (計画を借りて読むだけ)。
 #[derive(Debug)]
 pub struct Planner {
     rate: SampleRate,
-    /// 最後に作った計画のクリップ。
-    clips: Vec<Arc<ClipPlan>>,
+    /// 最後に作った計画で鳴らしていたクリップの、索引の控え。
+    kept: Vec<Kept>,
 }
 
 impl Planner {
@@ -776,7 +785,7 @@ impl Planner {
     pub fn new(sample_rate: u32) -> Self {
         Self {
             rate: SampleRate::clamped(sample_rate),
-            clips: Vec::new(),
+            kept: Vec::new(),
         }
     }
 
@@ -796,32 +805,30 @@ impl Planner {
     ) -> RenderPlan {
         let bpm = Bpm::clamped(project.tempo);
         let frame_ticks = whole_ticks_per_frame(self.rate, bpm);
-        let sample_rate = f64::from(self.rate.hz());
+        let mut kept = Vec::new();
         let tracks: Vec<TrackPlan> = project
             .tracks
             .iter()
             .take(MAX_TRACKS)
             .map(|track| TrackPlan {
                 id: track.id,
-                instrument: track.instrument,
-                drive: (track.drive_db > 0.0).then(|| Drive {
-                    distortion: track.distortion,
-                    gain: db_to_gain(track.drive_db),
+                instrument: track.instrument(),
+                effects: track
+                    .devices
+                    .iter()
+                    .skip(1)
+                    .take(MAX_EFFECTS)
+                    .map(DevicePlan::of)
+                    .collect(),
+                clip: runtime.playing_clip(track).map(|clip| {
+                    let mut entry = self.take(clip);
+                    let index = entry.index(clip, frame_ticks);
+                    kept.push(entry);
+                    index
                 }),
-                hold_per_sample: f64::from(track.crush_rate_hz) / sample_rate,
-                crush_step: (track.crush_bits > 0)
-                    .then(|| 2.0 / f64::from(1u32 << track.crush_bits)),
-                svf: Svf::new(track, sample_rate),
-                gain: db_to_gain(track.gain_db),
-                clip: runtime
-                    .playing_clip(track)
-                    .map(|clip| self.clip(clip, frame_ticks)),
             })
             .collect();
-        self.clips = tracks
-            .iter()
-            .filter_map(|track| track.clip.clone())
-            .collect();
+        self.kept = kept;
         RenderPlan {
             generation,
             rate: self.rate,
@@ -830,18 +837,15 @@ impl Planner {
         }
     }
 
-    /// `clip` の索引。前の計画に同じものがあれば、使い回す。
-    ///
-    /// 使い回せるかは中身で決める ([`ClipPlan::is_plan_of`]): 全ノートの位置を tick にして比べるので、変わっていない
-    /// クリップでもノートの数に比例する仕事がある (64 × 4096 ノートで 0.4 ms。`docs/perf-baseline.md` の
-    /// `plan_scattered_gain_edit`)。また、テンポを動かして短い・長いの分かれ方が変わると ([`ClipPlan::fits`] が偽)、
-    /// 中身が同じでも作り直す (同 `plan_tempo_alternating`、26 ms)。
-    /// 比べずに済ますには、`Clip` に編集の印 (Undo の枝をまたいでも重ならないもの) が要り、作り直さずに済ますには、
-    /// 分かれ方ごとの索引を持つか、索引を時計に依らない形にする必要がある。どちらも #25 で扱う。
-    fn clip(&self, clip: &Clip, frame_ticks: u64) -> Arc<ClipPlan> {
-        self.clips
-            .iter()
-            .find(|plan| plan.is_plan_of(clip) && plan.fits(frame_ticks))
-            .map_or_else(|| Arc::new(ClipPlan::new(clip, frame_ticks)), Arc::clone)
+    /// `clip` の索引の控えを取り出す。なければ、空の控えを作る。
+    fn take(&mut self, clip: &Clip) -> Kept {
+        match self.kept.iter().position(|kept| kept.is_of(clip)) {
+            Some(position) => self.kept.swap_remove(position),
+            None => Kept {
+                notes: Arc::clone(&clip.notes),
+                length_bits: clip.length_beats.to_bits(),
+                indexes: Vec::new(),
+            },
+        }
     }
 }

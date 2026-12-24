@@ -1,0 +1,386 @@
+//! デバイスチェーンを鳴らしている最中に編集したときの、エンジンの決まり。
+//!
+//! - デバイスの状態 (フィルターの中身、サンプルホールドの位置) は、デバイスの ID についていく。チェーンの中で動かしても消えない。
+//! - チェーンからいなくなったデバイスの状態は、残らない (同じ ID が Undo で戻ってきても、まっさらから始まる)。
+//! - バイパス中のデバイスは、音を素通しする。状態は、止めたときのまま残る。
+//! - なめらかに動かすパラメータ (`Smoothing::Ramp`) は、[`RAMP_SECONDS`] かけて新しい値に着く。着いたあとは、
+//!   最初からその値だったときと 1 ビットも違わない。
+//! - どれも、ブロックをどう切っても同じ音になる。
+//!
+//! 版 4 までのトラックと同じ並びのチェーンが、前のエンジンと同じビットの音を出すことは、`src/chain.rs` のテスト
+//! (前の加工の写しと比べる) と `aoto-harness/tests/legacy_audio.rs` (前の aoto が書き出した音と比べる) が確かめる。
+
+#![cfg(test)]
+
+use aoto_core::{Command, DeviceKind, Filter, Generation, ParamId, ParamValue, Session};
+use aoto_engine::chain::{ramp_frames, RAMP_SECONDS};
+use aoto_engine::plan::RenderPlan;
+use aoto_engine::Engine;
+use proptest::prelude::*;
+
+const RATE: u32 = 48_000;
+
+/// チェーンの中の番号 (新しいトラック): 音源 1、歪み 2、クラッシャー 3、フィルター 4、音量 5。
+const CRUSH: usize = 3;
+const FILTER: usize = 4;
+const GAIN: usize = 5;
+
+fn run(session: &mut Session, commands: &[Command]) {
+    for command in commands {
+        session
+            .dispatch(command)
+            .unwrap_or_else(|error| panic!("{command:?}: {error}"));
+    }
+}
+
+/// ノコギリ波の長いノートを鳴らし続けるトラック 1 つ。フィルターとサンプルホールドが効いている
+/// (どちらも、前のサンプルまでの状態を持つ)。
+fn playing() -> Session {
+    let mut session = Session::default();
+    let (track, scene, clip) = (1.into(), 1.into(), 1.into());
+    run(
+        &mut session,
+        &[
+            Command::TrackAdd {
+                name: "Voice".to_owned(),
+            },
+            Command::SceneAdd {
+                name: "A".to_owned(),
+            },
+            Command::ClipSet {
+                track,
+                scene,
+                name: "Clip".to_owned(),
+            },
+            Command::NoteAdd {
+                track,
+                scene: clip,
+                pitch: 45,
+                start: 0.0,
+                length: 3.5,
+                velocity: 110,
+            },
+            Command::NoteAdd {
+                track,
+                scene: clip,
+                pitch: 52,
+                start: 0.5,
+                length: 3.0,
+                velocity: 90,
+            },
+            Command::tune(1, ParamId::Filter, Filter::Lowpass),
+            Command::tune(1, ParamId::CutoffHz, 700.0),
+            Command::tune(1, ParamId::Resonance, 0.9),
+            Command::tune(1, ParamId::CrushRateHz, 5_000.0),
+            Command::ClipLaunch { track, scene: clip },
+        ],
+    );
+    session
+}
+
+fn edited(session: &Session, commands: &[Command]) -> Session {
+    let mut session = session.clone();
+    run(&mut session, commands);
+    session
+}
+
+fn set(device: usize, param: ParamId, value: impl Into<ParamValue>) -> Command {
+    Command::DeviceSetParam {
+        track: 1.into(),
+        device: device.into(),
+        param,
+        value: value.into(),
+    }
+}
+
+fn plan(session: &Session) -> RenderPlan {
+    RenderPlan::new(
+        Generation::FIRST,
+        session.project(),
+        session.runtime(),
+        RATE,
+    )
+}
+
+fn bits(samples: &[f32]) -> Vec<u32> {
+    samples.iter().map(|sample| sample.to_bits()).collect()
+}
+
+/// `steps` (状態と、その状態で鳴らすフレーム数) を、1 つのエンジンで順に鳴らす。段ごとの音を返す。
+fn render(steps: &[(&Session, usize)]) -> Vec<Vec<u32>> {
+    let mut engine = Engine::new(RATE);
+    steps
+        .iter()
+        .map(|(session, frames)| {
+            let mut out = vec![0.0f32; frames * 2];
+            engine.render(&plan(session), &mut out);
+            assert!(out.iter().any(|sample| *sample != 0.0), "無音です");
+            bits(&out)
+        })
+        .collect()
+}
+
+/// デバイスを、同じ設定の新しいデバイス (別の ID) に取り替える。
+fn replaced(session: &Session, device: usize) -> Session {
+    let now = session.project().tracks[0].devices[device - 1];
+    let mut commands = vec![
+        Command::DeviceRemove {
+            track: 1.into(),
+            device: device.into(),
+        },
+        Command::DeviceInsert {
+            track: 1.into(),
+            position: device,
+            kind: now.kind(),
+        },
+    ];
+    for param in now.kind().params() {
+        let value = now.settings.get(*param).expect("its own parameter");
+        commands.push(set(device, *param, value));
+    }
+    let after = edited(session, &commands);
+    let fresh = after.project().tracks[0].devices[device - 1];
+    assert_eq!(fresh.settings, now.settings);
+    assert_ne!(fresh.id, now.id);
+    after
+}
+
+const FIRST: usize = 3_000;
+const SECOND: usize = 2_500;
+
+#[test]
+fn moving_a_device_does_not_reset_any_state() {
+    let before = playing();
+    // 音量 (0 dB: どこにあっても音を変えない) を、歪みの前へ動かす。フィルターとクラッシャーは、番号が 1 つずつ後ろにずれる。
+    let moved = edited(
+        &before,
+        &[Command::DeviceMove {
+            track: 1.into(),
+            device: GAIN.into(),
+            position: 2,
+        }],
+    );
+    let ids = |session: &Session| -> Vec<_> {
+        let devices = &session.project().tracks[0].devices;
+        devices
+            .iter()
+            .map(|device| (device.id, device.kind()))
+            .collect()
+    };
+    assert_ne!(ids(&before), ids(&moved), "並びは変わっている");
+    assert_eq!(ids(&moved)[1].1, DeviceKind::Gain);
+
+    let untouched = render(&[(&before, FIRST), (&before, SECOND)]);
+    let across_the_move = render(&[(&before, FIRST), (&moved, SECOND)]);
+    assert_eq!(
+        across_the_move, untouched,
+        "デバイスを動かしたら、音が変わりました。状態を、チェーンの中の位置ではなくデバイスの ID で持ってください"
+    );
+
+    // 前提: 状態を持つデバイスが新しいもの (別の ID) に替わったなら、音は変わる (上の一致が、状態を見ていることになる)。
+    for device in [FILTER, CRUSH] {
+        let fresh = render(&[(&before, FIRST), (&replaced(&before, device), SECOND)]);
+        assert_eq!(fresh[0], untouched[0]);
+        assert_ne!(
+            fresh[1], untouched[1],
+            "デバイス {device} を取り替えても同じ音"
+        );
+    }
+}
+
+#[test]
+fn a_device_that_left_the_chain_leaves_no_state_behind() {
+    let with = playing();
+    for device in [FILTER, CRUSH] {
+        let removed = edited(
+            &with,
+            &[Command::DeviceRemove {
+                track: 1.into(),
+                device: device.into(),
+            }],
+        );
+        // Undo で、同じ ID のデバイスが同じ場所に戻る。
+        let back = edited(&removed, &[Command::Undo]);
+        assert_eq!(back.project(), with.project());
+        // 比べる相手: 戻ってきたのが、同じ設定の新しいデバイス (エンジンが見たことのない ID)。
+        let fresh = replaced(&with, device);
+
+        let returned = render(&[(&with, FIRST), (&removed, SECOND), (&back, SECOND)]);
+        let never_seen = render(&[(&with, FIRST), (&removed, SECOND), (&fresh, SECOND)]);
+        assert_eq!(
+            returned, never_seen,
+            "抜いたデバイス {device} の状態が、エンジンに残っています。チェーンからいなくなったデバイスの置き場は空けてください"
+        );
+        // 前提: 抜かずに鳴らし続けた音とは違う (状態が残っていれば、こちらと同じになる)。
+        let kept = render(&[(&with, FIRST), (&with, SECOND), (&with, SECOND)]);
+        assert_ne!(returned[2], kept[2]);
+    }
+}
+
+#[test]
+fn a_bypassed_device_passes_sound_through_and_keeps_its_state() {
+    let with = playing();
+    let bypass = |device: usize, bypassed: bool| Command::DeviceSetBypass {
+        track: 1.into(),
+        device: device.into(),
+        bypassed,
+    };
+    // エフェクトをすべてバイパスした音は、エフェクトをすべて抜いた音と同じ。
+    let all_bypassed = edited(&with, &[2, 3, 4, 5].map(|device| bypass(device, true)));
+    let remove_second = || Command::DeviceRemove {
+        track: 1.into(),
+        device: 2.into(),
+    };
+    let none = edited(&with, &[(); 4].map(|()| remove_second()));
+    assert_eq!(none.project().tracks[0].devices.len(), 1);
+    assert_eq!(
+        render(&[(&all_bypassed, FIRST), (&all_bypassed, SECOND)]),
+        render(&[(&none, FIRST), (&none, SECOND)])
+    );
+    assert_ne!(
+        render(&[(&all_bypassed, FIRST)]),
+        render(&[(&with, FIRST)]),
+        "前提: エフェクトは音を変えている"
+    );
+
+    // バイパスしているあいだ、状態は止めたときのまま残る: 戻したときの音は、新しいデバイスに取り替えたときとは違う。
+    for device in [FILTER, CRUSH] {
+        let off = edited(&with, &[bypass(device, true)]);
+        let on_again = edited(&off, &[bypass(device, false)]);
+        assert_eq!(on_again.project(), with.project());
+        let resumed = render(&[(&with, FIRST), (&off, SECOND), (&on_again, SECOND)]);
+        let fresh = replaced(&with, device);
+        let restarted = render(&[(&with, FIRST), (&off, SECOND), (&fresh, SECOND)]);
+        assert_eq!(resumed[1], restarted[1]);
+        assert_ne!(resumed[2], restarted[2], "デバイス {device}");
+    }
+}
+
+#[test]
+fn a_ramped_parameter_arrives_after_the_ramp_and_then_matches_a_chain_that_always_had_the_value() {
+    let ramp = usize::try_from(ramp_frames(RATE)).expect("frames");
+    assert_eq!(ramp as f64, RAMP_SECONDS * f64::from(RATE));
+    let loud = playing();
+    let quiet = edited(&loud, &[set(GAIN, ParamId::GainDb, -18.0)]);
+    // ブロックの切れ目が、向かっている途中に来るようにする。
+    let pieces = [ramp / 3, ramp - ramp / 3, 1_000];
+    let switched = render(&[
+        (&loud, FIRST),
+        (&quiet, pieces[0]),
+        (&quiet, pieces[1]),
+        (&quiet, pieces[2]),
+    ]);
+    let always = render(&[
+        (&quiet, FIRST),
+        (&quiet, pieces[0]),
+        (&quiet, pieces[1]),
+        (&quiet, pieces[2]),
+    ]);
+    // 着いたあとは、最初からその音量だったときと同じビット (音量は最後のデバイスで、状態を持たない)。
+    assert_eq!(switched[3], always[3]);
+    // 向かっている途中は、まだ着いていない: 最初のフレームは、ほぼ前の音量のまま。
+    assert_ne!(switched[1], always[1]);
+    assert_ne!(switched[2], always[2]);
+    let first = |block: &[u32]| f32::from_bits(block[0]);
+    let unswitched = render(&[(&loud, FIRST), (&loud, pieces[0])]);
+    let (now, before, target) = (
+        first(&switched[1]),
+        first(&unswitched[1]),
+        first(&always[1]),
+    );
+    assert!(before.abs() > 1e-3, "比べるフレームが、ほぼ無音です");
+    assert!(
+        (now - before).abs() < (now - target).abs() / 20.0,
+        "取り替えた最初のフレームで、音量が飛んでいます: {before} -> {now} (目標 {target})"
+    );
+
+    // 段で動かすパラメータ (歪みの量) は、取り替えた最初のフレームから新しい値
+    // (うしろのサンプルホールドが次のサンプルを取り込むまでの 10 フレームほどは、前の音が出ている)。
+    let driven = edited(&loud, &[Command::tune(1, ParamId::DriveDb, 24.0)]);
+    let stepped = render(&[(&loud, FIRST), (&driven, pieces[0])]);
+    assert_ne!(stepped[1][..24], unswitched[1][..24]);
+}
+
+/// チェーンの編集。失敗するもの (ない番号など) も混ざる。
+fn chain_edit() -> impl Strategy<Value = Command> {
+    let device = 2usize..8;
+    let (track, kinds) = (1usize, DeviceKind::ALL.to_vec());
+    prop_oneof![
+        (-40i8..12).prop_map(|db| Command::tune(1, ParamId::GainDb, f32::from(db))),
+        (100u16..9_000).prop_map(|hz| Command::tune(1, ParamId::CutoffHz, f32::from(hz))),
+        (0u8..=10).prop_map(|tenths| Command::tune(
+            1,
+            ParamId::Resonance,
+            f32::from(tenths) / 10.0
+        )),
+        (0u8..40).prop_map(|db| Command::tune(1, ParamId::DriveDb, f32::from(db))),
+        (0u8..=16).prop_map(|bits| Command::tune(1, ParamId::CrushBits, bits)),
+        (device.clone(), 20u16..15_000).prop_map(|(device, hz)| set(
+            device,
+            ParamId::CutoffHz,
+            f32::from(hz)
+        )),
+        (device.clone(), -30i8..6).prop_map(|(device, db)| set(
+            device,
+            ParamId::GainDb,
+            f32::from(db)
+        )),
+        (device.clone(), prop::sample::select(kinds)).prop_map(move |(position, kind)| {
+            Command::DeviceInsert {
+                track: track.into(),
+                position,
+                kind,
+            }
+        }),
+        device
+            .clone()
+            .prop_map(move |device| Command::DeviceRemove {
+                track: track.into(),
+                device: device.into(),
+            }),
+        (device.clone(), device.clone()).prop_map(move |(device, position)| Command::DeviceMove {
+            track: track.into(),
+            device: device.into(),
+            position,
+        }),
+        (device, any::<bool>()).prop_map(move |(device, bypassed)| Command::DeviceSetBypass {
+            track: track.into(),
+            device: device.into(),
+            bypassed,
+        }),
+        Just(Command::Undo),
+        Just(Command::Redo),
+    ]
+}
+
+proptest! {
+    /// チェーンを編集しながら鳴らした音は、ブロックをどう切っても同じ
+    /// (パラメータが向かっている途中に切れ目が来ても、デバイスが出入りしても)。
+    #[test]
+    fn edits_of_the_chain_sound_the_same_however_the_blocks_are_cut(
+        steps in prop::collection::vec((chain_edit(), 1usize..900), 1..24),
+        cuts in prop::collection::vec(1usize..300, 1..8),
+    ) {
+        let mut session = playing();
+        let mut whole = Engine::new(RATE);
+        let mut pieces = Engine::new(RATE);
+        for (command, frames) in steps {
+            let _ = session.dispatch(&command);
+            let plan = plan(&session);
+            let mut expected = vec![0.0f32; frames * 2];
+            whole.render(&plan, &mut expected);
+
+            let mut actual = Vec::with_capacity(expected.len());
+            let mut cut = cuts.iter().cycle();
+            while actual.len() < expected.len() {
+                let left = (expected.len() - actual.len()) / 2;
+                let size = left.min(*cut.next().expect("cycle"));
+                let mut block = vec![0.0f32; size * 2];
+                pieces.render(&plan, &mut block);
+                actual.extend(block);
+            }
+            prop_assert_eq!(bits(&actual), bits(&expected), "{:?} のあと", command);
+            prop_assert!(actual.iter().all(|sample| sample.is_finite()));
+        }
+    }
+}

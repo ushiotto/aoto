@@ -13,8 +13,8 @@
 
 use aoto_core::strategies::any_command;
 use aoto_core::{
-    Beats, Bpm, Clip, Command, Filter, FrameRange, Generation, Instrument, SampleFrame, SampleRate,
-    Session, MAX_NOTES_PER_CLIP,
+    Beats, Bpm, Clip, Command, Filter, FrameRange, Generation, Instrument, ParamId, SampleFrame,
+    SampleRate, Session, MAX_NOTES_PER_CLIP,
 };
 use aoto_engine::exchange::{exchange, Capacity};
 use aoto_engine::plan::{ClipPlan, EventList, Planner, RenderPlan};
@@ -44,10 +44,7 @@ fn session(length: f64, notes: &[(f64, f64)], tempo: f64, instrument: Instrument
             scene: 1.into(),
             beats: length,
         },
-        Command::TrackSetInstrument {
-            track: 1.into(),
-            instrument,
-        },
+        Command::tune(1, ParamId::Instrument, instrument),
         Command::TempoSet { bpm: tempo },
     ];
     for (index, (start, length)) in notes.iter().enumerate() {
@@ -327,10 +324,10 @@ proptest! {
         // 計画を取り替えたときに状態を捨てていれば、音が変わる。
         for track in 1..=session.project().tracks.len() {
             for command in [
-                Command::TrackSetFilter { track: track.into(), filter: Filter::Lowpass },
-                Command::TrackSetCutoff { track: track.into(), hz: 900.0 },
-                Command::TrackSetResonance { track: track.into(), amount: 0.8 },
-                Command::TrackSetCrushRate { track: track.into(), hz: 7_000.0 },
+                Command::tune(track, ParamId::Filter, Filter::Lowpass),
+                Command::tune(track, ParamId::CutoffHz, 900.0),
+                Command::tune(track, ParamId::Resonance, 0.8),
+                Command::tune(track, ParamId::CrushRateHz, 7_000.0),
             ] {
                 session.dispatch(&command).expect("shape");
             }
@@ -376,7 +373,7 @@ proptest! {
         changed.dispatch(&Command::TempoSet { bpm: 141.0 }).expect("tempo");
         for track in 1..=changed.project().tracks.len() {
             changed
-                .dispatch(&Command::TrackSetGain { track: track.into(), db: -9.0 })
+                .dispatch(&Command::tune(track, ParamId::GainDb, -9.0))
                 .expect("gain");
         }
         let sessions = [&playing, &changed, &silent];
@@ -420,10 +417,7 @@ fn the_plans_the_switch_test_alternates_between_sound_different() {
         .expect("launch");
     let mut changed = playing.clone();
     changed
-        .dispatch(&Command::TrackSetGain {
-            track: 1.into(),
-            db: -9.0,
-        })
+        .dispatch(&Command::tune(1, ParamId::GainDb, -9.0))
         .expect("gain");
     let first_block = |session: &Session| {
         let plan = RenderPlan::new(
@@ -632,10 +626,7 @@ fn the_planner_reuses_the_index_of_an_unchanged_clip() {
         |session: &Session| planner.plan(Generation::FIRST, session.project(), session.runtime());
     let first = plan(&session);
     session
-        .dispatch(&Command::TrackSetGain {
-            track: 1.into(),
-            db: -6.0,
-        })
+        .dispatch(&Command::tune(1, ParamId::GainDb, -6.0))
         .expect("gain");
     let quieter = plan(&session);
     assert!(same_index(&first, &quieter));

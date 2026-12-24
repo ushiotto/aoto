@@ -6,10 +6,9 @@
 use std::path::{Path, PathBuf};
 
 use aoto_core::{
-    Clip, Command, Distortion, Filter, Generation, Instrument, Note, Project, Scene, Session,
-    Track, MAX_BPM, MAX_CLIP_BEATS, MAX_CRUSH_BITS, MAX_CRUSH_RATE_HZ, MAX_CUTOFF_HZ, MAX_DRIVE_DB,
-    MAX_GAIN_DB, MAX_NOTES_PER_CLIP, MAX_TRACKS, MIN_BPM, MIN_CRUSH_RATE_HZ, MIN_CUTOFF_HZ,
-    MIN_GAIN_DB,
+    Clip, Command, DeviceSettings, Distortion, Filter, Generation, Instrument, Note, ParamId,
+    ParamValue, Project, Range, Scene, Session, Track, MAX_BPM, MAX_CLIP_BEATS, MAX_NOTES_PER_CLIP,
+    MAX_TRACKS, MIN_BPM,
 };
 use aoto_engine::Engine;
 use aoto_file::MAX_FILE_BYTES;
@@ -56,6 +55,9 @@ fn numbered(project: &Project) -> Project {
     }
     for track in json["tracks"].as_array_mut().expect("tracks") {
         fresh(track);
+        for device in track["devices"].as_array_mut().expect("devices") {
+            fresh(device);
+        }
         for clip in track["clips"].as_array_mut().expect("clips") {
             if clip.is_null() {
                 continue;
@@ -88,19 +90,10 @@ fn valid_file() -> Value {
     let mut session = Session::demo();
     for command in [
         Command::SceneLaunch { scene: 3.into() },
-        Command::TrackSetDrive {
-            track: 6.into(),
-            db: 6.0,
-        },
-        Command::TrackSetCrushBits {
-            track: 2.into(),
-            bits: 8,
-        },
+        Command::tune(6, ParamId::DriveDb, 6.0),
+        Command::tune(2, ParamId::CrushBits, 8),
         Command::TempoSet { bpm: 140.0 },
-        Command::TrackSetGain {
-            track: 1.into(),
-            db: 3.0,
-        },
+        Command::tune(1, ParamId::GainDb, 3.0),
         Command::Undo,
     ] {
         session.dispatch(&command).expect("command");
@@ -152,8 +145,10 @@ fn files_from_before_sound_shaping_still_load() {
         "undo":[{"tempo":120.0,"scenes":[],"tracks":[]}],"redo":[]}"#;
     let session = open_text("old", old).expect("old file");
     let track = &session.project().tracks[0];
-    assert_eq!(track.instrument, Instrument::Saw);
-    assert_eq!(track.cutoff_hz, 1000.0);
+    assert_eq!(track.instrument(), Instrument::Saw);
+    assert_eq!(track.number(ParamId::CutoffHz), Some(1000.0));
+    assert_eq!(track.number(ParamId::GainDb), Some(-3.0));
+    assert_eq!(track.number(ParamId::DriveDb), Some(12.0));
     assert_eq!(session.runtime().playing(), [], "opening stops playback");
     assert!(session.runtime().playing_clip(track).is_none());
 }
@@ -186,8 +181,12 @@ fn a_track_without_a_slot_for_every_scene_is_refused() {
 fn crush_bits_beyond_the_command_limit_are_refused() {
     assert_refused(
         "crush-bits-32",
-        &with("/project/tracks/0/crush_bits", json!(32)),
-        &["current project: track 1:", "crush bits", "(found 32)"],
+        &with("/project/tracks/0/devices/2/crush_bits", json!(32)),
+        &[
+            "current project: track 1 / device 3:",
+            "crush_bits must be 0 (off) or a whole number between 1 and 16 bits",
+            "found 32",
+        ],
     );
 }
 
@@ -205,29 +204,45 @@ const BROKEN: &[(&str, &str, &str)] = &[
         "1000",
         "current project: invalid value: tempo must be",
     ),
-    ("T/gain_db", "-71", "track 2: invalid value: gain must be"),
-    ("T/drive_db", "-1", "track 2: invalid value: drive must be"),
-    ("T/drive_db", "49", "track 2: invalid value: drive must be"),
     (
-        "T/crush_bits",
+        "T/devices/4/gain_db",
+        "-71",
+        "track 2 / device 5: gain_db must be between -70 and 24 dB, found -71",
+    ),
+    (
+        "T/devices/1/drive_db",
+        "-1",
+        "track 2 / device 2: drive_db must be between 0 and 48 dB, found",
+    ),
+    (
+        "T/devices/1/drive_db",
+        "49",
+        "track 2 / device 2: drive_db must be between 0 and 48 dB, found",
+    ),
+    (
+        "T/devices/2/crush_bits",
         "17",
-        "track 2: invalid value: crush bits must be",
+        "track 2 / device 3: crush_bits must be",
     ),
     (
-        "T/crush_rate_hz",
+        "T/devices/2/crush_rate_hz",
         "10",
-        "track 2: invalid value: crush rate must be",
+        "track 2 / device 3: crush_rate_hz must be 0 (off) or between 50 and 48000 Hz, found 10",
     ),
-    ("T/cutoff_hz", "0", "track 2: invalid value: cutoff must be"),
     (
-        "T/resonance",
+        "T/devices/3/cutoff_hz",
+        "0",
+        "track 2 / device 4: cutoff_hz must be between 20 and 20000 Hz, found 0",
+    ),
+    (
+        "T/devices/3/resonance",
         "1.5",
-        "track 2: invalid value: resonance must be",
+        "track 2 / device 4: resonance must be between 0 and 1",
     ),
     (
-        "T/resonance",
+        "T/devices/3/resonance",
         "-0.1",
-        "track 2: invalid value: resonance must be",
+        "track 2 / device 4: resonance must be between 0 and 1",
     ),
     (
         "T/clips",
@@ -294,9 +309,9 @@ const BROKEN: &[(&str, &str, &str)] = &[
     ),
     // 履歴の中の変更も、適用した結果を同じように検査する (取り消した結果も、やり直した結果も)。
     (
-        "/history/undo/1/changes/0/before/crush_bits",
+        "/history/undo/1/changes/0/before",
         "32",
-        "undo history entry 2: invalid value: crush",
+        "undo history entry 2: invalid parameter: crush_bits must be",
     ),
     (
         "/history/undo/2/changes/0/before",
@@ -304,9 +319,9 @@ const BROKEN: &[(&str, &str, &str)] = &[
         "undo history entry 3: invalid value: tempo must be",
     ),
     (
-        "/history/redo/0/changes/0/after/gain_db",
+        "/history/redo/0/changes/0/after",
         "99",
-        "redo history entry 1: invalid value: gain must be",
+        "redo history entry 1: invalid parameter: gain_db must be",
     ),
     // 変更の前提が、その時点の状態と合わない。
     (
@@ -353,11 +368,11 @@ const BROKEN: &[(&str, &str, &str)] = &[
     ),
     ("/history/gesture", "7", "not an aoto project"),
     // f32 に入りきらない数は、JSON の読み取りで断られるか、無限大になって検査で断られる。
-    ("T/gain_db", "1e39", ""),
-    ("T/crush_rate_hz", "1e39", ""),
-    ("T/cutoff_hz", "1e39", ""),
+    ("T/devices/4/gain_db", "1e39", ""),
+    ("T/devices/2/crush_rate_hz", "1e39", ""),
+    ("T/devices/3/cutoff_hz", "1e39", ""),
     // 型が合わないものは JSON の読み取りで断られる。
-    ("T/crush_bits", "256", "not an aoto project"),
+    ("T/devices/2/crush_bits", "256", "not an aoto project"),
     ("/history/undo", "null", "not an aoto project"),
     ("/history", "null", "not an aoto project"),
 ];
@@ -436,6 +451,12 @@ fn ids_that_commands_could_not_have_produced_are_refused() {
             "/project/tracks/1/id",
             json!(7),
             &["current project: track 2: id 7 is used more than once"][..],
+        ),
+        (
+            "dup-device",
+            "/project/tracks/0/devices/1/id",
+            json!(7),
+            &["current project: track 1 / device 2: id 7 is used more than once"],
         ),
         (
             "dup-kinds",
@@ -541,8 +562,9 @@ fn append_entry(file: &mut Value, changes: Value) {
 // 履歴が変更の並びになっても同じ: 変更を古い順に適用しながら、ID の指すものを追う。
 #[test]
 fn a_history_in_which_an_id_changes_what_it_names_is_refused() {
-    // シーン 1、トラック A 2 (クリップ 4、ノート 5)、トラック B 3 (クリップ 6、ノート 7)。A を消して C 8 を足す。
-    // 履歴の段 (1 始まり): 1 シーン、2 A、3 B、4 クリップ a、5 ノート 5、6 クリップ b、7 ノート 7、8 A を消す、9 C。
+    // シーン 1、トラック A 2 (デバイス 3-7)、トラック B 8 (デバイス 9-13)、A のクリップ 14 (ノート 15)、B のクリップ 16 (ノート 17)。
+    // A を消して C 18 (デバイス 19-23) を足す。
+    // 履歴の段 (1 始まり): 1 シーン、2 A、3 B、4 クリップ a、5 ノート 15、6 クリップ b、7 ノート 17、8 A を消す、9 C。
     let commands = [
         json!({"type": "scene_add", "name": "S"}),
         json!({"type": "track_add", "name": "A"}),
@@ -558,8 +580,8 @@ fn a_history_in_which_an_id_changes_what_it_names_is_refused() {
     ];
     let valid = file_of(&commands);
     open_text("history-valid", &valid.to_string()).expect("the untouched file loads");
-    assert_eq!(valid["payload"]["project"]["tracks"][1]["id"], 8);
-    assert_eq!(valid["payload"]["next_id"], 9);
+    assert_eq!(valid["payload"]["project"]["tracks"][1]["id"], 18);
+    assert_eq!(valid["payload"]["next_id"], 24);
     let edited = |edits: &[(&str, Value)]| {
         let mut file = valid.clone();
         for (pointer, value) in edits {
@@ -584,10 +606,10 @@ fn a_history_in_which_an_id_changes_what_it_names_is_refused() {
     assert_refused(
         "history-twice",
         &edited(&[
-            ("/project/tracks/0/clips/0/notes/0/id", json!(5)),
-            ("/history/undo/6/changes/0/value/id", json!(5)),
+            ("/project/tracks/0/clips/0/notes/0/id", json!(15)),
+            ("/history/undo/6/changes/0/value/id", json!(15)),
         ]),
-        &["undo history entry 7:", "id 5 is used more than once"],
+        &["undo history entry 7:", "id 15 is used more than once"],
     );
     // まだ配っていない ID が、履歴の中にだけある (A が、消える前は 99 だった)。
     assert_refused(
@@ -598,15 +620,15 @@ fn a_history_in_which_an_id_changes_what_it_names_is_refused() {
         ]),
         &[
             "undo history entry 2:",
-            "it uses id 99, but the next id to hand out is 9",
+            "it uses id 99, but the next id to hand out is 24",
         ],
     );
-    // Redo の先でだけ、消えたクリップの ID 4 が戻ってくる。
+    // Redo の先でだけ、消えたクリップの ID 14 が戻ってくる。
     let mut back = valid.clone();
     let redo = back["payload"]["history"]["redo"]
         .as_array_mut()
         .expect("redo");
-    let clip = json!({"id": 4, "name": "again", "length_beats": 4.0, "notes": []});
+    let clip = json!({"id": 14, "name": "again", "length_beats": 4.0, "notes": []});
     redo[0]["changes"] = json!([
         {"type": "slot", "track": 2, "scene": 1, "before": null, "after": clip},
     ]);
@@ -615,7 +637,7 @@ fn a_history_in_which_an_id_changes_what_it_names_is_refused() {
         &back,
         &[
             "redo history entry 1:",
-            "id 4 was removed earlier in the history",
+            "id 14 was removed earlier in the history",
         ],
     );
     // 履歴の中のものに ID がない。
@@ -628,15 +650,15 @@ fn a_history_in_which_an_id_changes_what_it_names_is_refused() {
         &["not an aoto project", "missing field `id`"],
     );
 
-    // 1 つの段の中で、クリップとそのノートが ID を取り替える (ID 7 がノートからクリップになる)。
+    // 1 つの段の中で、クリップとそのノートが ID を取り替える (ID 17 がノートからクリップになる)。
     let b_clip = valid["payload"]["project"]["tracks"][0]["clips"][0].clone();
     assert_eq!(
         (&b_clip["id"], &b_clip["notes"][0]["id"]),
-        (&json!(6), &json!(7))
+        (&json!(16), &json!(17))
     );
     let mut swapped_clip = b_clip.clone();
-    swapped_clip["id"] = json!(7);
-    swapped_clip["notes"][0]["id"] = json!(6);
+    swapped_clip["id"] = json!(17);
+    swapped_clip["notes"][0]["id"] = json!(16);
     let mut swapped = edited(&[("/project/tracks/0/clips/0", swapped_clip.clone())]);
     append_entry(
         &mut swapped,
@@ -647,7 +669,7 @@ fn a_history_in_which_an_id_changes_what_it_names_is_refused() {
         &swapped,
         &[
             "undo history entry 10:",
-            "id 7 was a note earlier in the history",
+            "id 17 was a note earlier in the history",
             "here it is a clip",
         ],
     );
@@ -664,13 +686,13 @@ fn a_history_in_which_an_id_changes_what_it_names_is_refused() {
     let clip = session.project().tracks[0].clips[0].as_ref().expect("clip");
     assert_eq!(clip.name, "b");
 
-    // ノートが、別のクリップへ移る (ID 7 は B のクリップのノートだった)。
-    let c_clip = json!({"id": 9, "name": "c", "length_beats": 4.0, "notes": []});
+    // ノートが、別のクリップへ移る (ID 17 は B のクリップのノートだった)。
+    let c_clip = json!({"id": 24, "name": "c", "length_beats": 4.0, "notes": []});
     let note = b_clip["notes"][0].clone();
     let mut moved = valid.clone();
     moved["payload"]["project"]["tracks"][0]["clips"][0]["notes"] = json!([]);
-    // C (トラック 2) に新しいクリップ (ID 9) を置いて、そこへ移す。次に配る ID も進めておく。
-    moved["payload"]["next_id"] = json!(10);
+    // C (トラック 2) に新しいクリップ (ID 24) を置いて、そこへ移す。次に配る ID も進めておく。
+    moved["payload"]["next_id"] = json!(25);
     let new_clip = c_clip;
     let mut filled = new_clip.clone();
     filled["notes"] = json!([note]);
@@ -688,8 +710,8 @@ fn a_history_in_which_an_id_changes_what_it_names_is_refused() {
         &moved,
         &[
             "undo history entry 10:",
-            "id 7 belonged to id 6 earlier in the history",
-            "here it belongs to id 9",
+            "id 17 belonged to id 16 earlier in the history",
+            "here it belongs to id 24",
         ],
     );
 }
@@ -782,7 +804,7 @@ fn a_file_over_the_size_limit_is_refused_before_it_is_read() {
 fn numbers_survive_a_save_and_load_exactly() {
     let mut clip = Clip::empty(id(), "tiny");
     clip.length_beats = f64::MIN_POSITIVE;
-    clip.notes.push(Note {
+    std::sync::Arc::make_mut(&mut clip.notes).push(Note {
         id: id(),
         pitch: 0,
         start: 1.053_257_813_750_945e-308,
@@ -796,7 +818,7 @@ fn numbers_survive_a_save_and_load_exactly() {
     });
     project.tracks.push(Track {
         clips: vec![Some(clip)],
-        ..Track::new(id(), "T", 0)
+        ..Track::new(id(), "T", 0, [id(); 5])
     });
     let project = numbered(&project);
     let path = temp("exact");
@@ -973,50 +995,50 @@ fn valid_clip() -> impl Strategy<Value = Clip> {
                 id: id(),
                 name: "clip".to_owned(),
                 length_beats,
-                notes,
+                notes: notes.into(),
             })
         },
     )
 }
 
+/// `param` の、表の範囲の中の値 (端と、オフの値を多めに)。
+fn valid_value(param: ParamId) -> BoxedStrategy<ParamValue> {
+    match param.descriptor().range {
+        Range::Number {
+            min,
+            max,
+            off,
+            integer,
+        } => {
+            let inside = if integer {
+                (min..=max).prop_map(f32::round).boxed()
+            } else {
+                edges_f32(min, max).boxed()
+            };
+            let off = off.unwrap_or(min);
+            prop_oneof![Just(off), Just(min), Just(max), inside]
+                .prop_map(ParamValue::Number)
+                .boxed()
+        }
+        Range::Choice { choices } => prop::sample::select(choices).boxed(),
+    }
+}
+
 fn valid_track(scenes: usize) -> impl Strategy<Value = Track> {
+    let values: Vec<_> = ParamId::all()
+        .map(|param| valid_value(param).prop_map(move |value| (param, value)))
+        .collect();
     (
-        (
-            edges_f32(MIN_GAIN_DB, MAX_GAIN_DB),
-            edges_f32(0.0, MAX_DRIVE_DB),
-            prop::sample::select(vec![Instrument::Saw, Instrument::Kick, Instrument::Hat]),
-            prop::sample::select(vec![Distortion::Fold, Distortion::Clip]),
-            0..=MAX_CRUSH_BITS,
-            prop_oneof![
-                Just(0.0f32),
-                edges_f32(MIN_CRUSH_RATE_HZ, MAX_CRUSH_RATE_HZ)
-            ],
-        ),
-        (
-            prop::sample::select(vec![
-                Filter::Off,
-                Filter::Lowpass,
-                Filter::Highpass,
-                Filter::Bandpass,
-            ]),
-            edges_f32(MIN_CUTOFF_HZ, MAX_CUTOFF_HZ),
-            edges_f32(0.0, 1.0),
-        ),
+        values,
         prop::collection::vec(prop::option::weighted(0.7, valid_clip()), scenes),
     )
-        .prop_map(|(source, filter, clips)| Track {
-            id: id(),
-            name: "track".to_owned(),
-            gain_db: source.0,
-            drive_db: source.1,
-            instrument: source.2,
-            distortion: source.3,
-            crush_bits: source.4,
-            crush_rate_hz: source.5,
-            filter: filter.0,
-            cutoff_hz: filter.1,
-            resonance: filter.2,
-            clips,
+        .prop_map(|(values, clips)| {
+            let mut track = Track::new(id(), "track", 0, [id(); 5]);
+            for (param, value) in values {
+                track.tune(param, value).expect("a value in range");
+            }
+            track.clips = clips;
+            track
         })
 }
 
@@ -1118,18 +1140,29 @@ fn a_project_at_the_track_limit_renders_finite_audio() {
                 velocity: 127,
             };
             32
-        ],
+        ]
+        .into(),
         ..Clip::empty(id(), "loud")
     };
-    let track = Track {
-        gain_db: MAX_GAIN_DB,
-        drive_db: MAX_DRIVE_DB,
-        distortion: Distortion::Clip,
-        filter: Filter::Bandpass,
-        resonance: 1.0,
-        clips: vec![Some(clip)],
-        ..Track::new(id(), "T", 0)
+    let mut track = Track::new(id(), "T", 0, [id(); 5]);
+    let top = |param: ParamId| match param.descriptor().range {
+        Range::Number { max, .. } => ParamValue::Number(max),
+        Range::Choice { .. } => param.descriptor().default,
     };
+    for param in [ParamId::GainDb, ParamId::DriveDb, ParamId::Resonance] {
+        track.tune(param, top(param)).expect("the top of the range");
+    }
+    track
+        .tune(ParamId::Distortion, Distortion::Clip)
+        .expect("clip");
+    track
+        .tune(ParamId::Filter, Filter::Bandpass)
+        .expect("bandpass");
+    track.clips = vec![Some(clip)];
+    assert!(matches!(
+        track.devices[4].settings,
+        DeviceSettings::Gain { gain_db } if gain_db == 24.0
+    ));
     let project = Project {
         tempo: MAX_BPM,
         scenes: vec![Scene {

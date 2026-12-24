@@ -7,8 +7,8 @@
 
 use aoto_core::strategies::{any_command, batch, edit, gesture};
 use aoto_core::{
-    ClipRef, Command, CommandClass, CommandError, NoteRef, Project, Runtime, Session, TrackRef,
-    HISTORY_BYTE_BUDGET, MAX_NOTES_PER_CLIP, MAX_TRACKS,
+    ClipRef, Command, CommandClass, CommandError, DeviceKind, DeviceSettings, NoteRef, ParamId,
+    Project, Runtime, Session, TrackRef, HISTORY_BYTE_BUDGET, MAX_NOTES_PER_CLIP, MAX_TRACKS,
 };
 use proptest::prelude::*;
 
@@ -37,8 +37,8 @@ fn close_edit() -> impl Strategy<Value = Command> {
         (100u8..104).prop_map(|bpm| Command::TempoSet {
             bpm: f64::from(bpm)
         }),
-        (track(), zero()).prop_map(|(track, db)| Command::TrackSetGain { track, db }),
-        (track(), zero()).prop_map(|(track, db)| Command::TrackSetDrive { track, db }),
+        (track(), zero()).prop_map(|(track, db)| Command::tune(track, ParamId::GainDb, db)),
+        (track(), zero()).prop_map(|(track, db)| Command::tune(track, ParamId::DriveDb, db)),
         (1u8..9).prop_map(move |beats| Command::ClipSetLength {
             track: first,
             scene: clip,
@@ -439,7 +439,7 @@ proptest! {
         ], None, None).expect("prepare");
         let command = |value: u8| match target {
             0 => Command::TempoSet { bpm: f64::from(value) },
-            1 => Command::TrackSetGain { track: track.into(), db: f32::from(value) / 10.0 },
+            1 => Command::tune(track, ParamId::GainDb, f32::from(value) / 10.0),
             2 => Command::NoteMove {
                 track: track.into(), scene: scene.into(), note: 1.into(),
                 pitch: value / 2, start: f64::from(value) / 100.0,
@@ -471,10 +471,7 @@ proptest! {
 fn a_gesture_merges_only_the_same_key_and_the_same_target() {
     let mut s = Session::demo();
     let tempo = |bpm: f64| Command::TempoSet { bpm };
-    let gain = |track: usize, db: f32| Command::TrackSetGain {
-        track: track.into(),
-        db,
-    };
+    let gain = |track: usize, db: f32| Command::tune(track, ParamId::GainDb, db);
     let depth = |s: &Session| s.undo_depth();
     s.dispatch_with(&tempo(100.0), None, Some("a")).expect("a");
     s.dispatch_with(&tempo(101.0), None, Some("a")).expect("a");
@@ -532,7 +529,7 @@ fn a_gesture_merges_only_the_same_key_and_the_same_target() {
     s.transact(&[gain(2, 5.0)], None, Some("d")).expect("d");
     assert_eq!(depth(&s), 11);
     s.dispatch(&Command::Undo).expect("undo");
-    assert_eq!(s.project().tracks[1].gain_db, 2.0);
+    assert_eq!(s.project().tracks[1].number(ParamId::GainDb), Some(2.0));
 }
 
 /// レビュー (#82): 同じ合言葉で Gain → Drive と動かすと 1 段にまとまり、Undo 1 回で両方が戻っていた。
@@ -540,14 +537,8 @@ fn a_gesture_merges_only_the_same_key_and_the_same_target() {
 #[test]
 fn different_parameters_under_one_key_are_separate_undo_steps() {
     let mut s = Session::demo();
-    let gain = |db: f32| Command::TrackSetGain {
-        track: 1.into(),
-        db,
-    };
-    let drive = |db: f32| Command::TrackSetDrive {
-        track: 1.into(),
-        db,
-    };
+    let gain = |db: f32| Command::tune(1, ParamId::GainDb, db);
+    let drive = |db: f32| Command::tune(1, ParamId::DriveDb, db);
     let k = Some("k");
     s.dispatch_with(&gain(4.0), None, k).expect("gain");
     s.dispatch_with(&drive(6.0), None, k).expect("drive");
@@ -557,9 +548,78 @@ fn different_parameters_under_one_key_are_separate_undo_steps() {
     assert_eq!(s.undo_depth(), 2, "Drive の続きは Drive の段にまとまる");
     s.dispatch(&Command::Undo).expect("undo");
     let track = &s.project().tracks[0];
-    assert_eq!((track.gain_db, track.drive_db), (4.0, 0.0));
+    assert_eq!(track.number(ParamId::GainDb), Some(4.0));
+    assert_eq!(track.number(ParamId::DriveDb), Some(0.0));
     s.dispatch(&Command::Undo).expect("undo");
-    assert_eq!(s.project().tracks[0].gain_db, 0.0);
+    assert_eq!(s.project().tracks[0].number(ParamId::GainDb), Some(0.0));
+
+    // 値がつながっていても (前の変更のあとの値 = 次の変更のまえの値)、パラメータが違えば別の段:
+    // Gain 0 → 3、Drive 0 → 3、Gain 3 → 5。まとめてしまうと、Undo で Drive が 0 に、Gain が 3 のまま、などになる。
+    let depth = s.undo_depth();
+    s.dispatch_with(&gain(3.0), None, k).expect("gain");
+    s.dispatch_with(&drive(3.0), None, k).expect("drive");
+    s.dispatch_with(&gain(5.0), None, k).expect("gain");
+    assert_eq!(s.undo_depth(), depth + 3);
+    let values = |s: &Session| {
+        let track = &s.project().tracks[0];
+        (
+            track.number(ParamId::GainDb),
+            track.number(ParamId::DriveDb),
+        )
+    };
+    s.dispatch(&Command::Undo).expect("undo");
+    assert_eq!(values(&s), (Some(3.0), Some(3.0)));
+    s.dispatch(&Command::Undo).expect("undo");
+    assert_eq!(values(&s), (Some(3.0), Some(0.0)));
+    s.dispatch(&Command::Undo).expect("undo");
+    assert_eq!(values(&s), (Some(0.0), Some(0.0)));
+
+    // 同じデバイスの 2 つのパラメータ (クラッシャーのビット数とレート) も、値がつながっていても別の段:
+    // ビット数 8 → 0、レート 0 → 100。
+    let crush = |param: ParamId, value: f32| Command::tune(1, param, value);
+    s.dispatch(&crush(ParamId::CrushBits, 8.0)).expect("bits");
+    let depth = s.undo_depth();
+    s.dispatch_with(&crush(ParamId::CrushBits, 0.0), None, k)
+        .expect("bits");
+    s.dispatch_with(&crush(ParamId::CrushRateHz, 100.0), None, k)
+        .expect("rate");
+    assert_eq!(
+        s.undo_depth(),
+        depth + 2,
+        "ビット数とレートは別のパラメータ"
+    );
+    s.dispatch(&Command::Undo).expect("undo");
+    let track = &s.project().tracks[0];
+    assert_eq!(track.number(ParamId::CrushBits), Some(0.0));
+    assert_eq!(track.number(ParamId::CrushRateHz), Some(0.0));
+    s.dispatch(&Command::Undo).expect("undo");
+    assert_eq!(s.project().tracks[0].number(ParamId::CrushBits), Some(8.0));
+
+    // 同じ名前のパラメータでも、デバイスが違えば別の段 (同じ種類のデバイスを 2 つ持つトラック)。
+    let insert = Command::DeviceInsert {
+        track: 1.into(),
+        position: 6,
+        kind: DeviceKind::Gain,
+    };
+    s.dispatch(&insert).expect("a second gain");
+    let gain_of = |device: usize, db: f32| Command::DeviceSetParam {
+        track: 1.into(),
+        device: device.into(),
+        param: ParamId::GainDb,
+        value: db.into(),
+    };
+    let depth = s.undo_depth();
+    s.dispatch_with(&gain_of(5, 2.0), None, k).expect("first");
+    s.dispatch_with(&gain_of(5, 0.0), None, k).expect("first");
+    assert_eq!(s.undo_depth(), depth + 1);
+    s.dispatch_with(&gain_of(6, 4.0), None, k).expect("second");
+    assert_eq!(s.undo_depth(), depth + 2, "別のデバイスの Gain");
+    s.dispatch(&Command::Undo).expect("undo");
+    let gains: Vec<_> = s.project().tracks[0].devices[4..]
+        .iter()
+        .map(|device| device.settings.get(ParamId::GainDb))
+        .collect();
+    assert_eq!(gains, [Some(0.0.into()), Some(0.0.into())]);
 
     // ノートは、位置 (高さ・開始)・長さ・強さが別のパラメータ。
     let at = (TrackRef::from(1), ClipRef::from(1), NoteRef::from(1));
@@ -681,32 +741,30 @@ fn a_history_that_only_matches_the_project_up_to_the_sign_of_zero_is_refused() {
     // いまのプロジェクトの gain だけを -0.0 にする (履歴の中の「足したトラック」は 0.0 のまま)。
     let forged = text.replacen("\"gain_db\":0.0", "\"gain_db\":-0.0", 1);
     let back: Session = serde_json::from_str(&forged).expect("session");
-    assert!(back.project().tracks[0].gain_db.is_sign_negative());
+    let gain = back.project().tracks[0].number(ParamId::GainDb);
+    assert!(gain.expect("gain").is_sign_negative());
     let error = back.validate_history().expect_err("符号が合わない");
     assert!(
         error.problem.contains("not the one that was recorded"),
         "{error}"
     );
 
-    // コマンドで -0.0 にしたものは、そのまま往復する (Undo → Redo で符号が変わらない)。
-    let minus_zero = Command::TrackSetGain {
-        track: 1.into(),
-        db: -0.0,
-    };
-    s.dispatch(&minus_zero).expect("gain");
-    let after = bytes(&s);
-    assert!(after.0.contains("\"gain_db\":-0.0"));
-    let mut back: Session =
-        serde_json::from_str(&serde_json::to_string(&s).expect("json")).expect("session");
+    // どちらも -0.0 なら、履歴はプロジェクトに合っていて、そのまま往復する (Undo → Redo で符号が変わらない)。
+    let both = text.replace("\"gain_db\":0.0", "\"gain_db\":-0.0");
+    let mut back: Session = serde_json::from_str(&both).expect("session");
     back.validate_history().expect("history");
+    let after = bytes(&back);
+    assert!(after.0.contains("\"gain_db\":-0.0"));
     back.dispatch(&Command::Undo).expect("undo");
-    assert!(bytes(&back).0.contains("\"gain_db\":0.0"));
     back.dispatch(&Command::Redo).expect("redo");
     assert_eq!(differ(&bytes(&back), &after), None);
-    // 0.0 → -0.0 も「変わった」と数える (同じ合言葉で続けても、値のつながりはビットで見る)。
-    assert_ne!(s.project(), Session::default().project());
+    // コマンドは -0.0 を保存しない (0.0 にする)。値を変えない編集として、履歴に残る。
+    s.dispatch(&Command::tune(1, ParamId::GainDb, -0.0))
+        .expect("gain");
+    assert!(!bytes(&s).0.contains("-0.0"));
+    // -0.0 と 0.0 は「違う」と数える (値のつながりも、プロジェクトの比較も、ビットで見る)。
     let mut zero = s.project().clone();
-    zero.tracks[0].gain_db = 0.0;
+    zero.tracks[0].devices[4].settings = DeviceSettings::Gain { gain_db: -0.0 };
     assert_ne!(&zero, s.project(), "-0.0 と 0.0 は同じプロジェクトではない");
 }
 
@@ -776,16 +834,16 @@ fn a_batch_reports_which_command_failed_and_refuses_an_empty_one() {
     s.transact(
         &[
             commands[1].clone(),
-            Command::TrackSetGain {
-                track: (tracks + 1).into(),
-                db: -6.0,
-            },
+            Command::tune(tracks + 1, ParamId::GainDb, -6.0),
         ],
         None,
         None,
     )
     .expect("batch");
-    assert_eq!(s.project().tracks[tracks].gain_db, -6.0);
+    assert_eq!(
+        s.project().tracks[tracks].number(ParamId::GainDb),
+        Some(-6.0)
+    );
     assert_eq!(s.undo_depth(), 1);
 }
 

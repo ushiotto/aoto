@@ -2,7 +2,7 @@
 import type { Script } from "../stage";
 
 export const script: Script = {
-  project: {"scenes":[{"id":2,"name":"<scene>"},{"id":3,"name":"<scene>"}],"tempo":120.0,"tracks":[{"clips":[{"id":4,"length_beats":4.0,"name":"<clip>","notes":[{"id":5,"length":1.0,"pitch":48,"start":1.0,"velocity":100}]},null],"crush_bits":0,"crush_rate_hz":0.0,"cutoff_hz":1000.0,"distortion":"fold","drive_db":0.0,"filter":"lowpass","gain_db":0.0,"id":1,"instrument":"saw","name":"<track>","resonance":0.0}]},
+  project: {"scenes":[{"id":7,"name":"<scene>"},{"id":8,"name":"<scene>"}],"tempo":120.0,"tracks":[{"clips":[{"id":9,"length_beats":4.0,"name":"<clip>","notes":[{"id":10,"length":1.0,"pitch":48,"start":1.0,"velocity":100}]},null],"devices":[{"bypassed":false,"id":2,"instrument":"saw","kind":"instrument"},{"bypassed":false,"distortion":"fold","drive_db":0.0,"id":3,"kind":"drive"},{"bypassed":false,"crush_bits":0,"crush_rate_hz":0.0,"id":4,"kind":"crush"},{"bypassed":false,"cutoff_hz":1000.0,"filter":"lowpass","id":5,"kind":"filter","resonance":0.0},{"bypassed":false,"gain_db":0.0,"id":6,"kind":"gain"}],"id":1,"name":"<track>"}]},
   revision: 7,
   runtime: {"playing":[],"revision":0},
   steps: [

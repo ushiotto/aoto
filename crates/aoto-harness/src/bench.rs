@@ -7,7 +7,7 @@
 
 use std::time::{Duration, Instant};
 
-use aoto_core::{Command, Generation, SampleFrame, Session};
+use aoto_core::{Command, Generation, ParamId, SampleFrame, Session};
 use aoto_engine::plan::{Planner, RenderPlan};
 use aoto_engine::Engine;
 use serde::{Deserialize, Serialize};
@@ -180,10 +180,11 @@ impl Build {
         let odd = round % 2 == 1;
         match self {
             Self::Fresh => None,
-            Self::GainEdit => Some(Command::TrackSetGain {
-                track: 1.into(),
-                db: if odd { -48.0 } else { -47.0 },
-            }),
+            Self::GainEdit => Some(Command::tune(
+                1,
+                ParamId::GainDb,
+                if odd { -48.0 } else { -47.0 },
+            )),
             Self::TempoAlternating => Some(Command::TempoSet {
                 bpm: if odd { 120.0 } else { 180.0 },
             }),
@@ -1103,10 +1104,7 @@ mod tests {
         assert!(!same_index(&slow, &fast), "作り直すはず");
         // 音量の編集は、使い回す。
         session
-            .dispatch(&Command::TrackSetGain {
-                track: 1.into(),
-                db: -47.0,
-            })
+            .dispatch(&Command::tune(1, ParamId::GainDb, -47.0))
             .expect("gain");
         assert!(same_index(&fast, &plan(&session)), "使い回すはず");
     }

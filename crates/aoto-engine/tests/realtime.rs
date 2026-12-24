@@ -8,7 +8,7 @@
 
 #![cfg(test)]
 
-use aoto_core::{Command, Distortion, Filter, Generation, Session};
+use aoto_core::{Command, DeviceKind, Distortion, Filter, Generation, ParamId, Session};
 use aoto_engine::exchange::{exchange, Capacity};
 use aoto_engine::plan::{ClipPlan, EventList, RenderPlan};
 use aoto_engine::Engine;
@@ -32,36 +32,15 @@ fn render_never_allocates() {
     let mut s = Session::demo();
     s.dispatch(&Command::SceneLaunch { scene: 3.into() })
         .expect("launch");
-    s.dispatch(&Command::TrackSetDrive {
-        track: 2.into(),
-        db: 24.0,
-    })
-    .expect("drive");
+    s.dispatch(&Command::tune(2, ParamId::DriveDb, 24.0))
+        .expect("drive");
     for c in [
-        Command::TrackSetDrive {
-            track: 1.into(),
-            db: 12.0,
-        },
-        Command::TrackSetDistortion {
-            track: 1.into(),
-            distortion: Distortion::Clip,
-        },
-        Command::TrackSetCrushBits {
-            track: 3.into(),
-            bits: 6,
-        },
-        Command::TrackSetCrushRate {
-            track: 3.into(),
-            hz: 8000.0,
-        },
-        Command::TrackSetFilter {
-            track: 5.into(),
-            filter: Filter::Bandpass,
-        },
-        Command::TrackSetResonance {
-            track: 5.into(),
-            amount: 0.7,
-        },
+        Command::tune(1, ParamId::DriveDb, 12.0),
+        Command::tune(1, ParamId::Distortion, Distortion::Clip),
+        Command::tune(3, ParamId::CrushBits, 6),
+        Command::tune(3, ParamId::CrushRateHz, 8000.0),
+        Command::tune(5, ParamId::Filter, Filter::Bandpass),
+        Command::tune(5, ParamId::Resonance, 0.7),
     ] {
         s.dispatch(&c).expect("shape");
     }
@@ -102,10 +81,7 @@ fn render_never_allocates_while_tracks_come_and_go() {
                 length: 4.0,
                 velocity: 100,
             },
-            Command::TrackSetFilter {
-                track: track.into(),
-                filter: Filter::Lowpass,
-            },
+            Command::tune(track, ParamId::Filter, Filter::Lowpass),
             Command::ClipLaunch {
                 track: track.into(),
                 scene: 1.into(),
@@ -295,10 +271,7 @@ fn a_new_plan_arriving_mid_stream_costs_the_callback_no_allocation_and_no_free()
     for round in 0..200u16 {
         // 制御側: 編集して、計画を作って送る (ノートを足す・消す、音量、テンポ、トラックの出入り)。
         let command = match round % 5 {
-            0 => Command::TrackSetGain {
-                track: 1.into(),
-                db: -f32::from(round % 12),
-            },
+            0 => Command::tune(1, ParamId::GainDb, -f32::from(round % 12)),
             1 => Command::TempoSet {
                 bpm: 120.0 + f64::from(round),
             },
@@ -329,6 +302,104 @@ fn a_new_plan_arriving_mid_stream_costs_the_callback_no_allocation_and_no_free()
         "ほとんどのブロックで音が出ているはず ({heard} / 200)"
     );
     assert_eq!(sender.acknowledged(), Some(200));
+}
+
+/// 鳴らしている最中にチェーンを編集しても (デバイスを挿す・値を動かす・動かす・バイパスする・抜く・Undo で戻す)、
+/// コールバックは確保も解放もしない。デバイスの状態の置き場は `Engine::new` が持っていて、増えも減りもしない。
+/// チェーンを持つ計画 (`Vec`) を解放するのは、制御側の `send` / `reclaim` (ここでは `assert_no_alloc` の外)。
+#[test]
+fn editing_the_device_chain_mid_note_costs_the_callback_no_allocation_and_no_free() {
+    let mut s = Session::demo();
+    s.dispatch(&Command::SceneLaunch { scene: 3.into() })
+        .expect("launch");
+    let (mut sender, mut receiver) = exchange(Capacity::of::<8>());
+    let mut engine = Engine::new(48_000);
+    // ブロックは、パラメータが新しい値に着くまでの時間 (240 フレーム) より短い: 向かっている途中の切れ目も通る。
+    let mut out = vec![0.0f32; 2 * 100];
+    let (track, second, fourth) = (1.into(), 2.into(), 4.into());
+    let mut heard = 0;
+    let mut longest = 0;
+    for round in 0..40u16 {
+        // 1 巡りで、チェーンは元の長さに戻る。
+        let cycle = [
+            Command::DeviceInsert {
+                track,
+                position: 2,
+                kind: DeviceKind::Filter,
+            },
+            Command::DeviceSetParam {
+                track,
+                device: second,
+                param: ParamId::Filter,
+                value: Filter::Lowpass.into(),
+            },
+            Command::DeviceSetParam {
+                track,
+                device: second,
+                param: ParamId::CutoffHz,
+                value: (300.0 + f32::from(round) * 50.0).into(),
+            },
+            // 音量のデバイスは、フィルターを挿したので 1 つ後ろ (6 番め) にいる。
+            Command::DeviceSetParam {
+                track,
+                device: 6.into(),
+                param: ParamId::GainDb,
+                value: (-f32::from(round % 12)).into(),
+            },
+            Command::DeviceMove {
+                track,
+                device: second,
+                position: 4,
+            },
+            Command::DeviceSetBypass {
+                track,
+                device: fourth,
+                bypassed: true,
+            },
+            Command::DeviceRemove {
+                track,
+                device: fourth,
+            },
+            Command::Undo,
+            Command::Redo,
+        ];
+        for command in cycle {
+            s.dispatch(&command).expect("edit");
+            longest = longest.max(s.project().tracks[0].devices.len());
+            sender.send(plan(&s));
+            assert_no_alloc(|| {
+                callback(&mut receiver, &mut engine, &mut out);
+                callback(&mut receiver, &mut engine, &mut out);
+            });
+            heard += usize::from(out.iter().any(|x| *x != 0.0));
+        }
+    }
+    assert_eq!(longest, 6);
+    assert_eq!(s.project().tracks[0].devices.len(), 5);
+    assert!(
+        heard > 300,
+        "ほとんどのブロックで音が出ているはず ({heard} / 360)"
+    );
+    assert_eq!(sender.acknowledged(), Some(360));
+
+    // 上限いっぱいのチェーンでも同じ。
+    while s.project().tracks[0].devices.len() < aoto_core::MAX_DEVICES_PER_TRACK {
+        let kind = DeviceKind::ALL[1 + s.project().tracks[0].devices.len() % 4];
+        s.dispatch(&Command::DeviceInsert {
+            track,
+            position: 2,
+            kind,
+        })
+        .expect("insert");
+        sender.send(plan(&s));
+        assert_no_alloc(|| callback(&mut receiver, &mut engine, &mut out));
+    }
+    let full = Command::DeviceInsert {
+        track,
+        position: 2,
+        kind: DeviceKind::Gain,
+    };
+    assert!(s.dispatch(&full).is_err(), "上限を超えては挿せない");
 }
 
 /// 2 回のコールバックのあいだにたくさんの計画が届いても、コールバックは確保も解放もせず、いちばん新しいものを鳴らす。
