@@ -139,10 +139,13 @@ pub fn send(path: &Path, request: &Request) -> Result<Response, SendError> {
     stream.set_write_timeout(Some(CLIENT_TIMEOUT))?;
     let mut text = serde_json::to_string(request)?;
     text.push('\n');
-    (&stream).write_all(text.as_bytes())?;
+    // サーバーが先に断って閉じる (busy など) と、書き込みは失敗するが、断りの応答は届いている。
+    // 書けなくても応答を読み、応答がなかったときにだけ書き込みの失敗を返す。
+    let written = (&stream).write_all(text.as_bytes());
     let mut line = String::new();
-    if BufReader::new(&stream).read_line(&mut line)? == 0 {
-        return Err(SendError::NoResponse);
+    match (written, BufReader::new(&stream).read_line(&mut line)) {
+        (_, Ok(read)) if read > 0 => Ok(serde_json::from_str(&line)?),
+        (Err(e), _) | (Ok(()), Err(e)) => Err(e.into()),
+        (Ok(()), Ok(_)) => Err(SendError::NoResponse),
     }
-    Ok(serde_json::from_str(&line)?)
 }

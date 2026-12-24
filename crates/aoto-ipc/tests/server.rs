@@ -493,6 +493,25 @@ fn connections_beyond_the_limit_are_refused_at_once_and_a_freed_place_is_reused(
     fixture.stop();
 }
 
+/// サーバーは断りを書いてすぐ閉じるので、クライアントの書き込みは間に合わないことがある。
+/// それでも `send` は、届いている断りを返す。
+#[test]
+fn send_reports_the_refusal_even_when_the_server_closed_before_reading() {
+    let limits = Limits {
+        max_connections: 0,
+        ..Limits::default()
+    };
+    let fixture = start(limits);
+    for _ in 0..500 {
+        assert_eq!(
+            send(&fixture.path, &Request::Show).expect("send"),
+            Response::Error(Failure::Busy)
+        );
+    }
+    assert_eq!(fixture.calls(), 0);
+    fixture.stop();
+}
+
 // ---- 壊れた入力 ----
 
 #[test]
