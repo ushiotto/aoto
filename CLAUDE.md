@@ -21,13 +21,20 @@ CI も同じスクリプトを呼ぶ。決まりごとの大半はここで検�
 | 状態を変える経路は `Session::dispatch(Command)` だけ。新しい操作は `Command` の variant として足す | コンパイル (プロジェクトは外から書き換えられない) |
 | `Command` の variant はすべて性質テスト (`crates/aoto-core/src/strategies.rs` の `edit()`) の対象にする | `edit_generates_every_command` |
 | 失敗したコマンドは状態を一切変えない。番号 (track / scene / note) はすべて 1 始まり | 同じファイルの性質テスト |
-| `Command` や `Project` の型を変えたら `scripts/gen-types.sh` を実行し、`apps/desktop/src/bindings/` をコミットする (手で書き換えない) | `check.sh types` |
+| `Command` や `Project`、アプリと画面の間の型 (`aoto-ipc` の `Request` / `View`) を変えたら `scripts/gen-types.sh` を実行し、`apps/desktop/src/bindings/` をコミットする (手で書き換えない) | `check.sh types` |
 | `aoto-core` と `aoto-engine` は I/O・スレッド・ロックを持たない。依存してよいクレートは層で決まる | clippy (`crates/*/clippy.toml`)、`aoto-harness/tests/layering.rs` |
+| フロントエンドの置き場所: Tauri に触るのは `src/api.ts` だけ、effect・タイマーは `src/hooks/` だけ、計算・整形・Command の組み立ては `src/logic/` (単体テストつき)、コンポーネントは薄く | `check.sh frontend` (oxlint、`apps/desktop/lint/aoto-plugin.ts`、`src/test/structure.test.ts`) |
+| フロントエンドで型の抜け道を使わない (`any`・`as`・`!`・`@ts-ignore`・理由のない disable)。Rust から生成された型と同じ名前の型を手で書かない (`src/types.ts` から import する) | `check.sh frontend` (oxlint、`aoto/no-handwritten-binding-type`、`tsc`) |
+| 色は `src/styles.css` の `:root` の CSS 変数だけ。角丸なし | `check.sh frontend` (stylelint、`aoto/no-color-outside-css`) |
+| `Command` はすべて、画面から実行できるか `src/cliOnly.ts` に理由つきで載っている | `check.sh frontend` (`src/test/parity.test.ts`) |
+| 画面の下に出る CLI の行は、実行すると画面の操作と同じ依頼になる (`aoto --live ...`) | `src/logic/cli.test.ts` と `aoto-cli` の `every_line_the_gui_shows_reproduces_its_request` |
+| フロントエンドの整形 (Prettier) | `check.sh frontend`、`.githooks/pre-commit` |
 | `Engine::render` はメモリ確保をしない。ブロックの切り方で出力が変わらない | `aoto-engine/tests/realtime.rs`、`tests/render.rs` |
 | 0 dB を超える音を勝手に止めない (リミッターは任意) | `aoto-engine/tests/render.rs` |
 | 音を意図せず変えない。意図して変えたら `scripts/update-golden.sh` | `aoto-harness/tests/golden_audio.rs` |
 | `unsafe`・`unwrap`・`expect`・`panic!`・添字アクセス・`println!` 禁止 (テストは除く)。例外は `#[expect(..., reason = "...")]` | clippy (`Cargo.toml` の `[workspace.lints]`) |
 | `main` へ直接 push しない。ブランチを切り、プルリクエストで CI (`ci-ok`) を通す | `.githooks/pre-push` (`git config core.hooksPath .githooks` で有効) |
+| PR は `scripts/merge-pr.sh <番号>` でマージする (いまの `main` を含む先頭の commit で `ci-ok` が通っているときだけマージされる) | `scripts/merge-pr.sh`、`.claude/settings.json` の deny (`gh pr merge`) |
 | PR の本文に「検証」(実行したコマンドと結果) を書く | CI の `PR / body` |
 
 ## 検査できない決まり

@@ -10,7 +10,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 
 use aoto_core::{Command, Project, Session};
 use aoto_file::Document;
-use aoto_ipc::{Request, Response};
+use aoto_ipc::{ExternalChange, Request, Response, View};
 use arc_swap::ArcSwap;
 use tauri::{Emitter, Manager};
 
@@ -29,26 +29,14 @@ impl AppState {
     }
 }
 
-/// 画面が描くのに必要なものすべて。
-#[derive(Clone, serde::Serialize)]
-struct View {
-    project: Project,
-    /// 開いているファイル。まだ保存していなければ null。
-    path: Option<String>,
-    /// 保存していない変更があるか。
-    dirty: bool,
-}
-
-impl View {
-    fn of(document: &Document) -> Self {
-        Self {
-            project: document.session.project().clone(),
-            path: document
-                .path
-                .as_ref()
-                .map(|p| p.to_string_lossy().into_owned()),
-            dirty: document.dirty,
-        }
+fn view_of(document: &Document) -> View {
+    View {
+        project: document.session.project().clone(),
+        path: document
+            .path
+            .as_ref()
+            .map(|p| p.to_string_lossy().into_owned()),
+        dirty: document.dirty,
     }
 }
 
@@ -56,7 +44,7 @@ impl View {
 fn handle(state: &AppState, request: &Request) -> Result<View, String> {
     let mut document = state.document();
     match request {
-        Request::Show => return Ok(View::of(&document)),
+        Request::Show => return Ok(view_of(&document)),
         Request::Dispatch { command } => document.dispatch(command).map_err(|e| e.to_string())?,
         Request::New => document.reset(),
         Request::Open { path } => document.open(path).map_err(|e| e.to_string())?,
@@ -67,12 +55,12 @@ fn handle(state: &AppState, request: &Request) -> Result<View, String> {
             .live
             .store(Arc::new(document.session.project().clone()));
     }
-    Ok(View::of(&document))
+    Ok(view_of(&document))
 }
 
 #[tauri::command]
 fn get_view(state: tauri::State<'_, AppState>) -> View {
-    View::of(&state.document())
+    view_of(&state.document())
 }
 
 #[tauri::command]
@@ -87,13 +75,6 @@ fn file(state: tauri::State<'_, AppState>, request: Request) -> Result<View, Str
         Request::New | Request::Open { .. } | Request::Save { .. } => handle(&state, &request),
         Request::Show | Request::Dispatch { .. } => Err("not a file request".to_owned()),
     }
-}
-
-/// CLI など、画面の外から来た操作をフロントエンドに知らせるイベント。
-#[derive(Clone, serde::Serialize)]
-struct ExternalChange {
-    view: View,
-    request: Request,
 }
 
 fn serve_cli(handle_: tauri::AppHandle) {

@@ -41,7 +41,7 @@ test("shows loading until the project arrives, then the grid of tracks, clips an
   expect(screen.getByRole("button", { name: "Drums シーン1 空" })).toBeDefined();
   expect(screen.getByRole("button", { name: "Intro1" })).toBeDefined();
   expect(screen.getByRole("button", { name: "Drop2" })).toBeDefined();
-  expect(screen.getByText("$ aoto show")).toBeDefined();
+  expect(screen.getByText("$ aoto --live show")).toBeDefined();
 });
 
 test("shows the error when the project cannot be read", async () => {
@@ -64,7 +64,7 @@ test("clicking a clip launches it, opens it in the piano roll and shows the CLI 
   await user.click(screen.getByRole("button", { name: "Bass シーン1 Riff" }));
 
   expect(api.dispatch).toHaveBeenCalledExactlyOnceWith({ type: "clip_launch", track: 1, scene: 1 });
-  expect(await screen.findByText("$ aoto clip-launch 1 1")).toBeDefined();
+  expect(await screen.findByText("$ aoto --live clip-launch 1 1")).toBeDefined();
   expect(screen.getByRole("button", { name: "Bass シーン1 Riff" }).className).toBe("clip selected");
   expect(screen.getByText("Bass › Riff")).toBeDefined();
 });
@@ -95,7 +95,7 @@ test("gain steps by 3 dB and the new value is shown hot above 0 dB", async () =>
 
   await user.click(screen.getByRole("button", { name: "Bass のGainを上げる" }));
   expect(api.dispatch).toHaveBeenCalledExactlyOnceWith({ type: "track_set_gain", track: 1, db: 3 });
-  expect(await screen.findByText("$ aoto track-set-gain 1 3")).toBeDefined();
+  expect(await screen.findByText("$ aoto --live track-set-gain 1 3")).toBeDefined();
   const gain = screen.getByRole("button", { name: "Bass のGainを上げる" }).previousElementSibling;
   expect(gain?.textContent).toBe("3");
   expect(gain?.className).toBe("hot");
@@ -149,7 +149,7 @@ test("a rejected command leaves the project as it was and shows the error", asyn
 
   const error = await screen.findByText("tempo must be between 20 and 999");
   expect(error.className).toBe("error");
-  expect(screen.getByText("$ aoto tempo-set 121")).toBeDefined();
+  expect(screen.getByText("$ aoto --live tempo-set 121")).toBeDefined();
   expect(screen.getByText("120.00")).toBeDefined();
 });
 
@@ -160,7 +160,7 @@ test("changes made from the CLI are drawn and marked as external", async () => {
   notify?.({ view: faster, request: { op: "dispatch", command: { type: "tempo_set", bpm: 140 } } });
 
   expect(await screen.findByText("140.00")).toBeDefined();
-  expect(screen.getByText("$ aoto tempo-set 140")).toBeDefined();
+  expect(screen.getByText("$ aoto --live tempo-set 140")).toBeDefined();
   expect(screen.getByText("ok · CLI から")).toBeDefined();
 });
 
@@ -211,5 +211,5 @@ test("New keeps the project when the user declines to discard changes", async ()
     expect(api.confirmDiscard).toHaveBeenCalledOnce();
   });
   expect(api.file).not.toHaveBeenCalled();
-  expect(within(screen.getByRole("contentinfo")).getByText("$ aoto show")).toBeDefined();
+  expect(within(screen.getByRole("contentinfo")).getByText("$ aoto --live show")).toBeDefined();
 });
