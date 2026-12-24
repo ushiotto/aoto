@@ -156,7 +156,7 @@ impl App {
     /// - **`App` に戻らない。** 同じ `App` の `execute` や `document` を呼ぶ (その `Mutex` を取る) と、自分を待って止まる。
     /// - **待たない。** ファイル・通信・ほかのロックを待つあいだ、画面と CLI からの依頼がすべて止まる。
     ///
-    /// 受け取った文書から要るものを写して、待たずに置ける場所 (`ArcSwap` など) に置くだけにする。
+    /// 受け取った文書から要るものを写して、待たずに置ける場所 (待たない列など) に置くだけにする。
     #[must_use]
     pub fn new(session: Session, publish: impl FnMut(&Document) + Send + 'static) -> Self {
         Self::opening(Document::unsaved(session), publish)
@@ -175,6 +175,14 @@ impl App {
     #[must_use]
     pub fn document(&self) -> &Document {
         &self.document
+    }
+
+    /// いまの文書を、もう 1 度 `publish` に渡す。文書は何も変わらない (依頼ではない)。
+    ///
+    /// 音を鳴らす側の都合で、同じ状態から作り直してもらうためのもの: 音声デバイスが開いてサンプルレートが分かったとき、
+    /// それまでに渡した状態を、そのレートで作り直す。
+    pub fn republish(&mut self) {
+        (self.publish)(&self.document);
     }
 
     /// 画面が描くのに必要なものの写し。

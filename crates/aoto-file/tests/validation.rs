@@ -813,7 +813,7 @@ fn assert_renders(session: &Session) {
     let mut out = [0.0f32; 128];
     let mut render = |session: &Session| {
         for _ in 0..3 {
-            engine.render(
+            engine.render_project(
                 Generation::FIRST,
                 session.project(),
                 session.runtime(),

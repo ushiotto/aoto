@@ -720,7 +720,7 @@ impl TempoClock {
             .saturating_add(self.head.frames_before(since.0, self.frames_per_span))
     }
 
-    /// `frame`、`frame + 1`、… の頭での拍を順に返す ([`beats_at`](Self::beats_at) と同じ値)。
+    /// `frame`、`frame + 1`、… の頭での拍を順に返す ([`beats_at`](Self::beats_at) と同じ値。時計の頭より前から始めても)。
     ///
     /// 割り算をするのは最初と、テンポの区間が変わるところだけで、あとは足し算で進む。
     /// 続いたフレームの拍をまとめて求めるときに使う。メモリを確保しない。
@@ -742,6 +742,13 @@ impl TempoClock {
     #[must_use]
     pub const fn sample_rate(&self) -> SampleRate {
         self.sample_rate
+    }
+
+    /// 時計の頭のフレーム: 最後の [`retempo`](Self::retempo) のフレーム (していなければ 0)。
+    /// これより前のフレームは、どれも頭の拍になる (1 フレームも拍が進まない)。
+    #[must_use]
+    pub const fn origin(&self) -> SampleFrame {
+        SampleFrame(self.head.frame)
     }
 
     /// `count` 個めまでの区間のうち最後のもの (`count` が 0 なら最初の区間)。
@@ -840,6 +847,15 @@ impl BeatsFrom<'_> {
             .tail
             .partition_point(|segment| segment.frame <= self.frame);
         let segment = clock.segment(count);
+        if self.frame < segment.frame {
+            // 時計の頭より前 (最初の区間でだけ起きる): 頭に着くまで、頭の拍のまま進まない ([`TempoClock::beats_at`] と同じ)。
+            self.tick = segment.tick;
+            self.remainder = 0;
+            self.step_ticks = 0;
+            self.step_remainder = 0;
+            self.segment_end = segment.frame;
+            return;
+        }
         let span = u128::from(clock.frames_per_span);
         let progress = segment.progress(self.frame.saturating_sub(segment.frame));
         self.tick = segment.tick.saturating_add(saturate(progress / span));

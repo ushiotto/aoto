@@ -333,11 +333,11 @@ fn stopping_a_track_clears_its_filter_and_crusher_state() {
     let mut s = shaped_demo();
     let mut engine = Engine::new(SR);
     let mut first = vec![0.0f32; 9600];
-    engine.render(Generation::FIRST, s.project(), s.runtime(), &mut first);
+    engine.render_project(Generation::FIRST, s.project(), s.runtime(), &mut first);
     s.dispatch(&Command::TrackStop { track: 3.into() })
         .expect("stop");
     let mut gap = vec![0.0f32; 512];
-    engine.render(Generation::FIRST, s.project(), s.runtime(), &mut gap);
+    engine.render_project(Generation::FIRST, s.project(), s.runtime(), &mut gap);
     s.dispatch(&Command::ClipLaunch {
         track: 3.into(),
         scene: 3.into(),
@@ -345,7 +345,7 @@ fn stopping_a_track_clears_its_filter_and_crusher_state() {
     .expect("launch");
     engine.reset();
     let mut again = vec![0.0f32; 9600];
-    engine.render(Generation::FIRST, s.project(), s.runtime(), &mut again);
+    engine.render_project(Generation::FIRST, s.project(), s.runtime(), &mut again);
     assert_eq!(first, again);
 }
 
@@ -358,7 +358,7 @@ fn output_does_not_depend_on_block_size() {
     let mut rest = chunked.as_mut_slice();
     for frames in [1usize, 63, 64, 512, 1000, 8360] {
         let (head, tail) = rest.split_at_mut(frames * 2);
-        engine.render(Generation::FIRST, s.project(), s.runtime(), head);
+        engine.render_project(Generation::FIRST, s.project(), s.runtime(), head);
         rest = tail;
     }
     assert_eq!(rest, []);
@@ -468,7 +468,7 @@ fn removing_a_track_does_not_hand_its_filter_state_to_the_next_track() {
     let mut s = ringing_then_quiet(false);
     let mut engine = Engine::new(SR);
     let mut out = vec![0.0f32; 8192];
-    engine.render(Generation::FIRST, s.project(), s.runtime(), &mut out);
+    engine.render_project(Generation::FIRST, s.project(), s.runtime(), &mut out);
     assert!(
         analyze(&out, SR).peak_db.expect("sound") > -20.0,
         "トラック 1 が鳴って、フィルターに状態がたまっていること"
@@ -476,7 +476,7 @@ fn removing_a_track_does_not_hand_its_filter_state_to_the_next_track() {
 
     s.dispatch(&Command::TrackRemove { track: 1.into() })
         .expect("remove");
-    engine.render(Generation::FIRST, s.project(), s.runtime(), &mut out);
+    engine.render_project(Generation::FIRST, s.project(), s.runtime(), &mut out);
     assert!(
         out.iter().all(|x| *x == 0.0),
         "残ったトラックの入力は無音なのに音が出ました (ピーク {:?} dB)。\
@@ -510,7 +510,7 @@ fn a_track_keeps_its_own_filter_state_when_an_earlier_track_is_removed() {
 
 /// `s` のいまの状態 (プロジェクトと、何が鳴っているか) で、次のブロックを書く。
 fn render(engine: &mut Engine, s: &Session, out: &mut [f32]) {
-    engine.render(Generation::FIRST, s.project(), s.runtime(), out);
+    engine.render_project(Generation::FIRST, s.project(), s.runtime(), out);
 }
 
 /// 上限いっぱいのトラック。どれも同じノートを、共鳴するフィルターを通して鳴らす。
@@ -612,9 +612,9 @@ fn another_document_with_the_same_track_id_does_not_inherit_the_filter_state() {
     let mut engine = Engine::new(SR);
     let mut out = vec![0.0f32; 512];
     let first = Generation::FIRST;
-    engine.render(first, ringing.project(), ringing.runtime(), &mut out);
+    engine.render_project(first, ringing.project(), ringing.runtime(), &mut out);
     assert!(out.iter().any(|x| *x != 0.0));
-    engine.render(first.next(), quiet.project(), quiet.runtime(), &mut out);
+    engine.render_project(first.next(), quiet.project(), quiet.runtime(), &mut out);
     assert!(
         out.iter().all(|x| *x == 0.0),
         "入力が無音のプロジェクトから音が出ました (ピーク {:?} dB)。\
@@ -663,18 +663,18 @@ fn another_document_with_the_same_ids_sounds_as_if_nothing_had_played_before() {
     // 文書 low を鳴らしている途中で、文書 high に切り替える (世代が進む)。
     let mut engine = Engine::new(SR);
     let mut before = vec![0.0f32; BEFORE * 2];
-    engine.render(Generation::FIRST, low.project(), low.runtime(), &mut before);
+    engine.render_project(Generation::FIRST, low.project(), low.runtime(), &mut before);
     assert!(before.iter().any(|x| *x != 0.0));
     let mut switched = vec![0.0f32; AFTER * 2];
-    engine.render(second, high.project(), high.runtime(), &mut switched);
+    engine.render_project(second, high.project(), high.runtime(), &mut switched);
 
     // 同じ時間だけ何も鳴らさずにいたエンジンで、high を鳴らしたとき (再生位置は続く)。
     let mut fresh = Engine::new(SR);
     let mut silence = vec![0.0f32; BEFORE * 2];
-    fresh.render(second, high.project(), &Runtime::default(), &mut silence);
+    fresh.render_project(second, high.project(), &Runtime::default(), &mut silence);
     assert!(silence.iter().all(|x| *x == 0.0));
     let mut expected = vec![0.0f32; AFTER * 2];
-    fresh.render(second, high.project(), high.runtime(), &mut expected);
+    fresh.render_project(second, high.project(), high.runtime(), &mut expected);
     assert!(expected.iter().any(|x| *x != 0.0));
     assert_eq!(
         switched, expected,
@@ -684,9 +684,9 @@ fn another_document_with_the_same_ids_sounds_as_if_nothing_had_played_before() {
 
     // 世代が同じなら、同じ ID は同じトラック: 状態は続くので、切り替えた直後の音は上と違う。
     let mut same = Engine::new(SR);
-    same.render(Generation::FIRST, low.project(), low.runtime(), &mut before);
+    same.render_project(Generation::FIRST, low.project(), low.runtime(), &mut before);
     let mut continued = vec![0.0f32; AFTER * 2];
-    same.render(
+    same.render_project(
         Generation::FIRST,
         high.project(),
         high.runtime(),
@@ -722,7 +722,7 @@ fn switching_the_runtime_at_the_same_frame_does_not_depend_on_block_size() {
             assert_eq!(blocks.iter().sum::<usize>(), *frames);
             for block in blocks {
                 let mut samples = vec![0.0f32; block * 2];
-                engine.render(
+                engine.render_project(
                     Generation::FIRST,
                     session.project(),
                     session.runtime(),

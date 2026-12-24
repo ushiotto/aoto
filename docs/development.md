@@ -96,14 +96,23 @@ CI (`.github/workflows/ci.yml`) は同じスクリプトをジョブごとに呼
 | 履歴の途中で、ID の指すものが替わるファイルは開かない | `aoto-file/tests/validation.rs` の `a_history_in_which_an_id_changes_what_it_names_is_refused` | 3 |
 | セッションをプロジェクトから作り直さない (ID と revision が巻き戻る) | 作り直す関数がない (`Session` の `compile_fail`)。新しいセッションは `Session::default()` / `Session::demo()` | 1 |
 | 同時に動いた aoto が、互いの保存を消さない | 読んで・変えて・書くのは `aoto_file::edit` だけ (排他つき)。`aoto-cli/tests/concurrent.rs`、`aoto-file` の `of_edits_racing_from_the_same_revision_exactly_one_is_saved` | 3 |
-| エンジンは、プロジェクトと再生の状態を別々の入力として読むだけ | `Engine::render(Generation, &Project, &Runtime, ..)` (どちらも `&`。渡さないとコンパイルできない) | 1 |
-| 別のプロジェクトに切り替えたとき、前のプロジェクトのトラックの音の状態を引き継がない | `Engine::render` は文書の世代を受け取る (渡さないとコンパイルできない)。`aoto-engine/tests/render.rs` の `another_document_with_the_same_track_id_does_not_inherit_the_filter_state` | 1 / 3 |
+| エンジンは、準備済みの計画を読むだけ。世代・プロジェクト・再生の状態は、同じ時点の 1 組として計画に入る | `Engine::render(&RenderPlan, ..)`。計画を作る口は `Planner::plan(Generation, &Project, &Runtime)` だけ (3 つとも渡さないとコンパイルできない) | 1 |
+| 別のプロジェクトに切り替えたとき、前のプロジェクトのトラックの音の状態を引き継がない | 計画が文書の世代を持つ (渡さないと作れない)。`aoto-engine/tests/render.rs` の `another_document_with_the_same_track_id_does_not_inherit_the_filter_state` | 1 / 3 |
 | ファイルの ID は重ならず、配った範囲に収まる | `aoto-file/tests/validation.rs` の `ids_that_commands_could_not_have_produced_are_refused` | 3 |
 | トラックの音の状態 (フィルターなど) は、トラックを消しても別のトラックに渡らない | `aoto-engine/tests/render.rs` の `removing_a_track_does_not_hand_its_filter_state_to_the_next_track` ほか | 3 |
 | ファイルの形を変えたら版を上げる (手順と見本を足す)。古いファイルは開け続ける | `aoto-file/tests/format.rs` (見本が読めなくなる / `every_version_has_a_fixture`) | 3 |
 | 手順は版 0 から抜けなく並ぶ | `aoto-file/src/migrations/mod.rs` の `the_chain_has_no_gap` | 3 |
 | 新しい版のファイルを開かない。知らない項目を読み飛ばさない | `aoto-file/tests/format.rs` | 3 |
-| `Engine::render` はメモリ確保をしない (テンポの変更、ループの境界、イベントが置き場に入りきらないときも) | `aoto-engine/tests/realtime.rs` | 3 |
+| 音声スレッドの経路 (`exchange::Receiver::latest` と `Engine::render`) は、メモリの確保も解放もしない (テンポの変更、ループの境界、イベントが置き場に入りきらないとき、鳴らしている最中に新しい計画が届いたとき、2 回のコールバックのあいだにたくさん届いたときも) | `aoto-engine/tests/realtime.rs`。解放で止まること自体は `aoto-harness/tests/realtime_guard.rs` | 3 |
+| アプリがデバイスのコールバックに渡す中身そのもの (`audio::Renderer::fill`: 4096 フレームごとの分割、1・2・多チャンネルへの割り当て) と、エラーのコールバックの中身 (`audio::Faults::record`) は、確保も解放もしない。エラーを書くのは制御側の刻みで、1 度ずつ | `apps/desktop/src-tauri/src/tests.rs` の `the_device_callback_body_never_allocates_or_frees_for_any_channel_layout` / `stream_errors_are_counted_on_the_audio_thread_and_printed_once_by_the_control_side` | 3 |
+| デバイスのサンプルレートが、計画を送ったあとで分かったら、いまの文書を送り直す | 同 `a_device_rate_learned_late_republishes_the_current_document` | 3 |
+| 計画は、制御側のスレッドでだけ解放する (値ごとに、ちょうど 1 度)。速く送り続けても、生きている計画の数は上限を超えず、いちばん新しいものが勝ち、終わったあとに残らない。受け手を捨てるのと同時に送っても同じ | `aoto-harness/tests/plan_exchange.rs` (2 スレッド、1 万回)、`aoto-engine/tests/exchange.rs` | 3 |
+| 受け渡しの容量は 2 以上 (1 つでは、新しい計画が永久に届かない) | コンパイル (`exchange::Capacity::of`)、`aoto-engine/tests/exchange.rs` の `a_capacity_below_two_is_refused` / `the_newest_value_arrives_at_the_minimum_capacity` | 1 |
+| 計画を通した音は、`Project` を直接読む書き出し (`Engine::render_reference`、テスト用) と 1 ビットも違わない | `aoto-engine/tests/plan.rs` の `planned_audio_is_bit_identical_to_the_reference_across_any_commands` / `a_planned_clip_sounds_bit_identical_to_the_reference` | 3 |
+| 計画を通した音は、エンジンの部品 (時計、声の合成) を使わずに式から求めた値とも 1 ビットも違わない (決まった意地の悪い例、切り方 512 通り) | `aoto-engine/tests/plan_oracle.rs` | 3 |
+| 中身が同じ計画に取り替えても (ノートが鳴っている最中でも)、音は 1 ビットも変わらない | 同 `switching_to_an_equal_plan_mid_note_changes_nothing` | 3 |
+| 中身の違う計画に取り替えると、新しい値は、取り替えたコールバックの最初のフレームから効く | 同 `a_different_plan_takes_effect_at_the_first_frame_after_the_switch` | 3 |
+| 1 ブロックで読むノートの数は、鳴らないノートの数に比例しない (イベントの数 + 探索の段数ぶん)。索引が返すイベントは、全ノートをなめたものと同じ | 同 `the_index_finds_exactly_what_scanning_every_note_finds` / `waiting_notes_cost_a_binary_search_however_many_there_are` / `unheard_notes_are_never_read_and_sounding_notes_are_read_once` | 3 |
 | フレームと拍を混ぜて計算しない | `SampleFrame` / `Beats` は別の型で、単位をまたぐ演算子がない (`aoto-core/src/time.rs`) | 1 |
 | 範囲の外のテンポ・サンプルレート・拍子、順序の乱れたテンポ変更は作れない (JSON からも) | `Bpm::new` などが `Result` を返し、中身は非公開。`aoto-core/tests/time.rs` の `json_cannot_smuggle_in_invalid_values` | 1 |
 | 1 フレームは 1 tick 以上 (フレーム → 拍 → フレームが元に戻る前提) | `time.rs` の `const` の `assert!` (コンパイルが通らない) | 2 |

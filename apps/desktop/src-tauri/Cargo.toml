@@ -13,12 +13,14 @@ aoto-app.workspace = true
 aoto-core.workspace = true
 aoto-engine.workspace = true
 aoto-ipc.workspace = true
-arc-swap = "1"
 cpal = "0.18"
 tauri = { version = "2", features = [] }
 serde.workspace = true
 serde_json.workspace = true
 tauri-plugin-dialog = "2"
+
+[dev-dependencies]
+assert_no_alloc = "1"
 
 [lints]
 workspace = true

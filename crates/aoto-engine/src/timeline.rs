@@ -66,7 +66,7 @@ const _: () = assert!(
 );
 
 /// [`EventBuffer`] に入るイベントの数。ループ 2 回ぶん (1 回につき、ノートごとに発音と消音) が必ず入る大きさ。
-const EVENT_CAPACITY: usize = MAX_NOTES_PER_CLIP * 4;
+pub(crate) const EVENT_CAPACITY: usize = MAX_NOTES_PER_CLIP * 4;
 
 /// エンジンの時計。フレーム (再生を始めてからの整数の位置) と拍を、正確に行き来する。
 ///
@@ -77,6 +77,15 @@ pub struct Timeline {
     /// いまのテンポの時計。頭は、最後にテンポを変えたフレーム (変えていなければフレーム 0)。
     clock: TempoClock,
     bpm: Bpm,
+    /// [`whole_ticks_per_frame`](Self::whole_ticks_per_frame) の値。
+    frame_ticks: u64,
+}
+
+/// このテンポとサンプルレートで、1 フレームに必ず入る tick 数 (端数は切り捨て)。
+pub(crate) fn whole_ticks_per_frame(sample_rate: SampleRate, bpm: Bpm) -> u64 {
+    TempoClock::constant(bpm, sample_rate)
+        .beats_at(SampleFrame::new(1))
+        .ticks()
 }
 
 impl Timeline {
@@ -86,7 +95,29 @@ impl Timeline {
         Self {
             clock: TempoClock::constant(bpm, sample_rate),
             bpm,
+            frame_ticks: whole_ticks_per_frame(sample_rate, bpm),
         }
+    }
+
+    /// 1 フレームに必ず入る tick 数 (端数は切り捨て)。どのフレームが受け持つ tick も、この数か、それより 1 多い
+    /// (テンポを付け替えたあとも)。だから、これより長いノートは必ずフレームの境をまたぎ、
+    /// これ以下の長さのノートがまたぐ境は 1 つまで。[`crate::plan`] の索引が、ノートをこの長さで分ける。
+    #[must_use]
+    pub const fn whole_ticks_per_frame(&self) -> u64 {
+        self.frame_ticks
+    }
+
+    /// `frame`、`frame + 1`、… の頭での拍 ([`beats_at`](Self::beats_at) と同じ値を、足し算で)。
+    pub(crate) fn beats_from(&self, frame: SampleFrame) -> impl Iterator<Item = Beats> + '_ {
+        self.clock.beats_from(frame)
+    }
+
+    /// 時計の起点のフレーム: 最後に [`retempo`](Self::retempo) したフレーム (していなければ 0)。
+    /// これより前のフレームは、どれも起点の拍になる (拍が進まない) ので、そこではイベントは起きない:
+    /// 起点より前から始まる範囲のイベントは、すべて起点のフレーム以降に来る。
+    #[must_use]
+    pub const fn origin(&self) -> SampleFrame {
+        self.clock.origin()
     }
 
     #[must_use]
@@ -105,6 +136,7 @@ impl Timeline {
     pub fn retempo(&mut self, at: SampleFrame, bpm: Bpm) {
         self.clock.retempo(at, bpm);
         self.bpm = bpm;
+        self.frame_ticks = whole_ticks_per_frame(self.clock.sample_rate(), bpm);
     }
 
     /// フレームの頭での拍 (tick 未満は切り捨て)。起点より前のフレームは、起点の拍になる。
@@ -122,7 +154,7 @@ impl Timeline {
     /// 拍 `since` のイベントから `now` までに進んだフレーム数。
     ///
     /// `since` が起点より前 (発音のあとでテンポが変わった) なら、いまのテンポがずっと続いていたものとして数える。
-    fn frames_since(&self, since: Beats, now: SampleFrame) -> u64 {
+    pub(crate) fn frames_since(&self, since: Beats, now: SampleFrame) -> u64 {
         self.clock.frames_since(since, now)
     }
 
@@ -229,6 +261,12 @@ impl<'a> Playback<'a> {
             .saturating_add(iteration.saturating_mul(self.length))
     }
 
+    /// ループの中での `note` の位置 (ループの頭からの tick。発音と消音)。鳴らないノートは `None`。
+    /// [`crate::plan`] が、索引を作るときに使う (丸め方を 1 か所にする)。
+    pub(crate) fn ticks_of(&self, note: &Note) -> Option<(u64, u64)> {
+        self.span(note).map(|span| (span.start, span.end))
+    }
+
     /// ループの中での `note` の位置。鳴らないノートは `None`。浮動小数の拍を tick にするのは、ここだけ。
     fn span(&self, note: &Note) -> Option<Span> {
         let start = Beats::from_f64(note.start).ok()?.ticks();
@@ -283,7 +321,7 @@ pub enum EventKind {
 
 impl EventKind {
     /// 同じ拍の中での順番 (小さいほうが先)。
-    const fn rank(self) -> u8 {
+    pub(crate) const fn rank(self) -> u8 {
         match self {
             Self::Off => 0,
             Self::On { .. } => 1,
@@ -625,6 +663,6 @@ impl EventBuffer {
 }
 
 /// `frame` が `range` の先頭から何フレームめか。
-fn offset_in(range: FrameRange, frame: SampleFrame) -> usize {
+pub(crate) fn offset_in(range: FrameRange, frame: SampleFrame) -> usize {
     usize::try_from(frame.frames_since(range.start()).unwrap_or(0)).unwrap_or(usize::MAX)
 }

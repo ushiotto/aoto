@@ -91,7 +91,7 @@ aoto (CLI)  ────────────┘
 | 場所 | 役割 |
 | --- | --- |
 | `crates/aoto-core` | プロジェクトの状態、`Command`、Undo/Redo。I/O も UI も持たない |
-| `crates/aoto-engine` | 音声エンジン。`Engine::render` がプロジェクトから音を作る |
+| `crates/aoto-engine` | 音声エンジン。プロジェクトから前もって作った計画 (`RenderPlan`) を、`Engine::render` が音にする |
 | `crates/aoto-file` | プロジェクトファイル (`.aoto`) の読み書き |
 | `crates/aoto-ipc` | 起動中のアプリと CLI をつなぐ Unix ソケット、依頼の型 (`Request`) |
 | `crates/aoto-app` | 開いている文書と、状態を変える唯一の入口 (`App::execute`) |

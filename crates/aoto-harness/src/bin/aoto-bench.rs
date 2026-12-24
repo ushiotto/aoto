@@ -124,6 +124,22 @@ fn measure_again(report: &mut Report, names: &[String]) -> Result<(), String> {
     Ok(())
 }
 
+/// `names` の、計画を作る時間を測り直し、良いほうを `report` に残す。
+fn measure_builds_again(report: &mut Report, names: &[String]) -> Result<(), String> {
+    for build in bench::Build::ALL {
+        let Some(kept) = report
+            .builds
+            .iter_mut()
+            .find(|kept| kept.name == build.name() && names.contains(&kept.name))
+        else {
+            continue;
+        };
+        note(&format!("測り直し: {}", kept.name));
+        kept.keep_best(&bench::measure_build(build, report.mode).map_err(|e| e.to_string())?);
+    }
+    Ok(())
+}
+
 fn run_all(args: &Args) -> Result<String, String> {
     let mode = args.mode();
     let names = bench::case_names().map_err(|e| e.to_string())?;
@@ -131,6 +147,11 @@ fn run_all(args: &Args) -> Result<String, String> {
     for name in &names {
         note(&format!("計測中: {name}"));
         cases.push(run_case(name, mode)?);
+    }
+    let mut builds = Vec::with_capacity(bench::Build::ALL.len());
+    for build in bench::Build::ALL {
+        note(&format!("計測中: {}", build.name()));
+        builds.push(bench::measure_build(build, mode).map_err(|e| e.to_string())?);
     }
     let mut report = Report {
         schema: bench::SCHEMA,
@@ -141,6 +162,7 @@ fn run_all(args: &Args) -> Result<String, String> {
         os: args.os.clone(),
         sample_rate: bench::SAMPLE_RATE,
         cases,
+        builds,
     };
     let to_json = |report: &Report| serde_json::to_string_pretty(report).map_err(|e| e.to_string());
     let Some(path) = &args.baseline else {
@@ -148,8 +170,14 @@ fn run_all(args: &Args) -> Result<String, String> {
     };
     let shown = path.display();
     if args.update {
+        let build_names: Vec<String> = report
+            .builds
+            .iter()
+            .map(|build| build.name.clone())
+            .collect();
         for _ in 0..RETRIES {
             measure_again(&mut report, &names)?;
+            measure_builds_again(&mut report, &build_names)?;
         }
         let markdown = bench::baseline_markdown(&report).map_err(|e| e.to_string())?;
         std::fs::write(path, markdown).map_err(|e| format!("{shown}: {e}"))?;
@@ -166,12 +194,15 @@ fn run_all(args: &Args) -> Result<String, String> {
                 let baseline =
                     bench::parse_baseline(&markdown).map_err(|e| format!("{shown}: {e}"))?;
                 for _ in 0..RETRIES {
-                    let regressed = bench::compare(&baseline, &report).regressed_cases;
-                    if regressed.is_empty() {
+                    let comparison = bench::compare(&baseline, &report);
+                    if comparison.regressed_cases.is_empty()
+                        && comparison.regressed_builds.is_empty()
+                    {
                         break;
                     }
                     note("基準より落ちて見える項目があります。外乱かどうかを確かめます");
-                    measure_again(&mut report, &regressed)?;
+                    measure_again(&mut report, &comparison.regressed_cases)?;
+                    measure_builds_again(&mut report, &comparison.regressed_builds)?;
                 }
                 note(&bench::comparison_text(
                     &baseline,
