@@ -7,3 +7,7 @@ apps/desktop/src-tauri/gen/
 *.wav
 # 見本のプロジェクトファイルはコミットする。
 !crates/aoto-file/tests/fixtures/*.aoto
+# スクリーンショットの検査 (apps/desktop/visual) が実行のたびに作り直すもの。基準の画像 (visual/baseline) はコミットする。
+apps/desktop/visual/out/
+apps/desktop/visual/report/
+apps/desktop/visual/test-results/

@@ -31,6 +31,7 @@ CI (`.github/workflows/ci.yml`) は同じスクリプトをジョブごとに呼
 | `types` | `scripts/gen-types.sh` の結果が、コミット済みの `apps/desktop/src/bindings/` と一致するか |
 | `deny` | `cargo deny check` (ライセンス・脆弱性・禁止クレート。設定は `deny.toml`)。`cargo install --locked cargo-deny` が必要 |
 | `frontend` | `apps/desktop` の検査 (`npm run check` があればそれ、なければビルドとテスト) |
+| `visual` | 画面のスクリーンショット・機能地図・デザインの決まり (`apps/desktop/visual`)。画像を基準と比べるのは Linux (CI) だけ |
 | `desktop` | アプリ本体 (`aoto-desktop`) の clippy とテスト (依頼の処理がドキュメントと音声スレッドに届くこと)。macOS のみ |
 | `bench` | 性能の計測が動くこと (`scripts/bench.sh --smoke`)。時間は検査しない |
 
@@ -120,7 +121,12 @@ CI (`.github/workflows/ci.yml`) は同じスクリプトをジョブごとに呼
 | 依存のライセンス・脆弱性 | `scripts/check.sh deny` | 3 |
 | `main` へ直接 push しない | `.githooks/pre-push`、`.claude/settings.json` の deny | 3 |
 | PR に検証を書く | CI の `PR / body` (`scripts/check-pr-body.sh`) | 3 |
-| デザイン (Blueprint テーマ) | CLAUDE.md | 4 |
+| 画面の見た目が意図せず変わらない | `apps/desktop/visual/tour.spec.ts` (基準の画像 `visual/baseline/` との比較。CI だけ) | 3 |
+| 描かれた要素に角丸が無い・フォントは UI のフォントだけ・色は `:root` の変数だけ | `apps/desktop/visual/designGuard.ts` (computed style) | 3 |
+| 画面の部品と、それが送る `Command` の一覧 (`docs/feature-map.md`) が画面と一致 | `apps/desktop/visual/featureMap.spec.ts`、`tour.spec.ts` | 3 |
+| スクリーンショット用の台本が、モデルの結果と一致 | `aoto-harness/tests/gui_scripts.rs` | 3 |
+| スクリーンショットを撮るブラウザの版が CI と `package.json` で同じ | `apps/desktop/src/test/visual.test.ts` | 3 |
+| デザイン (Blueprint テーマ) の、機械で見られない部分 | CLAUDE.md | 4 |
 
 ## lint で止まったら
 
@@ -235,6 +241,38 @@ aoto --live render out.wav                        # 起動中のアプリで、�
   ```
 
   指紋の差分は PR に現れるので、音が変わったことがレビューで見える。
+
+## 画面を確かめる
+
+アプリを起動しなくても、画面は画像で見られる。レビューでは差分より先に画像を見る。
+
+```sh
+scripts/check.sh visual        # 画像を作り、検査する。画像は apps/desktop/visual/out/<窓の大きさ>/<状態>.png
+```
+
+`apps/desktop/visual/` が、本物の画面のコードをブラウザ (Playwright の Chromium、画面なし) で動かす。
+Tauri との境界 (`src/api.ts`) だけを偽物 (`visual/fakeApi.ts`) に差し替えてあり、偽物は**台本**どおりに答える。
+台本 (`visual/scripts/*.ts`) は「この `Command` を送るとプロジェクトがこうなる」の並びで、Rust のモデルが作る
+(`crates/aoto-harness/tests/gui_scripts.rs`)。TypeScript でモデルを作り直してはいない。
+
+| 見るもの | 場所 |
+| --- | --- |
+| 撮る状態の一覧 (デモ、ピアノロール、再生中、未保存、エラー、あふれ、長い名前、空) | `apps/desktop/visual/shots.ts` |
+| 手元で撮った画像 | `apps/desktop/visual/out/` |
+| 基準の画像 (CI の環境で撮ったもの) | `apps/desktop/visual/baseline/` |
+| CI が撮った画像と、基準との差 (expected / actual / diff) | CI の frontend ジョブの artifact `visual` (`out/`、`report/index.html`) |
+| 画面の部品・アクセシブルな名前・送る `Command` の表 | [feature-map.md](feature-map.md) (生成物) |
+
+- **画像の比較は CI だけ。** 文字の描き方が OS で違うので、基準の画像は CI のコンテナ
+  (`mcr.microsoft.com/playwright`、版は `@playwright/test` と同じ) で撮ったものだけをコミットする。
+  macOS では画像を作るだけで比べない (その旨が出る)。機能地図とデザインの決まりは、どの OS でも検査する。
+- **意図して見た目や部品を変えたら** `scripts/update-visual.sh`。台本と機能地図を作り直す。
+  基準の画像は、push して CI が撮ったあとに `scripts/update-visual.sh --from-ci` で置き換え、画像を見てからコミットする
+  (Linux のコンテナの中なら、最初の 1 回で画像も更新される)。画像の差分は PR に現れる。
+- **状態を足す**: `gui_scripts.rs` の `scripts()` に台本を、`visual/shots.ts` に撮る状態を足し、`scripts/update-visual.sh`。
+- **部品を足した**: `scripts/update-visual.sh` が機能地図を作り直す。ボタン・選択・スライダー以外の操作 (ドラッグ、キー) は
+  `visual/featureMap.spec.ts` の `gesturesOf` / `otherRows` に足す (足さないと、その `Command` が地図に無いと言って落ちる)。
+- 待つときは画面の状態を待つ (`expect(...).toHaveText` など)。時間で待たない。
 
 ## 性能を確かめる
 
