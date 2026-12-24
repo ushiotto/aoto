@@ -4,12 +4,22 @@ import {
   clampLowest,
   dragMove,
   dragResize,
+  GRID_HEIGHT,
+  gridLines,
+  hiddenCount,
+  highestOf,
   initialLowest,
+  isVisible,
+  noteBox,
+  noteLeft,
   noteName,
   ROW_HEIGHT,
   ROWS,
+  shiftOctave,
+  stepCount,
   VELOCITY_HEIGHT,
   velocityAt,
+  velocityBarHeight,
 } from "./rollMath";
 
 test("note names", () => {
@@ -73,4 +83,37 @@ test("velocity lane maps height to 1-127", () => {
   expect(velocityAt(VELOCITY_HEIGHT / 2)).toBe(64);
   expect(velocityAt(-50)).toBe(127);
   expect(velocityAt(500)).toBe(1);
+});
+
+test("the visible range is two octaves and moves by octaves inside 0-127", () => {
+  expect(GRID_HEIGHT).toBe(ROWS * ROW_HEIGHT);
+  expect(highestOf(36)).toBe(59);
+  expect(isVisible(36, 36)).toBe(true);
+  expect(isVisible(59, 36)).toBe(true);
+  expect(isVisible(35, 36)).toBe(false);
+  expect(isVisible(60, 36)).toBe(false);
+  expect(hiddenCount([{ pitch: 35 }, { pitch: 36 }, { pitch: 60 }], 36)).toBe(2);
+  expect(shiftOctave(36, 1)).toBe(48);
+  expect(shiftOctave(36, -1)).toBe(24);
+  expect(shiftOctave(6, -1)).toBe(0);
+  expect(shiftOctave(100, 1)).toBe(104);
+});
+
+test("the grid has one column per sixteenth and a strong line per beat", () => {
+  expect(stepCount(4)).toBe(16);
+  expect(stepCount(0.1)).toBe(1);
+  expect(gridLines(16)).toEqual({ "--step": "6.25%", "--beat": "25%", "--row": `${ROW_HEIGHT}px` });
+});
+
+test("notes are placed by start, pitch and velocity, and clipped at the end of the clip", () => {
+  const placed = noteBox({ pitch: 59, start: 1, length: 0.5, velocity: 127 }, 4, 36);
+  expect(placed).toEqual({ left: "25%", width: "12.5%", top: 0, height: ROW_HEIGHT, opacity: 1 });
+  expect(noteBox({ pitch: 36, start: 3.5, length: 2, velocity: 127 }, 4, 36)).toMatchObject({
+    width: "12.5%",
+    top: (ROWS - 1) * ROW_HEIGHT,
+  });
+  expect(noteBox({ pitch: 36, start: 0, length: 1, velocity: 0 }, 4, 36).opacity).toBe(0.35);
+  expect(noteLeft({ start: 3 }, 4)).toBe("75%");
+  expect(velocityBarHeight(127)).toBe("100%");
+  expect(velocityBarHeight(0)).toBe("0%");
 });

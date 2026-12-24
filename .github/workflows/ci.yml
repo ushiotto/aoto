@@ -49,8 +49,8 @@ jobs:
           cache: npm
           cache-dependency-path: apps/desktop/package-lock.json
       - run: npm ci
-      - run: npm run build
-      - run: npm test
+      # 整形・lint (型情報つき)・CSS の lint・型検査・テスト・ビルドをまとめて実行する。
+      - run: npm run check
 
   # Tauri アプリ本体は macOS でしかビルドしない。
   desktop:

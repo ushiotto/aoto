@@ -1,4 +1,5 @@
 // ピアノロールの座標計算。DOM に依存しないのでテストしやすい。
+import type { Note } from "../types";
 
 /** 1 マスの長さ (拍)。16 分音符。 */
 export const STEP_BEATS = 0.25;
@@ -20,7 +21,7 @@ export function clampLowest(lowest: number): number {
 
 /** クリップを開いたときに表示する一番低い音。ノートがあればそれが収まる位置、なければ C1。 */
 export function initialLowest(pitches: number[]): number {
-  return clampLowest(pitches.length ? Math.min(...pitches) - 2 : 36);
+  return clampLowest(pitches.length > 0 ? Math.min(...pitches) - 2 : 36);
 }
 
 /** グリッド内のクリック位置を、ノートの高さと開始位置 (拍) に変換する。 */
@@ -43,11 +44,7 @@ export const VELOCITY_HEIGHT = 34;
 /** これより小さい動きはドラッグではなくクリックとして扱う (px)。 */
 export const DRAG_THRESHOLD = 3;
 
-interface NoteShape {
-  pitch: number;
-  start: number;
-  length: number;
-}
+type NoteShape = Pick<Note, "pitch" | "start" | "length">;
 
 /** 横方向の移動量 (px) を 16 分音符の数にする。 */
 function stepsMoved(dx: number, gridWidth: number, clipBeats: number): number {
@@ -89,4 +86,62 @@ export function dragResize(note: NoteShape, dx: number, gridWidth: number, clipB
 /** 強さの欄の中の縦位置 (px、上が 0) を velocity (1〜127) にする。 */
 export function velocityAt(y: number): number {
   return Math.max(1, Math.min(127, Math.round((1 - y / VELOCITY_HEIGHT) * 127)));
+}
+
+/** グリッドの高さ (px)。 */
+export const GRID_HEIGHT = ROWS * ROW_HEIGHT;
+
+/** 表示範囲の上端の音。 */
+export function highestOf(lowest: number): number {
+  return lowest + ROWS - 1;
+}
+
+/** その高さの音が表示範囲に入っているか。 */
+export function isVisible(pitch: number, lowest: number): boolean {
+  return pitch >= lowest && pitch <= highestOf(lowest);
+}
+
+/** 表示範囲の外にあるノートの数。 */
+export function hiddenCount(notes: Pick<Note, "pitch">[], lowest: number): number {
+  return notes.filter((n) => !isVisible(n.pitch, lowest)).length;
+}
+
+/** 表示範囲をオクターブ単位で動かす。 */
+export function shiftOctave(lowest: number, octaves: number): number {
+  return clampLowest(lowest + octaves * 12);
+}
+
+/** クリップの長さ (拍) を 16 分音符の数にする。最低 1。 */
+export function stepCount(clipBeats: number): number {
+  return Math.max(1, Math.round(clipBeats / STEP_BEATS));
+}
+
+/** グリッドの線の間隔。CSS 変数として `.roll-grid` に渡す。 */
+export function gridLines(steps: number): { "--step": string; "--beat": string; "--row": string } {
+  return { "--step": `${100 / steps}%`, "--beat": `${400 / steps}%`, "--row": `${ROW_HEIGHT}px` };
+}
+
+/** ノートの左端の位置 (クリップの幅に対する %)。 */
+export function noteLeft(note: Pick<Note, "start">, clipBeats: number): string {
+  return `${(note.start / clipBeats) * 100}%`;
+}
+
+/** グリッド上のノートの置き場所。クリップの終わりからはみ出す分は描かない。 */
+export function noteBox(
+  note: Note,
+  clipBeats: number,
+  lowest: number,
+): { left: string; width: string; top: number; height: number; opacity: number } {
+  return {
+    left: noteLeft(note, clipBeats),
+    width: `${(Math.min(note.length, clipBeats - note.start) / clipBeats) * 100}%`,
+    top: (highestOf(lowest) - note.pitch) * ROW_HEIGHT,
+    height: ROW_HEIGHT,
+    opacity: 0.35 + 0.65 * (note.velocity / 127),
+  };
+}
+
+/** 強さの棒の高さ (欄の高さに対する %)。 */
+export function velocityBarHeight(velocity: number): string {
+  return `${(velocity / 127) * 100}%`;
 }
