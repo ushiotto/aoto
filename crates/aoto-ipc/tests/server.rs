@@ -1382,6 +1382,19 @@ proptest! {
     }
 }
 
+/// 手放すと、`path` で接続を待っているスレッドに、やめるよう知らせる。
+struct StopOnDrop<'a> {
+    stop: &'a AtomicBool,
+    path: &'a std::path::Path,
+}
+
+impl Drop for StopOnDrop<'_> {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::SeqCst);
+        let _ = UnixStream::connect(self.path);
+    }
+}
+
 /// `call` は、応答を受け取る前に接続が切れたら、同じ id で 1 度だけ送り直す。
 #[test]
 fn call_resends_once_with_the_same_id_when_the_connection_breaks() {
@@ -1417,9 +1430,13 @@ fn call_resends_once_with_the_same_id_when_the_connection_breaks() {
                 }
                 lines
             });
+            // `exchange` の中で落ちても、待ち受けを止める (止めないと、テストが落ちずに待ち続ける)。
+            let stopping = StopOnDrop {
+                stop: &stop,
+                path: &path,
+            };
             exchange(&path);
-            stop.store(true, Ordering::SeqCst);
-            let _ = UnixStream::connect(&path);
+            drop(stopping);
             app.join().expect("app")
         });
         let _ = std::fs::remove_file(&path);

@@ -1068,6 +1068,19 @@ fn the_cli_sends_nothing_to_an_app_of_another_version_and_says_which_side_is_old
     }
 }
 
+/// 手放すと、`socket` で接続を待っているスレッドに、やめるよう知らせる。
+struct StopOnDrop<'a> {
+    stop: &'a std::sync::atomic::AtomicBool,
+    socket: &'a Path,
+}
+
+impl Drop for StopOnDrop<'_> {
+    fn drop(&mut self) {
+        self.stop.store(true, std::sync::atomic::Ordering::SeqCst);
+        let _ = UnixStream::connect(self.socket);
+    }
+}
+
 /// アプリの手前で中継する。ただし、最初の `lost` 本の接続では、依頼への応答を CLI に渡さずに切る
 /// (アプリは実行し終えている)。`exchange` には、中継のソケットの場所を渡す。
 fn through_a_relay_that_loses_responses(
@@ -1105,9 +1118,13 @@ fn through_a_relay_that_loses_responses(
                 }
             }
         });
+        // `exchange` の中で落ちても、中継を止める (止めないと、テストが落ちずに待ち続ける)。
+        let stopping = StopOnDrop {
+            stop: &stop,
+            socket: &socket,
+        };
         exchange(&socket);
-        stop.store(true, std::sync::atomic::Ordering::SeqCst);
-        let _ = UnixStream::connect(&socket);
+        drop(stopping);
     });
 }
 

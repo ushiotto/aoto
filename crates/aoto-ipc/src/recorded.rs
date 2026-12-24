@@ -183,17 +183,21 @@ mod tests {
         const REQUESTS: usize = 256;
         const BYTES: usize = 10_000;
         let mut recorded = Recorded::new(REQUESTS, BYTES);
+        let mut squeezed = 0;
         for n in 0..100_000 {
-            // 小さい応答と大きい応答、1 つで上限を超える応答を混ぜる。
-            let len = match n % 7 {
-                0 => 3_000,
-                3 => BYTES + 1,
+            // 小さい応答と大きい応答を混ぜる。ときどき、1 つで上限を超える応答も。
+            let len = match (n % 7, n % 97) {
+                (_, 3) => BYTES + 1,
+                (0, _) => 3_000,
                 _ => 40 + n % 50,
             };
+            let kept_before = recorded.kept;
             recorded.insert(id(n), 1, n % 2 == 0, &response(n, len));
             assert!(recorded.len() <= REQUESTS, "{n}");
             assert_eq!(recorded.order.len(), recorded.len(), "{n}");
             assert!(recorded.bytes <= BYTES, "{n}: {}", recorded.bytes);
+            // バイト数の上限で、古い応答が実際に捨てられている (数の上限だけで収まっているのではない)。
+            squeezed += usize::from(len <= BYTES && recorded.kept <= kept_before);
             assert_eq!(recount(&recorded), (recorded.kept, recorded.bytes), "{n}");
             // いま答えた依頼は、必ず覚えている。
             match recorded.find(&id(n), 1) {
@@ -210,6 +214,7 @@ mod tests {
                 assert!(recorded.find(&id(n - REQUESTS + 1), 1).is_some(), "{n}");
             }
         }
+        assert!(squeezed > 10_000, "{squeezed}");
         // 応答が残っているのは、新しい側のひと続き。
         let kept: Vec<bool> = recorded
             .order
