@@ -60,10 +60,11 @@ impl Args {
 
 /// 子プロセスの中身。プロジェクトを 1 つ組み立てて測る。
 fn measure_case(name: &str, mode: Mode) -> Result<CaseReport, String> {
-    let project = bench::project(name)
+    let session = bench::session(name)
         .map_err(|e| format!("{name}: プロジェクトを組み立てられません ({e})"))?
         .ok_or_else(|| format!("{name}: 知らないプロジェクトです"))?;
-    bench::measure(name, &project, bench::plan(name, mode)).map_err(|e| format!("{name}: {e}"))
+    bench::measure(name, session.project(), bench::plan(name, mode))
+        .map_err(|e| format!("{name}: {e}"))
 }
 
 /// `/usr/bin/time -l` の出力から、最大メモリ (バイト) を取り出す。

@@ -24,7 +24,11 @@ const COLUMNS: [&str; 4] = ["peak", "rms", "mean", "diff_rms"];
 const UPDATE_ENV: &str = "AOTO_UPDATE_GOLDEN";
 
 fn cases() -> Vec<(&'static str, Project)> {
-    projects::golden().expect("build the golden projects")
+    projects::golden()
+        .expect("build the golden projects")
+        .into_iter()
+        .map(|(name, session)| (name, session.project().clone()))
+        .collect()
 }
 
 /// ブロックごとの [ピーク, RMS, 平均, 隣り合うサンプルの差の RMS]。左チャンネルで測る。

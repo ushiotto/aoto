@@ -1,10 +1,11 @@
 //! 検査と計測に使う、決まったプロジェクト。音の指紋 (`tests/golden_audio.rs`) と
 //! 性能の計測 ([`crate::bench`]) が同じものを使う。
 
+use std::cell::Cell;
 use std::io::{BufReader, Read};
 
 use aoto_core::{
-    Command, CommandError, Distortion, Filter, Instrument, InvalidProject, Project, Session,
+    Command, CommandError, Distortion, Filter, Instrument, InvalidProject, Session,
     MAX_NOTES_PER_CLIP, MAX_TRACKS,
 };
 
@@ -32,7 +33,7 @@ impl std::fmt::Display for BuildError {
 
 impl std::error::Error for BuildError {}
 
-fn session(mut session: Session, commands: &[Command]) -> Result<Project, BuildError> {
+fn session(mut session: Session, commands: &[Command]) -> Result<Session, BuildError> {
     for command in commands {
         session
             .dispatch(command)
@@ -41,11 +42,11 @@ fn session(mut session: Session, commands: &[Command]) -> Result<Project, BuildE
                 source,
             })?;
     }
-    Ok(session.project().clone())
+    Ok(session)
 }
 
 /// 1 トラックに 2 拍のノートを 1 つ置いて鳴らす (120 BPM なので 1 秒鳴って 1 秒休む)。
-fn solo(instrument: Instrument, pitch: u8, shape: &[Command]) -> Result<Project, BuildError> {
+fn solo(instrument: Instrument, pitch: u8, shape: &[Command]) -> Result<Session, BuildError> {
     let mut commands = vec![
         Command::TrackAdd {
             name: "Solo".to_owned(),
@@ -79,12 +80,12 @@ fn solo(instrument: Instrument, pitch: u8, shape: &[Command]) -> Result<Project,
     session(Session::default(), &commands)
 }
 
-/// 音の指紋を取るプロジェクト。音に関わる機能を足したら、それを通るものをここに足す。
+/// 音の指紋を取るプロジェクト (を持つセッション)。音に関わる機能を足したら、それを通るものをここに足す。
 ///
 /// # Errors
 ///
 /// コマンドが断ったとき (コマンドや値の範囲を変えたら、ここも合わせる)。
-pub fn golden() -> Result<Vec<(&'static str, Project)>, BuildError> {
+pub fn golden() -> Result<Vec<(&'static str, Session)>, BuildError> {
     Ok(vec![
         (
             "demo_drop",
@@ -232,61 +233,59 @@ fn json(value: &impl serde::Serialize) -> Result<String, BuildError> {
 ///
 /// コマンドを 1 つずつ通すと、上限のノート数では履歴の複製だけで数分かかる。ID は数から作れないので、
 /// プロジェクトファイルと同じ入口 (JSON) から読み込み、コマンドと同じ範囲の検査
-/// ([`Project::validate`]、[`Session::validate_counters`]、[`Session::validate_ids_of`]) を通す。
+/// ([`aoto_core::Project::validate`]、[`Session::validate_counters`]、[`Session::validate_ids_of`]) を通す。
 /// ID は 1 から順に振る (シーン、続けてトラックごとにトラック・クリップ・ノート)。
 /// ファイルの検査 (`aoto_file::validation::validate`) をすべて通ることは、下のテストで確かめる。
 fn every_track_playing(tones: impl Fn(usize) -> Vec<Tone>) -> Result<Session, BuildError> {
     const SCENE_ID: u64 = 1;
-    let mut next_id = SCENE_ID + 1;
-    let mut tracks = Vec::with_capacity(MAX_TRACKS);
+    // 次に振る ID。JSON を先頭から読ませながら進め、最後に `next_id` として書く。
+    let next_id = Cell::new(SCENE_ID + 1);
+    let take_id = || next_id.replace(next_id.get() + 1);
+    let mut heads = Vec::with_capacity(MAX_TRACKS);
     let shapes = (0..MAX_TRACKS)
         .zip(INSTRUMENTS.iter().cycle())
         .zip(FILTERS.iter().cycle())
         .zip(DISTORTIONS.iter().cycle());
     for (((index, instrument), filter), distortion) in shapes {
-        let tones = tones(index);
-        let (track_id, clip_id, first_note_id) = (next_id, next_id + 1, next_id + 2);
-        next_id = first_note_id + tones.len() as u64;
         // gain は、足し合わせても桁があふれない大きさにする (処理の重さは変わらない)。
-        let head = format!(
-            r#"{{"id":{track_id},"name":"T{number}","gain_db":-48.0,"drive_db":12.0,"instrument":{instrument},"distortion":{distortion},"crush_bits":8,"crush_rate_hz":12000.0,"filter":{filter},"cutoff_hz":1200.0,"resonance":0.5,"playing":1,"clips":[{{"id":{clip_id},"name":"Stress","length_beats":{STRESS_CLIP_BEATS:?},"notes":["#,
+        heads.push(format!(
+            r#""name":"T{number}","gain_db":-48.0,"drive_db":12.0,"instrument":{instrument},"distortion":{distortion},"crush_bits":8,"crush_rate_hz":12000.0,"filter":{filter},"cutoff_hz":1200.0,"resonance":0.5,"playing":1"#,
             number = index + 1,
             instrument = json(instrument)?,
             distortion = json(distortion)?,
             filter = json(filter)?,
-        );
-        tracks.push((index, head, first_note_id, tones));
+        ));
     }
 
     let before = format!(
-        r#"{{"revision":0,"undo":[],"redo":[],"next_id":{next_id},"project":{{"tempo":174.0,"scenes":[{{"id":{SCENE_ID},"name":"A"}}],"tracks":["#
+        r#"{{"revision":0,"undo":[],"redo":[],"project":{{"tempo":174.0,"scenes":[{{"id":{SCENE_ID},"name":"A"}}],"tracks":["#
     );
-    let chunks = std::iter::once(before)
-        .chain(
-            tracks
-                .into_iter()
-                .flat_map(|(index, head, first_note_id, tones)| {
-                    let separator = if index == 0 { "" } else { "," };
-                    let notes = tones.into_iter().zip(first_note_id..).map(move |(tone, id)| {
-                        let Tone {
-                            pitch,
-                            start,
-                            length,
-                            velocity,
-                        } = tone;
-                        let separator = if id == first_note_id { "" } else { "," };
-                        format!(
-                            r#"{separator}{{"id":{id},"pitch":{pitch},"start":{start:?},"length":{length:?},"velocity":{velocity}}}"#
-                        )
-                    });
-                    std::iter::once(format!("{separator}{head}"))
-                        .chain(notes)
-                        .chain(std::iter::once("]}]}".to_owned()))
-                }),
-        )
-        .chain(std::iter::once("]}}".to_owned()));
+    let tracks = heads.into_iter().enumerate().flat_map(|(index, head)| {
+        let separator = if index == 0 { "" } else { "," };
+        let (track_id, clip_id) = (take_id(), take_id());
+        let open = format!(
+            r#"{separator}{{"id":{track_id},{head},"clips":[{{"id":{clip_id},"name":"Stress","length_beats":{STRESS_CLIP_BEATS:?},"notes":["#
+        );
+        let notes = tones(index).into_iter().enumerate().map(|(nth, tone)| {
+            let Tone {
+                pitch,
+                start,
+                length,
+                velocity,
+            } = tone;
+            let separator = if nth == 0 { "" } else { "," };
+            let id = take_id();
+            format!(
+                r#"{separator}{{"id":{id},"pitch":{pitch},"start":{start:?},"length":{length:?},"velocity":{velocity}}}"#
+            )
+        });
+        std::iter::once(open)
+            .chain(notes)
+            .chain(std::iter::once("]}]}".to_owned()))
+    });
+    let after = std::iter::once_with(|| format!(r#"]}},"next_id":{}}}"#, next_id.get()));
     let reader = BufReader::new(Chunks {
-        rest: chunks,
+        rest: std::iter::once(before).chain(tracks).chain(after),
         current: Vec::new(),
         at: 0,
     });
@@ -306,7 +305,13 @@ fn pitch_of(index: usize) -> u8 {
     u8::try_from(index % 128).unwrap_or(0)
 }
 
-fn busy_session() -> Result<Session, BuildError> {
+/// 曲として作りうる重い状態: 上限の数のトラックすべてが、16 分音符で 4 音の和音を鳴らし続ける
+/// (どの瞬間も 1 トラックあたり 4 音、全体で `MAX_TRACKS * 4` 音)。
+///
+/// # Errors
+///
+/// 値の範囲が変わって、この状態がコマンドでは作れなくなったとき。
+pub fn all_tracks_busy() -> Result<Session, BuildError> {
     every_track_playing(|track| {
         (0..16u8)
             .flat_map(|step| {
@@ -321,7 +326,13 @@ fn busy_session() -> Result<Session, BuildError> {
     })
 }
 
-fn worst_session() -> Result<Session, BuildError> {
+/// コマンドが許すいちばん重い状態: 上限の数のトラックすべてで、上限 ([`MAX_NOTES_PER_CLIP`]) の数の
+/// ノートが同時に鳴り続ける。
+///
+/// # Errors
+///
+/// 値の範囲が変わって、この状態がコマンドでは作れなくなったとき。
+pub fn all_notes_sounding() -> Result<Session, BuildError> {
     every_track_playing(|track| {
         (0..MAX_NOTES_PER_CLIP)
             .map(|index| Tone {
@@ -334,36 +345,16 @@ fn worst_session() -> Result<Session, BuildError> {
     })
 }
 
-/// 曲として作りうる重い状態: 上限の数のトラックすべてが、16 分音符で 4 音の和音を鳴らし続ける
-/// (どの瞬間も 1 トラックあたり 4 音、全体で `MAX_TRACKS * 4` 音)。
-///
-/// # Errors
-///
-/// 値の範囲が変わって、この状態がコマンドでは作れなくなったとき。
-pub fn all_tracks_busy() -> Result<Project, BuildError> {
-    Ok(busy_session()?.project().clone())
-}
-
-/// コマンドが許すいちばん重い状態: 上限の数のトラックすべてで、上限 ([`MAX_NOTES_PER_CLIP`]) の数の
-/// ノートが同時に鳴り続ける。
-///
-/// # Errors
-///
-/// 値の範囲が変わって、この状態がコマンドでは作れなくなったとき。
-pub fn all_notes_sounding() -> Result<Project, BuildError> {
-    Ok(worst_session()?.project().clone())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
     fn the_worst_case_sits_exactly_at_the_limits_commands_enforce() {
-        let mut session = worst_session().expect("build");
+        let mut session = all_notes_sounding().expect("build");
         // 手で組み立てたものが、プロジェクトファイルとして受け付けられる (ID が重ならない、など)。
         aoto_file::validation::validate(&session).expect("a valid file");
-        aoto_file::validation::validate(&busy_session().expect("build")).expect("a valid file");
+        aoto_file::validation::validate(&all_tracks_busy().expect("build")).expect("a valid file");
         let project = session.project().clone();
         assert_eq!(project.tracks.len(), MAX_TRACKS);
         assert!(project.tracks.iter().all(|track| {
@@ -401,9 +392,9 @@ mod tests {
 
     #[test]
     fn the_busy_project_keeps_four_notes_sounding_on_every_track() {
-        let project = all_tracks_busy().expect("build");
-        assert_eq!(project.tracks.len(), MAX_TRACKS);
-        for track in &project.tracks {
+        let session = all_tracks_busy().expect("build");
+        assert_eq!(session.project().tracks.len(), MAX_TRACKS);
+        for track in &session.project().tracks {
             let clip = track.clips[0].as_ref().expect("clip");
             for step in 0..16 {
                 let at = f64::from(step) * 0.25 + 0.1;

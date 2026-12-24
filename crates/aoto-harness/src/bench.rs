@@ -7,7 +7,7 @@
 
 use std::time::{Duration, Instant};
 
-use aoto_core::{Generation, Project};
+use aoto_core::{Generation, Project, Session};
 use aoto_engine::Engine;
 use serde::{Deserialize, Serialize};
 
@@ -61,19 +61,19 @@ pub fn case_names() -> Result<Vec<String>, BuildError> {
     Ok(names)
 }
 
-/// 名前からプロジェクトを組み立てる。知らない名前は `None`。
+/// 名前からプロジェクト (を持つセッション) を組み立てる。知らない名前は `None`。
 ///
 /// # Errors
 ///
 /// プロジェクトを組み立てられなかったとき。
-pub fn project(name: &str) -> Result<Option<Project>, BuildError> {
+pub fn session(name: &str) -> Result<Option<Session>, BuildError> {
     Ok(match name {
         BUSY => Some(projects::all_tracks_busy()?),
         WORST => Some(projects::all_notes_sounding()?),
         _ => projects::golden()?
             .into_iter()
             .find(|(golden, _)| *golden == name)
-            .map(|(_, project)| project),
+            .map(|(_, session)| session),
     })
 }
 
@@ -648,8 +648,8 @@ mod tests {
     }
 
     fn measured() -> Report {
-        let project = project("demo_drop").expect("build").expect("known");
-        let mut case = measure("demo_drop", &project, TINY).expect("measure");
+        let session = session("demo_drop").expect("build").expect("known");
+        let mut case = measure("demo_drop", session.project(), TINY).expect("measure");
         case.peak_rss_bytes = Some(8 << 20);
         report(vec![case])
     }
@@ -670,7 +670,7 @@ mod tests {
                 }
             }
         }
-        assert!(project("no such case").expect("build").is_none());
+        assert!(session("no such case").expect("build").is_none());
     }
 
     #[test]
@@ -700,8 +700,11 @@ mod tests {
             frames: 1_000,
             ..TINY
         };
-        let playing = project("solo_saw").expect("build").expect("known");
-        assert_eq!(measure("x", &playing, odd), Err(MeasureError::BadPlan(odd)));
+        let playing = session("solo_saw").expect("build").expect("known");
+        assert_eq!(
+            measure("x", playing.project(), odd),
+            Err(MeasureError::BadPlan(odd))
+        );
     }
 
     #[test]
