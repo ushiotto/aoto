@@ -29,11 +29,11 @@ fn run(live: Arc<ArcSwap<Project>>) -> Result<(), Box<dyn std::error::Error>> {
     }
     let config = supported.config();
     let channels = usize::from(config.channels);
-    let mut engine = Engine::new(config.sample_rate.0);
+    let mut engine = Engine::new(config.sample_rate);
     let mut stereo = vec![0.0f32; MAX_BLOCK_FRAMES * 2];
 
     let stream = device.build_output_stream(
-        &config,
+        config,
         move |data: &mut [f32], _: &cpal::OutputCallbackInfo| {
             // TODO: 差し替え直後は古い Project の解放がこのスレッドで起きうる。
             // 解放を別スレッドへ送る仕組みに替える。
@@ -54,7 +54,7 @@ fn run(live: Arc<ArcSwap<Project>>) -> Result<(), Box<dyn std::error::Error>> {
                 {
                     for (c, sample) in dst.iter_mut().enumerate() {
                         *sample = if channels == 1 {
-                            (src[0] + src[1]) * 0.5
+                            f32::midpoint(src[0], src[1])
                         } else {
                             src.get(c).copied().unwrap_or(0.0)
                         };
