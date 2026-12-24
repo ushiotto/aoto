@@ -16,24 +16,47 @@
 mod v0_to_v1;
 mod v1_to_v2;
 mod v2_to_v3;
+mod v3_to_v4;
 
 use serde_json::Value;
+
+/// ペイロードに、手順が運べない項目があれば、その場所 (JSON pointer) を返す ([`Step::check`])。
+pub type Check = fn(&Value) -> Result<(), String>;
 
 /// 版 `from` のペイロードを、版 `from + 1` のペイロードに書き換える手順。
 #[derive(Debug, Clone, Copy)]
 pub struct Step {
     pub from: u64,
+    /// 書き換える前に、この手順が運べない項目 (その版にない項目) がペイロードにないかを見る。
+    /// あれば、その場所 (JSON pointer) を返す。読み込みは「知らない項目」として断られ、ファイルは変わらない。
+    ///
+    /// 手順が中身を作り直す (写しを変更に直す、など) とき、作り直したあとには残らない項目を、ここで見つける。
+    /// 中身をそのまま運ぶ手順は `None`: 知らない項目も運ばれ、いまの版の型つきの読み取りが断る。
+    pub check: Option<Check>,
     pub run: fn(&mut Value),
 }
 
 /// すべての手順。`STEPS[n]` が版 n を版 n + 1 にする。
-pub const STEPS: &[Step] = &[v0_to_v1::STEP, v1_to_v2::STEP, v2_to_v3::STEP];
+pub const STEPS: &[Step] = &[
+    v0_to_v1::STEP,
+    v1_to_v2::STEP,
+    v2_to_v3::STEP,
+    v3_to_v4::STEP,
+];
 
 /// 版 `version` のペイロードを、いまの版まで上げる。
-pub(crate) fn upgrade(version: u64, payload: &mut Value) {
+///
+/// # Errors
+///
+/// 途中の手順が運べない項目があるとき。その場所 (その手順の版のペイロードの中の JSON pointer) を返す。
+pub(crate) fn upgrade(version: u64, payload: &mut Value) -> Result<(), String> {
     for step in STEPS.iter().filter(|step| step.from >= version) {
+        if let Some(check) = step.check {
+            check(payload)?;
+        }
         (step.run)(payload);
     }
+    Ok(())
 }
 
 #[cfg(test)]

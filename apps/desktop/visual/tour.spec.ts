@@ -2,7 +2,7 @@
 import { join } from "node:path";
 import { expect, test } from "@playwright/test";
 import { requestToCli, toCli } from "../src/logic/cli";
-import { open } from "./app";
+import { open, takeReceived } from "./app";
 import { listControls } from "./controls";
 import { DESIGN_MESSAGE, designProblems } from "./designGuard";
 import { unmapped } from "./featureMap";
@@ -22,8 +22,14 @@ for (const shot of SHOTS) {
       const step = script.steps[index];
       if (!step)
         throw new Error(`台本 ${shot.script} に ${index + 1} 手めがありません (visual/shots.ts の clicks が多い)。`);
+      await takeReceived(page);
       await page.getByRole("button", { name, exact: true }).click();
-      await expect(status.getByText(`$ ${toCli(step.command)}`, { exact: true })).toBeVisible();
+      // 下の帯に出るのは、画面がいま送った依頼の行 (つまみの操作にはジェスチャーの合言葉が付く)。
+      // 送った Command が台本の手と同じことは、偽の API (fakeApi.ts) が確かめている。
+      const [sent] = await takeReceived(page);
+      if (sent?.op !== "dispatch") throw new Error(`「${name}」を押しても Command が送られませんでした。`);
+      expect(toCli(sent.command)).toBe(toCli(step.command));
+      await expect(status.getByText(`$ ${requestToCli(sent)}`, { exact: true })).toBeVisible();
       await expect(status.locator("span").last()).toHaveText("error" in step ? step.error : "ok");
     }
     if (shot.saveAs) {

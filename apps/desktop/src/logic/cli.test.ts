@@ -64,6 +64,22 @@ const EXAMPLES: Request[] = [
   { op: "save", path: "/tmp/-draft/ベース.aoto" },
   ...COMMANDS.map((command): Request => ({ op: "dispatch", command })),
   { op: "dispatch", command: { type: "track_set_gain", track: { id: 7 }, db: -6.5 }, expected_revision: 12 },
+  // つまみを続けて動かしたときの合言葉 (src/logic/gesture.ts)。
+  { op: "dispatch", command: { type: "tempo_set", bpm: 175 }, gesture: "tempo:12" },
+  { op: "dispatch", command: { type: "track_set_gain", track: 2, db: -3 }, gesture: "track_set_gain:2:40" },
+  { op: "dispatch", command: { type: "tempo_set", bpm: 90 }, expected_revision: 3, gesture: "my gesture's key" },
+  // まとめて実行する (CLI だけ。画面の外から来たものを、画面の下に出す)。
+  { op: "batch", commands: [] },
+  {
+    op: "batch",
+    commands: [
+      { type: "track_add", name: "Sub Bass" },
+      { type: "track_set_gain", track: 1, db: -6.5 },
+      { type: "clip_set", track: { id: 7 }, scene: 2, name: "it's" },
+      { type: "note_move", track: 1, scene: { clip: 8 }, note: { id: 9 }, pitch: 60, start: 1.5 },
+    ],
+  },
+  { op: "batch", commands: [{ type: "tempo_set", bpm: 120 }], expected_revision: 12, gesture: "sweep" },
 ];
 
 const lines = EXAMPLES.map((request) => ({ request, line: requestToCli(request) }));
@@ -116,6 +132,18 @@ test("file actions become live CLI lines", () => {
     "aoto --live save '/Users/me/my song.aoto'",
   );
   expect(requestToCli({ op: "dispatch", command: { type: "undo" } })).toBe("aoto --live undo");
+});
+
+test("a gesture and a batch become live CLI lines", () => {
+  expect(toCli({ type: "tempo_set", bpm: 175 }, undefined, "tempo:12")).toBe(
+    "aoto --live --gesture tempo:12 tempo-set 175",
+  );
+  expect(toCli({ type: "track_set_gain", track: 1, db: -3 }, 7, "track_set_gain:1:7")).toBe(
+    "aoto --live --expected-revision 7 --gesture track_set_gain:1:7 track-set-gain -- 1 -3",
+  );
+  expect(requestToCli({ op: "batch", commands: [{ type: "tempo_set", bpm: 120 }, { type: "undo" }] })).toBe(
+    `aoto --live batch '[{"type":"tempo_set","bpm":120},{"type":"undo"}]'`,
+  );
 });
 
 test("file name is the last part of the path", () => {

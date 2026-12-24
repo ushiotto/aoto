@@ -13,6 +13,8 @@ serde_json = { workspace = true, features = ["float_roundtrip"] }
 thiserror.workspace = true
 
 [dev-dependencies]
+# テストは、ランダムなコマンド列の生成器 (`strategies`) を使う。
+aoto-core = { workspace = true, features = ["proptest"] }
 aoto-engine.workspace = true
 proptest = "1"
 

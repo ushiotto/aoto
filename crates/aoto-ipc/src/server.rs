@@ -266,7 +266,7 @@ fn serve_connection(
     shared: &Shared,
     jobs: &SyncSender<Job>,
 ) -> io::Result<()> {
-    let mut buffer = Vec::new();
+    let mut buffer = LineBuffer::default();
     for _ in 0..limits.max_requests_per_connection {
         let deadline = Instant::now().checked_add(limits.request_timeout);
         let failure = match read_line(stream, &mut buffer, limits.max_request_bytes, deadline)? {
@@ -317,20 +317,67 @@ enum Line {
     TimedOut,
 }
 
+/// 接続 1 つの、読んだがまだ行になっていないバイト。
+///
+/// 改行は、まだ探していないところからだけ探す (`searched` より前に改行はない)。読むたびに先頭から探し直すと、
+/// 長い 1 行を細かく送られたときに、行の長さの 2 乗に比例する仕事になる (1 MiB を 4 KiB ずつで、のべ 129 MiB)。
+#[derive(Default)]
+struct LineBuffer {
+    bytes: Vec<u8>,
+    /// `bytes` のうち、改行がないと分かっている先頭の長さ。
+    searched: usize,
+    /// 改行を探して見たバイトの、のべ数。
+    #[cfg(test)]
+    examined: usize,
+}
+
+impl LineBuffer {
+    fn len(&self) -> usize {
+        self.bytes.len()
+    }
+
+    fn extend(&mut self, bytes: &[u8]) {
+        self.bytes.extend_from_slice(bytes);
+    }
+
+    /// 改行までの 1 行 (改行は含まない) を取り出す。残りは次の行の先頭。改行がまだなければ `None`。
+    fn take_line(&mut self) -> Option<Vec<u8>> {
+        let fresh = self.bytes.get(self.searched..).unwrap_or_default();
+        let found = fresh.iter().position(|byte| *byte == b'\n');
+        #[cfg(test)]
+        {
+            self.examined += found.map_or(fresh.len(), |offset| offset + 1);
+        }
+        let Some(offset) = found else {
+            self.searched = self.bytes.len();
+            return None;
+        };
+        let end = self.searched.saturating_add(offset);
+        let rest = self.bytes.split_off(end.saturating_add(1));
+        let mut line = std::mem::replace(&mut self.bytes, rest);
+        line.pop();
+        self.searched = 0;
+        Some(line)
+    }
+
+    /// 改行なしで相手が書き終えたときの、残りすべて。
+    fn take_rest(&mut self) -> Vec<u8> {
+        self.searched = 0;
+        std::mem::take(&mut self.bytes)
+    }
+}
+
 /// 1 行読む。`buffer` には次の行の先頭が残ることがあるので、同じ接続では同じものを渡す。
 /// `buffer` が `max + 1` バイトを超えることはない。
 fn read_line(
     stream: &UnixStream,
-    buffer: &mut Vec<u8>,
+    buffer: &mut LineBuffer,
     max: usize,
     deadline: Option<Instant>,
 ) -> io::Result<Line> {
     let mut chunk = [0_u8; 4096];
     loop {
-        if let Some(end) = buffer.iter().position(|byte| *byte == b'\n') {
-            let rest = buffer.split_off(end.saturating_add(1));
-            let mut line = std::mem::replace(buffer, rest);
-            line.pop();
+        if let Some(line) = buffer.take_line() {
             return Ok(Line::Complete(line));
         }
         if buffer.len() > max {
@@ -346,9 +393,9 @@ fn read_line(
         let room = max.saturating_sub(buffer.len()).saturating_add(1);
         let want = chunk.get_mut(..room.min(4096)).unwrap_or_default();
         match (&*stream).read(want) {
-            Ok(0) if buffer.is_empty() => return Ok(Line::Closed),
-            Ok(0) => return Ok(Line::Complete(std::mem::take(buffer))),
-            Ok(read) => buffer.extend_from_slice(want.get(..read).unwrap_or_default()),
+            Ok(0) if buffer.len() == 0 => return Ok(Line::Closed),
+            Ok(0) => return Ok(Line::Complete(buffer.take_rest())),
+            Ok(read) => buffer.extend(want.get(..read).unwrap_or_default()),
             Err(e) if timed_out(&e) => return Ok(Line::TimedOut),
             Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
             Err(e) => return Err(e),
@@ -394,4 +441,48 @@ fn timed_out(error: &io::Error) -> bool {
         error.kind(),
         io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// レビュー (#82): 読むたびに先頭から改行を探し直していた。上限いっぱいの 1 行 (1 MiB) を 4 KiB ずつ
+    /// 受け取ると、のべ 129 MiB を見ることになる。見るのは、届いたバイトそれぞれ 1 度だけ。
+    #[test]
+    fn a_long_line_that_arrives_in_small_pieces_is_searched_once() {
+        let limit = Limits::default().max_request_bytes;
+        let mut line = vec![b'x'; limit - 1];
+        line.push(b'\n');
+        let mut buffer = LineBuffer::default();
+        let mut taken = None;
+        for piece in line.chunks(4096) {
+            assert!(taken.is_none());
+            buffer.extend(piece);
+            taken = buffer.take_line();
+        }
+        assert_eq!(taken.map(|line| line.len()), Some(limit - 1));
+        assert_eq!(buffer.examined, limit, "届いたバイトの数だけ");
+        assert_eq!(buffer.len(), 0);
+    }
+
+    #[test]
+    fn lines_come_out_one_by_one_and_the_rest_stays_for_the_next_read() {
+        let mut buffer = LineBuffer::default();
+        buffer.extend(b"one\ntwo\nthr");
+        assert_eq!(buffer.take_line().as_deref(), Some(&b"one"[..]));
+        assert_eq!(buffer.take_line().as_deref(), Some(&b"two"[..]));
+        assert_eq!(buffer.take_line(), None);
+        assert_eq!(buffer.take_line(), None);
+        buffer.extend(b"ee\n\nlast");
+        assert_eq!(buffer.take_line().as_deref(), Some(&b"three"[..]));
+        assert_eq!(buffer.take_line().as_deref(), Some(&b""[..]));
+        assert_eq!(buffer.take_line(), None);
+        assert_eq!(buffer.take_rest(), b"last");
+        assert_eq!(buffer.len(), 0);
+        buffer.extend(b"again\n");
+        assert_eq!(buffer.take_line().as_deref(), Some(&b"again"[..]));
+        // 見たバイトは、届いたバイト (25) を超えない。
+        assert!(buffer.examined <= 25, "{}", buffer.examined);
+    }
 }

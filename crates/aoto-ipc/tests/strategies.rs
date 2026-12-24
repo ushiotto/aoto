@@ -6,14 +6,14 @@ use std::collections::BTreeSet;
 use std::path::PathBuf;
 
 use aoto_core::CommandClass;
-use aoto_ipc::strategies::{any_request, dispatch, document};
+use aoto_ipc::strategies::{any_request, batch, dispatch, document};
 use aoto_ipc::{Request, RequestClass};
 use proptest::prelude::*;
 use proptest::strategy::ValueTree;
 use proptest::test_runner::TestRunner;
 
 /// variant の数。足すと [`index`] がコンパイルできなくなるので、そこに腕を足し、ここを増やす。
-const VARIANTS: usize = 5;
+const VARIANTS: usize = 6;
 
 /// どの variant か。「それ以外」の腕を書かない。
 fn index(request: &Request) -> usize {
@@ -23,6 +23,7 @@ fn index(request: &Request) -> usize {
         Request::New => 2,
         Request::Open { .. } => 3,
         Request::Save { .. } => 4,
+        Request::Batch { .. } => 5,
     }
 }
 
@@ -74,5 +75,30 @@ fn the_strategies_generate_every_request_in_every_class() {
     assert!(classes
         .iter()
         .all(|class| matches!(class, RequestClass::Command(_))));
+    // バッチは編集。合言葉つきの依頼も、空のバッチも作る。
+    let batches = samples(batch(), 500);
+    for request in &batches {
+        assert_eq!(
+            request.class(),
+            RequestClass::Command(CommandClass::Edit),
+            "{request:?}"
+        );
+    }
+    assert!(batches
+        .iter()
+        .any(|request| matches!(request, Request::Batch { commands, .. } if commands.is_empty())));
+    assert!(batches
+        .iter()
+        .any(|request| matches!(request, Request::Batch { commands, .. } if commands.len() > 1)));
+    assert!(all.iter().any(|request| matches!(
+        request,
+        Request::Dispatch {
+            gesture: Some(_),
+            ..
+        } | Request::Batch {
+            gesture: Some(_),
+            ..
+        }
+    )));
     assert_eq!(Request::Show.class(), RequestClass::Read);
 }

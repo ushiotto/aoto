@@ -12,6 +12,8 @@
 //!   ディスクについての例外は 1 つだけ: 保存しようとした場所の隣に、排他のための `.<ファイル名>.lock` が新しくできることがある
 //!   (消さない決まり。[`aoto_file::save`])。ほかのファイルは、書きかけを置く名前にもとからあったものも含めて、変わらない。
 //! - 成功して、鳴らすものが変わりうる依頼のあとは、`App::new` に渡した `publish` が必ず 1 度呼ばれる
+//!   (編集をまとめたバッチも、中のコマンドの数によらず 1 度。履歴も revision も 1 つぶん)。
+//!   そう呼ぶ場所は 1 つだけ
 //!   (音声スレッドへの受け渡しは、ここ 1 か所)。渡すかどうかは、依頼の variant ごとに `reaches_the_sound` が決める。
 //! - ファイルは読み書きするが、スレッド・ロック・音声デバイス・ウィンドウは持たない。
 //!
@@ -63,19 +65,25 @@
 //! ```compile_fail,E0616
 //! let app = aoto_app::App::new(aoto_core::Session::demo(), |_| {});
 //! let mut document = app.document().clone();
-//! document.dirty = true;
+//! document.saved = document.session().position();
 //! ```
 //!
 //! ```compile_fail,E0624
 //! let app = aoto_app::App::new(aoto_core::Session::demo(), |_| {});
 //! let mut document = app.document().clone();
-//! document.dispatch_expecting(&aoto_core::Command::Undo, None);
+//! document.dispatch(&aoto_core::Command::Undo, None, None);
 //! ```
 //!
 //! ```compile_fail,E0624
 //! let app = aoto_app::App::new(aoto_core::Session::demo(), |_| {});
 //! let mut document = app.document().clone();
 //! document.reset();
+//! ```
+//!
+//! ```compile_fail,E0624
+//! let app = aoto_app::App::new(aoto_core::Session::demo(), |_| {});
+//! let mut document = app.document().clone();
+//! document.transact(&[aoto_core::Command::TempoSet { bpm: 100.0 }], None, None);
 //! ```
 //!
 //! ```compile_fail,E0624
@@ -197,9 +205,17 @@ impl App {
             Request::Dispatch {
                 command,
                 expected_revision,
+                gesture,
             } => self
                 .document
-                .dispatch_expecting(command, *expected_revision)?,
+                .dispatch(command, *expected_revision, gesture.as_deref())?,
+            Request::Batch {
+                commands,
+                expected_revision,
+                gesture,
+            } => self
+                .document
+                .transact(commands, *expected_revision, gesture.as_deref())?,
             Request::New => self.document.reset(),
             Request::Open { path } => self.document.open(path)?,
             Request::Save { path } => self.document.save(path.as_deref())?,
@@ -226,8 +242,11 @@ fn reaches_the_sound(request: &Request) -> bool {
         // 読むだけ。保存も、鳴らすものを変えない。
         Request::Show | Request::Save { .. } => false,
         // 編集・Undo・Redo はプロジェクトを、再生のコマンドは再生の状態を変える。
+        // バッチは、中のコマンドがいくつあっても 1 つの依頼なので、渡すのも 1 度。
         // 新規と開くは、別のプロジェクトに替わり、再生が止まり、世代が進む。
-        Request::Dispatch { .. } | Request::New | Request::Open { .. } => true,
+        Request::Dispatch { .. } | Request::Batch { .. } | Request::New | Request::Open { .. } => {
+            true
+        }
     }
 }
 

@@ -55,10 +55,22 @@ fn samples() -> Vec<String> {
         Request::Dispatch {
             command: Command::Undo,
             expected_revision: None,
+            gesture: None,
         },
         Request::Dispatch {
             command: Command::Undo,
             expected_revision: Some(0.into()),
+            gesture: Some(String::new()),
+        },
+        Request::Batch {
+            commands: vec![Command::Undo],
+            expected_revision: None,
+            gesture: None,
+        },
+        Request::Batch {
+            commands: Vec::new(),
+            expected_revision: Some(0.into()),
+            gesture: Some(String::new()),
         },
     ];
     [answer(None), answer(Some("a.aoto"))]

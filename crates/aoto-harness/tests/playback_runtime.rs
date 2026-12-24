@@ -40,6 +40,7 @@ fn dispatch(command: &Command) -> Request {
     Request::Dispatch {
         command: command.clone(),
         expected_revision: None,
+        gesture: None,
     }
 }
 
@@ -138,6 +139,7 @@ proptest! {
         let mut engine = Engine::new(SAMPLE_RATE);
         let mut app = App::new(Session::demo(), |_| {});
         app.execute(&save(Some(&path))).expect("save");
+        let saved = app.document().session().position();
         for c in &cmds {
             let before = app.document().clone();
             let result = app.execute(&dispatch(c));
@@ -159,7 +161,15 @@ proptest! {
                         "{:?} が、保存される中身を変えました", c
                     );
                 }
-                CommandClass::Edit => prop_assert!(doc.dirty(), "{:?}", c),
+                // 編集は、保存したときの状態から動かす。Undo / Redo でそこへ戻ったときだけ、変更なしに戻る。
+                CommandClass::Edit => {
+                    let back_at_the_save = doc.session().position() == saved;
+                    prop_assert_eq!(doc.dirty(), !back_at_the_save, "{:?}", c);
+                    prop_assert!(
+                        !back_at_the_save || matches!(c, Command::Undo | Command::Redo),
+                        "{:?} が、保存したときの状態に戻りました", c
+                    );
+                }
             }
         }
 

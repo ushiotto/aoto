@@ -163,3 +163,23 @@ pub fn any_command() -> impl Strategy<Value = Command> {
         1 => Just(Command::Redo)
     ]
 }
+
+/// まとめて実行する編集の並び (バッチ)。空の並び、通らない編集、編集ではないコマンドが混ざることもある。
+pub fn batch() -> impl Strategy<Value = Vec<Command>> {
+    let member = prop_oneof![
+        20 => edit(),
+        1 => runtime(),
+        1 => Just(Command::Undo),
+    ];
+    prop::collection::vec(member, 0..6)
+}
+
+/// ジェスチャーの合言葉。少ない種類から選ぶので、続けて同じものが出る。空や長すぎるものも出る。
+pub fn gesture() -> impl Strategy<Value = Option<String>> {
+    prop_oneof![
+        6 => Just(None),
+        6 => prop::sample::select(vec!["a", "b"]).prop_map(|key| Some(key.to_owned())),
+        1 => Just(Some(String::new())),
+        1 => Just(Some("x".repeat(crate::MAX_GESTURE_BYTES + 1))),
+    ]
+}

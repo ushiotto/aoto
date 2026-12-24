@@ -63,7 +63,10 @@ export function selectionAfter(selected: ClipAt | null, command: Command, before
 /** 画面の外からの依頼のあと、開いているクリップがどこにあるか。 */
 function selectionAfterRequest(selected: ClipAt | null, request: Request, before: readonly Track[]): ClipAt | null {
   if (replacesProject(request)) return null;
-  return request.op === "dispatch" ? selectionAfter(selected, request.command, before) : selected;
+  if (request.op === "dispatch") return selectionAfter(selected, request.command, before);
+  // バッチの途中でトラックが消えると、そのあとの番号がどれを指すかは、ここからは分からない。消えるなら閉じる。
+  if (request.op === "batch" && request.commands.some((command) => command.type === "track_remove")) return null;
+  return selected;
 }
 
 /** いま画面にあるトラックの並び。 */
