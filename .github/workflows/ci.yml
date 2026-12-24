@@ -36,9 +36,6 @@ jobs:
 
   frontend:
     runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: apps/desktop
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -46,9 +43,8 @@ jobs:
           node-version: 24
           cache: npm
           cache-dependency-path: apps/desktop/package-lock.json
-      - run: npm ci
-      # 整形・lint (型情報つき)・CSS の lint・型検査・テスト・ビルドをまとめて実行する。
-      - run: npm run check
+      # apps/desktop の `npm run check` (整形・型情報つき lint・CSS の lint・型検査・テスト・ビルド) を呼ぶ。
+      - run: scripts/check.sh frontend
 
   # Tauri アプリ本体は macOS でしかビルドしない。
   desktop:
