@@ -1,6 +1,11 @@
 use serde::{Deserialize, Serialize};
 
+use std::collections::BTreeSet;
+
 use crate::command::{Command, CommandError};
+use crate::ids::{
+    ClipId, ClipRef, IdAllocator, NoteId, NoteRef, Raw, Ref, SceneId, SceneRef, TrackId, TrackRef,
+};
 
 pub const MIN_GAIN_DB: f32 = -70.0;
 pub const MAX_GAIN_DB: f32 = 24.0;
@@ -66,6 +71,7 @@ fn default_cutoff_hz() -> f32 {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
 pub struct Note {
+    pub id: NoteId,
     /// MIDI ノート番号 (0..=127)
     pub pitch: u8,
     /// クリップ先頭からの位置 (拍)
@@ -79,6 +85,7 @@ pub struct Note {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
 pub struct Clip {
+    pub id: ClipId,
     pub name: String,
     /// ループの長さ (拍)
     pub length_beats: f64,
@@ -87,8 +94,9 @@ pub struct Clip {
 
 impl Clip {
     #[must_use]
-    pub fn empty(name: &str) -> Self {
+    pub fn empty(id: ClipId, name: &str) -> Self {
         Self {
+            id,
             name: name.to_owned(),
             length_beats: DEFAULT_CLIP_BEATS,
             notes: Vec::new(),
@@ -99,6 +107,7 @@ impl Clip {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
 pub struct Track {
+    pub id: TrackId,
     pub name: String,
     pub gain_db: f32,
     /// 歪みの入力ゲイン (dB)。0 で歪みなし。
@@ -131,6 +140,7 @@ pub struct Track {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
 pub struct Scene {
+    pub id: SceneId,
     pub name: String,
 }
 
@@ -145,8 +155,9 @@ pub struct Project {
 impl Track {
     /// 音作りの項目がすべて既定値 (ノコギリ波、歪みなし、フィルターなし) のトラック。
     #[must_use]
-    pub fn new(name: &str, scenes: usize) -> Self {
+    pub fn new(id: TrackId, name: &str, scenes: usize) -> Self {
         Self {
+            id,
             name: name.to_owned(),
             gain_db: 0.0,
             drive_db: 0.0,
@@ -212,30 +223,76 @@ impl Project {
             ),
             ("FX", ["Noise In", "Riser", "", "Tape Stop", "Impact", ""]),
         ];
+        let mut last_id = 0;
+        let scenes = scenes
+            .iter()
+            .map(|name| Scene {
+                id: demo_id(&mut last_id),
+                name: (*name).to_owned(),
+            })
+            .collect();
+        let mut tracks = Vec::new();
+        for (name, clips) in grid {
+            let mut track = Track::new(demo_id(&mut last_id), name, 0);
+            track.instrument = match name {
+                "Kick" => Instrument::Kick,
+                "Hats" => Instrument::Hat,
+                _ => Instrument::Saw,
+            };
+            for clip in clips {
+                track
+                    .clips
+                    .push((!clip.is_empty()).then(|| demo_clip(name, clip, &mut last_id)));
+            }
+            tracks.push(track);
+        }
         Self {
             tempo: 174.0,
-            scenes: scenes
-                .iter()
-                .map(|name| Scene {
-                    name: (*name).to_owned(),
-                })
-                .collect(),
-            tracks: grid
-                .iter()
-                .map(|(name, clips)| Track {
-                    instrument: match *name {
-                        "Kick" => Instrument::Kick,
-                        "Hats" => Instrument::Hat,
-                        _ => Instrument::Saw,
-                    },
-                    clips: clips
-                        .iter()
-                        .map(|c| (!c.is_empty()).then(|| demo_clip(name, c)))
-                        .collect(),
-                    ..Track::new(name, 0)
-                })
-                .collect(),
+            tracks,
+            scenes,
         }
+    }
+
+    /// このプロジェクトで使われている最大の ID。
+    pub(crate) fn max_id(&self) -> Option<u64> {
+        let mut max = None;
+        self.for_each_id(|raw, _| {
+            max = max.max(Some(raw));
+            Ok(())
+        })
+        .ok()?;
+        max
+    }
+
+    /// すべての ID を、場所つきで順にたどる。
+    fn for_each_id(
+        &self,
+        mut visit: impl FnMut(u64, Location) -> Result<(), InvalidProject>,
+    ) -> Result<(), InvalidProject> {
+        for scene in &self.scenes {
+            visit(scene.id.raw(), Location::Project)?;
+        }
+        for (track_index, track) in self.tracks.iter().enumerate() {
+            let track_number = track_index + 1;
+            visit(track.id.raw(), Location::Track(track_number))?;
+            for (scene_index, clip) in track.clips.iter().enumerate() {
+                let Some(clip) = clip else { continue };
+                let slot = Location::Slot {
+                    track: track_number,
+                    scene: scene_index + 1,
+                };
+                visit(clip.id.raw(), slot)?;
+                for (note_index, note) in clip.notes.iter().enumerate() {
+                    let here = Location::Note {
+                        track: track_number,
+                        scene: scene_index + 1,
+                        note: note_index + 1,
+                    };
+                    visit(note.id.raw(), here)?;
+                }
+            }
+        }
+        Ok(())
     }
 
     pub(crate) fn stop_all(&mut self) {
@@ -251,7 +308,7 @@ impl Project {
     /// # Errors
     ///
     /// コマンドが断る値、シーン数と合わないスロット、空のスロットを指す `playing`、
-    /// 上限を超えるトラック数・ノート数があるとき。最初に見つけた 1 つを、場所つきで返す。
+    /// 上限を超えるトラック数・ノート数、2 度使われている ID があるとき。最初に見つけた 1 つを、場所つきで返す。
     pub fn validate(&self) -> Result<(), InvalidProject> {
         let whole = Location::Project;
         located(whole, &self.tempo, check_tempo(self.tempo))?;
@@ -260,7 +317,18 @@ impl Project {
         for (index, track) in self.tracks.iter().enumerate() {
             self.validate_track(index + 1, track)?;
         }
-        Ok(())
+        let mut seen = BTreeSet::new();
+        self.for_each_id(|raw, location| {
+            if seen.insert(raw) {
+                return Ok(());
+            }
+            Err(InvalidProject {
+                location,
+                problem: format!(
+                    "id {raw} is used more than once, but every track, scene, clip and note needs its own id"
+                ),
+            })
+        })
     }
 
     fn validate_track(&self, number: usize, track: &Track) -> Result<(), InvalidProject> {
@@ -286,10 +354,12 @@ impl Project {
             });
         }
         if let Some(scene) = track.playing {
-            let index = self.scene_index(scene).map_err(|e| InvalidProject {
-                location: here,
-                problem: format!("it is playing scene {scene}, but {e}"),
-            })?;
+            let index = self
+                .scene_index(Ref::Position(scene))
+                .map_err(|e| InvalidProject {
+                    location: here,
+                    problem: format!("it is playing scene {scene}, but {e}"),
+                })?;
             if !track.clips.get(index).is_some_and(Option::is_some) {
                 return Err(InvalidProject {
                     location: here,
@@ -305,45 +375,67 @@ impl Project {
         Ok(())
     }
 
-    fn track_mut(&mut self, track: usize) -> Result<&mut Track, CommandError> {
-        track
-            .checked_sub(1)
-            .and_then(|i| self.tracks.get_mut(i))
+    // ここから clip_mut までが、selector (番号か ID) を「いまの状態での位置」にする唯一の場所。
+
+    fn track_index(&self, track: TrackRef) -> Result<usize, CommandError> {
+        position_of(&self.tracks, track).ok_or(CommandError::NoSuchTrack(track))
+    }
+
+    fn scene_index(&self, scene: SceneRef) -> Result<usize, CommandError> {
+        position_of(&self.scenes, scene).ok_or(CommandError::NoSuchScene(scene))
+    }
+
+    fn track_mut(&mut self, track: TrackRef) -> Result<&mut Track, CommandError> {
+        let index = self.track_index(track)?;
+        self.tracks
+            .get_mut(index)
             .ok_or(CommandError::NoSuchTrack(track))
     }
 
-    fn scene_index(&self, scene: usize) -> Result<usize, CommandError> {
-        scene
-            .checked_sub(1)
-            .filter(|i| *i < self.scenes.len())
-            .ok_or(CommandError::NoSuchScene(scene))
+    /// トラックと、その中のスロットの位置 (0 始まりのシーン位置)。
+    fn slot_index(&self, track: TrackRef, clip: ClipRef) -> Result<(usize, usize), CommandError> {
+        let track_index = self.track_index(track)?;
+        let scene_index = match clip {
+            ClipRef::Scene(scene) => self.scene_index(scene)?,
+            ClipRef::Clip { clip: id } => self
+                .tracks
+                .get(track_index)
+                .and_then(|t| {
+                    t.clips
+                        .iter()
+                        .position(|slot| slot.as_ref().is_some_and(|c| c.id == id))
+                })
+                .ok_or(CommandError::NoSuchClip { track, clip })?,
+        };
+        Ok((track_index, scene_index))
     }
 
-    fn slot_mut(&mut self, track: usize, scene: usize) -> Result<&mut Option<Clip>, CommandError> {
-        let i = self.scene_index(scene)?;
-        self.track_mut(track)?
-            .clips
-            .get_mut(i)
-            .ok_or(CommandError::NoSuchScene(scene))
-    }
-
-    fn clip_mut(&mut self, track: usize, scene: usize) -> Result<&mut Clip, CommandError> {
-        self.slot_mut(track, scene)?
-            .as_mut()
+    fn clip_mut(&mut self, track: TrackRef, scene: ClipRef) -> Result<&mut Clip, CommandError> {
+        let (track_index, scene_index) = self.slot_index(track, scene)?;
+        self.tracks
+            .get_mut(track_index)
+            .and_then(|t| t.clips.get_mut(scene_index))
+            .and_then(Option::as_mut)
             .ok_or(CommandError::EmptySlot { track, scene })
     }
 
     /// 編集コマンドを適用する。`Undo` / `Redo` は [`crate::Session`] が処理する。
     /// 失敗時に中途半端な状態を残さないよう、Session は複製に対して呼ぶ。
-    pub(crate) fn apply(&mut self, command: &Command) -> Result<(), CommandError> {
+    /// 新しく作るものの ID は `ids` から取る。
+    pub(crate) fn apply(
+        &mut self,
+        command: &Command,
+        ids: &mut IdAllocator,
+    ) -> Result<(), CommandError> {
         match command {
             Command::TrackAdd { name } => {
                 check_track_count(self.tracks.len() + 1)?;
-                self.tracks.push(Track::new(name, self.scenes.len()));
+                self.tracks
+                    .push(Track::new(ids.allocate()?, name, self.scenes.len()));
             }
             Command::TrackRemove { track } => {
-                self.track_mut(*track)?;
-                self.tracks.remove(track - 1);
+                let index = self.track_index(*track)?;
+                self.tracks.remove(index);
             }
             Command::TrackRename { track, name } => {
                 self.track_mut(*track)?.name.clone_from(name);
@@ -386,7 +478,10 @@ impl Project {
                 self.track_mut(*track)?.playing = None;
             }
             Command::SceneAdd { name } => {
-                self.scenes.push(Scene { name: name.clone() });
+                self.scenes.push(Scene {
+                    id: ids.allocate()?,
+                    name: name.clone(),
+                });
                 for t in &mut self.tracks {
                     t.clips.push(None);
                 }
@@ -394,20 +489,25 @@ impl Project {
             Command::SceneLaunch { scene } => {
                 let i = self.scene_index(*scene)?;
                 for t in &mut self.tracks {
-                    t.playing = t
-                        .clips
-                        .get(i)
-                        .is_some_and(Option::is_some)
-                        .then_some(*scene);
+                    t.playing = t.clips.get(i).is_some_and(Option::is_some).then_some(i + 1);
                 }
             }
             Command::ClipSet { track, scene, name } => {
-                *self.slot_mut(*track, *scene)? = Some(Clip::empty(name));
+                let (track_index, scene_index) = self.slot_index(*track, ClipRef::Scene(*scene))?;
+                let slot = self
+                    .tracks
+                    .get_mut(track_index)
+                    .and_then(|t| t.clips.get_mut(scene_index))
+                    .ok_or(CommandError::NoSuchScene(*scene))?;
+                *slot = Some(Clip::empty(ids.allocate()?, name));
             }
             Command::ClipClear { track, scene } => {
-                *self.slot_mut(*track, *scene)? = None;
+                let (_, scene_index) = self.slot_index(*track, *scene)?;
                 let t = self.track_mut(*track)?;
-                if t.playing == Some(*scene) {
+                if let Some(slot) = t.clips.get_mut(scene_index) {
+                    *slot = None;
+                }
+                if t.playing == Some(scene_index + 1) {
                     t.playing = None;
                 }
             }
@@ -436,6 +536,7 @@ impl Project {
                 check_length(*length)?;
                 check_note_count(clip.notes.len() + 1)?;
                 clip.notes.push(Note {
+                    id: ids.allocate()?,
                     pitch: *pitch,
                     start: *start,
                     length: *length,
@@ -487,7 +588,8 @@ impl Project {
             }
             Command::ClipLaunch { track, scene } => {
                 self.clip_mut(*track, *scene)?;
-                self.track_mut(*track)?.playing = Some(*scene);
+                let (_, scene_index) = self.slot_index(*track, *scene)?;
+                self.track_mut(*track)?.playing = Some(scene_index + 1);
             }
             Command::TempoSet { bpm } => {
                 check_tempo(*bpm)?;
@@ -581,19 +683,50 @@ fn validate_clip(track: usize, scene: usize, clip: &Clip) -> Result<(), InvalidP
     Ok(())
 }
 
-/// 1 始まりのノート番号を添字にする。
-fn note_index(clip: &Clip, note: usize) -> Result<usize, CommandError> {
-    note.checked_sub(1)
-        .filter(|i| *i < clip.notes.len())
-        .ok_or_else(|| CommandError::InvalidValue(format!("note {note} does not exist")))
+/// ID を持つもの。[`position_of`] が、種類によらず同じやり方で探すためのもの。
+trait Entity {
+    type Id: PartialEq + Copy;
+    fn id(&self) -> Self::Id;
 }
 
-/// 1 始まりのノート番号からノートを取り出す。
-fn note_mut(clip: &mut Clip, note: usize) -> Result<&mut Note, CommandError> {
+impl Entity for Track {
+    type Id = TrackId;
+    fn id(&self) -> TrackId {
+        self.id
+    }
+}
+
+impl Entity for Scene {
+    type Id = SceneId;
+    fn id(&self) -> SceneId {
+        self.id
+    }
+}
+
+impl Entity for Note {
+    type Id = NoteId;
+    fn id(&self) -> NoteId {
+        self.id
+    }
+}
+
+/// selector が指すものの、いまの位置 (0 始まり)。番号は 1 始まりで読む。ID は、その ID を持つものだけを指す。
+fn position_of<T: Entity>(items: &[T], selector: Ref<T::Id>) -> Option<usize> {
+    match selector {
+        Ref::Position(number) => number.checked_sub(1).filter(|index| *index < items.len()),
+        Ref::Id { id } => items.iter().position(|item| item.id() == id),
+    }
+}
+
+fn note_index(clip: &Clip, note: NoteRef) -> Result<usize, CommandError> {
+    position_of(&clip.notes, note).ok_or(CommandError::NoSuchNote(note))
+}
+
+fn note_mut(clip: &mut Clip, note: NoteRef) -> Result<&mut Note, CommandError> {
     let index = note_index(clip, note)?;
     clip.notes
         .get_mut(index)
-        .ok_or_else(|| CommandError::InvalidValue(format!("note {note} does not exist")))
+        .ok_or(CommandError::NoSuchNote(note))
 }
 
 // ここから下の check_* が値の範囲の唯一の定義。コマンド ([`Project::apply`]) と
@@ -723,30 +856,36 @@ fn check_length(length: f64) -> Result<(), CommandError> {
     Ok(())
 }
 
+/// デモの ID。シーン、トラック、クリップ、ノートの順に 1 から振る。
+fn demo_id<I: Raw>(last: &mut u64) -> I {
+    *last += 1;
+    I::from_raw(*last)
+}
+
 /// デモ用のパターン。トラック名ごとに決め打ち。
-fn demo_clip(track: &str, name: &str) -> Clip {
-    let note = |pitch: u8, start: f64, length: f64| Note {
-        pitch,
-        start,
-        length,
-        velocity: 100,
-    };
-    let notes: Vec<Note> = match track {
-        "Kick" => (0..4).map(|i| note(33, f64::from(i), 0.75)).collect(),
-        "Bass" => (0..8).map(|i| note(41, f64::from(i) * 0.5, 0.4)).collect(),
+fn demo_clip(track: &str, name: &str, last_id: &mut u64) -> Clip {
+    let shapes: Vec<(u8, f64, f64)> = match track {
+        "Kick" => (0..4).map(|i| (33, f64::from(i), 0.75)).collect(),
+        "Bass" => (0..8).map(|i| (41, f64::from(i) * 0.5, 0.4)).collect(),
         "Lead" => [65, 68, 72, 75]
             .iter()
             .cycle()
             .zip(0..16u8)
-            .map(|(pitch, i)| note(*pitch, f64::from(i) * 0.25, 0.2))
+            .map(|(pitch, i)| (*pitch, f64::from(i) * 0.25, 0.2))
             .collect(),
-        "Pad" => [53, 56, 60].iter().map(|p| note(*p, 0.0, 4.0)).collect(),
-        "Hats" => (0..4).map(|i| note(60, f64::from(i) + 0.5, 0.25)).collect(),
-        _ => vec![note(84, 0.0, 2.0)],
+        "Pad" => [53, 56, 60].iter().map(|p| (*p, 0.0, 4.0)).collect(),
+        "Hats" => (0..4).map(|i| (60, f64::from(i) + 0.5, 0.25)).collect(),
+        _ => vec![(84, 0.0, 2.0)],
     };
-    Clip {
-        name: name.to_owned(),
-        length_beats: DEFAULT_CLIP_BEATS,
-        notes,
+    let mut clip = Clip::empty(demo_id(last_id), name);
+    for (pitch, start, length) in shapes {
+        clip.notes.push(Note {
+            id: demo_id(last_id),
+            pitch,
+            start,
+            length,
+            velocity: 100,
+        });
     }
+    clip
 }

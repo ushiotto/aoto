@@ -15,7 +15,8 @@ proptest = ["dep:proptest", "cli"]
 serde.workspace = true
 thiserror.workspace = true
 clap = { workspace = true, optional = true }
-ts-rs = { version = "12.0.1", optional = true }
+# no-serde-warnings: selector の `#[serde(expecting = ...)]` (読めなかったときのエラー文) は型の形に関係しない。
+ts-rs = { version = "12.0.1", optional = true, features = ["no-serde-warnings"] }
 proptest = { version = "1", optional = true }
 
 [dev-dependencies]

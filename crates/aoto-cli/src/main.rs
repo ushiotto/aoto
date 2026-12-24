@@ -5,13 +5,21 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-use aoto_core::{Command, Project};
-use aoto_engine::{analyze, render_offline, Stats};
+use aoto_audiofile::{Format, WavWriter};
+use aoto_core::{Command, Project, ProjectView, Revision};
+use aoto_engine::{render_blocks, Stats};
 use aoto_ipc::{Request, Response};
 use clap::{Parser, Subcommand};
 
 #[derive(Debug, Parser)]
-#[command(name = "aoto", version, about = "aoto DAW command line")]
+#[command(
+    name = "aoto",
+    version,
+    about = "aoto DAW command line",
+    after_help = "TRACK / SCENE / NOTE は、1 始まりの番号 (show の並び順) か id:<n> (show の \"id\") で指す。\n\
+        番号は並びが変わると別のものを指す。id は同じものを指し続け、消えたあとはエラーになる。\n\
+        クリップを指す SCENE には clip:<n> (クリップの id) も書ける。"
+)]
 struct Cli {
     /// プロジェクトファイル (なければ空のプロジェクトとして作成)
     #[arg(long, global = true, default_value = "project.aoto")]
@@ -19,15 +27,25 @@ struct Cli {
     /// プロジェクトファイルではなく、起動中の aoto アプリに対して実行する
     #[arg(long, global = true, conflicts_with = "project")]
     live: bool,
+    /// プロジェクトがこの revision (show の "revision") のときだけコマンドを実行する。違えば何も変えずに失敗する
+    #[arg(long, global = true, value_name = "REVISION")]
+    expected_revision: Option<Revision>,
     #[command(subcommand)]
     action: Action,
+}
+
+#[derive(Debug, PartialEq, Clone, Copy, clap::ValueEnum)]
+enum Encoding {
+    F32,
+    I24,
+    I16,
 }
 
 #[derive(Debug, PartialEq, Subcommand)]
 enum Action {
     /// 現在のプロジェクトを JSON で表示する (状態は変えない)
     Show,
-    /// 再生中のクリップを先頭から WAV (32-bit float ステレオ) に書き出し、音量の要約を JSON で返す
+    /// 再生中のクリップを先頭から WAV (ステレオ) に書き出し、音量の要約を JSON で返す
     Render {
         /// 出力先の .wav
         out: PathBuf,
@@ -36,6 +54,9 @@ enum Action {
         bars: f64,
         #[arg(long, default_value_t = 48_000)]
         sample_rate: u32,
+        /// PCM (i24/i16) は範囲外をクリップする。統計は変換前の値
+        #[arg(long, value_enum, default_value = "f32")]
+        format: Encoding,
     },
     /// (--live のみ) 起動中のアプリを空のプロジェクトにする。保存していない変更は捨てる
     New,
@@ -71,20 +92,26 @@ enum CliError {
     },
     #[error("render length must be above 0 and at most {MAX_RENDER_SECONDS} seconds")]
     RenderLength,
+    #[error(transparent)]
+    Wav(#[from] aoto_audiofile::Error),
     #[error("sample rate must be between {} and {}", SAMPLE_RATES.start(), SAMPLE_RATES.end())]
     SampleRate,
     #[error(
         "new / open / save act on the running app: add --live (without it, every command already reads and writes --project)"
     )]
     NeedsLive,
+    #[error(
+        "--expected-revision goes with a command that changes the project (not with show, render, new, open or save)"
+    )]
+    NothingToExpect,
     #[error("cannot reach the running aoto app at {}: {source}", path.display())]
     AppUnreachable {
         path: PathBuf,
-        source: std::io::Error,
+        source: aoto_ipc::SendError,
     },
-    /// 起動中のアプリが返したエラー文。
-    #[error("{0}")]
-    App(String),
+    /// 起動中のアプリがリクエストを通さなかった。
+    #[error(transparent)]
+    App(#[from] aoto_ipc::Failure),
 }
 
 impl CliError {
@@ -106,7 +133,13 @@ fn frame_count(seconds: f64, sample_rate: u32) -> usize {
     (seconds * f64::from(sample_rate)).round() as usize
 }
 
-fn render(project: &Project, out: &Path, bars: f64, sample_rate: u32) -> Result<Stats, CliError> {
+fn render(
+    project: &Project,
+    out: &Path,
+    bars: f64,
+    sample_rate: u32,
+    format: Encoding,
+) -> Result<Stats, CliError> {
     let seconds = bars * 4.0 * 60.0 / project.tempo;
     if !seconds.is_finite() || seconds <= 0.0 || seconds > MAX_RENDER_SECONDS {
         return Err(CliError::RenderLength);
@@ -114,66 +147,65 @@ fn render(project: &Project, out: &Path, bars: f64, sample_rate: u32) -> Result<
     if !SAMPLE_RATES.contains(&sample_rate) {
         return Err(CliError::SampleRate);
     }
-    let samples = render_offline(project, sample_rate, frame_count(seconds, sample_rate));
-    std::fs::write(out, wav_bytes(&samples, sample_rate)?).map_err(CliError::io(out))?;
-    Ok(analyze(&samples, sample_rate))
-}
-
-/// 32-bit float ステレオの WAV。0 dBFS を超えた値もそのまま残る。
-fn wav_bytes(samples: &[f32], sample_rate: u32) -> Result<Vec<u8>, CliError> {
-    // WAV はデータの大きさを 32 bit で持つ。
-    let data_len = u32::try_from(samples.len() * 4).map_err(|_| CliError::RenderLength)?;
-    let mut b = Vec::with_capacity(44 + samples.len() * 4);
-    b.extend_from_slice(b"RIFF");
-    b.extend_from_slice(&(36 + data_len).to_le_bytes());
-    b.extend_from_slice(b"WAVEfmt ");
-    b.extend_from_slice(&16u32.to_le_bytes());
-    b.extend_from_slice(&3u16.to_le_bytes()); // IEEE float
-    b.extend_from_slice(&2u16.to_le_bytes()); // channels
-    b.extend_from_slice(&sample_rate.to_le_bytes());
-    b.extend_from_slice(&(sample_rate * 8).to_le_bytes()); // bytes per second
-    b.extend_from_slice(&8u16.to_le_bytes()); // bytes per frame
-    b.extend_from_slice(&32u16.to_le_bytes()); // bits per sample
-    b.extend_from_slice(b"data");
-    b.extend_from_slice(&data_len.to_le_bytes());
-    for s in samples {
-        b.extend_from_slice(&s.to_le_bytes());
-    }
-    Ok(b)
+    let format = match format {
+        Encoding::F32 => Format::F32,
+        Encoding::I24 => Format::I24,
+        Encoding::I16 => Format::I16,
+    };
+    let file = std::fs::File::create(out).map_err(CliError::io(out))?;
+    let mut writer = WavWriter::new(file, 2, sample_rate, format)?;
+    let stats = render_blocks(
+        project,
+        sample_rate,
+        frame_count(seconds, sample_rate),
+        |samples| writer.write(samples),
+    )?;
+    writer.finish()?;
+    Ok(stats)
 }
 
 fn run(cli: &Cli) -> Result<String, CliError> {
-    let project = if cli.live {
-        run_live(&cli.action)?
+    if cli.expected_revision.is_some() && !matches!(cli.action, Action::Command(_)) {
+        return Err(CliError::NothingToExpect);
+    }
+    let view = if cli.live {
+        run_live(&cli.action, cli.expected_revision)?
     } else {
-        run_file(&cli.project, &cli.action)?
+        run_file(&cli.project, &cli.action, cli.expected_revision)?
     };
     if let Action::Render {
         out,
         bars,
         sample_rate,
+        format,
     } = &cli.action
     {
-        let stats = render(&project, out, *bars, *sample_rate)?;
+        let stats = render(&view.project, out, *bars, *sample_rate, *format)?;
         return Ok(serde_json::to_string_pretty(&stats)?);
     }
-    Ok(serde_json::to_string_pretty(&project)?)
+    Ok(serde_json::to_string_pretty(&view)?)
 }
 
 /// プロジェクトファイルに対して実行する。
-fn run_file(path: &Path, action: &Action) -> Result<Project, CliError> {
+fn run_file(
+    path: &Path,
+    action: &Action,
+    expected_revision: Option<Revision>,
+) -> Result<ProjectView, CliError> {
     if matches!(
         action,
         Action::New | Action::Open { .. } | Action::Save { .. }
     ) {
         return Err(CliError::NeedsLive);
     }
-    let mut session = aoto_file::load_or_default(path)?;
-    if let Action::Command(command) = action {
-        session.dispatch(command)?;
-        aoto_file::save(path, &session)?;
-    }
-    Ok(session.into_project())
+    let Action::Command(command) = action else {
+        return Ok(aoto_file::load_or_default(path)?.view());
+    };
+    // 読んでから保存し終えるまで、ファイルを排他する (同時に動いた別の aoto の変更を消さない)。
+    aoto_file::edit(path, |session| {
+        session.dispatch_expecting(command, expected_revision)?;
+        Ok(session.view())
+    })
 }
 
 /// アプリは別の場所で動いているので、相対パスはここ (CLI を実行した場所) を基準に直して渡す。
@@ -182,10 +214,11 @@ fn absolute(path: &Path) -> Result<PathBuf, CliError> {
 }
 
 /// 起動中のアプリに送る依頼。
-fn live_request(action: &Action) -> Result<Request, CliError> {
+fn live_request(action: &Action, expected_revision: Option<Revision>) -> Result<Request, CliError> {
     Ok(match action {
         Action::Command(command) => Request::Dispatch {
             command: command.clone(),
+            expected_revision,
         },
         Action::Show | Action::Render { .. } => Request::Show,
         Action::New => Request::New,
@@ -199,12 +232,12 @@ fn live_request(action: &Action) -> Result<Request, CliError> {
 }
 
 /// 起動中のアプリに対して実行する。画面と音にそのまま反映される。
-fn run_live(action: &Action) -> Result<Project, CliError> {
-    let request = live_request(action)?;
+fn run_live(action: &Action, expected_revision: Option<Revision>) -> Result<ProjectView, CliError> {
+    let request = live_request(action, expected_revision)?;
     let path = aoto_ipc::socket_path();
     match aoto_ipc::send(&path, &request) {
-        Ok(Response::Ok(project)) => Ok(project),
-        Ok(Response::Error(message)) => Err(CliError::App(message)),
+        Ok(Response::Ok(view)) => Ok(view),
+        Ok(Response::Error(failure)) => Err(CliError::App(failure)),
         Err(source) => Err(CliError::AppUnreachable { path, source }),
     }
 }
@@ -247,23 +280,29 @@ mod tests {
     fn subcommands_map_to_core_commands() {
         assert_eq!(
             parse(&["clip-launch", "2", "3"]),
-            Action::Command(Command::ClipLaunch { track: 2, scene: 3 })
+            Action::Command(Command::ClipLaunch {
+                track: 2.into(),
+                scene: 3.into()
+            })
         );
         assert_eq!(
             parse(&["track-set-gain", "1", "-6.5"]),
-            Action::Command(Command::TrackSetGain { track: 1, db: -6.5 })
+            Action::Command(Command::TrackSetGain {
+                track: 1.into(),
+                db: -6.5
+            })
         );
         assert_eq!(
             parse(&["track-set-instrument", "2", "kick"]),
             Action::Command(Command::TrackSetInstrument {
-                track: 2,
+                track: 2.into(),
                 instrument: aoto_core::Instrument::Kick
             })
         );
         assert_eq!(
             parse(&["track-set-filter", "1", "highpass"]),
             Action::Command(Command::TrackSetFilter {
-                track: 1,
+                track: 1.into(),
                 filter: aoto_core::Filter::Highpass
             })
         );
@@ -304,7 +343,7 @@ mod tests {
             cli.live,
             "--live がありません (プロジェクトファイルを書き換えてしまいます): {line}"
         );
-        live_request(&cli.action).expect("request")
+        live_request(&cli.action, cli.expected_revision).expect("request")
     }
 
     #[test]
@@ -357,6 +396,7 @@ mod tests {
             let cli = Cli {
                 project: path.clone(),
                 live: false,
+                expected_revision: None,
                 action: parse(args),
             };
             let error = run(&cli).expect_err("needs --live").to_string();
@@ -374,6 +414,7 @@ mod tests {
         let cli = |args: &[&str]| Cli {
             project: project.clone(),
             live: false,
+            expected_revision: None,
             action: parse(args),
         };
         run(&cli(&["track-add", "Bass"])).expect("add");
@@ -384,6 +425,19 @@ mod tests {
         let wav_arg = wav.to_string_lossy().into_owned();
         let stats = run(&cli(&["render", &wav_arg, "--bars", "1"])).expect("render");
         let bytes = std::fs::read(&wav).expect("wav");
+        for (format, bits) in [("f32", 32u16), ("i24", 24), ("i16", 16)] {
+            let levels = run(&cli(&[
+                "render", &wav_arg, "--bars", "1", "--format", format,
+            ]))
+            .unwrap();
+            assert_eq!(levels, stats);
+            let encoded = std::fs::read(&wav).unwrap();
+            assert_eq!(&encoded[34..36], &bits.to_le_bytes());
+            assert_eq!(encoded.len(), 44 + 96_000 * 2 * usize::from(bits / 8));
+            if format == "f32" {
+                assert!(encoded == bytes);
+            }
+        }
         let _ = std::fs::remove_file(&project);
         let _ = std::fs::remove_file(&wav);
         // 120 BPM の 1 小節 = 2 秒 = 96000 フレーム
@@ -396,12 +450,90 @@ mod tests {
     }
 
     #[test]
+    fn selectors_are_a_number_or_an_id() {
+        let track: aoto_core::TrackRef = "id:7".parse().expect("track id");
+        assert_eq!(
+            parse(&["track-remove", "id:7"]),
+            Action::Command(Command::TrackRemove { track })
+        );
+        assert_eq!(
+            parse(&["note-move", "2", "clip:15", "id:20", "60", "1.5"]),
+            Action::Command(Command::NoteMove {
+                track: 2.into(),
+                scene: "clip:15".parse().expect("clip id"),
+                note: "id:20".parse().expect("note id"),
+                pitch: 60,
+                start: 1.5,
+            })
+        );
+        for bad in [
+            &["track-remove", "0x1"][..],
+            &["track-remove", "clip:1"],
+            &["scene-launch", "clip:1"],
+            &["clip-launch", "1", "id:"],
+        ] {
+            let error = Cli::try_parse_from(std::iter::once("aoto").chain(bad.iter().copied()))
+                .expect_err("accepted")
+                .to_string();
+            assert!(error.contains("id:<n>"), "{error}");
+        }
+    }
+
+    #[test]
+    fn show_exposes_ids_and_the_revision_and_commands_can_use_them() {
+        let path = std::env::temp_dir().join(format!("aoto-ids-{}.aoto", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        let run_with = |revision: Option<&str>, args: &[&str]| {
+            run(&Cli {
+                project: path.clone(),
+                live: false,
+                expected_revision: revision.map(|r| r.parse().expect("revision")),
+                action: parse(args),
+            })
+        };
+        let shown =
+            |text: String| -> serde_json::Value { serde_json::from_str(&text).expect("json") };
+        run_with(None, &["track-add", "Kick"]).expect("add");
+        run_with(None, &["track-add", "Bass"]).expect("add");
+        let before = shown(run_with(None, &["show"]).expect("show"));
+        assert_eq!(before["revision"], 2);
+        let bass = before["tracks"][1]["id"].as_u64().expect("id");
+
+        // 番号 1 を消すと Bass は番号 1 になるが、id はそのまま。
+        run_with(Some("2"), &["track-remove", "1"]).expect("remove");
+        let renamed =
+            run_with(None, &["track-rename", &format!("id:{bass}"), "Sub"]).expect("rename");
+        let after = shown(renamed);
+        assert_eq!(after["revision"], 4);
+        assert_eq!(after["tracks"][0]["name"], "Sub");
+        assert_eq!(after["tracks"][0]["id"], bass);
+
+        // 古い revision を前提にしたコマンドは、ファイルを書き換えない。
+        let text = std::fs::read_to_string(&path).expect("read");
+        let error = run_with(Some("2"), &["track-remove", "1"])
+            .expect_err("stale")
+            .to_string();
+        assert!(
+            error.contains("revision 4") && error.contains("expected revision 2"),
+            "{error}"
+        );
+        let error = run_with(Some("4"), &["show"])
+            .expect_err("show")
+            .to_string();
+        assert!(error.contains("--expected-revision"), "{error}");
+        let unchanged = std::fs::read_to_string(&path).expect("read");
+        let _ = std::fs::remove_file(&path);
+        assert_eq!(unchanged, text);
+    }
+
+    #[test]
     fn commands_persist_between_invocations() {
         let path = std::env::temp_dir().join(format!("aoto-test-{}.aoto", std::process::id()));
         let _ = std::fs::remove_file(&path);
         let cli = |args: &[&str]| Cli {
             project: path.clone(),
             live: false,
+            expected_revision: None,
             action: parse(args),
         };
         run(&cli(&["track-add", "Bass"])).expect("add");

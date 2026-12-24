@@ -11,8 +11,9 @@
 use std::fmt::Write as _;
 use std::path::PathBuf;
 
-use aoto_core::{Command, Distortion, Filter, Instrument, Project, Session};
+use aoto_core::Project;
 use aoto_engine::render_offline;
+use aoto_harness::projects;
 
 const SAMPLE_RATE: u32 = 48_000;
 const FRAMES: usize = 96_000;
@@ -22,123 +23,12 @@ const TOLERANCE: f64 = 2e-5;
 const COLUMNS: [&str; 4] = ["peak", "rms", "mean", "diff_rms"];
 const UPDATE_ENV: &str = "AOTO_UPDATE_GOLDEN";
 
-fn session(start: Project, commands: &[Command]) -> Project {
-    let mut session = Session::new(start);
-    for command in commands {
-        session
-            .dispatch(command)
-            .unwrap_or_else(|e| panic!("{command:?}: {e}"));
-    }
-    session.into_project()
-}
-
-/// 1 トラックに 2 拍のノートを 1 つ置いて鳴らす (120 BPM なので 1 秒鳴って 1 秒休む)。
-fn solo(instrument: Instrument, pitch: u8, shape: &[Command]) -> Project {
-    let mut commands = vec![
-        Command::TrackAdd {
-            name: "Solo".to_owned(),
-        },
-        Command::SceneAdd {
-            name: "A".to_owned(),
-        },
-        Command::ClipSet {
-            track: 1,
-            scene: 1,
-            name: "One".to_owned(),
-        },
-        Command::NoteAdd {
-            track: 1,
-            scene: 1,
-            pitch,
-            start: 0.0,
-            length: 2.0,
-            velocity: 127,
-        },
-        Command::TrackSetInstrument {
-            track: 1,
-            instrument,
-        },
-        Command::ClipLaunch { track: 1, scene: 1 },
-    ];
-    commands.extend_from_slice(shape);
-    session(Project::default(), &commands)
-}
-
-/// 指紋を取るプロジェクト。音に関わる機能を足したら、それを通るものをここに足す。
 fn cases() -> Vec<(&'static str, Project)> {
-    vec![
-        (
-            "demo_drop",
-            session(Project::demo(), &[Command::SceneLaunch { scene: 3 }]),
-        ),
-        (
-            "demo_shaped",
-            session(
-                Project::demo(),
-                &[
-                    Command::SceneLaunch { scene: 3 },
-                    Command::TrackSetDrive { track: 1, db: 18.0 },
-                    Command::TrackSetDistortion {
-                        track: 1,
-                        distortion: Distortion::Clip,
-                    },
-                    Command::TrackSetCrushBits { track: 2, bits: 4 },
-                    Command::TrackSetCrushRate {
-                        track: 2,
-                        hz: 6000.0,
-                    },
-                    Command::TrackSetFilter {
-                        track: 3,
-                        filter: Filter::Lowpass,
-                    },
-                    Command::TrackSetCutoff {
-                        track: 3,
-                        hz: 900.0,
-                    },
-                    Command::TrackSetResonance {
-                        track: 3,
-                        amount: 0.9,
-                    },
-                    Command::TrackSetFilter {
-                        track: 5,
-                        filter: Filter::Highpass,
-                    },
-                    Command::TrackSetCrushRate {
-                        track: 5,
-                        hz: 11025.0,
-                    },
-                    Command::TrackSetGain { track: 2, db: 12.0 },
-                    Command::TempoSet { bpm: 140.0 },
-                ],
-            ),
-        ),
-        ("solo_saw", solo(Instrument::Saw, 45, &[])),
-        ("solo_kick", solo(Instrument::Kick, 33, &[])),
-        ("solo_hat", solo(Instrument::Hat, 60, &[])),
-        (
-            "solo_saw_fold_bandpass",
-            solo(
-                Instrument::Saw,
-                33,
-                &[
-                    Command::TrackSetDrive { track: 1, db: 30.0 },
-                    Command::TrackSetFilter {
-                        track: 1,
-                        filter: Filter::Bandpass,
-                    },
-                    Command::TrackSetCutoff {
-                        track: 1,
-                        hz: 1200.0,
-                    },
-                    Command::TrackSetResonance {
-                        track: 1,
-                        amount: 1.0,
-                    },
-                    Command::TrackSetGain { track: 1, db: 18.0 },
-                ],
-            ),
-        ),
-    ]
+    projects::golden()
+        .expect("build the golden projects")
+        .into_iter()
+        .map(|(name, session)| (name, session.project().clone()))
+        .collect()
 }
 
 /// ブロックごとの [ピーク, RMS, 平均, 隣り合うサンプルの差の RMS]。左チャンネルで測る。
@@ -257,4 +147,54 @@ fn there_is_no_fingerprint_without_a_case() {
         "tests/golden/ のファイルと cases() が合いません。scripts/update-golden.sh を実行し、\
          使われなくなった指紋は消してください"
     );
+}
+
+// 旧 CLI の一括エンコードを比較用に残す。
+fn wav_bytes(samples: &[f32], sample_rate: u32) -> Vec<u8> {
+    // WAV はデータの大きさを 32 bit で持つ。
+    let data_len = u32::try_from(samples.len() * 4).unwrap();
+    let mut b = Vec::with_capacity(44 + samples.len() * 4);
+    b.extend_from_slice(b"RIFF");
+    b.extend_from_slice(&(36 + data_len).to_le_bytes());
+    b.extend_from_slice(b"WAVEfmt ");
+    b.extend_from_slice(&16u32.to_le_bytes());
+    b.extend_from_slice(&3u16.to_le_bytes()); // IEEE float
+    b.extend_from_slice(&2u16.to_le_bytes()); // channels
+    b.extend_from_slice(&sample_rate.to_le_bytes());
+    b.extend_from_slice(&(sample_rate * 8).to_le_bytes()); // bytes per second
+    b.extend_from_slice(&8u16.to_le_bytes()); // bytes per frame
+    b.extend_from_slice(&32u16.to_le_bytes()); // bits per sample
+    b.extend_from_slice(b"data");
+    b.extend_from_slice(&data_len.to_le_bytes());
+    for s in samples {
+        b.extend_from_slice(&s.to_le_bytes());
+    }
+    b
+}
+
+#[test]
+fn streamed_export_matches_legacy_wav_and_json() {
+    use aoto_audiofile::{Format, WavWriter};
+    use aoto_engine::{analyze, render_blocks};
+    for (name, project) in cases() {
+        let samples = render_offline(&project, SAMPLE_RATE, FRAMES);
+        let mut writer = WavWriter::new(
+            std::io::Cursor::new(Vec::new()),
+            2,
+            SAMPLE_RATE,
+            Format::F32,
+        )
+        .unwrap();
+        let stats =
+            render_blocks(&project, SAMPLE_RATE, FRAMES, |block| writer.write(block)).unwrap();
+        assert!(
+            writer.finish().unwrap().into_inner() == wav_bytes(&samples, SAMPLE_RATE),
+            "{name}"
+        );
+        assert_eq!(
+            serde_json::to_string_pretty(&stats).unwrap(),
+            serde_json::to_string_pretty(&analyze(&samples, SAMPLE_RATE)).unwrap(),
+            "{name}"
+        );
+    }
 }

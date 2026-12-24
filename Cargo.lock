@@ -120,9 +120,19 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "2cb931c189b85683d69a5cfad41d4d418671e1ac413dd209f3f2fc31e3cfd902"
 
 [[package]]
+name = "aoto-audiofile"
+version = "0.1.0"
+dependencies = [
+ "assert_no_alloc",
+ "proptest",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "aoto-cli"
 version = "0.1.0"
 dependencies = [
+ "aoto-audiofile",
  "aoto-core",
  "aoto-engine",
  "aoto-file",
@@ -168,6 +178,7 @@ version = "0.1.0"
 dependencies = [
  "aoto-core",
  "assert_no_alloc",
+ "proptest",
  "serde",
 ]
 
@@ -187,10 +198,12 @@ dependencies = [
 name = "aoto-harness"
 version = "0.1.0"
 dependencies = [
+ "aoto-audiofile",
  "aoto-core",
  "aoto-engine",
  "aoto-file",
  "proptest",
+ "serde",
  "serde_json",
 ]
 
@@ -199,9 +212,19 @@ name = "aoto-ipc"
 version = "0.1.0"
 dependencies = [
  "aoto-core",
+ "proptest",
  "serde",
  "serde_json",
+ "thiserror 2.0.21",
  "ts-rs",
+]
+
+[[package]]
+name = "aoto-midifile"
+version = "0.1.0"
+dependencies = [
+ "proptest",
+ "thiserror 2.0.21",
 ]
 
 [[package]]

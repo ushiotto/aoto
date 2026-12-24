@@ -21,15 +21,21 @@ const ALLOWED: &[(&str, &[&str])] = &[
         "aoto-core",
         &["clap", "proptest", "serde", "thiserror", "ts-rs"],
     ),
+    ("aoto-audiofile", &["thiserror"]),
+    ("aoto-midifile", &["thiserror"]),
     ("aoto-engine", &["aoto-core", "serde"]),
     (
         "aoto-file",
         &["aoto-core", "serde", "serde_json", "thiserror"],
     ),
-    ("aoto-ipc", &["aoto-core", "serde", "serde_json", "ts-rs"]),
+    (
+        "aoto-ipc",
+        &["aoto-core", "serde", "serde_json", "thiserror", "ts-rs"],
+    ),
     (
         "aoto-cli",
         &[
+            "aoto-audiofile",
             "aoto-core",
             "aoto-engine",
             "aoto-file",
@@ -54,7 +60,10 @@ const ALLOWED: &[(&str, &[&str])] = &[
             "tauri-plugin-dialog",
         ],
     ),
-    ("aoto-harness", &[]),
+    (
+        "aoto-harness",
+        &["aoto-core", "aoto-engine", "serde", "serde_json"],
+    ),
 ];
 
 /// `aoto-core` の依存のうち、feature を有効にしたときだけ入るもの (CLI、型生成、テスト用のコマンド生成器)。
