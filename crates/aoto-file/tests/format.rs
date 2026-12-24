@@ -985,6 +985,97 @@ fn open_version_3(states: &[Value], current: usize) -> Result<Session, String> {
     Ok(session)
 }
 
+/// レビュー (#82) の P1: 版 3 の写しのうち、隣と違わない部分は、版 4 の変更に現れない。そこにだけある知らない項目は、
+/// 項目の過不足の検査に届かずに黙って消えていた (`future` を持つファイルが開けて、保存すると `future` がなくなる)。
+#[test]
+fn a_field_that_version_3_does_not_have_is_refused_in_every_snapshot_before_it_can_be_dropped() {
+    let base = two_tracks();
+    let mut faster = base.clone();
+    faster["tempo"] = json!(140.0);
+    let mut slower = base.clone();
+    slower["tempo"] = json!(90.0);
+    let clean = [slower, base, faster];
+    open_version_3(&clean, 1).expect("知らない項目がなければ開ける");
+    // (状態の番号, その状態の中の場所, ファイルの中の場所)。状態 0 が undo、1 がいまの project、2 が redo。
+    let places = [
+        (0, "/tracks/0/clips/0", "/undo/0/tracks/0/clips/0/future"),
+        (0, "", "/undo/0/future"),
+        (0, "/scenes/0", "/undo/0/scenes/0/future"),
+        (0, "/tracks/1", "/undo/0/tracks/1/future"),
+        (
+            0,
+            "/tracks/0/clips/0/notes/2",
+            "/undo/0/tracks/0/clips/0/notes/2/future",
+        ),
+        (2, "/tracks/0/clips/0", "/redo/0/tracks/0/clips/0/future"),
+        (
+            2,
+            "/tracks/1/clips/0/notes/0",
+            "/redo/0/tracks/1/clips/0/notes/0/future",
+        ),
+        (1, "/tracks/0/clips/0", "/project/tracks/0/clips/0/future"),
+        (1, "", "/project/future"),
+    ];
+    for (state, inside, reported) in places {
+        let mut states = clean.clone();
+        states[state].pointer_mut(inside).expect("pointer")["future"] = json!(123);
+        let error = open_version_3(&states, 1).expect_err("知らない項目を持つ写し");
+        assert!(
+            error.contains(&format!("unknown field at {reported}:")),
+            "{reported}: {error}"
+        );
+    }
+}
+
+/// レビュー (#82) の P1: 写しの違いを値で比べると、-0.0 と 0.0 の違いが変更にならず、Undo で戻った状態が
+/// 元の写しと符号だけ違っていた。
+#[test]
+fn a_version_3_snapshot_that_differs_only_in_the_sign_of_zero_comes_back_with_its_sign() {
+    let base = two_tracks();
+    let mut minus = base.clone();
+    minus["tracks"][0]["gain_db"] = json!(-0.0);
+    minus["tracks"][0]["clips"][0]["notes"][0]["start"] = json!(-0.0);
+    let mut session = open_version_3(&[minus.clone(), base.clone()], 1).expect("open");
+    let text = |session: &Session| serde_json::to_string(session.project()).expect("json");
+    let as_saved = |state: &Value| {
+        let project: Project = serde_json::from_value(state.clone()).expect("project");
+        serde_json::to_string(&project).expect("json")
+    };
+    assert_eq!(text(&session), as_saved(&base));
+    session.dispatch(&Command::Undo).expect("undo");
+    assert_eq!(
+        text(&session),
+        as_saved(&minus),
+        "Undo で、写しと同じバイトに戻る"
+    );
+    assert!(text(&session).contains(r#""gain_db":-0.0"#));
+    assert!(text(&session).contains(r#""start":-0.0"#));
+    session.dispatch(&Command::Redo).expect("redo");
+    assert_eq!(text(&session), as_saved(&base));
+}
+
+/// レビュー (#82) の P1: 版 4 でも、いまのプロジェクトと履歴が符号だけ食い違うファイルは開かない
+/// (開くと、Undo → Redo で保存したものと違うバイトになるのに「変更なし」のまま)。
+#[test]
+fn a_current_project_that_differs_from_its_history_only_in_the_sign_of_zero_is_refused() {
+    let mut session = Session::default();
+    session
+        .dispatch(&Command::TrackAdd {
+            name: "T".to_owned(),
+        })
+        .expect("track");
+    let mut file: Value = serde_json::from_str(&encode(&session).expect("encode")).expect("json");
+    let added = &file["payload"]["history"]["undo"][0]["changes"][0];
+    assert_eq!(added["value"]["gain_db"], json!(0.0), "{added}");
+    file["payload"]["project"]["tracks"][0]["gain_db"] = json!(-0.0);
+    let session = decode(&file.to_string()).expect("形は正しい");
+    let error = aoto_file::validation::validate(&session).expect_err("符号が合わない");
+    assert!(
+        error.to_string().contains("undo history entry 1"),
+        "{error}"
+    );
+}
+
 /// コマンドでは起きない違い (手で書き換えたファイル) も、変更にできるかぎり変更にして読む。
 #[test]
 fn version_3_neighbours_that_no_command_produces_still_become_changes() {

@@ -77,6 +77,10 @@ CI (`.github/workflows/ci.yml`) は同じスクリプトをジョブごとに呼
 | Undo を n 回、Redo を n 回で、どの段でも同じ状態 (プロジェクトの JSON が ID まで 1 バイトも違わない)。位置が同じなら中身も同じ | `aoto-core/tests/history.rs` の `undo_and_redo_walk_the_same_states_byte_for_byte` | 3 |
 | バッチは、どこで失敗しても何も変えない (プロジェクト、再生、履歴、revision、未保存の印、ディスク)。通れば履歴 1 段・revision 1 つ・音声スレッドへ 1 度 | 同 `a_batch_with_a_failing_command_anywhere_changes_nothing`、`aoto-app/tests/execute.rs` の性質テスト | 3 |
 | 同じ合言葉で続けた k 回の書き換えは、Undo 1 回でジェスチャーの前に戻る | `aoto-core/tests/history.rs` の `k_edits_in_one_gesture_are_one_undo_step_back_to_before_the_gesture` | 3 |
+| ジェスチャーがまとめた段は、まとめる前の 2 つの編集と同じ働きをする: 依頼 1 つごとに、保存 → 開く → 端まで Undo → 端まで Redo が通り、通る状態は実行しながら書き留めたバイトと同じ (次に配る ID と再生の状態も) | 同 `after_every_request_the_saved_history_walks_exactly_the_states_that_were_recorded`、実際の CLI で `aoto-cli/tests/gesture.rs` | 3 |
+| 同じ合言葉でも、別のパラメータ (Gain と Drive) は別の段 | 同 `different_parameters_under_one_key_are_separate_undo_steps` | 3 |
+| プロジェクトの「同じ」は、小数のビットまで (-0.0 と 0.0 は別)。符号だけ食い違う履歴は開かない | `Project` などの `==` (`SameBits`)、同 `a_history_that_only_matches_the_project_up_to_the_sign_of_zero_is_refused` | 1 |
+| 古い版の写しにだけある知らない項目を、上げる手順が黙って捨てない | `aoto-file` の `Step::check`、`tests/format.rs` の `a_field_that_version_3_does_not_have_is_refused_in_every_snapshot_before_it_can_be_dropped` | 3 |
 | 履歴の大きさは編集の数で決まり (64 トラック × 4096 ノートでも 1 編集 256 バイト以下、ファイルは 512 バイト以下)、上限 (`HISTORY_BYTE_BUDGET`) を超えない | 同 `history_grows_with_the_edits_and_not_with_the_size_of_the_project` / `history_stays_under_the_byte_budget_by_dropping_the_oldest_entries` | 3 |
 | 依頼のたびに保存して開き直しても (ファイルモードの CLI)、メモリの上で続けたのと同じセッションになる (ジェスチャーも) | 同 `a_session_saved_and_loaded_between_every_request_ends_up_the_same` | 3 |
 | 未保存の印は、履歴の位置が保存したときと違うこと (revision からは決めない)。印がなければ、プロジェクトは保存したものと 1 バイトも違わない | `aoto-app/tests/execute.rs` の `a_failed_request_changes_nothing_and_a_successful_one_only_what_its_class_may` (手本 `Saved` と突き合わせる) | 3 |

@@ -25,10 +25,25 @@
 //! # ジェスチャー
 //!
 //! つまみを動かしているあいだの細かい編集は、呼ぶ側が同じ合言葉 (gesture) を付けて送る。
-//! 直前の履歴が同じ合言葉で、今回の変更がすべて「同じものの値の書き換え」なら、1 つにまとめる
-//! (Undo 1 回で、動かす前に戻る)。ジェスチャーは、ほかの編集か Undo / Redo で終わる。
-//! 続いているジェスチャーの合言葉は、ファイルにも入る (ファイルを 1 コマンドずつ編集する CLI でも、
-//! 起動中のアプリと同じようにまとまる)。
+//! 直前の段が同じ合言葉で作られていて、次の条件をすべて満たすときだけ、新しい段を作らずに 1 つにまとめる
+//! (Undo 1 回で、動かす前に戻る)。
+//!
+//! - 直前の段も今回の編集も、変更が **ちょうど 1 つ** で、どちらも値の書き換え
+//!   (テンポ、トラックの設定、クリップの長さ、ノートの値)。
+//! - 2 つの変更の宛先 (どのトラック・クリップ・ノートか) が同じ。
+//! - 2 つの変更が書き換えた **パラメータが同じ** ([`Change::touched`])。同じトラックでも Gain と Drive は別、
+//!   同じノートでも位置 (高さ・開始) と長さと強さは別。値を変えなかった変更は、どのパラメータとも合う。
+//! - 直前の変更の「あとの値」と、今回の変更の「まえの値」が、ビットまで同じ。
+//!
+//! まとめた段は「まえの値は直前の変更のもの、あとの値は今回の変更のもの」の変更 1 つになる ([`Change::followed_by`])。
+//! 変更が 1 つで宛先もパラメータも同じなので、これは「直前の段のあとに今回の編集を適用したもの」とちょうど同じ働きをする。
+//! それ以外 (変更が 2 つ以上あるバッチ、足す・消す・入れ替える編集、はみ出すノートを消すクリップの長さの変更、
+//! 別のパラメータ) は、まとめずに新しい段にする: まとめないのは、いつでも安全。
+//! 合言葉は続いたままなので、そのあとの同じパラメータの編集は、新しい段にまとまる。
+//!
+//! ジェスチャーは、合言葉のない編集か、別の合言葉の編集か、Undo / Redo で終わる。再生のコマンドや保存では終わらない。
+//! 続いているジェスチャーの合言葉は、ファイルにも入る: ファイルを 1 コマンドずつ編集する CLI は、
+//! 起動のたびに別のプロセスになるが、同じ合言葉を付ければ、起動中のアプリと同じようにまとまる (そういう決まり)。
 
 use std::collections::{BTreeMap, VecDeque};
 
@@ -38,7 +53,7 @@ use crate::command::CommandError;
 use crate::ids::{Raw, MAX_COUNTER};
 use crate::project::{
     check_clip, check_clip_length, check_note, check_note_count, check_settings, check_tempo,
-    check_track_count, Clip, Distortion, Filter, Instrument, Note, Project, Scene, Track,
+    check_track_count, Clip, Distortion, Filter, Instrument, Note, Project, SameBits, Scene, Track,
 };
 
 /// 履歴 (Undo と Redo を合わせたもの) の大きさの上限 (バイト)。[`History::bytes`] で数える。
@@ -76,8 +91,8 @@ impl Direction {
     }
 }
 
-/// トラックの設定値 (名前と音作り)。ID とクリップ以外のすべて。
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+/// トラックの設定値 (名前と音作り)。ID とクリップ以外のすべて。比べるときは、小数をビットまで見る。
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub(crate) struct TrackSettings {
     pub(crate) name: String,
     pub(crate) gain_db: f32,
@@ -91,7 +106,41 @@ pub(crate) struct TrackSettings {
     pub(crate) resonance: f32,
 }
 
+impl PartialEq for TrackSettings {
+    fn eq(&self, other: &Self) -> bool {
+        self.differing(other) == 0
+    }
+}
+
 impl TrackSettings {
+    /// `other` と違う項目の集まり (1 ビットが 1 項目)。小数はビットで比べる。
+    fn differing(&self, other: &Self) -> u16 {
+        let bit = |differs: bool, bit: u16| if differs { 1 << bit } else { 0 };
+        // `..` を書かない: 設定値を足すと、ここで比べ方と、そのパラメータの番号を決めることになる。
+        let Self {
+            name,
+            gain_db,
+            drive_db,
+            instrument,
+            distortion,
+            crush_bits,
+            crush_rate_hz,
+            filter,
+            cutoff_hz,
+            resonance,
+        } = self;
+        bit(*name != other.name, 0)
+            | bit(!gain_db.same_bits(&other.gain_db), 1)
+            | bit(!drive_db.same_bits(&other.drive_db), 2)
+            | bit(*instrument != other.instrument, 3)
+            | bit(*distortion != other.distortion, 4)
+            | bit(*crush_bits != other.crush_bits, 5)
+            | bit(!crush_rate_hz.same_bits(&other.crush_rate_hz), 6)
+            | bit(*filter != other.filter, 7)
+            | bit(!cutoff_hz.same_bits(&other.cutoff_hz), 8)
+            | bit(!resonance.same_bits(&other.resonance), 9)
+    }
+
     /// `track` のいまの設定値。
     pub(crate) fn of(track: &Track) -> Self {
         // `..` を書かない: Track に項目を足すと、ここがコンパイルできなくなる
@@ -371,7 +420,7 @@ impl Change {
         match (self, direction) {
             (Self::Tempo { before, after }, _) => {
                 let (from, to) = direction.pick(before, after);
-                if project.tempo.to_bits() != from.to_bits() {
+                if !project.tempo.same_bits(from) {
                     return Err(broken(format!("the tempo is not {from}")));
                 }
                 check_tempo(*to)?;
@@ -444,7 +493,7 @@ impl Change {
             ) => {
                 let (from, to) = direction.pick(before, after);
                 let clip = clip_at(project, *track, *scene)?;
-                if clip.length_beats.to_bits() != from.to_bits() {
+                if !clip.length_beats.same_bits(from) {
                     return Err(broken(format!(
                         "the clip at track {track} / scene {scene} is not {from} beats long"
                     )));
@@ -524,16 +573,33 @@ impl Change {
         }
     }
 
-    /// 「あるものの値の書き換え」なら、その宛先。足す・消す・入れ替える変更は `None`。
-    /// 宛先が同じ書き換えは、1 つにまとめられる ([`Change::absorb`])。
-    fn address(&self) -> Option<(u8, usize, usize, usize)> {
+    /// 値の書き換えなら、書き換えたパラメータの集まり (1 ビットが 1 つのパラメータ)。値が変わっていなければ 0。
+    /// 足す・消す・入れ替える変更は `None`。
+    ///
+    /// パラメータの分け方: テンポとクリップの長さは 1 つずつ。トラックの設定は項目ごと。
+    /// ノートは「位置 (高さと開始)」「長さ」「強さ」の 3 つ (`note-move` が高さと開始を一緒に動かすので、位置は 1 つに数える)。
+    fn touched(&self) -> Option<u16> {
+        let bit = |differs: bool, bit: u16| if differs { 1 << bit } else { 0 };
         match self {
-            Self::Tempo { .. } => Some((0, 0, 0, 0)),
-            Self::TrackSettings { track, .. } => Some((1, *track, 0, 0)),
-            Self::ClipLength { track, scene, .. } => Some((2, *track, *scene, 0)),
-            Self::Note {
-                track, scene, note, ..
-            } => Some((3, *track, *scene, *note)),
+            Self::Tempo { before, after } | Self::ClipLength { before, after, .. } => {
+                Some(bit(!before.same_bits(after), 0))
+            }
+            Self::TrackSettings { before, after, .. } => Some(before.differing(after)),
+            Self::Note { before, after, .. } => {
+                let Note {
+                    id,
+                    pitch,
+                    start,
+                    length,
+                    velocity,
+                } = before;
+                let moved = *pitch != after.pitch || !start.same_bits(&after.start);
+                (*id == after.id).then_some(
+                    bit(moved, 0)
+                        | bit(!length.same_bits(&after.length), 1)
+                        | bit(*velocity != after.velocity, 2),
+                )
+            }
             Self::TrackAdded { .. }
             | Self::TrackRemoved { .. }
             | Self::SceneAdded { .. }
@@ -544,23 +610,95 @@ impl Change {
         }
     }
 
-    /// 同じ宛先の、あとから来た書き換え `next` を取り込む (前の値はそのまま、あとの値だけを `next` のものにする)。
-    fn absorb(&mut self, next: &Self) {
+    /// この変更のすぐあとに `next` を適用したのと同じ働きをする、1 つの変更。そう言い切れるときだけ `Some`:
+    /// どちらも同じ宛先の同じパラメータの書き換えで、この変更のあとの値が `next` のまえの値とビットまで同じとき
+    /// (モジュールの説明の「ジェスチャー」)。
+    fn followed_by(&self, next: &Self) -> Option<Self> {
+        let (mine, theirs) = (self.touched()?, next.touched()?);
+        if mine != 0 && theirs != 0 && mine != theirs {
+            return None;
+        }
         match (self, next) {
-            (Self::Tempo { after, .. }, Self::Tempo { after: newer, .. })
-            | (Self::ClipLength { after, .. }, Self::ClipLength { after: newer, .. }) => {
-                *after = *newer;
+            (
+                Self::Tempo { before, after },
+                Self::Tempo {
+                    before: joint,
+                    after: newer,
+                },
+            ) if after.same_bits(joint) => Some(Self::Tempo {
+                before: *before,
+                after: *newer,
+            }),
+            (
+                Self::TrackSettings {
+                    track,
+                    before,
+                    after,
+                },
+                Self::TrackSettings {
+                    track: same,
+                    before: joint,
+                    after: newer,
+                },
+            ) if track == same && after == joint => Some(Self::TrackSettings {
+                track: *track,
+                before: before.clone(),
+                after: newer.clone(),
+            }),
+            (
+                Self::ClipLength {
+                    track,
+                    scene,
+                    before,
+                    after,
+                },
+                Self::ClipLength {
+                    track: same_track,
+                    scene: same_scene,
+                    before: joint,
+                    after: newer,
+                },
+            ) if (track, scene) == (same_track, same_scene) && after.same_bits(joint) => {
+                Some(Self::ClipLength {
+                    track: *track,
+                    scene: *scene,
+                    before: *before,
+                    after: *newer,
+                })
             }
-            (Self::TrackSettings { after, .. }, Self::TrackSettings { after: newer, .. }) => {
-                after.clone_from(newer);
+            (
+                Self::Note {
+                    track,
+                    scene,
+                    note,
+                    before,
+                    after,
+                },
+                Self::Note {
+                    track: same_track,
+                    scene: same_scene,
+                    note: same_note,
+                    before: joint,
+                    after: newer,
+                },
+            ) if (track, scene, note) == (same_track, same_scene, same_note) && after == joint => {
+                Some(Self::Note {
+                    track: *track,
+                    scene: *scene,
+                    note: *note,
+                    before: before.clone(),
+                    after: newer.clone(),
+                })
             }
-            (Self::Note { after, .. }, Self::Note { after: newer, .. }) => after.clone_from(newer),
-            // 宛先が同じ (`address`) 変更どうしでしか呼ばれない。
-            _ => {}
+            _ => None,
         }
     }
 
     /// この変更が占める大きさの見積もり (バイト)。同じ変更なら、いつ数えても同じ数になる。
+    ///
+    /// 数えるのは中身の大きさ (文字列の長さ、ノートの数) で、確保してある容量ではない
+    /// (保存して開き直しても同じ数になるように)。変更を作る側は、中身より大きな容量を持つ値を入れない
+    /// (`notes-clear` の「あと」は、容量 0 の空の並び)。
     fn bytes(&self) -> usize {
         let heap = match self {
             Self::Tempo { .. }
@@ -643,13 +781,13 @@ impl Entry {
         size_of::<Self>() + self.changes.iter().map(Change::bytes).sum::<usize>()
     }
 
-    /// `changes` を、この段にまとめられるか: どちらも値の書き換えだけで、`changes` の宛先がすべてこの段にある。
-    fn absorbs(&self, changes: &[Change]) -> bool {
-        let mine: Vec<_> = self.changes.iter().map(Change::address).collect();
-        mine.iter().all(Option::is_some)
-            && changes
-                .iter()
-                .all(|change| change.address().is_some() && mine.contains(&change.address()))
+    /// この段のすぐあとに `changes` を適用したのと同じ働きをする、変更 1 つ。この段も `changes` も変更が
+    /// ちょうど 1 つで、それが 1 つにできる ([`Change::followed_by`]) ときだけ `Some`。
+    fn followed_by(&self, changes: &[Change]) -> Option<Change> {
+        match (self.changes.as_slice(), changes) {
+            ([mine], [next]) => mine.followed_by(next),
+            _ => None,
+        }
     }
 }
 
@@ -779,7 +917,8 @@ impl History {
 
     /// 適用し終えた編集を、履歴に 1 段として残す。Redo は消える。`position` は [`History::fresh_position`] で取ったもの。
     ///
-    /// `gesture` が直前の段と同じで、`changes` がすべてその段にある値の書き換えなら、新しい段を作らずにまとめる。
+    /// `gesture` が直前の段と同じで、直前の段と `changes` が 1 つの変更にできる ([`Entry::followed_by`]) なら、
+    /// 新しい段を作らずにまとめる。できなければ、新しい段にする。
     /// そのあと、大きさが `budget` に収まるまで古い段を捨てる (いま残した段は捨てない)。
     pub(crate) fn record(
         &mut self,
@@ -799,16 +938,12 @@ impl History {
         let merged = self
             .undo
             .back_mut()
-            .filter(|last| continues && last.absorbs(&changes));
-        if let Some(last) = merged {
+            .filter(|_| continues)
+            .and_then(|last| Some((last.followed_by(&changes)?, last)));
+        if let Some((change, last)) = merged {
             // まとめると、段の大きさが変わることがある (名前の長さなど)。数え直す。
             let before = last.bytes();
-            for change in &changes {
-                let address = change.address();
-                if let Some(mine) = last.changes.iter_mut().find(|c| c.address() == address) {
-                    mine.absorb(change);
-                }
-            }
+            last.changes = vec![change];
             last.position = position;
             let after = last.bytes();
             self.bytes = self.bytes - before + after;
@@ -862,6 +997,7 @@ impl History {
     /// 履歴を古い順にたどったとき、ID の指すものが途中で替わらないこと (消えた ID が、あとの段でまた現れない。
     /// 種類や入っている先が変わらない。同じ状態に同じ ID が 2 つない。まだ配っていない ID がない)。
     /// 位置の番号が、どれも別々で、次に付ける番号より小さいこと。続いているジェスチャーに、その編集があること。
+    /// いまの状態から端まで戻って、進んで、また戻ったとき、いまの状態とビットまで同じものに帰ってくること。
     ///
     /// # Errors
     ///
@@ -901,7 +1037,17 @@ impl History {
             .map_err(|error| invalid(HistoryPlace::Oldest)(error.to_string()))?;
         let mut ids = Ids::of(&state, next_id).map_err(invalid(HistoryPlace::Oldest))?;
 
-        // そこから、いちばん新しい状態まで進む。
+        // そこから、いちばん新しい状態まで進む。途中でいまの状態を通るとき、ファイルにあるものと
+        // ビットまで同じでなければならない (Undo → Redo で、保存したものと違う状態になる履歴を断る)。
+        let stored = |state: &Project, place| {
+            if state == project {
+                return Ok(());
+            }
+            Err(invalid(place)(
+                "undoing and redoing from here does not lead back to the current project"
+                    .to_owned(),
+            ))
+        };
         let undo = self
             .undo
             .iter()
@@ -909,6 +1055,9 @@ impl History {
             .map(|(i, e)| (undo_place(i), e));
         let redo = self.redo.iter().enumerate().rev();
         for (place, entry) in undo.chain(redo.map(|(i, e)| (redo_place(i), e))) {
+            if matches!(place, HistoryPlace::Redo(n) if n == self.redo.len()) {
+                stored(&state, HistoryPlace::Whole)?;
+            }
             ids.begin_entry();
             for change in &entry.changes {
                 change
@@ -917,7 +1066,12 @@ impl History {
                 ids.follow(change, &state).map_err(invalid(place))?;
             }
         }
-        Ok(())
+        // いちばん新しい状態から、いまの状態まで戻る。
+        for (index, entry) in self.redo.iter().enumerate() {
+            apply_all(&entry.changes, &mut state, Direction::Back)
+                .map_err(|error| invalid(redo_place(index))(error.to_string()))?;
+        }
+        stored(&state, HistoryPlace::Whole)
     }
 
     fn validate_positions(&self) -> Result<(), InvalidHistory> {
@@ -1231,6 +1385,99 @@ mod tests {
             assert_eq!(back.history_bytes(), session.history_bytes());
         }
         assert!(session.history_bytes() > 0);
+    }
+
+    /// レビュー (#82): `notes-clear` の「あと」は、ノートの並びを写してから空にしていたので、
+    /// 4096 ノートぶんの容量を持ったままだった。履歴の大きさ ([`History::bytes`]) は中身で数えるので、
+    /// 数えられないメモリが残る。容量は、メモリの確保のしかたによらず 0 と言える。
+    #[test]
+    fn a_cleared_clip_in_the_history_holds_no_spare_capacity() {
+        let mut session = Session::demo();
+        let (track, scene) = (1.into(), 1.into());
+        let notes = session.project().tracks[0].clips[0]
+            .as_ref()
+            .expect("clip")
+            .notes
+            .len();
+        assert!(notes > 0);
+        session
+            .dispatch(&Command::NotesClear { track, scene })
+            .expect("clear");
+        let entry = session.history.undo.back().expect("entry");
+        let [Change::Slot {
+            before: Some(before),
+            after: Some(after),
+            ..
+        }] = entry.changes.as_slice()
+        else {
+            panic!("{:?}", entry.changes);
+        };
+        assert_eq!(before.notes.len(), notes);
+        assert_eq!(after.notes.capacity(), 0);
+        // 数えた大きさは、中身の大きさ (ノート `notes` 個ぶんが 1 度だけ入る)。
+        let counted = size_of::<Entry>()
+            + size_of::<Change>()
+            + 2 * size_of::<Clip>()
+            + before.name.len()
+            + after.name.len()
+            + notes * size_of::<Note>();
+        assert_eq!(session.history_bytes(), counted);
+    }
+
+    /// まとめた変更は、2 つを続けて適用したのと同じ。まとめられないものは `None`。
+    #[test]
+    fn two_changes_become_one_only_when_the_one_does_exactly_what_the_two_do() {
+        let tempo = |before: f64, after: f64| Change::Tempo { before, after };
+        assert_eq!(
+            tempo(120.0, 100.0).followed_by(&tempo(100.0, 90.0)),
+            Some(tempo(120.0, 90.0))
+        );
+        assert_eq!(
+            tempo(120.0, 100.0).followed_by(&tempo(110.0, 90.0)),
+            None,
+            "値がつながっていない"
+        );
+        let length = |scene: usize, before: f64, after: f64| Change::ClipLength {
+            track: 1,
+            scene,
+            before,
+            after,
+        };
+        assert_eq!(
+            length(1, 4.0, 8.0).followed_by(&length(1, 8.0, 2.0)),
+            Some(length(1, 4.0, 2.0))
+        );
+        assert_eq!(length(1, 4.0, 8.0).followed_by(&length(2, 8.0, 2.0)), None);
+        assert_eq!(length(1, 4.0, 8.0).followed_by(&tempo(8.0, 2.0)), None);
+        let settings = |gain_db: f32, drive_db: f32| {
+            let mut settings = TrackSettings::of(&Track::new(crate::TrackId::from_raw(1), "t", 0));
+            (settings.gain_db, settings.drive_db) = (gain_db, drive_db);
+            Box::new(settings)
+        };
+        let retune = |before: (f32, f32), after: (f32, f32)| Change::TrackSettings {
+            track: 1,
+            before: settings(before.0, before.1),
+            after: settings(after.0, after.1),
+        };
+        assert_eq!(
+            retune((0.0, 0.0), (4.0, 0.0)).followed_by(&retune((4.0, 0.0), (5.0, 0.0))),
+            Some(retune((0.0, 0.0), (5.0, 0.0)))
+        );
+        assert_eq!(
+            retune((0.0, 0.0), (4.0, 0.0)).followed_by(&retune((4.0, 0.0), (4.0, 6.0))),
+            None,
+            "Gain のあとの Drive"
+        );
+        assert_eq!(
+            retune((0.0, 0.0), (0.0, 0.0)).followed_by(&retune((-0.0, 0.0), (1.0, 0.0))),
+            None,
+            "0.0 と -0.0 はつながっていない"
+        );
+        // 値を変えなかった変更は、どのパラメータの続きにもなる (適用しても何も変わらないので)。
+        assert_eq!(
+            retune((0.0, 0.0), (4.0, 0.0)).followed_by(&retune((4.0, 0.0), (4.0, 0.0))),
+            Some(retune((0.0, 0.0), (4.0, 0.0)))
+        );
     }
 
     #[test]

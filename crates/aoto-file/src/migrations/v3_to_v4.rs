@@ -7,6 +7,7 @@
 //!
 //! # 手順
 //!
+//! 0. 書き換える前に: 写しのどこかに版 3 にない項目があれば、断る ([`unknown_fields`])。
 //! 1. 状態を古い順に並べる: `undo` の先頭 → いまの `project` → `redo` の末尾から先頭。
 //! 2. 隣り合う 2 つの状態の違いを、変更の並びにする ([`diff`])。これが履歴の 1 段になる。
 //! 3. 位置の番号を振る: いちばん古い状態が 0、そこから 1 ずつ。`next_position` は、いちばん新しい状態の次。
@@ -21,6 +22,7 @@
 //!
 //! 手で書き換えたファイルのように、コマンドでは起きない違いも、変更の並びで表せるかぎり表す:
 //! ものの対応は ID で取り、消えたもの・現れたもの・値が変わったものを、それぞれの変更にする。
+//! 値の違いは、JSON に書いたときの違いで見る ([`same`]。-0.0 と 0.0 は違う値)。
 //! 残ったものの並び順が前後で違う、シーンの名前が変わった、などは、トラックとシーンを丸ごと入れ替える変更にする
 //! (クリップの中なら、スロットを丸ごと入れ替える)。値や ID が正しいかどうかは見ない (あとの検査が、段の番号つきで断る)。
 //!
@@ -34,8 +36,116 @@ use super::Step;
 
 pub const STEP: Step = Step {
     from: 3,
+    check: Some(unknown_fields),
     run: migrate,
 };
+
+/// 版 3 のプロジェクトの項目。写し (`undo` / `redo` の要素と `project`) は、これ以外の項目を持てない。
+const PROJECT: &[&str] = &["tempo", "tracks", "scenes"];
+const SCENE: &[&str] = &["id", "name"];
+const TRACK: &[&str] = &[
+    "id",
+    "name",
+    "gain_db",
+    "drive_db",
+    "instrument",
+    "distortion",
+    "crush_bits",
+    "crush_rate_hz",
+    "filter",
+    "cutoff_hz",
+    "resonance",
+    "clips",
+];
+const CLIP: &[&str] = &["id", "name", "length_beats", "notes"];
+const NOTE: &[&str] = &["id", "pitch", "start", "length", "velocity"];
+
+/// 写しのどこかに、版 3 にない項目があれば、その場所を返す。
+///
+/// 写しは変更に作り直され、違いのなかった部分は版 4 のファイルに残らない。そこにだけある知らない項目は、
+/// あとの検査 (型つきで読んで、項目の過不足を見る) まで届かずに、黙って消える。だから、作り直す前に見る。
+/// 項目が足りない・型が違うものは、ここでは見ない (変更にしたあとで、型つきの読み取りが断る)。
+fn unknown_fields(session: &Value) -> Result<(), String> {
+    let Some(session) = session.as_object() else {
+        return Ok(());
+    };
+    if session.contains_key("history") {
+        return Ok(());
+    }
+    if let Some(project) = session.get("project") {
+        unknown_in_project(project, "/project")?;
+    }
+    for key in ["undo", "redo"] {
+        each(session.get(key), &format!("/{key}"), unknown_in_project)?;
+    }
+    Ok(())
+}
+
+/// `value` がオブジェクトなら、`known` にない項目を探す。
+fn only(value: &Value, known: &[&str], at: &str) -> Result<(), String> {
+    let unknown = value
+        .as_object()
+        .and_then(|fields| fields.keys().find(|key| !known.contains(&key.as_str())));
+    match unknown {
+        Some(key) => Err(format!("{at}/{key}")),
+        None => Ok(()),
+    }
+}
+
+/// `items` が配列なら、要素それぞれを `check` で見る。
+fn each(
+    items: Option<&Value>,
+    at: &str,
+    check: fn(&Value, &str) -> Result<(), String>,
+) -> Result<(), String> {
+    let items = items.and_then(Value::as_array);
+    for (index, item) in items.into_iter().flatten().enumerate() {
+        check(item, &format!("{at}/{index}"))?;
+    }
+    Ok(())
+}
+
+fn unknown_in_project(project: &Value, at: &str) -> Result<(), String> {
+    only(project, PROJECT, at)?;
+    each(
+        project.get("scenes"),
+        &format!("{at}/scenes"),
+        |scene, at| only(scene, SCENE, at),
+    )?;
+    each(
+        project.get("tracks"),
+        &format!("{at}/tracks"),
+        |track, at| {
+            only(track, TRACK, at)?;
+            each(track.get("clips"), &format!("{at}/clips"), |clip, at| {
+                only(clip, CLIP, at)?;
+                each(clip.get("notes"), &format!("{at}/notes"), |note, at| {
+                    only(note, NOTE, at)
+                })
+            })
+        },
+    )
+}
+
+/// 2 つの値が、JSON に書いたときまで同じか。`==` は -0.0 と 0.0 を同じとみなすが、書けば `-0.0` と `0.0` で違う。
+/// 違いを見落とすと、その違いが変更にならず、Undo で戻った状態が元の写しと符号だけ違うものになる。
+fn same(a: &Value, b: &Value) -> bool {
+    match (a, b) {
+        (Value::Number(x), Value::Number(y)) => {
+            let negative = |n: &serde_json::Number| n.as_f64().map(f64::is_sign_negative);
+            x == y && negative(x) == negative(y)
+        }
+        (Value::Array(x), Value::Array(y)) => {
+            x.len() == y.len() && x.iter().zip(y).all(|(x, y)| same(x, y))
+        }
+        (Value::Object(x), Value::Object(y)) => {
+            x.len() == y.len()
+                && x.iter()
+                    .all(|(key, x)| y.get(key).is_some_and(|y| same(x, y)))
+        }
+        _ => a == b,
+    }
+}
 
 fn migrate(session: &mut Value) {
     let Some(session) = session.as_object_mut() else {
@@ -108,7 +218,7 @@ fn clips_mut(track: &mut Value) -> Option<&mut Vec<Value>> {
 fn diff(older: &Value, newer: &Value) -> Option<Vec<Value>> {
     let mut changes = Vec::new();
     let (tempo, new_tempo) = (older.get("tempo")?, newer.get("tempo")?);
-    if tempo != new_tempo {
+    if !same(tempo, new_tempo) {
         changes.push(json!({ "type": "tempo", "before": tempo, "after": new_tempo }));
     }
     // ここから下は、`tracks` と `scenes` を、変更を 1 つ出すたびに同じように書き換えながら進む。
@@ -122,7 +232,7 @@ fn diff(older: &Value, newer: &Value) -> Option<Vec<Value>> {
     let same_scene = |scene: &Value| {
         !new_scenes
             .iter()
-            .any(|new| id(new) == id(scene) && new != scene)
+            .any(|new| id(new) == id(scene) && !same(new, scene))
     };
     let in_place = keeps_order(&track_ids, &new_track_ids)
         && keeps_order(&scene_ids, &new_scene_ids)
@@ -183,7 +293,7 @@ fn diff(older: &Value, newer: &Value) -> Option<Vec<Value>> {
         }
         let track = tracks.get(index)?;
         let (before, after) = (settings(track)?, settings(new_track)?);
-        if before != after {
+        if !same(&before, &after) {
             changes.push(json!({
                 "type": "track_settings", "track": number, "before": before, "after": after,
             }));
@@ -207,7 +317,7 @@ fn diff_slot(
     new_clip: &Value,
     changes: &mut Vec<Value>,
 ) -> Option<()> {
-    if clip == new_clip {
+    if same(clip, new_clip) {
         return Some(());
     }
     let replace = || json!({ "type": "slot", "track": track, "scene": scene, "before": clip, "after": new_clip });
@@ -221,7 +331,7 @@ fn diff_slot(
     let (length, new_length) = (clip.get("length_beats")?, new_clip.get("length_beats")?);
     let same_clip = id(clip)? == id(new_clip)? && clip.get("name")? == new_clip.get("name")?;
     // `notes-clear` は、スロットの入れ替えとして残る (ノートが 1 つだけなら、`note-remove` と区別できない)。
-    let cleared = notes.len() >= 2 && new_notes.is_empty() && length == new_length;
+    let cleared = notes.len() >= 2 && new_notes.is_empty() && same(length, new_length);
     if !same_clip || cleared || !keeps_order(&note_ids, &new_note_ids) {
         changes.push(replace());
         return Some(());
@@ -244,7 +354,7 @@ fn diff_slot(
         .iter()
         .filter(|note| id(note).is_some_and(|id| note_ids.contains(&id)));
     for (index, (note, new_note)) in notes.iter().zip(kept).enumerate() {
-        if note != new_note {
+        if !same(note, new_note) {
             changes.push(json!({
                 "type": "note", "track": track, "scene": scene, "note": index + 1,
                 "before": note, "after": new_note,
@@ -258,7 +368,7 @@ fn diff_slot(
             }));
         }
     }
-    if !grows && length != new_length {
+    if !grows && !same(length, new_length) {
         changes.push(resize());
     }
     Some(())

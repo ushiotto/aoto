@@ -68,7 +68,11 @@ export function useSession(): Session {
       const request = await fileRequestFor(action, await getView(), PROMPTS);
       if (request === null) return;
       line = requestToCli(request);
-      emit({ kind: "file_done", view: await file(request), request });
+      const view = await file(request);
+      // 保存・開く・新規が成功したら、続いていたジェスチャーを切る。切らないと、保存の直後に同じつまみを動かしたとき、
+      // 保存した状態が、まとめた段の途中に埋もれる (Undo で保存した状態に戻れなくなる)。
+      gesture.current = null;
+      emit({ kind: "file_done", view, request });
     };
     perform().catch((error: unknown) => {
       emit({ kind: "failed", line, error: String(error) });

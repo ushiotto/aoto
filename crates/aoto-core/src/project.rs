@@ -69,7 +69,27 @@ fn default_cutoff_hz() -> f32 {
     DEFAULT_CUTOFF_HZ
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+/// 小数をビットで比べる。`==` は -0.0 と 0.0 を同じとみなすが、JSON にすると `-0.0` と `0.0` で違う。
+/// プロジェクトの「同じ」は「保存したバイトが同じ」なので、符号まで見る
+/// (履歴の変更が、いまの状態に合うかどうかを確かめるのも、この比較)。
+pub(crate) trait SameBits {
+    fn same_bits(&self, other: &Self) -> bool;
+}
+
+impl SameBits for f32 {
+    fn same_bits(&self, other: &Self) -> bool {
+        self.to_bits() == other.to_bits()
+    }
+}
+
+impl SameBits for f64 {
+    fn same_bits(&self, other: &Self) -> bool {
+        self.to_bits() == other.to_bits()
+    }
+}
+
+// `==` は、小数をビットまで見る (`SameBits`)。
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
 pub struct Note {
     pub id: NoteId,
@@ -83,7 +103,26 @@ pub struct Note {
     pub velocity: u8,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+impl PartialEq for Note {
+    fn eq(&self, other: &Self) -> bool {
+        // `..` を書かない: 項目を足すと、ここで比べ方を決めることになる。
+        let Self {
+            id,
+            pitch,
+            start,
+            length,
+            velocity,
+        } = self;
+        *id == other.id
+            && *pitch == other.pitch
+            && start.same_bits(&other.start)
+            && length.same_bits(&other.length)
+            && *velocity == other.velocity
+    }
+}
+
+// `==` は、小数をビットまで見る (`SameBits`)。
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
 pub struct Clip {
     pub id: ClipId,
@@ -91,6 +130,21 @@ pub struct Clip {
     /// ループの長さ (拍)
     pub length_beats: f64,
     pub notes: Vec<Note>,
+}
+
+impl PartialEq for Clip {
+    fn eq(&self, other: &Self) -> bool {
+        let Self {
+            id,
+            name,
+            length_beats,
+            notes,
+        } = self;
+        *id == other.id
+            && *name == other.name
+            && length_beats.same_bits(&other.length_beats)
+            && *notes == other.notes
+    }
 }
 
 impl Clip {
@@ -105,7 +159,8 @@ impl Clip {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+// `==` は、小数をビットまで見る (`SameBits`)。
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
 pub struct Track {
     pub id: TrackId,
@@ -143,12 +198,33 @@ pub struct Scene {
     pub name: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+// `==` は、小数をビットまで見る (`SameBits`)。2 つのプロジェクトが等しければ、JSON も 1 バイトも違わない。
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
 pub struct Project {
     pub tempo: f64,
     pub tracks: Vec<Track>,
     pub scenes: Vec<Scene>,
+}
+
+impl PartialEq for Track {
+    fn eq(&self, other: &Self) -> bool {
+        // 設定値の比べ方は TrackSettings が持つ (項目を足すと、そこで決めることになる)。
+        self.id == other.id
+            && TrackSettings::of(self) == TrackSettings::of(other)
+            && self.clips == other.clips
+    }
+}
+
+impl PartialEq for Project {
+    fn eq(&self, other: &Self) -> bool {
+        let Self {
+            tempo,
+            tracks,
+            scenes,
+        } = self;
+        tempo.same_bits(&other.tempo) && *tracks == other.tracks && *scenes == other.scenes
+    }
 }
 
 impl Track {
@@ -671,8 +747,13 @@ impl Project {
             ),
             Command::NotesClear { track, scene } => {
                 let (track_index, scene_index, clip) = self.clip_position(*track, *scene)?;
-                let mut cleared = clip.clone();
-                cleared.notes.clear();
+                // ノートの並びを写してから空にすると、写した容量が残る (履歴の大きさに数えられないメモリになる)。
+                let cleared = Clip {
+                    id: clip.id,
+                    name: clip.name.clone(),
+                    length_beats: clip.length_beats,
+                    notes: Vec::new(),
+                };
                 Ok(vec![Change::Slot {
                     track: track_index + 1,
                     scene: scene_index + 1,

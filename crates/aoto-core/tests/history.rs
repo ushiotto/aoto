@@ -7,7 +7,8 @@
 
 use aoto_core::strategies::{any_command, batch, edit, gesture};
 use aoto_core::{
-    Command, CommandError, Session, HISTORY_BYTE_BUDGET, MAX_NOTES_PER_CLIP, MAX_TRACKS,
+    ClipRef, Command, CommandClass, CommandError, NoteRef, Project, Runtime, Session, TrackRef,
+    HISTORY_BYTE_BUDGET, MAX_NOTES_PER_CLIP, MAX_TRACKS,
 };
 use proptest::prelude::*;
 
@@ -22,6 +23,62 @@ fn step() -> impl Strategy<Value = Step> {
     prop_oneof![
         6 => (any_command(), gesture()).prop_map(|(command, key)| Step::One(command, key)),
         3 => (batch(), gesture()).prop_map(|(commands, key)| Step::Batch(commands, key)),
+    ]
+}
+
+/// 少ない宛先 (テンポ、トラック 1・2 の Gain と Drive、トラック 1 / シーン 1 のクリップの長さとノート 1・2) だけを
+/// 書き換える編集。合言葉を付けて続けると、同じ宛先・同じパラメータに何度も当たる。
+fn close_edit() -> impl Strategy<Value = Command> {
+    let track = || (1usize..3).prop_map(TrackRef::from);
+    let note = || (1usize..3).prop_map(NoteRef::from);
+    let zero = || prop_oneof![Just(0.0f32), Just(-0.0f32), (0u8..4).prop_map(f32::from)];
+    let (first, clip) = (TrackRef::from(1), ClipRef::from(1));
+    prop_oneof![
+        (100u8..104).prop_map(|bpm| Command::TempoSet {
+            bpm: f64::from(bpm)
+        }),
+        (track(), zero()).prop_map(|(track, db)| Command::TrackSetGain { track, db }),
+        (track(), zero()).prop_map(|(track, db)| Command::TrackSetDrive { track, db }),
+        (1u8..9).prop_map(move |beats| Command::ClipSetLength {
+            track: first,
+            scene: clip,
+            beats: f64::from(beats),
+        }),
+        (note(), 58u8..62, 0u8..8).prop_map(move |(note, pitch, start)| Command::NoteMove {
+            track: first,
+            scene: clip,
+            note,
+            pitch,
+            start: f64::from(start),
+        }),
+        (note(), 1u8..3).prop_map(move |(note, length)| Command::NoteSetLength {
+            track: first,
+            scene: clip,
+            note,
+            length: f64::from(length),
+        }),
+        (note(), 90u8..93).prop_map(move |(note, velocity)| Command::NoteSetVelocity {
+            track: first,
+            scene: clip,
+            note,
+            velocity,
+        }),
+    ]
+}
+
+fn close_step() -> impl Strategy<Value = Step> {
+    let key = || {
+        prop_oneof![
+            1 => Just(None),
+            5 => prop::sample::select(vec!["a", "b"]).prop_map(|key| Some(key.to_owned())),
+        ]
+    };
+    prop_oneof![
+        8 => (close_edit(), key()).prop_map(|(command, key)| Step::One(command, key)),
+        4 => (prop::collection::vec(close_edit(), 1..4), key())
+            .prop_map(|(commands, key)| Step::Batch(commands, key)),
+        1 => Just(Step::One(Command::Undo, None)),
+        1 => Just(Step::One(Command::Redo, None)),
     ]
 }
 
@@ -79,6 +136,45 @@ fn playing_demo() -> Session {
     session
 }
 
+/// 小さなプロジェクト (トラック 2 つ、シーン 2 つ、トラック 1 / シーン 1 にノート 2 つのクリップ) を鳴らしたもの。
+/// 状態を何度も書き留めて比べる性質テストのためのもの (デモは大きい)。
+fn small_playing() -> Session {
+    let mut session = Session::default();
+    let name = || "x".to_owned();
+    let (track, scene) = (TrackRef::from(1), ClipRef::from(1));
+    let note = |start: f64| Command::NoteAdd {
+        track,
+        scene,
+        pitch: 60,
+        start,
+        length: 1.0,
+        velocity: 100,
+    };
+    let setup = [
+        Command::SceneAdd { name: name() },
+        Command::SceneAdd { name: name() },
+        Command::TrackAdd { name: name() },
+        Command::TrackAdd { name: name() },
+        Command::ClipSet {
+            track,
+            scene: 1.into(),
+            name: name(),
+        },
+        note(0.0),
+        note(3.0),
+        Command::ClipSet {
+            track: 2.into(),
+            scene: 1.into(),
+            name: name(),
+        },
+    ];
+    session.transact(&setup, None, None).expect("setup");
+    session
+        .dispatch(&Command::SceneLaunch { scene: 1.into() })
+        .expect("launch");
+    session
+}
+
 proptest! {
     /// (a) 対称性: Undo を n 回、Redo を n 回。どの段でも、プロジェクトは前に見た状態と 1 バイトも違わない
     /// (作ったもの・消したものの ID も同じ)。revision は、そのあいだも増え続ける。
@@ -124,6 +220,95 @@ proptest! {
         positions.sort();
         positions.dedup();
         prop_assert_eq!(positions.len(), timeline.len());
+    }
+
+    /// 依頼 1 つごとに: 保存 → 開く → 端まで Undo → 端まで Redo が通り、通る状態はどれも、実行しながら書き留めた
+    /// プロジェクトのバイトと同じ (書き留めるのは実行のときで、Undo の結果からは作らない)。次に配る ID は動かず、
+    /// 再生の状態は「前に鳴っていたもののうち、その状態にまだあるクリップ」だけになる。
+    ///
+    /// 合言葉は少ない種類から選び、宛先も少なくするので、同じ合言葉の繰り返し、バッチをまたぐ合言葉、
+    /// 同じ合言葉の別のパラメータ、同じ宛先が 2 度出るバッチ、ノートとクリップの長さを一緒に変えるバッチが出る。
+    /// まとめ方の決まり ([`aoto_core`] の履歴の「ジェスチャー」) がどうであれ、この性質は守る。
+    #[test]
+    fn after_every_request_the_saved_history_walks_exactly_the_states_that_were_recorded(
+        steps in prop::collection::vec(prop_oneof![2 => close_step(), 1 => step()], 0..30),
+    ) {
+        let mut s = small_playing();
+        // 履歴の中の状態 (古い順) と、いまの位置
+        // (小さなプロジェクトは、空の状態からバッチ 1 つで作ってある。)
+        let mut states = vec![bytes(&Session::default()), bytes(&s)];
+        let mut cursor = 1;
+        // 直前に履歴へ残った編集の合言葉 (Undo / Redo で切れる)。
+        let mut open_key: Option<String> = None;
+        for step in &steps {
+            let depth = s.undo_depth();
+            if run(&mut s, step).is_ok() {
+                match step {
+                    Step::One(Command::Undo, _) => {
+                        cursor -= 1;
+                        open_key = None;
+                    }
+                    Step::One(Command::Redo, _) => {
+                        cursor += 1;
+                        open_key = None;
+                    }
+                    Step::One(command, _) if command.class() == CommandClass::Runtime => {}
+                    Step::One(_, key) | Step::Batch(_, key) => {
+                        states.truncate(cursor + 1);
+                        if s.undo_depth() == depth {
+                            // まとまった: 段の数はそのままで、いちばん新しい状態だけが替わる。
+                            prop_assert!(key.is_some() && *key == open_key, "{:?} / {:?}", key, open_key);
+                            prop_assert!(cursor > 0);
+                            states.pop();
+                        } else {
+                            prop_assert_eq!(s.undo_depth(), depth + 1);
+                            cursor += 1;
+                        }
+                        states.push(bytes(&s));
+                        open_key.clone_from(key);
+                    }
+                }
+            }
+            prop_assert_eq!(differ(&bytes(&s), &states[cursor]), None);
+            prop_assert_eq!((s.undo_depth(), s.redo_depth()), (cursor, states.len() - 1 - cursor));
+
+            let text = serde_json::to_string(&s).expect("json");
+            let mut loaded: Session = serde_json::from_str(&text).expect("session");
+            if let Err(error) = loaded.validate_history() {
+                return Err(TestCaseError::fail(format!("保存した履歴が読めません: {error}")));
+            }
+            let next_id = |session: &Session| {
+                serde_json::to_value(session).expect("json")["next_id"].clone()
+            };
+            // 開いたセッション (何も鳴っていない) と、開きっぱなしのセッションの写し (鳴っている) の両方で歩く。
+            let mut live = s.clone();
+            let order = (0..cursor).rev().map(|at| (Command::Undo, at))
+                .chain((1..states.len()).map(|at| (Command::Redo, at)))
+                .chain((cursor..states.len() - 1).rev().map(|at| (Command::Undo, at)));
+            for (command, at) in order {
+                let expected = &states[at];
+                let before = live.runtime().clone();
+                for session in [&mut loaded, &mut live] {
+                    if let Err(error) = session.dispatch(&command) {
+                        return Err(TestCaseError::fail(format!("{command:?} → 状態 {at}: {error}")));
+                    }
+                    prop_assert_eq!(differ(&bytes(session), expected), None, "{:?} → 状態 {}", command, at);
+                    prop_assert_eq!(next_id(session), next_id(&s));
+                }
+                let project: Project = serde_json::from_str(&expected.0).expect("project");
+                let still_there: Vec<_> = before.playing().iter().copied().filter(|playing| {
+                    project.tracks.iter().any(|track| {
+                        track.id == playing.track && track.clips.iter().flatten().any(|clip| clip.id == playing.clip)
+                    })
+                }).collect();
+                prop_assert_eq!(live.runtime().playing(), still_there.as_slice());
+                prop_assert_eq!(live.runtime().revision(), s.runtime().revision());
+                prop_assert_eq!(loaded.runtime(), &Runtime::default());
+            }
+            // 歩き終えたら、元の位置。保存し直しても、プロジェクトと ID のカウンタは同じ。
+            prop_assert_eq!(differ(&bytes(&loaded), &states[cursor]), None);
+            prop_assert_eq!(loaded.position(), s.position());
+        }
     }
 
     /// 依頼のたびに JSON を往復しても (ファイルを 1 コマンドずつ編集する CLI がこうする)、ずっとメモリの上で
@@ -333,16 +518,196 @@ fn a_gesture_merges_only_the_same_key_and_the_same_target() {
     s.dispatch_with(&add, None, Some("c")).expect("c");
     s.dispatch_with(&add, None, Some("c")).expect("c");
     assert_eq!(depth(&s), 8);
-    // バッチも、同じものの書き換えだけならまとまる。
+    // 変更が 2 つ以上あるバッチは、同じ合言葉でもまとまらない。まとめないほうが、いつでも安全。
     let both = |db: f32| [gain(1, db), gain(2, db)];
     s.transact(&both(1.0), None, Some("d")).expect("d");
     s.transact(&both(2.0), None, Some("d")).expect("d");
+    assert_eq!(depth(&s), 10);
+    // バッチのあとの 1 つの編集も、バッチの段にはまとまらない (新しい段になり、そこから先はまとまる)。
     s.dispatch_with(&gain(2, 3.0), None, Some("d")).expect("d");
-    assert_eq!(depth(&s), 9);
+    assert_eq!(depth(&s), 11);
+    s.dispatch_with(&gain(2, 4.0), None, Some("d")).expect("d");
+    assert_eq!(depth(&s), 11);
+    // 変更が 1 つだけのバッチは、そのコマンドを 1 つ実行したのと同じ。
+    s.transact(&[gain(2, 5.0)], None, Some("d")).expect("d");
+    assert_eq!(depth(&s), 11);
     s.dispatch(&Command::Undo).expect("undo");
-    // "d" の 3 回は 1 段。取り消すと、どちらのトラックも "d" の前の値に戻る。
-    assert_eq!(s.project().tracks[0].gain_db, -3.0);
-    assert_eq!(s.project().tracks[1].gain_db, -6.0);
+    assert_eq!(s.project().tracks[1].gain_db, 2.0);
+}
+
+/// レビュー (#82): 同じ合言葉で Gain → Drive と動かすと 1 段にまとまり、Undo 1 回で両方が戻っていた。
+/// パラメータが違えば別の段にする。値を変えなかった編集は、どのパラメータの続きにもなる。
+#[test]
+fn different_parameters_under_one_key_are_separate_undo_steps() {
+    let mut s = Session::demo();
+    let gain = |db: f32| Command::TrackSetGain {
+        track: 1.into(),
+        db,
+    };
+    let drive = |db: f32| Command::TrackSetDrive {
+        track: 1.into(),
+        db,
+    };
+    let k = Some("k");
+    s.dispatch_with(&gain(4.0), None, k).expect("gain");
+    s.dispatch_with(&drive(6.0), None, k).expect("drive");
+    assert_eq!(s.undo_depth(), 2, "Gain と Drive は別のパラメータ");
+    s.dispatch_with(&drive(7.0), None, k).expect("drive");
+    s.dispatch_with(&drive(7.0), None, k).expect("同じ値");
+    assert_eq!(s.undo_depth(), 2, "Drive の続きは Drive の段にまとまる");
+    s.dispatch(&Command::Undo).expect("undo");
+    let track = &s.project().tracks[0];
+    assert_eq!((track.gain_db, track.drive_db), (4.0, 0.0));
+    s.dispatch(&Command::Undo).expect("undo");
+    assert_eq!(s.project().tracks[0].gain_db, 0.0);
+
+    // ノートは、位置 (高さ・開始)・長さ・強さが別のパラメータ。
+    let at = (TrackRef::from(1), ClipRef::from(1), NoteRef::from(1));
+    let moved = |pitch: u8, start: f64| Command::NoteMove {
+        track: at.0,
+        scene: at.1,
+        note: at.2,
+        pitch,
+        start,
+    };
+    let depth = s.undo_depth();
+    s.dispatch_with(&moved(40, 0.0), None, k).expect("pitch");
+    s.dispatch_with(&moved(40, 0.5), None, k).expect("start");
+    s.dispatch_with(&moved(41, 0.75), None, k).expect("both");
+    assert_eq!(s.undo_depth(), depth + 1, "高さと開始は、どちらも位置");
+    let resize = Command::NoteSetLength {
+        track: at.0,
+        scene: at.1,
+        note: at.2,
+        length: 0.125,
+    };
+    s.dispatch_with(&resize, None, k).expect("length");
+    assert_eq!(s.undo_depth(), depth + 2, "長さは別のパラメータ");
+}
+
+/// レビュー (#82) の P0: まとめた段が、保存したあとで読めなくなっていた 2 つの並び。
+/// どちらも、まとめずに別の段にする。保存して開き直し、端から端まで Undo / Redo できる。
+#[test]
+fn the_two_sequences_that_used_to_corrupt_a_merged_entry_stay_loadable() {
+    let walk = |s: &Session, states: &[Bytes]| {
+        let text = serde_json::to_string(s).expect("json");
+        let mut back: Session = serde_json::from_str(&text).expect("session");
+        back.validate_history().expect("保存した履歴は読める");
+        for expected in states.iter().rev().skip(1) {
+            back.dispatch(&Command::Undo).expect("undo");
+            assert_eq!(differ(&bytes(&back), expected), None);
+        }
+        for expected in states.iter().skip(1) {
+            back.dispatch(&Command::Redo).expect("redo");
+            assert_eq!(differ(&bytes(&back), expected), None);
+        }
+    };
+    // 1. 同じ宛先が 2 つあるバッチのあとに、同じ合言葉の編集。
+    let mut s = Session::default();
+    let tempo = |bpm: f64| Command::TempoSet { bpm };
+    let mut states = vec![bytes(&s)];
+    s.transact(&[tempo(100.0), tempo(110.0)], None, Some("k"))
+        .expect("batch");
+    states.push(bytes(&s));
+    s.dispatch_with(&tempo(130.0), None, Some("k"))
+        .expect("single");
+    states.push(bytes(&s));
+    assert_eq!(s.undo_depth(), 2);
+    walk(&s, &states);
+
+    // 2. 同じクリップの、ノートの移動と長さの変更 (適用の順番に意味がある)。
+    let mut s = Session::default();
+    let (track, scene, note) = (TrackRef::from(1), ClipRef::from(1), NoteRef::from(1));
+    s.transact(
+        &[
+            Command::SceneAdd {
+                name: "A".to_owned(),
+            },
+            Command::TrackAdd {
+                name: "T".to_owned(),
+            },
+            Command::ClipSet {
+                track,
+                scene: 1.into(),
+                name: "C".to_owned(),
+            },
+            Command::NoteAdd {
+                track,
+                scene,
+                pitch: 60,
+                start: 3.0,
+                length: 1.0,
+                velocity: 100,
+            },
+        ],
+        None,
+        None,
+    )
+    .expect("prepare");
+    let moved = |start: f64| Command::NoteMove {
+        track,
+        scene,
+        note,
+        pitch: 60,
+        start,
+    };
+    let longer = Command::ClipSetLength {
+        track,
+        scene,
+        beats: 8.0,
+    };
+    let mut states = vec![bytes(&Session::default()), bytes(&s)];
+    s.transact(&[moved(1.0), longer], None, Some("k"))
+        .expect("batch");
+    states.push(bytes(&s));
+    s.dispatch_with(&moved(6.0), None, Some("k"))
+        .expect("single");
+    states.push(bytes(&s));
+    assert_eq!(s.undo_depth(), 3);
+    walk(&s, &states);
+}
+
+/// レビュー (#82) の P1: -0.0 と 0.0 は JSON では別の文字列。値として等しいだけの履歴を通すと、
+/// 保存した位置に戻ってもバイトが違う (それでも「変更なし」になる)。
+#[test]
+fn a_history_that_only_matches_the_project_up_to_the_sign_of_zero_is_refused() {
+    let mut s = Session::default();
+    s.dispatch(&Command::TrackAdd {
+        name: "T".to_owned(),
+    })
+    .expect("track");
+    let text = serde_json::to_string(&s).expect("json");
+    assert_eq!(text.matches("\"gain_db\":0.0").count(), 2, "{text}");
+    // いまのプロジェクトの gain だけを -0.0 にする (履歴の中の「足したトラック」は 0.0 のまま)。
+    let forged = text.replacen("\"gain_db\":0.0", "\"gain_db\":-0.0", 1);
+    let back: Session = serde_json::from_str(&forged).expect("session");
+    assert!(back.project().tracks[0].gain_db.is_sign_negative());
+    let error = back.validate_history().expect_err("符号が合わない");
+    assert!(
+        error.problem.contains("not the one that was recorded"),
+        "{error}"
+    );
+
+    // コマンドで -0.0 にしたものは、そのまま往復する (Undo → Redo で符号が変わらない)。
+    let minus_zero = Command::TrackSetGain {
+        track: 1.into(),
+        db: -0.0,
+    };
+    s.dispatch(&minus_zero).expect("gain");
+    let after = bytes(&s);
+    assert!(after.0.contains("\"gain_db\":-0.0"));
+    let mut back: Session =
+        serde_json::from_str(&serde_json::to_string(&s).expect("json")).expect("session");
+    back.validate_history().expect("history");
+    back.dispatch(&Command::Undo).expect("undo");
+    assert!(bytes(&back).0.contains("\"gain_db\":0.0"));
+    back.dispatch(&Command::Redo).expect("redo");
+    assert_eq!(differ(&bytes(&back), &after), None);
+    // 0.0 → -0.0 も「変わった」と数える (同じ合言葉で続けても、値のつながりはビットで見る)。
+    assert_ne!(s.project(), Session::default().project());
+    let mut zero = s.project().clone();
+    zero.tracks[0].gain_db = 0.0;
+    assert_ne!(&zero, s.project(), "-0.0 と 0.0 は同じプロジェクトではない");
 }
 
 #[test]

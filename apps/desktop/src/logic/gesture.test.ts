@@ -53,3 +53,14 @@ test("a key fits what the app accepts", () => {
   const key = nextGesture(null, { type: "track_set_crush_rate", track: 64, hz: 1 }, 9_007_199_254_740_991, 0)?.key;
   expect(key?.length).toBeLessThanOrEqual(64);
 });
+
+test("a gesture that starts over after a save gets another key, although saving does not advance the revision", () => {
+  // テンポ ＋ (revision 12 → 13)、保存 (13 のまま)、すぐにテンポ ＋。
+  const before = nextGesture(null, tempo(121), 12, 1000);
+  const continued = nextGesture(before, tempo(122), 13, 1100);
+  expect(continued?.key).toBe(before?.key);
+  // 保存が成功したら、呼ぶ側は続きを切る (previous を null にする)。合言葉は、保存の前のものと別になる。
+  const afterSave = nextGesture(null, tempo(122), 13, 1100);
+  expect(afterSave?.key).toBe("tempo:13");
+  expect(afterSave?.key).not.toBe(before?.key);
+});

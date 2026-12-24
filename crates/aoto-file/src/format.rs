@@ -115,7 +115,8 @@ pub fn decode(text: &str) -> Result<Session, FormatError> {
 ///
 /// # Errors
 ///
-/// JSON でないとき、封筒が正しくないとき、いまの aoto より新しい版のとき。
+/// JSON でないとき、封筒が正しくないとき、いまの aoto より新しい版のとき、
+/// 古い版の中身に、上げる手順が運べない項目 (その版にない項目) があるとき。
 pub fn migrate(text: &str) -> Result<String, FormatError> {
     seal(&current_payload(text)?).map_err(FormatError::Json)
 }
@@ -124,7 +125,7 @@ pub fn migrate(text: &str) -> Result<String, FormatError> {
 fn current_payload(text: &str) -> Result<Value, FormatError> {
     let Unique(document) = serde_json::from_str(text).map_err(FormatError::Json)?;
     let (version, mut payload) = open(document)?;
-    migrations::upgrade(version, &mut payload);
+    migrations::upgrade(version, &mut payload).map_err(|at| FormatError::UnknownField { at })?;
     Ok(payload)
 }
 

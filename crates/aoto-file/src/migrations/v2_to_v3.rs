@@ -24,6 +24,7 @@ use super::Step;
 
 pub const STEP: Step = Step {
     from: 2,
+    check: None,
     run: migrate,
 };
 

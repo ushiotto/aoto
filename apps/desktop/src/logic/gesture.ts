@@ -64,6 +64,9 @@ export function gestureTarget(command: Command): string | null {
  * 直前と同じ対象を {@link GESTURE_WINDOW_MS} 以内に動かしたなら、同じ合言葉を続ける。そうでなければ新しい合言葉にする。
  * 合言葉は「対象:始めたときの revision」。revision は編集のたびに増えて戻らないので、前のジェスチャー
  * (開いたファイルに残っていたものも含む) と同じ合言葉にはならない。
+ *
+ * 保存・開く・新規が成功したら、呼ぶ側は `previous` を null にする (hooks/useSession.ts)。保存は revision を進めないが、
+ * 切ったあとの合言葉は「いまの revision」から始まるので、保存の前のジェスチャー (それより前の revision から始まった) とは別になる。
  */
 export function nextGesture(previous: Gesture | null, command: Command, revision: number, now: number): Gesture | null {
   const target = gestureTarget(command);
