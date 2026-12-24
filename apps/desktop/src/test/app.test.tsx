@@ -125,6 +125,32 @@ test("every control of the track strip sends its own command", async () => {
   expect(sent()).toEqual({ type: "track_set_resonance", track: 1, amount: 0.4 });
 });
 
+test("renaming and removing a track from its header send the commands and show the CLI lines", async () => {
+  const user = await renderApp();
+
+  await user.dblClick(screen.getByRole("button", { name: "Drums の名前を変える" }));
+  await user.keyboard("Kick 909{Enter}");
+  expect(api.dispatch).toHaveBeenCalledExactlyOnceWith({ type: "track_rename", track: 2, name: "Kick 909" });
+  expect(await screen.findByText("$ aoto --live track-rename 2 'Kick 909'")).toBeDefined();
+
+  await user.click(screen.getByRole("button", { name: "Bass を消す" }));
+  expect(api.dispatch).toHaveBeenCalledOnce();
+  await user.click(screen.getByRole("button", { name: "Yes" }));
+  expect(sent()).toEqual({ type: "track_remove", track: 1 });
+  expect(await screen.findByText("$ aoto --live track-remove 1")).toBeDefined();
+});
+
+test("removing the track of the open clip closes the piano roll", async () => {
+  const user = await renderApp();
+  await user.click(screen.getByRole("button", { name: "Bass シーン1 Riff" }));
+  expect(await screen.findByText("Bass › Riff")).toBeDefined();
+
+  await user.click(screen.getByRole("button", { name: "Bass を消す" }));
+  await user.click(screen.getByRole("button", { name: "Yes" }));
+  expect(await screen.findByText("$ aoto --live track-remove 1")).toBeDefined();
+  expect(screen.queryByText("Bass › Riff")).toBeNull();
+});
+
 test("the top bar changes tempo, history, tracks and scenes", async () => {
   const user = await renderApp();
 
