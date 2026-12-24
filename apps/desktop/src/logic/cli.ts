@@ -1,22 +1,76 @@
-import type { ExternalRequest } from "../api";
-import type { Command } from "../types";
+import type { Command, Request } from "../types";
 
-const quote = (v: unknown) => {
-  const s = String(v);
-  return /^[\w.+\-/]+$/u.test(s) ? s : `'${s.replaceAll("'", "'\\''")}'`;
+type Fields<T extends Command["type"]> = Exclude<keyof Extract<Command, { type: T }>, "type">;
+
+/**
+ * 各 Command の引数を、CLI に渡す順に並べたもの (crates/aoto-core/src/command.rs の項目の順)。
+ * 実際の CLI がこの順で読めることは、crates/aoto-cli のテスト every_line_the_gui_shows_reproduces_its_request が確かめる。
+ */
+const POSITIONALS: { readonly [T in Command["type"]]: readonly Fields<T>[] } = {
+  track_add: ["name"],
+  track_remove: ["track"],
+  track_rename: ["track", "name"],
+  track_set_gain: ["track", "db"],
+  track_set_drive: ["track", "db"],
+  track_set_instrument: ["track", "instrument"],
+  track_set_distortion: ["track", "distortion"],
+  track_set_crush_bits: ["track", "bits"],
+  track_set_crush_rate: ["track", "hz"],
+  track_set_filter: ["track", "filter"],
+  track_set_cutoff: ["track", "hz"],
+  track_set_resonance: ["track", "amount"],
+  track_stop: ["track"],
+  scene_add: ["name"],
+  scene_launch: ["scene"],
+  clip_set: ["track", "scene", "name"],
+  clip_clear: ["track", "scene"],
+  clip_set_length: ["track", "scene", "beats"],
+  note_add: ["track", "scene", "pitch", "start", "length", "velocity"],
+  note_remove: ["track", "scene", "note"],
+  note_move: ["track", "scene", "note", "pitch", "start"],
+  note_set_length: ["track", "scene", "note", "length"],
+  note_set_velocity: ["track", "scene", "note", "velocity"],
+  notes_clear: ["track", "scene"],
+  clip_launch: ["track", "scene"],
+  tempo_set: ["bpm"],
+  undo: [],
+  redo: [],
 };
 
-/** GUI の操作と同じ意味の CLI コマンド文字列を返す (画面下部に表示する)。 */
-export function toCli(command: Command): string {
-  const { type, ...args } = command;
-  return ["aoto", type.replaceAll("_", "-"), ...Object.values(args).map((value) => quote(value))].join(" ");
+/** シェルが 1 語として読む形にする。 */
+const quote = (word: string) => (/^[\w.+\-/]+$/u.test(word) ? word : `'${word.replaceAll("'", "'\\''")}'`);
+
+/** 起動中のアプリに対して実行する CLI の行。`-` で始まる引数がオプションと読まれないよう、その前に `--` を置く。 */
+function liveLine(subcommand: string, words: readonly string[]): string {
+  const separator = words.some((word) => word.startsWith("-")) ? ["--"] : [];
+  return ["aoto", "--live", subcommand, ...separator, ...words.map((word) => quote(word))].join(" ");
 }
 
-/** 新規・開く・保存も含めて、操作と同じ意味の CLI コマンド文字列を返す。 */
-export function requestToCli(request: ExternalRequest): string {
-  if (request.op === "dispatch") return toCli(request.command);
-  const path = request.op === "new" ? null : request.path;
-  return ["aoto", "--live", request.op, ...(path === null ? [] : [quote(path)])].join(" ");
+/** GUI の操作を、起動中のアプリに対してそのまま再現する CLI の行を返す (画面下部に表示する)。 */
+export function toCli(command: Command): string {
+  const fields: Record<string, unknown> = command;
+  const order: readonly string[] = POSITIONALS[command.type];
+  return liveLine(
+    command.type.replaceAll("_", "-"),
+    order.map((field) => String(fields[field])),
+  );
+}
+
+/** 表示・新規・開く・保存も含めて、操作をそのまま再現する CLI の行を返す。 */
+export function requestToCli(request: Request): string {
+  switch (request.op) {
+    case "dispatch":
+      return toCli(request.command);
+    case "show":
+    case "new":
+      return liveLine(request.op, []);
+    case "open":
+      return liveLine(request.op, [request.path]);
+    case "save":
+      return liveLine(request.op, request.path === null ? [] : [request.path]);
+    default:
+      return request satisfies never;
+  }
 }
 
 /** パスの最後の部分 (ファイル名)。 */

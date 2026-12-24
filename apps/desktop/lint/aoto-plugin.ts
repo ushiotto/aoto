@@ -73,7 +73,7 @@ export default definePlugin({
         schema: [],
         messages: {
           duplicate:
-            "型 {{name}} は Rust (crates/aoto-core) から生成される。手で書かずに src/types.ts から import する。形を変えたいときは Rust の型を変えて scripts/gen-types.sh を実行する。一部だけ使うなら Pick<{{name}}, ...> にする。",
+            "型 {{name}} は Rust から生成されている (src/bindings/{{name}}.ts)。同じ名前の型を手で書かずに src/types.ts から import する。形を変えたいときは Rust の型 (crates/aoto-core、crates/aoto-ipc) を変えて scripts/gen-types.sh を実行する。一部だけ使うなら Pick<{{name}}, ...> や Exclude<{{name}}, ...> にして別の名前を付ける。",
         },
       },
       create(context) {
@@ -89,6 +89,9 @@ export default definePlugin({
           },
           TSEnumDeclaration(node) {
             check(node.id);
+          },
+          ClassDeclaration(node) {
+            if (node.id) check(node.id);
           },
         };
       },

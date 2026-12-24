@@ -200,6 +200,7 @@ dependencies = [
  "aoto-core",
  "serde",
  "serde_json",
+ "ts-rs",
 ]
 
 [[package]]

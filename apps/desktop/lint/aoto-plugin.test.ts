@@ -38,12 +38,20 @@ tester.run("no-handwritten-binding-type", rule("no-handwritten-binding-type"), {
     'import type { Command, Project } from "../types";',
     "interface ClipAt { track: number; scene: number }",
     'type NoteShape = Pick<Note, "pitch" | "start">;',
+    'type FileRequest = Exclude<Request, { op: "show" | "dispatch" }>;',
   ],
   invalid: [
     { code: 'type Command = { type: "undo" } | { type: "redo" };', errors: [{ messageId: "duplicate" }] },
     { code: "interface Project { tempo: number }", errors: [{ messageId: "duplicate", data: { name: "Project" } }] },
     { code: "export interface Note { pitch: number }", errors: [{ messageId: "duplicate" }] },
     { code: 'enum Filter { Off = "off" }', errors: [{ messageId: "duplicate" }] },
+    {
+      code: "export interface View { project: Project; path: string | null; dirty: boolean }",
+      errors: [{ messageId: "duplicate", data: { name: "View" } }],
+    },
+    { code: 'export type Request = { op: "new" } | { op: "show" };', errors: [{ messageId: "duplicate" }] },
+    { code: "interface ExternalChange { view: View; request: Request }", errors: [{ messageId: "duplicate" }] },
+    { code: "class TempoMap {}", errors: [{ messageId: "duplicate" }] },
   ],
 });
 

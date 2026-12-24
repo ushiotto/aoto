@@ -19,7 +19,7 @@ const ALLOWED: &[(&str, &[&str])] = &[
     ("aoto-core", &["clap", "serde", "thiserror", "ts-rs"]),
     ("aoto-engine", &["aoto-core", "serde"]),
     ("aoto-file", &["aoto-core", "serde_json", "thiserror"]),
-    ("aoto-ipc", &["aoto-core", "serde", "serde_json"]),
+    ("aoto-ipc", &["aoto-core", "serde", "serde_json", "ts-rs"]),
     (
         "aoto-cli",
         &[
