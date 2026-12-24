@@ -7,8 +7,8 @@
 
 | | |
 | --- | --- |
-| 日付 | 2026-12-24 |
-| commit | `31dae56` |
+| 日付 | 2026-12-25 |
+| commit | `e5ebe14` |
 | CPU | Apple M5 |
 | OS | Darwin 25.5.0 arm64 |
 
@@ -43,27 +43,27 @@ CI (macOS のジョブ) は `scripts/check.sh bench` で、計測が動くこと
 
 | プロジェクト | トラック | ノート | ブロック | realtime factor | mean µs | p99 µs | worst µs | load | peak RSS MiB |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| `demo_drop` | 6 | 32 | 128 | 582.8 | 4.575 | 6.166 | 6.125 | 0.002297 | 2.0 |
-| `demo_drop` | 6 | 32 | 512 | 591.3 | 18.04 | 24.29 | 24.04 | 0.002254 | 2.0 |
-| `demo_shaped` | 6 | 32 | 128 | 523.7 | 5.092 | 6.667 | 6.625 | 0.002484 | 2.0 |
-| `demo_shaped` | 6 | 32 | 512 | 530.4 | 20.11 | 26.46 | 26.08 | 0.002445 | 2.0 |
-| `solo_saw` | 1 | 1 | 128 | 4406 | 0.6052 | 0.958 | 0.958 | 0.0003593 | 2.0 |
-| `solo_saw` | 1 | 1 | 512 | 4506 | 2.367 | 3.75 | 3.75 | 0.0003516 | 2.0 |
-| `solo_kick` | 1 | 1 | 128 | 2586 | 1.031 | 1.834 | 1.875 | 0.0007031 | 2.0 |
-| `solo_kick` | 1 | 1 | 512 | 2624 | 4.065 | 7.292 | 7.125 | 0.000668 | 2.0 |
-| `solo_hat` | 1 | 1 | 128 | 3227 | 0.8265 | 1.333 | 1.334 | 0.0005003 | 2.0 |
-| `solo_hat` | 1 | 1 | 512 | 3260 | 3.272 | 5.291 | 5.125 | 0.0004805 | 2.0 |
-| `solo_saw_fold_bandpass` | 1 | 1 | 128 | 2790 | 0.9556 | 1.209 | 1.209 | 0.0004534 | 2.0 |
-| `solo_saw_fold_bandpass` | 1 | 1 | 512 | 2795 | 3.816 | 4.833 | 4.709 | 0.0004415 | 2.0 |
-| `all_tracks_busy` | 64 | 4096 | 128 | 5.036 | 529.5 | 577.1 | 584.9 | 0.2193 | 1.9 |
-| `all_tracks_busy` | 64 | 4096 | 512 | 5.069 | 2104 | 2272 | 2273 | 0.2131 | 1.9 |
-| `all_notes_sounding` | 64 | 262144 | 128 | 0.009186 | 290300 | 294600 | 289400 | 108.5 | 7.8 |
-| `all_notes_sounding` | 64 | 262144 | 512 | 0.009323 | 1144000 | 1133000 | 1152000 | 108 | 7.8 |
+| `demo_drop` | 6 | 32 | 128 | 523.9 | 5.09 | 6.792 | 6.75 | 0.002531 | 2.1 |
+| `demo_drop` | 6 | 32 | 512 | 541.4 | 19.7 | 26.33 | 24.75 | 0.00232 | 2.1 |
+| `demo_shaped` | 6 | 32 | 128 | 474.4 | 5.621 | 7.375 | 6.959 | 0.00261 | 2.1 |
+| `demo_shaped` | 6 | 32 | 512 | 517.6 | 20.61 | 26.88 | 26.58 | 0.002492 | 2.1 |
+| `solo_saw` | 1 | 1 | 128 | 3999 | 0.6668 | 1.041 | 1.042 | 0.0003908 | 2.1 |
+| `solo_saw` | 1 | 1 | 512 | 4055 | 2.63 | 4.125 | 3.917 | 0.0003672 | 2.1 |
+| `solo_kick` | 1 | 1 | 128 | 2462 | 1.083 | 1.916 | 1.917 | 0.0007189 | 2.1 |
+| `solo_kick` | 1 | 1 | 512 | 2266 | 4.708 | 8.25 | 7.916 | 0.0007421 | 2.1 |
+| `solo_hat` | 1 | 1 | 128 | 2966 | 0.8992 | 1.417 | 1.417 | 0.0005314 | 2.1 |
+| `solo_hat` | 1 | 1 | 512 | 2963 | 3.601 | 5.792 | 5.625 | 0.0005273 | 2.1 |
+| `solo_saw_fold_bandpass` | 1 | 1 | 128 | 2627 | 1.015 | 1.292 | 1.292 | 0.0004845 | 2.1 |
+| `solo_saw_fold_bandpass` | 1 | 1 | 512 | 2697 | 3.955 | 5.083 | 5.041 | 0.0004726 | 2.1 |
+| `all_tracks_busy` | 64 | 4096 | 128 | 4.833 | 551.8 | 634.8 | 629.8 | 0.2362 | 2.5 |
+| `all_tracks_busy` | 64 | 4096 | 512 | 4.801 | 2222 | 2439 | 2421 | 0.2269 | 2.5 |
+| `all_notes_sounding` | 64 | 262144 | 128 | 0.008418 | 316800 | 325500 | 310600 | 116.5 | 15.7 |
+| `all_notes_sounding` | 64 | 262144 | 512 | 0.008577 | 1244000 | 1231000 | 1253000 | 117.5 | 15.7 |
 
 ## 締め切りに間に合わないもの
 
-- `all_notes_sounding` (128 フレーム): いちばん遅いブロックが 289400 µs で、締め切り 2666.7 µs の 108.5 倍。
-- `all_notes_sounding` (512 フレーム): いちばん遅いブロックが 1152000 µs で、締め切り 10666.7 µs の 108 倍。
+- `all_notes_sounding` (128 フレーム): いちばん遅いブロックが 310600 µs で、締め切り 2666.7 µs の 116.5 倍。
+- `all_notes_sounding` (512 フレーム): いちばん遅いブロックが 1253000 µs で、締め切り 10666.7 µs の 117.5 倍。
 
 ## データ
 
@@ -73,8 +73,8 @@ CI (macOS のジョブ) は `scripts/check.sh bench` で、計測が動くこと
 {
   "schema": 1,
   "mode": "full",
-  "date": "2026-12-24",
-  "commit": "31dae56",
+  "date": "2026-12-25",
+  "commit": "e5ebe14",
   "cpu": "Apple M5",
   "os": "Darwin 25.5.0 arm64",
   "sample_rate": 48000,
@@ -85,27 +85,27 @@ CI (macOS のジョブ) は `scripts/check.sh bench` で、計測が動くこと
       "notes": 32,
       "audio_seconds": 2.048,
       "peak_db": -1.39,
-      "peak_rss_bytes": 2080768,
+      "peak_rss_bytes": 2179072,
       "blocks": [
         {
           "block_frames": 128,
           "deadline_us": 2666.7,
-          "realtime_factor": 582.8,
-          "mean_block_us": 4.575,
-          "p99_block_us": 6.166,
-          "worst_block_us": 6.125,
-          "worst_block_us_any_run": 40.62,
-          "worst_block_load": 0.002297
+          "realtime_factor": 523.9,
+          "mean_block_us": 5.09,
+          "p99_block_us": 6.792,
+          "worst_block_us": 6.75,
+          "worst_block_us_any_run": 3742.0,
+          "worst_block_load": 0.002531
         },
         {
           "block_frames": 512,
           "deadline_us": 10666.7,
-          "realtime_factor": 591.3,
-          "mean_block_us": 18.04,
-          "p99_block_us": 24.29,
-          "worst_block_us": 24.04,
-          "worst_block_us_any_run": 78.88,
-          "worst_block_load": 0.002254
+          "realtime_factor": 541.4,
+          "mean_block_us": 19.7,
+          "p99_block_us": 26.33,
+          "worst_block_us": 24.75,
+          "worst_block_us_any_run": 13460.0,
+          "worst_block_load": 0.00232
         }
       ]
     },
@@ -115,27 +115,27 @@ CI (macOS のジョブ) は `scripts/check.sh bench` で、計測が動くこと
       "notes": 32,
       "audio_seconds": 2.048,
       "peak_db": 5.298,
-      "peak_rss_bytes": 2064384,
+      "peak_rss_bytes": 2162688,
       "blocks": [
         {
           "block_frames": 128,
           "deadline_us": 2666.7,
-          "realtime_factor": 523.7,
-          "mean_block_us": 5.092,
-          "p99_block_us": 6.667,
-          "worst_block_us": 6.625,
-          "worst_block_us_any_run": 24.04,
-          "worst_block_load": 0.002484
+          "realtime_factor": 474.4,
+          "mean_block_us": 5.621,
+          "p99_block_us": 7.375,
+          "worst_block_us": 6.959,
+          "worst_block_us_any_run": 27.79,
+          "worst_block_load": 0.00261
         },
         {
           "block_frames": 512,
           "deadline_us": 10666.7,
-          "realtime_factor": 530.4,
-          "mean_block_us": 20.11,
-          "p99_block_us": 26.46,
-          "worst_block_us": 26.08,
-          "worst_block_us_any_run": 106.2,
-          "worst_block_load": 0.002445
+          "realtime_factor": 517.6,
+          "mean_block_us": 20.61,
+          "p99_block_us": 26.88,
+          "worst_block_us": 26.58,
+          "worst_block_us_any_run": 1322.0,
+          "worst_block_load": 0.002492
         }
       ]
     },
@@ -145,27 +145,27 @@ CI (macOS のジョブ) は `scripts/check.sh bench` で、計測が動くこと
       "notes": 1,
       "audio_seconds": 2.048,
       "peak_db": -14.02,
-      "peak_rss_bytes": 2064384,
+      "peak_rss_bytes": 2162688,
       "blocks": [
         {
           "block_frames": 128,
           "deadline_us": 2666.7,
-          "realtime_factor": 4406.0,
-          "mean_block_us": 0.6052,
-          "p99_block_us": 0.958,
-          "worst_block_us": 0.958,
-          "worst_block_us_any_run": 25.46,
-          "worst_block_load": 0.0003593
+          "realtime_factor": 3999.0,
+          "mean_block_us": 0.6668,
+          "p99_block_us": 1.041,
+          "worst_block_us": 1.042,
+          "worst_block_us_any_run": 12.21,
+          "worst_block_load": 0.0003908
         },
         {
           "block_frames": 512,
           "deadline_us": 10666.7,
-          "realtime_factor": 4506.0,
-          "mean_block_us": 2.367,
-          "p99_block_us": 3.75,
-          "worst_block_us": 3.75,
-          "worst_block_us_any_run": 17.42,
-          "worst_block_load": 0.0003516
+          "realtime_factor": 4055.0,
+          "mean_block_us": 2.63,
+          "p99_block_us": 4.125,
+          "worst_block_us": 3.917,
+          "worst_block_us_any_run": 17.04,
+          "worst_block_load": 0.0003672
         }
       ]
     },
@@ -175,27 +175,27 @@ CI (macOS のジョブ) は `scripts/check.sh bench` で、計測が動くこと
       "notes": 1,
       "audio_seconds": 2.048,
       "peak_db": -1.983,
-      "peak_rss_bytes": 2064384,
+      "peak_rss_bytes": 2162688,
       "blocks": [
         {
           "block_frames": 128,
           "deadline_us": 2666.7,
-          "realtime_factor": 2586.0,
-          "mean_block_us": 1.031,
-          "p99_block_us": 1.834,
-          "worst_block_us": 1.875,
-          "worst_block_us_any_run": 796.2,
-          "worst_block_load": 0.0007031
+          "realtime_factor": 2462.0,
+          "mean_block_us": 1.083,
+          "p99_block_us": 1.916,
+          "worst_block_us": 1.917,
+          "worst_block_us_any_run": 23.21,
+          "worst_block_load": 0.0007189
         },
         {
           "block_frames": 512,
           "deadline_us": 10666.7,
-          "realtime_factor": 2624.0,
-          "mean_block_us": 4.065,
-          "p99_block_us": 7.292,
-          "worst_block_us": 7.125,
-          "worst_block_us_any_run": 20.79,
-          "worst_block_load": 0.000668
+          "realtime_factor": 2266.0,
+          "mean_block_us": 4.708,
+          "p99_block_us": 8.25,
+          "worst_block_us": 7.916,
+          "worst_block_us_any_run": 17.42,
+          "worst_block_load": 0.0007421
         }
       ]
     },
@@ -205,27 +205,27 @@ CI (macOS のジョブ) は `scripts/check.sh bench` で、計測が動くこと
       "notes": 1,
       "audio_seconds": 2.048,
       "peak_db": -11.56,
-      "peak_rss_bytes": 2064384,
+      "peak_rss_bytes": 2162688,
       "blocks": [
         {
           "block_frames": 128,
           "deadline_us": 2666.7,
-          "realtime_factor": 3227.0,
-          "mean_block_us": 0.8265,
-          "p99_block_us": 1.333,
-          "worst_block_us": 1.334,
-          "worst_block_us_any_run": 16.67,
-          "worst_block_load": 0.0005003
+          "realtime_factor": 2966.0,
+          "mean_block_us": 0.8992,
+          "p99_block_us": 1.417,
+          "worst_block_us": 1.417,
+          "worst_block_us_any_run": 15.08,
+          "worst_block_load": 0.0005314
         },
         {
           "block_frames": 512,
           "deadline_us": 10666.7,
-          "realtime_factor": 3260.0,
-          "mean_block_us": 3.272,
-          "p99_block_us": 5.291,
-          "worst_block_us": 5.125,
-          "worst_block_us_any_run": 19.96,
-          "worst_block_load": 0.0004805
+          "realtime_factor": 2963.0,
+          "mean_block_us": 3.601,
+          "p99_block_us": 5.792,
+          "worst_block_us": 5.625,
+          "worst_block_us_any_run": 75.42,
+          "worst_block_load": 0.0005273
         }
       ]
     },
@@ -235,27 +235,27 @@ CI (macOS のジョブ) は `scripts/check.sh bench` で、計測が動くこと
       "notes": 1,
       "audio_seconds": 2.048,
       "peak_db": 20.88,
-      "peak_rss_bytes": 2048000,
+      "peak_rss_bytes": 2179072,
       "blocks": [
         {
           "block_frames": 128,
           "deadline_us": 2666.7,
-          "realtime_factor": 2790.0,
-          "mean_block_us": 0.9556,
-          "p99_block_us": 1.209,
-          "worst_block_us": 1.209,
-          "worst_block_us_any_run": 17.71,
-          "worst_block_load": 0.0004534
+          "realtime_factor": 2627.0,
+          "mean_block_us": 1.015,
+          "p99_block_us": 1.292,
+          "worst_block_us": 1.292,
+          "worst_block_us_any_run": 16.38,
+          "worst_block_load": 0.0004845
         },
         {
           "block_frames": 512,
           "deadline_us": 10666.7,
-          "realtime_factor": 2795.0,
-          "mean_block_us": 3.816,
-          "p99_block_us": 4.833,
-          "worst_block_us": 4.709,
-          "worst_block_us_any_run": 21.46,
-          "worst_block_load": 0.0004415
+          "realtime_factor": 2697.0,
+          "mean_block_us": 3.955,
+          "p99_block_us": 5.083,
+          "worst_block_us": 5.041,
+          "worst_block_us_any_run": 16.29,
+          "worst_block_load": 0.0004726
         }
       ]
     },
@@ -265,27 +265,27 @@ CI (macOS のジョブ) は `scripts/check.sh bench` で、計測が動くこと
       "notes": 4096,
       "audio_seconds": 2.048,
       "peak_db": -19.75,
-      "peak_rss_bytes": 2015232,
+      "peak_rss_bytes": 2572288,
       "blocks": [
         {
           "block_frames": 128,
           "deadline_us": 2666.7,
-          "realtime_factor": 5.036,
-          "mean_block_us": 529.5,
-          "p99_block_us": 577.1,
-          "worst_block_us": 584.9,
-          "worst_block_us_any_run": 2113.0,
-          "worst_block_load": 0.2193
+          "realtime_factor": 4.833,
+          "mean_block_us": 551.8,
+          "p99_block_us": 634.8,
+          "worst_block_us": 629.8,
+          "worst_block_us_any_run": 11530.0,
+          "worst_block_load": 0.2362
         },
         {
           "block_frames": 512,
           "deadline_us": 10666.7,
-          "realtime_factor": 5.069,
-          "mean_block_us": 2104.0,
-          "p99_block_us": 2272.0,
-          "worst_block_us": 2273.0,
-          "worst_block_us_any_run": 3246.0,
-          "worst_block_load": 0.2131
+          "realtime_factor": 4.801,
+          "mean_block_us": 2222.0,
+          "p99_block_us": 2439.0,
+          "worst_block_us": 2421.0,
+          "worst_block_us_any_run": 5354.0,
+          "worst_block_load": 0.2269
         }
       ]
     },
@@ -295,27 +295,27 @@ CI (macOS のジョブ) は `scripts/check.sh bench` で、計測が動くこと
       "notes": 262144,
       "audio_seconds": 0.02133,
       "peak_db": -14.51,
-      "peak_rss_bytes": 8159232,
+      "peak_rss_bytes": 16482304,
       "blocks": [
         {
           "block_frames": 128,
           "deadline_us": 2666.7,
-          "realtime_factor": 0.009186,
-          "mean_block_us": 290300.0,
-          "p99_block_us": 294600.0,
-          "worst_block_us": 289400.0,
-          "worst_block_us_any_run": 741800.0,
-          "worst_block_load": 108.5
+          "realtime_factor": 0.008418,
+          "mean_block_us": 316800.0,
+          "p99_block_us": 325500.0,
+          "worst_block_us": 310600.0,
+          "worst_block_us_any_run": 584000.0,
+          "worst_block_load": 116.5
         },
         {
           "block_frames": 512,
           "deadline_us": 10666.7,
-          "realtime_factor": 0.009323,
-          "mean_block_us": 1144000.0,
-          "p99_block_us": 1133000.0,
-          "worst_block_us": 1152000.0,
-          "worst_block_us_any_run": 1744000.0,
-          "worst_block_load": 108.0
+          "realtime_factor": 0.008577,
+          "mean_block_us": 1244000.0,
+          "p99_block_us": 1231000.0,
+          "worst_block_us": 1253000.0,
+          "worst_block_us_any_run": 1387000.0,
+          "worst_block_load": 117.5
         }
       ]
     }
