@@ -17,7 +17,7 @@ pub const SAMPLE_RATE: u32 = 48_000;
 /// 計測するブロックの大きさ (フレーム)。小さいほど締め切りが近い。
 pub const BLOCK_SIZES: [usize; 2] = [128, 512];
 /// 結果の形を変えたら上げる。基準値 (`docs/perf-baseline.md`) は `scripts/bench.sh --update` で作り直す。
-pub const SCHEMA: u32 = 1;
+pub const SCHEMA: u32 = 2;
 
 /// 基準と比べて「落ちた」とみなす境。同じ機種で繰り返し測ったときの揺れより外側に置いてある。
 pub const MIN_REALTIME_RATIO: f64 = 0.8;
@@ -26,6 +26,8 @@ pub const MAX_RSS_RATIO: f64 = 1.2;
 
 const BUSY: &str = "all_tracks_busy";
 const WORST: &str = "all_notes_sounding";
+const WAITING: &str = "all_notes_waiting";
+const UNHEARD: &str = "all_notes_unheard";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -45,9 +47,25 @@ pub struct Plan {
     pub runs: usize,
     /// 測る前に、これだけの時間、同じプロジェクトを書き出しておく (CPU が速い状態に上がるのを待つ)。
     pub warm_up: Duration,
+    /// 何を測るか。
+    pub expect: Expect,
 }
 
-/// 計測するプロジェクトの名前。音の指紋と同じもの、続けて上限のトラック数のもの 2 つ。
+/// 計測するプロジェクトが、書き出すあいだに音を出すか。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Expect {
+    /// 鳴っているときの重さを測る。無音なら [`MeasureError::Silent`]。
+    Sound,
+    /// 1 音も鳴らないのに仕事がある状態 (鳴らないノートを数えるだけ) で、計測が動くことを確かめる。
+    /// 音が出たら [`MeasureError::NotSilent`]。
+    Silence,
+    /// [`Silence`](Self::Silence) に加えて、ブロックの中央値が締め切りを超えたら [`MeasureError::Late`]。
+    /// 何も鳴らさないブロックが間に合わないのは、どんな曲でも言い訳が立たないので、基準との比較 (warning) ではなく失敗にする。
+    /// 時間を見るので、基準値と同じく手元の計測 ([`Mode::Full`]) でだけ使う。
+    SilenceWithinDeadline,
+}
+
+/// 計測するプロジェクトの名前。音の指紋と同じもの、続けて上限のトラック数のもの 2 つ、鳴らないノートだけのもの 2 つ。
 ///
 /// # Errors
 ///
@@ -57,7 +75,7 @@ pub fn case_names() -> Result<Vec<String>, BuildError> {
         .into_iter()
         .map(|(name, _)| name.to_owned())
         .collect();
-    names.extend([BUSY.to_owned(), WORST.to_owned()]);
+    names.extend([BUSY, WORST, WAITING, UNHEARD].map(str::to_owned));
     Ok(names)
 }
 
@@ -70,6 +88,8 @@ pub fn session(name: &str) -> Result<Option<Session>, BuildError> {
     Ok(match name {
         BUSY => Some(projects::all_tracks_busy()?),
         WORST => Some(projects::all_notes_sounding()?),
+        WAITING => Some(projects::all_notes_waiting()?),
+        UNHEARD => Some(projects::all_notes_unheard()?),
         _ => projects::golden()?
             .into_iter()
             .find(|(golden, _)| *golden == name)
@@ -85,6 +105,8 @@ pub fn plan(name: &str, mode: Mode) -> Plan {
         (WORST, Mode::Full) => (1_024, 2),
         (WORST, Mode::Smoke) => (512, 1),
         (BUSY, Mode::Full) => (98_304, 5),
+        // ノートが始まる前 (174 BPM の 3 拍 = 49,655 フレーム) だけを測る。
+        (WAITING | UNHEARD, Mode::Full) => (32_768, 5),
         // 軽いプロジェクトは 1 回が 1 ミリ秒ほどで終わる。回数を増やして、中央値を外乱から守る。
         (_, Mode::Full) => (98_304, 50),
         (_, Mode::Smoke) => (4_096, 1),
@@ -95,6 +117,11 @@ pub fn plan(name: &str, mode: Mode) -> Plan {
         warm_up: match mode {
             Mode::Full => Duration::from_millis(200),
             Mode::Smoke => Duration::ZERO,
+        },
+        expect: match (name, mode) {
+            (WAITING | UNHEARD, Mode::Full) => Expect::SilenceWithinDeadline,
+            (WAITING | UNHEARD, Mode::Smoke) => Expect::Silence,
+            _ => Expect::Sound,
         },
     }
 }
@@ -119,8 +146,8 @@ pub struct CaseReport {
     pub notes: usize,
     /// 1 回に書き出した音の長さ (秒)。
     pub audio_seconds: f64,
-    /// 書き出した音のピーク (dBFS)。無音を測っていないことの確認用。
-    pub peak_db: f64,
+    /// 書き出した音のピーク (dBFS)。無音を測っていないことの確認用。無音を測るプロジェクトでは null。
+    pub peak_db: Option<f64>,
     /// プロセスの最大メモリ (バイト)。測れない OS では null。
     pub peak_rss_bytes: Option<u64>,
     pub blocks: Vec<BlockReport>,
@@ -134,6 +161,8 @@ pub struct BlockReport {
     /// 音の秒数 / 壁時計の秒数 (回をまたいだ中央値)。
     pub realtime_factor: f64,
     pub mean_block_us: f64,
+    /// ブロックの時間の中央値 (回ごとの中央値の、回をまたいだ中央値)。
+    pub median_block_us: f64,
     pub p99_block_us: f64,
     /// いちばん遅かったブロック。回ごとの最大のうち最小のもの (外乱を除いた、処理そのものの最悪値)。
     pub worst_block_us: f64,
@@ -150,6 +179,7 @@ impl CaseReport {
         for (block, again) in self.blocks.iter_mut().zip(&again.blocks) {
             block.realtime_factor = block.realtime_factor.max(again.realtime_factor);
             block.mean_block_us = block.mean_block_us.min(again.mean_block_us);
+            block.median_block_us = block.median_block_us.min(again.median_block_us);
             block.p99_block_us = block.p99_block_us.min(again.p99_block_us);
             block.worst_block_us = block.worst_block_us.min(again.worst_block_us);
             block.worst_block_us_any_run = block
@@ -170,6 +200,14 @@ pub enum MeasureError {
     Silent,
     /// 出力に NaN か無限大がある。
     NotFinite,
+    /// 無音のはずのプロジェクト ([`Expect::Silence`]) が音を出した。
+    NotSilent,
+    /// 無音のブロックの中央値が締め切りを超えた。
+    Late {
+        block_frames: usize,
+        median_us: f64,
+        deadline_us: f64,
+    },
     /// フレーム数がブロックの大きさで割り切れない、または 0 回・0 フレーム。
     BadPlan(Plan),
 }
@@ -184,6 +222,22 @@ impl std::fmt::Display for MeasureError {
             Self::NotFinite => write!(
                 f,
                 "出力に NaN か無限大があります。エンジンの不具合です (aoto render で確かめてください)"
+            ),
+            Self::NotSilent => write!(
+                f,
+                "無音のはずの区間で音が出ました。鳴らないノートだけの重さを測るプロジェクトなので、\
+                 aoto-harness/src/projects.rs のノートの位置と、bench.rs の plan の frames (ノートが始まる前まで) を合わせてください"
+            ),
+            Self::Late {
+                block_frames,
+                median_us,
+                deadline_us,
+            } => write!(
+                f,
+                "1 音も鳴らないのに、{block_frames} フレームのブロックの中央値が {median_us} µs で、締め切り {deadline_us} µs を超えました。\
+                 Engine::render が、鳴らないノートに時間を使っています。aoto-engine/src/timeline.rs の EventBuffer の走査で、\
+                 ノートごと・ループの回ごとの仕事 (割り算、並べ替え) を増やしていないか確かめてください \
+                 (同じフレームで始まって終わるノートは、並べ替える前に落とす)"
             ),
             Self::BadPlan(plan) => write!(
                 f,
@@ -213,6 +267,7 @@ fn median(values: &mut [f64]) -> f64 {
 struct Run {
     total: f64,
     mean: f64,
+    median: f64,
     p99: f64,
     worst: f64,
 }
@@ -223,6 +278,7 @@ fn summarize(times: &mut [f64]) -> Run {
     Run {
         total,
         mean: total / times.len() as f64,
+        median: times.get(times.len() / 2).copied().unwrap_or(f64::NAN),
         p99: times
             .get(times.len().saturating_sub(1) * 99 / 100)
             .copied()
@@ -271,6 +327,7 @@ fn measure_block(session: &Session, block_frames: usize, plan: Plan) -> (BlockRe
         deadline_us: (deadline_us * 10.0).round() / 10.0,
         realtime_factor: rounded(audio_us / median(&mut pick(|run| run.total))),
         mean_block_us: rounded(median(&mut pick(|run| run.mean))),
+        median_block_us: rounded(median(&mut pick(|run| run.median))),
         p99_block_us: rounded(median(&mut pick(|run| run.p99))),
         worst_block_us: rounded(worst_block_us),
         worst_block_us_any_run: rounded(worst.iter().copied().fold(0.0, f64::max)),
@@ -303,8 +360,17 @@ pub fn measure(name: &str, session: &Session, plan: Plan) -> Result<CaseReport, 
     if !peak.is_finite() {
         return Err(MeasureError::NotFinite);
     }
-    if peak == 0.0 {
-        return Err(MeasureError::Silent);
+    match plan.expect {
+        Expect::Sound if peak == 0.0 => return Err(MeasureError::Silent),
+        Expect::Silence | Expect::SilenceWithinDeadline if peak != 0.0 => {
+            return Err(MeasureError::NotSilent)
+        }
+        Expect::Sound | Expect::Silence => {}
+        Expect::SilenceWithinDeadline => {
+            if let Some(late) = first_late(&blocks) {
+                return Err(late);
+            }
+        }
     }
     let project = session.project();
     let playing = project
@@ -316,10 +382,22 @@ pub fn measure(name: &str, session: &Session, plan: Plan) -> Result<CaseReport, 
         tracks: project.tracks.len(),
         notes: playing.map(|clip| clip.notes.len()).sum(),
         audio_seconds: rounded(plan.frames as f64 / f64::from(SAMPLE_RATE)),
-        peak_db: rounded(20.0 * f64::from(peak).log10()),
+        peak_db: (peak > 0.0).then(|| rounded(20.0 * f64::from(peak).log10())),
         peak_rss_bytes: None,
         blocks,
     })
+}
+
+/// 中央値が締め切りを超えたブロックの大きさがあれば、その最初のもの。
+fn first_late(blocks: &[BlockReport]) -> Option<MeasureError> {
+    blocks
+        .iter()
+        .find(|block| block.median_block_us > block.deadline_us)
+        .map(|block| MeasureError::Late {
+            block_frames: block.block_frames,
+            median_us: block.median_block_us,
+            deadline_us: block.deadline_us,
+        })
 }
 
 fn percent(before: f64, after: f64) -> String {
@@ -486,13 +564,14 @@ pub fn baseline_markdown(report: &Report) -> Result<String, serde_json::Error> {
         );
         for block in &case.blocks {
             rows.push(format!(
-                "| `{}` | {} | {} | {} | {} | {} | {} | {} | {} | {} |\n",
+                "| `{}` | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} |\n",
                 case.name,
                 case.tracks,
                 case.notes,
                 block.block_frames,
                 block.realtime_factor,
                 block.mean_block_us,
+                block.median_block_us,
                 block.p99_block_us,
                 block.worst_block_us,
                 block.worst_block_load,
@@ -533,7 +612,7 @@ pub fn baseline_markdown(report: &Report) -> Result<String, serde_json::Error> {
          ## 読み方\n\
          \n\
          - **realtime factor** — 壁時計 1 秒で作れる音の秒数。1 を下回ると、鳴らしながらは間に合わない。\n\
-         - **mean / p99 / worst (µs)** — 1 ブロックの `Engine::render` にかかった時間。worst は、繰り返した回ごとの\n  \
+         - **mean / median / p99 / worst (µs)** — 1 ブロックの `Engine::render` にかかった時間。worst は、繰り返した回ごとの\n  \
          最大のうち最小のもの (割り込みなどの外乱を除いた、処理そのものの最悪値)。\n\
          - **load** — worst を、そのブロックの締め切り (128 フレームで 2666.7 µs、512 フレームで 10666.7 µs) で割ったもの。\n  \
          1 を超えると音が途切れる。\n\
@@ -542,6 +621,10 @@ pub fn baseline_markdown(report: &Report) -> Result<String, serde_json::Error> {
          - `all_` で始まらないものは、音の指紋 (`aoto-harness/tests/golden_audio.rs`) と同じプロジェクト。`all_tracks_busy` は上限の数の\n  \
          トラックがすべて 4 和音を鳴らし続けるもの、`all_notes_sounding` はコマンドが許す上限いっぱい\n  \
          (全トラックで上限の数のノートが同時に鳴る) のもの (`aoto-harness/src/projects.rs`)。\n\
+         - `all_notes_waiting` と `all_notes_unheard` は、1 音も鳴らないのに仕事がある状態。前者は上限の数のノートが\n  \
+         全トラックで 3 拍めを待っている無音の区間、後者は 999 BPM・1/480 拍のループで上限の数のノートが\n  \
+         同じフレームの中で始まって終わるもの (1 トラック)。この 2 つは基準と比べるだけでなく、ブロックの時間の\n  \
+         **中央値 (median)** が締め切りを超えると `scripts/bench.sh` が失敗する (`--smoke` は時間を見ない)。\n\
          \n\
          ## 後退とみなす境\n\
          \n\
@@ -559,8 +642,8 @@ pub fn baseline_markdown(report: &Report) -> Result<String, serde_json::Error> {
          \n\
          ## 結果\n\
          \n\
-         | プロジェクト | トラック | ノート | ブロック | realtime factor | mean µs | p99 µs | worst µs | load | peak RSS MiB |\n\
-         | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |\n\
+         | プロジェクト | トラック | ノート | ブロック | realtime factor | mean µs | median µs | p99 µs | worst µs | load | peak RSS MiB |\n\
+         | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |\n\
          {rows}\
          \n\
          ## 締め切りに間に合わないもの\n\
@@ -634,6 +717,7 @@ mod tests {
         frames: 1_024,
         runs: 2,
         warm_up: Duration::ZERO,
+        expect: Expect::Sound,
     };
 
     fn report(cases: Vec<CaseReport>) -> Report {
@@ -679,12 +763,13 @@ mod tests {
     fn measuring_reports_each_block_size_against_its_deadline() {
         let case = &measured().cases[0];
         assert_eq!((case.tracks, case.audio_seconds), (6, 0.02133));
-        assert!(case.notes > 0 && case.peak_db.is_finite());
+        assert!(case.notes > 0 && case.peak_db.is_some_and(f64::is_finite));
         let frames: Vec<usize> = case.blocks.iter().map(|b| b.block_frames).collect();
         assert_eq!(frames, BLOCK_SIZES);
         for block in &case.blocks {
             assert!(block.realtime_factor > 0.0);
             assert!(block.p99_block_us <= block.worst_block_us_any_run);
+            assert!(block.median_block_us <= block.worst_block_us_any_run);
             assert!(block.worst_block_us <= block.worst_block_us_any_run);
             assert!(
                 (block.worst_block_load - block.worst_block_us / block.deadline_us).abs() < 1e-3
@@ -706,6 +791,55 @@ mod tests {
         assert_eq!(measure("x", &playing, odd), Err(MeasureError::BadPlan(odd)));
     }
 
+    /// 鳴らないノートだけのプロジェクトは、無音であることと、中央値が締め切りに間に合うことを確かめる。
+    #[test]
+    fn rows_that_measure_silence_must_stay_silent_and_within_the_deadline() {
+        for name in [WAITING, UNHEARD] {
+            let plan = plan(name, Mode::Smoke);
+            assert_eq!(plan.expect, Expect::Silence);
+            assert_eq!(
+                super::plan(name, Mode::Full).expect,
+                Expect::SilenceWithinDeadline
+            );
+            let session = session(name).expect("build").expect("known");
+            // 計測する長さ (基準値を作るときのもの) のあいだ、1 音も出ない。
+            let full = super::plan(name, Mode::Full).frames;
+            let audio = aoto_engine::render_offline(
+                session.project(),
+                session.runtime(),
+                SAMPLE_RATE,
+                full,
+            );
+            assert!(audio.iter().all(|sample| *sample == 0.0), "{name}");
+            let case = measure(name, &session, plan).expect("measure");
+            assert_eq!(case.peak_db, None);
+            assert!(case.notes >= aoto_core::MAX_NOTES_PER_CLIP);
+        }
+        // 音が出るプロジェクトを無音として測ると断る。
+        let playing = session("solo_saw").expect("build").expect("known");
+        let silent = Plan {
+            expect: Expect::Silence,
+            ..TINY
+        };
+        assert_eq!(measure("x", &playing, silent), Err(MeasureError::NotSilent));
+
+        // 中央値が締め切りを超えたブロックは失敗になる (worst だけが超えても失敗にはしない)。
+        let mut blocks = measured().cases[0].blocks.clone();
+        blocks[0].worst_block_us = blocks[0].deadline_us * 2.0;
+        assert_eq!(first_late(&blocks), None);
+        blocks[1].median_block_us = blocks[1].deadline_us + 1.0;
+        let late = first_late(&blocks).expect("late");
+        assert_eq!(
+            late,
+            MeasureError::Late {
+                block_frames: 512,
+                median_us: 10667.7,
+                deadline_us: 10666.7
+            }
+        );
+        assert!(late.to_string().contains("timeline.rs"), "{late}");
+    }
+
     #[test]
     fn the_baseline_file_round_trips() {
         let report = measured();
@@ -717,7 +851,7 @@ mod tests {
             parse_baseline("# no data"),
             Err(BaselineError::NoData)
         ));
-        let old = markdown.replace("\"schema\": 1", "\"schema\": 0");
+        let old = markdown.replace(&format!("\"schema\": {SCHEMA}"), "\"schema\": 0");
         assert!(matches!(
             parse_baseline(&old),
             Err(BaselineError::Schema(0))

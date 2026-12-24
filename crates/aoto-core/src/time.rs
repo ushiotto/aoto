@@ -16,7 +16,8 @@
 //!   192 kHz で 300 万年、拍は 999 BPM で 3000 年以上先なので、上の性質はその手前で成り立つ。
 //!
 //! 変換・分割・反復はメモリを確保しないので、音声スレッドから呼べる。
-//! 確保するのは [`TempoMap`] を作るときと [`TempoMap::clock`] だけ。
+//! 確保するのは [`TempoMap`] を作るときと [`TempoMap::clock`] だけ
+//! (テンポが 1 つの [`TempoClock::constant`] は確保しない)。
 
 use serde::de::Error as _;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
@@ -201,6 +202,18 @@ impl SampleRate {
         Ok(Self(hz))
     }
 
+    /// 範囲の外の値を、近いほうの端に寄せる (音声デバイスが言ってきた値を、断らずに受けるとき)。
+    #[must_use]
+    pub const fn clamped(hz: u32) -> Self {
+        if hz < MIN_SAMPLE_RATE_HZ {
+            Self(MIN_SAMPLE_RATE_HZ)
+        } else if hz > MAX_SAMPLE_RATE_HZ {
+            Self(MAX_SAMPLE_RATE_HZ)
+        } else {
+            Self(hz)
+        }
+    }
+
     #[must_use]
     pub const fn hz(self) -> u32 {
         self.0
@@ -220,13 +233,26 @@ impl Bpm {
         if !bpm.is_finite() || !(MIN_BPM..=MAX_BPM).contains(&bpm) {
             return Err(TimeError::BpmOutOfRange);
         }
+        Ok(Self::clamped(bpm))
+    }
+
+    /// 範囲の外の値を、近いほうの端に寄せる。NaN は `MIN_BPM` になる
+    /// (音声スレッドのように、断る相手がいないところで使う)。
+    #[must_use]
+    pub fn clamped(bpm: f64) -> Self {
+        // NaN は、どの比較も偽になるので下の端に落ちる。
+        let bpm = if bpm >= MIN_BPM {
+            bpm.min(MAX_BPM)
+        } else {
+            MIN_BPM
+        };
         #[expect(
             clippy::cast_possible_truncation,
             clippy::cast_sign_loss,
-            reason = "直前で MIN_BPM..=MAX_BPM にあることを確かめていて、100 万倍しても u32 に収まる"
+            reason = "直前で MIN_BPM..=MAX_BPM に寄せていて、100 万倍しても u32 に収まる"
         )]
         let micro = (bpm * MICRO).round() as u32;
-        Ok(Self(micro))
+        Self(micro)
     }
 
     #[must_use]
@@ -541,15 +567,14 @@ impl TempoMap {
             .map_or(self.initial, |change| change.bpm)
     }
 
-    /// このサンプルレートでの変換表を作る (メモリを確保する。音声スレッドの外で呼ぶ)。
+    /// このサンプルレートでの変換表を作る (変更があればメモリを確保する。音声スレッドの外で呼ぶ)。
     #[must_use]
     pub fn clock(&self, sample_rate: SampleRate) -> TempoClock {
-        let frames_per_span = MICRO_SECONDS_PER_MINUTE * u64::from(sample_rate.hz());
-        let head = Segment {
-            tick: 0,
-            frame: 0,
-            ticks_per_span: self.initial.ticks_per_span(),
-        };
+        let TempoClock {
+            frames_per_span,
+            head,
+            ..
+        } = TempoClock::constant(self.initial, sample_rate);
         let mut tail = Vec::with_capacity(self.changes.len());
         let mut previous = head;
         for change in &self.changes {
@@ -557,6 +582,7 @@ impl TempoMap {
                 tick: change.at.0,
                 frame: previous.first_frame_reaching(change.at.0, frames_per_span),
                 ticks_per_span: change.bpm.ticks_per_span(),
+                remainder: 0,
             };
             tail.push(segment);
             previous = segment;
@@ -570,27 +596,35 @@ impl TempoMap {
     }
 }
 
-/// テンポが一定の区間。`frame` で拍がちょうど `tick` になり、そこから
+/// テンポが一定の区間。`frame` の頭で拍が `tick + remainder / frames_per_span` になり、そこから
 /// `frames_per_span` フレームごとに `ticks_per_span` tick 進む。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct Segment {
     tick: u64,
     frame: u64,
     ticks_per_span: u64,
+    /// `frame` の頭での、tick に満たない端数 (`frames_per_span` 分のいくつか)。`frames_per_span` より小さい。
+    /// [`TempoMap`] の区間は拍がフレームにそろうので 0。[`TempoClock::retempo`] は、ここに端数を持ち越す。
+    remainder: u64,
 }
 
 impl Segment {
+    /// 区間の頭から `frames` フレーム進んだところの、区間の頭の tick から数えた拍 (`frames_per_span` 分のいくつか)。
+    fn progress(&self, frames: u64) -> u128 {
+        u128::from(frames) * u128::from(self.ticks_per_span) + u128::from(self.remainder)
+    }
+
     /// `frame` (この区間の中) の拍。端数は切り捨てる。
     fn ticks_at(&self, frame: u64, frames_per_span: u64) -> u64 {
-        let frames = u128::from(frame.saturating_sub(self.frame));
-        let ticks = frames * u128::from(self.ticks_per_span) / u128::from(frames_per_span);
+        let ticks = self.progress(frame.saturating_sub(self.frame)) / u128::from(frames_per_span);
         self.tick.saturating_add(saturate(ticks))
     }
 
     /// `ticks_at(f) <= tick` を満たす最後のフレーム `f`。
     fn frame_at(&self, tick: u64, frames_per_span: u64) -> u64 {
         let ticks = u128::from(tick.saturating_sub(self.tick));
-        let frames = ((ticks + 1) * u128::from(frames_per_span))
+        // remainder < frames_per_span なので、引いても 0 より大きい。
+        let frames = ((ticks + 1) * u128::from(frames_per_span) - u128::from(self.remainder))
             .div_ceil(u128::from(self.ticks_per_span))
             .saturating_sub(1);
         self.frame.saturating_add(saturate(frames))
@@ -599,9 +633,20 @@ impl Segment {
     /// `ticks_at(f) >= tick` を満たす最初のフレーム `f`。次の区間はここから始まる。
     fn first_frame_reaching(&self, tick: u64, frames_per_span: u64) -> u64 {
         let ticks = u128::from(tick.saturating_sub(self.tick));
-        let frames =
-            (ticks * u128::from(frames_per_span)).div_ceil(u128::from(self.ticks_per_span));
+        let frames = (ticks * u128::from(frames_per_span))
+            .saturating_sub(u128::from(self.remainder))
+            .div_ceil(u128::from(self.ticks_per_span));
         self.frame.saturating_add(saturate(frames))
+    }
+
+    /// 拍 `tick` (この区間の頭より前) を含むフレームが、区間の頭の何フレーム前か。
+    /// この区間のテンポが、頭より前にも続いていたものとして数える。
+    fn frames_before(&self, tick: u64, frames_per_span: u64) -> u64 {
+        let ticks = u128::from(self.tick.saturating_sub(tick));
+        let frames = (ticks.saturating_sub(1) * u128::from(frames_per_span)
+            + u128::from(self.remainder))
+            / u128::from(self.ticks_per_span);
+        saturate(frames).saturating_add(1)
     }
 }
 
@@ -624,6 +669,76 @@ pub struct TempoClock {
 }
 
 impl TempoClock {
+    /// テンポが変わらない時計。メモリを確保しないので、音声スレッドでも作れる。
+    #[must_use]
+    pub fn constant(bpm: Bpm, sample_rate: SampleRate) -> Self {
+        Self {
+            sample_rate,
+            frames_per_span: MICRO_SECONDS_PER_MINUTE * u64::from(sample_rate.hz()),
+            head: Segment {
+                tick: 0,
+                frame: 0,
+                ticks_per_span: bpm.ticks_per_span(),
+                remainder: 0,
+            },
+            tail: Vec::new(),
+        }
+    }
+
+    /// `at` から先のテンポを `bpm` にする。`at` より前のテンポは忘れる (`at` より前のフレームは、`at` の拍になる)。
+    ///
+    /// `at` での位置は、tick に満たない端数まで含めて変わらない。だから、何度変えても遅れはたまらず、
+    /// いまと同じテンポへの変更は、`at` から先の変換を何も変えない。
+    /// `at` が時計の頭より前なら、頭で変える。メモリを確保しないので、音声スレッドから呼べる。
+    pub fn retempo(&mut self, at: SampleFrame, bpm: Bpm) {
+        let count = self.tail.partition_point(|segment| segment.frame <= at.0);
+        let current = *self.segment(count);
+        let frame = at.0.max(current.frame);
+        let progress = current.progress(frame - current.frame);
+        let span = u128::from(self.frames_per_span);
+        self.head = Segment {
+            tick: current.tick.saturating_add(saturate(progress / span)),
+            frame,
+            ticks_per_span: bpm.ticks_per_span(),
+            remainder: saturate(progress % span),
+        };
+        self.tail.clear();
+    }
+
+    /// 拍 `since` のイベントから `now` までに進んだフレーム数 (`now` のほうが前なら 0)。
+    ///
+    /// `since` が時計の頭より前 ([`retempo`](Self::retempo) の前に起きたイベント) なら、
+    /// いまの最初のテンポが、頭より前にも続いていたものとして数える。
+    /// 同じテンポへ `retempo` しても、答えは変わらない。
+    #[must_use]
+    pub fn frames_since(&self, since: Beats, now: SampleFrame) -> u64 {
+        if since.0 >= self.head.tick {
+            return now.0.saturating_sub(self.frame_at(since).0);
+        }
+        now.0
+            .saturating_sub(self.head.frame)
+            .saturating_add(self.head.frames_before(since.0, self.frames_per_span))
+    }
+
+    /// `frame`、`frame + 1`、… の頭での拍を順に返す ([`beats_at`](Self::beats_at) と同じ値)。
+    ///
+    /// 割り算をするのは最初と、テンポの区間が変わるところだけで、あとは足し算で進む。
+    /// 続いたフレームの拍をまとめて求めるときに使う。メモリを確保しない。
+    #[must_use]
+    pub fn beats_from(&self, frame: SampleFrame) -> BeatsFrom<'_> {
+        let mut beats = BeatsFrom {
+            clock: self,
+            frame: frame.0,
+            tick: 0,
+            remainder: 0,
+            step_ticks: 0,
+            step_remainder: 0,
+            segment_end: 0,
+        };
+        beats.seek();
+        beats
+    }
+
     #[must_use]
     pub const fn sample_rate(&self) -> SampleRate {
         self.sample_rate
@@ -698,6 +813,60 @@ impl TempoClock {
             return frame;
         }
         self.frame_at(grid.at_or_after(beats, signature))
+    }
+}
+
+/// [`TempoClock::beats_from`] が返す反復子。終わらない (値域の端では飽和する)。
+#[derive(Debug, Clone)]
+pub struct BeatsFrom<'a> {
+    clock: &'a TempoClock,
+    /// 次に返すフレーム。
+    frame: u64,
+    /// `frame` の頭の拍と、tick に満たない端数 (`frames_per_span` 分のいくつか)。
+    tick: u64,
+    remainder: u64,
+    /// 1 フレームで進む拍。
+    step_ticks: u64,
+    step_remainder: u64,
+    /// いまの区間が終わるフレーム (次の区間の頭)。
+    segment_end: u64,
+}
+
+impl BeatsFrom<'_> {
+    /// `frame` を含む区間に合わせて、拍と 1 フレームぶんの進みを求め直す。
+    fn seek(&mut self) {
+        let clock = self.clock;
+        let count = clock
+            .tail
+            .partition_point(|segment| segment.frame <= self.frame);
+        let segment = clock.segment(count);
+        let span = u128::from(clock.frames_per_span);
+        let progress = segment.progress(self.frame.saturating_sub(segment.frame));
+        self.tick = segment.tick.saturating_add(saturate(progress / span));
+        self.remainder = saturate(progress % span);
+        self.step_ticks = segment.ticks_per_span / clock.frames_per_span;
+        self.step_remainder = segment.ticks_per_span % clock.frames_per_span;
+        self.segment_end = clock.tail.get(count).map_or(u64::MAX, |next| next.frame);
+    }
+}
+
+impl Iterator for BeatsFrom<'_> {
+    type Item = Beats;
+
+    fn next(&mut self) -> Option<Beats> {
+        if self.frame >= self.segment_end {
+            self.seek();
+        }
+        let beats = Beats(self.tick);
+        self.frame = self.frame.saturating_add(1);
+        self.tick = self.tick.saturating_add(self.step_ticks);
+        // どちらも frames_per_span より小さいので、和はあふれない。
+        self.remainder += self.step_remainder;
+        if self.remainder >= self.clock.frames_per_span {
+            self.remainder -= self.clock.frames_per_span;
+            self.tick = self.tick.saturating_add(1);
+        }
+        Some(beats)
     }
 }
 

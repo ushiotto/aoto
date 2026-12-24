@@ -103,7 +103,7 @@ CI (`.github/workflows/ci.yml`) は同じスクリプトをジョブごとに呼
 | ファイルの形を変えたら版を上げる (手順と見本を足す)。古いファイルは開け続ける | `aoto-file/tests/format.rs` (見本が読めなくなる / `every_version_has_a_fixture`) | 3 |
 | 手順は版 0 から抜けなく並ぶ | `aoto-file/src/migrations/mod.rs` の `the_chain_has_no_gap` | 3 |
 | 新しい版のファイルを開かない。知らない項目を読み飛ばさない | `aoto-file/tests/format.rs` | 3 |
-| `Engine::render` はメモリ確保をしない | `aoto-engine/tests/realtime.rs` | 3 |
+| `Engine::render` はメモリ確保をしない (テンポの変更、ループの境界、イベントが置き場に入りきらないときも) | `aoto-engine/tests/realtime.rs` | 3 |
 | フレームと拍を混ぜて計算しない | `SampleFrame` / `Beats` は別の型で、単位をまたぐ演算子がない (`aoto-core/src/time.rs`) | 1 |
 | 範囲の外のテンポ・サンプルレート・拍子、順序の乱れたテンポ変更は作れない (JSON からも) | `Bpm::new` などが `Result` を返し、中身は非公開。`aoto-core/tests/time.rs` の `json_cannot_smuggle_in_invalid_values` | 1 |
 | 1 フレームは 1 tick 以上 (フレーム → 拍 → フレームが元に戻る前提) | `time.rs` の `const` の `assert!` (コンパイルが通らない) | 2 |
@@ -113,6 +113,16 @@ CI (`.github/workflows/ci.yml`) は同じスクリプトをジョブごとに呼
 | 格子へそろえた位置は格子の上にあり、元の位置より前にならない | 同 `quantised_positions_are_on_the_grid_and_never_earlier` | 3 |
 | 時間の変換・分割・反復はメモリ確保をしない | `aoto-engine/tests/time_realtime.rs` | 3 |
 | ブロックの切り方で出力が変わらない | `aoto-engine/tests/render.rs` の `output_does_not_depend_on_block_size` | 3 |
+| エンジンの時計は整数のフレーム。ブロックをどう切っても (1〜4096 フレームの乱数)、同じイベントが同じフレームで起き、音は 1 ビットも変わらない | `aoto-engine/tests/timeline.rs` の `any_partition_yields_the_same_events_and_the_same_audio` | 3 |
+| 25 時間たっても、イベントは式で求めたフレームちょうどに来る (44.1 / 48 / 96 / 192 kHz、整数でないテンポ)。音も頭からの音と変わらない | 同 `events_sit_on_the_closed_form_frame_anywhere_in_25_hours` / `the_note_on_beat_k_starts_on_the_closed_form_frame` / `audio_after_25_hours_is_bit_identical_to_the_first_loop` | 3 |
+| どの tick がどのフレームに入るか (丸めの向き) は、数で固定してある | 同 `tick_403_at_48k_and_120_bpm_belongs_to_frame_1` | 3 |
+| ループのどの回も、どのノートも、発音 1 つと消音 1 つ。境界のイベントは次の回の頭にだけ出る。同じ拍では消音が先 | 同 `every_loop_iteration_emits_every_note_exactly_once` / `events_on_the_same_beat_come_offs_first_then_in_note_order` | 3 |
+| テンポを何度変えても位置は途切れず、遅れもたまらず、イベントは増えも減りもしない。同じテンポへの変更は何も変えない。鳴っているノートは鳴り直さない | 同 `tempo_changes_keep_the_position_and_every_event` / `ten_thousand_tempo_changes_end_on_the_exact_tick` / `a_tempo_change_to_the_same_tempo_changes_nothing` / `a_tempo_change_does_not_restart_the_sounding_notes`、`aoto-core/tests/time.rs` の `retempo_carries_the_fraction_so_any_number_of_changes_never_drifts` | 3 |
+| ブロックの途中の起動・停止・切り替えでも、どのノートも発音 1 つと消音 1 つ。切り替えでは止まるクリップが先。止めたトラックは 1 サンプルも出さない | 同 `launch_stop_and_switch_inside_a_block_emit_each_note_once` / `a_switch_orders_the_stopping_clip_before_the_starting_clip_in_any_partition` / `relaunching_the_same_clip_stops_the_old_notes_before_starting_them_again` / `stopping_a_track_silences_the_audio_from_that_block_on` | 3 |
+| エンジンは、1 フレームも鳴らないノートを並べ替えない (音になるイベントだけの走査は、`fill` から同じフレームで終わるノートを除いたもの) | 同 `the_audible_scan_is_fill_without_the_notes_that_end_in_their_first_frame` / `a_flood_of_notes_that_end_in_their_first_frame_leaves_nothing_to_sort` | 3 |
+| 1 音も鳴らないブロックは、鳴らないノートが上限の数あっても締め切りに間に合う (手元の計測。CI は時間を見ない) | `scripts/bench.sh` の `all_notes_waiting` / `all_notes_unheard` (中央値が締め切りを超えると失敗) | 3 |
+| イベントが置き場に入りきらなくても捨てない (範囲の前のほうだけを埋めて、続きを頼める)。上限を超えた数のノートは、丸ごと鳴らさない | 同 `a_full_buffer_covers_a_shorter_range_and_drops_nothing` / `the_engine_keeps_going_when_one_chunk_overflows_the_buffer` / `notes_beyond_the_limit_are_left_out_whole` | 3 |
+| 1 フレームの中でループが 2 回以上始まらない (イベントの置き場が、いつも 1 フレーム以上進める前提) | `aoto-engine/src/timeline.rs` の `const` の `assert!` (コンパイルが通らない) | 2 |
 | エフェクトの部品 (`aoto_engine::dsp`) は、処理と設定変更でメモリ確保をしない | `aoto-engine/tests/dsp_realtime.rs` | 3 |
 | エフェクトの部品は、ブロックの切り方で出力が変わらず、入力が有限なら出力も有限 (範囲の外の設定でも) | `aoto-engine/tests/dsp_properties.rs` | 3 |
 | エフェクトの部品は、約束した音になっている (周波数応答、遅れ、時定数、残響時間、天井) | `aoto-engine/tests/dsp_contract.rs` | 3 |
@@ -343,7 +353,9 @@ release ビルドで 48 kHz のオフラインに書き出し、128 フレーム
 - `peak_rss_bytes` — プロジェクトごとに別のプロセスで測った最大メモリ (macOS のみ。ほかの OS では null)。
 
 比較は、基準より落ちた項目を warning として並べる (境は `docs/perf-baseline.md` と `aoto-harness/src/bench.rs` の定数)。
-終了コードは変えない。CI も時間では落とさない (CI のマシンは回ごとに速さが違う)。だから:
+終了コードは変えない。CI も時間では落とさない (CI のマシンは回ごとに速さが違う)。
+例外は `all_notes_waiting` と `all_notes_unheard` (1 音も鳴らないのに、鳴らないノートを数える仕事だけがある状態):
+ブロックの時間の中央値が締め切りを超えると、`scripts/bench.sh` (`--smoke` 以外) は失敗する。だから:
 
 - `Engine::render` や音源・エフェクトを変えたら、**同じ機種で** `scripts/bench.sh` を実行し、比較を PR の「検証」に貼る。
   ほかの重い処理 (ビルド、テスト) を止めてから測る。
