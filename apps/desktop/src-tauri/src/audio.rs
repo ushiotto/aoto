@@ -54,7 +54,7 @@ fn run(live: Arc<ArcSwap<Project>>) -> Result<(), Box<dyn std::error::Error>> {
                 {
                     for (c, sample) in dst.iter_mut().enumerate() {
                         *sample = if channels == 1 {
-                            (src[0] + src[1]) * 0.5
+                            f32::midpoint(src[0], src[1])
                         } else {
                             src.get(c).copied().unwrap_or(0.0)
                         };

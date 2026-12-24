@@ -1,4 +1,4 @@
 # ローカルと CI で同じコンパイラを使う。上げるときはこの 1 行を変える (dependabot が PR を出す)。
 [toolchain]
-channel = "1.96.0"
+channel = "1.100.1"
 components = ["rustfmt", "clippy"]

@@ -307,7 +307,7 @@ fn output_does_not_depend_on_block_size() {
         engine.render(&project, head);
         rest = tail;
     }
-    assert!(rest.is_empty());
+    assert_eq!(rest, []);
     assert_eq!(whole, chunked);
 }
 
