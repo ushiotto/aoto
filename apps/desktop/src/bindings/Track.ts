@@ -29,8 +29,4 @@ resonance: number,
 /**
  * シーンと同じ長さ。空スロットは `None`。
  */
-clips: Array<Clip | null>, 
-/**
- * 再生中のシーン番号 (1 始まり)。
- */
-playing: number | null, };
+clips: Array<Clip | null>, };

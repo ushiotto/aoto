@@ -17,7 +17,7 @@ use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use aoto_core::{Command, Project, ProjectView, Revision};
+use aoto_core::{Command, Project, ProjectView, Revision, Runtime};
 use serde::{Deserialize, Serialize};
 
 pub use server::{serve, serve_with, Server};
@@ -50,9 +50,19 @@ pub enum Request {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Response {
-    /// プロジェクトと、その revision。
-    Ok(ProjectView),
+    Ok(Answer),
     Error(Failure),
+}
+
+/// 通ったリクエストへの答え。JSON では、[`ProjectView`] の項目と同じ階層に `path` が並ぶ。
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Answer {
+    /// プロジェクトと、その revision、再生の状態。
+    #[serde(flatten)]
+    pub view: ProjectView,
+    /// アプリが開いているファイル。まだ保存していなければ null。
+    /// CLI は、書き出し先がこのファイルでないことを確かめるのに使う (`aoto --live render`)。
+    pub path: Option<PathBuf>,
 }
 
 /// リクエストが通らなかった理由。`kind` で見分ける (`{"error":{"kind":"busy"}}`)。
@@ -130,11 +140,31 @@ pub enum SendError {
     BadResponse(#[from] serde_json::Error),
 }
 
-/// 既定のソケットの場所。`AOTO_SOCKET` で上書きできる。
+/// アプリと CLI が交わす JSON ([`Request`] / [`Response`] と、その中の型) の形の版。
+///
+/// 既定のソケットの名前に入る ([`default_socket_name`])。版の違う CLI とアプリは互いを見つけられないので、
+/// 読めない応答が返るのは、依頼が実行されたあとではなく、何も変わる前になる。
+///
+/// 形を変えたら 1 上げる。上げ忘れると `tests/protocol.rs` が落ちる。
+pub const PROTOCOL_VERSION: u32 = 2;
+
+/// 版 `version` のアプリが、既定で待ち受けるソケットの名前。版が違えば名前も違う。
+/// 版 1 (この数ができる前) の名前は `aoto.sock`。
+#[must_use]
+pub fn default_socket_name(version: u32) -> String {
+    format!("aoto-v{version}.sock")
+}
+
+/// `AOTO_SOCKET` がないときのソケットの場所 (一時フォルダの [`default_socket_name`])。
+#[must_use]
+pub fn default_socket_path() -> PathBuf {
+    std::env::temp_dir().join(default_socket_name(PROTOCOL_VERSION))
+}
+
+/// ソケットの場所。`AOTO_SOCKET` で上書きできる (そのときは、版が合っているかを確かめない)。
 #[must_use]
 pub fn socket_path() -> PathBuf {
-    std::env::var_os("AOTO_SOCKET")
-        .map_or_else(|| std::env::temp_dir().join("aoto.sock"), PathBuf::from)
+    std::env::var_os("AOTO_SOCKET").map_or_else(default_socket_path, PathBuf::from)
 }
 
 /// リクエストを 1 つ送り、応答を待つ。
@@ -166,11 +196,14 @@ pub fn send(path: &Path, request: &Request) -> Result<Response, SendError> {
 #[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
 pub struct View {
     pub project: Project,
-    /// `project` の revision。成功したコマンド 1 つごとに増える (`aoto_core::Session::revision`)。
+    /// `project` の revision。成功した編集 1 つごとに増える (`aoto_core::Session::revision`)。
+    /// 再生 (起動・停止) では増えない。そちらは `runtime.revision` が数える。
     pub revision: Revision,
+    /// 何が鳴っているか。2 つの表示のどちらが新しいかは、`revision` が大きいほう、同じなら `runtime.revision` が大きいほう。
+    pub runtime: Runtime,
     /// 開いているファイル。まだ保存していなければ null。
     pub path: Option<String>,
-    /// 保存していない変更があるか。
+    /// 保存していない変更があるか。再生 (起動・停止) では変わらない。
     pub dirty: bool,
 }
 

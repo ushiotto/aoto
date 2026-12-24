@@ -249,7 +249,7 @@ fn every_track_playing(tones: impl Fn(usize) -> Vec<Tone>) -> Result<Session, Bu
     for (((index, instrument), filter), distortion) in shapes {
         // gain は、足し合わせても桁があふれない大きさにする (処理の重さは変わらない)。
         heads.push(format!(
-            r#""name":"T{number}","gain_db":-48.0,"drive_db":12.0,"instrument":{instrument},"distortion":{distortion},"crush_bits":8,"crush_rate_hz":12000.0,"filter":{filter},"cutoff_hz":1200.0,"resonance":0.5,"playing":1"#,
+            r#""name":"T{number}","gain_db":-48.0,"drive_db":12.0,"instrument":{instrument},"distortion":{distortion},"crush_bits":8,"crush_rate_hz":12000.0,"filter":{filter},"cutoff_hz":1200.0,"resonance":0.5"#,
             number = index + 1,
             instrument = json(instrument)?,
             distortion = json(distortion)?,
@@ -289,15 +289,16 @@ fn every_track_playing(tones: impl Fn(usize) -> Vec<Tone>) -> Result<Session, Bu
         current: Vec::new(),
         at: 0,
     });
-    let session: Session =
+    let stopped: Session =
         serde_json::from_reader(reader).map_err(|e| BuildError::Json(e.to_string()))?;
-    session
+    stopped
         .project()
         .validate()
-        .and_then(|()| session.validate_counters())
-        .and_then(|()| session.validate_ids_of(session.project()))
+        .and_then(|()| stopped.validate_counters())
+        .and_then(|()| stopped.validate_ids_of(stopped.project()))
         .map_err(BuildError::Invalid)?;
-    Ok(session)
+    // 何が鳴っているかはファイル (JSON) に入らないので、読んだあとで起動する。
+    session(stopped, &[Command::SceneLaunch { scene: 1.into() }])
 }
 
 /// MIDI のノート番号は 0..=127。`index` をその範囲に折りたたむ。
@@ -358,7 +359,7 @@ mod tests {
         let project = session.project().clone();
         assert_eq!(project.tracks.len(), MAX_TRACKS);
         assert!(project.tracks.iter().all(|track| {
-            track.playing == Some(1)
+            session.runtime().playing_clip(track) == track.clips[0].as_ref()
                 && track.clips[0]
                     .as_ref()
                     .is_some_and(|clip| clip.notes.len() == MAX_NOTES_PER_CLIP)

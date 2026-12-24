@@ -7,7 +7,7 @@
 
 use std::time::{Duration, Instant};
 
-use aoto_core::{Generation, Project, Session};
+use aoto_core::{Generation, Session};
 use aoto_engine::Engine;
 use serde::{Deserialize, Serialize};
 
@@ -232,7 +232,8 @@ fn summarize(times: &mut [f64]) -> Run {
 }
 
 /// 1 つのブロックの大きさで `plan.runs` 回書き出す。返すのは要約と、出力のピーク (絶対値)。
-fn measure_block(project: &Project, block_frames: usize, plan: Plan) -> (BlockReport, f32) {
+fn measure_block(session: &Session, block_frames: usize, plan: Plan) -> (BlockReport, f32) {
+    let (project, runtime) = (session.project(), session.runtime());
     let blocks = plan.frames / block_frames;
     let mut out = vec![0.0f32; block_frames * 2];
     let mut times = vec![0.0f64; blocks];
@@ -240,14 +241,14 @@ fn measure_block(project: &Project, block_frames: usize, plan: Plan) -> (BlockRe
     let mut engine = Engine::new(SAMPLE_RATE);
     let warm_up = Instant::now();
     while warm_up.elapsed() < plan.warm_up {
-        engine.render(Generation::FIRST, project, &mut out);
+        engine.render(Generation::FIRST, project, runtime, &mut out);
     }
     let mut runs = Vec::with_capacity(plan.runs);
     for _ in 0..plan.runs {
         engine.reset();
         for time in &mut times {
             let start = Instant::now();
-            engine.render(Generation::FIRST, project, &mut out);
+            engine.render(Generation::FIRST, project, runtime, &mut out);
             *time = micros(start.elapsed());
             // NaN は max で消えるので、無限大に置き換えて残す。
             peak = out.iter().fold(peak, |peak, sample| {
@@ -278,12 +279,12 @@ fn measure_block(project: &Project, block_frames: usize, plan: Plan) -> (BlockRe
     (report, peak)
 }
 
-/// `project` を [`BLOCK_SIZES`] のそれぞれで書き出して測る。`peak_rss_bytes` は呼び出し側が埋める。
+/// `session` のプロジェクトを、そこで鳴っているもので、[`BLOCK_SIZES`] のそれぞれで書き出して測る。`peak_rss_bytes` は呼び出し側が埋める。
 ///
 /// # Errors
 ///
 /// 計測の設定が正しくないとき、出力が無音か、数でないとき。
-pub fn measure(name: &str, project: &Project, plan: Plan) -> Result<CaseReport, MeasureError> {
+pub fn measure(name: &str, session: &Session, plan: Plan) -> Result<CaseReport, MeasureError> {
     if plan.runs == 0
         || plan.frames == 0
         || BLOCK_SIZES
@@ -295,7 +296,7 @@ pub fn measure(name: &str, project: &Project, plan: Plan) -> Result<CaseReport, 
     let mut peak = 0.0f32;
     let mut blocks = Vec::with_capacity(BLOCK_SIZES.len());
     for block_frames in BLOCK_SIZES {
-        let (report, block_peak) = measure_block(project, block_frames, plan);
+        let (report, block_peak) = measure_block(session, block_frames, plan);
         peak = peak.max(block_peak);
         blocks.push(report);
     }
@@ -305,10 +306,11 @@ pub fn measure(name: &str, project: &Project, plan: Plan) -> Result<CaseReport, 
     if peak == 0.0 {
         return Err(MeasureError::Silent);
     }
-    let playing = project.tracks.iter().filter_map(|track| {
-        let scene = track.playing?.checked_sub(1)?;
-        track.clips.get(scene)?.as_ref()
-    });
+    let project = session.project();
+    let playing = project
+        .tracks
+        .iter()
+        .filter_map(|track| session.runtime().playing_clip(track));
     Ok(CaseReport {
         name: name.to_owned(),
         tracks: project.tracks.len(),
@@ -649,7 +651,7 @@ mod tests {
 
     fn measured() -> Report {
         let session = session("demo_drop").expect("build").expect("known");
-        let mut case = measure("demo_drop", session.project(), TINY).expect("measure");
+        let mut case = measure("demo_drop", &session, TINY).expect("measure");
         case.peak_rss_bytes = Some(8 << 20);
         report(vec![case])
     }
@@ -694,17 +696,14 @@ mod tests {
 
     #[test]
     fn silence_and_plans_that_split_a_block_are_refused() {
-        let demo = Project::demo();
+        let demo = Session::demo();
         assert_eq!(measure("x", &demo, TINY), Err(MeasureError::Silent));
         let odd = Plan {
             frames: 1_000,
             ..TINY
         };
         let playing = session("solo_saw").expect("build").expect("known");
-        assert_eq!(
-            measure("x", playing.project(), odd),
-            Err(MeasureError::BadPlan(odd))
-        );
+        assert_eq!(measure("x", &playing, odd), Err(MeasureError::BadPlan(odd)));
     }
 
     #[test]

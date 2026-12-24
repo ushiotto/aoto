@@ -50,7 +50,7 @@ fn render_never_allocates() {
     let mut engine = Engine::new(48_000);
     let mut out = vec![0.0f32; 2048];
     for _ in 0..50 {
-        assert_no_alloc(|| engine.render(Generation::FIRST, s.project(), &mut out));
+        assert_no_alloc(|| engine.render(Generation::FIRST, s.project(), s.runtime(), &mut out));
     }
     assert!(out.iter().any(|x| *x != 0.0));
 }
@@ -101,14 +101,16 @@ fn render_never_allocates_while_tracks_come_and_go() {
     let mut engine = Engine::new(48_000);
     let mut out = vec![0.0f32; 512];
     for round in 0..8 {
-        assert_no_alloc(|| engine.render(Generation::FIRST, s.project(), &mut out));
+        assert_no_alloc(|| engine.render(Generation::FIRST, s.project(), s.runtime(), &mut out));
         assert!(out.iter().any(|x| *x != 0.0));
         s.dispatch(&Command::TrackRemove {
             track: (round * 7 % 60 + 1).into(),
         })
         .expect("remove");
         if round % 2 == 0 {
-            assert_no_alloc(|| engine.render(Generation::FIRST, s.project(), &mut out));
+            assert_no_alloc(|| {
+                engine.render(Generation::FIRST, s.project(), s.runtime(), &mut out);
+            });
         }
         add(&mut s);
     }

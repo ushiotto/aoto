@@ -1,15 +1,19 @@
 use serde::{Deserialize, Serialize};
 
-use crate::command::{Command, CommandError};
+use crate::command::{Command, CommandError, Route};
 use crate::ids::{IdAllocator, Revision, MAX_COUNTER};
 use crate::project::{InvalidProject, Location, Project};
+use crate::runtime::Runtime;
 
 /// Undo と Redo を合わせた履歴の上限。
 pub const MAX_HISTORY: usize = 200;
 
-/// プロジェクトと Undo/Redo 履歴。保存ファイルの中身もこの形。
+/// プロジェクトと Undo/Redo 履歴、それに再生の状態 ([`Runtime`])。
 ///
-/// プロジェクトは外から読めるだけで、書き換えられない。変えるには [`Session::dispatch`] を通す。
+/// 保存ファイルの中身は、ここから再生の状態を除いたもの。再生の状態は JSON に書かれず、
+/// 読んだ直後のセッションでは何も鳴っていない。Undo の履歴に入るのもプロジェクトだけ。
+///
+/// プロジェクトも再生の状態も、外から読めるだけで、書き換えられない。変えるには [`Session::dispatch`] を通す。
 ///
 /// 新しいセッションは、空 ([`Session::default`]) かデモ ([`Session::demo`]) から始める。
 /// すでにあるセッションのプロジェクトから、別のセッションを作り直す手段はない。作り直すと、
@@ -38,6 +42,9 @@ pub struct Session {
     revision: Revision,
     /// 次に配る ID。履歴の外にあるので、Undo しても戻らない (消えたものの ID を、別のものが使うことはない)。
     next_id: IdAllocator,
+    /// 再生の状態。保存しない (読んだセッションは、何も鳴っていない状態から始まる)。
+    #[serde(skip)]
+    runtime: Runtime,
 }
 
 impl Default for Session {
@@ -47,14 +54,19 @@ impl Default for Session {
     }
 }
 
-/// ある時点のプロジェクトと、その revision。`show` やコマンドの結果として返すもの。
-/// JSON では、プロジェクトの項目と同じ階層に `revision` が並ぶ。
+/// ある時点のプロジェクトと、その revision、再生の状態。`show` やコマンドの結果として返すもの。
+/// JSON では、プロジェクトの項目と同じ階層に `revision` と `runtime` が並ぶ。
+///
+/// 2 つの表示のどちらが新しいかは、`revision` が大きいほう、同じなら `runtime.revision` が大きいほう
+/// ([`Runtime`] の「revision」)。
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
 pub struct ProjectView {
     pub revision: Revision,
     #[serde(flatten)]
     pub project: Project,
+    /// 何が鳴っているか。
+    pub runtime: Runtime,
 }
 
 impl Session {
@@ -73,6 +85,7 @@ impl Session {
             redo: Vec::new(),
             revision: Revision::default(),
             next_id,
+            runtime: Runtime::default(),
         }
     }
 
@@ -82,10 +95,18 @@ impl Session {
         &self.project
     }
 
-    /// いまの revision。
+    /// いまの再生の状態 (何が鳴っているか)。
+    #[must_use]
+    pub fn runtime(&self) -> &Runtime {
+        &self.runtime
+    }
+
+    /// いまのプロジェクトの revision。
     ///
-    /// 成功した [`Session::dispatch`] 1 つごとに 1 増える。失敗したコマンドでは変わらない。
-    /// Undo / Redo も成功したコマンドなので、中身が前と同じに戻っても revision は戻らずに増える。
+    /// 成功した編集 ([`crate::CommandClass::Edit`]) 1 つごとに 1 増える。失敗したコマンドでは変わらない。
+    /// 再生のコマンド (起動・停止) では変わらない: プロジェクトを変えないので。そちらは
+    /// [`Runtime::revision`] が数える。
+    /// Undo / Redo も成功した編集なので、中身が前と同じに戻っても revision は戻らずに増える。
     /// revision は「中身の名前」ではなく「何番めに見えた状態か」で、大きいほうが必ず新しい。
     /// ファイルにも保存されるので、開き直しても続きから数える。
     #[must_use]
@@ -93,20 +114,14 @@ impl Session {
         self.revision
     }
 
-    /// いまのプロジェクトと revision の写し。
+    /// いまのプロジェクトと revision、再生の状態の写し。
     #[must_use]
     pub fn view(&self) -> ProjectView {
         ProjectView {
             revision: self.revision,
             project: self.project.clone(),
+            runtime: self.runtime.clone(),
         }
-    }
-
-    /// すべてのトラックの再生を止める。ファイルを開いた直後に鳴り出さないようにするためのもの。
-    /// 編集ではないので、Undo の履歴には残らない。開いたばかりで、この revision の状態はまだ誰も見ていないので、
-    /// revision も変えない。
-    pub fn stop_all(&mut self) {
-        self.project.stop_all();
     }
 
     /// カウンタ (revision と、次に配る ID) が、コマンドで到達できる範囲にあるか。
@@ -172,6 +187,12 @@ impl Session {
 
     /// コマンドを実行する。
     ///
+    /// 編集 ([`crate::CommandClass::Edit`]) はプロジェクトを変え、Undo の履歴に残り、revision を進める。
+    /// 再生 ([`crate::CommandClass::Runtime`]) は再生の状態だけを変える。プロジェクトも履歴も revision も変わらない。
+    ///
+    /// プロジェクトが変わると (Undo / Redo を含む)、もうないクリップを鳴らしていたトラックは止まる。
+    /// プロジェクトが変わったことで、新しく鳴り出すことはない。
+    ///
     /// # Errors
     ///
     /// 指したものが存在しない、値が範囲外、戻す履歴がない、などのとき。その場合、状態は一切変わらない。
@@ -179,10 +200,11 @@ impl Session {
         self.dispatch_expecting(command, None)
     }
 
-    /// コマンドを実行する。`expected_revision` があれば、いまの revision がそれと同じときだけ実行する。
+    /// コマンドを実行する。`expected_revision` があれば、いまのプロジェクトの revision がそれと同じときだけ実行する。
     ///
     /// 画面や外のプログラムは、自分が見ていた状態の revision を添えることで、
     /// 「見ていない変更のあとの状態」にコマンドを当ててしまうことを防げる。
+    /// 再生のコマンドでも同じ (番号で指したクリップが、見ていたものと同じであることを確かめられる)。
     ///
     /// # Errors
     ///
@@ -199,29 +221,48 @@ impl Session {
                 actual: self.revision,
             });
         }
-        let revision = self.revision.next()?;
-        match command {
-            Command::Undo => {
-                let prev = self.undo.pop().ok_or(CommandError::NothingToUndo)?;
-                self.redo.push(std::mem::replace(&mut self.project, prev));
-            }
-            Command::Redo => {
-                let next = self.redo.pop().ok_or(CommandError::NothingToRedo)?;
-                self.undo.push(std::mem::replace(&mut self.project, next));
-            }
-            edit => {
-                let mut next = self.project.clone();
-                let mut next_id = self.next_id;
-                next.apply(edit, &mut next_id)?;
-                self.next_id = next_id;
-                self.undo.push(std::mem::replace(&mut self.project, next));
-                self.redo.clear();
-                if self.undo.len() > MAX_HISTORY {
-                    self.undo.remove(0);
-                }
-            }
+        match command.route() {
+            Route::Runtime(runtime) => self.runtime.apply(&self.project, runtime),
+            Route::Edit(edit) => self.edit(edit),
+            Route::Undo => self.undo(),
+            Route::Redo => self.redo(),
         }
-        self.revision = revision;
+    }
+
+    fn edit(&mut self, edit: &Command) -> Result<(), CommandError> {
+        let revision = self.revision.next()?;
+        let mut next = self.project.clone();
+        let mut next_id = self.next_id;
+        next.apply(edit, &mut next_id)?;
+        self.next_id = next_id;
+        self.undo.push(std::mem::replace(&mut self.project, next));
+        self.redo.clear();
+        if self.undo.len() > MAX_HISTORY {
+            self.undo.remove(0);
+        }
+        self.project_changed(revision);
         Ok(())
+    }
+
+    fn undo(&mut self) -> Result<(), CommandError> {
+        let revision = self.revision.next()?;
+        let prev = self.undo.pop().ok_or(CommandError::NothingToUndo)?;
+        self.redo.push(std::mem::replace(&mut self.project, prev));
+        self.project_changed(revision);
+        Ok(())
+    }
+
+    fn redo(&mut self) -> Result<(), CommandError> {
+        let revision = self.revision.next()?;
+        let next = self.redo.pop().ok_or(CommandError::NothingToRedo)?;
+        self.undo.push(std::mem::replace(&mut self.project, next));
+        self.project_changed(revision);
+        Ok(())
+    }
+
+    /// プロジェクトを替えたあとに必ず通る。revision を進め、もうないクリップを鳴らしていたトラックを止める。
+    fn project_changed(&mut self, revision: Revision) {
+        self.revision = revision;
+        self.runtime.reconcile(&self.project);
     }
 }

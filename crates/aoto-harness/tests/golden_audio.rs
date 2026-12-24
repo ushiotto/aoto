@@ -11,7 +11,7 @@
 use std::fmt::Write as _;
 use std::path::PathBuf;
 
-use aoto_core::Project;
+use aoto_core::Session;
 use aoto_engine::render_offline;
 use aoto_harness::projects;
 
@@ -23,12 +23,9 @@ const TOLERANCE: f64 = 2e-5;
 const COLUMNS: [&str; 4] = ["peak", "rms", "mean", "diff_rms"];
 const UPDATE_ENV: &str = "AOTO_UPDATE_GOLDEN";
 
-fn cases() -> Vec<(&'static str, Project)> {
-    projects::golden()
-        .expect("build the golden projects")
-        .into_iter()
-        .map(|(name, session)| (name, session.project().clone()))
-        .collect()
+/// 指紋を取るプロジェクト (と、そこで鳴らすもの)。
+fn cases() -> Vec<(&'static str, Session)> {
+    projects::golden().expect("build the golden projects")
 }
 
 /// ブロックごとの [ピーク, RMS, 平均, 隣り合うサンプルの差の RMS]。左チャンネルで測る。
@@ -102,8 +99,13 @@ fn rendered_audio_matches_the_committed_fingerprints() {
     let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/golden");
     let update = std::env::var_os(UPDATE_ENV).is_some();
     let mut failures = Vec::new();
-    for (name, project) in cases() {
-        let actual = fingerprint(&render_offline(&project, SAMPLE_RATE, FRAMES));
+    for (name, session) in cases() {
+        let actual = fingerprint(&render_offline(
+            session.project(),
+            session.runtime(),
+            SAMPLE_RATE,
+            FRAMES,
+        ));
         assert!(
             actual.iter().any(|row| row[0] > 0.0),
             "{name}: 無音です。指紋を取る意味がありません"
@@ -176,8 +178,9 @@ fn wav_bytes(samples: &[f32], sample_rate: u32) -> Vec<u8> {
 fn streamed_export_matches_legacy_wav_and_json() {
     use aoto_audiofile::{Format, WavWriter};
     use aoto_engine::{analyze, render_blocks};
-    for (name, project) in cases() {
-        let samples = render_offline(&project, SAMPLE_RATE, FRAMES);
+    for (name, session) in cases() {
+        let (project, runtime) = (session.project(), session.runtime());
+        let samples = render_offline(project, runtime, SAMPLE_RATE, FRAMES);
         let mut writer = WavWriter::new(
             std::io::Cursor::new(Vec::new()),
             2,
@@ -185,8 +188,10 @@ fn streamed_export_matches_legacy_wav_and_json() {
             Format::F32,
         )
         .unwrap();
-        let stats =
-            render_blocks(&project, SAMPLE_RATE, FRAMES, |block| writer.write(block)).unwrap();
+        let stats = render_blocks(project, runtime, SAMPLE_RATE, FRAMES, |block| {
+            writer.write(block)
+        })
+        .unwrap();
         assert!(
             writer.finish().unwrap().into_inner() == wav_bytes(&samples, SAMPLE_RATE),
             "{name}"

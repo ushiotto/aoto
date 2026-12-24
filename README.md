@@ -51,8 +51,7 @@ aoto scene-add Drop
 aoto clip-set 1 1 Riff                  # トラック 1 / シーン 1 にクリップを置く (番号はすべて 1 始まり)
 aoto note-add 1 1 41 0 2                # 高さ 41 (F1) を先頭から 2 拍
 aoto track-set-drive 1 24               # 歪ませる
-aoto clip-launch 1 1
-aoto render out.wav --bars 1            # 書き出して、音量の要約を返す
+aoto render out.wav --bars 1 --clip 1 1 # クリップを鳴らして書き出し、音量の要約を返す
 ```
 
 ```json
@@ -120,4 +119,4 @@ scripts/check.sh    # 変更後に通すもの全部。CI も同じスクリプ�
 - 守るべきことの大半は `scripts/check.sh` が検査する。エージェントには「`scripts/check.sh` が通るまで直す」と頼めばよい。
   失敗したときのメッセージには、どう直すかが書いてある。
 - `.claude/settings.json` に、よく使うコマンドの許可、`main` への push と強制 push の禁止、編集後の自動整形が入っている。
-- 音は耳ではなく数値で確かめる: `aoto render out.wav` の JSON と、音の指紋のテスト。
+- 音は耳ではなく数値で確かめる: `aoto render out.wav --scene 1` の JSON と、音の指紋のテスト。

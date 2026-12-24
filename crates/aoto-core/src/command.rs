@@ -3,7 +3,8 @@ use serde::{Deserialize, Serialize};
 use crate::ids::{ClipRef, NoteRef, Revision, SceneRef, TrackRef};
 use crate::project::{Distortion, Filter, Instrument};
 
-// 状態を変える唯一の手段。対象 (track / scene / note) は、1 始まりの番号か ID で指す (`crate::ids`)。
+// 状態を変える唯一の手段。プロジェクトを変える「編集」と、再生の状態だけを変える「再生」がある (`Command::class`)。
+// 対象 (track / scene / note) は、1 始まりの番号か ID で指す (`crate::ids`)。
 // CLI では `3` が番号、`id:17` が ID。クリップを指す scene には `clip:17` (クリップの ID) も書ける。
 // ここに variant を足すと CLI のサブコマンドにも自動で現れる
 // (`aoto-cli` が `clap::Subcommand` として flatten している)。
@@ -47,11 +48,11 @@ pub enum Command {
     TrackSetCutoff { track: TrackRef, hz: f32 },
     /// フィルターのレゾナンスを設定する (0-1)。高いと 0 dB を超えることがある
     TrackSetResonance { track: TrackRef, amount: f32 },
-    /// トラックの再生を止める
+    /// トラックの再生を止める (再生のコマンド。Undo の対象外で、プロジェクトファイルには実行できない)
     TrackStop { track: TrackRef },
     /// シーンを末尾に追加する
     SceneAdd { name: String },
-    /// シーンを起動する (その行にクリップがないトラックは停止)
+    /// シーンを起動する (その行にクリップがないトラックは停止。再生のコマンド)
     SceneLaunch { scene: SceneRef },
     /// スロットにクリップを置く (既存のクリップは置き換え)
     ClipSet {
@@ -108,7 +109,7 @@ pub enum Command {
     },
     /// クリップのノートをすべて消す
     NotesClear { track: TrackRef, scene: ClipRef },
-    /// クリップを再生する
+    /// クリップを再生する (再生のコマンド。Undo の対象外で、プロジェクトファイルには実行できない)
     ClipLaunch { track: TrackRef, scene: ClipRef },
     /// テンポを BPM で設定する
     TempoSet { bpm: f64 },
@@ -120,6 +121,93 @@ pub enum Command {
 
 fn default_velocity() -> u8 {
     100
+}
+
+/// コマンドが何を変えるか。どの variant も、どちらか一方に決まっている ([`Command::class`])。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CommandClass {
+    /// プロジェクト (文書) を変える。Undo で戻せて、プロジェクトの revision が進み、保存していない変更になる。
+    /// `Undo` / `Redo` もここに入る (プロジェクトを前後の状態に替える)。
+    Edit,
+    /// 再生の状態 ([`crate::Runtime`]) だけを変える。Undo の履歴に残らず、プロジェクトの revision も進まず、
+    /// 保存していない変更にもならない。進むのは再生の revision ([`crate::Runtime::revision`])。
+    Runtime,
+}
+
+/// 再生のコマンド ([`CommandClass::Runtime`]) の中身。[`crate::Runtime`] が適用する。
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) enum RuntimeCommand {
+    TrackStop { track: TrackRef },
+    SceneLaunch { scene: SceneRef },
+    ClipLaunch { track: TrackRef, scene: ClipRef },
+}
+
+/// コマンドの行き先。[`crate::Session::dispatch`] は、これで処理を分ける。
+pub(crate) enum Route<'a> {
+    /// [`crate::Project::apply`] が適用する編集。
+    Edit(&'a Command),
+    Undo,
+    Redo,
+    Runtime(RuntimeCommand),
+}
+
+impl Command {
+    /// このコマンドの行き先。
+    ///
+    /// variant を足したら、ここで編集か再生かを選ぶ (選ばないとコンパイルが通らない)。
+    /// 「それ以外」の腕 (`_ =>`) は書かない: 新しい variant が、選ばれないままどちらかに入ってしまう。
+    #[deny(
+        clippy::wildcard_enum_match_arm,
+        clippy::match_wildcard_for_single_variants
+    )]
+    pub(crate) fn route(&self) -> Route<'_> {
+        match self {
+            Self::TrackAdd { .. }
+            | Self::TrackRemove { .. }
+            | Self::TrackRename { .. }
+            | Self::TrackSetGain { .. }
+            | Self::TrackSetDrive { .. }
+            | Self::TrackSetInstrument { .. }
+            | Self::TrackSetDistortion { .. }
+            | Self::TrackSetCrushBits { .. }
+            | Self::TrackSetCrushRate { .. }
+            | Self::TrackSetFilter { .. }
+            | Self::TrackSetCutoff { .. }
+            | Self::TrackSetResonance { .. }
+            | Self::SceneAdd { .. }
+            | Self::ClipSet { .. }
+            | Self::ClipClear { .. }
+            | Self::ClipSetLength { .. }
+            | Self::NoteAdd { .. }
+            | Self::NoteRemove { .. }
+            | Self::NoteMove { .. }
+            | Self::NoteSetLength { .. }
+            | Self::NoteSetVelocity { .. }
+            | Self::NotesClear { .. }
+            | Self::TempoSet { .. } => Route::Edit(self),
+            Self::Undo => Route::Undo,
+            Self::Redo => Route::Redo,
+            Self::TrackStop { track } => {
+                Route::Runtime(RuntimeCommand::TrackStop { track: *track })
+            }
+            Self::SceneLaunch { scene } => {
+                Route::Runtime(RuntimeCommand::SceneLaunch { scene: *scene })
+            }
+            Self::ClipLaunch { track, scene } => Route::Runtime(RuntimeCommand::ClipLaunch {
+                track: *track,
+                scene: *scene,
+            }),
+        }
+    }
+
+    /// 編集 (プロジェクトを変える) か、再生 (再生の状態だけを変える) か。
+    #[must_use]
+    pub fn class(&self) -> CommandClass {
+        match self.route() {
+            Route::Edit(_) | Route::Undo | Route::Redo => CommandClass::Edit,
+            Route::Runtime(_) => CommandClass::Runtime,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, thiserror::Error)]

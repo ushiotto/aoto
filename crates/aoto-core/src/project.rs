@@ -133,8 +133,6 @@ pub struct Track {
     pub resonance: f32,
     /// シーンと同じ長さ。空スロットは `None`。
     pub clips: Vec<Option<Clip>>,
-    /// 再生中のシーン番号 (1 始まり)。
-    pub playing: Option<usize>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -169,7 +167,6 @@ impl Track {
             cutoff_hz: DEFAULT_CUTOFF_HZ,
             resonance: 0.0,
             clips: vec![None; scenes],
-            playing: None,
         }
     }
 }
@@ -295,19 +292,13 @@ impl Project {
         Ok(())
     }
 
-    pub(crate) fn stop_all(&mut self) {
-        for t in &mut self.tracks {
-            t.playing = None;
-        }
-    }
-
     /// コマンドだけで作れる状態かどうかを検査する。ファイルのように、コマンドを通らずに
     /// 入ってきたプロジェクトは、使う前に必ずこれを通す。
     /// 値の範囲はコマンドと同じ `check_*` で判定する。
     ///
     /// # Errors
     ///
-    /// コマンドが断る値、シーン数と合わないスロット、空のスロットを指す `playing`、
+    /// コマンドが断る値、シーン数と合わないスロット、
     /// 上限を超えるトラック数・ノート数、2 度使われている ID があるとき。最初に見つけた 1 つを、場所つきで返す。
     pub fn validate(&self) -> Result<(), InvalidProject> {
         let whole = Location::Project;
@@ -353,20 +344,6 @@ impl Project {
                 ),
             });
         }
-        if let Some(scene) = track.playing {
-            let index = self
-                .scene_index(Ref::Position(scene))
-                .map_err(|e| InvalidProject {
-                    location: here,
-                    problem: format!("it is playing scene {scene}, but {e}"),
-                })?;
-            if !track.clips.get(index).is_some_and(Option::is_some) {
-                return Err(InvalidProject {
-                    location: here,
-                    problem: format!("it is playing scene {scene}, but that slot is empty"),
-                });
-            }
-        }
         for (index, clip) in track.clips.iter().enumerate() {
             if let Some(clip) = clip {
                 validate_clip(number, index + 1, clip)?;
@@ -377,12 +354,32 @@ impl Project {
 
     // ここから clip_mut までが、selector (番号か ID) を「いまの状態での位置」にする唯一の場所。
 
-    fn track_index(&self, track: TrackRef) -> Result<usize, CommandError> {
+    pub(crate) fn track_index(&self, track: TrackRef) -> Result<usize, CommandError> {
         position_of(&self.tracks, track).ok_or(CommandError::NoSuchTrack(track))
     }
 
-    fn scene_index(&self, scene: SceneRef) -> Result<usize, CommandError> {
+    pub(crate) fn scene_index(&self, scene: SceneRef) -> Result<usize, CommandError> {
         position_of(&self.scenes, scene).ok_or(CommandError::NoSuchScene(scene))
+    }
+
+    pub(crate) fn track(&self, track: TrackRef) -> Result<&Track, CommandError> {
+        let index = self.track_index(track)?;
+        self.tracks
+            .get(index)
+            .ok_or(CommandError::NoSuchTrack(track))
+    }
+
+    /// スロットのクリップと、そのトラック。
+    pub(crate) fn clip(
+        &self,
+        track: TrackRef,
+        scene: ClipRef,
+    ) -> Result<(&Track, &Clip), CommandError> {
+        let (track_index, scene_index) = self.slot_index(track, scene)?;
+        let found = self.tracks.get(track_index);
+        found
+            .and_then(|t| Some((t, t.clips.get(scene_index)?.as_ref()?)))
+            .ok_or(CommandError::EmptySlot { track, scene })
     }
 
     fn track_mut(&mut self, track: TrackRef) -> Result<&mut Track, CommandError> {
@@ -419,7 +416,7 @@ impl Project {
             .ok_or(CommandError::EmptySlot { track, scene })
     }
 
-    /// 編集コマンドを適用する。`Undo` / `Redo` は [`crate::Session`] が処理する。
+    /// 編集コマンドを適用する。`Undo` / `Redo` と再生のコマンドは [`crate::Session`] が処理する。
     /// 失敗時に中途半端な状態を残さないよう、Session は複製に対して呼ぶ。
     /// 新しく作るものの ID は `ids` から取る。
     pub(crate) fn apply(
@@ -474,9 +471,6 @@ impl Project {
                 check_resonance(*amount)?;
                 self.track_mut(*track)?.resonance = amount.abs();
             }
-            Command::TrackStop { track } => {
-                self.track_mut(*track)?.playing = None;
-            }
             Command::SceneAdd { name } => {
                 self.scenes.push(Scene {
                     id: ids.allocate()?,
@@ -484,12 +478,6 @@ impl Project {
                 });
                 for t in &mut self.tracks {
                     t.clips.push(None);
-                }
-            }
-            Command::SceneLaunch { scene } => {
-                let i = self.scene_index(*scene)?;
-                for t in &mut self.tracks {
-                    t.playing = t.clips.get(i).is_some_and(Option::is_some).then_some(i + 1);
                 }
             }
             Command::ClipSet { track, scene, name } => {
@@ -506,9 +494,6 @@ impl Project {
                 let t = self.track_mut(*track)?;
                 if let Some(slot) = t.clips.get_mut(scene_index) {
                     *slot = None;
-                }
-                if t.playing == Some(scene_index + 1) {
-                    t.playing = None;
                 }
             }
             Command::ClipSetLength {
@@ -586,16 +571,16 @@ impl Project {
             Command::NotesClear { track, scene } => {
                 self.clip_mut(*track, *scene)?.notes.clear();
             }
-            Command::ClipLaunch { track, scene } => {
-                self.clip_mut(*track, *scene)?;
-                let (_, scene_index) = self.slot_index(*track, *scene)?;
-                self.track_mut(*track)?.playing = Some(scene_index + 1);
-            }
             Command::TempoSet { bpm } => {
                 check_tempo(*bpm)?;
                 self.tempo = *bpm;
             }
-            Command::Undo | Command::Redo => {}
+            // 編集ではないコマンド。Session が、ここへは渡さずに処理する (`Command::route`)。
+            Command::TrackStop { .. }
+            | Command::SceneLaunch { .. }
+            | Command::ClipLaunch { .. }
+            | Command::Undo
+            | Command::Redo => {}
         }
         Ok(())
     }
