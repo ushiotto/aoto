@@ -55,6 +55,14 @@ CI (`.github/workflows/ci.yml`) は同じスクリプトをジョブごとに呼
 | Undo で前の状態に戻る / JSON を往復できる | 同 `undo_restores_every_previous_state` / `commands_and_sessions_survive_json` | 3 |
 | 番号は 1 始まり | 同 `numbers_are_one_based_so_zero_is_never_valid` / `number_one_is_the_first_and_the_count_is_the_last` | 3 |
 | `Engine::render` はメモリ確保をしない | `aoto-engine/tests/realtime.rs` | 3 |
+| フレームと拍を混ぜて計算しない | `SampleFrame` / `Beats` は別の型で、単位をまたぐ演算子がない (`aoto-core/src/time.rs`) | 1 |
+| 範囲の外のテンポ・サンプルレート・拍子、順序の乱れたテンポ変更は作れない (JSON からも) | `Bpm::new` などが `Result` を返し、中身は非公開。`aoto-core/tests/time.rs` の `json_cannot_smuggle_in_invalid_values` | 1 |
+| 1 フレームは 1 tick 以上 (フレーム → 拍 → フレームが元に戻る前提) | `time.rs` の `const` の `assert!` (コンパイルが通らない) | 2 |
+| フレーム ⇄ 拍の変換は正確で単調、誤差は時間がたっても増えない | `aoto-core/tests/time.rs` の `frames_to_beats_to_frames_is_exact` / `conversions_are_monotonic_and_mutually_inverse` / `a_constant_tempo_never_drifts` ほか | 3 |
+| ブロックをどう切っても、同じイベントが同じフレームで起きる | 同 `block_partitions_yield_the_same_events_at_the_same_frames` | 3 |
+| ループと頭出しの分割は、どのフレームもちょうど 1 度ずつ覆う | 同 `loop_splitting_covers_every_frame_exactly_once` / `seek_splitting_jumps_once_at_the_exact_frame` | 3 |
+| 格子へそろえた位置は格子の上にあり、元の位置より前にならない | 同 `quantised_positions_are_on_the_grid_and_never_earlier` | 3 |
+| 時間の変換・分割・反復はメモリ確保をしない | `aoto-engine/tests/time_realtime.rs` | 3 |
 | ブロックの切り方で出力が変わらない | `aoto-engine/tests/render.rs` の `output_does_not_depend_on_block_size` | 3 |
 | 0 dB を超える音を勝手に止めない | 同 `gain_can_push_past_0db_and_nothing_limits_it` ほか | 3 |
 | 音が意図せず変わらない | `aoto-harness/tests/golden_audio.rs` (音の指紋) | 3 |

@@ -4,6 +4,7 @@
 mod command;
 mod project;
 mod session;
+mod time;
 
 pub use command::{Command, CommandError};
 pub use project::{
@@ -13,3 +14,9 @@ pub use project::{
     MIN_GAIN_DB,
 };
 pub use session::{Session, MAX_HISTORY};
+pub use time::{
+    BeatRange, Beats, BlockEvent, BlockEvents, BlockSegment, BlockSplit, Bpm, FrameRange, Grid,
+    LoopRegion, SampleFrame, SampleRate, Seek, TempoChange, TempoClock, TempoMap, TimeError,
+    TimeSignature, MAX_SAMPLE_RATE_HZ, MAX_TIME_SIGNATURE_DENOMINATOR,
+    MAX_TIME_SIGNATURE_NUMERATOR, MIN_SAMPLE_RATE_HZ, TICKS_PER_BEAT,
+};
