@@ -1,12 +1,12 @@
 import { useState } from "react";
 import { initialLowest, shiftOctave } from "../logic/rollMath";
-import type { ClipAt } from "../logic/session";
+import { openClip, type Slot } from "../logic/slots";
 import type { Command, Project } from "../types";
 import { ClipEditor } from "./ClipEditor";
 
 interface Props {
   project: Project;
-  selected: ClipAt | null;
+  selected: Slot | null;
   run: (command: Command) => void;
 }
 
@@ -14,14 +14,14 @@ interface Props {
 export function PianoRoll({ project, selected, run }: Props) {
   // 表示範囲はクリップを開いたときに一度だけ決める。ノートを足すたびに動くと狙いがずれる。
   const [view, setView] = useState({ key: "", lowest: 36 });
-  const track = selected ? project.tracks[selected.track - 1] : undefined;
-  const clip = selected ? track?.clips[selected.scene - 1] : undefined;
-  const key = selected && clip ? `${selected.track}:${selected.scene}` : "";
-  if (clip && view.key !== key) {
-    setView({ key, lowest: initialLowest(clip.notes.map((n) => n.pitch)) });
+  // 選んだスロットは ID で持つ。トラック・シーン・クリップがなくなっていたら (CLI が消した)、開いていない扱いにする。
+  const open = openClip(project, selected);
+  const key = open ? `${open.track.id}:${open.clip.id}` : "";
+  if (open && view.key !== key) {
+    setView({ key, lowest: initialLowest(open.clip.notes.map((n) => n.pitch)) });
   }
 
-  if (!selected || !track || !clip) {
+  if (!open) {
     return (
       <section className="roll">
         <div className="roll-empty dim">
@@ -34,9 +34,8 @@ export function PianoRoll({ project, selected, run }: Props) {
   return (
     <ClipEditor
       key={key}
-      track={track}
-      clip={clip}
-      at={selected}
+      track={open.track}
+      clip={open.clip}
       lowest={view.lowest}
       onShiftOctave={(octaves) => {
         setView((v) => ({ ...v, lowest: shiftOctave(v.lowest, octaves) }));

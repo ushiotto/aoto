@@ -1,38 +1,39 @@
-import { clipClick, type ClipAt } from "../logic/session";
-import type { ClipId, Command, Track } from "../types";
+import { clipClick, isSelected, slotsOf, type Slot } from "../logic/slots";
+import type { ClipId, Command, Scene, Track } from "../types";
 import { TrackHead } from "./TrackHead";
 import { TrackStrip } from "./TrackStrip";
 
 interface Props {
   track: Track;
-  /** トラック番号 (1 始まり) */
+  scenes: Scene[];
+  /** 表示するトラック番号 (1 始まり)。対象を指すのには使わない (ID で指す)。 */
   number: number;
   /** このトラックが鳴らしているクリップ。止まっていれば null */
   playing: ClipId | null;
-  selected: ClipAt | null;
+  selected: Slot | null;
   run: (command: Command) => void;
-  select: (at: ClipAt) => void;
+  select: (at: Slot) => void;
 }
 
 /** 1 トラックの列: 名前、クリップのスロット、音作り。 */
-export function TrackColumn({ track, number, playing, selected, run, select }: Props) {
+export function TrackColumn({ track, scenes, number, playing, selected, run, select }: Props) {
   return (
     <section className="column">
       <TrackHead key={track.name} track={track} number={number} run={run} />
       <div className="slots">
-        {track.clips.map((clip, si) => {
-          const at = { track: number, scene: si + 1 };
+        {slotsOf(track, scenes).map((slot) => {
+          const { scene, clip } = slot;
           const isPlaying = playing !== null && clip?.id === playing;
-          const isSelected = selected?.track === at.track && selected.scene === at.scene;
+          const selectedHere = isSelected(selected, track, scene);
           return (
             <button
-              key={si}
-              className={`clip${clip ? "" : " empty"}${isPlaying ? " playing" : ""}${isSelected ? " selected" : ""}`}
-              aria-label={`${track.name} シーン${at.scene} ${clip?.name ?? "空"}`}
+              key={scene.id}
+              className={`clip${clip ? "" : " empty"}${isPlaying ? " playing" : ""}${selectedHere ? " selected" : ""}`}
+              aria-label={`${track.name} シーン${slot.number} ${clip?.name ?? "空"}`}
               title={clip ? `${clip.name} — クリックで再生して開く` : "クリックで停止。停止中なら新しいクリップを作る"}
               onClick={() => {
-                const click = clipClick(track, at, playing);
-                if (click.select) select(at);
+                const click = clipClick(track, slot, playing);
+                if (click.select) select({ track: track.id, scene: scene.id });
                 run(click.command);
               }}
             >
@@ -42,7 +43,7 @@ export function TrackColumn({ track, number, playing, selected, run, select }: P
           );
         })}
       </div>
-      <TrackStrip track={track} number={number} run={run} />
+      <TrackStrip track={track} run={run} />
     </section>
   );
 }

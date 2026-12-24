@@ -14,11 +14,11 @@ export function SceneColumn({ scenes, run }: Props) {
       <div className="slots">
         {scenes.map((scene, si) => (
           <button
-            key={si}
+            key={scene.id}
             className="scene"
             title={scene.name}
             onClick={() => {
-              run(launchScene(si + 1));
+              run(launchScene(scene));
             }}
           >
             <span className="fit">{scene.name}</span>

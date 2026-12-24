@@ -1,6 +1,7 @@
 // つまみを続けて動かしたときに、Undo 1 回で動かす前に戻れるようにする「ジェスチャー」の合言葉。DOM にも時計にも依存しない。
 // アプリは、同じ合言葉で続けた同じものの値の書き換えを、履歴の 1 段にまとめる (crates/aoto-core/src/history.rs)。
-import type { Command } from "../types";
+import type { Command, DocumentId } from "../types";
+import type { Believed } from "./request";
 
 /** これより間が空いたら、同じつまみでも別のジェスチャーにする (ミリ秒)。 */
 export const GESTURE_WINDOW_MS = 800;
@@ -11,6 +12,8 @@ export interface Gesture {
   key: string;
   /** 動かしているもの ({@link gestureTarget})。 */
   target: string;
+  /** 始めたときの文書。文書が替わったら、同じつまみでも続きにしない。 */
+  document: DocumentId;
   /** 最後に動かした時刻 (ミリ秒)。 */
   at: number;
 }
@@ -51,26 +54,36 @@ export const STEPPED: Readonly<Record<Command["type"], boolean>> = {
   redo: false,
 };
 
-/** 続けて動かすと 1 つにまとまる操作なら、その対象 (「テンポ」「トラック 2 の Gain」)。まとまらない操作は null。 */
+/**
+ * 続けて動かすと 1 つにまとまる操作なら、その対象 (「テンポ」「ID 7 のトラックの Gain」)。まとまらない操作は null。
+ * トラックは、画面が送る ID (`id:7`) でも、番号 (`2`) でも、指されたとおりに書く。
+ */
 export function gestureTarget(command: Command): string | null {
   if (!STEPPED[command.type]) return null;
   if (!("track" in command)) return "tempo";
-  return typeof command.track === "number" ? `${command.type}:${command.track}` : null;
+  const track = typeof command.track === "number" ? String(command.track) : `id:${command.track.id}`;
+  return `${command.type}:${track}`;
 }
 
 /**
  * `command` を送るときのジェスチャー。まとまらない操作なら null (続いていたジェスチャーも終わる)。
+ * `seen` は、操作したときに画面に出ていた文書と revision。
  *
- * 直前と同じ対象を {@link GESTURE_WINDOW_MS} 以内に動かしたなら、同じ合言葉を続ける。そうでなければ新しい合言葉にする。
- * 合言葉は「対象:始めたときの revision」。revision は編集のたびに増えて戻らないので、前のジェスチャー
+ * 直前と同じ対象を、同じ文書で、{@link GESTURE_WINDOW_MS} 以内に動かしたなら、同じ合言葉を続ける。そうでなければ新しい合言葉にする。
+ * 合言葉は「対象:始めたときの revision」。revision は編集のたびに増えて戻らないので、同じ文書の前のジェスチャー
  * (開いたファイルに残っていたものも含む) と同じ合言葉にはならない。
+ *
+ * 文書が替わったら (画面からでも、CLI の `aoto --live new / open` でも)、続きにしない: 替わった先の文書の revision が
+ * たまたま同じでも、前の文書で始めたジェスチャーの合言葉は使わない。依頼そのものにも文書の名前が前提として付くので
+ * (src/logic/request.ts)、前の文書への依頼が、替わった先に当たることもない。
  *
  * 保存・開く・新規が成功したら、呼ぶ側は `previous` を null にする (hooks/useSession.ts)。保存は revision を進めないが、
  * 切ったあとの合言葉は「いまの revision」から始まるので、保存の前のジェスチャー (それより前の revision から始まった) とは別になる。
  */
-export function nextGesture(previous: Gesture | null, command: Command, revision: number, now: number): Gesture | null {
+export function nextGesture(previous: Gesture | null, command: Command, seen: Believed, now: number): Gesture | null {
   const target = gestureTarget(command);
   if (target === null) return null;
-  const continues = previous?.target === target && now - previous.at <= GESTURE_WINDOW_MS;
-  return { key: continues ? previous.key : `${target}:${revision}`, target, at: now };
+  const continues =
+    previous?.target === target && previous.document === seen.document && now - previous.at <= GESTURE_WINDOW_MS;
+  return { key: continues ? previous.key : `${target}:${seen.revision}`, target, document: seen.document, at: now };
 }

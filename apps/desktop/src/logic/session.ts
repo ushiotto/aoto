@@ -1,13 +1,13 @@
 // 画面全体の状態と、その移り変わり。React にも Tauri にも依存しない。
-import type { FileRequest } from "../api";
-import type { ClipId, Command, Ref, Request, Runtime, Track, TrackId, View } from "../types";
+import type { Request, View } from "../types";
 import { requestToCli } from "./cli";
+import type { Delivery } from "./outbox";
+import { refusalText, reloadsAfter } from "./refusal";
+import { believedOf, expecting, SHOW, type FileRequest } from "./request";
+import type { Slot } from "./slots";
 
-/** クリップの位置 (番号は 1 始まり)。 */
-export interface ClipAt {
-  track: number;
-  scene: number;
-}
+export type { Slot } from "./slots";
+import { isNewer } from "./viewOrder";
 
 /** 画面下部に出す、最後に実行した操作。 */
 export interface LastRun {
@@ -20,82 +20,48 @@ export interface LastRun {
 export interface SessionState {
   view: View | null;
   last: LastRun;
-  /** ピアノロールで開いているクリップ。画面だけの状態。 */
-  selected: ClipAt | null;
+  /** ピアノロールで開いているスロット (トラックとシーンの ID)。画面だけの状態。 */
+  selected: Slot | null;
 }
 
 export const INITIAL_SESSION: SessionState = {
   view: null,
-  last: { line: requestToCli({ op: "show" }) },
+  last: { line: requestToCli(SHOW) },
   selected: null,
 };
 
 export type SessionEvent =
   | { kind: "loaded"; view: View }
-  | { kind: "ran"; line: string; command: Command; view: View }
+  | { kind: "ran"; line: string; view: View }
   | { kind: "failed"; line: string; error: string }
   | { kind: "external"; view: View; request: Request }
-  | { kind: "file_done"; view: View; request: FileRequest }
-  | { kind: "selected"; at: ClipAt };
-
-/** 別のプロジェクトに替わる操作か。替わったら、開いていたクリップは閉じる。 */
-const replacesProject = (request: Request) => request.op === "new" || request.op === "open";
-
-/** selector が指すトラックの番号 (1 始まり)。ID は `tracks` の並びから探す。見つからなければ null。 */
-function trackNumber(ref: Ref<TrackId>, tracks: readonly Track[]): number | null {
-  if (typeof ref === "number") return ref;
-  const index = tracks.findIndex((track) => track.id === ref.id);
-  return index === -1 ? null : index + 1;
-}
+  | { kind: "selected"; at: Slot };
 
 /**
- * Command が通ったあと、開いているクリップがどこにあるか。`before` は Command が通る前のトラックの並び。
- * トラックを消すと、その後ろのトラックの番号が 1 つずつ詰まる。消したトラックのクリップは閉じる。
- * どのトラックが消えたか分からないときも閉じる (別のトラックのクリップを編集しないため)。
+ * 届いた表示を採る。いま表示しているものより新しくなければ、何も変えない ({@link isNewer}):
+ * 応答とイベントは、アプリが実行した順に届くとは限らず、古い表示で新しい表示を上書きしてはいけない。
+ * 捨てた表示に付いていた行 (`last`) も出さない (下の帯は、いちばん新しい操作を出す)。
+ *
+ * 別の文書に替わったら (新規・開く)、開いていたクリップは閉じる。ID は文書ごとに数え直されるので、
+ * 前の文書の ID を、替わった先の文書に当てない。
  */
-export function selectionAfter(selected: ClipAt | null, command: Command, before: readonly Track[]): ClipAt | null {
-  if (selected === null || command.type !== "track_remove") return selected;
-  const removed = trackNumber(command.track, before);
-  if (removed === null || selected.track === removed) return null;
-  return selected.track > removed ? { ...selected, track: selected.track - 1 } : selected;
+function show(state: SessionState, view: View, last: LastRun): SessionState {
+  if (!isNewer(view, state.view)) return state;
+  const sameDocument = state.view?.document === view.document;
+  return { view, last, selected: sameDocument ? state.selected : null };
 }
-
-/** 画面の外からの依頼のあと、開いているクリップがどこにあるか。 */
-function selectionAfterRequest(selected: ClipAt | null, request: Request, before: readonly Track[]): ClipAt | null {
-  if (replacesProject(request)) return null;
-  if (request.op === "dispatch") return selectionAfter(selected, request.command, before);
-  // バッチの途中でトラックが消えると、そのあとの番号がどれを指すかは、ここからは分からない。消えるなら閉じる。
-  if (request.op === "batch" && request.commands.some((command) => command.type === "track_remove")) return null;
-  return selected;
-}
-
-/** いま画面にあるトラックの並び。 */
-const tracksOf = (state: SessionState): readonly Track[] => state.view?.project.tracks ?? [];
 
 export function sessionReducer(state: SessionState, event: SessionEvent): SessionState {
   switch (event.kind) {
     case "loaded":
-      return { ...state, view: event.view };
+      return show(state, event.view, state.last);
     case "ran":
-      return {
-        view: event.view,
-        last: { line: event.line },
-        selected: selectionAfter(state.selected, event.command, tracksOf(state)),
-      };
+      return show(state, event.view, { line: event.line });
     case "failed":
+      // 断りには通し番号が無い。遅れて届いても、その依頼の行と一緒に出す (表示は変えない)。
       return { ...state, last: { line: event.line, error: event.error } };
     case "external":
-      return {
-        view: event.view,
-        last: { line: requestToCli(event.request), external: true },
-        selected: selectionAfterRequest(state.selected, event.request, tracksOf(state)),
-      };
-    case "file_done":
-      return {
-        view: event.view,
-        last: { line: requestToCli(event.request) },
-        selected: event.request.op === "save" ? state.selected : null,
-      };
+      return show(state, event.view, { line: requestToCli(event.request), external: true });
     case "selected":
       return { ...state, selected: event.at };
     default:
@@ -103,24 +69,32 @@ export function sessionReducer(state: SessionState, event: SessionEvent): Sessio
   }
 }
 
+/**
+ * 送った依頼の結果を、画面に起こすことにする: 状態に伝える出来事と、アプリのいまの状態を読み直すかどうか。
+ * 送らなかった依頼 (前の依頼が読み直しになった、文書が替わった) は、何も起こさない。
+ *
+ * 断られたら、その依頼の行と一緒に理由を出す。前提が違っていた (`stale`) などで読み直すときも、依頼は送り直さない
+ * (src/logic/refusal.ts)。
+ */
+export function reportOf(delivery: Delivery): { event: SessionEvent; reload: boolean } | null {
+  if (!delivery.sent) return null;
+  const { request, outcome } = delivery;
+  const line = requestToCli(request);
+  if (!outcome.ok) {
+    return {
+      event: { kind: "failed", line, error: refusalText(outcome.refusal) },
+      reload: reloadsAfter(outcome.refusal),
+    };
+  }
+  // 読んだだけの表示は、最後の操作の行を変えない。
+  const event: SessionEvent =
+    request.op === "show" ? { kind: "loaded", view: outcome.view } : { kind: "ran", line, view: outcome.view };
+  return { event, reload: false };
+}
+
 /** 画面下部の右端に出す結果。 */
 export function statusText(last: LastRun): string {
   return last.error ?? (last.external === true ? "ok · CLI から" : "ok");
-}
-
-/** トラックが鳴らしているクリップの ID。止まっていれば null。再生の状態はプロジェクトの外 (`view.runtime`) にある。 */
-export function playingClip(runtime: Runtime, track: Track): ClipId | null {
-  return runtime.playing.find((entry) => entry.track === track.id)?.clip ?? null;
-}
-
-/**
- * クリップのスロットをクリックしたときの操作。`playing` は、そのトラックが鳴らしているクリップ ({@link playingClip})。
- * クリップがあれば再生して開く。空なら再生中のトラックを止め、止まっていれば新しいクリップを作って開く。
- */
-export function clipClick(track: Track, at: ClipAt, playing: ClipId | null): { command: Command; select: boolean } {
-  if (track.clips[at.scene - 1]) return { command: { type: "clip_launch", ...at }, select: true };
-  if (playing !== null) return { command: { type: "track_stop", track: at.track }, select: false };
-  return { command: { type: "clip_set", ...at, name: `Clip ${at.scene}` }, select: true };
 }
 
 export type FileAction = "new" | "open" | "save" | "save_as";
@@ -152,19 +126,25 @@ export interface FilePrompts {
 /**
  * ファイル操作を、アプリに送る依頼にする。途中でやめたら null。
  * 保存していない変更があるときに新規・開くをするなら、先に捨ててよいか確かめる。
+ *
+ * 依頼には、確かめたときの状態 (`current` の文書と revision) を前提として添える。ファイルを選んでいるあいだに
+ * CLI が編集したり別の文書に替えたりしていたら、アプリは何も捨てずに断る (確かめていない変更を捨てない)。
+ *
+ * 保存先は、いつも場所を書いて送る (「いま開いているファイルに」とは頼まない)。別のクライアントが保存先を変えても
+ * revision は変わらないので、場所を書かないと、見ていたのと別のファイルに書くことがある。
  */
 export async function fileRequestFor(
   action: FileAction,
   current: View,
   prompts: FilePrompts,
 ): Promise<FileRequest | null> {
+  const expected = expecting(believedOf(current));
   if ((action === "new" || action === "open") && current.dirty && !(await prompts.confirmDiscard())) return null;
-  if (action === "new") return { op: "new" };
+  if (action === "new") return { op: "new", ...expected };
   if (action === "open") {
     const path = await prompts.pickFileToOpen();
-    return path === null ? null : { op: "open", path };
+    return path === null ? null : { op: "open", path, ...expected };
   }
-  if (action === "save" && current.path !== null) return { op: "save", path: null };
-  const path = await prompts.pickFileToSave(current.path);
-  return path === null ? null : { op: "save", path };
+  const path = action === "save" && current.path !== null ? current.path : await prompts.pickFileToSave(current.path);
+  return path === null ? null : { op: "save", path, ...expected };
 }

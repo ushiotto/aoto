@@ -1,0 +1,214 @@
+// 画面と CLI が同じアプリを同時に動かすとき: 表示の順序、依頼の前提、断られたあとの読み直し、途中で消えた対象。
+import { fireEvent, screen } from "@testing-library/react";
+import { beforeEach, expect, test, vi } from "vitest";
+import * as api from "../api";
+import type { Refusal } from "../types";
+import {
+  answering,
+  expectedRevisions,
+  external,
+  lastRequest,
+  live,
+  NEXT_DOC,
+  reads,
+  renderApp,
+  requests,
+  seen,
+  serve,
+  strictly,
+} from "./appHarness";
+import { releasePointerCapture } from "./pointerCapture";
+import { clip, note, project, track, view } from "./fixtures";
+
+vi.mock(import("../api"));
+
+beforeEach(() => {
+  serve();
+});
+
+const tempo = (bpm: number) => project({ tempo: bpm });
+const faster = () => screen.getByRole("button", { name: "テンポを上げる" });
+const status = () => screen.getByRole("contentinfo").textContent;
+
+/**
+ * 次の依頼 1 つの答えを、テストが決めた時まで止める。アプリ役は依頼をすぐ実行するが、その応答が画面に届くのが遅れる。
+ * 戻り値を呼ぶと、止めていた応答が届く。
+ */
+function holdNextAnswer() {
+  const original = vi.mocked(api.execute).getMockImplementation();
+  let deliver: (() => void) | undefined;
+  vi.mocked(api.execute).mockImplementationOnce(async (request) => {
+    const outcome = await original?.(request);
+    if (!outcome) throw new Error("アプリ役がありません (serve() を先に呼ぶ)");
+    await new Promise<void>((resolve) => {
+      deliver = resolve;
+    });
+    return outcome;
+  });
+  return () => deliver?.();
+}
+
+// レビュー (#77、#84): 届いた順に表示を置き換えていたので、応答と external_change が逆の順で届くと、古い表示が残っていた。
+test("an answer that arrives after a newer change from the CLI does not put the older state back", async () => {
+  const user = await renderApp();
+  answering({ project: tempo(121), revision: 1 });
+  const deliver = holdNextAnswer();
+  await user.click(faster());
+  await vi.waitFor(() => {
+    expect(requests()).toHaveLength(1);
+  });
+  // そのあとで CLI がテンポを 140 にし、その通知が、先の応答より早く届く。
+  external({ project: tempo(140), revision: 2 }, { op: "dispatch", command: { type: "tempo_set", bpm: 140 } });
+  expect(await screen.findByText("140.00")).toBeDefined();
+
+  deliver();
+  await vi.waitFor(() => {
+    expect(vi.mocked(api.execute).mock.settledResults).toHaveLength(2);
+  });
+  // 古い応答 (121) で上書きしない。下の帯も、いちばん新しい操作のまま。
+  expect(screen.getByText("140.00")).toBeDefined();
+  expect(screen.queryByText("121.00")).toBeNull();
+  expect(status()).toContain("$ aoto --live tempo-set 140");
+  expect(status()).toContain("ok · CLI から");
+});
+
+test("a late answer about the previous document is not drawn over the new one", async () => {
+  const user = await renderApp();
+  // 前の文書での編集 (revision 50 まで進んでいた)。応答が届く前に、CLI が新規にする (revision は 0 に戻る)。
+  answering({ project: tempo(121), revision: 50 });
+  const deliver = holdNextAnswer();
+  await user.click(faster());
+  await vi.waitFor(() => {
+    expect(requests()).toHaveLength(1);
+  });
+  external({ document: NEXT_DOC, project: project({ tempo: 90, tracks: [] }), revision: 0 }, { op: "new" });
+  expect(await screen.findByText("90.00")).toBeDefined();
+
+  deliver();
+  await vi.waitFor(() => {
+    expect(vi.mocked(api.execute).mock.settledResults).toHaveLength(2);
+  });
+  expect(screen.getByText("90.00")).toBeDefined();
+  expect(screen.queryByText("121.00")).toBeNull();
+  expect(screen.queryByRole("button", { name: /Bass/u })).toBeNull();
+  // 次の操作は、いまの文書と、その revision を前提にする。
+  await user.click(faster());
+  expect(lastRequest()).toMatchObject({ command: { type: "tempo_set", bpm: 91 }, ...seen(0, NEXT_DOC) });
+});
+
+test("a stale answer reloads exactly once, tells the user, and nothing is sent again", async () => {
+  const user = await renderApp();
+  answering(strictly());
+  // CLI がテンポを 140 にした (revision 1)。通知は、まだ画面に届いていない。
+  external({ project: tempo(140), revision: 1 }, { op: "show" }, false);
+  await user.click(faster());
+
+  expect(
+    await screen.findByText("画面の外で変更されていたので、実行せずに読み直しました: revision is 1"),
+  ).toBeDefined();
+  expect(await screen.findByText("140.00")).toBeDefined();
+  // 送ったのは最初の 1 つだけ (見ていた revision 0 を前提に)。読み直しは 1 回 (起動時と合わせて 2 回)。
+  expect(requests()).toEqual([
+    { op: "dispatch", command: { type: "tempo_set", bpm: 121 }, ...seen(0), gesture: "tempo:0" },
+  ]);
+  expect(reads()).toBe(2);
+  expect(status()).toContain(`${live(0)} --gesture tempo:0 tempo-set 121`);
+
+  // 読み直したあとの操作は、読み直した状態を前提にして通る (続いていたジェスチャーも切れている)。
+  await user.click(faster());
+  expect(lastRequest()).toEqual({
+    op: "dispatch",
+    command: { type: "tempo_set", bpm: 141 },
+    ...seen(1),
+    gesture: "tempo:1",
+  });
+  expect(reads()).toBe(2);
+});
+
+test("clicks made before the first answer wait their turn and expect what the answer before them produced", async () => {
+  await renderApp();
+  answering(strictly());
+  const deliver = holdNextAnswer();
+  // 応答を待たずに 3 回押す (画面は、まだ revision 0 を描いている)。
+  fireEvent.click(faster());
+  fireEvent.click(faster());
+  fireEvent.click(faster());
+  await vi.waitFor(() => {
+    expect(vi.mocked(api.execute).mock.calls).toHaveLength(2);
+  });
+  expect(requests()).toHaveLength(1);
+
+  deliver();
+  await vi.waitFor(() => {
+    expect(requests()).toHaveLength(3);
+  });
+  // 自分の依頼どうしで「古い」と断られない: 前の応答の revision を、次の前提にする。
+  expect(expectedRevisions()).toEqual([0, 1, 2]);
+  await screen.findByText(`${live(2)} --gesture tempo:0 tempo-set 121`);
+  expect(reads()).toBe(1);
+});
+
+// レビュー (#82): CLI が別の文書に替えても、画面のジェスチャーは前の文書のまま続いていた。
+test("a gesture does not go on into a document that the CLI opened", async () => {
+  const user = await renderApp();
+  answering({ revision: 1 });
+  await user.click(faster());
+  expect(lastRequest()).toMatchObject({ gesture: "tempo:0" });
+  await screen.findByText(`${live()} --gesture tempo:0 tempo-set 121`);
+
+  // 開いた先の文書は revision 3 で、履歴の末尾に、同じ合言葉 (tempo:0) のジェスチャーが残っているかもしれない。
+  external({ document: NEXT_DOC, revision: 3 }, { op: "open", path: "/tmp/other.aoto" });
+  await screen.findByText("$ aoto --live open /tmp/other.aoto");
+  await user.click(faster());
+  expect(lastRequest()).toMatchObject({ gesture: "tempo:3", ...seen(3, NEXT_DOC) });
+});
+
+test("a note that the CLI deletes in the middle of a drag is not edited: no request leaves the screen", async () => {
+  const dragged = note({ id: 100, pitch: 50 });
+  const other = note({ id: 101, pitch: 55, start: 2 });
+  const riff = (notes: (typeof dragged)[]) => project({ tracks: [track({ clips: [clip({ notes }), null] })] });
+  serve(view({ project: riff([dragged, other]) }));
+  const user = await renderApp();
+  await user.click(screen.getByRole("button", { name: "Bass シーン1 Clip 1" }));
+  expect(requests()).toHaveLength(1);
+  vi.spyOn(Element.prototype, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, 320, 192));
+
+  const grabbed = await screen.findByRole("button", { name: /^D2 1 拍目のノート/u });
+  fireEvent.pointerDown(grabbed, { button: 0, pointerId: 3, clientX: 25, clientY: 100 });
+  fireEvent.pointerMove(grabbed, { pointerId: 3, clientX: 65, clientY: 100 });
+  expect(await screen.findByRole("button", { name: /^D2 1.5 拍目のノート/u })).toBeDefined();
+
+  // CLI が、つかんでいるノートを消す。並びの同じ位置には、別のノートが残る。
+  external({ project: riff([other]), revision: 1 }, { op: "show" });
+  await vi.waitFor(() => {
+    expect(screen.queryByRole("button", { name: /^D2 /u })).toBeNull();
+  });
+  const left = screen.getByRole("button", { name: /^G2 2 拍目のノート/u });
+  expect(left.className).toBe("note");
+  expect(releasePointerCapture).toHaveBeenCalledExactlyOnceWith(3);
+
+  fireEvent.pointerUp(left, { pointerId: 3, clientX: 65, clientY: 100 });
+  fireEvent.pointerUp(document.body, { pointerId: 3, clientX: 65, clientY: 100 });
+  // ピアノロールを開いたときの 1 つだけ。ドラッグからは何も送られていない。
+  expect(requests()).toHaveLength(1);
+  expect(screen.getByRole("button", { name: /^G2 2 拍目のノート/u })).toBeDefined();
+});
+
+// 断りは種類 (kind) で見分ける。文面は読まない。
+test.each<[Refusal, string, number]>([
+  [{ kind: "rejected", message: "no such track" }, "no such track", 1],
+  [{ kind: "stale", message: "moved on" }, "実行せずに読み直しました: moved on", 2],
+  [{ kind: "outcome_unknown", message: "lost" }, "もう 1 度は実行せずに読み直しました: lost", 2],
+  [{ kind: "protocol_mismatch", message: "v6" }, "aoto を更新してください: v6", 1],
+])("a refusal of kind $0.kind is shown and reloads only when the state is in doubt", async (refusal, text, read) => {
+  const user = await renderApp();
+  answering(refusal);
+  await user.click(screen.getByRole("button", { name: "Undo" }));
+  await vi.waitFor(() => {
+    expect(status()).toContain(text);
+  });
+  expect(requests()).toHaveLength(1);
+  await vi.waitFor(() => {
+    expect(reads()).toBe(read);
+  });
+});

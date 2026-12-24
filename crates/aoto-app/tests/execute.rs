@@ -17,7 +17,9 @@ use std::sync::mpsc::{channel, Receiver};
 use aoto_app::{execute_on_file, file_document, App, Document, Error, ProjectFile};
 use aoto_core::{Command, CommandClass, CommandError, Project, Runtime, Session};
 use aoto_ipc::strategies::{aim, any_request, ANOTHER_DOCUMENT};
-use aoto_ipc::{DocumentId, Expected, Failure, Request, RequestClass, Response};
+use aoto_ipc::{
+    DocumentId, Expected, Failure, FailureKind, Refusal, Request, RequestClass, Response,
+};
 use proptest::prelude::*;
 
 /// ディスクにあるファイルと、その中身。
@@ -1012,6 +1014,10 @@ proptest! {
             if let Err(error) = &result {
                 let stale = matches!(aoto_app::response(&result), Response::Error(Failure::Stale { .. }));
                 prop_assert_eq!(error.is_stale(), stale);
+                // 画面への断りは、CLI への応答と同じ種類・同じ文。
+                let refusal = aoto_app::refusal(error);
+                let kind = if stale { FailureKind::Stale } else { FailureKind::Rejected };
+                prop_assert_eq!(refusal, Refusal { kind, message: error.to_string() });
             }
             let Ok(view) = result else {
                 // 表示は、通し番号まで同じ。

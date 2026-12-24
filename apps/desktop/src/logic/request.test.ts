@@ -1,0 +1,34 @@
+import { expect, test } from "vitest";
+import { view } from "../test/fixtures";
+import { believedOf, dispatchRequest, expecting, SHOW } from "./request";
+
+const SEEN = { document: "00000000000000a1.3", revision: 12 };
+
+test("what the screen believes is the document and revision of the view it shows", () => {
+  expect(believedOf(view({ document: "00000000000000a1.3", revision: 12, sequence: "40" }))).toEqual(SEEN);
+});
+
+test("every dispatch carries both expectations, and the gesture key only when there is one", () => {
+  expect(dispatchRequest({ type: "undo" }, SEEN)).toEqual({
+    op: "dispatch",
+    command: { type: "undo" },
+    expected_document: "00000000000000a1.3",
+    expected_revision: 12,
+  });
+  expect(dispatchRequest({ type: "tempo_set", bpm: 121 }, SEEN, "tempo:12")).toEqual({
+    op: "dispatch",
+    command: { type: "tempo_set", bpm: 121 },
+    expected_document: "00000000000000a1.3",
+    expected_revision: 12,
+    gesture: "tempo:12",
+  });
+  expect(Object.keys(dispatchRequest({ type: "undo" }, SEEN))).not.toContain("gesture");
+});
+
+test("expectations name the document and the revision together", () => {
+  expect(expecting(SEEN)).toEqual({ expected_document: "00000000000000a1.3", expected_revision: 12 });
+});
+
+test("reading expects nothing", () => {
+  expect(SHOW).toEqual({ op: "show" });
+});

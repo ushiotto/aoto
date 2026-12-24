@@ -55,6 +55,9 @@ const COMMANDS: Command[] = [
   { type: "redo" },
 ];
 
+/** 画面が見ていた文書と revision。画面からの依頼には、必ず両方が付く (src/logic/request.ts)。 */
+const SEEN = { expected_document: "9f3c2a1b00e4d571.2", expected_revision: 12 };
+
 const EXAMPLES: Request[] = [
   { op: "show" },
   { op: "new" },
@@ -62,12 +65,28 @@ const EXAMPLES: Request[] = [
   { op: "open", path: '/Users/me/my song\'s "final" mix.aoto' },
   { op: "save", path: null },
   { op: "save", path: "/tmp/-draft/ベース.aoto" },
+  // 画面からの新規・開く・保存: 確かめたときの文書と revision が付く。
+  { op: "new", ...SEEN },
+  { op: "open", path: "/Users/me/my song.aoto", ...SEEN },
+  { op: "save", path: "/Users/me/song.aoto", ...SEEN },
+  { op: "save", path: "/tmp/-draft/ベース.aoto", expected_document: "00000000000000a1.0", expected_revision: 0 },
+  { op: "new", expected_document: "9f3c2a1b00e4d571.18446744073709551615" },
   ...COMMANDS.map((command): Request => ({ op: "dispatch", command })),
+  // 画面からの操作: どれにも前提が付く。
+  ...COMMANDS.map((command): Request => ({ op: "dispatch", command, ...SEEN })),
   { op: "dispatch", command: { type: "track_set_gain", track: { id: 7 }, db: -6.5 }, expected_revision: 12 },
+  { op: "dispatch", command: { type: "undo" }, expected_document: "9f3c2a1b00e4d571.2" },
   // つまみを続けて動かしたときの合言葉 (src/logic/gesture.ts)。
   { op: "dispatch", command: { type: "tempo_set", bpm: 175 }, gesture: "tempo:12" },
   { op: "dispatch", command: { type: "track_set_gain", track: 2, db: -3 }, gesture: "track_set_gain:2:40" },
   { op: "dispatch", command: { type: "tempo_set", bpm: 90 }, expected_revision: 3, gesture: "my gesture's key" },
+  { op: "dispatch", command: { type: "tempo_set", bpm: 175 }, ...SEEN, gesture: "tempo:12" },
+  {
+    op: "dispatch",
+    command: { type: "track_set_gain", track: { id: 7 }, db: -3 },
+    ...SEEN,
+    gesture: "track_set_gain:id:7:12",
+  },
   // まとめて実行する (CLI だけ。画面の外から来たものを、画面の下に出す)。
   { op: "batch", commands: [] },
   {
@@ -80,6 +99,7 @@ const EXAMPLES: Request[] = [
     ],
   },
   { op: "batch", commands: [{ type: "tempo_set", bpm: 120 }], expected_revision: 12, gesture: "sweep" },
+  { op: "batch", commands: [{ type: "tempo_set", bpm: 120 }], ...SEEN, gesture: "sweep" },
 ];
 
 const lines = EXAMPLES.map((request) => ({ request, line: requestToCli(request) }));
@@ -104,7 +124,27 @@ test("the lines the GUI shows are the ones the real CLI is tested against", asyn
 });
 
 test("every line runs against the running app", () => {
-  for (const { line } of lines) expect(line).toMatch(/^aoto --live [a-z-]+( |$)/u);
+  for (const { line } of lines) expect(line).toMatch(/^aoto --live (--[a-z-]+ \S+ )*[a-z-]+( |$)/u);
+});
+
+test("expectations come before the subcommand, in the order the CLI lists them", () => {
+  expect(requestToCli({ op: "dispatch", command: { type: "undo" }, ...SEEN })).toBe(
+    "aoto --live --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12 undo",
+  );
+  expect(requestToCli({ op: "new", ...SEEN })).toBe(
+    "aoto --live --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12 new",
+  );
+  expect(requestToCli({ op: "open", path: "/a b.aoto", ...SEEN })).toBe(
+    "aoto --live --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12 open '/a b.aoto'",
+  );
+  expect(requestToCli({ op: "save", path: "/a.aoto", ...SEEN })).toBe(
+    "aoto --live --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12 save /a.aoto",
+  );
+  expect(requestToCli({ op: "dispatch", command: { type: "tempo_set", bpm: 121 }, ...SEEN, gesture: "tempo:12" })).toBe(
+    "aoto --live --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12 --gesture tempo:12 tempo-set 121",
+  );
+  // 読むだけの依頼には、前提を付けられない (CLI が断る)。
+  expect(requestToCli({ op: "show" })).toBe("aoto --live show");
 });
 
 test("arguments follow the order of the CLI, not of the object", () => {
@@ -135,10 +175,8 @@ test("file actions become live CLI lines", () => {
 });
 
 test("a gesture and a batch become live CLI lines", () => {
-  expect(toCli({ type: "tempo_set", bpm: 175 }, undefined, "tempo:12")).toBe(
-    "aoto --live --gesture tempo:12 tempo-set 175",
-  );
-  expect(toCli({ type: "track_set_gain", track: 1, db: -3 }, 7, "track_set_gain:1:7")).toBe(
+  expect(toCli({ type: "tempo_set", bpm: 175 }, {}, "tempo:12")).toBe("aoto --live --gesture tempo:12 tempo-set 175");
+  expect(toCli({ type: "track_set_gain", track: 1, db: -3 }, { expected_revision: 7 }, "track_set_gain:1:7")).toBe(
     "aoto --live --expected-revision 7 --gesture track_set_gain:1:7 track-set-gain -- 1 -3",
   );
   expect(requestToCli({ op: "batch", commands: [{ type: "tempo_set", bpm: 120 }, { type: "undo" }] })).toBe(

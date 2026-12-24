@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 use aoto_core::{Command, Session};
 use aoto_ipc::{
     default_socket_name, default_socket_path, Answer, DocumentId, Envelope, Expected, Failure,
-    Greeting, Hello, Request, Response, PROTOCOL_VERSION,
+    Greeting, Hello, Refusal, Request, Response, View, PROTOCOL_VERSION,
 };
 
 const FINGERPRINT: &str = "tests/protocol.fingerprint";
@@ -73,6 +73,10 @@ fn samples() -> Vec<String> {
     for failure in &failures {
         let json = serde_json::to_value(failure).expect("json");
         assert_eq!(json["kind"], failure.kind(), "{failure:?}");
+        // 画面への断り (`Refusal`) の `kind` も、同じ名前 (画面と CLI が、同じ断りを同じ名前で見分ける)。
+        let refusal = serde_json::to_value(Refusal::from(failure)).expect("json");
+        assert_eq!(refusal["kind"], json["kind"], "{failure:?}");
+        assert_eq!(refusal["message"], failure.to_string(), "{failure:?}");
     }
     let answer = |path: Option<&str>| {
         Response::Ok(Answer {
@@ -306,4 +310,38 @@ fn the_default_socket_name_changes_with_the_protocol_version() {
     );
     let distinct: std::collections::BTreeSet<&String> = names.iter().collect();
     assert_eq!(distinct.len(), names.len(), "{names:?}");
+}
+
+/// 画面に渡す通し番号は、JSON では 10 進の文字列。JavaScript の数は 2⁵³ を超えると 1 つずつ数えられないので、
+/// 数として渡すと、大きい番号どうしが同じに見える。文字列なら `u64` の端まで 1 つも落とさない。
+#[test]
+fn the_sequence_number_reaches_the_window_as_exact_decimal_text() {
+    let view = |sequence: u64| View {
+        document: DocumentId::named(b""),
+        sequence,
+        project: Session::default().project().clone(),
+        revision: 0.into(),
+        runtime: Session::default().runtime().clone(),
+        path: None,
+        dirty: false,
+    };
+    for sequence in [0, 1, 9_007_199_254_740_992, 9_007_199_254_740_993, u64::MAX] {
+        let json = serde_json::to_value(view(sequence)).expect("json");
+        assert_eq!(json["sequence"], sequence.to_string());
+        let back: View = serde_json::from_value(json).expect("view");
+        assert_eq!(back.sequence, sequence);
+    }
+    // 同じ番号は、同じ文字列だけ (画面は文字列を比べる)。数や、別の書き方は読まない。
+    for other in [
+        serde_json::json!(7),
+        serde_json::json!("07"),
+        serde_json::json!("+7"),
+        serde_json::json!("-1"),
+        serde_json::json!("18446744073709551616"),
+        serde_json::json!(""),
+    ] {
+        let mut json = serde_json::to_value(view(7)).expect("json");
+        json["sequence"] = other.clone();
+        assert!(serde_json::from_value::<View>(json).is_err(), "{other}");
+    }
 }

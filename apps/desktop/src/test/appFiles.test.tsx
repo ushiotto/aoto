@@ -2,8 +2,21 @@
 import { screen, within } from "@testing-library/react";
 import { beforeEach, expect, test, vi } from "vitest";
 import * as api from "../api";
-import { renderApp, serve } from "./appHarness";
-import { view } from "./fixtures";
+import {
+  answering,
+  external,
+  gestureKey,
+  lastRequest,
+  live,
+  NEXT_DOC,
+  reads,
+  renderApp,
+  requests,
+  seen,
+  serve,
+  strictly,
+} from "./appHarness";
+import { project, view } from "./fixtures";
 
 vi.mock(import("../api"));
 
@@ -16,25 +29,26 @@ test("Save on an unsaved project asks where to save, then saves there", async ()
   const user = await renderApp();
   await user.click(screen.getByRole("button", { name: "Save" }));
 
-  expect(await screen.findByText("$ aoto --live save /Users/me/song.aoto")).toBeDefined();
+  expect(await screen.findByText(`${live()} save /Users/me/song.aoto`)).toBeDefined();
   expect(api.pickFileToSave).toHaveBeenCalledExactlyOnceWith(null);
-  expect(api.file).toHaveBeenCalledExactlyOnceWith({ op: "save", path: "/Users/me/song.aoto" });
+  expect(requests()).toEqual([{ op: "save", path: "/Users/me/song.aoto", ...seen() }]);
 });
 
-test("⌘S saves to the current file and ⌘O opens after confirming unsaved changes", async () => {
-  serve(view({ path: "/Users/me/song.aoto", dirty: true }));
+test("⌘S saves to the file on screen and ⌘O opens after confirming unsaved changes", async () => {
+  serve(view({ path: "/Users/me/song.aoto", dirty: true, revision: 4 }));
   vi.mocked(api.confirmDiscard).mockResolvedValue(true);
   vi.mocked(api.pickFileToOpen).mockResolvedValue("/Users/me/other.aoto");
   const user = await renderApp();
 
   await user.keyboard("{Meta>}s{/Meta}");
-  expect(await screen.findByText("$ aoto --live save")).toBeDefined();
-  expect(api.file).toHaveBeenLastCalledWith({ op: "save", path: null });
+  // 保存先は、見ていたファイルの場所を書いて送る。
+  expect(await screen.findByText(`${live(4)} save /Users/me/song.aoto`)).toBeDefined();
+  expect(lastRequest()).toEqual({ op: "save", path: "/Users/me/song.aoto", ...seen(4) });
 
   await user.keyboard("{Meta>}o{/Meta}");
-  expect(await screen.findByText("$ aoto --live open /Users/me/other.aoto")).toBeDefined();
+  expect(await screen.findByText(`${live(4)} open /Users/me/other.aoto`)).toBeDefined();
   expect(api.confirmDiscard).toHaveBeenCalledOnce();
-  expect(api.file).toHaveBeenLastCalledWith({ op: "open", path: "/Users/me/other.aoto" });
+  expect(lastRequest()).toEqual({ op: "open", path: "/Users/me/other.aoto", ...seen(4) });
 });
 
 test("New keeps the project when the user declines to discard changes", async () => {
@@ -46,49 +60,74 @@ test("New keeps the project when the user declines to discard changes", async ()
   await vi.waitFor(() => {
     expect(api.confirmDiscard).toHaveBeenCalledOnce();
   });
-  expect(api.file).not.toHaveBeenCalled();
+  expect(requests()).toEqual([]);
   expect(within(screen.getByRole("contentinfo")).getByText("$ aoto --live show")).toBeDefined();
+});
+
+// レビュー (#79): 「捨ててよいか」を確かめたあと、ファイルを選んでいるあいだに CLI が編集すると、その編集を確認なしに捨てていた。
+test("an edit from the CLI while the open dialog is up is not discarded: the app refuses, the screen reloads", async () => {
+  serve(view({ dirty: true, revision: 4 }));
+  vi.mocked(api.confirmDiscard).mockResolvedValue(true);
+  // ファイルを選んでいるあいだに、CLI がテンポを変える (通知は、まだ画面に届いていない)。
+  vi.mocked(api.pickFileToOpen).mockImplementation(() => {
+    external({ project: project({ tempo: 140 }), revision: 5 }, { op: "show" }, false);
+    return Promise.resolve("/Users/me/other.aoto");
+  });
+  // アプリは、前提 (revision 4) がいま (5) と違うので、何も変えずに断る。
+  answering(strictly({ document: NEXT_DOC }));
+  const user = await renderApp();
+  await user.click(screen.getByRole("button", { name: "Open" }));
+
+  // 確かめたときの文書と revision を添えて送り、断られたら読み直すだけ。開き直しは送らない。
+  expect(
+    await screen.findByText("画面の外で変更されていたので、実行せずに読み直しました: revision is 5"),
+  ).toBeDefined();
+  expect(await screen.findByText("140.00")).toBeDefined();
+  expect(requests()).toEqual([{ op: "open", path: "/Users/me/other.aoto", ...seen(4) }]);
+  expect(screen.getByText(`${live(4)} open /Users/me/other.aoto`)).toBeDefined();
 });
 
 // レビュー (#82): テンポ ＋ → 保存 → すぐにテンポ ＋ が同じ合言葉で送られ、保存した状態が、まとめた段の途中に埋もれていた。
 test.each([
-  ["Save", { op: "save", path: null }],
+  ["Save", { op: "save", path: "/Users/me/song.aoto" }],
   ["Open", { op: "open", path: "/Users/me/other.aoto" }],
   ["New", { op: "new" }],
 ] as const)("%s ends the gesture: the same control right after it starts a new one", async (button, request) => {
   serve(view({ path: "/Users/me/song.aoto" }));
   vi.mocked(api.pickFileToOpen).mockResolvedValue("/Users/me/other.aoto");
-  // テンポを 1 つ上げると revision が 1 になる。保存・開く・新規では、(このアプリの写しでは) revision は 1 のまま。
-  const edited = view({ path: "/Users/me/song.aoto", revision: 1 });
-  vi.mocked(api.dispatch).mockResolvedValue(edited);
-  vi.mocked(api.file).mockResolvedValue(edited);
+  vi.mocked(api.confirmDiscard).mockResolvedValue(true);
+  // テンポを 1 つ上げると revision が 1 になる。保存・開く・新規では、(このアプリ役では) revision は 1 のまま。
+  answering({ revision: 1 });
   const user = await renderApp();
   const faster = screen.getByRole("button", { name: "テンポを上げる" });
 
   await user.click(faster);
-  expect(vi.mocked(api.dispatch).mock.lastCall?.[1]).toBe("tempo:0");
-  await screen.findByText("$ aoto --live --gesture tempo:0 tempo-set 121");
+  expect(gestureKey()).toBe("tempo:0");
+  await screen.findByText(`${live()} --gesture tempo:0 tempo-set 121`);
   await user.click(faster);
-  expect(vi.mocked(api.dispatch).mock.lastCall?.[1]).toBe("tempo:0");
+  expect(gestureKey()).toBe("tempo:0");
 
   await user.click(screen.getByRole("button", { name: button }));
   await vi.waitFor(() => {
-    expect(api.file).toHaveBeenLastCalledWith(request);
+    expect(lastRequest()).toEqual({ ...request, ...seen(1) });
   });
-  await screen.findByText(/^\$ aoto --live (save|open|new)/u);
+  await screen.findByText(/^\$ aoto --live .* (save|open|new)( |$)/u);
 
   await user.click(faster);
-  expect(vi.mocked(api.dispatch).mock.lastCall?.[1]).toBe("tempo:1");
+  expect(gestureKey()).toBe("tempo:1");
 });
 
-test("a file request that fails keeps the gesture going", async () => {
+test("a file request that fails keeps the gesture going and does not reload", async () => {
   serve(view({ path: "/Users/me/song.aoto" }));
-  vi.mocked(api.file).mockRejectedValue("the disk is full");
   const user = await renderApp();
   const faster = screen.getByRole("button", { name: "テンポを上げる" });
   await user.click(faster);
+  answering({ kind: "rejected", message: "the disk is full" });
   await user.click(screen.getByRole("button", { name: "Save" }));
   await screen.findByText("the disk is full");
+  // 保存の前に確かめるための 1 回だけ読む (起動時と合わせて 2 回)。断られたあとには読み直さない。
+  expect(reads()).toBe(2);
+  answering({});
   await user.click(faster);
-  expect(vi.mocked(api.dispatch).mock.lastCall?.[1]).toBe("tempo:0");
+  expect(gestureKey()).toBe("tempo:0");
 });

@@ -1,22 +1,105 @@
-// 画面全体のテストの土台。Tauri との境界 (src/api.ts) を差し替えたうえでアプリを描く。
+// 画面全体のテストの土台。Tauri との境界 (src/api.ts) を、小さなアプリ役に差し替えたうえでアプリを描く。
 // 使う側のテストファイルで `vi.mock(import("../api"))` を書くこと (mock はファイルごと)。
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { vi } from "vitest";
 import * as api from "../api";
 import { App } from "../App";
+import type { Refusal, Request, View } from "../types";
 import { view } from "./fixtures";
 
-/** アプリが返す今の状態。dispatch は中身を変えずにこれを返す。 */
-export function serve(current = view()) {
-  vi.mocked(api.getView).mockResolvedValue(current);
-  vi.mocked(api.dispatch).mockResolvedValue(current);
-  vi.mocked(api.file).mockResolvedValue(current);
+/** テストの文書 (fixtures の `view()` の `document`) と、その次の文書 (新規・開くのあと)。 */
+export const DOC = "00000000000000a1.0";
+export const NEXT_DOC = "00000000000000a1.1";
+/** 下の帯に出る行の先頭: 画面からの依頼には、見ていた文書と revision が付く。 */
+export const live = (revision = 0, document = DOC) =>
+  `$ aoto --live --expected-document ${document} --expected-revision ${revision}`;
+/** 依頼に付く前提。 */
+export const seen = (revision = 0, document = DOC) => ({ expected_document: document, expected_revision: revision });
+
+/** 依頼への答え: 変わるところだけを書いた表示か、断り。 */
+type Answer = Partial<View> | Refusal;
+type Answering = (request: Request, current: View) => Answer;
+
+/** アプリ役の状態。 */
+const app: { current: View; answering: Answering } = { current: view(), answering: () => ({}) };
+
+const isRefusal = (answer: Answer): answer is Refusal => "kind" in answer;
+
+/** 通し番号を 1 進めて、いまの状態を置き換える (何かを変えうる依頼が通った)。 */
+function advance(change: Partial<View>): View {
+  app.current = { ...app.current, ...change, sequence: String(BigInt(app.current.sequence) + 1n) };
+  return app.current;
+}
+
+/**
+ * アプリ役を `initial` の状態から始める。読むだけの依頼にはいまの状態を返す。ほかの依頼は、{@link answering} で決めた
+ * とおりに答える (決めていなければ、中身を変えずに通す)。通るたびに、本物と同じく通し番号が 1 進む。
+ */
+export function serve(initial = view()) {
+  app.current = initial;
+  app.answering = () => ({});
+  vi.mocked(api.execute).mockImplementation((request) => {
+    if (request.op === "show") return Promise.resolve({ ok: true, view: app.current });
+    const answer = app.answering(request, app.current);
+    return Promise.resolve(isRefusal(answer) ? { ok: false, refusal: answer } : { ok: true, view: advance(answer) });
+  });
   vi.mocked(api.onExternalChange).mockReturnValue(vi.fn<() => void>());
 }
 
+/** これからの依頼への答えを決める。 */
+export function answering(answer: Answer | Answering) {
+  app.answering = typeof answer === "function" ? answer : () => answer;
+}
+
+/**
+ * 本物と同じく、前提 (文書と revision) がいまと違う依頼を `stale` で断る答え方。通った依頼は revision を 1 進め、
+ * `change` (変わるところ) があれば、それも当てる。{@link answering} に渡す。
+ */
+export const strictly =
+  (change: Partial<View> = {}): Answering =>
+  (request, current) =>
+    "expected_revision" in request &&
+    request.expected_revision === current.revision &&
+    request.expected_document === current.document
+      ? { ...change, revision: current.revision + 1 }
+      : { kind: "stale", message: `revision is ${current.revision}` };
+
+/** CLI が外から変えた: アプリ役の状態を進める。`notify` が false なら、画面にはまだ知らせない。 */
+export function external(change: Partial<View>, request: Request, notify = true): View {
+  const changed = advance(change);
+  if (notify) vi.mocked(api.onExternalChange).mock.lastCall?.[0]({ view: changed, request });
+  return changed;
+}
+
+/** 画面が送った依頼 (読むだけのものを除く)。古い順。 */
+export const requests = () =>
+  vi
+    .mocked(api.execute)
+    .mock.calls.map(([request]) => request)
+    .filter((request) => request.op !== "show");
+
+/** 画面が送った依頼が、前提にした revision。古い順。 */
+export const expectedRevisions = () =>
+  requests().map((request) => ("expected_revision" in request ? request.expected_revision : undefined));
+
+/** 最後に送られた依頼の、つまみの合言葉。 */
+export function gestureKey() {
+  const request = lastRequest();
+  return request?.op === "dispatch" ? request.gesture : undefined;
+}
+
+/** 画面が読み直した回数 (起動時の 1 回を含む)。 */
+export const reads = () => vi.mocked(api.execute).mock.calls.filter(([request]) => request.op === "show").length;
+
+/** 最後に送られた依頼。 */
+export const lastRequest = () => requests().at(-1);
+
 /** 最後に送られた Command。 */
-export const sent = () => vi.mocked(api.dispatch).mock.lastCall?.[0];
+export function sent() {
+  const request = lastRequest();
+  return request?.op === "dispatch" ? request.command : undefined;
+}
 
 export async function renderApp() {
   render(<App />);

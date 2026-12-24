@@ -459,8 +459,8 @@ RIFF の長さは `finish` で確定し、4 GiB を超える書き込みは `Err
 結果を画面にも知らせる (`external_change` イベント)。コマンドのほかに、新規・開く・保存 (`aoto --live new / open / save`) もここを通る。
 
 ```text
-CLI → {"hello":{"protocol":5}}                                    版を名乗る (接続の最初の 1 行)
-アプリ → {"hello":{"protocol":5,"instance":"7c1e…"}}              同じ版なら、同じ形に、この待ち受けの名前を添えて答える
+CLI → {"hello":{"protocol":6}}                                    版を名乗る (接続の最初の 1 行)
+アプリ → {"hello":{"protocol":6,"instance":"7c1e…"}}              同じ版なら、同じ形に、この待ち受けの名前を添えて答える
 CLI → {"id":"5f0c…","request":{"op":"dispatch","command":{…}}}    依頼を包んだ封筒
 アプリ → {"ok":{…,"document":"9f3c2a1b00e4d571.2","sequence":41}}  または {"error":{"kind":"…",…}}
 ```

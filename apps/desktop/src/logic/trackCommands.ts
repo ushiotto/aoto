@@ -1,6 +1,9 @@
 // トラック・シーン・テンポを画面から動かすときの Command と、値の表示。DOM に依存しない。
-import type { Command, Distortion, Filter, Instrument, Project, Track } from "../types";
+import type { Command, Distortion, Filter, Instrument, Project, Scene, Track } from "../types";
 import { formatHz, stepBits, stepCutoff, stepRate, stepResonance } from "./sound";
+
+/** トラックを ID で指す (`id:7`)。並びが変わっても、同じトラックを指し続ける。 */
+const byId = (track: Track) => ({ id: track.id });
 
 /** − / ＋ ボタンの向き。 */
 export type Direction = -1 | 1;
@@ -29,59 +32,63 @@ export const addScene = (project: Project): Command => ({
   name: `Scene ${project.scenes.length + 1}`,
 });
 
-export const launchScene = (scene: number): Command => ({ type: "scene_launch", scene });
+export const launchScene = (scene: Scene): Command => ({ type: "scene_launch", scene: { id: scene.id } });
 
 export const UNDO: Command = { type: "undo" };
 export const REDO: Command = { type: "redo" };
 
-export const setInstrument = (track: number, instrument: Instrument): Command => ({
+export const setInstrument = (track: Track, instrument: Instrument): Command => ({
   type: "track_set_instrument",
-  track,
+  track: byId(track),
   instrument,
 });
 
-export const setDistortion = (track: number, distortion: Distortion): Command => ({
+export const setDistortion = (track: Track, distortion: Distortion): Command => ({
   type: "track_set_distortion",
-  track,
+  track: byId(track),
   distortion,
 });
 
-export const setFilter = (track: number, filter: Filter): Command => ({ type: "track_set_filter", track, filter });
+export const setFilter = (track: Track, filter: Filter): Command => ({
+  type: "track_set_filter",
+  track: byId(track),
+  filter,
+});
 
-export const stepGain = (track: number, state: Track, direction: Direction): Command => ({
+export const stepGain = (track: Track, direction: Direction): Command => ({
   type: "track_set_gain",
-  track,
-  db: state.gain_db + direction * GAIN_STEP_DB,
+  track: byId(track),
+  db: track.gain_db + direction * GAIN_STEP_DB,
 });
 
-export const stepDrive = (track: number, state: Track, direction: Direction): Command => ({
+export const stepDrive = (track: Track, direction: Direction): Command => ({
   type: "track_set_drive",
-  track,
-  db: state.drive_db + direction * DRIVE_STEP_DB,
+  track: byId(track),
+  db: track.drive_db + direction * DRIVE_STEP_DB,
 });
 
-export const stepCrushBits = (track: number, state: Track, direction: Direction): Command => ({
+export const stepCrushBits = (track: Track, direction: Direction): Command => ({
   type: "track_set_crush_bits",
-  track,
-  bits: stepBits(state.crush_bits, direction),
+  track: byId(track),
+  bits: stepBits(track.crush_bits, direction),
 });
 
-export const stepCrushRate = (track: number, state: Track, direction: Direction): Command => ({
+export const stepCrushRate = (track: Track, direction: Direction): Command => ({
   type: "track_set_crush_rate",
-  track,
-  hz: stepRate(state.crush_rate_hz, direction),
+  track: byId(track),
+  hz: stepRate(track.crush_rate_hz, direction),
 });
 
-export const stepTrackCutoff = (track: number, state: Track, direction: Direction): Command => ({
+export const stepTrackCutoff = (track: Track, direction: Direction): Command => ({
   type: "track_set_cutoff",
-  track,
-  hz: stepCutoff(state.cutoff_hz, direction),
+  track: byId(track),
+  hz: stepCutoff(track.cutoff_hz, direction),
 });
 
-export const stepTrackResonance = (track: number, state: Track, direction: Direction): Command => ({
+export const stepTrackResonance = (track: Track, direction: Direction): Command => ({
   type: "track_set_resonance",
-  track,
-  amount: stepResonance(state.resonance, direction),
+  track: byId(track),
+  amount: stepResonance(track.resonance, direction),
 });
 
 /** テンポの表示 ("120.00")。 */

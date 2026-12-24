@@ -31,28 +31,22 @@ export function NoteGrid({ clip, shown, lowest, noteDrag, onAddNote }: Props) {
       </div>
       {/* oxlint-disable-next-line jsx-a11y/click-events-have-key-events, jsx-a11y/no-static-element-interactions -- マスの位置はポインターの座標で決まる。キーボードでのノート入力は CLI (aoto note-add) が受け持つ */}
       <div className="roll-grid" style={{ height: GRID_HEIGHT, ...gridLines(steps) }} onClick={addAtPointer}>
-        {shown.map((note, i) => {
+        {shown.map((note) => {
           if (!isVisible(note.pitch, lowest)) return null;
-          const original = clip.notes[i] ?? note;
           return (
             <button
-              key={i}
-              className={`note${drag?.index === i ? " dragging" : ""}`}
+              key={note.id}
+              className={`note${drag?.note === note.id ? " dragging" : ""}`}
               aria-label={`${noteName(note.pitch)} ${note.start} 拍目のノート。クリックで削除、ドラッグで移動`}
               title={`${noteName(note.pitch)} · ${note.start} 拍目 · 長さ ${note.length} · 強さ ${note.velocity}`}
               style={noteBox(note, clip.length_beats, lowest)}
               onClick={(e) => {
                 e.stopPropagation();
               }}
-              onPointerDown={begin("move", i, original)}
+              onPointerDown={begin("move", note.id)}
               {...handlers}
             >
-              <span
-                className="note-edge"
-                aria-hidden="true"
-                onPointerDown={begin("resize", i, original)}
-                {...handlers}
-              />
+              <span className="note-edge" aria-hidden="true" onPointerDown={begin("resize", note.id)} {...handlers} />
             </button>
           );
         })}

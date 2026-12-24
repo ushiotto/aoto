@@ -2,24 +2,28 @@
 //!
 //! 台本 (apps/desktop/visual/scripts/*.ts) は「最初のプロジェクト (と revision、再生の状態)」と「この `Command` を送るとこうなる」の並び。
 //! ブラウザの中の偽の API (apps/desktop/visual/fakeApi.ts) は、送られた `Command` に台本の結果を返すだけで、
-//! モデルを TypeScript で作り直さない。結果はここで `Session::dispatch` が出したものなので、
+//! モデルを TypeScript で作り直さない。台本の手は、画面が送るのと同じ形で書く: 対象は、番号ではなく ID で指す
+//! (番号は、CLI や Undo で並びが変わると別のものを指す)。結果はここで `Session::dispatch` が出したものなので、
 //! モデルを変えると台本が合わなくなり、このテストが落ちる。直すには `scripts/update-visual.sh`。
 
 #![cfg(test)]
 
 use std::path::PathBuf;
 
-use aoto_core::{Command, Distortion, Filter, Instrument, Session};
+use aoto_core::{Command, Distortion, Filter, Instrument, Project, Session};
 use serde_json::{json, Value};
 
 const UPDATE_ENV: &str = "AOTO_UPDATE_GUI_SCRIPTS";
+
+/// 画面の操作 1 つ。そのときのプロジェクトを見て、画面が送る `Command` (対象は ID で指す) を作る。
+type Step = Box<dyn Fn(&Project) -> Command>;
 
 /// 1 つの台本。`setup` を済ませた状態から始まり、`steps` を順に送る。
 struct Script {
     name: &'static str,
     start: Session,
     setup: Vec<Command>,
-    steps: Vec<Command>,
+    steps: Vec<Step>,
 }
 
 fn script(name: &'static str, start: Session) -> Script {
@@ -37,10 +41,37 @@ impl Script {
         self
     }
 
-    fn steps(mut self, commands: Vec<Command>) -> Self {
-        self.steps = commands;
+    fn steps(mut self, steps: Vec<Step>) -> Self {
+        self.steps = steps;
         self
     }
+}
+
+/// クリップのスロットを押す: `track` 番めのトラックの、`scene` 番めのシーンにあるクリップを鳴らす
+/// (番号は、台本を読みやすくするためのもの。送るのは、そのトラックとクリップの ID)。
+fn click_clip(track: usize, scene: usize) -> Step {
+    Box::new(move |project| {
+        let track = &project.tracks[track - 1];
+        let clip = track.clips[scene - 1].as_ref().expect("a clip in the slot");
+        Command::ClipLaunch {
+            track: track.id.into(),
+            scene: clip.id.into(),
+        }
+    })
+}
+
+/// シーンのボタンを押す: `scene` 番めのシーンを鳴らす (送るのは、そのシーンの ID)。
+fn click_scene(scene: usize) -> Step {
+    Box::new(move |project| Command::SceneLaunch {
+        scene: project.scenes[scene - 1].id.into(),
+    })
+}
+
+/// テンポの ＋ を押す: いまのテンポより 1 速くする。
+fn tempo_up() -> Step {
+    Box::new(|project| Command::TempoSet {
+        bpm: project.tempo + 1.0,
+    })
 }
 
 fn track_add(name: &str) -> Command {
@@ -175,24 +206,17 @@ fn map_names() -> Vec<Command> {
 fn scripts() -> Vec<Script> {
     vec![
         script("demo", Session::demo()),
-        script("demo_clip_launch", Session::demo()).steps(vec![Command::ClipLaunch {
-            track: 2.into(),
-            scene: 2.into(),
-        }]),
-        script("demo_scene_launch", Session::demo())
-            .steps(vec![Command::SceneLaunch { scene: 3.into() }]),
-        script("demo_tempo_up", Session::demo()).steps(vec![Command::TempoSet { bpm: 175.0 }]),
+        script("demo_clip_launch", Session::demo()).steps(vec![click_clip(2, 2)]),
+        script("demo_scene_launch", Session::demo()).steps(vec![click_scene(3)]),
+        script("demo_tempo_up", Session::demo()).steps(vec![tempo_up()]),
         script("tempo_limit", Session::demo())
             .setup(vec![Command::TempoSet { bpm: 999.0 }])
-            .steps(vec![Command::TempoSet { bpm: 1000.0 }]),
+            .steps(vec![tempo_up()]),
         script("many_tracks", Session::demo()).setup(many_tracks()),
         script("many_scenes", Session::demo()).setup(many_scenes()),
         script("long_names", Session::default())
             .setup(long_names())
-            .steps(vec![Command::ClipLaunch {
-                track: 1.into(),
-                scene: 1.into(),
-            }]),
+            .steps(vec![click_clip(1, 1)]),
         script("grid_32x32", Session::default()).setup(grid_32x32()),
         script("empty", Session::default()),
         script("map_stopped", Session::default()).setup(map_names()),
@@ -224,7 +248,8 @@ fn to_text(script: &Script) -> String {
     let steps: Vec<String> = script
         .steps
         .iter()
-        .map(|command| {
+        .map(|step| {
+            let command = &step(session.project());
             let step: Value = match session.dispatch(command) {
                 Ok(()) => json!({
                     "command": command,

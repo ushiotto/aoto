@@ -1,19 +1,23 @@
 import { expect, test, vi } from "vitest";
-import { clip, track, view } from "../test/fixtures";
+import { view } from "../test/fixtures";
+import type { View } from "../types";
 import {
-  clipClick,
   fileRequestFor,
   fileShortcut,
   INITIAL_SESSION,
-  selectionAfter,
   sessionReducer,
   statusText,
   type FilePrompts,
   type SessionState,
 } from "./session";
 
-const AT = { track: 1, scene: 1 };
-const open: SessionState = { view: view(), last: { line: "aoto --live show" }, selected: AT };
+const AT = { track: 10, scene: 1 };
+const DOC = "00000000000000a1.0";
+const NEXT_DOC = "00000000000000a1.1";
+const shown = view({ sequence: "5" });
+const open: SessionState = { view: shown, last: { line: "aoto --live show" }, selected: AT };
+/** `open` の表示より `steps` だけ新しい表示。 */
+const later = (steps: number, overrides: Partial<View> = {}) => view({ sequence: String(5 + steps), ...overrides });
 
 test("a loaded project is shown without touching the last command", () => {
   const loaded = view();
@@ -24,10 +28,8 @@ test("a loaded project is shown without touching the last command", () => {
 });
 
 test("a command that ran replaces the view and becomes the last command", () => {
-  const next = view({ dirty: true });
-  expect(
-    sessionReducer(open, { kind: "ran", line: "aoto --live undo", command: { type: "undo" }, view: next }),
-  ).toEqual({
+  const next = later(1, { dirty: true });
+  expect(sessionReducer(open, { kind: "ran", line: "aoto --live undo", view: next })).toEqual({
     view: next,
     last: { line: "aoto --live undo" },
     selected: AT,
@@ -38,31 +40,71 @@ test("a failed command keeps the view and records the error", () => {
   const failed = sessionReducer(open, { kind: "failed", line: "aoto --live tempo-set 0", error: "out of range" });
   expect(failed.view).toBe(open.view);
   expect(failed.last).toEqual({ line: "aoto --live tempo-set 0", error: "out of range" });
+  expect(failed.selected).toEqual(AT);
 });
 
 test("external commands are marked and keep the open clip", () => {
   const next = sessionReducer(open, {
     kind: "external",
-    view: view(),
+    view: later(1),
     request: { op: "dispatch", command: { type: "undo" } },
   });
   expect(next.last).toEqual({ line: "aoto --live undo", external: true });
   expect(next.selected).toEqual(AT);
 });
 
-test("replacing the project closes the open clip, saving does not", () => {
-  const replaced = { view: view(), request: { op: "open", path: "/a.aoto" } } as const;
-  expect(sessionReducer(open, { kind: "external", ...replaced }).selected).toBeNull();
-  expect(sessionReducer(open, { kind: "external", view: view(), request: { op: "new" } }).selected).toBeNull();
-  expect(sessionReducer(open, { kind: "file_done", ...replaced }).selected).toBeNull();
-  expect(sessionReducer(open, { kind: "file_done", ...replaced }).last).toEqual({ line: "aoto --live open /a.aoto" });
+// レビュー (#77、#84): 届いた順に置き換えていたので、応答と external_change が逆の順で届くと、古い表示が残っていた。
+test("answers that arrive in the reverse order leave the newest view on screen", () => {
+  const mine = later(1, { project: { ...shown.project, tempo: 121 } });
+  const theirs = later(2, { project: { ...shown.project, tempo: 140 } });
+  const external = { kind: "external", view: theirs, request: { op: "new" } } as const;
+  const ran = { kind: "ran", line: "aoto --live tempo-set 121", view: mine } as const;
 
-  const saved = { view: view(), request: { op: "save", path: null } } as const;
-  expect(sessionReducer(open, { kind: "external", ...saved }).selected).toEqual(AT);
-  expect(sessionReducer(open, { kind: "file_done", ...saved }).selected).toEqual(AT);
+  const inOrder = sessionReducer(sessionReducer(open, ran), external);
+  const reversed = sessionReducer(sessionReducer(open, external), ran);
+  expect(reversed.view).toBe(theirs);
+  expect(reversed).toEqual(inOrder);
+  // 捨てた応答は、下の帯にも出さない (いちばん新しい操作が出たまま)。
+  expect(reversed.last).toEqual({ line: "aoto --live new", external: true });
 });
 
-test("selecting a clip opens it", () => {
+test("a view that is not newer than the one on screen changes nothing at all", () => {
+  for (const sequence of ["5", "4", "0"]) {
+    const stale = view({ sequence, dirty: true, project: { ...shown.project, tempo: 99 } });
+    expect(sessionReducer(open, { kind: "loaded", view: stale })).toBe(open);
+    expect(sessionReducer(open, { kind: "ran", line: "aoto --live undo", view: stale })).toBe(open);
+    expect(sessionReducer(open, { kind: "external", view: stale, request: { op: "new" } })).toBe(open);
+  }
+});
+
+test("a save is newer although no revision moved", () => {
+  const dirty: SessionState = { ...open, view: view({ sequence: "5", revision: 3, dirty: true }) };
+  const saved = later(1, { revision: 3, dirty: false, path: "/a.aoto" });
+  expect(sessionReducer(dirty, { kind: "ran", line: "aoto --live save /a.aoto", view: saved }).view).toBe(saved);
+});
+
+test("a late answer about the previous document is dropped, whatever its revision", () => {
+  // 新規のあとの文書 (revision 0) を表示している。前の文書の revision 50 への応答が、遅れて届く。
+  const current: SessionState = { ...open, view: later(3, { document: NEXT_DOC, revision: 0 }), selected: null };
+  const late = later(1, { document: DOC, revision: 50, runtime: { revision: 9, playing: [] } });
+  expect(sessionReducer(current, { kind: "ran", line: "aoto --live undo", view: late })).toBe(current);
+  expect(sessionReducer(current, { kind: "loaded", view: late })).toBe(current);
+});
+
+test("another document closes the open clip, the same document keeps it", () => {
+  const replaced = later(1, { document: NEXT_DOC });
+  expect(sessionReducer(open, { kind: "external", view: replaced, request: { op: "new" } }).selected).toBeNull();
+  expect(sessionReducer(open, { kind: "ran", line: "aoto --live open /a.aoto", view: replaced }).selected).toBeNull();
+  // 読み直しで別の文書だと分かったとき (CLI が替えたあとの通知より先に届いた) も閉じる。
+  expect(sessionReducer(open, { kind: "loaded", view: replaced }).selected).toBeNull();
+
+  const saved = later(1, { path: "/a.aoto" });
+  expect(sessionReducer(open, { kind: "ran", line: "aoto --live save /a.aoto", view: saved }).selected).toEqual(AT);
+  const edited = { kind: "external", view: later(1), request: { op: "save", path: null } } as const;
+  expect(sessionReducer(open, edited).selected).toEqual(AT);
+});
+
+test("selecting a slot opens it", () => {
   expect(sessionReducer(INITIAL_SESSION, { kind: "selected", at: AT }).selected).toEqual(AT);
 });
 
@@ -70,22 +112,6 @@ test("status shows the error, or ok with the origin", () => {
   expect(statusText({ line: "x" })).toBe("ok");
   expect(statusText({ line: "x", external: true })).toBe("ok · CLI から");
   expect(statusText({ line: "x", error: "boom" })).toBe("boom");
-});
-
-test("clicking a slot launches a clip, stops a playing track, or creates a clip", () => {
-  const withClip = track({ clips: [clip(), null] });
-  expect(clipClick(withClip, AT, null)).toEqual({
-    command: { type: "clip_launch", track: 1, scene: 1 },
-    select: true,
-  });
-  expect(clipClick(withClip, { track: 1, scene: 2 }, 50)).toEqual({
-    command: { type: "track_stop", track: 1 },
-    select: false,
-  });
-  expect(clipClick(withClip, { track: 1, scene: 2 }, null)).toEqual({
-    command: { type: "clip_set", track: 1, scene: 2, name: "Clip 2" },
-    select: true,
-  });
 });
 
 test("only ⌘S, ⇧⌘S and ⌘O are file shortcuts", () => {
@@ -108,73 +134,51 @@ function prompts(answers: { discard?: boolean; open?: string | null; save?: stri
   };
 }
 
+/** 確かめたときに見ていた文書と revision。どのファイル操作にも、前提として付く。 */
+const SEEN = { expected_document: DOC, expected_revision: 7 };
+const seen = (overrides: Partial<View> = {}) => view({ document: DOC, revision: 7, ...overrides });
+
 test("new and open ask before discarding unsaved changes", async () => {
-  const dirty = view({ dirty: true });
+  const dirty = seen({ dirty: true });
   const declined = prompts({ discard: false });
   await expect(fileRequestFor("new", dirty, declined)).resolves.toBeNull();
   await expect(fileRequestFor("open", dirty, declined)).resolves.toBeNull();
   expect(declined.pickFileToOpen).not.toHaveBeenCalled();
 
-  await expect(fileRequestFor("new", dirty, prompts())).resolves.toEqual({ op: "new" });
+  await expect(fileRequestFor("new", dirty, prompts())).resolves.toEqual({ op: "new", ...SEEN });
 
   const clean = prompts({ open: "/a.aoto" });
-  await expect(fileRequestFor("open", view(), clean)).resolves.toEqual({ op: "open", path: "/a.aoto" });
+  await expect(fileRequestFor("open", seen(), clean)).resolves.toEqual({ op: "open", path: "/a.aoto", ...SEEN });
   expect(clean.confirmDiscard).not.toHaveBeenCalled();
 });
 
-test("open and save stop when the file dialog is cancelled", async () => {
-  await expect(fileRequestFor("open", view(), prompts())).resolves.toBeNull();
-  await expect(fileRequestFor("save", view(), prompts())).resolves.toBeNull();
+// レビュー (#79): 「捨ててよいか」はダイアログの前にしか確かめていなかった。ファイルを選んでいるあいだの CLI の編集を、
+// 確認なしに捨てられた。確かめたときの文書と revision を依頼に添えるので、違っていればアプリが断る。
+test("what was confirmed is what the request expects, however long the dialogs take", async () => {
+  const confirmed = seen({ dirty: true });
+  const slow = prompts({ open: "/other.aoto" });
+  const request = await fileRequestFor("open", confirmed, slow);
+  expect(request).toEqual({ op: "open", path: "/other.aoto", expected_document: DOC, expected_revision: 7 });
 });
 
-test("save reuses the current file, save as always asks", async () => {
-  const saved = view({ path: "/a.aoto" });
+test("open and save stop when the file dialog is cancelled", async () => {
+  await expect(fileRequestFor("open", seen(), prompts())).resolves.toBeNull();
+  await expect(fileRequestFor("save", seen(), prompts())).resolves.toBeNull();
+});
+
+test("save names the file it saw, save as always asks", async () => {
+  const saved = seen({ path: "/a.aoto" });
   const untouched = prompts();
-  await expect(fileRequestFor("save", saved, untouched)).resolves.toEqual({ op: "save", path: null });
+  // 「いま開いているファイルに」とは頼まない: 別のクライアントが保存先を変えていても、見ていたファイルに書く。
+  await expect(fileRequestFor("save", saved, untouched)).resolves.toEqual({ op: "save", path: "/a.aoto", ...SEEN });
   expect(untouched.pickFileToSave).not.toHaveBeenCalled();
 
   const asked = prompts({ save: "/b.aoto" });
-  await expect(fileRequestFor("save_as", saved, asked)).resolves.toEqual({ op: "save", path: "/b.aoto" });
+  await expect(fileRequestFor("save_as", saved, asked)).resolves.toEqual({ op: "save", path: "/b.aoto", ...SEEN });
   expect(asked.pickFileToSave).toHaveBeenCalledExactlyOnceWith("/a.aoto");
-  await expect(fileRequestFor("save", view(), prompts({ save: "/c.aoto" }))).resolves.toEqual({
+  await expect(fileRequestFor("save", seen(), prompts({ save: "/c.aoto" }))).resolves.toEqual({
     op: "save",
     path: "/c.aoto",
+    ...SEEN,
   });
-});
-
-test("removing a track closes its clip and moves the selection on later tracks down by one", () => {
-  const at = { track: 2, scene: 1 };
-  const before = [track({ id: 10 }), track({ id: 11 }), track({ id: 12 })];
-  expect(selectionAfter(at, { type: "track_remove", track: 2 }, before)).toBeNull();
-  expect(selectionAfter(at, { type: "track_remove", track: 1 }, before)).toEqual({ track: 1, scene: 1 });
-  expect(selectionAfter(at, { type: "track_remove", track: 3 }, before)).toEqual(at);
-  expect(selectionAfter(at, { type: "track_rename", track: 2, name: "Kick" }, before)).toEqual(at);
-  expect(selectionAfter(null, { type: "track_remove", track: 1 }, before)).toBeNull();
-});
-
-test("a track removed by its id moves the selection the same way as by its number", () => {
-  const at = { track: 2, scene: 1 };
-  const before = [track({ id: 10 }), track({ id: 11 }), track({ id: 12 })];
-  expect(selectionAfter(at, { type: "track_remove", track: { id: 11 } }, before)).toBeNull();
-  expect(selectionAfter(at, { type: "track_remove", track: { id: 10 } }, before)).toEqual({ track: 1, scene: 1 });
-  expect(selectionAfter(at, { type: "track_remove", track: { id: 12 } }, before)).toEqual(at);
-  // どのトラックが消えたか分からなければ、開いているクリップは閉じる。
-  expect(selectionAfter(at, { type: "track_remove", track: { id: 99 } }, before)).toBeNull();
-});
-
-test("the selection follows a track removed from the GUI or from the CLI", () => {
-  const command = { type: "track_remove", track: 1 } as const;
-  const line = "aoto --live track-remove 1";
-  expect(sessionReducer(open, { kind: "ran", line, command, view: view() }).selected).toBeNull();
-  const later: SessionState = { ...open, selected: { track: 2, scene: 2 } };
-  const external = { kind: "external", view: view(), request: { op: "dispatch", command } } as const;
-  expect(sessionReducer(later, external).selected).toEqual({ track: 1, scene: 2 });
-  // CLI が ID で消しても (aoto --live track-remove id:10)、消える前の並びから番号を求める。
-  const byId = {
-    kind: "external",
-    view: view(),
-    request: { op: "dispatch", command: { type: "track_remove", track: { id: 10 } } },
-  } as const;
-  expect(sessionReducer(later, byId).selected).toEqual({ track: 1, scene: 2 });
-  expect(sessionReducer(open, byId).selected).toBeNull();
 });

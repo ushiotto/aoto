@@ -1,10 +1,8 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { ask, open, save } from "@tauri-apps/plugin-dialog";
-import type { Command, ExternalChange, Request, View } from "./types";
-
-/** 新規・開く・保存。CLI (`aoto --live new / open / save`) が送るものと同じ形。 */
-export type FileRequest = Exclude<Request, { op: "show" | "dispatch" | "batch" }>;
+import { asRefusal, type Outcome } from "./logic/refusal";
+import type { ExternalChange, Request, View } from "./types";
 
 /** CLI など、画面の外から来た変更を受け取る。戻り値は購読解除の関数。 */
 export function onExternalChange(handler: (change: ExternalChange) => void) {
@@ -19,18 +17,18 @@ export function onExternalChange(handler: (change: ExternalChange) => void) {
   };
 }
 
-/** アプリに依頼する唯一の入口。CLI (`aoto --live ...`) が送るものと同じ形で、アプリの中の同じ実行口に届く。 */
-const execute = (request: Request) => invoke<View>("execute", { request });
-
-export const getView = () => execute({ op: "show" });
-
 /**
- * プロジェクトの中身を変える唯一の入口。`gesture` は、つまみを続けて動かしたときの合言葉 (src/logic/gesture.ts)。
+ * アプリに依頼する唯一の入口。CLI (`aoto --live ...`) が送るものと同じ形で、アプリの中の同じ実行口に届く。
+ * 依頼の組み立て (前提の文書と revision を添える) は src/logic/request.ts。
+ *
+ * 断られても reject しない: 結果は、通ったあとの表示か、種類つきの断り ({@link Outcome}) のどちらか。
+ * 呼ぶ側は、断りの種類で反応を選ぶ (src/logic/refusal.ts)。
  */
-export const dispatch = (command: Command, gesture?: string) =>
-  execute(gesture === undefined ? { op: "dispatch", command } : { op: "dispatch", command, gesture });
-
-export const file = (request: FileRequest) => execute(request);
+export const execute = (request: Request): Promise<Outcome> =>
+  invoke<View>("execute", { request }).then(
+    (view): Outcome => ({ ok: true, view }),
+    (error: unknown): Outcome => ({ ok: false, refusal: asRefusal(error) }),
+  );
 
 const FILTERS = [{ name: "aoto プロジェクト", extensions: ["aoto"] }];
 

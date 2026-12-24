@@ -4,7 +4,7 @@ import { StatusBar } from "./components/StatusBar";
 import { TopBar } from "./components/TopBar";
 import { TrackColumn } from "./components/TrackColumn";
 import { useSession } from "./hooks/useSession";
-import { playingClip } from "./logic/session";
+import { playingClip } from "./logic/slots";
 
 export function App() {
   const { view, last, selected, run, runFile, select } = useSession();
@@ -20,8 +20,9 @@ export function App() {
         <div className="tracks">
           {project.tracks.map((track, ti) => (
             <TrackColumn
-              key={ti}
+              key={track.id}
               track={track}
+              scenes={project.scenes}
               number={ti + 1}
               playing={playingClip(view.runtime, track)}
               selected={selected}

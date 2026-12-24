@@ -23,13 +23,11 @@ import { Stepper } from "./Stepper";
 
 interface Props {
   track: Track;
-  /** トラック番号 (1 始まり) */
-  number: number;
   run: (command: Command) => void;
 }
 
 /** トラックの音作り: 音源、Gain、歪み、ビットクラッシャー、フィルター。 */
-export function TrackStrip({ track, number, run }: Props) {
+export function TrackStrip({ track, run }: Props) {
   return (
     <div className="strip">
       <div className="param">
@@ -39,7 +37,7 @@ export function TrackStrip({ track, number, run }: Props) {
           value={track.instrument}
           options={INSTRUMENTS}
           onChange={(instrument) => {
-            run(setInstrument(number, instrument));
+            run(setInstrument(track, instrument));
           }}
         />
       </div>
@@ -49,7 +47,7 @@ export function TrackStrip({ track, number, run }: Props) {
         value={formatDb(track.gain_db)}
         hot={track.gain_db > 0}
         onStep={(d) => {
-          run(stepGain(number, track, d));
+          run(stepGain(track, d));
         }}
       />
       <Stepper
@@ -59,7 +57,7 @@ export function TrackStrip({ track, number, run }: Props) {
             value={track.distortion}
             options={DISTORTIONS}
             onChange={(distortion) => {
-              run(setDistortion(number, distortion));
+              run(setDistortion(track, distortion));
             }}
           />
         }
@@ -67,7 +65,7 @@ export function TrackStrip({ track, number, run }: Props) {
         value={formatDb(track.drive_db)}
         hot={track.drive_db > 0}
         onStep={(d) => {
-          run(stepDrive(number, track, d));
+          run(stepDrive(track, d));
         }}
       />
       <Stepper
@@ -76,7 +74,7 @@ export function TrackStrip({ track, number, run }: Props) {
         value={formatBits(track.crush_bits)}
         hot={track.crush_bits > 0}
         onStep={(d) => {
-          run(stepCrushBits(number, track, d));
+          run(stepCrushBits(track, d));
         }}
       />
       <Stepper
@@ -85,7 +83,7 @@ export function TrackStrip({ track, number, run }: Props) {
         value={formatRate(track.crush_rate_hz)}
         hot={track.crush_rate_hz > 0}
         onStep={(d) => {
-          run(stepCrushRate(number, track, d));
+          run(stepCrushRate(track, d));
         }}
       />
       <Stepper
@@ -95,14 +93,14 @@ export function TrackStrip({ track, number, run }: Props) {
             value={track.filter}
             options={FILTERS}
             onChange={(filter) => {
-              run(setFilter(number, filter));
+              run(setFilter(track, filter));
             }}
           />
         }
         label={`${track.name} のカットオフ`}
         value={formatHz(track.cutoff_hz)}
         onStep={(d) => {
-          run(stepTrackCutoff(number, track, d));
+          run(stepTrackCutoff(track, d));
         }}
       />
       <Stepper
@@ -110,7 +108,7 @@ export function TrackStrip({ track, number, run }: Props) {
         label={`${track.name} のレゾナンス`}
         value={formatResonance(track.resonance)}
         onStep={(d) => {
-          run(stepTrackResonance(number, track, d));
+          run(stepTrackResonance(track, d));
         }}
       />
     </div>

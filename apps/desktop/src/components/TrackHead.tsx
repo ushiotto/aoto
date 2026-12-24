@@ -6,7 +6,7 @@ import type { Command, Track } from "../types";
 
 interface Props {
   track: Track;
-  /** トラック番号 (1 始まり) */
+  /** 表示するトラック番号 (1 始まり)。対象を指すのには使わない (ID で指す)。 */
   number: number;
   run: (command: Command) => void;
 }
@@ -25,7 +25,7 @@ export function TrackHead({ track, number, run }: Props) {
         onCancel={idle}
         onConfirm={() => {
           idle();
-          run(removeTrack(number));
+          run(removeTrack(track));
         }}
       />
     );
@@ -39,7 +39,7 @@ export function TrackHead({ track, number, run }: Props) {
           onCancel={idle}
           onCommit={(typed) => {
             idle();
-            const command = renameTrack(number, track.name, typed);
+            const command = renameTrack(track, typed);
             if (command) run(command);
           }}
         />

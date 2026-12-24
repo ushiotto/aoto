@@ -35,31 +35,34 @@ test("new tracks and scenes are named after their number", () => {
 });
 
 test("scene launch and history", () => {
-  expect(launchScene(2)).toEqual({ type: "scene_launch", scene: 2 });
+  expect(launchScene({ id: 2, name: "Drop" })).toEqual({ type: "scene_launch", scene: { id: 2 } });
   expect(UNDO).toEqual({ type: "undo" });
   expect(REDO).toEqual({ type: "redo" });
 });
 
-test("choices set the kind directly", () => {
-  expect(setInstrument(2, "hat")).toEqual({ type: "track_set_instrument", track: 2, instrument: "hat" });
-  expect(setDistortion(2, "clip")).toEqual({ type: "track_set_distortion", track: 2, distortion: "clip" });
-  expect(setFilter(2, "bandpass")).toEqual({ type: "track_set_filter", track: 2, filter: "bandpass" });
+const BY_ID = { id: 10 };
+
+test("choices set the kind directly, on the track with that id", () => {
+  const drums = track({ id: 11 });
+  expect(setInstrument(drums, "hat")).toEqual({ type: "track_set_instrument", track: { id: 11 }, instrument: "hat" });
+  expect(setDistortion(drums, "clip")).toEqual({ type: "track_set_distortion", track: { id: 11 }, distortion: "clip" });
+  expect(setFilter(drums, "bandpass")).toEqual({ type: "track_set_filter", track: { id: 11 }, filter: "bandpass" });
 });
 
 test("gain moves by 3 dB and drive by 6 dB, with no upper limit", () => {
-  expect(stepGain(1, track({ gain_db: 0 }), 1)).toEqual({ type: "track_set_gain", track: 1, db: 3 });
-  expect(stepGain(1, track({ gain_db: 12 }), 1)).toEqual({ type: "track_set_gain", track: 1, db: 15 });
-  expect(stepGain(1, track({ gain_db: 0 }), -1)).toEqual({ type: "track_set_gain", track: 1, db: -3 });
-  expect(stepDrive(3, track({ drive_db: 6 }), 1)).toEqual({ type: "track_set_drive", track: 3, db: 12 });
-  expect(stepDrive(3, track({ drive_db: 6 }), -1)).toEqual({ type: "track_set_drive", track: 3, db: 0 });
+  expect(stepGain(track({ gain_db: 0 }), 1)).toEqual({ type: "track_set_gain", track: BY_ID, db: 3 });
+  expect(stepGain(track({ gain_db: 12 }), 1)).toEqual({ type: "track_set_gain", track: BY_ID, db: 15 });
+  expect(stepGain(track({ gain_db: 0 }), -1)).toEqual({ type: "track_set_gain", track: BY_ID, db: -3 });
+  expect(stepDrive(track({ drive_db: 6 }), 1)).toEqual({ type: "track_set_drive", track: BY_ID, db: 12 });
+  expect(stepDrive(track({ drive_db: 6 }), -1)).toEqual({ type: "track_set_drive", track: BY_ID, db: 0 });
 });
 
 test("crusher, cutoff and resonance step through their scales", () => {
   const state = track({ crush_bits: 8, crush_rate_hz: 4000, cutoff_hz: 1000, resonance: 0.5 });
-  expect(stepCrushBits(1, state, -1)).toEqual({ type: "track_set_crush_bits", track: 1, bits: 6 });
-  expect(stepCrushRate(1, state, 1)).toEqual({ type: "track_set_crush_rate", track: 1, hz: 6000 });
-  expect(stepTrackCutoff(1, state, 1)).toEqual({ type: "track_set_cutoff", track: 1, hz: 1260 });
-  expect(stepTrackResonance(1, state, 1)).toEqual({ type: "track_set_resonance", track: 1, amount: 0.6 });
+  expect(stepCrushBits(state, -1)).toEqual({ type: "track_set_crush_bits", track: BY_ID, bits: 6 });
+  expect(stepCrushRate(state, 1)).toEqual({ type: "track_set_crush_rate", track: BY_ID, hz: 6000 });
+  expect(stepTrackCutoff(state, 1)).toEqual({ type: "track_set_cutoff", track: BY_ID, hz: 1260 });
+  expect(stepTrackResonance(state, 1)).toEqual({ type: "track_set_resonance", track: BY_ID, amount: 0.6 });
 });
 
 test("values are shown the way the strip prints them", () => {
