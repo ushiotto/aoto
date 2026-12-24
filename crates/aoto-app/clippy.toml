@@ -1,0 +1,22 @@
+# テストでは、失敗をその場で panic にしてよい (ルートの clippy.toml と同じ。
+# clippy は一番近い clippy.toml だけを読むので、ここにも書く)。
+allow-unwrap-in-tests = true
+allow-expect-in-tests = true
+allow-panic-in-tests = true
+allow-indexing-slicing-in-tests = true
+allow-print-in-tests = true
+allow-dbg-in-tests = true
+
+# aoto-app はファイルの読み書きまで。スレッドとロックは持たない
+# (App を誰と分け合うか、どのスレッドで呼ぶかは、上の層 aoto-desktop / aoto-cli が決める)。
+disallowed-methods = [
+    { path = "std::thread::spawn", reason = "aoto-app はスレッドとロックを持たない。App を Mutex に入れる・スレッドを起こすのは aoto-desktop に置く" },
+    { path = "std::thread::scope", reason = "aoto-app はスレッドとロックを持たない。App を Mutex に入れる・スレッドを起こすのは aoto-desktop に置く" },
+    { path = "std::thread::sleep", reason = "aoto-app はスレッドとロックを持たない。App を Mutex に入れる・スレッドを起こすのは aoto-desktop に置く" },
+]
+disallowed-types = [
+    { path = "std::thread::Builder", reason = "aoto-app はスレッドとロックを持たない。App を Mutex に入れる・スレッドを起こすのは aoto-desktop に置く" },
+    { path = "std::sync::Mutex", reason = "aoto-app はスレッドとロックを持たない。App を Mutex に入れる・スレッドを起こすのは aoto-desktop に置く" },
+    { path = "std::sync::RwLock", reason = "aoto-app はスレッドとロックを持たない。App を Mutex に入れる・スレッドを起こすのは aoto-desktop に置く" },
+    { path = "std::sync::Condvar", reason = "aoto-app はスレッドとロックを持たない。App を Mutex に入れる・スレッドを起こすのは aoto-desktop に置く" },
+]

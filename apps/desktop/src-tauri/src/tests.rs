@@ -2,22 +2,15 @@
 //! ウィンドウも音声デバイスも使わない。
 
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex};
 
 use aoto_core::{Command, Project, Runtime, Session};
-use aoto_file::Document;
 use aoto_ipc::Request;
-use arc_swap::ArcSwap;
 
-use super::{handle, AppState, Live};
+use super::{handle, AppState};
 
 /// 起動直後と同じ状態 (`main` が作るもの)。
 fn state() -> AppState {
-    let document = Document::unsaved(Session::demo());
-    AppState {
-        live: Arc::new(ArcSwap::from_pointee(Live::of(&document))),
-        document: Mutex::new(document),
-    }
+    AppState::starting_from(Session::demo())
 }
 
 fn dispatch(command: Command) -> Request {
@@ -56,7 +49,7 @@ fn a_refused_command_changes_neither_the_document_nor_the_sound() {
     let before = handle(&state, &Request::Show).expect("show");
     let error =
         handle(&state, &dispatch(Command::TrackRemove { track: 99.into() })).expect_err("refused");
-    assert_eq!(error, "track 99 does not exist");
+    assert_eq!(error.to_string(), "track 99 does not exist");
     assert_eq!(handle(&state, &Request::Show).expect("show"), before);
     assert_eq!(live(&state), (before.project, before.runtime));
 }
@@ -93,7 +86,7 @@ fn saving_keeps_playing_and_opening_starts_silent() {
         (launched.project.clone(), launched.runtime.clone())
     );
     let first = state.live.load().generation;
-    assert_eq!(first, state.document().generation());
+    assert_eq!(first, state.app().document().generation());
 
     let empty = handle(&state, &Request::New).expect("new");
     assert_eq!((&empty.project, &empty.path), (&Project::default(), &None));
@@ -121,11 +114,37 @@ fn a_failed_open_or_save_reports_the_file_and_changes_nothing() {
         handle(&state, &dispatch(Command::SceneLaunch { scene: 3.into() })).expect("launch");
 
     let missing = temp("missing");
-    let error = handle(&state, &Request::Open { path: missing }).expect_err("no such file");
+    let error = handle(&state, &Request::Open { path: missing })
+        .expect_err("no such file")
+        .to_string();
     assert!(error.contains("aoto-desktop-missing"), "{error}");
-    let error = handle(&state, &Request::Save { path: None }).expect_err("no file yet");
+    let error = handle(&state, &Request::Save { path: None })
+        .expect_err("no file yet")
+        .to_string();
     assert!(error.contains("give a path"), "{error}");
 
     assert_eq!(handle(&state, &Request::Show).expect("show"), before);
     assert_eq!(live(&state), (before.project, before.runtime));
+}
+
+/// 画面からアプリへの入口は 1 つ。`src/api.ts` が呼ぶ名前と引数は、`main` が登録した `execute` と同じ。
+#[test]
+fn the_frontend_has_one_door_and_it_is_the_registered_command() {
+    const FIX: &str = "画面からの依頼は、apps/desktop/src/api.ts の execute (invoke<View>(\"execute\", { request })) だけを通します。\
+        Tauri のコマンドを足さずに、aoto_ipc::Request に variant を足してください (docs/development.md「操作を足す」)。";
+    let api = include_str!("../../src/api.ts");
+    let invoked: Vec<&str> = api
+        .split("invoke<")
+        .skip(1)
+        .filter_map(|rest| rest.split('"').nth(1))
+        .collect();
+    assert_eq!(invoked, ["execute"], "{FIX}");
+    assert!(
+        api.contains(r#"invoke<View>("execute", { request })"#),
+        "{FIX}"
+    );
+    assert!(
+        include_str!("main.rs").contains("tauri::generate_handler![execute]"),
+        "{FIX}"
+    );
 }

@@ -1,5 +1,8 @@
 //! `aoto` CLI。サブコマンドは `aoto_core::Command` そのもの (flatten) なので、
 //! コアにコマンドを足せば CLI にも必ず現れる。出力は常に JSON。
+//!
+//! 状態を読む・変える操作は、どれも 1 つの依頼 ([`Request`]) にして `aoto-app` に渡す:
+//! ファイルモードは `aoto_app::execute_on_file`、`--live` は起動中のアプリ (その中の `aoto_app::App::execute`)。
 
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -7,12 +10,14 @@ use std::process::ExitCode;
 
 use aoto_audiofile::{Format, WavWriter};
 use aoto_core::{
-    ClipRef, Command, CommandClass, Launch, Project, ProjectView, Revision, Runtime, SceneRef,
-    TrackRef,
+    ClipRef, Command, Launch, Project, ProjectView, Revision, Runtime, SceneRef, TrackRef,
 };
 use aoto_engine::{render_blocks, Stats};
 use aoto_ipc::{Answer, Request, Response};
 use clap::{Parser, Subcommand};
+
+#[cfg(test)]
+mod parity;
 
 #[derive(Debug, Parser)]
 #[command(
@@ -92,8 +97,9 @@ const SAMPLE_RATES: std::ops::RangeInclusive<u32> = 8_000..=192_000;
 enum CliError {
     #[error(transparent)]
     Command(#[from] aoto_core::CommandError),
+    /// プロジェクトファイルに対する依頼が通らなかった。
     #[error(transparent)]
-    File(#[from] aoto_file::FileError),
+    OnFile(aoto_app::Error),
     #[error(transparent)]
     Json(#[from] serde_json::Error),
     #[error("{}: {source}", path.display())]
@@ -271,12 +277,13 @@ fn run_with(cli: &Cli, socket: &Path) -> Result<String, CliError> {
     if cli.expected_revision.is_some() && !matches!(cli.action, Action::Command(_)) {
         return Err(CliError::NothingToExpect);
     }
+    let request = request(&cli.action, cli.expected_revision);
     // `source` は、プロジェクトが入っているファイル。
     let (view, source) = if cli.live {
-        let answer = run_live(socket, &cli.action, cli.expected_revision)?;
+        let answer = run_live(socket, &absolute_paths(request)?)?;
         (answer.view, answer.path)
     } else {
-        let view = run_file(&cli.project, &cli.action, cli.expected_revision)?;
+        let view = run_file(&cli.project, &request)?;
         (view, Some(cli.project.clone()))
     };
     if let Action::Render {
@@ -309,34 +316,30 @@ fn run_with(cli: &Cli, socket: &Path) -> Result<String, CliError> {
     Ok(serde_json::to_string_pretty(&view)?)
 }
 
+/// 操作を、`aoto-app` に渡す依頼にする。`show` と `render` は、どちらも見せてもらうだけ。
+fn request(action: &Action, expected_revision: Option<Revision>) -> Request {
+    match action {
+        Action::Command(command) => Request::Dispatch {
+            command: command.clone(),
+            expected_revision,
+        },
+        Action::Show | Action::Render { .. } => Request::Show,
+        Action::New => Request::New,
+        Action::Open { path } => Request::Open { path: path.clone() },
+        Action::Save { path } => Request::Save { path: path.clone() },
+    }
+}
+
 /// プロジェクトファイルに対して実行する。
-fn run_file(
-    path: &Path,
-    action: &Action,
-    expected_revision: Option<Revision>,
-) -> Result<ProjectView, CliError> {
-    if matches!(
-        action,
-        Action::New | Action::Open { .. } | Action::Save { .. }
-    ) {
-        return Err(CliError::NeedsLive);
-    }
-    let Action::Command(command) = action else {
-        return Ok(aoto_file::load_or_default(path)?.view());
-    };
-    // ファイルは再生の状態を持たない。実行しても何も残らないので、黙って成功させずに断る。
-    match command.class() {
-        CommandClass::Edit => {}
-        CommandClass::Runtime => {
-            return Err(CliError::PlaybackNeedsLive {
+fn run_file(path: &Path, request: &Request) -> Result<ProjectView, CliError> {
+    aoto_app::execute_on_file(path, request).map_err(|error| match (error, request) {
+        (aoto_app::Error::PlaybackNeedsApp, Request::Dispatch { command, .. }) => {
+            CliError::PlaybackNeedsLive {
                 name: subcommand_name(command),
-            })
+            }
         }
-    }
-    // 読んでから保存し終えるまで、ファイルを排他する (同時に動いた別の aoto の変更を消さない)。
-    aoto_file::edit(path, |session| {
-        session.dispatch_expecting(command, expected_revision)?;
-        Ok(session.view())
+        (aoto_app::Error::DocumentNeedsApp, _) => CliError::NeedsLive,
+        (error, _) => CliError::OnFile(error),
     })
 }
 
@@ -353,32 +356,22 @@ fn absolute(path: &Path) -> Result<PathBuf, CliError> {
     std::path::absolute(path).map_err(CliError::io(path))
 }
 
-/// 起動中のアプリに送る依頼。
-fn live_request(action: &Action, expected_revision: Option<Revision>) -> Result<Request, CliError> {
-    Ok(match action {
-        Action::Command(command) => Request::Dispatch {
-            command: command.clone(),
-            expected_revision,
+/// 起動中のアプリに送る形にする。
+fn absolute_paths(request: Request) -> Result<Request, CliError> {
+    Ok(match request {
+        Request::Open { path } => Request::Open {
+            path: absolute(&path)?,
         },
-        Action::Show | Action::Render { .. } => Request::Show,
-        Action::New => Request::New,
-        Action::Open { path } => Request::Open {
-            path: absolute(path)?,
-        },
-        Action::Save { path } => Request::Save {
+        Request::Save { path } => Request::Save {
             path: path.as_deref().map(absolute).transpose()?,
         },
+        Request::Show | Request::Dispatch { .. } | Request::New => request,
     })
 }
 
 /// 起動中のアプリに対して実行する。画面と音にそのまま反映される。
-fn run_live(
-    socket: &Path,
-    action: &Action,
-    expected_revision: Option<Revision>,
-) -> Result<Answer, CliError> {
-    let request = live_request(action, expected_revision)?;
-    match aoto_ipc::send(socket, &request) {
+fn run_live(socket: &Path, request: &Request) -> Result<Answer, CliError> {
+    match aoto_ipc::send(socket, request) {
         Ok(Response::Ok(answer)) => Ok(answer),
         Ok(Response::Error(failure)) => Err(CliError::App(failure)),
         Err(source) => Err(CliError::AppUnreachable {
@@ -489,7 +482,7 @@ mod tests {
             cli.live,
             "--live がありません (プロジェクトファイルを書き換えてしまいます): {line}"
         );
-        live_request(&cli.action, cli.expected_revision).expect("request")
+        absolute_paths(request(&cli.action, cli.expected_revision)).expect("request")
     }
 
     #[test]
@@ -699,7 +692,7 @@ mod tests {
         let app = MockApp::answering(
             "render-over",
             Answer {
-                view: aoto_file::load_or_default(&project).expect("load").view(),
+                view: aoto_app::execute_on_file(&project, &Request::Show).expect("load"),
                 path: Some(project.clone()),
             },
         );
@@ -987,9 +980,8 @@ mod tests {
         assert!(!path.exists());
 
         // --live なら、そのまま依頼になる。
-        let request = live_request(&parse(&["scene-launch", "1"]), None).expect("request");
         assert_eq!(
-            request,
+            request(&parse(&["scene-launch", "1"]), None),
             Request::Dispatch {
                 command: Command::SceneLaunch { scene: 1.into() },
                 expected_revision: None,

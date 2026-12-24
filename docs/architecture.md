@@ -2,7 +2,38 @@
 
 ## 1 つの入口
 
-aoto の状態は 2 つある: 保存される文書 `Project` (テンポ、トラック、シーン、クリップ、ノート) と、
+アプリに頼めることは、すべて `Request` (`crates/aoto-ipc/src/lib.rs`) の variant で、実行する入口は
+`aoto_app::App::execute(Request)` の 1 つしかない。画面も、`aoto --live` も、プロジェクトファイルに対する `aoto` も、ここに届く。
+
+```
+画面 (Tauri の execute) ──────────┐
+aoto --live <操作> (IPC) ─────────┼─▶ App::execute(Request) ─▶ Document ─┬─▶ 音声スレッドへ渡す
+aoto <操作> (execute_on_file) ────┘        (aoto-app)                    └─▶ ファイル (開く・保存)
+```
+
+| `Request` | 分類 (`Request::class`) | すること | プロジェクトファイルに対して (`aoto <操作>`) |
+| --- | --- | --- | --- |
+| `show` | 読むだけ | いまの状態を返す | 読んで返す |
+| `dispatch` (`Command` 1 つ) | `Command` の分類 (編集 / 再生。下の節) | `Session::dispatch` に渡す | 編集は、読んで・実行して・保存する。再生は断る |
+| `new`、`open`、`save` | 文書の操作 | 開いている文書 (`Document`) を入れ替える・保存する | 断る (起動中のアプリが要る) |
+
+- **依頼の型は 1 つ。** アプリと CLI が交わす型 (`aoto_ipc::Request`) が、そのまま実行の入口が受ける型。
+  画面用・CLI 用・実行用に別々の enum を持たないので、手でそろえるものがない。
+  variant を足すと、分類 (`Request::class`)・実行 (`App::execute`)・CLI での書き方 (`aoto-cli/src/parity.rs` の `arguments`) を
+  書くまでコンパイルが通らない (どれも「それ以外」の腕がない `match`)。
+- **`Document` は外から変えられない。** `App` が見せるのは `&Document` で、変える関数はどれも `aoto-app` の中からしか呼べない
+  (`aoto-app/src/lib.rs` の先頭の `compile_fail` が確かめる)。`aoto-cli` と `aoto-desktop` は `aoto-file` に依存しないので、
+  文書を自分で読み書きする道もない (`layering.rs`)。
+- **失敗した依頼は何も変えない。** プロジェクト、再生の状態、保存していない変更の印、ファイルの場所、世代、revision、
+  ディスクのファイルのどれも (`aoto-app/tests/execute.rs` の性質テスト。読めないファイル・書けない場所、ファイルモードの保存の失敗を含む)。
+  ディスクについての例外は 1 つだけ: 保存しようとした場所の隣に、排他のための `.<ファイル名>.lock` が新しくできることがある
+  (テストが比較から外すのも、その依頼が排他した場所の lock ファイルだけ)。
+- **音声スレッドへの受け渡しは 1 か所。** `App::new` に渡した関数が、最初の状態と、鳴らすものが変わりうる依頼
+  (コマンド、新規、開く) が通るたびに、変わったあとの `Document` を 1 度受け取る。保存と読むだけの依頼、失敗した依頼では呼ばれない。
+  渡すかどうかは、依頼の variant ごとに `aoto-app` の `reaches_the_sound` が決める (「それ以外」の腕がない `match`)。
+  この関数は `App` を入れた `Mutex` を持ったまま呼ばれるので、`App` に戻らず、待たない (写して `ArcSwap` に置くだけ)。
+
+プロジェクトの中身は、その内側でも入口が 1 つ。aoto の状態は 2 つある: 保存される文書 `Project` (テンポ、トラック、シーン、クリップ、ノート) と、
 保存されない再生の状態 `Runtime` (どのトラックがどのクリップを鳴らしているか)。どちらも、変える方法は 1 つしかない。
 
 ```
@@ -11,7 +42,7 @@ Command ─▶ Session::dispatch ──┤
                                └─▶ Runtime (再生。履歴にもファイルにも入らない)
 ```
 
-- `Command` (`crates/aoto-core/src/command.rs`) は「できる操作」の一覧そのもの。
+- `Command` (`crates/aoto-core/src/command.rs`) は、プロジェクトと再生について「できる操作」の一覧そのもの。
 - `Session` はプロジェクトと Undo/Redo の履歴、再生の状態を持つ。どちらも外から読めるだけで
   (`Session::project()`、`Session::runtime()`)、
   書き換える手段は `dispatch` しか公開していない。GUI 専用の抜け道は、作ろうとしてもコンパイルが通らない。
@@ -86,10 +117,12 @@ CLI のサブコマンドは `Command` から自動で作られる (`clap` の f
 下の層ほど、できることが少ない。矢印は「依存してよい」向き。
 
 ```
-aoto-desktop (Tauri、cpal)     aoto-cli (clap)      一番上: CLI は aoto-audiofile にも依存する
+aoto-desktop (Tauri、cpal)     aoto-cli (clap)      一番上: CLI は aoto-audiofile にも依存する。aoto-file には依存しない
         └───────────┬───────────────┘
-   aoto-file     aoto-ipc     aoto-engine           真ん中: それぞれ aoto-core だけに依存する
-        └───────────┼───────────────┘
+                aoto-app ──────────────┐            アプリケーション層: 開いている文書と、実行の入口
+        ┌───────────┤                  │
+   aoto-file     aoto-ipc     aoto-engine           真ん中: それぞれ aoto-core だけに依存する (aoto-engine は一番上から使う)
+        └───────────┼──────────────────┘
                 aoto-core                           一番下: 何にも依存しない
 ```
 
@@ -97,12 +130,13 @@ aoto-desktop (Tauri、cpal)     aoto-cli (clap)      一番上: CLI は aoto-aud
 | --- | --- | --- |
 | `aoto-core` | `Project`、`Runtime`、`Command`、`Session` (Undo/Redo) | I/O、スレッド、ロック、時計、環境変数、UI |
 | `aoto-engine` | `Engine::render`、音源、歪み、フィルター、`analyze` | I/O、スレッド、ロック。`render` の中ではメモリ確保も |
-| `aoto-file` | `.aoto` の読み書き、`Document` (ファイルの場所と未保存の有無) | 音、通信 |
+| `aoto-file` | `.aoto` の読み書き (版の封筒、古い版からの手順、検査、排他) | 音、通信、開いている文書の状態 |
 | `aoto-audiofile` | WAV の逐次読み書き、オフラインのレート変換 | ワークスペース内の依存、プロジェクトの知識 |
 | `aoto-midifile` | SMF 形式 0・1 の読み書き、ノートの対応づけ、PPQ 変換 | ワークスペース内の依存、プロジェクトの知識 |
 | `aoto-ipc` | Unix ソケット (1 行 1 JSON)、`Request` / `Response`、サーバーの上限 (`Limits`) | 状態 (受け取ったものを渡すだけ)。上限のない読み込み・接続・待ち時間 |
-| `aoto-cli` | `aoto` バイナリ、WAV の書き出し | 独自の操作 (サブコマンドは `Command` そのもの) |
-| `aoto-desktop` (`apps/desktop/src-tauri`) | ウィンドウ、音声デバイス、CLI の待ち受け | 独自の状態変更 (`handle` がすべて `Document` に渡す) |
+| `aoto-app` | `App` (開いている `Document`: ファイルの場所、未保存の有無、世代)、`App::execute`、`execute_on_file` | スレッド、ロック、音声デバイス、ウィンドウ |
+| `aoto-cli` | `aoto` バイナリ、WAV の書き出し | 独自の操作 (サブコマンドは `Command` そのもの)、ファイルの読み書き (`aoto-app` に頼む) |
+| `aoto-desktop` (`apps/desktop/src-tauri`) | ウィンドウ、音声デバイス、CLI の待ち受け、`App` を入れる `Mutex` | 独自の状態変更 (`handle` がすべて `App::execute` に渡す) |
 | `aoto-harness` | リポジトリ全体の決まりを検査するテスト、性能の計測 (`scripts/bench.sh`) | 製品のコード |
 
 この表は 2 か所で検査される。
@@ -112,6 +146,7 @@ aoto-desktop (Tauri、cpal)     aoto-cli (clap)      一番上: CLI は aoto-aud
   複数のクレートをまたぐテストは `aoto-harness` に置く。
 - **下の 2 層が I/O などに触れないこと**: `crates/aoto-core/clippy.toml` と `crates/aoto-engine/clippy.toml` の
   `disallowed-methods` / `disallowed-types`。`std::fs`、`std::thread::spawn`、`std::sync::Mutex` などを使うと clippy が落ちる。
+  `crates/aoto-app/clippy.toml` は、スレッドとロックを止める (ファイルは読み書きしてよい)。
 
 ## 音声エンジン
 
@@ -128,8 +163,8 @@ aoto-desktop (Tauri、cpal)     aoto-cli (clap)      一番上: CLI は aoto-aud
   持ち越す状態はフィルターとサンプルホールドだけ。
 - 内部は 64-bit float、出力は 32-bit float。0 dBFS を超えても止めない。リミッターは入れていない。
 
-アプリでは、`dispatch` のたびに最新の `Project` と `Runtime`、その文書の世代 (`Document::generation`。新規・開くのたびに変わる) を
-1 組にして `ArcSwap` に入れ、音声スレッドがそれを読む (ロックなし)。
+アプリでは、`App::execute` が通るたびに (上の「音声スレッドへの受け渡しは 1 か所」)、最新の `Project` と `Runtime`、
+その文書の世代 (`Document::generation`。新規・開くのたびに変わる) を 1 組にして `ArcSwap` に入れ、音声スレッドがそれを読む (ロックなし)。
 
 ### WAV 書き出し
 
@@ -206,8 +241,8 @@ RIFF の長さは `finish` で確定し、4 GiB を超える書き込みは `Err
 {"format":"aoto-project","version":3,"payload":{"project":{…},"undo":[…],"redo":[…],"revision":12,"next_id":40}}
 ```
 
-CLI のファイルモードもアプリも、読むときは `aoto_file::load`、書くときは `aoto_file::save` だけを通る。
-読んで・変えて・書く (CLI のファイルモードのコマンド) は `aoto_file::edit` を通る。
+読み書きするのは `aoto-app` だけで、読むときは `aoto_file::load`、書くときは `aoto_file::save` だけを通る。
+読んで・変えて・書く (CLI のファイルモードの編集。`aoto_app::execute_on_file`) は `aoto_file::edit` を通る。
 
 読み込みは次の順に進み、どこで断っても、開いているプロジェクトもファイルも変わらない。
 
@@ -223,7 +258,9 @@ CLI のファイルモードもアプリも、読むときは `aoto_file::load`�
    履歴は古い順にも通して見る: 消えた ID がまた現れる、ID の種類や入っている先 (親) が途中で変わるファイルも断る。
    値の範囲は `aoto-core` の `check_*` が唯一の定義で、コマンドと `Project::validate` の両方がそれを呼ぶ。
 
-保存はいつもいまの版で書く。隣に書いてから置き換えるので、途中で失敗しても元のファイルは残る。
+保存はいつもいまの版で書く。隣に新しく作ったファイル (`.<ファイル名>.<pid>.tmp`) に書いてから置き換えるので、途中で失敗しても元のファイルは残る。
+その名前にすでにファイルがあれば、触らずに別の名前 (`.<ファイル名>.<pid>.<n>.tmp`) を試す。失敗したときに消すのは、その保存が作ったファイルだけ。
+`aoto render` の書き出し先 (WAV) は、置き換えではなく、その場所に直に書く (プロジェクトファイルには書かない)。
 
 書き換えは、ファイルごとに 1 つずつ。`save` と `edit` は、隣の `.<ファイル名>.lock` を排他してから進む
 (プロジェクトファイルそのものは保存のたびに置き換わるので、排他の相手にできない。lock ファイルは消さない)。
@@ -245,8 +282,8 @@ CLI のファイルモードもアプリも、読むときは `aoto_file::load`�
 ## 起動中のアプリと CLI
 
 `aoto --live <コマンド>` は、アプリが待ち受けている Unix ソケット (既定は一時フォルダの `aoto-v<版>.sock`、`AOTO_SOCKET` で変更) に
-`Request` を 1 行の JSON で送る。アプリは GUI からの操作と同じ `handle` に渡し、結果を画面にも知らせる (`external_change` イベント)。
-コマンドのほかに、新規・開く・保存 (`aoto --live new / open / save`) もここを通る。
+`Request` を 1 行の JSON で送る。アプリは GUI からの操作と同じ `handle` (その先は `App::execute`) に渡し、
+結果を画面にも知らせる (`external_change` イベント)。コマンドのほかに、新規・開く・保存 (`aoto --live new / open / save`) もここを通る。
 
 ソケットの名前には、やりとりする JSON の形の版 (`aoto_ipc::PROTOCOL_VERSION`) が入る。版の違う CLI とアプリは互いを見つけられないので、
 読めない応答で失敗するのは、依頼が実行されたあとではなく、何も変わる前になる。形を変えたら版を上げる

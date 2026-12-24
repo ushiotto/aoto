@@ -2,16 +2,17 @@
 //!
 //! 監査 (#15) の A3 と「停止状態を Undo が復活」: 再生の状態がプロジェクトと Undo の履歴に入っていたので、
 //! 再生中にテンポを変えて保存し、開いて Undo すると、履歴の中の再生状態が戻って鳴り出していた。
-//! ここでは、ファイル (`aoto-file`) とエンジン (`aoto-engine`) を通して、鳴らないことを音で確かめる。
+//! ここでは、アプリの実行の入口 (`aoto-app`) とエンジン (`aoto-engine`) を通して、鳴らないことを音で確かめる。
 
 #![cfg(test)]
 
 use std::path::PathBuf;
 
+use aoto_app::{App, Document};
 use aoto_core::strategies::any_command;
 use aoto_core::{Command, CommandClass, Runtime, Session};
 use aoto_engine::{analyze, Engine};
-use aoto_file::Document;
+use aoto_ipc::Request;
 use proptest::prelude::*;
 
 const SAMPLE_RATE: u32 = 48_000;
@@ -28,32 +29,45 @@ fn peak_db(engine: &mut Engine, doc: &Document) -> Option<f64> {
     let mut out = vec![0.0f32; 4096];
     engine.render(
         doc.generation(),
-        doc.session.project(),
-        doc.session.runtime(),
+        doc.session().project(),
+        doc.session().runtime(),
         &mut out,
     );
     analyze(&out, SAMPLE_RATE).peak_db
 }
 
+fn dispatch(command: &Command) -> Request {
+    Request::Dispatch {
+        command: command.clone(),
+        expected_revision: None,
+    }
+}
+
+fn save(path: Option<&PathBuf>) -> Request {
+    Request::Save {
+        path: path.cloned(),
+    }
+}
+
 /// 開いた直後から、Undo / Redo を端から端までたどっても、1 サンプルも鳴らないこと。
-fn assert_silent_through_the_whole_history(engine: &mut Engine, doc: &mut Document) {
+fn assert_silent_through_the_whole_history(engine: &mut Engine, app: &mut App) {
     let silent = |engine: &mut Engine, doc: &Document, after: &str| {
-        assert_eq!(doc.session.runtime().playing(), [], "{after}");
+        assert_eq!(doc.session().runtime().playing(), [], "{after}");
         assert_eq!(
             peak_db(engine, doc),
             None,
             "{after}: 何も起動していないのに音が出ました"
         );
     };
-    silent(engine, doc, "open");
-    while doc.dispatch(&Command::Undo).is_ok() {
-        silent(engine, doc, "undo");
+    silent(engine, app.document(), "open");
+    while app.execute(&dispatch(&Command::Undo)).is_ok() {
+        silent(engine, app.document(), "undo");
     }
-    while doc.dispatch(&Command::Redo).is_ok() {
-        silent(engine, doc, "redo");
+    while app.execute(&dispatch(&Command::Redo)).is_ok() {
+        silent(engine, app.document(), "redo");
     }
-    while doc.dispatch(&Command::Undo).is_ok() {
-        silent(engine, doc, "undo again");
+    while app.execute(&dispatch(&Command::Undo)).is_ok() {
+        silent(engine, app.document(), "undo again");
     }
 }
 
@@ -62,15 +76,24 @@ fn assert_silent_through_the_whole_history(engine: &mut Engine, doc: &mut Docume
 fn play_edit_save_open_undo_is_silent() {
     let path = temp("audit");
     let mut engine = Engine::new(SAMPLE_RATE);
-    let mut doc = Document::unsaved(Session::demo());
-    doc.dispatch(&Command::SceneLaunch { scene: 3.into() })
-        .expect("launch");
-    assert!(peak_db(&mut engine, &doc).is_some(), "起動したら鳴る");
-    doc.dispatch(&Command::TempoSet { bpm: 140.0 })
+    let mut app = App::new(Session::demo(), |_| {});
+    let launch = dispatch(&Command::SceneLaunch { scene: 3.into() });
+    app.execute(&launch).expect("launch");
+    assert!(
+        peak_db(&mut engine, app.document()).is_some(),
+        "起動したら鳴る"
+    );
+    app.execute(&dispatch(&Command::TempoSet { bpm: 140.0 }))
         .expect("tempo");
-    assert!(peak_db(&mut engine, &doc).is_some(), "編集しても鳴り続ける");
-    doc.save(Some(&path)).expect("save");
-    assert!(peak_db(&mut engine, &doc).is_some(), "保存しても鳴り続ける");
+    assert!(
+        peak_db(&mut engine, app.document()).is_some(),
+        "編集しても鳴り続ける"
+    );
+    app.execute(&save(Some(&path))).expect("save");
+    assert!(
+        peak_db(&mut engine, app.document()).is_some(),
+        "保存しても鳴り続ける"
+    );
     let text = std::fs::read_to_string(&path).expect("read");
     assert!(
         !text.contains("playing") && !text.contains("runtime"),
@@ -78,23 +101,31 @@ fn play_edit_save_open_undo_is_silent() {
     );
 
     // 同じアプリで開き直す (エンジンは鳴らしていたときのまま)。
-    doc.open(&path).expect("open");
+    app.execute(&Request::Open { path: path.clone() })
+        .expect("open");
     let _ = std::fs::remove_file(&path);
-    assert_eq!(peak_db(&mut engine, &doc), None, "開いた直後は鳴らない");
-    doc.dispatch(&Command::Undo).expect("undo");
-    assert_eq!(doc.session.project().tempo, 174.0);
-    assert_eq!(doc.session.runtime(), &Runtime::default());
-    assert_eq!(peak_db(&mut engine, &doc), None, "Undo しても鳴らない");
+    assert_eq!(
+        peak_db(&mut engine, app.document()),
+        None,
+        "開いた直後は鳴らない"
+    );
+    app.execute(&dispatch(&Command::Undo)).expect("undo");
+    assert_eq!(app.document().session().project().tempo, 174.0);
+    assert_eq!(app.document().session().runtime(), &Runtime::default());
+    assert_eq!(
+        peak_db(&mut engine, app.document()),
+        None,
+        "Undo しても鳴らない"
+    );
     assert!(
-        doc.dispatch(&Command::Undo).is_err(),
+        app.execute(&dispatch(&Command::Undo)).is_err(),
         "起動は Undo の履歴に残っていない"
     );
-    assert_silent_through_the_whole_history(&mut engine, &mut doc);
+    assert_silent_through_the_whole_history(&mut engine, &mut app);
 
     // 開いたあとで起動すれば、鳴る。
-    doc.dispatch(&Command::SceneLaunch { scene: 3.into() })
-        .expect("launch");
-    assert!(peak_db(&mut engine, &doc).is_some());
+    app.execute(&launch).expect("launch");
+    assert!(peak_db(&mut engine, app.document()).is_some());
 }
 
 proptest! {
@@ -105,44 +136,46 @@ proptest! {
     ) {
         let path = temp("property");
         let mut engine = Engine::new(SAMPLE_RATE);
-        let mut doc = Document::unsaved(Session::demo());
-        doc.save(Some(&path)).expect("save");
+        let mut app = App::new(Session::demo(), |_| {});
+        app.execute(&save(Some(&path))).expect("save");
         for c in &cmds {
-            let before = doc.clone();
-            let result = doc.dispatch(c);
+            let before = app.document().clone();
+            let result = app.execute(&dispatch(c));
+            let doc = app.document();
             if result.is_err() {
-                prop_assert_eq!(&doc, &before);
+                prop_assert_eq!(doc, &before);
                 continue;
             }
             match c.class() {
                 // 起動・停止は、保存していない変更にも、Undo の履歴にも、プロジェクトの revision にも現れない。
                 CommandClass::Runtime => {
-                    prop_assert_eq!(doc.dirty, before.dirty, "{:?}", c);
-                    prop_assert_eq!(doc.session.undo_depth(), before.session.undo_depth());
-                    prop_assert_eq!(doc.session.revision(), before.session.revision());
+                    prop_assert_eq!(doc.dirty(), before.dirty(), "{:?}", c);
+                    prop_assert_eq!(doc.session().undo_depth(), before.session().undo_depth());
+                    prop_assert_eq!(doc.session().revision(), before.session().revision());
                     prop_assert_eq!(doc.generation(), before.generation());
                     prop_assert_eq!(
-                        aoto_file::format::encode(&doc.session).expect("encode"),
-                        aoto_file::format::encode(&before.session).expect("encode"),
+                        aoto_file::format::encode(doc.session()).expect("encode"),
+                        aoto_file::format::encode(before.session()).expect("encode"),
                         "{:?} が、保存される中身を変えました", c
                     );
                 }
-                CommandClass::Edit => prop_assert!(doc.dirty, "{:?}", c),
+                CommandClass::Edit => prop_assert!(doc.dirty(), "{:?}", c),
             }
         }
 
         // 保存して開く (または新規) と、世代が進み、何も鳴っていない。履歴をどうたどっても鳴り出さない。
-        let generation = doc.generation();
-        doc.save(None).expect("save");
-        let _ = peak_db(&mut engine, &doc);
-        if new {
-            doc.reset();
+        let generation = app.document().generation();
+        app.execute(&save(None)).expect("save");
+        let _ = peak_db(&mut engine, app.document());
+        let replace = if new {
+            Request::New
         } else {
-            doc.open(&path).expect("open");
-        }
+            Request::Open { path: path.clone() }
+        };
+        app.execute(&replace).expect("replace");
         let _ = std::fs::remove_file(&path);
-        prop_assert_ne!(doc.generation(), generation);
-        prop_assert_eq!(doc.session.runtime(), &Runtime::default());
-        assert_silent_through_the_whole_history(&mut engine, &mut doc);
+        prop_assert_ne!(app.document().generation(), generation);
+        prop_assert_eq!(app.document().session().runtime(), &Runtime::default());
+        assert_silent_through_the_whole_history(&mut engine, &mut app);
     }
 }

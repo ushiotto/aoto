@@ -19,12 +19,15 @@ export function onExternalChange(handler: (change: ExternalChange) => void) {
   };
 }
 
-export const getView = () => invoke<View>("get_view");
+/** アプリに依頼する唯一の入口。CLI (`aoto --live ...`) が送るものと同じ形で、アプリの中の同じ実行口に届く。 */
+const execute = (request: Request) => invoke<View>("execute", { request });
+
+export const getView = () => execute({ op: "show" });
 
 /** プロジェクトの中身を変える唯一の入口。 */
-export const dispatch = (command: Command) => invoke<View>("dispatch", { command });
+export const dispatch = (command: Command) => execute({ op: "dispatch", command });
 
-export const file = (request: FileRequest) => invoke<View>("file", { request });
+export const file = (request: FileRequest) => execute(request);
 
 const FILTERS = [{ name: "aoto プロジェクト", extensions: ["aoto"] }];
 

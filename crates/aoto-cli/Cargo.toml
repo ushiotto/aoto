@@ -10,14 +10,20 @@ name = "aoto"
 path = "src/main.rs"
 
 [dependencies]
+aoto-app.workspace = true
 aoto-audiofile.workspace = true
 aoto-core = { workspace = true, features = ["cli"] }
 aoto-engine.workspace = true
-aoto-file.workspace = true
 aoto-ipc.workspace = true
 clap.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
+
+[dev-dependencies]
+# 性質テストは、コマンドと依頼の生成器を使う。ファイルを直に読み書きするのは、テストの準備と確認だけ。
+aoto-file.workspace = true
+aoto-ipc = { workspace = true, features = ["proptest"] }
+proptest = "1"
 
 [lints]
 workspace = true
