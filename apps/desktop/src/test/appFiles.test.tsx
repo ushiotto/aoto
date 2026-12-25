@@ -34,43 +34,6 @@ test("Save on an unsaved project asks where to save, then saves there", async ()
   expect(requests()).toEqual([{ op: "save", path: "/Users/me/song.aoto", ...seen() }]);
 });
 
-// 独立レビュー (#89): 別名で保存は「上書きする」印なしで送る。断られたら、同じ場所へのもう 1 度の保存が、断りで見た版を置き換える。
-test("Save As never overwrites unasked: a refusal shows what is there, and saving there again replaces that version", async () => {
-  const found = { bytes: 12, sha256: "ab".repeat(32) };
-  serve(view({ path: "/Users/me/song.aoto" }));
-  vi.mocked(api.pickFileToSave).mockResolvedValue("/Users/me/other.aoto");
-  // 保存先には、ほかの aoto が作った曲がある。アプリは、何も書かずに、そこにある版を添えて断る。
-  answering({ kind: "conflict", message: "there is already a file", found });
-  const user = await renderApp();
-  const status = within(screen.getByRole("contentinfo"));
-
-  await user.click(screen.getByRole("button", { name: "Save As" }));
-  expect(
-    await status.findByText(/上書きしませんでした: there is already a file — 同じ場所へもう 1 度保存すると/u),
-  ).toBeDefined();
-  expect(requests()).toEqual([{ op: "save", path: "/Users/me/other.aoto", ...seen() }]);
-
-  answering({ path: "/Users/me/other.aoto" });
-  await user.click(screen.getByRole("button", { name: "Save As" }));
-  const token = `sha256:${found.sha256}:${found.bytes}`;
-  expect(await status.findByText(live(`save --overwrite ${token} /Users/me/other.aoto`))).toBeDefined();
-  expect(lastRequest()).toEqual({ op: "save", path: "/Users/me/other.aoto", overwrite: found, ...seen() });
-  expect(status.getByText("ok")).toBeDefined();
-});
-
-test("the status bar keeps saying that unsaved edits are not journalled until the app says they are", async () => {
-  serve(view({ protection: { state: "degraded", reason: "no storage space" } }));
-  answering({ protection: { state: "protected" }, revision: 1 });
-  const user = await renderApp();
-  const status = within(screen.getByRole("contentinfo"));
-  const notice = await status.findByText("未保存の編集を記録できていません");
-  expect(notice.title).toBe("未保存の編集を記録できていません: no storage space");
-
-  await user.click(screen.getByRole("button", { name: "テンポを上げる" }));
-  await status.findByText(/^\$ aoto --live tempo-set 121 /u);
-  expect(status.queryByText("未保存の編集を記録できていません")).toBeNull();
-});
-
 test("⌘S saves to the file on screen and ⌘O opens after confirming unsaved changes", async () => {
   serve(view({ path: "/Users/me/song.aoto", dirty: true, revision: 4 }));
   vi.mocked(api.confirmDiscard).mockResolvedValue(true);

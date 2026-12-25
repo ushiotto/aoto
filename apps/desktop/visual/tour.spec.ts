@@ -7,6 +7,7 @@ import { listControls } from "./controls";
 import { DESIGN_MESSAGE, designProblems } from "./designGuard";
 import { unmapped } from "./featureMap";
 import { LAYOUT_MESSAGE, layoutProblems } from "./layoutGuard";
+import { DIALOG_SCRIPTS } from "./scripts/dialogs";
 import { audioStepsOf, scriptOf, SHOTS } from "./shots";
 
 const OUT = join(import.meta.dirname, "out");
@@ -14,7 +15,11 @@ const OUT = join(import.meta.dirname, "out");
 for (const shot of SHOTS) {
   test(`${shot.name}: ${shot.shows}`, async ({ page }, testInfo) => {
     const script = scriptOf(shot);
-    await open(page, script, { path: shot.path ?? null, audio: shot.preferences?.audio ?? "running" });
+    await open(page, script, {
+      path: shot.path ?? null,
+      audio: shot.preferences?.audio ?? "running",
+      ...(shot.dialogs ? { dialogs: shot.dialogs.script } : {}),
+    });
 
     const status = page.getByRole("contentinfo");
     for (const [index, name] of (shot.clicks ?? []).entries()) {
@@ -58,6 +63,17 @@ for (const shot of SHOTS) {
       await expect(page.getByRole("alertdialog", { name: shot.keys.dialog, exact: true })).toBeVisible();
       // ダイアログを開くだけでは、何も送らない (終える依頼は、選んだあと)。
       expect(await takeReceived(page)).toEqual([]);
+    }
+    if (shot.dialogs) {
+      for (const name of shot.dialogs.presses) await page.getByRole("button", { name, exact: true }).click();
+      const dialog = page.getByRole("alertdialog");
+      if (shot.dialogs.shows === null) await expect(dialog).toHaveCount(0);
+      else await expect(page.getByRole("alertdialog", { name: shot.dialogs.shows, exact: true })).toBeVisible();
+      // 送った依頼は、どれも台本の手 (偽の API は、台本の手に当たる依頼が来るたびに、それを 1 つ減らす)。
+      // 起動したときに 1 度だけ音声の状態を読む依頼は、数えない。
+      const left = await page.evaluate(() => window.aotoStage?.documentSteps.length);
+      const asked = (await takeReceived(page)).filter(({ op }) => op !== "audio_status");
+      expect(asked).toHaveLength(DIALOG_SCRIPTS[shot.dialogs.script].steps.length - (left ?? 0));
     }
     if (shot.saveAs) {
       await page.getByRole("button", { name: "Save As", exact: true }).click();

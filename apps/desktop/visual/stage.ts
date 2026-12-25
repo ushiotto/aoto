@@ -1,5 +1,5 @@
 // 偽の API (visual/fakeApi.ts) が演じる舞台。Playwright 側が作ってページに渡し、ブラウザの中の偽物が読む。
-import type { AudioReport, Command, Meters, Project, Request, Runtime, View } from "../src/types";
+import type { AudioReport, Command, Meters, Project, Refusal, Request, Runtime, View } from "../src/types";
 
 /** 台本の 1 手: この Command を送ると、こうなる。crates/aoto-harness/tests/gui_scripts.rs が実際のモデルから作る。 */
 export type Step =
@@ -30,6 +30,18 @@ export interface AudioScript {
   steps: AudioStep[];
 }
 
+/** 文書の台本の 1 手: この依頼を送ると、こう答える。 */
+export type DocumentStep = { request: Request; view: View } | { request: Request; refusal: Refusal };
+
+/**
+ * 文書の台本 (visual/scripts/dialogs.ts): ファイルを扱うアプリの答えで決まる画面 (保存の競合、前の起動が残した作業)。
+ * crates/aoto-harness/tests/gui_dialogs.rs が、本物のアプリの答えから作る。
+ */
+export interface DocumentScript {
+  start: View;
+  steps: DocumentStep[];
+}
+
 export interface Stage {
   /** いまの状態。 */
   view: View;
@@ -41,6 +53,8 @@ export interface Stage {
   audioSteps: AudioStep[];
   /** まだ起きていない手 (先頭が次)。 */
   steps: Step[];
+  /** 文書の台本の、まだ起きていない手 (先頭が次)。 */
+  documentSteps: DocumentStep[];
   /** 台本に無い依頼にも、状態を変えずに「成功」と答える (機能地図で、どの操作が何を送るかだけを見るとき)。 */
   lenient: boolean;
   /** 画面から届いた依頼 (古い順)。 */

@@ -23,7 +23,7 @@ use std::process::ExitCode;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, TryLockError};
 use std::time::{Duration, Instant};
 
-use aoto_app::App;
+use aoto_app::{App, ProtectionWatch};
 use aoto_core::Session;
 use aoto_ipc::{
     AudioStatus, ExternalChange, Meters, Protection, Refusal, Request, RequestClass, View,
@@ -165,20 +165,15 @@ fn recovery_dir_from(chosen: Option<OsString>, home: Option<OsString>) -> Result
     }
 }
 
-/// 復旧用の記録を、決まった間隔でディスクへ書き出し続ける。守りの状態が変わったら、そのたびに 1 度だけ知らせる
-/// (画面と CLI には、どの答えにも状態が出る: `View.protection`)。
+/// 復旧用の記録を、決まった間隔でディスクへ書き出し続ける。守りの状態が変わったら、そのたびに 1 度だけ、画面と標準エラーに
+/// 知らせる (依頼への答えには、いつも状態が出ている: `View.protection`。これは、依頼なしで変わったときのためのもの)。
 fn keep_the_journal_flushed(handle: tauri::AppHandle) {
     std::thread::spawn(move || {
-        let mut told = Protection::Protected;
+        let mut watch = ProtectionWatch::START;
         loop {
-            let now = {
-                let state = handle.state::<AppState>();
-                let mut app = state.app();
-                app.flush();
-                app.protection()
-            };
-            if now != told {
-                match &now {
+            let changed = watch.flush(&mut handle.state::<AppState>().app());
+            if let Some(change) = changed {
+                match &change.protection {
                     Protection::Protected => {
                         report(format_args!("unsaved work is journalled again"));
                     }
@@ -186,7 +181,9 @@ fn keep_the_journal_flushed(handle: tauri::AppHandle) {
                         format_args!("unsaved work is not being journalled: {reason}"),
                     ),
                 }
-                told = now;
+                if let Err(e) = handle.emit("protection_changed", change) {
+                    report(format_args!("could not notify the window: {e}"));
+                }
             }
             std::thread::sleep(JOURNAL_FLUSH_INTERVAL);
         }

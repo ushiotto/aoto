@@ -14,13 +14,15 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Arc;
 
-use aoto_app::{execute_on_file, App, Error, PENDING_LIMIT_BYTES, SYNC_EVERY};
+use aoto_app::{execute_on_file, App, Error, ProtectionWatch, PENDING_LIMIT_BYTES, SYNC_EVERY};
 use aoto_core::{Command, Session};
+use aoto_file::recovery::{COUNTED_BYTES_EACH, COUNTED_BYTES_TOTAL};
 use aoto_file::{Belief, Dir, Disk, FileError, Files, Replace};
 use aoto_ipc::{
     Expected, Failure, FileIdentity, Protection, Recoverable, RecoveredWork, Request, Response,
     View,
 };
+use serde_json::{json, Value};
 
 /// テスト 1 つぶんのフォルダ: プロジェクトを置く場所と、復旧用の記録を置く場所。
 struct Workspace {
@@ -1356,4 +1358,193 @@ fn previous_journals_over_the_size_limit_are_reported_oldest_first_and_never_rem
     let view = run(&mut app, &tempo(98.0));
     assert_eq!(view.protection, Protection::Protected);
     assert_eq!(workspace.journals().len(), 3);
+}
+
+// 時間での書き出しだけが失敗すると、依頼への答えが無いので、画面は次の答えまで知らなかった (#87)。
+// 変わったときに 1 度だけ知らせ、同じ状態のあいだは黙っている。
+#[test]
+fn a_change_of_protection_without_a_request_is_told_exactly_once() {
+    let workspace = Workspace::new("watch");
+    let files = Counting::default();
+    let mut app = App::with_recovery_on(
+        Session::demo(),
+        &workspace.recovery(),
+        files.clone(),
+        |_| {},
+    );
+    let mut watch = ProtectionWatch::START;
+    run(&mut app, &tempo(100.0));
+    let shown = run(&mut app, &tempo(101.0));
+    assert_eq!(watch.flush(&mut app), None);
+
+    run(&mut app, &tempo(102.0));
+    files.fail_sync.store(true, Ordering::Relaxed);
+    let change = watch.flush(&mut app).expect("the flush failed");
+    assert!(matches!(&change.protection, Protection::Degraded { .. }));
+    // どの表示のあとのことかが分かる (古い知らせが、あとの表示を上書きしない)。
+    assert_eq!(
+        (change.document, change.sequence),
+        (shown.document, shown.sequence + 1)
+    );
+    for _ in 0..3 {
+        assert_eq!(watch.flush(&mut app), None);
+    }
+
+    files.fail_sync.store(false, Ordering::Relaxed);
+    run(&mut app, &tempo(103.0));
+    let again = watch.flush(&mut app).expect("journalled again");
+    assert_eq!(again.protection, Protection::Protected);
+    assert_eq!(watch.flush(&mut app), None);
+
+    // 弱まり、編集で戻り (その答えには「守られている」と出る)、見張りが見る前に、また時間での書き出しだけが失敗した。
+    // 前に知らせたものと同じ状態でも、画面が見ているのは「守られている」なので、もう 1 度知らせる。
+    files.fail_sync.store(true, Ordering::Relaxed);
+    run(&mut app, &tempo(104.0));
+    assert!(watch.flush(&mut app).is_some());
+    files.fail_sync.store(false, Ordering::Relaxed);
+    let shown = run(&mut app, &tempo(105.0));
+    assert_eq!(shown.protection, Protection::Protected);
+    run(&mut app, &tempo(106.0));
+    files.fail_sync.store(true, Ordering::Relaxed);
+    let change = watch.flush(&mut app).expect("the flush failed again");
+    assert!(matches!(&change.protection, Protection::Degraded { .. }));
+    assert_eq!(watch.flush(&mut app), None);
+}
+
+// 取り戻すかを決めるための目安: いつの作業で、編集がいくつあるか。
+#[test]
+fn unsaved_work_is_listed_with_when_it_was_written_and_how_many_edits_it_holds() {
+    let workspace = Workspace::new("listed");
+    let song = workspace.song();
+    let now = || {
+        let since = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .expect("after 1970");
+        u64::try_from(since.as_millis()).expect("fits")
+    };
+    let before = now();
+    let mut app = workspace.app();
+    run(&mut app, &open(&song));
+    for bpm in [100.0, 101.0, 102.0] {
+        run(&mut app, &tempo(bpm));
+    }
+    drop(app);
+    std::fs::write(
+        workspace.recovery().join("0000000000000000.7.journal"),
+        "not a journal",
+    )
+    .expect("damaged");
+
+    let listed = workspace.app().view().recovery;
+    let [damaged, found] = &listed[..] else {
+        panic!("{listed:?}");
+    };
+    assert_eq!(
+        (edits_of(found), edits_of(damaged)),
+        (json!({ "kind": "at_least", "count": 3 }), Value::Null)
+    );
+    let written = found.modified_ms.expect("a time");
+    // ファイルシステムの時刻は、時計より粗いことがある。
+    assert!(
+        (before.saturating_sub(2000)..=now() + 2000).contains(&written),
+        "{written}"
+    );
+}
+
+/// 一覧に出る編集の数 (CLI の `show` と、画面が受け取る形)。
+fn edits_of(listed: &Recoverable) -> Value {
+    serde_json::to_value(listed).expect("json")["edits"].take()
+}
+
+/// 記録 `file` のうしろを、長さだけ `bytes` まで伸ばす (ディスクは使わない)。
+fn stretch(file: &Path, bytes: u64) {
+    File::options()
+        .write(true)
+        .open(file)
+        .and_then(|file| file.set_len(bytes))
+        .expect("a sparse file");
+}
+
+// 独立レビュー (#97) の再現: 先頭の行が正しい記録のうしろが巨大だと、起動のたびに、終わりまで読んでいた。
+// 数えるために読む量には、記録ごとと合計の上限がある。超えたら「不明」と言い、取り戻す・捨てるは、選べるまま。
+#[test]
+fn a_journal_too_large_to_count_is_listed_as_unknown_and_can_still_be_recovered_or_discarded() {
+    let workspace = Workspace::new("uncounted");
+    let song = workspace.song();
+    let lost = work_then_crash(&workspace, &song);
+    let journal = workspace.recovery().join(&workspace.journals()[0]);
+    let whole = std::fs::read(&journal).expect("read");
+    // 編集の行のうしろに、書きかけの長い行 (0 が並ぶ) が付いた。
+    stretch(&journal, whole.len() as u64 + COUNTED_BYTES_EACH);
+
+    let mut app = workspace.app();
+    let [listed] = &app.view().recovery[..] else {
+        panic!("{:?}", app.view().recovery);
+    };
+    assert_eq!(edits_of(listed), json!({ "kind": "unknown" }));
+    assert_eq!(
+        (listed.path.as_deref(), &listed.problem),
+        (song.to_str(), &None)
+    );
+    // 数えなかった記録も、取り戻すときは終わりまで読む。落としたのは、書きかけの 1 行だけ。
+    let view = run(&mut app, &recover(listed, false));
+    assert_eq!(saved_form(app.document().session()), saved_form(&lost));
+    let work = view.recovered.expect("recovered");
+    assert_eq!((work.entries, work.dropped_last_entry), (3, true));
+
+    // 読めないほど大きければ、途中までを「取り戻せた」とは言わず、断る。記録は残り、捨てられる。
+    let workspace = Workspace::new("too-large");
+    let song = workspace.song();
+    work_then_crash(&workspace, &song);
+    let journal = workspace.recovery().join(&workspace.journals()[0]);
+    stretch(&journal, 600 * 1024 * 1024);
+    let mut app = workspace.app();
+    let listed = app.view().recovery[0].clone();
+    let error = refused(&mut app, &recover(&listed, false), &song);
+    assert!(
+        error.to_string().contains("too large to recover"),
+        "{error}"
+    );
+    assert!(journal.exists());
+    assert_eq!(run(&mut app, &discard(&listed)).recovery, NONE);
+}
+
+// 1 つずつは上限より小さい記録でも、数が多ければ、読む量は増える。合計の上限まで、新しいものから数える。
+#[test]
+fn the_edits_of_previous_work_are_counted_newest_first_up_to_a_total() {
+    let workspace = Workspace::new("total");
+    let song = workspace.song();
+    work_then_crash(&workspace, &song);
+    let first = workspace.recovery().join(&workspace.journals()[0]);
+    let start = std::fs::metadata(&first).expect("meta").len();
+    stretch(&first, start + COUNTED_BYTES_EACH / 2);
+    let fits = COUNTED_BYTES_TOTAL / (COUNTED_BYTES_EACH / 2);
+    let now = std::time::SystemTime::now();
+    for index in 0..fits + 2 {
+        let copy = workspace
+            .recovery()
+            .join(format!("0000000000000000.{index}.journal"));
+        std::fs::copy(&first, &copy).expect("copy");
+        File::options()
+            .write(true)
+            .open(&copy)
+            .and_then(|file| {
+                file.set_modified(now - std::time::Duration::from_secs(60 * (index + 1)))
+            })
+            .expect("time");
+    }
+    std::fs::remove_file(&first).expect("remove");
+
+    let mut listed = workspace.app().view().recovery;
+    listed.sort_by_key(|entry| std::cmp::Reverse(entry.modified_ms));
+    let unknown = json!({ "kind": "unknown" });
+    let known = listed
+        .iter()
+        .take_while(|entry| edits_of(entry) != unknown)
+        .count() as u64;
+    assert!((1..=fits).contains(&known), "{known} of {}", listed.len());
+    assert!(listed
+        .iter()
+        .skip(usize::try_from(known).expect("fits"))
+        .all(|entry| edits_of(entry) == unknown));
 }

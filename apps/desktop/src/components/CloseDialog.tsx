@@ -1,6 +1,6 @@
 import type { CloseChoice, CloseState } from "../logic/close";
 import { CLOSE_OPERATIONS, closeDialog } from "../logic/closeDialog";
-import { Dialog } from "./Dialog";
+import { Ask } from "./Ask";
 
 interface Props {
   closing: CloseState;
@@ -13,24 +13,5 @@ interface Props {
  */
 export function CloseDialog({ closing, choose }: Props) {
   const dialog = closeDialog(closing);
-  if (dialog === null) return null;
-  return (
-    <Dialog
-      // 段が替わるたびに作り直す: フォーカスを、その段の最初のボタンに置き直す。
-      key={dialog.title}
-      title={dialog.title}
-      buttons={dialog.buttons.map((button) => ({ ...button, operation: CLOSE_OPERATIONS[button.choice] }))}
-      escape={dialog.escape}
-      onChoose={choose}
-    >
-      {dialog.lines.map((line) => (
-        <p key={line}>{line}</p>
-      ))}
-      {dialog.error !== null && (
-        <p className="error" role="alert">
-          {dialog.error}
-        </p>
-      )}
-    </Dialog>
-  );
+  return dialog && <Ask dialog={dialog} operations={CLOSE_OPERATIONS} choose={choose} />;
 }

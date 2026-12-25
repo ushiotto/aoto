@@ -3,7 +3,8 @@ import { expect, test } from "vitest";
 import { closeScene as scene, refused, tick } from "../test/closeHarness";
 import { view } from "../test/fixtures";
 import type { Request } from "../types";
-import { EXIT_WAIT_MS, READ_WAIT_MS } from "./close";
+import { EXIT_WAIT_MS } from "./close";
+import { READ_WAIT_MS } from "./refusal";
 
 const CLEAN = view({ path: "/music/song.aoto" });
 const DIRTY = view({ path: "/music/song.aoto", dirty: true, revision: 3 });
@@ -67,7 +68,7 @@ test("a stale quit is not repeated on another document", async () => {
   });
 });
 
-test.each(["outcome_unknown", "stale", "conflict", "not_durable"] as const)(
+test.each(["outcome_unknown", "stale", "not_durable"] as const)(
   "a save that ends in %s stops the close, even when the document reads clean afterwards",
   async (kind) => {
     const { closer, app, sent, answers, last } = scene(DIRTY);
