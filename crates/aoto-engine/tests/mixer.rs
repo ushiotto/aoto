@@ -268,6 +268,112 @@ fn a_track_that_was_stopped_starts_at_its_current_value() {
     }
 }
 
+/// マスターも同じ: 何も鳴っていない (発音も余韻もない) ときに動かした値は、次の音の最初のサンプルから効く。
+/// 止まっているときも、クリップが次のノートを待っているときも。起動と同じ計画で届いても、前の音量から滑ってこない。
+#[test]
+fn a_master_moved_in_silence_is_at_its_value_when_the_sound_starts() {
+    let master = |volume_db| Command::MasterSetVolume { volume_db };
+    let stop = Command::TrackStop { track: 1.into() };
+    let launch = Command::SceneLaunch { scene: 1.into() };
+    let hear = |changes: &[&[Command]], frames: &[usize], cut: usize| {
+        let mut session = band(&[40]);
+        let mut engine = Engine::new(RATE);
+        let mut heard = Vec::new();
+        for (commands, frames) in changes.iter().zip(frames) {
+            run(&mut session, commands);
+            let mut left = *frames;
+            while left > 0 {
+                heard.extend(play(&mut engine, &session, left.min(cut)));
+                left -= left.min(cut);
+            }
+        }
+        bits(&heard)
+    };
+    let quiet = master(-70.0);
+    // 鳴らして止め、余韻が消えたあと、マスターと起動が同じ計画で届く。
+    let launch_quiet = [quiet.clone(), launch.clone()];
+    let late: [&[Command]; 3] = [
+        std::slice::from_ref(&launch),
+        std::slice::from_ref(&stop),
+        &launch_quiet,
+    ];
+    // 止めているあいだに、先に動かしておいたもの。
+    let stop_quiet = [stop.clone(), quiet.clone()];
+    let frames = [5_000, 48_000, 2_000];
+    for cut in [usize::MAX, 13] {
+        let heard = hear(&late, &frames, cut);
+        let early: [&[Command]; 4] = [
+            std::slice::from_ref(&launch),
+            std::slice::from_ref(&stop),
+            std::slice::from_ref(&quiet),
+            std::slice::from_ref(&launch),
+        ];
+        let expected = hear(&early, &[5_000, 24_000, 24_000, 2_000], cut);
+        assert!(
+            heard == expected,
+            "{cut} フレームずつ: 前の音量から滑っています"
+        );
+        // 余韻が鳴っているあいだに動かしたら、滑る (音が跳ばない)。
+        let sounding = hear(&[&[launch.clone()], &stop_quiet], &[5_000, 300], cut);
+        let steady = hear(&[&[launch.clone()], &[stop.clone()]], &[5_000, 300], cut);
+        let first = 5_000 * 2;
+        let (now, was) = (
+            f32::from_bits(sounding[first]),
+            f32::from_bits(steady[first]),
+        );
+        assert!(
+            was != 0.0 && (now / was - 1.0).abs() < 0.05,
+            "{was} → {now}"
+        );
+    }
+}
+
+/// クリップが次のノートを待っている (鳴っているものがない) あいだに動かしたマスターも、ノートの頭から効く。
+#[test]
+fn a_master_moved_while_a_clip_waits_is_at_its_value_when_the_note_starts() {
+    let waiting = |volume_db: f32| {
+        let mut session = Session::default();
+        run(
+            &mut session,
+            &[
+                Command::TrackAdd {
+                    name: "Voice".to_owned(),
+                },
+                Command::SceneAdd {
+                    name: "A".to_owned(),
+                },
+                Command::ClipSet {
+                    track: 1.into(),
+                    scene: 1.into(),
+                    name: "Clip".to_owned(),
+                },
+                Command::NoteAdd {
+                    track: 1.into(),
+                    scene: 1.into(),
+                    pitch: 40,
+                    start: 0.1,
+                    length: 1.0,
+                    velocity: 110,
+                },
+                Command::TempoSet { bpm: 120.0 },
+                Command::SceneLaunch { scene: 1.into() },
+                Command::MasterSetVolume { volume_db },
+            ],
+        );
+        session
+    };
+    let (before, after) = (waiting(0.0), waiting(-70.0));
+    // ノートは 2,400 フレームめから。
+    let mut engine = Engine::new(RATE);
+    assert!(play(&mut engine, &before, 2_350).iter().all(|x| *x == 0.0));
+    let heard = play(&mut engine, &after, 1_000);
+    let mut settled = Engine::new(RATE);
+    play(&mut settled, &after, 2_350);
+    let expected = play(&mut settled, &after, 1_000);
+    assert!(expected.iter().any(|x| *x != 0.0));
+    assert!(bits(&heard) == bits(&expected), "前の音量から滑っています");
+}
+
 /// 端まで振ると、反対側はちょうど無音で、こちら側は中央のときと 1 ビットも違わない (大きくならない)。
 #[test]
 fn hard_pan_silences_one_side_and_leaves_the_other_untouched() {
