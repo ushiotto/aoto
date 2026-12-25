@@ -52,19 +52,56 @@ test("the panel shows the settings from the device list and each choice sends on
   });
   answering({ audio: { status: faster } });
   await user.selectOptions(panel.getByRole("combobox", { name: "サンプルレート" }), "96000 Hz");
-  expect(requests()).toEqual([{ op: "audio_set", sample_rate: { hz: 96_000 } }]);
-  expect(await screen.findByText("$ aoto --live audio-set --sample-rate 96000")).toBeDefined();
+  // 依頼は、いつも 3 項目とも運ぶ。下の帯の行も、その依頼そのもの。
+  expect(requests()).toEqual([{ op: "audio_set", device: "default", sample_rate: { hz: 96_000 }, buffer: "default" }]);
+  expect(
+    await screen.findByText("$ aoto --live audio-set --device default --sample-rate 96000 --buffer default"),
+  ).toBeDefined();
   expect(panel.getByRole("combobox", { name: "サンプルレート" })).toHaveProperty("value", "96000");
   expect(panel.getByRole("status").textContent).toContain("設定を変えました");
 
   await user.selectOptions(panel.getByRole("combobox", { name: "バッファ" }), "256 フレーム");
-  expect(requests().at(-1)).toEqual({ op: "audio_set", buffer: { frames: 256 } });
-  expect(await screen.findByText("$ aoto --live audio-set --buffer 256")).toBeDefined();
+  expect(requests().at(-1)).toEqual({
+    op: "audio_set",
+    device: "default",
+    sample_rate: { hz: 96_000 },
+    buffer: { frames: 256 },
+  });
+  expect(
+    await screen.findByText("$ aoto --live audio-set --device default --sample-rate 96000 --buffer 256"),
+  ).toBeDefined();
 
   // デバイスを選ぶと、そのデバイスに固定する。
   await user.selectOptions(device, "Interface");
-  expect(requests().at(-1)).toEqual({ op: "audio_set", device: { id: "mock:b" } });
-  expect(await screen.findByText("$ aoto --live audio-set --device mock:b")).toBeDefined();
+  expect(requests().at(-1)).toEqual({
+    op: "audio_set",
+    device: { id: "mock:b" },
+    sample_rate: { hz: 96_000 },
+    buffer: "default",
+  });
+  expect(
+    await screen.findByText("$ aoto --live audio-set --device mock:b --sample-rate 96000 --buffer default"),
+  ).toBeDefined();
+});
+
+// レビュー (#90): 固定した B (96 kHz) が抜かれ、48 kHz だけの A が残ると、画面からは戻せなかった。
+test("a device that does not take the chosen rate is reached in one request, back to its defaults", async () => {
+  const stuck = {
+    ...audioLost(),
+    settings: { device: { id: "mock:b" }, sample_rate: { hz: 96_000 }, buffer: { frames: 128 } },
+  } satisfies ReturnType<typeof audioLost>;
+  serve(view(), audioReport(stuck, [audioDevice({ is_default: true, sample_rates: [48_000], buffer_frames: null })]));
+  const user = await renderApp();
+  await screen.findByText("audio ✕");
+  await user.click(indicator());
+  const panel = within(screen.getByRole("region", { name: "音声の設定" }));
+  await user.selectOptions(panel.getByRole("combobox", { name: "出力デバイス" }), "Speakers (既定)");
+  expect(requests()).toEqual([
+    { op: "audio_set", device: { id: "mock:a" }, sample_rate: "default", buffer: "default" },
+  ]);
+  expect(
+    await screen.findByText("$ aoto --live audio-set --device mock:a --sample-rate default --buffer default"),
+  ).toBeDefined();
 });
 
 test("the follow-default toggle and restart are one request each", async () => {
@@ -75,12 +112,16 @@ test("the follow-default toggle and restart are one request each", async () => {
   });
   answering({ audio: { status: fixed } });
   await user.click(panel.getByRole("button", { name: "既定についていく" }));
-  expect(requests()).toEqual([{ op: "audio_set", device: { id: "mock:a" } }]);
-  expect(await screen.findByText("$ aoto --live audio-set --device mock:a")).toBeDefined();
+  expect(requests()).toEqual([
+    { op: "audio_set", device: { id: "mock:a" }, sample_rate: "default", buffer: "default" },
+  ]);
+  expect(
+    await screen.findByText("$ aoto --live audio-set --device mock:a --sample-rate default --buffer default"),
+  ).toBeDefined();
   expect(panel.getByRole("button", { name: "既定についていく" }).getAttribute("aria-pressed")).toBe("false");
 
   await user.click(panel.getByRole("button", { name: "既定についていく" }));
-  expect(requests().at(-1)).toEqual({ op: "audio_set", device: "default" });
+  expect(requests().at(-1)).toEqual({ op: "audio_set", device: "default", sample_rate: "default", buffer: "default" });
 
   await user.click(panel.getByRole("button", { name: "Restart" }));
   expect(requests().at(-1)).toEqual({ op: "audio_restart" });
@@ -98,7 +139,9 @@ test("a refused setting shows why next to its line, changes nothing, and the lis
   const reads = audioReads();
   await user.selectOptions(panel.getByRole("combobox", { name: "出力デバイス" }), "Interface");
   expect(await screen.findByText('there is no output device "mock:b"')).toBeDefined();
-  expect(screen.getByText("$ aoto --live audio-set --device mock:b")).toBeDefined();
+  expect(
+    screen.getByText("$ aoto --live audio-set --device mock:b --sample-rate default --buffer default"),
+  ).toBeDefined();
   // 読み直した一覧には、もう無い。設定は、変わっていない。
   await vi.waitFor(() => {
     expect(audioReads()).toBe(reads + 1);

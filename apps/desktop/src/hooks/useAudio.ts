@@ -7,7 +7,7 @@ import type { Session } from "./useSession";
 
 export interface Audio {
   /** 音声の設定を変える。CLI の `aoto --live audio-set …` と同じ操作。 */
-  set: (change: AudioChange) => void;
+  set: (change: AudioChange | null) => void;
   /** 音声の流れを開き直す。CLI の `aoto --live audio-restart` と同じ操作。 */
   restart: () => void;
   /** 音声の設定の欄を開く・閉じる。開くときに、デバイスの一覧を読み直す。 */
@@ -50,8 +50,8 @@ export function useAudio({ send, notice, preferences }: Pick<Session, "send" | "
   );
 
   const set = useCallback(
-    (change: AudioChange) => {
-      request(audioSet(change));
+    (change: AudioChange | null) => {
+      if (change !== null) request(audioSet(change));
     },
     [request],
   );

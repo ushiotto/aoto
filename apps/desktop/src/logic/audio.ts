@@ -6,6 +6,7 @@ import type {
   AudioEventKind,
   AudioFailure,
   AudioReport,
+  AudioSettings,
   AudioStatus,
   Request,
 } from "../types";
@@ -130,8 +131,30 @@ export function chosenValues(seen: AudioSeen): { device: string; rate: string; b
   };
 }
 
+/**
+ * 設定の全体を、依頼 1 つぶんの変更にする (デバイス・レート・バッファを、いつも 3 つとも書く)。
+ *
+ * 行き先のデバイスが受け付けないレート・バッファは、同じ依頼の中で既定に戻す: 1 項目ずつ送ると、どの順でも断られる
+ * 組み合わせがある (固定したデバイスが抜かれ、残ったデバイスが、選んであるレートを受け付けない)。
+ * 行き先のデバイスが一覧に無ければ、何を受け付けるか分からないので、そのまま送る (アプリが、種類つきで断る)。
+ */
+function fitted(seen: AudioSeen, settings: AudioSettings): AudioChange {
+  const { device, sample_rate: rate, buffer } = settings;
+  const target = seen.devices.find((listed) => (device === DEFAULT ? listed.is_default : listed.id === device.id));
+  if (target === undefined) return { device, sample_rate: rate, buffer };
+  const range = target.buffer_frames;
+  const rateFits = rate === DEFAULT || target.sample_rates.includes(rate.hz);
+  const bufferFits = buffer === DEFAULT || (range !== null && buffer.frames >= range.min && buffer.frames <= range.max);
+  return { device, sample_rate: rateFits ? rate : DEFAULT, buffer: bufferFits ? buffer : DEFAULT };
+}
+
+/** いまの設定の一部を替えた変更。まだ状態を読んでいなければ null (元にする設定が無い)。 */
+function changed(seen: AudioSeen, change: Partial<AudioSettings>): AudioChange | null {
+  return seen.status === null ? null : fitted(seen, { ...seen.status.settings, ...change });
+}
+
 /** デバイスを選んだ: そのデバイスに固定する。 */
-export const deviceChange = (id: string): AudioChange => ({ device: { id } });
+export const deviceChange = (seen: AudioSeen, id: string): AudioChange | null => changed(seen, { device: { id } });
 
 /**
  * 「既定についていく」を切り替えた。入れたら、既定についていく。切ったら、いま指しているデバイスに固定する
@@ -139,20 +162,18 @@ export const deviceChange = (id: string): AudioChange => ({ device: { id } });
  */
 export function followChange(seen: AudioSeen): AudioChange | null {
   if (seen.status === null) return null;
-  if (!followsDefault(seen.status)) return { device: DEFAULT };
+  if (!followsDefault(seen.status)) return changed(seen, { device: DEFAULT });
   const id = chosenDeviceId(seen);
-  return id === null ? null : deviceChange(id);
+  return id === null ? null : deviceChange(seen, id);
 }
 
 /** サンプルレートを選んだ。 */
-export const rateChange = (value: string): AudioChange => ({
-  sample_rate: value === DEFAULT ? DEFAULT : { hz: Number(value) },
-});
+export const rateChange = (seen: AudioSeen, value: string): AudioChange | null =>
+  changed(seen, { sample_rate: value === DEFAULT ? DEFAULT : { hz: Number(value) } });
 
 /** バッファの大きさを選んだ。 */
-export const bufferChange = (value: string): AudioChange => ({
-  buffer: value === DEFAULT ? DEFAULT : { frames: Number(value) },
-});
+export const bufferChange = (seen: AudioSeen, value: string): AudioChange | null =>
+  changed(seen, { buffer: value === DEFAULT ? DEFAULT : { frames: Number(value) } });
 
 const FAILURES: Readonly<Record<AudioFailure, string>> = {
   device_lost: "デバイスが見つかりません",
