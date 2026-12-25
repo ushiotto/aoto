@@ -190,13 +190,13 @@ pub enum Command {
         /// A: すること
         a: FollowDeed<ClipRef>,
         /// A を選ぶ重み (0〜100)
-        #[cfg_attr(feature = "cli", arg(long, default_value_t = 100))]
+        #[cfg_attr(feature = "cli", arg(default_value_t = 100))]
         chance_a: u8,
         /// B: すること
-        #[cfg_attr(feature = "cli", arg(long, default_value = "nothing"))]
+        #[cfg_attr(feature = "cli", arg(default_value = "nothing"))]
         b: FollowDeed<ClipRef>,
         /// B を選ぶ重み (0〜100)
-        #[cfg_attr(feature = "cli", arg(long, default_value_t = 0))]
+        #[cfg_attr(feature = "cli", arg(default_value_t = 0))]
         chance_b: u8,
     },
     /// クリップのフォローアクションをなくす (鳴り続ける)

@@ -100,6 +100,8 @@ fn needs_a_newer_version(command: &Command) -> bool {
             | Command::LaunchSetEmptySlots { .. }
             | Command::ClipSetLaunchMode { .. }
             | Command::ClipSetLaunchQuantize { .. }
+            | Command::ClipSetFollow { .. }
+            | Command::ClipClearFollow { .. }
             | Command::DeviceInsert { .. }
             | Command::DeviceRemove { .. }
             | Command::DeviceMove { .. }

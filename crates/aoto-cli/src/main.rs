@@ -112,6 +112,10 @@ enum Action {
         /// メトロノームを入れる (入れなければ、プロジェクトで入れてあっても書き出さない。カウントインは書き出さない)
         #[arg(long)]
         click: bool,
+        /// フォローアクションの選び方の種。同じ種なら、いつも同じ演奏になる。省くと 0 (起動中のアプリでいま鳴っているものを
+        /// 書き出すときは、アプリの種)
+        #[arg(long)]
+        seed: Option<u32>,
         #[arg(long, default_value_t = 48_000)]
         sample_rate: u32,
         /// PCM (i24/i16) は範囲外をクリップする。統計は変換前の値
@@ -515,6 +519,7 @@ fn run_with(cli: &Cli, socket: &Path) -> Result<String, CliError> {
         clip,
         bars,
         click,
+        seed,
         sample_rate,
         format,
     } = &cli.action
@@ -525,6 +530,10 @@ fn run_with(cli: &Cli, socket: &Path) -> Result<String, CliError> {
             (true, true) => view.runtime.clone(),
             (true, false) => return Err(CliError::NothingToPlay),
             (false, _) => Runtime::launching(&view.project, &launches)?,
+        };
+        let runtime = match seed {
+            Some(seed) => runtime.with_follow_seed(*seed),
+            None => runtime,
         };
         let order = Rendering {
             out,

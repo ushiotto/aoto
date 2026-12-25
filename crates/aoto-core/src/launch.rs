@@ -187,7 +187,9 @@ pub struct ClipLaunchSettings {
     pub mode: LaunchMode,
     /// このクリップの起動が待つ境界。`null` なら、プロジェクトの設定 ([`LaunchSettings::quantize`]) に従う。
     pub quantize: Option<LaunchQuantize>,
-    /// 決めた長さだけ鳴ったあとにすること。`null` なら、鳴り続ける ([`crate::follow`])。
+    /// 決めた長さだけ鳴ったあとにすること。なければ鳴り続け、JSON には現れない ([`crate::follow`])。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
     pub follow: Option<FollowAction>,
 }
 
