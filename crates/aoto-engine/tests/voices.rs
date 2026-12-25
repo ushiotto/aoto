@@ -1196,3 +1196,36 @@ fn the_cut_of_the_silent_gap_while_stopped_does_not_change_the_relaunch() {
         "止めているあいだの切り方で、起動し直したあとの音が変わります (エフェクト: 切り方): {different:?}"
     );
 }
+
+/// 再生位置を、発音のフレームちょうどへ移しても、鳴っていた発音は 1 ms かけて消える (その場では切れない)。
+/// 「まだ 1 フレームも鳴っていない」かどうかは、発音したフレームと再生位置を比べては決められない: 位置は巻き戻る。
+#[test]
+fn locating_onto_a_note_on_frame_still_fades_the_stolen_voices() {
+    let notes: Vec<NoteSpec> = (0..VOICES_PER_TRACK).map(|_| (45, 0.0, 1.0, 127)).collect();
+    let plan = plan(&session(Instrument::Saw, 120.0, 4.0, &notes));
+    let mut engine = Engine::new(SR);
+    let before = render(&mut engine, &plan, 6_000);
+    // 32 個とも、フレーム 0 で発音している。そこへ戻ると、同じ 32 個がもう一度発音して、前の 32 個を横取りする。
+    engine.locate(SampleFrame::ZERO);
+    let after = render(&mut engine, &plan, 1);
+    let census = engine.census();
+    assert_eq!(
+        (census.stolen, census.fading, census.rejected),
+        (32, 32, 0),
+        "{census:?}"
+    );
+    let (last, first) = (f64::from(before[5_999]), f64::from(after[0]));
+    assert!(last.abs() > 1.0, "鳴っていません ({last})");
+    assert!(
+        (first - last).abs() < 0.2,
+        "位置を移したフレームで、{last} から {first} へ跳ねています"
+    );
+    let fade = fade_frames(SR);
+    let rest = render(&mut engine, &plan, fade);
+    assert_eq!(engine.census().fading, 0);
+    let step = rest
+        .windows(2)
+        .map(|pair| f64::from((pair[1] - pair[0]).abs()))
+        .fold((f64::from(rest[0]) - first).abs(), f64::max);
+    assert!(step < 0.2, "消えていく途中で、差が {step} あります");
+}
