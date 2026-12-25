@@ -483,3 +483,20 @@ proptest! {
         }
     }
 }
+
+/// 別のアプリの読み込みを渡しても、自分の読み込みは終わったことにならない (同じ音を、もう 1 つ読み始めない)。
+#[test]
+fn a_load_of_another_app_does_not_end_the_running_one() {
+    let mut desk = Desk::with_song("own-load", 1);
+    let mut other = Desk::with_song("other-load", 1);
+    desk.choose(1, 1);
+    other.choose(1, 2);
+    let own = desk.loads.try_recv().expect("a load");
+    let foreign = other.loads.try_recv().expect("a load");
+    let view = desk.app.execute(foreign.run()).expect("ignored");
+    assert_eq!(status(&view), [SampleStatus::Loading]);
+    assert!(desk.is_idle());
+    let view = desk.app.execute(own.run()).expect("loaded");
+    assert_eq!(status(&view), [SampleStatus::Ready]);
+    assert_eq!(desk.first("kick.wav"), Some(value(1)));
+}

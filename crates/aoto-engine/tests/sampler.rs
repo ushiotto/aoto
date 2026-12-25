@@ -430,6 +430,77 @@ fn a_replaced_clip_stops_its_one_shots_and_a_loop_turn_does_not() {
     assert!(out[600..].iter().all(|frame| *frame == [0.0; 2]));
 }
 
+/// 起動や停止ではなく、鳴っているクリップそのものを消したときも、離したあとのワンショットは残らない。
+#[test]
+fn a_cleared_clip_stops_its_one_shots() {
+    let flat = sound(SR, &[vec![0.5; 200_000]]);
+    let mut studio = Studio::playing(flat, 4.0, &[(60, 0.0, 0.25, 127)]);
+    studio.set(ParamId::SmpMode, SampleMode::OneShot);
+    let mut engine = Engine::new(SR);
+    render(&mut engine, &studio.plan(), BEAT);
+    assert_eq!(engine.census().sounding, 1);
+    studio.run(&[Command::ClipClear {
+        track: 1.into(),
+        scene: 1.into(),
+    }]);
+    let out = render(&mut engine, &studio.plan(), 2_000);
+    assert!(out[600..].iter().all(|frame| *frame == [0.0; 2]));
+    assert_eq!(engine.census().sounding, 0);
+}
+
+/// 曲を止める、別の位置へ移す、のどちらでも、離したあとのワンショットは残らない。
+#[test]
+fn stopping_or_moving_the_song_stops_its_one_shots() {
+    for command in [
+        Command::TransportStop,
+        Command::TransportSeek {
+            position: aoto_core::SongPosition::from(2.0),
+        },
+    ] {
+        let flat = sound(SR, &[vec![0.5; 200_000]]);
+        let mut studio = Studio::playing(flat, 4.0, &[(60, 0.0, 0.25, 127)]);
+        studio.set(ParamId::SmpMode, SampleMode::OneShot);
+        let mut engine = Engine::new(SR);
+        render(&mut engine, &studio.plan(), BEAT);
+        assert_eq!(engine.census().sounding, 1);
+        studio.run(&[command]);
+        let out = render(&mut engine, &studio.plan(), 2_000);
+        assert!(out[600..].iter().all(|frame| *frame == [0.0; 2]));
+        assert_eq!(engine.census().sounding, 0);
+    }
+}
+
+/// 消えていく発音の置き場がふさがって、新しいノートを鳴らせないとき、横取りされるはずだった発音は鳴り続ける。
+#[test]
+fn a_note_that_finds_no_room_leaves_the_sounding_ones_alone() {
+    let flat = sound(SR, &[vec![0.5; 96_000]]);
+    // 1 フレームに 1 つずつ、100 個。消し込み (48 フレーム) のあいだに、32 個より多く横取りしようとする。
+    let notes: Vec<NoteSpec> = (0..100)
+        .map(|n| (60, f64::from(n) / BEAT as f64, 3.0, 127))
+        .collect();
+    let studio = Studio::playing(flat, 4.0, &notes);
+    let mut engine = Engine::new(SR);
+    let out = left(&render(&mut engine, &studio.plan(), 1_000));
+    assert!(engine.census().rejected > 0);
+    assert_eq!(out[500], 32.0 * 0.5);
+}
+
+#[test]
+fn fine_tuning_moves_the_pitch_by_cents() {
+    for cents in [-100.0, -35.0, 50.0] {
+        let mut studio = Studio::playing(
+            sound(SR, &[sine(0.01, 20_000)]),
+            4.0,
+            &[(60, 0.0, 1.0, 127)],
+        );
+        studio.set(ParamId::SmpFine, cents);
+        let out = left(&play(&studio, 9_000));
+        let speed = (f64::from(cents) / 1_200.0).exp2();
+        let (level, error) = fit(&out[1_000..], 0.01 * speed);
+        assert!((level - 1.0).abs() < 1e-3 && error < 1e-4, "{cents}");
+    }
+}
+
 #[test]
 fn a_change_reaches_the_next_note_only() {
     let notes = [(60, 0.0, 1.0, 127), (60, 2.0, 1.0, 127)];

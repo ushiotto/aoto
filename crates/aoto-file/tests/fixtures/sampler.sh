@@ -29,9 +29,8 @@ a track-set-sample 2 3
 a track-remove 2
 a undo
 a track-clear-sample 1
-a undo
+a track-set-sample 1 1
 a device-set-param 1 1 instrument kick
 a device-set-param 1 1 instrument sampler
 a track-set-sample 1 3
-a undo
 a undo
