@@ -6,9 +6,9 @@
 use std::path::{Path, PathBuf};
 
 use aoto_core::{
-    Clip, Command, DeviceSettings, Distortion, Filter, Generation, Instrument, Note, ParamId,
-    ParamValue, Project, Range, Scene, Session, Track, MAX_BPM, MAX_CLIP_BEATS, MAX_NOTES_PER_CLIP,
-    MAX_TRACKS, MIN_BPM,
+    Clip, Command, DeviceKind, DeviceSettings, Distortion, Filter, Generation, Instrument, Note,
+    ParamId, ParamValue, Project, Range, Scene, Session, Track, MAX_BPM, MAX_CLIP_BEATS,
+    MAX_NOTES_PER_CLIP, MAX_TRACKS, MIN_BPM,
 };
 use aoto_engine::Engine;
 use aoto_file::MAX_FILE_BYTES;
@@ -329,15 +329,16 @@ const BROKEN: &[(&str, &str, &str)] = &[
         "141",
         "undo history entry 3: the history does not fit the project: the tempo is not 141",
     ),
+    // パラメータの変更の宛先は ID。その ID のトラックがない、そのトラックにその ID のデバイスがない。
     (
-        "/history/redo/0/changes/0/track",
-        "9",
-        "redo history entry 1: the history does not fit the project: there is no track 9",
+        "/history/redo/0/changes/0/track_id",
+        "100000",
+        "redo history entry 1: the history does not fit the project: there is no track id:100000",
     ),
     (
-        "/history/redo/0/changes/0/track",
-        "0",
-        "redo history entry 1: the history does not fit the project: there is no track 0",
+        "/history/redo/0/changes/0/device_id",
+        "7",
+        "redo history entry 1: the history does not fit the project: track id:7 has no device id:7",
     ),
     // 位置の番号は、状態ごとに別々で、次に付ける番号より小さい。
     (
@@ -712,6 +713,94 @@ fn a_history_in_which_an_id_changes_what_it_names_is_refused() {
             "undo history entry 10:",
             "id 17 belonged to id 16 earlier in the history",
             "here it belongs to id 24",
+        ],
+    );
+}
+
+// 独立レビュー (#85): 1 つの段の中でなら、消えた ID が「同じものとして」戻ってよかった。デバイスは種類を見ていなかったので、
+// クラッシャーを抜いて同じ ID のフィルターを挿す段が読めた。Undo すると、エンジンはフィルターの状態を持ったままの置き場に
+// クラッシャーを通すことになる。デバイスの ID は、同じ段の中でも挿し直せない。種類は、履歴のどこでも変わらない。
+#[test]
+fn a_device_id_is_never_inserted_again_and_never_changes_its_kind() {
+    // トラック 1 (デバイス 2-6: 音源、歪み、クラッシャー 4、フィルター、音量)。クラッシャーを抜いて、同じ位置に挿す (ID 7)。
+    let reinserted = |kind: DeviceKind| {
+        let mut session = Session::default();
+        let name = "A".to_owned();
+        session
+            .dispatch(&Command::TrackAdd { name })
+            .expect("track");
+        session
+            .dispatch(&Command::tune(1, ParamId::CrushBits, 1))
+            .expect("bits");
+        let (track, device) = (1.into(), 3.into());
+        let batch = [
+            Command::DeviceRemove { track, device },
+            Command::DeviceInsert {
+                track,
+                position: 3,
+                kind,
+            },
+        ];
+        session.transact(&batch, None, None).expect("batch");
+        let text = aoto_file::format::encode(&session).expect("encode");
+        let file: Value = serde_json::from_str(&text).expect("json");
+        assert_eq!(
+            file["payload"]["project"]["tracks"][0]["devices"][2]["id"],
+            7
+        );
+        let changes = &file["payload"]["history"]["undo"][2]["changes"];
+        assert_eq!(changes[0]["value"]["id"], 4, "{changes}");
+        assert_eq!(changes[1]["value"]["id"], 7, "{changes}");
+        file
+    };
+    // 挿したデバイスが、抜いたクラッシャーの ID 4 を名乗る。
+    let same_id = |mut file: Value| {
+        file["payload"]["project"]["tracks"][0]["devices"][2]["id"] = json!(4);
+        file["payload"]["history"]["undo"][2]["changes"][1]["value"]["id"] = json!(4);
+        file
+    };
+    for kind in [DeviceKind::Filter, DeviceKind::Crush] {
+        let file = reinserted(kind);
+        open_text("device-reinserted-valid", &file.to_string()).expect("the untouched file loads");
+        assert_refused(
+            "device-reinserted",
+            &same_id(file),
+            &[
+                "undo history entry 3:",
+                "device id 4 was removed in this step and is inserted again",
+            ],
+        );
+    }
+
+    // トラックを丸ごと入れ替える段 (版 3 からの移行が作る) では、デバイスも同じ ID で戻る。種類が同じなら、よい。
+    let mut file = reinserted(DeviceKind::Filter);
+    let track = file["payload"]["project"]["tracks"][0].clone();
+    append_entry(
+        &mut file,
+        json!([
+            {"type": "track_removed", "track": 1, "value": track},
+            {"type": "track_added", "track": 1, "value": track},
+        ]),
+    );
+    open_text("track-replaced", &file.to_string()).expect("the same devices come back");
+    // 戻ってきたトラックで、ID 5 のフィルターがクラッシャーになっている。
+    let mut changed = track.clone();
+    assert_eq!(changed["devices"][3]["kind"], "filter");
+    changed["devices"][3] =
+        json!({"id": 5, "bypassed": false, "kind": "crush", "crush_bits": 0, "crush_rate_hz": 0.0});
+    file["payload"]["project"]["tracks"][0] = changed.clone();
+    let entry = file["payload"]["history"]["undo"]
+        .as_array_mut()
+        .and_then(|undo| undo.last_mut())
+        .expect("entry");
+    entry["changes"][1]["value"] = changed;
+    assert_refused(
+        "device-kind",
+        &file,
+        &[
+            "undo history entry 4:",
+            "id 5 was a filter device earlier in the history",
+            "here it is a crush device",
         ],
     );
 }

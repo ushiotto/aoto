@@ -203,9 +203,10 @@ proptest! {
         prop_assert!(timeline(&loaded) == timeline(&s), "Undo / Redo でたどる状態が違います");
         prop_assert_eq!(loaded.revision(), s.revision());
         prop_assert_eq!(loaded.runtime(), &Runtime::default());
-        // 封筒ができる前のファイルは、裸の Session だった。その形でも同じものが読める。
-        let legacy = serde_json::to_string(&s).expect("serialize");
-        prop_assert_eq!(&aoto_file::format::decode(&legacy).expect("version 0"), &loaded);
+        // 封筒のない JSON は、封筒ができる前 (版 0) のファイルと名乗っている。いまの版の形の中身は、そうではないので断る
+        // (デモのトラックは、消しても履歴に残る。だから、どのコマンド列のあとでも、版 4 までの形にはならない)。
+        let bare = serde_json::to_string(&s).expect("serialize");
+        prop_assert!(aoto_file::format::decode(&bare).is_err());
 
         let mut engine = aoto_engine::Engine::new(48_000);
         let mut out = [0.0f32; 256];

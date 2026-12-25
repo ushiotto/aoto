@@ -1,7 +1,15 @@
 //! 古い版のペイロードを、いまの版まで 1 つずつ上げる手順。
 //!
-//! 手順は型のない JSON ([`Value`]) を書き換える。古い版の形を Rust の型として残さなくてよいようにするため。
+//! 手順は型のない JSON ([`Value`]) を書き換える (値を読み直さないので、数は 1 ビットも変わらない)。
 //! いまの版まで上げたあとで、[`crate::format`] が型つきで読み、検査する。
+//!
+//! # 版の言い分は、確かめる
+//!
+//! 封筒に版 N と書いてあるファイルは、版 N の中身でなければならない。手順は、自分より新しい形の部分を触らずに残す
+//! (版 0 のはずの裸の `Session` が、すでに ID や `history` を持っていても壊さない) が、それは版 4 までの話:
+//! 版 4 → 5 の手順は、書き換える前に、ペイロードを版 4 の型で読んで版 4 の aoto と同じ検査を通す ([`crate::v4`])。
+//! だから、版 4 以下と名乗るファイルは、版 4 の aoto が開けたものだけが通る (版 5 の形の中身に版 4 と書いても、断る)。
+//! 中身を作り直す手順を足すときは、同じように、作り直す前の版の型を凍結して検査する。
 //!
 //! # 版を上げる (ファイルの形を変える) とき
 //!
@@ -21,18 +29,31 @@ mod v4_to_v5;
 
 use serde_json::Value;
 
-/// ペイロードに、手順が運べない項目があれば、その場所 (JSON pointer) を返す ([`Step::check`])。
-pub type Check = fn(&Value) -> Result<(), String>;
+/// 手順が、その版のペイロードを運べない理由 ([`Step::check`])。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Refusal {
+    /// その版にない項目がある。場所 (JSON pointer)。
+    UnknownField(String),
+    /// その版に要る項目がない。場所 (JSON pointer)。
+    MissingField(String),
+    /// その版の形をしていない (型が違う、など)。
+    Shape(String),
+    /// 形は合っているが、その版の aoto が作れない中身 (範囲の外の値、状態に合わない履歴、など)。
+    Invalid(String),
+}
+
+/// ペイロードが、その手順の版 ([`Step::from`]) のファイルとして運べるものかを見る。
+pub type Check = fn(&Value) -> Result<(), Refusal>;
 
 /// 版 `from` のペイロードを、版 `from + 1` のペイロードに書き換える手順。
 #[derive(Debug, Clone, Copy)]
 pub struct Step {
     pub from: u64,
-    /// 書き換える前に、この手順が運べない項目 (その版にない項目) がペイロードにないかを見る。
-    /// あれば、その場所 (JSON pointer) を返す。読み込みは「知らない項目」として断られ、ファイルは変わらない。
+    /// 書き換える前に、ペイロードがこの手順で運べるものかを見る。運べなければ、読み込みは断られ、ファイルは変わらない。
     ///
-    /// 手順が中身を作り直す (写しを変更に直す、など) とき、作り直したあとには残らない項目を、ここで見つける。
-    /// 中身をそのまま運ぶ手順は `None`: 知らない項目も運ばれ、いまの版の型つきの読み取りが断る。
+    /// 手順が中身を作り直す (写しを変更に直す、項目をデバイスに移す、など) とき、作り直したあとでは確かめられないことを、
+    /// ここで確かめる: その版にない項目 (作り直すと黙って消える)、その版の aoto が断る値や履歴 (作り直すと見えなくなる)。
+    /// 中身をそのまま運ぶ手順は `None`: 知らない項目も運ばれ、あとの版の検査が断る。
     pub check: Option<Check>,
     pub run: fn(&mut Value),
 }
@@ -50,11 +71,11 @@ pub const STEPS: &[Step] = &[
 ///
 /// # Errors
 ///
-/// 途中の手順が運べない項目があるとき。その場所 (その手順の版のペイロードの中の JSON pointer) を返す。
-pub(crate) fn upgrade(version: u64, payload: &mut Value) -> Result<(), String> {
+/// 途中の手順が、ペイロードを運べないとき。その手順の版 ([`Step::from`]) と、理由を返す。
+pub(crate) fn upgrade(version: u64, payload: &mut Value) -> Result<(), (u64, Refusal)> {
     for step in STEPS.iter().filter(|step| step.from >= version) {
         if let Some(check) = step.check {
-            check(payload)?;
+            check(payload).map_err(|refusal| (step.from, refusal))?;
         }
         (step.run)(payload);
     }

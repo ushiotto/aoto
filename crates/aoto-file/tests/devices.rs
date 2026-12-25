@@ -227,11 +227,12 @@ fn a_version_4_track_becomes_a_chain_in_the_order_the_engine_applied_its_fields(
         }]})
     );
     // 丸ごとの写しは、違っていた項目ごとの変更になる (名前、それからデバイスの順)。
+    // パラメータの変更は、トラックとデバイスを ID で指す (トラック 1 の、音量のデバイス 6)。
     assert_eq!(
         history["undo"][1],
         json!({"position": 2, "changes": [
             {"type": "track_name", "track": 1, "before": "Bass", "after": "Sub"},
-            {"type": "param", "track": 1, "device": 5, "param": "gain_db", "before": 0.0, "after": -3.5},
+            {"type": "param", "track_id": 1, "device_id": 6, "param": "gain_db", "before": 0.0, "after": -3.5},
         ]})
     );
     // 何も違わない設定は、段を消さずに、同じ名前への変更にする。
@@ -244,7 +245,7 @@ fn a_version_4_track_becomes_a_chain_in_the_order_the_engine_applied_its_fields(
     assert_eq!(
         history["redo"],
         json!([{"position": 4, "changes": [
-            {"type": "param", "track": 1, "device": 2, "param": "drive_db", "before": 0.0, "after": 12.0},
+            {"type": "param", "track_id": 1, "device_id": 3, "param": "drive_db", "before": 0.0, "after": 12.0},
         ]}])
     );
     assert_eq!(history["next_position"], 5);
@@ -306,9 +307,146 @@ fn a_field_version_4_does_not_have_is_refused_before_the_settings_are_split() {
         .remove("cutoff_hz");
     assert!(migrated(&file).is_err());
 
-    // 範囲の外の値は、デバイスの値として断る (場所つき)。
+    // 範囲の外の値は、版 4 の aoto と同じ文で断る (場所つき)。
     let mut file = v4_file();
     file["payload"]["project"]["tracks"][0]["gain_db"] = json!(99.0);
     let error = migrated(&file).expect_err("out of range");
-    assert!(error.contains("gain_db") && error.contains("99"), "{error}");
+    assert!(
+        error.contains("current project: track 1: invalid value: gain must be")
+            && error.contains("99"),
+        "{error}"
+    );
+}
+
+/// `migrated` が断った理由 (どこかで panic すれば、テストが落ちる)。
+fn refusal(file: &Value) -> String {
+    migrated(file).expect_err("the file was accepted")
+}
+
+// 独立レビュー (#85): `track_settings` は、違っていた項目だけを変更にする。前とあとが同じ項目は、範囲の外の値でも、
+// その時点の状態と違っていても、変更にならずに消えた (版 4 の aoto は、どちらも断っていた)。
+// 版 5 の形の中身に版 4 と書いたファイルも、手順が「もう版 5 の形」と見て素通ししていた。
+#[test]
+fn a_version_4_history_is_checked_as_version_4_before_it_is_rewritten() {
+    migrated(&v4_file()).expect("the untouched file loads");
+    // 段 3 は、何も変えない設定 (前もあとも、いまの値)。その前とあとを、同じ値に書き換える。
+    let both = |field: &str, value: Value| {
+        let mut file = v4_file();
+        let change = &mut file["payload"]["history"]["undo"][2]["changes"][0];
+        change["before"][field] = value.clone();
+        change["after"][field] = value;
+        file
+    };
+    // 範囲の外の値でも、範囲の中の値でも、その時点の状態 (432.1 Hz) と違えば断る。
+    let mismatch = "undo history entry 3: the history does not fit the project: \
+                    the settings of track 1 are not the ones that were recorded";
+    for cutoff_hz in [-1.0, 500.0] {
+        let error = refusal(&both("cutoff_hz", json!(cutoff_hz)));
+        assert!(error.contains(mismatch), "{cutoff_hz}: {error}");
+    }
+    // 名前だけが違っていても同じ (名前は、版 5 でも変更になるが、前提を見るのは版 4 の検査)。
+    let error = refusal(&both("name", json!("Other")));
+    assert!(error.contains(mismatch), "{error}");
+
+    // 版 5 のファイルに、版 4 と書く。封筒を外す (版 0 と名乗ることになる)。
+    let current = migrate(&v4_file().to_string()).expect("migrate");
+    let mut relabelled: Value = serde_json::from_str(&current).expect("json");
+    assert_eq!(relabelled["version"], CURRENT_VERSION);
+    decode(&relabelled.to_string()).expect("the version 5 file loads as version 5");
+    for version in 1..CURRENT_VERSION {
+        relabelled["version"] = json!(version);
+        let error = decode(&relabelled.to_string())
+            .expect_err("a version 5 payload under an older version")
+            .to_string();
+        assert!(
+            error.contains("it does not have the shape of that version"),
+            "{version}: {error}"
+        );
+    }
+    let bare = relabelled["payload"].to_string();
+    assert!(decode(&bare).is_err(), "封筒のない、版 5 の形の中身");
+    // 版 4 のファイルに古い版の番号を書いたものと、封筒を外したものは、前から読めた (手順は、新しい形の部分を触らない)。
+    let mut older = v4_file();
+    older["version"] = json!(2);
+    migrated(&older).expect("a version 4 payload under an older version");
+    migrated(&v4_file()["payload"]).expect("a bare version 4 payload");
+}
+
+// 独立レビュー (#85): デバイスの ID を `next_id` から配るとき、足し算があふれて panic した (`next_id` が u64 の上限)。
+// `next_id` が上限いっぱいのファイル (版 4 の aoto は開けた) は、配ったあとの `next_id` が上限を超えるので断っていた。
+#[test]
+fn a_version_4_file_gets_its_device_ids_without_overflow_even_when_its_ids_are_used_up() {
+    const LIMIT: u64 = aoto_core::MAX_COUNTER + 1;
+    let with_next_id = |next_id: u64| {
+        let mut file = v4_file();
+        file["payload"]["next_id"] = json!(next_id);
+        file
+    };
+    let device_ids = |file: &Value| -> Vec<u64> {
+        let devices = file["payload"]["project"]["tracks"][0]["devices"].as_array();
+        let ids = devices
+            .expect("devices")
+            .iter()
+            .map(|device| device["id"].as_u64());
+        ids.collect::<Option<_>>().expect("ids")
+    };
+    // (次に配る ID, 手順のあとの次に配る ID, デバイスの ID)。トラックは 1 つ (ID 1) で、デバイスは 5 つ。
+    let unused = vec![2, 3, 4, 5, 6];
+    let cases = [
+        // 続けて配れる。ちょうど上限まで。
+        (2, 7, vec![2, 3, 4, 5, 6]),
+        (LIMIT - 5, LIMIT, (LIMIT - 5..LIMIT).collect()),
+        // 1 つ足りない、上限の 1 つ前 (2^53 - 1)、上限: ファイルのどこにも現れない ID を、小さいほうから。`next_id` は進まない。
+        (LIMIT - 4, LIMIT - 4, unused.clone()),
+        (LIMIT - 1, LIMIT - 1, unused.clone()),
+        (LIMIT, LIMIT, unused),
+    ];
+    for (next_id, after, expected) in cases {
+        let file =
+            migrated(&with_next_id(next_id)).unwrap_or_else(|error| panic!("{next_id}: {error}"));
+        assert_eq!(file["payload"]["next_id"], json!(after), "{next_id}");
+        assert_eq!(device_ids(&file), expected, "{next_id}");
+        // 履歴を端から端まで歩ける。トラックが Undo で消えて Redo で戻っても、同じデバイス。
+        let mut session = decode(&file.to_string()).expect("decode");
+        session.dispatch(&Command::Redo).expect("redo");
+        while session.undo_depth() > 0 {
+            session.dispatch(&Command::Undo).expect("undo");
+        }
+        while session.redo_depth() > 0 {
+            session.dispatch(&Command::Redo).expect("redo");
+        }
+        let ids: Vec<Value> = session.project().tracks[0]
+            .devices
+            .iter()
+            .map(|device| json!(device.id))
+            .collect();
+        assert_eq!(json!(ids), json!(expected), "{next_id}");
+    }
+    // 上限を超える `next_id` は、版 4 の aoto と同じに、ふつうのエラーで断る (panic しない、あふれない)。
+    for next_id in [LIMIT + 1, u64::MAX - 5, u64::MAX] {
+        let error = refusal(&with_next_id(next_id));
+        assert!(
+            error.contains(&format!(
+                "the next id is {next_id}, but it must be between 1 and {LIMIT}"
+            )),
+            "{next_id}: {error}"
+        );
+    }
+    // ファイルにある ID は、配らない: 履歴の中にだけある ID も、よける。
+    let mut file = with_next_id(LIMIT);
+    let ghost = v4_track(3, &v4_settings("Ghost", 0.0, 0.0));
+    let payload = &mut file["payload"];
+    payload["history"]["redo"] = json!([
+        {"position": 4, "changes": [{"type": "track_added", "track": 2, "value": ghost}]},
+    ]);
+    let file = migrated(&file).expect("migrate");
+    assert_eq!(device_ids(&file), [2, 4, 5, 6, 7]);
+    let ghost = &file["payload"]["history"]["redo"][0]["changes"][0]["value"]["devices"];
+    let ids: Vec<Option<u64>> = ghost
+        .as_array()
+        .expect("devices")
+        .iter()
+        .map(|d| d["id"].as_u64())
+        .collect();
+    assert_eq!(ids, [Some(8), Some(9), Some(10), Some(11), Some(12)]);
 }

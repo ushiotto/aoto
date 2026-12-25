@@ -282,7 +282,8 @@ fn renumbered(session: &Value) -> Value {
             Value::Object(fields) => {
                 for (key, field) in fields.iter_mut() {
                     match (key.as_str(), field.as_u64()) {
-                        ("id", Some(id)) => {
+                        // 履歴のパラメータの変更は、トラックとデバイスを ID で指す。
+                        ("id" | "track_id" | "device_id", Some(id)) => {
                             let next = seen.len() as u64 + 1;
                             *field = json!(*seen.entry(id).or_insert(next));
                         }
@@ -584,9 +585,13 @@ fn dropping_playing_keeps_the_current_project_and_merges_only_equal_neighbours()
         error.contains("unknown field at /project/tracks/0/playing"),
         "{error}"
     );
-    // 封筒のない裸の Session は版 0 としてすべての手順を通るが、いまの版の形なら変わらない。
+    // 封筒のない裸の Session は、版 0 と名乗っている。いまの版の形の中身は、版 4 までのファイルではないので断る。
     let bare = serde_json::from_str::<Value>(&text).expect("json")["payload"].to_string();
-    assert_eq!(decode(&bare).expect("bare").undo_depth(), 2);
+    let error = decode(&bare).expect_err("bare").to_string();
+    assert!(
+        error.contains("it does not have the shape of that version"),
+        "{error}"
+    );
 }
 
 #[test]
@@ -752,7 +757,7 @@ fn unknown_and_missing_fields_are_refused_in_the_current_version() {
     assert!(error.contains("unknown field at /undo"), "{error}");
 
     // 版 0 のファイルで足りないのは、項目がまだなかった頃のファイルだから。手順が補う。
-    let session = decode(&current_file()["payload"].to_string()).expect("current");
+    let session = decode(&current_file().to_string()).expect("current");
     let mut legacy = snapshot_payload(&session);
     let track = legacy.pointer_mut("/undo/0/tracks/1").expect("track");
     track.as_object_mut().expect("object").remove("cutoff_hz");
@@ -875,14 +880,14 @@ fn a_file_from_before_ids_gets_the_same_ids_every_time_and_keeps_them_through_it
 
 #[test]
 fn a_bare_session_that_already_has_ids_keeps_them() {
-    // 封筒のない JSON は版 0 として、すべての手順を通る。すでに ID を持つものには、振り直さない。
-    let mut session = Session::demo();
-    session
-        .dispatch(&Command::TrackRemove { track: 1.into() })
-        .expect("remove");
-    session.dispatch(&Command::Undo).expect("undo");
-    let bare = serde_json::to_string(&session).expect("serialize");
-    assert_eq!(decode(&bare).expect("decode"), session);
+    // 封筒のない JSON は版 0 として、すべての手順を通る。すでに ID を持つもの (版 2 から 4 の形の中身) には、振り直さない。
+    for fixture in fixtures().iter().filter(|f| (2..=4).contains(&f.version)) {
+        let file: Value = serde_json::from_str(&fixture.text).expect("json");
+        let bare = file["payload"].to_string();
+        let name = fixture.path.display();
+        let session = decode(&bare).unwrap_or_else(|error| panic!("{name}: {error}"));
+        assert_eq!(session, decode(&fixture.text).expect("decode"), "{name}");
+    }
 }
 
 /// ID と revision ができる前 (版 1) のファイルにする: すべての `id` と、`revision`・`next_id` を取り除く。
@@ -1364,7 +1369,7 @@ fn version_3_neighbours_that_no_command_produces_still_become_changes() {
     let loud = edit(&[("/tracks/0/gain_db", json!(99.0))]);
     let error = open_version_3(&[loud, base.clone()], 1).expect_err("out of range");
     assert!(
-        error.contains("undo history entry 1:") && error.contains("gain_db must be"),
+        error.contains("undo history entry 1:") && error.contains("gain must be"),
         "{error}"
     );
     // 形が合わない履歴は、触らずに残り、いまの版にない項目として断られる。

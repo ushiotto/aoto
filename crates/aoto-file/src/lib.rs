@@ -8,6 +8,7 @@
 pub mod format;
 pub mod migrations;
 mod unique;
+mod v4;
 pub mod validation;
 
 use std::io::{Read, Write};
