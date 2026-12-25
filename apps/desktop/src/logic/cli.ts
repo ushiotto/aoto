@@ -1,4 +1,4 @@
-import type { BufferChoice, Command, DeviceChoice, Expected, RateChoice, Request } from "../types";
+import type { AudioChange, Command, Expected, Request } from "../types";
 import type { FileAction } from "./session";
 
 type Fields<T extends Command["type"]> = Exclude<keyof Extract<Command, { type: T }>, "type">;
@@ -138,12 +138,13 @@ export function toCli(command: Command, expected: Expected = {}, gesture?: strin
   );
 }
 
-/** `audio-set` のオプション。変える項目だけを書く (`--device default --sample-rate 96000 --buffer 256`)。 */
-function audioWords(device?: DeviceChoice, rate?: RateChoice, buffer?: BufferChoice): string[] {
+/** `audio-set` のオプション。変える項目だけを書く (`--device default --sample-rate 96000 --buffer 256 --channels 3/4`)。 */
+function audioWords({ device, sample_rate: rate, buffer, pair }: AudioChange): string[] {
   return [
     ...(device === undefined ? [] : ["--device", quote(device === "default" ? device : device.id)]),
     ...(rate === undefined ? [] : ["--sample-rate", rate === "default" ? rate : String(rate.hz)]),
     ...(buffer === undefined ? [] : ["--buffer", buffer === "default" ? buffer : String(buffer.frames)]),
+    ...(pair === undefined ? [] : ["--channels", pair]),
   ];
 }
 
@@ -163,7 +164,7 @@ export function requestToCli(request: Request): string {
     case "meters":
       return liveLine(request.op.replaceAll("_", "-"), []);
     case "audio_set":
-      return liveLine("audio-set", [], audioWords(request.device, request.sample_rate, request.buffer));
+      return liveLine("audio-set", [], audioWords(request));
     case "new":
       return liveLine(request.op, [], optionWords(request));
     case "open":

@@ -9,6 +9,7 @@
 //!  (戻ってきた古い計画を解放) ◀───────────────────  Receiver::latest ─▶ Engine::render
 //!                                                 (古い計画を返す。解放しない)
 //!  Link::progress ◀─────────────────────────────  進み具合を書く (当てた計画の印、位置、数えた拍: 1 組)
+//!  Link::route ─────────────────────────────────▶ 次のコールバックから、左右を出す組 (数 1 つ)
 //!  Link::ask_to_stop ───────────────────────────▶ 次のコールバックが、持っているものを返して、答える
 //!  Returned::reclaim (エンジンと受け口を解放) ◀───  handback ── Link::stopped
 //!                                               エラーのコールバック
@@ -39,7 +40,7 @@
 //! 流れ 1 つにつき、受け渡しの対 (`exchange`)・エンジン・[`Link`] を 1 組作る。流れを止めたら、どれも使い回さない
 //! (`aoto_engine::exchange` の先頭のコメント「終わるとき」)。
 
-use std::sync::atomic::{fence, AtomicBool, AtomicU32, AtomicU64, Ordering};
+use std::sync::atomic::{fence, AtomicBool, AtomicU16, AtomicU32, AtomicU64, Ordering};
 use std::sync::Arc;
 
 use aoto_core::{BeatPosition, Beats, Generation, SampleFrame};
@@ -49,6 +50,7 @@ use aoto_engine::meters::Board as MeterBoard;
 use aoto_engine::plan::{RenderPlan, Stamp};
 use aoto_engine::transport::{Applied, Resume};
 use aoto_engine::Engine;
+use aoto_ipc::ChannelPair;
 
 /// 1 回の render に渡す最大フレーム数 (作業用バッファの大きさ)。
 pub const MAX_BLOCK_FRAMES: usize = 4096;
@@ -190,7 +192,7 @@ impl Board {
     }
 }
 
-/// 流れ 1 つの、制御側と音声デバイスのスレッドが分け合うもの: 知らせ、進み具合、止める合図と、その答え。
+/// 流れ 1 つの、制御側と音声デバイスのスレッドが分け合うもの: 知らせ、進み具合、左右を出す組、止める合図と、その答え。
 /// どれも、数を読み書きするだけ (待たない)。
 #[derive(Debug)]
 pub struct Link {
@@ -201,6 +203,8 @@ pub struct Link {
     /// どこから続けるか。`None` なら、文書をはじめから鳴らす。
     start: Option<Resume>,
     progress: Board,
+    /// 左を出すチャンネルの、フレームの中での位置 ([`ChannelPair::offset`])。右は、その次。
+    left: AtomicU16,
     /// 制御側が、止めるよう頼んだ。
     asked_to_stop: AtomicBool,
     /// コールバックが、持っていたものを返した: もう鳴らさず、位置も書かない。
@@ -208,14 +212,15 @@ pub struct Link {
 }
 
 impl Link {
-    /// `start` から続ける流れのもの。
+    /// `start` から続け、左右を `pair` に出す流れのもの。
     #[must_use]
-    pub fn from(start: Option<&Resume>) -> Self {
+    pub fn from(start: Option<&Resume>, pair: ChannelPair) -> Self {
         Self {
             faults: Faults::default(),
             meters: MeterBoard::default(),
             start: start.copied(),
             progress: Board::default(),
+            left: AtomicU16::new(pair.offset()),
             asked_to_stop: AtomicBool::new(false),
             stopped: AtomicBool::new(false),
         }
@@ -226,6 +231,11 @@ impl Link {
     #[must_use]
     pub fn progress(&self) -> Option<Progress> {
         self.progress.read().as_ref().map(Progress::from_words)
+    }
+
+    /// 左右を出す組を替える (制御側)。流れは止めない: 次のコールバックが、頭から新しい組に書く。
+    pub fn route(&self, pair: ChannelPair) {
+        self.left.store(pair.offset(), Ordering::Relaxed);
     }
 
     /// 止めるよう頼む (制御側)。コールバックは、次の呼び出しで、持っているものを返して答える。
@@ -339,22 +349,23 @@ impl Renderer {
     /// 止めるよう頼まれていたら ([`Link::ask_to_stop`])、持っているものを制御側へ返して、止まったと答え、無音を書く。
     /// そのあとの呼び出しも、無音を書くだけ。
     ///
-    /// チャンネルの割り当て: 1 チャンネルなら左右の平均、2 チャンネル以上なら先頭の 2 つが左右で、残りは無音。
+    /// チャンネルの割り当て: 1 チャンネルなら左右の平均。2 チャンネル以上なら、選んである組 ([`Link::route`]) が左右で、
+    /// 残りは無音 (0.0)。組は、呼ばれるたびに頭で 1 度だけ読む: 1 度の呼び出しの途中では替わらない。
     pub fn fill(&mut self, data: &mut [f32]) {
         if self.link.asked_to_stop.load(Ordering::Acquire) {
             self.retire();
         }
+        data.fill(0.0);
         let Some(core) = &mut self.core else {
-            data.fill(0.0);
             return;
         };
         let channels = self.channels;
+        let left = usize::from(self.link.left.load(Ordering::Relaxed));
         let plan = core.receiver.latest();
         for block in data.chunks_mut(MAX_BLOCK_FRAMES * channels) {
             let frames = block.len() / channels;
             // block は MAX_BLOCK_FRAMES 以下に切ってあるので、必ず取れる。
             let (Some(plan), Some(buf)) = (plan, core.stereo.get_mut(..frames * 2)) else {
-                block.fill(0.0);
                 continue;
             };
             core.engine.render(plan, buf);
@@ -364,12 +375,10 @@ impl Renderer {
                 .iter()
                 .zip(block.chunks_exact_mut(channels))
             {
-                for (c, sample) in dst.iter_mut().enumerate() {
-                    *sample = if channels == 1 {
-                        f32::midpoint(src[0], src[1])
-                    } else {
-                        src.get(c).copied().unwrap_or(0.0)
-                    };
+                if let [mono] = dst {
+                    *mono = f32::midpoint(src[0], src[1]);
+                } else if let Some(pair) = dst.get_mut(left..left + 2) {
+                    pair.copy_from_slice(src);
                 }
             }
         }

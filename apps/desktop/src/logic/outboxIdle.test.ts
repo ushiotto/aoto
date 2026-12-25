@@ -16,7 +16,7 @@ test("the outbox says how many requests are unanswered and how many are queued",
   expect(outbox.pending()).toEqual({ unanswered: 0, queued: 0 });
   const first = outbox.send(at(1), undo);
   const second = outbox.send(at(1), undo);
-  const third = outbox.aside({ op: "audio_restart" });
+  const third = outbox.aside(() => ({ op: "audio_restart" }));
   expect(outbox.pending()).toEqual({ unanswered: 1, queued: 2 });
   await answer(ok(2));
   await first;

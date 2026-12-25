@@ -10,6 +10,7 @@
 //!  stopped ─────────────────────────────▶ running ──────────────────────────────▶ failed(理由)
 //!     │ audio_set (設定を覚えるだけ)        ▲   ▲   デバイスがいない → device_lost         │
 //!     └────────────────────────────────────┘   │   レートが外から変わった・既定が替わった │
+//!                                              │   チャンネル数が外から変わった           │
 //!                                              │     → invalidated                      │
 //!                                              └── 開き直し (1 度めはすぐ。だめなら 250 ms から倍々に待って、
 //!                                                  合わせて MAX_ATTEMPTS 回。使い切ったら audio_restart を待つ)
@@ -38,9 +39,14 @@
 //!   デバイスを固定してあれば、ほかへは移らず、同じデバイスが戻るのを待つ。既定についていく流れは、既定が替わったら
 //!   そちらへ移る。レートが外から変えられたら、デバイスのいまのレートで開き直す (選んであるレートへ、勝手に戻さない。
 //!   覚えているのは、そのデバイスについてだけ: ほかのデバイスへ移ったら、選んであるレートで開く)。
-//!   選んであるレート・バッファを、移った先のデバイスが受け付けなければ、デバイスの既定で開く (設定は変えない)。
+//!   選んであるレート・バッファ・出力チャンネルの組を、移った先のデバイスが受け付けなければ、デバイスの既定 (組は `1/2`) で
+//!   開く (設定は変えない)。チャンネル数が外から変えられたときも、同じ手順で開き直す。どちらも、受け付けるデバイスに
+//!   戻ったときには、選んであるもので開く。
+//! - **出力チャンネルの組だけを替えるときは、流れを止めない** ([`Link::route`])。次のコールバックが、頭から新しい組に書く:
+//!   音は途切れず、位置も、鳴っているノートも、デバイスの状態もそのまま。ほかの項目も替わるなら、ほかの設定と同じく
+//!   開き直す。
 //! - **デバイスの層が知らせてこないことは、自分で見る** (`audio_devices.rs` の先頭)。刻みのたびに、動いている流れの
-//!   デバイスのいまのレートを読んで、開いたレートと比べる。開いたあとで、既定の出力を 1 度確かめる。開き直しを
+//!   デバイスのいまのレートとチャンネル数を読んで、開いたときのものと比べる。開いたあとで、既定の出力を 1 度確かめる。開き直しを
 //!   使い切ったあと、設定が「既定についていく」なら、刻みのたびに既定の出力を読み、替わったら、もう 1 度だけ試す
 //!   (つなぎ直したヘッドホンは、開き直しを頼まなくても戻る。固定したデバイスは、`audio_restart` を待つ)。
 //!   どれも、デバイス 1 つを尋ねるだけで、一覧は調べない。
@@ -73,7 +79,8 @@ use aoto_engine::voices::VOICES_PER_TRACK;
 use aoto_ipc::{
     AudioDevice, AudioEvent, AudioEventKind, AudioFailure, AudioOutcome, AudioRefusal,
     AudioRefusalReason, AudioReport, AudioRetry, AudioSettings, AudioState, AudioStatus,
-    AudioStream, AudioWarning, BufferChoice, DeviceChoice, Heard, Meter, Meters, RateChoice,
+    AudioStream, AudioWarning, BufferChoice, ChannelPair, DeviceChoice, Heard, Meter, Meters,
+    RateChoice,
 };
 
 use crate::audio::{Fault, Link, Renderer, Returned};
@@ -116,9 +123,9 @@ pub fn delay_before(attempt: u32) -> Option<u64> {
 /// 設定を、デバイスにどこまで合わせてもらうか。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Fit {
-    /// 利用者が選んだもの (`audio_set`): デバイスが受け付けないレート・バッファは断る。
+    /// 利用者が選んだもの (`audio_set`): デバイスが受け付けないレート・バッファ・組は断る。
     Exact,
-    /// 起動と立て直し: デバイスが受け付けないレート・バッファは、デバイスの既定にする (デバイスは替えない)。
+    /// 起動と立て直し: デバイスが受け付けないレート・バッファ・組は、デバイスの既定にする (デバイスは替えない)。
     BestEffort,
 }
 
@@ -128,7 +135,9 @@ pub struct Resolved {
     pub config: OpenConfig,
     /// デバイスの、人が読む名前。
     pub name: String,
-    /// 選んであるレートかバッファを、デバイスの既定に替えたか ([`Fit::BestEffort`] のときだけ)。
+    /// 左右を出す組。モノラルのデバイスでは `None` (左右の平均を、その 1 チャンネルに出す)。
+    pub pair: Option<ChannelPair>,
+    /// 選んであるレート・バッファ・組のどれかを、デバイスの既定に替えたか ([`Fit::BestEffort`] のときだけ)。
     pub fell_back: bool,
 }
 
@@ -158,7 +167,8 @@ fn refusal(reason: AudioRefusalReason, message: String) -> AudioRefusal {
 ///
 /// # Errors
 ///
-/// 既定の出力がない、固定したデバイスがいない、([`Fit::Exact`] のとき) レートかバッファをデバイスが受け付けない。
+/// 既定の出力がない、固定したデバイスがいない、([`Fit::Exact`] のとき) レートかバッファをデバイスが受け付けないか、
+/// 出力チャンネルの組がデバイスに無い。
 pub fn resolve(
     settings: &AudioSettings,
     devices: &[AudioDevice],
@@ -255,6 +265,23 @@ pub fn resolve(
             }
         },
     };
+    let pair = if settings.pair.is_on(device.channels) {
+        Some(settings.pair)
+    } else {
+        // モノラルのデバイスには、組が無い。既定の `1/2` は、どのデバイスでも選べる (モノラルでは、左右の平均)。
+        if settings.pair != ChannelPair::FIRST {
+            match fit {
+                Fit::Exact => {
+                    return Err(refusal(
+                        AudioRefusalReason::UnsupportedPair,
+                        no_such_pair(device, settings.pair),
+                    ));
+                }
+                Fit::BestEffort => fell_back = true,
+            }
+        }
+        ChannelPair::all(device.channels).next()
+    };
     Ok(Resolved {
         config: OpenConfig {
             device: device.id.clone(),
@@ -264,8 +291,23 @@ pub fn resolve(
             buffer,
         },
         name: device.name.clone(),
+        pair,
         fell_back,
     })
+}
+
+/// `pair` が `device` に無いことを言う文。選べる組を添える。
+fn no_such_pair(device: &AudioDevice, pair: ChannelPair) -> String {
+    let first = ChannelPair::FIRST;
+    let takes = match ChannelPair::all(device.channels).last() {
+        None => format!("it is mono, so only {first} can be chosen (mixed to its one channel)"),
+        Some(last) if last == first => format!("it only has {first}"),
+        Some(last) => format!("it has {first} to {last}"),
+    };
+    format!(
+        "\"{}\" has no output channels {pair} (it has {} channels): {takes}",
+        device.name, device.channels
+    )
 }
 
 /// 立て直しのときに、開く流れを決められなかった理由を、状態の理由にする。
@@ -273,9 +315,9 @@ const fn failure_of(reason: AudioRefusalReason) -> AudioFailure {
     match reason {
         AudioRefusalReason::UnknownDevice => AudioFailure::DeviceLost,
         AudioRefusalReason::NoDevice => AudioFailure::NoDevice,
-        AudioRefusalReason::UnsupportedSampleRate | AudioRefusalReason::UnsupportedBuffer => {
-            AudioFailure::Unsupported
-        }
+        AudioRefusalReason::UnsupportedSampleRate
+        | AudioRefusalReason::UnsupportedBuffer
+        | AudioRefusalReason::UnsupportedPair => AudioFailure::Unsupported,
         AudioRefusalReason::NeedsApp
         | AudioRefusalReason::EmptyChange
         | AudioRefusalReason::DevicesUnavailable
@@ -505,6 +547,7 @@ impl Controller {
                 follows_default: live.resolved.config.as_default,
                 sample_rate: live.resolved.config.sample_rate,
                 channels: live.resolved.config.channels,
+                pair: live.resolved.pair,
                 buffer_frames: live.stream.buffer_frames(),
             }),
             xruns: self.xruns,
@@ -675,7 +718,8 @@ impl Controller {
                 if change.is_empty() {
                     return Err(refusal(
                         AudioRefusalReason::EmptyChange,
-                        "audio-set needs something to change: --device, --sample-rate or --buffer"
+                        "audio-set needs something to change: --device, --sample-rate, \
+                         --buffer or --channels"
                             .to_owned(),
                     ));
                 }
@@ -699,7 +743,7 @@ impl Controller {
         })
     }
 
-    /// 片づけの刻み。待ちの計画を送り、戻ってきた計画を解放し、流れが届けた知らせと、デバイスのいまのレートを読んで、
+    /// 片づけの刻み。待ちの計画を送り、戻ってきた計画を解放し、流れが届けた知らせと、デバイスのいまの形を読んで、
     /// 要れば立て直す。予定した開き直しの時刻が来ていれば、やる。デバイスの一覧は、立て直すときにしか調べない。
     pub fn tick(&mut self, document: &Document) {
         let now = (self.clock)();
@@ -717,11 +761,11 @@ impl Controller {
         let signals = live.wire.link.faults.take();
         let config = &live.resolved.config;
         let follows_default = config.as_default;
-        // 既定の出力として開いた流れには、レートが外から変えられたことが届かない。自分で比べる。
-        let rate_moved = live
-            .stream
-            .device_rate()
-            .is_some_and(|hz| hz != config.sample_rate);
+        // 既定の出力として開いた流れには、レートが外から変えられたことが届かない。チャンネル数が変えられたことは、
+        // どの流れにも届かない。自分で比べる。
+        let shape = live.stream.device_shape();
+        let rate_moved = shape.is_some_and(|shape| shape.sample_rate != config.sample_rate);
+        let channels_moved = shape.is_some_and(|shape| shape.channels != config.channels);
         let device = config.device.clone();
         if signals.other > 0 {
             crate::report(format_args!("audio stream error ({} times)", signals.other));
@@ -740,6 +784,8 @@ impl Controller {
             ))
         } else if signals.config_changed > 0 || rate_moved {
             Some((AudioEventKind::RateChanged, AudioFailure::Invalidated))
+        } else if channels_moved {
+            Some((AudioEventKind::ChannelsChanged, AudioFailure::Invalidated))
         } else if signals.default_changed > 0 && follows_default {
             Some((AudioEventKind::DefaultChanged, AudioFailure::Invalidated))
         } else {
@@ -812,6 +858,22 @@ impl Controller {
             self.adopt(wanted);
             self.note(AudioEventKind::Reconfigured);
             return Ok(AudioOutcome::Applied);
+        }
+        let only_the_pair = wanted
+            == AudioSettings {
+                pair: wanted.pair,
+                ..self.settings.clone()
+            };
+        if let Some(live) = &mut self.live {
+            // 替わるのが、左右を出す組だけなら、開き直さない: 流れは動いたままで、開き直しの勘定も変わらない。
+            // デバイスやそのレートが、開いたときと違っていれば (まだ刻みが読んでいない)、ふつうに開き直す。
+            if only_the_pair && live.resolved.config == resolved.config {
+                live.wire.link.route(resolved.pair.unwrap_or_default());
+                live.resolved = resolved;
+                self.adopt(wanted);
+                self.note(AudioEventKind::Reconfigured);
+                return Ok(AudioOutcome::Applied);
+            }
         }
         let Some(previous) = self.live.as_ref().map(|live| live.resolved.clone()) else {
             // 流れは動いていない (立て直しの最中か、やめたあと)。開けなければ、何も変えずに断る: 止めた流れが無いので、
@@ -964,7 +1026,7 @@ impl Controller {
     }
 
     /// いまの設定 (レートが外から変えられたデバイスなら、デバイスのいまのレート) で、流れを開く。
-    /// 返すのは、選んであるレートかバッファを、デバイスの既定に替えたか。
+    /// 返すのは、選んであるレート・バッファ・組のどれかを、デバイスの既定に替えたか。
     fn attempt(&mut self, document: &Document) -> Result<bool, AudioFailure> {
         let devices = self
             .backend
@@ -1006,7 +1068,10 @@ impl Controller {
         let start = self
             .resume
             .map(|(resume, rate)| carry_over(&resume, rate, config.sample_rate));
-        let link = Arc::new(Link::from(start.as_ref()));
+        let link = Arc::new(Link::from(
+            start.as_ref(),
+            resolved.pair.unwrap_or_default(),
+        ));
         let (mut sender, receiver) = exchange(PLAN_CAPACITY);
         let (renderer, mut returned) = Renderer::new(
             receiver,

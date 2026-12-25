@@ -14,8 +14,8 @@ use aoto_engine::plan::RenderPlan;
 use aoto_engine::transport::{Applied, Resume};
 use aoto_ipc::{
     AudioChange, AudioDevice, AudioEventKind, AudioFailure, AudioOutcome, AudioRefusalReason,
-    AudioReport, AudioSettings, AudioState, AudioStatus, AudioWarning, BufferChoice, DeviceChoice,
-    Expected, Failure, RateChoice, Request,
+    AudioReport, AudioSettings, AudioState, AudioStatus, AudioWarning, BufferChoice, ChannelPair,
+    DeviceChoice, Expected, Failure, RateChoice, Request,
 };
 use proptest::prelude::*;
 
@@ -27,6 +27,9 @@ use super::audio_devices::mock::{device, Mock};
 use super::audio_devices::{selectable_rates, OpenConfig};
 use super::preferences::Preferences;
 use super::{handle, AppState};
+
+/// 左右を出す、出力チャンネルの組 (#91)。
+mod pairs;
 
 /// テストのアプリが、保存していない編集を書き留めない理由 (復旧用の記録は `aoto-app/tests/unsaved.rs` が確かめる)。
 const NO_RECOVERY: &str = "this is a test";
@@ -177,6 +180,15 @@ impl Rig {
             .find(|device| device.id == stream.device)
             .expect("動いている流れのデバイスは、一覧にある");
         assert!(device.sample_rates.contains(&stream.sample_rate));
+        assert_eq!(stream.channels, device.channels);
+        // 選んである組があれば、それ。無ければ最初の組。モノラルなら、組は無い。
+        let chosen = status.settings.pair;
+        assert_eq!(
+            stream.pair,
+            ChannelPair::all(device.channels)
+                .find(|pair| *pair == chosen)
+                .or_else(|| ChannelPair::all(device.channels).next())
+        );
         assert_eq!(
             self.mock.latest().expect("a plan"),
             self.plan_at(stream.sample_rate),
@@ -194,6 +206,34 @@ fn device_id(id: &str) -> AudioChange {
         device: Some(DeviceChoice::Id(id.to_owned())),
         ..AudioChange::default()
     }
+}
+
+fn pair(text: &str) -> AudioChange {
+    AudioChange {
+        pair: Some(text.parse().expect("pair")),
+        ..AudioChange::default()
+    }
+}
+
+/// `channels` チャンネルのデバイス。
+fn wide(id: &str, channels: u16) -> AudioDevice {
+    AudioDevice {
+        channels,
+        ..device(id)
+    }
+}
+
+/// 組の外のチャンネルに書かれた、無音 (0.0 そのもの) でない最初のサンプル。無ければ `None`。
+/// モノラル (組が無い) なら、確かめるチャンネルも無い。
+fn stray(heard: &[f32], channels: u16, pair: Option<ChannelPair>) -> Option<(usize, f32)> {
+    let left = usize::from(pair?.offset());
+    heard
+        .iter()
+        .enumerate()
+        .find(|(index, sample)| {
+            !(left..left + 2).contains(&(index % usize::from(channels))) && sample.to_bits() != 0
+        })
+        .map(|(index, sample)| (index, *sample))
 }
 
 fn rate(hz: u32) -> AudioChange {
@@ -223,6 +263,7 @@ fn resolving_picks_the_device_and_refuses_what_it_does_not_take() {
         device,
         sample_rate,
         buffer,
+        ..AudioSettings::default()
     };
     let id = |id: &str| DeviceChoice::Id(id.to_owned());
     // 既定についていく: 既定のデバイスの、いまのレートと既定のバッファ。
@@ -868,8 +909,17 @@ fn an_unsupported_setting_is_refused_with_its_kind_and_the_running_stream_is_unt
                 device: Some(DeviceChoice::Id("mock:a".to_owned())),
                 sample_rate: Some(RateChoice::Hz(96_000)),
                 buffer: Some(BufferChoice::Frames(1)),
+                pair: None,
             },
             AudioRefusalReason::UnsupportedBuffer,
+        ),
+        (pair("3/4"), AudioRefusalReason::UnsupportedPair),
+        (
+            AudioChange {
+                sample_rate: Some(RateChoice::Hz(96_000)),
+                ..pair("3/4")
+            },
+            AudioRefusalReason::UnsupportedPair,
         ),
     ];
     for (change, reason) in cases {
@@ -989,6 +1039,7 @@ fn settings_changed_while_stopped_are_validated_kept_and_used_by_the_next_start(
         device: Some(DeviceChoice::Id("mock:b".to_owned())),
         sample_rate: Some(RateChoice::Hz(96_000)),
         buffer: Some(BufferChoice::Frames(128)),
+        pair: None,
     };
     let report = rig.set(chosen.clone()).expect("set");
     assert_eq!(report.status.state, AudioState::Stopped);
@@ -1074,6 +1125,7 @@ fn rapid_reconfiguration_ends_on_the_last_request_with_one_stream_and_nothing_le
             }),
             sample_rate: Some(RateChoice::Hz(rates[round % rates.len()])),
             buffer: Some(BufferChoice::Frames(64 << (round % 5))),
+            pair: None,
         };
         last = change.applied_to(&last);
         let report = rig.set(change).expect("set");
@@ -1507,13 +1559,13 @@ fn a_default_that_changes_while_the_stream_is_opening_is_followed() {
 #[test]
 fn idle_ticks_never_enumerate_the_devices() {
     let rig = Rig::playing(two_devices());
-    let (listings, rate_reads) = (rig.mock.listings(), rig.mock.rate_reads());
+    let (listings, shape_reads) = (rig.mock.listings(), rig.mock.shape_reads());
     for _ in 0..500 {
         rig.after(50);
     }
     assert_eq!(rig.mock.listings(), listings);
-    // 刻みごとに読むのは、動いている流れのデバイスの、いまのレート 1 つだけ。
-    assert_eq!(rig.mock.rate_reads(), rate_reads + 500);
+    // 刻みごとに読むのは、動いている流れのデバイスの、いまの形だけ。
+    assert_eq!(rig.mock.shape_reads(), shape_reads + 500);
     let stopped = Rig::stopped(two_devices(), Preferences::nowhere());
     for _ in 0..500 {
         stopped.after(50);
@@ -1691,6 +1743,7 @@ fn a_setting_survives_a_restart_of_the_app() {
         device: Some(DeviceChoice::Id("mock:b".to_owned())),
         sample_rate: Some(RateChoice::Hz(96_000)),
         buffer: Some(BufferChoice::Frames(256)),
+        pair: None,
     };
     let settings = {
         let rig = Rig::stopped(two_devices(), Preferences::at(path.clone()));
@@ -1835,7 +1888,7 @@ fn a_preferences_warning_stays_until_a_save_succeeds() {
 fn no_audio_setting_ever_enters_the_project_file_or_the_undo_history() {
     let dir = temp("project");
     let file = dir.join("song.aoto");
-    let rig = Rig::playing(two_devices());
+    let rig = Rig::playing(vec![device("mock:a"), wide("mock:b", 4)]);
     let save = Request::Save {
         path: Some(file.clone()),
         overwrite: None,
@@ -1860,8 +1913,10 @@ fn no_audio_setting_ever_enters_the_project_file_or_the_undo_history() {
         device: Some(DeviceChoice::Id("mock:b".to_owned())),
         sample_rate: Some(RateChoice::Hz(96_000)),
         buffer: Some(BufferChoice::Frames(256)),
+        pair: None,
     })
     .expect("set");
+    rig.set(pair("3/4")).expect("the pair");
     rig.ask(&Request::audio_restart()).expect("restart");
     rig.ask(&Request::AudioDevices).expect("devices");
     rig.mock.unplug("mock:b");
@@ -1885,12 +1940,12 @@ fn no_audio_setting_ever_enters_the_project_file_or_the_undo_history() {
         )
     );
     assert_eq!(depths(&rig), history);
-    // 設定と開き直しは、通し番号を 1 つずつ使う (読むだけの依頼と、ひとりでに起きたことは使わない)。
-    assert_eq!(after.sequence, before.sequence + 2);
+    // 2 つの設定と開き直しは、通し番号を 1 つずつ使う (読むだけの依頼と、ひとりでに起きたことは使わない)。
+    assert_eq!(after.sequence, before.sequence + 3);
     handle(&rig.state, &save).expect("save");
     let resaved = std::fs::read(&file).expect("read");
     assert_eq!(resaved, saved);
-    for word in ["audio", "sample_rate", "mock:", "buffer"] {
+    for word in ["audio", "sample_rate", "mock:", "buffer", "pair", "3/4"] {
         assert!(!String::from_utf8_lossy(&resaved).contains(word), "{word}");
     }
     // Undo が取り消すのは、編集 (テンポ)。音声の設定は、そのまま。
@@ -1960,6 +2015,7 @@ enum Step {
     Plug(&'static str),
     DefaultChange(&'static str),
     RateChange(&'static str, u32),
+    ChannelsChange(&'static str, u16),
     Edit(u32),
     FailOpens(usize),
     Xrun,
@@ -1978,6 +2034,8 @@ fn step() -> impl Strategy<Value = Step> {
         3 => id().prop_map(Step::Plug),
         2 => id().prop_map(Step::DefaultChange),
         2 => (id(), hz()).prop_map(|(id, hz)| Step::RateChange(id, hz)),
+        3 => (id(), prop::sample::select(vec![1u16, 2, 3, 4, 6]))
+            .prop_map(|(id, channels)| Step::ChannelsChange(id, channels)),
         4 => (60u32..200).prop_map(Step::Edit),
         1 => (0usize..3).prop_map(Step::FailOpens),
         1 => Just(Step::Xrun),
@@ -1989,7 +2047,7 @@ fn step() -> impl Strategy<Value = Step> {
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(96))]
 
-    /// 設定・切断・既定の変更・外からのレートの変更・開き直し・編集・起動を、どんな順で混ぜても:
+    /// 設定・切断・既定の変更・外からのレートとチャンネル数の変更・開き直し・編集・起動を、どんな順で混ぜても:
     /// 流れは 1 つまで、状態はデバイスの層と食い違わず、動いている流れは、いまの文書を鳴らす。
     /// 断った依頼は、状態も設定も変えない。設定は、通った依頼のとおり。編集は、いつでも通る。
     #[test]
@@ -2051,10 +2109,16 @@ proptest! {
                 }
                 Step::DefaultChange(id) => rig.mock.set_default(id),
                 Step::RateChange(id, hz) => rig.mock.set_rate(id, *hz),
+                Step::ChannelsChange(id, channels) => rig.mock.set_channels(id, *channels),
                 Step::Edit(bpm) => rig.edit(Command::TempoSet { bpm: f64::from(*bpm) }),
                 Step::FailOpens(count) => rig.mock.fail_opens(*count),
                 Step::Xrun => rig.mock.xrun(),
-                Step::Pump(frames) => drop(rig.mock.pump(*frames)),
+                Step::Pump(frames) => {
+                    if let (Some(heard), Some(stream)) = (rig.mock.pump(*frames), rig.status().stream) {
+                        let strayed = stray(&heard, stream.channels, stream.pair);
+                        prop_assert_eq!(strayed, None);
+                    }
+                }
                 Step::Wait(milliseconds) => rig.after(*milliseconds),
             }
             let status = rig.status();
@@ -2132,15 +2196,19 @@ fn audio_scripts_text() -> String {
     let devices = || {
         vec![
             named("mock:built-in", "Built-in Output", 48_000),
-            named("mock:interface", "USB Audio Interface", 44_100),
+            AudioDevice {
+                channels: 8,
+                ..named("mock:interface", "USB Audio Interface", 44_100)
+            },
         ]
     };
-    // 画面が送る依頼は、いつも 3 項目とも書いてある (apps/desktop/src/logic/audio.ts)。
-    let all = |device: DeviceChoice, sample_rate: RateChoice, buffer: BufferChoice| {
+    // 画面が送る依頼は、いつも 4 項目とも書いてある (apps/desktop/src/logic/audio.ts)。
+    let all = |device: DeviceChoice, sample_rate: RateChoice, buffer: BufferChoice, pair: &str| {
         Request::audio_set(AudioChange {
             device: Some(device),
             sample_rate: Some(sample_rate),
             buffer: Some(buffer),
+            pair: Some(pair.parse().expect("pair")),
         })
     };
     // 既定の出力で動いている。サンプルレートを選び、デバイスを固定する。
@@ -2153,11 +2221,13 @@ fn audio_scripts_text() -> String {
                 DeviceChoice::Default,
                 RateChoice::Hz(96_000),
                 BufferChoice::Default,
+                "1/2",
             ),
             all(
                 DeviceChoice::Id("mock:interface".to_owned()),
                 RateChoice::Hz(96_000),
                 BufferChoice::Default,
+                "1/2",
             ),
         ],
     );
@@ -2168,6 +2238,7 @@ fn audio_scripts_text() -> String {
         device: Some(DeviceChoice::Id("mock:interface".to_owned())),
         sample_rate: Some(RateChoice::Hz(96_000)),
         buffer: Some(BufferChoice::Frames(256)),
+        pair: None,
     })
     .expect("fix");
     for _ in 0..3 {
@@ -2183,13 +2254,36 @@ fn audio_scripts_text() -> String {
                 DeviceChoice::Default,
                 RateChoice::Hz(96_000),
                 BufferChoice::Frames(256),
+                "1/2",
             ),
         ],
     );
+    // 8 チャンネルのデバイスに固定して、3/4 に出している。5/6 に替える。
+    let pairs = Rig::stopped(devices(), Preferences::nowhere());
+    pairs.state.launch_audio();
+    pairs.set(device_id("mock:interface")).expect("fix");
+    pairs.set(pair("3/4")).expect("3/4");
+    let pairs = audio_script(
+        &pairs,
+        &[all(
+            DeviceChoice::Id("mock:interface".to_owned()),
+            RateChoice::Default,
+            BufferChoice::Default,
+            "5/6",
+        )],
+    );
+    // 3/4 を選んであるのに、2 チャンネルのデバイスへ移って、1/2 に出ている。
+    let missing = Rig::stopped(devices(), Preferences::nowhere());
+    missing.mock.set_default("mock:interface");
+    missing.state.launch_audio();
+    missing.set(pair("3/4")).expect("3/4");
+    missing.mock.unplug("mock:interface");
+    missing.after(50);
+    let missing = audio_script(&missing, &[]);
     format!(
         "// This file was generated by apps/desktop/src-tauri/src/audio_tests.rs (scripts/update-visual.sh). Do not edit this file manually.\n\
          import type {{ AudioScript }} from \"../stage\";\n\n\
-         export const AUDIO_SCRIPTS = {{\n  running: {running},\n  lost: {lost},\n}} satisfies Record<string, AudioScript>;\n"
+         export const AUDIO_SCRIPTS = {{\n  running: {running},\n  lost: {lost},\n  pairs: {pairs},\n  missing: {missing},\n}} satisfies Record<string, AudioScript>;\n"
     )
 }
 

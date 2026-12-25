@@ -168,5 +168,17 @@ export const SHOTS: Shot[] = [
     script: "demo",
     preferences: { audio: "lost", acts: [{ click: "Restart" }] },
   },
+  {
+    name: "preferences-pairs",
+    shows: "8 チャンネルのデバイスで、出力チャンネルの組を 3/4 から 5/6 に替えた",
+    script: "demo",
+    preferences: { audio: "pairs", acts: [{ select: "出力チャンネル", option: "5/6" }] },
+  },
+  {
+    name: "preferences-pair-missing",
+    shows: "3/4 を選んであるのに、2 チャンネルのデバイスへ移った: 組は選べず、いまは 1/2 に出ている",
+    script: "demo",
+    preferences: { audio: "missing", acts: [] },
+  },
   ...DIALOG_SHOTS,
 ];

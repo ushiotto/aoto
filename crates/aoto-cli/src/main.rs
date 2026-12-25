@@ -15,8 +15,8 @@ use aoto_core::{
 };
 use aoto_engine::{render_blocks, Export, Stats};
 use aoto_ipc::{
-    Answer, AudioChange, BufferChoice, DeviceChoice, DocumentId, Expected, FileIdentity,
-    RateChoice, Request, Response, Shown,
+    Answer, AudioChange, BufferChoice, ChannelPair, DeviceChoice, DocumentId, Expected,
+    FileIdentity, RateChoice, Request, Response, Shown,
 };
 use clap::{Parser, Subcommand};
 
@@ -163,7 +163,7 @@ enum Action {
         /// コマンドの JSON の配列。省略するか `-` にすると、標準入力から読む
         commands: Option<String>,
     },
-    /// (--live のみ) 音声の状態を JSON で表示する: いまのデバイス・サンプルレート・バッファ・チャンネル数、
+    /// (--live のみ) 音声の状態を JSON で表示する: いまのデバイス・サンプルレート・バッファ・チャンネル数・左右を出している組、
     /// 動いているか ("state": running / stopped / failed と "reason")、間に合わなかった回数 ("xruns")、最近起きたこと ("events")
     AudioStatus,
     /// (--live のみ) 出力デバイスの一覧と、それぞれで選べるサンプルレート・バッファの大きさを JSON で表示する
@@ -185,6 +185,10 @@ enum Action {
         /// バッファの大きさ (フレーム数)。`default` なら、デバイスの既定
         #[arg(long, value_name = "FRAMES")]
         buffer: Option<BufferChoice>,
+        /// 左右を出す出力チャンネルの組。`1/2`、`3/4`、`5/6` … (audio-devices の "channels" までの、奇数とその次)。
+        /// ほかのチャンネルは無音になる。いま使っている組は、audio-status の "stream" の "pair" (モノラルなら null)
+        #[arg(long, value_name = "PAIR")]
+        channels: Option<ChannelPair>,
     },
     /// (--live のみ) 音声の流れを、いまの設定で開き直す
     AudioRestart,
@@ -556,10 +560,12 @@ fn request(cli: &Cli, input: impl std::io::Read) -> Result<Request, CliError> {
             device,
             sample_rate,
             buffer,
+            channels,
         } => Request::audio_set(AudioChange {
             device: device.clone(),
             sample_rate: *sample_rate,
             buffer: *buffer,
+            pair: *channels,
         }),
         Action::AudioRestart => Request::audio_restart(),
     })

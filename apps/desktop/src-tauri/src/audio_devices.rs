@@ -13,7 +13,8 @@
 //!
 //! - **既定の出力として開いた流れには、デバイスのレートが外から変えられたことが届かない** (見張っているのは、既定の
 //!   出力が替わったことと、処理が間に合わなかったこと。レートを見張るのは、固定して開いた流れだけ)。だから、制御側が、
-//!   刻みのたびに [`Stream::device_rate`] を読んで、自分で比べる (デバイス 1 つの性質を読むだけで、一覧は調べない)。
+//!   刻みのたびに [`Stream::device_shape`] を読んで、自分で比べる (デバイス 1 つの性質を読むだけで、一覧は調べない)。
+//! - **チャンネル数が外から変えられたこと (機器セットの組み替え) は、どの流れにも届かない。** これも、同じところで比べる。
 //! - **流れを開いている最中 (見張りを始める前) に既定の出力が替わっても、届かない。** 制御側が、開いたあとで
 //!   [`Backend::default_output`] を 1 度確かめる。
 //! - **流れの取っ手を捨てても、コールバックがすぐ壊されるとは限らない** (`audio.rs` の「流れを止めるとき」)。
@@ -54,15 +55,22 @@ impl OpenError {
     }
 }
 
+/// デバイスの、いまの形。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Shape {
+    pub sample_rate: u32,
+    pub channels: u16,
+}
+
 /// 開いた流れ。捨てると、デバイスの層に、止めるよう頼んだことになる。コールバックが、いつ・どのスレッドで壊されるかは、
 /// デバイスの層しだい (止まったことは、[`Link::stopped`] で確かめる)。
 pub trait Stream: Send {
     /// 実際のバッファの大きさ (フレーム数)。分からなければ `None`。
     fn buffer_frames(&self) -> Option<u32>;
 
-    /// この流れのデバイスの、いまのサンプルレート (Hz)。読めなければ `None`。
+    /// この流れのデバイスの、いまのサンプルレートとチャンネル数。読めなければ `None`。
     /// 刻みのたびに呼ばれる: デバイス 1 つの性質を読むだけにする (一覧を調べない)。
-    fn device_rate(&self) -> Option<u32>;
+    fn device_shape(&self) -> Option<Shape>;
 }
 
 /// 音声デバイスの層。
@@ -153,21 +161,36 @@ fn open_error(error: &cpal::Error) -> OpenError {
     OpenError::new(failure, error.to_string())
 }
 
+/// デバイスが言う形のうち、32-bit float で出せるもの: チャンネル数と、サンプルレートの範囲。無ければ `None`。
+///
+/// チャンネル数は、ここから読む (`default_output_config` からは読まない): 流れを何本も持つデバイス (機器セットなど) では、
+/// `default_output_config` が言うのは最初の 1 本のチャンネル数だけで、デバイスの全部ではない。
+fn output_layout(
+    configs: impl Iterator<Item = cpal::SupportedStreamConfigRange>,
+) -> Option<(u16, Vec<(u32, u32)>)> {
+    let floats: Vec<_> = configs
+        .filter(|range| range.sample_format() == cpal::SampleFormat::F32)
+        .collect();
+    let channels = floats
+        .iter()
+        .map(cpal::SupportedStreamConfigRange::channels)
+        .max()
+        .filter(|channels| *channels > 0)?;
+    let ranges = floats
+        .iter()
+        .filter(|range| range.channels() == channels)
+        .map(|range| (range.min_sample_rate(), range.max_sample_rate()))
+        .collect();
+    Some((channels, ranges))
+}
+
 impl Cpal {
     /// デバイス 1 つを、選べるものつきで書く。32-bit float で出せないデバイスは `None`。
     fn describe(device: &cpal::Device, default: Option<&cpal::DeviceId>) -> Option<AudioDevice> {
         use cpal::traits::DeviceTrait;
         let id = device.id().ok()?;
         let current = device.default_output_config().ok()?;
-        let ranges: Vec<(u32, u32)> = device
-            .supported_output_configs()
-            .ok()?
-            .filter(|range| {
-                range.sample_format() == cpal::SampleFormat::F32
-                    && range.channels() == current.channels()
-            })
-            .map(|range| (range.min_sample_rate(), range.max_sample_rate()))
-            .collect();
+        let (channels, ranges) = output_layout(device.supported_output_configs().ok()?)?;
         let sample_rates = selectable_rates(&ranges, current.sample_rate());
         if sample_rates.is_empty() {
             return None;
@@ -184,7 +207,7 @@ impl Cpal {
             is_default: default == Some(&id),
             id: id.to_string(),
             name,
-            channels: current.channels(),
+            channels,
             sample_rate: current.sample_rate(),
             sample_rates,
             buffer_frames,
@@ -266,10 +289,14 @@ impl Stream for CpalStream {
         self.stream.buffer_size().ok()
     }
 
-    fn device_rate(&self) -> Option<u32> {
+    fn device_shape(&self) -> Option<Shape> {
         use cpal::traits::DeviceTrait;
         let config = self.device.default_output_config().ok()?;
-        Some(config.sample_rate())
+        let (channels, _) = output_layout(self.device.supported_output_configs().ok()?)?;
+        Some(Shape {
+            sample_rate: config.sample_rate(),
+            channels,
+        })
     }
 }
 
@@ -292,7 +319,9 @@ pub mod mock {
     use std::sync::{Arc, Mutex, MutexGuard};
     use std::thread::ThreadId;
 
-    use super::{AudioDevice, AudioFailure, Backend, BufferRange, OpenConfig, OpenError, Stream};
+    use super::{
+        AudioDevice, AudioFailure, Backend, BufferRange, OpenConfig, OpenError, Shape, Stream,
+    };
     use crate::audio::{Fault, Link, Renderer};
 
     /// コールバックの中身: データのコールバックが持つものと、エラーのコールバックが持つもの。
@@ -373,8 +402,8 @@ pub mod mock {
         attempts: Vec<OpenConfig>,
         /// 一覧を調べた回数。
         listings: usize,
-        /// 動いている流れのデバイスの、いまのレートを読んだ回数。
-        rate_reads: usize,
+        /// 動いている流れのデバイスの、いまの形を読んだ回数。
+        shape_reads: usize,
         /// 次の `open` の最中に、システムの既定の出力を、これに替える (開いた流れには、替わったことが届かない:
         /// 見張りを始める前に替わった)。
         default_during_open: Option<String>,
@@ -493,6 +522,15 @@ pub mod mock {
             if let Some(running) = &state.running {
                 if changed && running.config.device == id && !running.config.as_default {
                     running.fault(Fault::ConfigChanged);
+                }
+            }
+        }
+
+        /// デバイスのチャンネル数を、外から変える (機器セットの組み替え)。どの流れにも、何も届かない (本物の層と同じ)。
+        pub fn set_channels(&self, id: &str, channels: u16) {
+            for device in &mut self.state().devices {
+                if device.id == id {
+                    device.channels = channels;
                 }
             }
         }
@@ -626,9 +664,9 @@ pub mod mock {
             self.state().listings
         }
 
-        /// 動いている流れのデバイスの、いまのレートを読んだ回数 (刻みごとに 1 回)。
-        pub fn rate_reads(&self) -> usize {
-            self.state().rate_reads
+        /// 動いている流れのデバイスの、いまの形を読んだ回数 (刻みごとに 1 回)。
+        pub fn shape_reads(&self) -> usize {
+            self.state().shape_reads
         }
     }
 
@@ -645,11 +683,14 @@ pub mod mock {
             self.buffer
         }
 
-        fn device_rate(&self) -> Option<u32> {
+        fn device_shape(&self) -> Option<Shape> {
             let mut state = self.state.lock().expect("lock");
-            state.rate_reads += 1;
+            state.shape_reads += 1;
             let device = state.devices.iter().find(|device| device.id == self.device);
-            device.map(|device| device.sample_rate)
+            device.map(|device| Shape {
+                sample_rate: device.sample_rate,
+                channels: device.channels,
+            })
         }
     }
 
@@ -754,5 +795,50 @@ pub mod mock {
                 buffer: config.buffer.or(Some(512)),
             }))
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use cpal::{SampleFormat, SupportedBufferSize, SupportedStreamConfigRange};
+
+    use super::output_layout;
+
+    /// 機器セットのように流れを何本も持つデバイスでも、チャンネル数は、デバイスの全部 (`supported_output_configs` が言う数)。
+    #[test]
+    fn the_channel_count_is_that_of_the_whole_device_and_only_float_formats_count() {
+        let range = |channels, min, max, format| {
+            SupportedStreamConfigRange::new(
+                channels,
+                min,
+                max,
+                SupportedBufferSize::Unknown,
+                format,
+            )
+        };
+        let float = SampleFormat::F32;
+        let layout = |ranges: Vec<_>| output_layout(ranges.into_iter());
+        assert_eq!(
+            layout(vec![
+                range(8, 44_100, 44_100, float),
+                range(8, 48_000, 96_000, float)
+            ]),
+            Some((8, vec![(44_100, 44_100), (48_000, 96_000)]))
+        );
+        // いちばん多いチャンネル数で開けるレートだけを並べる。
+        assert_eq!(
+            layout(vec![
+                range(2, 192_000, 192_000, float),
+                range(6, 48_000, 48_000, float),
+                range(16, 48_000, 48_000, SampleFormat::I16),
+            ]),
+            Some((6, vec![(48_000, 48_000)]))
+        );
+        assert_eq!(
+            layout(vec![range(2, 48_000, 48_000, SampleFormat::I16)]),
+            None
+        );
+        assert_eq!(layout(vec![range(0, 48_000, 48_000, float)]), None);
+        assert_eq!(layout(Vec::new()), None);
     }
 }

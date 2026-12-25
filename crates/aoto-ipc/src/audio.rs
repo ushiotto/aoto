@@ -51,6 +51,90 @@ pub enum BufferChoice {
     Frames(u32),
 }
 
+/// 左右を出す、出力チャンネルの組。`1/2`・`3/4`・`5/6` … (1 始まりの奇数と、その次)。
+///
+/// JSON・CLI・設定ファイルとも、`"3/4"` と書く。この形でない組 (`2/3`、`4/3`、`0/1`、`03/04`) は、読むときに断るので、
+/// 値として存在しない。デバイスにその組があるかは、デバイスのチャンネル数で決まる ([`ChannelPair::is_on`])。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(
+    feature = "ts",
+    derive(ts_rs::TS),
+    ts(export, type = "`${number}/${number}`")
+)]
+#[serde(try_from = "String", into = "String")]
+pub struct ChannelPair {
+    /// 左の番号 (1 始まりの奇数。[`u16::MAX`] より小さい)。
+    left: u16,
+}
+
+impl ChannelPair {
+    /// 最初の組。既定。
+    pub const FIRST: Self = Self { left: 1 };
+
+    /// `channels` チャンネルのデバイスにある組 (番号の順)。最後に 1 つ余るチャンネルは、組にならない。
+    /// モノラルのデバイスには、1 つもない。
+    pub fn all(channels: u16) -> impl Iterator<Item = Self> {
+        (1..channels).step_by(2).map(|left| Self { left })
+    }
+
+    /// `channels` チャンネルのデバイスに、この組があるか。
+    #[must_use]
+    pub const fn is_on(self, channels: u16) -> bool {
+        self.left < channels
+    }
+
+    /// 左のチャンネルの、フレームの中での位置 (0 始まり)。右は、その次。
+    #[must_use]
+    pub const fn offset(self) -> u16 {
+        self.left - 1
+    }
+}
+
+impl Default for ChannelPair {
+    fn default() -> Self {
+        Self::FIRST
+    }
+}
+
+impl fmt::Display for ChannelPair {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}/{}", self.left, u32::from(self.left) + 1)
+    }
+}
+
+/// 出力チャンネルの組として読めなかった。
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error("\"{0}\" is not a pair of output channels: write an odd channel and the next one, like 1/2 or 3/4")]
+pub struct NotAPair(String);
+
+impl FromStr for ChannelPair {
+    type Err = NotAPair;
+
+    fn from_str(text: &str) -> Result<Self, Self::Err> {
+        text.split_once('/')
+            .and_then(|(left, _)| left.parse().ok())
+            .filter(|left: &u16| left % 2 == 1 && *left < u16::MAX)
+            .map(|left| Self { left })
+            // 書き方は 1 通り: 書き戻して同じにならないもの (`3/5`、`03/4`、`+3/4`) は、読まない。
+            .filter(|pair| pair.to_string() == text)
+            .ok_or_else(|| NotAPair(text.to_owned()))
+    }
+}
+
+impl TryFrom<String> for ChannelPair {
+    type Error = NotAPair;
+
+    fn try_from(text: String) -> Result<Self, Self::Error> {
+        text.parse()
+    }
+}
+
+impl From<ChannelPair> for String {
+    fn from(pair: ChannelPair) -> Self {
+        pair.to_string()
+    }
+}
+
 impl fmt::Display for DeviceChoice {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
@@ -122,6 +206,9 @@ pub struct AudioSettings {
     pub device: DeviceChoice,
     pub sample_rate: RateChoice,
     pub buffer: BufferChoice,
+    /// 左右を出す、出力チャンネルの組。これが無い (組を選べる前の) 設定ファイルは、`1/2`。
+    #[serde(default)]
+    pub pair: ChannelPair,
 }
 
 /// 設定のうち、変えるものだけ (`audio_set`)。書かなかった項目は、いまのまま。
@@ -139,13 +226,19 @@ pub struct AudioChange {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
     pub buffer: Option<BufferChoice>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub pair: Option<ChannelPair>,
 }
 
 impl AudioChange {
     /// 何も変えない依頼か。
     #[must_use]
     pub const fn is_empty(&self) -> bool {
-        self.device.is_none() && self.sample_rate.is_none() && self.buffer.is_none()
+        self.device.is_none()
+            && self.sample_rate.is_none()
+            && self.buffer.is_none()
+            && self.pair.is_none()
     }
 
     /// `settings` に、この変更を当てたもの。
@@ -158,6 +251,7 @@ impl AudioChange {
                 .unwrap_or_else(|| settings.device.clone()),
             sample_rate: self.sample_rate.unwrap_or(settings.sample_rate),
             buffer: self.buffer.unwrap_or(settings.buffer),
+            pair: self.pair.unwrap_or(settings.pair),
         }
     }
 }
@@ -180,7 +274,7 @@ pub struct AudioDevice {
     pub name: String,
     /// いま、システムの既定の出力か。
     pub is_default: bool,
-    /// 出力のチャンネル数。
+    /// 出力のチャンネル数。選べる組 ([`ChannelPair`]) は、これで決まる。
     pub channels: u16,
     /// いまのサンプルレート (Hz)。`sample_rate` を `default` にすると、これで開く。
     pub sample_rate: u32,
@@ -208,7 +302,7 @@ pub enum AudioFailure {
     /// 前の流れが止まったと確かめられないので、次の流れを開いていない (2 つの流れが同時に鳴らないようにしている)。
     /// 止まったと確かめられしだい、開き直す。
     NotStopped,
-    /// 流れの設定が無効になった (デバイスのレートが外から変えられた、既定の出力が替わった)。開き直している。
+    /// 流れの設定が無効になった (デバイスのレートかチャンネル数が外から変えられた、既定の出力が替わった)。開き直している。
     Invalidated,
 }
 
@@ -237,6 +331,9 @@ pub struct AudioStream {
     pub follows_default: bool,
     pub sample_rate: u32,
     pub channels: u16,
+    /// いま左右を出している組。選んである組 ([`AudioSettings::pair`]) がこのデバイスに無ければ、`1/2`。
+    /// ほかのチャンネルは無音。モノラルのデバイスでは null (左右の平均を、その 1 チャンネルに出す)。
+    pub pair: Option<ChannelPair>,
     /// バッファの大きさ (フレーム数)。デバイスに任せていて、分からなければ null。
     pub buffer_frames: Option<u32>,
 }
@@ -268,9 +365,11 @@ pub enum AudioEventKind {
     DefaultChanged,
     /// デバイスのサンプルレートが、外から変えられた。
     RateChanged,
+    /// デバイスのチャンネル数が、外から変えられた (機器セットの組み替えなど)。
+    ChannelsChanged,
     /// 自分で立て直した (既定の出力へ移った、新しいレートで開き直した、戻ってきたデバイスを開いた)。
     Recovered,
-    /// 選んであるレートかバッファを、いまのデバイスが受け付けないので、デバイスの既定で開いた (設定は変えていない)。
+    /// 選んであるレート・バッファ・出力チャンネルの組のどれかを、いまのデバイスが受け付けないので、デバイスの既定で開いた (設定は変えていない)。
     SettingUnavailable,
     /// 開こうとして、開けなかった。
     OpenFailed,
@@ -384,6 +483,8 @@ pub enum AudioRefusalReason {
     UnsupportedSampleRate,
     /// そのデバイスは、その大きさのバッファを受け付けない。
     UnsupportedBuffer,
+    /// そのデバイスに、その出力チャンネルの組は無い。
+    UnsupportedPair,
     /// デバイスの一覧を取れなかった。
     DevicesUnavailable,
     /// `meters`: 音は出ているが、読むたびに音声スレッドの書き込みと重なって、大きさを読めなかった (無音ではない)。
@@ -422,6 +523,96 @@ impl AudioRefusal {
             reason: AudioRefusalReason::NeedsApp,
             message: "audio devices belong to the running app, not to a project file: use --live"
                 .to_owned(),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_pair_is_written_one_way_and_anything_else_is_not_a_pair() {
+        for (text, offset) in [
+            ("1/2", 0),
+            ("3/4", 2),
+            ("31/32", 30),
+            ("65533/65534", 65_532),
+        ] {
+            let pair: ChannelPair = text.parse().expect(text);
+            assert_eq!((pair.to_string().as_str(), pair.offset()), (text, offset));
+            let json = serde_json::to_string(&pair).expect("json");
+            assert_eq!(json, format!("\"{text}\""));
+            assert_eq!(
+                serde_json::from_str::<ChannelPair>(&json).expect("json"),
+                pair
+            );
+        }
+        for text in [
+            "",
+            "/",
+            "1",
+            "1/",
+            "/2",
+            "0/1",
+            "2/3",
+            "2/1",
+            "1/1",
+            "1/3",
+            "3/5",
+            "01/2",
+            "1/02",
+            "+1/2",
+            "-1/0",
+            " 1/2",
+            "1/2 ",
+            "1 / 2",
+            "1/2/3",
+            "1-2",
+            "1.0/2",
+            "default",
+            "65535/65536",
+            "65537/65538",
+            "99999999999999999999/1",
+            "１/２",
+        ] {
+            let error = text.parse::<ChannelPair>().expect_err(text);
+            assert!(error.to_string().contains("like 1/2 or 3/4"), "{error}");
+            let json = serde_json::to_string(text).expect("json");
+            assert!(
+                serde_json::from_str::<ChannelPair>(&json).is_err(),
+                "{json}"
+            );
+        }
+        for json in ["null", "1", "[1,2]", "{\"left\":2}", "true"] {
+            assert!(serde_json::from_str::<ChannelPair>(json).is_err(), "{json}");
+        }
+    }
+
+    #[test]
+    fn the_pairs_of_a_device_come_from_its_channel_count_and_a_last_single_channel_is_not_one() {
+        let pairs = |channels| {
+            let pairs: Vec<String> = ChannelPair::all(channels).map(String::from).collect();
+            pairs.join(" ")
+        };
+        assert_eq!(pairs(0), "");
+        assert_eq!(pairs(1), "");
+        assert_eq!(pairs(2), "1/2");
+        assert_eq!(pairs(3), "1/2");
+        assert_eq!(pairs(4), "1/2 3/4");
+        assert_eq!(pairs(5), "1/2 3/4");
+        assert_eq!(pairs(6), "1/2 3/4 5/6");
+        assert_eq!(ChannelPair::all(32).count(), 16);
+        for channels in (0..=40).chain([u16::MAX - 1, u16::MAX]) {
+            let listed: Vec<ChannelPair> = ChannelPair::all(channels).collect();
+            for pair in ChannelPair::all(u16::MAX).take(24) {
+                assert_eq!(
+                    pair.is_on(channels),
+                    listed.contains(&pair),
+                    "{pair} on {channels}"
+                );
+            }
+            assert!(listed.iter().all(|pair| pair.is_on(channels)));
         }
     }
 }

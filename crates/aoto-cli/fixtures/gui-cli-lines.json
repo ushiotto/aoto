@@ -2546,6 +2546,23 @@
   },
   {
     "request": {
+      "op": "audio_set",
+      "pair": "3/4"
+    },
+    "line": "aoto --live audio-set --channels 3/4"
+  },
+  {
+    "request": {
+      "op": "audio_set",
+      "device": "default",
+      "sample_rate": "default",
+      "buffer": "default",
+      "pair": "31/32"
+    },
+    "line": "aoto --live audio-set --device default --sample-rate default --buffer default --channels 31/32"
+  },
+  {
+    "request": {
       "op": "batch",
       "commands": []
     },
