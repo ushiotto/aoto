@@ -5,6 +5,7 @@ import {
   followChange,
   listingOf,
   listErrorText,
+  newsSince,
   NO_AUDIO,
   seeListing,
   seeStatus,
@@ -65,4 +66,22 @@ test("a status that could not be read the first time is said so until one arrive
   expect(heard.statusError).toBeNull();
   // もう状態を知っていれば、読めなかったことは、表示を変えない。
   expect(seeStatusFailure(seen, "no answer")).toBe(seen);
+});
+
+// レビュー (#90): 欄を開いているあいだ、知らせのたびにデバイスを調べ直していた。間に合わなかった回数 (xruns) や
+// 開き直しの予定は、出来事を増やさずに知らせだけが届く: そのたびに調べ直すことはない。
+test("the list is read again only for an event newer than the one it was last read for", () => {
+  const started = audioStatus({ serial: 1, events: [{ serial: 1, kind: "started" }] });
+  expect(newsSince(0, started)).toBe(1);
+  expect(newsSince(1, started)).toBeNull();
+  // 間に合わなかった回数だけが進んだ知らせ (状態の番号は進むが、出来事は増えない)。
+  expect(newsSince(1, { ...started, serial: 9, xruns: 4 })).toBeNull();
+  // 新しい出来事 (デバイスがいなくなった)。
+  const lost = audioStatus({ serial: 10, events: [...started.events, { serial: 10, kind: "device_lost" }] });
+  expect(newsSince(1, lost)).toBe(10);
+  expect(newsSince(10, lost)).toBeNull();
+  // 遅れて届いた古い知らせでは、読み直さない。出来事が 1 つも無い状態でも。
+  expect(newsSince(10, started)).toBeNull();
+  expect(newsSince(0, audioStatus({ events: [] }))).toBeNull();
+  expect(newsSince(0, null)).toBeNull();
 });

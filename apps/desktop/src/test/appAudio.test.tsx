@@ -208,3 +208,24 @@ test("a device list that cannot be read is said so, and the status still shows",
   expect(await again.findByRole("option", { name: "Interface" })).toBeDefined();
   expect(again.queryByText(/デバイスの一覧を読めません/u)).toBeNull();
 });
+
+// レビュー (#90): 欄を開いているあいだ、xrun の知らせのたびに、デバイスを調べ直していた。
+test("notifications that carry no new event do not read the device list again", async () => {
+  const { panel } = await openPreferences();
+  expect(audioReads()).toBe(1);
+  // 間に合わなかった回数だけが進んだ知らせ。
+  tellAudio(audioStatus({ serial: 2, xruns: 1 }));
+  tellAudio(audioStatus({ serial: 3, xruns: 2 }));
+  await vi.waitFor(() => {
+    expect(panel.getByRole("status").textContent).toContain("xruns 2");
+  });
+  expect(audioReads()).toBe(1);
+  // 新しい出来事 (既定の出力が替わった) では、1 度だけ読み直す。同じ出来事を運ぶ知らせが続いても、もう読まない。
+  const moved = audioStatus({ serial: 4, events: [{ serial: 4, kind: "default_changed" }] });
+  tellAudio(moved);
+  tellAudio({ ...moved, serial: 5, xruns: 3 });
+  await vi.waitFor(() => {
+    expect(panel.getByRole("status").textContent).toContain("xruns 3");
+  });
+  expect(audioReads()).toBe(2);
+});
