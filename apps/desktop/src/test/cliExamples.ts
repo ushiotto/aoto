@@ -91,3 +91,18 @@ export const ASSET_COMMANDS: Command[] = [
   { type: "asset_replace", asset: { id: 40 }, source: { ...KICK, name: "-my kick.wav" } },
   { type: "asset_remove", asset: 1 },
 ];
+
+/** デバイスの並び (CLI だけ。画面の外から来たものを、画面の下に出す)。種類のすべて。 */
+export const DEVICE_CHAIN_EXAMPLES: Command[] = [
+  { type: "device_insert", track: 1, position: 2, kind: "drive" },
+  { type: "device_insert", track: 1, position: 3, kind: "crush" },
+  { type: "device_insert", track: { id: 7 }, position: 6, kind: "filter" },
+  { type: "device_insert", track: 2, position: 2, kind: "gain" },
+  { type: "device_insert", track: 2, position: 1, kind: "instrument" },
+  { type: "device_remove", track: 1, device: 3 },
+  { type: "device_remove", track: 1, device: { id: 21 } },
+  { type: "device_move", track: 1, device: 5, position: 2 },
+  { type: "device_move", track: 1, device: { id: 21 }, position: 6 },
+  { type: "device_set_bypass", track: 1, device: 4, bypassed: true },
+  { type: "device_set_bypass", track: 1, device: { id: 21 }, bypassed: false },
+];

@@ -213,7 +213,7 @@ pub fn audio() -> impl Strategy<Value = Request> {
 }
 
 /// 音声ファイルの依頼。`paths` は、文書の操作と同じ場所 (音声ではないファイル。取り込みは断られる)。
-/// 通る取り込みは、本物の音声ファイルを用意するテスト (`aoto-app/tests/assets.rs` など) が見る。
+/// 通る取り込みは、本物の音声ファイルを用意するテスト (`aoto-app/tests/assets/` など) が見る。
 ///
 /// # Panics
 ///

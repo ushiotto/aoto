@@ -1,5 +1,12 @@
 import { expect, test } from "vitest";
-import { ASSET_COMMANDS, FILE_EXAMPLES, LAUNCH_EXAMPLES, SEEN, TRANSPORT_EXAMPLES } from "../test/cliExamples";
+import {
+  ASSET_COMMANDS,
+  DEVICE_CHAIN_EXAMPLES,
+  FILE_EXAMPLES,
+  LAUNCH_EXAMPLES,
+  SEEN,
+  TRANSPORT_EXAMPLES,
+} from "../test/cliExamples";
 import { commandVariants } from "../test/sources";
 import type { Command, Request } from "../types";
 import { fileName, requestToCli, toCli } from "./cli";
@@ -39,18 +46,7 @@ const COMMANDS: Command[] = [
   { type: "device_set_param", track: 4, device: 4, param: "filter", value: "bandpass" },
   { type: "device_set_param", track: 5, device: 4, param: "cutoff_hz", value: 440.5 },
   { type: "device_set_param", track: 5, device: 4, param: "resonance", value: 0.75 },
-  // デバイスの並び (CLI だけ。画面の外から来たものを、画面の下に出す)。種類のすべて。
-  { type: "device_insert", track: 1, position: 2, kind: "drive" },
-  { type: "device_insert", track: 1, position: 3, kind: "crush" },
-  { type: "device_insert", track: { id: 7 }, position: 6, kind: "filter" },
-  { type: "device_insert", track: 2, position: 2, kind: "gain" },
-  { type: "device_insert", track: 2, position: 1, kind: "instrument" },
-  { type: "device_remove", track: 1, device: 3 },
-  { type: "device_remove", track: 1, device: { id: 21 } },
-  { type: "device_move", track: 1, device: 5, position: 2 },
-  { type: "device_move", track: 1, device: { id: 21 }, position: 6 },
-  { type: "device_set_bypass", track: 1, device: 4, bypassed: true },
-  { type: "device_set_bypass", track: 1, device: { id: 21 }, bypassed: false },
+  ...DEVICE_CHAIN_EXAMPLES,
   // ミキサー。
   { type: "track_set_mix", track: 3, param: "volume_db", value: -6.5 },
   { type: "track_set_mix", track: { id: 7 }, param: "pan", value: -0.3 },
