@@ -104,6 +104,13 @@ button:active {
   background: var(--panel2);
 }
 
+/* いまは押せないボタン (理由はツールチップ)。 */
+button:disabled {
+  color: var(--dim);
+  background: none;
+  border-style: dashed;
+}
+
 .dim {
   color: var(--dim);
 }
@@ -602,6 +609,9 @@ button:active {
   grid-template-columns: minmax(max-content, 1fr) calc(var(--scene-w) + var(--gap));
   row-gap: 0;
   overflow: auto;
+
+  /* 中の部品が、この領域の見えている高さ (cqh) を使う (.feeds-view)。大きさは中身によらない。 */
+  container-type: size;
 }
 
 .session.routed {
@@ -820,12 +830,23 @@ button:active {
   border: var(--bw) dashed var(--dim);
 }
 
-/* 縦にスクロールしても、役割の名前は、見出しの下に残る。 */
+/*
+ * 名前と一覧は、縦にスクロールしても、見出しと音作りの間の、いつも見えるところに残る。一覧の先頭と終わりは、一覧の中の
+ * スクロールだけで見える。高さは、列に割り当てられた高さと、見えている高さの、小さいほう。
+ */
+.feeds-view {
+  flex: 1 1 0;
+  min-height: 0;
+  max-height: calc(100cqh - var(--head-h) - var(--route-h) - var(--strip-h) - 2 * var(--gap) - 10px);
+  position: sticky;
+  top: calc(var(--head-h) + var(--route-h) + var(--gap));
+  display: flex;
+  flex-direction: column;
+  gap: var(--gap);
+}
+
 .feeds-head {
   flex: none;
-  position: sticky;
-  top: calc(var(--head-h) + var(--route-h));
-  background: var(--bg);
   display: flex;
   justify-content: space-between;
   text-transform: uppercase;
@@ -838,6 +859,21 @@ button:active {
   padding: 0;
   overflow-y: auto;
   list-style: none;
+}
+
+/* スクロールの先に続きがある側の端に、太い線を引く (src/hooks/useMore.ts)。 */
+[data-more] {
+  border-block: 3px solid transparent;
+}
+
+[data-more="above"],
+[data-more="both"] {
+  border-top-color: var(--accent);
+}
+
+[data-more="below"],
+[data-more="both"] {
+  border-bottom-color: var(--accent);
 }
 
 .slots {

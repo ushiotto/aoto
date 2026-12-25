@@ -48,7 +48,7 @@ export function SessionGrid({ view, selected, meters, panel, run, select, showCh
           />
         ))}
       </div>
-      <SceneColumn routed={routed} scenes={project.scenes} master={project.master} meters={meters} run={run} />
+      <SceneColumn routed={routed} view={view} meters={meters} run={run} />
     </main>
   );
 }

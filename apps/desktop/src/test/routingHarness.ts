@@ -1,10 +1,11 @@
 // 音の行き先の画面のテストの土台: リターン・グループ・センドの Command を、本物と同じ前提の確かめ方で中身に当てるアプリ役。
 import { screen, within } from "@testing-library/react";
-import type { Command, Project, Request, TrackSend, View } from "../types";
+import { insideOf } from "../logic/routing";
+import type { Command, Project, Request, TrackSend, View, Track } from "../types";
 import { answering, renderApp, serve } from "./appHarness";
 import { bus, project, track, view } from "./fixtures";
 
-const send = (to: number, level_db = 0, pre = false): TrackSend => ({ to, level_db, pre });
+export const send = (to: number, level_db = 0, pre = false): TrackSend => ({ to, level_db, pre });
 
 /** Bass (Drums の中。Room へ送る)、Lead、Room、Hall、Drums (Mix の中)、Mix。 */
 export const ROUTED = project({
@@ -20,12 +21,32 @@ export const ROUTED = project({
 
 const idOf = (target: number | { id: number }) => (typeof target === "number" ? -1 : target.id);
 
+/** `one` の一部を `change` にしたもの。 */
+const replaced = (one: Track, change: Partial<Track>): Track => ({ ...one, ...change });
+/** `id` のトラックの一部を `change` にしたもの。 */
+export const changing = (song: Project, id: number, change: Partial<Track>): Project => ({
+  ...song,
+  tracks: song.tracks.map((one) => (one.id === id ? replaced(one, change) : one)),
+});
+
+/** グループの中身 (入れ子も) の ID。 */
+const flowIds = (song: Project, group: number): number[] =>
+  insideOf(song.tracks, group).map(({ track: one }) => one.id);
+
 function apply(song: Project, command: Command): Project {
   if (command.type === "return_add" || command.type === "group_add") {
     const role = command.type === "return_add" ? "return" : "group";
     return { ...song, tracks: [...song.tracks, bus(role, { id: 40, name: command.name })] };
   }
   if (!("track" in command)) return song;
+  if (command.type === "track_remove") {
+    const gone = new Set([idOf(command.track), ...flowIds(song, idOf(command.track))]);
+    const left = song.tracks.filter(({ id }) => !gone.has(id));
+    return {
+      ...song,
+      tracks: left.map((one) => replaced(one, { sends: one.sends.filter(({ to }) => !gone.has(to)) })),
+    };
+  }
   const change = (sends: TrackSend[]): TrackSend[] => {
     if (command.type === "send_set") {
       // アプリは 32-bit float で持つ。
@@ -49,17 +70,23 @@ function apply(song: Project, command: Command): Project {
   return { ...song, tracks };
 }
 
-/** 依頼を中身に当てる。前提が違えば、`stale` で断る。 */
-function routingApp(request: Request, current: View) {
-  if (!("expected_revision" in request) || request.expected_revision !== current.revision)
-    return { kind: "stale" as const, message: `revision is ${current.revision}` };
-  if (request.op !== "dispatch") return {};
-  return { project: apply(current.project, request.command), revision: current.revision + 1 };
+/** 依頼を中身に当てるアプリ役。前提が違えば、`stale` で断る。Undo は、1 つ前の中身に戻す。 */
+function routingApp() {
+  const history: Project[] = [];
+  return (request: Request, current: View) => {
+    if (!("expected_revision" in request) || request.expected_revision !== current.revision)
+      return { kind: "stale" as const, message: `revision is ${current.revision}` };
+    if (request.op !== "dispatch") return {};
+    const revision = current.revision + 1;
+    if (request.command.type === "undo") return { project: history.pop() ?? current.project, revision };
+    history.push(current.project);
+    return { project: apply(current.project, request.command), revision };
+  };
 }
 
 export function openSession(change: Partial<View> = {}) {
   serve(view({ project: ROUTED, ...change }));
-  answering(routingApp);
+  answering(routingApp());
   return renderApp();
 }
 

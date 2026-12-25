@@ -1,9 +1,22 @@
 // トラックの見出しでの操作 (名前の書き換えと削除)。DOM に依存しない。
 import type { Track } from "../types";
-import type { ScreenCommand } from "./action";
+import type { Confirmed, ScreenCommand } from "./action";
 
 /** 見出しの状態: ふだん / 名前を書き換え中 / 消してよいか確認中。 */
-export type HeadMode = "idle" | "renaming" | "confirming_remove";
+export type HeadMode = "idle" | "renaming" | Asking;
+
+/** 消してよいかの確認。`members` は、何を一緒に消すと尋ねているか (src/logic/routing.ts の `keyOf`。null なら、いまの中身で尋ね直す)。 */
+export interface Asking {
+  members: string | null;
+  /** 尋ねているあいだ、または答えてから送るまでに中身が変わって、尋ね直しているか。 */
+  again: boolean;
+}
+
+/** 中身が `members` のいま、見出しに出す状態。尋ねていた中身と違えば、尋ね直す。 */
+export function askingNow(mode: HeadMode, members: string): HeadMode {
+  if (typeof mode === "string" || mode.members === members) return mode;
+  return { members, again: true };
+}
 
 /**
  * 入力された名前でトラックの名前を変える Command。前後の空白は落とす。トラックは ID で指す。
@@ -15,16 +28,30 @@ export function renameTrack(track: Track, typed: string): ScreenCommand | null {
   return { type: "track_rename", track: { id: track.id }, name };
 }
 
-export const removeTrack = (track: Track): ScreenCommand => ({ type: "track_remove", track: { id: track.id } });
+/** 確かめたトラックを消す。一緒に消える中身が変わっていたら、消さずに `changed` を呼ぶ。 */
+export const removeTrack = (track: Track, changed: () => void): Confirmed => ({
+  confirmed: { type: "track_remove", track: { id: track.id } },
+  changed,
+});
 
-/** 消す前の確認の言葉。`members` は、一緒に消えるトラックの数。 */
-export function removeAsk(name: string, members: number): { text: string; label: string; title: string } {
-  if (members === 0) {
-    return { text: "Remove?", label: `${name} を消しますか`, title: "このトラックを消す (Undo で戻せる)" };
+/** 消す前の確認の言葉。`inside` は、一緒に消えるトラックの名前。`again` なら、中身が変わったので尋ね直している。 */
+export function removeAsk(
+  name: string,
+  inside: readonly string[],
+  again: boolean,
+): { text: string; label: string; title: string } {
+  const changed = again ? "中身が変わりました。" : "";
+  const count = inside.length;
+  if (count === 0) {
+    return {
+      text: again ? "Now with 0?" : "Remove?",
+      label: `${changed}${name} を消しますか`,
+      title: "このトラックを消す (Undo で戻せる)",
+    };
   }
   return {
-    text: `Remove with ${members}?`,
-    label: `${name} と、中の ${members} 本を消しますか`,
-    title: `このグループを、中の ${members} 本ごと消す (Undo で戻せる)`,
+    text: `${again ? "Now" : "Remove"} with ${count}?`,
+    label: `${changed}${name} と、中の ${count} 本を消しますか`,
+    title: `このグループを、中の ${count} 本 (${inside.join("、")}) ごと消す (Undo で戻せる)`,
   };
 }

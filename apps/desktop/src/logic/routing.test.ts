@@ -5,10 +5,12 @@ import type { RefusedRoutes } from "../types";
 import {
   addGroup,
   addReturn,
+  addRefusal,
   addSend,
   feedsOf,
   flowOf,
   groupsAround,
+  keyOf,
   labelsOf,
   neighbourSend,
   outputTargets,
@@ -42,8 +44,29 @@ test("outputs and sends name both ends by id", () => {
   expect(setOutput(10, 31)).toEqual({ type: "track_set_output", track: { id: 10 }, group: { id: 31 } });
   expect(setOutput(10, null)).toEqual({ type: "track_set_output", track: { id: 10 }, group: null });
   expect(setSend(10, 20, -3)).toEqual({ type: "send_set", track: { id: 10 }, to: { id: 20 }, level_db: -3 });
-  expect(addSend(11, 20)).toMatchObject({ level_db: MIX_PARAMETERS.volume_db.default });
   expect(removeSend(10, 20)).toEqual({ type: "send_remove", track: { id: 10 }, to: { id: 20 } });
+});
+
+test("a send is added at the default level, unless it is there when sent", () => {
+  const level_db = MIX_PARAMETERS.volume_db.default;
+  expect(addSend(11, 20)(song)).toEqual({ type: "send_set", track: { id: 11 }, to: { id: 20 }, level_db });
+  expect(addSend(10, 20)(song)).toBeNull();
+  expect(addSend(99, 20)(song)).toBeNull();
+});
+
+test("a set of tracks has one name, whatever the order", () => {
+  expect(keyOf([bass, kick])).toBe(keyOf([kick, bass]));
+  expect(keyOf([bass, kick])).not.toBe(keyOf([bass, room]));
+  expect(keyOf([])).toBe("");
+});
+
+test("what cannot be added now says why, in the words of the app", () => {
+  const full = view({ refused_adds: [{ role: "return", reason: "at most 12" }] });
+  expect([addRefusal(full, "return"), addRefusal(full, "group"), addRefusal(view(), "return")]).toEqual([
+    "at most 12",
+    null,
+    null,
+  ]);
 });
 
 test("pre and post turn over from what they are when sent", () => {
@@ -130,5 +153,11 @@ test("a group counts everything inside it, nested groups and their members too",
   const lone = bus("return", { id: 23 });
   const inside = [track({ id: 1, output: 21 }), track({ id: 2, output: 20 }), track({ id: 3, output: 21 })];
   const all = [...inside, track({ id: 4 }), inner, outer, empty, lone];
-  expect(all.map((one) => flowOf(all, one).members)).toEqual([0, 0, 0, 0, 2, 4, 0, 0]);
+  expect(
+    all.map((one) =>
+      flowOf(all, one)
+        .inside.map(({ id }) => id)
+        .toSorted((a, b) => a - b),
+    ),
+  ).toEqual([[], [], [], [], [1, 3], [1, 2, 3, 21], [], []]);
 });

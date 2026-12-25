@@ -6,7 +6,8 @@ import { endGesture, gestureKey, grippedGesture, nextGesture, type Gesture } fro
 import { EMPTY_HAND, step, withHand, type Hand, type HandEvent, type Send, type TurnEvent } from "./hand";
 import { valuesIn } from "./knobs";
 import type { Built, Delivery, Outbox } from "./outbox";
-import { believedOf, commandsRequest } from "./request";
+import { checkedRequest } from "./premise";
+import { believedOf } from "./request";
 
 /** 送ったもの (送らなかったもの) の行く末を、画面に出す。 */
 type Show = (delivery: Delivery) => void;
@@ -47,14 +48,14 @@ export function createEditor({ outbox, now, changed }: Wiring): Editor {
 
   /**
    * 値の書き換えを送る。まだ送っていない同じジェスチャーの値とは入れ替わる。列で待つあいだに未確定でなくなったら
-   * (ほかの誰かが変えた、デバイスが抜かれた)、送らない。
+   * (ほかの誰かが変えた、デバイスが抜かれた)・前の自分の依頼が持ち主を消していたら、送らない。
    */
   const post = async (view: View, { edit, commands, grip }: Send, show: Show) => {
     gesture = grippedGesture(gesture, commands, believedOf(view), now(), grip);
     const key = gesture?.key ?? "";
     const { id, touches } = edit;
     const delivery = await outbox.replace(view, { same: key, touches }, (base) =>
-      hand.edits.some((held) => held.id === id) ? commandsRequest(commands, believedOf(base), key) : null,
+      hand.edits.some((held) => held.id === id) ? checkedRequest(commands, view, base, key) : null,
     );
     apply({ kind: "delivered", edit: id, delivery });
     show(delivery);
@@ -83,7 +84,7 @@ export function createEditor({ outbox, now, changed }: Wiring): Editor {
       if (first === undefined || valuesIn(latest, base.project) !== null) return "nothing";
       const next = nextGesture(before, first, believedOf(view), pressed);
       const key = next?.key === before?.key ? gestureKey(next, first) : undefined;
-      return commandsRequest(latest, believedOf(base), key);
+      return checkedRequest(latest, view, base, key);
     };
     void operate(view, build, show);
   };
@@ -107,11 +108,19 @@ export function createEditor({ outbox, now, changed }: Wiring): Editor {
       gesture = nextGesture(gesture, first, believedOf(view), now());
       const key = gestureKey(gesture, first);
       // 送る Command は、送る直前の表示から作り直す (続けて押した ＋ は、前の ＋ が通ったあとの値から 1 つ進める)。
+      let broken = false;
       const build = (base: View) => {
         const latest = commandsOf(action, base.project);
-        return latest.length === 0 ? null : commandsRequest(latest, believedOf(base), key);
+        if (latest.length === 0) return null;
+        // {@link Intent} は、いまの中身を見て決めたもの。ほかは、押したときに見ていたものを当てにしている。
+        const request = checkedRequest(latest, typeof action === "function" ? base : view, base, key);
+        broken = request === null;
+        return request;
       };
-      void operate(view, build, show);
+      void operate(view, build, (delivery) => {
+        show(delivery);
+        if (broken && "changed" in action) action.changed();
+      });
     },
     turn(view, event, show) {
       const send = apply(event);

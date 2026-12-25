@@ -87,6 +87,7 @@ export type { Recoverable } from "./Recoverable";
 export type { RecoveredWork } from "./RecoveredWork";
 export type { Ref } from "./Ref";
 export type { Refusal } from "./Refusal";
+export type { RefusedAdd } from "./RefusedAdd";
 export type { RefusedRoutes } from "./RefusedRoutes";
 export type { RefusedTargets } from "./RefusedTargets";
 export type { Request } from "./Request";

@@ -38,7 +38,7 @@ export function TrackColumn(props: Props) {
   };
   return (
     <section className="column">
-      <TrackHead key={track.name} track={track} number={number} members={flow.members} run={run} />
+      <TrackHead key={track.name} track={track} number={number} inside={flow.inside} run={run} />
       {flow.route && (
         <RouteRow
           name={track.name}

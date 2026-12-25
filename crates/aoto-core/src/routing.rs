@@ -26,9 +26,10 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
+use crate::command::CommandError;
 use crate::ids::TrackId;
 use crate::mixer::{MixError, MixParam};
-use crate::project::{Project, SameBits, Track};
+use crate::project::{check_track_count, Project, SameBits, Track};
 
 /// グループの入れ子の深さの上限 (いちばん外のグループが 1 段め)。
 pub const MAX_GROUP_DEPTH: usize = 8;
@@ -131,6 +132,15 @@ pub struct RefusedRoutes {
     pub sends: Vec<RefusedTargets>,
 }
 
+/// いまは足せない役割 ([`Project::refused_adds`])。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
+pub struct RefusedAdd {
+    pub role: TrackRole,
+    /// 足したときに、コマンドが断る文。
+    pub reason: String,
+}
+
 /// `targets` を 1 つずつ `check` し、断られるものを、理由ごとにまとめる。
 fn refused(
     targets: &[TrackId],
@@ -194,6 +204,16 @@ impl Project {
         track: &Track,
         group: Option<TrackId>,
     ) -> Result<(), RoutingError> {
+        self.check_nesting(track, self.height(track, MAX_GROUP_DEPTH), group)
+    }
+
+    /// [`Project::check_output`] の中身。`height` は、`track` から中の段の数: 行き先を変えても同じなので、1 度だけ数える。
+    fn check_nesting(
+        &self,
+        track: &Track,
+        height: usize,
+        group: Option<TrackId>,
+    ) -> Result<(), RoutingError> {
         let Some(group) = group else {
             return Ok(());
         };
@@ -214,7 +234,7 @@ impl Project {
             next = outer.output;
         }
         // 自分の外の段と、自分から中の段。
-        if path.len() - 1 + self.height(track, MAX_GROUP_DEPTH) > MAX_GROUP_DEPTH {
+        if path.len() - 1 + height > MAX_GROUP_DEPTH {
             return Err(RoutingError::TooDeep);
         }
         Ok(())
@@ -269,14 +289,37 @@ impl Project {
             tracks.map(|track| track.id).collect::<Vec<_>>()
         };
         let (groups, returns) = (of(TrackRole::Group), of(TrackRole::Return));
-        let routes = self.tracks.iter().map(|track| RefusedRoutes {
-            track: track.id,
-            outputs: refused(&groups, |to| self.check_output(track, Some(to))),
-            sends: refused(&returns, |to| self.check_send(track, to)),
+        let routes = self.tracks.iter().map(|track| {
+            let height = self.height(track, MAX_GROUP_DEPTH);
+            RefusedRoutes {
+                track: track.id,
+                outputs: refused(&groups, |to| self.check_nesting(track, height, Some(to))),
+                sends: refused(&returns, |to| self.check_send(track, to)),
+            }
         });
         routes
             .filter(|routes| !routes.outputs.is_empty() || !routes.sends.is_empty())
             .collect()
+    }
+
+    /// 役割が `role` のものを、もう 1 本足せるか (全体の数と、リターンの数の上限)。
+    pub(crate) fn check_room(&self, role: TrackRole) -> Result<(), CommandError> {
+        let returns = self.tracks.iter().filter(|t| t.role == TrackRole::Return);
+        if role == TrackRole::Return && returns.count() >= MAX_RETURNS {
+            return Err(RoutingError::TooManyReturns.into());
+        }
+        check_track_count(self.tracks.len() + 1)
+    }
+
+    /// いまは足せない役割と、その理由。答えるのは、`track-add`・`return-add`・`group-add` が通る検査そのもの。
+    #[must_use]
+    pub fn refused_adds(&self) -> Vec<RefusedAdd> {
+        let roles = [TrackRole::Track, TrackRole::Return, TrackRole::Group];
+        let refused = roles.into_iter().filter_map(|role| {
+            let reason = self.check_room(role).err()?.to_string();
+            Some(RefusedAdd { role, reason })
+        });
+        refused.collect()
     }
 
     /// すべての出力とセンドが決まりどおりか (宛先がある、輪がない、深すぎない、値が範囲の中)。

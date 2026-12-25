@@ -29,7 +29,7 @@
 | Workspace › TopBar › BarButton | button | `Save As` | クリック | `save` |
 | Workspace › TopBar › BarButton | button | `Undo` | クリック | `undo` |
 | Workspace › TopBar › BarButton | button | `Redo` | クリック | `redo` |
-| Workspace › TopBar › BarButton | button | `+ Track` | クリック | `track_add` |
+| Workspace › TopBar › AddButton | button | `+ Track` | クリック | `track_add` |
 | Workspace › TopBar › BarButton | button | `+ Scene` | クリック | `scene_add` |
 | Workspace › Transport | button | `再生` | クリック | `transport_start` |
 | Workspace › Transport | button | `停止` | クリック | `transport_stop` |
@@ -76,8 +76,8 @@
 | Workspace › Desk › SessionGrid › TrackColumn › TrackStrip › TrackMixer | button | `<track> の録音の対象` | クリック | `track_set_arm` |
 | Workspace › Desk › SessionGrid › SceneColumn | button | `<scene> 1` | クリック | `scene_launch` |
 | Workspace › Desk › SessionGrid › SceneColumn | button | `<scene> 2` | クリック | `scene_launch` |
-| Workspace › Desk › SessionGrid › SceneColumn › MasterStrip | button | `+ Return` | クリック | `return_add` |
-| Workspace › Desk › SessionGrid › SceneColumn › MasterStrip | button | `+ Group` | クリック | `group_add` |
+| Workspace › Desk › SessionGrid › SceneColumn › MasterStrip › AddButton | button | `+ Return` | クリック | `return_add` |
+| Workspace › Desk › SessionGrid › SceneColumn › MasterStrip › AddButton | button | `+ Group` | クリック | `group_add` |
 | Workspace › Desk › SessionGrid › SceneColumn › MasterStrip › Stepper | button | `マスターの音量を下げる` | クリック | `master_set_volume` |
 | Workspace › Desk › SessionGrid › SceneColumn › MasterStrip › Stepper | button | `マスターの音量を上げる` | クリック | `master_set_volume` |
 | Workspace › Desk › PianoRoll › ClipEditor › RollToolbar › Choice | combobox | `このクリップの起動が待つ境界` | 選択 | `clip_set_launch_quantize` |

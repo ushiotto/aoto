@@ -1,9 +1,11 @@
 import { useLanding } from "../hooks/useLanding";
+import { useMore } from "../hooks/useMore";
 import type { Grasp } from "../hooks/useTurn";
 import type { Action } from "../logic/action";
 import { OWNER_ATTRIBUTE } from "../logic/keyFocus";
 import { sendKey } from "../logic/knobs";
 import {
+  addRefusal,
   addSend,
   groupsAround,
   labelsOf,
@@ -30,11 +32,14 @@ export function RoutingFace({ view, track, run, grasp }: Props) {
   const labels = labelsOf(tracks);
   const around = groupsAround(tracks, track).map(({ id, name }) => labels.get(id) ?? name);
   const targets = sendTargets(view, track);
+  /** リターンを、もう作れない理由。 */
+  const full = addRefusal(view, "return");
   const landing = useLanding<HTMLDivElement, TrackId>((face, to) =>
     face.querySelector<HTMLElement>(
       to === null ? ".chain-add" : `li[${OWNER_ATTRIBUTE}="${sendKey(track.id, to)}"] .send-remove`,
     ),
   );
+  const more = useMore<HTMLOListElement>(track.sends.length);
   return (
     <div ref={landing.root} className="routing">
       <div className="route-output">
@@ -51,7 +56,7 @@ export function RoutingFace({ view, track, run, grasp }: Props) {
       </div>
       {around.length > 1 && <p className="device-note">{around.join(" → ")} → Master</p>}
       <span className="dim">Sends · {track.sends.length}</span>
-      <ol className="chain-list" aria-label={`${track.name} のセンド`}>
+      <ol {...more} className="chain-list" aria-label={`${track.name} のセンド`}>
         {track.sends.map((send) => (
           <SendRow
             key={send.to}
@@ -71,12 +76,15 @@ export function RoutingFace({ view, track, run, grasp }: Props) {
         add
         label="センドを足す"
         value={null}
-        first={targets.length === 0 ? "足せるリターンがない (+ Return で作る)" : "＋ センドを足す"}
+        first={
+          targets.length > 0 ? "＋ センドを足す" : `足せるリターンがない${full === null ? " (+ Return で作る)" : ""}`
+        }
         targets={targets}
         onChoose={(to) => {
           if (to !== null) run(addSend(track.id, to));
         }}
       />
+      {targets.length === 0 && full !== null && <p className="device-note">{full}</p>}
     </div>
   );
 }

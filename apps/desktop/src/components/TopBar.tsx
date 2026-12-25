@@ -5,6 +5,7 @@ import type { FileAction } from "../logic/session";
 import { addScene, addTrack, formatTempo, REDO, stepTempo, UNDO } from "../logic/trackCommands";
 import type { View } from "../types";
 import type { Action } from "../logic/action";
+import { AddButton } from "./AddButton";
 import { OpButton } from "./OpButton";
 
 interface Props {
@@ -97,13 +98,7 @@ export function TopBar({ view, run, runFile }: Props) {
           run(REDO);
         }}
       />
-      <BarButton
-        id="track_add"
-        label="+ Track"
-        onPress={() => {
-          run(addTrack);
-        }}
-      />
+      <AddButton view={view} operation="track_add" kind="track" label="+ Track" add={addTrack} run={run} />
       <BarButton
         id="scene_add"
         label="+ Scene"

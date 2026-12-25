@@ -1,5 +1,5 @@
 // 音の行き先 (リターン・グループ・センド) を、画面に見せて、つなぐ。DOM に依存しない。
-// つなげるかどうかの決まりは、ここに書かない: 選べない行き先と理由は、アプリの表示 (`View.refused_routes`) から読むだけ。
+// つなげるかどうかの決まりは、ここに書かない: 選べない行き先と理由は、アプリの表示 (`View.refused_routes`) (と `View.refused_adds`) から読むだけ。
 import type { Project, RefusedTargets, Track, TrackId, TrackRole, View } from "../types";
 import { MIX_PARAMETERS } from "../parameters";
 import type { Intent, ScreenCommand } from "./action";
@@ -30,9 +30,17 @@ export const setSend = (from: TrackId, to: TrackId, level_db: number): ScreenCom
   level_db,
 });
 
-/** 新しいセンド。量は、ストリップの音量の既定値 (範囲も同じ: Rust の `MixParam::VolumeDb`)。 */
-export const addSend = (from: TrackId, to: TrackId): ScreenCommand =>
-  setSend(from, to, MIX_PARAMETERS.volume_db.default);
+/**
+ * 新しいセンド。量は、ストリップの音量の既定値 (範囲も同じ: Rust の `MixParam::VolumeDb`)。送る直前にもうあれば (Undo で
+ * 戻っていた、ほかの誰かが足した)、何も送らない: 量も、取り出す場所も、そのまま残る。
+ */
+export const addSend =
+  (from: TrackId, to: TrackId): Intent =>
+  (project) => {
+    const track = project.tracks.find(({ id }) => id === from);
+    if (track === undefined || track.sends.some((send) => send.to === to)) return null;
+    return setSend(from, to, MIX_PARAMETERS.volume_db.default);
+  };
 
 export const removeSend = (from: TrackId, to: TrackId): ScreenCommand => ({
   type: "send_remove",
@@ -75,6 +83,10 @@ const targetsOf = (view: View, role: TrackRole, refused: readonly RefusedTargets
       refused: refused.find(({ to }) => to.includes(id))?.reason ?? null,
     }));
 };
+/** 役割が `role` のものを、いまは足せない理由 (アプリが断る文)。足せるなら null。 */
+export const addRefusal = (view: View, role: TrackRole): string | null =>
+  view.refused_adds?.find((refused) => refused.role === role)?.reason ?? null;
+
 const refusedFor = (view: View, track: Track) => view.refused_routes?.find((routes) => routes.track === track.id);
 
 /** 出力の先に選べるグループ (選べないものも、理由と一緒に)。 */
@@ -140,6 +152,13 @@ export const insideOf = (tracks: readonly Track[], group: TrackId, depth = 0): {
     .filter(({ output }) => output === group)
     .flatMap((track) => [{ track, depth }].concat(insideOf(tracks, track.id, depth + 1)));
 
+/** トラックの集まりの名前。同じトラックの集まりなら (並びが違っても)、同じ文字列。 */
+export const keyOf = (tracks: readonly Track[]): string =>
+  tracks
+    .map(({ id }) => id)
+    .toSorted((a, b) => a - b)
+    .join(" ");
+
 /** `bus` へ来る音: グループなら中身 (入れ子の中も、外から順に)、リターンなら送り元と量。トラックには、来ない。 */
 export function feedsOf(tracks: readonly Track[], bus: Track): Feed[] {
   const labels = labelsOf(tracks);
@@ -156,14 +175,14 @@ export function feedsOf(tracks: readonly Track[], bus: Track): Feed[] {
 export interface Flow {
   route: Route | null;
   feeds: Feed[];
-  /** このトラックを消すと一緒に消える、グループの中身の数。グループでなければ 0。 */
-  members: number;
+  /** このトラックを消すと一緒に消える、グループの中身 (入れ子の中も)。グループでなければ空。 */
+  inside: Track[];
 }
 
 export const flowOf = (tracks: readonly Track[], track: Track): Flow => ({
   route: routeOf(tracks, track),
   feeds: feedsOf(tracks, track),
-  members: insideOf(tracks, track.id).length,
+  inside: insideOf(tracks, track.id).map(({ track: one }) => one),
 });
 
 /** `to` へのセンドの隣 (うしろ、なければ前) の宛先。消したあと、フォーカスを移す先。 */

@@ -30,8 +30,17 @@ export interface Together {
   together: readonly ScreenCommand[];
 }
 
-/** 画面の操作 1 つ: 値の決まった Command か、いまの値から決まる {@link Intent} か、まとめて送る {@link Together}。 */
-export type Action = ScreenCommand | Intent | Together;
+/**
+ * 確かめたうえで送る操作。確かめたもの (一緒に消える中身) が、送る直前には変わっていたら、送らずに `changed` を呼ぶ:
+ * 確かめ直す (何を当てにしているかは src/logic/premise.ts)。
+ */
+export interface Confirmed {
+  confirmed: ScreenCommand;
+  changed: () => void;
+}
+
+/** 画面の操作 1 つ: 値の決まった Command か、いまの値から決まる {@link Intent} か、まとめて送る {@link Together} か、{@link Confirmed}。 */
+export type Action = ScreenCommand | Intent | Together | Confirmed;
 
 /** `project` に対して、その操作が送る Command。無ければ空。 */
 export function commandsOf(action: Action, project: Project): readonly ScreenCommand[] {
@@ -39,5 +48,6 @@ export function commandsOf(action: Action, project: Project): readonly ScreenCom
     const command = action(project);
     return command === null ? [] : [command];
   }
+  if ("confirmed" in action) return [action.confirmed];
   return "together" in action ? action.together : [action];
 }

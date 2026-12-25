@@ -5,7 +5,7 @@
 use aoto_core::strategies::{edit, routing};
 use aoto_core::{
     ChainError, Command, CommandError, DeviceKind, LaunchAction, LaunchReport, MixParam, Project,
-    RefusedTargets, RoutingError, Session, TrackId, TrackRole, MAX_EFFECTS_PER_TRACK,
+    RefusedAdd, RefusedTargets, RoutingError, Session, TrackId, TrackRole, MAX_EFFECTS_PER_TRACK,
     MAX_GROUP_DEPTH, MAX_RETURNS, MAX_TRACKS,
 };
 use proptest::prelude::*;
@@ -326,6 +326,43 @@ fn the_limits_are_refused_at_exactly_one_more() {
         .expect("a track is not a level");
     refused(&mut s, &Command::GroupAdd { name: name() });
     refused(&mut s, &Command::TrackAdd { name: name() });
+}
+
+/// 画面に見せる「足せない役割」が、足してみた結果とぴったり同じ。
+fn assert_refused_adds_agree(s: &Session) -> Vec<TrackRole> {
+    let adds = [
+        (TrackRole::Track, Command::TrackAdd { name: name() }),
+        (TrackRole::Return, Command::ReturnAdd { name: name() }),
+        (TrackRole::Group, Command::GroupAdd { name: name() }),
+    ];
+    let tried = adds.into_iter().filter_map(|(role, add)| {
+        let reason = s.clone().dispatch(&add).err()?.to_string();
+        Some(RefusedAdd { role, reason })
+    });
+    let listed = s.project().refused_adds();
+    assert_eq!(listed, tried.collect::<Vec<_>>());
+    listed.into_iter().map(|one| one.role).collect()
+}
+
+#[test]
+fn the_refused_adds_are_the_ones_the_commands_refuse_with_the_same_words() {
+    let mut s = Session::default();
+    for _ in 1..MAX_RETURNS {
+        s.dispatch(&Command::ReturnAdd { name: name() })
+            .expect("return");
+    }
+    assert_eq!(assert_refused_adds_agree(&s), []);
+    s.dispatch(&Command::ReturnAdd { name: name() })
+        .expect("the last return");
+    assert_eq!(assert_refused_adds_agree(&s), [TrackRole::Return]);
+    while s.project().tracks.len() < MAX_TRACKS {
+        s.dispatch(&Command::GroupAdd { name: name() })
+            .expect("group");
+    }
+    assert_eq!(
+        assert_refused_adds_agree(&s),
+        [TrackRole::Track, TrackRole::Return, TrackRole::Group]
+    );
 }
 
 /// 画面に見せる「つなげない行き先」が、つないでみた結果とぴったり同じ: 載っているものは、その文のとおりに断られ、

@@ -50,8 +50,8 @@ pub use project::{
     SatShape, Scene, Track, MAX_BPM, MAX_CLIP_BEATS, MAX_NOTES_PER_CLIP, MAX_TRACKS, MIN_BPM,
 };
 pub use routing::{
-    Heard, RefusedRoutes, RefusedTargets, RoutingError, TrackRole, TrackSend, MAX_GROUP_DEPTH,
-    MAX_RETURNS,
+    Heard, RefusedAdd, RefusedRoutes, RefusedTargets, RoutingError, TrackRole, TrackSend,
+    MAX_GROUP_DEPTH, MAX_RETURNS,
 };
 pub use runtime::{
     LaneReport, Launch, LaunchAction, LaunchReport, LaunchRequest, Playing, Runtime, SlotPhase,
