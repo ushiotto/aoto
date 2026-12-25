@@ -4,6 +4,7 @@
 
 #![cfg(test)]
 
+mod jobs;
 mod loss;
 mod quarantine;
 mod reachable;

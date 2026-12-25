@@ -4,10 +4,11 @@ use std::ffi::OsStr;
 use std::fs::File;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::mpsc::Sender;
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
-use aoto_app::App;
+use aoto_app::{App, Work, Worker};
 use aoto_core::{Command, Session};
 use aoto_file::removal::Permit;
 use aoto_file::{Dir, Disk, Files, Replace};
@@ -88,6 +89,15 @@ impl Workspace {
 impl Drop for Workspace {
     fn drop(&mut self) {
         let _ = std::fs::remove_dir_all(&self.dir);
+    }
+}
+
+/// 仕事を、手で進めるために取っておく。
+pub struct Queue(pub Sender<Work>);
+
+impl Worker for Queue {
+    fn start(&mut self, work: Work) -> Result<(), String> {
+        self.0.send(work).map_err(|error| error.to_string())
     }
 }
 
