@@ -47,6 +47,16 @@ for (const shot of SHOTS) {
       await expect(status.getByText(`$ ${requestToCli(sent)}`, { exact: true })).toBeVisible();
       await expect(status.locator("span.result")).toHaveText("error" in step ? step.error : "ok");
     }
+    if (shot.chain) {
+      await takeReceived(page);
+      const { track, device } = shot.chain;
+      await page.getByRole("button", { name: `${track} のデバイスチェーン`, exact: true }).click();
+      const panel = page.getByRole("region", { name: "デバイスチェーン" });
+      await panel.getByRole("button", { name: `${track} ${device}`, exact: true }).click();
+      await expect(panel.locator(".device.open")).toHaveCount(1);
+      // 欄を開くのも、つまみを出すのも、画面だけのこと。
+      expect(await takeReceived(page)).toEqual([]);
+    }
     if (shot.preferences) {
       const steps = audioStepsOf(shot);
       await page.getByRole("button", { name: "音声の設定", exact: true }).click();

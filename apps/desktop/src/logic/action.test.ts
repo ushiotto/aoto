@@ -1,17 +1,18 @@
 import { expect, expectTypeOf, test } from "vitest";
 import { project } from "../test/fixtures";
 import type { Command } from "../types";
-import { commandOf, type Intent, type ScreenCommand } from "./action";
+import { commandsOf, type Intent, type ScreenCommand } from "./action";
 
 const faster: Intent = (now) => ({ type: "tempo_set", bpm: now.tempo + 1 });
 const gone: Intent = () => null;
 
 test("a fixed command is itself, an intent is resolved against the project it is given", () => {
   const undo: ScreenCommand = { type: "undo" };
-  expect(commandOf(undo, project())).toBe(undo);
-  expect(commandOf(faster, project({ tempo: 120 }))).toEqual({ type: "tempo_set", bpm: 121 });
-  expect(commandOf(faster, project({ tempo: 121 }))).toEqual({ type: "tempo_set", bpm: 122 });
-  expect(commandOf(gone, project())).toBeNull();
+  expect(commandsOf(undo, project())).toEqual([undo]);
+  expect(commandsOf(faster, project({ tempo: 120 }))).toEqual([{ type: "tempo_set", bpm: 121 }]);
+  expect(commandsOf(faster, project({ tempo: 121 }))).toEqual([{ type: "tempo_set", bpm: 122 }]);
+  expect(commandsOf(gone, project())).toEqual([]);
+  expect(commandsOf({ together: [undo, undo] }, project())).toEqual([undo, undo]);
 });
 
 test("the screen can only address things by id: a number does not type-check", () => {

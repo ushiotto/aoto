@@ -28,6 +28,9 @@ const WINDOW_ONLY: &[&str] = &[
     "Project",
     // 画面が読む値の表と、型の一覧 (型ではない)。
     "PARAMETERS",
+    // エンジンの答えの表 (型ではなく値。crates/aoto-harness/tests/engine_tables.rs)。
+    "EQ_RESPONSE",
+    "LATENCY_FRAMES",
     "index",
     // 形が、ソケットを渡る型の中にそのまま書き込まれている型 (`Request` の前提、`Device` の設定値)。
     // 変えると、書き込まれた先の型が変わるので、指紋も変わる。

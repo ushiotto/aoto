@@ -4,9 +4,9 @@ import userEvent from "@testing-library/user-event";
 import { beforeEach, expect, test, vi, type Mock } from "vitest";
 import { PianoRoll } from "../components/PianoRoll";
 import { ROW_HEIGHT } from "../logic/rollMath";
-import { commandOf, type Action } from "../logic/action";
+import type { Action } from "../logic/action";
 import type { Note, Project } from "../types";
-import { clip, note, project, track, view } from "./fixtures";
+import { commandOf, clip, note, project, track, view } from "./fixtures";
 import { Keys } from "./keys";
 import { releasePointerCapture, setPointerCapture } from "./pointerCapture";
 

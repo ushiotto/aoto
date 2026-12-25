@@ -1,5 +1,5 @@
 // トラックのデバイスチェーンから、画面のトラックの帯 (TrackStrip) が動かすデバイスを取り出す。DOM に依存しない。
-// 帯には、種類ごとに最初の 1 つだけが出る (デバイスの並べ替え・追加・削除は、いまは CLI だけ: src/cliOnly.ts)。
+// 帯には、種類ごとに最初の 1 つだけが出る (チェーンの全部は、デバイスチェーンの欄: src/logic/devices.ts)。
 import { PARAMETERS } from "../parameters";
 import type { Device, DeviceKind, ParamDescriptor, ParamId, Track } from "../types";
 
@@ -34,7 +34,7 @@ export function chainOf(track: Track): Chain {
       case "gain":
         chain.gain ??= device;
         break;
-      // EQ とサチュレーターは、まだ帯に出ない (CLI の device-insert / device-set-param で足して動かす)。
+      // EQ とサチュレーターは、帯には出さない (デバイスチェーンの欄で動かす)。
       case "eq":
       case "saturator":
         break;

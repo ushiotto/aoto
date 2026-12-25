@@ -25,10 +25,19 @@ export type ScreenCommand = Command extends infer C ? (C extends Command ? Addre
  */
 export type Intent = (project: Project) => ScreenCommand | null;
 
-/** 画面の操作 1 つ: 値の決まった Command か、いまの値から決まる {@link Intent}。 */
-export type Action = ScreenCommand | Intent;
+/** 1 回の操作で一緒に送る Command。1 つの依頼 (`batch`) になる: どれかだけが通ることも、Undo が何回にも分かれることもない。 */
+export interface Together {
+  together: readonly ScreenCommand[];
+}
 
-/** `project` に対して、その操作が送る Command。 */
-export function commandOf(action: Action, project: Project): ScreenCommand | null {
-  return typeof action === "function" ? action(project) : action;
+/** 画面の操作 1 つ: 値の決まった Command か、いまの値から決まる {@link Intent} か、まとめて送る {@link Together}。 */
+export type Action = ScreenCommand | Intent | Together;
+
+/** `project` に対して、その操作が送る Command。無ければ空。 */
+export function commandsOf(action: Action, project: Project): readonly ScreenCommand[] {
+  if (typeof action === "function") {
+    const command = action(project);
+    return command === null ? [] : [command];
+  }
+  return "together" in action ? action.together : [action];
 }

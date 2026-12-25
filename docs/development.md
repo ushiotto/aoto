@@ -109,7 +109,7 @@ PR を squash マージした commit の中身 (git の tree) は、PR の `desk
 | 依頼のたびに保存して開き直しても (ファイルモードの CLI)、メモリの上で続けたのと同じセッションになる (ジェスチャーも) | 同 `a_session_saved_and_loaded_between_every_request_ends_up_the_same` | 3 |
 | 未保存の印は、履歴の位置が保存したときと違うこと (revision からは決めない)。印がなければ、プロジェクトは保存したものと 1 バイトも違わない | `aoto-app/tests/execute.rs` の `a_failed_request_changes_nothing_and_a_successful_one_only_what_its_class_may` (手本 `Saved` と突き合わせる) | 3 |
 | 版 3 までのファイル (写しの履歴) を上げても、Undo / Redo でたどる状態は変わらない | `aoto-file/tests/format.rs` の `a_version_3_history_of_any_commands_walks_the_same_states_after_the_migration` ほか | 3 |
-| 画面のつまみ (− / ＋) は、Command を足すたびに「続けて動かすとまとまるか」を選ぶ | `apps/desktop/src/logic/gesture.ts` の `STEPPED` (選ぶまで型が通らない) | 2 |
+| 画面のつまみ (− / ＋) は、Command を足すたびに「続けて動かすとまとまるか・再生か・1 回が 1 段か」を選ぶ | `apps/desktop/src/logic/gesture.ts` の `STEPPED` (選ぶまで型が通らない) | 2 |
 | 画面は、いま描いているものより新しい表示だけを描く (通し番号で比べる。revision でも届いた順でもない)。前の文書の遅れた答えは捨てる | `apps/desktop/src/logic/viewOrder.test.ts`、`session.test.ts`、`src/test/appSync.test.tsx` | 3 |
 | 通し番号 (`u64`) は、画面へは 10 進の文字列で渡す (JSON の数にしない) | `aoto-ipc/tests/protocol.rs` の `the_sequence_number_reaches_the_window_as_exact_decimal_text`、生成される型が `string` | 2 |
 | 画面からの依頼は、見ていた文書と revision を必ず添える。`stale` で断られたら 1 度だけ読み直し、送り直さない | 依頼を作る関数が前提を引数に取る (`src/logic/request.ts`)、`src/test/appSync.test.tsx`、`visual/fakeApi.ts` (添えていない依頼を断る) | 2 |
@@ -117,6 +117,12 @@ PR を squash マージした commit の中身 (git の tree) は、PR の `desk
 | 画面は「どれか」を ID で持つ (選択・ドラッグ・送る Command)。つかんでいたものが消えたら・動かされたら、何も送らずにやめる | 型 `ScreenCommand` (番号で指すと `tsc` が通らない。`src/logic/action.test.ts`)、`src/test/scope.test.ts`、lint `aoto/no-position-identity` (key・比較・添字)、`src/test/appScope.test.tsx` | 1 |
 | 画面の部品が持つ編集中の状態は、文書が替わると消える | 部品はすべて `<Workspace key={view.document}>` の下 (`src/test/scope.test.ts`)、`src/test/appScope.test.tsx` | 2 |
 | 答えを待たずに続けた相対的な操作は積み重なる (＋ 3 回で 3 つ進む)。新しい表示を見て押した操作は、その表示を前提にする | `Intent` (`src/logic/action.ts`)、`src/logic/outbox.test.ts`、`src/test/appRace.test.tsx` | 3 |
+| つまみのドラッグは、まだ送っていない値を最新の 1 つにまとめる。保存・停止・Undo・ほかの操作はまたがない | `src/logic/outboxReplace.test.ts`、`src/test/appTurn.test.tsx` | 3 |
+| ドラッグ 1 回は Undo の 1 段 (2 つの値を動かす `batch` も) | `src/logic/gestureGrip.test.ts`、`aoto-core/tests/history.rs` の `k_batches_on_the_same_parameters_of_one_device_are_one_undo_step` | 3 |
+| 遅れて届いた答えで、つまみが戻らない。対象が消えたら、何も送らずに終わる | `src/logic/hand.test.ts`、`src/test/appTurn.test.tsx` | 3 |
+| 出来事がどんな順に起きても、すべて答えたあとは、画面・最後に送った値・アプリの値がそろう。断り・ほかの誰かの変更のあとに、前の値を送らない。1 つのジェスチャーは Undo の 1 段 | `src/logic/editor.test.ts` (性質テスト。土台は `src/test/editorWorld.ts`)、`src/test/appHeld.test.tsx` | 3 |
+| 画面の EQ の曲線は、エンジンの答えと同じ (どのサンプルレートでも。描いた線の頂点の高さも) | 生成された `src/bindings/EQ_RESPONSE.ts` と `src/logic/eqCurve.test.ts` | 3 |
+| スクリーンショットの台本に、ファイルの形式の版で変わる値 (保存したファイルの指紋) を残さない | `aoto-harness/tests/gui_dialogs.rs` の `Place::pin_versions` (残っていると止まる) | 3 |
 | 送らなかった操作の数を知らせる。答えが返らない依頼は、待ちを知らせ、10 秒でやめて読み直す (送り直さない) | `src/logic/outboxTimeout.test.ts`、`sessionStatus.test.ts`、`src/test/appRace.test.tsx` | 3 |
 | 番号は 1 始まり | 同 `numbers_are_one_based_so_zero_is_never_valid` / `number_one_is_the_first_and_the_count_is_the_last` | 3 |
 | ID の種類 (track / scene / clip / note) を取り違えない。ID を数から作らない | 種類ごとに別の型で、中身は非公開 (`aoto-core/src/ids.rs`。先頭の `compile_fail` が確かめる) | 1 |
@@ -315,6 +321,8 @@ PR を squash マージした commit の中身 (git の tree) は、PR の `desk
    (`aoto-file/tests/devices.rs`) と、範囲の端・範囲の外・NaN の検査 (`aoto-core/tests/devices.rs`) は、
    パラメータの一覧を回すので、新しいパラメータも何も書かずに検査される。
 
+画面のつまみは、表から自動で並ぶ (`src/logic/devices.ts` の `rowsOf`)。名前が「選ぶパラメータの名前 + 何か」なら、その行に入る。
+
 新しい種類のデバイスは、`DeviceKind` と `DeviceSettings` に variant を足す (`DeviceKind::ALL`、`chain.rs` の `Unit::new` と
 `latency`。どれも、書くまでコンパイルが通らない)。ファイルの版も上げる (前の版の aoto が、知らない種類を「新しい版」として断れるように)。
 
@@ -413,7 +421,7 @@ Tauri との境界 (`src/api.ts`) だけを偽物 (`visual/fakeApi.ts`) に差�
   (Linux のコンテナの中なら、最初の 1 回で画像も更新される)。画像の差分は PR に現れる。
 - **状態を足す**: `gui_scripts.rs` の `scripts()` に台本を、`visual/shots.ts` に撮る状態を足し、`scripts/update-visual.sh`。
 - **部品を足した**: `scripts/update-visual.sh` が機能地図を作り直す。ボタン・選択・スライダー以外の操作 (ドラッグ、キー) は
-  `visual/featureMap.spec.ts` の `gesturesOf` / `otherRows` に足す (足さないと、その `Command` が地図に無いと言って落ちる)。
+  `visual/featureMap.spec.ts` の `gesturesOf` / `otherRows` (デバイスチェーンの欄は `visual/mapChain.ts`) に足す (足さないと、その `Command` が地図に無いと言って落ちる)。
 - 待つときは画面の状態を待つ (`expect(...).toHaveText` など)。時間で待たない。
 
 ## 性能を確かめる

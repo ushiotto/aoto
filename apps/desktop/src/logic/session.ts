@@ -1,5 +1,5 @@
 // 画面全体の状態と、その移り変わり。React にも Tauri にも依存しない。
-import type { AudioReport, AudioStatus, PlayheadChange, ProtectionChange, Request, View } from "../types";
+import type { AudioReport, AudioStatus, PlayheadChange, ProtectionChange, Request, TrackId, View } from "../types";
 import { NO_AUDIO, seeListing, seeReport, seeStatus, seeStatusFailure, type AudioSeen, type Listing } from "./audio";
 import { requestToCli } from "./cli";
 import { NO_DIALOGS, type Dialogs } from "./dialogs";
@@ -31,6 +31,8 @@ export interface SessionState extends Dialogs {
   waiting: string | null;
   /** ピアノロールで開いているスロット (トラックとシーンの ID)。画面だけの状態。 */
   selected: Slot | null;
+  /** デバイスチェーンの欄を開いているトラック。閉じていれば null。画面だけの状態。 */
+  chain: TrackId | null;
   /** 音声の状態と、最後に読んだデバイスの一覧。プロジェクトの外にあるので、文書が替わっても変わらない。 */
   audio: AudioSeen;
   /** 音声の設定の欄を開いているか。画面だけの状態。文書が替わっても、開いたまま。 */
@@ -47,6 +49,7 @@ export const INITIAL_SESSION: SessionState = {
   last: { line: requestToCli(SHOW) },
   waiting: null,
   selected: null,
+  chain: null,
   audio: NO_AUDIO,
   preferences: false,
   shortcuts: false,
@@ -70,6 +73,7 @@ export type SessionEvent =
   | { kind: "external"; view: View; request: Request }
   | { kind: "moved"; change: PlayheadChange }
   | { kind: "selected"; at: Slot }
+  | { kind: "chain"; track: TrackId | null }
   | { kind: "shortcuts"; open: boolean }
   | { kind: "dialog"; change: Partial<Dialogs> }
   | { kind: "protection"; change: ProtectionChange }
@@ -81,12 +85,13 @@ export type SessionEvent =
  * 捨てた表示に付いていた行 (`last`) も出さない (下の帯は、いちばん新しい操作を出す)。
  *
  * 別の文書に替わったら (新規・開く)、開いていたクリップは閉じる。ID は文書ごとに数え直されるので、
- * 前の文書の ID を、替わった先の文書に当てない。
+ * 前の文書の ID を、替わった先の文書に当てない。デバイスチェーンの欄も、同じ理由で閉じる。
  */
 function show(state: SessionState, view: View, last: LastRun): SessionState {
   if (!isNewer(view, state.view)) return state;
   const sameDocument = state.view?.document === view.document;
-  return { ...state, view: corrected(view, state.moved), last, selected: sameDocument ? state.selected : null };
+  const { selected, chain } = sameDocument ? state : { selected: null, chain: null };
+  return { ...state, view: corrected(view, state.moved), last, selected, chain };
 }
 
 /** 送らなかった操作の数を、行に添える (無ければ添えない)。 */
@@ -129,7 +134,10 @@ export function sessionReducer(state: SessionState, event: SessionEvent): Sessio
         view: state.view === null ? null : corrected(state.view, event.change),
       };
     case "selected":
-      return { ...state, selected: event.at };
+      // デバイスチェーンの欄は、開いていれば、選んだトラックについていく。
+      return { ...state, selected: event.at, chain: state.chain === null ? null : event.at.track };
+    case "chain":
+      return { ...state, chain: event.track };
     case "shortcuts":
       return { ...state, shortcuts: event.open };
     case "dialog":

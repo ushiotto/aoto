@@ -74,7 +74,7 @@ struct Cli {
     #[arg(long, global = true, value_name = "DOCUMENT")]
     expected_document: Option<DocumentId>,
     /// この編集を、KEY という名前のジェスチャーの一部にする。同じ KEY で続けた、同じものの値の書き換え
-    /// (つまみを少しずつ動かすなど) は、Undo 1 回でまとめて戻る。ジェスチャーは、ほかの編集か Undo / Redo か、アプリの保存 (--live save) で終わる
+    /// (つまみを少しずつ動かすなど。batch なら、同じデバイスの同じパラメータの組) は、Undo 1 回でまとめて戻る。ジェスチャーは、ほかの編集か Undo / Redo か、アプリの保存 (--live save) で終わる
     #[arg(long, global = true, value_name = "KEY")]
     gesture: Option<String>,
     #[command(subcommand)]
