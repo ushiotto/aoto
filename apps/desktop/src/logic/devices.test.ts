@@ -1,7 +1,7 @@
 import { expect, test } from "vitest";
 import { CHOICES, PARAMETERS } from "../parameters";
 import { eqDevice, saturatorDevice } from "../test/deviceFixtures";
-import { devicesOf, fullChain, project, track } from "../test/fixtures";
+import { bus, devicesOf, fullChain, project, track } from "../test/fixtures";
 import type { DeviceId, Project } from "../types";
 import { descriptor } from "./chain";
 import {
@@ -34,6 +34,14 @@ const without = (id: DeviceId): Project =>
 
 test("every kind but the source can be added, in the order of the table", () => {
   expect(EFFECT_KINDS).toEqual(["drive", "crush", "filter", "gain", "eq", "saturator"]);
+});
+
+test("without a source, the first effect can move and others can move before it", () => {
+  const room = bus("return", { devices: [gain, drive] });
+  const routed = project({ tracks: [room] });
+  expect(shiftDevice(drive.id, -1)(routed)).toMatchObject({ track: { id: room.id }, position: 1 });
+  expect(shiftDevice(gain.id, -1)(routed)).toBeNull();
+  expect(moveDevice(gain.id, null)(routed)).toMatchObject({ position: 2 });
 });
 
 test("every parameter of the table is on exactly one row of its device", () => {

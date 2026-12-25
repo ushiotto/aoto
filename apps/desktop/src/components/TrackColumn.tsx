@@ -1,7 +1,7 @@
 import { useRef } from "react";
 import { tooltipOf } from "../logic/keyHelp";
 import { clipTitle, phaseOf, slotClasses } from "../logic/launch";
-import { clipClick, creatable, createClip, isSelected, slotsOf, type Slot } from "../logic/slots";
+import { clipClick, creatable, createClip, isSelected, ROLE_NAMES, slotsOf, type Slot } from "../logic/slots";
 import type { MeterFeed } from "../hooks/useMeters";
 import type { Scene, SceneId, SlotPhase, SlotState, Track, TrackId } from "../types";
 import { TrackHead } from "./TrackHead";
@@ -14,6 +14,8 @@ interface Props {
   scenes: Scene[];
   /** 表示するトラック番号 (1 始まり)。対象を指すのには使わない (ID で指す)。 */
   number: number;
+  /** このトラックを消すと一緒に消える、グループの中身の数。 */
+  members: number;
   /** このトラックの、止まっていないスロット */
   active: SlotState[];
   /** 曲が動いているか。止まっているあいだは、待っているスロットを点滅させない */
@@ -40,13 +42,14 @@ const emptyTitle = (active: readonly SlotState[]) =>
 
 /** 1 トラックの列: 名前、クリップのスロット、音作り、ミキサー。 */
 export function TrackColumn(props: Props) {
-  const { track, scenes, number, active, moving, selected, meters, chained, run, select, showChain } = props;
+  const { track, scenes, number, members, active, moving, selected, meters, chained, run, select, showChain } = props;
   /** 1 打めから何も鳴っていなかった、空のスロット。 */
   const idle = useRef<SceneId | null>(null);
   return (
     <section className="column">
-      <TrackHead key={track.name} track={track} number={number} run={run} />
+      <TrackHead key={track.name} track={track} number={number} members={members} run={run} />
       <div className="slots">
+        {track.role !== "track" && <span className="dim">{ROLE_NAMES[track.role]}</span>}
         {slotsOf(track, scenes).map((slot) => {
           const { scene, clip } = slot;
           const phase = phaseOf(active, clip);

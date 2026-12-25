@@ -21,6 +21,8 @@ export function TrackMixer({ track, meters, run }: Props) {
     { mark: "S", name: "solo", operation: "track_solo", label: "ソロ", on: soloed, toggle: toggleSolo },
     { mark: "R", name: "arm", operation: "track_arm", label: "録音の対象", on: armed, toggle: toggleArm },
   ] as const;
+  // 録音の対象になるのは、トラックだけ。
+  const shown = switches.filter(({ name }) => name !== "arm" || track.role === "track");
   return (
     <div className="mixer">
       <Stepper
@@ -43,7 +45,7 @@ export function TrackMixer({ track, meters, run }: Props) {
         }}
       />
       <div className="param">
-        {switches.map(({ mark, name, operation, label, on, toggle }) => (
+        {shown.map(({ mark, name, operation, label, on, toggle }) => (
           <OpButton
             key={name}
             operation={operation}

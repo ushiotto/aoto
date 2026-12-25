@@ -2,7 +2,7 @@ import { useState } from "react";
 import { useFocusOnMount } from "../hooks/useFocusOnMount";
 import { useKeyTarget } from "../hooks/useKeyTarget";
 import { formatTrackNumber } from "../logic/trackCommands";
-import { removeTrack, renameTrack, type HeadMode } from "../logic/trackEdit";
+import { removeAsk, removeTrack, renameTrack, type HeadMode } from "../logic/trackEdit";
 import type { Track } from "../types";
 import type { Action } from "../logic/action";
 import { OpButton } from "./OpButton";
@@ -11,6 +11,8 @@ interface Props {
   track: Track;
   /** 表示するトラック番号 (1 始まり)。対象を指すのには使わない (ID で指す)。 */
   number: number;
+  /** このトラックを消すと一緒に消える、グループの中身の数。 */
+  members: number;
   run: (action: Action) => void;
 }
 
@@ -18,7 +20,7 @@ interface Props {
  * トラックの見出し: 名前 (ダブルクリックか Enter / F2 で書き換え)、番号、消すボタン。
  * キーは、引き受ける操作を宣言するだけ (どのキーかは src/logic/keymap.ts が決める)。
  */
-export function TrackHead({ track, number, run }: Props) {
+export function TrackHead({ track, number, members, run }: Props) {
   const [mode, setMode] = useState<HeadMode>("idle");
   const idle = () => {
     setMode("idle");
@@ -37,6 +39,7 @@ export function TrackHead({ track, number, run }: Props) {
     return (
       <RemoveConfirm
         name={track.name}
+        members={members}
         onCancel={idle}
         onConfirm={() => {
           idle();
@@ -118,23 +121,20 @@ function NameInput({ name, onCommit, onCancel }: NameInputProps) {
 
 interface RemoveConfirmProps {
   name: string;
+  members: number;
   onConfirm: () => void;
   onCancel: () => void;
 }
 
-/** 消す前の確認。見出しの場所にそのまま出る。フォーカスは「No」に置く。「やめる」(Escape) を引き受ける。 */
-function RemoveConfirm({ name, onConfirm, onCancel }: RemoveConfirmProps) {
+/** 消す前の確認。グループなら、中身が何本一緒に消えるかも言う。見出しの場所にそのまま出る。フォーカスは「No」に置く。「やめる」(Escape) を引き受ける。 */
+function RemoveConfirm({ name, members, onConfirm, onCancel }: RemoveConfirmProps) {
   const no = useFocusOnMount<HTMLButtonElement>();
   const target = useKeyTarget({ cancel: onCancel });
+  const { text, label, title } = removeAsk(name, members);
   return (
-    <div className="head confirm" role="alertdialog" aria-label={`${name} を消しますか`} {...target}>
-      <span>Remove?</span>
-      <OpButton
-        operation="track_remove"
-        className="confirm-choice"
-        title="このトラックを消す (Undo で戻せる)"
-        onClick={onConfirm}
-      >
+    <div className="head confirm" role="alertdialog" aria-label={label} {...target}>
+      <span>{text}</span>
+      <OpButton operation="track_remove" className="confirm-choice" title={title} onClick={onConfirm}>
         Yes
       </OpButton>
       <OpButton operation="cancel" ref={no} className="confirm-choice" title="消さない (Esc)" onClick={onCancel}>

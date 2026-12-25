@@ -5,11 +5,11 @@ use crate::history::{
     apply_all, Change, Direction, History, InvalidHistory, Position, HISTORY_BYTE_BUDGET,
     MAX_GESTURE_BYTES,
 };
-use crate::ids::{ClipId, IdAllocator, Revision, TrackId, MAX_COUNTER};
+use crate::ids::{IdAllocator, Revision, MAX_COUNTER};
 use crate::mixer::MixCatalog;
 use crate::parameters::Catalog;
 use crate::project::{InvalidProject, Location, Project};
-use crate::runtime::{LaunchReport, Runtime};
+use crate::runtime::{Before, LaunchReport, Runtime};
 
 /// プロジェクトと Undo/Redo 履歴、それに再生の状態 ([`Runtime`])。
 ///
@@ -403,7 +403,7 @@ impl Session {
         }
         let revision = self.revision.next()?;
         let position = self.history.fresh_position()?;
-        let clips = self.runtime.followable(&self.project);
+        let before = self.runtime.before(&self.project);
         let mut next_id = self.next_id;
         let mut changes: Vec<Change> = Vec::new();
         for (index, command) in commands.iter().enumerate() {
@@ -430,7 +430,7 @@ impl Session {
         self.next_id = next_id;
         self.history
             .record(position, changes, gesture, HISTORY_BYTE_BUDGET);
-        self.project_changed(revision, &clips);
+        self.project_changed(revision, &before);
         Ok(())
     }
 
@@ -440,16 +440,16 @@ impl Session {
         step: impl FnOnce(&mut History, &mut Project) -> Result<(), CommandError>,
     ) -> Result<(), CommandError> {
         let revision = self.revision.next()?;
-        let clips = self.runtime.followable(&self.project);
+        let before = self.runtime.before(&self.project);
         step(&mut self.history, &mut self.project)?;
-        self.project_changed(revision, &clips);
+        self.project_changed(revision, &before);
         Ok(())
     }
 
-    /// プロジェクトを変えたあとに必ず通る (確定 1 つにつき 1 度)。revision を進め、もうないクリップを鳴らしていたトラックを止める。
-    /// `clips` は、変える前の、フォローアクションで鳴っているかもしれないクリップ ([`Runtime::followable`])。
-    fn project_changed(&mut self, revision: Revision, clips: &[(TrackId, ClipId)]) {
+    /// プロジェクトを変えたあとに必ず通る (確定 1 つにつき 1 度)。revision を進め、もうないクリップを鳴らしていたトラックを止め、
+    /// 消えたトラックを記録する。`before` は、変える前にあったもの ([`Runtime::before`])。
+    fn project_changed(&mut self, revision: Revision, before: &Before) {
         self.revision = revision;
-        self.runtime.reconcile(clips, &self.project);
+        self.runtime.reconcile(before, &self.project);
     }
 }

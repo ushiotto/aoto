@@ -84,7 +84,9 @@ const clampIndex = (index: number, length: number) => Math.max(0, Math.min(lengt
 export function moveSelection({ state, key: pressed }: Context): UiOp | null {
   const step = STEPS[pressed];
   if (step === undefined || state.view === null) return null;
-  const { tracks, scenes } = state.view.project;
+  const { scenes } = state.view.project;
+  // リターンとグループにはスロットがないので、飛ばす。
+  const tracks = state.view.project.tracks.filter((track) => track.role === "track");
   const trackAt = tracks.findIndex((track) => track.id === state.selected?.track);
   const sceneAt = scenes.findIndex((scene) => scene.id === state.selected?.scene);
   const chosen = trackAt !== -1 && sceneAt !== -1;

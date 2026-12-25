@@ -8,7 +8,8 @@ use aoto_core::strategies::{any_command, any_value};
 use aoto_core::{
     ActiveReport, Beats, ClipId, ClipOrigin, Command, CommandError, FollowAction, FollowDeed,
     FollowUnit, LaneReport, Launch, LaunchAction, LaunchMode, LaunchReport, Project, Runtime,
-    Session, SlotPhase, TimeSignature, TrackId, MAX_FOLLOW_CHANCE, MAX_FOLLOW_COUNT, MIN_FOLLOW,
+    Session, SlotPhase, TimeSignature, TrackId, TrackRole, MAX_FOLLOW_CHANCE, MAX_FOLLOW_COUNT,
+    MIN_FOLLOW,
 };
 use proptest::prelude::*;
 
@@ -177,6 +178,41 @@ fn values_that_could_not_happen_are_refused_and_change_nothing() {
 }
 
 /// 名指ししたクリップを消すか置き換えると、同じ編集の中で「何もしない」になる。Undo 1 回で、どちらも戻る。
+/// リターンとグループはクリップを持たないので、フォローアクションも付けられない。名指しの先にもならない。
+#[test]
+fn a_bus_has_no_clip_to_carry_an_action() {
+    let mut s = three();
+    let name = || "bus".to_owned();
+    run(&mut s, Command::ReturnAdd { name: name() });
+    run(&mut s, Command::GroupAdd { name: name() });
+    let buses: Vec<(usize, TrackRole)> = s
+        .project()
+        .tracks
+        .iter()
+        .zip(1usize..)
+        .filter(|(track, _)| !track.role.has_clips())
+        .map(|(track, number)| (number, track.role))
+        .collect();
+    assert_eq!(buses.len(), 2);
+    let before = s.clone();
+    for (bus, role) in buses {
+        let mut follow = set(1, FollowDeed::Next);
+        if let Command::ClipSetFollow { track, .. } = &mut follow {
+            *track = bus.into();
+        }
+        let clear = Command::ClipClearFollow {
+            track: bus.into(),
+            scene: 1.into(),
+        };
+        for command in [follow, clear] {
+            let track = bus.into();
+            let refused = Err(CommandError::NoClips { track, role });
+            assert_eq!(s.dispatch(&command), refused);
+            assert_eq!(s, before);
+        }
+    }
+}
+
 #[test]
 fn removing_a_target_turns_the_action_into_nothing_in_the_same_step() {
     let replace = Command::ClipSet {

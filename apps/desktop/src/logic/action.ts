@@ -5,7 +5,7 @@ import type { Command, Project } from "../types";
 type ById<R> = Exclude<R, number>;
 
 /** 対象を指す項目の名前。Command に対象の項目を足したら、ここにも足す (足さないと、番号でも指せてしまう)。 */
-type TargetField = "track" | "scene" | "note" | "device";
+type TargetField = "track" | "scene" | "note" | "device" | "to" | "group";
 
 type Addressed<C> = { [K in keyof C]: K extends TargetField ? ById<C[K]> : C[K] };
 

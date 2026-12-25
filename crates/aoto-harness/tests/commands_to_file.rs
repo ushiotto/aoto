@@ -38,6 +38,11 @@ fn before_devices(value: &mut Value) {
     match value {
         Value::Object(fields) => {
             // 起動の設定は、版 8 から。プロジェクトと、クリップにある。
+            // 役割・出力の先・センドは、版 11 から。
+            if fields.contains_key("clips") {
+                let added = ["role", "output", "sends"].map(|field| fields.remove(field));
+                assert_eq!(json!(added), json!(["track", null, []]));
+            }
             if let Some(launch) = fields.remove("launch") {
                 let defaults = if fields.contains_key("tempo") {
                     json!(aoto_core::LaunchSettings::default())
@@ -88,7 +93,13 @@ fn before_devices(value: &mut Value) {
 fn needs_a_newer_version(command: &Command) -> bool {
     matches!(
         command,
-        Command::TimeSignatureSet { .. }
+        Command::ReturnAdd { .. }
+            | Command::GroupAdd { .. }
+            | Command::TrackSetOutput { .. }
+            | Command::SendSet { .. }
+            | Command::SendSetPre { .. }
+            | Command::SendRemove { .. }
+            | Command::TimeSignatureSet { .. }
             | Command::LoopSet { .. }
             | Command::LoopSetEnabled { .. }
             | Command::PunchSet { .. }

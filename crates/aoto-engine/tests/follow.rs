@@ -6,7 +6,7 @@
 #![cfg(test)]
 
 use aoto_core::{
-    Beats, ClipId, ClipOrigin, Command, FollowDeed, FollowUnit, Generation, LaunchMode,
+    Beats, ClipId, ClipOrigin, Command, DeviceKind, FollowDeed, FollowUnit, Generation, LaunchMode,
     LaunchQuantize, SampleFrame, Session, SongPosition, TrackId, MAX_TRACKS,
 };
 use aoto_engine::launch::{Active, Launches};
@@ -817,6 +817,52 @@ fn busy(tempo: f64, actions: &[Command]) -> Session {
     s
 }
 
+/// トラック 1 はグループ (トラック 3) の中、トラック 2 はリターン (トラック 4) へ送る。グループには遅れのあるデバイスが入っていて、
+/// ほかの道の音は、それに合わせて遅れて出る。
+fn routed() -> [Command; 5] {
+    let name = || "bus".to_owned();
+    [
+        Command::GroupAdd { name: name() },
+        Command::ReturnAdd { name: name() },
+        Command::TrackSetOutput {
+            track: 1.into(),
+            group: Some(3.into()),
+        },
+        Command::SendSet {
+            track: 2.into(),
+            to: 4.into(),
+            level_db: -3.0,
+        },
+        Command::DeviceInsert {
+            track: 3.into(),
+            position: 1,
+            kind: DeviceKind::Saturator,
+        },
+    ]
+}
+
+/// グループとリターンはクリップを持たず、移らない。トラックは、そこを通っていても、同じ拍で同じクリップへ移る。
+#[test]
+fn a_bus_takes_no_action_and_does_not_change_when_its_tracks_do() {
+    let s = with(
+        &grid(2),
+        &[after(1, 2, Deed::Next), launch(1, 1), launch(2, 5)],
+    );
+    let through = with(&s, &routed());
+    let bus = plan(&through);
+    assert!(bus.latency_frames() > 0);
+    for frames in (1..12).map(|beat| beat * BEAT / 2) {
+        let (_, dry) = play(&[(0, &s)], frames, 512);
+        let (_, wet) = play(&[(0, &through)], frames, 512);
+        for track in 1..=2 {
+            assert_eq!(active(&dry, &s, track), active(&wet, &through, track));
+        }
+        for track in 3..=4 {
+            assert_eq!(active(&wet, &through, track), None);
+        }
+    }
+}
+
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(96))]
 
@@ -828,8 +874,12 @@ proptest! {
         steps in prop::collection::vec((step(), 1usize..14_000, any::<bool>()), 1..8),
         tempo in prop::sample::select(&[240.0, 137.0, 999.0][..]),
         cut in prop::sample::select(&[3usize, 64, 512, 1000][..]),
+        buses in any::<bool>(),
     ) {
         let mut s = busy(tempo, &actions);
+        if buses {
+            run(&mut s, &routed());
+        }
         let (mut whole, mut parts) = (Engine::new(SR), Engine::new(SR));
         for (command, frames, settles) in steps {
             if settles {

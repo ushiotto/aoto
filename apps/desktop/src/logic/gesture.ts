@@ -59,6 +59,12 @@ export const STEPPED: Readonly<Record<ScreenCommand["type"], "steps" | "playback
   device_set_param: "steps",
   track_set_mix: "steps",
   master_set_volume: "steps",
+  send_set: "steps",
+  send_set_pre: "once",
+  send_remove: "once",
+  track_set_output: "once",
+  return_add: "once",
+  group_add: "once",
   track_set_mute: "once",
   track_set_solo: "once",
   track_set_arm: "once",
@@ -107,6 +113,7 @@ export const STEPPED: Readonly<Record<ScreenCommand["type"], "steps" | "playback
 export function gestureTarget(command: ScreenCommand): string | null {
   if (STEPPED[command.type] !== "steps") return null;
   if (command.type === "track_set_mix") return `mix:${command.track.id}:${command.param}`;
+  if (command.type === "send_set") return `send:${command.track.id}:${command.to.id}`;
   if (command.type === "master_set_volume") return "master";
   if (command.type === "metronome_set_level") return "click";
   if (command.type !== "device_set_param") return "tempo";

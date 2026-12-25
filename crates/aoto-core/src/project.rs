@@ -7,7 +7,7 @@ use crate::assets::{asset_uses, check_asset_count, check_unused, dangling, Asset
 use crate::command::{Command, CommandError};
 use crate::devices::{
     check_chain, ChainError, Device, DeviceKind, DeviceSettings, LEGACY_CHAIN,
-    MAX_DEVICES_PER_TRACK,
+    MAX_EFFECTS_PER_TRACK,
 };
 use crate::follow::FollowAction;
 use crate::history::Change;
@@ -18,6 +18,7 @@ use crate::ids::{
 use crate::launch::{ClipLaunchSettings, LaunchSettings};
 use crate::mixer::{Master, MixParam, Strip, Switch};
 use crate::parameters::{ParamError, ParamId, ParamValue};
+use crate::routing::{RoutingError, TrackRole, TrackSend, MAX_RETURNS};
 use crate::time::TimeSignature;
 use crate::transport::{
     check_count_in, check_metronome_level, check_span, SongPosition, TransportSettings,
@@ -28,7 +29,7 @@ pub const MAX_BPM: f64 = 999.0;
 pub const MAX_CLIP_BEATS: f64 = 1024.0;
 pub const MAX_NOTES_PER_CLIP: usize = 4096;
 pub const DEFAULT_CLIP_BEATS: f64 = 4.0;
-/// トラック数の上限。エンジンがトラックごとの状態をあらかじめ確保するための値。
+/// トラック数の上限 (リターンとグループを含む)。エンジンがトラックごとの状態をあらかじめ確保するための値。
 pub const MAX_TRACKS: usize = 64;
 
 /// トラックの音源。
@@ -273,11 +274,17 @@ impl Clip {
 pub struct Track {
     pub id: TrackId,
     pub name: String,
-    /// デバイスチェーン。先頭が音源で、音は並び順に通る ([`crate::devices`])。
+    /// 役割 (トラック・リターン・グループ)。作ったあとは変わらない ([`crate::routing`])。
+    pub role: TrackRole,
+    /// 出力が入るグループ。`None` ならマスター。
+    pub output: Option<TrackId>,
+    /// リターンへのセンド (宛先の ID の小さい順)。
+    pub sends: Vec<TrackSend>,
+    /// デバイスチェーン。先頭が音源で (リターンとグループにはない)、音は並び順に通る ([`crate::devices`])。
     pub devices: Vec<Device>,
     /// チャンネルストリップ (音量・パン・ミュート・ソロ・アーム)。チェーンを出た音が通る ([`crate::mixer`])。
     pub strip: Strip,
-    /// シーンと同じ長さ。空スロットは `None`。
+    /// シーンと同じ長さ。空スロットは `None`。リターンとグループでは、いつも空の並び。
     pub clips: Vec<Option<Clip>>,
 }
 
@@ -313,12 +320,17 @@ impl PartialEq for Track {
         let Self {
             id,
             name,
+            role,
+            output,
+            sends,
             devices,
             strip,
             clips,
         } = self;
         *id == other.id
             && *name == other.name
+            && (*role, *output) == (other.role, other.output)
+            && *sends == other.sends
             && *devices == other.devices
             && *strip == other.strip
             && *clips == other.clips
@@ -360,10 +372,42 @@ impl Track {
         Self {
             id,
             name: name.to_owned(),
+            role: TrackRole::Track,
+            output: None,
+            sends: Vec::new(),
             devices: chain.map(|(id, kind)| Device::new(id, kind)).collect(),
             strip: Strip::default(),
             clips: vec![None; scenes],
         }
+    }
+
+    /// 何も挿していない、マスターへ出るリターンかグループ。
+    #[must_use]
+    pub(crate) fn bus(id: TrackId, name: &str, role: TrackRole) -> Self {
+        Self {
+            id,
+            name: name.to_owned(),
+            role,
+            output: None,
+            sends: Vec::new(),
+            devices: Vec::new(),
+            strip: Strip::default(),
+            clips: Vec::new(),
+        }
+    }
+
+    /// シーンが `scenes` 個のときの、スロットの数。
+    pub(crate) const fn slots(&self, scenes: usize) -> usize {
+        if self.role.has_clips() {
+            scenes
+        } else {
+            0
+        }
+    }
+
+    /// チェーンの、最初のエフェクトの位置 (0 始まり)。
+    pub(crate) const fn first_effect(&self) -> usize {
+        self.role.has_clips() as usize
     }
 
     /// `param` を持つ最初のデバイスの、その値。なければ `None`。
@@ -585,6 +629,11 @@ impl Project {
         for (index, track) in self.tracks.iter().enumerate() {
             self.validate_track(index + 1, track)?;
         }
+        self.check_routing()
+            .map_err(|(track, error)| InvalidProject {
+                location: Location::Track(track),
+                problem: error.to_string(),
+            })?;
         let count = self.assets.len();
         located(whole, &count, check_asset_count(count))?;
         for (index, asset) in self.assets.iter().enumerate() {
@@ -613,7 +662,7 @@ impl Project {
 
     fn validate_track(&self, number: usize, track: &Track) -> Result<(), InvalidProject> {
         let here = Location::Track(number);
-        check_chain(&track.devices).map_err(|(device, problem)| InvalidProject {
+        check_chain(track.role, &track.devices).map_err(|(device, problem)| InvalidProject {
             location: Location::Device {
                 track: number,
                 device,
@@ -624,16 +673,12 @@ impl Project {
             location: here,
             problem: error.to_string(),
         })?;
-        if track.clips.len() != self.scenes.len() {
-            return Err(InvalidProject {
+        track
+            .check_role(self.scenes.len())
+            .map_err(|problem| InvalidProject {
                 location: here,
-                problem: format!(
-                    "a track needs one clip slot per scene, but it has {} slots for {} scenes",
-                    track.clips.len(),
-                    self.scenes.len()
-                ),
-            });
-        }
+                problem,
+            })?;
         for (index, clip) in track.clips.iter().enumerate() {
             if let Some(clip) = clip {
                 validate_clip(number, index + 1, clip)?;
@@ -690,6 +735,74 @@ impl Project {
             .ok_or(CommandError::NoSuchTrack(track))
     }
 
+    /// クリップを持つトラック。リターンとグループは断る。
+    pub(crate) fn clip_track(&self, track: TrackRef) -> Result<&Track, CommandError> {
+        let found = self.track(track)?;
+        if found.role.has_clips() {
+            return Ok(found);
+        }
+        Err(CommandError::NoClips {
+            track,
+            role: found.role,
+        })
+    }
+
+    /// `track` から `to` へのセンドを、`edit` で書き換える変更。
+    fn resend(
+        &self,
+        track: TrackRef,
+        to: TrackRef,
+        edit: impl FnOnce(Option<TrackSend>, TrackId) -> Result<Option<TrackSend>, CommandError>,
+    ) -> Result<Vec<Change>, CommandError> {
+        let (from, to) = (self.track(track)?, self.track(to)?.id);
+        self.check_send(from, to)?;
+        let before = from.send_to(to).copied();
+        Ok(vec![Change::Send {
+            track_id: from.id,
+            to,
+            before,
+            after: edit(before, to)?,
+        }])
+    }
+
+    /// 新しいリターンかグループを、末尾に足す変更。
+    fn add_bus(
+        &self,
+        name: &str,
+        role: TrackRole,
+        ids: &mut IdAllocator,
+    ) -> Result<Vec<Change>, CommandError> {
+        check_track_count(self.tracks.len() + 1)?;
+        Ok(vec![Change::TrackAdded {
+            track: self.tracks.len() + 1,
+            value: Box::new(Track::bus(ids.allocate()?, name, role)),
+        }])
+    }
+
+    /// トラックを消す変更: 中身 (グループなら) を中のものから順に、そこへのセンド (リターンなら) を先に消す。
+    fn removal(&self, track: TrackRef) -> Result<Vec<Change>, CommandError> {
+        let target = self.track(track)?;
+        let mut changes = Vec::new();
+        for from in &self.tracks {
+            changes.extend(from.send_to(target.id).map(|send| Change::Send {
+                track_id: from.id,
+                to: target.id,
+                before: Some(*send),
+                after: None,
+            }));
+        }
+        let mut left: Vec<&Track> = self.tracks.iter().collect();
+        for id in self.with_members(target.id) {
+            let index = left.iter().position(|track| track.id == id);
+            let index = index.ok_or(CommandError::NoSuchTrack(track))?;
+            changes.push(Change::TrackRemoved {
+                track: index + 1,
+                value: Box::new(left.remove(index).clone()),
+            });
+        }
+        Ok(changes)
+    }
+
     /// スロットのクリップと、そのトラック。
     pub(crate) fn clip(
         &self,
@@ -706,6 +819,7 @@ impl Project {
     /// トラックと、その中のスロットの位置 (0 始まりのシーン位置)。
     fn slot_index(&self, track: TrackRef, clip: ClipRef) -> Result<(usize, usize), CommandError> {
         let track_index = self.track_index(track)?;
+        self.clip_track(track)?;
         let scene_index = match clip {
             ClipRef::Scene(scene) => self.scene_index(scene)?,
             ClipRef::Clip { clip: id } => self
@@ -779,7 +893,7 @@ impl Project {
         device: DeviceRef,
     ) -> Result<(usize, usize, &Device), CommandError> {
         let found = self.device_position(track, device)?;
-        if found.1 == 0 {
+        if found.2.kind() == DeviceKind::Instrument {
             return Err(ChainError::InstrumentIsFixed.into());
         }
         Ok(found)
@@ -898,13 +1012,52 @@ impl Project {
                     value: Box::new(Track::new(id, name, self.scenes.len(), devices)),
                 }])
             }
-            Command::TrackRemove { track } => {
-                let index = self.track_index(*track)?;
-                Ok(vec![Change::TrackRemoved {
-                    track: index + 1,
-                    value: Box::new(self.track(*track)?.clone()),
+            Command::ReturnAdd { name } => {
+                let returns = self.tracks.iter();
+                if returns.filter(|t| t.role == TrackRole::Return).count() >= MAX_RETURNS {
+                    return Err(RoutingError::TooManyReturns.into());
+                }
+                self.add_bus(name, TrackRole::Return, ids)
+            }
+            Command::GroupAdd { name } => self.add_bus(name, TrackRole::Group, ids),
+            Command::TrackSetOutput { track, group } => {
+                let target = self.track(*track)?;
+                let after = group.map(|group| self.track(group)).transpose()?;
+                let after = after.map(|group| group.id);
+                self.check_output(target, after)?;
+                Ok(vec![Change::Output {
+                    track_id: target.id,
+                    before: target.output,
+                    after,
                 }])
             }
+            Command::SendSet {
+                track,
+                to,
+                level_db,
+            } => self.resend(*track, *to, |before, to| {
+                let level_db = MixParam::VolumeDb.accept(*level_db)?;
+                let pre = before.is_some_and(|send| send.pre);
+                Ok(Some(TrackSend { to, level_db, pre }))
+            }),
+            Command::SendSetPre { track, to, pre } => {
+                let from = self.track(*track)?.id;
+                self.resend(*track, *to, |before, to| {
+                    let before = before.ok_or(RoutingError::NoSuchSend { from, to })?;
+                    Ok(Some(TrackSend {
+                        pre: *pre,
+                        ..before
+                    }))
+                })
+            }
+            Command::SendRemove { track, to } => {
+                let from = self.track(*track)?.id;
+                self.resend(*track, *to, |before, to| {
+                    before.ok_or(RoutingError::NoSuchSend { from, to })?;
+                    Ok(None)
+                })
+            }
+            Command::TrackRemove { track } => self.removal(*track),
             Command::TrackRename { track, name } => {
                 let index = self.track_index(*track)?;
                 Ok(vec![Change::TrackName {
@@ -919,14 +1072,15 @@ impl Project {
                 kind,
             } => {
                 let index = self.track_index(*track)?;
-                let count = self.track(*track)?.devices.len();
+                let target = self.track(*track)?;
+                let (first, count) = (target.first_effect(), target.devices.len());
                 if *kind == DeviceKind::Instrument {
                     return Err(ChainError::InstrumentIsFixed.into());
                 }
-                if count >= MAX_DEVICES_PER_TRACK {
+                if count >= first + MAX_EFFECTS_PER_TRACK {
                     return Err(ChainError::Full.into());
                 }
-                check_effect_position(*position, count + 1)?;
+                check_effect_position(*position, first + 1, count + 1)?;
                 Ok(vec![Change::DeviceAdded {
                     track: index + 1,
                     device: *position,
@@ -947,7 +1101,8 @@ impl Project {
                 position,
             } => {
                 let (track_index, index, _) = self.effect_position(*track, *device)?;
-                check_effect_position(*position, self.track(*track)?.devices.len())?;
+                let target = self.track(*track)?;
+                check_effect_position(*position, target.first_effect() + 1, target.devices.len())?;
                 Ok(vec![Change::DeviceMoved {
                     track: track_index + 1,
                     from: index + 1,
@@ -1004,7 +1159,10 @@ impl Project {
             }
             Command::TrackSetMute { track, muted } => self.switch(*track, Switch::Muted, *muted),
             Command::TrackSetSolo { track, soloed } => self.switch(*track, Switch::Soloed, *soloed),
-            Command::TrackSetArm { track, armed } => self.switch(*track, Switch::Armed, *armed),
+            Command::TrackSetArm { track, armed } => {
+                self.clip_track(*track)?;
+                self.switch(*track, Switch::Armed, *armed)
+            }
             Command::MasterSetVolume { volume_db } => Ok(vec![Change::MasterVolume {
                 before: self.master.volume_db,
                 after: MixParam::VolumeDb.accept(*volume_db)?,
@@ -1460,10 +1618,15 @@ pub(crate) fn check_tempo(bpm: f64) -> Result<(), CommandError> {
     Ok(())
 }
 
-/// エフェクトを置ける位置 (2 以上 `last` 以下) か。
-fn check_effect_position(position: usize, last: usize) -> Result<(), CommandError> {
-    if !(2..=last).contains(&position) {
-        return Err(ChainError::NoSuchPosition { position, last }.into());
+/// エフェクトを置ける位置 (`first` 以上 `last` 以下) か。
+fn check_effect_position(position: usize, first: usize, last: usize) -> Result<(), CommandError> {
+    if !(first..=last).contains(&position) {
+        return Err(ChainError::NoSuchPosition {
+            position,
+            first,
+            last,
+        }
+        .into());
     }
     Ok(())
 }
@@ -1540,7 +1703,7 @@ fn check_length(length: f64) -> Result<(), CommandError> {
 
 /// トラックのチェーンが、決まり ([`crate::devices`]) どおりか。
 pub(crate) fn check_devices(track: &Track) -> Result<(), CommandError> {
-    check_chain(&track.devices).map_err(|(device, problem)| {
+    check_chain(track.role, &track.devices).map_err(|(device, problem)| {
         CommandError::BrokenHistory(format!("device {device}: {problem}"))
     })
 }

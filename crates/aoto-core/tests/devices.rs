@@ -414,8 +414,13 @@ fn the_instrument_stays_first_and_a_chain_holds_a_bounded_number_of_devices() {
         assert_eq!(refused(&mut session, &command), fixed, "{command:?}");
     }
     // エフェクトは、位置 2 から末尾 (挿すときは、末尾の 1 つ後ろ) まで。
-    let position =
-        |position, last| CommandError::Chain(ChainError::NoSuchPosition { position, last });
+    let position = |position, last| {
+        CommandError::Chain(ChainError::NoSuchPosition {
+            position,
+            first: 2,
+            last,
+        })
+    };
     for (command, error) in [
         (insert(1, DeviceKind::Gain), position(1, 6)),
         (insert(0, DeviceKind::Gain), position(0, 6)),

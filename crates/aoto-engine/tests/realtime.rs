@@ -10,6 +10,7 @@
 
 use aoto_core::{
     Command, DeviceKind, Distortion, Filter, FollowDeed, FollowUnit, Generation, ParamId, Session,
+    MAX_EFFECTS_PER_TRACK, MAX_GROUP_DEPTH, MAX_RETURNS, MAX_TRACKS,
 };
 use aoto_engine::exchange::{exchange, Capacity};
 use aoto_engine::plan::{ClipPlan, RenderPlan};
@@ -326,6 +327,116 @@ fn a_new_plan_arriving_mid_stream_costs_the_callback_no_allocation_and_no_free()
     assert_eq!(sender.acknowledged(), Some(200));
 }
 
+/// 上限いっぱいの音の道 (64 本: グループ 8 段、リターン 12 本の連なり、全員のセンド、遅れるデバイスで埋めたチェーン) を、
+/// 鳴らしながらつなぎ替えても (道・センド・遅れ・役割ごとの削除と Undo)、コールバックは確保も解放もしない。
+#[test]
+fn rewiring_the_largest_graph_mid_note_costs_the_callback_no_allocation_and_no_free() {
+    const VOICES: usize = MAX_TRACKS - MAX_GROUP_DEPTH - MAX_RETURNS;
+    let name = || "x".to_owned();
+    let (group, ret) = (VOICES + 1, VOICES + MAX_GROUP_DEPTH + 1);
+    let output = |track: usize, group: Option<usize>| Command::TrackSetOutput {
+        track: track.into(),
+        group: group.map(Into::into),
+    };
+    let send = |track: usize, to: usize, level_db: f32| Command::SendSet {
+        track: track.into(),
+        to: to.into(),
+        level_db,
+    };
+    let late = |track: usize, position: usize| Command::DeviceInsert {
+        track: track.into(),
+        position,
+        kind: DeviceKind::Saturator,
+    };
+    let mut s = Session::default();
+    let mut edits = vec![Command::SceneAdd { name: name() }];
+    edits.extend((0..VOICES).map(|_| Command::TrackAdd { name: name() }));
+    edits.extend((0..MAX_GROUP_DEPTH).map(|_| Command::GroupAdd { name: name() }));
+    edits.extend((0..MAX_RETURNS).map(|_| Command::ReturnAdd { name: name() }));
+    edits.extend((group..ret - 1).map(|own| output(own, Some(own + 1))));
+    for voice in 1..=VOICES {
+        let (track, scene) = (voice.into(), 1.into());
+        edits.push(Command::ClipSet {
+            track,
+            scene,
+            name: name(),
+        });
+        edits.push(Command::NoteAdd {
+            track,
+            scene: 1.into(),
+            pitch: 40,
+            start: 0.0,
+            length: 4.0,
+            velocity: 40,
+        });
+        edits.push(output(voice, Some(group)));
+    }
+    for own in 1..=MAX_TRACKS {
+        edits.extend((ret.max(own + 1)..=MAX_TRACKS).map(|to| send(own, to, -30.0)));
+    }
+    for own in [1].into_iter().chain(group..=MAX_TRACKS) {
+        let first = if own == 1 { 6 } else { 1 };
+        edits.extend((first..first + MAX_EFFECTS_PER_TRACK - 4).map(|_| late(own, first)));
+    }
+    edits.push(Command::SceneLaunch { scene: 1.into() });
+    for command in &edits {
+        s.dispatch(command)
+            .unwrap_or_else(|error| panic!("{command:?}: {error}"));
+    }
+    let last = MAX_TRACKS;
+    let cycle = [
+        late(group + 3, 1),
+        Command::Undo,
+        output(2, Some(group + 7)),
+        output(2, None),
+        output(2, Some(group)),
+        Command::SendRemove {
+            track: 3.into(),
+            to: last.into(),
+        },
+        send(3, last, -6.0),
+        Command::SendSetPre {
+            track: 3.into(),
+            to: last.into(),
+            pre: true,
+        },
+        Command::TrackSetSolo {
+            track: 4.into(),
+            soloed: true,
+        },
+        Command::Undo,
+        Command::TrackRemove { track: last.into() },
+        Command::Undo,
+        // グループごと、中身もすべて消える。
+        Command::TrackRemove {
+            track: group.into(),
+        },
+        Command::Undo,
+        Command::TransportStop,
+        Command::SceneLaunch { scene: 1.into() },
+    ];
+    let (mut sender, mut receiver) = exchange(Capacity::of::<8>());
+    let mut engine = Engine::new(48_000);
+    let mut out = vec![0.0f32; 2 * 100];
+    let mut heard = 0;
+    sender.send(plan(&s));
+    // 遅れきるまで鳴らしておく。
+    for _ in 0..100 {
+        assert_no_alloc(|| callback(&mut receiver, &mut engine, &mut out));
+    }
+    for command in cycle.iter().cycle().take(3 * cycle.len()) {
+        s.dispatch(command)
+            .unwrap_or_else(|error| panic!("{command:?}: {error}"));
+        sender.send(plan(&s));
+        assert_no_alloc(|| {
+            callback(&mut receiver, &mut engine, &mut out);
+            callback(&mut receiver, &mut engine, &mut out);
+        });
+        heard += usize::from(out.iter().any(|x| *x != 0.0));
+    }
+    assert!(heard > cycle.len(), "ほとんど鳴っていません ({heard})");
+}
+
 /// 鳴らしている最中にチェーンを編集しても (デバイスを挿す・値を動かす・動かす・バイパスする・抜く・Undo で戻す)、
 /// コールバックは確保も解放もしない。デバイスの状態の置き場は計画が持ってきて、前の置き場は計画と一緒に帰る。
 /// チェーンを持つ計画 (`Vec`) を解放するのは、制御側の `send` / `reclaim` (ここでは `assert_no_alloc` の外)。
@@ -446,6 +557,11 @@ fn the_new_devices_cost_the_callback_no_allocation_and_no_free() {
         position: 2,
         kind,
     };
+    let shift = |device: usize, position: usize| Command::DeviceMove {
+        track,
+        device: device.into(),
+        position,
+    };
     let mut heard = 0;
     for round in 0..20u8 {
         let level = f32::from(round);
@@ -462,6 +578,13 @@ fn the_new_devices_cost_the_callback_no_allocation_and_no_free() {
             set(2, ParamId::EqBell1Hz, (300.0 + level * 50.0).into()),
             set(3, ParamId::SatDriveDb, level.into()),
             set(3, ParamId::SatShape, aoto_core::SatShape::Sine.into()),
+            // 並べ替えの途中 (200 フレームで次が届く) に、また並べ替える: 前の並びが重なる。
+            shift(2, 5),
+            shift(5, 2),
+            shift(3, 6),
+            shift(6, 3),
+            shift(2, 4),
+            Command::Undo,
             bypass(true),
             bypass(false),
             Command::DeviceRemove {
@@ -486,8 +609,8 @@ fn the_new_devices_cost_the_callback_no_allocation_and_no_free() {
         }
     }
     assert!(
-        heard > 200,
-        "ほとんどのブロックで音が出ているはず ({heard} / 260)"
+        heard > 300,
+        "ほとんどのブロックで音が出ているはず ({heard} / 380)"
     );
 }
 

@@ -49,7 +49,7 @@ fn frames(param: MixParam, rate: SampleRate) -> u32 {
 pub(crate) struct StripPlan {
     pub(crate) volume_db: f32,
     pub(crate) pan: f32,
-    /// 聞こえるか (ミュートとソロから、制御側が決めておく: [`aoto_core::Strip::is_audible`])。
+    /// 聞こえるか (ミュートとソロから、制御側が決めておく: [`aoto_core::Project::heard`])。
     pub(crate) audible: bool,
 }
 
@@ -112,16 +112,28 @@ impl Strip {
         self.gains = balance(self.pan.current()).map(|side| level * side);
     }
 
+    /// 1 フレーム進める。
+    pub(crate) fn advance(&mut self) {
+        self.volume_db.advance();
+        self.pan.advance();
+        self.gate.advance();
+        self.tune();
+    }
+
+    /// 音量とパンだけの、左右の音量 (門は入らない)。あとから送るセンドがかける: ミュートとソロで開くかは、
+    /// 出力とセンドで違う ([`aoto_core::Project::heard`])。
+    pub(crate) fn fader(&self) -> Frame {
+        let level = db_to_gain(self.volume_db.current());
+        balance(self.pan.current()).map(|side| level * side)
+    }
+
     pub(crate) fn process(&mut self, buf: &mut [Frame]) {
         let mut rest = buf.iter_mut();
         while self.ramping() {
             let Some(frame) = rest.next() else {
                 return;
             };
-            self.volume_db.advance();
-            self.pan.advance();
-            self.gate.advance();
-            self.tune();
+            self.advance();
             scale(frame, self.gains);
         }
         let gains = self.gains;
@@ -131,7 +143,7 @@ impl Strip {
     }
 }
 
-fn scale(frame: &mut Frame, gains: Frame) {
+pub(crate) fn scale(frame: &mut Frame, gains: Frame) {
     for (sample, gain) in frame.iter_mut().zip(gains) {
         *sample *= gain;
     }

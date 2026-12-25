@@ -106,7 +106,8 @@ enum Action {
         #[arg(long, num_args = 2, value_names = ["TRACK", "SCENE"], action = clap::ArgAction::Append)]
         clip: Vec<String>,
         /// 書き出す長さ (プロジェクトの拍子の小節数)。ループが入っていれば、そのあいだ折り返し続ける。
-        /// この長さちょうどで切る: 終わりで鳴っている音や、フィルターなどの余韻のために、長くはならない
+        /// この長さちょうどで、1 拍めから始まる: 遅れるデバイスがあっても頭に無音は入らず、終わりも欠けない。
+        /// 終わりで鳴っている音や、フィルターなどの余韻のために、長くはならない
         #[arg(long, default_value_t = 4.0)]
         bars: f64,
         /// メトロノームを入れる (入れなければ、プロジェクトで入れてあっても書き出さない。カウントインは書き出さない)
@@ -1500,6 +1501,48 @@ mod tests {
             .iter()
             .all(|request| *request == Request::Show));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// 種が同じなら同じ演奏で、省けば 0。違う種は、別の演奏になる。
+    #[test]
+    fn render_takes_the_seed_of_the_follow_actions() {
+        let dir = std::env::temp_dir().join(format!("aoto-render-seed-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("dir");
+        let project = dir.join("seed.aoto");
+        let wav = dir.join("seed.wav").to_string_lossy().into_owned();
+        let cli = |args: &[&str]| Cli {
+            project: project.clone(),
+            live: false,
+            expected_revision: None,
+            expected_document: None,
+            gesture: None,
+            action: parse(args),
+        };
+        for args in [&["track-add", "Bass"][..], &["tempo-set", "240"]] {
+            run(&cli(args)).expect("setup");
+        }
+        for (scene, pitch) in [("1", "36"), ("2", "48"), ("3", "60"), ("4", "72")] {
+            for args in [
+                &["scene-add", scene][..],
+                &["clip-set", "1", scene, scene],
+                &["clip-set-length", "1", scene, "1"],
+                &["note-add", "1", scene, pitch, "0", "0.5"],
+                &["clip-set-follow", "1", scene, "1", "loops", "any"],
+            ] {
+                run(&cli(args)).expect("setup");
+            }
+        }
+        let render = |more: &[&str]| {
+            let args = [&["render", &wav, "--scene", "1", "--bars", "4"][..], more].concat();
+            run(&cli(&args)).expect("render");
+            std::fs::read(&wav).expect("wav")
+        };
+        let plain = render(&[]);
+        assert_eq!(render(&["--seed", "0"]), plain);
+        let other = render(&["--seed", "7"]);
+        assert_eq!(render(&["--seed", "7"]), other);
+        assert!(other != plain, "別の種なのに、同じ演奏です");
+        std::fs::remove_dir_all(&dir).expect("clean up");
     }
 
     #[test]

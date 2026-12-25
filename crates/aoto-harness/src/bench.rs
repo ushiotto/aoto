@@ -34,6 +34,7 @@ pub const MAX_BUILD_RATIO: f64 = 1.5;
 const BUSY: &str = "all_tracks_busy";
 const DEVICES: &str = "all_tracks_eq_saturator";
 const MOVING: &str = "all_tracks_eq_moving";
+const ROUTED: &str = "all_strips_routed";
 const RINGING: &str = "all_tracks_ringing";
 const WORST: &str = "all_notes_sounding";
 const WAITING: &str = "all_notes_waiting";
@@ -106,7 +107,7 @@ pub enum Expect {
     SoundWithinDeadline,
 }
 
-/// 計測するプロジェクトの名前。音の指紋と同じもの、続けて上限のトラック数のもの (鳴り続ける、それに EQ とサチュレーターを足したもの、その EQ を動かし続けるもの、上限いっぱいのチェーンの余韻だけが鳴るもの、すべてのノートが同時に
+/// 計測するプロジェクトの名前。音の指紋と同じもの、続けて上限のトラック数のもの (鳴り続ける、それに EQ とサチュレーターを足したもの、その EQ を動かし続けるもの、上限いっぱいの音の道でつないだもの、上限いっぱいのチェーンの余韻だけが鳴るもの、すべてのノートが同時に
 /// 始まる、ループの折り返しですべてが消音して発音する、すべてのトラックを 1 度に起動し直す、すべてが鳴っている途中から始める)、鳴らないノートだけのもの 2 つ、
 /// 短いノートがフレームの境をまたぐもの。
 ///
@@ -123,6 +124,7 @@ pub fn case_names() -> Result<Vec<String>, BuildError> {
             BUSY,
             DEVICES,
             MOVING,
+            ROUTED,
             RINGING,
             WORST,
             WRAPPING,
@@ -149,6 +151,7 @@ pub fn session(name: &str) -> Result<Option<Session>, BuildError> {
     Ok(match name {
         BUSY => Some(projects::all_tracks_busy()?),
         DEVICES | MOVING => Some(projects::all_tracks_equalized_and_saturated()?),
+        ROUTED => Some(projects::all_strips_routed()?),
         RINGING => Some(projects::all_tracks_full_of_resonance()?),
         WORST | RESUMED | WRAPPING => Some(projects::all_notes_sounding()?),
         LOOPING => Some(projects::all_notes_looping()?),
@@ -178,7 +181,7 @@ pub fn plan(name: &str, mode: Mode) -> Plan {
         (LOOPING_FAST, Mode::Full) => (65_536, 10),
         // RINGING は、全トラックで 15 個のエフェクトを通すので、128 フレームのブロック 1 つに数ミリ秒かかる。
         (CROSSING | RINGING | FOLLOWING, Mode::Full) => (8_192, 5),
-        (BUSY | DEVICES | MOVING, Mode::Full) => (98_304, 5),
+        (BUSY | DEVICES | MOVING | ROUTED, Mode::Full) => (98_304, 5),
         // ノートが始まる前 (174 BPM の 3 拍 = 49,655 フレーム) だけを測る。
         (WAITING | UNHEARD, Mode::Full) => (32_768, 5),
         // 軽いプロジェクトは 1 回が 1 ミリ秒ほどで終わる。回数を増やして、中央値を外乱から守る。
@@ -922,7 +925,9 @@ pub fn baseline_markdown(report: &Report) -> Result<String, serde_json::Error> {
          - `all_` で始まらないものは、音の指紋 (`aoto-harness/tests/golden_audio.rs`) と同じプロジェクト。`all_tracks_busy` は上限の数の\n  \
          トラックがすべて 4 和音を鳴らし続けるもの、`all_tracks_eq_saturator` はその全トラックに EQ (6 バンド) と\n  \
          サチュレーターを足したもの、`all_tracks_eq_moving` はさらに、ブロックごとに EQ の全バンドの周波数・Q・ゲインを\n  \
-         動かし続けるもの (いつも値が向かう途中)、`all_tracks_ringing` は、上限の数のトラックに上限の数のエフェクト\n  \
+         動かし続けるもの (いつも値が向かう途中)、`all_strips_routed` は同じ数のストリップを、音の道の上限までつないだもの\n  \
+         (いちばん深い入れ子のグループ、上限の数のリターン、輪にならないすべてのセンド、道ごとに違う遅れ)、\n  \
+         `all_tracks_ringing` は、上限の数のトラックに上限の数のエフェクト\n  \
          (EQ とサチュレーターを交互に 15 個) を挿して鳴らし、止めたあとの余韻だけを測るもの、`all_notes_sounding` はコマンドが許す上限いっぱい\n  \
          (全トラックで上限の数のノートが同時に鳴る) のもの (`aoto-harness/src/projects.rs`)。\n\
          - `all_notes_waiting` と `all_notes_unheard` は、1 音も鳴らないのに仕事がある状態。前者は上限の数のノートが\n  \

@@ -45,6 +45,19 @@ export const FILE_EXAMPLES: Request[] = [
   { op: "quit", discard: true, ...SEEN },
 ];
 
+/** 音の行き先 (CLI だけ。画面の外から来たものを、画面の下に出す)。 */
+export const ROUTING_EXAMPLES: Command[] = [
+  { type: "return_add", name: "Room" },
+  { type: "group_add", name: "Drum bus" },
+  { type: "track_set_output", track: 1, group: 3 },
+  { type: "track_set_output", track: { id: 7 }, group: { id: 9 } },
+  { type: "track_set_output", track: 1, group: null },
+  { type: "send_set", track: 1, to: 4, level_db: -6.5 },
+  { type: "send_set", track: { id: 7 }, to: { id: 9 }, level_db: 0 },
+  { type: "send_set_pre", track: 1, to: 4, pre: true },
+  { type: "send_remove", track: { id: 7 }, to: 4 },
+];
+
 /** 停止と、起動の設定 (曲のものと、クリップのもの)。 */
 export const LAUNCH_EXAMPLES: Command[] = [
   { type: "track_stop_now", track: { id: 7 } },
@@ -131,3 +144,6 @@ export const DEVICE_CHAIN_EXAMPLES: Command[] = [
   { type: "device_set_bypass", track: 1, device: 4, bypassed: true },
   { type: "device_set_bypass", track: 1, device: { id: 21 }, bypassed: false },
 ];
+
+/** 種類ごとに分けた例を、CLI の行を確かめる順に並べたもの。 */
+export const GROUPED_EXAMPLES: Command[] = [...ROUTING_EXAMPLES, ...LAUNCH_EXAMPLES, ...TRANSPORT_EXAMPLES];

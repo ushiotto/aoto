@@ -9,6 +9,12 @@ type Fields<T extends Command["type"]> = Exclude<keyof Extract<Command, { type: 
  */
 const POSITIONALS: { readonly [T in Command["type"]]: readonly Fields<T>[] } = {
   track_add: ["name"],
+  return_add: ["name"],
+  group_add: ["name"],
+  track_set_output: ["track", "group"],
+  send_set: ["track", "to", "level_db"],
+  send_set_pre: ["track", "to", "pre"],
+  send_remove: ["track", "to"],
   track_remove: ["track"],
   track_rename: ["track", "name"],
   device_insert: ["track", "position", "kind"],

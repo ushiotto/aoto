@@ -7,7 +7,7 @@ use std::io::{BufReader, Read};
 use aoto_core::{
     BandSwitch, Command, CommandError, DeviceKind, Distortion, Filter, FollowDeed, FollowUnit,
     Instrument, InvalidProject, LaunchQuantize, ParamId, ParamValue, SatShape, Session,
-    MAX_DEVICES_PER_TRACK, MAX_NOTES_PER_CLIP, MAX_TRACKS,
+    MAX_DEVICES_PER_TRACK, MAX_GROUP_DEPTH, MAX_NOTES_PER_CLIP, MAX_RETURNS, MAX_TRACKS,
 };
 
 /// 決まったプロジェクトを組み立てられなかった。コマンドや値の範囲が変わったときに起きる。
@@ -319,7 +319,7 @@ fn every_track_playing(
         .join(",");
         let clip_id = take_id();
         let open = format!(
-            r#"{separator}{{"id":{track_id},"name":"T{number}","devices":[{devices}],"strip":{{"volume_db":0.0,"pan":0.0,"muted":false,"soloed":false,"armed":false}},"clips":[{{"id":{clip_id},"name":"Stress","length_beats":{clip_beats:?},"launch":{clip_launch},"notes":["#
+            r#"{separator}{{"id":{track_id},"name":"T{number}","role":"track","output":null,"sends":[],"devices":[{devices}],"strip":{{"volume_db":0.0,"pan":0.0,"muted":false,"soloed":false,"armed":false}},"clips":[{{"id":{clip_id},"name":"Stress","length_beats":{clip_beats:?},"launch":{clip_launch},"notes":["#
         );
         let notes = tones(index).into_iter().enumerate().map(|(nth, tone)| {
             let Tone {
@@ -368,18 +368,21 @@ fn pitch_of(index: usize) -> u8 {
 ///
 /// 値の範囲が変わって、この状態がコマンドでは作れなくなったとき。
 pub fn all_tracks_busy() -> Result<Session, BuildError> {
-    every_track_playing(Stress::FULL, |track| {
-        (0..16u8)
-            .flat_map(|step| {
-                [0usize, 4, 7, 11].into_iter().map(move |interval| Tone {
-                    pitch: pitch_of(36 + track % 36 + interval),
-                    start: f64::from(step) * 0.25,
-                    length: 0.25,
-                    velocity: 100,
-                })
+    every_track_playing(Stress::FULL, busy_tones)
+}
+
+/// 16 分音符で、4 音の和音を鳴らし続ける。
+fn busy_tones(track: usize) -> Vec<Tone> {
+    (0..16u8)
+        .flat_map(|step| {
+            [0usize, 4, 7, 11].into_iter().map(move |interval| Tone {
+                pitch: pitch_of(36 + track % 36 + interval),
+                start: f64::from(step) * 0.25,
+                length: 0.25,
+                velocity: 100,
             })
-            .collect()
-    })
+        })
+        .collect()
 }
 
 /// コマンドが許すいちばん重い状態: 上限の数のトラックすべてで、上限 ([`MAX_NOTES_PER_CLIP`]) の数の
@@ -437,6 +440,60 @@ pub fn all_tracks_equalized_and_saturated() -> Result<Session, BuildError> {
         );
     }
     session(all_tracks_busy()?, &commands)
+}
+
+/// 音の道の上限: 全部で [`MAX_TRACKS`] 本のストリップのうち、[`MAX_GROUP_DEPTH`] 段のグループと [`MAX_RETURNS`] 本のリターンを除いた
+/// すべてが、いちばん深いグループで 4 和音を鳴らし続け、輪にならないすべてのセンドを送る。どのストリップにも EQ とサチュレーターが
+/// 1 つずつあるので、道ごとに遅れが違い、ほとんどの道に、そろえるための遅れが入る。
+///
+/// # Errors
+///
+/// 値の範囲が変わって、この状態がコマンドでは作れなくなったとき。
+pub fn all_strips_routed() -> Result<Session, BuildError> {
+    let voices = MAX_TRACKS - MAX_GROUP_DEPTH - MAX_RETURNS;
+    let (group, first_return) = (voices + 1, voices + MAX_GROUP_DEPTH + 1);
+    let name = || "Bus".to_owned();
+    let mut commands = Vec::new();
+    commands.extend((0..MAX_GROUP_DEPTH).map(|_| Command::GroupAdd { name: name() }));
+    commands.extend((0..MAX_RETURNS).map(|_| Command::ReturnAdd { name: name() }));
+    for own in 1..first_return - 1 {
+        // グループは、内側から順に次のグループへ。トラックは、いちばん内側へ。
+        let to = if own < group { group } else { own + 1 };
+        commands.push(Command::TrackSetOutput {
+            track: own.into(),
+            group: Some(to.into()),
+        });
+    }
+    for own in 1..=MAX_TRACKS {
+        for to in first_return.max(own + 1)..=MAX_TRACKS {
+            commands.push(Command::SendSet {
+                track: own.into(),
+                to: to.into(),
+                level_db: -36.0,
+            });
+        }
+        let position = if own < group { 2 } else { 1 };
+        for kind in [DeviceKind::Saturator, DeviceKind::Eq] {
+            commands.push(Command::DeviceInsert {
+                track: own.into(),
+                position,
+                kind,
+            });
+        }
+        for param in [ParamId::EqBell1Db, ParamId::EqBell2Db] {
+            commands.push(Command::DeviceSetParam {
+                track: own.into(),
+                device: position.into(),
+                param,
+                value: 3.0.into(),
+            });
+        }
+    }
+    let stress = Stress {
+        tracks: voices,
+        ..Stress::FULL
+    };
+    session(every_track_playing(stress, busy_tones)?, &commands)
 }
 
 /// [`all_tracks_busy`] の、すべてのトラックに、EQ (6 バンドすべてが効く) とサチュレーターを、上限の数まで交互に挿したもの。

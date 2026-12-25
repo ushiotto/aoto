@@ -58,6 +58,7 @@ use aoto_core::{
 };
 
 use crate::chain::{Chain, DevicePlan, Racks, MAX_EFFECTS};
+use crate::route::{self, EdgePlan};
 use crate::strip::StripPlan;
 
 #[cfg(doc)]
@@ -597,6 +598,8 @@ pub(crate) struct TrackPlan {
     /// 音源のあとに並ぶエフェクト (チェーンの順。[`MAX_EFFECTS`] 個まで)。
     pub(crate) effects: Vec<DevicePlan>,
     pub(crate) strip: StripPlan,
+    /// 音の行き先 (センド、最後に出力)。先は、いつもこのトラックより後ろ ([`crate::route`])。
+    pub(crate) edges: Vec<EdgePlan>,
     /// 鳴らすことになっている起動の世代 (`aoto_core::Runtime::launch_of`)。書き出しは、これを鳴らす。
     pub(crate) standing: Option<u64>,
     /// 起動と停止の依頼 (世代の順)。いま鳴っているものの依頼も入っている ([`crate::launch`])。
@@ -721,7 +724,10 @@ pub struct RenderPlan {
     launches: u64,
     /// フォローアクションの選び方の種。
     follow_seed: u32,
+    /// 処理の順 ([`crate::route`])。リターンもグループもなければ、プロジェクトの順。
     tracks: Vec<TrackPlan>,
+    /// 音がマスターに着くまでの遅れ (どのトラックも同じ)。
+    latency: u32,
     /// エフェクトの置き場。鳴らすエンジンが、1 度だけ受け取る ([`crate::chain`])。
     racks: Racks,
 }
@@ -731,7 +737,7 @@ fn racks(tracks: &[TrackPlan], rate: SampleRate) -> Racks {
     let chains = tracks.iter();
     Racks::new(
         chains
-            .map(|track| Chain::new(track.id, &track.effects, rate))
+            .map(|track| Chain::new(track.id, &track.effects, &track.edges, rate))
             .collect(),
     )
 }
@@ -749,6 +755,7 @@ impl Clone for RenderPlan {
             launches: self.launches,
             follow_seed: self.follow_seed,
             tracks: self.tracks.clone(),
+            latency: self.latency,
             racks: racks(&self.tracks, self.rate),
         }
     }
@@ -795,6 +802,7 @@ impl PartialEq for RenderPlan {
             launches,
             follow_seed,
             tracks,
+            latency,
             racks: _,
         } = self;
         (
@@ -805,6 +813,7 @@ impl PartialEq for RenderPlan {
             launches,
             follow_seed,
             tracks,
+            latency,
         ) == (
             &other.generation,
             &other.rate,
@@ -813,6 +822,7 @@ impl PartialEq for RenderPlan {
             &other.launches,
             &other.follow_seed,
             &other.tracks,
+            &other.latency,
         ) && master_db.to_bits() == other.master_db.to_bits()
     }
 }
@@ -914,6 +924,12 @@ impl RenderPlan {
         self.follow_seed
     }
 
+    /// 音がマスターに着くまでの遅れ (フレーム)。どのトラックの音も、起きるフレームから、これだけ遅れて出る。
+    #[must_use]
+    pub const fn latency_frames(&self) -> u32 {
+        self.latency
+    }
+
     pub(crate) const fn racks(&self) -> &Racks {
         &self.racks
     }
@@ -1000,25 +1016,27 @@ impl Planner {
         let bpm = Bpm::clamped(project.tempo);
         let frame_ticks = whole_ticks_per_frame(self.rate, bpm);
         let mut kept = BTreeMap::new();
-        let any_solo = project.any_solo();
-        let tracks: Vec<TrackPlan> = project
-            .tracks
-            .iter()
+        let heard = project.heard();
+        let compiled = route::compile(project, &heard);
+        let order = compiled.order.iter().zip(compiled.edges);
+        let tracks: Vec<TrackPlan> = order
+            .filter_map(|(at, edges)| Some((project.tracks.get(*at)?, heard.get(*at)?, edges)))
             .take(MAX_TRACKS)
-            .map(|track| TrackPlan {
+            .map(|(track, heard, edges)| TrackPlan {
+                edges,
                 id: track.id,
                 instrument: track.instrument(),
                 effects: track
                     .devices
                     .iter()
-                    .skip(1)
+                    .skip(usize::from(track.role.has_clips()))
                     .take(MAX_EFFECTS)
                     .map(DevicePlan::of)
                     .collect(),
                 strip: StripPlan {
                     volume_db: track.strip.volume_db,
                     pan: track.strip.pan,
-                    audible: track.strip.is_audible(any_solo),
+                    audible: heard.output,
                 },
                 standing: runtime.launch_of(track.id),
                 launches: runtime
@@ -1081,6 +1099,7 @@ impl Planner {
             follow_seed: runtime.follow_seed(),
             racks: racks(&tracks, self.rate),
             tracks,
+            latency: compiled.latency,
         }
     }
 
