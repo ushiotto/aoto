@@ -492,7 +492,7 @@ impl App {
         }
     }
 
-    /// いまの文書の記録を消す (保存した。新規・開くで、保存していない変更を捨てた)。`document` は、その文書の名前。
+    /// いまの文書の記録を消す (保存した。新規・開く・終えるで、保存していない変更を捨てた)。`document` は、その文書の名前。
     fn forget_journal(&mut self, document: DocumentId) {
         if let Ok(recovery) = &mut self.recovery {
             recovery.forget(document);
@@ -688,6 +688,9 @@ impl App {
                 if self.document.dirty() && !*discard {
                     return Err(Error::UnsavedChanges);
                 }
+                // 通った依頼は、作業の終わり: 保存してあるか、捨てると決めた。記録を残すと、次の起動が、
+                // 捨てたはずの作業を「前の起動が残した作業」として並べる。
+                self.forget_journal(self.document.id());
             }
         }
         // ここへ来るのは、依頼が通ったときだけ。

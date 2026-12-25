@@ -1627,11 +1627,13 @@ proptest! {
                     prop_assert_eq!(workspace.files(), files);
                 }
                 // 終える依頼は、通っても、文書もディスクも変えない (プロセスを終えるのは、窓を持つ側)。
-                // 通るのは、保存していない変更がないときか、捨てると書いたときだけ。
+                // 通るのは、保存していない変更がないときか、捨てると書いたときだけ。通ったら、作業は終わり:
+                // 記録は残らない (次の起動に、捨てた作業を並べない)。
                 Request::Quit { discard, .. } => {
                     prop_assert_eq!(&document, &before);
                     prop_assert_eq!(workspace.files(), files);
                     prop_assert!(*discard || !before.dirty(), "{:?}", request);
+                    journalled = false;
                 }
             }
             // 復旧用の記録のフォルダにあるのは、前の起動が残したものと、いまの文書のもの (保存していない編集があれば) だけ。
