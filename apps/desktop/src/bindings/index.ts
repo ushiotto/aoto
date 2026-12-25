@@ -18,6 +18,7 @@ export type { Beats } from "./Beats";
 export type { Bpm } from "./Bpm";
 export type { BufferChoice } from "./BufferChoice";
 export type { BufferRange } from "./BufferRange";
+export type { ChannelPair } from "./ChannelPair";
 export type { Clip } from "./Clip";
 export type { ClipId } from "./ClipId";
 export type { ClipRef } from "./ClipRef";

@@ -1,16 +1,6 @@
-// 音声の設定 (出力デバイス・サンプルレート・バッファ) の、依頼の組み立てと表示。React にも Tauri にも依存しない。
+// 音声の設定 (出力デバイス・サンプルレート・バッファ・出力チャンネルの組) の、依頼の組み立てと表示。React にも Tauri にも依存しない。
 // 何を選べるかは、アプリが返すデバイスの一覧 (`audio_devices`) で決まる。ここでは値を作らない。
-import type {
-  AudioChange,
-  AudioDevice,
-  AudioEventKind,
-  AudioFailure,
-  AudioReport,
-  AudioSettings,
-  AudioStatus,
-  AudioWarning,
-  Request,
-} from "../types";
+import type { AudioChange, AudioDevice, AudioReport, AudioSettings, AudioStatus, ChannelPair, Request } from "../types";
 import { refusalText, type Outcome } from "./refusal";
 
 /** 出力デバイスの一覧を読む。CLI の `aoto --live audio-devices`。 */
@@ -20,7 +10,7 @@ export const AUDIO_STATUS: Request = { op: "audio_status" };
 /** 音声の流れを開き直す。CLI の `aoto --live audio-restart`。 */
 export const AUDIO_RESTART: Request = { op: "audio_restart" };
 
-/** 音声の設定を変える。CLI の `aoto --live audio-set --device … --sample-rate … --buffer …`。 */
+/** 音声の設定を変える。CLI の `aoto --live audio-set --device … --sample-rate … --buffer … --channels …`。 */
 export function audioSet(change: AudioChange): Request {
   return { op: "audio_set", ...change };
 }
@@ -99,10 +89,6 @@ export function newsSince(listedFor: number, status: AudioStatus | null): number
   return latest > listedFor ? latest : null;
 }
 
-/** 設定の欄に出す、一覧を読めなかった理由。読めていれば null。 */
-export const listErrorText = (seen: AudioSeen): string | null =>
-  seen.listError === null ? null : `デバイスの一覧を読めません: ${seen.listError}`;
-
 /** 「既定」を選ぶ値。デバイスの ID・レート・バッファの数とは重ならない。 */
 export const DEFAULT = "default";
 
@@ -178,8 +164,39 @@ export function bufferOptions(seen: AudioSeen): Option[] {
   ];
 }
 
+/** 最初の組。既定で、どのデバイスでも選べる (モノラルのデバイスには、左右の平均が出る)。 */
+export const FIRST_PAIR: ChannelPair = "1/2";
+
+/** デバイスにある出力チャンネルの組。最後に 1 つ余るチャンネルは、組にならない。モノラルのデバイスには、1 つもない。 */
+export const pairsOf = (device: AudioDevice): ChannelPair[] =>
+  Array.from(
+    { length: Math.floor(device.channels / 2) },
+    (_, index): ChannelPair => `${index * 2 + 1}/${index * 2 + 2}`,
+  );
+
+/** いま選べる組 (選んである組が、いまのデバイスに無ければ、それも残す)。 */
+function choosablePairs(seen: AudioSeen): { pair: ChannelPair; there: boolean }[] {
+  const device = chosenDevice(seen);
+  const pairs = device === undefined ? [] : pairsOf(device);
+  const chosen = seen.status?.settings.pair ?? FIRST_PAIR;
+  const listed = pairs.map((pair) => ({ pair, there: true }));
+  return pairs.includes(chosen) ? listed : [...listed, { pair: chosen, there: chosen === FIRST_PAIR }];
+}
+
+/** 出力チャンネルの組の選択肢: デバイスのチャンネル数から作る。 */
+export const pairOptions = (seen: AudioSeen): Option[] =>
+  choosablePairs(seen).map(({ pair, there }) => ({ value: pair, label: there ? pair : `${pair} (いまは無い)` }));
+
+/** 組を選べない理由 (選ぶ欄を無効にして、横に出す)。選べるなら null。 */
+export function pairLocked(seen: AudioSeen): string | null {
+  const device = chosenDevice(seen);
+  if (device === undefined) return "デバイスが一覧にない";
+  if (device.channels === 1) return "1 ch なので左右の平均";
+  return pairsOf(device).length > 1 ? null : `${device.channels} ch なので ${FIRST_PAIR} だけ`;
+}
+
 /** いまの設定を、選択肢の値にしたもの。 */
-export function chosenValues(seen: AudioSeen): { device: string; rate: string; buffer: string } {
+export function chosenValues(seen: AudioSeen): { device: string; rate: string; buffer: string; pair: string } {
   const settings = seen.status?.settings;
   const rate = settings?.sample_rate ?? DEFAULT;
   const buffer = settings?.buffer ?? DEFAULT;
@@ -187,24 +204,30 @@ export function chosenValues(seen: AudioSeen): { device: string; rate: string; b
     device: chosenDeviceId(seen) ?? "",
     rate: rate === DEFAULT ? DEFAULT : String(rate.hz),
     buffer: buffer === DEFAULT ? DEFAULT : String(buffer.frames),
+    pair: settings?.pair ?? FIRST_PAIR,
   };
 }
 
 /**
- * 設定の全体を、依頼 1 つぶんの変更にする (デバイス・レート・バッファを、いつも 3 つとも書く)。
+ * 設定の全体を、依頼 1 つぶんの変更にする (デバイス・レート・バッファ・組を、いつも 4 つとも書く)。
  *
- * 行き先のデバイスが受け付けないレート・バッファは、同じ依頼の中で既定に戻す: 1 項目ずつ送ると、どの順でも断られる
+ * 行き先のデバイスが受け付けないレート・バッファ・組は、同じ依頼の中で既定に戻す: 1 項目ずつ送ると、どの順でも断られる
  * 組み合わせがある (固定したデバイスが抜かれ、残ったデバイスが、選んであるレートを受け付けない)。
  * 行き先のデバイスが一覧に無ければ、何を受け付けるか分からないので、そのまま送る (アプリが、種類つきで断る)。
  */
 function fitted(seen: AudioSeen, settings: AudioSettings): AudioChange {
-  const { device, sample_rate: rate, buffer } = settings;
+  const { device, sample_rate: rate, buffer, pair } = settings;
   const target = seen.devices.find((listed) => (device === DEFAULT ? listed.is_default : listed.id === device.id));
-  if (target === undefined) return { device, sample_rate: rate, buffer };
+  if (target === undefined) return { device, sample_rate: rate, buffer, pair };
   const range = target.buffer_frames;
   const rateFits = rate === DEFAULT || target.sample_rates.includes(rate.hz);
   const bufferFits = buffer === DEFAULT || (range !== null && buffer.frames >= range.min && buffer.frames <= range.max);
-  return { device, sample_rate: rateFits ? rate : DEFAULT, buffer: bufferFits ? buffer : DEFAULT };
+  return {
+    device,
+    sample_rate: rateFits ? rate : DEFAULT,
+    buffer: bufferFits ? buffer : DEFAULT,
+    pair: pairsOf(target).includes(pair) ? pair : FIRST_PAIR,
+  };
 }
 
 /** いまの設定の一部を替えた変更。まだ状態を読んでいなければ null (元にする設定が無い)。 */
@@ -234,71 +257,8 @@ export const rateChange = (seen: AudioSeen, value: string): AudioChange | null =
 export const bufferChange = (seen: AudioSeen, value: string): AudioChange | null =>
   changed(seen, { buffer: value === DEFAULT ? DEFAULT : { frames: Number(value) } });
 
-const FAILURES: Readonly<Record<AudioFailure, string>> = {
-  device_lost: "デバイスが見つかりません",
-  no_device: "出力デバイスがありません",
-  unsupported: "デバイスがこの設定を受け付けません",
-  open_failed: "デバイスを開けません",
-  invalidated: "デバイスの設定が変わりました",
-  permission_denied: "音声デバイスを使う許可がありません (システム設定のプライバシーで許可してください)",
-  not_stopped: "前の音声の流れが、止まったと確かめられません",
-};
-
-const EVENTS: Readonly<Record<AudioEventKind, string>> = {
-  started: "開きました",
-  reconfigured: "設定を変えました",
-  restarted: "開き直しました",
-  device_lost: "デバイスがいなくなりました",
-  default_changed: "既定の出力が替わりました",
-  rate_changed: "デバイスのレートが外から変えられました",
-  recovered: "立て直しました",
-  setting_unavailable: "選んだレートかバッファを使えないので、デバイスの既定で開きました",
-  open_failed: "開けませんでした",
-  gave_up: "開き直すのをやめました (Restart で、もう 1 度試します)",
-  reverted: "その設定ではデバイスが開かなかったので、設定は変えていません (前の設定で開き直しました)",
-  permission_denied: "音声デバイスを使う許可がありません",
-  preferences_reset: "設定ファイルを読めないので、既定の設定で始めました",
-  preferences_not_saved: "設定ファイルに書けませんでした (設定は、アプリを終えるまで効きます)",
-};
-
-/** 下の帯の小さな表示。動いていればレート、止まっていれば ✕。 */
-export function indicatorText(status: AudioStatus | null): string {
-  if (status === null) return "audio …";
-  if (status.state === "running") return `audio ${(status.stream?.sample_rate ?? 0) / 1000}k`;
-  return status.state === "failed" ? "audio ✕" : "audio —";
+/** 出力チャンネルの組を選んだ。選択肢に無いもの (一覧が読み直された、など) なら null。 */
+export function pairChange(seen: AudioSeen, value: string): AudioChange | null {
+  const chosen = choosablePairs(seen).find(({ pair }) => pair === value);
+  return chosen === undefined ? null : changed(seen, { pair: chosen.pair });
 }
-
-/** 音が出ない状態か (表示を目立たせる)。 */
-export const isSilent = (status: AudioStatus | null): boolean => status !== null && status.state !== "running";
-
-/** 設定の欄に出す、いまの状態。`unread` は、状態をまだ読めていないときの、読めなかった理由 ({@link AudioSeen.statusError})。 */
-export function stateText(status: AudioStatus | null, unread: string | null = null): string {
-  if (status === null) return unread === null ? "読み込み中…" : `音声の状態を読めません: ${unread}`;
-  if (status.state === "stopped") return "停止";
-  if (status.state === "failed") {
-    const retry = status.retry === null ? "" : ` · 開き直し ${status.retry.attempt}/${status.retry.attempts}`;
-    return `失敗: ${FAILURES[status.reason]}${retry}`;
-  }
-  const { stream } = status;
-  if (stream === null) return "動作中";
-  const buffer = stream.buffer_frames === null ? "" : ` · ${stream.buffer_frames} フレーム`;
-  return `動作中 · ${stream.name} · ${stream.sample_rate} Hz · ${stream.channels} ch${buffer}`;
-}
-
-/** 最後に起きたこと。まだ何も起きていなければ null。 */
-export function lastEventText(status: AudioStatus | null): string | null {
-  const last = status?.events.at(-1);
-  return last === undefined ? null : EVENTS[last.kind];
-}
-
-const WARNINGS: Readonly<Record<AudioWarning, string>> = {
-  preferences_reset: "設定ファイルを読めないので、既定の設定で始めました",
-  preferences_not_saved: "設定ファイルに書けません (設定は、アプリを終えるまで効きます)",
-};
-
-/**
- * 設定ファイルについての注意。出来事 (最後に起きたこと 1 つ) と違って、あとから何が起きても消えない:
- * アプリが、設定ファイルに書けるまで出し続ける (`AudioStatus.warnings`)。
- */
-export const warningTexts = (status: AudioStatus | null): readonly string[] =>
-  (status?.warnings ?? []).map((warning) => WARNINGS[warning]);

@@ -4,15 +4,14 @@ import {
   chosenDevice,
   followChange,
   listingOf,
-  listErrorText,
   newsSince,
   NO_AUDIO,
   seeListing,
   seeStatus,
   seeStatusFailure,
-  stateText,
   type AudioSeen,
 } from "./audio";
+import { listErrorText, stateText } from "./audioText";
 
 const report = audioReport();
 const seen: AudioSeen = { ...NO_AUDIO, status: report.status, devices: report.devices ?? [], listed: 1 };

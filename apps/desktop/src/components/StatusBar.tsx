@@ -1,4 +1,5 @@
-import { indicatorText, isSilent, stateText, type AudioSeen } from "../logic/audio";
+import type { AudioSeen } from "../logic/audio";
+import { indicatorText, isSilent, stateText } from "../logic/audioText";
 import { tooltipOf } from "../logic/keyHelp";
 import { currentNotice } from "../logic/protection";
 import { recoveryMark } from "../logic/recoveryDialog";

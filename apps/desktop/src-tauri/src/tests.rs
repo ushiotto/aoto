@@ -412,7 +412,7 @@ fn the_device_callback_body_writes_silence_without_a_plan() {
     };
     // まだ 1 つも届いていない。
     let (_sender, receiver) = exchange::<RenderPlan>(Capacity::MIN);
-    let link = std::sync::Arc::new(audio::Link::from(None));
+    let link = std::sync::Arc::new(audio::Link::from(None, aoto_ipc::ChannelPair::FIRST));
     let (mut renderer, _returned) =
         audio::Renderer::new(receiver, 44_100, 2, std::sync::Arc::clone(&link));
     silence(&mut renderer);
