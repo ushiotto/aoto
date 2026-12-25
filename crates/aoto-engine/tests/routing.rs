@@ -1269,6 +1269,64 @@ fn the_click_moves_with_the_song_without_a_step() {
     }
 }
 
+/// 拍の音が鳴り終わるころに遅れが変わっても、次の拍は、ブロックをどう切っても、同じ計画がもう 1 度届いても、同じ音。
+/// つなぎ替えが無音の中で進んでいても、メトロノームをいったん切っても。
+#[test]
+fn the_click_after_a_latency_change_does_not_depend_on_blocks_or_resends() {
+    let click = edited(
+        &band(1),
+        &[
+            Command::MetronomeSetEnabled { enabled: true },
+            Command::ClipClear {
+                track: 1.into(),
+                scene: 1.into(),
+            },
+            // 拍は 1,946 フレームごと。拍の音は 1,440 フレームなので、線を通るあいだに次の拍が来る。
+            Command::TempoSet { bpm: 740.0 },
+            Command::TimeSignatureSet {
+                numerator: 4,
+                denominator: 8,
+            },
+            Command::TransportStart,
+        ],
+    );
+    let late = edited(&click, &vec![delay(1, 2); 10].concat());
+    let off = edited(&late, &[Command::MetronomeSetEnabled { enabled: false }]);
+    for at in (1_000..1_600).step_by(20) {
+        for pause in [None, Some(20), Some(400)] {
+            let sound = |sizes: &[usize]| {
+                let mut engine = Engine::new(RATE);
+                let mut out = play(&mut engine, &click, at);
+                let mut hear = |session: &Session, frames: usize| {
+                    let mut left = frames;
+                    for size in sizes.iter().cycle() {
+                        let size = left.min(*size);
+                        out.extend(play(&mut engine, session, size));
+                        left -= size;
+                        if left == 0 {
+                            break;
+                        }
+                    }
+                };
+                hear(&late, 300);
+                if let Some(frames) = pause {
+                    hear(&off, frames);
+                }
+                hear(&late, 5_000);
+                out
+            };
+            let whole = sound(&[usize::MAX]);
+            assert!(peak(&whole[at * 2..]) > 0.01);
+            for sizes in [&[64][..], &[7, 300]] {
+                assert!(
+                    bits(&sound(sizes)) == bits(&whole),
+                    "{at} {pause:?} {sizes:?}"
+                );
+            }
+        }
+    }
+}
+
 /// 書き出しは、遅れをそろえたぶんの無音を頭に入れず、その長さだけ終わりを切ることもない: 遅れのないものを書き出したのと、
 /// 同じフレームに同じ音があり、長さも、音量の要約も、頼んだ長さちょうどのもの。メトロノームも同じ。
 #[test]

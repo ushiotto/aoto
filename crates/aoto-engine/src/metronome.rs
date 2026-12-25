@@ -17,6 +17,8 @@ pub(crate) struct Metronome {
     click: Click,
     line: Line,
     tap: Tap,
+    /// 直前のブロックで、鳴らす拍があったか。
+    running: bool,
 }
 
 /// 1 ブロックに鳴らすもの: 時計 (鳴らさないなら `None`)、拍子、音量、ブロックの先頭のフレーム。
@@ -34,6 +36,7 @@ impl Metronome {
             click: Click::new(),
             line: Line::new(MAX_COMPENSATION_FRAMES),
             tap: Tap::at(0),
+            running: false,
         }
     }
 
@@ -69,9 +72,18 @@ impl Metronome {
 
     /// `out` (ステレオ interleaved) に足す。鳴らす拍も、鳴っている音もなければ、触らない。
     pub(crate) fn render(&mut self, beat: &Beat<'_>, rate: SampleRate, out: &mut [f32]) {
-        if beat.clock.is_none() && !self.is_sounding() {
-            return;
+        if !self.is_sounding() {
+            if beat.clock.is_none() {
+                self.running = false;
+                return;
+            }
+            if !self.running {
+                // 鳴らすものがないあいだ、つなぎ替えがどこまで進んだかは、ブロックの切り方による。だから、着いたところから始める。
+                self.line.clear();
+                self.tap.settle();
+            }
         }
+        self.running = beat.clock.is_some();
         let hz = f64::from(rate.hz());
         let click = |click: &mut Click, start: SampleFrame, out: &mut [f32]| {
             click.render(beat.clock, beat.signature, beat.gain, hz, start, out);
