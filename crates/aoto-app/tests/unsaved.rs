@@ -554,6 +554,44 @@ fn a_quit_that_went_through_leaves_no_journal_and_a_refused_one_keeps_it() {
     assert_eq!(workspace.journals(), Vec::<String>::new());
 }
 
+/// レビュー (#93): 終える依頼が通ったあと、プロセスが終わるまでのあいだに届いた編集が通り、書き留められもせずに失われた。
+/// 終えると決めたら、そのあとの変更も、もう 1 度の終了も、種類つきで断る。読むのは、いつでもできる。
+#[test]
+fn nothing_changes_after_a_quit_was_granted_and_a_second_quit_is_refused() {
+    let workspace = Workspace::new("granted");
+    let quit = |discard| Request::Quit {
+        discard,
+        expected: Expected::NOTHING,
+    };
+    // 変更がないまま終えるときも、変更を捨てて終えるときも、同じ。
+    for discarding in [false, true] {
+        let mut app = workspace.app();
+        if discarding {
+            run(&mut app, &tempo(124.0));
+        }
+        run(&mut app, &quit(discarding));
+        let granted = app.view();
+        for late in [
+            tempo(137.0),
+            save(Some(&workspace.file("late.aoto")), None),
+            Request::New {
+                expected: Expected::NOTHING,
+            },
+            quit(false),
+            quit(true),
+        ] {
+            let error = app.execute(&late).expect_err("the app is ending");
+            assert_eq!(
+                aoto_app::refusal(&error).kind.name(),
+                "quitting",
+                "{late:?}: {error}"
+            );
+            assert_eq!(run(&mut app, &Request::Show), granted, "{late:?}");
+        }
+        assert!(!workspace.file("late.aoto").exists());
+    }
+}
+
 #[test]
 fn a_second_app_on_the_same_recovery_folder_runs_without_a_journal_and_touches_nothing() {
     let workspace = Workspace::new("two-apps");
