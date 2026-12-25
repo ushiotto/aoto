@@ -163,3 +163,19 @@ test("when the window goes to the back the dial is let go, and moves after comin
   expect(values()).toEqual(["sat_drive_db=2.4"]);
   expect(spoken(DRIVE)).toBe("2.4 dB");
 });
+
+test("a step past the top of a value that is still waiting is not sent later from the app's older value", async () => {
+  const user = await openSaturator();
+  answering(refusingValues);
+  const deliver = hold();
+  down(dial(DRIVE), 100);
+  move(dial(DRIVE), 600);
+  up(dial(DRIVE), 600);
+  expect(spoken(DRIVE)).toBe("48 dB");
+  dial(DRIVE).focus();
+  await user.keyboard("{ArrowUp}");
+  await deliver();
+  await settled();
+  expect(values()).toEqual(["sat_drive_db=48"]);
+  expect(spoken(DRIVE)).toBe("0 dB");
+});

@@ -1,13 +1,5 @@
 import { expect, test } from "vitest";
-import {
-  ASSET_COMMANDS,
-  DEVICE_CHAIN_EXAMPLES,
-  FILE_EXAMPLES,
-  LAUNCH_EXAMPLES,
-  ROUTING_EXAMPLES,
-  SEEN,
-  TRANSPORT_EXAMPLES,
-} from "../test/cliExamples";
+import { ASSET_COMMANDS, DEVICE_CHAIN_EXAMPLES, FILE_EXAMPLES, GROUPED_EXAMPLES, SEEN } from "../test/cliExamples";
 import { commandVariants } from "../test/sources";
 import type { Command, Request } from "../types";
 import { fileName, requestToCli, toCli } from "./cli";
@@ -75,9 +67,7 @@ const COMMANDS: Command[] = [
   { type: "tempo_set", bpm: 174.5 },
   { type: "undo" },
   { type: "redo" },
-  ...ROUTING_EXAMPLES,
-  ...LAUNCH_EXAMPLES,
-  ...TRANSPORT_EXAMPLES,
+  ...GROUPED_EXAMPLES,
 ];
 
 const EXAMPLES: Request[] = [
@@ -100,6 +90,8 @@ const EXAMPLES: Request[] = [
   },
   { op: "dispatch", command: { type: "tempo_set", bpm: 90 }, expected_revision: 3, gesture: "my gesture's key" },
   { op: "dispatch", command: { type: "tempo_set", bpm: 175 }, ...SEEN, gesture: "tempo:12" },
+  // 答えを待って続けて押した、負の音量 (前提は進み、合言葉は始めたときのまま)。
+  { op: "dispatch", command: { type: "metronome_set_level", db: -13.5 }, ...SEEN, gesture: "click:11" },
   {
     op: "dispatch",
     command: { type: "device_set_param", track: { id: 7 }, device: { id: 12 }, param: "gain_db", value: -3 },

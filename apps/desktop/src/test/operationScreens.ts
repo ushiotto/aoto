@@ -63,6 +63,10 @@ export const SCREENS: Record<string, () => Promise<unknown>> = {
     await press("音声の設定");
     await screen.findByRole("region", { name: "音声の設定" });
   },
+  "the metronome settings": async () => {
+    await press("メトロノームの設定");
+    await button("カウントインの小節数を上げる");
+  },
   "the device chain with an EQ open": async () => {
     await press("Bass のデバイスチェーン");
     await shown("section", "デバイスチェーン", (element) => nameOf(element) === "デバイスチェーン");

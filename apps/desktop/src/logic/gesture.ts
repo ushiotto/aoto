@@ -42,14 +42,14 @@ export interface Gesture {
  */
 export const STEPPED: Readonly<Record<ScreenCommand["type"], "steps" | "playback" | "once">> = {
   tempo_set: "steps",
-  // トランスポート: 設定は 1 回が 1 段。再生・停止・頭出しは、再生のコマンド (合言葉を付けられない)。
+  // トランスポート: 設定は 1 回が 1 段 (メトロノームの音量だけは、続けて動かす)。再生・停止・頭出しは、再生のコマンド (合言葉を付けられない)。
   time_signature_set: "once",
   loop_set: "once",
   loop_set_enabled: "once",
   punch_set: "once",
   punch_set_enabled: "once",
   metronome_set_enabled: "once",
-  metronome_set_level: "once",
+  metronome_set_level: "steps",
   count_in_set: "once",
   transport_start: "playback",
   transport_stop: "playback",
@@ -111,6 +111,7 @@ export function gestureTarget(command: ScreenCommand): string | null {
   if (command.type === "track_set_mix") return `mix:${command.track.id}:${command.param}`;
   if (command.type === "send_set") return `send:${command.track.id}:${command.to.id}`;
   if (command.type === "master_set_volume") return "master";
+  if (command.type === "metronome_set_level") return "click";
   if (command.type !== "device_set_param") return "tempo";
   return typeof command.value === "number" ? `param:${command.device.id}:${command.param}` : null;
 }

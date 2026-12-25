@@ -119,3 +119,6 @@ export const DEVICE_CHAIN_EXAMPLES: Command[] = [
   { type: "device_set_bypass", track: 1, device: 4, bypassed: true },
   { type: "device_set_bypass", track: 1, device: { id: 21 }, bypassed: false },
 ];
+
+/** 種類ごとに分けた例を、CLI の行を確かめる順に並べたもの。 */
+export const GROUPED_EXAMPLES: Command[] = [...ROUTING_EXAMPLES, ...LAUNCH_EXAMPLES, ...TRANSPORT_EXAMPLES];

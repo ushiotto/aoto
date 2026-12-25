@@ -572,6 +572,52 @@ fn a_batch_across_two_tracks_never_merges_even_when_its_parameters_differ() {
     assert_eq!(s.undo_depth(), 2);
 }
 
+/// 画面の ＋ を続けて押したときと同じ: メトロノームの音量は 1 段にまとまり、カウントインの小節数とはまとまらない。
+#[test]
+fn the_metronome_level_merges_in_one_gesture_and_not_with_the_count_in() {
+    let mut s = Session::demo();
+    let before = s.project().clone();
+    for db in [-11.0, -10.0, -9.0] {
+        s.dispatch_with(&Command::MetronomeSetLevel { db }, None, Some("click:0"))
+            .expect("level");
+    }
+    assert_eq!(s.undo_depth(), 1);
+    s.dispatch_with(&Command::CountInSet { bars: 1 }, None, Some("click:0"))
+        .expect("count-in");
+    assert_eq!(s.undo_depth(), 2);
+    s.dispatch(&Command::Undo).expect("undo");
+    s.dispatch(&Command::Undo).expect("undo");
+    assert_eq!(s.project(), &before);
+}
+
+#[test]
+fn undo_returns_to_the_metronome_level_before_each_run_of_steps() {
+    let mut s = Session::demo();
+    let level = |s: &Session| s.project().transport.metronome.level_db;
+    let start = level(&s);
+    let step = |s: &mut Session, db: f64| {
+        s.dispatch_with(&Command::MetronomeSetLevel { db }, None, Some("click:0"))
+            .expect("level");
+    };
+    step(&mut s, -11.0);
+    step(&mut s, -10.0);
+    // ほかの操作役 (CLI) の、合言葉のない編集。同じ値の書き換えでも、段を分ける。
+    s.dispatch(&Command::MetronomeSetLevel { db: -20.0 })
+        .expect("another client");
+    step(&mut s, -19.0);
+    step(&mut s, -18.0);
+    for expected in [-20.0, -10.0] {
+        s.dispatch(&Command::Undo).expect("undo");
+        assert_eq!(level(&s), expected);
+    }
+    // Undo のあとの続きは、Undo した先から始まる新しい段。
+    step(&mut s, -9.0);
+    for expected in [-10.0, start] {
+        s.dispatch(&Command::Undo).expect("undo");
+        assert_eq!(level(&s), expected);
+    }
+}
+
 #[test]
 fn a_gesture_merges_only_the_same_key_and_the_same_target() {
     let mut s = Session::demo();

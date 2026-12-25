@@ -36,7 +36,10 @@ test("stepped values have a target, everything else has none", () => {
   expect(gestureTarget({ type: "master_set_volume", volume_db: -3 })).toBe("master");
   // センドの量は、送り元と宛先の組ごと。
   expect(gestureTarget({ type: "send_set", track: { id: 2 }, to: { id: 9 }, level_db: -3 })).toBe("send:2:9");
-  // 切り替えは、1 回が 1 段。
+  // メトロノームの音量は、文書に 1 つ。
+  expect(gestureTarget({ type: "metronome_set_level", db: -6 })).toBe("click");
+  // 切り替えと、カウントインの小節数は、1 回が 1 段。
+  expect(gestureTarget({ type: "count_in_set", bars: 2 })).toBeNull();
   expect(gestureTarget({ type: "track_set_mute", track: { id: 2 }, muted: true })).toBeNull();
   expect(gestureTarget({ type: "track_set_solo", track: { id: 2 }, soloed: true })).toBeNull();
   expect(gestureTarget({ type: "track_set_arm", track: { id: 2 }, armed: true })).toBeNull();

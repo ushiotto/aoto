@@ -1,9 +1,21 @@
 // ミキサーを画面から動かす: 送る依頼 (対象は ID、つまみにはジェスチャーの合言葉)、下の帯の CLI の行、メーターの表示。
-import { screen } from "@testing-library/react";
+import { fireEvent, screen } from "@testing-library/react";
 import { beforeEach, expect, test, vi } from "vitest";
 import type { Meter, Meters } from "../types";
-import { gestureKey, live, renderApp, requests, sent, serve, tellMeters } from "./appHarness";
+import {
+  answering,
+  gestureKey,
+  holdNextAnswer,
+  live,
+  renderApp,
+  requests,
+  sent,
+  serve,
+  tellMeters,
+} from "./appHarness";
+import { settled } from "./chainHarness";
 import { bus, project, track, view } from "./fixtures";
+import { gesturesOf, stepApp } from "./stepApp";
 
 vi.mock("../api");
 
@@ -74,6 +86,38 @@ test("the master steps its volume", async () => {
   await user.click(button("マスターの音量を下げる"));
   expect(sent()).toEqual({ type: "master_set_volume", volume_db: -1 });
   expect(await screen.findByText(`${live("master-set-volume", 0, "master:0")} -- -1`)).toBeDefined();
+});
+
+test("a step back up from below the top, pressed before the answer, is not lost at the top, and is the same undo step", async () => {
+  serve(view({ project: project({ master: { volume_db: 6 } }) }));
+  answering(stepApp);
+  await renderApp();
+  const deliver = holdNextAnswer();
+  fireEvent.click(button("マスターの音量を下げる"));
+  // 画面は、まだ上の端 (6)。
+  fireEvent.click(button("マスターの音量を上げる"));
+  await settled();
+  deliver();
+  await settled();
+  expect(requests()).toMatchObject([
+    { command: { type: "master_set_volume", volume_db: 5 }, gesture: "master:0" },
+    { command: { type: "master_set_volume", volume_db: 6 }, gesture: "master:0" },
+  ]);
+});
+
+test("the same step after another operation is an undo step of its own", async () => {
+  serve(view({ project: project({ master: { volume_db: 6 } }) }));
+  answering(stepApp);
+  await renderApp();
+  const deliver = holdNextAnswer();
+  fireEvent.click(button("マスターの音量を下げる"));
+  fireEvent.click(button("メトロノーム"));
+  fireEvent.click(button("マスターの音量を上げる"));
+  await settled();
+  deliver();
+  await settled();
+  expect(gesturesOf(requests())).toEqual(["master:0", undefined, undefined]);
+  expect(sent()).toEqual({ type: "master_set_volume", volume_db: 6 });
 });
 
 test("meters move without a request, and only the sounding side of the sounding track", async () => {

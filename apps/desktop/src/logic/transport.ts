@@ -28,6 +28,28 @@ export const toggleClick: Intent = (project) => ({
   enabled: !project.transport.metronome.enabled,
 });
 
+/** メトロノームの音量を 1 dB 動かす (範囲の外は、アプリが断る)。 */
+export const stepClickLevel =
+  (direction: Direction): Intent =>
+  (project) => ({ type: "metronome_set_level", db: project.transport.metronome.level_db + direction });
+
+/**
+ * カウントインの小節数を 1 動かす (多すぎれば、アプリが断る)。0 (数えない) より下は、依頼に書けない
+ * (0 以上の整数) ので、何も送らない。
+ */
+export const stepCountIn =
+  (direction: Direction): Intent =>
+  (project) => {
+    const bars = project.transport.metronome.count_in_bars + direction;
+    return bars < 0 ? null : { type: "count_in_set", bars };
+  };
+
+/** メトロノームの音量の表示 (dB。小数は 1 桁まで)。 */
+export const formatLevel = (db: number): string => String(Number(db.toFixed(1)));
+
+/** カウントインの小節数の表示。0 は数えない。 */
+export const formatCountIn = (bars: number): string => (bars === 0 ? "off" : String(bars));
+
 /** 拍子の分母に選べる値 (2 の累乗。`aoto_core::TimeSignature`)。 */
 export const DENOMINATORS = ["1", "2", "4", "8", "16", "32", "64"] as const;
 export type Denominator = (typeof DENOMINATORS)[number];

@@ -76,6 +76,7 @@ export default defineConfig({
     "aoto/no-handwritten-binding-type": "error",
     "aoto/no-color-outside-css": "error",
     "aoto/no-key-listener": "error",
+    "aoto/no-raw-drag": "error",
     "aoto/button-needs-operation": "error",
     "aoto/disable-needs-description": "error",
     "unicorn/no-abusive-eslint-disable": "error",
@@ -184,6 +185,8 @@ export default defineConfig({
       files: ["src/hooks/useKeyboard.ts"],
       rules: { "aoto/no-key-listener": ["error", { max: 1 }] },
     },
+    // ポインターの動きを聞く、ただ 1 つの場所。
+    { files: ["src/hooks/usePointerHold.ts"], rules: { "aoto/no-raw-drag": "off" } },
     {
       // `<button>` を描く、ただ 1 つの場所。
       files: ["src/components/OpButton.tsx"],

@@ -4,12 +4,16 @@ import type { SongPosition, TimeSignature } from "../types";
 import {
   DENOMINATORS,
   denominatorOf,
+  formatCountIn,
+  formatLevel,
   formatPosition,
   formatSignature,
   parsePosition,
   setDenominator,
   setLoopRange,
   START,
+  stepClickLevel,
+  stepCountIn,
   stepNumerator,
   STOP,
   TOGGLE,
@@ -49,6 +53,27 @@ test("the signature is edited one part at a time and keeps the other part", () =
   // 範囲の外 (0、65) も、そのまま送る: 断るのはアプリ (画面と CLI で、同じ答えになる)。
   const one = project({ transport: transport({ time_signature: { numerator: 1, denominator: 4 } }) });
   expect(stepNumerator(-1)(one)).toEqual({ type: "time_signature_set", numerator: 0, denominator: 4 });
+});
+
+/** メトロノームが、この音量・この小節数の文書。 */
+const click = (level_db: number, count_in_bars: number) =>
+  project({ transport: transport({ metronome: { enabled: false, level_db, count_in_bars } }) });
+
+test("the metronome level and the count-in are stepped from what the project holds, and only the app checks the range", () => {
+  expect(stepClickLevel(1)(click(-12, 0))).toEqual({ type: "metronome_set_level", db: -11 });
+  expect(stepClickLevel(-1)(click(-6.5, 0))).toEqual({ type: "metronome_set_level", db: -7.5 });
+  expect(stepClickLevel(1)(click(6, 0))).toEqual({ type: "metronome_set_level", db: 7 });
+  expect(stepClickLevel(-1)(click(-60, 0))).toEqual({ type: "metronome_set_level", db: -61 });
+  expect(stepCountIn(1)(click(-12, 0))).toEqual({ type: "count_in_set", bars: 1 });
+  expect(stepCountIn(-1)(click(-12, 1))).toEqual({ type: "count_in_set", bars: 0 });
+  expect(stepCountIn(1)(click(-12, 4))).toEqual({ type: "count_in_set", bars: 5 });
+  // 0 は「数えない」。それより少ない小節数は、依頼に書けない (0 以上の整数)。
+  expect(stepCountIn(-1)(click(-12, 0))).toBeNull();
+});
+
+test("the level and the count-in are shown short", () => {
+  expect([-12, -6.5, -6.54, 0, -0.04, 6].map((db) => formatLevel(db))).toEqual(["-12", "-6.5", "-6.5", "0", "0", "6"]);
+  expect([0, 1, 4].map((bars) => formatCountIn(bars))).toEqual(["off", "1", "4"]);
 });
 
 test("every denominator the core accepts can be chosen and shown", () => {
