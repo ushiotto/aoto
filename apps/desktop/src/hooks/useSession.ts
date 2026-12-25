@@ -147,7 +147,7 @@ export function useSession(): Session {
   const send = useCallback(
     async (request: Request): Promise<Delivery> => {
       if (view === null) return { sent: false };
-      const delivery = await outbox.send(view, () => request, true);
+      const delivery = await outbox.aside(request);
       show(delivery);
       return delivery;
     },
