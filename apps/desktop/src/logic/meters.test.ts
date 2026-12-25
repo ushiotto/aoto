@@ -21,7 +21,7 @@ test("each side and each track has its own bars, and only a peak above 0 dB ligh
     ],
     master: meter(0.1),
   });
-  expect(shown.get(10)).toEqual({ peak: [50, 0], rms: [0, 0], over: false });
+  expect(shown.get(10)).toEqual({ peak: [50, 0], rms: [0, 0], over: false, samplesOver: 0 });
   expect(shown.get(11)?.over).toBe(false);
   expect(shown.get("master")?.over).toBe(true);
 });
@@ -33,4 +33,13 @@ test("a meter that did not move keeps its identity, so it is not drawn again", (
   expect(first.get(10)).toBe(SILENT);
   expect(second.get("master")).toBe(first.get("master"));
   expect(show(second, { ...quiet, master: meter(-6) }).get("master")).not.toBe(first.get("master"));
+});
+
+const loud = (samples_over_0db: number) => ({ tracks: [], master: { ...meter(3), samples_over_0db } });
+
+test("the number of samples over 0 dB is kept, and a change of it alone is drawn", () => {
+  const first = show(new Map(), loud(12));
+  expect(first.get("master")).toMatchObject({ over: true, samplesOver: 12 });
+  expect(show(first, loud(12)).get("master")).toBe(first.get("master"));
+  expect(show(first, loud(13)).get("master")?.samplesOver).toBe(13);
 });

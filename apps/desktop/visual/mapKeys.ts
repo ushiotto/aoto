@@ -33,18 +33,20 @@ const FOCUS: Readonly<Record<Area, { selector: string; gesture: string }>> = {
   global: { selector: "main.session", gesture: "押す" },
   grid: { selector: "main.session", gesture: "セッションにフォーカスを置いて押す" },
   roll: { selector: ".roll-grid .note", gesture: "ノートにフォーカスを置いて押す" },
+  chain: { selector: ".device.open [role=slider]", gesture: "つまみにフォーカスを置いて押す" },
   dialog: { selector: "[role=alertdialog]", gesture: "ダイアログの中で押す" },
 };
 
 /**
  * キーの操作。キーの登録簿 (src/logic/keymap.ts) から作る: ここに、キーを 1 つも書かない。
+ * デバイスチェーンの欄の中だけのキー (`chain`) は、欄を開いて調べる (visual/mapChain.ts)。
  * ダイアログの中だけのキーと、窓を閉じるキー (終える依頼が通ると、画面はそこで終わる) は、{@link overlaySurveys} が見る。
  */
-export function keyRows(): (Control & Gesture)[] {
+export function keyRows(where: "chain" | "elsewhere"): (Control & Gesture)[] {
   return OPERATIONS.filter((operation) => operation.chords.length > 0 && operation.id !== "close").flatMap(
     (operation) => {
       const area = operation.areas.find((candidate) => candidate !== "dialog");
-      if (area === undefined) return [];
+      if (area === undefined || (area === "chain") !== (where === "chain")) return [];
       const { selector, gesture } = FOCUS[area];
       return [
         {
@@ -161,7 +163,7 @@ async function markRow(page: Page, state: Script): Promise<Row> {
   return { ...control, gesture: "前の起動の作業が残っているときクリック", sends: sendsOf(await takeReceived(page)) };
 }
 
-const sendsOf = (received: Request[]) =>
+export const sendsOf = (received: Request[]) =>
   received.map((request) => (request.op === "dispatch" ? request.command.type : request.op));
 
 /** ダイアログを、いくつのページに分けて調べるか。増やしすぎると、混み合って 1 つずつが遅くなる。 */

@@ -10,7 +10,15 @@ export interface Session
     SessionState,
     Pick<
       DocumentSession,
-      "run" | "runFile" | "chooseClose" | "chooseConflict" | "recoveries" | "select" | "showShortcuts"
+      | "run"
+      | "turnTo"
+      | "showChain"
+      | "runFile"
+      | "chooseClose"
+      | "chooseConflict"
+      | "recoveries"
+      | "select"
+      | "showShortcuts"
     > {
   /**
    * 音声の設定の操作。音声は文書の外にあるので、知らせを受け取りはじめるのも、状態を読むのも、ここで 1 度だけ

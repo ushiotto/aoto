@@ -1,9 +1,8 @@
 import { useCallback, useReducer, useRef, useState } from "react";
 import { execute } from "../api";
-import { commandOf, type Action } from "../logic/action";
-import { endGesture, nextGesture, type Gesture } from "../logic/gesture";
+import { endGesture, type Gesture } from "../logic/gesture";
 import { createOutbox, type Delivery } from "../logic/outbox";
-import { believedOf, dispatchRequest, SHOW } from "../logic/request";
+import { SHOW } from "../logic/request";
 import {
   INITIAL_SESSION,
   reportOf,
@@ -12,14 +11,15 @@ import {
   type SessionState,
   type Slot,
 } from "../logic/session";
-import type { Request, View } from "../types";
+import type { Request, TrackId, View } from "../types";
+import { useEdits, type Edits } from "./useEdits";
 import { useFileActions, type FileActions } from "./useFileActions";
 import { useViewSync } from "./useViewSync";
 
 /** 文書についての操作と、文書の外の依頼を送る口。 */
-export interface DocumentSession extends SessionState, FileActions {
-  /** プロジェクトを変える唯一の経路。CLI の `aoto --live <コマンド>` と同じ操作。 */
-  run: (action: Action) => void;
+export interface DocumentSession extends SessionState, FileActions, Edits {
+  /** トラックのデバイスチェーンの欄を開く (null なら閉じる)。 */
+  showChain: (track: TrackId | null) => void;
   /** ピアノロールで開くスロットを選ぶ。 */
   select: (at: Slot) => void;
   /** ショートカットの一覧を開く・閉じる。 */
@@ -96,23 +96,7 @@ export function useDocumentSession(): DocumentSession {
 
   const { view } = state;
 
-  const run = useCallback(
-    (action: Action) => {
-      if (view === null) return;
-      // 押したときに見ていた表示での Command。合言葉は、これで決める。送る Command は、送る直前の表示から作り直す
-      // (続けて押した ＋ は、前の ＋ が通ったあとの値から 1 つ進める)。
-      const pressed = commandOf(action, view.project);
-      if (pressed === null) return;
-      gesture.current = nextGesture(gesture.current, pressed, believedOf(view), Date.now());
-      const key = gesture.current?.key;
-      const build = (base: View) => {
-        const command = commandOf(action, base.project);
-        return command === null ? null : dispatchRequest(command, believedOf(base), key);
-      };
-      void outbox.send(view, build).then(show);
-    },
-    [view, outbox, show],
-  );
+  const { run, turnTo } = useEdits({ view, outbox, gestureRef: gesture, show });
 
   /**
    * 文書の依頼 (新規・開く・保存・終える、前の起動の作業を取り戻す・捨てる) を、ほかの操作と同じ列で送り、結果を下の帯に出す。前提は、確かめたときに
@@ -150,6 +134,10 @@ export function useDocumentSession(): DocumentSession {
     emit({ kind: "selected", at });
   }, []);
 
+  const showChain = useCallback((track: TrackId | null) => {
+    emit({ kind: "chain", track });
+  }, []);
+
   const showShortcuts = useCallback((open: boolean) => {
     emit({ kind: "shortcuts", open });
   }, []);
@@ -164,5 +152,5 @@ export function useDocumentSession(): DocumentSession {
     [view, outbox, show],
   );
 
-  return { ...state, ...files, run, select, showShortcuts, send, notice: emit };
+  return { ...state, ...files, run, turnTo, showChain, select, showShortcuts, send, notice: emit };
 }

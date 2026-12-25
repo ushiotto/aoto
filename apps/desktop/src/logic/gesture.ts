@@ -22,6 +22,11 @@ export interface Gesture {
   /** 始めたときの revision と、同じ対象・同じ revision から始めた何個めか (0 始まり)。合言葉を重ねないためのもの。 */
   revision: number;
   round: number;
+  /**
+   * ポインターで掴んで動かしているなら、そのドラッグの名前。離すまでは、間が空いても 1 つのジェスチャーで、離したら、
+   * すぐに同じつまみを掴み直しても別のジェスチャー。ボタンやキーで動かしたものは null (間の長さで区切る)。
+   */
+  grip: string | null;
 }
 
 /**
@@ -88,6 +93,20 @@ export function gestureTarget(command: ScreenCommand): string | null {
   return typeof command.value === "number" ? `param:${command.device.id}:${command.param}` : null;
 }
 
+/**
+ * 再生の操作。アプリの履歴では、再生のコマンドはジェスチャーを切らない: つまみを掴んだまま鳴らしても・止めても、
+ * ドラッグ 1 回は Undo 1 回のまま。
+ */
+const PLAYBACK: ReadonlySet<ScreenCommand["type"]> = new Set<ScreenCommand["type"]>([
+  "transport_start",
+  "transport_stop",
+  "transport_toggle",
+  "transport_seek",
+  "track_stop",
+  "scene_launch",
+  "clip_launch",
+]);
+
 /** ジェスチャーを、ここで終わりにする。次に同じつまみを動かしても、続きにしない (別の合言葉で始まる)。 */
 export function endGesture(gesture: Gesture | null): Gesture | null {
   return gesture === null ? null : { ...gesture, open: false };
@@ -116,9 +135,39 @@ export function nextGesture(
   now: number,
 ): Gesture | null {
   const target = gestureTarget(command);
-  if (target === null) return null;
+  if (target === null)
+    return PLAYBACK.has(command.type) && previous !== null && previous.grip !== null ? previous : null;
+  return continued(previous, target, seen, now, null);
+}
+
+/**
+ * つまみを掴んで動かしているあいだの、値の書き換え `commands` (1 つか、同じデバイスの 2 つ) を送るときのジェスチャー。
+ * `grip` はドラッグの名前。同じドラッグのあいだは、どれだけ間が空いても同じ合言葉を続ける。
+ * 保存・読み直し・Undo・ほかの編集のあとは、同じドラッグでも、別の合言葉で始まる。
+ */
+export function grippedGesture(
+  previous: Gesture | null,
+  commands: readonly ScreenCommand[],
+  seen: Believed,
+  now: number,
+  grip: string,
+): Gesture | null {
+  const [first] = commands.map((command) => gestureTarget(command));
+  if (first === undefined || first === null) return null;
+  return continued(previous, commands.length > 1 ? `${first}+${commands.length - 1}` : first, seen, now, grip);
+}
+
+/** `target` を動かす操作の合言葉: `previous` の続きならそのまま、そうでなければ新しいもの。 */
+function continued(
+  previous: Gesture | null,
+  target: string,
+  seen: Believed,
+  now: number,
+  grip: string | null,
+): Gesture {
   const same = previous?.target === target && previous.document === seen.document;
-  if (same && previous.open && now - previous.at <= GESTURE_WINDOW_MS) return { ...previous, at: now };
+  const held = same && previous.open && previous.grip === grip;
+  if (held && (grip !== null || now - previous.at <= GESTURE_WINDOW_MS)) return { ...previous, at: now };
   const round = same && previous.revision === seen.revision ? previous.round + 1 : 0;
   const start = `${target}:${seen.revision}`;
   return {
@@ -129,5 +178,6 @@ export function nextGesture(
     open: true,
     revision: seen.revision,
     round,
+    grip,
   };
 }

@@ -1,0 +1,118 @@
+// パラメータの値と、つまみの位置 (0 から 1)・画面の文字との変換。範囲・単位・目盛りは、どれも生成された表 (src/parameters.ts) から読む。
+import type { ParamId, Unit } from "../types";
+import { clamp, descriptor, numberRange } from "./chain";
+import type { Direction } from "./trackCommands";
+
+/** 「オフ」を持つパラメータ (クラッシャー) の、つまみの右端に取るオフの幅。オフは、いちばん細かい値の隣に置く。 */
+const OFF_SHARE = 0.06;
+
+const UNITS: Readonly<Record<Unit, string>> = { db: "dB", hz: "Hz", bits: "bit", none: "" };
+
+/**
+ * アプリが持っている値 (32-bit float) を書く、いちばん短い 10 進の数。CLI (`aoto show`) が出すのと同じ数になる:
+ * 0.7071067690849304 (32-bit の値をそのまま広げたもの) は 0.70710677。
+ */
+export function exact(value: number): number {
+  for (let digits = 1; digits <= 9; digits += 1) {
+    const short = Number(value.toPrecision(digits));
+    if (Math.fround(short) === Math.fround(value)) return short;
+  }
+  return value;
+}
+
+/** 数のパラメータの範囲。選ぶパラメータに呼んだら、組み立ての間違い。 */
+function range(param: ParamId) {
+  const found = numberRange(param);
+  if (found === null) throw new Error(`${param} は、数のパラメータではありません`);
+  return found;
+}
+
+const isLogarithmic = (param: ParamId) => descriptor(param).scaling === "logarithmic";
+const isInteger = (param: ParamId) => {
+  const { range: limits } = descriptor(param);
+  return "integer" in limits && limits.integer;
+};
+
+/** ドラッグで選べる値にそろえる。`fine` なら、1 桁細かく。周波数と Q は有効数字、ほかは小数の桁でそろえる。 */
+export function rounded(param: ParamId, value: number, fine: boolean): number {
+  const extra = fine ? 1 : 0;
+  if (isInteger(param)) return clamp(param, Math.round(value));
+  if (isLogarithmic(param)) return clamp(param, Number(value.toPrecision(3 + extra)));
+  // `+ 0` で、-0 を 0 にする。
+  return clamp(param, Number(value.toFixed((descriptor(param).unit === "db" ? 1 : 2) + extra)) + 0);
+}
+
+/** 値の、つまみの上での位置 (0 から 1)。周波数と Q は対数の目盛り。 */
+export function positionOf(param: ParamId, value: number): number {
+  const { min, max, off } = range(param);
+  if (value === off) return 1;
+  const inside = Math.min(max, Math.max(min, value));
+  const share = isLogarithmic(param) ? Math.log(inside / min) / Math.log(max / min) : (inside - min) / (max - min);
+  return off === null ? share : share * (1 - OFF_SHARE);
+}
+
+/** つまみの位置 (0 から 1。外は端に寄せる) にある値。 */
+export function valueAt(param: ParamId, position: number, fine: boolean): number {
+  const { min, max, off } = range(param);
+  const at = Math.min(1, Math.max(0, position));
+  if (off !== null && at > 1 - OFF_SHARE / 2) return off;
+  const share = off === null ? at : Math.min(1, at / (1 - OFF_SHARE));
+  return rounded(param, isLogarithmic(param) ? min * (max / min) ** share : min + share * (max - min), fine);
+}
+
+/** キー 1 回ぶん動かした値 (`fine` なら細かく)。端で動かないときは null。オフは、いちばん上の値の 1 つ上。 */
+export function nudged(param: ParamId, now: number, direction: Direction, fine: boolean): number | null {
+  const { max, off } = range(param);
+  if (now === off) return direction === 1 ? null : max;
+  if (off !== null && now === max && direction === 1) return off;
+  const current = exact(now);
+  let moved = current;
+  if (isInteger(param)) moved += direction;
+  else if (isLogarithmic(param)) moved *= 2 ** (direction / (fine ? 48 : 6));
+  else if (descriptor(param).unit === "db") moved += direction * (fine ? 0.1 : 1);
+  else moved += direction * (fine ? 0.01 : 0.05);
+  const next = rounded(param, moved, fine);
+  return next === current ? null : next;
+}
+
+/** 画面に出す値。 */
+export interface Shown {
+  /** 欄に出す文字 (`440 Hz`)。桁が多くて丸めたときは、頭に ≈ が付く。 */
+  text: string;
+  /** 丸めていない値と単位。CLI が出すのと同じ数。ツールチップと読み上げに使う。 */
+  full: string;
+}
+
+export function showParam(param: ParamId, value: number): Shown {
+  if (value === range(param).off) return { text: "off", full: "off" };
+  const unit = UNITS[descriptor(param).unit];
+  const withUnit = (number: number) => (unit === "" ? String(number) : `${number} ${unit}`);
+  const real = exact(value);
+  const short = rounded(param, real, true);
+  return { text: short === real ? withUnit(real) : `≈${withUnit(short)}`, full: withUnit(real) };
+}
+
+/**
+ * 打ち込まれた値。単位は書いても書かなくてもよい (`1200`、`1.2k`、`-6 dB`、`off`)。数として読めなければ null。
+ * 範囲の外の数は、直さずに返す: CLI と同じく、アプリが理由を言って断る。
+ */
+export function parseParam(param: ParamId, typed: string): number | null {
+  const text = typed.trim().toLowerCase();
+  const { off } = range(param);
+  if (text === "off") return off;
+  const found = /^(?<number>[+-]?(?:\d+\.?\d*|\.\d+))\s*(?<kilo>k?)(?<unit>[a-z]*)$/u.exec(text)?.groups;
+  if (found === undefined) return null;
+  const unit = UNITS[descriptor(param).unit].toLowerCase();
+  if (found["unit"] !== "" && found["unit"] !== unit) return null;
+  if (found["kilo"] === "k" && unit !== "hz") return null;
+  return Number(found["number"]) * (found["kilo"] === "k" ? 1000 : 1);
+}
+
+/** つまみの塗りの長さ (CSS の百分率)。 */
+export const fillOf = (param: ParamId, value: number): string => `${Math.round(positionOf(param, value) * 1000) / 10}%`;
+
+/** 読み上げに使う、つまみの範囲。オフのあるパラメータは、オフの値も範囲に入れる。 */
+export function spokenRange(param: ParamId): { min: number; max: number } {
+  const { min, max, off } = range(param);
+  return off === null ? { min, max } : { min: Math.min(min, off), max: Math.max(max, off) };
+}

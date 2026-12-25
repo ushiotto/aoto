@@ -17,6 +17,8 @@ export interface Shot {
   path?: string;
   /** 順に押すボタン (アクセシブルな名前)。 */
   clicks?: string[];
+  /** そのあと、このトラックのデバイスチェーンの欄を開き、このデバイス (`<番号> <種類>`) のつまみを出す。何も送らない。 */
+  chain?: { track: string; device: string };
   /**
    * そのあと、順に押すキー (Playwright の書き方: `Meta+w`)。キーは、依頼を送らないもの (欄・ダイアログを開く) だけ。
    * `dialog` は、キーを押したあとに出ているはずのダイアログの名前。
@@ -160,6 +162,37 @@ export const SHOTS: Shot[] = [
     shows: "固定したデバイスがいなくなって、音が止まっている。開き直しても、まだ見つからない",
     script: "demo",
     preferences: { audio: "lost", acts: [{ click: "Restart" }] },
+  },
+  {
+    name: "chain",
+    shows: "デバイスチェーンの欄: 短いチェーンで、サチュレーターを開いてある。遅れと、0 dB を超えたサンプルの数が出る",
+    script: "chain_short",
+    clicks: ["Drop 3"],
+    chain: { track: "Kick", device: "7 Saturator" },
+  },
+  {
+    name: "chain-full",
+    shows: "デバイスが上限の 16 個。一覧だけがスクロールする",
+    script: "chain_full",
+    chain: { track: "Kick", device: "2 Drive" },
+  },
+  {
+    name: "chain-eq",
+    shows: "EQ の 6 つのバンドをすべて使っている",
+    script: "chain_eq",
+    chain: { track: "Kick", device: "2 EQ" },
+  },
+  {
+    name: "chain-bands-off",
+    shows: "EQ のカットが切ってある (ハンドルが中抜き)",
+    script: "chain_short",
+    chain: { track: "Kick", device: "6 EQ" },
+  },
+  {
+    name: "chain-bypassed",
+    shows: "同じ EQ をバイパスしている (曲線が薄い破線)",
+    script: "chain_bypassed",
+    chain: { track: "Kick", device: "2 EQ" },
   },
   ...DIALOG_SHOTS,
 ];

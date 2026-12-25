@@ -1,6 +1,6 @@
 import { clipClick, isSelected, slotsOf, type Slot } from "../logic/slots";
 import type { MeterFeed } from "../hooks/useMeters";
-import type { ClipId, Scene, Track } from "../types";
+import type { ClipId, Scene, Track, TrackId } from "../types";
 import { TrackHead } from "./TrackHead";
 import { TrackStrip } from "./TrackStrip";
 import type { Action } from "../logic/action";
@@ -15,12 +15,16 @@ interface Props {
   playing: ClipId | null;
   selected: Slot | null;
   meters: MeterFeed;
+  /** このトラックのデバイスチェーンの欄が開いているか。 */
+  chained: boolean;
   run: (action: Action) => void;
   select: (at: Slot) => void;
+  showChain: (track: TrackId | null) => void;
 }
 
 /** 1 トラックの列: 名前、クリップのスロット、音作り、ミキサー。 */
-export function TrackColumn({ track, scenes, number, playing, selected, meters, run, select }: Props) {
+export function TrackColumn(props: Props) {
+  const { track, scenes, number, playing, selected, meters, chained, run, select, showChain } = props;
   return (
     <section className="column">
       <TrackHead key={track.name} track={track} number={number} run={run} />
@@ -48,7 +52,15 @@ export function TrackColumn({ track, scenes, number, playing, selected, meters, 
           );
         })}
       </div>
-      <TrackStrip track={track} meters={meters} run={run} />
+      <TrackStrip
+        track={track}
+        meters={meters}
+        chained={chained}
+        run={run}
+        toggleChain={() => {
+          showChain(chained ? null : track.id);
+        }}
+      />
     </section>
   );
 }

@@ -1,0 +1,66 @@
+// つまみを掴んで動かしているあいだのジェスチャー: ドラッグ 1 回が、ちょうど 1 つの合言葉になる。
+import { expect, test } from "vitest";
+import type { ParamId } from "../types";
+import type { ScreenCommand } from "./action";
+import { endGesture, GESTURE_WINDOW_MS, grippedGesture, nextGesture } from "./gesture";
+
+const at = (revision: number) => ({ document: "00000000000000a1.0", revision });
+const set = (param: ParamId, value: number): ScreenCommand => ({
+  type: "device_set_param",
+  track: { id: 10 },
+  device: { id: 1006 },
+  param,
+  value,
+});
+const drive = [set("sat_drive_db", 3)];
+const bell = [set("eq_bell1_hz", 500), set("eq_bell1_db", 3)];
+
+test("a held dial keeps one key however long it rests", () => {
+  const first = grippedGesture(null, drive, at(4), 0, "g1");
+  expect(first?.key).toBe("param:1006:sat_drive_db:4");
+  const later = grippedGesture(first, drive, at(9), 100 * GESTURE_WINDOW_MS, "g1");
+  expect(later?.key).toBe(first?.key);
+});
+
+test("two quick drags of one dial, or a drag and a key press, are two gestures", () => {
+  const first = grippedGesture(null, drive, at(4), 0, "g1");
+  expect(grippedGesture(first, drive, at(5), 10, "g2")?.key).not.toBe(first?.key);
+  // 答えがまだ届かず、revision が同じでも、同じ合言葉にならない。
+  expect(grippedGesture(first, drive, at(4), 10, "g2")?.key).not.toBe(first?.key);
+  expect(nextGesture(first, set("sat_drive_db", 4), at(4), 10)?.key).not.toBe(first?.key);
+});
+
+test("playing and stopping do not split a drag, but saving, undo and another edit do", () => {
+  const first = grippedGesture(null, drive, at(4), 0, "g1");
+  const playing = nextGesture(first, { type: "transport_toggle" }, at(5), 10);
+  expect(grippedGesture(playing, drive, at(5), 20, "g1")?.key).toBe(first?.key);
+  const others = [endGesture(first), nextGesture(first, { type: "undo" }, at(5), 10)];
+  for (const ended of others) expect(grippedGesture(ended, drive, at(5), 20, "g1")?.key).not.toBe(first?.key);
+  // ボタンの連打は、これまでどおり、再生の操作で区切れる。
+  const pressed = nextGesture(null, set("sat_drive_db", 4), at(4), 0);
+  expect(nextGesture(pressed, { type: "transport_toggle" }, at(4), 10)).toBeNull();
+});
+
+test("a handle that moves two values has its own key, short enough for the app", () => {
+  const both = grippedGesture(null, bell, at(4), 0, "g1");
+  const one = grippedGesture(null, bell.slice(0, 1), at(4), 0, "g1");
+  expect(both?.key).not.toBe(one?.key);
+  // いちばん長い名前と、いちばん大きい番号でも、アプリの上限 (64 バイト) に収まる。
+  const huge = { id: Number.MAX_SAFE_INTEGER };
+  const long = grippedGesture(
+    null,
+    [
+      { type: "device_set_param", track: huge, device: huge, param: "eq_high_shelf_hz", value: 1 },
+      { type: "device_set_param", track: huge, device: huge, param: "eq_high_shelf_db", value: 1 },
+    ],
+    at(Number.MAX_SAFE_INTEGER),
+    0,
+    "g1",
+  );
+  expect(long?.key).toMatch(/^[\w:+]{1,64}$/u);
+});
+
+test("only edits of a value can be held", () => {
+  expect(grippedGesture(null, [{ type: "undo" }], at(4), 0, "g1")).toBeNull();
+  expect(grippedGesture(null, [], at(4), 0, "g1")).toBeNull();
+});

@@ -1,6 +1,6 @@
 import { expect, test } from "vitest";
 import { view } from "../test/fixtures";
-import { believedOf, dispatchRequest, expecting, SHOW } from "./request";
+import { believedOf, dispatchRequest, expecting, SHOW, turnRequest } from "./request";
 
 const SEEN = { document: "00000000000000a1.3", revision: 12 };
 
@@ -23,6 +23,17 @@ test("every dispatch carries both expectations, and the gesture key only when th
     gesture: "tempo:12",
   });
   expect(Object.keys(dispatchRequest({ type: "undo" }, SEEN))).not.toContain("gesture");
+});
+
+test("a drag sends one command, or one batch that passes or fails as a whole", () => {
+  const faster = { type: "tempo_set", bpm: 121 } as const;
+  expect(turnRequest([faster], SEEN, "g")).toEqual(dispatchRequest(faster, SEEN, "g"));
+  expect(turnRequest([faster, faster], SEEN, "g")).toEqual({
+    op: "batch",
+    commands: [faster, faster],
+    ...expecting(SEEN),
+    gesture: "g",
+  });
 });
 
 test("expectations name the document and the revision together", () => {

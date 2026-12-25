@@ -4,6 +4,7 @@ import type {
   AudioDevice,
   AudioReport,
   AudioStatus,
+  AudioStream,
   Clip,
   Command,
   Device,
@@ -171,20 +172,23 @@ export function audioDevice(overrides: Partial<AudioDevice> = {}): AudioDevice {
 
 type Running = Extract<AudioStatus, { state: "running" }>;
 
+/** 開いている音声の流れ。 */
+export const stream = (sample_rate = 48_000): AudioStream => ({
+  device: "mock:a",
+  name: "Speakers",
+  follows_default: true,
+  sample_rate,
+  channels: 2,
+  buffer_frames: 512,
+});
+
 /** 音声の状態。既定の出力 (`mock:a`) についていって、48 kHz で動いている。 */
 export function audioStatus(overrides: Partial<Running> = {}): AudioStatus {
   return {
     serial: 1,
     state: "running",
     settings: { device: "default", sample_rate: "default", buffer: "default" },
-    stream: {
-      device: "mock:a",
-      name: "Speakers",
-      follows_default: true,
-      sample_rate: 48_000,
-      channels: 2,
-      buffer_frames: 512,
-    },
+    stream: stream(),
     xruns: 0,
     retry: null,
     events: [{ serial: 1, kind: "started" }],

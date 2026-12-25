@@ -1,0 +1,118 @@
+// デバイスチェーンの欄のテストの土台: 値の書き換え・並べ替え・足す・消すを、本物と同じ前提の確かめ方で中身に当てるアプリ役。
+import { act, fireEvent, screen, within } from "@testing-library/react";
+import type { Command, Device, Project, Request, View } from "../types";
+import { answering, holdNextAnswer, renderApp, requests, serve } from "./appHarness";
+import { tick } from "./closeHarness";
+import { eqDevice, saturatorDevice } from "./deviceFixtures";
+import { project, track, view } from "./fixtures";
+
+/** 音源、歪み、クラッシャー、フィルター、音量、EQ (1006)、サチュレーター (1007)。 */
+export const CHAIN: readonly Device[] = [...track().devices, eqDevice(), saturatorDevice()];
+
+const withDevices = (current: Project, id: number, change: (devices: Device[]) => Device[]): Project => ({
+  ...current,
+  tracks: current.tracks.map((one) => (one.id === id ? { ...one, devices: change(one.devices) } : one)),
+});
+
+const idOf = (target: unknown): number =>
+  typeof target === "object" && target !== null && "id" in target && typeof target.id === "number" ? target.id : -1;
+
+function apply(current: Project, command: Command): Project {
+  if (!("device" in command) && command.type !== "device_insert") return current;
+  const trackId = idOf(command.track);
+  const at = "device" in command ? idOf(command.device) : -1;
+  return withDevices(current, trackId, (devices) => {
+    switch (command.type) {
+      case "device_set_param":
+        // アプリは 32-bit float で持つ。
+        return devices.map((device) =>
+          device.id === at
+            ? {
+                ...device,
+                [command.param]: typeof command.value === "number" ? Math.fround(command.value) : command.value,
+              }
+            : device,
+        );
+      case "device_set_bypass":
+        return devices.map((device) => (device.id === at ? { ...device, bypassed: command.bypassed } : device));
+      case "device_remove":
+        return devices.filter((device) => device.id !== at);
+      case "device_move": {
+        const others = devices.filter((device) => device.id !== at);
+        return others.toSpliced(command.position - 1, 0, ...devices.filter((device) => device.id === at));
+      }
+      case "device_insert":
+        return devices.toSpliced(command.position - 1, 0, saturatorDevice({ id: 2000 }));
+      default:
+        return devices;
+    }
+  });
+}
+
+/** 依頼が運ぶ Command。 */
+function commandsIn(request: Request): readonly Command[] {
+  if (request.op === "dispatch") return [request.command];
+  return request.op === "batch" ? request.commands : [];
+}
+
+/** 依頼を中身に当てる。前提が違えば、`stale` で断る。 */
+export function chainApp(request: Request, current: View) {
+  if (!("expected_revision" in request) || request.expected_revision !== current.revision)
+    return { kind: "stale" as const, message: `revision is ${current.revision}` };
+  const revision = current.revision + 1;
+  const commands = commandsIn(request);
+  if (commands.length === 0) return {};
+  return { project: commands.reduce((song, command) => apply(song, command), current.project), revision };
+}
+
+/** 1 つめのトラック (Bass) のチェーンの欄を開いた画面。 */
+export async function openChain(devices: readonly Device[] = CHAIN) {
+  serve(view({ project: project({ tracks: [track({ devices: [...devices] }), track({ id: 11, name: "Drums" })] }) }));
+  answering(chainApp);
+  const user = await renderApp();
+  await user.click(screen.getByRole("button", { name: "Bass のデバイスチェーン" }));
+  return user;
+}
+
+export const panel = () => within(screen.getByRole("region", { name: "デバイスチェーン" }));
+export const dial = (name: string) => panel().getByRole("slider", { name });
+/** 読み上げられる値。 */
+export const spoken = (name: string) => dial(name).getAttribute("aria-valuetext");
+export const press = (name: string) => fireEvent.click(panel().getByRole("button", { name }));
+/** 欄に並んでいるデバイス (見出しの文字)。 */
+export const order = () =>
+  panel()
+    .getAllByRole("listitem")
+    .map((item) => item.querySelector(".device-name")?.textContent ?? "?");
+
+const POINTER = { button: 0, pointerId: 5 };
+export const down = (target: Element, x: number, y = 0, more: object = {}) =>
+  fireEvent.pointerDown(target, { ...POINTER, clientX: x, clientY: y, ...more });
+export const move = (target: Element, x: number, y = 0, more: object = {}) =>
+  fireEvent.pointerMove(target, { ...POINTER, clientX: x, clientY: y, ...more });
+export const up = (target: Element, x: number, y = 0) =>
+  fireEvent.pointerUp(target, { ...POINTER, clientX: x, clientY: y });
+
+/** 送った値の書き換え: `パラメータ=値` と、そのジェスチャーの合言葉。 */
+export const turnsSent = () =>
+  requests().flatMap((request) => {
+    const values = commandsIn(request).flatMap((command) =>
+      command.type === "device_set_param" ? [`${command.param}=${String(command.value)}`] : [],
+    );
+    return values.length === 0
+      ? []
+      : [{ values: values.join(" "), gesture: "gesture" in request ? request.gesture : undefined }];
+  });
+
+/** 送った依頼の答えが、画面に出そろうまで待つ。 */
+export const settled = () => act(() => tick());
+
+/** 次の答えを止める。戻り値を待つと、止めていた答えが届いて、続きの依頼まで片付く。 */
+export function hold() {
+  const deliver = holdNextAnswer();
+  return async () => {
+    await settled();
+    deliver();
+    await settled();
+  };
+}

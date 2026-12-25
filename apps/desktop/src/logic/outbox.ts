@@ -54,6 +54,15 @@ export interface Outbox {
    */
   send: (seen: View, build: (base: View) => Request | null, fresh?: boolean) => Promise<Delivery>;
   /**
+   * つまみを掴んで動かしているあいだの、絶対値の依頼を 1 つ送る。`same` は、何を動かしているか (ジェスチャーの合言葉:
+   * デバイス・パラメータ・ドラッグの組)。
+   *
+   * まだ送っていない同じ `same` の依頼が、列の **いちばんうしろ** にあれば、それと入れ替わる: 送るのは最新の値だけ。
+   * うしろでなければ (保存・停止・Undo・ほかの操作が、あとに並んでいる)、入れ替えずに並ぶ。先に頼んだ操作を追い越さない。
+   * 入れ替えられた依頼は `{ sent: false }` で終わる。失われた操作ではないので、どの数にも入れない。
+   */
+  replace: (seen: View, same: string, build: (base: View) => Request | null) => Promise<Delivery>;
+  /**
    * 文書の外の依頼 (アプリの設定) を 1 つ、同じ列の順番で送る。前提 (文書と revision) を持たないので、どのつながりにも
    * 入らない: その答えが運んでくる表示は、だれも見て押していない。あとの依頼の前提にも、値の元にもしない。
    */
@@ -81,10 +90,33 @@ interface Entry {
   document: View["document"] | null;
   /** 送る直前に、送る依頼を作る。送るものが無ければ null。 */
   next: () => Request | null;
+  /** 値の置き換えができる依頼なら、何を動かしているか ({@link Outbox.replace})。 */
+  same: string | null;
   settle: (delivery: Delivery) => void;
 }
 
 const unknown = (message: string): Outcome => ({ ok: false, refusal: { kind: "outcome_unknown", message } });
+
+/** 依頼を送って、答えを待つ。待ちすぎたら、待つのをやめる。 */
+const attempt = (courier: Courier, request: Request): Promise<Outcome> =>
+  new Promise((resolve) => {
+    const timers: (() => void)[] = [];
+    const finish = (outcome: Outcome) => {
+      for (const cancel of timers.splice(0)) cancel();
+      resolve(outcome);
+    };
+    timers.push(
+      courier.after(WAITING_NOTICE_MS, () => {
+        courier.waiting(request);
+      }),
+      courier.after(ANSWER_TIMEOUT_MS, () => {
+        finish(unknown(`no answer within ${ANSWER_TIMEOUT_MS / 1000} s`));
+      }),
+    );
+    courier.execute(request).then(finish, (error: unknown) => {
+      finish(unknown(error instanceof Error ? error.message : String(error)));
+    });
+  });
 
 /**
  * 前提 (文書と revision) と、相対的な操作の元にする値は、こう決める。
@@ -122,27 +154,6 @@ export function createOutbox(courier: Courier): Outbox {
     }
   };
 
-  /** 依頼を送って、答えを待つ。待ちすぎたら、待つのをやめる。 */
-  const attempt = (request: Request): Promise<Outcome> =>
-    new Promise((resolve) => {
-      const timers: (() => void)[] = [];
-      const finish = (outcome: Outcome) => {
-        for (const cancel of timers.splice(0)) cancel();
-        resolve(outcome);
-      };
-      timers.push(
-        courier.after(WAITING_NOTICE_MS, () => {
-          courier.waiting(request);
-        }),
-        courier.after(ANSWER_TIMEOUT_MS, () => {
-          finish(unknown(`no answer within ${ANSWER_TIMEOUT_MS / 1000} s`));
-        }),
-      );
-      courier.execute(request).then(finish, (error: unknown) => {
-        finish(unknown(error instanceof Error ? error.message : String(error)));
-      });
-    });
-
   /** 待っている依頼を、送らないことにする。 */
   const drop = (entries: Entry[]): number => {
     for (const entry of entries) {
@@ -175,7 +186,7 @@ export function createOutbox(courier: Courier): Outbox {
       }
       unanswered = true;
       // oxlint-disable-next-line no-await-in-loop -- 依頼は 1 つずつ順に送る。前の答えが、次の依頼の前提になる
-      const outcome = await attempt(request);
+      const outcome = await attempt(courier, request);
       unanswered = false;
       // つながりの前提を進めるのは、文書の依頼の答えだけ。
       if (outcome.ok && own !== null) own.base = outcome.view;
@@ -187,19 +198,30 @@ export function createOutbox(courier: Courier): Outbox {
     for (const watcher of watchers.splice(0)) watcher.resolve(watcher.tally);
   };
 
+  /** 文書の依頼を、列のうしろに並べる。 */
+  const enqueue = (
+    seen: View,
+    build: (base: View) => Request | null,
+    { fresh, same }: { fresh: boolean; same: string | null },
+  ): Promise<Delivery> => {
+    const continued = fresh || chain?.base.document !== seen.document || isNewer(seen, chain.base) ? null : chain;
+    const own = continued ?? { base: seen };
+    chain = own;
+    return new Promise((resolve) => {
+      queue.push({ chain: own, document: seen.document, next: () => build(own.base), same, settle: resolve });
+      void pump();
+    });
+  };
+
   return {
-    send(seen, build, fresh = false) {
-      const continued = fresh || chain?.base.document !== seen.document || isNewer(seen, chain.base) ? null : chain;
-      const own = continued ?? { base: seen };
-      chain = own;
-      return new Promise((resolve) => {
-        queue.push({ chain: own, document: seen.document, next: () => build(own.base), settle: resolve });
-        void pump();
-      });
+    send: (seen, build, fresh = false) => enqueue(seen, build, { fresh, same: null }),
+    replace(seen, same, build) {
+      if (queue.at(-1)?.same === same) queue.pop()?.settle({ sent: false });
+      return enqueue(seen, build, { fresh: false, same });
     },
     aside(request) {
       return new Promise((resolve) => {
-        queue.push({ chain: null, document: null, next: () => request, settle: resolve });
+        queue.push({ chain: null, document: null, next: () => request, same: null, settle: resolve });
         void pump();
       });
     },

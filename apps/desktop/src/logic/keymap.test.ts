@@ -202,5 +202,15 @@ test("in a dialog a held Enter or Space does not press the button; outside, the 
 
 test("every operation that repeats is relative or local, never a file action", () => {
   const repeating = OPERATIONS.filter((operation) => operation.repeat).map((operation) => operation.id);
-  expect(repeating).toEqual(["undo", "redo", "slot_select", "note_nudge", "focus_next", "focus_previous"]);
+  expect(repeating).toEqual([
+    "undo",
+    "redo",
+    "slot_select",
+    "note_nudge",
+    "param_step",
+    "param_step_fine",
+    "device_shift",
+    "focus_next",
+    "focus_previous",
+  ]);
 });

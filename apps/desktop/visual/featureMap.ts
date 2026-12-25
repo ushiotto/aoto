@@ -1,6 +1,8 @@
 // 機能地図 (docs/feature-map.md) の読み書き。表の中身は featureMap.spec.ts が動いている画面から作る。
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import { cliOnly } from "../src/cliOnly";
+import { commandVariants } from "../src/test/sources";
 import type { Control } from "./controls";
 
 export const FEATURE_MAP = join(import.meta.dirname, "../../../docs/feature-map.md");
@@ -51,6 +53,12 @@ export function formatFeatureMap(regions: Region[], rows: Row[]): string {
     ),
     "",
   ].join("\n");
+}
+
+/** 画面から送れるはずの Command のうち、`rows` のどの操作からも送られなかったもの。 */
+export function neverSent(rows: readonly Row[]): string[] {
+  const sent = new Set(rows.flatMap((row) => row.sends));
+  return commandVariants().filter((variant) => !Object.hasOwn(cliOnly, variant) && !sent.has(variant));
 }
 
 /** コミット済みの機能地図にある部品 (役割と名前)。 */

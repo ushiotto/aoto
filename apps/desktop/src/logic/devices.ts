@@ -1,0 +1,177 @@
+// デバイスチェーンの欄で使う、デバイスの一覧・部品の並び・Command。DOM に依存しない。
+import { CHOICES, LATENCY_FRAMES, PARAMETERS } from "../parameters";
+import type { Device, DeviceId, DeviceKind, ParamDescriptor, ParamId, ParamValue, Project, Track } from "../types";
+import type { Intent, ScreenCommand } from "./action";
+import { nudged } from "./paramValue";
+import type { Direction } from "./trackCommands";
+
+/** 種類の名前。種類を足したら、ここにも足す (足すまで型が通らない)。 */
+export const KIND_NAMES: Readonly<Record<DeviceKind, string>> = {
+  instrument: "Source",
+  drive: "Drive",
+  crush: "Crush",
+  filter: "Filter",
+  gain: "Gain",
+  eq: "EQ",
+  saturator: "Saturator",
+};
+
+/** 挿せる種類: 表にあるもののうち、音源 (先頭に 1 つ、いつもある) を除いたもの。 */
+export const EFFECT_KINDS: readonly DeviceKind[] = Array.from(
+  new Set(PARAMETERS.map((parameter) => parameter.device)),
+).filter((kind) => kind !== "instrument");
+
+/** 音源か。音源は、消す・動かす・バイパスすることができない。 */
+export const isSource = (device: Device): boolean => device.kind === "instrument";
+
+/** `device` のパラメータ `param` の、いまの値。その種類に無いパラメータなら undefined。 */
+export function valueOf(device: Device, param: ParamId): ParamValue | undefined {
+  const fields: Readonly<Record<string, unknown>> = device;
+  const value = fields[param];
+  if (typeof value === "number") return value;
+  const choices: readonly ParamValue[] = param in CHOICES ? choicesOf(param) : [];
+  return choices.find((choice) => choice === value);
+}
+
+/** 選ぶパラメータの、選べる値。数のパラメータなら空。 */
+export function choicesOf(param: ParamId): readonly Exclude<ParamValue, number>[] {
+  const { range } = PARAMETERS.find((parameter) => parameter.id === param) ?? {};
+  return range !== undefined && "choices" in range ? range.choices.filter((choice) => typeof choice !== "number") : [];
+}
+
+/** 部品の並びの 1 行: 頭に、選ぶパラメータ (あれば)、続けて数のパラメータ。 */
+export interface ParamRow {
+  key: string;
+  choice: ParamDescriptor | null;
+  numbers: readonly Dial[];
+}
+/** 数のパラメータ 1 つと、行の中での短い名前 (`Low shelf` の行の `Low shelf freq` は `freq`)。 */
+export interface Dial {
+  param: ParamId;
+  label: string;
+  caption: string;
+}
+
+/**
+ * その種類のデバイスの部品を、表の順のまま行にまとめる。名前が「選ぶパラメータの名前 + 何か」のもの (EQ のバンドの
+ * 周波数・ゲイン・Q) は、そのパラメータの行に入り、ほかは 1 つで 1 行になる。
+ */
+export function rowsOf(kind: DeviceKind): ParamRow[] {
+  const rows: (ParamRow & { numbers: Dial[] })[] = [];
+  for (const parameter of PARAMETERS.filter((candidate) => candidate.device === kind)) {
+    const { id, label } = parameter;
+    if ("choices" in parameter.range) {
+      rows.push({ key: id, choice: parameter, numbers: [] });
+      continue;
+    }
+    const owner = rows.findLast(({ choice }) => choice !== null && label.startsWith(`${choice.label} `));
+    const caption = owner?.choice ? label.slice(owner.choice.label.length + 1) : label;
+    if (owner) owner.numbers.push({ param: id, label, caption });
+    else rows.push({ key: id, choice: null, numbers: [{ param: id, label, caption }] });
+  }
+  return rows;
+}
+
+/** デバイスの遅れの表示 (`遅れ 38 フレーム (0.79 ms)`)。遅れない種類なら null。 */
+export function latencyText(kind: DeviceKind, rate: number): string | null {
+  const frames = LATENCY_FRAMES[kind];
+  return frames === 0 ? null : `遅れ ${frames} フレーム (${((frames / rate) * 1000).toFixed(2)} ms)`;
+}
+
+/** `project` の中の、デバイス `id` と、それが入っているトラック。もう無ければ null。 */
+export function findDevice(project: Project, id: DeviceId): { track: Track; device: Device } | null {
+  for (const track of project.tracks) {
+    const device = track.devices.find((candidate) => candidate.id === id);
+    if (device) return { track, device };
+  }
+  return null;
+}
+
+/** 開いておくデバイス: 選んだもの。選んでいない・もう無いなら、最初のエフェクト (無ければ音源)。 */
+export function openDevice(devices: readonly Device[], chosen: DeviceId | null): Device | undefined {
+  return devices.find((device) => device.id === chosen) ?? devices.find((device) => !isSource(device)) ?? devices.at(0);
+}
+
+/** `before` (足す前にあったもの) のあとで現れたデバイス。まだなら undefined。 */
+export const arrived = (before: readonly DeviceId[], devices: readonly Device[]): Device | undefined =>
+  devices.find((device) => !before.includes(device.id));
+
+/** デバイスのパラメータ 1 つを、決まった値にする。 */
+export const setParam = (track: Track, device: Device, param: ParamId, value: ParamValue): ScreenCommand => ({
+  type: "device_set_param",
+  track: { id: track.id },
+  device: { id: device.id },
+  param,
+  value,
+});
+
+/** パラメータを、新しく挿したデバイスの値に戻す。 */
+export const resetParam = (track: Track, device: Device, parameter: ParamDescriptor): ScreenCommand =>
+  setParam(track, device, parameter.id, parameter.default);
+
+/** 数のパラメータを、いまの値から 1 刻み動かす。デバイスがもう無ければ・端なら、何も送らない。 */
+export const stepParam =
+  (id: DeviceId, param: ParamId, direction: Direction, fine: boolean): Intent =>
+  (project) => {
+    const found = findDevice(project, id);
+    const now = found && valueOf(found.device, param);
+    const next = typeof now === "number" ? nudged(param, now, direction, fine) : null;
+    return found === null || next === null ? null : setParam(found.track, found.device, param, next);
+  };
+
+/** デバイスを、チェーンのいちばんうしろに挿す。 */
+export const insertDevice =
+  (track: Track, kind: DeviceKind): Intent =>
+  (project) => {
+    const now = project.tracks.find((candidate) => candidate.id === track.id);
+    return now === undefined
+      ? null
+      : { type: "device_insert", track: { id: now.id }, position: now.devices.length + 1, kind };
+  };
+
+export const removeDevice = (track: Track, device: Device): ScreenCommand => ({
+  type: "device_remove",
+  track: { id: track.id },
+  device: { id: device.id },
+});
+
+/** バイパスを切り替える。いまの値を裏返すので、続けて 2 度押せば元に戻る。 */
+export const toggleBypass =
+  (id: DeviceId): Intent =>
+  (project) => {
+    const found = findDevice(project, id);
+    if (found === null) return null;
+    const { track, device } = found;
+    return {
+      type: "device_set_bypass",
+      track: { id: track.id },
+      device: { id: device.id },
+      bypassed: !device.bypassed,
+    };
+  };
+
+/** デバイスを、チェーンの `position` 番め (1 始まり) へ動かす。動かないなら・音源の前や端の外なら、null。 */
+function moveTo(track: Track, device: Device, position: number): ScreenCommand | null {
+  const now = track.devices.indexOf(device) + 1;
+  if (isSource(device) || position === now || position < 2 || position > track.devices.length) return null;
+  return { type: "device_move", track: { id: track.id }, device: { id: device.id }, position };
+}
+
+/** デバイスを、チェーンの中で 1 つ前 (-1)・1 つうしろ (1) へ動かす。 */
+export const shiftDevice =
+  (id: DeviceId, direction: Direction): Intent =>
+  (project) => {
+    const found = findDevice(project, id);
+    return found && moveTo(found.track, found.device, found.track.devices.indexOf(found.device) + 1 + direction);
+  };
+
+/** デバイスを、`before` のすぐ前へ動かす (null なら、いちばんうしろへ)。どちらかがもう無ければ、何も送らない。 */
+export const moveDevice =
+  (id: DeviceId, before: DeviceId | null): Intent =>
+  (project) => {
+    const found = findDevice(project, id);
+    if (found === null) return null;
+    const others = found.track.devices.filter((device) => device.id !== id);
+    const at = before === null ? others.length : others.findIndex((device) => device.id === before);
+    return at === -1 ? null : moveTo(found.track, found.device, at + 1);
+  };

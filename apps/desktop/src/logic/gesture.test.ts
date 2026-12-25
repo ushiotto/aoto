@@ -61,7 +61,7 @@ test("only edits of a value are gestures: the app refuses a key on anything else
 
 test("steps on the same control in quick succession share one key", () => {
   const first = nextGesture(null, tempo(121), at(12), 1000);
-  const started = { key: "tempo:12", target: "tempo", document: DOC, open: true, revision: 12, round: 0 };
+  const started = { key: "tempo:12", target: "tempo", document: DOC, open: true, revision: 12, round: 0, grip: null };
   expect(first).toEqual({ ...started, at: 1000 });
   const second = nextGesture(first, tempo(122), at(13), 1000 + GESTURE_WINDOW_MS);
   expect(second).toEqual({ ...started, at: 1000 + GESTURE_WINDOW_MS });

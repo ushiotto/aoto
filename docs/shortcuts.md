@@ -24,11 +24,15 @@
 | 選ぶスロットを隣へ動かす | ← / → / ↑ / ↓ | セッション | — |
 | フォーカスのあるノートを消す | ⌫ / ⌦ | ピアノロール | `aoto --live note-remove` |
 | フォーカスのあるノートを動かす (←→ 16 分音符、↑↓ 半音) | ← / → / ↑ / ↓ | ピアノロール | `aoto --live note-move` |
+| フォーカスのあるつまみを 1 刻み動かす (EQ のハンドルは、←→ 周波数、↑↓ ゲイン) | ← / → / ↑ / ↓ | デバイスチェーン | `aoto --live device-set-param` |
+| フォーカスのあるつまみを細かく動かす | ⇧← / ⇧→ / ⇧↑ / ⇧↓ | デバイスチェーン | `aoto --live device-set-param` |
+| フォーカスのあるつまみを既定値に戻す | ⌫ / ⌦ | デバイスチェーン | `aoto --live device-set-param` |
+| フォーカスのあるデバイスを、チェーンの中で 1 つ前・1 つうしろへ動かす | ⌘↑ / ⌘↓ | デバイスチェーン | `aoto --live device-move` |
 | 音声の設定を開く・閉じる | ⌘, | どこでも | — |
 | ショートカットの一覧を開く (Esc で閉じる) | ⌘/ | どこでも | — |
 | やめる (ドラッグ、確認、名前の入力)。開いている欄・ダイアログを閉じる | Esc | どこでも・ダイアログ | — |
-| 名前の入力を確定する。トラック名の上では、名前を書き換える | Enter | どこでも | — |
-| トラック名の上で、名前を書き換える | F2 | どこでも | — |
+| 名前や値の入力を確定する。トラック名・つまみの上では、書き換えを始める | Enter | どこでも | — |
+| トラック名の上で名前を、つまみの上で値を書き換える | F2 | どこでも | — |
 | ダイアログの次のボタンへ | Tab | ダイアログ | — |
 | ダイアログの前のボタンへ | ⇧Tab | ダイアログ | — |
 | テンポを 1 上げる | — | Tab でボタンへ移り、Enter か Space | `aoto --live tempo-set` |
@@ -46,6 +50,10 @@
 | トラックの名前を変える | — | トラック名へ Tab で移り、Enter か F2 | `aoto --live track-rename` |
 | トラックを消す | — | Tab でボタンへ移り、Enter か Space | `aoto --live track-remove` |
 | 音作りの値を変える (音源、歪み、フィルター、音量) | — | Tab でボタンへ移り、Enter か Space | `aoto --live device-set-param` |
+| デバイスを並べ替える (つまみをドラッグ) | — | デバイスの中へ Tab で移り、⌘↑ / ⌘↓ | `aoto --live device-move` |
+| デバイスをチェーンから消す | — | Tab でボタンへ移り、Enter か Space | `aoto --live device-remove` |
+| デバイスをバイパスする・戻す | — | Tab でボタンへ移り、Enter か Space | `aoto --live device-set-bypass` |
+| デバイスをチェーンのうしろに足す | — | 「デバイスを足す」へ Tab で移り、選ぶ | `aoto --live device-insert` |
 | ループの範囲を変える | — | 範囲の入力欄へ Tab で移り、書いて Enter | `aoto --live loop-set` |
 | トラックの音量とパンを変える | — | Tab でボタンへ移り、Enter か Space | `aoto --live track-set-mix` |
 | トラックをミュートする・戻す | — | Tab でボタンへ移り、Enter か Space | `aoto --live track-set-mute` |
@@ -68,5 +76,8 @@
 | 前の起動の、保存していない作業を取り戻す | — | Tab でボタンへ移り、Enter か Space | `aoto --live recover [--force] <JOURNAL>` |
 | 前の起動の、保存していない作業を捨てる | — | Tab でボタンへ移り、Enter か Space | `aoto --live recovery-discard <JOURNAL>` |
 | 前の起動の、保存していない作業の一覧を出す | — | Tab でボタンへ移り、Enter か Space | — |
+| トラックのデバイスチェーンの欄を開く・閉じる | — | Tab でボタンへ移り、Enter か Space | — |
+| デバイスチェーンの欄を閉じる | — | Tab でボタンへ移り、Enter か Space | — |
+| デバイスのつまみを開く | — | Tab でボタンへ移り、Enter か Space | — |
 | 閉じる前に、操作が終わるのをもう一度待つ | — | Tab でボタンへ移り、Enter か Space | — |
 | ピアノロールの表示を 1 オクターブ動かす | — | Tab でボタンへ移り、Enter か Space | — |

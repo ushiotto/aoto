@@ -2,12 +2,11 @@
 // 部品を 1 つずつ実際に操作し、偽の API に届いた依頼を「送るもの」として記録する。
 import { readFileSync, writeFileSync } from "node:fs";
 import { expect, test, type Browser, type Locator, type Page } from "@playwright/test";
-import { cliOnly } from "../src/cliOnly";
 import { noteName } from "../src/logic/rollMath";
-import { commandVariants } from "../src/test/sources";
 import { open, takeReceived } from "./app";
 import { componentOf, CONTROLS, describeControl, REGIONS, type Control } from "./controls";
-import { FEATURE_MAP, formatFeatureMap, type Region, type Row } from "./featureMap";
+import { FEATURE_MAP, formatFeatureMap, neverSent, type Region, type Row } from "./featureMap";
+import { chainSurveys } from "./mapChain";
 import { keyRows, overlaySurveys, SHORTCUTS, type Act, type Gesture } from "./mapKeys";
 import { SCRIPTS } from "./scripts/index";
 
@@ -106,7 +105,7 @@ async function otherRows(page: Page): Promise<(Control & Gesture)[]> {
       gesture: "クリック",
       act: () => grid.click({ position: { x: 8, y: 8 } }),
     },
-    ...keyRows(),
+    ...keyRows("elsewhere"),
   ];
 }
 
@@ -116,11 +115,13 @@ async function survey(page: Page, state: Script): Promise<{ regions: Region[]; r
   const rows: Row[] = [];
   /**
    * 操作の前に、ショートカットの一覧を閉じ、ピアノロールと音声の設定の欄を開いた状態へ戻す (空のスロットを押すとピアノロールが、
-   * 閉じるボタンか下の帯のボタンを押すと音声の設定の欄が閉じる)。部品を数えたときと同じ並びにする。
+   * 閉じるボタンか下の帯のボタンを押すと音声の設定の欄が閉じる)。デバイスチェーンの欄は閉じておく (visual/mapChain.ts が調べる)。部品を数えたときと同じ並びにする。
    */
   const restore = async () => {
     if ((await page.getByRole("alertdialog", { name: SHORTCUTS }).count()) > 0) await page.keyboard.press("Escape");
     if ((await page.locator(".roll-bar").count()) === 0) await page.getByRole("button", { name: CLIP }).click();
+    if ((await page.locator("section.chain").count()) > 0)
+      await page.getByRole("button", { name: "デバイスチェーンを閉じる" }).click();
     if ((await page.locator(".prefs").count()) === 0) await page.getByRole("button", { name: PREFERENCES }).click();
   };
   const perform = async (control: Control, { gesture, act }: Gesture) => {
@@ -144,6 +145,7 @@ async function survey(page: Page, state: Script): Promise<{ regions: Region[]; r
   }
   for (const { gesture, act, ...control } of await otherRows(page)) await perform(control, { gesture, act });
 
+  await page.getByRole("button", { name: "<track> のデバイスチェーン", exact: true }).click();
   const regions: Region[] = [];
   for (const element of await page.locator(REGIONS).all()) {
     regions.push({
@@ -177,18 +179,17 @@ async function onOwnPage<Found>(browser: Browser, look: (page: Page) => Promise<
 
 test("docs/feature-map.md lists every control of the running GUI and what it sends", async ({ browser }, testInfo) => {
   // 部品が増えるほど長くかかるので、状態ごとの調査とダイアログを、並べて調べる。結果の順は、終わった順ではなく、書いた順。
-  const [surveys, overlays] = await Promise.all([
+  const [surveys, chains, overlays] = await Promise.all([
     Promise.all(STATES.map((state) => onOwnPage(browser, (page) => survey(page, state)))),
+    Promise.all(chainSurveys(SCRIPTS.map_stopped).map((look) => onOwnPage(browser, look))),
     Promise.all(overlaySurveys(SCRIPTS.map_stopped).map((look) => onOwnPage(browser, look))),
   ]);
-  const rows = merge([...surveys.flatMap((found) => found.rows), ...overlays.flat()]);
+  const rows = merge([...surveys.flatMap((found) => found.rows), ...chains.flat(), ...overlays.flat()]);
   const actual = formatFeatureMap(surveys[0]?.regions ?? [], rows);
 
-  const reachable = commandVariants().filter((variant) => !Object.keys(cliOnly).includes(variant));
-  const sent = new Set(rows.flatMap((row) => row.sends));
   expect(
-    reachable.filter((variant) => !sent.has(variant)),
-    "画面から送れるはずの Command (src/cliOnly.ts に無いもの) のうち、機能地図のどの操作からも送られなかったものがあります。新しい操作がボタン・選択・スライダー以外 (ドラッグやキーなど) なら visual/featureMap.spec.ts の gesturesOf / otherRows に足し、特定の状態でしか出ないなら crates/aoto-harness/tests/gui_scripts.rs の map_* に、その状態を足してください。",
+    neverSent(rows),
+    "画面から送れるはずの Command (src/cliOnly.ts に無いもの) のうち、機能地図のどの操作からも送られなかったものがあります。新しい操作がボタン・選択・スライダー以外 (ドラッグやキーなど) なら visual/featureMap.spec.ts の gesturesOf / otherRows (デバイスチェーンの欄なら visual/mapChain.ts) に足し、特定の状態でしか出ないなら crates/aoto-harness/tests/gui_scripts.rs の map_* に、その状態を足してください。",
   ).toEqual([]);
 
   if (testInfo.config.updateSnapshots === "all" || testInfo.config.updateSnapshots === "changed") {

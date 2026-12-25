@@ -7,11 +7,13 @@
 // Space (再生・停止) は、切り替えの Command 1 つを出す。画面が「鳴っているか」を見て送り分けると、答えの前にもう 1 度
 // 押したときに同じ向きを 2 度送る。キーを決める場所は、ここだけ。
 import { deleteClip, deleteNote, moveSelection, nudgeNote } from "./keyActions";
+import { nudgeDevice, nudgeParam, resetFocused } from "./chainKeys";
 import { KEYLESS } from "./keyless";
 import {
   ARROWS,
   cmd,
   DELETE,
+  FINE_ARROWS,
   file,
   key,
   resolveIn,
@@ -108,6 +110,38 @@ const TABLE = [
     produces: { kind: "actions", commands: ["note_move"], build: nudgeNote },
   },
   {
+    id: "param_step",
+    label: "フォーカスのあるつまみを 1 刻み動かす (EQ のハンドルは、←→ 周波数、↑↓ ゲイン)",
+    chords: ARROWS,
+    areas: ["chain"],
+    repeat: true,
+    produces: { kind: "actions", commands: ["device_set_param"], build: nudgeParam(false) },
+  },
+  {
+    id: "param_step_fine",
+    label: "フォーカスのあるつまみを細かく動かす",
+    chords: FINE_ARROWS,
+    areas: ["chain"],
+    repeat: true,
+    produces: { kind: "actions", commands: ["device_set_param"], build: nudgeParam(true) },
+  },
+  {
+    id: "param_reset",
+    label: "フォーカスのあるつまみを既定値に戻す",
+    chords: DELETE,
+    areas: ["chain"],
+    repeat: false,
+    produces: { kind: "actions", commands: ["device_set_param"], build: resetFocused },
+  },
+  {
+    id: "device_shift",
+    label: "フォーカスのあるデバイスを、チェーンの中で 1 つ前・1 つうしろへ動かす",
+    chords: [cmd("ArrowUp"), cmd("ArrowDown")],
+    areas: ["chain"],
+    repeat: true,
+    produces: { kind: "actions", commands: ["device_move"], build: nudgeDevice },
+  },
+  {
     id: "preferences",
     label: "音声の設定を開く・閉じる",
     chords: [cmd(",")],
@@ -133,7 +167,7 @@ const TABLE = [
   },
   {
     id: "confirm",
-    label: "名前の入力を確定する。トラック名の上では、名前を書き換える",
+    label: "名前や値の入力を確定する。トラック名・つまみの上では、書き換えを始める",
     chords: [key("Enter")],
     areas: ["global"],
     repeat: false,
@@ -141,7 +175,7 @@ const TABLE = [
   },
   {
     id: "rename",
-    label: "トラック名の上で、名前を書き換える",
+    label: "トラック名の上で名前を、つまみの上で値を書き換える",
     chords: [key("F2")],
     areas: ["global"],
     repeat: false,

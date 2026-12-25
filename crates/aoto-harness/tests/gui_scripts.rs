@@ -427,7 +427,10 @@ fn scripts() -> Vec<Script> {
                 denominator: 4,
             }])
             .steps(vec![numerator_up()]),
-        script("chain_short", Session::demo()).setup(chain_short()),
+        script("chain_short", Session::demo())
+            .setup(chain_short())
+            // 鳴らす: トラックの出力が 0 dB を超えたサンプルの数が出る。
+            .steps(vec![click_scene(3)]),
         script("chain_full", Session::demo()).setup(chain_full()),
         script("chain_eq", Session::demo()).setup(chain_eq()),
         script("chain_bypassed", Session::demo()).setup(chain_bypassed()),

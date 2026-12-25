@@ -5,11 +5,14 @@
 // - 場所: `<main {...keyArea("grid")}>`。その中にフォーカスがあるあいだ、その場所のキーが効く。
 // - ノート: `<button {...keyNote(note.id)}>`。フォーカスのあるノートを、矢印と Delete の対象にする。
 // - やめる・確定する・書き換えを始める: src/hooks/useKeyTarget.ts が返す属性を付ける。
-import type { NoteId } from "../types";
+import { PARAMETERS } from "../parameters";
+import type { DeviceId, NoteId, ParamId } from "../types";
 import type { Area, Field, Focus, LocalOp } from "./keyPress";
 
 const AREA_ATTRIBUTE = "data-key-area";
 const NOTE_ATTRIBUTE = "data-key-note";
+export const DEVICE_ATTRIBUTE = "data-key-device";
+const PARAMS_ATTRIBUTE = "data-key-params";
 const TARGET_ATTRIBUTE = "data-key-target";
 
 type Declarable = Exclude<Area, "global">;
@@ -19,6 +22,14 @@ export const keyArea = (area: Declarable): { [AREA_ATTRIBUTE]: Declarable } => (
 
 /** その要素が、ノート `note` であることを宣言する属性。 */
 export const keyNote = (note: NoteId): { [NOTE_ATTRIBUTE]: string } => ({ [NOTE_ATTRIBUTE]: String(note) });
+
+/** その要素の中が、デバイス `device` であることを宣言する属性。 */
+export const keyDevice = (device: DeviceId): { [DEVICE_ATTRIBUTE]: string } => ({ [DEVICE_ATTRIBUTE]: String(device) });
+
+/** その要素が、`params` のつまみであることを宣言する属性 (左右の矢印で動くもの、上下で動くもの)。 */
+export const keyParams = (...params: readonly ParamId[]): { [PARAMS_ATTRIBUTE]: string } => ({
+  [PARAMS_ATTRIBUTE]: params.join(" "),
+});
 
 /** その要素 (と中身) が、宣言 `id` の操作を引き受けることを示す属性 (src/hooks/useKeyTarget.ts が付ける)。 */
 export const keyTarget = (id: string): { [TARGET_ATTRIBUTE]: string } => ({ [TARGET_ATTRIBUTE]: id });
@@ -33,6 +44,8 @@ export interface Seen {
   editable: boolean | null;
   area: string | null;
   note: string | null;
+  device?: string | null;
+  params?: string | null;
   target: string | null;
 }
 
@@ -62,6 +75,8 @@ export function seenFrom(element: Readable | null): Seen[] {
       editable: editable === null ? null : (EDITABLE.get(editable.toLowerCase()) ?? null),
       area: at.getAttribute(AREA_ATTRIBUTE),
       note: at.getAttribute(NOTE_ATTRIBUTE),
+      device: at.getAttribute(DEVICE_ATTRIBUTE),
+      params: at.getAttribute(PARAMS_ATTRIBUTE),
       target: at.getAttribute(TARGET_ATTRIBUTE),
     });
   }
@@ -85,7 +100,14 @@ export function fieldOf(path: readonly Seen[]): Field {
   return seen.tag === "button" || seen.tag === "a" || seen.tag === "summary" ? "button" : null;
 }
 
-const isArea = (name: string | null): name is Declarable => name === "grid" || name === "roll" || name === "dialog";
+const isArea = (name: string | null): name is Declarable =>
+  name === "grid" || name === "roll" || name === "chain" || name === "dialog";
+
+/** 属性に書かれた ID。書かれていない・数でなければ null。 */
+const idIn = (values: readonly (string | null | undefined)[]): number | null => {
+  const found = values.find((value) => typeof value === "string");
+  return typeof found === "string" && /^\d+$/u.test(found) ? Number(found) : null;
+};
 
 /** 部品が引き受ける操作と、その中身。`interrupted` は、ダイアログが出たとき (ドラッグは、そこでやめる)。 */
 export type LocalHandlers = Partial<Record<LocalOp | "interrupted", () => void>>;
@@ -151,12 +173,15 @@ export const targetsOn = (path: readonly Seen[]): string[] =>
  */
 export function focusOf(path: readonly Seen[], modal: boolean, targets: Pick<KeyTargets, "offered">): Focus {
   const area = path.map((seen) => seen.area).find((name) => isArea(name));
-  const note = path.map((seen) => seen.note).find((id) => id !== null);
-  const noteId = note !== undefined && /^\d+$/u.test(note) ? Number(note) : Number.NaN;
+  const params = (path[0]?.params ?? "").split(" ");
   return {
     area: modal ? "dialog" : (area ?? "global"),
     field: fieldOf(path),
-    note: Number.isInteger(noteId) ? noteId : null,
+    note: idIn(path.map((seen) => seen.note)),
+    device: idIn(path.map((seen) => seen.device)),
+    params: PARAMETERS.map((parameter) => parameter.id)
+      .filter((id) => params.includes(id))
+      .toSorted((a, b) => params.indexOf(a) - params.indexOf(b)),
     local: targets.offered(targetsOn(path), modal),
   };
 }

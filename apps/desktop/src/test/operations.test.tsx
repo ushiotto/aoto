@@ -7,19 +7,9 @@ import { OPERATIONS } from "../logic/keymap";
 import type { Operation } from "../logic/keyPress";
 import { renderApp, requests, serve } from "./appHarness";
 import { tick } from "./closeHarness";
-import { clip, note, project, track, view } from "./fixtures";
-import { nameOf, SCREENS } from "./operationScreens";
+import { nameOf, SCREENS, STATE } from "./operationScreens";
 
 vi.mock(import("../api"));
-
-const STATE = view({
-  project: project({
-    tracks: [track({ clips: [clip({ name: "Riff", notes: [note({ id: 100, pitch: 48, start: 1 })] }), null] })],
-  }),
-  path: "/Users/me/song.aoto",
-  dirty: true,
-  revision: 4,
-});
 
 beforeEach(() => {
   serve(STATE);

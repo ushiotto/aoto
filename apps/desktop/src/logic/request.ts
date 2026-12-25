@@ -28,6 +28,16 @@ export function dispatchRequest(command: ScreenCommand, believed: Believed, gest
   return gesture === undefined ? request : { ...request, gesture };
 }
 
+/**
+ * つまみを掴んで動かしているあいだの依頼。値が 1 つならふつうの依頼、2 つ (EQ のハンドルの周波数とゲイン) なら、まとめて
+ * 1 つの依頼にする: どちらかだけが通ることも、Undo が 2 回になることもない。
+ */
+export function turnRequest(commands: readonly ScreenCommand[], believed: Believed, gesture: string): Request {
+  const [only, ...others] = commands;
+  if (only !== undefined && others.length === 0) return dispatchRequest(only, believed, gesture);
+  return { op: "batch", commands: [...commands], ...expecting(believed), gesture };
+}
+
 /** 新規・開く・保存。CLI (`aoto --live new / open / save`) が送るものと同じ形。 */
 export type FileRequest = Extract<Request, { op: "new" | "open" | "save" }>;
 
