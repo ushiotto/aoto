@@ -17,8 +17,8 @@ interface Handlers {
   onJobEnd: (end: JobEnd) => void;
 }
 
-/** 購読できなかったときの、購読解除。 */
-const none = () => () => {};
+/** 購読できなかったとき、もう 1 度試すまでの間隔 (ミリ秒)。 */
+export const RESUBSCRIBE_MS = 2000;
 
 /**
  * 画面の外から来た変更と、再生位置の訂正を受け取りはじめ、それから今の状態を読む。
@@ -26,6 +26,9 @@ const none = () => () => {};
  * 順番が大事: 先に読むと、読んでから購読が成り立つまでのあいだに起きた変更は、どこからも届かない
  * (画面は、次の変更が来るまで古いまま)。購読してから読めば、そのあいだの変更は通知で届き、読んだ表示と
  * どちらが新しいかは、通し番号で決まる (src/logic/viewOrder.ts)。
+ *
+ * 購読できなくても、いまの状態は読み、画面は使える。購読は、できるまで試し続け、できたら読み直す: 諦めると、進んでいる仕事が
+ * 画面に出ず、やめられない。
  */
 export function useViewSync(handlers: Handlers): void {
   const load = useEffectEvent(handlers.load);
@@ -36,26 +39,35 @@ export function useViewSync(handlers: Handlers): void {
   const onJobEnd = useEffectEvent(handlers.onJobEnd);
   useEffect(() => {
     let unmounted = false;
-    let stops: (() => void)[] = [];
-    const stop = () => {
-      for (const each of stops) each();
+    let retry: ReturnType<typeof setTimeout> | undefined;
+    const stops: (() => void)[] = [];
+    const subscribe = async (wanted: (() => Promise<() => void>)[]) => {
+      const failed: typeof wanted = [];
+      const each = async (one: () => Promise<() => void>) => {
+        try {
+          const stop = await one();
+          if (unmounted) stop();
+          else stops.push(stop);
+        } catch {
+          failed.push(one);
+        }
+      };
+      await Promise.all(wanted.map(each));
+      if (unmounted) return;
+      load();
+      if (failed.length > 0) retry = setTimeout(() => void subscribe(failed), RESUBSCRIBE_MS);
     };
-    const start = async () => {
-      // 購読できなくても、いまの状態は読む (画面の外からの変更が届かないだけで、画面は使える)。
-      stops = await Promise.all([
-        onExternalChange(onExternal).catch(none),
-        onPlayheadMoved(onMoved).catch(none),
-        onProtectionChanged(onProtection).catch(none),
-        onJobChanged(onJob).catch(none),
-        onJobEnded(onJobEnd).catch(none),
-      ]);
-      if (unmounted) stop();
-      else load();
-    };
-    void start();
+    void subscribe([
+      () => onExternalChange(onExternal),
+      () => onPlayheadMoved(onMoved),
+      () => onProtectionChanged(onProtection),
+      () => onJobChanged(onJob),
+      () => onJobEnded(onJobEnd),
+    ]);
     return () => {
       unmounted = true;
-      stop();
+      clearTimeout(retry);
+      for (const stop of stops) stop();
     };
   }, []);
 }

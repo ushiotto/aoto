@@ -41,8 +41,10 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 use crate::dir::{ours_alone, user, Dir, Found};
-use crate::save::{is_temporary_of, temporary_name, Files, Replace};
-use crate::{format, removal, validation, Identify, Identity};
+use crate::identity::Stamp;
+use crate::save::{is_temporary_of, temporary_name};
+use crate::temporary::Draft;
+use crate::{format, moves, removal, validation, Files, Identify, Identity};
 
 /// 記録の形の名前。
 const FORMAT: &str = "aoto-journal";
@@ -334,35 +336,6 @@ fn place(path: &Path) -> Result<(Dir, OsString), JournalError> {
     Ok((dir, name.to_owned()))
 }
 
-/// `dir` の `name` にあるのが、開いてある `file` そのものか (同じ i ノード)。
-fn is_the_file(dir: &Dir, name: &OsStr, file: &File) -> bool {
-    let Ok(ours) = file.metadata() else {
-        return false;
-    };
-    matches!(
-        dir.find(name, None),
-        Ok(Found::File(_, found)) if found.dev() == ours.dev() && found.ino() == ours.ino()
-    )
-}
-
-/// 書きかけを置くファイルを新しく作る。すでにある名前は使わず、別の名前を試す。
-fn create_temporary(
-    files: &(impl Files + ?Sized),
-    dir: &Dir,
-    name: &OsStr,
-) -> std::io::Result<(OsString, File)> {
-    let mut taken = None;
-    for attempt in 0..64 {
-        let temporary = temporary_name(name, attempt);
-        match files.create(dir, &temporary, PRIVATE_FILE) {
-            Ok(file) => return Ok((temporary, file)),
-            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => taken = Some(error),
-            Err(error) => return Err(error),
-        }
-    }
-    Err(taken.unwrap_or_else(|| std::io::ErrorKind::AlreadyExists.into()))
-}
-
 /// `content` を、壊れない手順で `dir` の `name` に置く。返すのは、置いたファイルを、うしろに足せるように開いたもの。
 ///
 /// 失敗したら、`name` に何もなかったなら、何もないまま (置いたあとで失敗したら、置いたものを消す)。
@@ -372,27 +345,27 @@ fn install(
     name: &OsStr,
     content: &[u8],
 ) -> std::io::Result<File> {
-    let (temporary, mut file) = create_temporary(files, dir, name)?;
-    let written = files
-        .write(&mut file, content)
-        .and_then(|()| files.sync(&file));
-    if let Err(error) = written {
-        let _ = removal::own_temporary(files, dir, &temporary);
-        return Err(error);
-    }
-    // まず「なければ」置く: 置けたなら、前の記録はなかった。
-    let mut fresh = true;
-    let mut renamed = files.rename(dir, &temporary, name, Replace::Never);
-    if matches!(&renamed, Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists) {
-        fresh = false;
-        renamed = files.rename(dir, &temporary, name, Replace::Existing);
-    }
-    if let Err(error) = renamed {
-        // 「失敗した」と言われても、置き換わっていることがある (応答だけが失われた)。名前が指すものを見て決める。
-        if !is_the_file(dir, name, &file) {
-            let _ = removal::own_temporary(files, dir, &temporary);
+    let mut draft = Draft::create(files, dir, name, PRIVATE_FILE, 0)?;
+    let written = draft.write(files, content).and_then(|()| draft.seal(files));
+    let sealed = match written {
+        Ok(sealed) => sealed,
+        Err(error) => {
+            let _ = removal::own_temporary(files, dir, &draft);
             return Err(error);
         }
+    };
+    // まず「なければ」置く: 置けたなら、前の記録はなかった。前の記録があれば、置き換える
+    // (このフォルダに記録を書くのは、フォルダを排他しているこのアプリだけ)。
+    let aside = |attempt| temporary_name(name, attempt);
+    let mut fresh = true;
+    let mut placed = moves::promote(files, dir, &sealed, name, aside);
+    if matches!(&placed, Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists) {
+        fresh = false;
+        placed = moves::overwrite(files, dir, &sealed, name, None);
+    }
+    if let Err(error) = placed {
+        let _ = removal::own_temporary(files, dir, &sealed);
+        return Err(error);
     }
     if let Err(error) = files.sync_dir(dir) {
         if fresh {
@@ -401,7 +374,7 @@ fn install(
         return Err(error);
     }
     // 置き換えたあとも、開いたままのファイルは同じもの。書く位置は、いま書いた中身の終わり。
-    Ok(file)
+    Ok(draft.into_file())
 }
 
 /// 記録を消す (取り戻した・捨てた・保存した)。消したことも、ディスクに届かせる。なければ何もしない。
@@ -582,7 +555,7 @@ impl Folder {
                 ours_alone(&found).is_ok() && file.read_exact(&mut start).is_ok() && start == MAGIC;
             if ours {
                 // 消せなくても、起動は続ける (書きかけが残るだけ)。
-                let _ = removal::stale_temporary(files, &self.dir, name);
+                let _ = removal::stale_temporary(files, &self.dir, name, &Stamp::of(&found));
             }
         }
     }

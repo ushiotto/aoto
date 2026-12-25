@@ -1,13 +1,16 @@
 // 仕事 (音声ファイルを持っていく保存など、アプリが別のスレッドで進める長い準備) が進んでいるあいだの画面。
-import { screen, within } from "@testing-library/react";
+import { act, screen, within } from "@testing-library/react";
 import { beforeEach, expect, test, vi } from "vitest";
 import * as api from "../api";
+import { RESUBSCRIBE_MS } from "../hooks/useViewSync";
+import { JOB_SILENCE_MS } from "../logic/jobs";
 import type { Job } from "../types";
 import {
   answering,
   askToClose,
   DOC,
   endJob,
+  jobBecomes,
   lastRequest,
   live,
   renderApp,
@@ -106,4 +109,35 @@ test("closing after a save quits once the job has saved the project", async () =
   await vi.waitFor(() => {
     expect(lastRequest()).toEqual({ op: "quit", discard: false, ...seen(4) });
   });
+});
+
+test("a job whose end is never announced disappears once the app is asked again", async () => {
+  await renderApp();
+  vi.useFakeTimers();
+  try {
+    tellJob(running);
+    expect(bar().getByRole("button", { name: "やめる" })).toBeDefined();
+    jobBecomes(null);
+    await act(() => vi.advanceTimersByTimeAsync(JOB_SILENCE_MS));
+    expect(bar().queryByRole("button", { name: "やめる" })).toBeNull();
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+test("a job can still be cancelled after subscribing failed, and the subscription is tried again", async () => {
+  vi.mocked(api.onJobChanged).mockReset().mockRejectedValueOnce(new Error("not yet"));
+  jobBecomes({ ...running, kind: "import" });
+  await renderApp();
+  expect(bar().getByRole("button", { name: "やめる" })).toBeDefined();
+  expect(api.onJobChanged).toHaveBeenCalledTimes(1);
+  vi.mocked(api.onJobChanged).mockResolvedValue(vi.fn<() => void>());
+  await vi.waitFor(
+    () => {
+      expect(api.onJobChanged).toHaveBeenCalledTimes(2);
+    },
+    { timeout: RESUBSCRIBE_MS * 2 },
+  );
+  tellJob(null);
+  expect(bar().queryByRole("button", { name: "やめる" })).toBeNull();
 });

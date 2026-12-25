@@ -133,13 +133,13 @@ use aoto_file::assets::{self, Located, Ready};
 use aoto_file::recovery::{Entry, Recovered};
 use aoto_file::{
     AssetCheck, AssetError, AssetFolder, Depth, Disk, FileError, Files, Held, Identity, LeftFile,
-    Progress, Quarantined, References, Unused, UnusedFile,
+    Progress, Quarantined, References, Target, Unused, UnusedFile,
 };
 use aoto_ipc::{
     Answer, AssetAnswer, AssetDepth, AssetFile, AssetReport, AssetState, AssetStatus, AudioChange,
     AudioRefusal, AudioReport, DocumentId, Failure, FileIdentity, Heard, Job, JobId, LeftAsset,
     LeftBehind, Playhead, PlayheadChange, Protection, ProtectionChange, QuarantinedAssets, Refusal,
-    Request, RequestClass, Response, View,
+    Request, RequestClass, Response, ResultOf, View,
 };
 
 pub use document::{file_document, Document, ProjectFile};
@@ -254,35 +254,38 @@ impl Error {
     /// ディスクのファイルが、信じていた中身と違ったのか (保存の競合、いまのファイルのものではない記録)。
     #[must_use]
     pub fn is_conflict(&self) -> bool {
-        matches!(
-            self.cause(),
-            Self::File(FileError::Conflict { .. }) | Self::JournalMismatch { .. }
-        )
+        match self.cause() {
+            Self::File(FileError::Conflict { .. }) | Self::JournalMismatch { .. } => true,
+            Self::File(error @ FileError::Displaced(_)) => error.written().is_none(),
+            _ => false,
+        }
     }
 
     /// **依頼は実行された**が、ディスクへの書き出しを確かめられなかったのか (保存の置き換えは済んだ・記録は消えた)。
     /// ほかの失敗と違って、状態は変わっている。同じ依頼を送り直すと、2 度実行することになる。
     #[must_use]
     pub fn is_not_durable(&self) -> bool {
-        matches!(
-            self.cause(),
-            Self::File(
-                FileError::NotDurable { .. }
-                    | FileError::Recovery(aoto_file::recovery::JournalError::NotDurable { .. })
-            )
-        )
+        match self.cause() {
+            Self::File(FileError::Recovery(error)) => {
+                matches!(error, aoto_file::recovery::JournalError::NotDurable { .. })
+            }
+            Self::File(error) => error.written().is_some(),
+            _ => false,
+        }
     }
 
     /// 保存の競合で、そのときディスクにあった版の指紋 (確かめたうえで置き換えるときに、依頼に書くもの)。
     #[must_use]
     pub fn found(&self) -> Option<FileIdentity> {
-        match self.cause() {
-            Self::File(FileError::Conflict { found, .. }) => found.map(|found| FileIdentity {
-                bytes: found.bytes(),
-                sha256: found.sha256(),
-            }),
+        let found = match self.cause() {
+            Self::File(FileError::Conflict { found, .. }) => *found,
+            Self::File(FileError::Displaced(displaced)) => displaced.found,
             _ => None,
-        }
+        };
+        found.map(|found| FileIdentity {
+            bytes: found.bytes(),
+            sha256: found.sha256(),
+        })
     }
 
     /// ほかの aoto がファイルを書き換えている最中で、待つ時間を過ぎたのか。
@@ -403,8 +406,8 @@ pub struct App {
 struct AssetWork {
     left_behind: Option<LeftBehind>,
     report: Option<Box<AssetReport>>,
-    /// 中身まで読んで確かめた結果 (検証)。
-    checked: Option<BTreeMap<Identity, AssetCheck>>,
+    /// 終わったときの文書・場所・revision。あとから尋ねられた結果 ([`Request::JobStatus`]) は、いまの文書のことではない。
+    of: Option<Box<ResultOf>>,
 }
 
 /// [`App::execute`] に渡すもの: 依頼か、準備の終わった仕事 ([`Finished`])。どちらも、そのまま渡せる。
@@ -626,11 +629,40 @@ impl App {
     /// 画面が描くのに必要なものの写し。
     #[must_use]
     pub fn view(&self) -> View {
-        self.view_with(None)
+        let session = self.document.session();
+        let assets = self.asset_states();
+        View {
+            document: self.document.id(),
+            sequence: self.sequence,
+            project: session.project().clone(),
+            revision: session.revision(),
+            runtime: session.runtime().clone(),
+            playhead: self.playhead().playhead,
+            path: self
+                .document
+                .path()
+                .map(|path| path.to_string_lossy().into_owned()),
+            dirty: self.document.dirty(),
+            recovery: self.recovery.as_ref().map_or_else(
+                |_| Vec::new(),
+                |recovery| recovery.recoverable(self.document.path()),
+            ),
+            recovery_bytes: self.recovery.as_ref().map_or(0, Recovery::pending_bytes),
+            protection: self.protection(),
+            recovered: self.document.recovered().cloned(),
+            audio: None,
+            asset_help: self.asset_help(&assets),
+            assets,
+            left_behind: None,
+            asset_report: None,
+            job: self.job(),
+            started: None,
+            result_of: None,
+        }
     }
 
-    /// 使っている音声ファイルの状態。`checked` に中身まで確かめた結果があれば、それを。なければ、あるかと長さだけを見る。
-    fn asset_states(&self, checked: Option<&BTreeMap<Identity, AssetCheck>>) -> Vec<AssetState> {
+    /// 使っている音声ファイルの状態。いつも、いま見たもの: あるかと長さだけ (中身まで確かめた結果は、[`AssetReport::verified`])。
+    fn asset_states(&self) -> Vec<AssetState> {
         let project = &self.document.session().project().assets;
         if project.is_empty() {
             return Vec::new();
@@ -640,21 +672,36 @@ impl App {
             Ok(folder) => folder.check(contents, Depth::Quick),
             Err(error) => vec![without_folder(&error); project.len()],
         };
-        let state = |(asset, quick): (&aoto_core::Asset, AssetCheck)| {
-            let full = checked.and_then(|checked| checked.get(&asset.source.content));
-            AssetState {
-                asset: asset.id,
-                file: asset.file_name(),
-                checked: full.map_or(AssetDepth::Length, |_| AssetDepth::Content),
-                state: match full.copied().unwrap_or(quick) {
-                    AssetCheck::Ok => AssetStatus::Ok,
-                    AssetCheck::Missing => AssetStatus::Missing,
-                    AssetCheck::Changed => AssetStatus::Changed,
-                    AssetCheck::Unreadable => AssetStatus::Unreadable,
-                },
-            }
-        };
-        project.iter().zip(quick).map(state).collect()
+        let states = project.iter().zip(quick);
+        states
+            .map(|(asset, check)| asset_state(asset, check, AssetDepth::Length))
+            .collect()
+    }
+
+    /// 中身まで確かめた結果 `checked` を、いまの文書の音声ファイルの順で。確かめているあいだに足されたものは、入らない。
+    fn verified(&self, checked: &BTreeMap<Identity, AssetCheck>) -> AssetWork {
+        let assets = &self.document.session().project().assets;
+        let states = assets.iter().filter_map(|asset| {
+            let check = checked.get(&asset.source.content)?;
+            Some(asset_state(asset, *check, AssetDepth::Content))
+        });
+        AssetWork {
+            report: Some(Box::new(AssetReport {
+                verified: Some(states.collect()),
+                ..AssetReport::default()
+            })),
+            ..AssetWork::default()
+        }
+    }
+
+    /// いま終わった仕事の結果が、どの文書の、どの状態のものか。
+    fn result_of(&self) -> ResultOf {
+        let path = self.document.path();
+        ResultOf {
+            document: self.document.id(),
+            path: path.map(|path| path.to_string_lossy().into_owned()),
+            revision: self.document.session().revision(),
+        }
     }
 
     /// いまの文書の音声ファイルのフォルダ: 保存してあれば、その隣。まだなら、復旧用の記録の隣。
@@ -806,14 +853,11 @@ impl App {
                 self.begin(request, Commit::Verify, plan)
             }
             // 読むものがない。
-            Ok(_) => Ok(Begun::Done(AssetWork::default())),
+            Ok(_) => Ok(Begun::Done(self.verified(&BTreeMap::new()))),
             Err(error) => {
                 let state = without_folder(&error);
                 let checked = contents.into_iter().map(|content| (content, state));
-                Ok(Begun::Done(AssetWork {
-                    checked: Some(checked.collect()),
-                    ..AssetWork::default()
-                }))
+                Ok(Begun::Done(self.verified(&checked.collect())))
             }
         }
     }
@@ -855,7 +899,8 @@ impl App {
         self.begin(request, Commit::Restore, plan)
     }
 
-    /// 保存する。別の場所への保存で、持っていく音声ファイルがあれば、写す仕事を始める。
+    /// 保存する。別の場所への保存で、持っていく音声ファイルがあるか、保存先にもう何かあれば、仕事にする:
+    /// 写すのも、保存先を読んで比べるのも、長くかかりうる。
     fn save(
         &mut self,
         request: &Request,
@@ -866,17 +911,22 @@ impl App {
         if let Some(target) = elsewhere {
             aoto_file::save::check_destination(target, self.recovery_area.as_deref())?;
             let contents = self.document.session().asset_contents();
+            // 比べるだけなら、ほかの仕事が進んでいるときは、ここで比べる (読むのは、プロジェクトファイルの上限まで)。
+            let long = !contents.is_empty()
+                || (self.jobs.running.is_none() && aoto_file::is_taken(target));
             // いまのフォルダを開けなくても、保存は止めない (持っていけなかったものは、`View::assets` に出る)。
-            if let (false, Ok(from)) = (contents.is_empty(), self.asset_folder()) {
+            if let (true, Ok(from)) = (long, self.asset_folder()) {
                 self.may_begin(aoto_ipc::Expected::NOTHING)?;
-                self.document.check_save(target, acknowledged)?;
-                let to = AssetFolder::of_project(target)?;
-                let commit = Commit::Save {
+                let plan = Plan::SaveAs {
                     path: target.to_owned(),
-                    acknowledged,
+                    belief: self.document.belief(target, acknowledged),
+                    writing: self.document.check_target(target)?,
+                    from,
+                    to: AssetFolder::of_project(target)?,
+                    contents,
                 };
-                let plan = Plan::Bring { from, to, contents };
-                return self.begin(request, commit, plan);
+                let path = target.to_owned();
+                return self.begin(request, Commit::Save { path }, plan);
             }
         }
         let left_behind = self.write(path, acknowledged, None)?;
@@ -925,7 +975,7 @@ impl App {
                 let left = ready.commit(&self.asset_folder()?)?;
                 work.left_behind = left_behind(&from, left);
             }
-            (Commit::Verify, Prepared::Verify(checked)) => work.checked = Some(checked),
+            (Commit::Verify, Prepared::Verify(checked)) => work = self.verified(&checked),
             (Commit::Unused, Prepared::Survey(survey)) => {
                 let folder = self.asset_folder()?;
                 let references = self.references()?;
@@ -952,8 +1002,8 @@ impl App {
                     ..AssetReport::default()
                 }));
             }
-            (Commit::Save { path, acknowledged }, Prepared::Bring(ready)) => {
-                work.left_behind = self.write(Some(&path), acknowledged, Some(ready))?;
+            (Commit::Save { path }, Prepared::SaveAs(target, ready)) => {
+                work.left_behind = self.write(Some(&path), None, Some((target, ready)))?;
             }
             (
                 Commit::Recover {
@@ -978,6 +1028,10 @@ impl App {
         let (request, name) = (running.request.clone(), running.name());
         match self.commit(running, finished) {
             Ok(work) => {
+                let work = AssetWork {
+                    of: Some(Box::new(self.result_of())),
+                    ..work
+                };
                 self.jobs.remember(name, Ok(work.clone()));
                 Ok(self.passed(&request, None, &work))
             }
@@ -1013,13 +1067,13 @@ impl App {
         running.stop(why);
     }
 
-    /// ファイルに書く。`ready` は、保存先に写し終えた音声ファイル。まだどこにも保存していなかった文書なら、
+    /// ファイルに書く。`ready` は、保存先を比べた結果 (`acknowledged` は、もう使ってある) と、保存先に写し終えた音声ファイル。まだどこにも保存していなかった文書なら、
     /// 写せなかった音声ファイルを、もとの場所に残す。
     fn write(
         &mut self,
         path: Option<&Path>,
         acknowledged: Option<Identity>,
-        ready: Option<Ready<jobs::Disk>>,
+        ready: Option<(Target, Ready<jobs::Disk>)>,
     ) -> Result<Option<LeftBehind>, Error> {
         let shown = self.asset_folder().ok();
         let shown = shown.map_or_else(PathBuf::new, |folder| folder.path());
@@ -1048,38 +1102,6 @@ impl App {
             self.forget_journal(self.document.id());
         }
         saved.map(|()| left_behind(&shown, left))
-    }
-
-    fn view_with(&self, checked: Option<&BTreeMap<Identity, AssetCheck>>) -> View {
-        let session = self.document.session();
-        let assets = self.asset_states(checked);
-        View {
-            document: self.document.id(),
-            sequence: self.sequence,
-            project: session.project().clone(),
-            revision: session.revision(),
-            runtime: session.runtime().clone(),
-            playhead: self.playhead().playhead,
-            path: self
-                .document
-                .path()
-                .map(|path| path.to_string_lossy().into_owned()),
-            dirty: self.document.dirty(),
-            recovery: self.recovery.as_ref().map_or_else(
-                |_| Vec::new(),
-                |recovery| recovery.recoverable(self.document.path()),
-            ),
-            recovery_bytes: self.recovery.as_ref().map_or(0, Recovery::pending_bytes),
-            protection: self.protection(),
-            recovered: self.document.recovered().cloned(),
-            audio: None,
-            asset_help: self.asset_help(&assets),
-            assets,
-            left_behind: None,
-            asset_report: None,
-            job: self.job(),
-            started: None,
-        }
     }
 
     /// 通った編集を、復旧用の記録に書き留める。
@@ -1450,8 +1472,23 @@ impl App {
             audio,
             left_behind: work.left_behind.clone(),
             asset_report: work.report.clone(),
-            ..self.view_with(work.checked.as_ref())
+            result_of: work.of.clone(),
+            ..self.view()
         }
+    }
+}
+
+fn asset_state(asset: &aoto_core::Asset, check: AssetCheck, checked: AssetDepth) -> AssetState {
+    AssetState {
+        asset: asset.id,
+        file: asset.file_name(),
+        checked,
+        state: match check {
+            AssetCheck::Ok => AssetStatus::Ok,
+            AssetCheck::Missing => AssetStatus::Missing,
+            AssetCheck::Changed => AssetStatus::Changed,
+            AssetCheck::Unreadable => AssetStatus::Unreadable,
+        },
     }
 }
 
@@ -1519,6 +1556,7 @@ fn report(unused: Unused) -> AssetReport {
         unused: files(unused.files),
         moved_to: unused.moved_to,
         restored: Vec::new(),
+        verified: None,
         removed: files(unused.removed),
         left: unused.left.into_iter().map(left_asset).collect(),
         quarantine: unused.quarantine.into_iter().map(batch).collect(),

@@ -179,13 +179,53 @@ fn progress_is_told_when_it_changes_and_again_from_time_to_time_until_the_end() 
         })
     };
     let mut feed = Feed::default();
-    assert_eq!(feed.next(None), None);
-    assert_eq!(feed.next(job(1)).expect("changed").job, job(1));
-    let again = (0..100).filter(|_| feed.next(job(1)).is_some()).count();
+    let mut next = |now: Option<Job>, reaches: bool| {
+        let mut told = None;
+        let sent = feed.tell(now, |change| {
+            told = Some(change.job);
+            if reaches {
+                Ok(())
+            } else {
+                Err(())
+            }
+        });
+        assert_eq!(sent.is_err(), told.is_some() && !reaches);
+        told
+    };
+    assert_eq!(next(None, true), None);
+    assert_eq!(next(job(1), true), Some(job(1)));
+    let again = (0..100).filter(|_| next(job(1), true).is_some()).count();
     assert_eq!(again, 5);
-    assert_eq!(feed.next(job(2)).expect("changed").job, job(2));
-    assert_eq!(feed.next(None).expect("ended").job, None);
-    assert!((0..100).all(|_| feed.next(None).is_none()));
+    assert_eq!(next(job(2), true), Some(job(2)));
+    // 終わったことを知らせられなければ、届くまで、時々知らせ直す。
+    assert_eq!(next(None, false), Some(None));
+    let again: Vec<_> = (0..40).filter_map(|_| next(None, false)).collect();
+    assert_eq!(again, [None, None]);
+    let again: Vec<_> = (0..100).filter_map(|_| next(None, true)).collect();
+    assert_eq!(again, [None], "届いたら、もう知らせない");
+}
+
+/// 結果を取り出してから知らせるまでのあいだに、次の仕事が始まっても、前の仕事の終わりは、始めた側に届く。
+#[test]
+fn the_end_of_a_job_reaches_its_starter_even_when_the_next_job_starts_at_once() {
+    for _ in 0..200 {
+        let bench = Bench::new("next");
+        answer(&bench.state, &bench.import()).expect("begin");
+        let work = bench.work();
+        std::thread::scope(|scope| {
+            let told = scope.spawn(|| bench.state.work_through(work));
+            // 前の仕事が確定したとたんに、次を始める。
+            while answer(&bench.state, &Request::AssetVerify).is_err() {
+                std::hint::spin_loop();
+            }
+            let told = told.join().expect("join");
+            assert!(matches!(told, Told::Ended(_)), "{told:?}");
+        });
+        assert!(matches!(
+            bench.state.work_through(bench.work()),
+            Told::Ended(_)
+        ));
+    }
 }
 
 /// 準備は、`app` の錠を取らずに進む: ほかの依頼が錠を持ったままでも、読み終えるところまで行く。

@@ -48,15 +48,14 @@ use std::time::Duration;
 use aoto_audiofile::{Encoding, WavReader};
 use aoto_core::{asset_file_name, AssetSource, Identity, MAX_ASSET_BYTES, MAX_ASSET_NAME_BYTES};
 
-use crate::dir::{ours_alone, Dir, Found, Taken};
+use crate::dir::{is_exhausted, ours_alone, Dir, Found, Look, Taken};
 use crate::identity::{exactly, read_some, Hashing, Stamp};
 use crate::progress::{Metered, Part, Progress};
-use crate::quarantine::{self, Entry, Quarantined};
-use crate::removal::{self, Expired};
-use crate::save::{
-    create_temporary, is_temporary_of, lock, Disk, Files, Notes, Place, Replace, WriteLock,
-};
-use crate::FileError;
+use crate::quarantine::{self, Entry, Quarantined, Verified};
+use crate::removal::{self, Cleared, Expired};
+use crate::save::{is_temporary_of, lock, Notes, Place, WriteLock};
+use crate::temporary::{Draft, Own, Sealed};
+use crate::{moves, Disk, FileError, Files};
 
 /// 取り込みが断った理由。どれも、プロジェクトは変わらず、中身の名前のファイルも増えていない。
 #[derive(Debug, thiserror::Error)]
@@ -200,8 +199,12 @@ pub(crate) const LOCK_FILE: &str = ".import.lock";
 /// 写せなかったものを、片付けずに残すという書き付け ([`keep_behind`])。
 const KEPT: &str = "kept.json";
 
-/// 名前と中身の合わないファイルをよけるとき、いくつまで名前を試すか。
-const ASIDE_ATTEMPTS: u32 = 1024;
+/// 中身の名前 `name` にあった、中身の違うファイルをよける名前。
+fn aside(name: &OsStr, attempt: u32) -> OsString {
+    let mut aside = name.to_owned();
+    aside.push(format!(".aside-{attempt}"));
+    aside
+}
 
 impl AssetFolder {
     /// プロジェクトファイル `project` のアセットのフォルダ: `<ファイル名>.assets`。
@@ -308,11 +311,14 @@ impl AssetFolder {
     #[must_use]
     pub fn is_quarantined(&self, content: &Identity) -> bool {
         let name = OsString::from(asset_file_name(content));
-        let batches = self.open().ok().flatten();
-        let batches = batches.and_then(|dir| quarantine::batches(&dir).ok());
-        let whole = Some((true, content.bytes()));
-        let mut batches = batches.iter().flatten();
-        batches.any(|batch| matches!(batch.dir.length_of(&name), Ok(found) if found == whole))
+        let Some(dir) = self.open().ok().flatten() else {
+            return false;
+        };
+        let batches = quarantine::batch_names(&dir).unwrap_or_default();
+        batches.iter().any(|batch| {
+            let within = Path::new(batch).join(&name);
+            matches!(dir.look(within.as_os_str()), Ok(Look::File(now)) if now.bytes() == content.bytes())
+        })
     }
 
     /// `contents` の状態を、同じ順で返す。フォルダは 1 度だけ開き、同じ中身は 1 度だけ読む。
@@ -322,41 +328,53 @@ impl AssetFolder {
         contents: impl IntoIterator<Item = &'a Identity>,
         depth: Depth,
     ) -> Vec<AssetCheck> {
-        self.checked(&Disk, contents, depth, &Progress::default())
+        let dir = self.open();
+        let progress = Progress::default();
+        once_each(contents, |content| {
+            let part = progress.part(content.bytes());
+            match &dir {
+                Ok(Some(dir)) => {
+                    check_one(&Disk, dir, content, depth, &part).unwrap_or(AssetCheck::Unreadable)
+                }
+                Ok(None) => AssetCheck::Missing,
+                Err(_) => AssetCheck::Unreadable,
+            }
+        })
     }
 
     /// `contents` の中身を、すべて読んで確かめる ([`Depth::Full`])。長くかかるので、`progress` を進めながら。
-    #[must_use]
+    ///
+    /// # Errors
+    ///
+    /// やめると言われたとき。開けるファイルの数が尽きたとき (「ない」「読めない」と、言わない)。
     pub fn verify(
         &self,
         files: &(impl Files + ?Sized),
         contents: &BTreeSet<Identity>,
         progress: &Progress,
-    ) -> BTreeMap<Identity, AssetCheck> {
+    ) -> Result<BTreeMap<Identity, AssetCheck>, FileError> {
         progress.expect(total_bytes(contents));
-        let checks = self.checked(files, contents, Depth::Full, progress);
-        contents.iter().copied().zip(checks).collect()
-    }
-
-    fn checked<'a>(
-        &self,
-        files: &(impl Files + ?Sized),
-        contents: impl IntoIterator<Item = &'a Identity>,
-        depth: Depth,
-        progress: &Progress,
-    ) -> Vec<AssetCheck> {
         let dir = self.open();
-        let one = |content: &Identity| {
+        let mut checks = BTreeMap::new();
+        for content in contents {
             let part = progress.part(content.bytes());
-            match &dir {
-                Ok(Some(dir)) => {
-                    check_one(files, dir, content, depth, &part).unwrap_or(AssetCheck::Unreadable)
-                }
+            let check = match &dir {
+                Ok(Some(dir)) => match check_one(files, dir, content, Depth::Full, &part) {
+                    Err(error) if is_exhausted(&error) => {
+                        return Err(FileError::io_at_owned(self.path())(error));
+                    }
+                    check => check.unwrap_or(AssetCheck::Unreadable),
+                },
                 Ok(None) => AssetCheck::Missing,
+                Err(FileError::Io { source, .. }) if is_exhausted(source) => {
+                    return dir.map(|_| checks)
+                }
                 Err(_) => AssetCheck::Unreadable,
-            }
-        };
-        once_each(contents, one)
+            };
+            part.check().map_err(FileError::io_at_owned(self.path()))?;
+            checks.insert(*content, check);
+        }
+        Ok(checks)
     }
 
     /// `dir` が、いまこのフォルダか。
@@ -421,13 +439,30 @@ fn holds_exactly(
 }
 
 /// `dir` の `name` が、名前どおりの中身のアセットなら、その中身と、読み始めたときの見た目。違えば、その理由。
+///
+/// 失敗 (外側の `Err`) は、やめると言われたとき、開けるファイルの数が尽きたとき: そのファイルのせいではない。
 pub(crate) fn identify_by_name(
     files: &(impl Files + ?Sized),
     dir: &Dir,
     name: &OsStr,
     part: &Part<'_>,
-) -> Result<(Identity, Stamp), String> {
-    let (file, found) = match dir.find(name, None).map_err(|error| error.to_string())? {
+) -> std::io::Result<Result<Verified, String>> {
+    let found = match dir.find(name, None) {
+        Err(error) if is_exhausted(&error) => return Err(error),
+        found => found.map_err(|error| error.to_string()),
+    };
+    let verified = found.and_then(|found| identify(files, found, name, part));
+    part.check()?;
+    Ok(verified)
+}
+
+fn identify(
+    files: &(impl Files + ?Sized),
+    found: Found,
+    name: &OsStr,
+    part: &Part<'_>,
+) -> Result<Verified, String> {
+    let (file, found) = match found {
         Found::File(file, found) => (file, found),
         Found::Missing => return Err("it is gone".to_owned()),
         Found::Other(what) => return Err(format!("it is {what}")),
@@ -442,8 +477,15 @@ pub(crate) fn identify_by_name(
     let input = Metered::new(files, file, part);
     let content = exactly(input, found.len()).map_err(|error| error.to_string())?;
     let content = content.ok_or("it changed while it was being read")?;
-    if name == OsStr::new(&asset_file_name(&content)) {
-        Ok((content, Stamp::of(&found)))
+    let asset = asset_file_name(&content);
+    if name == OsStr::new(&asset) {
+        Ok(Verified {
+            entry: Entry {
+                name: asset,
+                content,
+            },
+            stamp: Stamp::of(&found),
+        })
     } else {
         Err("its content does not match its name".to_owned())
     }
@@ -712,8 +754,10 @@ struct Writing<F: Files> {
     files: F,
     place: Place,
     notes: Notes,
-    /// 作って、まだ名前を付けていない書きかけ。
-    temporaries: BTreeSet<OsString>,
+    /// いま写している途中の書きかけ (1 度に 1 つ)。
+    draft: Option<Draft>,
+    /// 写し終えて、まだ名前を付けていない書きかけ。開いてはいない。
+    sealed: BTreeMap<OsString, Sealed>,
     /// 作った書きかけの数。
     made: u32,
     lock: WriteLock,
@@ -742,18 +786,25 @@ impl<F: Files> Writing<F> {
         let Task {
             files, progress, ..
         } = task;
-        WriteLock::sweep_with(&lock, &place, |found| {
+        WriteLock::sweep_with(&lock, &files, &place, |found| {
             // 大きさは前もって分からないので、進み具合には数えない。やめると言われたら、書き留めを残して止まる。
+            // 1 つずつ開く: 書きかけがいくつ残っていても、開けるファイルの数を使い切らない。
             let part = progress.part(0);
+            let changed = || std::io::Error::other("it changed while it was being read");
             let mut entries = Vec::new();
-            for (name, file) in found {
-                let length = file.metadata()?.len();
-                let content = exactly(Metered::new(&files, file, &part), length)?;
-                let changed = || std::io::Error::other("it changed while it was being read");
-                entries.push(Entry {
+            for (name, stamp) in found {
+                let Found::File(file, now) = place.dir().find(&name, None)? else {
+                    return Err(changed());
+                };
+                if Stamp::of(&now) != stamp {
+                    return Err(changed());
+                }
+                let content = exactly(Metered::new(&files, file, &part), stamp.bytes())?;
+                let entry = Entry {
                     name: name.to_string_lossy().into_owned(),
                     content: content.ok_or_else(changed)?,
-                });
+                };
+                entries.push(Verified { entry, stamp });
             }
             quarantine::admit(&files, place.dir(), &entries, INTERRUPTED).map(drop)
         })?;
@@ -761,7 +812,8 @@ impl<F: Files> Writing<F> {
             files,
             place,
             notes: Notes::default(),
-            temporaries: BTreeSet::new(),
+            draft: None,
+            sealed: BTreeMap::new(),
             made: 0,
             lock,
         })
@@ -773,43 +825,40 @@ impl<F: Files> Writing<F> {
 
     /// `input` を、書きかけに写す。確かめておいた長さを超えたら、終わりまで読まずにやめる (`Ok(None)`):
     /// 書き足され続けているファイル (録音中のものなど) を、追いかけない。
-    fn copy(&mut self, input: Input<'_>) -> Result<Option<(OsString, Identity)>, FileError> {
-        let (temporary, mut output) = create_temporary(&self.files, &self.place, 0o666, self.made)?;
-        self.made = self.made.saturating_add(1);
-        self.temporaries.insert(temporary.clone());
+    fn copy(&mut self, input: Input<'_>) -> Result<Option<(Sealed, Identity)>, FileError> {
+        let Self {
+            files, place, lock, ..
+        } = self;
+        let io = FileError::io_at_owned(place.dir().path().to_owned());
+        let made = self.made;
+        self.made = made.saturating_add(1);
+        let created = Draft::create(files, place.dir(), place.name(), 0o666, made);
+        let draft = match created {
+            Ok(draft) => self.draft.insert(draft),
+            Err(error) => return Err(io(error)),
+        };
         let copied = (|| {
-            WriteLock::note(
-                &self.lock,
-                &self.place,
-                &mut self.notes,
-                &temporary,
-                &output,
-            )?;
+            WriteLock::note(lock, files, place, &mut self.notes, draft)?;
             let mut hashing = Hashing::default();
             let mut buffer = vec![0_u8; 256 * 1024];
-            let mut reader = Metered::new(&self.files, input.file, input.part);
+            let mut reader = Metered::new(files, input.file, input.part);
             while let Some(read) = read_some(&mut reader, &mut buffer)? {
                 hashing.update(read);
                 if hashing.bytes() > input.length {
                     return Ok(None);
                 }
-                self.files.write(&mut output, read)?;
+                draft.write(files, read)?;
             }
             input.part.check()?;
-            self.files.sync(&output)?;
-            Ok(Some(hashing.finish()))
+            Ok(Some((draft.seal(files)?, hashing.finish())))
         })();
-        match copied {
-            Ok(Some(content)) => Ok(Some((temporary, content))),
-            Ok(None) => {
-                self.discard(&temporary);
-                Ok(None)
-            }
-            Err(error) => {
-                self.discard(&temporary);
-                Err(FileError::io(self.dir().path())(error))
-            }
+        if let Ok(Some((sealed, _))) = &copied {
+            self.draft = None;
+            self.sealed.insert(sealed.name().to_owned(), sealed.clone());
+        } else {
+            self.drop_draft();
         }
+        copied.map_err(io)
     }
 
     /// もとのファイルを写し、写したものが、確かめたとおりのものかを見る。
@@ -817,33 +866,47 @@ impl<F: Files> Writing<F> {
         &mut self,
         original: &Original,
         part: &Part<'_>,
-    ) -> Result<(OsString, Identity), FileError> {
+    ) -> Result<(Sealed, Identity), FileError> {
         use std::io::Seek as _;
         let io = || FileError::io(&original.path);
         let mut file = original.file.try_clone().map_err(io())?;
         file.rewind().map_err(io())?;
         let length = original.found.len();
         let copied = self.copy(Input { file, length, part })?;
-        let (temporary, content) = copied.ok_or_else(|| original.changed())?;
-        let shown = self.dir().shown(&temporary);
-        let found = self.dir().find(&temporary, None);
-        let Found::File(file, _) = found.map_err(FileError::io(&shown))? else {
-            return Err(original.changed());
+        let (sealed, content) = copied.ok_or_else(|| original.changed())?;
+        let shown = self.dir().shown(sealed.name());
+        let found = self.dir().find(sealed.name(), None);
+        let Found::File(file, found) = found.map_err(FileError::io(&shown))? else {
+            return Err(changed(shown));
         };
+        // 開き直したのが、いま写したものでなければ (名前を替えられた)、ヘッダーを読んでも意味がない。
+        if !sealed.is(&Stamp::of(&found)) {
+            return Err(changed(shown));
+        }
         let same = content.bytes() == length
             && original.is_untouched().map_err(io())?
             && inspect(&file, &shown).is_ok_and(|facts| facts == original.facts);
         if same {
-            Ok((temporary, content))
+            Ok((sealed, content))
         } else {
             Err(original.changed())
         }
     }
 
-    /// 書きかけを捨てる。消せなければ、書き留めを残す (次の書き手が片付ける)。
-    fn discard(&mut self, temporary: &OsStr) {
-        if removal::own_temporary(&self.files, self.place.dir(), temporary).is_ok() {
-            self.temporaries.remove(temporary);
+    /// 書きかけを捨てる。消せなければ、覚えたままにする (書き留めが残り、次の書き手が片付ける)。
+    fn discard(&mut self, sealed: &Sealed) {
+        let cleared = removal::own_temporary(&self.files, self.place.dir(), sealed);
+        if matches!(cleared, Ok(Cleared::Gone)) {
+            self.sealed.remove(sealed.name());
+        }
+    }
+
+    /// 写している途中の書きかけを捨てる。消せなければ、覚えたままにする。
+    fn drop_draft(&mut self) {
+        let Some(draft) = &self.draft else { return };
+        let cleared = removal::own_temporary(&self.files, self.place.dir(), draft);
+        if matches!(cleared, Ok(Cleared::Gone)) {
+            self.draft = None;
         }
     }
 
@@ -866,11 +929,11 @@ impl<F: Files> Writing<F> {
         })
     }
 
-    /// `content` の書きかけ `temporary` を、名前を付けるばかりにする。
+    /// `content` の書きかけ `sealed` を、名前を付けるばかりにする。
     fn piece(
         &self,
         content: Identity,
-        temporary: Option<OsString>,
+        sealed: Option<Sealed>,
         there: There,
         wrong: Wrong,
     ) -> Result<Piece, FileError> {
@@ -886,7 +949,7 @@ impl<F: Files> Writing<F> {
             }
             _ => Ok(Piece {
                 content,
-                temporary,
+                sealed,
                 there,
             }),
         }
@@ -896,14 +959,13 @@ impl<F: Files> Writing<F> {
     fn recheck(&self, piece: &Piece) -> Result<Act, FileError> {
         let name = OsString::from(asset_file_name(&piece.content));
         let shown = self.dir().shown(&name);
-        let now = self.dir().find(&name, None);
-        let now = match now.map_err(FileError::io(&shown))? {
-            Found::Missing => None,
-            Found::File(_, found) => Some(Some(Stamp::of(&found))),
-            Found::Other("a folder") => return Err(changed(shown)),
-            Found::Other(_) => Some(None),
+        let now = match self.dir().look(&name).map_err(FileError::io(&shown))? {
+            Look::Missing => None,
+            Look::File(now) => Some(Some(now)),
+            Look::Other if self.dir().is_folder(&name) => return Err(changed(shown)),
+            Look::Other => Some(None),
         };
-        match (now, piece.there, &piece.temporary) {
+        match (now, piece.there, &piece.sealed) {
             // 確かめたあとで消えていても、写したものがあれば、それを置ける。
             (None, _, Some(_)) => Ok(Act::Place),
             (Some(Some(now)), There::Same(then), _) if now == then => Ok(Act::Use),
@@ -916,46 +978,38 @@ impl<F: Files> Writing<F> {
     fn place(&mut self, piece: &Piece, act: Act) -> Result<(), FileError> {
         let name = OsString::from(asset_file_name(&piece.content));
         let io = || FileError::io_at_owned(self.place.dir().shown(&name));
-        let Some(temporary) = &piece.temporary else {
+        let Some(sealed) = &piece.sealed else {
             return Ok(());
         };
         if act == Act::Use {
-            self.discard(temporary);
+            self.discard(sealed);
             return Ok(());
         }
+        let (files, dir) = (&self.files, self.place.dir());
+        let aside = |attempt| aside(&name, attempt);
         if act == Act::SetAsideAndPlace {
-            self.set_aside(&name).map_err(io())?;
+            // 誰かのものかもしれないので、消さない。
+            moves::set_aside(files, dir, &name, aside).map_err(io())?;
         }
-        let dir = self.place.dir();
-        let renamed = self.files.rename(dir, temporary, &name, Replace::Never);
-        renamed.map_err(io())?;
-        self.temporaries.remove(temporary);
-        Ok(())
-    }
-
-    /// 名前と中身の合わないファイルを、`<名前>.aside-<番号>` によける。誰かのものかもしれないので、消さない。
-    fn set_aside(&self, name: &OsStr) -> std::io::Result<()> {
-        let dir = self.dir();
-        for attempt in 0..ASIDE_ATTEMPTS {
-            let mut aside = name.to_owned();
-            aside.push(format!(".aside-{attempt}"));
-            match self.files.rename(dir, name, &aside, Replace::Never) {
-                Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
-                done => return done,
+        match moves::promote(files, dir, sealed, &name, aside) {
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
+                return Err(changed(dir.shown(&name)));
             }
+            done => done.map_err(io())?,
         }
-        Err(std::io::ErrorKind::AlreadyExists.into())
+        self.sealed.remove(sealed.name());
+        Ok(())
     }
 }
 
 impl<F: Files> Drop for Writing<F> {
     fn drop(&mut self) {
-        for temporary in std::mem::take(&mut self.temporaries) {
-            if removal::own_temporary(&self.files, self.place.dir(), &temporary).is_err() {
-                self.temporaries.insert(temporary);
-            }
+        self.drop_draft();
+        let sealed: Vec<Sealed> = self.sealed.values().cloned().collect();
+        for sealed in &sealed {
+            self.discard(sealed);
         }
-        if self.temporaries.is_empty() {
+        if self.draft.is_none() && self.sealed.is_empty() {
             WriteLock::forget(&self.lock, &self.place, &mut self.notes);
         }
     }
@@ -998,8 +1052,8 @@ enum Act {
 #[derive(Debug)]
 struct Piece {
     content: Identity,
-    /// 書きかけの名前。もうあるものを使うなら `None`。
-    temporary: Option<OsString>,
+    /// 書きかけ。もうあるものを使うなら `None`。
+    sealed: Option<Sealed>,
     /// 準備で確かめたときに、中身の名前にあったもの。
     there: There,
 }
@@ -1046,7 +1100,7 @@ impl<F: Files> Ready<F> {
         for (piece, act) in self.pieces.iter().zip(acts) {
             writing.place(piece, act)?;
         }
-        if self.pieces.iter().any(|piece| piece.temporary.is_some()) {
+        if self.pieces.iter().any(|piece| piece.sealed.is_some()) {
             let synced = writing.files.sync_dir(writing.place.dir());
             synced.map_err(FileError::io(writing.place.dir().path()))?;
         }
@@ -1095,10 +1149,10 @@ fn copied<F: Files>(
     progress.expect(original.found.len());
     let mut writing = Writing::begin(task, folder, &mut held)?;
     let part = progress.part(original.found.len());
-    let (temporary, content) = writing.copy_original(original, &part)?;
+    let (sealed, content) = writing.copy_original(original, &part)?;
     let wrong = accept(&content)?;
     let there = writing.examine(&content, &part)?;
-    let piece = writing.piece(content, Some(temporary), there, wrong)?;
+    let piece = writing.piece(content, Some(sealed), there, wrong)?;
     let ready = Ready {
         writing: Some(writing),
         pieces: vec![piece],
@@ -1155,26 +1209,50 @@ pub fn prepare_locate<F: Files>(
     Ok((located, ready))
 }
 
-/// `dir` と、その隔離の中にある、`content` の名前と長さのファイル。1 つもなければ、`Err` に理由。
-/// 中身が合っているかは、写しながら確かめる。
-fn candidates(dir: &Dir, content: &Identity) -> Result<Vec<File>, String> {
-    let name = OsString::from(asset_file_name(content));
-    let batches = quarantine::batches(dir).unwrap_or_default();
+/// もとのフォルダの中の、アセットがありうる場所: フォルダそのもの (`None`) と、その隔離 (名前)。
+type Spot = Option<OsString>;
+
+/// `source` の `spots` のうち、`content` の名前と長さのファイルがあるところ。1 つもなければ、内側の `Err` に理由。
+/// 開かずに見る (中身が合っているかは、写しながら確かめる)。だから、いくつ候補があっても、開けるファイルの数を使わない。
+fn candidates<'a>(
+    source: &Dir,
+    spots: &'a [Spot],
+    content: &Identity,
+) -> std::io::Result<Result<Vec<&'a Spot>, String>> {
+    let name = asset_file_name(content);
     let mut reason = "it is not there".to_owned();
     let mut found = Vec::new();
-    for dir in std::iter::once(dir).chain(batches.iter().map(|batch| &batch.dir)) {
-        match dir.find(&name, None) {
-            Ok(Found::File(file, it)) if it.len() == content.bytes() => found.push(file),
-            Ok(Found::File(..)) => "its content was changed".clone_into(&mut reason),
-            Ok(Found::Missing) => {}
-            Ok(Found::Other(what)) => reason = format!("there is {what} in its place"),
+    for spot in spots {
+        let within = Path::new(spot.as_deref().unwrap_or(OsStr::new("."))).join(&name);
+        match source.look(within.as_os_str()) {
+            Ok(Look::File(it)) if it.bytes() == content.bytes() => found.push(spot),
+            Ok(Look::File(_)) => "its content was changed".clone_into(&mut reason),
+            Ok(Look::Missing) => {}
+            Ok(Look::Other) => "there is something else in its place".clone_into(&mut reason),
+            Err(error) if is_exhausted(&error) => return Err(error),
             Err(error) => reason = format!("it cannot be read: {error}"),
         }
     }
-    if found.is_empty() {
+    Ok(if found.is_empty() {
         Err(reason)
     } else {
         Ok(found)
+    })
+}
+
+/// `source` の `spot` にある `content` のファイルを、読むために開く。もうなければ `None`。
+fn open_at(source: &Dir, spot: &Spot, content: &Identity) -> std::io::Result<Option<File>> {
+    let name = OsString::from(asset_file_name(content));
+    let found = match spot {
+        None => source.find(&name, None),
+        Some(batch) => source
+            .enter_exactly(batch)
+            .and_then(|batch| batch.find(&name, None)),
+    };
+    match found {
+        Ok(Found::File(file, _)) => Ok(Some(file)),
+        Err(error) if is_exhausted(&error) => Err(error),
+        _ => Ok(None),
     }
 }
 
@@ -1182,14 +1260,16 @@ fn candidates(dir: &Dir, content: &Identity) -> Result<Vec<File>, String> {
 /// `held` は、`to` を押さえておくもの。
 ///
 /// 確定が返すのは、**写せなかったもの**。返さなかったものは、どれも、名前どおりの中身で `to` にある
-/// (写しながら指紋を取ったか、もとからあったものを読んで確かめた)。ない・書き換えられているものは写さないが、保存は止めない。
+/// (写しながら指紋を取ったか、もとからあったものを読んで確かめた)。行き先にもとからあったものも、もとのフォルダにあるか
+/// どうかによらず、確定で見た目を確かめ直す: 変わっていれば、プロジェクトファイルは書かれない。
+/// ない・書き換えられているものは写さないが、保存は止めない。
 /// 中身の名前に**違う中身**があれば、置き換えずに断る
 /// (プロジェクトファイルを置き換えてよいと言われていても、それはアセットへの同意ではない)。
 ///
 /// # Errors
 ///
-/// 書けないとき、行き先の名前に違う中身があるとき ([`FileError::Foreign`])、やめると言われたとき。
-/// 写し終えていたものも、行き先に残らない。
+/// 書けないとき、行き先の名前に違う中身があるとき ([`FileError::Foreign`])、開けるファイルの数が尽きたとき、
+/// やめると言われたとき。写し終えていたものも、行き先に残らない。
 pub fn prepare_bring<F: Files>(
     task: Task<'_, F>,
     from: &AssetFolder,
@@ -1207,48 +1287,64 @@ pub fn prepare_bring<F: Files>(
         asked: contents.clone(),
         _held: held,
     };
-    let Some(source) = from.open()?.filter(|_| !contents.is_empty()) else {
-        let missing = |content| behind(content, format!("{} is not there", from.path().display()));
-        return Ok(nothing(contents.iter().map(missing).collect(), held));
-    };
-    if to.is_at(&source) {
+    if contents.is_empty() {
+        return Ok(nothing(Vec::new(), held));
+    }
+    let source = from.open()?;
+    if source.as_ref().is_some_and(|source| to.is_at(source)) {
         let states = to.check(contents, Depth::Quick);
         let missing = contents.iter().zip(states);
         let missing = missing.filter(|(_, state)| *state != AssetCheck::Ok);
         let left = missing.map(|(content, _)| behind(content, "it is not there".to_owned()));
         return Ok(nothing(left.collect(), held));
     }
+    let io = || FileError::io_at_owned(from.path());
     let progress = task.progress;
     progress.expect(total_bytes(contents));
-    let (mut left, mut pieces) = (Vec::new(), Vec::new());
+    let mut spots: Vec<Spot> = vec![None];
+    if let Some(source) = &source {
+        let batches = quarantine::batch_names(source).map_err(io())?;
+        spots.extend(batches.into_iter().map(Some));
+    }
     let mut found = Vec::new();
     for content in contents {
-        match candidates(&source, content) {
-            Ok(files) => found.push((content, files)),
-            Err(reason) => {
-                // もとになくても、行き先にあれば足りている。
-                let part = progress.part(content.bytes());
-                let there = to.open()?.map(|dir| {
-                    check_one(&task.files, &dir, content, Depth::Full, &part)
-                        .unwrap_or(AssetCheck::Unreadable)
-                });
-                part.check().map_err(FileError::io_at_owned(to.path()))?;
-                if there != Some(AssetCheck::Ok) {
-                    left.push(behind(content, reason));
-                }
-            }
-        }
+        found.push(match &source {
+            Some(source) => candidates(source, &spots, content).map_err(io())?,
+            None => Err(format!("{} is not there", from.path().display())),
+        });
     }
-    if found.is_empty() {
-        return Ok(nothing(left, held));
+    if !to.exists()? && found.iter().all(Result::is_err) {
+        let left = contents.iter().zip(found);
+        let left = left.filter_map(|(content, found)| Some(behind(content, found.err()?)));
+        return Ok(nothing(left.collect(), held));
     }
+    let (mut left, mut pieces) = (Vec::new(), Vec::new());
     let mut writing = Writing::begin(task, to, &mut held)?;
-    for (content, files) in found {
+    for (content, found) in contents.iter().zip(found) {
         let part = progress.part(content.bytes());
-        let there = writing.examine(content, &part)?;
-        let mut temporary = None;
+        let there = writing.examine(content, &part);
+        let (there, found) = match (there, found) {
+            (Err(FileError::Io { path, source }), Err(reason)) if !is_exhausted(&source) => {
+                // もとにもなく、行き先のものも読めない。やめると言われたのでなければ、ないのと同じ。
+                part.check().map_err(FileError::io_at_owned(path))?;
+                left.push(behind(content, reason));
+                continue;
+            }
+            // もとになくても、行き先にあれば足りている。
+            (Ok(there @ There::Same(_)), Err(_)) => (there, Vec::new()),
+            (Ok(_), Err(reason)) => {
+                left.push(behind(content, reason));
+                continue;
+            }
+            (there, found) => (there?, found.unwrap_or_default()),
+        };
+        let mut sealed = None;
         if !matches!(there, There::Same(_)) {
-            for file in files {
+            for spot in found {
+                let Some(source) = &source else { break };
+                let Some(file) = open_at(source, spot, content).map_err(io())? else {
+                    continue;
+                };
                 let input = Input {
                     file,
                     length: content.bytes(),
@@ -1256,7 +1352,7 @@ pub fn prepare_bring<F: Files>(
                 };
                 match writing.copy(input)? {
                     Some((copied, it)) if it == *content => {
-                        temporary = Some(copied);
+                        sealed = Some(copied);
                         break;
                     }
                     Some((copied, _)) => writing.discard(&copied),
@@ -1265,8 +1361,8 @@ pub fn prepare_bring<F: Files>(
             }
         }
         // 違う中身があるなら、写せたかどうかによらず断る。
-        let piece = writing.piece(*content, temporary, there, Wrong::Refuse)?;
-        if piece.temporary.is_none() && piece.there == There::Nothing {
+        let piece = writing.piece(*content, sealed, there, Wrong::Refuse)?;
+        if piece.sealed.is_none() && piece.there == There::Nothing {
             left.push(behind(content, "its content was changed".to_owned()));
         } else {
             pieces.push(piece);
@@ -1296,12 +1392,6 @@ fn is_furniture(name: &OsStr) -> bool {
         || quarantine::is_batch_name(name)
 }
 
-/// 中身まで読んで確かめた、使われていないファイル。`stamp` は、そのときの見た目。
-struct Verified {
-    entry: Entry,
-    stamp: Stamp,
-}
-
 /// `dir` にあって、名前が `keep` にないもの。隔離してよいもの (名前と中身が合うアセット) と、触らずに残すものに分ける。
 /// 中身を読むのは、合わせて `limit` バイトを超えるまで (残りは、次のときに)。
 fn survey(
@@ -1322,14 +1412,10 @@ fn survey(
             break;
         }
         let part = progress.part(length_of(dir, &name));
-        let found = identify_by_name(files, dir, &name, &part);
-        part.check()?;
-        match found {
-            Ok((content, stamp)) => {
-                read = read.saturating_add(content.bytes());
-                let name = asset_file_name(&content);
-                let entry = Entry { name, content };
-                unused.push(Verified { entry, stamp });
+        match identify_by_name(files, dir, &name, &part)? {
+            Ok(found) => {
+                read = read.saturating_add(found.entry.content.bytes());
+                unused.push(found);
             }
             Err(reason) => left.push(LeftFile::new(&name, reason)),
         }
@@ -1373,7 +1459,7 @@ struct Surveyed<F: Files> {
     unused: Vec<Verified>,
     left: Vec<LeftFile>,
     /// 片付ける用意: 書く権利と、期限の来た隔離のうち、中身を確かめたもの。並べるだけなら `None`。
-    purging: Option<(Writing<F>, Vec<Expired>)>,
+    purging: Option<(Writing<F>, Expired)>,
 }
 
 /// `folder` にあって、`keep` のほかのファイルを確かめる。`purging` なら、書く権利を取り、期限の来た隔離も確かめる。
@@ -1398,23 +1484,18 @@ pub fn prepare_survey<F: Files + Clone>(
         None
     };
     let names = names_of(keep);
-    let overdue = if purging {
-        quarantine::past_their_term(&files, &dir, keep).map_err(io())?
-    } else {
-        Vec::new()
-    };
-    let expiring = overdue.iter().map(|(_, entry)| &entry.content);
-    let total = to_survey(&dir, &names).map_err(io())?;
-    progress.expect(total.saturating_add(total_bytes(expiring)));
-    let (unused, left) = survey(&files, &dir, &names, u64::MAX, progress).map_err(io())?;
-    let mut expired = Vec::new();
-    for (batch, entry) in overdue {
-        let part = progress.part(entry.content.bytes());
-        let found = Expired::check(&files, &batch, &entry, &part);
-        part.check().map_err(io())?;
-        // 確かめられないものは、残る (次の片付けが、また見る)。
-        expired.extend(found.ok().flatten());
+    let mut total = to_survey(&dir, &names).map_err(io())?;
+    if purging {
+        let expiring = quarantine::overdue_bytes(&files, &dir, keep, progress).map_err(io())?;
+        total = total.saturating_add(expiring);
     }
+    progress.expect(total);
+    let (unused, left) = survey(&files, &dir, &names, u64::MAX, progress).map_err(io())?;
+    let expired = if purging {
+        quarantine::check_overdue(&files, &dir, keep, progress).map_err(io())?
+    } else {
+        Expired::default()
+    };
     Ok(Survey {
         found: Some(Surveyed {
             dir,
@@ -1499,13 +1580,13 @@ impl<F: Files> Survey<F> {
         };
         let (files, dir, mut left) = (&writing.files, writing.dir(), found.left);
         let mut unused = Vec::new();
-        for Verified { entry, stamp } in found.unused {
-            if keep.contains(&entry.content) {
+        for verified in found.unused {
+            if keep.contains(&verified.entry.content) {
                 continue;
             }
-            let name = OsStr::new(&entry.name);
-            match dir.find(name, None) {
-                Ok(Found::File(_, now)) if Stamp::of(&now) == stamp => unused.push(entry),
+            let name = OsStr::new(&verified.entry.name);
+            match dir.look(name) {
+                Ok(Look::File(now)) if now == verified.stamp => unused.push(verified),
                 _ => left.push(LeftFile::new(name, "it changed after it was checked")),
             }
         }
@@ -1527,6 +1608,8 @@ impl<F: Files> Survey<F> {
 
 /// プロジェクトの使うものが、すべてあるか。
 fn needs(folder: &AssetFolder, needed: &BTreeSet<Identity>) -> Result<(), FileError> {
+    // 開けない (開けるファイルの数が尽きたときも) のを、「ない」と言わない。
+    folder.exists()?;
     let states = folder.check(needed, Depth::Quick);
     let missing = states
         .iter()
@@ -1672,16 +1755,11 @@ pub fn retire(
     let progress = Progress::default();
     let (unused, _) = survey(files, &dir, &kept, limit, &progress).map_err(io())?;
     if !unused.is_empty() {
-        let unused: Vec<Entry> = unused.into_iter().map(|found| found.entry).collect();
         let why = "the unsaved project it was imported into was saved elsewhere or thrown away";
         quarantine::admit(files, &dir, &unused, why).map_err(io())?;
     }
     if let Some(keep) = keep {
-        let mut expired = Vec::new();
-        for (batch, entry) in quarantine::past_their_term(files, &dir, keep).map_err(io())? {
-            let share = progress.part(entry.content.bytes());
-            expired.extend(Expired::check(files, &batch, &entry, &share).ok().flatten());
-        }
+        let expired = quarantine::check_overdue(files, &dir, keep, &progress).map_err(io())?;
         quarantine::expire(files, &dir, keep, &expired).map_err(io())?;
     }
     removal::emptied_folder(&folder.parent, &folder.name, &dir).map_err(io())

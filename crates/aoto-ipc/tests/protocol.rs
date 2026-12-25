@@ -20,7 +20,7 @@ use aoto_ipc::{
     BufferChoice, BufferRange, ChannelPair, DeviceChoice, DocumentId, EditCount, Envelope,
     Expected, Failure, FileIdentity, Greeting, Hello, Job, JobId, JobKind, JobState, LeftAsset,
     LeftBehind, Protection, QuarantinedAssets, RateChoice, Recoverable, RecoveredWork, Request,
-    Response, PROTOCOL_VERSION,
+    Response, ResultOf, PROTOCOL_VERSION,
 };
 
 const FINGERPRINT: &str = "tests/protocol.fingerprint";
@@ -204,15 +204,13 @@ fn asset_answer(full: bool) -> AssetAnswer {
         AssetStatus::Changed,
         AssetStatus::Unreadable,
     ];
-    let state = |state| AssetState {
-        asset,
-        file: String::new(),
-        state,
-        checked: if state == AssetStatus::Ok {
-            AssetDepth::Content
-        } else {
-            AssetDepth::Length
-        },
+    let state = |checked| {
+        move |state| AssetState {
+            asset,
+            file: String::new(),
+            state,
+            checked,
+        }
     };
     let files = || {
         vec![AssetFile {
@@ -234,7 +232,11 @@ fn asset_answer(full: bool) -> AssetAnswer {
         problem: Some(String::new()),
     };
     AssetAnswer {
-        assets: states.into_iter().filter(|_| full).map(state).collect(),
+        assets: states
+            .into_iter()
+            .filter(|_| full)
+            .map(state(AssetDepth::Length))
+            .collect(),
         asset_help: full.then(String::new),
         left_behind: full.then(|| LeftBehind {
             from: String::new(),
@@ -245,9 +247,17 @@ fn asset_answer(full: bool) -> AssetAnswer {
                 unused: files(),
                 moved_to: Some(String::new()),
                 restored: files(),
+                verified: Some(states.map(state(AssetDepth::Content)).into()),
                 removed: files(),
                 left: left(),
                 quarantine: vec![batch],
+            })
+        }),
+        result_of: full.then(|| {
+            Box::new(ResultOf {
+                document: DocumentId::named(b""),
+                path: Some(String::new()),
+                revision: session.revision(),
             })
         }),
     }
@@ -491,7 +501,7 @@ fn bindings_dir() -> PathBuf {
 /// 応答に添える再生位置 (`Answer::playhead`)、
 /// 応答に並ぶ、前の起動が残した作業 (`Answer::recovery`)、守りの状態 (`Answer::protection`)、取り戻した結果 (`Answer::recovered`)、
 /// 音声の依頼への答えと、その断りの種類。
-const WIRE_ROOTS: [&str; 12] = [
+const WIRE_ROOTS: [&str; 13] = [
     "Request",
     "ProjectView",
     "Playhead",
@@ -503,6 +513,7 @@ const WIRE_ROOTS: [&str; 12] = [
     "AssetState",
     "LeftBehind",
     "AssetReport",
+    "ResultOf",
     "Job",
 ];
 

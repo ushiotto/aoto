@@ -88,6 +88,7 @@ export type { RecoveredWork } from "./RecoveredWork";
 export type { Ref } from "./Ref";
 export type { Refusal } from "./Refusal";
 export type { Request } from "./Request";
+export type { ResultOf } from "./ResultOf";
 export type { Revision } from "./Revision";
 export type { Runtime } from "./Runtime";
 export type { SatShape } from "./SatShape";

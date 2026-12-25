@@ -83,15 +83,14 @@ impl AppState {
     pub fn work_through(&self, work: Work) -> Told {
         let id = work.job();
         let finished = work.run();
-        let result = {
+        // 誰が始めたかは、錠を放す前に取る: 放したとたんに次の仕事が始まって、[`AppState::job_started`] が上書きしうる
+        // (この仕事を待っている画面に、終わりが届かなくなる)。
+        let (result, started) = {
             let mut app = self.app();
-            app.execute(finished)
+            let result = app.execute(finished);
+            let mut started = self.started.lock().unwrap_or_else(PoisonError::into_inner);
+            (result, started.take_if(|started| started.job == id))
         };
-        let started = self
-            .started
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .take_if(|started| started.job == id);
         let Some(Started { request, from, .. }) = started else {
             return Told::Nothing;
         };
@@ -147,21 +146,38 @@ pub fn keep_working(handle: tauri::AppHandle, works: Receiver<Work>) {
 }
 
 /// 画面に最後に知らせた仕事。変わったときと、進んでいるあいだは [`REPEAT`] ごとに知らせる。
+/// 知らせられなかったものは、知らせたことにしない: 終わったことも、届くまで [`REPEAT`] ごとに知らせ直す。
 #[derive(Default)]
 pub struct Feed {
     sent: Option<Job>,
+    /// 前の知らせが、出せなかった。
+    owed: bool,
     since: u32,
 }
 
 impl Feed {
-    /// いま知らせること。
-    pub fn next(&mut self, now: Option<Job>) -> Option<JobChange> {
+    /// 知らせることがあれば、`send` で知らせる。返すのは、知らせられなかった理由。
+    pub fn tell<E>(
+        &mut self,
+        now: Option<Job>,
+        send: impl FnOnce(JobChange) -> Result<(), E>,
+    ) -> Result<(), E> {
         self.since = self.since.saturating_add(1);
-        if now == self.sent && (now.is_none() || self.since < REPEAT) {
-            return None;
+        let repeating = self.owed || (now.is_some() && now == self.sent);
+        let due = if repeating {
+            self.since >= REPEAT
+        } else {
+            now != self.sent
+        };
+        if !due {
+            return Ok(());
         }
         self.since = 0;
-        self.sent.clone_from(&now);
-        Some(JobChange { job: now })
+        let told = send(JobChange { job: now.clone() });
+        self.owed = told.is_err();
+        if told.is_ok() {
+            self.sent = now;
+        }
+        told
     }
 }

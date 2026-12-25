@@ -5,6 +5,7 @@
 //! [`crate::removal::TERM`] たったものは、あとの片付けが、もう 1 度確かめてから消す ([`expire`])。
 //!
 //! 手順は、フォルダを作る → 書き付けを書いて、装置に届くまで書き出す → 1 つずつ移す → 両方のフォルダを書き出す。
+//! 移すのも戻すのも、中身を読んで確かめたときのままのファイルだけ ([`Verified`]、[`moves::relocate`])。
 //! どこで止まっても、ファイルはどちらかのフォルダにあり、書き付けのないファイルが隔離の中にあることはない。
 
 use std::collections::BTreeSet;
@@ -16,11 +17,11 @@ use aoto_core::Identity;
 use serde::{Deserialize, Serialize};
 
 use crate::assets::{identify_by_name, length_of, LeftFile};
-use crate::dir::{Dir, Found};
+use crate::dir::{is_exhausted, Dir, Found, Look};
 use crate::identity::Stamp;
 use crate::progress::Progress;
 use crate::removal::{self, Expired, TERM};
-use crate::{Files, UnusedFile};
+use crate::{moves, Files, UnusedFile};
 
 const PREFIX: &str = "quarantine-";
 pub(crate) const MANIFEST: &str = "manifest.json";
@@ -39,6 +40,13 @@ const FOLDER_ATTEMPTS: u32 = 10_000;
 pub(crate) struct Entry {
     pub(crate) name: String,
     pub(crate) content: Identity,
+}
+
+/// 中身まで読んで確かめたファイル。`stamp` は、そのときの見た目。
+#[derive(Debug, Clone)]
+pub(crate) struct Verified {
+    pub(crate) entry: Entry,
+    pub(crate) stamp: Stamp,
 }
 
 impl From<&Entry> for UnusedFile {
@@ -85,12 +93,12 @@ pub struct Quarantined {
 }
 
 impl Batch {
-    fn open(folder: &Dir, name: OsString) -> std::io::Result<Self> {
-        let dir = folder.enter_exactly(&name)?;
-        let manifest = read_manifest(&dir);
+    fn open(folder: &Dir, name: &OsStr) -> std::io::Result<Self> {
+        let dir = folder.enter_exactly(name)?;
+        let manifest = read_manifest(&dir)?;
         Ok(Self {
             dir,
-            name,
+            name: name.to_owned(),
             manifest,
         })
     }
@@ -108,10 +116,8 @@ impl Batch {
         let files = self.manifest.iter().flat_map(|manifest| &manifest.files);
         files
             .filter(|entry| {
-                matches!(
-                    self.dir.length_of(OsStr::new(&entry.name)),
-                    Ok(Some((true, _)))
-                )
+                let there = self.dir.look(OsStr::new(&entry.name));
+                matches!(there, Ok(Look::File(_)))
             })
             .collect()
     }
@@ -131,12 +137,20 @@ impl Batch {
     }
 }
 
-fn read_manifest(dir: &Dir) -> Result<Manifest, String> {
-    let file = match dir.find(OsStr::new(MANIFEST), None) {
-        Ok(Found::File(file, _)) => file,
-        Ok(Found::Missing) => return Err("there is no manifest.json".to_owned()),
-        Ok(Found::Other(what)) => return Err(format!("manifest.json is {what}")),
-        Err(error) => return Err(error.to_string()),
+/// 書き付けを読む。読めなければ、内側の `Err` に理由。開けるファイルの数が尽きたのは、書き付けのせいではないので、失敗。
+fn read_manifest(dir: &Dir) -> std::io::Result<Result<Manifest, String>> {
+    match dir.find(OsStr::new(MANIFEST), None) {
+        Err(error) if is_exhausted(&error) => Err(error),
+        Err(error) => Ok(Err(error.to_string())),
+        Ok(found) => Ok(parse_manifest(found)),
+    }
+}
+
+fn parse_manifest(found: Found) -> Result<Manifest, String> {
+    let file = match found {
+        Found::File(file, _) => file,
+        Found::Missing => return Err("there is no manifest.json".to_owned()),
+        Found::Other(what) => return Err(format!("manifest.json is {what}")),
     };
     let mut text = Vec::new();
     let read = file.take(MANIFEST_BYTES + 1).read_to_end(&mut text);
@@ -156,20 +170,23 @@ pub(crate) fn is_batch_name(name: &OsStr) -> bool {
     name.as_encoded_bytes().starts_with(PREFIX.as_bytes())
 }
 
-/// アセットのフォルダ `folder` にある隔離のフォルダ。古い順。
-pub(crate) fn batches(folder: &Dir) -> std::io::Result<Vec<Batch>> {
+/// アセットのフォルダ `folder` にある隔離のフォルダの名前。古い順。
+///
+/// 返すのは名前だけ: 中を見る人は、1 つずつ開いて閉じる。だから、隔離がいくつあっても、開けるファイルの数を使い切らない。
+pub(crate) fn batch_names(folder: &Dir) -> std::io::Result<Vec<OsString>> {
     let mut names: Vec<OsString> = folder.names()?;
-    names.retain(|name| {
-        is_batch_name(name) && matches!(folder.find(name, None), Ok(Found::Other("a folder")))
-    });
+    names.retain(|name| is_batch_name(name) && folder.is_folder(name));
     names.sort();
-    let opened = names.into_iter().map(|name| Batch::open(folder, name));
-    opened.collect()
+    Ok(names)
 }
 
-/// [`batches`] の中身を、見せる形で。
+/// 隔離のフォルダの中身を、見せる形で。
 pub(crate) fn listed(folder: &Dir) -> std::io::Result<Vec<Quarantined>> {
-    Ok(batches(folder)?.iter().map(Batch::shown).collect())
+    let names = batch_names(folder)?;
+    let shown = names
+        .iter()
+        .map(|name| Ok(Batch::open(folder, name)?.shown()));
+    shown.collect()
 }
 
 /// UTC の日付と時刻 (`2026-12-25T01:02:03Z`)。
@@ -206,7 +223,7 @@ pub(crate) struct Admitted {
 pub(crate) fn admit(
     files: &(impl Files + ?Sized),
     folder: &Dir,
-    entries: &[Entry],
+    entries: &[Verified],
     why: &str,
 ) -> std::io::Result<Admitted> {
     let since = files.now().duration_since(UNIX_EPOCH).unwrap_or_default();
@@ -220,7 +237,7 @@ pub(crate) fn admit(
         quarantined_at: quarantined_at.clone(),
         quarantined_ms,
         why: why.to_owned(),
-        files: entries.to_vec(),
+        files: entries.iter().map(|it| it.entry.clone()).collect(),
     };
     let dir = folder.enter_exactly(&name)?;
     let prepared = (|| {
@@ -241,9 +258,9 @@ pub(crate) fn admit(
         return Err(error);
     }
     let (mut moved, mut left) = (Vec::new(), Vec::new());
-    for entry in entries {
+    for Verified { entry, stamp } in entries {
         let name = OsStr::new(&entry.name);
-        match files.relocate(folder, name, &batch.dir, name) {
+        match moves::relocate(files, folder, name, stamp, &batch.dir) {
             Ok(()) => moved.push(entry.into()),
             Err(error) => left.push(LeftFile::new(
                 name,
@@ -279,25 +296,71 @@ fn make_folder(folder: &Dir, date: &str) -> std::io::Result<OsString> {
     Err(std::io::ErrorKind::AlreadyExists.into())
 }
 
-/// 期限の来た隔離にあって、`keep` に入っていないもの。まだ中身は確かめていない。
-pub(crate) fn past_their_term(
+/// 期限の来た隔離のフォルダ 1 つずつを `each` に渡す。同時に開いているのは 1 つだけで、書き付けを読むのも 1 度ずつ。
+fn each_overdue(
+    files: &(impl Files + ?Sized),
+    folder: &Dir,
+    mut each: impl FnMut(&Batch) -> std::io::Result<()>,
+) -> std::io::Result<()> {
+    for name in batch_names(folder)? {
+        let batch = Batch::open(folder, &name)?;
+        if batch.is_past_its_term(files.now()) {
+            each(&batch)?;
+        }
+    }
+    Ok(())
+}
+
+/// 期限の来た隔離にあって、`keep` に入っていないものの、長さの合計。
+pub(crate) fn overdue_bytes(
     files: &(impl Files + ?Sized),
     folder: &Dir,
     keep: &BTreeSet<Identity>,
-) -> std::io::Result<Vec<(Batch, Entry)>> {
-    let mut past = Vec::new();
-    for batch in batches(folder)? {
-        if !batch.is_past_its_term(files.now()) {
-            continue;
-        }
-        let present: Vec<Entry> = batch.present().into_iter().cloned().collect();
-        for entry in present {
-            if !keep.contains(&entry.content) {
-                past.push((Batch::open(folder, batch.name.clone())?, entry));
+    progress: &Progress,
+) -> std::io::Result<u64> {
+    let mut total = 0_u64;
+    each_overdue(files, folder, |batch| {
+        progress.part(0).check()?;
+        let entries = batch.present().into_iter();
+        let entries = entries.filter(|entry| !keep.contains(&entry.content));
+        total = entries.fold(total, |total, entry| {
+            total.saturating_add(entry.content.bytes())
+        });
+        Ok(())
+    })?;
+    Ok(total)
+}
+
+/// 期限の来た隔離にあって、`keep` に入っていないものを、1 つずつ、中身まで読んで確かめる。
+/// 確かめられないものは、入れない (残って、次の片付けがまた見る)。
+///
+/// 覚えるのは、1 つにつき、どのファイルかと指紋だけ (100 バイトほど)。開くのは、いつも 1 つ。
+///
+/// # Errors
+///
+/// フォルダを読めないとき、開けるファイルの数が尽きたとき、やめると言われたとき (1 つごとに見る)。
+pub(crate) fn check_overdue(
+    files: &(impl Files + ?Sized),
+    folder: &Dir,
+    keep: &BTreeSet<Identity>,
+    progress: &Progress,
+) -> std::io::Result<Expired> {
+    let mut expired = Expired::default();
+    each_overdue(files, folder, |batch| {
+        for entry in batch.present() {
+            if keep.contains(&entry.content) {
+                continue;
+            }
+            let part = progress.part(entry.content.bytes());
+            part.check()?;
+            match expired.check(files, batch, entry, &part) {
+                Err(error) if is_exhausted(&error) => return Err(error),
+                _ => part.check()?,
             }
         }
-    }
-    Ok(past)
+        Ok(())
+    })?;
+    Ok(expired)
 }
 
 /// 期限の来たファイルのうち、中身を確かめてあるもの (`checked`) を消す ([`removal::expired`] が、1 つずつ確かめる)。
@@ -306,31 +369,26 @@ pub(crate) fn expire(
     files: &(impl Files + ?Sized),
     folder: &Dir,
     keep: &BTreeSet<Identity>,
-    checked: &[Expired],
+    checked: &Expired,
 ) -> std::io::Result<Vec<UnusedFile>> {
     let mut removed = Vec::new();
-    for batch in batches(folder)? {
-        if !batch.is_past_its_term(files.now()) {
-            continue;
-        }
+    each_overdue(files, folder, |batch| {
         for entry in batch.present() {
             // 確かめられない・消せないものは、残る (次の片付けが、また見る)。
-            if removal::expired(files, &batch, entry, keep, checked).unwrap_or(false) {
+            if removal::expired(files, batch, entry, keep, checked).unwrap_or(false) {
                 removed.push(entry.into());
             }
         }
-        let _ = removal::emptied_batch(folder, &batch);
-    }
+        let _ = removal::emptied_batch(folder, batch);
+        Ok(())
+    })?;
     Ok(removed)
 }
 
-/// 確かめたファイルの中身と見た目。戻せないなら、その理由。
-type Checked = Result<(Identity, Stamp), String>;
-
-/// 隔離のフォルダ 1 つと、その中の、中身を確かめたファイル。
+/// 隔離のフォルダ 1 つ (名前) と、その中の、中身を確かめたファイル。戻せないものには、その理由。
 pub(crate) struct Returning {
-    batch: Batch,
-    files: Vec<(OsString, Checked)>,
+    batch: OsString,
+    files: Vec<(OsString, Result<Verified, String>)>,
 }
 
 /// 隔離のフォルダ (`only` があれば、その名前のものだけ) にあるものを、中身まで読んで確かめる。
@@ -341,9 +399,9 @@ pub(crate) fn to_return(
     only: Option<&str>,
     progress: &Progress,
 ) -> std::io::Result<Option<Vec<Returning>>> {
-    let mut batches = batches(folder)?;
+    let mut batches = batch_names(folder)?;
     if let Some(only) = only {
-        batches.retain(|batch| batch.name == only);
+        batches.retain(|batch| batch == only);
         if batches.is_empty() {
             return Ok(None);
         }
@@ -351,21 +409,22 @@ pub(crate) fn to_return(
     let mut total = 0_u64;
     let mut listed = Vec::new();
     for batch in batches {
-        let mut names = batch.dir.names()?;
+        let dir = folder.enter_exactly(&batch)?;
+        let mut names = dir.names()?;
         names.retain(|name| name != MANIFEST);
-        let lengths = names.iter().map(|name| length_of(&batch.dir, name));
+        let lengths = names.iter().map(|name| length_of(&dir, name));
         total = lengths.fold(total, u64::saturating_add);
         listed.push((batch, names));
     }
     progress.expect(total);
     let mut returning = Vec::new();
     for (batch, names) in listed {
+        let dir = folder.enter_exactly(&batch)?;
         let mut found = Vec::new();
         for name in names {
-            let part = progress.part(length_of(&batch.dir, &name));
-            let checked = identify_by_name(files, &batch.dir, &name, &part);
-            part.check()?;
-            found.push((name, checked));
+            let part = progress.part(length_of(&dir, &name));
+            let verified = identify_by_name(files, &dir, &name, &part)?;
+            found.push((name, verified));
         }
         returning.push(Returning {
             batch,
@@ -388,28 +447,27 @@ pub(crate) fn put_back(
         files: found,
     } in returning
     {
-        for (name, checked) in found {
-            let back = checked.and_then(|(content, then)| {
-                match batch.dir.find(&name, None) {
-                    Ok(Found::File(_, now)) if Stamp::of(&now) == then => {}
-                    _ => return Err("it changed after it was checked".to_owned()),
-                }
-                let moved = files.relocate(&batch.dir, &name, folder, &name);
-                moved.map(|()| content).map_err(|error| error.to_string())
+        // 確かめたあとでフォルダごとなくなっていたら、どれも戻せない。
+        let opened = Batch::open(folder, &batch);
+        let opened = opened.map_err(|error| error.to_string());
+        for (name, verified) in found {
+            let back = verified.and_then(|Verified { entry, stamp }| {
+                let from = opened.as_ref().map_err(Clone::clone)?;
+                let moved = moves::relocate(files, &from.dir, &name, &stamp, folder);
+                moved.map(|()| entry).map_err(|error| error.to_string())
             });
             match back {
-                Ok(content) => restored.push(UnusedFile {
-                    name: name.to_string_lossy().into_owned(),
-                    bytes: content.bytes(),
-                }),
+                Ok(entry) => restored.push((&entry).into()),
                 Err(reason) => left.push(LeftFile {
-                    name: format!("{}/{}", batch.name.display(), name.display()),
+                    name: format!("{}/{}", batch.display(), name.display()),
                     reason,
                 }),
             }
         }
-        let _ = files.sync_dir(&batch.dir);
-        let _ = removal::emptied_batch(folder, &batch);
+        if let Ok(opened) = &opened {
+            let _ = files.sync_dir(&opened.dir);
+            let _ = removal::emptied_batch(folder, opened);
+        }
     }
     files.sync_dir(folder)?;
     Ok((restored, left))

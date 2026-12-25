@@ -3,6 +3,7 @@ import type { AudioReport, AudioStatus, Job, PlayheadChange, ProtectionChange, R
 import { NO_AUDIO, seeListing, seeReport, seeStatus, seeStatusFailure, type AudioSeen, type Listing } from "./audio";
 import { requestToCli } from "./cli";
 import { NO_DIALOGS, type Dialogs } from "./dialogs";
+import { jobSeen } from "./jobs";
 import type { Delivery } from "./outbox";
 import { corrected } from "./playhead";
 import { refusalText, reloadsAfter } from "./refusal";
@@ -98,6 +99,16 @@ function show(state: SessionState, view: View, last: LastRun): SessionState {
   return { ...state, view: corrected(view, state.moved), last, selected, chain };
 }
 
+/**
+ * 届いた表示から、進んでいる仕事を採る。進み具合は、通し番号が同じでも変わるので、いま出しているのと同じ番号の表示からも
+ * 採る (古い表示からは採らない)。知らせ (`job_changed`) が届かなくても、出している仕事と、やめるボタンが合う。
+ */
+function working(state: SessionState, view: View): SessionState {
+  if (state.view !== null && isNewer(state.view, view)) return state;
+  const job = jobSeen(state.job, view);
+  return job === state.job ? state : { ...state, job };
+}
+
 /** 送らなかった操作の数を、行に添える (無ければ添えない)。 */
 const withDropped = (last: LastRun, dropped: number): LastRun => (dropped > 0 ? { ...last, dropped } : last);
 
@@ -112,10 +123,10 @@ function hearing(state: SessionState, report: AudioReport | undefined): SessionS
 export function sessionReducer(state: SessionState, event: SessionEvent): SessionState {
   switch (event.kind) {
     case "loaded":
-      return show(state, event.view, state.last);
+      return show(working(state, event.view), event.view, state.last);
     case "ran": {
       // 答えが返った。もう待っていない。
-      const answered = { ...hearing(state, event.view.audio), waiting: null };
+      const answered = { ...hearing(working(state, event.view), event.view.audio), waiting: null };
       const shown = show(answered, event.view, withDropped({ line: event.line }, event.dropped));
       // もっと新しい表示が出ていて、この答えを描かなくても、送らなかった操作があったことは知らせる。
       return shown === answered ? { ...answered, last: withDropped(state.last, event.dropped) } : shown;
@@ -130,7 +141,7 @@ export function sessionReducer(state: SessionState, event: SessionEvent): Sessio
     case "waiting":
       return { ...state, waiting: requestToCli(event.request) };
     case "external":
-      return show(state, event.view, { line: requestToCli(event.request), external: true });
+      return show(working(state, event.view), event.view, { line: requestToCli(event.request), external: true });
     case "moved":
       return {
         ...state,

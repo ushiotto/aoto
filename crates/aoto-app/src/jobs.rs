@@ -47,7 +47,9 @@ use std::time::Duration;
 use aoto_core::{AssetId, AssetSource, Revision};
 use aoto_file::assets::{self, Located, Ready, Restorable, Survey, Task};
 use aoto_file::recovery::Recovered;
-use aoto_file::{AssetCheck, AssetFolder, FileError, Files, Held, Identity, Progress, LOCK_WAIT};
+use aoto_file::{
+    AssetCheck, AssetFolder, Belief, FileError, Files, Held, Identity, Progress, Target, LOCK_WAIT,
+};
 use aoto_ipc::{DocumentId, Job, JobId, JobKind, JobState, Request};
 
 use crate::{AssetWork, Error};
@@ -104,6 +106,16 @@ pub(crate) enum Plan {
         to: AssetFolder,
         contents: BTreeSet<Identity>,
     },
+    /// 別の場所への保存: 保存先を読んで `belief` と比べてから、音声ファイルを写す。
+    SaveAs {
+        path: PathBuf,
+        belief: Belief,
+        /// 書くつもりの中身。
+        writing: Identity,
+        from: AssetFolder,
+        to: AssetFolder,
+        contents: BTreeSet<Identity>,
+    },
     Verify {
         folder: AssetFolder,
         contents: BTreeSet<Identity>,
@@ -124,6 +136,7 @@ pub(crate) enum Prepared {
     Import(AssetSource, Ready<Disk>),
     Locate(Located, Ready<Disk>),
     Bring(Ready<Disk>),
+    SaveAs(Target, Ready<Disk>),
     Verify(BTreeMap<Identity, AssetCheck>),
     Survey(Survey<Disk>),
     Restore(Restorable<Disk>),
@@ -205,8 +218,20 @@ impl Plan {
                 Held::default(),
                 &contents,
             )?),
+            Self::SaveAs {
+                path,
+                belief,
+                writing,
+                from,
+                to,
+                contents,
+            } => {
+                let target = aoto_file::prepare_target(&task, &path, belief, writing)?;
+                let ready = assets::prepare_bring(task, &from, &to, Held::default(), &contents)?;
+                Prepared::SaveAs(target, ready)
+            }
             Self::Verify { folder, contents } => {
-                let checked = folder.verify(&task.files, &contents, task.progress);
+                let checked = folder.verify(&task.files, &contents, task.progress)?;
                 Prepared::Verify(checked)
             }
             Self::Survey {
@@ -242,7 +267,6 @@ pub(crate) enum Commit {
     Restore,
     Save {
         path: PathBuf,
-        acknowledged: Option<Identity>,
     },
     Recover {
         journal: DocumentId,

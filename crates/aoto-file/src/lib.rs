@@ -7,14 +7,17 @@
 
 pub mod assets;
 mod dir;
+mod files;
 pub mod format;
 mod identity;
 pub mod migrations;
+mod moves;
 pub mod progress;
 mod quarantine;
 pub mod recovery;
 pub mod removal;
 pub mod save;
+mod temporary;
 mod unique;
 mod v4;
 pub mod validation;
@@ -30,11 +33,12 @@ pub use assets::{
     AssetCheck, AssetError, AssetFolder, Depth, Held, LeftFile, References, Unused, UnusedFile,
 };
 pub use dir::Dir;
+pub use files::{Disk, Files, Replace};
 pub use format::{FormatError, CURRENT_VERSION};
 pub use identity::Identify;
 pub use progress::Progress;
 pub use quarantine::Quarantined;
-pub use save::{Belief, Conflict, Disk, Files, Place, Replace, LOCK_WAIT};
+pub use save::{Belief, Conflict, Place, Target, LOCK_WAIT};
 pub use validation::{InvalidFile, MAX_FILE_BYTES};
 
 /// 読み書きの失敗。表示するとファイル名つきの文になる。
@@ -96,6 +100,8 @@ pub enum FileError {
         source: std::io::Error,
     },
     #[error(transparent)]
+    Displaced(#[from] Box<Displaced>),
+    #[error(transparent)]
     Asset(#[from] AssetError),
     #[error(transparent)]
     Recovery(#[from] recovery::JournalError),
@@ -103,6 +109,40 @@ pub enum FileError {
     NoFileYet,
     #[error(transparent)]
     Encode(serde_json::Error),
+}
+
+impl FileError {
+    /// 失敗したが、保存先はもう新しい中身になっているなら、その指紋 (書き出しを確かめられなかった、ほかの誰かの版を
+    /// 隣によけた)。
+    #[must_use]
+    pub fn written(&self) -> Option<Identity> {
+        match self {
+            Self::NotDurable { written, .. } => Some(*written),
+            Self::Displaced(displaced) => displaced.written,
+            _ => None,
+        }
+    }
+}
+
+/// 保存しているあいだに、ほかの誰か (aoto の排他を守らない書き手) も同じファイルを書いた。どちらの版も消さず、
+/// もとの名前に置けなかったほうを `kept` によけた。
+#[derive(Debug, thiserror::Error)]
+#[error(
+    "{}: another program wrote this file at the same moment. Nothing was lost: {}, \
+     and another version of it is now {}. Compare the two, then save again",
+    path.display(),
+    if written.is_some() { "the file holds what aoto saved" } else { "the file does NOT hold what aoto wanted to save" },
+    kept.display()
+)]
+pub struct Displaced {
+    pub path: PathBuf,
+    /// もとの名前に置けなかった版の、いまの場所。
+    pub kept: PathBuf,
+    /// あれば、もとの名前にあるのは、この保存が書いた中身。なければ、ほかの誰かの版か、保存する前の版で、この保存は
+    /// 何も残していない。
+    pub written: Option<Identity>,
+    /// もとの名前に、いまある中身。
+    pub found: Option<Identity>,
 }
 
 /// 競合のあと、どうすればよいか。
@@ -301,17 +341,47 @@ pub fn save_with(
     write(files, &lock, &place, session, belief)
 }
 
-/// [`save_with`] が断るとすぐに分かるなら、断る (排他は取らず、何も変えない)。保存先が変わって、音声ファイルを
-/// 写す前に確かめるもの: 断られる保存は、何も写さない。
+/// `path` に保存できないと、保存先を読まずに分かるなら、断る (排他は取らず、何も変えない)。
+/// 返すのは、書く中身の指紋 ([`prepare_target`] に渡す)。
 ///
 /// # Errors
 ///
-/// 保存先のフォルダが、aoto の管理するフォルダの中のとき。ディスクの中身が `belief` と違うとき。大きすぎるとき。
-pub fn check_save(path: &Path, session: &Session, belief: Belief) -> Result<(), FileError> {
+/// 保存先のフォルダが、aoto の管理するフォルダの中のとき。書く中身か、保存先にあるものが、プロジェクトファイルの上限より
+/// 大きいとき。
+pub fn check_target(path: &Path, session: &Session) -> Result<Identity, FileError> {
     save::check_destination(path, None)?;
     let place = save::resolve(path)?;
+    if let Some((_, found)) = place.open()? {
+        validation::check_size(found.len()).map_err(FileError::invalid(place.path()))?;
+    }
     let text = encode_within_limit(&place, session)?;
-    belief.check_at(&place, Identity::of(text.as_bytes()))
+    Ok(Identity::of(text.as_bytes()))
+}
+
+/// `path` に、いまファイルがあるか。中身は読まない。分からなければ、あることにする。
+#[must_use]
+pub fn is_taken(path: &Path) -> bool {
+    !matches!(save::resolve(path).and_then(|place| place.open()), Ok(None))
+}
+
+/// `path` にあるものを読んで、`belief` と違えば断る。音声ファイルを写す前に行う: 断られる保存は、何も写さない。
+///
+/// 読むのは、プロジェクトファイルの上限まで。それでも長くかかりうるので、準備 ([`assets::Task`]) の中で行う。
+/// `writing` は、書くつもりの中身 (同じものがもうあれば、断らない)。
+///
+/// # Errors
+///
+/// ディスクの中身が `belief` と違うとき。読めないとき、大きすぎるとき、やめると言われたとき。
+pub fn prepare_target<F: Files>(
+    task: &assets::Task<'_, F>,
+    path: &Path,
+    belief: Belief,
+    writing: Identity,
+) -> Result<Target, FileError> {
+    let place = save::resolve(path)?;
+    let part = task.progress.part(0);
+    let compared = Target::compare(&task.files, &place, belief, None, writing, &part)?;
+    Ok(compared.0)
 }
 
 /// [`save_with`] と同じ。ただし、プロジェクトファイルを書く前に、写し終えてある音声ファイル `ready`
@@ -319,6 +389,7 @@ pub fn check_save(path: &Path, session: &Session, belief: Belief) -> Result<(), 
 /// 指すことはない。返すのは、持っていけなかったもの。
 ///
 /// 書くのは、いまの `session`。写しているあいだに編集されていてもよいが、写していないアセットを使うようになっていたら断る。
+/// `target` は、準備で保存先を比べた結果 ([`prepare_target`]): そのときのままなら、保存先は読み直さない。
 ///
 /// # Errors
 ///
@@ -329,7 +400,7 @@ pub fn save_bringing<F: Files>(
     wait: Duration,
     path: &Path,
     session: &Session,
-    belief: Belief,
+    target: Target,
     ready: assets::Ready<F>,
     left: &mut Vec<LeftFile>,
 ) -> Result<Identity, FileError> {
@@ -340,9 +411,13 @@ pub fn save_bringing<F: Files>(
     let place = save::resolve(path)?;
     let lock = save::lock(&place, wait)?;
     let text = encode_within_limit(&place, session)?;
-    belief.check_at(&place, Identity::of(text.as_bytes()))?;
+    let writing = Identity::of(text.as_bytes());
+    let progress = Progress::default();
+    let Target { belief, seen } = target;
+    let part = progress.part(0);
+    let (target, _) = Target::compare(files, &place, belief, seen, writing, &part)?;
     left.extend(ready.commit(&place.assets()?)?);
-    write(files, &lock, &place, session, belief)
+    save::replace(files, &lock, &place, text.as_bytes(), target)
 }
 
 /// ファイル `path` のプロジェクトと履歴、`references` のどれからも使われていないアセットを隔離し、
@@ -419,7 +494,8 @@ fn write(
     belief: Belief,
 ) -> Result<Identity, FileError> {
     let text = encode_within_limit(place, session)?;
-    save::replace(files, lock, place, text.as_bytes(), belief)
+    let target = Target { belief, seen: None };
+    save::replace(files, lock, place, text.as_bytes(), target)
 }
 
 #[cfg(test)]

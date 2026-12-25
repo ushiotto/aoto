@@ -522,8 +522,8 @@ pub struct Answer {
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub struct AssetAnswer {
     /// 使っている音声ファイルの状態。`project` の `assets` と同じ順: `state` が `ok` / `missing` / `changed` / `unreadable`。
-    /// どこまで見て言っているかが `checked`: あるかと長さだけなら `length`、中身まで読んだなら `content` (`asset-verify`)。
-    /// なければ、項目ごと出ない。
+    /// いつも、いま見たもの: あるかと長さだけ (`checked` が `length`)。中身まで読んだ結果 (`asset-verify`) は
+    /// `asset_report` の `verified`。なければ、項目ごと出ない。
     #[serde(default, rename = "asset_files", skip_serializing_if = "Vec::is_empty")]
     pub assets: Vec<AssetState>,
     /// 足りないファイルがあるとき: 探したフォルダと、戻し方。
@@ -532,9 +532,31 @@ pub struct AssetAnswer {
     /// この依頼 (保存・取り戻す・集める) が、行き先に写せなかった音声ファイル。もとのフォルダに、そのまま残っている。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub left_behind: Option<LeftBehind>,
-    /// `asset-unused` / `asset-purge` / `asset-restore` の結果。ほかの依頼への答えにはない。
+    /// `asset-verify` / `asset-unused` / `asset-purge` / `asset-restore` の結果。ほかの依頼への答えにはない。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub asset_report: Option<Box<AssetReport>>,
+    /// 終わった仕事の結果なら、それがどの文書の、どの状態のものか ([`View::result_of`])。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub result_of: Option<Box<ResultOf>>,
+}
+
+impl Answer {
+    /// 終わった仕事の結果を、仕事にならない依頼への答えと同じ形にする。結果といまの文書が違うときだけ、
+    /// `result_of` を残す (残りの項目は、結果のころの文書のものではない)。
+    #[must_use]
+    pub fn of_finished_job(mut self) -> Self {
+        self.job = None;
+        let now = ResultOf {
+            document: self.document,
+            path: self
+                .path
+                .as_ref()
+                .map(|path| path.to_string_lossy().into_owned()),
+            revision: self.view.revision,
+        };
+        self.files.result_of.take_if(|of| **of == now);
+        self
+    }
 }
 
 impl From<&View> for AssetAnswer {
@@ -544,6 +566,7 @@ impl From<&View> for AssetAnswer {
             asset_help: view.asset_help.clone(),
             left_behind: view.left_behind.clone(),
             asset_report: view.asset_report.clone(),
+            result_of: view.result_of.clone(),
         }
     }
 }
@@ -1308,10 +1331,15 @@ pub struct View {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
     pub left_behind: Option<LeftBehind>,
-    /// `asset_unused` / `asset_purge` / `asset_restore` の結果。ほかの依頼への答えには無い。
+    /// `asset_verify` / `asset_unused` / `asset_purge` / `asset_restore` の結果。ほかの依頼への答えには無い。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
     pub asset_report: Option<Box<AssetReport>>,
+    /// 終わった仕事の結果 (`asset_report`・`left_behind`) が、どの文書の、どの状態のものか。あとから尋ねた結果
+    /// ([`Request::JobStatus`]) は、この表示の文書 (`document`・`path`・`revision`) のものとは限らない。ほかの答えには無い。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub result_of: Option<Box<ResultOf>>,
     /// いま進んでいる仕事 (音声ファイルの取り込みなど)。どの答えにも出る。なければ、項目ごと出ない。
     /// 進み具合は、通し番号が同じでも変わる。
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1387,7 +1415,17 @@ pub struct LeftBehind {
     pub files: Vec<LeftAsset>,
 }
 
-/// 使われていない音声ファイルについて、分かったことと、したこと。
+/// 仕事が終わったときの、文書と場所と revision。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
+pub struct ResultOf {
+    pub document: DocumentId,
+    /// そのときのファイル。まだ保存していなければ null。
+    pub path: Option<String>,
+    pub revision: Revision,
+}
+
+/// 音声ファイルについて、分かったことと、したこと。
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
 pub struct AssetReport {
@@ -1401,6 +1439,10 @@ pub struct AssetReport {
     pub restored: Vec<AssetFile>,
     /// 隔離の期限 (30 日) が来ていたので、`asset_purge` が消したもの。これだけは、戻せない。
     pub removed: Vec<AssetFile>,
+    /// `asset_verify` が、中身まで読んで確かめた結果 (そのときの `project.assets` の順)。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub verified: Option<Vec<AssetState>>,
     /// aoto のアセットだと確かめられないので、触らなかったもの。
     pub left: Vec<LeftAsset>,
     /// いま隔離にあるもの。

@@ -292,10 +292,11 @@ fn a_status_says_whether_the_length_or_the_whole_content_was_checked() {
     std::fs::write(file, wav(9)).expect("same length");
     let asset = |view: aoto_ipc::View| (view.assets[0].state, view.assets[0].checked);
     assert_eq!(asset(run(&mut app, &Request::Show)), (Present, Length));
-    assert_eq!(
-        asset(run(&mut app, &Request::AssetVerify)),
-        (Changed, Content)
-    );
+    // 中身まで読んだ結果は、確かめた依頼への答えの中だけ。いまの状態には混ぜない。
+    let verified = run(&mut app, &Request::AssetVerify);
+    let read = report(&verified).verified.as_ref().expect("verified");
+    assert_eq!((read[0].state, read[0].checked), (Changed, Content));
+    assert_eq!(asset(verified), (Present, Length));
 }
 
 /// 中身の名前の場所にフォルダがあれば、よけずに断る。中のものには触らない。

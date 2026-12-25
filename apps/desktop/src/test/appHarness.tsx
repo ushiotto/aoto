@@ -87,8 +87,15 @@ export function tellProtection(protection: Protection, of: View = app.current) {
   });
 }
 
+/** アプリの仕事を替える (無ければ null)。画面には知らせない: 知らせは届かないことがある。 */
+export function jobBecomes(job: Job | null) {
+  const { job: _, ...rest } = app.current;
+  app.current = job === null ? rest : { ...rest, job };
+}
+
 /** アプリが、進んでいる仕事を知らせてきた (無ければ null)。 */
 export function tellJob(job: Job | null) {
+  jobBecomes(job);
   act(() => {
     vi.mocked(api.onJobChanged).mock.lastCall?.[0](job === null ? {} : { job });
   });
@@ -96,6 +103,7 @@ export function tellJob(job: Job | null) {
 
 /** 画面が始めた仕事が終わった。通ったなら、`result` は変わるところ (通し番号も進む)。断られたなら、その断り。 */
 export function endJob(id: string, request: Request, result: Answer) {
+  jobBecomes(null);
   const end: JobEnd = isRefusal(result) ? { id, request, refusal: result } : { id, request, view: advance(result) };
   act(() => {
     vi.mocked(api.onJobEnded).mock.lastCall?.[0](end);

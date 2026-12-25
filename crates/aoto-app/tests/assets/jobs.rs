@@ -53,7 +53,7 @@ type Between = Arc<std::sync::Mutex<Option<Box<dyn FnOnce() + Send>>>>;
 
 /// 量を数え、準備を、決めた回数めの操作の直前で止めるファイルシステム。
 #[derive(Clone, Default)]
-struct Watched {
+pub struct Watched {
     /// 準備がした操作の数。
     steps: Arc<AtomicUsize>,
     stop: Parking,
@@ -90,7 +90,7 @@ impl Watched {
     }
 
     /// 前に尋ねてから、依頼を実行するスレッドがしたこと。
-    fn spent(&self) -> (u64, usize) {
+    pub fn spent(&self) -> (u64, usize) {
         (
             self.short_bytes.swap(0, Ordering::SeqCst),
             self.short_syncs.swap(0, Ordering::SeqCst),
@@ -158,7 +158,7 @@ impl Files for Watched {
 
 /// どの仕事か。仕事になる依頼のすべて。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Kind {
+pub enum Kind {
     Import,
     Locate,
     Swap,
@@ -185,19 +185,19 @@ const KINDS: [Kind; 10] = [
 ];
 
 /// 仕事 `kind` を始められる状態のアプリ。
-struct Scene {
-    workspace: Workspace,
-    app: App,
+pub struct Scene {
+    pub workspace: Workspace,
+    pub app: App,
     works: Receiver<Work>,
-    files: Watched,
+    pub files: Watched,
     request: Request,
 }
 
-const FOLDER: &str = "songs/one.aoto.assets";
+pub const FOLDER: &str = "songs/one.aoto.assets";
 
 impl Scene {
     /// 音声ファイルを 2 つ使う、保存した曲 (`Recover` では、保存していない曲を残して落ちたあと)。
-    fn new(kind: Kind, bytes: usize) -> Self {
+    pub fn new(kind: Kind, bytes: usize) -> Self {
         let workspace = Workspace::new("jobs");
         for (name, seed) in [("kick.wav", 1), ("hat.wav", 2), ("snare.wav", 3)] {
             std::fs::write(workspace.at(name), long_wav(seed, bytes)).expect("wav");
@@ -284,8 +284,13 @@ impl Scene {
         }
     }
 
+    /// 次に始める仕事の依頼を替える。
+    pub fn ask(&mut self, request: Request) {
+        self.request = request;
+    }
+
     /// 仕事を始める。
-    fn begin(&mut self) -> (JobId, Work) {
+    pub fn begin(&mut self) -> (JobId, Work) {
         let view = run(&mut self.app, &self.request.clone());
         let id = view.started.expect("a job");
         let work = self.works.try_recv().expect("the work");
@@ -317,7 +322,7 @@ impl Scene {
         }
     }
 
-    fn project(&self) -> Project {
+    pub fn project(&self) -> Project {
         self.app.document().session().project().clone()
     }
 
@@ -395,7 +400,7 @@ impl Parked {
 }
 
 /// `bytes` バイトの中身の WAV。`seed` が違えば中身も違う。
-fn long_wav(seed: u8, bytes: usize) -> Vec<u8> {
+pub fn long_wav(seed: u8, bytes: usize) -> Vec<u8> {
     let bytes = bytes / 2 * 2;
     let size = u32::try_from(bytes).expect("a small file");
     let mut out = b"RIFF".to_vec();
@@ -407,7 +412,7 @@ fn long_wav(seed: u8, bytes: usize) -> Vec<u8> {
 }
 
 /// 作業フォルダにあるファイルすべてと、その中身。排他のためのファイル (残ってよい) は除く。
-fn tree(dir: &Path) -> BTreeMap<PathBuf, Vec<u8>> {
+pub fn tree(dir: &Path) -> BTreeMap<PathBuf, Vec<u8>> {
     let mut found = BTreeMap::new();
     let mut todo = vec![dir.to_owned()];
     while let Some(dir) = todo.pop() {
@@ -425,7 +430,7 @@ fn tree(dir: &Path) -> BTreeMap<PathBuf, Vec<u8>> {
 }
 
 /// 仕事が通らなかった、もとの理由。
-fn cause(error: &Error) -> &Error {
+pub fn cause(error: &Error) -> &Error {
     match error {
         Error::Job(cause) => cause,
         other => other,
@@ -582,11 +587,11 @@ fn a_job_never_adds_a_reference_to_another_document() {
 }
 
 /// 書きかけと、その書き置きが、どこにもない。
-fn assert_no_leftovers(files: &BTreeMap<PathBuf, Vec<u8>>, label: &str) {
+pub fn assert_no_leftovers(files: &BTreeMap<PathBuf, Vec<u8>>, label: &str) {
     for path in files.keys() {
         let name = path.file_name().expect("name").to_string_lossy();
         assert!(
-            !name.contains(".tmp") && !name.contains("aoto-note"),
+            !name.contains("aoto-tmp") && !name.contains("aoto-note"),
             "{label}: 書きかけが残りました: {}",
             path.display()
         );
@@ -792,6 +797,7 @@ fn wherever_it_is_cancelled_neither_temporary_files_nor_references_remain() {
 }
 
 /// 準備のどこで落ちても (後始末なし)、参照は増えず、書きかけは、次にそのフォルダへ書くときに片づく。
+/// 残りうるのは、作った直後、書き留める前に落ちた、空の書きかけ 1 つだけ (誰のものか、あとからは言えない)。
 #[test]
 fn a_crash_during_the_preparation_adds_no_reference_and_the_next_import_cleans_up() {
     for left in 0..12 {
@@ -819,7 +825,10 @@ fn a_crash_during_the_preparation_adds_no_reference_and_the_next_import_cleans_u
             path.parent() == Some(&*workspace.at("one.aoto.assets"))
                 && path.extension() != Some(OsStr::new("wav"))
         });
-        assert_eq!(loose.count(), 0, "{left}: {:?}", folder.keys());
+        let loose: Vec<_> = loose.collect();
+        let unnoted = matches!(left, 2 | 3);
+        assert_eq!(loose.len(), usize::from(unnoted), "{left}: {loose:?}");
+        assert!(loose.iter().all(|path| folder[*path].is_empty()), "{left}");
     }
 }
 

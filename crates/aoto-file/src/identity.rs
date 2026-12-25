@@ -1,9 +1,8 @@
 //! ファイルの中身の指紋の計算。値の型は [`aoto_core::Identity`] (コアは I/O もハッシュの計算も持たない)。
 
-use std::fs::{File, Metadata};
+use std::fs::Metadata;
 use std::io::Read;
 use std::os::unix::fs::MetadataExt;
-use std::path::Path;
 
 use aoto_core::Identity;
 use sha2::{Digest, Sha256};
@@ -29,6 +28,38 @@ impl Stamp {
             changed: (found.ctime(), found.ctime_nsec()),
         }
     }
+
+    /// [`Stamp::of`] と同じものを、開かずに見た結果から。
+    pub(crate) fn of_stat(found: &rustix::fs::Stat) -> Self {
+        Self {
+            file: (
+                signed(found.st_dev).cast_unsigned(),
+                signed(found.st_ino).cast_unsigned(),
+            ),
+            bytes: signed(found.st_size).cast_unsigned(),
+            modified: (signed(found.st_mtime), signed(found.st_mtime_nsec)),
+            changed: (signed(found.st_ctime), signed(found.st_ctime_nsec)),
+        }
+    }
+
+    pub(crate) fn bytes(&self) -> u64 {
+        self.bytes
+    }
+
+    /// どのファイルか (デバイスと i ノード)。
+    pub(crate) fn file(&self) -> (u64, u64) {
+        self.file
+    }
+
+    /// 同じファイルで、中身も書き換えられていないか。名前を付け替えただけの違い (状態の変更時刻) は見ない。
+    pub(crate) fn is_untouched_since(&self, before: &Self) -> bool {
+        (self.file, self.bytes, self.modified) == (before.file, before.bytes, before.modified)
+    }
+}
+
+/// OS ごとに幅と符号の違う数を、std の `MetadataExt` と同じ値にそろえる (負の装置番号は、符号を伸ばす)。
+fn signed(value: impl TryInto<i64>) -> i64 {
+    value.try_into().unwrap_or(i64::MAX)
 }
 
 /// 読みながら指紋を作る。
@@ -58,26 +89,6 @@ pub trait Identify: Sized {
     /// `content` の指紋。
     #[must_use]
     fn of(content: &[u8]) -> Self;
-
-    /// 開いてあるファイルの、いまの長さぶんの指紋。
-    ///
-    /// # Errors
-    ///
-    /// 読めないとき、読んでいるあいだに長さが変わったとき。
-    fn of_open_file(file: &File) -> std::io::Result<Self>;
-
-    /// `path` にいまあるファイルの指紋。ファイルがなければ `None`。
-    ///
-    /// # Errors
-    ///
-    /// ファイルはあるのに読めないとき。
-    fn of_file(path: &Path) -> std::io::Result<Option<Self>> {
-        match std::fs::File::open(path) {
-            Ok(file) => Self::of_open_file(&file).map(Some),
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
-            Err(error) => Err(error),
-        }
-    }
 }
 
 impl Identify for Identity {
@@ -85,10 +96,6 @@ impl Identify for Identity {
         let mut hashing = Hashing::default();
         hashing.update(content);
         hashing.finish()
-    }
-
-    fn of_open_file(file: &File) -> std::io::Result<Self> {
-        of_open(file)
     }
 }
 
@@ -103,16 +110,6 @@ pub(crate) fn exactly(file: impl Read, length: u64) -> std::io::Result<Option<Id
         hashing.update(read);
     }
     Ok((hashing.bytes() == length).then(|| hashing.finish()))
-}
-
-/// 開いてあるファイルの、いまの長さぶんの指紋。
-///
-/// # Errors
-///
-/// 読めないとき、読んでいるあいだに長さが変わったとき。
-pub(crate) fn of_open(file: &File) -> std::io::Result<Identity> {
-    exactly(file, file.metadata()?.len())?
-        .ok_or_else(|| std::io::Error::other("the file changed while it was being read"))
 }
 
 /// `file` から、`buffer` に入るだけ読む。終わりなら `None`。
@@ -173,14 +170,17 @@ mod tests {
         assert_eq!(exactly(&[7_u8; 999][..], 1000).expect("read"), None);
     }
 
+    /// 開いて見ても、開かずに見ても、同じ見た目になる。
     #[test]
-    fn a_file_has_the_identity_of_its_bytes_and_a_missing_file_has_none() {
-        let path = std::env::temp_dir().join(format!("aoto-identity-{}", std::process::id()));
-        let content = vec![7_u8; 200_000];
-        std::fs::write(&path, &content).expect("write");
-        let found = Identity::of_file(&path).expect("read");
-        let _ = std::fs::remove_file(&path);
-        assert_eq!(found, Some(Identity::of(&content)));
-        assert_eq!(Identity::of_file(&path).expect("missing"), None);
+    fn the_stamp_is_the_same_through_a_handle_and_through_a_name() {
+        let dir = std::env::temp_dir();
+        let name = format!("aoto-stamp-{}", std::process::id());
+        std::fs::write(dir.join(&name), "seven b").expect("write");
+        let open = std::fs::File::open(dir.join(&name)).expect("open");
+        let open = Stamp::of(&open.metadata().expect("metadata"));
+        let looked = crate::Dir::open(&dir).expect("dir").look(name.as_ref());
+        let _ = std::fs::remove_file(dir.join(&name));
+        assert_eq!(looked.expect("look"), crate::dir::Look::File(open));
+        assert_eq!(open.bytes(), 7);
     }
 }

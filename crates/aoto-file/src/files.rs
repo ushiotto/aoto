@@ -1,0 +1,184 @@
+//! ファイルシステムに触る操作の口 ([`Files`]) と、本物のディスク ([`Disk`])。
+//!
+//! 名前を付け替えるのは [`crate::moves`]、消すのは [`crate::removal`] だけが呼ぶ (`aoto-harness/tests/layering.rs` が見る)。
+
+use std::ffi::OsStr;
+use std::fs::File;
+use std::io::{Read as _, Write as _};
+use std::time::SystemTime;
+
+use crate::dir::{durable, Dir};
+use crate::removal::Permit;
+
+/// 置き換えるとき、置き換える先にもうあるものをどうするか。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Replace {
+    /// あれば、置き換える。あったものは、なくなる。
+    Existing,
+    /// あるものと、入れ替える: あったものは、もとの名前のほうに残る。何もなければ失敗する (`NotFound`)。
+    /// 入れ替えを 1 つの操作でできないファイルシステムでは、何もせずに失敗する (`Unsupported`)。
+    Swap,
+    /// 何かあれば、置き換えずに失敗する (`AlreadyExists`)。
+    Never,
+}
+
+/// 保存がファイルシステムに頼む操作。どれも、開いてあるフォルダ ([`Dir`]) の中の名前に対して行う。
+///
+/// ふだんの実装は [`Disk`]。テストは、これを包んで、決めた操作で失敗する・止まる実装を作る。
+pub trait Files {
+    /// `dir` の `name` に、新しいファイルを権限 `mode` で作る。その名前にもう何かあれば失敗する (`AlreadyExists`)。
+    ///
+    /// # Errors
+    ///
+    /// 作れないとき。
+    fn create(&self, dir: &Dir, name: &OsStr, mode: u32) -> std::io::Result<File>;
+
+    /// ファイル `file` (音声と、比べるプロジェクトファイル) の続きを、`buffer` に入るだけ読む。返すのは、読んだ長さ (終わりなら 0)。
+    ///
+    /// # Errors
+    ///
+    /// 読めないとき。
+    fn read(&self, file: &mut File, buffer: &mut [u8]) -> std::io::Result<usize> {
+        file.read(buffer)
+    }
+
+    /// `bytes` をすべて書く。
+    ///
+    /// # Errors
+    ///
+    /// 書ききれないとき (ディスクがいっぱいなど)。
+    fn write(&self, file: &mut File, bytes: &[u8]) -> std::io::Result<()>;
+
+    /// ファイルの中身を、装置に届くまで書き出す (`F_FULLFSYNC`)。
+    ///
+    /// # Errors
+    ///
+    /// 書き出せないとき。
+    fn sync(&self, file: &File) -> std::io::Result<()>;
+
+    /// `dir` の `from` を `to` という名前にする。`to` にあるものは、`replace` のとおりに扱う。呼ぶのは [`crate::moves`] だけ。
+    ///
+    /// # Errors
+    ///
+    /// 置き換えられないとき。
+    fn rename(&self, dir: &Dir, from: &OsStr, to: &OsStr, replace: Replace) -> std::io::Result<()>;
+
+    /// フォルダ `dir` の中の名前の変更を、装置に届くまで書き出す。
+    ///
+    /// # Errors
+    ///
+    /// 書き出せないとき。
+    fn sync_dir(&self, dir: &Dir) -> std::io::Result<()>;
+
+    /// `from` の `name` を、別のフォルダ `to` の `new` という名前にする。そこに何かあれば失敗する (`AlreadyExists`)。
+    ///
+    /// # Errors
+    ///
+    /// 移せないとき。その場合、もとのまま。
+    fn relocate(&self, from: &Dir, name: &OsStr, to: &Dir, new: &OsStr) -> std::io::Result<()>;
+
+    /// `dir` の `name` のファイルを消す。`permit` を作れるのは [`crate::removal`] だけ。
+    ///
+    /// # Errors
+    ///
+    /// 消せないとき。
+    fn unlink(&self, dir: &Dir, name: &OsStr, permit: Permit) -> std::io::Result<()>;
+
+    /// いまの時刻。隔離した日付と、その期限を数えるのに使う。
+    fn now(&self) -> SystemTime {
+        SystemTime::now()
+    }
+}
+
+/// 指す先のファイルシステムに、そのまま頼む (借りたもの、スレッドの間で分け合うもの)。
+macro_rules! forward {
+    ($pointer:ty) => {
+        impl<F: Files + ?Sized> Files for $pointer {
+            fn create(&self, dir: &Dir, name: &OsStr, mode: u32) -> std::io::Result<File> {
+                (**self).create(dir, name, mode)
+            }
+
+            fn read(&self, file: &mut File, buffer: &mut [u8]) -> std::io::Result<usize> {
+                (**self).read(file, buffer)
+            }
+
+            fn write(&self, file: &mut File, bytes: &[u8]) -> std::io::Result<()> {
+                (**self).write(file, bytes)
+            }
+
+            fn sync(&self, file: &File) -> std::io::Result<()> {
+                (**self).sync(file)
+            }
+
+            fn rename(
+                &self,
+                dir: &Dir,
+                from: &OsStr,
+                to: &OsStr,
+                replace: Replace,
+            ) -> std::io::Result<()> {
+                (**self).rename(dir, from, to, replace)
+            }
+
+            fn sync_dir(&self, dir: &Dir) -> std::io::Result<()> {
+                (**self).sync_dir(dir)
+            }
+
+            fn relocate(
+                &self,
+                from: &Dir,
+                name: &OsStr,
+                to: &Dir,
+                new: &OsStr,
+            ) -> std::io::Result<()> {
+                (**self).relocate(from, name, to, new)
+            }
+
+            fn unlink(&self, dir: &Dir, name: &OsStr, permit: Permit) -> std::io::Result<()> {
+                (**self).unlink(dir, name, permit)
+            }
+
+            fn now(&self) -> SystemTime {
+                (**self).now()
+            }
+        }
+    };
+}
+
+forward!(&F);
+forward!(Box<F>);
+forward!(std::sync::Arc<F>);
+
+/// 本物のファイルシステム。
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Disk;
+
+impl Files for Disk {
+    fn create(&self, dir: &Dir, name: &OsStr, mode: u32) -> std::io::Result<File> {
+        dir.create(name, mode)
+    }
+
+    fn write(&self, file: &mut File, bytes: &[u8]) -> std::io::Result<()> {
+        file.write_all(bytes)
+    }
+
+    fn sync(&self, file: &File) -> std::io::Result<()> {
+        durable(file)
+    }
+
+    fn rename(&self, dir: &Dir, from: &OsStr, to: &OsStr, replace: Replace) -> std::io::Result<()> {
+        dir.rename(from, to, replace)
+    }
+
+    fn sync_dir(&self, dir: &Dir) -> std::io::Result<()> {
+        dir.sync()
+    }
+
+    fn relocate(&self, from: &Dir, name: &OsStr, to: &Dir, new: &OsStr) -> std::io::Result<()> {
+        from.relocate(name, to, new)
+    }
+
+    fn unlink(&self, dir: &Dir, name: &OsStr, permit: Permit) -> std::io::Result<()> {
+        dir.unlink(name, permit)
+    }
+}

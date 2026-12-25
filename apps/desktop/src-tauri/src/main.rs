@@ -370,10 +370,8 @@ fn keep_ticking(handle: tauri::AppHandle) {
         loop {
             std::thread::sleep(TICK_INTERVAL);
             let job = handle.state::<AppState>().app().job();
-            if let Some(change) = feed.next(job) {
-                if let Err(e) = handle.emit(jobs::JOB_CHANGED, change) {
-                    report(format_args!("could not notify the window: {e}"));
-                }
+            if let Err(e) = feed.tell(job, |change| handle.emit(jobs::JOB_CHANGED, change)) {
+                report(format_args!("could not notify the window: {e}"));
             }
             if let Some(change) = handle.state::<AppState>().tick_audio() {
                 if let Err(e) = handle.emit("playhead_moved", change) {

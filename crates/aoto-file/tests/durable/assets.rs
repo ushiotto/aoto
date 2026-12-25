@@ -76,13 +76,14 @@ fn save_bringing(
     from: &AssetFolder,
     left: &mut Vec<LeftFile>,
 ) -> Result<Identity, FileError> {
-    aoto_file::check_save(path, session, belief)?;
+    let writing = aoto_file::check_target(path, session)?;
     let progress = Progress::default();
+    let target = aoto_file::prepare_target(&task(files, &progress), path, belief, writing)?;
     let to = AssetFolder::of_project(path)?;
     let contents = session.asset_contents();
     let task = task(files, &progress);
     let ready = assets::prepare_bring(task, from, &to, Held::default(), &contents)?;
-    aoto_file::save_bringing(files, LOCK_WAIT, path, session, belief, ready, left)
+    aoto_file::save_bringing(files, LOCK_WAIT, path, session, target, ready, left)
 }
 
 /// `folder` に、プロジェクト `song.aoto` のアセットのフォルダと、取り込むファイルを用意する。
@@ -170,7 +171,16 @@ fn an_import_copies_once_syncs_before_the_name_and_reads_the_format_once() {
     let source = studio.import(&files, &kick).expect("import");
     assert_eq!(
         files.log(),
-        [Op::SyncDir, Op::Create, Op::Write, Op::Sync, Op::Rename, Op::SyncDir],
+        [
+            Op::SyncDir,
+            Op::Create,
+            Op::Create,
+            Op::Write,
+            Op::Write,
+            Op::Sync,
+            Op::Rename,
+            Op::SyncDir
+        ],
         "fsync は、中身の名前を付ける前 (ファイル) と後 (フォルダ) です (crates/aoto-file/src/assets.rs)"
     );
     assert_eq!(source.content, Identity::of(&bytes));
@@ -217,15 +227,21 @@ fn every_fault(steps: usize) -> impl Iterator<Item = Fault> {
 
 #[test]
 fn an_import_that_stops_anywhere_leaves_no_partial_file_under_a_final_name() {
-    for fault in every_fault(6) {
+    for fault in every_fault(8) {
         let studio = Studio::new("import-fault");
         let kick = studio.source("kick.wav", &wav(50, 1));
         let files = Faulty::new(fault);
         let imported = studio.import(&files, &kick);
         let full = matches!(fault, Fault::Full { .. });
-        // 「空きがない」が起きるのは、書き込み (2 番) だけ。
-        if full && fault != (Fault::Full { at: 2 }) {
+        // 「空きがない」が起きるのは、書き込み (3 番の書き留めと、4 番の中身) だけ。
+        if full && !matches!(fault, Fault::Full { at: 3 | 4 }) {
             imported.expect("no write at that step");
+            continue;
+        }
+        if fault == (Fault::Fail { at: 6, after: true }) {
+            // 名前は付いていたのに「失敗した」と言われた。中身の名前にあるものを見て、済んでいると分かる。
+            imported.expect("it landed");
+            assert_eq!((studio.whole_files(), temporaries(&studio.dir())), (1, 0));
             continue;
         }
         let error = imported.expect_err("the fault");
@@ -239,7 +255,13 @@ fn an_import_that_stops_anywhere_leaves_no_partial_file_under_a_final_name() {
         assert_eq!(states, [AssetCheck::Ok], "{fault:?}");
         let unnoted = matches!(
             fault,
-            Fault::Crash { at: 1, after: true } | Fault::Fail { at: 1, after: true }
+            Fault::Crash { at: 1, after: true }
+                | Fault::Crash { at: 2, .. }
+                | Fault::Crash {
+                    at: 3,
+                    after: false
+                }
+                | Fault::Fail { at: 1, after: true }
         );
         assert_eq!(
             temporaries(&studio.dir()),
@@ -254,7 +276,7 @@ fn an_import_that_stops_anywhere_leaves_no_partial_file_under_a_final_name() {
 fn a_save_elsewhere_brings_the_assets_before_the_project_file_changes() {
     let old = Session::demo();
     let mut steps = 0;
-    for fault in std::iter::once(Fault::None).chain(every_fault(16)) {
+    for fault in std::iter::once(Fault::None).chain(every_fault(23)) {
         let studio = Studio::new("bring");
         let sources: Vec<AssetSource> = [(50, 1), (60, 2)]
             .map(|(frames, seed)| {
@@ -283,14 +305,16 @@ fn a_save_elsewhere_brings_the_assets_before_the_project_file_changes() {
         if fault == Fault::None {
             saved.as_ref().expect("save");
             steps = files.log().len();
-            let project = files.log().iter().rposition(|op| *op == Op::Create);
+            // 終わりの 9 つ (書きかけを作る 〜 フォルダの書き出し) が、プロジェクトファイルの置き換え。
+            let ops = files.log();
             assert_eq!(
-                project,
-                Some(steps - 5),
+                ops[steps - 9..steps - 7],
+                [Op::Create; 2],
                 "プロジェクトファイルを書くのは、最後です"
             );
+            assert!(!ops[steps - 7..].contains(&Op::Create));
             // フォルダの書き出しは、ファイルがいくつあっても、名前を付け終えてから 1 度。
-            assert_eq!(steps, 15);
+            assert_eq!(steps, 22);
         }
         // もとのプロジェクトのままか、すべてのアセットがそろった新しいプロジェクト。間はない。
         let now = aoto_file::load(&target).unwrap_or_else(|error| panic!("{fault:?}: {error}"));
