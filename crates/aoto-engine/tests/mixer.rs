@@ -314,8 +314,16 @@ fn a_master_moved_in_silence_is_at_its_value_when_the_sound_starts() {
             "{cut} フレームずつ: 前の音量から滑っています"
         );
         // 余韻が鳴っているあいだに動かしたら、滑る (音が跳ばない)。
-        let sounding = hear(&[&[launch.clone()], &stop_quiet], &[5_000, 300], cut);
-        let steady = hear(&[&[launch.clone()], &[stop.clone()]], &[5_000, 300], cut);
+        let sounding = hear(
+            &[std::slice::from_ref(&launch), &stop_quiet],
+            &[5_000, 300],
+            cut,
+        );
+        let steady = hear(
+            &[std::slice::from_ref(&launch), std::slice::from_ref(&stop)],
+            &[5_000, 300],
+            cut,
+        );
         let first = 5_000 * 2;
         let (now, was) = (
             f32::from_bits(sounding[first]),
