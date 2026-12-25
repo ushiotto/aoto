@@ -85,6 +85,9 @@ PR を squash マージした commit の中身 (git の tree) は、PR の `desk
 | 編集・Undo・Redo で鳴り出さない。再生の状態は、プロジェクトにないクリップを指さない | 同上 (`assert_runtime_fits`) | 3 |
 | 再生の状態はファイルに入らない。開いた直後も、そのあとの Undo / Redo でも鳴らない | `aoto-core/tests/runtime.rs` の `the_runtime_is_not_written_and_a_session_read_back_plays_nothing`、`aoto-harness/tests/playback_runtime.rs` の `play_edit_save_open_undo_is_silent` (監査 #15 の再現手順を音で確かめる) | 3 |
 | プロジェクトファイルに対する起動・停止は、黙って成功させずに断る | `aoto-cli` の `playback_commands_are_refused_on_a_project_file_and_point_to_live_and_render` | 3 |
+| 起動と停止は、境界のフレームちょうどで起き、クリップは頭から鳴る。ブロックをどう切っても、1 ビットも違わない | `aoto-engine/tests/launch.rs` の `a_launch_starts_on_the_first_boundary_at_or_after_the_request_for_every_partition` / `launches_do_not_depend_on_how_the_blocks_are_cut` | 3 |
+| 起動した長さの違うクリップは、1 万周してもずれない | 同 `clips_of_different_lengths_stay_in_phase_after_ten_thousand_loops` | 3 |
+| 起動・停止の依頼は、あいだの計画が飛ばされても失われない。上限を超えたら、何も変えずに断る | `aoto-engine/tests/transport.rs` の `the_last_plan_alone_does_what_every_plan_in_between_would_have_done`、`aoto-core/tests/launch.rs`、`apps/desktop/src-tauri/src/audio_tests.rs` の `too_many_launches_before_a_callback_are_refused_and_the_next_callback_makes_room` | 3 |
 | 版 2 までのファイルの `playing` と、起動だけの履歴は、上げるときに消える | `aoto-file/tests/format.rs` の `a_version_2_file_loses_playing_and_the_history_entries_that_only_launched` ほか | 3 |
 | 失敗したコマンドは状態を一切変えない | 同 `state_stays_consistent_and_failures_change_nothing` | 3 |
 | Undo で前の状態に戻る / JSON を往復できる | 同 `undo_restores_every_previous_state` / `commands_and_sessions_survive_json` | 3 |

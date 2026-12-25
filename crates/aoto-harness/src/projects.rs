@@ -5,8 +5,8 @@ use std::cell::Cell;
 use std::io::{BufReader, Read};
 
 use aoto_core::{
-    Command, CommandError, Distortion, Filter, Instrument, InvalidProject, ParamId, Session,
-    MAX_NOTES_PER_CLIP, MAX_TRACKS,
+    Command, CommandError, Distortion, Filter, Instrument, InvalidProject, LaunchQuantize, ParamId,
+    Session, MAX_NOTES_PER_CLIP, MAX_TRACKS,
 };
 
 /// 決まったプロジェクトを組み立てられなかった。コマンドや値の範囲が変わったときに起きる。
@@ -374,6 +374,24 @@ pub fn all_notes_looping() -> Result<Session, BuildError> {
 /// 値の範囲が変わって、この状態がコマンドでは作れなくなったとき。
 pub fn all_notes_looping_fast() -> Result<Session, BuildError> {
     session(all_notes_looping()?, &[Command::TempoSet { bpm: 300.0 }])
+}
+
+/// 待っていた起動が、すべてのトラックで同じフレームに起きる状態: [`all_notes_sounding`] を鳴らしながら、同じシーンを次の拍で
+/// 起動し直す。そのフレームで、押さえている発音をすべて離し、すべてのトラックで上限の数のノートを頭から鳴らす。
+///
+/// # Errors
+///
+/// 値の範囲が変わって、この状態がコマンドでは作れなくなったとき。
+pub fn all_tracks_launched() -> Result<Session, BuildError> {
+    session(
+        all_notes_sounding()?,
+        &[
+            Command::LaunchSetQuantize {
+                quantize: LaunchQuantize::Quarter,
+            },
+            Command::SceneLaunch { scene: 1.into() },
+        ],
+    )
 }
 
 /// ノートが始まるまでの拍 ([`all_notes_waiting`])。
