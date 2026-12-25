@@ -268,8 +268,8 @@ enum Action {
     /// `aoto --live midi-send 80 3C 00` で消音、`aoto --live midi-send B0 7B 00` ですべて離す。
     /// 使えるのは 8n (消音)、9n (発音)、Bn (コントロールチェンジ)、En (ピッチベンド)。発音と消音を 1 度に送ると、音は出ない
     MidiSend {
-        /// 16 進 2 桁のバイト (256 個まで)
-        #[arg(required = true, value_name = "HEX", value_parser = hex_byte)]
+        /// 16 進 2 桁のバイト (1〜256 個)
+        #[arg(value_name = "HEX", value_parser = hex_byte)]
         bytes: Vec<u8>,
     },
     #[command(flatten)]

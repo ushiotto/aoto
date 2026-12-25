@@ -3,6 +3,7 @@
 use std::sync::{Arc, Mutex};
 
 use aoto_core::{Command, Instrument, MidiMessage, ParamId, Session};
+use aoto_engine::live::{LiveDeed, LiveEvent};
 use aoto_ipc::{
     AudioRefusalReason, AudioReport, AudioSettings, Expected, MidiInputs, MidiPortState,
     MidiStatus, Request,
@@ -129,6 +130,45 @@ fn a_key_sounds_from_its_press_to_its_release_without_touching_the_document() {
     send(OFF).expect("sent");
     assert!(!rig.hangs());
     assert_eq!(*rig.state.app().document(), before);
+}
+
+/// 届いた時刻から音まで: 間隔を保って、ちょうどバッファ 1 つぶんあとのフレームで鳴り、オフラインのエンジンと 1 ビットも違わない。
+/// バッファは、エンジンの 1 ブロックより大きい。
+#[test]
+fn a_timed_key_sounds_on_its_own_frame_as_the_offline_engine_renders_it() {
+    const FRAMES: usize = 9_600;
+    let rig = Rig::new();
+    // 48 kHz で 1 ミリ秒が 48 フレーム。いまは 1,000 ms、バッファは 200 ms。
+    let at = |ms: u64| ms * 1_000_000;
+    rig.midi.play("keys", at(812), ON);
+    rig.midi.play("keys", at(937), OFF);
+    rig.midi.play("keys", at(1_050), ON);
+    let moment = |now| super::live::Moment {
+        output: at(now + 6),
+        now: at(now),
+    };
+    let first = rig.devices.pump_at(FRAMES, moment(1_000)).expect("audio");
+    let second = rig.devices.pump_at(FRAMES, moment(1_200)).expect("audio");
+    let heard = [first, second].concat();
+
+    let session = armed();
+    let generation = aoto_core::Generation::FIRST;
+    let (project, runtime) = (session.project(), session.runtime());
+    let plan = aoto_engine::plan::RenderPlan::new(generation, project, runtime, 48_000);
+    let source = aoto_engine::live::LiveSource(1);
+    let message = |bytes| {
+        let message = aoto_ipc::midi_messages(bytes).expect("midi").remove(0);
+        LiveDeed::Message { source, message }
+    };
+    let events = [(576, ON), (6_576, OFF), (12_000, ON)].map(|(offset, bytes)| LiveEvent {
+        offset,
+        deed: message(bytes),
+    });
+    let mut expected = vec![0.0; FRAMES * 4];
+    aoto_engine::Engine::new(48_000).render_live(&plan, &events, &mut expected);
+    let differs = heard.iter().zip(&expected).position(|(a, b)| a != b);
+    assert_eq!(differs, None);
+    assert!(expected[1_152..].iter().any(|x| *x != 0.0));
 }
 
 #[test]

@@ -372,6 +372,7 @@ pub mod mock {
         AudioDevice, AudioFailure, Backend, BufferRange, OpenConfig, OpenError, Shape, Stream,
     };
     use crate::audio::{Fault, Link, Renderer};
+    use crate::live::Moment;
 
     /// コールバックの中身: データのコールバックが持つものと、エラーのコールバックが持つもの。
     struct Callbacks {
@@ -418,11 +419,11 @@ pub mod mock {
         }
 
         /// コールバックを 1 度呼ぶ。中身は、確保も解放もしない。壊されていたら `None`。
-        fn pump(&self, frames: usize) -> Option<Vec<f32>> {
+        fn pump(&self, frames: usize, moment: Option<Moment>) -> Option<Vec<f32>> {
             let mut callbacks = self.callbacks();
             let callbacks = callbacks.as_mut()?;
             let mut data = vec![1.0f32; frames * usize::from(self.config.channels)];
-            assert_no_alloc::assert_no_alloc(|| callbacks.renderer.fill(&mut data, None));
+            assert_no_alloc::assert_no_alloc(|| callbacks.renderer.fill(&mut data, moment));
             Some(data)
         }
     }
@@ -646,7 +647,13 @@ pub mod mock {
         /// interleaved)。流れが動いていなければ `None`。コールバックの中身は、確保も解放もしない。
         pub fn pump(&self, frames: usize) -> Option<Vec<f32>> {
             let running = self.state().running.as_ref().map(Arc::clone)?;
-            running.pump(frames)
+            running.pump(frames, None)
+        }
+
+        /// [`pump`](Self::pump) と同じ。コールバックは、`moment` に起きる。
+        pub fn pump_at(&self, frames: usize, moment: Moment) -> Option<Vec<f32>> {
+            let running = self.state().running.as_ref().map(Arc::clone)?;
+            running.pump(frames, Some(moment))
         }
 
         /// まだ壊されていない流れすべて (取っ手を捨てられたものも) のコールバックを、開いた順に 1 度ずつ呼ぶ。
@@ -654,7 +661,7 @@ pub mod mock {
         pub fn pump_all(&self, frames: usize) -> Vec<(usize, Vec<f32>)> {
             self.slots()
                 .iter()
-                .filter_map(|slot| Some((slot.number, slot.pump(frames)?)))
+                .filter_map(|slot| Some((slot.number, slot.pump(frames, None)?)))
                 .collect()
         }
 

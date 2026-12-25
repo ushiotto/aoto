@@ -1863,6 +1863,7 @@ proptest! {
                     | Request::AudioStatus
                     | Request::AudioDevices
                     | Request::Meters
+                    | Request::MidiStatus
             );
             prop_assert_eq!(
                 matches!(request.class(), RequestClass::Read | RequestClass::Check),
