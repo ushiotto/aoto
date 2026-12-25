@@ -207,9 +207,11 @@ fn a_version_4_track_becomes_a_chain_in_the_order_the_engine_applied_its_fields(
             {"id": 6, "bypassed": false, "kind": "gain", "gain_db": gain_db},
         ])
     };
+    // 版 6 の手順が足す、何もしないストリップ。
+    let strip = json!(aoto_core::Strip::default());
     assert_eq!(
         payload["project"]["tracks"],
-        json!([{"id": 1, "name": "Sub", "devices": chain(-3.5, 0.0), "clips": []}])
+        json!([{"id": 1, "name": "Sub", "devices": chain(-3.5, 0.0), "strip": strip, "clips": []}])
     );
     assert_eq!(payload["next_id"], 7);
     assert_eq!(payload["revision"], 3);
@@ -223,7 +225,7 @@ fn a_version_4_track_becomes_a_chain_in_the_order_the_engine_applied_its_fields(
         json!({"position": 1, "changes": [{
             "type": "track_added",
             "track": 1,
-            "value": {"id": 1, "name": "Bass", "devices": chain(0.0, 0.0), "clips": []},
+            "value": {"id": 1, "name": "Bass", "devices": chain(0.0, 0.0), "strip": strip, "clips": []},
         }]})
     );
     // 丸ごとの写しは、違っていた項目ごとの変更になる (名前、それからデバイスの順)。
@@ -348,23 +350,23 @@ fn a_version_4_history_is_checked_as_version_4_before_it_is_rewritten() {
     let error = refusal(&both("name", json!("Other")));
     assert!(error.contains(mismatch), "{error}");
 
-    // 版 5 のファイルに、版 4 と書く。封筒を外す (版 0 と名乗ることになる)。
+    // いまの版のファイルに、古い版の番号を書く。封筒を外す (版 0 と名乗ることになる)。
     let current = migrate(&v4_file().to_string()).expect("migrate");
     let mut relabelled: Value = serde_json::from_str(&current).expect("json");
     assert_eq!(relabelled["version"], CURRENT_VERSION);
-    decode(&relabelled.to_string()).expect("the version 5 file loads as version 5");
+    decode(&relabelled.to_string()).expect("the file loads as its own version");
     for version in 1..CURRENT_VERSION {
         relabelled["version"] = json!(version);
         let error = decode(&relabelled.to_string())
             .expect_err("a current payload under an older version")
             .to_string();
-        // 版 4 までは、トラックの形が違う。版 5 は、トランスポートの設定を持たない (`tests/transport.rs`)。
-        let reason = if version < 5 {
-            "it does not have the shape of that version"
-        } else {
-            "unknown field at /project/transport"
+        // 版 4 までは、トラックの形が違う。版 5 はマスターを、版 6 はトランスポートの設定を持たない (`tests/transport.rs`)。
+        let expected = match version {
+            5 => "/project/master",
+            6 => "unknown field at /project/transport",
+            _ => "it does not have the shape of that version",
         };
-        assert!(error.contains(reason), "{version}: {error}");
+        assert!(error.contains(expected), "{version}: {error}");
     }
     let bare = relabelled["payload"].to_string();
     assert!(decode(&bare).is_err(), "封筒のない、版 5 の形の中身");

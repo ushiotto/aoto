@@ -47,6 +47,11 @@
 | トラックを消す | — | Tab でボタンへ移り、Enter か Space | `aoto --live track-remove` |
 | 音作りの値を変える (音源、歪み、フィルター、音量) | — | Tab でボタンへ移り、Enter か Space | `aoto --live device-set-param` |
 | ループの範囲を変える | — | 範囲の入力欄へ Tab で移り、書いて Enter | `aoto --live loop-set` |
+| トラックの音量とパンを変える | — | Tab でボタンへ移り、Enter か Space | `aoto --live track-set-mix` |
+| トラックをミュートする・戻す | — | Tab でボタンへ移り、Enter か Space | `aoto --live track-set-mute` |
+| トラックをソロにする・戻す | — | Tab でボタンへ移り、Enter か Space | `aoto --live track-set-solo` |
+| トラックを録音の対象にする・外す | — | Tab でボタンへ移り、Enter か Space | `aoto --live track-set-arm` |
+| マスターの音量を変える | — | Tab でボタンへ移り、Enter か Space | `aoto --live master-set-volume` |
 | クリップの長さを半分・倍にする | — | Tab でボタンへ移り、Enter か Space | `aoto --live clip-set-length` |
 | クリップのノートをすべて消す | — | Tab でボタンへ移り、Enter か Space | `aoto --live notes-clear` |
 | クリップを消す | — | Tab でボタンへ移り、Enter か Space | `aoto --live clip-clear` |

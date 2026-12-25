@@ -4,7 +4,7 @@
 import type * as Api from "../src/api";
 import { requestToCli, toCli } from "../src/logic/cli";
 import type { Outcome } from "../src/logic/refusal";
-import type { FailureKind, Request, View } from "../src/types";
+import type { FailureKind, Meter, Meters, Request, View } from "../src/types";
 import type { Stage } from "./stage";
 
 function stage(): Stage {
@@ -17,9 +17,20 @@ function stage(): Stage {
 const refuse = (kind: FailureKind, message: string): Promise<Outcome> =>
   Promise.resolve({ ok: false, refusal: { kind, message } });
 
+const SILENCE: Meter = { peak_db: [null, null], rms_db: [null, null], samples_over_0db: 0, samples_not_finite: 0 };
+
+/** 何かが鳴っていれば、台本のメーター (エンジンが測ったもの)。止まっていれば無音。 */
+function metersNow(current: Stage): Meters {
+  return current.view.runtime.playing.length > 0 ? current.meters : { tracks: [], master: SILENCE };
+}
+
+/** 画面のメーターへの知らせ先。状態が変わるたびに、そのときの値を 1 度届ける (撮る画像が、時刻によって変わらない)。 */
+let hearMeters: (meters: Meters) => void = () => {};
+
 /** 依頼が通った: 通し番号を 1 進めて、いまの状態を置き換える (アプリ本体と同じ)。 */
 function accept(current: Stage, change: Partial<View>): Promise<Outcome> {
   current.view = { ...current.view, ...change, sequence: String(BigInt(current.view.sequence) + 1n) };
+  hearMeters(metersNow(current));
   return Promise.resolve({ ok: true, view: current.view });
 }
 
@@ -31,6 +42,7 @@ const AUDIO_OPS: ReadonlySet<string> = new Set<AudioRequest["op"]>([
   "audio_devices",
   "audio_set",
   "audio_restart",
+  "meters",
 ]);
 const isAudio = (request: DocumentRequest | AudioRequest): request is AudioRequest => AUDIO_OPS.has(request.op);
 
@@ -113,6 +125,11 @@ const fake: typeof Api = {
   onExternalChange: () => Promise.resolve(() => {}),
   onAudioChanged: () => Promise.resolve(() => {}),
   onPlayheadMoved: () => Promise.resolve(() => {}),
+  onMeters(handler) {
+    hearMeters = handler;
+    handler(metersNow(stage()));
+    return Promise.resolve(() => {});
+  },
   // 撮影では、窓を閉じる操作はキー (⌘W) から始める。アプリからの知らせは来ない。
   onCloseRequested: () => Promise.resolve(() => {}),
 
@@ -132,6 +149,7 @@ export const {
   onExternalChange,
   onAudioChanged,
   onPlayheadMoved,
+  onMeters,
   onCloseRequested,
   execute,
   pickFileToOpen,

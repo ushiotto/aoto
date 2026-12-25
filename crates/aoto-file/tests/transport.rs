@@ -1,7 +1,7 @@
-//! 版 6 (トランスポートの設定) の検査: 版 5 のファイルを上げた結果、設定の検査、再生の状態がファイルに入らないこと。
+//! 版 7 (トランスポートの設定) の検査: 版 6 のファイルを上げた結果、設定の検査、再生の状態がファイルに入らないこと。
 //!
 //! どの版の見本も読めて、同じ名前の見本が同じ `Session` になることは `tests/format.rs` が、すべての見本について確かめる
-//! (版 6 の見本 `v6-early` / `v6-history` と、トランスポートの設定を変えた履歴を持つ `v6-transport` も入る)。
+//! (版 7 の見本 `v7-early` / `v7-history` と、トランスポートの設定を変えた履歴を持つ `v7-transport` も入る)。
 
 #![cfg(test)]
 
@@ -24,16 +24,16 @@ fn json_of(text: &str) -> Value {
 }
 
 #[test]
-fn a_version_5_file_gets_the_default_transport_and_nothing_else_changes() {
-    for name in ["early", "history"] {
-        let old = fixture(&format!("v5-{name}.aoto"));
+fn a_version_6_file_gets_the_default_transport_and_nothing_else_changes() {
+    for name in ["early", "history", "mixer"] {
+        let old = fixture(&format!("v6-{name}.aoto"));
         let migrated = json_of(&migrate(&old).expect("migrate"));
         let mut expected = json_of(&old);
-        expected["version"] = json!(6);
+        expected["version"] = json!(7);
         expected["payload"]["project"]["transport"] = json!(TransportSettings::default());
         assert_eq!(migrated, expected, "{name}");
-        // 読んで保存し直すと、版 6 の aoto が同じスクリプトで作ったファイルと、1 バイトも違わない。
-        let real = fixture(&format!("v6-{name}.aoto"));
+        // 読んで保存し直すと、版 7 の aoto が同じスクリプトで作ったファイルと、1 バイトも違わない。
+        let real = fixture(&format!("v7-{name}.aoto"));
         let saved = encode(&decode(&old).expect("decode")).expect("encode");
         assert_eq!(saved, real.trim_end(), "{name}");
         // 上げた結果は、もう一度通しても変わらない。
@@ -48,11 +48,11 @@ fn a_version_5_file_gets_the_default_transport_and_nothing_else_changes() {
 }
 
 #[test]
-fn a_version_5_file_that_already_carries_transport_is_refused() {
-    let current = json_of(&fixture("v6-transport.aoto"));
-    // 版 6 の中身に、版 5 と書いたもの: プロジェクトに設定がある。
+fn a_version_6_file_that_already_carries_transport_is_refused() {
+    let current = json_of(&fixture("v7-transport.aoto"));
+    // 版 7 の中身に、版 6 と書いたもの: プロジェクトに設定がある。
     let mut relabelled = current.clone();
-    relabelled["version"] = json!(5);
+    relabelled["version"] = json!(6);
     let error = decode(&relabelled.to_string())
         .expect_err("accepted")
         .to_string();
@@ -69,14 +69,14 @@ fn a_version_5_file_that_already_carries_transport_is_refused() {
         .expect_err("accepted")
         .to_string();
     assert!(
-        error.contains("version 5 has no transport change"),
+        error.contains("version 6 has no transport change"),
         "{error}"
     );
 }
 
 #[test]
 fn the_history_of_transport_edits_survives_a_save_and_walks_the_same_states() {
-    let mut session = decode(&fixture("v6-transport.aoto")).expect("decode");
+    let mut session = decode(&fixture("v7-transport.aoto")).expect("decode");
     assert_eq!(validate(&session), Ok(()));
     let transport = session.project().transport;
     assert_eq!(
@@ -110,7 +110,7 @@ fn the_history_of_transport_edits_survives_a_save_and_walks_the_same_states() {
 
 #[test]
 fn a_transport_no_command_could_have_set_is_refused() {
-    let file = json_of(&fixture("v6-early.aoto"));
+    let file = json_of(&fixture("v7-early.aoto"));
     let with = |pointer: &str, value: Value| {
         let mut file = file.clone();
         *file

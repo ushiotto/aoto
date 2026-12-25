@@ -1,8 +1,11 @@
 import type { ReactNode } from "react";
+import type { OperationId } from "../logic/keymap";
 import type { Direction } from "../logic/trackCommands";
 import { OpButton } from "./OpButton";
 
 interface Props {
+  /** ボタンが名乗る操作 (登録簿の id)。 */
+  operation: OperationId;
   /** 項目名か、種類を選ぶ `Choice`。 */
   name: ReactNode;
   label: string;
@@ -12,12 +15,12 @@ interface Props {
 }
 
 /** − 値 ＋ で動かす項目。 */
-export function Stepper({ name, label, value, hot = false, onStep }: Props) {
+export function Stepper({ operation, name, label, value, hot = false, onStep }: Props) {
   return (
     <div className="param">
       {typeof name === "string" ? <span className="dim">{name}</span> : name}
       <OpButton
-        operation="device_param"
+        operation={operation}
         aria-label={`${label}を下げる`}
         onClick={() => {
           onStep(-1);
@@ -27,7 +30,7 @@ export function Stepper({ name, label, value, hot = false, onStep }: Props) {
       </OpButton>
       <strong className={hot ? "hot" : undefined}>{value}</strong>
       <OpButton
-        operation="device_param"
+        operation={operation}
         aria-label={`${label}を上げる`}
         onClick={() => {
           onStep(1);

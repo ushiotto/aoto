@@ -13,6 +13,7 @@
 //!  Returned::reclaim (エンジンと受け口を解放) ◀───  handback ── Link::stopped
 //!                                               エラーのコールバック
 //!  Faults::take (刻みで読む) ◀──────────────────  Faults::record (種類ごとに数えるだけ)
+//!  Link::meters (読みたいときに) ◀────────────────  Engine::publish_meters (直近 0.4 秒の大きさ)
 //!                              ◀──────────────────  Faults::refuse (鳴らせなかったノートを数えるだけ。Renderer::fill から)
 //! ```
 //!
@@ -43,6 +44,7 @@ use std::sync::Arc;
 
 use aoto_core::{BeatPosition, Beats, Generation, SampleFrame};
 use aoto_engine::exchange::{handback, Giver, Receiver, Taker};
+use aoto_engine::meters::Board as MeterBoard;
 use aoto_engine::plan::{RenderPlan, Stamp};
 use aoto_engine::transport::{Applied, Resume};
 use aoto_engine::Engine;
@@ -85,7 +87,7 @@ impl Progress {
             position.fraction(),
             counted.map_or(NONE, |counted| counted.beats().ticks()),
             counted.map_or(0, BeatPosition::fraction),
-            document.to_raw(),
+            document.get(),
             applied.starts,
             applied.seeks,
             applied.stops,
@@ -172,6 +174,8 @@ impl Board {
 pub struct Link {
     /// 流れから届いた知らせ。エラーのコールバックが数え、制御側が刻みで読む。
     pub faults: Faults,
+    /// メーター。コールバックのたびに書かれる。書くのは、この流れのエンジンだけ。読むのは、いつ・何度でもよい。
+    pub meters: MeterBoard,
     /// どこから続けるか。`None` なら、文書をはじめから鳴らす。
     start: Option<Resume>,
     progress: Board,
@@ -187,6 +191,7 @@ impl Link {
     pub fn from(start: Option<Resume>) -> Self {
         Self {
             faults: Faults::default(),
+            meters: MeterBoard::default(),
             start,
             progress: Board::default(),
             asked_to_stop: AtomicBool::new(false),
@@ -360,6 +365,9 @@ impl Renderer {
                     .map(|counted| whole.checked_sub(counted).unwrap_or(Beats::ZERO)),
             };
             self.link.progress.write(progress.to_words());
+        }
+        if plan.is_some() {
+            core.engine.publish_meters(&self.link.meters);
         }
         let refused = core.engine.census().rejected;
         if refused != self.refused {

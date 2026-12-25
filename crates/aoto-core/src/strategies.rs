@@ -8,7 +8,7 @@ use proptest::prelude::*;
 
 use crate::ids::Raw;
 use crate::{
-    ClipId, ClipRef, Command, DeviceId, DeviceKind, DeviceRef, NoteId, NoteRef, ParamId,
+    ClipId, ClipRef, Command, DeviceId, DeviceKind, DeviceRef, MixParam, NoteId, NoteRef, ParamId,
     ParamValue, Range, Ref, SceneId, SceneRef, SongPosition, TrackId, TrackRef, LEGACY_CHAIN,
 };
 
@@ -94,6 +94,17 @@ fn set_param() -> impl Strategy<Value = (DeviceRef, ParamId, ParamValue)> {
     })
 }
 
+/// `param` に書く値。表の範囲の少し外まで、端と、0 と -0.0 を含む。
+fn mix_value(param: MixParam) -> impl Strategy<Value = f32> {
+    let descriptor = param.descriptor();
+    let (min, max) = (descriptor.min, descriptor.max);
+    let margin = (max - min) * 0.25;
+    prop_oneof![
+        8 => min - margin..max + margin,
+        2 => prop::sample::select(vec![min, max, 0.0, -0.0]),
+    ]
+}
+
 fn note() -> impl Strategy<Value = NoteRef> {
     selector::<NoteId>(20)
 }
@@ -137,6 +148,18 @@ pub fn edit() -> impl Strategy<Value = Command> {
                 value,
             }
         }),
+        any_value::<MixParam>()
+            .prop_flat_map(|param| (track(), Just(param), mix_value(param)))
+            .prop_map(|(track, param, value)| Command::TrackSetMix {
+                track,
+                param,
+                value
+            }),
+        (track(), any::<bool>()).prop_map(|(track, muted)| Command::TrackSetMute { track, muted }),
+        (track(), any::<bool>())
+            .prop_map(|(track, soloed)| Command::TrackSetSolo { track, soloed }),
+        (track(), any::<bool>()).prop_map(|(track, armed)| Command::TrackSetArm { track, armed }),
+        mix_value(MixParam::VolumeDb).prop_map(|volume_db| Command::MasterSetVolume { volume_db }),
         (track(), clip(), -1.0f64..12.0).prop_map(|(track, scene, beats)| {
             Command::ClipSetLength {
                 track,

@@ -235,7 +235,7 @@ fn every_track_playing(
 
     let transport = json(&aoto_core::TransportSettings::default())?;
     let before = format!(
-        r#"{{"revision":0,"history":{{"base":0,"undo":[],"redo":[],"next_position":1}},"project":{{"tempo":{tempo:?},"transport":{transport},"scenes":[{{"id":{SCENE_ID},"name":"A"}}],"tracks":["#
+        r#"{{"revision":0,"history":{{"base":0,"undo":[],"redo":[],"next_position":1}},"project":{{"tempo":{tempo:?},"transport":{transport},"master":{{"volume_db":0.0}},"scenes":[{{"id":{SCENE_ID},"name":"A"}}],"tracks":["#
     );
     let tracks = heads.into_iter().enumerate().flat_map(|(index, head)| {
         let separator = if index == 0 { "" } else { "," };
@@ -260,7 +260,7 @@ fn every_track_playing(
         .join(",");
         let clip_id = take_id();
         let open = format!(
-            r#"{separator}{{"id":{track_id},"name":"T{number}","devices":[{devices}],"clips":[{{"id":{clip_id},"name":"Stress","length_beats":{clip_beats:?},"notes":["#
+            r#"{separator}{{"id":{track_id},"name":"T{number}","devices":[{devices}],"strip":{{"volume_db":0.0,"pan":0.0,"muted":false,"soloed":false,"armed":false}},"clips":[{{"id":{clip_id},"name":"Stress","length_beats":{clip_beats:?},"notes":["#
         );
         let notes = tones(index).into_iter().enumerate().map(|(nth, tone)| {
             let Tone {

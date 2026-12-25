@@ -14,6 +14,7 @@ import type {
   Note,
   ParamId,
   Project,
+  Strip,
   Track,
   View,
 } from "../types";
@@ -42,13 +43,16 @@ export interface Sound {
   gain_db: number;
 }
 
+/** 新しいトラックのストリップ。 */
+const STRIP: Strip = { volume_db: 0, pan: 0, muted: false, soloed: false, armed: false };
+
 /**
  * トラック。チェーンは、新しいトラックと同じ並び (音源、歪み、クラッシャー、フィルター、音量) で、
  * デバイスの ID はトラックの ID の続き。音作りの値は、名前で上書きできる (`track({ gain_db: 3 })`)。
  * チェーンそのものを変えるときは `devices` を渡す。
  */
 export function track(overrides: Partial<Track & Sound> = {}): Track {
-  const { id = 10, name = "Bass", clips = [null, null], devices, ...values } = overrides;
+  const { id = 10, name = "Bass", clips = [null, null], devices, strip, ...values } = overrides;
   const sound: Sound = {
     instrument: "saw",
     drive_db: 0,
@@ -81,7 +85,7 @@ export function track(overrides: Partial<Track & Sound> = {}): Track {
     },
     { id: id * 100 + 5, bypassed: false, kind: "gain", gain_db: sound.gain_db },
   ];
-  return { id, name, devices: devices ?? chain, clips };
+  return { id, name, devices: devices ?? chain, strip: strip ?? STRIP, clips };
 }
 
 /** `track(overrides)` のチェーンの 5 つのデバイス。 */
@@ -110,6 +114,7 @@ export function project(overrides: Partial<Project> = {}): Project {
   return {
     tempo: 120,
     transport: transport(),
+    master: { volume_db: 0 },
     tracks: [track({ clips: [clip({ name: "Riff" }), null] }), track({ id: 11, name: "Drums", instrument: "kick" })],
     scenes: [
       { id: 1, name: "Intro" },

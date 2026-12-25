@@ -37,14 +37,21 @@ fn before_ids(session: &Session) -> Value {
 fn before_devices(value: &mut Value) {
     match value {
         Value::Object(fields) => {
-            // トランスポートの設定は、版 6 から (版 5 までのプロジェクトには、ない)。
+            // トランスポートの設定は、版 7 から (版 6 までのプロジェクトには、ない)。
             if fields.contains_key("tempo") {
                 let transport = fields.remove("transport").expect("a project has transport");
                 let defaults = json!(aoto_core::TransportSettings::default());
                 assert_eq!(
                     transport, defaults,
-                    "版 5 までの形には、既定の設定しか書けません"
+                    "版 6 までの形には、既定の設定しか書けません"
                 );
+            }
+            // 版 6 で足したもの。値を変えていないこと (古いファイルが持てない編集は、使わない)。
+            if let Some(strip) = fields.remove("strip") {
+                assert_eq!(strip, json!(aoto_core::Strip::default()));
+            }
+            if let Some(master) = fields.remove("master") {
+                assert_eq!(master, json!(aoto_core::Master::default()));
             }
             if let Some(Value::Array(devices)) = fields.remove("devices") {
                 let kinds: Vec<&Value> = devices.iter().map(|device| &device["kind"]).collect();
@@ -65,8 +72,8 @@ fn before_devices(value: &mut Value) {
     }
 }
 
-/// 版 4 までのファイルには書けない編集: チェーンの並びやバイパスを変える (版 5 から)、トランスポートの設定を変える (版 6 から)。
-fn reshapes_the_chain(command: &Command) -> bool {
+/// 版 4 までのファイルには書けない編集: チェーンの並びやバイパス、ミキサー、トランスポートの設定を変える。
+fn needs_a_newer_version(command: &Command) -> bool {
     matches!(
         command,
         Command::TimeSignatureSet { .. }
@@ -81,6 +88,11 @@ fn reshapes_the_chain(command: &Command) -> bool {
             | Command::DeviceRemove { .. }
             | Command::DeviceMove { .. }
             | Command::DeviceSetBypass { .. }
+            | Command::TrackSetMix { .. }
+            | Command::TrackSetMute { .. }
+            | Command::TrackSetSolo { .. }
+            | Command::TrackSetArm { .. }
+            | Command::MasterSetVolume { .. }
     )
 }
 
@@ -297,7 +309,7 @@ proptest! {
         from_demo in any::<bool>(),
     ) {
         let mut real = if from_demo { Session::demo() } else { Session::default() };
-        for c in cmds.iter().filter(|c| !reshapes_the_chain(c)) {
+        for c in cmds.iter().filter(|c| !needs_a_newer_version(c)) {
             let _ = real.dispatch(c);
         }
         let old = before_ids(&real).to_string();

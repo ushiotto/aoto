@@ -8,6 +8,7 @@ mod command;
 mod devices;
 mod history;
 mod ids;
+mod mixer;
 mod parameters;
 mod project;
 mod runtime;
@@ -27,6 +28,7 @@ pub use ids::{
     ClipId, ClipRef, DeviceId, DeviceRef, Generation, InvalidSelector, NoteId, NoteRef, Ref,
     Revision, SceneId, SceneRef, TrackId, TrackRef, MAX_COUNTER,
 };
+pub use mixer::{Master, MixCatalog, MixDescriptor, MixError, MixParam, Strip};
 pub use parameters::{
     Catalog, InvalidParamValue, ParamDescriptor, ParamError, ParamId, ParamValue, Range, Scaling,
     Smoothing, Unit,

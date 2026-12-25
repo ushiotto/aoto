@@ -6,9 +6,9 @@
 use std::path::{Path, PathBuf};
 
 use aoto_core::{
-    Clip, Command, DeviceKind, DeviceSettings, Distortion, Filter, Generation, Instrument, Note,
-    ParamId, ParamValue, Project, Range, Scene, Session, Track, MAX_BPM, MAX_CLIP_BEATS,
-    MAX_NOTES_PER_CLIP, MAX_TRACKS, MIN_BPM,
+    Clip, Command, DeviceKind, DeviceSettings, Distortion, Filter, Generation, Instrument, Master,
+    Note, ParamId, ParamValue, Project, Range, Scene, Session, Strip, Track, MAX_BPM,
+    MAX_CLIP_BEATS, MAX_NOTES_PER_CLIP, MAX_TRACKS, MIN_BPM,
 };
 use aoto_engine::Engine;
 use aoto_file::MAX_FILE_BYTES;
@@ -1113,6 +1113,19 @@ fn valid_value(param: ParamId) -> BoxedStrategy<ParamValue> {
     }
 }
 
+fn valid_strip() -> impl Strategy<Value = Strip> {
+    let switches = (any::<bool>(), any::<bool>(), any::<bool>());
+    (edges_f32(-70.0, 6.0), edges_f32(-1.0, 1.0), switches).prop_map(
+        |(volume_db, pan, (muted, soloed, armed))| Strip {
+            volume_db,
+            pan,
+            muted,
+            soloed,
+            armed,
+        },
+    )
+}
+
 fn valid_track(scenes: usize) -> impl Strategy<Value = Track> {
     let values: Vec<_> = ParamId::all()
         .map(|param| valid_value(param).prop_map(move |value| (param, value)))
@@ -1120,13 +1133,15 @@ fn valid_track(scenes: usize) -> impl Strategy<Value = Track> {
     (
         values,
         prop::collection::vec(prop::option::weighted(0.7, valid_clip()), scenes),
+        valid_strip(),
     )
-        .prop_map(|(values, clips)| {
+        .prop_map(|(values, clips, strip)| {
             let mut track = Track::new(id(), "track", 0, [id(); 5]);
             for (param, value) in values {
                 track.tune(param, value).expect("a value in range");
             }
             track.clips = clips;
+            track.strip = strip;
             track
         })
 }
@@ -1135,13 +1150,15 @@ fn valid_track(scenes: usize) -> impl Strategy<Value = Track> {
 fn valid_project() -> impl Strategy<Value = Project> {
     (
         prop_oneof![Just(MIN_BPM), Just(MAX_BPM), MIN_BPM..=MAX_BPM],
+        (-70.0f32..=6.0).prop_map(|volume_db| Master { volume_db }),
         0usize..4,
     )
-        .prop_flat_map(|(tempo, scenes)| {
+        .prop_flat_map(|(tempo, master, scenes)| {
             prop::collection::vec(valid_track(scenes), 0..5).prop_map(move |tracks| {
                 numbered(&Project {
                     tempo,
                     transport: aoto_core::TransportSettings::default(),
+                    master,
                     scenes: vec![
                         Scene {
                             id: id(),
@@ -1256,6 +1273,7 @@ fn a_project_at_the_track_limit_renders_finite_audio() {
     let project = Project {
         tempo: MAX_BPM,
         transport: aoto_core::TransportSettings::default(),
+        master: Master { volume_db: 6.0 },
         scenes: vec![Scene {
             id: id(),
             name: "A".to_owned(),

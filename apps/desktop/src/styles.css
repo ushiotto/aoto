@@ -40,7 +40,7 @@
   --transport-h: 38px;
   --status-h: 30px;
   --head-h: 30px;
-  --strip-h: 186px;
+  --strip-h: 272px;
   --row-min-h: 22px;
   --track-w: 150px;
   --scene-w: 130px;
@@ -418,6 +418,69 @@ button:active {
   flex: none;
   text-align: right;
   font-size: 12px;
+}
+
+/* ミキサー: チェーンを出たあとの音量・パン・ミュート / ソロ / アームと、メーター。音作りの下に、線で分けて置く。 */
+.mixer {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  margin-top: 3px;
+  padding-top: 5px;
+  border-top: var(--bw) solid var(--ink);
+}
+
+.strip.master {
+  justify-content: flex-end;
+}
+
+.param .switch[aria-pressed="true"] {
+  color: var(--on-accent);
+  background: var(--accent);
+}
+
+.param .switch.mute[aria-pressed="true"] {
+  color: var(--bg);
+  background: var(--ink);
+}
+
+.param .switch.arm[aria-pressed="true"] {
+  background: var(--error);
+}
+
+/* 左右 2 本の棒。うしろがピーク、手前が RMS。0 dB を超えたら、棒の色が変わる。 */
+.meter {
+  flex: 1;
+  margin: 0;
+  min-width: 0;
+  height: 22px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 2px;
+  background: var(--bg);
+  border: var(--bw) solid var(--ink);
+}
+
+.meter-side {
+  position: relative;
+  flex: 1;
+}
+
+.meter-peak,
+.meter-rms {
+  position: absolute;
+  inset: 0 auto 0 0;
+  background: var(--dim);
+}
+
+.meter-rms {
+  background: var(--accent);
+}
+
+.meter.over .meter-peak {
+  background: var(--warn);
 }
 
 .param strong.hot {

@@ -26,7 +26,8 @@ use std::time::{Duration, Instant};
 use aoto_app::App;
 use aoto_core::Session;
 use aoto_ipc::{
-    AudioStatus, ExternalChange, PlayheadChange, Protection, Refusal, Request, RequestClass, View,
+    AudioStatus, ExternalChange, Meters, PlayheadChange, Protection, Refusal, Request,
+    RequestClass, View,
 };
 use audio_control::Controller;
 use preferences::Preferences;
@@ -106,6 +107,12 @@ impl AppState {
         let result = preferences.save(&settings);
         self.audio().saved(&result);
         true
+    }
+
+    /// いま出ている音の大きさ。いまは分からなければ `None` ([`Controller::meters`])。
+    fn meters(&self) -> Option<Meters> {
+        let app = self.app();
+        self.audio().meters(app.document()).ok()
     }
 
     /// 音声の片づけの刻みを 1 度 ([`Controller::tick`])。位置に関わる変更が当たっていたら (か、流れが止まったら)、
@@ -356,6 +363,51 @@ fn keep_ticking(handle: tauri::AppHandle) {
     });
 }
 
+/// 画面のメーターに、音の大きさを送る間隔 (1 秒に 20 回)。エンジンは少なくとも直近 0.4 秒のピークを出し続けるので、
+/// この間隔で、1 サンプルのピークも見落とさない。
+const METER_INTERVAL: Duration = Duration::from_millis(50);
+
+/// 画面に最後に送ったメーター。変わったときにだけ送るためのもの (止まっているあいだは、何も流れない)。
+#[derive(Default)]
+struct MeterFeed {
+    sent: Option<Meters>,
+}
+
+impl MeterFeed {
+    /// いま送る値。窓が見えていなければ読まず、見えるようになったら、変わっていなくても 1 度送る。
+    /// 読めなかったら (`None`) 何も送らない: 画面は、前の値のまま。
+    fn next(&mut self, visible: bool, read: impl FnOnce() -> Option<Meters>) -> Option<Meters> {
+        if !visible {
+            self.sent = None;
+            return None;
+        }
+        let now = read()?;
+        if self.sent.as_ref() == Some(&now) {
+            return None;
+        }
+        self.sent = Some(now.clone());
+        Some(now)
+    }
+}
+
+/// 窓が見えているあいだ、メーターの値を画面に送り続ける。値は CLI の `aoto --live meters` ([`Request::Meters`]) と同じ。
+/// 読むだけで、文書も通し番号も音も変えない。プロジェクトは運ばない (1 秒に 20 回、曲ぜんぶを JSON にしない)。
+fn keep_metering(handle: tauri::AppHandle) {
+    std::thread::spawn(move || {
+        let mut feed = MeterFeed::default();
+        loop {
+            std::thread::sleep(METER_INTERVAL);
+            let visible = handle.get_webview_window("main").is_some_and(|window| {
+                window.is_visible().unwrap_or(false) && !window.is_minimized().unwrap_or(false)
+            });
+            let now = feed.next(visible, || handle.state::<AppState>().meters());
+            if let Some(Err(e)) = now.map(|meters| handle.emit("meters", meters)) {
+                report(format_args!("could not notify the window: {e}"));
+            }
+        }
+    });
+}
+
 fn main() -> ExitCode {
     let result = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
@@ -395,6 +447,7 @@ fn main() -> ExitCode {
             app.manage(state);
             closing::listen(&handle);
             keep_the_journal_flushed(handle.clone());
+            keep_metering(handle.clone());
             keep_ticking(handle);
             // アプリが終わるまで待ち受ける。
             app.manage(serve_cli(app.handle().clone()));

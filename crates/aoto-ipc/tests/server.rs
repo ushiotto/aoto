@@ -132,6 +132,7 @@ impl State {
             Request::Quit { .. } => rejected("this test never quits".to_owned()),
             Request::AudioStatus
             | Request::AudioDevices
+            | Request::Meters
             | Request::AudioSet { .. }
             | Request::AudioRestart { .. } => rejected("no audio in this test".to_owned()),
         };

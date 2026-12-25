@@ -18,7 +18,8 @@ use std::sync::{Arc, Mutex, MutexGuard};
 
 use aoto_app::{App, Document};
 use aoto_core::{
-    CommandClass, DeviceKind, Distortion, Filter, Generation, Instrument, ParamId, Session,
+    CommandClass, DeviceKind, Distortion, Filter, Generation, Instrument, MixParam, ParamId,
+    Session,
 };
 use aoto_ipc::strategies::{
     aim, any_request, ANOTHER_DOCUMENT, AUDIO_DEVICES, CURRENT_DOCUMENT, JOURNALS,
@@ -40,6 +41,7 @@ fn arguments(request: &Request) -> Vec<String> {
         Request::Show => words(&["show"]),
         Request::AudioStatus => words(&["audio-status"]),
         Request::AudioDevices => words(&["audio-devices"]),
+        Request::Meters => words(&["meters"]),
         Request::AudioRestart { .. } => words(&["audio-restart"]),
         Request::AudioSet {
             change:
@@ -182,6 +184,15 @@ fn command_arguments(command: &Command) -> Vec<String> {
             "device-set-param",
             vec![s(track), s(device), s(param), s(to)],
         ),
+        Command::TrackSetMix {
+            track,
+            param,
+            value: to,
+        } => ("track-set-mix", vec![s(track), s(param), s(to)]),
+        Command::TrackSetMute { track, muted } => ("track-set-mute", vec![s(track), s(muted)]),
+        Command::TrackSetSolo { track, soloed } => ("track-set-solo", vec![s(track), s(soloed)]),
+        Command::TrackSetArm { track, armed } => ("track-set-arm", vec![s(track), s(armed)]),
+        Command::MasterSetVolume { volume_db } => ("master-set-volume", vec![s(volume_db)]),
         Command::TrackStop { track } => ("track-stop", vec![s(track)]),
         Command::SceneAdd { name } => ("scene-add", vec![name.clone()]),
         Command::SceneLaunch { scene } => ("scene-launch", vec![s(scene)]),
@@ -297,7 +308,9 @@ impl aoto_app::Sound for FakeAudio {
             })
         };
         match ask {
-            aoto_app::AudioAsk::Status | aoto_app::AudioAsk::Devices => {}
+            aoto_app::AudioAsk::Status
+            | aoto_app::AudioAsk::Devices
+            | aoto_app::AudioAsk::Meters => {}
             aoto_app::AudioAsk::Restart => self.serial += 1,
             aoto_app::AudioAsk::Set(change) => {
                 let wanted = change.applied_to(&self.settings);
@@ -350,6 +363,7 @@ impl aoto_app::Sound for FakeAudio {
             },
             devices: matches!(ask, aoto_app::AudioAsk::Devices)
                 .then(|| AUDIO_DEVICES[..2].iter().map(|id| device(id)).collect()),
+            meters: matches!(ask, aoto_app::AudioAsk::Meters).then(aoto_ipc::Meters::default),
         })
     }
 }
@@ -484,6 +498,7 @@ impl Side {
             | Request::Quit { .. }
             | Request::AudioStatus
             | Request::AudioDevices
+            | Request::Meters
             | Request::AudioSet { .. }
             | Request::AudioRestart { .. } => request.clone(),
         }
@@ -818,6 +833,7 @@ impl Rig {
             request,
             Request::AudioStatus
                 | Request::AudioDevices
+                | Request::Meters
                 | Request::AudioSet { .. }
                 | Request::AudioRestart { .. }
         );
@@ -958,6 +974,7 @@ impl Rig {
             | Request::Quit { .. }
             | Request::AudioStatus
             | Request::AudioDevices
+            | Request::Meters
             | Request::AudioSet { .. }
             | Request::AudioRestart { .. } => {}
         }
@@ -991,6 +1008,7 @@ fn variant(request: &Request) -> String {
         Request::Quit { discard: true, .. } => "quit --discard".to_owned(),
         Request::AudioStatus => "audio-status".to_owned(),
         Request::AudioDevices => "audio-devices".to_owned(),
+        Request::Meters => "meters".to_owned(),
         Request::AudioSet { .. } => "audio-set".to_owned(),
         Request::AudioRestart { .. } => "audio-restart".to_owned(),
     }
@@ -1071,6 +1089,7 @@ fn table() -> Vec<(Request, bool)> {
         // 音声の依頼。設定は、書いた項目だけが変わる。受け付けない組み合わせと、空の変更は断られる。
         (Request::AudioStatus, true),
         (Request::AudioDevices, true),
+        (Request::Meters, true),
         (audio_set(AudioChange::default()), false),
         (
             audio_set(AudioChange {
@@ -1154,6 +1173,29 @@ fn table() -> Vec<(Request, bool)> {
             track,
             device: 1.into(),
         }),
+        ok(Command::TrackSetMix {
+            track,
+            param: MixParam::VolumeDb,
+            value: -6.0,
+        }),
+        ok(Command::TrackSetMix {
+            track,
+            param: MixParam::Pan,
+            value: -0.5,
+        }),
+        no(Command::TrackSetMix {
+            track,
+            param: MixParam::Pan,
+            value: 1.5,
+        }),
+        ok(Command::TrackSetMute { track, muted: true }),
+        ok(Command::TrackSetSolo {
+            track,
+            soloed: true,
+        }),
+        ok(Command::TrackSetArm { track, armed: true }),
+        ok(Command::MasterSetVolume { volume_db: -3.0 }),
+        no(Command::MasterSetVolume { volume_db: 7.0 }),
         ok(Command::SceneAdd {
             name: "Intro".to_owned(),
         }),
@@ -1375,6 +1417,7 @@ fn expecting(mut request: Request, expected: Expected) -> Request {
         Request::Show
         | Request::AudioStatus
         | Request::AudioDevices
+        | Request::Meters
         | Request::AudioSet { .. }
         | Request::AudioRestart { .. } => panic!("show と音声の依頼に前提は付かない"),
         Request::Dispatch { expected: slot, .. }

@@ -85,15 +85,22 @@ fn before_devices(mut value: Value) -> Value {
     fn walk(value: &mut Value) {
         match value {
             Value::Object(fields) => {
-                // トランスポートの設定は、版 6 から (版 5 までのプロジェクトにはない)。上げると、既定の設定が入る。
+                // トランスポートの設定は、版 7 から (版 6 までのプロジェクトにはない)。上げると、既定の設定が入る。
                 if fields.contains_key("tempo") {
                     if let Some(transport) = fields.remove("transport") {
                         assert_eq!(
                             transport,
                             json!(aoto_core::TransportSettings::default()),
-                            "版 5 までの形には、既定の設定しか書けません"
+                            "版 6 までの形には、既定の設定しか書けません"
                         );
                     }
+                }
+                // 版 6 で足したもの。値を変えていないこと (古いファイルが持てない編集は、使わない)。
+                if let Some(strip) = fields.remove("strip") {
+                    assert_eq!(strip, json!(aoto_core::Strip::default()));
+                }
+                if let Some(master) = fields.remove("master") {
+                    assert_eq!(master, json!(aoto_core::Master::default()));
                 }
                 if let Some(Value::Array(devices)) = fields.remove("devices") {
                     let kinds: Vec<&Value> = devices.iter().map(|device| &device["kind"]).collect();
@@ -1411,14 +1418,14 @@ proptest::proptest! {
         commands in proptest::collection::vec(aoto_core::strategies::any_command(), 0..40),
         dropped in proptest::collection::vec(proptest::bool::weighted(0.3), 40),
     ) {
-        // 版 3 のトラックは、決まった 5 つのデバイスぶんの項目しか持てない。チェーンの並びを変えるコマンドは使わない。
+        // 版 3 のトラックは、決まった 5 つのデバイスぶんの項目しか持てない。チェーンの並びとミキサーを変えるコマンドは使わない。
         let reshapes = |command: &Command| matches!(
             command,
             Command::DeviceInsert { .. }
                 | Command::DeviceRemove { .. }
                 | Command::DeviceMove { .. }
                 | Command::DeviceSetBypass { .. }
-                // トランスポートの設定は、版 6 から。
+                // トランスポートの設定は、版 7 から。
                 | Command::TimeSignatureSet { .. }
                 | Command::LoopSet { .. }
                 | Command::LoopSetEnabled { .. }
@@ -1427,6 +1434,11 @@ proptest::proptest! {
                 | Command::MetronomeSetEnabled { .. }
                 | Command::MetronomeSetLevel { .. }
                 | Command::CountInSet { .. }
+                | Command::TrackSetMix { .. }
+                | Command::TrackSetMute { .. }
+                | Command::TrackSetSolo { .. }
+                | Command::TrackSetArm { .. }
+                | Command::MasterSetVolume { .. }
         );
         let mut session = Session::demo();
         for command in commands.iter().filter(|command| !reshapes(command)) {

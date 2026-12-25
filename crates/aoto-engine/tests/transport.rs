@@ -9,8 +9,8 @@
 #![cfg(test)]
 
 use aoto_core::{
-    BeatPosition, BeatRange, Beats, Bpm, Command, Filter, Generation, ParamId, SampleFrame,
-    SampleRate, Session, SongPosition, TimeSignature, TICKS_PER_BEAT,
+    BeatPosition, BeatRange, Beats, Bpm, Command, Filter, Generation, MixParam, ParamId,
+    SampleFrame, SampleRate, Session, SongPosition, TimeSignature, TICKS_PER_BEAT,
 };
 use aoto_engine::plan::RenderPlan;
 use aoto_engine::timeline::Timeline;
@@ -1429,7 +1429,7 @@ proptest! {
     #[test]
     fn the_last_plan_alone_does_what_every_plan_in_between_would_have_done(
         rounds in prop::collection::vec(
-            (prop::collection::vec(order(), 0..7), 1usize..9_000),
+            (prop::option::of(-40i8..=6), prop::collection::vec(order(), 0..7), 1usize..9_000),
             1..7,
         ),
     ) {
@@ -1447,7 +1447,20 @@ proptest! {
         let mut engines = [Engine::new(SR), Engine::new(SR)];
         // 1 つめの計画は、止まっている文書。片方だけが受け取る (最初の render より前の命令も、失われない)。
         let mut plans = vec![plan_of(generation, &session)];
-        for (mut orders, frames) in rounds {
+        for (volume, mut orders, frames) in rounds {
+            // ミキサーの値は、傾斜の途中でも、あいだの停止・開始・頭出しでやり直しにならない。(動かして戻すと、あいだの計画を
+            // 当てたほうだけが、その値から向かい直すので、1 回のあいだに動かすのは 1 度。)
+            if let Some(volume_db) = volume.map(f32::from) {
+                let mix = Command::TrackSetMix {
+                    track: 1.into(),
+                    param: MixParam::VolumeDb,
+                    value: volume_db,
+                };
+                for command in [mix, Command::MasterSetVolume { volume_db }] {
+                    let _ = session.dispatch(&command);
+                }
+                plans.push(plan_of(generation, &session));
+            }
             // テンポは、先に変える: 途中から鳴らす発音の「鳴ってからの長さ」は、鳴らし始めたときのテンポで数えるので、
             // 長さ 0 のブロックで鳴らし始めてからテンポを変える (アプリでは起きない) と、そこだけが違う。
             orders.sort_by_key(|order| !matches!(order, Some(Command::TempoSet { .. })));

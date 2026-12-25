@@ -1,0 +1,54 @@
+// メーターの読み (直近 0.4 秒のピークと RMS) を、棒の長さにする。DOM にも時計にも依存しない。
+import type { Meter, Meters, TrackId } from "../types";
+
+/** 棒の左端と右端 (dBFS)。右端は 0 dB より上: 超えた分も見える。 */
+const FLOOR_DB = -60;
+const CEILING_DB = 6;
+
+/** メーター 1 つの見た目。長さは、棒全体の百分率 (整数)。 */
+export interface Bars {
+  /** [左, 右]。 */
+  peak: readonly [number, number];
+  rms: readonly [number, number];
+  /** いまの窓に、0 dB を超えたサンプルがある。 */
+  over: boolean;
+}
+
+export const SILENT: Bars = { peak: [0, 0], rms: [0, 0], over: false };
+
+/** dBFS の大きさの、棒の長さ (0 から 100)。無音 (null) は 0。 */
+export function lengthOf(db: number | null): number {
+  if (db === null) return 0;
+  const share = (db - FLOOR_DB) / (CEILING_DB - FLOOR_DB);
+  return Math.round(Math.min(1, Math.max(0, share)) * 100);
+}
+
+function barsOf({ peak_db: [left, right], rms_db: [rmsLeft, rmsRight] }: Meter): Bars {
+  return {
+    peak: [lengthOf(left), lengthOf(right)],
+    rms: [lengthOf(rmsLeft), lengthOf(rmsRight)],
+    over: (left ?? 0) > 0 || (right ?? 0) > 0,
+  };
+}
+
+const same = (a: Bars, b: Bars) =>
+  a.over === b.over && [0, 1].every((side) => a.peak[side] === b.peak[side] && a.rms[side] === b.rms[side]);
+
+/** 画面に出ているメーター。マスターの鍵は "master"。 */
+export type Shown = ReadonlyMap<TrackId | "master", Bars>;
+
+/**
+ * 新しい読みを画面に出す形にする。見た目の変わらないメーターは、前と同じ値 (同じオブジェクト) を返す:
+ * 動いていないメーターは、描き直されない。
+ */
+export function show(before: Shown, meters: Meters): Shown {
+  const next = new Map<TrackId | "master", Bars>();
+  const put = (key: TrackId | "master", meter: Meter) => {
+    const bars = barsOf(meter);
+    const old = before.get(key) ?? SILENT;
+    next.set(key, same(old, bars) ? old : bars);
+  };
+  for (const { id, meter } of meters.tracks) put(id, meter);
+  put("master", meters.master);
+  return next;
+}

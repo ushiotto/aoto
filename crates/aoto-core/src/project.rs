@@ -13,6 +13,7 @@ use crate::ids::{
     ClipId, ClipRef, DeviceId, DeviceRef, IdAllocator, NoteId, NoteRef, Raw, Ref, SceneId,
     SceneRef, TrackId, TrackRef,
 };
+use crate::mixer::{Master, MixParam, Strip, Switch};
 use crate::parameters::{ParamError, ParamId, ParamValue};
 use crate::time::TimeSignature;
 use crate::transport::{
@@ -210,6 +211,8 @@ pub struct Track {
     pub name: String,
     /// デバイスチェーン。先頭が音源で、音は並び順に通る ([`crate::devices`])。
     pub devices: Vec<Device>,
+    /// チャンネルストリップ (音量・パン・ミュート・ソロ・アーム)。チェーンを出た音が通る ([`crate::mixer`])。
+    pub strip: Strip,
     /// シーンと同じ長さ。空スロットは `None`。
     pub clips: Vec<Option<Clip>>,
 }
@@ -228,6 +231,8 @@ pub struct Project {
     pub tempo: f64,
     /// 拍子、ループ、パンチ、メトロノーム (`docs/architecture.md` の「トランスポート」)。
     pub transport: TransportSettings,
+    /// マスター。すべてのトラックの和が通る。
+    pub master: Master,
     pub tracks: Vec<Track>,
     pub scenes: Vec<Scene>,
 }
@@ -239,9 +244,14 @@ impl PartialEq for Track {
             id,
             name,
             devices,
+            strip,
             clips,
         } = self;
-        *id == other.id && *name == other.name && *devices == other.devices && *clips == other.clips
+        *id == other.id
+            && *name == other.name
+            && *devices == other.devices
+            && *strip == other.strip
+            && *clips == other.clips
     }
 }
 
@@ -250,11 +260,13 @@ impl PartialEq for Project {
         let Self {
             tempo,
             transport,
+            master,
             tracks,
             scenes,
         } = self;
         tempo.same_bits(&other.tempo)
             && *transport == other.transport
+            && *master == other.master
             && *tracks == other.tracks
             && *scenes == other.scenes
     }
@@ -275,6 +287,7 @@ impl Track {
             id,
             name: name.to_owned(),
             devices: chain.map(|(id, kind)| Device::new(id, kind)).collect(),
+            strip: Strip::default(),
             clips: vec![None; scenes],
         }
     }
@@ -327,6 +340,7 @@ impl Default for Project {
         Self {
             tempo: 120.0,
             transport: TransportSettings::default(),
+            master: Master::default(),
             tracks: Vec::new(),
             scenes: Vec::new(),
         }
@@ -407,6 +421,7 @@ impl Project {
         Self {
             tempo: 174.0,
             transport: TransportSettings::default(),
+            master: Master::default(),
             tracks,
             scenes,
         }
@@ -461,6 +476,12 @@ impl Project {
         Ok(())
     }
 
+    /// ソロのトラックが 1 本でもあるか (ミュートされているものも数える)。
+    #[must_use]
+    pub fn any_solo(&self) -> bool {
+        self.tracks.iter().any(|track| track.strip.soloed)
+    }
+
     /// コマンドだけで作れる状態かどうかを検査する。ファイルのように、コマンドを通らずに
     /// 入ってきたプロジェクトは、使う前に必ずこれを通す。
     /// 値の範囲はコマンドと同じ `check_*` で判定する。
@@ -473,6 +494,11 @@ impl Project {
         let whole = Location::Project;
         located(whole, &self.tempo, check_tempo(self.tempo))?;
         located(whole, &"transport", self.transport.check())?;
+        let volume = MixParam::VolumeDb.check(self.master.volume_db);
+        volume.map_err(|error| InvalidProject {
+            location: whole,
+            problem: format!("master: {error}"),
+        })?;
         let count = self.tracks.len();
         located(whole, &count, check_track_count(count))?;
         for (index, track) in self.tracks.iter().enumerate() {
@@ -500,6 +526,10 @@ impl Project {
                 device,
             },
             problem,
+        })?;
+        track.strip.check().map_err(|error| InvalidProject {
+            location: here,
+            problem: error.to_string(),
         })?;
         if track.clips.len() != self.scenes.len() {
             return Err(InvalidProject {
@@ -600,6 +630,22 @@ impl Project {
     fn track_id_at(&self, index: usize, track: TrackRef) -> Result<TrackId, CommandError> {
         let found = self.tracks.get(index).map(|track| track.id);
         found.ok_or(CommandError::NoSuchTrack(track))
+    }
+
+    /// ストリップの切り替え 1 つを `after` にする変更。
+    fn switch(
+        &self,
+        track: TrackRef,
+        switch: Switch,
+        after: bool,
+    ) -> Result<Vec<Change>, CommandError> {
+        let target = self.track(track)?;
+        Ok(vec![Change::StripSwitch {
+            track_id: target.id,
+            switch,
+            before: target.strip.switch(switch),
+            after,
+        }])
     }
 
     /// エフェクトのデバイス (音源ではないもの) の位置。音源を指していたら断る。
@@ -760,6 +806,26 @@ impl Project {
                     after: descriptor.canonical(*value),
                 }])
             }
+            Command::TrackSetMix {
+                track,
+                param,
+                value,
+            } => {
+                let target = self.track(*track)?;
+                Ok(vec![Change::StripValue {
+                    track_id: target.id,
+                    param: *param,
+                    before: target.strip.get(*param),
+                    after: param.accept(*value)?,
+                }])
+            }
+            Command::TrackSetMute { track, muted } => self.switch(*track, Switch::Muted, *muted),
+            Command::TrackSetSolo { track, soloed } => self.switch(*track, Switch::Soloed, *soloed),
+            Command::TrackSetArm { track, armed } => self.switch(*track, Switch::Armed, *armed),
+            Command::MasterSetVolume { volume_db } => Ok(vec![Change::MasterVolume {
+                before: self.master.volume_db,
+                after: MixParam::VolumeDb.accept(*volume_db)?,
+            }]),
             Command::SceneAdd { name } => Ok(vec![Change::SceneAdded {
                 scene: self.scenes.len() + 1,
                 value: Scene {

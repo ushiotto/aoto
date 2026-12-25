@@ -40,6 +40,7 @@ export async function open(
       dirty,
       protection: { state: "protected" },
     },
+    meters: script.meters,
     audio: AUDIO_SCRIPTS[audio].report,
     audioSteps: AUDIO_SCRIPTS[audio].steps,
     steps: script.steps,

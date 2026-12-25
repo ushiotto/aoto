@@ -2,6 +2,7 @@
 import { script as demo } from "./demo";
 import { script as demo_clip_launch } from "./demo_clip_launch";
 import { script as demo_scene_launch } from "./demo_scene_launch";
+import { script as mixer } from "./mixer";
 import { script as demo_tempo_up } from "./demo_tempo_up";
 import { script as tempo_limit } from "./tempo_limit";
 import { script as many_tracks } from "./many_tracks";
@@ -14,4 +15,4 @@ import { script as transport_limit } from "./transport_limit";
 import { script as map_stopped } from "./map_stopped";
 import { script as map_playing } from "./map_playing";
 
-export const SCRIPTS = { demo, demo_clip_launch, demo_scene_launch, demo_tempo_up, tempo_limit, many_tracks, many_scenes, long_names, grid_32x32, empty, transport, transport_limit, map_stopped, map_playing };
+export const SCRIPTS = { demo, demo_clip_launch, demo_scene_launch, mixer, demo_tempo_up, tempo_limit, many_tracks, many_scenes, long_names, grid_32x32, empty, transport, transport_limit, map_stopped, map_playing };

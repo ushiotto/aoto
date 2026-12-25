@@ -46,6 +46,11 @@ export const STEPPED: Readonly<Record<ScreenCommand["type"], boolean>> = {
   transport_seek: false,
   // 数のパラメータだけ ({@link gestureTarget})。種類を選ぶパラメータ (音源など) は 1 回が 1 段。
   device_set_param: true,
+  track_set_mix: true,
+  master_set_volume: true,
+  track_set_mute: false,
+  track_set_solo: false,
+  track_set_arm: false,
   device_insert: false,
   device_remove: false,
   device_move: false,
@@ -77,6 +82,8 @@ export const STEPPED: Readonly<Record<ScreenCommand["type"], boolean>> = {
  */
 export function gestureTarget(command: ScreenCommand): string | null {
   if (!STEPPED[command.type]) return null;
+  if (command.type === "track_set_mix") return `mix:${command.track.id}:${command.param}`;
+  if (command.type === "master_set_volume") return "master";
   if (command.type !== "device_set_param") return "tempo";
   return typeof command.value === "number" ? `param:${command.device.id}:${command.param}` : null;
 }
