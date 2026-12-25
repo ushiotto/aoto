@@ -1,0 +1,872 @@
+//! トラック・グループ・リターンのあいだの音の道と、その遅れをそろえる仕組み。
+//!
+//! # 処理の順番は、制御側が決める
+//!
+//! 制御側 ([`compile`]) が、出力とセンドの道 ([`EdgePlan`]) から「音の来るものが先」の並びを作り、計画のトラックをその順に置く。
+//! 道の先は、いつも並びの後ろにある。音声スレッドは、並びを頭から 1 度なぞるだけ: 再帰も、探すこともしない。
+//! リターンもグループもなければ、並びはプロジェクトの順のまま。
+//!
+//! # 遅れをそろえる
+//!
+//! 音が合流するところ (グループ、リターン、マスター) では、いちばん遅く着く道に、ほかの道を合わせて遅らせる。
+//! 長さは制御側が、デバイスの種類から決まる遅れ ([`crate::chain::latency`]) を足して決める。だから、同じ音がどの道を通っても、
+//! 合流するところに同じフレームで着く。鳴っているかどうかにも、バイパスにも、ミュートにもよらない。
+//!
+//! 遅らせる線 ([`Line`]) は、トラック 1 つに 1 本。チェーンを出たところの音を書き、道ごとに違う長さだけ前を読んで、
+//! そのあとでストリップやセンドの量をかける。線は計画が持ってくる (制御側が確保する)。長さは、その計画に要るだけで、
+//! いちばん長くても [`MAX_COMPENSATION_FRAMES`]。遅れのあるデバイスが 1 つもなければ、線はない。
+//!
+//! # 鳴らしながらつなぎ替える
+//!
+//! - **遅らせる長さが変わる** ([`Tap`]): 新しい長さのぶんの音が線に溜まるのを待ってから、古い位置で読んだ音と新しい位置で読んだ音を、
+//!   [`SWITCH`] かけてつなぐ。遅れのあるデバイスを挿したチェーンも、同じだけ待って、同じ時間でつなぐ ([`crate::chain`]) ので、
+//!   ほかのトラックと一緒に動く。
+//! - **道が増える・消える・先が変わる** ([`Edge`]): 新しい道は 0 から開き、なくなった道は、先がまだあれば 0 へ閉じてから消える。
+//!   先のグループごと消えたら、代わりの道がすぐに開く。
+//!
+//! 鳴っていなかったトラックでは、どれも途中なしで効く。先が、処理の順で前になった (行き先を逆向きにつなぎ替えた) ときも、前の道はすぐに消える。どの値も 1 フレームずつ進むので、ブロックの切り方によらない。
+
+use aoto_core::{
+    DeviceKind, Heard, MixParam, Project, SampleRate, Smoothing, Track, TrackId, MAX_GROUP_DEPTH,
+    MAX_RETURNS,
+};
+
+use crate::chain::{db_to_gain, latency, Frame, Smoothed, MAX_EFFECTS};
+use crate::strip::{scale, Strip};
+
+/// 道をつなぎ替える時間。
+pub const SWITCH: Smoothing = Smoothing::Ramp { ms: 5 };
+
+/// 1 つの道が通るトラックの数の上限: トラック 1 つ、入れ子のグループ、リターンからリターンへ。
+const LONGEST_PATH: usize = 1 + MAX_GROUP_DEPTH + MAX_RETURNS;
+
+/// 遅れをそろえるために遅らせる長さの上限。いちばん遅いデバイスで埋めたチェーンが、いちばん長い道に並んだとき。
+#[expect(
+    clippy::cast_possible_truncation,
+    reason = "どちらも小さい定数。定数式では TryFrom が使えない"
+)]
+pub const MAX_COMPENSATION_FRAMES: u32 =
+    slowest_device() * MAX_EFFECTS as u32 * LONGEST_PATH as u32;
+
+const fn slowest_device() -> u32 {
+    let mut kinds: &[DeviceKind] = &DeviceKind::ALL;
+    let mut slowest = 0;
+    while let [kind, rest @ ..] = kinds {
+        let frames = latency(*kind).get();
+        if frames > slowest {
+            slowest = frames;
+        }
+        kinds = rest;
+    }
+    slowest
+}
+
+/// 道の種類。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Port {
+    /// ストリップを通った出力。
+    Out,
+    /// リターンへのセンド。
+    Send,
+}
+
+/// 計画の中の、音の道 1 本 (エンジンが向かう目標値)。
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct EdgePlan {
+    pub(crate) port: Port,
+    /// 先 (`None` ならマスター)。
+    pub(crate) target: Option<TrackId>,
+    /// 先の、計画のトラックの並びでの位置。いつも、出どころより後ろ。
+    pub(crate) place: Option<usize>,
+    /// 先でほかの道とそろえるために遅らせる長さ。
+    pub(crate) delay: u32,
+    /// 開いているか (ミュートとソロ)。出力では、ストリップの門が見るので、いつも真。
+    pub(crate) open: bool,
+    /// センドの量 (dB)。
+    pub(crate) level_db: f32,
+    /// ストリップの前から送るか。
+    pub(crate) pre: bool,
+}
+
+impl EdgePlan {
+    /// 同じ道か (値は違ってよい)。
+    fn is_of(&self, other: &Self) -> bool {
+        (self.port, self.target) == (other.port, other.target)
+    }
+}
+
+/// 組み立てた道の全体。
+pub(crate) struct Compiled {
+    /// 処理の順 (プロジェクトの中の位置)。
+    pub(crate) order: Vec<usize>,
+    /// トラックごと (処理の順) の道。出力が最後。
+    pub(crate) edges: Vec<Vec<EdgePlan>>,
+    /// マスターに着くまでの遅れ。どの道も同じ。
+    pub(crate) latency: u32,
+}
+
+/// プロジェクトの道を組み立てる。`heard` は [`Project::heard`]。確保する (制御側で呼ぶ)。
+///
+/// 輪になっている道 (コマンドでは作れない) に入るものは、並びに入らず、鳴らない。
+pub(crate) fn compile(project: &Project, heard: &[Heard]) -> Compiled {
+    let tracks = &project.tracks;
+    let position = |id: TrackId| tracks.iter().position(|track| track.id == id);
+    // トラックごとの、道の先 (プロジェクトの中の位置。マスターは `None`)。センドの順、最後が出力。
+    let targets: Vec<Vec<Option<usize>>> = tracks
+        .iter()
+        .map(|track| {
+            let sends = track.sends.iter().map(|send| position(send.to));
+            sends.chain([track.output.and_then(position)]).collect()
+        })
+        .collect();
+    let mut waiting = vec![0usize; tracks.len()];
+    for to in targets.iter().flatten().flatten() {
+        if let Some(count) = waiting.get_mut(*to) {
+            *count += 1;
+        }
+    }
+    let mut order = Vec::with_capacity(tracks.len());
+    let mut arrival = vec![0u32; tracks.len()];
+    let mut total = 0;
+    let own = |track: &Track| -> u32 {
+        let devices = track.devices.iter();
+        devices.map(|device| latency(device.kind()).get()).sum()
+    };
+    let mut done = vec![false; tracks.len()];
+    // 待つもののないトラックのうち、プロジェクトの順でいちばん前のもの。
+    while let Some(next) = (0..tracks.len())
+        .find(|index| waiting.get(*index) == Some(&0) && done.get(*index) == Some(&false))
+    {
+        if let Some(done) = done.get_mut(next) {
+            *done = true;
+        }
+        order.push(next);
+        let left = arrival.get(next).copied().unwrap_or(0) + tracks.get(next).map_or(0, own);
+        for to in targets.get(next).into_iter().flatten() {
+            let slot = to.and_then(|to| arrival.get_mut(to));
+            let slot = slot.unwrap_or(&mut total);
+            *slot = (*slot).max(left);
+            if let Some(count) = to.and_then(|to| waiting.get_mut(to)) {
+                *count -= 1;
+            }
+        }
+    }
+    let place = |to: usize| order.iter().position(|index| *index == to);
+    let edges = order.iter().map(|index| {
+        let (Some(track), Some(targets)) = (tracks.get(*index), targets.get(*index)) else {
+            return Vec::new();
+        };
+        let left = arrival.get(*index).copied().unwrap_or(0) + own(track);
+        let delay = |to: Option<usize>| {
+            let meets = to.map_or(Some(total), |to| arrival.get(to).copied());
+            meets.unwrap_or(left).saturating_sub(left)
+        };
+        let open = heard.get(*index).map(|heard| heard.sends.as_slice());
+        let sends = track.sends.iter().zip(open.unwrap_or_default());
+        let mut edges: Vec<EdgePlan> = sends
+            .zip(targets)
+            .map(|((send, open), to)| EdgePlan {
+                port: Port::Send,
+                target: Some(send.to),
+                place: to.and_then(place),
+                delay: delay(*to),
+                open: *open,
+                level_db: send.level_db,
+                pre: send.pre,
+            })
+            .collect();
+        let to = targets.last().copied().flatten();
+        edges.push(EdgePlan {
+            port: Port::Out,
+            target: track.output,
+            place: to.and_then(place),
+            delay: delay(to),
+            open: true,
+            level_db: 0.0,
+            pre: false,
+        });
+        edges
+    });
+    Compiled {
+        edges: edges.collect(),
+        order,
+        latency: total,
+    }
+}
+
+/// チェーンを出た音の、直近の履歴。
+#[derive(Debug)]
+pub(crate) struct Line {
+    ring: Box<[Frame]>,
+    /// 次に書くところ。
+    head: usize,
+    /// まっさらに戻してから書いたフレーム数 (`ring` の長さで止まる)。それより前は、無音として読む。
+    known: usize,
+    /// 最後に書いた、0 の続きのフレーム数 (`ring` の長さで止まる)。
+    quiet: usize,
+    /// `known` より前は無音ではなく、知らないのか (鳴っている途中から書き始めた)。
+    partial: bool,
+}
+
+impl Line {
+    /// `frames` フレーム前まで読める線。0 なら、何も確保しない。
+    pub(crate) fn new(frames: u32) -> Self {
+        let frames = usize::try_from(frames).unwrap_or(0);
+        let frames = if frames == 0 {
+            0
+        } else {
+            frames.next_power_of_two()
+        };
+        Self {
+            ring: vec![[0.0; 2]; frames].into_boxed_slice(),
+            head: 0,
+            known: 0,
+            quiet: frames,
+            partial: false,
+        }
+    }
+
+    const fn len(&self) -> usize {
+        self.ring.len()
+    }
+
+    /// 履歴を消す。確保も解放もしない。
+    pub(crate) const fn clear(&mut self) {
+        self.known = 0;
+        self.quiet = self.ring.len();
+        self.partial = false;
+    }
+
+    /// どこを読んでも 0 か。
+    const fn is_quiet(&self) -> bool {
+        self.quiet >= self.ring.len()
+    }
+
+    /// いちばん新しい `frames` フレームが、どれも 0 か。
+    pub(crate) fn is_quiet_for(&self, frames: u32) -> bool {
+        usize::try_from(frames).is_ok_and(|frames| self.quiet >= frames)
+    }
+
+    /// `delay` フレーム前が、本当に出た音になるまでの、あと何フレームか。
+    fn missing(&self, delay: u32) -> u32 {
+        let known = u32::try_from(self.known).unwrap_or(u32::MAX);
+        if self.partial {
+            delay.saturating_sub(known)
+        } else {
+            0
+        }
+    }
+
+    /// 前の計画の線 `old` の続きになる。`old` で足りれば入れ替える。足りなければ、`needed` フレーム前までを写す:
+    /// いま読んでいる長さがそれで、もっと長く遅らせる道は、そのぶんが溜まるのを待つ ([`Tap`])。
+    fn follow(&mut self, old: &mut Self, needed: u32) {
+        if old.len() >= self.len() {
+            std::mem::swap(self, old);
+            return;
+        }
+        let needed = usize::try_from(needed).unwrap_or(usize::MAX);
+        let kept = old.known.min(needed);
+        let start = (old.head + old.len()).saturating_sub(kept);
+        let (from, wrapped) = if start >= old.len() {
+            (start - old.len(), 0)
+        } else {
+            (start, (start + kept).saturating_sub(old.len()))
+        };
+        let early = old.ring.get(from..from + kept - wrapped);
+        let late = old.ring.get(..wrapped);
+        self.clear();
+        for part in [early, late].into_iter().flatten() {
+            self.push(part);
+        }
+        // 写した履歴の前は、`old` がまっさらから書いたものを写しきったのでなければ、知らない。
+        self.partial = old.len() == 0 || old.partial || kept < old.known;
+        self.quiet = self
+            .quiet
+            .min(old.quiet)
+            .min(if self.partial { kept } else { self.len() });
+    }
+
+    /// `back` フレーム前に書いたもの (1 が、いちばん新しい)。
+    fn back(&self, back: usize) -> Frame {
+        if back > self.known {
+            return [0.0; 2];
+        }
+        let at = (self.head + self.len() - back) & self.len().wrapping_sub(1);
+        self.ring.get(at).copied().unwrap_or_default()
+    }
+
+    /// `now` を書く前の線から、`now` の `index` フレームめを `delay` フレーム遅らせたもの。
+    fn at(&self, now: &[Frame], index: usize, delay: usize) -> Frame {
+        match index.checked_sub(delay) {
+            Some(index) => now.get(index).copied().unwrap_or_default(),
+            None => self.back(delay - index),
+        }
+    }
+
+    pub(crate) fn push(&mut self, now: &[Frame]) {
+        let len = self.len();
+        if len == 0 {
+            return;
+        }
+        let kept = now.get(now.len().saturating_sub(len)..).unwrap_or_default();
+        let (early, late) = kept.split_at(kept.len().min(len - self.head));
+        let places = self.ring.get_mut(self.head..self.head + early.len());
+        if let Some(places) = places {
+            places.copy_from_slice(early);
+        }
+        if let Some(places) = self.ring.get_mut(..late.len()) {
+            places.copy_from_slice(late);
+        }
+        self.head = (self.head + kept.len()) & (len - 1);
+        self.known = (self.known + kept.len()).min(len);
+        self.partial &= self.known < len;
+        let silent = |frame: &&Frame| frame.iter().all(|x| *x == 0.0);
+        let zeros = now.iter().rev().take_while(silent).count();
+        self.quiet = if zeros == now.len() {
+            (self.quiet + zeros).min(len)
+        } else {
+            zeros.min(len)
+        };
+    }
+}
+
+/// 線を読む位置。変わるときは、古い位置と新しい位置の音をつなぐ。
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Tap {
+    /// いま読んでいる、何フレーム前か。
+    now: u32,
+    /// つないでいる先。つないでいなければ `now` と同じ。
+    next: u32,
+    /// 目標。つないでいる途中に変わったら、つなぎ終えてから向かう。
+    target: u32,
+    /// 新しい位置の音が溜まるまで待ったフレーム数。
+    waited: u32,
+    /// `next` の割合。
+    share: Smoothed,
+}
+
+impl Tap {
+    pub(crate) const fn at(delay: u32) -> Self {
+        Self {
+            now: delay,
+            next: delay,
+            target: delay,
+            waited: 0,
+            share: Smoothed::IDLE,
+        }
+    }
+
+    pub(crate) const fn aim(&mut self, delay: u32) {
+        self.target = delay;
+        if delay == self.now {
+            // 始める前に取りやめた。線は、このあと溜まり続けるとはかぎらないので、次は待ち直す。
+            self.waited = 0;
+        }
+    }
+
+    /// いま読んでいるか、これから読む、いちばん前。
+    pub(crate) fn longest(&self) -> u32 {
+        self.now.max(self.next).max(self.target)
+    }
+
+    /// つなぎ替えの途中か、これから始めるか。
+    pub(crate) const fn moving(&self) -> bool {
+        self.share.ramping() || self.now != self.target
+    }
+
+    /// 遅らせずに、線を読まないで済むか。
+    pub(crate) const fn is_direct(&self) -> bool {
+        self.now == 0 && !self.moving()
+    }
+
+    /// 1 フレーム進めて、`now` の `index` フレームめに出す音を読む。
+    fn step(&mut self, line: &Line, now: &[Frame], index: usize, frames: u32) -> Frame {
+        if !self.share.ramping() && self.now != self.target {
+            if self.waited < self.target.saturating_sub(self.now) {
+                self.waited += 1;
+            } else {
+                self.waited = 0;
+                self.next = self.target;
+                self.share.snap(0.0);
+                self.share.aim(1.0, frames.max(1));
+            }
+        }
+        let read = |delay: u32| line.at(now, index, usize::try_from(delay).unwrap_or(0));
+        let old = read(self.now);
+        if !self.share.ramping() {
+            return old;
+        }
+        self.share.advance();
+        let new = read(self.next);
+        let share = self.share.current();
+        if !self.share.ramping() {
+            self.now = self.next;
+            return new;
+        }
+        [
+            old[0] + share * (new[0] - old[0]),
+            old[1] + share * (new[1] - old[1]),
+        ]
+    }
+
+    /// `now` を遅らせた音を `out` (同じ長さ) に書く。`line` には、まだ `now` を書いていない。
+    pub(crate) fn read(&mut self, line: &Line, now: &[Frame], out: &mut [Frame], rate: SampleRate) {
+        let frames = SWITCH.frames(rate);
+        let mut done = 0;
+        while self.moving() {
+            let Some(place) = out.get_mut(done) else {
+                return;
+            };
+            *place = self.step(line, now, done, frames);
+            done += 1;
+        }
+        let delay = usize::try_from(self.now).unwrap_or(0);
+        // 線から読むところと、`now` から読むところ。
+        let split = delay.clamp(done, out.len().max(done));
+        for (index, place) in out.iter_mut().enumerate().take(split).skip(done) {
+            *place = line.at(now, index, delay);
+        }
+        let from = now.get(split.saturating_sub(delay)..).unwrap_or_default();
+        for (place, frame) in out.iter_mut().skip(split).zip(from) {
+            *place = *frame;
+        }
+    }
+}
+
+/// 音の道 1 本の、いまの値。
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Edge {
+    pub(crate) plan: EdgePlan,
+    tap: Tap,
+    /// 開いている割合。
+    gate: Smoothed,
+    /// 0 から開き始める前に、線に音が溜まるのを待つフレーム数。
+    hold: u32,
+    level_db: Smoothed,
+    /// ストリップの前から送っている割合。
+    pre: Smoothed,
+    /// 計画にはもうない道。閉じきるまで鳴る。
+    leaving: bool,
+}
+
+const fn switch(on: bool) -> f32 {
+    if on {
+        1.0
+    } else {
+        0.0
+    }
+}
+
+impl Edge {
+    fn new(plan: EdgePlan) -> Self {
+        Self {
+            plan,
+            tap: Tap::at(plan.delay),
+            gate: Smoothed::at(switch(plan.open)),
+            hold: 0,
+            level_db: Smoothed::at(plan.level_db),
+            pre: Smoothed::at(switch(plan.pre)),
+            leaving: false,
+        }
+    }
+
+    /// 前の計画の、同じ道 `old` の続きになる。
+    fn follow(&mut self, old: &Self, rate: SampleRate) {
+        *self = Self {
+            plan: self.plan,
+            leaving: false,
+            ..*old
+        };
+        self.tap.aim(self.plan.delay);
+        self.gate.aim(switch(self.plan.open), SWITCH.frames(rate));
+        let level = MixParam::VolumeDb.descriptor().smoothing;
+        self.level_db.aim(self.plan.level_db, level.frames(rate));
+        self.pre.aim(switch(self.plan.pre), SWITCH.frames(rate));
+    }
+
+    pub(crate) const fn is_main(&self) -> bool {
+        matches!(self.plan.port, Port::Out) && !self.leaving
+    }
+
+    fn ramping(&self) -> bool {
+        self.hold > 0 || self.gate.ramping() || self.level_db.ramping() || self.pre.ramping()
+    }
+
+    /// 閉じきっているか (値が変わるまで、何も足さない)。
+    pub(crate) fn is_shut(&self) -> bool {
+        self.gate.current() <= 0.0 && !self.gate.ramping() && self.hold == 0
+    }
+
+    /// なくなって、閉じきった道か。次の計画が来るまで置き場に残るが、もうないものとして扱う
+    /// (残っているかどうかは、計画がいつ届いたかで決まるので、音に出てはいけない)。
+    fn is_gone(&self) -> bool {
+        self.leaving && self.is_shut()
+    }
+
+    /// `len` フレームのブロックで、出どころが `flow` フレームめまで鳴り、`steady` ならそのあとも続くとき、この道の先に
+    /// 音が来るのはどこまでで、そのあとも続くか。なくなる道は、閉じきるフレームまで。
+    pub(crate) fn reach(&self, flow: usize, len: usize, steady: bool) -> (usize, bool) {
+        if !self.leaving {
+            return (flow, steady);
+        }
+        let left = usize::try_from(self.gate.left()).unwrap_or(usize::MAX);
+        (flow.min(left), steady && left > len)
+    }
+
+    fn advance(&mut self) {
+        if self.hold > 0 {
+            self.hold -= 1;
+            return;
+        }
+        self.gate.advance();
+        self.level_db.advance();
+        self.pre.advance();
+    }
+
+    /// 左右の、いまかける量。`fader` は、ストリップの音量とパン。
+    fn gains(&self, fader: Frame) -> Frame {
+        let gate = if self.hold > 0 {
+            0.0
+        } else {
+            self.gate.current()
+        };
+        let level = db_to_gain(self.level_db.current()) * gate;
+        let pre = self.pre.current();
+        fader.map(|side| level * (pre + (1.0 - pre) * side))
+    }
+
+    /// 遅らせた音 `buf` に、この道の量をかける。`strip` は、このブロックの先頭でのストリップ (写し)。
+    fn weigh(&mut self, mut strip: Strip, buf: &mut [Frame]) {
+        let out = matches!(self.plan.port, Port::Out);
+        if out {
+            // 出力は、ストリップをそのまま通る。
+            strip.process(buf);
+        }
+        let mut rest = buf.iter_mut();
+        while self.ramping() || (!out && strip.ramping()) {
+            let Some(frame) = rest.next() else {
+                return;
+            };
+            self.advance();
+            let fader = if out {
+                [1.0; 2]
+            } else {
+                strip.advance();
+                strip.fader()
+            };
+            scale(frame, self.gains(fader));
+        }
+        let gains = self.gains(if out { [1.0; 2] } else { strip.fader() });
+        for frame in rest {
+            scale(frame, gains);
+        }
+    }
+
+    /// 主な出力の道の割合を `buf` (ストリップを通ったあと) にかける。開ききっていれば、触らない。
+    pub(crate) fn enter(&mut self, buf: &mut [Frame]) {
+        for frame in buf {
+            if !self.ramping() {
+                return;
+            }
+            self.advance();
+            scale(frame, self.gains([1.0; 2]));
+        }
+    }
+}
+
+/// トラック 1 つから出る道と、その遅れの線。
+#[derive(Debug)]
+pub(crate) struct Route {
+    rate: SampleRate,
+    line: Line,
+    /// 計画の道と、そのあとに、計画からなくなって、閉じている途中の (か、閉じきった) 道。
+    edges: Vec<Edge>,
+    /// チェーンを出た音が通ったか。偽なら、線には何もない。
+    used: bool,
+    /// チェーンが鳴り終わってから、線に残った音を出したフレーム数。
+    drained: u32,
+}
+
+impl Route {
+    /// `plans` の道の、まっさらな状態。確保する (制御側で呼ぶ)。閉じている途中の道のぶんも、先に確保しておく。
+    pub(crate) fn new(plans: &[EdgePlan], rate: SampleRate) -> Self {
+        let mut edges = Vec::with_capacity(plans.len() + MAX_RETURNS + 1);
+        edges.extend(plans.iter().map(|plan| Edge::new(*plan)));
+        let longest = plans.iter().map(|plan| plan.delay).max();
+        Self {
+            rate,
+            line: Line::new(longest.unwrap_or(0)),
+            edges,
+            used: false,
+            drained: 0,
+        }
+    }
+
+    /// まっさらに戻す。確保も解放もしない。
+    pub(crate) fn clear(&mut self) {
+        self.line.clear();
+        self.used = false;
+        self.drained = 0;
+        for edge in &mut self.edges {
+            let leaving = edge.leaving;
+            *edge = Edge::new(edge.plan);
+            if leaving {
+                edge.leaving = true;
+                edge.gate = Smoothed::at(0.0);
+            }
+        }
+    }
+
+    /// 前の計画の、鳴っている同じトラックの道 `old` の続きになる。`place` は、いまの計画での、トラックの位置
+    /// (このトラックより後ろにあるものだけ)。
+    pub(crate) fn follow(&mut self, old: &mut Self, place: impl Fn(TrackId) -> Option<usize>) {
+        // どの道も遅らせず、これからも遅らせないなら、線は要らない。
+        let needed = old.longest_read();
+        if self.line.len() > 0 || needed > 0 {
+            self.line.follow(&mut old.line, needed);
+        }
+        let stays = |plan: &EdgePlan| plan.target.map_or(Some(None), |id| place(id).map(Some));
+        let replaced = old.edges.iter().find(|edge| edge.is_main()).copied();
+        for edge in &mut self.edges {
+            let mut same = old.edges.iter().filter(|old| !old.is_gone());
+            if let Some(same) = same.find(|old| old.plan.is_of(&edge.plan)) {
+                edge.follow(same, self.rate);
+            } else if let (Port::Out, Some(replaced)) = (edge.plan.port, replaced) {
+                // 出力の先が替わった。前の先がまだあれば、入れ替わりに開く。なければ、すぐに開く。
+                edge.tap = replaced.tap;
+                edge.tap.aim(edge.plan.delay);
+                if stays(&replaced.plan).is_some() {
+                    edge.gate = Smoothed::at(0.0);
+                    edge.gate.aim(1.0, SWITCH.frames(self.rate));
+                }
+            } else {
+                edge.hold = self.line.missing(edge.plan.delay);
+                edge.gate = Smoothed::at(0.0);
+                edge.gate
+                    .aim(switch(edge.plan.open), SWITCH.frames(self.rate));
+            }
+        }
+        for left in &old.edges {
+            let kept = self.edges.iter().any(|edge| edge.plan.is_of(&left.plan));
+            // 確保しない: 置き場がなければ、その道は、すぐに消える。
+            if kept || left.is_shut() || self.edges.len() == self.edges.capacity() {
+                continue;
+            }
+            if let Some(place) = stays(&left.plan) {
+                let mut left = *left;
+                left.plan.place = place;
+                left.leaving = true;
+                left.hold = 0;
+                left.gate.aim(0.0, SWITCH.frames(self.rate));
+                self.edges.push(left);
+            }
+        }
+        self.used = old.used;
+        self.drained = old.drained;
+    }
+
+    /// いま読んでいるか、これから読む、いちばん前。
+    fn longest_read(&self) -> u32 {
+        let edges = self.edges.iter().filter(|edge| !edge.is_gone());
+        edges.map(|edge| edge.tap.longest()).max().unwrap_or(0)
+    }
+
+    /// チェーンが鳴り終わったあと、線に残った音を、まだ出しきっていないか。
+    pub(crate) fn is_draining(&self) -> bool {
+        self.used && self.drained < self.longest_read()
+    }
+
+    /// 無音を通しても、何も変わらず、何も出ないか。
+    pub(crate) fn is_at_rest(&self) -> bool {
+        self.is_quiet()
+            && !self
+                .edges
+                .iter()
+                .any(|edge| edge.ramping() || edge.tap.moving())
+    }
+
+    /// 線に残った音がないか。
+    pub(crate) const fn is_quiet(&self) -> bool {
+        self.line.is_quiet()
+    }
+
+    /// このブロック (`len` フレーム) で、道に音が流れる長さ。`lived` はチェーンから音が出た長さで、`len` より短ければ、
+    /// そこで鳴り終わっている。そのあとは、線に残った音を出しきるまで。
+    pub(crate) fn extent(&mut self, lived: usize, len: usize) -> usize {
+        if lived > 0 {
+            self.used = true;
+            self.drained = 0;
+        }
+        if !self.is_draining() {
+            return lived;
+        }
+        let left = self.longest_read() - self.drained;
+        let more = u32::try_from(len.saturating_sub(lived)).map_or(left, |room| room.min(left));
+        self.drained += more;
+        lived + usize::try_from(more).unwrap_or(0)
+    }
+
+    pub(crate) fn edges(&self) -> &[Edge] {
+        &self.edges
+    }
+
+    /// 主な出力の道のほかの道に、チェーンを出た音 `now` を流す。道ごとに `scratch` に作って `carry` に渡す。
+    pub(crate) fn branch(
+        &mut self,
+        now: &[Frame],
+        strip: Strip,
+        scratch: &mut [Frame],
+        mut carry: impl FnMut(&EdgePlan, &[Frame]),
+    ) {
+        let line = &self.line;
+        for edge in self.edges.iter_mut().filter(|edge| !edge.is_main()) {
+            let Some(buf) = scratch.get_mut(..now.len()) else {
+                return;
+            };
+            // 閉じている道でも、向かう途中の値は進める。
+            if edge.is_shut() && !edge.ramping() && !edge.tap.moving() {
+                continue;
+            }
+            edge.tap.read(line, now, buf, self.rate);
+            edge.weigh(strip, buf);
+            carry(&edge.plan, buf);
+        }
+    }
+
+    /// 主な出力の道に、`now` を遅らせたものを書き、線を進める。ストリップは、呼ぶ側がこのあとでかける。
+    /// 遅らせるものがなければ、`now` には触らない。
+    pub(crate) fn delay(&mut self, now: &mut [Frame], scratch: &mut [Frame]) {
+        let main = self.edges.iter_mut().find(|edge| edge.is_main());
+        let main = main.filter(|edge| !edge.tap.is_direct());
+        if let (Some(edge), Some(buf)) = (main, scratch.get_mut(..now.len())) {
+            edge.tap.read(&self.line, now, buf, self.rate);
+            self.line.push(now);
+            now.copy_from_slice(buf);
+        } else {
+            self.line.push(now);
+        }
+    }
+
+    /// 主な出力の道。
+    pub(crate) fn main(&mut self) -> Option<&mut Edge> {
+        self.edges.iter_mut().find(|edge| edge.is_main())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use aoto_core::strategies::routing;
+    use aoto_core::Session;
+    use proptest::prelude::*;
+
+    use super::*;
+
+    proptest! {
+        /// どうつないでも、全員が 1 度ずつ並び、道の先はいつも後ろにあり、遅れは合流するところでそろう。
+        #[test]
+        fn every_target_comes_after_its_source_and_every_arrival_agrees(
+            edits in prop::collection::vec(routing(), 0..60)
+        ) {
+            let mut session = Session::demo();
+            for command in &edits {
+                let _ = session.dispatch(command);
+            }
+            let project = session.project();
+            let compiled = compile(project, &project.heard());
+            let mut order = compiled.order.clone();
+            order.sort_unstable();
+            prop_assert_eq!(order, (0..project.tracks.len()).collect::<Vec<_>>());
+            let mut arrival = vec![None; project.tracks.len()];
+            for (at, (index, edges)) in compiled.order.iter().zip(&compiled.edges).enumerate() {
+                let devices = project.tracks[*index].devices.iter();
+                let own: u32 = devices.map(|device| latency(device.kind()).get()).sum();
+                let left = arrival[at].unwrap_or(0) + own;
+                for edge in edges {
+                    let meets = left + edge.delay;
+                    prop_assert!(edge.delay <= MAX_COMPENSATION_FRAMES);
+                    if let Some(place) = edge.place {
+                        prop_assert!(place > at);
+                        prop_assert_eq!(*arrival[place].get_or_insert(meets), meets);
+                    } else {
+                        prop_assert_eq!(meets, compiled.latency);
+                    }
+                }
+            }
+        }
+    }
+
+    /// 道を足さないプロジェクトは、プロジェクトの順のまま (足し合わせる順が変わると、音のビットが変わる)。
+    #[test]
+    fn a_project_without_buses_keeps_its_order_and_owns_no_line() {
+        let session = Session::demo();
+        let compiled = compile(session.project(), &session.project().heard());
+        assert!(compiled.order.is_sorted());
+        for edges in &compiled.edges {
+            assert_eq!(
+                Route::new(edges, SampleRate::new(48_000).expect("a rate"))
+                    .line
+                    .len(),
+                0
+            );
+        }
+    }
+
+    fn ramp(from: u16, frames: u16) -> Vec<Frame> {
+        (from..from + frames).map(|x| [f64::from(x); 2]).collect()
+    }
+
+    /// 線は、長くしても短くしても、書いたものをその位置で返す。知らないところは「足りない」と言う。
+    #[test]
+    fn a_line_keeps_its_history_when_it_grows() {
+        let mut old = Line::new(10);
+        old.push(&ramp(1, 40));
+        let mut grown = Line::new(100);
+        grown.follow(&mut old, 10);
+        assert_eq!(grown.missing(10), 0);
+        assert_eq!(grown.missing(30), 20);
+        assert_eq!(grown.at(&[], 0, 1), [40.0; 2]);
+        assert_eq!(grown.at(&[], 0, 10), [31.0; 2]);
+        grown.push(&ramp(41, 20));
+        assert_eq!(grown.missing(30), 0);
+        assert_eq!(grown.at(&[], 0, 30), [31.0; 2]);
+        assert!(!grown.is_quiet_for(1));
+        grown.push(&[[0.0; 2]; 7]);
+        assert!(grown.is_quiet_for(7) && !grown.is_quiet_for(8));
+        // 短い計画に替わっても、前の線を引き継ぐ。
+        let mut short = Line::new(10);
+        short.follow(&mut grown, 10);
+        assert_eq!(short.at(&[], 0, 37), [31.0; 2]);
+        short.clear();
+        assert_eq!(short.at(&[], 0, 1), [0.0; 2]);
+        assert!(short.is_quiet());
+    }
+
+    /// 長くするときは、増えるぶんだけ待ってから、5 ms でつなぐ。そのあとは、ちょうど新しい長さ。
+    #[test]
+    fn a_tap_waits_for_the_line_and_then_crosses_over() {
+        let rate = SampleRate::new(48_000).expect("a rate");
+        let (mut line, mut tap) = (Line::new(38), Tap::at(0));
+        tap.aim(38);
+        let now = ramp(1000, 400);
+        let mut out = vec![[0.0; 2]; 400];
+        tap.read(&line, &now, &mut out, rate);
+        assert_eq!(out[..38], now[..38]);
+        assert_eq!(out[38 + 240..], now[240..400 - 38]);
+        for pair in out.windows(2) {
+            assert!(pair[1][0] >= pair[0][0] && pair[1][0] - pair[0][0] <= 1.0);
+        }
+        line.push(&now);
+        assert!(!tap.moving() && !tap.is_direct());
+
+        // 待っている途中で取りやめたら、次は、はじめから待ち直す。
+        let mut tap = Tap::at(0);
+        tap.aim(38);
+        tap.read(&line, &now[..20], &mut out[..20], rate);
+        tap.aim(0);
+        tap.aim(38);
+        tap.read(&line, &now[..38], &mut out[..38], rate);
+        assert!(!tap.share.ramping());
+        tap.read(&line, &now[..1], &mut out[..1], rate);
+        assert!(tap.share.ramping());
+    }
+}

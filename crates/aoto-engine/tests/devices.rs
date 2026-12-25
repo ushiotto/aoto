@@ -824,7 +824,7 @@ fn a_plan_switch_right_after_a_stop_does_not_cut_the_late_tail() {
 
 /// サチュレーターの遅れと、トランスポートの組み合わせ: 頭出し・ループの折り返し・停止と開始・カウントインのどこを通っても、
 /// (バイパスした) サチュレーターを挿したトラックは、挿さないトラックの、ちょうど 38 フレームあとの音。
-/// マスターのあとで足すメトロノームは遅れず、曲の位置も変わらない。
+/// メトロノームも同じだけ遅れて、音符とそろったまま。曲の位置は変わらない。
 #[test]
 fn a_late_track_is_the_same_track_38_frames_later_through_every_move_of_the_transport() {
     const LATE: usize = 38;
@@ -856,7 +856,7 @@ fn a_late_track_is_the_same_track_38_frames_later_through_every_move_of_the_tran
         ),
         (&[Command::TransportStop], 2_000),
     ];
-    let play = |notes: bool, late: bool, click: bool| {
+    let play = |late: bool, click: bool| {
         // 余韻を持つデバイス (フィルター) と、時計を持つデバイス (サンプルホールド) も効いている。
         let mut session = playing();
         if late {
@@ -868,15 +868,6 @@ fn a_late_track_is_the_same_track_38_frames_later_through_every_move_of_the_tran
                 kind: DeviceKind::Saturator,
             };
             run(&mut session, &[insert, bypass(last, true)]);
-        }
-        if !notes {
-            run(
-                &mut session,
-                &[Command::ClipClear {
-                    track: 1.into(),
-                    scene: 1.into(),
-                }],
-            );
         }
         run(
             &mut session,
@@ -893,36 +884,22 @@ fn a_late_track_is_the_same_track_38_frames_later_through_every_move_of_the_tran
         }
         (heard, places)
     };
-    let (plain, places) = play(true, false, false);
-    let (late, late_places) = play(true, true, false);
-    assert_eq!(
-        late_places, places,
-        "遅れのあるデバイスで、曲の位置が変わりました"
-    );
-    // カウントインの音は、遅れない (マスターのあとで足す)。
-    let (clicks, _) = play(false, false, false);
-    assert!(
-        clicks.iter().any(|x| *x != 0.0),
-        "カウントインが鳴っていません"
-    );
-    let expect = |plain: &[f32], late: &[f32], clicks: &[f32]| {
-        for (index, heard) in late.iter().enumerate().skip(LATE * 2) {
-            let expected = plain[index - LATE * 2] - clicks[index - LATE * 2] + clicks[index];
+    for click in [false, true] {
+        let (plain, places) = play(false, click);
+        let (late, late_places) = play(true, click);
+        assert_eq!(
+            late_places, places,
+            "遅れのあるデバイスで、曲の位置が変わりました"
+        );
+        for (index, heard) in late.iter().enumerate() {
+            let expected = index.checked_sub(LATE * 2).map_or(0.0, |at| plain[at]);
             assert!(
                 (heard - expected).abs() < 1e-6,
                 "フレーム {}: {heard} (期待は {expected})",
                 index / 2
             );
         }
-    };
-    expect(&plain, &late, &clicks);
-    // メトロノームを入れても同じ。
-    let (clicks, _) = play(false, false, true);
-    expect(
-        &play(true, false, true).0,
-        &play(true, true, true).0,
-        &clicks,
-    );
+    }
 }
 
 /// バイパス中に動かした値は、戻したときに、向かう途中なしで効く (値と一緒に戻しても)。

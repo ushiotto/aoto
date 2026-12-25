@@ -1,0 +1,103 @@
+//! メトロノームの音を、曲の音と同じだけ遅らせて出す。
+//!
+//! 遅れのあるデバイスが 1 つでもあれば、どのトラックの音も、起きるフレームから同じだけ遅れて出る ([`crate::route`])。
+//! メトロノームはチェーンを通らないので、そのままでは音符より早く鳴る。同じ長さの線を通して、そろえる。
+//! 遅れがなければ、線は通らない。線は、エンジンを作るときに、上限 ([`MAX_COMPENSATION_FRAMES`]) まで確保しておく。
+
+use aoto_core::{SampleFrame, SampleRate, TimeSignature};
+
+use crate::route::{Line, Tap, MAX_COMPENSATION_FRAMES};
+use crate::timeline::Timeline;
+use crate::transport::Click;
+
+/// 1 度に作るフレーム数。
+const CHUNK: usize = 256;
+
+pub(crate) struct Metronome {
+    click: Click,
+    line: Line,
+    tap: Tap,
+}
+
+/// 1 ブロックに鳴らすもの: 時計 (鳴らさないなら `None`)、拍子、音量、ブロックの先頭のフレーム。
+#[derive(Clone, Copy)]
+pub(crate) struct Beat<'a> {
+    pub(crate) clock: Option<&'a Timeline>,
+    pub(crate) signature: TimeSignature,
+    pub(crate) gain: f64,
+    pub(crate) start: SampleFrame,
+}
+
+impl Metronome {
+    pub(crate) fn new() -> Self {
+        Self {
+            click: Click::new(),
+            line: Line::new(MAX_COMPENSATION_FRAMES),
+            tap: Tap::at(0),
+        }
+    }
+
+    /// 鳴っている音を、その場で切る。確保も解放もしない。
+    pub(crate) const fn cut(&mut self) {
+        self.click.cut();
+        self.line.clear();
+    }
+
+    /// 曲の音の遅れが `latency` になった。
+    pub(crate) fn aim(&mut self, latency: u32) {
+        if !self.is_sounding() {
+            self.line.clear();
+            self.tap = Tap::at(latency);
+            return;
+        }
+        if self.tap.is_direct() {
+            // 線を通していなかった: いま鳴っている音の、ここまでのぶんは入っていない。
+            self.line.clear();
+        }
+        self.tap.aim(latency);
+    }
+
+    /// 鳴っている音か、これから出てくる音があるか。
+    fn is_sounding(&self) -> bool {
+        self.click.is_sounding() || !self.line.is_quiet_for(self.tap.longest())
+    }
+
+    /// `out` (ステレオ interleaved) に足す。鳴らす拍も、鳴っている音もなければ、触らない。
+    pub(crate) fn render(&mut self, beat: &Beat<'_>, rate: SampleRate, out: &mut [f32]) {
+        if beat.clock.is_none() && !self.is_sounding() {
+            return;
+        }
+        let hz = f64::from(rate.hz());
+        let click = |click: &mut Click, start: SampleFrame, out: &mut [f32]| {
+            click.render(beat.clock, beat.signature, beat.gain, hz, start, out);
+        };
+        if self.tap.is_direct() {
+            click(&mut self.click, beat.start, out);
+            return;
+        }
+        let mut start = beat.start;
+        for chunk in out.chunks_mut(CHUNK * 2) {
+            let (mut dry, mut now, mut late) = (
+                [[0.0f32; 2]; CHUNK],
+                [[0.0f64; 2]; CHUNK],
+                [[0.0f64; 2]; CHUNK],
+            );
+            let frames = chunk.len() / 2;
+            let (Some(dry), Some(now), Some(late)) = (
+                dry.get_mut(..frames),
+                now.get_mut(..frames),
+                late.get_mut(..frames),
+            ) else {
+                return;
+            };
+            click(&mut self.click, start, dry.as_flattened_mut());
+            for (now, dry) in now.iter_mut().zip(dry.iter()) {
+                *now = dry.map(f64::from);
+            }
+            self.tap.read(&self.line, now, late, rate);
+            self.line.push(now);
+            crate::mix(late, chunk);
+            start = start.saturating_add(u64::try_from(frames).unwrap_or(0));
+        }
+    }
+}

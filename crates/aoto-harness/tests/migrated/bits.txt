@@ -11,7 +11,7 @@ macos-aarch64 solo_saw 50fb6613be252489
 macos-aarch64 solo_kick e482def85a355dcd
 macos-aarch64 solo_hat 1987773da6a5c8fd
 macos-aarch64 solo_saw_fold_bandpass c59f2c4060860581
-macos-aarch64 demo_eq_saturator 0ea0a0f923640ba1
+macos-aarch64 demo_eq_saturator dd02848fac25b551
 macos-aarch64 v4-early/scene-1 c8a562c086ef2d2d
 macos-aarch64 v4-early/scene-2 64212afe8f7f0671
 macos-aarch64 v4-history/scene-1 7a3e8024d02edb55
@@ -28,7 +28,7 @@ linux-x86_64 solo_saw 50fb6613be252489
 linux-x86_64 solo_kick e482def85a355dcd
 linux-x86_64 solo_hat 1987773da6a5c8fd
 linux-x86_64 solo_saw_fold_bandpass dea745c80b7b8109
-linux-x86_64 demo_eq_saturator 0ea0a0f923640ba1
+linux-x86_64 demo_eq_saturator dd02848fac25b551
 linux-x86_64 v4-early/scene-1 c8a562c086ef2d2d
 linux-x86_64 v4-early/scene-2 64212afe8f7f0671
 linux-x86_64 v4-history/scene-1 7a3e8024d02edb55
