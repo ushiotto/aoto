@@ -294,3 +294,4 @@
 | Workspace › Overlays › RecoveryDialog › Ask › Dialog | button | `それでも取り戻す` | 残った作業とファイルが合わないときクリック | `recover` |
 | Workspace › Overlays › RecoveryDialog › Ask › Dialog | button | `閉じる` | 残った作業を取り戻したあとクリック | — (画面の中だけ) |
 | Workspace › StatusBar | button | `未保存の作業 3 件` | 前の起動の作業が残っているときクリック | — (画面の中だけ) |
+| Workspace › StatusBar › JobProgress | button | `やめる` | 仕事が進んでいるときクリック | `job_cancel` |

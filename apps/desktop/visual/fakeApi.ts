@@ -27,6 +27,12 @@ function metersNow(current: Stage): Meters {
 /** 画面のメーターへの知らせ先。状態が変わるたびに、そのときの値を 1 度届ける (撮る画像が、時刻によって変わらない)。 */
 let hearMeters: (meters: Meters) => void = () => {};
 
+/** 進んでいる仕事を画面に知らせる (アプリ本体では、刻みが知らせる。答えの `job` は、画面は読まない)。 */
+let hearJob: Parameters<typeof Api.onJobChanged>[0] = () => {};
+const tellJob = ({ view: { job } }: Stage) => {
+  hearJob(job ? { job } : {});
+};
+
 /** 依頼が通った: 通し番号を 1 進めて、いまの状態を置き換える (アプリ本体と同じ)。 */
 function accept(current: Stage, change: Partial<View>): Promise<Outcome> {
   current.view = { ...current.view, ...change, sequence: String(BigInt(current.view.sequence) + 1n) };
@@ -35,7 +41,7 @@ function accept(current: Stage, change: Partial<View>): Promise<Outcome> {
 }
 
 type AudioRequest = Extract<Request, { op: `audio_${string}` | "meters" }>;
-/** 音声のほかで、前提の付かない依頼。撮影する画面では、どれも送られない (仕事は始まらない)。 */
+/** 音声のほかで、前提の付かない依頼。送られるのは、文書の台本にあるものだけ。 */
 type JobRequest = Extract<Request, { op: "asset_verify" | "asset_unused" | "job_status" | "job_cancel" }>;
 type DocumentRequest = Exclude<Request, AudioRequest | JobRequest | { op: "show" }>;
 
@@ -91,6 +97,17 @@ function answerAudio(current: Stage, request: AudioRequest): Promise<Outcome> {
   return accept(current, {}).then(heard);
 }
 
+/** 文書の台本に、次の手としてある依頼には、本物のアプリの答えをそのまま返す (同じ依頼は、同じ CLI の行になる)。 */
+function answerScripted(current: Stage, request: DocumentRequest | JobRequest): Promise<Outcome> | null {
+  const [scripted] = current.documentSteps;
+  if (!scripted || requestToCli(scripted.request) !== requestToCli(request)) return null;
+  current.documentSteps.shift();
+  if ("refusal" in scripted) return Promise.resolve({ ok: false, refusal: scripted.refusal });
+  current.view = scripted.view;
+  tellJob(current);
+  return Promise.resolve({ ok: true, view: current.view });
+}
+
 function answer(current: Stage, request: DocumentRequest): Promise<Outcome> {
   if (!expectsCurrent(request, current.view)) {
     return refuse(
@@ -98,14 +115,8 @@ function answer(current: Stage, request: DocumentRequest): Promise<Outcome> {
       `画面が、見ていた文書と revision を添えずに (または違うものを添えて) 依頼を送りました: ${JSON.stringify(request)}。依頼は src/logic/request.ts で組み立ててください。`,
     );
   }
-  // 文書の台本に、次の手としてある依頼には、本物のアプリの答えをそのまま返す (同じ依頼は、同じ CLI の行になる)。
-  const [scripted] = current.documentSteps;
-  if (scripted && requestToCli(scripted.request) === requestToCli(request)) {
-    current.documentSteps.shift();
-    if ("refusal" in scripted) return Promise.resolve({ ok: false, refusal: scripted.refusal });
-    current.view = scripted.view;
-    return Promise.resolve({ ok: true, view: current.view });
-  }
+  const scripted = answerScripted(current, request);
+  if (scripted) return scripted;
   // 終える: アプリ本体と同じく、保存していない変更があれば、捨てると言わないかぎり断る。通っても、何も変わらない
   // (本物は、ここで終わる)。
   if (request.op === "quit") {
@@ -143,7 +154,11 @@ const fake: typeof Api = {
   onAudioChanged: () => Promise.resolve(() => {}),
   onPlayheadMoved: () => Promise.resolve(() => {}),
   onProtectionChanged: () => Promise.resolve(() => {}),
-  onJobChanged: () => Promise.resolve(() => {}),
+  onJobChanged(handler) {
+    hearJob = handler;
+    tellJob(stage());
+    return Promise.resolve(() => {});
+  },
   onJobEnded: () => Promise.resolve(() => {}),
   onMeters(handler) {
     hearMeters = handler;
@@ -157,7 +172,15 @@ const fake: typeof Api = {
     const current = stage();
     if (request.op === "show") return Promise.resolve({ ok: true, view: current.view });
     current.received.push(request);
-    if (isJob(request)) return refuse("rejected", "撮影する画面では、仕事は始まりません");
+    if (isJob(request)) {
+      return (
+        answerScripted(current, request) ??
+        refuse(
+          "rejected",
+          `文書の台本に無い依頼です: ${request.op}。crates/aoto-harness/tests/gui_dialogs.rs の台本に足して scripts/update-visual.sh を実行してください。`,
+        )
+      );
+    }
     return isAudio(request) ? answerAudio(current, request) : answer(current, request);
   },
 
