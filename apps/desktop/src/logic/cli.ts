@@ -1,4 +1,4 @@
-import type { AudioChange, Command, Expected, Request } from "../types";
+import type { AssetSource, AudioChange, Command, Expected, Request } from "../types";
 import type { FileAction } from "./session";
 
 type Fields<T extends Command["type"]> = Exclude<keyof Extract<Command, { type: T }>, "type">;
@@ -40,6 +40,9 @@ const POSITIONALS: { readonly [T in Command["type"]]: readonly Fields<T>[] } = {
   notes_clear: ["track", "scene"],
   clip_launch: ["track", "scene"],
   tempo_set: ["bpm"],
+  asset_add: ["source"],
+  asset_remove: ["asset"],
+  asset_replace: ["asset", "source"],
   time_signature_set: ["numerator", "denominator"],
   loop_set: ["start", "end"],
   loop_set_enabled: ["enabled"],
@@ -110,6 +113,13 @@ function argument(value: unknown): string {
   return String(value);
 }
 
+/** 音声ファイルの中身 (`asset_add` / `asset_replace` の `source`) は、CLI では 5 つの引数。 */
+const sourceWords = ({ name, content, channels, sample_rate: rate, frames }: AssetSource): string[] => [
+  name,
+  `sha256:${content.sha256}:${content.bytes}`,
+  ...[channels, rate, frames].map(String),
+];
+
 /**
  * 行に添えるオプション (`--expected-document 9f3c2a1b00e4d571.2 --expected-revision 12 --gesture tempo:12`)。
  * 前提が付いた行は、あとで実行しても、見ていた文書の見ていた状態にしか当たらない (違っていれば CLI が断る)。
@@ -132,8 +142,11 @@ export function toCli(command: Command, expected: Expected = {}, gesture?: strin
   const order: readonly string[] = POSITIONALS[command.type];
   return liveLine(
     command.type.replaceAll("_", "-"),
-    // null は「指定しない」: 引数ごと書かない (`clip-set-launch-quantize` の境界。省くと、曲の設定に従う)。
-    order.filter((field) => fields[field] !== null).map((field) => argument(fields[field])),
+    [
+      // null は「指定しない」: 引数ごと書かない (`clip-set-launch-quantize` の境界。省くと、曲の設定に従う)。
+      ...order.filter((field) => field !== "source" && fields[field] !== null).map((field) => argument(fields[field])),
+      ...("source" in command ? sourceWords(command.source) : []),
+    ],
     optionWords(expected, gesture),
   );
 }
@@ -181,6 +194,24 @@ export function requestToCli(request: Request): string {
       );
     case "recover":
       return liveLine(request.op, [request.journal], optionWords(request), request.force === true ? ["--force"] : []);
+    case "asset_import":
+      return liveLine("asset-import", [request.path], optionWords(request));
+    case "asset_locate":
+      return liveLine(
+        "asset-locate",
+        [typeof request.asset === "number" ? String(request.asset) : `id:${request.asset.id}`, request.path],
+        optionWords(request),
+        request.replace === true ? ["--replace"] : [],
+      );
+    case "asset_verify":
+    case "asset_unused":
+      return liveLine(request.op.replaceAll("_", "-"), []);
+    case "asset_purge":
+      return liveLine("asset-purge", [], optionWords(request));
+    case "asset_restore":
+      return liveLine("asset-restore", request.folder === undefined ? [] : [request.folder], optionWords(request));
+    case "asset_collect":
+      return liveLine("asset-collect", [request.folder], optionWords(request));
     case "recovery_discard":
       return liveLine("recovery-discard", [request.journal], optionWords(request));
     case "quit":

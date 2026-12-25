@@ -86,6 +86,7 @@ impl State {
             protection: aoto_ipc::Protection::Protected,
             recovered: None,
             audio: None,
+            files: Box::default(),
         }
     }
 
@@ -129,6 +130,13 @@ impl State {
             Request::Save { .. } | Request::Recover { .. } | Request::RecoveryDiscard { .. } => {
                 rejected("no files in this test".to_owned())
             }
+            Request::AssetImport { .. }
+            | Request::AssetLocate { .. }
+            | Request::AssetVerify
+            | Request::AssetUnused
+            | Request::AssetPurge { .. }
+            | Request::AssetRestore { .. }
+            | Request::AssetCollect { .. } => rejected("no files in this test".to_owned()),
             Request::Quit { .. } => rejected("this test never quits".to_owned()),
             Request::AudioStatus
             | Request::AudioDevices
@@ -164,6 +172,7 @@ fn answer(session: &Session, sequence: usize) -> Answer {
         protection: aoto_ipc::Protection::Protected,
         recovered: None,
         audio: None,
+        files: Box::default(),
     }
 }
 

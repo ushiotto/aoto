@@ -46,7 +46,7 @@ const WINDOW_ONLY: &[&str] = &[
 ];
 
 /// ソケットを渡る型の根 (`tests/protocol.rs` の `WIRE_ROOTS` と同じ)。
-const WIRE_ROOTS: [&str; 8] = [
+const WIRE_ROOTS: [&str; 11] = [
     "Request",
     "ProjectView",
     "Playhead",
@@ -55,6 +55,9 @@ const WIRE_ROOTS: [&str; 8] = [
     "RecoveredWork",
     "AudioReport",
     "AudioRefusalReason",
+    "AssetState",
+    "LeftBehind",
+    "AssetReport",
 ];
 
 fn bindings_dir() -> PathBuf {
@@ -221,6 +224,10 @@ fn the_sequence_number_reaches_the_window_as_exact_decimal_text() {
         protection: aoto_ipc::Protection::Protected,
         recovered: None,
         audio: None,
+        assets: Vec::new(),
+        asset_help: None,
+        left_behind: None,
+        asset_report: None,
     };
     for sequence in [0, 1, 9_007_199_254_740_992, 9_007_199_254_740_993, u64::MAX] {
         let json = serde_json::to_value(view(sequence)).expect("json");

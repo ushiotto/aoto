@@ -42,7 +42,7 @@ use sha2::{Digest, Sha256};
 
 use crate::dir::{ours_alone, user, Dir, Found};
 use crate::save::{is_temporary_of, temporary_name, Files, Replace};
-use crate::{format, validation, Identity};
+use crate::{format, removal, validation, Identify, Identity};
 
 /// 記録の形の名前。
 const FORMAT: &str = "aoto-journal";
@@ -377,7 +377,7 @@ fn install(
         .write(&mut file, content)
         .and_then(|()| files.sync(&file));
     if let Err(error) = written {
-        let _ = files.remove(dir, &temporary);
+        let _ = removal::own_temporary(files, dir, &temporary);
         return Err(error);
     }
     // まず「なければ」置く: 置けたなら、前の記録はなかった。
@@ -390,13 +390,13 @@ fn install(
     if let Err(error) = renamed {
         // 「失敗した」と言われても、置き換わっていることがある (応答だけが失われた)。名前が指すものを見て決める。
         if !is_the_file(dir, name, &file) {
-            let _ = files.remove(dir, &temporary);
+            let _ = removal::own_temporary(files, dir, &temporary);
             return Err(error);
         }
     }
     if let Err(error) = files.sync_dir(dir) {
         if fresh {
-            let _ = files.remove(dir, name);
+            let _ = removal::journal(files, dir, name);
         }
         return Err(error);
     }
@@ -412,7 +412,7 @@ fn install(
 /// 消したが、フォルダを書き出せなかったとき ([`JournalError::NotDurable`]。記録は、もうない)。
 pub fn remove(files: &(impl Files + ?Sized), path: &Path) -> Result<(), JournalError> {
     let (dir, name) = place(path)?;
-    match files.remove(&dir, &name) {
+    match removal::journal(files, &dir, &name) {
         Ok(()) => {}
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
         // 「失敗した」と言われても、消えていることがある。残っているかを見て決める。
@@ -582,7 +582,7 @@ impl Folder {
                 ours_alone(&found).is_ok() && file.read_exact(&mut start).is_ok() && start == MAGIC;
             if ours {
                 // 消せなくても、起動は続ける (書きかけが残るだけ)。
-                let _ = files.remove(&self.dir, name);
+                let _ = removal::stale_temporary(files, &self.dir, name);
             }
         }
     }
@@ -591,6 +591,25 @@ impl Folder {
     #[must_use]
     pub fn path(&self) -> &Path {
         self.dir.path()
+    }
+
+    /// パスが、いまも、開いて排他してあるこのフォルダを指しているか (移された・置き換えられたなら違う)。
+    #[must_use]
+    pub fn is_in_place(&self) -> bool {
+        let (Ok(open), Ok(named)) = (self.dir.metadata(), std::fs::symlink_metadata(self.path()))
+        else {
+            return false;
+        };
+        (open.dev(), open.ino()) == (named.dev(), named.ino())
+    }
+
+    /// フォルダにある名前。
+    ///
+    /// # Errors
+    ///
+    /// フォルダを読めないとき。
+    pub fn names(&self) -> std::io::Result<Vec<OsString>> {
+        self.dir.names()
     }
 
     /// フォルダにある、拡張子が `extension` のふつうのファイル。

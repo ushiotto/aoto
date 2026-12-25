@@ -14,11 +14,12 @@ use std::path::{Path, PathBuf};
 
 use aoto_core::{Command, Session};
 use aoto_ipc::{
-    default_socket_name, default_socket_path, Answer, AudioChange, AudioDevice, AudioEvent,
-    AudioEventKind, AudioFailure, AudioReport, AudioRetry, AudioSettings, AudioState, AudioStatus,
-    AudioStream, BufferChoice, BufferRange, ChannelPair, DeviceChoice, DocumentId, EditCount,
-    Envelope, Expected, Failure, FileIdentity, Greeting, Hello, Protection, RateChoice,
-    Recoverable, RecoveredWork, Request, Response, PROTOCOL_VERSION,
+    default_socket_name, default_socket_path, Answer, AssetAnswer, AssetDepth, AssetFile,
+    AssetReport, AssetState, AssetStatus, AudioChange, AudioDevice, AudioEvent, AudioEventKind,
+    AudioFailure, AudioReport, AudioRetry, AudioSettings, AudioState, AudioStatus, AudioStream,
+    BufferChoice, BufferRange, ChannelPair, DeviceChoice, DocumentId, EditCount, Envelope,
+    Expected, Failure, FileIdentity, Greeting, Hello, LeftAsset, LeftBehind, Protection,
+    QuarantinedAssets, RateChoice, Recoverable, RecoveredWork, Request, Response, PROTOCOL_VERSION,
 };
 
 const FINGERPRINT: &str = "tests/protocol.fingerprint";
@@ -162,6 +163,75 @@ fn audio_report(full: bool) -> AudioReport {
     }
 }
 
+/// 音声ファイルの見本。`full` なら、入りうる項目をすべて入れる。
+fn asset_answer(full: bool) -> AssetAnswer {
+    let mut session = Session::default();
+    let source = Box::new(aoto_core::AssetSource {
+        name: "a".to_owned(),
+        content: aoto_core::Identity::from_digest(2, [0; 32]),
+        channels: 1,
+        sample_rate: 48_000,
+        frames: 1,
+    });
+    session
+        .dispatch(&Command::AssetAdd { source })
+        .expect("asset");
+    let asset = session.project().assets[0].id;
+    let states = [
+        AssetStatus::Ok,
+        AssetStatus::Missing,
+        AssetStatus::Changed,
+        AssetStatus::Unreadable,
+    ];
+    let state = |state| AssetState {
+        asset,
+        file: String::new(),
+        state,
+        checked: if state == AssetStatus::Ok {
+            AssetDepth::Content
+        } else {
+            AssetDepth::Length
+        },
+    };
+    let files = || {
+        vec![AssetFile {
+            file: String::new(),
+            bytes: 0,
+        }]
+    };
+    let left = || {
+        vec![LeftAsset {
+            file: String::new(),
+            reason: String::new(),
+        }]
+    };
+    let batch = QuarantinedAssets {
+        folder: String::new(),
+        at: String::new(),
+        why: String::new(),
+        files: files(),
+        problem: Some(String::new()),
+    };
+    AssetAnswer {
+        assets: states.into_iter().filter(|_| full).map(state).collect(),
+        asset_help: full.then(String::new),
+        left_behind: full.then(|| LeftBehind {
+            from: String::new(),
+            files: left(),
+        }),
+        asset_report: full.then(|| {
+            Box::new(AssetReport {
+                unused: files(),
+                moved_to: Some(String::new()),
+                restored: files(),
+                removed: files(),
+                left: left(),
+                quarantine: vec![batch],
+            })
+        }),
+    }
+}
+
 /// 応答と依頼の見本。中身は空のプロジェクト (デモの中身を変えても、形は変わらない)。
 fn samples() -> Vec<String> {
     let failures = failures();
@@ -215,6 +285,7 @@ fn samples() -> Vec<String> {
                 dropped_last_entry: false,
             }),
             audio: audio.map(Box::new),
+            files: Box::new(asset_answer(path.is_some())),
         })
     };
     let unprotected = || {
@@ -231,6 +302,7 @@ fn samples() -> Vec<String> {
             },
             recovered: None,
             audio: None,
+            files: Box::default(),
         })
     };
     let expected = Expected::seen(DocumentId::named(b""), 0.into());
@@ -283,6 +355,37 @@ fn samples() -> Vec<String> {
         },
         Request::RecoveryDiscard {
             journal: DocumentId::named(b""),
+            expected,
+        },
+        Request::AssetImport {
+            path: PathBuf::new(),
+            expected,
+        },
+        Request::AssetLocate {
+            asset: 0.into(),
+            path: PathBuf::new(),
+            replace: false,
+            expected: Expected::NOTHING,
+        },
+        Request::AssetLocate {
+            asset: 0.into(),
+            path: PathBuf::new(),
+            replace: true,
+            expected,
+        },
+        Request::AssetVerify,
+        Request::AssetUnused,
+        Request::AssetPurge { expected },
+        Request::AssetRestore {
+            folder: None,
+            expected: Expected::NOTHING,
+        },
+        Request::AssetRestore {
+            folder: Some(String::new()),
+            expected,
+        },
+        Request::AssetCollect {
+            folder: PathBuf::new(),
             expected,
         },
         Request::Quit {
@@ -356,7 +459,7 @@ fn bindings_dir() -> PathBuf {
 /// 応答に添える再生位置 (`Answer::playhead`)、
 /// 応答に並ぶ、前の起動が残した作業 (`Answer::recovery`)、守りの状態 (`Answer::protection`)、取り戻した結果 (`Answer::recovered`)、
 /// 音声の依頼への答えと、その断りの種類。
-const WIRE_ROOTS: [&str; 8] = [
+const WIRE_ROOTS: [&str; 11] = [
     "Request",
     "ProjectView",
     "Playhead",
@@ -365,6 +468,9 @@ const WIRE_ROOTS: [&str; 8] = [
     "RecoveredWork",
     "AudioReport",
     "AudioRefusalReason",
+    "AssetState",
+    "LeftBehind",
+    "AssetReport",
 ];
 
 /// ソケットを渡る型の名前。[`WIRE_ROOTS`] と、そこから `import` をたどって届く型すべて (名前の順)。

@@ -33,6 +33,8 @@ pub fn aim(request: &Request, current: DocumentId) -> Request {
     let mut request = request.clone();
     match &mut request {
         Request::Show
+        | Request::AssetVerify
+        | Request::AssetUnused
         | Request::AudioStatus
         | Request::AudioDevices
         | Request::Meters
@@ -45,6 +47,11 @@ pub fn aim(request: &Request, current: DocumentId) -> Request {
         | Request::Save { expected, .. }
         | Request::Recover { expected, .. }
         | Request::RecoveryDiscard { expected, .. }
+        | Request::AssetImport { expected, .. }
+        | Request::AssetLocate { expected, .. }
+        | Request::AssetCollect { expected, .. }
+        | Request::AssetRestore { expected, .. }
+        | Request::AssetPurge { expected }
         | Request::Quit { expected, .. } => {
             if expected.document == Some(CURRENT_DOCUMENT) {
                 expected.document = Some(current);
@@ -205,6 +212,28 @@ pub fn audio() -> impl Strategy<Value = Request> {
     ]
 }
 
+/// 音声ファイルの依頼。`paths` は、文書の操作と同じ場所 (音声ではないファイル。取り込みは断られる)。
+/// 通る取り込みは、本物の音声ファイルを用意するテスト (`aoto-app/tests/assets/` など) が見る。
+///
+/// # Panics
+///
+/// `paths` が空のとき。
+pub fn assets(paths: Vec<PathBuf>) -> impl Strategy<Value = Request> {
+    let path = prop::sample::select(paths);
+    prop_oneof![
+        2 => (path.clone(), expected()).prop_map(|(path, expected)| Request::AssetImport { path, expected }),
+        2 => (0_usize..3, path.clone(), any::<bool>(), expected()).prop_map(|(asset, path, replace, expected)| {
+            Request::AssetLocate { asset: asset.into(), path, replace, expected }
+        }),
+        1 => (path, expected()).prop_map(|(folder, expected)| Request::AssetCollect { folder, expected }),
+        1 => (prop::option::of(Just("quarantine-2000-01-01".to_owned())), expected())
+            .prop_map(|(folder, expected)| Request::AssetRestore { folder, expected }),
+        1 => Just(Request::AssetVerify),
+        1 => Just(Request::AssetUnused),
+        1 => expected().prop_map(|expected| Request::AssetPurge { expected }),
+    ]
+}
+
 /// すべての依頼。[`Request`] に variant を足したら、ここにも足す
 /// (足し忘れは `aoto-ipc/tests/strategies.rs` が失敗して教えてくれる)。
 ///
@@ -215,11 +244,13 @@ pub fn audio() -> impl Strategy<Value = Request> {
 ///
 /// `paths` が空のとき。
 pub fn any_request(paths: Vec<PathBuf>) -> impl Strategy<Value = Request> {
+    // 箱に入れるのは、作りかけの値がどの種類のぶんも場所を取り、テストのスレッドのスタックがあふれるため。
     prop_oneof![
         1 => Just(Request::Show),
         6 => dispatch().boxed(),
         2 => batch().boxed(),
-        3 => document(paths).boxed(),
+        3 => document(paths.clone()).boxed(),
+        1 => assets(paths).boxed(),
         2 => audio().boxed(),
     ]
 }

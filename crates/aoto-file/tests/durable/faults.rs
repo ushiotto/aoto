@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use aoto_core::{Command, Session};
+use aoto_file::removal::Permit;
 use aoto_file::{Dir, Disk, Files, Replace};
 
 /// 保存がファイルシステムに頼む操作。
@@ -18,6 +19,7 @@ pub enum Op {
     Sync,
     Rename,
     SyncDir,
+    Relocate,
     Remove,
 }
 
@@ -113,8 +115,12 @@ impl Files for Faulty {
         self.run(Op::SyncDir, || Disk.sync_dir(dir))
     }
 
-    fn remove(&self, dir: &Dir, name: &OsStr) -> std::io::Result<()> {
-        self.run(Op::Remove, || Disk.remove(dir, name))
+    fn relocate(&self, from: &Dir, name: &OsStr, to: &Dir, new: &OsStr) -> std::io::Result<()> {
+        self.run(Op::Relocate, || Disk.relocate(from, name, to, new))
+    }
+
+    fn unlink(&self, dir: &Dir, name: &OsStr, permit: Permit) -> std::io::Result<()> {
+        self.run(Op::Remove, || Disk.unlink(dir, name, permit))
     }
 }
 

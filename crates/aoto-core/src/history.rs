@@ -57,9 +57,10 @@ use serde::{Deserialize, Serialize};
 
 use std::sync::Arc;
 
+use crate::assets::{asset_uses, check_asset_count, check_unused, Asset, AssetSource};
 use crate::command::CommandError;
 use crate::devices::{ChainError, Device, DeviceKind, MAX_DEVICES_PER_TRACK};
-use crate::ids::{DeviceId, Raw, TrackId, MAX_COUNTER};
+use crate::ids::{AssetId, DeviceId, Raw, TrackId, MAX_COUNTER};
 use crate::launch::{ClipLaunchSettings, LaunchSettings};
 use crate::mixer::{MixParam, Switch};
 use crate::parameters::{ParamError, ParamId, ParamValue};
@@ -242,6 +243,22 @@ pub(crate) enum Change {
         note: usize,
         before: Note,
         after: Note,
+    },
+    /// アセットへの参照を足す。ファイルは、もう写し終えてある (履歴が持つのは参照だけ)。
+    AssetAdded {
+        asset: usize,
+        value: Box<Asset>,
+    },
+    /// アセットへの参照を消す。ファイルは消さない (取り消せば、また使う)。
+    AssetRemoved {
+        asset: usize,
+        value: Box<Asset>,
+    },
+    /// アセットの中身の差し替え。宛先は ID。
+    AssetReplaced {
+        asset_id: AssetId,
+        before: Box<AssetSource>,
+        after: Box<AssetSource>,
     },
 }
 
@@ -429,6 +446,26 @@ fn remove_scene(project: &mut Project, scene: usize, value: &Scene) -> Result<()
     for track in &mut project.tracks {
         track.clips.remove(index);
     }
+    Ok(())
+}
+
+fn insert_asset(project: &mut Project, asset: usize, value: &Asset) -> Result<(), CommandError> {
+    let index = insertion(asset, project.assets.len(), "asset")?;
+    check_asset_count(project.assets.len() + 1)?;
+    value.source.check()?;
+    project.assets.insert(index, value.clone());
+    Ok(())
+}
+
+fn remove_asset(project: &mut Project, asset: usize, value: &Asset) -> Result<(), CommandError> {
+    let index = position(asset, project.assets.len(), "asset")?;
+    if project.assets.get(index) != Some(value) {
+        return Err(broken(format!(
+            "asset {asset} is not the one that was recorded"
+        )));
+    }
+    check_unused(value.id, &asset_uses(project))?;
+    project.assets.remove(index);
     Ok(())
 }
 
@@ -673,6 +710,31 @@ impl Change {
                 project.master.volume_db = *to;
                 Ok(())
             }
+            (Self::AssetAdded { asset, value }, Forward)
+            | (Self::AssetRemoved { asset, value }, Back) => insert_asset(project, *asset, value),
+            (Self::AssetAdded { asset, value }, Back)
+            | (Self::AssetRemoved { asset, value }, Forward) => {
+                remove_asset(project, *asset, value)
+            }
+            (
+                Self::AssetReplaced {
+                    asset_id,
+                    before,
+                    after,
+                },
+                _,
+            ) => {
+                let (from, to) = direction.pick(before, after);
+                let mut assets = project.assets.iter_mut();
+                let target = assets
+                    .find(|asset| asset.id == *asset_id && asset.source == **from)
+                    .ok_or_else(|| {
+                        broken(format!("asset {asset_id} is not the one that was recorded"))
+                    })?;
+                to.check()?;
+                target.source.clone_from(to);
+                Ok(())
+            }
             (Self::SceneAdded { scene, value }, Forward)
             | (Self::SceneRemoved { scene, value }, Back) => insert_scene(project, *scene, value),
             (Self::SceneAdded { scene, value }, Back)
@@ -830,7 +892,10 @@ impl Change {
                         | bit(*velocity != after.velocity, 2),
                 )
             }
-            Self::TrackAdded { .. }
+            Self::AssetAdded { .. }
+            | Self::AssetRemoved { .. }
+            | Self::AssetReplaced { .. }
+            | Self::TrackAdded { .. }
             | Self::TrackRemoved { .. }
             | Self::DeviceAdded { .. }
             | Self::DeviceRemoved { .. }
@@ -1095,6 +1160,12 @@ impl Change {
             Self::TrackAdded { value, .. } | Self::TrackRemoved { value, .. } => track_bytes(value),
             Self::TrackName { before, after, .. } => before.len() + after.len(),
             Self::SceneAdded { value, .. } | Self::SceneRemoved { value, .. } => value.name.len(),
+            Self::AssetAdded { value, .. } | Self::AssetRemoved { value, .. } => {
+                size_of::<Asset>() + value.source.name.len()
+            }
+            Self::AssetReplaced { before, after, .. } => {
+                2 * size_of::<AssetSource>() + before.name.len() + after.name.len()
+            }
             Self::Slot { before, after, .. } => [before, after]
                 .into_iter()
                 .flatten()
@@ -1102,6 +1173,38 @@ impl Change {
                 .sum(),
         };
         size_of::<Self>() + heap
+    }
+
+    /// この変更が (前向きにも逆向きにも) 使うアセットの中身。
+    fn assets(&self) -> [Option<&AssetSource>; 2] {
+        match self {
+            Self::AssetAdded { value, .. } | Self::AssetRemoved { value, .. } => {
+                [Some(&value.source), None]
+            }
+            Self::AssetReplaced { before, after, .. } => [Some(before), Some(after)],
+            Self::Tempo { .. }
+            | Self::TrackAdded { .. }
+            | Self::TrackRemoved { .. }
+            | Self::TrackName { .. }
+            | Self::DeviceAdded { .. }
+            | Self::DeviceRemoved { .. }
+            | Self::DeviceMoved { .. }
+            | Self::DeviceBypass { .. }
+            | Self::Param { .. }
+            | Self::StripValue { .. }
+            | Self::StripSwitch { .. }
+            | Self::MasterVolume { .. }
+            | Self::SceneAdded { .. }
+            | Self::SceneRemoved { .. }
+            | Self::Slot { .. }
+            | Self::ClipLength { .. }
+            | Self::ClipLaunch { .. }
+            | Self::NoteAdded { .. }
+            | Self::NoteRemoved { .. }
+            | Self::Note { .. }
+            | Self::Launch { .. }
+            | Self::Transport { .. } => [None, None],
+        }
     }
 }
 
@@ -1303,6 +1406,13 @@ impl History {
     /// いまの状態の位置。
     pub(crate) fn position(&self) -> Position {
         self.undo.back().map_or(self.base, |entry| entry.position)
+    }
+
+    /// Undo / Redo で戻ってきうるアセットの中身すべて。
+    pub(crate) fn assets(&self) -> impl Iterator<Item = &AssetSource> {
+        let entries = self.undo.iter().chain(&self.redo);
+        let changes = entries.flat_map(|entry| &entry.changes);
+        changes.flat_map(Change::assets).flatten()
     }
 
     pub(crate) fn undo_depth(&self) -> usize {
@@ -1535,6 +1645,7 @@ impl History {
 /// ID を持つものの種類。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Kind {
+    Asset,
     Scene,
     Track,
     /// デバイスは、その種類まで。同じ ID のデバイスが別の種類になることは、ない
@@ -1547,6 +1658,7 @@ enum Kind {
 impl std::fmt::Display for Kind {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
+            Self::Asset => f.write_str("asset"),
             Self::Scene => f.write_str("scene"),
             Self::Track => f.write_str("track"),
             Self::Device(kind) => write!(f, "{kind} device"),
@@ -1598,6 +1710,8 @@ impl Ids {
                 .iter()
                 .map(|scene| (scene.id.raw(), (Kind::Scene, None))),
         );
+        let assets = project.assets.iter();
+        all.extend(assets.map(|asset| (asset.id.raw(), (Kind::Asset, None))));
         for track in &project.tracks {
             track_ids(track, &mut all);
         }
@@ -1625,7 +1739,7 @@ impl Ids {
             }
             if self.alive.contains_key(&id) {
                 return Err(format!(
-                    "id {id} is used more than once, but every track, device, scene, clip and note needs its own id"
+                    "id {id} is used more than once, but every track, device, scene, clip, note and asset needs its own id"
                 ));
             }
             if let Some(&(was_kind, was_parent)) = self.known.get(&id) {
@@ -1690,7 +1804,12 @@ impl Ids {
             | Change::StripSwitch { .. }
             | Change::MasterVolume { .. }
             | Change::ClipLength { .. }
-            | Change::Note { .. } => {}
+            | Change::Note { .. }
+            | Change::AssetReplaced { .. } => {}
+            Change::AssetAdded { value, .. } => added.push((value.id.raw(), (Kind::Asset, None))),
+            Change::AssetRemoved { value, .. } => {
+                removed.push((value.id.raw(), (Kind::Asset, None)));
+            }
             Change::DeviceAdded { track, value, .. } => {
                 // 挿すデバイスは、いつも新しい ID を持つ (`device-insert`)。同じ段で抜いた ID でも、挿し直せない。
                 // 戻ってよいのは、トラックごと戻るとき (`TrackAdded`) だけで、そのときも種類は同じ。

@@ -4,9 +4,11 @@
 //! 状態は 2 つに分かれている: 保存されて Undo で戻る [`Project`] (文書) と、保存されない [`Runtime`] (再生)。
 //! どのコマンドがどちらを変えるかは [`Command::class`] が決める。
 
+mod assets;
 mod command;
 mod devices;
 mod history;
+mod identity;
 mod ids;
 mod launch;
 mod mixer;
@@ -19,15 +21,20 @@ pub mod strategies;
 mod time;
 mod transport;
 
+pub use assets::{
+    asset_file_name, Asset, AssetSource, MAX_ASSETS, MAX_ASSET_BYTES, MAX_ASSET_CHANNELS,
+    MAX_ASSET_NAME_BYTES,
+};
 pub use command::{Command, CommandClass, CommandError};
 pub use devices::{
     ChainError, Device, DeviceKind, DeviceSettings, EqSettings, LEGACY_CHAIN,
     MAX_DEVICES_PER_TRACK, MAX_EFFECTS_PER_TRACK,
 };
 pub use history::{HistoryPlace, InvalidHistory, Position, HISTORY_BYTE_BUDGET, MAX_GESTURE_BYTES};
+pub use identity::{Identity, InvalidIdentity};
 pub use ids::{
-    ClipId, ClipRef, DeviceId, DeviceRef, Generation, InvalidSelector, NoteId, NoteRef, Ref,
-    Revision, SceneId, SceneRef, TrackId, TrackRef, MAX_COUNTER,
+    AssetId, AssetRef, ClipId, ClipRef, DeviceId, DeviceRef, Generation, InvalidSelector, NoteId,
+    NoteRef, Ref, Revision, SceneId, SceneRef, TrackId, TrackRef, MAX_COUNTER,
 };
 pub use launch::{
     ClipLaunchSettings, ClipOrigin, EmptySlots, LaunchMode, LaunchQuantize, LaunchSettings,

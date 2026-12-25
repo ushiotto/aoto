@@ -59,12 +59,14 @@ use std::fs::File;
 use std::io::{Read, Write};
 use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::path::{Path, PathBuf};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 use serde::{Deserialize, Serialize};
 
 use crate::dir::{durable, ours_alone, Dir, Found};
-use crate::{FileError, Identity};
+use crate::identity::of_open;
+use crate::removal::{self, Permit};
+use crate::{AssetFolder, FileError, Identify, Identity};
 
 /// 置き換えるとき、置き換える先にもうあるものをどうするか。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -114,12 +116,24 @@ pub trait Files {
     /// 書き出せないとき。
     fn sync_dir(&self, dir: &Dir) -> std::io::Result<()>;
 
-    /// `dir` の `name` のファイルを消す。
+    /// `from` の `name` を、別のフォルダ `to` の `new` という名前にする。そこに何かあれば失敗する (`AlreadyExists`)。
+    ///
+    /// # Errors
+    ///
+    /// 移せないとき。その場合、もとのまま。
+    fn relocate(&self, from: &Dir, name: &OsStr, to: &Dir, new: &OsStr) -> std::io::Result<()>;
+
+    /// `dir` の `name` のファイルを消す。`permit` を作れるのは [`crate::removal`] だけ。
     ///
     /// # Errors
     ///
     /// 消せないとき。
-    fn remove(&self, dir: &Dir, name: &OsStr) -> std::io::Result<()>;
+    fn unlink(&self, dir: &Dir, name: &OsStr, permit: Permit) -> std::io::Result<()>;
+
+    /// いまの時刻。隔離した日付と、その期限を数えるのに使う。
+    fn now(&self) -> SystemTime {
+        SystemTime::now()
+    }
 }
 
 impl<F: Files + ?Sized> Files for Box<F> {
@@ -143,8 +157,16 @@ impl<F: Files + ?Sized> Files for Box<F> {
         (**self).sync_dir(dir)
     }
 
-    fn remove(&self, dir: &Dir, name: &OsStr) -> std::io::Result<()> {
-        (**self).remove(dir, name)
+    fn relocate(&self, from: &Dir, name: &OsStr, to: &Dir, new: &OsStr) -> std::io::Result<()> {
+        (**self).relocate(from, name, to, new)
+    }
+
+    fn unlink(&self, dir: &Dir, name: &OsStr, permit: Permit) -> std::io::Result<()> {
+        (**self).unlink(dir, name, permit)
+    }
+
+    fn now(&self) -> SystemTime {
+        (**self).now()
     }
 }
 
@@ -173,8 +195,12 @@ impl Files for Disk {
         dir.sync()
     }
 
-    fn remove(&self, dir: &Dir, name: &OsStr) -> std::io::Result<()> {
-        dir.remove(name)
+    fn relocate(&self, from: &Dir, name: &OsStr, to: &Dir, new: &OsStr) -> std::io::Result<()> {
+        from.relocate(name, to, new)
+    }
+
+    fn unlink(&self, dir: &Dir, name: &OsStr, permit: Permit) -> std::io::Result<()> {
+        dir.unlink(name, permit)
     }
 }
 
@@ -204,6 +230,17 @@ pub enum Conflict {
 }
 
 impl Belief {
+    /// いま `place` にあるものが信じていた中身と違えば、断る。`writing` は、これから書く中身。
+    pub(crate) fn check_at(self, place: &Place, writing: Identity) -> Result<(), FileError> {
+        let found = place.identity()?;
+        self.check(found, writing)
+            .map_err(|reason| FileError::Conflict {
+                path: place.path.clone(),
+                reason,
+                found,
+            })
+    }
+
     /// `found` (いまディスクにある中身。なければ `None`) が、信じていた中身と合うか。
     /// これから書く中身 (`writing`) と同じものがもうあるなら、誰の変更も消さないので、合うものとして通す。
     fn check(self, found: Option<Identity>, writing: Identity) -> Result<(), Conflict> {
@@ -267,8 +304,18 @@ pub(crate) fn is_temporary_of(candidate: &OsStr, name: &OsStr) -> bool {
     })
 }
 
+/// `name` が書きかけの名前の形なら、どの名前を置き換えるときのものかと、作ったプロセス。
+pub(crate) fn temporary_parts(name: &OsStr) -> Option<(&str, u32)> {
+    let (target, rest) = name
+        .to_str()?
+        .strip_prefix('.')?
+        .rsplit_once(TEMPORARY_MARK)?;
+    let process = rest.split('-').next()?.parse().ok()?;
+    is_temporary_of(name, OsStr::new(target)).then_some((target, process))
+}
+
 /// `path` が入っているフォルダ。
-fn folder(path: &Path) -> &Path {
+pub(crate) fn folder(path: &Path) -> &Path {
     match path.parent() {
         Some(parent) if !parent.as_os_str().is_empty() => parent,
         _ => Path::new("."),
@@ -294,6 +341,30 @@ impl Place {
     #[must_use]
     pub fn path(&self) -> &Path {
         &self.path
+    }
+
+    /// 開いてあるフォルダ `dir` の中の `name`。
+    pub(crate) fn inside(dir: Dir, name: &OsStr) -> Self {
+        Self {
+            path: dir.shown(name),
+            name: name.to_owned(),
+            dir,
+        }
+    }
+
+    pub(crate) fn dir(&self) -> &Dir {
+        &self.dir
+    }
+
+    /// この場所のプロジェクトの、アセットのフォルダ。
+    ///
+    /// # Errors
+    ///
+    /// フォルダを開き直せないとき。
+    pub(crate) fn assets(&self) -> Result<AssetFolder, FileError> {
+        let dir = self.dir.enter(Path::new("."));
+        let dir = dir.map_err(FileError::io(&self.path))?;
+        Ok(AssetFolder::beside(dir, &self.name))
     }
 
     fn foreign(&self, name: &OsStr, problem: &str) -> FileError {
@@ -327,7 +398,7 @@ impl Place {
     /// [`Place::open`] と同じ。読めないとき。
     pub fn identity(&self) -> Result<Option<Identity>, FileError> {
         self.open()?
-            .map(|(file, _)| Identity::of_reader(file))
+            .map(|(file, _)| of_open(&file))
             .transpose()
             .map_err(FileError::io(&self.path))
     }
@@ -443,7 +514,22 @@ pub(crate) fn lock(place: &Place, wait: Duration) -> Result<WriteLock, FileError
 impl WriteLock {
     /// 止まった書き手が残した書きかけを消す。消すのは、書き留めにあって、名前も i ノードも合い、
     /// この利用者が持っている、ほかに名前のないファイルだけ。書き留めも消す。
-    fn sweep(_held: &Self, files: &(impl Files + ?Sized), place: &Place) -> Result<(), FileError> {
+    pub(crate) fn sweep(
+        held: &Self,
+        files: &(impl Files + ?Sized),
+        place: &Place,
+    ) -> Result<(), FileError> {
+        Self::sweep_with(held, place, |name, _| {
+            removal::stale_temporary(files, &place.dir, name)
+        })
+    }
+
+    /// [`WriteLock::sweep`] と同じ。見つけた書きかけは、`clear` (名前と、開いたファイル) が片付ける。
+    pub(crate) fn sweep_with(
+        _held: &Self,
+        place: &Place,
+        clear: impl FnOnce(&OsStr, &File) -> std::io::Result<()>,
+    ) -> Result<(), FileError> {
         let name = hidden(&place.name, ".aoto-note");
         let shown = place.dir.shown(&name);
         let (file, found) = match place.dir.find(&name, None).map_err(FileError::io(&shown))? {
@@ -465,23 +551,27 @@ impl WriteLock {
             let temporary = OsString::from(&note.temporary);
             if is_temporary_of(&temporary, &place.name) {
                 let left = place.dir.find(&temporary, None);
-                if let Ok(Found::File(_, left)) = left {
-                    if left.dev() == note.device
-                        && left.ino() == note.inode
-                        && ours_alone(&left).is_ok()
+                if let Ok(Found::File(left, found)) = left {
+                    if found.dev() == note.device
+                        && found.ino() == note.inode
+                        && ours_alone(&found).is_ok()
                     {
-                        files
-                            .remove(&place.dir, &temporary)
+                        clear(&temporary, &left)
                             .map_err(FileError::io(&place.dir.shown(&temporary)))?;
                     }
                 }
             }
         }
-        place.dir.remove(&name).map_err(FileError::io(&shown))
+        removal::note(&place.dir, &name).map_err(FileError::io(&shown))
     }
 
     /// 書きかけ `temporary` を作ったことを書き留める。書き留めは、新しく作れたときだけ書く。
-    fn note(_held: &Self, place: &Place, temporary: &OsStr, file: &File) -> std::io::Result<()> {
+    pub(crate) fn note(
+        _held: &Self,
+        place: &Place,
+        temporary: &OsStr,
+        file: &File,
+    ) -> std::io::Result<()> {
         let found = file.metadata()?;
         let note = Note {
             format: NOTE_FORMAT.to_owned(),
@@ -497,14 +587,14 @@ impl WriteLock {
     }
 
     /// 書き留めを消す (書きかけは、もうない)。
-    fn forget(_held: &Self, place: &Place) {
-        let _ = place.dir.remove(&hidden(&place.name, ".aoto-note"));
+    pub(crate) fn forget(_held: &Self, place: &Place) {
+        let _ = removal::note(&place.dir, &hidden(&place.name, ".aoto-note"));
     }
 }
 
 /// 書きかけを置くファイルを、保存先の隣に新しく作る。すでにある名前は使わず、別の名前を試す。
 /// だから、返したファイルはこの呼び出しが作ったもので、ほかの誰のものでもない。
-fn create_temporary(
+pub(crate) fn create_temporary(
     files: &(impl Files + ?Sized),
     place: &Place,
     mode: u32,
@@ -520,6 +610,34 @@ fn create_temporary(
     }
     let error = taken.unwrap_or_else(|| std::io::ErrorKind::AlreadyExists.into());
     Err(FileError::io(&place.path)(error))
+}
+
+/// `path` が、aoto が片付けるフォルダの中でないことを確かめる: アセットのフォルダ (`….assets`) と、`managed`
+/// (復旧用のフォルダ)。そこに保存すると、プロジェクトの音声の置き場所が、片付けの対象と重なる。
+///
+/// # Errors
+///
+/// 中のとき ([`FileError::Managed`])。
+pub fn check_destination(path: &Path, managed: Option<&Path>) -> Result<(), FileError> {
+    // 開けないフォルダのことは、保存そのものが言う。
+    let Ok(place) = resolve(path) else {
+        return Ok(());
+    };
+    let real = |path: &Path| std::fs::canonicalize(path).unwrap_or_else(|_| path.to_owned());
+    let folder = real(folder(&place.path));
+    let is_assets = |name: &OsStr| {
+        let extension = Path::new(name).extension();
+        extension.is_some_and(|extension| extension.eq_ignore_ascii_case("assets"))
+    };
+    let inside = folder.iter().any(is_assets)
+        || is_assets(&place.name)
+        || managed.is_some_and(|managed| folder.starts_with(real(managed)));
+    if inside {
+        return Err(FileError::Managed {
+            path: path.to_owned(),
+        });
+    }
+    Ok(())
 }
 
 /// 排他を持ったまま、`place` の中身を `bytes` に置き換える (モジュールの先頭の 2 〜 7)。返すのは、書いた中身の指紋。
@@ -541,7 +659,7 @@ pub(crate) fn replace(
     let writing = Identity::of(bytes);
     let (found, permissions) = match place.open()? {
         Some((file, metadata)) => (
-            Some(Identity::of_reader(file).map_err(io())?),
+            Some(of_open(&file).map_err(io())?),
             Some(metadata.permissions().mode() & 0o7777),
         ),
         None => (None, None),
@@ -553,6 +671,9 @@ pub(crate) fn replace(
             reason,
             found,
         })?;
+    if found.is_none() {
+        check_destination(&place.path, None)?;
+    }
     if found.is_some() {
         // 書き込めないファイル (読み取り専用にしてある) は、置き換えずに断る。
         place.dir.check_writable(&place.name).map_err(io())?;
@@ -587,7 +708,7 @@ pub(crate) fn replace(
     };
     if let Err(error) = renamed {
         // 書きかけが確かに消えたときだけ、書き留めも消す (消せなければ、次の書き手が片付ける)。
-        if files.remove(&place.dir, &temporary).is_ok() {
+        if removal::own_temporary(files, &place.dir, &temporary).is_ok() {
             WriteLock::forget(lock, place);
         }
         if replacing == Replace::Never && error.kind() == std::io::ErrorKind::AlreadyExists {

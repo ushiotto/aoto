@@ -1,10 +1,14 @@
 use serde::{Deserialize, Serialize};
 
+use crate::assets::AssetSource;
 use crate::devices::{ChainError, DeviceKind, LEGACY_CHAIN};
-use crate::ids::{ClipRef, DeviceRef, NoteRef, Ref, Revision, SceneRef, TrackId, TrackRef};
+use crate::ids::{
+    AssetId, AssetRef, ClipRef, DeviceRef, NoteRef, Ref, Revision, SceneRef, TrackId, TrackRef,
+};
 use crate::launch::{EmptySlots, LaunchMode, LaunchQuantize};
 use crate::mixer::{MixError, MixParam};
 use crate::parameters::{ParamError, ParamId, ParamValue};
+use crate::project::Location;
 use crate::transport::SongPosition;
 
 // 状態を変える唯一の手段。プロジェクトを変える「編集」と、再生の状態だけを変える「再生」がある (`Command::class`)。
@@ -174,6 +178,19 @@ pub enum Command {
     },
     /// テンポを BPM で設定する
     TempoSet { bpm: f64 },
+    /// 音声ファイルへの参照を足す。足すのは参照だけ (ファイルを調べて写し、参照を足すまでをするのは asset-import)
+    AssetAdd {
+        #[cfg_attr(feature = "cli", command(flatten))]
+        source: Box<AssetSource>,
+    },
+    /// 音声ファイルへの参照を消す (ファイルは消さない。使われているものは消せない)
+    AssetRemove { asset: AssetRef },
+    /// 参照の中身を別のファイルに替える (ID は変わらない。ファイルを調べて写すところからするのは asset-locate --replace)
+    AssetReplace {
+        asset: AssetRef,
+        #[cfg_attr(feature = "cli", command(flatten))]
+        source: Box<AssetSource>,
+    },
     /// 拍子を設定する (分子は 1〜64、分母は 64 までの 2 のべき)。小節は曲の頭から数え直す
     TimeSignatureSet { numerator: u8, denominator: u8 },
     /// ループの範囲を設定する。位置は <小節>:<拍>[:<tick>] (1 始まり) か、曲の頭からの拍 (0 が頭)。end は範囲の外
@@ -309,6 +326,9 @@ impl Command {
             | Self::NoteSetVelocity { .. }
             | Self::NotesClear { .. }
             | Self::TempoSet { .. }
+            | Self::AssetAdd { .. }
+            | Self::AssetRemove { .. }
+            | Self::AssetReplace { .. }
             | Self::TimeSignatureSet { .. }
             | Self::LoopSet { .. }
             | Self::LoopSetEnabled { .. }
@@ -369,6 +389,11 @@ pub enum CommandError {
     EmptySlot { track: TrackRef, scene: ClipRef },
     #[error("track {track} has no device {device}")]
     NoSuchDevice { track: TrackRef, device: DeviceRef },
+    #[error("asset {0} does not exist")]
+    NoSuchAsset(AssetRef),
+    /// アセットが使われているので、消せない。何も変えていない。
+    #[error("asset {asset} is used by {by}: remove that use first")]
+    AssetInUse { asset: AssetId, by: Location },
     /// パラメータの値が通らない (範囲の外、数でない、そのデバイスにないパラメータ)。何も変えていない。
     #[error("invalid parameter: {0}")]
     InvalidParam(#[from] ParamError),

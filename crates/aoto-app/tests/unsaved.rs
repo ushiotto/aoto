@@ -17,6 +17,7 @@ use std::sync::Arc;
 use aoto_app::{execute_on_file, App, Error, ProtectionWatch, PENDING_LIMIT_BYTES, SYNC_EVERY};
 use aoto_core::{Command, Session};
 use aoto_file::recovery::{COUNTED_BYTES_EACH, COUNTED_BYTES_TOTAL};
+use aoto_file::removal::Permit;
 use aoto_file::{Belief, Dir, Disk, FileError, Files, Replace};
 use aoto_ipc::{
     Expected, Failure, FileIdentity, Protection, Recoverable, RecoveredWork, Request, Response,
@@ -695,8 +696,12 @@ impl Files for Counting {
         Disk.sync_dir(dir)
     }
 
-    fn remove(&self, dir: &Dir, name: &OsStr) -> std::io::Result<()> {
-        Disk.remove(dir, name)
+    fn relocate(&self, from: &Dir, name: &OsStr, to: &Dir, new: &OsStr) -> std::io::Result<()> {
+        Disk.relocate(from, name, to, new)
+    }
+
+    fn unlink(&self, dir: &Dir, name: &OsStr, permit: Permit) -> std::io::Result<()> {
+        Disk.unlink(dir, name, permit)
     }
 }
 
@@ -917,8 +922,12 @@ impl Files for FailingAt {
         self.run(|| Disk.sync_dir(dir))
     }
 
-    fn remove(&self, dir: &Dir, name: &OsStr) -> std::io::Result<()> {
-        self.run(|| Disk.remove(dir, name))
+    fn relocate(&self, from: &Dir, name: &OsStr, to: &Dir, new: &OsStr) -> std::io::Result<()> {
+        self.run(|| Disk.relocate(from, name, to, new))
+    }
+
+    fn unlink(&self, dir: &Dir, name: &OsStr, permit: Permit) -> std::io::Result<()> {
+        self.run(|| Disk.unlink(dir, name, permit))
     }
 }
 

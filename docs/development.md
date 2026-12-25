@@ -77,6 +77,8 @@ PR を squash マージした commit の中身 (git の tree) は、PR の `desk
 | クレートの層 (何が何に依存してよいか) | `aoto-harness/tests/layering.rs` | 3 |
 | 下の層のテストが上の層を使わない (クレートをまたぐテストは `aoto-harness`) | `layering.rs` の `tests_do_not_reach_up_the_layers` | 3 |
 | コマンドで作れる状態は、保存して開き直せて、鳴らせる | `aoto-harness/tests/commands_to_file.rs` | 3 |
+| 音声のファイルを消すかどうかを決めるのは `aoto-file/src/removal.rs` だけ | `Files::unlink` は `removal::Permit` がないと呼べず、作れるのは `removal.rs` だけ (型)。`std::fs::remove_file` などで直に消すと、`layering.rs` の `only_the_removal_module_takes_names_off_the_disk` が落ちる | 1 / 3 |
+| 何をどの順にしても (取り込む・編集・保存・空きがない・落ちる・取り戻す・終える・片付ける。1 つか 2 つのアプリで)、使われている音声は、フォルダか隔離にある | `aoto-app/tests/assets/reachable.rs` | 3 |
 | どのクレートもワークスペースの lint を使う | `layering.rs` の `every_crate_inherits_the_workspace_lints` | 3 |
 | `Command` の variant はすべて性質テストの対象。生成器の分け方 (`edit()` / `runtime()`) は `Command::class` と同じ | `aoto-core/tests/properties.rs` の `the_strategies_generate_every_command_in_its_own_class` | 3 |
 | `Command` の variant はすべて、編集か再生かに決まっている | `Command::route` の `match` に「それ以外」の腕がない (足した variant を選ぶまでコンパイルできない。`_ =>` を書くと clippy が落ちる) | 2 |
