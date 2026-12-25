@@ -829,7 +829,10 @@ mod tests {
             );
             let name = match &entry["request"]["command"]["type"] {
                 serde_json::Value::String(kind) => kind.replace('_', "-"),
-                _ => entry["request"]["op"].as_str().expect("op").to_owned(),
+                _ => entry["request"]["op"]
+                    .as_str()
+                    .expect("op")
+                    .replace('_', "-"),
             };
             seen.insert(name);
         }
