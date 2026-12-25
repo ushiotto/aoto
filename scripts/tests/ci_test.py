@@ -1,0 +1,412 @@
+#!/usr/bin/env python3
+"""CI の定義 (.github/workflows/ci.yml) と、その判定のスクリプトのテスト。scripts/check.sh ci が呼ぶ。
+
+ネットワークは使わない。gh は、用意した答えを返す偽物に置き換え、git は一時的なリポジトリを使う。
+答えの形は、GitHub が PR #97 の実行に返したものから、判定が読む項目を抜き出したもの。
+"""
+import copy
+import json
+import os
+import re
+import subprocess
+import tempfile
+import time
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+REPO = "ushiotto/aoto"
+CI = ".github/workflows/ci.yml"
+HEAD = "c6cfb6faa35fe3f2ecde3f0d0ad5be64d49459ed"
+MERGE = "653efdeb378c849ac6e31b73fb95389115a131bb"
+OTHER = "0123456789abcdef0123456789abcdef01234567"
+PR_RUN, PR_JOB, MAIN_RUN, MAIN_JOB = 101, 1001, 202, 2002
+PR_RUNS = "actions/workflows/ci.yml/runs?event=pull_request&per_page=100"
+MAIN_RUNS = "actions/workflows/ci.yml/runs?branch=main&per_page=30"
+CACHES = "actions/caches?ref=refs/heads/main&key=v0-rust-desktop-Darwin-&per_page=100"
+
+FAKE_GH = """#!/bin/sh
+[ "$1" = api ] && shift
+[ "$1" = --allow-escape-sequences ] && shift
+cat "$FAKE_ANSWERS/$(printf %s "$1" | tr -c 'A-Za-z0-9' _)" 2>/dev/null || { echo "gh: HTTP 403" >&2; exit 1; }
+"""
+
+
+def ago(days):
+    return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() - days * 86400))
+
+
+def jobs_path(run):
+    return f"actions/runs/{run}/jobs?filter=latest&per_page=100"
+
+
+def job(run, job_id, head, conclusion="success", status="completed", days=1):
+    return {
+        "id": job_id, "run_id": run, "name": "desktop", "head_sha": head,
+        "status": status, "conclusion": conclusion, "started_at": ago(days),
+    }
+
+
+def log(*merges):
+    fetch = "2026-12-25T09:35:21.1Z [command]/opt/homebrew/bin/git -c protocol.version=2 fetch --no-tags --depth=1 origin"
+    return "".join(f"{fetch} +{merge}:refs/remotes/pull/97/merge\n" for merge in merges)
+
+
+class Repository:
+    """main に 2 つ commit があるリポジトリ。1 つめが、main で最後に desktop が通った commit。"""
+
+    def __init__(self, directory):
+        self.path = Path(directory)
+        self.git("init", "-q")
+        self.write("Cargo.lock", "1")
+        self.write("src.rs", "1")
+        self.base = self.commit()
+        self.write("src.rs", "2")
+        self.sha = self.commit()
+
+    def git(self, *args):
+        identity = ["-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false"]
+        return subprocess.run(
+            ["git", "-c", "core.hooksPath=/dev/null", *identity, *args],
+            cwd=self.path, check=True, capture_output=True, text=True,
+        ).stdout.strip()
+
+    def write(self, name, text):
+        path = self.path / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text)
+
+    def commit(self):
+        self.git("add", "-A")
+        self.git("commit", "-q", "-m", "x")
+        return self.git("rev-parse", "HEAD")
+
+
+class DesktopProof(unittest.TestCase):
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.directory = Path(temporary.name)
+        self.repo = self.make_repository()
+        self.tree = self.repo.git("rev-parse", "HEAD^{tree}")
+        self.answers = {
+            PR_RUNS: {"workflow_runs": [self.pr_run()]},
+            jobs_path(PR_RUN): {"jobs": [job(PR_RUN, PR_JOB, HEAD)]},
+            f"actions/jobs/{PR_JOB}/logs": log(MERGE),
+            f"git/commits/{MERGE}": {
+                "sha": MERGE, "tree": {"sha": self.tree}, "parents": [{"sha": self.repo.base}, {"sha": HEAD}],
+            },
+            MAIN_RUNS: {"workflow_runs": [self.main_run(MAIN_RUN, self.repo.base)]},
+            jobs_path(MAIN_RUN): {"jobs": [job(MAIN_RUN, MAIN_JOB, self.repo.base)]},
+            CACHES: {"actions_caches": [
+                {"ref": "refs/heads/main", "key": "v0-rust-desktop-Darwin-arm64-1-2", "last_accessed_at": ago(0)},
+            ]},
+        }
+
+    def make_repository(self):
+        path = self.directory / "repo"
+        (path / "scripts").mkdir(parents=True)
+        # スクリプトは自分の親のディレクトリへ移るので、一時的なリポジトリの中に置く。
+        script = path / "scripts" / "ci-desktop-proof.sh"
+        script.write_text((ROOT / "scripts" / "ci-desktop-proof.sh").read_text())
+        script.chmod(0o755)
+        return Repository(path)
+
+    def pr_run(self, **changes):
+        run = {
+            "id": PR_RUN, "event": "pull_request", "path": CI, "head_sha": HEAD, "head_branch": "work",
+            "repository": {"full_name": REPO}, "head_repository": {"full_name": REPO},
+            "head_commit": {"tree_id": self.tree},
+        }
+        return {**run, **changes}
+
+    def main_run(self, run_id, sha, **changes):
+        run = {
+            "id": run_id, "event": "push", "path": CI, "head_sha": sha, "head_branch": "main",
+            "repository": {"full_name": REPO}, "head_repository": {"full_name": REPO},
+        }
+        return {**run, **changes}
+
+    def decide(self, **environment):
+        answers = self.directory / "answers"
+        answers.mkdir(exist_ok=True)
+        for path, answer in self.answers.items():
+            name = re.sub(r"[^A-Za-z0-9]", "_", f"repos/{REPO}/{path}")
+            (answers / name).write_text(answer if isinstance(answer, str) else json.dumps(answer))
+        binaries = self.directory / "bin"
+        binaries.mkdir(exist_ok=True)
+        (binaries / "gh").write_text(FAKE_GH)
+        (binaries / "gh").chmod(0o755)
+        output = self.directory / "output"
+        output.write_text("")
+        result = subprocess.run(
+            [str(self.repo.path / "scripts" / "ci-desktop-proof.sh")],
+            env={
+                **os.environ, "PATH": f"{binaries}:{os.environ['PATH']}", "FAKE_ANSWERS": str(answers),
+                "GITHUB_EVENT_NAME": "push", "GITHUB_REF": "refs/heads/main", "GITHUB_REPOSITORY": REPO,
+                "GITHUB_SHA": self.repo.sha, "GITHUB_OUTPUT": str(output), **environment,
+            },
+            capture_output=True, text=True, check=False,
+        )
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        return dict(line.split("=", 1) for line in output.read_text().splitlines())
+
+    def assert_runs(self, reason, **environment):
+        answer = self.decide(**environment)
+        self.assertEqual(answer["decision"], "run", answer)
+        self.assertIn(reason, answer["evidence"])
+
+    # --- 証拠 ---
+
+    def test_same_tree_success_is_verified_and_names_its_evidence(self):
+        answer = self.decide()
+        self.assertEqual(answer["decision"], "verified", answer)
+        for part in (self.tree, HEAD, MERGE, str(PR_RUN), str(PR_JOB)):
+            self.assertIn(part, answer["evidence"])
+
+    def test_same_tree_without_a_successful_desktop_runs(self):
+        for status, conclusion in [
+            ("completed", "cancelled"), ("completed", "failure"), ("completed", "skipped"),
+            ("completed", "timed_out"), ("completed", "neutral"), ("in_progress", None), ("queued", None),
+        ]:
+            with self.subTest(status=status, conclusion=conclusion):
+                self.answers[jobs_path(PR_RUN)] = {"jobs": [job(PR_RUN, PR_JOB, HEAD, conclusion, status)]}
+                self.assert_runs("成功した実行がありません")
+
+    def test_a_later_candidate_with_a_success_is_used(self):
+        cancelled = self.pr_run(id=99)
+        self.answers[PR_RUNS]["workflow_runs"].insert(0, cancelled)
+        self.answers[jobs_path(99)] = {"jobs": [job(99, 999, HEAD, "cancelled")]}
+        self.assertEqual(self.decide()["decision"], "verified")
+
+    def test_different_head_tree_runs(self):
+        self.answers[PR_RUNS]["workflow_runs"] = [self.pr_run(head_commit={"tree_id": OTHER})]
+        self.assert_runs("PR の実行がありません")
+
+    def test_same_head_tree_but_different_tested_merge_tree_runs(self):
+        self.answers[f"git/commits/{MERGE}"]["tree"]["sha"] = OTHER
+        self.assert_runs("成功した実行がありません")
+
+    def test_tested_commit_that_is_not_the_merge_of_the_head_runs(self):
+        self.answers[f"git/commits/{MERGE}"]["parents"][1]["sha"] = OTHER
+        self.assert_runs("成功した実行がありません")
+
+    def test_success_from_a_fork_runs(self):
+        for repository in ({"full_name": "someone/aoto"}, None):
+            with self.subTest(repository=repository):
+                self.answers[PR_RUNS]["workflow_runs"] = [self.pr_run(head_repository=repository)]
+                self.assert_runs("PR の実行がありません")
+
+    def test_success_of_another_workflow_with_the_same_job_name_runs(self):
+        self.answers[PR_RUNS]["workflow_runs"] = [self.pr_run(path=".github/workflows/other.yml")]
+        self.assert_runs("PR の実行がありません")
+
+    def test_ambiguous_data_runs(self):
+        good = copy.deepcopy(self.answers)
+        two = [job(PR_RUN, PR_JOB, HEAD), job(PR_RUN, PR_JOB + 1, HEAD)]
+        for name, path, answer in [
+            ("two desktop jobs", jobs_path(PR_RUN), {"jobs": two}),
+            ("no desktop job", jobs_path(PR_RUN), {"jobs": []}),
+            ("two tested commits in the log", f"actions/jobs/{PR_JOB}/logs", log(MERGE, OTHER)),
+            ("no tested commit in the log", f"actions/jobs/{PR_JOB}/logs", "nothing\n"),
+        ]:
+            with self.subTest(name):
+                self.answers = {**copy.deepcopy(good), path: answer}
+                self.assert_runs("desktop を実行します")
+
+    def test_any_api_failure_runs(self):
+        good = self.answers
+        for path in good:
+            with self.subTest(path):
+                self.answers = {key: value for key, value in good.items() if key != path}
+                for old in (self.directory / "answers").glob("*"):
+                    old.unlink()
+                self.assert_runs("desktop を実行します")
+
+    def test_empty_or_broken_answers_run(self):
+        good = self.answers
+        for path in good:
+            for answer in ("", "{}", "not json", '{"workflow_runs": [], "jobs": [], "actions_caches": []}'):
+                with self.subTest(path=path, answer=answer):
+                    self.answers = {**good, path: answer}
+                    self.assert_runs("desktop を実行します")
+
+    # --- きっかけ ---
+
+    def test_other_events_and_branches_run(self):
+        self.assert_runs("push ではありません", GITHUB_EVENT_NAME="pull_request", GITHUB_REF="refs/pull/97/merge")
+        self.assert_runs("push ではありません", GITHUB_EVENT_NAME="pull_request")
+        self.assert_runs("push ではありません", GITHUB_EVENT_NAME="workflow_dispatch")
+        self.assert_runs("main ではありません", GITHUB_REF="refs/heads/work")
+
+    # --- main のキャッシュ ---
+
+    def test_changed_cache_inputs_run(self):
+        for name in (
+            "Cargo.lock", "Cargo.toml", "crates/a/Cargo.toml", ".cargo/config.toml", "rust-toolchain.toml",
+            "apps/desktop/package-lock.json", CI,
+        ):
+            with self.subTest(name):
+                self.repo.git("reset", "-q", "--hard", self.repo.base)
+                self.repo.write(name, "changed")
+                self.repo.sha = self.repo.commit()
+                self.tree = self.repo.git("rev-parse", "HEAD^{tree}")
+                self.answers[PR_RUNS]["workflow_runs"] = [self.pr_run()]
+                self.answers[f"git/commits/{MERGE}"]["tree"]["sha"] = self.tree
+                self.assert_runs("依存かツールの版が変わりました")
+
+    def test_inputs_are_compared_with_the_last_main_run_that_really_ran_desktop(self):
+        # 依存が変わった commit で desktop が省かれるか打ち切られていたら、次の commit で実行する。
+        self.repo.write("Cargo.lock", "2")
+        middle = self.repo.commit()
+        self.repo.write("src.rs", "3")
+        self.repo.sha = self.repo.commit()
+        self.tree = self.repo.git("rev-parse", "HEAD^{tree}")
+        self.answers[PR_RUNS]["workflow_runs"] = [self.pr_run()]
+        self.answers[f"git/commits/{MERGE}"]["tree"]["sha"] = self.tree
+        self.answers[MAIN_RUNS]["workflow_runs"].insert(0, self.main_run(203, middle))
+        for conclusion in ("skipped", "cancelled", "failure"):
+            with self.subTest(conclusion):
+                self.answers[jobs_path(203)] = {"jobs": [job(203, 2003, middle, conclusion)]}
+                self.assert_runs("依存かツールの版が変わりました")
+        self.answers[jobs_path(203)] = {"jobs": [job(203, 2003, middle)]}
+        self.assertEqual(self.decide()["decision"], "verified")
+
+    def test_a_run_from_a_branch_called_main_does_not_count_as_main(self):
+        for changes in ({"event": "pull_request"}, {"head_repository": {"full_name": "someone/aoto"}}):
+            with self.subTest(changes):
+                self.answers[MAIN_RUNS]["workflow_runs"] = [self.main_run(MAIN_RUN, self.repo.base, **changes)]
+                self.assert_runs("desktop が成功したものがありません")
+
+    def test_a_main_run_older_than_the_limit_runs(self):
+        self.answers[jobs_path(MAIN_RUN)] = {"jobs": [job(MAIN_RUN, MAIN_JOB, self.repo.base, days=8)]}
+        self.assert_runs("日が過ぎました")
+
+    def test_a_missing_or_unused_main_cache_runs(self):
+        cache = self.answers[CACHES]["actions_caches"][0]
+        for changes in ({"ref": "refs/pull/97/merge"}, {"key": "v0-rust-core-Linux-x64-1"}, {"last_accessed_at": ago(3)}):
+            with self.subTest(changes):
+                self.answers[CACHES] = {"actions_caches": [{**cache, **changes}]}
+                self.assert_runs("残っていません")
+
+
+class CiOk(unittest.TestCase):
+    def ok(self, event="push", ref="refs/heads/main", decision="verified", **results):
+        base = {"core": "success", "deny": "success", "frontend": "success",
+                "desktop-proof": "success", "desktop": "skipped"}
+        base.update({key.replace("_", "-"): value for key, value in results.items()})
+        needs = {key: {"result": value, "outputs": {}} for key, value in base.items() if value is not None}
+        if "desktop-proof" in needs and decision is not None:
+            needs["desktop-proof"]["outputs"] = {"decision": decision, "evidence": "commit abc run 1 job 2"}
+        result = subprocess.run(
+            [str(ROOT / "scripts" / "ci-ok.sh")],
+            env={**os.environ, "NEEDS": json.dumps(needs), "GITHUB_EVENT_NAME": event, "GITHUB_REF": ref},
+            capture_output=True, text=True, check=False,
+        )
+        self.log = result.stdout
+        return result.returncode == 0
+
+    def pr(self, **results):
+        return self.ok(**{"event": "pull_request", "ref": "refs/pull/1/merge", "decision": None,
+                          "desktop_proof": "skipped", "desktop": "success", **results})
+
+    def test_a_verified_skip_on_main_is_ok_and_the_evidence_is_logged(self):
+        self.assertTrue(self.ok())
+        self.assertIn("commit abc run 1 job 2", self.log)
+
+    def test_a_full_run_on_main_is_ok(self):
+        self.assertTrue(self.ok(decision="run", desktop="success"))
+
+    def test_a_skip_for_any_other_reason_fails(self):
+        self.assertFalse(self.ok(decision="run"))
+        self.assertFalse(self.ok(decision=None))
+        self.assertFalse(self.ok(decision=""))
+        for result in ("failure", "cancelled", "skipped"):
+            self.assertFalse(self.ok(desktop_proof=result), result)
+
+    def test_a_job_that_did_not_succeed_fails_on_main_and_on_pull_requests(self):
+        for check in (self.ok, self.pr):
+            for name in ("core", "deny", "frontend", "desktop"):
+                for result in ("failure", "cancelled", "skipped"):
+                    if (check, name, result) == (self.ok, "desktop", "skipped"):
+                        continue
+                    with self.subTest(check=check.__name__, name=name, result=result):
+                        self.assertFalse(check(**{name: result}))
+
+    def test_a_pull_request_needs_desktop_even_if_the_proof_says_verified(self):
+        self.assertTrue(self.pr())
+        self.assertFalse(self.pr(desktop="skipped", desktop_proof="success", decision="verified"))
+        self.assertFalse(self.pr(desktop="skipped", desktop_proof="skipped", decision="verified"))
+
+    def test_a_manual_run_needs_desktop(self):
+        self.assertTrue(self.pr(event="workflow_dispatch", ref="refs/heads/main"))
+        self.assertFalse(self.pr(event="workflow_dispatch", ref="refs/heads/main", desktop="skipped"))
+
+    def test_a_missing_job_fails(self):
+        self.assertFalse(self.ok(desktop=None))
+        self.assertFalse(self.ok(desktop_proof=None, decision=None, desktop="success"))
+
+
+class Workflow(unittest.TestCase):
+    MAIN_PUSH = "github.event_name == 'push' && github.ref == 'refs/heads/main'"
+
+    @classmethod
+    def setUpClass(cls):
+        # Python の標準ライブラリは YAML を読めない。Ruby (macOS と CI の Linux に入っている) に読ませる。
+        text = subprocess.run(
+            ["ruby", "-ryaml", "-rjson", "-e", "puts JSON.generate(YAML.load(STDIN.read))"],
+            input=(ROOT / CI).read_text(), capture_output=True, text=True, check=True,
+        ).stdout
+        cls.workflow = json.loads(text)
+        cls.jobs = cls.workflow["jobs"]
+
+    def test_ci_ok_needs_every_other_job(self):
+        self.assertEqual(
+            sorted(self.jobs["ci-ok"]["needs"]), sorted(set(self.jobs) - {"ci-ok"}),
+            "ci.yml にジョブを足したら、ci-ok の needs にも足してください。ないと、そのジョブが落ちてもマージできます。",
+        )
+
+    def test_only_desktop_can_be_skipped_and_only_on_a_push_to_main(self):
+        conditions = {name: " ".join(str(value["if"]).split()) for name, value in self.jobs.items() if "if" in value}
+        self.assertEqual(
+            conditions,
+            {
+                "desktop-proof": self.MAIN_PUSH,
+                "desktop": f"!cancelled() && !({self.MAIN_PUSH} && needs.desktop-proof.result == 'success'"
+                " && needs.desktop-proof.outputs.decision == 'verified')",
+                "ci-ok": "always()",
+            },
+            "ジョブを省く条件が変わりました。PR と手動の実行では、desktop を必ず実行します。省いてよいのは、"
+            "main への push で desktop-proof が verified と答えたときだけです。条件を変えるなら scripts/ci-ok.sh も合わせます。",
+        )
+        self.assertEqual(self.jobs["desktop"]["needs"], "desktop-proof")
+
+    def test_no_job_can_succeed_without_running_its_steps(self):
+        for name, value in self.jobs.items():
+            self.assertNotIn("continue-on-error", value, name)
+            for step in value["steps"]:
+                self.assertNotIn("continue-on-error", step, f"{name}: 失敗したステップを成功に見せないでください。")
+                self.assertIn(
+                    step.get("if", "always()"), ["always()"],
+                    f"{name}: ステップを条件で省くと、検査していないのにジョブが成功します。",
+                )
+
+    def test_permissions_are_read_only(self):
+        self.assertEqual(self.workflow["permissions"], {"contents": "read"})
+        permissions = {name: value["permissions"] for name, value in self.jobs.items() if "permissions" in value}
+        self.assertEqual(
+            permissions, {"desktop-proof": {"contents": "read", "actions": "read"}},
+            "ci.yml の権限は読み取りだけ、必要なジョブにだけ付けてください。",
+        )
+
+    def test_no_expression_is_interpolated_into_a_shell_line(self):
+        for name, value in self.jobs.items():
+            for step in value["steps"]:
+                self.assertNotIn(
+                    "${{", step.get("run", ""),
+                    f"{name}: run の中に式を書かず、env で渡してください (値がシェルの文として実行されます)。",
+                )
+
+
+if __name__ == "__main__":
+    unittest.main()
