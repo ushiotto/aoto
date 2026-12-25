@@ -243,6 +243,16 @@ impl Stream for CpalStream {
 ///
 /// 流れのコールバックは、テストが [`Mock::pump`] で呼ぶ。デバイスを抜く・既定を替える・レートを外から変える・
 /// 処理が間に合わなかったことにする、は、本物の層と同じ口 ([`Faults::record`]) で届く。
+///
+/// 本物の層 (cpal) に合わせてあること:
+///
+/// - **取っ手を捨てても、コールバックがすぐ壊されるとは限らない。** cpal は、既定の出力を見張るスレッドが流れの最後の
+///   参照を持っていることがあり、そのあいだは、取っ手を捨てたあとも、コールバックが呼ばれ続け、コールバックの中身は、
+///   あとでそのスレッドが壊す。[`Mock::linger`] で、そう振る舞う: 捨てられた流れは残り、[`Mock::pump_all`] が呼び続け、
+///   [`Mock::release`] が (呼んだスレッドで) 壊す。コールバックは、流れごとの錠の中で動く (デバイスの層の錠とは別なので、
+///   制御側が流れを止めている最中にも動ける)。
+/// - **既定の出力として開いた流れには、デバイスのレートが外から変えられたことは届かない** (届くのは、既定が替わったことと、
+///   デバイスがいなくなったこと)。固定して開いた流れには、届く。
 #[cfg(test)]
 pub mod mock {
     use std::sync::{Arc, Mutex, MutexGuard};
@@ -251,22 +261,49 @@ pub mod mock {
     use super::{AudioDevice, AudioFailure, Backend, BufferRange, OpenConfig, OpenError, Stream};
     use crate::audio::{Fault, Faults, Renderer};
 
-    /// 動いている流れ。
-    struct Running {
+    /// コールバックの中身: データのコールバックが持つものと、エラーのコールバックが持つもの。
+    struct Callbacks {
+        renderer: Renderer,
+        faults: Arc<Faults>,
+    }
+
+    /// 開いた流れ 1 つ。
+    struct Slot {
         /// 何番めに開いた流れか (1 から)。
         number: usize,
         config: OpenConfig,
-        renderer: Renderer,
+        /// テストが知らせを届ける口 (デバイスが、エラーのコールバックを呼ぶ)。
         faults: Arc<Faults>,
+        /// コールバックの中身。壊されたら `None`。コールバックは、この錠の中で動く。
+        callbacks: Mutex<Option<Callbacks>>,
+    }
+
+    impl Slot {
+        fn callbacks(&self) -> MutexGuard<'_, Option<Callbacks>> {
+            self.callbacks.lock().expect("lock")
+        }
+
+        /// コールバックを 1 度呼ぶ。中身は、確保も解放もしない。壊されていたら `None`。
+        fn pump(&self, frames: usize) -> Option<Vec<f32>> {
+            let mut callbacks = self.callbacks();
+            let callbacks = callbacks.as_mut()?;
+            let mut data = vec![1.0f32; frames * usize::from(self.config.channels)];
+            assert_no_alloc::assert_no_alloc(|| callbacks.renderer.fill(&mut data));
+            Some(data)
+        }
     }
 
     #[derive(Default)]
     struct State {
         devices: Vec<AudioDevice>,
-        running: Option<Running>,
+        running: Option<Arc<Slot>>,
+        /// 取っ手を捨てられたのに、まだ壊されていない流れ ([`Mock::linger`])。
+        lingering: Vec<Arc<Slot>>,
+        /// 取っ手を捨てられても、コールバックを壊さずに残すか。
+        linger: bool,
         /// これまでに開いた流れの数。
         opened: usize,
-        /// これまでに閉じた流れの番号と、閉じたスレッド。
+        /// これまでに閉じた (取っ手を捨てられた) 流れの番号と、閉じたスレッド。
         closed: Vec<(usize, ThreadId)>,
         /// 流れが動いているのに、もう 1 つ開こうとした回数 (0 のはず)。
         overlaps: usize,
@@ -278,6 +315,22 @@ pub mod mock {
         attempts: Vec<OpenConfig>,
         /// 一覧を調べた回数。
         listings: usize,
+        /// 次の `open` の最中に、システムの既定の出力を、これに替える (開いた流れには、替わったことが届かない:
+        /// 見張りを始める前に替わった)。
+        default_during_open: Option<String>,
+    }
+
+    impl State {
+        /// システムの既定の出力を `id` にする (知らせは届けない)。
+        fn make_default(&mut self, id: &str) -> bool {
+            if !self.devices.iter().any(|device| device.id == id) {
+                return false;
+            }
+            for device in &mut self.devices {
+                device.is_default = device.id == id;
+            }
+            true
+        }
     }
 
     /// テスト用のデバイスの層。写し ([`Clone`]) は同じ中身を指すので、片方を制御側に渡し、もう片方でテストが動かす。
@@ -347,11 +400,8 @@ pub mod mock {
         /// 届く。ここでは、どの流れにも届ける: 固定したデバイスの流れを替えないと決めるのは、制御側)。
         pub fn set_default(&self, id: &str) {
             let mut state = self.state();
-            if !state.devices.iter().any(|device| device.id == id) {
+            if !state.make_default(id) {
                 return;
-            }
-            for device in &mut state.devices {
-                device.is_default = device.id == id;
             }
             if let Some(running) = &state.running {
                 if running.config.device != id {
@@ -360,7 +410,13 @@ pub mod mock {
             }
         }
 
-        /// デバイスのサンプルレートを、外から変える。その流れが動いていれば、設定が無効になったことが届く。
+        /// 次の `open` の最中に、システムの既定の出力を `id` に替える (開いた流れには、替わったことが届かない)。
+        pub fn set_default_during_the_next_open(&self, id: &str) {
+            self.state().default_during_open = Some(id.to_owned());
+        }
+
+        /// デバイスのサンプルレートを、外から変える。固定して開いた流れが動いていれば、設定が無効になったことが届く。
+        /// 既定の出力として開いた流れには、何も届かない (本物の層と同じ)。
         pub fn set_rate(&self, id: &str, sample_rate: u32) {
             let mut state = self.state();
             let mut changed = false;
@@ -375,17 +431,28 @@ pub mod mock {
                 }
             }
             if let Some(running) = &state.running {
-                if changed && running.config.device == id {
+                if changed && running.config.device == id && !running.config.as_default {
                     running.faults.record(Fault::ConfigChanged);
                 }
             }
         }
 
+        /// 動いている流れに、知らせを届ける (デバイスが、エラーのコールバックを呼ぶ)。
+        pub fn fault(&self, fault: Fault) {
+            if let Some(running) = &self.state().running {
+                running.faults.record(fault);
+            }
+        }
+
         /// 動いている流れで、処理が間に合わなかったことにする。
         pub fn xrun(&self) {
-            if let Some(running) = &self.state().running {
-                running.faults.record(Fault::Xrun);
-            }
+            self.fault(Fault::Xrun);
+        }
+
+        /// 動いている流れの、エラーのコールバックが持っている口 (流れを止めたあとも、テストが持ち続けられる)。
+        pub fn faults(&self) -> Option<Arc<Faults>> {
+            let state = self.state();
+            state.running.as_ref().map(|slot| Arc::clone(&slot.faults))
         }
 
         /// 次からの `open` を、`count` 回失敗させる。
@@ -398,20 +465,59 @@ pub mod mock {
             self.state().listing_fails = fails;
         }
 
+        /// 取っ手を捨てられても、コールバックを壊さずに残すか (本物の層で、見張りのスレッドが最後の参照を持っている
+        /// あいだ)。残した流れは、[`pump_all`](Self::pump_all) が呼び続け、[`release`](Self::release) が壊す。
+        pub fn linger(&self, linger: bool) {
+            self.state().linger = linger;
+        }
+
+        /// 取っ手を捨てられたのに、まだ壊されていない流れの数。
+        pub fn lingering(&self) -> usize {
+            self.state().lingering.len()
+        }
+
+        fn slots(&self) -> Vec<Arc<Slot>> {
+            let state = self.state();
+            state
+                .lingering
+                .iter()
+                .chain(&state.running)
+                .map(Arc::clone)
+                .collect()
+        }
+
         /// 動いている流れのコールバックを 1 度呼ぶ (`frames` フレーム)。返すのは、書かれた音 (デバイスのチャンネル数で
         /// interleaved)。流れが動いていなければ `None`。コールバックの中身は、確保も解放もしない。
         pub fn pump(&self, frames: usize) -> Option<Vec<f32>> {
-            let mut state = self.state();
-            let running = state.running.as_mut()?;
-            let mut data = vec![1.0f32; frames * usize::from(running.config.channels)];
-            assert_no_alloc::assert_no_alloc(|| running.renderer.fill(&mut data));
-            Some(data)
+            let running = self.state().running.as_ref().map(Arc::clone)?;
+            running.pump(frames)
+        }
+
+        /// まだ壊されていない流れすべて (取っ手を捨てられたものも) のコールバックを、開いた順に 1 度ずつ呼ぶ。
+        /// 返すのは、流れの番号と、書かれた音。
+        pub fn pump_all(&self, frames: usize) -> Vec<(usize, Vec<f32>)> {
+            self.slots()
+                .iter()
+                .filter_map(|slot| Some((slot.number, slot.pump(frames)?)))
+                .collect()
+        }
+
+        /// 取っ手を捨てられた流れのコールバックを、ここ (呼んだスレッド) で壊す。壊すときに、確保も解放も起きない
+        /// こと (コールバックが持っていたものは、制御側が引き取っている) を確かめる。返すのは、壊した数。
+        pub fn release(&self) -> usize {
+            let lingering = std::mem::take(&mut self.state().lingering);
+            for slot in &lingering {
+                let callbacks = slot.callbacks().take();
+                assert_no_alloc::assert_no_alloc(|| drop(callbacks));
+            }
+            lingering.len()
         }
 
         /// 動いている流れが、次のコールバックで鳴らす計画。
         pub fn latest(&self) -> Option<aoto_engine::plan::RenderPlan> {
-            let mut state = self.state();
-            state.running.as_mut()?.renderer.latest().cloned()
+            let running = self.state().running.as_ref().map(Arc::clone)?;
+            let mut callbacks = running.callbacks();
+            callbacks.as_mut()?.renderer.latest().cloned()
         }
 
         /// 動いている流れの設定。
@@ -453,7 +559,7 @@ pub mod mock {
         }
     }
 
-    /// 開いた流れの取っ手。捨てると、その流れが止まる。
+    /// 開いた流れの取っ手。捨てると、その流れが止まる ([`Mock::linger`] のあいだは、止まるのが遅れる)。
     struct Handle {
         state: Arc<Mutex<State>>,
         number: usize,
@@ -468,7 +574,7 @@ pub mod mock {
 
     impl Drop for Handle {
         fn drop(&mut self) {
-            let running = {
+            let stopped = {
                 let mut state = self.state.lock().expect("lock");
                 let running = state
                     .running
@@ -476,10 +582,19 @@ pub mod mock {
                 state
                     .closed
                     .push((self.number, std::thread::current().id()));
-                running
+                match running {
+                    Some(running) if state.linger => {
+                        state.lingering.push(running);
+                        None
+                    }
+                    running => running,
+                }
             };
-            // コールバックの中身 (受け渡しの受け口とエンジン) は、流れを捨てたスレッドで捨てる。
-            drop(running);
+            // コールバックの中身は、動いているコールバックが終わるのを待って、流れを捨てたスレッドで壊す。
+            if let Some(slot) = stopped {
+                let callbacks = slot.callbacks().take();
+                drop(callbacks);
+            }
         }
     }
 
@@ -531,14 +646,17 @@ pub mod mock {
             }
             // 開くと、デバイスのレートが替わる (本物と同じ。自分の流れには、無効になった知らせは来ない)。
             device.sample_rate = config.sample_rate;
+            if let Some(id) = state.default_during_open.take() {
+                state.make_default(&id);
+            }
             state.opened += 1;
             let number = state.opened;
-            state.running = Some(Running {
+            state.running = Some(Arc::new(Slot {
                 number,
                 config: config.clone(),
-                renderer,
-                faults,
-            });
+                faults: Arc::clone(&faults),
+                callbacks: Mutex::new(Some(Callbacks { renderer, faults })),
+            }));
             Ok(Box::new(Handle {
                 state: Arc::clone(&self.state),
                 number,

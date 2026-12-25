@@ -8,7 +8,7 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
-use aoto_core::{Bpm, Command, SampleFrame, Session};
+use aoto_core::{Bpm, Command, SampleFrame, Session, TICKS_PER_BEAT};
 use aoto_engine::plan::RenderPlan;
 use aoto_ipc::{
     AudioChange, AudioDevice, AudioEventKind, AudioFailure, AudioRefusalReason, AudioReport,
@@ -17,7 +17,7 @@ use aoto_ipc::{
 };
 use proptest::prelude::*;
 
-use super::audio::Located;
+use super::audio::{Fault, Located};
 use super::audio_control::{
     carry_over, delay_before, resolve, Controller, Fit, MAX_ATTEMPTS, STABLE_MS,
 };
@@ -46,8 +46,13 @@ fn two_devices() -> Vec<AudioDevice> {
 }
 
 impl Rig {
-    /// まだ起動していない状態。
+    /// まだ起動していない状態 (デモのプロジェクト)。
     fn stopped(devices: Vec<AudioDevice>, preferences: Preferences) -> Self {
+        Self::over(Session::demo(), devices, preferences)
+    }
+
+    /// `session` を開いた、まだ起動していない状態。
+    fn over(session: Session, devices: Vec<AudioDevice>, preferences: Preferences) -> Self {
         let mock = Mock::with(devices);
         let clock = Arc::new(AtomicU64::new(0));
         let seen = Arc::new(Mutex::new(Vec::new()));
@@ -60,11 +65,17 @@ impl Rig {
             move |status| seen.lock().expect("lock").push(status.clone())
         });
         Self {
-            state: AppState::starting_from(Session::demo(), audio),
+            state: AppState::starting_from(session, audio),
             mock,
             clock,
             seen,
         }
+    }
+
+    /// 動いている流れが、次に鳴らす拍 (tick)。
+    fn heard_ticks(&self) -> u64 {
+        let audio = self.state.audio.lock().expect("lock");
+        audio.heard_beats().expect("a clock").ticks()
     }
 
     /// 起動して、シーン 3 を鳴らしている状態。
@@ -1149,6 +1160,360 @@ fn reconfiguring_keeps_the_beat_even_after_a_tempo_change() {
         }
     }
     rig.assert_consistent();
+}
+
+// ---- 流れを止める・つなぐ (レビュー #90) ----
+
+/// `pumped` のうち、`number` 番めに開いた流れが、0 でない音を書いたか。
+fn sounded(pumped: &[(usize, Vec<f32>)], number: usize) -> bool {
+    pumped
+        .iter()
+        .any(|(stream, data)| *stream == number && data.iter().any(|sample| *sample != 0.0))
+}
+
+/// デバイスの層が、取っ手を捨てられたあとも、前の流れのコールバックを呼び続ける (cpal で、既定の出力を見張るスレッドが
+/// 最後の参照を持っているあいだ)。それでも:
+///
+/// - 次の流れを開くのは、前の流れのコールバックが「止まった」と答えたあと。答えたあとの前の流れは、無音しか書かない
+///   (前の流れと次の流れが、どちらも音を出すことはない)。
+/// - 前の流れのコールバックが持っていたもの (エンジン、計画の受け口、残っていた計画) は、制御側が引き取って解放する。
+///   デバイスの層が、あとで別のスレッドでコールバックを壊しても、そこでは確保も解放も起きない
+///   (`Mock::release` が `assert_no_alloc` の中で壊す)。
+#[test]
+fn a_stream_destroyed_late_is_silent_before_its_successor_opens_and_is_freed_by_the_control_side() {
+    use std::sync::Barrier;
+
+    let rig = Arc::new(Rig::playing(vec![device("mock:a")]));
+    assert!(sounded(&rig.mock.pump_all(512), 1));
+    rig.mock.linger(true);
+
+    // コールバックのスレッド: 合図を待って、前の流れの「最後のコールバック」を呼ぶ。
+    let go = Arc::new(Barrier::new(2));
+    let callback = std::thread::spawn({
+        let (rig, go) = (Arc::clone(&rig), Arc::clone(&go));
+        move || {
+            go.wait();
+            let opened = rig.mock.opened();
+            (opened, rig.mock.pump_all(512))
+        }
+    });
+    // 制御側のスレッド: 開き直す。
+    let control = std::thread::spawn({
+        let rig = Arc::clone(&rig);
+        move || rig.ask(&Request::AudioRestart).map(drop)
+    });
+    // 取っ手が捨てられた (デバイスの層は、まだコールバックを壊していない)。
+    while rig.mock.lingering() == 0 {
+        std::thread::yield_now();
+    }
+    go.wait();
+    let (opened, last) = callback.join().expect("the callback thread");
+    assert_eq!(
+        opened, 1,
+        "前の流れが止まったと答える前に、次の流れを開いた"
+    );
+    assert!(
+        !sounded(&last, 1),
+        "止めると言われたあとのコールバックが、音を書いた"
+    );
+    control
+        .join()
+        .expect("the control thread")
+        .expect("restart");
+    assert_eq!(rig.mock.opened(), 2);
+    assert_eq!(rig.status().state, AudioState::Running);
+
+    // デバイスの層が前の流れのコールバックを呼び続けても、音を出すのは、次の流れだけ。
+    for _ in 0..5 {
+        let pumped = rig.mock.pump_all(512);
+        assert_eq!(pumped.len(), 2);
+        assert!(
+            !sounded(&pumped, 1),
+            "前の流れと次の流れが、どちらも音を出した"
+        );
+        assert!(sounded(&pumped, 2));
+    }
+
+    // デバイスの層が、別のスレッドで、前の流れのコールバックを壊す。そこでは、確保も解放も起きない。
+    let releasing = std::thread::spawn({
+        let rig = Arc::clone(&rig);
+        move || rig.mock.release()
+    });
+    assert_eq!(releasing.join().expect("the releasing thread"), 1);
+    rig.mock.linger(false);
+    rig.after(50);
+    assert!(sounded(&rig.mock.pump_all(512), 2));
+    rig.assert_consistent();
+}
+
+/// 流れごとに、知らせの置き場は別: もう閉じた流れのエラーのコールバックが (デバイスの層の都合で) あとから呼ばれても、
+/// 次の流れは、何も知らされない。
+#[test]
+fn a_fault_from_a_stream_that_was_already_closed_does_not_touch_its_successor() {
+    let rig = Rig::playing(two_devices());
+    let old = rig.mock.faults().expect("a stream");
+    rig.ask(&Request::AudioRestart).expect("restart");
+    let before = rig.status();
+    old.record(Fault::DeviceLost);
+    old.record(Fault::ConfigChanged);
+    rig.after(50);
+    assert_eq!(rig.status(), before);
+    assert_eq!(rig.mock.opened(), 2);
+    rig.assert_consistent();
+}
+
+/// 開き直した流れが 1 度も鳴らないうちにテンポを変えても、拍は動かない: 引き継ぐのは拍そのもので、
+/// 「前のテンポで数えたフレーム」ではない。期待する拍は、ここで別に計算する (フレーム数 × テンポ ÷ レート)。
+#[test]
+fn a_tempo_edit_before_the_first_callback_of_a_reopened_stream_does_not_move_the_beat() {
+    let rig = Rig::playing(vec![device("mock:a")]);
+    rig.edit(Command::TempoSet { bpm: 120.0 });
+    // 120 BPM・48 kHz で 24,001 フレーム = 1 拍と 1 フレーム。
+    rig.mock.pump(24_001).expect("a stream");
+    rig.set(rate(44_100)).expect("44.1 kHz");
+    rig.edit(Command::TempoSet { bpm: 60.0 });
+    // 60 BPM・44.1 kHz で 1,000 フレーム。
+    rig.mock.pump(1_000).expect("a stream");
+
+    let tpb = u128::from(TICKS_PER_BEAT);
+    // 24,001 / 24,000 拍 + 1,000 / 44,100 拍 (tick。端数は切り捨て)。
+    let expected = (24_001 * tpb * 44_100 + 1_000 * tpb * 24_000) / (24_000 * 44_100);
+    let heard = u128::from(rig.heard_ticks());
+    assert!(
+        heard <= expected && expected - heard <= 1,
+        "拍が {heard} tick になった。期待は {expected} tick (1 tick 未満の切り捨てだけを許す)"
+    );
+    rig.assert_consistent();
+}
+
+/// 1 つのノート (ノコギリ波、拍 1 から 2 拍ぶん) だけのプロジェクトを、120 BPM で鳴らしている状態。
+fn one_note_at_beat_one() -> Rig {
+    let mut session = Session::default();
+    for command in [
+        Command::TrackAdd {
+            name: "saw".to_owned(),
+        },
+        Command::SceneAdd {
+            name: "scene".to_owned(),
+        },
+        Command::ClipSet {
+            track: 1.into(),
+            scene: 1.into(),
+            name: "clip".to_owned(),
+        },
+        Command::ClipSetLength {
+            track: 1.into(),
+            scene: 1.into(),
+            beats: 8.0,
+        },
+        Command::NoteAdd {
+            track: 1.into(),
+            scene: 1.into(),
+            pitch: 57,
+            start: 1.0,
+            length: 2.0,
+            velocity: 100,
+        },
+        Command::TempoSet { bpm: 120.0 },
+    ] {
+        session.dispatch(&command).expect("build");
+    }
+    let rig = Rig::over(session, vec![device("mock:a")], Preferences::nowhere());
+    rig.state.launch_audio();
+    rig.edit(Command::SceneLaunch { scene: 1.into() });
+    rig
+}
+
+/// 流れのつなぎ目にあるノートは、2 度発音しない。前の流れの最後のフレームで発音したノートは、次の流れでは
+/// 「もう鳴っているノート」で、頭から鳴らし直さない。引き継ぐ拍は、止まった拍そのもの (その拍を含むフレームの頭へ
+/// 切り下げると、直前の発音の拍を、もう 1 度含んでしまう)。
+#[test]
+fn a_note_at_the_seam_of_a_reopen_is_not_triggered_twice() {
+    use aoto_engine::Engine;
+
+    let rig = one_note_at_beat_one();
+    // 48 kHz・120 BPM で 24,001 フレーム: 拍 1 のノートは、最後のフレーム (24,000) で発音した。
+    let before = rig.mock.pump(24_001).expect("a stream");
+    assert!(before[..24_000 * 2].iter().all(|sample| *sample == 0.0));
+    rig.set(rate(44_100)).expect("44.1 kHz");
+
+    // 発音し直したら、こう聞こえる: 44.1 kHz のエンジンを、拍 1 ちょうど (22,050 フレーム) に置いて鳴らしたもの。
+    let mut retriggering = Engine::new(44_100);
+    retriggering.locate(SampleFrame::new(22_050));
+    let mut retriggered = vec![0.0f32; 64 * 2];
+    retriggering.render(&rig.plan_at(44_100), &mut retriggered);
+    assert!(retriggered.iter().any(|sample| *sample != 0.0));
+
+    let heard = rig.mock.pump(64).expect("a stream");
+    assert_ne!(heard, retriggered, "つなぎ目のノートを、頭から鳴らし直した");
+    // 拍は、止まったところから 64 フレームぶん進んでいる (切り下げていない)。
+    let tpb = u128::from(TICKS_PER_BEAT);
+    let expected = (24_001 * tpb * 44_100 + 64 * 2 * tpb * 24_000) / (24_000 * 44_100);
+    let ticks = u128::from(rig.heard_ticks());
+    assert!(
+        ticks <= expected && expected - ticks <= 1,
+        "拍が {ticks} tick になった。期待は {expected} tick"
+    );
+    rig.assert_consistent();
+}
+
+// ---- 開き直しの勘定 (レビュー #90) ----
+
+/// 固定した `mock:b` を抜いて、開き直しを `attempts` 度やり終えた (どれも失敗した) 状態にする。
+fn lost_fixed_device(attempts: u32) -> Rig {
+    let rig = Rig::playing(two_devices());
+    rig.set(device_id("mock:b")).expect("fix");
+    rig.mock.unplug("mock:b");
+    rig.after(50);
+    for attempt in 2..=attempts {
+        rig.after(delay_before(attempt).expect("a delay"));
+    }
+    rig
+}
+
+/// 開き直しを使い切ったあとでも、設定を変えて開けたら、回数は数え直す: 次の知らせには、またすぐ応じる。
+#[test]
+fn a_setting_that_opens_after_giving_up_starts_the_retry_count_afresh() {
+    let rig = lost_fixed_device(MAX_ATTEMPTS);
+    assert_eq!(kinds(&rig.status()).last(), Some(&AudioEventKind::GaveUp));
+
+    rig.set(device_id("mock:a")).expect("fix mock:a");
+    assert_eq!(rig.status().state, AudioState::Running);
+    rig.after(50);
+    rig.mock.set_rate("mock:a", 44_100);
+    rig.after(50);
+    let status = rig.status();
+    assert_eq!(status.state, AudioState::Running, "{:?}", kinds(&status));
+    assert_eq!(status.stream.expect("a stream").sample_rate, 44_100);
+    rig.assert_consistent();
+}
+
+/// 開き直しを待っているあいだに、通らなかった設定の依頼は、何も変えない: 状態も、状態の番号も、開き直しの予定も。
+/// (止めた流れが無いので、元に戻すものも無い。)
+#[test]
+fn a_setting_that_does_not_open_while_a_retry_is_pending_changes_nothing_at_all() {
+    let rig = lost_fixed_device(2);
+    let before = rig.status();
+    assert_eq!(before.state, FAILED_LOST);
+    assert_eq!(before.retry.map(|retry| retry.attempt), Some(3));
+    rig.told();
+
+    rig.mock.fail_opens(1);
+    assert_eq!(
+        rig.set(device_id("mock:a")),
+        Err(AudioRefusalReason::OpenFailed)
+    );
+    assert_eq!(rig.status(), before);
+    assert_eq!(rig.told(), []);
+    // 予定していた 3 度めは、予定どおり (500 ms 後) に来る。
+    let listings = rig.mock.listings();
+    rig.after(delay_before(3).expect("a delay") - 1);
+    assert_eq!(rig.mock.listings(), listings);
+    rig.after(1);
+    assert_eq!(rig.mock.listings(), listings + 1);
+    assert_eq!(rig.status().retry.map(|retry| retry.attempt), Some(4));
+    rig.assert_consistent();
+}
+
+// ---- デバイスの層が知らせてこないこと (レビュー #90) ----
+
+/// 流れを開いている最中に (見張りを始める前に) 既定の出力が替わると、替わったことは届かない。開いたあとで、
+/// いまの既定を 1 度確かめて、替わっていたら、そちらへ移る。
+#[test]
+fn a_default_that_changes_while_the_stream_is_opening_is_followed() {
+    let rig = Rig::stopped(two_devices(), Preferences::nowhere());
+    rig.mock.set_default_during_the_next_open("mock:b");
+    rig.state.launch_audio();
+    rig.after(50);
+    let status = rig.status();
+    assert_eq!(status.state, AudioState::Running);
+    assert_eq!(rig.mock.running().expect("a stream").device, "mock:b");
+    assert_eq!(
+        kinds(&status),
+        [
+            AudioEventKind::Started,
+            AudioEventKind::DefaultChanged,
+            AudioEventKind::Recovered
+        ]
+    );
+    rig.assert_consistent();
+}
+
+/// 何も起きていないあいだの刻みは、デバイスの一覧を調べない (動いていても、止まっていても)。
+#[test]
+fn idle_ticks_never_enumerate_the_devices() {
+    let rig = Rig::playing(two_devices());
+    let listings = rig.mock.listings();
+    for _ in 0..500 {
+        rig.after(50);
+    }
+    assert_eq!(rig.mock.listings(), listings);
+    let stopped = Rig::stopped(two_devices(), Preferences::nowhere());
+    for _ in 0..500 {
+        stopped.after(50);
+    }
+    assert_eq!(stopped.mock.listings(), 0);
+}
+
+/// 「レートが外から変えられた」のは、そのデバイスの話: ほかのデバイスへ移ったら、選んであるレートで開く。
+#[test]
+fn a_rate_changed_from_outside_is_remembered_only_for_the_device_it_happened_on() {
+    let rig = Rig::playing(two_devices());
+    rig.set(rate(96_000)).expect("96 kHz");
+    rig.mock.set_rate("mock:a", 44_100);
+    rig.after(50);
+    assert_eq!(rig.mock.running().expect("a stream").sample_rate, 44_100);
+    // mock:a がいなくなって、既定は mock:b に: 選んである 96 kHz で開く (mock:b のいまのレート 44.1 kHz ではなく)。
+    rig.mock.unplug("mock:a");
+    rig.after(50);
+    let config = rig.mock.running().expect("a stream");
+    assert_eq!(
+        (config.device.as_str(), config.sample_rate),
+        ("mock:b", 96_000)
+    );
+    rig.assert_consistent();
+}
+
+/// デバイスのいまのレートが、エンジンの扱える範囲の外なら、「デバイスに任せる」でも開かない (入口で断る)。
+/// 開いてしまうと、エンジンは端のレートで鳴らし、デバイスは別のレートで出す。
+#[test]
+fn a_device_whose_own_rate_the_engine_cannot_render_is_refused_at_the_entry() {
+    for hz in [
+        aoto_core::MIN_SAMPLE_RATE_HZ - 1,
+        aoto_core::MAX_SAMPLE_RATE_HZ + 1,
+    ] {
+        let odd = AudioDevice {
+            sample_rate: hz,
+            ..device("mock:odd")
+        };
+        let devices = Mock::with(vec![odd.clone()]).listed();
+        for fit in [Fit::Exact, Fit::BestEffort] {
+            let refused = resolve(&AudioSettings::default(), &devices, fit).expect_err("refused");
+            assert_eq!(refused.reason, AudioRefusalReason::UnsupportedSampleRate);
+        }
+        // レートを選べば、開ける。
+        let chosen = AudioSettings {
+            sample_rate: RateChoice::Hz(48_000),
+            ..AudioSettings::default()
+        };
+        assert_eq!(
+            resolve(&chosen, &devices, Fit::Exact)
+                .expect("48 kHz")
+                .config
+                .sample_rate,
+            48_000
+        );
+        // 起動しても、開かない。
+        let rig = Rig::stopped(vec![odd], Preferences::nowhere());
+        rig.state.launch_audio();
+        assert_eq!(
+            rig.status().state,
+            AudioState::Failed {
+                reason: AudioFailure::Unsupported
+            }
+        );
+        assert_eq!(rig.mock.opened(), 0);
+    }
 }
 
 // ---- 設定ファイル ----

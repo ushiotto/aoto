@@ -349,6 +349,12 @@ impl Controller {
         }
     }
 
+    /// 動いている流れが、次に鳴らす拍 (テストが、流れを止めずに見る)。
+    #[cfg(test)]
+    pub fn heard_beats(&self) -> Option<aoto_core::Beats> {
+        self.live.as_ref()?.position.read().beats
+    }
+
     /// 起動する: いまの設定で流れを開き、`document` を鳴らす。開けなければ `failed` になり、開き直しを予定する。
     pub fn launch(&mut self, document: &Document) {
         self.launched = true;
