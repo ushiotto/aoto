@@ -1131,11 +1131,6 @@ button:disabled {
   gap: 8px 12px;
 }
 
-.prefs-row strong {
-  font-size: 13px;
-  text-transform: uppercase;
-}
-
 .prefs label {
   min-width: 0;
   display: flex;
@@ -1164,6 +1159,22 @@ button:disabled {
 .prefs button.on {
   color: var(--on-accent);
   background: var(--accent);
+}
+
+.midi-inputs {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+}
+
+.midi-port {
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 6px;
 }
 
 .prefs-state {

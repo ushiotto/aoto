@@ -73,7 +73,7 @@ pub const fn plays(message: MidiMessage) -> bool {
 struct Key {
     source: LiveSource,
     channel: u8,
-    key: u8,
+    number: u8,
     /// 弾いた順の番号とチャンネル ([`Strike::tag`])。
     tag: u64,
     /// 指で押さえているか。偽なら、ペダルだけで伸びている。
@@ -178,7 +178,8 @@ impl Keys {
             } => self.press(source, channel, key, velocity, player),
             MidiMessage::NoteOff { channel, key } => {
                 let pedal = self.channel(channel).is_some_and(|own| own.pedal.is_some());
-                let same = |own: &Key| (own.source, own.channel, own.key) == (source, channel, key);
+                let same =
+                    |own: &Key| (own.source, own.channel, own.number) == (source, channel, key);
                 if pedal {
                     self.sustain(same);
                 } else {
@@ -222,7 +223,7 @@ impl Keys {
         player: &mut impl Player,
     ) {
         self.lift(player, |own| {
-            (own.source, own.channel, own.key) == (source, channel, key)
+            (own.source, own.channel, own.number) == (source, channel, key)
         });
         if self.table.iter().all(Option::is_some) {
             // ペダルだけで伸びている鍵 (`down` が偽) が先、その中では古いものが先。
@@ -242,7 +243,7 @@ impl Keys {
         *place = Some(Key {
             source,
             channel,
-            key,
+            number: key,
             tag,
             down: true,
         });

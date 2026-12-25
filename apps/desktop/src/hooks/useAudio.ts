@@ -12,11 +12,11 @@ import {
   type AudioChoice,
   type AudioSeen,
 } from "../logic/audio";
-import type { Delivery } from "../logic/outbox";
 import { refusalText } from "../logic/refusal";
 import type { AudioNotice } from "../logic/session";
 import type { AudioStatus, Request, View } from "../types";
 import { useAudioSync } from "./useAudioSync";
+import type { SendAside } from "./useMidi";
 
 export interface Audio {
   /** 音声の設定を変える。CLI の `aoto --live audio-set …` と同じ操作。変更は、送る直前の設定から作る。 */
@@ -25,12 +25,14 @@ export interface Audio {
   restart: () => void;
   /** 音声の設定の欄を開く・閉じる。開くときに、デバイスの一覧を読む。 */
   show: (open: boolean) => void;
+  /** 設定の依頼を送る列。MIDI の入力の設定 (src/hooks/useMidi.ts) も、ここに並ぶ。 */
+  send: SendAside;
 }
 
 /** 画面全体の状態 (src/hooks/useSession.ts) とのつなぎ。 */
 interface Wiring {
   /** 設定の依頼を、ほかの依頼と同じ列で送る。依頼は、送る直前に、前の設定の依頼の答えを受け取って作る。 */
-  send: (build: (answered: View | null) => Request | null) => Promise<Delivery>;
+  send: SendAside;
   /** 音声について起きたことを、画面の状態に伝える。 */
   notice: (event: AudioNotice) => void;
   /** 設定の欄を開いているか。 */
@@ -142,5 +144,5 @@ export function useAudio({ send, notice, preferences, audio }: Wiring): Audio {
     [notice, list, audio.status],
   );
 
-  return { set, restart, show };
+  return { set, restart, show, send };
 }

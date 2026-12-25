@@ -46,11 +46,14 @@ use std::sync::Arc;
 use aoto_core::{BeatPosition, Beats, Generation, SampleFrame};
 use aoto_engine::exchange::{handback, Giver, Receiver, Taker};
 use aoto_engine::launch::{Launches, LAUNCH_WORDS};
+use aoto_engine::live::LiveEvent;
 use aoto_engine::meters::Board as MeterBoard;
 use aoto_engine::plan::{RenderPlan, Stamp};
 use aoto_engine::transport::{Applied, Resume};
 use aoto_engine::Engine;
 use aoto_ipc::ChannelPair;
+
+use crate::live::{Inbox, Moment, CAPACITY};
 
 /// 1 回の render に渡す最大フレーム数 (作業用バッファの大きさ)。
 pub const MAX_BLOCK_FRAMES: usize = 4096;
@@ -257,6 +260,11 @@ struct Core {
     engine: Engine,
     /// エンジンが書くステレオの作業用バッファ ([`MAX_BLOCK_FRAMES`] ぶん)。
     stereo: Vec<f32>,
+    /// 弾いた音の受け口。
+    inbox: Inbox,
+    /// 1 ブロックで鳴らす、弾いた音 (列の大きさと、すべてを離す 1 つぶん)。
+    events: Vec<LiveEvent>,
+    sample_rate: u32,
 }
 
 /// コールバックが返してくるものの、制御側の口。
@@ -298,6 +306,7 @@ impl Renderer {
     #[must_use]
     pub fn new(
         receiver: Receiver<RenderPlan>,
+        inbox: Inbox,
         sample_rate: u32,
         channels: usize,
         link: Arc<Link>,
@@ -312,6 +321,9 @@ impl Renderer {
                 receiver,
                 engine,
                 stereo: vec![0.0; MAX_BLOCK_FRAMES * 2],
+                inbox,
+                events: Vec::with_capacity(CAPACITY + 1),
+                sample_rate,
             }),
             back,
             channels: channels.max(1),
@@ -351,7 +363,9 @@ impl Renderer {
     ///
     /// チャンネルの割り当て: 1 チャンネルなら左右の平均。2 チャンネル以上なら、選んである組 ([`Link::route`]) が左右で、
     /// 残りは無音 (0.0)。組は、呼ばれるたびに頭で 1 度だけ読む: 1 度の呼び出しの途中では替わらない。
-    pub fn fill(&mut self, data: &mut [f32]) {
+    ///
+    /// 弾いた音は、`moment` (いまのホストの時計) から、届いた間隔のまま並べる ([`crate::live`])。`None` なら、すべて頭で鳴らす。
+    pub fn fill(&mut self, data: &mut [f32], moment: Option<Moment>) {
         if self.link.asked_to_stop.load(Ordering::Acquire) {
             self.retire();
         }
@@ -362,13 +376,19 @@ impl Renderer {
         let channels = self.channels;
         let left = usize::from(self.link.left.load(Ordering::Relaxed));
         let plan = core.receiver.latest();
+        let mut live = core
+            .inbox
+            .open(moment, core.sample_rate, data.len() / channels);
+        let mut start = 0;
         for block in data.chunks_mut(MAX_BLOCK_FRAMES * channels) {
             let frames = block.len() / channels;
             // block は MAX_BLOCK_FRAMES 以下に切ってあるので、必ず取れる。
             let (Some(plan), Some(buf)) = (plan, core.stereo.get_mut(..frames * 2)) else {
                 continue;
             };
-            core.engine.render(plan, buf);
+            live.take(start, frames, &mut core.events);
+            start += frames;
+            core.engine.render_live(plan, &core.events, buf);
             for (src, dst) in buf
                 .as_chunks::<2>()
                 .0

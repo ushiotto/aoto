@@ -40,7 +40,7 @@ function accept(current: Stage, change: Partial<View>): Promise<Outcome> {
   return Promise.resolve({ ok: true, view: current.view });
 }
 
-type AudioRequest = Extract<Request, { op: `audio_${string}` | "meters" }>;
+type AudioRequest = Extract<Request, { op: `audio_${string}` | "meters" | "midi_status" | "midi_set" | "midi_send" }>;
 /** 音声のほかで、前提の付かない依頼。送られるのは、文書の台本にあるものだけ。 */
 type JobRequest = Extract<Request, { op: "asset_verify" | "asset_unused" | "job_status" | "job_cancel" }>;
 type DocumentRequest = Exclude<Request, AudioRequest | JobRequest | { op: "show" }>;
@@ -51,6 +51,9 @@ const AUDIO_OPS: ReadonlySet<string> = new Set<AudioRequest["op"]>([
   "audio_set",
   "audio_restart",
   "meters",
+  "midi_status",
+  "midi_set",
+  "midi_send",
 ]);
 const JOB_OPS: ReadonlySet<string> = new Set<JobRequest["op"]>([
   "asset_verify",
@@ -80,7 +83,7 @@ function nextDocument(view: View): string {
  */
 function answerAudio(current: Stage, request: AudioRequest): Promise<Outcome> {
   const heard = (): Promise<Outcome> => Promise.resolve({ ok: true, view: { ...current.view, audio: current.audio } });
-  if (request.op === "audio_status" || request.op === "audio_devices") return heard();
+  if (request.op === "audio_status" || request.op === "audio_devices" || request.op === "midi_status") return heard();
   if (!current.lenient) {
     const [next] = current.audioSteps;
     if (!next || requestToCli(next.request) !== requestToCli(request)) {
@@ -154,6 +157,7 @@ function answer(current: Stage, request: DocumentRequest): Promise<Outcome> {
 const fake: typeof Api = {
   onExternalChange: () => Promise.resolve(() => {}),
   onAudioChanged: () => Promise.resolve(() => {}),
+  onMidiChanged: () => Promise.resolve(() => {}),
   onPlayheadMoved: () => Promise.resolve(() => {}),
   onProtectionChanged: () => Promise.resolve(() => {}),
   onJobChanged(handler) {
@@ -194,6 +198,7 @@ const fake: typeof Api = {
 export const {
   onExternalChange,
   onAudioChanged,
+  onMidiChanged,
   onPlayheadMoved,
   onProtectionChanged,
   onJobChanged,

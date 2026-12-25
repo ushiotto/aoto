@@ -34,6 +34,7 @@ mod audio;
 mod identity;
 mod job;
 mod meters;
+mod midi;
 mod playhead;
 mod recorded;
 mod server;
@@ -62,6 +63,9 @@ pub use identity::{
 };
 pub use job::{InvalidJobId, Job, JobChange, JobEnd, JobId, JobKind, JobState};
 pub use meters::{Meter, Meters, TrackMeter};
+pub use midi::{
+    midi_messages, MidiInputs, MidiPort, MidiPortState, MidiStatus, MAX_MIDI_SEND_BYTES,
+};
 pub use playhead::{Heard, Playhead, PlayheadChange};
 pub use server::{serve, serve_with, Reply, Server};
 
@@ -254,6 +258,23 @@ pub enum Request {
         #[cfg_attr(feature = "ts", ts(skip))]
         expected: Expected,
     },
+    /// MIDI の入力の状態を返す (つながっている入力、使っているか、届いたメッセージの数)。何も変えない。
+    MidiStatus,
+    /// 使う MIDI の入力を選ぶ。アプリの設定で、プロジェクトにも Undo の履歴にも入らない。`expected` は、`audio_set` と同じ。
+    MidiSet {
+        inputs: MidiInputs,
+        #[serde(flatten)]
+        #[cfg_attr(feature = "ts", ts(skip))]
+        expected: Expected,
+    },
+    /// MIDI のバイト列を、入力の機器から届いたのと同じ道で流す (`90 3C 64` を並べた数)。録音の対象にしたトラックが、
+    /// **実際に音を出す**。文書も設定も変えない。1 つでも読めないところがあれば、何も流さずに断る。`expected` は、`audio_set` と同じ。
+    MidiSend {
+        bytes: Vec<u8>,
+        #[serde(flatten)]
+        #[cfg_attr(feature = "ts", ts(skip))]
+        expected: Expected,
+    },
 }
 
 /// 依頼が前提にする、文書とその revision。どちらも、見たもの (`show` や前の応答の `document` / `revision`) を
@@ -321,7 +342,7 @@ pub enum RequestClass {
     /// 文書そのものの操作 (新規・開く・保存、前の起動の作業を取り戻す・捨てる) と、アプリを終えること。
     /// プロジェクトファイルに対しては実行できず、起動中のアプリが要る。
     Document,
-    /// アプリの設定 (音声デバイス)。プロジェクトにも Undo の履歴にも入らず、プロジェクトの revision を進めない。
+    /// アプリの設定 (音声デバイス、MIDI の入力) と、弾いた音 (`midi_send`)。プロジェクトにも Undo の履歴にも入らず、プロジェクトの revision を進めない。
     /// プロジェクトファイルに対しては実行できず、起動中のアプリが要る。
     Settings,
 }
@@ -344,6 +365,24 @@ impl Request {
         }
     }
 
+    /// 使う MIDI の入力を選ぶ依頼 (前提なし)。
+    #[must_use]
+    pub const fn midi_set(inputs: MidiInputs) -> Self {
+        Self::MidiSet {
+            inputs,
+            expected: Expected::NOTHING,
+        }
+    }
+
+    /// MIDI のバイト列を流す依頼 (前提なし)。
+    #[must_use]
+    pub const fn midi_send(bytes: Vec<u8>) -> Self {
+        Self::MidiSend {
+            bytes,
+            expected: Expected::NOTHING,
+        }
+    }
+
     /// この依頼の分類。
     #[must_use]
     #[deny(
@@ -358,9 +397,13 @@ impl Request {
             | Self::JobStatus { .. }
             | Self::AudioStatus
             | Self::AudioDevices
-            | Self::Meters => RequestClass::Read,
+            | Self::Meters
+            | Self::MidiStatus => RequestClass::Read,
             Self::AssetVerify | Self::AssetUnused => RequestClass::Check,
-            Self::AudioSet { .. } | Self::AudioRestart { .. } => RequestClass::Settings,
+            Self::AudioSet { .. }
+            | Self::AudioRestart { .. }
+            | Self::MidiSet { .. }
+            | Self::MidiSend { .. } => RequestClass::Settings,
             Self::Dispatch { command, .. } => RequestClass::Command(command.class()),
             // バッチに入るのは編集だけ (ほかのコマンドが入っていれば、実行のときに断られる)。
             // 取り込みと、戻す・替えるは、ファイルを写してから参照を変える編集。
@@ -1021,7 +1064,7 @@ pub enum SendError {
 /// 既定のソケットの名前にも入る ([`default_socket_name`]) ので、版の違う CLI とアプリは、ふつうは互いを見つけない。
 ///
 /// 形を変えたら 1 上げる。上げ忘れると `tests/protocol.rs` が落ちる。
-pub const PROTOCOL_VERSION: u32 = 19;
+pub const PROTOCOL_VERSION: u32 = 20;
 
 /// 版 `version` のアプリが、既定で待ち受けるソケットの名前。版が違えば名前も違う。
 /// 版 1 (この数ができる前) の名前は `aoto.sock`。

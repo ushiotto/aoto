@@ -52,7 +52,7 @@ test("the switches flip, show their state, and are one undo step each", async ()
   expect(sent()).toEqual({ type: "track_set_solo", track: { id: 10 }, soloed: false });
   await user.click(button("Bass のミュート"));
   expect(sent()).toEqual({ type: "track_set_mute", track: { id: 10 }, muted: true });
-  await user.click(button("Bass の録音の対象"));
+  await user.click(button("Bass の録音と MIDI の対象"));
   expect(sent()).toEqual({ type: "track_set_arm", track: { id: 10 }, armed: true });
   expect(gestureKey()).toBeUndefined();
   expect(await screen.findByText(live("track-set-arm id:10 true"))).toBeDefined();
@@ -69,7 +69,7 @@ test("a return and a group are shown as strips: name, role, level, mute, solo, m
   ] as const) {
     expect(screen.getByText(role)).toBeDefined();
     expect(screen.queryAllByRole("button", { name: new RegExp(`^${name} シーン`, "u") })).toEqual([]);
-    expect(screen.queryByRole("button", { name: `${name} の録音の対象` })).toBeNull();
+    expect(screen.queryByRole("button", { name: `${name} の録音と MIDI の対象` })).toBeNull();
     expect(screen.getByRole("figure", { name: `${name} のメーター` })).toBeDefined();
     expect(button(`${name} のデバイスチェーン`)).toBeDefined();
   }

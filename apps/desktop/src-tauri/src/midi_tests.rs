@@ -1,0 +1,328 @@
+//! MIDI の入力から音まで。機器も音声デバイスも、テスト用のもの ([`midi::mock`]、[`audio_devices::mock`])。
+
+use std::sync::{Arc, Mutex};
+
+use aoto_core::{Command, Instrument, MidiMessage, ParamId, Session};
+use aoto_ipc::{
+    AudioRefusalReason, AudioReport, AudioSettings, Expected, MidiInputs, MidiPortState,
+    MidiStatus, Request,
+};
+
+use super::audio_control::Controller;
+use super::audio_devices::mock::{device, Mock as Devices};
+use super::live::CAPACITY;
+use super::midi::{mock::Mock, Backend};
+use super::preferences::Preferences;
+use super::{jobs, AppState};
+
+struct Rig {
+    state: AppState,
+    devices: Devices,
+    midi: Mock,
+}
+
+/// ノコギリ波のトラック 1 本を、録音の対象にしてある。
+fn armed() -> Session {
+    let mut session = Session::default();
+    for command in [
+        Command::TrackAdd {
+            name: "Lead".to_owned(),
+        },
+        Command::tune(1, ParamId::Instrument, Instrument::Saw),
+        Command::TrackSetArm {
+            track: 1.into(),
+            armed: true,
+        },
+    ] {
+        session.dispatch(&command).expect("command");
+    }
+    session
+}
+
+fn only(ids: &[&str]) -> MidiInputs {
+    MidiInputs::Only(ids.iter().map(|id| (*id).to_owned()).collect())
+}
+
+impl Rig {
+    fn with(preferences: Preferences) -> Self {
+        let devices = Devices::with(vec![device("mock:a"), device("mock:b")]);
+        let audio = Controller::new(devices.clone(), preferences, || 0);
+        let state = AppState::starting_from(armed(), audio, Err("no journal in this test"));
+        state.launch_audio();
+        let midi = Mock::with(&["keys", "pads"]);
+        state
+            .midi()
+            .connect(Ok(Box::new(midi.clone()) as Box<dyn Backend>));
+        Self {
+            state,
+            devices,
+            midi,
+        }
+    }
+
+    fn new() -> Self {
+        Self::with(Preferences::nowhere())
+    }
+
+    fn ask(&self, request: &Request) -> Result<AudioReport, AudioRefusalReason> {
+        match super::handle(&self.state, request, jobs::From::Cli) {
+            Ok(view) => Ok(view.audio.expect("音声の答え")),
+            Err(aoto_app::Error::Audio(refusal)) => Err(refusal.reason),
+            Err(other) => panic!("{other}"),
+        }
+    }
+
+    fn set(&self, inputs: MidiInputs) -> Result<MidiStatus, AudioRefusalReason> {
+        let report = self.ask(&Request::midi_set(inputs))?;
+        Ok(report.midi.expect("midi"))
+    }
+
+    fn status(&self) -> MidiStatus {
+        self.state.midi().status()
+    }
+
+    fn states(&self) -> Vec<(String, MidiPortState)> {
+        let ports = self.status().ports.into_iter();
+        ports.map(|port| (port.id, port.state)).collect()
+    }
+
+    /// 次の 512 フレームに音があるか。
+    fn sounds(&self) -> bool {
+        let heard = self.devices.pump(512).expect("a stream");
+        heard.iter().any(|x| *x != 0.0)
+    }
+
+    /// 余韻 (1 バッファに収まる) を捨ててから、鳴り続けているか。
+    fn hangs(&self) -> bool {
+        self.sounds();
+        self.sounds()
+    }
+
+    fn edit(&self, command: Command) {
+        let request = Request::Dispatch {
+            command,
+            expected: Expected::NOTHING,
+            gesture: None,
+        };
+        super::handle(&self.state, &request, jobs::From::Window).expect("edit");
+    }
+}
+
+const ON: &[u8] = &[0x90, 60, 100];
+const OFF: &[u8] = &[0x80, 60, 0];
+
+#[test]
+fn a_key_sounds_from_its_press_to_its_release_without_touching_the_document() {
+    let rig = Rig::new();
+    let before = rig.state.app().document().clone();
+    assert!(!rig.sounds());
+    rig.midi.play("keys", 5, ON);
+    assert!(rig.hangs());
+    rig.midi.play("keys", 6, OFF);
+    assert!(!rig.hangs());
+    // 依頼からも、同じ道で。
+    let send = |bytes: &[u8]| rig.ask(&Request::midi_send(bytes.to_vec()));
+    assert!(send(ON).expect("sent").midi.is_some());
+    assert!(rig.hangs());
+    assert_eq!(send(&[0x80, 60]), Err(AudioRefusalReason::BadMidi));
+    assert!(rig.hangs());
+    send(OFF).expect("sent");
+    assert!(!rig.hangs());
+    assert_eq!(*rig.state.app().document(), before);
+}
+
+#[test]
+fn what_arrives_is_counted_even_when_it_does_not_play() {
+    let rig = Rig::new();
+    rig.state.midi().changed();
+    assert_eq!(rig.state.midi().changed(), None);
+    rig.midi.play("pads", 1, &[0xB3, 1, 9, 0xFE, 0xC0, 5]);
+    let port = rig.state.midi().changed().expect("changed").ports[1].clone();
+    assert_eq!((port.received, port.state), (1, MidiPortState::Open));
+    let last = MidiMessage::Control {
+        channel: 3,
+        controller: 1,
+        value: 9,
+    };
+    assert_eq!(port.last, Some(last));
+    assert_eq!(rig.state.midi().changed(), None);
+}
+
+#[test]
+fn an_input_that_is_unplugged_releases_its_notes_and_comes_back() {
+    let rig = Rig::new();
+    rig.midi.play("keys", 1, ON);
+    assert!(rig.hangs());
+    rig.midi.unplug("keys");
+    rig.state.midi().refresh();
+    // 閉じたあとに遅れて来たコールバックは、何も鳴らさない。
+    rig.midi.play("keys", 2, ON);
+    assert!(!rig.hangs());
+    assert_eq!(rig.midi.closed(), ["keys"]);
+    assert_eq!(rig.states(), [("pads".to_owned(), MidiPortState::Open)]);
+    rig.midi.plug("keys");
+    rig.state.midi().refresh();
+    rig.state.midi().refresh();
+    assert_eq!(rig.midi.opened("keys"), 2);
+    rig.midi.play("keys", 3, ON);
+    assert!(rig.hangs());
+}
+
+#[test]
+fn the_choice_of_inputs_opens_closes_and_remembers() {
+    let rig = Rig::new();
+    let state = |id: &str, state| (id.to_owned(), state);
+    rig.midi.play("pads", 1, ON);
+    assert!(rig.hangs());
+    // 使わない設定にした入力の音は、離れる。
+    rig.set(only(&["keys"])).expect("set");
+    assert!(!rig.hangs());
+    let kept = [
+        state("keys", MidiPortState::Open),
+        state("pads", MidiPortState::Off),
+    ];
+    assert_eq!(rig.states(), kept);
+    // 断られたら、何も変わらない。
+    assert_eq!(
+        rig.set(only(&["keys", "gone"])),
+        Err(AudioRefusalReason::UnknownMidiInput)
+    );
+    rig.midi.fail_listing(true);
+    assert_eq!(
+        rig.set(only(&["gone"])),
+        Err(AudioRefusalReason::MidiUnavailable)
+    );
+    assert_eq!(rig.status().unavailable.as_deref(), Some("no MIDI server"));
+    rig.midi.fail_listing(false);
+    rig.state.midi().refresh();
+    assert_eq!(rig.status().unavailable, None);
+    assert_eq!(rig.states(), kept);
+    assert_eq!(rig.midi.opened("keys"), 1, "開いたまま");
+    // 抜けた入力は、選んだまま残る。選んだままなら、いなくても選び直せる。
+    rig.midi.unplug("keys");
+    rig.state.midi().refresh();
+    let gone = [
+        state("pads", MidiPortState::Off),
+        state("keys", MidiPortState::Missing),
+    ];
+    assert_eq!(rig.states(), gone);
+    rig.set(only(&["keys", "pads"])).expect("still chosen");
+    rig.midi.plug("keys");
+    rig.state.midi().refresh();
+    assert!(rig
+        .states()
+        .iter()
+        .all(|(_, state)| *state == MidiPortState::Open));
+    rig.set(only(&[])).expect("none");
+    assert!(rig
+        .states()
+        .iter()
+        .all(|(_, state)| *state == MidiPortState::Off));
+}
+
+#[test]
+fn an_input_that_cannot_be_opened_is_tried_again_only_when_asked_or_replugged() {
+    let rig = Rig::new();
+    rig.midi.fail_opening(true);
+    rig.midi.plug("busy");
+    rig.state.midi().refresh();
+    let state = |rig: &Rig| rig.states().pop().expect("a port").1;
+    assert_eq!(state(&rig), MidiPortState::Failed);
+    rig.midi.fail_opening(false);
+    rig.state.midi().refresh();
+    assert_eq!(state(&rig), MidiPortState::Failed);
+    rig.set(MidiInputs::All).expect("set");
+    assert_eq!(state(&rig), MidiPortState::Open);
+}
+
+/// 選んだ入力は、設定ファイルに残り、次に起動したときに効く。音声の設定は、そのまま。
+#[test]
+fn the_choice_is_kept_in_the_preferences_next_to_the_audio_settings() {
+    let dir = std::env::temp_dir().join(format!("aoto-midi-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let preferences = Preferences::at(dir.join("preferences.json"));
+    let rig = Rig::with(preferences.clone());
+    rig.set(MidiInputs::All).expect("same");
+    assert!(!dir.exists(), "変わらなければ、書かない");
+    rig.set(only(&["pads"])).expect("set");
+    let saved = preferences.load();
+    assert_eq!(saved.warning, None);
+    assert_eq!(saved.settings.midi, only(&["pads"]));
+    assert_eq!(saved.settings.audio, AudioSettings::default());
+    let again = Rig::with(preferences);
+    assert_eq!(again.midi.opened("keys"), 0);
+    assert_eq!(again.midi.opened("pads"), 1);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// 流れを開き直しても、アームを外しても、列があふれても、鳴りっぱなしにならない。
+#[test]
+fn nothing_hangs_when_the_stream_the_arm_or_the_queue_gives_way() {
+    let rig = Rig::new();
+    let press = || {
+        rig.midi.play("keys", 1, ON);
+        assert!(rig.hangs());
+    };
+    press();
+    rig.ask(&Request::audio_restart()).expect("restart");
+    assert!(!rig.sounds());
+    rig.midi.play("keys", 2, OFF);
+    press();
+    rig.ask(&Request::audio_set(aoto_ipc::AudioChange {
+        sample_rate: Some(aoto_ipc::RateChoice::Hz(96_000)),
+        ..aoto_ipc::AudioChange::default()
+    }))
+    .expect("rate");
+    assert!(!rig.sounds());
+    press();
+    let arm = |armed| Command::TrackSetArm {
+        track: 1.into(),
+        armed,
+    };
+    rig.edit(arm(false));
+    assert!(!rig.hangs());
+    rig.edit(arm(true));
+    assert!(!rig.hangs());
+    press();
+    // 離すメッセージの前に、列をあふれさせる。
+    for _ in 0..CAPACITY {
+        rig.midi.play("pads", 3, &[0xE0, 0, 64]);
+    }
+    rig.midi.play("keys", 4, OFF);
+    assert_eq!(rig.status().lost, 1);
+    assert!(!rig.hangs());
+    press();
+}
+
+/// 編集の実行が長くかかっても (`App` の錠が取られていても)、弾いた音は待たない。
+#[test]
+fn playing_does_not_wait_for_the_app() {
+    let rig = Rig::new();
+    let app = rig.state.app();
+    let heard = Arc::new(Mutex::new(false));
+    std::thread::scope(|scope| {
+        scope.spawn(|| {
+            rig.midi.play("keys", 1, ON);
+            *heard.lock().expect("lock") = rig.hangs();
+        });
+    });
+    drop(app);
+    assert!(*heard.lock().expect("lock"));
+}
+
+/// 機器の層を使えなくても、`midi-send` は鳴る。
+#[test]
+fn without_a_midi_system_the_reason_is_shown_and_sending_still_plays() {
+    let rig = Rig::new();
+    let mut alone = super::midi::Controller::new(rig.state.audio().hub(), MidiInputs::All);
+    alone.connect(Err("no CoreMIDI".to_owned()));
+    alone.refresh();
+    assert_eq!(alone.status().unavailable.as_deref(), Some("no CoreMIDI"));
+    let on = MidiMessage::NoteOn {
+        channel: 0,
+        key: 60,
+        velocity: 100,
+    };
+    alone.request(aoto_app::MidiAsk::Send(&[on])).expect("sent");
+    assert!(rig.hangs());
+}

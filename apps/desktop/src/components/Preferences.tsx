@@ -1,140 +1,64 @@
-import { useId } from "react";
+import { useState } from "react";
 import { useKeyTarget } from "../hooks/useKeyTarget";
-import { shortcutOf } from "../logic/keyHelp";
-import {
-  bufferChange,
-  bufferOptions,
-  chosenValues,
-  deviceChange,
-  deviceOptions,
-  followChange,
-  followsDefault,
-  pairChange,
-  pairLocked,
-  pairOptions,
-  rateChange,
-  rateOptions,
-  type AudioChoice,
-  type AudioSeen,
-  type Option,
-} from "../logic/audio";
+import type { SendAside } from "../hooks/useMidi";
+import type { AudioChoice, AudioSeen } from "../logic/audio";
 import { isSilent, lastEventText, listErrorText, stateText, warningTexts } from "../logic/audioText";
+import { shortcutOf } from "../logic/keyHelp";
+import { AudioOutput } from "./AudioOutput";
+import { MidiInputs } from "./MidiInputs";
 import { OpButton } from "./OpButton";
 
 interface Props {
   audio: AudioSeen;
-  /** 音声の設定を変える。CLI の `aoto --live audio-set …` と同じ操作。変えるものが無ければ (null)、何もしない。 */
   setAudio: (choice: AudioChoice) => void;
-  /** 音声の流れを開き直す。CLI の `aoto --live audio-restart` と同じ操作。 */
   restartAudio: () => void;
+  /** MIDI の入力の設定を、ほかの依頼と同じ列で送る。 */
+  send: SendAside;
   close: () => void;
 }
 
-interface PickProps {
-  label: string;
-  value: string;
-  options: readonly Option[];
-  onPick: (value: string) => void;
-  /** 選べない理由。あれば、欄を無効にして、横に出す。 */
-  locked?: string | null;
-}
-
-/** 設定を 1 つ選ぶ項目。 */
-function Pick({ label, value, options, onPick, locked = null }: PickProps) {
-  const reason = useId();
-  return (
-    <label>
-      <span className="dim">{label}</span>
-      <select
-        aria-label={label}
-        value={value}
-        disabled={locked !== null}
-        aria-describedby={locked === null ? undefined : reason}
-        onChange={(e) => {
-          onPick(e.target.value);
-        }}
-      >
-        {options.map((option) => (
-          <option key={option.value} value={option.value}>
-            {option.label}
-          </option>
-        ))}
-      </select>
-      {locked !== null && (
-        <span id={reason} className="dim">
-          {locked}
-        </span>
-      )}
-    </label>
-  );
-}
-
 /**
- * 音声の設定: 出力デバイス、既定についていくか、サンプルレート、バッファ、出力チャンネルの組、いまの状態、開き直し。
- * どの操作も、依頼 1 つ (`aoto --live audio-set …` / `audio-restart`)。設定は、いつも 4 項目とも送る (src/logic/audio.ts)。
- * プロジェクトには入らない。
+ * 音声の設定: 出力 ({@link AudioOutput}) と MIDI の入力 ({@link MidiInputs}) を、切り替えて見せる (並べると、最小の窓で
+ * トラックの列が入りきらない)。その下に、音声のいまの状態。プロジェクトには入らない。
  */
-export function Preferences({ audio, setAudio, restartAudio, close }: Props) {
+export function Preferences({ audio, setAudio, restartAudio, send, close }: Props) {
+  const [face, setFace] = useState<"audio" | "midi">("audio");
   // 「やめる」(Escape) で、欄を閉じる。
   const target = useKeyTarget({ cancel: close });
   const { status } = audio;
-  const chosen = chosenValues(audio);
-  const follows = status !== null && followsDefault(status);
   const last = lastEventText(status);
   const state = stateText(status, audio.statusError);
   const unlisted = listErrorText(audio);
   return (
     <section className="prefs" aria-label="音声の設定" {...target}>
       <div className="prefs-row">
-        <strong>Audio</strong>
-        <Pick
-          label="出力デバイス"
-          value={chosen.device}
-          options={deviceOptions(audio)}
-          onPick={(id) => {
-            setAudio((seen) => deviceChange(seen, id));
-          }}
-        />
         <OpButton
-          operation="audio_follow"
-          className={follows ? "on" : undefined}
-          aria-pressed={follows}
-          title="システムの既定の出力が替わったら、そちらへ移る"
+          operation="audio_open"
+          className={face === "audio" ? "on" : undefined}
+          aria-pressed={face === "audio"}
+          title="音声の出力の設定を見せる"
           onClick={() => {
-            setAudio(followChange);
+            setFace("audio");
           }}
         >
-          既定についていく
+          Audio
         </OpButton>
-        <Pick
-          label="サンプルレート"
-          value={chosen.rate}
-          options={rateOptions(audio)}
-          onPick={(value) => {
-            setAudio((seen) => rateChange(seen, value));
+        <OpButton
+          operation="midi_open"
+          className={face === "midi" ? "on" : undefined}
+          aria-pressed={face === "midi"}
+          title="MIDI の入力の設定と、届いているものを見せる"
+          onClick={() => {
+            setFace("midi");
           }}
-        />
-        <Pick
-          label="バッファ"
-          value={chosen.buffer}
-          options={bufferOptions(audio)}
-          onPick={(value) => {
-            setAudio((seen) => bufferChange(seen, value));
-          }}
-        />
-        <Pick
-          label="出力チャンネル"
-          value={chosen.pair}
-          options={pairOptions(audio)}
-          locked={pairLocked(audio)}
-          onPick={(value) => {
-            setAudio((seen) => pairChange(seen, value));
-          }}
-        />
-        <span className="spacer" />
-        <OpButton operation="audio_restart" title="音声の流れを開き直す" onClick={restartAudio}>
-          Restart
+        >
+          MIDI
         </OpButton>
+        {face === "audio" ? (
+          <AudioOutput audio={audio} setAudio={setAudio} restartAudio={restartAudio} />
+        ) : (
+          <MidiInputs send={send} />
+        )}
         <OpButton
           operation="preferences"
           aria-label="音声の設定を閉じる"

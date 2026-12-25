@@ -19,9 +19,9 @@ export function TrackMixer({ track, meters, run }: Props) {
   const switches = [
     { mark: "M", name: "mute", operation: "track_mute", label: "ミュート", on: muted, toggle: toggleMute },
     { mark: "S", name: "solo", operation: "track_solo", label: "ソロ", on: soloed, toggle: toggleSolo },
-    { mark: "R", name: "arm", operation: "track_arm", label: "録音の対象", on: armed, toggle: toggleArm },
+    { mark: "R", name: "arm", operation: "track_arm", label: "録音と MIDI の対象", on: armed, toggle: toggleArm },
   ] as const;
-  // 録音の対象になるのは、トラックだけ。
+  // 弾いて鳴らせるのも、録音の対象になるのも、トラックだけ。
   const shown = switches.filter(({ name }) => name !== "arm" || track.role === "track");
   return (
     <div className="mixer">

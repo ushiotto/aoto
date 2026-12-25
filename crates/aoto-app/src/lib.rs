@@ -127,7 +127,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use aoto_core::{
-    AssetRef, Command, CommandClass, CommandError, LaunchReport, ProjectView, Session,
+    AssetRef, Command, CommandClass, CommandError, LaunchReport, MidiMessage, ProjectView, Session,
 };
 use aoto_file::assets::{self, Located, Ready};
 use aoto_file::recovery::{Entry, Recovered};
@@ -138,8 +138,8 @@ use aoto_file::{
 use aoto_ipc::{
     Answer, AssetAnswer, AssetDepth, AssetFile, AssetReport, AssetState, AssetStatus, AudioChange,
     AudioRefusal, AudioReport, DocumentId, Failure, FileIdentity, Heard, Job, JobId, LeftAsset,
-    LeftBehind, Playhead, PlayheadChange, Protection, ProtectionChange, QuarantinedAssets, Refusal,
-    Request, RequestClass, Response, ResultOf, View,
+    LeftBehind, MidiInputs, Playhead, PlayheadChange, Protection, ProtectionChange,
+    QuarantinedAssets, Refusal, Request, RequestClass, Response, ResultOf, View,
 };
 
 pub use document::{file_document, Document, ProjectFile};
@@ -308,6 +308,19 @@ pub enum AudioAsk<'a> {
     Set(&'a AudioChange),
     /// いまの設定で開き直す。
     Restart,
+    /// MIDI の入力のこと。答えの `midi` に、状態を入れる。
+    Midi(MidiAsk<'a>),
+}
+
+/// MIDI の依頼 ([`Request`] の `midi_*`) の中身。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MidiAsk<'a> {
+    /// いまの状態。
+    Status,
+    /// 使う入力を選ぶ。
+    Set(&'a MidiInputs),
+    /// 機器から届いたのと同じ道で、流す (検査は済んでいる)。
+    Send(&'a [MidiMessage]),
 }
 
 /// 音を鳴らす側。[`App`] が、変わったあとの文書と、音声の依頼を渡す先。
@@ -1357,6 +1370,21 @@ impl App {
             Request::AudioStatus => ask(&mut *self.sound, AudioAsk::Status, &self.document)?,
             Request::AudioDevices => ask(&mut *self.sound, AudioAsk::Devices, &self.document)?,
             Request::Meters => ask(&mut *self.sound, AudioAsk::Meters, &self.document)?,
+            Request::MidiStatus => {
+                let status = AudioAsk::Midi(MidiAsk::Status);
+                ask(&mut *self.sound, status, &self.document)?;
+            }
+            Request::MidiSet { inputs, expected } => {
+                without_precondition(expected)?;
+                let set = AudioAsk::Midi(MidiAsk::Set(inputs));
+                ask(&mut *self.sound, set, &self.document)?;
+            }
+            Request::MidiSend { bytes, expected } => {
+                without_precondition(expected)?;
+                let messages = aoto_ipc::midi_messages(bytes)?;
+                let send = AudioAsk::Midi(MidiAsk::Send(&messages));
+                ask(&mut *self.sound, send, &self.document)?;
+            }
             Request::AudioSet { change, expected } => {
                 without_precondition(expected)?;
                 ask(&mut *self.sound, AudioAsk::Set(change), &self.document)?;
@@ -1634,7 +1662,10 @@ fn reaches_the_sound(request: &Request) -> bool {
         | Request::AudioDevices
         | Request::Meters
         | Request::AudioSet { .. }
-        | Request::AudioRestart { .. } => false,
+        | Request::AudioRestart { .. }
+        | Request::MidiStatus
+        | Request::MidiSet { .. }
+        | Request::MidiSend { .. } => false,
         // 編集・Undo・Redo はプロジェクトを、再生のコマンドは再生の状態を変える。
         // バッチは、中のコマンドがいくつあっても 1 つの依頼なので、渡すのも 1 度。
         // 新規と開く、取り戻すは、別のプロジェクトに替わり、再生が止まり、世代が進む。
@@ -1697,7 +1728,7 @@ impl ProjectFile {
         // (ファイルが壊れていても、答えは同じ)。
         if matches!(
             request,
-            Request::AudioStatus | Request::AudioDevices | Request::Meters
+            Request::AudioStatus | Request::AudioDevices | Request::Meters | Request::MidiStatus
         ) {
             return Err(Error::Audio(AudioRefusal::needs_app()));
         }

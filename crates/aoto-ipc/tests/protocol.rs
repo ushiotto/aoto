@@ -12,15 +12,15 @@
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
-use aoto_core::{Command, Session};
+use aoto_core::{Command, MidiMessage, Session};
 use aoto_ipc::{
     default_socket_name, default_socket_path, Answer, AssetAnswer, AssetDepth, AssetFile,
     AssetReport, AssetState, AssetStatus, AudioChange, AudioDevice, AudioEvent, AudioEventKind,
     AudioFailure, AudioReport, AudioRetry, AudioSettings, AudioState, AudioStatus, AudioStream,
     BufferChoice, BufferRange, ChannelPair, DeviceChoice, DocumentId, EditCount, Envelope,
     Expected, Failure, FileIdentity, Greeting, Hello, Job, JobId, JobKind, JobState, LeftAsset,
-    LeftBehind, Protection, QuarantinedAssets, RateChoice, Recoverable, RecoveredWork, Request,
-    Response, ResultOf, PROTOCOL_VERSION,
+    LeftBehind, MidiInputs, MidiPort, MidiPortState, MidiStatus, Protection, QuarantinedAssets,
+    RateChoice, Recoverable, RecoveredWork, Request, Response, ResultOf, PROTOCOL_VERSION,
 };
 
 const FINGERPRINT: &str = "tests/protocol.fingerprint";
@@ -120,6 +120,40 @@ fn failures() -> Vec<Failure> {
     ]
 }
 
+/// MIDI の入力の状態の見本 (メッセージの種類ごとに 1 つ)。
+fn midi_status() -> MidiStatus {
+    let (channel, key) = (0, 0);
+    let messages = [
+        None,
+        Some(MidiMessage::NoteOn {
+            channel,
+            key,
+            velocity: 1,
+        }),
+        Some(MidiMessage::NoteOff { channel, key }),
+        Some(MidiMessage::Control {
+            channel,
+            controller: 0,
+            value: 0,
+        }),
+        Some(MidiMessage::Bend { channel, value: 0 }),
+    ];
+    let port = |last| MidiPort {
+        id: String::new(),
+        name: String::new(),
+        state: MidiPortState::Open,
+        received: 0,
+        last,
+    };
+    MidiStatus {
+        serial: 1,
+        inputs: MidiInputs::All,
+        ports: messages.map(port).into(),
+        lost: 0,
+        unavailable: Some(String::new()),
+    }
+}
+
 /// 音声の依頼への答えの見本。`full` なら、入りうる項目をすべて入れる。
 fn audio_report(full: bool) -> AudioReport {
     let status = AudioStatus {
@@ -181,6 +215,7 @@ fn audio_report(full: bool) -> AudioReport {
                 master: meter,
             }
         }),
+        midi: full.then(midi_status),
     }
 }
 
@@ -455,6 +490,10 @@ fn samples() -> Vec<String> {
             pair: None,
         }),
         Request::audio_restart(),
+        Request::MidiStatus,
+        Request::midi_set(MidiInputs::All),
+        Request::midi_set(MidiInputs::Only(vec![String::new()])),
+        Request::midi_send(vec![0]),
     ];
     // 接続の最初の 1 行と、依頼を包む封筒。
     let frames = [

@@ -78,6 +78,11 @@ for (const shot of SHOTS) {
       await page.getByRole("button", { name: "音声の設定", exact: true }).click();
       const panel = page.getByRole("region", { name: "音声の設定" });
       await expect(panel).toBeVisible();
+      if (shot.preferences.face !== undefined) {
+        await panel.getByRole("button", { name: shot.preferences.face, exact: true }).click();
+        // 台本の鍵盤が出るまで待つ (状態は、面を開いてから読む)。
+        await expect(panel.getByRole("button", { name: "KEYS", exact: true })).toBeVisible();
+      }
       for (const [index, act] of shot.preferences.acts.entries()) {
         const step = steps[index];
         if (!step) throw new Error(`音声の台本 ${shot.preferences.audio} に ${index + 1} 手めがありません。`);

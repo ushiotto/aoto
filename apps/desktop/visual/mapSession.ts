@@ -17,6 +17,8 @@ const CLICK_PANEL = ".click-panel";
 /** ピアノロールの、フォローアクションの欄を開くボタンと、開いた欄。 */
 const FOLLOW = "フォローアクション";
 const FOLLOW_PANEL = ".follow-panel";
+/** 音声の設定の欄の、MIDI の入力の面。 */
+const MIDI_PANEL = ".midi-inputs";
 
 async function centerOf(element: Locator) {
   const box = await element.boundingBox();
@@ -131,7 +133,7 @@ async function openSession(page: Page, state: Script) {
 async function restore(page: Page) {
   const hidden = await page.evaluate(
     (selectors) => selectors.filter((selector) => document.querySelector(selector) === null),
-    ["[role=alertdialog]", ".roll-bar", "section.chain", ".prefs", CLICK_PANEL, FOLLOW_PANEL],
+    ["[role=alertdialog]", ".roll-bar", "section.chain", ".prefs", CLICK_PANEL, FOLLOW_PANEL, MIDI_PANEL],
   );
   if (!hidden.includes("[role=alertdialog]")) {
     await page.getByRole("alertdialog", { name: SHORTCUTS }).waitFor();
@@ -141,6 +143,7 @@ async function restore(page: Page) {
   if (!hidden.includes("section.chain")) await page.getByRole("button", { name: "トラックの欄を閉じる" }).click();
   if (!hidden.includes(CLICK_PANEL)) await page.getByRole("button", { name: CLICK_SETTINGS, exact: true }).click();
   if (!hidden.includes(FOLLOW_PANEL)) await page.getByRole("button", { name: FOLLOW, exact: true }).click();
+  if (!hidden.includes(MIDI_PANEL)) await page.getByRole("button", { name: "Audio", exact: true }).click();
   if (hidden.includes(".prefs")) await page.getByRole("button", { name: PREFERENCES, exact: true }).click();
 }
 
@@ -211,6 +214,7 @@ const panelSurvey = (id: string, state: Script, panel: string, buttons: readonly
 /** 開いたときだけ出る欄: メトロノームの設定と、クリップのフォローアクション。 */
 export const panelSurveys = (state: Script): Survey[] => [
   panelSurvey("click-panel", state, CLICK_PANEL, [CLICK_SETTINGS]),
+  panelSurvey("midi-inputs", state, MIDI_PANEL, [PREFERENCES, "MIDI"]),
   panelSurvey("follow-panel", state, FOLLOW_PANEL, [CLIP, FOLLOW]),
 ];
 

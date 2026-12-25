@@ -1,4 +1,4 @@
-//! アプリの設定ファイル。いま入っているのは、音声の設定 ([`AudioSettings`]) だけ。
+//! アプリの設定ファイル。音声の設定 ([`AudioSettings`]) と、使う MIDI の入力 ([`MidiInputs`])。
 //!
 //! 置き場所は、利用者の設定フォルダの `preferences.json` (macOS では
 //! `~/Library/Application Support/dev.aoto.app/preferences.json`。`AOTO_PREFERENCES` で別のファイルを指せる)。
@@ -12,6 +12,7 @@
 //!   既定の設定で始め、理由を返す ([`Loaded::warning`]。呼ぶ側が、状態の出来事として知らせる)。読めなかったファイルは、
 //!   次に設定を書くまで、そのまま残す。
 //! - **`pair` (左右を出す組) が無いファイルは、`1/2` と読む** (組を選べる前の aoto が書いたもの)。
+//! - **`midi` が無いファイルは、「すべて」と読む。** 既定のままなら書かない: 選ばないうちは、前の aoto も読める。
 //! - **書くときは、途中で切れても前の中身が残るようにする。** 隣に新しく作ったファイルに書き、ディスクまで届けて
 //!   (`sync_all`) から置き換え、フォルダもディスクまで届ける。
 //! - **設定ファイルは、利用者だけが読み書きできる (0600)。** 書きかけのファイルは、作るときから 0600 で、必ず新しく作る
@@ -21,7 +22,7 @@ use std::fs::{self, File, OpenOptions};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
-use aoto_ipc::AudioSettings;
+use aoto_ipc::{AudioSettings, MidiInputs};
 use serde::{Deserialize, Serialize};
 
 /// ファイルの種類の名前。
@@ -39,13 +40,26 @@ struct Stored {
     format: String,
     version: u32,
     audio: AudioSettings,
+    #[serde(default, skip_serializing_if = "is_default")]
+    midi: MidiInputs,
+}
+
+fn is_default(inputs: &MidiInputs) -> bool {
+    *inputs == MidiInputs::default()
+}
+
+/// ファイルに残す設定。
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct Settings {
+    pub audio: AudioSettings,
+    pub midi: MidiInputs,
 }
 
 /// 読んだ設定。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Loaded {
-    pub audio: AudioSettings,
-    /// 読めなかった理由。そのとき `audio` は既定の設定。
+    pub settings: Settings,
+    /// 読めなかった理由。そのとき `settings` は既定の設定。
     pub warning: Option<String>,
 }
 
@@ -73,7 +87,7 @@ impl Preferences {
     #[must_use]
     pub fn load(&self) -> Loaded {
         let defaults = |warning| Loaded {
-            audio: AudioSettings::default(),
+            settings: Settings::default(),
             warning,
         };
         let Some(path) = &self.path else {
@@ -85,8 +99,8 @@ impl Preferences {
             Err(error) => return defaults(Some(format!("{}: {error}", path.display()))),
         };
         match parse(&text) {
-            Ok(audio) => Loaded {
-                audio,
+            Ok(settings) => Loaded {
+                settings,
                 warning: None,
             },
             Err(reason) => defaults(Some(format!("{}: {reason}", path.display()))),
@@ -102,14 +116,15 @@ impl Preferences {
     /// # Errors
     ///
     /// フォルダを作れない、書きかけの名前がどれもふさがっている、書けない、置き換えられないとき。
-    pub fn save(&self, audio: &AudioSettings) -> io::Result<()> {
+    pub fn save(&self, settings: &Settings) -> io::Result<()> {
         let Some(path) = &self.path else {
             return Ok(());
         };
         let stored = Stored {
             format: FORMAT.to_owned(),
             version: VERSION,
-            audio: audio.clone(),
+            audio: settings.audio.clone(),
+            midi: settings.midi.clone(),
         };
         let mut text = serde_json::to_vec(&stored)?;
         text.push(b'\n');
@@ -158,7 +173,7 @@ fn write_through(mut file: File, text: &[u8]) -> io::Result<()> {
 }
 
 /// ファイルの中身を読む。読めなければ、理由。
-fn parse(text: &[u8]) -> Result<AudioSettings, String> {
+fn parse(text: &[u8]) -> Result<Settings, String> {
     /// 版だけを先に読む (知らない版の中身は、いまの形では読めない)。
     #[derive(Deserialize)]
     struct Envelope {
@@ -183,7 +198,10 @@ fn parse(text: &[u8]) -> Result<AudioSettings, String> {
     }
     let stored: Stored = serde_json::from_slice(text)
         .map_err(|error| format!("cannot read the preferences ({error})"))?;
-    Ok(stored.audio)
+    Ok(Settings {
+        audio: stored.audio,
+        midi: stored.midi,
+    })
 }
 
 #[cfg(test)]
@@ -199,13 +217,15 @@ mod tests {
         dir
     }
 
-    fn chosen() -> AudioSettings {
-        AudioSettings {
+    fn chosen() -> Settings {
+        let midi = MidiInputs::Only(vec!["-7".to_owned()]);
+        let audio = AudioSettings {
             device: DeviceChoice::Id("coreaudio:some device".to_owned()),
             sample_rate: RateChoice::Hz(96_000),
             buffer: BufferChoice::Frames(256),
             pair: "3/4".parse().expect("pair"),
-        }
+        };
+        Settings { audio, midi }
     }
 
     #[test]
@@ -216,16 +236,16 @@ mod tests {
         assert_eq!(
             preferences.load(),
             Loaded {
-                audio: AudioSettings::default(),
+                settings: Settings::default(),
                 warning: None
             }
         );
-        for audio in [chosen(), AudioSettings::default(), chosen()] {
-            preferences.save(&audio).expect("save");
+        for settings in [chosen(), Settings::default(), chosen()] {
+            preferences.save(&settings).expect("save");
             assert_eq!(
                 preferences.load(),
                 Loaded {
-                    audio,
+                    settings,
                     warning: None
                 }
             );
@@ -241,8 +261,12 @@ mod tests {
         assert_eq!(
             text,
             "{\"format\":\"aoto-preferences\",\"version\":1,\"audio\":{\"device\":{\"id\":\"coreaudio:some device\"},\
-             \"sample_rate\":{\"hz\":96000},\"buffer\":{\"frames\":256},\"pair\":\"3/4\"}}\n"
+             \"sample_rate\":{\"hz\":96000},\"buffer\":{\"frames\":256},\"pair\":\"3/4\"},\"midi\":{\"only\":[\"-7\"]}}\n"
         );
+        // 選んでいなければ、書かない (前の aoto も読める)。
+        preferences.save(&Settings::default()).expect("save");
+        let text = fs::read_to_string(dir.join("nested/preferences.json")).expect("read");
+        assert!(!text.contains("midi"), "{text}");
         let _ = fs::remove_dir_all(&dir);
     }
 
@@ -275,7 +299,7 @@ mod tests {
             (
                 &good.replace(
                     "\"buffer\":\"default\"",
-                    "\"buffer\":\"default\",\"midi\":1",
+                    "\"buffer\":\"default\",\"video\":1",
                 ),
                 "cannot read the preferences",
             ),
@@ -314,7 +338,7 @@ mod tests {
         for (text, reason) in cases {
             fs::write(&path, text).expect("write");
             let loaded = preferences.load();
-            assert_eq!(loaded.audio, AudioSettings::default(), "{text}");
+            assert_eq!(loaded.settings, Settings::default(), "{text}");
             let warning = loaded.warning.expect("a warning");
             assert!(warning.contains(reason), "{text}: {warning}");
             assert!(warning.contains("preferences.json"), "{warning}");
@@ -325,13 +349,13 @@ mod tests {
         fs::write(&path, good).expect("write");
         let loaded = preferences.load();
         assert_eq!(loaded.warning, None);
-        assert_eq!(loaded.audio.sample_rate, RateChoice::Hz(44_100));
+        assert_eq!(loaded.settings.audio.sample_rate, RateChoice::Hz(44_100));
         // (これは、組を選べる前の aoto が書いた形でもある: 組は 1/2。)
-        assert_eq!(loaded.audio.pair, ChannelPair::FIRST);
+        assert_eq!(loaded.settings.audio.pair, ChannelPair::FIRST);
         // 次に書けば、読めるファイルになる。
         fs::write(&path, "garbage").expect("write");
         preferences.save(&chosen()).expect("save");
-        assert_eq!(preferences.load().audio, chosen());
+        assert_eq!(preferences.load().settings, chosen());
         let _ = fs::remove_dir_all(&dir);
     }
 
@@ -344,8 +368,8 @@ mod tests {
         preferences.save(&chosen()).expect("save");
         // 置き換える先がフォルダだと、置き換えは失敗する。
         let blocked = Preferences::at(dir.clone());
-        assert!(blocked.save(&AudioSettings::default()).is_err());
-        assert_eq!(preferences.load().audio, chosen());
+        assert!(blocked.save(&Settings::default()).is_err());
+        assert_eq!(preferences.load().settings, chosen());
         let mut left: Vec<_> = fs::read_dir(&dir)
             .expect("dir")
             .map(|entry| entry.expect("entry").file_name())
@@ -372,7 +396,7 @@ mod tests {
         assert_eq!(mode(&path), 0o600);
         // 利用者が 0600 にしてあるファイルを、書き直しても、0600 のまま。
         fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).expect("chmod");
-        preferences.save(&AudioSettings::default()).expect("save");
+        preferences.save(&Settings::default()).expect("save");
         assert_eq!(mode(&path), 0o600);
 
         // 書きかけの名前に、別のファイルへのリンクが置いてある。
@@ -381,7 +405,7 @@ mod tests {
         let planted = dir.join(format!(".preferences.json.{}.0.tmp", std::process::id()));
         std::os::unix::fs::symlink(&victim, &planted).expect("symlink");
         preferences.save(&chosen()).expect("save");
-        assert_eq!(preferences.load().audio, chosen());
+        assert_eq!(preferences.load().settings, chosen());
         assert_eq!(
             fs::read_to_string(&victim).expect("read"),
             "do not truncate me"
@@ -403,10 +427,10 @@ mod tests {
             .expect("write");
         }
         let error = preferences
-            .save(&AudioSettings::default())
+            .save(&Settings::default())
             .expect_err("no name left");
         assert_eq!(error.kind(), io::ErrorKind::AlreadyExists);
-        assert_eq!(preferences.load().audio, chosen());
+        assert_eq!(preferences.load().settings, chosen());
         assert_eq!(
             fs::read_dir(&dir).expect("dir").count(),
             2 + TEMPORARY_NAMES
@@ -418,7 +442,7 @@ mod tests {
     fn without_a_place_nothing_is_read_or_written() {
         let preferences = Preferences::nowhere();
         preferences.save(&chosen()).expect("save");
-        assert_eq!(preferences.load().audio, AudioSettings::default());
+        assert_eq!(preferences.load().settings, Settings::default());
         assert_eq!(preferences.load().warning, None);
     }
 }

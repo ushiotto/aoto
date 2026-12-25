@@ -10,8 +10,8 @@ use aoto_core::Revision;
 use proptest::prelude::*;
 
 use crate::{
-    AudioChange, BufferChoice, ChannelPair, DeviceChoice, DocumentId, Expected, JobId, RateChoice,
-    Request,
+    AudioChange, BufferChoice, ChannelPair, DeviceChoice, DocumentId, Expected, JobId, MidiInputs,
+    RateChoice, Request,
 };
 
 /// 生成器が「いまの文書」の代わりに書く、仮の名前。どのアプリの、どのファイルの文書でもない (出どころが 0)。
@@ -42,7 +42,10 @@ pub fn aim(request: &Request, current: DocumentId) -> Request {
         | Request::AudioDevices
         | Request::Meters
         | Request::AudioSet { .. }
-        | Request::AudioRestart { .. } => {}
+        | Request::AudioRestart { .. }
+        | Request::MidiStatus
+        | Request::MidiSet { .. }
+        | Request::MidiSend { .. } => {}
         Request::Dispatch { expected, .. }
         | Request::Batch { expected, .. }
         | Request::New { expected }
@@ -204,7 +207,7 @@ pub fn audio_change() -> impl Strategy<Value = AudioChange> {
     })
 }
 
-/// 音声の依頼 (状態・一覧・設定・開き直し)。
+/// 音声の依頼 (状態・一覧・設定・開き直し) と、MIDI の依頼。
 pub fn audio() -> impl Strategy<Value = Request> {
     prop_oneof![
         1 => Just(Request::AudioStatus),
@@ -212,6 +215,31 @@ pub fn audio() -> impl Strategy<Value = Request> {
         1 => Just(Request::Meters),
         3 => audio_change().prop_map(Request::audio_set),
         1 => Just(Request::audio_restart()),
+        1 => Just(Request::MidiStatus),
+        1 => midi_inputs().prop_map(Request::midi_set),
+        2 => midi_bytes().prop_map(Request::midi_send),
+    ]
+}
+
+/// MIDI の入力の `id`。実行する側の代わりは、前の 2 つだけがつながっていることにする。
+pub const MIDI_PORTS: [&str; 3] = ["101", "102", "103"];
+
+fn midi_inputs() -> impl Strategy<Value = MidiInputs> {
+    let ids = prop::sample::subsequence(MIDI_PORTS.to_vec(), 0..=3);
+    prop_oneof![
+        1 => Just(MidiInputs::All),
+        3 => ids.prop_map(|ids| MidiInputs::Only(ids.into_iter().map(str::to_owned).collect())),
+    ]
+}
+
+/// 読める列と、でたらめな列。
+fn midi_bytes() -> impl Strategy<Value = Vec<u8>> {
+    let kind = prop::sample::select(vec![0x80u8, 0x90, 0xB0, 0xE0]);
+    let message = (kind, 0u8..16, 0u8..128, 0u8..128);
+    let message = message.prop_map(|(kind, channel, a, b)| [kind | channel, a, b]);
+    prop_oneof![
+        3 => prop::collection::vec(message, 1..4).prop_map(|messages| messages.concat()),
+        1 => prop::collection::vec(any::<u8>(), 0..6),
     ]
 }
 
