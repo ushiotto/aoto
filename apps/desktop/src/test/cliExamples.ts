@@ -1,6 +1,6 @@
 // 画面の下に出る行の例のうち、文書の操作 (読む・新規・開く・保存・前の起動の作業)。src/logic/cli.test.ts が、
 // Command の例と合わせて crates/aoto-cli/fixtures/gui-cli-lines.json に書き出す。
-import type { Command, Request } from "../types";
+import type { AssetSource, Command, Request } from "../types";
 
 /** 断られた保存で、ディスクにあった版の指紋。 */
 const FOUND = { bytes: 1234, sha256: "0123456789abcdef".repeat(4) };
@@ -61,4 +61,19 @@ export const TRANSPORT_EXAMPLES: Command[] = [
   { type: "transport_toggle" },
   { type: "transport_seek", position: { bar: 3, beat: 2, tick: 0 } },
   { type: "transport_seek", position: 12.25 },
+];
+
+const KICK: AssetSource = {
+  name: "my kick.wav",
+  content: { bytes: 144, sha256: "0123456789abcdef".repeat(4) },
+  channels: 1,
+  sample_rate: 48000,
+  frames: 50,
+};
+
+/** 音声ファイルのコマンド (CLI だけ)。 */
+export const ASSET_COMMANDS: Command[] = [
+  { type: "asset_add", source: KICK },
+  { type: "asset_replace", asset: { id: 40 }, source: { ...KICK, name: "-my kick.wav" } },
+  { type: "asset_remove", asset: 1 },
 ];
