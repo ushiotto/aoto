@@ -414,7 +414,7 @@ impl Sink for Stage<'_> {
         self.events += 1;
         if let Some(planned) = self.clip.and_then(|clip| clip.note(note)) {
             self.pool
-                .note_on(frame, note, planned, self.instrument, self.tuning);
+                .note_on(note, planned, self.instrument, self.tuning);
         }
     }
 }

@@ -1,6 +1,6 @@
 //! トラック 1 つぶんの発音プール。決まりは [`super`] に書いてある。
 
-use aoto_core::{ClipId, Instrument, NoteId, SampleFrame, MAX_NOTES_PER_CLIP};
+use aoto_core::{ClipId, Instrument, NoteId, MAX_NOTES_PER_CLIP};
 
 use super::source::{Fade, Tuning, Voice};
 use super::{Census, VOICES_PER_TRACK};
@@ -24,8 +24,8 @@ struct Slot {
     held: bool,
     /// 横取りされて、消えていく途中の前の発音。
     tail: Option<(Voice, Fade)>,
-    /// 発音したフレーム。
-    born: SampleFrame,
+    /// まだ 1 フレームも書いていないか。発音したフレームと再生位置を比べては決めない (位置は巻き戻る)。
+    fresh: bool,
     /// 押さえているノートの、計画の中の添字と ID。
     index: usize,
     note: Option<NoteId>,
@@ -39,7 +39,7 @@ impl Slot {
         voice: None,
         held: false,
         tail: None,
-        born: SampleFrame::ZERO,
+        fresh: false,
         index: 0,
         note: None,
         prev: NONE,
@@ -247,7 +247,7 @@ impl Pool {
     }
 
     /// 新しい発音のための置き場を決める。空きがなければ横取りする。鳴らせなければ `None`。
-    fn allocate(&mut self, now: SampleFrame, tuning: &Tuning) -> Option<u8> {
+    fn allocate(&mut self, tuning: &Tuning) -> Option<u8> {
         let all = u64::MAX >> (64 - VOICES_PER_TRACK);
         let free = !self.voiced & all;
         if free != 0 {
@@ -261,7 +261,7 @@ impl Pool {
         let slot = self.slots.get_mut(usize::from(victim))?;
         let voice = slot.voice?;
         // まだ 1 フレームも鳴っていない発音と、鳴り終わった発音は、消すものがない。そのまま入れ替える。
-        if slot.born != now && !voice.done() {
+        if !slot.fresh && !voice.done() {
             if slot.tail.is_some() {
                 self.census.rejected += 1;
                 return None;
@@ -287,10 +287,9 @@ impl Pool {
         Some(victim)
     }
 
-    /// 添字 `index` のノート `note` が、`now` で発音する。
+    /// 添字 `index` のノート `note` が、次に書くフレームで発音する。
     pub(crate) fn note_on(
         &mut self,
-        now: SampleFrame,
         index: usize,
         note: &PlannedNote,
         instrument: Instrument,
@@ -298,7 +297,7 @@ impl Pool {
     ) {
         // 同じノートを押さえたままなら、先に離す。
         self.note_off(index, tuning);
-        let Some(place) = self.allocate(now, tuning) else {
+        let Some(place) = self.allocate(tuning) else {
             return;
         };
         let Some(slot) = self.slots.get_mut(usize::from(place)) else {
@@ -306,7 +305,7 @@ impl Pool {
         };
         slot.voice = Some(Voice::start(instrument, note, tuning));
         slot.held = true;
-        slot.born = now;
+        slot.fresh = true;
         slot.index = index;
         slot.note = Some(note.id);
         if let Some(holder) = self.holder.get_mut(index) {
@@ -382,6 +381,7 @@ impl Pool {
             if let Some(voice) = slot.voice.as_mut() {
                 lived = lived.max(voice.render(out));
                 ended = voice.done();
+                slot.fresh &= out.is_empty();
             }
             if let Some((voice, fade)) = slot.tail.as_mut() {
                 lived = lived.max(voice.render_fading(fade, out));
