@@ -40,7 +40,7 @@ function moveFocus(step: 1 | -1): void {
  * 窓のキー入力を受け取る、ただ 1 つのリスナー。どのキーが何をするかは src/logic/keymap.ts の表が決め、ここは、
  * その結果を、ボタンと同じ口 (`run` / `runFile`、選択、欄の開け閉め) に渡すだけ。キー専用の送り口は無い。
  *
- * 部品は `onKeyDown` を持たない (src/test/structure.test.ts)。場所は属性 (src/logic/keyFocus.ts) で、引き受ける操作は
+ * 部品は `onKeyDown` を持たない (lint の aoto/no-key-listener)。場所は属性 (src/logic/keyFocus.ts) で、引き受ける操作は
  * src/hooks/useKeyTarget.ts で宣言する。
  */
 export function useKeyboard(wiring: Wiring): void {
