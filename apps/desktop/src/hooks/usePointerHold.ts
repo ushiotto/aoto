@@ -1,22 +1,47 @@
 import { useCallback, useEffect, useEffectEvent, useRef, type PointerEvent } from "react";
+import { useKeyTarget } from "./useKeyTarget";
 
-type Pointer = PointerEvent<HTMLElement>;
+export type Pointer = PointerEvent<HTMLElement>;
 
-/** つかんでいる要素とポインター。 */
+/** 掴んでいるあいだに起きること。どれも、掴んだポインターのものだけが届く。 */
+export interface HoldEvents {
+  /** 動いた。 */
+  move: (e: Pointer) => void;
+  /** 離した。ここだけが、動かした結果を確定してよい。 */
+  drop: (e: Pointer) => void;
+  /**
+   * 離すまで見届けられなくなった: ポインターを取り上げられた (`pointercancel`、`lostpointercapture`)、窓がうしろに回った
+   * (`blur`)、ダイアログが出た。離されたことを、もう知ることができないので、ドラッグはここで終わる。
+   */
+  lost: () => void;
+  /** やめる (Escape)。 */
+  cancel: () => void;
+}
+
+/** 掴める要素すべてに広げて渡す。 */
+export interface HoldHandlers {
+  onPointerMove: (e: Pointer) => void;
+  onPointerUp: (e: Pointer) => void;
+  onPointerCancel: (e: Pointer) => void;
+  onLostPointerCapture: (e: Pointer) => void;
+}
+
 export interface PointerHold {
-  /** 押された要素で、そのポインターをつかむ。 */
-  take: (e: Pointer) => void;
-  /** つかんでいれば、放す。 */
-  release: () => void;
-  /** つかんでいるポインターのイベントか。 */
-  ours: (e: Pointer) => boolean;
+  /**
+   * 押された要素で、そのポインターをつかむ。`onPointerDown` から呼ぶ。別のポインターがつかんでいるあいだは、つかまずに
+   * false を返す: 使う側は、true のときだけドラッグを始める (2 本めの指が、1 本めのドラッグを置き換えない)。
+   */
+  take: (e: Pointer) => boolean;
+  handlers: HoldHandlers;
 }
 
 /**
- * ドラッグのあいだ、ポインターを 1 つつかんでおく。部品が消えたら (デバイスが抜かれた、欄を閉じた) 放す。
- * 窓がうしろに回ったら放して、`onLost` を呼ぶ: うしろにいるあいだに離されたかを、もう知ることができない。
+ * 画面のドラッグは、すべてここを通る: ポインターを 1 つつかみ、終わり方のすべてを受け持つ (`aoto/no-raw-drag` が、
+ * ほかの場所でポインターの動きを聞くのを止める)。使う側は、何が起きたらどうするかだけを {@link HoldEvents} に書く。
+ *
+ * 終わったら (どの終わり方でも、`dragging` が false になっても、部品が消えても) ポインターを放す。知らせは 1 度だけ。
  */
-export function usePointerHold(onLost: () => void): PointerHold {
+export function usePointerHold(dragging: boolean, { move, drop, lost, cancel }: HoldEvents): PointerHold {
   const held = useRef<{ element: Element; pointerId: number } | null>(null);
   const release = useCallback(() => {
     const taken = held.current;
@@ -24,15 +49,20 @@ export function usePointerHold(onLost: () => void): PointerHold {
     if (taken?.element.hasPointerCapture(taken.pointerId) === true)
       taken.element.releasePointerCapture(taken.pointerId);
   }, []);
-  const take = useCallback((e: Pointer) => {
-    e.currentTarget.setPointerCapture(e.pointerId);
-    held.current = { element: e.currentTarget, pointerId: e.pointerId };
-  }, []);
-  const ours = useCallback((e: Pointer) => held.current?.pointerId === e.pointerId, []);
-  const blurred = useEffectEvent(() => {
+  const ours = (e: Pointer) => held.current?.pointerId === e.pointerId;
+
+  /** つかんでいれば、放して、`ending` を呼ぶ。 */
+  const finish = (ending: () => void) => {
     if (held.current === null) return;
     release();
-    onLost();
+    ending();
+  };
+  const taken = (e: Pointer) => {
+    if (ours(e)) finish(lost);
+  };
+
+  const blurred = useEffectEvent(() => {
+    finish(lost);
   });
   useEffect(() => {
     window.addEventListener("blur", blurred);
@@ -40,6 +70,44 @@ export function usePointerHold(onLost: () => void): PointerHold {
       window.removeEventListener("blur", blurred);
     };
   }, []);
+  useKeyTarget(
+    {
+      cancel: () => {
+        finish(cancel);
+      },
+      interrupted: () => {
+        finish(lost);
+      },
+    },
+    { active: dragging, role: "drag" },
+  );
+  useEffect(() => {
+    if (!dragging) release();
+  }, [dragging, release]);
   useEffect(() => release, [release]);
-  return { take, release, ours };
+
+  return {
+    take: (e) => {
+      const other = held.current;
+      // キャプチャがもう無い (つかんだ要素が消えた) もの・同じポインターの押し直しは、終わったドラッグ。
+      if (other !== null && other.pointerId !== e.pointerId && other.element.hasPointerCapture(other.pointerId))
+        return false;
+      e.currentTarget.setPointerCapture(e.pointerId);
+      held.current = { element: e.currentTarget, pointerId: e.pointerId };
+      return true;
+    },
+    handlers: {
+      onPointerMove: (e) => {
+        if (ours(e)) move(e);
+      },
+      onPointerUp: (e) => {
+        if (!ours(e)) return;
+        finish(() => {
+          drop(e);
+        });
+      },
+      onPointerCancel: taken,
+      onLostPointerCapture: taken,
+    },
+  };
 }

@@ -33,6 +33,11 @@ for (const shot of SHOTS) {
     });
 
     const status = page.getByRole("contentinfo");
+    if (shot.opens !== undefined) {
+      await takeReceived(page);
+      await page.getByRole("button", { name: shot.opens, exact: true }).click();
+      expect(await takeReceived(page)).toEqual([]);
+    }
     for (const [index, name] of (shot.clicks ?? []).entries()) {
       const step = script.steps[index];
       if (!step)

@@ -5,6 +5,12 @@ import { isNewer } from "./viewOrder";
 
 /** 答えを待ちはじめてから、下の帯に「応答待ち」と出すまで (ミリ秒)。 */
 export const WAITING_NOTICE_MS = 400;
+/**
+ * 送る直前に作った依頼。null は、送れなかった (対象がもう無い)。`"nothing"` は、押したときも送るときも、することが
+ * 無かった (端で押した −): 失われた操作ではないので、{@link Tally} のどの数にも入れない。
+ */
+export type Built = Request | "nothing" | null;
+
 /** 答えを待つのをやめるまで (ミリ秒)。やめた依頼は、実行されたか分からないものとして扱う。 */
 export const ANSWER_TIMEOUT_MS = 10_000;
 
@@ -52,7 +58,7 @@ export interface Outbox {
    * - `build` は、前提にする表示を受け取って依頼を作る (その表示の文書と revision を前提に添える)。送るものが無ければ null。
    * - `fresh` は、`seen` だけを前提にするか。新規・開く・保存は、確かめたときに見ていたものだけを前提にする。
    */
-  send: (seen: View, build: (base: View) => Request | null, fresh?: boolean) => Promise<Delivery>;
+  send: (seen: View, build: (base: View) => Built, fresh?: boolean) => Promise<Delivery>;
   /**
    * つまみの、絶対値の依頼を 1 つ送る ({@link Replaceable})。
    *
@@ -117,7 +123,7 @@ interface Entry {
   /** 押したときに見ていた文書 (文書の外の依頼には、無い)。 */
   document: View["document"] | null;
   /** 送る直前に、送る依頼を作る。送るものが無ければ null。 */
-  next: () => Request | null;
+  next: () => Built;
   /** 値の置き換えができる依頼なら、何を動かしているか ({@link Outbox.replace})。 */
   what: Replaceable | null;
   settle: (delivery: Delivery) => void;
@@ -217,8 +223,8 @@ export function createOutbox(courier: Courier): Outbox {
     for (let entry = queue.shift(); entry !== undefined; entry = queue.shift()) {
       const own = entry.chain;
       const request = entry.next();
-      if (request === null) {
-        count({ sent: false });
+      if (request === null || request === "nothing") {
+        if (request === null) count({ sent: false });
         entry.settle({ sent: false });
         continue;
       }
@@ -242,7 +248,7 @@ export function createOutbox(courier: Courier): Outbox {
   /** 文書の依頼を、列のうしろに並べる。 */
   const enqueue = (
     seen: View,
-    build: (base: View) => Request | null,
+    build: (base: View) => Built,
     { fresh, what }: { fresh: boolean; what: Replaceable | null },
   ): Promise<Delivery> => {
     const continued = fresh || chain?.base.document !== seen.document || isNewer(seen, chain.base) ? null : chain;
