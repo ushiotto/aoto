@@ -131,6 +131,9 @@ function gripOf(name: string) {
   return panel().getByRole("button", { name: `${name} を並べ替える` });
 }
 
+/** 並べ替えの途中の姿のもの: 掴んでいるデバイスと、入る場所。 */
+const moving = () => document.querySelectorAll(".device.dragging, .device.drop-before");
+
 test("dragging a device sends one move by id when it is dropped", async () => {
   await openChain();
   const grip = gripOf("Bass 6 EQ");
@@ -159,7 +162,9 @@ test("a reorder ends without a request when the chain changes under it, on Escap
   up(grip, 0, 25);
   down(grip, 0, 110);
   move(grip, 0, 25);
+  expect(moving()).toHaveLength(2);
   fireEvent.blur(window);
+  expect(moving()).toHaveLength(0);
   move(grip, 0, 45);
   up(grip, 0, 45);
   expect(requests()).toEqual([]);

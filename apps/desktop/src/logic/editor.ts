@@ -1,10 +1,10 @@
 // 文書の中身を変える操作の、ただ 1 つの入口。値の状態機械 (src/logic/hand.ts)、送る列 (src/logic/outbox.ts)、
 // ジェスチャーの合言葉 (src/logic/gesture.ts) をつなぐ。React にも時計にも依存しない。
-import type { Request, View } from "../types";
+import type { View } from "../types";
 import { commandsOf, type Action } from "./action";
 import { endGesture, gestureKey, grippedGesture, nextGesture, type Gesture } from "./gesture";
 import { EMPTY_HAND, step, valuesIn, withHand, type Hand, type HandEvent, type Send, type TurnEvent } from "./hand";
-import type { Delivery, Outbox } from "./outbox";
+import type { Built, Delivery, Outbox } from "./outbox";
 import { believedOf, commandsRequest } from "./request";
 
 /** 送ったもの (送らなかったもの) の行く末を、画面に出す。 */
@@ -60,10 +60,31 @@ export function createEditor({ outbox, now, changed }: Wiring): Editor {
   };
 
   /** つまみの値ではない操作を送る。 */
-  const operate = async (view: View, build: (base: View) => Request | null, show: Show) => {
+  const operate = async (view: View, build: (base: View) => Built, show: Show) => {
     const delivery = await outbox.send(view, build);
     apply({ kind: "delivered", edit: null, delivery });
     show(delivery);
+  };
+
+  /**
+   * 押したときの画面では、することが無かった操作 (0 小節での −、上の端での ＋)。画面は、前の操作の答えを待っているだけかも
+   * しれない: 送るかどうかは、前の依頼が通ったあとの値で決める。することがまだ無ければ、送らない。
+   *
+   * 合言葉は、続いていたジェスチャーの続きになるときだけ付ける。続きでなければ、これだけで Undo の 1 段。
+   */
+  const reconsider = (view: View, action: Action, show: Show) => {
+    const before = gesture;
+    const pressed = now();
+    const build = (base: View): Built => {
+      const latest = commandsOf(action, base.project);
+      const [first] = latest;
+      // つまみの値は、答えを待つ値も重ねて決めてある (withHand)。
+      if (first === undefined || valuesIn(latest) !== null) return "nothing";
+      const next = nextGesture(before, first, believedOf(view), pressed);
+      const key = next?.key === before?.key ? gestureKey(next, first) : undefined;
+      return commandsRequest(latest, believedOf(base), key);
+    };
+    void operate(view, build, show);
   };
 
   return {
@@ -77,7 +98,10 @@ export function createEditor({ outbox, now, changed }: Wiring): Editor {
         return;
       }
       const [first] = commands;
-      if (first === undefined) return;
+      if (first === undefined) {
+        reconsider(view, action, show);
+        return;
+      }
       gesture = nextGesture(gesture, first, believedOf(view), now());
       const key = gestureKey(gesture, first);
       // 送る Command は、送る直前の表示から作り直す (続けて押した ＋ は、前の ＋ が通ったあとの値から 1 つ進める)。

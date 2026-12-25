@@ -11,6 +11,9 @@ import type { Script } from "./stage";
 const CLIP = "<track> シーン1 <clip>";
 /** 下の帯の、音声の設定の欄を開くボタン。 */
 const PREFERENCES = "音声の設定";
+/** 帯の、メトロノームの設定の欄を開くボタンと、開いた欄。 */
+const CLICK_SETTINGS = "メトロノームの設定";
+const CLICK_PANEL = ".click-panel";
 
 async function centerOf(element: Locator) {
   const box = await element.boundingBox();
@@ -115,13 +118,14 @@ async function openSession(page: Page, state: Script) {
 
 /**
  * 操作の前に、ショートカットの一覧を閉じ、ピアノロールと音声の設定の欄を開いた状態へ戻す (空のスロットを押すとピアノロールが、
- * 閉じるボタンか下の帯のボタンを押すと音声の設定の欄が閉じる)。デバイスチェーンの欄は閉じておく (visual/mapChain.ts が調べる)。部品を数えたときと同じ並びにする。
+ * 閉じるボタンか下の帯のボタンを押すと音声の設定の欄が閉じる)。デバイスチェーンの欄は閉じておく (visual/mapChain.ts が調べる)。
+ * メトロノームの設定の欄も閉じておく ({@link clickSurvey} が調べる)。部品を数えたときと同じ並びにする。
  * 何が出ているかは 1 往復で読む (操作のたびに通るので)。
  */
 async function restore(page: Page) {
   const hidden = await page.evaluate(
     (selectors) => selectors.filter((selector) => document.querySelector(selector) === null),
-    ["[role=alertdialog]", ".roll-bar", "section.chain", ".prefs"],
+    ["[role=alertdialog]", ".roll-bar", "section.chain", ".prefs", CLICK_PANEL],
   );
   if (!hidden.includes("[role=alertdialog]")) {
     await page.getByRole("alertdialog", { name: SHORTCUTS }).waitFor();
@@ -129,6 +133,7 @@ async function restore(page: Page) {
   }
   if (hidden.includes(".roll-bar")) await page.getByRole("button", { name: CLIP }).click();
   if (!hidden.includes("section.chain")) await page.getByRole("button", { name: "デバイスチェーンを閉じる" }).click();
+  if (!hidden.includes(CLICK_PANEL)) await page.getByRole("button", { name: CLICK_SETTINGS, exact: true }).click();
   if (hidden.includes(".prefs")) await page.getByRole("button", { name: PREFERENCES, exact: true }).click();
 }
 
@@ -174,10 +179,29 @@ export function sessionSurveys(name: string, state: Script): Survey[] {
   ];
 }
 
-/** 画面の領域 (デバイスチェーンの欄も開いた状態)。 */
+/** メトロノームの設定の欄を開いて、中の部品を 1 つずつ。 */
+export const clickSurvey = (state: Script): Survey => ({
+  id: "click-panel",
+  size: SLICE,
+  items: async (page) => {
+    await open(page, state, { lenient: true });
+    await page.getByRole("button", { name: CLICK_SETTINGS, exact: true }).click();
+    const controls = page.locator(CLICK_PANEL).locator(CONTROLS);
+    return Array.from({ length: await controls.count() }, (_, index) => async () => {
+      const element = controls.nth(index);
+      const control = await describeControl(element);
+      await takeReceived(page);
+      await element.click();
+      return [{ ...control, gesture: "クリック", sends: sendsOf(await takeReceived(page)) }];
+    });
+  },
+});
+
+/** 画面の領域 (デバイスチェーンと、メトロノームの設定の欄も開いた状態)。 */
 export async function regionsOf(page: Page, state: Script): Promise<Region[]> {
   await openSession(page, state);
   await page.getByRole("button", { name: "<track> のデバイスチェーン", exact: true }).click();
+  await page.getByRole("button", { name: CLICK_SETTINGS, exact: true }).click();
   const regions: Region[] = [];
   for (const element of await page.locator(REGIONS).all()) {
     regions.push({

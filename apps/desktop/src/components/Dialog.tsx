@@ -63,7 +63,7 @@ export function Dialog<C extends string>({ title, buttons, escape, onChoose, chi
             onChoose(escape);
           },
         },
-    { modal: true },
+    { role: "dialog" },
   );
   return (
     <div className="dialog-backdrop" onClickCapture={firstClickOnly} {...keyArea("dialog")} {...target}>

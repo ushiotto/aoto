@@ -98,6 +98,8 @@ const EXAMPLES: Request[] = [
   },
   { op: "dispatch", command: { type: "tempo_set", bpm: 90 }, expected_revision: 3, gesture: "my gesture's key" },
   { op: "dispatch", command: { type: "tempo_set", bpm: 175 }, ...SEEN, gesture: "tempo:12" },
+  // 答えを待って続けて押した、負の音量 (前提は進み、合言葉は始めたときのまま)。
+  { op: "dispatch", command: { type: "metronome_set_level", db: -13.5 }, ...SEEN, gesture: "click:11" },
   {
     op: "dispatch",
     command: { type: "device_set_param", track: { id: 7 }, device: { id: 12 }, param: "gain_db", value: -3 },

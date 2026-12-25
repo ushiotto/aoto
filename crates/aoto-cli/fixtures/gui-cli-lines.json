@@ -2638,6 +2638,19 @@
     "request": {
       "op": "dispatch",
       "command": {
+        "type": "metronome_set_level",
+        "db": -13.5
+      },
+      "expected_document": "9f3c2a1b00e4d571.2",
+      "expected_revision": 12,
+      "gesture": "click:11"
+    },
+    "line": "aoto --live metronome-set-level --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12 --gesture click:11 -- -13.5"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
         "type": "device_set_param",
         "track": {
           "id": 7
