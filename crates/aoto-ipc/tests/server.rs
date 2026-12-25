@@ -79,6 +79,7 @@ impl State {
             playhead: aoto_ipc::Playhead::AT_START,
             view: session.view(),
             path: None,
+            dirty: false,
             document: self.document(),
             sequence: self.runs.load(Ordering::SeqCst) as u64,
             recovery: Vec::new(),
@@ -86,6 +87,8 @@ impl State {
             protection: aoto_ipc::Protection::Protected,
             recovered: None,
             audio: None,
+            job: None,
+            started: None,
             files: Box::default(),
         }
     }
@@ -165,6 +168,7 @@ fn answer(session: &Session, sequence: usize) -> Answer {
         playhead: aoto_ipc::Playhead::AT_START,
         view: session.view(),
         path: None,
+        dirty: false,
         document: document(),
         sequence: sequence as u64,
         recovery: Vec::new(),
@@ -172,6 +176,8 @@ fn answer(session: &Session, sequence: usize) -> Answer {
         protection: aoto_ipc::Protection::Protected,
         recovered: None,
         audio: None,
+        job: None,
+        started: None,
         files: Box::default(),
     }
 }

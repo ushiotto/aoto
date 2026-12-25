@@ -588,6 +588,28 @@ pub struct Shown {
     pub files: AssetAnswer,
 }
 
+impl From<Answer> for Shown {
+    /// 起動中のアプリの答えを、CLI が書き出す形に。
+    fn from(answer: Answer) -> Self {
+        Self {
+            view: answer.view,
+            document: answer.document,
+            open: Some(Open {
+                path: answer.path,
+                dirty: answer.dirty,
+            }),
+            sequence: Some(answer.sequence),
+            playhead: answer.playhead,
+            recovery: answer.recovery,
+            recovery_bytes: answer.recovery_bytes,
+            protection: Some(answer.protection),
+            recovered: answer.recovered,
+            job: answer.job.map(|job| *job),
+            files: *answer.files,
+        }
+    }
+}
+
 /// アプリが、文書をどのファイルとして開いているか。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Open {

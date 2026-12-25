@@ -151,6 +151,7 @@ fn slow_clients_sending_maximal_lines_stay_within_the_stated_memory_and_others_a
             playhead: aoto_ipc::Playhead::AT_START,
             view: view.clone(),
             path: None,
+            dirty: false,
             document: DocumentId::named(b""),
             sequence: 0,
             recovery: Vec::new(),
@@ -158,6 +159,8 @@ fn slow_clients_sending_maximal_lines_stay_within_the_stated_memory_and_others_a
             protection: aoto_ipc::Protection::Protected,
             recovered: None,
             audio: None,
+            job: None,
+            started: None,
             files: Box::default(),
         })
     })

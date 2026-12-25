@@ -88,6 +88,24 @@ pub enum JobKind {
     Recover,
 }
 
+impl JobKind {
+    /// JSON に書かれる名前。
+    #[must_use]
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Import => "import",
+            Self::Locate => "locate",
+            Self::Collect => "collect",
+            Self::Verify => "verify",
+            Self::Unused => "unused",
+            Self::Purge => "purge",
+            Self::Restore => "restore",
+            Self::Save => "save",
+            Self::Recover => "recover",
+        }
+    }
+}
+
 /// 仕事がどこまで来たか。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]

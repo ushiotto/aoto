@@ -7,6 +7,7 @@
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
+use std::time::Duration;
 
 use aoto_audiofile::{Format, WavWriter};
 use aoto_core::{
@@ -15,8 +16,8 @@ use aoto_core::{
 };
 use aoto_engine::{render_blocks, Export, Stats};
 use aoto_ipc::{
-    Answer, AudioChange, BufferChoice, ChannelPair, DeviceChoice, DocumentId, Expected,
-    FileIdentity, RateChoice, Request, Response, Shown,
+    Answer, AudioChange, BufferChoice, ChannelPair, DeviceChoice, DocumentId, Expected, Failure,
+    FileIdentity, Job, JobId, JobState, RateChoice, Request, Response, Shown,
 };
 use clap::{Parser, Subcommand};
 
@@ -53,7 +54,13 @@ mod parity;
         何も変わっていない。もう 1 度実行する\n  \
         7  実行されたが、ディスクへの書き出しを確かめられなかった (\"kind\":\"not_durable\")。**コマンドは実行されている**:\n     \
         ファイルは新しい中身に置き換わっている (前の起動の作業を捨てたなら、もう消えている)。電源が切れると、元に戻るかもしれない。\n     \
-        同じコマンドをもう 1 度実行しない (編集なら、2 度当たる)。show で確かめる。--live save なら、もう 1 度保存すれば書き出しをやり直す\n\n\
+        同じコマンドをもう 1 度実行しない (編集なら、2 度当たる)。show で確かめる。--live save なら、もう 1 度保存すれば書き出しをやり直す\n  \
+        8  (--live) 仕事をやめた (\"kind\":\"cancelled\")。頼まれてやめたほか、別のプロジェクトに替わった・別の場所に保存した・\n     \
+        アプリを終えたとき。何も変わっておらず、書きかけも残っていない\n  \
+        9  (--live) 別の仕事が進んでいるので、始めなかった (\"kind\":\"job_running\")。何も変わっていない。待つか、job-cancel でやめる\n\n\
+        音声ファイルの中身を読み書きするコマンド (asset-*、音声ファイルを持っていく save と recover) は、起動中のアプリでは\n\
+        仕事になる: アプリは、そのあいだもほかのコマンドに答える。コマンドは、仕事が終わるまで待ってから、結果と終了コードを返す。\n\
+        途中で止めても (Ctrl-C)、仕事は進む。様子は --live show の \"job\"、やめるのは --live job-cancel\n\n\
         同じプロジェクトファイルを同時に書き換える aoto は、1 つずつ順に進む (あとの aoto は、先の aoto が保存した中身を読む)。\n\
         だから、同時に実行した編集はどれも消えない。見ていた状態にだけ当てたいときは --expected-revision を付ける。\n\
         起動中のアプリの保存 (--live save) は、開いたあとでファイルが変わっていたら、上書きせずに終了コード 5 で断る"
@@ -187,6 +194,17 @@ enum Action {
     /// asset-restore で戻せる。隔離して 30 日たったものは、使われていないと確かめ直してから消す。
     /// 何が使われているかを言い切れなければ (ほかの aoto が同じ曲を開いている、読めない記録がある、など)、何も変えずに断る
     AssetPurge,
+    /// (--live のみ) 進んでいる仕事 (音声ファイルの取り込みなど) か、最近終わった仕事の結果を見る。何も変えない。
+    /// 終わっていれば、その仕事を始めたコマンドと同じ結果と終了コードになる
+    JobStatus {
+        /// 仕事の名前 (show の "job" の "id")
+        job: JobId,
+    },
+    /// (--live のみ) 進んでいる仕事をやめる。書きかけは片付き、プロジェクトも保存先も変わらない
+    JobCancel {
+        /// この仕事のときだけやめる。省くと、いま進んでいるもの
+        job: Option<JobId>,
+    },
     /// (--live のみ) 隔離した音声ファイルを、もとの場所に戻す
     AssetRestore {
         /// 隔離のフォルダの名前 (asset-unused の "quarantine" に出る)。省くと、すべて
@@ -466,7 +484,7 @@ fn run_with(cli: &Cli, socket: &Path) -> Result<String, CliError> {
     // ファイルモードでは、場所を 1 度だけ決める。読むのも、書くのも、文書の名前も、そこから。
     let file = aoto_app::ProjectFile::at(&cli.project);
     let (shown, source) = if cli.live {
-        let answer = run_live(socket, &absolute_paths(request)?)?;
+        let answer = run_live(socket, &absolute_paths(request)?, &mut show_progress)?;
         if let Some(audio) = answer.audio {
             // 受け付けられたのに開けなかった設定は、成功として返さない (設定は変わっていない)。
             if audio.outcome == Some(aoto_ipc::AudioOutcome::Reverted) {
@@ -474,18 +492,8 @@ fn run_with(cli: &Cli, socket: &Path) -> Result<String, CliError> {
             }
             return Ok(serde_json::to_string_pretty(&audio)?);
         }
-        let shown = Shown {
-            view: answer.view,
-            document: answer.document,
-            sequence: Some(answer.sequence),
-            playhead: answer.playhead,
-            recovery: answer.recovery,
-            recovery_bytes: answer.recovery_bytes,
-            protection: Some(answer.protection),
-            recovered: answer.recovered,
-            files: *answer.files,
-        };
-        (shown, answer.path)
+        let source = answer.path.clone();
+        (Shown::from(answer), source)
     } else {
         let answer = run_file(&file, &request)?;
         let files = aoto_ipc::AssetAnswer::from(&answer);
@@ -499,11 +507,13 @@ fn run_with(cli: &Cli, socket: &Path) -> Result<String, CliError> {
                 mix_parameters: aoto_core::MixCatalog,
             },
             document: file.document(),
+            open: None,
             sequence: None,
             recovery: Vec::new(),
             recovery_bytes: 0,
             protection: None,
             recovered: None,
+            job: None,
             files,
         };
         (shown, Some(file.path().to_owned()))
@@ -552,6 +562,8 @@ fn request(cli: &Cli, input: impl std::io::Read) -> Result<Request, CliError> {
             | Action::Render { .. }
             | Action::AssetVerify
             | Action::AssetUnused
+            | Action::JobStatus { .. }
+            | Action::JobCancel { .. }
             | Action::AudioStatus
             | Action::AudioDevices
             | Action::Meters
@@ -603,6 +615,8 @@ fn request(cli: &Cli, input: impl std::io::Read) -> Result<Request, CliError> {
             folder: folder.clone(),
             expected,
         },
+        Action::JobStatus { job } => Request::JobStatus { job: *job },
+        Action::JobCancel { job } => Request::JobCancel { job: *job },
         Action::New => Request::New { expected },
         Action::Open { path } => Request::Open {
             path: path.clone(),
@@ -726,6 +740,8 @@ fn absolute_paths(request: Request) -> Result<Request, CliError> {
             expected,
         },
         Request::Show
+        | Request::JobStatus { .. }
+        | Request::JobCancel { .. }
         | Request::AssetVerify
         | Request::AssetUnused
         | Request::AssetPurge { .. }
@@ -747,14 +763,93 @@ fn absolute_paths(request: Request) -> Result<Request, CliError> {
 /// 起動中のアプリに対して実行する。画面と音にそのまま反映される。
 /// 実行されうるのは、最初に送った 1 通だけ。応答が届く前に接続が切れたら、同じ `id` で 1 度だけ尋ね直し、
 /// それでも分からなければ「結果は分からない」で終わる (`aoto_ipc::call`)。
-fn run_live(socket: &Path, request: &Request) -> Result<Answer, CliError> {
-    match aoto_ipc::call(socket, request) {
+///
+/// 依頼が仕事を始めたら (音声ファイルの取り込みなど)、終わるまで尋ね続け、その結果を、依頼への答えとして返す。
+/// そのあいだ、進み具合を `progress` に渡す (終わったら `None`)。途中で止められても (Ctrl-C)、仕事は進む。
+fn run_live(
+    socket: &Path,
+    request: &Request,
+    progress: &mut dyn FnMut(Option<&Job>),
+) -> Result<Answer, CliError> {
+    let ask = |request: &Request| match aoto_ipc::call(socket, request) {
         Ok(Response::Ok(answer)) => Ok(*answer),
         Ok(Response::Error(failure)) => Err(CliError::App(failure)),
         Err(source) => Err(CliError::AppUnreachable {
             path: socket.to_owned(),
             source,
         }),
+    };
+    let answer = ask(request)?;
+    let Some(job) = answer.started else {
+        return Ok(answer);
+    };
+    let mut pause = FIRST_POLL;
+    loop {
+        std::thread::sleep(pause);
+        pause = pause.saturating_mul(2).min(POLL);
+        let answer = match ask(&Request::JobStatus { job }) {
+            // 混んでいるだけ。仕事のことは、また尋ねる。
+            Err(CliError::App(Failure::Busy | Failure::Timeout)) => continue,
+            Err(CliError::App(Failure::NoSuchJob { .. }) | CliError::AppUnreachable { .. }) => {
+                progress(None);
+                return Err(CliError::App(Failure::OutcomeUnknown {
+                    message: format!(
+                        "the app stopped answering about job {job}, which this command started \
+                         (the app may have quit). Whether it finished is unknown"
+                    ),
+                }));
+            }
+            answer => answer,
+        };
+        match answer {
+            Ok(answer) => match answer.job {
+                Some(ref now) if now.id == job && now.state != JobState::Done => {
+                    progress(Some(now));
+                }
+                _ => {
+                    progress(None);
+                    // 書き出すものは、仕事にならない依頼と同じ形。
+                    return Ok(Answer {
+                        job: None,
+                        ..answer
+                    });
+                }
+            },
+            Err(error) => {
+                progress(None);
+                return Err(error);
+            }
+        }
+    }
+}
+
+/// 仕事の結果を尋ねる間隔。すぐに終わるものを待たせないよう、短いところから延ばす。
+const FIRST_POLL: Duration = Duration::from_millis(10);
+const POLL: Duration = Duration::from_millis(200);
+
+/// 進み具合を、標準エラーに書く (端末のときだけ: ファイルやパイプに書くのは、これまでどおりエラーの JSON だけ)。
+fn show_progress(job: Option<&Job>) {
+    use std::io::IsTerminal as _;
+    let mut to = std::io::stderr();
+    if to.is_terminal() {
+        let line = job.map_or_else(String::new, progress_line);
+        // 書けなくても、仕事には関わらない。
+        let _ = write!(to, "\r\x1b[K{line}").and_then(|()| to.flush());
+    }
+}
+
+/// 進み具合の 1 行 (`import 42% (450 / 1024 MiB)`)。
+fn progress_line(job: &Job) -> String {
+    const MIB: u64 = 1024 * 1024;
+    let name = job.kind.name();
+    let done = job.done_bytes / MIB;
+    match (job.state, job.total_bytes) {
+        (JobState::Cancelling, _) => format!("{name}: cancelling"),
+        (_, None) => name.to_owned(),
+        (_, Some(total)) => {
+            let percent = job.done_bytes.saturating_mul(100) / total.max(1);
+            format!("{name} {percent}% ({done} / {} MiB)", total / MIB)
+        }
     }
 }
 
@@ -821,6 +916,10 @@ const EXIT_CONFLICT: u8 = 5;
 const EXIT_LOCKED: u8 = 6;
 /// 実行されたが、ディスクへの書き出しを確かめられなかった (`not_durable`)。ほかの失敗と違って、状態は変わっている。
 const EXIT_NOT_DURABLE: u8 = 7;
+/// 仕事をやめた (`cancelled`)。
+const EXIT_CANCELLED: u8 = 8;
+/// 別の仕事が進んでいるので、始めなかった (`job_running`)。
+const EXIT_JOB_RUNNING: u8 = 9;
 
 /// 失敗を、標準エラーに書く 1 行 (JSON) と終了コードにする。
 ///
@@ -856,11 +955,14 @@ fn failure_report(error: &CliError) -> (String, u8) {
             | aoto_ipc::Failure::Stale { .. }
             | aoto_ipc::Failure::Unsaved { .. }
             | aoto_ipc::Failure::Quitting { .. }
+            | aoto_ipc::Failure::NoSuchJob { .. }
             | aoto_ipc::Failure::Audio { .. }
             | aoto_ipc::Failure::ProtocolMismatch { .. } => EXIT_FAILED,
             aoto_ipc::Failure::Conflict { .. } => EXIT_CONFLICT,
             aoto_ipc::Failure::Locked { .. } => EXIT_LOCKED,
             aoto_ipc::Failure::NotDurable { .. } => EXIT_NOT_DURABLE,
+            aoto_ipc::Failure::Cancelled { .. } => EXIT_CANCELLED,
+            aoto_ipc::Failure::JobRunning { .. } => EXIT_JOB_RUNNING,
         };
     }
     // プロジェクトファイルに対する依頼の断りも、起動中のアプリの断りと同じ種類・同じ終了コードにする。
@@ -1139,8 +1241,19 @@ mod tests {
         assert_eq!(parse(&["undo"]), Action::Command(Command::Undo));
     }
 
+    /// 子プロセスを作ることと、使われていない音声ファイルの隔離を、重ねない。
+    ///
+    /// 子プロセスは、作られてから exec までのあいだ、このプロセスが開いているものをすべて持つ。フォルダの押さえ (`flock`) も
+    /// そのひとつなので、重なると、隔離は「ほかの aoto が開いている」と断られる。アプリと CLI は子プロセスを作らない。
+    pub(crate) fn not_while_purging() -> std::sync::MutexGuard<'static, ()> {
+        static ONE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+        ONE.lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
     /// ターミナルに貼り付けたときと同じように、シェル (`sh`) に行を語へ分けさせる。
     fn shell_words(line: &str) -> Vec<String> {
+        let _alone = not_while_purging();
         let output = std::process::Command::new("sh")
             .args(["-c", &format!("printf '%s\\0' {line}")])
             .output()
@@ -1433,6 +1546,7 @@ mod tests {
                 playhead: aoto_ipc::Playhead::AT_START,
                 view: aoto_app::execute_on_file(&project, &Request::Show).expect("load"),
                 path: Some(project.clone()),
+                dirty: false,
                 document: DocumentId::named(b"mock"),
                 sequence: 0,
                 recovery: Vec::new(),
@@ -1440,6 +1554,8 @@ mod tests {
                 protection: aoto_ipc::Protection::Protected,
                 recovered: None,
                 audio: None,
+                job: None,
+                started: None,
                 files: Box::default(),
             },
         );
@@ -1574,6 +1690,7 @@ mod tests {
                 playhead: aoto_ipc::Playhead::AT_START,
                 view: session.view(),
                 path: None,
+                dirty: false,
                 document: DocumentId::named(b"mock"),
                 sequence: 0,
                 recovery: Vec::new(),
@@ -1581,6 +1698,8 @@ mod tests {
                 protection: aoto_ipc::Protection::Protected,
                 recovered: None,
                 audio: None,
+                job: None,
+                started: None,
                 files: Box::default(),
             },
         );
