@@ -41,7 +41,7 @@ function bare(node: ESTree.Node): ESTree.Node {
 }
 
 /** 式がとりうる文字列のすべて。このファイルを読むだけでは決まらなければ null。 */
-function textsOf(context: Context, wrapped: ESTree.Node, depth = 0): Texts {
+export function textsOf(context: Context, wrapped: ESTree.Node, depth = 0): Texts {
   if (depth > MAX_DEPTH) return null;
   const node = bare(wrapped);
   const next = (child: ESTree.Node | null) => (child === null ? null : textsOf(context, child, depth + 1));
@@ -74,7 +74,7 @@ function memberOf(context: Context, node: ESTree.MemberExpression, depth: number
 }
 
 /** `foo.bar` / `foo["bar"]` / `{ bar: ... }` の `bar`。決まらなければ undefined。 */
-function nameOf(context: Context, node: ESTree.Node, computed: boolean, depth = 0): string | undefined {
+export function nameOf(context: Context, node: ESTree.Node, computed: boolean, depth = 0): string | undefined {
   if (!computed && node.type === "Identifier") return node.name;
   const texts = textsOf(context, node, depth + 1);
   return texts?.length === 1 ? texts[0] : undefined;

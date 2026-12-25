@@ -124,6 +124,20 @@ fn toggle_click() -> Step {
     })
 }
 
+/// メトロノームの設定の欄の、カウントインの ＋ を押す。
+fn count_in_up() -> Step {
+    Box::new(|project| Command::CountInSet {
+        bars: project.transport.metronome.count_in_bars + 1,
+    })
+}
+
+/// メトロノームの設定の欄の、音量の ＋ を押す。
+fn click_level_up() -> Step {
+    Box::new(|project| Command::MetronomeSetLevel {
+        db: project.transport.metronome.level_db + 1.0,
+    })
+}
+
 /// 拍子の分子の ＋ を押す。
 fn numerator_up() -> Step {
     Box::new(|project| {
@@ -448,6 +462,10 @@ fn scripts() -> Vec<Script> {
         script("transport", Session::demo())
             .setup(transport_setup())
             .steps(vec![toggle_loop(), toggle_click(), press_play()]),
+        // 音量は、画面に出るいちばん長い値 (小数 1 桁) から始める。
+        script("click_settings", Session::demo())
+            .setup(vec![Command::MetronomeSetLevel { db: -21.5 }])
+            .steps(vec![count_in_up(), click_level_up()]),
         // シーン 3 を鳴らしながら、Lead を止め、Bass の別のクリップを待たせ、Kick を起動し直す (どれも、次の小節を待つ)。
         script("launching", Session::demo())
             .setup(vec![

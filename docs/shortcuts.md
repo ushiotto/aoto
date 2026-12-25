@@ -62,6 +62,8 @@
 | トラックをミュートする・戻す | — | Tab でボタンへ移り、Enter か Space | `aoto --live track-set-mute` |
 | トラックをソロにする・戻す | — | Tab でボタンへ移り、Enter か Space | `aoto --live track-set-solo` |
 | トラックを録音の対象にする・外す | — | Tab でボタンへ移り、Enter か Space | `aoto --live track-set-arm` |
+| メトロノームの音量を変える | — | 「メトロノームの設定」を開き、Tab でボタンへ移り、Enter か Space | `aoto --live metronome-set-level` |
+| カウントインの小節数を変える (0 で切) | — | 「メトロノームの設定」を開き、Tab でボタンへ移り、Enter か Space | `aoto --live count-in-set` |
 | マスターの音量を変える | — | Tab でボタンへ移り、Enter か Space | `aoto --live master-set-volume` |
 | クリップの長さを半分・倍にする | — | Tab でボタンへ移り、Enter か Space | `aoto --live clip-set-length` |
 | クリップのノートをすべて消す | — | Tab でボタンへ移り、Enter か Space | `aoto --live notes-clear` |
@@ -79,6 +81,7 @@
 | 前の起動の、保存していない作業を取り戻す | — | Tab でボタンへ移り、Enter か Space | `aoto --live recover [--force] <JOURNAL>` |
 | 前の起動の、保存していない作業を捨てる | — | Tab でボタンへ移り、Enter か Space | `aoto --live recovery-discard <JOURNAL>` |
 | 前の起動の、保存していない作業の一覧を出す | — | Tab でボタンへ移り、Enter か Space | — |
+| メトロノームの設定の欄を開く・閉じる | — | Tab でボタンへ移り、Enter か Space | — |
 | トラックのデバイスチェーンの欄を開く・閉じる | — | Tab でボタンへ移り、Enter か Space | — |
 | デバイスチェーンの欄を閉じる | — | Tab でボタンへ移り、Enter か Space | — |
 | デバイスのつまみを開く | — | Tab でボタンへ移り、Enter か Space | — |

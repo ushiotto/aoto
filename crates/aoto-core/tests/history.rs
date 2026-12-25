@@ -567,6 +567,24 @@ fn a_batch_across_two_tracks_never_merges_even_when_its_parameters_differ() {
     assert_eq!(s.undo_depth(), 2);
 }
 
+/// 画面の ＋ を続けて押したときと同じ: メトロノームの音量は 1 段にまとまり、カウントインの小節数とはまとまらない。
+#[test]
+fn the_metronome_level_merges_in_one_gesture_and_not_with_the_count_in() {
+    let mut s = Session::demo();
+    let before = s.project().clone();
+    for db in [-11.0, -10.0, -9.0] {
+        s.dispatch_with(&Command::MetronomeSetLevel { db }, None, Some("click:0"))
+            .expect("level");
+    }
+    assert_eq!(s.undo_depth(), 1);
+    s.dispatch_with(&Command::CountInSet { bars: 1 }, None, Some("click:0"))
+        .expect("count-in");
+    assert_eq!(s.undo_depth(), 2);
+    s.dispatch(&Command::Undo).expect("undo");
+    s.dispatch(&Command::Undo).expect("undo");
+    assert_eq!(s.project(), &before);
+}
+
 #[test]
 fn a_gesture_merges_only_the_same_key_and_the_same_target() {
     let mut s = Session::demo();

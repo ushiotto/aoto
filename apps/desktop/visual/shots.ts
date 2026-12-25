@@ -15,6 +15,8 @@ export interface Shot {
   script: keyof typeof SCRIPTS;
   /** 開いているファイル。無ければ、まだ保存していないプロジェクト。 */
   path?: string;
+  /** 先に押す、画面だけの欄を開くボタン (アクセシブルな名前)。何も送らない。 */
+  opens?: string;
   /** 順に押すボタン (アクセシブルな名前)。 */
   clicks?: string[];
   /** そのあと、このトラックのデバイスチェーンの欄を開き、このデバイス (`<番号> <種類>`) のつまみを出す。何も送らない。 */
@@ -100,6 +102,13 @@ export const SHOTS: Shot[] = [
     shows: "トランスポートの帯: 7/8、ループとメトロノームを入れて、2 小節めの途中から再生している",
     script: "transport",
     clicks: ["ループ", "メトロノーム", "再生"],
+  },
+  {
+    name: "click-settings",
+    shows: "メトロノームの設定の欄を開き、カウントインを 1 小節に、音量を 1 dB 上げた",
+    script: "click_settings",
+    opens: "メトロノームの設定",
+    clicks: ["カウントインの小節数を上げる", "メトロノームの音量を上げる"],
   },
   {
     name: "transport-error",

@@ -1,11 +1,9 @@
-import { useEffect, useEffectEvent, useId, useRef, type PointerEvent } from "react";
+import { useEffect, useEffectEvent, useId, useRef } from "react";
 import type { TurnEvent } from "../logic/hand";
 import type { Turn } from "../logic/turn";
 import type { DeviceId, ParamId } from "../types";
-import { useKeyTarget } from "./useKeyTarget";
-import { usePointerHold } from "./usePointerHold";
+import { usePointerHold, type HoldHandlers, type Pointer } from "./usePointerHold";
 
-type Pointer = PointerEvent<HTMLElement>;
 /** ポインターの位置を、向きごとの、つまみ 1 本ぶんの長さを 1 とする数にする。 */
 type Reading = (e: Pointer) => readonly number[];
 
@@ -21,12 +19,7 @@ export interface Turning {
   /** `params` を掴む。`onPointerDown` から呼ぶ。 */
   begin: (e: Pointer, params: readonly ParamId[], reading: Reading) => void;
   /** 掴める要素すべてに広げて渡す。 */
-  handlers: {
-    onPointerMove: (e: Pointer) => void;
-    onPointerUp: (e: Pointer) => void;
-    onPointerCancel: () => void;
-    onLostPointerCapture: () => void;
-  };
+  handlers: HoldHandlers;
 }
 
 /**
@@ -42,22 +35,20 @@ export function useTurn(device: DeviceId, { drag, turn }: Grasp): Turning {
   const leave = () => {
     turn({ kind: "release", grip: grip() });
   };
-  const { take, release, ours } = usePointerHold(leave);
-  const end = () => {
-    leave();
-    release();
-  };
-  const cancel = () => {
-    turn({ kind: "cancel", grip: grip() });
-    release();
-  };
-
   const dragging = drag?.device === device;
-  useKeyTarget({ cancel, interrupted: end }, { active: dragging });
+  const { take, handlers } = usePointerHold(dragging, {
+    move: (e) => {
+      turn({ kind: "move", grip: grip(), pointer: reading.current(e), fine: e.shiftKey });
+    },
+    drop: leave,
+    lost: leave,
+    cancel: () => {
+      turn({ kind: "cancel", grip: grip() });
+    },
+  });
 
-  // ドラッグが終わったら (状態機械が終えたときも) ポインターを放し、部品が消えたらドラッグも終える。
+  // 部品が消えたら、ドラッグも終える。
   const ended = useEffectEvent((held: string) => {
-    release();
     turn({ kind: "release", grip: held });
   });
   const held = dragging ? drag.grip : null;
@@ -80,15 +71,6 @@ export function useTurn(device: DeviceId, { drag, turn }: Grasp): Turning {
       take(e);
       turn({ kind: "press", grip: grip(), device, params, pointer: read(e) });
     },
-    handlers: {
-      onPointerMove: (e) => {
-        if (ours(e)) turn({ kind: "move", grip: grip(), pointer: reading.current(e), fine: e.shiftKey });
-      },
-      onPointerUp: (e) => {
-        if (ours(e)) end();
-      },
-      onPointerCancel: end,
-      onLostPointerCapture: end,
-    },
+    handlers,
   };
 }

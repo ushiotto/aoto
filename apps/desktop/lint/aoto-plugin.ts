@@ -5,6 +5,7 @@ import { basename, join } from "node:path";
 import { definePlugin, defineRule, type ESTree } from "@oxlint/plugins";
 import { buttonNeedsOperation, noKeyListener } from "./operations.ts";
 import { noPositionIdentity } from "./positionIdentity.ts";
+import { noRawDrag } from "./rawDrag.ts";
 
 const bindingsDir = join(import.meta.dirname, "../src/bindings");
 
@@ -162,6 +163,7 @@ export default definePlugin({
 
     "no-position-identity": noPositionIdentity,
     "no-key-listener": noKeyListener,
+    "no-raw-drag": noRawDrag,
     "button-needs-operation": buttonNeedsOperation,
 
     "no-command-literal-in-component": defineRule({
