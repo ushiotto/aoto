@@ -273,6 +273,17 @@ fn an_input_that_cannot_be_opened_is_tried_again_only_when_asked_or_replugged() 
     assert_eq!(state(&rig), MidiPortState::Failed);
     rig.set(MidiInputs::All).expect("set");
     assert_eq!(state(&rig), MidiPortState::Open);
+    // 開けなかったものを、挿し直した。
+    rig.midi.fail_opening(true);
+    rig.midi.plug("again");
+    rig.state.midi().refresh();
+    assert_eq!(state(&rig), MidiPortState::Failed);
+    rig.midi.fail_opening(false);
+    rig.midi.unplug("again");
+    rig.state.midi().refresh();
+    rig.midi.plug("again");
+    rig.state.midi().refresh();
+    assert_eq!(state(&rig), MidiPortState::Open);
 }
 
 /// 選んだ入力は、設定ファイルに残り、次に起動したときに効く。音声の設定は、そのまま。

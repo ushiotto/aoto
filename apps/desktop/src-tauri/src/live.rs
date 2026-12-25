@@ -232,6 +232,8 @@ mod tests {
             while start < frames {
                 let len = cut.min(frames - start);
                 batch.take(start, len, &mut events);
+                // 区間の外のイベントは、次の区間で受け取る。
+                assert!(events.iter().all(|event| event.offset < len));
                 heard.extend(
                     events
                         .iter()
@@ -293,6 +295,22 @@ mod tests {
         );
         hub.send(Some(1_005 * MS), key(4));
         assert_eq!(callback(&mut inbox, None, 48_000, 64, 64), [(0, key(4))]);
+    }
+
+    /// 区間の境に来たイベントは、次の区間の頭で鳴る。時刻のないものも、先に送ったものを追い越さない。
+    #[test]
+    fn events_on_a_seam_and_without_a_time_keep_their_order() {
+        let hub = Hub::default();
+        let mut inbox = hub.attach();
+        let now = 1_000 * MS;
+        // 96 フレーム (2 ms) を 48 フレームずつ。1 ms 前に届いたものは、ちょうど境。
+        hub.send(Some(now - MS), key(1));
+        hub.send(None, key(2));
+        let moment = Some(Moment { output: now, now });
+        assert_eq!(
+            callback(&mut inbox, moment, 48_000, 96, 48),
+            [(48, key(1)), (48, key(2))]
+        );
     }
 
     /// 時計が大きく飛んでも (スリープ)、イベントが列に残り続けない。
