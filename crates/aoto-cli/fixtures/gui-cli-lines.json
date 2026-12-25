@@ -213,177 +213,349 @@
     "request": {
       "op": "dispatch",
       "command": {
-        "type": "track_set_gain",
+        "type": "device_set_param",
         "track": 1,
-        "db": 3
+        "device": 5,
+        "param": "gain_db",
+        "value": 3
       }
     },
-    "line": "aoto --live track-set-gain 1 3"
+    "line": "aoto --live device-set-param 1 5 gain_db 3"
   },
   {
     "request": {
       "op": "dispatch",
       "command": {
-        "type": "track_set_gain",
+        "type": "device_set_param",
         "track": 2,
-        "db": -6.5
+        "device": 5,
+        "param": "gain_db",
+        "value": -6.5
       }
     },
-    "line": "aoto --live track-set-gain -- 2 -6.5"
+    "line": "aoto --live device-set-param -- 2 5 gain_db -6.5"
   },
   {
     "request": {
       "op": "dispatch",
       "command": {
-        "type": "track_set_drive",
+        "type": "device_set_param",
         "track": 1,
-        "db": 24.25
+        "device": 2,
+        "param": "drive_db",
+        "value": 24.25
       }
     },
-    "line": "aoto --live track-set-drive 1 24.25"
+    "line": "aoto --live device-set-param 1 2 drive_db 24.25"
   },
   {
     "request": {
       "op": "dispatch",
       "command": {
-        "type": "track_set_instrument",
+        "type": "device_set_param",
         "track": 1,
-        "instrument": "saw"
+        "device": 1,
+        "param": "instrument",
+        "value": "saw"
       }
     },
-    "line": "aoto --live track-set-instrument 1 saw"
+    "line": "aoto --live device-set-param 1 1 instrument saw"
   },
   {
     "request": {
       "op": "dispatch",
       "command": {
-        "type": "track_set_instrument",
+        "type": "device_set_param",
         "track": 2,
-        "instrument": "kick"
+        "device": 1,
+        "param": "instrument",
+        "value": "kick"
       }
     },
-    "line": "aoto --live track-set-instrument 2 kick"
+    "line": "aoto --live device-set-param 2 1 instrument kick"
   },
   {
     "request": {
       "op": "dispatch",
       "command": {
-        "type": "track_set_instrument",
+        "type": "device_set_param",
         "track": 3,
-        "instrument": "hat"
+        "device": {
+          "id": 21
+        },
+        "param": "instrument",
+        "value": "hat"
       }
     },
-    "line": "aoto --live track-set-instrument 3 hat"
+    "line": "aoto --live device-set-param 3 id:21 instrument hat"
   },
   {
     "request": {
       "op": "dispatch",
       "command": {
-        "type": "track_set_distortion",
+        "type": "device_set_param",
         "track": 1,
-        "distortion": "fold"
+        "device": 2,
+        "param": "distortion",
+        "value": "fold"
       }
     },
-    "line": "aoto --live track-set-distortion 1 fold"
+    "line": "aoto --live device-set-param 1 2 distortion fold"
   },
   {
     "request": {
       "op": "dispatch",
       "command": {
-        "type": "track_set_distortion",
+        "type": "device_set_param",
         "track": 2,
-        "distortion": "clip"
+        "device": 2,
+        "param": "distortion",
+        "value": "clip"
       }
     },
-    "line": "aoto --live track-set-distortion 2 clip"
+    "line": "aoto --live device-set-param 2 2 distortion clip"
   },
   {
     "request": {
       "op": "dispatch",
       "command": {
-        "type": "track_set_crush_bits",
+        "type": "device_set_param",
         "track": 4,
-        "bits": 6
+        "device": 3,
+        "param": "crush_bits",
+        "value": 6
       }
     },
-    "line": "aoto --live track-set-crush-bits 4 6"
+    "line": "aoto --live device-set-param 4 3 crush_bits 6"
   },
   {
     "request": {
       "op": "dispatch",
       "command": {
-        "type": "track_set_crush_rate",
+        "type": "device_set_param",
         "track": 4,
-        "hz": 8000
+        "device": 3,
+        "param": "crush_rate_hz",
+        "value": 8000
       }
     },
-    "line": "aoto --live track-set-crush-rate 4 8000"
+    "line": "aoto --live device-set-param 4 3 crush_rate_hz 8000"
   },
   {
     "request": {
       "op": "dispatch",
       "command": {
-        "type": "track_set_filter",
+        "type": "device_set_param",
         "track": 1,
-        "filter": "off"
+        "device": 4,
+        "param": "filter",
+        "value": "off"
       }
     },
-    "line": "aoto --live track-set-filter 1 off"
+    "line": "aoto --live device-set-param 1 4 filter off"
   },
   {
     "request": {
       "op": "dispatch",
       "command": {
-        "type": "track_set_filter",
+        "type": "device_set_param",
         "track": 2,
-        "filter": "lowpass"
+        "device": 4,
+        "param": "filter",
+        "value": "lowpass"
       }
     },
-    "line": "aoto --live track-set-filter 2 lowpass"
+    "line": "aoto --live device-set-param 2 4 filter lowpass"
   },
   {
     "request": {
       "op": "dispatch",
       "command": {
-        "type": "track_set_filter",
+        "type": "device_set_param",
         "track": 3,
-        "filter": "highpass"
+        "device": 4,
+        "param": "filter",
+        "value": "highpass"
       }
     },
-    "line": "aoto --live track-set-filter 3 highpass"
+    "line": "aoto --live device-set-param 3 4 filter highpass"
   },
   {
     "request": {
       "op": "dispatch",
       "command": {
-        "type": "track_set_filter",
+        "type": "device_set_param",
         "track": 4,
-        "filter": "bandpass"
+        "device": 4,
+        "param": "filter",
+        "value": "bandpass"
       }
     },
-    "line": "aoto --live track-set-filter 4 bandpass"
+    "line": "aoto --live device-set-param 4 4 filter bandpass"
   },
   {
     "request": {
       "op": "dispatch",
       "command": {
-        "type": "track_set_cutoff",
+        "type": "device_set_param",
         "track": 5,
-        "hz": 440.5
+        "device": 4,
+        "param": "cutoff_hz",
+        "value": 440.5
       }
     },
-    "line": "aoto --live track-set-cutoff 5 440.5"
+    "line": "aoto --live device-set-param 5 4 cutoff_hz 440.5"
   },
   {
     "request": {
       "op": "dispatch",
       "command": {
-        "type": "track_set_resonance",
+        "type": "device_set_param",
         "track": 5,
-        "amount": 0.75
+        "device": 4,
+        "param": "resonance",
+        "value": 0.75
       }
     },
-    "line": "aoto --live track-set-resonance 5 0.75"
+    "line": "aoto --live device-set-param 5 4 resonance 0.75"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "device_insert",
+        "track": 1,
+        "position": 2,
+        "kind": "drive"
+      }
+    },
+    "line": "aoto --live device-insert 1 2 drive"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "device_insert",
+        "track": 1,
+        "position": 3,
+        "kind": "crush"
+      }
+    },
+    "line": "aoto --live device-insert 1 3 crush"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "device_insert",
+        "track": {
+          "id": 7
+        },
+        "position": 6,
+        "kind": "filter"
+      }
+    },
+    "line": "aoto --live device-insert id:7 6 filter"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "device_insert",
+        "track": 2,
+        "position": 2,
+        "kind": "gain"
+      }
+    },
+    "line": "aoto --live device-insert 2 2 gain"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "device_insert",
+        "track": 2,
+        "position": 1,
+        "kind": "instrument"
+      }
+    },
+    "line": "aoto --live device-insert 2 1 instrument"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "device_remove",
+        "track": 1,
+        "device": 3
+      }
+    },
+    "line": "aoto --live device-remove 1 3"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "device_remove",
+        "track": 1,
+        "device": {
+          "id": 21
+        }
+      }
+    },
+    "line": "aoto --live device-remove 1 id:21"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "device_move",
+        "track": 1,
+        "device": 5,
+        "position": 2
+      }
+    },
+    "line": "aoto --live device-move 1 5 2"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "device_move",
+        "track": 1,
+        "device": {
+          "id": 21
+        },
+        "position": 6
+      }
+    },
+    "line": "aoto --live device-move 1 id:21 6"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "device_set_bypass",
+        "track": 1,
+        "device": 4,
+        "bypassed": true
+      }
+    },
+    "line": "aoto --live device-set-bypass 1 4 true"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "device_set_bypass",
+        "track": 1,
+        "device": {
+          "id": 21
+        },
+        "bypassed": false
+      }
+    },
+    "line": "aoto --live device-set-bypass 1 id:21 false"
   },
   {
     "request": {
@@ -721,209 +893,403 @@
     "request": {
       "op": "dispatch",
       "command": {
-        "type": "track_set_gain",
+        "type": "device_set_param",
         "track": 1,
-        "db": 3
+        "device": 5,
+        "param": "gain_db",
+        "value": 3
       },
       "expected_document": "9f3c2a1b00e4d571.2",
       "expected_revision": 12
     },
-    "line": "aoto --live --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12 track-set-gain 1 3"
+    "line": "aoto --live --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12 device-set-param 1 5 gain_db 3"
   },
   {
     "request": {
       "op": "dispatch",
       "command": {
-        "type": "track_set_gain",
+        "type": "device_set_param",
         "track": 2,
-        "db": -6.5
+        "device": 5,
+        "param": "gain_db",
+        "value": -6.5
       },
       "expected_document": "9f3c2a1b00e4d571.2",
       "expected_revision": 12
     },
-    "line": "aoto --live --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12 track-set-gain -- 2 -6.5"
+    "line": "aoto --live --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12 device-set-param -- 2 5 gain_db -6.5"
   },
   {
     "request": {
       "op": "dispatch",
       "command": {
-        "type": "track_set_drive",
+        "type": "device_set_param",
         "track": 1,
-        "db": 24.25
+        "device": 2,
+        "param": "drive_db",
+        "value": 24.25
       },
       "expected_document": "9f3c2a1b00e4d571.2",
       "expected_revision": 12
     },
-    "line": "aoto --live --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12 track-set-drive 1 24.25"
+    "line": "aoto --live --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12 device-set-param 1 2 drive_db 24.25"
   },
   {
     "request": {
       "op": "dispatch",
       "command": {
-        "type": "track_set_instrument",
+        "type": "device_set_param",
         "track": 1,
-        "instrument": "saw"
+        "device": 1,
+        "param": "instrument",
+        "value": "saw"
       },
       "expected_document": "9f3c2a1b00e4d571.2",
       "expected_revision": 12
     },
-    "line": "aoto --live --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12 track-set-instrument 1 saw"
+    "line": "aoto --live --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12 device-set-param 1 1 instrument saw"
   },
   {
     "request": {
       "op": "dispatch",
       "command": {
-        "type": "track_set_instrument",
+        "type": "device_set_param",
         "track": 2,
-        "instrument": "kick"
+        "device": 1,
+        "param": "instrument",
+        "value": "kick"
       },
       "expected_document": "9f3c2a1b00e4d571.2",
       "expected_revision": 12
     },
-    "line": "aoto --live --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12 track-set-instrument 2 kick"
+    "line": "aoto --live --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12 device-set-param 2 1 instrument kick"
   },
   {
     "request": {
       "op": "dispatch",
       "command": {
-        "type": "track_set_instrument",
+        "type": "device_set_param",
         "track": 3,
-        "instrument": "hat"
+        "device": {
+          "id": 21
+        },
+        "param": "instrument",
+        "value": "hat"
       },
       "expected_document": "9f3c2a1b00e4d571.2",
       "expected_revision": 12
     },
-    "line": "aoto --live --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12 track-set-instrument 3 hat"
+    "line": "aoto --live --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12 device-set-param 3 id:21 instrument hat"
   },
   {
     "request": {
       "op": "dispatch",
       "command": {
-        "type": "track_set_distortion",
+        "type": "device_set_param",
         "track": 1,
-        "distortion": "fold"
+        "device": 2,
+        "param": "distortion",
+        "value": "fold"
       },
       "expected_document": "9f3c2a1b00e4d571.2",
       "expected_revision": 12
     },
-    "line": "aoto --live --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12 track-set-distortion 1 fold"
+    "line": "aoto --live --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12 device-set-param 1 2 distortion fold"
   },
   {
     "request": {
       "op": "dispatch",
       "command": {
-        "type": "track_set_distortion",
+        "type": "device_set_param",
         "track": 2,
-        "distortion": "clip"
+        "device": 2,
+        "param": "distortion",
+        "value": "clip"
       },
       "expected_document": "9f3c2a1b00e4d571.2",
       "expected_revision": 12
     },
-    "line": "aoto --live --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12 track-set-distortion 2 clip"
+    "line": "aoto --live --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12 device-set-param 2 2 distortion clip"
   },
   {
     "request": {
       "op": "dispatch",
       "command": {
-        "type": "track_set_crush_bits",
+        "type": "device_set_param",
         "track": 4,
-        "bits": 6
+        "device": 3,
+        "param": "crush_bits",
+        "value": 6
       },
       "expected_document": "9f3c2a1b00e4d571.2",
       "expected_revision": 12
     },
-    "line": "aoto --live --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12 track-set-crush-bits 4 6"
+    "line": "aoto --live --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12 device-set-param 4 3 crush_bits 6"
   },
   {
     "request": {
       "op": "dispatch",
       "command": {
-        "type": "track_set_crush_rate",
+        "type": "device_set_param",
         "track": 4,
-        "hz": 8000
+        "device": 3,
+        "param": "crush_rate_hz",
+        "value": 8000
       },
       "expected_document": "9f3c2a1b00e4d571.2",
       "expected_revision": 12
     },
-    "line": "aoto --live --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12 track-set-crush-rate 4 8000"
+    "line": "aoto --live --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12 device-set-param 4 3 crush_rate_hz 8000"
   },
   {
     "request": {
       "op": "dispatch",
       "command": {
-        "type": "track_set_filter",
+        "type": "device_set_param",
         "track": 1,
-        "filter": "off"
+        "device": 4,
+        "param": "filter",
+        "value": "off"
       },
       "expected_document": "9f3c2a1b00e4d571.2",
       "expected_revision": 12
     },
-    "line": "aoto --live --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12 track-set-filter 1 off"
+    "line": "aoto --live --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12 device-set-param 1 4 filter off"
   },
   {
     "request": {
       "op": "dispatch",
       "command": {
-        "type": "track_set_filter",
+        "type": "device_set_param",
         "track": 2,
-        "filter": "lowpass"
+        "device": 4,
+        "param": "filter",
+        "value": "lowpass"
       },
       "expected_document": "9f3c2a1b00e4d571.2",
       "expected_revision": 12
     },
-    "line": "aoto --live --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12 track-set-filter 2 lowpass"
+    "line": "aoto --live --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12 device-set-param 2 4 filter lowpass"
   },
   {
     "request": {
       "op": "dispatch",
       "command": {
-        "type": "track_set_filter",
+        "type": "device_set_param",
         "track": 3,
-        "filter": "highpass"
+        "device": 4,
+        "param": "filter",
+        "value": "highpass"
       },
       "expected_document": "9f3c2a1b00e4d571.2",
       "expected_revision": 12
     },
-    "line": "aoto --live --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12 track-set-filter 3 highpass"
+    "line": "aoto --live --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12 device-set-param 3 4 filter highpass"
   },
   {
     "request": {
       "op": "dispatch",
       "command": {
-        "type": "track_set_filter",
+        "type": "device_set_param",
         "track": 4,
-        "filter": "bandpass"
+        "device": 4,
+        "param": "filter",
+        "value": "bandpass"
       },
       "expected_document": "9f3c2a1b00e4d571.2",
       "expected_revision": 12
     },
-    "line": "aoto --live --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12 track-set-filter 4 bandpass"
+    "line": "aoto --live --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12 device-set-param 4 4 filter bandpass"
   },
   {
     "request": {
       "op": "dispatch",
       "command": {
-        "type": "track_set_cutoff",
+        "type": "device_set_param",
         "track": 5,
-        "hz": 440.5
+        "device": 4,
+        "param": "cutoff_hz",
+        "value": 440.5
       },
       "expected_document": "9f3c2a1b00e4d571.2",
       "expected_revision": 12
     },
-    "line": "aoto --live --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12 track-set-cutoff 5 440.5"
+    "line": "aoto --live --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12 device-set-param 5 4 cutoff_hz 440.5"
   },
   {
     "request": {
       "op": "dispatch",
       "command": {
-        "type": "track_set_resonance",
+        "type": "device_set_param",
         "track": 5,
-        "amount": 0.75
+        "device": 4,
+        "param": "resonance",
+        "value": 0.75
       },
       "expected_document": "9f3c2a1b00e4d571.2",
       "expected_revision": 12
     },
-    "line": "aoto --live --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12 track-set-resonance 5 0.75"
+    "line": "aoto --live --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12 device-set-param 5 4 resonance 0.75"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "device_insert",
+        "track": 1,
+        "position": 2,
+        "kind": "drive"
+      },
+      "expected_document": "9f3c2a1b00e4d571.2",
+      "expected_revision": 12
+    },
+    "line": "aoto --live --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12 device-insert 1 2 drive"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "device_insert",
+        "track": 1,
+        "position": 3,
+        "kind": "crush"
+      },
+      "expected_document": "9f3c2a1b00e4d571.2",
+      "expected_revision": 12
+    },
+    "line": "aoto --live --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12 device-insert 1 3 crush"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "device_insert",
+        "track": {
+          "id": 7
+        },
+        "position": 6,
+        "kind": "filter"
+      },
+      "expected_document": "9f3c2a1b00e4d571.2",
+      "expected_revision": 12
+    },
+    "line": "aoto --live --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12 device-insert id:7 6 filter"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "device_insert",
+        "track": 2,
+        "position": 2,
+        "kind": "gain"
+      },
+      "expected_document": "9f3c2a1b00e4d571.2",
+      "expected_revision": 12
+    },
+    "line": "aoto --live --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12 device-insert 2 2 gain"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "device_insert",
+        "track": 2,
+        "position": 1,
+        "kind": "instrument"
+      },
+      "expected_document": "9f3c2a1b00e4d571.2",
+      "expected_revision": 12
+    },
+    "line": "aoto --live --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12 device-insert 2 1 instrument"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "device_remove",
+        "track": 1,
+        "device": 3
+      },
+      "expected_document": "9f3c2a1b00e4d571.2",
+      "expected_revision": 12
+    },
+    "line": "aoto --live --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12 device-remove 1 3"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "device_remove",
+        "track": 1,
+        "device": {
+          "id": 21
+        }
+      },
+      "expected_document": "9f3c2a1b00e4d571.2",
+      "expected_revision": 12
+    },
+    "line": "aoto --live --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12 device-remove 1 id:21"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "device_move",
+        "track": 1,
+        "device": 5,
+        "position": 2
+      },
+      "expected_document": "9f3c2a1b00e4d571.2",
+      "expected_revision": 12
+    },
+    "line": "aoto --live --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12 device-move 1 5 2"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "device_move",
+        "track": 1,
+        "device": {
+          "id": 21
+        },
+        "position": 6
+      },
+      "expected_document": "9f3c2a1b00e4d571.2",
+      "expected_revision": 12
+    },
+    "line": "aoto --live --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12 device-move 1 id:21 6"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "device_set_bypass",
+        "track": 1,
+        "device": 4,
+        "bypassed": true
+      },
+      "expected_document": "9f3c2a1b00e4d571.2",
+      "expected_revision": 12
+    },
+    "line": "aoto --live --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12 device-set-bypass 1 4 true"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "device_set_bypass",
+        "track": 1,
+        "device": {
+          "id": 21
+        },
+        "bypassed": false
+      },
+      "expected_document": "9f3c2a1b00e4d571.2",
+      "expected_revision": 12
+    },
+    "line": "aoto --live --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12 device-set-bypass 1 id:21 false"
   },
   {
     "request": {
@@ -1143,15 +1509,19 @@
     "request": {
       "op": "dispatch",
       "command": {
-        "type": "track_set_gain",
+        "type": "device_set_param",
         "track": {
           "id": 7
         },
-        "db": -6.5
+        "device": {
+          "id": 12
+        },
+        "param": "gain_db",
+        "value": -6.5
       },
       "expected_revision": 12
     },
-    "line": "aoto --live --expected-revision 12 track-set-gain -- id:7 -6.5"
+    "line": "aoto --live --expected-revision 12 device-set-param -- id:7 id:12 gain_db -6.5"
   },
   {
     "request": {
@@ -1178,13 +1548,15 @@
     "request": {
       "op": "dispatch",
       "command": {
-        "type": "track_set_gain",
+        "type": "device_set_param",
         "track": 2,
-        "db": -3
+        "device": 5,
+        "param": "gain_db",
+        "value": -3
       },
-      "gesture": "track_set_gain:2:40"
+      "gesture": "param:2:5:gain_db:40"
     },
-    "line": "aoto --live --gesture track_set_gain:2:40 track-set-gain -- 2 -3"
+    "line": "aoto --live --gesture param:2:5:gain_db:40 device-set-param -- 2 5 gain_db -3"
   },
   {
     "request": {
@@ -1215,17 +1587,21 @@
     "request": {
       "op": "dispatch",
       "command": {
-        "type": "track_set_gain",
+        "type": "device_set_param",
         "track": {
           "id": 7
         },
-        "db": -3
+        "device": {
+          "id": 12
+        },
+        "param": "gain_db",
+        "value": -3
       },
       "expected_document": "9f3c2a1b00e4d571.2",
       "expected_revision": 12,
-      "gesture": "track_set_gain:id:7:12"
+      "gesture": "param:id:12:gain_db:12"
     },
-    "line": "aoto --live --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12 --gesture track_set_gain:id:7:12 track-set-gain -- id:7 -3"
+    "line": "aoto --live --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12 --gesture param:id:12:gain_db:12 device-set-param -- id:7 id:12 gain_db -3"
   },
   {
     "request": {
@@ -1243,9 +1619,11 @@
           "name": "Sub Bass"
         },
         {
-          "type": "track_set_gain",
+          "type": "device_set_param",
           "track": 1,
-          "db": -6.5
+          "device": 5,
+          "param": "gain_db",
+          "value": -6.5
         },
         {
           "type": "clip_set",
@@ -1269,7 +1647,7 @@
         }
       ]
     },
-    "line": "aoto --live batch '[{\"type\":\"track_add\",\"name\":\"Sub Bass\"},{\"type\":\"track_set_gain\",\"track\":1,\"db\":-6.5},{\"type\":\"clip_set\",\"track\":{\"id\":7},\"scene\":2,\"name\":\"it'\\''s\"},{\"type\":\"note_move\",\"track\":1,\"scene\":{\"clip\":8},\"note\":{\"id\":9},\"pitch\":60,\"start\":1.5}]'"
+    "line": "aoto --live batch '[{\"type\":\"track_add\",\"name\":\"Sub Bass\"},{\"type\":\"device_set_param\",\"track\":1,\"device\":5,\"param\":\"gain_db\",\"value\":-6.5},{\"type\":\"clip_set\",\"track\":{\"id\":7},\"scene\":2,\"name\":\"it'\\''s\"},{\"type\":\"note_move\",\"track\":1,\"scene\":{\"clip\":8},\"note\":{\"id\":9},\"pitch\":60,\"start\":1.5}]'"
   },
   {
     "request": {

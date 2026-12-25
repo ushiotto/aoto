@@ -20,8 +20,8 @@
 #![cfg(test)]
 
 use aoto_core::{
-    Bpm, Command, FrameRange, Generation, Instrument, Launch, Project, Runtime, SampleFrame,
-    SampleRate, Session,
+    Bpm, Command, FrameRange, Generation, Instrument, Launch, ParamId, Project, Runtime,
+    SampleFrame, SampleRate, Session,
 };
 use aoto_engine::synth::legacy::{LegacyHat, LegacyKick, LegacySaw, HAT_PARTIALS, RELEASE_SECONDS};
 use aoto_engine::synth::noise::white;
@@ -62,7 +62,7 @@ fn project(instrument: Instrument, tempo: f64, length_beats: f64, notes: &[NoteS
             scene,
             beats: length_beats,
         },
-        Command::TrackSetInstrument { track, instrument },
+        Command::tune(track, ParamId::Instrument, instrument),
         Command::TempoSet { bpm: tempo },
     ];
     commands.extend(

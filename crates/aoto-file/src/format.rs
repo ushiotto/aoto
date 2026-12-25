@@ -14,14 +14,15 @@
 //!
 //! 封筒ができる前のファイルは、裸の `Session` だった。`format` のない JSON オブジェクトは、その「版 0」として読む。
 //!
-//! 読み取りの順番は [`decode`] にある: JSON → 封筒を開く → いまの版まで上げる ([`crate::migrations`]) →
+//! 読み取りの順番は [`decode`] にある: JSON → 封筒を開く → いまの版まで上げる ([`crate::migrations`]。
+//! 版 4 以下のファイルは、途中で版 4 の型で読み、版 4 の aoto と同じ検査を通す) →
 //! 型つきで読む → 項目の過不足を見る。値の範囲の検査 ([`crate::validation`]) はそのあと。
 
 use aoto_core::Session;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::migrations;
+use crate::migrations::{self, Refusal};
 use crate::unique::Unique;
 
 /// 封筒の `format` に書く印。
@@ -67,15 +68,37 @@ pub enum FormatError {
     NoPayload,
     #[error("not an aoto project ({0})")]
     Shape(serde_json::Error),
+    /// `version` は、その項目を知らない版 (いまの版か、ファイルが名乗っている古い版)。
     #[error(
-        "not an aoto project (unknown field at {at}: project format version {CURRENT_VERSION} has no such field, \
+        "not an aoto project (unknown field at {at}: project format version {version} has no such field, \
          and opening the file would drop it on the next save)"
     )]
-    UnknownField { at: String },
+    UnknownField { at: String, version: u64 },
     #[error(
-        "not an aoto project (missing field at {at}: project format version {CURRENT_VERSION} requires it)"
+        "not an aoto project (missing field at {at}: project format version {version} requires it)"
     )]
-    MissingField { at: String },
+    MissingField { at: String, version: u64 },
+    /// 古い版と名乗っているのに、その版の形をしていない。
+    #[error(
+        "not an aoto project (the file says it is in project format version {version} or older, \
+         but it does not have the shape of that version: {problem})"
+    )]
+    OldShape { version: u64, problem: String },
+    /// 古い版のファイルで、その版の aoto が作れない (その版の aoto も開かなかった) 中身。
+    #[error("not a valid aoto project: {problem}")]
+    OldInvalid { version: u64, problem: String },
+}
+
+impl FormatError {
+    /// 版 `version` のペイロードが断られた理由。
+    fn refused(version: u64, refusal: Refusal) -> Self {
+        match refusal {
+            Refusal::UnknownField(at) => Self::UnknownField { at, version },
+            Refusal::MissingField(at) => Self::MissingField { at, version },
+            Refusal::Shape(problem) => Self::OldShape { version, problem },
+            Refusal::Invalid(problem) => Self::OldInvalid { version, problem },
+        }
+    }
 }
 
 /// 保存するファイルの中身。いつも [`CURRENT_VERSION`] の封筒。
@@ -106,17 +129,18 @@ pub fn decode(text: &str) -> Result<Session, FormatError> {
     let payload = current_payload(text)?;
     let session = Session::deserialize(&payload).map_err(FormatError::Shape)?;
     let written = serde_json::to_value(&session).map_err(FormatError::Shape)?;
-    same_fields(&payload, &written, &mut String::new())?;
+    same_fields(&payload, &written, &mut String::new())
+        .map_err(|refusal| FormatError::refused(CURRENT_VERSION, refusal))?;
     Ok(session)
 }
 
 /// ファイルの中身を、いまの版の封筒に書き直す。同じ入力からは、いつも同じ文字列ができる。
-/// 型つきの読み取りと検査はしない。
+/// いまの版のファイルは、型つきの読み取りも検査もせずに、そのまま返す。古い版のファイルは、上げる手順が検査する。
 ///
 /// # Errors
 ///
 /// JSON でないとき、封筒が正しくないとき、いまの aoto より新しい版のとき、
-/// 古い版の中身に、上げる手順が運べない項目 (その版にない項目) があるとき。
+/// 古い版の中身を、上げる手順が運べない (その版にない項目がある、その版の aoto が断る中身) とき。
 pub fn migrate(text: &str) -> Result<String, FormatError> {
     seal(&current_payload(text)?).map_err(FormatError::Json)
 }
@@ -125,7 +149,8 @@ pub fn migrate(text: &str) -> Result<String, FormatError> {
 fn current_payload(text: &str) -> Result<Value, FormatError> {
     let Unique(document) = serde_json::from_str(text).map_err(FormatError::Json)?;
     let (version, mut payload) = open(document)?;
-    migrations::upgrade(version, &mut payload).map_err(|at| FormatError::UnknownField { at })?;
+    migrations::upgrade(version, &mut payload)
+        .map_err(|(version, refusal)| FormatError::refused(version, refusal))?;
     Ok(payload)
 }
 
@@ -157,6 +182,7 @@ fn open(document: Value) -> Result<(u64, Value), FormatError> {
     match fields.keys().next() {
         Some(key) => Err(FormatError::UnknownField {
             at: format!("/{key}"),
+            version: CURRENT_VERSION,
         }),
         None => Ok((version, payload)),
     }
@@ -164,7 +190,7 @@ fn open(document: Value) -> Result<(u64, Value), FormatError> {
 
 /// `file` (読んだペイロード) と `written` (それを型つきで読んで書き直したもの) で、
 /// オブジェクトの項目が過不足なく一致するか。値そのものは比べない。`at` は、いま見ている場所 (JSON pointer)。
-fn same_fields(file: &Value, written: &Value, at: &mut String) -> Result<(), FormatError> {
+pub(crate) fn same_fields(file: &Value, written: &Value, at: &mut String) -> Result<(), Refusal> {
     let here = at.len();
     match (file, written) {
         (Value::Object(file), Value::Object(written)) => {
@@ -173,14 +199,12 @@ fn same_fields(file: &Value, written: &Value, at: &mut String) -> Result<(), For
                 at.push_str(key);
                 let known = written
                     .get(key)
-                    .ok_or_else(|| FormatError::UnknownField { at: at.clone() })?;
+                    .ok_or_else(|| Refusal::UnknownField(at.clone()))?;
                 same_fields(value, known, at)?;
                 at.truncate(here);
             }
             match written.keys().find(|key| !file.contains_key(*key)) {
-                Some(key) => Err(FormatError::MissingField {
-                    at: format!("{at}/{key}"),
-                }),
+                Some(key) => Err(Refusal::MissingField(format!("{at}/{key}"))),
                 None => Ok(()),
             }
         }

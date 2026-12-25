@@ -50,7 +50,7 @@ aoto track-add Bass
 aoto scene-add Drop
 aoto clip-set 1 1 Riff                  # トラック 1 / シーン 1 にクリップを置く (番号はすべて 1 始まり)
 aoto note-add 1 1 41 0 2                # 高さ 41 (F1) を先頭から 2 拍
-aoto track-set-drive 1 24               # 歪ませる
+aoto device-set-param 1 2 drive_db 24   # 歪ませる (トラック 1 の 2 番めのデバイス = 歪み。一覧は aoto device-set-param --help)
 aoto render out.wav --bars 1 --clip 1 1 # クリップを鳴らして書き出し、音量の要約を返す
 ```
 

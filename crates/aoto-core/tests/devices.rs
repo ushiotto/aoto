@@ -1,0 +1,594 @@
+//! デバイスチェーンとパラメータの表の決まり。
+//!
+//! パラメータの範囲・単位・既定値は、[`ParamId::descriptor`] の表 1 か所にだけ書いてある。ここは、その表が
+//! 自分自身と食い違っていないこと (既定値が範囲に入っている、デバイスとパラメータが互いを指している、...) と、
+//! コマンドがその表のとおりに値を断ること (範囲の外・NaN・そのデバイスにないパラメータは、型のあるエラーで、何も変えない) を見る。
+//!
+//! 同じ表を CLI のヘルプと `show` が使っていることは `aoto-cli` のテストが、TypeScript の表と同じであることは
+//! `aoto-ipc/tests/parameter_table.rs` (`check.sh types`) が見る。
+
+#![cfg(test)]
+
+use std::collections::BTreeSet;
+
+use aoto_core::{
+    Catalog, ChainError, Command, CommandError, Device, DeviceKind, DeviceSettings, ParamError,
+    ParamId, ParamValue, Range, Session, LEGACY_CHAIN, MAX_DEVICES_PER_TRACK,
+};
+
+/// 1 トラックだけのセッション。チェーンは、新しいトラックの並び (`LEGACY_CHAIN`)。
+fn one_track() -> Session {
+    let mut session = Session::default();
+    session
+        .dispatch(&Command::TrackAdd {
+            name: "Voice".to_owned(),
+        })
+        .expect("track");
+    session
+}
+
+fn devices(session: &Session) -> &[Device] {
+    &session.project().tracks[0].devices
+}
+
+fn json(session: &Session) -> String {
+    serde_json::to_string(session).expect("json")
+}
+
+fn set(device: usize, param: ParamId, value: ParamValue) -> Command {
+    Command::DeviceSetParam {
+        track: 1.into(),
+        device: device.into(),
+        param,
+        value,
+    }
+}
+
+/// `command` が断られ、セッション (プロジェクトも履歴も) が 1 バイトも変わらないこと。断った理由を返す。
+fn refused(session: &mut Session, command: &Command) -> CommandError {
+    let before = json(session);
+    let error = session
+        .dispatch(command)
+        .expect_err(&format!("{command:?} が通りました"));
+    assert_eq!(
+        json(session),
+        before,
+        "{command:?} は断られたのに、何かを変えました"
+    );
+    error
+}
+
+/// 範囲のすぐ外の数 (となりの f32)。
+fn just_outside(min: f32, max: f32) -> [f32; 2] {
+    [min.next_down(), max.next_up()]
+}
+
+#[test]
+fn the_parameter_table_agrees_with_itself() {
+    let all: Vec<ParamId> = ParamId::all().collect();
+    let names: BTreeSet<&str> = all.iter().map(|param| param.name()).collect();
+    assert_eq!(names.len(), all.len(), "同じ名前のパラメータがあります");
+
+    // デバイスとパラメータは、互いを指している (どのパラメータも、ちょうど 1 つのデバイスのもの)。
+    let owned: Vec<ParamId> = DeviceKind::ALL
+        .iter()
+        .flat_map(|kind| kind.params().iter().copied())
+        .collect();
+    assert_eq!(owned.len(), all.len());
+    assert_eq!(
+        owned
+            .iter()
+            .map(|param| param.name())
+            .collect::<BTreeSet<_>>(),
+        names
+    );
+    for kind in DeviceKind::ALL {
+        for param in kind.params() {
+            assert_eq!(param.device(), kind, "{param}");
+        }
+    }
+
+    for param in all {
+        let descriptor = param.descriptor();
+        assert_eq!(descriptor.id, param);
+        assert_eq!(descriptor.device, param.device());
+        assert_ne!(descriptor.label, "");
+        // JSON での名前、CLI での名前 (`Display`)、`name()` は同じ。
+        assert_eq!(serde_json::json!(param), serde_json::json!(param.name()));
+        assert_eq!(param.to_string(), param.name());
+        // 既定値は範囲に入っていて、新しく挿したデバイスはその値を持つ。
+        descriptor
+            .check(descriptor.default)
+            .unwrap_or_else(|error| panic!("{param} の既定値が範囲の外です: {error}"));
+        assert_eq!(
+            DeviceSettings::default_of(param.device()).get(param),
+            Some(descriptor.default),
+            "{param}"
+        );
+        match descriptor.range {
+            Range::Number { min, max, off, .. } => {
+                assert!(min < max, "{param}");
+                assert!(min.is_finite() && max.is_finite(), "{param}");
+                assert!(descriptor.default.number().is_some(), "{param}");
+                if let Some(off) = off {
+                    assert!(
+                        !(min..=max).contains(&off),
+                        "{param}: オフの値が範囲の中にあるなら、off と書く意味がありません"
+                    );
+                }
+            }
+            Range::Choice { choices } => {
+                assert!(choices.len() > 1, "{param}");
+                let names: BTreeSet<_> = choices.iter().map(|c| c.choice_name()).collect();
+                assert_eq!(names.len(), choices.len(), "{param}: 同じ名前の選択肢");
+                for choice in choices {
+                    // CLI での書き方 (名前) から、同じ値に戻る。
+                    let name = choice.choice_name().expect("a choice has a name");
+                    assert_eq!(name.parse::<ParamValue>().ok(), Some(*choice), "{param}");
+                    assert_eq!(choice.to_string(), name);
+                }
+            }
+        }
+    }
+    // `show` に出る表は、同じ表。
+    let listed = serde_json::to_value(Catalog).expect("json");
+    let expected: Vec<_> = ParamId::all().map(ParamId::descriptor).collect();
+    assert_eq!(listed, serde_json::to_value(expected).expect("json"));
+    assert_eq!(Catalog::descriptors().count(), ParamId::all().count());
+}
+
+/// 新しいトラックのチェーンは、版 4 までのエンジンが音を加工していた順 (音源、歪み、クラッシャー、フィルター、音量)。
+#[test]
+fn a_new_track_holds_the_devices_in_the_order_the_engine_used_to_apply_them() {
+    let session = one_track();
+    let kinds: Vec<DeviceKind> = devices(&session).iter().map(Device::kind).collect();
+    assert_eq!(kinds, LEGACY_CHAIN);
+    assert_eq!(
+        kinds,
+        [
+            DeviceKind::Instrument,
+            DeviceKind::Drive,
+            DeviceKind::Crush,
+            DeviceKind::Filter,
+            DeviceKind::Gain
+        ]
+    );
+    let ids: BTreeSet<_> = devices(&session).iter().map(|device| device.id).collect();
+    assert_eq!(ids.len(), kinds.len());
+    assert!(devices(&session).iter().all(|device| !device.bypassed));
+}
+
+#[test]
+fn every_parameter_accepts_its_range_and_refuses_everything_else_without_changing_anything() {
+    for param in ParamId::all() {
+        let mut session = one_track();
+        let home = 1 + LEGACY_CHAIN
+            .iter()
+            .position(|kind| *kind == param.device())
+            .expect("home");
+        let descriptor = param.descriptor();
+        let allowed = descriptor.allowed();
+        let accept = |session: &mut Session, value: ParamValue| {
+            session
+                .dispatch(&set(home, param, value))
+                .unwrap_or_else(|error| panic!("{param} = {value}: {error}"));
+            assert_eq!(devices(session)[home - 1].settings.get(param), Some(value));
+        };
+        match descriptor.range {
+            Range::Number {
+                min,
+                max,
+                off,
+                integer,
+            } => {
+                for value in [Some(min), Some(max), off].into_iter().flatten() {
+                    accept(&mut session, value.into());
+                }
+                for value in just_outside(min, max) {
+                    if off == Some(value) {
+                        continue;
+                    }
+                    let error = refused(&mut session, &set(home, param, value.into()));
+                    assert_eq!(
+                        error,
+                        CommandError::InvalidParam(ParamError::OutOfRange {
+                            param,
+                            allowed: allowed.clone(),
+                            found: value
+                        })
+                    );
+                    assert!(error.to_string().contains(&allowed), "{error}");
+                }
+                for value in [f32::INFINITY, f32::NEG_INFINITY, f32::MAX, f32::MIN] {
+                    let error = refused(&mut session, &set(home, param, value.into()));
+                    assert!(
+                        matches!(
+                            error,
+                            CommandError::InvalidParam(ParamError::OutOfRange { .. })
+                        ),
+                        "{error:?}"
+                    );
+                }
+                for nan in [f32::NAN, -f32::NAN] {
+                    let error = refused(&mut session, &set(home, param, nan.into()));
+                    assert_eq!(
+                        error,
+                        CommandError::InvalidParam(ParamError::NotANumber {
+                            param,
+                            allowed: allowed.clone()
+                        })
+                    );
+                }
+                let between = min + 0.5;
+                if integer {
+                    let error = refused(&mut session, &set(home, param, between.into()));
+                    assert!(
+                        matches!(
+                            error,
+                            CommandError::InvalidParam(ParamError::NotAnInteger { .. })
+                        ),
+                        "{error:?}"
+                    );
+                } else {
+                    accept(&mut session, between.into());
+                }
+                // 数のパラメータに、選択肢は入らない。
+                let choice = ParamValue::Filter(aoto_core::Filter::Lowpass);
+                let error = refused(&mut session, &set(home, param, choice));
+                assert!(
+                    matches!(
+                        error,
+                        CommandError::InvalidParam(ParamError::NotAChoice { .. })
+                    ),
+                    "{error:?}"
+                );
+            }
+            Range::Choice { choices } => {
+                for choice in choices {
+                    accept(&mut session, *choice);
+                }
+                // ほかのパラメータの選択肢も、数も入らない。
+                let others = ParamId::all()
+                    .filter_map(|other| match other.descriptor().range {
+                        Range::Choice { choices } if other != param => Some(choices),
+                        _ => None,
+                    })
+                    .flatten()
+                    .copied()
+                    .chain([ParamValue::Number(0.0), ParamValue::Number(1.0)]);
+                for value in others {
+                    let error = refused(&mut session, &set(home, param, value));
+                    assert_eq!(
+                        error,
+                        CommandError::InvalidParam(ParamError::NotAChoice {
+                            param,
+                            allowed: allowed.clone(),
+                            found: value
+                        })
+                    );
+                }
+            }
+        }
+        // そのデバイスにないパラメータは、値がよくても断る。
+        for (index, kind) in LEGACY_CHAIN.iter().enumerate() {
+            if *kind == param.device() {
+                continue;
+            }
+            let error = refused(&mut session, &set(index + 1, param, descriptor.default));
+            assert_eq!(
+                error,
+                CommandError::InvalidParam(ParamError::NoSuchParam {
+                    device: *kind,
+                    param
+                })
+            );
+        }
+    }
+}
+
+/// -0.0 は 0.0 として保存する (JSON を往復すると符号が変わりうる)。
+#[test]
+fn zero_is_stored_without_its_sign() {
+    let mut session = one_track();
+    session
+        .dispatch(&set(5, ParamId::GainDb, (-0.0f32).into()))
+        .expect("gain");
+    let stored = devices(&session)[4].settings.get(ParamId::GainDb);
+    assert_eq!(
+        stored.and_then(ParamValue::number).map(f32::to_bits),
+        Some(0.0f32.to_bits())
+    );
+}
+
+#[test]
+fn the_instrument_stays_first_and_a_chain_holds_a_bounded_number_of_devices() {
+    let mut session = one_track();
+    let track = 1.into();
+    let insert = |position, kind| Command::DeviceInsert {
+        track,
+        position,
+        kind,
+    };
+    let fixed = CommandError::Chain(ChainError::InstrumentIsFixed);
+    for command in [
+        insert(2, DeviceKind::Instrument),
+        Command::DeviceRemove {
+            track,
+            device: 1.into(),
+        },
+        Command::DeviceMove {
+            track,
+            device: 1.into(),
+            position: 3,
+        },
+        Command::DeviceSetBypass {
+            track,
+            device: 1.into(),
+            bypassed: true,
+        },
+    ] {
+        assert_eq!(refused(&mut session, &command), fixed, "{command:?}");
+    }
+    // エフェクトは、位置 2 から末尾 (挿すときは、末尾の 1 つ後ろ) まで。
+    let position =
+        |position, last| CommandError::Chain(ChainError::NoSuchPosition { position, last });
+    for (command, error) in [
+        (insert(1, DeviceKind::Gain), position(1, 6)),
+        (insert(0, DeviceKind::Gain), position(0, 6)),
+        (insert(7, DeviceKind::Gain), position(7, 6)),
+        (
+            Command::DeviceMove {
+                track,
+                device: 3.into(),
+                position: 1,
+            },
+            position(1, 5),
+        ),
+        (
+            Command::DeviceMove {
+                track,
+                device: 3.into(),
+                position: 6,
+            },
+            position(6, 5),
+        ),
+    ] {
+        assert_eq!(refused(&mut session, &command), error, "{command:?}");
+    }
+    for command in [
+        Command::DeviceRemove {
+            track,
+            device: 6.into(),
+        },
+        Command::DeviceRemove {
+            track,
+            device: 0.into(),
+        },
+        Command::DeviceSetBypass {
+            track,
+            device: 6.into(),
+            bypassed: true,
+        },
+        set(6, ParamId::GainDb, 0.0.into()),
+        Command::DeviceInsert {
+            track: 2.into(),
+            position: 2,
+            kind: DeviceKind::Gain,
+        },
+    ] {
+        refused(&mut session, &command);
+    }
+
+    // 同じ種類のエフェクトは、いくつでも挿せる。上限まで。
+    while devices(&session).len() < MAX_DEVICES_PER_TRACK {
+        session
+            .dispatch(&insert(2, DeviceKind::Filter))
+            .expect("insert");
+    }
+    let full = refused(&mut session, &insert(2, DeviceKind::Filter));
+    assert_eq!(full, CommandError::Chain(ChainError::Full));
+    let ids: BTreeSet<_> = devices(&session).iter().map(|device| device.id).collect();
+    assert_eq!(
+        ids.len(),
+        MAX_DEVICES_PER_TRACK,
+        "デバイスの ID が重なっています"
+    );
+    assert_eq!(devices(&session)[0].kind(), DeviceKind::Instrument);
+}
+
+/// 挿す・動かす・バイパスする・抜くの結果と、Undo → Redo で ID まで同じ状態に戻ること。
+#[test]
+fn device_edits_do_what_they_say_and_undo_and_redo_restore_the_same_ids() {
+    let mut session = one_track();
+    let track = 1.into();
+    let order =
+        |session: &Session| -> Vec<_> { devices(session).iter().map(|device| device.id).collect() };
+    let start = order(&session);
+    let mut states = vec![json(&session)];
+    let mut run = |session: &mut Session, command: Command| {
+        session.dispatch(&command).expect("edit");
+        states.push(json(session));
+    };
+
+    run(
+        &mut session,
+        Command::DeviceInsert {
+            track,
+            position: 3,
+            kind: DeviceKind::Gain,
+        },
+    );
+    let inserted = devices(&session)[2];
+    assert_eq!(
+        inserted.settings,
+        DeviceSettings::default_of(DeviceKind::Gain)
+    );
+    assert!(!start.contains(&inserted.id));
+    assert_eq!(
+        order(&session),
+        [
+            start[0],
+            start[1],
+            inserted.id,
+            start[2],
+            start[3],
+            start[4]
+        ]
+    );
+
+    // id:<n> でも、番号でも指せる。
+    run(
+        &mut session,
+        Command::DeviceMove {
+            track,
+            device: format!("id:{}", serde_json::json!(inserted.id))
+                .parse()
+                .expect("selector"),
+            position: 6,
+        },
+    );
+    assert_eq!(
+        order(&session),
+        [
+            start[0],
+            start[1],
+            start[2],
+            start[3],
+            start[4],
+            inserted.id
+        ]
+    );
+    run(
+        &mut session,
+        Command::DeviceSetBypass {
+            track,
+            device: 4.into(),
+            bypassed: true,
+        },
+    );
+    let bypassed: Vec<bool> = devices(&session).iter().map(|d| d.bypassed).collect();
+    assert_eq!(bypassed, [false, false, false, true, false, false]);
+    run(
+        &mut session,
+        Command::DeviceRemove {
+            track,
+            device: 2.into(),
+        },
+    );
+    assert_eq!(
+        order(&session),
+        [start[0], start[2], start[3], start[4], inserted.id]
+    );
+    assert_eq!(session.undo_depth(), states.len());
+
+    // Undo で 1 つずつ戻り、Redo で 1 つずつ進む。プロジェクトは ID まで同じ。
+    let project = |text: &str| -> serde_json::Value {
+        let session: serde_json::Value = serde_json::from_str(text).expect("json");
+        session["project"].clone()
+    };
+    for expected in states.iter().rev().skip(1) {
+        session.dispatch(&Command::Undo).expect("undo");
+        assert_eq!(project(&json(&session)), project(expected));
+    }
+    for expected in states.iter().skip(1) {
+        session.dispatch(&Command::Redo).expect("redo");
+        assert_eq!(project(&json(&session)), project(expected));
+    }
+    // 抜いたデバイスの ID は、使い回さない。
+    session
+        .dispatch(&Command::DeviceInsert {
+            track,
+            position: 2,
+            kind: DeviceKind::Drive,
+        })
+        .expect("insert");
+    let fresh = devices(&session)[1].id;
+    assert!(!start.contains(&fresh) && fresh != inserted.id);
+}
+
+/// 音量のデバイスを 3 つ並べたトラックへの、1 つの編集。
+#[derive(Debug, Clone)]
+enum GainEdit {
+    /// 位置 `device` のデバイスの音量を `db` にする。
+    Set { device: usize, db: i8 },
+    /// 位置 `from` のデバイスを、位置 `to` へ動かす。
+    Move { from: usize, to: usize },
+}
+
+fn gain_edit() -> impl proptest::strategy::Strategy<Value = GainEdit> {
+    use proptest::prelude::*;
+    // 位置 5・6・7 が音量 (新しいトラックの音量と、挿した 2 つ)。
+    prop_oneof![
+        3 => (5usize..=7, -20i8..=20).prop_map(|(device, db)| GainEdit::Set { device, db }),
+        1 => (5usize..=7, 5usize..=7).prop_map(|(from, to)| GainEdit::Move { from, to }),
+    ]
+}
+
+/// デバイスの ID ごとの、音量。
+fn gains(session: &Session) -> std::collections::BTreeMap<aoto_core::DeviceId, ParamValue> {
+    let chain = devices(session).iter();
+    chain
+        .filter_map(|device| Some((device.id, device.settings.get(ParamId::GainDb)?)))
+        .collect()
+}
+
+proptest::proptest! {
+    /// レビュー (#85): パラメータの変更は、デバイスを位置ではなく ID で指す。同じ種類のデバイスを並べ替えながら
+    /// (同じ合言葉のジェスチャーで) 値を動かしても、値はいつも指したデバイスに入り、Undo はそのデバイスの値を戻す。
+    /// 1 つの段にまとまるのは、同じデバイス (同じ ID) の同じパラメータが続いたときだけ。
+    #[test]
+    fn a_parameter_follows_its_device_through_reorders_and_undo_restores_that_device(
+        edits in proptest::collection::vec(gain_edit(), 1..24),
+    ) {
+        use proptest::prelude::*;
+        let mut session = one_track();
+        let track = 1.into();
+        for position in [6, 7] {
+            let kind = DeviceKind::Gain;
+            session.dispatch(&Command::DeviceInsert { track, position, kind }).expect("insert");
+        }
+        let mut model = gains(&session);
+        prop_assert_eq!(model.len(), 3);
+        let base = session.undo_depth();
+        // その深さの履歴の、いちばん新しい状態 (段にまとまると、同じ深さの状態が替わる)。
+        let mut states = vec![model.clone()];
+        let mut last_set = None;
+        for edit in &edits {
+            let depth = session.undo_depth();
+            match *edit {
+                GainEdit::Set { device, db } => {
+                    let id = devices(&session)[device - 1].id;
+                    let command = set(device, ParamId::GainDb, f32::from(db).into());
+                    session.dispatch_with(&command, None, Some("knob")).expect("set");
+                    model.insert(id, f32::from(db).into());
+                    let merged = last_set == Some(id);
+                    prop_assert_eq!(session.undo_depth(), depth + usize::from(!merged), "{:?}", edit);
+                    last_set = Some(id);
+                }
+                GainEdit::Move { from, to } => {
+                    let command = Command::DeviceMove { track, device: from.into(), position: to };
+                    session.dispatch_with(&command, None, Some("knob")).expect("move");
+                    prop_assert_eq!(session.undo_depth(), depth + 1);
+                    last_set = None;
+                }
+            }
+            prop_assert_eq!(&gains(&session), &model, "{:?}", edit);
+            states.truncate(session.undo_depth() - base);
+            states.push(model.clone());
+        }
+        let newest = json(&session);
+        for expected in states.iter().rev().skip(1) {
+            session.dispatch(&Command::Undo).expect("undo");
+            prop_assert_eq!(&gains(&session), expected);
+        }
+        prop_assert_eq!(session.undo_depth(), base);
+        while session.redo_depth() > 0 {
+            session.dispatch(&Command::Redo).expect("redo");
+        }
+        let project = |text: &str| -> serde_json::Value {
+            let session: serde_json::Value = serde_json::from_str(text).expect("json");
+            session["project"].clone()
+        };
+        prop_assert_eq!(project(&json(&session)), project(&newest));
+    }
+}

@@ -87,62 +87,6 @@ test("scene buttons launch the whole scene", async () => {
   expect(requests()).toEqual([{ op: "dispatch", command: { type: "scene_launch", scene: { id: 2 } }, ...seen() }]);
 });
 
-test("gain steps by 3 dB and the new value is shown hot above 0 dB", async () => {
-  const user = await renderApp();
-  const louder = project({ tracks: [track({ gain_db: 3 })] });
-  // 編集が通るたびに revision が 1 進む。
-  answering((_request, current) => ({ project: louder, revision: current.revision + 1 }));
-
-  await user.click(screen.getByRole("button", { name: "Bass のGainを上げる" }));
-  // つまみの操作には、ジェスチャーの合言葉が付く (対象と、始めたときの revision)。
-  const gain = { type: "track_set_gain", track: { id: 10 } } as const;
-  expect(requests()).toEqual([
-    { op: "dispatch", command: { ...gain, db: 3 }, ...seen(0), gesture: "track_set_gain:id:10:0" },
-  ]);
-  expect(await screen.findByText(`${live()} --gesture track_set_gain:id:10:0 track-set-gain id:10 3`)).toBeDefined();
-  const shown = screen.getByRole("button", { name: "Bass のGainを上げる" }).previousElementSibling;
-  expect(shown?.textContent).toBe("3");
-  expect(shown?.className).toBe("hot");
-
-  await user.click(screen.getByRole("button", { name: "Bass のGainを下げる" }));
-  // 続けて動かすと、同じ合言葉のまま (アプリは、Undo の 1 段にまとめる)。前提の revision は、前の応答のものに進む。
-  expect(requests().at(-1)).toEqual({
-    op: "dispatch",
-    command: { ...gain, db: 0 },
-    ...seen(1),
-    gesture: "track_set_gain:id:10:0",
-  });
-
-  // ほかの操作をはさむと、ジェスチャーは終わる。次に動かすときは、そのときの revision の合言葉になる。
-  answering({ project: louder, revision: 5 });
-  await user.click(screen.getByRole("button", { name: "Undo" }));
-  expect(requests().at(-1)).toEqual({ op: "dispatch", command: { type: "undo" }, ...seen(2) });
-  await screen.findByText(`${live(2)} undo`);
-  await user.click(screen.getByRole("button", { name: "Bass のGainを上げる" }));
-  expect(requests().at(-1)).toMatchObject({ command: { ...gain, db: 6 }, gesture: "track_set_gain:id:10:5" });
-});
-
-test("every control of the track strip sends its own command", async () => {
-  const user = await renderApp();
-
-  await user.selectOptions(screen.getByLabelText("Drums の音源"), "hat");
-  expect(sent()).toEqual({ type: "track_set_instrument", track: { id: 11 }, instrument: "hat" });
-  await user.selectOptions(screen.getByLabelText("Bass の歪みの種類"), "clip");
-  expect(sent()).toEqual({ type: "track_set_distortion", track: BASS, distortion: "clip" });
-  await user.click(screen.getByRole("button", { name: "Bass のDriveを上げる" }));
-  expect(sent()).toEqual({ type: "track_set_drive", track: BASS, db: 6 });
-  await user.click(screen.getByRole("button", { name: "Bass のビット数を下げる" }));
-  expect(sent()).toEqual({ type: "track_set_crush_bits", track: BASS, bits: 16 });
-  await user.click(screen.getByRole("button", { name: "Bass のクラッシャーのレートを下げる" }));
-  expect(sent()).toEqual({ type: "track_set_crush_rate", track: BASS, hz: 22050 });
-  await user.selectOptions(screen.getByLabelText("Bass のフィルター"), "lowpass");
-  expect(sent()).toEqual({ type: "track_set_filter", track: BASS, filter: "lowpass" });
-  await user.click(screen.getByRole("button", { name: "Bass のカットオフを上げる" }));
-  expect(sent()).toEqual({ type: "track_set_cutoff", track: BASS, hz: 1260 });
-  await user.click(screen.getByRole("button", { name: "Bass のレゾナンスを下げる" }));
-  expect(sent()).toEqual({ type: "track_set_resonance", track: BASS, amount: 0.4 });
-});
-
 test("renaming and removing a track from its header send the commands and show the CLI lines", async () => {
   const user = await renderApp();
 

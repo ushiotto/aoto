@@ -8,6 +8,7 @@
 //!
 //! 時計は整数のフレーム。ノートの発音と消音のフレームは [`timeline`] が決める。
 
+pub mod chain;
 pub mod dsp;
 pub mod exchange;
 pub mod plan;
@@ -17,10 +18,11 @@ pub mod synth;
 pub mod timeline;
 
 use aoto_core::{
-    Bpm, Distortion, Filter, FrameRange, Generation, Instrument, Project, Runtime, SampleFrame,
-    SampleRate, Track, TrackId, MAX_NOTES_PER_CLIP, MAX_TRACKS,
+    Bpm, FrameRange, Generation, Instrument, Project, Runtime, SampleFrame, SampleRate, TrackId,
+    MAX_NOTES_PER_CLIP, MAX_TRACKS,
 };
-use plan::{ClipPlan, EventList, RenderPlan, TrackPlan};
+use chain::Chain;
+use plan::{ClipPlan, EventList, RenderPlan};
 use serde::Serialize;
 use timeline::{Event, EventKind, SoundingNote, Timeline};
 
@@ -43,37 +45,45 @@ const KICK_SWEEP_RATIO: f64 = 4.0;
 /// ハットの金属音を作る矩形波の周波数 (Hz、ノート 60 のとき)。互いに倍音関係にない。
 const HAT_PARTIALS: [f64; 6] = [2490.0, 3170.0, 4150.0, 5230.0, 6540.0, 8150.0];
 
-/// トラックごとに持ち越す状態 (フィルターとサンプルホールド)。
-#[derive(Clone, Copy)]
-struct TrackState {
-    ic1: f64,
-    ic2: f64,
-    hold_phase: f64,
-    held: f64,
+/// トラックごとの状態の置き場 ([`MAX_TRACKS`] 個。`Engine::new` が確保し、増えも減りもしない)。
+///
+/// 持ち主の表 (`owners`) と中身 (`chains`) を分けてある: ブロックごとに全部の持ち主を見るので、持ち主は詰めて並べる
+/// (中身は 1 つが数 KB ある)。中身を空けるのは、使っていた置き場だけ。
+struct Slots {
+    /// 置き場ごとの、いまそこを使っているトラック。
+    owners: Vec<Option<TrackId>>,
+    /// 置き場ごとの、そのトラックのエフェクトの置き場。
+    chains: Vec<Chain>,
 }
 
-impl TrackState {
-    // hold_phase が 1 から始まるので、最初のサンプルは必ず取り込まれる。
-    const CLEAN: Self = Self {
-        ic1: 0.0,
-        ic2: 0.0,
-        hold_phase: 1.0,
-        held: 0.0,
-    };
-}
+impl Slots {
+    fn new() -> Self {
+        Self {
+            owners: vec![None; MAX_TRACKS],
+            chains: vec![Chain::FREE; MAX_TRACKS],
+        }
+    }
 
-/// トラック 1 つぶんの状態の置き場。`owner` が、いまこの状態を使っているトラック。
-#[derive(Clone, Copy)]
-struct Slot {
-    owner: Option<TrackId>,
-    state: TrackState,
-}
+    /// 持ち主が `leaves` に当てはまる置き場を空ける。
+    fn free(&mut self, leaves: impl Fn(TrackId) -> bool) {
+        for (owner, chain) in self.owners.iter_mut().zip(&mut self.chains) {
+            if owner.is_some_and(&leaves) {
+                *owner = None;
+                chain.clear();
+            }
+        }
+    }
 
-impl Slot {
-    const FREE: Self = Self {
-        owner: None,
-        state: TrackState::CLEAN,
-    };
+    /// `track` のエフェクトの置き場。まだなければ、空いているところをまっさらな状態で割り当てる。
+    fn chain_of(&mut self, track: TrackId) -> Option<&mut Chain> {
+        let owners = &mut self.owners;
+        let index = owners
+            .iter()
+            .position(|owner| *owner == Some(track))
+            .or_else(|| owners.iter().position(Option::is_none))?;
+        *owners.get_mut(index)? = Some(track);
+        self.chains.get_mut(index)
+    }
 }
 
 /// 鳴っているノート 1 つ。`frame` の時点で、発音から `age` フレームたっている。
@@ -152,9 +162,12 @@ pub struct Engine {
     /// `slots` が、どの文書のトラックの状態か。
     generation: Generation,
     /// トラックごとの状態。並び順ではなくトラックの ID に結びつくので、トラックを消したり並べ替えたりしても、
-    /// 残ったトラックは自分の状態を使い続ける。render 中に確保しないよう、上限ぶんを最初に用意する。
+    /// 残ったトラックは自分の状態を使い続ける。その中のデバイスの状態は、デバイスの ID に結びつく ([`chain`])。
+    /// render 中に確保しないよう、上限ぶん (トラックの数 × エフェクトの数) を最初に用意する。
     /// 上限を超えたトラック (コマンドでは作れない) は鳴らさない。
-    slots: Vec<Slot>,
+    slots: Slots,
+    /// パラメータが新しい目標値に着くまでのフレーム数 ([`chain::RAMP_SECONDS`])。
+    ramp_frames: u32,
     /// 処理中のトラックの、エフェクトに入る前の音 (`CHUNK_FRAMES` ぶん)。
     dry: Vec<f64>,
     events: EventList,
@@ -175,7 +188,8 @@ impl Engine {
             rate,
             timeline: None,
             generation: Generation::FIRST,
-            slots: vec![Slot::FREE; MAX_TRACKS],
+            slots: Slots::new(),
+            ramp_frames: chain::ramp_frames(rate.hz()),
             dry: vec![0.0; CHUNK_FRAMES],
             events: EventList::new(),
             voices: Voices::new(),
@@ -187,7 +201,7 @@ impl Engine {
     /// 再生を頭に戻し、トラックごとの状態を捨てる。
     pub fn reset(&mut self) {
         self.locate(SampleFrame::ZERO);
-        self.slots.fill(Slot::FREE);
+        self.slots.free(|_| true);
     }
 
     /// 次の `render` が書くブロックの先頭の位置 (再生を始めてからのフレーム数)。
@@ -230,14 +244,15 @@ impl Engine {
         let timeline = clock(&mut self.timeline, self.rate, self.frame, plan.bpm());
 
         for track in plan.tracks() {
-            let Some(state) = state_of(&mut self.slots, track.id) else {
+            let Some(chain) = self.slots.chain_of(track.id) else {
                 continue;
             };
             let Some(clip) = track.clip.as_deref() else {
                 // 止めたトラックは、次に鳴らすとき前の残響を引きずらない。
-                *state = TrackState::CLEAN;
+                chain.clear();
                 continue;
             };
+            chain.settle(&track.effects, self.ramp_frames, self.sample_rate);
             let mut start = self.frame;
             for chunk in out.chunks_mut(CHUNK_FRAMES * 2) {
                 let block = FrameRange::block(start, chunk.len() / 2);
@@ -256,7 +271,8 @@ impl Engine {
                     sample_rate: self.sample_rate,
                 }
                 .render(block, dry);
-                track.shape(state, dry, chunk);
+                chain.process(&track.effects, self.sample_rate, dry);
+                mix(dry, chunk);
             }
         }
 
@@ -268,14 +284,10 @@ impl Engine {
     fn settle(&mut self, generation: Generation, remains: impl Fn(TrackId) -> bool) {
         if generation != self.generation {
             self.generation = generation;
-            self.slots.fill(Slot::FREE);
+            self.slots.free(|_| true);
         }
         // 空けてから割り当てるので、上限ぶんのトラックには必ず置き場がある。
-        for slot in &mut self.slots {
-            if !slot.owner.is_some_and(&remains) {
-                *slot = Slot::FREE;
-            }
-        }
+        self.slots.free(|owner| !remains(owner));
     }
 
     /// `project` を `runtime` が鳴らしているもので鳴らす計画を作って、[`render`](Self::render) する。
@@ -308,35 +320,12 @@ fn clock(
     timeline
 }
 
-impl TrackPlan {
-    /// エフェクトに入る前の音 `dry` を、このトラックの設定で加工して `chunk` (ステレオ) に足す。
-    fn shape(&self, state: &mut TrackState, dry: &[f64], chunk: &mut [f32]) {
-        for (frame, x) in chunk.as_chunks_mut::<2>().0.iter_mut().zip(dry.iter()) {
-            let mut x = *x;
-            if let Some(drive) = self.drive {
-                x = match drive.distortion {
-                    Distortion::Fold => fold(x * drive.gain),
-                    Distortion::Clip => (x * drive.gain).clamp(-1.0, 1.0),
-                };
-            }
-            if self.hold_per_sample > 0.0 {
-                if state.hold_phase >= 1.0 {
-                    state.hold_phase -= state.hold_phase.floor();
-                    state.held = x;
-                }
-                state.hold_phase += self.hold_per_sample;
-                x = state.held;
-            }
-            if let Some(step) = self.crush_step {
-                x = (x / step).round() * step;
-            }
-            if let Some(svf) = &self.svf {
-                x = svf.tick(x, state);
-            }
-            let s = to_sample(x * self.gain);
-            frame[0] += s;
-            frame[1] += s;
-        }
+/// トラックの音 `wet` (モノラル) を、`chunk` (ステレオ) の左右に足す。
+fn mix(wet: &[f64], chunk: &mut [f32]) {
+    for (frame, x) in chunk.as_chunks_mut::<2>().0.iter_mut().zip(wet) {
+        let s = to_sample(*x);
+        frame[0] += s;
+        frame[1] += s;
     }
 }
 
@@ -516,17 +505,6 @@ fn voice(
     }
 }
 
-/// `track` の状態。まだ置き場がなければ、空いているところをまっさらな状態で割り当てる。
-fn state_of(slots: &mut [Slot], track: TrackId) -> Option<&mut TrackState> {
-    let index = slots
-        .iter()
-        .position(|slot| slot.owner == Some(track))
-        .or_else(|| slots.iter().position(|slot| slot.owner.is_none()))?;
-    let slot = slots.get_mut(index)?;
-    slot.owner = Some(track);
-    Some(&mut slot.state)
-}
-
 /// 出力形式の 32-bit float にする。大きさは止めない (0 dBFS を超えてもそのまま)。
 #[expect(
     clippy::cast_possible_truncation,
@@ -534,59 +512,6 @@ fn state_of(slots: &mut [Slot], track: TrackId) -> Option<&mut TrackState> {
 )]
 fn to_sample(x: f64) -> f32 {
     x as f32
-}
-
-pub(crate) fn db_to_gain(db: f32) -> f64 {
-    10f64.powf(f64::from(db) / 20.0)
-}
-
-/// [-1, 1] をはみ出した分を折り返す。|x| <= 1 では何もしない。
-fn fold(x: f64) -> f64 {
-    1.0 - 4.0 * ((x + 1.0).rem_euclid(4.0) / 4.0 - 0.5).abs()
-}
-
-/// ステートバリアブルフィルター (台形積分)。カットオフやレゾナンスをどう動かしても発散しない。
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub(crate) struct Svf {
-    kind: Filter,
-    k: f64,
-    a1: f64,
-    a2: f64,
-    a3: f64,
-}
-
-impl Svf {
-    pub(crate) fn new(track: &Track, sample_rate: f64) -> Option<Self> {
-        if track.filter == Filter::Off {
-            return None;
-        }
-        let cutoff = f64::from(track.cutoff_hz).clamp(1.0, sample_rate * 0.49);
-        let g = (std::f64::consts::PI * cutoff / sample_rate).tan();
-        // レゾナンス 0 で Q = 0.5 (山なし)、1 で Q = 25。
-        let k = 2.0 - 1.96 * f64::from(track.resonance).clamp(0.0, 1.0);
-        let a1 = 1.0 / (1.0 + g * (g + k));
-        Some(Self {
-            kind: track.filter,
-            k,
-            a1,
-            a2: g * a1,
-            a3: g * g * a1,
-        })
-    }
-
-    fn tick(&self, x: f64, state: &mut TrackState) -> f64 {
-        let v3 = x - state.ic2;
-        let v1 = self.a1 * state.ic1 + self.a2 * v3;
-        let v2 = state.ic2 + self.a2 * state.ic1 + self.a3 * v3;
-        state.ic1 = 2.0 * v1 - state.ic1;
-        state.ic2 = 2.0 * v2 - state.ic2;
-        match self.kind {
-            Filter::Off => x,
-            Filter::Lowpass => v2,
-            Filter::Bandpass => v1,
-            Filter::Highpass => x - self.k * v1 - v2,
-        }
-    }
 }
 
 fn note_hz(pitch: u8) -> f64 {
@@ -752,21 +677,4 @@ pub fn render_offline(
     let plan = RenderPlan::new(Generation::FIRST, project, runtime, sample_rate);
     Engine::new(sample_rate).render(&plan, &mut out);
     out
-}
-
-#[cfg(test)]
-mod tests {
-    use super::fold;
-
-    #[test]
-    fn fold_is_identity_inside_and_bounded_outside() {
-        for i in -100..=100 {
-            let x = f64::from(i) / 100.0;
-            assert!((fold(x) - x).abs() < 1e-12);
-        }
-        for i in -1000..=1000 {
-            assert!(fold(f64::from(i) / 50.0).abs() <= 1.0 + 1e-12);
-        }
-        assert!((fold(1.5) - 0.5).abs() < 1e-12);
-    }
 }

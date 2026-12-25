@@ -10,7 +10,7 @@ use std::process::ExitCode;
 
 use aoto_audiofile::{Format, WavWriter};
 use aoto_core::{
-    ClipRef, Command, Launch, Project, ProjectView, Revision, Runtime, SceneRef, TrackRef,
+    Catalog, ClipRef, Command, Launch, Project, ProjectView, Revision, Runtime, SceneRef, TrackRef,
 };
 use aoto_engine::{render_blocks, Stats};
 use aoto_ipc::{Answer, DocumentId, Expected, Request, Response, Shown};
@@ -26,7 +26,9 @@ mod parity;
     about = "aoto DAW command line",
     after_help = "TRACK / SCENE / NOTE は、1 始まりの番号 (show の並び順) か id:<n> (show の \"id\") で指す。\n\
         番号は並びが変わると別のものを指す。id は同じものを指し続け、消えたあとはエラーになる。\n\
-        クリップを指す SCENE には clip:<n> (クリップの id) も書ける。\n\n\
+        クリップを指す SCENE には clip:<n> (クリップの id) も書ける。\n\
+        DEVICE は、トラックのチェーンの中の番号 (1 が音源、2 からがエフェクト) か id:<n>。\n\
+        デバイスのパラメータの一覧と範囲は `aoto device-set-param --help` と、show の \"parameters\"。\n\n\
         show とコマンドの結果の \"document\" は、文書の名前 (--expected-document に書ける)。\n\
         プロジェクトファイル (--project) の名前が表すのは、ファイルの場所だけ: その場所のファイルが別のプロジェクトに\n\
         置き換えられたことは、名前からは分からない (--live の名前は、新規・開くのたびに替わる)。\n\n\
@@ -109,7 +111,7 @@ enum Action {
     /// 編集コマンドをまとめて実行する。すべて通ったときだけ反映され、Undo 1 回でまとめて戻る
     /// (1 つでも通らなければ、何も変わらない)。COMMANDS は、コマンドの JSON の配列。
     /// 形は --live の依頼と同じで、`type` がサブコマンド名 (`-` を `_` に)、ほかは引数の名前:
-    /// `aoto batch '[{"type":"track_add","name":"Bass"},{"type":"track_set_gain","track":1,"db":-6}]'`
+    /// `aoto batch '[{"type":"track_add","name":"Bass"},{"type":"device_set_param","track":1,"device":5,"param":"gain_db","value":-6}]'`
     Batch {
         /// コマンドの JSON の配列。省略するか `-` にすると、標準入力から読む
         commands: Option<String>,
@@ -494,6 +496,34 @@ fn emit(mut to: impl Write, line: &str, code: ExitCode) -> ExitCode {
     }
 }
 
+/// デバイスのパラメータの表を、ヘルプに載せる文にする。範囲・単位・既定値は `aoto_core` の表
+/// ([`aoto_core::ParamId::descriptor`]) から作る (ここに数を書かない)。
+fn parameters_help() -> String {
+    let rows = Catalog::descriptors().map(|parameter| {
+        format!(
+            "  {:<14} {:<11} {}. default {}",
+            parameter.id.name(),
+            parameter.device.name(),
+            parameter.allowed(),
+            parameter.default,
+        )
+    });
+    let header = format!(
+        "PARAM (name, the device kind that has it, VALUE):\n  {:<14} {:<11} VALUE",
+        "PARAM", "DEVICE"
+    );
+    std::iter::once(header)
+        .chain(rows)
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// `aoto` のコマンドの定義。`device-set-param` のヘルプに、パラメータの表を足したもの。
+fn command() -> clap::Command {
+    <Cli as clap::CommandFactory>::command()
+        .mut_subcommand("device-set-param", |sub| sub.after_help(parameters_help()))
+}
+
 /// 終了コード。`aoto --help` の「終了コード」と同じ。
 const EXIT_FAILED: u8 = 1;
 /// 結果が分からない (`outcome_unknown`)。
@@ -533,7 +563,12 @@ fn failure_report(error: &CliError) -> (String, u8) {
 }
 
 fn main() -> ExitCode {
-    match run(&Cli::parse()) {
+    let matches = command().get_matches();
+    let cli = match <Cli as clap::FromArgMatches>::from_arg_matches(&matches) {
+        Ok(cli) => cli,
+        Err(error) => error.exit(),
+    };
+    match run(&cli) {
         Ok(json) => emit(std::io::stdout(), &json, ExitCode::SUCCESS),
         Err(error) => {
             let (line, code) = failure_report(&error);
@@ -545,6 +580,7 @@ fn main() -> ExitCode {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use aoto_core::ParamId;
     use clap::CommandFactory;
 
     fn parse(args: &[&str]) -> Action {
@@ -556,6 +592,93 @@ mod tests {
     #[test]
     fn cli_definition_is_valid() {
         Cli::command().debug_assert();
+        command().debug_assert();
+    }
+
+    /// パラメータの範囲・単位・既定値は、`aoto_core` の表 1 つから来る。ヘルプ・コマンドの検査・`show` の一覧が
+    /// 食い違わないことを、表の行ごとに確かめる (ヘルプの文は、ここに書いた形と突き合わせる)。
+    #[test]
+    fn the_help_validation_and_show_agree_on_every_parameter() {
+        let mut sub = command();
+        let help = sub
+            .find_subcommand_mut("device-set-param")
+            .expect("device-set-param")
+            .render_long_help()
+            .to_string();
+        let mut session = aoto_core::Session::default();
+        let add = Command::TrackAdd {
+            name: "T".to_owned(),
+        };
+        session.dispatch(&add).expect("track");
+        let shown = serde_json::to_value(session.view()).expect("view");
+        let shown = shown["parameters"].as_array().expect("parameters").clone();
+        assert_eq!(shown.len(), ParamId::all().count());
+        for (param, shown) in ParamId::all().zip(&shown) {
+            let parameter = param.descriptor();
+            assert_eq!(
+                shown,
+                &serde_json::to_value(parameter).expect("json"),
+                "{param}"
+            );
+            assert_eq!(shown["id"], param.name());
+            // ヘルプの行: 名前、デバイス、取れる値、既定値。
+            let row = match parameter.range {
+                aoto_core::Range::Number {
+                    min,
+                    max,
+                    off,
+                    integer,
+                } => format!(
+                    "{}{}between {min} and {max}{}. default {}",
+                    off.map_or_else(String::new, |off| format!("{off} (off) or ")),
+                    if integer { "a whole number " } else { "" },
+                    parameter.unit.suffix(),
+                    parameter.default,
+                ),
+                aoto_core::Range::Choice { choices } => format!(
+                    "one of {}. default {}",
+                    choices
+                        .iter()
+                        .map(ToString::to_string)
+                        .collect::<Vec<_>>()
+                        .join(", "),
+                    shown["default"].as_str().expect("choice"),
+                ),
+            };
+            let line = help
+                .lines()
+                .find(|line| line.split_whitespace().next() == Some(param.name()))
+                .unwrap_or_else(|| panic!("{param} がヘルプにありません:\n{help}"));
+            assert!(
+                line.ends_with(&row),
+                "{param}: ヘルプ「{line}」と表「{row}」が合いません"
+            );
+            assert!(line.contains(parameter.device.name()), "{line}");
+            // コマンドの検査: 表の端と既定値は通り、端の外は通らない。
+            let mut set = |value: aoto_core::ParamValue| {
+                session.dispatch(&Command::tune(1, param, value)).is_ok()
+            };
+            assert!(set(parameter.default), "{param}: 既定値が通りません");
+            match parameter.range {
+                aoto_core::Range::Number { min, max, off, .. } => {
+                    assert!(
+                        set(min.into()) && set(max.into()),
+                        "{param}: 端が通りません"
+                    );
+                    let (below, above) = (min - (max - min) / 1024.0, max + (max - min) / 1024.0);
+                    assert!(!set(above.into()), "{param}: {above} が通ります");
+                    assert_eq!(set(below.into()), off == Some(below), "{param}: {below}");
+                    assert!(!set(f32::NAN.into()), "{param}: NaN が通ります");
+                    if let Some(off) = off {
+                        assert!(set(off.into()), "{param}: オフの値が通りません");
+                    }
+                }
+                aoto_core::Range::Choice { choices } => {
+                    assert!(choices.iter().all(|choice| set(*choice)), "{param}");
+                    assert!(!set(0.0.into()), "{param}: 数が通ります");
+                }
+            }
+        }
     }
 
     #[test]
@@ -568,25 +691,24 @@ mod tests {
             })
         );
         assert_eq!(
-            parse(&["track-set-gain", "1", "-6.5"]),
-            Action::Command(Command::TrackSetGain {
-                track: 1.into(),
-                db: -6.5
-            })
+            parse(&["device-set-param", "1", "5", "gain_db", "-6.5"]),
+            Action::Command(Command::tune(1, ParamId::GainDb, -6.5))
         );
         assert_eq!(
-            parse(&["track-set-instrument", "2", "kick"]),
-            Action::Command(Command::TrackSetInstrument {
-                track: 2.into(),
-                instrument: aoto_core::Instrument::Kick
-            })
+            parse(&["device-set-param", "2", "1", "instrument", "kick"]),
+            Action::Command(Command::tune(
+                2,
+                ParamId::Instrument,
+                aoto_core::Instrument::Kick
+            ))
         );
         assert_eq!(
-            parse(&["track-set-filter", "1", "highpass"]),
-            Action::Command(Command::TrackSetFilter {
-                track: 1.into(),
-                filter: aoto_core::Filter::Highpass
-            })
+            parse(&["device-set-param", "1", "4", "filter", "highpass"]),
+            Action::Command(Command::tune(
+                1,
+                ParamId::Filter,
+                aoto_core::Filter::Highpass
+            ))
         );
         assert_eq!(parse(&["undo"]), Action::Command(Command::Undo));
     }
@@ -741,7 +863,7 @@ mod tests {
         for same in [
             &["--clip", "1", "1"][..],
             &["--clip", "1", &format!("clip:{clip}")],
-            &["--scene", "id:2", "--clip", "id:1", "id:2"],
+            &["--scene", "id:7", "--clip", "id:1", "id:7"],
         ] {
             let args = [&["render", &wav_arg, "--bars", "1"][..], same].concat();
             assert_eq!(run(&cli(&args)).expect("render"), stats, "{same:?}");
@@ -1159,17 +1281,14 @@ mod tests {
     #[test]
     fn batch_reads_its_commands_from_the_argument_or_from_standard_input() {
         const COMMANDS: &str = r#"[{"type":"track_add","name":"Bass"},
-            {"type":"track_set_gain","track":1,"db":-6},
+            {"type":"device_set_param","track":1,"device":5,"param":"gain_db","value":-6},
             {"type":"note_move","track":1,"scene":{"clip":15},"note":{"id":20},"pitch":60,"start":1.5}]"#;
         let expected = Request::Batch {
             commands: vec![
                 Command::TrackAdd {
                     name: "Bass".to_owned(),
                 },
-                Command::TrackSetGain {
-                    track: 1.into(),
-                    db: -6.0,
-                },
+                Command::tune(1, ParamId::GainDb, -6.0),
                 Command::NoteMove {
                     track: 1.into(),
                     scene: "clip:15".parse().expect("clip id"),

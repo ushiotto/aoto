@@ -7,7 +7,7 @@
 
 use std::time::{Duration, Instant};
 
-use aoto_core::{Command, Generation, SampleFrame, Session};
+use aoto_core::{Command, Generation, ParamId, SampleFrame, Session};
 use aoto_engine::plan::{Planner, RenderPlan};
 use aoto_engine::Engine;
 use serde::{Deserialize, Serialize};
@@ -149,10 +149,10 @@ pub fn plan(name: &str, mode: Mode) -> Plan {
 pub enum Build {
     /// いちから作る (ファイルを開いた直後、シーンを起動した直後)。ノートの長さは 0.0008 拍。
     Fresh,
-    /// 音量を動かす: クリップは変わっていないので、索引は使い回す (全ノートを比べるだけ)。
+    /// 音量を動かす: クリップのノートは変わっていないので、索引は使い回す (ノートは読まない)。
     GainEdit,
     /// テンポを 120 と 180 BPM のあいだで行き来する。ノートの長さは 0.00005 拍で、120 BPM では 1 フレームより長く、
-    /// 180 BPM では短い。索引の分かれ方が変わるので、鳴っているクリップの索引をすべて作り直す。
+    /// 180 BPM では短い。索引の分かれ方が変わるが、分かれ方ごとの控えがあるので、行き来するだけなら作り直さない。
     TempoAlternating,
 }
 
@@ -180,10 +180,11 @@ impl Build {
         let odd = round % 2 == 1;
         match self {
             Self::Fresh => None,
-            Self::GainEdit => Some(Command::TrackSetGain {
-                track: 1.into(),
-                db: if odd { -48.0 } else { -47.0 },
-            }),
+            Self::GainEdit => Some(Command::tune(
+                1,
+                ParamId::GainDb,
+                if odd { -48.0 } else { -47.0 },
+            )),
             Self::TempoAlternating => Some(Command::TempoSet {
                 bpm: if odd { 120.0 } else { 180.0 },
             }),
@@ -838,10 +839,11 @@ pub fn baseline_markdown(report: &Report) -> Result<String, serde_json::Error> {
          どれも、上限の数のトラックで、上限の数のノートが 4 拍のクリップにばらばらの順で散らばるプロジェクト (120 BPM)。\n\
          \n\
          - `plan_scattered_fresh` — いちから作る (長さ 0.0008 拍)。ファイルを開いた直後や、シーンを起動した直後。\n\
-         - `plan_scattered_gain_edit` — 音量を動かしたあと。クリップは変わっていないので索引は使い回すが、\n  \
-         使い回せるかを決めるのに、全ノートの位置を tick にして比べている。\n\
+         - `plan_scattered_gain_edit` — 音量を動かしたあと。クリップのノートは変わっていないので、索引を使い回す\n  \
+         (ノートの並びが同じ確保 (`Arc`) かどうかだけを見る。ノートは読まない)。\n\
          - `plan_tempo_alternating` — テンポを 120 と 180 BPM のあいだで行き来したあと (長さ 0.00005 拍。120 BPM では\n  \
-         1 フレームより長く、180 BPM では短い)。索引の分かれ方が変わるので、鳴っているクリップの索引をすべて作り直す。\n\
+         1 フレームより長く、180 BPM では短い)。索引の分かれ方が変わるが、クリップごとに分かれ方の違う索引を 2 つまで\n  \
+         控えているので、行き来するだけなら作り直さない (worst は、2 つめの分かれ方を初めて作る 1 回)。\n\
          \n\
          | 例 | トラック | ノート | 回数 | median µs | worst µs |\n\
          | --- | ---: | ---: | ---: | ---: | ---: |\n\
@@ -1103,10 +1105,7 @@ mod tests {
         assert!(!same_index(&slow, &fast), "作り直すはず");
         // 音量の編集は、使い回す。
         session
-            .dispatch(&Command::TrackSetGain {
-                track: 1.into(),
-                db: -47.0,
-            })
+            .dispatch(&Command::tune(1, ParamId::GainDb, -47.0))
             .expect("gain");
         assert!(same_index(&fast, &plan(&session)), "使い回すはず");
     }

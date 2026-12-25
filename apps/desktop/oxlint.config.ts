@@ -152,8 +152,8 @@ export default defineConfig({
       rules: { "no-restricted-imports": ["error", { patterns: [BINDINGS] }] },
     },
     {
-      // 生成された型の唯一の入口。
-      files: ["src/types.ts"],
+      // 生成された型と、生成されたパラメータの表の、唯一の入口。
+      files: ["src/types.ts", "src/parameters.ts"],
       rules: { "no-restricted-imports": ["error", { patterns: [TAURI] }] },
     },
     {

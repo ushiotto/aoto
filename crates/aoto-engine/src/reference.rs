@@ -4,16 +4,14 @@
 //! `reference` feature をつけたときだけ入る (テスト用の依存からだけ)。製品のビルドには入らない。
 //!
 //! ブロックごとに `Project` を歩き、鳴らすクリップの全ノートを [`crate::timeline::EventBuffer`] でなめる。
-//! 設定を計算に使う形にするところ (歪みの倍率、フィルターの係数) も、計画を通さずにここで行う。
-//! 音源とエフェクトの計算そのもの (`Voicing`、`Svf`) は、計画を使う側と同じものを使う。
+//! エフェクトの並びも、計画を通さずに、ブロックごとに `Project` のチェーンから読む。
+//! 音源とエフェクトの計算そのもの (`Voicing`、[`crate::chain`]) は、計画を使う側と同じものを使う。
 
-use aoto_core::{Bpm, Distortion, FrameRange, Generation, Project, Runtime, MAX_TRACKS};
+use aoto_core::{Bpm, FrameRange, Generation, Project, Runtime, MAX_TRACKS};
 
+use crate::chain::{DevicePlan, MAX_EFFECTS};
 use crate::timeline::{Event, EventBuffer, Playback, SoundingNote, Timeline};
-use crate::{
-    clock, db_to_gain, fold, state_of, to_sample, Engine, Source, Svf, Tone, TrackState, Voicing,
-    CHUNK_FRAMES,
-};
+use crate::{clock, mix, Engine, Source, Tone, Voicing, CHUNK_FRAMES};
 
 /// 全ノートをなめて引く。
 struct Scanned<'a> {
@@ -69,19 +67,16 @@ impl Engine {
         );
 
         for track in tracks {
-            let Some(state) = state_of(&mut self.slots, track.id) else {
+            let Some(chain) = self.slots.chain_of(track.id) else {
                 continue;
             };
             let Some(clip) = runtime.playing_clip(track) else {
-                *state = TrackState::CLEAN;
+                chain.clear();
                 continue;
             };
-            let drive = db_to_gain(track.drive_db);
-            let gain = db_to_gain(track.gain_db);
-            let crush_step =
-                (track.crush_bits > 0).then(|| 2.0 / f64::from(1u32 << track.crush_bits));
-            let hold_per_sample = f64::from(track.crush_rate_hz) / self.sample_rate;
-            let svf = Svf::new(track, self.sample_rate);
+            let effects = track.devices.iter().skip(1).take(MAX_EFFECTS);
+            let effects: Vec<DevicePlan> = effects.map(DevicePlan::of).collect();
+            chain.settle(&effects, self.ramp_frames, self.sample_rate);
             let playback = Playback::looping(clip);
             let mut start = self.frame;
             for chunk in out.chunks_mut(CHUNK_FRAMES * 2) {
@@ -97,36 +92,12 @@ impl Engine {
                         buffer: &mut self.scanned,
                     },
                     voices: &mut self.voices,
-                    instrument: track.instrument,
+                    instrument: track.instrument(),
                     sample_rate: self.sample_rate,
                 }
                 .render(block, dry);
-                for (frame, x) in chunk.as_chunks_mut::<2>().0.iter_mut().zip(dry.iter()) {
-                    let mut x = *x;
-                    if track.drive_db > 0.0 {
-                        x = match track.distortion {
-                            Distortion::Fold => fold(x * drive),
-                            Distortion::Clip => (x * drive).clamp(-1.0, 1.0),
-                        };
-                    }
-                    if hold_per_sample > 0.0 {
-                        if state.hold_phase >= 1.0 {
-                            state.hold_phase -= state.hold_phase.floor();
-                            state.held = x;
-                        }
-                        state.hold_phase += hold_per_sample;
-                        x = state.held;
-                    }
-                    if let Some(step) = crush_step {
-                        x = (x / step).round() * step;
-                    }
-                    if let Some(svf) = &svf {
-                        x = svf.tick(x, state);
-                    }
-                    let s = to_sample(x * gain);
-                    frame[0] += s;
-                    frame[1] += s;
-                }
+                chain.process(&effects, self.sample_rate, dry);
+                mix(dry, chunk);
             }
         }
 

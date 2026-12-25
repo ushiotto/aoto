@@ -1,5 +1,5 @@
 #![cfg(test)]
-use aoto_core::{Command, Distortion, Filter, Generation, Instrument, Runtime, Session};
+use aoto_core::{Command, Distortion, Filter, Generation, Instrument, ParamId, Runtime, Session};
 use aoto_engine::{analyze, render_offline, Engine};
 
 const SR: u32 = 48_000;
@@ -31,42 +31,15 @@ fn launched_scene_makes_sound() {
 fn shaped_demo() -> Session {
     let mut s = playing_demo();
     for c in [
-        Command::TrackSetDrive {
-            track: 1.into(),
-            db: 18.0,
-        },
-        Command::TrackSetDistortion {
-            track: 1.into(),
-            distortion: Distortion::Clip,
-        },
-        Command::TrackSetCrushBits {
-            track: 2.into(),
-            bits: 4,
-        },
-        Command::TrackSetCrushRate {
-            track: 2.into(),
-            hz: 6000.0,
-        },
-        Command::TrackSetFilter {
-            track: 3.into(),
-            filter: Filter::Lowpass,
-        },
-        Command::TrackSetCutoff {
-            track: 3.into(),
-            hz: 900.0,
-        },
-        Command::TrackSetResonance {
-            track: 3.into(),
-            amount: 0.9,
-        },
-        Command::TrackSetFilter {
-            track: 5.into(),
-            filter: Filter::Highpass,
-        },
-        Command::TrackSetCrushRate {
-            track: 5.into(),
-            hz: 11025.0,
-        },
+        Command::tune(1, ParamId::DriveDb, 18.0),
+        Command::tune(1, ParamId::Distortion, Distortion::Clip),
+        Command::tune(2, ParamId::CrushBits, 4),
+        Command::tune(2, ParamId::CrushRateHz, 6000.0),
+        Command::tune(3, ParamId::Filter, Filter::Lowpass),
+        Command::tune(3, ParamId::CutoffHz, 900.0),
+        Command::tune(3, ParamId::Resonance, 0.9),
+        Command::tune(5, ParamId::Filter, Filter::Highpass),
+        Command::tune(5, ParamId::CrushRateHz, 11025.0),
     ] {
         s.dispatch(&c).expect("shape");
     }
@@ -96,10 +69,7 @@ fn solo(instrument: Instrument, pitch: u8) -> Session {
             length: 2.0,
             velocity: 127,
         },
-        Command::TrackSetInstrument {
-            track: 1.into(),
-            instrument,
-        },
+        Command::tune(1, ParamId::Instrument, instrument),
         Command::ClipLaunch {
             track: 1.into(),
             scene: 1.into(),
@@ -215,26 +185,17 @@ fn saw_aliasing_is_suppressed() {
 fn hard_clip_stops_at_0db_and_gain_still_goes_past_it() {
     let mut s = solo(Instrument::Saw, 41);
     let clean = rms_db(&s, 48_000);
-    s.dispatch(&Command::TrackSetDistortion {
-        track: 1.into(),
-        distortion: Distortion::Clip,
-    })
-    .expect("clip");
-    s.dispatch(&Command::TrackSetDrive {
-        track: 1.into(),
-        db: 36.0,
-    })
-    .expect("drive");
+    s.dispatch(&Command::tune(1, ParamId::Distortion, Distortion::Clip))
+        .expect("clip");
+    s.dispatch(&Command::tune(1, ParamId::DriveDb, 36.0))
+        .expect("drive");
     let clipped = analyze(&render_offline(s.project(), s.runtime(), SR, 48_000), SR);
     assert_eq!(clipped.peak_db, Some(0.0));
     assert_eq!(clipped.samples_over_0db, 0);
     assert!(clipped.rms_db.expect("sound") > clean + 12.0);
     // 歪みのあとのゲインは止めない。
-    s.dispatch(&Command::TrackSetGain {
-        track: 1.into(),
-        db: 6.0,
-    })
-    .expect("gain");
+    s.dispatch(&Command::tune(1, ParamId::GainDb, 6.0))
+        .expect("gain");
     let loud = analyze(&render_offline(s.project(), s.runtime(), SR, 48_000), SR);
     assert!(loud.samples_over_0db > 0);
 }
@@ -242,27 +203,18 @@ fn hard_clip_stops_at_0db_and_gain_still_goes_past_it() {
 #[test]
 fn crush_bits_quantize_and_crush_rate_holds_samples() {
     let mut s = solo(Instrument::Saw, 41);
-    s.dispatch(&Command::TrackSetCrushBits {
-        track: 1.into(),
-        bits: 3,
-    })
-    .expect("bits");
+    s.dispatch(&Command::tune(1, ParamId::CrushBits, 3))
+        .expect("bits");
     let out = render_offline(s.project(), s.runtime(), SR, 24_000);
     // 3 ビット = 0.25 刻み
     assert!(out.iter().all(|v| (v * 4.0).fract() == 0.0));
     assert!(out.iter().any(|v| *v != 0.0));
 
-    s.dispatch(&Command::TrackSetCrushBits {
-        track: 1.into(),
-        bits: 0,
-    })
-    .expect("bits off");
+    s.dispatch(&Command::tune(1, ParamId::CrushBits, 0))
+        .expect("bits off");
     let smooth = left(&render_offline(s.project(), s.runtime(), SR, 24_000));
-    s.dispatch(&Command::TrackSetCrushRate {
-        track: 1.into(),
-        hz: 1000.0,
-    })
-    .expect("rate");
+    s.dispatch(&Command::tune(1, ParamId::CrushRateHz, 1000.0))
+        .expect("rate");
     let held = left(&render_offline(s.project(), s.runtime(), SR, 24_000));
     let changes = |x: &[f64]| x.windows(2).filter(|w| w[0] != w[1]).count();
     // 48 kHz を 1 kHz で取り直すと、0.5 秒で値が変わるのは 500 回ほど。
@@ -274,16 +226,10 @@ fn crush_bits_quantize_and_crush_rate_holds_samples() {
 fn filters_remove_the_right_end_of_the_spectrum() {
     let mut s = solo(Instrument::Saw, 57); // 220 Hz
     let run = |s: &mut Session, filter, hz| {
-        s.dispatch(&Command::TrackSetFilter {
-            track: 1.into(),
-            filter,
-        })
-        .expect("filter");
-        s.dispatch(&Command::TrackSetCutoff {
-            track: 1.into(),
-            hz,
-        })
-        .expect("cutoff");
+        s.dispatch(&Command::tune(1, ParamId::Filter, filter))
+            .expect("filter");
+        s.dispatch(&Command::tune(1, ParamId::CutoffHz, hz))
+            .expect("cutoff");
         let out = render_offline(s.project(), s.runtime(), SR, 48_000);
         (level_at(&out, 220.0), level_at(&out, 220.0 * 20.0))
     };
@@ -300,27 +246,15 @@ fn filters_remove_the_right_end_of_the_spectrum() {
 fn resonance_boosts_the_cutoff_and_is_not_limited() {
     let mut s = solo(Instrument::Saw, 57);
     for c in [
-        Command::TrackSetGain {
-            track: 1.into(),
-            db: 12.0,
-        },
-        Command::TrackSetFilter {
-            track: 1.into(),
-            filter: Filter::Lowpass,
-        },
-        Command::TrackSetCutoff {
-            track: 1.into(),
-            hz: 880.0,
-        },
+        Command::tune(1, ParamId::GainDb, 12.0),
+        Command::tune(1, ParamId::Filter, Filter::Lowpass),
+        Command::tune(1, ParamId::CutoffHz, 880.0),
     ] {
         s.dispatch(&c).expect("setup");
     }
     let flat = analyze(&render_offline(s.project(), s.runtime(), SR, 48_000), SR);
-    s.dispatch(&Command::TrackSetResonance {
-        track: 1.into(),
-        amount: 1.0,
-    })
-    .expect("resonance");
+    s.dispatch(&Command::tune(1, ParamId::Resonance, 1.0))
+        .expect("resonance");
     let out = render_offline(s.project(), s.runtime(), SR, 48_000);
     let ringing = analyze(&out, SR);
     assert!(out.iter().all(|v| v.is_finite()));
@@ -370,11 +304,8 @@ fn gain_can_push_past_0db_and_nothing_limits_it() {
     let mut s = playing_demo();
     let before = analyze(&render_offline(s.project(), s.runtime(), SR, 48_000), SR);
     for track in 1..=6 {
-        s.dispatch(&Command::TrackSetGain {
-            track: track.into(),
-            db: 24.0,
-        })
-        .expect("gain");
+        s.dispatch(&Command::tune(track, ParamId::GainDb, 24.0))
+            .expect("gain");
     }
     let after = analyze(&render_offline(s.project(), s.runtime(), SR, 48_000), SR);
     let diff = after.peak_db.expect("sound") - before.peak_db.expect("sound");
@@ -391,11 +322,8 @@ fn drive_folds_instead_of_growing() {
     })
     .expect("launch");
     let clean = analyze(&render_offline(s.project(), s.runtime(), SR, 48_000), SR);
-    s.dispatch(&Command::TrackSetDrive {
-        track: 2.into(),
-        db: 36.0,
-    })
-    .expect("drive");
+    s.dispatch(&Command::tune(2, ParamId::DriveDb, 36.0))
+        .expect("drive");
     let driven = analyze(&render_offline(s.project(), s.runtime(), SR, 48_000), SR);
     assert!(driven.peak_db.expect("sound") <= 0.001);
     assert!(driven.rms_db.expect("sound") > clean.rms_db.expect("sound") + 6.0);
@@ -431,22 +359,10 @@ fn ringing_then_quiet(second_note: bool) -> Session {
                 scene: 1.into(),
                 name: "Clip".to_owned(),
             },
-            Command::TrackSetCrushRate {
-                track: track.into(),
-                hz: 3000.0,
-            },
-            Command::TrackSetFilter {
-                track: track.into(),
-                filter: Filter::Lowpass,
-            },
-            Command::TrackSetCutoff {
-                track: track.into(),
-                hz: 220.0,
-            },
-            Command::TrackSetResonance {
-                track: track.into(),
-                amount: 1.0,
-            },
+            Command::tune(track, ParamId::CrushRateHz, 3000.0),
+            Command::tune(track, ParamId::Filter, Filter::Lowpass),
+            Command::tune(track, ParamId::CutoffHz, 220.0),
+            Command::tune(track, ParamId::Resonance, 1.0),
         ]);
     }
     commands.push(note(1, 45));
@@ -547,18 +463,9 @@ fn add_voice(s: &mut Session) {
             length: 4.0,
             velocity: 100,
         },
-        Command::TrackSetFilter {
-            track: track.into(),
-            filter: Filter::Bandpass,
-        },
-        Command::TrackSetResonance {
-            track: track.into(),
-            amount: 0.9,
-        },
-        Command::TrackSetGain {
-            track: track.into(),
-            db: -30.0,
-        },
+        Command::tune(track, ParamId::Filter, Filter::Bandpass),
+        Command::tune(track, ParamId::Resonance, 0.9),
+        Command::tune(track, ParamId::GainDb, -30.0),
         Command::ClipLaunch {
             track: track.into(),
             scene: 1.into(),
@@ -628,22 +535,10 @@ fn another_document_with_the_same_track_id_does_not_inherit_the_filter_state() {
 fn resonant_solo(pitch: u8) -> Session {
     let mut s = solo(Instrument::Saw, pitch);
     for c in [
-        Command::TrackSetFilter {
-            track: 1.into(),
-            filter: Filter::Lowpass,
-        },
-        Command::TrackSetCutoff {
-            track: 1.into(),
-            hz: 700.0,
-        },
-        Command::TrackSetResonance {
-            track: 1.into(),
-            amount: 0.9,
-        },
-        Command::TrackSetCrushRate {
-            track: 1.into(),
-            hz: 5000.0,
-        },
+        Command::tune(1, ParamId::Filter, Filter::Lowpass),
+        Command::tune(1, ParamId::CutoffHz, 700.0),
+        Command::tune(1, ParamId::Resonance, 0.9),
+        Command::tune(1, ParamId::CrushRateHz, 5000.0),
     ] {
         s.dispatch(&c).expect("shape");
     }

@@ -89,9 +89,12 @@ pub fn batch() -> impl Strategy<Value = Request> {
 pub fn document(paths: Vec<PathBuf>) -> impl Strategy<Value = Request> {
     let path = prop::sample::select(paths);
     // 文書の操作の前提は、たいてい付けないか、いまの文書。revision は、外れることが多いので少なめに。
+    // 別の文書を前提にしたもの (必ず断られる) は、`expected()` 任せにすると 2000 個に 1 つも出ないことがあるので、じかに混ぜる
+    // (`tests/strategies.rs` は、どの種類の操作にも、当たる前提と外れる前提の両方があることを確かめる)。
     let expected = prop_oneof![
         6 => Just(Expected::NOTHING),
         2 => Just(Expected { document: Some(CURRENT_DOCUMENT), revision: None }),
+        1 => Just(Expected { document: Some(ANOTHER_DOCUMENT), revision: None }),
         1 => expected(),
     ];
     prop_oneof![

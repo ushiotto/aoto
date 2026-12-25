@@ -17,7 +17,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use aoto_app::{App, Document};
-use aoto_core::{CommandClass, Distortion, Filter, Generation, Instrument, Session};
+use aoto_core::{
+    CommandClass, DeviceKind, Distortion, Filter, Generation, Instrument, ParamId, Session,
+};
 use aoto_ipc::strategies::{aim, any_request, ANOTHER_DOCUMENT, CURRENT_DOCUMENT};
 use aoto_ipc::RequestClass;
 use clap::{CommandFactory, ValueEnum};
@@ -102,25 +104,31 @@ fn command_arguments(command: &Command) -> Vec<String> {
         Command::TrackAdd { name } => ("track-add", vec![name.clone()]),
         Command::TrackRemove { track } => ("track-remove", vec![s(track)]),
         Command::TrackRename { track, name } => ("track-rename", vec![s(track), name.clone()]),
-        Command::TrackSetGain { track, db } => ("track-set-gain", vec![s(track), s(db)]),
-        Command::TrackSetDrive { track, db } => ("track-set-drive", vec![s(track), s(db)]),
-        Command::TrackSetInstrument { track, instrument } => {
-            ("track-set-instrument", vec![s(track), value(instrument)])
-        }
-        Command::TrackSetDistortion { track, distortion } => {
-            ("track-set-distortion", vec![s(track), value(distortion)])
-        }
-        Command::TrackSetCrushBits { track, bits } => {
-            ("track-set-crush-bits", vec![s(track), s(bits)])
-        }
-        Command::TrackSetCrushRate { track, hz } => ("track-set-crush-rate", vec![s(track), s(hz)]),
-        Command::TrackSetFilter { track, filter } => {
-            ("track-set-filter", vec![s(track), value(filter)])
-        }
-        Command::TrackSetCutoff { track, hz } => ("track-set-cutoff", vec![s(track), s(hz)]),
-        Command::TrackSetResonance { track, amount } => {
-            ("track-set-resonance", vec![s(track), s(amount)])
-        }
+        Command::DeviceInsert {
+            track,
+            position,
+            kind,
+        } => ("device-insert", vec![s(track), s(position), value(kind)]),
+        Command::DeviceRemove { track, device } => ("device-remove", vec![s(track), s(device)]),
+        Command::DeviceMove {
+            track,
+            device,
+            position,
+        } => ("device-move", vec![s(track), s(device), s(position)]),
+        Command::DeviceSetBypass {
+            track,
+            device,
+            bypassed,
+        } => ("device-set-bypass", vec![s(track), s(device), s(bypassed)]),
+        Command::DeviceSetParam {
+            track,
+            device,
+            param,
+            value: to,
+        } => (
+            "device-set-param",
+            vec![s(track), s(device), s(param), s(to)],
+        ),
         Command::TrackStop { track } => ("track-stop", vec![s(track)]),
         Command::SceneAdd { name } => ("scene-add", vec![name.clone()]),
         Command::SceneLaunch { scene } => ("scene-launch", vec![s(scene)]),
@@ -714,24 +722,50 @@ fn table() -> Vec<(Request, bool)> {
             track,
             name: "Sub".to_owned(),
         }),
-        ok(Command::TrackSetGain { track, db: -3.0 }),
-        ok(Command::TrackSetDrive { track, db: 6.0 }),
-        ok(Command::TrackSetInstrument {
+        ok(Command::tune(track, ParamId::GainDb, -3.0)),
+        ok(Command::tune(track, ParamId::DriveDb, 6.0)),
+        ok(Command::tune(
             track,
-            instrument: last(Instrument::value_variants()),
-        }),
-        ok(Command::TrackSetDistortion {
+            ParamId::Instrument,
+            last(Instrument::value_variants()),
+        )),
+        ok(Command::tune(
             track,
-            distortion: last(Distortion::value_variants()),
-        }),
-        ok(Command::TrackSetCrushBits { track, bits: 8 }),
-        ok(Command::TrackSetCrushRate { track, hz: 8000.0 }),
-        ok(Command::TrackSetFilter {
+            ParamId::Distortion,
+            last(Distortion::value_variants()),
+        )),
+        ok(Command::tune(track, ParamId::CrushBits, 8)),
+        ok(Command::tune(track, ParamId::CrushRateHz, 8000.0)),
+        ok(Command::tune(
             track,
-            filter: last(Filter::value_variants()),
+            ParamId::Filter,
+            last(Filter::value_variants()),
+        )),
+        ok(Command::tune(track, ParamId::CutoffHz, 800.0)),
+        ok(Command::tune(track, ParamId::Resonance, 0.5)),
+        ok(Command::DeviceInsert {
+            track,
+            position: 2,
+            kind: DeviceKind::Filter,
         }),
-        ok(Command::TrackSetCutoff { track, hz: 800.0 }),
-        ok(Command::TrackSetResonance { track, amount: 0.5 }),
+        ok(Command::DeviceMove {
+            track,
+            device: 2.into(),
+            position: 6,
+        }),
+        ok(Command::DeviceSetBypass {
+            track,
+            device: 6.into(),
+            bypassed: true,
+        }),
+        ok(Command::DeviceRemove {
+            track,
+            device: 6.into(),
+        }),
+        no(Command::DeviceRemove {
+            track,
+            device: 1.into(),
+        }),
         ok(Command::SceneAdd {
             name: "Intro".to_owned(),
         }),
@@ -824,7 +858,7 @@ fn table() -> Vec<(Request, bool)> {
             batch(vec![
                 Command::TempoSet { bpm: 144.0 },
                 note_add(),
-                Command::TrackSetGain { track, db: -9.5 },
+                Command::tune(track, ParamId::GainDb, -9.5),
             ]),
             true,
         ),

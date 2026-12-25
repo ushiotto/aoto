@@ -12,7 +12,8 @@ ts = ["dep:ts-rs"]
 proptest = ["dep:proptest", "cli"]
 
 [dependencies]
-serde.workspace = true
+# rc: クリップのノートを `Arc` で持つ (写しても中身を分け合い、「同じ Arc なら変わっていない」と言える)。
+serde = { workspace = true, features = ["rc"] }
 thiserror.workspace = true
 clap = { workspace = true, optional = true }
 # no-serde-warnings: selector の `#[serde(expecting = ...)]` (読めなかったときのエラー文) は型の形に関係しない。

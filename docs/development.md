@@ -189,7 +189,8 @@ CI (`.github/workflows/ci.yml`) は同じスクリプトをジョブごとに呼
 
 ## Command を足す
 
-例: トラックのパンを設定する `TrackSetPan`。
+例: トラックのパンを設定する `TrackSetPan` (デバイスの値ではなく、トラックそのものの項目を足す場合。
+音作りの値を足すなら、この節ではなく「デバイスのパラメータを足す」)。
 
 1. **状態** — `crates/aoto-core/src/project.rs` の `Track` に項目を足し、`Track::new` に既定値を書く。
    保存したファイルの形が変わるので、ファイルの版を上げる: `crates/aoto-file/src/migrations/` に、
@@ -203,9 +204,8 @@ CI (`.github/workflows/ci.yml`) は同じスクリプトをジョブごとに呼
    コマンドを変更 (`crates/aoto-core/src/history.rs` の `Change`) の並びにして返す (足さないとコンパイルが通らない。
    「それ以外」の腕 `_ =>` を書くと clippy が落ちる)。`plan` はプロジェクトを変えない: selector を `clip_position` などで解決し
    (自分で位置を数えない)、値の範囲を検査し、だめなら `CommandError` を返す。新しく作るものの ID は `ids.allocate()` で取る。
-   - いまある `Change` で足りるなら、それを返す。トラックの項目なら、`TrackSettings` に項目を足して `retune` を使う
-     (`TrackSettings::of` / `write` は項目を 1 つずつ書き出してあるので、足し忘れるとコンパイルが通らない)。
-     この例はそれで済む。ノートの項目なら `renote`。
+   - いまある `Change` で足りるなら、それを返す。ノートの項目なら `renote`。
+     デバイスの値なら、コマンドは足さない: 下の「デバイスのパラメータを足す」。
    - 足りなければ `Change` に variant を足す。取り消せるだけの中身 (前の値と後の値、消したものそのもの) を持たせ、
      `Change::apply` に両方の向きを、`Change::bytes` に大きさを、`Ids::follow` に ID の出入りを書く (どれも、書くまでコンパイルが通らない)。
      続けて動かす値なら `Change::address` と `absorb` に足すと、ジェスチャーでまとまる。
@@ -233,6 +233,29 @@ CI (`.github/workflows/ci.yml`) は同じスクリプトをジョブごとに呼
    ```sh
    cargo run -p aoto-cli -- track-set-pan --help
    ```
+
+## デバイスのパラメータを足す
+
+音作りの値 (音量、カットオフなど) は、トラックの項目ではなく、チェーンの中のデバイスのパラメータ。
+設定するコマンドは `device-set-param <track> <device> <param> <value>` の 1 つだけで、パラメータごとのコマンドは作らない。
+
+1. **表** — `crates/aoto-core/src/parameters.rs` の `ParamId` に名前を足し、`ParamId::descriptor` に範囲・単位・既定値・
+   動かし方 (`Smoothing`) を書く (書くまでコンパイルが通らない)。範囲や既定値を書くのは、ここだけ。コマンドの検査、エラーの文、
+   CLI のヘルプ (`aoto device-set-param --help`)、`show` の `parameters`、画面の `src/parameters.ts` (生成された
+   `src/bindings/PARAMETERS.ts`) は、どれもこの表から作る。
+2. **デバイス** — `crates/aoto-core/src/devices.rs` の `DeviceSettings` の、そのデバイスの variant に項目を足し、
+   `DeviceKind::params`・`default_of`・`get`・`set` に足す (`aoto-core/tests/devices.rs` の
+   `the_parameter_table_agrees_with_itself` が、表とデバイスの食い違いを見つける)。
+   保存したファイルの形が変わるので、ファイルの版を上げる (古いファイルのデバイスに、既定値を書き込む手順)。
+3. **音** — `crates/aoto-engine/src/chain.rs` の `Stage::of` で使う。値は `slot.value(...)` から読む
+   (`Smoothing::Ramp` のパラメータは、エンジンが `RAMP_SECONDS` かけて新しい値へ動かす。その途中の値が返る)。
+   デバイスが持ち越す状態は `State` に置く。1 つのデバイスのパラメータが `MAX_PARAMS` を超えたら、コンパイルが止まって教えてくれる。
+4. **型と確かめ** — `scripts/gen-types.sh`、`scripts/check.sh`。設定 → Undo → Redo → 保存 → 開く、の往復
+   (`aoto-file/tests/devices.rs`) と、範囲の端・範囲の外・NaN の検査 (`aoto-core/tests/devices.rs`) は、
+   パラメータの一覧を回すので、新しいパラメータも何も書かずに検査される。
+
+新しい種類のデバイスは、`DeviceKind` と `DeviceSettings` に variant を足す (`DeviceKind::ALL`、`chain.rs` の `State::fresh` と
+`Stage::of`。どれも、書くまでコンパイルが通らない)。
 
 ## Command ではない操作 (文書・設定) を足す
 

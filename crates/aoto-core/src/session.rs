@@ -6,6 +6,7 @@ use crate::history::{
     MAX_GESTURE_BYTES,
 };
 use crate::ids::{IdAllocator, Revision, MAX_COUNTER};
+use crate::parameters::Catalog;
 use crate::project::{InvalidProject, Location, Project};
 use crate::runtime::Runtime;
 
@@ -68,6 +69,9 @@ pub struct ProjectView {
     pub project: Project,
     /// 何が鳴っているか。
     pub runtime: Runtime,
+    /// デバイスのパラメータの決まり (範囲・単位・既定値) の一覧。プロジェクトによらず同じ。
+    #[cfg_attr(feature = "ts", ts(as = "Vec<crate::ParamDescriptor>"))]
+    pub parameters: Catalog,
 }
 
 impl Session {
@@ -121,6 +125,7 @@ impl Session {
             revision: self.revision,
             project: self.project.clone(),
             runtime: self.runtime.clone(),
+            parameters: Catalog,
         }
     }
 

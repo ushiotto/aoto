@@ -3,7 +3,15 @@
 // 画面に操作を足したら、その行をここから消す。
 import type { Command, Request } from "./types";
 
-export const cliOnly: Partial<Record<Command["type"], string>> = {};
+/** デバイスの並びを変える操作。画面のトラックの帯は、いまあるデバイスの値を動かすだけ (src/components/TrackStrip.tsx)。 */
+const DEVICE_UI = "device UI arrives with #36 (デバイスの専用パネル。チェーンの並びを見せる場所が、まだ画面にない)";
+
+export const cliOnly: Partial<Record<Command["type"], string>> = {
+  device_insert: DEVICE_UI,
+  device_remove: DEVICE_UI,
+  device_move: DEVICE_UI,
+  device_set_bypass: DEVICE_UI,
+};
 
 /**
  * 画面にまだ操作がなく、CLI からしか送れない依頼 (Request の op: 新規・開く・保存など、Command ではない操作)。

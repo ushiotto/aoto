@@ -1,7 +1,8 @@
 use serde::{Deserialize, Serialize};
 
-use crate::ids::{ClipRef, NoteRef, Revision, SceneRef, TrackRef};
-use crate::project::{Distortion, Filter, Instrument};
+use crate::devices::{ChainError, DeviceKind, LEGACY_CHAIN};
+use crate::ids::{ClipRef, DeviceRef, NoteRef, Ref, Revision, SceneRef, TrackRef};
+use crate::parameters::{ParamError, ParamId, ParamValue};
 
 // 状態を変える唯一の手段。プロジェクトを変える「編集」と、再生の状態だけを変える「再生」がある (`Command::class`)。
 // 対象 (track / scene / note) は、1 始まりの番号か ID で指す (`crate::ids`)。
@@ -20,34 +21,35 @@ pub enum Command {
     TrackRemove { track: TrackRef },
     /// トラック名を変える
     TrackRename { track: TrackRef, name: String },
-    /// トラックのゲインを dB で設定する (0 dB 超えも可)
-    TrackSetGain {
+    /// トラックのチェーンにデバイスを挿す。position は挿したあとの位置 (1 始まり。2 から、末尾の次まで。1 は音源)
+    DeviceInsert {
         track: TrackRef,
+        position: usize,
+        kind: DeviceKind,
+    },
+    /// チェーンからデバイスを抜く。device はチェーンの中の番号 (1 始まり) か id:<n>。音源 (1) は抜けない
+    DeviceRemove { track: TrackRef, device: DeviceRef },
+    /// チェーンの中でデバイスを動かす。position は動かしたあとの位置 (2 から末尾まで)。エンジンの状態はデバイスについていく
+    DeviceMove {
+        track: TrackRef,
+        device: DeviceRef,
+        position: usize,
+    },
+    /// デバイスをバイパスする (true) / 戻す (false)。音は、次のブロックの最初のフレームで切り替わる
+    DeviceSetBypass {
+        track: TrackRef,
+        device: DeviceRef,
+        #[cfg_attr(feature = "cli", arg(action = clap::ArgAction::Set))]
+        bypassed: bool,
+    },
+    /// デバイスのパラメータを設定する。パラメータの一覧と範囲は、このコマンドの --help と `aoto show` の parameters
+    DeviceSetParam {
+        track: TrackRef,
+        device: DeviceRef,
+        param: ParamId,
         #[cfg_attr(feature = "cli", arg(allow_negative_numbers = true))]
-        db: f32,
+        value: ParamValue,
     },
-    /// トラックの歪みの入力ゲインを dB で設定する。0 で歪みなし
-    TrackSetDrive { track: TrackRef, db: f32 },
-    /// トラックの音源を選ぶ (saw = ノコギリ波シンセ、kick、hat)
-    TrackSetInstrument {
-        track: TrackRef,
-        instrument: Instrument,
-    },
-    /// トラックの歪みの種類を選ぶ (fold = 折り返し、clip = ハードクリップ)。強さは track-set-drive
-    TrackSetDistortion {
-        track: TrackRef,
-        distortion: Distortion,
-    },
-    /// ビットクラッシャーのビット数を設定する (1-16)。0 でオフ
-    TrackSetCrushBits { track: TrackRef, bits: u8 },
-    /// ビットクラッシャーのサンプルレートを Hz で設定する (50-48000)。0 でオフ
-    TrackSetCrushRate { track: TrackRef, hz: f32 },
-    /// トラックのフィルターの種類を選ぶ (off、lowpass、highpass、bandpass)
-    TrackSetFilter { track: TrackRef, filter: Filter },
-    /// フィルターのカットオフ周波数を Hz で設定する (20-20000)
-    TrackSetCutoff { track: TrackRef, hz: f32 },
-    /// フィルターのレゾナンスを設定する (0-1)。高いと 0 dB を超えることがある
-    TrackSetResonance { track: TrackRef, amount: f32 },
     /// トラックの再生を止める (再生のコマンド。Undo の対象外で、プロジェクトファイルには実行できない)
     TrackStop { track: TrackRef },
     /// シーンを末尾に追加する
@@ -152,6 +154,20 @@ pub(crate) enum Route<'a> {
 }
 
 impl Command {
+    /// `param` を、新しいトラックのチェーン ([`LEGACY_CHAIN`]) でそれを持つデバイスに書くコマンド
+    /// (音量なら 5 番めのデバイス)。チェーンを並べ替えていないトラックの音作りを、手短に書くためのもの。
+    #[must_use]
+    pub fn tune(track: impl Into<TrackRef>, param: ParamId, value: impl Into<ParamValue>) -> Self {
+        let chain = LEGACY_CHAIN.iter();
+        let home = chain.zip(1..).find(|(kind, _)| **kind == param.device());
+        Self::DeviceSetParam {
+            track: track.into(),
+            device: Ref::Position(home.map_or(0, |(_, position)| position)),
+            param,
+            value: value.into(),
+        }
+    }
+
     /// このコマンドの行き先。
     ///
     /// variant を足したら、ここで編集か再生かを選ぶ (選ばないとコンパイルが通らない)。
@@ -165,15 +181,11 @@ impl Command {
             Self::TrackAdd { .. }
             | Self::TrackRemove { .. }
             | Self::TrackRename { .. }
-            | Self::TrackSetGain { .. }
-            | Self::TrackSetDrive { .. }
-            | Self::TrackSetInstrument { .. }
-            | Self::TrackSetDistortion { .. }
-            | Self::TrackSetCrushBits { .. }
-            | Self::TrackSetCrushRate { .. }
-            | Self::TrackSetFilter { .. }
-            | Self::TrackSetCutoff { .. }
-            | Self::TrackSetResonance { .. }
+            | Self::DeviceInsert { .. }
+            | Self::DeviceRemove { .. }
+            | Self::DeviceMove { .. }
+            | Self::DeviceSetBypass { .. }
+            | Self::DeviceSetParam { .. }
             | Self::SceneAdd { .. }
             | Self::ClipSet { .. }
             | Self::ClipClear { .. }
@@ -222,6 +234,14 @@ pub enum CommandError {
     NoSuchNote(NoteRef),
     #[error("slot track {track} / scene {scene} is empty")]
     EmptySlot { track: TrackRef, scene: ClipRef },
+    #[error("track {track} has no device {device}")]
+    NoSuchDevice { track: TrackRef, device: DeviceRef },
+    /// パラメータの値が通らない (範囲の外、数でない、そのデバイスにないパラメータ)。何も変えていない。
+    #[error("invalid parameter: {0}")]
+    InvalidParam(#[from] ParamError),
+    /// チェーンの決まりに反する (音源は動かせない、多すぎる、置けない位置)。何も変えていない。
+    #[error("{0}")]
+    Chain(#[from] ChainError),
     #[error("invalid value: {0}")]
     InvalidValue(String),
     /// コマンドが前提にした revision が、いまの revision と違う。何も変えていない。

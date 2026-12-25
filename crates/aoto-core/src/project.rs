@@ -1,29 +1,27 @@
 use serde::{Deserialize, Serialize};
 
 use std::collections::BTreeSet;
+use std::sync::Arc;
 
 use crate::command::{Command, CommandError};
-use crate::history::{Change, TrackSettings};
-use crate::ids::{
-    ClipId, ClipRef, IdAllocator, NoteId, NoteRef, Raw, Ref, SceneId, SceneRef, TrackId, TrackRef,
+use crate::devices::{
+    check_chain, ChainError, Device, DeviceKind, DeviceSettings, LEGACY_CHAIN,
+    MAX_DEVICES_PER_TRACK,
 };
+use crate::history::Change;
+use crate::ids::{
+    ClipId, ClipRef, DeviceId, DeviceRef, IdAllocator, NoteId, NoteRef, Raw, Ref, SceneId,
+    SceneRef, TrackId, TrackRef,
+};
+use crate::parameters::{ParamError, ParamId, ParamValue};
 
-pub const MIN_GAIN_DB: f32 = -70.0;
-pub const MAX_GAIN_DB: f32 = 24.0;
 pub const MIN_BPM: f64 = 20.0;
 pub const MAX_BPM: f64 = 999.0;
-pub const MAX_DRIVE_DB: f32 = 48.0;
 pub const MAX_CLIP_BEATS: f64 = 1024.0;
 pub const MAX_NOTES_PER_CLIP: usize = 4096;
 pub const DEFAULT_CLIP_BEATS: f64 = 4.0;
 /// トラック数の上限。エンジンがトラックごとの状態をあらかじめ確保するための値。
 pub const MAX_TRACKS: usize = 64;
-pub const MAX_CRUSH_BITS: u8 = 16;
-pub const MIN_CRUSH_RATE_HZ: f32 = 50.0;
-pub const MAX_CRUSH_RATE_HZ: f32 = 48_000.0;
-pub const MIN_CUTOFF_HZ: f32 = 20.0;
-pub const MAX_CUTOFF_HZ: f32 = 20_000.0;
-pub const DEFAULT_CUTOFF_HZ: f32 = 1_000.0;
 
 /// トラックの音源。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -65,8 +63,46 @@ pub enum Filter {
     Bandpass,
 }
 
-fn default_cutoff_hz() -> f32 {
-    DEFAULT_CUTOFF_HZ
+impl Instrument {
+    pub const ALL: [Self; 3] = [Self::Saw, Self::Kick, Self::Hat];
+
+    /// JSON と CLI での名前。
+    #[must_use]
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Saw => "saw",
+            Self::Kick => "kick",
+            Self::Hat => "hat",
+        }
+    }
+}
+
+impl Distortion {
+    pub const ALL: [Self; 2] = [Self::Fold, Self::Clip];
+
+    /// JSON と CLI での名前。
+    #[must_use]
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Fold => "fold",
+            Self::Clip => "clip",
+        }
+    }
+}
+
+impl Filter {
+    pub const ALL: [Self; 4] = [Self::Off, Self::Lowpass, Self::Highpass, Self::Bandpass];
+
+    /// JSON と CLI での名前。
+    #[must_use]
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Off => "off",
+            Self::Lowpass => "lowpass",
+            Self::Highpass => "highpass",
+            Self::Bandpass => "bandpass",
+        }
+    }
 }
 
 /// 小数をビットで比べる。`==` は -0.0 と 0.0 を同じとみなすが、JSON にすると `-0.0` と `0.0` で違う。
@@ -129,7 +165,10 @@ pub struct Clip {
     pub name: String,
     /// ループの長さ (拍)
     pub length_beats: f64,
-    pub notes: Vec<Note>,
+    /// ノートの並び。`Arc` で持つ: プロジェクトを写しても中身は分け合い、書き換えるときだけ写す
+    /// (`Arc::make_mut`)。だから「同じ `Arc` なら、ノートは変わっていない」と言える。
+    /// 計画を作る側 (`aoto-engine` の `Planner`) は、それで索引を使い回す。
+    pub notes: Arc<Vec<Note>>,
 }
 
 impl PartialEq for Clip {
@@ -154,7 +193,7 @@ impl Clip {
             id,
             name: name.to_owned(),
             length_beats: DEFAULT_CLIP_BEATS,
-            notes: Vec::new(),
+            notes: Arc::default(),
         }
     }
 }
@@ -165,28 +204,8 @@ impl Clip {
 pub struct Track {
     pub id: TrackId,
     pub name: String,
-    pub gain_db: f32,
-    /// 歪みの入力ゲイン (dB)。0 で歪みなし。
-    pub drive_db: f32,
-    // ここから下の音作りの項目は、古いプロジェクトファイルにはないので既定値で補う。
-    #[serde(default)]
-    pub instrument: Instrument,
-    #[serde(default)]
-    pub distortion: Distortion,
-    /// ビットクラッシャーのビット数 (1..=16)。0 でオフ。
-    #[serde(default)]
-    pub crush_bits: u8,
-    /// ビットクラッシャーのサンプルレート (Hz)。0 でオフ。
-    #[serde(default)]
-    pub crush_rate_hz: f32,
-    #[serde(default)]
-    pub filter: Filter,
-    /// フィルターのカットオフ (Hz)。
-    #[serde(default = "default_cutoff_hz")]
-    pub cutoff_hz: f32,
-    /// フィルターのレゾナンス (0..=1)。
-    #[serde(default)]
-    pub resonance: f32,
+    /// デバイスチェーン。先頭が音源で、音は並び順に通る ([`crate::devices`])。
+    pub devices: Vec<Device>,
     /// シーンと同じ長さ。空スロットは `None`。
     pub clips: Vec<Option<Clip>>,
 }
@@ -209,10 +228,14 @@ pub struct Project {
 
 impl PartialEq for Track {
     fn eq(&self, other: &Self) -> bool {
-        // 設定値の比べ方は TrackSettings が持つ (項目を足すと、そこで決めることになる)。
-        self.id == other.id
-            && TrackSettings::of(self) == TrackSettings::of(other)
-            && self.clips == other.clips
+        // `..` を書かない: 項目を足すと、ここで比べ方を決めることになる。
+        let Self {
+            id,
+            name,
+            devices,
+            clips,
+        } = self;
+        *id == other.id && *name == other.name && *devices == other.devices && *clips == other.clips
     }
 }
 
@@ -228,22 +251,63 @@ impl PartialEq for Project {
 }
 
 impl Track {
-    /// 音作りの項目がすべて既定値 (ノコギリ波、歪みなし、フィルターなし) のトラック。
+    /// 既定のチェーン ([`LEGACY_CHAIN`]: ノコギリ波、歪みなし、クラッシャーなし、フィルターなし、0 dB) のトラック。
+    /// `devices` は、チェーンのデバイスに並び順に付ける ID。
     #[must_use]
-    pub fn new(id: TrackId, name: &str, scenes: usize) -> Self {
+    pub fn new(
+        id: TrackId,
+        name: &str,
+        scenes: usize,
+        devices: [DeviceId; LEGACY_CHAIN.len()],
+    ) -> Self {
+        let chain = devices.into_iter().zip(LEGACY_CHAIN);
         Self {
             id,
             name: name.to_owned(),
-            gain_db: 0.0,
-            drive_db: 0.0,
-            instrument: Instrument::default(),
-            distortion: Distortion::default(),
-            crush_bits: 0,
-            crush_rate_hz: 0.0,
-            filter: Filter::default(),
-            cutoff_hz: DEFAULT_CUTOFF_HZ,
-            resonance: 0.0,
+            devices: chain.map(|(id, kind)| Device::new(id, kind)).collect(),
             clips: vec![None; scenes],
+        }
+    }
+
+    /// `param` を持つ最初のデバイスの、その値。なければ `None`。
+    #[must_use]
+    pub fn param(&self, param: ParamId) -> Option<ParamValue> {
+        self.devices
+            .iter()
+            .find_map(|device| device.settings.get(param))
+    }
+
+    /// `param` を持つ最初のデバイスの、その値 (数のパラメータ)。なければ、数でなければ `None`。
+    #[must_use]
+    pub fn number(&self, param: ParamId) -> Option<f32> {
+        self.param(param).and_then(ParamValue::number)
+    }
+
+    /// `param` を持つ最初のデバイスの値を書き換える (コマンドを通さずにプロジェクトを組み立てるテストや見本のためのもの)。
+    ///
+    /// # Errors
+    ///
+    /// `param` を持つデバイスがないとき、値が表の範囲に入らないとき。その場合、何も変わらない。
+    pub fn tune(&mut self, param: ParamId, value: impl Into<ParamValue>) -> Result<(), ParamError> {
+        let found = self
+            .devices
+            .iter_mut()
+            .find(|device| device.settings.get(param).is_some());
+        match found {
+            Some(device) => device.settings.set(param, value.into()),
+            None => Err(ParamError::NoSuchParam {
+                device: param.device(),
+                param,
+            }),
+        }
+    }
+
+    /// 音源の種類。チェーンが音源から始まっていなければ (コマンドでは作れない)、既定の音源。
+    #[must_use]
+    pub fn instrument(&self) -> Instrument {
+        match self.devices.first().map(|device| device.settings) {
+            Some(DeviceSettings::Instrument { instrument }) => instrument,
+            _ => Instrument::default(),
         }
     }
 }
@@ -305,19 +369,28 @@ impl Project {
                 name: (*name).to_owned(),
             })
             .collect();
-        let mut tracks = Vec::new();
+        let mut rows = Vec::new();
         for (name, clips) in grid {
-            let mut track = Track::new(demo_id(&mut last_id), name, 0);
-            track.instrument = match name {
+            let id: TrackId = demo_id(&mut last_id);
+            let clips: Vec<Option<Clip>> = clips
+                .iter()
+                .map(|clip| (!clip.is_empty()).then(|| demo_clip(name, clip, &mut last_id)))
+                .collect();
+            rows.push((id, name, clips));
+        }
+        // デバイスの ID は、ほかのすべてのあとに振る (シーン、トラック、クリップ、ノートの ID は、デバイスができる前と同じ)。
+        let mut tracks = Vec::new();
+        for (id, name, clips) in rows {
+            let mut track = Track::new(id, name, 0, [(); 5].map(|()| demo_id(&mut last_id)));
+            let instrument = match name {
                 "Kick" => Instrument::Kick,
                 "Hats" => Instrument::Hat,
                 _ => Instrument::Saw,
             };
-            for clip in clips {
-                track
-                    .clips
-                    .push((!clip.is_empty()).then(|| demo_clip(name, clip, &mut last_id)));
+            if let Some(device) = track.devices.first_mut() {
+                device.settings = DeviceSettings::Instrument { instrument };
             }
+            track.clips = clips;
             tracks.push(track);
         }
         Self {
@@ -349,6 +422,13 @@ impl Project {
         for (track_index, track) in self.tracks.iter().enumerate() {
             let track_number = track_index + 1;
             visit(track.id.raw(), Location::Track(track_number))?;
+            for (device_index, device) in track.devices.iter().enumerate() {
+                let here = Location::Device {
+                    track: track_number,
+                    device: device_index + 1,
+                };
+                visit(device.id.raw(), here)?;
+            }
             for (scene_index, clip) in track.clips.iter().enumerate() {
                 let Some(clip) = clip else { continue };
                 let slot = Location::Slot {
@@ -393,7 +473,7 @@ impl Project {
             Err(InvalidProject {
                 location,
                 problem: format!(
-                    "id {raw} is used more than once, but every track, scene, clip and note needs its own id"
+                    "id {raw} is used more than once, but every track, device, scene, clip and note needs its own id"
                 ),
             })
         })
@@ -401,16 +481,13 @@ impl Project {
 
     fn validate_track(&self, number: usize, track: &Track) -> Result<(), InvalidProject> {
         let here = Location::Track(number);
-        located(here, &track.gain_db, check_gain(track.gain_db))?;
-        located(here, &track.drive_db, check_drive(track.drive_db))?;
-        located(here, &track.crush_bits, check_crush_bits(track.crush_bits))?;
-        located(
-            here,
-            &track.crush_rate_hz,
-            check_crush_rate(track.crush_rate_hz),
-        )?;
-        located(here, &track.cutoff_hz, check_cutoff(track.cutoff_hz))?;
-        located(here, &track.resonance, check_resonance(track.resonance))?;
+        check_chain(&track.devices).map_err(|(device, problem)| InvalidProject {
+            location: Location::Device {
+                track: number,
+                device,
+            },
+            problem,
+        })?;
         if track.clips.len() != self.scenes.len() {
             return Err(InvalidProject {
                 location: here,
@@ -492,21 +569,37 @@ impl Project {
             .ok_or(CommandError::EmptySlot { track, scene })
     }
 
-    /// トラックの設定値を `set` で書き換える変更。
-    fn retune(
+    /// トラックと、その中のデバイスの位置 (どちらも 0 始まり)、そのデバイス。
+    fn device_position(
         &self,
         track: TrackRef,
-        set: impl FnOnce(&mut TrackSettings),
-    ) -> Result<Vec<Change>, CommandError> {
-        let index = self.track_index(track)?;
-        let before = TrackSettings::of(self.track(track)?);
-        let mut after = before.clone();
-        set(&mut after);
-        Ok(vec![Change::TrackSettings {
-            track: index + 1,
-            before: Box::new(before),
-            after: Box::new(after),
-        }])
+        device: DeviceRef,
+    ) -> Result<(usize, usize, &Device), CommandError> {
+        let track_index = self.track_index(track)?;
+        let chain = &self.track(track)?.devices;
+        let missing = CommandError::NoSuchDevice { track, device };
+        let index = position_of(chain, device).ok_or(missing.clone())?;
+        let found = chain.get(index).ok_or(missing)?;
+        Ok((track_index, index, found))
+    }
+
+    /// 位置 `index` (0 始まり) のトラックの ID。`track` は、その位置を指していた selector。
+    fn track_id_at(&self, index: usize, track: TrackRef) -> Result<TrackId, CommandError> {
+        let found = self.tracks.get(index).map(|track| track.id);
+        found.ok_or(CommandError::NoSuchTrack(track))
+    }
+
+    /// エフェクトのデバイス (音源ではないもの) の位置。音源を指していたら断る。
+    fn effect_position(
+        &self,
+        track: TrackRef,
+        device: DeviceRef,
+    ) -> Result<(usize, usize, &Device), CommandError> {
+        let found = self.device_position(track, device)?;
+        if found.1 == 0 {
+            return Err(ChainError::InstrumentIsFixed.into());
+        }
+        Ok(found)
     }
 
     /// ノート 1 つの値を `set` で書き換える変更。`check` は、ノートが見つかったあとに値を確かめる。
@@ -553,9 +646,14 @@ impl Project {
         match command {
             Command::TrackAdd { name } => {
                 check_track_count(self.tracks.len() + 1)?;
+                let id = ids.allocate()?;
+                let mut devices = [DeviceId::from_raw(0); LEGACY_CHAIN.len()];
+                for device in &mut devices {
+                    *device = ids.allocate()?;
+                }
                 Ok(vec![Change::TrackAdded {
                     track: self.tracks.len() + 1,
-                    value: Box::new(Track::new(ids.allocate()?, name, self.scenes.len())),
+                    value: Box::new(Track::new(id, name, self.scenes.len(), devices)),
                 }])
             }
             Command::TrackRemove { track } => {
@@ -566,41 +664,88 @@ impl Project {
                 }])
             }
             Command::TrackRename { track, name } => {
-                self.retune(*track, |settings| settings.name.clone_from(name))
+                let index = self.track_index(*track)?;
+                Ok(vec![Change::TrackName {
+                    track: index + 1,
+                    before: self.track(*track)?.name.clone(),
+                    after: name.clone(),
+                }])
             }
-            Command::TrackSetGain { track, db } => {
-                check_gain(*db)?;
-                self.retune(*track, |settings| settings.gain_db = *db)
+            Command::DeviceInsert {
+                track,
+                position,
+                kind,
+            } => {
+                let index = self.track_index(*track)?;
+                let count = self.track(*track)?.devices.len();
+                if *kind == DeviceKind::Instrument {
+                    return Err(ChainError::InstrumentIsFixed.into());
+                }
+                if count >= MAX_DEVICES_PER_TRACK {
+                    return Err(ChainError::Full.into());
+                }
+                check_effect_position(*position, count + 1)?;
+                Ok(vec![Change::DeviceAdded {
+                    track: index + 1,
+                    device: *position,
+                    value: Device::new(ids.allocate()?, *kind),
+                }])
             }
-            Command::TrackSetDrive { track, db } => {
-                check_drive(*db)?;
-                self.retune(*track, |settings| settings.drive_db = *db)
+            Command::DeviceRemove { track, device } => {
+                let (track_index, index, value) = self.effect_position(*track, *device)?;
+                Ok(vec![Change::DeviceRemoved {
+                    track: track_index + 1,
+                    device: index + 1,
+                    value: *value,
+                }])
             }
-            Command::TrackSetInstrument { track, instrument } => {
-                self.retune(*track, |settings| settings.instrument = *instrument)
+            Command::DeviceMove {
+                track,
+                device,
+                position,
+            } => {
+                let (track_index, index, _) = self.effect_position(*track, *device)?;
+                check_effect_position(*position, self.track(*track)?.devices.len())?;
+                Ok(vec![Change::DeviceMoved {
+                    track: track_index + 1,
+                    from: index + 1,
+                    to: *position,
+                }])
             }
-            Command::TrackSetDistortion { track, distortion } => {
-                self.retune(*track, |settings| settings.distortion = *distortion)
+            Command::DeviceSetBypass {
+                track,
+                device,
+                bypassed,
+            } => {
+                let (track_index, _, found) = self.effect_position(*track, *device)?;
+                Ok(vec![Change::DeviceBypass {
+                    track_id: self.track_id_at(track_index, *track)?,
+                    device_id: found.id,
+                    before: found.bypassed,
+                    after: *bypassed,
+                }])
             }
-            Command::TrackSetCrushBits { track, bits } => {
-                check_crush_bits(*bits)?;
-                self.retune(*track, |settings| settings.crush_bits = *bits)
-            }
-            Command::TrackSetCrushRate { track, hz } => {
-                check_crush_rate(*hz)?;
-                // -0.0 を保存しない (JSON を往復すると符号が変わりうる)
-                self.retune(*track, |settings| settings.crush_rate_hz = hz.abs())
-            }
-            Command::TrackSetFilter { track, filter } => {
-                self.retune(*track, |settings| settings.filter = *filter)
-            }
-            Command::TrackSetCutoff { track, hz } => {
-                check_cutoff(*hz)?;
-                self.retune(*track, |settings| settings.cutoff_hz = *hz)
-            }
-            Command::TrackSetResonance { track, amount } => {
-                check_resonance(*amount)?;
-                self.retune(*track, |settings| settings.resonance = amount.abs())
+            Command::DeviceSetParam {
+                track,
+                device,
+                param,
+                value,
+            } => {
+                let (track_index, _, found) = self.device_position(*track, *device)?;
+                let missing = ParamError::NoSuchParam {
+                    device: found.kind(),
+                    param: *param,
+                };
+                let before = found.settings.get(*param).ok_or(missing)?;
+                let descriptor = param.descriptor();
+                descriptor.check(*value)?;
+                Ok(vec![Change::Param {
+                    track_id: self.track_id_at(track_index, *track)?,
+                    device_id: found.id,
+                    param: *param,
+                    before,
+                    after: descriptor.canonical(*value),
+                }])
             }
             Command::SceneAdd { name } => Ok(vec![Change::SceneAdded {
                 scene: self.scenes.len() + 1,
@@ -752,7 +897,7 @@ impl Project {
                     id: clip.id,
                     name: clip.name.clone(),
                     length_beats: clip.length_beats,
-                    notes: Vec::new(),
+                    notes: Arc::default(),
                 };
                 Ok(vec![Change::Slot {
                     track: track_index + 1,
@@ -783,6 +928,10 @@ impl Project {
 pub enum Location {
     Project,
     Track(usize),
+    Device {
+        track: usize,
+        device: usize,
+    },
     Slot {
         track: usize,
         scene: usize,
@@ -799,6 +948,7 @@ impl std::fmt::Display for Location {
         match self {
             Self::Project => write!(f, "whole project"),
             Self::Track(track) => write!(f, "track {track}"),
+            Self::Device { track, device } => write!(f, "track {track} / device {device}"),
             Self::Slot { track, scene } => write!(f, "track {track} / scene {scene}"),
             Self::Note { track, scene, note } => {
                 write!(f, "track {track} / scene {scene} / note {note}")
@@ -873,6 +1023,13 @@ impl Entity for Track {
     }
 }
 
+impl Entity for Device {
+    type Id = DeviceId;
+    fn id(&self) -> DeviceId {
+        self.id
+    }
+}
+
 impl Entity for Scene {
     type Id = SceneId;
     fn id(&self) -> SceneId {
@@ -920,56 +1077,10 @@ pub(crate) fn check_tempo(bpm: f64) -> Result<(), CommandError> {
     Ok(())
 }
 
-fn check_gain(db: f32) -> Result<(), CommandError> {
-    if !db.is_finite() || !(MIN_GAIN_DB..=MAX_GAIN_DB).contains(&db) {
-        return Err(CommandError::InvalidValue(format!(
-            "gain must be between {MIN_GAIN_DB} and {MAX_GAIN_DB} dB"
-        )));
-    }
-    Ok(())
-}
-
-fn check_drive(db: f32) -> Result<(), CommandError> {
-    if !db.is_finite() || !(0.0..=MAX_DRIVE_DB).contains(&db) {
-        return Err(CommandError::InvalidValue(format!(
-            "drive must be between 0 and {MAX_DRIVE_DB} dB"
-        )));
-    }
-    Ok(())
-}
-
-fn check_crush_bits(bits: u8) -> Result<(), CommandError> {
-    if bits > MAX_CRUSH_BITS {
-        return Err(CommandError::InvalidValue(format!(
-            "crush bits must be 0 (off) or 1 to {MAX_CRUSH_BITS}"
-        )));
-    }
-    Ok(())
-}
-
-fn check_crush_rate(hz: f32) -> Result<(), CommandError> {
-    if hz != 0.0 && !(MIN_CRUSH_RATE_HZ..=MAX_CRUSH_RATE_HZ).contains(&hz) {
-        return Err(CommandError::InvalidValue(format!(
-            "crush rate must be 0 (off) or {MIN_CRUSH_RATE_HZ} to {MAX_CRUSH_RATE_HZ} Hz"
-        )));
-    }
-    Ok(())
-}
-
-fn check_cutoff(hz: f32) -> Result<(), CommandError> {
-    if !(MIN_CUTOFF_HZ..=MAX_CUTOFF_HZ).contains(&hz) {
-        return Err(CommandError::InvalidValue(format!(
-            "cutoff must be between {MIN_CUTOFF_HZ} and {MAX_CUTOFF_HZ} Hz"
-        )));
-    }
-    Ok(())
-}
-
-fn check_resonance(amount: f32) -> Result<(), CommandError> {
-    if !(0.0..=1.0).contains(&amount) {
-        return Err(CommandError::InvalidValue(
-            "resonance must be between 0 and 1".to_owned(),
-        ));
+/// エフェクトを置ける位置 (2 以上 `last` 以下) か。
+fn check_effect_position(position: usize, last: usize) -> Result<(), CommandError> {
+    if !(2..=last).contains(&position) {
+        return Err(ChainError::NoSuchPosition { position, last }.into());
     }
     Ok(())
 }
@@ -1026,14 +1137,11 @@ fn check_length(length: f64) -> Result<(), CommandError> {
     Ok(())
 }
 
-/// トラックの設定値 (音作りの項目) が、コマンドの範囲に収まっているか。
-pub(crate) fn check_settings(track: &Track) -> Result<(), CommandError> {
-    check_gain(track.gain_db)?;
-    check_drive(track.drive_db)?;
-    check_crush_bits(track.crush_bits)?;
-    check_crush_rate(track.crush_rate_hz)?;
-    check_cutoff(track.cutoff_hz)?;
-    check_resonance(track.resonance)
+/// トラックのチェーンが、決まり ([`crate::devices`]) どおりか。
+pub(crate) fn check_devices(track: &Track) -> Result<(), CommandError> {
+    check_chain(&track.devices).map_err(|(device, problem)| {
+        CommandError::BrokenHistory(format!("device {device}: {problem}"))
+    })
 }
 
 /// ノート 1 つが、長さ `clip_beats` のクリップに置ける値か。
@@ -1075,14 +1183,13 @@ fn demo_clip(track: &str, name: &str, last_id: &mut u64) -> Clip {
         _ => vec![(84, 0.0, 2.0)],
     };
     let mut clip = Clip::empty(demo_id(last_id), name);
-    for (pitch, start, length) in shapes {
-        clip.notes.push(Note {
-            id: demo_id(last_id),
-            pitch,
-            start,
-            length,
-            velocity: 100,
-        });
-    }
+    let notes = shapes.into_iter().map(|(pitch, start, length)| Note {
+        id: demo_id(last_id),
+        pitch,
+        start,
+        length,
+        velocity: 100,
+    });
+    clip.notes = Arc::new(notes.collect());
     clip
 }

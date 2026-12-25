@@ -6,9 +6,7 @@
 use std::collections::BTreeSet;
 
 use aoto_core::strategies::{any_command, direct, edit, runtime};
-use aoto_core::{
-    Command, CommandClass, CommandError, Distortion, Filter, Instrument, Project, Session,
-};
+use aoto_core::{Command, CommandClass, CommandError, DeviceKind, Project, Session};
 use proptest::prelude::*;
 use proptest::strategy::ValueTree;
 use proptest::test_runner::TestRunner;
@@ -17,14 +15,16 @@ fn assert_consistent(p: &Project) {
     assert!(p.tracks.len() <= aoto_core::MAX_TRACKS);
     for t in &p.tracks {
         assert_eq!(t.clips.len(), p.scenes.len());
-        assert!(t.crush_bits <= aoto_core::MAX_CRUSH_BITS);
-        assert!(t.crush_rate_hz == 0.0 || t.crush_rate_hz >= aoto_core::MIN_CRUSH_RATE_HZ);
-        assert!(t.crush_rate_hz <= aoto_core::MAX_CRUSH_RATE_HZ);
-        assert!((aoto_core::MIN_CUTOFF_HZ..=aoto_core::MAX_CUTOFF_HZ).contains(&t.cutoff_hz));
-        assert!((0.0..=1.0).contains(&t.resonance));
+        // チェーン: 音源が先頭に 1 つ、上限まで、どの値も表の範囲。
+        assert!((1..=aoto_core::MAX_DEVICES_PER_TRACK).contains(&t.devices.len()));
+        for (index, device) in t.devices.iter().enumerate() {
+            assert_eq!(device.kind() == DeviceKind::Instrument, index == 0);
+            assert!(!(index == 0 && device.bypassed));
+            device.settings.check().expect("in range");
+        }
         for clip in t.clips.iter().flatten() {
             assert!(clip.length_beats > 0.0);
-            for n in &clip.notes {
+            for n in clip.notes.iter() {
                 assert!(n.start >= 0.0 && n.start < clip.length_beats && n.length > 0.0);
                 assert!(n.pitch <= 127 && (1..=127).contains(&n.velocity));
             }
@@ -231,19 +231,6 @@ fn track_count_is_capped() {
         })
         .is_err());
     assert_eq!(s, before);
-}
-
-#[test]
-fn project_files_from_before_sound_shaping_still_load() {
-    let old = r#"{"tempo":120.0,"scenes":[],"tracks":[
-        {"id":1,"name":"Bass","gain_db":-3.0,"drive_db":12.0,"clips":[]}]}"#;
-    let p: Project = serde_json::from_str(old).expect("old file");
-    let t = &p.tracks[0];
-    assert_eq!(t.instrument, Instrument::Saw);
-    assert_eq!(t.distortion, Distortion::Fold);
-    assert_eq!(t.filter, Filter::Off);
-    assert_eq!((t.crush_bits, t.crush_rate_hz), (0, 0.0));
-    assert_eq!(t.cutoff_hz, 1000.0);
 }
 
 #[test]

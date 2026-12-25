@@ -16,7 +16,7 @@
 
 #![cfg(test)]
 
-use aoto_core::{Command, Generation, Instrument, SampleFrame, Session};
+use aoto_core::{Command, Generation, Instrument, ParamId, SampleFrame, Session};
 use aoto_engine::plan::RenderPlan;
 use aoto_engine::Engine;
 
@@ -77,14 +77,8 @@ fn session() -> Session {
             scene: 1.into(),
             beats: LOOP_BEATS,
         },
-        Command::TrackSetInstrument {
-            track: 1.into(),
-            instrument: Instrument::Hat,
-        },
-        Command::TrackSetGain {
-            track: 1.into(),
-            db: GAIN_DB,
-        },
+        Command::tune(1, ParamId::Instrument, Instrument::Hat),
+        Command::tune(1, ParamId::GainDb, GAIN_DB),
         Command::TempoSet {
             bpm: f64::from(BPM),
         },

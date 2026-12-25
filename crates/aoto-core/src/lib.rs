@@ -5,8 +5,10 @@
 //! どのコマンドがどちらを変えるかは [`Command::class`] が決める。
 
 mod command;
+mod devices;
 mod history;
 mod ids;
+mod parameters;
 mod project;
 mod runtime;
 mod session;
@@ -15,16 +17,22 @@ pub mod strategies;
 mod time;
 
 pub use command::{Command, CommandClass, CommandError};
+pub use devices::{
+    ChainError, Device, DeviceKind, DeviceSettings, LEGACY_CHAIN, MAX_DEVICES_PER_TRACK,
+    MAX_EFFECTS_PER_TRACK,
+};
 pub use history::{HistoryPlace, InvalidHistory, Position, HISTORY_BYTE_BUDGET, MAX_GESTURE_BYTES};
 pub use ids::{
-    ClipId, ClipRef, Generation, InvalidSelector, NoteId, NoteRef, Ref, Revision, SceneId,
-    SceneRef, TrackId, TrackRef, MAX_COUNTER,
+    ClipId, ClipRef, DeviceId, DeviceRef, Generation, InvalidSelector, NoteId, NoteRef, Ref,
+    Revision, SceneId, SceneRef, TrackId, TrackRef, MAX_COUNTER,
+};
+pub use parameters::{
+    Catalog, InvalidParamValue, ParamDescriptor, ParamError, ParamId, ParamValue, Range, Scaling,
+    Smoothing, Unit,
 };
 pub use project::{
     Clip, Distortion, Filter, Instrument, InvalidProject, Location, Note, Project, Scene, Track,
-    MAX_BPM, MAX_CLIP_BEATS, MAX_CRUSH_BITS, MAX_CRUSH_RATE_HZ, MAX_CUTOFF_HZ, MAX_DRIVE_DB,
-    MAX_GAIN_DB, MAX_NOTES_PER_CLIP, MAX_TRACKS, MIN_BPM, MIN_CRUSH_RATE_HZ, MIN_CUTOFF_HZ,
-    MIN_GAIN_DB,
+    MAX_BPM, MAX_CLIP_BEATS, MAX_NOTES_PER_CLIP, MAX_TRACKS, MIN_BPM,
 };
 pub use runtime::{Launch, Playing, Runtime};
 pub use session::{ProjectView, Session};

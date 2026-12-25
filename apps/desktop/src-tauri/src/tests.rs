@@ -8,7 +8,7 @@
 
 use std::path::PathBuf;
 
-use aoto_core::{Bpm, Command, Generation, Project, Runtime, Session};
+use aoto_core::{Bpm, Command, Generation, ParamId, Project, Runtime, Session};
 use aoto_engine::plan::RenderPlan;
 use aoto_engine::Engine;
 use aoto_ipc::{Expected, FailureKind, Request, View};
@@ -275,10 +275,7 @@ fn the_device_callback_body_never_allocates_or_frees_for_any_channel_layout() {
         // 計画が替わる (制御側: 確保してよい) → 次の呼び出しが切り替える (音声スレッド: 確保も解放もしない)。
         for round in 0..20u8 {
             let command = if round % 2 == 0 {
-                Command::TrackSetGain {
-                    track: 1.into(),
-                    db: -f32::from(round),
-                }
+                Command::tune(1, ParamId::GainDb, -f32::from(round))
             } else {
                 Command::TempoSet {
                     bpm: 100.0 + f64::from(round),

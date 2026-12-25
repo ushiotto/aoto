@@ -25,18 +25,15 @@ export interface Gesture {
  */
 export const STEPPED: Readonly<Record<Command["type"], boolean>> = {
   tempo_set: true,
-  track_set_gain: true,
-  track_set_drive: true,
-  track_set_crush_bits: true,
-  track_set_crush_rate: true,
-  track_set_cutoff: true,
-  track_set_resonance: true,
+  // 数のパラメータだけ ({@link gestureTarget})。種類を選ぶパラメータ (音源など) は 1 回が 1 段。
+  device_set_param: true,
+  device_insert: false,
+  device_remove: false,
+  device_move: false,
+  device_set_bypass: false,
   track_add: false,
   track_remove: false,
   track_rename: false,
-  track_set_instrument: false,
-  track_set_distortion: false,
-  track_set_filter: false,
   track_stop: false,
   scene_add: false,
   scene_launch: false,
@@ -55,14 +52,17 @@ export const STEPPED: Readonly<Record<Command["type"], boolean>> = {
 };
 
 /**
- * 続けて動かすと 1 つにまとまる操作なら、その対象 (「テンポ」「ID 7 のトラックの Gain」)。まとまらない操作は null。
- * トラックは、画面が送る ID (`id:7`) でも、番号 (`2`) でも、指されたとおりに書く。
+ * 続けて動かすと 1 つにまとまる操作なら、その対象 (「テンポ」「ID 1005 のデバイスの gain_db」)。まとまらない操作は null。
+ * アプリがまとめるのも、同じデバイスの同じパラメータの書き換えだけ。デバイスの ID は文書の中で 1 つなので、
+ * トラックは書かない (合言葉は 64 文字まで)。番号で指されたデバイスは、トラックの中の番号なので、トラックも書く。
  */
 export function gestureTarget(command: Command): string | null {
   if (!STEPPED[command.type]) return null;
-  if (!("track" in command)) return "tempo";
-  const track = typeof command.track === "number" ? String(command.track) : `id:${command.track.id}`;
-  return `${command.type}:${track}`;
+  if (command.type !== "device_set_param") return "tempo";
+  const { track, device, param, value } = command;
+  if (typeof value !== "number") return null;
+  if (typeof device !== "number") return `param:id:${device.id}:${param}`;
+  return `param:${typeof track === "number" ? String(track) : `id:${track.id}`}:${device}:${param}`;
 }
 
 /**
