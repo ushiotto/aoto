@@ -25,9 +25,9 @@
 | 選ぶスロットを隣へ動かす | ← / → / ↑ / ↓ | セッション | — |
 | フォーカスのあるノートを消す | ⌫ / ⌦ | ピアノロール | `aoto --live note-remove` |
 | フォーカスのあるノートを動かす (←→ 16 分音符、↑↓ 半音) | ← / → / ↑ / ↓ | ピアノロール | `aoto --live note-move` |
-| フォーカスのあるつまみを 1 刻み動かす (EQ のハンドルは、←→ 周波数、↑↓ ゲイン) | ← / → / ↑ / ↓ | デバイスチェーン | `aoto --live device-set-param` |
-| フォーカスのあるつまみを細かく動かす | ⇧← / ⇧→ / ⇧↑ / ⇧↓ | デバイスチェーン | `aoto --live device-set-param` |
-| フォーカスのあるつまみを既定値に戻す | ⌫ / ⌦ | デバイスチェーン | `aoto --live device-set-param` |
+| フォーカスのあるつまみを 1 刻み動かす (EQ のハンドルは、←→ 周波数、↑↓ ゲイン) | ← / → / ↑ / ↓ | デバイスチェーン | `aoto --live device-set-param / aoto --live send-set` |
+| フォーカスのあるつまみを細かく動かす | ⇧← / ⇧→ / ⇧↑ / ⇧↓ | デバイスチェーン | `aoto --live device-set-param / aoto --live send-set` |
+| フォーカスのあるつまみを既定値に戻す | ⌫ / ⌦ | デバイスチェーン | `aoto --live device-set-param / aoto --live send-set` |
 | フォーカスのあるデバイスを、チェーンの中で 1 つ前・1 つうしろへ動かす | ⌘↑ / ⌘↓ | デバイスチェーン | `aoto --live device-move` |
 | 音声の設定を開く・閉じる | ⌘, | どこでも | — |
 | ショートカットの一覧を開く (Esc で閉じる) | ⌘/ | どこでも | — |
@@ -45,6 +45,8 @@
 | 拍子の分子を 1 上げる | — | Tab でボタンへ移り、Enter か Space | `aoto --live time-signature-set` |
 | 拍子の分子を 1 下げる | — | Tab でボタンへ移り、Enter か Space | `aoto --live time-signature-set` |
 | トラックを足す | — | Tab でボタンへ移り、Enter か Space | `aoto --live track-add` |
+| リターンを足す (センドを受けるトラック) | — | Tab でボタンへ移り、Enter か Space | `aoto --live return-add` |
+| グループを足す (ほかのトラックを集めるトラック) | — | Tab でボタンへ移り、Enter か Space | `aoto --live group-add` |
 | シーンを足す | — | Tab でボタンへ移り、Enter か Space | `aoto --live scene-add` |
 | クリップを起動して開く / 空のスロットで止める (もう一度で、いますぐ) | — | Tab でボタンへ移り、Enter か Space | `aoto --live clip-launch / aoto --live track-stop / aoto --live track-stop-now` |
 | シーンを鳴らす | — | Tab でボタンへ移り、Enter か Space | `aoto --live scene-launch` |
@@ -65,6 +67,10 @@
 | トラックをミュートする・戻す | — | Tab でボタンへ移り、Enter か Space | `aoto --live track-set-mute` |
 | トラックをソロにする・戻す | — | Tab でボタンへ移り、Enter か Space | `aoto --live track-set-solo` |
 | トラックを録音の対象にする・外す | — | Tab でボタンへ移り、Enter か Space | `aoto --live track-set-arm` |
+| 出力の先 (マスターかグループ) を選ぶ | — | トラックの行き先 (I/O) を開き、「出力」へ Tab で移り、矢印で選ぶ | `aoto --live track-set-output` |
+| リターンへのセンドを足す | — | トラックの行き先 (I/O) を開き、「センドを足す」へ Tab で移り、選ぶ | `aoto --live send-set` |
+| センドを、ストリップの前から送る・あとから送る | — | トラックの行き先 (I/O) を開き、Tab でボタンへ移り、Enter か Space | `aoto --live send-set-pre` |
+| センドを消す | — | トラックの行き先 (I/O) を開き、Tab でボタンへ移り、Enter か Space | `aoto --live send-remove` |
 | メトロノームの音量を変える | — | 「メトロノームの設定」を開き、Tab でボタンへ移り、Enter か Space | `aoto --live metronome-set-level` |
 | カウントインの小節数を変える (0 で切) | — | 「メトロノームの設定」を開き、Tab でボタンへ移り、Enter か Space | `aoto --live count-in-set` |
 | マスターの音量を変える | — | Tab でボタンへ移り、Enter か Space | `aoto --live master-set-volume` |
@@ -88,7 +94,8 @@
 | メトロノームの設定の欄を開く・閉じる | — | Tab でボタンへ移り、Enter か Space | — |
 | フォローアクションの欄を開く・閉じる | — | Tab でボタンへ移り、Enter か Space | — |
 | トラックのデバイスチェーンの欄を開く・閉じる | — | Tab でボタンへ移り、Enter か Space | — |
-| デバイスチェーンの欄を閉じる | — | Tab でボタンへ移り、Enter か Space | — |
+| トラックの行き先 (出力とセンド) の欄を開く・閉じる | — | Tab でボタンへ移り、Enter か Space | — |
+| トラックの欄 (デバイスチェーンか行き先) を閉じる | — | Tab でボタンへ移り、Enter か Space | — |
 | デバイスのつまみを開く | — | Tab でボタンへ移り、Enter か Space | — |
 | 閉じる前に、操作が終わるのをもう一度待つ | — | Tab でボタンへ移り、Enter か Space | — |
 | ピアノロールの表示を 1 オクターブ動かす | — | Tab でボタンへ移り、Enter か Space | — |

@@ -145,6 +145,8 @@ function answer(current: Stage, request: DocumentRequest): Promise<Outcome> {
     revision: next.revision,
     runtime: next.runtime,
     playhead: next.playhead,
+    refused_routes: next.refused_routes ?? [],
+    refused_adds: next.refused_adds ?? [],
     dirty: current.view.dirty || edited,
   });
 }

@@ -12,12 +12,17 @@ function renderHead() {
   const run = vi.fn<(action: Action) => void>();
   render(
     <Keys>
-      <TrackHead track={track({ id: 11, name: "Drums" })} number={2} members={0} run={run} />
+      <TrackHead track={track({ id: 11, name: "Drums" })} number={2} inside={[]} run={run} />
     </Keys>,
   );
   return { run, user: userEvent.setup() };
 }
 
+const confirmed = (id: number): Action => ({
+  confirmed: { type: "track_remove", track: { id } },
+  // oxlint-disable-next-line typescript/no-unsafe-assignment -- expect.any は any を返す
+  changed: expect.any(Function),
+});
 const nameButton = () => screen.getByRole("button", { name: "Drums の名前を変える" });
 const nameInput = () => screen.getByRole<HTMLInputElement>("textbox", { name: "Drums の新しい名前" });
 const confirmation = () => screen.getByRole("alertdialog", { name: "Drums を消しますか" });
@@ -113,7 +118,7 @@ test("remove asks first; Yes removes the track", async () => {
   expect(document.activeElement).toBe(within(confirmation()).getByRole("button", { name: "No" }));
 
   await user.click(within(confirmation()).getByRole("button", { name: "Yes" }));
-  expect(run).toHaveBeenCalledExactlyOnceWith({ type: "track_remove", track: { id: 11 } });
+  expect(run).toHaveBeenCalledExactlyOnceWith(confirmed(11));
   expect(screen.queryByRole("alertdialog")).toBeNull();
 });
 
@@ -121,7 +126,12 @@ test("removing a group says that its members go too, and how many", async () => 
   const run = vi.fn<(action: Action) => void>();
   render(
     <Keys>
-      <TrackHead track={bus("group", { id: 14, name: "Band" })} number={3} members={4} run={run} />
+      <TrackHead
+        track={bus("group", { id: 14, name: "Band" })}
+        number={3}
+        inside={[1, 2, 3, 4].map((id) => track({ id, name: `T${id}` }))}
+        run={run}
+      />
     </Keys>,
   );
   const user = userEvent.setup();
@@ -129,7 +139,7 @@ test("removing a group says that its members go too, and how many", async () => 
   const asked = within(screen.getByRole("alertdialog", { name: "Band と、中の 4 本を消しますか" }));
   expect(asked.getByText("Remove with 4?")).toBeDefined();
   await user.click(asked.getByRole("button", { name: "Yes" }));
-  expect(run).toHaveBeenCalledExactlyOnceWith({ type: "track_remove", track: { id: 14 } });
+  expect(run).toHaveBeenCalledExactlyOnceWith(confirmed(14));
 });
 
 test("No and Escape keep the track", async () => {

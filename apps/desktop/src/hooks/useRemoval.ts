@@ -1,8 +1,9 @@
-import { useEffect, useRef, useState, type RefObject } from "react";
+import { useState, type RefObject } from "react";
 import type { Action } from "../logic/action";
 import { neighbourOf, removeDevice } from "../logic/devices";
-import { DEVICE_ATTRIBUTE } from "../logic/keyFocus";
+import { OWNER_ATTRIBUTE } from "../logic/keyFocus";
 import type { Device, DeviceId, Track } from "../types";
+import { useLanding } from "./useLanding";
 
 /** デバイスを消す前の確認。欄に 1 つだけ。 */
 export interface Removal {
@@ -17,26 +18,20 @@ export interface Removal {
   dismiss: (device: Device) => void;
 }
 
-/** `list` の中の、デバイス `id` の見出しのボタン。 */
-const headingOf = (list: Element | null, id: DeviceId) =>
-  list?.querySelector<HTMLElement>(`li[${DEVICE_ATTRIBUTE}="${id}"] .device-name`);
-
 /** 消す前の確認の状態。別のデバイスで確認を始めると、前の確認は閉じる。閉じたら、フォーカスを見出しに置く。 */
 export function useRemoval(track: Track, run: (action: Action) => void): Removal {
   const [asking, setAsking] = useState<DeviceId | null>(null);
-  /** 確認を閉じたあと、フォーカスを置くデバイス。閉じるたびに、新しい値になる。 */
-  const [landing, setLanding] = useState<{ device: DeviceId | null } | null>(null);
-  const list = useRef<HTMLOListElement>(null);
-  useEffect(() => {
-    if (landing !== null && landing.device !== null) headingOf(list.current, landing.device)?.focus();
-  }, [landing]);
+  // デバイスの見出しのボタン。
+  const landing = useLanding<HTMLOListElement, DeviceId>((list, id) =>
+    id === null ? null : list.querySelector<HTMLElement>(`li[${OWNER_ATTRIBUTE}="${id}"] .device-name`),
+  );
 
   const close = (device: DeviceId | null) => {
     setAsking(null);
-    setLanding({ device });
+    landing.land(device);
   };
   return {
-    list,
+    list: landing.root,
     asking,
     ask: (device) => {
       setAsking(device.id);

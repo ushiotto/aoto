@@ -1,7 +1,7 @@
 import { expect, test } from "vitest";
 import { eqDevice, saturatorDevice } from "../test/deviceFixtures";
 import { at, DRIVE, drive, GAIN, HANDLE, OUTPUT, passed, refused, stage } from "../test/handStage";
-import { EMPTY_HAND, step, valuesIn, withHand } from "./hand";
+import { EMPTY_HAND, step, withHand } from "./hand";
 
 test("pressing sends nothing; a move that changes the value sends it and shows it at once", () => {
   const { press, move, shown, values, state } = stage();
@@ -126,7 +126,7 @@ test("a refusal gives up the value and everything that started from it, and noth
   press("c", DRIVE);
   move("c", 0.25);
   answer(0, refused("rejected"));
-  expect(state.hand.edits.map(({ device }) => device)).toEqual([1007]);
+  expect(state.hand.edits.map(({ owner }) => owner)).toEqual([1007]);
   expect(state.hand.drag?.grip).toBe("c");
   expect(shown(1006, "eq_bell1_db")).toBe(0);
   expect(shown(1006, "eq_bell1_hz")).toBe(500);
@@ -180,9 +180,9 @@ test("a value set while the same dial is held wins, and ends the drag; another d
   const { on, press, move, shown, state } = stage();
   press("a", DRIVE);
   move("a", 0.25);
-  on({ kind: "set", device: 1007, values: [{ param: "sat_output_db", value: 1 }] });
+  on({ kind: "set", owner: 1007, values: [{ param: "sat_output_db", value: 1 }] });
   expect(state.hand.drag?.grip).toBe("a");
-  on({ kind: "set", device: 1007, values: [{ param: "sat_drive_db", value: 0 }] });
+  on({ kind: "set", owner: 1007, values: [{ param: "sat_drive_db", value: 0 }] });
   expect(state.hand.drag).toBeNull();
   expect(shown(1007, "sat_drive_db")).toBe(0);
   expect(state.sent.at(-1)?.grip).toBeNull();
@@ -191,22 +191,11 @@ test("a value set while the same dial is held wins, and ends the drag; another d
 test("without a view, or for a device that is not there, nothing happens", () => {
   expect(step(EMPTY_HAND, { kind: "press", grip: "a", ...DRIVE, pointer: [0] }).hand).toBe(EMPTY_HAND);
   const { on, state } = stage();
-  on({ kind: "set", device: 999, values: [{ param: "gain_db", value: 1 }] });
+  on({ kind: "set", owner: 999, values: [{ param: "gain_db", value: 1 }] });
   expect(state).toMatchObject({ sent: [], hand: { edits: [], drag: null } });
 });
 
-test("only numbers of one device are values of a dial; nothing held leaves the project as it is", () => {
-  const set = { type: "device_set_param", track: { id: 10 }, device: { id: 1007 }, param: "sat_drive_db" } as const;
-  expect(valuesIn([{ ...set, value: 3 }])).toEqual({ device: 1007, values: [{ param: "sat_drive_db", value: 3 }] });
-  expect(valuesIn([])).toBeNull();
-  expect(valuesIn([{ type: "undo" }])).toBeNull();
-  expect(valuesIn([{ ...set, param: "sat_shape", value: "diode" }])).toBeNull();
-  expect(
-    valuesIn([
-      { ...set, value: 3 },
-      { ...set, device: { id: 1006 }, value: 3 },
-    ]),
-  ).toBeNull();
+test("nothing held leaves the project as it is", () => {
   const { project: song } = at(1);
   expect(withHand(EMPTY_HAND, song)).toBe(song);
 });

@@ -125,7 +125,7 @@ const TABLE = [
     chords: ARROWS,
     areas: ["chain"],
     repeat: true,
-    produces: { kind: "actions", commands: ["device_set_param"], build: nudgeParam(false) },
+    produces: { kind: "actions", commands: ["device_set_param", "send_set"], build: nudgeParam(false) },
   },
   {
     id: "param_step_fine",
@@ -133,7 +133,7 @@ const TABLE = [
     chords: FINE_ARROWS,
     areas: ["chain"],
     repeat: true,
-    produces: { kind: "actions", commands: ["device_set_param"], build: nudgeParam(true) },
+    produces: { kind: "actions", commands: ["device_set_param", "send_set"], build: nudgeParam(true) },
   },
   {
     id: "param_reset",
@@ -141,7 +141,7 @@ const TABLE = [
     chords: DELETE,
     areas: ["chain"],
     repeat: false,
-    produces: { kind: "actions", commands: ["device_set_param"], build: resetFocused },
+    produces: { kind: "actions", commands: ["device_set_param", "send_set"], build: resetFocused },
   },
   {
     id: "device_shift",

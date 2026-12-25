@@ -1,7 +1,7 @@
 import { useState } from "react";
 import type { Action } from "../logic/action";
 import { drop, hover, lift, liveChainDrag, type Box, type ChainDrag } from "../logic/chainDrag";
-import { DEVICE_ATTRIBUTE } from "../logic/keyFocus";
+import { OWNER_ATTRIBUTE } from "../logic/keyFocus";
 import type { Device } from "../types";
 import { usePointerHold, type HoldHandlers, type Pointer } from "./usePointerHold";
 
@@ -14,9 +14,9 @@ export interface ChainDragging {
 
 /** `from` の入っている一覧に並ぶデバイスの、画面での位置。 */
 const boxesAround = (from: Element): Box[] =>
-  Array.from(from.closest("ol")?.querySelectorAll(`li[${DEVICE_ATTRIBUTE}]`) ?? [], (item) => {
+  Array.from(from.closest("ol")?.querySelectorAll(`li[${OWNER_ATTRIBUTE}]`) ?? [], (item) => {
     const { top, bottom } = item.getBoundingClientRect();
-    return { device: Number(item.getAttribute(DEVICE_ATTRIBUTE)), top, bottom };
+    return { device: Number(item.getAttribute(OWNER_ATTRIBUTE)), top, bottom };
   });
 
 /**

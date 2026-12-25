@@ -1,7 +1,8 @@
 import { useEffect, useEffectEvent, useId, useRef } from "react";
+import type { KnobParam } from "../logic/chain";
 import type { TurnEvent } from "../logic/hand";
+import type { Owner } from "../logic/knobs";
 import type { Turn } from "../logic/turn";
-import type { DeviceId, ParamId } from "../types";
 import { usePointerHold, type HoldHandlers, type Pointer } from "./usePointerHold";
 
 /** ポインターの位置を、向きごとの、つまみ 1 本ぶんの長さを 1 とする数にする。 */
@@ -15,18 +16,18 @@ export interface Grasp {
 
 export interface Turning {
   /** いま掴んでいるパラメータ。掴んでいなければ空。 */
-  holding: readonly ParamId[];
+  holding: readonly KnobParam[];
   /** `params` を掴む。`onPointerDown` から呼ぶ。 */
-  begin: (e: Pointer, params: readonly ParamId[], reading: Reading) => void;
+  begin: (e: Pointer, params: readonly KnobParam[], reading: Reading) => void;
   /** 掴める要素すべてに広げて渡す。 */
   handlers: HoldHandlers;
 }
 
 /**
- * デバイス 1 つのつまみ (と EQ のハンドル) の、ポインターの出来事を集める。値も、続けてよいかも持たない:
+ * デバイスかセンド 1 つのつまみ (と EQ のハンドル) の、ポインターの出来事を集める。値も、続けてよいかも持たない:
  * 掴む・動かす・放すを {@link Grasp} に伝え、そこでドラッグが終わったら、ポインターを放すだけ。
  */
-export function useTurn(device: DeviceId, { drag, turn }: Grasp): Turning {
+export function useTurn(owner: Owner, { drag, turn }: Grasp): Turning {
   const id = useId();
   const grips = useRef(0);
   const reading = useRef<Reading>(() => []);
@@ -35,7 +36,7 @@ export function useTurn(device: DeviceId, { drag, turn }: Grasp): Turning {
   const leave = () => {
     turn({ kind: "release", grip: grip() });
   };
-  const dragging = drag?.device === device;
+  const dragging = drag?.owner === owner;
   const { take, handlers } = usePointerHold(dragging, {
     move: (e) => {
       turn({ kind: "move", grip: grip(), pointer: reading.current(e), fine: e.shiftKey });
@@ -68,7 +69,7 @@ export function useTurn(device: DeviceId, { drag, turn }: Grasp): Turning {
       if (e.button !== 0 || drag !== null || !take(e)) return;
       grips.current += 1;
       reading.current = read;
-      turn({ kind: "press", grip: grip(), device, params, pointer: read(e) });
+      turn({ kind: "press", grip: grip(), owner, params, pointer: read(e) });
     },
     handlers,
   };

@@ -42,7 +42,7 @@ interface Props {
 export function TrackStrip({ track, meters, chained, run, toggleChain }: Props) {
   const { instrument, drive, crush, filter, gain } = chainOf(track);
   return (
-    <div className="strip">
+    <div className={`strip ${track.role}`}>
       <div className="param">
         <span className="dim">{instrument ? "Src" : "Chain"}</span>
         {instrument && (

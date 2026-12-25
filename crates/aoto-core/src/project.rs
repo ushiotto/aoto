@@ -18,7 +18,7 @@ use crate::ids::{
 use crate::launch::{ClipLaunchSettings, LaunchSettings};
 use crate::mixer::{Master, MixParam, Strip, Switch};
 use crate::parameters::{ParamError, ParamId, ParamValue};
-use crate::routing::{RoutingError, TrackRole, TrackSend, MAX_RETURNS};
+use crate::routing::{RoutingError, TrackRole, TrackSend};
 use crate::time::TimeSignature;
 use crate::transport::{
     check_count_in, check_metronome_level, check_span, SongPosition, TransportSettings,
@@ -836,7 +836,7 @@ impl Project {
         role: TrackRole,
         ids: &mut IdAllocator,
     ) -> Result<Vec<Change>, CommandError> {
-        check_track_count(self.tracks.len() + 1)?;
+        self.check_room(role)?;
         Ok(vec![Change::TrackAdded {
             track: self.tracks.len() + 1,
             value: Box::new(Track::bus(ids.allocate()?, name, role)),
@@ -1065,7 +1065,7 @@ impl Project {
     ) -> Result<Vec<Change>, CommandError> {
         match command {
             Command::TrackAdd { name } => {
-                check_track_count(self.tracks.len() + 1)?;
+                self.check_room(TrackRole::Track)?;
                 let id = ids.allocate()?;
                 let mut devices = [DeviceId::from_raw(0); LEGACY_CHAIN.len()];
                 for device in &mut devices {
@@ -1076,13 +1076,7 @@ impl Project {
                     value: Box::new(Track::new(id, name, self.scenes.len(), devices)),
                 }])
             }
-            Command::ReturnAdd { name } => {
-                let returns = self.tracks.iter();
-                if returns.filter(|t| t.role == TrackRole::Return).count() >= MAX_RETURNS {
-                    return Err(RoutingError::TooManyReturns.into());
-                }
-                self.add_bus(name, TrackRole::Return, ids)
-            }
+            Command::ReturnAdd { name } => self.add_bus(name, TrackRole::Return, ids),
             Command::GroupAdd { name } => self.add_bus(name, TrackRole::Group, ids),
             Command::TrackSetOutput { track, group } => {
                 let target = self.track(*track)?;

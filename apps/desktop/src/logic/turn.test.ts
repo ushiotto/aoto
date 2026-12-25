@@ -1,10 +1,18 @@
 import { expect, test } from "vitest";
 import { eqDevice } from "../test/deviceFixtures";
-import { fullChain } from "../test/fixtures";
-import { changed, grab, turned, undone, valuesOf, type Turn } from "./turn";
+import { fullChain, project, track } from "../test/fixtures";
+import type { Device } from "../types";
+import type { KnobParam } from "./chain";
+import { findKnobs } from "./knobs";
+import { changed, grab as take, turned, undone, valuesOf, type Turn } from "./turn";
 
 const { gain } = fullChain();
 const eq = eqDevice({ eq_bell1_hz: 500, eq_bell1_db: 0 });
+
+const grab = (grip: string, device: Device, params: readonly KnobParam[], pointer: readonly number[]) => {
+  const knobs = findKnobs(project({ tracks: [track({ devices: [device] })] }), device.id);
+  return knobs && take(grip, device.id, knobs, params, pointer);
+};
 
 function held(turn: Turn | null): Turn {
   if (turn === null) throw new Error("nothing was grabbed");

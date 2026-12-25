@@ -22,6 +22,9 @@ export interface LastRun {
   dropped?: number;
 }
 
+/** トラックの欄 (画面の右) の、見せている面: デバイスチェーンか、音の行き先 (出力とセンド)。 */
+export type PanelFace = "devices" | "routing";
+
 export interface SessionState extends Dialogs {
   view: View | null;
   /** 最後に届いた、再生位置の訂正。答えより先に届くことがあるので、その答えが来るまで取っておく。 */
@@ -31,8 +34,10 @@ export interface SessionState extends Dialogs {
   waiting: string | null;
   /** ピアノロールで開いているスロット (トラックとシーンの ID)。画面だけの状態。 */
   selected: Slot | null;
-  /** デバイスチェーンの欄を開いているトラック。閉じていれば null。画面だけの状態。 */
+  /** 右の欄を開いているトラック。閉じていれば null。画面だけの状態。 */
   chain: TrackId | null;
+  /** 右の欄に見せる面。閉じているあいだは、使わない。 */
+  face: PanelFace;
   /** 音声の状態と、最後に読んだデバイスの一覧。プロジェクトの外にあるので、文書が替わっても変わらない。 */
   audio: AudioSeen;
   /** 音声の設定の欄を開いているか。画面だけの状態。文書が替わっても、開いたまま。 */
@@ -52,6 +57,7 @@ export const INITIAL_SESSION: SessionState = {
   waiting: null,
   selected: null,
   chain: null,
+  face: "devices",
   audio: NO_AUDIO,
   preferences: false,
   shortcuts: false,
@@ -76,7 +82,7 @@ export type SessionEvent =
   | { kind: "external"; view: View; request: Request }
   | { kind: "moved"; change: PlayheadChange }
   | { kind: "selected"; at: Slot }
-  | { kind: "chain"; track: TrackId | null }
+  | { kind: "chain"; track: TrackId | null; face?: PanelFace }
   | { kind: "shortcuts"; open: boolean }
   | { kind: "dialog"; change: Partial<Dialogs> }
   | { kind: "protection"; change: ProtectionChange }
@@ -148,10 +154,10 @@ export function sessionReducer(state: SessionState, event: SessionEvent): Sessio
         view: state.view === null ? null : corrected(state.view, event.change),
       };
     case "selected":
-      // デバイスチェーンの欄は、開いていれば、選んだトラックについていく。
+      // 右の欄は、開いていれば、選んだトラックについていく (面は同じまま)。
       return { ...state, selected: event.at, chain: state.chain === null ? null : event.at.track };
     case "chain":
-      return { ...state, chain: event.track };
+      return { ...state, chain: event.track, face: event.face ?? state.face };
     case "shortcuts":
       return { ...state, shortcuts: event.open };
     case "dialog":

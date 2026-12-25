@@ -2,13 +2,13 @@
 // いつ始まり・終わり・送るかは、src/logic/hand.ts が決める。
 //
 // 出すのは、いつも絶対値 (「いくつ動かす」ではない) なので、送れなかった途中の値は、捨ててよい (src/logic/outbox.ts)。
-import type { Device, DeviceId, ParamId } from "../types";
-import { valueOf } from "./devices";
+import type { KnobParam } from "./chain";
+import type { Knobs, Owner } from "./knobs";
 import { exact, positionOf, valueAt } from "./paramValue";
 
 /** 動かしている向きごとのパラメータ。つまみは 1 つ、EQ のハンドルは 2 つ (横が周波数、縦がゲイン)。 */
 export interface Axis {
-  param: ParamId;
+  param: KnobParam;
   /** 掴んだとき (細かさを変えたら、そのとき) の位置。 */
   from: number;
   value: number;
@@ -17,7 +17,7 @@ export interface Axis {
 export interface Turn {
   /** このドラッグの名前。同じ名前で送ったものは、Undo の 1 段になる (src/logic/gesture.ts)。 */
   grip: string;
-  device: DeviceId;
+  owner: Owner;
   axes: readonly Axis[];
   /** 掴んだときの値。やめたら、ここへ戻す。 */
   original: readonly number[];
@@ -36,20 +36,21 @@ const signature = (turn: Turn) =>
     .map((value) => String(exact(value)))
     .join(" ");
 
-/** つまみを掴む。`device` は画面に出ている値、`pointer` は向きごとの位置。数でないパラメータがあれば null。 */
+/** つまみを掴む。`knobs` は画面に出ている値、`pointer` は向きごとの位置。数でないパラメータがあれば null。 */
 export function grab(
   grip: string,
-  device: Device,
-  params: readonly ParamId[],
+  owner: Owner,
+  knobs: Pick<Knobs, "read">,
+  params: readonly KnobParam[],
   pointer: readonly number[],
 ): Turn | null {
   const axes = params.flatMap((param) => {
-    const value = valueOf(device, param);
-    return typeof value === "number" ? [{ param, from: positionOf(param, value), value }] : [];
+    const value = knobs.read(param);
+    return value === undefined ? [] : [{ param, from: positionOf(param, value), value }];
   });
   if (axes.length !== params.length) return null;
   const original = axes.map((axis) => axis.value);
-  return { grip, device: device.id, axes, original, anchor: pointer, pointer, fine: false };
+  return { grip, owner, axes, original, anchor: pointer, pointer, fine: false };
 }
 
 /** ポインターが動いた。細かさが変わったら、そこを新しい起点にする (値は跳ばない)。 */

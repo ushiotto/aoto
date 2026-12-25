@@ -1,7 +1,7 @@
 import { useMeterFeed } from "../hooks/useMeters";
 import type { Session } from "../hooks/useSession";
 import type { View } from "../types";
-import { ChainPanel } from "./ChainPanel";
+import { TrackPanel } from "./TrackPanel";
 import { PianoRoll } from "./PianoRoll";
 import { SessionGrid } from "./SessionGrid";
 
@@ -10,7 +10,7 @@ interface Props {
   session: Session;
 }
 
-/** 上の帯と下の帯のあいだ: トラックとシーンのマス目、その下にピアノロール、右に (開いていれば) デバイスチェーンの欄。 */
+/** 上の帯と下の帯のあいだ: トラックとシーンのマス目、その下にピアノロール、右に (開いていれば) トラックの欄 (デバイスチェーンか、音の行き先)。 */
 export function Desk({ view, session }: Props) {
   const { selected, run, grasp, select, showChain } = session;
   const { project } = view;
@@ -24,7 +24,7 @@ export function Desk({ view, session }: Props) {
           view={view}
           selected={selected}
           meters={meters}
-          chain={chained?.id ?? null}
+          panel={chained ? { track: chained.id, face: session.face } : null}
           run={run}
           select={select}
           showChain={showChain}
@@ -32,15 +32,17 @@ export function Desk({ view, session }: Props) {
         <PianoRoll view={view} selected={selected} run={run} />
       </div>
       {chained && (
-        <ChainPanel
+        <TrackPanel
           key={chained.id}
+          view={view}
+          face={session.face}
           track={chained}
           audio={session.audio.status}
           meters={meters}
           run={run}
           grasp={grasp}
-          close={() => {
-            showChain(null);
+          show={(face) => {
+            showChain(face === null ? null : chained.id, face ?? undefined);
           }}
         />
       )}
