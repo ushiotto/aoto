@@ -52,7 +52,7 @@ const WINDOW_ONLY: &[&str] = &[
 ];
 
 /// ソケットを渡る型の根 (`tests/protocol.rs` の `WIRE_ROOTS` と同じ)。
-const WIRE_ROOTS: [&str; 14] = [
+const WIRE_ROOTS: [&str; 15] = [
     "Request",
     "ProjectView",
     "Playhead",
@@ -63,6 +63,7 @@ const WIRE_ROOTS: [&str; 14] = [
     "AudioRefusalReason",
     "AssetState",
     "SampleState",
+    "SampleOutline",
     "LeftBehind",
     "AssetReport",
     "ResultOf",
