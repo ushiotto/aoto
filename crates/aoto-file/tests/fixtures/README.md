@@ -20,6 +20,8 @@
 | `v6-mixer.aoto` | 同じ `aoto` で `mixer.sh` を実行。ストリップとマスターの値と、そのすべての種類の変更 (Undo・Redo の両方) が入っている |
 | `v7-early.aoto` / `v7-history.aoto` / `v7-mixer.aoto` | 版 7 (プロジェクトに、トランスポートの設定を足した) にした最初の `aoto` で、同じスクリプトを実行。版 6 の見本を読んで保存し直すと、これと 1 バイトも違わない (`tests/transport.rs`) |
 | `v7-transport.aoto` | 同じ `aoto` で `transport.sh` を実行。拍子・ループ・パンチ・メトロノーム・カウントインを変えた履歴を持つ (Undo 15、Redo 2)。版 7 より前には、この見本はない |
+| `v8-early.aoto` / `v8-history.aoto` / `v8-mixer.aoto` / `v8-transport.aoto` | 版 8 (デバイスの種類に、EQ とサチュレーターを足した) にした最初の `aoto` で、版 7 と同じスクリプトを実行。中身は、版の番号のほかは版 7 と同じ |
+| `v8-devices.aoto` | 同じ `aoto` で `devices.sh` を実行。EQ とサチュレーターが、いまのチェーンにも、履歴 (足す・消す・値・バイパス・トラックごと消す。Undo・Redo の両方) にも入っている。版 8 より前には、この見本はない |
 
 版 2 までのスクリプトには、`tempo-set` のあとに `scene-launch` (early は `1`、history は `3`) の行があった。
 版 3 からは、プロジェクトファイルに対する起動は断られる (ファイルは何が鳴っているかを持たない) ので、その行は外してある。

@@ -2,13 +2,13 @@
 //!
 //! # 1 つの表
 //!
-//! パラメータの範囲・単位・既定値・目盛りは、[`ParamId::descriptor`] の表だけが持つ。
+//! パラメータの範囲・単位・既定値・目盛り・動く時間は、[`ParamId::descriptor`] の表だけが持つ。
 //! コマンドの検査 ([`ParamDescriptor::check`])、読み込んだファイルの検査、CLI のヘルプ、`show` が返す一覧
 //! ([`Catalog`])、画面のつまみは、どれもこの表を読む。範囲を別の場所に書かない。
 //!
 //! # 値
 //!
-//! 値は数か、選択肢 (音源・歪みの種類・フィルターの種類) のどれか。JSON では数か文字列、CLI でも同じ書き方
+//! 値は数か、選択肢 (音源・歪みの種類・フィルターの種類・スイッチ・サチュレーターの形) のどれか。JSON では数か文字列、CLI でも同じ書き方
 //! (`-3`、`lowpass`)。選択肢の名前は、種類をまたいで重ならない (重なると、どの種類の値か決まらない。
 //! `every_choice_has_its_own_name` が確かめる)。
 //!
@@ -21,7 +21,8 @@ use std::str::FromStr;
 use serde::{Deserialize, Serialize};
 
 use crate::devices::DeviceKind;
-use crate::project::{Distortion, Filter, Instrument, SameBits};
+use crate::project::{BandSwitch, Distortion, Filter, Instrument, SameBits, SatShape};
+use crate::time::SampleRate;
 
 /// パラメータの名前。どれも、1 つの種類のデバイス ([`ParamId::device`]) のもの。
 ///
@@ -54,6 +55,58 @@ pub enum ParamId {
     Resonance,
     /// 音量 (dB)
     GainDb,
+    /// EQ のローカット (disabled、enabled)
+    EqLowCut,
+    /// EQ のローカットの周波数 (Hz)
+    EqLowCutHz,
+    /// EQ のローカットの Q
+    EqLowCutQ,
+    /// EQ のローシェルフ (disabled、enabled)
+    EqLowShelf,
+    /// EQ のローシェルフの周波数 (Hz)
+    EqLowShelfHz,
+    /// EQ のローシェルフのゲイン (dB)
+    EqLowShelfDb,
+    /// EQ のローシェルフの Q
+    EqLowShelfQ,
+    /// EQ のベル 1 (disabled、enabled)
+    EqBell1,
+    /// EQ のベル 1 の周波数 (Hz)
+    EqBell1Hz,
+    /// EQ のベル 1 のゲイン (dB)
+    EqBell1Db,
+    /// EQ のベル 1 の Q
+    EqBell1Q,
+    /// EQ のベル 2 (disabled、enabled)
+    EqBell2,
+    /// EQ のベル 2 の周波数 (Hz)
+    EqBell2Hz,
+    /// EQ のベル 2 のゲイン (dB)
+    EqBell2Db,
+    /// EQ のベル 2 の Q
+    EqBell2Q,
+    /// EQ のハイシェルフ (disabled、enabled)
+    EqHighShelf,
+    /// EQ のハイシェルフの周波数 (Hz)
+    EqHighShelfHz,
+    /// EQ のハイシェルフのゲイン (dB)
+    EqHighShelfDb,
+    /// EQ のハイシェルフの Q
+    EqHighShelfQ,
+    /// EQ のハイカット (disabled、enabled)
+    EqHighCut,
+    /// EQ のハイカットの周波数 (Hz)
+    EqHighCutHz,
+    /// EQ のハイカットの Q
+    EqHighCutQ,
+    /// サチュレーターの歪みの形 (tanh、hard、sine、diode)。sine は、高い音に強いドライブをかけると、4 倍のレートでも折り返し雑音を抑えられない (4990 Hz に +36 dB で、音程のない雑音になる)
+    SatShape,
+    /// サチュレーターの入力ゲイン (dB)
+    SatDriveDb,
+    /// サチュレーターの、歪ませたあとの音量 (dB)
+    SatOutputDb,
+    /// サチュレーターの、歪ませた音の割合 (0 で元の音だけ、1 で歪ませた音だけ)
+    SatMix,
 }
 
 /// パラメータの値。
@@ -61,13 +114,15 @@ pub enum ParamId {
 #[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
 #[serde(
     untagged,
-    expecting = "a number, or the name of a choice (an instrument, a distortion or a filter)"
+    expecting = "a number, or the name of a choice (an instrument, a distortion, a filter, a switch or a saturator shape)"
 )]
 pub enum ParamValue {
     Number(f32),
     Instrument(Instrument),
     Distortion(Distortion),
     Filter(Filter),
+    BandSwitch(BandSwitch),
+    SatShape(SatShape),
 }
 
 impl From<f32> for ParamValue {
@@ -100,6 +155,18 @@ impl From<Filter> for ParamValue {
     }
 }
 
+impl From<BandSwitch> for ParamValue {
+    fn from(value: BandSwitch) -> Self {
+        Self::BandSwitch(value)
+    }
+}
+
+impl From<SatShape> for ParamValue {
+    fn from(value: SatShape) -> Self {
+        Self::SatShape(value)
+    }
+}
+
 impl SameBits for ParamValue {
     fn same_bits(&self, other: &Self) -> bool {
         match (self, other) {
@@ -118,6 +185,33 @@ impl ParamValue {
             Self::Instrument(value) => Some(value.name()),
             Self::Distortion(value) => Some(value.name()),
             Self::Filter(value) => Some(value.name()),
+            Self::BandSwitch(value) => Some(value.name()),
+            Self::SatShape(value) => Some(value.name()),
+        }
+    }
+
+    /// 選択肢なら、その型の名前 (生成される TypeScript の型も、同じ名前)。
+    #[must_use]
+    pub const fn choice_type(self) -> Option<&'static str> {
+        match self {
+            Self::Number(_) => None,
+            Self::Instrument(_) => Some("Instrument"),
+            Self::Distortion(_) => Some("Distortion"),
+            Self::Filter(_) => Some("Filter"),
+            Self::BandSwitch(_) => Some("BandSwitch"),
+            Self::SatShape(_) => Some("SatShape"),
+        }
+    }
+
+    /// 値を途中の値で追いかけられるなら、その目標の値: 数はその数、スイッチは入で 1・切で 0
+    /// (エンジンは、あいだの値で音をつなぐ)。ほかの選択肢には、途中がない。
+    #[must_use]
+    pub const fn level(self) -> Option<f32> {
+        match self {
+            Self::Number(value) => Some(value),
+            Self::BandSwitch(BandSwitch::Disabled) => Some(0.0),
+            Self::BandSwitch(BandSwitch::Enabled) => Some(1.0),
+            Self::Instrument(_) | Self::Distortion(_) | Self::Filter(_) | Self::SatShape(_) => None,
         }
     }
 
@@ -126,7 +220,11 @@ impl ParamValue {
     pub const fn number(self) -> Option<f32> {
         match self {
             Self::Number(value) => Some(value),
-            Self::Instrument(_) | Self::Distortion(_) | Self::Filter(_) => None,
+            Self::Instrument(_)
+            | Self::Distortion(_)
+            | Self::Filter(_)
+            | Self::BandSwitch(_)
+            | Self::SatShape(_) => None,
         }
     }
 
@@ -135,7 +233,13 @@ impl ParamValue {
         let instruments = Instrument::ALL.iter().copied().map(Self::Instrument);
         let distortions = Distortion::ALL.iter().copied().map(Self::Distortion);
         let filters = Filter::ALL.iter().copied().map(Self::Filter);
-        instruments.chain(distortions).chain(filters)
+        let switches = BandSwitch::ALL.iter().copied().map(Self::BandSwitch);
+        let shapes = SatShape::ALL.iter().copied().map(Self::SatShape);
+        instruments
+            .chain(distortions)
+            .chain(filters)
+            .chain(switches)
+            .chain(shapes)
     }
 }
 
@@ -208,12 +312,27 @@ pub enum Scaling {
 /// 値が変わったとき、エンジンがどう追いかけるか。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
-#[serde(rename_all = "snake_case")]
+#[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Smoothing {
-    /// 短い時間をかけて、まっすぐ目標へ向かう (つまみを動かしても、段にならない)。
-    Ramp,
+    /// `ms` ミリ秒かけて、まっすぐ目標へ向かう (つまみを動かしても、段にならない)。
+    /// 選択肢 (歪みの形) では、前の選択肢の音と新しい選択肢の音を、この時間をかけてつなぐ。
+    Ramp { ms: u16 },
     /// 次のブロックの最初のフレームで切り替わる。
     Step,
+}
+
+impl Smoothing {
+    /// `rate` で、目標に着くまでのフレーム数 (端数は切り捨て)。0 なら、すぐに切り替わる。
+    #[must_use]
+    pub fn frames(self, rate: SampleRate) -> u32 {
+        match self {
+            Self::Ramp { ms } => {
+                let frames = u64::from(rate.hz()) * u64::from(ms) / 1_000;
+                u32::try_from(frames).unwrap_or(u32::MAX)
+            }
+            Self::Step => 0,
+        }
+    }
 }
 
 /// 取れる値の範囲。
@@ -316,6 +435,96 @@ const FILTERS: &[ParamValue] = &[
     ParamValue::Filter(Filter::Highpass),
     ParamValue::Filter(Filter::Bandpass),
 ];
+const SWITCHES: &[ParamValue] = &[
+    ParamValue::BandSwitch(BandSwitch::Disabled),
+    ParamValue::BandSwitch(BandSwitch::Enabled),
+];
+const SAT_SHAPES: &[ParamValue] = &[
+    ParamValue::SatShape(SatShape::Tanh),
+    ParamValue::SatShape(SatShape::Hard),
+    ParamValue::SatShape(SatShape::Sine),
+    ParamValue::SatShape(SatShape::Diode),
+];
+
+/// 音量・カットオフ・レゾナンスと、サチュレーターの値が動く時間。
+const RAMP: Smoothing = Smoothing::Ramp { ms: 5 };
+/// EQ のバンドの値が動く時間。Q の高いベルの周波数を大きく動かしても、うなりが目立たないよう、ほかより長くする。
+const EQ_RAMP: Smoothing = Smoothing::Ramp { ms: 10 };
+
+/// 表の 1 行のうち、名前のほかのもの。
+type Row = (
+    DeviceKind,
+    &'static str,
+    Unit,
+    Range,
+    ParamValue,
+    Scaling,
+    Smoothing,
+);
+
+/// EQ のバンドの入・切。
+const fn eq_switch(label: &'static str, default: BandSwitch) -> Row {
+    let range = Range::Choice { choices: SWITCHES };
+    let default = ParamValue::BandSwitch(default);
+    let (kind, unit) = (DeviceKind::Eq, Unit::None);
+    (
+        kind,
+        label,
+        unit,
+        range,
+        default,
+        Scaling::Discrete,
+        EQ_RAMP,
+    )
+}
+
+/// EQ のバンドの周波数。エンジンは、サンプルレートの 0.49 倍で抑える。
+const fn eq_hz(label: &'static str, default: f32) -> Row {
+    let default = ParamValue::Number(default);
+    let (kind, range) = (DeviceKind::Eq, number(20.0, 20_000.0));
+    (
+        kind,
+        label,
+        Unit::Hz,
+        range,
+        default,
+        Scaling::Logarithmic,
+        EQ_RAMP,
+    )
+}
+
+/// EQ のバンドのゲイン。
+const fn eq_db(label: &'static str) -> Row {
+    let default = ParamValue::Number(0.0);
+    let (kind, range) = (DeviceKind::Eq, number(-24.0, 24.0));
+    (
+        kind,
+        label,
+        Unit::Db,
+        range,
+        default,
+        Scaling::Linear,
+        EQ_RAMP,
+    )
+}
+
+/// EQ のバンドの Q。
+const fn eq_q(label: &'static str, default: f32) -> Row {
+    let default = ParamValue::Number(default);
+    let (kind, range) = (DeviceKind::Eq, number(0.1, 20.0));
+    (
+        kind,
+        label,
+        Unit::None,
+        range,
+        default,
+        Scaling::Logarithmic,
+        EQ_RAMP,
+    )
+}
+
+/// 山も谷もない Q (バターワース)。
+const FLAT_Q: f32 = std::f32::consts::FRAC_1_SQRT_2;
 
 impl ParamId {
     /// すべてのパラメータ。デバイスの種類の順 ([`DeviceKind::ALL`])、その中では [`DeviceKind::params`] の順。
@@ -338,6 +547,32 @@ impl ParamId {
             Self::CutoffHz => "cutoff_hz",
             Self::Resonance => "resonance",
             Self::GainDb => "gain_db",
+            Self::EqLowCut => "eq_low_cut",
+            Self::EqLowCutHz => "eq_low_cut_hz",
+            Self::EqLowCutQ => "eq_low_cut_q",
+            Self::EqLowShelf => "eq_low_shelf",
+            Self::EqLowShelfHz => "eq_low_shelf_hz",
+            Self::EqLowShelfDb => "eq_low_shelf_db",
+            Self::EqLowShelfQ => "eq_low_shelf_q",
+            Self::EqBell1 => "eq_bell1",
+            Self::EqBell1Hz => "eq_bell1_hz",
+            Self::EqBell1Db => "eq_bell1_db",
+            Self::EqBell1Q => "eq_bell1_q",
+            Self::EqBell2 => "eq_bell2",
+            Self::EqBell2Hz => "eq_bell2_hz",
+            Self::EqBell2Db => "eq_bell2_db",
+            Self::EqBell2Q => "eq_bell2_q",
+            Self::EqHighShelf => "eq_high_shelf",
+            Self::EqHighShelfHz => "eq_high_shelf_hz",
+            Self::EqHighShelfDb => "eq_high_shelf_db",
+            Self::EqHighShelfQ => "eq_high_shelf_q",
+            Self::EqHighCut => "eq_high_cut",
+            Self::EqHighCutHz => "eq_high_cut_hz",
+            Self::EqHighCutQ => "eq_high_cut_q",
+            Self::SatShape => "sat_shape",
+            Self::SatDriveDb => "sat_drive_db",
+            Self::SatOutputDb => "sat_output_db",
+            Self::SatMix => "sat_mix",
         }
     }
 
@@ -347,10 +582,10 @@ impl ParamId {
         self.descriptor().device
     }
 
-    /// このパラメータの決まり。範囲・単位・既定値・目盛りの、ただ 1 つの定義。
+    /// このパラメータの決まり。範囲・単位・既定値・目盛り・動く時間の、ただ 1 つの定義。
     #[must_use]
     pub const fn descriptor(self) -> ParamDescriptor {
-        let (device, label, unit, range, default, scaling, smoothing) = match self {
+        let (device, label, unit, range, default, scaling, smoothing): Row = match self {
             Self::Instrument => (
                 DeviceKind::Instrument,
                 "Instrument",
@@ -426,7 +661,7 @@ impl ParamId {
                 number(20.0, 20_000.0),
                 ParamValue::Number(1_000.0),
                 Scaling::Logarithmic,
-                Smoothing::Ramp,
+                RAMP,
             ),
             Self::Resonance => (
                 DeviceKind::Filter,
@@ -435,7 +670,7 @@ impl ParamId {
                 number(0.0, 1.0),
                 ParamValue::Number(0.0),
                 Scaling::Linear,
-                Smoothing::Ramp,
+                RAMP,
             ),
             Self::GainDb => (
                 DeviceKind::Gain,
@@ -444,7 +679,67 @@ impl ParamId {
                 number(-70.0, 24.0),
                 ParamValue::Number(0.0),
                 Scaling::Linear,
-                Smoothing::Ramp,
+                RAMP,
+            ),
+            Self::EqLowCut => eq_switch("Low cut", BandSwitch::Disabled),
+            Self::EqLowCutHz => eq_hz("Low cut freq", 80.0),
+            Self::EqLowCutQ => eq_q("Low cut Q", FLAT_Q),
+            Self::EqLowShelf => eq_switch("Low shelf", BandSwitch::Enabled),
+            Self::EqLowShelfHz => eq_hz("Low shelf freq", 120.0),
+            Self::EqLowShelfDb => eq_db("Low shelf gain"),
+            Self::EqLowShelfQ => eq_q("Low shelf Q", FLAT_Q),
+            Self::EqBell1 => eq_switch("Bell 1", BandSwitch::Enabled),
+            Self::EqBell1Hz => eq_hz("Bell 1 freq", 500.0),
+            Self::EqBell1Db => eq_db("Bell 1 gain"),
+            Self::EqBell1Q => eq_q("Bell 1 Q", 1.0),
+            Self::EqBell2 => eq_switch("Bell 2", BandSwitch::Enabled),
+            Self::EqBell2Hz => eq_hz("Bell 2 freq", 3_000.0),
+            Self::EqBell2Db => eq_db("Bell 2 gain"),
+            Self::EqBell2Q => eq_q("Bell 2 Q", 1.0),
+            Self::EqHighShelf => eq_switch("High shelf", BandSwitch::Enabled),
+            Self::EqHighShelfHz => eq_hz("High shelf freq", 8_000.0),
+            Self::EqHighShelfDb => eq_db("High shelf gain"),
+            Self::EqHighShelfQ => eq_q("High shelf Q", FLAT_Q),
+            Self::EqHighCut => eq_switch("High cut", BandSwitch::Disabled),
+            Self::EqHighCutHz => eq_hz("High cut freq", 12_000.0),
+            Self::EqHighCutQ => eq_q("High cut Q", FLAT_Q),
+            Self::SatShape => (
+                DeviceKind::Saturator,
+                "Shape",
+                Unit::None,
+                Range::Choice {
+                    choices: SAT_SHAPES,
+                },
+                ParamValue::SatShape(SatShape::Tanh),
+                Scaling::Discrete,
+                RAMP,
+            ),
+            Self::SatDriveDb => (
+                DeviceKind::Saturator,
+                "Drive",
+                Unit::Db,
+                number(0.0, 48.0),
+                ParamValue::Number(0.0),
+                Scaling::Linear,
+                RAMP,
+            ),
+            Self::SatOutputDb => (
+                DeviceKind::Saturator,
+                "Output",
+                Unit::Db,
+                number(-48.0, 24.0),
+                ParamValue::Number(0.0),
+                Scaling::Linear,
+                RAMP,
+            ),
+            Self::SatMix => (
+                DeviceKind::Saturator,
+                "Mix",
+                Unit::None,
+                number(0.0, 1.0),
+                ParamValue::Number(1.0),
+                Scaling::Linear,
+                RAMP,
             ),
         };
         ParamDescriptor {

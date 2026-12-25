@@ -4,7 +4,8 @@
 //!
 //! - 先頭 (位置 1) は音源 ([`DeviceKind::Instrument`]) で、ちょうど 1 つ。挿せない・消せない・動かせない・バイパスできない。
 //! - 2 番め以降はエフェクト。同じ種類をいくつ並べてもよい。音は並び順に通る。
-//! - 1 トラックに [`MAX_DEVICES_PER_TRACK`] 個まで (エンジンが、状態の置き場をあらかじめ確保する数)。
+//! - 1 トラックに [`MAX_DEVICES_PER_TRACK`] 個まで。超える挿入は、型のあるエラー ([`ChainError::Full`]) で断る。
+//!   エンジンの状態の置き場は、いまチェーンにあるデバイスのぶんだけを、制御側が計画と一緒に確保する。
 //!
 //! デバイスは [`DeviceId`] を持つ。並べ替えても ID は変わらず、エンジンの状態 (フィルターなど) は ID についていく。
 //!
@@ -22,12 +23,12 @@ use serde::{Deserialize, Serialize};
 
 use crate::ids::DeviceId;
 use crate::parameters::{ParamError, ParamId, ParamValue};
-use crate::project::{Distortion, Filter, Instrument, SameBits};
+use crate::project::{BandSwitch, Distortion, Filter, Instrument, SameBits, SatShape};
 
 /// 1 トラックに置けるデバイスの数の上限 (音源を含む)。
 ///
-/// 上限を書くのは、ここだけ。コマンドとファイルの検査 ([`ChainError::Full`])、その文面、エンジンが用意する置き場の数
-/// (`aoto-engine` の `chain`) は、どれもこの定数 (と、そこから音源を除いた [`MAX_EFFECTS_PER_TRACK`]) から決まる。
+/// 上限を書くのは、ここだけ。コマンドとファイルの検査 ([`ChainError::Full`])、その文面、エンジンが 1 トラックに確保する置き場の上限
+/// (`aoto-engine` の `plan`) は、どれもこの定数 (と、そこから音源を除いた [`MAX_EFFECTS_PER_TRACK`]) から決まる。
 pub const MAX_DEVICES_PER_TRACK: usize = 16;
 
 /// 1 トラックに置けるエフェクトの数の上限 (チェーンから、先頭の音源を除いた数)。
@@ -58,16 +59,22 @@ pub enum DeviceKind {
     Filter,
     /// 音量
     Gain,
+    /// イコライザー (ローカット、ローシェルフ、ベル 2 つ、ハイシェルフ、ハイカット)
+    Eq,
+    /// サチュレーター (折り返し雑音を抑えた歪み。元の音と混ぜられる)。音が 38 フレーム遅れる (バイパス中も)。トラックのあいだの遅れはそろえないので、同じ音を鳴らす 2 つのトラックの片方だけに挿すと、櫛形に打ち消し合う
+    Saturator,
 }
 
 impl DeviceKind {
     /// すべての種類。
-    pub const ALL: [Self; 5] = [
+    pub const ALL: [Self; 7] = [
         Self::Instrument,
         Self::Drive,
         Self::Crush,
         Self::Filter,
         Self::Gain,
+        Self::Eq,
+        Self::Saturator,
     ];
 
     /// JSON と CLI での名前。
@@ -79,6 +86,8 @@ impl DeviceKind {
             Self::Crush => "crush",
             Self::Filter => "filter",
             Self::Gain => "gain",
+            Self::Eq => "eq",
+            Self::Saturator => "saturator",
         }
     }
 
@@ -91,6 +100,13 @@ impl DeviceKind {
             Self::Crush => &[ParamId::CrushBits, ParamId::CrushRateHz],
             Self::Filter => &[ParamId::Filter, ParamId::CutoffHz, ParamId::Resonance],
             Self::Gain => &[ParamId::GainDb],
+            Self::Eq => EqSettings::PARAMS,
+            Self::Saturator => &[
+                ParamId::SatShape,
+                ParamId::SatDriveDb,
+                ParamId::SatOutputDb,
+                ParamId::SatMix,
+            ],
         }
     }
 }
@@ -129,6 +145,77 @@ pub enum DeviceSettings {
     Gain {
         gain_db: f32,
     },
+    Eq(EqSettings),
+    Saturator {
+        sat_shape: SatShape,
+        /// 歪ませる前のゲイン (dB)。
+        sat_drive_db: f32,
+        /// 歪ませたあとのゲイン (dB)。
+        sat_output_db: f32,
+        /// 歪ませた音の割合 (0..=1)。
+        sat_mix: f32,
+    },
+}
+
+/// EQ の設定値を、項目とパラメータの対応 1 つから作る (型、[`EqSettings::PARAMS`]、読み、書き)。
+/// 項目の名前は、JSON でも画面でも、パラメータの名前と同じ。
+macro_rules! eq_settings {
+    ($($param:ident $field:ident: $type:ident $variant:ident,)*) => {
+        /// EQ の設定値。バンドは低いほうから、ローカット、ローシェルフ、ベル 1、ベル 2、ハイシェルフ、ハイカット。
+        #[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+        #[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
+        pub struct EqSettings {
+            $(pub $field: $type,)*
+        }
+
+        impl EqSettings {
+            const PARAMS: &'static [ParamId] = &[$(ParamId::$param,)*];
+            /// 項目がそろっているだけの値。[`DeviceSettings::default_of`] が、表の既定値を書き込む。
+            const BLANK: Self = Self { $($field: eq_settings!(@blank $variant),)* };
+
+            fn get(&self, param: ParamId) -> Option<ParamValue> {
+                match param {
+                    $(ParamId::$param => Some(ParamValue::$variant(self.$field)),)*
+                    _ => None,
+                }
+            }
+
+            fn write(&mut self, param: ParamId, value: ParamValue) -> bool {
+                match (param, value) {
+                    $((ParamId::$param, ParamValue::$variant(value)) => self.$field = value,)*
+                    _ => return false,
+                }
+                true
+            }
+        }
+    };
+    (@blank Number) => { 0.0 };
+    (@blank BandSwitch) => { BandSwitch::Disabled };
+}
+
+eq_settings! {
+    EqLowCut eq_low_cut: BandSwitch BandSwitch,
+    EqLowCutHz eq_low_cut_hz: f32 Number,
+    EqLowCutQ eq_low_cut_q: f32 Number,
+    EqLowShelf eq_low_shelf: BandSwitch BandSwitch,
+    EqLowShelfHz eq_low_shelf_hz: f32 Number,
+    EqLowShelfDb eq_low_shelf_db: f32 Number,
+    EqLowShelfQ eq_low_shelf_q: f32 Number,
+    EqBell1 eq_bell1: BandSwitch BandSwitch,
+    EqBell1Hz eq_bell1_hz: f32 Number,
+    EqBell1Db eq_bell1_db: f32 Number,
+    EqBell1Q eq_bell1_q: f32 Number,
+    EqBell2 eq_bell2: BandSwitch BandSwitch,
+    EqBell2Hz eq_bell2_hz: f32 Number,
+    EqBell2Db eq_bell2_db: f32 Number,
+    EqBell2Q eq_bell2_q: f32 Number,
+    EqHighShelf eq_high_shelf: BandSwitch BandSwitch,
+    EqHighShelfHz eq_high_shelf_hz: f32 Number,
+    EqHighShelfDb eq_high_shelf_db: f32 Number,
+    EqHighShelfQ eq_high_shelf_q: f32 Number,
+    EqHighCut eq_high_cut: BandSwitch BandSwitch,
+    EqHighCutHz eq_high_cut_hz: f32 Number,
+    EqHighCutQ eq_high_cut_q: f32 Number,
 }
 
 /// 数を、ビット数 (0..=255 の整数) として読む。整数でなければ `None`。
@@ -145,6 +232,8 @@ impl DeviceSettings {
             Self::Crush { .. } => DeviceKind::Crush,
             Self::Filter { .. } => DeviceKind::Filter,
             Self::Gain { .. } => DeviceKind::Gain,
+            Self::Eq(_) => DeviceKind::Eq,
+            Self::Saturator { .. } => DeviceKind::Saturator,
         }
     }
 
@@ -169,6 +258,13 @@ impl DeviceSettings {
                 resonance: 0.0,
             },
             DeviceKind::Gain => Self::Gain { gain_db: 0.0 },
+            DeviceKind::Eq => Self::Eq(EqSettings::BLANK),
+            DeviceKind::Saturator => Self::Saturator {
+                sat_shape: SatShape::Tanh,
+                sat_drive_db: 0.0,
+                sat_output_db: 0.0,
+                sat_mix: 0.0,
+            },
         };
         for param in kind.params() {
             settings.write(*param, param.descriptor().default);
@@ -191,12 +287,22 @@ impl DeviceSettings {
             (Self::Filter { cutoff_hz, .. }, ParamId::CutoffHz) => Some((*cutoff_hz).into()),
             (Self::Filter { resonance, .. }, ParamId::Resonance) => Some((*resonance).into()),
             (Self::Gain { gain_db }, ParamId::GainDb) => Some((*gain_db).into()),
+            (Self::Eq(eq), param) => eq.get(param),
+            (Self::Saturator { sat_shape, .. }, ParamId::SatShape) => Some((*sat_shape).into()),
+            (Self::Saturator { sat_drive_db, .. }, ParamId::SatDriveDb) => {
+                Some((*sat_drive_db).into())
+            }
+            (Self::Saturator { sat_output_db, .. }, ParamId::SatOutputDb) => {
+                Some((*sat_output_db).into())
+            }
+            (Self::Saturator { sat_mix, .. }, ParamId::SatMix) => Some((*sat_mix).into()),
             (
                 Self::Instrument { .. }
                 | Self::Drive { .. }
                 | Self::Crush { .. }
                 | Self::Filter { .. }
-                | Self::Gain { .. },
+                | Self::Gain { .. }
+                | Self::Saturator { .. },
                 _,
             ) => None,
         }
@@ -227,6 +333,17 @@ impl DeviceSettings {
             (Self::Filter { cutoff_hz, .. }, ParamId::CutoffHz, Number(v)) => *cutoff_hz = v,
             (Self::Filter { resonance, .. }, ParamId::Resonance, Number(v)) => *resonance = v,
             (Self::Gain { gain_db }, ParamId::GainDb, Number(v)) => *gain_db = v,
+            (Self::Eq(eq), param, value) => return eq.write(param, value),
+            (Self::Saturator { sat_shape, .. }, ParamId::SatShape, ParamValue::SatShape(v)) => {
+                *sat_shape = v;
+            }
+            (Self::Saturator { sat_drive_db, .. }, ParamId::SatDriveDb, Number(v)) => {
+                *sat_drive_db = v;
+            }
+            (Self::Saturator { sat_output_db, .. }, ParamId::SatOutputDb, Number(v)) => {
+                *sat_output_db = v;
+            }
+            (Self::Saturator { sat_mix, .. }, ParamId::SatMix, Number(v)) => *sat_mix = v,
             _ => return false,
         }
         true
@@ -282,7 +399,7 @@ impl PartialEq for DeviceSettings {
 #[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
 pub struct Device {
     pub id: DeviceId,
-    /// バイパス中は、音がこのデバイスを素通りする (状態は、止めたときのまま残る)。
+    /// バイパス中は、音がこのデバイスを素通りする (遅れのあるデバイスは、同じだけ遅らせて通す)。
     pub bypassed: bool,
     #[serde(flatten)]
     pub settings: DeviceSettings,
