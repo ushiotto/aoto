@@ -83,6 +83,21 @@ export function listingOf(ticket: number, outcome: Outcome): Listing {
   return devices === undefined ? { ticket, error: "the answer has no device list" } : { ticket, devices };
 }
 
+/** 状態が運んでいる、いちばん新しい出来事の番号。出来事が無ければ 0。 */
+export const lastEventSerial = (status: AudioStatus | null): number => status?.events.at(-1)?.serial ?? 0;
+
+/**
+ * 一覧を読み直すきっかけになる出来事の番号。`listedFor` (前に一覧を読んだときの、いちばん新しい出来事の番号) より
+ * 新しい出来事を `status` が運んでいれば、その番号。なければ null (読み直さない)。
+ *
+ * 知らせは、出来事が無くても届く (間に合わなかった回数、開き直しの予定)。そのたびにデバイスを調べ直さない:
+ * デバイスが増えた・減った・替わったことは、出来事として届く。
+ */
+export function newsSince(listedFor: number, status: AudioStatus | null): number | null {
+  const latest = lastEventSerial(status);
+  return latest > listedFor ? latest : null;
+}
+
 /** 設定の欄に出す、一覧を読めなかった理由。読めていれば null。 */
 export const listErrorText = (seen: AudioSeen): string | null =>
   seen.listError === null ? null : `デバイスの一覧を読めません: ${seen.listError}`;
