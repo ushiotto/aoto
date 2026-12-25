@@ -613,7 +613,11 @@ fn meters_go_through_the_real_callback_without_changing_the_sound_or_the_documen
                 let meters = answer.audio.clone().and_then(|audio| audio.meters);
                 let meters = meters.expect("meters in the answer");
                 assert!(meters.master.peak_db[0].is_some(), "{meters:?}");
-                assert_eq!(Some(meters), state.meters(), "画面に届くのも、同じ値");
+                assert_eq!(
+                    Some(&meters),
+                    state.meters().as_ref(),
+                    "画面に届くのも、同じ値"
+                );
                 assert_eq!(meters.tracks.len(), view.project.tracks.len());
                 assert_eq!(
                     (answer.sequence, answer.revision),
