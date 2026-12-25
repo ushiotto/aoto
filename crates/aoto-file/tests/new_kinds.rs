@@ -1,4 +1,4 @@
-//! デバイスの種類が増えた版 (8: EQ とサチュレーター、13: ディレイとリバーブ) と、その前の版のファイルの関係。
+//! デバイスの種類が増えた版 (8: EQ とサチュレーター、14: ディレイとリバーブ) と、その前の版のファイルの関係。
 
 #![cfg(test)]
 
@@ -7,8 +7,8 @@ use serde_json::{json, Value};
 
 const V7: &str = include_str!("fixtures/v7-history.aoto");
 const V8: &str = include_str!("fixtures/v8-devices.aoto");
-const V12: &str = include_str!("fixtures/v12-history.aoto");
-const V13: &str = include_str!("fixtures/v13-echoes.aoto");
+const V13: &str = include_str!("fixtures/v13-history.aoto");
+const V14: &str = include_str!("fixtures/v14-echoes.aoto");
 
 fn json_of(text: &str) -> Value {
     serde_json::from_str(text).expect("json")
@@ -37,24 +37,28 @@ fn a_version_7_file_is_a_version_8_file_as_it_is() {
     );
 }
 
-/// 版 12 の見本も、版の番号のほかは何も変わらずに版 13 になる。
+/// 版 13 の見本も (サンプラーを使うものも)、版の番号のほかは何も変わらずに版 14 になる。
 #[test]
-fn a_version_12_file_is_a_version_13_file_as_it_is() {
+fn a_version_13_file_is_a_version_14_file_as_it_is() {
     for (old, new) in [
-        (V12, include_str!("fixtures/v13-history.aoto")),
+        (V13, include_str!("fixtures/v14-history.aoto")),
         (
-            include_str!("fixtures/v12-routing.aoto"),
-            include_str!("fixtures/v13-routing.aoto"),
+            include_str!("fixtures/v13-sampler.aoto"),
+            include_str!("fixtures/v14-sampler.aoto"),
         ),
         (
-            include_str!("fixtures/v12-follow.aoto"),
+            include_str!("fixtures/v13-routing.aoto"),
+            include_str!("fixtures/v14-routing.aoto"),
+        ),
+        (
             include_str!("fixtures/v13-follow.aoto"),
+            include_str!("fixtures/v14-follow.aoto"),
         ),
     ] {
-        assert_eq!(old.replacen("\"version\":12", "\"version\":13", 1), new);
+        assert_eq!(old.replacen("\"version\":13", "\"version\":14", 1), new);
         assert_eq!(
-            decode(old).expect("version 12"),
-            decode(new).expect("version 13")
+            decode(old).expect("version 13"),
+            decode(new).expect("version 14")
         );
     }
 }
@@ -64,7 +68,7 @@ fn a_version_12_file_is_a_version_13_file_as_it_is() {
 #[test]
 fn a_file_labelled_with_an_older_version_that_holds_a_new_kind_is_refused_wherever_it_is() {
     refused_wherever_it_is(V8, V7, 7, ["eq", "saturator"]);
-    refused_wherever_it_is(V13, V12, 12, ["delay", "reverb"]);
+    refused_wherever_it_is(V14, V13, 13, ["delay", "reverb"]);
 }
 
 /// `sample` は `kinds` を持つ見本、`before` は版 `version` の見本。

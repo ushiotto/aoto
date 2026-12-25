@@ -267,7 +267,7 @@ impl AssetFolder {
     }
 
     /// フォルダを開く。なければ `None`。シンボリックリンクはたどらない (アセットを、プロジェクトの外に置かせない)。
-    fn open(&self) -> Result<Option<Dir>, FileError> {
+    pub(crate) fn open(&self) -> Result<Option<Dir>, FileError> {
         match self.parent.enter_exactly(&self.name) {
             Ok(dir) => Ok(Some(dir)),
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),

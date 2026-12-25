@@ -3,10 +3,12 @@ import { PARAMETERS } from "../parameters";
 import { numberRange } from "./chain";
 import { exact, fillOf, nudged, parseParam, positionOf, rounded, showParam, spokenRange, valueAt } from "./paramValue";
 
-/** 数のパラメータと、その端 (`last` は、つまみの右端の値: オフがあれば、オフ)。 */
-const NUMBERS = PARAMETERS.flatMap(({ id }) => {
+/** 数のパラメータと、つまみの両端の値: オフがあれば、クラッシャーは右端、時間は左端がオフ。 */
+const NUMBERS = PARAMETERS.flatMap(({ id, unit }) => {
   const range = numberRange(id);
-  return range === null ? [] : [{ param: id, min: range.min, max: range.max, last: range.off ?? range.max }];
+  if (range === null) return [];
+  const [first, last] = unit === "ms" ? [range.off ?? range.min, range.max] : [range.min, range.off ?? range.max];
+  return [{ param: id, min: range.min, max: range.max, first, last }];
 });
 
 test("a 32-bit value is written with the digits the CLI prints", () => {
@@ -20,9 +22,9 @@ test("a 32-bit value is written with the digits the CLI prints", () => {
 
 test.each(NUMBERS)(
   "$param: the position and the value are each other's inverse, and both ends are reached",
-  ({ param, min, max, last }) => {
-    expect([0, -3, 1, 4].map((position) => valueAt(param, position, true))).toEqual([min, min, last, last]);
-    expect(positionOf(param, min)).toBeCloseTo(0);
+  ({ param, min, max, first, last }) => {
+    expect([0, -3, 1, 4].map((position) => valueAt(param, position, true))).toEqual([first, first, last, last]);
+    expect(positionOf(param, first)).toBeCloseTo(0);
     expect(positionOf(param, last)).toBeCloseTo(1);
     for (const share of [0.1, 0.35, 0.5, 0.8]) {
       const value = valueAt(param, share, true);
@@ -60,6 +62,16 @@ test("off sits past the finest value, and the arrows step in and out of it", () 
   expect(nudged("crush_bits", 0, -1, false)).toBe(16);
   expect(nudged("crush_bits", 16, 1, false)).toBe(0);
   expect(nudged("crush_bits", 8, -1, true)).toBe(7);
+});
+
+test("a time that can be off has it below the shortest one", () => {
+  expect(positionOf("smp_attack_ms", 0)).toBe(0);
+  expect(positionOf("smp_attack_ms", 1)).toBeGreaterThan(0.05);
+  expect(positionOf("smp_attack_ms", 20_000)).toBe(1);
+  expect(nudged("smp_attack_ms", 0, -1, false)).toBeNull();
+  expect(nudged("smp_attack_ms", 0, 1, false)).toBe(1);
+  expect(nudged("smp_attack_ms", 1, -1, false)).toBe(0);
+  expect(nudged("smp_attack_ms", 20_000, 1, false)).toBeNull();
 });
 
 test("a key moves one step, finer when fine, and nothing at the end of the range", () => {

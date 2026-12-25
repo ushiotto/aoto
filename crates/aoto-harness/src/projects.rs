@@ -5,12 +5,16 @@ use std::cell::Cell;
 use std::io::{BufReader, Read};
 
 use aoto_core::{
-    BandSwitch, Command, CommandError, DelayMode, DelaySync, DeviceKind, Distortion, Filter,
-    FollowDeed, FollowUnit, Instrument, InvalidProject, LaunchQuantize, ParamId, ParamValue,
-    SatShape, Session, MAX_DEVICES_PER_TRACK, MAX_GROUP_DEPTH, MAX_NOTES_PER_CLIP, MAX_RETURNS,
-    MAX_TRACKS,
+    BandSwitch, Command, CommandError, DelayMode, DelaySync, DeviceKind, DeviceSettings,
+    Distortion, Filter, FollowDeed, FollowUnit, Instrument, InvalidProject, LaunchQuantize,
+    ParamId, ParamValue, SampleMode, SatShape, Session, MAX_DEVICES_PER_TRACK, MAX_GROUP_DEPTH,
+    MAX_NOTES_PER_CLIP, MAX_RETURNS, MAX_TRACKS,
 };
 use aoto_engine::plan::Crowded;
+
+use aoto_engine::voices::VOICES_PER_TRACK;
+
+use crate::sounds::Sound;
 
 /// 決まったプロジェクトを組み立てられなかった。コマンドや値の範囲が変わったときに起きる。
 #[derive(Debug, Clone, PartialEq)]
@@ -133,6 +137,7 @@ pub fn golden() -> Result<Vec<(&'static str, Session)>, BuildError> {
         ),
         ("demo_eq_saturator", equalized_and_saturated()?),
         ("demo_delay_reverb", echoing()?),
+        ("sampler_riff", sampled()?),
     ])
 }
 
@@ -242,6 +247,115 @@ fn echoing() -> Result<Session, BuildError> {
     session(demo, &commands)
 }
 
+/// [`sampled`] のトラック 1 つ: 名前、アセットの番号、ノート (高さ、始まり、長さ)、設定。
+type Part<'a> = (
+    &'a str,
+    usize,
+    &'a [(u8, f64, f64)],
+    Vec<(ParamId, ParamValue)>,
+);
+
+/// サンプラー 3 トラック: 音程を変えてループで伸ばす音 (和音つき)、打楽器の一発 (逆再生も)、区間を切り出して短く離す音。
+/// サンプルは [`Sound`]。
+fn sampled() -> Result<Session, BuildError> {
+    let mut commands = Sound::ALL
+        .map(|sound| Command::AssetAdd {
+            source: Box::new(sound.source()),
+        })
+        .to_vec();
+    commands.push(Command::SceneAdd {
+        name: "A".to_owned(),
+    });
+    let riff = [
+        (60, 0.0, 1.5),
+        (64, 0.5, 1.0),
+        (48, 1.5, 1.0),
+        (79, 2.5, 0.25),
+        (84, 3.0, 0.75),
+    ];
+    let beats = [
+        (60, 0.0, 0.1),
+        (67, 1.0, 0.1),
+        (55, 2.5, 0.1),
+        (60, 3.0, 1.0),
+    ];
+    let chops = [
+        (60, 0.25, 0.2),
+        (62, 1.25, 0.2),
+        (72, 2.25, 0.2),
+        (36, 3.25, 0.5),
+    ];
+    let parts: [Part<'_>; 3] = [
+        (
+            "Pad",
+            1,
+            &riff,
+            vec![
+                (ParamId::SmpLoop, BandSwitch::Enabled.into()),
+                (ParamId::SmpLoopStart, 0.2.into()),
+                (ParamId::SmpLoopEnd, 0.45.into()),
+                (ParamId::SmpLoopFadeMs, 30.0.into()),
+                (ParamId::SmpAttackMs, 15.0.into()),
+                (ParamId::SmpDecayMs, 200.0.into()),
+                (ParamId::SmpSustain, 0.6.into()),
+                (ParamId::SmpReleaseMs, 150.0.into()),
+            ],
+        ),
+        (
+            "Hits",
+            2,
+            &beats,
+            vec![
+                (ParamId::SmpMode, SampleMode::OneShot.into()),
+                (ParamId::SmpReverse, BandSwitch::Enabled.into()),
+                (ParamId::SmpGainDb, (-3.0).into()),
+            ],
+        ),
+        (
+            "Chops",
+            1,
+            &chops,
+            vec![
+                (ParamId::SmpStart, 0.3.into()),
+                (ParamId::SmpEnd, 0.7.into()),
+                (ParamId::SmpRoot, 62.0.into()),
+                (ParamId::SmpFine, (-35.0).into()),
+            ],
+        ),
+    ];
+    for (track, (name, asset, notes, settings)) in (1..).zip(parts) {
+        commands.extend([
+            Command::TrackAdd {
+                name: name.to_owned(),
+            },
+            Command::ClipSet {
+                track: track.into(),
+                scene: 1.into(),
+                name: name.to_owned(),
+            },
+            Command::TrackSetSample {
+                track: track.into(),
+                asset: asset.into(),
+            },
+        ]);
+        let notes = notes
+            .iter()
+            .map(|&(pitch, start, length)| Command::NoteAdd {
+                track: track.into(),
+                scene: 1.into(),
+                pitch,
+                start,
+                length,
+                velocity: 110,
+            });
+        commands.extend(notes);
+        let settings = settings.into_iter();
+        commands.extend(settings.map(|(param, value)| Command::tune(track, param, value)));
+    }
+    commands.push(Command::SceneLaunch { scene: 1.into() });
+    session(Session::default(), &commands)
+}
+
 const INSTRUMENTS: [Instrument; 3] = [Instrument::Saw, Instrument::Kick, Instrument::Hat];
 const FILTERS: [Filter; 3] = [Filter::Lowpass, Filter::Highpass, Filter::Bandpass];
 const DISTORTIONS: [Distortion; 2] = [Distortion::Fold, Distortion::Clip];
@@ -339,9 +453,14 @@ fn every_track_playing(
         .zip(DISTORTIONS.iter().cycle());
     for (((index, instrument), filter), distortion) in shapes {
         // gain は、足し合わせても桁があふれない大きさにする (処理の重さは変わらない)。
+        let mut source = DeviceSettings::default_of(DeviceKind::Instrument);
+        // 音源の種類は、どの音源のデバイスも持つ。
+        let _ = source.set(ParamId::Instrument, (*instrument).into());
+        let source = json(&source)?;
         heads.push((
             index + 1,
-            json(instrument)?,
+            // デバイスの項目 (ID とバイパス) と並べるので、外側の括弧を外す。
+            source.trim_matches(['{', '}']).to_owned(),
             json(distortion)?,
             json(filter)?,
         ));
@@ -363,7 +482,7 @@ fn every_track_playing(
             format!(r#"{{"id":{id},"bypassed":false,{settings}}}"#)
         };
         let devices = [
-            device(format!(r#""kind":"instrument","instrument":{instrument}"#)),
+            device(instrument),
             device(format!(
                 r#""kind":"drive","drive_db":12.0,"distortion":{distortion}"#
             )),
@@ -459,6 +578,37 @@ pub fn all_notes_sounding() -> Result<Session, BuildError> {
             })
             .collect()
     })
+}
+
+/// サンプラーでいちばん重い状態: 上限の数のトラックすべてで、上限の数の発音が、ステレオのサンプルをループで読み続ける。
+/// `pitch` は、すべてのノートの高さ (元の高さは 60。高いほど、1 フレームに読むサンプルが増える)。`loop_end` は、ループの終わり
+/// (ファイルの長さに対する割合。短いほど、折り返しが増える)。
+///
+/// # Errors
+///
+/// 値の範囲が変わって、この状態がコマンドでは作れなくなったとき。
+pub fn all_voices_sampled(pitch: u8, loop_end: f32) -> Result<Session, BuildError> {
+    let stress = every_track_playing(Stress::FULL, |_| {
+        let tone = Tone {
+            pitch,
+            start: 0.0,
+            length: STRESS_CLIP_BEATS,
+            velocity: 100,
+        };
+        vec![tone; VOICES_PER_TRACK]
+    })?;
+    let mut commands = vec![Command::AssetAdd {
+        source: Box::new(Sound::Hit.source()),
+    }];
+    for track in 1..=MAX_TRACKS {
+        commands.push(Command::TrackSetSample {
+            track: track.into(),
+            asset: 1.into(),
+        });
+        commands.push(Command::tune(track, ParamId::SmpLoop, BandSwitch::Enabled));
+        commands.push(Command::tune(track, ParamId::SmpLoopEnd, loop_end));
+    }
+    session(stress, &commands)
 }
 
 /// [`all_tracks_busy`] の、上限の数のトラックすべてに、EQ (6 バンドすべてが効く) とサチュレーターを 1 つずつ足したもの。

@@ -63,6 +63,8 @@ export const STEPPED: Readonly<Record<ScreenCommand["type"], "steps" | "playback
   send_set_pre: "once",
   send_remove: "once",
   track_set_output: "once",
+  track_set_sample: "once",
+  track_clear_sample: "once",
   return_add: "once",
   group_add: "once",
   track_set_mute: "once",

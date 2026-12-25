@@ -19,6 +19,7 @@ import type {
   Track,
   View,
 } from "../types";
+import { SAMPLER } from "./samplerFixture";
 import { playhead, runtime, transport } from "./transportFixtures";
 
 export { commandOf } from "./onlyCommand";
@@ -76,7 +77,7 @@ export function track(overrides: Partial<Track & Sound> = {}): Track {
     ...values,
   };
   const chain: Device[] = [
-    { id: id * 100 + 1, bypassed: false, kind: "instrument", instrument: sound.instrument },
+    { id: id * 100 + 1, bypassed: false, kind: "instrument", instrument: sound.instrument, ...SAMPLER },
     { id: id * 100 + 2, bypassed: false, kind: "drive", drive_db: sound.drive_db, distortion: sound.distortion },
     {
       id: id * 100 + 3,

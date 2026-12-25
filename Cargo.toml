@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/aoto-midifile", "crates/aoto-audiofile", "crates/aoto-core", "crates/aoto-engine", "crates/aoto-file", "crates/aoto-ipc", "crates/aoto-app", "crates/aoto-cli", "crates/aoto-harness", "apps/desktop/src-tauri"]
+members = ["crates/aoto-midifile", "crates/aoto-audiofile", "crates/aoto-core", "crates/aoto-pcm", "crates/aoto-engine", "crates/aoto-file", "crates/aoto-ipc", "crates/aoto-app", "crates/aoto-cli", "crates/aoto-harness", "apps/desktop/src-tauri"]
 
 [workspace.package]
 version = "0.1.0"
@@ -11,6 +11,7 @@ publish = false
 [workspace.dependencies]
 aoto-audiofile = { path = "crates/aoto-audiofile" }
 aoto-core = { path = "crates/aoto-core" }
+aoto-pcm = { path = "crates/aoto-pcm" }
 aoto-engine = { path = "crates/aoto-engine" }
 aoto-file = { path = "crates/aoto-file" }
 aoto-ipc = { path = "crates/aoto-ipc" }

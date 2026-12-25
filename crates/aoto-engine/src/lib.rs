@@ -28,9 +28,10 @@ pub mod transport;
 pub mod voices;
 
 use aoto_core::{
-    BeatPosition, Beats, ClipId, ClipOrigin, FrameRange, Generation, Instrument, NoteId, Project,
-    Runtime, SampleFrame, SampleRate, TrackId, MAX_TRACKS,
+    BeatPosition, Beats, ClipId, ClipOrigin, FrameRange, Generation, NoteId, Project, Runtime,
+    SampleFrame, SampleRate, TrackId, MAX_TRACKS,
 };
+use aoto_pcm::Samples;
 use chain::{Chain, Frame, Tables, TailBound};
 use launch::{Fired, Lane, Launches, Now, TrackLane};
 use meters::{Board, Window};
@@ -41,7 +42,7 @@ use serde::Serialize;
 use strip::{Master, Strip};
 use timeline::Timeline;
 use transport::{Jump, Resume, Transport, Turn};
-use voices::{Census, Pool, Tuning};
+use voices::{Bus, Census, Pool, Source, Tuning};
 
 /// 1 度に処理するフレーム数の上限。これより長いブロックは、この長さに切って処理する
 /// (どこで切っても出力は同じ)。
@@ -294,7 +295,7 @@ impl Slots {
                 clip.under_way(position, next, limit, index_reads, |index, note, on| {
                     let since = origin.after(Beats::from_ticks(on));
                     let age = timeline.frames_since_tick(since, frame);
-                    pool.resume(index, note, on, track.instrument, tuning, age);
+                    pool.resume(index, note, on, &track.source, tuning, age);
                 });
             }
         }
@@ -361,6 +362,8 @@ pub struct Engine {
     branch: Vec<Frame>,
     /// 処理中のトラックの、音源の音 (モノラル。`CHUNK_FRAMES` ぶん)。
     dry: Vec<f64>,
+    /// 処理中のトラックの、ステレオの音源 (サンプラー) の音 (`CHUNK_FRAMES` ぶん)。
+    broad: Vec<Frame>,
     /// 処理中のトラックの、チェーンとストリップを通る音 (ステレオ。`CHUNK_FRAMES` ぶん)。
     wet: Vec<Frame>,
     /// マスターのメーター。
@@ -399,6 +402,7 @@ impl Engine {
             inlets: (0..MAX_TRACKS).map(|_| Inlet::new()).collect(),
             branch: vec![[0.0; 2]; CHUNK_FRAMES],
             dry: vec![0.0; CHUNK_FRAMES],
+            broad: vec![[0.0; 2]; CHUNK_FRAMES],
             wet: vec![[0.0; 2]; CHUNK_FRAMES],
             window: Window::CLEAR,
             meter_clock: meters::Clock::new(rate.hz()),
@@ -866,18 +870,23 @@ impl Engine {
                     wet.fill([0.0; 2]);
                     (0, false, false)
                 } else {
-                    let Some(dry) = self.dry.get_mut(..len) else {
+                    let (Some(dry), Some(broad)) =
+                        (self.dry.get_mut(..len), self.broad.get_mut(..len))
+                    else {
                         continue;
                     };
                     dry.fill(0.0);
+                    broad.fill([0.0; 2]);
                     let mut stage = Stage {
                         pool,
                         dry,
+                        broad,
+                        sampled: false,
                         block,
                         done: 0,
                         lived: 0,
                         clip,
-                        instrument: track.instrument,
+                        source: &track.source,
                         tuning: &self.tuning,
                         burst: self.burst,
                         events: 0,
@@ -890,9 +899,15 @@ impl Engine {
                     }
                     stage.advance(block.end());
                     self.work.events += stage.events;
-                    let lived = stage.lived;
+                    let (lived, sampled) = (stage.lived, stage.sampled);
                     for (frame, x) in wet.iter_mut().zip(dry.iter()) {
                         *frame = [*x; 2];
+                    }
+                    if sampled {
+                        for ([l, r], [a, b]) in wet.iter_mut().zip(broad.iter()) {
+                            *l += a;
+                            *r += b;
+                        }
                     }
                     // 発音かクリップのあるところまで。そこから先は、チェーンの余韻だけ。
                     let fed = if clip.is_some() { len } else { lived };
@@ -1028,13 +1043,16 @@ struct Stage<'a> {
     pool: &'a mut Pool,
     /// `block` のぶんの音 (同じ長さ。0 で埋めてある)。
     dry: &'a mut [f64],
+    /// 同じ長さの、ステレオの音源の音 (0 で埋めてある)。`sampled` は、そこに足したか。
+    broad: &'a mut [Frame],
+    sampled: bool,
     block: FrameRange,
     /// `dry` の、ここまで書いた。
     done: usize,
     /// `dry` の、ここまで発音が鳴っていた (これより後は、足していない)。
     lived: usize,
     clip: Option<&'a ClipPlan>,
-    instrument: Instrument,
+    source: &'a Source,
     tuning: &'a Tuning,
     burst: usize,
     events: u64,
@@ -1048,8 +1066,12 @@ impl Stage<'_> {
         if to <= self.done {
             return;
         }
-        if let Some(segment) = self.dry.get_mut(self.done..to) {
-            let lived = self.pool.render(segment);
+        let range = self.done..to;
+        let parts = (self.dry.get_mut(range.clone()), self.broad.get_mut(range));
+        if let (Some(mono), Some(stereo)) = parts {
+            let mut bus = Bus::new(mono, stereo);
+            let lived = self.pool.render(&mut bus);
+            self.sampled |= bus.sampled;
             if lived > 0 {
                 self.lived = self.done + lived;
             }
@@ -1092,7 +1114,7 @@ impl Sink for Stage<'_> {
         self.events += 1;
         if let Some(planned) = self.clip.and_then(|clip| clip.note(note)) {
             self.pool
-                .note_on(note, planned, tick, self.instrument, self.tuning);
+                .note_on(note, planned, tick, self.source, self.tuning);
         }
     }
 }
@@ -1235,10 +1257,23 @@ impl Levels {
 }
 
 /// 書き出しに入れるもの。
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub struct Export {
-    /// メトロノームを入れるか (プロジェクトの設定によらない。既定は、入れない)。
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Export<'a> {
+    /// メトロノームを入れるか (プロジェクトの設定によらない)。
     pub click: bool,
+    /// サンプラーが鳴らす音。ここにない音は、無音で書き出す。
+    pub samples: &'a Samples,
+}
+
+impl Export<'static> {
+    /// メトロノームも、読み込んだ音もなし。
+    pub const PLAIN: Self = {
+        static NONE: Samples = Samples::NONE;
+        Self {
+            click: false,
+            samples: &NONE,
+        }
+    };
 }
 
 /// `runtime` が鳴らしているクリップを、曲の頭 (拍 0) から一定長ずつ渡し、量子化前の音量を返す。
@@ -1253,12 +1288,18 @@ pub fn render_blocks<E>(
     runtime: &Runtime,
     sample_rate: u32,
     frames: usize,
-    export: Export,
+    export: Export<'_>,
     mut emit: impl FnMut(&[f32]) -> Result<(), E>,
 ) -> Result<Stats, E> {
     let mut engine = Engine::new(sample_rate);
-    let plan =
-        RenderPlan::new(Generation::FIRST, project, runtime, sample_rate).for_export(export.click);
+    let plan = RenderPlan::with_samples(
+        Generation::FIRST,
+        project,
+        runtime,
+        export.samples,
+        sample_rate,
+    )
+    .for_export(export.click);
     let mut levels = Levels::default();
     let mut block = [0.; 4096];
     let mut early = usize::try_from(plan.latency_frames()).unwrap_or(0);
@@ -1295,14 +1336,7 @@ pub fn render_offline(
         out.extend_from_slice(block);
         Ok::<_, std::convert::Infallible>(())
     };
-    let Ok(_) = render_blocks(
-        project,
-        runtime,
-        sample_rate,
-        frames,
-        Export::default(),
-        write,
-    );
+    let Ok(_) = render_blocks(project, runtime, sample_rate, frames, Export::PLAIN, write);
     out
 }
 

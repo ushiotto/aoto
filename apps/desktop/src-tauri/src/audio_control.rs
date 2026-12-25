@@ -600,9 +600,12 @@ impl Controller {
     pub fn publish(&mut self, document: &Document) {
         if let Some(live) = &mut self.live {
             let session = document.session();
-            let plan =
-                self.planner
-                    .plan(document.generation(), session.project(), session.runtime());
+            let plan = self.planner.plan_with(
+                document.generation(),
+                session.project(),
+                session.runtime(),
+                document.samples(),
+            );
             // 前の計画が長い履歴をまだ持っていて、もう作れない。間の状態は飛ばし、解放できたあとの刻みで、そのときの文書の計画を作る。
             let plan = match plan {
                 Ok(plan) => plan,
@@ -1089,6 +1092,7 @@ impl Controller {
             document.generation(),
             session.project(),
             session.runtime(),
+            document.samples(),
         );
         self.planner = planner;
         self.unsent = None;

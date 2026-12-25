@@ -1538,7 +1538,7 @@ fn settled(x: f64) -> f64 {
 /// パラメータの値そのものが動く時間。つなぐもの ([`Smoothing::Fade`]) は、デバイスが 2 つの音をつなぐので、値は途中を通らない。
 fn ramp_frames(smoothing: Smoothing, rate: SampleRate) -> u32 {
     match smoothing {
-        Smoothing::Fade { .. } | Smoothing::Step => 0,
+        Smoothing::Fade { .. } | Smoothing::Step | Smoothing::NextNote => 0,
         Smoothing::Ramp { .. } => smoothing.frames(rate),
     }
 }

@@ -231,6 +231,9 @@ PR を squash マージした commit の中身 (git の tree) は、PR の `desk
 | WAV の往復精度、不正入力と書き込み時のメモリ確保 | `aoto-audiofile/tests/wav.rs` | 3 |
 | SMF の往復、破損入力での確保量、絶対 tick の変換精度 | `aoto-midifile/src/tests.rs` | 3 |
 | レート変換の通過域・阻止域と往復誤差 | `aoto-audiofile/tests/resample.rs` | 3 |
+| サンプラーが、元の高さではファイルどおりに鳴り、移調の雑音・つなぎめ・途中から鳴らす・計画の取り替えが、決めたとおり | `aoto-engine/tests/sampler.rs` | 3 |
+| 鳴っている音のメモリを、音声スレッドで解放しない・借りているあいだ手放さない | `aoto-pcm` (`Shelf` の性質テスト)、`aoto-engine/tests/realtime.rs` | 1・3 |
+| サンプルは、台帳と合うものだけが鳴る。ない・壊れた・大きすぎるものは、無音と状態になる | `aoto-file/tests/samples.rs`、`aoto-app/tests/assets/samples.rs` | 3 |
 | 逐次書き出しの WAV と JSON が旧方式に一致 | `aoto-harness/tests/golden_audio.rs` の `streamed_export_matches_legacy_wav_and_json` | 3 |
 | 音が意図せず変わらない | `aoto-harness/tests/golden_audio.rs` (音の指紋) | 3 |
 | 音源の部品 (`aoto_engine::synth`) は、イベントの追加・発音・消音・処理でメモリ確保をしない | `aoto-engine/tests/synth_realtime.rs` | 3 |

@@ -26,7 +26,7 @@ use std::sync::Arc;
 
 use aoto_core::{Command, Project, Session};
 use aoto_engine::render_offline;
-use aoto_harness::projects;
+use aoto_harness::{projects, sounds};
 
 const SAMPLE_RATE: u32 = 48_000;
 const FRAMES: usize = 96_000;
@@ -65,7 +65,7 @@ fn scenes(version: u32, name: &str) -> Vec<Session> {
 }
 
 fn rendered(session: &Session) -> Vec<f32> {
-    render_offline(session.project(), session.runtime(), SAMPLE_RATE, FRAMES)
+    sounds::render(session, SAMPLE_RATE, FRAMES)
 }
 
 /// サンプルのビット列の FNV-1a (64 bit)。

@@ -7,6 +7,7 @@ use aoto_file::assets::Ready;
 use aoto_file::recovery::{Origin, Recovered};
 use aoto_file::{Belief, FileError, Files, Identity, LeftFile, Target, LOCK_WAIT};
 use aoto_ipc::{DocumentId, Expected, RecoveredWork};
+use aoto_pcm::Samples;
 
 use crate::jobs::{Disk, COMMIT_WAIT};
 use crate::{Acknowledged, Error};
@@ -34,6 +35,9 @@ pub struct Document {
     saved: Option<Position>,
     /// 前の起動の作業を取り戻した文書なら、その結果 (どの記録の、どこまでか)。
     recovered: Option<RecoveredWork>,
+    /// サンプラーが鳴らす音のうち、読み込んであるもの。プロジェクトの一部ではない (ファイルにも Undo にも入らない):
+    /// 鳴らす側が、文書と一緒に受け取るためのもの。
+    samples: Samples,
 }
 
 impl Document {
@@ -57,6 +61,7 @@ impl Document {
             path,
             base: None,
             recovered: None,
+            samples: Samples::NONE,
         }
     }
 
@@ -72,6 +77,16 @@ impl Document {
     #[must_use]
     pub fn session(&self) -> &Session {
         &self.session
+    }
+
+    /// サンプラーが鳴らす音のうち、読み込んであるもの。ここにない音のトラックは、無音で鳴らす。
+    #[must_use]
+    pub fn samples(&self) -> &Samples {
+        &self.samples
+    }
+
+    pub(crate) fn lend(&mut self, samples: Samples) {
+        self.samples = samples;
     }
 
     pub(crate) fn into_session(self) -> Session {

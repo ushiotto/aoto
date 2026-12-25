@@ -1,0 +1,129 @@
+//! 音声ファイルの中身を読んで、鳴らせる形 ([`Pcm`]) にする。
+//!
+//! 鳴らすのは、参照が言うとおりのものだけ: 中身の指紋と、ヘッダーの形式と長さを、すべて確かめる。[`crate::Depth::Quick`] が見るのは
+//! 長さだけなので、それでは足りない。どれかが違えば、音は返さない (別の音や、混ざった音を鳴らすより、鳴らさずに言う)。
+//!
+//! 読むのは頭から 1 度だけで、音にするバイト列そのものの指紋を取る ([`Fingerprinting`]。アセットの検査と同じもの)。
+//! 確かめたものと鳴らすものが別になるすきまがないので、読んでいる途中で書き換えられても、時刻や長さから見抜く必要がない。
+
+use std::ffi::OsString;
+use std::io::{BufReader, Read};
+
+use aoto_audiofile::WavReader;
+use aoto_core::{asset_file_name, AssetSource, SampleRate};
+use aoto_pcm::{Loader, Pcm};
+
+use crate::assets::AssetFolder;
+use crate::dir::{is_exhausted, Dir, Found};
+use crate::identity::Fingerprinting;
+use crate::progress::{Metered, Part, Progress};
+use crate::Files;
+
+/// 音を読み込めなかった理由。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+pub enum Unloaded {
+    /// ファイルがない。
+    #[error("the audio file is missing")]
+    Missing,
+    /// その名前にあるものが、参照の言う音ではない (書き換えられた、WAV として読めない、長さや形式が違う)。
+    #[error("the audio file is not what the project refers to")]
+    Damaged,
+    /// 読めない (権限がない、装置の失敗、読んでいるあいだに変わった)。
+    #[error("the audio file cannot be read")]
+    Unreadable,
+    /// 音を置くメモリを確保できない。
+    #[error("there is not enough memory for the audio file")]
+    NoMemory,
+    /// やめると言われた。
+    #[error("loading was cancelled")]
+    Cancelled,
+}
+
+impl AssetFolder {
+    /// アセット `source` の音を読み込む。長くかかる (中身を、終わりまで読む)。
+    ///
+    /// # Errors
+    ///
+    /// 参照が言うとおりの音を、最後まで読めなかったとき。
+    pub fn load(
+        &self,
+        files: &(impl Files + ?Sized),
+        source: &AssetSource,
+        progress: &Progress,
+    ) -> Result<Pcm, Unloaded> {
+        let bytes = source.content.bytes();
+        progress.expect(bytes);
+        let part = progress.part(bytes);
+        let loaded = match self.open() {
+            Ok(Some(dir)) => load(files, &dir, source, &part),
+            Ok(None) => Err(Unloaded::Missing),
+            Err(_) => Err(Unloaded::Unreadable),
+        };
+        // やめたための失敗を、ファイルのせいにしない。
+        if progress.is_cancelled() {
+            return Err(Unloaded::Cancelled);
+        }
+        loaded
+    }
+}
+
+fn load(
+    files: &(impl Files + ?Sized),
+    dir: &Dir,
+    source: &AssetSource,
+    part: &Part<'_>,
+) -> Result<Pcm, Unloaded> {
+    let name = OsString::from(asset_file_name(&source.content));
+    let (file, found) = match dir.find(&name, None) {
+        Ok(Found::File(file, found)) => (file, found),
+        Ok(Found::Missing) => return Err(Unloaded::Missing),
+        Ok(Found::Other(_)) => return Err(Unloaded::Damaged),
+        Err(error) => return Err(unreadable(&error)),
+    };
+    if found.len() != source.content.bytes() {
+        return Err(Unloaded::Damaged);
+    }
+    decode(Metered::new(files, file, part), source)
+}
+
+/// ファイルのせいではない失敗 (開けるファイルの数が尽きた) も、いまは「読めない」。どちらも、あとで読み直せる。
+fn unreadable(error: &std::io::Error) -> Unloaded {
+    if !is_exhausted(error) && error.kind() == std::io::ErrorKind::NotFound {
+        Unloaded::Missing
+    } else {
+        Unloaded::Unreadable
+    }
+}
+
+/// `file` を頭から 1 度だけ読んで、音にする。渡すのは、読んだバイト列の指紋が、参照のものだったときだけ。
+fn decode(file: impl Read, source: &AssetSource) -> Result<Pcm, Unloaded> {
+    let failed = |error| match error {
+        aoto_audiofile::Error::Io(error) if error.kind() != std::io::ErrorKind::UnexpectedEof => {
+            Unloaded::Unreadable
+        }
+        _ => Unloaded::Damaged,
+    };
+    let bytes = Fingerprinting::new(file, source.content.bytes());
+    let input = BufReader::with_capacity(64 * 1024, bytes);
+    let mut wav = WavReader::forward(input).map_err(failed)?;
+    let declared = (wav.channels(), wav.sample_rate(), wav.frames());
+    if declared != (source.channels, source.sample_rate, source.frames) {
+        return Err(Unloaded::Damaged);
+    }
+    let rate = SampleRate::new(source.sample_rate).map_err(|_| Unloaded::Damaged)?;
+    let mut loader = Loader::new(source.frames, source.channels, rate).ok_or(Unloaded::NoMemory)?;
+    // チャンネル交互で読むので、偶数にする。
+    let mut block = vec![0.0; 8_192];
+    loop {
+        let read = wav.read(&mut block).map_err(failed)?;
+        match block.get(..read) {
+            Some(samples) if read > 0 => loader.push(samples),
+            _ => break,
+        }
+    }
+    let bytes = wav.finish().map_err(failed)?.into_inner();
+    if bytes.finish().map_err(|error| unreadable(&error))? != Some(source.content) {
+        return Err(Unloaded::Damaged);
+    }
+    loader.finish().ok_or(Unloaded::Damaged)
+}

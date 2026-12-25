@@ -7,13 +7,29 @@ import type { Filter } from "./Filter";
 import type { Instrument } from "./Instrument";
 import type { MixDescriptor } from "./MixDescriptor";
 import type { ParamDescriptor } from "./ParamDescriptor";
+import type { SampleMode } from "./SampleMode";
 import type { SatShape } from "./SatShape";
 
 /**
  * デバイスのパラメータの決まり (範囲・単位・既定値)。Rust の表 (crates/aoto-core/src/parameters.rs) の写し。
  */
 export const PARAMETERS: ReadonlyArray<ParamDescriptor> = [
-  {"id":"instrument","device":"instrument","label":"Instrument","unit":"none","range":{"choices":["saw","kick","hat"]},"default":"saw","scaling":"discrete","smoothing":{"kind":"step"}},
+  {"id":"instrument","device":"instrument","label":"Instrument","unit":"none","range":{"choices":["saw","kick","hat","sampler"]},"default":"saw","scaling":"discrete","smoothing":{"kind":"step"}},
+  {"id":"smp_start","device":"instrument","label":"Start","unit":"none","range":{"min":0.0,"max":1.0,"off":null,"integer":false},"default":0.0,"scaling":"linear","smoothing":{"kind":"next_note"}},
+  {"id":"smp_end","device":"instrument","label":"End","unit":"none","range":{"min":0.0,"max":1.0,"off":null,"integer":false},"default":1.0,"scaling":"linear","smoothing":{"kind":"next_note"}},
+  {"id":"smp_root","device":"instrument","label":"Root","unit":"none","range":{"min":0.0,"max":127.0,"off":null,"integer":true},"default":60.0,"scaling":"discrete","smoothing":{"kind":"next_note"}},
+  {"id":"smp_fine","device":"instrument","label":"Fine","unit":"cents","range":{"min":-100.0,"max":100.0,"off":null,"integer":false},"default":0.0,"scaling":"linear","smoothing":{"kind":"next_note"}},
+  {"id":"smp_mode","device":"instrument","label":"Mode","unit":"none","range":{"choices":["gated","one_shot"]},"default":"gated","scaling":"discrete","smoothing":{"kind":"next_note"}},
+  {"id":"smp_reverse","device":"instrument","label":"Reverse","unit":"none","range":{"choices":["disabled","enabled"]},"default":"disabled","scaling":"discrete","smoothing":{"kind":"next_note"}},
+  {"id":"smp_loop","device":"instrument","label":"Loop","unit":"none","range":{"choices":["disabled","enabled"]},"default":"disabled","scaling":"discrete","smoothing":{"kind":"next_note"}},
+  {"id":"smp_loop_start","device":"instrument","label":"Loop start","unit":"none","range":{"min":0.0,"max":1.0,"off":null,"integer":false},"default":0.0,"scaling":"linear","smoothing":{"kind":"next_note"}},
+  {"id":"smp_loop_end","device":"instrument","label":"Loop end","unit":"none","range":{"min":0.0,"max":1.0,"off":null,"integer":false},"default":1.0,"scaling":"linear","smoothing":{"kind":"next_note"}},
+  {"id":"smp_loop_fade_ms","device":"instrument","label":"Loop fade","unit":"ms","range":{"min":0.0,"max":1000.0,"off":null,"integer":false},"default":10.0,"scaling":"linear","smoothing":{"kind":"next_note"}},
+  {"id":"smp_attack_ms","device":"instrument","label":"Attack","unit":"ms","range":{"min":1.0,"max":20000.0,"off":0.0,"integer":false},"default":0.0,"scaling":"logarithmic","smoothing":{"kind":"next_note"}},
+  {"id":"smp_decay_ms","device":"instrument","label":"Decay","unit":"ms","range":{"min":5.0,"max":20000.0,"off":null,"integer":false},"default":500.0,"scaling":"logarithmic","smoothing":{"kind":"next_note"}},
+  {"id":"smp_sustain","device":"instrument","label":"Sustain","unit":"none","range":{"min":0.0,"max":1.0,"off":null,"integer":false},"default":1.0,"scaling":"linear","smoothing":{"kind":"next_note"}},
+  {"id":"smp_release_ms","device":"instrument","label":"Release","unit":"ms","range":{"min":5.0,"max":20000.0,"off":null,"integer":false},"default":10.0,"scaling":"logarithmic","smoothing":{"kind":"next_note"}},
+  {"id":"smp_gain_db","device":"instrument","label":"Gain","unit":"db","range":{"min":-70.0,"max":24.0,"off":null,"integer":false},"default":0.0,"scaling":"linear","smoothing":{"kind":"next_note"}},
   {"id":"drive_db","device":"drive","label":"Drive","unit":"db","range":{"min":0.0,"max":48.0,"off":null,"integer":false},"default":0.0,"scaling":"linear","smoothing":{"kind":"step"}},
   {"id":"distortion","device":"drive","label":"Distortion","unit":"none","range":{"choices":["fold","clip"]},"default":"fold","scaling":"discrete","smoothing":{"kind":"step"}},
   {"id":"crush_bits","device":"crush","label":"Bits","unit":"bits","range":{"min":1.0,"max":16.0,"off":0.0,"integer":true},"default":0.0,"scaling":"discrete","smoothing":{"kind":"step"}},
@@ -69,6 +85,9 @@ export const PARAMETERS: ReadonlyArray<ParamDescriptor> = [
  */
 export const CHOICES: {
   readonly instrument: ReadonlyArray<Instrument>;
+  readonly smp_mode: ReadonlyArray<SampleMode>;
+  readonly smp_reverse: ReadonlyArray<BandSwitch>;
+  readonly smp_loop: ReadonlyArray<BandSwitch>;
   readonly distortion: ReadonlyArray<Distortion>;
   readonly filter: ReadonlyArray<Filter>;
   readonly eq_low_cut: ReadonlyArray<BandSwitch>;
@@ -81,7 +100,10 @@ export const CHOICES: {
   readonly delay_sync: ReadonlyArray<DelaySync>;
   readonly delay_mode: ReadonlyArray<DelayMode>;
 } = {
-  instrument: ["saw","kick","hat"],
+  instrument: ["saw","kick","hat","sampler"],
+  smp_mode: ["gated","one_shot"],
+  smp_reverse: ["disabled","enabled"],
+  smp_loop: ["disabled","enabled"],
   distortion: ["fold","clip"],
   filter: ["off","lowpass","highpass","bandpass"],
   eq_low_cut: ["disabled","enabled"],

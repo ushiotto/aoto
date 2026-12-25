@@ -1358,7 +1358,10 @@ fn an_export_starts_on_the_first_beat_and_holds_exactly_the_length_asked_for() {
             session.runtime(),
             RATE,
             FRAMES,
-            Export { click },
+            Export {
+                click,
+                ..Export::PLAIN
+            },
             |block| {
                 out.extend_from_slice(block);
                 Ok::<_, std::convert::Infallible>(())

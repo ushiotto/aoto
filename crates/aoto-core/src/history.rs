@@ -59,7 +59,7 @@ use std::sync::Arc;
 
 use crate::assets::{asset_uses, check_asset_count, check_unused, Asset, AssetSource};
 use crate::command::CommandError;
-use crate::devices::{ChainError, Device, DeviceKind, MAX_EFFECTS_PER_TRACK};
+use crate::devices::{ChainError, Device, DeviceKind, DeviceSettings, MAX_EFFECTS_PER_TRACK};
 use crate::ids::{AssetId, DeviceId, Raw, TrackId, MAX_COUNTER};
 use crate::launch::{ClipLaunchSettings, LaunchSettings};
 use crate::mixer::{MixParam, Switch};
@@ -174,6 +174,13 @@ pub(crate) enum Change {
         param: ParamId,
         before: ParamValue,
         after: ParamValue,
+    },
+    /// サンプラーのサンプルの書き換え。宛先は、[`Change::Param`] と同じ。
+    Sample {
+        track_id: TrackId,
+        device_id: DeviceId,
+        before: Option<AssetId>,
+        after: Option<AssetId>,
     },
     /// 出力の先 (グループ。`None` ならマスター) の書き換え。
     Output {
@@ -343,12 +350,24 @@ fn insert_track(project: &mut Project, track: usize, value: &Track) -> Result<()
         check_clip(clip)?;
     }
     check_track_follows(value)?;
+    let samples = value.devices.iter().filter_map(|own| own.settings.sample());
+    for sample in samples {
+        check_asset_exists(project, sample)?;
+    }
     project.tracks.insert(index, value.clone());
     let remove = |project: &mut Project| {
         project.tracks.remove(index);
     };
     keep_histories(project, remove)?;
     keep_routed(project, remove)
+}
+
+/// サンプラーが指すアセットが、表にあるか。
+fn check_asset_exists(project: &Project, asset: AssetId) -> Result<(), CommandError> {
+    let known = project.assets.iter().any(|known| known.id == asset);
+    known
+        .then_some(())
+        .ok_or_else(|| broken(format!("there is no asset {asset}")))
 }
 
 /// 変更を当てたあとの (か、これから入れる) `track` のフォローアクションが、そのトラックにあるクリップだけを名指ししているか。
@@ -731,6 +750,30 @@ impl Change {
                 Ok(())
             }
             (
+                Self::Sample {
+                    track_id,
+                    device_id,
+                    before,
+                    after,
+                },
+                _,
+            ) => {
+                let (from, to) = direction.pick(before, after);
+                if let Some(asset) = to {
+                    check_asset_exists(project, *asset)?;
+                }
+                let target = device_by_id(project, *track_id, *device_id)?;
+                match &mut target.settings {
+                    DeviceSettings::Instrument { sample, .. } if sample == from => *sample = *to,
+                    _ => {
+                        return Err(broken(format!(
+                            "the sample of track {track_id} is not the one that was recorded"
+                        )));
+                    }
+                }
+                Ok(())
+            }
+            (
                 Self::StripValue {
                     track_id,
                     param,
@@ -998,6 +1041,7 @@ impl Change {
             }
             Self::Param { before, after, .. } => Some(bit(!before.same_bits(after), 0)),
             Self::Output { before, after, .. } => Some(bit(before != after, 0)),
+            Self::Sample { before, after, .. } => Some(bit(before != after, 0)),
             // 量と、前からかあとからかは、別のパラメータ。作る・消すのは、値の書き換えではない。
             Self::Send { before, after, .. } => {
                 let (before, after) = (before.as_ref()?, after.as_ref()?);
@@ -1313,6 +1357,7 @@ impl Change {
             | Self::DeviceMoved { .. }
             | Self::DeviceBypass { .. }
             | Self::Param { .. }
+            | Self::Sample { .. }
             | Self::StripValue { .. }
             | Self::StripSwitch { .. }
             | Self::Output { .. }
@@ -1355,6 +1400,7 @@ impl Change {
             | Self::DeviceMoved { .. }
             | Self::DeviceBypass { .. }
             | Self::Param { .. }
+            | Self::Sample { .. }
             | Self::StripValue { .. }
             | Self::StripSwitch { .. }
             | Self::Output { .. }
@@ -1968,6 +2014,7 @@ impl Ids {
             | Change::DeviceMoved { .. }
             | Change::DeviceBypass { .. }
             | Change::Param { .. }
+            | Change::Sample { .. }
             | Change::StripValue { .. }
             | Change::StripSwitch { .. }
             | Change::Output { .. }

@@ -129,6 +129,9 @@ const KICK: AssetSource = {
 
 /** 音声ファイルのコマンド (CLI だけ)。 */
 export const ASSET_COMMANDS: Command[] = [
+  { type: "track_set_sample", track: 1, asset: 2 },
+  { type: "track_set_sample", track: { id: 7 }, asset: { id: 40 } },
+  { type: "track_clear_sample", track: { id: 7 } },
   { type: "asset_add", source: KICK },
   { type: "asset_replace", asset: { id: 40 }, source: { ...KICK, name: "-my kick.wav" } },
   { type: "asset_remove", asset: 1 },

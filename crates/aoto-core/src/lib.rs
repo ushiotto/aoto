@@ -31,7 +31,8 @@ pub use assets::{
 pub use command::{Command, CommandClass, CommandError};
 pub use devices::{
     ChainError, DelaySettings, Device, DeviceKind, DeviceSettings, EqSettings, ReverbSettings,
-    LEGACY_CHAIN, MAX_DEVICES_PER_TRACK, MAX_EFFECTS_PER_TRACK, MAX_HISTORY_DEVICES,
+    SamplerSettings, LEGACY_CHAIN, MAX_DEVICES_PER_TRACK, MAX_EFFECTS_PER_TRACK,
+    MAX_HISTORY_DEVICES,
 };
 pub use echo::{DelayMode, DelaySync};
 pub use follow::{
@@ -53,7 +54,8 @@ pub use parameters::{
 };
 pub use project::{
     BandSwitch, Clip, Distortion, Filter, Instrument, InvalidProject, Location, Note, Project,
-    SatShape, Scene, Track, MAX_BPM, MAX_CLIP_BEATS, MAX_NOTES_PER_CLIP, MAX_TRACKS, MIN_BPM,
+    SampleMode, SatShape, Scene, Track, MAX_BPM, MAX_CLIP_BEATS, MAX_NOTES_PER_CLIP, MAX_TRACKS,
+    MIN_BPM,
 };
 pub use routing::{
     Heard, RefusedAdd, RefusedRoutes, RefusedTargets, RoutingError, TrackRole, TrackSend,

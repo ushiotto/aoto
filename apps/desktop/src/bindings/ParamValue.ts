@@ -5,9 +5,10 @@ import type { DelaySync } from "./DelaySync";
 import type { Distortion } from "./Distortion";
 import type { Filter } from "./Filter";
 import type { Instrument } from "./Instrument";
+import type { SampleMode } from "./SampleMode";
 import type { SatShape } from "./SatShape";
 
 /**
  * パラメータの値。
  */
-export type ParamValue = number | Instrument | Distortion | Filter | BandSwitch | SatShape | DelaySync | DelayMode;
+export type ParamValue = number | Instrument | Distortion | Filter | BandSwitch | SatShape | DelaySync | DelayMode | SampleMode;

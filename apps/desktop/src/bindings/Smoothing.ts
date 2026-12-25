@@ -3,4 +3,4 @@
 /**
  * 値が変わったとき、エンジンがどう追いかけるか。
  */
-export type Smoothing = { "kind": "ramp", ms: number, } | { "kind": "fade", ms: number, } | { "kind": "step" };
+export type Smoothing = { "kind": "ramp", ms: number, } | { "kind": "fade", ms: number, } | { "kind": "step" } | { "kind": "next_note" };

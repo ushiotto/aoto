@@ -32,6 +32,14 @@ test("a loaded project is shown without touching the last command", () => {
   });
 });
 
+test("a sample that finished loading updates the view and leaves the last command", () => {
+  const ran = sessionReducer(open, { kind: "ran", line: "aoto --live undo", view: later(1), dropped: 0 });
+  const next = sessionReducer(ran, { kind: "samples", view: later(2) });
+  expect(next.view).toEqual(later(2));
+  expect(next.last).toEqual({ line: "aoto --live undo" });
+  expect(sessionReducer(next, { kind: "samples", view: later(1) })).toBe(next);
+});
+
 test("a command that ran replaces the view and becomes the last command", () => {
   const next = later(1, { dirty: true });
   expect(sessionReducer(open, { kind: "ran", line: "aoto --live undo", view: next, dropped: 0 })).toEqual({

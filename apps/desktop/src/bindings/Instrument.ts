@@ -3,4 +3,4 @@
 /**
  * トラックの音源。
  */
-export type Instrument = "saw" | "kick" | "hat";
+export type Instrument = "saw" | "kick" | "hat" | "sampler";

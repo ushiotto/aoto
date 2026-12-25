@@ -42,6 +42,11 @@ function after(ms: number, run: () => void): () => void {
   };
 }
 
+/** 新しいものを読む (結果は、読むほうが画面に出す)。 */
+const start = (read: () => Promise<unknown>) => () => {
+  void read();
+};
+
 /** 画面全体の状態と、文書を動かす操作。音声の操作を足したものが、src/hooks/useSession.ts。 */
 export function useDocumentSession(): DocumentSession {
   const [state, emit] = useReducer(sessionReducer, INITIAL_SESSION);
@@ -88,9 +93,7 @@ export function useDocumentSession(): DocumentSession {
   const { sendFile, jobEnded } = useSendFile({ execute, after, outbox, editor, show });
 
   useViewSync(state.job, {
-    load: () => {
-      void read();
-    },
+    load: start(read),
     onExternal: (change) => {
       editor.heard(change.view);
       emit({ kind: "external", ...change });
@@ -105,6 +108,10 @@ export function useDocumentSession(): DocumentSession {
       emit({ kind: "job", job: job ?? null });
     },
     onJobEnd: jobEnded,
+    onSamples: (changed) => {
+      editor.heard(changed);
+      emit({ kind: "samples", view: changed });
+    },
   });
 
   // 新規・開く・保存・窓を閉じる (赤いボタン・⌘W・⌘Q は、どれもここへ来る)。
@@ -133,7 +140,6 @@ export function useDocumentSession(): DocumentSession {
   const showShortcuts = useCallback((open: boolean) => {
     emit({ kind: "shortcuts", open });
   }, []);
-
   const send = useCallback(
     async (build: (answered: View | null) => Request | null): Promise<Delivery> => {
       if (view === null) return { sent: false };

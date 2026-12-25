@@ -11,6 +11,8 @@
 //!   トラックの並びは `Project` と同じで、[`aoto_core::MAX_TRACKS`] まで。
 //! - **エフェクトの状態の置き場 ([`crate::chain`] の「置き場は、制御側が、要るぶんだけ確保する」)。** 計画のデバイスと
 //!   ちょうど同じだけのまっさらな置き場で、鳴らすエンジンが 1 度だけ受け取る。
+//! - **サンプラーの音 ([`aoto_pcm::Sample`])。** 計画が持つのは手がかりで、写しても音は動かない。発音は、手がかりを写して読む:
+//!   計画を捨てても、鳴っている音は残る。解放は、置き場のある制御側だけでする ([`aoto_pcm`])。
 //! - **トラックのストリップと、マスターの音量 ([`crate::strip`])。** ミュートとソロは、聞こえるかどうかの 1 つに決めてある。
 //! - **起動と停止の依頼 ([`crate::launch`]) と、それが鳴らすクリップ ([`ClipPlan`])。**ノートの位置は tick にして並べてあり、
 //!   索引がついている。ID を引くのも、浮動小数の拍を tick にするのも、作るときに済んでいる。
@@ -52,10 +54,10 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 
 use aoto_core::{
-    Beats, Bpm, Clip, ClipId, FollowAction, Generation, Instrument, LaunchAction, LaunchQuantize,
-    Note, NoteId, Project, Runtime, SampleRate, TimeSignature, Track, TrackId, MAX_NOTES_PER_CLIP,
-    MAX_TRACKS,
+    Beats, Bpm, Clip, ClipId, FollowAction, Generation, LaunchAction, LaunchQuantize, Note, NoteId,
+    Project, Runtime, SampleRate, TimeSignature, Track, TrackId, MAX_NOTES_PER_CLIP, MAX_TRACKS,
 };
+use aoto_pcm::Samples;
 
 use crate::chain::{Chain, DevicePlan, Racks, Tanks, MAX_ALIVE, MAX_EFFECTS};
 use crate::route::{self, EdgePlan};
@@ -65,6 +67,7 @@ use crate::strip::StripPlan;
 use crate::timeline::Timeline;
 use crate::timeline::{whole_ticks_per_frame, Playback};
 use crate::transport::TransportPlan;
+use crate::voices::Source;
 
 // ノートの添字を 16 bit で持つ (索引の大きさを、ノート 1 つにつき数十バイトに抑える)。
 const _: () = assert!(
@@ -594,7 +597,7 @@ impl ClipPlan {
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct TrackPlan {
     pub(crate) id: TrackId,
-    pub(crate) instrument: Instrument,
+    pub(crate) source: Source,
     /// 音源のあとに並ぶエフェクト (チェーンの順。[`MAX_EFFECTS`] 個まで)。
     pub(crate) effects: Vec<DevicePlan>,
     pub(crate) strip: StripPlan,
@@ -842,7 +845,19 @@ impl RenderPlan {
         runtime: &Runtime,
         sample_rate: u32,
     ) -> Self {
-        Planner::starting(sample_rate, generation, project, runtime).1
+        Self::with_samples(generation, project, runtime, &Samples::NONE, sample_rate)
+    }
+
+    /// [`new`](Self::new) と同じだが、サンプラーが `samples` の音を鳴らす。
+    #[must_use]
+    pub fn with_samples(
+        generation: Generation,
+        project: &Project,
+        runtime: &Runtime,
+        samples: &Samples,
+        sample_rate: u32,
+    ) -> Self {
+        Planner::starting(sample_rate, generation, project, runtime, samples).1
     }
 
     /// この計画の印。前のブロックと同じ印なら、同じ計画。
@@ -1036,6 +1051,8 @@ impl Planner {
     /// `project` を、`runtime` が鳴らしているもので鳴らす計画を作る。
     /// `runtime` が指すクリップが `project` になければ、そのトラックは鳴らない。
     ///
+    /// サンプラーは鳴らない (音を渡していない)。鳴らすときは [`plan_with`](Self::plan_with)。
+    ///
     /// # Errors
     ///
     /// まだ解放されていない計画の長い履歴と合わせて、多くなりすぎるとき ([`Crowded`])。何も確保していない。
@@ -1045,6 +1062,22 @@ impl Planner {
         project: &Project,
         runtime: &Runtime,
     ) -> Result<RenderPlan, Crowded> {
+        self.plan_with(generation, project, runtime, &Samples::NONE)
+    }
+
+    /// [`plan`](Self::plan) と同じだが、サンプラーは `samples` にある音を鳴らす。そこにない音 (読み込みの途中、
+    /// ファイルがない・壊れている) を選んだトラックは、鳴らない。
+    ///
+    /// # Errors
+    ///
+    /// [`plan`](Self::plan) と同じ。
+    pub fn plan_with(
+        &mut self,
+        generation: Generation,
+        project: &Project,
+        runtime: &Runtime,
+        samples: &Samples,
+    ) -> Result<RenderPlan, Crowded> {
         self.tanks.begin(generation);
         let devices = project.tracks.iter().flat_map(|track| &track.devices);
         let keeping = devices.filter(|device| device.kind().keeps_history());
@@ -1052,7 +1085,7 @@ impl Planner {
         if !self.tanks.has_room(keeping) {
             return Err(Crowded);
         }
-        Ok(self.compile(generation, project, runtime))
+        Ok(self.compile(generation, project, runtime, samples))
     }
 
     /// 新しいエンジンのための、制御側と、最初の計画。まだ 1 つも計画がないので、断ることはない。1 つの制御側の計画は、1 つの
@@ -1063,10 +1096,11 @@ impl Planner {
         generation: Generation,
         project: &Project,
         runtime: &Runtime,
+        samples: &Samples,
     ) -> (Self, RenderPlan) {
         let mut planner = Self::new(sample_rate);
         planner.tanks.begin(generation);
-        let plan = planner.compile(generation, project, runtime);
+        let plan = planner.compile(generation, project, runtime, samples);
         (planner, plan)
     }
 
@@ -1075,6 +1109,7 @@ impl Planner {
         generation: Generation,
         project: &Project,
         runtime: &Runtime,
+        samples: &Samples,
     ) -> RenderPlan {
         let bpm = Bpm::clamped(project.tempo);
         let beat = 60.0 * f64::from(self.rate.hz()) / bpm.get();
@@ -1089,7 +1124,7 @@ impl Planner {
             .map(|(track, heard, edges)| TrackPlan {
                 edges,
                 id: track.id,
-                instrument: track.instrument(),
+                source: Source::of(project, track, samples, self.rate),
                 effects: track
                     .devices
                     .iter()

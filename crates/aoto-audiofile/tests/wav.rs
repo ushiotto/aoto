@@ -2,7 +2,7 @@
 use aoto_audiofile::{Error, Format, WavReader, WavWriter};
 use assert_no_alloc::{assert_no_alloc, AllocDisabler};
 use proptest::prelude::*;
-use std::io::Cursor;
+use std::io::{Cursor, Read};
 
 #[global_allocator]
 static ALLOCATOR: AllocDisabler = AllocDisabler;
@@ -13,6 +13,84 @@ fn encode(samples: &[f32], channels: u16, rate: u32, format: Format) -> Vec<u8> 
         w.write(block).unwrap();
     }
     w.finish().unwrap().into_inner()
+}
+
+type Heard = Option<(u16, u32, Vec<u64>)>;
+
+/// 音を最後まで読んで、`finish` まで通ったものだけ。
+fn heard<R: Read, T>(
+    opened: Result<WavReader<R>, Error>,
+    finish: impl Fn(WavReader<R>) -> Result<T, Error>,
+) -> Heard {
+    let mut reader = opened.ok()?;
+    let mut samples = Vec::new();
+    let mut block = [0.0; 31];
+    loop {
+        let read = reader.read(&mut block).ok()?;
+        if read == 0 {
+            break;
+        }
+        samples.extend(block[..read].iter().map(|x| x.to_bits()));
+    }
+    let shape = (reader.channels(), reader.sample_rate());
+    finish(reader).ok()?;
+    Some((shape.0, shape.1, samples))
+}
+
+/// 戻れない入力から読む。
+fn forward(input: &[u8]) -> Heard {
+    heard(WavReader::forward(input), WavReader::finish)
+}
+
+/// 音の前後にチャンクがあるファイル。
+#[test]
+fn a_file_is_read_forward_to_the_end_of_its_chunks() {
+    let plain = encode(&[0.5, -0.25, 1.0], 1, 48_000, Format::I24);
+    let chunk = |id: &[u8; 4], body: &[u8]| {
+        let size = u32::try_from(body.len()).unwrap().to_le_bytes();
+        let pad = vec![0; body.len() % 2];
+        [id.as_slice(), &size, body, &pad].concat()
+    };
+    let file = |chunks: &[Vec<u8>]| {
+        let body = [b"WAVE".to_vec(), chunks.concat()].concat();
+        chunk(b"RIFF", &body)
+    };
+    let (format, sound) = (
+        chunk(b"fmt ", &plain[20..36]),
+        chunk(b"data", &plain[44..53]),
+    );
+    let list = || chunk(b"LIST", b"abc");
+    let good = file(&[
+        list(),
+        format.clone(),
+        list(),
+        sound.clone(),
+        list(),
+        list(),
+    ]);
+    let sounding = forward(&good).expect("valid");
+    assert_eq!(
+        sounding,
+        heard(WavReader::new(Cursor::new(&good)), Ok).unwrap()
+    );
+    assert_eq!(sounding.2.len(), 3);
+    // 音の途中でやめても、終わりまで確かめて、入力の続きを返す。
+    let longer = [good.as_slice(), b"tail"].concat();
+    let mut reader = WavReader::forward(longer.as_slice()).unwrap();
+    assert_eq!(reader.read(&mut [0.0]).unwrap(), 1);
+    assert_eq!(reader.finish().unwrap(), b"tail");
+    for bad in [
+        file(&[sound.clone(), format.clone()]),
+        file(&[format.clone(), format.clone(), sound.clone()]),
+        file(&[format.clone(), sound.clone(), sound.clone()]),
+        file(&[format.clone(), sound.clone(), format.clone()]),
+        file(&[format.clone(), sound.clone(), b"LIST".to_vec()]),
+        file(&[format.clone(), list()]),
+        good[..good.len() - 1].to_vec(),
+    ] {
+        assert_eq!(forward(&bad), None);
+        assert!(WavReader::new(Cursor::new(&bad)).is_err());
+    }
 }
 
 proptest! {
@@ -50,6 +128,8 @@ proptest! {
         let mut wav=encode(&[2.],1,48000,Format::F32);
         for (b,value) in wav.iter_mut().skip(offset).zip(&data){*b = *value;}
         for input in [&data,&wav] {
+            // 頭から順に読んでも、行き来して読んでも、受け付けるものと、読める音は同じ。
+            prop_assert_eq!(heard(WavReader::new(Cursor::new(input)), Ok), forward(input));
             assert_no_alloc(||{
                 if let Ok(mut r)=WavReader::new(Cursor::new(input)){
                     let mut count=0;

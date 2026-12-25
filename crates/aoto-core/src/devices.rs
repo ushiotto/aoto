@@ -23,9 +23,9 @@
 use serde::{Deserialize, Serialize};
 
 use crate::echo::{DelayMode, DelaySync};
-use crate::ids::DeviceId;
+use crate::ids::{AssetId, DeviceId};
 use crate::parameters::{ParamError, ParamId, ParamValue};
-use crate::project::{BandSwitch, Distortion, Filter, Instrument, SameBits, SatShape};
+use crate::project::{BandSwitch, Distortion, Filter, Instrument, SameBits, SampleMode, SatShape};
 use crate::routing::TrackRole;
 
 /// 1 トラックに置けるデバイスの数の上限 (音源を含む)。
@@ -113,7 +113,7 @@ impl DeviceKind {
     #[must_use]
     pub const fn params(self) -> &'static [ParamId] {
         match self {
-            Self::Instrument => &[ParamId::Instrument],
+            Self::Instrument => SamplerSettings::PARAMS,
             Self::Drive => &[ParamId::DriveDb, ParamId::Distortion],
             Self::Crush => &[ParamId::CrushBits, ParamId::CrushRateHz],
             Self::Filter => &[ParamId::Filter, ParamId::CutoffHz, ParamId::Resonance],
@@ -159,6 +159,10 @@ impl std::fmt::Display for DeviceKind {
 pub enum DeviceSettings {
     Instrument {
         instrument: Instrument,
+        /// サンプラーが鳴らすアセット (なければ鳴らない)。ほかの音源を選んでいるあいだも、覚えている。
+        sample: Option<AssetId>,
+        #[serde(flatten)]
+        sampler: SamplerSettings,
     },
     Drive {
         /// 歪みの入力ゲイン (dB)。0 で歪みなし。
@@ -197,7 +201,7 @@ pub enum DeviceSettings {
 /// 項目の多いデバイスの設定値を、項目とパラメータの対応 1 つから作る (型、`PARAMS`、読み、書き)。
 /// 項目の名前は、JSON でも画面でも、パラメータの名前と同じ。
 macro_rules! settings {
-    ($(#[$doc:meta])* $name:ident; $($param:ident $field:ident: $type:ident $variant:ident,)*) => {
+    ($(#[$doc:meta])* $name:ident $([$($before:ident)*])?; $($param:ident $field:ident: $type:ident $variant:ident,)*) => {
         $(#[$doc])*
         #[derive(Debug, Clone, Copy, Serialize, Deserialize)]
         #[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
@@ -206,7 +210,11 @@ macro_rules! settings {
         }
 
         impl $name {
-            const PARAMS: &'static [ParamId] = &[$(ParamId::$param,)*];
+            /// `[]` に書いたもの (この型の外にある項目) が先に並ぶ。
+            const PARAMS: &'static [ParamId] = &[
+                $($(ParamId::$before,)*)?
+                $(ParamId::$param,)*
+            ];
             /// 項目がそろっているだけの値。[`DeviceSettings::default_of`] が、表の既定値を書き込む。
             const BLANK: Self = Self { $($field: settings!(@blank $variant),)* };
 
@@ -230,6 +238,27 @@ macro_rules! settings {
     (@blank BandSwitch) => { BandSwitch::Disabled };
     (@blank DelaySync) => { DelaySync::Free };
     (@blank DelayMode) => { DelayMode::Stereo };
+    (@blank SampleMode) => { SampleMode::Gated };
+}
+
+settings! {
+    /// サンプラーの設定値。音源がサンプラーでないあいだも、覚えている。
+    SamplerSettings [Instrument];
+    SmpStart smp_start: f32 Number,
+    SmpEnd smp_end: f32 Number,
+    SmpRoot smp_root: f32 Number,
+    SmpFine smp_fine: f32 Number,
+    SmpMode smp_mode: SampleMode SampleMode,
+    SmpReverse smp_reverse: BandSwitch BandSwitch,
+    SmpLoop smp_loop: BandSwitch BandSwitch,
+    SmpLoopStart smp_loop_start: f32 Number,
+    SmpLoopEnd smp_loop_end: f32 Number,
+    SmpLoopFadeMs smp_loop_fade_ms: f32 Number,
+    SmpAttackMs smp_attack_ms: f32 Number,
+    SmpDecayMs smp_decay_ms: f32 Number,
+    SmpSustain smp_sustain: f32 Number,
+    SmpReleaseMs smp_release_ms: f32 Number,
+    SmpGainDb smp_gain_db: f32 Number,
 }
 
 settings! {
@@ -310,6 +339,8 @@ impl DeviceSettings {
         let mut settings = match kind {
             DeviceKind::Instrument => Self::Instrument {
                 instrument: Instrument::Saw,
+                sample: None,
+                sampler: SamplerSettings::BLANK,
             },
             DeviceKind::Drive => Self::Drive {
                 drive_db: 0.0,
@@ -341,11 +372,30 @@ impl DeviceSettings {
         settings
     }
 
+    /// 音源が覚えている、サンプラーのアセット。
+    #[must_use]
+    pub const fn sample(&self) -> Option<AssetId> {
+        match self {
+            Self::Instrument { sample, .. } => *sample,
+            Self::Drive { .. }
+            | Self::Crush { .. }
+            | Self::Filter { .. }
+            | Self::Gain { .. }
+            | Self::Eq(_)
+            | Self::Delay(_)
+            | Self::Reverb(_)
+            | Self::Saturator { .. } => None,
+        }
+    }
+
     /// `param` の値。このデバイスにないパラメータなら `None`。
     #[must_use]
     pub fn get(&self, param: ParamId) -> Option<ParamValue> {
         match (self, param) {
-            (Self::Instrument { instrument }, ParamId::Instrument) => Some((*instrument).into()),
+            (Self::Instrument { instrument, .. }, ParamId::Instrument) => {
+                Some((*instrument).into())
+            }
+            (Self::Instrument { sampler, .. }, param) => sampler.get(param),
             (Self::Drive { drive_db, .. }, ParamId::DriveDb) => Some((*drive_db).into()),
             (Self::Drive { distortion, .. }, ParamId::Distortion) => Some((*distortion).into()),
             (Self::Crush { crush_bits, .. }, ParamId::CrushBits) => Some((*crush_bits).into()),
@@ -368,8 +418,7 @@ impl DeviceSettings {
             }
             (Self::Saturator { sat_mix, .. }, ParamId::SatMix) => Some((*sat_mix).into()),
             (
-                Self::Instrument { .. }
-                | Self::Drive { .. }
+                Self::Drive { .. }
                 | Self::Crush { .. }
                 | Self::Filter { .. }
                 | Self::Gain { .. }
@@ -384,9 +433,12 @@ impl DeviceSettings {
     fn write(&mut self, param: ParamId, value: ParamValue) -> bool {
         use ParamValue::Number;
         match (self, param, value) {
-            (Self::Instrument { instrument }, ParamId::Instrument, ParamValue::Instrument(v)) => {
-                *instrument = v;
-            }
+            (
+                Self::Instrument { instrument, .. },
+                ParamId::Instrument,
+                ParamValue::Instrument(v),
+            ) => *instrument = v,
+            (Self::Instrument { sampler, .. }, param, value) => return sampler.write(param, value),
             (Self::Drive { drive_db, .. }, ParamId::DriveDb, Number(v)) => *drive_db = v,
             (Self::Drive { distortion, .. }, ParamId::Distortion, ParamValue::Distortion(v)) => {
                 *distortion = v;
@@ -457,6 +509,7 @@ impl PartialEq for DeviceSettings {
     fn eq(&self, other: &Self) -> bool {
         let kind = self.kind();
         kind == other.kind()
+            && self.sample() == other.sample()
             && kind
                 .params()
                 .iter()
