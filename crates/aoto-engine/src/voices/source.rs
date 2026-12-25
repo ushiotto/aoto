@@ -1,12 +1,17 @@
-//! 3 つの音源 (saw / kick / hat) の発音 1 つぶん。位相と包絡を状態として持ち、1 フレームずつ進む。
+//! 音源の発音 1 つぶん。位相と包絡を状態として持ち、1 フレームずつ進む。ここにあるのは saw / kick / hat で、
+//! サンプラーは [`super::sampler`]。
 //!
 //! 部品は [`crate::synth`] のもの (段差をならすノコギリ波のオシレーター、白色雑音、音程の式)。
 //! 音の中身は [`super`] の「音」。
 
 use std::f64::consts::TAU;
 
-use aoto_core::{Instrument, SampleRate, TICKS_PER_BEAT};
+use aoto_core::{Instrument, Project, SampleRate, Track, TICKS_PER_BEAT};
+use aoto_pcm::Samples;
 
+use super::kernel::Kernels;
+use super::sampler::{Patch, Sampler};
+use crate::chain::Frame;
 use crate::plan::PlannedNote;
 use crate::synth::noise::WhiteNoise;
 use crate::synth::osc::{Oscillator, Waveform};
@@ -55,6 +60,40 @@ pub struct Tuning {
     kick_amp_decay: f64,
     /// いまのテンポでの、1 tick の秒数。
     seconds_per_tick: f64,
+    /// サンプルを読む補間の表 (制御側で作ったものへの参照)。
+    kernels: &'static Kernels,
+}
+
+/// 音作りの済んだ音源。計画が、トラックごとに 1 つ持つ。
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) enum Source {
+    Saw,
+    Kick,
+    Hat,
+    /// 音がまだなければ `None`: ノートは鳴らない (届いたあとのノートから鳴る)。
+    Sampler(Option<Patch>),
+}
+
+impl Source {
+    /// `track` の音源を、`rate` のエンジンのために用意する。
+    pub(crate) fn of(
+        project: &Project,
+        track: &Track,
+        samples: &Samples,
+        rate: SampleRate,
+    ) -> Self {
+        match track.instrument() {
+            Instrument::Saw => Self::Saw,
+            Instrument::Kick => Self::Kick,
+            Instrument::Hat => Self::Hat,
+            Instrument::Sampler => {
+                let asset = track.sample().and_then(|id| project.asset(id.into()).ok());
+                let sample = asset.and_then(|asset| samples.get(&asset.source));
+                let settings = track.devices.first().map(|device| &device.settings);
+                Self::Sampler(Patch::of(settings, sample, rate))
+            }
+        }
+    }
 }
 
 fn frames(seconds: f64, sample_rate: f64) -> u32 {
@@ -91,6 +130,7 @@ impl Tuning {
             kick_sweep_decay: (-frame / KICK_SWEEP_SECONDS).exp(),
             kick_amp_decay: (-frame / KICK_DECAY_SECONDS).exp(),
             seconds_per_tick: 0.0,
+            kernels: Kernels::shared(),
         }
     }
 
@@ -317,11 +357,34 @@ impl Hat {
 }
 
 /// 発音 1 つ。
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 pub(super) enum Voice {
     Saw(Saw),
     Kick(Kick),
     Hat(Hat),
+    Sampler(Sampler),
+}
+
+/// 発音が足す先: モノラルの音源の和と、ステレオの音源 (サンプラー) の和。同じ長さ。
+pub(crate) struct Bus<'a> {
+    pub(crate) mono: &'a mut [f64],
+    pub(crate) stereo: &'a mut [Frame],
+    /// `stereo` に足したか。
+    pub(crate) sampled: bool,
+}
+
+impl<'a> Bus<'a> {
+    pub(crate) const fn new(mono: &'a mut [f64], stereo: &'a mut [Frame]) -> Self {
+        Self {
+            mono,
+            stereo,
+            sampled: false,
+        }
+    }
+
+    pub(super) fn is_empty(&self) -> bool {
+        self.mono.is_empty()
+    }
 }
 
 /// 1 フレームずつ進む発音。
@@ -359,13 +422,13 @@ fn add(voice: &mut impl Ticking, out: &mut [f64]) -> usize {
 /// [`add`] と同じだが、`fade` の倍率を掛ける。消えきったら、そこでやめる。
 fn add_fading(voice: &mut impl Ticking, fade: &mut Fade, out: &mut [f64]) -> usize {
     for (count, sample) in out.iter_mut().enumerate() {
-        if voice.done() || fade.left == 0 {
-            fade.left = 0;
-            return count;
+        if voice.done() {
+            fade.finish();
         }
-        *sample += voice.tick() * fade.gain;
-        fade.left -= 1;
-        fade.gain -= fade.step;
+        let Some(gain) = fade.tick() else {
+            return count;
+        };
+        *sample += voice.tick() * gain;
     }
     out.len()
 }
@@ -392,21 +455,35 @@ impl Fade {
     pub(super) const fn is_over(&self) -> bool {
         self.left == 0
     }
+
+    /// もう消えきったものとする (発音のほうが先に終わった)。
+    pub(super) const fn finish(&mut self) {
+        self.left = 0;
+    }
+
+    /// いまの倍率を返してから 1 フレーム進む。消えきっていれば `None`。
+    #[inline]
+    pub(super) fn tick(&mut self) -> Option<f64> {
+        let gain = self.gain;
+        self.left = self.left.checked_sub(1)?;
+        self.gain -= self.step;
+        Some(gain)
+    }
 }
 
 impl Voice {
-    /// `note` を `instrument` で鳴らし始める。
-    pub(super) fn start(instrument: Instrument, note: &PlannedNote, tuning: &Tuning) -> Self {
+    /// `note` を `source` で鳴らし始める。鳴らすものがなければ (サンプルがまだない) `None`。
+    pub(super) fn start(source: &Source, note: &PlannedNote, tuning: &Tuning) -> Option<Self> {
         let velocity = f64::from(note.velocity) / 127.0;
         let increment = tuning.increment(note.pitch);
-        match instrument {
-            Instrument::Saw => Self::Saw(Saw {
+        Some(match source {
+            Source::Saw => Self::Saw(Saw {
                 oscillator: Oscillator::new(),
                 increment,
                 gate: Gate::open(tuning.attack_frames),
                 amp: velocity * SAW_AMP,
             }),
-            Instrument::Kick => Self::Kick(Kick {
+            Source::Kick => Self::Kick(Kick {
                 phase: 0.0,
                 increment,
                 sweep: increment * tuning.kick_sweep,
@@ -416,7 +493,7 @@ impl Voice {
                 gate: Gate::open(0),
                 amp: velocity * KICK_AMP,
             }),
-            Instrument::Hat => {
+            Source::Hat => {
                 // 種は、ノートの ID だけで決まる: 同じノートは、どの回でも同じ音で (再生位置によらない)、
                 // ほかのノートを足しても消しても変わらない。
                 let mut noise = WhiteNoise::new(Hat::seed(note));
@@ -434,7 +511,18 @@ impl Voice {
                 hat.tune(increment, tuning);
                 Self::Hat(hat)
             }
-        }
+            Source::Sampler(patch) => Self::sampler(patch.as_ref(), note, tuning, 0)?,
+        })
+    }
+
+    fn sampler(
+        patch: Option<&Patch>,
+        note: &PlannedNote,
+        tuning: &Tuning,
+        age: u64,
+    ) -> Option<Self> {
+        let velocity = f64::from(note.velocity) / 127.0;
+        Sampler::at(patch?, tuning.kernels, note.pitch, velocity, age).map(Self::Sampler)
     }
 
     /// `note` を、発音から `age` フレームたったところから鳴らし始める (途中から鳴らす)。状態は、発音からの経過の式で
@@ -444,13 +532,17 @@ impl Voice {
     /// - saw: 位相は `age × 進み` の小数部分、立ち上がりは `age` フレームめの値。
     /// - kick: 位相は音程の落ち方を `age` フレームぶん積分した式、音程の上乗せと音量は指数の式。
     /// - hat: 矩形波の位相は整数の掛け算 (ちょうど同じ値)、雑音は `age` 個めから (ちょうど同じ列)、音量は指数の式。
+    /// - サンプラー: 読む位置は整数の掛け算 (ちょうど同じ位置)、音量は指数の式。
     pub(super) fn resume(
-        instrument: Instrument,
+        source: &Source,
         note: &PlannedNote,
         tuning: &Tuning,
         age: u64,
     ) -> Option<Self> {
-        let mut voice = Self::start(instrument, note, tuning);
+        if let Source::Sampler(patch) = source {
+            return Self::sampler(patch.as_ref(), note, tuning, age);
+        }
+        let mut voice = Self::start(source, note, tuning)?;
         #[expect(
             clippy::cast_precision_loss,
             reason = "経過フレーム数は、2^53 (48 kHz で 5900 年) よりずっと小さい"
@@ -479,6 +571,7 @@ impl Voice {
                 hat.previous = hat.noise.tick();
                 hat.level = (hat.decay.ln() * frames).exp();
             }
+            Self::Sampler(_) => {}
         }
         (!voice.done()).then_some(voice)
     }
@@ -504,17 +597,29 @@ impl Voice {
                 kick.increment = increment;
             }
             Self::Hat(hat) => hat.tune(increment, tuning),
+            Self::Sampler(sampler) => sampler.retune(pitch, ratio),
         }
     }
 
-    /// 鍵を離す。いまの音量から [`RELEASE_SECONDS`] かけて消える。
+    /// 鍵を離す。いまの音量から [`RELEASE_SECONDS`] かけて消える。サンプラーは、設定のリリースの長さで消える
+    /// (ワンショットは、離しても鳴り続ける)。
     pub(super) fn release(&mut self, tuning: &Tuning) {
         let gate = match self {
             Self::Saw(saw) => &mut saw.gate,
             Self::Kick(kick) => &mut kick.gate,
             Self::Hat(hat) => &mut hat.gate,
+            Self::Sampler(sampler) => return sampler.release(),
         };
         gate.close(tuning.release_frames);
+    }
+
+    /// 止める (クリップを止めた・替えた、再生位置を移した)。離しても鳴り続けるワンショットも、ここで消える。
+    /// もう離してあるほかの発音には、何もしない。
+    pub(super) fn stop(&mut self, tuning: &Tuning) {
+        match self {
+            Self::Saw(_) | Self::Kick(_) | Self::Hat(_) => self.release(tuning),
+            Self::Sampler(sampler) => sampler.stop(),
+        }
     }
 
     /// 鳴り終わったか。
@@ -523,24 +628,33 @@ impl Voice {
             Self::Saw(saw) => saw.done(),
             Self::Kick(kick) => kick.done(),
             Self::Hat(hat) => hat.done(),
+            Self::Sampler(sampler) => sampler.done(),
         }
     }
 
-    /// 次の `out.len()` フレームを `out` に足す。足したフレーム数 (鳴り終わるまで) を返す。
-    pub(super) fn render(&mut self, out: &mut [f64]) -> usize {
+    /// `out` の長さだけのフレームを足す。足したフレーム数 (鳴り終わるまで) を返す。
+    pub(super) fn render(&mut self, out: &mut Bus<'_>) -> usize {
         match self {
-            Self::Saw(saw) => add(saw, out),
-            Self::Kick(kick) => add(kick, out),
-            Self::Hat(hat) => add(hat, out),
+            Self::Saw(saw) => add(saw, out.mono),
+            Self::Kick(kick) => add(kick, out.mono),
+            Self::Hat(hat) => add(hat, out.mono),
+            Self::Sampler(sampler) => {
+                out.sampled = true;
+                sampler.render(None, out.stereo)
+            }
         }
     }
 
-    /// 次の `out.len()` フレームを、`fade` で消しながら `out` に足す。
-    pub(super) fn render_fading(&mut self, fade: &mut Fade, out: &mut [f64]) -> usize {
+    /// [`render`](Self::render) と同じだが、`fade` で消しながら足す。
+    pub(super) fn render_fading(&mut self, fade: &mut Fade, out: &mut Bus<'_>) -> usize {
         match self {
-            Self::Saw(saw) => add_fading(saw, fade, out),
-            Self::Kick(kick) => add_fading(kick, fade, out),
-            Self::Hat(hat) => add_fading(hat, fade, out),
+            Self::Saw(saw) => add_fading(saw, fade, out.mono),
+            Self::Kick(kick) => add_fading(kick, fade, out.mono),
+            Self::Hat(hat) => add_fading(hat, fade, out.mono),
+            Self::Sampler(sampler) => {
+                out.sampled = true;
+                sampler.render(Some(fade), out.stereo)
+            }
         }
     }
 }

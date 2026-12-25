@@ -9,6 +9,7 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::Duration;
 
+use aoto_app::SAMPLE_BUDGET_BYTES;
 use aoto_audiofile::{Format, WavWriter};
 use aoto_core::{
     AssetRef, Catalog, ClipRef, Command, Launch, MixParam, Project, ProjectView, Revision, Runtime,
@@ -19,6 +20,7 @@ use aoto_ipc::{
     Answer, AudioChange, BufferChoice, ChannelPair, DeviceChoice, DocumentId, Expected, Failure,
     FileIdentity, Job, JobId, JobState, MidiInputs, RateChoice, Request, Response, Shown,
 };
+use aoto_pcm::Samples;
 use clap::{Parser, Subcommand};
 
 #[cfg(test)]
@@ -457,6 +459,7 @@ fn render(
     source: Option<&Path>,
     runtime: &Runtime,
     order: &Rendering,
+    samples: &Samples,
 ) -> Result<Stats, CliError> {
     let Rendering {
         out,
@@ -491,7 +494,7 @@ fn render(
         runtime,
         sample_rate,
         frame_count(seconds, sample_rate),
-        Export { click },
+        Export { click, samples },
         |samples| writer.write(samples),
     )?;
     writer.finish()?;
@@ -573,10 +576,27 @@ fn run_with(cli: &Cli, socket: &Path) -> Result<String, CliError> {
             sample_rate: *sample_rate,
             format: *format,
         };
-        let stats = render(&view.project, source.as_deref(), &runtime, &order)?;
-        return Ok(serde_json::to_string_pretty(&stats)?);
+        // 起動中のアプリの音も、ファイルから読み直す: 音そのものは、アプリからは受け取らない。
+        let folder = shown.files.asset_folder.as_deref().map(Path::new);
+        let sounds = aoto_app::gather(&view.project, folder, SAMPLE_BUDGET_BYTES);
+        let samples = sounds.samples();
+        let stats = render(&view.project, source.as_deref(), &runtime, &order, samples)?;
+        return Ok(serde_json::to_string_pretty(&Rendered {
+            stats,
+            samples: sounds.states(),
+        })?);
     }
     Ok(serde_json::to_string_pretty(&shown)?)
+}
+
+/// 書き出しの結果。
+#[derive(serde::Serialize)]
+struct Rendered<'a> {
+    #[serde(flatten)]
+    stats: Stats,
+    /// サンプラーが使っている音の状態。`ready` でない音のトラックは、無音で書き出してある。
+    #[serde(skip_serializing_if = "<[_]>::is_empty")]
+    samples: &'a [aoto_ipc::SampleState],
 }
 
 /// 操作を、`aoto-app` に渡す依頼にする。`show` と `render` は、どちらも見せてもらうだけ。
@@ -1593,6 +1613,64 @@ mod tests {
             started: None,
             files: Box::default(),
         }
+    }
+
+    /// 書き出しは、選んだサンプルを読んで鳴らす。起動中のアプリのものも、答えにあるフォルダから。読めなければ、無音で書き出し、
+    /// どの音が鳴らないかを言う。
+    #[test]
+    fn a_render_plays_the_chosen_sample_and_names_the_ones_it_could_not_read() {
+        let dir = temp("render-sample");
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("dir");
+        let project = dir.join("song.aoto");
+        let tone: Vec<f32> = (0..24_000).map(|n| (n as f32 * 0.05).sin() * 0.5).collect();
+        let file = std::fs::File::create(dir.join("tone.wav")).expect("create");
+        let mut writer = WavWriter::new(file, 1, 48_000, Format::F32).expect("format");
+        writer.write(&tone).expect("write");
+        writer.finish().expect("finish");
+        let cli = |live: bool, args: &[&str]| Cli {
+            project: project.clone(),
+            live,
+            expected_revision: None,
+            expected_document: None,
+            gesture: None,
+            action: parse(args),
+        };
+        let tone = dir.join("tone.wav").to_string_lossy().into_owned();
+        for args in [
+            &["track-add", "Keys"][..],
+            &["scene-add", "A"],
+            &["clip-set", "1", "1", "Riff"],
+            &["note-add", "1", "1", "60", "0", "1"],
+            &["asset-import", &tone],
+            &["track-set-sample", "1", "1"],
+        ] {
+            run(&cli(false, args)).unwrap_or_else(|error| panic!("{args:?}: {error}"));
+        }
+        let wav = dir.join("out.wav").to_string_lossy().into_owned();
+        let render = ["render", &wav, "--bars", "1", "--scene", "1"];
+        let json = |text: String| serde_json::from_str::<serde_json::Value>(&text).expect("json");
+        let from_file = json(run(&cli(false, &render)).expect("render"));
+        assert_eq!(from_file["samples"][0]["state"], "ready");
+        let peak = from_file["peak_db"].as_f64().expect("a sound");
+        assert!((-20.0..0.0).contains(&peak), "{peak}");
+        let sound = std::fs::read(&wav).expect("wav");
+
+        // 起動中のアプリの、保存していない文書でも (フォルダは、答えにあるもの)。
+        let folder = dir.join("song.aoto.assets");
+        let mut answer = opened(&project);
+        answer.path = None;
+        answer.files.asset_folder = Some(folder.to_string_lossy().into_owned());
+        let app = MockApp::answering("render-sample", answer);
+        let live = run_with(&cli(true, &render), &app.socket).expect("live render");
+        assert_eq!(json(live), from_file);
+        assert_eq!(std::fs::read(&wav).expect("wav"), sound);
+
+        std::fs::remove_dir_all(&folder).expect("remove");
+        let silent = json(run(&cli(false, &render)).expect("render"));
+        assert_eq!(silent["samples"][0]["state"], "missing");
+        assert!(silent["peak_db"].is_null());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     // 独立レビュー (#77): `aoto --project x.aoto render x.aoto --scene 3` が成功し、

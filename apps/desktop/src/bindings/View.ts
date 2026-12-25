@@ -16,6 +16,7 @@ import type { RefusedRoutes } from "./RefusedRoutes";
 import type { ResultOf } from "./ResultOf";
 import type { Revision } from "./Revision";
 import type { Runtime } from "./Runtime";
+import type { SampleState } from "./SampleState";
 
 /**
  * 画面が描くのに必要なものすべて。
@@ -86,6 +87,16 @@ audio?: AudioReport,
  * 答えるたびにディスクを見るので、通し番号が同じでも、外でファイルが動かされれば変わる。
  */
 asset_files?: Array<AssetState>, 
+/**
+ * 音声ファイルを使っているとき: そのフォルダ。
+ */
+asset_folder?: string, 
+/**
+ * サンプラーが使っている音 (`project.assets` と同じ順) の、読み込みの状態。`ready` のほかは、そのトラックは鳴らない。
+ * `asset_files` はファイルが**いま**どう見えるか、こちらは鳴らす側が何を持っているか: 読み込んだあとにファイルがなくなっても、
+ * 鳴りつづける。使っている音がないか、音を読み込まないアプリなら、項目ごと出ない。
+ */
+samples?: Array<SampleState>, 
 /**
  * 足りない音声ファイルがあるとき: 探したフォルダと、戻し方。
  */

@@ -3,12 +3,15 @@
 //! 準備は、`app` の錠を持たずに進む ([`Work::run`])。錠を取るのは、始める依頼と、終わった準備を渡す
 //! `App::execute` だけ: どちらも短い。だから、準備のあいだも、停止・編集・`show`・音声の刻みは、いつもどおり進む。
 //! スレッドは 1 本で足りる: 仕事は 1 度に 1 つで、決めるのは `App` (`aoto_app::jobs`)。
+//!
+//! サンプラーの音の読み込み ([`Load`]) も同じ形だが、別のスレッドで進める ([`keep_loading`]): 長い取り込みの後ろに並ばず、
+//! 取り込みを待たせもしない。
 
 use std::sync::mpsc::{Receiver, Sender};
 use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
-use aoto_app::{App, Work, Worker};
+use aoto_app::{App, Load, SampleLoader, Work, Worker, SAMPLE_BUDGET_BYTES};
 use aoto_ipc::{Job, JobChange, JobEnd, JobId, Request, View};
 use tauri::{Emitter, Manager};
 
@@ -18,6 +21,9 @@ use super::{notify_window, report, AppState};
 pub const JOB_CHANGED: &str = "job_changed";
 /// 画面が始めた仕事が終わったことを、画面に知らせるイベントの名前 ([`JobEnd`])。
 pub const JOB_ENDED: &str = "job_ended";
+
+/// サンプラーの音の読み込みが進んだことを、いまの表示 ([`View`]) で画面に知らせるイベントの名前。
+pub const SAMPLES_CHANGED: &str = "samples_changed";
 
 /// 仕事が進んでいるあいだ、変わっていなくても知らせ直すまでの刻みの数 (約 1 秒)。読み込み直した画面にも届くように。
 const REPEAT: u32 = 20;
@@ -56,7 +62,32 @@ impl Worker for Channel {
     }
 }
 
+struct Loads(Sender<Load>);
+
+impl SampleLoader for Loads {
+    fn load(&mut self, load: Load) -> Result<(), String> {
+        self.0.send(load).map_err(|error| error.to_string())
+    }
+}
+
 impl AppState {
+    /// サンプラーの音を、このあと [`keep_loading`] が読むようにする。
+    pub fn with_loads(self) -> (Self, Receiver<Load>) {
+        let (loads, received) = std::sync::mpsc::channel();
+        let app: App = self
+            .app
+            .into_inner()
+            .unwrap_or_else(PoisonError::into_inner);
+        let app = Mutex::new(app.with_loader(Loads(loads), SAMPLE_BUDGET_BYTES));
+        (Self { app, ..self }, received)
+    }
+
+    /// 音を 1 つ読んで、アプリに渡す。`app` の錠は、読み終えてから取る。
+    pub fn load_through(&self, load: Load) -> Result<View, aoto_app::Error> {
+        let loaded = load.run();
+        self.app().execute(loaded)
+    }
+
     /// 仕事を、このあと [`keep_working`] が進めるようにする。
     pub fn with_jobs(self) -> (Self, Receiver<Work>) {
         let (works, received) = std::sync::mpsc::channel();
@@ -140,6 +171,26 @@ pub fn keep_working(handle: tauri::AppHandle, works: Receiver<Work>) {
                 }
                 Told::External(view, request) => notify_window(&handle, *view, request),
                 Told::Nothing => {}
+            }
+        }
+    });
+}
+
+/// 音を読むスレッドを起こす。アプリが終わるまで、頼まれた音を 1 つずつ読み、鳴らせるようになった (読めなかった) ことを
+/// 画面に知らせる。
+pub fn keep_loading(handle: tauri::AppHandle, loads: Receiver<Load>) {
+    std::thread::spawn(move || {
+        for load in loads {
+            let told = handle
+                .state::<AppState>()
+                .load_through(load)
+                .map_err(|error| error.to_string())
+                .and_then(|view| {
+                    let told = handle.emit(SAMPLES_CHANGED, view);
+                    told.map_err(|error| error.to_string())
+                });
+            if let Err(e) = told {
+                report(format_args!("could not notify the window: {e}"));
             }
         }
     });

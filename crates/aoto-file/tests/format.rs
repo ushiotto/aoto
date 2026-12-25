@@ -6,7 +6,7 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-use aoto_core::{Command, Instrument, ParamId, Project, Session};
+use aoto_core::{Command, DeviceKind, DeviceSettings, Instrument, ParamId, Project, Session};
 use aoto_file::format::{decode, encode, migrate, FORMAT};
 use aoto_file::CURRENT_VERSION;
 use serde_json::{json, Value};
@@ -122,13 +122,23 @@ fn before_devices(mut value: Value) -> Value {
                 if let Some(Value::Array(devices)) = fields.remove("devices") {
                     let kinds: Vec<&Value> = devices.iter().map(|device| &device["kind"]).collect();
                     assert_eq!(kinds, ["instrument", "drive", "crush", "filter", "gain"]);
+                    // サンプラーの設定は、版 13 から。上げると、既定の設定が入る。
+                    let sampler = json!(DeviceSettings::default_of(DeviceKind::Instrument));
+                    let is_sampler = |key: &str| key == "sample" || key.starts_with("smp_");
                     for device in devices {
                         assert_eq!(device["bypassed"], false);
                         let Value::Object(device) = device else {
                             panic!("a device is an object")
                         };
-                        let own =
-                            |key: &String| !["id", "bypassed", "kind"].contains(&key.as_str());
+                        let own = |key: &String| {
+                            !["id", "bypassed", "kind"].contains(&key.as_str()) && !is_sampler(key)
+                        };
+                        for (key, value) in device.iter().filter(|(key, _)| is_sampler(key)) {
+                            assert_eq!(
+                                value, &sampler[key],
+                                "版 12 までの形には、既定の設定しか書けません"
+                            );
+                        }
                         fields.extend(device.into_iter().filter(|(key, _)| own(key)));
                     }
                 }
@@ -1437,7 +1447,7 @@ proptest::proptest! {
     ) {
         // 版 3 のトラックは、決まった 5 つのデバイスぶんの項目しか持てない。チェーンの並びとミキサーを変えるコマンドと、
         // 音声ファイルのコマンド (版 9 から) は使わない。
-        let reshapes = |command: &Command| matches!(
+        let reshapes = |command: &Command| aoto_core::strategies::needs_the_sampler(command) || matches!(
             command,
             Command::ReturnAdd { .. }
                 | Command::GroupAdd { .. }

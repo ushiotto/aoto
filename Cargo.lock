@@ -126,6 +126,8 @@ dependencies = [
  "aoto-core",
  "aoto-file",
  "aoto-ipc",
+ "aoto-pcm",
+ "cap",
  "proptest",
  "serde_json",
  "thiserror 2.0.21",
@@ -150,8 +152,10 @@ dependencies = [
  "aoto-engine",
  "aoto-file",
  "aoto-ipc",
+ "aoto-pcm",
  "clap",
  "proptest",
+ "serde",
  "serde_json",
  "thiserror 2.0.21",
 ]
@@ -177,6 +181,7 @@ dependencies = [
  "aoto-core",
  "aoto-engine",
  "aoto-ipc",
+ "aoto-pcm",
  "assert_no_alloc",
  "coremidi",
  "cpal",
@@ -194,6 +199,7 @@ name = "aoto-engine"
 version = "0.1.0"
 dependencies = [
  "aoto-core",
+ "aoto-pcm",
  "assert_no_alloc",
  "proptest",
  "rtrb",
@@ -208,6 +214,7 @@ dependencies = [
  "aoto-audiofile",
  "aoto-core",
  "aoto-engine",
+ "aoto-pcm",
  "proptest",
  "rustix",
  "serde",
@@ -226,6 +233,7 @@ dependencies = [
  "aoto-engine",
  "aoto-file",
  "aoto-ipc",
+ "aoto-pcm",
  "assert_no_alloc",
  "proptest",
  "serde",
@@ -252,6 +260,14 @@ version = "0.1.0"
 dependencies = [
  "proptest",
  "thiserror 2.0.21",
+]
+
+[[package]]
+name = "aoto-pcm"
+version = "0.1.0"
+dependencies = [
+ "aoto-core",
+ "proptest",
 ]
 
 [[package]]

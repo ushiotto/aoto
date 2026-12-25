@@ -34,7 +34,7 @@ static ALLOCATOR: AllocDisabler = AllocDisabler;
 
 /// 起動直後と同じ状態 (`main` が作るもの) と、テスト用のデバイスの層。本物のデバイスは開かない。
 /// 流れは、`devices` の先頭 (システムの既定の出力) で動いている。
-fn state_with(devices: Vec<aoto_ipc::AudioDevice>) -> (AppState, Mock) {
+pub(super) fn state_with(devices: Vec<aoto_ipc::AudioDevice>) -> (AppState, Mock) {
     let mock = Mock::with(devices);
     let audio = Controller::new(mock.clone(), Preferences::nowhere(), || 0);
     let state = AppState::starting_from(Session::demo(), audio, Err(NO_RECOVERY));

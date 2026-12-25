@@ -70,6 +70,8 @@
 //! - **kick**: 基音の [`KICK_SWEEP_RATIO`] + 1 倍から基音へ落ちるサイン波。音量は指数で減る。
 //! - **hat**: 矩形波 6 本と、高域の雑音。音量は指数で減り、ノートが長いほどゆっくり減る。
 //!   雑音は発音ごとに持ち、種はノートの ID で決まる。
+//! - **sampler**: 読み込んだ音を、ノートの高さに合わせた速さで読む (`sampler.rs` の先頭)。ほかの 3 つと違って、ステレオで鳴り、
+//!   鳴り始めたときの設定を最後まで使い、消音からの消え方と、消音で消えるかどうかも、設定で決まる。
 //!
 //! kick と hat は、音量が [`SILENCE`] (-120 dB) を下回ったフレームで鳴り終わる。
 //! だから、すべての発音が終わったあと、エフェクトに入る前の音は、ちょうど 0 が続く。
@@ -91,10 +93,14 @@
 //! | kick・hat | 消音まで計算し続ける | -120 dB を下回ったら終わり (差は 1e-6 未満) |
 //! | 出力のごく小さい値 | 32-bit float の非正規化数も出す | 非正規化数になる値 (-758 dB 未満) は 0 |
 
+mod kernel;
 mod pool;
+mod sampler;
 mod source;
 
 pub use pool::Pool;
+pub use sampler::{EDGE_SECONDS, LONG_LOOP_SECONDS};
+pub(crate) use source::{Bus, Source};
 pub use source::{
     Tuning, ATTACK_SECONDS, HAT_AMP, HAT_PARTIALS, KICK_AMP, KICK_DECAY_SECONDS, KICK_SWEEP_RATIO,
     KICK_SWEEP_SECONDS, MAX_HAT_DECAY_SECONDS, MIN_HAT_DECAY_SECONDS, RELEASE_SECONDS, SAW_AMP,

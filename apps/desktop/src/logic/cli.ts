@@ -53,6 +53,8 @@ const POSITIONALS: { readonly [T in Command["type"]]: readonly Fields<T>[] } = {
   asset_add: ["source"],
   asset_remove: ["asset"],
   asset_replace: ["asset", "source"],
+  track_set_sample: ["track", "asset"],
+  track_clear_sample: ["track"],
   time_signature_set: ["numerator", "denominator"],
   loop_set: ["start", "end"],
   loop_set_enabled: ["enabled"],

@@ -16,6 +16,9 @@
 //! 頭に戻した ([`crate::Engine::reset`])。曲の開始と停止は、弾いた音に触らない。音源を替えても、鳴っている音は、
 //! 鍵を離すまで前の音源で鳴る。
 //!
+//! サンプラーのワンショットは、鍵を離しても区間の終わりまで鳴る。上の「必ず離す」ときと、`CC 120` では、ワンショットも止める
+//! (設定のリリースの長さで消える)。ペダルや `CC 123` は、指を離したのと同じなので、止めない。
+//!
 //! 別の文書にすると、鍵は忘れ、ペダルとベンドは残す (足と手は、文書と一緒に離れたりしない)。まだ受け取っていなかったイベントは、
 //! 新しい文書で効く。
 //!
@@ -81,7 +84,7 @@ struct Key {
     source: LiveSource,
     channel: u8,
     number: u8,
-    /// 弾いた順の番号とチャンネル ([`Strike::tag`])。
+    /// 弾いた順の番号と、入力とチャンネル ([`Strike::tag`])。
     tag: u64,
     /// 指で押さえているか。偽なら、ペダルだけで伸びている。
     down: bool,
@@ -104,7 +107,40 @@ impl Channel {
     };
 }
 
-/// 鍵 1 つの発音。`index` は表の中の場所、`tag` は同じ場所の前の鍵と見分ける印で、下の 4 bit がチャンネル。
+/// 印 ([`Strike::tag`]) の下の 4 bit はチャンネル、その上の 32 bit は入力、残りは弾いた順の番号。
+const SOURCE_SHIFT: u32 = 4;
+const ORDER_SHIFT: u32 = 36;
+
+/// 弾いた音の集まり。鍵を離したあとも鳴り続ける発音 (鍵の表には、もうない) を、印だけで選ぶ。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Group {
+    mask: u64,
+    value: u64,
+}
+
+impl Group {
+    pub(crate) const ALL: Self = Self { mask: 0, value: 0 };
+
+    pub(crate) fn channel(channel: u8) -> Self {
+        Self {
+            mask: 0x0F,
+            value: u64::from(channel & 0x0F),
+        }
+    }
+
+    fn source(source: LiveSource) -> Self {
+        Self {
+            mask: u64::from(u32::MAX) << SOURCE_SHIFT,
+            value: u64::from(source.0) << SOURCE_SHIFT,
+        }
+    }
+
+    pub(crate) const fn has(self, tag: u64) -> bool {
+        tag & self.mask == self.value
+    }
+}
+
+/// 鍵 1 つの発音。`index` は表の中の場所、`tag` は同じ場所の前の鍵と見分ける印。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Strike {
     pub(crate) index: usize,
@@ -113,16 +149,13 @@ pub(crate) struct Strike {
     pub(crate) velocity: u8,
 }
 
-/// `tag` の発音のチャンネル。
-pub(crate) const fn channel_of(tag: u64) -> u8 {
-    (tag & 0x0F) as u8
-}
-
 /// 発音のしかたを決めた結果を、トラックの発音に当てる側。
 pub(crate) trait Player {
     fn strike(&mut self, strike: Strike, bend: f64);
     /// `index` の場所の、印が `tag` の発音を離す。
     fn release(&mut self, index: usize, tag: u64);
+    /// 離したあとも鳴り続けている、`whose` の発音を止める (サンプラーのワンショット)。
+    fn stop(&mut self, whose: Group);
     /// チャンネルの、鳴っているすべての発音の高さを、`bend` 倍にする。
     fn bend(&mut self, channel: u8, bend: f64);
 }
@@ -158,6 +191,7 @@ impl Keys {
             LiveDeed::Message { source, message } => self.message(source, message, player),
             LiveDeed::Release(source) => {
                 self.lift(player, |key| key.source == source);
+                player.stop(Group::source(source));
                 for channel in 0..16 {
                     if self
                         .channel(channel)
@@ -175,6 +209,7 @@ impl Keys {
             }
             LiveDeed::ReleaseAll => {
                 self.lift(player, |_| true);
+                player.stop(Group::ALL);
                 for channel in 0..16 {
                     self.reset(channel, player);
                 }
@@ -209,7 +244,10 @@ impl Keys {
                     let down = value >= PEDAL_DOWN;
                     self.pedal(channel, down.then_some(source), player);
                 }
-                ALL_SOUND_OFF => self.lift(player, |key| key.channel == channel),
+                ALL_SOUND_OFF => {
+                    self.lift(player, |key| key.channel == channel);
+                    player.stop(Group::channel(channel));
+                }
                 RESET_CONTROLLERS => self.reset(channel, player),
                 ALL_NOTES_OFF.. => {
                     self.sustain(|key| key.channel == channel);
@@ -241,7 +279,7 @@ impl Keys {
         if self.table.iter().all(Option::is_some) {
             // ペダルだけで伸びている鍵 (`down` が偽) が先、その中では古いものが先。
             let oldest = self.table.iter().flatten();
-            let oldest = oldest.min_by_key(|own| (own.down, own.tag >> 4));
+            let oldest = oldest.min_by_key(|own| (own.down, own.tag >> ORDER_SHIFT));
             if let Some(tag) = oldest.map(|own| own.tag) {
                 self.lift(player, |own| own.tag == tag);
             }
@@ -252,7 +290,9 @@ impl Keys {
             return;
         };
         self.struck += 1;
-        let tag = self.struck << 4 | u64::from(channel & 0x0F);
+        let tag = self.struck << ORDER_SHIFT
+            | u64::from(source.0) << SOURCE_SHIFT
+            | u64::from(channel & 0x0F);
         *place = Some(Key {
             source,
             channel,

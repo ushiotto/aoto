@@ -39,11 +39,17 @@ fn a_version_11_file_is_saved_back_with_nothing_changed_but_the_version() {
         let old = fixture(&format!("v11-{name}.aoto"));
         let expected = old.replacen("\"version\":11", "\"version\":12", 1);
         assert_ne!(old, expected);
+        let relabelled = decode(&expected).expect("version 12");
         let session = decode(&old).expect("decode");
         assert_eq!(validate(&session), Ok(()));
         let clips = session.project().tracks.iter().flat_map(|t| &t.clips);
         assert!(clips.flatten().all(|clip| clip.launch.follow.is_none()));
-        assert_eq!(encode(&session).expect("encode"), expected.trim_end());
+        // あとの版で変わるもの (版の番号も) は、どちらにも同じように入る。
+        assert_eq!(
+            encode(&session).expect("encode"),
+            encode(&relabelled).expect("encode"),
+            "{name}"
+        );
         assert_eq!(fixture(&format!("v12-{name}.aoto")), expected, "{name}");
     }
 }

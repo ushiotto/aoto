@@ -99,17 +99,44 @@ impl Identify for Identity {
     }
 }
 
-/// 長さが `length` のはずの `file` を読んだ指紋。長さが違えば `None`。
+/// 長さが `length` のはずのファイルの、読んだバイトをそのまま渡しながら、その指紋を作る読み手。
 ///
-/// 読むのは `length` + 1 バイトまで: 書き足され続けているファイルでも、そこで終わる。
-pub(crate) fn exactly(file: impl Read, length: u64) -> std::io::Result<Option<Identity>> {
-    let mut file = file.take(length.saturating_add(1));
-    let mut hashing = Hashing::default();
-    let mut buffer = vec![0_u8; 64 * 1024];
-    while let Some(read) = read_some(&mut file, &mut buffer)? {
-        hashing.update(read);
+/// 受け取った側が使ったバイト列と、[`Fingerprinting::finish`] の言う指紋は、同じ 1 回の読み取りのもの: あいだに書き換えられる
+/// すきまがない。読むのは `length` + 1 バイトまで: 書き足され続けているファイルでも、そこで終わる。
+pub(crate) struct Fingerprinting<R> {
+    file: std::io::Take<R>,
+    length: u64,
+    hashing: Hashing,
+}
+
+impl<R: Read> Fingerprinting<R> {
+    pub(crate) fn new(file: R, length: u64) -> Self {
+        Self {
+            file: file.take(length.saturating_add(1)),
+            length,
+            hashing: Hashing::default(),
+        }
     }
-    Ok((hashing.bytes() == length).then(|| hashing.finish()))
+
+    /// 残りを終わりまで読んだ指紋。長さが違えば `None`。
+    pub(crate) fn finish(mut self) -> std::io::Result<Option<Identity>> {
+        let mut buffer = vec![0_u8; 64 * 1024];
+        while read_some(&mut self, &mut buffer)?.is_some() {}
+        Ok((self.hashing.bytes() == self.length).then(|| self.hashing.finish()))
+    }
+}
+
+impl<R: Read> Read for Fingerprinting<R> {
+    fn read(&mut self, buffer: &mut [u8]) -> std::io::Result<usize> {
+        let read = self.file.read(buffer)?;
+        self.hashing.update(buffer.get(..read).unwrap_or_default());
+        Ok(read)
+    }
+}
+
+/// 長さが `length` のはずの `file` を読んだ指紋。長さが違えば `None`。
+pub(crate) fn exactly(file: impl Read, length: u64) -> std::io::Result<Option<Identity>> {
+    Fingerprinting::new(file, length).finish()
 }
 
 /// `file` から、`buffer` に入るだけ読む。終わりなら `None`。

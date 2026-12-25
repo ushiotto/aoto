@@ -20,7 +20,8 @@ use aoto_ipc::{
     BufferChoice, BufferRange, ChannelPair, DeviceChoice, DocumentId, EditCount, Envelope,
     Expected, Failure, FileIdentity, Greeting, Hello, Job, JobId, JobKind, JobState, LeftAsset,
     LeftBehind, MidiInputs, MidiPort, MidiPortState, MidiStatus, Protection, QuarantinedAssets,
-    RateChoice, Recoverable, RecoveredWork, Request, Response, ResultOf, PROTOCOL_VERSION,
+    RateChoice, Recoverable, RecoveredWork, Request, Response, ResultOf, SampleState, SampleStatus,
+    PROTOCOL_VERSION,
 };
 
 const FINGERPRINT: &str = "tests/protocol.fingerprint";
@@ -239,6 +240,16 @@ fn asset_answer(full: bool) -> AssetAnswer {
         AssetStatus::Changed,
         AssetStatus::Unreadable,
     ];
+    let sampled = [
+        SampleStatus::Loading,
+        SampleStatus::Waiting,
+        SampleStatus::Ready,
+        SampleStatus::Missing,
+        SampleStatus::Damaged,
+        SampleStatus::Unreadable,
+        SampleStatus::OverBudget,
+        SampleStatus::NoMemory,
+    ];
     let state = |checked| {
         move |state| AssetState {
             asset,
@@ -271,6 +282,17 @@ fn asset_answer(full: bool) -> AssetAnswer {
             .into_iter()
             .filter(|_| full)
             .map(state(AssetDepth::Length))
+            .collect(),
+        asset_folder: full.then(String::new),
+        samples: sampled
+            .into_iter()
+            .filter(|_| full)
+            .map(|state| SampleState {
+                asset,
+                state,
+                bytes: 1,
+                broken_samples: 1,
+            })
             .collect(),
         asset_help: full.then(String::new),
         left_behind: full.then(|| LeftBehind {
@@ -540,7 +562,7 @@ fn bindings_dir() -> PathBuf {
 /// 応答に添える再生位置 (`Answer::playhead`)、
 /// 応答に並ぶ、前の起動が残した作業 (`Answer::recovery`)、守りの状態 (`Answer::protection`)、取り戻した結果 (`Answer::recovered`)、
 /// 音声の依頼への答えと、その断りの種類。
-const WIRE_ROOTS: [&str; 13] = [
+const WIRE_ROOTS: [&str; 14] = [
     "Request",
     "ProjectView",
     "Playhead",
@@ -550,6 +572,7 @@ const WIRE_ROOTS: [&str; 13] = [
     "AudioReport",
     "AudioRefusalReason",
     "AssetState",
+    "SampleState",
     "LeftBehind",
     "AssetReport",
     "ResultOf",

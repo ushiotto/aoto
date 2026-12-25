@@ -79,6 +79,15 @@ export const onJobEnded = (handler: (end: JobEnd) => void): Promise<() => void> 
   });
 
 /**
+ * サンプラーの音を読み込めた (読めなかった)。依頼の答えではないので、いまの表示がまるごと届く。
+ * 購読が成り立ってから、購読解除の関数を返す。
+ */
+export const onSamplesChanged = (handler: (view: View) => void): Promise<() => void> =>
+  listen<View>("samples_changed", (e) => {
+    handler(e.payload);
+  });
+
+/**
  * いま出ている音の大きさ。窓が見えているあいだ、変わったときだけ、1 秒に 20 回まで届く (値は `aoto --live meters` と同じ)。
  * 購読が成り立ってから、購読解除の関数を返す。
  */

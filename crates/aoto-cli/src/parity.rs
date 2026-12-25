@@ -278,6 +278,8 @@ fn command_arguments(command: &Command) -> Vec<String> {
         Command::MasterSetVolume { volume_db } => ("master-set-volume", vec![s(volume_db)]),
         Command::TrackStop { track } => ("track-stop", vec![s(track)]),
         Command::AssetAdd { source } => ("asset-add", source_arguments(source)),
+        Command::TrackSetSample { track, asset } => ("track-set-sample", vec![s(track), s(asset)]),
+        Command::TrackClearSample { track } => ("track-clear-sample", vec![s(track)]),
         Command::AssetRemove { asset } => ("asset-remove", vec![s(asset)]),
         Command::AssetReplace { asset, source } => {
             let mut values = vec![s(asset)];
@@ -827,6 +829,7 @@ fn saved_part(output: &str) -> serde_json::Value {
     for key in [
         // 探したフォルダは、側ごとに別の場所。
         "asset_help",
+        "asset_folder",
         "runtime",
         // 再生位置は、再生の状態 (ファイルでは、いつも曲の頭)。
         "playhead",
@@ -1475,6 +1478,22 @@ fn table() -> Vec<(Request, bool)> {
         (collect(FOUND), true),
         (collect("no-such-folder"), false),
         ok(bass()),
+        // サンプラーの音。
+        ok(Command::AssetAdd {
+            source: Box::new(nowhere()),
+        }),
+        ok(Command::TrackSetSample {
+            track,
+            asset: 1.into(),
+        }),
+        no(Command::TrackSetSample {
+            track,
+            asset: 2.into(),
+        }),
+        // 使っている音声ファイルは、外すまで消せない。
+        no(Command::AssetRemove { asset: 1.into() }),
+        ok(Command::TrackClearSample { track }),
+        ok(Command::AssetRemove { asset: 1.into() }),
         no(Command::Redo),
         ok(Command::TrackRename {
             track,

@@ -95,11 +95,90 @@ impl Spec {
     }
 }
 
+/// RIFF のチャンクを、頭から順にたどったところ。
+struct Walk {
+    /// 次に読むチャンクの位置と、RIFF の終わり。
+    pos: u64,
+    end: u64,
+    /// あと何個までたどるか。空チャンクだけを大量に並べたファイルも、短時間で断る。
+    left: u32,
+    spec: Option<Spec>,
+}
+
+impl Walk {
+    /// RIFF のヘッダーを読む。
+    fn start(input: &mut impl Read) -> Result<Self, Error> {
+        if bytes::<4>(input)? != *b"RIFF" {
+            return Err(Error::Invalid);
+        }
+        let end = 8 + u64::from(word(input)?);
+        if bytes::<4>(input)? != *b"WAVE" {
+            return Err(Error::Invalid);
+        }
+        Ok(Self {
+            pos: 12,
+            end,
+            left: 65_536,
+            spec: None,
+        })
+    }
+
+    /// 次の `data` の中身の頭まで進み、その長さを返す。もうなければ `None`。
+    /// `skip` は、いまの位置から、ファイルの頭から数えた位置まで進む。
+    fn data<R: Read>(
+        &mut self,
+        input: &mut R,
+        skip: impl Fn(&mut R, u64, u64) -> Result<(), Error>,
+    ) -> Result<Option<(u64, u32)>, Error> {
+        while self.pos != self.end {
+            if self.pos + 8 > self.end || self.left == 0 {
+                return Err(Error::Invalid);
+            }
+            self.left -= 1;
+            let id = bytes(input)?;
+            let size = word(input)?;
+            let start = self.pos + 8;
+            let next = start + u64::from(size) + u64::from(size % 2);
+            if next > self.end {
+                return Err(Error::Invalid);
+            }
+            self.pos = next;
+            let mut at = start;
+            match (&id, &self.spec) {
+                (b"fmt ", None) => {
+                    let mut chunk = input.by_ref().take(u64::from(size));
+                    self.spec = Some(Spec::parse(&mut chunk, size)?);
+                    at += u64::from(size) - chunk.limit();
+                }
+                (b"data", Some(_)) => return Ok(Some((start, size))),
+                // 形式は、音より前に 1 度だけ。
+                (b"fmt " | b"data", _) => return Err(Error::Invalid),
+                _ => {}
+            }
+            skip(input, at, next)?;
+        }
+        Ok(None)
+    }
+}
+
+/// 読み捨てて進む。
+fn read_past(input: &mut impl Read, from: u64, to: u64) -> Result<(), Error> {
+    let gap = to.saturating_sub(from);
+    let passed = std::io::copy(&mut input.by_ref().take(gap), &mut std::io::sink())?;
+    if passed == gap {
+        Ok(())
+    } else {
+        Err(Error::Invalid)
+    }
+}
+
 /// ファイルから読む場合は入力を `BufReader` で包むとよい。
 pub struct WavReader<R> {
     input: R,
     spec: Spec,
     remaining: u32,
+    /// 音のあとのチャンクを、まだたどっていないなら、音のあとの詰め物のバイト数と、その続き。
+    rest: Option<(u32, Walk)>,
 }
 
 impl<R: Read + Seek> WavReader<R> {
@@ -109,51 +188,60 @@ impl<R: Read + Seek> WavReader<R> {
     pub fn new(mut input: R) -> Result<Self, Error> {
         let length = input.seek(SeekFrom::End(0))?;
         input.rewind()?;
-        if bytes::<4>(&mut input)? != *b"RIFF" {
+        let mut walk = Walk::start(&mut input)?;
+        if walk.end > length {
             return Err(Error::Invalid);
         }
-        let end = 8 + u64::from(word(&mut input)?);
-        if end > length || bytes::<4>(&mut input)? != *b"WAVE" {
-            return Err(Error::Invalid);
-        }
-        let mut pos = 12;
-        let mut spec = None;
-        let mut data = None;
-        // 空チャンクだけを大量に並べたファイルも短時間で断る。
-        for _ in 0..65536 {
-            if pos == end {
-                break;
-            }
-            if pos + 8 > end {
-                return Err(Error::Invalid);
-            }
-            let id = bytes(&mut input)?;
-            let size = word(&mut input)?;
-            pos += 8;
-            let next = pos + u64::from(size) + u64::from(size % 2);
-            if next > end {
-                return Err(Error::Invalid);
-            }
-            match &id {
-                b"fmt " if spec.is_none() => spec = Some(Spec::parse(&mut input, size)?),
-                b"data" if data.is_none() => data = Some((pos, size)),
-                b"fmt " | b"data" => return Err(Error::Invalid),
-                _ => {}
-            }
-            pos = next;
-            input.seek(SeekFrom::Start(pos))?;
-        }
-        let spec = spec.ok_or(Error::Invalid)?;
-        let (start, size) = data.ok_or(Error::Invalid)?;
-        if pos != end || size % u32::from(spec.align) != 0 {
+        let jump = |input: &mut R, _, to| Ok(input.seek(SeekFrom::Start(to)).map(drop)?);
+        let (start, size) = walk.data(&mut input, jump)?.ok_or(Error::Invalid)?;
+        input.seek(SeekFrom::Start(walk.pos))?;
+        if walk.data(&mut input, jump)?.is_some() {
             return Err(Error::Invalid);
         }
         input.seek(SeekFrom::Start(start))?;
+        Self::at_data(input, walk, size, false)
+    }
+}
+
+impl<R: Read> WavReader<R> {
+    /// 1 度も戻らずに、頭から順に読む ([`WavReader::new`] と同じものを受け付ける)。音のあとのチャンクは、
+    /// 読み終えてから [`WavReader::finish`] が確かめる。
+    /// # Errors
+    /// 音より前が、未対応の符号化、不正なヘッダー、I/O の失敗。
+    pub fn forward(mut input: R) -> Result<Self, Error> {
+        let mut walk = Walk::start(&mut input)?;
+        let data = walk.data(&mut input, read_past)?;
+        let (_, size) = data.ok_or(Error::Invalid)?;
+        Self::at_data(input, walk, size, true)
+    }
+
+    fn at_data(input: R, mut walk: Walk, size: u32, unfinished: bool) -> Result<Self, Error> {
+        let spec = walk.spec.take().ok_or(Error::Invalid)?;
+        if !size.is_multiple_of(u32::from(spec.align)) {
+            return Err(Error::Invalid);
+        }
         Ok(Self {
             input,
             remaining: size / u32::from(spec.bits / 8),
             spec,
+            rest: unfinished.then_some((size % 2, walk)),
         })
+    }
+
+    /// 残りの音と、そのあとのチャンクを、RIFF の終わりまでたどって確かめ、入力を返す。
+    /// # Errors
+    /// 音のあとのチャンクの不正、I/O の失敗。
+    pub fn finish(mut self) -> Result<R, Error> {
+        if let Some((padding, mut walk)) = self.rest {
+            let sound = u64::from(self.remaining) * u64::from(self.spec.bits / 8);
+            read_past(&mut self.input, 0, sound + u64::from(padding))?;
+            // 形式は、もう 1 度は現れない。
+            walk.spec = Some(self.spec);
+            if walk.data(&mut self.input, read_past)?.is_some() {
+                return Err(Error::Invalid);
+            }
+        }
+        Ok(self.input)
     }
 
     #[must_use]

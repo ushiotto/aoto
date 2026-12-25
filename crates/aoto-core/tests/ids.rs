@@ -491,7 +491,7 @@ fn the_id_translation_used_by_the_equivalence_test_covers_every_selector() {
             }
         }
     }
-    // 31 個のコマンドが track を、15 個が scene を、4 個が note を、4 個が device を、3 個が to を、1 個が group を取る。クリップの ID で指せるのは 13 個。
+    // 33 個のコマンドが track を、15 個が scene を、4 個が note を、4 個が device を、3 個が to を、1 個が group を取る。クリップの ID で指せるのは 13 個。
     let count = |field: &str, key: &str| {
         kinds
             .iter()
@@ -508,7 +508,7 @@ fn the_id_translation_used_by_the_equivalence_test_covers_every_selector() {
             count("to", "id"),
             count("group", "id")
         ),
-        (31, 15, 13, 4, 4, 3, 1),
+        (33, 15, 13, 4, 4, 3, 1),
         "{kinds:?}"
     );
 }

@@ -86,6 +86,7 @@ export function serve(initial = view(), audio = audioReport()) {
   vi.mocked(api.onProtectionChanged).mockResolvedValue(vi.fn<() => void>());
   vi.mocked(api.onJobChanged).mockResolvedValue(vi.fn<() => void>());
   vi.mocked(api.onJobEnded).mockResolvedValue(vi.fn<() => void>());
+  vi.mocked(api.onSamplesChanged).mockResolvedValue(vi.fn<() => void>());
 }
 
 /** アプリが、依頼なしで守りの状態が変わったと知らせてきた (いまの状態のあとのこととして)。 */

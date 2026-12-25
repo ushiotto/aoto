@@ -82,7 +82,9 @@ test("two quick choices do not undo each other: the second is made from the answ
   await user.click(inputs.getByRole("button", { name: "Keys" }));
   expect(requests()).toHaveLength(1);
   release();
-  await vi.waitFor(() => expect(requests()).toHaveLength(2));
+  await vi.waitFor(() => {
+    expect(requests()).toHaveLength(2);
+  });
   expect(requests()).toEqual([
     { op: "midi_set", inputs: { only: ["101"] } },
     { op: "midi_set", inputs: { only: [] } },

@@ -501,6 +501,7 @@ fn main() -> ExitCode {
                 recovery.as_deref().map_err(String::as_str),
             );
             let (state, works) = state.with_jobs();
+            let (state, loads) = state.with_loads();
             state.launch_audio();
             // メインスレッドで: つなぎ・抜きは、ここの実行ループに届く ([`midi_devices::CoreMidi`])。
             let inputs = midi_devices::CoreMidi::new();
@@ -509,6 +510,7 @@ fn main() -> ExitCode {
                 .connect(inputs.map(|inputs| Box::new(inputs) as Box<dyn midi::Backend>));
             app.manage(state);
             jobs::keep_working(handle.clone(), works);
+            jobs::keep_loading(handle.clone(), loads);
             closing::listen(&handle);
             keep_the_journal_flushed(handle.clone());
             keep_metering(handle.clone());

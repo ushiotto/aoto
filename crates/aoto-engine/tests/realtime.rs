@@ -1060,3 +1060,116 @@ fn played_notes_never_allocate() {
         assert!(out.iter().any(|x| *x != 0.0));
     }
 }
+
+mod sampler_support;
+
+/// サンプラーが鳴り、横取りされ、サンプルを替えられ、外され、アセットごと消され、置き場から手放されても、コールバックは
+/// 確保も解放もしない。鳴っている音を最後に手放すのは、いつも置き場 (制御側)。
+#[test]
+fn sampler_voices_cost_the_callback_no_allocation_and_no_free() {
+    use sampler_support::{sound, Studio, SR};
+
+    let tone = |level: f64, frames: usize, channels: usize| {
+        sound(SR, &vec![vec![level; frames]; channels])
+    };
+    let notes: Vec<_> = (0..48_u8)
+        .map(|n| (36 + n, 0.002 * f64::from(n), 0.3, 100))
+        .collect();
+    let mut studio = Studio::playing(tone(0.1, 30_000, 2), 0.5, &notes);
+    let (mut sender, mut receiver) = exchange(Capacity::of::<4>());
+    let mut engine = Engine::new(SR);
+    let mut out = vec![0.0_f32; 257 * 2];
+    let mut evicted = 0;
+    for round in 0..60 {
+        match round % 4 {
+            0 => {
+                let asset = studio.add(tone(0.1, 20_000 + round * 7, 1 + round / 4 % 2));
+                studio.run(&[Command::TrackSetSample {
+                    track: 1.into(),
+                    asset: asset.into(),
+                }]);
+            }
+            1 => studio.set(
+                ParamId::SmpLoop,
+                [
+                    aoto_core::BandSwitch::Enabled,
+                    aoto_core::BandSwitch::Disabled,
+                ][round / 4 % 2],
+            ),
+            2 => studio.set(ParamId::SmpMode, aoto_core::SampleMode::ALL[round / 8 % 2]),
+            _ => studio.run(&[Command::TrackClearSample { track: 1.into() }]),
+        }
+        sender.send(studio.plan());
+        assert_no_alloc(|| {
+            for _ in 0..30 {
+                callback(&mut receiver, &mut engine, &mut out);
+            }
+        });
+        sender.reclaim();
+        // 誰も読んでいない音を、(ほぼ) すべて手放す: 残せる量を増やしながら、はじめて通るところまで。
+        let (before, limit) = (studio.shelf.bytes(), studio.shelf.limit());
+        let kept = (0..200).find(|kept| studio.shelf.make_room(limit - kept * 50_000).is_ok());
+        assert!(kept.is_some());
+        evicted += usize::from(studio.shelf.bytes() < before);
+    }
+    let census = engine.census();
+    assert!(census.stolen > 30 && census.finished > 100, "{census:?}");
+    assert!(evicted > 10, "{evicted}");
+    // 文書が替われば、鳴っている音をその場で捨てる。それも、数を減らすだけ。
+    let other = Session::default();
+    let plan = RenderPlan::new(
+        Generation::from_raw(9),
+        other.project(),
+        other.runtime(),
+        SR,
+    );
+    assert_no_alloc(|| engine.render(&plan, &mut out));
+    assert_eq!(engine.census().sounding, 0);
+}
+
+/// 弾いたサンプラーの音も同じ: 離したあとのワンショットを横取りしても、止めても、音を外した計画に替わっても、確保も解放もしない。
+#[test]
+fn played_sampler_notes_never_allocate_or_free() {
+    use sampler_support::{sound, Studio, SR};
+
+    let mut studio = Studio::playing(sound(SR, &[vec![0.1; 30_000]]), 4.0, &[]);
+    studio.set(ParamId::SmpMode, aoto_core::SampleMode::OneShot);
+    studio.run(&[Command::TrackSetArm {
+        track: 1.into(),
+        armed: true,
+    }]);
+    let (mut sender, mut receiver) = exchange(Capacity::of::<4>());
+    let mut engine = Engine::new(SR);
+    let mut out = vec![0.0_f32; 257 * 2];
+    let source = LiveSource(1);
+    for round in 0..120_u8 {
+        match round {
+            60 => studio.run(&[Command::TrackClearSample { track: 1.into() }]),
+            _ => studio.set(ParamId::SmpGainDb, f32::from(round) / 100.0),
+        }
+        sender.send(studio.plan());
+        let key = 40 + round % 60;
+        let message = |message| LiveDeed::Message { source, message };
+        let velocity = 90;
+        let press = MidiMessage::NoteOn {
+            channel: 0,
+            key,
+            velocity,
+        };
+        let lift = MidiMessage::NoteOff { channel: 0, key };
+        let mut events = [press, lift]
+            .map(message)
+            .map(|deed| LiveEvent { offset: 0, deed });
+        events[1].offset = 9;
+        if round == 100 {
+            events[1].deed = LiveDeed::ReleaseAll;
+        }
+        assert_no_alloc(|| {
+            let plan = receiver.latest().expect("a plan");
+            engine.render_live(plan, &events, &mut out);
+        });
+        sender.reclaim();
+    }
+    let census = engine.census();
+    assert!(census.stolen > 10 && census.sounding == 0, "{census:?}");
+}

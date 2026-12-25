@@ -6,13 +6,16 @@ use std::collections::BTreeMap;
 
 use aoto_core::strategies::edit;
 use aoto_core::{
-    Command, DeviceKind, Filter, Generation, Instrument, MidiMessage, MixParam, ParamId, Session,
-    MAX_TRACKS,
+    Command, DeviceKind, Filter, Generation, Instrument, MidiMessage, MixParam, ParamId,
+    SampleMode, Session, MAX_TRACKS,
 };
 use aoto_engine::live::{plays, LiveDeed, LiveEvent, LiveSource, KEYS};
 use aoto_engine::plan::RenderPlan;
 use aoto_engine::Engine;
 use proptest::prelude::*;
+use sampler_support::{sound, Studio};
+
+mod sampler_support;
 
 const RATE: u32 = 48_000;
 /// クリップと比べるときのテンポ (1 拍が、ちょうど 24,000 フレーム)。
@@ -661,6 +664,96 @@ fn a_track_removed_while_its_sound_rings_out_leaves_nothing() {
     );
     let after = play(&mut engine, &plan(&session), &[], &[256], 2_000);
     assert!(is_silent(&after));
+}
+
+/// サンプラーのトラック 1 本をアームしてある。音は 1 秒で、だんだん小さくなる。
+fn sampler(mode: SampleMode) -> Studio {
+    let ramp = |sign: f64| (0..48_000).map(move |n| sign * 0.5 * (1.0 - f64::from(n) / 48_000.0));
+    let tone = sound(RATE, &[ramp(1.0).collect(), ramp(-0.5).collect()]);
+    let mut studio = Studio::playing(tone, 4.0, &[(45, 0.0, 1.0, 100)]);
+    studio.set(ParamId::SmpMode, mode);
+    studio.run(&[Command::TransportStop, arm(1, true)]);
+    studio
+}
+
+/// サンプラーも、弾けばクリップのノートと 1 ビットも違わない音が、左右とも同じフレームから鳴る。
+#[test]
+fn a_sampler_is_played_like_a_note_of_a_clip() {
+    for mode in SampleMode::ALL {
+        let mut studio = sampler(mode);
+        // 計画は、エンジン 1 つに 1 つ (デバイスの置き場を渡す)。
+        let still = [studio.plan(), studio.plan()];
+        studio.run(&[Command::TransportStart]);
+        let clip = play(&mut Engine::new(RATE), &studio.plan(), &[], &[512], 60_000);
+        assert!(clip.iter().any(|x| *x != 0.0) && clip[2_000] != clip[2_001]);
+        let events = [(700, on(45)), (24_700, off(45))];
+        let heard = play(&mut Engine::new(RATE), &still[0], &events, &[512], 60_700);
+        assert!(is_silent(&heard[..1_400]));
+        assert_same(&heard[1_400..], &clip);
+        // ベンドも効く。
+        let bent = [(0, bend(-8192)), (0, on(47))];
+        let bent = play(&mut Engine::new(RATE), &still[1], &bent, &[512], 8_000);
+        for (at, (bent, plain)) in bent.iter().zip(&heard[1_400..]).enumerate() {
+            assert!((bent - plain).abs() < 1e-3, "{at}: {bent} {plain}");
+        }
+    }
+}
+
+/// ワンショットは、鍵を離しても鳴り続ける。アームを外す (入れ直しても)、入力がなくなる、すべて止める、のどれでも止まり、
+/// 指を離したのと同じこと、ほかの入力・チャンネルのこと、曲の開始と停止では止まらない。
+#[test]
+fn a_one_shot_outlives_its_key_but_nothing_that_must_silence_it() {
+    let other = MidiMessage::Control {
+        channel: 1,
+        controller: 120,
+        value: 0,
+    };
+    let ends: [(&str, &[Command], Option<LiveDeed>, u64); 11] = [
+        ("nothing", &[], None, 1),
+        ("arm off", &[arm(1, false)], None, 0),
+        ("arm off and on", &[arm(1, false), arm(1, true)], None, 0),
+        ("unplugged", &[], Some(LiveDeed::Release(PORT)), 0),
+        ("everything", &[], Some(LiveDeed::ReleaseAll), 0),
+        ("all sound off", &[], Some(control(120, 0)), 0),
+        ("all notes off", &[], Some(control(123, 0)), 1),
+        ("another input", &[], Some(LiveDeed::Release(OTHER)), 1),
+        ("another channel", &[], Some(from(PORT, other)), 1),
+        (
+            "start",
+            &[
+                Command::TrackStop { track: 1.into() },
+                Command::TransportStart,
+            ],
+            None,
+            1,
+        ),
+        (
+            "start and stop",
+            &[Command::TransportStart, Command::TransportStop],
+            None,
+            1,
+        ),
+    ];
+    for held in [false, true] {
+        for (name, commands, deed, sounding) in &ends {
+            let mut studio = sampler(SampleMode::OneShot);
+            let mut engine = Engine::new(RATE);
+            let tap = [(0, on(60)), (1_000, off(60))];
+            let tap = if held { &tap[..1] } else { &tap[..] };
+            play(&mut engine, &studio.plan(), tap, &[256], 2_000);
+            assert_eq!(
+                (engine.keys(), engine.census().sounding),
+                (usize::from(held), 1)
+            );
+            studio.run(commands);
+            let deed: Vec<_> = deed.iter().map(|deed| (0, *deed)).collect();
+            play(&mut engine, &studio.plan(), &deed, &[256], 20_000);
+            assert_eq!(engine.census().sounding, *sounding, "{name}, held: {held}");
+            // 残ったものも、区間の終わりで鳴り終わる。
+            play(&mut engine, &studio.plan(), &[(0, off(60))], &[256], 30_000);
+            assert_eq!((engine.keys(), engine.census().sounding), (0, 0), "{name}");
+        }
+    }
 }
 
 /// 消音も、鳴らせないあいだに来たものを取りこぼさない。

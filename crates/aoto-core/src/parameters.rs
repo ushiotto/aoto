@@ -8,7 +8,7 @@
 //!
 //! # 値
 //!
-//! 値は数か、選択肢 (音源・歪みの種類・フィルターの種類・スイッチ・サチュレーターの形) のどれか。JSON では数か文字列、CLI でも同じ書き方
+//! 値は数か、選択肢 (音源・サンプラーの鳴らし方・歪みの種類・フィルターの種類・スイッチ・サチュレーターの形) のどれか。JSON では数か文字列、CLI でも同じ書き方
 //! (`-3`、`lowpass`)。選択肢の名前は、種類をまたいで重ならない (重なると、どの種類の値か決まらない。
 //! `every_choice_has_its_own_name` が確かめる)。
 //!
@@ -21,7 +21,7 @@ use std::str::FromStr;
 use serde::{Deserialize, Serialize};
 
 use crate::devices::DeviceKind;
-use crate::project::{BandSwitch, Distortion, Filter, Instrument, SameBits, SatShape};
+use crate::project::{BandSwitch, Distortion, Filter, Instrument, SameBits, SampleMode, SatShape};
 use crate::time::SampleRate;
 
 /// パラメータの名前。どれも、1 つの種類のデバイス ([`ParamId::device`]) のもの。
@@ -37,8 +37,38 @@ use crate::time::SampleRate;
 )]
 #[serde(rename_all = "snake_case")]
 pub enum ParamId {
-    /// 音源の種類 (saw、kick、hat)
+    /// 音源の種類 (saw、kick、hat、sampler)
     Instrument,
+    /// サンプラーの、鳴らす区間の始まり (サンプルの長さに対する割合)
+    SmpStart,
+    /// サンプラーの、鳴らす区間の終わり (サンプルの長さに対する割合)。始まりより前なら鳴らない
+    SmpEnd,
+    /// サンプラーの、もとの速さで鳴るノート番号
+    SmpRoot,
+    /// サンプラーの音程の微調整 (セント)
+    SmpFine,
+    /// サンプラーの鳴らし方 (`gated` は鍵を離すまで、`one_shot` は離しても区間の終わりまで。`one_shot` はループしない)
+    SmpMode,
+    /// サンプラーの逆再生 (disabled、enabled)
+    SmpReverse,
+    /// サンプラーのループ (disabled、enabled)
+    SmpLoop,
+    /// サンプラーのループの始まり (サンプルの長さに対する割合。鳴らす区間の中に寄せる)
+    SmpLoopStart,
+    /// サンプラーのループの終わり (サンプルの長さに対する割合。鳴らす区間の中に寄せる)。始まりより前ならループしない
+    SmpLoopEnd,
+    /// サンプラーのループのつなぎの長さ (ms)。ループの始まりより前の音で足りるぶんまで。0 なら、つながずにそのまま折り返す (波形 1 周のループ)
+    SmpLoopFadeMs,
+    /// サンプラーの立ち上がり (ms)
+    SmpAttackMs,
+    /// サンプラーの、サステインまで下がる時間 (ms)
+    SmpDecayMs,
+    /// サンプラーの、鍵を押さえているあいだの音量
+    SmpSustain,
+    /// サンプラーの、鍵を離してから消えるまでの時間 (ms)
+    SmpReleaseMs,
+    /// サンプラーの音量 (dB)。ノートの強さ 127 で、もとの音にこれを掛けた大きさ
+    SmpGainDb,
     /// 歪みの入力ゲイン (dB)。0 で歪みなし
     DriveDb,
     /// 歪みの種類 (fold、clip)
@@ -114,7 +144,7 @@ pub enum ParamId {
 #[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
 #[serde(
     untagged,
-    expecting = "a number, or the name of a choice (an instrument, a distortion, a filter, a switch or a saturator shape)"
+    expecting = "a number, or the name of a choice (an instrument, a sample mode, a distortion, a filter, a switch or a saturator shape)"
 )]
 pub enum ParamValue {
     Number(f32),
@@ -123,6 +153,13 @@ pub enum ParamValue {
     Filter(Filter),
     BandSwitch(BandSwitch),
     SatShape(SatShape),
+    SampleMode(SampleMode),
+}
+
+impl From<SampleMode> for ParamValue {
+    fn from(value: SampleMode) -> Self {
+        Self::SampleMode(value)
+    }
 }
 
 impl From<f32> for ParamValue {
@@ -187,6 +224,7 @@ impl ParamValue {
             Self::Filter(value) => Some(value.name()),
             Self::BandSwitch(value) => Some(value.name()),
             Self::SatShape(value) => Some(value.name()),
+            Self::SampleMode(value) => Some(value.name()),
         }
     }
 
@@ -200,6 +238,7 @@ impl ParamValue {
             Self::Filter(_) => Some("Filter"),
             Self::BandSwitch(_) => Some("BandSwitch"),
             Self::SatShape(_) => Some("SatShape"),
+            Self::SampleMode(_) => Some("SampleMode"),
         }
     }
 
@@ -211,7 +250,11 @@ impl ParamValue {
             Self::Number(value) => Some(value),
             Self::BandSwitch(BandSwitch::Disabled) => Some(0.0),
             Self::BandSwitch(BandSwitch::Enabled) => Some(1.0),
-            Self::Instrument(_) | Self::Distortion(_) | Self::Filter(_) | Self::SatShape(_) => None,
+            Self::Instrument(_)
+            | Self::Distortion(_)
+            | Self::Filter(_)
+            | Self::SatShape(_)
+            | Self::SampleMode(_) => None,
         }
     }
 
@@ -224,7 +267,8 @@ impl ParamValue {
             | Self::Distortion(_)
             | Self::Filter(_)
             | Self::BandSwitch(_)
-            | Self::SatShape(_) => None,
+            | Self::SatShape(_)
+            | Self::SampleMode(_) => None,
         }
     }
 
@@ -240,6 +284,7 @@ impl ParamValue {
             .chain(filters)
             .chain(switches)
             .chain(shapes)
+            .chain(SampleMode::ALL.iter().copied().map(Self::SampleMode))
     }
 }
 
@@ -279,6 +324,8 @@ pub enum Unit {
     Db,
     Hz,
     Bits,
+    Ms,
+    Cents,
     /// 単位なし (0 から 1 の量、選択肢)。
     None,
 }
@@ -291,6 +338,8 @@ impl Unit {
             Self::Db => " dB",
             Self::Hz => " Hz",
             Self::Bits => " bits",
+            Self::Ms => " ms",
+            Self::Cents => " cents",
             Self::None => "",
         }
     }
@@ -319,6 +368,8 @@ pub enum Smoothing {
     Ramp { ms: u16 },
     /// 次のブロックの最初のフレームで切り替わる。
     Step,
+    /// 次に発音するノートから効く (鳴っている音は、発音したときの値のまま)。
+    NextNote,
 }
 
 impl Smoothing {
@@ -330,7 +381,7 @@ impl Smoothing {
                 let frames = u64::from(rate.hz()) * u64::from(ms) / 1_000;
                 u32::try_from(frames).unwrap_or(u32::MAX)
             }
-            Self::Step => 0,
+            Self::Step | Self::NextNote => 0,
         }
     }
 }
@@ -424,6 +475,11 @@ const INSTRUMENTS: &[ParamValue] = &[
     ParamValue::Instrument(Instrument::Saw),
     ParamValue::Instrument(Instrument::Kick),
     ParamValue::Instrument(Instrument::Hat),
+    ParamValue::Instrument(Instrument::Sampler),
+];
+const SAMPLE_MODES: &[ParamValue] = &[
+    ParamValue::SampleMode(SampleMode::Gated),
+    ParamValue::SampleMode(SampleMode::OneShot),
 ];
 const DISTORTIONS: &[ParamValue] = &[
     ParamValue::Distortion(Distortion::Fold),
@@ -461,6 +517,71 @@ type Row = (
     Scaling,
     Smoothing,
 );
+
+/// サンプラーの、数のパラメータ。
+const fn sampler(label: &'static str, unit: Unit, range: Range, default: f32) -> Row {
+    let default = ParamValue::Number(default);
+    (
+        DeviceKind::Instrument,
+        label,
+        unit,
+        range,
+        default,
+        Scaling::Linear,
+        Smoothing::NextNote,
+    )
+}
+
+/// サンプラーの時間。`off` なら、0 (すぐ) も取れる。
+///
+/// ディケイとリリースは指数の形で、はじめがいちばん急なので、5 ms より短いとクリックに聞こえる。アタックは直線なので、1 ms から。
+const fn sampler_time(label: &'static str, off: bool, default: f32) -> Row {
+    let range = Range::Number {
+        min: if off { 1.0 } else { 5.0 },
+        max: 20_000.0,
+        off: if off { Some(0.0) } else { None },
+        integer: false,
+    };
+    let row = sampler(label, Unit::Ms, range, default);
+    (
+        row.0,
+        row.1,
+        row.2,
+        row.3,
+        row.4,
+        Scaling::Logarithmic,
+        row.6,
+    )
+}
+
+/// サンプラーの、もとの速さで鳴るノート番号。
+const fn sampler_root() -> Row {
+    let range = Range::Number {
+        min: 0.0,
+        max: 127.0,
+        off: None,
+        integer: true,
+    };
+    let row = sampler("Root", Unit::None, range, 60.0);
+    (row.0, row.1, row.2, row.3, row.4, Scaling::Discrete, row.6)
+}
+
+const fn sampler_choice(
+    label: &'static str,
+    choices: &'static [ParamValue],
+    default: ParamValue,
+) -> Row {
+    let range = Range::Choice { choices };
+    (
+        DeviceKind::Instrument,
+        label,
+        Unit::None,
+        range,
+        default,
+        Scaling::Discrete,
+        Smoothing::NextNote,
+    )
+}
 
 /// EQ のバンドの入・切。
 const fn eq_switch(label: &'static str, default: BandSwitch) -> Row {
@@ -539,6 +660,21 @@ impl ParamId {
     pub const fn name(self) -> &'static str {
         match self {
             Self::Instrument => "instrument",
+            Self::SmpStart => "smp_start",
+            Self::SmpEnd => "smp_end",
+            Self::SmpRoot => "smp_root",
+            Self::SmpFine => "smp_fine",
+            Self::SmpMode => "smp_mode",
+            Self::SmpReverse => "smp_reverse",
+            Self::SmpLoop => "smp_loop",
+            Self::SmpLoopStart => "smp_loop_start",
+            Self::SmpLoopEnd => "smp_loop_end",
+            Self::SmpLoopFadeMs => "smp_loop_fade_ms",
+            Self::SmpAttackMs => "smp_attack_ms",
+            Self::SmpDecayMs => "smp_decay_ms",
+            Self::SmpSustain => "smp_sustain",
+            Self::SmpReleaseMs => "smp_release_ms",
+            Self::SmpGainDb => "smp_gain_db",
             Self::DriveDb => "drive_db",
             Self::Distortion => "distortion",
             Self::CrushBits => "crush_bits",
@@ -597,6 +733,33 @@ impl ParamId {
                 Scaling::Discrete,
                 Smoothing::Step,
             ),
+            Self::SmpStart => sampler("Start", Unit::None, number(0.0, 1.0), 0.0),
+            Self::SmpEnd => sampler("End", Unit::None, number(0.0, 1.0), 1.0),
+            Self::SmpRoot => sampler_root(),
+            Self::SmpFine => sampler("Fine", Unit::Cents, number(-100.0, 100.0), 0.0),
+            Self::SmpMode => sampler_choice(
+                "Mode",
+                SAMPLE_MODES,
+                ParamValue::SampleMode(SampleMode::Gated),
+            ),
+            Self::SmpReverse => sampler_choice(
+                "Reverse",
+                SWITCHES,
+                ParamValue::BandSwitch(BandSwitch::Disabled),
+            ),
+            Self::SmpLoop => sampler_choice(
+                "Loop",
+                SWITCHES,
+                ParamValue::BandSwitch(BandSwitch::Disabled),
+            ),
+            Self::SmpLoopStart => sampler("Loop start", Unit::None, number(0.0, 1.0), 0.0),
+            Self::SmpLoopEnd => sampler("Loop end", Unit::None, number(0.0, 1.0), 1.0),
+            Self::SmpLoopFadeMs => sampler("Loop fade", Unit::Ms, number(0.0, 1_000.0), 10.0),
+            Self::SmpAttackMs => sampler_time("Attack", true, 0.0),
+            Self::SmpDecayMs => sampler_time("Decay", false, 500.0),
+            Self::SmpSustain => sampler("Sustain", Unit::None, number(0.0, 1.0), 1.0),
+            Self::SmpReleaseMs => sampler_time("Release", false, 10.0),
+            Self::SmpGainDb => sampler("Gain", Unit::Db, number(-70.0, 24.0), 0.0),
             Self::DriveDb => (
                 DeviceKind::Drive,
                 "Drive",
