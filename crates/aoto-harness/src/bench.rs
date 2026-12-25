@@ -171,11 +171,10 @@ pub fn plan(name: &str, mode: Mode) -> Plan {
         // 折り返しのフレーム (66,206、ループは 4,137) と、起動のフレーム (16,552) を含むところまで。
         (WRAPPING | LOOPING | LAUNCHING, Mode::Smoke) => (1_024, 1),
         (WORST | RESUMED | RINGING, Mode::Smoke) => (512, 1),
-        // 全トラックで 15 個のエフェクトを通すので、128 フレームのブロック 1 つに数ミリ秒かかる。
-        (RINGING, Mode::Full) => (8_192, 5),
         // 27 回折り返す長さ。回ごとの最大の最小値が「どこかの折り返しが必ず払う時間」、全体の最大との差が外乱。
         (LOOPING_FAST, Mode::Full) => (65_536, 10),
-        (CROSSING, Mode::Full) => (8_192, 5),
+        // RINGING は、全トラックで 15 個のエフェクトを通すので、128 フレームのブロック 1 つに数ミリ秒かかる。
+        (CROSSING | RINGING, Mode::Full) => (8_192, 5),
         (BUSY | DEVICES | MOVING, Mode::Full) => (98_304, 5),
         // ノートが始まる前 (174 BPM の 3 拍 = 49,655 フレーム) だけを測る。
         (WAITING | UNHEARD, Mode::Full) => (32_768, 5),
