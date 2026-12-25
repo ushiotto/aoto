@@ -3,10 +3,10 @@ import { expect, type Page } from "@playwright/test";
 import { formatChord } from "../src/logic/keyHelp";
 import { OPERATIONS } from "../src/logic/keymap";
 import type { Area, Chord } from "../src/logic/keyPress";
-import type { Request } from "../src/types";
-import { open, takeReceived } from "./app";
+import { open, sendsOf, takeReceived } from "./app";
 import { describeControl, type Control } from "./controls";
 import type { Row } from "./featureMap";
+import type { Survey } from "./mapParts";
 import type { DIALOG_SCRIPTS } from "./scripts/dialogs";
 import type { Script } from "./stage";
 
@@ -171,60 +171,48 @@ async function markRow(page: Page, state: Script): Promise<Row> {
   return { ...control, gesture: "前の起動の作業が残っているときクリック", sends: sendsOf(await takeReceived(page)) };
 }
 
-export const sendsOf = (received: Request[]) =>
-  received.map((request) => (request.op === "dispatch" ? request.command.type : request.op));
-
-/** ダイアログを、いくつのページに分けて調べるか。増やしすぎると、混み合って 1 つずつが遅くなる。 */
-const PAGES = 3;
-
 /**
- * ダイアログのボタンと、窓を閉じるキーと、残っている作業のしるし。互いに独立なので、別々のページで並べて調べられるよう、
- * 分けて返す。結果をこの順につなぐと、{@link OVERLAYS} の順になる。
+ * ダイアログのボタンと、窓を閉じるキーと、残っている作業のしるし。ダイアログは、ボタン 1 つごとに画面を開き直すので、
+ * 1 つを 1 組にする。表は、{@link OVERLAYS} の順に並ぶ。
  */
-export function overlaySurveys(state: Script): ((page: Page) => Promise<Row[]>)[] {
-  const size = Math.ceil(OVERLAYS.length / PAGES);
-  const parts = Array.from({ length: PAGES }, (_, index) => OVERLAYS.slice(index * size, (index + 1) * size));
+export function overlaySurveys(state: Script): Survey[] {
   return [
-    ...parts.map((part) => (page: Page) => overlayRows(page, state, part)),
-    async (page) => [await markRow(page, state)],
+    {
+      id: "dialogs",
+      size: 1,
+      items: (page) => Promise.resolve(OVERLAYS.map((overlay) => () => overlayRows(page, state, overlay))),
+    },
+    { id: "recovery-mark", size: 1, items: (page) => Promise.resolve([async () => [await markRow(page, state)]]) },
   ];
 }
 
-/** `overlays` を順に調べる。操作のたびに、画面を開き直す (終える依頼が通ると、画面はそこで終わるので)。 */
-async function overlayRows(page: Page, state: Script, overlays: readonly Overlay[]): Promise<Row[]> {
-  const rows: Row[] = [];
-  const show = async (overlay: Overlay) => {
+/** `overlay` を調べる。操作のたびに、画面を開き直す (終える依頼が通ると、画面はそこで終わるので)。 */
+async function overlayRows(page: Page, state: Script, overlay: Overlay): Promise<Row[]> {
+  const show = async () => {
     await open(page, state, { lenient: true, ...overlay.stage });
     await takeReceived(page);
     await overlay.open(page);
   };
   const sent = async () => sendsOf(await takeReceived(page));
-  for (const overlay of overlays) {
-    await show(overlay);
-    if (overlay.dialog === null) {
-      await expect.poll(() => page.evaluate(() => window.aotoStage?.received.length ?? 0)).toBeGreaterThan(0);
-      rows.push({
-        component: WINDOW,
-        role: KEY,
-        name: overlay.key ?? "",
-        gesture: `${overlay.how}押す`,
-        sends: await sent(),
-      });
-      continue;
-    }
-    const buttons = page.getByRole("alertdialog", { name: overlay.dialog }).getByRole("button");
-    await expect(buttons.first()).toBeVisible();
-    const count = await buttons.count();
-    for (let index = 0; index < count; index += 1) {
-      if (index > 0) await show(overlay);
-      const control = await describeControl(buttons.nth(index));
-      // 開くまでに送ったもの (断られた保存など) は、数えない。
-      await takeReceived(page);
-      await buttons.nth(index).click();
-      // 保存してから終える、のように、依頼が続くことがある。出そろうまで待つ。
-      await page.waitForTimeout(100);
-      rows.push({ ...control, gesture: `${overlay.how}クリック`, sends: await sent() });
-    }
+  await show();
+  if (overlay.dialog === null) {
+    await expect.poll(() => page.evaluate(() => window.aotoStage?.received.length ?? 0)).toBeGreaterThan(0);
+    const gesture = `${overlay.how}押す`;
+    return [{ component: WINDOW, role: KEY, name: overlay.key ?? "", gesture, sends: await sent() }];
+  }
+  const rows: Row[] = [];
+  const buttons = page.getByRole("alertdialog", { name: overlay.dialog }).getByRole("button");
+  await expect(buttons.first()).toBeVisible();
+  const count = await buttons.count();
+  for (let index = 0; index < count; index += 1) {
+    if (index > 0) await show();
+    const control = await describeControl(buttons.nth(index));
+    // 開くまでに送ったもの (断られた保存など) は、数えない。
+    await takeReceived(page);
+    await buttons.nth(index).click();
+    // 保存してから終える、のように、依頼が続くことがある。出そろうまで待つ。
+    await page.waitForTimeout(100);
+    rows.push({ ...control, gesture: `${overlay.how}クリック`, sends: await sent() });
   }
   return rows;
 }

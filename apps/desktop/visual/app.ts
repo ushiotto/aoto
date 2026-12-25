@@ -1,6 +1,7 @@
 // スクリーンショット用のビルド (visual/dist) を、台本つきでページに開く。
 import { join } from "node:path";
 import type { Page } from "@playwright/test";
+import type { Request } from "../src/types";
 import { AUDIO_SCRIPTS } from "./scripts/audio";
 import { DIALOG_SCRIPTS } from "./scripts/dialogs";
 import type { DocumentScript, Script, Stage } from "./stage";
@@ -80,3 +81,7 @@ export async function open(
 export function takeReceived(page: Page) {
   return page.evaluate(() => window.aotoStage?.received.splice(0) ?? []);
 }
+
+/** 届いた依頼を、機能地図の「送るもの」の書き方にする (Command の type か、`Request` の op)。 */
+export const sendsOf = (received: Request[]) =>
+  received.map((request) => (request.op === "dispatch" ? request.command.type : request.op));
