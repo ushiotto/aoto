@@ -4,6 +4,9 @@ import { button, pointer, POINTER_ONLY, request, screenOnly, TAB_THEN_ENTER, typ
 import { addScene, addTrack, stepTempo } from "./trackCommands";
 import { START, stepNumerator, STOP, toggleClick, toggleLoop } from "./transport";
 
+/** メトロノームの設定の欄にあるボタンへの行き方。 */
+const IN_CLICK_PANEL = `「メトロノームの設定」を開き、${TAB_THEN_ENTER}`;
+
 export const KEYLESS = [
   // ---- キーの無い操作 (ボタン)。値が決まっているので、あとからキーを付けられる ----
   button("tempo_up", "テンポを 1 上げる", ["tempo_set"], stepTempo(1)),
@@ -58,6 +61,8 @@ export const KEYLESS = [
   pointer("track_mute", "トラックをミュートする・戻す", ["track_set_mute"], TAB_THEN_ENTER),
   pointer("track_solo", "トラックをソロにする・戻す", ["track_set_solo"], TAB_THEN_ENTER),
   pointer("track_arm", "トラックを録音の対象にする・外す", ["track_set_arm"], TAB_THEN_ENTER),
+  pointer("metronome_level", "メトロノームの音量を変える", ["metronome_set_level"], IN_CLICK_PANEL),
+  pointer("count_in", "カウントインの小節数を変える (0 で切)", ["count_in_set"], IN_CLICK_PANEL),
   pointer("master_volume", "マスターの音量を変える", ["master_set_volume"], TAB_THEN_ENTER),
   pointer("clip_length", "クリップの長さを半分・倍にする", ["clip_set_length"], TAB_THEN_ENTER),
   pointer("notes_clear", "クリップのノートをすべて消す", ["notes_clear"], TAB_THEN_ENTER),
@@ -108,6 +113,7 @@ export const KEYLESS = [
     "前の起動の、保存していない作業の一覧を出す",
     "一覧を出すだけで、何も送らない (CLI では show の recovery)",
   ),
+  screenOnly("click_open", "メトロノームの設定の欄を開く・閉じる", "欄を開け閉めするだけで、中身は変えない"),
   screenOnly("chain_open", "トラックのデバイスチェーンの欄を開く・閉じる", "欄を開け閉めするだけで、中身は変えない"),
   screenOnly("chain_close", "デバイスチェーンの欄を閉じる", "欄を開け閉めするだけで、中身は変えない"),
   screenOnly("device_open", "デバイスのつまみを開く", "どのデバイスのつまみを見せるかを選ぶだけで、中身は変えない"),

@@ -46,8 +46,8 @@ fn a_track_takes_devices_up_to_the_limit_and_the_refusal_says_how_many() {
     assert!(!refused.status.success(), "上限を超えて挿せました");
     let error = String::from_utf8_lossy(&refused.stderr);
     let limit = format!(
-        "a track holds at most {MAX_DEVICES_PER_TRACK} devices \
-         (the instrument and {MAX_EFFECTS_PER_TRACK} effects)"
+        "a chain holds at most {MAX_EFFECTS_PER_TRACK} effects \
+         ({MAX_DEVICES_PER_TRACK} devices with the instrument of a track)"
     );
     assert!(error.contains(&limit), "{error}");
     assert_eq!((MAX_DEVICES_PER_TRACK, MAX_EFFECTS_PER_TRACK), (16, 15));

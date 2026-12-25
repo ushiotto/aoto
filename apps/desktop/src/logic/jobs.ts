@@ -1,6 +1,6 @@
 // 仕事 (音声ファイルを持っていく保存など、アプリが別のスレッドで進める長い準備)。その結果を待つところと、下の帯に出す文。
 // React にも Tauri にも時計にも依存しない。
-import type { Job, JobEnd, JobId, JobKind, Request, View } from "../types";
+import type { Job, JobEnd, JobId, JobKind, Request } from "../types";
 import type { After } from "./closeWait";
 import type { Delivery } from "./outbox";
 import type { Outcome } from "./refusal";
@@ -13,13 +13,6 @@ export const ASK_MS = 2000;
  * 知らせが届くので、ふつうは読み直さない。終わった知らせが届かなくても、終わった仕事を出し続けない。
  */
 export const JOB_SILENCE_MS = 3000;
-
-/** 出している仕事 `shown` を、届いた表示のとおりにする。どの表示にも、そのとき進んでいた仕事が入っている。 */
-export function jobSeen(shown: Job | null, { job }: View): Job | null {
-  // 終わった仕事のことを尋ねた答え。ほかに進んでいる仕事があるかは、言っていない。
-  if (job?.state === "done") return shown?.id === job.id ? null : shown;
-  return job ?? null;
-}
 
 /** 仕事をやめる依頼。見ているのと別の仕事は、やめない。 */
 export const cancelJobRequest = (job: JobId): Request => ({ op: "job_cancel", job });

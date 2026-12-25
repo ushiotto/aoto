@@ -17,7 +17,9 @@ pub mod dsp;
 pub mod exchange;
 pub mod launch;
 pub mod meters;
+mod metronome;
 pub mod plan;
+pub mod route;
 pub mod scheduler;
 pub mod strip;
 pub mod synth;
@@ -32,12 +34,13 @@ use aoto_core::{
 use chain::{Chain, Frame, Tables, TailBound};
 use launch::{Lane, Launches, Now, TrackLane};
 use meters::{Board, Window};
+use metronome::{Beat, Metronome};
 use plan::{ClipPlan, RenderPlan, Stamp};
 use scheduler::Sink;
 use serde::Serialize;
 use strip::{Master, Strip};
 use timeline::Timeline;
-use transport::{Click, Jump, Resume, Transport, Turn};
+use transport::{Jump, Resume, Transport, Turn};
 use voices::{Census, Pool, Tuning};
 
 /// 1 度に処理するフレーム数の上限。これより長いブロックは、この長さに切って処理する
@@ -215,12 +218,13 @@ impl Slots {
             let position = origin.elapsed(song).ticks();
             let clip = clock.and(sounding).map(|(clip, _)| clip);
             let entered = pool.reconcile(clip, position, tuning);
+            // 鳴り終わって、遅らせている音だけが残っているトラックは、ストリップの値だけを合わせる。
             // 止めたトラックの余韻が終わったかは、ここでは見ない (1 フレームでも進むところで render が見る):
             // 1 フレームも進まないうちに止めて始めたら、続けて鳴らしていたのと同じになる。
             if clip.is_some() || !pool.is_idle() {
                 chain.wake();
             }
-            if chain.is_live() {
+            if chain.is_active() {
                 strip.settle(&track.strip, plan.sample_rate());
             }
             let (Some(clip), Some((timeline, frame))) = (clip, clock) else {
@@ -256,6 +260,8 @@ pub struct Work {
     pub jumps: u64,
     /// チェーンとストリップを通し、測って、足したフレームの数 (トラックごとに数える)。無音と決まっている区間は通さない。
     pub mixed_frames: u64,
+    /// センドと、つなぎ替えている途中の出力に、流したフレームの数 (道ごとに数える)。
+    pub sent_frames: u64,
 }
 
 pub struct Engine {
@@ -265,7 +271,7 @@ pub struct Engine {
     /// 曲の上の位置 (動いていれば時計、止まっていれば拍) と、最後に当てた計画の世代 ([`transport`])。
     transport: Transport,
     /// メトロノームの、鳴っている音。
-    click: Click,
+    metronome: Metronome,
     /// `slots` と `transport` が、どの文書の状態か。まだ計画を 1 つも当てていなければ `None`。
     generation: Option<Generation>,
     /// 当てた起動の依頼の世代の、いちばん大きいもの ([`launch`])。
@@ -290,6 +296,10 @@ pub struct Engine {
     tuning: Tuning,
     /// マスターの音量。
     master: Master,
+    /// 計画のトラック (並び順) ごとの、ほかのトラックから入ってくる音 ([`route`])。
+    inlets: Vec<Inlet>,
+    /// 道 1 本ぶんの音を作るところ (`CHUNK_FRAMES` ぶん)。
+    branch: Vec<Frame>,
     /// 処理中のトラックの、音源の音 (モノラル。`CHUNK_FRAMES` ぶん)。
     dry: Vec<f64>,
     /// 処理中のトラックの、チェーンとストリップを通る音 (ステレオ。`CHUNK_FRAMES` ぶん)。
@@ -316,7 +326,7 @@ impl Engine {
             frame: SampleFrame::ZERO,
             rate,
             transport: Transport::new(),
-            click: Click::new(),
+            metronome: Metronome::new(),
             generation: None,
             launched: 0,
             adopted: None,
@@ -327,6 +337,8 @@ impl Engine {
             tail: TailBound::at(rate),
             tuning: Tuning::new(rate),
             master: Master::FREE,
+            inlets: (0..MAX_TRACKS).map(|_| Inlet::new()).collect(),
+            branch: vec![[0.0; 2]; CHUNK_FRAMES],
             dry: vec![0.0; CHUNK_FRAMES],
             wet: vec![[0.0; 2]; CHUNK_FRAMES],
             window: Window::CLEAR,
@@ -351,7 +363,7 @@ impl Engine {
         self.transport = Transport::new();
         self.generation = None;
         self.launched = 0;
-        self.click.cut();
+        self.metronome.cut();
         self.clear_tracks();
         self.master.clear();
         self.adopted = None;
@@ -372,7 +384,10 @@ impl Engine {
     /// 鳴っているものがないか (発音も、消えていく発音も、エフェクトの余韻も)。フレームごとの状態だけで決まり、
     /// ブロックの切り方によらない。
     fn is_silent(&self) -> bool {
-        self.slots.pools.iter().all(Pool::is_idle) && self.chains.iter().all(Chain::is_at_rest)
+        self.slots.pools.iter().all(Pool::is_idle) && {
+            let resting = |chain: &Chain| chain.is_at_rest() && chain.route.is_quiet();
+            self.chains.iter().all(resting)
+        }
     }
 
     /// `plan` が持ってきたエフェクトの置き場を、自分のものにする。続けて鳴るデバイスの状態は引き継ぎ、それまでの置き場は
@@ -386,12 +401,18 @@ impl Engine {
         let Some(mut chains) = plan.racks().take() else {
             return false;
         };
-        for chain in &mut chains {
+        let tracks = plan.tracks();
+        for (own, chain) in chains.iter_mut().enumerate() {
             let old = self.chains.iter_mut();
             if let Some(old) = old.into_iter().find(|old| old.track() == chain.track()) {
-                chain.follow(old);
+                chain.follow(old, |id| {
+                    let later = tracks.iter().enumerate().skip(own + 1);
+                    let mut later = later.filter(|(_, track)| track.id == id);
+                    later.next().map(|(place, _)| place)
+                });
             }
         }
+        self.metronome.aim(plan.latency_frames());
         plan.racks()
             .give_back(std::mem::replace(&mut self.chains, chains));
         self.housed = Some(plan.stamp());
@@ -549,7 +570,7 @@ impl Engine {
     ///   [`chain::TAIL_LIMIT_SECONDS`])、そこでエフェクトの状態を捨てる。そのあとの仕事は 0。
     /// - 計画のサンプルレートがエンジンのものと違えば、このブロックは無音にする (位置は進める)。
     ///   違うレートのために作った係数と索引で鳴らすと、高さも長さも違う音になるため。
-    ///   鳴っていた発音とエフェクトの状態は、そこで捨てる (余韻もない)。合う計画に戻ると、そのフレームで鳴っている途中の
+    ///   鳴っていた発音とエフェクトの状態と、メトロノームの音は、そこで捨てる (余韻もない)。合う計画に戻ると、そのフレームで鳴っている途中の
     ///   ノートは、途中から鳴る ([`voices`] の「途中から鳴らす」)。
     /// - 計画が持ってきたエフェクトの置き場を、ほかのエンジンが先に受け取っていたら ([`chain`])、このブロックは同じように無音にする。
     ///   1 つの計画を 2 つのエンジンで鳴らすときや、前に鳴らした計画に戻すときは、計画の写し ([`Clone`]) を渡す。
@@ -569,7 +590,7 @@ impl Engine {
             // エフェクトの置き場を受け取る前に、まっさらにしておく。
             self.generation = Some(plan.generation());
             self.clear_tracks();
-            self.click.cut();
+            self.metronome.cut();
             self.transport.open();
             self.launched = 0;
             self.master.clear();
@@ -582,6 +603,7 @@ impl Engine {
             // 合う計画が来たら (同じ印でも) 合わせ直す。
             if self.adopted.take().is_some() {
                 self.silence();
+                self.metronome.cut();
                 self.master.clear();
             }
             self.meter_clock.advance(frames);
@@ -723,105 +745,154 @@ impl Engine {
             owners: _,
             sounded: _,
         } = &mut self.slots;
-        let tracks = plan.tracks().iter().zip(&mut self.chains);
-        for ((track, chain), route) in tracks.zip(route.iter()) {
-            let (Some(lane), Some(strip), Some(window), Some(pool)) = (
-                lanes.get(*route),
-                strips.get_mut(*route),
-                windows.get_mut(*route),
-                pools.get_mut(*route),
-            ) else {
-                continue;
-            };
-            // 曲が止まっているあいだは、どのトラックも、クリップを鳴らしていない (余韻だけが鳴る)。
-            let sounding = timeline.and(lane.sounding(track));
-            let origin = sounding.map_or(ClipOrigin::SONG_START, |(_, origin)| origin);
-            let clip = sounding.map(|(clip, _)| clip);
-            let mut lead = lead;
-            let mut start = self.frame;
-            let mut offset = 0;
-            for chunk in out.chunks_mut(CHUNK_FRAMES * 2) {
-                if clip.is_none() && pool.is_idle() && !chain.is_live() {
-                    strip.clear();
-                    break;
-                }
-                let block = FrameRange::block(start, chunk.len() / 2);
-                start = block.end();
-                let Some(dry) = self.dry.get_mut(..chunk.len() / 2) else {
+        let (mut start, mut offset, mut lead) = (self.frame, 0, lead);
+        for chunk in out.chunks_mut(CHUNK_FRAMES * 2) {
+            let len = chunk.len() / 2;
+            let block = FrameRange::block(start, len);
+            // 音の来るものが先に並んでいるので、頭から 1 度なぞれば、入ってくる音はそろっている。
+            let tracks = plan.tracks().iter().zip(&mut self.chains).enumerate();
+            for ((position, (track, chain)), route) in tracks.zip(route.iter()) {
+                let (Some(lane), Some(strip), Some(window), Some(pool)) = (
+                    lanes.get(*route),
+                    strips.get_mut(*route),
+                    windows.get_mut(*route),
+                    pools.get_mut(*route),
+                ) else {
                     continue;
                 };
-                dry.fill(0.0);
-                let mut stage = Stage {
-                    pool,
-                    dry,
-                    block,
-                    done: 0,
-                    lived: 0,
-                    clip,
-                    instrument: track.instrument,
-                    tuning: &self.tuning,
-                    burst: self.burst,
-                    events: 0,
-                };
-                if let (Some(clip), Some(timeline)) = (clip, timeline) {
-                    // 引けない索引 (別のテンポのために作ったもの) は、鳴らさない。エンジンは、計画のテンポで時計を作るので、
-                    // ここで断られることはない。
-                    let reads = &mut self.work.index_reads;
-                    clip.schedule_from(timeline, origin, lead, block, reads, &mut stage);
-                    lead = Beats::ZERO;
+                // 曲が止まっているあいだは、どのトラックも、クリップを鳴らしていない (余韻だけが鳴る)。
+                let sounding = timeline.and(lane.sounding(track));
+                let origin = sounding.map_or(ClipOrigin::SONG_START, |(_, origin)| origin);
+                let clip = sounding.map(|(clip, _)| clip);
+                let inlet = self.inlets.get_mut(position);
+                let inlet = inlet.filter(|inlet| inlet.fed > 0);
+                let idle = clip.is_none() && pool.is_idle();
+                if idle && inlet.is_none() && !chain.is_active() {
+                    strip.clear();
+                    continue;
                 }
-                stage.advance(block.end());
-                self.work.events += stage.events;
-                // 発音かクリップのあるところまで。そこから先は、チェーンの余韻だけ。
-                let fed = if clip.is_some() {
-                    stage.dry.len()
-                } else {
-                    stage.lived
+                let Some(wet) = self.wet.get_mut(..len) else {
+                    continue;
                 };
-                if self.rests
-                    && clip.is_some()
-                    && stage.lived == 0
-                    && chain.is_at_rest()
-                    && !chain.ramping()
-                    && !strip.ramping()
-                {
+                // 入ってくる音: `fed` フレームめまで。`steady` なら、このあとも続く。`heard` は、無音でないかもしれないか。
+                let (fed, steady, heard) = if let Some(inlet) = inlet {
+                    if !chain.is_active() {
+                        strip.settle(&track.strip, self.rate);
+                    }
+                    chain.wake();
+                    inlet.drain(wet)
+                } else if idle {
+                    // 余韻だけ。
+                    wet.fill([0.0; 2]);
+                    (0, false, false)
+                } else {
+                    let Some(dry) = self.dry.get_mut(..len) else {
+                        continue;
+                    };
+                    dry.fill(0.0);
+                    let mut stage = Stage {
+                        pool,
+                        dry,
+                        block,
+                        done: 0,
+                        lived: 0,
+                        clip,
+                        instrument: track.instrument,
+                        tuning: &self.tuning,
+                        burst: self.burst,
+                        events: 0,
+                    };
+                    if let (Some(clip), Some(timeline)) = (clip, timeline) {
+                        // 引けない索引 (別のテンポのために作ったもの) は、鳴らさない。エンジンは、計画のテンポで時計を作るので、
+                        // ここで断られることはない。
+                        let reads = &mut self.work.index_reads;
+                        clip.schedule_from(timeline, origin, lead, block, reads, &mut stage);
+                    }
+                    stage.advance(block.end());
+                    self.work.events += stage.events;
+                    let lived = stage.lived;
+                    for (frame, x) in wet.iter_mut().zip(dry.iter()) {
+                        *frame = [*x; 2];
+                    }
+                    // 発音かクリップのあるところまで。そこから先は、チェーンの余韻だけ。
+                    let fed = if clip.is_some() { len } else { lived };
+                    (fed, clip.is_some() || !pool.is_idle(), lived > 0)
+                };
+                let resting = chain.is_at_rest() && !chain.ramping() && chain.route.is_at_rest();
+                if self.rests && steady && fed == len && !heard && resting && !strip.ramping() {
                     // 発音も余韻もなく、向かう途中の値もない: 通しても、足すのは 0。時計だけを進める
                     // (メーターの区切りは、書いたフレームの数で決まるので、測らなければ無音)。
-                    chain.rest(dry.len());
-                    offset += dry.len();
+                    chain.rest(len);
+                    for edge in chain.route.edges() {
+                        if let Some(next) = edge.plan.place.and_then(|at| self.inlets.get_mut(at)) {
+                            let (fed, steady) = edge.reach(len, len, true);
+                            next.expect(fed, steady);
+                        }
+                    }
                     continue;
                 }
-                let Some(wet) = self.wet.get_mut(..dry.len()) else {
-                    continue;
-                };
-                for (frame, x) in wet.iter_mut().zip(dry.iter()) {
-                    *frame = [*x; 2];
-                }
-                let (sounding, silent) = wet.split_at_mut(fed.min(dry.len()));
+                let (sounding, silent) = wet.split_at_mut(fed);
                 chain.process(&self.tables, sounding);
-                let mut lived = sounding.len();
-                if clip.is_none() && pool.is_idle() {
+                let mut lived = fed;
+                if !steady {
                     lived += chain.ring(&self.tables, self.tail, silent);
                 }
-                let wet = wet.get_mut(..lived).unwrap_or_default();
+                // チェーンが鳴り終わったあとも、遅らせている音が出きるまでは流す。
+                let (flow, draining) = chain.route.extent(lived, len);
+                let active = steady || chain.is_live() || draining;
+                for edge in chain.route.edges() {
+                    if let Some(next) = edge.plan.place.and_then(|at| self.inlets.get_mut(at)) {
+                        let (fed, steady) = edge.reach(flow, len, active);
+                        next.expect(fed, steady);
+                    }
+                }
+                let wet = wet.get_mut(..flow).unwrap_or_default();
+                let (inlets, sent) = (&mut self.inlets, &mut self.work.sent_frames);
+                let mut carry = |to: &route::EdgePlan, frames: &[Frame]| {
+                    match to.place {
+                        Some(at) => {
+                            if let Some(next) = inlets.get_mut(at) {
+                                next.add(frames);
+                            }
+                        }
+                        // 先がマスター。先が計画の中にない道 (コマンドでは作れない) は、鳴らない。
+                        None if to.target.is_none() => mix(frames, chunk),
+                        None => {}
+                    }
+                };
+                chain
+                    .route
+                    .branch(wet, *strip, &mut self.branch, |to, frames| {
+                        *sent += frames.len() as u64;
+                        carry(to, frames);
+                    });
+                chain.route.delay(wet, &mut self.branch);
                 strip.process(wet);
                 window.add(&self.meter_clock, offset, wet);
-                offset += chunk.len() / 2;
-                mix(wet, chunk);
-                self.work.mixed_frames += lived as u64;
-                if clip.is_none() && pool.is_idle() && !chain.is_live() {
-                    // 余韻が終わったフレームで捨てる (次のブロックの先頭まで持ち越さない): 止めているあいだを
+                if let Some(main) = chain.route.main() {
+                    main.enter(wet);
+                    carry(&main.plan, wet);
+                }
+                self.work.mixed_frames += flow as u64;
+                if !active {
+                    // 鳴り終わったフレームで捨てる (次のブロックの先頭まで持ち越さない): 止めているあいだを
                     // どこで切っても、次に鳴らすときの状態は同じ。
+                    chain.clear();
                     strip.clear();
-                    break;
                 }
             }
+            start = block.end();
+            offset += len;
+            lead = Beats::ZERO;
+        }
+        for pool in pools.iter_mut() {
             self.work.voice_visits += pool.take_work();
         }
         self.master.process(out);
         // 曲が止まっているあいだは、どのトラックも鳴らしていない (上と同じ)。
         let playing = timeline.is_some() && lanes.iter().any(|lane| lane.active.is_some());
-        if !playing && pools.iter().all(Pool::is_idle) && !self.chains.iter().any(Chain::is_live) {
+        if !playing && pools.iter().all(Pool::is_idle) && !self.chains.iter().any(Chain::is_active)
+        {
             // すべて鳴り終わった。次に鳴らすのは新しい計画なので、その値から始める (ストリップと同じ)。
             self.master.clear();
         }
@@ -833,17 +904,13 @@ impl Engine {
         // メトロノームは、マスターを通ったあとの出力に、測ったあとで足す: マスターの音量にも、ミュートやソロにもよらず、
         // メーターにも数えない (曲の音ではない)。鳴らす拍も、鳴っている音もなければ、出力に触らない。
         let transport = plan.transport();
-        let clock = self.transport.click_clock(transport);
-        if clock.is_some() || self.click.is_sounding() {
-            self.click.render(
-                clock,
-                transport.signature,
-                transport.click_gain,
-                f64::from(self.rate.hz()),
-                self.frame,
-                out,
-            );
-        }
+        let beat = Beat {
+            clock: self.transport.click_clock(transport),
+            signature: transport.signature,
+            gain: transport.click_gain,
+            start: self.frame,
+        };
+        self.metronome.render(&beat, self.rate, out);
 
         self.frame = self.frame.saturating_add(frames);
     }
@@ -950,6 +1017,57 @@ impl Sink for Stage<'_> {
     }
 }
 
+/// トラック 1 つに、ほかのトラックから入ってくる音 (ブロック 1 つぶん)。
+struct Inlet {
+    /// 入ってきた音の和 (`CHUNK_FRAMES` ぶん。使っていないところは 0)。
+    sum: Vec<Frame>,
+    /// ここまで入ってきた (無音でも、出どころが鳴っているあいだは入ってきている)。0 なら、何も入ってこない。
+    fed: usize,
+    /// このブロックのあとも続くか。
+    steady: bool,
+    /// `sum` に足したか。
+    heard: bool,
+}
+
+impl Inlet {
+    fn new() -> Self {
+        Self {
+            sum: vec![[0.0; 2]; CHUNK_FRAMES],
+            fed: 0,
+            steady: false,
+            heard: false,
+        }
+    }
+
+    /// 出どころ 1 つが、`frames` フレームめまで鳴っている。`steady` なら、このあとも続く。
+    /// 道が閉じていても、出どころが無音でも言う: いつ余韻だけになるかが、ブロックの切り方によらない。
+    fn expect(&mut self, frames: usize, steady: bool) {
+        self.fed = self.fed.max(frames);
+        self.steady |= steady;
+    }
+
+    fn add(&mut self, frames: &[Frame]) {
+        self.heard = true;
+        for (sum, frame) in self.sum.iter_mut().zip(frames) {
+            sum[0] += frame[0];
+            sum[1] += frame[1];
+        }
+    }
+
+    /// 入ってきた音を `out` に写し、空に戻す。返すのは、[`Engine::render_span`] の `(fed, steady, heard)`。
+    fn drain(&mut self, out: &mut [Frame]) -> (usize, bool, bool) {
+        let taken = (self.fed, self.steady, self.heard);
+        if let Some(sum) = self.sum.get_mut(..out.len()) {
+            out.copy_from_slice(sum);
+            if self.heard {
+                sum.fill([0.0; 2]);
+            }
+        }
+        (self.fed, self.steady, self.heard) = (0, false, false);
+        taken
+    }
+}
+
 /// トラックの音 `wet` を、`chunk` に足す。
 fn mix(wet: &[Frame], chunk: &mut [f32]) {
     for (frame, [left, right]) in chunk.as_chunks_mut::<2>().0.iter_mut().zip(wet) {
@@ -1045,6 +1163,9 @@ pub struct Export {
 
 /// `runtime` が鳴らしているクリップを、曲の頭 (拍 0) から一定長ずつ渡し、量子化前の音量を返す。
 /// トランスポートが止めてあっても、再生する。どこへ頭出ししてあっても、曲の頭から始める。プロジェクトのループが入っていれば、折り返す。カウントインは数えない。
+///
+/// 渡すのは、曲の `frames` フレームちょうど。音の遅れをそろえたぶん ([`RenderPlan::latency_frames`]) は、余分に鳴らして頭から落とす:
+/// 頭に無音が入らず、終わりも欠けない。音量は、渡したものだけを数える。
 /// # Errors
 /// 受け取り側のエラーで即座に中断する。
 pub fn render_blocks<E>(
@@ -1060,11 +1181,19 @@ pub fn render_blocks<E>(
         RenderPlan::new(Generation::FIRST, project, runtime, sample_rate).for_export(export.click);
     let mut levels = Levels::default();
     let mut block = [0.; 4096];
+    let mut early = usize::try_from(plan.latency_frames()).unwrap_or(0);
     let mut remaining = frames;
     while remaining > 0 {
-        let n = remaining.min(block.len() / 2);
+        let n = (early + remaining).min(block.len() / 2);
         let (samples, _) = block.split_at_mut(n * 2);
         engine.render(&plan, samples);
+        let dropped = early.min(n);
+        early -= dropped;
+        let samples = samples.get(dropped * 2..).unwrap_or_default();
+        let n = n - dropped;
+        if n == 0 {
+            continue;
+        }
         levels.add(samples);
         emit(samples)?;
         remaining -= n;
@@ -1072,7 +1201,8 @@ pub fn render_blocks<E>(
     Ok(levels.stats(sample_rate))
 }
 
-/// `runtime` が鳴らしているクリップを、曲の頭 (拍 0) から `frames` フレームぶん書き出す (オフライン。メトロノームなし)。
+/// `runtime` が鳴らしているクリップを、曲の頭 (拍 0) から `frames` フレームぶん書き出す (オフライン。メトロノームなし。
+/// [`render_blocks`] と同じもの)。
 #[must_use]
 pub fn render_offline(
     project: &Project,
@@ -1080,9 +1210,19 @@ pub fn render_offline(
     sample_rate: u32,
     frames: usize,
 ) -> Vec<f32> {
-    let mut out = vec![0.0; frames * 2];
-    let plan = RenderPlan::new(Generation::FIRST, project, runtime, sample_rate).for_export(false);
-    Engine::new(sample_rate).render(&plan, &mut out);
+    let mut out = Vec::with_capacity(frames * 2);
+    let write = |block: &[f32]| {
+        out.extend_from_slice(block);
+        Ok::<_, std::convert::Infallible>(())
+    };
+    let Ok(_) = render_blocks(
+        project,
+        runtime,
+        sample_rate,
+        frames,
+        Export::default(),
+        write,
+    );
     out
 }
 

@@ -213,6 +213,19 @@ fn source_arguments(source: &aoto_core::AssetSource) -> Vec<String> {
 fn command_arguments(command: &Command) -> Vec<String> {
     let (name, values): (&str, Vec<String>) = match command {
         Command::TrackAdd { name } => ("track-add", vec![name.clone()]),
+        Command::ReturnAdd { name } => ("return-add", vec![name.clone()]),
+        Command::GroupAdd { name } => ("group-add", vec![name.clone()]),
+        Command::TrackSetOutput { track, group } => (
+            "track-set-output",
+            [s(track)].into_iter().chain(group.iter().map(s)).collect(),
+        ),
+        Command::SendSet {
+            track,
+            to,
+            level_db,
+        } => ("send-set", vec![s(track), s(to), s(level_db)]),
+        Command::SendSetPre { track, to, pre } => ("send-set-pre", vec![s(track), s(to), s(pre)]),
+        Command::SendRemove { track, to } => ("send-remove", vec![s(track), s(to)]),
         Command::TrackRemove { track } => ("track-remove", vec![s(track)]),
         Command::TrackRename { track, name } => ("track-rename", vec![s(track), name.clone()]),
         Command::DeviceInsert {
@@ -1487,6 +1500,40 @@ fn table() -> Vec<(Request, bool)> {
             soloed: true,
         }),
         ok(Command::TrackSetArm { track, armed: true }),
+        ok(Command::ReturnAdd {
+            name: "Room".to_owned(),
+        }),
+        ok(Command::GroupAdd {
+            name: "Drums".to_owned(),
+        }),
+        ok(Command::TrackSetOutput {
+            track,
+            group: Some(3.into()),
+        }),
+        no(Command::TrackSetOutput {
+            track: 3.into(),
+            group: Some(3.into()),
+        }),
+        ok(Command::SendSet {
+            track,
+            to: 2.into(),
+            level_db: -6.0,
+        }),
+        ok(Command::SendSetPre {
+            track,
+            to: 2.into(),
+            pre: true,
+        }),
+        no(Command::SendSet {
+            track,
+            to: 3.into(),
+            level_db: 0.0,
+        }),
+        ok(Command::SendRemove {
+            track,
+            to: 2.into(),
+        }),
+        ok(Command::TrackSetOutput { track, group: None }),
         ok(Command::MasterSetVolume { volume_db: -3.0 }),
         no(Command::MasterSetVolume { volume_db: 7.0 }),
         ok(Command::SceneAdd {

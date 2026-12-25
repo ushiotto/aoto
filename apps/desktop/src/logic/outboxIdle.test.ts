@@ -63,3 +63,13 @@ test("a request made while the outbox is being watched is counted too", async ()
   await Promise.all([first, second]);
   await expect(idle).resolves.toEqual({ done: 1, refused: 0, unknown: 0, unsent: 1 });
 });
+
+test("a request that had nothing to do is not counted as lost", async () => {
+  const { outbox, answer } = app();
+  void outbox.send(at(1), undo);
+  const idle = outbox.idle();
+  const nothing = outbox.send(at(1), () => "nothing");
+  await answer(ok(2));
+  await expect(nothing).resolves.toEqual({ sent: false });
+  await expect(idle).resolves.toEqual({ done: 1, refused: 0, unknown: 0, unsent: 0 });
+});

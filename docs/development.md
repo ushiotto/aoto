@@ -118,6 +118,7 @@ PR を squash マージした commit の中身 (git の tree) は、PR の `desk
 | 画面からの依頼は、見ていた文書と revision を必ず添える。`stale` で断られたら 1 度だけ読み直し、送り直さない | 依頼を作る関数が前提を引数に取る (`src/logic/request.ts`)、`src/test/appSync.test.tsx`、`visual/fakeApi.ts` (添えていない依頼を断る) | 2 |
 | 画面は、断りの種類ごとの反応を決めている (文面を読まない) | `src/logic/refusal.ts` の `HANDLING` (種類を足すと型が通らない)、`src-tauri/src/tests.rs` の `the_window_is_told_the_kind_of_a_refusal_and_a_stale_request_changes_nothing` | 2 |
 | 画面は「どれか」を ID で持つ (選択・ドラッグ・送る Command)。つかんでいたものが消えたら・動かされたら、何も送らずにやめる | 型 `ScreenCommand` (番号で指すと `tsc` が通らない。`src/logic/action.test.ts`)、`src/test/scope.test.ts`、lint `aoto/no-position-identity` (key・比較・添字)、`src/test/appScope.test.tsx` | 1 |
+| 画面のドラッグは、どれも、離したときだけ確定する。窓がうしろに回った・ポインターを失った・Escape・ダイアログの終わり方は、掴むフック 1 つが受け持つ | lint `aoto/no-raw-drag` (`src/hooks/usePointerHold.ts` のほかで、ポインターの動きを聞くと落ちる)、フックの引数 (`HoldEvents` の `lost` と `cancel` を書かないと型が通らない)、`src/test/noteHold.test.tsx`、`appHeld.test.tsx`、`appChain.test.tsx` | 2 |
 | 画面の部品が持つ編集中の状態は、文書が替わると消える | 部品はすべて `<Workspace key={view.document}>` の下 (`src/test/scope.test.ts`)、`src/test/appScope.test.tsx` | 2 |
 | 答えを待たずに続けた相対的な操作は積み重なる (＋ 3 回で 3 つ進む)。新しい表示を見て押した操作は、その表示を前提にする | `Intent` (`src/logic/action.ts`)、`src/logic/outbox.test.ts`、`src/test/appRace.test.tsx` | 3 |
 | つまみのドラッグは、まだ送っていない値を最新の 1 つにまとめる。保存・停止・Undo・ほかの操作はまたがない | `src/logic/outboxReplace.test.ts`、`src/test/appTurn.test.tsx` | 3 |

@@ -1,5 +1,3 @@
-import { useState } from "react";
-import { useKeyTarget } from "../hooks/useKeyTarget";
 import { usePlayhead } from "../hooks/usePlayhead";
 import type { Action } from "../logic/action";
 import { tooltipOf } from "../logic/keyHelp";
@@ -8,16 +6,16 @@ import {
   denominatorOf,
   formatPosition,
   setDenominator,
-  setLoopRange,
   START,
   stepNumerator,
   STOP,
-  toggleClick,
   toggleLoop,
 } from "../logic/transport";
-import type { TimeSignature, View } from "../types";
+import type { View } from "../types";
 import { Choice } from "./Choice";
+import { ClickControls } from "./ClickControls";
 import { LaunchChoices } from "./LaunchChoices";
+import { LoopRange } from "./LoopRange";
 import { OpButton } from "./OpButton";
 
 interface Props {
@@ -25,7 +23,7 @@ interface Props {
   run: (action: Action) => void;
 }
 
-/** トランスポートの帯: 再生・停止、再生位置、拍子、ループ (入・切と範囲)、メトロノーム、起動の設定。 */
+/** トランスポートの帯: 再生・停止、再生位置、拍子、ループ (入・切と範囲)、メトロノーム (とその設定)、起動の設定。 */
 export function Transport({ view, run }: Props) {
   const { time_signature: signature, loop, metronome } = view.project.transport;
   const { launch } = view.project;
@@ -104,18 +102,9 @@ export function Transport({ view, run }: Props) {
         signature={signature}
         run={run}
       />
-      <OpButton
-        operation="metronome_toggle"
-        className={metronome.enabled ? "on" : undefined}
-        aria-label="メトロノーム"
-        aria-pressed={metronome.enabled}
-        onClick={() => {
-          run(toggleClick);
-        }}
-      >
-        Click
-      </OpButton>
-      <LaunchChoices launch={launch} run={run} />
+      <ClickControls metronome={metronome} run={run}>
+        <LaunchChoices launch={launch} run={run} />
+      </ClickControls>
     </section>
   );
 }
@@ -130,49 +119,5 @@ function Position({ view }: { view: View }) {
     <output className="position" aria-label="再生位置">
       {text}
     </output>
-  );
-}
-
-interface LoopRangeProps {
-  start: number;
-  end: number;
-  signature: TimeSignature;
-  run: (action: Action) => void;
-}
-
-/** ループの範囲の入力欄 (小節:拍:tick か、拍)。Enter か、欄の外へ出ると確定する。変えていなければ、何も送らない。 */
-function LoopRange({ start, end, signature, run }: LoopRangeProps) {
-  const shown = { start: formatPosition(start, signature), end: formatPosition(end, signature) };
-  const [typed, setTyped] = useState(shown);
-  // 最後に確定したもの。Enter のあと、答えが届く前に欄の外へ出ても、もう 1 度は送らない。
-  const [settled, setSettled] = useState(shown);
-  const commit = () => {
-    if (typed.start === settled.start && typed.end === settled.end) return;
-    const command = setLoopRange({ typed: typed.start, beats: start }, { typed: typed.end, beats: end }, signature);
-    if (command) {
-      setSettled(typed);
-      run(command);
-    } else setTyped(settled);
-  };
-  // Enter は、書いたものを確定する (欄の外へ出たときと同じ)。
-  const target = useKeyTarget({ commit });
-  const field = (side: "start" | "end", label: string) => (
-    <input
-      className="range"
-      aria-label={label}
-      value={typed[side]}
-      spellCheck={false}
-      onChange={(e) => {
-        setTyped({ ...typed, [side]: e.target.value });
-      }}
-      onBlur={commit}
-    />
-  );
-  return (
-    <div className="loop-range" {...target}>
-      {field("start", "ループの始まり")}
-      <span className="dim">–</span>
-      {field("end", "ループの終わり")}
-    </div>
   );
 }

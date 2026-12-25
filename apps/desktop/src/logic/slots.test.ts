@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { clip, project, slotState, track } from "../test/fixtures";
+import { bus, clip, project, slotState, track } from "../test/fixtures";
 import { clipClick, creatable, createClip, isSelected, openClip, slotsOf } from "./slots";
 
 const INTRO = { id: 1, name: "Intro" };
@@ -11,6 +11,14 @@ const EMPTY = { scene: DROP, clip: null, number: 2 };
 test("a track's slots follow the scenes, each with its scene, its clip and the number to show", () => {
   expect(slotsOf(BASS, [INTRO, DROP])).toEqual([RIFF, EMPTY]);
   expect(slotsOf(BASS, [])).toEqual([]);
+});
+
+test("a return and a group have no slots, so nothing can be created in them", () => {
+  for (const role of ["return", "group"] as const) {
+    const room = bus(role);
+    expect(slotsOf(room, [INTRO, DROP])).toEqual([]);
+    expect(createClip({ track: room.id, scene: INTRO.id })(project({ tracks: [room] }))).toBeNull();
+  }
 });
 
 test("one press on a slot launches a clip or stops a track, by id, and never creates one", () => {

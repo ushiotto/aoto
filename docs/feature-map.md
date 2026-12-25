@@ -8,6 +8,7 @@
 | --- | --- |
 | `header.bar` | Workspace › TopBar |
 | `section.transport` | Workspace › Transport |
+| `section.click-panel` | Workspace › Transport › ClickControls › ClickPanel |
 | `main.session` | Workspace › Desk › SessionGrid |
 | `section.column` | Workspace › Desk › SessionGrid › TrackColumn |
 | `section.column.scenes` | Workspace › Desk › SessionGrid › SceneColumn |
@@ -38,9 +39,10 @@
 | Workspace › Transport | button | `ループ` | クリック | `loop_set_enabled` |
 | Workspace › Transport › LoopRange | textbox | `ループの始まり` | 入力して Enter | `loop_set` |
 | Workspace › Transport › LoopRange | textbox | `ループの終わり` | 入力して Enter | `loop_set` |
-| Workspace › Transport | button | `メトロノーム` | クリック | `metronome_set_enabled` |
-| Workspace › Transport › LaunchChoices › Choice | combobox | `起動が待つ境界` | 選択 | `launch_set_quantize` |
-| Workspace › Transport › LaunchChoices › Choice | combobox | `シーンの空きスロット` | 選択 | `launch_set_empty_slots` |
+| Workspace › Transport › ClickControls | button | `メトロノーム` | クリック | `metronome_set_enabled` |
+| Workspace › Transport › ClickControls | button | `メトロノームの設定` | クリック | — (画面の中だけ) |
+| Workspace › Transport › ClickControls › LaunchChoices › Choice | combobox | `起動が待つ境界` | 選択 | `launch_set_quantize` |
+| Workspace › Transport › ClickControls › LaunchChoices › Choice | combobox | `シーンの空きスロット` | 選択 | `launch_set_empty_slots` |
 | Workspace › Desk › SessionGrid › TrackColumn › TrackHead | button | `<track> の名前を変える` | ダブルクリックして入力、Enter | `track_rename` |
 | Workspace › Desk › SessionGrid › TrackColumn › TrackHead | button | `<track> の名前を変える` | Enter か F2 を押して入力、Enter | `track_rename` |
 | Workspace › Desk › SessionGrid › TrackColumn › TrackHead | button | `<track> の名前を変える` | ダブルクリックして入力、Escape | — (画面の中だけ) |
@@ -115,6 +117,10 @@
 | (ウィンドウ全体) | (キー) | `Esc` | 押す | — (画面の中だけ) |
 | (ウィンドウ全体) | (キー) | `Enter` | 押す | — (画面の中だけ) |
 | (ウィンドウ全体) | (キー) | `F2` | 押す | — (画面の中だけ) |
+| Workspace › Transport › ClickControls › ClickPanel › Stepper | button | `カウントインの小節数を下げる` | クリック | — (画面の中だけ) |
+| Workspace › Transport › ClickControls › ClickPanel › Stepper | button | `カウントインの小節数を上げる` | クリック | `count_in_set` |
+| Workspace › Transport › ClickControls › ClickPanel › Stepper | button | `メトロノームの音量を下げる` | クリック | `metronome_set_level` |
+| Workspace › Transport › ClickControls › ClickPanel › Stepper | button | `メトロノームの音量を上げる` | クリック | `metronome_set_level` |
 | Workspace › Desk › ChainPanel › ChainList › DeviceCard › DeviceHead | button | `<track> 1 Source` | クリック | — (画面の中だけ) |
 | Workspace › Desk › ChainPanel › ChainList › DeviceCard › DeviceHead | button | `<track> 2 Drive を並べ替える` | 上下にドラッグ | `device_move` |
 | Workspace › Desk › ChainPanel › ChainList › DeviceCard › DeviceHead | button | `<track> 2 Drive` | クリック | — (画面の中だけ) |

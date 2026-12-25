@@ -652,6 +652,8 @@ button:active {
 /* トラックを消す前の確認。見出しがそのまま問いに替わる。 */
 .head.confirm {
   justify-content: flex-start;
+  gap: 4px;
+  padding: 0 6px;
   color: var(--on-warn);
   background: var(--warn);
 }
@@ -659,6 +661,9 @@ button:active {
 .head.confirm span {
   flex: 1;
   min-width: 0;
+
+  /* グループでは「Remove with 3?」が、狭い列で 2 行になる。 */
+  line-height: 1.1;
 }
 
 .confirm-choice {
@@ -1234,6 +1239,35 @@ button:active {
   display: flex;
   align-items: center;
   gap: 6px;
+}
+
+/* メトロノームの設定を開くボタンと、その欄。欄は、起動の設定と入れ替わって、同じ場所に出る。 */
+.transport .click-open {
+  padding: 0 6px;
+}
+
+.transport .click-open[aria-expanded="true"] {
+  background: var(--panel2);
+}
+
+.click-panel {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.click-panel .dim {
+  flex: none;
+}
+
+/* 音量は小数 1 桁まで (-59.5)、カウントインは 1 桁か off。 */
+.click-panel strong {
+  width: 5ch;
+}
+
+.click-panel .param:first-child strong {
+  width: 3ch;
 }
 
 .transport .launch select,

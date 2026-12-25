@@ -1,23 +1,15 @@
-import { useEffect, useState, type PointerEvent } from "react";
+import { useState } from "react";
 import type { Action } from "../logic/action";
 import { drop, hover, lift, liveChainDrag, type Box, type ChainDrag } from "../logic/chainDrag";
 import { DEVICE_ATTRIBUTE } from "../logic/keyFocus";
 import type { Device } from "../types";
-import { useKeyTarget } from "./useKeyTarget";
-import { usePointerHold } from "./usePointerHold";
-
-type Pointer = PointerEvent<HTMLElement>;
+import { usePointerHold, type HoldHandlers, type Pointer } from "./usePointerHold";
 
 export interface ChainDragging {
   /** 並べ替えのドラッグ。していなければ null。 */
   drag: ChainDrag | null;
   begin: (e: Pointer, device: Device) => void;
-  handlers: {
-    onPointerMove: (e: Pointer) => void;
-    onPointerUp: (e: Pointer) => void;
-    onPointerCancel: () => void;
-    onLostPointerCapture: () => void;
-  };
+  handlers: HoldHandlers;
 }
 
 /** `from` の入っている一覧に並ぶデバイスの、画面での位置。 */
@@ -39,34 +31,25 @@ export function useChainDrag(devices: readonly Device[], run: (action: Action) =
   const cancel = () => {
     setHeld(null);
   };
-  const { take, release, ours } = usePointerHold(cancel);
-  const dragging = drag !== null;
-  useEffect(() => {
-    if (!dragging) release();
-  }, [dragging, release]);
-
-  useKeyTarget({ cancel, interrupted: cancel }, { active: dragging });
+  const { take, handlers } = usePointerHold(drag !== null, {
+    move: (e) => {
+      if (drag !== null) setHeld(hover(drag, e.clientY, boxesAround(e.currentTarget)));
+    },
+    drop: () => {
+      setHeld(null);
+      const action = drag === null ? null : drop(drag);
+      if (action !== null) run(action);
+    },
+    lost: cancel,
+    cancel,
+  });
 
   return {
     drag,
     begin: (e, device) => {
       const lifted = e.button === 0 ? lift(device, devices) : null;
-      if (lifted === null) return;
-      take(e);
-      setHeld(lifted);
+      if (lifted !== null && take(e)) setHeld(lifted);
     },
-    handlers: {
-      onPointerMove: (e) => {
-        if (drag !== null && ours(e)) setHeld(hover(drag, e.clientY, boxesAround(e.currentTarget)));
-      },
-      onPointerUp: (e) => {
-        if (drag === null || !ours(e)) return;
-        setHeld(null);
-        const action = drop(drag);
-        if (action !== null) run(action);
-      },
-      onPointerCancel: cancel,
-      onLostPointerCapture: cancel,
-    },
+    handlers,
   };
 }

@@ -127,6 +127,26 @@ fn note() -> impl Strategy<Value = NoteRef> {
     selector::<NoteId>(20)
 }
 
+/// リターンとグループを足し、行き先をつなぎ替え、消す編集。宛先は、足したもの (デモのうしろ) に当たりやすくしてある。
+pub fn routing() -> impl Strategy<Value = Command> {
+    let name = "[a-z]{1,6}";
+    let target =
+        || prop_oneof![3 => (7usize..12).prop_map(Ref::Position), 1 => selector::<TrackId>(12)];
+    let source = || prop_oneof![1 => target(), 1 => track()];
+    prop_oneof![
+        2 => name.prop_map(|name| Command::ReturnAdd { name }),
+        2 => name.prop_map(|name| Command::GroupAdd { name }),
+        4 => (source(), prop::option::weighted(0.8, target()))
+            .prop_map(|(track, group)| Command::TrackSetOutput { track, group }),
+        6 => (source(), target(), mix_value(MixParam::VolumeDb))
+            .prop_map(|(track, to, level_db)| Command::SendSet { track, to, level_db }),
+        2 => (source(), target(), any::<bool>())
+            .prop_map(|(track, to, pre)| Command::SendSetPre { track, to, pre }),
+        1 => (source(), target()).prop_map(|(track, to)| Command::SendRemove { track, to }),
+        1 => target().prop_map(|track| Command::TrackRemove { track }),
+    ]
+}
+
 fn asset() -> impl Strategy<Value = AssetRef> {
     selector::<AssetId>(4)
 }
@@ -155,7 +175,14 @@ fn asset_source() -> impl Strategy<Value = Box<AssetSource>> {
 /// すべての編集コマンド (Undo / Redo を除く) を、通るものも通らないものも含めて作る。
 /// Command に編集の variant を足したら、ここにも足す。再生の variant なら [`runtime`] に足す
 /// (足し忘れは `the_strategies_generate_every_command_in_its_own_class` が失敗して教えてくれる)。
+///
+/// 組ごとに `boxed` でヒープに置く (置かなければ、作った木が値のまま、テストのスレッドのスタックに積まれる)。
 pub fn edit() -> impl Strategy<Value = Command> {
+    prop_oneof![5 => sound_and_notes().boxed(), 1 => routing().boxed()]
+}
+
+/// [`routing`] のほかの編集すべて。
+fn sound_and_notes() -> impl Strategy<Value = Command> {
     let name = "[a-z]{1,6}";
     prop_oneof![
         name.prop_map(|name| Command::TrackAdd { name }),

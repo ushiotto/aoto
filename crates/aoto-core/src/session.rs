@@ -5,7 +5,7 @@ use crate::history::{
     apply_all, Change, Direction, History, InvalidHistory, Position, HISTORY_BYTE_BUDGET,
     MAX_GESTURE_BYTES,
 };
-use crate::ids::{IdAllocator, Revision, MAX_COUNTER};
+use crate::ids::{IdAllocator, Revision, TrackId, MAX_COUNTER};
 use crate::mixer::MixCatalog;
 use crate::parameters::Catalog;
 use crate::project::{InvalidProject, Location, Project};
@@ -403,6 +403,7 @@ impl Session {
         }
         let revision = self.revision.next()?;
         let position = self.history.fresh_position()?;
+        let before = self.track_ids();
         let mut next_id = self.next_id;
         let mut changes: Vec<Change> = Vec::new();
         for (index, command) in commands.iter().enumerate() {
@@ -429,7 +430,7 @@ impl Session {
         self.next_id = next_id;
         self.history
             .record(position, changes, gesture, HISTORY_BYTE_BUDGET);
-        self.project_changed(revision);
+        self.project_changed(revision, &before);
         Ok(())
     }
 
@@ -439,14 +440,20 @@ impl Session {
         step: impl FnOnce(&mut History, &mut Project) -> Result<(), CommandError>,
     ) -> Result<(), CommandError> {
         let revision = self.revision.next()?;
+        let before = self.track_ids();
         step(&mut self.history, &mut self.project)?;
-        self.project_changed(revision);
+        self.project_changed(revision, &before);
         Ok(())
     }
 
-    /// プロジェクトを変えたあとに必ず通る (確定 1 つにつき 1 度)。revision を進め、もうないクリップを鳴らしていたトラックを止める。
-    fn project_changed(&mut self, revision: Revision) {
+    /// プロジェクトを変えたあとに必ず通る (確定 1 つにつき 1 度)。revision を進め、もうないクリップを鳴らしていたトラックを止め、
+    /// 消えたトラックを記録する。`before` は、変える前にあったトラック ([`Session::track_ids`])。
+    fn project_changed(&mut self, revision: Revision, before: &[TrackId]) {
         self.revision = revision;
-        self.runtime.reconcile(&self.project);
+        self.runtime.reconcile(before, &self.project);
+    }
+
+    fn track_ids(&self) -> Vec<TrackId> {
+        self.project.tracks.iter().map(|track| track.id).collect()
     }
 }

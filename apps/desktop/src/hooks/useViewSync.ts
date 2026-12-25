@@ -1,6 +1,7 @@
 import { useEffect, useEffectEvent } from "react";
 import { onExternalChange, onJobChanged, onJobEnded, onPlayheadMoved, onProtectionChanged } from "../api";
-import type { ExternalChange, JobChange, JobEnd, PlayheadChange, ProtectionChange } from "../types";
+import type { ExternalChange, Job, JobChange, JobEnd, PlayheadChange, ProtectionChange } from "../types";
+import { useJobWatch } from "./useJobWatch";
 
 interface Handlers {
   /** いまの状態を読む。 */
@@ -28,10 +29,11 @@ export const RESUBSCRIBE_MS = 2000;
  * どちらが新しいかは、通し番号で決まる (src/logic/viewOrder.ts)。
  *
  * 購読できなくても、いまの状態は読み、画面は使える。購読は、できるまで試し続け、できたら読み直す: 諦めると、進んでいる仕事が
- * 画面に出ず、やめられない。
+ * 画面に出ず、やめられない。`job` (いま出している仕事) の知らせが途絶えたときも、読み直す。
  */
-export function useViewSync(handlers: Handlers): void {
+export function useViewSync(job: Job | null, handlers: Handlers): void {
   const load = useEffectEvent(handlers.load);
+  useJobWatch(job, handlers.load);
   const onExternal = useEffectEvent(handlers.onExternal);
   const onMoved = useEffectEvent(handlers.onMoved);
   const onProtection = useEffectEvent(handlers.onProtection);
@@ -52,7 +54,7 @@ export function useViewSync(handlers: Handlers): void {
           failed.push(one);
         }
       };
-      await Promise.all(wanted.map(each));
+      await Promise.all(wanted.map((one) => each(one)));
       if (unmounted) return;
       load();
       if (failed.length > 0) retry = setTimeout(() => void subscribe(failed), RESUBSCRIBE_MS);

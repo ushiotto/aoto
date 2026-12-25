@@ -152,6 +152,21 @@ test("cancel falls back to the most recently declared part, wherever the focus i
   expect(focusOf([], false, targets).local).toEqual(["cancel"]);
 });
 
+test("a drag takes cancel before the part that has the focus, and only cancel", () => {
+  const targets = createKeyTargets();
+  const calls: string[] = [];
+  const say = (text: string) => () => {
+    calls.push(text);
+  };
+  const endDrag = targets.declare("drag", () => ({ cancel: say("drag"), commit: say("drag commit") }), "drag");
+  targets.declare("panel", () => ({ cancel: say("panel"), commit: say("panel commit") }));
+  targets.handlerFor("cancel", ["panel"])?.();
+  targets.handlerFor("commit", ["panel"])?.();
+  endDrag();
+  targets.handlerFor("cancel", ["panel"])?.();
+  expect(calls).toEqual(["drag", "panel commit", "panel"]);
+});
+
 test("the handlers are read when the key is pressed, not when the part declared them", () => {
   const targets = createKeyTargets();
   const part: { handlers: LocalHandlers } = { handlers: {} };
@@ -178,13 +193,13 @@ test("while a dialog is up only what the dialog declared can be cancelled", () =
   const say = (text: string) => () => {
     calls.push(text);
   };
-  targets.declare("drag", () => ({ cancel: say("drag") }));
-  targets.declare("dialog", () => ({}), true);
+  targets.declare("drag", () => ({ cancel: say("drag") }), "drag");
+  targets.declare("dialog", () => ({}), "dialog");
   // 選べるものが無いダイアログ (保存しています…)。フォーカスが、うしろの部品に残っていても。
   expect(targets.handlerFor("cancel", ["dialog"], true)).toBeNull();
   expect(targets.handlerFor("cancel", ["drag"], true)).toBeNull();
   expect(focusOf([], true, targets).local).toEqual([]);
-  targets.declare("next", () => ({ cancel: say("dialog") }), true);
+  targets.declare("next", () => ({ cancel: say("dialog") }), "dialog");
   targets.handlerFor("cancel", [], true)?.();
   expect(calls).toEqual(["dialog"]);
 });

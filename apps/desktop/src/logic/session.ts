@@ -3,7 +3,6 @@ import type { AudioReport, AudioStatus, Job, PlayheadChange, ProtectionChange, R
 import { NO_AUDIO, seeListing, seeReport, seeStatus, seeStatusFailure, type AudioSeen, type Listing } from "./audio";
 import { requestToCli } from "./cli";
 import { NO_DIALOGS, type Dialogs } from "./dialogs";
-import { jobSeen } from "./jobs";
 import type { Delivery } from "./outbox";
 import { corrected } from "./playhead";
 import { refusalText, reloadsAfter } from "./refusal";
@@ -11,7 +10,7 @@ import { believedOf, expecting, openRequest, saveRequest, SHOW, type FileRequest
 import type { Slot } from "./slots";
 
 export type { Slot } from "./slots";
-import { isNewer, isOlderNotice } from "./viewOrder";
+import { isNewer, isOlderNotice, jobSeen } from "./viewOrder";
 
 /** 画面下部に出す、最後に実行した操作。 */
 export interface LastRun {

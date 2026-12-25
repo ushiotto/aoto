@@ -13,7 +13,6 @@ import {
 import type { Request, TrackId, View } from "../types";
 import { useEditor, useEdits, type Edits } from "./useEdits";
 import { useFileActions, type FileActions } from "./useFileActions";
-import { useJobWatch } from "./useJobWatch";
 import { useSendFile } from "./useSendFile";
 import { useViewSync } from "./useViewSync";
 
@@ -87,7 +86,7 @@ export function useDocumentSession(): DocumentSession {
 
   const { sendFile, jobEnded } = useSendFile({ execute, after, outbox, editor, show });
 
-  useViewSync({
+  useViewSync(state.job, {
     load: () => {
       void read();
     },
@@ -105,10 +104,6 @@ export function useDocumentSession(): DocumentSession {
       emit({ kind: "job", job: job ?? null });
     },
     onJobEnd: jobEnded,
-  });
-
-  useJobWatch(state.job, () => {
-    void read();
   });
 
   // 新規・開く・保存・窓を閉じる (赤いボタン・⌘W・⌘Q は、どれもここへ来る)。

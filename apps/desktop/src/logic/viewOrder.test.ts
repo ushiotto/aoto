@@ -1,7 +1,9 @@
 import { expect, test } from "vitest";
 import { view } from "../test/fixtures";
-import { isNewer, sequenceOf } from "./viewOrder";
+import type { Job } from "../types";
+import { isNewer, jobSeen, sequenceOf } from "./viewOrder";
 
+const job = (id: string, state: Job["state"]): Job => ({ id, kind: "import", state, done_bytes: 0 });
 const at = (sequence: string, overrides = {}) => view({ sequence, ...overrides });
 
 test("the first view is always shown", () => {
@@ -66,4 +68,14 @@ test("a sequence number that the app would not write is not a number: such a vie
     expect(isNewer(at(malformed), null), JSON.stringify(malformed)).toBe(false);
     expect(isNewer(at(malformed, { document: "00000000000000b2.0" }), at("0")), JSON.stringify(malformed)).toBe(false);
   }
+});
+
+test("the job on screen is the one the view says, whatever was shown before", () => {
+  const mine = job("a.1", "running");
+  expect(jobSeen(null, view({ job: mine }))).toBe(mine);
+  expect(jobSeen(mine, view({}))).toBeNull();
+  // 終わった仕事のことを尋ねた答え: その仕事は消し、ほかの仕事には触らない。
+  expect(jobSeen(mine, view({ job: job("a.1", "done") }))).toBeNull();
+  expect(jobSeen(mine, view({ job: job("a.0", "done") }))).toBe(mine);
+  expect(jobSeen(null, view({ job: job("a.0", "done") }))).toBeNull();
 });

@@ -62,7 +62,8 @@ const STRIP: Strip = { volume_db: 0, pan: 0, muted: false, soloed: false, armed:
  * チェーンそのものを変えるときは `devices` を渡す。
  */
 export function track(overrides: Partial<Track & Sound> = {}): Track {
-  const { id = 10, name = "Bass", clips = [null, null], devices, strip, ...values } = overrides;
+  const { id = 10, name = "Bass", clips = [null, null], devices, strip, ...rest } = overrides;
+  const { role = "track", output = null, sends = [], ...values } = rest;
   const sound: Sound = {
     instrument: "saw",
     drive_db: 0,
@@ -95,8 +96,12 @@ export function track(overrides: Partial<Track & Sound> = {}): Track {
     },
     { id: id * 100 + 5, bypassed: false, kind: "gain", gain_db: sound.gain_db },
   ];
-  return { id, name, devices: devices ?? chain, strip: strip ?? STRIP, clips };
+  return { id, name, role, output, sends, devices: devices ?? chain, strip: strip ?? STRIP, clips };
 }
+
+/** リターンかグループ (スロットも音源もない)。 */
+export const bus = (role: "return" | "group", overrides: Partial<Track> = {}): Track =>
+  track({ id: 20, name: "Room", role, clips: [], devices: [], ...overrides });
 
 /** `track(overrides)` のチェーンの 5 つのデバイス。 */
 export function fullChain(overrides: Partial<Track & Sound> = {}): Required<Chain> {

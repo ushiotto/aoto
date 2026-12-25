@@ -6,10 +6,10 @@ import type { Job } from "../types";
 export function useJobWatch(job: Job | null, load: () => void): void {
   const silent = useEffectEvent(load);
   useEffect(() => {
-    if (job === null) return;
-    const timer = setInterval(() => {
+    const again = () => {
       silent();
-    }, JOB_SILENCE_MS);
+    };
+    const timer = job === null ? undefined : setInterval(again, JOB_SILENCE_MS);
     return () => {
       clearInterval(timer);
     };
