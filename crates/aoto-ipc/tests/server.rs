@@ -596,7 +596,7 @@ fn the_wire_format_is_one_json_object_per_line() {
     assert!(ok.starts_with(r#"{"ok":{"#), "{ok}");
     assert!(
         ok.ends_with(
-            r#","path":null,"document":"4ff92b72da108f6c.0","sequence":5,"playhead":{"beats":0.0,"position":{"bar":1,"beat":1,"tick":0},"rolling":false,"counting_in":false},"protection":{"state":"protected"}}}"#
+            r#","path":null,"document":"4ff92b72da108f6c.0","sequence":5,"playhead":{"beats":0.0,"position":{"bar":1,"beat":1,"tick":0},"rolling":false},"protection":{"state":"protected"}}}"#
         ),
         "{ok}"
     );

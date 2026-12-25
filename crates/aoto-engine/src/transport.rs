@@ -170,6 +170,14 @@ impl Transport {
         self.count_in.is_some()
     }
 
+    /// 数えているカウントインが、フレーム `frame` の頭までに数えた拍。数えていなければ `None`。
+    #[must_use]
+    pub fn counted_at(&self, frame: SampleFrame) -> Option<Beats> {
+        self.count_in
+            .as_ref()
+            .map(|count_in| count_in.beats_at(frame))
+    }
+
     /// フレーム `frame` の頭での位置。決まっていなければ `None`。
     #[must_use]
     pub fn position_at(&self, frame: SampleFrame) -> Option<BeatPosition> {

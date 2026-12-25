@@ -51,9 +51,6 @@ pub const MAX_BLOCK_FRAMES: usize = 4096;
 
 /// 時計がまだない (拍が決まっていない) ことを表す、[`Position`] の拍の値。
 const NO_CLOCK: u64 = u64::MAX;
-/// [`Link`] の `motion` の旗: 曲が動いている、カウントインを数えている。
-const ROLLING: u32 = 1;
-const COUNTING_IN: u32 = 2;
 
 /// 再生位置。音声スレッドがコールバックのたびに書き、制御側が、流れが止まったと確かめたあとで読む
 /// (止まったあとは、もう書かれない)。
@@ -121,8 +118,10 @@ pub struct Link {
     /// 画面に見せる再生位置: 次のブロックの先頭の拍 (tick)。まだ決まっていなければ [`NO_CLOCK`]。
     /// 数 1 つなので、流れが動いている最中に読んでも、書きかけを読むことがない。
     heard: AtomicU64,
-    /// 曲が動いているか ([`ROLLING`])、カウントインを数えているか ([`COUNTING_IN`])。
-    motion: AtomicU32,
+    /// 曲が動いているか。
+    rolling: AtomicBool,
+    /// 数えているカウントインの残り (tick)。数えていなければ [`NO_CLOCK`]。
+    count_in_left: AtomicU64,
     /// 制御側が、止めるよう頼んだ。
     asked_to_stop: AtomicBool,
     /// コールバックが、持っていたものを返した: もう鳴らさず、位置も書かない。
@@ -141,7 +140,8 @@ impl Link {
                     .position
                     .map_or(NO_CLOCK, |position| position.beats().ticks()),
             ),
-            motion: AtomicU32::new(0),
+            rolling: AtomicBool::new(false),
+            count_in_left: AtomicU64::new(NO_CLOCK),
             asked_to_stop: AtomicBool::new(false),
             stopped: AtomicBool::new(false),
         }
@@ -155,16 +155,18 @@ impl Link {
     }
 
     /// 音声スレッドが最後に書いた、画面に見せる再生位置: 拍 (tick 未満は切り捨て)、曲が動いているか、
-    /// カウントインを数えているか。位置がまだ決まっていなければ `None`。流れが動いている最中に読んでよい (待たない)。
+    /// 数えているカウントインの残り。位置がまだ決まっていなければ `None`。流れが動いている最中に読んでよい (待たない)。
+    /// 3 つの数は別々に読むので、コールバックの前後のものが混ざることがある (画面が次の答えで直す、1 ブロックぶんのずれ)。
     #[must_use]
-    pub fn heard(&self) -> Option<(Beats, bool, bool)> {
+    pub fn heard(&self) -> Option<(Beats, bool, Option<Beats>)> {
         let ticks = self.heard.load(Ordering::Acquire);
-        let motion = self.motion.load(Ordering::Acquire);
+        let rolling = self.rolling.load(Ordering::Acquire);
+        let left = self.count_in_left.load(Ordering::Acquire);
         (ticks != NO_CLOCK).then(|| {
             (
                 Beats::from_ticks(ticks),
-                motion & ROLLING != 0,
-                motion & COUNTING_IN != 0,
+                rolling,
+                (left != NO_CLOCK).then(|| Beats::from_ticks(left)),
             )
         })
     }
@@ -316,7 +318,7 @@ impl Renderer {
                 }
             }
         }
-        if plan.is_some() {
+        if let Some(plan) = plan {
             let position = core.engine.beat_position();
             self.link.position.store(Located {
                 frame: core.engine.position(),
@@ -324,15 +326,14 @@ impl Renderer {
             });
             let ticks = position.map_or(NO_CLOCK, |position| position.beats().ticks());
             self.link.heard.store(ticks, Ordering::Release);
-            let rolling = if core.engine.is_rolling() { ROLLING } else { 0 };
-            let counting = if core.engine.is_counting_in() {
-                COUNTING_IN
-            } else {
-                0
-            };
             self.link
-                .motion
-                .store(rolling | counting, Ordering::Release);
+                .rolling
+                .store(core.engine.is_rolling(), Ordering::Release);
+            let left = core.engine.counted().map_or(NO_CLOCK, |counted| {
+                let whole = plan.transport().count_in;
+                whole.checked_sub(counted).map_or(0, Beats::ticks)
+            });
+            self.link.count_in_left.store(left, Ordering::Release);
         }
         let refused = core.engine.census().rejected;
         if refused != self.refused {

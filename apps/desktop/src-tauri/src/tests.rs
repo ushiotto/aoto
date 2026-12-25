@@ -579,3 +579,67 @@ fn the_frontend_has_one_door_and_it_is_the_registered_command() {
         "{FIX}"
     );
 }
+
+/// トランスポートの切り替わり (頭出し、鳴らし直し、ループの折り返し、カウントイン、メトロノーム、停止) を、
+/// アプリがデバイスのコールバックに渡す中身そのもので通す: 確保も解放もしない (`Mock::pump` が `assert_no_alloc` の中で呼ぶ)。
+/// 再生位置は、コールバックが数で書き、制御側が待たずに読む。
+#[test]
+fn the_device_callback_body_never_allocates_through_transport_changes() {
+    let (state, mock) = state();
+    let run = |command: Command| handle(&state, &dispatch(command)).expect("command");
+    for command in [
+        Command::SceneLaunch { scene: 3.into() },
+        Command::TempoSet { bpm: 300.0 },
+        Command::LoopSet {
+            start: 1.0.into(),
+            end: 1.25.into(),
+        },
+        Command::LoopSetEnabled { enabled: true },
+        Command::MetronomeSetEnabled { enabled: true },
+        Command::CountInSet { bars: 1 },
+    ] {
+        run(command);
+    }
+    let (mut rolled, mut counted, mut held) = (false, false, false);
+    for command in [
+        Command::TransportSeek {
+            position: 1.0.into(),
+        },
+        Command::TransportStart,
+        Command::TransportStop,
+        Command::TransportStart,
+        Command::ClipLaunch {
+            track: 1.into(),
+            scene: 3.into(),
+        },
+        Command::LoopSetEnabled { enabled: false },
+        Command::MetronomeSetEnabled { enabled: false },
+        Command::TransportStop,
+        Command::TransportStop,
+    ] {
+        run(command);
+        // 1 つの依頼のあと 0.4 秒: 1/4 拍のループ (2400 フレーム) を何度も折り返し、カウントイン (0.8 秒) の途中で次が届く。
+        for _ in 0..40 {
+            mock.pump(480).expect("a running stream");
+            let playhead = handle(&state, &Request::Show).expect("show").playhead;
+            assert_eq!(playhead.at_ms, Some(0), "音声スレッドが書いた位置");
+            rolled |= playhead.rolling;
+            counted |= playhead.count_in_left.is_some();
+            held |= !playhead.rolling && playhead.count_in_left.is_none();
+            // ループの中を回っているあいだ、位置は範囲を出ない。
+            let looping = handle(&state, &Request::Show)
+                .expect("show")
+                .project
+                .transport;
+            if playhead.rolling && looping.loop_range.enabled {
+                assert!((1.0..1.25).contains(&playhead.beats), "{playhead:?}");
+            }
+        }
+        state.tick_audio();
+    }
+    assert!(rolled && counted && held);
+    // 止まっているときの停止で、頭に戻っている。
+    let playhead = handle(&state, &Request::Show).expect("show").playhead;
+    assert_eq!((playhead.beats, playhead.rolling), (0.0, false));
+    assert_eq!(playhead.position.to_string(), "1:1:0");
+}

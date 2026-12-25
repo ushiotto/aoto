@@ -2282,3 +2282,62 @@ fn real_default_device_opens_silently_and_closes() {
     assert!(started.elapsed() < std::time::Duration::from_secs(3));
     assert_eq!(status.state, AudioState::Running);
 }
+
+// 再生位置は、答えに添える (位置のための通信は、それだけ)。音声の流れが動いていれば、コールバックが書いた位置と、
+// 読んだ時刻。動いていなければ、最後に止まった流れの位置。1 度も動いていなければ、命じた位置 (時刻なし)。
+#[test]
+fn every_answer_carries_the_playhead_the_audio_thread_last_wrote() {
+    let rig = Rig::stopped(two_devices(), Preferences::nowhere());
+    let show = || handle(&rig.state, &Request::Show).expect("show").playhead;
+    // 起動する前: 音声スレッドは、まだ何も書いていない。
+    rig.edit(Command::TransportSeek {
+        position: "2:3:0".parse().expect("position"),
+    });
+    let commanded = show();
+    assert_eq!(
+        (commanded.beats, commanded.rolling, commanded.at_ms),
+        (6.0, false, None)
+    );
+    assert_eq!(commanded.position.to_string(), "2:3:0");
+
+    rig.state.launch_audio();
+    rig.edit(Command::SceneLaunch { scene: 3.into() });
+    rig.after(250);
+    // デモは 174 BPM。48 kHz で 1 秒 (48000 フレーム) 鳴らすと、2.9 拍進む。
+    rig.mock.pump(48_000).expect("a running stream");
+    let playhead = show();
+    assert!(playhead.rolling && playhead.count_in_left.is_none());
+    assert_eq!(playhead.at_ms, Some(250));
+    assert!((playhead.beats - 8.9).abs() < 1e-6, "{playhead:?}");
+    // 3/4 にすると、同じ拍が別の小節になる。
+    rig.edit(Command::TimeSignatureSet {
+        numerator: 3,
+        denominator: 4,
+    });
+    assert_eq!(show().position.bar, 3);
+
+    // 止める: 次のコールバックから、位置は動かない。
+    rig.edit(Command::TransportStop);
+    rig.mock.pump(480).expect("a running stream");
+    let stopped = show();
+    assert!(!stopped.rolling);
+    rig.mock.pump(48_000).expect("a running stream");
+    rig.after(1_000);
+    let later = show();
+    assert_eq!(later.beats, stopped.beats);
+    assert_eq!(later.at_ms, Some(1_250));
+
+    // 流れを立て直しても (別のデバイス、別のレート)、位置は続く。
+    rig.set(AudioChange {
+        device: Some(DeviceChoice::Id("mock:b".to_owned())),
+        ..AudioChange::default()
+    })
+    .expect("switch");
+    rig.mock.pump(441).expect("a running stream");
+    let moved = show();
+    assert!(!moved.rolling);
+    assert!(
+        (moved.beats - stopped.beats).abs() < 1e-3,
+        "{moved:?} {stopped:?}"
+    );
+}

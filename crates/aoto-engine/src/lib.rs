@@ -262,6 +262,12 @@ impl Engine {
         self.transport.is_counting_in()
     }
 
+    /// 数えているカウントインが、次に書くフレームまでに数えた拍。数えていなければ `None`。
+    #[must_use]
+    pub fn counted(&self) -> Option<Beats> {
+        self.transport.counted_at(self.frame)
+    }
+
     /// 再生位置を `frame` に移す。拍は、次の `render` のテンポで頭から数えた位置になる (テンポを変えた履歴は捨てる)。
     /// 押さえている発音は離す (余韻は鳴る)。移った先で鳴っている途中のノートは、次の `render` の先頭から、途中から鳴る。
     /// トラックごとのエフェクトの状態 (フィルターなど) は捨てない。

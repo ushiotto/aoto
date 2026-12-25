@@ -18,9 +18,9 @@ position: BarBeatTick,
  */
 rolling: boolean, 
 /**
- * カウントインを数えているか。
+ * カウントインを数えているなら、その残り (拍)。数え終わったフレームから、曲が動く。数えていなければ、項目ごと出ない。
  */
-counting_in: boolean, 
+count_in_left?: number, 
 /**
  * この位置を読んだ時刻 (アプリの起動からのミリ秒)。音声スレッドが書いた位置を読んだときだけ付く。
  * 付いていなければ、位置は「命じた位置」(`runtime.transport.position`) で、時刻から先を求めない。

@@ -954,18 +954,18 @@ impl Controller {
         let at_ms = (self.clock)();
         match &self.live {
             Some(live) => {
-                let (position, rolling, counting_in) = live.wire.link.heard()?;
+                let (position, rolling, count_in_left) = live.wire.link.heard()?;
                 Some(Heard {
                     position,
                     rolling,
-                    counting_in,
+                    count_in_left,
                     at_ms,
                 })
             }
             None => self.resume.0.position.map(|position| Heard {
                 position: position.beats(),
                 rolling: false,
-                counting_in: false,
+                count_in_left: None,
                 at_ms,
             }),
         }

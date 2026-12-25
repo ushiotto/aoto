@@ -948,6 +948,12 @@ fn a_count_in_clicks_for_its_bars_before_the_song_moves_and_then_starts_on_the_e
     let mut engine = Engine::new(SR);
     play_on(&mut engine, &script, start + 2 * BAR - 1, 128);
     assert!(engine.is_counting_in() && !engine.is_rolling());
+    // 数えた拍は、6 拍 (2 小節) の 1 フレーム手前。
+    let counted = engine.counted().expect("counting");
+    assert!(
+        counted < Beats::whole(6)
+            && counted.saturating_add(Beats::from_ticks(TICKS_PER_BEAT / 1000)) > Beats::whole(6)
+    );
     assert_eq!(
         engine.beat_position(),
         Some(BeatPosition::new(Beats::whole(1), 0))
