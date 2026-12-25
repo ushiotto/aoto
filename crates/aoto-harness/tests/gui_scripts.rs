@@ -67,6 +67,10 @@ impl Script {
     }
 }
 
+/// 音声スレッドが起動を受け取るだけの長さ (フレーム)。受け取るまでは「待っている」と見えるので、鳴っている画面を撮る台本は、
+/// これだけ聞かせる (画面の位置の表示は、まだ動かない)。
+const TAKEN: usize = 1;
+
 /// クリップのスロットを押す: `track` 番めのトラックの、`scene` 番めのシーンにあるクリップを鳴らす
 /// (番号は、台本を読みやすくするためのもの。送るのは、そのトラックとクリップの ID)。
 fn click_clip(track: usize, scene: usize) -> Step {
@@ -331,11 +335,16 @@ fn map_names() -> Vec<Command> {
 fn scripts() -> Vec<Script> {
     vec![
         script("demo", Session::demo()),
-        script("demo_clip_launch", Session::demo()).steps(vec![click_clip(2, 2)]),
-        script("demo_scene_launch", Session::demo()).steps(vec![click_scene(3)]),
+        script("demo_clip_launch", Session::demo())
+            .steps(vec![click_clip(2, 2)])
+            .heard(TAKEN),
+        script("demo_scene_launch", Session::demo())
+            .steps(vec![click_scene(3)])
+            .heard(TAKEN),
         script("mixer", Session::demo())
             .setup(mixer())
-            .steps(vec![click_scene(3), toggle_solo(3)]),
+            .steps(vec![click_scene(3), toggle_solo(3)])
+            .heard(TAKEN),
         script("demo_tempo_up", Session::demo()).steps(vec![tempo_up()]),
         script("tempo_limit", Session::demo())
             .setup(vec![Command::TempoSet { bpm: 999.0 }])
@@ -344,8 +353,11 @@ fn scripts() -> Vec<Script> {
         script("many_scenes", Session::demo()).setup(many_scenes()),
         script("long_names", Session::default())
             .setup(long_names())
-            .steps(vec![click_clip(1, 1)]),
-        script("grid_32x32", Session::default()).setup(grid_32x32()),
+            .steps(vec![click_clip(1, 1)])
+            .heard(TAKEN),
+        script("grid_32x32", Session::default())
+            .setup(grid_32x32())
+            .heard(TAKEN),
         script("empty", Session::default()),
         script("transport", Session::demo())
             .setup(transport_setup())
