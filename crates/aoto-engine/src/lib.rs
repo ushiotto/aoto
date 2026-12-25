@@ -243,6 +243,8 @@ impl Engine {
     /// - 止めたトラックは、余韻が鳴り終わったフレームで、エフェクトの状態を捨てる。
     /// - 計画のサンプルレートがエンジンのものと違えば、このブロックは無音にする (位置は進める)。
     ///   違うレートのために作った係数と索引で鳴らすと、高さも長さも違う音になるため。
+    ///   鳴っていた発音とエフェクトの状態は、そこで捨てる (余韻もない)。合う計画に戻ると、そのフレームで鳴っている途中の
+    ///   ノートは、途中から鳴る ([`voices`] の「途中から鳴らす」)。
     ///
     /// 時計は整数のフレームで、ノートの発音と消音は [`timeline`] が決めたフレームちょうどで起きる。
     pub fn render(&mut self, plan: &RenderPlan, out: &mut [f32]) {
@@ -250,6 +252,11 @@ impl Engine {
         self.work = Work::default();
         let frames = u64::try_from(out.len() / 2).unwrap_or(u64::MAX);
         if plan.sample_rate() != self.rate {
+            // 鳴らさないあいだに過ぎたイベントは、当てられない。押さえたままの発音を残さないよう、ここで捨てて、
+            // 合う計画が来たら (同じ印でも) 合わせ直す。
+            if self.adopted.take().is_some() {
+                self.slots.free(|_| true);
+            }
             self.frame = self.frame.saturating_add(frames);
             return;
         }
