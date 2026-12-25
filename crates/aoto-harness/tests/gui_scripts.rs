@@ -11,12 +11,13 @@
 use std::path::PathBuf;
 
 use aoto_core::{
-    Command, Distortion, Filter, Generation, Instrument, MixParam, ParamId, Project, Session,
+    Command, Distortion, Filter, Generation, Instrument, LaunchQuantize, MixParam, ParamId,
+    Project, Session,
 };
 use aoto_engine::meters::{Board, Level};
 use aoto_engine::plan::RenderPlan;
 use aoto_engine::Engine;
-use aoto_ipc::Playhead;
+use aoto_ipc::{Heard, Playhead};
 use serde_json::{json, Value};
 
 const UPDATE_ENV: &str = "AOTO_UPDATE_GUI_SCRIPTS";
@@ -35,6 +36,8 @@ struct Script {
     start: Session,
     setup: Vec<Command>,
     steps: Vec<Step>,
+    /// 音声の流れがあるアプリの答えにするなら、準備のあとと、1 手ごとに、エンジンが鳴らすフレーム数 (48 kHz)。
+    heard: Option<usize>,
 }
 
 fn script(name: &'static str, start: Session) -> Script {
@@ -43,6 +46,7 @@ fn script(name: &'static str, start: Session) -> Script {
         start,
         setup: Vec::new(),
         steps: Vec::new(),
+        heard: None,
     }
 }
 
@@ -54,6 +58,11 @@ impl Script {
 
     fn steps(mut self, steps: Vec<Step>) -> Self {
         self.steps = steps;
+        self
+    }
+
+    fn heard(mut self, frames: usize) -> Self {
+        self.heard = Some(frames);
         self
     }
 }
@@ -68,6 +77,13 @@ fn click_clip(track: usize, scene: usize) -> Step {
             track: track.id.into(),
             scene: clip.id.into(),
         }
+    })
+}
+
+/// 鳴っているトラックの、空のスロットを押す: `track` 番めのトラックを止める。
+fn click_empty(track: usize) -> Step {
+    Box::new(move |project| Command::TrackStop {
+        track: project.tracks[track - 1].id.into(),
     })
 }
 
@@ -334,6 +350,18 @@ fn scripts() -> Vec<Script> {
         script("transport", Session::demo())
             .setup(transport_setup())
             .steps(vec![toggle_loop(), toggle_click(), press_play()]),
+        // シーン 3 を鳴らしながら、Lead を止め、Bass の別のクリップを待たせ、Kick を起動し直す (どれも、次の小節を待つ)。
+        script("launching", Session::demo())
+            .setup(vec![
+                Command::ClipSetLaunchQuantize {
+                    track: 1.into(),
+                    scene: 3.into(),
+                    quantize: Some(LaunchQuantize::FourBars),
+                },
+                Command::SceneLaunch { scene: 3.into() },
+            ])
+            .steps(vec![click_empty(3), click_clip(2, 4), click_clip(1, 3)])
+            .heard(11_000),
         script("transport_limit", Session::demo())
             .setup(vec![Command::TimeSignatureSet {
                 numerator: 64,
@@ -347,6 +375,16 @@ fn scripts() -> Vec<Script> {
                 track: 1.into(),
                 scene: 1.into(),
             });
+            commands
+        }),
+        // 止まるのを待っているトラック: 空のスロットは「いますぐ止める」になる。
+        script("map_stopping", Session::default()).setup({
+            let mut commands = map_names();
+            commands.push(Command::ClipLaunch {
+                track: 1.into(),
+                scene: 1.into(),
+            });
+            commands.push(Command::TrackStop { track: 1.into() });
             commands
         }),
     ]
@@ -366,9 +404,28 @@ fn to_text(script: &Script) -> String {
     let start = json!(session.project());
     let revision = session.revision();
     let runtime = json!(session.runtime());
-    // 再生位置は、音声の流れのないアプリが答えるもの (命じた位置。時刻なし: 画面は、時間で進めない)。
-    let playhead =
-        |session: &Session| json!(Playhead::of(session.project(), session.runtime(), None));
+    // 再生位置は、音声の流れのないアプリが答えるもの (命じた位置) か、エンジンに `heard` フレーム鳴らさせたもの。
+    // どちらも時刻なし: 画面は、時間で進めない (撮る画像が、時刻によって変わらない)。
+    let mut engine = Engine::new(48_000);
+    let mut playhead = |session: &Session| {
+        let (project, runtime) = (session.project(), session.runtime());
+        let heard = script.heard.map(|frames| {
+            let plan = RenderPlan::new(Generation::FIRST, project, runtime, 48_000);
+            engine.render(&plan, &mut vec![0.0; frames * 2]);
+            Heard {
+                position: engine.beat_position().expect("a position").beats(),
+                rolling: engine.is_rolling(),
+                count_in_left: None,
+                at_ms: 0,
+                pending: false,
+                launches: engine.launches().report(),
+            }
+        });
+        json!(Playhead {
+            at_ms: None,
+            ..Playhead::of(project, runtime, heard)
+        })
+    };
     let at_start = playhead(&session);
     let steps: Vec<String> = script
         .steps

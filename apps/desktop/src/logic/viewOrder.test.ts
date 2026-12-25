@@ -21,7 +21,7 @@ test("revisions do not decide the order: saving keeps them and new / open rewind
   // 保存: revision は同じまま、通し番号だけが進む。
   expect(isNewer(at("5", { revision: 3, dirty: false }), at("4", { revision: 3, dirty: true }))).toBe(true);
   // 再生の revision が大きくても、通し番号が小さければ古い。
-  const played = at("4", { runtime: { revision: 9, playing: [] } });
+  const played = at("4", { runtime: { revision: 9, requests: [] } });
   expect(isNewer(played, at("5"))).toBe(false);
 });
 

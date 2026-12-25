@@ -1,6 +1,6 @@
 import { expect, test } from "vitest";
-import { clip, playing, project, runtime, track } from "../test/fixtures";
-import { clipClick, isSelected, openClip, playingClip, slotsOf } from "./slots";
+import { clip, project, slotState, track } from "../test/fixtures";
+import { clipClick, isSelected, openClip, slotsOf } from "./slots";
 
 const INTRO = { id: 1, name: "Intro" };
 const DROP = { id: 2, name: "Drop" };
@@ -14,12 +14,26 @@ test("a track's slots follow the scenes, each with its scene, its clip and the n
 });
 
 test("clicking a slot launches a clip, stops a playing track, or creates a clip, all by id", () => {
-  expect(clipClick(BASS, RIFF, null)).toEqual({
+  expect(clipClick(BASS, RIFF, [])).toEqual({
     command: { type: "clip_launch", track: { id: 10 }, scene: { clip: 50 } },
     select: true,
   });
-  expect(clipClick(BASS, EMPTY, 50)).toEqual({ command: { type: "track_stop", track: { id: 10 } }, select: false });
-  expect(clipClick(BASS, EMPTY, null)).toEqual({
+  for (const active of [
+    [slotState(10, 50)],
+    [slotState(10, 50, "queued")],
+    [slotState(10, 50, "stopping"), slotState(10, 51, "queued")],
+  ]) {
+    expect(clipClick(BASS, EMPTY, active)).toEqual({
+      command: { type: "track_stop", track: { id: 10 } },
+      select: false,
+    });
+  }
+  // もう止まるのを待っている: 2 度めは、いますぐ。
+  expect(clipClick(BASS, EMPTY, [slotState(10, 50, "stopping")])).toEqual({
+    command: { type: "track_stop_now", track: { id: 10 } },
+    select: false,
+  });
+  expect(clipClick(BASS, EMPTY, [])).toEqual({
     command: { type: "clip_set", track: { id: 10 }, scene: { id: 2 }, name: "Clip 2" },
     select: true,
   });
@@ -50,10 +64,4 @@ test("nothing is open once the track, the scene or the clip is gone", () => {
   expect(openClip(project({ tracks: [BASS], scenes: [DROP] }), selected)).toBeNull();
   const cleared = project({ tracks: [track({ id: 10, clips: [null, null] })], scenes: [INTRO, DROP] });
   expect(openClip(cleared, selected)).toBeNull();
-});
-
-test("a track plays the clip the runtime names for it", () => {
-  expect(playingClip(playing(10, 50), BASS)).toBe(50);
-  expect(playingClip(playing(11, 50), BASS)).toBeNull();
-  expect(playingClip(runtime(), BASS)).toBeNull();
 });

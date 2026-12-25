@@ -12,7 +12,7 @@ import { keyRows, overlaySurveys, SHORTCUTS, type Act, type Gesture } from "./ma
 import { SCRIPTS } from "./scripts/index";
 
 /** 機能地図用の台本。名前が `<track>` などになっていて、そのまま表に出る。 */
-const STATES = [SCRIPTS.map_stopped, SCRIPTS.map_playing];
+const STATES = [SCRIPTS.map_stopped, SCRIPTS.map_playing, SCRIPTS.map_stopping];
 type Script = (typeof STATES)[number];
 const CLIP = "<track> シーン1 <clip>";
 /** 下の帯の、音声の設定の欄を開くボタン。 */

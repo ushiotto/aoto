@@ -1,6 +1,6 @@
 // セッションのマス目 (トラック × シーン) と、そこで選ぶ・鳴らす操作。DOM に依存しない。
 // 「どれか」は ID で決める。並びの位置は、表示する番号にだけ使う。
-import type { Clip, ClipId, Project, Runtime, Scene, SceneId, Track, TrackId } from "../types";
+import type { Clip, Project, Scene, SceneId, SlotState, Track, TrackId } from "../types";
 import type { ScreenCommand } from "./action";
 
 /** スロット (あるトラックの、あるシーンの行)。並びが変わっても、同じスロットを指し続ける。 */
@@ -39,26 +39,26 @@ export function openClip(project: Project, selected: Slot | null): { track: Trac
   return track && slot?.clip ? { track, clip: slot.clip } : null;
 }
 
-/** トラックが鳴らしているクリップの ID。止まっていれば null。再生の状態はプロジェクトの外 (`view.runtime`) にある。 */
-export function playingClip(runtime: Runtime, track: Track): ClipId | null {
-  return runtime.playing.find((entry) => entry.track === track.id)?.clip ?? null;
-}
-
 /**
- * クリップのスロットをクリックしたときの操作。`playing` は、そのトラックが鳴らしているクリップ ({@link playingClip})。
- * クリップがあれば再生して開く。空なら再生中のトラックを止め、止まっていれば新しいクリップを作って開く。
+ * クリップのスロットをクリックしたときの操作。`active` は、そのトラックの、止まっていないスロット (src/logic/launch.ts の activeSlots)。
+ * クリップがあれば起動して開く (境界を待つか、もう一度押すと止まるかは、アプリが設定から決める)。
+ * 空なら、鳴っているか待っているトラックを次の境界で止める。もう止まるのを待っているなら、すぐに止める。
+ * 何も鳴っていなければ、新しいクリップを作って開く。
  * 対象は ID で指す (トラック・シーン・クリップ)。
  */
 export function clipClick(
   track: Track,
   slot: SlotView,
-  playing: ClipId | null,
+  active: readonly SlotState[],
 ): { command: ScreenCommand; select: boolean } {
   const target = { id: track.id };
   if (slot.clip) {
     return { command: { type: "clip_launch", track: target, scene: { clip: slot.clip.id } }, select: true };
   }
-  if (playing !== null) return { command: { type: "track_stop", track: target }, select: false };
+  if (active.length > 0 && active.every(({ phase }) => phase === "stopping")) {
+    return { command: { type: "track_stop_now", track: target }, select: false };
+  }
+  if (active.length > 0) return { command: { type: "track_stop", track: target }, select: false };
   return {
     command: { type: "clip_set", track: target, scene: { id: slot.scene.id }, name: `Clip ${slot.number}` },
     select: true,

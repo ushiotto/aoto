@@ -20,7 +20,6 @@ interface Props {
  */
 export function Workspace({ view, session }: Props) {
   const { selected, run, runFile, select, sound: audio } = session;
-  const { project } = view;
   const meters = useMeterFeed();
   return (
     <>
@@ -30,7 +29,7 @@ export function Workspace({ view, session }: Props) {
 
         <SessionGrid view={view} selected={selected} meters={meters} run={run} select={select} />
 
-        <PianoRoll project={project} selected={selected} run={run} />
+        <PianoRoll view={view} selected={selected} run={run} />
 
         {session.preferences && (
           <Preferences
