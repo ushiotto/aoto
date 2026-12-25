@@ -80,7 +80,7 @@ impl Slots {
     }
 
     /// 置き場を、新しい計画 `plan` に合わせる: いなくなったトラックの置き場を空け、新しいトラックに割り当て、
-    /// エフェクトの置き場と、押さえている発音を、計画に合わせる。`frame` は、次に書くフレーム。
+    /// エフェクトの置き場と、押さえている発音を、計画に合わせる。`frame` は、次に書くフレーム (`timeline` は、その時計)。
     ///
     /// クリップに入ったトラック (起動した、別のクリップに替えた、再生位置を移した、鳴らせる計画がはじめて届いた) では、
     /// `frame` で鳴っている途中のノートを、途中から鳴らし始める ([`voices`] の「途中から鳴らす」)。
@@ -90,8 +90,7 @@ impl Slots {
     fn adopt(
         &mut self,
         plan: &RenderPlan,
-        timeline: &Timeline,
-        frame: SampleFrame,
+        (timeline, frame): (&Timeline, SampleFrame),
         tuning: &Tuning,
         ramp_frames: u32,
         sample_rate: f64,
@@ -293,8 +292,7 @@ impl Engine {
             self.tuning.set_tempo(plan.bpm().get());
             self.slots.adopt(
                 plan,
-                timeline,
-                self.frame,
+                (timeline, self.frame),
                 &self.tuning,
                 self.ramp_frames,
                 self.sample_rate,

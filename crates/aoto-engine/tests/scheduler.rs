@@ -127,11 +127,11 @@ impl Sink for Listener {
     }
 
     fn note_offs(&mut self, _: SampleFrame, _: (u64, usize), _: (u64, usize)) {
-        unreachable!("まとめずに受け取る");
+        panic!("まとめずに受け取る受け手です (burst が usize::MAX)");
     }
 
     fn note_ons_skipped(&mut self, _: SampleFrame, _: usize) {
-        unreachable!("まとめずに受け取る");
+        panic!("まとめずに受け取る受け手です (burst が usize::MAX)");
     }
 
     fn note_off(&mut self, frame: SampleFrame, note: usize) {

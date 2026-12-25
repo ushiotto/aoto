@@ -1032,6 +1032,8 @@ fn assert_close(actual: &[f32], expected: &[f32], what: &str) {
 /// 消音は、もとの拍で来る。
 #[test]
 fn a_note_under_way_sounds_from_the_frame_playback_enters_it() {
+    /// エンジンを、フレーム [`ENTER`] でクリップに入る直前の状態にする。
+    type Enter<'a> = Box<dyn Fn(&mut Engine) + 'a>;
     const ENTER: usize = 7_000;
     const TOTAL: usize = 50_000;
     for instrument in INSTRUMENTS {
@@ -1041,7 +1043,7 @@ fn a_note_under_way_sounds_from_the_frame_playback_enters_it() {
         let stopped = edited(&playing, &[Command::TrackStop { track: 1.into() }]);
         let ids = note_ids(&playing);
         let steady = render(&mut Engine::new(SR), &plan(&playing), TOTAL);
-        let entered: [(&str, Box<dyn Fn(&mut Engine)>); 3] = [
+        let entered: [(&str, Enter<'_>); 3] = [
             (
                 "起動",
                 Box::new(|engine| {
@@ -1302,6 +1304,8 @@ fn the_oracle_uses_the_same_tick_resolution() {
 #[test]
 fn the_cut_of_the_silent_gap_while_stopped_does_not_change_the_relaunch() {
     type Shape = (&'static str, Vec<Command>, Vec<Command>);
+    // 止めてから起動し直すまでは 241 フレーム (余韻の 240 フレームより 1 フレーム長い)。後ろの 141 フレームの切り方を変える。
+    const GAP: usize = 141;
     let shapes: [Shape; 3] = [
         (
             "filter",
@@ -1327,8 +1331,6 @@ fn the_cut_of_the_silent_gap_while_stopped_does_not_change_the_relaunch() {
             vec![],
         ),
     ];
-    // 止めてから起動し直すまで (余韻の 240 フレームより 1 フレーム長い)。後ろの 141 フレームの切り方を変える。
-    const GAP: usize = 141;
     let mut cuts: Vec<Vec<usize>> = (0..=GAP).map(|first| vec![first, GAP - first]).collect();
     cuts.extend([
         vec![28, 113],
