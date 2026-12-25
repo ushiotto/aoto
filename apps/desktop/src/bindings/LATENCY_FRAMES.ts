@@ -12,4 +12,6 @@ export const LATENCY_FRAMES: { readonly [kind in DeviceKind]: number } = {
   gain: 0,
   eq: 0,
   saturator: 38,
+  delay: 0,
+  reverb: 0,
 };

@@ -5,3 +5,4 @@
 # It is recommended to check this file in to source control so that
 # everyone who runs the test benefits from these saved cases.
 cc 5ec86bc513e37b18929a31535650b7551e46b22a3e524f54a09ab00c9cc9fe29 # shrinks to track = Track { gain_db: -70.0, drive_db: 0.0, distortion: Fold, crush_bits: 0, crush_rate_hz: 50.0, filter: Bandpass, cutoff_hz: 20000.0, resonance: 0.0 }, rate = 48000, seed = 50285062106, sizes = [307]
+cc 1a38dd2568c26855e83320ee1c4be27ddb0d97d4310da09017fba9c53197b2bd # shrinks to effects = [(8, [0.6177036, 0.0, 0.8471365, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0], false)], seed = 0, rate = 8000, loudness = 1.0, heard = 1, waits = [1]

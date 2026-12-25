@@ -10,7 +10,15 @@ import type { Direction } from "./trackCommands";
 const OFF_SHARE = 0.06;
 const offAtTop = (param: KnobParam) => gaugeOf(param).unit !== "ms";
 
-const UNITS: Readonly<Record<Unit, string>> = { db: "dB", hz: "Hz", bits: "bit", ms: "ms", cents: "cent", none: "" };
+const UNITS: Readonly<Record<Unit, string>> = {
+  db: "dB",
+  hz: "Hz",
+  bits: "bit",
+  ms: "ms",
+  cents: "cent",
+  seconds: "s",
+  none: "",
+};
 
 /**
  * アプリが持っている値 (32-bit float) を書く、いちばん短い 10 進の数。CLI (`aoto show`) が出すのと同じ数になる:
@@ -38,13 +46,16 @@ const isInteger = (param: KnobParam) => {
   return "integer" in limits && limits.integer;
 };
 
+/** 1 dB・1 ms の刻みで動かすパラメータ (ほかの、対数でない数は 0 から 1 の割合)。 */
+const isInUnits = (param: KnobParam) => ["db", "ms"].includes(gaugeOf(param).unit);
+
 /** ドラッグで選べる値にそろえる。`fine` なら、1 桁細かく。周波数と Q は有効数字、ほかは小数の桁でそろえる。 */
 export function rounded(param: KnobParam, value: number, fine: boolean): number {
   const extra = fine ? 1 : 0;
   if (isInteger(param)) return clamp(param, Math.round(value));
   if (isLogarithmic(param)) return clamp(param, Number(value.toPrecision(3 + extra)));
   // `+ 0` で、-0 を 0 にする。
-  return clamp(param, Number(value.toFixed((gaugeOf(param).unit === "db" ? 1 : 2) + extra)) + 0);
+  return clamp(param, Number(value.toFixed((isInUnits(param) ? 1 : 2) + extra)) + 0);
 }
 
 /** 値の、つまみの上での位置 (0 から 1)。周波数と Q は対数の目盛り。 */
@@ -80,7 +91,7 @@ export function nudged(param: KnobParam, now: number, direction: Direction, fine
   let moved = current;
   if (isInteger(param)) moved += direction;
   else if (isLogarithmic(param)) moved *= 2 ** (direction / (fine ? 48 : 6));
-  else if (gaugeOf(param).unit === "db") moved += direction * (fine ? 0.1 : 1);
+  else if (isInUnits(param)) moved += direction * (fine ? 0.1 : 1);
   else moved += direction * (fine ? 0.01 : 0.05);
   const next = rounded(param, moved, fine);
   return next === current ? null : next;

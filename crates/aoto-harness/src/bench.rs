@@ -36,6 +36,7 @@ const BUSY: &str = "all_tracks_busy";
 const DEVICES: &str = "all_tracks_eq_saturator";
 const MOVING: &str = "all_tracks_eq_moving";
 const ROUTED: &str = "all_strips_routed";
+const ECHOING: &str = "all_strips_echoing";
 const SAMPLED: &str = "all_voices_sampled";
 const SAMPLED_HIGH: &str = "all_voices_sampled_two_octaves_up";
 const SAMPLED_FAST: &str = "all_voices_sampled_sixteen_times_fast";
@@ -130,6 +131,7 @@ pub fn case_names() -> Result<Vec<String>, BuildError> {
             DEVICES,
             MOVING,
             ROUTED,
+            ECHOING,
             SAMPLED,
             SAMPLED_HIGH,
             SAMPLED_FAST,
@@ -161,6 +163,7 @@ pub fn session(name: &str) -> Result<Option<Session>, BuildError> {
         BUSY => Some(projects::all_tracks_busy()?),
         DEVICES | MOVING => Some(projects::all_tracks_equalized_and_saturated()?),
         ROUTED => Some(projects::all_strips_routed()?),
+        ECHOING => Some(projects::all_strips_echoing()?),
         SAMPLED => Some(projects::all_voices_sampled(60, 1.0)?),
         SAMPLED_HIGH => Some(projects::all_voices_sampled(84, 1.0)?),
         SAMPLED_FAST => Some(projects::all_voices_sampled(108, 1.0)?),
@@ -314,9 +317,14 @@ pub fn measure_build(build: Build, mode: Mode) -> Result<BuildReport, BuildError
     let mut session = projects::all_notes_scattered(build.note_length())?;
     let mut planner = Planner::new(SAMPLE_RATE);
     // 編集のあとで作る例は、前の計画がある状態から測る。
-    let mut previous = build
-        .edit(0)
-        .map(|_| planner.plan(Generation::FIRST, session.project(), session.runtime()));
+    let plan = |planner: &mut Planner, session: &Session| {
+        let plan = planner.plan(Generation::FIRST, session.project(), session.runtime());
+        plan.map_err(BuildError::Crowded)
+    };
+    let mut previous = match build.edit(0) {
+        Some(_) => Some(plan(&mut planner, &session)?),
+        None => None,
+    };
     let mut times = Vec::with_capacity(runs);
     for round in 0..runs {
         match build.edit(round) {
@@ -326,7 +334,7 @@ pub fn measure_build(build: Build, mode: Mode) -> Result<BuildReport, BuildError
             None => planner = Planner::new(SAMPLE_RATE),
         }
         let start = Instant::now();
-        let plan = planner.plan(Generation::FIRST, session.project(), session.runtime());
+        let plan = plan(&mut planner, &session)?;
         times.push(micros(start.elapsed()));
         // 前の計画の解放は、測らない (アプリでは、音声スレッドが手放したあとで、制御側が別に解放する)。
         previous = Some(plan);
@@ -942,6 +950,7 @@ pub fn baseline_markdown(report: &Report) -> Result<String, serde_json::Error> {
          サチュレーターを足したもの、`all_tracks_eq_moving` はさらに、ブロックごとに EQ の全バンドの周波数・Q・ゲインを\n  \
          動かし続けるもの (いつも値が向かう途中)、`all_strips_routed` は同じ数のストリップを、音の道の上限までつないだもの\n  \
          (いちばん深い入れ子のグループ、上限の数のリターン、輪にならないすべてのセンド、道ごとに違う遅れ)、\n  \
+         `all_strips_echoing` は、同じ数のストリップすべてにディレイを、上限の数のリターンすべてにリバーブも挿したもの、\n  \
          `all_voices_sampled` は、上限の数のトラックすべてで、上限の数の発音がステレオのサンプルを元の高さで読み続けるもの、\n  \
          `all_voices_sampled_two_octaves_up` は、それを 2 オクターブ上で読むもの、\n  \
          `all_voices_sampled_sixteen_times_fast` は、1 フレームに 16 フレーム読むもの (補間の窓がいちばん広い読み方。192 kHz の\n  \
@@ -1263,7 +1272,9 @@ mod tests {
             projects::all_notes_scattered(Build::TempoAlternating.note_length()).expect("build");
         let mut planner = Planner::new(SAMPLE_RATE);
         let mut plan = |session: &Session| {
-            planner.plan(Generation::FIRST, session.project(), session.runtime())
+            planner
+                .plan(Generation::FIRST, session.project(), session.runtime())
+                .expect("room")
         };
         let same_index = |a: &RenderPlan, b: &RenderPlan| {
             std::ptr::eq(

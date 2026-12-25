@@ -703,21 +703,32 @@ fn latency_compensation_delays_what_is_played_like_the_clips() {
     assert_same(&played[late * 2..8_000], &plain[..8_000 - late * 2]);
 }
 
-/// 離した音が、まだ消えきらずに響いているあいだにトラックを消しても、その場で黙り、戻しても続きは鳴らない。
+/// 弾いた音は、離したあとも、アームを外しても、ディレイとリバーブの余韻として響く。そのあいだにトラックを消せば、その場で黙り、
+/// 戻しても続きは鳴らない。
 #[test]
-fn a_track_removed_while_its_sound_rings_out_leaves_nothing() {
-    let mut session = band(&[Instrument::Saw, Instrument::Saw], 1);
-    run(&mut session, &[Command::tune(1, ParamId::Resonance, 0.95)]);
-    let mut engine = Engine::new(RATE);
-    let tap = [(0, on(50)), (2_000, off(50))];
-    let ringing = play(&mut engine, &plan(&session), &tap, &[256], 2_048);
-    assert!(!is_silent(&ringing[2_020 * 2..]));
-    run(
-        &mut session,
-        &[Command::TrackRemove { track: 1.into() }, Command::Undo],
-    );
-    let after = play(&mut engine, &plan(&session), &[], &[256], 2_000);
-    assert!(is_silent(&after));
+fn a_track_removed_while_its_effects_ring_leaves_nothing() {
+    for kind in [DeviceKind::Delay, DeviceKind::Reverb] {
+        let mut session = band(&[Instrument::Saw, Instrument::Saw], 1);
+        let insert = Command::DeviceInsert {
+            track: 1.into(),
+            position: 2,
+            kind,
+        };
+        run(&mut session, &[insert]);
+        let mut engine = Engine::new(RATE);
+        let tap = [(0, on(50)), (2_000, off(50))];
+        play(&mut engine, &plan(&session), &tap, &[256], 2_048);
+        run(&mut session, &[arm(1, false)]);
+        let ringing = play(&mut engine, &plan(&session), &[], &[256], 40_000);
+        assert_eq!(engine.census().sounding, 0);
+        assert!(!is_silent(&ringing[10_000..]), "{kind:?}");
+        run(
+            &mut session,
+            &[Command::TrackRemove { track: 1.into() }, Command::Undo],
+        );
+        let after = play(&mut engine, &plan(&session), &[], &[256], 40_000);
+        assert!(is_silent(&after), "{kind:?}");
+    }
 }
 
 /// サンプラーのトラック 1 本をアームしてある。音は 1 秒で、だんだん小さくなる。

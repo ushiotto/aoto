@@ -7,6 +7,7 @@
 mod assets;
 mod command;
 mod devices;
+mod echo;
 pub mod follow;
 mod history;
 mod identity;
@@ -30,9 +31,11 @@ pub use assets::{
 };
 pub use command::{Command, CommandClass, CommandError};
 pub use devices::{
-    ChainError, Device, DeviceKind, DeviceSettings, EqSettings, SamplerSettings, LEGACY_CHAIN,
-    MAX_DEVICES_PER_TRACK, MAX_EFFECTS_PER_TRACK,
+    ChainError, DelaySettings, Device, DeviceKind, DeviceSettings, EqSettings, ReverbSettings,
+    SamplerSettings, LEGACY_CHAIN, MAX_DEVICES_PER_TRACK, MAX_EFFECTS_PER_TRACK,
+    MAX_HISTORY_DEVICES,
 };
+pub use echo::{DelayMode, DelaySync};
 pub use follow::{
     FollowAction, FollowDeed, FollowUnit, MAX_FOLLOW_CHANCE, MAX_FOLLOW_COUNT, MIN_FOLLOW,
 };
@@ -49,7 +52,7 @@ pub use midi::{MidiMessage, MidiParser};
 pub use mixer::{Master, MixCatalog, MixDescriptor, MixError, MixParam, Strip};
 pub use parameters::{
     Catalog, InvalidParamValue, ParamDescriptor, ParamError, ParamId, ParamValue, Range, Scaling,
-    Smoothing, Unit,
+    Smoothing, Unit, MAX_DELAY_MS, MAX_DELAY_OFFSET_MS, MAX_PRE_DELAY_MS,
 };
 pub use project::{
     BandSwitch, Clip, Distortion, Filter, Instrument, InvalidProject, Location, Note, Project,

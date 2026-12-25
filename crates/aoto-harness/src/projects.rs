@@ -5,11 +5,12 @@ use std::cell::Cell;
 use std::io::{BufReader, Read};
 
 use aoto_core::{
-    BandSwitch, Command, CommandError, DeviceKind, DeviceSettings, Distortion, Filter, FollowDeed,
-    FollowUnit, Instrument, InvalidProject, LaunchQuantize, ParamId, ParamValue, SampleMode,
-    SatShape, Session, MAX_DEVICES_PER_TRACK, MAX_GROUP_DEPTH, MAX_NOTES_PER_CLIP, MAX_RETURNS,
-    MAX_TRACKS,
+    BandSwitch, Command, CommandError, DelayMode, DelaySync, DeviceKind, DeviceSettings,
+    Distortion, Filter, FollowDeed, FollowUnit, Instrument, InvalidProject, LaunchQuantize,
+    ParamId, ParamValue, SampleMode, SatShape, Session, MAX_DEVICES_PER_TRACK, MAX_GROUP_DEPTH,
+    MAX_NOTES_PER_CLIP, MAX_RETURNS, MAX_TRACKS,
 };
+use aoto_engine::plan::Crowded;
 
 use aoto_engine::voices::VOICES_PER_TRACK;
 
@@ -25,6 +26,8 @@ pub enum BuildError {
     Invalid(InvalidProject),
     /// 組み立てた JSON が [`Session`] として読めなかった。プロジェクトの項目が変わったときに起きる。
     Json(String),
+    /// 長い履歴が多すぎて、計画を作れなかった。
+    Crowded(Crowded),
 }
 
 impl std::fmt::Display for BuildError {
@@ -32,6 +35,7 @@ impl std::fmt::Display for BuildError {
         match self {
             Self::Command { command, source } => write!(f, "{command:?}: {source}"),
             Self::Invalid(source) => write!(f, "{source}"),
+            Self::Crowded(source) => write!(f, "{source}"),
             Self::Json(message) => write!(f, "the stress project is not a session: {message}"),
         }
     }
@@ -132,6 +136,7 @@ pub fn golden() -> Result<Vec<(&'static str, Session)>, BuildError> {
             )?,
         ),
         ("demo_eq_saturator", equalized_and_saturated()?),
+        ("demo_delay_reverb", echoing()?),
         ("sampler_riff", sampled()?),
     ])
 }
@@ -189,6 +194,57 @@ fn equalized_and_saturated() -> Result<Session, BuildError> {
         bypassed: true,
     });
     session(Session::demo(), &commands)
+}
+
+/// デモのドロップに、ディレイ (拍とミリ秒、左右の行き来、100 % を超えるフィードバック) と、リターンのリバーブを足したもの。
+fn echoing() -> Result<Session, BuildError> {
+    let set = |track: usize, device: usize, param, value: ParamValue| Command::DeviceSetParam {
+        track: track.into(),
+        device: device.into(),
+        param,
+        value,
+    };
+    let demo = Session::demo();
+    let room = demo.project().tracks.len() + 1;
+    let mut commands = vec![
+        Command::SceneLaunch { scene: 3.into() },
+        Command::ReturnAdd {
+            name: "Room".to_owned(),
+        },
+        Command::DeviceInsert {
+            track: room.into(),
+            position: 1,
+            kind: DeviceKind::Reverb,
+        },
+        set(room, 1, ParamId::ReverbMix, 1.0.into()),
+        set(room, 1, ParamId::ReverbDecayS, 4.0.into()),
+        set(room, 1, ParamId::ReverbPreDelayMs, 20.0.into()),
+    ];
+    let delays = [
+        (DelaySync::SixteenthDotted, DelayMode::PingPong, 0.6, 0.0),
+        (DelaySync::Free, DelayMode::Stereo, 1.1, 12.0),
+        (DelaySync::EighthTriplet, DelayMode::Stereo, 0.4, -20.0),
+    ];
+    for (track, (sync, mode, feedback, offset)) in (1..).zip(delays) {
+        commands.extend([
+            Command::DeviceInsert {
+                track: track.into(),
+                position: 2,
+                kind: DeviceKind::Delay,
+            },
+            set(track, 2, ParamId::DelaySync, sync.into()),
+            set(track, 2, ParamId::DelayTimeMs, 87.0.into()),
+            set(track, 2, ParamId::DelayMode, mode.into()),
+            set(track, 2, ParamId::DelayFeedback, feedback.into()),
+            set(track, 2, ParamId::DelayOffsetMs, offset.into()),
+            Command::SendSet {
+                track: track.into(),
+                to: room.into(),
+                level_db: -6.0,
+            },
+        ]);
+    }
+    session(demo, &commands)
 }
 
 /// [`sampled`] のトラック 1 つ: 名前、アセットの番号、ノート (高さ、始まり、長さ)、設定。
@@ -639,6 +695,57 @@ pub fn all_strips_routed() -> Result<Session, BuildError> {
                 value: 3.0.into(),
             });
         }
+    }
+    let stress = Stress {
+        tracks: voices,
+        ..Stress::FULL
+    };
+    session(every_track_playing(stress, busy_tones)?, &commands)
+}
+
+/// 長い履歴を持つデバイスの重さ: 上限の数のストリップすべてにディレイ (行き来、左右のずれ) が 1 つずつ、上限の数のリターンすべてに
+/// リバーブが 1 つずつある。リターンでないトラックは 4 和音を鳴らし続け、すべてのリターンへ送る。
+///
+/// # Errors
+///
+/// 値の範囲が変わって、この状態がコマンドでは作れなくなったとき。
+pub fn all_strips_echoing() -> Result<Session, BuildError> {
+    let voices = MAX_TRACKS - MAX_RETURNS;
+    let mut commands: Vec<Command> = (0..MAX_RETURNS)
+        .map(|_| Command::ReturnAdd {
+            name: "Room".to_owned(),
+        })
+        .collect();
+    for own in 1..=MAX_TRACKS {
+        let track = own.into();
+        let position = if own <= voices { 2 } else { 1 };
+        let set = |param, value: ParamValue| Command::DeviceSetParam {
+            track,
+            device: position.into(),
+            param,
+            value,
+        };
+        if own > voices {
+            commands.push(Command::DeviceInsert {
+                track,
+                position,
+                kind: DeviceKind::Reverb,
+            });
+            commands.push(set(ParamId::ReverbSize, 1.0.into()));
+        } else {
+            commands.extend((voices + 1..=MAX_TRACKS).map(|to| Command::SendSet {
+                track,
+                to: to.into(),
+                level_db: -36.0,
+            }));
+        }
+        commands.push(Command::DeviceInsert {
+            track,
+            position,
+            kind: DeviceKind::Delay,
+        });
+        commands.push(set(ParamId::DelayMode, DelayMode::PingPong.into()));
+        commands.push(set(ParamId::DelayOffsetMs, 7.0.into()));
     }
     let stress = Stress {
         tracks: voices,

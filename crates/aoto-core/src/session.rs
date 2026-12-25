@@ -410,7 +410,7 @@ impl Session {
         }
         let revision = self.revision.next()?;
         let position = self.history.fresh_position()?;
-        let before = Before::of(&self.project);
+        let before = Before::of(&self.project, self.next_id.next());
         let mut next_id = self.next_id;
         let mut changes: Vec<Change> = Vec::new();
         for (index, command) in commands.iter().enumerate() {
@@ -447,7 +447,7 @@ impl Session {
         step: impl FnOnce(&mut History, &mut Project) -> Result<(), CommandError>,
     ) -> Result<(), CommandError> {
         let revision = self.revision.next()?;
-        let before = Before::of(&self.project);
+        let before = Before::of(&self.project, self.next_id.next());
         step(&mut self.history, &mut self.project)?;
         self.project_changed(revision, &before);
         Ok(())

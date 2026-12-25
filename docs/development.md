@@ -213,6 +213,15 @@ PR を squash マージした commit の中身 (git の tree) は、PR の `desk
 | デバイスが言う「これから先に出しうる大きさ」は、どの種類のどの並びでも、実際の音より小さくない (小さければ、余韻が聞こえるうちに切れる) | `aoto-engine/src/chain.rs` の `a_chain_left_in_silence_never_exceeds_what_it_says_it_can_still_reach` | 3 |
 | 遅れのあるデバイスを挿しても、止めて鳴らし直した音は、遅れのぶんを除いて同じ | `aoto-engine/tests/tails.rs` の `a_late_track_restarts_like_the_same_track_without_the_delay` | 3 |
 | バイパスの切り替えは、どの種類のデバイスでも音を飛ばさない | `aoto-engine/tests/devices.rs` の `toggling_bypass_crossfades_without_a_click_for_every_kind_of_device` | 3 |
+| 長い履歴は、デバイスに 1 度だけ確保し、計画を何枚作っても増えない。最後の計画と一緒に解放する。上限の数でも、書いてある大きさに収まる | `aoto-engine/tests/echoes.rs` の `a_history_is_allocated_once_per_device_however_many_plans_are_alive` / `a_full_project_of_histories_fits_the_documented_budget` / `a_history_takes_the_documented_memory_at_every_rate` | 3 |
+| ディレイとリバーブを合わせた数は、挿入でも、ファイルでも、履歴でも上限まで | `aoto-core/tests/devices.rs` の `a_project_holds_a_limited_number_of_devices_with_a_long_history` | 3 |
+| 長い履歴があっても、音声スレッドは確保も解放もしない | `aoto-engine/tests/realtime.rs` の `long_histories_cost_the_callback_no_allocation_and_no_free` | 3 |
+| 生きている計画ぜんぶの履歴にも上限があり、超える計画は確保する前に断る。アプリは編集を断らず、手放されたあとに最新の計画を送る | 同 `the_histories_of_every_plan_still_alive_are_bounded`、`src-tauri/src/audio_tests.rs` の `plans_with_too_many_histories_wait_until_the_audio_thread_lets_go_and_then_only_the_newest_is_sent` | 3 |
+| 消してすぐ Undo しても、消した計画が届かなくても、前のやまびこは戻らない (トラック・グループ・リターン) | 同 `undoing_a_deletion_never_brings_the_old_echoes_back` / `a_device_that_came_back_has_a_history_of_its_own` / `an_equal_plan_sent_again_does_not_reorder_what_is_leaving` | 3 |
+| 有限でない音は、ディレイとリバーブの入口で、左右それぞれ 0 になる | `aoto-engine/src/chain.rs` の `a_broken_sample_is_silence_and_a_loud_one_is_kept` | 3 |
+| リバーブは、つまみをどこに置いても、鳴らしながら動かしても、必ず消え、上界は有限 | `aoto-engine/src/chain/reverb.rs` の `every_corner_of_the_settings_dies_away_under_a_finite_bound` | 3 |
+| リバーブの響きは金属的に鳴らない (山の高さと散らばりが、同じように消える雑音と見分けられない)。残響時間は設定どおり | `aoto-engine/src/chain/reverb.rs` の `the_tail_has_no_metallic_ringing` ほか | 3 |
+| ディレイの間隔・拍の長さ・テンポ・リバーブの大きさを鳴らしながら変えても、音は飛ばない | `aoto-engine/tests/echoes.rs` の `moving_the_time_while_sounding_does_not_step` | 3 |
 | CLI のヘルプが言うサチュレーターの遅れは、エンジンの遅れと同じ | `aoto-cli` の `the_help_tells_the_latency_of_the_saturator` | 3 |
 | エフェクトの部品 (`aoto_engine::dsp`) は、処理と設定変更でメモリ確保をしない | `aoto-engine/tests/dsp_realtime.rs` | 3 |
 | エフェクトの部品は、ブロックの切り方で出力が変わらず、入力が有限なら出力も有限 (範囲の外の設定でも) | `aoto-engine/tests/dsp_properties.rs` | 3 |

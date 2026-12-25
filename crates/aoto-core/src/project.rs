@@ -6,8 +6,8 @@ use std::sync::Arc;
 use crate::assets::{asset_uses, check_asset_count, check_unused, dangling, Asset};
 use crate::command::{Command, CommandError};
 use crate::devices::{
-    check_chain, ChainError, Device, DeviceKind, DeviceSettings, LEGACY_CHAIN,
-    MAX_EFFECTS_PER_TRACK,
+    check_chain, check_histories, ChainError, Device, DeviceKind, DeviceSettings, LEGACY_CHAIN,
+    MAX_EFFECTS_PER_TRACK, MAX_HISTORY_DEVICES,
 };
 use crate::follow::FollowAction;
 use crate::history::Change;
@@ -688,6 +688,11 @@ impl Project {
                 location: Location::Track(track),
                 problem: error.to_string(),
             })?;
+        self.check_histories()
+            .map_err(|(track, error)| InvalidProject {
+                location: Location::Track(track),
+                problem: error.to_string(),
+            })?;
         let count = self.assets.len();
         located(whole, &count, check_asset_count(count))?;
         for (index, asset) in self.assets.iter().enumerate() {
@@ -712,6 +717,11 @@ impl Project {
                 ),
             })
         })
+    }
+
+    /// 長い履歴を持つデバイスが、多すぎないか ([`check_histories`])。
+    pub(crate) fn check_histories(&self) -> Result<(), (usize, ChainError)> {
+        check_histories(self.tracks.iter().map(|track| track.devices.as_slice()))
     }
 
     fn validate_track(&self, number: usize, track: &Track) -> Result<(), InvalidProject> {
@@ -1137,6 +1147,11 @@ impl Project {
                 }
                 if count >= first + MAX_EFFECTS_PER_TRACK {
                     return Err(ChainError::Full.into());
+                }
+                let devices = self.tracks.iter().flat_map(|track| &track.devices);
+                let histories = devices.filter(|device| device.kind().keeps_history());
+                if kind.keeps_history() && histories.count() >= MAX_HISTORY_DEVICES {
+                    return Err(ChainError::TooManyHistories.into());
                 }
                 check_effect_position(*position, first + 1, count + 1)?;
                 Ok(vec![Change::DeviceAdded {
