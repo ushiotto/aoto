@@ -1,8 +1,8 @@
 // 画面全体のテストの土台。Tauri との境界 (src/api.ts) を、小さなアプリ役に差し替えたうえでアプリを描く。
 // 使う側のテストファイルで `vi.mock(import("../api"))` を書くこと (mock はファイルごと)。
-import { render, screen } from "@testing-library/react";
+import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { vi } from "vitest";
+import { expect, vi } from "vitest";
 import * as api from "../api";
 import { App } from "../App";
 import type { AudioReport, AudioStatus, Meters, Refusal, Request, View } from "../types";
@@ -90,8 +90,13 @@ export function tellAudio(status: AudioStatus) {
   vi.mocked(api.onAudioChanged).mock.lastCall?.[0](status);
 }
 
-/** アプリから、メーターの値が届く。 */
-export const tellMeters = (meters: Meters) => vi.mocked(api.onMeters).mock.lastCall?.[0](meters);
+/** アプリから、メーターの値が届く。画面が受け取りはじめる (描いたあとの effect) のを待ってから送る。 */
+export async function tellMeters(meters: Meters) {
+  await waitFor(() => {
+    expect(api.onMeters).toHaveBeenCalled();
+  });
+  act(() => vi.mocked(api.onMeters).mock.lastCall?.[0](meters));
+}
 
 /** 画面が、デバイスの一覧を読んだ回数。 */
 export const audioReads = () =>

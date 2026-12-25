@@ -240,6 +240,34 @@ fn every_mixer_change_ramps_and_then_equals_the_final_value() {
     }
 }
 
+/// 止まっているあいだに動かした値は、次に鳴り始めるとき、最初のサンプルから効く (前の値から滑ってこない)。
+#[test]
+fn a_track_that_was_stopped_starts_at_its_current_value() {
+    let stop = Command::TrackStop { track: 1.into() };
+    let launch = Command::SceneLaunch { scene: 1.into() };
+    for change in [
+        mix(1, MixParam::VolumeDb, -30.0),
+        mix(1, MixParam::Pan, 1.0),
+        mute(1, true),
+    ] {
+        let mut early = with(&band(&[40]), std::slice::from_ref(&change));
+        let mut late = band(&[40]);
+        let (mut a, mut b) = (Engine::new(RATE), Engine::new(RATE));
+        // 片方は最初から、もう片方は止まっているあいだに動かす。鳴り始めの位置は同じ。
+        play(&mut a, &early, 5_000);
+        play(&mut b, &late, 5_000);
+        run(&mut early, std::slice::from_ref(&stop));
+        run(&mut late, std::slice::from_ref(&stop));
+        play(&mut a, &early, 5_000);
+        play(&mut b, &late, 5_000);
+        run(&mut early, std::slice::from_ref(&launch));
+        run(&mut late, &[change.clone(), launch.clone()]);
+        let expected = play(&mut a, &early, 2_000);
+        let heard = play(&mut b, &late, 2_000);
+        assert_eq!(bits(&heard), bits(&expected), "{change:?}");
+    }
+}
+
 /// 端まで振ると、反対側はちょうど無音で、こちら側は中央のときと 1 ビットも違わない (大きくならない)。
 #[test]
 fn hard_pan_silences_one_side_and_leaves_the_other_untouched() {

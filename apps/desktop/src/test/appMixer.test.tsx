@@ -1,5 +1,5 @@
 // ミキサーを画面から動かす: 送る依頼 (対象は ID、つまみにはジェスチャーの合言葉)、下の帯の CLI の行、メーターの表示。
-import { act, screen } from "@testing-library/react";
+import { screen } from "@testing-library/react";
 import { beforeEach, expect, test, vi } from "vitest";
 import type { Meter, Meters } from "../types";
 import { gestureKey, live, renderApp, requests, sent, serve, tellMeters } from "./appHarness";
@@ -13,9 +13,9 @@ beforeEach(() => {
 
 const button = (name: string) => screen.getByRole("button", { name });
 
-const peaks = (name: string) =>
+const bars = (name: string, kind: "peak" | "rms") =>
   Array.from(
-    screen.getByRole("figure", { name }).querySelectorAll<HTMLElement>(".meter-peak"),
+    screen.getByRole("figure", { name }).querySelectorAll<HTMLElement>(`.meter-${kind}`),
     (bar) => bar.style.width,
   );
 
@@ -56,7 +56,7 @@ test("the master steps its volume", async () => {
 test("meters move without a request, and only the sounding side of the sounding track", async () => {
   await renderApp();
   const quiet: Meter = { peak_db: [null, null], rms_db: [null, null], samples_over_0db: 0 };
-  const loud: Meter = { peak_db: [-27, null], rms_db: [-60, null], samples_over_0db: 0 };
+  const loud: Meter = { peak_db: [-27, null], rms_db: [-43.5, null], samples_over_0db: 0 };
   const meters: Meters = {
     tracks: [
       { id: 10, meter: loud },
@@ -64,11 +64,10 @@ test("meters move without a request, and only the sounding side of the sounding 
     ],
     master: { ...loud, peak_db: [3, null] },
   };
-  act(() => {
-    tellMeters(meters);
-  });
-  expect(peaks("Bass のメーター")).toEqual(["50%", "0%"]);
-  expect(peaks("Drums のメーター")).toEqual(["0%", "0%"]);
+  await tellMeters(meters);
+  expect(bars("Bass のメーター", "peak")).toEqual(["50%", "0%"]);
+  expect(bars("Bass のメーター", "rms")).toEqual(["25%", "0%"]);
+  expect(bars("Drums のメーター", "peak")).toEqual(["0%", "0%"]);
   expect(screen.getByRole("figure", { name: "マスターのメーター" }).className).toBe("meter over");
   expect(screen.getByRole("figure", { name: "Bass のメーター" }).className).toBe("meter");
   expect(requests()).toEqual([]);
