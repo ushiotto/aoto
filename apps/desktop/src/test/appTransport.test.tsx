@@ -1,0 +1,106 @@
+// トランスポートの帯: 押したボタンが送る Command、帯に出る状態、下の帯に出る CLI の行。
+import { screen } from "@testing-library/react";
+import { beforeEach, expect, test, vi } from "vitest";
+import { answering, live, renderApp, requests, seen, sent, serve } from "./appHarness";
+import { playhead, playing, project, runtime, transport, view } from "./fixtures";
+
+vi.mock(import("../api"));
+
+/** 送った Command の数。 */
+const count = () => requests().filter((request) => request.op === "dispatch").length;
+
+beforeEach(() => {
+  serve();
+});
+
+test("play and stop send the runtime commands and show their CLI lines", async () => {
+  const user = await renderApp();
+  await user.click(screen.getByRole("button", { name: "再生" }));
+  expect(sent()).toEqual({ type: "transport_start" });
+  expect(requests().at(-1)).toEqual({ op: "dispatch", command: { type: "transport_start" }, ...seen() });
+  expect(await screen.findByText(live("transport-start"))).toBeDefined();
+
+  await user.click(screen.getByRole("button", { name: "停止" }));
+  expect(sent()).toEqual({ type: "transport_stop" });
+  expect(await screen.findByText(live("transport-stop"))).toBeDefined();
+});
+
+test("the bar shows what the project and the runtime hold", async () => {
+  serve(
+    view({
+      project: project({
+        transport: transport({
+          time_signature: { numerator: 7, denominator: 8 },
+          loop: { enabled: true, start: 3.5, end: 10.5 },
+          metronome: { enabled: true, level_db: -12, count_in_bars: 0 },
+        }),
+      }),
+      runtime: playing(10, 50),
+      // 時刻のない位置: 画面は、時間で進めない。
+      playhead: playhead({ beats: 5.125, position: { bar: 2, beat: 4, tick: 60 }, rolling: true }),
+    }),
+  );
+  await renderApp();
+  expect(screen.getByRole("button", { name: "再生" }).getAttribute("aria-pressed")).toBe("true");
+  expect(screen.getByRole("button", { name: "ループ" }).getAttribute("aria-pressed")).toBe("true");
+  expect(screen.getByRole("button", { name: "メトロノーム" }).getAttribute("aria-pressed")).toBe("true");
+  expect(screen.getByLabelText("再生位置").textContent).toBe("2:4:060");
+  expect(screen.getByLabelText("拍子の分子").textContent).toBe("7");
+  expect(screen.getByLabelText<HTMLSelectElement>("拍子の分母").value).toBe("8");
+  expect(screen.getByLabelText<HTMLInputElement>("ループの始まり").value).toBe("2:1:000");
+  expect(screen.getByLabelText<HTMLInputElement>("ループの終わり").value).toBe("4:1:000");
+});
+
+test("a stopped transport shows nothing pressed and the commanded position", async () => {
+  serve(view({ runtime: runtime(), playhead: playhead({ beats: 6, position: { bar: 2, beat: 3, tick: 0 } }) }));
+  await renderApp();
+  expect(screen.getByRole("button", { name: "再生" }).getAttribute("aria-pressed")).toBe("false");
+  expect(screen.getByRole("button", { name: "ループ" }).getAttribute("aria-pressed")).toBe("false");
+  expect(screen.getByLabelText("再生位置").textContent).toBe("2:3:000");
+});
+
+test("the toggles and the signature send edits made from the current project", async () => {
+  const user = await renderApp();
+  await user.click(screen.getByRole("button", { name: "ループ" }));
+  expect(sent()).toEqual({ type: "loop_set_enabled", enabled: true });
+  expect(await screen.findByText(live("loop-set-enabled true"))).toBeDefined();
+
+  answering({ revision: 1 });
+  await user.click(screen.getByRole("button", { name: "メトロノーム" }));
+  expect(sent()).toEqual({ type: "metronome_set_enabled", enabled: true });
+
+  await user.click(screen.getByRole("button", { name: "拍子の分子を上げる" }));
+  expect(sent()).toEqual({ type: "time_signature_set", numerator: 5, denominator: 4 });
+  await user.click(screen.getByRole("button", { name: "拍子の分子を下げる" }));
+  expect(sent()).toEqual({ type: "time_signature_set", numerator: 3, denominator: 4 });
+  await user.selectOptions(screen.getByLabelText("拍子の分母"), "8");
+  expect(sent()).toEqual({ type: "time_signature_set", numerator: 4, denominator: 8 });
+});
+
+test("the loop range is sent when a field is left, as it was typed", async () => {
+  const user = await renderApp();
+  const start = screen.getByLabelText<HTMLInputElement>("ループの始まり");
+  const end = screen.getByLabelText<HTMLInputElement>("ループの終わり");
+  expect([start.value, end.value]).toEqual(["1:1:000", "2:1:000"]);
+
+  // 変えずに出ても、何も送らない。
+  await user.click(start);
+  await user.tab();
+  expect(count()).toBe(0);
+
+  await user.clear(end);
+  await user.type(end, "5:1{Enter}");
+  expect(sent()).toEqual({
+    type: "loop_set",
+    start: { bar: 1, beat: 1, tick: 0 },
+    end: { bar: 5, beat: 1, tick: 0 },
+  });
+  expect(await screen.findByText(live("loop-set 1:1:0 5:1:0"))).toBeDefined();
+
+  // 読めない書き方は、送らずに、もとの表示に戻す。
+  const before = count();
+  await user.clear(start);
+  await user.type(start, "soon{Enter}");
+  expect(count()).toBe(before);
+  expect(screen.getByLabelText<HTMLInputElement>("ループの始まり").value).toBe("1:1:000");
+});

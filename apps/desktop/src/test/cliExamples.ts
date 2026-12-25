@@ -1,6 +1,6 @@
 // 画面の下に出る行の例のうち、文書の操作 (読む・新規・開く・保存・前の起動の作業)。src/logic/cli.test.ts が、
 // Command の例と合わせて crates/aoto-cli/fixtures/gui-cli-lines.json に書き出す。
-import type { Request } from "../types";
+import type { Command, Request } from "../types";
 
 /** 断られた保存で、ディスクにあった版の指紋。 */
 const FOUND = { bytes: 1234, sha256: "0123456789abcdef".repeat(4) };
@@ -28,4 +28,24 @@ export const FILE_EXAMPLES: Request[] = [
   { op: "recover", journal: "9f3c2a1b00e4d571.2" },
   { op: "recover", journal: "9f3c2a1b00e4d571.2", force: true },
   { op: "recovery_discard", journal: "9f3c2a1b00e4d571.2" },
+];
+
+/** トランスポートの Command の例 (src/logic/cli.test.ts の COMMANDS に入る)。 */
+export const TRANSPORT_EXAMPLES: Command[] = [
+  // トランスポート。位置は、拍か、小節:拍:tick。負の音量は `--` のうしろ。
+  { type: "time_signature_set", numerator: 7, denominator: 8 },
+  { type: "loop_set", start: { bar: 2, beat: 1, tick: 0 }, end: { bar: 4, beat: 3, tick: 120 } },
+  { type: "loop_set", start: 0, end: 9.5 },
+  { type: "loop_set_enabled", enabled: true },
+  { type: "loop_set_enabled", enabled: false },
+  { type: "punch_set", start: 1.5, end: { bar: 3, beat: 1, tick: 0 } },
+  { type: "punch_set_enabled", enabled: true },
+  { type: "metronome_set_enabled", enabled: true },
+  { type: "metronome_set_level", db: -6.5 },
+  { type: "metronome_set_level", db: 3 },
+  { type: "count_in_set", bars: 2 },
+  { type: "transport_start" },
+  { type: "transport_stop" },
+  { type: "transport_seek", position: { bar: 3, beat: 2, tick: 0 } },
+  { type: "transport_seek", position: 12.25 },
 ];

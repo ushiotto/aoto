@@ -1,9 +1,10 @@
 // 偽の API (visual/fakeApi.ts) が演じる舞台。Playwright 側が作ってページに渡し、ブラウザの中の偽物が読む。
-import type { AudioReport, Command, Project, Request, Runtime, View } from "../src/types";
+import type { AudioReport, Command, Playhead, Project, Request, Runtime, View } from "../src/types";
 
 /** 台本の 1 手: この Command を送ると、こうなる。crates/aoto-harness/tests/gui_scripts.rs が実際のモデルから作る。 */
 export type Step =
-  { command: Command; project: Project; revision: number; runtime: Runtime } | { command: Command; error: string };
+  | { command: Command; project: Project; revision: number; runtime: Runtime; playhead: Playhead }
+  | { command: Command; error: string };
 
 /** 台本 (visual/scripts/<名前>.ts)。 */
 export interface Script {
@@ -12,6 +13,8 @@ export interface Script {
   revision: number;
   /** 何が鳴っているか。 */
   runtime: Runtime;
+  /** 再生位置 (音声の流れのないアプリが答えるもの: 命じた位置で、時刻がないので、画面は時間で進めない)。 */
+  playhead: Playhead;
   steps: Step[];
 }
 

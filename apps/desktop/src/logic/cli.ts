@@ -29,6 +29,17 @@ const POSITIONALS: { readonly [T in Command["type"]]: readonly Fields<T>[] } = {
   notes_clear: ["track", "scene"],
   clip_launch: ["track", "scene"],
   tempo_set: ["bpm"],
+  time_signature_set: ["numerator", "denominator"],
+  loop_set: ["start", "end"],
+  loop_set_enabled: ["enabled"],
+  punch_set: ["start", "end"],
+  punch_set_enabled: ["enabled"],
+  metronome_set_enabled: ["enabled"],
+  metronome_set_level: ["db"],
+  count_in_set: ["bars"],
+  transport_start: [],
+  transport_stop: [],
+  transport_seek: ["position"],
   undo: [],
   redo: [],
 };
@@ -57,11 +68,17 @@ function liveLine(
   return ["aoto", "--live", subcommand, ...flags, ...plain.map((word) => quote(word)), ...options, ...rest].join(" ");
 }
 
-/** 引数 1 つを CLI の書き方にする。対象を ID で指す `{ id }` / `{ clip }` は `id:17` / `clip:17`、ほかはそのまま。 */
+/**
+ * 引数 1 つを CLI の書き方にする。対象を ID で指す `{ id }` / `{ clip }` は `id:17` / `clip:17`、
+ * 小節・拍・tick で書いた位置 `{ bar, beat, tick }` は `3:2:120`、ほかはそのまま。
+ */
 function argument(value: unknown): string {
   if (typeof value === "object" && value !== null) {
     if ("id" in value) return `id:${String(value.id)}`;
     if ("clip" in value) return `clip:${String(value.clip)}`;
+    if ("bar" in value && "beat" in value && "tick" in value) {
+      return `${String(value.bar)}:${String(value.beat)}:${String(value.tick)}`;
+    }
   }
   return String(value);
 }

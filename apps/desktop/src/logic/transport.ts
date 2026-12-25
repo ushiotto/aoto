@@ -1,0 +1,96 @@
+// トランスポート (再生・停止、拍子、ループ、メトロノーム) を画面から動かすときの Command と、位置の書き方。DOM に依存しない。
+// キーボードから実行する操作も、ここの Action をそのまま使う (キーの割り当ては src/logic/keymap.ts が持つ)。
+import type { SongPosition, TimeSignature } from "../types";
+import type { Intent, ScreenCommand } from "./action";
+import type { Direction } from "./trackCommands";
+
+/** 再生を始める。再生中なら、いまの位置から鳴らし直す。 */
+export const START: ScreenCommand = { type: "transport_start" };
+
+/** 再生を止める (位置は残る)。止まっているときは、位置を頭に戻す。 */
+export const STOP: ScreenCommand = { type: "transport_stop" };
+
+/** ループの入・切を、いまの逆にする。 */
+export const toggleLoop: Intent = (project) => ({
+  type: "loop_set_enabled",
+  enabled: !project.transport.loop.enabled,
+});
+
+/** メトロノームの入・切を、いまの逆にする。 */
+export const toggleClick: Intent = (project) => ({
+  type: "metronome_set_enabled",
+  enabled: !project.transport.metronome.enabled,
+});
+
+/** 拍子の分母に選べる値 (2 の累乗。`aoto_core::TimeSignature`)。 */
+export const DENOMINATORS = ["1", "2", "4", "8", "16", "32", "64"] as const;
+export type Denominator = (typeof DENOMINATORS)[number];
+
+/** 拍子の分子を 1 動かす (範囲の外は、アプリが断る)。 */
+export const stepNumerator =
+  (direction: Direction): Intent =>
+  (project) => ({
+    type: "time_signature_set",
+    numerator: project.transport.time_signature.numerator + direction,
+    denominator: project.transport.time_signature.denominator,
+  });
+
+/** 拍子の分母を選ぶ。 */
+export const setDenominator =
+  (denominator: Denominator): Intent =>
+  (project) => ({
+    type: "time_signature_set",
+    numerator: project.transport.time_signature.numerator,
+    denominator: Number(denominator),
+  });
+
+/** 画面に出す分母 (選択肢にない値は、ファイルにも書けない)。 */
+export function denominatorOf(signature: TimeSignature): Denominator {
+  return DENOMINATORS.find((choice) => Number(choice) === signature.denominator) ?? "4";
+}
+
+/** 1 拍 (4 分音符) を分ける数 (位置の tick)。 */
+const TICKS = 480;
+
+/**
+ * 入力欄に書いた位置を読む: `3:2:120` / `3:2` (小節:拍:tick。小節と拍は 1 始まり) か、曲の頭からの拍 (`9.5`)。
+ * CLI の書き方と同じ (`aoto_core::SongPosition`)。読めなければ null。範囲は、アプリが確かめる。
+ */
+export function parsePosition(text: string): SongPosition | null {
+  const typed = text.trim();
+  if (/^\d+(\.\d+)?$/u.test(typed)) return Number(typed);
+  const parts = /^(\d+):(\d+)(?::(\d+))?$/u.exec(typed);
+  if (parts === null) return null;
+  const [, bar, beat, tick = "0"] = parts;
+  return { bar: Number(bar), beat: Number(beat), tick: Number(tick) };
+}
+
+/** 拍子の「拍」(分母の音符) の長さを、tick で。 */
+const unitTicks = (signature: TimeSignature) => (TICKS * 4) / signature.denominator;
+
+/**
+ * 曲の頭からの拍を、いまの拍子の `小節:拍:tick` で書く (`aoto_core::BarBeatTick` と同じ読み方)。
+ * tick に満たない端数は切り捨てる。tick は、いつも 3 桁 (位置が動いているあいだ、幅が変わらない)。
+ */
+export function formatPosition(beats: number, signature: TimeSignature): string {
+  // 2 進の小数の誤差で、tick ちょうどの値が 1 つ下に落ちないようにする (0.1 拍 = 48 tick)。
+  const ticks = Math.floor(Math.max(0, beats) * TICKS + 1e-6);
+  const unit = unitTicks(signature);
+  const bar = unit * signature.numerator;
+  const inBar = ticks % bar;
+  const tick = Math.floor(inBar % unit);
+  return `${Math.floor(ticks / bar) + 1}:${Math.floor(inBar / unit) + 1}:${String(tick).padStart(3, "0")}`;
+}
+
+/**
+ * ループの範囲を、入力欄に書いた 2 つの位置にする。どちらかが読めなければ null (何も送らない)。
+ * 小節:拍 で書いた位置は、アプリが、そのときの拍子で拍に直す。
+ */
+export function setLoopRange(start: string, end: string): ScreenCommand | null {
+  const from = parsePosition(start);
+  const to = parsePosition(end);
+  return from === null || to === null ? null : { type: "loop_set", start: from, end: to };
+}
+
+/** 拍子の書き方 (`7/8`)。 */
+export const formatSignature = (signature: TimeSignature) => `${signature.numerator}/${signature.denominator}`;

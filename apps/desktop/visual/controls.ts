@@ -2,14 +2,14 @@
 import type { Locator, Page } from "@playwright/test";
 
 /** 操作できる部品。 */
-export const CONTROLS = "button, select, [role=slider]";
+export const CONTROLS = "button, select, input, [role=slider]";
 /** 画面の領域。 */
 export const REGIONS = "header, main, section, footer";
 
 export interface Control {
   /** 部品を描いているコンポーネント (外側から順)。 */
   component: string;
-  /** アクセシビリティツリーでの役割 (button, combobox, slider)。 */
+  /** アクセシビリティツリーでの役割 (button, combobox, textbox, slider)。 */
   role: string;
   /** アクセシブルな名前 (テストが getByRole で探すときの名前)。 */
   name: string;

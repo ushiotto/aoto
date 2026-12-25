@@ -7,6 +7,7 @@
 | 領域 | コンポーネント |
 | --- | --- |
 | `header.bar` | Workspace › TopBar |
+| `section.transport` | Workspace › Transport |
 | `main.session` | Workspace |
 | `section.column` | Workspace › TrackColumn |
 | `section.column.scenes` | Workspace › SceneColumn |
@@ -28,6 +29,15 @@
 | Workspace › TopBar | button | `Redo` | クリック | `redo` |
 | Workspace › TopBar | button | `+ Track` | クリック | `track_add` |
 | Workspace › TopBar | button | `+ Scene` | クリック | `scene_add` |
+| Workspace › Transport | button | `再生` | クリック | `transport_start` |
+| Workspace › Transport | button | `停止` | クリック | `transport_stop` |
+| Workspace › Transport | button | `拍子の分子を下げる` | クリック | `time_signature_set` |
+| Workspace › Transport | button | `拍子の分子を上げる` | クリック | `time_signature_set` |
+| Workspace › Transport › Choice | combobox | `拍子の分母` | 選択 | `time_signature_set` |
+| Workspace › Transport | button | `ループ` | クリック | `loop_set_enabled` |
+| Workspace › Transport › LoopRange | textbox | `ループの始まり` | 入力して Enter | `loop_set` |
+| Workspace › Transport › LoopRange | textbox | `ループの終わり` | 入力して Enter | `loop_set` |
+| Workspace › Transport | button | `メトロノーム` | クリック | `metronome_set_enabled` |
 | Workspace › TrackColumn › TrackHead | button | `<track> の名前を変える` | ダブルクリックして入力、Enter | `track_rename` |
 | Workspace › TrackColumn › TrackHead | button | `<track> の名前を変える` | Enter か F2 を押して入力、Enter | `track_rename` |
 | Workspace › TrackColumn › TrackHead | button | `<track> の名前を変える` | ダブルクリックして入力、Escape | — (画面の中だけ) |

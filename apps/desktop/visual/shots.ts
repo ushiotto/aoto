@@ -68,6 +68,18 @@ export const SHOTS: Shot[] = [
     script: "tempo_limit",
     clicks: ["テンポを上げる"],
   },
+  {
+    name: "transport",
+    shows: "トランスポートの帯: 7/8、ループとメトロノームを入れて、2 小節めの途中から再生している",
+    script: "transport",
+    clicks: ["ループ", "メトロノーム", "再生"],
+  },
+  {
+    name: "transport-error",
+    shows: "拍子の上限 (64) を超える操作が断られ、エラーが下の帯に出ている",
+    script: "transport_limit",
+    clicks: ["拍子の分子を上げる"],
+  },
   { name: "many-tracks", shows: "トラックが多く、横にあふれる", script: "many_tracks" },
   { name: "many-scenes", shows: "シーンが多く、縦にあふれる", script: "many_scenes" },
   {

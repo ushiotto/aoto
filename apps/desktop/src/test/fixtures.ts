@@ -17,6 +17,9 @@ import type {
   Track,
   View,
 } from "../types";
+import { playhead, runtime, transport } from "./transportFixtures";
+
+export { playhead, runtime, transport } from "./transportFixtures";
 
 export function note(overrides: Partial<Note> = {}): Note {
   return { id: 100, pitch: 48, start: 1, length: 0.25, velocity: 100, ...overrides };
@@ -106,6 +109,7 @@ export function numberSent(command: Command | null): { param: ParamId; value: nu
 export function project(overrides: Partial<Project> = {}): Project {
   return {
     tempo: 120,
+    transport: transport(),
     tracks: [track({ clips: [clip({ name: "Riff" }), null] }), track({ id: 11, name: "Drums", instrument: "kick" })],
     scenes: [
       { id: 1, name: "Intro" },
@@ -121,7 +125,8 @@ export function view(overrides: Partial<View> = {}): View {
     sequence: "0",
     project: project(),
     revision: 0,
-    runtime: { revision: 0, playing: [] },
+    runtime: runtime(),
+    playhead: playhead(),
     path: null,
     dirty: false,
     protection: { state: "protected" },
@@ -131,7 +136,12 @@ export function view(overrides: Partial<View> = {}): View {
 
 /** `track` (ID) が `clip` (ID) を鳴らしている再生の状態。 */
 export function playing(trackId: number, clipId: number): View["runtime"] {
-  return { revision: 1, playing: [{ track: trackId, clip: clipId }] };
+  return runtime({
+    revision: 1,
+    playing: [{ track: trackId, clip: clipId, launch: 1 }],
+    transport: { playing: true, position: 0, starts: 1, seeks: 0, count_ins: 0 },
+    launches: 1,
+  });
 }
 
 /** 出力デバイス。44.1 / 48 / 96 kHz、バッファは 64 から 2048 フレーム。 */

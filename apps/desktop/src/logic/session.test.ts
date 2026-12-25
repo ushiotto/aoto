@@ -1,5 +1,5 @@
 import { expect, test, vi } from "vitest";
-import { view } from "../test/fixtures";
+import { runtime, view } from "../test/fixtures";
 import type { View } from "../types";
 import {
   fileRequestFor,
@@ -100,7 +100,7 @@ test("a save is newer although no revision moved", () => {
 test("a late answer about the previous document is dropped, whatever its revision", () => {
   // 新規のあとの文書 (revision 0) を表示している。前の文書の revision 50 への応答が、遅れて届く。
   const current: SessionState = { ...open, view: later(3, { document: NEXT_DOC, revision: 0 }), selected: null };
-  const late = later(1, { document: DOC, revision: 50, runtime: { revision: 9, playing: [] } });
+  const late = later(1, { document: DOC, revision: 50, runtime: runtime({ revision: 9 }) });
   expect(sessionReducer(current, { kind: "ran", line: "aoto --live undo", view: late, dropped: 0 })).toEqual(current);
   expect(sessionReducer(current, { kind: "loaded", view: late })).toBe(current);
 });

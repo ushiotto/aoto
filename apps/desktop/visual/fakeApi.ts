@@ -97,6 +97,7 @@ function answer(current: Stage, request: DocumentRequest): Promise<Outcome> {
     project: next.project,
     revision: next.revision,
     runtime: next.runtime,
+    playhead: next.playhead,
     dirty: current.view.dirty || edited,
   });
 }

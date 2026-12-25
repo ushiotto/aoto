@@ -46,6 +46,14 @@ async function gesturesOf(element: Locator, role: string): Promise<Gesture[]> {
     );
     return [{ gesture: "選択", act: () => element.selectOption({ index: other }) }];
   }
+  if (role === "textbox") {
+    // いつも出ている入力欄 (ループの範囲): 位置を書いて、Enter で確定する。
+    const act: Act = async () => {
+      await element.fill("3:1");
+      await element.press("Enter");
+    };
+    return [{ gesture: "入力して Enter", act }];
+  }
   const center = await centerOf(element);
   if (role === "slider") return [{ gesture: "上下にドラッグ", act: drag(center, 0, -12) }];
   const click = { gesture: "クリック", act: () => element.click() };
@@ -65,7 +73,7 @@ const type =
   (start: Act, end: string): Act =>
   async (page) => {
     await start(page);
-    await page.getByRole("textbox").fill("renamed");
+    await page.getByRole("textbox", { name: /の新しい名前$/u }).fill("renamed");
     await page.keyboard.press(end);
   };
 

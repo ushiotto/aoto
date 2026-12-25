@@ -9,7 +9,9 @@ import { script as many_scenes } from "./many_scenes";
 import { script as long_names } from "./long_names";
 import { script as grid_32x32 } from "./grid_32x32";
 import { script as empty } from "./empty";
+import { script as transport } from "./transport";
+import { script as transport_limit } from "./transport_limit";
 import { script as map_stopped } from "./map_stopped";
 import { script as map_playing } from "./map_playing";
 
-export const SCRIPTS = { demo, demo_clip_launch, demo_scene_launch, demo_tempo_up, tempo_limit, many_tracks, many_scenes, long_names, grid_32x32, empty, map_stopped, map_playing };
+export const SCRIPTS = { demo, demo_clip_launch, demo_scene_launch, demo_tempo_up, tempo_limit, many_tracks, many_scenes, long_names, grid_32x32, empty, transport, transport_limit, map_stopped, map_playing };

@@ -11,6 +11,7 @@
 use std::path::PathBuf;
 
 use aoto_core::{Command, Distortion, Filter, Instrument, ParamId, Project, Session};
+use aoto_ipc::Playhead;
 use serde_json::{json, Value};
 
 const UPDATE_ENV: &str = "AOTO_UPDATE_GUI_SCRIPTS";
@@ -75,6 +76,53 @@ fn tempo_up() -> Step {
     Box::new(|project| Command::TempoSet {
         bpm: project.tempo + 1.0,
     })
+}
+
+/// トランスポートの帯の「Play」を押す。
+fn press_play() -> Step {
+    Box::new(|_| Command::TransportStart)
+}
+
+/// トランスポートの帯の「Loop」を押す: ループの入・切を、いまの逆にする。
+fn toggle_loop() -> Step {
+    Box::new(|project| Command::LoopSetEnabled {
+        enabled: !project.transport.loop_range.enabled,
+    })
+}
+
+/// トランスポートの帯の「Click」を押す: メトロノームの入・切を、いまの逆にする。
+fn toggle_click() -> Step {
+    Box::new(|project| Command::MetronomeSetEnabled {
+        enabled: !project.transport.metronome.enabled,
+    })
+}
+
+/// 拍子の分子の ＋ を押す。
+fn numerator_up() -> Step {
+    Box::new(|project| {
+        let signature = project.transport.time_signature;
+        Command::TimeSignatureSet {
+            numerator: signature.numerator() + 1,
+            denominator: signature.denominator(),
+        }
+    })
+}
+
+/// 拍子とループの範囲を決めてある状態 (7/8、2 小節めの頭から 4 小節めの頭まで)。
+fn transport_setup() -> Vec<Command> {
+    vec![
+        Command::TimeSignatureSet {
+            numerator: 7,
+            denominator: 8,
+        },
+        Command::LoopSet {
+            start: "2:1".parse().expect("position"),
+            end: "4:1".parse().expect("position"),
+        },
+        Command::TransportSeek {
+            position: "2:4:60".parse().expect("position"),
+        },
+    ]
 }
 
 fn track_add(name: &str) -> Command {
@@ -204,6 +252,15 @@ fn scripts() -> Vec<Script> {
             .steps(vec![click_clip(1, 1)]),
         script("grid_32x32", Session::default()).setup(grid_32x32()),
         script("empty", Session::default()),
+        script("transport", Session::demo())
+            .setup(transport_setup())
+            .steps(vec![toggle_loop(), toggle_click(), press_play()]),
+        script("transport_limit", Session::demo())
+            .setup(vec![Command::TimeSignatureSet {
+                numerator: 64,
+                denominator: 4,
+            }])
+            .steps(vec![numerator_up()]),
         script("map_stopped", Session::default()).setup(map_names()),
         script("map_playing", Session::default()).setup({
             let mut commands = map_names();
@@ -230,6 +287,10 @@ fn to_text(script: &Script) -> String {
     let start = json!(session.project());
     let revision = session.revision();
     let runtime = json!(session.runtime());
+    // 再生位置は、音声の流れのないアプリが答えるもの (命じた位置。時刻なし: 画面は、時間で進めない)。
+    let playhead =
+        |session: &Session| json!(Playhead::of(session.project(), session.runtime(), None));
+    let at_start = playhead(&session);
     let steps: Vec<String> = script
         .steps
         .iter()
@@ -241,6 +302,7 @@ fn to_text(script: &Script) -> String {
                     "project": session.project(),
                     "revision": session.revision(),
                     "runtime": session.runtime(),
+                    "playhead": playhead(&session),
                 }),
                 Err(error) => json!({ "command": command, "error": error.to_string() }),
             };
@@ -249,7 +311,7 @@ fn to_text(script: &Script) -> String {
         .collect();
     format!(
         "{GENERATED}\nimport type {{ Script }} from \"../stage\";\n\n\
-         export const script: Script = {{\n  project: {start},\n  revision: {},\n  runtime: {runtime},\n  steps: [\n{}  ],\n}};\n",
+         export const script: Script = {{\n  project: {start},\n  revision: {},\n  runtime: {runtime},\n  playhead: {at_start},\n  steps: [\n{}  ],\n}};\n",
         json!(revision),
         steps.concat()
     )

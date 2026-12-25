@@ -2,9 +2,10 @@
 import type { Script } from "../stage";
 
 export const script: Script = {
-  project: {"scenes":[{"id":7,"name":"<scene>"},{"id":8,"name":"<scene>"}],"tempo":120.0,"tracks":[{"clips":[{"id":9,"length_beats":4.0,"name":"<clip>","notes":[{"id":10,"length":1.0,"pitch":48,"start":1.0,"velocity":100}]},null],"devices":[{"bypassed":false,"id":2,"instrument":"saw","kind":"instrument"},{"bypassed":false,"distortion":"fold","drive_db":0.0,"id":3,"kind":"drive"},{"bypassed":false,"crush_bits":0,"crush_rate_hz":0.0,"id":4,"kind":"crush"},{"bypassed":false,"cutoff_hz":1000.0,"filter":"lowpass","id":5,"kind":"filter","resonance":0.0},{"bypassed":false,"gain_db":0.0,"id":6,"kind":"gain"}],"id":1,"name":"<track>"}]},
+  project: {"scenes":[{"id":7,"name":"<scene>"},{"id":8,"name":"<scene>"}],"tempo":120.0,"tracks":[{"clips":[{"id":9,"length_beats":4.0,"name":"<clip>","notes":[{"id":10,"length":1.0,"pitch":48,"start":1.0,"velocity":100}]},null],"devices":[{"bypassed":false,"id":2,"instrument":"saw","kind":"instrument"},{"bypassed":false,"distortion":"fold","drive_db":0.0,"id":3,"kind":"drive"},{"bypassed":false,"crush_bits":0,"crush_rate_hz":0.0,"id":4,"kind":"crush"},{"bypassed":false,"cutoff_hz":1000.0,"filter":"lowpass","id":5,"kind":"filter","resonance":0.0},{"bypassed":false,"gain_db":0.0,"id":6,"kind":"gain"}],"id":1,"name":"<track>"}],"transport":{"loop":{"enabled":false,"end":4.0,"start":0.0},"metronome":{"count_in_bars":0,"enabled":false,"level_db":-12.0},"punch":{"enabled":false,"end":4.0,"start":0.0},"time_signature":{"denominator":4,"numerator":4}}},
   revision: 7,
-  runtime: {"playing":[],"revision":0},
+  runtime: {"launches":0,"playing":[],"revision":0,"transport":{"count_ins":0,"playing":false,"position":0,"seeks":0,"starts":0}},
+  playhead: {"beats":0.0,"position":{"bar":1,"beat":1,"tick":0},"rolling":false},
   steps: [
   ],
 };
