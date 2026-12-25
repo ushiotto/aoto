@@ -4,4 +4,4 @@
 #
 # It is recommended to check this file in to source control so that
 # everyone who runs the test benefits from these saved cases.
-cc 21731a24b900355497c7cd9ff26ad559ad2d9fbdc3b191e362190f1734879dd9 # shrinks to cmds = [AssetAdd { source: AssetSource { name: "a", content: Identity(sha256:0000000000000000000000000000000000000000000000000000000000000000 (40 bytes)), channels: 1, sample_rate: 44100, frames: 1 } }], from_demo = false
+cc 62598f569867a21a1aed34ff96664f351459ad4136db510826edda0b11221293 # shrinks to cmds = [], from_demo = false

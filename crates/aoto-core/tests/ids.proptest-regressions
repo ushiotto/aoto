@@ -1,0 +1,7 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc bf12a4c09e1d6cf96606e452879bdf91b7630f289b7cac2eda8f37cdab82644a # shrinks to setup = [], c = LoopSet { start: Beats(NaN), end: Beats(0.0) }, clip_ids = false

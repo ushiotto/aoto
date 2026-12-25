@@ -85,6 +85,16 @@ fn before_devices(mut value: Value) -> Value {
     fn walk(value: &mut Value) {
         match value {
             Value::Object(fields) => {
+                // トランスポートの設定は、版 7 から (版 6 までのプロジェクトにはない)。上げると、既定の設定が入る。
+                if fields.contains_key("tempo") {
+                    if let Some(transport) = fields.remove("transport") {
+                        assert_eq!(
+                            transport,
+                            json!(aoto_core::TransportSettings::default()),
+                            "版 6 までの形には、既定の設定しか書けません"
+                        );
+                    }
+                }
                 // 版 6 で足したもの。値を変えていないこと (古いファイルが持てない編集は、使わない)。
                 if let Some(strip) = fields.remove("strip") {
                     assert_eq!(strip, json!(aoto_core::Strip::default()));
@@ -1409,13 +1419,22 @@ proptest::proptest! {
         dropped in proptest::collection::vec(proptest::bool::weighted(0.3), 40),
     ) {
         // 版 3 のトラックは、決まった 5 つのデバイスぶんの項目しか持てない。チェーンの並びとミキサーを変えるコマンドと、
-        // 音声ファイルのコマンド (版 7 から) は使わない。
+        // 音声ファイルのコマンド (版 8 から) は使わない。
         let reshapes = |command: &Command| matches!(
             command,
             Command::DeviceInsert { .. }
                 | Command::DeviceRemove { .. }
                 | Command::DeviceMove { .. }
                 | Command::DeviceSetBypass { .. }
+                // トランスポートの設定は、版 7 から。
+                | Command::TimeSignatureSet { .. }
+                | Command::LoopSet { .. }
+                | Command::LoopSetEnabled { .. }
+                | Command::PunchSet { .. }
+                | Command::PunchSetEnabled { .. }
+                | Command::MetronomeSetEnabled { .. }
+                | Command::MetronomeSetLevel { .. }
+                | Command::CountInSet { .. }
                 | Command::TrackSetMix { .. }
                 | Command::TrackSetMute { .. }
                 | Command::TrackSetSolo { .. }

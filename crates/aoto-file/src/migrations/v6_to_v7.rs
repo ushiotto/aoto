@@ -1,42 +1,96 @@
-//! 版 6 → 版 7: プロジェクトが、使う音声ファイルの表 (`assets`) を持てるようになった。
+//! 版 6 → 版 7: プロジェクトに、トランスポートの設定 (`transport`) を足す。
 //!
-//! 表が空なら、ファイルには何も書かれない。だから、版 6 の中身は、そのまま版 7 の中身になる (書き換えるものはない)。
-//! それでも版を上げるのは、アセットのあるファイルを、版 6 までの aoto が「知らない項目」ではなく「新しい版」として断れるように。
+//! 版 7 のプロジェクトは、拍子・ループの範囲・パンチの範囲・メトロノームを持つ (`aoto_core::TransportSettings`)。
+//! 版 6 までのファイルには、それがない。
 //!
-//! 版 6 にない形 (`assets`、アセットの変更) が入っていれば断る: 版 7 の中身に版 6 と書いたファイルを開かない。
+//! # 手順
+//!
+//! 0. 書き換える前に ([`check`]): 版 6 にない `transport` が、プロジェクトにも履歴にもないことを確かめる
+//!    (版 7 の形の中身に版 6 と書いたファイルを、黙って通さない)。
+//! 1. いまのプロジェクトに、既定の設定を書き込む: 4/4、ループは切 (最初の 1 小節 = 0〜4 拍)、パンチは切 (同じ範囲)、
+//!    メトロノームは切 (-12 dB)、カウントインは 0 小節。版 6 までの aoto が鳴らしていた音と、何も変わらない
+//!    (ループもメトロノームも、切ってあるあいだは音に関わらない)。
+//!
+//! 履歴は変えない: 版 6 までの履歴には、トランスポートの設定の変更がなく、取り消し・やり直しは、この項目に触らない。
+//! `revision` と `next_id` も変えない。入力だけで結果が決まり、もう一度通しても変わらない。
 
-use serde_json::Value;
+use serde_json::{json, Value};
 
 use super::{Refusal, Step};
 
 pub const STEP: Step = Step {
     from: 6,
     check: Some(check),
-    run: |_| {},
+    run: migrate,
 };
 
-/// 版 7 で増えた、履歴の変更の種類。
-const NEW_CHANGES: [&str; 3] = ["asset_added", "asset_removed", "asset_replaced"];
-
+/// 版 6 のファイルに、版 7 の項目が紛れ込んでいないか。
 fn check(session: &Value) -> Result<(), Refusal> {
-    if session.pointer("/project/assets").is_some() {
-        return Err(Refusal::UnknownField("/project/assets".to_owned()));
+    if session.pointer("/project/transport").is_some() {
+        return Err(Refusal::UnknownField("/project/transport".to_owned()));
     }
     for side in ["undo", "redo"] {
         let entries = session.pointer(&format!("/history/{side}"));
         let entries = entries.and_then(Value::as_array).into_iter().flatten();
-        for (entry_index, entry) in entries.enumerate() {
+        for (index, entry) in entries.enumerate() {
             let changes = entry.get("changes").and_then(Value::as_array);
-            for (index, change) in changes.into_iter().flatten().enumerate() {
-                let kind = change.get("type").and_then(Value::as_str);
-                if let Some(kind) = kind.filter(|kind| NEW_CHANGES.contains(kind)) {
-                    return Err(Refusal::Shape(format!(
-                        "/history/{side}/{entry_index}/changes/{index} is a {kind} change, \
-                         which that version does not have"
+            for (change, value) in changes.into_iter().flatten().enumerate() {
+                if value.get("type").and_then(Value::as_str) == Some("transport") {
+                    return Err(Refusal::Invalid(format!(
+                        "/history/{side}/{index}/changes/{change}: version 6 has no transport change"
                     )));
                 }
             }
         }
     }
     Ok(())
+}
+
+fn migrate(session: &mut Value) {
+    let Some(project) = session.get_mut("project").and_then(Value::as_object_mut) else {
+        return;
+    };
+    project.entry("transport").or_insert_with(|| {
+        json!({
+            "time_signature": {"numerator": 4, "denominator": 4},
+            "loop": {"enabled": false, "start": 0.0, "end": 4.0},
+            "punch": {"enabled": false, "start": 0.0, "end": 4.0},
+            "metronome": {"enabled": false, "level_db": -12.0, "count_in_bars": 0},
+        })
+    });
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::{check, migrate};
+
+    /// 書き込む既定値は、`aoto_core` の既定の設定そのもの (片方だけを変えると、ここで落ちる)。
+    #[test]
+    fn the_defaults_written_are_the_defaults_of_the_core() {
+        let mut session = json!({"project": {"tempo": 120.0, "tracks": [], "scenes": []}});
+        migrate(&mut session);
+        let written = session.pointer("/project/transport").expect("transport");
+        let core = serde_json::to_value(aoto_core::TransportSettings::default()).expect("json");
+        assert_eq!(*written, core);
+        let once = session.clone();
+        migrate(&mut session);
+        assert_eq!(session, once, "もう一度通しても変わらない");
+    }
+
+    #[test]
+    fn a_version_6_file_that_already_has_transport_is_refused() {
+        let project = json!({"project": {"tempo": 120.0, "transport": {}}});
+        assert!(check(&project).is_err());
+        let history = json!({
+            "project": {"tempo": 120.0},
+            "history": {"undo": [{"position": 1, "changes": [{"type": "transport"}]}], "redo": []},
+        });
+        assert!(check(&history).is_err());
+        assert!(
+            check(&json!({"project": {"tempo": 120.0}, "history": {"undo": [], "redo": []}}))
+                .is_ok()
+        );
+    }
 }

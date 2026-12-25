@@ -7,6 +7,7 @@ import type { Revision } from "./Revision";
 import type { Runtime } from "./Runtime";
 import type { Scene } from "./Scene";
 import type { Track } from "./Track";
+import type { TransportSettings } from "./TransportSettings";
 
 /**
  * ある時点のプロジェクトと、その revision、再生の状態。`show` やコマンドの結果として返すもの。
@@ -28,6 +29,10 @@ parameters: Array<ParamDescriptor>,
  * ストリップとマスターの値の決まりの一覧。プロジェクトによらず同じ。
  */
 mix_parameters: Array<MixDescriptor>, tempo: number, 
+/**
+ * 拍子、ループ、パンチ、メトロノーム (`docs/architecture.md` の「トランスポート」)。
+ */
+transport: TransportSettings, 
 /**
  * マスター。すべてのトラックの和が通る。
  */

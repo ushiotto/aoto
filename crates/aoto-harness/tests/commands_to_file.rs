@@ -37,6 +37,15 @@ fn before_ids(session: &Session) -> Value {
 fn before_devices(value: &mut Value) {
     match value {
         Value::Object(fields) => {
+            // トランスポートの設定は、版 7 から (版 6 までのプロジェクトには、ない)。
+            if fields.contains_key("tempo") {
+                let transport = fields.remove("transport").expect("a project has transport");
+                let defaults = json!(aoto_core::TransportSettings::default());
+                assert_eq!(
+                    transport, defaults,
+                    "版 6 までの形には、既定の設定しか書けません"
+                );
+            }
             // 版 6 で足したもの。値を変えていないこと (古いファイルが持てない編集は、使わない)。
             if let Some(strip) = fields.remove("strip") {
                 assert_eq!(strip, json!(aoto_core::Strip::default()));
@@ -63,11 +72,19 @@ fn before_devices(value: &mut Value) {
     }
 }
 
-/// 版 4 までのトラックには書けない編集: チェーンの並びやバイパス、ミキサーを変える。
+/// 版 4 までのファイルには書けない編集: チェーンの並びやバイパス、ミキサー、トランスポートの設定を変える。
 fn needs_a_newer_version(command: &Command) -> bool {
     matches!(
         command,
-        Command::DeviceInsert { .. }
+        Command::TimeSignatureSet { .. }
+            | Command::LoopSet { .. }
+            | Command::LoopSetEnabled { .. }
+            | Command::PunchSet { .. }
+            | Command::PunchSetEnabled { .. }
+            | Command::MetronomeSetEnabled { .. }
+            | Command::MetronomeSetLevel { .. }
+            | Command::CountInSet { .. }
+            | Command::DeviceInsert { .. }
             | Command::DeviceRemove { .. }
             | Command::DeviceMove { .. }
             | Command::DeviceSetBypass { .. }

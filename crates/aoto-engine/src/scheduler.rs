@@ -316,7 +316,10 @@ impl ClipPlan {
             // 次のフレームの頭の境をまたいでいる短いノートは、ここで発音する。
             if base < next && next <= loop_end {
                 self.short.stab(&self.table, next - base, visited, |span| {
-                    sink.note_on(frame, usize::from(span.note), base + span.start);
+                    // このフレームより前に発音したノートは、折り返した先で鳴っている途中のもの (短いので鳴らさない)。
+                    if base + span.start >= at {
+                        sink.note_on(frame, usize::from(span.note), base + span.start);
+                    }
                 });
             }
             if next > loop_end {

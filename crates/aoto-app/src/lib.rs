@@ -134,8 +134,8 @@ use aoto_file::{
 };
 use aoto_ipc::{
     Answer, AssetAnswer, AssetState, AssetStatus, AudioChange, AudioRefusal, AudioReport,
-    DocumentId, Failure, FileIdentity, Protection, ProtectionChange, Refusal, Request,
-    RequestClass, Response, UnusedAsset, View,
+    DocumentId, Failure, FileIdentity, Heard, Playhead, PlayheadChange, Protection,
+    ProtectionChange, Refusal, Request, RequestClass, Response, UnusedAsset, View,
 };
 
 pub use document::{file_document, Document, ProjectFile};
@@ -306,6 +306,14 @@ pub trait Sound: Send {
         ask: AudioAsk<'_>,
         document: &Document,
     ) -> Result<AudioReport, AudioRefusal>;
+
+    /// 音声スレッドが最後に書いた再生位置。音声の流れを持たなければ `None` (答えには、命じた位置が載る)。
+    /// `document` は、いまの文書 (流れがないあいだは、次に流れを開いたらどこから続くかを、これで決める)。
+    /// 数を読むだけ (待たない)。
+    fn playhead(&self, document: &Document) -> Option<Heard> {
+        let _ = document;
+        None
+    }
 }
 
 /// 文書を受け取るだけの、音声デバイスを持たない「音を鳴らす側」。
@@ -494,6 +502,21 @@ impl App {
         }
     }
 
+    /// いまの再生位置と、それがどの状態のものか。アプリ本体が、答えのあとで位置を訂正するのに使う。
+    #[must_use]
+    pub fn playhead(&self) -> PlayheadChange {
+        let session = self.document.session();
+        PlayheadChange {
+            document: self.document.id(),
+            sequence: self.sequence,
+            playhead: Playhead::of(
+                session.project(),
+                session.runtime(),
+                self.sound.playhead(&self.document),
+            ),
+        }
+    }
+
     /// 画面が描くのに必要なものの写し。
     #[must_use]
     pub fn view(&self) -> View {
@@ -618,6 +641,7 @@ impl App {
             project: session.project().clone(),
             revision: session.revision(),
             runtime: session.runtime().clone(),
+            playhead: self.playhead().playhead,
             path: self
                 .document
                 .path()
@@ -1057,11 +1081,12 @@ fn project_view(view: &View) -> ProjectView {
 #[must_use]
 pub fn response(result: &Result<View, Error>) -> Response {
     match result {
-        Ok(view) => Response::Ok(Answer {
+        Ok(view) => Response::ok(Answer {
             view: project_view(view),
             path: view.path.as_deref().map(std::path::PathBuf::from),
             document: view.document,
             sequence: view.sequence,
+            playhead: view.playhead,
             recovery: view.recovery.clone(),
             recovery_bytes: view.recovery_bytes,
             protection: view.protection.clone(),

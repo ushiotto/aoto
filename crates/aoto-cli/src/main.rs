@@ -13,7 +13,7 @@ use aoto_core::{
     AssetRef, Catalog, ClipRef, Command, Launch, MixParam, Project, ProjectView, Revision, Runtime,
     SceneRef, TrackRef,
 };
-use aoto_engine::{render_blocks, Stats};
+use aoto_engine::{render_blocks, Export, Stats};
 use aoto_ipc::{
     Answer, AudioChange, BufferChoice, DeviceChoice, DocumentId, Expected, FileIdentity,
     RateChoice, Request, Response, Shown,
@@ -92,7 +92,8 @@ enum Encoding {
 enum Action {
     /// 現在のプロジェクトを JSON で表示する (状態は変えない)
     Show,
-    /// クリップを先頭から WAV (ステレオ) に書き出し、音量の要約を JSON で返す。
+    /// クリップを、曲の頭 (拍 0) から WAV (ステレオ) に書き出し、音量の要約を JSON で返す。
+    /// 起動中のアプリの再生位置 (頭出し・停止) は、書き出しに影響しない。
     /// 何を鳴らすかは --scene / --clip で指す (プロジェクトファイルは、何が鳴っているかを持たない)。
     /// --live で --scene も --clip も付けなければ、起動中のアプリでいま鳴っているものを書き出す
     Render {
@@ -104,9 +105,12 @@ enum Action {
         /// このクリップを鳴らす (clip-launch と同じ)。何度でも書ける。--scene のあとに適用する
         #[arg(long, num_args = 2, value_names = ["TRACK", "SCENE"], action = clap::ArgAction::Append)]
         clip: Vec<String>,
-        /// 書き出す長さ (4/4 の小節数)
+        /// 書き出す長さ (プロジェクトの拍子の小節数)。ループが入っていれば、そのあいだ折り返し続ける
         #[arg(long, default_value_t = 4.0)]
         bars: f64,
+        /// メトロノームを入れる (入れなければ、プロジェクトで入れてあっても書き出さない。カウントインは書き出さない)
+        #[arg(long)]
+        click: bool,
         #[arg(long, default_value_t = 48_000)]
         sample_rate: u32,
         /// PCM (i24/i16) は範囲外をクリップする。統計は変換前の値
@@ -376,17 +380,33 @@ fn same_file(a: &Path, b: &Path) -> bool {
     }
 }
 
+/// 書き出しの注文 (`aoto render` の引数)。
+struct Rendering<'a> {
+    out: &'a Path,
+    /// 長さ (プロジェクトの拍子の小節)。
+    bars: f64,
+    /// メトロノームを入れるか。
+    click: bool,
+    sample_rate: u32,
+    format: Encoding,
+}
+
 /// `source` は、`project` を読んだファイル (あれば)。そこには書き出さない。
 fn render(
     project: &Project,
     source: Option<&Path>,
     runtime: &Runtime,
-    out: &Path,
-    bars: f64,
-    sample_rate: u32,
-    format: Encoding,
+    order: &Rendering,
 ) -> Result<Stats, CliError> {
-    let seconds = bars * 4.0 * 60.0 / project.tempo;
+    let Rendering {
+        out,
+        bars,
+        click,
+        sample_rate,
+        format,
+    } = *order;
+    let bar = project.transport.time_signature.bar().to_f64();
+    let seconds = bars * bar * 60.0 / project.tempo;
     if !seconds.is_finite() || seconds <= 0.0 || seconds > MAX_RENDER_SECONDS {
         return Err(CliError::RenderLength);
     }
@@ -411,6 +431,7 @@ fn render(
         runtime,
         sample_rate,
         frame_count(seconds, sample_rate),
+        Export { click },
         |samples| writer.write(samples),
     )?;
     writer.finish()?;
@@ -440,6 +461,7 @@ fn run_with(cli: &Cli, socket: &Path) -> Result<String, CliError> {
             view: answer.view,
             document: answer.document,
             sequence: Some(answer.sequence),
+            playhead: answer.playhead,
             recovery: answer.recovery,
             recovery_bytes: answer.recovery_bytes,
             protection: Some(answer.protection),
@@ -450,6 +472,7 @@ fn run_with(cli: &Cli, socket: &Path) -> Result<String, CliError> {
     } else {
         let answer = run_file(&file, &request)?;
         let shown = Shown {
+            playhead: aoto_ipc::Playhead::of(&answer.project, &answer.runtime, None),
             view: ProjectView {
                 revision: answer.revision,
                 project: answer.project,
@@ -476,6 +499,7 @@ fn run_with(cli: &Cli, socket: &Path) -> Result<String, CliError> {
         scene,
         clip,
         bars,
+        click,
         sample_rate,
         format,
     } = &cli.action
@@ -487,15 +511,14 @@ fn run_with(cli: &Cli, socket: &Path) -> Result<String, CliError> {
             (true, false) => return Err(CliError::NothingToPlay),
             (false, _) => Runtime::launching(&view.project, &launches)?,
         };
-        let stats = render(
-            &view.project,
-            source.as_deref(),
-            &runtime,
+        let order = Rendering {
             out,
-            *bars,
-            *sample_rate,
-            *format,
-        )?;
+            bars: *bars,
+            click: *click,
+            sample_rate: *sample_rate,
+            format: *format,
+        };
+        let stats = render(&view.project, source.as_deref(), &runtime, &order)?;
         return Ok(serde_json::to_string_pretty(&stats)?);
     }
     Ok(serde_json::to_string_pretty(&shown)?)
@@ -696,7 +719,7 @@ fn absolute_paths(request: Request) -> Result<Request, CliError> {
 /// それでも分からなければ「結果は分からない」で終わる (`aoto_ipc::call`)。
 fn run_live(socket: &Path, request: &Request) -> Result<Answer, CliError> {
     match aoto_ipc::call(socket, request) {
-        Ok(Response::Ok(answer)) => Ok(answer),
+        Ok(Response::Ok(answer)) => Ok(*answer),
         Ok(Response::Error(failure)) => Err(CliError::App(failure)),
         Err(source) => Err(CliError::AppUnreachable {
             path: socket.to_owned(),
@@ -1303,7 +1326,7 @@ mod tests {
                 let requests = std::sync::Arc::clone(&requests);
                 move |request| {
                     requests.lock().expect("lock").push(request);
-                    Response::Ok(answer.clone())
+                    Response::ok(answer.clone())
                 }
             })
             .expect("serve");
@@ -1341,6 +1364,7 @@ mod tests {
         let app = MockApp::answering(
             "render-over",
             Answer {
+                playhead: aoto_ipc::Playhead::AT_START,
                 view: aoto_app::execute_on_file(&project, &Request::Show).expect("load"),
                 path: Some(project.clone()),
                 document: DocumentId::named(b"mock"),
@@ -1478,6 +1502,7 @@ mod tests {
         let app = MockApp::answering(
             "render-order",
             Answer {
+                playhead: aoto_ipc::Playhead::AT_START,
                 view: session.view(),
                 path: None,
                 document: DocumentId::named(b"mock"),

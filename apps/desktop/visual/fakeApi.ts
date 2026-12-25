@@ -126,6 +126,7 @@ function answer(current: Stage, request: DocumentRequest): Promise<Outcome> {
     project: next.project,
     revision: next.revision,
     runtime: next.runtime,
+    playhead: next.playhead,
     dirty: current.view.dirty || edited,
   });
 }
@@ -133,6 +134,7 @@ function answer(current: Stage, request: DocumentRequest): Promise<Outcome> {
 const fake: typeof Api = {
   onExternalChange: () => Promise.resolve(() => {}),
   onAudioChanged: () => Promise.resolve(() => {}),
+  onPlayheadMoved: () => Promise.resolve(() => {}),
   onProtectionChanged: () => Promise.resolve(() => {}),
   onMeters(handler) {
     hearMeters = handler;
@@ -158,6 +160,7 @@ const fake: typeof Api = {
 export const {
   onExternalChange,
   onAudioChanged,
+  onPlayheadMoved,
   onProtectionChanged,
   onMeters,
   onCloseRequested,

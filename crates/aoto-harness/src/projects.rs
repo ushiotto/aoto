@@ -233,8 +233,9 @@ fn every_track_playing(
         ));
     }
 
+    let transport = json(&aoto_core::TransportSettings::default())?;
     let before = format!(
-        r#"{{"revision":0,"history":{{"base":0,"undo":[],"redo":[],"next_position":1}},"project":{{"tempo":{tempo:?},"master":{{"volume_db":0.0}},"scenes":[{{"id":{SCENE_ID},"name":"A"}}],"tracks":["#
+        r#"{{"revision":0,"history":{{"base":0,"undo":[],"redo":[],"next_position":1}},"project":{{"tempo":{tempo:?},"transport":{transport},"master":{{"volume_db":0.0}},"scenes":[{{"id":{SCENE_ID},"name":"A"}}],"tracks":["#
     );
     let tracks = heads.into_iter().enumerate().flat_map(|(index, head)| {
         let separator = if index == 0 { "" } else { "," };
@@ -339,6 +340,38 @@ pub fn all_notes_sounding() -> Result<Session, BuildError> {
             })
             .collect()
     })
+}
+
+/// [`all_notes_looping`] のループの終わり (拍)。コマンドが許すいちばん短い範囲 (`aoto_core::MIN_LOOP_BEATS`)。
+pub const LOOPING_END_BEATS: f64 = aoto_core::MIN_LOOP_BEATS;
+
+/// トランスポートのループの折り返しが、いちばん重い状態: [`all_notes_sounding`] に、いちばん短いループ
+/// (曲の頭から [`LOOPING_END_BEATS`] 拍) を入れたもの。折り返すたびに、すべてのトラックで、押さえている発音をすべて離し、
+/// 鳴っているはずのノートを上限の数まで途中から鳴らす。
+///
+/// # Errors
+///
+/// 値の範囲が変わって、この状態がコマンドでは作れなくなったとき。
+pub fn all_notes_looping() -> Result<Session, BuildError> {
+    session(
+        all_notes_sounding()?,
+        &[
+            Command::LoopSet {
+                start: 0.0.into(),
+                end: LOOPING_END_BEATS.into(),
+            },
+            Command::LoopSetEnabled { enabled: true },
+        ],
+    )
+}
+
+/// [`all_notes_looping`] を、折り返しが続けて来る速さ (300 BPM。1/4 拍 = 2,400 フレーム) にしたもの。
+///
+/// # Errors
+///
+/// 値の範囲が変わって、この状態がコマンドでは作れなくなったとき。
+pub fn all_notes_looping_fast() -> Result<Session, BuildError> {
+    session(all_notes_looping()?, &[Command::TempoSet { bpm: 300.0 }])
 }
 
 /// ノートが始まるまでの拍 ([`all_notes_waiting`])。

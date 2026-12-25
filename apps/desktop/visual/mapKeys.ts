@@ -38,7 +38,7 @@ const FOCUS: Readonly<Record<Area, { selector: string; gesture: string }>> = {
 
 /**
  * キーの操作。キーの登録簿 (src/logic/keymap.ts) から作る: ここに、キーを 1 つも書かない。
- * ダイアログの中だけのキーと、窓を閉じるキー (終える依頼が通ると、画面はそこで終わる) は、{@link overlayRows} が見る。
+ * ダイアログの中だけのキーと、窓を閉じるキー (終える依頼が通ると、画面はそこで終わる) は、{@link overlaySurveys} が見る。
  */
 export function keyRows(): (Control & Gesture)[] {
   return OPERATIONS.filter((operation) => operation.chords.length > 0 && operation.id !== "close").flatMap(
@@ -164,10 +164,24 @@ async function markRow(page: Page, state: Script): Promise<Row> {
 const sendsOf = (received: Request[]) =>
   received.map((request) => (request.op === "dispatch" ? request.command.type : request.op));
 
+/** ダイアログを、いくつのページに分けて調べるか。増やしすぎると、混み合って 1 つずつが遅くなる。 */
+const PAGES = 3;
+
 /**
- * ダイアログのボタンと、窓を閉じるキー。操作のたびに、画面を開き直す (終える依頼が通ると、画面はそこで終わるので)。
+ * ダイアログのボタンと、窓を閉じるキーと、残っている作業のしるし。互いに独立なので、別々のページで並べて調べられるよう、
+ * 分けて返す。結果をこの順につなぐと、{@link OVERLAYS} の順になる。
  */
-export async function overlayRows(page: Page, state: Script): Promise<Row[]> {
+export function overlaySurveys(state: Script): ((page: Page) => Promise<Row[]>)[] {
+  const size = Math.ceil(OVERLAYS.length / PAGES);
+  const parts = Array.from({ length: PAGES }, (_, index) => OVERLAYS.slice(index * size, (index + 1) * size));
+  return [
+    ...parts.map((part) => (page: Page) => overlayRows(page, state, part)),
+    async (page) => [await markRow(page, state)],
+  ];
+}
+
+/** `overlays` を順に調べる。操作のたびに、画面を開き直す (終える依頼が通ると、画面はそこで終わるので)。 */
+async function overlayRows(page: Page, state: Script, overlays: readonly Overlay[]): Promise<Row[]> {
   const rows: Row[] = [];
   const show = async (overlay: Overlay) => {
     await open(page, state, { lenient: true, ...overlay.stage });
@@ -175,7 +189,7 @@ export async function overlayRows(page: Page, state: Script): Promise<Row[]> {
     await overlay.open(page);
   };
   const sent = async () => sendsOf(await takeReceived(page));
-  for (const overlay of OVERLAYS) {
+  for (const overlay of overlays) {
     await show(overlay);
     if (overlay.dialog === null) {
       await expect.poll(() => page.evaluate(() => window.aotoStage?.received.length ?? 0)).toBeGreaterThan(0);
@@ -202,5 +216,5 @@ export async function overlayRows(page: Page, state: Script): Promise<Row[]> {
       rows.push({ ...control, gesture: `${overlay.how}クリック`, sends: await sent() });
     }
   }
-  return [...rows, await markRow(page, state)];
+  return rows;
 }

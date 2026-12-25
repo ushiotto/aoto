@@ -1,9 +1,10 @@
 // 画面全体の状態と、その移り変わり。React にも Tauri にも依存しない。
-import type { AudioReport, AudioStatus, ProtectionChange, Request, View } from "../types";
+import type { AudioReport, AudioStatus, PlayheadChange, ProtectionChange, Request, View } from "../types";
 import { NO_AUDIO, seeListing, seeReport, seeStatus, seeStatusFailure, type AudioSeen, type Listing } from "./audio";
 import { requestToCli } from "./cli";
 import { NO_DIALOGS, type Dialogs } from "./dialogs";
 import type { Delivery } from "./outbox";
+import { corrected } from "./playhead";
 import { refusalText, reloadsAfter } from "./refusal";
 import { believedOf, expecting, openRequest, saveRequest, SHOW, type FileRequest } from "./request";
 import type { Slot } from "./slots";
@@ -23,6 +24,8 @@ export interface LastRun {
 
 export interface SessionState extends Dialogs {
   view: View | null;
+  /** 最後に届いた、再生位置の訂正。答えより先に届くことがあるので、その答えが来るまで取っておく。 */
+  moved: PlayheadChange | null;
   last: LastRun;
   /** 答えがなかなか返らない依頼の行。待っていなければ null。 */
   waiting: string | null;
@@ -40,6 +43,7 @@ export interface SessionState extends Dialogs {
 
 export const INITIAL_SESSION: SessionState = {
   view: null,
+  moved: null,
   last: { line: requestToCli(SHOW) },
   waiting: null,
   selected: null,
@@ -64,6 +68,7 @@ export type SessionEvent =
   | { kind: "failed"; line: string; error: string; dropped: number }
   | { kind: "waiting"; request: Request }
   | { kind: "external"; view: View; request: Request }
+  | { kind: "moved"; change: PlayheadChange }
   | { kind: "selected"; at: Slot }
   | { kind: "shortcuts"; open: boolean }
   | { kind: "dialog"; change: Partial<Dialogs> }
@@ -81,7 +86,7 @@ export type SessionEvent =
 function show(state: SessionState, view: View, last: LastRun): SessionState {
   if (!isNewer(view, state.view)) return state;
   const sameDocument = state.view?.document === view.document;
-  return { ...state, view, last, selected: sameDocument ? state.selected : null };
+  return { ...state, view: corrected(view, state.moved), last, selected: sameDocument ? state.selected : null };
 }
 
 /** 送らなかった操作の数を、行に添える (無ければ添えない)。 */
@@ -117,6 +122,12 @@ export function sessionReducer(state: SessionState, event: SessionEvent): Sessio
       return { ...state, waiting: requestToCli(event.request) };
     case "external":
       return show(state, event.view, { line: requestToCli(event.request), external: true });
+    case "moved":
+      return {
+        ...state,
+        moved: event.change,
+        view: state.view === null ? null : corrected(state.view, event.change),
+      };
     case "selected":
       return { ...state, selected: event.at };
     case "shortcuts":

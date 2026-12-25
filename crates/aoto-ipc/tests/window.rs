@@ -21,6 +21,7 @@ const WINDOW_ONLY: &[&str] = &[
     // 画面だけが受け取る型と、その中身。
     "View",
     "ExternalChange",
+    "PlayheadChange",
     "ProtectionChange",
     "Refusal",
     "FailureKind",
@@ -36,22 +37,23 @@ const WINDOW_ONLY: &[&str] = &[
     "AudioChange",
     "AudioState",
     // まだ、どの JSON にも入っていない型 (テンポの地図)。JSON に入れるときは、ここから消える (届くようになる)。
-    "Beats",
     "Bpm",
     "TempoChange",
     "TempoMap",
-    "TimeSignature",
 ];
 
 /// ソケットを渡る型の根 (`tests/protocol.rs` の `WIRE_ROOTS` と同じ)。
-const WIRE_ROOTS: [&str; 7] = [
+const WIRE_ROOTS: [&str; 10] = [
     "Request",
     "ProjectView",
+    "Playhead",
     "Recoverable",
     "Protection",
     "RecoveredWork",
     "AudioReport",
     "AudioRefusalReason",
+    "AssetState",
+    "UnusedAsset",
 ];
 
 fn bindings_dir() -> PathBuf {
@@ -205,6 +207,7 @@ fn a_refusal_names_its_kind_like_the_failure_it_came_from() {
 #[test]
 fn the_sequence_number_reaches_the_window_as_exact_decimal_text() {
     let view = |sequence: u64| View {
+        playhead: aoto_ipc::Playhead::AT_START,
         document: DocumentId::named(b""),
         sequence,
         project: Session::default().project().clone(),

@@ -355,16 +355,17 @@ fn a_version_4_history_is_checked_as_version_4_before_it_is_rewritten() {
     let mut relabelled: Value = serde_json::from_str(&current).expect("json");
     assert_eq!(relabelled["version"], CURRENT_VERSION);
     decode(&relabelled.to_string()).expect("the file loads as its own version");
-    // 版 6 と版 7 は、音声ファイルの参照がなければ同じ形 (あるときに断ることは `tests/assets.rs`)。
-    for version in 1..6 {
+    // 版 7 と版 8 は、音声ファイルの参照がなければ同じ形 (あるときに断ることは `tests/assets.rs`)。
+    for version in 1..7 {
         relabelled["version"] = json!(version);
         let error = decode(&relabelled.to_string())
             .expect_err("a current payload under an older version")
             .to_string();
-        let expected = if version == 5 {
-            "/project/master"
-        } else {
-            "it does not have the shape of that version"
+        // 版 4 までは、トラックの形が違う。版 5 はマスターを、版 6 はトランスポートの設定を持たない (`tests/transport.rs`)。
+        let expected = match version {
+            5 => "/project/master",
+            6 => "unknown field at /project/transport",
+            _ => "it does not have the shape of that version",
         };
         assert!(error.contains(expected), "{version}: {error}");
     }

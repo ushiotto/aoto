@@ -37,6 +37,7 @@
 
   /* 配置の寸法。固定 (sticky) する部品の大きさは、その下をくぐる部品の scroll-margin にも使う。 */
   --bar-h: 52px;
+  --transport-h: 38px;
   --status-h: 30px;
   --head-h: 30px;
   --strip-h: 272px;
@@ -780,6 +781,90 @@ button:active {
 
 .velocity.dragging div {
   background: var(--warn);
+}
+
+/* トランスポートの帯: 再生・停止、再生位置、拍子、ループ、メトロノーム。上の帯のすぐ下に、同じ線で並ぶ。 */
+.transport {
+  height: var(--transport-h);
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 16px;
+  background: var(--panel);
+  border-bottom: var(--bw) solid var(--ink);
+}
+
+.transport button {
+  flex: none;
+  height: 26px;
+}
+
+/* 入っているもの (再生中、ループ、メトロノーム)。 */
+.transport button.on {
+  color: var(--on-accent);
+  background: var(--accent);
+}
+
+/* 再生位置 (小節:拍:tick)。動いているあいだも幅が変わらない。 */
+.position {
+  flex: none;
+  min-width: 13ch;
+  margin: 0 8px;
+  font-size: 15px;
+  font-weight: 700;
+}
+
+.signature {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-right: 8px;
+}
+
+.signature button {
+  padding: 0 6px;
+}
+
+.signature strong {
+  min-width: 2ch;
+  text-align: center;
+}
+
+.transport .signature select {
+  flex: none;
+  height: 26px;
+  font: inherit;
+  color: inherit;
+  background: var(--panel);
+  border: var(--bw) solid var(--ink);
+  border-radius: 0;
+}
+
+.loop-range {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin-right: 8px;
+}
+
+/* ループの範囲の入力欄 (小節:拍:tick か、拍)。 */
+.range {
+  width: 10ch;
+  height: 26px;
+  padding: 0 4px;
+  font: inherit;
+  color: inherit;
+  background: var(--bg);
+  border: var(--bw) solid var(--ink);
+  border-radius: 0;
+}
+
+.range:focus {
+  border-color: var(--accent);
+  outline: none;
 }
 
 /* 下の帯の、ショートカットの一覧を開くボタンと、前の起動が残した作業のしるし。 */

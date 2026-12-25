@@ -13,6 +13,17 @@ use proptest::test_runner::TestRunner;
 
 fn assert_consistent(p: &Project) {
     assert!(p.tracks.len() <= aoto_core::MAX_TRACKS);
+    // ループとパンチの範囲は、曲の上にあり、下限より長い。メトロノームの値は、範囲の中。
+    for span in [p.transport.loop_range, p.transport.punch] {
+        assert!(span.start >= 0.0 && span.end <= aoto_core::MAX_SONG_BEATS);
+        assert!(span.end - span.start >= aoto_core::MIN_LOOP_BEATS);
+        assert!(span.beats().is_some());
+    }
+    let metronome = p.transport.metronome;
+    assert!(
+        (aoto_core::MIN_METRONOME_DB..=aoto_core::MAX_METRONOME_DB).contains(&metronome.level_db)
+    );
+    assert!(metronome.count_in_bars <= aoto_core::MAX_COUNT_IN_BARS);
     for t in &p.tracks {
         assert_eq!(t.clips.len(), p.scenes.len());
         // チェーン: 音源が先頭に 1 つ、上限まで、どの値も表の範囲。

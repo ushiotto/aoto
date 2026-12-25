@@ -2,6 +2,7 @@
 import type { AssetState } from "./AssetState";
 import type { AudioReport } from "./AudioReport";
 import type { DocumentId } from "./DocumentId";
+import type { Playhead } from "./Playhead";
 import type { Project } from "./Project";
 import type { Protection } from "./Protection";
 import type { Recoverable } from "./Recoverable";
@@ -37,6 +38,10 @@ revision: Revision,
  * 何が鳴っているか。
  */
 runtime: Runtime, 
+/**
+ * 再生位置 (この答えを作ったときのもの)。画面は、ここから先を自分で進める。
+ */
+playhead: Playhead, 
 /**
  * 開いているファイル。まだ保存していなければ null。
  */

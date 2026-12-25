@@ -16,6 +16,10 @@ use crate::ids::{
 };
 use crate::mixer::{Master, MixParam, Strip, Switch};
 use crate::parameters::{ParamError, ParamId, ParamValue};
+use crate::time::TimeSignature;
+use crate::transport::{
+    check_count_in, check_metronome_level, check_span, SongPosition, TransportSettings,
+};
 
 pub const MIN_BPM: f64 = 20.0;
 pub const MAX_BPM: f64 = 999.0;
@@ -226,6 +230,8 @@ pub struct Scene {
 #[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
 pub struct Project {
     pub tempo: f64,
+    /// 拍子、ループ、パンチ、メトロノーム (`docs/architecture.md` の「トランスポート」)。
+    pub transport: TransportSettings,
     /// マスター。すべてのトラックの和が通る。
     pub master: Master,
     pub tracks: Vec<Track>,
@@ -258,12 +264,14 @@ impl PartialEq for Project {
     fn eq(&self, other: &Self) -> bool {
         let Self {
             tempo,
+            transport,
             master,
             tracks,
             scenes,
             assets,
         } = self;
         tempo.same_bits(&other.tempo)
+            && *transport == other.transport
             && *master == other.master
             && *tracks == other.tracks
             && *scenes == other.scenes
@@ -338,6 +346,7 @@ impl Default for Project {
     fn default() -> Self {
         Self {
             tempo: 120.0,
+            transport: TransportSettings::default(),
             master: Master::default(),
             tracks: Vec::new(),
             scenes: Vec::new(),
@@ -419,6 +428,7 @@ impl Project {
         }
         Self {
             tempo: 174.0,
+            transport: TransportSettings::default(),
             master: Master::default(),
             tracks,
             scenes,
@@ -495,6 +505,7 @@ impl Project {
     pub fn validate(&self) -> Result<(), InvalidProject> {
         let whole = Location::Project;
         located(whole, &self.tempo, check_tempo(self.tempo))?;
+        located(whole, &"transport", self.transport.check())?;
         let volume = MixParam::VolumeDb.check(self.master.volume_db);
         volume.map_err(|error| InvalidProject {
             location: whole,
@@ -1058,10 +1069,53 @@ impl Project {
                     after: source.clone(),
                 }])
             }
+            Command::TimeSignatureSet {
+                numerator,
+                denominator,
+            } => {
+                let time_signature = TimeSignature::new(*numerator, *denominator)
+                    .map_err(|error| CommandError::InvalidValue(error.to_string()))?;
+                Ok(self.retransport(|transport| transport.time_signature = time_signature))
+            }
+            Command::LoopSet { start, end } => {
+                let (start, end) = self.span(*start, *end)?;
+                Ok(self.retransport(|transport| {
+                    transport.loop_range.start = start;
+                    transport.loop_range.end = end;
+                }))
+            }
+            Command::LoopSetEnabled { enabled } => {
+                Ok(self.retransport(|transport| transport.loop_range.enabled = *enabled))
+            }
+            Command::PunchSet { start, end } => {
+                let (start, end) = self.span(*start, *end)?;
+                Ok(self.retransport(|transport| {
+                    transport.punch.start = start;
+                    transport.punch.end = end;
+                }))
+            }
+            Command::PunchSetEnabled { enabled } => {
+                Ok(self.retransport(|transport| transport.punch.enabled = *enabled))
+            }
+            Command::MetronomeSetEnabled { enabled } => {
+                Ok(self.retransport(|transport| transport.metronome.enabled = *enabled))
+            }
+            Command::MetronomeSetLevel { db } => {
+                check_metronome_level(*db)?;
+                Ok(self.retransport(|transport| transport.metronome.level_db = *db))
+            }
+            Command::CountInSet { bars } => {
+                check_count_in(*bars)?;
+                Ok(self.retransport(|transport| transport.metronome.count_in_bars = *bars))
+            }
             // 編集ではないコマンド。Session が、ここへは渡さずに処理する (`Command::route`)。
             Command::TrackStop { .. }
             | Command::SceneLaunch { .. }
             | Command::ClipLaunch { .. }
+            | Command::TransportStart
+            | Command::TransportStop
+            | Command::TransportToggle
+            | Command::TransportSeek { .. }
             | Command::Undo
             | Command::Redo => Ok(Vec::new()),
         }
@@ -1212,6 +1266,27 @@ fn note_index(clip: &Clip, note: NoteRef) -> Result<usize, CommandError> {
 
 // ここから下の check_* が値の範囲の唯一の定義。コマンド ([`Project::plan`]) と
 // 読み込んだファイルの検査 ([`Project::validate`]) の両方がこれを呼ぶ。
+
+impl Project {
+    /// トランスポートの設定を `edit` で書き換える変更。
+    fn retransport(&self, edit: impl FnOnce(&mut TransportSettings)) -> Vec<Change> {
+        let mut after = self.transport;
+        edit(&mut after);
+        vec![Change::Transport {
+            before: self.transport,
+            after,
+        }]
+    }
+
+    /// 2 つの位置を、いまの拍子で拍に直し、範囲として通るかを確かめる。
+    fn span(&self, start: SongPosition, end: SongPosition) -> Result<(f64, f64), CommandError> {
+        let signature = self.transport.time_signature;
+        let start = start.resolve(signature)?.to_f64();
+        let end = end.resolve(signature)?.to_f64();
+        check_span(start, end)?;
+        Ok((start, end))
+    }
+}
 
 pub(crate) fn check_track_count(count: usize) -> Result<(), CommandError> {
     if count > MAX_TRACKS {

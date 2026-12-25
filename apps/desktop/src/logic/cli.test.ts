@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { FILE_EXAMPLES, SEEN } from "../test/cliExamples";
+import { FILE_EXAMPLES, SEEN, TRANSPORT_EXAMPLES } from "../test/cliExamples";
 import { commandVariants } from "../test/sources";
 import type { AssetSource, Command, Request } from "../types";
 import { fileName, requestToCli, toCli } from "./cli";
@@ -89,6 +89,7 @@ const COMMANDS: Command[] = [
   { type: "tempo_set", bpm: 174.5 },
   { type: "undo" },
   { type: "redo" },
+  ...TRANSPORT_EXAMPLES,
 ];
 
 const EXAMPLES: Request[] = [

@@ -248,7 +248,8 @@ fn the_playing_clip_is_held_by_id_and_stops_when_the_clip_goes_away() {
         s.runtime().playing().first(),
         Some(&Playing {
             track: kick.id,
-            clip: drop_of(&kick).expect("clip")
+            clip: drop_of(&kick).expect("clip"),
+            launch: 1,
         })
     );
 
@@ -325,6 +326,7 @@ fn a_view_tells_what_is_playing() {
         serde_json::json!({
             "track": kick.id.get(),
             "clip": kick.clips[2].as_ref().expect("clip").id.get(),
+            "launch": 1,
         })
     );
     assert!(view["tracks"][0].get("playing").is_none());

@@ -2,17 +2,18 @@
 // ショートカットの一覧に、キーボードでの行き方と、同じことをする CLI が出る。
 import { button, pointer, POINTER_ONLY, request, screenOnly, TAB_THEN_ENTER, type Operation } from "./keyPress";
 import { addScene, addTrack, stepTempo } from "./trackCommands";
+import { START, stepNumerator, STOP, toggleClick, toggleLoop } from "./transport";
 
 export const KEYLESS = [
-  pointer(
-    "play_stop",
-    "鳴らす・止める (Space は #27 で付ける)",
-    ["track_stop", "scene_launch"],
-    "Tab でシーンのボタンか空のスロットへ移り、Enter か Space",
-  ),
   // ---- キーの無い操作 (ボタン)。値が決まっているので、あとからキーを付けられる ----
   button("tempo_up", "テンポを 1 上げる", ["tempo_set"], stepTempo(1)),
   button("tempo_down", "テンポを 1 下げる", ["tempo_set"], stepTempo(-1)),
+  button("transport_start", "再生する (再生中は、いまの位置から鳴らし直す)", ["transport_start"], START),
+  button("transport_stop", "止める (止まっているときは、頭に戻す)", ["transport_stop"], STOP),
+  button("loop_toggle", "ループを入れる・切る", ["loop_set_enabled"], toggleLoop),
+  button("metronome_toggle", "メトロノームを入れる・切る", ["metronome_set_enabled"], toggleClick),
+  button("signature_up", "拍子の分子を 1 上げる", ["time_signature_set"], stepNumerator(1)),
+  button("signature_down", "拍子の分子を 1 下げる", ["time_signature_set"], stepNumerator(-1)),
   button("track_add", "トラックを足す", ["track_add"], addTrack),
   button("scene_add", "シーンを足す", ["scene_add"], addScene),
   // ---- キーが値を決められない操作 (対象や値は、押したボタン・ポインターの位置で決まる) ----
@@ -26,6 +27,7 @@ export const KEYLESS = [
   pointer("track_rename", "トラックの名前を変える", ["track_rename"], "トラック名へ Tab で移り、Enter か F2"),
   pointer("track_remove", "トラックを消す", ["track_remove"], TAB_THEN_ENTER),
   pointer("device_param", "音作りの値を変える (音源、歪み、フィルター、音量)", ["device_set_param"], TAB_THEN_ENTER),
+  pointer("loop_range", "ループの範囲を変える", ["loop_set"], "範囲の入力欄へ Tab で移り、書いて Enter"),
   pointer("track_mix", "トラックの音量とパンを変える", ["track_set_mix"], TAB_THEN_ENTER),
   pointer("track_mute", "トラックをミュートする・戻す", ["track_set_mute"], TAB_THEN_ENTER),
   pointer("track_solo", "トラックをソロにする・戻す", ["track_set_solo"], TAB_THEN_ENTER),

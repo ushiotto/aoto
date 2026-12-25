@@ -317,6 +317,9 @@ fn a_save_elsewhere_never_replaces_a_different_file_and_leaves_missing_ones_behi
     assert_eq!(states, [AssetCheck::Missing, AssetCheck::Ok]);
 }
 
+/// 期待する断りか。
+type Expected = fn(&AssetError) -> bool;
+
 #[test]
 fn a_file_that_is_not_a_complete_supported_wav_is_refused_before_anything_is_made() {
     let studio = Studio::new("refused");
@@ -341,7 +344,7 @@ fn a_file_that_is_not_a_complete_supported_wav_is_refused_before_anything_is_mad
     three.truncate(44 + 96);
     three[4..8].copy_from_slice(&(36_u32 + 96).to_le_bytes());
     three[40..44].copy_from_slice(&96_u32.to_le_bytes());
-    let cases: [(&str, Vec<u8>, fn(&AssetError) -> bool); 8] = [
+    let cases: [(&str, Vec<u8>, Expected); 8] = [
         ("empty", Vec::new(), |e| {
             matches!(e, AssetError::Broken { .. })
         }),

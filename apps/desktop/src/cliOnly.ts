@@ -8,8 +8,18 @@ const DEVICE_UI = "device UI arrives with #36 (デバイスの専用パネル。
 
 /** 音声ファイルの操作。置く場所 (サンプラー) が画面にできるまでは、CLI だけ。 */
 const ASSET_UI = "sample UI arrives with #45 (サンプラー。音声ファイルを使うものが、まだ画面にない)";
+/** 録音がまだないので、パンチの範囲を使う場面が画面にない。 */
+const PUNCH_UI = "punch UI arrives with recording (#51: 範囲を使うのは録音。それまでは、値を置けるだけ)";
+/** トランスポートの帯は、入・切と範囲だけ。細かい設定の置き場が、まだ画面にない。 */
+const CLICK_UI = "metronome settings arrive with #96 (帯にあるのは、入・切だけ)";
 
 export const cliOnly: Partial<Record<Command["type"], string>> = {
+  punch_set: PUNCH_UI,
+  punch_set_enabled: PUNCH_UI,
+  metronome_set_level: CLICK_UI,
+  count_in_set: CLICK_UI,
+  transport_seek:
+    "seeking from the screen arrives with the timeline ruler (#49: 位置を指す場所が、まだ画面にない。帯の位置は、読むだけ)",
   device_insert: DEVICE_UI,
   device_remove: DEVICE_UI,
   device_move: DEVICE_UI,

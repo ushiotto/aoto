@@ -8,7 +8,7 @@ import { commandVariants } from "../src/test/sources";
 import { open, takeReceived } from "./app";
 import { componentOf, CONTROLS, describeControl, REGIONS, type Control } from "./controls";
 import { FEATURE_MAP, formatFeatureMap, type Region, type Row } from "./featureMap";
-import { keyRows, overlayRows, SHORTCUTS, type Act, type Gesture } from "./mapKeys";
+import { keyRows, overlaySurveys, SHORTCUTS, type Act, type Gesture } from "./mapKeys";
 import { SCRIPTS } from "./scripts/index";
 
 /** 機能地図用の台本。名前が `<track>` などになっていて、そのまま表に出る。 */
@@ -41,6 +41,14 @@ async function gesturesOf(element: Locator, role: string): Promise<Gesture[]> {
     );
     return [{ gesture: "選択", act: () => element.selectOption({ index: other }) }];
   }
+  if (role === "textbox") {
+    // いつも出ている入力欄 (ループの範囲): 位置を書いて、Enter で確定する。
+    const act: Act = async () => {
+      await element.fill("3:1");
+      await element.press("Enter");
+    };
+    return [{ gesture: "入力して Enter", act }];
+  }
   const center = await centerOf(element);
   if (role === "slider") return [{ gesture: "上下にドラッグ", act: drag(center, 0, -12) }];
   const click = { gesture: "クリック", act: () => element.click() };
@@ -60,7 +68,7 @@ const type =
   (start: Act, end: string): Act =>
   async (page) => {
     await start(page);
-    await page.getByRole("textbox").fill("renamed");
+    await page.getByRole("textbox", { name: /の新しい名前$/u }).fill("renamed");
     await page.keyboard.press(end);
   };
 
@@ -171,9 +179,9 @@ test("docs/feature-map.md lists every control of the running GUI and what it sen
   // 部品が増えるほど長くかかるので、状態ごとの調査とダイアログを、並べて調べる。結果の順は、終わった順ではなく、書いた順。
   const [surveys, overlays] = await Promise.all([
     Promise.all(STATES.map((state) => onOwnPage(browser, (page) => survey(page, state)))),
-    onOwnPage(browser, (page) => overlayRows(page, SCRIPTS.map_stopped)),
+    Promise.all(overlaySurveys(SCRIPTS.map_stopped).map((look) => onOwnPage(browser, look))),
   ]);
-  const rows = merge([...surveys.flatMap((found) => found.rows), ...overlays]);
+  const rows = merge([...surveys.flatMap((found) => found.rows), ...overlays.flat()]);
   const actual = formatFeatureMap(surveys[0]?.regions ?? [], rows);
 
   const reachable = commandVariants().filter((variant) => !Object.keys(cliOnly).includes(variant));

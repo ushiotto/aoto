@@ -3,8 +3,13 @@ import type { Asset } from "./Asset";
 import type { Master } from "./Master";
 import type { Scene } from "./Scene";
 import type { Track } from "./Track";
+import type { TransportSettings } from "./TransportSettings";
 
 export type Project = { tempo: number, 
+/**
+ * 拍子、ループ、パンチ、メトロノーム (`docs/architecture.md` の「トランスポート」)。
+ */
+transport: TransportSettings, 
 /**
  * マスター。すべてのトラックの和が通る。
  */

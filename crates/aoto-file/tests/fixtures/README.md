@@ -18,6 +18,10 @@
 | `v5-early.aoto` / `v5-history.aoto` | 版 5 (トラックの音作りの項目を、デバイスチェーンにした) にした最初の `aoto` で、同じスクリプトを実行 (音作りの行は `device-set-param` になった。下)。版 4 までの見本を上げた結果は、これと ID の振り方だけが違う |
 | `v6-early.aoto` / `v6-history.aoto` | 版 6 (トラックのストリップとマスターを足した) にした最初の `aoto` で、版 5 と同じスクリプトを実行。版 5 の見本を上げた結果が、これと ID まで一致する |
 | `v6-mixer.aoto` | 同じ `aoto` で `mixer.sh` を実行。ストリップとマスターの値と、そのすべての種類の変更 (Undo・Redo の両方) が入っている |
+| `v7-early.aoto` / `v7-history.aoto` / `v7-mixer.aoto` | 版 7 (プロジェクトに、トランスポートの設定を足した) にした最初の `aoto` で、同じスクリプトを実行。版 6 の見本を読んで保存し直すと、これと 1 バイトも違わない (`tests/transport.rs`) |
+| `v7-transport.aoto` | 同じ `aoto` で `transport.sh` を実行。拍子・ループ・パンチ・メトロノーム・カウントインを変えた履歴を持つ (Undo 15、Redo 2)。版 7 より前には、この見本はない |
+| `v8-early.aoto` / `v8-history.aoto` / `v8-mixer.aoto` / `v8-transport.aoto` | 版 8 (プロジェクトが、音声ファイルの表 `assets` を持てる) にした最初の `aoto` で、同じスクリプトを実行。版 7 の見本とは、版の番号しか違わない (`tests/assets.rs`) |
+| `v8-assets.aoto` | 同じ `aoto` で `assets.sh` を実行。音声ファイルの参照と、その変更 3 種類 (足す・替える・消す) が、Undo と Redo の両方に入っている。参照だけなので、開くとどのファイルもない |
 
 版 2 までのスクリプトには、`tempo-set` のあとに `scene-launch` (early は `1`、history は `3`) の行があった。
 版 3 からは、プロジェクトファイルに対する起動は断られる (ファイルは何が鳴っているかを持たない) ので、その行は外してある。
