@@ -18,8 +18,8 @@ use std::sync::{Arc, Mutex, MutexGuard};
 
 use aoto_app::{App, Document};
 use aoto_core::{
-    BandSwitch, CommandClass, DeviceKind, Distortion, EmptySlots, Filter, Generation, Instrument,
-    LaunchMode, LaunchQuantize, MixParam, ParamId, SatShape, Session,
+    BandSwitch, CommandClass, DeviceKind, Distortion, EmptySlots, Filter, FollowDeed, FollowUnit,
+    Generation, Instrument, LaunchMode, LaunchQuantize, MixParam, ParamId, SatShape, Session,
 };
 use aoto_ipc::strategies::{
     aim, any_request, ANOTHER_DOCUMENT, AUDIO_DEVICES, CURRENT_DOCUMENT, JOURNALS,
@@ -290,6 +290,32 @@ fn command_arguments(command: &Command) -> Vec<String> {
                 .chain(quantize.as_ref().map(value))
                 .collect(),
         ),
+        Command::ClipSetFollow {
+            track,
+            scene,
+            count,
+            unit,
+            a,
+            chance_a,
+            b,
+            chance_b,
+        } => (
+            "clip-set-follow",
+            vec![
+                s(track),
+                s(scene),
+                s(count),
+                value(unit),
+                s(a),
+                s(chance_a),
+                s(b),
+                s(chance_b),
+            ],
+        ),
+        Command::ClipClearFollow { track, scene } => {
+            ("clip-clear-follow", vec![s(track), s(scene)])
+        }
+        Command::FollowSetSeed { seed } => ("follow-set-seed", vec![s(seed)]),
         Command::SceneAdd { name } => ("scene-add", vec![name.clone()]),
         Command::SceneLaunch { scene } => ("scene-launch", vec![s(scene)]),
         Command::ClipSet { track, scene, name } => {
@@ -1601,6 +1627,28 @@ fn table() -> Vec<(Request, bool)> {
             scene: clip,
             quantize: None,
         }),
+        ok(Command::ClipSetFollow {
+            track,
+            scene: clip,
+            count: 4,
+            unit: FollowUnit::Bars,
+            a: FollowDeed::Clip { clip },
+            chance_a: 70,
+            b: FollowDeed::Previous,
+            chance_b: 30,
+        }),
+        no(Command::ClipSetFollow {
+            track,
+            scene: clip,
+            count: 0,
+            unit: FollowUnit::Loops,
+            a: FollowDeed::Next,
+            chance_a: 100,
+            b: FollowDeed::Nothing,
+            chance_b: 0,
+        }),
+        ok(Command::ClipClearFollow { track, scene: clip }),
+        ok(Command::FollowSetSeed { seed: 7 }),
         no(Command::SceneLaunch { scene: 99.into() }),
         ok(Command::TransportStop),
         ok(Command::TransportToggle),

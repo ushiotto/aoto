@@ -1269,6 +1269,84 @@
     "request": {
       "op": "dispatch",
       "command": {
+        "type": "clip_set_follow",
+        "track": {
+          "id": 7
+        },
+        "scene": {
+          "clip": 9
+        },
+        "count": 4,
+        "unit": "loops",
+        "a": {
+          "type": "clip",
+          "clip": {
+            "clip": 12
+          }
+        },
+        "chance_a": 70,
+        "b": {
+          "type": "previous"
+        },
+        "chance_b": 30
+      }
+    },
+    "line": "aoto --live clip-set-follow id:7 clip:9 4 loops clip:12 70 previous 30"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "clip_set_follow",
+        "track": 1,
+        "scene": 2,
+        "count": 1,
+        "unit": "bars",
+        "a": {
+          "type": "clip",
+          "clip": 3
+        },
+        "chance_a": 0,
+        "b": {
+          "type": "clip",
+          "clip": {
+            "id": 5
+          }
+        },
+        "chance_b": 1
+      }
+    },
+    "line": "aoto --live clip-set-follow 1 2 1 bars 3 0 id:5 1"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "clip_clear_follow",
+        "track": {
+          "id": 7
+        },
+        "scene": {
+          "clip": 9
+        }
+      }
+    },
+    "line": "aoto --live clip-clear-follow id:7 clip:9"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "follow_set_seed",
+        "seed": 7
+      }
+    },
+    "line": "aoto --live follow-set-seed 7"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
         "type": "time_signature_set",
         "numerator": 7,
         "denominator": 8
@@ -2604,6 +2682,92 @@
       "expected_revision": 12
     },
     "line": "aoto --live clip-set-launch-quantize 1 2 --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "clip_set_follow",
+        "track": {
+          "id": 7
+        },
+        "scene": {
+          "clip": 9
+        },
+        "count": 4,
+        "unit": "loops",
+        "a": {
+          "type": "clip",
+          "clip": {
+            "clip": 12
+          }
+        },
+        "chance_a": 70,
+        "b": {
+          "type": "previous"
+        },
+        "chance_b": 30
+      },
+      "expected_document": "9f3c2a1b00e4d571.2",
+      "expected_revision": 12
+    },
+    "line": "aoto --live clip-set-follow id:7 clip:9 4 loops clip:12 70 previous 30 --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "clip_set_follow",
+        "track": 1,
+        "scene": 2,
+        "count": 1,
+        "unit": "bars",
+        "a": {
+          "type": "clip",
+          "clip": 3
+        },
+        "chance_a": 0,
+        "b": {
+          "type": "clip",
+          "clip": {
+            "id": 5
+          }
+        },
+        "chance_b": 1
+      },
+      "expected_document": "9f3c2a1b00e4d571.2",
+      "expected_revision": 12
+    },
+    "line": "aoto --live clip-set-follow 1 2 1 bars 3 0 id:5 1 --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "clip_clear_follow",
+        "track": {
+          "id": 7
+        },
+        "scene": {
+          "clip": 9
+        }
+      },
+      "expected_document": "9f3c2a1b00e4d571.2",
+      "expected_revision": 12
+    },
+    "line": "aoto --live clip-clear-follow id:7 clip:9 --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "follow_set_seed",
+        "seed": 7
+      },
+      "expected_document": "9f3c2a1b00e4d571.2",
+      "expected_revision": 12
+    },
+    "line": "aoto --live follow-set-seed 7 --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12"
   },
   {
     "request": {

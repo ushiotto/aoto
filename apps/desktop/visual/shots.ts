@@ -2,6 +2,7 @@
 // 台本 (script) は crates/aoto-harness/tests/gui_scripts.rs にあり、clicks の 1 つ 1 つが台本の 1 手を送る。
 import { DIALOG_SHOTS } from "./dialogShots";
 import { PANEL_SHOTS } from "./panelShots";
+import { FOLLOW_SHOT } from "./followShot";
 import { AUDIO_SCRIPTS } from "./scripts/audio";
 import type { DIALOG_SCRIPTS } from "./scripts/dialogs";
 import { SCRIPTS } from "./scripts/index";
@@ -20,14 +21,13 @@ export interface Shot {
   opens?: string;
   /** 順に押すボタン (アクセシブルな名前)。 */
   clicks?: string[];
+  /** `clicks` のあとに押す、画面だけの欄を開くボタン。何も送らない。 */
+  last?: string;
   /** そのあと、このトラックのデバイスチェーンの欄を開き、このデバイス (`<番号> <種類>`) のつまみを出す。何も送らない。 */
   chain?: { track: string; device: string };
   /** そのあと、このトラックの行き先の欄を開く。何も送らない。 */
   routing?: string;
-  /**
-   * そのあと、順に押すキー (Playwright の書き方: `Meta+w`)。キーは、依頼を送らないもの (欄・ダイアログを開く) だけ。
-   * `dialog` は、キーを押したあとに出ているはずのダイアログの名前。
-   */
+  /** そのあと、順に押すキー (`Meta+w`)。依頼を送らないものだけ。`dialog` は、そのあとに出ているはずのダイアログの名前。 */
   keys?: { press: string[]; dialog: string };
   /** 最後に「Save As」を押し、いまのファイルに保存する (下の帯に、ファイルの場所が入った CLI の行が出る)。 */
   saveAs?: true;
@@ -45,17 +45,15 @@ export interface Shot {
   preferences?: { audio: keyof typeof AUDIO_SCRIPTS; acts: PreferenceAct[] };
 }
 
-/** その状態の台本。 */
+/** その状態の台本と、音声の台本の手。 */
 export const scriptOf = (shot: Shot): Script => SCRIPTS[shot.script];
-
-/** その状態の、音声の台本の手。 */
 export const audioStepsOf = (shot: Shot): AudioStep[] => AUDIO_SCRIPTS[shot.preferences?.audio ?? "running"].steps;
 
 /** 音声の設定の欄での操作: 項目を選ぶか、ボタンを押す (どちらも、アクセシブルな名前で指す)。 */
 export type PreferenceAct = { select: string; option: string } | { click: string };
 
 const SONG = "/Users/demo/Music/night drive.aoto";
-/** 下の帯に 1 行では収まらない長さ (最小の窓で 3 行ぶん)。 */
+// 下の帯に 1 行では収まらない長さ (最小の窓で 3 行ぶん)。
 const LONG_PATH =
   "/Users/demo/Music/projects/2026/drafts and sketches/collaborations with a very long folder name/another deeply nested folder for the bounced stems and resampled takes/a very long project file name that does not fit in the bar (final, really final, v12, mastered at 174 bpm, do not delete).aoto";
 
@@ -80,6 +78,7 @@ export const SHOTS: Shot[] = [
     script: "launching",
     clicks: ["Lead シーン1 空", "Bass シーン4 Sub Only", "Kick シーン3 Kick Dist"],
   },
+  FOLLOW_SHOT,
   {
     name: "mixer",
     shows: "ミキサー: 音量・パン・ミュート・ソロ・アーム・マスターを動かしてあり、0 dB を超えて鳴っている",

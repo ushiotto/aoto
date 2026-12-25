@@ -13,6 +13,7 @@ import type {
   View,
 } from "../types";
 import type { ScreenCommand } from "./action";
+import { followWords } from "./follow";
 import type { ClipTarget } from "./rollDrag";
 
 /** 起動が待つ境界の、画面での名前。 */
@@ -75,6 +76,10 @@ export function phaseOf(slots: readonly SlotState[], clip: Clip | null): SlotPha
   const own = slots.filter((slot) => slot.clip === clip?.id);
   return (own.find((slot) => slot.phase === "queued") ?? own[0])?.phase ?? null;
 }
+
+/** クリップの入ったスロットの説明。`state` は、鳴っている・待っていることの言葉 (止まっていれば空)。 */
+export const clipTitle = (track: Track, clip: Clip, state: string): string =>
+  [clip.name, state, followWords(track, clip), "クリックで起動して開く"].filter((words) => words !== "").join(" — ");
 
 /** スロットの見た目 (CSS のクラス)。起動し直しを待っているクリップは、待っているあいだも鳴っている (`sounding`)。 */
 export function slotClasses(slots: readonly SlotState[], clip: Clip | null): string {

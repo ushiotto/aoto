@@ -120,6 +120,10 @@ enum Action {
         /// メトロノームを入れる (入れなければ、プロジェクトで入れてあっても書き出さない。カウントインは書き出さない)
         #[arg(long)]
         click: bool,
+        /// フォローアクションの選び方の種。同じ種なら、いつも同じ演奏になる。省くと 0 (起動中のアプリでいま鳴っているものを
+        /// 書き出すときは、アプリの種)
+        #[arg(long)]
+        seed: Option<u32>,
         #[arg(long, default_value_t = 48_000)]
         sample_rate: u32,
         /// PCM (i24/i16) は範囲外をクリップする。統計は変換前の値
@@ -527,6 +531,7 @@ fn run_with(cli: &Cli, socket: &Path) -> Result<String, CliError> {
         clip,
         bars,
         click,
+        seed,
         sample_rate,
         format,
     } = &cli.action
@@ -537,6 +542,10 @@ fn run_with(cli: &Cli, socket: &Path) -> Result<String, CliError> {
             (true, true) => view.runtime.clone(),
             (true, false) => return Err(CliError::NothingToPlay),
             (false, _) => Runtime::launching(&view.project, &launches)?,
+        };
+        let runtime = match seed {
+            Some(seed) => runtime.with_follow_seed(*seed),
+            None => runtime,
         };
         let order = Rendering {
             out,
@@ -1520,6 +1529,26 @@ mod tests {
         }
     }
 
+    /// `project` を開いたアプリの答え (何も鳴っていない)。
+    fn opened(project: &Path) -> Answer {
+        Answer {
+            playhead: aoto_ipc::Playhead::AT_START,
+            view: aoto_app::execute_on_file(project, &Request::Show).expect("load"),
+            path: Some(project.to_owned()),
+            dirty: false,
+            document: DocumentId::named(b"mock"),
+            sequence: 0,
+            recovery: Vec::new(),
+            recovery_bytes: 0,
+            protection: aoto_ipc::Protection::Protected,
+            recovered: None,
+            audio: None,
+            job: None,
+            started: None,
+            files: Box::default(),
+        }
+    }
+
     // 独立レビュー (#77): `aoto --project x.aoto render x.aoto --scene 3` が成功し、
     // プロジェクトが履歴ごと WAV に置き換わっていた。
     #[test]
@@ -1539,25 +1568,7 @@ mod tests {
         let roundabout = dir.join("sub").join("..").join("song.aoto");
         let elsewhere = dir.join("out.wav");
 
-        let app = MockApp::answering(
-            "render-over",
-            Answer {
-                playhead: aoto_ipc::Playhead::AT_START,
-                view: aoto_app::execute_on_file(&project, &Request::Show).expect("load"),
-                path: Some(project.clone()),
-                dirty: false,
-                document: DocumentId::named(b"mock"),
-                sequence: 0,
-                recovery: Vec::new(),
-                recovery_bytes: 0,
-                protection: aoto_ipc::Protection::Protected,
-                recovered: None,
-                audio: None,
-                job: None,
-                started: None,
-                files: Box::default(),
-            },
-        );
+        let app = MockApp::answering("render-over", opened(&project));
         let render = |is_live: bool, out: &Path| {
             let out = out.to_string_lossy();
             let args = ["render", &*out, "--scene", "3", "--bars", "0.01"];
@@ -1606,6 +1617,64 @@ mod tests {
             .iter()
             .all(|request| *request == Request::Show));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// 種が同じなら同じ演奏で、省けば 0。違う種は、別の演奏になる。
+    #[test]
+    fn render_takes_the_seed_of_the_follow_actions() {
+        let dir = std::env::temp_dir().join(format!("aoto-render-seed-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("dir");
+        let project = dir.join("seed.aoto");
+        let wav = dir.join("seed.wav").to_string_lossy().into_owned();
+        let cli = |args: &[&str]| Cli {
+            project: project.clone(),
+            live: false,
+            expected_revision: None,
+            expected_document: None,
+            gesture: None,
+            action: parse(args),
+        };
+        for args in [&["track-add", "Bass"][..], &["tempo-set", "240"]] {
+            run(&cli(args)).expect("setup");
+        }
+        for (scene, pitch) in [("1", "36"), ("2", "48"), ("3", "60"), ("4", "72")] {
+            for args in [
+                &["scene-add", scene][..],
+                &["clip-set", "1", scene, scene],
+                &["clip-set-length", "1", scene, "1"],
+                &["note-add", "1", scene, pitch, "0", "0.5"],
+                &["clip-set-follow", "1", scene, "1", "loops", "any"],
+            ] {
+                run(&cli(args)).expect("setup");
+            }
+        }
+        let render = |more: &[&str]| {
+            let args = [&["render", &wav, "--scene", "1", "--bars", "4"][..], more].concat();
+            run(&cli(&args)).expect("render");
+            std::fs::read(&wav).expect("wav")
+        };
+        let plain = render(&[]);
+        assert_eq!(render(&["--seed", "0"]), plain);
+        let other = render(&["--seed", "7"]);
+        assert_eq!(render(&["--seed", "7"]), other);
+        assert!(other != plain, "別の種なのに、同じ演奏です");
+
+        // 起動中のアプリで鳴っているものは、鳴っている演奏と同じになるよう、省けばアプリの種。渡せば、それ。
+        // 場面を選んだ書き出しは、アプリが鳴らしているものとは別なので、アプリに頼んでも、省けば 0。
+        let mut answer = opened(&project);
+        let launched = [aoto_core::Launch::Scene(1.into())];
+        let runtime = Runtime::launching(&answer.view.project, &launched).expect("launch");
+        answer.view.runtime = runtime.with_follow_seed(7);
+        let app = MockApp::answering("render-seed", answer);
+        let live_render = |more: &[&str]| {
+            let args = [&["render", &wav, "--bars", "4"][..], more].concat();
+            run_with(&live(&args), &app.socket).expect("render");
+            std::fs::read(&wav).expect("wav")
+        };
+        assert_eq!(live_render(&[]), other);
+        assert_eq!(live_render(&["--seed", "0"]), plain);
+        assert_eq!(live_render(&["--scene", "1"]), plain);
+        std::fs::remove_dir_all(&dir).expect("clean up");
     }
 
     #[test]

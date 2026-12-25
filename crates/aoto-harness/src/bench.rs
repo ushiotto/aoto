@@ -45,6 +45,7 @@ const CROSSING: &str = "short_notes_crossing";
 const LOOPING: &str = "all_notes_looping";
 const LOOPING_FAST: &str = "all_notes_looping_fast";
 const LAUNCHING: &str = "all_tracks_launched";
+const FOLLOWING: &str = "all_tracks_following";
 
 /// [`RESUMED`] が書き出しを始める位置 (174 BPM・48 kHz で 1 拍と少し。4 拍のノートがすべて鳴っている)。
 const RESUMED_START: u64 = 20_000;
@@ -106,7 +107,7 @@ pub enum Expect {
     SoundWithinDeadline,
 }
 
-/// 計測するプロジェクトの名前。音の指紋と同じもの、続けて上限のトラック数のもの (鳴り続ける、それに EQ とサチュレーターを足したもの、その EQ を動かし続けるもの、上限いっぱいの音の道でつないだもの、上限いっぱいのチェーンの余韻だけが鳴るもの、すべてのノートが同時に
+/// 計測するプロジェクトの名前。音の指紋と同じもの、続けて上限のトラック数のもの (鳴り続ける、それに EQ とサチュレーターを足したもの、その EQ を動かし続けるもの、上限いっぱいの音の道でつないだもの、すべてがフォローアクションで移り続けるもの、上限いっぱいのチェーンの余韻だけが鳴るもの、すべてのノートが同時に
 /// 始まる、ループの折り返しですべてが消音して発音する、すべてのトラックを 1 度に起動し直す、すべてが鳴っている途中から始める)、鳴らないノートだけのもの 2 つ、
 /// 短いノートがフレームの境をまたぐもの。
 ///
@@ -130,6 +131,7 @@ pub fn case_names() -> Result<Vec<String>, BuildError> {
             LOOPING,
             LOOPING_FAST,
             LAUNCHING,
+            FOLLOWING,
             RESUMED,
             WAITING,
             UNHEARD,
@@ -155,6 +157,7 @@ pub fn session(name: &str) -> Result<Option<Session>, BuildError> {
         LOOPING => Some(projects::all_notes_looping()?),
         LOOPING_FAST => Some(projects::all_notes_looping_fast()?),
         LAUNCHING => Some(projects::all_tracks_launched()?),
+        FOLLOWING => Some(projects::all_tracks_following()?),
         CROSSING => Some(projects::short_notes_crossing()?),
         WAITING => Some(projects::all_notes_waiting()?),
         UNHEARD => Some(projects::all_notes_unheard()?),
@@ -177,7 +180,7 @@ pub fn plan(name: &str, mode: Mode) -> Plan {
         // 27 回折り返す長さ。回ごとの最大の最小値が「どこかの折り返しが必ず払う時間」、全体の最大との差が外乱。
         (LOOPING_FAST, Mode::Full) => (65_536, 10),
         // RINGING は、全トラックで 15 個のエフェクトを通すので、128 フレームのブロック 1 つに数ミリ秒かかる。
-        (CROSSING | RINGING, Mode::Full) => (8_192, 5),
+        (CROSSING | RINGING | FOLLOWING, Mode::Full) => (8_192, 5),
         (BUSY | DEVICES | MOVING | ROUTED, Mode::Full) => (98_304, 5),
         // ノートが始まる前 (174 BPM の 3 拍 = 49,655 フレーム) だけを測る。
         (WAITING | UNHEARD, Mode::Full) => (32_768, 5),
@@ -940,6 +943,8 @@ pub fn baseline_markdown(report: &Report) -> Result<String, serde_json::Error> {
          `all_notes_looping_fast` は、それを 300 BPM (2,400 フレームごとに折り返す) で 27 周ぶん続けるもの。\n\
          - `all_tracks_launched` は `all_notes_sounding` を鳴らしながら、同じシーンを次の拍で起動し直すもの: 書き出すあいだに\n  \
          1 度、同じフレームで、すべてのトラックの発音を離し、上限の数のノートを頭から鳴らす (`aoto-engine/src/launch.rs`)。\n\
+         - `all_tracks_following` は `all_notes_sounding` の、すべてのトラックが、999 BPM で、フォローアクションの間隔の下限\n  \
+         (1/4 拍) を少しずつ超えた長さごとに頭からやり直すもの: どのブロックでも、あちこちのフレームで 1 トラックずつ起きる。\n\
          - `short_notes_crossing` は 999 BPM・1/480 拍のループで、1 フレームに満たない長さのノートが上限の数だけ並び、\n  \
          その多くがフレームの境をまたいで 1 フレームだけ鳴るもの (1 トラック)。毎フレーム、発音と消音が何百も起きて、\n  \
          発音の置き場 (`aoto-engine/src/voices`) の横取りが続く。これも、ブロックの時間の中央値が締め切りを超えると失敗する。\n\

@@ -65,8 +65,8 @@ use crate::launch::{ClipLaunchSettings, LaunchSettings};
 use crate::mixer::{MixParam, Switch};
 use crate::parameters::{ParamError, ParamId, ParamValue};
 use crate::project::{
-    check_clip, check_clip_length, check_devices, check_note, check_note_count, check_tempo,
-    check_track_count, Clip, Note, Project, SameBits, Scene, Track,
+    check_clip, check_clip_length, check_devices, check_follows, check_note, check_note_count,
+    check_tempo, check_track_count, Clip, Note, Project, SameBits, Scene, Track,
 };
 use crate::routing::{TrackRole, TrackSend};
 use crate::transport::TransportSettings;
@@ -342,10 +342,16 @@ fn insert_track(project: &mut Project, track: usize, value: &Track) -> Result<()
     for clip in value.clips.iter().flatten() {
         check_clip(clip)?;
     }
+    check_track_follows(value)?;
     project.tracks.insert(index, value.clone());
     keep_routed(project, |project| {
         project.tracks.remove(index);
     })
+}
+
+/// 変更を当てたあとの (か、これから入れる) `track` のフォローアクションが、そのトラックにあるクリップだけを名指ししているか。
+fn check_track_follows(track: &Track) -> Result<(), CommandError> {
+    check_follows(track).map_err(|(scene, problem)| broken(format!("scene {scene}: {problem}")))
 }
 
 fn remove_track(project: &mut Project, track: usize, value: &Track) -> Result<(), CommandError> {
@@ -593,7 +599,11 @@ impl Change {
                     )));
                 }
                 clip.launch = *to;
-                Ok(())
+                let checked = check_track_follows(track_at(project, *track)?);
+                if checked.is_err() {
+                    clip_at(project, *track, *scene)?.launch = *from;
+                }
+                checked
             }
             (Self::TrackAdded { track, value }, Forward)
             | (Self::TrackRemoved { track, value }, Back) => insert_track(project, *track, value),
@@ -849,7 +859,11 @@ impl Change {
                     check_clip(clip)?;
                 }
                 *slot = to.as_deref().cloned();
-                Ok(())
+                let checked = check_track_follows(track_at(project, *track)?);
+                if checked.is_err() {
+                    *slot_at(project, *track, *scene)? = from.as_deref().cloned();
+                }
+                checked
             }
             (
                 Self::ClipLength {

@@ -89,8 +89,11 @@ function holds(command: ScreenCommand, between: Between): boolean {
     case "clip_launch":
     case "clip_set_launch_mode":
     case "clip_set_launch_quantize":
+    case "clip_set_follow":
+    case "clip_clear_follow":
     case "note_add":
     case "notes_clear":
+      // フォローアクションの移る先は、送る直前の中身から選ぶ (src/logic/follow.ts)。
       return sameClip(command, between);
     case "note_remove":
     case "note_move":
@@ -115,6 +118,7 @@ function holds(command: ScreenCommand, between: Between): boolean {
     case "transport_stop":
     case "transport_toggle":
     case "transport_seek":
+    case "follow_set_seed":
     case "launch_set_quantize":
     case "launch_set_empty_slots":
     case "master_set_volume":

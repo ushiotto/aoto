@@ -1,5 +1,5 @@
 // テスト用の、トランスポートの設定・再生の状態・再生位置。必要なところだけ上書きして使う (src/test/fixtures.ts から使う)。
-import type { Playhead, Runtime, SlotPhase, SlotState, TransportSettings, View } from "../types";
+import type { FollowAction, Playhead, Runtime, SlotPhase, SlotState, TransportSettings, View } from "../types";
 
 /** トランスポートの設定 (新しいプロジェクトのもの: 4/4、ループもメトロノームも切)。 */
 export function transport(overrides: Partial<TransportSettings> = {}): TransportSettings {
@@ -19,6 +19,7 @@ export function runtime(overrides: Partial<Runtime> = {}): Runtime {
     requests: [],
     transport: { playing: false, position: 0, starts: 0, seeks: 0, stops: 0, counted_in: false, align: "none" },
     launches: 0,
+    follow_seed: 0,
     ...overrides,
   };
 }
@@ -33,7 +34,17 @@ export function playing(trackId: number, clipId: number): Pick<View, "runtime" |
   return {
     runtime: runtime({
       revision: 1,
-      requests: [{ track: trackId, launch: 1, action: { type: "start", clip: clipId }, quantize: "none", seeks: 0 }],
+      requests: [
+        {
+          track: trackId,
+          launch: 1,
+          action: { type: "start", clip: clipId },
+          quantize: "none",
+          seeks: 0,
+          follows: false,
+          moved: null,
+        },
+      ],
       transport: { playing: true, position: 0, starts: 1, seeks: 0, stops: 0, counted_in: false, align: "none" },
       launches: 1,
     }),
@@ -53,3 +64,13 @@ export function slotState(trackId: number, clipId: number, phase: SlotPhase = "p
     position: sounding ? 0 : null,
   };
 }
+
+/** 2 回ごとに、7 割は次へ、3 割は止める。 */
+export const FOLLOW: FollowAction = {
+  count: 2,
+  unit: "loops",
+  a: { type: "next" },
+  chance_a: 70,
+  b: { type: "stop" },
+  chance_b: 30,
+};

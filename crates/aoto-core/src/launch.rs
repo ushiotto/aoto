@@ -5,6 +5,7 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::follow::FollowAction;
 use crate::time::{Beats, Grid};
 
 /// 鳴っているクリップの頭が、曲のどこにあるか (tick)。クリップの中の位置は `曲の拍 - 頭` で、クリップの長さごとに回る。
@@ -186,12 +187,22 @@ pub struct ClipLaunchSettings {
     pub mode: LaunchMode,
     /// このクリップの起動が待つ境界。`null` なら、プロジェクトの設定 ([`LaunchSettings::quantize`]) に従う。
     pub quantize: Option<LaunchQuantize>,
+    /// 決めた長さだけ鳴ったあとにすること。なければ鳴り続け、JSON には現れない ([`crate::follow`])。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub follow: Option<FollowAction>,
 }
 
 impl ClipLaunchSettings {
     /// 書き換えられた項目の集まり (1 ビットが 1 つの項目)。
     pub(crate) fn differing(self, other: Self) -> u16 {
-        let Self { mode, quantize } = self;
-        u16::from(mode != other.mode) | u16::from(quantize != other.quantize) << 1
+        let Self {
+            mode,
+            quantize,
+            follow,
+        } = self;
+        u16::from(mode != other.mode)
+            | u16::from(quantize != other.quantize) << 1
+            | u16::from(follow != other.follow) << 2
     }
 }

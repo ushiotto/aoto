@@ -1,6 +1,6 @@
 // 依頼の種類ごとに、当てにしているものが送る直前にあれば送り、なければ (違うものになっていれば) 送らない。
 import { expect, test } from "vitest";
-import { bus, clip, note, project, track, view } from "../test/fixtures";
+import { bus, clip, FOLLOW, note, project, track, view } from "../test/fixtures";
 import type { Project, Track } from "../types";
 import type { ScreenCommand } from "./action";
 import { checkedRequest } from "./premise";
@@ -56,6 +56,8 @@ const ON_CLIP: ScreenCommand[] = [
   { type: "clip_launch", ...SLOT },
   { type: "clip_set_launch_mode", ...CLIP, mode: "trigger" },
   { type: "clip_set_launch_quantize", ...CLIP, quantize: null },
+  { type: "clip_set_follow", ...CLIP, ...FOLLOW, a: { type: "next" }, b: { type: "stop" } },
+  { type: "clip_clear_follow", ...CLIP },
   { type: "note_add", ...CLIP, pitch: 60, start: 0, length: 1, velocity: 100 },
   { type: "notes_clear", ...CLIP },
 ];

@@ -11,9 +11,9 @@
 use std::path::PathBuf;
 
 use aoto_core::{
-    BandSwitch, Command, DeviceKind, Distortion, Filter, Generation, Instrument, LaunchQuantize,
-    MixParam, ParamId, ParamValue, Project, SatShape, Session, MAX_DEVICES_PER_TRACK,
-    MAX_GROUP_DEPTH, MAX_RETURNS, MAX_TRACKS,
+    BandSwitch, Command, DeviceKind, Distortion, Filter, FollowDeed, FollowUnit, Generation,
+    Instrument, LaunchQuantize, MixParam, ParamId, ParamValue, Project, SatShape, Session,
+    MAX_DEVICES_PER_TRACK, MAX_GROUP_DEPTH, MAX_RETURNS, MAX_TRACKS,
 };
 use aoto_engine::meters::{Board, Level};
 use aoto_engine::plan::RenderPlan;
@@ -502,6 +502,20 @@ fn map_routing() -> Vec<Command> {
     ]
 }
 
+/// `track` 番めのトラックの `scene` 番めのクリップが、`count` 拍ごとに、7 割は次へ移り、3 割は `other` へ移る。
+fn follow(track: usize, scene: usize, count: u16, other: usize) -> Command {
+    Command::ClipSetFollow {
+        track: track.into(),
+        scene: scene.into(),
+        count,
+        unit: FollowUnit::Beats,
+        a: FollowDeed::Next,
+        chance_a: 70,
+        b: FollowDeed::Clip { clip: other.into() },
+        chance_b: 30,
+    }
+}
+
 /// 機能地図 (docs/feature-map.md) 用。名前がそのまま表の「何の名前が入るか」になる。
 fn map_names() -> Vec<Command> {
     vec![
@@ -515,6 +529,7 @@ fn map_names() -> Vec<Command> {
         // どの種類のデバイスの部品も、地図に出す。
         insert(1, 6, DeviceKind::Eq),
         insert(1, 7, DeviceKind::Saturator),
+        follow(1, 1, 16, 1),
     ]
 }
 
@@ -553,6 +568,11 @@ fn scripts() -> Vec<Script> {
         script("click_settings", Session::demo())
             .setup(vec![Command::MetronomeSetLevel { db: -21.5 }])
             .steps(vec![count_in_up(), click_level_up()]),
+        // 起動したクリップから、1 拍で次のクリップへ移ったところ。
+        script("follow", Session::demo())
+            .setup(vec![follow(2, 2, 1, 3), follow(2, 3, 16, 2)])
+            .steps(vec![click_clip(2, 2)])
+            .heard(30_000),
         // シーン 3 を鳴らしながら、Lead を止め、Bass の別のクリップを待たせ、Kick を起動し直す (どれも、次の小節を待つ)。
         script("launching", Session::demo())
             .setup(vec![

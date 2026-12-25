@@ -3,14 +3,21 @@ import { act, fireEvent, screen, waitFor } from "@testing-library/react";
 import { answering, askToClose, external } from "./appHarness";
 import type { Refusal } from "../types";
 import { eqDevice } from "./deviceFixtures";
-import { bus, clip, note, project, recoverable, track, view } from "./fixtures";
+import { bus, clip, FOLLOW, note, project, recoverable, track, view } from "./fixtures";
 
 /** 始まりの状態。 */
 export const STATE = view({
   project: project({
     tracks: [
       track({
-        clips: [clip({ name: "Riff", notes: [note({ id: 100, pitch: 48, start: 1 })] }), null],
+        clips: [
+          clip({
+            name: "Riff",
+            launch: { mode: "trigger", quantize: null, follow: FOLLOW },
+            notes: [note({ id: 100, pitch: 48, start: 1 })],
+          }),
+          null,
+        ],
         devices: [...track().devices, eqDevice()],
       }),
     ],
@@ -66,6 +73,11 @@ export const SCREENS: Record<string, () => Promise<unknown>> = {
   "the metronome settings": async () => {
     await press("メトロノームの設定");
     await button("カウントインの小節数を上げる");
+  },
+  "the follow action of a clip": async () => {
+    await press("Bass シーン1 Riff");
+    await press("フォローアクション");
+    await button("フォローアクションの間隔を上げる");
   },
   "the device chain with an EQ open": async () => {
     await press("Bass のデバイスチェーン");
