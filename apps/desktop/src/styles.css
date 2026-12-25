@@ -652,6 +652,8 @@ button:active {
 /* トラックを消す前の確認。見出しがそのまま問いに替わる。 */
 .head.confirm {
   justify-content: flex-start;
+  gap: 4px;
+  padding: 0 6px;
   color: var(--on-warn);
   background: var(--warn);
 }
