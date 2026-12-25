@@ -14,7 +14,13 @@ const AT = { track: 10, scene: 1 };
 const DOC = "00000000000000a1.0";
 const NEXT_DOC = "00000000000000a1.1";
 const shown = view({ sequence: "5" });
-const open: SessionState = { view: shown, last: { line: "aoto --live show" }, waiting: null, selected: AT };
+const open: SessionState = {
+  ...INITIAL_SESSION,
+  view: shown,
+  last: { line: "aoto --live show" },
+  waiting: null,
+  selected: AT,
+};
 /** `open` の表示より `steps` だけ新しい表示。 */
 const later = (steps: number, overrides: Partial<View> = {}) => view({ sequence: String(5 + steps), ...overrides });
 
@@ -29,6 +35,7 @@ test("a loaded project is shown without touching the last command", () => {
 test("a command that ran replaces the view and becomes the last command", () => {
   const next = later(1, { dirty: true });
   expect(sessionReducer(open, { kind: "ran", line: "aoto --live undo", view: next, dropped: 0 })).toEqual({
+    ...open,
     view: next,
     last: { line: "aoto --live undo" },
     waiting: null,

@@ -127,8 +127,8 @@ use aoto_core::{CommandClass, CommandError, ProjectView, Session};
 use aoto_file::recovery::Entry;
 use aoto_file::{Disk, FileError, Files, Identity};
 use aoto_ipc::{
-    Answer, DocumentId, Failure, FileIdentity, Protection, Refusal, Request, RequestClass,
-    Response, View,
+    Answer, AudioChange, AudioRefusal, AudioReport, DocumentId, Failure, FileIdentity, Protection,
+    Refusal, Request, RequestClass, Response, View,
 };
 
 pub use document::{file_document, Document, ProjectFile};
@@ -186,6 +186,9 @@ pub enum Error {
         expected: DocumentId,
         actual: DocumentId,
     },
+    /// 音声の依頼を、音を鳴らす側が断った (知らないデバイス、受け付けないレート、音声デバイスのない実行先)。
+    #[error(transparent)]
+    Audio(#[from] AudioRefusal),
 }
 
 impl Error {
@@ -239,13 +242,68 @@ impl Error {
     }
 }
 
+/// 音声の依頼 ([`Request`] の `audio_*`) の中身。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AudioAsk<'a> {
+    /// いまの状態。
+    Status,
+    /// 出力デバイスの一覧。
+    Devices,
+    /// 設定を変える。
+    Set(&'a AudioChange),
+    /// いまの設定で開き直す。
+    Restart,
+}
+
+/// 音を鳴らす側。[`App`] が、変わったあとの文書と、音声の依頼を渡す先。
+///
+/// どちらも [`App::execute`] の中から、`App` を `&mut` で借りたまま呼ばれる (アプリ本体では、`App` を入れた `Mutex` を
+/// 持ったまま)。だから、この中では **`App` に戻らない** (同じ `App` の `execute` や `document` を呼ぶと、自分を待って止まる)。
+///
+/// 文書を受け取るだけの関数 (`|document| …`) を渡す [`App::new`] は、音声の依頼を、どれも
+/// [`AudioRefusal::needs_app`] で断る (テストと、プロジェクトファイルに対する実行)。
+pub trait Sound: Send {
+    /// いまの文書を鳴らす。最初の状態と、プロジェクト・再生の状態・世代のどれかが変わりうる依頼が通るたびに、ちょうど 1 度。
+    /// **待たない** (ファイル・通信・ほかのロックを待つあいだ、画面と CLI からの依頼がすべて止まる)。
+    fn publish(&mut self, document: &Document);
+
+    /// 音声の依頼を実行する。`document` は、いまの文書 (流れを開き直したら、これを鳴らす)。
+    /// デバイスを開き直すあいだは待ってよい (そのあいだ、ほかの依頼は待つ)。
+    ///
+    /// # Errors
+    ///
+    /// 断るとき。その場合、設定も流れも変えない。
+    fn audio(
+        &mut self,
+        ask: AudioAsk<'_>,
+        document: &Document,
+    ) -> Result<AudioReport, AudioRefusal>;
+}
+
+/// 文書を受け取るだけの、音声デバイスを持たない「音を鳴らす側」。
+struct Publish<F>(F);
+
+impl<F: FnMut(&Document) + Send> Sound for Publish<F> {
+    fn publish(&mut self, document: &Document) {
+        (self.0)(document);
+    }
+
+    fn audio(
+        &mut self,
+        _ask: AudioAsk<'_>,
+        _document: &Document,
+    ) -> Result<AudioReport, AudioRefusal> {
+        Err(AudioRefusal::needs_app())
+    }
+}
+
 /// 開いている文書と、それを変える 1 つの入口。
 pub struct App {
     document: Document,
     /// 状態の通し番号 ([`View::sequence`])。何かを変えうる依頼が通るたびに 1 増える。
     sequence: u64,
-    /// 鳴らすものが変わりうる依頼が通るたびに、変わったあとの文書を受け取る。
-    publish: Box<dyn FnMut(&Document) + Send>,
+    /// 音を鳴らす側。鳴らすものが変わりうる依頼が通るたびに、変わったあとの文書を受け取る。音声の依頼も、ここへ渡す。
+    sound: Box<dyn Sound>,
     /// 復旧用の記録。使わないアプリ ([`App::new`]、ファイルモード) と、フォルダを使えなかったアプリでは、使わない理由。
     recovery: Result<Recovery, String>,
     /// プロジェクトファイルの保存が頼むファイルシステム (ふだんは本物のディスク。テストは、失敗を差し込んだものを渡す)。
@@ -258,9 +316,10 @@ const NO_RECOVERY_FOLDER: &str = "this aoto was started without a recovery folde
 impl App {
     /// `session` を、まだ保存していない文書として開いた状態から始める。
     ///
-    /// `publish` は、音を鳴らす側へいまの状態を渡すためのもの。ここで 1 度 (最初の状態)、そのあとは
+    /// `publish` は、音を鳴らす側へいまの状態を渡すためのもの ([`Sound::publish`])。ここで 1 度 (最初の状態)、そのあとは
     /// プロジェクト・再生の状態・世代のどれかが変わりうる依頼が通るたびに、ちょうど 1 度呼ばれる
-    /// (失敗した依頼、読むだけの依頼、保存では呼ばれない)。渡す先がなければ `|_| {}`。
+    /// (失敗した依頼、読むだけの依頼、保存、音声の依頼では呼ばれない)。渡す先がなければ `|_| {}`。
+    /// 音声の依頼は、どれも断る (音声デバイスを持つ側をつなぐのは [`App::with_sound`])。
     ///
     /// `publish` は [`App::execute`] の中から、`App` を `&mut` で借りたまま呼ばれる
     /// (アプリ本体では、`App` を入れた `Mutex` を持ったまま)。だから、`publish` の中では:
@@ -273,7 +332,32 @@ impl App {
     /// 保存していない編集は、書き留めない ([`Protection::Off`])。書き留めるアプリは [`App::with_recovery`]。
     #[must_use]
     pub fn new(session: Session, publish: impl FnMut(&Document) + Send + 'static) -> Self {
-        Self::unprotected(session, NO_RECOVERY_FOLDER, publish)
+        Self::with_sound(session, Publish(publish))
+    }
+
+    /// [`App::new`] と同じ。`sound` は、音声の依頼も受ける、音を鳴らす側 (アプリ本体の、音声デバイスを持つ側)。
+    #[must_use]
+    pub fn with_sound(session: Session, sound: impl Sound + 'static) -> Self {
+        Self::opening(Document::unsaved(session), NO_RECOVERY_FOLDER, sound)
+    }
+
+    /// [`App::with_sound`] に加えて、保存していない編集を `recovery` (フォルダ) に書き留める ([`App::with_recovery`])。
+    /// フォルダを決められなかったのなら、その理由を渡す: 書き留めずに動き、応答にその理由を出す ([`App::unprotected`])。
+    /// アプリ本体が使う。
+    #[must_use]
+    pub fn with_sound_and_recovery(
+        session: Session,
+        sound: impl Sound + 'static,
+        recovery: Result<&Path, &str>,
+    ) -> Self {
+        match recovery {
+            Ok(recovery) => {
+                let mut app = Self::with_sound(session, sound);
+                app.recovery = Recovery::open(recovery, Box::new(Disk));
+                app
+            }
+            Err(reason) => Self::opening(Document::unsaved(session), reason, sound),
+        }
     }
 
     /// [`App::new`] と同じ。保存していない編集を書き留めない理由 (`reason`) を、応答に出す
@@ -284,7 +368,7 @@ impl App {
         reason: &str,
         publish: impl FnMut(&Document) + Send + 'static,
     ) -> Self {
-        Self::opening(Document::unsaved(session), reason, publish)
+        Self::opening(Document::unsaved(session), reason, Publish(publish))
     }
 
     /// [`App::new`] に加えて、保存していない編集を `recovery` (フォルダ) に書き留める。
@@ -320,25 +404,21 @@ impl App {
         files: impl Files + Clone + Send + 'static,
         publish: impl FnMut(&Document) + Send + 'static,
     ) -> Self {
-        let mut app = Self::opening(Document::unsaved(session), NO_RECOVERY_FOLDER, publish);
+        let mut app = Self::new(session, publish);
         app.recovery = Recovery::open(recovery, Box::new(files.clone()));
         app.files = Box::new(files);
         app
     }
 
-    fn opening(
-        document: Document,
-        unprotected: &str,
-        publish: impl FnMut(&Document) + Send + 'static,
-    ) -> Self {
+    fn opening(document: Document, unprotected: &str, sound: impl Sound + 'static) -> Self {
         let mut app = Self {
             document,
             sequence: 0,
-            publish: Box::new(publish),
+            sound: Box::new(sound),
             recovery: Err(unprotected.to_owned()),
             files: Box::new(Disk),
         };
-        (app.publish)(&app.document);
+        app.sound.publish(&app.document);
         app
     }
 
@@ -346,14 +426,6 @@ impl App {
     #[must_use]
     pub fn document(&self) -> &Document {
         &self.document
-    }
-
-    /// いまの文書を、もう 1 度 `publish` に渡す。文書は何も変わらない (依頼ではない)。
-    ///
-    /// 音を鳴らす側の都合で、同じ状態から作り直してもらうためのもの: 音声デバイスが開いてサンプルレートが分かったとき、
-    /// それまでに渡した状態を、そのレートで作り直す。
-    pub fn republish(&mut self) {
-        (self.publish)(&self.document);
     }
 
     /// 復旧用の記録に足した編集を、ディスクに届くまで書き出す。文書は何も変わらない (依頼ではない)。
@@ -402,6 +474,7 @@ impl App {
             recovery_bytes: self.recovery.as_ref().map_or(0, Recovery::pending_bytes),
             protection: self.protection(),
             recovered: self.document.recovered().cloned(),
+            audio: None,
         }
     }
 
@@ -501,13 +574,30 @@ impl App {
     /// # Errors
     ///
     /// 前提がいまと違うとき ([`Error::is_stale`])、コマンドが通らないとき ([`Error::Command`])、
-    /// ファイルが読めない・書けないとき ([`Error::File`])。その場合、何も変わらず、`publish` も呼ばれない。
+    /// ファイルが読めない・書けないとき ([`Error::File`])、音を鳴らす側が音声の依頼を断ったとき ([`Error::Audio`])。
+    /// その場合、何も変わらず、`publish` も呼ばれない。
     ///
     /// [`Error::is_not_durable`] だけは別: 依頼は実行されていて (ファイルは置き換わった・記録は消えた)、
     /// アプリの状態はディスクに合わせてあり、通し番号も進んでいる。
     pub fn execute(&mut self, request: &Request) -> Result<View, Error> {
+        let mut audio = None;
+        let mut ask = |sound: &mut dyn Sound, ask, document: &Document| {
+            sound
+                .audio(ask, document)
+                .map(|report| audio = Some(report))
+        };
         match request {
             Request::Show => {}
+            Request::AudioStatus => ask(&mut *self.sound, AudioAsk::Status, &self.document)?,
+            Request::AudioDevices => ask(&mut *self.sound, AudioAsk::Devices, &self.document)?,
+            Request::AudioSet { change, expected } => {
+                without_precondition(expected)?;
+                ask(&mut *self.sound, AudioAsk::Set(change), &self.document)?;
+            }
+            Request::AudioRestart { expected } => {
+                without_precondition(expected)?;
+                ask(&mut *self.sound, AudioAsk::Restart, &self.document)?;
+            }
             Request::Dispatch {
                 command,
                 expected,
@@ -592,9 +682,12 @@ impl App {
             self.sequence = self.sequence.saturating_add(1);
         }
         if reaches_the_sound(request) {
-            (self.publish)(&self.document);
+            self.sound.publish(&self.document);
         }
-        Ok(self.view())
+        Ok(View {
+            audio,
+            ..self.view()
+        })
     }
 }
 
@@ -610,7 +703,14 @@ impl App {
 fn reaches_the_sound(request: &Request) -> bool {
     match request {
         // 読むだけ。保存も、前の起動の記録を捨てるのも、鳴らすものを変えない。
-        Request::Show | Request::Save { .. } | Request::RecoveryDiscard { .. } => false,
+        // 音声の依頼は、文書を変えない: 流れを開き直したときは、音を鳴らす側が、受け取った文書を自分で鳴らす。
+        Request::Show
+        | Request::Save { .. }
+        | Request::RecoveryDiscard { .. }
+        | Request::AudioStatus
+        | Request::AudioDevices
+        | Request::AudioSet { .. }
+        | Request::AudioRestart { .. } => false,
         // 編集・Undo・Redo はプロジェクトを、再生のコマンドは再生の状態を変える。
         // バッチは、中のコマンドがいくつあっても 1 つの依頼なので、渡すのも 1 度。
         // 新規と開く、取り戻すは、別のプロジェクトに替わり、再生が止まり、世代が進む。
@@ -649,11 +749,19 @@ impl ProjectFile {
     pub fn execute(&self, request: &Request) -> Result<ProjectView, Error> {
         let path = self.path();
         let run = |session: Session| -> Result<Session, Error> {
-            let mut app =
-                App::opening(Document::on_file(self, session), NO_RECOVERY_FOLDER, |_| {});
+            let mut app = App::opening(
+                Document::on_file(self, session),
+                NO_RECOVERY_FOLDER,
+                Publish(|_: &Document| {}),
+            );
             app.execute(request)?;
             Ok(app.document.into_session())
         };
+        // 音声の依頼は、読むだけのものも、起動中のアプリが要る。プロジェクトファイルを読む前に断る
+        // (ファイルが壊れていても、答えは同じ)。
+        if matches!(request, Request::AudioStatus | Request::AudioDevices) {
+            return Err(Error::Audio(AudioRefusal::needs_app()));
+        }
         match request.class() {
             RequestClass::Read => Ok(run(aoto_file::load_or_default(path)?)?.view()),
             RequestClass::Command(CommandClass::Edit) => aoto_file::edit(path, |session| {
@@ -662,7 +770,18 @@ impl ProjectFile {
             }),
             RequestClass::Command(CommandClass::Runtime) => Err(Error::PlaybackNeedsApp),
             RequestClass::Document => Err(Error::DocumentNeedsApp),
+            RequestClass::Settings => Err(Error::Audio(AudioRefusal::needs_app())),
         }
+    }
+}
+
+/// 音声の依頼に、文書の前提が付いていないことを確かめる。付いていたら、断る: 音声の設定は文書の外にあるので、
+/// 前提にできない。読み飛ばすと、頼んだ側は「見ていた文書のときだけ」のつもりで、いつでも実行される。
+fn without_precondition(expected: &aoto_ipc::Expected) -> Result<(), Error> {
+    if *expected == aoto_ipc::Expected::NOTHING {
+        Ok(())
+    } else {
+        Err(Error::Audio(AudioRefusal::precondition()))
     }
 }
 
@@ -684,6 +803,7 @@ pub fn response(result: &Result<View, Error>) -> Response {
             recovery_bytes: view.recovery_bytes,
             protection: view.protection.clone(),
             recovered: view.recovered.clone(),
+            audio: view.audio.clone().map(Box::new),
         }),
         Err(error) => Response::Error(failure(error)),
     }
@@ -692,7 +812,12 @@ pub fn response(result: &Result<View, Error>) -> Response {
 /// 通らなかった理由を、CLI にも画面にも同じ種類で伝える形にする。
 fn failure(error: &Error) -> Failure {
     let message = error.to_string();
-    if error.is_stale() {
+    if let Error::Audio(refusal) = error {
+        Failure::Audio {
+            reason: refusal.reason,
+            message,
+        }
+    } else if error.is_stale() {
         Failure::Stale { message }
     } else if error.is_conflict() {
         Failure::Conflict {

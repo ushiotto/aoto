@@ -1662,6 +1662,72 @@
   },
   {
     "request": {
+      "op": "audio_status"
+    },
+    "line": "aoto --live audio-status"
+  },
+  {
+    "request": {
+      "op": "audio_devices"
+    },
+    "line": "aoto --live audio-devices"
+  },
+  {
+    "request": {
+      "op": "audio_restart"
+    },
+    "line": "aoto --live audio-restart"
+  },
+  {
+    "request": {
+      "op": "audio_set",
+      "device": "default"
+    },
+    "line": "aoto --live audio-set --device default"
+  },
+  {
+    "request": {
+      "op": "audio_set",
+      "device": {
+        "id": "coreaudio:Speakers (2nd), 4ch"
+      }
+    },
+    "line": "aoto --live audio-set --device 'coreaudio:Speakers (2nd), 4ch'"
+  },
+  {
+    "request": {
+      "op": "audio_set",
+      "sample_rate": {
+        "hz": 96000
+      }
+    },
+    "line": "aoto --live audio-set --sample-rate 96000"
+  },
+  {
+    "request": {
+      "op": "audio_set",
+      "sample_rate": "default",
+      "buffer": {
+        "frames": 256
+      }
+    },
+    "line": "aoto --live audio-set --sample-rate default --buffer 256"
+  },
+  {
+    "request": {
+      "op": "audio_set",
+      "device": {
+        "id": "coreaudio:42"
+      },
+      "sample_rate": {
+        "hz": 44100
+      },
+      "buffer": "default"
+    },
+    "line": "aoto --live audio-set --device coreaudio:42 --sample-rate 44100 --buffer default"
+  },
+  {
+    "request": {
       "op": "batch",
       "commands": []
     },

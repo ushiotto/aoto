@@ -20,8 +20,10 @@ use aoto_app::{App, Document};
 use aoto_core::{
     CommandClass, DeviceKind, Distortion, Filter, Generation, Instrument, ParamId, Session,
 };
-use aoto_ipc::strategies::{aim, any_request, ANOTHER_DOCUMENT, CURRENT_DOCUMENT, JOURNALS};
-use aoto_ipc::RequestClass;
+use aoto_ipc::strategies::{
+    aim, any_request, ANOTHER_DOCUMENT, AUDIO_DEVICES, CURRENT_DOCUMENT, JOURNALS,
+};
+use aoto_ipc::{AudioSettings, RequestClass};
 use clap::{CommandFactory, ValueEnum};
 use proptest::prelude::*;
 
@@ -36,6 +38,29 @@ fn arguments(request: &Request) -> Vec<String> {
     };
     match request {
         Request::Show => words(&["show"]),
+        Request::AudioStatus => words(&["audio-status"]),
+        Request::AudioDevices => words(&["audio-devices"]),
+        Request::AudioRestart { .. } => words(&["audio-restart"]),
+        Request::AudioSet {
+            change:
+                AudioChange {
+                    device,
+                    sample_rate,
+                    buffer,
+                },
+            ..
+        } => {
+            let option = |name: &'static str, value: Option<String>| {
+                value
+                    .into_iter()
+                    .flat_map(move |value| [name.to_owned(), value])
+            };
+            std::iter::once("audio-set".to_owned())
+                .chain(option("--device", device.as_ref().map(s)))
+                .chain(option("--sample-rate", sample_rate.as_ref().map(s)))
+                .chain(option("--buffer", buffer.as_ref().map(s)))
+                .collect()
+        }
         Request::Dispatch {
             command,
             expected,
@@ -224,6 +249,88 @@ fn command_arguments(command: &Command) -> Vec<String> {
         .collect()
 }
 
+/// 音声デバイスを持つ側の代わり。設定を覚えるだけで、デバイスは開かない (アプリ本体のものは `apps/desktop/src-tauri`)。
+/// 知っているデバイスは `AUDIO_DEVICES` の前の 2 つ、レートは 44.1 / 48 / 96 kHz、バッファは 64〜2048 フレーム。
+#[derive(Default)]
+struct FakeAudio {
+    settings: AudioSettings,
+    /// 設定を変えた・開き直した回数。
+    serial: u32,
+}
+
+impl aoto_app::Sound for FakeAudio {
+    fn publish(&mut self, _document: &Document) {}
+
+    fn audio(
+        &mut self,
+        ask: aoto_app::AudioAsk<'_>,
+        _document: &Document,
+    ) -> Result<aoto_ipc::AudioReport, aoto_ipc::AudioRefusal> {
+        use aoto_ipc::AudioRefusalReason as Reason;
+        let refuse = |reason: Reason, message: &str| {
+            Err(aoto_ipc::AudioRefusal {
+                reason,
+                message: message.to_owned(),
+            })
+        };
+        match ask {
+            aoto_app::AudioAsk::Status | aoto_app::AudioAsk::Devices => {}
+            aoto_app::AudioAsk::Restart => self.serial += 1,
+            aoto_app::AudioAsk::Set(change) => {
+                let wanted = change.applied_to(&self.settings);
+                if change.is_empty() {
+                    return refuse(Reason::EmptyChange, "nothing to change");
+                }
+                match &wanted.device {
+                    DeviceChoice::Id(id) if !AUDIO_DEVICES[..2].contains(&id.as_str()) => {
+                        return refuse(Reason::UnknownDevice, "no such device");
+                    }
+                    DeviceChoice::Default | DeviceChoice::Id(_) => {}
+                }
+                match wanted.sample_rate {
+                    RateChoice::Hz(hz) if ![44_100, 48_000, 96_000].contains(&hz) => {
+                        return refuse(Reason::UnsupportedSampleRate, "unsupported sample rate");
+                    }
+                    RateChoice::Default | RateChoice::Hz(_) => {}
+                }
+                match wanted.buffer {
+                    BufferChoice::Frames(frames) if !(64..=2048).contains(&frames) => {
+                        return refuse(Reason::UnsupportedBuffer, "unsupported buffer size");
+                    }
+                    BufferChoice::Default | BufferChoice::Frames(_) => {}
+                }
+                self.settings = wanted;
+                self.serial += 1;
+            }
+        }
+        let device = |id: &str| aoto_ipc::AudioDevice {
+            id: id.to_owned(),
+            name: id.to_uppercase(),
+            is_default: id == AUDIO_DEVICES[0],
+            channels: 2,
+            sample_rate: 48_000,
+            sample_rates: vec![44_100, 48_000, 96_000],
+            buffer_frames: Some(aoto_ipc::BufferRange { min: 64, max: 2048 }),
+        };
+        Ok(aoto_ipc::AudioReport {
+            outcome: matches!(ask, aoto_app::AudioAsk::Set(_))
+                .then_some(aoto_ipc::AudioOutcome::Applied),
+            status: aoto_ipc::AudioStatus {
+                serial: self.serial,
+                state: aoto_ipc::AudioState::Stopped,
+                settings: self.settings.clone(),
+                stream: None,
+                xruns: 0,
+                retry: None,
+                events: Vec::new(),
+                warnings: Vec::new(),
+            },
+            devices: matches!(ask, aoto_app::AudioAsk::Devices)
+                .then(|| AUDIO_DEVICES[..2].iter().map(|id| device(id)).collect()),
+        })
+    }
+}
+
 /// 起動中のアプリの代わり。アプリ本体 (`apps/desktop/src-tauri` の `serve_cli`) と同じつなぎ方で、
 /// 届いた依頼を `App::execute` に渡す。ウィンドウも音声デバイスも持たない。
 struct LiveApp {
@@ -232,15 +339,22 @@ struct LiveApp {
     _server: aoto_ipc::Server,
 }
 
+/// 音声の依頼も受け、保存していない編集を `recovery` (フォルダ) に書き留めるアプリ。
+fn recovering_app(recovery: &Path) -> App {
+    let app = App::with_sound_and_recovery(Session::default(), FakeAudio::default(), Ok(recovery));
+    assert_eq!(app.protection(), aoto_ipc::Protection::Protected);
+    app
+}
+
 impl LiveApp {
     fn start(socket: PathBuf) -> Self {
-        Self::serving(socket, App::new(Session::default(), |_| {}))
+        let app = App::with_sound(Session::default(), FakeAudio::default());
+        Self::serving(socket, app)
     }
 
     /// 復旧用の記録を `recovery` に置くアプリで始める (そこにある記録は、前の起動が残したものとして並ぶ)。
     fn recovering(socket: PathBuf, recovery: &Path) -> Self {
-        let app = App::with_recovery(Session::default(), recovery, |_| {});
-        assert_eq!(app.protection(), aoto_ipc::Protection::Protected);
+        let app = recovering_app(recovery);
         Self::serving(socket, app)
     }
 
@@ -343,7 +457,11 @@ impl Side {
             | Request::Batch { .. }
             | Request::New { .. }
             | Request::Recover { .. }
-            | Request::RecoveryDiscard { .. } => request.clone(),
+            | Request::RecoveryDiscard { .. }
+            | Request::AudioStatus
+            | Request::AudioDevices
+            | Request::AudioSet { .. }
+            | Request::AudioRestart { .. } => request.clone(),
         }
     }
 
@@ -551,9 +669,7 @@ impl Rig {
             dir
         };
         let live = LiveApp::recovering(workspace.dir.join("app.sock"), &recovery("live-recovery"));
-        let mut direct =
-            App::with_recovery(Session::default(), &recovery("direct-recovery"), |_| {});
-        assert_eq!(direct.protection(), aoto_ipc::Protection::Protected);
+        let mut direct = recovering_app(&recovery("direct-recovery"));
 
         let open = Request::Open {
             path: SEED.into(),
@@ -629,6 +745,10 @@ impl Rig {
         let direct_document = self.direct.document().id();
         let on_direct = aim(&self.direct_side.resolve(request), direct_document);
         let expected = match aoto_app::response(&self.direct.execute(&on_direct)) {
+            // 音声の依頼には、音声の答えだけを書き出す。
+            Response::Ok(Answer {
+                audio: Some(audio), ..
+            }) => Ok(serde_json::to_string_pretty(&audio).expect("json")),
             Response::Ok(answer) => {
                 let shown = Shown {
                     view: answer.view,
@@ -666,7 +786,25 @@ impl Rig {
             FIX
         );
         let live_view = self.live.app().view();
-        if let Ok(output) = &from_cli {
+        let is_audio = matches!(
+            request,
+            Request::AudioStatus
+                | Request::AudioDevices
+                | Request::AudioSet { .. }
+                | Request::AudioRestart { .. }
+        );
+        if is_audio {
+            // 音声の依頼は、通っても通らなくても、文書もディスクも変えない (設定は、プロジェクトにも履歴にも入らない)。
+            prop_assert_eq!(&on_live_now, &before.0, "aoto --live {:?}", arguments);
+            prop_assert_eq!(&live_files, &before.2, "aoto --live {:?}", arguments);
+            let counted = from_cli.is_ok() && request.class() != RequestClass::Read;
+            prop_assert_eq!(live_view.sequence, before.3.sequence + u64::from(counted));
+            if let Ok(output) = &from_cli {
+                let json: serde_json::Value = serde_json::from_str(output).expect("json");
+                prop_assert!(json.get("status").is_some(), "{}", output);
+                prop_assert!(json.get("project").is_none(), "{}", output);
+            }
+        } else if let Ok(output) = &from_cli {
             // CLI が書き出す文書の名前と通し番号は、アプリのいまのもの。
             let json: serde_json::Value = serde_json::from_str(output).expect("json");
             let document = without_origin(&live_view.document.to_string(), live_document);
@@ -701,6 +839,13 @@ impl Rig {
             let error = neutral(&self.file_side, &error.to_string(), file_document);
             without_document(&error, file_document)
         });
+        if is_audio {
+            // 音声デバイスを持つのは、起動中のアプリだけ。
+            let error = from_file
+                .as_ref()
+                .expect_err("ファイルに対して実行できてしまいました");
+            prop_assert!(error.contains("--live"), "{:?}: {}", arguments, error);
+        }
         if let Ok(output) = &from_file {
             let json: serde_json::Value = serde_json::from_str(output).expect("json");
             prop_assert_eq!(
@@ -711,6 +856,8 @@ impl Rig {
         }
         let from_cli = from_cli.map_err(|error| without_document(&error, live_document));
         match request.class() {
+            // 音声の依頼は、上で確かめた。
+            RequestClass::Read | RequestClass::Settings if is_audio => {}
             RequestClass::Read | RequestClass::Command(CommandClass::Edit) => {
                 prop_assert_eq!(
                     from_file.as_deref().map(saved_part),
@@ -720,7 +867,9 @@ impl Rig {
                     FIX
                 );
             }
-            RequestClass::Command(CommandClass::Runtime) | RequestClass::Document => {
+            RequestClass::Command(CommandClass::Runtime)
+            | RequestClass::Document
+            | RequestClass::Settings => {
                 let error = from_file
                     .as_ref()
                     .expect_err("ファイルに対して実行できてしまいました");
@@ -774,7 +923,11 @@ impl Rig {
             | Request::Open { .. }
             | Request::Save { .. }
             | Request::Recover { .. }
-            | Request::RecoveryDiscard { .. } => {}
+            | Request::RecoveryDiscard { .. }
+            | Request::AudioStatus
+            | Request::AudioDevices
+            | Request::AudioSet { .. }
+            | Request::AudioRestart { .. } => {}
         }
         // どの依頼のあとも (編集の直後も、失敗した依頼のあとも)、ファイルモードのファイルは、
         // 起動中のアプリがいま保存したら書く中身と 1 バイトも違わない。
@@ -802,6 +955,10 @@ fn variant(request: &Request) -> String {
         Request::Save { path: Some(_), .. } => "save <path>".to_owned(),
         Request::Recover { .. } => "recover".to_owned(),
         Request::RecoveryDiscard { .. } => "recovery-discard".to_owned(),
+        Request::AudioStatus => "audio-status".to_owned(),
+        Request::AudioDevices => "audio-devices".to_owned(),
+        Request::AudioSet { .. } => "audio-set".to_owned(),
+        Request::AudioRestart { .. } => "audio-restart".to_owned(),
     }
 }
 
@@ -872,10 +1029,47 @@ fn table() -> Vec<(Request, bool)> {
         length: 1.0,
         velocity: 100,
     };
+    let audio_set = |change| Request::audio_set(change);
     vec![
         (new(), true),
         (save(None), false),
         (Request::Show, true),
+        // 音声の依頼。設定は、書いた項目だけが変わる。受け付けない組み合わせと、空の変更は断られる。
+        (Request::AudioStatus, true),
+        (Request::AudioDevices, true),
+        (audio_set(AudioChange::default()), false),
+        (
+            audio_set(AudioChange {
+                device: Some(DeviceChoice::Id(AUDIO_DEVICES[1].to_owned())),
+                sample_rate: Some(RateChoice::Hz(96_000)),
+                buffer: Some(BufferChoice::Frames(256)),
+            }),
+            true,
+        ),
+        (
+            audio_set(AudioChange {
+                device: Some(DeviceChoice::Id(AUDIO_DEVICES[2].to_owned())),
+                ..AudioChange::default()
+            }),
+            false,
+        ),
+        (
+            audio_set(AudioChange {
+                sample_rate: Some(RateChoice::Hz(7)),
+                ..AudioChange::default()
+            }),
+            false,
+        ),
+        (
+            audio_set(AudioChange {
+                device: Some(DeviceChoice::Default),
+                sample_rate: Some(RateChoice::Default),
+                buffer: Some(BufferChoice::Default),
+            }),
+            true,
+        ),
+        (Request::audio_restart(), true),
+        (Request::AudioStatus, true),
         ok(bass()),
         no(Command::Redo),
         ok(Command::TrackRename {
@@ -1084,7 +1278,11 @@ fn new() -> Request {
 /// 同じ依頼に、前提を付ける。
 fn expecting(mut request: Request, expected: Expected) -> Request {
     match &mut request {
-        Request::Show => panic!("show に前提は付かない"),
+        Request::Show
+        | Request::AudioStatus
+        | Request::AudioDevices
+        | Request::AudioSet { .. }
+        | Request::AudioRestart { .. } => panic!("show と音声の依頼に前提は付かない"),
         Request::Dispatch { expected: slot, .. }
         | Request::Batch { expected: slot, .. }
         | Request::New { expected: slot }

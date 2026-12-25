@@ -423,6 +423,86 @@ button:active {
   color: var(--on-warn);
 }
 
+/* 下の帯の右端: 音声の状態。押すと、音声の設定の欄が開く。音が出ない状態は、色で知らせる。 */
+.status .audio-state {
+  flex: none;
+  height: 22px;
+  padding: 0 8px;
+  font-size: 11px;
+}
+
+.status .audio-state.silent {
+  color: var(--on-warn);
+  background: var(--warn);
+}
+
+/* 音声の設定の欄。下の帯のすぐ上に開く。幅が足りなければ、項目は折り返す。 */
+.prefs {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 16px;
+  background: var(--panel);
+  border-top: var(--bw) solid var(--ink);
+}
+
+.prefs-row {
+  min-width: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+}
+
+.prefs-row strong {
+  font-size: 13px;
+  text-transform: uppercase;
+}
+
+.prefs label {
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.prefs select {
+  min-width: 0;
+  max-width: 260px;
+  height: 26px;
+  padding: 0 6px;
+  font: inherit;
+  color: inherit;
+  background: var(--bg);
+  border: var(--bw) solid var(--ink);
+  border-radius: 0;
+  appearance: none;
+}
+
+.prefs button {
+  flex: none;
+  height: 26px;
+}
+
+.prefs button.on {
+  color: var(--on-accent);
+  background: var(--accent);
+}
+
+.prefs-state {
+  flex-wrap: nowrap;
+  font-size: 11px;
+}
+
+.prefs-state .dim {
+  flex: none;
+}
+
+.prefs-state .dim.fit {
+  flex: 0 1 auto;
+}
+
 /* 種類を選ぶ項目 (音源・歪み・フィルター)。項目名の位置に置く。 */
 .param select {
   flex: 1;

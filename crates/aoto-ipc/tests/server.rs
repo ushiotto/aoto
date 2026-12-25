@@ -84,6 +84,7 @@ impl State {
             recovery_bytes: 0,
             protection: aoto_ipc::Protection::Protected,
             recovered: None,
+            audio: None,
         }
     }
 
@@ -127,6 +128,10 @@ impl State {
             Request::Save { .. } | Request::Recover { .. } | Request::RecoveryDiscard { .. } => {
                 rejected("no files in this test".to_owned())
             }
+            Request::AudioStatus
+            | Request::AudioDevices
+            | Request::AudioSet { .. }
+            | Request::AudioRestart { .. } => rejected("no audio in this test".to_owned()),
         };
         self.inside.fetch_sub(1, Ordering::SeqCst);
         response
@@ -154,6 +159,7 @@ fn answer(session: &Session, sequence: usize) -> Answer {
         recovery_bytes: 0,
         protection: aoto_ipc::Protection::Protected,
         recovered: None,
+        audio: None,
     }
 }
 

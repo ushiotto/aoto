@@ -31,6 +31,9 @@ const WINDOW_ONLY: &[&str] = &[
     // 変えると、書き込まれた先の型が変わるので、指紋も変わる。
     "Expected",
     "DeviceSettings",
+    // (`Request` の `audio_set` の項目、`AudioStatus` の状態。)
+    "AudioChange",
+    "AudioState",
     // まだ、どの JSON にも入っていない型 (テンポの地図)。JSON に入れるときは、ここから消える (届くようになる)。
     "Beats",
     "Bpm",
@@ -40,12 +43,14 @@ const WINDOW_ONLY: &[&str] = &[
 ];
 
 /// ソケットを渡る型の根 (`tests/protocol.rs` の `WIRE_ROOTS` と同じ)。
-const WIRE_ROOTS: [&str; 5] = [
+const WIRE_ROOTS: [&str; 7] = [
     "Request",
     "ProjectView",
     "Recoverable",
     "Protection",
     "RecoveredWork",
+    "AudioReport",
+    "AudioRefusalReason",
 ];
 
 fn bindings_dir() -> PathBuf {
@@ -132,6 +137,7 @@ fn index(failure: &Failure) -> usize {
         Failure::AlreadyDone { .. } => 9,
         Failure::OutcomeUnknown { .. } => 10,
         Failure::NotDurable { .. } => 11,
+        Failure::Audio { .. } => 12,
     }
 }
 
@@ -165,6 +171,10 @@ fn failures() -> Vec<Failure> {
         },
         Failure::OutcomeUnknown { message: message() },
         Failure::NotDurable { message: message() },
+        Failure::Audio {
+            reason: aoto_ipc::AudioRefusalReason::UnknownDevice,
+            message: message(),
+        },
     ]
 }
 
@@ -173,7 +183,7 @@ fn failures() -> Vec<Failure> {
 fn a_refusal_names_its_kind_like_the_failure_it_came_from() {
     let failures = failures();
     let kinds: Vec<usize> = failures.iter().map(index).collect();
-    assert_eq!(kinds, (0..=11).collect::<Vec<_>>());
+    assert_eq!(kinds, (0..=12).collect::<Vec<_>>());
     for failure in &failures {
         let json = serde_json::to_value(failure).expect("json");
         let refusal = serde_json::to_value(Refusal::from(failure)).expect("json");
@@ -201,6 +211,7 @@ fn the_sequence_number_reaches_the_window_as_exact_decimal_text() {
         recovery_bytes: 0,
         protection: aoto_ipc::Protection::Protected,
         recovered: None,
+        audio: None,
     };
     for sequence in [0, 1, 9_007_199_254_740_992, 9_007_199_254_740_993, u64::MAX] {
         let json = serde_json::to_value(view(sequence)).expect("json");

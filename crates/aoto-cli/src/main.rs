@@ -13,7 +13,10 @@ use aoto_core::{
     Catalog, ClipRef, Command, Launch, Project, ProjectView, Revision, Runtime, SceneRef, TrackRef,
 };
 use aoto_engine::{render_blocks, Stats};
-use aoto_ipc::{Answer, DocumentId, Expected, FileIdentity, Request, Response, Shown};
+use aoto_ipc::{
+    Answer, AudioChange, BufferChoice, DeviceChoice, DocumentId, Expected, FileIdentity,
+    RateChoice, Request, Response, Shown,
+};
 use clap::{Parser, Subcommand};
 
 #[cfg(test)]
@@ -148,6 +151,26 @@ enum Action {
         /// コマンドの JSON の配列。省略するか `-` にすると、標準入力から読む
         commands: Option<String>,
     },
+    /// (--live のみ) 音声の状態を JSON で表示する: いまのデバイス・サンプルレート・バッファ・チャンネル数、
+    /// 動いているか ("state": running / stopped / failed と "reason")、間に合わなかった回数 ("xruns")、最近起きたこと ("events")
+    AudioStatus,
+    /// (--live のみ) 出力デバイスの一覧と、それぞれで選べるサンプルレート・バッファの大きさを JSON で表示する
+    AudioDevices,
+    /// (--live のみ) 音声の設定を変える。書いた項目だけが変わる。デバイスが受け付けない組み合わせは、何も変えずに断る
+    /// (動いていた音は、止まらない)。設定はアプリの設定ファイルに残り、プロジェクトにも Undo にも入らない
+    AudioSet {
+        /// 出力デバイス。`default` (システムの既定の出力についていく) か、audio-devices の "id" (そのデバイスに固定する)
+        #[arg(long, value_name = "DEVICE")]
+        device: Option<DeviceChoice>,
+        /// サンプルレート (Hz)。`default` なら、デバイスのいまのレート
+        #[arg(long, value_name = "HZ")]
+        sample_rate: Option<RateChoice>,
+        /// バッファの大きさ (フレーム数)。`default` なら、デバイスの既定
+        #[arg(long, value_name = "FRAMES")]
+        buffer: Option<BufferChoice>,
+    },
+    /// (--live のみ) 音声の流れを、いまの設定で開き直す
+    AudioRestart,
     #[command(flatten)]
     Command(Command),
 }
@@ -198,8 +221,17 @@ enum CliError {
     )]
     NeedsLive,
     #[error(
+        "audio-status / audio-devices / audio-set / audio-restart act on the audio device of the running app: add --live"
+    )]
+    AudioNeedsLive,
+    #[error(
+        "the device did not open with these settings, so they were NOT changed. The running stream had to be \
+         stopped for the attempt: it was reopened with the previous settings, or is being retried (see \"audio\")"
+    )]
+    AudioReverted(Box<aoto_ipc::AudioReport>),
+    #[error(
         "--expected-revision and --expected-document go with a command that changes something \
-         (not with show or render, which only read)"
+         (not with show or render, which only read, nor with the audio-* settings, which are not part of a document)"
     )]
     NothingToExpect,
     #[error(
@@ -360,6 +392,13 @@ fn run_with(cli: &Cli, socket: &Path) -> Result<String, CliError> {
     let file = aoto_app::ProjectFile::at(&cli.project);
     let (shown, source) = if cli.live {
         let answer = run_live(socket, &absolute_paths(request)?)?;
+        if let Some(audio) = answer.audio {
+            // 受け付けられたのに開けなかった設定は、成功として返さない (設定は変わっていない)。
+            if audio.outcome == Some(aoto_ipc::AudioOutcome::Reverted) {
+                return Err(CliError::AudioReverted(audio));
+            }
+            return Ok(serde_json::to_string_pretty(&audio)?);
+        }
         let shown = Shown {
             view: answer.view,
             document: answer.document,
@@ -420,7 +459,15 @@ fn request(cli: &Cli, input: impl std::io::Read) -> Result<Request, CliError> {
         document: cli.expected_document,
         revision: cli.expected_revision,
     };
-    let reads = matches!(cli.action, Action::Show | Action::Render { .. });
+    let reads = matches!(
+        cli.action,
+        Action::Show
+            | Action::Render { .. }
+            | Action::AudioStatus
+            | Action::AudioDevices
+            | Action::AudioSet { .. }
+            | Action::AudioRestart
+    );
     if expected != Expected::NOTHING && reads {
         return Err(CliError::NothingToExpect);
     }
@@ -460,6 +507,18 @@ fn request(cli: &Cli, input: impl std::io::Read) -> Result<Request, CliError> {
             journal: *journal,
             expected,
         },
+        Action::AudioStatus => Request::AudioStatus,
+        Action::AudioDevices => Request::AudioDevices,
+        Action::AudioSet {
+            device,
+            sample_rate,
+            buffer,
+        } => Request::audio_set(AudioChange {
+            device: device.clone(),
+            sample_rate: *sample_rate,
+            buffer: *buffer,
+        }),
+        Action::AudioRestart => Request::audio_restart(),
     })
 }
 
@@ -491,6 +550,7 @@ fn run_file(file: &aoto_app::ProjectFile, request: &Request) -> Result<ProjectVi
                 }
             }
             (aoto_app::Error::DocumentNeedsApp, _) => CliError::NeedsLive,
+            (aoto_app::Error::Audio(_), _) => CliError::AudioNeedsLive,
             (error, _) => CliError::OnFile(error),
         })
 }
@@ -529,7 +589,11 @@ fn absolute_paths(request: Request) -> Result<Request, CliError> {
         | Request::Batch { .. }
         | Request::New { .. }
         | Request::Recover { .. }
-        | Request::RecoveryDiscard { .. } => request,
+        | Request::RecoveryDiscard { .. }
+        | Request::AudioStatus
+        | Request::AudioDevices
+        | Request::AudioSet { .. }
+        | Request::AudioRestart { .. } => request,
     })
 }
 
@@ -604,6 +668,13 @@ fn failure_report(error: &CliError) -> (String, u8) {
     let mut report = serde_json::Map::new();
     report.insert("error".to_owned(), error.to_string().into());
     let mut code = EXIT_FAILED;
+    if let CliError::AudioReverted(audio) = error {
+        report.insert("kind".to_owned(), "audio_reverted".into());
+        report.insert(
+            "audio".to_owned(),
+            serde_json::to_value(audio).unwrap_or_default(),
+        );
+    }
     if let CliError::App(failure) = error {
         // 断りの JSON は `{"kind": …, ほかの項目}`。文 (`message`) は `error` に入っているので、写さない。
         let known = serde_json::to_value(failure).unwrap_or_default();
@@ -621,6 +692,7 @@ fn failure_report(error: &CliError) -> (String, u8) {
             | aoto_ipc::Failure::Busy
             | aoto_ipc::Failure::Rejected { .. }
             | aoto_ipc::Failure::Stale { .. }
+            | aoto_ipc::Failure::Audio { .. }
             | aoto_ipc::Failure::ProtocolMismatch { .. } => EXIT_FAILED,
             aoto_ipc::Failure::Conflict { .. } => EXIT_CONFLICT,
             aoto_ipc::Failure::Locked { .. } => EXIT_LOCKED,
@@ -671,6 +743,31 @@ mod tests {
         Cli::try_parse_from(std::iter::once("aoto").chain(args.iter().copied()))
             .expect("parse")
             .action
+    }
+
+    /// 受け付けられたのに開けなかった設定は、成功として返さない: 終了コードは 1 で、種類と、いまの音声の状態が付く。
+    #[test]
+    fn a_reverted_audio_setting_is_reported_as_a_failure_with_its_kind_and_the_status() {
+        let report: aoto_ipc::AudioReport = serde_json::from_value(serde_json::json!({
+            "outcome": "reverted",
+            "status": {
+                "serial": 2, "state": "running",
+                "settings": { "device": "default", "sample_rate": "default", "buffer": "default" },
+                "stream": null, "xruns": 0, "retry": null,
+                "events": [{ "serial": 2, "kind": "reverted" }], "warnings": []
+            }
+        }))
+        .expect("a report");
+        let (line, code) = failure_report(&CliError::AudioReverted(Box::new(report)));
+        assert_eq!(code, EXIT_FAILED);
+        let line: serde_json::Value = serde_json::from_str(&line).expect("json");
+        assert_eq!(line["kind"], "audio_reverted");
+        assert_eq!(line["audio"]["outcome"], "reverted");
+        assert_eq!(line["audio"]["status"]["events"][0]["kind"], "reverted");
+        assert!(line["error"]
+            .as_str()
+            .expect("text")
+            .contains("NOT changed"));
     }
 
     #[test]
@@ -1085,6 +1182,7 @@ mod tests {
                 recovery_bytes: 0,
                 protection: aoto_ipc::Protection::Protected,
                 recovered: None,
+                audio: None,
             },
         );
         let render = |is_live: bool, out: &Path| {
@@ -1220,6 +1318,7 @@ mod tests {
                 recovery_bytes: 0,
                 protection: aoto_ipc::Protection::Protected,
                 recovered: None,
+                audio: None,
             },
         );
         let on_app = |selection: &[&str]| rendered(&live, &app.socket, selection);

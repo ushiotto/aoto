@@ -1,4 +1,4 @@
-import type { Command, Expected, Request } from "../types";
+import type { BufferChoice, Command, DeviceChoice, Expected, RateChoice, Request } from "../types";
 
 type Fields<T extends Command["type"]> = Exclude<keyof Extract<Command, { type: T }>, "type">;
 
@@ -93,7 +93,16 @@ export function toCli(command: Command, expected: Expected = {}, gesture?: strin
   );
 }
 
-/** 表示・新規・開く・保存も含めて、操作をそのまま再現する CLI の行を返す。 */
+/** `audio-set` のオプション。変える項目だけを書く (`--device default --sample-rate 96000 --buffer 256`)。 */
+function audioWords(device?: DeviceChoice, rate?: RateChoice, buffer?: BufferChoice): string[] {
+  return [
+    ...(device === undefined ? [] : ["--device", quote(device === "default" ? device : device.id)]),
+    ...(rate === undefined ? [] : ["--sample-rate", rate === "default" ? rate : String(rate.hz)]),
+    ...(buffer === undefined ? [] : ["--buffer", buffer === "default" ? buffer : String(buffer.frames)]),
+  ];
+}
+
+/** 表示・新規・開く・保存・音声の設定も含めて、操作をそのまま再現する CLI の行を返す。 */
 export function requestToCli(request: Request): string {
   switch (request.op) {
     case "dispatch":
@@ -103,6 +112,12 @@ export function requestToCli(request: Request): string {
       return liveLine(request.op, [JSON.stringify(request.commands)], optionWords(request, request.gesture));
     case "show":
       return liveLine(request.op, []);
+    case "audio_status":
+    case "audio_devices":
+    case "audio_restart":
+      return liveLine(request.op.replaceAll("_", "-"), []);
+    case "audio_set":
+      return liveLine("audio-set", [], audioWords(request.device, request.sample_rate, request.buffer));
     case "new":
       return liveLine(request.op, [], optionWords(request));
     case "open":

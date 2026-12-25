@@ -2,7 +2,7 @@
 // モデルは持たない: 送られた Command が台本 (window.aotoStage.steps) の次の手なら、台本に書いてある結果を返す。
 // 結果は Rust のモデルが作ったもの (crates/aoto-harness/tests/gui_scripts.rs)。
 import type * as Api from "../src/api";
-import { toCli } from "../src/logic/cli";
+import { requestToCli, toCli } from "../src/logic/cli";
 import type { Outcome } from "../src/logic/refusal";
 import type { FailureKind, Request, View } from "../src/types";
 import type { Stage } from "./stage";
@@ -23,8 +23,19 @@ function accept(current: Stage, change: Partial<View>): Promise<Outcome> {
   return Promise.resolve({ ok: true, view: current.view });
 }
 
+type DocumentRequest = Extract<Request, { op: "dispatch" | "batch" | "new" | "open" | "save" }>;
+type AudioRequest = Exclude<Request, DocumentRequest | { op: "show" }>;
+
+const AUDIO_OPS: ReadonlySet<string> = new Set<AudioRequest["op"]>([
+  "audio_status",
+  "audio_devices",
+  "audio_set",
+  "audio_restart",
+]);
+const isAudio = (request: DocumentRequest | AudioRequest): request is AudioRequest => AUDIO_OPS.has(request.op);
+
 /** 依頼の前提 (見ていた文書と revision) が、いまと同じか。画面からの依頼には、必ず両方が付いている。 */
-function expectsCurrent(request: Exclude<Request, { op: "show" }>, view: View): boolean {
+function expectsCurrent(request: DocumentRequest, view: View): boolean {
   return request.expected_document === view.document && request.expected_revision === view.revision;
 }
 
@@ -36,7 +47,30 @@ function nextDocument(view: View): string {
   return `${origin}.${BigInt(generation) + 1n}`;
 }
 
-function answer(current: Stage, request: Exclude<Request, { op: "show" }>): Promise<Outcome> {
+/**
+ * 音声の依頼に、音声の台本のとおりに答える。読むだけの依頼には、いまの状態と一覧を返す。
+ * 音声の報告は、その答えにだけ添える (アプリ本体と同じく、いまの表示には残さない)。
+ */
+function answerAudio(current: Stage, request: AudioRequest): Promise<Outcome> {
+  const heard = (): Promise<Outcome> => Promise.resolve({ ok: true, view: { ...current.view, audio: current.audio } });
+  if (request.op === "audio_status" || request.op === "audio_devices") return heard();
+  if (!current.lenient) {
+    const [next] = current.audioSteps;
+    if (!next || requestToCli(next.request) !== requestToCli(request)) {
+      return refuse(
+        "rejected",
+        `音声の台本に無い依頼です: ${JSON.stringify(request)} (次の手: ${JSON.stringify(next?.request ?? null)})。src-tauri/src/audio_tests.rs の台本に足して scripts/update-visual.sh を実行してください。`,
+      );
+    }
+    current.audioSteps.shift();
+    if ("error" in next) return refuse("audio", next.error);
+    current.audio = next.report;
+  }
+  // 設定と開き直しは、通し番号を 1 つ使う。
+  return accept(current, {}).then(heard);
+}
+
+function answer(current: Stage, request: DocumentRequest): Promise<Outcome> {
   if (!expectsCurrent(request, current.view)) {
     return refuse(
       "stale",
@@ -69,12 +103,13 @@ function answer(current: Stage, request: Exclude<Request, { op: "show" }>): Prom
 
 const fake: typeof Api = {
   onExternalChange: () => Promise.resolve(() => {}),
+  onAudioChanged: () => Promise.resolve(() => {}),
 
   execute(request) {
     const current = stage();
     if (request.op === "show") return Promise.resolve({ ok: true, view: current.view });
     current.received.push(request);
-    return answer(current, request);
+    return isAudio(request) ? answerAudio(current, request) : answer(current, request);
   },
 
   pickFileToOpen: () => Promise.resolve("/Users/demo/Music/other.aoto"),
@@ -82,4 +117,4 @@ const fake: typeof Api = {
   confirmDiscard: () => Promise.resolve(true),
 };
 
-export const { onExternalChange, execute, pickFileToOpen, pickFileToSave, confirmDiscard } = fake;
+export const { onExternalChange, onAudioChanged, execute, pickFileToOpen, pickFileToSave, confirmDiscard } = fake;

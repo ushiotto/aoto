@@ -123,8 +123,14 @@ CI (`.github/workflows/ci.yml`) は同じスクリプトをジョブごとに呼
 | 手順は版 0 から抜けなく並ぶ | `aoto-file/src/migrations/mod.rs` の `the_chain_has_no_gap` | 3 |
 | 新しい版のファイルを開かない。知らない項目を読み飛ばさない | `aoto-file/tests/format.rs` | 3 |
 | 音声スレッドの経路 (`exchange::Receiver::latest` と `Engine::render`) は、メモリの確保も解放もしない (テンポの変更、ループの境界、イベントが置き場に入りきらないとき、鳴らしている最中に新しい計画が届いたとき、2 回のコールバックのあいだにたくさん届いたときも) | `aoto-engine/tests/realtime.rs`。解放で止まること自体は `aoto-harness/tests/realtime_guard.rs` | 3 |
-| アプリがデバイスのコールバックに渡す中身そのもの (`audio::Renderer::fill`: 4096 フレームごとの分割、1・2・多チャンネルへの割り当て) と、エラーのコールバックの中身 (`audio::Faults::record`) は、確保も解放もしない。エラーを書くのは制御側の刻みで、1 度ずつ | `apps/desktop/src-tauri/src/tests.rs` の `the_device_callback_body_never_allocates_or_frees_for_any_channel_layout` / `stream_errors_are_counted_on_the_audio_thread_and_printed_once_by_the_control_side` | 3 |
-| デバイスのサンプルレートが、計画を送ったあとで分かったら、いまの文書を送り直す | 同 `a_device_rate_learned_late_republishes_the_current_document` | 3 |
+| アプリがデバイスのコールバックに渡す中身そのもの (`audio::Renderer::fill`: 4096 フレームごとの分割、1・2・多チャンネルへの割り当て) と、エラーのコールバックの中身 (`audio::Faults::record`) は、確保も解放もしない。知らせを読むのは制御側の刻みで、1 度ずつ | `apps/desktop/src-tauri/src/tests.rs` の `the_device_callback_body_never_allocates_or_frees_for_any_channel_layout` / `stream_errors_are_counted_on_the_audio_thread_and_read_once_by_the_control_side` | 3 |
+| 計画は、開いた流れのレートで作る (最初のコールバックから鳴る) | 同 `the_plan_is_made_at_the_rate_of_the_device_that_was_opened` | 3 |
+| 音声の流れは、いつも 1 つまで。前の流れと受け渡しの口は、ちょうど 1 度、制御側のスレッドで捨てる。動いている流れが鳴らすのは、いまの文書を、流れのレートで作った計画 (設定・切断・既定の変更・外からのレートの変更・開き直し・編集・起動を、どんな順で混ぜても) | `apps/desktop/src-tauri/src/audio_tests.rs` の `any_sequence_of_events_keeps_one_stream_a_consistent_state_and_the_current_document` ほか (テスト用のデバイスの層と、にせの時計。本物のデバイスは開かない) | 3 |
+| 受け付けない音声の設定は、種類つきで断り、何も変えない (動いている流れに触らない)。デバイスの一覧を見たあとで抜かれたデバイスも同じ | 同 `an_unsupported_setting_is_refused_with_its_kind_and_the_running_stream_is_untouched` | 3 |
+| デバイスがいなくなったら、設定に従って立て直す (既定へ移る / 同じデバイスを待つ)。開き直しは、間隔を倍々にして、決まった回数まで | 同 `a_device_unplugged_while_playing_…` / `a_fixed_device_that_is_lost_is_retried_with_backoff_…` / `retries_wait_longer_each_time_and_stop` | 3 |
+| 流れを開き直しても、再生は同じ拍から続く。開き直したあとのコールバックの中身も、確保も解放もしない | 同 `reconfiguring_keeps_the_beat_even_after_a_tempo_change` / `the_callback_body_never_allocates_after_a_reconfiguration_or_a_recovery` | 3 |
+| 音声の設定は、プロジェクトにも Undo の履歴にも入らない。設定ファイルに残り、読めない設定ファイルでは既定の設定で始めて知らせる | 同 `no_audio_setting_ever_enters_the_project_file_or_the_undo_history` / `a_setting_survives_a_restart_of_the_app` / `a_corrupt_or_unwritable_preferences_file_is_reported_…`、`aoto-app/tests/execute.rs` の性質テスト | 3 |
+| 音声の台本 (スクリーンショット用) は、音声の持ち主の答えから作る (手で書き換えない) | 同 `the_audio_script_for_the_screenshots_matches_the_controller` | 3 |
 | 計画は、制御側のスレッドでだけ解放する (値ごとに、ちょうど 1 度)。速く送り続けても、生きている計画の数は上限を超えず、いちばん新しいものが勝ち、終わったあとに残らない。受け手を捨てるのと同時に送っても同じ | `aoto-harness/tests/plan_exchange.rs` (2 スレッド、1 万回)、`aoto-engine/tests/exchange.rs` | 3 |
 | 受け渡しの容量は 2 以上 (1 つでは、新しい計画が永久に届かない) | コンパイル (`exchange::Capacity::of`)、`aoto-engine/tests/exchange.rs` の `a_capacity_below_two_is_refused` / `the_newest_value_arrives_at_the_minimum_capacity` | 1 |
 | 計画を通した音は、`Project` を直接読む書き出し (`Engine::render_reference`、テスト用) と 1 ビットも違わない | `aoto-engine/tests/plan.rs` の `planned_audio_is_bit_identical_to_the_reference_across_any_commands` / `a_planned_clip_sounds_bit_identical_to_the_reference` | 3 |

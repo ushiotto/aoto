@@ -39,6 +39,13 @@
 //! - **容量は 2 以上** ([`Capacity`])。1 つでは、いまの値が枠をふさいで、新しい値が永久に届かない。
 //!
 //! 列は `rtrb` (送り手 1 人・受け手 1 人の輪。出し入れは待たない)。このモジュール自身は `unsafe` もロックも持たない。
+//!
+//! # 音声スレッドが持っていたものを、制御側へ返す
+//!
+//! 音声の流れを止めるとき、コールバックが持っていたもの (エンジン、[`Receiver`]) を、どのスレッドが解放するかは、
+//! デバイスの層しだいになる (コールバックを壊すスレッドが解放する)。それを制御側に決めさせるのが [`handback`]:
+//! 音声スレッドは、持っていたものを [`Giver::give`] で渡す (待たず、確保せず、解放しない)。制御側は
+//! [`Taker::take`] で受け取って、自分で解放する。
 
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
@@ -293,5 +300,52 @@ impl<T> Drop for Receiver<T> {
             self.outbox = Some(sent);
             self.flush();
         }
+    }
+}
+
+/// 音声スレッドが持っていたものを 1 つ、制御側へ返す口を作る ([`Giver`] が渡し、[`Taker`] が受け取る)。
+#[must_use]
+pub fn handback<T>() -> (Giver<T>, Taker<T>) {
+    let (giving, taking) = RingBuffer::new(1);
+    (Giver { giving }, Taker { taking })
+}
+
+/// [`handback`] の、音声スレッドの口。
+pub struct Giver<T> {
+    giving: Producer<T>,
+}
+
+impl<T> Giver<T> {
+    /// `value` を制御側へ渡す。待たず、確保せず、解放しない (値を、前もって確保してある 1 つぶんの枠へ移すだけ)。
+    ///
+    /// 渡せるのは 1 つ。2 つめ (前のものを、まだ制御側が受け取っていない) は渡せず、そのまま返る
+    /// (ここで捨てると、音声スレッドで解放が起きる。呼ぶ側が持ち続ける)。
+    ///
+    /// # Errors
+    ///
+    /// 枠がふさがっているとき。`value` が、そのまま返る。
+    pub fn give(&mut self, value: T) -> Result<(), T> {
+        self.giving
+            .push(value)
+            .map_err(|PushError::Full(value)| value)
+    }
+}
+
+/// [`handback`] の、制御側の口。
+pub struct Taker<T> {
+    taking: Consumer<T>,
+}
+
+impl<T> Taker<T> {
+    /// 渡されたものを受け取る。まだ渡されていなければ `None`。
+    pub fn take(&mut self) -> Option<T> {
+        self.taking.pop().ok()
+    }
+
+    /// 音声スレッドの口 ([`Giver`]) が、もう捨てられたか。真なら、このあと [`Taker`] を捨てるスレッドが、枠を解放する
+    /// (偽のうちに捨てると、枠を解放するのは、あとで [`Giver`] を捨てるスレッドになる)。
+    #[must_use]
+    pub fn is_released(&self) -> bool {
+        self.taking.is_abandoned()
     }
 }

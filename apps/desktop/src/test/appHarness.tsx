@@ -5,8 +5,8 @@ import userEvent from "@testing-library/user-event";
 import { vi } from "vitest";
 import * as api from "../api";
 import { App } from "../App";
-import type { Refusal, Request, View } from "../types";
-import { view } from "./fixtures";
+import type { AudioReport, AudioStatus, Refusal, Request, View } from "../types";
+import { audioReport, view } from "./fixtures";
 
 /** テストの文書 (fixtures の `view()` の `document`) と、その次の文書 (新規・開くのあと)。 */
 export const DOC = "00000000000000a1.0";
@@ -26,7 +26,16 @@ type Answer = Partial<View> | Refusal;
 type Answering = (request: Request, current: View) => Answer;
 
 /** アプリ役の状態。 */
-const app: { current: View; answering: Answering } = { current: view(), answering: () => ({}) };
+const app: { current: View; audio: AudioReport; answering: Answering; unlisted: Refusal | null } = {
+  current: view(),
+  audio: audioReport(),
+  answering: () => ({}),
+  unlisted: null,
+};
+
+/** 読むだけの依頼 (何も変えない)。 */
+const isRead = (request: Request) =>
+  request.op === "show" || request.op === "audio_status" || request.op === "audio_devices";
 
 const isRefusal = (answer: Answer): answer is Refusal => "kind" in answer;
 
@@ -40,16 +49,49 @@ function advance(change: Partial<View>): View {
  * アプリ役を `initial` の状態から始める。読むだけの依頼にはいまの状態を返す。ほかの依頼は、{@link answering} で決めた
  * とおりに答える (決めていなければ、中身を変えずに通す)。通るたびに、本物と同じく通し番号が 1 進む。
  */
-export function serve(initial = view()) {
+export function serve(initial = view(), audio = audioReport()) {
   app.current = initial;
+  app.audio = audio;
   app.answering = () => ({});
+  app.unlisted = null;
   vi.mocked(api.execute).mockImplementation((request) => {
     if (request.op === "show") return Promise.resolve({ ok: true, view: app.current });
+    // 音声の状態と一覧は、いまの表示に添えて返す (通し番号は進まない)。本物と同じく、一覧は `audio_devices` にだけ付く。
+    if (request.op === "audio_status")
+      return Promise.resolve({ ok: true, view: { ...app.current, audio: { status: app.audio.status } } });
+    if (request.op === "audio_devices") {
+      return Promise.resolve(
+        app.unlisted === null
+          ? { ok: true, view: { ...app.current, audio: app.audio } }
+          : { ok: false, refusal: app.unlisted },
+      );
+    }
     const answer = app.answering(request, app.current);
     return Promise.resolve(isRefusal(answer) ? { ok: false, refusal: answer } : { ok: true, view: advance(answer) });
   });
   vi.mocked(api.onExternalChange).mockResolvedValue(vi.fn<() => void>());
+  vi.mocked(api.onAudioChanged).mockResolvedValue(vi.fn<() => void>());
 }
+
+/** アプリ役の音声の状態と一覧を替える (デバイスが抜かれた、など)。`notify` が true なら、画面にも知らせる。 */
+export function audioBecomes(report: AudioReport, notify = true) {
+  app.audio = report;
+  if (notify) tellAudio(report.status);
+}
+
+/** デバイスの一覧を読めなくする (null なら、また読める)。状態 (`audio_status`) は、読めるまま。 */
+export function listingFails(refusal: Refusal | null) {
+  app.unlisted = refusal;
+}
+
+/** アプリが、音声の状態が変わったと知らせてきた。 */
+export function tellAudio(status: AudioStatus) {
+  vi.mocked(api.onAudioChanged).mock.lastCall?.[0](status);
+}
+
+/** 画面が、デバイスの一覧を読んだ回数。 */
+export const audioReads = () =>
+  vi.mocked(api.execute).mock.calls.filter(([request]) => request.op === "audio_devices").length;
 
 /** これからの依頼への答えを決める。 */
 export function answering(answer: Answer | Answering) {
@@ -99,7 +141,7 @@ export function holdNextAnswer() {
   vi.mocked(api.execute).mockImplementation(async (request) => {
     const outcome = await original?.(request);
     if (!outcome) throw new Error("アプリ役がありません (serve() を先に呼ぶ)");
-    if (request.op === "show" || held) return outcome;
+    if (isRead(request) || held) return outcome;
     held = true;
     await new Promise<void>((resolve) => {
       deliver = resolve;
@@ -116,12 +158,23 @@ export function external(change: Partial<View>, request: Request, notify = true)
   return changed;
 }
 
+/**
+ * 画面が送った、音声を読む依頼 (`audio_status` / `audio_devices`) の op。古い順。
+ * 読むのは、決めたときだけ: 起動したときに状態を 1 度、設定の欄を開いたときと、新しい出来事が届いたときに一覧を 1 度ずつ。
+ * 文書の編集・読み直し・文書の入れ替えでは、1 つも読まない。
+ */
+export const audioAsked = () =>
+  vi
+    .mocked(api.execute)
+    .mock.calls.map(([request]) => request.op)
+    .filter((op) => op === "audio_status" || op === "audio_devices");
+
 /** 画面が送った依頼 (読むだけのものを除く)。古い順。 */
 export const requests = () =>
   vi
     .mocked(api.execute)
     .mock.calls.map(([request]) => request)
-    .filter((request) => request.op !== "show");
+    .filter((request) => !isRead(request));
 
 /** 画面が送った依頼が、前提にした revision。古い順。 */
 export const expectedRevisions = () =>

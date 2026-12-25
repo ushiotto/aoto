@@ -14,9 +14,11 @@ use std::path::{Path, PathBuf};
 
 use aoto_core::{Command, Session};
 use aoto_ipc::{
-    default_socket_name, default_socket_path, Answer, DocumentId, Envelope, Expected, Failure,
-    FileIdentity, Greeting, Hello, Protection, Recoverable, RecoveredWork, Request, Response,
-    PROTOCOL_VERSION,
+    default_socket_name, default_socket_path, Answer, AudioChange, AudioDevice, AudioEvent,
+    AudioEventKind, AudioFailure, AudioReport, AudioRetry, AudioSettings, AudioState, AudioStatus,
+    AudioStream, BufferChoice, BufferRange, DeviceChoice, DocumentId, Envelope, Expected, Failure,
+    FileIdentity, Greeting, Hello, Protection, RateChoice, Recoverable, RecoveredWork, Request,
+    Response, PROTOCOL_VERSION,
 };
 
 const FINGERPRINT: &str = "tests/protocol.fingerprint";
@@ -36,6 +38,7 @@ fn index(failure: &Failure) -> usize {
         Failure::Conflict { .. } => 9,
         Failure::Locked { .. } => 10,
         Failure::NotDurable { .. } => 11,
+        Failure::Audio { .. } => 12,
     }
 }
 
@@ -84,7 +87,66 @@ fn failures() -> Vec<Failure> {
         },
         Failure::Locked { message: message() },
         Failure::NotDurable { message: message() },
+        Failure::Audio {
+            reason: aoto_ipc::AudioRefusalReason::UnknownDevice,
+            message: message(),
+        },
     ]
+}
+
+/// 音声の依頼への答えの見本。`full` なら、入りうる項目をすべて入れる。
+fn audio_report(full: bool) -> AudioReport {
+    let status = AudioStatus {
+        serial: 0,
+        state: if full {
+            AudioState::Running
+        } else {
+            AudioState::Failed {
+                reason: AudioFailure::DeviceLost,
+            }
+        },
+        settings: AudioSettings::default(),
+        stream: full.then(|| AudioStream {
+            device: String::new(),
+            name: String::new(),
+            follows_default: false,
+            sample_rate: 0,
+            channels: 0,
+            buffer_frames: Some(0),
+        }),
+        xruns: 0,
+        retry: full.then_some(AudioRetry {
+            attempt: 0,
+            attempts: 0,
+        }),
+        events: if full {
+            vec![AudioEvent {
+                serial: 0,
+                kind: AudioEventKind::Started,
+            }]
+        } else {
+            Vec::new()
+        },
+        warnings: if full {
+            vec![aoto_ipc::AudioWarning::PreferencesReset]
+        } else {
+            Vec::new()
+        },
+    };
+    let device = AudioDevice {
+        id: String::new(),
+        name: String::new(),
+        is_default: false,
+        channels: 0,
+        sample_rate: 0,
+        sample_rates: vec![0],
+        buffer_frames: Some(BufferRange { min: 0, max: 0 }),
+    };
+    AudioReport {
+        outcome: full.then_some(aoto_ipc::AudioOutcome::Applied),
+        status,
+        devices: full.then(|| vec![device]),
+    }
 }
 
 /// 応答と依頼の見本。中身は空のプロジェクト (デモの中身を変えても、形は変わらない)。
@@ -93,7 +155,7 @@ fn samples() -> Vec<String> {
     // どの variant も、少なくとも 1 つ。
     let mut kinds: Vec<usize> = failures.iter().map(index).collect();
     kinds.dedup();
-    assert_eq!(kinds, (0..=11).collect::<Vec<_>>());
+    assert_eq!(kinds, (0..=12).collect::<Vec<_>>());
     // `Failure::kind` は、JSON の `kind` と同じ名前。
     for failure in &failures {
         let json = serde_json::to_value(failure).expect("json");
@@ -106,7 +168,7 @@ fn samples() -> Vec<String> {
         bytes: 0,
         problem: problem.map(str::to_owned),
     };
-    let answer = |path: Option<&str>| {
+    let answer = |path: Option<&str>, audio: Option<AudioReport>| {
         Response::Ok(Answer {
             view: Session::default().view(),
             path: path.map(PathBuf::from),
@@ -129,6 +191,7 @@ fn samples() -> Vec<String> {
                 entries: 0,
                 dropped_last_entry: false,
             }),
+            audio: audio.map(Box::new),
         })
     };
     let unprotected = || {
@@ -143,6 +206,7 @@ fn samples() -> Vec<String> {
                 reason: String::new(),
             },
             recovered: None,
+            audio: None,
         })
     };
     let expected = Expected::seen(DocumentId::named(b""), 0.into());
@@ -197,6 +261,20 @@ fn samples() -> Vec<String> {
             journal: DocumentId::named(b""),
             expected,
         },
+        Request::AudioStatus,
+        Request::AudioDevices,
+        Request::audio_set(AudioChange::default()),
+        Request::audio_set(AudioChange {
+            device: Some(DeviceChoice::Id(String::new())),
+            sample_rate: Some(RateChoice::Hz(0)),
+            buffer: Some(BufferChoice::Frames(0)),
+        }),
+        Request::audio_set(AudioChange {
+            device: Some(DeviceChoice::Default),
+            sample_rate: Some(RateChoice::Default),
+            buffer: Some(BufferChoice::Default),
+        }),
+        Request::audio_restart(),
     ];
     // 接続の最初の 1 行と、依頼を包む封筒。
     let frames = [
@@ -215,17 +293,23 @@ fn samples() -> Vec<String> {
         })
         .expect("json"),
     ];
-    [answer(None), answer(Some("a.aoto")), unprotected()]
-        .into_iter()
-        .chain(failures.into_iter().map(Response::Error))
-        .map(|response| serde_json::to_string(&response).expect("json"))
-        .chain(
-            requests
-                .iter()
-                .map(|request| serde_json::to_string(request).expect("json")),
-        )
-        .chain(frames)
-        .collect()
+    [
+        answer(None, None),
+        answer(Some("a.aoto"), None),
+        unprotected(),
+        answer(None, Some(audio_report(false))),
+        answer(None, Some(audio_report(true))),
+    ]
+    .into_iter()
+    .chain(failures.into_iter().map(Response::Error))
+    .map(|response| serde_json::to_string(&response).expect("json"))
+    .chain(
+        requests
+            .iter()
+            .map(|request| serde_json::to_string(request).expect("json")),
+    )
+    .chain(frames)
+    .collect()
 }
 
 /// 生成された型の置き場所。
@@ -234,13 +318,16 @@ fn bindings_dir() -> PathBuf {
 }
 
 /// 指紋の根。ソケットを渡る JSON のうち、TypeScript の型があるもの: 依頼と、応答に入る表示、
-/// 応答に並ぶ、前の起動が残した作業 (`Answer::recovery`)、守りの状態 (`Answer::protection`)、取り戻した結果 (`Answer::recovered`)。
-const WIRE_ROOTS: [&str; 5] = [
+/// 応答に並ぶ、前の起動が残した作業 (`Answer::recovery`)、守りの状態 (`Answer::protection`)、取り戻した結果 (`Answer::recovered`)、
+/// 音声の依頼への答えと、その断りの種類。
+const WIRE_ROOTS: [&str; 7] = [
     "Request",
     "ProjectView",
     "Recoverable",
     "Protection",
     "RecoveredWork",
+    "AudioReport",
+    "AudioRefusalReason",
 ];
 
 /// ソケットを渡る型の名前。[`WIRE_ROOTS`] と、そこから `import` をたどって届く型すべて (名前の順)。

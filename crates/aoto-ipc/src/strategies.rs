@@ -9,7 +9,7 @@ use aoto_core::strategies::{any_command, batch as commands, gesture};
 use aoto_core::Revision;
 use proptest::prelude::*;
 
-use crate::{DocumentId, Expected, Request};
+use crate::{AudioChange, BufferChoice, DeviceChoice, DocumentId, Expected, RateChoice, Request};
 
 /// 生成器が「いまの文書」の代わりに書く、仮の名前。どのアプリの、どのファイルの文書でもない (出どころが 0)。
 /// 実行する前に [`aim`] で、実行する側のいまの文書の名前に置き換える
@@ -30,7 +30,11 @@ pub const ANOTHER_DOCUMENT: DocumentId = DocumentId {
 pub fn aim(request: &Request, current: DocumentId) -> Request {
     let mut request = request.clone();
     match &mut request {
-        Request::Show => {}
+        Request::Show
+        | Request::AudioStatus
+        | Request::AudioDevices
+        | Request::AudioSet { .. }
+        | Request::AudioRestart { .. } => {}
         Request::Dispatch { expected, .. }
         | Request::Batch { expected, .. }
         | Request::New { expected }
@@ -144,6 +148,46 @@ pub fn document(paths: Vec<PathBuf>) -> impl Strategy<Value = Request> {
     ]
 }
 
+/// 生成器が書くデバイスの `id`。実行する側が知っているもの ([`AUDIO_DEVICES`] の前の 2 つ) と、知らないもの。
+pub const AUDIO_DEVICES: [&str; 3] = ["mock:a", "mock:b", "mock:gone"];
+
+/// 音声の設定の変更。通るものも、知らないデバイス・受け付けないレートやバッファのものも、空のものも含む。
+pub fn audio_change() -> impl Strategy<Value = AudioChange> {
+    let device = prop_oneof![
+        3 => Just(None),
+        1 => Just(Some(DeviceChoice::Default)),
+        2 => prop::sample::select(AUDIO_DEVICES.to_vec())
+            .prop_map(|id| Some(DeviceChoice::Id(id.to_owned()))),
+    ];
+    let sample_rate = prop_oneof![
+        3 => Just(None),
+        1 => Just(Some(RateChoice::Default)),
+        2 => prop::sample::select(vec![44_100u32, 48_000, 96_000, 7])
+            .prop_map(|hz| Some(RateChoice::Hz(hz))),
+    ];
+    let buffer = prop_oneof![
+        3 => Just(None),
+        1 => Just(Some(BufferChoice::Default)),
+        2 => prop::sample::select(vec![64u32, 256, 512, 1 << 20])
+            .prop_map(|frames| Some(BufferChoice::Frames(frames))),
+    ];
+    (device, sample_rate, buffer).prop_map(|(device, sample_rate, buffer)| AudioChange {
+        device,
+        sample_rate,
+        buffer,
+    })
+}
+
+/// 音声の依頼 (状態・一覧・設定・開き直し)。
+pub fn audio() -> impl Strategy<Value = Request> {
+    prop_oneof![
+        1 => Just(Request::AudioStatus),
+        1 => Just(Request::AudioDevices),
+        3 => audio_change().prop_map(Request::audio_set),
+        1 => Just(Request::audio_restart()),
+    ]
+}
+
 /// すべての依頼。[`Request`] に variant を足したら、ここにも足す
 /// (足し忘れは `aoto-ipc/tests/strategies.rs` が失敗して教えてくれる)。
 ///
@@ -156,5 +200,6 @@ pub fn any_request(paths: Vec<PathBuf>) -> impl Strategy<Value = Request> {
         6 => dispatch(),
         2 => batch(),
         3 => document(paths),
+        2 => audio(),
     ]
 }

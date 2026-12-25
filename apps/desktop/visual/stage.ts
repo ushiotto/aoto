@@ -1,5 +1,5 @@
 // 偽の API (visual/fakeApi.ts) が演じる舞台。Playwright 側が作ってページに渡し、ブラウザの中の偽物が読む。
-import type { Command, Project, Request, Runtime, View } from "../src/types";
+import type { AudioReport, Command, Project, Request, Runtime, View } from "../src/types";
 
 /** 台本の 1 手: この Command を送ると、こうなる。crates/aoto-harness/tests/gui_scripts.rs が実際のモデルから作る。 */
 export type Step =
@@ -15,9 +15,26 @@ export interface Script {
   steps: Step[];
 }
 
+/**
+ * 音声の台本の 1 手: この依頼 (`audio_set` / `audio_restart`) を送ると、こう答える。
+ * アプリ本体の `audio_control::Controller` が、テスト用のデバイスの層に対して出したもの (src-tauri/src/audio_tests.rs)。
+ */
+export type AudioStep = { request: Request; report: AudioReport } | { request: Request; error: string };
+
+/** 音声の台本 (visual/scripts/audio.ts)。 */
+export interface AudioScript {
+  /** 最初の状態と、デバイスの一覧。 */
+  report: AudioReport;
+  steps: AudioStep[];
+}
+
 export interface Stage {
   /** いまの状態。 */
   view: View;
+  /** 音声の、いまの状態とデバイスの一覧。 */
+  audio: AudioReport;
+  /** 音声の台本の、まだ起きていない手 (先頭が次)。 */
+  audioSteps: AudioStep[];
   /** まだ起きていない手 (先頭が次)。 */
   steps: Step[];
   /** 台本に無い依頼にも、状態を変えずに「成功」と答える (機能地図で、どの操作が何を送るかだけを見るとき)。 */

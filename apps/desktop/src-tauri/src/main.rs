@@ -3,6 +3,11 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod audio;
+mod audio_control;
+mod audio_devices;
+#[cfg(test)]
+mod audio_tests;
+mod preferences;
 #[cfg(test)]
 mod tests;
 
@@ -10,45 +15,94 @@ use std::ffi::OsString;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
-use std::sync::{Mutex, MutexGuard};
-use std::time::Duration;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::{Duration, Instant};
 
 use aoto_app::App;
 use aoto_core::Session;
-use aoto_ipc::{ExternalChange, Protection, Refusal, Request, RequestClass, View};
+use aoto_ipc::{AudioStatus, ExternalChange, Protection, Refusal, Request, RequestClass, View};
+use audio_control::Controller;
+use preferences::Preferences;
 use tauri::{Emitter, Manager};
+
+/// 待ちの計画を送り、戻ってきた計画を解放し、音声の流れの知らせを読む間隔。次の依頼を待たずに片づけ、
+/// デバイスがいなくなったことなどに、依頼がなくても気づくためのもの。
+const TICK_INTERVAL: Duration = Duration::from_millis(50);
 
 struct AppState {
     app: Mutex<App>,
+    /// 音声の流れの持ち主。`App` の中の口 (`audio_control::Port`) と、刻みが分け合う。
+    /// 取る順番は、いつも `app` が先 (`App::execute` が、`app` を持ったままここを取るため)。
+    audio: Arc<Mutex<Controller>>,
+    /// 設定ファイルに書いているあいだ持つ錠。書く順番を決めるだけのもの (`app` も `audio` も、持ったまま書かない)。
+    saving: Mutex<()>,
 }
 
 impl AppState {
-    /// `session` を開いた状態から始める。音声スレッドへ渡すのは、ここで `App` につなぐ `feed` の 1 か所だけ:
-    /// 変更が通るたびに、世代・プロジェクト・再生の状態を 1 つの計画にまとめて送る。
+    /// `session` を開いた状態から始める。音声スレッドへ渡すのは、ここで `App` につなぐ `audio` の 1 か所だけ:
+    /// 変更が通るたびに、世代・プロジェクト・再生の状態を 1 つの計画にまとめて送る。音声の依頼も、同じ口へ届く。
+    /// 流れは、まだ開かない ([`AppState::launch_audio`])。
     ///
     /// `recovery` は、保存していない編集を書き留めるフォルダ (`App::with_recovery`)。決められなかったのなら、その理由:
     /// 書き留めずに動き、どの答えにも、その理由つきで「書き留めていない」と出る (`View.protection`)。
-    fn starting_from(
-        session: Session,
-        mut feed: audio::Feed,
-        recovery: Result<&Path, &str>,
-    ) -> Self {
-        let publish = move |document: &aoto_app::Document| feed.publish(document);
-        let app = match recovery {
-            Ok(recovery) => App::with_recovery(session, recovery, publish),
-            Err(reason) => App::unprotected(session, reason, publish),
-        };
+    fn starting_from(session: Session, audio: Controller, recovery: Result<&Path, &str>) -> Self {
+        let audio = Arc::new(Mutex::new(audio));
+        let port = audio_control::Port(Arc::clone(&audio));
         Self {
-            app: Mutex::new(app),
+            app: Mutex::new(App::with_sound_and_recovery(session, port, recovery)),
+            audio,
+            saving: Mutex::new(()),
         }
     }
 
     fn app(&self) -> MutexGuard<'_, App> {
         // 他スレッドの panic で poison されても、状態自体は 1 操作単位で一貫している。
-        self.app
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
+        self.app.lock().unwrap_or_else(PoisonError::into_inner)
     }
+
+    /// 音声の流れを開いて、いまの文書を鳴らす。開けなくても、アプリは音なしで動き続ける (状態に理由が残る)。
+    fn launch_audio(&self) {
+        let app = self.app();
+        self.audio
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .launch(app.document());
+    }
+
+    fn audio(&self) -> MutexGuard<'_, Controller> {
+        self.audio.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// まだ書いていない音声の設定があれば、設定ファイルに書く。返すのは、書こうとしたか。
+    ///
+    /// ディスクまで届くのを待つ (`fsync`) あいだ、`app` の錠も `audio` の錠も持たない: 編集も、音声の刻みも止めない。
+    /// `saving` を持ったまま、いちばん新しい設定を取り出して書くので、続けて変えても、最後に書かれるのは最後の設定。
+    fn save_preferences(&self) -> bool {
+        let _saving = self.saving.lock().unwrap_or_else(PoisonError::into_inner);
+        let Some((preferences, settings)) = self.audio().take_unsaved() else {
+            return false;
+        };
+        let result = preferences.save(&settings);
+        self.audio().saved(&result);
+        true
+    }
+
+    /// 音声の片づけの刻みを 1 度 ([`Controller::tick`])。
+    fn tick_audio(&self) {
+        let app = self.app();
+        self.audio
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .tick(app.document());
+    }
+}
+
+/// 設定ファイルの場所。`AOTO_PREFERENCES` があれば、そのファイル。なければ、利用者の設定フォルダの `preferences.json`。
+fn preferences_at(config_dir: Option<PathBuf>) -> Preferences {
+    std::env::var_os("AOTO_PREFERENCES")
+        .map(PathBuf::from)
+        .or_else(|| config_dir.map(|dir| dir.join("preferences.json")))
+        .map_or_else(Preferences::nowhere, Preferences::at)
 }
 
 /// 復旧用の記録に足した編集を、ディスクへ書き出す間隔。編集が続かないあいだに電源が切れても、
@@ -113,8 +167,17 @@ fn keep_the_journal_flushed(handle: tauri::AppHandle) {
 }
 
 /// GUI からも CLI からも、すべての操作は必ずここを通る。
+///
+/// 音声の設定が変わっていたら、`app` の錠を放したあとで設定ファイルに書き、答えの音声の状態を、書いたあとのものにする
+/// (書けなかったら、その注意が入る)。
 fn handle(state: &AppState, request: &Request) -> Result<View, aoto_app::Error> {
-    state.app().execute(request)
+    let mut view = state.app().execute(request)?;
+    if let Some(report) = &mut view.audio {
+        if state.save_preferences() {
+            report.status = state.audio().status();
+        }
+    }
+    Ok(view)
 }
 
 /// 画面への答え。通らなかった理由は、CLI への応答と同じ種類つきの断り (`{"kind":"stale","message":"…"}`) にする。
@@ -153,7 +216,8 @@ fn serve_cli(handle_: tauri::AppHandle) -> Option<aoto_ipc::Server> {
 /// CLI から来た依頼で変わったことを、画面に知らせる。読むだけの依頼は知らせない。
 fn notify_window(handle: &tauri::AppHandle, view: View, request: Request) {
     match request.class() {
-        RequestClass::Read => {}
+        // 音声の設定が変わったことは、`audio_changed` で届く (状態が変わるたびに。画面の外からでも、ひとりでにでも)。
+        RequestClass::Read | RequestClass::Settings => {}
         RequestClass::Command(_) | RequestClass::Document => {
             let change = ExternalChange { view, request };
             if let Err(e) = handle.emit("external_change", change) {
@@ -169,25 +233,47 @@ fn report(message: std::fmt::Arguments<'_>) {
     let _ = writeln!(std::io::stderr(), "{message}");
 }
 
-fn main() -> ExitCode {
-    // 文書を開いてから、デバイスを開く (待たない)。最初の計画は仮のレートで作り、デバイスのレートが
-    // 分かったときに違っていれば、音声用スレッドがいまの文書を送り直させる。
-    let (feed, output) = audio::feed();
-    let state = AppState::starting_from(
-        Session::demo(),
-        feed,
-        recovery_dir().as_deref().map_err(String::as_str),
-    );
+/// 音声の状態が変わるたびに、画面に知らせる。
+fn notify_audio(handle: &tauri::AppHandle, status: &AudioStatus) {
+    if let Err(e) = handle.emit("audio_changed", status) {
+        report(format_args!("could not notify the window: {e}"));
+    }
+}
 
+/// 刻みのスレッドを起こす。アプリが終わるまで、[`TICK_INTERVAL`] ごとに [`AppState::tick_audio`] を呼ぶ。
+fn keep_ticking(handle: tauri::AppHandle) {
+    std::thread::spawn(move || loop {
+        std::thread::sleep(TICK_INTERVAL);
+        handle.state::<AppState>().tick_audio();
+    });
+}
+
+fn main() -> ExitCode {
     let result = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
-        .manage(state)
         .setup(|app| {
             let handle = app.handle().clone();
-            audio::start(output, move || {
-                handle.state::<AppState>().app().republish();
+            // 文書を開いてから、設定ファイルの設定でデバイスを開く。開けたときに、いまの文書の計画を、開いたレートで作る。
+            let started = Instant::now();
+            let mut audio = Controller::new(
+                audio_devices::Cpal::default(),
+                preferences_at(app.path().app_config_dir().ok()),
+                move || u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX),
+            );
+            audio.on_change({
+                let handle = handle.clone();
+                move |status| notify_audio(&handle, status)
             });
-            keep_the_journal_flushed(app.handle().clone());
+            let recovery = recovery_dir();
+            let state = AppState::starting_from(
+                Session::demo(),
+                audio,
+                recovery.as_deref().map_err(String::as_str),
+            );
+            state.launch_audio();
+            app.manage(state);
+            keep_the_journal_flushed(handle.clone());
+            keep_ticking(handle);
             // アプリが終わるまで待ち受ける。
             app.manage(serve_cli(app.handle().clone()));
             Ok(())

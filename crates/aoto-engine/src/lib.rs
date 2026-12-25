@@ -18,8 +18,8 @@ pub mod synth;
 pub mod timeline;
 
 use aoto_core::{
-    Bpm, FrameRange, Generation, Instrument, Project, Runtime, SampleFrame, SampleRate, TrackId,
-    MAX_NOTES_PER_CLIP, MAX_TRACKS,
+    BeatPosition, Bpm, FrameRange, Generation, Instrument, Project, Runtime, SampleFrame,
+    SampleRate, TrackId, MAX_NOTES_PER_CLIP, MAX_TRACKS,
 };
 use chain::Chain;
 use plan::{ClipPlan, EventList, RenderPlan};
@@ -157,8 +157,11 @@ pub struct Engine {
     /// 再生を始めてからの位置 (フレーム)。拍は `timeline` がここから求める。
     frame: SampleFrame,
     rate: SampleRate,
-    /// 時計。`None` のあいだは、頭 (フレーム 0 が拍 0) から数える: 次の `render` が、そのときのテンポで作る。
+    /// 時計。`None` のあいだは、次の `render` が、そのときのテンポで作る: `anchor` があれば、いまのフレームの頭が
+    /// その位置の時計を。なければ、頭 (フレーム 0 が拍 0) から数える時計を。
     timeline: Option<Timeline>,
+    /// [`locate_beats`](Self::locate_beats) で決めた、次の `render` が書くブロックの先頭の位置。
+    anchor: Option<BeatPosition>,
     /// `slots` が、どの文書のトラックの状態か。
     generation: Generation,
     /// トラックごとの状態。並び順ではなくトラックの ID に結びつくので、トラックを消したり並べ替えたりしても、
@@ -187,6 +190,7 @@ impl Engine {
             frame: SampleFrame::ZERO,
             rate,
             timeline: None,
+            anchor: None,
             generation: Generation::FIRST,
             slots: Slots::new(),
             ramp_frames: chain::ramp_frames(rate.hz()),
@@ -210,11 +214,39 @@ impl Engine {
         self.frame
     }
 
+    /// 次の `render` が書くブロックの先頭の位置 (拍。tick に満たない端数まで)。これより前の拍のイベントは、もう起きている。
+    ///
+    /// 時計がまだないとき (1 度も鳴らしていない、[`locate`](Self::locate) の直後) は `None`: 拍は、次の `render` の
+    /// テンポで、頭から [`position`](Self::position) まで数えた位置になる。[`locate_beats`](Self::locate_beats) の
+    /// あとなら、1 度も鳴らしていなくても、そこで決めた位置。
+    ///
+    /// 別のサンプルレートのエンジンで同じ位置から続けるときに読む (音声デバイスを開き直すとき)。確保しない。
+    #[must_use]
+    pub fn beat_position(&self) -> Option<BeatPosition> {
+        self.timeline
+            .as_ref()
+            .map(|timeline| timeline.position_at(self.frame))
+            .or(self.anchor)
+    }
+
     /// 再生位置を `frame` に移す。拍は、次の `render` のテンポで頭から数えた位置になる (テンポを変えた履歴は捨てる)。
     /// トラックごとの状態 (フィルターなど) は捨てない。
     pub fn locate(&mut self, frame: SampleFrame) {
         self.frame = frame;
         self.timeline = None;
+        self.anchor = None;
+    }
+
+    /// 再生位置を、フレーム `frame`・拍 `position` に移す: 次の `render` が書くブロックの先頭が `position` で、
+    /// そこから、そのときのテンポで進む (次の `render` までにテンポが変わっても、位置は動かない)。
+    /// `position` より前の拍のイベントは、もう起きたものとして扱う: 発音し直さない (鳴っている途中のノートは、
+    /// 途中から鳴る)。トラックごとの状態 (フィルターなど) は捨てない。
+    ///
+    /// 別のサンプルレートのエンジンが止まった位置 ([`beat_position`](Self::beat_position)) から続けるときに使う。
+    pub fn locate_beats(&mut self, frame: SampleFrame, position: BeatPosition) {
+        self.frame = frame;
+        self.timeline = None;
+        self.anchor = Some(position);
     }
 
     /// `out` (ステレオ interleaved) を次のブロックで上書きする。
@@ -241,7 +273,13 @@ impl Engine {
         self.settle(plan.generation(), |owner| {
             plan.tracks().iter().any(|track| track.id == owner)
         });
-        let timeline = clock(&mut self.timeline, self.rate, self.frame, plan.bpm());
+        let timeline = clock(
+            &mut self.timeline,
+            self.anchor,
+            self.rate,
+            self.frame,
+            plan.bpm(),
+        );
 
         for track in plan.tracks() {
             let Some(chain) = self.slots.chain_of(track.id) else {
@@ -306,14 +344,21 @@ impl Engine {
     }
 }
 
-/// このブロックの時計。まだなければ頭から数えるものを作り、テンポが変わっていたら `frame` で付け替える。
+/// このブロックの時計。まだなければ作り (`anchor` があれば、`frame` の頭がその位置のものを。なければ、頭から数えるものを)、
+/// テンポが変わっていたら `frame` で付け替える。
 fn clock(
     timeline: &mut Option<Timeline>,
+    anchor: Option<BeatPosition>,
     rate: SampleRate,
     frame: SampleFrame,
     bpm: Bpm,
 ) -> &Timeline {
-    let timeline = timeline.get_or_insert_with(|| Timeline::new(rate, bpm));
+    let timeline = timeline.get_or_insert_with(|| {
+        anchor.map_or_else(
+            || Timeline::new(rate, bpm),
+            |position| Timeline::anchored(rate, bpm, frame, position),
+        )
+    });
     if bpm != timeline.bpm() {
         timeline.retempo(frame, bpm);
     }

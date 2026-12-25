@@ -34,6 +34,7 @@ const HANDLING: Readonly<Record<FailureKind, Handling>> = {
     reload: true,
     notice: "実行されましたが、ディスクへの書き出しを確かめられませんでした。もう 1 度保存してください",
   },
+  audio: { reload: false },
   protocol_mismatch: { reload: false, notice: "アプリと版が合いません。aoto を更新してください" },
 };
 

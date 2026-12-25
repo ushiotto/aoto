@@ -14,14 +14,17 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{channel, Receiver};
 
-use aoto_app::{execute_on_file, file_document, App, Document, Error, ProjectFile};
+use aoto_app::{
+    execute_on_file, file_document, App, AudioAsk, Document, Error, ProjectFile, Sound,
+};
 use aoto_core::{Command, CommandClass, CommandError, ParamId, Project, Runtime, Session};
 use aoto_file::recovery::{Entry, Journal, Origin};
 use aoto_file::{Disk, FileError, Identity};
-use aoto_ipc::strategies::{aim, any_request, ANOTHER_DOCUMENT, JOURNALS};
+use aoto_ipc::strategies::{aim, any_request, ANOTHER_DOCUMENT, AUDIO_DEVICES, JOURNALS};
 use aoto_ipc::{
-    DocumentId, Expected, Failure, FailureKind, FileIdentity, Protection, Recoverable, Refusal,
-    Request, RequestClass, Response,
+    AudioRefusal, AudioRefusalReason, AudioReport, AudioSettings, AudioState, AudioStatus,
+    BufferChoice, DeviceChoice, DocumentId, Expected, Failure, FailureKind, FileIdentity,
+    Protection, RateChoice, Recoverable, Refusal, Request, RequestClass, Response,
 };
 use proptest::prelude::*;
 
@@ -264,17 +267,6 @@ fn take(pending: &mut Pending, journal: DocumentId) -> Option<(DocumentId, Optio
     Some(pending.remove(index))
 }
 
-/// 記録を置くフォルダつきのアプリ (デモから始まる) と、音を鳴らす側に渡った文書を受け取る口。
-fn recovering_app(workspace: &Workspace) -> (App, Receiver<Document>) {
-    let (sender, published) = channel();
-    let app = App::with_recovery(Session::demo(), &workspace.recovery(), move |document| {
-        let _ = sender.send(document.clone());
-    });
-    assert_eq!(app.protection(), Protection::Protected);
-    let _ = published.try_iter().count();
-    (app, published)
-}
-
 /// デモを開いたアプリと、音を鳴らす側に渡った文書を受け取る口。
 fn app() -> (App, Receiver<Document>) {
     let (sender, published) = channel();
@@ -287,6 +279,133 @@ fn app() -> (App, Receiver<Document>) {
     (app, published)
 }
 
+/// 音声デバイスを持つ側の代わり。設定を覚えるだけで、デバイスは開かない。
+/// 知っているデバイスは [`AUDIO_DEVICES`] の前の 2 つ、レートは 44.1 / 48 / 96 kHz、バッファは 64〜2048 フレーム。
+struct FakeAudio {
+    published: std::sync::mpsc::Sender<Document>,
+    settings: AudioSettings,
+    /// 音声の依頼のたびに、そのあとの設定を送る (断ったときも)。
+    settings_seen: std::sync::mpsc::Sender<AudioSettings>,
+    /// 流れを開き直したときに受け取った文書 (設定・開き直しが通るたびに 1 つ)。
+    reopened: std::sync::mpsc::Sender<Document>,
+}
+
+impl Sound for FakeAudio {
+    fn publish(&mut self, document: &Document) {
+        let _ = self.published.send(document.clone());
+    }
+
+    fn audio(
+        &mut self,
+        ask: AudioAsk<'_>,
+        document: &Document,
+    ) -> Result<AudioReport, AudioRefusal> {
+        let result = self.answer(ask, document);
+        let _ = self.settings_seen.send(self.settings.clone());
+        result
+    }
+}
+
+impl FakeAudio {
+    fn answer(
+        &mut self,
+        ask: AudioAsk<'_>,
+        document: &Document,
+    ) -> Result<AudioReport, AudioRefusal> {
+        let refuse = |reason| {
+            Err(AudioRefusal {
+                reason,
+                message: format!("{reason:?}"),
+            })
+        };
+        let settings = &mut self.settings;
+        match ask {
+            AudioAsk::Status | AudioAsk::Devices => {}
+            AudioAsk::Restart => {
+                let _ = self.reopened.send(document.clone());
+            }
+            AudioAsk::Set(change) => {
+                let wanted = change.applied_to(settings);
+                if change.is_empty() {
+                    return refuse(AudioRefusalReason::EmptyChange);
+                }
+                match &wanted.device {
+                    DeviceChoice::Id(id) if !AUDIO_DEVICES[..2].contains(&id.as_str()) => {
+                        return refuse(AudioRefusalReason::UnknownDevice);
+                    }
+                    DeviceChoice::Default | DeviceChoice::Id(_) => {}
+                }
+                match wanted.sample_rate {
+                    RateChoice::Hz(hz) if ![44_100, 48_000, 96_000].contains(&hz) => {
+                        return refuse(AudioRefusalReason::UnsupportedSampleRate);
+                    }
+                    RateChoice::Default | RateChoice::Hz(_) => {}
+                }
+                match wanted.buffer {
+                    BufferChoice::Frames(frames) if !(64..=2048).contains(&frames) => {
+                        return refuse(AudioRefusalReason::UnsupportedBuffer);
+                    }
+                    BufferChoice::Default | BufferChoice::Frames(_) => {}
+                }
+                *settings = wanted;
+                let _ = self.reopened.send(document.clone());
+            }
+        }
+        Ok(AudioReport {
+            outcome: matches!(ask, AudioAsk::Set(_)).then_some(aoto_ipc::AudioOutcome::Applied),
+            status: AudioStatus {
+                serial: 0,
+                state: AudioState::Stopped,
+                settings: settings.clone(),
+                stream: None,
+                xruns: 0,
+                retry: None,
+                events: Vec::new(),
+                warnings: Vec::new(),
+            },
+            devices: matches!(ask, AudioAsk::Devices).then(Vec::new),
+        })
+    }
+}
+
+/// [`app`] と同じ。音声の依頼も受ける ([`FakeAudio`])。
+struct WithAudio {
+    app: App,
+    published: Receiver<Document>,
+    reopened: Receiver<Document>,
+    /// 音声の依頼のたびに届く、そのあとの設定。
+    settings: Receiver<AudioSettings>,
+}
+
+fn app_with_audio() -> WithAudio {
+    app_with_audio_on(Err("no recovery folder in this test"))
+}
+
+/// [`app_with_audio`] に加えて、保存していない編集を `recovery` (フォルダ) に書き留める。
+fn app_with_audio_on(recovery: Result<&Path, &str>) -> WithAudio {
+    let (sender, published) = channel();
+    let (reopened_sender, reopened) = channel();
+    let (settings_seen, settings) = channel();
+    let app = App::with_sound_and_recovery(
+        Session::demo(),
+        FakeAudio {
+            published: sender,
+            settings: AudioSettings::default(),
+            settings_seen,
+            reopened: reopened_sender,
+        },
+        recovery,
+    );
+    let first: Vec<Document> = published.try_iter().collect();
+    assert_eq!(first, [app.document().clone()], "最初の状態が渡る");
+    WithAudio {
+        app,
+        published,
+        reopened,
+        settings,
+    }
+}
+
 /// `App::execute` が、この依頼のために排他する場所。保存だけが排他する (保存先)。
 fn locked_by(request: &Request, before: &Document) -> Option<PathBuf> {
     match request {
@@ -297,7 +416,11 @@ fn locked_by(request: &Request, before: &Document) -> Option<PathBuf> {
         | Request::New { .. }
         | Request::Open { .. }
         | Request::Recover { .. }
-        | Request::RecoveryDiscard { .. } => None,
+        | Request::RecoveryDiscard { .. }
+        | Request::AudioStatus
+        | Request::AudioDevices
+        | Request::AudioSet { .. }
+        | Request::AudioRestart { .. } => None,
     }
 }
 
@@ -334,10 +457,14 @@ const SAVE: Request = Request::Save {
     expected: Expected::NOTHING,
 };
 
-/// 依頼の前提 (`show` には、ない)。
+/// 依頼の前提 (`show` と音声の依頼には、ない)。
 fn expected_of(request: &Request) -> Expected {
     match request {
-        Request::Show => Expected::NOTHING,
+        Request::Show
+        | Request::AudioStatus
+        | Request::AudioDevices
+        | Request::AudioSet { .. }
+        | Request::AudioRestart { .. } => Expected::NOTHING,
         Request::Dispatch { expected, .. }
         | Request::Batch { expected, .. }
         | Request::New { expected }
@@ -352,7 +479,11 @@ fn expected_of(request: &Request) -> Expected {
 fn expecting(request: &Request, expected: Expected) -> Request {
     let mut request = request.clone();
     match &mut request {
-        Request::Show => panic!("show に前提は付かない"),
+        Request::Show
+        | Request::AudioStatus
+        | Request::AudioDevices
+        | Request::AudioSet { .. }
+        | Request::AudioRestart { .. } => panic!("show と音声の依頼に前提は付かない"),
         Request::Dispatch { expected: slot, .. }
         | Request::Batch { expected: slot, .. }
         | Request::New { expected: slot }
@@ -886,24 +1017,6 @@ fn the_unsaved_mark_agrees_with_the_bytes_on_disk_through_eviction_undo_redo_and
     assert!(check(&app, "保存した位置"));
 }
 
-/// `republish` は、いまの文書をそのまま、もう 1 度だけ音を鳴らす側に渡す。文書は何も変わらない。
-#[test]
-fn republishing_hands_over_the_same_document_once_and_changes_nothing() {
-    let (mut app, published) = app();
-    app.execute(&dispatch(Command::TempoSet { bpm: 99.0 }))
-        .expect("tempo");
-    let _ = published.try_iter().count();
-    let before = app.document().clone();
-    let view = app.view();
-    app.republish();
-    assert_eq!(
-        published.try_iter().collect::<Vec<_>>(),
-        std::slice::from_ref(&before)
-    );
-    assert_eq!(app.document(), &before);
-    assert_eq!(app.view(), view);
-}
-
 // レビュー (#82): 通らなかったバッチの前後で、続いているジェスチャーと、音を鳴らす側に渡った回数が変わらないこと。
 #[test]
 fn a_failing_batch_leaves_the_open_gesture_and_the_sound_alone() {
@@ -1145,7 +1258,9 @@ proptest! {
             (continuing, Some(on_file)),
             (damaged, None),
         ];
-        let (mut app, published) = recovering_app(&workspace);
+        let WithAudio { mut app, published, reopened, settings } =
+            app_with_audio_on(Ok(&workspace.recovery()));
+        prop_assert_eq!(app.protection(), Protection::Protected);
         // アプリが、開いているファイルにあると信じている中身。
         let mut believed: Option<Identity> = None;
         // いまの文書に、保存していない編集の記録があるか。
@@ -1153,6 +1268,7 @@ proptest! {
         // 未保存の印の手本。履歴を「いまの位置までの段の数」だけで数え、最後に保存・読み込みしたときの数と、
         // そのときのプロジェクトを覚えておく (その位置がもう履歴にないなら `None`)。
         let mut saved = Saved::now(app.document());
+        let mut audio_now = AudioSettings::default();
         let requests = requests.iter().map(|request| workspace.resolve(request));
         for (request, intrusion) in requests.zip(intrusions) {
             if let Some(open) = app.document().path().filter(|_| intrusion) {
@@ -1206,9 +1322,12 @@ proptest! {
                 Request::Recover { journal, .. } => continues(journal),
                 _ => None,
             };
+            let audio_before = audio_now.clone();
             let result = app.execute(&request);
             let document = app.document().clone();
             let now: Vec<Document> = published.try_iter().collect();
+            let reopened: Vec<Document> = reopened.try_iter().collect();
+            audio_now = settings.try_iter().last().unwrap_or(audio_now);
             // 前提がいまと違う依頼は、必ず断られる。文書が先、revision があと。
             let expected = expected_of(&request);
             if expected.document.is_some_and(|expected| expected != before.id()) {
@@ -1239,12 +1358,11 @@ proptest! {
                 );
                 // 画面への断りは、CLI への応答と同じ種類・同じ文。
                 let refusal = aoto_app::refusal(error);
-                let kind = if stale {
-                    FailureKind::Stale
-                } else if refused {
-                    FailureKind::Conflict
-                } else {
-                    FailureKind::Rejected
+                let kind = match error {
+                    Error::Audio(_) => FailureKind::Audio,
+                    _ if stale => FailureKind::Stale,
+                    _ if refused => FailureKind::Conflict,
+                    _ => FailureKind::Rejected,
                 };
                 // 保存の競合には、そのときディスクにあった版の指紋が付く (確かめたうえで置き換えるときに、依頼に書くもの)。
                 let found = match (&request, conflict) {
@@ -1256,6 +1374,16 @@ proptest! {
                     _ => None,
                 };
                 prop_assert_eq!(refusal, Refusal { kind, message: error.to_string(), found });
+                // 音声の依頼を断った理由は、CLI への応答に種類つきで入る。
+                if let Error::Audio(refusal) = error {
+                    prop_assert_eq!(
+                        aoto_app::response(&result),
+                        Response::Error(Failure::Audio {
+                            reason: refusal.reason,
+                            message: refusal.message.clone(),
+                        })
+                    );
+                }
             } else {
                 prop_assert!(!conflict && !mismatch, "競合なのに通りました: {:?}", request);
             }
@@ -1287,8 +1415,14 @@ proptest! {
                 prop_assert_eq!(workspace.journals(), journals, "{:?}", request);
                 prop_assert_eq!(&shown.recovery, &listed(&pending, before.path()));
                 prop_assert_eq!(now, [], "{:?}", request);
+                // 音声の設定も変わらず、流れも開き直さない。
+                prop_assert_eq!(&audio_now, &audio_before, "{:?}", request);
+                prop_assert_eq!(&reopened, &[], "{:?}", request);
                 continue;
             };
+            // 音声の依頼への答えは、その依頼の答えにだけ付く (表示には入らない)。
+            let audio = view.audio.clone();
+            let view = aoto_ipc::View { audio: None, ..view };
             prop_assert_eq!(&view, &app.view());
             // 通し番号は、読むだけでない依頼が通るたびに 1 増える。読むだけなら、表示は何も変わらない。
             if request.class() == RequestClass::Read {
@@ -1311,7 +1445,13 @@ proptest! {
             // 音を鳴らす側には、変わったあとの文書がちょうど 1 度渡る。読むだけ・保存では渡らない。
             // バッチは、コマンドがいくつ入っていても 1 度。
             let reaches_the_sound = match &request {
-                Request::Show | Request::Save { .. } | Request::RecoveryDiscard { .. } => false,
+                Request::Show
+                | Request::Save { .. }
+                | Request::RecoveryDiscard { .. }
+                | Request::AudioStatus
+                | Request::AudioDevices
+                | Request::AudioSet { .. }
+                | Request::AudioRestart { .. } => false,
                 Request::Dispatch { .. }
                 | Request::Batch { .. }
                 | Request::New { .. }
@@ -1323,10 +1463,48 @@ proptest! {
             } else {
                 prop_assert_eq!(&now, &[], "{:?}", request);
             }
+            let is_audio = matches!(
+                request,
+                Request::AudioStatus
+                    | Request::AudioDevices
+                    | Request::AudioSet { .. }
+                    | Request::AudioRestart { .. }
+            );
+            prop_assert_eq!(audio.is_some(), is_audio, "{:?}", request);
+            if !is_audio {
+                prop_assert_eq!(&audio_now, &audio_before, "{:?}", request);
+                prop_assert_eq!(&reopened, &[], "{:?}", request);
+            }
             match &request {
                 Request::Show => {
                     prop_assert_eq!(&document, &before);
                     prop_assert_eq!(workspace.files(), files);
+                }
+                // 音声の依頼は、文書 (プロジェクト・履歴・revision・未保存の印・再生) もディスクも変えない。
+                // 設定を変えるのは `audio_set` だけで、流れを開き直した依頼には、いまの文書が渡る。
+                Request::AudioStatus | Request::AudioDevices => {
+                    prop_assert_eq!(&document, &before);
+                    prop_assert_eq!(workspace.files(), files);
+                    prop_assert_eq!(&audio_now, &audio_before);
+                    prop_assert_eq!(&reopened, &[]);
+                    let listed = audio.as_ref().is_some_and(|report| report.devices.is_some());
+                    prop_assert_eq!(listed, request == Request::AudioDevices);
+                }
+                Request::AudioSet { change, .. } => {
+                    prop_assert_eq!(&document, &before);
+                    prop_assert_eq!(saved_form(session), saved_form(was));
+                    prop_assert_eq!(workspace.files(), files);
+                    prop_assert_eq!(&audio_now, &change.applied_to(&audio_before));
+                    prop_assert_eq!(&reopened, std::slice::from_ref(&document));
+                    prop_assert_eq!(
+                        audio.map(|report| report.status.settings), Some(audio_now.clone())
+                    );
+                }
+                Request::AudioRestart { .. } => {
+                    prop_assert_eq!(&document, &before);
+                    prop_assert_eq!(workspace.files(), files);
+                    prop_assert_eq!(&audio_now, &audio_before);
+                    prop_assert_eq!(&reopened, std::slice::from_ref(&document));
                 }
                 Request::Dispatch { command, .. } => {
                     prop_assert_eq!(document.generation(), before.generation());
@@ -1459,7 +1637,11 @@ proptest! {
                 prop_assert!(project_bytes(session) == saved.project, "{:?}", request);
             }
             prop_assert_eq!(view.dirty, document.dirty());
-            prop_assert_eq!(request.class() == RequestClass::Read, request == Request::Show);
+            let reads = matches!(
+                request,
+                Request::Show | Request::AudioStatus | Request::AudioDevices
+            );
+            prop_assert_eq!(request.class() == RequestClass::Read, reads);
         }
     }
 
@@ -1475,7 +1657,9 @@ proptest! {
             let files = workspace.files();
             let on_file = match request.class() {
                 RequestClass::Read | RequestClass::Command(CommandClass::Edit) => true,
-                RequestClass::Command(CommandClass::Runtime) | RequestClass::Document => false,
+                RequestClass::Command(CommandClass::Runtime)
+                | RequestClass::Document
+                | RequestClass::Settings => false,
             };
             // 実行する前の中身に、同じ依頼を `App` で実行したもの (読めない・通らないなら `None`)。
             // ファイルに対して実行できない依頼 (ディスクに触るものがある) は、手本でも実行しない。
@@ -1518,7 +1702,9 @@ proptest! {
                     written.insert(path.clone(), saved_form(&expected).into_bytes());
                     prop_assert_eq!(now, written, "{}: {:?}", path.display(), request);
                 }
-                RequestClass::Command(CommandClass::Runtime) | RequestClass::Document => {
+                RequestClass::Command(CommandClass::Runtime)
+                | RequestClass::Document
+                | RequestClass::Settings => {
                     prop_assert!(false, "ファイルに対して実行できてしまいました: {:?}", request);
                 }
             }
@@ -1584,7 +1770,11 @@ impl Workspace {
             | Request::Batch { .. }
             | Request::New { .. }
             | Request::Recover { .. }
-            | Request::RecoveryDiscard { .. } => request.clone(),
+            | Request::RecoveryDiscard { .. }
+            | Request::AudioStatus
+            | Request::AudioDevices
+            | Request::AudioSet { .. }
+            | Request::AudioRestart { .. } => request.clone(),
         }
     }
 }
@@ -1960,4 +2150,89 @@ fn a_project_file_is_read_written_and_named_from_one_place_resolved_once() {
     let error = relinked.execute(&edit).expect_err("stale");
     assert!(error.is_stale(), "{error}");
     assert_eq!(std::fs::read(b.join("p.aoto")).expect("b"), b_before);
+}
+
+/// 音声の依頼に文書の前提 (`expected_document` / `expected_revision`) が書いてあれば、種類つきで断る。
+/// 音声の設定は文書の外にあるので、前提にできない。読み飛ばして実行すると、頼んだ側は「見ていた文書のときだけ」の
+/// つもりで、いつでも設定が変わる。前提が、いまの文書と合っていても断る。
+#[test]
+fn an_audio_request_that_carries_a_document_precondition_is_refused_and_changes_nothing() {
+    let WithAudio {
+        mut app,
+        reopened,
+        settings,
+        ..
+    } = app_with_audio();
+    let document = serde_json::to_value(app.document().id()).expect("json");
+    let lines = [
+        serde_json::json!({ "op": "audio_set", "sample_rate": { "hz": 96_000 }, "expected_revision": 0 }),
+        serde_json::json!({ "op": "audio_set", "buffer": { "frames": 256 }, "expected_document": document }),
+        serde_json::json!({ "op": "audio_restart", "expected_revision": 0 }),
+        serde_json::json!({
+            "op": "audio_restart", "expected_document": document, "expected_revision": 0
+        }),
+    ];
+    for line in lines {
+        let request: Request = serde_json::from_value(line.clone()).expect("a request");
+        let error = app.execute(&request).expect_err("refused");
+        let Error::Audio(refusal) = &error else {
+            panic!("{line}: {error:?}");
+        };
+        assert_eq!(refusal.reason, AudioRefusalReason::Precondition, "{line}");
+        // CLI に返る断りにも、種類が付く。
+        let Response::Error(failure) = aoto_app::response(&Err(error)) else {
+            panic!("{line}");
+        };
+        assert_eq!(
+            serde_json::to_value(&failure).expect("json")["reason"],
+            "precondition",
+            "{line}"
+        );
+        // 音を鳴らす側には、届いていない。
+        assert_eq!(settings.try_iter().count(), 0, "{line}");
+        assert_eq!(reopened.try_iter().count(), 0, "{line}");
+    }
+    // 前提のない同じ依頼は、通る。
+    let request: Request = serde_json::from_value(
+        serde_json::json!({ "op": "audio_set", "sample_rate": { "hz": 96_000 } }),
+    )
+    .expect("a request");
+    assert_eq!(
+        request,
+        Request::audio_set(aoto_ipc::AudioChange {
+            sample_rate: Some(RateChoice::Hz(96_000)),
+            ..aoto_ipc::AudioChange::default()
+        })
+    );
+    app.execute(&request).expect("set");
+    app.execute(&Request::audio_restart()).expect("restart");
+}
+
+/// ファイルモードで音声のことを聞かれたら、プロジェクトのファイルを読む前に「起動中のアプリが要る」と答える:
+/// ファイルが壊れていても、無くても、答えは同じ (音声は、ファイルの中に無い)。ファイルも作らない。
+#[test]
+fn an_audio_request_in_file_mode_is_answered_without_reading_the_project_file() {
+    let workspace = Workspace::new("audio-file-mode");
+    let missing = workspace.dir.join("missing.aoto");
+    for path in [workspace.garbage(), missing.clone()] {
+        for request in [
+            Request::AudioStatus,
+            Request::AudioDevices,
+            Request::audio_restart(),
+            Request::audio_set(aoto_ipc::AudioChange::default()),
+        ] {
+            let error = ProjectFile::at(&path)
+                .execute(&request)
+                .expect_err("needs the app");
+            let Error::Audio(refusal) = &error else {
+                panic!("{request:?}: {error:?}");
+            };
+            assert_eq!(refusal.reason, AudioRefusalReason::NeedsApp, "{request:?}");
+        }
+    }
+    assert!(!missing.exists());
+    assert_eq!(
+        std::fs::read_to_string(workspace.garbage()).expect("read"),
+        "not json"
+    );
 }

@@ -1,5 +1,6 @@
 // 画面全体の状態と、その移り変わり。React にも Tauri にも依存しない。
-import type { FileIdentity, Protection, Refusal, Request, View } from "../types";
+import type { AudioReport, AudioStatus, FileIdentity, Protection, Refusal, Request, View } from "../types";
+import { NO_AUDIO, seeListing, seeReport, seeStatus, seeStatusFailure, type AudioSeen, type Listing } from "./audio";
 import { requestToCli } from "./cli";
 import type { Delivery } from "./outbox";
 import { refusalText, reloadsAfter } from "./refusal";
@@ -39,6 +40,10 @@ export interface SessionState {
   waiting: string | null;
   /** ピアノロールで開いているスロット (トラックとシーンの ID)。画面だけの状態。 */
   selected: Slot | null;
+  /** 音声の状態と、最後に読んだデバイスの一覧。プロジェクトの外にあるので、文書が替わっても変わらない。 */
+  audio: AudioSeen;
+  /** 音声の設定の欄を開いているか。画面だけの状態。文書が替わっても、開いたまま。 */
+  preferences: boolean;
 }
 
 export const INITIAL_SESSION: SessionState = {
@@ -46,7 +51,17 @@ export const INITIAL_SESSION: SessionState = {
   last: { line: requestToCli(SHOW) },
   waiting: null,
   selected: null,
+  audio: NO_AUDIO,
+  preferences: false,
 };
+
+/** 音声について、画面に起きること: アプリからの知らせ、読んだ報告、読めなかった状態、一覧の読みの結果、欄の開け閉め。 */
+export type AudioNotice =
+  | { kind: "audio"; status: AudioStatus }
+  | { kind: "heard"; report: AudioReport }
+  | { kind: "unheard"; error: string }
+  | { kind: "listed"; listing: Listing }
+  | { kind: "preferences"; open: boolean };
 
 export type SessionEvent =
   | { kind: "loaded"; view: View }
@@ -54,7 +69,8 @@ export type SessionEvent =
   | { kind: "failed"; line: string; error: string; dropped: number; conflict?: SaveConflict }
   | { kind: "waiting"; request: Request }
   | { kind: "external"; view: View; request: Request }
-  | { kind: "selected"; at: Slot };
+  | { kind: "selected"; at: Slot }
+  | AudioNotice;
 
 /**
  * 届いた表示を採る。いま表示しているものより新しくなければ、何も変えない ({@link isNewer}):
@@ -73,13 +89,21 @@ function show(state: SessionState, view: View, last: LastRun): SessionState {
 /** 送らなかった操作の数を、行に添える (無ければ添えない)。 */
 const withDropped = (last: LastRun, dropped: number): LastRun => (dropped > 0 ? { ...last, dropped } : last);
 
+/**
+ * 音声の報告を採る (`audio_*` への答えに入っている)。表示の新しさ (通し番号) とは別に、音声の状態の番号で決める。
+ */
+function hearing(state: SessionState, report: AudioReport | undefined): SessionState {
+  const audio = seeReport(state.audio, report);
+  return audio === state.audio ? state : { ...state, audio };
+}
+
 export function sessionReducer(state: SessionState, event: SessionEvent): SessionState {
   switch (event.kind) {
     case "loaded":
       return show(state, event.view, state.last);
     case "ran": {
       // 答えが返った。もう待っていない。
-      const answered = { ...state, waiting: null };
+      const answered = { ...hearing(state, event.view.audio), waiting: null };
       const shown = show(answered, event.view, withDropped({ line: event.line }, event.dropped));
       // もっと新しい表示が出ていて、この答えを描かなくても、送らなかった操作があったことは知らせる。
       return shown === answered ? { ...answered, last: withDropped(state.last, event.dropped) } : shown;
@@ -104,6 +128,20 @@ export function sessionReducer(state: SessionState, event: SessionEvent): Sessio
       return show(state, event.view, { line: requestToCli(event.request), external: true });
     case "selected":
       return { ...state, selected: event.at };
+    case "audio": {
+      const audio = seeStatus(state.audio, event.status);
+      return audio === state.audio ? state : { ...state, audio };
+    }
+    case "heard":
+      return hearing(state, event.report);
+    case "unheard":
+      return { ...state, audio: seeStatusFailure(state.audio, event.error) };
+    case "listed": {
+      const audio = seeListing(state.audio, event.listing);
+      return audio === state.audio ? state : { ...state, audio };
+    }
+    case "preferences":
+      return { ...state, preferences: event.open };
     default:
       return event satisfies never;
   }
