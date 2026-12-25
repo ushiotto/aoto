@@ -43,7 +43,7 @@ test("without a source, the first effect can move and others can move before it"
 
 test("every parameter of the table is on exactly one row of its device", () => {
   const kinds = Array.from(new Set(PARAMETERS.map((parameter) => parameter.device)));
-  const rows = kinds.flatMap((kind) => rowsOf(kind));
+  const rows = kinds.flatMap((kind) => rowsOf({ kind, instrument: "sampler" }));
   const shown = [
     ...rows.map((row) => row.choice?.id).filter((id) => id !== undefined),
     ...rows.flatMap((row) => row.numbers).map((dial) => dial.param),
@@ -51,8 +51,14 @@ test("every parameter of the table is on exactly one row of its device", () => {
   expect(shown.toSorted()).toEqual(PARAMETERS.map((parameter) => parameter.id).toSorted());
 });
 
+test("the sampler's values are shown only while the source is the sampler, the loop's on one row", () => {
+  expect(rowsOf({ kind: "instrument", instrument: "saw" }).map((row) => row.key)).toEqual(["instrument"]);
+  const loop = rowsOf({ kind: "instrument", instrument: "sampler" }).find((row) => row.key === "smp_loop");
+  expect(loop?.numbers.map((dial) => dial.caption)).toEqual(["start", "end", "fade"]);
+});
+
 test("the EQ has a row per band, with its switch and the short names of its values", () => {
-  const rows = rowsOf("eq");
+  const rows = rowsOf({ kind: "eq" });
   expect(rows.map((row) => row.choice?.label)).toEqual([
     "Low cut",
     "Low shelf",
@@ -64,7 +70,7 @@ test("the EQ has a row per band, with its switch and the short names of its valu
   expect(rows[0]?.numbers.map((dial) => dial.caption)).toEqual(["freq", "Q"]);
   expect(rows[2]?.numbers.map((dial) => dial.caption)).toEqual(["freq", "gain", "Q"]);
   expect(rows[2]?.numbers[1]?.label).toBe("Bell 1 gain");
-  const saturator = rowsOf("saturator");
+  const saturator = rowsOf({ kind: "saturator" });
   expect(saturator[0]?.choice?.id).toBe("sat_shape");
   expect(saturator.flatMap((row) => row.numbers).map((dial) => dial.caption)).toEqual(["Drive", "Output", "Mix"]);
 });

@@ -21,7 +21,7 @@ interface Props {
 export function ParamRows(props: Props) {
   return (
     <div className="dials">
-      {rowsOf(props.device.kind).map((row) => (
+      {rowsOf(props.device).map((row) => (
         <Row key={row.key} row={row} {...props} />
       ))}
     </div>

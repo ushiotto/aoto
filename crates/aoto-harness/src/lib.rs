@@ -5,6 +5,8 @@
 //! - `tests/commands_to_file.rs` — コマンドで作った状態が、ファイルの検査を通り、鳴らせること
 //! - [`bench`] と `src/bin/aoto-bench.rs` — エンジンの性能の計測 (`scripts/bench.sh`)
 //! - [`projects`] — 指紋と計測が使う、決まったプロジェクト
+//! - [`sounds`] — そのプロジェクトが鳴らす、計算で作ったサンプル
 
 pub mod bench;
 pub mod projects;
+pub mod sounds;

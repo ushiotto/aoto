@@ -10,10 +10,13 @@ publish.workspace = true
 aoto-core.workspace = true
 aoto-file.workspace = true
 aoto-ipc.workspace = true
+# 読み込んだ音と、その置き場。
+aoto-pcm.workspace = true
 thiserror.workspace = true
 
 [dev-dependencies]
 aoto-ipc = { workspace = true, features = ["proptest"] }
+cap = { version = "0.1.2", features = ["stats"] }
 proptest = "1"
 serde_json.workspace = true
 

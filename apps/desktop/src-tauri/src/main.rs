@@ -463,9 +463,11 @@ fn main() -> ExitCode {
                 recovery.as_deref().map_err(String::as_str),
             );
             let (state, works) = state.with_jobs();
+            let (state, loads) = state.with_loads();
             state.launch_audio();
             app.manage(state);
             jobs::keep_working(handle.clone(), works);
+            jobs::keep_loading(handle.clone(), loads);
             closing::listen(&handle);
             keep_the_journal_flushed(handle.clone());
             keep_metering(handle.clone());

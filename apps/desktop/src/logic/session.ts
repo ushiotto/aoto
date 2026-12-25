@@ -80,6 +80,7 @@ export type SessionEvent =
   | { kind: "failed"; line: string; error: string; dropped: number }
   | { kind: "waiting"; request: Request }
   | { kind: "external"; view: View; request: Request }
+  | { kind: "samples"; view: View }
   | { kind: "moved"; change: PlayheadChange }
   | { kind: "selected"; at: Slot }
   | { kind: "chain"; track: TrackId | null; face?: PanelFace }
@@ -147,6 +148,9 @@ export function sessionReducer(state: SessionState, event: SessionEvent): Sessio
       return { ...state, waiting: requestToCli(event.request) };
     case "external":
       return show(working(state, event.view), event.view, { line: requestToCli(event.request), external: true });
+    case "samples":
+      // 誰かの操作ではないので、下の帯の行は変えない。
+      return show(state, event.view, state.last);
     case "moved":
       return {
         ...state,

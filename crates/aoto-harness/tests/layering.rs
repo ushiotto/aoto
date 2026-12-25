@@ -14,7 +14,7 @@ use serde_json::Value;
 ///
 /// 下の層ほど持てるものが少ない。ここに足す前に、その依存が本当にその層の仕事かを考える:
 /// - `aoto-core` は状態と Command だけ。I/O・スレッド・UI のクレートを入れない。
-/// - `aoto-engine` は `aoto-core` と、計画を音声スレッドに渡す待たない列 (`rtrb`) だけに依存する。
+/// - `aoto-engine` は `aoto-core` と、読み込んだ音 (`aoto-pcm`) と、計画を音声スレッドに渡す待たない列 (`rtrb`) だけに依存する。
 ///   音声スレッドで動くので I/O のクレートを入れない。
 /// - `aoto-app` はファイルの読み書きまで。スレッド・音声デバイス・ウィンドウのクレートを入れない。
 /// - `aoto-cli` と `aoto-desktop` は `aoto-file` に依存しない。文書を開く・変える・保存するのは
@@ -27,7 +27,10 @@ const ALLOWED: &[(&str, &[&str])] = &[
     ),
     ("aoto-audiofile", &["thiserror"]),
     ("aoto-midifile", &["thiserror"]),
-    ("aoto-engine", &["aoto-core", "rtrb", "serde"]),
+    // 読み込んだ音 (デコード済みのサンプル) と、その置き場。置く側 (aoto-file、aoto-app) と鳴らす側 (aoto-engine) の
+    // 両方が使うので、どちらでもないところに置く。
+    ("aoto-pcm", &["aoto-core"]),
+    ("aoto-engine", &["aoto-core", "aoto-pcm", "rtrb", "serde"]),
     (
         "aoto-file",
         // sha2: ファイルの中身の同一性 (長さと SHA-256)。計算だけで、I/O を持たない。
@@ -37,6 +40,7 @@ const ALLOWED: &[(&str, &[&str])] = &[
         &[
             "aoto-audiofile",
             "aoto-core",
+            "aoto-pcm",
             "rustix",
             "serde",
             "serde_json",
@@ -57,7 +61,13 @@ const ALLOWED: &[(&str, &[&str])] = &[
     ),
     (
         "aoto-app",
-        &["aoto-core", "aoto-file", "aoto-ipc", "thiserror"],
+        &[
+            "aoto-core",
+            "aoto-file",
+            "aoto-ipc",
+            "aoto-pcm",
+            "thiserror",
+        ],
     ),
     (
         "aoto-cli",
@@ -67,7 +77,9 @@ const ALLOWED: &[(&str, &[&str])] = &[
             "aoto-core",
             "aoto-engine",
             "aoto-ipc",
+            "aoto-pcm",
             "clap",
+            "serde",
             "serde_json",
             "thiserror",
         ],
@@ -79,6 +91,7 @@ const ALLOWED: &[(&str, &[&str])] = &[
             "aoto-core",
             "aoto-engine",
             "aoto-ipc",
+            "aoto-pcm",
             "cpal",
             "serde",
             "serde_json",
@@ -88,7 +101,13 @@ const ALLOWED: &[(&str, &[&str])] = &[
     ),
     (
         "aoto-harness",
-        &["aoto-core", "aoto-engine", "serde", "serde_json"],
+        &[
+            "aoto-core",
+            "aoto-engine",
+            "aoto-pcm",
+            "serde",
+            "serde_json",
+        ],
     ),
 ];
 

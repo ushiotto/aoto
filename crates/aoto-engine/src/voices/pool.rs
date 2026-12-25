@@ -1,8 +1,8 @@
 //! トラック 1 つぶんの発音プール。決まりは [`super`] に書いてある。
 
-use aoto_core::{ClipId, Instrument, NoteId, MAX_NOTES_PER_CLIP};
+use aoto_core::{ClipId, NoteId, MAX_NOTES_PER_CLIP};
 
-use super::source::{Fade, Tuning, Voice};
+use super::source::{Bus, Fade, Source, Tuning, Voice};
 use super::{Census, VOICES_PER_TRACK};
 use crate::plan::{ClipPlan, PlannedNote};
 
@@ -16,7 +16,7 @@ const _: () = assert!(
 );
 
 /// 発音 1 つぶんの置き場。
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 struct Slot {
     /// 鳴っている発音。空いていれば `None`。
     voice: Option<Voice>,
@@ -201,7 +201,19 @@ impl Pool {
         while self.held.head != NONE {
             self.release(self.held.head, tuning);
         }
+        self.stop_released(tuning);
         self.clip = None;
+    }
+
+    /// 離したあとも鳴り続けている発音 (サンプラーのワンショット) を止める。鳴らしていたクリップが止まったか替わった。
+    fn stop_released(&mut self, tuning: &Tuning) {
+        let mut at = self.released.head;
+        while let Some(slot) = self.slots.get_mut(usize::from(at)) {
+            at = slot.next;
+            if let Some(voice) = slot.voice.as_mut() {
+                voice.stop(tuning);
+            }
+        }
     }
 
     /// 番号 `index` の、押さえている発音を離す。
@@ -338,7 +350,7 @@ impl Pool {
             self.released.head
         };
         let slot = self.slots.get_mut(usize::from(victim))?;
-        let voice = slot.voice?;
+        let voice = slot.voice.take()?;
         // まだ 1 フレームも鳴っていない発音と、鳴り終わった発音は、消すものがない。そのまま入れ替える。
         if !slot.fresh && !voice.done() {
             // 消えていく発音の置き場が、すべてふさがっている (1 ms のあいだに、鳴っている発音の横取りが
@@ -347,6 +359,7 @@ impl Pool {
             let Some((place, tail)) =
                 place.and_then(|place| Some((place, self.tails.get_mut(usize::from(place))?)))
             else {
+                slot.voice = Some(voice);
                 self.census.rejected += 1;
                 return None;
             };
@@ -354,7 +367,6 @@ impl Pool {
             self.fading |= bit(place);
         }
         let held = slot.held;
-        slot.voice = None;
         slot.held = false;
         if held {
             if let Some(holder) = self.holder.get_mut(slot.index) {
@@ -377,11 +389,12 @@ impl Pool {
         index: usize,
         note: &PlannedNote,
         on: u64,
-        instrument: Instrument,
+        source: &Source,
         tuning: &Tuning,
     ) {
-        let voice = Voice::start(instrument, note, tuning);
-        self.hold(index, note, on, voice, tuning);
+        if let Some(voice) = Voice::start(source, note, tuning) {
+            self.hold(index, note, on, voice, tuning);
+        }
     }
 
     /// 添字 `index` のノート `note` は、`age` フレーム前に発音していた。次に書くフレームで、途中から鳴らし始める。
@@ -391,11 +404,11 @@ impl Pool {
         index: usize,
         note: &PlannedNote,
         on: u64,
-        instrument: Instrument,
+        source: &Source,
         tuning: &Tuning,
         age: u64,
     ) {
-        if let Some(voice) = Voice::resume(instrument, note, tuning, age) {
+        if let Some(voice) = Voice::resume(source, note, tuning, age) {
             self.hold(index, note, on, voice, tuning);
         }
     }
@@ -481,14 +494,17 @@ impl Pool {
                 _ => self.release(this, tuning),
             }
         }
+        if same.is_none() && self.clip.is_some() {
+            self.stop_released(tuning);
+        }
         self.clip = clip.map(ClipPlan::id);
         clip.is_some() && same.is_none()
     }
 
-    /// 鳴っている発音の次の `out.len()` フレームを、置き場の番号の順に `out` に足す (押さえている発音と余韻が先、
+    /// 鳴っている発音の、次の `out` の長さだけのフレームを、置き場の番号の順に `out` に足す (押さえている発音と余韻が先、
     /// 横取りされて消えていく発音が後)。鳴り終わった置き場は空ける。
-    /// 返すのは、音を足したフレーム数 (最後の発音が鳴り終わるまで。まだ鳴っていれば `out.len()`)。
-    pub(crate) fn render(&mut self, out: &mut [f64]) -> usize {
+    /// 返すのは、音を足したフレーム数 (最後の発音が鳴り終わるまで。まだ鳴っていれば `out` の長さ)。
+    pub(crate) fn render(&mut self, out: &mut Bus<'_>) -> usize {
         let mut lived = 0;
         let mut bits = self.voiced;
         while bits != 0 {
@@ -534,9 +550,9 @@ impl Pool {
 
 #[cfg(test)]
 mod tests {
-    use aoto_core::{Instrument, SampleRate, Session};
+    use aoto_core::{SampleRate, Session};
 
-    use super::{ClipPlan, Pool, Tuning};
+    use super::{ClipPlan, Pool, Source, Tuning};
 
     /// 消音は、同じ拍で発音したものだけを離す: 前の起動や、前の回の消音があとから来ても、新しい発音は鳴り続ける。
     /// いまのエンジンの呼ぶ順では起きないが、発音の見分け方の決まりなので、ここで確かめる。
@@ -551,8 +567,8 @@ mod tests {
         let playing = || {
             let mut pool = Pool::new();
             pool.reconcile(Some(&clip), 0, &tuning);
-            pool.note_on(0, &note, note.start, Instrument::Saw, &tuning);
-            pool.note_on(0, &note, again, Instrument::Saw, &tuning);
+            pool.note_on(0, &note, note.start, &Source::Saw, &tuning);
+            pool.note_on(0, &note, again, &Source::Saw, &tuning);
             assert_eq!(pool.held().count(), 1);
             pool
         };

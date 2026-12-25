@@ -118,6 +118,10 @@ pub enum Command {
     TrackStop { track: TrackRef },
     /// トラックの再生を、境界を待たずに止める (エフェクトの余韻は、聞こえなくなるまで鳴る)。待っている起動も取り消す (再生のコマンド)
     TrackStopNow { track: TrackRef },
+    /// トラックの音源をサンプラーにして、asset の音を鳴らす (アセットの足し方は asset-import)
+    TrackSetSample { track: TrackRef, asset: AssetRef },
+    /// トラックのサンプラーのサンプルを外す (サンプラーのまま、鳴らなくなる)
+    TrackClearSample { track: TrackRef },
     /// シーンを末尾に追加する
     SceneAdd { name: String },
     /// シーンを、次の境界で起動する (その行にクリップがないトラックの扱いは launch-set-empty-slots。再生のコマンド)
@@ -370,6 +374,8 @@ impl Command {
             | Self::DeviceMove { .. }
             | Self::DeviceSetBypass { .. }
             | Self::DeviceSetParam { .. }
+            | Self::TrackSetSample { .. }
+            | Self::TrackClearSample { .. }
             | Self::TrackSetMix { .. }
             | Self::TrackSetMute { .. }
             | Self::TrackSetSolo { .. }

@@ -1,6 +1,13 @@
 import { useEffect, useEffectEvent } from "react";
-import { onExternalChange, onJobChanged, onJobEnded, onPlayheadMoved, onProtectionChanged } from "../api";
-import type { ExternalChange, Job, JobChange, JobEnd, PlayheadChange, ProtectionChange } from "../types";
+import {
+  onExternalChange,
+  onJobChanged,
+  onJobEnded,
+  onPlayheadMoved,
+  onProtectionChanged,
+  onSamplesChanged,
+} from "../api";
+import type { ExternalChange, Job, JobChange, JobEnd, PlayheadChange, ProtectionChange, View } from "../types";
 import { useJobWatch } from "./useJobWatch";
 
 interface Handlers {
@@ -16,6 +23,8 @@ interface Handlers {
   onJob: (change: JobChange) => void;
   /** 画面が始めた仕事が終わった。 */
   onJobEnd: (end: JobEnd) => void;
+  /** サンプラーの音の、読み込みの状態が変わった。 */
+  onSamples: (view: View) => void;
 }
 
 /** 購読できなかったとき、もう 1 度試すまでの間隔 (ミリ秒)。 */
@@ -39,6 +48,7 @@ export function useViewSync(job: Job | null, handlers: Handlers): void {
   const onProtection = useEffectEvent(handlers.onProtection);
   const onJob = useEffectEvent(handlers.onJob);
   const onJobEnd = useEffectEvent(handlers.onJobEnd);
+  const onSamples = useEffectEvent(handlers.onSamples);
   useEffect(() => {
     let unmounted = false;
     let retry: ReturnType<typeof setTimeout> | undefined;
@@ -65,6 +75,7 @@ export function useViewSync(job: Job | null, handlers: Handlers): void {
       () => onProtectionChanged(onProtection),
       () => onJobChanged(onJob),
       () => onJobEnded(onJobEnd),
+      () => onSamplesChanged(onSamples),
     ]);
     return () => {
       unmounted = true;

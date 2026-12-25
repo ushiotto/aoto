@@ -3,10 +3,14 @@ import type { Unit } from "../types";
 import { clamp, descriptor, gaugeOf, numberRange, type KnobParam } from "./chain";
 import type { Direction } from "./trackCommands";
 
-/** 「オフ」を持つパラメータ (クラッシャー) の、つまみの右端に取るオフの幅。オフは、いちばん細かい値の隣に置く。 */
+/**
+ * 「オフ」を持つパラメータの、つまみの端に取るオフの幅。オフは、いちばん効かない値の隣に置く: クラッシャーは、いちばん細かい値の隣
+ * (右端)、時間は、いちばん短い値の隣 (左端)。
+ */
 const OFF_SHARE = 0.06;
+const offAtTop = (param: KnobParam) => gaugeOf(param).unit !== "ms";
 
-const UNITS: Readonly<Record<Unit, string>> = { db: "dB", hz: "Hz", bits: "bit", none: "" };
+const UNITS: Readonly<Record<Unit, string>> = { db: "dB", hz: "Hz", bits: "bit", ms: "ms", cents: "cent", none: "" };
 
 /**
  * アプリが持っている値 (32-bit float) を書く、いちばん短い 10 進の数。CLI (`aoto show`) が出すのと同じ数になる:
@@ -46,26 +50,32 @@ export function rounded(param: KnobParam, value: number, fine: boolean): number 
 /** 値の、つまみの上での位置 (0 から 1)。周波数と Q は対数の目盛り。 */
 export function positionOf(param: KnobParam, value: number): number {
   const { min, max, off } = range(param);
-  if (value === off) return 1;
+  if (value === off) return offAtTop(param) ? 1 : 0;
   const inside = Math.min(max, Math.max(min, value));
   const share = isLogarithmic(param) ? Math.log(inside / min) / Math.log(max / min) : (inside - min) / (max - min);
-  return off === null ? share : share * (1 - OFF_SHARE);
+  if (off === null) return share;
+  return share * (1 - OFF_SHARE) + (offAtTop(param) ? 0 : OFF_SHARE);
 }
 
 /** つまみの位置 (0 から 1。外は端に寄せる) にある値。 */
 export function valueAt(param: KnobParam, position: number, fine: boolean): number {
   const { min, max, off } = range(param);
   const at = Math.min(1, Math.max(0, position));
-  if (off !== null && at > 1 - OFF_SHARE / 2) return off;
-  const share = off === null ? at : Math.min(1, at / (1 - OFF_SHARE));
+  // オフの端から測った位置。
+  const away = offAtTop(param) ? 1 - at : at;
+  if (off !== null && away < OFF_SHARE / 2) return off;
+  const inside = Math.max(0, (away - OFF_SHARE) / (1 - OFF_SHARE));
+  const above = offAtTop(param) ? 1 - inside : inside;
+  const share = off === null ? at : above;
   return rounded(param, isLogarithmic(param) ? min * (max / min) ** share : min + share * (max - min), fine);
 }
 
-/** キー 1 回ぶん動かした値 (`fine` なら細かく)。端で動かないときは null。オフは、いちばん上の値の 1 つ上。 */
+/** キー 1 回ぶん動かした値 (`fine` なら細かく)。端で動かないときは null。オフは、端の値の 1 つ外。 */
 export function nudged(param: KnobParam, now: number, direction: Direction, fine: boolean): number | null {
-  const { max, off } = range(param);
-  if (now === off) return direction === 1 ? null : max;
-  if (off !== null && now === max && direction === 1) return off;
+  const { min, max, off } = range(param);
+  const [edge, outward] = offAtTop(param) ? [max, 1] : [min, -1];
+  if (now === off) return direction === outward ? null : edge;
+  if (off !== null && now === edge && direction === outward) return off;
   const current = exact(now);
   let moved = current;
   if (isInteger(param)) moved += direction;

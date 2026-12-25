@@ -121,6 +121,7 @@
 mod document;
 mod jobs;
 mod recovery;
+mod samples;
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -147,6 +148,8 @@ use jobs::{Commit, Jobs, Plan, Prepared, Running};
 pub use jobs::{Finished, Stopped, Work, Worker, COMMIT_WAIT};
 use recovery::Recovery;
 pub use recovery::{PENDING_LIMIT_BYTES, SYNC_EVERY};
+use samples::Library;
+pub use samples::{gather, Gathered, Load, Loaded, SampleLoader, SAMPLE_BUDGET_BYTES};
 
 /// 依頼が通らなかった理由。
 #[derive(Debug, thiserror::Error)]
@@ -399,6 +402,8 @@ pub struct App {
     held: Held,
     /// 復旧用の記録のフォルダ (使えなかったときも)。この中には保存しない。
     recovery_area: Option<PathBuf>,
+    /// サンプラーが鳴らす音の、置き場と読み込み。
+    library: Library,
 }
 
 /// 依頼が、音声ファイルについてしたこと ([`View`] に載せる)。
@@ -410,12 +415,13 @@ struct AssetWork {
     of: Option<Box<ResultOf>>,
 }
 
-/// [`App::execute`] に渡すもの: 依頼か、準備の終わった仕事 ([`Finished`])。どちらも、そのまま渡せる。
+/// [`App::execute`] に渡すもの: 依頼、準備の終わった仕事 ([`Finished`])、読み込んだ音 ([`Loaded`])。どれも、そのまま渡せる。
 pub struct Order<'r>(Asked<'r>);
 
 enum Asked<'r> {
     Request(&'r Request),
     Finished(Box<Finished>),
+    Loaded(Loaded),
 }
 
 impl<'r> From<&'r Request> for Order<'r> {
@@ -427,6 +433,12 @@ impl<'r> From<&'r Request> for Order<'r> {
 impl From<Finished> for Order<'_> {
     fn from(finished: Finished) -> Self {
         Self(Asked::Finished(Box::new(finished)))
+    }
+}
+
+impl From<Loaded> for Order<'_> {
+    fn from(loaded: Loaded) -> Self {
+        Self(Asked::Loaded(loaded))
     }
 }
 
@@ -551,6 +563,7 @@ impl App {
             quitting: false,
             held: Held::default(),
             recovery_area: None,
+            library: Library::new(),
         };
         app.hold_assets();
         app.sound.publish(&app.document);
@@ -562,6 +575,46 @@ impl App {
     pub fn with_worker(mut self, worker: impl Worker + 'static) -> Self {
         self.jobs.worker = Some(Box::new(worker));
         self
+    }
+
+    /// サンプラーが鳴らす音の読み込みを `loader` に任せる ([`SampleLoader`])。いま要る音は、合わせて `budget` バイトまで
+    /// (アプリでは [`SAMPLE_BUDGET_BYTES`])。すぐに、いまの文書の音を読みはじめる。
+    /// 任せる先のないアプリは、音を読み込まない (サンプラーのトラックは無音で、[`View::samples`] は空)。
+    #[must_use]
+    pub fn with_loader(mut self, loader: impl SampleLoader + 'static, budget: u64) -> Self {
+        self.library.load_with(loader, budget);
+        self.load_samples();
+        self
+    }
+
+    /// いまの文書に要る音のうち、まだないものの読み込みを進める。どの依頼のあとにも呼ぶ。
+    fn load_samples(&mut self) {
+        if self.quitting {
+            self.library.stop();
+            return;
+        }
+        let (document, recovery) = (&self.document, &self.recovery);
+        let folder = || asset_folder(document, recovery).ok();
+        (self.library).load_next(&self.files, document.session().project(), folder);
+    }
+
+    /// 読み込みが 1 つ終わった。鳴らすものが増えたら、鳴らす側へ渡す。
+    fn loaded(&mut self, loaded: Loaded) -> View {
+        if self.library.take(loaded) {
+            self.sequence = self.sequence.saturating_add(1);
+            if self.lend_samples() {
+                self.sound.publish(&self.document);
+            }
+        }
+        self.view()
+    }
+
+    /// いまの文書が使う音を、文書に持たせる。返すのは、変わったか。
+    fn lend_samples(&mut self) -> bool {
+        let samples = (self.library).lend(self.document.session().project());
+        let changed = samples != *self.document.samples();
+        self.document.lend(samples);
+        changed
     }
 
     /// 進んでいる仕事と、その進み具合。
@@ -580,9 +633,15 @@ impl App {
     ///
     /// アプリ本体が、時間を決めて呼ぶ (編集が続かないあいだに電源が切れても、失われるのがその時間ぶんで済むように)。
     /// 書き出すものがなければ、何もしない。
+    ///
+    /// サンプラーの音が、前の音の空けるはずの場所を待っていれば ([`aoto_ipc::SampleStatus::Waiting`])、それも進める: 前の音を
+    /// 鳴らし終えるのは、依頼のないときにも起こる。
     pub fn flush(&mut self) {
         if let Ok(recovery) = &mut self.recovery {
             recovery.flush();
+        }
+        if self.library.is_waiting() {
+            self.load_samples();
         }
     }
 
@@ -631,6 +690,7 @@ impl App {
     pub fn view(&self) -> View {
         let session = self.document.session();
         let assets = self.asset_states();
+        let samples = (self.library).states(session.project(), self.document.samples());
         // 位置とスロットも、書き出しが鳴らす再生の状態も、1 度だけ読んだ同じ報告から作る。セッションは進めない (読むだけ)。
         let heard = self.sound.playhead(&self.document);
         let runtime = heard.as_ref().map_or_else(
@@ -658,7 +718,9 @@ impl App {
             recovered: self.document.recovered().cloned(),
             audio: None,
             asset_help: self.asset_help(&assets),
+            asset_folder: self.shown_asset_folder(&assets),
             assets,
+            samples,
             left_behind: None,
             asset_report: None,
             refused_routes: session.project().refused_routes(),
@@ -714,11 +776,7 @@ impl App {
 
     /// いまの文書の音声ファイルのフォルダ: 保存してあれば、その隣。まだなら、復旧用の記録の隣。
     fn asset_folder(&self) -> Result<AssetFolder, Error> {
-        Ok(match (self.document.path(), &self.recovery) {
-            (Some(path), _) => AssetFolder::of_project(path)?,
-            (None, Ok(recovery)) => recovery.assets_of(self.document.id())?,
-            (None, Err(_)) => return Err(FileError::from(AssetError::NoFolder).into()),
-        })
+        asset_folder(&self.document, &self.recovery)
     }
 
     /// いまの文書の音声ファイルのフォルダを押さえる。もう押さえてあれば、何もしない。
@@ -727,6 +785,12 @@ impl App {
             Ok(folder) => self.held.follow(&folder),
             Err(_) => self.held.release(),
         }
+    }
+
+    /// 音声ファイルを使っているときの、そのフォルダ。
+    fn shown_asset_folder(&self, states: &[AssetState]) -> Option<String> {
+        let folder = self.asset_folder().ok().filter(|_| !states.is_empty())?;
+        Some(folder.path().to_string_lossy().into_owned())
     }
 
     /// 足りない音声ファイルがあるときの、探したフォルダと、戻し方。
@@ -1277,8 +1341,10 @@ impl App {
         let done = match order.into().0 {
             Asked::Request(request) => self.request(request),
             Asked::Finished(finished) => self.finish(*finished),
+            Asked::Loaded(loaded) => Ok(self.loaded(loaded)),
         };
         self.stop_if_overtaken();
+        self.load_samples();
         done.map(|view| View {
             // やめたことは、やめさせた依頼の答えにも出る。
             job: view
@@ -1473,6 +1539,10 @@ impl App {
         if !matches!(request.class(), RequestClass::Read | RequestClass::Check) {
             self.sequence = self.sequence.saturating_add(1);
         }
+        if may_mend_samples(request) {
+            self.library.retry();
+        }
+        self.lend_samples();
         if reaches_the_sound(request) {
             self.sound.publish(&self.document);
         }
@@ -1506,6 +1576,18 @@ fn without_folder(error: &Error) -> AssetCheck {
         Error::File(FileError::Asset(AssetError::NoFolder)) => AssetCheck::Missing,
         _ => AssetCheck::Unreadable,
     }
+}
+
+/// [`App::asset_folder`]。
+fn asset_folder(
+    document: &Document,
+    recovery: &Result<Recovery, String>,
+) -> Result<AssetFolder, Error> {
+    Ok(match (document.path(), recovery) {
+        (Some(path), _) => AssetFolder::of_project(path)?,
+        (None, Ok(recovery)) => recovery.assets_of(document.id())?,
+        (None, Err(_)) => return Err(FileError::from(AssetError::NoFolder).into()),
+    })
 }
 
 /// いま使われている音声ファイルすべてと、プロジェクトが使っているもの。プロジェクトファイルの中身は、`aoto-file` が足す。
@@ -1646,6 +1728,22 @@ fn reaches_the_sound(request: &Request) -> bool {
         | Request::Open { .. }
         | Request::Recover { .. } => true,
     }
+}
+
+/// 通った依頼が、読めなかった音を読めるようにしたかもしれないか。ファイルの長さが変わらない直し方は、見ただけでは分からない
+/// ので、ここで読み直す (`asset-verify` は、直したと言うための依頼にもなる)。
+fn may_mend_samples(request: &Request) -> bool {
+    matches!(
+        request,
+        Request::AssetVerify
+            | Request::AssetImport { .. }
+            | Request::AssetLocate { .. }
+            | Request::AssetCollect { .. }
+            | Request::AssetRestore { .. }
+            | Request::New { .. }
+            | Request::Open { .. }
+            | Request::Recover { .. }
+    )
 }
 
 /// プロジェクトファイル `path` に対して、依頼を 1 つ実行する ([`ProjectFile::execute`])。

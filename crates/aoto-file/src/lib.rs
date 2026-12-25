@@ -16,6 +16,7 @@ pub mod progress;
 mod quarantine;
 pub mod recovery;
 pub mod removal;
+mod samples;
 pub mod save;
 mod temporary;
 mod unique;
@@ -38,6 +39,7 @@ pub use format::{FormatError, CURRENT_VERSION};
 pub use identity::Identify;
 pub use progress::Progress;
 pub use quarantine::Quarantined;
+pub use samples::Unloaded;
 pub use save::{Belief, Conflict, Place, Target, LOCK_WAIT};
 pub use validation::{InvalidFile, MAX_FILE_BYTES};
 

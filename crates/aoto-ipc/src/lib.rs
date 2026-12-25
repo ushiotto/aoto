@@ -527,6 +527,12 @@ pub struct AssetAnswer {
     /// `asset_report` の `verified`。なければ、項目ごと出ない。
     #[serde(default, rename = "asset_files", skip_serializing_if = "Vec::is_empty")]
     pub assets: Vec<AssetState>,
+    /// 音声ファイルを使っているとき: そのフォルダ。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub asset_folder: Option<String>,
+    /// サンプラーが鳴らす音の、読み込みの状態 ([`View::samples`])。プロジェクトファイルに対する実行では、出ない。
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub samples: Vec<SampleState>,
     /// 足りないファイルがあるとき: 探したフォルダと、戻し方。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub asset_help: Option<String>,
@@ -564,6 +570,8 @@ impl From<&View> for AssetAnswer {
     fn from(view: &View) -> Self {
         Self {
             assets: view.assets.clone(),
+            asset_folder: view.asset_folder.clone(),
+            samples: view.samples.clone(),
             asset_help: view.asset_help.clone(),
             left_behind: view.left_behind.clone(),
             asset_report: view.asset_report.clone(),
@@ -1021,7 +1029,7 @@ pub enum SendError {
 /// 既定のソケットの名前にも入る ([`default_socket_name`]) ので、版の違う CLI とアプリは、ふつうは互いを見つけない。
 ///
 /// 形を変えたら 1 上げる。上げ忘れると `tests/protocol.rs` が落ちる。
-pub const PROTOCOL_VERSION: u32 = 19;
+pub const PROTOCOL_VERSION: u32 = 20;
 
 /// 版 `version` のアプリが、既定で待ち受けるソケットの名前。版が違えば名前も違う。
 /// 版 1 (この数ができる前) の名前は `aoto.sock`。
@@ -1324,6 +1332,16 @@ pub struct View {
     #[serde(default, rename = "asset_files", skip_serializing_if = "Vec::is_empty")]
     #[cfg_attr(feature = "ts", ts(as = "Option<Vec<AssetState>>", optional))]
     pub assets: Vec<AssetState>,
+    /// 音声ファイルを使っているとき: そのフォルダ。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub asset_folder: Option<String>,
+    /// サンプラーが使っている音 (`project.assets` と同じ順) の、読み込みの状態。`ready` のほかは、そのトラックは鳴らない。
+    /// `asset_files` はファイルが**いま**どう見えるか、こちらは鳴らす側が何を持っているか: 読み込んだあとにファイルがなくなっても、
+    /// 鳴りつづける。使っている音がないか、音を読み込まないアプリなら、項目ごと出ない。
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "ts", ts(as = "Option<Vec<SampleState>>", optional))]
+    pub samples: Vec<SampleState>,
     /// 足りない音声ファイルがあるとき: 探したフォルダと、戻し方。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
@@ -1373,6 +1391,43 @@ pub struct AssetState {
     pub state: AssetStatus,
     /// `state` を、どこまで見て言っているか。
     pub checked: AssetDepth,
+}
+
+/// サンプラーが使っている音 1 つの、読み込みの状態。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
+pub struct SampleState {
+    pub asset: AssetId,
+    pub state: SampleStatus,
+    /// 読み込んだときの大きさ (バイト)。読み込んでいなくても、要る大きさ。
+    #[cfg_attr(feature = "ts", ts(type = "number"))]
+    pub bytes: u64,
+    /// 数でない値 (NaN・無限大) だったので、0 にして鳴らしているサンプルの数。
+    #[cfg_attr(feature = "ts", ts(type = "number"))]
+    pub broken_samples: u64,
+}
+
+/// サンプラーの音が、鳴らせるか。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
+#[serde(rename_all = "snake_case")]
+pub enum SampleStatus {
+    /// 読み込んでいる・順番を待っている。
+    Loading,
+    /// 前に選んでいた音をまだ鳴らしているので、置く場所が空くのを待っている。空けば、読み込む。
+    Waiting,
+    /// 鳴らせる。
+    Ready,
+    /// ファイルがない。
+    Missing,
+    /// ファイルの中身が、参照の言う音ではない。
+    Damaged,
+    /// ファイルを読めない。
+    Unreadable,
+    /// いま使う音を合わせると、上限を超える。トラックの順で、入らなかったもの。
+    OverBudget,
+    /// メモリを確保できない。
+    NoMemory,
 }
 
 /// 音声ファイルを、どこまで確かめたか。

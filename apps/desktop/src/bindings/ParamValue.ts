@@ -3,9 +3,10 @@ import type { BandSwitch } from "./BandSwitch";
 import type { Distortion } from "./Distortion";
 import type { Filter } from "./Filter";
 import type { Instrument } from "./Instrument";
+import type { SampleMode } from "./SampleMode";
 import type { SatShape } from "./SatShape";
 
 /**
  * パラメータの値。
  */
-export type ParamValue = number | Instrument | Distortion | Filter | BandSwitch | SatShape;
+export type ParamValue = number | Instrument | Distortion | Filter | BandSwitch | SatShape | SampleMode;

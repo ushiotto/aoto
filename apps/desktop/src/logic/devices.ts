@@ -1,6 +1,16 @@
 // デバイスチェーンの欄で使う、デバイスの一覧・部品の並び・Command。DOM に依存しない。
 import { CHOICES, LATENCY_FRAMES, PARAMETERS } from "../parameters";
-import type { Device, DeviceId, DeviceKind, ParamDescriptor, ParamId, ParamValue, Project, Track } from "../types";
+import type {
+  Device,
+  DeviceId,
+  DeviceKind,
+  Instrument,
+  ParamDescriptor,
+  ParamId,
+  ParamValue,
+  Project,
+  Track,
+} from "../types";
 import type { Intent, ScreenCommand } from "./action";
 import type { Direction } from "./trackCommands";
 
@@ -51,13 +61,19 @@ export interface Dial {
   caption: string;
 }
 
+/** 音源のパラメータのうち、いま選んである音源に効くもの。サンプラーのものは、サンプラーのときだけ出す。 */
+const applies = (device: Pick<Device, "kind"> & { instrument?: Instrument }, param: ParamId): boolean =>
+  !param.startsWith("smp_") || device.instrument === "sampler";
+
 /**
- * その種類のデバイスの部品を、表の順のまま行にまとめる。名前が「選ぶパラメータの名前 + 何か」のもの (EQ のバンドの
+ * そのデバイスの部品を、表の順のまま行にまとめる。名前が「選ぶパラメータの名前 + 何か」のもの (EQ のバンドの
  * 周波数・ゲイン・Q) は、そのパラメータの行に入り、ほかは 1 つで 1 行になる。
  */
-export function rowsOf(kind: DeviceKind): ParamRow[] {
+export function rowsOf(device: Pick<Device, "kind"> & { instrument?: Instrument }): ParamRow[] {
   const rows: (ParamRow & { numbers: Dial[] })[] = [];
-  for (const parameter of PARAMETERS.filter((candidate) => candidate.device === kind)) {
+  for (const parameter of PARAMETERS.filter(
+    (candidate) => candidate.device === device.kind && applies(device, candidate.id),
+  )) {
     const { id, label } = parameter;
     if ("choices" in parameter.range) {
       rows.push({ key: id, choice: parameter, numbers: [] });
