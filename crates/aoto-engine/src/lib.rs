@@ -181,6 +181,17 @@ impl Slots {
         }
     }
 
+    /// 当てた世代 `applied` のあとで録音の対象から外れたトラックの、弾いた音を離す (いまは入れ直してあっても)。
+    fn disarm(&mut self, plan: &RenderPlan, applied: u64, tuning: &Tuning) {
+        for (track, route) in plan.tracks().iter().zip(&self.route) {
+            if let Some(played) = self.played.get_mut(*route) {
+                if track.disarmed > applied {
+                    played.release_all(tuning);
+                }
+            }
+        }
+    }
+
     /// 計画の起動の依頼のうち、まだ当てていないもの (世代が `applied` より新しいもの) を当てる。1 度なくなったトラックの音は、
     /// エフェクトの余韻 (`chains`。計画の並び順) も捨てる。
     fn launch(&mut self, plan: &RenderPlan, applied: u64, now: &Now, chains: &mut [Chain]) {
@@ -262,9 +273,6 @@ impl Slots {
             ) else {
                 continue;
             };
-            if !track.armed {
-                played.release_all(tuning);
-            }
             if whose == Whose::Changed && *sounded == lane.active.map_or(0, |own| own.launch) {
                 continue;
             }
@@ -695,6 +703,7 @@ impl Engine {
             // エフェクトの置き場を受け取る前に、まっさらにしておく。
             self.generation = Some(plan.generation());
             self.clear_tracks();
+            self.keys.forget();
             self.metronome.cut();
             self.transport.open();
             self.launched = 0;
@@ -742,6 +751,7 @@ impl Engine {
                 seeks: transport.seeks,
                 sought,
             };
+            self.slots.disarm(plan, self.launched, &self.tuning);
             self.slots
                 .launch(plan, self.launched, &now, &mut self.chains);
             self.launched = plan.launches();

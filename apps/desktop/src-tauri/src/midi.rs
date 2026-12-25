@@ -3,7 +3,9 @@
 //! 機器には [`Backend`] を通してしか触らないので、すべて機器なしで検査できる (`midi_tests.rs` と [`mock`])。
 //!
 //! - 使う入力は、アプリの設定 ([`MidiInputs`])。既定は、つながっているものすべて。
-//! - つなぎ・抜きは、一覧を刻みで調べて気づく ([`Controller::refresh`])。
+//! - つなぎ・抜きは、一覧を刻みで調べて気づく ([`Controller::refresh`])。ID はつなぎ直しても同じなので、いつのつながりかも
+//!   一緒に見る ([`Found::arrival`]): 調べるあいだに抜いて戻した入力も、閉じて、開き直す。
+//! - 使う入力の変更は、断るなら、つながりを 1 つも変えない ([`Controller::request`])。
 //! - 入力がなくなったら (抜かれた、使わない設定になった)、閉じてから、その入力の鍵を離す ([`LiveDeed::Release`])。
 //!   閉じたあとに遅れて来たコールバックは、何も送らない ([`Intake::receive`])。
 //! - 弾いた音は、`App` を通らない: 文書も再生の状態も変えないので、編集の実行を待たず、待たせもしない。
@@ -28,6 +30,8 @@ pub struct Found {
     /// つなぎ直しても変わらない名前。
     pub id: String,
     pub name: String,
+    /// いつのつながりか。抜けて戻った入力は、前と違う番号になる。
+    pub arrival: u32,
 }
 
 /// MIDI の機器の層。
@@ -71,8 +75,19 @@ pub struct Intake {
 }
 
 impl Intake {
-    /// `at` (ホストの時計、ナノ秒) に `bytes` が届いた。
-    pub fn receive(&mut self, at: u64, bytes: &[u8]) {
+    /// `hub` に送るだけのもの。
+    #[cfg(test)]
+    pub fn to(hub: Arc<Hub>) -> Self {
+        Self {
+            parser: MidiParser::new(),
+            source: LiveSource(1),
+            hub,
+            activity: Shared::default(),
+        }
+    }
+
+    /// `at` (ホストの時計、ナノ秒。分からなければ `None`) に `bytes` が届いた。
+    pub fn receive(&mut self, at: Option<u64>, bytes: &[u8]) {
         // 閉じるほうと同じ錠の中で送る: 「入力がなくなった」のあとに、その入力の発音が並ぶことはない。
         let mut activity = lock(&self.activity);
         if activity.closed {
@@ -81,7 +96,7 @@ impl Intake {
         for message in bytes.iter().filter_map(|byte| self.parser.feed(*byte)) {
             activity.received = activity.received.wrapping_add(1);
             activity.last = Some(message);
-            play(&self.hub, Some(at), self.source, message);
+            play(&self.hub, at, self.source, message);
         }
     }
 }
@@ -95,6 +110,7 @@ fn play(hub: &Hub, at: Option<u64>, source: LiveSource, message: MidiMessage) {
 /// 開いている入力。
 struct Open {
     id: String,
+    arrival: u32,
     source: LiveSource,
     activity: Shared,
     connection: Box<dyn Send>,
@@ -107,8 +123,8 @@ pub struct Controller {
     inputs: MidiInputs,
     found: Vec<Found>,
     open: Vec<Open>,
-    /// 開けなかった入力。抜くか、設定し直すまで、試し直さない。
-    failed: Vec<String>,
+    /// 開けなかった入力 (ID と、いつのつながりか)。抜くか、設定し直すまで、試し直さない。
+    failed: Vec<(String, u32)>,
     unavailable: Option<String>,
     /// 最後に番号をつけた入力。
     sources: u32,
@@ -148,21 +164,31 @@ impl Controller {
 
     /// 入力の一覧を調べ直して、いなくなったものを閉じ、使うものを開く。
     pub fn refresh(&mut self) {
+        self.list();
+        self.arrange();
+    }
+
+    /// 入力の一覧を調べ直す。つながりは変えない。
+    fn list(&mut self) {
         let Some(backend) = &mut self.backend else {
             return;
         };
         match backend.inputs() {
             Ok(found) => (self.found, self.unavailable) = (found, None),
-            Err(reason) => {
-                // 一覧を取れないだけなら、開いているものは使い続ける。
-                self.unavailable = Some(reason);
-                return;
-            }
+            // 前の一覧を残す: 開いているものは、使い続ける。
+            Err(reason) => self.unavailable = Some(reason),
         }
-        let here = |id: &str| self.found.iter().any(|found| found.id == id);
-        self.failed.retain(|id| here(id));
+    }
+
+    /// つながりを、最後に調べた一覧と、使う設定に合わせる。一覧を取れていないあいだは、閉じるだけ。
+    fn arrange(&mut self) {
+        let here = |id: &str, arrival: u32| {
+            let mut found = self.found.iter();
+            found.any(|found| found.id == id && found.arrival == arrival)
+        };
+        self.failed.retain(|(id, arrival)| here(id, *arrival));
         let inputs = &self.inputs;
-        let stays = |open: &mut Open| here(&open.id) && inputs.takes(&open.id);
+        let stays = |open: &mut Open| here(&open.id, open.arrival) && inputs.takes(&open.id);
         for closed in self.open.extract_if(.., |open| !stays(open)) {
             let Open {
                 source,
@@ -174,9 +200,16 @@ impl Controller {
             self.hub.send(None, LiveDeed::Release(source));
             drop(connection);
         }
+        let Some(backend) = &mut self.backend else {
+            return;
+        };
+        if self.unavailable.is_some() {
+            return;
+        }
         for found in &self.found {
             let id = &found.id;
-            let known = self.failed.contains(id) || self.open.iter().any(|open| open.id == *id);
+            let failed = self.failed.iter().any(|(own, _)| own == id);
+            let known = failed || self.open.iter().any(|open| open.id == *id);
             if known || !inputs.takes(id) {
                 continue;
             }
@@ -192,6 +225,7 @@ impl Controller {
             match backend.open(id, intake) {
                 Ok(connection) => self.open.push(Open {
                     id: id.clone(),
+                    arrival: found.arrival,
                     source,
                     activity,
                     connection,
@@ -201,7 +235,7 @@ impl Controller {
                         "could not open the MIDI input \"{}\": {reason}",
                         found.name
                     ));
-                    self.failed.push(id.clone());
+                    self.failed.push((id.clone(), found.arrival));
                 }
             }
         }
@@ -220,17 +254,23 @@ impl Controller {
     fn look(&self, serial: u32) -> MidiStatus {
         let port = |found: &Found| {
             let open = self.open.iter().find(|open| open.id == found.id);
-            let activity = open.map(|open| lock(&open.activity));
+            // 錠は、値を写すあいだだけ: 名前を写すあいだ持つと、届いたもののコールバックを待たせる。
+            let activity = open.map(|open| {
+                let activity = lock(&open.activity);
+                (activity.received, activity.last)
+            });
             MidiPort {
                 id: found.id.clone(),
                 name: found.name.clone(),
-                state: match &activity {
+                state: match activity {
                     Some(_) => MidiPortState::Open,
-                    None if self.failed.contains(&found.id) => MidiPortState::Failed,
+                    None if self.failed.iter().any(|(own, _)| *own == found.id) => {
+                        MidiPortState::Failed
+                    }
                     None => MidiPortState::Off,
                 },
-                received: activity.as_ref().map_or(0, |activity| activity.received),
-                last: activity.and_then(|activity| activity.last),
+                received: activity.map_or(0, |(received, _)| received),
+                last: activity.and_then(|(_, last)| last),
             }
         };
         let chosen = match &self.inputs {
@@ -274,10 +314,12 @@ impl Controller {
         match ask {
             MidiAsk::Status => {}
             MidiAsk::Set(inputs) => {
+                // つないだばかりのものも選べるよう、調べ直してから確かめる。つながりを変えるのは、受け付けたあと。
+                self.list();
                 self.check(inputs)?;
                 self.inputs = inputs.clone();
                 self.failed.clear();
-                self.refresh();
+                self.arrange();
             }
             MidiAsk::Send(messages) => {
                 for message in messages {
@@ -289,9 +331,7 @@ impl Controller {
     }
 
     /// 選ぶ入力が、どれもつながっているか、すでに選んであるか。
-    fn check(&mut self, wanted: &MidiInputs) -> Result<(), AudioRefusal> {
-        // つないだばかりのものも選べるよう、調べ直してから見る。
-        self.refresh();
+    fn check(&self, wanted: &MidiInputs) -> Result<(), AudioRefusal> {
         let MidiInputs::Only(ids) = wanted else {
             return Ok(());
         };
@@ -316,56 +356,6 @@ impl Controller {
     }
 }
 
-/// 本物の機器 (`CoreMIDI`)。
-pub struct Midir {
-    /// 一覧を調べるための口。
-    ///
-    /// `CoreMIDI` は、つなぎ・抜きを、プロセスで最初に口を作ったスレッドの実行ループに届け、そこで一覧を直す。だから、最初の 1 つは
-    /// 実行ループの回っているスレッド (アプリのメインスレッド) で作り、アプリが終わるまで持っておく。
-    lister: midir::MidiInput,
-}
-
-impl Midir {
-    /// # Errors
-    ///
-    /// `CoreMIDI` を使えないとき (説明の文)。
-    pub fn new() -> Result<Self, String> {
-        let lister = midir::MidiInput::new("aoto").map_err(|error| error.to_string())?;
-        Ok(Self { lister })
-    }
-}
-
-impl Backend for Midir {
-    fn inputs(&mut self) -> Result<Vec<Found>, String> {
-        let ports = self.lister.ports();
-        let found = ports.iter().filter_map(|port| {
-            // 調べているあいだに抜かれたものは、名前がない。
-            let name = self.lister.port_name(port).ok()?;
-            Some(Found {
-                id: port.id(),
-                name,
-            })
-        });
-        Ok(found.collect())
-    }
-
-    fn open(&mut self, id: &str, mut intake: Intake) -> Result<Box<dyn Send>, String> {
-        let mut input = midir::MidiInput::new("aoto").map_err(|error| error.to_string())?;
-        input.ignore(midir::Ignore::All);
-        let port = input
-            .find_port_by_id(id)
-            .ok_or_else(|| "it is gone".to_owned())?;
-        let connection = input.connect(
-            &port,
-            "aoto",
-            // 時刻は、ホストの時計のマイクロ秒 (音声のコールバックの時刻と同じ時計)。
-            move |micros, bytes, ()| intake.receive(micros.saturating_mul(1_000), bytes),
-            (),
-        );
-        Ok(Box::new(connection.map_err(|error| error.to_string())?))
-    }
-}
-
 /// テスト用の機器の層。本物の入力は開かない。
 #[cfg(test)]
 pub mod mock {
@@ -374,6 +364,7 @@ pub mod mock {
     #[derive(Default)]
     struct State {
         found: Vec<Found>,
+        arrivals: u32,
         intakes: Vec<(String, Intake)>,
         listing_fails: bool,
         opening_fails: bool,
@@ -406,9 +397,13 @@ pub mod mock {
         }
 
         pub fn plug(&self, id: &str) {
-            self.state().found.push(Found {
+            let mut state = self.state();
+            state.arrivals += 1;
+            let arrival = state.arrivals;
+            state.found.push(Found {
                 id: id.to_owned(),
                 name: id.to_uppercase(),
+                arrival,
             });
         }
 
@@ -438,7 +433,7 @@ pub mod mock {
         pub fn play(&self, id: &str, at: u64, bytes: &[u8]) {
             for (own, intake) in &mut self.state().intakes {
                 if own == id {
-                    intake.receive(at, bytes);
+                    intake.receive(Some(at), bytes);
                 }
             }
         }

@@ -377,3 +377,97 @@ fn without_a_midi_system_the_reason_is_shown_and_sending_still_plays() {
     alone.request(aoto_app::MidiAsk::Send(&[on])).expect("sent");
     assert!(rig.hangs());
 }
+
+/// 一覧を調べ直す前に抜いて戻しても、抜く前に押さえていた鍵は離れ、新しい接続で弾ける。
+#[test]
+fn an_input_that_goes_away_and_comes_back_between_two_listings_starts_afresh() {
+    let rig = Rig::new();
+    rig.midi.play("keys", 1, ON);
+    rig.midi.play("pads", 1, &[0x90, 64, 100]);
+    assert!(rig.hangs());
+    rig.midi.unplug("keys");
+    rig.midi.plug("keys");
+    rig.state.midi().refresh();
+    assert_eq!((rig.midi.opened("keys"), rig.midi.opened("pads")), (2, 1));
+    assert_eq!(rig.midi.closed(), ["keys"]);
+    // もう片方の鍵は、押さえたまま。
+    assert!(rig.hangs());
+    rig.midi.play("pads", 2, &[0x80, 64, 0]);
+    assert!(!rig.hangs());
+    rig.midi.play("keys", 2, ON);
+    assert!(rig.hangs());
+}
+
+/// 断った選択は、つながりを 1 つも変えない (新しくつないだものも、開かない)。
+#[test]
+fn a_refused_choice_opens_and_closes_nothing() {
+    let rig = Rig::new();
+    rig.midi.play("keys", 1, ON);
+    rig.midi.plug("new");
+    rig.midi.unplug("pads");
+    let refused = rig.set(only(&["keys", "nobody"]));
+    assert_eq!(refused, Err(AudioRefusalReason::UnknownMidiInput));
+    assert_eq!(rig.midi.opened("new"), 0);
+    assert!(rig.midi.closed().is_empty());
+    assert_eq!(rig.status().inputs, MidiInputs::All);
+    assert!(rig.hangs());
+}
+
+/// 一覧を取れなくても、使うのをやめた入力は閉じて、鍵を離す。残した入力は、そのまま使える。
+#[test]
+fn inputs_can_be_given_up_while_the_listing_fails() {
+    let rig = Rig::new();
+    rig.midi.play("keys", 1, ON);
+    rig.midi.fail_listing(true);
+    rig.set(only(&["pads"])).expect("pads is known");
+    assert_eq!(rig.midi.closed(), ["keys"]);
+    assert!(!rig.hangs());
+    rig.midi.play("pads", 1, ON);
+    assert!(rig.hangs());
+    rig.set(only(&[])).expect("none");
+    assert_eq!(rig.midi.closed(), ["keys", "pads"]);
+    assert!(!rig.hangs());
+    // 開くのは、一覧が取れてから。
+    rig.set(MidiInputs::All).expect("all");
+    assert_eq!(rig.midi.opened("keys"), 1);
+    rig.midi.fail_listing(false);
+    rig.state.midi().refresh();
+    assert_eq!(rig.midi.opened("keys"), 2);
+}
+
+/// 次のコールバックまでに R を切って入れ直しても (取り消して戻しても)、鳴っていた音は離れる。
+#[test]
+fn an_arm_that_goes_off_and_on_between_two_callbacks_releases_what_plays() {
+    let rig = Rig::new();
+    let arm = |armed| Command::TrackSetArm {
+        track: 1.into(),
+        armed,
+    };
+    rig.midi.play("keys", 1, ON);
+    assert!(rig.hangs());
+    rig.edit(arm(false));
+    rig.edit(arm(true));
+    assert!(!rig.hangs());
+    rig.midi.play("keys", 2, OFF);
+    rig.midi.play("keys", 3, ON);
+    assert!(rig.hangs());
+}
+
+/// `midi-send` は、どのクライアントから送っても同じ 1 つの入力: 片方が押した鍵を、もう片方が離せる。機器の鍵は、別のもの。
+#[test]
+fn clients_that_send_share_one_input_apart_from_the_devices() {
+    let rig = Rig::new();
+    let send = |from, bytes: &[u8]| {
+        let request = Request::midi_send(bytes.to_vec());
+        super::handle(&rig.state, &request, from).expect("sent");
+    };
+    send(jobs::From::Cli, ON);
+    send(jobs::From::Window, OFF);
+    assert!(!rig.hangs());
+    send(jobs::From::Cli, ON);
+    rig.midi.play("keys", 1, ON);
+    send(jobs::From::Window, OFF);
+    assert!(rig.hangs());
+    rig.midi.play("keys", 2, OFF);
+    assert!(!rig.hangs());
+}

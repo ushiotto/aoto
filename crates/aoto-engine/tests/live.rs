@@ -6,7 +6,8 @@ use std::collections::BTreeMap;
 
 use aoto_core::strategies::edit;
 use aoto_core::{
-    Command, Filter, Generation, Instrument, MidiMessage, MixParam, ParamId, Session, MAX_TRACKS,
+    Command, DeviceKind, Filter, Generation, Instrument, MidiMessage, MixParam, ParamId, Session,
+    MAX_TRACKS,
 };
 use aoto_engine::live::{plays, LiveDeed, LiveEvent, LiveSource, KEYS};
 use aoto_engine::plan::RenderPlan;
@@ -428,6 +429,240 @@ fn disarming_removing_or_replacing_what_plays_never_hangs() {
     falls_silent(|session| plan_in(Generation::FIRST, session, 44_100));
 }
 
+/// 外して入れ直すあいだに 1 つも計画が届かなくても (届いた計画では、ずっとアームしたまま)、鳴っていた音は離れる。
+/// 触っていないトラックの音は、続く。離したあとに弾いた鍵は、何もなかったように鳴る。
+#[test]
+fn an_arm_that_went_off_between_two_plans_releases_only_its_own_track() {
+    let cycles: [&[Command]; 3] = [
+        &[arm(1, false), arm(1, true)],
+        &[arm(1, false), Command::Undo],
+        &[arm(1, false), Command::Undo, Command::Redo, arm(1, true)],
+    ];
+    for cycle in cycles {
+        let mut session = band(&[Instrument::Saw, Instrument::Saw], 2);
+        let mut engine = Engine::new(RATE);
+        play(&mut engine, &plan(&session), &[(0, on(50))], &[256], 512);
+        assert_eq!(engine.census().sounding, 2);
+        run(&mut session, cycle);
+        let after = plan(&session);
+        play(&mut engine, &after, &[], &[256], 2_000);
+        assert_eq!(engine.census().sounding, 1, "{cycle:?}");
+        // 同じ計画をまた受け取っても、別の編集のあとでも、もう離さない。
+        play(
+            &mut engine,
+            &after,
+            &[(0, off(50)), (1, on(52))],
+            &[256],
+            2_000,
+        );
+        assert_eq!(engine.census().sounding, 2);
+        run(
+            &mut session,
+            &[Command::MasterSetVolume { volume_db: -3.0 }],
+        );
+        play(&mut engine, &plan(&session), &[], &[256], 2_000);
+        assert_eq!(engine.census().sounding, 2);
+    }
+}
+
+/// 別の文書では、前の文書で押した鍵は残らず、踏んだままのペダルとベンドは効き続ける。
+#[test]
+fn a_new_document_forgets_the_keys_but_not_the_pedal_and_the_wheel() {
+    let session = band(&[Instrument::Saw], 1);
+    let next = plan_in(Generation::FIRST.next(), &session, RATE);
+    let mut engine = Engine::new(RATE);
+    let before = [(0, control(64, 127)), (0, bend(-8192)), (0, on(50))];
+    play(&mut engine, &plan(&session), &before, &[256], 512);
+    let heard = play(&mut engine, &next, &[(0, on(60))], &[256], 512);
+    assert_eq!((engine.keys(), engine.census().sounding), (1, 1));
+    let expected = fresh(&session, &[(0, bend(-8192)), (0, on(60))], 512);
+    assert_same(&heard, &expected);
+    // 前の文書で押した鍵を離しても、何も起きない。ペダルを上げれば、新しい文書の鍵が離れる。
+    play(
+        &mut engine,
+        &next,
+        &[(0, off(50)), (0, off(60))],
+        &[256],
+        512,
+    );
+    assert_eq!((engine.keys(), engine.census().sounding), (1, 1));
+    play(&mut engine, &next, &[(0, control(64, 0))], &[256], 2_000);
+    assert_eq!((engine.keys(), engine.census().sounding), (0, 0));
+}
+
+/// `sum` が `one` と `other` の和か (足す順の丸めは許す)。
+#[track_caller]
+fn assert_sum(sum: &[f32], one: &[f32], other: &[f32]) {
+    let parts = one.iter().zip(other).map(|(one, other)| one + other);
+    let worst = sum
+        .iter()
+        .zip(parts)
+        .map(|(sum, parts)| (sum - parts).abs());
+    let worst = worst.fold(0.0, f32::max);
+    assert!(worst < 1e-5, "{worst}");
+}
+
+/// 1 拍のクリップを起動して、曲が動いている。クリップには、鍵 45 のノートが 1 つ。
+fn looping(session: &Session) -> Session {
+    let mut session = session.clone();
+    run(
+        &mut session,
+        &[
+            Command::SceneAdd {
+                name: "s".to_owned(),
+            },
+            Command::ClipSet {
+                track: 1.into(),
+                scene: 1.into(),
+                name: "c".to_owned(),
+            },
+            Command::NoteAdd {
+                track: 1.into(),
+                scene: 1.into(),
+                pitch: 45,
+                start: 0.0,
+                length: 0.5,
+                velocity: 100,
+            },
+            Command::TempoSet {
+                bpm: f64::from(TEMPO),
+            },
+            Command::ClipLaunch {
+                track: 1.into(),
+                scene: 1.into(),
+            },
+        ],
+    );
+    session
+}
+
+/// クリップが鳴らしているのと同じ鍵を弾いても、別々の音: 足し合わされ、片方の消音がもう片方を切ることはない。
+#[test]
+fn the_same_note_from_a_clip_and_from_a_key_are_two_notes() {
+    let still = band(&[Instrument::Saw], 1);
+    let song = looping(&still);
+    let events = [
+        (3_000, on(45)),
+        (6_000, off(45)),
+        (10_000, on(45)),
+        (20_000, off(45)),
+    ];
+    let both = fresh(&song, &events, 30_000);
+    assert_sum(
+        &both,
+        &fresh(&song, &[], 30_000),
+        &fresh(&still, &events, 30_000),
+    );
+}
+
+/// カウントインから曲に入り、ループを折り返しても、押さえている鍵は、止まった曲で弾いたのと同じに鳴り続ける。
+#[test]
+fn a_held_key_crosses_the_count_in_and_the_loop() {
+    let still = band(&[Instrument::Saw], 1);
+    let mut song = looping(&still);
+    run(
+        &mut song,
+        &[
+            Command::TransportStop,
+            Command::CountInSet { bars: 1 },
+            Command::LoopSet {
+                start: "1:1".parse().expect("位置"),
+                end: "1:2".parse().expect("位置"),
+            },
+            Command::LoopSetEnabled { enabled: true },
+            Command::TransportStart,
+        ],
+    );
+    // 1 小節 (96,000 フレーム) のカウントインと、1 拍のループが 3 回。
+    let frames = 96_000 + 3 * 24_000 + 5_000;
+    let events = [(90_000, on(50)), (160_000, off(50))];
+    let alone = fresh(&song, &[], frames);
+    assert!(!is_silent(&alone[96_000 * 2 + 1_000..96_000 * 2 + 2_000]));
+    let both = fresh(&song, &events, frames);
+    assert_sum(&both, &alone, &fresh(&still, &events, frames));
+}
+
+/// グループの中のトラックで弾いた音は、グループのミュートと、ほかのソロで黙る。鍵は残っていて、離せば消える。
+#[test]
+fn played_notes_obey_the_mute_and_solo_of_their_group() {
+    let mut session = band(&[Instrument::Saw, Instrument::Saw], 1);
+    run(
+        &mut session,
+        &[
+            Command::GroupAdd {
+                name: "g".to_owned(),
+            },
+            Command::TrackSetOutput {
+                track: 1.into(),
+                group: Some(3.into()),
+            },
+        ],
+    );
+    let audible = |commands: &[Command]| {
+        let mut session = session.clone();
+        run(&mut session, commands);
+        let mut engine = Engine::new(RATE);
+        let heard = play(&mut engine, &plan(&session), &[(0, on(50))], &[512], 4_096);
+        assert_eq!(engine.keys(), 1);
+        let tail = play(&mut engine, &plan(&session), &[(0, off(50))], &[512], 4_096);
+        assert!(is_silent(&tail[6_000..]));
+        assert_eq!(engine.census().sounding, 0);
+        !is_silent(&heard)
+    };
+    let mute = |track: usize| Command::TrackSetMute {
+        track: track.into(),
+        muted: true,
+    };
+    let solo = |track: usize| Command::TrackSetSolo {
+        track: track.into(),
+        soloed: true,
+    };
+    assert!(audible(&[]));
+    assert!(!audible(&[mute(3)]));
+    assert!(audible(&[mute(2)]));
+    assert!(!audible(&[solo(2)]));
+    assert!(audible(&[solo(3)]));
+    assert!(audible(&[solo(2), solo(1)]));
+}
+
+/// 遅れのあるエフェクトがほかのトラックにあると、弾いた音も、クリップの音と同じだけ遅れて、そろったまま出る。
+#[test]
+fn latency_compensation_delays_what_is_played_like_the_clips() {
+    let mut still = band(&[Instrument::Saw, Instrument::Saw], 1);
+    let plain = fresh(&still, &[(0, on(45))], 4_000);
+    run(
+        &mut still,
+        &[Command::DeviceInsert {
+            track: 2.into(),
+            position: 2,
+            kind: DeviceKind::Saturator,
+        }],
+    );
+    let played = fresh(&still, &[(0, on(45)), (12_000, off(45))], 14_000);
+    assert_same(&played, &fresh(&looping(&still), &[], 14_000));
+    let late = plan(&still).latency_frames() as usize;
+    assert!(late > 0);
+    assert!(is_silent(&played[..late * 2]));
+    assert_same(&played[late * 2..8_000], &plain[..8_000 - late * 2]);
+}
+
+/// 離した音が、まだ消えきらずに響いているあいだにトラックを消しても、その場で黙り、戻しても続きは鳴らない。
+#[test]
+fn a_track_removed_while_its_sound_rings_out_leaves_nothing() {
+    let mut session = band(&[Instrument::Saw, Instrument::Saw], 1);
+    run(&mut session, &[Command::tune(1, ParamId::Resonance, 0.95)]);
+    let mut engine = Engine::new(RATE);
+    let tap = [(0, on(50)), (2_000, off(50))];
+    let ringing = play(&mut engine, &plan(&session), &tap, &[256], 2_048);
+    assert!(!is_silent(&ringing[2_020 * 2..]));
+    run(
+        &mut session,
+        &[Command::TrackRemove { track: 1.into() }, Command::Undo],
+    );
+    let after = play(&mut engine, &plan(&session), &[], &[256], 2_000);
+    assert!(is_silent(&after));
+}
+
 /// 消音も、鳴らせないあいだに来たものを取りこぼさない。
 #[test]
 fn keys_that_come_up_while_the_plan_cannot_sound_are_not_held_afterwards() {
@@ -515,7 +750,8 @@ fn what_does_not_play_is_known_beforehand() {
 }
 
 fn message() -> impl Strategy<Value = MidiMessage> {
-    let key = 40u8..46;
+    // 2 つの入力と 2 つのチャンネルで、鍵の数の上限を超える。
+    let key = 40u8..52;
     prop_oneof![
         5 => (0u8..2, key.clone(), 1u8..128).prop_map(|(channel, key, velocity)| {
             MidiMessage::NoteOn { channel, key, velocity }
@@ -542,10 +778,10 @@ fn deed() -> impl Strategy<Value = LiveDeed> {
     ]
 }
 
-/// 押さえている鍵の、別の書き方: 鍵ごとに、指で押さえているか。
+/// 押さえている鍵の、別の書き方: 弾いた順に並んだ鍵と、指で押さえているか。
 #[derive(Default)]
 struct Model {
-    keys: BTreeMap<(u32, u8, u8), bool>,
+    keys: Vec<((u32, u8, u8), bool)>,
     pedals: BTreeMap<u8, u32>,
 }
 
@@ -553,23 +789,33 @@ impl Model {
     fn settle(&mut self) {
         let pedals = &self.pedals;
         self.keys
-            .retain(|(_, channel, _), down| *down || pedals.contains_key(channel));
+            .retain(|((_, channel, _), down)| *down || pedals.contains_key(channel));
+    }
+
+    fn press(&mut self, pressed: (u32, u8, u8)) {
+        self.keys.retain(|(key, _)| *key != pressed);
+        if self.keys.len() == KEYS {
+            // 譲るのは、ペダルだけで伸びている、いちばん古い鍵。なければ、いちばん古い鍵。
+            let hanging = self.keys.iter().position(|(_, down)| !down);
+            self.keys.remove(hanging.unwrap_or(0));
+        }
+        self.keys.push((pressed, true));
     }
 
     fn apply(&mut self, deed: LiveDeed) {
         match deed {
             LiveDeed::ReleaseAll => *self = Self::default(),
             LiveDeed::Release(gone) => {
-                self.keys.retain(|(source, ..), _| *source != gone.0);
+                self.keys.retain(|((source, ..), _)| *source != gone.0);
                 self.pedals.retain(|_, source| *source != gone.0);
             }
             LiveDeed::Message { source, message } => match message {
                 MidiMessage::NoteOn { channel, key, .. } => {
-                    self.keys.insert((source.0, channel, key), true);
+                    self.press((source.0, channel, key));
                 }
                 MidiMessage::NoteOff { channel, key } => {
-                    if let Some(down) = self.keys.get_mut(&(source.0, channel, key)) {
-                        *down = false;
+                    for (own, down) in &mut self.keys {
+                        *down &= *own != (source.0, channel, key);
                     }
                 }
                 MidiMessage::Control {
@@ -583,7 +829,7 @@ impl Model {
                     64 | 121 => {
                         self.pedals.remove(&channel);
                     }
-                    120 => self.keys.retain(|(_, own, _), _| *own != channel),
+                    120 => self.keys.retain(|((_, own, _), _)| *own != channel),
                     123.. => {
                         for ((_, own, _), down) in &mut self.keys {
                             *down &= *own != channel;
@@ -605,7 +851,7 @@ proptest! {
     /// 出力は、ブロックの切り方によらない。
     #[test]
     fn every_note_is_released_and_the_blocks_do_not_matter(
-        steps in prop::collection::vec((0usize..400, deed()), 0..40),
+        steps in prop::collection::vec((0usize..400, deed()), 0..120),
         sizes in prop::collection::vec(1usize..700, 1..5),
     ) {
         let session = band(&[Instrument::Saw, Instrument::Hat], 2);

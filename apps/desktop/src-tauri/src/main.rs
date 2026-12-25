@@ -17,6 +17,7 @@ mod job_tests;
 mod jobs;
 mod live;
 mod midi;
+mod midi_devices;
 #[cfg(test)]
 mod midi_tests;
 mod preferences;
@@ -501,8 +502,8 @@ fn main() -> ExitCode {
             );
             let (state, works) = state.with_jobs();
             state.launch_audio();
-            // メインスレッドで: つなぎ・抜きは、ここの実行ループに届く ([`midi::Midir`])。
-            let inputs = midi::Midir::new();
+            // メインスレッドで: つなぎ・抜きは、ここの実行ループに届く ([`midi_devices::CoreMidi`])。
+            let inputs = midi_devices::CoreMidi::new();
             state
                 .midi()
                 .connect(inputs.map(|inputs| Box::new(inputs) as Box<dyn midi::Backend>));

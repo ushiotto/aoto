@@ -23,6 +23,7 @@
 //! - **移りうる起動か** ([`LaunchRequest::follows`])。1 度でも、そのトラックにフォローアクションがあれば真のまま。計画は、真のトラックの
 //!   クリップをすべて持つ: 設定を消した計画が、もう移っていたクリップを知らずに消音することはない。
 //! - **消えて戻ったクリップ** ([`Runtime::returned_at`])。消して戻すあいだに 1 つも計画が届かなくても、そのとき鳴っていたなら止まる。
+//! - **録音の対象から外したトラック** ([`Runtime::disarmed_at`])。外して入れ直すあいだに 1 つも計画が届かなくても、弾いていた音は離れる。
 //!
 //! 変える手段は、プロジェクトと同じく [`crate::Session::dispatch`] だけ
 //! ([`crate::CommandClass::Runtime`] のコマンド)。外からは読めるだけ。
@@ -177,6 +178,8 @@ pub enum Launch {
 pub(crate) struct Before {
     /// すべてのトラック。
     tracks: Vec<TrackId>,
+    /// 録音の対象のトラック。
+    armed: Vec<TrackId>,
     /// すべてのクリップ。
     clips: BTreeSet<(TrackId, ClipId)>,
 }
@@ -186,9 +189,16 @@ impl Before {
     pub(crate) fn of(project: &Project) -> Self {
         Self {
             tracks: project.tracks.iter().map(|track| track.id).collect(),
+            armed: armed_of(project).collect(),
             clips: clips_of(project).collect(),
         }
     }
+}
+
+/// 録音の対象のトラック。
+fn armed_of(project: &Project) -> impl Iterator<Item = TrackId> + '_ {
+    let armed = project.tracks.iter().filter(|track| track.strip.armed);
+    armed.map(|track| track.id)
 }
 
 /// 再生の状態。[`crate::Session`] がプロジェクトの隣に 1 つ持つ。
@@ -226,6 +236,10 @@ pub struct Runtime {
     /// 何度消しても、いまのクリップの数より多くならない。画面にも CLI にも見せない。
     #[serde(skip)]
     returned: BTreeMap<ClipId, u64>,
+    /// 録音の対象から外れたトラックと、最後に外れたときの世代 (起動の依頼と同じ並びの数)。いまは入れ直してあっても覚えていて、
+    /// `returned` と同じく、いまあるトラックだけを、エンジンがその世代に届くまで持つ。
+    #[serde(skip)]
+    disarmed: BTreeMap<TrackId, u64>,
 }
 
 impl Runtime {
@@ -266,6 +280,13 @@ impl Runtime {
     #[must_use]
     pub fn returned_at(&self, clip: ClipId) -> u64 {
         self.returned.get(&clip).copied().unwrap_or(0)
+    }
+
+    /// `track` が最後に録音の対象から外れたときの世代 (外れていないか、エンジンがもう知っていれば 0)。当てた世代がこれより小さい
+    /// エンジンは、いまの計画で録音の対象であっても、弾いて鳴っている音を離す。
+    #[must_use]
+    pub fn disarmed_at(&self, track: TrackId) -> u64 {
+        self.disarmed.get(&track).copied().unwrap_or(0)
     }
 
     /// 種を `seed` にしたもの (書き出しが使う。セッションの種を変えるのは [`crate::Command::FollowSetSeed`])。
@@ -543,6 +564,17 @@ impl Runtime {
                 entry.moved = None;
             }
         }
+        // 消えたトラックは、上の依頼が弾いた音も止める。
+        self.disarmed.retain(|track, _| track_of(*track).is_some());
+        let armed: Vec<TrackId> = armed_of(project).collect();
+        let off = before.armed.iter().filter(|track| !armed.contains(track));
+        let off: Vec<TrackId> = off.copied().filter(|id| track_of(*id).is_some()).collect();
+        if !off.is_empty() {
+            self.launches = self.launches.saturating_add(1);
+            let launch = self.launches;
+            self.disarmed
+                .extend(off.into_iter().map(|track| (track, launch)));
+        }
         // いまないクリップは、計画にもないので、覚えなくてよい。戻ってきたものだけに、その世代を付ける。
         let now: BTreeSet<(TrackId, ClipId)> = clips_of(project).collect();
         let kept: BTreeSet<ClipId> = now.iter().map(|(_, clip)| *clip).collect();
@@ -642,6 +674,7 @@ impl Runtime {
             }
         }
         self.returned.retain(|_, launch| *launch > report.applied);
+        self.disarmed.retain(|_, launch| *launch > report.applied);
         self.requests.retain(|entry| {
             if entry.launch <= report.applied {
                 return held(entry) || is_last(entry) && here(entry.track);

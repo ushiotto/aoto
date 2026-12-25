@@ -262,7 +262,7 @@ struct Core {
     stereo: Vec<f32>,
     /// 弾いた音の受け口。
     inbox: Inbox,
-    /// 1 ブロックで鳴らす、弾いた音 (列の大きさと、すべてを離す 1 つぶん)。
+    /// 1 度のコールバックで鳴らす、弾いた音 (列の大きさと、すべてを離す 1 つぶん)。
     events: Vec<LiveEvent>,
     sample_rate: u32,
 }
@@ -376,9 +376,14 @@ impl Renderer {
         let channels = self.channels;
         let left = usize::from(self.link.left.load(Ordering::Relaxed));
         let plan = core.receiver.latest();
-        let mut live = core
-            .inbox
-            .open(moment, core.sample_rate, data.len() / channels);
+        // 弾いた音は、ここで 1 度だけ受け取る。計画がなければ鳴らせないので、列に残しておく。
+        core.events.clear();
+        if plan.is_some() {
+            let frames = data.len() / channels;
+            core.inbox
+                .collect(moment, core.sample_rate, frames, &mut core.events);
+        }
+        let mut live = &mut core.events[..];
         let mut start = 0;
         for block in data.chunks_mut(MAX_BLOCK_FRAMES * channels) {
             let frames = block.len() / channels;
@@ -386,9 +391,15 @@ impl Renderer {
             let (Some(plan), Some(buf)) = (plan, core.stereo.get_mut(..frames * 2)) else {
                 continue;
             };
-            live.take(start, frames, &mut core.events);
+            // このブロックで起きるぶんを切り出し、位置をブロックの頭からに直す。
+            let count = live.partition_point(|event| event.offset < start + frames);
+            let (events, later) = std::mem::take(&mut live).split_at_mut(count);
+            for event in &mut *events {
+                event.offset -= start;
+            }
+            live = later;
             start += frames;
-            core.engine.render_live(plan, &core.events, buf);
+            core.engine.render_live(plan, events, buf);
             for (src, dst) in buf
                 .as_chunks::<2>()
                 .0

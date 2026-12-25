@@ -56,7 +56,11 @@ export function useMidi(send: SendAside): Midi {
   const set = useCallback(
     (choice: MidiChoice) => {
       const perform = async () => {
-        const delivery = await send(() => (newest.current === null ? null : midiSet(choice(newest.current))));
+        // 前の依頼の答えは、この部品に届くより先に、列が次の依頼を作るときに渡してくる。
+        const delivery = await send((answered) => {
+          const latest = newerMidi(newest.current, answered?.audio?.midi);
+          return latest === null ? null : midiSet(choice(latest));
+        });
         if (delivery.sent && delivery.outcome.ok) hear(delivery.outcome.view.audio?.midi);
       };
       void perform();

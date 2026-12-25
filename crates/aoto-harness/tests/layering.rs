@@ -19,7 +19,7 @@ use serde_json::Value;
 /// - `aoto-app` はファイルの読み書きまで。スレッド・音声デバイス・ウィンドウのクレートを入れない。
 /// - `aoto-cli` と `aoto-desktop` は `aoto-file` に依存しない。文書を開く・変える・保存するのは
 ///   `aoto-app` (`App::execute`、`execute_on_file`) に頼む。
-/// - GUI (`tauri` など) と音声デバイス (`cpal`)、MIDI の機器 (`midir`) は `aoto-desktop` だけ。
+/// - GUI (`tauri` など) と音声デバイス (`cpal`)、MIDI の機器 (`coremidi`) は `aoto-desktop` だけ。
 const ALLOWED: &[(&str, &[&str])] = &[
     (
         "aoto-core",
@@ -79,8 +79,9 @@ const ALLOWED: &[(&str, &[&str])] = &[
             "aoto-core",
             "aoto-engine",
             "aoto-ipc",
+            // MIDI の入力。届いたバイト列をそのまま渡し、抜けた知らせも届く。
+            "coremidi",
             "cpal",
-            "midir",
             // 弾いた音を音声スレッドへ渡す、待たない列。
             "rtrb",
             "serde",
