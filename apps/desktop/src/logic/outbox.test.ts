@@ -201,9 +201,9 @@ test("a settings request waits its turn, and what was queued behind a reload is 
 // 続けて選んだ設定は、前の依頼が通ったあとの設定から作る。断られた依頼の前の答えは、そのまま残る。
 test("a settings request is built when it is sent, from the last settings request that went through", async () => {
   const { outbox, answer } = app();
-  const built: (number | null)[] = [];
+  const built: (View | null)[] = [];
   const restart = (answered: View | null): Request => {
-    built.push(answered?.revision ?? null);
+    built.push(answered);
     return { op: "audio_restart" };
   };
   const all = Promise.all([
@@ -216,5 +216,5 @@ test("a settings request is built when it is sent, from the last settings reques
   await answer({ ok: false, refusal: { kind: "audio", message: "no such device" } });
   await answer(ok(6));
   await expect(all).resolves.toMatchObject([{ sent: true }, { sent: true }, { sent: true }, { sent: false }]);
-  expect(built).toEqual([null, 5, 5]);
+  expect(built).toEqual([null, at(5), at(5)]);
 });
