@@ -1,5 +1,5 @@
 // 音の行き先 (リターン・グループ・センド) を、画面に見せて、つなぐ。DOM に依存しない。
-// つなげるかどうかの決まりは、ここに書かない: 選べない行き先と理由は、アプリの表示 (`View.refused_routes`) (と `View.refused_adds`) から読むだけ。
+// つなげるかどうかの決まりは、ここに書かない: 選べない行き先と理由は、アプリの表示 (`View.refused_routes` と `View.refused_adds`) から読むだけ。
 import type { Project, RefusedTargets, Track, TrackId, TrackRole, View } from "../types";
 import { MIX_PARAMETERS } from "../parameters";
 import type { Intent, ScreenCommand } from "./action";
