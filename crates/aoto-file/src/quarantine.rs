@@ -352,7 +352,6 @@ pub(crate) fn check_overdue(
                 continue;
             }
             let part = progress.part(entry.content.bytes());
-            part.check()?;
             match expired.check(files, batch, entry, &part) {
                 Err(error) if is_exhausted(&error) => return Err(error),
                 _ => part.check()?,
