@@ -3,6 +3,7 @@ use serde::{Deserialize, Serialize};
 use crate::devices::{ChainError, DeviceKind, LEGACY_CHAIN};
 use crate::ids::{ClipRef, DeviceRef, NoteRef, Ref, Revision, SceneRef, TrackRef};
 use crate::parameters::{ParamError, ParamId, ParamValue};
+use crate::transport::SongPosition;
 
 // 状態を変える唯一の手段。プロジェクトを変える「編集」と、再生の状態だけを変える「再生」がある (`Command::class`)。
 // 対象 (track / scene / note) は、1 始まりの番号か ID で指す (`crate::ids`)。
@@ -115,6 +116,46 @@ pub enum Command {
     ClipLaunch { track: TrackRef, scene: ClipRef },
     /// テンポを BPM で設定する
     TempoSet { bpm: f64 },
+    /// 拍子を設定する (分子は 1〜64、分母は 64 までの 2 のべき)。小節は曲の頭から数え直す
+    TimeSignatureSet { numerator: u8, denominator: u8 },
+    /// ループの範囲を設定する。位置は <小節>:<拍>[:<tick>] (1 始まり) か、曲の頭からの拍 (0 が頭)。end は範囲の外
+    LoopSet {
+        start: SongPosition,
+        end: SongPosition,
+    },
+    /// ループを入れる (true) / 切る (false)
+    LoopSetEnabled {
+        #[cfg_attr(feature = "cli", arg(action = clap::ArgAction::Set))]
+        enabled: bool,
+    },
+    /// パンチの範囲を設定する (録音が使う)。書き方は loop-set と同じ。start は範囲の中、end は範囲の外
+    PunchSet {
+        start: SongPosition,
+        end: SongPosition,
+    },
+    /// パンチを入れる (true) / 切る (false)
+    PunchSetEnabled {
+        #[cfg_attr(feature = "cli", arg(action = clap::ArgAction::Set))]
+        enabled: bool,
+    },
+    /// メトロノームを入れる (true) / 切る (false)。切ってあるあいだは、音に何も足さない
+    MetronomeSetEnabled {
+        #[cfg_attr(feature = "cli", arg(action = clap::ArgAction::Set))]
+        enabled: bool,
+    },
+    /// メトロノームの音量を dB で設定する (-60〜6)
+    MetronomeSetLevel {
+        #[cfg_attr(feature = "cli", arg(allow_negative_numbers = true))]
+        db: f64,
+    },
+    /// カウントインの小節数を設定する (0 で切、4 まで)。transport-start の前に、その小節数ぶんメトロノームだけが鳴る
+    CountInSet { bars: u8 },
+    /// 再生を始める。再生中なら、いまの位置から鳴らし直す (再生のコマンド。Undo の対象外で、プロジェクトファイルには実行できない)
+    TransportStart,
+    /// 再生を止める (すべて消音。再生位置はその場に残る)。止まっているときは、再生位置を頭に戻す (再生のコマンド)
+    TransportStop,
+    /// 再生位置を移す。位置は <小節>:<拍>[:<tick>] (1 始まり) か、曲の頭からの拍 (0 が頭) (再生のコマンド)
+    TransportSeek { position: SongPosition },
     /// 直前の変更を取り消す
     Undo,
     /// 取り消した変更をやり直す
@@ -142,6 +183,9 @@ pub(crate) enum RuntimeCommand {
     TrackStop { track: TrackRef },
     SceneLaunch { scene: SceneRef },
     ClipLaunch { track: TrackRef, scene: ClipRef },
+    TransportStart,
+    TransportStop,
+    TransportSeek { position: SongPosition },
 }
 
 /// コマンドの行き先。[`crate::Session::dispatch`] は、これで処理を分ける。
@@ -196,7 +240,20 @@ impl Command {
             | Self::NoteSetLength { .. }
             | Self::NoteSetVelocity { .. }
             | Self::NotesClear { .. }
-            | Self::TempoSet { .. } => Route::Edit(self),
+            | Self::TempoSet { .. }
+            | Self::TimeSignatureSet { .. }
+            | Self::LoopSet { .. }
+            | Self::LoopSetEnabled { .. }
+            | Self::PunchSet { .. }
+            | Self::PunchSetEnabled { .. }
+            | Self::MetronomeSetEnabled { .. }
+            | Self::MetronomeSetLevel { .. }
+            | Self::CountInSet { .. } => Route::Edit(self),
+            Self::TransportStart => Route::Runtime(RuntimeCommand::TransportStart),
+            Self::TransportStop => Route::Runtime(RuntimeCommand::TransportStop),
+            Self::TransportSeek { position } => Route::Runtime(RuntimeCommand::TransportSeek {
+                position: *position,
+            }),
             Self::Undo => Route::Undo,
             Self::Redo => Route::Redo,
             Self::TrackStop { track } => {

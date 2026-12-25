@@ -376,12 +376,25 @@ impl TimeSignature {
         self.denominator
     }
 
+    /// 小節の中の 1 拍 (分母の音符) の長さ。6/8 なら 8 分音符。
+    #[must_use]
+    pub const fn beat_unit(self) -> Beats {
+        // 分母は 64 以下の 2 のべきなので、全音符 (4 拍) の tick 数を割り切る。
+        Beats(TICKS_PER_BEAT * 4 / self.denominator as u64)
+    }
+
     /// 1 小節の長さ。
     #[must_use]
     pub const fn bar(self) -> Beats {
         // 分母は 64 以下の 2 のべきなので、全音符 (4 拍) の tick 数を割り切る。
         let unit = TICKS_PER_BEAT * 4 / self.denominator as u64;
         Beats(unit * self.numerator as u64)
+    }
+}
+
+impl std::fmt::Display for TimeSignature {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}/{}", self.numerator, self.denominator)
     }
 }
 

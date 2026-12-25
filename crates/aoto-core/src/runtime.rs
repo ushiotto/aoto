@@ -1,6 +1,7 @@
 //! 再生の状態。プロジェクト (文書) の外にあり、ファイルにも Undo の履歴にも入らない。
 //!
-//! いまは「どのトラックがどのクリップを鳴らしているか」だけを持つ。再生位置や、次の拍で始まる予約もここに足す。
+//! 「どのトラックがどのクリップを鳴らしているか」と、トランスポートの状態 (再生しているか、命じた位置、
+//! 開始・頭出し・起動の世代。[`crate::TransportState`]) を持つ。実際の再生位置は、音声エンジンが持つ。
 //!
 //! 変える手段は、プロジェクトと同じく [`crate::Session::dispatch`] だけ
 //! ([`crate::CommandClass::Runtime`] のコマンド)。外からは読めるだけ。
@@ -20,6 +21,7 @@ use serde::{Deserialize, Serialize};
 use crate::command::{CommandError, RuntimeCommand};
 use crate::ids::{ClipId, ClipRef, Revision, SceneRef, TrackId, TrackRef};
 use crate::project::{Clip, Project, Track};
+use crate::transport::TransportState;
 
 /// 鳴っているトラック 1 つと、そのクリップ。
 ///
@@ -29,6 +31,10 @@ use crate::project::{Clip, Project, Track};
 pub struct Playing {
     pub track: TrackId,
     pub clip: ClipId,
+    /// 起動の世代: このトラックを起動するたびに、新しい (前より大きい) 数になる。同じクリップを起動し直しても変わるので、
+    /// 音声エンジンは「起動し直した」ことを、いちばん新しい状態だけから見分けられる。
+    #[cfg_attr(feature = "ts", ts(type = "number"))]
+    pub launch: u64,
 }
 
 /// 「これを鳴らす」という指定。セッションを変えずに、鳴らしたときの状態を作る ([`Runtime::launching`])。
@@ -63,6 +69,11 @@ pub struct Runtime {
     revision: Revision,
     /// トラックの ID の小さい順。1 トラックにつき 1 行まで。
     playing: Vec<Playing>,
+    /// 再生しているか、命じた位置、開始・頭出しの世代。
+    transport: TransportState,
+    /// これまでに起動した回数。起動の世代 ([`Playing::launch`]) は、ここから配る。
+    #[cfg_attr(feature = "ts", ts(type = "number"))]
+    launches: u64,
 }
 
 impl Runtime {
@@ -76,6 +87,21 @@ impl Runtime {
     #[must_use]
     pub fn playing(&self) -> &[Playing] {
         &self.playing
+    }
+
+    /// トランスポートの状態 (再生しているか、命じた位置、世代)。
+    #[must_use]
+    pub fn transport(&self) -> &TransportState {
+        &self.transport
+    }
+
+    /// `track` の起動の世代。止まっていれば `None`。
+    #[must_use]
+    pub fn launch_of(&self, track: TrackId) -> Option<u64> {
+        self.playing
+            .iter()
+            .find(|playing| playing.track == track)
+            .map(|playing| playing.launch)
     }
 
     /// `track` が鳴らしているクリップの ID。止まっていれば `None`。
@@ -129,6 +155,9 @@ impl Runtime {
             }
             RuntimeCommand::SceneLaunch { scene } => {
                 let index = project.scene_index(scene)?;
+                let launch = self.launches.saturating_add(1);
+                self.launches = launch;
+                self.transport.start(false);
                 self.playing = project
                     .tracks
                     .iter()
@@ -137,18 +166,32 @@ impl Runtime {
                         Some(Playing {
                             track: track.id,
                             clip: clip.id,
+                            launch,
                         })
                     })
                     .collect();
             }
             RuntimeCommand::ClipLaunch { track, scene } => {
                 let (track, clip) = project.clip(track, scene)?;
+                let launch = self.launches.saturating_add(1);
+                self.launches = launch;
+                self.transport.start(false);
                 let launched = Playing {
                     track: track.id,
                     clip: clip.id,
+                    launch,
                 };
                 self.playing.retain(|playing| playing.track != track.id);
                 self.playing.push(launched);
+            }
+            RuntimeCommand::TransportStart => {
+                self.transport
+                    .start(project.transport.metronome.count_in_bars > 0);
+            }
+            RuntimeCommand::TransportStop => self.transport.stop(),
+            RuntimeCommand::TransportSeek { position } => {
+                let position = position.resolve(project.transport.time_signature)?;
+                self.transport.seek(position);
             }
         }
         self.playing.sort_by_key(|playing| playing.track);
