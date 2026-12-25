@@ -220,6 +220,10 @@ export function requestToCli(request: Request): string {
       return liveLine("job-status", [request.job]);
     case "job_cancel":
       return liveLine("job-cancel", request.job === undefined ? [] : [request.job]);
+    case "sample_outline":
+      return liveLine("sample-outline", [
+        typeof request.asset === "number" ? String(request.asset) : `id:${request.asset.id}`,
+      ]);
     case "asset_verify":
     case "asset_unused":
       return liveLine(request.op.replaceAll("_", "-"), []);

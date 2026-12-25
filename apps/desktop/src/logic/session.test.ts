@@ -92,7 +92,9 @@ test("a view that is not newer than the one on screen changes nothing at all", (
   for (const sequence of ["5", "4", "0"]) {
     const stale = view({ sequence, dirty: true, project: { ...shown.project, tempo: 99 } });
     expect(sessionReducer(open, { kind: "loaded", view: stale })).toBe(open);
-    expect(sessionReducer(open, { kind: "ran", line: "aoto --live undo", view: stale, dropped: 0 })).toEqual(open);
+    // 頼んだ依頼への答えなら、行だけは出す (次のテスト)。
+    const answered = sessionReducer(open, { kind: "ran", line: "x", view: stale, dropped: 0 });
+    expect({ ...answered, last: open.last }).toEqual(open);
     expect(sessionReducer(open, { kind: "external", view: stale, request: { op: "new" } })).toBe(open);
   }
 });

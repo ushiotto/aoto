@@ -3,6 +3,7 @@ import { isModal } from "../logic/dialogs";
 import { cancelJobRequest } from "../logic/jobs";
 import type { SessionState } from "../logic/session";
 import type { JobId } from "../types";
+import { useAssets, type AssetActions } from "./useAssets";
 import { useAudio, type Audio } from "./useAudio";
 import { useDocumentSession, type DocumentSession } from "./useDocumentSession";
 import { useKeyboard } from "./useKeyboard";
@@ -13,21 +14,17 @@ export interface Session
     SessionState,
     Pick<
       DocumentSession,
-      | "run"
-      | "grasp"
-      | "showChain"
-      | "runFile"
-      | "chooseClose"
-      | "chooseConflict"
-      | "recoveries"
-      | "select"
-      | "showShortcuts"
+      "run" | "grasp" | "showChain" | "runFile" | "chooseClose" | "chooseConflict" | "recoveries" | "select"
     > {
   /**
    * 音声の設定の操作。音声は文書の外にあるので、知らせを受け取りはじめるのも、状態を読むのも、ここで 1 度だけ
    * (文書が替わって画面の部品が作り直されても、読み直さない)。
    */
   sound: Audio;
+  /** 音声ファイルの操作と、その一覧。 */
+  assets: AssetActions;
+  /** ショートカットの一覧を開く・閉じる。 */
+  showShortcuts: (open: boolean) => void;
   /** 進んでいる仕事をやめる。書きかけは、アプリが片づける。 */
   cancelJob: (job: JobId) => void;
   /** ダイアログが出ていて、うしろの画面が操作できないか。キーと、画面の `inert` が、同じこの値を見る。 */
@@ -36,8 +33,21 @@ export interface Session
 
 /** 画面全体の状態と、それを動かす操作: 文書の操作 (src/hooks/useDocumentSession.ts) と、音声の設定の操作。 */
 export function useSession(): Session {
-  const { send, notice, ...session } = useDocumentSession();
+  const { send, notice, read, sendFile, ...session } = useDocumentSession();
   const sound = useAudio({ send, notice, preferences: session.preferences, audio: session.audio });
+  const showShortcuts = useCallback(
+    (open: boolean) => {
+      notice({ kind: "shortcuts", open });
+    },
+    [notice],
+  );
+  const showAssets = useCallback(
+    (open: boolean) => {
+      notice({ kind: "assets", open });
+    },
+    [notice],
+  );
+  const assets = useAssets({ read, send: sendFile, open: showAssets });
   const modal = isModal(session);
   useModal(modal);
   // キーの操作は、ボタンと同じ口 (run / runFile) を通る (src/hooks/useKeyboard.ts)。
@@ -50,7 +60,7 @@ export function useSession(): Session {
     runFile: session.runFile,
     select: session.select,
     showPreferences: sound.show,
-    showShortcuts: session.showShortcuts,
+    showShortcuts,
   });
   const cancelJob = useCallback(
     (job: JobId) => {
@@ -58,5 +68,5 @@ export function useSession(): Session {
     },
     [send],
   );
-  return { ...session, sound, modal, cancelJob };
+  return { ...session, sound, assets, showShortcuts, modal, cancelJob };
 }

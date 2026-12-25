@@ -42,7 +42,10 @@ function accept(current: Stage, change: Partial<View>): Promise<Outcome> {
 
 type AudioRequest = Extract<Request, { op: `audio_${string}` | "meters" }>;
 /** 音声のほかで、前提の付かない依頼。送られるのは、文書の台本にあるものだけ。 */
-type JobRequest = Extract<Request, { op: "asset_verify" | "asset_unused" | "job_status" | "job_cancel" }>;
+type JobRequest = Extract<
+  Request,
+  { op: "asset_verify" | "asset_unused" | "sample_outline" | "job_status" | "job_cancel" }
+>;
 type DocumentRequest = Exclude<Request, AudioRequest | JobRequest | { op: "show" }>;
 
 const AUDIO_OPS: ReadonlySet<string> = new Set<AudioRequest["op"]>([
@@ -55,6 +58,7 @@ const AUDIO_OPS: ReadonlySet<string> = new Set<AudioRequest["op"]>([
 const JOB_OPS: ReadonlySet<string> = new Set<JobRequest["op"]>([
   "asset_verify",
   "asset_unused",
+  "sample_outline",
   "job_status",
   "job_cancel",
 ]);
@@ -189,6 +193,7 @@ const fake: typeof Api = {
 
   pickFileToOpen: () => Promise.resolve("/Users/demo/Music/other.aoto"),
   pickFileToSave: (current) => Promise.resolve(current ?? "/Users/demo/Music/untitled.aoto"),
+  pickAudioFile: () => Promise.resolve("/Users/demo/Music/samples/kick.wav"),
   confirmDiscard: () => Promise.resolve(true),
 };
 
@@ -205,5 +210,6 @@ export const {
   execute,
   pickFileToOpen,
   pickFileToSave,
+  pickAudioFile,
   confirmDiscard,
 } = fake;

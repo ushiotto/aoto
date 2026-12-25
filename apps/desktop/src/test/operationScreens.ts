@@ -3,6 +3,7 @@ import { act, fireEvent, screen, waitFor } from "@testing-library/react";
 import { answering, askToClose, external } from "./appHarness";
 import type { Refusal } from "../types";
 import { eqDevice } from "./deviceFixtures";
+import { loaded, song } from "./samplerHarness";
 import { bus, clip, FOLLOW, note, project, recoverable, track, view } from "./fixtures";
 
 /** 始まりの状態。 */
@@ -83,6 +84,29 @@ export const SCREENS: Record<string, () => Promise<unknown>> = {
     await press("Bass のデバイスチェーン");
     await shown("section", "デバイスチェーン", (element) => nameOf(element) === "デバイスチェーン");
     await press("Bass 6 EQ");
+  },
+  "a sampler whose file is missing, with the list to choose from": async () => {
+    act(() => {
+      external({ project: song(), samples: [loaded(40, "missing")] }, { op: "show" });
+    });
+    await press("Bass のデバイスチェーン");
+    await press("音を選ぶ…");
+    await button("外す");
+  },
+  "a sampler whose file is damaged": async () => {
+    act(() => {
+      external({ project: song(), samples: [loaded(40, "damaged")] }, { op: "show" });
+    });
+    await press("Bass のデバイスチェーン");
+    await button("確かめ直す");
+  },
+  "the audio files of the project": async () => {
+    const files = [{ asset: 40, file: "a.wav", state: "missing", checked: "length" } as const];
+    act(() => {
+      external({ project: song(), asset_files: files }, { op: "show" });
+    });
+    await press("使えない音声ファイル 1 件");
+    await dialog("音声ファイル");
   },
   "the routing of a track that sends to a return": async () => {
     const sends = [{ to: 20, level_db: -6, pre: false }];

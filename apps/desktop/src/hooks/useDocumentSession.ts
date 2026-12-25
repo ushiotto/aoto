@@ -7,6 +7,7 @@ import {
   reportOf,
   sessionReducer,
   type AudioNotice,
+  type ListNotice,
   type PanelFace,
   type SessionState,
   type Slot,
@@ -23,15 +24,17 @@ export interface DocumentSession extends SessionState, FileActions, Omit<Edits, 
   showChain: (track: TrackId | null, face?: PanelFace) => void;
   /** ピアノロールで開くスロットを選ぶ。 */
   select: (at: Slot) => void;
-  /** ショートカットの一覧を開く・閉じる。 */
-  showShortcuts: (open: boolean) => void;
+  /** アプリのいまの状態を読む。 */
+  read: () => Promise<View | null>;
+  /** 文書の依頼を、ほかの操作と同じ列で送り、仕事になったら終わりまで待って、結果を下の帯に出す。 */
+  sendFile: (confirmed: View, request: Request) => Promise<Delivery>;
   /**
    * プロジェクトの外の依頼 (音声の設定) を、ほかの依頼と同じ列で送り、結果を下の帯に出す。前提 (文書と revision) は
    * 付けない。まだ何も表示していなければ、送らない。
    */
   send: (build: (answered: View | null) => Request | null) => Promise<Delivery>;
-  /** 音声について起きたこと (アプリからの知らせ、読んだ報告、欄の開け閉め) を、画面の状態に伝える。 */
-  notice: (event: AudioNotice) => void;
+  /** 音声について起きたこと (アプリからの知らせ、読んだ報告、欄の開け閉め) と、一覧の開け閉めを、画面の状態に伝える。 */
+  notice: (event: AudioNotice | ListNotice) => void;
 }
 
 /** `ms` ミリ秒たったら `run` を呼ぶ。戻り値を呼ぶと、やめる。 */
@@ -137,9 +140,6 @@ export function useDocumentSession(): DocumentSession {
     emit({ kind: "chain", track, face });
   }, []);
 
-  const showShortcuts = useCallback((open: boolean) => {
-    emit({ kind: "shortcuts", open });
-  }, []);
   const send = useCallback(
     async (build: (answered: View | null) => Request | null): Promise<Delivery> => {
       if (view === null) return { sent: false };
@@ -160,7 +160,8 @@ export function useDocumentSession(): DocumentSession {
     grasp,
     showChain,
     select,
-    showShortcuts,
+    read,
+    sendFile,
     send,
     notice: emit,
   };

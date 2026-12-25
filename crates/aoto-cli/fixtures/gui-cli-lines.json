@@ -182,6 +182,22 @@
   },
   {
     "request": {
+      "op": "sample_outline",
+      "asset": 2
+    },
+    "line": "aoto --live sample-outline 2"
+  },
+  {
+    "request": {
+      "op": "sample_outline",
+      "asset": {
+        "id": 40
+      }
+    },
+    "line": "aoto --live sample-outline id:40"
+  },
+  {
+    "request": {
       "op": "job_status",
       "job": "9f3c2a1b00e4d571.2"
     },

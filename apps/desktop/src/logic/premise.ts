@@ -7,6 +7,7 @@ import type { Project, Request, Track, View } from "../types";
 import type { ScreenCommand } from "./action";
 import { believedOf, commandsRequest } from "./request";
 import { insideOf, keyOf } from "./routing";
+import { isPlace, soundOf } from "./sampler";
 
 /** 押したときに見ていた中身 (`seen`) と、送る直前の中身 (`now`)。 */
 interface Between {
@@ -48,6 +49,10 @@ const sendThere: Premise<{ track: Id; to: Id }> = ({ track, to }, { now }) => se
 const contentOf = (project: Project, { id }: Id) =>
   project.assets?.find((asset) => asset.id === id)?.source.content.sha256;
 
+/** サンプラーの音が、見ていたもの (同じ中身)。 */
+const sameSound: Premise<{ track: Id }> = ({ track }, { seen, now }) =>
+  soundOf(now, track.id) === soundOf(seen, track.id);
+
 /** 一緒に消える中身。 */
 const members = (project: Project, { id }: Id) => keyOf(insideOf(project.tracks, id).map(({ track }) => track));
 
@@ -63,8 +68,9 @@ function holds(command: ScreenCommand, between: Between): boolean {
     case "track_stop":
     case "track_stop_now":
     case "device_insert":
-    case "track_clear_sample":
       return trackThere(command, between);
+    case "track_clear_sample":
+      return trackThere(command, between) && sameSound(command, between);
     case "track_set_sample":
       // 選んだ音声ファイルが、まだあり、中身も見ていたもの。
       return (
@@ -90,8 +96,10 @@ function holds(command: ScreenCommand, between: Between): boolean {
     case "device_remove":
     case "device_move":
     case "device_set_bypass":
-    case "device_set_param":
       return deviceThere(command, between);
+    case "device_set_param":
+      // 音の中の場所は、見ていた音の中でだけ意味がある。
+      return deviceThere(command, between) && (!isPlace(command.param) || sameSound(command, between));
     case "scene_launch":
       return now.scenes.some(({ id }) => id === command.scene.id);
     case "clip_set":
@@ -111,7 +119,7 @@ function holds(command: ScreenCommand, between: Between): boolean {
     case "note_set_length":
     case "note_set_velocity":
       return noteThere(command, between);
-    // 何も指さない操作。asset_* は、画面からは送らない (src/cliOnly.ts)。
+    // 何も指さない操作。asset_* の Command は、画面からは送らない (src/cliOnly.ts)。
     case "track_add":
     case "return_add":
     case "group_add":

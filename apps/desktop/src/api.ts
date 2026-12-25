@@ -123,6 +123,10 @@ export const pickFileToOpen = () => open({ multiple: false, directory: false, fi
 export const pickFileToSave = (current: string | null) =>
   save({ defaultPath: current ?? "untitled.aoto", filters: FILTERS });
 
+/** 音声ファイルを選んでもらう (読めるのは WAV だけ)。やめたら null。 */
+export const pickAudioFile = () =>
+  open({ multiple: false, directory: false, filters: [{ name: "WAV", extensions: ["wav"] }] });
+
 /** 保存していない変更を捨ててよいか確かめる。 */
 export const confirmDiscard = () =>
   ask("保存していない変更があります。捨てて続けますか?", { title: "aoto", kind: "warning" });

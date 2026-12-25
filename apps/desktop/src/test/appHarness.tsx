@@ -5,6 +5,7 @@ import userEvent from "@testing-library/user-event";
 import { expect, vi } from "vitest";
 import * as api from "../api";
 import { App } from "../App";
+import type { Outcome } from "../logic/refusal";
 import type { AudioReport, AudioStatus, Job, JobEnd, Meters, Protection, Refusal, Request, View } from "../types";
 import { audioReport, view } from "./fixtures";
 
@@ -35,9 +36,22 @@ const app: { current: View; audio: AudioReport; answering: Answering; unlisted: 
 
 /** 読むだけの依頼 (何も変えない)。 */
 const isRead = (request: Request) =>
-  request.op === "show" || request.op === "audio_status" || request.op === "audio_devices";
+  request.op === "show" ||
+  request.op === "audio_status" ||
+  request.op === "audio_devices" ||
+  request.op === "sample_outline";
 
 const isRefusal = (answer: Answer): answer is Refusal => "kind" in answer;
+
+/** 波形の絵。本物と同じく、読み込んだ音のものだけがあり、いまの中身を名乗る。形は、どの音も同じ。 */
+function outlineOf(id: number): Outcome {
+  const found = app.current.project.assets?.find((one) => one.id === id);
+  const state = app.current.samples?.find((one) => one.asset === id)?.state;
+  if (found === undefined || state !== "ready")
+    return { ok: false, refusal: { kind: "rejected", message: "not loaded" } };
+  const { content } = found.source;
+  return { ok: true, view: { ...app.current, sample_outline: { asset: id, content, points: [[-500, 1000]] } } };
+}
 
 /** 通し番号を 1 進めて、いまの状態を置き換える (何かを変えうる依頼が通った)。 */
 function advance(change: Partial<View>): View {
@@ -66,8 +80,13 @@ export function serve(initial = view(), audio = audioReport()) {
           : { ok: false, refusal: app.unlisted },
       );
     }
+    if (request.op === "sample_outline")
+      return Promise.resolve(outlineOf(typeof request.asset === "number" ? -1 : request.asset.id));
     const answer = app.answering(request, app.current);
-    return Promise.resolve(isRefusal(answer) ? { ok: false, refusal: answer } : { ok: true, view: advance(answer) });
+    if (isRefusal(answer)) return Promise.resolve({ ok: false, refusal: answer });
+    // 調べるだけの依頼は、通し番号を進めない。
+    if (request.op === "asset_verify") return Promise.resolve({ ok: true, view: { ...app.current, ...answer } });
+    return Promise.resolve({ ok: true, view: advance(answer) });
   });
   vi.mocked(api.onExternalChange).mockResolvedValue(vi.fn<() => void>());
   vi.mocked(api.onAudioChanged).mockResolvedValue(vi.fn<() => void>());
@@ -78,6 +97,14 @@ export function serve(initial = view(), audio = audioReport()) {
   vi.mocked(api.onJobChanged).mockResolvedValue(vi.fn<() => void>());
   vi.mocked(api.onJobEnded).mockResolvedValue(vi.fn<() => void>());
   vi.mocked(api.onSamplesChanged).mockResolvedValue(vi.fn<() => void>());
+}
+
+/** 音の読み込みが進んだ、とアプリが知らせてきた。 */
+export function tellSamples(change: Partial<View>) {
+  const changed = advance(change);
+  act(() => {
+    vi.mocked(api.onSamplesChanged).mock.lastCall?.[0](changed);
+  });
 }
 
 /** アプリが、依頼なしで守りの状態が変わったと知らせてきた (いまの状態のあとのこととして)。 */

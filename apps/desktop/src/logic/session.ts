@@ -10,7 +10,7 @@ import { believedOf, expecting, openRequest, saveRequest, SHOW, type FileRequest
 import type { Slot } from "./slots";
 
 export type { Slot } from "./slots";
-import { isNewer, isOlderNotice, jobSeen } from "./viewOrder";
+import { isNewer, isOlderNotice, isSame, jobSeen, refreshed } from "./viewOrder";
 
 /** 画面下部に出す、最後に実行した操作。 */
 export interface LastRun {
@@ -44,6 +44,8 @@ export interface SessionState extends Dialogs {
   preferences: boolean;
   /** ショートカットの一覧を開いているか。画面だけの状態。文書が替わっても、開いたまま。 */
   shortcuts: boolean;
+  /** 音声ファイルの一覧を開いているか。画面だけの状態。別の文書に替わったら、閉じる。 */
+  assetList: boolean;
   /** 依頼なしで守りの状態が変わったという、いちばん新しい知らせ (いまの表示より古ければ使わない: src/logic/protection.ts)。 */
   told: ProtectionChange | null;
   /** いま進んでいる仕事 (アプリの状態。画面が始めたものとは限らない)。無ければ null。 */
@@ -61,6 +63,7 @@ export const INITIAL_SESSION: SessionState = {
   audio: NO_AUDIO,
   preferences: false,
   shortcuts: false,
+  assetList: false,
   ...NO_DIALOGS,
   told: null,
   job: null,
@@ -74,6 +77,12 @@ export type AudioNotice =
   | { kind: "listed"; listing: Listing }
   | { kind: "preferences"; open: boolean };
 
+/** 一覧の開け閉め: ショートカットと、音声ファイル。 */
+export interface ListNotice {
+  kind: "shortcuts" | "assets";
+  open: boolean;
+}
+
 export type SessionEvent =
   | { kind: "loaded"; view: View }
   | { kind: "ran"; line: string; view: View; dropped: number }
@@ -84,7 +93,7 @@ export type SessionEvent =
   | { kind: "moved"; change: PlayheadChange }
   | { kind: "selected"; at: Slot }
   | { kind: "chain"; track: TrackId | null; face?: PanelFace }
-  | { kind: "shortcuts"; open: boolean }
+  | ListNotice
   | { kind: "dialog"; change: Partial<Dialogs> }
   | { kind: "protection"; change: ProtectionChange }
   | { kind: "job"; job: Job | null }
@@ -101,8 +110,17 @@ export type SessionEvent =
 function show(state: SessionState, view: View, last: LastRun): SessionState {
   if (!isNewer(view, state.view)) return state;
   const sameDocument = state.view?.document === view.document;
-  const { selected, chain } = sameDocument ? state : { selected: null, chain: null };
-  return { ...state, view: corrected(view, state.moved), last, selected, chain };
+  const { selected, chain, assetList } = sameDocument ? state : { selected: null, chain: null, assetList: false };
+  return { ...state, view: corrected(view, state.moved), last, selected, chain, assetList };
+}
+
+/**
+ * 頼んだ依頼への答えを採る。調べるだけの依頼 (`asset_verify`) は通し番号を進めないので、いま出しているのと同じ番号の答えも
+ * 捨てない: プロジェクトは同じなので描き直さず、ディスクの上のファイルの状態と、頼んだ行だけを採る。
+ */
+function answer(state: SessionState, view: View, last: LastRun): SessionState {
+  if (state.view === null || !isSame(view, state.view)) return show(state, view, last);
+  return { ...state, view: refreshed(state.view, view), last };
 }
 
 /**
@@ -133,7 +151,7 @@ export function sessionReducer(state: SessionState, event: SessionEvent): Sessio
     case "ran": {
       // 答えが返った。もう待っていない。
       const answered = { ...hearing(working(state, event.view), event.view.audio), waiting: null };
-      const shown = show(answered, event.view, withDropped({ line: event.line }, event.dropped));
+      const shown = answer(answered, event.view, withDropped({ line: event.line }, event.dropped));
       // もっと新しい表示が出ていて、この答えを描かなくても、送らなかった操作があったことは知らせる。
       return shown === answered ? { ...answered, last: withDropped(state.last, event.dropped) } : shown;
     }
@@ -164,6 +182,8 @@ export function sessionReducer(state: SessionState, event: SessionEvent): Sessio
       return { ...state, chain: event.track, face: event.face ?? state.face };
     case "shortcuts":
       return { ...state, shortcuts: event.open };
+    case "assets":
+      return { ...state, assetList: event.open };
     case "dialog":
       return { ...state, ...event.change };
     case "protection":

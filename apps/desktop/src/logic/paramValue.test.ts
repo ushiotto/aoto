@@ -122,3 +122,15 @@ test("the fill and the spoken range follow the same scale", () => {
 test("a parameter that is chosen, not turned, has no scale", () => {
   expect(() => positionOf("distortion", 1)).toThrow("distortion");
 });
+
+test("a place in a sound is set and stepped finer than other shares, a crossfade by the millisecond", () => {
+  expect(rounded("smp_start", 0.123_456_7, false)).toBe(0.123);
+  expect(rounded("smp_loop_end", 0.123_456_7, true)).toBe(0.123_46);
+  expect(rounded("smp_sustain", 0.123_456_7, false)).toBe(0.12);
+  expect(nudged("smp_start", 0.5, 1, false)).toBe(0.51);
+  expect(nudged("smp_end", 0.5, -1, true)).toBe(0.499);
+  expect(nudged("smp_end", 1, 1, false)).toBeNull();
+  expect(nudged("smp_loop_fade_ms", 10, 1, false)).toBe(11);
+  expect(nudged("smp_loop_fade_ms", 10, -1, true)).toBe(9.9);
+  expect(nudged("smp_sustain", 0.5, 1, false)).toBe(0.55);
+});

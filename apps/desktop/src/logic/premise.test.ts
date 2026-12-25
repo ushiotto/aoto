@@ -1,5 +1,6 @@
 // 依頼の種類ごとに、当てにしているものが送る直前にあれば送り、なければ (違うものになっていれば) 送らない。
 import { expect, test } from "vitest";
+import { samplerDevice } from "../test/samplerFixture";
 import { bus, clip, FOLLOW, note, project, track, view } from "../test/fixtures";
 import type { Project, Track } from "../types";
 import type { ScreenCommand } from "./action";
@@ -119,4 +120,31 @@ test("requests sent together go only if all of them hold, and carry the revision
   expect(sent(gone, undo, { type: "send_remove", ...SEND })).toBe(false);
   const request = checkedRequest([undo], view(), view({ revision: 7 }), "g");
   expect(request).toMatchObject({ op: "dispatch", expected_revision: 7, gesture: "g" });
+});
+
+/** 音 `sample` (アセット 70 の中身は `content`) を鳴らすサンプラー。 */
+const playing = (sample: number | null, content = "a"): Project => ({
+  ...project({ tracks: [track({ id: 10, devices: [samplerDevice(sample)] })] }),
+  assets: [asset(content), { ...asset("z"), id: 71 }],
+});
+
+test("a place in a sound, and taking the sound off, need the sound that was seen", () => {
+  const goes = (now: Project, command: ScreenCommand) =>
+    checkedRequest([command], view({ project: playing(70) }), view({ project: now, revision: 7 })) !== null;
+  const set = { type: "device_set_param", track: { id: 10 }, device: { id: 1001 }, value: 0.5 } as const;
+  const places: ScreenCommand[] = [
+    { ...set, param: "smp_start" },
+    { ...set, param: "smp_end" },
+    { ...set, param: "smp_loop_start" },
+    { ...set, param: "smp_loop_end" },
+    { ...set, param: "smp_loop_fade_ms" },
+    { type: "track_clear_sample", track: { id: 10 } },
+  ];
+  for (const command of places) {
+    expect(goes(playing(70), command)).toBe(true);
+    // 別の音を選んだ、同じアセットの中身が替わった、外した。
+    for (const now of [playing(71), playing(70, "b"), playing(null)]) expect(goes(now, command)).toBe(false);
+  }
+  // 音によらない値は、音が替わっても送る。
+  expect(goes(playing(71), { ...set, param: "smp_gain_db" })).toBe(true);
 });

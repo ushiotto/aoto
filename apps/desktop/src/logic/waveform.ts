@@ -1,0 +1,155 @@
+// サンプラーの波形の絵: 形、鳴らす区間とループの場所、つまみ (ハンドル) の置き場所と動き。DOM に依存しない。
+import type { AssetSource, SampleOutline } from "../types";
+import type { KnobParam } from "./chain";
+import { exact, showParam } from "./paramValue";
+import { secondsOf, secondsText, type Source } from "./sampler";
+
+type Points = SampleOutline["points"];
+type Sound = Pick<AssetSource, "frames" | "sample_rate">;
+
+/** 波形の値の、フルスケール (1.0) にあたる数 (Rust の `aoto_pcm::OUTLINE_UNIT`)。 */
+const OUTLINE_FULL = 1000;
+
+/** 絵の座標の大きさ。枠に合わせて伸び縮みする。 */
+export const PLOT = { width: 1000, height: 100 };
+const MIDDLE = PLOT.height / 2;
+
+/** いちばん大きい値 (フルスケールが 1)。 */
+export const peakOf = (points: Points): number =>
+  points.reduce((peak, [low, high]) => Math.max(peak, -low, high), 0) / OUTLINE_FULL;
+
+/** 0 dB を超える音なら、いちばん大きいところの説明。 */
+export function overText(points: Points): string | null {
+  const peak = peakOf(points);
+  return peak > 1 ? `0 dB を超える音です (最大 +${(20 * Math.log10(peak)).toFixed(1)} dB)。絵は縮めてあります` : null;
+}
+
+/**
+ * 波形の輪郭。区間ごとの最大を左から右へ、最小を右から左へたどる。0 dB を超える音は、縮めて全部を見せる
+ * (小さい音は、広げない: 音の大きさが見て分かる)。
+ */
+export function outlinePath(points: Points): string {
+  if (points.length === 0) return "";
+  const scale = MIDDLE / OUTLINE_FULL / Math.max(1, peakOf(points));
+  const at = (index: number) => Number(((index / points.length) * PLOT.width).toFixed(2));
+  const y = (value: number) => Number((MIDDLE - value * scale).toFixed(2));
+  const above = points.map(([, high], index) => `V${y(high)}H${at(index + 1)}`);
+  const below = points.map(([low], index) => `V${y(low)}H${at(index)}`).toReversed();
+  return `M0 ${MIDDLE}${above.join("")}${below.join("")}Z`;
+}
+
+/** 音の中の区間 (長さを 1 とする)。 */
+export interface Stretch {
+  from: number;
+  to: number;
+}
+
+export interface Regions {
+  /** 鳴らす区間。空なら null (鳴らない)。 */
+  played: Stretch | null;
+  /** くり返す区間。ループが切・ワンショット・空なら null。 */
+  loop: Stretch | null;
+  /** つなぎ目で重ねる区間。重ねないなら null。 */
+  fade: Stretch | null;
+  /** 効くクロスフェードの長さ (ミリ秒)。ループがなければ null。 */
+  fadeMs: number | null;
+}
+
+/** ループが効く設定か (ワンショットは、くり返さない)。 */
+export const isLooped = (sampler: Source): boolean => sampler.smp_loop === "enabled" && sampler.smp_mode !== "one_shot";
+const isReverse = (sampler: Source) => sampler.smp_reverse === "enabled";
+
+/**
+ * 鳴る区間・くり返す区間・重ねる区間。エンジン (crates/aoto-engine/src/voices/sampler.rs の `Patch::new`) と同じ決まり:
+ * ループは鳴らす区間に収め、クロスフェードは、ループの長さと、ループの頭より手前の (区間の中の) 音の長さまで。
+ */
+export function regionsOf(sampler: Source, { frames, sample_rate: rate }: Sound): Regions {
+  const place = (share: number) => Math.round(share * frames);
+  const [start, end] = [place(sampler.smp_start), place(sampler.smp_end)];
+  if (end <= start) return { played: null, loop: null, fade: null, fadeMs: null };
+  const span = (from: number, to: number): Stretch => ({ from: from / frames, to: to / frames });
+  const inside = (share: number) => Math.min(end, Math.max(start, place(share)));
+  const [from, to] = [inside(sampler.smp_loop_start), inside(sampler.smp_loop_end)];
+  const played = span(start, end);
+  if (!isLooped(sampler) || to <= from) return { played, loop: null, fade: null, fadeMs: null };
+  const reverse = isReverse(sampler);
+  const wanted = Math.round((sampler.smp_loop_fade_ms / 1000) * rate);
+  const fade = Math.min(wanted, to - from, reverse ? end - to : from - start);
+  const joined = reverse ? span(from, from + fade) : span(to - fade, to);
+  return { played, loop: span(from, to), fade: fade > 0 ? joined : null, fadeMs: (fade / rate) * 1000 };
+}
+
+/** 設定のとおりには鳴らないところ。 */
+export function regionNotes(sampler: Source, sound: Sound): string[] {
+  const { played, loop, fadeMs } = regionsOf(sampler, sound);
+  if (played === null) return ["鳴らす区間が空なので、鳴りません。始点を、終点より前に置いてください"];
+  if (!isLooped(sampler)) return [];
+  if (loop === null || fadeMs === null) return ["ループの区間が空なので、くり返しません"];
+  // 1 フレームに満たない違いは、丸めただけ。
+  if (sampler.smp_loop_fade_ms - fadeMs <= 1000 / sound.sample_rate) return [];
+  return [`クロスフェードは、実際は ${secondsText(fadeMs / 1000)} (ループの長さと、その手前の音の長さまで)`];
+}
+
+/** 波形の上のハンドル 1 つ。 */
+export interface Handle {
+  param: Extract<KnobParam, `smp_${string}`>;
+  name: string;
+  /** ハンドルに書く文字。 */
+  mark: string;
+  /** 置く段: 区間の端は上、ループの端は下、クロスフェードは中央 (同じ場所にあっても、どれも掴める)。 */
+  kind: "start" | "end" | "loop-start" | "loop-end" | "fade";
+  /** 場所 (長さを 1 とする)。 */
+  at: number;
+  value: number;
+}
+
+/** いま動かせるハンドル。ループのものは、ループが効くときだけ。 */
+export function handlesOf(sampler: Source, sound: Sound): Handle[] {
+  const edge = (param: "smp_start" | "smp_end" | "smp_loop_start" | "smp_loop_end") => ({
+    param,
+    at: sampler[param],
+    value: sampler[param],
+  });
+  const region: Handle[] = [
+    { ...edge("smp_start"), name: "始点", mark: "[", kind: "start" },
+    { ...edge("smp_end"), name: "終点", mark: "]", kind: "end" },
+  ];
+  if (!isLooped(sampler)) return region;
+  const { loop, fade } = regionsOf(sampler, sound);
+  const looped: Handle[] = [
+    { ...edge("smp_loop_start"), name: "ループの始点", mark: "(", kind: "loop-start" },
+    { ...edge("smp_loop_end"), name: "ループの終点", mark: ")", kind: "loop-end" },
+  ];
+  if (loop === null) return [...region, ...looped];
+  const reverse = isReverse(sampler);
+  const seam = reverse ? (fade?.to ?? loop.from) : (fade?.from ?? loop.to);
+  const crossfade: Handle = {
+    param: "smp_loop_fade_ms",
+    name: "ループのクロスフェード",
+    mark: "x",
+    kind: "fade",
+    at: seam,
+    value: sampler.smp_loop_fade_ms,
+  };
+  return [...region, ...looped, crossfade];
+}
+
+/** ハンドルの読み上げとツールチップ (`0.25 (1.5 s)`、`10 ms`)。 */
+export function handleText({ param, kind, value }: Handle, sound: Sound): string {
+  const { full } = showParam(param, value);
+  return kind === "fade" ? full : `${full} (${secondsText(exact(value) * secondsOf(sound))})`;
+}
+
+/**
+ * ポインターの横の位置 `x` を、ハンドルのパラメータの向きの位置 (つまみ 1 本ぶんを 1 とする) にする。`width` は枠の幅。
+ * クロスフェードは、ハンドルをループの中へ引くほど長い (逆再生では、つなぎ目が左にある)。
+ */
+export function handleReading({ kind }: Handle, sampler: Source, sound: Sound, x: number, width: number): number[] {
+  const share = x / width;
+  if (kind !== "fade") return [share];
+  // つまみ 1 本ぶん (1 秒) に、絵の上で何枠ぶん要るか。
+  return [share * secondsOf(sound) * (isReverse(sampler) ? 1 : -1)];
+}
+
+/** 場所を CSS の百分率に。 */
+export const percent = (share: number): string => `${Math.round(share * 1_000_000) / 10_000}%`;

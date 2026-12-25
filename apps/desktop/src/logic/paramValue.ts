@@ -38,13 +38,27 @@ const isInteger = (param: KnobParam) => {
   return "integer" in limits && limits.integer;
 };
 
+/**
+ * 音の中の場所を指すパラメータの、小数の桁とキー 1 回の刻み (ふつう、細かく)。ほかの 0 から 1 の値より細かい: 1 は、音 1 本の
+ * 長さ (数分のこともある)。クロスフェードは、1 ミリ秒ずつ。
+ */
+const PLACE = { digits: [3, 5], step: [0.01, 0.001] } as const;
+const FINER: Partial<Record<KnobParam, { digits: readonly [number, number]; step: readonly [number, number] }>> = {
+  smp_start: PLACE,
+  smp_end: PLACE,
+  smp_loop_start: PLACE,
+  smp_loop_end: PLACE,
+  smp_loop_fade_ms: { digits: [1, 2], step: [1, 0.1] },
+};
+
 /** ドラッグで選べる値にそろえる。`fine` なら、1 桁細かく。周波数と Q は有効数字、ほかは小数の桁でそろえる。 */
 export function rounded(param: KnobParam, value: number, fine: boolean): number {
   const extra = fine ? 1 : 0;
   if (isInteger(param)) return clamp(param, Math.round(value));
   if (isLogarithmic(param)) return clamp(param, Number(value.toPrecision(3 + extra)));
+  const digits = FINER[param]?.digits[extra] ?? (gaugeOf(param).unit === "db" ? 1 : 2) + extra;
   // `+ 0` で、-0 を 0 にする。
-  return clamp(param, Number(value.toFixed((gaugeOf(param).unit === "db" ? 1 : 2) + extra)) + 0);
+  return clamp(param, Number(value.toFixed(digits)) + 0);
 }
 
 /** 値の、つまみの上での位置 (0 から 1)。周波数と Q は対数の目盛り。 */
@@ -81,7 +95,7 @@ export function nudged(param: KnobParam, now: number, direction: Direction, fine
   if (isInteger(param)) moved += direction;
   else if (isLogarithmic(param)) moved *= 2 ** (direction / (fine ? 48 : 6));
   else if (gaugeOf(param).unit === "db") moved += direction * (fine ? 0.1 : 1);
-  else moved += direction * (fine ? 0.01 : 0.05);
+  else moved += direction * (FINER[param]?.step ?? [0.05, 0.01])[fine ? 1 : 0];
   const next = rounded(param, moved, fine);
   return next === current ? null : next;
 }
