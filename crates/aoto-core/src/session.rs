@@ -189,6 +189,15 @@ impl Session {
         self.history.validate(&self.project, self.next_id.next())
     }
 
+    /// このセッションが指しうるアセットの中身すべて: いまのプロジェクトのものと、Undo / Redo で戻ってきうるもの。
+    /// 別の場所へ保存するときに持っていくもの、使われていないファイルを消すときに残すものは、これで決まる。
+    #[must_use]
+    pub fn asset_contents(&self) -> std::collections::BTreeSet<crate::Identity> {
+        let current = self.project.assets.iter().map(|asset| &asset.source);
+        let sources = current.chain(self.history.assets());
+        sources.map(|source| source.content).collect()
+    }
+
     /// Undo できる回数。
     #[must_use]
     pub fn undo_depth(&self) -> usize {

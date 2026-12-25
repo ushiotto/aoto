@@ -1,8 +1,16 @@
 import { expect, test } from "vitest";
 import { FILE_EXAMPLES, SEEN } from "../test/cliExamples";
 import { commandVariants } from "../test/sources";
-import type { Command, Request } from "../types";
+import type { AssetSource, Command, Request } from "../types";
 import { fileName, requestToCli, toCli } from "./cli";
+
+const KICK: AssetSource = {
+  name: "my kick.wav",
+  content: { bytes: 144, sha256: "0123456789abcdef".repeat(4) },
+  channels: 1,
+  sample_rate: 48000,
+  frames: 50,
+};
 
 /**
  * 画面の下に出る行の例。Command の variant と、enum の値を 1 つ残らず含める。
@@ -61,6 +69,10 @@ const COMMANDS: Command[] = [
   { type: "track_set_arm", track: 2, armed: true },
   { type: "track_set_arm", track: { id: 7 }, armed: false },
   { type: "master_set_volume", volume_db: -2 },
+  // 音声ファイル (CLI だけ)。
+  { type: "asset_add", source: KICK },
+  { type: "asset_replace", asset: { id: 40 }, source: { ...KICK, name: "-my kick.wav" } },
+  { type: "asset_remove", asset: 1 },
   { type: "track_stop", track: 6 },
   { type: "scene_add", name: "Drop 2" },
   { type: "scene_launch", scene: 7 },

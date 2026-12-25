@@ -140,6 +140,56 @@
   },
   {
     "request": {
+      "op": "asset_import",
+      "path": "/tmp/my kick.wav",
+      "expected_document": "9f3c2a1b00e4d571.2",
+      "expected_revision": 12
+    },
+    "line": "aoto --live asset-import '/tmp/my kick.wav' --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12"
+  },
+  {
+    "request": {
+      "op": "asset_locate",
+      "asset": 1,
+      "path": "/tmp/-kick.wav"
+    },
+    "line": "aoto --live asset-locate 1 /tmp/-kick.wav"
+  },
+  {
+    "request": {
+      "op": "asset_locate",
+      "asset": {
+        "id": 40
+      },
+      "path": "/tmp/kick.wav",
+      "replace": true,
+      "expected_document": "9f3c2a1b00e4d571.2",
+      "expected_revision": 12
+    },
+    "line": "aoto --live asset-locate --replace id:40 /tmp/kick.wav --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12"
+  },
+  {
+    "request": {
+      "op": "asset_verify"
+    },
+    "line": "aoto --live asset-verify"
+  },
+  {
+    "request": {
+      "op": "asset_unused"
+    },
+    "line": "aoto --live asset-unused"
+  },
+  {
+    "request": {
+      "op": "asset_purge",
+      "expected_document": "9f3c2a1b00e4d571.2",
+      "expected_revision": 12
+    },
+    "line": "aoto --live asset-purge --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12"
+  },
+  {
+    "request": {
       "op": "quit",
       "discard": false
     },
@@ -753,6 +803,57 @@
       }
     },
     "line": "aoto --live master-set-volume -- -2"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "asset_add",
+        "source": {
+          "name": "my kick.wav",
+          "content": {
+            "bytes": 144,
+            "sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+          },
+          "channels": 1,
+          "sample_rate": 48000,
+          "frames": 50
+        }
+      }
+    },
+    "line": "aoto --live asset-add 'my kick.wav' sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef:144 1 48000 50"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "asset_replace",
+        "asset": {
+          "id": 40
+        },
+        "source": {
+          "name": "-my kick.wav",
+          "content": {
+            "bytes": 144,
+            "sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+          },
+          "channels": 1,
+          "sample_rate": 48000,
+          "frames": 50
+        }
+      }
+    },
+    "line": "aoto --live asset-replace id:40 -- '-my kick.wav' sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef:144 1 48000 50"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "asset_remove",
+        "asset": 1
+      }
+    },
+    "line": "aoto --live asset-remove 1"
   },
   {
     "request": {
@@ -1613,6 +1714,63 @@
       "expected_revision": 12
     },
     "line": "aoto --live master-set-volume --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12 -- -2"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "asset_add",
+        "source": {
+          "name": "my kick.wav",
+          "content": {
+            "bytes": 144,
+            "sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+          },
+          "channels": 1,
+          "sample_rate": 48000,
+          "frames": 50
+        }
+      },
+      "expected_document": "9f3c2a1b00e4d571.2",
+      "expected_revision": 12
+    },
+    "line": "aoto --live asset-add 'my kick.wav' sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef:144 1 48000 50 --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "asset_replace",
+        "asset": {
+          "id": 40
+        },
+        "source": {
+          "name": "-my kick.wav",
+          "content": {
+            "bytes": 144,
+            "sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+          },
+          "channels": 1,
+          "sample_rate": 48000,
+          "frames": 50
+        }
+      },
+      "expected_document": "9f3c2a1b00e4d571.2",
+      "expected_revision": 12
+    },
+    "line": "aoto --live asset-replace id:40 --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12 -- '-my kick.wav' sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef:144 1 48000 50"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "asset_remove",
+        "asset": 1
+      },
+      "expected_document": "9f3c2a1b00e4d571.2",
+      "expected_revision": 12
+    },
+    "line": "aoto --live asset-remove 1 --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12"
   },
   {
     "request": {

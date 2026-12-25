@@ -10,8 +10,8 @@ use std::process::ExitCode;
 
 use aoto_audiofile::{Format, WavWriter};
 use aoto_core::{
-    Catalog, ClipRef, Command, Launch, MixParam, Project, ProjectView, Revision, Runtime, SceneRef,
-    TrackRef,
+    AssetRef, Catalog, ClipRef, Command, Launch, MixParam, Project, ProjectView, Revision, Runtime,
+    SceneRef, TrackRef,
 };
 use aoto_engine::{render_blocks, Stats};
 use aoto_ipc::{
@@ -151,6 +151,30 @@ enum Action {
         #[arg(long)]
         discard: bool,
     },
+    /// 音声ファイル (WAV: 16 / 24 / 32 bit 整数、32 bit 浮動小数) を取り込む。確かめて、プロジェクトの隣のフォルダ
+    /// (<ファイル名>.assets) に写し終えてから、参照を足す。もとのファイルは変えない。Undo で戻るのは参照だけ (ファイルは残る)
+    AssetImport {
+        /// 取り込む .wav
+        path: PathBuf,
+    },
+    /// なくなった・書き換えられた音声ファイルを、PATH のファイルから戻す。中身が同じファイルだけを受け付ける
+    AssetLocate {
+        /// アセットの番号 (1 始まり、show の "assets" の順) か id:<n>
+        asset: AssetRef,
+        /// 戻すファイル
+        path: PathBuf,
+        /// 中身が違っていても、このファイルに替える (参照が変わる。Undo できる)
+        #[arg(long)]
+        replace: bool,
+    },
+    /// 音声ファイルの中身をすべて読んで、取り込んだときと同じかを確かめる (答えの "state")。何も変えない。
+    /// show が見るのは、あるかと長さまで。こちらは、ファイルの大きさの合計に比例する時間がかかる
+    AssetVerify,
+    /// (--live のみ) どこからも使われていない音声ファイルを "unused" に並べる。何も変えない
+    AssetUnused,
+    /// (--live のみ) asset-unused が並べるファイルを消す ("unused" は消したもの)。Undo では戻らない。
+    /// いまのプロジェクト・Undo の履歴・保存してあるファイル・前の起動が残した作業のどれかが使うファイルは消さない
+    AssetPurge,
     /// 編集コマンドをまとめて実行する。すべて通ったときだけ反映され、Undo 1 回でまとめて戻る
     /// (1 つでも通らなければ、何も変わらない)。COMMANDS は、コマンドの JSON の配列。
     /// 形は --live の依頼と同じで、`type` がサブコマンド名 (`-` を `_` に)、ほかは引数の名前:
@@ -229,7 +253,7 @@ enum CliError {
     )]
     PlaybackNeedsLive { name: String },
     #[error(
-        "new / open / save / recover / recovery-discard / quit act on the running app: add --live \
+        "new / open / save / recover / recovery-discard / asset-unused / asset-purge / quit act on the running app: add --live \
          (without it, every command already reads and writes --project)"
     )]
     NeedsLive,
@@ -420,17 +444,29 @@ fn run_with(cli: &Cli, socket: &Path) -> Result<String, CliError> {
             recovery_bytes: answer.recovery_bytes,
             protection: Some(answer.protection),
             recovered: answer.recovered,
+            files: *answer.files,
         };
         (shown, answer.path)
     } else {
+        let answer = run_file(&file, &request)?;
         let shown = Shown {
-            view: run_file(&file, &request)?,
+            view: ProjectView {
+                revision: answer.revision,
+                project: answer.project,
+                runtime: answer.runtime,
+                parameters: Catalog,
+                mix_parameters: aoto_core::MixCatalog,
+            },
             document: file.document(),
             sequence: None,
             recovery: Vec::new(),
             recovery_bytes: 0,
             protection: None,
             recovered: None,
+            files: aoto_ipc::AssetAnswer {
+                assets: answer.assets,
+                unused: None,
+            },
         };
         (shown, Some(file.path().to_owned()))
     };
@@ -476,6 +512,8 @@ fn request(cli: &Cli, input: impl std::io::Read) -> Result<Request, CliError> {
         cli.action,
         Action::Show
             | Action::Render { .. }
+            | Action::AssetVerify
+            | Action::AssetUnused
             | Action::AudioStatus
             | Action::AudioDevices
             | Action::Meters
@@ -502,6 +540,23 @@ fn request(cli: &Cli, input: impl std::io::Read) -> Result<Request, CliError> {
             gesture,
         },
         Action::Show | Action::Render { .. } => Request::Show,
+        Action::AssetImport { path } => Request::AssetImport {
+            path: path.clone(),
+            expected,
+        },
+        Action::AssetLocate {
+            asset,
+            path,
+            replace,
+        } => Request::AssetLocate {
+            asset: *asset,
+            path: path.clone(),
+            replace: *replace,
+            expected,
+        },
+        Action::AssetVerify => Request::AssetVerify,
+        Action::AssetUnused => Request::AssetUnused,
+        Action::AssetPurge => Request::AssetPurge { expected },
         Action::New => Request::New { expected },
         Action::Open { path } => Request::Open {
             path: path.clone(),
@@ -560,8 +615,8 @@ fn batch_commands(
 }
 
 /// プロジェクトファイルに対して実行する。
-fn run_file(file: &aoto_app::ProjectFile, request: &Request) -> Result<ProjectView, CliError> {
-    file.execute(request)
+fn run_file(file: &aoto_app::ProjectFile, request: &Request) -> Result<aoto_ipc::View, CliError> {
+    file.answer(request)
         .map_err(|error| match (error, request) {
             (aoto_app::Error::PlaybackNeedsApp, Request::Dispatch { command, .. }) => {
                 CliError::PlaybackNeedsLive {
@@ -603,7 +658,25 @@ fn absolute_paths(request: Request) -> Result<Request, CliError> {
             overwrite,
             expected,
         },
+        Request::AssetImport { path, expected } => Request::AssetImport {
+            path: absolute(&path)?,
+            expected,
+        },
+        Request::AssetLocate {
+            asset,
+            path,
+            replace,
+            expected,
+        } => Request::AssetLocate {
+            asset,
+            path: absolute(&path)?,
+            replace,
+            expected,
+        },
         Request::Show
+        | Request::AssetVerify
+        | Request::AssetUnused
+        | Request::AssetPurge { .. }
         | Request::Dispatch { .. }
         | Request::Batch { .. }
         | Request::New { .. }
@@ -1277,6 +1350,7 @@ mod tests {
                 protection: aoto_ipc::Protection::Protected,
                 recovered: None,
                 audio: None,
+                files: Box::default(),
             },
         );
         let render = |is_live: bool, out: &Path| {
@@ -1413,6 +1487,7 @@ mod tests {
                 protection: aoto_ipc::Protection::Protected,
                 recovered: None,
                 audio: None,
+                files: Box::default(),
             },
         );
         let on_app = |selection: &[&str]| rendered(&live, &app.socket, selection);

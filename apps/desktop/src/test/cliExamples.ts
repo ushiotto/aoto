@@ -28,6 +28,13 @@ export const FILE_EXAMPLES: Request[] = [
   { op: "recover", journal: "9f3c2a1b00e4d571.2" },
   { op: "recover", journal: "9f3c2a1b00e4d571.2", force: true },
   { op: "recovery_discard", journal: "9f3c2a1b00e4d571.2" },
+  // 音声ファイル (CLI だけ)。
+  { op: "asset_import", path: "/tmp/my kick.wav", ...SEEN },
+  { op: "asset_locate", asset: 1, path: "/tmp/-kick.wav" },
+  { op: "asset_locate", asset: { id: 40 }, path: "/tmp/kick.wav", replace: true, ...SEEN },
+  { op: "asset_verify" },
+  { op: "asset_unused" },
+  { op: "asset_purge", ...SEEN },
   // 終える: 保存していない変更を捨てるのは、`--discard` を付けたときだけ。画面からは、前提が付く。
   { op: "quit", discard: false },
   { op: "quit", discard: true },

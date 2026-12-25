@@ -5,6 +5,7 @@
 //! 読んだ直後は何も鳴っておらず、Undo / Redo で鳴り出すこともない。
 //! 古い版のファイルは、読むときにいまの版まで上げる ([`migrations`])。保存はいつもいまの版で書く。
 
+pub mod assets;
 mod dir;
 pub mod format;
 mod identity;
@@ -20,10 +21,12 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use aoto_core::Session;
+pub use aoto_core::{Identity, InvalidIdentity};
 
+pub use assets::{AssetCheck, AssetError, AssetFolder, Depth, UnusedFile};
 pub use dir::Dir;
 pub use format::{FormatError, CURRENT_VERSION};
-pub use identity::{Identity, InvalidIdentity};
+pub use identity::Identify;
 pub use save::{Belief, Conflict, Disk, Files, Place, Replace, LOCK_WAIT};
 pub use validation::{InvalidFile, MAX_FILE_BYTES};
 
@@ -79,6 +82,8 @@ pub enum FileError {
         source: std::io::Error,
     },
     #[error(transparent)]
+    Asset(#[from] AssetError),
+    #[error(transparent)]
     Recovery(#[from] recovery::JournalError),
     #[error("this project has no file yet: give a path to save to")]
     NoFileYet,
@@ -110,6 +115,10 @@ impl FileError {
     /// `path` の読み書きの失敗にする。
     pub fn io_at(path: &Path) -> impl FnOnce(std::io::Error) -> Self + '_ {
         Self::io(path)
+    }
+
+    pub(crate) fn io_at_owned(path: PathBuf) -> impl FnOnce(std::io::Error) -> Self {
+        |source| Self::Io { path, source }
     }
 
     fn format(path: &Path) -> impl FnOnce(FormatError) -> Self + '_ {
@@ -278,6 +287,90 @@ pub fn save_with(
     write(files, &lock, &place, session, belief)
 }
 
+/// [`save_with`] と同じ。ただし、プロジェクトファイルを書く前に、`session` が指しうるアセットを `from` から持っていく
+/// ([`assets::bring`]): 新しい場所のプロジェクトファイルが、まだ届いていないアセットを指すことはない。
+///
+/// アセットを写すのは、保存先がいま `belief` のとおりだと確かめてから (断られる保存は、何も写さない)。
+/// 同じ排他の中で、書く直前にもう 1 度確かめる。
+///
+/// # Errors
+///
+/// [`save_with`] と [`assets::bring`] の失敗。どちらでも、保存先のプロジェクトファイルは変わらない
+/// ([`FileError::NotDurable`] を除く)。
+pub fn save_bringing(
+    files: &(impl Files + ?Sized),
+    wait: Duration,
+    path: &Path,
+    session: &Session,
+    belief: Belief,
+    from: &AssetFolder,
+) -> Result<Identity, FileError> {
+    let place = save::resolve(path)?;
+    let lock = save::lock(&place, wait)?;
+    let contents = session.asset_contents();
+    if !contents.is_empty() {
+        let text = encode_within_limit(&place, session)?;
+        belief.check_at(&place, Identity::of(text.as_bytes()))?;
+        assets::bring(files, wait, from, &place.assets()?, &contents)?;
+    }
+    write(files, &lock, &place, session, belief)
+}
+
+/// ファイル `path` のプロジェクトと履歴、記録 `journals`、`session` のどれからも使われていないアセットのファイルを消す。
+/// 返すのは、消したもの。
+///
+/// プロジェクトファイルを排他したまま行う: ファイルモードの取り込み (写してから、同じ排他の中で参照を書く) の途中の
+/// ファイルを消さない。
+///
+/// # Errors
+///
+/// プロジェクトファイルが読めないとき (何が使われているか分からないので、何も消さない)、排他を取れないとき。
+pub fn purge_assets(
+    files: &(impl Files + ?Sized),
+    wait: Duration,
+    path: &Path,
+    keep: std::collections::BTreeSet<Identity>,
+) -> Result<Vec<UnusedFile>, FileError> {
+    let place = save::resolve(path)?;
+    let _lock = save::lock(&place, wait)?;
+    let keep = kept_by_file(&place, keep)?;
+    assets::purge(files, wait, &place.assets()?, &keep)
+}
+
+/// ファイル `path` のプロジェクトと履歴からも、`keep` からも使われていないアセットのファイル。何も変えない。
+///
+/// # Errors
+///
+/// プロジェクトファイルか、アセットのフォルダが読めないとき。
+pub fn unused_assets(
+    path: &Path,
+    keep: std::collections::BTreeSet<Identity>,
+) -> Result<Vec<UnusedFile>, FileError> {
+    let place = save::resolve(path)?;
+    let keep = kept_by_file(&place, keep)?;
+    assets::unused(&place.assets()?, &keep)
+}
+
+/// `keep` に、`place` にいまあるプロジェクトファイルが指しうるものを足す。
+fn kept_by_file(
+    place: &Place,
+    mut keep: std::collections::BTreeSet<Identity>,
+) -> Result<std::collections::BTreeSet<Identity>, FileError> {
+    if let Some((file, _)) = place.open()? {
+        let text = read_file_within_limit(file, place.path())?;
+        let (session, _) = decode_identified(&text, place.path())?;
+        keep.extend(session.asset_contents());
+    }
+    Ok(keep)
+}
+
+/// 保存する中身。開き直せない大きさのファイルは作らない。
+fn encode_within_limit(place: &Place, session: &Session) -> Result<String, FileError> {
+    let text = format::encode(session).map_err(FileError::Encode)?;
+    validation::check_size(text.len() as u64).map_err(FileError::invalid(place.path()))?;
+    Ok(text)
+}
+
 /// 排他を取ったあとの保存。
 fn write(
     files: &(impl Files + ?Sized),
@@ -286,9 +379,7 @@ fn write(
     session: &Session,
     belief: Belief,
 ) -> Result<Identity, FileError> {
-    let text = format::encode(session).map_err(FileError::Encode)?;
-    // 開き直せないファイルは作らない。
-    validation::check_size(text.len() as u64).map_err(FileError::invalid(place.path()))?;
+    let text = encode_within_limit(place, session)?;
     save::replace(files, lock, place, text.as_bytes(), belief)
 }
 

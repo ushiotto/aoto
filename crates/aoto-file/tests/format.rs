@@ -1408,7 +1408,8 @@ proptest::proptest! {
         commands in proptest::collection::vec(aoto_core::strategies::any_command(), 0..40),
         dropped in proptest::collection::vec(proptest::bool::weighted(0.3), 40),
     ) {
-        // 版 3 のトラックは、決まった 5 つのデバイスぶんの項目しか持てない。チェーンの並びとミキサーを変えるコマンドは使わない。
+        // 版 3 のトラックは、決まった 5 つのデバイスぶんの項目しか持てない。チェーンの並びとミキサーを変えるコマンドと、
+        // 音声ファイルのコマンド (版 7 から) は使わない。
         let reshapes = |command: &Command| matches!(
             command,
             Command::DeviceInsert { .. }
@@ -1420,6 +1421,9 @@ proptest::proptest! {
                 | Command::TrackSetSolo { .. }
                 | Command::TrackSetArm { .. }
                 | Command::MasterSetVolume { .. }
+                | Command::AssetAdd { .. }
+                | Command::AssetRemove { .. }
+                | Command::AssetReplace { .. }
         );
         let mut session = Session::demo();
         for command in commands.iter().filter(|command| !reshapes(command)) {

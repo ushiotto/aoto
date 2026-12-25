@@ -1,4 +1,4 @@
-import type { BufferChoice, Command, DeviceChoice, Expected, RateChoice, Request } from "../types";
+import type { AssetSource, BufferChoice, Command, DeviceChoice, Expected, RateChoice, Request } from "../types";
 import type { FileAction } from "./session";
 
 type Fields<T extends Command["type"]> = Exclude<keyof Extract<Command, { type: T }>, "type">;
@@ -35,6 +35,9 @@ const POSITIONALS: { readonly [T in Command["type"]]: readonly Fields<T>[] } = {
   notes_clear: ["track", "scene"],
   clip_launch: ["track", "scene"],
   tempo_set: ["bpm"],
+  asset_add: ["source"],
+  asset_remove: ["asset"],
+  asset_replace: ["asset", "source"],
   undo: [],
   redo: [],
 };
@@ -87,6 +90,13 @@ function argument(value: unknown): string {
   return String(value);
 }
 
+/** 音声ファイルの中身 (`asset_add` / `asset_replace` の `source`) は、CLI では 5 つの引数。 */
+const sourceWords = ({ name, content, channels, sample_rate: rate, frames }: AssetSource): string[] => [
+  name,
+  `sha256:${content.sha256}:${content.bytes}`,
+  ...[channels, rate, frames].map(String),
+];
+
 /**
  * 行に添えるオプション (`--expected-document 9f3c2a1b00e4d571.2 --expected-revision 12 --gesture tempo:12`)。
  * 前提が付いた行は、あとで実行しても、見ていた文書の見ていた状態にしか当たらない (違っていれば CLI が断る)。
@@ -109,7 +119,10 @@ export function toCli(command: Command, expected: Expected = {}, gesture?: strin
   const order: readonly string[] = POSITIONALS[command.type];
   return liveLine(
     command.type.replaceAll("_", "-"),
-    order.map((field) => argument(fields[field])),
+    [
+      ...order.filter((field) => field !== "source").map((field) => argument(fields[field])),
+      ...("source" in command ? sourceWords(command.source) : []),
+    ],
     optionWords(expected, gesture),
   );
 }
@@ -156,6 +169,20 @@ export function requestToCli(request: Request): string {
       );
     case "recover":
       return liveLine(request.op, [request.journal], optionWords(request), request.force === true ? ["--force"] : []);
+    case "asset_import":
+      return liveLine("asset-import", [request.path], optionWords(request));
+    case "asset_locate":
+      return liveLine(
+        "asset-locate",
+        [typeof request.asset === "number" ? String(request.asset) : `id:${request.asset.id}`, request.path],
+        optionWords(request),
+        request.replace === true ? ["--replace"] : [],
+      );
+    case "asset_verify":
+    case "asset_unused":
+      return liveLine(request.op.replaceAll("_", "-"), []);
+    case "asset_purge":
+      return liveLine("asset-purge", [], optionWords(request));
     case "recovery_discard":
       return liveLine("recovery-discard", [request.journal], optionWords(request));
     case "quit":

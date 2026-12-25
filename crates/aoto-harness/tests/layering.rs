@@ -33,7 +33,9 @@ const ALLOWED: &[(&str, &[&str])] = &[
         // sha2: ファイルの中身の同一性 (長さと SHA-256)。計算だけで、I/O を持たない。
         // rustix: 開いたフォルダを基準にしたファイル操作 (openat・renameat・unlinkat、「なければ作る」置き換え、
         // F_FULLFSYNC)。std には、フォルダのハンドルを基準にする口がない。`unsafe` なしで呼べる。
+        // aoto-audiofile: 取り込む音声ファイルのヘッダーの検査 (同じ検査を 2 つ持たない)。
         &[
+            "aoto-audiofile",
             "aoto-core",
             "rustix",
             "serde",

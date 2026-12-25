@@ -19,7 +19,7 @@ use aoto_app::{
 };
 use aoto_core::{Command, CommandClass, CommandError, ParamId, Project, Runtime, Session};
 use aoto_file::recovery::{Entry, Journal, Origin};
-use aoto_file::{Disk, FileError, Identity};
+use aoto_file::{Disk, FileError, Identify, Identity};
 use aoto_ipc::strategies::{aim, any_request, ANOTHER_DOCUMENT, AUDIO_DEVICES, JOURNALS};
 use aoto_ipc::{
     AudioRefusal, AudioRefusalReason, AudioReport, AudioSettings, AudioState, AudioStatus,
@@ -407,11 +407,16 @@ fn app_with_audio_on(recovery: Result<&Path, &str>) -> WithAudio {
     }
 }
 
-/// `App::execute` が、この依頼のために排他する場所。保存だけが排他する (保存先)。
+/// `App::execute` が、この依頼のために排他する場所。保存 (保存先) と、使われていない音声ファイルの片付け (いまのファイル)。
 fn locked_by(request: &Request, before: &Document) -> Option<PathBuf> {
     match request {
+        Request::AssetPurge { .. } => before.path().map(Path::to_owned),
         Request::Save { path, .. } => path.as_deref().or(before.path()).map(Path::to_owned),
         Request::Show
+        | Request::AssetVerify
+        | Request::AssetUnused
+        | Request::AssetImport { .. }
+        | Request::AssetLocate { .. }
         | Request::Dispatch { .. }
         | Request::Batch { .. }
         | Request::New { .. }
@@ -464,6 +469,8 @@ const SAVE: Request = Request::Save {
 fn expected_of(request: &Request) -> Expected {
     match request {
         Request::Show
+        | Request::AssetVerify
+        | Request::AssetUnused
         | Request::AudioStatus
         | Request::AudioDevices
         | Request::Meters
@@ -475,6 +482,9 @@ fn expected_of(request: &Request) -> Expected {
         | Request::Open { expected, .. }
         | Request::Save { expected, .. }
         | Request::Recover { expected, .. }
+        | Request::AssetImport { expected, .. }
+        | Request::AssetLocate { expected, .. }
+        | Request::AssetPurge { expected }
         | Request::RecoveryDiscard { expected, .. }
         | Request::Quit { expected, .. } => *expected,
     }
@@ -485,6 +495,8 @@ fn expecting(request: &Request, expected: Expected) -> Request {
     let mut request = request.clone();
     match &mut request {
         Request::Show
+        | Request::AssetVerify
+        | Request::AssetUnused
         | Request::AudioStatus
         | Request::AudioDevices
         | Request::Meters
@@ -496,6 +508,9 @@ fn expecting(request: &Request, expected: Expected) -> Request {
         | Request::Open { expected: slot, .. }
         | Request::Save { expected: slot, .. }
         | Request::Recover { expected: slot, .. }
+        | Request::AssetImport { expected: slot, .. }
+        | Request::AssetLocate { expected: slot, .. }
+        | Request::AssetPurge { expected: slot }
         | Request::RecoveryDiscard { expected: slot, .. }
         | Request::Quit { expected: slot, .. } => *slot = expected,
     }
@@ -1449,7 +1464,8 @@ proptest! {
             };
             // 音声の依頼への答えは、その依頼の答えにだけ付く (表示には入らない)。
             let audio = view.audio.clone();
-            let view = aoto_ipc::View { audio: None, ..view };
+            let unused = view.unused.clone();
+            let view = aoto_ipc::View { audio: None, unused: None, ..view };
             prop_assert_eq!(&view, &app.view());
             // 通し番号は、読むだけでない依頼が通るたびに 1 増える。読むだけなら、表示は何も変わらない。
             if request.class() == RequestClass::Read {
@@ -1473,6 +1489,9 @@ proptest! {
             // バッチは、コマンドがいくつ入っていても 1 度。
             let reaches_the_sound = match &request {
                 Request::Show
+                | Request::AssetVerify
+                | Request::AssetUnused
+                | Request::AssetPurge { .. }
                 | Request::Save { .. }
                 | Request::RecoveryDiscard { .. }
                 | Request::Quit { .. }
@@ -1483,6 +1502,8 @@ proptest! {
                 | Request::AudioRestart { .. } => false,
                 Request::Dispatch { .. }
                 | Request::Batch { .. }
+                | Request::AssetImport { .. }
+                | Request::AssetLocate { .. }
                 | Request::New { .. }
                 | Request::Open { .. }
                 | Request::Recover { .. } => true,
@@ -1505,10 +1526,24 @@ proptest! {
                 prop_assert_eq!(&audio_now, &audio_before, "{:?}", request);
                 prop_assert_eq!(&reopened, &[], "{:?}", request);
             }
+            prop_assert_eq!(
+                unused.is_some(),
+                matches!(request, Request::AssetUnused | Request::AssetPurge { .. })
+            );
             match &request {
-                Request::Show => {
+                Request::Show | Request::AssetVerify | Request::AssetUnused => {
                     prop_assert_eq!(&document, &before);
                     prop_assert_eq!(workspace.files(), files);
+                }
+                // 使われていない音声ファイルは、ここにはない (あるときのことは `tests/assets.rs`)。
+                Request::AssetPurge { .. } => {
+                    prop_assert_eq!(&document, &before);
+                    let now = workspace.files_but_a_new_lock(&files, document.path());
+                    prop_assert_eq!(now, files);
+                }
+                // 生成器の場所にあるのは、音声ファイルではないものだけ。
+                Request::AssetImport { .. } | Request::AssetLocate { .. } => {
+                    prop_assert!(false, "音声でないファイルを取り込みました: {:?}", request);
                 }
                 // 音声の依頼は、文書 (プロジェクト・履歴・revision・未保存の印・再生) もディスクも変えない。
                 // 設定を変えるのは `audio_set` だけで、流れを開き直した依頼には、いまの文書が渡る。
@@ -1691,6 +1726,8 @@ proptest! {
             let reads = matches!(
                 request,
                 Request::Show
+                    | Request::AssetVerify
+                    | Request::AssetUnused
                     | Request::AudioStatus
                     | Request::AudioDevices
                     | Request::Meters
@@ -1819,7 +1856,25 @@ impl Workspace {
                 }),
                 expected: *expected,
             },
+            Request::AssetImport { path, expected } => Request::AssetImport {
+                path: real(path),
+                expected: *expected,
+            },
+            Request::AssetLocate {
+                asset,
+                path,
+                replace,
+                expected,
+            } => Request::AssetLocate {
+                asset: *asset,
+                path: real(path),
+                replace: *replace,
+                expected: *expected,
+            },
             Request::Show
+            | Request::AssetVerify
+            | Request::AssetUnused
+            | Request::AssetPurge { .. }
             | Request::Dispatch { .. }
             | Request::Batch { .. }
             | Request::New { .. }

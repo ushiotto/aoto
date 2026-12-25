@@ -1,9 +1,13 @@
 use serde::{Deserialize, Serialize};
 
+use crate::assets::AssetSource;
 use crate::devices::{ChainError, DeviceKind, LEGACY_CHAIN};
-use crate::ids::{ClipRef, DeviceRef, NoteRef, Ref, Revision, SceneRef, TrackRef};
+use crate::ids::{
+    AssetId, AssetRef, ClipRef, DeviceRef, NoteRef, Ref, Revision, SceneRef, TrackRef,
+};
 use crate::mixer::{MixError, MixParam};
 use crate::parameters::{ParamError, ParamId, ParamValue};
+use crate::project::Location;
 
 // 状態を変える唯一の手段。プロジェクトを変える「編集」と、再生の状態だけを変える「再生」がある (`Command::class`)。
 // 対象 (track / scene / note) は、1 始まりの番号か ID で指す (`crate::ids`)。
@@ -146,6 +150,19 @@ pub enum Command {
     ClipLaunch { track: TrackRef, scene: ClipRef },
     /// テンポを BPM で設定する
     TempoSet { bpm: f64 },
+    /// 音声ファイルへの参照を足す。足すのは参照だけ (ファイルを調べて写し、参照を足すまでをするのは asset-import)
+    AssetAdd {
+        #[cfg_attr(feature = "cli", command(flatten))]
+        source: Box<AssetSource>,
+    },
+    /// 音声ファイルへの参照を消す (ファイルは消さない。使われているものは消せない)
+    AssetRemove { asset: AssetRef },
+    /// 参照の中身を別のファイルに替える (ID は変わらない。ファイルを調べて写すところからするのは asset-locate --replace)
+    AssetReplace {
+        asset: AssetRef,
+        #[cfg_attr(feature = "cli", command(flatten))]
+        source: Box<AssetSource>,
+    },
     /// 直前の変更を取り消す
     Undo,
     /// 取り消した変更をやり直す
@@ -232,7 +249,10 @@ impl Command {
             | Self::NoteSetLength { .. }
             | Self::NoteSetVelocity { .. }
             | Self::NotesClear { .. }
-            | Self::TempoSet { .. } => Route::Edit(self),
+            | Self::TempoSet { .. }
+            | Self::AssetAdd { .. }
+            | Self::AssetRemove { .. }
+            | Self::AssetReplace { .. } => Route::Edit(self),
             Self::Undo => Route::Undo,
             Self::Redo => Route::Redo,
             Self::TrackStop { track } => {
@@ -272,6 +292,11 @@ pub enum CommandError {
     EmptySlot { track: TrackRef, scene: ClipRef },
     #[error("track {track} has no device {device}")]
     NoSuchDevice { track: TrackRef, device: DeviceRef },
+    #[error("asset {0} does not exist")]
+    NoSuchAsset(AssetRef),
+    /// アセットが使われているので、消せない。何も変えていない。
+    #[error("asset {asset} is used by {by}: remove that use first")]
+    AssetInUse { asset: AssetId, by: Location },
     /// パラメータの値が通らない (範囲の外、数でない、そのデバイスにないパラメータ)。何も変えていない。
     #[error("invalid parameter: {0}")]
     InvalidParam(#[from] ParamError),

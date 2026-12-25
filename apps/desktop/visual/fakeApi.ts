@@ -35,7 +35,9 @@ function accept(current: Stage, change: Partial<View>): Promise<Outcome> {
 }
 
 type AudioRequest = Extract<Request, { op: `audio_${string}` | "meters" }>;
-type DocumentRequest = Exclude<Request, AudioRequest | { op: "show" }>;
+/** 読むだけで、前提の付かない依頼。画面からは送らない (src/cliOnly.ts)。 */
+type CliRequest = Extract<Request, { op: "asset_verify" | "asset_unused" }>;
+type DocumentRequest = Exclude<Request, AudioRequest | CliRequest | { op: "show" }>;
 
 const AUDIO_OPS: ReadonlySet<string> = new Set<AudioRequest["op"]>([
   "audio_status",
@@ -144,6 +146,7 @@ const fake: typeof Api = {
     const current = stage();
     if (request.op === "show") return Promise.resolve({ ok: true, view: current.view });
     current.received.push(request);
+    if (request.op === "asset_verify" || request.op === "asset_unused") return refuse("rejected", "CLI だけの依頼です");
     return isAudio(request) ? answerAudio(current, request) : answer(current, request);
   },
 

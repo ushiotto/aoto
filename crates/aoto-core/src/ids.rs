@@ -167,6 +167,11 @@ entity_id!(
     NoteId,
     "note"
 );
+entity_id!(
+    /// アセット (プロジェクトが使う音声ファイル) の ID。中身を差し替えても変わらない。
+    AssetId,
+    "asset"
+);
 
 /// 対象の指し方: 1 始まりの番号 (いまの並び順) か、ID。
 ///
@@ -207,6 +212,8 @@ pub type TrackRef = Ref<TrackId>;
 pub type DeviceRef = Ref<DeviceId>;
 /// シーンの指し方。
 pub type SceneRef = Ref<SceneId>;
+/// アセットの指し方。
+pub type AssetRef = Ref<AssetId>;
 /// ノートの指し方 (クリップの中で)。
 pub type NoteRef = Ref<NoteId>;
 

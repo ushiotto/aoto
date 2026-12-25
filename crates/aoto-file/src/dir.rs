@@ -40,10 +40,19 @@ fn mode(bits: u32) -> Mode {
     Mode::from_bits_truncate(rustix::fs::RawMode::try_from(bits & 0o7777).unwrap_or(0o600))
 }
 
+/// `path` のファイルを読むために開く。リンクはたどる。パイプや装置でも、開くときに待たない。
+pub(crate) fn open_to_read(path: &Path) -> std::io::Result<File> {
+    let flags = OFlags::RDONLY | OFlags::NONBLOCK | OFlags::CLOEXEC;
+    Ok(File::from(rustix::fs::open(path, flags, Mode::empty())?))
+}
+
 /// いまのプロセスの利用者。
 pub(crate) fn user() -> u32 {
     rustix::process::getuid().as_raw()
 }
+
+/// 「なければ作って開く」を、いくつまで試すか ([`Dir::open_read_only`])。
+const CREATE_ATTEMPTS: u32 = 16;
 
 impl Dir {
     /// `path` のフォルダを開く。途中のシンボリックリンクは、ここで 1 度だけたどる。
@@ -80,6 +89,37 @@ impl Dir {
         })
     }
 
+    /// このフォルダの `name` のフォルダを開く。`name` がシンボリックリンクなら、開かない。
+    pub(crate) fn enter_exactly(&self, name: &OsStr) -> std::io::Result<Self> {
+        let flags = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC;
+        let fd = rustix::fs::openat(&self.fd, name, flags, Mode::empty())?;
+        Ok(Self {
+            fd,
+            path: self.path.join(name),
+        })
+    }
+
+    /// `name` という空のフォルダを作る。その名前に何かあれば失敗する (`AlreadyExists`)。
+    pub(crate) fn make(&self, name: &OsStr) -> std::io::Result<()> {
+        Ok(rustix::fs::mkdirat(&self.fd, name, mode(0o777))?)
+    }
+
+    /// `name` の空のフォルダを消す。
+    pub(crate) fn remove_folder(&self, name: &OsStr) -> std::io::Result<()> {
+        Ok(rustix::fs::unlinkat(&self.fd, name, AtFlags::REMOVEDIR)?)
+    }
+
+    /// `name` の長さを、開かずに見る。なければ `None`。ふつうのファイルか (リンクは違う) と、長さ。
+    pub(crate) fn length_of(&self, name: &OsStr) -> std::io::Result<Option<(bool, u64)>> {
+        let found = match rustix::fs::statat(&self.fd, name, AtFlags::SYMLINK_NOFOLLOW) {
+            Ok(found) => found,
+            Err(Errno::NOENT) => return Ok(None),
+            Err(error) => return Err(error.into()),
+        };
+        let regular = rustix::fs::FileType::from_raw_mode(found.st_mode).is_file();
+        Ok(Some((regular, u64::try_from(found.st_size).unwrap_or(0))))
+    }
+
     /// 開いたときのパス (エラーの文に出すためのもの)。
     #[must_use]
     pub fn path(&self) -> &Path {
@@ -112,7 +152,16 @@ impl Dir {
         if create.is_some() {
             flags |= OFlags::CREATE;
         }
-        rustix::fs::openat(&self.fd, name, flags, mode(create.unwrap_or(0)))
+        // 「なければ作る」が、ほかの誰かが同じ名前を作っている最中だと「ない」で失敗することがある (macOS)。
+        // そのときは、相手が作り終えている。
+        let mut attempts = if create.is_some() { CREATE_ATTEMPTS } else { 1 };
+        loop {
+            attempts -= 1;
+            match rustix::fs::openat(&self.fd, name, flags, mode(create.unwrap_or(0))) {
+                Err(Errno::NOENT) if attempts > 0 => std::thread::yield_now(),
+                done => return done,
+            }
+        }
     }
 
     /// `name` にあるものを、読むためだけに開いて確かめる。`create` があれば、なければその権限で作る。

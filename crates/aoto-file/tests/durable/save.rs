@@ -13,7 +13,9 @@ use std::time::Duration;
 
 use crate::faults::{files_in, session, Fault, Faulty, Folder, Op};
 use aoto_core::{Command, Session};
-use aoto_file::{Belief, Conflict, Dir, Disk, FileError, Files, Identity, Replace, LOCK_WAIT};
+use aoto_file::{
+    Belief, Conflict, Dir, Disk, FileError, Files, Identify, Identity, Replace, LOCK_WAIT,
+};
 
 fn bytes(session: &Session) -> Vec<u8> {
     aoto_file::format::encode(session)

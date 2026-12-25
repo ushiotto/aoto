@@ -203,6 +203,7 @@ dependencies = [
 name = "aoto-file"
 version = "0.1.0"
 dependencies = [
+ "aoto-audiofile",
  "aoto-core",
  "aoto-engine",
  "proptest",

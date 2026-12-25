@@ -14,11 +14,11 @@ use std::path::{Path, PathBuf};
 
 use aoto_core::{Command, Session};
 use aoto_ipc::{
-    default_socket_name, default_socket_path, Answer, AudioChange, AudioDevice, AudioEvent,
-    AudioEventKind, AudioFailure, AudioReport, AudioRetry, AudioSettings, AudioState, AudioStatus,
-    AudioStream, BufferChoice, BufferRange, DeviceChoice, DocumentId, EditCount, Envelope,
-    Expected, Failure, FileIdentity, Greeting, Hello, Protection, RateChoice, Recoverable,
-    RecoveredWork, Request, Response, PROTOCOL_VERSION,
+    default_socket_name, default_socket_path, Answer, AssetAnswer, AssetState, AssetStatus,
+    AudioChange, AudioDevice, AudioEvent, AudioEventKind, AudioFailure, AudioReport, AudioRetry,
+    AudioSettings, AudioState, AudioStatus, AudioStream, BufferChoice, BufferRange, DeviceChoice,
+    DocumentId, EditCount, Envelope, Expected, Failure, FileIdentity, Greeting, Hello, Protection,
+    RateChoice, Recoverable, RecoveredWork, Request, Response, UnusedAsset, PROTOCOL_VERSION,
 };
 
 const FINGERPRINT: &str = "tests/protocol.fingerprint";
@@ -161,6 +161,42 @@ fn audio_report(full: bool) -> AudioReport {
     }
 }
 
+/// 音声ファイルの見本。`full` なら、入りうる項目をすべて入れる。
+fn asset_answer(full: bool) -> AssetAnswer {
+    let mut session = Session::default();
+    let source = Box::new(aoto_core::AssetSource {
+        name: "a".to_owned(),
+        content: aoto_core::Identity::from_digest(2, [0; 32]),
+        channels: 1,
+        sample_rate: 48_000,
+        frames: 1,
+    });
+    session
+        .dispatch(&Command::AssetAdd { source })
+        .expect("asset");
+    let asset = session.project().assets[0].id;
+    let states = [
+        AssetStatus::Ok,
+        AssetStatus::Missing,
+        AssetStatus::Changed,
+        AssetStatus::Unreadable,
+    ];
+    let state = |state| AssetState {
+        asset,
+        file: String::new(),
+        state,
+    };
+    AssetAnswer {
+        assets: states.into_iter().filter(|_| full).map(state).collect(),
+        unused: full.then(|| {
+            vec![UnusedAsset {
+                file: String::new(),
+                bytes: 0,
+            }]
+        }),
+    }
+}
+
 /// 応答と依頼の見本。中身は空のプロジェクト (デモの中身を変えても、形は変わらない)。
 fn samples() -> Vec<String> {
     let failures = failures();
@@ -213,6 +249,7 @@ fn samples() -> Vec<String> {
                 dropped_last_entry: false,
             }),
             audio: audio.map(Box::new),
+            files: Box::new(asset_answer(path.is_some())),
         })
     };
     let unprotected = || {
@@ -228,6 +265,7 @@ fn samples() -> Vec<String> {
             },
             recovered: None,
             audio: None,
+            files: Box::default(),
         })
     };
     let expected = Expected::seen(DocumentId::named(b""), 0.into());
@@ -282,6 +320,25 @@ fn samples() -> Vec<String> {
             journal: DocumentId::named(b""),
             expected,
         },
+        Request::AssetImport {
+            path: PathBuf::new(),
+            expected,
+        },
+        Request::AssetLocate {
+            asset: 0.into(),
+            path: PathBuf::new(),
+            replace: false,
+            expected: Expected::NOTHING,
+        },
+        Request::AssetLocate {
+            asset: 0.into(),
+            path: PathBuf::new(),
+            replace: true,
+            expected,
+        },
+        Request::AssetVerify,
+        Request::AssetUnused,
+        Request::AssetPurge { expected },
         Request::Quit {
             discard: false,
             expected: Expected::NOTHING,

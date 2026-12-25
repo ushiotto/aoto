@@ -1,0 +1,7 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc 023edca10bdb551d488055a6bfe4e4212e1982c38934db391a9454335bb9d282 # shrinks to commands = [AssetAdd { source: AssetSource { name: "a", content: Identity(sha256:0000000000000000000000000000000000000000000000000000000000000000 (40 bytes)), channels: 1, sample_rate: 44100, frames: 1 } }, TrackAdd { name: "a" }], dropped = [false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false]

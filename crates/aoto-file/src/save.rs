@@ -64,7 +64,7 @@ use std::time::{Duration, Instant};
 use serde::{Deserialize, Serialize};
 
 use crate::dir::{durable, ours_alone, Dir, Found};
-use crate::{FileError, Identity};
+use crate::{AssetFolder, FileError, Identify, Identity};
 
 /// 置き換えるとき、置き換える先にもうあるものをどうするか。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -204,6 +204,17 @@ pub enum Conflict {
 }
 
 impl Belief {
+    /// いま `place` にあるものが信じていた中身と違えば、断る。`writing` は、これから書く中身。
+    pub(crate) fn check_at(self, place: &Place, writing: Identity) -> Result<(), FileError> {
+        let found = place.identity()?;
+        self.check(found, writing)
+            .map_err(|reason| FileError::Conflict {
+                path: place.path.clone(),
+                reason,
+                found,
+            })
+    }
+
     /// `found` (いまディスクにある中身。なければ `None`) が、信じていた中身と合うか。
     /// これから書く中身 (`writing`) と同じものがもうあるなら、誰の変更も消さないので、合うものとして通す。
     fn check(self, found: Option<Identity>, writing: Identity) -> Result<(), Conflict> {
@@ -294,6 +305,30 @@ impl Place {
     #[must_use]
     pub fn path(&self) -> &Path {
         &self.path
+    }
+
+    /// 開いてあるフォルダ `dir` の中の `name`。
+    pub(crate) fn inside(dir: Dir, name: &OsStr) -> Self {
+        Self {
+            path: dir.shown(name),
+            name: name.to_owned(),
+            dir,
+        }
+    }
+
+    pub(crate) fn dir(&self) -> &Dir {
+        &self.dir
+    }
+
+    /// この場所のプロジェクトの、アセットのフォルダ。
+    ///
+    /// # Errors
+    ///
+    /// フォルダを開き直せないとき。
+    pub(crate) fn assets(&self) -> Result<AssetFolder, FileError> {
+        let dir = self.dir.enter(Path::new("."));
+        let dir = dir.map_err(FileError::io(&self.path))?;
+        Ok(AssetFolder::beside(dir, &self.name))
     }
 
     fn foreign(&self, name: &OsStr, problem: &str) -> FileError {
@@ -443,7 +478,11 @@ pub(crate) fn lock(place: &Place, wait: Duration) -> Result<WriteLock, FileError
 impl WriteLock {
     /// 止まった書き手が残した書きかけを消す。消すのは、書き留めにあって、名前も i ノードも合い、
     /// この利用者が持っている、ほかに名前のないファイルだけ。書き留めも消す。
-    fn sweep(_held: &Self, files: &(impl Files + ?Sized), place: &Place) -> Result<(), FileError> {
+    pub(crate) fn sweep(
+        _held: &Self,
+        files: &(impl Files + ?Sized),
+        place: &Place,
+    ) -> Result<(), FileError> {
         let name = hidden(&place.name, ".aoto-note");
         let shown = place.dir.shown(&name);
         let (file, found) = match place.dir.find(&name, None).map_err(FileError::io(&shown))? {
@@ -481,7 +520,12 @@ impl WriteLock {
     }
 
     /// 書きかけ `temporary` を作ったことを書き留める。書き留めは、新しく作れたときだけ書く。
-    fn note(_held: &Self, place: &Place, temporary: &OsStr, file: &File) -> std::io::Result<()> {
+    pub(crate) fn note(
+        _held: &Self,
+        place: &Place,
+        temporary: &OsStr,
+        file: &File,
+    ) -> std::io::Result<()> {
         let found = file.metadata()?;
         let note = Note {
             format: NOTE_FORMAT.to_owned(),
@@ -497,14 +541,14 @@ impl WriteLock {
     }
 
     /// 書き留めを消す (書きかけは、もうない)。
-    fn forget(_held: &Self, place: &Place) {
+    pub(crate) fn forget(_held: &Self, place: &Place) {
         let _ = place.dir.remove(&hidden(&place.name, ".aoto-note"));
     }
 }
 
 /// 書きかけを置くファイルを、保存先の隣に新しく作る。すでにある名前は使わず、別の名前を試す。
 /// だから、返したファイルはこの呼び出しが作ったもので、ほかの誰のものでもない。
-fn create_temporary(
+pub(crate) fn create_temporary(
     files: &(impl Files + ?Sized),
     place: &Place,
     mode: u32,

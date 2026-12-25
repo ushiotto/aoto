@@ -42,7 +42,7 @@ use sha2::{Digest, Sha256};
 
 use crate::dir::{ours_alone, user, Dir, Found};
 use crate::save::{is_temporary_of, temporary_name, Files, Replace};
-use crate::{format, validation, Identity};
+use crate::{format, validation, Identify, Identity};
 
 /// 記録の形の名前。
 const FORMAT: &str = "aoto-journal";

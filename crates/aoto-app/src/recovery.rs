@@ -10,6 +10,7 @@
 //! - 起動したときにフォルダにあった記録は、どれも前の起動が残したもの (生きているアプリは、排他を持っている)。
 //!   取り戻すか捨てるまで、そのまま残す。
 
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 use aoto_core::Session;
@@ -17,7 +18,7 @@ use aoto_file::recovery::{
     self, Entry, Folder, Journal, JournalError, Origin, Outline, COUNTED_BYTES_TOTAL,
     LOG_LIMIT_BYTES,
 };
-use aoto_file::Files;
+use aoto_file::{assets, AssetFolder, FileError, Files, Identity, LOCK_WAIT};
 use aoto_ipc::{DocumentId, EditCount, Protection, Recoverable};
 
 /// 記録のファイルの拡張子。
@@ -100,6 +101,12 @@ impl Recovery {
                     modified: left.modified,
                     outline,
                 });
+            }
+        }
+        // 記録のない文書の音声ファイルは、誰も指していない (取り込んで記録する前に落ちた、記録だけ先に消えた)。
+        for document in left_behind(dir) {
+            if pending.iter().all(|pending| pending.journal != document) {
+                clear_assets(dir, document);
             }
         }
         // 一覧の順は OS によって違う。
@@ -202,6 +209,9 @@ impl Recovery {
         };
         let removed = recovery::remove(&*self.files, file);
         if matches!(removed, Ok(()) | Err(JournalError::NotDurable { .. })) {
+            clear_assets(self.folder.path(), journal);
+        }
+        if matches!(removed, Ok(()) | Err(JournalError::NotDurable { .. })) {
             self.pending.retain(|pending| pending.journal != journal);
         }
         removed
@@ -287,10 +297,66 @@ impl Recovery {
         if let Err(error) = recovery::remove(&*self.files, &self.file_of(document)) {
             self.fault = Some(error.to_string());
         }
+        // 音声ファイルは、それを指す記録のあとで消す。
+        clear_assets(self.folder.path(), document);
+    }
+
+    /// まだ保存していない文書 `document` の、音声ファイルのフォルダ (`<文書の名前>.assets`)。
+    ///
+    /// # Errors
+    ///
+    /// 記録のフォルダを開けないとき。
+    pub(crate) fn assets_of(&self, document: DocumentId) -> Result<AssetFolder, FileError> {
+        AssetFolder::staging(self.folder.path(), &document.to_string())
+    }
+
+    /// 前の起動の、まだ保存していなかった文書 `journal` の音声ファイル (`contents`) を、取り戻した文書 `next` のものとして写す。
+    /// 失敗したら、写したものは残さない。
+    pub(crate) fn hand_over(
+        &self,
+        journal: DocumentId,
+        next: DocumentId,
+        contents: &BTreeSet<Identity>,
+    ) -> Result<(), FileError> {
+        let (from, to) = (self.assets_of(journal)?, self.assets_of(next)?);
+        let brought = assets::bring(&*self.files, LOCK_WAIT, &from, &to, contents);
+        if brought.is_err() {
+            clear_assets(self.folder.path(), next);
+        }
+        brought
+    }
+
+    /// 文書 `document` の音声ファイルを片付ける。
+    pub(crate) fn clear_assets(&self, document: DocumentId) {
+        clear_assets(self.folder.path(), document);
+    }
+
+    /// 前の起動が残した記録すべての、名前とファイル。
+    pub(crate) fn all_pending(&self) -> impl Iterator<Item = (DocumentId, &Path)> {
+        let pending = self.pending.iter();
+        pending.map(|pending| (pending.journal, pending.file.as_path()))
     }
 
     /// 記録の後始末ができなかった理由を覚えておく。
     pub(crate) fn keep_fault(&mut self, problem: Problem) {
         self.fault = Some(problem);
     }
+}
+
+/// 記録のフォルダ `dir` にある、音声ファイルのフォルダの文書の名前。
+fn left_behind(dir: &Path) -> Vec<DocumentId> {
+    let entries = std::fs::read_dir(dir).into_iter().flatten().flatten();
+    entries
+        .filter_map(|entry| {
+            let name = entry.file_name();
+            name.to_str()?.strip_suffix(".assets")?.parse().ok()
+        })
+        .collect()
+}
+
+/// `dir` にある、文書 `document` の音声ファイルのフォルダを消す。消せなくても、誰も指していないファイルが残るだけで、
+/// 次の起動がまた片付ける ([`Recovery::open`])。
+fn clear_assets(dir: &Path, document: DocumentId) {
+    let _ =
+        AssetFolder::staging(dir, &document.to_string()).and_then(|folder| assets::clear(&folder));
 }

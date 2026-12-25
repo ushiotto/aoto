@@ -102,7 +102,7 @@
 //! ```compile_fail,E0624
 //! let app = aoto_app::App::new(aoto_core::Session::demo(), |_| {});
 //! let mut document = app.document().clone();
-//! document.save(&aoto_file::Disk, None, None);
+//! document.save(&aoto_file::Disk, None, None, None);
 //! ```
 //!
 //! `execute` が返す [`View`] は写し。書き換えても、アプリの状態は変わらない。
@@ -123,12 +123,19 @@ mod recovery;
 
 use std::path::{Path, PathBuf};
 
-use aoto_core::{CommandClass, CommandError, ProjectView, Session};
+use std::collections::BTreeSet;
+
+use aoto_core::{AssetRef, Command, CommandClass, CommandError, ProjectView, Session};
+use aoto_file::assets::{self, Located};
 use aoto_file::recovery::Entry;
-use aoto_file::{Disk, FileError, Files, Identity};
+use aoto_file::{
+    AssetCheck, AssetError, AssetFolder, Depth, Disk, FileError, Files, Identity, UnusedFile,
+    LOCK_WAIT,
+};
 use aoto_ipc::{
-    Answer, AudioChange, AudioRefusal, AudioReport, DocumentId, Failure, FileIdentity, Protection,
-    ProtectionChange, Refusal, Request, RequestClass, Response, View,
+    Answer, AssetAnswer, AssetState, AssetStatus, AudioChange, AudioRefusal, AudioReport,
+    DocumentId, Failure, FileIdentity, Protection, ProtectionChange, Refusal, Request,
+    RequestClass, Response, UnusedAsset, View,
 };
 
 pub use document::{file_document, Document, ProjectFile};
@@ -146,7 +153,7 @@ pub enum Error {
     #[error("a project file does not store what is playing: playback needs the running app")]
     PlaybackNeedsApp,
     /// 新規・開く・保存、取り戻す・捨てる、終了を、プロジェクトファイルに対して実行しようとした ([`execute_on_file`])。
-    #[error("new / open / save / recover / recovery-discard / quit act on the running app, not on a project file")]
+    #[error("new / open / save / recover / recovery-discard / asset-unused / asset-purge / quit act on the running app, not on a project file")]
     DocumentNeedsApp,
     /// その名前の、前の起動が残した作業はない。
     #[error(
@@ -170,6 +177,16 @@ pub enum Error {
          it could not be journalled again ({problem})"
     )]
     NotJournalled {
+        journal: DocumentId,
+        problem: String,
+    },
+    /// 前の起動が残した作業を読めないので、どの音声ファイルが使われているか分からない。何も消していない。
+    #[error(
+        "the unsaved work {journal} from a previous run cannot be read ({problem}), so which audio files it uses \
+         is unknown. Nothing was removed. Recover or discard it first \
+         (`aoto --live recovery-discard {journal}`)"
+    )]
+    UnreadableWork {
         journal: DocumentId,
         problem: String,
     },
@@ -480,6 +497,120 @@ impl App {
     /// 画面が描くのに必要なものの写し。
     #[must_use]
     pub fn view(&self) -> View {
+        self.view_with(Depth::Quick)
+    }
+
+    /// `depth` まで確かめた、使っている音声ファイルの状態。
+    fn asset_states(&self, depth: Depth) -> Vec<AssetState> {
+        let project = &self.document.session().project().assets;
+        if project.is_empty() {
+            return Vec::new();
+        }
+        let contents = project.iter().map(|asset| &asset.source.content);
+        let checks = match self.asset_folder() {
+            Ok(folder) => folder.check(contents, depth),
+            Err(Error::File(FileError::Asset(AssetError::NoFolder))) => {
+                vec![AssetCheck::Missing; project.len()]
+            }
+            Err(_) => vec![AssetCheck::Unreadable; project.len()],
+        };
+        let state = |(asset, check): (&aoto_core::Asset, AssetCheck)| AssetState {
+            asset: asset.id,
+            file: asset.file_name(),
+            state: match check {
+                AssetCheck::Ok => AssetStatus::Ok,
+                AssetCheck::Missing => AssetStatus::Missing,
+                AssetCheck::Changed => AssetStatus::Changed,
+                AssetCheck::Unreadable => AssetStatus::Unreadable,
+            },
+        };
+        project.iter().zip(checks).map(state).collect()
+    }
+
+    /// いまの文書の音声ファイルのフォルダ: 保存してあれば、その隣。まだなら、復旧用の記録の隣。
+    fn asset_folder(&self) -> Result<AssetFolder, Error> {
+        Ok(match (self.document.path(), &self.recovery) {
+            (Some(path), _) => AssetFolder::of_project(path)?,
+            (None, Ok(recovery)) => recovery.assets_of(self.document.id())?,
+            (None, Err(_)) => return Err(FileError::from(AssetError::NoFolder).into()),
+        })
+    }
+
+    /// 編集を 1 つ実行して、書き留める。
+    fn edit(&mut self, command: Command, expected: aoto_ipc::Expected) -> Result<(), Error> {
+        self.document.dispatch(&command, expected.revision, None)?;
+        self.journal(&Entry::Dispatch {
+            command,
+            gesture: None,
+        });
+        Ok(())
+    }
+
+    /// 音声ファイルを取り込む。写し終えてから、参照を足す。参照を足せないと分かっているときは、写さない。
+    fn import(&mut self, path: &Path, expected: aoto_ipc::Expected) -> Result<(), Error> {
+        self.document.expect(expected)?;
+        self.document.session().project().check_room_for_asset()?;
+        let folder = self.asset_folder()?;
+        let source = assets::import(&*self.files, LOCK_WAIT, &folder, path)?;
+        let source = Box::new(source);
+        self.edit(Command::AssetAdd { source }, expected)
+    }
+
+    /// なくなった・書き換えられた音声ファイルを戻す (`replace` なら、違う中身に替える)。
+    fn locate(
+        &mut self,
+        asset: AssetRef,
+        path: &Path,
+        replace: bool,
+        expected: aoto_ipc::Expected,
+    ) -> Result<(), Error> {
+        self.document.expect(expected)?;
+        let wanted = self
+            .document
+            .session()
+            .project()
+            .asset(asset)?
+            .source
+            .content;
+        let folder = self.asset_folder()?;
+        match assets::locate(&*self.files, LOCK_WAIT, &folder, path, &wanted, replace)? {
+            Located::Found => Ok(()),
+            Located::Replacement(source) => {
+                let source = Box::new(source);
+                self.edit(Command::AssetReplace { asset, source }, expected)
+            }
+        }
+    }
+
+    /// ディスクのファイルを別にして、使われている音声ファイルすべて: いまの文書と、前の起動が残した作業が指しうるもの。
+    /// 作業がどのファイルのものかは見ない (同じ場所を別の書き方で指していることがある)。
+    fn assets_in_use(&self) -> Result<BTreeSet<Identity>, Error> {
+        let mut used = self.document.session().asset_contents();
+        for (journal, file) in self.recovery.iter().flat_map(Recovery::all_pending) {
+            let work = aoto_file::recovery::read(file).map_err(|error| Error::UnreadableWork {
+                journal,
+                problem: error.to_string(),
+            })?;
+            used.extend(work.session.asset_contents());
+        }
+        Ok(used)
+    }
+
+    /// どこからも使われていない音声ファイル。`purge` なら、それを消す (返すのは、消したもの)。
+    fn unused(&self, purge: bool) -> Result<Vec<UnusedAsset>, Error> {
+        let used = self.assets_in_use()?;
+        let files = &*self.files;
+        let unused = match (self.document.path(), purge) {
+            (Some(path), true) => aoto_file::purge_assets(files, LOCK_WAIT, path, used)?,
+            (Some(path), false) => aoto_file::unused_assets(path, used)?,
+            (None, true) => assets::purge(files, LOCK_WAIT, &self.asset_folder()?, &used)?,
+            (None, false) => assets::unused(&self.asset_folder()?, &used)?,
+        };
+        let shown = |UnusedFile { name, bytes }| UnusedAsset { file: name, bytes };
+        Ok(unused.into_iter().map(shown).collect())
+    }
+
+    fn view_with(&self, depth: Depth) -> View {
         let session = self.document.session();
         View {
             document: self.document.id(),
@@ -500,6 +631,8 @@ impl App {
             protection: self.protection(),
             recovered: self.document.recovered().cloned(),
             audio: None,
+            assets: self.asset_states(depth),
+            unused: None,
         }
     }
 
@@ -559,9 +692,15 @@ impl App {
         let (replaced, next) = (self.document.id(), self.document.next_id());
         let mut origin = recovered.origin.clone();
         origin.saved = origin.saved.filter(|_| matches);
-        recovery
-            .start(next, &origin, &recovered.session)
-            .map_err(|problem| Error::NotJournalled { journal, problem })?;
+        // まだ保存していなかった文書の音声ファイルは、記録の隣にある。記録より先に、新しい名前のほうへ写す
+        // (ないものは写らず、取り戻したあとの `View::assets` に出る)。
+        if origin.path.is_none() {
+            recovery.hand_over(journal, next, &recovered.session.asset_contents())?;
+        }
+        if let Err(problem) = recovery.start(next, &origin, &recovered.session) {
+            recovery.clear_assets(next);
+            return Err(Error::NotJournalled { journal, problem });
+        }
         // ここから先は失敗しない。
         self.document.recover(journal, recovered, matches);
         recovery.erase(replaced);
@@ -610,6 +749,8 @@ impl App {
             return Err(Error::Quitting);
         }
         let mut audio = None;
+        let mut unused = None;
+        let mut depth = Depth::Quick;
         let mut ask = |sound: &mut dyn Sound, ask, document: &Document| {
             sound
                 .audio(ask, document)
@@ -617,6 +758,19 @@ impl App {
         };
         match request {
             Request::Show => {}
+            Request::AssetVerify => depth = Depth::Full,
+            Request::AssetUnused => unused = Some(self.unused(false)?),
+            Request::AssetPurge { expected } => {
+                self.document.expect(*expected)?;
+                unused = Some(self.unused(true)?);
+            }
+            Request::AssetImport { path, expected } => self.import(path, *expected)?,
+            Request::AssetLocate {
+                asset,
+                path,
+                replace,
+                expected,
+            } => self.locate(*asset, path, *replace, *expected)?,
             Request::AudioStatus => ask(&mut *self.sound, AudioAsk::Status, &self.document)?,
             Request::AudioDevices => ask(&mut *self.sound, AudioAsk::Devices, &self.document)?,
             Request::Meters => ask(&mut *self.sound, AudioAsk::Meters, &self.document)?,
@@ -678,9 +832,11 @@ impl App {
                     .as_ref()
                     .map(|identity| Identity::from_parts(identity.bytes, &identity.sha256))
                     .transpose()?;
+                // いまのフォルダを開けなくても、保存は止めない (持っていけなかったものは、`View::assets` に出る)。
+                let assets = self.asset_folder().ok();
                 let saved = self
                     .document
-                    .save(&*self.files, path.as_deref(), acknowledged);
+                    .save(&*self.files, path.as_deref(), acknowledged, assets);
                 if let Err(error) = saved {
                     let error = Error::from(error);
                     if error.is_not_durable() {
@@ -727,7 +883,8 @@ impl App {
         }
         Ok(View {
             audio,
-            ..self.view()
+            unused,
+            ..self.view_with(depth)
         })
     }
 }
@@ -780,6 +937,9 @@ fn reaches_the_sound(request: &Request) -> bool {
         // 音声の依頼は、文書を変えない: 流れを開き直したときは、音を鳴らす側が、受け取った文書を自分で鳴らす。
         // 終える依頼は、文書を変えない (鳴っているものは、プロセスが終わるときに止まる)。
         Request::Show
+        | Request::AssetVerify
+        | Request::AssetUnused
+        | Request::AssetPurge { .. }
         | Request::Save { .. }
         | Request::Quit { .. }
         | Request::RecoveryDiscard { .. }
@@ -793,6 +953,8 @@ fn reaches_the_sound(request: &Request) -> bool {
         // 新規と開く、取り戻すは、別のプロジェクトに替わり、再生が止まり、世代が進む。
         Request::Dispatch { .. }
         | Request::Batch { .. }
+        | Request::AssetImport { .. }
+        | Request::AssetLocate { .. }
         | Request::New { .. }
         | Request::Open { .. }
         | Request::Recover { .. } => true,
@@ -824,15 +986,25 @@ impl ProjectFile {
     /// 再生のコマンド ([`Error::PlaybackNeedsApp`]) と文書の操作 ([`Error::DocumentNeedsApp`]) は、
     /// ファイルに残るものがないので、実行せずに断る。どの場合も、ファイルは変わらない。
     pub fn execute(&self, request: &Request) -> Result<ProjectView, Error> {
+        self.answer(request).map(|view| project_view(&view))
+    }
+
+    /// [`ProjectFile::execute`] と同じ。音声ファイルの状態も入った、アプリと同じ形の答えを返す
+    /// (通し番号と復旧の項目は、ファイルには意味がない)。
+    ///
+    /// # Errors
+    ///
+    /// [`ProjectFile::execute`] と同じ。
+    pub fn answer(&self, request: &Request) -> Result<View, Error> {
         let path = self.path();
-        let run = |session: Session| -> Result<Session, Error> {
+        let run = |session: Session| -> Result<(Session, View), Error> {
             let mut app = App::opening(
                 Document::on_file(self, session),
                 NO_RECOVERY_FOLDER,
                 Publish(|_: &Document| {}),
             );
-            app.execute(request)?;
-            Ok(app.document.into_session())
+            let view = app.execute(request)?;
+            Ok((app.document.into_session(), view))
         };
         // 音声の依頼は、読むだけのものも、起動中のアプリが要る。プロジェクトファイルを読む前に断る
         // (ファイルが壊れていても、答えは同じ)。
@@ -842,11 +1014,16 @@ impl ProjectFile {
         ) {
             return Err(Error::Audio(AudioRefusal::needs_app()));
         }
+        // どれが使われていないかは、起動中のアプリの、保存していない作業を見ないと決まらない。
+        if matches!(request, Request::AssetUnused) {
+            return Err(Error::DocumentNeedsApp);
+        }
         match request.class() {
-            RequestClass::Read => Ok(run(aoto_file::load_or_default(path)?)?.view()),
+            RequestClass::Read => Ok(run(aoto_file::load_or_default(path)?)?.1),
             RequestClass::Command(CommandClass::Edit) => aoto_file::edit(path, |session| {
-                *session = run(std::mem::take(session))?;
-                Ok(session.view())
+                let (edited, view) = run(std::mem::take(session))?;
+                *session = edited;
+                Ok(view)
             }),
             RequestClass::Command(CommandClass::Runtime) => Err(Error::PlaybackNeedsApp),
             RequestClass::Document => Err(Error::DocumentNeedsApp),
@@ -865,18 +1042,23 @@ fn without_precondition(expected: &aoto_ipc::Expected) -> Result<(), Error> {
     }
 }
 
+/// 表示のうち、プロジェクトと revision、再生の状態。
+fn project_view(view: &View) -> ProjectView {
+    ProjectView {
+        revision: view.revision,
+        project: view.project.clone(),
+        runtime: view.runtime.clone(),
+        parameters: aoto_core::Catalog,
+        mix_parameters: aoto_core::MixCatalog,
+    }
+}
+
 /// [`App::execute`] の結果を、CLI に返す応答にする。
 #[must_use]
 pub fn response(result: &Result<View, Error>) -> Response {
     match result {
         Ok(view) => Response::Ok(Answer {
-            view: ProjectView {
-                revision: view.revision,
-                project: view.project.clone(),
-                runtime: view.runtime.clone(),
-                parameters: aoto_core::Catalog,
-                mix_parameters: aoto_core::MixCatalog,
-            },
+            view: project_view(view),
             path: view.path.as_deref().map(std::path::PathBuf::from),
             document: view.document,
             sequence: view.sequence,
@@ -885,6 +1067,10 @@ pub fn response(result: &Result<View, Error>) -> Response {
             protection: view.protection.clone(),
             recovered: view.recovered.clone(),
             audio: view.audio.clone().map(Box::new),
+            files: Box::new(AssetAnswer {
+                assets: view.assets.clone(),
+                unused: view.unused.clone(),
+            }),
         }),
         Err(error) => Response::Error(failure(error)),
     }

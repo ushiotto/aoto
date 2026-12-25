@@ -1166,6 +1166,7 @@ fn valid_project() -> impl Strategy<Value = Project> {
                         scenes
                     ],
                     tracks,
+                    assets: Vec::new(),
                 })
             })
         })
@@ -1277,6 +1278,7 @@ fn a_project_at_the_track_limit_renders_finite_audio() {
             name: "A".to_owned(),
         }],
         tracks: vec![track; MAX_TRACKS],
+        assets: Vec::new(),
     };
     let project = numbered(&project);
     assert_eq!(project.validate(), Ok(()));

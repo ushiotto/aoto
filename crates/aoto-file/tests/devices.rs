@@ -355,7 +355,8 @@ fn a_version_4_history_is_checked_as_version_4_before_it_is_rewritten() {
     let mut relabelled: Value = serde_json::from_str(&current).expect("json");
     assert_eq!(relabelled["version"], CURRENT_VERSION);
     decode(&relabelled.to_string()).expect("the file loads as its own version");
-    for version in 1..CURRENT_VERSION {
+    // 版 6 と版 7 は、音声ファイルの参照がなければ同じ形 (あるときに断ることは `tests/assets.rs`)。
+    for version in 1..6 {
         relabelled["version"] = json!(version);
         let error = decode(&relabelled.to_string())
             .expect_err("a current payload under an older version")
