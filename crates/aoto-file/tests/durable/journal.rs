@@ -290,3 +290,79 @@ fn removing_a_journal_is_flushed_and_removing_a_missing_one_is_fine() {
     );
     recovery::remove(&Disk, &path).expect("already gone");
 }
+
+// 独立レビュー (#89) の再現: 途中の行が壊れていても「最後の行が欠けた」と同じに扱い、そこまでの状態で「取り戻せた」と答えていた
+// (うしろに、そろった編集の行があるのに)。
+#[test]
+fn a_damaged_line_with_lines_after_it_is_refused_and_only_the_last_line_may_be_dropped() {
+    let folder = Folder::new("middle");
+    let path = folder.dir.join("a.journal");
+    let mut live = Session::demo();
+    let mut journal = Journal::create(&Disk, &path, &origin(), &live).expect("create");
+    for bpm in [100.0, 110.0, 120.0] {
+        record(&mut journal, &mut live, &tempo(bpm));
+    }
+    let whole = std::fs::read(&path).expect("read");
+    let lines: Vec<&[u8]> = whole.split_inclusive(|byte| *byte == b'\n').collect();
+    assert_eq!(lines.len(), 5, "先頭の 2 行と、編集の 3 行");
+    let bad = folder.dir.join("bad.journal");
+
+    // 編集の 1 行め・2 行めの、どの 1 バイトが化けても (うしろに行が続いている)、読めたことにしない。
+    for line in [2, 3] {
+        let start: usize = lines[..line].iter().map(|line| line.len()).sum();
+        for index in start..start + lines[line].len() - 1 {
+            let mut flipped = whole.clone();
+            flipped[index] ^= 1;
+            std::fs::write(&bad, &flipped).expect("flip");
+            let problem = damaged(&bad);
+            assert!(problem.contains("entry"), "{index}: {problem}");
+        }
+        // 行が途中で切れて、次の行が続いている。
+        let mut cut = lines[..line].concat();
+        cut.extend_from_slice(&lines[line][..lines[line].len() / 2]);
+        cut.push(b'\n');
+        cut.extend(lines[line + 1..].concat());
+        std::fs::write(&bad, &cut).expect("cut");
+        damaged(&bad);
+    }
+    // 行が入れ替わった記録も、うしろに行が続いているので、読めたことにしない。
+    let swapped = [lines[0], lines[1], lines[3], lines[2], lines[4]].concat();
+    std::fs::write(&bad, swapped).expect("swap");
+    damaged(&bad);
+
+    // 最後の行だけが壊れているなら、その行を落として読む。落としたことは、結果に出る。
+    let mut last = whole.clone();
+    let index = whole.len() - 3;
+    last[index] ^= 1;
+    std::fs::write(&bad, &last).expect("flip");
+    let read = recovery::read(&bad).expect("a torn last line");
+    assert_eq!((read.entries, read.torn), (2, true));
+}
+
+// 独立レビュー (#89): 先頭の行の出どころ (どのファイルの、どの中身から続く作業か) が検査の外にあり、
+// 場所が別の名前に化けても、そのまま読まれた。
+#[test]
+fn the_origin_of_a_journal_is_under_its_checksum() {
+    let folder = Folder::new("origin");
+    let path = folder.dir.join("a.journal");
+    let mut live = Session::demo();
+    let mut journal = Journal::create(&Disk, &path, &origin(), &live).expect("create");
+    record(&mut journal, &mut live, &tempo(100.0));
+    let whole = std::fs::read_to_string(&path).expect("read");
+    let base = serde_json::to_string(&origin().base).expect("json");
+    let other = serde_json::to_string(&Some(Identity::of(b"another file"))).expect("json");
+    let bad = folder.dir.join("bad.journal");
+    for (from, to) in [
+        ("/somewhere/song.aoto", "/elsewhere/song.aoto"),
+        (base.as_str(), other.as_str()),
+        ("\"saved\":{", "\"saved\":null,\"was\":{"),
+    ] {
+        assert!(whole.contains(from), "{from}");
+        std::fs::write(&bad, whole.replacen(from, to, 1)).expect("write");
+        assert!(
+            recovery::origin(&bad).is_err(),
+            "{from} → {to}: 化けた出どころを読みました"
+        );
+        damaged(&bad);
+    }
+}
