@@ -39,7 +39,7 @@ export function AssetsDialog({ view, assets, progress }: Props) {
       ) : (
         <ul {...more} className="recovery-list" aria-label="プロジェクトの音声ファイル">
           {rows.map((row) => (
-            <Entry key={row.asset.id} row={row} locate={assets.locate} />
+            <AssetEntry key={row.asset.id} row={row} locate={assets.locate} />
           ))}
         </ul>
       )}
@@ -54,7 +54,13 @@ export function AssetsDialog({ view, assets, progress }: Props) {
   );
 }
 
-function Entry({ row: { asset, detail, state, broken }, locate }: { row: AssetRow; locate: AssetActions["locate"] }) {
+function AssetEntry({
+  row: { asset, detail, state, broken },
+  locate,
+}: {
+  row: AssetRow;
+  locate: AssetActions["locate"];
+}) {
   const { name } = asset.source;
   return (
     <li>

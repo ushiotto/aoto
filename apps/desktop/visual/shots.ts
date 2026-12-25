@@ -3,6 +3,7 @@
 import { DIALOG_SHOTS } from "./dialogShots";
 import { PANEL_SHOTS } from "./panelShots";
 import { FOLLOW_SHOT } from "./followShot";
+import { SAMPLER_SHOTS } from "./samplerShots";
 import { AUDIO_SCRIPTS } from "./scripts/audio";
 import type { DIALOG_SCRIPTS } from "./scripts/dialogs";
 import { SCRIPTS } from "./scripts/index";
@@ -195,4 +196,5 @@ export const SHOTS: Shot[] = [
   },
   ...PANEL_SHOTS,
   ...DIALOG_SHOTS,
+  ...SAMPLER_SHOTS,
 ];

@@ -41,6 +41,7 @@ export function Waveform({ view, sampler, asset, turning, prefix }: Props) {
   const path = useMemo(() => outlinePath(outline?.points ?? []), [outline]);
   const { source } = asset;
   const { played, loop, fade } = regionsOf(sampler, source);
+  const handles = handlesOf(sampler, source);
   const over = overText(outline?.points ?? []);
   return (
     <figure className="wave" aria-label={`${prefix} の波形`}>
@@ -51,8 +52,20 @@ export function Waveform({ view, sampler, asset, turning, prefix }: Props) {
           <path className="wave-shape" d={path} />
           {fade && <rect className="wave-fade" y={0} height={PLOT.height} {...band(fade)} />}
           {loop && <rect className="wave-loop" y={PLOT.height - 6} height={6} {...band(loop)} />}
+          {handles.map(({ param, kind, at }) =>
+            kind === "fade" ? null : (
+              <line
+                key={param}
+                className="wave-edge"
+                x1={at * PLOT.width}
+                x2={at * PLOT.width}
+                y1={0}
+                y2={PLOT.height}
+              />
+            ),
+          )}
         </svg>
-        {handlesOf(sampler, source).map((handle) => (
+        {handles.map((handle) => (
           <Grip
             key={handle.param}
             handle={handle}

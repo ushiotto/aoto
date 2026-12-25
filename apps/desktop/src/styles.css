@@ -622,6 +622,7 @@ button:disabled {
   gap: 8px;
   padding: 0 6px;
   font-size: 11px;
+  text-transform: none;
   background: none;
   border: 0;
 }
@@ -679,7 +680,12 @@ button:disabled {
   fill: var(--accent);
 }
 
-/* 区間の端の線は、枠の高さいっぱい。つまむところは、区間の外側に付ける (両端が同じ場所でも、重ならない)。 */
+.wave-edge {
+  stroke: var(--accent);
+  vector-effect: non-scaling-stroke;
+}
+
+/* つまむところは、区間の端の線の外側に付ける (両端が同じ場所でも、重ならない)。 */
 .wave-handle {
   position: absolute;
   width: 14px;
@@ -695,15 +701,6 @@ button:disabled {
   touch-action: none;
 }
 
-.wave-handle::after {
-  position: absolute;
-  width: 1px;
-  height: 96px;
-  background: var(--accent);
-  content: "";
-  pointer-events: none;
-}
-
 .wave-handle.start,
 .wave-handle.loop-start {
   margin-left: -14px;
@@ -714,29 +711,9 @@ button:disabled {
   top: 0;
 }
 
-.wave-handle.start::after,
-.wave-handle.end::after {
-  top: -1px;
-}
-
 .wave-handle.loop-start,
 .wave-handle.loop-end {
   bottom: 0;
-}
-
-.wave-handle.loop-start::after,
-.wave-handle.loop-end::after {
-  bottom: -1px;
-}
-
-.wave-handle.start::after,
-.wave-handle.loop-start::after {
-  right: -1px;
-}
-
-.wave-handle.end::after,
-.wave-handle.loop-end::after {
-  left: -1px;
 }
 
 .wave-handle.fade {
@@ -744,10 +721,6 @@ button:disabled {
   margin-left: -7px;
   color: var(--on-warn);
   background: var(--warn);
-}
-
-.wave-handle.fade::after {
-  content: none;
 }
 
 .wave-handle:focus-visible,

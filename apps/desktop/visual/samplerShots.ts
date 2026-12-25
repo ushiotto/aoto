@@ -1,0 +1,29 @@
+// サンプラーの欄と、音声ファイルの一覧を撮る状態。台本は visual/scripts/dialogs.ts (読み込みの状態は、アプリの答えで決まる)。
+import type { Shot } from "./shots";
+
+export const SAMPLER_SHOTS: Shot[] = [
+  {
+    name: "sampler",
+    shows: "サンプラーの音: 波形の上に、鳴らす区間・ループ・クロスフェードのハンドルがある",
+    script: "demo",
+    dialogs: { script: "sampler", presses: ["Break のデバイスチェーン", "Break 1 Source"], shows: null },
+  },
+  {
+    name: "sampler-choose",
+    shows: "音を選ぶ欄: プロジェクトの音声ファイルの一覧と検索、取り込みと、外す",
+    script: "demo",
+    dialogs: { script: "sampler", presses: ["Break のデバイスチェーン", "Break 1 Source", "音を選ぶ…"], shows: null },
+  },
+  {
+    name: "sampler-missing",
+    shows: "音のファイルが見つからない。欄に理由とできることが、下の帯にしるしが出る。区間は動かせる",
+    script: "demo",
+    dialogs: { script: "sampler_missing", presses: ["Break のデバイスチェーン", "Break 1 Source"], shows: null },
+  },
+  {
+    name: "assets-missing",
+    shows: "音声ファイルの一覧: 見つからないものが先頭。探す・差し替える・中身を確かめる",
+    script: "demo",
+    dialogs: { script: "sampler_missing", presses: ["使えない音声ファイル 1 件"], shows: "音声ファイル" },
+  },
+];
