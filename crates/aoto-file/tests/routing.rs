@@ -1,5 +1,5 @@
-//! 版 10 (リターン・グループ・センド) の検査: 版 9 のファイルを上げた結果、履歴、行き先の決まりに反するファイル。
-//! 手順そのものは `src/migrations/v9_to_v10.rs` のテスト、見本どうしの一致は `tests/format.rs`。
+//! 版 11 (リターン・グループ・センド) の検査: 版 10 のファイルを上げた結果、履歴、行き先の決まりに反するファイル。
+//! 手順そのものは `src/migrations/v10_to_v11.rs` のテスト、見本どうしの一致は `tests/format.rs`。
 
 #![cfg(test)]
 
@@ -17,9 +17,9 @@ fn fixture(name: &str) -> String {
     std::fs::read_to_string(path).expect("read fixture")
 }
 
-/// 版 9 のファイルを読んで保存し直すと、版 10 の aoto が同じスクリプトで作ったファイルと、1 バイトも違わない。
+/// 版 10 のファイルを読んで保存し直すと、版 11 の aoto が同じスクリプトで作ったファイルと、1 バイトも違わない。
 #[test]
-fn a_version_9_file_becomes_what_version_10_writes() {
+fn a_version_10_file_becomes_what_version_11_writes() {
     for name in [
         "early",
         "history",
@@ -28,20 +28,20 @@ fn a_version_9_file_becomes_what_version_10_writes() {
         "devices",
         "launch",
     ] {
-        let old = decode(&fixture(&format!("v9-{name}.aoto"))).expect("decode");
+        let old = decode(&fixture(&format!("v10-{name}.aoto"))).expect("decode");
         assert_eq!(validate(&old), Ok(()));
         let tracks = &old.project().tracks;
         assert!(tracks
             .iter()
             .all(|t| t.role == TrackRole::Track && t.output.is_none() && t.sends.is_empty()));
-        let real = fixture(&format!("v10-{name}.aoto"));
+        let real = fixture(&format!("v11-{name}.aoto"));
         assert_eq!(encode(&old).expect("encode"), real.trim_end(), "{name}");
     }
 }
 
 #[test]
 fn the_history_of_routing_survives_a_save() {
-    let mut session = decode(&fixture("v10-routing.aoto")).expect("decode");
+    let mut session = decode(&fixture("v11-routing.aoto")).expect("decode");
     assert_eq!(validate(&session), Ok(()));
     let roles: Vec<TrackRole> = session.project().tracks.iter().map(|t| t.role).collect();
     let expected = [
@@ -70,7 +70,7 @@ fn the_history_of_routing_survives_a_save() {
 /// 輪、いない宛先、種類の違う宛先、並びの乱れ、範囲の外の量、クリップや音源を持つリターンは、開かない。
 #[test]
 fn a_file_that_breaks_the_routing_rules_is_refused() {
-    let file: Value = serde_json::from_str(&fixture("v10-routing.aoto")).expect("json");
+    let file: Value = serde_json::from_str(&fixture("v11-routing.aoto")).expect("json");
     let id = |track: usize| file["payload"]["project"]["tracks"][track]["id"].clone();
     let send = |to: usize, level: f64| json!({"to": id(to), "level_db": level, "pre": false});
     let instrument =

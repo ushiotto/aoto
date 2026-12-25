@@ -1,12 +1,12 @@
-//! 版 9 → 版 10: トラックに、役割 (`role`)、出力の先 (`output`)、センド (`sends`) を足す。
+//! 版 10 → 版 11: トラックに、役割 (`role`)、出力の先 (`output`)、センド (`sends`) を足す。
 //!
-//! 版 10 のトラックは、リターンとグループにもなり、グループへ出力し、リターンへ送れる (`aoto_core::TrackRole`)。
-//! 版 9 までのトラックは、どれもクリップを鳴らすトラックで、マスターへ出る。
+//! 版 11 のトラックは、リターンとグループにもなり、グループへ出力し、リターンへ送れる (`aoto_core::TrackRole`)。
+//! 版 10 までのトラックは、どれもクリップを鳴らすトラックで、マスターへ出る。
 //!
 //! # 手順
 //!
-//! 0. 書き換える前に ([`check`]): 版 9 にない項目が、どのトラック (履歴の中のものも) にもないこと、履歴に出力とセンドの
-//!    変更がないことを確かめる (版 10 の形の中身に版 9 と書いたファイルを、黙って通さない)。
+//! 0. 書き換える前に ([`check`]): 版 10 にない項目が、どのトラック (履歴の中のものも) にもないこと、履歴に出力とセンドの
+//!    変更がないことを確かめる (版 11 の形の中身に版 10 と書いたファイルを、黙って通さない)。
 //! 1. すべてのトラック (いまのものと、履歴で足した・消したもの) に、「トラックで、マスターへ出て、どこへも送らない」と書き込む。
 //!
 //! 音は 1 ビットも変わらない。`revision` と `next_id` も変えない。入力だけで結果が決まり、もう一度通しても変わらない。
@@ -16,7 +16,7 @@ use serde_json::{json, Value};
 use super::{Refusal, Step};
 
 pub const STEP: Step = Step {
-    from: 9,
+    from: 10,
     check: Some(check),
     run: migrate,
 };
@@ -61,14 +61,14 @@ fn each_track(session: &mut Value, visit: &mut dyn FnMut(String, &mut Value)) {
     });
 }
 
-/// 版 9 のファイルに、版 10 の項目が紛れ込んでいないか。
+/// 版 10 のファイルに、版 11 の項目が紛れ込んでいないか。
 fn check(session: &Value) -> Result<(), Refusal> {
     let mut found = None;
     let mut session = session.clone();
     each_change(&mut session, &mut |at, change| {
         let kind = change.get("type").and_then(Value::as_str);
         if let Some(kind @ ("output" | "send")) = kind {
-            let refusal = Refusal::Invalid(format!("{at}: version 9 has no {kind} change"));
+            let refusal = Refusal::Invalid(format!("{at}: version 10 has no {kind} change"));
             found.get_or_insert(refusal);
         }
     });
@@ -135,7 +135,7 @@ mod tests {
     }
 
     #[test]
-    fn a_version_9_file_that_already_has_routing_is_refused() {
+    fn a_version_10_file_that_already_has_routing_is_refused() {
         for at in TRACKS {
             for (field, value) in fields() {
                 let mut track = session();

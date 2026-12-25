@@ -85,7 +85,7 @@ fn before_devices(mut value: Value) -> Value {
     fn walk(value: &mut Value) {
         match value {
             Value::Object(fields) => {
-                // 役割・出力の先・センドは、版 10 から。どれも、上げたときに入る値のままであること。
+                // 役割・出力の先・センドは、版 11 から。どれも、上げたときに入る値のままであること。
                 if fields.contains_key("clips") {
                     let added = ["role", "output", "sends"].map(|field| fields.remove(field));
                     assert_eq!(json!(added), json!(["track", null, []]));

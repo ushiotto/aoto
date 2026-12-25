@@ -24,8 +24,8 @@
 | `v8-devices.aoto` | 同じ `aoto` で `devices.sh` を実行。EQ とサチュレーターが、いまのチェーンにも、履歴 (足す・消す・値・バイパス・トラックごと消す。Undo・Redo の両方) にも入っている。版 8 より前には、この見本はない |
 | `v9-early.aoto` / `v9-history.aoto` / `v9-mixer.aoto` / `v9-transport.aoto` / `v9-devices.aoto` | 版 9 (プロジェクトとクリップに、起動の設定を足した) にした最初の `aoto` で、同じスクリプトを実行。版 8 の見本を読んで保存し直すと、これと 1 バイトも違わない (`tests/launch.rs`) |
 | `v9-launch.aoto` | 同じ `aoto` で `launch.sh` を実行。曲とクリップの起動の設定を変えた履歴を持つ (Redo 2) |
-| `v10-early.aoto` / `v10-history.aoto` / `v10-mixer.aoto` / `v10-transport.aoto` / `v10-devices.aoto` / `v10-launch.aoto` | 版 10 (トラックに、役割・出力の先・センドを足した) にした最初の `aoto` で、同じスクリプトを実行。版 9 の見本を読んで保存し直すと、これと 1 バイトも違わない (`tests/routing.rs`) |
-| `v10-routing.aoto` | 同じ `aoto` で `routing.sh` を実行。リターン 2 つと入れ子のグループ、センド (前から・あとから)、その履歴を持つ (Redo 2) |
+| `v11-early.aoto` / `v11-history.aoto` / `v11-mixer.aoto` / `v11-transport.aoto` / `v11-devices.aoto` / `v11-launch.aoto` | 版 11 (トラックに、役割・出力の先・センドを足した) にした最初の `aoto` で、同じスクリプトを実行。版 10 の見本を読んで保存し直すと、これと 1 バイトも違わない (`tests/routing.rs`) |
+| `v11-routing.aoto` | 同じ `aoto` で `routing.sh` を実行。リターン 2 つと入れ子のグループ、センド (前から・あとから)、その履歴を持つ (Redo 2) |
 
 版 2 までのスクリプトには、`tempo-set` のあとに `scene-launch` (early は `1`、history は `3`) の行があった。
 版 3 からは、プロジェクトファイルに対する起動は断られる (ファイルは何が鳴っているかを持たない) ので、その行は外してある。

@@ -22,6 +22,7 @@
 //! 出したことのある手順は書き換えない。直したいときは、次の版の手順として足す。
 
 mod v0_to_v1;
+mod v10_to_v11;
 mod v1_to_v2;
 mod v2_to_v3;
 mod v3_to_v4;
@@ -30,7 +31,6 @@ mod v5_to_v6;
 mod v6_to_v7;
 mod v7_to_v8;
 mod v8_to_v9;
-mod v9_to_v10;
 
 use serde_json::Value;
 
@@ -74,7 +74,7 @@ pub const STEPS: &[Step] = &[
     v6_to_v7::STEP,
     v7_to_v8::STEP,
     v8_to_v9::STEP,
-    v9_to_v10::STEP,
+    v10_to_v11::STEP,
 ];
 
 /// 版 `version` のペイロードを、いまの版まで上げる。

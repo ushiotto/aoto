@@ -38,7 +38,7 @@ fn before_devices(value: &mut Value) {
     match value {
         Value::Object(fields) => {
             // 起動の設定は、版 8 から。プロジェクトと、クリップにある。
-            // 役割・出力の先・センドは、版 10 から。
+            // 役割・出力の先・センドは、版 11 から。
             if fields.contains_key("clips") {
                 let added = ["role", "output", "sends"].map(|field| fields.remove(field));
                 assert_eq!(json!(added), json!(["track", null, []]));
