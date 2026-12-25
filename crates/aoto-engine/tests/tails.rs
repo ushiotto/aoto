@@ -818,6 +818,36 @@ fn a_late_device_behind_a_chain_does_not_change_how_new_values_take_effect() {
     }
 }
 
+/// 余韻が終わったかを見るフレームちょうどでブロックを切っても、終わりは同じ。余韻を持つデバイスが並ぶと、前のものが休んだ
+/// そのフレームで、次のものも休めることがある。
+#[test]
+fn cutting_a_block_exactly_where_the_tail_is_checked_changes_nothing() {
+    for hz in (100u16..1_000).step_by(20) {
+        let chain: Vec<Command> = [0.0, 10.0, 20.0]
+            .iter()
+            .flat_map(|more| {
+                [
+                    insert(2, DeviceKind::Filter),
+                    set(2, ParamId::Filter, Filter::Lowpass),
+                    set(2, ParamId::CutoffHz, f32::from(hz) + more),
+                    set(2, ParamId::Resonance, 0.5),
+                ]
+            })
+            .collect();
+        let before = playing(&chain);
+        let stopped = edited(&before, &[stop_now()]);
+        let heard = |size: usize| {
+            let mut player = Player::new(RATE);
+            player.hear(&before, 2_000);
+            player.hear(&stopped, RELEASE);
+            player.hear_in(&stopped, 12_800, &[size])
+        };
+        let (whole, cut) = (heard(12_800), heard(64));
+        assert_eq!(last(&whole), last(&cut), "{hz} Hz");
+        assert!(whole == cut, "{hz} Hz");
+    }
+}
+
 /// 余韻の途中で挿したデバイスも、音が来るまでは休んでいる: 挿してすぐに変えた値は、向かう途中なしで効く。
 #[test]
 fn a_device_inserted_into_a_late_tail_takes_new_values_at_once() {
