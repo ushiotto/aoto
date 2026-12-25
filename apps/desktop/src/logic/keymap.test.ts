@@ -1,7 +1,6 @@
 // 登録簿の表そのもの: どのキーが、どの場所で、何になるか。場所ごとに確かめる。
 import { expect, test } from "vitest";
-import { clip, note, project, track, view } from "../test/fixtures";
-import { commandOf } from "./action";
+import { commandOf, clip, note, project, track, view } from "../test/fixtures";
 import type { Area, Field, Focus, KeyState, LocalOp, Press } from "./keyPress";
 import { OPERATIONS, resolve } from "./keymap";
 
@@ -202,5 +201,15 @@ test("in a dialog a held Enter or Space does not press the button; outside, the 
 
 test("every operation that repeats is relative or local, never a file action", () => {
   const repeating = OPERATIONS.filter((operation) => operation.repeat).map((operation) => operation.id);
-  expect(repeating).toEqual(["undo", "redo", "slot_select", "note_nudge", "focus_next", "focus_previous"]);
+  expect(repeating).toEqual([
+    "undo",
+    "redo",
+    "slot_select",
+    "note_nudge",
+    "param_step",
+    "param_step_fine",
+    "device_shift",
+    "focus_next",
+    "focus_previous",
+  ]);
 });

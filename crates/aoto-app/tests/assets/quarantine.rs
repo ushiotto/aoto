@@ -239,6 +239,23 @@ fn a_purge_spares_what_only_the_open_document_uses() {
     assert_eq!(states(&view), [Present]);
 }
 
+/// 名前の合わないファイルの中身が、使っている素材と同じでも、どちらにも触らない。
+#[test]
+fn a_misnamed_copy_of_a_used_file_moves_neither_of_them() {
+    let workspace = Workspace::new("misnamed-copy");
+    let mut app = workspace.app();
+    run(&mut app, &save(Some(workspace.at("song.aoto"))));
+    run(&mut app, &import(workspace.at("kick.wav")));
+    let folder = workspace.at("song.aoto.assets");
+    std::fs::write(folder.join(name_of(2)), wav(1)).expect("misnamed");
+    let before = tree(&folder);
+    let view = run(&mut app, &PURGE);
+    assert_eq!(states(&view), [Present]);
+    let done = report(&view);
+    assert_eq!((done.unused.len(), done.left.len()), (0, 1), "{done:?}");
+    assert_eq!(tree(&folder), before);
+}
+
 /// 片付けたあとも、フォルダは押さえたまま。ほかのアプリが離れれば、片付けられる。
 #[test]
 fn the_folder_stays_held_after_a_purge_and_is_free_when_the_other_app_leaves() {

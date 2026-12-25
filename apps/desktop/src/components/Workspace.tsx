@@ -1,10 +1,8 @@
-import { useMeterFeed } from "../hooks/useMeters";
 import type { Session } from "../hooks/useSession";
 import type { View } from "../types";
+import { Desk } from "./Desk";
 import { Overlays } from "./Overlays";
-import { PianoRoll } from "./PianoRoll";
 import { Preferences } from "./Preferences";
-import { SessionGrid } from "./SessionGrid";
 import { StatusBar } from "./StatusBar";
 import { TopBar } from "./TopBar";
 import { Transport } from "./Transport";
@@ -15,21 +13,18 @@ interface Props {
 }
 
 /**
- * 1 つの文書の画面: 上の帯、トランスポートの帯、トラックとシーンのマス目、ピアノロール、下の帯。その上に重ねて、ダイアログ
+ * 1 つの文書の画面: 上の帯、トランスポートの帯、トラックとシーンのマス目、ピアノロール (その右に、開いていればデバイスチェーン)、下の帯。その上に重ねて、ダイアログ
  * (窓を閉じる確認、保存の競合、前の起動が残した作業、ショートカットの一覧)。ダイアログが出ているあいだ、うしろの画面は操作できない (`inert`)。
  */
 export function Workspace({ view, session }: Props) {
-  const { selected, run, runFile, select, sound: audio } = session;
-  const meters = useMeterFeed();
+  const { run, runFile, sound: audio } = session;
   return (
     <>
       <div className="app" inert={session.modal}>
         <TopBar view={view} run={run} runFile={runFile} />
         <Transport view={view} run={run} />
 
-        <SessionGrid view={view} selected={selected} meters={meters} run={run} select={select} />
-
-        <PianoRoll view={view} selected={selected} run={run} />
+        <Desk view={view} session={session} />
 
         {session.preferences && (
           <Preferences

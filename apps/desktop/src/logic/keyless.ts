@@ -28,6 +28,20 @@ export const KEYLESS = [
   pointer("track_remove", "トラックを消す", ["track_remove"], TAB_THEN_ENTER),
   pointer("device_param", "音作りの値を変える (音源、歪み、フィルター、音量)", ["device_set_param"], TAB_THEN_ENTER),
   pointer(
+    "device_move",
+    "デバイスを並べ替える (つまみをドラッグ)",
+    ["device_move"],
+    "デバイスの中へ Tab で移り、⌘↑ / ⌘↓",
+  ),
+  pointer("device_remove", "デバイスをチェーンから消す", ["device_remove"], TAB_THEN_ENTER),
+  pointer("device_bypass", "デバイスをバイパスする・戻す", ["device_set_bypass"], TAB_THEN_ENTER),
+  pointer(
+    "device_insert",
+    "デバイスをチェーンのうしろに足す",
+    ["device_insert"],
+    "「デバイスを足す」へ Tab で移り、選ぶ",
+  ),
+  pointer(
     "launch_settings",
     "起動が待つ境界と、シーンの空きスロットの扱いを選ぶ",
     ["launch_set_quantize", "launch_set_empty_slots"],
@@ -88,6 +102,9 @@ export const KEYLESS = [
     "前の起動の、保存していない作業の一覧を出す",
     "一覧を出すだけで、何も送らない (CLI では show の recovery)",
   ),
+  screenOnly("chain_open", "トラックのデバイスチェーンの欄を開く・閉じる", "欄を開け閉めするだけで、中身は変えない"),
+  screenOnly("chain_close", "デバイスチェーンの欄を閉じる", "欄を開け閉めするだけで、中身は変えない"),
+  screenOnly("device_open", "デバイスのつまみを開く", "どのデバイスのつまみを見せるかを選ぶだけで、中身は変えない"),
   screenOnly("close_wait", "閉じる前に、操作が終わるのをもう一度待つ", "待つだけで、アプリには何も送らない"),
   screenOnly("roll_octave", "ピアノロールの表示を 1 オクターブ動かす", "見えている範囲を動かすだけで、中身は変えない"),
 ] as const satisfies readonly Operation[];

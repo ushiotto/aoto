@@ -3,7 +3,7 @@ import { view } from "../test/fixtures";
 import { outboxApp as app } from "../test/outboxHarness";
 import type { Request, View } from "../types";
 import type { Outcome } from "./refusal";
-import { believedOf, dispatchRequest } from "./request";
+import { believedOf, commandsRequest } from "./request";
 
 const DOC = "00000000000000a1.0";
 const NEXT_DOC = "00000000000000a1.1";
@@ -12,9 +12,9 @@ const at = (revision: number, overrides: Partial<View> = {}): View =>
   view({ document: DOC, revision, sequence: String(revision), ...overrides });
 const ok = (revision: number, overrides: Partial<View> = {}): Outcome => ({ ok: true, view: at(revision, overrides) });
 const refused = (kind: "stale" | "rejected"): Outcome => ({ ok: false, refusal: { kind, message: kind } });
-const undo = (base: View) => dispatchRequest({ type: "undo" }, believedOf(base));
+const undo = (base: View) => commandsRequest([{ type: "undo" }], believedOf(base));
 /** いまのテンポから 1 上げる (相対的な操作)。 */
-const faster = (base: View) => dispatchRequest({ type: "tempo_set", bpm: base.project.tempo + 1 }, believedOf(base));
+const faster = (base: View) => commandsRequest([{ type: "tempo_set", bpm: base.project.tempo + 1 }], believedOf(base));
 const tempo = (bpm: number) => ({ project: { ...view().project, tempo: bpm } });
 
 test("a request sent while nothing is pending expects what the screen showed", async () => {
@@ -165,13 +165,13 @@ test("the answer to a settings request never becomes what a document request exp
   const { outbox, answer, execute } = app();
   const shown = at(1);
   const restart = outbox.aside(() => ({ op: "audio_restart" }));
-  const edit = outbox.send(shown, (base) => dispatchRequest({ type: "tempo_set", bpm: 90 }, believedOf(base)));
+  const edit = outbox.send(shown, (base) => commandsRequest([{ type: "tempo_set", bpm: 90 }], believedOf(base)));
   await answer(ok(2, tempo(140)));
   await answer(refused("stale"));
   await Promise.all([restart, edit]);
   expect(execute.mock.calls.at(1)?.[0]).toMatchObject({ command: { bpm: 90 }, expected_revision: 1 });
   // 答えが返ったあとで押しても、同じ (画面は、まだ 1 を描いている)。
-  const later = outbox.send(shown, (base) => dispatchRequest({ type: "tempo_set", bpm: 91 }, believedOf(base)));
+  const later = outbox.send(shown, (base) => commandsRequest([{ type: "tempo_set", bpm: 91 }], believedOf(base)));
   await answer(refused("stale"));
   await later;
   expect(execute.mock.calls.at(2)?.[0]).toMatchObject({ command: { bpm: 91 }, expected_revision: 1 });

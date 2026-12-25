@@ -2,13 +2,13 @@
 //
 // ここにあるのは、表の行の型と、当て方の決まり: 変換中のキーは当てない、入力欄が自分で使うキーは当てない、
 // 押しっぱなしの繰り返しは押したものと同じ。どの行があるかは、表が決める。
-import type { NoteId, Request, View } from "../types";
+import type { DeviceId, NoteId, ParamId, Request, View } from "../types";
 import type { Action, ScreenCommand } from "./action";
 import type { FileAction } from "./session";
 import type { Slot } from "./slots";
 
 /** キーが効く場所。フォーカスのある要素が、どの欄の中にあるかで決まる (src/logic/keyFocus.ts)。 */
-export type Area = "global" | "grid" | "roll" | "dialog";
+export type Area = "global" | "grid" | "roll" | "chain" | "dialog";
 
 /** フォーカスのある要素の種類。自分でキーを使う要素 (入力欄・選択欄・ボタン) は、そのキーを登録簿に渡さない。 */
 export type Field = "text" | "select" | "button" | null;
@@ -22,6 +22,10 @@ export interface Focus {
   field: Field;
   /** フォーカスのあるノート (ピアノロールのノート)。なければ null。 */
   note: NoteId | null;
+  /** フォーカスのあるデバイス (デバイスチェーンの欄)。なければ null。 */
+  device?: DeviceId | null;
+  /** フォーカスのあるつまみのパラメータ (EQ のハンドルは 2 つ: 左右の矢印で動くものと、上下で動くもの)。なければ空。 */
+  params?: readonly ParamId[];
   /** フォーカスのある要素とその外側の部品が、いま引き受ける操作。 */
   local: readonly LocalOp[];
 }
@@ -105,10 +109,12 @@ export interface Operation {
   produces: Produces;
 }
 
+export const shift = (name: string): Chord => ({ key: name, shift: true });
 export const cmd = (key: string): Chord => ({ key, meta: true });
 export const shiftCmd = (key: string): Chord => ({ key, meta: true, shift: true });
 export const key = (name: string): Chord => ({ key: name });
 export const ARROWS: readonly Chord[] = [key("ArrowLeft"), key("ArrowRight"), key("ArrowUp"), key("ArrowDown")];
+export const FINE_ARROWS: readonly Chord[] = ARROWS.map((arrow) => shift(arrow.key));
 export const DELETE: readonly Chord[] = [key("Backspace"), key("Delete")];
 
 export const TAB_THEN_ENTER = "Tab でボタンへ移り、Enter か Space";

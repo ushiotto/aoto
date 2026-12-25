@@ -49,6 +49,7 @@
   /* セッションの領域の最小の高さ: 見出しと音作りを固定したまま、クリップが 3 段見える。 */
   --session-min-h: calc(var(--head-h) + var(--strip-h) + 3 * (var(--row-min-h) + var(--gap)) + var(--gap));
   --roll-bar-h: 48px;
+  --chain-w: 372px;
 
   font-family: "JetBrains Mono", ui-monospace, "SF Mono", Menlo, monospace;
   font-size: 12px;
@@ -119,6 +120,353 @@ button:active {
   min-width: 0;
   display: flex;
   flex-direction: column;
+}
+
+/* 上の帯と下の帯のあいだ: 左にセッションとピアノロール (.stage)、右に、開いていればデバイスチェーンの欄。 */
+.desk {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+}
+
+.stage {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+/* デバイスチェーンの欄。見出しと「足す」は残り、デバイスの一覧だけが縦にスクロールする。 */
+.chain {
+  width: var(--chain-w);
+  flex: none;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  background: var(--panel);
+  border-left: var(--bw) solid var(--ink);
+}
+
+.chain-head {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.chain-head strong {
+  flex: 1;
+  font-size: 13px;
+  text-transform: uppercase;
+}
+
+.chain-head button {
+  width: 22px;
+  height: 22px;
+  flex: none;
+  padding: 0;
+}
+
+/* 0 dB を超えたサンプルの数。超えていたら、色で知らせる (音は止めない)。 */
+.over-count {
+  flex: none;
+  padding: 2px 6px;
+  font-size: 11px;
+  color: var(--dim);
+}
+
+.over-count.hot {
+  color: var(--on-warn);
+  background: var(--warn);
+}
+
+.chain-list {
+  flex: 1;
+  min-height: 0;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--gap);
+  overflow-y: auto;
+  list-style: none;
+}
+
+.device {
+  flex: none;
+  background: var(--bg);
+  border: var(--bw) solid var(--ink);
+}
+
+.device.dragging {
+  opacity: 0.5;
+}
+
+/* 並べ替えで、入る場所: このデバイスの前か、いちばんうしろ。 */
+.device.drop-before {
+  border-top: 4px solid var(--accent);
+}
+
+.chain-list.drop-last .device:last-child {
+  border-bottom: 4px solid var(--accent);
+}
+
+.device-head {
+  height: 26px;
+  display: flex;
+  align-items: stretch;
+}
+
+.device-head button {
+  height: auto;
+  flex: none;
+  padding: 0 8px;
+  background: none;
+  border: 0;
+}
+
+.device-head .device-name {
+  flex: 1;
+  min-width: 0;
+  font-weight: 700;
+  text-align: left;
+}
+
+.device.open .device-head {
+  border-bottom: var(--bw) solid var(--ink);
+}
+
+.device.bypassed .device-name {
+  color: var(--dim);
+  font-weight: 400;
+  text-decoration: line-through;
+}
+
+.device-head .device-grip {
+  cursor: grab;
+  touch-action: none;
+}
+
+.device-head .device-bypass[aria-pressed="true"] {
+  color: var(--bg);
+  background: var(--ink);
+}
+
+.device-note {
+  margin: 0;
+  padding: 3px 8px;
+  font-size: 11px;
+  color: var(--dim);
+}
+
+.device-body {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 8px;
+}
+
+.dials {
+  display: flex;
+  flex-direction: column;
+  gap: var(--gap);
+}
+
+.dial-row {
+  display: flex;
+  gap: var(--gap);
+}
+
+/* 数のつまみ。下の線の長さが値 (文字に重ねない)。左右にドラッグする。 */
+.dial {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  height: 24px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+  padding: 0 6px;
+  font-size: 11px;
+  background: var(--panel);
+  border: var(--bw) solid var(--ink);
+  cursor: ew-resize;
+  touch-action: none;
+}
+
+.dial-fill {
+  position: absolute;
+  inset: auto auto 0 0;
+  height: 4px;
+  background: var(--accent);
+}
+
+.dial.dragging .dial-fill {
+  background: var(--warn);
+}
+
+.dial-name {
+  position: relative;
+  color: var(--dim);
+}
+
+.dial-value {
+  position: relative;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+/* EQ のバンドの行: つまみ 3 つが 1 行に入るよう、名前を 1 文字ぶん詰める。 */
+.band .dial {
+  flex: 1 1 0;
+  padding: 0 4px;
+  font-size: 10px;
+}
+
+.dial-input {
+  flex: 1;
+  min-width: 0;
+  width: 0;
+  height: 18px;
+  padding: 0 4px;
+  font: inherit;
+  color: inherit;
+  text-align: right;
+  background: var(--bg);
+  border: 0;
+  border-radius: 0;
+  outline: none;
+  user-select: text;
+  -webkit-user-select: text;
+  cursor: text;
+}
+
+.dial.typing {
+  border-color: var(--accent);
+}
+
+.dial-choice {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 11px;
+}
+
+.dial-choice select,
+.chain-add {
+  height: 24px;
+  padding: 0 6px;
+  font: inherit;
+  color: inherit;
+  background: var(--panel);
+  border: var(--bw) solid var(--ink);
+  border-radius: 0;
+  appearance: none;
+  -webkit-appearance: none;
+  cursor: pointer;
+}
+
+.dial-choice select {
+  min-width: 120px;
+}
+
+.chain-add {
+  flex: none;
+  height: 28px;
+}
+
+.band-switch {
+  width: 76px;
+  height: 24px;
+  flex: none;
+  padding: 0 4px;
+  font-size: 10px;
+  color: var(--dim);
+}
+
+.band-switch[aria-pressed="true"] {
+  color: var(--on-accent);
+  background: var(--accent);
+}
+
+/* EQ の曲線。ハンドルが端で切れないよう、枠のまわりを空ける。 */
+.eq {
+  margin: 0;
+}
+
+.eq-plot {
+  position: relative;
+  height: 130px;
+  margin: 0 8px;
+  background: var(--panel);
+}
+
+.eq-plot svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.eq-plot line,
+.eq-plot path {
+  fill: none;
+  vector-effect: non-scaling-stroke;
+}
+
+.eq-grid {
+  stroke: var(--grid-row);
+}
+
+.eq-zero {
+  stroke: var(--dim);
+}
+
+.eq-curve {
+  stroke: var(--accent);
+  stroke-width: 2px;
+}
+
+/* バイパス中: 曲線は、いまの音に効いていない。薄い破線にする。 */
+.eq.bypassed .eq-curve {
+  stroke: var(--dim);
+  stroke-width: 1px;
+  stroke-dasharray: 4 4;
+}
+
+.eq-handle {
+  position: absolute;
+  width: 14px;
+  height: 14px;
+  margin: -7px 0 0 -7px;
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 12px;
+  text-align: center;
+  color: var(--on-accent);
+  background: var(--accent);
+  border: 1px solid var(--ink);
+  cursor: move;
+  touch-action: none;
+}
+
+.eq-note {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  margin: 4px 8px 0;
+  font-size: 10px;
+  color: var(--dim);
+}
+
+.eq-note .fit {
+  flex: 1;
 }
 
 /* 幅が足りないときに縮むのはファイルの名前だけ。ボタンは縮まない。 */
@@ -1078,4 +1426,53 @@ button:active {
   font-weight: 700;
   white-space: nowrap;
   color: var(--accent);
+}
+
+/* デバイスを消す前の確認。見出しがそのまま問いに替わる (トラックと同じ)。 */
+.device-head.confirm {
+  align-items: center;
+  gap: 6px;
+  padding: 0 6px;
+  font-weight: 700;
+  color: var(--on-warn);
+  background: var(--warn);
+}
+
+.device-head.confirm span {
+  flex: 1;
+}
+
+.device-head.confirm button {
+  height: 20px;
+  color: var(--ink);
+  background: var(--panel);
+  border: var(--bw) solid var(--ink);
+}
+
+/* デバイスチェーンの欄の、フォーカスと、ハンドルの状態。 */
+.dial:focus-visible,
+.eq-handle:focus-visible,
+.chain button:focus-visible,
+.chain select:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.device-head button:focus-visible {
+  outline-offset: -2px;
+}
+
+.eq.bypassed .eq-handle {
+  background: var(--dim);
+}
+
+.eq .eq-handle.off {
+  color: var(--dim);
+  background: var(--bg);
+  border: 1px dashed var(--dim);
+}
+
+.eq .eq-handle.dragging {
+  color: var(--on-warn);
+  background: var(--warn);
 }

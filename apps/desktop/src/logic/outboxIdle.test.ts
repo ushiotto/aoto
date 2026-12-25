@@ -4,12 +4,12 @@ import { view } from "../test/fixtures";
 import { outboxApp as app } from "../test/outboxHarness";
 import type { View } from "../types";
 import type { Outcome } from "./refusal";
-import { believedOf, dispatchRequest } from "./request";
+import { believedOf, commandsRequest } from "./request";
 
 const at = (revision: number): View => view({ revision, sequence: String(revision) });
 const ok = (revision: number): Outcome => ({ ok: true, view: at(revision) });
 const refused = (kind: "stale" | "rejected"): Outcome => ({ ok: false, refusal: { kind, message: kind } });
-const undo = (base: View) => dispatchRequest({ type: "undo" }, believedOf(base));
+const undo = (base: View) => commandsRequest([{ type: "undo" }], believedOf(base));
 
 test("the outbox says how many requests are unanswered and how many are queued", async () => {
   const { outbox, answer } = app();

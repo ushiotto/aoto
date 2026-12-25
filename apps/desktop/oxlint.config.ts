@@ -209,8 +209,13 @@ export default defineConfig({
       },
     },
     {
+      // エンジンの答えの表 (画面の式の答え合わせ) の、唯一の入口。アプリには入れないので、src/test/ に置く。
+      files: ["src/test/eqResponse.ts"],
+      rules: { "no-restricted-imports": ["error", { patterns: [TAURI] }] },
+    },
+    {
       // ブラウザを動かすテスト (Playwright)。操作は 1 つずつ順に行い、結果を待ってから次へ進む。
-      files: ["visual/**/*.spec.ts", "visual/mapKeys.ts"],
+      files: ["visual/**/*.spec.ts", "visual/mapKeys.ts", "visual/mapChain.ts"],
       rules: { "no-await-in-loop": "off", "max-lines-per-function": "off" },
     },
     {

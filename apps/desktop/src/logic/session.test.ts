@@ -215,3 +215,16 @@ test("a notice of protection older than the newest one taken is dropped", () => 
   // 起動し直したアプリの知らせは、番号が小さくても新しい。
   expect(sessionReducer(warned, told("1", safe, "00000000000000ff.0")).told?.protection).toEqual(safe);
 });
+
+test("the open chain follows the selected track, and closes with the document", () => {
+  const closed = sessionReducer(open, { kind: "selected", at: { track: 11, scene: 1 } });
+  expect(closed.chain).toBeNull();
+  const chained = sessionReducer(open, { kind: "chain", track: 10 });
+  expect(chained.chain).toBe(10);
+  expect(sessionReducer(chained, { kind: "selected", at: { track: 11, scene: 1 } }).chain).toBe(11);
+  const same = sessionReducer(chained, { kind: "loaded", view: later(1) });
+  expect(same.chain).toBe(10);
+  const replaced = later(1, { document: NEXT_DOC, revision: 0 });
+  expect(sessionReducer(chained, { kind: "loaded", view: replaced }).chain).toBeNull();
+  expect(sessionReducer(chained, { kind: "chain", track: null }).chain).toBeNull();
+});

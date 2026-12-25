@@ -2,7 +2,23 @@
 import { act, fireEvent, screen, waitFor } from "@testing-library/react";
 import { answering, askToClose, external } from "./appHarness";
 import type { Refusal } from "../types";
-import { recoverable } from "./fixtures";
+import { eqDevice } from "./deviceFixtures";
+import { clip, note, project, recoverable, track, view } from "./fixtures";
+
+/** 始まりの状態。 */
+export const STATE = view({
+  project: project({
+    tracks: [
+      track({
+        clips: [clip({ name: "Riff", notes: [note({ id: 100, pitch: 48, start: 1 })] }), null],
+        devices: [...track().devices, eqDevice()],
+      }),
+    ],
+  }),
+  path: "/Users/me/song.aoto",
+  dirty: true,
+  revision: 4,
+});
 
 const CONFLICT: Refusal = { kind: "conflict", message: "changed", found: { bytes: 12, sha256: "ab".repeat(32) } };
 
@@ -46,6 +62,16 @@ export const SCREENS: Record<string, () => Promise<unknown>> = {
     await press("Bass シーン1 Riff");
     await press("音声の設定");
     await screen.findByRole("region", { name: "音声の設定" });
+  },
+  "the device chain with an EQ open": async () => {
+    await press("Bass のデバイスチェーン");
+    await shown("section", "デバイスチェーン", (element) => nameOf(element) === "デバイスチェーン");
+    await press("Bass 6 EQ");
+  },
+  "the question before removing a device": async () => {
+    await press("Bass のデバイスチェーン");
+    await press("Bass 6 EQ を消す");
+    await dialog();
   },
   "the question before removing a track": async () => {
     await press("Bass を消す");

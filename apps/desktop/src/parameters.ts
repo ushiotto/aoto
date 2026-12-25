@@ -1,3 +1,4 @@
-// Rust から生成されたパラメータの表 (src/bindings/PARAMETERS.ts) の唯一の入口。範囲・単位・既定値・選べる値は、ここからだけ読む。
+// Rust から生成されたパラメータの表 (src/bindings/PARAMETERS.ts) の唯一の入口。範囲・単位・既定値・選べる値・デバイスの遅れは、ここからだけ読む。
 // 再生成: scripts/gen-types.sh
+export { LATENCY_FRAMES } from "./bindings/LATENCY_FRAMES";
 export { CHOICES, MIX_PARAMETERS, PARAMETERS } from "./bindings/PARAMETERS";
