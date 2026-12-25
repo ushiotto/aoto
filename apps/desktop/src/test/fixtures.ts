@@ -23,7 +23,7 @@ import type {
 import { playhead, runtime, transport } from "./transportFixtures";
 
 export { commandOf } from "./onlyCommand";
-export { playhead, playing, runtime, slotState, transport } from "./transportFixtures";
+export { FOLLOW, playhead, playing, runtime, slotState, transport } from "./transportFixtures";
 
 export function note(overrides: Partial<Note> = {}): Note {
   return { id: 100, pitch: 48, start: 1, length: 0.25, velocity: 100, ...overrides };

@@ -6,6 +6,8 @@ import { START, stepNumerator, STOP, toggleClick, toggleLoop } from "./transport
 
 /** メトロノームの設定の欄にあるボタンへの行き方。 */
 const IN_CLICK_PANEL = `「メトロノームの設定」を開き、${TAB_THEN_ENTER}`;
+/** フォローアクションの欄にある部品への行き方。 */
+const IN_FOLLOW_PANEL = `ピアノロールの「Follow…」を開き、${TAB_THEN_ENTER}`;
 
 export const KEYLESS = [
   // ---- キーの無い操作 (ボタン)。値が決まっているので、あとからキーを付けられる ----
@@ -56,6 +58,14 @@ export const KEYLESS = [
     ["clip_set_launch_quantize", "clip_set_launch_mode"],
     "ピアノロールの選択欄へ Tab で移り、矢印で選ぶ",
   ),
+  pointer(
+    "follow_settings",
+    "クリップが決めた長さだけ鳴ったあとにすること (フォローアクション) を選ぶ",
+    ["clip_set_follow", "clip_clear_follow"],
+    "ピアノロールの「Follow…」を開き、選択欄へ Tab で移り、矢印で選ぶ",
+  ),
+  pointer("follow_chance", "フォローアクション A になる割合を変える", ["clip_set_follow"], IN_FOLLOW_PANEL),
+  pointer("follow_count", "フォローアクションの間隔を変える", ["clip_set_follow"], IN_FOLLOW_PANEL),
   pointer("loop_range", "ループの範囲を変える", ["loop_set"], "範囲の入力欄へ Tab で移り、書いて Enter"),
   pointer("track_mix", "トラックの音量とパンを変える", ["track_set_mix"], TAB_THEN_ENTER),
   pointer("track_mute", "トラックをミュートする・戻す", ["track_set_mute"], TAB_THEN_ENTER),
@@ -108,6 +118,7 @@ export const KEYLESS = [
     "一覧を出すだけで、何も送らない (CLI では show の recovery)",
   ),
   screenOnly("click_open", "メトロノームの設定の欄を開く・閉じる", "欄を開け閉めするだけで、中身は変えない"),
+  screenOnly("follow_open", "フォローアクションの欄を開く・閉じる", "欄を開け閉めするだけで、中身は変えない"),
   screenOnly("chain_open", "トラックのデバイスチェーンの欄を開く・閉じる", "欄を開け閉めするだけで、中身は変えない"),
   screenOnly("chain_close", "デバイスチェーンの欄を閉じる", "欄を開け閉めするだけで、中身は変えない"),
   screenOnly("device_open", "デバイスのつまみを開く", "どのデバイスのつまみを見せるかを選ぶだけで、中身は変えない"),

@@ -79,6 +79,10 @@ export const STEPPED: Readonly<Record<ScreenCommand["type"], "steps" | "playback
   launch_set_empty_slots: "once",
   clip_set_launch_mode: "once",
   clip_set_launch_quantize: "once",
+  // フォローアクション: 間隔も割合も、1 回が 1 段。種は、再生の状態。
+  clip_set_follow: "once",
+  clip_clear_follow: "once",
+  follow_set_seed: "playback",
   scene_add: "once",
   scene_launch: "playback",
   clip_set: "once",

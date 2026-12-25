@@ -27,6 +27,9 @@ const POSITIONALS: { readonly [T in Command["type"]]: readonly Fields<T>[] } = {
   launch_set_empty_slots: ["empty_slots"],
   clip_set_launch_mode: ["track", "scene", "mode"],
   clip_set_launch_quantize: ["track", "scene", "quantize"],
+  clip_set_follow: ["track", "scene", "count", "unit", "a", "chance_a", "b", "chance_b"],
+  clip_clear_follow: ["track", "scene"],
+  follow_set_seed: ["seed"],
   scene_add: ["name"],
   scene_launch: ["scene"],
   clip_set: ["track", "scene", "name"],
@@ -100,10 +103,12 @@ function liveLine(
 
 /**
  * 引数 1 つを CLI の書き方にする。対象を ID で指す `{ id }` / `{ clip }` は `id:17` / `clip:17`、
- * 小節・拍・tick で書いた位置 `{ bar, beat, tick }` は `3:2:120`、ほかはそのまま。
+ * 小節・拍・tick で書いた位置 `{ bar, beat, tick }` は `3:2:120`、フォローアクションですること `{ type }` はその名前
+ * (クリップの名指しは、そのクリップの指し方)、ほかはそのまま。
  */
 function argument(value: unknown): string {
   if (typeof value === "object" && value !== null) {
+    if ("type" in value) return "clip" in value ? argument(value.clip) : String(value.type);
     if ("id" in value) return `id:${String(value.id)}`;
     if ("clip" in value) return `clip:${String(value.clip)}`;
     if ("bar" in value && "beat" in value && "tick" in value) {

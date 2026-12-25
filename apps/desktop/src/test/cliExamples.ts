@@ -54,6 +54,31 @@ export const LAUNCH_EXAMPLES: Command[] = [
   { type: "clip_set_launch_mode", track: 1, scene: { clip: 9 }, mode: "toggle" },
   { type: "clip_set_launch_quantize", track: { id: 7 }, scene: { clip: 9 }, quantize: "quarter" },
   { type: "clip_set_launch_quantize", track: 1, scene: 2, quantize: null },
+  // フォローアクション。することは、名前か、クリップの指し方。
+  {
+    type: "clip_set_follow",
+    track: { id: 7 },
+    scene: { clip: 9 },
+    count: 4,
+    unit: "loops",
+    a: { type: "clip", clip: { clip: 12 } },
+    chance_a: 70,
+    b: { type: "previous" },
+    chance_b: 30,
+  },
+  {
+    type: "clip_set_follow",
+    track: 1,
+    scene: 2,
+    count: 1,
+    unit: "bars",
+    a: { type: "clip", clip: 3 },
+    chance_a: 0,
+    b: { type: "clip", clip: { id: 5 } },
+    chance_b: 1,
+  },
+  { type: "clip_clear_follow", track: { id: 7 }, scene: { clip: 9 } },
+  { type: "follow_set_seed", seed: 7 },
 ];
 
 /** トランスポートの Command の例 (src/logic/cli.test.ts の COMMANDS に入る)。 */

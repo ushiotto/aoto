@@ -1,6 +1,6 @@
 import { useRef } from "react";
 import { tooltipOf } from "../logic/keyHelp";
-import { phaseOf, slotClasses } from "../logic/launch";
+import { clipTitle, phaseOf, slotClasses } from "../logic/launch";
 import { clipClick, creatable, createClip, isSelected, slotsOf, type Slot } from "../logic/slots";
 import type { MeterFeed } from "../hooks/useMeters";
 import type { Scene, SceneId, SlotPhase, SlotState, Track, TrackId } from "../types";
@@ -51,7 +51,7 @@ export function TrackColumn(props: Props) {
           const { scene, clip } = slot;
           const phase = phaseOf(active, clip);
           const state = `${slotClasses(active, clip)}${phase !== null && moving ? " moving" : ""}`;
-          const words = phase === null ? "" : `${PHASES[phase].words} — `;
+          const words = phase === null ? "" : PHASES[phase].words;
           const selectedHere = isSelected(selected, track, scene);
           return (
             <OpButton
@@ -59,7 +59,7 @@ export function TrackColumn(props: Props) {
               key={scene.id}
               className={`clip${clip ? "" : " empty"}${state}${selectedHere ? " selected" : ""}`}
               aria-label={`${track.name} シーン${slot.number} ${clip?.name ?? "空"}`}
-              title={clip ? `${clip.name} — ${words}クリックで起動して開く` : emptyTitle(active)}
+              title={clip ? clipTitle(track, clip, words) : emptyTitle(active)}
               onClick={({ detail }) => {
                 idle.current = creatable(idle.current, slot, active, detail);
                 const click = clipClick(track, slot, active);
@@ -74,6 +74,7 @@ export function TrackColumn(props: Props) {
             >
               {clip && <span aria-hidden="true">{phase === null ? "▶" : PHASES[phase].mark}</span>}
               {clip && <span className="fit">{clip.name}</span>}
+              {clip?.launch.follow && <span aria-hidden="true">»</span>}
             </OpButton>
           );
         })}
