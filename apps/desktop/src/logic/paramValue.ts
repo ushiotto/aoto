@@ -65,7 +65,8 @@ export function valueAt(param: KnobParam, position: number, fine: boolean): numb
   const away = offAtTop(param) ? 1 - at : at;
   if (off !== null && away < OFF_SHARE / 2) return off;
   const inside = Math.max(0, (away - OFF_SHARE) / (1 - OFF_SHARE));
-  const share = off === null ? at : offAtTop(param) ? 1 - inside : inside;
+  const above = offAtTop(param) ? 1 - inside : inside;
+  const share = off === null ? at : above;
   return rounded(param, isLogarithmic(param) ? min * (max / min) ** share : min + share * (max - min), fine);
 }
 
