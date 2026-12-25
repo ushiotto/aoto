@@ -1411,12 +1411,21 @@ fn a_tempo_edit_before_the_first_callback_of_a_reopened_stream_does_not_move_the
 fn plans_with_too_many_histories_wait_until_the_audio_thread_lets_go_and_then_only_the_newest_is_sent(
 ) {
     let mut session = Session::default();
-    for track in 1..=8usize {
+    // 6 トラックに 14 個ずつ。消して戻すたびに 14 個が新しくなるので、受け渡しの列 (16 枚) がいっぱいになる前に、上限を超える。
+    for track in 1..=6usize {
         let add = Command::TrackAdd {
             name: "x".to_owned(),
         };
         session.dispatch(&add).expect("a track");
-        for _ in 0..11 {
+        for _ in 0..4 {
+            let device = 2.into();
+            let remove = Command::DeviceRemove {
+                track: track.into(),
+                device,
+            };
+            session.dispatch(&remove).expect("a device");
+        }
+        for _ in 0..14 {
             let insert = Command::DeviceInsert {
                 track: track.into(),
                 position: 2,
@@ -1429,12 +1438,18 @@ fn plans_with_too_many_histories_wait_until_the_audio_thread_lets_go_and_then_on
     rig.state.launch_audio();
     let bytes = || rig.state.audio.lock().expect("lock").history_bytes();
     let one = bytes();
+    let mut most = 0;
     for _ in 0..15 {
         rig.edit(Command::TrackRemove { track: 1.into() });
         rig.edit(Command::Undo);
-        // 88 個のプロジェクトで、生きているのは 192 個まで。
-        assert!(bytes() * 88 <= one * 192, "{} / {one}", bytes());
+        most = most.max(bytes());
+        assert!(bytes() * 84 <= one * 192, "{} / {one}", bytes());
     }
+    assert_eq!(
+        most * 84,
+        one * (84 + 7 * 14),
+        "前提: 上限の手前で止まっている"
+    );
     let newest = rig.plan_at(48_000);
     rig.mock.pump(64).expect("a stream");
     assert!(

@@ -491,6 +491,61 @@ fn undoing_a_deletion_never_brings_the_old_echoes_back() {
     }
 }
 
+/// つなぐ途中で何度も消しては戻し、消えかけのものがいくつ並んでいても、同じ計画をもう 1 度送ったところで、音は 1 ビットも変わらない。
+#[test]
+fn an_equal_plan_sent_again_does_not_reorder_what_is_leaving() {
+    let base = edited(
+        &plucks(),
+        &[
+            insert(1, 2, DeviceKind::Drive),
+            set(1, 2, ParamId::DriveDb, 24.0),
+            insert(1, 3, DeviceKind::Crush),
+            set(1, 3, ParamId::CrushBits, 3.0),
+            insert(1, 4, DeviceKind::Delay),
+            set(1, 4, ParamId::DelayTimeMs, 5.0),
+            set(1, 4, ParamId::DelaySync, DelaySync::Free),
+        ],
+    );
+    for device in [2usize, 3, 4] {
+        let again = [remove(1, device), Command::Undo];
+        let once = edited(&base, &again);
+        let twice = edited(&once, &again);
+        let steps = [(&base, 700), (&once, 30), (&twice, 400)];
+        let whole = play(&steps);
+        assert!(at(&whole, 740, 380) > 0.05, "前提: 鳴っている");
+        let cut = play(&[
+            steps[0],
+            (&once, 10),
+            (&once, 20),
+            (&twice, 1),
+            (&twice, 99),
+            (&twice, 300),
+        ]);
+        assert_eq!(cut, whole, "{device}");
+    }
+}
+
+/// 消えて戻ったデバイスは、前のものと置き場を分け合わない: 前のものがつなぎ終えるまで、どちらも同じところに書かない。
+#[test]
+fn a_device_that_came_back_has_a_history_of_its_own() {
+    for kind in [DeviceKind::Delay, DeviceKind::Reverb] {
+        let base = edited(&plucks(), &[insert(1, 2, kind)]);
+        let back = edited(&base, &[remove(1, 2), Command::Undo]);
+        let again = edited(&back, &[Command::Redo, Command::Undo]);
+        let mut player = Player::new();
+        let before = player.plan(&base);
+        let one = player.planner.history_bytes();
+        let returned = player.plan(&back);
+        assert_eq!(player.planner.history_bytes(), 2 * one);
+        let twice = player.plan(&again);
+        assert_eq!(player.planner.history_bytes(), 3 * one);
+        drop((before, returned));
+        let same = player.plan(&again);
+        assert_eq!(player.planner.history_bytes(), one);
+        drop((twice, same));
+    }
+}
+
 /// 帰還が 100 % の手前・ちょうど・超えたところで、両側のフィルターと間隔を動かし続けたあと: 言った上限 (30 秒) まで、または
 /// 消えるまで、大きさは、+6 dB と入れた音の和を超えない。100 % を超えていれば、途切れもしない。
 #[test]

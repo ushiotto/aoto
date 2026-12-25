@@ -892,6 +892,20 @@ mod tests {
         }
     }
 
+    /// 一定の値 (直流) は、響きに溜まらない: 鳴り始めの響きが消えたら、何も出ない。
+    #[test]
+    fn a_constant_does_not_ring() {
+        let plan = reverb(&[(ParamId::ReverbDecayS, 0.5)]);
+        let out = heard(plan, &vec![[1.0, 0.5]; 144_000], 144_000);
+        let loudest = |out: &[Frame]| out.iter().map(peak).fold(0.0, f64::max);
+        assert!(loudest(&out[..24_000]) > 0.05);
+        assert!(
+            loudest(&out[96_000..]) < 1e-4,
+            "{}",
+            loudest(&out[96_000..])
+        );
+    }
+
     /// どこも曲げず、止めない: 8 倍の音を入れれば、8 倍の響き。
     #[test]
     fn a_loud_sound_rings_as_loudly_as_it_is() {

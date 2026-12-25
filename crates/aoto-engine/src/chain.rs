@@ -1265,7 +1265,8 @@ impl Chain {
     }
 
     /// 抜いたデバイスを、音がつながるまで、`old` にいたところに残す。確保も解放もしない。消えて戻ったデバイスは、まっさらから始まる
-    /// 別のもの: 前のものは、そのすぐうしろで消す (前に置くと、消えかけの音が、戻ったものの履歴に入る)。
+    /// 別のもの: 前のものは、そのうしろで消す (前に置くと、消えかけの音が、戻ったものの履歴に入る)。いくつあっても、もとの順のまま:
+    /// 中身が同じ計画がもう 1 度届いても、並びは変わらない。
     fn keep_leaving(&mut self, old: &mut Self) {
         let mut at = 0;
         let mut index = 0;
@@ -1280,7 +1281,7 @@ impl Chain {
                         && slot.plan.settings.kind() == left.plan.settings.kind()
                 };
                 if let Some(found) = self.slots.iter().position(returned) {
-                    at = found + 1;
+                    at = at.max(found + 1);
                 }
                 left.leave(self.rate);
                 self.slots.insert(at.min(self.slots.len()), left);
