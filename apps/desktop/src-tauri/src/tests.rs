@@ -610,15 +610,18 @@ fn the_app_ends_only_after_a_quit_request_that_went_through() {
     assert_sounds_like(&mut output, &dirty);
 
     // 見ていた文書と違えば、捨てると書いてあっても断る。
-    let stale = answer(
+    let outdated = answer(
         &state,
         &Request::Quit {
             discard: true,
             expected: Expected::revision(0.into()),
         },
     );
-    assert_eq!(stale.as_ref().expect_err("stale").kind, FailureKind::Stale);
-    assert!(!super::ends_the_app(&quit(true), &stale));
+    assert_eq!(
+        outdated.as_ref().expect_err("stale").kind,
+        FailureKind::Stale
+    );
+    assert!(!super::ends_the_app(&quit(true), &outdated));
 
     // 捨てると書けば通る。文書は、そのまま (終えるのは、このあとの `AppHandle::exit`)。
     let discarded = answer(&state, &quit(true));
