@@ -2,8 +2,8 @@ import { expect, test, vi } from "vitest";
 import { view } from "../test/fixtures";
 import type { View } from "../types";
 import {
+  FILE_ACTIONS,
   fileRequestFor,
-  fileShortcut,
   INITIAL_SESSION,
   sessionReducer,
   type FilePrompts,
@@ -126,18 +126,6 @@ test("selecting a slot opens it", () => {
   expect(sessionReducer(INITIAL_SESSION, { kind: "selected", at: AT }).selected).toEqual(AT);
 });
 
-test("only ⌘S, ⇧⌘S and ⌘O are file shortcuts", () => {
-  const press = { key: "s", metaKey: true, altKey: false, ctrlKey: false, shiftKey: false };
-  expect(fileShortcut(press)).toBe("save");
-  expect(fileShortcut({ ...press, key: "S", shiftKey: true })).toBe("save_as");
-  expect(fileShortcut({ ...press, key: "o" })).toBe("open");
-  expect(fileShortcut({ ...press, key: "o", shiftKey: true })).toBeNull();
-  expect(fileShortcut({ ...press, metaKey: false })).toBeNull();
-  expect(fileShortcut({ ...press, altKey: true })).toBeNull();
-  expect(fileShortcut({ ...press, ctrlKey: true })).toBeNull();
-  expect(fileShortcut({ ...press, key: "n" })).toBeNull();
-});
-
 function prompts(answers: { discard?: boolean; open?: string | null; save?: string | null } = {}): FilePrompts {
   return {
     confirmDiscard: vi.fn<FilePrompts["confirmDiscard"]>().mockResolvedValue(answers.discard ?? true),
@@ -195,4 +183,15 @@ test("save names the file it saw, save as always asks", async () => {
     path: "/c.aoto",
     ...SEEN,
   });
+});
+
+test("the shortcut list and the close flow are screen state that survives a new view", () => {
+  const listed = sessionReducer(INITIAL_SESSION, { kind: "shortcuts", open: true });
+  expect(listed.shortcuts).toBe(true);
+  expect(sessionReducer(listed, { kind: "shortcuts", open: false }).shortcuts).toBe(false);
+  const asking = sessionReducer(listed, { kind: "closing", state: { phase: "confirm", path: null, error: null } });
+  expect(asking.closing).toEqual({ phase: "confirm", path: null, error: null });
+  expect(asking.shortcuts).toBe(true);
+  expect(INITIAL_SESSION.closing).toEqual({ phase: "idle" });
+  expect(FILE_ACTIONS).toEqual(["new", "open", "save", "save_as", "close"]);
 });

@@ -506,6 +506,134 @@ fn saving_opening_and_starting_anew_drop_the_journal_of_the_work_they_end() {
     assert_eq!(workspace.app().view().recovery, NONE);
 }
 
+/// 終える依頼 (窓を閉じる、`aoto --live quit`) が通ったら、作業は終わっている: 保存してあるか、捨てると書いてあった。
+/// 断られた依頼は、記録に触らない (保存していない作業は、アプリが落ちても取り戻せるまま)。
+#[test]
+fn a_quit_that_went_through_leaves_no_journal_and_a_refused_one_keeps_it() {
+    let workspace = Workspace::new("quit");
+    let quit = |discard| Request::Quit {
+        discard,
+        expected: Expected::NOTHING,
+    };
+    let mut app = workspace.app();
+    run(&mut app, &tempo(123.0));
+    assert_eq!(workspace.journals().len(), 1);
+    let refused = app.execute(&quit(false)).expect_err("dirty");
+    assert!(matches!(refused, Error::UnsavedChanges), "{refused:?}");
+    assert_eq!(workspace.journals().len(), 1, "断られたら、記録は残る");
+    // 落ちたのなら、次の起動が取り戻せる。
+    drop(app);
+    let mut app = workspace.app();
+    assert_eq!(app.view().recovery.len(), 1);
+    let left = app.view().recovery.first().cloned().expect("left");
+    run(&mut app, &discard(&left));
+
+    // 捨てると書いた依頼が通ったら、次の起動に、捨てた作業は並ばない。
+    run(&mut app, &tempo(124.0));
+    assert_eq!(workspace.journals().len(), 1);
+    run(&mut app, &quit(true));
+    assert_eq!(workspace.journals(), Vec::<String>::new());
+    drop(app);
+    assert_eq!(workspace.app().view().recovery, NONE);
+
+    // 保存してから終えたときも、同じ。
+    let mut app = workspace.app();
+    run(&mut app, &tempo(125.0));
+    run(&mut app, &save(Some(&workspace.file("kept.aoto")), None));
+    run(&mut app, &tempo(126.0));
+    run(
+        &mut app,
+        &Request::Dispatch {
+            command: Command::Undo,
+            expected: Expected::NOTHING,
+            gesture: None,
+        },
+    );
+    assert!(!app.view().dirty);
+    run(&mut app, &quit(false));
+    assert_eq!(workspace.journals(), Vec::<String>::new());
+}
+
+/// レビュー (#93): 終える依頼が通ったあと、プロセスが終わるまでのあいだに届いた編集が通り、書き留められもせずに失われた。
+/// 終えると決めたら、そのあとの変更も、もう 1 度の終了も、種類つきで断る。読むのは、いつでもできる。
+#[test]
+fn nothing_changes_after_a_quit_was_granted_and_a_second_quit_is_refused() {
+    let workspace = Workspace::new("granted");
+    let quit = |discard| Request::Quit {
+        discard,
+        expected: Expected::NOTHING,
+    };
+    // 変更がないまま終えるときも、変更を捨てて終えるときも、同じ。
+    for discarding in [false, true] {
+        let mut app = workspace.app();
+        if discarding {
+            run(&mut app, &tempo(124.0));
+        }
+        run(&mut app, &quit(discarding));
+        let granted = app.view();
+        for late in [
+            tempo(137.0),
+            save(Some(&workspace.file("late.aoto")), None),
+            Request::New {
+                expected: Expected::NOTHING,
+            },
+            quit(false),
+            quit(true),
+        ] {
+            let error = app.execute(&late).expect_err("the app is ending");
+            assert_eq!(
+                aoto_app::refusal(&error).kind.name(),
+                "quitting",
+                "{late:?}: {error}"
+            );
+            assert_eq!(run(&mut app, &Request::Show), granted, "{late:?}");
+        }
+        assert!(!workspace.file("late.aoto").exists());
+    }
+}
+
+/// 終えると決めたのに、プロセスを終えられなかったら: また使えて、捨てるはずだった変更も、また書き留められている。
+#[test]
+fn an_app_that_could_not_exit_takes_requests_again_and_journals_what_it_still_holds() {
+    let workspace = Workspace::new("resume");
+    let discard_and_quit = Request::Quit {
+        discard: true,
+        expected: Expected::NOTHING,
+    };
+    let mut app = workspace.app();
+    run(&mut app, &tempo(124.0));
+    run(&mut app, &discard_and_quit);
+    assert_eq!(workspace.journals(), Vec::<String>::new());
+    app.resume();
+    assert_eq!(
+        workspace.journals().len(),
+        1,
+        "編集する前から、守られている"
+    );
+    assert_eq!(app.protection(), Protection::Protected);
+    let held = run(&mut app, &tempo(137.0));
+    drop(app);
+    // 落ちても、取り戻せる。
+    let mut app = workspace.app();
+    let left = app.view().recovery.first().cloned().expect("left");
+    let recovered = run(
+        &mut app,
+        &Request::Recover {
+            journal: left.journal,
+            force: false,
+            expected: Expected::NOTHING,
+        },
+    );
+    assert_eq!(recovered.project, held.project);
+
+    // 変更がなければ、記録も作らない。終えると決めていないアプリには、何もしない。
+    run(&mut app, &save(Some(&workspace.file("kept.aoto")), None));
+    app.resume();
+    run(&mut app, &discard_and_quit);
+    app.resume();
+    assert_eq!(workspace.journals(), Vec::<String>::new());
+}
+
 #[test]
 fn a_second_app_on_the_same_recovery_folder_runs_without_a_journal_and_touches_nothing() {
     let workspace = Workspace::new("two-apps");

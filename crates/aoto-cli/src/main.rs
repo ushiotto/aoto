@@ -143,6 +143,13 @@ enum Action {
         /// 捨てる作業の名前 (show の "recovery" の "journal")
         journal: DocumentId,
     },
+    /// (--live のみ) 起動中のアプリを終える (窓を閉じるのと同じ)。保存していない変更があれば、何も変えずに断る
+    /// (先に --live save するか、--discard を付ける)
+    Quit {
+        /// 保存していない変更を捨てて終える
+        #[arg(long)]
+        discard: bool,
+    },
     /// 編集コマンドをまとめて実行する。すべて通ったときだけ反映され、Undo 1 回でまとめて戻る
     /// (1 つでも通らなければ、何も変わらない)。COMMANDS は、コマンドの JSON の配列。
     /// 形は --live の依頼と同じで、`type` がサブコマンド名 (`-` を `_` に)、ほかは引数の名前:
@@ -216,7 +223,7 @@ enum CliError {
     )]
     PlaybackNeedsLive { name: String },
     #[error(
-        "new / open / save / recover / recovery-discard act on the running app: add --live \
+        "new / open / save / recover / recovery-discard / quit act on the running app: add --live \
          (without it, every command already reads and writes --project)"
     )]
     NeedsLive,
@@ -507,6 +514,10 @@ fn request(cli: &Cli, input: impl std::io::Read) -> Result<Request, CliError> {
             journal: *journal,
             expected,
         },
+        Action::Quit { discard } => Request::Quit {
+            discard: *discard,
+            expected,
+        },
         Action::AudioStatus => Request::AudioStatus,
         Action::AudioDevices => Request::AudioDevices,
         Action::AudioSet {
@@ -588,6 +599,7 @@ fn absolute_paths(request: Request) -> Result<Request, CliError> {
         | Request::Dispatch { .. }
         | Request::Batch { .. }
         | Request::New { .. }
+        | Request::Quit { .. }
         | Request::Recover { .. }
         | Request::RecoveryDiscard { .. }
         | Request::AudioStatus
@@ -692,6 +704,8 @@ fn failure_report(error: &CliError) -> (String, u8) {
             | aoto_ipc::Failure::Busy
             | aoto_ipc::Failure::Rejected { .. }
             | aoto_ipc::Failure::Stale { .. }
+            | aoto_ipc::Failure::Unsaved { .. }
+            | aoto_ipc::Failure::Quitting { .. }
             | aoto_ipc::Failure::Audio { .. }
             | aoto_ipc::Failure::ProtocolMismatch { .. } => EXIT_FAILED,
             aoto_ipc::Failure::Conflict { .. } => EXIT_CONFLICT,
@@ -1007,7 +1021,18 @@ mod tests {
             }
         );
         let path = std::env::temp_dir().join(format!("aoto-nolive-{}.aoto", std::process::id()));
-        for args in [&["new"][..], &["save", "x.aoto"], &["open", "x.aoto"]] {
+        assert_eq!(parse(&["quit"]), Action::Quit { discard: false });
+        assert_eq!(
+            parse(&["quit", "--discard"]),
+            Action::Quit { discard: true }
+        );
+        for args in [
+            &["new"][..],
+            &["save", "x.aoto"],
+            &["open", "x.aoto"],
+            &["quit"],
+            &["quit", "--discard"],
+        ] {
             let cli = Cli {
                 project: path.clone(),
                 live: false,

@@ -8,7 +8,11 @@ import { useSession } from "./hooks/useSession";
  */
 export function App() {
   const session = useSession();
-  const { view } = session;
-  if (!view) return <div className="loading">{session.last.error ?? "loading…"}</div>;
+  const { view, closing } = session;
+  if (!view) {
+    // まだ何も描けないので、閉じられなかった理由も、ここに出す (もう 1 度閉じられる)。
+    const stopped = closing.phase === "aborted" ? closing.reason : undefined;
+    return <div className="loading">{stopped ?? session.last.error ?? "loading…"}</div>;
+  }
   return <Workspace key={view.document} view={view} session={session} />;
 }

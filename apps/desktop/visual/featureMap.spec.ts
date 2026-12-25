@@ -8,20 +8,15 @@ import { commandVariants } from "../src/test/sources";
 import { open, takeReceived } from "./app";
 import { componentOf, CONTROLS, describeControl, REGIONS, type Control } from "./controls";
 import { FEATURE_MAP, formatFeatureMap, type Region, type Row } from "./featureMap";
+import { keyRows, overlayRows, SHORTCUTS, type Act, type Gesture } from "./mapKeys";
 import { SCRIPTS } from "./scripts/index";
-import type { Script } from "./stage";
 
 /** 機能地図用の台本。名前が `<track>` などになっていて、そのまま表に出る。 */
 const STATES = [SCRIPTS.map_stopped, SCRIPTS.map_playing];
+type Script = (typeof STATES)[number];
 const CLIP = "<track> シーン1 <clip>";
 /** 下の帯の、音声の設定の欄を開くボタン。 */
 const PREFERENCES = "音声の設定";
-
-type Act = (page: Page) => Promise<unknown>;
-interface Gesture {
-  gesture: string;
-  act: Act;
-}
 
 async function centerOf(element: Locator) {
   const box = await element.boundingBox();
@@ -92,14 +87,6 @@ function removeGestures(remove: Locator): Gesture[] {
   ];
 }
 
-const keyPress = (name: string, press: string): Control & Gesture => ({
-  component: "(ウィンドウ全体)",
-  role: "(キー)",
-  name,
-  gesture: "押す",
-  act: (page) => page.keyboard.press(press),
-});
-
 /** 部品ではない操作 (役割を持たない場所のクリックと、キー)。 */
 async function otherRows(page: Page): Promise<(Control & Gesture)[]> {
   const grid = page.locator(".roll-grid");
@@ -111,9 +98,7 @@ async function otherRows(page: Page): Promise<(Control & Gesture)[]> {
       gesture: "クリック",
       act: () => grid.click({ position: { x: 8, y: 8 } }),
     },
-    keyPress("⌘S", "Meta+s"),
-    keyPress("⇧⌘S", "Meta+Shift+s"),
-    keyPress("⌘O", "Meta+o"),
+    ...keyRows(),
   ];
 }
 
@@ -122,10 +107,11 @@ async function survey(page: Page, state: Script): Promise<{ regions: Region[]; r
   await open(page, state, { lenient: true });
   const rows: Row[] = [];
   /**
-   * 操作の前に、ピアノロールと音声の設定の欄を開いた状態へ戻す (空のスロットを押すとピアノロールが、
+   * 操作の前に、ショートカットの一覧を閉じ、ピアノロールと音声の設定の欄を開いた状態へ戻す (空のスロットを押すとピアノロールが、
    * 閉じるボタンか下の帯のボタンを押すと音声の設定の欄が閉じる)。部品を数えたときと同じ並びにする。
    */
   const restore = async () => {
+    if ((await page.getByRole("alertdialog", { name: SHORTCUTS }).count()) > 0) await page.keyboard.press("Escape");
     if ((await page.locator(".roll-bar").count()) === 0) await page.getByRole("button", { name: CLIP }).click();
     if ((await page.locator(".prefs").count()) === 0) await page.getByRole("button", { name: PREFERENCES }).click();
   };
@@ -174,7 +160,8 @@ function merge(rows: Row[]): Row[] {
 test("docs/feature-map.md lists every control of the running GUI and what it sends", async ({ page }, testInfo) => {
   const surveys = [];
   for (const state of STATES) surveys.push(await survey(page, state));
-  const rows = merge(surveys.flatMap((found) => found.rows));
+  const overlays = await overlayRows(page, SCRIPTS.map_stopped);
+  const rows = merge([...surveys.flatMap((found) => found.rows), ...overlays]);
   const actual = formatFeatureMap(surveys[0]?.regions ?? [], rows);
 
   const reachable = commandVariants().filter((variant) => !Object.keys(cliOnly).includes(variant));

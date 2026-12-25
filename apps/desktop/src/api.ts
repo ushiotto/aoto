@@ -1,5 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
-import { listen } from "@tauri-apps/api/event";
+import { emit, listen } from "@tauri-apps/api/event";
 import { ask, open, save } from "@tauri-apps/plugin-dialog";
 import { asRefusal, type Outcome } from "./logic/refusal";
 import type { AudioStatus, ExternalChange, Request, View } from "./types";
@@ -20,6 +20,21 @@ export const onExternalChange = (handler: (change: ExternalChange) => void): Pro
 export const onAudioChanged = (handler: (status: AudioStatus) => void): Promise<() => void> =>
   listen<AudioStatus>("audio_changed", (e) => {
     handler(e.payload);
+  });
+
+/**
+ * 窓を閉じようとした (赤いボタン、メニューの Close Window・Quit)。アプリは、自分では閉じずに、これを知らせる。
+ * 閉じるかどうかは、画面が決めて、終える依頼 (`quit`) を送る (src/logic/close.ts)。
+ * 購読が成り立ってから、購読解除の関数を返す。
+ *
+ * 受け取ったことは、すぐにアプリへ答える。答えが無ければ、アプリは、画面が固まっているとみなして、ネイティブの
+ * ダイアログで尋ねる (src-tauri/src/closing.rs)。
+ */
+export const onCloseRequested = (handler: () => void): Promise<() => void> =>
+  listen("close_requested", () => {
+    // 届かなければ、アプリがネイティブのダイアログで尋ねる。ここですることは無い。
+    emit("close_acknowledged").catch(() => {});
+    handler();
   });
 
 /**

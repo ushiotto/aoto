@@ -1,5 +1,7 @@
 import { indicatorText, isSilent, stateText, type AudioSeen } from "../logic/audio";
+import { tooltipOf } from "../logic/keyHelp";
 import { protectionNotice, statusLine, statusText, type SessionState } from "../logic/session";
+import { OpButton } from "./OpButton";
 
 interface Props {
   /** 最後の操作と、いまの表示 (保存していない編集が書き留められているかを、ここから読む)。 */
@@ -9,13 +11,14 @@ interface Props {
   /** 音声の設定の欄を開いているか。 */
   preferences: boolean;
   showPreferences: (open: boolean) => void;
+  showShortcuts: (open: boolean) => void;
 }
 
 /**
  * 下の帯: 最後の操作 (答えを待っているあいだは、その依頼) と同じ意味の CLI コマンドと、その結果。
- * 右の端は、音声の状態 (押すと、設定の欄が開く)。
+ * 右の端は、ショートカットの一覧を開くボタンと、音声の状態 (押すと、設定の欄が開く)。
  */
-export function StatusBar({ status, audio, preferences, showPreferences }: Props) {
+export function StatusBar({ status, audio, preferences, showPreferences, showShortcuts }: Props) {
   const line = statusLine(status);
   const result = statusText(status);
   // 保存していない編集が書き留められていないあいだは、そのことを出し続ける (書き留められていれば、何も出さない)。
@@ -38,7 +41,19 @@ export function StatusBar({ status, audio, preferences, showPreferences }: Props
         {result}
       </span>
       <span className="spacer" />
-      <button
+      <OpButton
+        operation="shortcuts"
+        className="keys-button"
+        aria-label="ショートカットの一覧"
+        title={tooltipOf("shortcuts")}
+        onClick={() => {
+          showShortcuts(true);
+        }}
+      >
+        Keys
+      </OpButton>
+      <OpButton
+        operation="preferences"
         className={`audio-state ${isSilent(audio.status) ? "silent" : ""}`}
         aria-label="音声の設定"
         aria-expanded={preferences}
@@ -48,7 +63,7 @@ export function StatusBar({ status, audio, preferences, showPreferences }: Props
         }}
       >
         {indicatorText(audio.status)}
-      </button>
+      </OpButton>
     </footer>
   );
 }

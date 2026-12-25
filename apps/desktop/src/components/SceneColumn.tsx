@@ -1,6 +1,7 @@
 import { launchScene } from "../logic/trackCommands";
 import type { Scene } from "../types";
 import type { Action } from "../logic/action";
+import { OpButton } from "./OpButton";
 
 interface Props {
   scenes: Scene[];
@@ -14,7 +15,8 @@ export function SceneColumn({ scenes, run }: Props) {
       <div className="head plain">Scenes</div>
       <div className="slots">
         {scenes.map((scene, si) => (
-          <button
+          <OpButton
+            operation="scene_launch"
             key={scene.id}
             className="scene"
             title={scene.name}
@@ -24,7 +26,7 @@ export function SceneColumn({ scenes, run }: Props) {
           >
             <span className="fit">{scene.name}</span>
             <span className="dim">{si + 1}</span>
-          </button>
+          </OpButton>
         ))}
       </div>
       <div className="strip">

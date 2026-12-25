@@ -1,0 +1,87 @@
+import { useEffect, useEffectEvent } from "react";
+import type { Action } from "../logic/action";
+import { cycle, focusOf, seenFrom, targetsOn } from "../logic/keyFocus";
+import { resolve } from "../logic/keymap";
+import type { KeyState, UiOp } from "../logic/keyPress";
+import type { FileAction, Slot } from "../logic/session";
+import { KEY_TARGETS } from "./useKeyTarget";
+
+/** キーの操作が動かすもの。どれも、画面のボタンが使うのと同じ口。 */
+interface Wiring extends KeyState {
+  /** ダイアログが出ているか (出ているあいだ、うしろの画面のキーは効かない)。 */
+  modal: boolean;
+  preferences: boolean;
+  run: (action: Action) => void;
+  runFile: (action: FileAction) => void;
+  select: (at: Slot) => void;
+  showPreferences: (open: boolean) => void;
+  showShortcuts: (open: boolean) => void;
+}
+
+/** ダイアログの中で、フォーカスを次 (前) のボタン (と、スクロールする表) へ動かす。 */
+function moveFocus(step: 1 | -1): void {
+  const buttons = Array.from(
+    document.querySelectorAll<HTMLElement>(
+      '[data-key-area="dialog"] button:not(:disabled), [data-key-area="dialog"] [tabindex="0"]',
+    ),
+  );
+  const next =
+    buttons[
+      cycle(
+        buttons.length,
+        buttons.findIndex((button) => button === document.activeElement),
+        step,
+      )
+    ];
+  next?.focus();
+}
+
+/**
+ * 窓のキー入力を受け取る、ただ 1 つのリスナー。どのキーが何をするかは src/logic/keymap.ts の表が決め、ここは、
+ * その結果を、ボタンと同じ口 (`run` / `runFile`、選択、欄の開け閉め) に渡すだけ。キー専用の送り口は無い。
+ *
+ * 部品は `onKeyDown` を持たない (lint の aoto/no-key-listener)。場所は属性 (src/logic/keyFocus.ts) で、引き受ける操作は
+ * src/hooks/useKeyTarget.ts で宣言する。
+ */
+export function useKeyboard(wiring: Wiring): void {
+  const perform = (op: UiOp, path: readonly string[]) => {
+    switch (op.type) {
+      case "preferences":
+        wiring.showPreferences(!wiring.preferences);
+        return;
+      case "shortcuts":
+        wiring.showShortcuts(true);
+        return;
+      case "select":
+        wiring.select(op.slot);
+        return;
+      case "local":
+        KEY_TARGETS.handlerFor(op.op, path, wiring.modal)?.();
+        return;
+      case "focus":
+        moveFocus(op.step);
+        return;
+      default:
+        op satisfies never;
+    }
+  };
+
+  const onKey = useEffectEvent((event: KeyboardEvent) => {
+    const path = seenFrom(event.target instanceof Element ? event.target : null);
+    const resolved = resolve(event, focusOf(path, wiring.modal, KEY_TARGETS), wiring);
+    if (resolved === null) return;
+    event.preventDefault();
+    const { effect } = resolved;
+    if (effect === null) return;
+    if (effect.kind === "file") wiring.runFile(effect.action);
+    else if (effect.kind === "ui") perform(effect.op, targetsOn(path));
+    else for (const action of effect.actions) wiring.run(action);
+  });
+
+  useEffect(() => {
+    window.addEventListener("keydown", onKey);
+    return () => {
+      window.removeEventListener("keydown", onKey);
+    };
+  }, []);
+}

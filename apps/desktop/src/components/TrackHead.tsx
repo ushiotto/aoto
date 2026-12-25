@@ -1,9 +1,11 @@
-import { useState, type KeyboardEvent } from "react";
+import { useState } from "react";
 import { useFocusOnMount } from "../hooks/useFocusOnMount";
+import { useKeyTarget } from "../hooks/useKeyTarget";
 import { formatTrackNumber } from "../logic/trackCommands";
-import { cancelsConfirm, removeTrack, renameKey, renameTrack, startsRename, type HeadMode } from "../logic/trackEdit";
+import { removeTrack, renameTrack, type HeadMode } from "../logic/trackEdit";
 import type { Track } from "../types";
 import type { Action } from "../logic/action";
+import { OpButton } from "./OpButton";
 
 interface Props {
   track: Track;
@@ -12,12 +14,24 @@ interface Props {
   run: (action: Action) => void;
 }
 
-/** トラックの見出し: 名前 (ダブルクリックか Enter で書き換え)、番号、消すボタン。 */
+/**
+ * トラックの見出し: 名前 (ダブルクリックか Enter / F2 で書き換え)、番号、消すボタン。
+ * キーは、引き受ける操作を宣言するだけ (どのキーかは src/logic/keymap.ts が決める)。
+ */
 export function TrackHead({ track, number, run }: Props) {
   const [mode, setMode] = useState<HeadMode>("idle");
   const idle = () => {
     setMode("idle");
   };
+  // 名前の上で「書き換えを始める」(Enter / F2) を引き受ける。
+  const nameTarget = useKeyTarget(
+    {
+      edit: () => {
+        setMode("renaming");
+      },
+    },
+    { active: mode === "idle" },
+  );
 
   if (mode === "confirming_remove") {
     return (
@@ -45,22 +59,22 @@ export function TrackHead({ track, number, run }: Props) {
           }}
         />
       ) : (
-        <button
+        <OpButton
+          operation="track_rename"
           className="track-name fit"
           aria-label={`${track.name} の名前を変える`}
           title={`${track.name} — ダブルクリックか Enter で名前を変える`}
           onDoubleClick={() => {
             setMode("renaming");
           }}
-          onKeyDown={(e) => {
-            if (startsRename(e)) setMode("renaming");
-          }}
+          {...nameTarget}
         >
           {track.name}
-        </button>
+        </OpButton>
       )}
       <span className="dim">{formatTrackNumber(number)}</span>
-      <button
+      <OpButton
+        operation="track_remove"
         className="track-remove"
         aria-label={`${track.name} を消す`}
         title="トラックを消す"
@@ -69,7 +83,7 @@ export function TrackHead({ track, number, run }: Props) {
         }}
       >
         ×
-      </button>
+      </OpButton>
     </div>
   );
 }
@@ -80,9 +94,15 @@ interface NameInputProps {
   onCancel: () => void;
 }
 
-/** 名前の入力欄。Enter で確定、Escape か欄の外へ出るとやめる。 */
+/** 名前の入力欄。「確定する」(Enter) と「やめる」(Escape) を引き受ける。欄の外へ出ても、やめる。 */
 function NameInput({ name, onCommit, onCancel }: NameInputProps) {
   const ref = useFocusOnMount<HTMLInputElement>();
+  const target = useKeyTarget({
+    commit: () => {
+      if (ref.current !== null) onCommit(ref.current.value);
+    },
+    cancel: onCancel,
+  });
   return (
     <input
       ref={ref}
@@ -91,11 +111,7 @@ function NameInput({ name, onCommit, onCancel }: NameInputProps) {
       defaultValue={name}
       spellCheck={false}
       onBlur={onCancel}
-      onKeyDown={(e) => {
-        const action = renameKey(e.nativeEvent);
-        if (action === "commit") onCommit(e.currentTarget.value);
-        if (action === "cancel") onCancel();
-      }}
+      {...target}
     />
   );
 }
@@ -106,26 +122,24 @@ interface RemoveConfirmProps {
   onCancel: () => void;
 }
 
-/** 消す前の確認。見出しの場所にそのまま出る。フォーカスは「No」に置く。 */
+/** 消す前の確認。見出しの場所にそのまま出る。フォーカスは「No」に置く。「やめる」(Escape) を引き受ける。 */
 function RemoveConfirm({ name, onConfirm, onCancel }: RemoveConfirmProps) {
   const no = useFocusOnMount<HTMLButtonElement>();
-  const onKeyDown = (e: KeyboardEvent) => {
-    if (cancelsConfirm(e)) onCancel();
-  };
+  const target = useKeyTarget({ cancel: onCancel });
   return (
-    <div className="head confirm" role="alertdialog" aria-label={`${name} を消しますか`}>
+    <div className="head confirm" role="alertdialog" aria-label={`${name} を消しますか`} {...target}>
       <span>Remove?</span>
-      <button
+      <OpButton
+        operation="track_remove"
         className="confirm-choice"
         title="このトラックを消す (Undo で戻せる)"
         onClick={onConfirm}
-        onKeyDown={onKeyDown}
       >
         Yes
-      </button>
-      <button ref={no} className="confirm-choice" title="消さない" onClick={onCancel} onKeyDown={onKeyDown}>
+      </OpButton>
+      <OpButton operation="cancel" ref={no} className="confirm-choice" title="消さない (Esc)" onClick={onCancel}>
         No
-      </button>
+      </OpButton>
     </div>
   );
 }

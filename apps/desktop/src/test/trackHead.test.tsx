@@ -5,11 +5,16 @@ import { expect, test, vi } from "vitest";
 import { TrackHead } from "../components/TrackHead";
 import type { Action } from "../logic/action";
 import { track } from "./fixtures";
+import { Keys } from "./keys";
 
 /** 2 番めのトラック "Drums" (ID 11) の見出しを描く。 */
 function renderHead() {
   const run = vi.fn<(action: Action) => void>();
-  render(<TrackHead track={track({ id: 11, name: "Drums" })} number={2} run={run} />);
+  render(
+    <Keys>
+      <TrackHead track={track({ id: 11, name: "Drums" })} number={2} run={run} />
+    </Keys>,
+  );
   return { run, user: userEvent.setup() };
 }
 
