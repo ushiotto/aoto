@@ -15,7 +15,7 @@ use proptest::strategy::ValueTree;
 use proptest::test_runner::TestRunner;
 
 /// variant の数。足すと [`index`] がコンパイルできなくなるので、そこに腕を足し、ここを増やす。
-const VARIANTS: usize = 10;
+const VARIANTS: usize = 12;
 
 /// どの variant か。「それ以外」の腕を書かない。
 fn index(request: &Request) -> usize {
@@ -26,10 +26,12 @@ fn index(request: &Request) -> usize {
         Request::Open { .. } => 3,
         Request::Save { .. } => 4,
         Request::Batch { .. } => 5,
-        Request::AudioStatus => 6,
-        Request::AudioDevices => 7,
-        Request::AudioSet { .. } => 8,
-        Request::AudioRestart { .. } => 9,
+        Request::Recover { .. } => 6,
+        Request::RecoveryDiscard { .. } => 7,
+        Request::AudioStatus => 8,
+        Request::AudioDevices => 9,
+        Request::AudioSet { .. } => 10,
+        Request::AudioRestart { .. } => 11,
     }
 }
 
@@ -45,7 +47,9 @@ fn expected_of(request: &Request) -> Expected {
         | Request::Batch { expected, .. }
         | Request::New { expected }
         | Request::Open { expected, .. }
-        | Request::Save { expected, .. } => *expected,
+        | Request::Save { expected, .. }
+        | Request::Recover { expected, .. }
+        | Request::RecoveryDiscard { expected, .. } => *expected,
     }
 }
 
@@ -89,6 +93,8 @@ fn the_strategies_generate_every_request_in_every_class() {
         ("open", 3),
         ("save", 4),
         ("batch", 5),
+        ("recover", 6),
+        ("recovery-discard", 7),
     ] {
         for document in [CURRENT_DOCUMENT, ANOTHER_DOCUMENT] {
             assert!(

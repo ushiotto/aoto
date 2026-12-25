@@ -1,0 +1,16 @@
+# テストでは、失敗をその場で panic にしてよい (ルートの clippy.toml と同じ。
+# clippy は一番近い clippy.toml だけを読むので、ここにも書く)。
+allow-unwrap-in-tests = true
+allow-expect-in-tests = true
+allow-panic-in-tests = true
+allow-indexing-slicing-in-tests = true
+allow-print-in-tests = true
+allow-dbg-in-tests = true
+
+# 「ディスクに届いた」と言うのは `dir::durable` (F_FULLFSYNC) だけ。保存と記録の書き出しを、装置のキャッシュまでは
+# 待たない呼び出しや、意味が OS・ツールチェーンしだいの呼び出しに、気づかずに置き換えない。
+disallowed-methods = [
+    { path = "std::fs::File::sync_all", reason = "ディスクへの書き出しは crate::dir::durable (F_FULLFSYNC) で行う。std の sync_all が何を呼ぶかは、ツールチェーンしだい" },
+    { path = "std::fs::File::sync_data", reason = "ディスクへの書き出しは crate::dir::durable (F_FULLFSYNC) で行う。std の sync_data が何を呼ぶかは、ツールチェーンしだい" },
+    { path = "rustix::fs::fsync", reason = "fsync は、装置のキャッシュに残った書き込みまでは待たない。ディスクへの書き出しは crate::dir::durable (F_FULLFSYNC) で行う" },
+]

@@ -14,7 +14,7 @@ use std::path::PathBuf;
 use aoto_core::{Bpm, Command, Generation, Instrument, ParamId, Project, Runtime, Session};
 use aoto_engine::plan::RenderPlan;
 use aoto_engine::Engine;
-use aoto_ipc::{Expected, FailureKind, Request, View};
+use aoto_ipc::{Expected, FailureKind, Protection, Request, View};
 use assert_no_alloc::{assert_no_alloc, AllocDisabler};
 
 use super::audio_control::Controller;
@@ -30,7 +30,7 @@ static ALLOCATOR: AllocDisabler = AllocDisabler;
 fn state_with(devices: Vec<aoto_ipc::AudioDevice>) -> (AppState, Mock) {
     let mock = Mock::with(devices);
     let audio = Controller::new(mock.clone(), Preferences::nowhere(), || 0);
-    let state = AppState::starting_from(Session::demo(), audio);
+    let state = AppState::starting_from(Session::demo(), audio, Err(NO_RECOVERY));
     state.launch_audio();
     (state, mock)
 }
@@ -38,6 +38,45 @@ fn state_with(devices: Vec<aoto_ipc::AudioDevice>) -> (AppState, Mock) {
 /// 48 kHz・2 チャンネルのデバイスで動いている状態。
 fn state() -> (AppState, Mock) {
     state_with(vec![device("mock:a")])
+}
+
+/// テストのアプリが、保存していない編集を書き留めない理由。
+const NO_RECOVERY: &str = "this is a test";
+
+// 記録のフォルダを決められなかった (`HOME` がない、など) アプリは、書き留めずに動く。そのことは、起動したときから、
+// どの答えにも理由つきで出る (黙って、記録なしで動かない)。
+#[test]
+fn an_app_that_has_no_place_for_the_recovery_folder_says_so_in_every_answer() {
+    use super::recovery_dir_from;
+    let home = recovery_dir_from(None, Some("/Users/me".into())).expect("a folder");
+    assert_eq!(
+        home,
+        PathBuf::from("/Users/me/Library/Application Support/dev.aoto.app/recovery")
+    );
+    let chosen = recovery_dir_from(Some("/tmp/r".into()), None).expect("a folder");
+    assert_eq!(chosen, PathBuf::from("/tmp/r"));
+    // 相対の場所は、起動した場所しだいで別のフォルダになるので、使わない。
+    for (chosen, home) in [(Some("recovery"), Some("/Users/me")), (None, Some("me"))] {
+        let reason = recovery_dir_from(chosen.map(Into::into), home.map(Into::into))
+            .expect_err("not absolute");
+        assert!(reason.contains("not an absolute path"), "{reason}");
+    }
+
+    let reason = recovery_dir_from(None, None).expect_err("no HOME");
+    assert!(reason.contains("HOME is not set"), "{reason}");
+    let audio = Controller::new(
+        Mock::with(vec![device("mock:a")]),
+        Preferences::nowhere(),
+        || 0,
+    );
+    let state = AppState::starting_from(Session::demo(), audio, Err(&reason));
+    let off = Protection::Off { reason };
+    assert_eq!(
+        handle(&state, &Request::Show).expect("show").protection,
+        off
+    );
+    let edited = handle(&state, &dispatch(Command::TempoSet { bpm: 99.0 })).expect("edit");
+    assert_eq!(edited.protection, off);
 }
 
 fn dispatch(command: Command) -> Request {
@@ -119,6 +158,7 @@ fn saving_keeps_playing_and_opening_starts_silent() {
         &state,
         &Request::Save {
             path: Some(path.clone()),
+            overwrite: None,
             expected: Expected::NOTHING,
         },
     )
@@ -181,6 +221,7 @@ fn a_failed_open_or_save_reports_the_file_and_changes_nothing() {
         &state,
         &Request::Save {
             path: None,
+            overwrite: None,
             expected: Expected::NOTHING,
         },
     )

@@ -1,8 +1,9 @@
 import { indicatorText, isSilent, stateText, type AudioSeen } from "../logic/audio";
-import { statusLine, statusText, type SessionState } from "../logic/session";
+import { protectionNotice, statusLine, statusText, type SessionState } from "../logic/session";
 
 interface Props {
-  status: Pick<SessionState, "last" | "waiting">;
+  /** 最後の操作と、いまの表示 (保存していない編集が書き留められているかを、ここから読む)。 */
+  status: Pick<SessionState, "last" | "waiting" | "view">;
   /** 音声の状態 (まだ読めていなければ、読めなかった理由)。 */
   audio: Pick<AudioSeen, "status" | "statusError">;
   /** 音声の設定の欄を開いているか。 */
@@ -17,12 +18,19 @@ interface Props {
 export function StatusBar({ status, audio, preferences, showPreferences }: Props) {
   const line = statusLine(status);
   const result = statusText(status);
+  // 保存していない編集が書き留められていないあいだは、そのことを出し続ける (書き留められていれば、何も出さない)。
+  const unprotected = status.view === null ? null : protectionNotice(status.view.protection);
   return (
     <footer className="status">
       <span className="label dim">CLI</span>
       <span className="line fit" title={`$ ${line}`}>
         $ {line}
       </span>
+      {unprotected !== null && (
+        <span className="guard fit error" title={`${unprotected.text}: ${unprotected.reason}`}>
+          {unprotected.text}
+        </span>
+      )}
       <span
         className={`result fit ${status.last.error === undefined || status.waiting !== null ? "dim" : "error"}`}
         title={result}

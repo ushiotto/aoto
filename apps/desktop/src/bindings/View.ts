@@ -2,6 +2,9 @@
 import type { AudioReport } from "./AudioReport";
 import type { DocumentId } from "./DocumentId";
 import type { Project } from "./Project";
+import type { Protection } from "./Protection";
+import type { Recoverable } from "./Recoverable";
+import type { RecoveredWork } from "./RecoveredWork";
 import type { Revision } from "./Revision";
 import type { Runtime } from "./Runtime";
 
@@ -40,6 +43,26 @@ path: string | null,
  * 保存していない変更があるか。再生 (起動・停止) では変わらない。
  */
 dirty: boolean, 
+/**
+ * 前の起動が残した、保存していない作業。アプリが落ちたあとの起動で、取り戻す ([`Request::Recover`]) か
+ * 捨てる ([`Request::RecoveryDiscard`]) まで並ぶ。なければ、項目ごと出ない。
+ */
+recovery?: Array<Recoverable>, 
+/**
+ * 前の起動が残した作業の、記録の大きさの合計 (バイト)。なければ、項目ごと出ない。
+ * 上限 (`aoto_app::PENDING_LIMIT_BYTES`) を超えているあいだ、新しい編集は書き留められない ([`Protection::Degraded`])。
+ * 記録は、取り戻すか捨てるまで、黙って消されない。
+ */
+recovery_bytes?: number, 
+/**
+ * 保存していない編集が、いま復旧用の記録に書き留められているか。
+ */
+protection: Protection, 
+/**
+ * いまの文書が、前の起動の作業を取り戻したもの ([`Request::Recover`]) なら、その結果。
+ * 別の文書に替わる (新規・開く) まで出る。
+ */
+recovered?: RecoveredWork, 
 /**
  * 音声の依頼 (`audio_*`) への答え。ほかの依頼への答えには無い (描くものではなく、頼んだ側が受け取るもの。
  * 通し番号が同じ表示は、これを除いて同じ中身)。

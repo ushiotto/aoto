@@ -1,0 +1,366 @@
+//! 復旧用の記録 ([`aoto_file::recovery`]) は、どこで止まっても、最後に書き留めた状態をちょうど作り直す。
+//!
+//! 「アプリが落ちる」は、書き手をそのまま捨てること (後始末なし) と、決めた操作で止まるファイルシステム
+//! ([`faults::Faulty`]) で表す。「書いている途中で電源が切れる」は、記録のファイルを途中の長さで切ることで表す。
+
+use std::path::Path;
+
+use crate::faults::{session, Fault, Faulty, Folder, Op};
+use aoto_core::strategies::{any_command, batch, gesture};
+use aoto_core::{Command, CommandClass, Session};
+use aoto_file::recovery::{self, Entry, Journal, JournalError, Origin};
+use aoto_file::{Disk, Identity};
+use proptest::prelude::*;
+
+/// 保存される形 (プロジェクト・履歴・revision・次に配る ID・続いているジェスチャー)。
+fn saved_form(session: &Session) -> String {
+    aoto_file::format::encode(session).expect("encode")
+}
+
+fn origin() -> Origin {
+    Origin {
+        path: Some("/somewhere/song.aoto".into()),
+        base: Some(Identity::of(b"the file")),
+        saved: Some(Session::demo().position()),
+    }
+}
+
+fn tempo(bpm: f64) -> Entry {
+    Entry::Dispatch {
+        command: Command::TempoSet { bpm },
+        gesture: None,
+    }
+}
+
+/// 編集を、セッションと記録の両方に当てる。
+fn record(journal: &mut Journal, live: &mut Session, entry: &Entry) {
+    match entry {
+        Entry::Dispatch { command, gesture } => {
+            live.dispatch_with(command, None, gesture.as_deref())
+        }
+        Entry::Batch { commands, gesture } => live.transact(commands, None, gesture.as_deref()),
+    }
+    .expect("edit");
+    journal.append(&Disk, entry).expect("append");
+}
+
+fn any_entry() -> impl Strategy<Value = Entry> {
+    prop_oneof![
+        4 => (any_command(), gesture()).prop_map(|(command, gesture)| Entry::Dispatch { command, gesture }),
+        1 => (batch(), gesture()).prop_map(|(commands, gesture)| Entry::Batch { commands, gesture }),
+    ]
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(48))]
+
+    // 通った編集 (Undo / Redo、ジェスチャー、バッチを含む) を 1 つ書き留めるたびに、記録から作り直した状態は、
+    // 履歴も、次に配る ID も、続いているジェスチャーも、いまの状態と 1 バイトも違わない。
+    #[test]
+    fn after_every_journalled_edit_the_journal_reads_back_exactly_the_current_state(
+        entries in prop::collection::vec(any_entry(), 0..24),
+    ) {
+        let folder = Folder::new("replay");
+        let path = folder.dir.join("a.journal");
+        let mut live = Session::demo();
+        let mut journal = Journal::create(&Disk, &path, &origin(), &live).expect("create");
+        let mut written = 0;
+        for entry in &entries {
+            let passed = match entry {
+                Entry::Dispatch { command, gesture } => {
+                    let edit = command.class() == CommandClass::Edit;
+                    live.dispatch_with(command, None, gesture.as_deref()).is_ok() && edit
+                }
+                Entry::Batch { commands, gesture } => {
+                    live.transact(commands, None, gesture.as_deref()).is_ok()
+                }
+            };
+            if passed {
+                journal.append(&Disk, entry).expect("append");
+                written += 1;
+            }
+            let read = recovery::read(&path).expect("read");
+            prop_assert_eq!(saved_form(&read.session), saved_form(&live));
+            prop_assert_eq!((read.entries, read.torn, &read.origin), (written, false, &origin()));
+        }
+        prop_assert_eq!(journal.entries(), written);
+    }
+}
+
+#[test]
+fn a_journal_cut_anywhere_in_its_last_line_reads_back_the_state_before_that_line() {
+    let folder = Folder::new("torn");
+    let path = folder.dir.join("a.journal");
+    let mut live = Session::demo();
+    let mut journal = Journal::create(&Disk, &path, &origin(), &live).expect("create");
+    record(&mut journal, &mut live, &tempo(100.0));
+    record(&mut journal, &mut live, &tempo(110.0));
+    let before = saved_form(&live);
+    let kept = std::fs::read(&path).expect("read").len();
+    record(&mut journal, &mut live, &tempo(120.0));
+    let whole = std::fs::read(&path).expect("read");
+    assert_eq!(recovery::read(&path).expect("read").entries, 3);
+
+    let cut = folder.dir.join("cut.journal");
+    for length in kept..whole.len() {
+        std::fs::write(&cut, &whole[..length]).expect("cut");
+        let read = recovery::read(&cut).expect("a torn tail is not a failure");
+        assert_eq!(saved_form(&read.session), before, "{length} バイトで切れた");
+        assert_eq!((read.entries, read.torn), (2, length > kept), "{length}");
+    }
+    // 最後の行の中の 1 バイトが化けても、その行は読まない。
+    for index in kept..whole.len() - 1 {
+        let mut flipped = whole.clone();
+        flipped[index] ^= 1;
+        std::fs::write(&cut, &flipped).expect("flip");
+        let read = recovery::read(&cut).expect("read");
+        assert_eq!(
+            (saved_form(&read.session), read.entries, read.torn),
+            (before.clone(), 2, true),
+            "{index}"
+        );
+    }
+    // 最後の行が 2 度現れても、2 度めは読まない (行の番号も SHA-256 に入っている)。
+    let lines: Vec<&[u8]> = whole.split_inclusive(|byte| *byte == b'\n').collect();
+    let twice = [lines[0], lines[1], lines[2], lines[2]].concat();
+    std::fs::write(&cut, twice).expect("twice");
+    let read = recovery::read(&cut).expect("read");
+    assert_eq!((read.entries, read.torn), (1, true));
+}
+
+#[test]
+fn a_crash_at_any_step_of_starting_a_journal_leaves_the_whole_old_one_or_the_whole_new_one() {
+    // 置くのは、まず「なければ」。前の記録があるので、次に「置き換える」。
+    let steps = [
+        Op::Create,
+        Op::Write,
+        Op::Sync,
+        Op::Rename,
+        Op::Rename,
+        Op::SyncDir,
+    ];
+    let rename = steps
+        .iter()
+        .rposition(|op| *op == Op::Rename)
+        .expect("rename");
+    for at in 0..steps.len() {
+        for after in [false, true] {
+            let what = format!("操作 {at} の{}で止まった", if after { "後" } else { "前" });
+            let folder = Folder::new("journal-crash");
+            let path = folder.dir.join("a.journal");
+            let mut old = Session::demo();
+            let mut journal = Journal::create(&Disk, &path, &origin(), &old).expect("create");
+            record(&mut journal, &mut old, &tempo(100.0));
+            drop(journal);
+
+            let new = session(150.0);
+            let files = Faulty::new(Fault::Crash { at, after });
+            Journal::create(&files, &path, &origin(), &new).expect_err(&what);
+            assert_eq!(files.log(), steps[..=at], "{what}");
+
+            let read = recovery::read(&path).expect("read");
+            let replaced = at > rename || (at == rename && after);
+            let expected = if replaced { (&new, 0) } else { (&old, 1) };
+            assert_eq!(
+                (saved_form(&read.session), read.entries, read.torn),
+                (saved_form(expected.0), expected.1, false),
+                "{what}"
+            );
+            // 止まった書きかけが残っていても、次に始める記録は置ける (書きかけを片付けるのは、フォルダを開くとき)。
+            Journal::create(&Disk, &path, &origin(), &new).expect("again");
+            let litter = folder.names().len() - 1;
+            assert_eq!(
+                litter,
+                usize::from(at < rename || (at == rename && !after))
+                    .min(usize::from((at, after) != (0, false))),
+                "{what}: {:?}",
+                folder.names()
+            );
+        }
+    }
+}
+
+#[test]
+fn appending_writes_and_syncing_syncs_and_a_failed_append_keeps_the_lines_before_it() {
+    let folder = Folder::new("append");
+    let path = folder.dir.join("a.journal");
+    let mut live = Session::demo();
+    let files = Faulty::new(Fault::Full { at: 7 });
+    let mut journal = Journal::create(&files, &path, &origin(), &live).expect("create");
+    let created = [Op::Create, Op::Write, Op::Sync, Op::Rename, Op::SyncDir];
+    assert_eq!(
+        files.log(),
+        created,
+        "記録を始める手順は、保存と同じ: fsync してから置き換え、フォルダを fsync する"
+    );
+    assert!(!journal.unsynced());
+
+    // 行を足すのは書き込みだけ。fsync は、頼まれたときに 1 度 (足した行がなければ、しない)。
+    journal.append(&files, &tempo(100.0)).expect("append");
+    live.dispatch(&Command::TempoSet { bpm: 100.0 })
+        .expect("tempo");
+    assert!(journal.unsynced());
+    journal.sync(&files).expect("sync");
+    journal.sync(&files).expect("nothing to sync");
+    assert_eq!(files.log()[created.len()..], [Op::Write, Op::Sync]);
+    assert!(!journal.unsynced() && journal.log_bytes() > 0);
+    let before = saved_form(&live);
+
+    // 空きがなくて、行が途中までしか書けなかった。読めるのは、その前まで。
+    let error = journal.append(&files, &tempo(110.0)).expect_err("no space");
+    assert!(
+        matches!(&error, JournalError::Io { source, .. } if source.kind() == std::io::ErrorKind::StorageFull),
+        "{error}"
+    );
+    let read = recovery::read(&path).expect("read");
+    assert_eq!(
+        (saved_form(&read.session), read.entries, read.torn),
+        (before, 1, true)
+    );
+}
+
+fn damaged(path: &Path) -> String {
+    match recovery::read(path) {
+        Err(error @ JournalError::Damaged { .. }) => error.to_string(),
+        other => panic!("壊れた記録を読めてしまいました: {other:?}"),
+    }
+}
+
+#[test]
+fn a_journal_that_is_damaged_or_cannot_be_replayed_is_refused_not_guessed() {
+    let folder = Folder::new("damaged");
+    let path = folder.dir.join("a.journal");
+    let mut journal = Journal::create(&Disk, &path, &origin(), &Session::demo()).expect("create");
+    let whole = std::fs::read_to_string(&path).expect("read");
+    assert_eq!(recovery::origin(&path).expect("origin"), origin());
+
+    // 記録を始めたときのセッションが化けている。
+    let bad = folder.dir.join("bad.journal");
+    std::fs::write(&bad, whole.replacen("174", "175", 1)).expect("write");
+    assert!(damaged(&bad).contains("checksum"));
+    // aoto の記録ではない。新しい版。先頭の行が欠けている。
+    for (content, problem) in [
+        (
+            whole.replace("aoto-journal", "other-journal"),
+            "not an aoto journal",
+        ),
+        (
+            whole.replace("\"version\":1,", "\"version\":2,"),
+            "version 2",
+        ),
+        (whole.chars().take(40).collect(), "cut short"),
+        ("not json\n{}\n".to_owned(), "expected"),
+    ] {
+        std::fs::write(&bad, content).expect("write");
+        assert!(
+            damaged(&bad).contains(problem),
+            "{problem}: {}",
+            damaged(&bad)
+        );
+        assert!(recovery::origin(&bad).is_err(), "{problem}");
+    }
+
+    // 行はそろっているのに、当て直せない (取り消すものがないのに Undo)。途中まで当てた状態は返さない。
+    let undo = Entry::Dispatch {
+        command: Command::Undo,
+        gesture: None,
+    };
+    journal.append(&Disk, &tempo(100.0)).expect("append");
+    journal.append(&Disk, &undo).expect("append");
+    journal.append(&Disk, &undo).expect("append");
+    let error = recovery::read(&path).expect_err("replay");
+    assert!(
+        matches!(error, JournalError::Replay { entry: 3, .. }),
+        "{error}"
+    );
+}
+
+#[test]
+fn removing_a_journal_is_flushed_and_removing_a_missing_one_is_fine() {
+    let folder = Folder::new("remove");
+    let path = folder.dir.join("a.journal");
+    drop(Journal::create(&Disk, &path, &origin(), &Session::demo()).expect("create"));
+    let files = Faulty::new(Fault::None);
+    recovery::remove(&files, &path).expect("remove");
+    assert_eq!(
+        (files.log(), folder.names()),
+        (vec![Op::Remove, Op::SyncDir], Vec::<String>::new())
+    );
+    recovery::remove(&Disk, &path).expect("already gone");
+}
+
+// 独立レビュー (#89) の再現: 途中の行が壊れていても「最後の行が欠けた」と同じに扱い、そこまでの状態で「取り戻せた」と答えていた
+// (うしろに、そろった編集の行があるのに)。
+#[test]
+fn a_damaged_line_with_lines_after_it_is_refused_and_only_the_last_line_may_be_dropped() {
+    let folder = Folder::new("middle");
+    let path = folder.dir.join("a.journal");
+    let mut live = Session::demo();
+    let mut journal = Journal::create(&Disk, &path, &origin(), &live).expect("create");
+    for bpm in [100.0, 110.0, 120.0] {
+        record(&mut journal, &mut live, &tempo(bpm));
+    }
+    let whole = std::fs::read(&path).expect("read");
+    let lines: Vec<&[u8]> = whole.split_inclusive(|byte| *byte == b'\n').collect();
+    assert_eq!(lines.len(), 5, "先頭の 2 行と、編集の 3 行");
+    let bad = folder.dir.join("bad.journal");
+
+    // 編集の 1 行め・2 行めの、どの 1 バイトが化けても (うしろに行が続いている)、読めたことにしない。
+    for line in [2, 3] {
+        let start: usize = lines[..line].iter().map(|line| line.len()).sum();
+        for index in start..start + lines[line].len() - 1 {
+            let mut flipped = whole.clone();
+            flipped[index] ^= 1;
+            std::fs::write(&bad, &flipped).expect("flip");
+            let problem = damaged(&bad);
+            assert!(problem.contains("entry"), "{index}: {problem}");
+        }
+        // 行が途中で切れて、次の行が続いている。
+        let mut cut = lines[..line].concat();
+        cut.extend_from_slice(&lines[line][..lines[line].len() / 2]);
+        cut.push(b'\n');
+        cut.extend(lines[line + 1..].concat());
+        std::fs::write(&bad, &cut).expect("cut");
+        damaged(&bad);
+    }
+    // 行が入れ替わった記録も、うしろに行が続いているので、読めたことにしない。
+    let swapped = [lines[0], lines[1], lines[3], lines[2], lines[4]].concat();
+    std::fs::write(&bad, swapped).expect("swap");
+    damaged(&bad);
+
+    // 最後の行だけが壊れているなら、その行を落として読む。落としたことは、結果に出る。
+    let mut last = whole.clone();
+    let index = whole.len() - 3;
+    last[index] ^= 1;
+    std::fs::write(&bad, &last).expect("flip");
+    let read = recovery::read(&bad).expect("a torn last line");
+    assert_eq!((read.entries, read.torn), (2, true));
+}
+
+// 独立レビュー (#89): 先頭の行の出どころ (どのファイルの、どの中身から続く作業か) が検査の外にあり、
+// 場所が別の名前に化けても、そのまま読まれた。
+#[test]
+fn the_origin_of_a_journal_is_under_its_checksum() {
+    let folder = Folder::new("origin");
+    let path = folder.dir.join("a.journal");
+    let mut live = Session::demo();
+    let mut journal = Journal::create(&Disk, &path, &origin(), &live).expect("create");
+    record(&mut journal, &mut live, &tempo(100.0));
+    let whole = std::fs::read_to_string(&path).expect("read");
+    let base = serde_json::to_string(&origin().base).expect("json");
+    let other = serde_json::to_string(&Some(Identity::of(b"another file"))).expect("json");
+    let bad = folder.dir.join("bad.journal");
+    for (from, to) in [
+        ("/somewhere/song.aoto", "/elsewhere/song.aoto"),
+        (base.as_str(), other.as_str()),
+        ("\"saved\":0", "\"saved\":1"),
+    ] {
+        assert!(whole.contains(from), "{from}");
+        std::fs::write(&bad, whole.replacen(from, to, 1)).expect("write");
+        assert!(
+            recovery::origin(&bad).is_err(),
+            "{from} → {to}: 化けた出どころを読みました"
+        );
+        damaged(&bad);
+    }
+}

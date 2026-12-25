@@ -1,5 +1,5 @@
 // 画面全体の状態と、その移り変わり。React にも Tauri にも依存しない。
-import type { AudioReport, AudioStatus, Request, View } from "../types";
+import type { AudioReport, AudioStatus, FileIdentity, Protection, Refusal, Request, View } from "../types";
 import { NO_AUDIO, seeListing, seeReport, seeStatus, seeStatusFailure, type AudioSeen, type Listing } from "./audio";
 import { requestToCli } from "./cli";
 import type { Delivery } from "./outbox";
@@ -18,6 +18,19 @@ export interface LastRun {
   error?: string;
   /** この依頼の答えのせいで送らなかった、うしろで待っていた操作の数。 */
   dropped?: number;
+  /** この依頼が、保存の競合として断られたなら、その保存先と、そのときディスクにあった版。 */
+  conflict?: SaveConflict;
+}
+
+/**
+ * 断られた保存: 保存先と、そのときディスクにあった版の指紋。
+ *
+ * 断りが下の帯に出ているあいだに、同じ場所へもう 1 度保存すると、「この版を、確かめたうえで置き換える」として送る
+ * ({@link fileRequestFor})。アプリは、ファイルがいまもその版のときだけ置き換える。ほかの操作を挟めば、消える。
+ */
+export interface SaveConflict {
+  path: string;
+  found: FileIdentity;
 }
 
 export interface SessionState {
@@ -53,7 +66,7 @@ export type AudioNotice =
 export type SessionEvent =
   | { kind: "loaded"; view: View }
   | { kind: "ran"; line: string; view: View; dropped: number }
-  | { kind: "failed"; line: string; error: string; dropped: number }
+  | { kind: "failed"; line: string; error: string; dropped: number; conflict?: SaveConflict }
   | { kind: "waiting"; request: Request }
   | { kind: "external"; view: View; request: Request }
   | { kind: "selected"; at: Slot }
@@ -100,7 +113,14 @@ export function sessionReducer(state: SessionState, event: SessionEvent): Sessio
       return {
         ...state,
         waiting: null,
-        last: withDropped({ line: event.line, error: event.error }, event.dropped),
+        last: withDropped(
+          {
+            line: event.line,
+            error: event.error,
+            ...(event.conflict === undefined ? {} : { conflict: event.conflict }),
+          },
+          event.dropped,
+        ),
       };
     case "waiting":
       return { ...state, waiting: requestToCli(event.request) };
@@ -140,8 +160,13 @@ export function reportOf(delivery: Delivery): { event: SessionEvent; reload: boo
   const { request, outcome, dropped } = delivery;
   const line = requestToCli(request);
   if (!outcome.ok) {
+    const conflict = conflictOf(request, outcome.refusal);
+    const error = refusalText(outcome.refusal);
     return {
-      event: { kind: "failed", line, error: refusalText(outcome.refusal), dropped },
+      event:
+        conflict === null
+          ? { kind: "failed", line, error, dropped }
+          : { kind: "failed", line, error: `${error} — ${AGAIN}`, dropped, conflict },
       reload: reloadsAfter(outcome.refusal),
     };
   }
@@ -149,6 +174,33 @@ export function reportOf(delivery: Delivery): { event: SessionEvent; reload: boo
   const event: SessionEvent =
     request.op === "show" ? { kind: "loaded", view: outcome.view } : { kind: "ran", line, view: outcome.view, dropped };
   return { event, reload: false };
+}
+
+/** 競合として断られた保存の、断りの文に添える案内。 */
+const AGAIN = "同じ場所へもう 1 度保存すると、いまディスクにあるこの版を置き換えます";
+
+/** 依頼が、置き換えられる版つきの保存の競合として断られたなら、その保存先と版。 */
+function conflictOf(request: Request, refusal: Refusal): SaveConflict | null {
+  if (request.op !== "save" || request.path === null) return null;
+  if (refusal.kind !== "conflict" || refusal.found === undefined) return null;
+  return { path: request.path, found: refusal.found };
+}
+
+/**
+ * 保存していない編集が書き留められていないときに、下の帯に出す文と、その理由。書き留められていれば null。
+ * 理由 (アプリが言う文) は、そのまま出す。
+ */
+export function protectionNotice(protection: Protection): { text: string; reason: string } | null {
+  switch (protection.state) {
+    case "protected":
+      return null;
+    case "degraded":
+      return { text: "未保存の編集を記録できていません", reason: protection.reason };
+    case "off":
+      return { text: "未保存の編集は記録されません", reason: protection.reason };
+    default:
+      return protection satisfies never;
+  }
 }
 
 /** 下の帯に出す行: 答えを待っている依頼があればその行、なければ最後の操作の行。 */
@@ -198,11 +250,17 @@ export interface FilePrompts {
  *
  * 保存先は、いつも場所を書いて送る (「いま開いているファイルに」とは頼まない)。別のクライアントが保存先を変えても
  * revision は変わらないので、場所を書かないと、見ていたのと別のファイルに書くことがある。
+ *
+ * 保存は、「上書きする」とは言わずに送る: 保存先に、知らない中身のファイルがあれば、アプリが断る (保存ダイアログが
+ * 「置き換えますか」と確かめていても、確かめたあとで別のファイルが作られているかもしれない)。置き換えるのは、
+ * いま下の帯に出ている断り (`acknowledged`) と同じ場所へ、もう 1 度保存したときだけ。そのときは、断りにあった版の
+ * 指紋を添える (アプリは、ファイルがいまもその版のときだけ置き換える)。
  */
 export async function fileRequestFor(
   action: FileAction,
   current: View,
   prompts: FilePrompts,
+  acknowledged: SaveConflict | null = null,
 ): Promise<FileRequest | null> {
   const expected = expecting(believedOf(current));
   if ((action === "new" || action === "open") && current.dirty && !(await prompts.confirmDiscard())) return null;
@@ -212,5 +270,8 @@ export async function fileRequestFor(
     return path === null ? null : { op: "open", path, ...expected };
   }
   const path = action === "save" && current.path !== null ? current.path : await prompts.pickFileToSave(current.path);
-  return path === null ? null : { op: "save", path, ...expected };
+  if (path === null) return null;
+  return acknowledged?.path === path
+    ? { op: "save", path, overwrite: acknowledged.found, ...expected }
+    : { op: "save", path, ...expected };
 }

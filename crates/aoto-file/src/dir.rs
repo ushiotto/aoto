@@ -1,0 +1,257 @@
+//! 開いたまま持つフォルダ ([`Dir`])。保存と復旧用の記録は、ファイルを、パスではなく「このフォルダの、この名前」で指す。
+//!
+//! パスは、使うたびにたどり直される: 途中のフォルダがシンボリックリンクだと、確かめたときと書くときで、別のフォルダを
+//! 指しうる。フォルダを 1 度だけ開いて持てば、そのあとの操作 (作る・読む・置き換える・消す・書き出す) は、
+//! パスがどこへ付け替えられても、開いたときのそのフォルダに対して行われる。
+//!
+//! 名前で開くときは、シンボリックリンクをたどらない (`O_NOFOLLOW`)。名前がリンクに替えられていたら、開けない。
+
+use std::ffi::{OsStr, OsString};
+use std::fs::{File, Metadata};
+use std::os::fd::{AsFd, BorrowedFd, OwnedFd};
+use std::os::unix::ffi::{OsStrExt, OsStringExt};
+use std::os::unix::fs::MetadataExt;
+use std::path::{Path, PathBuf};
+
+use rustix::fs::{AtFlags, Mode, OFlags};
+use rustix::io::Errno;
+
+/// 開いたまま持つフォルダ。
+#[derive(Debug)]
+pub struct Dir {
+    fd: OwnedFd,
+    /// 開いたときのパス。エラーの文に出すためだけのもの (操作には使わない)。
+    path: PathBuf,
+}
+
+/// 名前で開いて、見つかったもの。
+#[derive(Debug)]
+pub(crate) enum Found {
+    /// その名前のものはない。
+    Missing,
+    /// ふつうのファイル。
+    File(File, Metadata),
+    /// ふつうのファイルではない (シンボリックリンク、フォルダ、パイプなど)。中身は、何だったか。
+    Other(&'static str),
+}
+
+/// ファイルを作るときの権限を、OS の型にする。
+fn mode(bits: u32) -> Mode {
+    Mode::from_bits_truncate(rustix::fs::RawMode::try_from(bits & 0o7777).unwrap_or(0o600))
+}
+
+/// いまのプロセスの利用者。
+pub(crate) fn user() -> u32 {
+    rustix::process::getuid().as_raw()
+}
+
+impl Dir {
+    /// `path` のフォルダを開く。途中のシンボリックリンクは、ここで 1 度だけたどる。
+    ///
+    /// # Errors
+    ///
+    /// フォルダがない・開けないとき。
+    pub fn open(path: &Path) -> std::io::Result<Self> {
+        let flags = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC;
+        let fd = rustix::fs::open(path, flags, Mode::empty())?;
+        Ok(Self {
+            fd,
+            path: path.to_owned(),
+        })
+    }
+
+    /// `path` のフォルダを開く。`path` そのものがシンボリックリンクなら、開かない。
+    pub(crate) fn open_exactly(path: &Path) -> std::io::Result<Self> {
+        let flags = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC;
+        let fd = rustix::fs::open(path, flags, Mode::empty())?;
+        Ok(Self {
+            fd,
+            path: path.to_owned(),
+        })
+    }
+
+    /// このフォルダから見た `relative` のフォルダを開く (絶対パスなら、そのフォルダ)。
+    pub(crate) fn enter(&self, relative: &Path) -> std::io::Result<Self> {
+        let flags = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC;
+        let fd = rustix::fs::openat(&self.fd, relative, flags, Mode::empty())?;
+        Ok(Self {
+            fd,
+            path: self.path.join(relative),
+        })
+    }
+
+    /// 開いたときのパス (エラーの文に出すためのもの)。
+    #[must_use]
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+
+    /// このフォルダの `name` を、エラーの文に出すパスにする。
+    #[must_use]
+    pub fn shown(&self, name: &OsStr) -> PathBuf {
+        self.path.join(name)
+    }
+
+    pub(crate) fn metadata(&self) -> std::io::Result<Metadata> {
+        File::from(self.fd.try_clone()?).metadata()
+    }
+
+    /// `name` に、新しいファイルを作って、書くために開く。その名前にもう何かあれば (リンクでも) 失敗する (`AlreadyExists`)。
+    /// 権限は、作るときに決まる (あとから変えない)。
+    pub(crate) fn create(&self, name: &OsStr, permissions: u32) -> std::io::Result<File> {
+        let flags =
+            OFlags::WRONLY | OFlags::CREATE | OFlags::EXCL | OFlags::NOFOLLOW | OFlags::CLOEXEC;
+        let fd = rustix::fs::openat(&self.fd, name, flags, mode(permissions))?;
+        Ok(File::from(fd))
+    }
+
+    /// `name` を、読むためだけに開く。リンクはたどらず、パイプでも待たない。なければ作る (`create` のとき)。
+    /// 返したファイルには、書けない。
+    fn open_read_only(&self, name: &OsStr, create: Option<u32>) -> Result<OwnedFd, Errno> {
+        let mut flags = OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC;
+        if create.is_some() {
+            flags |= OFlags::CREATE;
+        }
+        rustix::fs::openat(&self.fd, name, flags, mode(create.unwrap_or(0)))
+    }
+
+    /// `name` にあるものを、読むためだけに開いて確かめる。`create` があれば、なければその権限で作る。
+    pub(crate) fn find(&self, name: &OsStr, create: Option<u32>) -> std::io::Result<Found> {
+        let fd = match self.open_read_only(name, create) {
+            Ok(fd) => fd,
+            Err(Errno::NOENT) => return Ok(Found::Missing),
+            Err(Errno::LOOP | Errno::MLINK) => return Ok(Found::Other("a symbolic link")),
+            Err(Errno::ISDIR) => return Ok(Found::Other("a folder")),
+            Err(error) => return Err(error.into()),
+        };
+        let file = File::from(fd);
+        let found = file.metadata()?;
+        Ok(if found.is_file() {
+            Found::File(file, found)
+        } else if found.is_dir() {
+            Found::Other("a folder")
+        } else {
+            Found::Other("a pipe, a device or a socket")
+        })
+    }
+
+    /// `name` のファイルに書き込めるか (中身は変えない)。
+    pub(crate) fn check_writable(&self, name: &OsStr) -> std::io::Result<()> {
+        let flags = OFlags::WRONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC;
+        rustix::fs::openat(&self.fd, name, flags, Mode::empty())?;
+        Ok(())
+    }
+
+    /// `name` がシンボリックリンクなら、その先。リンクでなければ (なくても) `None`。
+    pub(crate) fn link(&self, name: &OsStr) -> std::io::Result<Option<PathBuf>> {
+        match rustix::fs::readlinkat(&self.fd, name, Vec::new()) {
+            Ok(to) => Ok(Some(PathBuf::from(OsString::from_vec(to.into_bytes())))),
+            Err(Errno::INVAL | Errno::NOENT) => Ok(None),
+            Err(error) => Err(error.into()),
+        }
+    }
+
+    /// `from` を `to` という名前にする。`replace` でなければ、`to` にもう何かあるときは失敗する (`AlreadyExists`)。
+    pub(crate) fn rename(&self, from: &OsStr, to: &OsStr, replace: bool) -> std::io::Result<()> {
+        if !replace {
+            let flags = rustix::fs::RenameFlags::NOREPLACE;
+            match rustix::fs::renameat_with(&self.fd, from, &self.fd, to, flags) {
+                Ok(()) => return Ok(()),
+                // 「なければ」を 1 つの操作でできないファイルシステム。確かめるのは、呼び手が排他の中で済ませている。
+                Err(Errno::NOTSUP | Errno::INVAL | Errno::NOSYS) => {}
+                Err(error) => return Err(error.into()),
+            }
+        }
+        Ok(rustix::fs::renameat(&self.fd, from, &self.fd, to)?)
+    }
+
+    /// `name` のファイルを消す (リンクなら、リンクを消す)。
+    pub(crate) fn remove(&self, name: &OsStr) -> std::io::Result<()> {
+        Ok(rustix::fs::unlinkat(&self.fd, name, AtFlags::empty())?)
+    }
+
+    /// このフォルダの中の名前の変更 (作った・置き換えた・消した) を、ディスクに届くまで書き出す。
+    pub(crate) fn sync(&self) -> std::io::Result<()> {
+        durable(&self.fd)
+    }
+
+    /// フォルダの中の名前 (`.` と `..` は除く)。
+    ///
+    /// # Errors
+    ///
+    /// 読めないとき。
+    pub fn names(&self) -> std::io::Result<Vec<OsString>> {
+        let mut names = Vec::new();
+        for entry in rustix::fs::Dir::read_from(&self.fd)? {
+            let entry = entry?;
+            let name = entry.file_name().to_bytes();
+            if name != b"." && name != b".." {
+                names.push(OsStr::from_bytes(name).to_owned());
+            }
+        }
+        Ok(names)
+    }
+}
+
+impl AsFd for Dir {
+    fn as_fd(&self) -> BorrowedFd<'_> {
+        self.fd.as_fd()
+    }
+}
+
+/// 開いているファイル (フォルダ) に書いたものを、**装置に届くまで**書き出す。保存と記録の「ディスクに届いた」は、これだけが言う。
+///
+/// macOS の `fsync` は、OS から装置へ渡すところまでしか待たない (装置の中の書き込みキャッシュに残りうる)。
+/// 装置に、キャッシュを書き出すところまで頼むのが `F_FULLFSYNC`。ここは、それを直接呼ぶ
+/// (固定しているツールチェーンの `File::sync_all` も macOS では同じものを呼ぶが、それは std の中の話で、ここからは
+/// 見えない。だから、意味をここに書き、ほかの呼び出しに置き換えられないようにする: aoto-file の `clippy.toml` が、
+/// `sync_all`・`sync_data`・`fsync` を止める)。
+///
+/// 保証するのは、「この呼び出しが成功を返したなら、OS は装置にキャッシュの書き出しを頼み、装置は済んだと答えた」まで。
+/// 装置がその答えを守るかどうかは、確かめられない。`F_FULLFSYNC` を受けないボリューム (ネットワークの共有など) では、
+/// `fsync` までしかできない: そこでは、装置のキャッシュに残った書き込みは、電源が切れると失われうる。
+///
+/// aoto は macOS のアプリ。ほかの OS (CI がテストを走らせる Linux) には `F_FULLFSYNC` がなく、そこでは `fsync` を呼ぶ
+/// (Linux の `fsync` は、装置のキャッシュの書き出しまで頼む)。
+#[cfg(target_vendor = "apple")]
+pub(crate) fn durable(file: impl AsFd) -> std::io::Result<()> {
+    loop {
+        match rustix::fs::fcntl_fullfsync(&file) {
+            Err(Errno::INTR) => {}
+            Err(Errno::NOTSUP | Errno::NOTTY | Errno::INVAL | Errno::NODEV) => {
+                return flushed(&file)
+            }
+            done => return Ok(done?),
+        }
+    }
+}
+
+#[cfg(not(target_vendor = "apple"))]
+pub(crate) fn durable(file: impl AsFd) -> std::io::Result<()> {
+    flushed(file)
+}
+
+/// `F_FULLFSYNC` がないところ (それを受けないボリューム、macOS でない OS) での書き出し。
+#[expect(
+    clippy::disallowed_methods,
+    reason = "F_FULLFSYNC がないところでは、fsync が、できるいちばん強い書き出し"
+)]
+fn flushed(file: impl AsFd) -> std::io::Result<()> {
+    loop {
+        match rustix::fs::fsync(&file) {
+            Err(Errno::INTR) => {}
+            done => return Ok(done?),
+        }
+    }
+}
+
+/// ふつうのファイルで、名前が 1 つだけ (ハードリンクがない) で、持ち主がこの利用者か。違えば、何が違うか。
+pub(crate) fn ours_alone(found: &Metadata) -> Result<(), &'static str> {
+    if found.nlink() != 1 {
+        return Err("a file with more than one name (a hard link)");
+    }
+    if found.uid() != user() {
+        return Err("a file of another user");
+    }
+    Ok(())
+}

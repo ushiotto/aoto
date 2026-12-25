@@ -23,6 +23,125 @@ fn json(bytes: &[u8]) -> Value {
         .unwrap_or_else(|e| panic!("{e}: {}", String::from_utf8_lossy(bytes)))
 }
 
+/// フォルダに残っているファイルの名前。
+fn names(directory: &PathBuf) -> Vec<String> {
+    let mut names: Vec<String> = std::fs::read_dir(directory)
+        .expect("list")
+        .map(|entry| {
+            entry
+                .expect("entry")
+                .file_name()
+                .to_string_lossy()
+                .into_owned()
+        })
+        .collect();
+    names.sort();
+    names
+}
+
+/// 前提を付けない書き込みは、同時に起こしても 1 つも消えない: 順に進み、あとの書き込みは、先の書き込みが保存した中身に足す。
+/// 待ちきれなかった書き込みがあれば、終了コード 6 でそう言われ、ファイルには入っていない (黙って消える書き込みはない)。
+#[test]
+fn writers_that_expect_nothing_all_land_one_after_another_and_none_is_lost_or_left_untold() {
+    let directory = std::env::temp_dir().join(format!("aoto-cli-queue-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&directory);
+    std::fs::create_dir_all(&directory).expect("directory");
+    let project = directory.join("song.aoto");
+    aoto_file::save(&project, &Session::default(), aoto_file::Belief::Unchecked).expect("save");
+
+    let writers: Vec<_> = (0..WRITERS)
+        .map(|writer| {
+            let name = format!("W{writer}");
+            (
+                name.clone(),
+                aoto(&project, &["track-add", &name])
+                    .spawn()
+                    .expect("spawn"),
+            )
+        })
+        .collect();
+    let mut landed = Vec::new();
+    let mut revisions = Vec::new();
+    for (name, writer) in writers {
+        let output = writer.wait_with_output().expect("wait");
+        if output.status.success() {
+            revisions.push(json(&output.stdout)["revision"].as_u64().expect("revision"));
+            landed.push(name);
+        } else {
+            let report = json(&output.stderr);
+            assert_eq!(
+                (output.status.code(), report["kind"].as_str()),
+                (Some(6), Some("locked")),
+                "通らなかった書き込みは、待ちきれなかったと言われるはずです: {report}"
+            );
+        }
+    }
+    // 通った書き込みは、それぞれ別の revision を受け取っている (同じ中身から書いた 2 つはない)。
+    revisions.sort_unstable();
+    let count = u64::try_from(landed.len()).expect("fits");
+    assert_eq!(revisions, (1..=count).collect::<Vec<_>>());
+    // ファイルにあるのは、通った書き込みのすべてで、それだけ。
+    let after = aoto_file::load(&project).expect("最後のファイルは読める");
+    let mut tracks: Vec<String> = after
+        .project()
+        .tracks
+        .iter()
+        .map(|track| track.name.clone())
+        .collect();
+    tracks.sort();
+    landed.sort();
+    assert_eq!(
+        tracks, landed,
+        "成功と言われた書き込みが、ファイルにありません (あとの書き込みが、先の書き込みを読まずに上書きした)。\
+         読んでから保存し終えるまで、aoto_file::edit でファイルを排他してください"
+    );
+    assert_eq!(after.revision().get(), count);
+    assert!(count > 0, "1 つも通りませんでした");
+    let left = names(&directory);
+    let _ = std::fs::remove_dir_all(&directory);
+    assert_eq!(left, [".song.aoto.lock", "song.aoto"]);
+}
+
+/// ほかの aoto がファイルを握ったままなら、決まった時間だけ待って、終了コード 6 で断る。何も変えない。
+#[test]
+fn a_writer_that_cannot_get_the_file_gives_up_with_the_locked_code_and_changes_nothing() {
+    let directory = std::env::temp_dir().join(format!("aoto-cli-held-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&directory);
+    std::fs::create_dir_all(&directory).expect("directory");
+    let project = directory.join("song.aoto");
+    aoto_file::save(&project, &Session::default(), aoto_file::Belief::Unchecked).expect("save");
+    let before = std::fs::read(&project).expect("read");
+    let holder = std::fs::File::options()
+        .write(true)
+        .open(directory.join(".song.aoto.lock"))
+        .expect("lock file");
+    holder.lock().expect("lock");
+
+    let output = aoto(&project, &["track-add", "Late"])
+        .output()
+        .expect("run");
+    let report = json(&output.stderr);
+    assert_eq!(
+        (output.status.code(), report["kind"].as_str()),
+        (Some(6), Some("locked")),
+        "{report}"
+    );
+    assert_eq!(std::fs::read(&project).expect("read"), before);
+    // 読むだけの依頼は、待たない。
+    assert!(aoto(&project, &["show"])
+        .output()
+        .expect("show")
+        .status
+        .success());
+    // 手を放せば、通る。
+    drop(holder);
+    let output = aoto(&project, &["track-add", "Late"])
+        .output()
+        .expect("run");
+    assert!(output.status.success(), "{}", json(&output.stderr));
+    let _ = std::fs::remove_dir_all(&directory);
+}
+
 // 独立レビュー (#68): 同じ revision を前提にした 4 つの track-add がすべて成功し、3 つが黙って消えた。
 #[test]
 fn of_writers_racing_from_the_same_revision_exactly_one_wins_and_the_file_is_its_answer() {
@@ -60,7 +179,7 @@ fn of_writers_racing_from_the_same_revision_exactly_one_wins_and_the_file_is_its
     for command in &setup {
         session.dispatch(command).expect("setup");
     }
-    aoto_file::save(&project, &session).expect("save");
+    aoto_file::save(&project, &session, aoto_file::Belief::Unchecked).expect("save");
 
     for round in 0..3 {
         let shown = aoto(&project, &["show"]).output().expect("show");
@@ -108,17 +227,7 @@ fn of_writers_racing_from_the_same_revision_exactly_one_wins_and_the_file_is_its
         assert_eq!(json(&after.stdout), json(&won[0].stdout));
         assert_eq!(json(&after.stdout)["revision"], revision + 1);
     }
-    let mut names: Vec<String> = std::fs::read_dir(&directory)
-        .expect("list")
-        .map(|entry| {
-            entry
-                .expect("entry")
-                .file_name()
-                .to_string_lossy()
-                .into_owned()
-        })
-        .collect();
-    names.sort();
+    let names = names(&directory);
     let _ = std::fs::remove_dir_all(&directory);
     assert_eq!(
         names,
