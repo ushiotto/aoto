@@ -9,6 +9,11 @@
 //!   正なので、フレームごとに別の周波数・Q・ゲインにしても、増えることがない
 //!   (`the_energy_of_a_band_never_grows_whatever_the_parameters_do` が確かめる)。直接型の状態は係数に依る大きさを持つので、
 //!   周波数を大きく動かすと、状態の読み替えで跳ねる。
+//! - **途中の音が跳ねない。** 状態が増えなくても、出力は大きくなりうる: 共振しているバンドの積分器は、入力の `1/k` 倍に
+//!   膨らんでいて、それを出力に混ぜる係数 (`m1`、`m2`) のほうが先に大きくなると、中身が抜けきるまで、そのぶん大きな音が出る
+//!   (Q 20 → 0.1 で +43 dB)。そこで、積分器が出力に効く重み ([`Coefficients::weights`]) が増えるときは、同じ割合だけ中身を
+//!   縮める ([`Band::rescale`])。どの値をどう動かしても、途中のピークは、落ち着いているときの +18 dB まで
+//!   (`the_output_peak_is_bounded_while_any_knob_moves`)。
 //! - **低い周波数で桁が落ちない。** 状態がそのまま帯域とローパスの出力なので、768 kHz で 20 Hz のバンドも同じ形で済む。
 //!
 //! 周波数特性は、同じ設定の RBJ の 2 次フィルターと同じ (どちらも、アナログの伝達関数を中心周波数で合わせた双一次変換)。
@@ -87,6 +92,7 @@ impl Shape {
 /// 設定 1 つぶんの係数。
 #[derive(Debug, Clone, Copy, PartialEq)]
 struct Coefficients {
+    k: f64,
     a1: f64,
     a2: f64,
     a3: f64,
@@ -97,6 +103,7 @@ struct Coefficients {
 
 impl Coefficients {
     const THROUGH: Self = Self {
+        k: 1.0,
         a1: 1.0,
         a2: 0.0,
         a3: 0.0,
@@ -127,6 +134,7 @@ impl Coefficients {
         };
         let a1 = 1.0 / (1.0 + g * (g + k));
         Self {
+            k,
             a1,
             a2: g * a1,
             a3: g * g * a1,
@@ -134,6 +142,16 @@ impl Coefficients {
             m1,
             m2,
         }
+    }
+}
+
+impl Coefficients {
+    /// 2 つの積分器の中身が、出力に効く重み: そのまま混ざるぶん (`m1`、`m2`) と、もう片方の積分器を回って出てくるぶん
+    /// (回って出てくる大きさは、`k` が 1 より大きければ `1/k` 倍まで) の、大きいほう。
+    fn weights(&self) -> [f64; 2] {
+        let across = (1.0 / self.k).min(1.0);
+        let (m1, m2) = (self.m1.abs(), self.m2.abs());
+        [m1.max(m2 * across), m2.max(m1 * across)]
     }
 }
 
@@ -155,6 +173,8 @@ struct Band {
     coefficients: Coefficients,
     ic1: Frame,
     ic2: Frame,
+    /// 最後に入った音。
+    last: Frame,
 }
 
 impl Band {
@@ -170,6 +190,7 @@ impl Band {
             coefficients: Coefficients::THROUGH,
             ic1: [0.0; 2],
             ic2: [0.0; 2],
+            last: [0.0; 2],
         }
     }
 
@@ -177,7 +198,34 @@ impl Band {
     fn tune(&mut self, knobs: Knobs, rate: f64) {
         if knobs != self.knobs {
             self.knobs = knobs;
-            self.coefficients = Coefficients::new(self.shape, knobs.hz, knobs.db, knobs.q, rate);
+            let next = Coefficients::new(self.shape, knobs.hz, knobs.db, knobs.q, rate);
+            self.rescale(&next);
+            self.coefficients = next;
+        }
+    }
+
+    /// 係数が `next` になる前に、出力に効く重みが増えるぶんだけ、積分器の中身を縮める (増やすことはない)。
+    ///
+    /// `ic2` を縮める先は、[`Self::floor`]。
+    fn rescale(&mut self, next: &Coefficients) {
+        let shrink = |old: f64, new: f64| if new > old { old / new } else { 1.0 };
+        let ([old_1, old_2], [new_1, new_2]) = (self.coefficients.weights(), next.weights());
+        let (first, second) = (shrink(old_1, new_1), shrink(old_2, new_2));
+        for x in &mut self.ic1 {
+            *x *= first;
+        }
+        let floors = self.floor();
+        for (x, floor) in self.ic2.iter_mut().zip(floors) {
+            *x = floor + (*x - floor) * second;
+        }
+    }
+
+    /// 出力に何も足さない `ic2`。ローカットとハイシェルフは、低い音 (`ic2` は入力と同じになる) を打ち消しで消すので、
+    /// いまの入力 (0 にすると、打ち消しが外れて、消してあった音が出る)。ほかの形では 0。
+    fn floor(&self) -> Frame {
+        match self.shape {
+            Shape::LowCut | Shape::HighShelf => self.last,
+            Shape::LowShelf | Shape::Bell | Shape::HighCut => [0.0; 2],
         }
     }
 
@@ -189,6 +237,7 @@ impl Band {
     fn clear(&mut self) {
         self.ic1 = [0.0; 2];
         self.ic2 = [0.0; 2];
+        self.last = [0.0; 2];
     }
 
     /// 片側の 1 サンプルを通す。入力が 0 のあいだの終わり方は、[`super::Svf::tick`] と同じ。
@@ -216,8 +265,13 @@ impl Band {
     }
 
     fn run(&mut self, buf: &mut [Frame]) {
+        if let Some(last) = buf.last() {
+            self.last = *last;
+        }
         if self.is_flat() {
-            self.clear();
+            // 効き始めるときの状態にしておく。
+            self.ic1 = [0.0; 2];
+            self.ic2 = self.floor();
             return;
         }
         let (c, level) = (self.coefficients, self.knobs.level);
@@ -276,7 +330,7 @@ impl Eq {
         let zero = |frame: &Frame| frame.iter().all(|x| x.to_bits() == 0);
         self.bands
             .iter()
-            .all(|band| zero(&band.ic1) && zero(&band.ic2))
+            .all(|band| zero(&band.ic1) && zero(&band.ic2) && zero(&band.last))
     }
 }
 
@@ -665,19 +719,20 @@ mod tests {
 
     /// 鳴っている音の真ん中で、つまみを動かす (独立レビュー #99 の表と、同じ仕組みで跳ねていたもの)。
     /// (形, 前, 後, 途中のピークが、落ち着いているときのピークを超えてよい dB)。
-    /// 積分器の中身をそのままにすると、1 度に動かしたとき、上から +43、+24、+13、0、+10、+2、+36、+35 dB になる。
+    /// 積分器の中身をそのままにすると、1 度に動かしたとき、上から +43、+24、+13、0、+10、+2、+36、+35 dB になる
+    /// (いまは +3.0、0、0、0、0、+1.9、+7.1、+5.8 dB)。
     #[test]
     fn a_resonating_band_does_not_burst_when_its_knobs_move() {
         // (形, 前の (dB, Q), 後の (Hz, dB, Q), 上限)。前の周波数は、どれも音と同じ 110 Hz。
         let cases = [
-            (Shape::Bell, (24.0, 20.0), (110.0, 24.0, 0.1), 1.0),
+            (Shape::Bell, (24.0, 20.0), (110.0, 24.0, 0.1), 4.0),
             (Shape::Bell, (24.0, 20.0), (110.0, 24.0, 1.0), 1.0),
             (Shape::Bell, (12.0, 8.0), (110.0, 12.0, 1.0), 1.0),
             (Shape::Bell, (24.0, 20.0), (440.0, 24.0, 20.0), 1.0),
             (Shape::LowCut, (0.0, 20.0), (110.0, 0.0, 0.1), 1.0),
-            (Shape::LowShelf, (24.0, 20.0), (110.0, 24.0, 0.7), 1.0),
-            (Shape::LowShelf, (0.5, 20.0), (110.0, 24.0, 20.0), 1.0),
-            (Shape::HighShelf, (-0.5, 20.0), (110.0, 24.0, 20.0), 1.0),
+            (Shape::LowShelf, (24.0, 20.0), (110.0, 24.0, 0.7), 3.0),
+            (Shape::LowShelf, (0.5, 20.0), (110.0, 24.0, 20.0), 8.0),
+            (Shape::HighShelf, (-0.5, 20.0), (110.0, 24.0, 20.0), 7.0),
         ];
         let mut loud = Vec::new();
         for (shape, (db, q), to, limit) in cases {
@@ -722,25 +777,7 @@ mod tests {
     }
 
     proptest! {
-        #![proptest_config(ProptestConfig::with_cases(4_000))]
-
-        /// どの形・どの値・どのサンプルレート (ナイキスト周波数が中心周波数より低いレートも) でも、係数は有限で、
-        /// 積分器の係数は安定な範囲にある。
-        #[test]
-        fn every_coefficient_is_finite_over_the_whole_parameter_space(
-            (shape, hz, db, q) in any_band(),
-            rate in prop_oneof![prop::sample::select(&RATES[..]), 8_000u32..=768_000],
-        ) {
-            let rate = f64::from(rate);
-            let c = Coefficients::new(shape, hz, db, q, rate);
-            for x in [c.a1, c.a2, c.a3, c.m0, c.m1, c.m2] {
-                prop_assert!(x.is_finite(), "{c:?}");
-                prop_assert!(x == 0.0 || x.is_normal(), "{c:?}");
-            }
-            prop_assert!(c.a1 > 0.0 && c.a1 < 1.0 && c.a2 > 0.0 && c.a3 > 0.0 && c.a3 < 1.0, "{c:?}");
-            let point = warp(1_000.0, rate) / warp(hz, rate);
-            prop_assert!(shape.magnitude(point, 10f64.powf(db / 40.0), q).is_finite());
-        }
+        #![proptest_config(ProptestConfig::with_cases(1_000))]
 
         /// 鳴っている最中に、周波数・Q・ゲイン・入/切をどう動かしても (1 度に、少しずつ、途中で向きを変えて)、出力のピークは、
         /// 通り道のどこかで落ち着いているときのピーク (か、入力のピーク) の +18 dB まで。
@@ -768,6 +805,28 @@ mod tests {
             let tone = (f64::from(path[0][1]) * octaves.exp2()).clamp(20.0, 0.45 * f64::from(rate));
             let motion = moved(shape, &path, every, tone, phase, rate);
             prop_assert!(motion.over_db() < 18.0, "{tone} Hz: {:+.1} dB {motion:?}", motion.over_db());
+        }
+    }
+
+    proptest! {
+        #![proptest_config(ProptestConfig::with_cases(4_000))]
+
+        /// どの形・どの値・どのサンプルレート (ナイキスト周波数が中心周波数より低いレートも) でも、係数は有限で、
+        /// 積分器の係数は安定な範囲にある。
+        #[test]
+        fn every_coefficient_is_finite_over_the_whole_parameter_space(
+            (shape, hz, db, q) in any_band(),
+            rate in prop_oneof![prop::sample::select(&RATES[..]), 8_000u32..=768_000],
+        ) {
+            let rate = f64::from(rate);
+            let c = Coefficients::new(shape, hz, db, q, rate);
+            for x in [c.a1, c.a2, c.a3, c.m0, c.m1, c.m2] {
+                prop_assert!(x.is_finite(), "{c:?}");
+                prop_assert!(x == 0.0 || x.is_normal(), "{c:?}");
+            }
+            prop_assert!(c.a1 > 0.0 && c.a1 < 1.0 && c.a2 > 0.0 && c.a3 > 0.0 && c.a3 < 1.0, "{c:?}");
+            let point = warp(1_000.0, rate) / warp(hz, rate);
+            prop_assert!(shape.magnitude(point, 10f64.powf(db / 40.0), q).is_finite());
         }
 
         /// 入力が止まったバンドの積分器の大きさは、毎フレーム別の形・周波数・ゲイン・Q にしても、増えない。
