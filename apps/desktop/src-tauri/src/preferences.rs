@@ -26,6 +26,9 @@ const FORMAT: &str = "aoto-preferences";
 /// いまの版。形を変えたら上げる (古い版を読む手順を足すまで、古いファイルは既定の設定に戻る)。
 const VERSION: u32 = 1;
 
+/// 書きかけのファイルの名前を、いくつまで試すか (`.<名前>.<プロセス番号>.<0 から>.tmp`)。
+const TEMPORARY_NAMES: usize = 8;
+
 /// ファイルの中身。知らない項目があれば読まない (読み飛ばすと、次に書いたときに黙って消える)。
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -295,6 +298,65 @@ mod tests {
             .collect();
         left.sort();
         assert_eq!(left, ["preferences.json"]);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// 設定ファイルは、利用者だけが読み書きできる (0600): 書き直しても、広げない。隣に、同じ名前の書きかけ
+    /// (ほかの誰かが置いたリンクかもしれない) があっても、それには触らない: リンクの先を切り詰めず、消しもしない。
+    #[cfg(unix)]
+    #[test]
+    fn saving_keeps_the_file_private_and_never_touches_a_temporary_file_it_did_not_create() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = folder("private");
+        fs::create_dir_all(&dir).expect("dir");
+        let path = dir.join("preferences.json");
+        let preferences = Preferences::at(path.clone());
+        let mode = |path: &Path| fs::metadata(path).expect("metadata").permissions().mode() & 0o777;
+        // 新しく作るときから、0600。
+        preferences.save(&chosen()).expect("save");
+        assert_eq!(mode(&path), 0o600);
+        // 利用者が 0600 にしてあるファイルを、書き直しても、0600 のまま。
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).expect("chmod");
+        preferences.save(&AudioSettings::default()).expect("save");
+        assert_eq!(mode(&path), 0o600);
+
+        // 書きかけの名前に、別のファイルへのリンクが置いてある。
+        let victim = dir.join("victim.txt");
+        fs::write(&victim, "do not truncate me").expect("write");
+        let planted = dir.join(format!(".preferences.json.{}.0.tmp", std::process::id()));
+        std::os::unix::fs::symlink(&victim, &planted).expect("symlink");
+        preferences.save(&chosen()).expect("save");
+        assert_eq!(preferences.load().audio, chosen());
+        assert_eq!(
+            fs::read_to_string(&victim).expect("read"),
+            "do not truncate me"
+        );
+        assert!(
+            fs::symlink_metadata(&planted)
+                .expect("still there")
+                .file_type()
+                .is_symlink(),
+            "自分で作っていない書きかけを、消した"
+        );
+        assert_eq!(mode(&path), 0o600);
+        // 書きかけの名前が、どれもふさがっていたら、書けない (前のファイルは、そのまま。ふさいでいるものにも触らない)。
+        for n in 1..TEMPORARY_NAMES {
+            fs::write(
+                dir.join(format!(".preferences.json.{}.{n}.tmp", std::process::id())),
+                "busy",
+            )
+            .expect("write");
+        }
+        let error = preferences
+            .save(&AudioSettings::default())
+            .expect_err("no name left");
+        assert_eq!(error.kind(), io::ErrorKind::AlreadyExists);
+        assert_eq!(preferences.load().audio, chosen());
+        assert_eq!(
+            fs::read_dir(&dir).expect("dir").count(),
+            2 + TEMPORARY_NAMES
+        );
         let _ = fs::remove_dir_all(&dir);
     }
 
