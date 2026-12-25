@@ -29,7 +29,7 @@ test("the outbox says how many requests are unanswered and how many are queued",
 
 test("an idle outbox is idle at once; a busy one tells when it emptied and what became of each request", async () => {
   const { outbox, answer } = app();
-  await expect(outbox.idle()).resolves.toEqual({ done: 0, refused: 0, unsent: 0 });
+  await expect(outbox.idle()).resolves.toEqual({ done: 0, refused: 0, unknown: 0, unsent: 0 });
 
   const sent = [outbox.send(at(1), undo), outbox.send(at(1), undo), outbox.send(at(1), undo)];
   let settled: unknown = null;
@@ -42,16 +42,16 @@ test("an idle outbox is idle at once; a busy one tells when it emptied and what 
   expect(settled).toBeNull();
   // 2 つめが読み直しになって、3 つめは送られない。どちらも、数に入る (黙って消えない)。
   await answer(refused("stale"));
-  await expect(idle).resolves.toEqual({ done: 1, refused: 1, unsent: 1 });
+  await expect(idle).resolves.toEqual({ done: 1, refused: 1, unknown: 0, unsent: 1 });
   await expect(sent[2]).resolves.toEqual({ sent: false });
 });
 
-test("a request with no answer is counted as refused once the outbox stops waiting for it", async () => {
+test("a request with no answer is counted apart from the refused ones once the outbox stops waiting for it", async () => {
   const { outbox, advance } = app();
   void outbox.send(at(1), undo);
   const idle = outbox.idle();
   advance(10_000);
-  await expect(idle).resolves.toEqual({ done: 0, refused: 1, unsent: 0 });
+  await expect(idle).resolves.toEqual({ done: 0, refused: 0, unknown: 1, unsent: 0 });
 });
 
 test("a request made while the outbox is being watched is counted too", async () => {
@@ -61,5 +61,5 @@ test("a request made while the outbox is being watched is counted too", async ()
   const second = outbox.send(at(1), () => null);
   await answer(ok(2));
   await Promise.all([first, second]);
-  await expect(idle).resolves.toEqual({ done: 1, refused: 0, unsent: 1 });
+  await expect(idle).resolves.toEqual({ done: 1, refused: 0, unknown: 0, unsent: 1 });
 });

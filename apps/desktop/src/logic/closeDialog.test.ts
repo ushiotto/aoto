@@ -35,13 +35,31 @@ test("waiting shows how many requests are pending and can only be cancelled", ()
 });
 
 test("what was not sent or refused is counted, and closing anyway is never the default", () => {
-  const dialog = closeDialog({ phase: "unfinished", cause: "lost", unsent: 2, refused: 1 });
+  const dialog = closeDialog({ phase: "unfinished", cause: "lost", unsent: 2, refused: 1, unknown: 0 });
   expect(dialog?.lines.join("")).toContain("2 件は送っていません。1 件は断られました。");
+  expect(dialog?.lines.join("")).not.toContain("答えがありません");
   expect(dialog?.buttons).toEqual([
     { choice: "cancel", label: "閉じない", primary: true },
     { choice: "proceed", label: "それでも閉じる", primary: false },
   ]);
   expect(dialog?.escape).toBe("cancel");
+});
+
+test("an operation without an answer is not called refused", () => {
+  const dialog = closeDialog({ phase: "unfinished", cause: "lost", unsent: 0, refused: 0, unknown: 1 });
+  const text = dialog?.lines.join("") ?? "";
+  expect(text).toContain("1 件は、答えがありません (実行されたか分かりません)。");
+  expect(text).not.toContain("断られました");
+  expect(text).not.toContain("送っていません");
+});
+
+test("reading can be cancelled, and a close that stopped says why", () => {
+  const reading = closeDialog({ phase: "reading" });
+  expect([choices(reading), reading?.escape]).toEqual([["cancel"], "cancel"]);
+  const aborted = closeDialog({ phase: "aborted", reason: "保存できませんでした: disk full" });
+  expect(aborted?.title).toBe("閉じていません");
+  expect(aborted?.error).toBe("保存できませんでした: disk full");
+  expect([choices(aborted), aborted?.escape]).toEqual([["cancel"], "cancel"]);
 });
 
 test("a wait that ran out says so and offers to wait again", () => {
