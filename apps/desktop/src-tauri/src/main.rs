@@ -1,6 +1,6 @@
 //! デスクトップアプリ。フロントエンドからの依頼の入口は `execute` だけ。画面も CLI も `aoto_app::App::execute` に届く。
 //!
-//! 窓を閉じる (赤いボタン・⌘W・メニューの Quit = ⌘Q) は、ここでは閉じない: 画面に `close_requested` を知らせるだけ。
+//! 窓を閉じる (赤いボタン・⌘W・メニューの Quit = ⌘Q) は、ここでは閉じない: 画面に知らせるだけ ([`closing`])。
 //! 閉じてよいか (保存していない変更・送り終えていない操作) を決めるのは画面 (`apps/desktop/src/logic/close.ts`) で、
 //! 終えるのは、終える依頼 ([`Request::Quit`]) が通ったときだけ ([`ends_the_app`])。CLI の `aoto --live quit` も同じ依頼。
 
@@ -11,6 +11,7 @@ mod audio_control;
 mod audio_devices;
 #[cfg(test)]
 mod audio_tests;
+mod closing;
 mod preferences;
 #[cfg(test)]
 mod tests;
@@ -19,7 +20,7 @@ use std::ffi::OsString;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError, TryLockError};
 use std::time::{Duration, Instant};
 
 use aoto_app::App;
@@ -28,7 +29,7 @@ use aoto_ipc::{AudioStatus, ExternalChange, Protection, Refusal, Request, Reques
 use audio_control::Controller;
 use preferences::Preferences;
 use tauri::menu::{Menu, MenuBuilder, MenuItemBuilder, SubmenuBuilder};
-use tauri::{Emitter, Manager};
+use tauri::{Emitter, Manager, RunEvent};
 
 /// 待ちの計画を送り、戻ってきた計画を解放し、音声の流れの知らせを読む間隔。次の依頼を待たずに片づけ、
 /// デバイスがいなくなったことなどに、依頼がなくても気づくためのもの。
@@ -63,6 +64,19 @@ impl AppState {
     fn app(&self) -> MutexGuard<'_, App> {
         // 他スレッドの panic で poison されても、状態自体は 1 操作単位で一貫している。
         self.app.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// [`AppState::app`] と同じ。ただし、待つのは `limit` まで (アプリが終わる途中に使う)。
+    fn app_within(&self, limit: Duration) -> Option<MutexGuard<'_, App>> {
+        let started = Instant::now();
+        loop {
+            match self.app.try_lock() {
+                Ok(app) => return Some(app),
+                Err(TryLockError::Poisoned(poisoned)) => return Some(poisoned.into_inner()),
+                Err(TryLockError::WouldBlock) if started.elapsed() >= limit => return None,
+                Err(TryLockError::WouldBlock) => std::thread::sleep(Duration::from_millis(5)),
+            }
+        }
     }
 
     /// 音声の流れを開いて、いまの文書を鳴らす。開けなくても、アプリは音なしで動き続ける (状態に理由が残る)。
@@ -185,14 +199,8 @@ fn handle(state: &AppState, request: &Request) -> Result<View, aoto_app::Error> 
     Ok(view)
 }
 
-/// 窓を閉じる・アプリを終える操作を、画面に知らせるイベントの名前。
-const CLOSE_REQUESTED: &str = "close_requested";
-
 /// メニューの「Quit aoto」(⌘Q) の ID。
 const QUIT_MENU: &str = "quit";
-
-/// CLI に終える依頼の応答が届くのを待つ、いちばん長い時間。CLI は、応答を読むと接続を閉じる。
-const QUIT_DRAIN: Duration = Duration::from_secs(1);
 
 /// 通った依頼が、アプリを終えるものか。終えるのは、終える依頼 ([`Request::Quit`]) が通ったときだけ:
 /// 保存していない変更があるのに、捨てると書いていない依頼は、`App::execute` が断っている。
@@ -200,15 +208,8 @@ fn ends_the_app<E>(request: &Request, result: &Result<View, E>) -> bool {
     matches!(request, Request::Quit { .. }) && result.is_ok()
 }
 
-/// 窓を閉じてよいかを、画面に尋ねる。閉じるかどうかは、画面が終える依頼を送って決める。
-fn ask_to_close(handle: &tauri::AppHandle) {
-    if let Err(e) = handle.emit(CLOSE_REQUESTED, ()) {
-        report(format_args!("could not ask the window to close: {e}"));
-    }
-}
-
 /// アプリのメニュー。Tauri の既定のメニューと同じ並びで、Quit だけが違う: 既定の Quit は、何も尋ねずにプロセスを
-/// 終える (窓を閉じる知らせも来ない) ので、自前の項目にして、赤いボタンと同じ道 ([`ask_to_close`]) を通す。
+/// 終える (窓を閉じる知らせも来ない) ので、自前の項目にして、赤いボタンと同じ道 ([`closing::ask_to_close`]) を通す。
 fn menu(handle: &tauri::AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
     let quit = MenuItemBuilder::with_id(QUIT_MENU, "Quit aoto")
         .accelerator("CmdOrCtrl+Q")
@@ -260,40 +261,47 @@ fn execute(
 ) -> Result<View, Refusal> {
     let result = answer(&state, &request);
     if ends_the_app(&request, &result) {
-        app.exit(0);
+        closing::end_the_process(&app);
     }
     result
 }
 
-/// CLI の終える依頼が通ったあと、応答が CLI に届くのを待ってから、アプリを終える。
-/// 待つのは別のスレッド: ここ (依頼を実行するスレッド) が戻らないと、応答は書かれない。
-fn exit_after_the_response(handle: tauri::AppHandle) {
-    std::thread::spawn(move || {
-        if let Some(Some(server)) = handle
-            .try_state::<Option<aoto_ipc::Server>>()
-            .as_deref()
-            .map(Option::as_ref)
-        {
-            // 待ちきれなくても終える (CLI は、応答を受け取れなければ「結果は分からない」と言う)。
-            let _ = server.drain(QUIT_DRAIN);
-        }
-        handle.exit(0);
-    });
+/// CLI からの依頼を実行して、応答と、通ったあとの表示を返す。
+///
+/// 終える依頼が通ったら、応答を接続に書き終えてから `end` を 1 度呼ぶ (渡すのは、最後まで書けたか)。読まない相手を
+/// 待つのは `aoto_ipc::Limits::write_timeout` (2 秒) まで: そのときも終える (終えてよいことは、もう決まっている)。
+/// CLI は、途中で切れた応答を応答として扱わず、「結果は分からない」と言う (`aoto_ipc::call`)。
+fn reply_to_cli(
+    state: &AppState,
+    request: &Request,
+    end: impl FnOnce(bool) + Send + 'static,
+) -> (aoto_ipc::Reply, Option<View>) {
+    let result = handle(state, request);
+    let reply = aoto_ipc::Reply::new(aoto_app::response(&result));
+    if ends_the_app(request, &result) {
+        (reply.then(end), None)
+    } else {
+        (reply, result.ok())
+    }
 }
 
 /// 返ってきた `Server` を持っているあいだ、待ち受けが続く。
 fn serve_cli(handle_: tauri::AppHandle) -> Option<aoto_ipc::Server> {
     let path = aoto_ipc::socket_path();
-    let result = aoto_ipc::serve(&path, move |request| {
-        let state = handle_.state::<AppState>();
-        let result = handle(&state, &request);
-        let response = aoto_app::response(&result);
-        if ends_the_app(&request, &result) {
-            exit_after_the_response(handle_.clone());
-        } else if let Ok(view) = result {
+    let result = aoto_ipc::serve(&path, move |request: Request| {
+        let app = handle_.clone();
+        let (reply, view) = reply_to_cli(&handle_.state::<AppState>(), &request, move |complete| {
+            if !complete {
+                report(format_args!(
+                    "the command line did not read the whole answer to its quit request"
+                ));
+            }
+            closing::end_the_process(&app);
+        });
+        if let Some(view) = view {
             notify_window(&handle_, view, request);
         }
-        response
+        reply
     });
     match result {
         Ok(server) => Some(server),
@@ -342,16 +350,17 @@ fn keep_ticking(handle: tauri::AppHandle) {
 fn main() -> ExitCode {
     let result = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
+        .manage(closing::Closing::default())
         .menu(menu)
         .on_menu_event(|handle, event| {
             if event.id() == QUIT_MENU {
-                ask_to_close(handle);
+                closing::ask_to_close(handle);
             }
         })
         .on_window_event(|window, event| {
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {
                 api.prevent_close();
-                ask_to_close(window.app_handle());
+                closing::ask_to_close(window.app_handle());
             }
         })
         .setup(|app| {
@@ -375,6 +384,7 @@ fn main() -> ExitCode {
             );
             state.launch_audio();
             app.manage(state);
+            closing::listen(&handle);
             keep_the_journal_flushed(handle.clone());
             keep_ticking(handle);
             // アプリが終わるまで待ち受ける。
@@ -382,9 +392,17 @@ fn main() -> ExitCode {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![execute])
-        .run(tauri::generate_context!());
+        .build(tauri::generate_context!());
     match result {
-        Ok(()) => ExitCode::SUCCESS,
+        Ok(app) => {
+            app.run(|handle, event| {
+                // どの道から終わるときも、最後にここを通る (Dock の「終了」・ログアウトも)。
+                if let (RunEvent::Exit, Some(state)) = (event, handle.try_state::<AppState>()) {
+                    closing::leave(&state);
+                }
+            });
+            ExitCode::SUCCESS
+        }
         Err(e) => {
             report(format_args!("failed to run aoto: {e}"));
             ExitCode::FAILURE
