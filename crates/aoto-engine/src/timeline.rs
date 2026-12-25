@@ -45,7 +45,7 @@
 //! 確保するのは [`EventBuffer::new`] だけ。ほかは確保・ロック・I/O をしない。
 
 use aoto_core::{
-    Beats, Bpm, Clip, FrameRange, Note, SampleFrame, SampleRate, TempoClock, MAX_BPM,
+    BeatPosition, Beats, Bpm, Clip, FrameRange, Note, SampleFrame, SampleRate, TempoClock, MAX_BPM,
     MAX_NOTES_PER_CLIP, MIN_SAMPLE_RATE_HZ, TICKS_PER_BEAT,
 };
 
@@ -97,6 +97,28 @@ impl Timeline {
             bpm,
             frame_ticks: whole_ticks_per_frame(sample_rate, bpm),
         }
+    }
+
+    /// フレーム `at` の頭が `position` の時計 (`at` を起点にする。[`retempo`](Self::retempo) の直後と同じ形)。
+    /// 別のサンプルレートの時計が止まった位置 ([`position_at`](Self::position_at)) から、続けるときに使う。
+    #[must_use]
+    pub fn anchored(
+        sample_rate: SampleRate,
+        bpm: Bpm,
+        at: SampleFrame,
+        position: BeatPosition,
+    ) -> Self {
+        Self {
+            clock: TempoClock::anchored(bpm, sample_rate, at, position),
+            bpm,
+            frame_ticks: whole_ticks_per_frame(sample_rate, bpm),
+        }
+    }
+
+    /// フレームの頭での位置を、tick に満たない端数まで。起点より前のフレームは、起点の位置になる。
+    #[must_use]
+    pub fn position_at(&self, frame: SampleFrame) -> BeatPosition {
+        self.clock.position_at(frame)
     }
 
     /// 1 フレームに必ず入る tick 数 (端数は切り捨て)。どのフレームが受け持つ tick も、この数か、それより 1 多い

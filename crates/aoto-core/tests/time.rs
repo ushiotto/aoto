@@ -761,3 +761,46 @@ fn frames_since_an_event_before_the_change_use_the_new_tempo() {
     );
     assert_eq!(clock.frames_since(Beats::whole(3), change), 0);
 }
+
+proptest! {
+    /// 時計が止まった位置 (`position_at`) を、別のサンプルレート・別のテンポの時計に渡して (`anchored`) 続けても、
+    /// 位置は進まず、遅れも 1 tick に満たない: 渡した直後の拍は、止まった拍ちょうど (その拍より前のイベントを、
+    /// もう 1 度含むことがない)。そこから先は、「止まった位置 + 進んだぶん」の有理数の切り捨て (別の式) と、
+    /// 1 tick も離れない。
+    #[test]
+    fn a_position_handed_to_a_clock_of_another_rate_neither_jumps_nor_drifts(
+        from_hz in prop::sample::select(RATES.to_vec()),
+        to_hz in prop::sample::select(RATES.to_vec()),
+        before in micro_bpm(),
+        after in micro_bpm(),
+        stopped in 0u64..40_000_000,
+        at in 0u64..40_000_000,
+        probe in 0u64..400_000,
+    ) {
+        let old = TempoClock::constant(from_micro(before), rate(from_hz));
+        let position = old.position_at(SampleFrame::new(stopped));
+        prop_assert_eq!(position.beats(), old.beats_at(SampleFrame::new(stopped)));
+        let new = TempoClock::anchored(from_micro(after), rate(to_hz), SampleFrame::new(at), position);
+        // 渡した直後: 止まった拍ちょうど。起点より前のフレームも、その拍。
+        prop_assert_eq!(new.beats_at(SampleFrame::new(at)), position.beats());
+        prop_assert_eq!(new.beats_at(SampleFrame::new(at / 2)), position.beats());
+        prop_assert_eq!(new.origin(), SampleFrame::new(at));
+        // 止まった拍のイベントは、渡した先の最初のフレームで起きる (もう済んだ拍は、どのフレームにも入らない)。
+        prop_assert_eq!(new.frame_at(position.beats()), SampleFrame::new(at));
+        // 進んだ先: 止まった位置 (有理数) + 進んだフレーム × 新しいテンポ。
+        let speed = |micro: u32| u128::from(TICKS_PER_BEAT) * u128::from(micro);
+        let (old_span, new_span) = (60_000_000 * u128::from(from_hz), 60_000_000 * u128::from(to_hz));
+        let exact = (u128::from(stopped) * speed(before) * new_span + u128::from(probe) * speed(after) * old_span)
+            / (old_span * new_span);
+        let found = u128::from(new.beats_at(SampleFrame::new(at + probe)).ticks());
+        prop_assert!(found <= exact && exact - found <= 1, "{found} tick、正確には {exact} tick");
+        // 何度渡し直しても (何度開き直しても)、遅れは 1 tick に届かない (1 度に失うのは、1 tick の何兆分の 1)。
+        let frame = SampleFrame::new(at + probe);
+        let mut handed = new.clone();
+        for _ in 0..200 {
+            handed = TempoClock::anchored(from_micro(after), rate(to_hz), frame, handed.position_at(frame));
+        }
+        let (ahead, behind) = (new.beats_at(frame.saturating_add(7)).ticks(), handed.beats_at(frame.saturating_add(7)).ticks());
+        prop_assert!(behind <= ahead && ahead - behind <= 1);
+    }
+}

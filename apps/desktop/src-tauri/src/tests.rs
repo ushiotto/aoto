@@ -3,8 +3,11 @@
 //!
 //! 音声デバイスのスレッドで動くもの (`audio::Renderer::fill`、`audio::Faults::record`) は、アプリが実際に
 //! コールバックに渡すものを `assert_no_alloc` の中で呼ぶ: 確保か解放が起きると、その場でプロセスが止まる
-//! (解放でも止まることは `aoto-harness/tests/realtime_guard.rs`)。落ちたら、確保を `audio::Output::open` か
-//! 制御側 (`audio::Feed::publish`) へ移す。
+//! (解放でも止まることは `aoto-harness/tests/realtime_guard.rs`)。落ちたら、確保を `audio::Renderer::new` か
+//! 制御側 (`audio_control::Controller`) へ移す。テスト用のデバイスの層 (`audio_devices::mock`) の `pump` も、
+//! コールバックの中身を `assert_no_alloc` の中で呼ぶ。
+//!
+//! 音声の設定と立て直しの検査は `audio_tests.rs`。
 
 use std::path::PathBuf;
 
@@ -14,15 +17,27 @@ use aoto_engine::Engine;
 use aoto_ipc::{Expected, FailureKind, Request, View};
 use assert_no_alloc::{assert_no_alloc, AllocDisabler};
 
+use super::audio_control::Controller;
+use super::audio_devices::mock::{device, Mock};
+use super::preferences::Preferences;
 use super::{answer, audio, handle, AppState};
 
 #[global_allocator]
 static ALLOCATOR: AllocDisabler = AllocDisabler;
 
-/// 起動直後と同じ状態 (`main` が作るもの) と、音声スレッドが計画を受け取る口。デバイスは開かない。
-fn state() -> (AppState, audio::Output) {
-    let (feed, output) = audio::feed();
-    (AppState::starting_from(Session::demo(), feed), output)
+/// 起動直後と同じ状態 (`main` が作るもの) と、テスト用のデバイスの層。本物のデバイスは開かない。
+/// 流れは、`devices` の先頭 (システムの既定の出力) で動いている。
+fn state_with(devices: Vec<aoto_ipc::AudioDevice>) -> (AppState, Mock) {
+    let mock = Mock::with(devices);
+    let audio = Controller::new(mock.clone(), Preferences::nowhere(), || 0);
+    let state = AppState::starting_from(Session::demo(), audio);
+    state.launch_audio();
+    (state, mock)
+}
+
+/// 48 kHz・2 チャンネルのデバイスで動いている状態。
+fn state() -> (AppState, Mock) {
+    state_with(vec![device("mock:a")])
 }
 
 fn dispatch(command: Command) -> Request {
@@ -38,18 +53,18 @@ fn temp(name: &str) -> PathBuf {
 }
 
 /// 音声スレッドが次のコールバックで鳴らす計画。
-fn live(output: &mut audio::Output) -> RenderPlan {
-    output.latest().expect("a plan").clone()
+fn live(output: &mut Mock) -> RenderPlan {
+    output.latest().expect("a plan")
 }
 
 /// `project` を `runtime` が鳴らしているもので鳴らす計画 (世代は `generation`)。
-/// デバイスを開いていないので、レートは仮の 48 kHz。
+/// レートは、テスト用のデバイスの 48 kHz。
 fn plan_of(generation: Generation, project: &Project, runtime: &Runtime) -> RenderPlan {
     RenderPlan::new(generation, project, runtime, 48_000)
 }
 
 /// 音声スレッドが鳴らす計画が、画面に返した `view` のものであること。返すのは、その計画の世代。
-fn assert_sounds_like(output: &mut audio::Output, view: &View) -> Generation {
+fn assert_sounds_like(output: &mut Mock, view: &View) -> Generation {
     let live = live(output);
     assert_eq!(
         live,
@@ -193,9 +208,9 @@ fn a_burst_of_requests_leaves_the_audio_thread_on_the_last_state() {
             output.latest();
         }
     }
-    // コールバックと、片づけの刻み (アプリでは音声用スレッドが 50 ms ごとに呼ぶ) がもう 1 度ずつ来れば、最後の状態になる。
+    // コールバックと、片づけの刻み (アプリでは 50 ms ごとに呼ぶ) がもう 1 度ずつ来れば、最後の状態になる。
     output.latest();
-    output.reclaim();
+    state.tick_audio();
     assert_sounds_like(&mut output, &last);
 }
 
@@ -227,12 +242,16 @@ fn laid_out(stereo: &[f32], channels: usize) -> Vec<u32> {
 /// アプリがデバイスのコールバックに渡す中身そのもの (`Renderer::fill`) は、確保も解放もしない:
 /// 最初の呼び出し (計画を受け取る)、4096 フレームを超えるバッファ (分けて書く)、計画が替わった直後の呼び出しでも、
 /// 1・2・6 チャンネルのどれでも。書かれる音は、エンジンに 1 度に書かせたものを、チャンネルに割り当てたもの。
+/// (`Mock::pump` が、コールバックの中身を `assert_no_alloc` の中で呼ぶ。)
 #[test]
 fn the_device_callback_body_never_allocates_or_frees_for_any_channel_layout() {
-    for channels in [1usize, 2, 6] {
-        let (state, output) = state();
+    for channels in [1u16, 2, 6] {
+        let (state, mock) = state_with(vec![aoto_ipc::AudioDevice {
+            channels,
+            ..device("mock:a")
+        }]);
         handle(&state, &dispatch(Command::SceneLaunch { scene: 3.into() })).expect("launch");
-        let (mut renderer, upkeep) = output.open(audio::DEFAULT_SAMPLE_RATE, channels);
+        let channels = usize::from(channels);
         let first_plan = {
             // App の Mutex は 1 度だけ取る (同じ文で 2 度取ると、自分を待って止まる)。
             let app = state.app();
@@ -251,17 +270,9 @@ fn the_device_callback_body_never_allocates_or_frees_for_any_channel_layout() {
             audio::MAX_BLOCK_FRAMES + 1,
             10_000,
         ];
-        let mut buffers: Vec<Vec<f32>> = sizes
-            .iter()
-            .map(|frames| vec![1.0f32; frames * channels])
-            .collect();
-        assert_no_alloc(|| {
-            for buffer in &mut buffers {
-                renderer.fill(buffer);
-            }
-        });
         let mut from = 0;
-        for (frames, buffer) in sizes.into_iter().zip(&buffers) {
+        for frames in sizes {
+            let buffer = mock.pump(frames).expect("a running stream");
             let heard: Vec<u32> = buffer.iter().map(|sample| sample.to_bits()).collect();
             assert_eq!(
                 heard,
@@ -282,10 +293,9 @@ fn the_device_callback_body_never_allocates_or_frees_for_any_channel_layout() {
                 }
             };
             let view = handle(&state, &dispatch(command)).expect("edit");
-            let mut buffer = vec![1.0f32; 5_000 * channels];
-            assert_no_alloc(|| renderer.fill(&mut buffer));
+            let buffer = mock.pump(5_000).expect("a running stream");
             // 古い計画を片づけるのは、制御側。
-            upkeep.tick(|message| panic!("エラーは起きていないはず: {message}"));
+            state.tick_audio();
             assert!(buffer.iter().any(|sample| *sample != 0.0));
             if round == 19 {
                 // 最後の計画 (テンポ 119) で鳴っている。
@@ -298,96 +308,110 @@ fn the_device_callback_body_never_allocates_or_frees_for_any_channel_layout() {
 /// 計画がまだ 1 つも届いていない (か、レートが合わない) あいだ、コールバックは無音を書く。確保も解放もしない。
 #[test]
 fn the_device_callback_body_writes_silence_without_a_plan() {
-    let (_feed, output) = audio::feed();
-    let (mut renderer, _upkeep) = output.open(44_100, 2);
-    let mut buffer = vec![1.0f32; 9_000 * 2];
-    assert_no_alloc(|| renderer.fill(&mut buffer));
-    assert!(buffer.iter().all(|sample| sample.to_bits() == 0));
+    use aoto_engine::exchange::{exchange, Capacity};
+
+    let located = audio::Located {
+        frame: aoto_core::SampleFrame::ZERO,
+        position: None,
+    };
+    let silence = |renderer: &mut audio::Renderer| {
+        let mut buffer = vec![1.0f32; 9_000 * 2];
+        assert_no_alloc(|| renderer.fill(&mut buffer));
+        assert!(buffer.iter().all(|sample| sample.to_bits() == 0));
+    };
+    // まだ 1 つも届いていない。
+    let (_sender, receiver) = exchange::<RenderPlan>(Capacity::MIN);
+    let link = std::sync::Arc::new(audio::Link::at(located));
+    let (mut renderer, _returned) =
+        audio::Renderer::new(receiver, 44_100, 2, std::sync::Arc::clone(&link));
+    silence(&mut renderer);
+    assert_eq!(
+        link.position(),
+        located,
+        "鳴らしていないあいだ、位置は進まない"
+    );
+
+    // 48 kHz のための計画は、44.1 kHz のエンジンでは鳴らさない。
+    let (mut sender, receiver) = exchange(Capacity::MIN);
+    let session = Session::demo();
+    let playing = Runtime::launching(session.project(), &[aoto_core::Launch::Scene(3.into())])
+        .expect("launch");
+    sender.send(plan_of(Generation::FIRST, session.project(), &playing));
+    let (mut renderer, _returned) = audio::Renderer::new(receiver, 44_100, 2, link);
+    silence(&mut renderer);
 }
 
-/// エラーのコールバックの中身 (`Faults::record`) は、数えるだけ: 確保も解放も、書式化も I/O もしない。
-/// 書くのは制御側の刻みで、たまったエラーを種類ごとに 1 度ずつ。書いたものは、2 度書かない。
+/// エラーのコールバックの中身 (cpal のエラーの種類を取り出して `Faults::record`) は、数えるだけ: 確保も解放も、
+/// 書式化も I/O もしない。読むのは制御側の刻みで、読んだものは、2 度読まない。
 #[test]
-fn stream_errors_are_counted_on_the_audio_thread_and_printed_once_by_the_control_side() {
+fn stream_errors_are_counted_on_the_audio_thread_and_read_once_by_the_control_side() {
+    use super::audio_devices::fault_of;
     use cpal::ErrorKind;
 
-    let (_feed, output) = audio::feed();
-    let (_renderer, upkeep) = output.open(audio::DEFAULT_SAMPLE_RATE, 2);
-    let faults = upkeep.faults();
-    let printed = |upkeep: &audio::Upkeep| {
-        let mut lines = Vec::new();
-        upkeep.tick(|message| lines.push(message.to_string()));
-        lines
-    };
-    assert_eq!(printed(&upkeep), [""; 0]);
+    let faults = audio::Faults::default();
+    assert_eq!(faults.take(), audio::Signals::default());
 
     // 音声デバイスのスレッドから来るエラー (処理が間に合わなかった) は、文を持たない。アプリがコールバックに渡す
     // 閉包と同じこと (種類を取り出して数え、エラーを捨てる) を、確保も解放もせずにできる。
     assert_no_alloc(|| {
         for _ in 0..3 {
             let error = cpal::Error::new(ErrorKind::Xrun);
-            faults.record(error.kind());
+            faults.record(fault_of(error.kind()));
             drop(error);
         }
-        faults.record(ErrorKind::DeviceNotAvailable);
+        faults.record(fault_of(ErrorKind::DeviceNotAvailable));
     });
     assert_eq!(
-        printed(&upkeep),
-        [
-            format!("audio stream error: {} (3 times)", ErrorKind::Xrun),
-            format!("audio stream error: {}", ErrorKind::DeviceNotAvailable),
-        ]
+        faults.take(),
+        audio::Signals {
+            xruns: 3,
+            lost: 1,
+            ..audio::Signals::default()
+        }
     );
-    assert_eq!(printed(&upkeep), [""; 0], "同じエラーを 2 度書かない");
-
-    assert_no_alloc(|| faults.record(ErrorKind::Xrun));
     assert_eq!(
-        printed(&upkeep),
-        [format!("audio stream error: {}", ErrorKind::Xrun)]
+        faults.take(),
+        audio::Signals::default(),
+        "同じ知らせを 2 度読まない"
+    );
+
+    // cpal の種類と、知らせの種類の対応。
+    assert_no_alloc(|| {
+        faults.record(fault_of(ErrorKind::StreamInvalidated));
+        faults.record(fault_of(ErrorKind::DeviceChanged));
+        faults.record(fault_of(ErrorKind::DeviceBusy));
+        faults.record(fault_of(ErrorKind::BackendError));
+    });
+    assert_eq!(
+        faults.take(),
+        audio::Signals {
+            xruns: 0,
+            lost: 0,
+            config_changed: 1,
+            default_changed: 1,
+            permission_denied: 0,
+            other: 2,
+        }
     );
 }
 
-/// デバイスが開く前に (仮の 48 kHz で) 作った計画は、44.1 kHz のデバイスでは鳴らない。レートが分かったときに
-/// いまの文書を送り直すと、鳴る。レートが仮のものと同じなら、送り直さない。
+/// 計画は、開いたデバイスのレートで作られる: 44.1 kHz のデバイスでも、最初のコールバックから鳴る
+/// (前は、仮の 48 kHz で作った計画を、レートが分かってから送り直していた)。
 #[test]
-fn a_device_rate_learned_late_republishes_the_current_document() {
-    // 44.1 kHz のデバイス: 起動 (文書を開く、再生を始める) のほうが先に済んでいる。
-    let (state, output) = state();
+fn the_plan_is_made_at_the_rate_of_the_device_that_was_opened() {
+    let (state, mut mock) = state_with(vec![aoto_ipc::AudioDevice {
+        sample_rate: 44_100,
+        ..device("mock:a")
+    }]);
+    assert_eq!(live(&mut mock).sample_rate().hz(), 44_100);
     let view = handle(&state, &dispatch(Command::SceneLaunch { scene: 3.into() })).expect("launch");
-    let (mut renderer, upkeep) = output.open(44_100, 2);
-    let mut buffer = vec![1.0f32; 2_048];
-    renderer.fill(&mut buffer);
-    assert!(
-        buffer.iter().all(|sample| *sample == 0.0),
-        "48 kHz のための計画は、44.1 kHz のエンジンでは鳴らさない"
+    let plan = live(&mut mock);
+    assert_eq!(
+        plan,
+        RenderPlan::new(plan.generation(), &view.project, &view.runtime, 44_100)
     );
-
-    assert!(upkeep.rate_determined(44_100), "送り直しが要る");
-    state.app().republish();
-    renderer.fill(&mut buffer);
-    assert!(
-        buffer.iter().any(|sample| *sample != 0.0),
-        "送り直した計画は、デバイスのレートで作られていて、鳴る"
-    );
-    assert!(!upkeep.rate_determined(44_100), "もう合っている");
-    // 送り直しても、文書は変わらない。そのあとの依頼の計画も、デバイスのレートで作られる。
-    assert_eq!(handle(&state, &Request::Show).expect("show"), view);
-    handle(&state, &dispatch(Command::TempoSet { bpm: 90.0 })).expect("tempo");
-    renderer.fill(&mut buffer);
+    let buffer = mock.pump(2_048).expect("a running stream");
     assert!(buffer.iter().any(|sample| *sample != 0.0));
-
-    // 仮のレートと同じ 48 kHz のデバイス: 送り直さなくても鳴る。
-    let (state, output) = self::state();
-    handle(&state, &dispatch(Command::SceneLaunch { scene: 3.into() })).expect("launch");
-    let (mut renderer, upkeep) = output.open(audio::DEFAULT_SAMPLE_RATE, 2);
-    assert!(!upkeep.rate_determined(audio::DEFAULT_SAMPLE_RATE));
-    renderer.fill(&mut buffer);
-    assert!(buffer.iter().any(|sample| *sample != 0.0));
-
-    // まだ 1 つも送っていない (文書を開く前にデバイスが開いた) ときは、送り直しを頼む。
-    let (_feed, output) = audio::feed();
-    let (_renderer, upkeep) = output.open(audio::DEFAULT_SAMPLE_RATE, 2);
-    assert!(upkeep.rate_determined(audio::DEFAULT_SAMPLE_RATE));
 }
 
 /// 画面に返す断りは、種類つき。前提 (見ていた文書と revision) が違った依頼は `stale` で、何も変えない。

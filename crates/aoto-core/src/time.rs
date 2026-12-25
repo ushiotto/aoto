@@ -106,6 +106,44 @@ impl SampleFrame {
     }
 }
 
+/// 拍の上の位置を、tick に満たない端数まで持つもの。
+///
+/// サンプルレートの違う時計のあいだで、位置を受け渡すときに使う (音声デバイスを開き直すとき): フレームの頭の拍は、
+/// tick ちょうどとは限らない。端数を捨てて渡すと、渡すたびに 1 tick 未満ずつ遅れる。
+/// [`TempoClock::position_at`] が作り、[`TempoClock::anchored`] が受け取る。
+///
+/// `beats` より前の拍のイベントは、もう起きている。`beats` ちょうどの拍のイベントは、まだ起きていない
+/// (イベントは、その拍を含むフレームで起きる)。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
+pub struct BeatPosition {
+    beats: Beats,
+    /// tick に満たない端数 (2^64 分のいくつか)。
+    fraction: u64,
+}
+
+impl BeatPosition {
+    /// 拍 0 ちょうど。
+    pub const START: Self = Self::new(Beats::ZERO, 0);
+
+    /// `beats` と、tick に満たない端数 `fraction` (2^64 分のいくつか)。
+    #[must_use]
+    pub const fn new(beats: Beats, fraction: u64) -> Self {
+        Self { beats, fraction }
+    }
+
+    /// tick 未満を切り捨てた拍。
+    #[must_use]
+    pub const fn beats(self) -> Beats {
+        self.beats
+    }
+
+    /// tick に満たない端数 (2^64 分のいくつか)。
+    #[must_use]
+    pub const fn fraction(self) -> u64 {
+        self.fraction
+    }
+}
+
 /// 拍で測った位置または長さ。1 拍は 4 分音符。
 ///
 /// 中身は整数の tick (1 拍 = [`TICKS_PER_BEAT`])。浮動小数の拍を足し込むと誤差がたまり、
@@ -682,6 +720,46 @@ impl TempoClock {
                 remainder: 0,
             },
             tail: Vec::new(),
+        }
+    }
+
+    /// フレーム `at` の頭が `position` で、そこから先がテンポ `bpm` の時計。`at` より前のことは持たない
+    /// (`at` より前のフレームは、`at` の拍になる。[`retempo`](Self::retempo) の直後と同じ形)。
+    ///
+    /// 別の時計 (サンプルレートが違ってもよい) の [`position_at`](Self::position_at) を渡せば、その位置から続く:
+    /// `beats_at(at)` は `position.beats()` ちょうどで、端数は、この時計の細かさ (1 tick の
+    /// `60,000,000 × サンプルレート` 分の 1) に切り捨てる。進むことはない。
+    /// メモリを確保しないので、音声スレッドでも作れる。
+    #[must_use]
+    pub fn anchored(
+        bpm: Bpm,
+        sample_rate: SampleRate,
+        at: SampleFrame,
+        position: BeatPosition,
+    ) -> Self {
+        let mut clock = Self::constant(bpm, sample_rate);
+        clock.head.tick = position.beats.0;
+        clock.head.frame = at.0;
+        // fraction < 2^64 なので、frames_per_span より小さい。
+        clock.head.remainder =
+            saturate((u128::from(position.fraction) * u128::from(clock.frames_per_span)) >> 64);
+        clock
+    }
+
+    /// フレームの頭での位置を、tick に満たない端数まで。時計の頭より前のフレームは、頭の位置になる。
+    /// メモリを確保しない。
+    #[must_use]
+    pub fn position_at(&self, frame: SampleFrame) -> BeatPosition {
+        let count = self
+            .tail
+            .partition_point(|segment| segment.frame <= frame.0);
+        let segment = self.segment(count);
+        let progress = segment.progress(frame.0.saturating_sub(segment.frame));
+        let span = u128::from(self.frames_per_span);
+        BeatPosition {
+            beats: Beats(segment.tick.saturating_add(saturate(progress / span))),
+            // progress % span < span <= 2^64 なので、64 ビットずらしても u128 に収まり、商は 2^64 より小さい。
+            fraction: saturate(((progress % span) << 64) / span),
         }
     }
 

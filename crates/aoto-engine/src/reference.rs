@@ -61,6 +61,7 @@ impl Engine {
         });
         let timeline = clock(
             &mut self.timeline,
+            self.anchor,
             self.rate,
             self.frame,
             Bpm::clamped(project.tempo),

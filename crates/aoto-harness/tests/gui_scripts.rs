@@ -15,6 +15,9 @@ use serde_json::{json, Value};
 
 const UPDATE_ENV: &str = "AOTO_UPDATE_GUI_SCRIPTS";
 
+/// 音声の台本。`apps/desktop/src-tauri/src/audio_tests.rs` が、同じ決まり (モデルから作る。手で書き換えない) で作り、検査する。
+const AUDIO_SCRIPT: &str = "audio.ts";
+
 /// 画面の操作 1 つ。そのときのプロジェクトを見て、画面が送る `Command` (対象は ID で指す) を作る。
 type Step = Box<dyn Fn(&Project) -> Command>;
 
@@ -308,6 +311,8 @@ fn there_is_no_gui_script_without_a_case() {
         .expect("apps/desktop/visual/scripts")
         .flatten()
         .map(|entry| entry.file_name().to_string_lossy().into_owned())
+        // 音声の台本は、アプリ本体の音声の持ち主が作る (ここからは、アプリ本体に依存できない)。
+        .filter(|name| name != AUDIO_SCRIPT)
         .collect();
     found.sort();
     let mut expected: Vec<String> = files().into_iter().map(|(name, _)| name).collect();

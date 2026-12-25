@@ -1,187 +1,272 @@
-//! 既定の出力デバイスへのリアルタイム再生と、そこへ計画 (`RenderPlan`) を渡す口。
+//! 音声デバイスのスレッドで動くもの: データのコールバックの中身 ([`Renderer::fill`]) と、エラーのコールバックの中身
+//! ([`Faults::record`])。
 //!
 //! ```text
-//!  制御側 (App::execute の中の publish)            音声デバイスのコールバック
+//!  制御側 (audio_control::Controller。App の Mutex の中)        音声デバイスのコールバック
 //!
-//!  Feed::publish(&Document)
-//!    Planner::plan ── 計画を作る (確保はここ)
-//!    Sender::send ──────────▶ exchange ──────────▶ Renderer::fill
-//!    (戻ってきた古い計画を解放) ◀────────────────────  Receiver::latest ─▶ Engine::render
-//!                                                    (古い計画を返す。解放しない)
-//!                                                 エラーのコールバック
-//!  音声用スレッド (流れを持ち続けるだけ)                Faults::record (種類ごとに数えるだけ)
-//!    RECLAIM_INTERVAL ごとに Upkeep::tick                 │
-//!      Sender::reclaim (待ちの計画を送り、戻ってきた計画を解放する)
-//!      Faults::report ◀──────────────────────────────────┘ (ここで文にして、標準エラーに書く)
+//!  Planner::plan ── 計画を作る (確保はここ)
+//!  Sender::send ──────────▶ exchange ──────────▶ Renderer::fill
+//!  (戻ってきた古い計画を解放) ◀───────────────────  Receiver::latest ─▶ Engine::render
+//!                                                 (古い計画を返す。解放しない)
+//!  Link::position (止まったと確かめてから読む) ◀──  再生位置を書く (フレームと拍)
+//!  Link::ask_to_stop ───────────────────────────▶ 次のコールバックが、持っているものを返して、答える
+//!  Returned::reclaim (エンジンと受け口を解放) ◀───  handback ── Link::stopped
+//!                                               エラーのコールバック
+//!  Faults::take (刻みで読む) ◀──────────────────  Faults::record (種類ごとに数えるだけ)
 //! ```
 //!
-//! 音声デバイスのスレッドで動くのは [`Renderer::fill`] と [`Faults::record`] だけ。どちらも、待たず、確保せず、解放せず、
-//! 書式化も I/O もしない (`tests.rs` が、`assert_no_alloc` の中で呼んで確かめる)。
+//! どちらも、待たず、確保せず、解放せず、書式化も I/O もしない (`tests.rs` と `audio_control` のテストが、
+//! `assert_no_alloc` の中で呼んで確かめる。流れを開き直したあとのものも、止めるときのものも)。
 //!
-//! 受け渡しの決まり (速く送ったとき、列がいっぱいのとき、終わるとき) は `aoto_engine::exchange` の先頭のコメント。
+//! # 流れを止めるとき
+//!
+//! デバイスの層は、流れの取っ手を捨てても、コールバックをすぐ壊すとは限らない (cpal は、既定の出力を見張るスレッドが
+//! 流れの最後の参照を持っていることがあり、そのあいだ、コールバックは呼ばれ続け、あとでそのスレッドが壊す)。
+//! だから、「取っ手を捨てた」を「止まった」とは見なさない:
+//!
+//! 1. 制御側が、止めるよう頼む ([`Link::ask_to_stop`])。
+//! 2. コールバックは、頼まれたあとの最初の呼び出しで、持っているもの (エンジン、計画の受け口) を制御側へ返し
+//!    ([`aoto_engine::exchange::handback`])、止まったと答える。そのあとは、無音を書くだけ。コールバックが呼ばれないまま
+//!    壊されるときは、壊されるとき ([`Renderer`] の `Drop`) に、同じことをする。
+//! 3. 制御側は、答えを確かめてから ([`Link::stopped`])、返ってきたものを自分で解放し ([`Returned::reclaim`])、
+//!    再生位置を読む。次の流れを開くのは、そのあと。
+//!
+//! 答えたあとのコールバックは、何も持っていない: デバイスの層が、いつ・どのスレッドで壊しても、そこでは確保も解放も
+//! 起きない (制御側が [`Link`] と [`Returned`] を、デバイスの層が手放すまで持っておく)。
+//!
+//! 流れ 1 つにつき、受け渡しの対 (`exchange`)・エンジン・[`Link`] を 1 組作る。流れを止めたら、どれも使い回さない
+//! (`aoto_engine::exchange` の先頭のコメント「終わるとき」)。
 
-use std::sync::atomic::{AtomicU32, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
-use std::time::Duration;
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
+use std::sync::Arc;
 
-use aoto_app::Document;
-use aoto_core::SampleRate;
-use aoto_engine::exchange::{exchange, Capacity, Receiver, Sender};
-use aoto_engine::plan::{Planner, RenderPlan};
+use aoto_core::{BeatPosition, Beats, SampleFrame};
+use aoto_engine::exchange::{handback, Giver, Receiver, Taker};
+use aoto_engine::plan::RenderPlan;
 use aoto_engine::Engine;
-use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
-use cpal::ErrorKind;
 
 /// 1 回の render に渡す最大フレーム数 (作業用バッファの大きさ)。
 pub const MAX_BLOCK_FRAMES: usize = 4096;
 
-/// 音声スレッドの手もとに同時に置ける計画の数。コールバック 1 回のあいだに通る依頼がこれより多いと、
-/// あふれたぶんは制御側で待ち、いちばん新しいものだけが次に送られる。
-const PLAN_CAPACITY: Capacity = Capacity::of::<16>();
+/// 時計がまだない (拍が決まっていない) ことを表す、[`Position`] の拍の値。
+const NO_CLOCK: u64 = u64::MAX;
 
-/// デバイスが開くまで (か、開けなかったとき) に仮定するサンプルレート。
-pub const DEFAULT_SAMPLE_RATE: u32 = 48_000;
-
-/// 待ちの計画を送り、戻ってきた計画を解放し、たまったエラーを書く間隔。次の依頼を待たずに片づけるためのもの。
-const RECLAIM_INTERVAL: Duration = Duration::from_millis(50);
-
-/// 計画を送る口。制御側 (`publish`) と、片づけの刻み (音声用スレッド) が分け合う。
-type SharedSender = Arc<Mutex<Sender<RenderPlan>>>;
-
-fn lock(sender: &SharedSender) -> MutexGuard<'_, Sender<RenderPlan>> {
-    // 持ったまま panic しても、送る口の中身は 1 操作単位で一貫している。
-    sender.lock().unwrap_or_else(PoisonError::into_inner)
+/// 再生位置。音声スレッドがコールバックのたびに書き、制御側が、流れが止まったと確かめたあとで読む
+/// (止まったあとは、もう書かれない)。
+#[derive(Debug)]
+struct Position {
+    /// 次のブロックの先頭のフレーム。
+    frame: AtomicU64,
+    /// 次のブロックの先頭の拍 (tick)。エンジンの時計がまだなければ [`NO_CLOCK`]。
+    ticks: AtomicU64,
+    /// 次のブロックの先頭の拍の、tick に満たない端数 ([`BeatPosition::fraction`])。
+    fraction: AtomicU64,
 }
 
-/// 制御側と音声用スレッドが分け合う、サンプルレートの覚え書き。
-#[derive(Debug, Default)]
-struct Rates {
-    /// デバイスのサンプルレート (Hz)。まだ分からなければ 0。
-    device: AtomicU32,
-    /// 最後に送った計画のサンプルレート (Hz)。まだ 1 つも送っていなければ 0。
-    planned: AtomicU32,
+/// 読み出した再生位置。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Located {
+    pub frame: SampleFrame,
+    /// 拍 (tick に満たない端数まで)。これより前の拍のイベントは、もう起きている。
+    /// エンジンがまだ 1 度も鳴らしていなければ `None` (拍は、鳴らし始めるときのテンポで、頭から数える)。
+    pub position: Option<BeatPosition>,
 }
 
-/// 制御側の口。変更が通るたびに、計画を作って音声スレッドへ送る。
-pub struct Feed {
-    planner: Planner,
-    sender: SharedSender,
-    rates: Arc<Rates>,
-}
-
-/// 音声スレッドの側に渡すもの。
-pub struct Output {
-    receiver: Receiver<RenderPlan>,
-    sender: SharedSender,
-    rates: Arc<Rates>,
-}
-
-/// 受け渡しの口を作る。`Feed` は `App` の `publish` に、`Output` は [`start`] に渡す。
-pub fn feed() -> (Feed, Output) {
-    let (sender, receiver) = exchange(PLAN_CAPACITY);
-    let sender = Arc::new(Mutex::new(sender));
-    let rates = Arc::new(Rates::default());
-    (
-        Feed {
-            planner: Planner::new(DEFAULT_SAMPLE_RATE),
-            sender: Arc::clone(&sender),
-            rates: Arc::clone(&rates),
-        },
-        Output {
-            receiver,
-            sender,
-            rates,
-        },
-    )
-}
-
-impl Feed {
-    /// `document` のいまの状態を鳴らす計画を作って、音声スレッドへ送る。待たない
-    /// (`App` の `Mutex` を持ったまま呼ばれる)。古い計画は、音声スレッドが手放したあと、ここで解放する。
-    ///
-    /// 計画は、デバイスのサンプルレートで作る。まだ分かっていなければ [`DEFAULT_SAMPLE_RATE`] で作り、
-    /// 分かったときに違っていれば、音声用スレッドがもう 1 度ここを呼ばせる ([`Upkeep::rate_determined`])。
-    pub fn publish(&mut self, document: &Document) {
-        let rate = match self.rates.device.load(Ordering::Acquire) {
-            0 => DEFAULT_SAMPLE_RATE,
-            rate => rate,
-        };
-        if self.planner.sample_rate() != SampleRate::clamped(rate) {
-            self.planner = Planner::new(rate);
+impl Position {
+    fn at(located: Located) -> Self {
+        let position = located.position;
+        Self {
+            frame: AtomicU64::new(located.frame.get()),
+            ticks: AtomicU64::new(position.map_or(NO_CLOCK, |position| position.beats().ticks())),
+            fraction: AtomicU64::new(position.map_or(0, BeatPosition::fraction)),
         }
-        let session = document.session();
-        let plan = self
-            .planner
-            .plan(document.generation(), session.project(), session.runtime());
-        lock(&self.sender).send(plan);
-        self.rates
-            .planned
-            .store(self.planner.sample_rate().hz(), Ordering::Release);
+    }
+
+    /// 音声スレッドが書く。待たず、確保しない。
+    fn store(&self, located: Located) {
+        let position = located.position;
+        self.frame.store(located.frame.get(), Ordering::Release);
+        self.fraction.store(
+            position.map_or(0, BeatPosition::fraction),
+            Ordering::Release,
+        );
+        self.ticks.store(
+            position.map_or(NO_CLOCK, |position| position.beats().ticks()),
+            Ordering::Release,
+        );
+    }
+
+    fn read(&self) -> Located {
+        let ticks = self.ticks.load(Ordering::Acquire);
+        let fraction = self.fraction.load(Ordering::Acquire);
+        Located {
+            frame: SampleFrame::new(self.frame.load(Ordering::Acquire)),
+            position: (ticks != NO_CLOCK)
+                .then(|| BeatPosition::new(Beats::from_ticks(ticks), fraction)),
+        }
     }
 }
 
-impl Output {
-    /// 音声スレッドが次に使う計画 (テスト用: デバイスを開かずに、届いたものを見る)。
-    #[cfg(test)]
-    pub fn latest(&mut self) -> Option<&RenderPlan> {
-        self.receiver.latest()
+/// 流れ 1 つの、制御側と音声デバイスのスレッドが分け合うもの: 知らせ、再生位置、止める合図と、その答え。
+/// どれも、数を読み書きするだけ (待たない)。
+#[derive(Debug)]
+pub struct Link {
+    /// 流れから届いた知らせ。エラーのコールバックが数え、制御側が刻みで読む。
+    pub faults: Faults,
+    position: Position,
+    /// 制御側が、止めるよう頼んだ。
+    asked_to_stop: AtomicBool,
+    /// コールバックが、持っていたものを返した: もう鳴らさず、位置も書かない。
+    stopped: AtomicBool,
+}
+
+impl Link {
+    /// `located` から鳴らし始める流れのもの。
+    #[must_use]
+    pub fn at(located: Located) -> Self {
+        Self {
+            faults: Faults::default(),
+            position: Position::at(located),
+            asked_to_stop: AtomicBool::new(false),
+            stopped: AtomicBool::new(false),
+        }
     }
 
-    /// 片づけの刻みを 1 度 (テスト用: アプリでは、音声用スレッドが [`RECLAIM_INTERVAL`] ごとに呼ぶ)。
-    #[cfg(test)]
+    /// 最後に書かれた再生位置。[`stopped`](Self::stopped) を確かめたあとで読めば、止まった位置
+    /// (確かめる前は、コールバックが書いている最中かもしれない)。
+    #[must_use]
+    pub fn position(&self) -> Located {
+        self.position.read()
+    }
+
+    /// 止めるよう頼む (制御側)。コールバックは、次の呼び出しで、持っているものを返して答える。
+    pub fn ask_to_stop(&self) {
+        self.asked_to_stop.store(true, Ordering::Release);
+    }
+
+    /// コールバックが、止まったと答えたか: 持っていたものを返し終え、もう鳴らさず、位置も書かない。
+    /// コールバックが 1 度も呼ばれないまま壊されたときも、真になる。
+    #[must_use]
+    pub fn stopped(&self) -> bool {
+        self.stopped.load(Ordering::Acquire)
+    }
+}
+
+/// コールバックが持っているもののうち、解放に手間のかかるもの。流れを止めるとき、制御側へ返す。
+struct Core {
+    receiver: Receiver<RenderPlan>,
+    engine: Engine,
+    /// エンジンが書くステレオの作業用バッファ ([`MAX_BLOCK_FRAMES`] ぶん)。
+    stereo: Vec<f32>,
+}
+
+/// コールバックが返してくるものの、制御側の口。
+pub struct Returned {
+    taker: Taker<Core>,
+}
+
+impl Returned {
+    /// 返ってきたもの (エンジンと、計画の受け口) を受け取って、ここ (呼んだスレッド) で解放する。受け口は、解放されるときに、
+    /// 持っていた計画を帰りの列へ入れる (そのあとの `Sender::reclaim` が解放する)。まだ返ってきていなければ、何もしない。
     pub fn reclaim(&mut self) {
-        lock(&self.sender).reclaim();
+        drop(self.taker.take());
     }
 
-    /// `sample_rate` Hz・`channels` チャンネルのデバイスのための、音声スレッドの側 ([`Renderer`]) と、
-    /// 音声用スレッドの側 ([`Upkeep`]) に分ける。確保は、ここで済ませる。
-    pub fn open(self, sample_rate: u32, channels: usize) -> (Renderer, Upkeep) {
-        let faults = Arc::new(Faults::default());
-        (
-            Renderer {
-                receiver: self.receiver,
-                engine: Engine::new(sample_rate),
-                channels: channels.max(1),
-                stereo: vec![0.0; MAX_BLOCK_FRAMES * 2],
-            },
-            Upkeep {
-                sender: self.sender,
-                rates: self.rates,
-                faults,
-            },
-        )
+    /// コールバックが、もう壊されたか。真なら、これを捨てるスレッドが、返す口の枠を解放する
+    /// (偽のうちに捨てると、解放するのは、あとでコールバックを壊すスレッドになる)。
+    #[must_use]
+    pub fn is_released(&self) -> bool {
+        self.taker.is_released()
     }
 }
 
 /// デバイスのデータのコールバックの中身。音声デバイスのスレッドで動く。
 pub struct Renderer {
-    receiver: Receiver<RenderPlan>,
-    engine: Engine,
+    /// 鳴らすのに使うもの。止まったと答えたあとは `None` (制御側へ返した)。
+    core: Option<Core>,
+    /// `core` を制御側へ返す口。
+    back: Giver<Core>,
     /// デバイスのチャンネル数 (1 以上)。
     channels: usize,
-    /// エンジンが書くステレオの作業用バッファ ([`MAX_BLOCK_FRAMES`] ぶん)。
-    stereo: Vec<f32>,
+    link: Arc<Link>,
 }
 
 impl Renderer {
+    /// `sample_rate` Hz・`channels` チャンネルのデバイスのためのもの。`link` が指す位置から鳴らし始める。
+    /// 確保は、ここ (制御側) で済ませる。返すのは、コールバックの中身と、それが止まるときに返してくるものの口。
+    #[must_use]
+    pub fn new(
+        receiver: Receiver<RenderPlan>,
+        sample_rate: u32,
+        channels: usize,
+        link: Arc<Link>,
+    ) -> (Self, Returned) {
+        let mut engine = Engine::new(sample_rate);
+        let start = link.position();
+        match start.position {
+            Some(position) => engine.locate_beats(start.frame, position),
+            None => engine.locate(start.frame),
+        }
+        let (back, taker) = handback();
+        let renderer = Self {
+            core: Some(Core {
+                receiver,
+                engine,
+                stereo: vec![0.0; MAX_BLOCK_FRAMES * 2],
+            }),
+            back,
+            channels: channels.max(1),
+            link,
+        };
+        (renderer, Returned { taker })
+    }
+
+    /// 次のコールバックで鳴らす計画 (テスト用: デバイスを開かずに、届いたものを見る)。
+    #[cfg(test)]
+    pub fn latest(&mut self) -> Option<&RenderPlan> {
+        self.core.as_mut()?.receiver.latest()
+    }
+
+    /// 持っているものを制御側へ返して、止まったと答える。待たず、確保せず、解放しない。2 度めからは、何もしない。
+    fn retire(&mut self) {
+        if let Some(core) = self.core.take() {
+            // 返す口の枠は 1 つで、返すのは 1 度だけなので、必ず入る。入らなければ、持ち続けて、答えない。
+            if let Err(core) = self.back.give(core) {
+                self.core = Some(core);
+                return;
+            }
+        }
+        self.link.stopped.store(true, Ordering::Release);
+    }
+
     /// `data` (デバイスのチャンネル数で interleaved) を、次のフレームで埋める。
     ///
     /// 届いているうちでいちばん新しい計画を借りて鳴らす。待たず、確保せず、解放しない (古い計画は制御側へ返る)。
     /// まだ計画が 1 つも届いていなければ無音。`data` が [`MAX_BLOCK_FRAMES`] より長ければ、分けて書く
-    /// (エンジンの出力は、ブロックの切り方によらない)。
+    /// (エンジンの出力は、ブロックの切り方によらない)。終わりに、再生位置を [`Link`] に書く。
+    ///
+    /// 止めるよう頼まれていたら ([`Link::ask_to_stop`])、持っているものを制御側へ返して、止まったと答え、無音を書く。
+    /// そのあとの呼び出しも、無音を書くだけ。
     ///
     /// チャンネルの割り当て: 1 チャンネルなら左右の平均、2 チャンネル以上なら先頭の 2 つが左右で、残りは無音。
     pub fn fill(&mut self, data: &mut [f32]) {
+        if self.link.asked_to_stop.load(Ordering::Acquire) {
+            self.retire();
+        }
+        let Some(core) = &mut self.core else {
+            data.fill(0.0);
+            return;
+        };
         let channels = self.channels;
-        let plan = self.receiver.latest();
+        let plan = core.receiver.latest();
         for block in data.chunks_mut(MAX_BLOCK_FRAMES * channels) {
             let frames = block.len() / channels;
             // block は MAX_BLOCK_FRAMES 以下に切ってあるので、必ず取れる。
-            let (Some(plan), Some(buf)) = (plan, self.stereo.get_mut(..frames * 2)) else {
+            let (Some(plan), Some(buf)) = (plan, core.stereo.get_mut(..frames * 2)) else {
                 block.fill(0.0);
                 continue;
             };
-            self.engine.render(plan, buf);
+            core.engine.render(plan, buf);
             for (src, dst) in buf
                 .as_chunks::<2>()
                 .0
@@ -197,135 +282,96 @@ impl Renderer {
                 }
             }
         }
+        if plan.is_some() {
+            self.link.position.store(Located {
+                frame: core.engine.position(),
+                position: core.engine.beat_position(),
+            });
+        }
     }
 }
 
-/// 音声の流れのエラーの種類。数える枠の並び (最後は、ここにない種類のぶん)。
-const FAULT_KINDS: [ErrorKind; 14] = [
-    ErrorKind::Xrun,
-    ErrorKind::DeviceBusy,
-    ErrorKind::DeviceChanged,
-    ErrorKind::DeviceNotAvailable,
-    ErrorKind::HostUnavailable,
-    ErrorKind::InvalidInput,
-    ErrorKind::PermissionDenied,
-    ErrorKind::RealtimeDenied,
-    ErrorKind::ResourceExhausted,
-    ErrorKind::StreamInvalidated,
-    ErrorKind::UnsupportedConfig,
-    ErrorKind::UnsupportedOperation,
-    ErrorKind::BackendError,
-    ErrorKind::Other,
+impl Drop for Renderer {
+    /// コールバックが壊されるとき (デバイスの層が決めるスレッドで)。まだ返していなければ、持っているものを制御側へ返す:
+    /// ここでは解放しない。
+    fn drop(&mut self) {
+        self.retire();
+    }
+}
+
+/// 音声の流れから届く知らせの種類。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Fault {
+    /// 処理が間に合わなかった。
+    Xrun,
+    /// デバイスがいなくなった。
+    DeviceLost,
+    /// 流れの設定が無効になった (デバイスのサンプルレートが外から変えられた)。開き直しが要る。
+    ConfigChanged,
+    /// システムの既定の出力が替わった (既定についていく流れにだけ届く)。
+    DefaultChanged,
+    /// OS が、音声デバイスを使うことを許可していない。
+    PermissionDenied,
+    /// そのほか。
+    Other,
+}
+
+/// 数える枠の並び。
+const FAULTS: [Fault; 6] = [
+    Fault::Xrun,
+    Fault::DeviceLost,
+    Fault::ConfigChanged,
+    Fault::DefaultChanged,
+    Fault::PermissionDenied,
+    Fault::Other,
 ];
 
-/// 音声の流れのエラーを、起きたスレッドでは数えるだけにして、あとで制御側が書くための置き場。
+/// 前に読んでからたまった知らせ: 種類ごとの、届いた数。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Signals {
+    pub xruns: u32,
+    pub lost: u32,
+    pub config_changed: u32,
+    pub default_changed: u32,
+    pub permission_denied: u32,
+    pub other: u32,
+}
+
+/// 音声の流れの知らせを、起きたスレッドでは数えるだけにして、あとで制御側が読むための置き場。
 ///
-/// cpal は、エラーのコールバックを音声デバイスのスレッドから呼ぶことがある (処理が間に合わなかった知らせ
-/// `ErrorKind::Xrun`)。そこで文を組み立てたり標準エラーに書いたりすると、標準エラーがふさがっているあいだ、
-/// 音声スレッドが止まる。だから、コールバックがするのは種類ごとの数を 1 つ足すことだけ。
+/// デバイスの層は、エラーのコールバックを音声デバイスのスレッドから呼ぶことがある (処理が間に合わなかった知らせ)。
+/// そこで文を組み立てたり、流れを開き直したりすると、音声スレッドが止まる。だから、コールバックがするのは
+/// 種類ごとの数を 1 つ足すことだけ。何をするかは、制御側の刻み (`audio_control::Controller::tick`) が決める。
 #[derive(Debug, Default)]
 pub struct Faults {
-    /// [`FAULT_KINDS`] と同じ並びの、まだ書いていないエラーの数。
-    counts: [AtomicU32; FAULT_KINDS.len()],
+    /// [`FAULTS`] と同じ並びの、まだ読んでいない知らせの数。
+    counts: [AtomicU32; FAULTS.len()],
 }
 
 impl Faults {
     /// エラーのコールバックの中身。待たず、確保せず、解放せず、書式化も I/O もしない。
-    ///
-    /// 受け取るのは種類だけ: エラーの文 (あれば) は使わない。音声デバイスのスレッドから来るエラー (`Xrun`) は
-    /// 文を持たないので、コールバックがエラーを捨てても解放は起きない。
-    pub fn record(&self, kind: ErrorKind) {
-        let index = FAULT_KINDS
-            .iter()
-            .position(|known| *known == kind)
-            .unwrap_or(FAULT_KINDS.len() - 1);
-        if let Some(count) = self.counts.get(index) {
+    pub fn record(&self, fault: Fault) {
+        let index = FAULTS.iter().position(|known| *known == fault);
+        if let Some(count) = index.and_then(|index| self.counts.get(index)) {
             count.fetch_add(1, Ordering::Relaxed);
         }
     }
 
-    /// 前に呼んでからたまったエラーを、種類ごとに 1 行ずつ `print` に渡す (制御側で呼ぶ)。
-    /// 渡したぶんは消えるので、同じエラーが 2 度書かれることはない。
-    pub fn report(&self, mut print: impl FnMut(std::fmt::Arguments<'_>)) {
-        for (kind, count) in FAULT_KINDS.iter().zip(&self.counts) {
-            match count.swap(0, Ordering::Relaxed) {
-                0 => {}
-                1 => print(format_args!("audio stream error: {kind}")),
-                times => print(format_args!("audio stream error: {kind} ({times} times)")),
-            }
-        }
-    }
-}
-
-/// 音声用スレッド (流れを持ち続けるスレッド。音声デバイスのスレッドではない) の仕事。
-pub struct Upkeep {
-    sender: SharedSender,
-    rates: Arc<Rates>,
-    faults: Arc<Faults>,
-}
-
-impl Upkeep {
-    /// エラーのコールバックに渡す置き場。
-    pub fn faults(&self) -> Arc<Faults> {
-        Arc::clone(&self.faults)
-    }
-
-    /// デバイスのサンプルレートが `sample_rate` Hz だと分かった。これからの計画は、このレートで作られる。
-    ///
-    /// 返すのは、いまの文書をもう 1 度送り直してもらう必要があるか: 最後に送った計画が別のレートのもの
-    /// (デバイスが開く前に、仮のレートで作ったもの) なら真。エンジンは、レートの合わない計画を鳴らさないので、
-    /// 送り直さなければ、次の依頼が来るまで、位置だけが進んで無音のままになる。
-    /// まだ 1 つも送っていないときも真 (送っている最中の計画が、仮のレートで作られているかもしれない)。
+    /// 前に呼んでからたまった知らせ (制御側で呼ぶ)。読んだぶんは消えるので、同じ知らせを 2 度読むことはない。
     #[must_use]
-    pub fn rate_determined(&self, sample_rate: u32) -> bool {
-        self.rates.device.store(sample_rate, Ordering::Release);
-        self.rates.planned.load(Ordering::Acquire) != SampleRate::clamped(sample_rate).hz()
-    }
-
-    /// 片づけの刻み: 待ちの計画を送り、戻ってきた計画を解放し、たまったエラーを `print` に渡す。
-    pub fn tick(&self, print: impl FnMut(std::fmt::Arguments<'_>)) {
-        lock(&self.sender).reclaim();
-        self.faults.report(print);
-    }
-}
-
-/// 音声用スレッドを起こす。待たない。デバイスを開けなくても、アプリは音なしで動き続ける。
-///
-/// `republish` は、いまの文書をもう 1 度 [`Feed::publish`] に渡すもの (`App::republish`)。デバイスが開いて
-/// サンプルレートが分かったとき、それまでに送った計画が別のレートのものだったら、音声用スレッドから 1 度呼ぶ。
-pub fn start(output: Output, republish: impl FnOnce() + Send + 'static) {
-    std::thread::spawn(move || {
-        if let Err(e) = run(output, republish) {
-            crate::report(format_args!("audio disabled: {e}"));
+    pub fn take(&self) -> Signals {
+        let mut taken = [0u32; FAULTS.len()];
+        for (slot, count) in taken.iter_mut().zip(&self.counts) {
+            *slot = count.swap(0, Ordering::Relaxed);
         }
-    });
-}
-
-fn run(output: Output, republish: impl FnOnce()) -> Result<(), Box<dyn std::error::Error>> {
-    let device = cpal::default_host()
-        .default_output_device()
-        .ok_or("no output device")?;
-    let supported = device.default_output_config()?;
-    if supported.sample_format() != cpal::SampleFormat::F32 {
-        return Err("output device does not take 32-bit float".into());
-    }
-    let config = supported.config();
-    let (mut renderer, upkeep) = output.open(config.sample_rate, usize::from(config.channels));
-    let faults = upkeep.faults();
-
-    let stream = device.build_output_stream(
-        config,
-        move |data: &mut [f32], _: &cpal::OutputCallbackInfo| renderer.fill(data),
-        move |error: cpal::Error| faults.record(error.kind()),
-        None,
-    )?;
-    stream.play()?;
-    if upkeep.rate_determined(config.sample_rate) {
-        republish();
-    }
-    // Stream は drop すると止まるので、このスレッドで持ち続ける。そのあいだ、計画を片づけ、エラーを書く。
-    loop {
-        std::thread::sleep(RECLAIM_INTERVAL);
-        upkeep.tick(crate::report);
+        let [xruns, lost, config_changed, default_changed, permission_denied, other] = taken;
+        Signals {
+            xruns,
+            lost,
+            config_changed,
+            default_changed,
+            permission_denied,
+            other,
+        }
     }
 }

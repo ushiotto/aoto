@@ -83,6 +83,7 @@ fn slow_clients_sending_maximal_lines_stay_within_the_stated_memory_and_others_a
             path: None,
             document: DocumentId::named(b""),
             sequence: 0,
+            audio: None,
         })
     })
     .expect("serve");

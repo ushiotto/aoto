@@ -2,7 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { ask, open, save } from "@tauri-apps/plugin-dialog";
 import { asRefusal, type Outcome } from "./logic/refusal";
-import type { ExternalChange, Request, View } from "./types";
+import type { AudioStatus, ExternalChange, Request, View } from "./types";
 
 /**
  * CLI など、画面の外から来た変更を受け取る。購読が成り立ってから、購読解除の関数を返す:
@@ -10,6 +10,15 @@ import type { ExternalChange, Request, View } from "./types";
  */
 export const onExternalChange = (handler: (change: ExternalChange) => void): Promise<() => void> =>
   listen<ExternalChange>("external_change", (e) => {
+    handler(e.payload);
+  });
+
+/**
+ * 音声の状態が変わった (設定を変えた、デバイスがいなくなった、立て直した)。画面の外からでも、ひとりでにでも届く。
+ * 購読が成り立ってから、購読解除の関数を返す。
+ */
+export const onAudioChanged = (handler: (status: AudioStatus) => void): Promise<() => void> =>
+  listen<AudioStatus>("audio_changed", (e) => {
     handler(e.payload);
   });
 

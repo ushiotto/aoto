@@ -29,4 +29,4 @@ export function dispatchRequest(command: ScreenCommand, believed: Believed, gest
 }
 
 /** 新規・開く・保存。CLI (`aoto --live new / open / save`) が送るものと同じ形。 */
-export type FileRequest = Exclude<Request, { op: "show" | "dispatch" | "batch" }>;
+export type FileRequest = Extract<Request, { op: "new" | "open" | "save" }>;

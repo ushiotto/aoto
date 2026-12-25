@@ -1,6 +1,9 @@
 // テスト用のプロジェクト。必要なところだけ上書きして使う。
 import { type Chain, chainOf } from "../logic/chain";
 import type {
+  AudioDevice,
+  AudioReport,
+  AudioStatus,
   Clip,
   Command,
   Device,
@@ -128,4 +131,71 @@ export function view(overrides: Partial<View> = {}): View {
 /** `track` (ID) が `clip` (ID) を鳴らしている再生の状態。 */
 export function playing(trackId: number, clipId: number): View["runtime"] {
   return { revision: 1, playing: [{ track: trackId, clip: clipId }] };
+}
+
+/** 出力デバイス。44.1 / 48 / 96 kHz、バッファは 64 から 2048 フレーム。 */
+export function audioDevice(overrides: Partial<AudioDevice> = {}): AudioDevice {
+  return {
+    id: "mock:a",
+    name: "Speakers",
+    is_default: false,
+    channels: 2,
+    sample_rate: 48_000,
+    sample_rates: [44_100, 48_000, 96_000],
+    buffer_frames: { min: 64, max: 2048 },
+    ...overrides,
+  };
+}
+
+type Running = Extract<AudioStatus, { state: "running" }>;
+
+/** 音声の状態。既定の出力 (`mock:a`) についていって、48 kHz で動いている。 */
+export function audioStatus(overrides: Partial<Running> = {}): AudioStatus {
+  return {
+    serial: 1,
+    state: "running",
+    settings: { device: "default", sample_rate: "default", buffer: "default" },
+    stream: {
+      device: "mock:a",
+      name: "Speakers",
+      follows_default: true,
+      sample_rate: 48_000,
+      channels: 2,
+      buffer_frames: 512,
+    },
+    xruns: 0,
+    retry: null,
+    events: [{ serial: 1, kind: "started" }],
+    warnings: [],
+    ...overrides,
+  };
+}
+
+/** デバイスがいなくなって、止まっている状態 (`mock:b` に固定してあった)。 */
+export function audioLost(serial = 2): AudioStatus {
+  return {
+    serial,
+    state: "failed",
+    reason: "device_lost",
+    settings: { device: { id: "mock:b" }, sample_rate: "default", buffer: "default" },
+    stream: null,
+    xruns: 3,
+    retry: { attempt: 2, attempts: 6 },
+    events: [
+      { serial: 1, kind: "started" },
+      { serial, kind: "device_lost" },
+    ],
+    warnings: [],
+  };
+}
+
+/** 音声の報告: 状態と、デバイスの一覧 (`mock:a` が既定、`mock:b` は 44.1 kHz)。 */
+export function audioReport(status: AudioStatus = audioStatus(), devices?: AudioDevice[]): AudioReport {
+  return {
+    status,
+    devices: devices ?? [
+      audioDevice({ is_default: true }),
+      audioDevice({ id: "mock:b", name: "Interface", sample_rate: 44_100 }),
+    ],
+  };
 }

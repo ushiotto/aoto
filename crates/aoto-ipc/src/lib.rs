@@ -30,6 +30,7 @@
 //! 接続ごとに読み書きのスレッドを持つので、黙っている接続がほかの接続を待たせることはない。
 //! 依頼を読み解いてハンドラーを呼ぶのは 1 本のスレッドだけで、リクエストは届いた順に 1 つずつ渡る。
 
+mod audio;
 mod identity;
 mod recorded;
 mod server;
@@ -44,6 +45,11 @@ use std::time::{Duration, Instant};
 use aoto_core::{Command, CommandClass, Project, ProjectView, Revision, Runtime};
 use serde::{Deserialize, Serialize};
 
+pub use audio::{
+    AudioChange, AudioDevice, AudioEvent, AudioEventKind, AudioFailure, AudioOutcome, AudioRefusal,
+    AudioRefusalReason, AudioReport, AudioRetry, AudioSettings, AudioState, AudioStatus,
+    AudioStream, AudioWarning, BufferChoice, BufferRange, DeviceChoice, RateChoice,
+};
 pub use identity::{
     DocumentId, InstanceId, InvalidDocumentId, InvalidInstanceId, InvalidRequestId, RequestId,
 };
@@ -110,6 +116,29 @@ pub enum Request {
         #[serde(flatten)]
         expected: Expected,
     },
+    /// 音声の状態を返す (いまのデバイス・レート・バッファ・チャンネル数、動いているか、最近起きたこと)。何も変えない。
+    AudioStatus,
+    /// 出力デバイスの一覧と、それぞれで選べるレート・バッファを返す。何も変えない。
+    AudioDevices,
+    /// 音声の設定 (デバイス・サンプルレート・バッファ) を変える。書いた項目だけが変わる。
+    /// 変えたあとの組み合わせをデバイスが受け付けなければ、何も変えずに断る (動いていた流れは、動いたまま)。
+    /// アプリの設定で、プロジェクトにも Undo の履歴にも入らない。
+    ///
+    /// 文書の外の設定なので、文書の前提は付けられない: `expected` に何か書いてあれば、断る
+    /// ([`AudioRefusalReason::Precondition`]。読み飛ばさない)。
+    AudioSet {
+        #[serde(flatten)]
+        change: AudioChange,
+        #[serde(flatten)]
+        #[cfg_attr(feature = "ts", ts(skip))]
+        expected: Expected,
+    },
+    /// 音声の流れを、いまの設定で開き直す。`expected` は、`audio_set` と同じ (書いてあれば、断る)。
+    AudioRestart {
+        #[serde(flatten)]
+        #[cfg_attr(feature = "ts", ts(skip))]
+        expected: Expected,
+    },
 }
 
 /// 依頼が前提にする、文書とその revision。どちらも、見たもの (`show` や前の応答の `document` / `revision`) を
@@ -173,9 +202,29 @@ pub enum RequestClass {
     Command(CommandClass),
     /// 文書そのものの操作 (新規・開く・保存)。プロジェクトファイルに対しては実行できず、起動中のアプリが要る。
     Document,
+    /// アプリの設定 (音声デバイス)。プロジェクトにも Undo の履歴にも入らず、プロジェクトの revision を進めない。
+    /// プロジェクトファイルに対しては実行できず、起動中のアプリが要る。
+    Settings,
 }
 
 impl Request {
+    /// 音声の設定を変える依頼 (前提なし)。
+    #[must_use]
+    pub const fn audio_set(change: AudioChange) -> Self {
+        Self::AudioSet {
+            change,
+            expected: Expected::NOTHING,
+        }
+    }
+
+    /// 音声の流れを開き直す依頼 (前提なし)。
+    #[must_use]
+    pub const fn audio_restart() -> Self {
+        Self::AudioRestart {
+            expected: Expected::NOTHING,
+        }
+    }
+
     /// この依頼の分類。
     #[must_use]
     #[deny(
@@ -185,7 +234,9 @@ impl Request {
     )]
     pub fn class(&self) -> RequestClass {
         match self {
-            Self::Show => RequestClass::Read,
+            // 音声の状態と一覧も、読むだけ (起動中のアプリが要る)。
+            Self::Show | Self::AudioStatus | Self::AudioDevices => RequestClass::Read,
+            Self::AudioSet { .. } | Self::AudioRestart { .. } => RequestClass::Settings,
             Self::Dispatch { command, .. } => RequestClass::Command(command.class()),
             // バッチに入るのは編集だけ (ほかのコマンドが入っていれば、実行のときに断られる)。
             Self::Batch { .. } => RequestClass::Command(CommandClass::Edit),
@@ -285,6 +336,10 @@ pub struct Answer {
     pub document: DocumentId,
     /// アプリの状態の通し番号 ([`View::sequence`])。
     pub sequence: u64,
+    /// 音声の依頼 (`audio_*`) への答え。ほかの依頼への答えには無い。
+    /// (箱に入れてあるのは、ほかの応答を大きくしないため。JSON の形には関わらない。)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub audio: Option<Box<AudioReport>>,
 }
 
 /// CLI が `show` とコマンドの結果として書き出すもの。プロジェクトと revision、再生の状態に、文書の名前が並ぶ。
@@ -321,6 +376,12 @@ pub enum Failure {
     /// 依頼が前提にした文書か revision ([`Expected`]) が、いまと違う。状態は変わっていない。
     #[error("{message}")]
     Stale { message: String },
+    /// 音声の依頼を断った (知らないデバイス、受け付けないレート、など。`reason` が種類)。何も変わっていない。
+    #[error("{message}")]
+    Audio {
+        reason: AudioRefusalReason,
+        message: String,
+    },
     /// 版が合わない。`client` は、クライアントが名乗った版 (版を交わさずに依頼を送ってきたら null)。
     /// サーバーは、依頼を 1 つも読まずに接続を閉じる。
     #[error("{}", mismatch(*.server, *.client))]
@@ -367,6 +428,7 @@ pub enum FailureKind {
     Busy,
     Rejected,
     Stale,
+    Audio,
     ProtocolMismatch,
     AlreadyDone,
     OutcomeUnknown,
@@ -383,6 +445,7 @@ impl FailureKind {
             Self::Busy => "busy",
             Self::Rejected => "rejected",
             Self::Stale => "stale",
+            Self::Audio => "audio",
             Self::ProtocolMismatch => "protocol_mismatch",
             Self::AlreadyDone => "already_done",
             Self::OutcomeUnknown => "outcome_unknown",
@@ -420,6 +483,7 @@ impl Failure {
             Self::Busy => FailureKind::Busy,
             Self::Rejected { .. } => FailureKind::Rejected,
             Self::Stale { .. } => FailureKind::Stale,
+            Self::Audio { .. } => FailureKind::Audio,
             Self::ProtocolMismatch { .. } => FailureKind::ProtocolMismatch,
             Self::AlreadyDone { .. } => FailureKind::AlreadyDone,
             Self::OutcomeUnknown { .. } => FailureKind::OutcomeUnknown,
@@ -438,6 +502,7 @@ impl Failure {
         match self {
             Self::Rejected { .. }
             | Self::Stale { .. }
+            | Self::Audio { .. }
             | Self::AlreadyDone { .. }
             | Self::OutcomeUnknown { .. } => true,
             Self::LineTooLong { .. }
@@ -590,7 +655,7 @@ pub enum SendError {
 /// 既定のソケットの名前にも入る ([`default_socket_name`]) ので、版の違う CLI とアプリは、ふつうは互いを見つけない。
 ///
 /// 形を変えたら 1 上げる。上げ忘れると `tests/protocol.rs` が落ちる。
-pub const PROTOCOL_VERSION: u32 = 6;
+pub const PROTOCOL_VERSION: u32 = 7;
 
 /// 版 `version` のアプリが、既定で待ち受けるソケットの名前。版が違えば名前も違う。
 /// 版 1 (この数ができる前) の名前は `aoto.sock`。
@@ -863,6 +928,11 @@ pub struct View {
     pub path: Option<String>,
     /// 保存していない変更があるか。再生 (起動・停止) では変わらない。
     pub dirty: bool,
+    /// 音声の依頼 (`audio_*`) への答え。ほかの依頼への答えには無い (描くものではなく、頼んだ側が受け取るもの。
+    /// 通し番号が同じ表示は、これを除いて同じ中身)。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub audio: Option<AudioReport>,
 }
 
 /// `u64` を、JSON の 10 進の文字列として読み書きする ([`View::sequence`])。
