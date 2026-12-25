@@ -1,14 +1,16 @@
 // トラック・シーン・テンポを画面から動かすときの Command と、値の表示。DOM に依存しない。
 import type { Command, Distortion, Filter, Instrument, ParamId, ParamValue, Project } from "../types";
+import { CHOICES } from "../parameters";
 import type { Placed } from "./chain";
 import { formatHz, stepBits, stepCutoff, stepRate, stepResonance } from "./sound";
 
 /** − / ＋ ボタンの向き。 */
 export type Direction = -1 | 1;
 
-export const INSTRUMENTS: Instrument[] = ["saw", "kick", "hat"];
-export const DISTORTIONS: Distortion[] = ["fold", "clip"];
-export const FILTERS: Filter[] = ["off", "lowpass", "highpass", "bandpass"];
+// 選べる値は、Rust のパラメータの表から生成されたもの (ここに書かない)。
+export const INSTRUMENTS: readonly Instrument[] = CHOICES.instrument;
+export const DISTORTIONS: readonly Distortion[] = CHOICES.distortion;
+export const FILTERS: readonly Filter[] = CHOICES.filter;
 
 /** Gain の 1 刻み (dB)。 */
 const GAIN_STEP_DB = 3;
