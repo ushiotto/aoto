@@ -258,6 +258,8 @@ pub enum AudioAsk<'a> {
     Status,
     /// 出力デバイスの一覧。
     Devices,
+    /// いま出ている音の大きさ。
+    Meters,
     /// 設定を変える。
     Set(&'a AudioChange),
     /// いまの設定で開き直す。
@@ -617,6 +619,7 @@ impl App {
             Request::Show => {}
             Request::AudioStatus => ask(&mut *self.sound, AudioAsk::Status, &self.document)?,
             Request::AudioDevices => ask(&mut *self.sound, AudioAsk::Devices, &self.document)?,
+            Request::Meters => ask(&mut *self.sound, AudioAsk::Meters, &self.document)?,
             Request::AudioSet { change, expected } => {
                 without_precondition(expected)?;
                 ask(&mut *self.sound, AudioAsk::Set(change), &self.document)?;
@@ -782,6 +785,7 @@ fn reaches_the_sound(request: &Request) -> bool {
         | Request::RecoveryDiscard { .. }
         | Request::AudioStatus
         | Request::AudioDevices
+        | Request::Meters
         | Request::AudioSet { .. }
         | Request::AudioRestart { .. } => false,
         // 編集・Undo・Redo はプロジェクトを、再生のコマンドは再生の状態を変える。
@@ -832,7 +836,10 @@ impl ProjectFile {
         };
         // 音声の依頼は、読むだけのものも、起動中のアプリが要る。プロジェクトファイルを読む前に断る
         // (ファイルが壊れていても、答えは同じ)。
-        if matches!(request, Request::AudioStatus | Request::AudioDevices) {
+        if matches!(
+            request,
+            Request::AudioStatus | Request::AudioDevices | Request::Meters
+        ) {
             return Err(Error::Audio(AudioRefusal::needs_app()));
         }
         match request.class() {
@@ -868,6 +875,7 @@ pub fn response(result: &Result<View, Error>) -> Response {
                 project: view.project.clone(),
                 runtime: view.runtime.clone(),
                 parameters: aoto_core::Catalog,
+                mix_parameters: aoto_core::MixCatalog,
             },
             path: view.path.as_deref().map(std::path::PathBuf::from),
             document: view.document,

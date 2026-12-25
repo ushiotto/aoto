@@ -35,7 +35,9 @@ const FIXTURES: [&str; 2] = ["early", "history"];
 const OLDER_VERSIONS: std::ops::Range<u32> = 0..5;
 /// デバイスチェーンにする前の、最後の版。ここまでの見本は、上げると ID まで同じになる。
 const LAST_OLDER_VERSION: u32 = 4;
-const CURRENT_VERSION: u32 = 5;
+const DEVICES_VERSION: u32 = 5;
+/// チャンネルストリップとマスターを足した版。版 5 の見本を上げたものと、ID まで同じ。
+const MIXER_VERSION: u32 = 6;
 /// この環境の記録を書き直すときだけ立てる (`scripts/update-golden.sh` が立てる)。
 const RECORD_ENV: &str = "AOTO_RECORD_AUDIO_BITS";
 
@@ -118,7 +120,7 @@ fn first_difference(actual: &[f32], expected: &[f32]) -> Option<usize> {
 fn a_migrated_fixture_sounds_bit_identical_to_the_same_project_saved_by_the_current_version() {
     let mut sounding = 0;
     for name in FIXTURES {
-        let current = scenes(CURRENT_VERSION, name);
+        let current = scenes(DEVICES_VERSION, name);
         let last = scenes(LAST_OLDER_VERSION, name);
         assert_eq!(last.len(), current.len(), "{name}: シーンの数");
         let last_heard: Vec<Vec<f32>> = last.iter().map(rendered).collect();
@@ -134,7 +136,7 @@ fn a_migrated_fixture_sounds_bit_identical_to_the_same_project_saved_by_the_curr
             let first = first_difference(&aligned, &expected);
             assert!(
                 first.is_none(),
-                "v{LAST_OLDER_VERSION}-{name} のシーン {} を上げた音が、ノートの ID をそろえても、v{CURRENT_VERSION}-{name} の音と                  違います (最初の違いは、サンプル {first:?})。\n版を上げる手順 (aoto-file/src/migrations) が、音を変えています:                  値をチェーンのどのデバイスに置くか、デバイスの並び、既定値を見てください。",
+                "v{LAST_OLDER_VERSION}-{name} のシーン {} を上げた音が、ノートの ID をそろえても、v{DEVICES_VERSION}-{name} の音と                  違います (最初の違いは、サンプル {first:?})。\n版を上げる手順 (aoto-file/src/migrations) が、音を変えています:                  値をチェーンのどのデバイスに置くか、デバイスの並び、既定値を見てください。",
                 scene + 1
             );
         }
@@ -154,6 +156,20 @@ fn a_migrated_fixture_sounds_bit_identical_to_the_same_project_saved_by_the_curr
     assert!(sounding >= 3, "ほとんどが無音です。比べる意味がありません");
 }
 
+/// ストリップとマスターを足した版の見本は、足す前の版の見本を上げたものと、1 ビットも違わない音で鳴る:
+/// 何も動かしていないミキサーは、ないのと同じ。
+#[test]
+fn an_untouched_mixer_is_bit_identical_to_the_version_without_one() {
+    for name in FIXTURES {
+        let (old, new) = (scenes(DEVICES_VERSION, name), scenes(MIXER_VERSION, name));
+        assert_eq!(old.len(), new.len(), "{name}: シーンの数");
+        for (scene, (old, new)) in old.iter().zip(&new).enumerate() {
+            let first = first_difference(&rendered(old), &rendered(new));
+            assert!(first.is_none(), "{name} のシーン {}: {first:?}", scene + 1);
+        }
+    }
+}
+
 /// 記録するもの: 音の指紋のプロジェクトと、版 4 (上げたもの) と版 5 の見本のシーンそれぞれ。(名前, ハッシュ, 鳴っているか)。
 fn recorded_cases() -> Vec<(String, u64, bool)> {
     let golden = projects::golden().expect("build the golden projects");
@@ -161,7 +177,7 @@ fn recorded_cases() -> Vec<(String, u64, bool)> {
         .into_iter()
         .map(|(name, session)| (name.to_owned(), session))
         .collect();
-    for version in [LAST_OLDER_VERSION, CURRENT_VERSION] {
+    for version in [LAST_OLDER_VERSION, DEVICES_VERSION] {
         for name in FIXTURES {
             for (scene, session) in scenes(version, name).into_iter().enumerate() {
                 cases.push((format!("v{version}-{name}/scene-{}", scene + 1), session));

@@ -10,7 +10,12 @@
 
 use std::path::PathBuf;
 
-use aoto_core::{Command, Distortion, Filter, Instrument, ParamId, Project, Session};
+use aoto_core::{
+    Command, Distortion, Filter, Generation, Instrument, MixParam, ParamId, Project, Session,
+};
+use aoto_engine::meters::{Board, Level};
+use aoto_engine::plan::RenderPlan;
+use aoto_engine::Engine;
 use serde_json::{json, Value};
 
 const UPDATE_ENV: &str = "AOTO_UPDATE_GUI_SCRIPTS";
@@ -77,6 +82,75 @@ fn tempo_up() -> Step {
     Box::new(|project| Command::TempoSet {
         bpm: project.tempo + 1.0,
     })
+}
+
+/// ソロのボタンを押す: `track` 番めのトラックのソロを裏返す。
+fn toggle_solo(track: usize) -> Step {
+    Box::new(move |project| {
+        let track = &project.tracks[track - 1];
+        Command::TrackSetSolo {
+            track: track.id.into(),
+            soloed: !track.strip.soloed,
+        }
+    })
+}
+
+/// デモのミキサーを、ひと通り動かす。マスターを上げてあるので、鳴らすと 0 dB を超える。
+fn mixer() -> Vec<Command> {
+    let mix = |track: usize, param, value| Command::TrackSetMix {
+        track: track.into(),
+        param,
+        value,
+    };
+    vec![
+        mix(1, MixParam::VolumeDb, 3.0),
+        mix(2, MixParam::VolumeDb, -4.0),
+        mix(2, MixParam::Pan, -0.5),
+        mix(3, MixParam::Pan, 1.0),
+        mix(4, MixParam::VolumeDb, -12.0),
+        Command::TrackSetSolo {
+            track: 1.into(),
+            soloed: true,
+        },
+        Command::TrackSetSolo {
+            track: 2.into(),
+            soloed: true,
+        },
+        Command::TrackSetMute {
+            track: 5.into(),
+            muted: true,
+        },
+        Command::TrackSetArm {
+            track: 4.into(),
+            armed: true,
+        },
+        Command::MasterSetVolume { volume_db: 6.0 },
+    ]
+}
+
+/// `session` を頭から 0.5 秒鳴らしたときのメーター (`aoto_ipc::Meters` と同じ形)。
+/// 画像と台本が OS による最下位ビットの違いで変わらないよう、dB は整数に丸める。
+fn meters(session: &Session) -> Value {
+    let plan = RenderPlan::new(
+        Generation::FIRST,
+        session.project(),
+        session.runtime(),
+        48_000,
+    );
+    let mut engine = Engine::new(48_000);
+    engine.render(&plan, &mut vec![0.0; 48_000]);
+    let board = Board::default();
+    engine.publish_meters(&board);
+    let reading = board.read().expect("written");
+    let meter = |level: Level| {
+        let db = |side: f32| (side > 0.0).then(|| (20.0 * side.log10()).round());
+        json!({"peak_db": level.peak.map(db), "rms_db": level.rms.map(db), "samples_over_0db": level.over, "samples_not_finite": level.non_finite})
+    };
+    let tracks = session.project().tracks.iter();
+    let tracks: Vec<Value> = tracks
+        .map(|track| json!({"id": track.id, "meter": meter(reading.track(track.id))}))
+        .collect();
+    json!({"tracks": tracks, "master": meter(reading.master())})
 }
 
 fn track_add(name: &str) -> Command {
@@ -195,6 +269,9 @@ fn scripts() -> Vec<Script> {
         script("demo", Session::demo()),
         script("demo_clip_launch", Session::demo()).steps(vec![click_clip(2, 2)]),
         script("demo_scene_launch", Session::demo()).steps(vec![click_scene(3)]),
+        script("mixer", Session::demo())
+            .setup(mixer())
+            .steps(vec![click_scene(3), toggle_solo(3)]),
         script("demo_tempo_up", Session::demo()).steps(vec![tempo_up()]),
         script("tempo_limit", Session::demo())
             .setup(vec![Command::TempoSet { bpm: 999.0 }])
@@ -251,8 +328,9 @@ fn to_text(script: &Script) -> String {
         .collect();
     format!(
         "{GENERATED}\nimport type {{ Script }} from \"../stage\";\n\n\
-         export const script: Script = {{\n  project: {start},\n  revision: {},\n  runtime: {runtime},\n  steps: [\n{}  ],\n}};\n",
+         export const script: Script = {{\n  project: {start},\n  revision: {},\n  runtime: {runtime},\n  meters: {},\n  steps: [\n{}  ],\n}};\n",
         json!(revision),
+        meters(&session),
         steps.concat()
     )
 }

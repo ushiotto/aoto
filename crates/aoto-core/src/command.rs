@@ -2,6 +2,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::devices::{ChainError, DeviceKind, LEGACY_CHAIN};
 use crate::ids::{ClipRef, DeviceRef, NoteRef, Ref, Revision, SceneRef, TrackRef};
+use crate::mixer::{MixError, MixParam};
 use crate::parameters::{ParamError, ParamId, ParamValue};
 
 // 状態を変える唯一の手段。プロジェクトを変える「編集」と、再生の状態だけを変える「再生」がある (`Command::class`)。
@@ -49,6 +50,36 @@ pub enum Command {
         param: ParamId,
         #[cfg_attr(feature = "cli", arg(allow_negative_numbers = true))]
         value: ParamValue,
+    },
+    /// トラックのチャンネルストリップの値 (音量・パン) を設定する。値の一覧と範囲は、このコマンドの --help と `aoto show` の `mix_parameters`
+    TrackSetMix {
+        track: TrackRef,
+        param: MixParam,
+        #[cfg_attr(feature = "cli", arg(allow_negative_numbers = true))]
+        value: f32,
+    },
+    /// トラックをミュートする (true) / 戻す (false)。同じトラックでは、ミュートがソロに勝つ
+    TrackSetMute {
+        track: TrackRef,
+        #[cfg_attr(feature = "cli", arg(action = clap::ArgAction::Set))]
+        muted: bool,
+    },
+    /// トラックをソロにする (true) / 戻す (false)。ソロが 1 本でもあれば、ソロでないトラックは鳴らない
+    TrackSetSolo {
+        track: TrackRef,
+        #[cfg_attr(feature = "cli", arg(action = clap::ArgAction::Set))]
+        soloed: bool,
+    },
+    /// トラックを録音の対象にする (true) / 戻す (false)。いまは印だけで、音には関わらない
+    TrackSetArm {
+        track: TrackRef,
+        #[cfg_attr(feature = "cli", arg(action = clap::ArgAction::Set))]
+        armed: bool,
+    },
+    /// マスターの音量を dB で設定する (範囲は track-set-mix の `volume_db` と同じ)
+    MasterSetVolume {
+        #[cfg_attr(feature = "cli", arg(allow_negative_numbers = true))]
+        volume_db: f32,
     },
     /// トラックの再生を止める (再生のコマンド。Undo の対象外で、プロジェクトファイルには実行できない)
     TrackStop { track: TrackRef },
@@ -186,6 +217,11 @@ impl Command {
             | Self::DeviceMove { .. }
             | Self::DeviceSetBypass { .. }
             | Self::DeviceSetParam { .. }
+            | Self::TrackSetMix { .. }
+            | Self::TrackSetMute { .. }
+            | Self::TrackSetSolo { .. }
+            | Self::TrackSetArm { .. }
+            | Self::MasterSetVolume { .. }
             | Self::SceneAdd { .. }
             | Self::ClipSet { .. }
             | Self::ClipClear { .. }
@@ -239,6 +275,9 @@ pub enum CommandError {
     /// パラメータの値が通らない (範囲の外、数でない、そのデバイスにないパラメータ)。何も変えていない。
     #[error("invalid parameter: {0}")]
     InvalidParam(#[from] ParamError),
+    /// ストリップかマスターの値が通らない (範囲の外、数でない)。何も変えていない。
+    #[error("invalid parameter: {0}")]
+    InvalidMix(#[from] MixError),
     /// チェーンの決まりに反する (音源は動かせない、多すぎる、置けない位置)。何も変えていない。
     #[error("{0}")]
     Chain(#[from] ChainError),

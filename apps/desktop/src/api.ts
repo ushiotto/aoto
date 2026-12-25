@@ -2,7 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { emit, listen } from "@tauri-apps/api/event";
 import { ask, open, save } from "@tauri-apps/plugin-dialog";
 import { asRefusal, type Outcome } from "./logic/refusal";
-import type { AudioStatus, ExternalChange, ProtectionChange, Request, View } from "./types";
+import type { AudioStatus, ExternalChange, Meters, ProtectionChange, Request, View } from "./types";
 
 /**
  * CLI など、画面の外から来た変更を受け取る。購読が成り立ってから、購読解除の関数を返す:
@@ -28,6 +28,15 @@ export const onProtectionChanged = (handler: (change: ProtectionChange) => void)
  */
 export const onAudioChanged = (handler: (status: AudioStatus) => void): Promise<() => void> =>
   listen<AudioStatus>("audio_changed", (e) => {
+    handler(e.payload);
+  });
+
+/**
+ * いま出ている音の大きさ。窓が見えているあいだ、変わったときだけ、1 秒に 20 回まで届く (値は `aoto --live meters` と同じ)。
+ * 購読が成り立ってから、購読解除の関数を返す。
+ */
+export const onMeters = (handler: (meters: Meters) => void): Promise<() => void> =>
+  listen<Meters>("meters", (e) => {
     handler(e.payload);
   });
 

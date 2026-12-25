@@ -18,6 +18,8 @@ export const cliOnly: Partial<Record<Command["type"], string>> = {
  * 決まりは上と同じ: ここに無い op は、画面のどこかから送られていなければならない。
  */
 export const cliOnlyRequests: Partial<Record<Request["op"], string>> = {
+  meters:
+    "画面には、同じ値が、アプリからひとりでに届く (src/api.ts の onMeters)。依頼の答えは、いつもプロジェクト全体を運ぶので、くり返し読むのには使わない",
   batch:
     "画面の操作は、どれも Command 1 つで足りている (ドラッグは離したときに 1 つ送り、つまみの連打は gesture でまとまる)。スクリプトから編集をまとめて送るためのもの",
 };

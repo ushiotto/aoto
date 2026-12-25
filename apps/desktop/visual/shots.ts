@@ -65,6 +65,12 @@ export const SHOTS: Shot[] = [
     script: "demo_scene_launch",
     clicks: ["Drop 3"],
   },
+  {
+    name: "mixer",
+    shows: "ミキサー: 音量・パン・ミュート・ソロ・アーム・マスターを動かしてあり、0 dB を超えて鳴っている",
+    script: "mixer",
+    clicks: ["Drop 3", "Lead のソロ"],
+  },
   { name: "file-saved", shows: "保存済みのファイル (未保存のしるし無し)", script: "demo_tempo_up", path: SONG },
   {
     name: "file-unsaved",

@@ -320,7 +320,7 @@ impl FakeAudio {
         };
         let settings = &mut self.settings;
         match ask {
-            AudioAsk::Status | AudioAsk::Devices => {}
+            AudioAsk::Status | AudioAsk::Devices | AudioAsk::Meters => {}
             AudioAsk::Restart => {
                 let _ = self.reopened.send(document.clone());
             }
@@ -364,6 +364,7 @@ impl FakeAudio {
                 warnings: Vec::new(),
             },
             devices: matches!(ask, AudioAsk::Devices).then(Vec::new),
+            meters: matches!(ask, AudioAsk::Meters).then(aoto_ipc::Meters::default),
         })
     }
 }
@@ -420,6 +421,7 @@ fn locked_by(request: &Request, before: &Document) -> Option<PathBuf> {
         | Request::Quit { .. }
         | Request::AudioStatus
         | Request::AudioDevices
+        | Request::Meters
         | Request::AudioSet { .. }
         | Request::AudioRestart { .. } => None,
     }
@@ -464,6 +466,7 @@ fn expected_of(request: &Request) -> Expected {
         Request::Show
         | Request::AudioStatus
         | Request::AudioDevices
+        | Request::Meters
         | Request::AudioSet { .. }
         | Request::AudioRestart { .. } => Expected::NOTHING,
         Request::Dispatch { expected, .. }
@@ -484,6 +487,7 @@ fn expecting(request: &Request, expected: Expected) -> Request {
         Request::Show
         | Request::AudioStatus
         | Request::AudioDevices
+        | Request::Meters
         | Request::AudioSet { .. }
         | Request::AudioRestart { .. } => panic!("show と音声の依頼に前提は付かない"),
         Request::Dispatch { expected: slot, .. }
@@ -1472,6 +1476,7 @@ proptest! {
                 | Request::Quit { .. }
                 | Request::AudioStatus
                 | Request::AudioDevices
+                | Request::Meters
                 | Request::AudioSet { .. }
                 | Request::AudioRestart { .. } => false,
                 Request::Dispatch { .. }
@@ -1489,6 +1494,7 @@ proptest! {
                 request,
                 Request::AudioStatus
                     | Request::AudioDevices
+                    | Request::Meters
                     | Request::AudioSet { .. }
                     | Request::AudioRestart { .. }
             );
@@ -1504,13 +1510,15 @@ proptest! {
                 }
                 // 音声の依頼は、文書 (プロジェクト・履歴・revision・未保存の印・再生) もディスクも変えない。
                 // 設定を変えるのは `audio_set` だけで、流れを開き直した依頼には、いまの文書が渡る。
-                Request::AudioStatus | Request::AudioDevices => {
+                Request::AudioStatus | Request::AudioDevices | Request::Meters => {
                     prop_assert_eq!(&document, &before);
                     prop_assert_eq!(workspace.files(), files);
                     prop_assert_eq!(&audio_now, &audio_before);
                     prop_assert_eq!(&reopened, &[]);
                     let listed = audio.as_ref().is_some_and(|report| report.devices.is_some());
                     prop_assert_eq!(listed, request == Request::AudioDevices);
+                    let metered = audio.as_ref().is_some_and(|report| report.meters.is_some());
+                    prop_assert_eq!(metered, request == Request::Meters);
                 }
                 Request::AudioSet { change, .. } => {
                     prop_assert_eq!(&document, &before);
@@ -1680,7 +1688,10 @@ proptest! {
             prop_assert_eq!(view.dirty, document.dirty());
             let reads = matches!(
                 request,
-                Request::Show | Request::AudioStatus | Request::AudioDevices
+                Request::Show
+                    | Request::AudioStatus
+                    | Request::AudioDevices
+                    | Request::Meters
             );
             prop_assert_eq!(request.class() == RequestClass::Read, reads);
         }
@@ -1815,6 +1826,7 @@ impl Workspace {
             | Request::Quit { .. }
             | Request::AudioStatus
             | Request::AudioDevices
+            | Request::Meters
             | Request::AudioSet { .. }
             | Request::AudioRestart { .. } => request.clone(),
         }
@@ -2260,6 +2272,7 @@ fn an_audio_request_in_file_mode_is_answered_without_reading_the_project_file() 
         for request in [
             Request::AudioStatus,
             Request::AudioDevices,
+            Request::Meters,
             Request::audio_restart(),
             Request::audio_set(aoto_ipc::AudioChange::default()),
         ] {

@@ -58,12 +58,13 @@ use std::time::{Duration, Instant};
 use aoto_app::{AudioAsk, Document, Sound};
 use aoto_core::{SampleFrame, SampleRate, MAX_SAMPLE_RATE_HZ, MIN_SAMPLE_RATE_HZ};
 use aoto_engine::exchange::{exchange, Capacity, Sender};
+use aoto_engine::meters::{Follower, Level, Missing, Reading};
 use aoto_engine::plan::{Planner, RenderPlan};
 use aoto_engine::voices::VOICES_PER_TRACK;
 use aoto_ipc::{
     AudioDevice, AudioEvent, AudioEventKind, AudioFailure, AudioOutcome, AudioRefusal,
     AudioRefusalReason, AudioReport, AudioRetry, AudioSettings, AudioState, AudioStatus,
-    AudioStream, AudioWarning, BufferChoice, DeviceChoice, RateChoice,
+    AudioStream, AudioWarning, BufferChoice, DeviceChoice, Meter, Meters, RateChoice,
 };
 
 use crate::audio::{Fault, Link, Located, Renderer, Returned};
@@ -269,6 +270,7 @@ const fn failure_of(reason: AudioRefusalReason) -> AudioFailure {
         AudioRefusalReason::NeedsApp
         | AudioRefusalReason::EmptyChange
         | AudioRefusalReason::DevicesUnavailable
+        | AudioRefusalReason::MetersBusy
         | AudioRefusalReason::Precondition
         | AudioRefusalReason::OpenFailed => AudioFailure::OpenFailed,
     }
@@ -305,6 +307,8 @@ struct Live {
     stream: Box<dyn Stream>,
     wire: Wire,
     resolved: Resolved,
+    /// この流れのメーターを読む。読めなかったときのために、前に読めた値を持つ。
+    meters: Follower,
 }
 
 /// 止まった流れの残り。デバイスの層がコールバックを壊すまで、ここで持っておく: 先に捨てると、最後の参照が
@@ -502,6 +506,41 @@ impl Controller {
         }
     }
 
+    /// `document` のトラックとマスターの、いま出ている音の大きさ。流れが動いていないか、流れがまだ `document` を
+    /// 鳴らしていなければ、すべて無音。読むだけ (音声スレッドは待たせない)。音声スレッドの書き込みと重なって読めなければ、
+    /// 同じ流れが同じ文書を鳴らしているときの、前に読めた値。
+    ///
+    /// # Errors
+    ///
+    /// 重なって読めず、前に読めた値もないとき ([`AudioRefusalReason::MetersBusy`])。無音とは答えない。
+    pub fn meters(&mut self, document: &Document) -> Result<Meters, AudioRefusal> {
+        let meter = |level: Level| {
+            Meter::from_amplitude(level.peak, level.rms, level.over, level.non_finite)
+        };
+        let reading = match &mut self.live {
+            Some(live) => live
+                .meters
+                .read(&live.wire.link.meters, document.generation())
+                .map_err(|Missing| {
+                    refusal(
+                        AudioRefusalReason::MetersBusy,
+                        "the meters could not be read while the audio thread was writing them: \
+                         try again"
+                            .to_owned(),
+                    )
+                })?,
+            None => None,
+        };
+        Ok(Meters::of(
+            document.session().project(),
+            |track| {
+                let level = reading.map(|reading| reading.track(track));
+                meter(level.unwrap_or_default())
+            },
+            meter(reading.map_or_else(Level::default, Reading::master)),
+        ))
+    }
+
     /// 音声の依頼を実行する。
     ///
     /// # Errors
@@ -513,10 +552,12 @@ impl Controller {
         document: &Document,
     ) -> Result<AudioReport, AudioRefusal> {
         let mut devices = None;
+        let mut meters = None;
         let mut outcome = None;
         match ask {
             AudioAsk::Status => {}
             AudioAsk::Devices => devices = Some(self.list()?),
+            AudioAsk::Meters => meters = Some(self.meters(document)?),
             AudioAsk::Set(change) => {
                 if change.is_empty() {
                     return Err(refusal(
@@ -541,6 +582,7 @@ impl Controller {
             outcome,
             status: self.status(),
             devices,
+            meters,
         })
     }
 
@@ -884,6 +926,7 @@ impl Controller {
                 sample_rate: config.sample_rate,
             },
             resolved: resolved.clone(),
+            meters: Follower::default(),
         });
         Ok(())
     }

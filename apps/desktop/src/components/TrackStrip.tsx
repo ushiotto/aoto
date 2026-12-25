@@ -18,21 +18,24 @@ import {
   stepTrackCutoff,
   stepTrackResonance,
 } from "../logic/trackCommands";
+import type { MeterFeed } from "../hooks/useMeters";
 import type { Track } from "../types";
 import { Choice } from "./Choice";
 import { Stepper } from "./Stepper";
+import { TrackMixer } from "./TrackMixer";
 import type { Action } from "../logic/action";
 
 interface Props {
   track: Track;
+  meters: MeterFeed;
   run: (action: Action) => void;
 }
 
 /**
- * トラックの音作り: 音源、Gain、歪み、ビットクラッシャー、フィルター。
+ * トラックの音作り (音源、Gain、歪み、ビットクラッシャー、フィルター) と、その下にミキサー。
  * それぞれ、チェーンの中で最初のその種類のデバイスを動かす。その種類のデバイスがなければ、その項目は出ない。
  */
-export function TrackStrip({ track, run }: Props) {
+export function TrackStrip({ track, meters, run }: Props) {
   const { instrument, drive, crush, filter, gain } = chainOf(track);
   return (
     <div className="strip">
@@ -51,6 +54,7 @@ export function TrackStrip({ track, run }: Props) {
       )}
       {gain && (
         <Stepper
+          operation="device_param"
           name="Gain"
           label={`${track.name} のGain`}
           value={formatDb(gain.gain_db)}
@@ -62,6 +66,7 @@ export function TrackStrip({ track, run }: Props) {
       )}
       {drive && (
         <Stepper
+          operation="device_param"
           name={
             <Choice
               label={`${track.name} の歪みの種類`}
@@ -82,6 +87,7 @@ export function TrackStrip({ track, run }: Props) {
       )}
       {crush && <CrushSteppers track={track} crush={crush} run={run} />}
       {filter && <FilterSteppers track={track} filter={filter} run={run} />}
+      <TrackMixer track={track} meters={meters} run={run} />
     </div>
   );
 }
@@ -97,6 +103,7 @@ function CrushSteppers({ track, crush, run }: DeviceProps & { crush: Placed<"cru
   return (
     <>
       <Stepper
+        operation="device_param"
         name="Bits"
         label={`${track.name} のビット数`}
         value={formatBits(crush.crush_bits)}
@@ -106,6 +113,7 @@ function CrushSteppers({ track, crush, run }: DeviceProps & { crush: Placed<"cru
         }}
       />
       <Stepper
+        operation="device_param"
         name="Rate"
         label={`${track.name} のクラッシャーのレート`}
         value={formatRate(crush.crush_rate_hz)}
@@ -123,6 +131,7 @@ function FilterSteppers({ track, filter, run }: DeviceProps & { filter: Placed<"
   return (
     <>
       <Stepper
+        operation="device_param"
         name={
           <Choice
             label={`${track.name} のフィルター`}
@@ -140,6 +149,7 @@ function FilterSteppers({ track, filter, run }: DeviceProps & { filter: Placed<"
         }}
       />
       <Stepper
+        operation="device_param"
         name="Reso"
         label={`${track.name} のレゾナンス`}
         value={formatResonance(filter.resonance)}

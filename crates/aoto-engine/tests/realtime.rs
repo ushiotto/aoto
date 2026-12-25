@@ -593,3 +593,52 @@ fn same_frame_bursts_and_resumed_notes_cost_the_callback_no_allocation_and_no_fr
     assert!(census.released > 100 && census.stolen > 500, "{census:?}");
     assert!(out.iter().any(|x| *x != 0.0));
 }
+
+/// ミキサーを動かし続けても (どの値も傾斜の途中)、メーターを書いても、確保しない。上限のトラック数で。
+#[test]
+fn the_mixer_and_the_meters_never_allocate() {
+    use aoto_core::MixParam;
+    let mut s = Session::demo();
+    while s.project().tracks.len() < aoto_core::MAX_TRACKS {
+        let name = "Voice".to_owned();
+        s.dispatch(&Command::TrackAdd { name }).expect("track");
+    }
+    s.dispatch(&Command::SceneLaunch { scene: 3.into() })
+        .expect("launch");
+    let board = aoto_engine::meters::Board::default();
+    let mut engine = Engine::new(48_000);
+    let mut out = vec![0.0f32; 256];
+    for round in 0..24u8 {
+        let on = round % 2 == 0;
+        let track = (usize::from(round) % 6 + 1).into();
+        let commands = [
+            Command::TrackSetMix {
+                track,
+                param: MixParam::VolumeDb,
+                value: -f32::from(round),
+            },
+            Command::TrackSetMix {
+                track,
+                param: MixParam::Pan,
+                value: if on { -1.0 } else { 1.0 },
+            },
+            Command::TrackSetMute { track, muted: on },
+            Command::TrackSetSolo {
+                track: 1.into(),
+                soloed: on,
+            },
+            Command::MasterSetVolume {
+                volume_db: -f32::from(round),
+            },
+        ];
+        for command in commands {
+            s.dispatch(&command).expect("mix");
+        }
+        let plan = plan(&s);
+        assert_no_alloc(|| {
+            engine.render(&plan, &mut out);
+            engine.publish_meters(&board);
+        });
+    }
+    assert!(board.read().expect("a reading").master().peak[0] > 0.0);
+}

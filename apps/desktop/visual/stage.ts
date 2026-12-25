@@ -1,5 +1,5 @@
 // 偽の API (visual/fakeApi.ts) が演じる舞台。Playwright 側が作ってページに渡し、ブラウザの中の偽物が読む。
-import type { AudioReport, Command, Project, Refusal, Request, Runtime, View } from "../src/types";
+import type { AudioReport, Command, Meters, Project, Refusal, Request, Runtime, View } from "../src/types";
 
 /** 台本の 1 手: この Command を送ると、こうなる。crates/aoto-harness/tests/gui_scripts.rs が実際のモデルから作る。 */
 export type Step =
@@ -12,6 +12,8 @@ export interface Script {
   revision: number;
   /** 何が鳴っているか。 */
   runtime: Runtime;
+  /** 台本の最後の状態を 0.5 秒鳴らしたときのメーター (エンジンが測ったもの。dB は整数に丸めてある)。 */
+  meters: Meters;
   steps: Step[];
 }
 
@@ -43,6 +45,8 @@ export interface DocumentScript {
 export interface Stage {
   /** いまの状態。 */
   view: View;
+  /** 何かが鳴っているあいだの、メーターの読み。 */
+  meters: Meters;
   /** 音声の、いまの状態とデバイスの一覧。 */
   audio: AudioReport;
   /** 音声の台本の、まだ起きていない手 (先頭が次)。 */

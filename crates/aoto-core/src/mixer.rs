@@ -1,0 +1,302 @@
+//! ミキサー: トラックごとのチャンネルストリップ ([`Strip`]) と、マスター ([`Master`])。
+//!
+//! # 音の通り道
+//!
+//! ```text
+//! 音源 → エフェクト (デバイスチェーン) → ストリップ: ミュート / ソロ → 音量 → パン ─┐
+//! ほかのトラック ────────────────────────────────────────────────────────────────┴▶ 和 → マスター: 音量 → 出力
+//! ```
+//!
+//! # 音量は 2 つある
+//!
+//! デバイスの音量 ([`crate::ParamId::GainDb`]) は **チェーンの中の 1 点** で、どこにでも、いくつでも置ける
+//! (歪みの前に置けば、歪みの深さが変わる)。ストリップの音量は **チェーンの出口** で、いつもちょうど 1 つあり、音色を変えない。
+//! 片方をもう片方の別名にはしない: 混ぜる作業で触るつまみが、音色を変えてはいけない。
+//!
+//! # ミュートとソロは、プロジェクトの一部
+//!
+//! ミュート・ソロ・アームも編集で、Undo で戻り、ファイルに残る。どのトラックを鳴らすかは曲の一部で、書き出し (`aoto render`)
+//! にも効く。再生の状態 ([`crate::Runtime`]) に置くと、保存して開いた曲と、ファイルから書き出した音が、聞いていたものと違ってしまう。
+//!
+//! # パラメータの表
+//!
+//! 数の値 (音量・パン) の範囲・単位・既定値は [`MixParam::descriptor`] の表だけが持つ。コマンドの検査、ファイルの検査、CLI のヘルプ、
+//! `show` の `mix_parameters`、画面の表 (`bindings/PARAMETERS.ts` の `MIX_PARAMETERS`) は、どれもこれを読む。
+//! デバイスの表 ([`crate::ParamId`]) と分けてあるのは、あちらの行がどれも「ある種類のデバイスのもの」だから: 混ぜると、
+//! `device-set-param <track> <device> pan` のような、決して通らない組が型として書けてしまう。
+
+use std::fmt;
+
+use serde::{Deserialize, Serialize};
+
+use crate::parameters::{Scaling, Smoothing, Unit};
+use crate::project::SameBits;
+
+/// ストリップとマスターの、数の値の名前。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
+#[cfg_attr(
+    feature = "cli",
+    derive(clap::ValueEnum),
+    value(rename_all = "snake_case")
+)]
+#[serde(rename_all = "snake_case")]
+pub enum MixParam {
+    /// 音量 (dB)。チェーンの出口の音量で、デバイスの `gain_db` とは別
+    VolumeDb,
+    /// パン。-1 が左、0 が中央、1 が右
+    Pan,
+}
+
+/// [`MixParam`] 1 つの決まり。
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
+pub struct MixDescriptor {
+    pub id: MixParam,
+    /// 画面やヘルプに出す名前。
+    pub label: &'static str,
+    pub unit: Unit,
+    pub min: f32,
+    pub max: f32,
+    /// 新しいトラックと、新しいプロジェクトのマスターでの値。
+    pub default: f32,
+    pub scaling: Scaling,
+    pub smoothing: Smoothing,
+    /// マスターにもあるか (`false` なら、トラックだけ)。
+    pub master: bool,
+}
+
+/// ストリップの値が通らなかった理由。
+#[derive(Debug, Clone, PartialEq, thiserror::Error)]
+#[error("{param} must be {allowed}, found {found}")]
+pub struct MixError {
+    pub param: MixParam,
+    /// 取れる値の説明 ([`MixDescriptor::allowed`])。
+    pub allowed: String,
+    pub found: f32,
+}
+
+impl MixParam {
+    pub const ALL: [Self; 2] = [Self::VolumeDb, Self::Pan];
+
+    /// JSON と CLI での名前。
+    #[must_use]
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::VolumeDb => "volume_db",
+            Self::Pan => "pan",
+        }
+    }
+
+    /// 決まり。範囲・単位・既定値の、ただ 1 つの定義。
+    #[must_use]
+    pub const fn descriptor(self) -> MixDescriptor {
+        match self {
+            Self::VolumeDb => MixDescriptor {
+                id: self,
+                label: "Vol",
+                unit: Unit::Db,
+                min: -70.0,
+                max: 6.0,
+                default: 0.0,
+                scaling: Scaling::Linear,
+                smoothing: Smoothing::Ramp,
+                master: true,
+            },
+            Self::Pan => MixDescriptor {
+                id: self,
+                label: "Pan",
+                unit: Unit::None,
+                min: -1.0,
+                max: 1.0,
+                default: 0.0,
+                scaling: Scaling::Linear,
+                smoothing: Smoothing::Ramp,
+                master: false,
+            },
+        }
+    }
+
+    /// `value` が、表の範囲に入っているか。
+    ///
+    /// # Errors
+    ///
+    /// 範囲の外か、数でない (NaN) とき。
+    pub fn check(self, value: f32) -> Result<(), MixError> {
+        let descriptor = self.descriptor();
+        if (descriptor.min..=descriptor.max).contains(&value) {
+            return Ok(());
+        }
+        Err(MixError {
+            param: self,
+            allowed: descriptor.allowed(),
+            found: value,
+        })
+    }
+
+    /// コマンドが保存する値: 範囲を確かめ、-0.0 は 0.0 にする ([`crate::ParamDescriptor::canonical`] と同じ理由)。
+    pub(crate) fn accept(self, value: f32) -> Result<f32, MixError> {
+        self.check(value)?;
+        Ok(if value == 0.0 { 0.0 } else { value })
+    }
+}
+
+impl fmt::Display for MixParam {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.name())
+    }
+}
+
+impl MixDescriptor {
+    /// 取れる値の説明 (`between -70 and 6 dB`)。エラーの文と CLI のヘルプが、同じこの文を使う。
+    #[must_use]
+    pub fn allowed(&self) -> String {
+        let Self { min, max, unit, .. } = self;
+        format!("between {min} and {max}{}", unit.suffix())
+    }
+}
+
+/// トラックの切り替え (入 / 切)。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum Switch {
+    Muted,
+    Soloed,
+    Armed,
+}
+
+/// トラック 1 本のチャンネルストリップ。
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
+pub struct Strip {
+    /// 音量 (dB)。
+    pub volume_db: f32,
+    /// パン。-1 が左、0 が中央、1 が右。
+    pub pan: f32,
+    pub muted: bool,
+    pub soloed: bool,
+    /// 録音の対象か。いまは印だけで、音には関わらない (録音は #44 / #51)。
+    pub armed: bool,
+}
+
+impl Default for Strip {
+    fn default() -> Self {
+        Self {
+            volume_db: MixParam::VolumeDb.descriptor().default,
+            pan: MixParam::Pan.descriptor().default,
+            muted: false,
+            soloed: false,
+            armed: false,
+        }
+    }
+}
+
+impl PartialEq for Strip {
+    /// 小数をビットまで見る (`SameBits`)。
+    fn eq(&self, other: &Self) -> bool {
+        // `..` を書かない: 項目を足すと、ここで比べ方を決めることになる。
+        let Self {
+            volume_db,
+            pan,
+            muted,
+            soloed,
+            armed,
+        } = self;
+        volume_db.same_bits(&other.volume_db)
+            && pan.same_bits(&other.pan)
+            && (*muted, *soloed, *armed) == (other.muted, other.soloed, other.armed)
+    }
+}
+
+impl Strip {
+    #[must_use]
+    pub const fn get(&self, param: MixParam) -> f32 {
+        match param {
+            MixParam::VolumeDb => self.volume_db,
+            MixParam::Pan => self.pan,
+        }
+    }
+
+    pub(crate) fn value_mut(&mut self, param: MixParam) -> &mut f32 {
+        match param {
+            MixParam::VolumeDb => &mut self.volume_db,
+            MixParam::Pan => &mut self.pan,
+        }
+    }
+
+    pub(crate) const fn switch(&self, switch: Switch) -> bool {
+        match switch {
+            Switch::Muted => self.muted,
+            Switch::Soloed => self.soloed,
+            Switch::Armed => self.armed,
+        }
+    }
+
+    pub(crate) fn switch_mut(&mut self, switch: Switch) -> &mut bool {
+        match switch {
+            Switch::Muted => &mut self.muted,
+            Switch::Soloed => &mut self.soloed,
+            Switch::Armed => &mut self.armed,
+        }
+    }
+
+    /// どの値も、表の範囲に入っているか。
+    ///
+    /// # Errors
+    ///
+    /// 入っていない最初の 1 つ。
+    pub fn check(&self) -> Result<(), MixError> {
+        let mut params = MixParam::ALL.into_iter();
+        params.try_for_each(|param| param.check(self.get(param)))
+    }
+
+    /// このトラックが聞こえるか。`any_solo` は、ソロのトラックが 1 本でもあるか。
+    ///
+    /// - ソロが 1 本でもあれば、ソロでないトラックは鳴らない。
+    /// - 同じトラックでは、ミュートがソロに勝つ (ミュートしたソロのトラックも、ほかのトラックを黙らせる)。
+    #[must_use]
+    pub const fn is_audible(&self, any_solo: bool) -> bool {
+        !self.muted && (self.soloed || !any_solo)
+    }
+}
+
+/// マスター。すべてのトラックの和が、出力の前に 1 度だけ通る。
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
+pub struct Master {
+    /// 音量 (dB)。
+    pub volume_db: f32,
+}
+
+impl Default for Master {
+    fn default() -> Self {
+        Self {
+            volume_db: MixParam::VolumeDb.descriptor().default,
+        }
+    }
+}
+
+impl PartialEq for Master {
+    /// 小数をビットまで見る (`SameBits`)。
+    fn eq(&self, other: &Self) -> bool {
+        let Self { volume_db } = self;
+        volume_db.same_bits(&other.volume_db)
+    }
+}
+
+/// [`MixParam`] の表の一覧。`show` とコマンドの結果に `mix_parameters` として入る。
+/// 値を持たないのは [`crate::Catalog`] と同じ。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct MixCatalog;
+
+impl Serialize for MixCatalog {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.collect_seq(MixParam::ALL.map(MixParam::descriptor))
+    }
+}
+
+impl<'de> Deserialize<'de> for MixCatalog {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        serde::de::IgnoredAny::deserialize(deserializer).map(|_| Self)
+    }
+}

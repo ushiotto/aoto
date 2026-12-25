@@ -33,6 +33,7 @@ fn index(request: &Request) -> usize {
         Request::AudioSet { .. } => 10,
         Request::AudioRestart { .. } => 11,
         Request::Quit { .. } => 12,
+        Request::Meters => 13,
     }
 }
 
@@ -42,6 +43,7 @@ fn expected_of(request: &Request) -> Expected {
         Request::Show
         | Request::AudioStatus
         | Request::AudioDevices
+        | Request::Meters
         | Request::AudioSet { .. }
         | Request::AudioRestart { .. } => Expected::NOTHING,
         Request::Dispatch { expected, .. }
@@ -170,7 +172,10 @@ fn the_strategies_generate_every_request_in_every_class() {
     // 音声の依頼: 状態と一覧は読むだけ、設定と開き直しはアプリの設定。空の変更も、知らないデバイスも作る。
     let audio = samples(aoto_ipc::strategies::audio(), 500);
     for request in &audio {
-        let reads = matches!(request, Request::AudioStatus | Request::AudioDevices);
+        let reads = matches!(
+            request,
+            Request::AudioStatus | Request::AudioDevices | Request::Meters
+        );
         let class = if reads {
             RequestClass::Read
         } else {
