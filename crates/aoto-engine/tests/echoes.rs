@@ -550,3 +550,24 @@ fn a_full_project_of_histories_fits_the_documented_budget() {
         drop(plan);
     }
 }
+
+/// 履歴 1 つの大きさ (`docs/architecture.md` の表)。
+#[test]
+fn a_history_takes_the_documented_memory_at_every_rate() {
+    let documented = [
+        (DeviceKind::Delay, [0.84, 3.25, 12.9]),
+        (DeviceKind::Reverb, [1.01, 2.84, 10.2]),
+    ];
+    for (kind, sizes) in documented {
+        let commands = [Command::TrackAdd { name: name() }, insert(1, 2, kind)];
+        let one = edited(&Session::default(), &commands);
+        for (rate, expected) in [48_000, 192_000, 768_000].into_iter().zip(sizes) {
+            let mut planner = Planner::new(rate);
+            let plan = planner.plan(Generation::FIRST, one.project(), one.runtime());
+            let megabytes = planner.history_bytes() as f64 / 1e6;
+            println!("{kind:?} {rate} Hz: {megabytes:.2} MB");
+            assert!((megabytes / expected - 1.0f64).abs() < 0.01, "{megabytes}");
+            drop(plan);
+        }
+    }
+}

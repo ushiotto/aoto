@@ -1,5 +1,6 @@
 // スクリーンショットに撮る画面の状態の一覧。足すときはここに 1 つ足す。
 // 台本 (script) は crates/aoto-harness/tests/gui_scripts.rs にあり、clicks の 1 つ 1 つが台本の 1 手を送る。
+import { CHAIN_SHOTS } from "./chainShots";
 import { DIALOG_SHOTS } from "./dialogShots";
 import { FOLLOW_SHOT } from "./followShot";
 import { AUDIO_SCRIPTS } from "./scripts/audio";
@@ -178,49 +179,7 @@ export const SHOTS: Shot[] = [
     script: "demo",
     preferences: { audio: "lost", acts: [{ click: "Restart" }] },
   },
-  {
-    name: "chain",
-    shows: "デバイスチェーンの欄: 短いチェーンで、サチュレーターを開いてある。遅れと、0 dB を超えたサンプルの数が出る",
-    script: "chain_short",
-    clicks: ["Drop 3"],
-    chain: { track: "Kick", device: "7 Saturator" },
-  },
-  {
-    name: "chain-full",
-    shows: "デバイスが上限の 16 個。一覧だけがスクロールする",
-    script: "chain_full",
-    chain: { track: "Kick", device: "2 Drive" },
-  },
-  {
-    name: "chain-eq",
-    shows: "EQ の 6 つのバンドをすべて使っている",
-    script: "chain_eq",
-    chain: { track: "Kick", device: "2 EQ" },
-  },
-  {
-    name: "chain-delay",
-    shows: "拍に合わせて左右を行き来するディレイ",
-    script: "chain_delay",
-    chain: { track: "Kick", device: "2 Delay" },
-  },
-  {
-    name: "chain-reverb",
-    shows: "リバーブ",
-    script: "chain_reverb",
-    chain: { track: "Kick", device: "2 Reverb" },
-  },
-  {
-    name: "chain-bands-off",
-    shows: "EQ のカットが切ってある (ハンドルが中抜き)",
-    script: "chain_short",
-    chain: { track: "Kick", device: "6 EQ" },
-  },
-  {
-    name: "chain-bypassed",
-    shows: "同じ EQ をバイパスしている (曲線が薄い破線)",
-    script: "chain_bypassed",
-    chain: { track: "Kick", device: "2 EQ" },
-  },
+  ...CHAIN_SHOTS,
   {
     name: "preferences-pairs",
     shows: "8 チャンネルのデバイスで、出力チャンネルの組を 3/4 から 5/6 に替えた",

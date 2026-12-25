@@ -100,6 +100,19 @@ test("a typed value is read with or without its unit; what is not a number is no
   expect(parseParam("gain_db", "900")).toBe(900);
 });
 
+test("times are shown, typed and stepped in their own unit", () => {
+  expect(showParam("delay_time_ms", 250).text).toBe("250 ms");
+  expect(showParam("reverb_decay_s", 2.5).text).toBe("2.5 s");
+  expect(parseParam("delay_time_ms", "87.5ms")).toBe(87.5);
+  expect(parseParam("delay_time_ms", "1 s")).toBeNull();
+  expect(parseParam("delay_time_ms", "1k")).toBeNull();
+  // ずれは 1 ms ずつ (細かくは 0.1 ms)、割合は 0.05 ずつ。
+  expect(nudged("delay_offset_ms", 0, -1, false)).toBe(-1);
+  expect(nudged("delay_offset_ms", 0, 1, true)).toBe(0.1);
+  expect(nudged("delay_feedback", 0.4, 1, false)).toBe(0.45);
+  expect(rounded("delay_offset_ms", 7.26, false)).toBe(7.3);
+});
+
 test("the fill and the spoken range follow the same scale", () => {
   expect(fillOf("gain_db", 24)).toBe("100%");
   expect(fillOf("eq_bell1_db", 0)).toBe("50%");
