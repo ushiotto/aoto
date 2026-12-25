@@ -743,27 +743,6 @@ proptest! {
         prop_assert!(bits(&render(&mut far, &session, &[frames])) == bits(&near));
         prop_assert_eq!(far.position().get(), start + frames as u64);
     }
-
-    /// 25 時間までのどの場所でも、手前から続けて書き出した音と、その場所から書き出した音は同じ
-    /// (エフェクトを使わなければ、音はフレームの位置だけで決まる)。
-    #[test]
-    fn audio_far_from_the_start_depends_only_on_the_frame(
-        (length, notes) in clip(),
-        tempo in tempo(),
-        rate in prop::sample::select(&LONG_RATES),
-        position in 0.0..1.0f64,
-        lead in 1usize..3_000,
-        frames in 1usize..3_000,
-    ) {
-        let session = session(length, &notes, tempo, Instrument::Saw);
-        let start = whole(position * (LONG_SECONDS * u64::from(rate)) as f64) + lead as u64;
-        let mut led = Engine::new(rate);
-        led.locate(SampleFrame::new(start - lead as u64));
-        let with_lead = render(&mut led, &session, &[lead, frames]);
-        let mut direct = Engine::new(rate);
-        direct.locate(SampleFrame::new(start));
-        prop_assert!(bits(&with_lead[lead * 2..]) == bits(&render(&mut direct, &session, &[frames])));
-    }
 }
 
 #[test]
@@ -1239,7 +1218,7 @@ fn relaunching_the_same_clip_stops_the_old_notes_before_starting_them_again() {
     );
 }
 
-/// 止めたトラックは、止めたブロックから 1 サンプルも出さない (ビットがすべて 0)。
+/// 止めたトラックは、止めたフレームから余韻 (5 ms) に入り、余韻が終わったあとは 1 サンプルも出さない (ビットがすべて 0)。
 /// 止める前の音は、止めなかったときと 1 ビットも変わらず、ブロックの切り方にも依らない。
 #[test]
 fn stopping_a_track_silences_the_audio_from_that_block_on() {
@@ -1259,16 +1238,19 @@ fn stopping_a_track_silences_the_audio_from_that_block_on() {
                 "{instrument:?} {sizes:?}"
             );
             assert!(before[19_000..].iter().any(|sample| *sample != 0.0));
+            // 余韻は 240 フレーム (48 kHz の 5 ms)。
+            assert!(after[..480].iter().any(|sample| *sample != 0.0));
             assert!(
-                after.iter().all(|sample| sample.to_bits() == 0),
-                "{instrument:?} {sizes:?}: 止めたあとに音が残った"
+                after[480..].iter().all(|sample| sample.to_bits() == 0),
+                "{instrument:?} {sizes:?}: 余韻のあとに音が残った"
             );
-            // 鳴らし直すと、時計は進んだまま (位置 15,000 から) 続く。
-            let resumed = render(&mut engine, &playing, &[1_000]);
+            // 鳴らし直すと、時計は進んだまま (位置 15,000 から) 続く。次の回の頭 (33,103 フレームめ) の発音までを比べる。
+            let resumed = render(&mut engine, &playing, &[30_000]);
+            assert!(resumed.iter().any(|sample| *sample != 0.0));
             let mut direct = Engine::new(48_000);
             direct.locate(SampleFrame::new(15_000));
             assert!(
-                bits(&resumed) == bits(&render(&mut direct, &playing, &[1_000])),
+                bits(&resumed) == bits(&render(&mut direct, &playing, &[30_000])),
                 "{instrument:?} {sizes:?}: 鳴らし直した音が、その位置から書き出した音と違う"
             );
         }

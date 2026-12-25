@@ -11,7 +11,7 @@
 
 use std::path::PathBuf;
 
-use aoto_core::{Bpm, Command, Generation, ParamId, Project, Runtime, Session};
+use aoto_core::{Bpm, Command, Generation, Instrument, ParamId, Project, Runtime, Session};
 use aoto_engine::plan::RenderPlan;
 use aoto_engine::Engine;
 use aoto_ipc::{Expected, FailureKind, Request, View};
@@ -239,6 +239,60 @@ fn laid_out(stereo: &[f32], channels: usize) -> Vec<u32> {
         .collect()
 }
 
+/// 同時に鳴らせる数を超えるノートが来て横取りが続くときも、コールバックの中身は確保も解放もしない
+/// (`Mock::pump` が確かめる)。鳴らせなかったノートは、コールバックでは数えるだけで、制御側の刻みが 1 度だけ読んで、
+/// 標準エラーに 1 行書く。
+#[test]
+fn the_device_callback_body_steals_voices_without_allocating_and_reports_refused_notes() {
+    let (state, mock) = state();
+    let send = |command: Command| handle(&state, &dispatch(command)).expect("edit");
+    let track = send(Command::TrackAdd {
+        name: "Crowd".to_owned(),
+    })
+    .project
+    .tracks
+    .len();
+    send(Command::ClipSet {
+        track: track.into(),
+        scene: 3.into(),
+        name: "Crowd".to_owned(),
+    });
+    send(Command::tune(track, ParamId::Instrument, Instrument::Kick));
+    // 32 個が鳴っているところへ、2 フレームあとから 1 フレームに 1 つずつ、40 個が発音する (120 BPM、48 kHz)。
+    // 1 ms (48 フレーム) のうちに横取りが 32 回を超えるので、33 個めからは鳴らせない。
+    let starts =
+        std::iter::repeat_n(0.0, 32).chain((0..40).map(|late| f64::from(late + 2) / 24_000.0));
+    for start in starts {
+        send(Command::NoteAdd {
+            track: track.into(),
+            scene: 3.into(),
+            pitch: 36,
+            start,
+            length: 1.0,
+            velocity: 100,
+        });
+    }
+    send(Command::SceneLaunch { scene: 3.into() });
+    // 依頼が、手もとに置ける計画の数より多かった。コールバックが届いているものを受け取ったあと (0 フレーム: 位置は
+    // 進まない)、制御側の刻みが、待っていた最後の計画を送る。
+    mock.pump(0).expect("a running stream");
+    state.tick_audio();
+
+    let link = mock.link().expect("a running stream");
+    let buffer = mock.pump(480).expect("a running stream");
+    assert!(buffer.iter().any(|sample| *sample != 0.0));
+    let refused = link.faults.take().refused;
+    assert_eq!(refused, 8);
+    assert_eq!(
+        crate::audio_control::refused_notes(refused).as_deref(),
+        Some("audio: 8 notes were not played (more than 32 sounding voices of one track were replaced within 1 ms)")
+    );
+    // 読んだものは、2 度読まない。そのあと鳴らせなかったノートがなければ、何も知らせない。
+    mock.pump(480).expect("a running stream");
+    assert_eq!(link.faults.take().refused, 0);
+    assert_eq!(crate::audio_control::refused_notes(0), None);
+}
+
 /// アプリがデバイスのコールバックに渡す中身そのもの (`Renderer::fill`) は、確保も解放もしない:
 /// 最初の呼び出し (計画を受け取る)、4096 フレームを超えるバッファ (分けて書く)、計画が替わった直後の呼び出しでも、
 /// 1・2・6 チャンネルのどれでも。書かれる音は、エンジンに 1 度に書かせたものを、チャンネルに割り当てたもの。
@@ -391,6 +445,7 @@ fn stream_errors_are_counted_on_the_audio_thread_and_read_once_by_the_control_si
             default_changed: 1,
             permission_denied: 0,
             other: 2,
+            refused: 0,
         }
     );
 }

@@ -1,0 +1,243 @@
+//! 前の版のファイルが、いまどう鳴るか。書き出したサンプルのビットそのもので確かめる。
+//!
+//! 音の指紋 (`golden_audio.rs`) は、OS による最下位ビットの違いを許すために、小数 6 桁までしか見ない。
+//! ここでは、ビット列のハッシュを比べる。確かめるのは 2 つ:
+//!
+//! 1. **版を上げても、音は変わらない。** 版 0 から 4 の aoto が保存した見本 (`aoto-file/tests/fixtures/v*-*.aoto`) を
+//!    いまの版に上げて鳴らした音は、どの版から上げても、どのシーンでも 1 ビットも違わない。同じ名前の版 5 の見本とは、
+//!    ノートの ID をそろえれば 1 ビットも違わない (記録を使わずに、その場で比べる)。そろえないと違うのは、hat の雑音の列だけ:
+//!    種がノートの ID で、版 4 までの見本を上げたものと版 5 の見本は、ID の振り方が違う。
+//! 2. **その音が、意図せず変わらない。** 音の指紋のプロジェクトと、版 4 の見本を上げたもの・版 5 の見本のすべてのシーンのハッシュを、
+//!    OS と CPU ごとに `tests/migrated/bits.txt` に記録してある (三角関数などの最下位ビットが違うため。
+//!    幅を持たせて比べることはしない)。**記録のない環境では、テストが落ちる** (何も比べずに通ることはない)。
+//!
+//! 版 4 までの aoto が鳴らした音そのものとの比較は、音源を作り直したとき (#26) に終わった (前のテストは
+//! `legacy_audio.rs`)。いまの記録は、作り直したあとの音。チェーンの加工が前のエンジンと同じビットであることは、
+//! `aoto-engine/src/chain.rs` のテストが確かめ続ける。
+//!
+//! 音を意図して変えたら、`scripts/update-golden.sh` が、この環境の記録も書き直す。ほかの環境の記録は、
+//! CI の落ちたジョブのログに出る行で置き換える (落ちたときの文に手順が出る)。
+
+#![cfg(test)]
+
+use std::collections::BTreeMap;
+use std::path::PathBuf;
+use std::sync::Arc;
+
+use aoto_core::{Command, Project, Session};
+use aoto_engine::render_offline;
+use aoto_harness::projects;
+
+const SAMPLE_RATE: u32 = 48_000;
+const FRAMES: usize = 96_000;
+/// 見本の名前と、その見本がある最初の版より前の、音が同じはずの版。
+const FIXTURES: [&str; 2] = ["early", "history"];
+const OLDER_VERSIONS: std::ops::Range<u32> = 0..5;
+/// デバイスチェーンにする前の、最後の版。ここまでの見本は、上げると ID まで同じになる。
+const LAST_OLDER_VERSION: u32 = 4;
+const CURRENT_VERSION: u32 = 5;
+/// この環境の記録を書き直すときだけ立てる (`scripts/update-golden.sh` が立てる)。
+const RECORD_ENV: &str = "AOTO_RECORD_AUDIO_BITS";
+
+fn here(path: &str) -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(path)
+}
+
+/// 版 `version` の見本 `name` を、いまの版に上げて、シーンごとに起動したもの。
+fn scenes(version: u32, name: &str) -> Vec<Session> {
+    let path = here(&format!(
+        "../aoto-file/tests/fixtures/v{version}-{name}.aoto"
+    ));
+    let stopped = aoto_file::load(&path).expect("load the fixture");
+    (1..=stopped.project().scenes.len())
+        .map(|scene| {
+            let mut session = stopped.clone();
+            session
+                .dispatch(&Command::SceneLaunch {
+                    scene: scene.into(),
+                })
+                .expect("launch");
+            session
+        })
+        .collect()
+}
+
+fn rendered(session: &Session) -> Vec<f32> {
+    render_offline(session.project(), session.runtime(), SAMPLE_RATE, FRAMES)
+}
+
+/// サンプルのビット列の FNV-1a (64 bit)。
+fn hash(samples: &[f32]) -> u64 {
+    let bytes = samples
+        .iter()
+        .flat_map(|sample| sample.to_bits().to_le_bytes());
+    bytes.fold(0xcbf2_9ce4_8422_2325, |hash, byte| {
+        (hash ^ u64::from(byte)).wrapping_mul(0x0000_0100_0000_01b3)
+    })
+}
+
+fn platform() -> String {
+    format!("{}-{}", std::env::consts::OS, std::env::consts::ARCH)
+}
+
+/// `session` のプロジェクトのノートの ID を、`like` の同じ場所のノートの ID にしたもの。
+/// 音が読む ID は、ノートの ID だけ (hat の雑音の種)。
+fn with_note_ids_of(session: &Session, like: &Session) -> Project {
+    let mut project = session.project().clone();
+    for (track, other) in project.tracks.iter_mut().zip(&like.project().tracks) {
+        assert_eq!(track.clips.len(), other.clips.len());
+        for (clip, other) in track.clips.iter_mut().zip(&other.clips) {
+            let (Some(clip), Some(other)) = (clip.as_mut(), other.as_ref()) else {
+                assert_eq!(clip.is_some(), other.is_some());
+                continue;
+            };
+            assert_eq!(clip.notes.len(), other.notes.len());
+            for (note, other) in Arc::make_mut(&mut clip.notes)
+                .iter_mut()
+                .zip(other.notes.iter())
+            {
+                note.id = other.id;
+            }
+        }
+    }
+    project
+}
+
+fn first_difference(actual: &[f32], expected: &[f32]) -> Option<usize> {
+    assert_eq!(actual.len(), expected.len());
+    let pairs = actual.iter().zip(expected);
+    pairs
+        .into_iter()
+        .position(|(a, b)| a.to_bits() != b.to_bits())
+}
+
+/// 版 0 から 4 の見本を上げた音は、どの版から上げても同じビット。同じ名前の版 5 の見本とは、ID の振り方だけが違う
+/// (`aoto-file/tests/fixtures/README.md`): ノートの ID をそろえれば、音は 1 ビットも違わない。
+/// そろえないと違うのは、hat の雑音だけ (種がノートの ID)。
+#[test]
+fn a_migrated_fixture_sounds_bit_identical_to_the_same_project_saved_by_the_current_version() {
+    let mut sounding = 0;
+    for name in FIXTURES {
+        let current = scenes(CURRENT_VERSION, name);
+        let last = scenes(LAST_OLDER_VERSION, name);
+        assert_eq!(last.len(), current.len(), "{name}: シーンの数");
+        let last_heard: Vec<Vec<f32>> = last.iter().map(rendered).collect();
+        for (scene, (old, new)) in last.iter().zip(&current).enumerate() {
+            let expected = rendered(new);
+            sounding += usize::from(expected.iter().any(|sample| *sample != 0.0));
+            let aligned = render_offline(
+                &with_note_ids_of(old, new),
+                old.runtime(),
+                SAMPLE_RATE,
+                FRAMES,
+            );
+            let first = first_difference(&aligned, &expected);
+            assert!(
+                first.is_none(),
+                "v{LAST_OLDER_VERSION}-{name} のシーン {} を上げた音が、ノートの ID をそろえても、v{CURRENT_VERSION}-{name} の音と                  違います (最初の違いは、サンプル {first:?})。\n版を上げる手順 (aoto-file/src/migrations) が、音を変えています:                  値をチェーンのどのデバイスに置くか、デバイスの並び、既定値を見てください。",
+                scene + 1
+            );
+        }
+        for version in OLDER_VERSIONS.start..LAST_OLDER_VERSION {
+            let migrated = scenes(version, name);
+            assert_eq!(migrated.len(), last.len(), "v{version}-{name}: シーンの数");
+            for (scene, (session, expected)) in migrated.iter().zip(&last_heard).enumerate() {
+                let first = first_difference(&rendered(session), expected);
+                assert!(
+                    first.is_none(),
+                    "v{version}-{name} のシーン {} を上げた音が、v{LAST_OLDER_VERSION}-{name} を上げた音と違います                      (最初の違いは、サンプル {first:?})。\n同じコマンド列から作った見本は、どの版から上げても同じ音で                      鳴らなければいけません (aoto-file/src/migrations)。",
+                    scene + 1
+                );
+            }
+        }
+    }
+    assert!(sounding >= 3, "ほとんどが無音です。比べる意味がありません");
+}
+
+/// 記録するもの: 音の指紋のプロジェクトと、版 4 (上げたもの) と版 5 の見本のシーンそれぞれ。(名前, ハッシュ, 鳴っているか)。
+fn recorded_cases() -> Vec<(String, u64, bool)> {
+    let golden = projects::golden().expect("build the golden projects");
+    let mut cases: Vec<(String, Session)> = golden
+        .into_iter()
+        .map(|(name, session)| (name.to_owned(), session))
+        .collect();
+    for version in [LAST_OLDER_VERSION, CURRENT_VERSION] {
+        for name in FIXTURES {
+            for (scene, session) in scenes(version, name).into_iter().enumerate() {
+                cases.push((format!("v{version}-{name}/scene-{}", scene + 1), session));
+            }
+        }
+    }
+    cases
+        .into_iter()
+        .map(|(name, session)| {
+            let samples = rendered(&session);
+            let sounding = samples.iter().any(|sample| *sample != 0.0);
+            (name, hash(&samples), sounding)
+        })
+        .collect()
+}
+
+/// 音の指紋のプロジェクトと、版 5 の見本の音は、この環境の記録と同じビット。
+#[test]
+fn the_rendered_bits_match_the_record_for_this_platform() {
+    let path = here("tests/migrated/bits.txt");
+    let text = std::fs::read_to_string(&path).unwrap_or_default();
+    let platform = platform();
+    let actual = recorded_cases();
+    assert!(
+        actual.iter().filter(|(_, _, sounding)| *sounding).count() >= 8,
+        "ほとんどが無音です。比べる意味がありません"
+    );
+    let lines: Vec<String> = actual
+        .iter()
+        .map(|(name, hash, _)| format!("{platform} {name} {hash:016x}"))
+        .collect();
+    if std::env::var_os(RECORD_ENV).is_some() {
+        // この環境の行だけを置き換える。ほかの環境の行は、このテストからは書き換えない。
+        let kept = text
+            .lines()
+            .filter(|line| line.split(' ').next() != Some(platform.as_str()));
+        let all: Vec<&str> = kept.chain(lines.iter().map(String::as_str)).collect();
+        std::fs::write(&path, format!("{}\n", all.join("\n"))).expect("write the record");
+        return;
+    }
+    let recorded: BTreeMap<&str, &str> = text
+        .lines()
+        .filter(|line| !line.starts_with('#'))
+        .filter_map(|line| {
+            let mut words = line.split(' ');
+            let (on, name, hash) = (words.next()?, words.next()?, words.next()?);
+            (on == platform).then_some((name, hash))
+        })
+        .collect();
+    let how = format!(
+        "音を意図して変えたのなら、記録を書き直します:\n\
+         - 手元の環境: scripts/update-golden.sh ({RECORD_ENV}=1 をつけて、このテストを実行する)。\n\
+         - CI の環境: 落ちたジョブのログに出る下の行で、crates/aoto-harness/tests/migrated/bits.txt の \
+         {platform} の行を置き換える。\n\
+         意図していないのなら、いまの変更が音を変えています (記録は直さない)。\n\n{}\n",
+        lines.join("\n")
+    );
+    assert!(
+        !recorded.is_empty(),
+        "\nこの環境 ({platform}) には、書き出した音のビットの記録がありません。記録のない環境では、何も確かめられません。\n\
+         記録のある環境でこのテストが通る commit を、この環境で動かして出た下の行を、bits.txt に足してください。\n\n{how}"
+    );
+    let mut different = Vec::new();
+    for (name, hash, _) in &actual {
+        let now = format!("{hash:016x}");
+        match recorded.get(name.as_str()) {
+            Some(before) if *before == now => {}
+            Some(before) => different.push(format!("  {name}: {before} -> {now}")),
+            None => different.push(format!("  {name}: 記録がありません")),
+        }
+    }
+    assert!(
+        different.is_empty() && recorded.len() == actual.len(),
+        "\n書き出した音のビットが、記録 ({} 個) と違います ({} 個を鳴らした)。\n{}\n\n{how}",
+        recorded.len(),
+        actual.len(),
+        different.join("\n")
+    );
+}

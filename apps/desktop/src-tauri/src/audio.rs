@@ -13,6 +13,7 @@
 //!  Returned::reclaim (エンジンと受け口を解放) ◀───  handback ── Link::stopped
 //!                                               エラーのコールバック
 //!  Faults::take (刻みで読む) ◀──────────────────  Faults::record (種類ごとに数えるだけ)
+//!                              ◀──────────────────  Faults::refuse (鳴らせなかったノートを数えるだけ。Renderer::fill から)
 //! ```
 //!
 //! どちらも、待たず、確保せず、解放せず、書式化も I/O もしない (`tests.rs` と `audio_control` のテストが、
@@ -189,6 +190,8 @@ pub struct Renderer {
     /// デバイスのチャンネル数 (1 以上)。
     channels: usize,
     link: Arc<Link>,
+    /// エンジンが数えた「鳴らせなかったノート」のうち、もう知らせたぶん。
+    refused: u64,
 }
 
 impl Renderer {
@@ -217,6 +220,7 @@ impl Renderer {
             back,
             channels: channels.max(1),
             link,
+            refused: 0,
         };
         (renderer, Returned { taker })
     }
@@ -244,6 +248,7 @@ impl Renderer {
     /// 届いているうちでいちばん新しい計画を借りて鳴らす。待たず、確保せず、解放しない (古い計画は制御側へ返る)。
     /// まだ計画が 1 つも届いていなければ無音。`data` が [`MAX_BLOCK_FRAMES`] より長ければ、分けて書く
     /// (エンジンの出力は、ブロックの切り方によらない)。終わりに、再生位置を [`Link`] に書く。
+    /// エンジンが鳴らせなかったノート (横取りが続きすぎたとき) があれば、その数を [`Faults::refuse`] で知らせる。
     ///
     /// 止めるよう頼まれていたら ([`Link::ask_to_stop`])、持っているものを制御側へ返して、止まったと答え、無音を書く。
     /// そのあとの呼び出しも、無音を書くだけ。
@@ -287,6 +292,11 @@ impl Renderer {
                 frame: core.engine.position(),
                 position: core.engine.beat_position(),
             });
+        }
+        let refused = core.engine.census().rejected;
+        if refused != self.refused {
+            self.link.faults.refuse(refused.wrapping_sub(self.refused));
+            self.refused = refused;
         }
     }
 }
@@ -335,6 +345,9 @@ pub struct Signals {
     pub default_changed: u32,
     pub permission_denied: u32,
     pub other: u32,
+    /// エンジンが鳴らせなかったノートの数 (1 ms のあいだに、1 つのトラックで、鳴っている発音の横取りが
+    /// `VOICES_PER_TRACK` 回を超えて続いた)。
+    pub refused: u64,
 }
 
 /// 音声の流れの知らせを、起きたスレッドでは数えるだけにして、あとで制御側が読むための置き場。
@@ -346,6 +359,8 @@ pub struct Signals {
 pub struct Faults {
     /// [`FAULTS`] と同じ並びの、まだ読んでいない知らせの数。
     counts: [AtomicU32; FAULTS.len()],
+    /// まだ読んでいない、鳴らせなかったノートの数。
+    refused: AtomicU64,
 }
 
 impl Faults {
@@ -355,6 +370,12 @@ impl Faults {
         if let Some(count) = index.and_then(|index| self.counts.get(index)) {
             count.fetch_add(1, Ordering::Relaxed);
         }
+    }
+
+    /// データのコールバックの中から: エンジンが、ノートを `count` 個鳴らせなかった。数えるだけ
+    /// (待たず、確保せず、解放せず、書式化も I/O もしない)。
+    pub fn refuse(&self, count: u64) {
+        self.refused.fetch_add(count, Ordering::Relaxed);
     }
 
     /// 前に呼んでからたまった知らせ (制御側で呼ぶ)。読んだぶんは消えるので、同じ知らせを 2 度読むことはない。
@@ -372,6 +393,7 @@ impl Faults {
             default_changed,
             permission_denied,
             other,
+            refused: self.refused.swap(0, Ordering::Relaxed),
         }
     }
 }

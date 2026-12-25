@@ -1,0 +1,9 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc 8299a21d39ae59a77f777d710182e368fe388bc2496096f3720a1ec1525e39a3 # shrinks to groups = [(0.5, 0.0005, 64), (0.5, 0.0005, 32)], length = 0.002, instrument = Saw, blocks = [25]
+cc e9474b53c47a76eedf2c4812c7363c24cb175bb4fdbcc2e3fe8414e54d34309a # shrinks to groups = [(0.0, 0.01, 31), (0.25, 0.01, 3)], length = 0.01, instrument = Saw, blocks = [242]
+cc fbaf97581ae498808993ac1d3bfdb2f3bfab79bce3735b465ffceb6f3cec5900 # shrinks to groups = [(0.25, 0.0005, 1), (0.0, 0.0005, 97)], length = 0.002, instrument = Saw, blocks = [51]

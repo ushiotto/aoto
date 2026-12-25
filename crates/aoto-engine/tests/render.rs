@@ -492,6 +492,8 @@ fn a_full_project_has_room_for_the_track_that_replaces_a_removed_one() {
     render(&mut churned, &full, &mut a);
     render(&mut reference, &one_less, &mut b);
     assert_ne!(a, b);
+    // 新しいトラックのノートは、次の回の頭 (4 拍 = 96000 フレーム) で発音する。そこを過ぎるまで鳴らす。
+    let (mut a, mut b) = (vec![0.0f32; 200_000], vec![0.0f32; 200_000]);
     render(&mut churned, replaced, &mut a);
     render(&mut reference, replaced, &mut b);
     assert_eq!(a, b);
@@ -500,6 +502,7 @@ fn a_full_project_has_room_for_the_track_that_replaces_a_removed_one() {
     let mut without = Engine::new(SR);
     let mut c = vec![0.0f32; 4096];
     render(&mut without, &one_less, &mut c);
+    let mut c = vec![0.0f32; 200_000];
     render(&mut without, &one_less, &mut c);
     assert_ne!(a, c);
 }
@@ -549,7 +552,8 @@ fn resonant_solo(pitch: u8) -> Session {
 #[test]
 fn another_document_with_the_same_ids_sounds_as_if_nothing_had_played_before() {
     const BEFORE: usize = 5000;
-    const AFTER: usize = 6000;
+    // 切り替えた先のノートは、次の回の頭 (4 拍 = 96000 フレーム) で発音する。そこを過ぎるまで鳴らす。
+    const AFTER: usize = 100_000;
     let (low, high) = (resonant_solo(36), resonant_solo(72));
     assert_eq!(low.runtime().playing(), high.runtime().playing());
     assert_ne!(low.project(), high.project());
@@ -573,7 +577,7 @@ fn another_document_with_the_same_ids_sounds_as_if_nothing_had_played_before() {
     assert!(expected.iter().any(|x| *x != 0.0));
     assert_eq!(
         switched, expected,
-        "ID が同じ別の文書に、前の文書の音の状態 (発振・フィルター・クラッシャー) が残っています。\
+        "ID が同じ別の文書に、前の文書の音の状態 (発音・フィルター・クラッシャー) が残っています。\
          Generation が変わったら、Engine はトラックごとの状態をすべて捨ててください"
     );
 

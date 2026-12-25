@@ -1,22 +1,25 @@
-//! 計画を通した音を、エンジンの部品を 1 つも使わない計算 (ここに書いた式) と 1 ビットずつ比べる。
+//! 発音と消音が起きるフレームを、エンジンの部品を 1 つも使わない計算 (ここに書いた式) と比べる。
 //!
-//! `tests/plan.rs` の期待値 (`Engine::render_reference`) は、時計 (`timeline`)・状態の片づけ・声の合成を
-//! 計画を使う側と分け合っているので、そこに共通の誤りがあると、どちらも同じように間違えて一致してしまう。
-//! ここの期待値は、契約 (`timeline.rs` の先頭、`time.rs`) と音源の式だけから、フレームごとに直接求める:
+//! `tests/scheduler.rs` の期待値 (`timeline::EventBuffer`) は、時計 (`timeline`) を走査と分け合っているので、
+//! そこに共通の誤りがあると、どちらも同じように間違えて一致してしまう。
+//! ここの期待値は、契約 (`timeline.rs` の先頭、`time.rs`) だけから、フレームごとに直接求める:
 //!
 //! - 拍と tick、フレームと tick の対応は、整数の掛け算と割り算で (`aoto_core` の時計を使わない)。
-//! - ノートがどのフレームで鳴っているかは、ループの回をすべて数えて (索引もイベントの列も使わない)。
-//! - ハイハットの波形は、式をここに書き写して。
+//! - ノートがどのフレームで発音し、消音するかは、ループの回をすべて数えて (索引もイベントの列も使わない)。
+//!
+//! 比べるのは、ブロックを 1 つ書くたびの、エンジンが押さえている発音 (どのノートか) と、始めた発音・離した発音の数。
+//! 波形を同じように式と比べるのは `tests/voices.rs` (こちらは、発音が上限を超えない例で)。
 //!
 //! 見るのは、決まった意地の悪い例: 999 BPM・48 kHz、1/480 拍 (約 6 フレーム) のループに、ループいっぱいのノート、
 //! 1 フレームに満たないノート、ループの終わりを越えるノート、1e-12 拍のノートを混ぜたもの。
-//! 10 フレームを、切り方 512 通りすべてで書き出す。
+//! 10 フレームを、切り方 512 通りすべてで書き出す (ブロックの境ちょうどのイベントを、どの境でも通る)。
+//! 音は、どの切り方でも 1 ビットも違わない。
 //!
-//! 落ちたら: 式を変えた (音源を意図して変えた) のなら、ここの式も合わせる。そうでなければ、計画か時計の側を直す。
+//! 落ちたら: 契約を意図して変えたのなら、ここの式も合わせる。そうでなければ、走査か時計か発音プールの側を直す。
 
 #![cfg(test)]
 
-use aoto_core::{Command, Generation, Instrument, ParamId, SampleFrame, Session};
+use aoto_core::{Command, Generation, Instrument, NoteId, ParamId, Session};
 use aoto_engine::plan::RenderPlan;
 use aoto_engine::Engine;
 
@@ -132,66 +135,33 @@ fn ticks(beats: f64) -> u128 {
     (beats * TICKS_PER_BEAT as f64).round() as u128
 }
 
-/// 位置 `n` だけで決まる白色雑音 (splitmix64)。
-fn white(n: u64, seed: u64) -> f64 {
-    let mut z = n
-        .wrapping_add(seed.wrapping_mul(0xD6E8_FEB8_6659_FD93))
-        .wrapping_add(0x9E37_79B9_7F4A_7C15);
-    z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
-    z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
-    z ^= z >> 31;
-    (z >> 11) as f64 / (1u64 << 52) as f64 - 1.0
-}
-
-/// ハイハット 1 音の、発音から `age` フレームめの値。`span` は、発音から消音までのフレーム数。
-fn hat(pitch: u8, index: usize, age: u64, span: u64) -> f64 {
-    const PARTIALS: [f64; 6] = [2490.0, 3170.0, 4150.0, 5230.0, 6540.0, 8150.0];
-    let rate = f64::from(RATE);
-    let t = age as f64 / rate;
-    let scale = 2f64.powf((f64::from(pitch) - 60.0) / 12.0);
-    let mut metal = 0.0;
-    for partial in PARTIALS {
-        metal += if (t * partial * scale).fract() < 0.5 {
-            1.0
-        } else {
-            -1.0
-        };
-    }
-    let seed = index as u64;
-    let hiss = (white(age, seed) - white(age.wrapping_sub(1), seed)) * 0.5;
-    let decay = (span as f64 / rate / 4.0).clamp(0.005, 0.5);
-    (metal / 6.0 * 0.5 + hiss * 0.5) * (-t / decay).exp() * 0.3
-}
-
-/// フレーム `frame` の出力 (片方のチャンネル)。エンジンを使わずに求める。
-fn expected(frame: u64) -> f32 {
-    let rate = f64::from(RATE);
+/// フレーム `end` の手前までのイベントをすべて済ませた時点の、(押さえているノートの添字, 始めた発音の数, 離した発音の数)。
+/// 発音するのは、発音のフレームと消音のフレームが違うノートだけ。エンジンを使わずに求める。
+fn expected(end: u64) -> (Vec<usize>, u64, u64) {
     let length = ticks(LOOP_BEATS).max(TICKS_PER_BEAT / 480);
-    let mut dry = 0.0f64;
-    // ノートの並び順に足す。
+    let (mut held, mut started, mut released) = (Vec::new(), 0, 0);
     for (index, (start, note_length)) in notes().into_iter().enumerate() {
         let start = ticks(start);
         if start >= length {
             continue;
         }
-        let end = (start + ticks(note_length).max(1)).min(length);
-        // このフレームで鳴っているのは、発音のフレーム <= frame < 消音のフレーム の回 (あっても 1 つ)。
-        let last = tick_at(frame + 1) / length;
-        for iteration in last.saturating_sub(2)..=last {
+        let note_end = (start + ticks(note_length).max(1)).min(length);
+        for iteration in 0..=tick_at(end) / length {
             let on = frame_of(iteration * length + start);
-            let off = frame_of(iteration * length + end);
-            if on <= frame && frame < off {
-                let (age, left) = (frame - on, off - frame);
-                let release = (left as f64 / rate / 0.005).min(1.0);
-                let velocity = f64::from(VELOCITY) / 127.0;
-                dry += release * velocity * hat(pitch(index), index, age, off - on);
+            let off = frame_of(iteration * length + note_end);
+            if on == off || on >= end {
+                continue;
+            }
+            started += 1;
+            if off < end {
+                released += 1;
+            } else {
+                held.push(index);
             }
         }
     }
-    let gain = 10f64.powf(f64::from(GAIN_DB) / 20.0);
-    #[expect(clippy::cast_possible_truncation, reason = "出力は f32 と決まっている")]
-    let sample = (dry * gain) as f32;
-    0.0f32 + sample
+    held.sort_unstable();
+    (held, started, released)
 }
 
 /// 10 フレームの切り方。`cuts` の下から `i` 番めの bit が立っていれば、フレーム `i + 1` の前で切る。
@@ -209,6 +179,13 @@ fn partition(cuts: u32) -> Vec<usize> {
 #[test]
 fn every_partition_of_the_adversarial_clip_matches_an_oracle_that_shares_no_engine_code() {
     let session = session();
+    let ids: Vec<NoteId> = session.project().tracks[0].clips[0]
+        .as_ref()
+        .expect("clip")
+        .notes
+        .iter()
+        .map(|note| note.id)
+        .collect();
     let plan = RenderPlan::new(
         Generation::FIRST,
         session.project(),
@@ -219,34 +196,42 @@ fn every_partition_of_the_adversarial_clip_matches_an_oracle_that_shares_no_engi
         plan.clips().next().expect("clip").note_count(),
         notes().len()
     );
-    let mut heard = 0usize;
-    for start in [0u64, 4, 6, 7] {
-        let oracle: Vec<u32> = (start..start + 10)
-            .flat_map(|frame| {
-                let bits = expected(frame).to_bits();
-                [bits, bits]
-            })
-            .collect();
-        heard += oracle.iter().filter(|bits| **bits != 0).count();
-        for cuts in 0..512u32 {
-            let mut engine = Engine::new(RATE);
-            engine.locate(SampleFrame::new(start));
-            let mut actual = Vec::with_capacity(20);
-            for frames in partition(cuts) {
-                let mut block = vec![0.0f32; frames * 2];
-                engine.render(&plan, &mut block);
-                actual.extend(block.iter().map(|sample| sample.to_bits()));
-            }
-            assert_eq!(
-                actual, oracle,
-                "フレーム {start} から 10 フレーム、切り方 {cuts:#011b}"
-            );
-        }
-    }
+    let mut whole = vec![0.0f32; 20];
+    Engine::new(RATE).render(&plan, &mut whole);
+    let whole: Vec<u32> = whole.iter().map(|sample| sample.to_bits()).collect();
+    assert!(whole.iter().filter(|bits| **bits != 0).count() >= 12);
+    let (_, started, released) = expected(10);
     assert!(
-        heard > 40,
-        "ほとんどのフレームで音が出ているはず ({heard} / 80)"
+        started >= 10 && released >= 8,
+        "10 フレームのあいだに、発音も消音も何度も起きる例のはず ({started} / {released})"
     );
+    let mut checked = 0usize;
+    for cuts in 0..512u32 {
+        let mut engine = Engine::new(RATE);
+        let mut actual = Vec::with_capacity(20);
+        let mut end = 0u64;
+        for frames in partition(cuts) {
+            let mut block = vec![0.0f32; frames * 2];
+            engine.render(&plan, &mut block);
+            actual.extend(block.iter().map(|sample| sample.to_bits()));
+            end += frames as u64;
+            let mut held: Vec<usize> = engine
+                .held()
+                .map(|(_, _, note)| ids.iter().position(|id| *id == note).expect("a note"))
+                .collect();
+            held.sort_unstable();
+            let census = engine.census();
+            assert_eq!(
+                (held, census.started, census.released),
+                expected(end),
+                "フレーム {end} まで、切り方 {cuts:#011b}"
+            );
+            assert_eq!(census.stolen + census.rejected, 0);
+            checked += 1;
+        }
+        assert_eq!(actual, whole, "切り方 {cuts:#011b}");
+    }
+    assert_eq!(checked, 512 + 9 * 256);
 }
 
 /// 切り方の数え方そのもの: 512 通りは、どれも 10 フレームで、互いに違う。

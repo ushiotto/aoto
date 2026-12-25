@@ -1,0 +1,7 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc 5ec86bc513e37b18929a31535650b7551e46b22a3e524f54a09ab00c9cc9fe29 # shrinks to track = Track { gain_db: -70.0, drive_db: 0.0, distortion: Fold, crush_bits: 0, crush_rate_hz: 50.0, filter: Bandpass, cutoff_hz: 20000.0, resonance: 0.0 }, rate = 48000, seed = 50285062106, sizes = [307]
