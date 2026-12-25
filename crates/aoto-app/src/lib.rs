@@ -123,7 +123,7 @@ mod recovery;
 
 use std::path::{Path, PathBuf};
 
-use aoto_core::{CommandClass, CommandError, ProjectView, Session};
+use aoto_core::{CommandClass, CommandError, LaunchReport, ProjectView, Session};
 use aoto_file::recovery::Entry;
 use aoto_file::{Disk, FileError, Files, Identity};
 use aoto_ipc::{
@@ -298,6 +298,25 @@ pub trait Sound: Send {
         let _ = document;
         None
     }
+
+    /// 音声スレッドが、`document` の起動の依頼をどこまで当てたか。コマンドを実行する前に読み、当て終わった依頼を消す
+    /// ([`aoto_core::Session::with_settled_launches`])。数を読むだけ (待たない)。
+    fn launches(&self, document: &Document) -> Acknowledged {
+        let _ = document;
+        Acknowledged {
+            report: LaunchReport::default(),
+            idle: true,
+        }
+    }
+}
+
+/// 起動の依頼の受け取り状況 ([`Sound::launches`])。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Acknowledged {
+    /// どこまで当て、何が鳴り、何が待っているか。
+    pub report: LaunchReport,
+    /// 受け取るものが、いまは無いか (音声の流れが開いていない)。真なら、置き換えられた依頼は、当たるのを待たずに消せる。
+    pub idle: bool,
 }
 
 /// 文書を受け取るだけの、音声デバイスを持たない「音を鳴らす側」。
@@ -659,8 +678,13 @@ impl App {
                 gesture,
             } => {
                 self.document.expect(*expected)?;
-                self.document
-                    .dispatch(command, expected.revision, gesture.as_deref())?;
+                let launches = self.sound.launches(&self.document);
+                self.document.dispatch(
+                    command,
+                    expected.revision,
+                    gesture.as_deref(),
+                    &launches,
+                )?;
                 if command.class() == CommandClass::Edit {
                     self.journal(&Entry::Dispatch {
                         command: command.clone(),
@@ -674,8 +698,13 @@ impl App {
                 gesture,
             } => {
                 self.document.expect(*expected)?;
-                self.document
-                    .transact(commands, expected.revision, gesture.as_deref())?;
+                let launches = self.sound.launches(&self.document);
+                self.document.transact(
+                    commands,
+                    expected.revision,
+                    gesture.as_deref(),
+                    &launches,
+                )?;
                 self.journal(&Entry::Batch {
                     commands: commands.clone(),
                     gesture: gesture.clone(),
@@ -905,7 +934,7 @@ pub fn response(result: &Result<View, Error>) -> Response {
             path: view.path.as_deref().map(std::path::PathBuf::from),
             document: view.document,
             sequence: view.sequence,
-            playhead: view.playhead,
+            playhead: view.playhead.clone(),
             recovery: view.recovery.clone(),
             recovery_bytes: view.recovery_bytes,
             protection: view.protection.clone(),

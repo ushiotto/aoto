@@ -9,7 +9,7 @@ use aoto_core::{
     Beats, Command, Generation, LaunchMode, LaunchQuantize, SampleFrame, Session, SongPosition,
     TrackId, MAX_PENDING_LAUNCHES, MAX_TRACKS,
 };
-use aoto_engine::launch::{Lane, Mark};
+use aoto_engine::launch::{Lane, Launches, Mark, LAUNCH_WORDS};
 use aoto_engine::plan::RenderPlan;
 use aoto_engine::Engine;
 use proptest::prelude::*;
@@ -573,6 +573,25 @@ fn a_reopened_stream_goes_on_with_the_same_clip_clock_and_queue() {
         lane(&new, &queued, 1).active.map(|mark| mark.beat),
         Some(beats(2.0))
     );
+}
+
+/// 起動の状態は、数の並びにして戻しても変わらない (音声スレッドから制御側へ渡す形)。
+#[test]
+fn the_launch_state_survives_the_trip_through_words() {
+    let rolling = with(&grid(MAX_TRACKS), &[Command::TransportStart]);
+    let first = with(&rolling, &[Command::SceneLaunch { scene: 1.into() }]);
+    let second = with(&first, &[launch(2, 2), stop(3), stop_now(4)]);
+    let (_, engine) = play(
+        &[(0, &rolling), (10, &first), (BEAT + 1, &second)],
+        BEAT + 2,
+        512,
+    );
+    let launches = engine.launches();
+    assert_eq!(launches.lanes.iter().flatten().count(), MAX_TRACKS - 1);
+    assert_eq!(Launches::from_words(&launches.to_words()), launches);
+    let empty = Launches::default();
+    assert_eq!(empty.to_words(), [0; LAUNCH_WORDS]);
+    assert_eq!(Launches::from_words(&empty.to_words()), empty);
 }
 
 /// すべてのトラックを 1 度に起動しても、どれも同じフレームで始まる。

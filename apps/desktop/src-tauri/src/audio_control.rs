@@ -60,9 +60,12 @@ use std::collections::VecDeque;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
-use aoto_app::{AudioAsk, Document, Sound};
-use aoto_core::{Bpm, Generation, SampleFrame, SampleRate, MAX_SAMPLE_RATE_HZ, MIN_SAMPLE_RATE_HZ};
+use aoto_app::{Acknowledged, AudioAsk, Document, Sound};
+use aoto_core::{
+    Bpm, Generation, LaunchReport, SampleFrame, SampleRate, MAX_SAMPLE_RATE_HZ, MIN_SAMPLE_RATE_HZ,
+};
 use aoto_engine::exchange::{exchange, Capacity, Sender};
+use aoto_engine::launch::Launches;
 use aoto_engine::meters::{Follower, Level, Missing, Reading};
 use aoto_engine::plan::{Planner, RenderPlan, Stamp};
 use aoto_engine::transport::{Resume, TransportPlan};
@@ -409,6 +412,8 @@ pub struct Controller {
     /// 最後に送った計画の、位置の進み方。
     course: Option<Course>,
     correction: Correction,
+    /// 最後に画面へ知らせたときの、鳴っている・待っているもの。変わったら、また知らせる。
+    told: Launches,
     recovery: Recovery,
     /// レートが外から変えられたデバイス: そのデバイスの立て直しでは、選んであるレートではなく、デバイスのいまのレートで
     /// 開く。利用者が設定し直すか、開き直すまで。
@@ -448,6 +453,7 @@ impl Controller {
             close_wait: CLOSE_WAIT,
             planner: Planner::new(DEFAULT_SAMPLE_RATE),
             resume: None,
+            told: Launches::default(),
             course: None,
             correction: Correction::Settled,
             recovery: Recovery::default(),
@@ -563,7 +569,42 @@ impl Controller {
         if due {
             self.correction = Correction::Settled;
         }
-        due
+        // 待っていた起動・停止が起きたか、受け取られて始まる拍が決まった。
+        let launches = self
+            .reached()
+            .map_or_else(Launches::default, |resume| resume.launches);
+        let changed = launches.lanes != self.told.lanes;
+        self.told = launches;
+        due || changed
+    }
+
+    /// 音声スレッドが最後に書いたところ。いまの流れがまだ何も当てていなければ、前の流れが残したもの。
+    fn reached(&self) -> Option<Resume> {
+        let live = self.live.as_ref();
+        let progress = live.and_then(|live| live.wire.link.progress());
+        progress
+            .map(|progress| progress.resume)
+            .or_else(|| self.resume.map(|(resume, _)| resume))
+    }
+
+    /// `resume` のうち、`document` の起動の依頼についての報告。別の文書のものなら、何も当てていない。
+    fn report_of(resume: &Resume, document: &Document) -> LaunchReport {
+        if resume.document == document.generation() {
+            resume.launches.report()
+        } else {
+            LaunchReport::default()
+        }
+    }
+
+    /// `document` の起動の依頼を、音声スレッドがどこまで当てたか ([`Sound::launches`])。
+    pub fn launches(&self, document: &Document) -> Acknowledged {
+        Acknowledged {
+            report: self.reached().map_or_else(LaunchReport::default, |resume| {
+                Self::report_of(&resume, document)
+            }),
+            // 止めている途中の流れは、まだ依頼を当てるかもしれない。
+            idle: self.live.is_none() && self.stopping.is_none(),
+        }
     }
 
     /// 位置に関わる変更のうち、音声スレッドがまだ当てていないものがあるか。
@@ -1086,6 +1127,7 @@ impl Controller {
                 count_in_left: progress.count_in_left,
                 at_ms,
                 pending: self.is_pending(),
+                launches: Self::report_of(&progress.resume, document),
             });
         }
         let (resume, _) = self.resume.as_ref()?;
@@ -1096,6 +1138,7 @@ impl Controller {
             count_in_left: None,
             at_ms,
             pending: self.is_pending(),
+            launches: Self::report_of(resume, document),
         })
     }
 
@@ -1135,5 +1178,12 @@ impl Sound for Port {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .playhead(document)
+    }
+
+    fn launches(&self, document: &Document) -> Acknowledged {
+        self.0
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .launches(document)
     }
 }

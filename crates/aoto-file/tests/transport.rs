@@ -28,14 +28,16 @@ fn a_version_6_file_gets_the_default_transport_and_nothing_else_changes() {
     for name in ["early", "history", "mixer"] {
         let old = fixture(&format!("v6-{name}.aoto"));
         let migrated = json_of(&migrate(&old).expect("migrate"));
+        // 版 7 の aoto が同じスクリプトで作ったファイルに版 6 の中身を合わせたもの (あとの版が足す項目は、どちらにも入る)。
         let mut expected = json_of(&old);
         expected["version"] = json!(7);
         expected["payload"]["project"]["transport"] = json!(TransportSettings::default());
-        assert_eq!(migrated, expected, "{name}");
-        // 読んで保存し直すと、版 7 の aoto が同じスクリプトで作ったファイルと、1 バイトも違わない。
+        let expected = migrate(&expected.to_string()).expect("migrate");
+        assert_eq!(migrated, json_of(&expected), "{name}");
+        // 読んで保存し直すと、版 7 の見本を読んで保存し直したものと、1 バイトも違わない。
         let real = fixture(&format!("v7-{name}.aoto"));
-        let saved = encode(&decode(&old).expect("decode")).expect("encode");
-        assert_eq!(saved, real.trim_end(), "{name}");
+        let resaved = |text: &str| encode(&decode(text).expect("decode")).expect("encode");
+        assert_eq!(resaved(&old), resaved(&real), "{name}");
         // 上げた結果は、もう一度通しても変わらない。
         assert_eq!(
             migrate(&migrate(&old).expect("once")).expect("twice"),
@@ -187,7 +189,7 @@ fn the_state_of_the_transport_never_reaches_the_file() {
         "seeks",
         "stops",
         "counted_in",
-        "launch",
+        "requests",
         "launches",
     ] {
         assert!(!before.contains(&format!("\"{word}\"")), "{word}");

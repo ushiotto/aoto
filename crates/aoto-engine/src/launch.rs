@@ -179,7 +179,64 @@ impl Default for Launches {
     }
 }
 
+/// [`Launches`] を数にしたものの長さ: 当てた世代と、トラックごとに 5 つ。
+pub const LAUNCH_WORDS: usize = 1 + MAX_TRACKS * LANE_WORDS;
+const LANE_WORDS: usize = 5;
+
 impl Launches {
+    /// 音声スレッドから制御側へ、原子的な数の並びで渡すための形。確保しない。
+    ///
+    /// トラックは ID + 1 (0 は空き)、鳴っているもの・待っているものは、世代 (0 は無い。世代は 1 から) と拍。
+    #[must_use]
+    pub fn to_words(&self) -> [u64; LAUNCH_WORDS] {
+        let mut words = [0; LAUNCH_WORDS];
+        let mark = |mark: Option<Mark>| mark.map_or([0; 2], |m| [m.launch, m.beat.ticks()]);
+        let lanes = self.lanes.iter().map(|held| {
+            held.map_or([0; LANE_WORDS], |TrackLane { track, lane }| {
+                let ([playing, origin], [waiting, target]) = (mark(lane.active), mark(lane.queued));
+                [
+                    track.get().saturating_add(1),
+                    playing,
+                    origin,
+                    waiting,
+                    target,
+                ]
+            })
+        });
+        let all = std::iter::once(self.applied).chain(lanes.flatten());
+        for (place, word) in words.iter_mut().zip(all) {
+            *place = word;
+        }
+        words
+    }
+
+    /// [`to_words`](Self::to_words) の逆。
+    #[must_use]
+    pub fn from_words(words: &[u64; LAUNCH_WORDS]) -> Self {
+        let [applied, rest @ ..] = words;
+        let mark = |launch, beat| {
+            (launch != 0).then_some(Mark {
+                launch,
+                beat: Beats::from_ticks(beat),
+            })
+        };
+        let mut lanes = [None; MAX_TRACKS];
+        for (place, words) in lanes.iter_mut().zip(rest.as_chunks::<LANE_WORDS>().0) {
+            let [track, playing, origin, waiting, target] = *words;
+            *place = track.checked_sub(1).map(|track| TrackLane {
+                track: TrackId::from_number(track),
+                lane: Lane {
+                    active: mark(playing, origin),
+                    queued: mark(waiting, target),
+                },
+            });
+        }
+        Self {
+            applied: *applied,
+            lanes,
+        }
+    }
+
     /// 制御側が使う形 ([`aoto_core::Session::settle_launches`])。確保する。
     #[must_use]
     pub fn report(&self) -> aoto_core::LaunchReport {

@@ -9,6 +9,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 use aoto_core::{Bpm, Command, Generation, SampleFrame, Session, TICKS_PER_BEAT};
+use aoto_engine::launch::Launches;
 use aoto_engine::plan::RenderPlan;
 use aoto_engine::transport::{Applied, Resume};
 use aoto_ipc::{
@@ -379,6 +380,7 @@ fn the_position_is_carried_over_as_the_beat_itself() {
             seeks: 2,
             stops: 1,
         },
+        launches: Launches::default(),
     };
     for (to, frame) in [(48_000, 24_001), (44_100, 22_050), (96_000, 48_002)] {
         let frame = SampleFrame::new(frame);
@@ -2474,13 +2476,14 @@ fn a_reopened_stream_tells_its_position_once() {
 /// 進み具合は、書いている途中に読んでも、別々のコールバックの数が混ざらない。
 #[test]
 fn progress_is_read_as_one_set_while_it_is_being_written() {
-    use super::audio::Board;
+    use super::audio::{Board, Words};
+    const WORDS: usize = size_of::<Words>() / size_of::<u64>();
     let board = Board::default();
     assert_eq!(board.read(), None);
     std::thread::scope(|scope| {
         scope.spawn(|| {
             for round in 1..=200_000u64 {
-                board.write([round; 12]);
+                board.write(&[round; WORDS]);
             }
         });
         let mut last = 0;

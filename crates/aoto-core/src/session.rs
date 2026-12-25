@@ -322,6 +322,27 @@ impl Session {
         self.runtime.settle(&self.project, report, idle);
     }
 
+    /// 用の済んだ依頼を消してから ([`settle_launches`](Self::settle_launches))、`run` を実行する。`run` が失敗したら、
+    /// 消した依頼も戻す: 失敗した依頼は、何も変えない。
+    ///
+    /// # Errors
+    ///
+    /// `run` が失敗したとき。
+    pub fn with_settled_launches<T, E>(
+        &mut self,
+        report: &LaunchReport,
+        idle: bool,
+        run: impl FnOnce(&mut Self) -> Result<T, E>,
+    ) -> Result<T, E> {
+        let before = self.runtime.clone();
+        self.settle_launches(report, idle);
+        let result = run(self);
+        if result.is_err() {
+            self.runtime = before;
+        }
+        result
+    }
+
     /// 編集コマンドの並びを、1 つのまとまり (トランザクション) として実行する。
     ///
     /// コマンドは順に適用され、あとのコマンドは前のコマンドの結果を見る (足したトラックに、続けてクリップを置ける)。

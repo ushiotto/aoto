@@ -6,9 +6,9 @@
 use std::path::{Path, PathBuf};
 
 use aoto_core::{
-    Clip, Command, DeviceKind, DeviceSettings, Distortion, Filter, Generation, Instrument, Master,
-    Note, ParamId, ParamValue, Project, Range, Scene, Session, Strip, Track, MAX_BPM,
-    MAX_CLIP_BEATS, MAX_NOTES_PER_CLIP, MAX_TRACKS, MIN_BPM,
+    Clip, ClipLaunchSettings, Command, DeviceKind, DeviceSettings, Distortion, Filter, Generation,
+    Instrument, LaunchMode, LaunchQuantize, Master, Note, ParamId, ParamValue, Project, Range,
+    Scene, Session, Strip, Track, MAX_BPM, MAX_CLIP_BEATS, MAX_NOTES_PER_CLIP, MAX_TRACKS, MIN_BPM,
 };
 use aoto_engine::Engine;
 use aoto_file::MAX_FILE_BYTES;
@@ -629,7 +629,7 @@ fn a_history_in_which_an_id_changes_what_it_names_is_refused() {
     let redo = back["payload"]["history"]["redo"]
         .as_array_mut()
         .expect("redo");
-    let clip = json!({"id": 14, "name": "again", "length_beats": 4.0, "notes": []});
+    let clip = json!({"id": 14, "name": "again", "length_beats": 4.0, "launch": {"mode": "trigger", "quantize": null}, "notes": []});
     redo[0]["changes"] = json!([
         {"type": "slot", "track": 2, "scene": 1, "before": null, "after": clip},
     ]);
@@ -688,7 +688,7 @@ fn a_history_in_which_an_id_changes_what_it_names_is_refused() {
     assert_eq!(clip.name, "b");
 
     // ノートが、別のクリップへ移る (ID 17 は B のクリップのノートだった)。
-    let c_clip = json!({"id": 24, "name": "c", "length_beats": 4.0, "notes": []});
+    let c_clip = json!({"id": 24, "name": "c", "length_beats": 4.0, "launch": {"mode": "trigger", "quantize": null}, "notes": []});
     let note = b_clip["notes"][0].clone();
     let mut moved = valid.clone();
     moved["payload"]["project"]["tracks"][0]["clips"][0]["notes"] = json!([]);
@@ -849,7 +849,7 @@ fn a_history_over_the_budget_loads_and_the_next_edit_trims_it() {
         let notes: Vec<Value> = (0..MAX_NOTES_PER_CLIP as u64)
             .map(|n| json!({"id": next_id + 1 + n, "pitch": 60, "start": 0.0, "length": 1.0, "velocity": 100}))
             .collect();
-        let clip = json!({"id": next_id, "name": "big", "length_beats": 4.0, "notes": notes});
+        let clip = json!({"id": next_id, "name": "big", "length_beats": 4.0, "launch": {"mode": "trigger", "quantize": null}, "notes": notes});
         next_id += 1 + MAX_NOTES_PER_CLIP as u64;
         append_entry(
             &mut file,
@@ -922,7 +922,7 @@ fn assert_renders(session: &Session) {
     let mut session = session.clone();
     let mut engine = Engine::new(48_000);
     let mut out = [0.0f32; 128];
-    let mut render = |session: &Session| {
+    let mut render = |session: &mut Session| {
         for _ in 0..3 {
             engine.render_project(
                 Generation::FIRST,
@@ -932,15 +932,17 @@ fn assert_renders(session: &Session) {
             );
             assert!(out.iter().all(|s| s.is_finite()), "{session:?}");
         }
+        // 当て終わった依頼を消す (消さないと、依頼が上限まで溜まる)。
+        session.settle_launches(&engine.launches().report(), false);
     };
-    render(&session);
+    render(&mut session);
     for scene in 1..=session.project().scenes.len() {
         session
             .dispatch(&Command::SceneLaunch {
                 scene: scene.into(),
             })
             .expect("launch");
-        render(&session);
+        render(&mut session);
     }
     // 履歴のどの状態でも、起動してから鳴らす (Undo / Redo だけでは何も鳴り出さない)。
     let mut launch_and_render = |session: &mut Session| {
@@ -1077,15 +1079,30 @@ fn valid_note(clip_beats: f64) -> impl Strategy<Value = Note> {
         })
 }
 
+fn quantize() -> impl Strategy<Value = LaunchQuantize> {
+    prop::sample::select(&LaunchQuantize::ALL[..])
+}
+
+fn launch_settings() -> impl Strategy<Value = ClipLaunchSettings> {
+    let mode = prop_oneof![Just(LaunchMode::Trigger), Just(LaunchMode::Toggle)];
+    (mode, prop::option::of(quantize()))
+        .prop_map(|(mode, quantize)| ClipLaunchSettings { mode, quantize })
+}
+
 fn valid_clip() -> impl Strategy<Value = Clip> {
     prop_oneof![Just(f64::MIN_POSITIVE), Just(MAX_CLIP_BEATS), 0.01f64..16.0].prop_flat_map(
         |length_beats| {
-            prop::collection::vec(valid_note(length_beats), 0..6).prop_map(move |notes| Clip {
-                id: id(),
-                name: "clip".to_owned(),
-                length_beats,
-                notes: notes.into(),
-            })
+            (
+                prop::collection::vec(valid_note(length_beats), 0..6),
+                launch_settings(),
+            )
+                .prop_map(move |(notes, launch)| Clip {
+                    id: id(),
+                    name: "clip".to_owned(),
+                    length_beats,
+                    launch,
+                    notes: notes.into(),
+                })
         },
     )
 }
@@ -1158,6 +1175,7 @@ fn valid_project() -> impl Strategy<Value = Project> {
                 numbered(&Project {
                     tempo,
                     transport: aoto_core::TransportSettings::default(),
+                    launch: aoto_core::LaunchSettings::default(),
                     master,
                     scenes: vec![
                         Scene {
@@ -1273,6 +1291,7 @@ fn a_project_at_the_track_limit_renders_finite_audio() {
     let project = Project {
         tempo: MAX_BPM,
         transport: aoto_core::TransportSettings::default(),
+        launch: aoto_core::LaunchSettings::default(),
         master: Master { volume_db: 6.0 },
         scenes: vec![Scene {
             id: id(),
