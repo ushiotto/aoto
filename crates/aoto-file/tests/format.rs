@@ -242,7 +242,7 @@ fn every_fixture_loads_migrates_the_same_way_every_time_and_saves_back() {
 
         // 保存し直すと、いまの版になり、開けば同じもの。見本そのものは書き換わらない。
         let saved = temp(&format!("{}-{}", fixture.version, fixture.name));
-        aoto_file::save(&saved, &session).expect("save");
+        aoto_file::save(&saved, &session, aoto_file::Belief::Unchecked).expect("save");
         let text = std::fs::read_to_string(&saved).expect("read");
         let loaded = aoto_file::load(&saved);
         let _ = std::fs::remove_file(&saved);

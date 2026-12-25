@@ -80,6 +80,7 @@ impl State {
             path: None,
             document: self.document(),
             sequence: self.runs.load(Ordering::SeqCst) as u64,
+            recovery: Vec::new(),
         }
     }
 
@@ -120,7 +121,9 @@ impl State {
                 self.generation.fetch_add(1, Ordering::SeqCst);
                 Response::Ok(self.answer(&s))
             }
-            Request::Save { .. } => rejected("no files in this test".to_owned()),
+            Request::Save { .. } | Request::Recover { .. } | Request::RecoveryDiscard { .. } => {
+                rejected("no files in this test".to_owned())
+            }
         };
         self.inside.fetch_sub(1, Ordering::SeqCst);
         response
@@ -144,6 +147,7 @@ fn answer(session: &Session, sequence: usize) -> Answer {
         path: None,
         document: document(),
         sequence: sequence as u64,
+        recovery: Vec::new(),
     }
 }
 
@@ -443,6 +447,7 @@ fn the_wire_format_is_one_json_object_per_line() {
             r#"{"op":"save","path":null}"#,
             Request::Save {
                 path: None,
+                overwrite: false,
                 expected: Expected::NOTHING,
             },
         ),
@@ -483,6 +488,7 @@ fn the_wire_format_is_one_json_object_per_line() {
             r#"{"op":"save","path":"/a.aoto","expected_document":"86b0e2ab0b7d0a25.3","expected_revision":7}"#,
             Request::Save {
                 path: Some("/a.aoto".into()),
+                overwrite: false,
                 expected: Expected::seen(seen, 7.into()),
             },
         ),
@@ -1250,6 +1256,7 @@ fn a_request_that_changes_something_needs_an_id_and_a_read_does_not() {
         open("/a.aoto"),
         Request::Save {
             path: None,
+            overwrite: false,
             expected: Expected::NOTHING,
         },
     ] {

@@ -24,6 +24,7 @@ export type { Playing } from "./Playing";
 export type { Project } from "./Project";
 export type { ProjectView } from "./ProjectView";
 export type { Range } from "./Range";
+export type { Recoverable } from "./Recoverable";
 export type { Ref } from "./Ref";
 export type { Request } from "./Request";
 export type { Revision } from "./Revision";

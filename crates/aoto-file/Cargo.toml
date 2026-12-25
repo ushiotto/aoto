@@ -11,6 +11,8 @@ serde.workspace = true
 # float_roundtrip: 保存した数を、開き直したときに 1 桁もずらさずに読む。
 serde_json = { workspace = true, features = ["float_roundtrip"] }
 thiserror.workspace = true
+# ファイルの中身の指紋 (保存の競合と、復旧用の記録の照合)。
+sha2 = "0.11"
 
 [dev-dependencies]
 # テストは、ランダムなコマンド列の生成器 (`strategies`) を使う。

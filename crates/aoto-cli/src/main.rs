@@ -39,7 +39,15 @@ mod parity;
         3  (--live) 結果が分からない (\"kind\":\"outcome_unknown\")。依頼は送ったが、応答が届く前に接続が切れ、\n     \
         尋ね直しても分からなかった。実行されたかもしれない。もう 1 度は実行していない。aoto --live show で確かめる\n  \
         4  (--live) もう実行してある (\"kind\":\"already_done\")。同じ依頼は前に実行済みで、今回は何も実行していない。\n     \
-        標準エラーの \"succeeded\" が、そのとき通ったかどうか。通っていれば \"document\" \"revision\" \"sequence\" も出る"
+        標準エラーの \"succeeded\" が、そのとき通ったかどうか。通っていれば \"document\" \"revision\" \"sequence\" も出る\n  \
+        5  競合 (\"kind\":\"conflict\")。ディスクのファイルが、読んだときの中身と違う (ほかの誰かが、そのあいだに保存した。\n     \
+        保存先にもうファイルがある。取り戻そうとした作業が、いまのファイルのものではない)。何も変わっていない。\n     \
+        それでも進めるなら save --overwrite / recover --force\n  \
+        6  待ちきれなかった (\"kind\":\"locked\")。ほかの aoto が同じファイルを書き換えている最中で、10 秒待っても終わらなかった。\n     \
+        何も変わっていない。もう 1 度実行する\n\n\
+        同じプロジェクトファイルを同時に書き換える aoto は、1 つずつ順に進む (あとの aoto は、先の aoto が保存した中身を読む)。\n\
+        だから、同時に実行した編集はどれも消えない。見ていた状態にだけ当てたいときは --expected-revision を付ける。\n\
+        起動中のアプリの保存 (--live save) は、開いたあとでファイルが変わっていたら、上書きせずに終了コード 5 で断る"
 )]
 struct Cli {
     /// プロジェクトファイル (なければ空のプロジェクトとして作成)
@@ -103,10 +111,28 @@ enum Action {
         /// 開く .aoto
         path: PathBuf,
     },
-    /// (--live のみ) 起動中のアプリのプロジェクトを保存する
+    /// (--live のみ) 起動中のアプリのプロジェクトを保存する。開いたあとでファイルが変わっていたら
+    /// (ほかの aoto が保存した)、別の場所への保存ならそこにもうファイルがあったら、何も書かずに断る (終了コード 5)
     Save {
         /// 保存先の .aoto。省略すると、いま開いているファイルに上書きする
         path: Option<PathBuf>,
+        /// それでも上書きする: ディスクのファイルを確かめずに置き換える
+        #[arg(long)]
+        overwrite: bool,
+    },
+    /// (--live のみ) 前の起動が残した、保存していない作業を取り戻して、いまの文書にする
+    /// (いまの文書の保存していない変更は捨てる)。JOURNAL は、aoto --live show の "recovery" にある "journal"
+    Recover {
+        /// 取り戻す作業の名前 (show の "recovery" の "journal")
+        journal: DocumentId,
+        /// その作業のあとでファイルが変わっていても取り戻す (付けなければ、終了コード 5 で断る)
+        #[arg(long)]
+        force: bool,
+    },
+    /// (--live のみ) 前の起動が残した、保存していない作業を捨てる
+    RecoveryDiscard {
+        /// 捨てる作業の名前 (show の "recovery" の "journal")
+        journal: DocumentId,
     },
     /// 編集コマンドをまとめて実行する。すべて通ったときだけ反映され、Undo 1 回でまとめて戻る
     /// (1 つでも通らなければ、何も変わらない)。COMMANDS は、コマンドの JSON の配列。
@@ -161,7 +187,8 @@ enum CliError {
     )]
     PlaybackNeedsLive { name: String },
     #[error(
-        "new / open / save act on the running app: add --live (without it, every command already reads and writes --project)"
+        "new / open / save / recover / recovery-discard act on the running app: add --live \
+         (without it, every command already reads and writes --project)"
     )]
     NeedsLive,
     #[error(
@@ -331,6 +358,7 @@ fn run_with(cli: &Cli, socket: &Path) -> Result<String, CliError> {
             view: answer.view,
             document: answer.document,
             sequence: Some(answer.sequence),
+            recovery: answer.recovery,
         };
         (shown, answer.path)
     } else {
@@ -338,6 +366,7 @@ fn run_with(cli: &Cli, socket: &Path) -> Result<String, CliError> {
             view: run_file(&file, &request)?,
             document: file.document(),
             sequence: None,
+            recovery: Vec::new(),
         };
         (shown, Some(file.path().to_owned()))
     };
@@ -405,8 +434,18 @@ fn request(cli: &Cli, input: impl std::io::Read) -> Result<Request, CliError> {
             path: path.clone(),
             expected,
         },
-        Action::Save { path } => Request::Save {
+        Action::Save { path, overwrite } => Request::Save {
             path: path.clone(),
+            overwrite: *overwrite,
+            expected,
+        },
+        Action::Recover { journal, force } => Request::Recover {
+            journal: *journal,
+            force: *force,
+            expected,
+        },
+        Action::RecoveryDiscard { journal } => Request::RecoveryDiscard {
+            journal: *journal,
             expected,
         },
     })
@@ -464,13 +503,21 @@ fn absolute_paths(request: Request) -> Result<Request, CliError> {
             path: absolute(&path)?,
             expected,
         },
-        Request::Save { path, expected } => Request::Save {
+        Request::Save {
+            path,
+            overwrite,
+            expected,
+        } => Request::Save {
             path: path.as_deref().map(absolute).transpose()?,
+            overwrite,
             expected,
         },
-        Request::Show | Request::Dispatch { .. } | Request::Batch { .. } | Request::New { .. } => {
-            request
-        }
+        Request::Show
+        | Request::Dispatch { .. }
+        | Request::Batch { .. }
+        | Request::New { .. }
+        | Request::Recover { .. }
+        | Request::RecoveryDiscard { .. } => request,
     })
 }
 
@@ -530,6 +577,10 @@ const EXIT_FAILED: u8 = 1;
 const EXIT_OUTCOME_UNKNOWN: u8 = 3;
 /// もう実行してある (`already_done`)。
 const EXIT_ALREADY_DONE: u8 = 4;
+/// 競合 (`conflict`)。
+const EXIT_CONFLICT: u8 = 5;
+/// 待ちきれなかった (`locked`)。
+const EXIT_LOCKED: u8 = 6;
 
 /// 失敗を、標準エラーに書く 1 行 (JSON) と終了コードにする。
 ///
@@ -557,7 +608,23 @@ fn failure_report(error: &CliError) -> (String, u8) {
             | aoto_ipc::Failure::Rejected { .. }
             | aoto_ipc::Failure::Stale { .. }
             | aoto_ipc::Failure::ProtocolMismatch { .. } => EXIT_FAILED,
+            aoto_ipc::Failure::Conflict { .. } => EXIT_CONFLICT,
+            aoto_ipc::Failure::Locked { .. } => EXIT_LOCKED,
         };
+    }
+    // プロジェクトファイルに対する依頼の断りも、起動中のアプリの断りと同じ種類・同じ終了コードにする。
+    if let CliError::OnFile(refused) = error {
+        let kind = if refused.is_conflict() {
+            Some(("conflict", EXIT_CONFLICT))
+        } else if refused.is_locked() {
+            Some(("locked", EXIT_LOCKED))
+        } else {
+            None
+        };
+        if let Some((kind, exit)) = kind {
+            report.insert("kind".to_owned(), kind.into());
+            code = exit;
+        }
     }
     (serde_json::Value::Object(report).to_string(), code)
 }

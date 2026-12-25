@@ -15,7 +15,10 @@
 //!   (編集をまとめたバッチも、中のコマンドの数によらず 1 度。履歴も revision も 1 つぶん)。
 //!   そう呼ぶ場所は 1 つだけ
 //!   (音声スレッドへの受け渡しは、ここ 1 か所)。渡すかどうかは、依頼の variant ごとに `reaches_the_sound` が決める。
-//! - ファイルは読み書きするが、スレッド・ロック・音声デバイス・ウィンドウは持たない。
+//! - ファイルは読み書きするが、スレッド・スレッドの間のロック・音声デバイス・ウィンドウは持たない。
+//! - 保存していない編集は、復旧用の記録に書き留める ([`App::with_recovery`])。アプリが落ちても、次の起動の
+//!   [`View::recovery`] に「前の起動の、保存していない作業」として並び、取り戻す ([`Request::Recover`]) か
+//!   捨てる ([`Request::RecoveryDiscard`]) かを選べる。
 //!
 //! # 外からは変えられない
 //!
@@ -95,7 +98,7 @@
 //! ```compile_fail,E0624
 //! let app = aoto_app::App::new(aoto_core::Session::demo(), |_| {});
 //! let mut document = app.document().clone();
-//! document.save(None);
+//! document.save(None, false);
 //! ```
 //!
 //! `execute` が返す [`View`] は写し。書き換えても、アプリの状態は変わらない。
@@ -112,14 +115,18 @@
 //! ```
 
 mod document;
+mod recovery;
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use aoto_core::{CommandClass, CommandError, ProjectView, Session};
-use aoto_file::FileError;
+use aoto_file::recovery::Entry;
+use aoto_file::{Disk, FileError, Files, Identity};
 use aoto_ipc::{Answer, DocumentId, Failure, Request, RequestClass, Response, View};
 
 pub use document::{file_document, Document, ProjectFile};
+use recovery::Recovery;
+pub use recovery::SYNC_EVERY;
 
 /// 依頼が通らなかった理由。
 #[derive(Debug, thiserror::Error)]
@@ -131,9 +138,24 @@ pub enum Error {
     /// 再生のコマンドを、プロジェクトファイルに対して実行しようとした ([`execute_on_file`])。
     #[error("a project file does not store what is playing: playback needs the running app")]
     PlaybackNeedsApp,
-    /// 新規・開く・保存を、プロジェクトファイルに対して実行しようとした ([`execute_on_file`])。
-    #[error("new / open / save act on the running app, not on a project file")]
+    /// 新規・開く・保存、取り戻す・捨てるを、プロジェクトファイルに対して実行しようとした ([`execute_on_file`])。
+    #[error("new / open / save / recover / recovery-discard act on the running app, not on a project file")]
     DocumentNeedsApp,
+    /// その名前の、前の起動が残した作業はない。
+    #[error(
+        "there is no unsaved work named {journal} from a previous run \
+         (the ones that exist are listed as \"recovery\" by `aoto --live show`)"
+    )]
+    NoSuchJournal { journal: DocumentId },
+    /// 取り戻そうとした作業は、いまのファイルの中身から続くものではない。何も変えていない。
+    #[error(
+        "the unsaved work {journal} was done on {}, and that file has changed since (or is gone): \
+         recovering it would not continue from what is in the file now. Nothing was changed. \
+         To recover it anyway, add --force (`aoto --live recover {journal} --force`); \
+         saving it over the file then needs `save --overwrite`. To drop it, `aoto --live recovery-discard {journal}`",
+        path.display()
+    )]
+    JournalMismatch { journal: DocumentId, path: PathBuf },
     /// 依頼が前提にした文書が、いまの文書と違う。何も変えていない。
     #[error(
         "this is document {actual}, but the request expected document {expected} \
@@ -155,6 +177,21 @@ impl Error {
             Self::StaleDocument { .. } | Self::Command(CommandError::StaleRevision { .. })
         )
     }
+
+    /// ディスクのファイルが、信じていた中身と違ったのか (保存の競合、いまのファイルのものではない記録)。
+    #[must_use]
+    pub fn is_conflict(&self) -> bool {
+        matches!(
+            self,
+            Self::File(FileError::Conflict { .. }) | Self::JournalMismatch { .. }
+        )
+    }
+
+    /// ほかの aoto がファイルを書き換えている最中で、待つ時間を過ぎたのか。
+    #[must_use]
+    pub fn is_locked(&self) -> bool {
+        matches!(self, Self::File(FileError::Locked { .. }))
+    }
 }
 
 /// 開いている文書と、それを変える 1 つの入口。
@@ -164,6 +201,10 @@ pub struct App {
     sequence: u64,
     /// 鳴らすものが変わりうる依頼が通るたびに、変わったあとの文書を受け取る。
     publish: Box<dyn FnMut(&Document) + Send>,
+    /// 復旧用の記録。使わないアプリ ([`App::new`]、ファイルモード) と、フォルダを使えなかったアプリでは `None`。
+    recovery: Option<Recovery>,
+    /// 復旧用の記録のフォルダを使えなかった理由。
+    recovery_refused: Option<String>,
 }
 
 impl App {
@@ -185,11 +226,53 @@ impl App {
         Self::opening(Document::unsaved(session), publish)
     }
 
+    /// [`App::new`] に加えて、保存していない編集を `recovery` (フォルダ) に書き留める。
+    ///
+    /// フォルダは、このアプリだけのもの (プロジェクトファイルの隣ではなく、アプリの状態を置く場所)。
+    /// 起動したときにそこにあった記録は、前の起動が残した、保存していない作業として [`View::recovery`] に並ぶ。
+    ///
+    /// - **大きさ。** 記録 1 つは、セッション 1 つぶん (プロジェクトファイルの大きさの上限まで) + 編集の行
+    ///   (`aoto_file::recovery::LOG_LIMIT_BYTES` を超えたら、いまの状態から始め直す)。いまの文書の記録は 1 つで、
+    ///   保存・新規・開くで消える。前の起動の記録は、取り戻すか捨てるまで残る。
+    /// - **失われうる範囲。** 通った編集は、依頼に答える前に記録へ渡す。アプリのプロセスが落ちただけなら、通った編集は
+    ///   1 つも失われない。電源が切れたときは、最後にディスクへ書き出したあとの編集が失われうる: 書き出すのは
+    ///   編集 [`SYNC_EVERY`] 個ごとと、[`App::flush`] を呼んだとき。
+    /// - 記録を書くのは、依頼を実行するスレッド (制御側)。音声スレッドは触らない。
+    ///
+    /// フォルダを使えなければ (作れない、ほかのアプリが使っている)、記録なしで動く ([`App::recovery_fault`])。
+    #[must_use]
+    pub fn with_recovery(
+        session: Session,
+        recovery: &Path,
+        publish: impl FnMut(&Document) + Send + 'static,
+    ) -> Self {
+        Self::with_recovery_on(session, recovery, Box::new(Disk), publish)
+    }
+
+    /// [`App::with_recovery`] を、記録を読み書きするファイルシステム (`files`) を決めて行う。
+    /// テストが、失敗を差し込んだものや、操作を数えるものを渡す。
+    #[must_use]
+    pub fn with_recovery_on(
+        session: Session,
+        recovery: &Path,
+        files: Box<dyn Files + Send>,
+        publish: impl FnMut(&Document) + Send + 'static,
+    ) -> Self {
+        let mut app = Self::opening(Document::unsaved(session), publish);
+        match Recovery::open(recovery, files) {
+            Ok(recovery) => app.recovery = Some(recovery),
+            Err(problem) => app.recovery_refused = Some(problem),
+        }
+        app
+    }
+
     fn opening(document: Document, publish: impl FnMut(&Document) + Send + 'static) -> Self {
         let mut app = Self {
             document,
             sequence: 0,
             publish: Box::new(publish),
+            recovery: None,
+            recovery_refused: None,
         };
         (app.publish)(&app.document);
         app
@@ -209,6 +292,26 @@ impl App {
         (self.publish)(&self.document);
     }
 
+    /// 復旧用の記録に足した編集を、ディスクに届くまで書き出す。文書は何も変わらない (依頼ではない)。
+    ///
+    /// アプリ本体が、時間を決めて呼ぶ (編集が続かないあいだに電源が切れても、失われるのがその時間ぶんで済むように)。
+    /// 書き出すものがなければ、何もしない。
+    pub fn flush(&mut self) {
+        if let Some(recovery) = &mut self.recovery {
+            recovery.flush();
+        }
+    }
+
+    /// 復旧用の記録が、いま働いていない理由: フォルダを使えなかった、最後の編集を書き留められなかった。
+    /// 働いていれば `None`。
+    #[must_use]
+    pub fn recovery_fault(&self) -> Option<&str> {
+        match &self.recovery {
+            Some(recovery) => recovery.fault(),
+            None => self.recovery_refused.as_deref(),
+        }
+    }
+
     /// 画面が描くのに必要なものの写し。
     #[must_use]
     pub fn view(&self) -> View {
@@ -224,7 +327,76 @@ impl App {
                 .path()
                 .map(|path| path.to_string_lossy().into_owned()),
             dirty: self.document.dirty(),
+            recovery: self
+                .recovery
+                .as_ref()
+                .map(|recovery| recovery.recoverable(self.document.path()))
+                .unwrap_or_default(),
         }
+    }
+
+    /// 通った編集を、復旧用の記録に書き留める。
+    fn journal(&mut self, entry: &Entry) {
+        if let Some(recovery) = &mut self.recovery {
+            let document = &self.document;
+            recovery.note(document.id(), &document.origin(), document.session(), entry);
+        }
+    }
+
+    /// いまの文書の記録を消す (保存した。新規・開くで、保存していない変更を捨てた)。`document` は、その文書の名前。
+    fn forget_journal(&mut self, document: DocumentId) {
+        if let Some(recovery) = &mut self.recovery {
+            recovery.forget(document);
+        }
+    }
+
+    /// 前の起動が残した作業 `journal` を取り戻して、いまの文書にする。
+    fn recover(&mut self, journal: DocumentId, force: bool) -> Result<(), Error> {
+        let missing = || Error::NoSuchJournal { journal };
+        let recovery = self.recovery.as_mut().ok_or_else(missing)?;
+        let file = recovery.pending(journal).ok_or_else(missing)?;
+        let recovered = aoto_file::recovery::read(file).map_err(FileError::from)?;
+        // 記録が始まったときのファイルの中身が、いまもそこにあるか。まだ保存していなかった文書の記録は、比べる相手がない。
+        let matches = match &recovered.origin.path {
+            Some(path) => {
+                let found = aoto_file::save::resolve(path).and_then(|target| {
+                    Identity::of_file(&target).map_err(FileError::io_at(path))
+                })?;
+                if found != recovered.origin.base && !force {
+                    return Err(Error::JournalMismatch {
+                        journal,
+                        path: path.clone(),
+                    });
+                }
+                found == recovered.origin.base
+            }
+            None => true,
+        };
+        // 取り戻した文書の記録を先に置く。置けなければ、何も変えない (前の起動の記録は、そのまま残る)。
+        let (replaced, next) = (self.document.id(), self.document.next_id());
+        let mut origin = recovered.origin.clone();
+        origin.saved = origin.saved.filter(|_| matches);
+        recovery
+            .start(next, &origin, &recovered.session)
+            .map_err(FileError::from)?;
+        // ここから先は失敗しない。
+        self.document.recover(recovered, matches);
+        if let Some(recovery) = &mut self.recovery {
+            recovery.erase(replaced);
+            if let Err(error) = recovery.discard(journal) {
+                // 消せなかった記録は、一覧に残る (取り戻した文書の記録は、もう別にある)。
+                recovery.keep_fault(error.to_string());
+            }
+        }
+        Ok(())
+    }
+
+    /// 前の起動が残した作業 `journal` を捨てる。
+    fn discard(&mut self, journal: DocumentId) -> Result<(), Error> {
+        let missing = || Error::NoSuchJournal { journal };
+        let recovery = self.recovery.as_mut().ok_or_else(missing)?;
+        recovery.pending(journal).ok_or_else(missing)?;
+        Ok(recovery.discard(journal).map_err(FileError::from)?)
     }
 
     /// 依頼を実行し、そのあとの状態を返す。画面からも CLI からも、状態を変える操作はすべてここを通る。
@@ -248,6 +420,12 @@ impl App {
                 self.document.expect(*expected)?;
                 self.document
                     .dispatch(command, expected.revision, gesture.as_deref())?;
+                if command.class() == CommandClass::Edit {
+                    self.journal(&Entry::Dispatch {
+                        command: command.clone(),
+                        gesture: gesture.clone(),
+                    });
+                }
             }
             Request::Batch {
                 commands,
@@ -257,18 +435,44 @@ impl App {
                 self.document.expect(*expected)?;
                 self.document
                     .transact(commands, expected.revision, gesture.as_deref())?;
+                self.journal(&Entry::Batch {
+                    commands: commands.clone(),
+                    gesture: gesture.clone(),
+                });
             }
             Request::New { expected } => {
                 self.document.expect(*expected)?;
+                let replaced = self.document.id();
                 self.document.reset();
+                self.forget_journal(replaced);
             }
             Request::Open { path, expected } => {
                 self.document.expect(*expected)?;
+                let replaced = self.document.id();
                 self.document.open(path)?;
+                self.forget_journal(replaced);
             }
-            Request::Save { path, expected } => {
+            Request::Save {
+                path,
+                overwrite,
+                expected,
+            } => {
                 self.document.expect(*expected)?;
-                self.document.save(path.as_deref())?;
+                self.document.save(path.as_deref(), *overwrite)?;
+                // 保存した変更は、もうファイルにある。
+                self.forget_journal(self.document.id());
+            }
+            Request::Recover {
+                journal,
+                force,
+                expected,
+            } => {
+                self.document.expect(*expected)?;
+                self.recover(*journal, *force)?;
+            }
+            Request::RecoveryDiscard { journal, expected } => {
+                self.document.expect(*expected)?;
+                self.discard(*journal)?;
             }
         }
         // ここへ来るのは、依頼が通ったときだけ。
@@ -293,15 +497,16 @@ impl App {
 )]
 fn reaches_the_sound(request: &Request) -> bool {
     match request {
-        // 読むだけ。保存も、鳴らすものを変えない。
-        Request::Show | Request::Save { .. } => false,
+        // 読むだけ。保存も、前の起動の記録を捨てるのも、鳴らすものを変えない。
+        Request::Show | Request::Save { .. } | Request::RecoveryDiscard { .. } => false,
         // 編集・Undo・Redo はプロジェクトを、再生のコマンドは再生の状態を変える。
         // バッチは、中のコマンドがいくつあっても 1 つの依頼なので、渡すのも 1 度。
-        // 新規と開くは、別のプロジェクトに替わり、再生が止まり、世代が進む。
+        // 新規と開く、取り戻すは、別のプロジェクトに替わり、再生が止まり、世代が進む。
         Request::Dispatch { .. }
         | Request::Batch { .. }
         | Request::New { .. }
-        | Request::Open { .. } => true,
+        | Request::Open { .. }
+        | Request::Recover { .. } => true,
     }
 }
 
@@ -362,8 +567,15 @@ pub fn response(result: &Result<View, Error>) -> Response {
             path: view.path.as_deref().map(std::path::PathBuf::from),
             document: view.document,
             sequence: view.sequence,
+            recovery: view.recovery.clone(),
         }),
         Err(error) if error.is_stale() => Response::Error(Failure::Stale {
+            message: error.to_string(),
+        }),
+        Err(error) if error.is_conflict() => Response::Error(Failure::Conflict {
+            message: error.to_string(),
+        }),
+        Err(error) if error.is_locked() => Response::Error(Failure::Locked {
             message: error.to_string(),
         }),
         Err(error) => Response::Error(Failure::Rejected {

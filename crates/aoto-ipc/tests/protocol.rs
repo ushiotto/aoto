@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 use aoto_core::{Command, Session};
 use aoto_ipc::{
     default_socket_name, default_socket_path, Answer, DocumentId, Envelope, Expected, Failure,
-    Greeting, Hello, Request, Response, PROTOCOL_VERSION,
+    Greeting, Hello, Recoverable, Request, Response, PROTOCOL_VERSION,
 };
 
 const FINGERPRINT: &str = "tests/protocol.fingerprint";
@@ -28,6 +28,8 @@ fn index(failure: &Failure) -> usize {
         Failure::ProtocolMismatch { .. } => 6,
         Failure::AlreadyDone { .. } => 7,
         Failure::OutcomeUnknown { .. } => 8,
+        Failure::Conflict { .. } => 9,
+        Failure::Locked { .. } => 10,
     }
 }
 
@@ -59,6 +61,8 @@ fn failures() -> Vec<Failure> {
             sequence: Some(0),
         },
         Failure::OutcomeUnknown { message: message() },
+        Failure::Conflict { message: message() },
+        Failure::Locked { message: message() },
     ]
 }
 
@@ -68,18 +72,28 @@ fn samples() -> Vec<String> {
     // どの variant も、少なくとも 1 つ。
     let mut kinds: Vec<usize> = failures.iter().map(index).collect();
     kinds.dedup();
-    assert_eq!(kinds, (0..=8).collect::<Vec<_>>());
+    assert_eq!(kinds, (0..=10).collect::<Vec<_>>());
     // `Failure::kind` は、JSON の `kind` と同じ名前。
     for failure in &failures {
         let json = serde_json::to_value(failure).expect("json");
         assert_eq!(json["kind"], failure.kind(), "{failure:?}");
     }
+    let recoverable = |path: Option<&str>, problem: Option<&str>| Recoverable {
+        journal: DocumentId::named(b""),
+        path: path.map(str::to_owned),
+        current: false,
+        problem: problem.map(str::to_owned),
+    };
     let answer = |path: Option<&str>| {
         Response::Ok(Answer {
             view: Session::default().view(),
             path: path.map(PathBuf::from),
             document: DocumentId::named(b""),
             sequence: 0,
+            // 開いているファイルがある答えには、前の起動が残した作業も並べる。
+            recovery: path
+                .map(|path| vec![recoverable(Some(path), None), recoverable(None, Some(""))])
+                .unwrap_or_default(),
         })
     };
     let expected = Expected::seen(DocumentId::named(b""), 0.into());
@@ -112,6 +126,26 @@ fn samples() -> Vec<String> {
         },
         Request::Save {
             path: None,
+            overwrite: false,
+            expected,
+        },
+        Request::Save {
+            path: Some(PathBuf::new()),
+            overwrite: true,
+            expected: Expected::NOTHING,
+        },
+        Request::Recover {
+            journal: DocumentId::named(b""),
+            force: false,
+            expected,
+        },
+        Request::Recover {
+            journal: DocumentId::named(b""),
+            force: true,
+            expected: Expected::NOTHING,
+        },
+        Request::RecoveryDiscard {
+            journal: DocumentId::named(b""),
             expected,
         },
     ];

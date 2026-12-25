@@ -60,7 +60,7 @@ fn of_writers_racing_from_the_same_revision_exactly_one_wins_and_the_file_is_its
     for command in &setup {
         session.dispatch(command).expect("setup");
     }
-    aoto_file::save(&project, &session).expect("save");
+    aoto_file::save(&project, &session, aoto_file::Belief::Unchecked).expect("save");
 
     for round in 0..3 {
         let shown = aoto(&project, &["show"]).output().expect("show");

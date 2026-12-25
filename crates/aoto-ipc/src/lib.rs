@@ -105,8 +105,34 @@ pub enum Request {
     },
     /// プロジェクトファイルに保存する。`path` がなければ、いま開いているファイルに上書きする。
     /// `expected` があれば、保存することになる文書が、見ていたものと同じときだけ実行する。
+    ///
+    /// 保存先のファイルが、この文書が読んだ (前に保存した) ときの中身と違っていたら、何も書かずに断る
+    /// ([`Failure::Conflict`]): ほかの誰かが、そのあいだに保存している。別の場所への保存は、そこにファイルがあれば断る。
+    /// `overwrite` を真にすると、確かめずに置き換える (「それでも上書きする」。画面も CLI も、この同じ印を使う)。
     Save {
         path: Option<PathBuf>,
+        #[serde(default, skip_serializing_if = "is_false")]
+        #[cfg_attr(feature = "ts", ts(as = "Option<bool>", optional))]
+        overwrite: bool,
+        #[serde(flatten)]
+        expected: Expected,
+    },
+    /// 前の起動が残した、保存していない作業 ([`View::recovery`] の 1 つ) を取り戻す: その記録の状態を、いまの文書にする
+    /// (いまの文書の保存していない変更は捨てる。再生は止まる)。取り戻した文書は、保存していない変更がある状態で開く。
+    ///
+    /// 記録が始まったときのファイルの中身と、いまのファイルの中身が違っていたら、何も変えずに断る
+    /// ([`Failure::Conflict`])。`force` を真にすると、それでも取り戻す (そのあとの保存には `overwrite` が要る)。
+    Recover {
+        journal: DocumentId,
+        #[serde(default, skip_serializing_if = "is_false")]
+        #[cfg_attr(feature = "ts", ts(as = "Option<bool>", optional))]
+        force: bool,
+        #[serde(flatten)]
+        expected: Expected,
+    },
+    /// 前の起動が残した、保存していない作業 ([`View::recovery`] の 1 つ) を捨てる。いまの文書は変わらない。
+    RecoveryDiscard {
+        journal: DocumentId,
         #[serde(flatten)]
         expected: Expected,
     },
@@ -171,7 +197,8 @@ pub enum RequestClass {
     Read,
     /// プロジェクト (編集) か再生の状態を変える [`Command`]。
     Command(CommandClass),
-    /// 文書そのものの操作 (新規・開く・保存)。プロジェクトファイルに対しては実行できず、起動中のアプリが要る。
+    /// 文書そのものの操作 (新規・開く・保存、前の起動の作業を取り戻す・捨てる)。
+    /// プロジェクトファイルに対しては実行できず、起動中のアプリが要る。
     Document,
 }
 
@@ -189,7 +216,11 @@ impl Request {
             Self::Dispatch { command, .. } => RequestClass::Command(command.class()),
             // バッチに入るのは編集だけ (ほかのコマンドが入っていれば、実行のときに断られる)。
             Self::Batch { .. } => RequestClass::Command(CommandClass::Edit),
-            Self::New { .. } | Self::Open { .. } | Self::Save { .. } => RequestClass::Document,
+            Self::New { .. }
+            | Self::Open { .. }
+            | Self::Save { .. }
+            | Self::Recover { .. }
+            | Self::RecoveryDiscard { .. } => RequestClass::Document,
         }
     }
 }
@@ -285,6 +316,9 @@ pub struct Answer {
     pub document: DocumentId,
     /// アプリの状態の通し番号 ([`View::sequence`])。
     pub sequence: u64,
+    /// 前の起動が残した、保存していない作業 ([`View::recovery`])。なければ、項目ごと出ない。
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub recovery: Vec<Recoverable>,
 }
 
 /// CLI が `show` とコマンドの結果として書き出すもの。プロジェクトと revision、再生の状態に、文書の名前が並ぶ。
@@ -297,6 +331,10 @@ pub struct Shown {
     /// 起動中のアプリの、状態の通し番号 ([`View::sequence`])。プロジェクトファイルにはない。
     #[serde(skip_serializing_if = "Option::is_none")]
     pub sequence: Option<u64>,
+    /// (--live) 前の起動が残した、保存していない作業。`aoto --live recover <journal>` で取り戻し、
+    /// `aoto --live recovery-discard <journal>` で捨てる。なければ、項目ごと出ない。
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub recovery: Vec<Recoverable>,
 }
 
 /// リクエストが通らなかった理由。`kind` で見分ける (`{"error":{"kind":"busy"}}`)。
@@ -321,6 +359,14 @@ pub enum Failure {
     /// 依頼が前提にした文書か revision ([`Expected`]) が、いまと違う。状態は変わっていない。
     #[error("{message}")]
     Stale { message: String },
+    /// ディスクのファイルが、アプリの信じていた中身と違う (ほかの誰かが、そのあいだに保存した。保存先にもうファイルがある。
+    /// 取り戻そうとした記録が、いまのファイルのものではない)。状態もファイルも変わっていない。
+    /// それでも進めるなら、`save` は `overwrite`、`recover` は `force` を付けて送り直す。
+    #[error("{message}")]
+    Conflict { message: String },
+    /// ほかの aoto がそのファイルを書き換えている最中で、待つ時間を過ぎた。状態もファイルも変わっていない。
+    #[error("{message}")]
+    Locked { message: String },
     /// 版が合わない。`client` は、クライアントが名乗った版 (版を交わさずに依頼を送ってきたら null)。
     /// サーバーは、依頼を 1 つも読まずに接続を閉じる。
     #[error("{}", mismatch(*.server, *.client))]
@@ -363,6 +409,8 @@ impl Failure {
             Self::Busy => "busy",
             Self::Rejected { .. } => "rejected",
             Self::Stale { .. } => "stale",
+            Self::Conflict { .. } => "conflict",
+            Self::Locked { .. } => "locked",
             Self::ProtocolMismatch { .. } => "protocol_mismatch",
             Self::AlreadyDone { .. } => "already_done",
             Self::OutcomeUnknown { .. } => "outcome_unknown",
@@ -375,6 +423,8 @@ impl Failure {
         match self {
             Self::Rejected { .. }
             | Self::Stale { .. }
+            | Self::Conflict { .. }
+            | Self::Locked { .. }
             | Self::AlreadyDone { .. }
             | Self::OutcomeUnknown { .. } => true,
             Self::LineTooLong { .. }
@@ -527,7 +577,7 @@ pub enum SendError {
 /// 既定のソケットの名前にも入る ([`default_socket_name`]) ので、版の違う CLI とアプリは、ふつうは互いを見つけない。
 ///
 /// 形を変えたら 1 上げる。上げ忘れると `tests/protocol.rs` が落ちる。
-pub const PROTOCOL_VERSION: u32 = 6;
+pub const PROTOCOL_VERSION: u32 = 7;
 
 /// 版 `version` のアプリが、既定で待ち受けるソケットの名前。版が違えば名前も違う。
 /// 版 1 (この数ができる前) の名前は `aoto.sock`。
@@ -796,6 +846,27 @@ pub struct View {
     pub path: Option<String>,
     /// 保存していない変更があるか。再生 (起動・停止) では変わらない。
     pub dirty: bool,
+    /// 前の起動が残した、保存していない作業。アプリが落ちたあとの起動で、取り戻す ([`Request::Recover`]) か
+    /// 捨てる ([`Request::RecoveryDiscard`]) まで並ぶ。なければ、項目ごと出ない。
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "ts", ts(as = "Option<Vec<Recoverable>>", optional))]
+    pub recovery: Vec<Recoverable>,
+}
+
+/// 前の起動が残した、保存していない作業 1 つ (復旧用の記録 1 つ)。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
+pub struct Recoverable {
+    /// 記録の名前。取り戻す・捨てる依頼に書く。
+    pub journal: DocumentId,
+    /// その作業をしていた文書のファイル。まだどこにも保存していなかった文書なら null。
+    pub path: Option<String>,
+    /// いま開いている文書の作業か (同じファイル。どちらもまだ保存していない文書なら、それも真)。
+    pub current: bool,
+    /// 記録が読めないときの理由。読めない記録は取り戻せないが、捨てられる。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub problem: Option<String>,
 }
 
 /// CLI など、画面の外から来た操作をフロントエンドに知らせるイベント。

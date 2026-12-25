@@ -16,8 +16,10 @@ use std::sync::mpsc::{channel, Receiver};
 
 use aoto_app::{execute_on_file, file_document, App, Document, Error, ProjectFile};
 use aoto_core::{Command, CommandClass, CommandError, ParamId, Project, Runtime, Session};
-use aoto_ipc::strategies::{aim, any_request, ANOTHER_DOCUMENT};
-use aoto_ipc::{DocumentId, Expected, Failure, Request, RequestClass, Response};
+use aoto_file::recovery::{Entry, Journal, Origin};
+use aoto_file::{Disk, FileError, Identity};
+use aoto_ipc::strategies::{aim, any_request, ANOTHER_DOCUMENT, JOURNALS};
+use aoto_ipc::{DocumentId, Expected, Failure, Recoverable, Request, RequestClass, Response};
 use proptest::prelude::*;
 
 /// ディスクにあるファイルと、その中身。
@@ -61,7 +63,12 @@ impl Workspace {
         std::fs::create_dir_all(dir.join("read-only")).expect("read-only");
         let workspace = Self { dir };
         std::fs::write(workspace.garbage(), "not json").expect("garbage");
-        aoto_file::save(&workspace.read_only(), &Session::demo()).expect("save");
+        aoto_file::save(
+            &workspace.read_only(),
+            &Session::demo(),
+            aoto_file::Belief::Unchecked,
+        )
+        .expect("save");
         workspace.set_read_only(true);
         workspace
     }
@@ -170,7 +177,93 @@ impl Drop for Workspace {
     fn drop(&mut self) {
         self.set_read_only(false);
         let _ = std::fs::remove_dir_all(&self.dir);
+        let _ = std::fs::remove_dir_all(self.recovery());
     }
+}
+
+impl Workspace {
+    /// アプリが復旧用の記録を置くフォルダ。作業フォルダの外 (プロジェクトファイルの隣ではない)。
+    fn recovery(&self) -> PathBuf {
+        self.dir.with_extension("recovery")
+    }
+
+    /// 復旧用の記録のフォルダにあるファイルと、その中身。
+    fn journals(&self) -> BTreeMap<String, Vec<u8>> {
+        let Ok(entries) = std::fs::read_dir(self.recovery()) else {
+            return BTreeMap::new();
+        };
+        entries
+            .flatten()
+            .map(|entry| {
+                (
+                    entry.file_name().to_string_lossy().into_owned(),
+                    std::fs::read(entry.path()).expect("read"),
+                )
+            })
+            .collect()
+    }
+
+    /// 文書 `document` の記録のファイル。
+    fn journal_of(&self, document: DocumentId) -> PathBuf {
+        self.recovery().join(format!("{document}.journal"))
+    }
+
+    /// 前の起動が残した記録を、`journal` という名前で置く: デモから始めて、テンポを 2 度変えたところで落ちた。
+    /// 返すのは、落ちる直前の状態。
+    fn seed(&self, journal: DocumentId, origin: &Origin) -> Session {
+        std::fs::create_dir_all(self.recovery()).expect("recovery");
+        let mut session = Session::demo();
+        let mut written =
+            Journal::create(&Disk, &self.journal_of(journal), origin, &session).expect("journal");
+        for bpm in [101.0, 102.0] {
+            let command = Command::TempoSet { bpm };
+            session.dispatch(&command).expect("tempo");
+            let entry = Entry::Dispatch {
+                command,
+                gesture: None,
+            };
+            written.append(&Disk, &entry).expect("append");
+        }
+        session
+    }
+
+    /// まだ保存していなかった文書の記録の、出どころ。
+    fn untitled() -> Origin {
+        Origin {
+            path: None,
+            base: None,
+            saved: Some(Session::demo().position()),
+        }
+    }
+
+    /// `path` に保存してあったデモから続く作業の記録の、出どころ。
+    fn continuing(path: &Path) -> Origin {
+        Origin {
+            path: Some(path.to_owned()),
+            base: Some(Identity::of(saved_form(&Session::demo()).as_bytes())),
+            saved: Some(Session::demo().position()),
+        }
+    }
+}
+
+/// 前の起動が残した記録の手本: 名前と、出どころ (読めない記録なら `None`)。
+type Pending = Vec<(DocumentId, Option<Origin>)>;
+
+/// 手本から、記録を 1 つ取り除く。なければ `None`。
+fn take(pending: &mut Pending, journal: DocumentId) -> Option<Option<Origin>> {
+    let index = pending.iter().position(|(name, _)| *name == journal)?;
+    Some(pending.remove(index).1)
+}
+
+/// 記録を置くフォルダつきのアプリ (デモから始まる) と、音を鳴らす側に渡った文書を受け取る口。
+fn recovering_app(workspace: &Workspace) -> (App, Receiver<Document>) {
+    let (sender, published) = channel();
+    let app = App::with_recovery(Session::demo(), &workspace.recovery(), move |document| {
+        let _ = sender.send(document.clone());
+    });
+    assert_eq!(app.recovery_fault(), None);
+    let _ = published.try_iter().count();
+    (app, published)
 }
 
 /// デモを開いたアプリと、音を鳴らす側に渡った文書を受け取る口。
@@ -193,7 +286,9 @@ fn locked_by(request: &Request, before: &Document) -> Option<PathBuf> {
         | Request::Dispatch { .. }
         | Request::Batch { .. }
         | Request::New { .. }
-        | Request::Open { .. } => None,
+        | Request::Open { .. }
+        | Request::Recover { .. }
+        | Request::RecoveryDiscard { .. } => None,
     }
 }
 
@@ -208,6 +303,16 @@ fn dispatch(command: Command) -> Request {
 fn save_to(path: &Path) -> Request {
     Request::Save {
         path: Some(path.to_owned()),
+        overwrite: false,
+        expected: Expected::NOTHING,
+    }
+}
+
+/// それでも上書きする保存。`path` がなければ、開いているファイルに。
+fn overwrite(path: Option<&Path>) -> Request {
+    Request::Save {
+        path: path.map(Path::to_owned),
+        overwrite: true,
         expected: Expected::NOTHING,
     }
 }
@@ -225,6 +330,7 @@ const NEW: Request = Request::New {
 
 const SAVE: Request = Request::Save {
     path: None,
+    overwrite: false,
     expected: Expected::NOTHING,
 };
 
@@ -236,7 +342,9 @@ fn expected_of(request: &Request) -> Expected {
         | Request::Batch { expected, .. }
         | Request::New { expected }
         | Request::Open { expected, .. }
-        | Request::Save { expected, .. } => *expected,
+        | Request::Save { expected, .. }
+        | Request::Recover { expected, .. }
+        | Request::RecoveryDiscard { expected, .. } => *expected,
     }
 }
 
@@ -249,7 +357,9 @@ fn expecting(request: &Request, expected: Expected) -> Request {
         | Request::Batch { expected: slot, .. }
         | Request::New { expected: slot }
         | Request::Open { expected: slot, .. }
-        | Request::Save { expected: slot, .. } => *slot = expected,
+        | Request::Save { expected: slot, .. }
+        | Request::Recover { expected: slot, .. }
+        | Request::RecoveryDiscard { expected: slot, .. } => *slot = expected,
     }
     request
 }
@@ -969,18 +1079,77 @@ proptest! {
         requests in prop::collection::vec(any_request(Workspace::placeholders()), 0..40),
         // 書きかけを置く名前に、もとから別のファイルがある場所。
         occupied in prop::collection::vec(any::<bool>(), Workspace::PATHS),
+        // その依頼の前に、ほかの aoto (ファイルモードの CLI) が、アプリの開いているファイルを書き換えるか。
+        intrusions in prop::collection::vec(any::<bool>(), 40),
     ) {
         let workspace = Workspace::occupied("property", &occupied);
-        let (mut app, published) = app();
+        // 前の起動が残した記録: まだ保存していなかった文書のもの、a.aoto (デモを保存してあった) から続くもの、壊れたもの。
+        let [untitled, continuing, damaged] = JOURNALS;
+        let on_file = Workspace::continuing(&workspace.paths()[0]);
+        let recovered = workspace.seed(untitled, &Workspace::untitled());
+        prop_assert_eq!(&workspace.seed(continuing, &on_file), &recovered);
+        std::fs::write(workspace.journal_of(damaged), "not a journal").expect("damaged");
+        // 名前の順に並ぶ (アプリが並べる順)。読めない記録は、出どころが `None`。
+        let mut pending: Pending = vec![
+            (untitled, Some(Workspace::untitled())),
+            (continuing, Some(on_file)),
+            (damaged, None),
+        ];
+        let (mut app, published) = recovering_app(&workspace);
+        // アプリが、開いているファイルにあると信じている中身。
+        let mut believed: Option<Identity> = None;
+        // いまの文書に、保存していない編集の記録があるか。
+        let mut journalled = false;
         // 未保存の印の手本。履歴を「いまの位置までの段の数」だけで数え、最後に保存・読み込みしたときの数と、
         // そのときのプロジェクトを覚えておく (その位置がもう履歴にないなら `None`)。
         let mut saved = Saved::now(app.document());
-        for request in requests.iter().map(|request| workspace.resolve(request)) {
+        let requests = requests.iter().map(|request| workspace.resolve(request));
+        for (request, intrusion) in requests.zip(intrusions) {
+            if let Some(open) = app.document().path().filter(|_| intrusion) {
+                // 通らなくてもよい (書けない場所など)。通れば、ディスクの中身は、アプリが信じているものと違う。
+                let _ = execute_on_file(open, &dispatch(Command::TempoSet { bpm: 61.5 }));
+            }
             // 「いまの文書」を前提にした依頼は、このアプリの、いまの文書の名前で。
             let request = aim(&request, app.document().id());
             let (before, files) = (app.document().clone(), workspace.files());
+            let journals = workspace.journals();
             let shown = app.view();
             let locked = locked_by(&request, &before);
+            let stale = {
+                let expected = expected_of(&request);
+                expected.document.is_some_and(|expected| expected != before.id())
+                    || expected.revision.is_some_and(|expected| expected != before.session().revision())
+            };
+            // 保存が競合になるはずか: 確かめずに上書きするのでなく、保存先にいまあるものが、信じている中身
+            // (開いているファイルなら、読んだ・前に保存したときの中身。別の場所なら「何もない」) とも、これから書く中身とも違う。
+            let conflict = match &request {
+                Request::Save { path, overwrite, .. } if !stale && !overwrite => {
+                    path.as_deref().or(before.path()).is_some_and(|target| {
+                        let found = Identity::of_file(target).ok().flatten();
+                        let held = believed.filter(|_| before.path() == Some(target));
+                        let writing = Identity::of(saved_form(before.session()).as_bytes());
+                        found != Some(writing) && found != held
+                    })
+                }
+                _ => false,
+            };
+            // 取り戻そうとしている記録が、いまのファイルの中身から続くものか (記録がなければ `None`)。
+            let continues = |journal: &DocumentId| {
+                let origin = pending.iter().find(|(name, _)| name == journal)?.1.as_ref()?;
+                Some(origin.path.as_deref().is_none_or(|path| {
+                    Identity::of_file(path).ok().flatten() == origin.base
+                }))
+            };
+            let mismatch = match &request {
+                Request::Recover { journal, force, .. } if !stale && !force => {
+                    continues(journal) == Some(false)
+                }
+                _ => false,
+            };
+            let matches = match &request {
+                Request::Recover { journal, .. } => continues(journal),
+                _ => None,
+            };
             let result = app.execute(&request);
             let document = app.document().clone();
             let now: Vec<Document> = published.try_iter().collect();
@@ -999,9 +1168,38 @@ proptest! {
                 );
             }
             if let Err(error) = &result {
-                let stale = matches!(aoto_app::response(&result), Response::Error(Failure::Stale { .. }));
+                let response = aoto_app::response(&result);
+                let stale = matches!(response, Response::Error(Failure::Stale { .. }));
                 prop_assert_eq!(error.is_stale(), stale);
+                // 競合は、起こるはずのときに、ちょうどそのときだけ、競合として断られる。
+                let refused = matches!(response, Response::Error(Failure::Conflict { .. }));
+                prop_assert_eq!(error.is_conflict(), refused);
+                prop_assert_eq!(refused, conflict || mismatch, "{:?}: {}", request, error);
+                prop_assert_eq!(
+                    matches!(error, Error::File(FileError::Conflict { .. })), conflict, "{:?}", request
+                );
+                prop_assert_eq!(
+                    matches!(error, Error::JournalMismatch { .. }), mismatch, "{:?}", request
+                );
+            } else {
+                prop_assert!(!conflict && !mismatch, "競合なのに通りました: {:?}", request);
             }
+            // 前の起動が残した記録は、取り戻すか捨てるまで、どの表示にも並ぶ。
+            let listed = |pending: &Pending, open: Option<&Path>| {
+                pending
+                    .iter()
+                    .map(|(journal, origin)| Recoverable {
+                        journal: *journal,
+                        path: origin.as_ref().and_then(|origin| {
+                            Some(origin.path.as_deref()?.to_string_lossy().into_owned())
+                        }),
+                        current: origin.as_ref().is_some_and(|origin| origin.path.as_deref() == open),
+                        problem: app.view().recovery.iter().find_map(|listed| {
+                            listed.problem.clone().filter(|_| origin.is_none())
+                        }),
+                    })
+                    .collect::<Vec<_>>()
+            };
             let Ok(view) = result else {
                 // 表示は、通し番号まで同じ。
                 prop_assert_eq!(&app.view(), &shown, "{:?}", request);
@@ -1009,6 +1207,9 @@ proptest! {
                 prop_assert_eq!(
                     workspace.files_but_a_new_lock(&files, locked.as_deref()), files, "{:?}", request
                 );
+                // 復旧用の記録も、1 バイトも変わらない。
+                prop_assert_eq!(workspace.journals(), journals, "{:?}", request);
+                prop_assert_eq!(&shown.recovery, &listed(&pending, before.path()));
                 prop_assert_eq!(now, [], "{:?}", request);
                 continue;
             };
@@ -1034,11 +1235,12 @@ proptest! {
             // 音を鳴らす側には、変わったあとの文書がちょうど 1 度渡る。読むだけ・保存では渡らない。
             // バッチは、コマンドがいくつ入っていても 1 度。
             let reaches_the_sound = match &request {
-                Request::Show | Request::Save { .. } => false,
+                Request::Show | Request::Save { .. } | Request::RecoveryDiscard { .. } => false,
                 Request::Dispatch { .. }
                 | Request::Batch { .. }
                 | Request::New { .. }
-                | Request::Open { .. } => true,
+                | Request::Open { .. }
+                | Request::Recover { .. } => true,
             };
             if reaches_the_sound {
                 prop_assert_eq!(&now, std::slice::from_ref(&document), "{:?}", request);
@@ -1063,6 +1265,7 @@ proptest! {
                             if !matches!(command, Command::Undo | Command::Redo) {
                                 saved.after_an_edit(was, session);
                             }
+                            journalled = true;
                         }
                         CommandClass::Runtime => {
                             prop_assert_eq!(document.dirty(), before.dirty(), "{:?}", command);
@@ -1086,6 +1289,7 @@ proptest! {
                     }
                     prop_assert_eq!(session.project(), one_by_one.project());
                     saved.after_an_edit(was, session);
+                    journalled = true;
                 }
                 Request::New { .. } => {
                     prop_assert_eq!(session, &Session::default());
@@ -1093,6 +1297,7 @@ proptest! {
                     prop_assert_ne!(document.generation(), before.generation());
                     prop_assert_eq!(workspace.files(), files);
                     saved = Saved::now(&document);
+                    (believed, journalled) = (None, false);
                 }
                 Request::Open { path, .. } => {
                     prop_assert_eq!(session, &aoto_file::load(path).expect("load"));
@@ -1103,6 +1308,8 @@ proptest! {
                     prop_assert_ne!(document.generation(), before.generation());
                     prop_assert_eq!(workspace.files(), files);
                     saved = Saved::now(&document);
+                    believed = Identity::of_file(path).expect("read");
+                    journalled = false;
                 }
                 Request::Save { path, .. } => {
                     let target = path.as_deref().or(before.path()).expect("saved somewhere");
@@ -1122,8 +1329,48 @@ proptest! {
                         saved_form(&aoto_file::load(target).expect("load")), saved_form(session)
                     );
                     saved = Saved::now(&document);
+                    believed = Some(Identity::of(saved_form(session).as_bytes()));
+                    journalled = false;
+                }
+                Request::Recover { journal, .. } => {
+                    // 記録の状態が、いまの文書になる: 落ちる直前の状態そのもの (履歴も)。再生は止まり、世代が進む。
+                    let origin = take(&mut pending, *journal).flatten().expect("読める記録");
+                    prop_assert_eq!(saved_form(session), saved_form(&recovered));
+                    prop_assert_eq!(session.runtime(), &Runtime::default());
+                    prop_assert_eq!(
+                        (document.path(), document.dirty()), (origin.path.as_deref(), true)
+                    );
+                    prop_assert_ne!(document.generation(), before.generation());
+                    prop_assert_eq!(workspace.files(), files);
+                    // ファイルと同じ状態は、記録が始まったところ。いまのファイルのものでない記録なら、どこにもない。
+                    saved = Saved {
+                        depth: matches.filter(|matches| *matches).map(|_| Session::demo().undo_depth()),
+                        project: project_bytes(&Session::demo()),
+                    };
+                    (believed, journalled) = (origin.base, true);
+                }
+                Request::RecoveryDiscard { journal, .. } => {
+                    prop_assert!(take(&mut pending, *journal).is_some(), "ない記録を捨てました");
+                    prop_assert_eq!(&document, &before);
+                    prop_assert_eq!(workspace.files(), files);
                 }
             }
+            // 復旧用の記録のフォルダにあるのは、前の起動が残したものと、いまの文書のもの (保存していない編集があれば) だけ。
+            // いまの文書の記録から作り直した状態は、いまの状態と 1 バイトも違わない。
+            prop_assert_eq!(app.recovery_fault(), None);
+            let own = workspace.journal_of(document.id());
+            let mut names: Vec<String> =
+                pending.iter().map(|(journal, _)| format!("{journal}.journal")).collect();
+            names.push(".lock".to_owned());
+            if journalled {
+                names.push(format!("{}.journal", document.id()));
+                let read = aoto_file::recovery::read(&own).expect("read");
+                prop_assert_eq!(saved_form(&read.session), saved_form(session), "{:?}", request);
+                prop_assert_eq!((read.origin.path.as_deref(), read.torn), (document.path(), false));
+            }
+            names.sort();
+            prop_assert_eq!(workspace.journals().into_keys().collect::<Vec<_>>(), names, "{:?}", request);
+            prop_assert_eq!(&view.recovery, &listed(&pending, document.path()), "{:?}", request);
             // 未保存の印は、手本と同じ。印がなければ、プロジェクトは最後に保存・読み込みしたものと 1 バイトも違わない。
             prop_assert_eq!(document.dirty(), saved.depth != Some(session.undo_depth()), "{:?}", request);
             if !document.dirty() {
@@ -1227,14 +1474,21 @@ impl Workspace {
                 path: real(path),
                 expected: *expected,
             },
-            Request::Save { path, expected } => Request::Save {
+            Request::Save {
+                path,
+                overwrite,
+                expected,
+            } => Request::Save {
                 path: path.as_deref().map(real),
+                overwrite: *overwrite,
                 expected: *expected,
             },
             Request::Show
             | Request::Dispatch { .. }
             | Request::Batch { .. }
-            | Request::New { .. } => request.clone(),
+            | Request::New { .. }
+            | Request::Recover { .. }
+            | Request::RecoveryDiscard { .. } => request.clone(),
         }
     }
 }

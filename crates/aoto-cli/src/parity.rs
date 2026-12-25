@@ -278,7 +278,12 @@ impl Side {
     fn new(dir: PathBuf) -> Self {
         std::fs::create_dir_all(&dir).expect("dir");
         std::fs::write(dir.join("garbage.aoto"), "not json").expect("garbage");
-        aoto_file::save(&dir.join(SEED), &Session::demo()).expect("seed");
+        aoto_file::save(
+            &dir.join(SEED),
+            &Session::demo(),
+            aoto_file::Belief::Unchecked,
+        )
+        .expect("seed");
         Self { dir }
     }
 
@@ -991,7 +996,7 @@ use std::os::unix::net::{UnixListener, UnixStream};
 fn live_app_with_a_saved_project(workspace: &Workspace) -> (LiveApp, PathBuf) {
     let live = LiveApp::start(workspace.dir.join("app.sock"));
     let file = workspace.dir.join("song.aoto");
-    aoto_file::save(&file, &Session::demo()).expect("save");
+    aoto_file::save(&file, &Session::demo(), aoto_file::Belief::Unchecked).expect("save");
     let open = ["open".to_owned(), file.to_string_lossy().into_owned()];
     run_with(&cli(&["--live"], &open), &live.socket).expect("open");
     let edit = ["tempo-set".to_owned(), "99".to_owned()];

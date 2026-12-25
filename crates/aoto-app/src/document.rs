@@ -3,7 +3,8 @@
 use std::path::{Path, PathBuf};
 
 use aoto_core::{Command, CommandError, Generation, Position, Revision, Session};
-use aoto_file::FileError;
+use aoto_file::recovery::{Origin, Recovered};
+use aoto_file::{Belief, FileError, Identity};
 use aoto_ipc::{DocumentId, Expected};
 
 use crate::Error;
@@ -22,9 +23,13 @@ pub struct Document {
     generation: Generation,
     /// 開いている (最後に保存した) ファイル。まだ保存していなければ `None`。
     path: Option<PathBuf>,
+    /// `path` のファイルを読んだ・最後に保存したときの、中身の指紋。保存は、ファイルがいまもこの中身のときだけ通る
+    /// (違えば、ほかの誰かがそのあいだに保存している)。
+    base: Option<Identity>,
     /// 最後に保存・読み込みしたとき (まだなら、作ったとき) の、履歴の中での位置。
     /// いまの位置がこれと違えば、保存していない変更がある ([`Document::dirty`])。
-    saved: Position,
+    /// `None` は、ファイルと同じ状態がどこにもない (いまのファイルのものではない記録から取り戻した): 保存するまで「変更あり」。
+    saved: Option<Position>,
 }
 
 impl Document {
@@ -41,11 +46,12 @@ impl Document {
 
     fn first(id: DocumentId, session: Session, path: Option<PathBuf>) -> Self {
         Self {
-            saved: session.position(),
+            saved: Some(session.position()),
             session,
             id,
             generation: Generation::FIRST,
             path,
+            base: None,
         }
     }
 
@@ -117,7 +123,34 @@ impl Document {
     /// revision からは決めない (revision は Undo / Redo でも増える)。
     #[must_use]
     pub fn dirty(&self) -> bool {
-        self.session.position() != self.saved
+        Some(self.session.position()) != self.saved
+    }
+
+    /// この文書の、復旧用の記録の出どころ: どのファイルの、どの中身から続く作業か。
+    pub(crate) fn origin(&self) -> Origin {
+        Origin {
+            path: self.path.clone(),
+            base: self.base,
+            saved: self.saved,
+        }
+    }
+
+    /// いまの文書に替わる、次の文書の名前。
+    pub(crate) fn next_id(&self) -> DocumentId {
+        self.id.next()
+    }
+
+    /// 前の起動の記録から取り戻した状態を、いまの文書にする。再生は止まり、世代が進む。
+    /// `matches` は、記録が始まったときのファイルの中身が、いまのファイルと同じか。違うなら、どの位置も「保存済み」ではない。
+    pub(crate) fn recover(&mut self, recovered: Recovered, matches: bool) {
+        let Recovered {
+            origin, session, ..
+        } = recovered;
+        *self = Self {
+            base: origin.base,
+            saved: origin.saved.filter(|_| matches),
+            ..self.replaced_by(session, origin.path)
+        };
     }
 
     /// コマンドを実行する。`expected_revision` があれば、いまの revision がそれと同じときだけ実行する。
@@ -162,24 +195,35 @@ impl Document {
     ///
     /// [`aoto_file::load`] が失敗したとき。その場合は何も変わらない。
     pub(crate) fn open(&mut self, path: &Path) -> Result<(), FileError> {
-        let session = aoto_file::load(path)?;
-        *self = self.replaced_by(session, Some(path.to_owned()));
+        let (session, identity) = aoto_file::load_identified(path)?;
+        *self = Self {
+            base: Some(identity),
+            ..self.replaced_by(session, Some(path.to_owned()))
+        };
         Ok(())
     }
 
     /// 保存する。`path` がなければ、いま開いているファイルに上書きする。
     ///
+    /// 保存は、ディスクにあると信じている中身を添えて頼む ([`Belief`]): いま開いているファイルなら、読んだ・前に保存した
+    /// ときの指紋。別の場所なら「そこにファイルはない」。違っていたら、何も書かずに断られる。
+    /// `overwrite` なら、確かめずに置き換える。
+    ///
     /// # Errors
     ///
     /// 保存先がまだ決まっていないとき、[`aoto_file::save`] が失敗したとき。その場合は何も変わらない。
-    pub(crate) fn save(&mut self, path: Option<&Path>) -> Result<(), FileError> {
-        let path = path
-            .or(self.path.as_deref())
-            .ok_or(FileError::NoFileYet)?
-            .to_owned();
-        aoto_file::save(&path, &self.session)?;
+    pub(crate) fn save(&mut self, path: Option<&Path>, overwrite: bool) -> Result<(), FileError> {
+        let own = self.path.as_deref();
+        let path = path.or(own).ok_or(FileError::NoFileYet)?.to_owned();
+        let belief = match self.base.filter(|_| own == Some(path.as_path())) {
+            _ if overwrite => Belief::Unchecked,
+            Some(base) => Belief::Holds(base),
+            None => Belief::Absent,
+        };
+        let written = aoto_file::save(&path, &self.session, belief)?;
         self.path = Some(path);
-        self.saved = self.session.position();
+        self.base = Some(written);
+        self.saved = Some(self.session.position());
         Ok(())
     }
 }

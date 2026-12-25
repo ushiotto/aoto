@@ -35,7 +35,9 @@ pub fn aim(request: &Request, current: DocumentId) -> Request {
         | Request::Batch { expected, .. }
         | Request::New { expected }
         | Request::Open { expected, .. }
-        | Request::Save { expected, .. } => {
+        | Request::Save { expected, .. }
+        | Request::Recover { expected, .. }
+        | Request::RecoveryDiscard { expected, .. } => {
             if expected.document == Some(CURRENT_DOCUMENT) {
                 expected.document = Some(current);
             }
@@ -43,6 +45,24 @@ pub fn aim(request: &Request, current: DocumentId) -> Request {
     }
     request
 }
+
+/// 生成器が「前の起動が残した記録」として書く名前。テストは、この名前の記録を用意しておく
+/// (記録の名前は、書いたアプリの文書の名前なので、生成器は本物を知らない)。
+/// 用意していない実行する側では、これを指す依頼は必ず断られる。
+pub const JOURNALS: [DocumentId; 3] = [
+    DocumentId {
+        origin: 0,
+        generation: 11,
+    },
+    DocumentId {
+        origin: 0,
+        generation: 12,
+    },
+    DocumentId {
+        origin: 0,
+        generation: 13,
+    },
+];
 
 /// 前提。たいていは付けない。revision は、当たることも外れることもある小さな数。
 /// 文書は、いまの文書 ([`CURRENT_DOCUMENT`]) か、別の文書 ([`ANOTHER_DOCUMENT`])。
@@ -80,7 +100,7 @@ pub fn batch() -> impl Strategy<Value = Request> {
     })
 }
 
-/// 文書の操作 (新規・開く・保存)。場所は `paths` から選ぶ。
+/// 文書の操作 (新規・開く・保存、前の起動の作業を取り戻す・捨てる)。場所は `paths` から選ぶ。記録は [`JOURNALS`] から選ぶ。
 /// 読めないファイル・書けない場所を `paths` に混ぜておけば、失敗する依頼も出る。前提つきのものも含む。
 ///
 /// # Panics
@@ -101,9 +121,14 @@ pub fn document(paths: Vec<PathBuf>) -> impl Strategy<Value = Request> {
         1 => expected.clone().prop_map(|expected| Request::New { expected }),
         3 => (path.clone(), expected.clone())
             .prop_map(|(path, expected)| Request::Open { path, expected }),
-        2 => expected.clone().prop_map(|expected| Request::Save { path: None, expected }),
-        3 => (path, expected)
-            .prop_map(|(path, expected)| Request::Save { path: Some(path), expected }),
+        2 => (any::<bool>(), expected.clone())
+            .prop_map(|(overwrite, expected)| Request::Save { path: None, overwrite, expected }),
+        3 => (path, any::<bool>(), expected.clone())
+            .prop_map(|(path, overwrite, expected)| Request::Save { path: Some(path), overwrite, expected }),
+        1 => (prop::sample::select(JOURNALS.to_vec()), any::<bool>(), expected.clone())
+            .prop_map(|(journal, force, expected)| Request::Recover { journal, force, expected }),
+        1 => (prop::sample::select(JOURNALS.to_vec()), expected)
+            .prop_map(|(journal, expected)| Request::RecoveryDiscard { journal, expected }),
     ]
 }
 
