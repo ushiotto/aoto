@@ -906,8 +906,8 @@ pub fn baseline_markdown(report: &Report) -> Result<String, serde_json::Error> {
          すべてのノートの消音と次の回の発音 (64 トラック × 4096 個ずつ) が同じフレームに来る。`all_notes_resumed` は 1 拍と少し\n  \
          進んだところから書き出すもの (全部のノートが鳴っている途中から始める。途中から鳴らすノートを探す索引の重さを見る)。\n\
          - `all_notes_looping` は `all_notes_sounding` に、いちばん短いトランスポートのループ (曲の頭から 1/4 拍) を入れて、\n  \
-         折り返しの少し手前から書き出すもの: 書き出すあいだに 1 度、すべてのトラックで、押さえている発音をすべて離し、\n  \
-         鳴っているはずのノートを途中から鳴らし直す (`aoto-engine/src/transport.rs`)。\n  \
+         折り返しの少し手前から書き出すもの: 書き出すあいだに 1 度、曲だけが戻り、\n  \
+         クリップは自分の時計で続く (発音は離さない。`aoto-engine/src/transport.rs`)。\n  \
          `all_notes_looping_fast` は、それを 300 BPM (2,400 フレームごとに折り返す) で 27 周ぶん続けるもの。\n\
          - `all_tracks_launched` は `all_notes_sounding` を鳴らしながら、同じシーンを次の拍で起動し直すもの: 書き出すあいだに\n  \
          1 度、同じフレームで、すべてのトラックの発音を離し、上限の数のノートを頭から鳴らす (`aoto-engine/src/launch.rs`)。\n\

@@ -467,9 +467,9 @@ pub fn equalizers_moved(session: &Session) -> Result<Session, BuildError> {
 /// [`all_notes_looping`] のループの終わり (拍)。コマンドが許すいちばん短い範囲 (`aoto_core::MIN_LOOP_BEATS`)。
 pub const LOOPING_END_BEATS: f64 = aoto_core::MIN_LOOP_BEATS;
 
-/// トランスポートのループの折り返しが、いちばん重い状態: [`all_notes_sounding`] に、いちばん短いループ
-/// (曲の頭から [`LOOPING_END_BEATS`] 拍) を入れたもの。折り返すたびに、すべてのトラックで、押さえている発音をすべて離し、
-/// 鳴っているはずのノートを上限の数まで途中から鳴らす。
+/// トランスポートのループを、いちばん短い間隔で折り返し続ける状態: [`all_notes_sounding`] に、いちばん短いループ
+/// (曲の頭から [`LOOPING_END_BEATS`] 拍) を入れたもの。折り返すたびに、ブロックを切り、すべてのトラックでクリップの頭を動かす
+/// (発音は離さず、鳴らし直しもしない)。
 ///
 /// # Errors
 ///
