@@ -5,6 +5,7 @@
 //! 読んだ直後は何も鳴っておらず、Undo / Redo で鳴り出すこともない。
 //! 古い版のファイルは、読むときにいまの版まで上げる ([`migrations`])。保存はいつもいまの版で書く。
 
+mod dir;
 pub mod format;
 mod identity;
 pub mod migrations;
@@ -20,9 +21,10 @@ use std::time::Duration;
 
 use aoto_core::Session;
 
+pub use dir::Dir;
 pub use format::{FormatError, CURRENT_VERSION};
 pub use identity::{Identity, InvalidIdentity};
-pub use save::{Belief, Conflict, Disk, Files, LOCK_WAIT};
+pub use save::{Belief, Conflict, Disk, Files, Place, Replace, LOCK_WAIT};
 pub use validation::{InvalidFile, MAX_FILE_BYTES};
 
 /// 読み書きの失敗。表示するとファイル名つきの文になる。
@@ -40,12 +42,14 @@ pub enum FileError {
     #[error("{}: not a file name", path.display())]
     NotAFileName { path: PathBuf },
     /// ディスクにあるものが、保存する側の信じていた中身と違う。何も書いていない。
-    #[error(
-        "{}: {reason}. Nothing was written. Open it again to see what is there, save to another place, \
-         or replace it on purpose (`aoto --live save --overwrite`)",
-        path.display()
-    )]
-    Conflict { path: PathBuf, reason: Conflict },
+    /// `found` は、そのときディスクにあった中身の指紋 (なければ `None`)。それを確かめたうえで置き換えるなら、
+    /// その指紋を添えて頼み直す。
+    #[error("{}: {reason}. Nothing was written. {}", path.display(), conflict_hint(path, found.as_ref()))]
+    Conflict {
+        path: PathBuf,
+        reason: Conflict,
+        found: Option<Identity>,
+    },
     /// ほかの書き手が排他を持ったまま、待つ時間を過ぎた。何も書いていない。
     #[error(
         "{}: another aoto has been writing this file for more than {} ms. Nothing was written. Try again",
@@ -53,14 +57,25 @@ pub enum FileError {
         waited.as_millis()
     )]
     Locked { path: PathBuf, waited: Duration },
-    /// 置き換えは済んだが、フォルダを書き出せなかった。ファイルはもう新しい中身で、電源が切れると元に戻るかもしれない。
+    /// aoto が使う名前 (保存先、隣の lock ファイル・書きかけ・書き留め、復旧用のフォルダ) に、aoto が作ったと
+    /// 確かめられないものがある。何も書いていないし、それにも触っていない。
     #[error(
-        "{}: the file was replaced, but the folder could not be flushed to disk ({source}): \
-         the new content may not survive a power loss. Save again",
+        "{}: is {problem}, and aoto did not make it. Nothing was written, and it was left alone. \
+         Move it away or remove it, then try again",
+        path.display()
+    )]
+    Foreign { path: PathBuf, problem: String },
+    /// 置き換えは済んだが、フォルダを書き出せなかった。**ファイルはもう新しい中身** (`written`) で、
+    /// 電源が切れると元に戻るかもしれない。
+    #[error(
+        "{}: the file WAS replaced with the new content, but the folder could not be flushed to disk ({source}): \
+         the new content may not survive a power loss. Do not run the command again (it would apply twice); \
+         save again to make it durable",
         path.display()
     )]
     NotDurable {
         path: PathBuf,
+        written: Identity,
         source: std::io::Error,
     },
     #[error(transparent)]
@@ -69,6 +84,19 @@ pub enum FileError {
     NoFileYet,
     #[error(transparent)]
     Encode(serde_json::Error),
+}
+
+/// 競合のあと、どうすればよいか。
+fn conflict_hint(path: &Path, found: Option<&Identity>) -> String {
+    match found {
+        Some(found) => format!(
+            "The file there now is {found}. Open it again to see what is there, save to another place, \
+             or replace exactly that version on purpose (`aoto --live save {} --overwrite {}`)",
+            path.display(),
+            found.token()
+        ),
+        None => "Open the project again, or save to another place".to_owned(),
+    }
 }
 
 impl FileError {
@@ -112,8 +140,13 @@ pub fn load(path: &Path) -> Result<Session, FileError> {
 
 /// 上限 ([`MAX_FILE_BYTES`]) を超えるファイルは、中身を読み込む前に断る。
 fn read_within_limit(path: &Path) -> Result<String, FileError> {
-    let size = |bytes: u64| validation::check_size(bytes).map_err(FileError::invalid(path));
     let file = std::fs::File::open(path).map_err(FileError::io(path))?;
+    read_file_within_limit(file, path)
+}
+
+/// 開いてあるファイル `file` を、上限まで読む。`path` は、エラーの文に出すもの。
+fn read_file_within_limit(file: std::fs::File, path: &Path) -> Result<String, FileError> {
+    let size = |bytes: u64| validation::check_size(bytes).map_err(FileError::invalid(path));
     size(file.metadata().map_err(FileError::io(path))?.len())?;
     // 大きさを確かめたあとで伸びるファイルや、大きさを答えないファイルも上限で止める。
     let mut text = String::new();
@@ -144,10 +177,22 @@ pub fn load_or_default(path: &Path) -> Result<Session, FileError> {
 ///
 /// [`load`] と同じ。
 pub fn load_identified(path: &Path) -> Result<(Session, Identity), FileError> {
-    let text = read_within_limit(path)?;
-    let session = format::decode(&text).map_err(FileError::format(path))?;
+    decode_identified(&read_within_limit(path)?, path)
+}
+
+fn decode_identified(text: &str, path: &Path) -> Result<(Session, Identity), FileError> {
+    let session = format::decode(text).map_err(FileError::format(path))?;
     validation::validate(&session).map_err(FileError::invalid(path))?;
     Ok((session, Identity::of(text.as_bytes())))
+}
+
+/// `path` にいまあるファイルの、中身の指紋 (保存が置き換える場所: シンボリックリンクなら、その先)。なければ `None`。
+///
+/// # Errors
+///
+/// 読めないとき、ふつうのファイルでないとき。
+pub fn identity_at(path: &Path) -> Result<Option<Identity>, FileError> {
+    save::resolve(path)?.identity()
 }
 
 /// プロジェクトファイルを読み、`change` で書き換え、保存する。ファイルがなければ空のプロジェクトから始める。
@@ -176,23 +221,25 @@ pub fn edit<T, E: From<FileError>>(
 ///
 /// [`edit`] と同じ。
 pub fn edit_with<T, E: From<FileError>>(
-    files: &impl Files,
+    files: &(impl Files + ?Sized),
     wait: Duration,
     path: &Path,
     change: impl FnOnce(&mut Session) -> Result<T, E>,
 ) -> Result<T, E> {
-    let target = save::resolve(path)?;
-    let mut lock = save::lock(&target, wait)?;
+    let place = save::resolve(path)?;
+    let lock = save::lock(&place, wait)?;
     // 排他の中で読んだ中身が、書くときの前提。排他を守らない書き手が割り込んでも、黙って上書きしない。
-    let (mut session, belief) = match load_identified(&target) {
-        Ok((session, identity)) => (session, Belief::Holds(identity)),
-        Err(FileError::Io { source, .. }) if source.kind() == std::io::ErrorKind::NotFound => {
-            (Session::default(), Belief::Absent)
+    // 読むのも、書くのと同じ、開いてあるフォルダの同じ名前から。
+    let (mut session, belief) = match place.open()? {
+        Some((file, _)) => {
+            let text = read_file_within_limit(file, place.path())?;
+            let (session, identity) = decode_identified(&text, place.path())?;
+            (session, Belief::Holds(identity))
         }
-        Err(error) => return Err(error.into()),
+        None => (Session::default(), Belief::Absent),
     };
     let value = change(&mut session)?;
-    write(files, &mut lock, &target, &session, belief)?;
+    write(files, &lock, &place, &session, belief)?;
     Ok(value)
 }
 
@@ -207,6 +254,7 @@ pub fn edit_with<T, E: From<FileError>>(
 ///
 /// `path` がファイル名で終わっていないとき、書き込めないとき、[`load`] が読める大きさを超えるとき、
 /// ディスクの中身が `belief` と違うとき ([`FileError::Conflict`])、排他を取れないとき ([`FileError::Locked`])。
+/// 隣の名前に aoto のものでないものがあるとき ([`FileError::Foreign`])。
 /// 元のファイルも、ほかのファイルも、そのまま残る。失敗しても増えうるのは、排他のための `.<ファイル名>.lock` だけ。
 /// 例外は [`FileError::NotDurable`]: 置き換えは済んでいて、フォルダの書き出しだけが失敗した。
 pub fn save(path: &Path, session: &Session, belief: Belief) -> Result<Identity, FileError> {
@@ -219,29 +267,29 @@ pub fn save(path: &Path, session: &Session, belief: Belief) -> Result<Identity, 
 ///
 /// [`save`] と同じ。
 pub fn save_with(
-    files: &impl Files,
+    files: &(impl Files + ?Sized),
     wait: Duration,
     path: &Path,
     session: &Session,
     belief: Belief,
 ) -> Result<Identity, FileError> {
-    let target = save::resolve(path)?;
-    let mut lock = save::lock(&target, wait)?;
-    write(files, &mut lock, &target, session, belief)
+    let place = save::resolve(path)?;
+    let lock = save::lock(&place, wait)?;
+    write(files, &lock, &place, session, belief)
 }
 
 /// 排他を取ったあとの保存。
 fn write(
-    files: &impl Files,
-    lock: &mut save::WriteLock,
-    target: &Path,
+    files: &(impl Files + ?Sized),
+    lock: &save::WriteLock,
+    place: &Place,
     session: &Session,
     belief: Belief,
 ) -> Result<Identity, FileError> {
     let text = format::encode(session).map_err(FileError::Encode)?;
     // 開き直せないファイルは作らない。
-    validation::check_size(text.len() as u64).map_err(FileError::invalid(target))?;
-    save::replace(files, lock, target, text.as_bytes(), belief)
+    validation::check_size(text.len() as u64).map_err(FileError::invalid(place.path()))?;
+    save::replace(files, lock, place, text.as_bytes(), belief)
 }
 
 #[cfg(test)]
@@ -315,10 +363,10 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(dir.join("folder.aoto")).expect("dir");
         let song = dir.join("song.aoto");
-        let first = format!(".song.aoto.{}.tmp", std::process::id());
+        let first = format!(".song.aoto.aoto-tmp-{}-0", std::process::id());
         assert_eq!(
-            save::temporary_sibling(&song, 0).expect("name"),
-            dir.join(&first),
+            save::temporary_name(std::ffi::OsStr::new("song.aoto"), 0),
+            std::ffi::OsString::from(&first),
             "ほかのテスト (aoto-app/tests/execute.rs) も、最初に試す名前がこれだと決めて衝突を作っている"
         );
         std::fs::write(dir.join(&first), "someone else's").expect("occupy");
@@ -341,7 +389,7 @@ mod tests {
 
         // 失敗する保存 (保存先がフォルダ) も同じ。その名前が曲へのハードリンクでも、曲は変わらない。
         let folder = dir.join("folder.aoto");
-        let link = save::temporary_sibling(&folder, 0).expect("name");
+        let link = dir.join(save::temporary_name(std::ffi::OsStr::new("folder.aoto"), 0));
         std::fs::hard_link(&song, &link).expect("hard link");
         let mut files = listing(&dir);
         let mut changed = load(&song).expect("load");

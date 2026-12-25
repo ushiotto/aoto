@@ -3,18 +3,19 @@
 //! 記録の形と読み書きは `aoto_file::recovery`。ここは、どの記録がいまの文書のもので、どれが前の起動の残したものかを持つ。
 //!
 //! - フォルダは、アプリ 1 つのもの。起動したアプリは、フォルダの `.lock` を排他して持ち続ける
-//!   (同じフォルダを使う 2 つめのアプリは、記録なしで動く)。
+//!   (同じフォルダを使う 2 つめのアプリは、記録なしで動く)。この利用者だけが読めるフォルダで (0700)、
+//!   aoto が記録のために作ったものでなければ、使わない (`aoto_file::recovery::Folder`)。
+//! - 記録が働いているかどうかは、[`Recovery::protection`] が言う。働かなくなったら、働いていると確かめ直せるまで戻さない。
 //! - いまの文書の記録は `<文書の名前>.journal`。文書の名前は起動ごと・文書ごとに違うので、前の起動の記録を上書きしない。
 //! - 起動したときにフォルダにあった記録は、どれも前の起動が残したもの (生きているアプリは、排他を持っている)。
 //!   取り戻すか捨てるまで、そのまま残す。
 
-use std::fs::File;
 use std::path::{Path, PathBuf};
 
 use aoto_core::Session;
-use aoto_file::recovery::{self, Entry, Journal, JournalError, Origin, LOG_LIMIT_BYTES};
+use aoto_file::recovery::{self, Entry, Folder, Journal, JournalError, Origin, LOG_LIMIT_BYTES};
 use aoto_file::Files;
-use aoto_ipc::{DocumentId, Recoverable};
+use aoto_ipc::{DocumentId, Protection, Recoverable};
 
 /// 記録のファイルの拡張子。
 const EXTENSION: &str = "journal";
@@ -22,15 +23,26 @@ const EXTENSION: &str = "journal";
 /// 足した行を、いくつごとにディスクへ書き出すか ([`Recovery::note`])。
 ///
 /// 行は、足した時点で OS に渡っている。プロセスが落ちただけなら、通った編集は 1 つも失われない。
-/// 電源が切れたときに失われうるのは、最後の書き出しよりあとの編集: 多くても、この数 - 1。
+/// 電源が切れたときに失われうるのは、最後の書き出しよりあとの依頼: 多くても、この数 - 1
+/// (まとめて実行した編集 `batch` は、中のコマンドがいくつあっても 1 つの依頼)。
 /// 編集が続かないときは、アプリ本体が時間で書き出す ([`crate::App::flush`])。
 pub const SYNC_EVERY: u64 = 16;
+
+/// 前の起動が残した記録の、大きさの合計の上限。
+///
+/// 前の起動の記録は、取り戻すか捨てるまで残す (黙って消さない)。だから、落ちるたびに増える。合計がこれを超えているあいだは、
+/// 新しい記録を書き始めない: いちばん古い記録の名前と合計を理由にして、守りが弱まったと知らせる
+/// ([`Protection::Degraded`])。取り戻すか捨てて合計が下がれば、次の編集からまた書き留める。
+/// 記録 1 つは、多くてもプロジェクトファイルの上限 (256 MiB) + 編集の行 (4 MiB) なので、これは 4 つぶんほど。
+pub const PENDING_LIMIT_BYTES: u64 = 1024 * 1024 * 1024;
 
 /// 前の起動が残した記録 1 つ。
 #[derive(Debug)]
 struct Pending {
     journal: DocumentId,
     file: PathBuf,
+    bytes: u64,
+    modified: Option<std::time::SystemTime>,
     /// どの文書の記録か。先頭の行が読めなければ、その理由。
     origin: Result<Origin, String>,
 }
@@ -39,61 +51,46 @@ struct Pending {
 pub(crate) struct Recovery {
     /// 記録を読み書きするファイルシステム (ふだんは本物のディスク。テストは、失敗を差し込んだものを渡す)。
     files: Box<dyn Files + Send>,
-    dir: PathBuf,
-    /// フォルダの排他。持っているあいだ、ほかのアプリはこのフォルダの記録に触らない。
-    _lock: File,
+    /// フォルダと、その排他。持っているあいだ、ほかのアプリはこのフォルダの記録に触らない。
+    folder: Folder,
     pending: Vec<Pending>,
     /// いまの文書の記録。保存していない編集がまだなければ `None`。
     journal: Option<Journal>,
     /// 最後に書き出してから足した行の数。
     since_sync: u64,
-    /// 記録を書けなかった理由 (いまの文書の、最後の編集が書き留められていない)。次に書けたら消える。
+    /// 記録が働かなかった理由 (書き留められていない編集がある、後始末ができなかった)。
+    /// 消えるのは、いまの状態を記録として新しく書き、ディスクに届かせられたとき ([`Recovery::start`]) だけ。
     fault: Option<String>,
 }
+
+/// フォルダを使えた・記録を書けた、とは言えない理由。
+pub(crate) type Problem = String;
 
 impl Recovery {
     /// `dir` を、このアプリの記録のフォルダにする。なければ作る。
     ///
     /// # Errors
     ///
-    /// フォルダを作れない・読めないとき、ほかのアプリが同じフォルダを使っているとき。
-    pub(crate) fn open(dir: &Path, files: Box<dyn Files + Send>) -> Result<Self, String> {
-        let problem = |error: std::io::Error| format!("{}: {error}", dir.display());
-        std::fs::create_dir_all(dir).map_err(problem)?;
-        let lock = File::options()
-            .create(true)
-            .truncate(false)
-            .write(true)
-            .open(dir.join(".lock"))
-            .map_err(problem)?;
-        match lock.try_lock() {
-            Ok(()) => {}
-            Err(std::fs::TryLockError::WouldBlock) => {
-                return Err(format!(
-                    "{}: another aoto app is using this recovery folder",
-                    dir.display()
-                ));
-            }
-            Err(std::fs::TryLockError::Error(error)) => return Err(problem(error)),
-        }
+    /// フォルダを作れない・読めないとき、aoto の記録のフォルダではないとき、ほかのアプリが同じフォルダを使っているとき
+    /// ([`Folder::open`])。
+    pub(crate) fn open(dir: &Path, files: Box<dyn Files + Send>) -> Result<Self, Problem> {
+        let folder = Folder::open(&*files, dir).map_err(|error| error.to_string())?;
+        let left = folder
+            .files(EXTENSION)
+            .map_err(|error| format!("{}: {error}", dir.display()))?;
         let mut pending = Vec::new();
-        for entry in std::fs::read_dir(dir).map_err(problem)? {
-            let file = entry.map_err(problem)?.path();
-            let name = file.file_name().unwrap_or_default().to_string_lossy();
-            if name.starts_with('.') && name.ends_with(".tmp") {
-                // 止まった自分 (前の起動) の書きかけ。
-                let _ = files.remove(&file);
-                continue;
-            }
+        for left in left {
+            let file = dir.join(&left.name);
             let journal = file
-                .extension()
-                .filter(|extension| *extension == EXTENSION)
-                .and_then(|_| file.file_stem()?.to_str()?.parse::<DocumentId>().ok());
+                .file_stem()
+                .and_then(|stem| stem.to_str()?.parse::<DocumentId>().ok());
             if let Some(journal) = journal {
                 let origin = recovery::origin(&file).map_err(|error| error.to_string());
                 pending.push(Pending {
                     journal,
                     file,
+                    bytes: left.bytes,
+                    modified: left.modified,
                     origin,
                 });
             }
@@ -102,8 +99,7 @@ impl Recovery {
         pending.sort_by_key(|pending| pending.journal.to_string());
         Ok(Self {
             files,
-            dir: dir.to_owned(),
-            _lock: lock,
+            folder,
             pending,
             journal: None,
             since_sync: 0,
@@ -112,7 +108,7 @@ impl Recovery {
     }
 
     fn file_of(&self, document: DocumentId) -> PathBuf {
-        self.dir.join(format!("{document}.{EXTENSION}"))
+        self.folder.path().join(format!("{document}.{EXTENSION}"))
     }
 
     /// 前の起動が残した記録の一覧。`current` は、いまの文書のファイル。
@@ -127,10 +123,44 @@ impl Recovery {
                         .and_then(Option::as_deref)
                         .map(|path| path.to_string_lossy().into_owned()),
                     current: path.is_some_and(|path| path.as_deref() == current),
+                    bytes: pending.bytes,
                     problem: pending.origin.as_ref().err().cloned(),
                 }
             })
             .collect()
+    }
+
+    /// 前の起動が残した記録の、大きさの合計。
+    pub(crate) fn pending_bytes(&self) -> u64 {
+        self.pending
+            .iter()
+            .fold(0, |total, pending| total.saturating_add(pending.bytes))
+    }
+
+    /// 前の起動の記録が上限を超えているなら、その知らせ (合計と、いちばん古い記録)。
+    fn over_the_limit(&self) -> Option<Problem> {
+        let total = self.pending_bytes();
+        let oldest = self.pending.iter().min_by_key(|pending| pending.modified)?;
+        (total > PENDING_LIMIT_BYTES).then(|| {
+            format!(
+                "{}: unsaved work from previous runs takes {total} bytes, more than the limit of \
+                 {PENDING_LIMIT_BYTES} bytes, so new edits are not being journalled. Nothing was removed. \
+                 Recover or discard previous work, the oldest first: {} \
+                 (`aoto --live recover {}` / `aoto --live recovery-discard {}`)",
+                self.folder.path().display(),
+                oldest.journal,
+                oldest.journal,
+                oldest.journal
+            )
+        })
+    }
+
+    /// 保存していない編集が、いま守られているか。
+    pub(crate) fn protection(&self) -> Protection {
+        match self.over_the_limit().or_else(|| self.fault.clone()) {
+            Some(reason) => Protection::Degraded { reason },
+            None => Protection::Protected,
+        }
     }
 
     /// 前の起動が残した記録 `journal` のファイル。
@@ -145,36 +175,46 @@ impl Recovery {
     ///
     /// # Errors
     ///
-    /// 消せないとき。その場合、記録は一覧に残る。
+    /// 消せないとき ([`JournalError::Io`])。その場合、記録はディスクにも一覧にも残る。
+    /// 消したが、そのことを書き出せなかったとき ([`JournalError::NotDurable`])。その場合、記録はディスクにも一覧にもない。
     pub(crate) fn discard(&mut self, journal: DocumentId) -> Result<(), JournalError> {
-        if let Some(file) = self.pending(journal) {
-            recovery::remove(&*self.files, file)?;
+        let Some(file) = self.pending(journal) else {
+            return Ok(());
+        };
+        let removed = recovery::remove(&*self.files, file);
+        if matches!(removed, Ok(()) | Err(JournalError::NotDurable { .. })) {
             self.pending.retain(|pending| pending.journal != journal);
         }
-        Ok(())
+        removed
     }
 
     /// 文書 `document` の記録を、`session` から始める (前のものがあれば置き換える)。
+    /// 通ったら、記録は働いている: いまの状態が、まるごとディスクに届いた。
     ///
     /// # Errors
     ///
-    /// 書けないとき。
+    /// 書けないとき、前の起動の記録が上限を超えているとき。その名前に記録がなかったなら、失敗のあとも、ない。
     pub(crate) fn start(
         &mut self,
         document: DocumentId,
         origin: &Origin,
         session: &Session,
-    ) -> Result<(), JournalError> {
-        let journal = Journal::create(&*self.files, &self.file_of(document), origin, session)?;
+    ) -> Result<(), Problem> {
+        if let Some(full) = self.over_the_limit() {
+            return Err(full);
+        }
+        let journal = Journal::create(&*self.files, &self.file_of(document), origin, session)
+            .map_err(|error| error.to_string())?;
         self.journal = Some(journal);
         self.since_sync = 0;
+        self.fault = None;
         Ok(())
     }
 
     /// 文書 `document` で通った編集を書き留める。`session` は、その編集のあとの状態。
     ///
     /// 記録がまだなければ (保存してから最初の編集)、`session` から始める。あれば、1 行足す。
-    /// 書けなくても、編集は通ったまま: 理由を覚えておき ([`Recovery::fault`])、次の編集で記録を作り直す。
+    /// 書けなくても、編集は通ったまま: 理由を覚えておき ([`Recovery::protection`])、次の編集で記録を作り直す。
     pub(crate) fn note(
         &mut self,
         document: DocumentId,
@@ -185,21 +225,24 @@ impl Recovery {
         let appended = match &mut self.journal {
             Some(journal) if journal.log_bytes() <= LOG_LIMIT_BYTES => {
                 self.since_sync += 1;
-                journal.append(&*self.files, entry).and_then(|()| {
-                    if self.since_sync >= SYNC_EVERY {
-                        self.since_sync = 0;
-                        journal.sync(&*self.files)?;
-                    }
-                    Ok(())
-                })
+                journal
+                    .append(&*self.files, entry)
+                    .and_then(|()| {
+                        if self.since_sync >= SYNC_EVERY {
+                            self.since_sync = 0;
+                            journal.sync(&*self.files)?;
+                        }
+                        Ok(())
+                    })
+                    .map_err(|error| error.to_string())
             }
             // 記録がない (始めていない、前に書けなかった) か、行が増えすぎた。いまの状態から始め直す。
             _ => self.start(document, origin, session),
         };
-        self.fault = appended.err().map(|error| {
+        if let Err(problem) = appended {
             self.journal = None;
-            error.to_string()
-        });
+            self.fault = Some(problem);
+        }
     }
 
     /// 足した行を、ディスクに届くまで書き出す。
@@ -220,19 +263,15 @@ impl Recovery {
         self.erase(document);
     }
 
-    /// 文書 `document` の記録のファイルを消す。
+    /// 文書 `document` の記録のファイルを消す。消せなければ、理由を覚えておく (次の起動で、前の起動の作業として並ぶ)。
     pub(crate) fn erase(&mut self, document: DocumentId) {
-        self.fault = recovery::remove(&*self.files, &self.file_of(document))
-            .err()
-            .map(|error| error.to_string());
+        if let Err(error) = recovery::remove(&*self.files, &self.file_of(document)) {
+            self.fault = Some(error.to_string());
+        }
     }
 
     /// 記録の後始末ができなかった理由を覚えておく。
-    pub(crate) fn keep_fault(&mut self, problem: String) {
+    pub(crate) fn keep_fault(&mut self, problem: Problem) {
         self.fault = Some(problem);
-    }
-
-    pub(crate) fn fault(&self) -> Option<&str> {
-        self.fault.as_deref()
     }
 }

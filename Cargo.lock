@@ -206,6 +206,7 @@ dependencies = [
  "aoto-core",
  "aoto-engine",
  "proptest",
+ "rustix",
  "serde",
  "serde_json",
  "sha2",

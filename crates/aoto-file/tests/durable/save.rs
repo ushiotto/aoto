@@ -5,14 +5,15 @@
 //! 電源が切れることそのものは試せない。ここで確かめるのは、落ちた時点でディスクにある名前と中身、
 //! それと、fsync が置き換えの前 (ファイル) と後 (フォルダ) に、決まった順で呼ばれること。
 
+use std::ffi::OsStr;
 use std::fs::File;
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 use std::time::Duration;
 
-use crate::faults::{session, Fault, Faulty, Folder, Op};
+use crate::faults::{files_in, session, Fault, Faulty, Folder, Op};
 use aoto_core::{Command, Session};
-use aoto_file::{Belief, Conflict, Disk, FileError, Files, Identity, LOCK_WAIT};
+use aoto_file::{Belief, Conflict, Dir, Disk, FileError, Files, Identity, Replace, LOCK_WAIT};
 
 fn bytes(session: &Session) -> Vec<u8> {
     aoto_file::format::encode(session)
@@ -26,8 +27,11 @@ fn save(files: &impl Files, path: &Path, session: &Session) -> Result<Identity, 
 
 /// 書きかけに最初に使う名前。
 fn temporary() -> String {
-    format!(".song.aoto.{}.tmp", std::process::id())
+    format!(".song.aoto.aoto-tmp-{}-0", std::process::id())
 }
+
+/// 書きかけを作ったことの書き留めの名前。
+const NOTE: &str = ".song.aoto.aoto-note";
 
 /// 置き換え (rename) が、何番めの操作か。
 const RENAME: usize = 3;
@@ -79,11 +83,18 @@ fn a_crash_at_any_step_leaves_the_whole_old_file_or_the_whole_new_file() {
             );
             assert_eq!(&aoto_file::load(&song).expect("load"), expected, "{what}");
 
-            // 残るのは、書きかけが高々 1 つ。lock ファイルに書き留めてあれば、次の書き手が片付ける。
+            // 残るのは、書きかけが高々 1 つと、その書き留め。書き留めてあれば、次の書き手が片付ける。
+            // lock ファイルには、何も書かれない。
             let left = folder.files();
-            let noted = !left[".song.aoto.lock"].is_empty();
+            let noted = left.contains_key(NOTE);
             let litter = left.contains_key(&temporary());
-            assert!(left.len() <= 3, "{what}: {:?}", left.keys());
+            assert!(left.len() <= 4, "{what}: {:?}", left.keys());
+            assert!(left[".song.aoto.lock"].is_empty(), "{what}");
+            // 書き留めだけが残るのは、置き換えた直後に止まったとき (書きかけは、もう曲になっている)。
+            assert!(
+                !noted || litter || replaced,
+                "{what}: 書き留めだけが残りました"
+            );
             save(&Disk, &song, &third).expect("the next writer");
             assert_eq!(aoto_file::load(&song).expect("load"), third, "{what}");
             let mut names = vec![".song.aoto.lock".to_owned(), "song.aoto".to_owned()];
@@ -101,6 +112,7 @@ fn a_crash_at_any_step_leaves_the_whole_old_file_or_the_whole_new_file() {
 #[test]
 fn a_failure_at_any_step_is_reported_and_leaves_the_old_file_until_the_rename() {
     let (old, new) = (session(100.0), session(110.0));
+    let mut landed = 0;
     for at in 0..5 {
         for after in [false, true] {
             let what = format!("操作 {at} の{}で失敗した", if after { "後" } else { "前" });
@@ -110,8 +122,15 @@ fn a_failure_at_any_step_is_reported_and_leaves_the_old_file_until_the_rename() 
             let clean = folder.files();
 
             let files = Faulty::new(Fault::Fail { at, after });
-            let error = aoto_file::save_with(&files, LOCK_WAIT, &song, &new, Belief::Holds(base))
-                .expect_err(&what);
+            let saved = aoto_file::save_with(&files, LOCK_WAIT, &song, &new, Belief::Holds(base));
+            let Some(error) = saved.err() else {
+                // 置き換えが済んでいたのに「失敗した」と言われた。もとの名前が指すものを見て、済んでいると分かる。
+                assert_eq!((at, after), (RENAME, true), "{what}");
+                assert_eq!(std::fs::read(&song).expect("read"), bytes(&new), "{what}");
+                assert_eq!(folder.names(), [".song.aoto.lock", "song.aoto"], "{what}");
+                landed += 1;
+                continue;
+            };
             if at < RENAME || (at == RENAME && !after) {
                 assert!(matches!(error, FileError::Io { .. }), "{what}: {error}");
                 // もとのファイルも、フォルダも、1 バイトも変わらない (書きかけは消してある)。
@@ -120,14 +139,16 @@ fn a_failure_at_any_step_is_reported_and_leaves_the_old_file_until_the_rename() 
                     // 作れたのに「作れなかった」と言われたファイルは、自分のものだと分からないので、残る。
                     expected.insert(temporary(), Vec::new());
                 }
+                assert!(!folder.files().contains_key(NOTE), "{what}");
                 assert_eq!(folder.files(), expected, "{what}");
             } else {
                 // 置き換えたあと。もとの名前は、新しい中身の全部。
                 assert_eq!(std::fs::read(&song).expect("read"), bytes(&new), "{what}");
             }
             if at > RENAME {
+                // 置き換えたあとの失敗は、種類で分かる。書いた中身の指紋も付いている (次の保存が、自分の書き込みと競合しない)。
                 assert!(
-                    matches!(error, FileError::NotDurable { .. }),
+                    matches!(&error, FileError::NotDurable { written, .. } if *written == Identity::of(&bytes(&new))),
                     "{what}: {error}"
                 );
                 assert_eq!(folder.names(), [".song.aoto.lock", "song.aoto"], "{what}");
@@ -137,6 +158,10 @@ fn a_failure_at_any_step_is_reported_and_leaves_the_old_file_until_the_rename() 
             assert_eq!(aoto_file::load(&song).expect("load"), new, "{what}");
         }
     }
+    assert_eq!(
+        landed, 1,
+        "済んでいた置き換えを、失敗として答えています (何も変えていない、とは言えない)"
+    );
 }
 
 #[test]
@@ -357,20 +382,54 @@ fn saving_through_a_symbolic_link_replaces_the_file_it_points_to() {
     ));
 }
 
+/// 書いている途中 (書き出しの前) で止まった書き手。返すのは、残った書きかけ。
+fn stopped_writer(folder: &Folder) -> std::path::PathBuf {
+    let files = Faulty::new(Fault::Crash {
+        at: 2,
+        after: false,
+    });
+    save(&files, &folder.song(), &session(110.0)).expect_err("crash");
+    let left = folder.dir.join(temporary());
+    assert!(left.exists() && folder.files().contains_key(NOTE));
+    left
+}
+
+// 独立レビュー (#89): 片付けの呼び出しを消す変異が、ほかのテストでたまたま落ちるだけだった。
+// 止まった書き手の書きかけは**消える**。生きている書き手 (排他を持っている) の書きかけは**消えない**。
+#[test]
+fn the_temporary_file_of_a_stopped_writer_is_removed_and_the_one_of_a_live_writer_is_not() {
+    let folder = Folder::new("sweep-dead");
+    let song = folder.song();
+    save(&Disk, &song, &session(100.0)).expect("old");
+    let left = stopped_writer(&folder);
+
+    // 次の書き手が、片付ける: 書きかけも、書き留めも残らない。
+    save(&Disk, &song, &session(120.0)).expect("save");
+    assert!(
+        !left.exists(),
+        "止まった書き手の書きかけが残りました (crates/aoto-file/src/save.rs の replace は、書く前に WriteLock::sweep を呼ぶ)"
+    );
+    assert_eq!(folder.names(), [".song.aoto.lock", "song.aoto"]);
+
+    // 生きている書き手: 排他を持ったまま、書きかけと書き留めを置いている。
+    let left = stopped_writer(&folder);
+    let holder = File::open(folder.dir.join(".song.aoto.lock")).expect("open");
+    holder.lock().expect("lock");
+    let before = folder.files();
+    let wait = Duration::from_millis(20);
+    let error = aoto_file::save_with(&Disk, wait, &song, &session(130.0), Belief::Unchecked)
+        .expect_err("locked");
+    assert!(matches!(error, FileError::Locked { .. }), "{error}");
+    assert!(left.exists(), "生きている書き手の書きかけを消しました");
+    assert_eq!(folder.files(), before);
+}
+
 #[test]
 fn only_a_temporary_file_that_a_stopped_writer_noted_is_swept() {
     let folder = Folder::new("sweep");
     let song = folder.song();
     save(&Disk, &song, &session(100.0)).expect("old");
-
-    // 書いている途中 (fsync の前) で止まった書き手。
-    let files = Faulty::new(Fault::Crash {
-        at: 2,
-        after: false,
-    });
-    save(&files, &song, &session(110.0)).expect_err("crash");
-    let left = folder.dir.join(temporary());
-    assert!(left.exists() && !folder.files()[".song.aoto.lock"].is_empty());
+    let left = stopped_writer(&folder);
 
     // 書き留めてある名前でも、別のファイルに替わっていたら (i ノードが違う)、触らない。
     let moved = folder.dir.join("moved-away");
@@ -378,11 +437,62 @@ fn only_a_temporary_file_that_a_stopped_writer_noted_is_swept() {
     std::fs::write(&left, "someone else's").expect("occupy");
     save(&Disk, &song, &session(120.0)).expect("save");
     assert_eq!(std::fs::read(&left).expect("read"), b"someone else's");
-    assert!(
-        folder.files()[".song.aoto.lock"].is_empty(),
-        "記録は片付ける"
-    );
+    assert!(!folder.files().contains_key(NOTE), "書き留めは片付ける");
     assert!(moved.exists());
+
+    // 書き留めのない書きかけ (名前の形が同じだけ) には、触らない。
+    let stray = folder.dir.join(".song.aoto.aoto-tmp-1-0");
+    std::fs::write(&stray, "").expect("stray");
+    save(&Disk, &song, &session(130.0)).expect("save");
+    assert!(stray.exists());
+
+    // 書き留めの名前に、aoto の書き留めではないものがあったら、消さずに断る (曲も変わらない)。
+    let before = std::fs::read(&song).expect("read");
+    for content in [
+        "not a note",
+        r#"{"format":"other","temporary":"x","device":1,"inode":1}"#,
+    ] {
+        std::fs::write(folder.dir.join(NOTE), content).expect("write");
+        let error = save(&Disk, &song, &session(140.0)).expect_err("foreign");
+        assert!(
+            matches!(&error, FileError::Foreign { path, .. } if path.ends_with(NOTE)),
+            "{error}"
+        );
+        assert_eq!(
+            std::fs::read(folder.dir.join(NOTE)).expect("read"),
+            content.as_bytes()
+        );
+        assert_eq!(std::fs::read(&song).expect("read"), before);
+    }
+}
+
+// 別の保存先の書きかけと、名前が重ならない: 名前のうしろは「pid-番号」と決まっていて、右から読めば保存先が 1 つに決まる。
+#[test]
+fn temporary_names_of_different_targets_never_collide() {
+    let name = |target: &str, attempt| {
+        aoto_file::save::temporary_name(OsStr::new(target), attempt)
+            .to_string_lossy()
+            .into_owned()
+    };
+    let pid = std::process::id();
+    assert_eq!(name("song.aoto", 0), format!(".song.aoto.aoto-tmp-{pid}-0"));
+    // 前の形 (`.<名前>.<pid>.tmp`、`.<名前>.<pid>.<番号>.tmp`) では、`song.aoto` と `song.aoto.<pid>` の書きかけが同じ名前になりえた。
+    let targets = [
+        "song.aoto",
+        &format!("song.aoto.{pid}"),
+        "song.aoto.aoto-tmp-1-2",
+        "song",
+    ];
+    let mut seen = std::collections::BTreeMap::new();
+    for target in targets {
+        for attempt in [0, 1, 12] {
+            let temporary = name(target, attempt);
+            let (rest, numbers) = temporary.rsplit_once(".aoto-tmp-").expect("the mark");
+            assert_eq!(rest, format!(".{target}"), "右から読めば、保存先が決まる");
+            assert_eq!(numbers, format!("{pid}-{attempt}"));
+            assert_eq!(seen.insert(temporary.clone(), target), None, "{temporary}");
+        }
+    }
 }
 
 /// 排他のための名前 (`.song.aoto.lock`) に、この保存が作っていないものを置く。
@@ -431,18 +541,32 @@ fn whatever_sits_at_the_lock_name_no_song_ever_changes() {
             )
         };
 
-        // 書いている途中で空きがなくなる保存。通らないなら、どの曲も 1 バイトも変わらない。
+        // 書いている途中で空きがなくなる保存も、ふつうの保存も、読んで・変えて・書く編集も、種類つきで断られる。
+        // どの曲も 1 バイトも変わらず、その名前にあったものにも触らない。
         let full = Faulty::new(Fault::Full { at: 1 });
-        save(&full, &song, &session(110.0)).expect_err(shape);
-        assert_eq!(now(), before, "{shape}: 失敗した保存が、曲を変えました");
-
-        // ふつうの保存。通るなら新しい中身の全部、断るなら元のまま。ほかの曲は、どちらでも変わらない。
-        let saved = save(&Disk, &song, &session(120.0));
-        let expected = match &saved {
-            Ok(_) => bytes(&session(120.0)),
-            Err(_) => before.0.clone(),
-        };
-        assert_eq!(now(), (expected, before.1.clone()), "{shape}: {saved:?}");
+        let edited = aoto_file::edit(&song, |session| -> Result<(), FileError> {
+            session
+                .dispatch(&Command::TempoSet { bpm: 130.0 })
+                .expect("tempo");
+            Ok(())
+        });
+        for refused in [
+            save(&full, &song, &session(110.0)).map(drop),
+            save(&Disk, &song, &session(120.0)).map(drop),
+            edited,
+        ] {
+            let error = refused.expect_err(shape);
+            assert!(
+                matches!(&error, FileError::Foreign { path, .. } if path.ends_with(".song.aoto.lock")),
+                "{shape}: {error}"
+            );
+            assert_eq!(now(), before, "{shape}: 断った保存が、曲を変えました");
+        }
+        assert!(full.log().is_empty(), "{shape}: 断る前に、何かを作りました");
+        if shape == "中身のあるファイル" {
+            let lock = folder.dir.join(".song.aoto.lock");
+            assert_eq!(std::fs::read(lock).expect("read"), b"someone's notes");
+        }
     }
 }
 
@@ -452,8 +576,8 @@ struct SwitchedBeforeRename<F: Fn()> {
 }
 
 impl<F: Fn()> Files for SwitchedBeforeRename<F> {
-    fn create(&self, path: &Path) -> std::io::Result<File> {
-        Disk.create(path)
+    fn create(&self, dir: &Dir, name: &OsStr, mode: u32) -> std::io::Result<File> {
+        Disk.create(dir, name, mode)
     }
 
     fn write(&self, file: &mut File, bytes: &[u8]) -> std::io::Result<()> {
@@ -464,17 +588,17 @@ impl<F: Fn()> Files for SwitchedBeforeRename<F> {
         Disk.sync(file)
     }
 
-    fn rename(&self, from: &Path, to: &Path) -> std::io::Result<()> {
+    fn rename(&self, dir: &Dir, from: &OsStr, to: &OsStr, replace: Replace) -> std::io::Result<()> {
         (self.switch)();
-        Disk.rename(from, to)
+        Disk.rename(dir, from, to, replace)
     }
 
-    fn sync_dir(&self, dir: &Path) -> std::io::Result<()> {
+    fn sync_dir(&self, dir: &Dir) -> std::io::Result<()> {
         Disk.sync_dir(dir)
     }
 
-    fn remove(&self, path: &Path) -> std::io::Result<()> {
-        Disk.remove(path)
+    fn remove(&self, dir: &Dir, name: &OsStr) -> std::io::Result<()> {
+        Disk.remove(dir, name)
     }
 }
 
@@ -495,7 +619,7 @@ fn a_folder_link_switched_in_the_middle_of_a_save_never_touches_the_other_folder
     let theirs = b.join("song.aoto");
     save(&Disk, &theirs, &session(90.0)).expect("theirs");
     std::fs::write(b.join(temporary()), "").expect("an empty file");
-    let before = Folder { dir: b.clone() }.files_and_forget();
+    let before = files_in(&b);
 
     let files = SwitchedBeforeRename {
         switch: || {
@@ -512,16 +636,56 @@ fn a_folder_link_switched_in_the_middle_of_a_save_never_touches_the_other_folder
         Belief::Absent,
     );
 
-    let after = Folder { dir: b.clone() }.files_and_forget();
     assert_eq!(
-        after, before,
+        files_in(&b),
+        before,
         "付け替えた先のフォルダが変わりました: {saved:?}"
     );
-    // 通ったと答えたなら、保存を始めたときのフォルダに、新しい中身の全部がある。
-    if saved.is_ok() {
-        assert_eq!(
-            std::fs::read(a.join("song.aoto")).expect("read"),
-            bytes(&new)
-        );
-    }
+    // 保存は、始めたときに開いたフォルダに対して最後まで進む: そこに、新しい中身の全部がある。
+    saved.expect("save");
+    assert_eq!(
+        files_in(&a),
+        [
+            (".song.aoto.lock".to_owned(), Vec::new()),
+            ("song.aoto".to_owned(), bytes(&new)),
+        ]
+        .into()
+    );
+}
+
+// 独立レビュー (#89): 空いていると確かめた場所に、置き換えの直前にほかの誰かがファイルを作ると、黙って上書きしていた。
+// ファイルがなかった場所には「なければ」置く。
+#[test]
+fn a_file_that_appears_just_before_the_rename_is_not_replaced() {
+    let folder = Folder::new("appears");
+    let song = folder.song();
+    let theirs = bytes(&session(90.0));
+    let files = SwitchedBeforeRename {
+        switch: || std::fs::write(&song, &theirs).expect("another writer"),
+    };
+    let error = aoto_file::save_with(&files, LOCK_WAIT, &song, &session(110.0), Belief::Absent)
+        .expect_err("it is there now");
+    assert!(
+        matches!(
+            &error,
+            FileError::Conflict { reason: Conflict::Exists, found, .. } if *found == Some(Identity::of(&theirs))
+        ),
+        "{error}"
+    );
+    assert_eq!(
+        folder.files(),
+        [
+            (".song.aoto.lock".to_owned(), Vec::new()),
+            ("song.aoto".to_owned(), theirs.clone()),
+        ]
+        .into()
+    );
+    // 断りには、そこにあった版の指紋が付く。それを確かめたうえでなら、置き換えられる。
+    let message = error.to_string();
+    assert!(
+        message.contains(&Identity::of(&theirs).token()),
+        "{message}"
+    );
+    aoto_file::save(&song, &session(110.0), Belief::Holds(Identity::of(&theirs)))
+        .expect("on purpose");
 }

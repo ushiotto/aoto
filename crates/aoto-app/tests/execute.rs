@@ -20,8 +20,8 @@ use aoto_file::recovery::{Entry, Journal, Origin};
 use aoto_file::{Disk, FileError, Identity};
 use aoto_ipc::strategies::{aim, any_request, ANOTHER_DOCUMENT, JOURNALS};
 use aoto_ipc::{
-    DocumentId, Expected, Failure, FailureKind, Recoverable, Refusal, Request, RequestClass,
-    Response,
+    DocumentId, Expected, Failure, FailureKind, FileIdentity, Protection, Recoverable, Refusal,
+    Request, RequestClass, Response,
 };
 use proptest::prelude::*;
 
@@ -42,7 +42,7 @@ fn lock_of(path: &Path) -> PathBuf {
 /// `path` の保存が、書きかけを置くのに最初に試す名前
 /// (名前が変わったら `aoto-file` の `writing_never_touches_a_file_that_already_has_the_temporary_name` が落ちる)。
 fn temporary_of(path: &Path) -> PathBuf {
-    sibling(path, &format!(".{}.tmp", std::process::id()))
+    sibling(path, &format!(".aoto-tmp-{}-0", std::process::id()))
 }
 
 /// 書きかけを置く名前に、もとからあるファイルの中身。
@@ -207,6 +207,12 @@ impl Workspace {
     }
 
     /// 文書 `document` の記録のファイル。
+    /// 復旧用のフォルダを、アプリが作るとおりに作る (この利用者だけのフォルダ。aoto のものだという印つき)。
+    fn make_the_recovery_folder(&self) {
+        let app = App::with_recovery(Session::demo(), &self.recovery(), |_| {});
+        assert_eq!(app.protection(), Protection::Protected);
+    }
+
     fn journal_of(&self, document: DocumentId) -> PathBuf {
         self.recovery().join(format!("{document}.journal"))
     }
@@ -214,7 +220,7 @@ impl Workspace {
     /// 前の起動が残した記録を、`journal` という名前で置く: デモから始めて、テンポを 2 度変えたところで落ちた。
     /// 返すのは、落ちる直前の状態。
     fn seed(&self, journal: DocumentId, origin: &Origin) -> Session {
-        std::fs::create_dir_all(self.recovery()).expect("recovery");
+        self.make_the_recovery_folder();
         let mut session = Session::demo();
         let mut written =
             Journal::create(&Disk, &self.journal_of(journal), origin, &session).expect("journal");
@@ -264,7 +270,7 @@ fn recovering_app(workspace: &Workspace) -> (App, Receiver<Document>) {
     let app = App::with_recovery(Session::demo(), &workspace.recovery(), move |document| {
         let _ = sender.send(document.clone());
     });
-    assert_eq!(app.recovery_fault(), None);
+    assert_eq!(app.protection(), Protection::Protected);
     let _ = published.try_iter().count();
     (app, published)
 }
@@ -306,7 +312,7 @@ fn dispatch(command: Command) -> Request {
 fn save_to(path: &Path) -> Request {
     Request::Save {
         path: Some(path.to_owned()),
-        overwrite: false,
+        overwrite: None,
         expected: Expected::NOTHING,
     }
 }
@@ -324,7 +330,7 @@ const NEW: Request = Request::New {
 
 const SAVE: Request = Request::Save {
     path: None,
-    overwrite: false,
+    overwrite: None,
     expected: Expected::NOTHING,
 };
 
@@ -1164,15 +1170,21 @@ proptest! {
                 expected.document.is_some_and(|expected| expected != before.id())
                     || expected.revision.is_some_and(|expected| expected != before.session().revision())
             };
-            // 保存が競合になるはずか: 確かめずに上書きするのでなく、保存先にいまあるものが、信じている中身
-            // (開いているファイルなら、読んだ・前に保存したときの中身。別の場所なら「何もない」) とも、これから書く中身とも違う。
+            // 保存が競合になるはずか: 保存先にいまあるものが、信じている中身 (確かめたうえで置き換えると言った版。
+            // 言っていなければ、開いているファイルなら読んだ・前に保存したときの中身、別の場所なら「何もない」) とも、
+            // これから書く中身とも違う。
             let conflict = match &request {
-                Request::Save { path, overwrite, .. } if !stale && !overwrite => {
+                Request::Save { path, overwrite, .. } if !stale => {
                     path.as_deref().or(before.path()).is_some_and(|target| {
                         let found = Identity::of_file(target).ok().flatten();
-                        let held = believed.filter(|_| before.path() == Some(target));
+                        let acknowledged = overwrite.as_ref().map(|identity| {
+                            Identity::from_parts(identity.bytes, &identity.sha256).expect("an identity")
+                        });
+                        let held = acknowledged.or(believed.filter(|_| before.path() == Some(target)));
                         let writing = Identity::of(saved_form(before.session()).as_bytes());
-                        found != Some(writing) && found != held
+                        // 保存先のフォルダがない、保存先がフォルダ: 競合より先に、そのことで断られる。
+                        let reachable = target.parent().is_some_and(Path::is_dir) && !target.is_dir();
+                        reachable && found != Some(writing) && found != held
                     })
                 }
                 _ => false,
@@ -1234,7 +1246,16 @@ proptest! {
                 } else {
                     FailureKind::Rejected
                 };
-                prop_assert_eq!(refusal, Refusal { kind, message: error.to_string() });
+                // 保存の競合には、そのときディスクにあった版の指紋が付く (確かめたうえで置き換えるときに、依頼に書くもの)。
+                let found = match (&request, conflict) {
+                    (Request::Save { path, .. }, true) => path
+                        .as_deref()
+                        .or(before.path())
+                        .and_then(|target| Identity::of_file(target).ok().flatten())
+                        .map(|found| FileIdentity { bytes: found.bytes(), sha256: found.sha256() }),
+                    _ => None,
+                };
+                prop_assert_eq!(refusal, Refusal { kind, message: error.to_string(), found });
             } else {
                 prop_assert!(!conflict && !mismatch, "競合なのに通りました: {:?}", request);
             }
@@ -1248,6 +1269,7 @@ proptest! {
                             Some(origin.path.as_deref()?.to_string_lossy().into_owned())
                         }),
                         current: origin.as_ref().is_some_and(|origin| origin.path.as_deref() == open),
+                        bytes: std::fs::metadata(workspace.journal_of(*journal)).expect("the journal").len(),
                         problem: app.view().recovery.iter().find_map(|listed| {
                             listed.problem.clone().filter(|_| origin.is_none())
                         }),
@@ -1417,7 +1439,7 @@ proptest! {
             }
             // 復旧用の記録のフォルダにあるのは、前の起動が残したものと、いまの文書のもの (保存していない編集があれば) だけ。
             // いまの文書の記録から作り直した状態は、いまの状態と 1 バイトも違わない。
-            prop_assert_eq!(app.recovery_fault(), None);
+            prop_assert_eq!(app.protection(), Protection::Protected);
             let own = workspace.journal_of(document.id());
             let mut names: Vec<String> =
                 pending.iter().map(|(journal, _)| format!("{journal}.journal")).collect();
@@ -1540,7 +1562,21 @@ impl Workspace {
                 expected,
             } => Request::Save {
                 path: path.as_deref().map(real),
-                overwrite: *overwrite,
+                // 生成器の指紋は、どのファイルのものでもない。長さが偶数のものは、保存先にいまある版の本物の指紋に
+                // 付け替える (確かめたうえでの上書きが、通る場合も出るように)。
+                overwrite: overwrite.as_ref().map(|identity| {
+                    let target = path.as_deref().map(real);
+                    target
+                        .filter(|_| identity.bytes % 2 == 0)
+                        .and_then(|target| Identity::of_file(&target).ok().flatten())
+                        .map_or_else(
+                            || identity.clone(),
+                            |found| FileIdentity {
+                                bytes: found.bytes(),
+                                sha256: found.sha256(),
+                            },
+                        )
+                }),
                 expected: *expected,
             },
             Request::Show

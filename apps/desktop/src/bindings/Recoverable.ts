@@ -18,6 +18,10 @@ path: string | null,
  */
 current: boolean, 
 /**
+ * 記録のファイルの大きさ (バイト)。
+ */
+bytes: number, 
+/**
  * 記録が読めないときの理由。読めない記録は取り戻せないが、捨てられる。
  */
 problem?: string, };

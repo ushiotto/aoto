@@ -28,17 +28,12 @@ impl Identity {
         }
     }
 
-    /// `path` にいまあるファイルの指紋。ファイルがなければ `None`。
+    /// `file` を終わりまで読んだ中身の指紋。
     ///
     /// # Errors
     ///
-    /// ファイルはあるのに読めないとき。
-    pub fn of_file(path: &Path) -> std::io::Result<Option<Self>> {
-        let mut file = match std::fs::File::open(path) {
-            Ok(file) => file,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-            Err(error) => return Err(error),
-        };
+    /// 読めないとき。
+    pub fn of_reader(mut file: impl Read) -> std::io::Result<Self> {
         let mut hasher = Sha256::new();
         let mut bytes = 0_u64;
         let mut buffer = vec![0_u8; 64 * 1024];
@@ -52,10 +47,47 @@ impl Identity {
             hasher.update(buffer.get(..read).unwrap_or_default());
             bytes = bytes.saturating_add(read as u64);
         }
-        Ok(Some(Self {
+        Ok(Self {
             bytes,
             sha256: hasher.finalize().into(),
-        }))
+        })
+    }
+
+    /// `path` にいまあるファイルの指紋。ファイルがなければ `None`。
+    ///
+    /// # Errors
+    ///
+    /// ファイルはあるのに読めないとき。
+    pub fn of_file(path: &Path) -> std::io::Result<Option<Self>> {
+        match std::fs::File::open(path) {
+            Ok(file) => Self::of_reader(file).map(Some),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+            Err(error) => Err(error),
+        }
+    }
+
+    /// 長さと、SHA-256 の 16 進 (小文字 64 桁) から作る。
+    ///
+    /// # Errors
+    ///
+    /// `sha256` が SHA-256 の 16 進でないとき。
+    pub fn from_parts(bytes: u64, sha256: &str) -> Result<Self, InvalidIdentity> {
+        Self::try_from(Written {
+            bytes,
+            sha256: sha256.to_owned(),
+        })
+    }
+
+    /// SHA-256 の 16 進 (小文字 64 桁)。
+    #[must_use]
+    pub fn sha256(&self) -> String {
+        self.hex()
+    }
+
+    /// コマンドラインに書く形: `sha256:<64 桁の 16 進>:<長さ>` (`aoto --live save --overwrite` の引数)。
+    #[must_use]
+    pub fn token(&self) -> String {
+        format!("sha256:{}:{}", self.hex(), self.bytes)
     }
 
     /// 中身の長さ (バイト)。
@@ -177,5 +209,15 @@ mod tests {
         let _ = std::fs::remove_file(&path);
         assert_eq!(found, Some(Identity::of(&content)));
         assert_eq!(Identity::of_file(&path).expect("missing"), None);
+        let identity = Identity::of(&content);
+        assert_eq!(
+            Identity::from_parts(identity.bytes(), &identity.sha256()).expect("parts"),
+            identity
+        );
+        assert!(Identity::from_parts(3, "abc").is_err());
+        assert_eq!(
+            Identity::of(b"abc").token(),
+            "sha256:ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad:3"
+        );
     }
 }

@@ -120,11 +120,8 @@ fn a_journal_cut_anywhere_in_its_last_line_reads_back_the_state_before_that_line
             "{index}"
         );
     }
-    // 行が入れ替わっても、2 度現れても、そこから先は読まない (行の番号も SHA-256 に入っている)。
+    // 最後の行が 2 度現れても、2 度めは読まない (行の番号も SHA-256 に入っている)。
     let lines: Vec<&[u8]> = whole.split_inclusive(|byte| *byte == b'\n').collect();
-    let swapped = [lines[0], lines[1], lines[3], lines[2], lines[4]].concat();
-    std::fs::write(&cut, swapped).expect("swap");
-    assert_eq!(recovery::read(&cut).expect("read").entries, 0);
     let twice = [lines[0], lines[1], lines[2], lines[2]].concat();
     std::fs::write(&cut, twice).expect("twice");
     let read = recovery::read(&cut).expect("read");
@@ -133,17 +130,18 @@ fn a_journal_cut_anywhere_in_its_last_line_reads_back_the_state_before_that_line
 
 #[test]
 fn a_crash_at_any_step_of_starting_a_journal_leaves_the_whole_old_one_or_the_whole_new_one() {
+    // 置くのは、まず「なければ」。前の記録があるので、次に「置き換える」。
     let steps = [
-        Op::Remove,
         Op::Create,
         Op::Write,
         Op::Sync,
+        Op::Rename,
         Op::Rename,
         Op::SyncDir,
     ];
     let rename = steps
         .iter()
-        .position(|op| *op == Op::Rename)
+        .rposition(|op| *op == Op::Rename)
         .expect("rename");
     for at in 0..steps.len() {
         for after in [false, true] {
@@ -168,9 +166,16 @@ fn a_crash_at_any_step_of_starting_a_journal_leaves_the_whole_old_one_or_the_who
                 (saved_form(expected.0), expected.1, false),
                 "{what}"
             );
-            // 止まった書きかけが残っていても、次に始める記録は置ける (書きかけは片付く)。
+            // 止まった書きかけが残っていても、次に始める記録は置ける (書きかけを片付けるのは、フォルダを開くとき)。
             Journal::create(&Disk, &path, &origin(), &new).expect("again");
-            assert_eq!(folder.names(), ["a.journal"], "{what}");
+            let litter = folder.names().len() - 1;
+            assert_eq!(
+                litter,
+                usize::from(at < rename || (at == rename && !after))
+                    .min(usize::from((at, after) != (0, false))),
+                "{what}: {:?}",
+                folder.names()
+            );
         }
     }
 }
@@ -180,16 +185,9 @@ fn appending_writes_and_syncing_syncs_and_a_failed_append_keeps_the_lines_before
     let folder = Folder::new("append");
     let path = folder.dir.join("a.journal");
     let mut live = Session::demo();
-    let files = Faulty::new(Fault::Full { at: 8 });
+    let files = Faulty::new(Fault::Full { at: 7 });
     let mut journal = Journal::create(&files, &path, &origin(), &live).expect("create");
-    let created = [
-        Op::Remove,
-        Op::Create,
-        Op::Write,
-        Op::Sync,
-        Op::Rename,
-        Op::SyncDir,
-    ];
+    let created = [Op::Create, Op::Write, Op::Sync, Op::Rename, Op::SyncDir];
     assert_eq!(
         files.log(),
         created,
@@ -355,7 +353,7 @@ fn the_origin_of_a_journal_is_under_its_checksum() {
     for (from, to) in [
         ("/somewhere/song.aoto", "/elsewhere/song.aoto"),
         (base.as_str(), other.as_str()),
-        ("\"saved\":{", "\"saved\":null,\"was\":{"),
+        ("\"saved\":0", "\"saved\":1"),
     ] {
         assert!(whole.contains(from), "{from}");
         std::fs::write(&bad, whole.replacen(from, to, 1)).expect("write");

@@ -15,7 +15,8 @@ use std::path::{Path, PathBuf};
 use aoto_core::{Command, Session};
 use aoto_ipc::{
     default_socket_name, default_socket_path, Answer, DocumentId, Envelope, Expected, Failure,
-    Greeting, Hello, Recoverable, Request, Response, PROTOCOL_VERSION,
+    FileIdentity, Greeting, Hello, Protection, Recoverable, RecoveredWork, Request, Response,
+    PROTOCOL_VERSION,
 };
 
 const FINGERPRINT: &str = "tests/protocol.fingerprint";
@@ -34,6 +35,14 @@ fn index(failure: &Failure) -> usize {
         Failure::OutcomeUnknown { .. } => 8,
         Failure::Conflict { .. } => 9,
         Failure::Locked { .. } => 10,
+        Failure::NotDurable { .. } => 11,
+    }
+}
+
+fn identity() -> FileIdentity {
+    FileIdentity {
+        bytes: 0,
+        sha256: "0".repeat(64),
     }
 }
 
@@ -65,8 +74,16 @@ fn failures() -> Vec<Failure> {
             sequence: Some(0),
         },
         Failure::OutcomeUnknown { message: message() },
-        Failure::Conflict { message: message() },
+        Failure::Conflict {
+            message: message(),
+            found: None,
+        },
+        Failure::Conflict {
+            message: message(),
+            found: Some(identity()),
+        },
         Failure::Locked { message: message() },
+        Failure::NotDurable { message: message() },
     ]
 }
 
@@ -76,7 +93,7 @@ fn samples() -> Vec<String> {
     // どの variant も、少なくとも 1 つ。
     let mut kinds: Vec<usize> = failures.iter().map(index).collect();
     kinds.dedup();
-    assert_eq!(kinds, (0..=10).collect::<Vec<_>>());
+    assert_eq!(kinds, (0..=11).collect::<Vec<_>>());
     // `Failure::kind` は、JSON の `kind` と同じ名前。
     for failure in &failures {
         let json = serde_json::to_value(failure).expect("json");
@@ -86,6 +103,7 @@ fn samples() -> Vec<String> {
         journal: DocumentId::named(b""),
         path: path.map(str::to_owned),
         current: false,
+        bytes: 0,
         problem: problem.map(str::to_owned),
     };
     let answer = |path: Option<&str>| {
@@ -98,6 +116,33 @@ fn samples() -> Vec<String> {
             recovery: path.map_or_else(Vec::new, |path| {
                 vec![recoverable(Some(path), None), recoverable(None, Some(""))]
             }),
+            recovery_bytes: u64::from(path.is_some()),
+            // 守りの状態は、どの答えにも出る。取り戻した文書の答えには、その結果も。
+            protection: match path {
+                Some(_) => Protection::Degraded {
+                    reason: String::new(),
+                },
+                None => Protection::Protected,
+            },
+            recovered: path.map(|_| RecoveredWork {
+                journal: DocumentId::named(b""),
+                entries: 0,
+                dropped_last_entry: false,
+            }),
+        })
+    };
+    let unprotected = || {
+        Response::Ok(Answer {
+            view: Session::default().view(),
+            path: None,
+            document: DocumentId::named(b""),
+            sequence: 0,
+            recovery: Vec::new(),
+            recovery_bytes: 0,
+            protection: Protection::Off {
+                reason: String::new(),
+            },
+            recovered: None,
         })
     };
     let expected = Expected::seen(DocumentId::named(b""), 0.into());
@@ -130,12 +175,12 @@ fn samples() -> Vec<String> {
         },
         Request::Save {
             path: None,
-            overwrite: false,
+            overwrite: None,
             expected,
         },
         Request::Save {
             path: Some(PathBuf::new()),
-            overwrite: true,
+            overwrite: Some(identity()),
             expected: Expected::NOTHING,
         },
         Request::Recover {
@@ -170,7 +215,7 @@ fn samples() -> Vec<String> {
         })
         .expect("json"),
     ];
-    [answer(None), answer(Some("a.aoto"))]
+    [answer(None), answer(Some("a.aoto")), unprotected()]
         .into_iter()
         .chain(failures.into_iter().map(Response::Error))
         .map(|response| serde_json::to_string(&response).expect("json"))
@@ -189,8 +234,14 @@ fn bindings_dir() -> PathBuf {
 }
 
 /// 指紋の根。ソケットを渡る JSON のうち、TypeScript の型があるもの: 依頼と、応答に入る表示、
-/// 応答に並ぶ、前の起動が残した作業 (`Answer::recovery`)。
-const WIRE_ROOTS: [&str; 3] = ["Request", "ProjectView", "Recoverable"];
+/// 応答に並ぶ、前の起動が残した作業 (`Answer::recovery`)、守りの状態 (`Answer::protection`)、取り戻した結果 (`Answer::recovered`)。
+const WIRE_ROOTS: [&str; 5] = [
+    "Request",
+    "ProjectView",
+    "Recoverable",
+    "Protection",
+    "RecoveredWork",
+];
 
 /// ソケットを渡る型の名前。[`WIRE_ROOTS`] と、そこから `import` をたどって届く型すべて (名前の順)。
 fn wire_bindings() -> BTreeSet<String> {

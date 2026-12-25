@@ -100,6 +100,18 @@ pub fn batch() -> impl Strategy<Value = Request> {
     })
 }
 
+/// 保存の「この版を置き換える」。たいていは付けない。付けるなら、どのファイルの中身でもない指紋
+/// (本物の指紋は、実行する側しか知らない。テストは、要るときに自分で付け替える)。
+pub fn overwrite() -> impl Strategy<Value = Option<crate::FileIdentity>> {
+    prop_oneof![
+        3 => Just(None),
+        1 => (0_u64..4096, 0_u8..16).prop_map(|(bytes, digit)| Some(crate::FileIdentity {
+            bytes,
+            sha256: format!("{digit:x}").repeat(64),
+        })),
+    ]
+}
+
 /// 文書の操作 (新規・開く・保存、前の起動の作業を取り戻す・捨てる)。場所は `paths` から選ぶ。記録は [`JOURNALS`] から選ぶ。
 /// 読めないファイル・書けない場所を `paths` に混ぜておけば、失敗する依頼も出る。前提つきのものも含む。
 ///
@@ -121,9 +133,9 @@ pub fn document(paths: Vec<PathBuf>) -> impl Strategy<Value = Request> {
         1 => expected.clone().prop_map(|expected| Request::New { expected }),
         3 => (path.clone(), expected.clone())
             .prop_map(|(path, expected)| Request::Open { path, expected }),
-        2 => (any::<bool>(), expected.clone())
+        2 => (overwrite(), expected.clone())
             .prop_map(|(overwrite, expected)| Request::Save { path: None, overwrite, expected }),
-        3 => (path, any::<bool>(), expected.clone())
+        3 => (path, overwrite(), expected.clone())
             .prop_map(|(path, overwrite, expected)| Request::Save { path: Some(path), overwrite, expected }),
         1 => (prop::sample::select(JOURNALS.to_vec()), any::<bool>(), expected.clone())
             .prop_map(|(journal, force, expected)| Request::Recover { journal, force, expected }),

@@ -63,7 +63,10 @@ fn arguments(request: &Request) -> Vec<String> {
             expected,
         } => {
             let path = path.as_deref().map(Path::to_string_lossy);
-            let flag = overwrite.then_some("--overwrite");
+            let identity = overwrite.as_ref().map(ToString::to_string);
+            let flag = identity
+                .iter()
+                .flat_map(|identity| ["--overwrite", identity]);
             let words = ["save"].into_iter().chain(flag).chain(path.as_deref());
             with(expected, &None, words.map(str::to_owned).collect())
         }
@@ -237,7 +240,7 @@ impl LiveApp {
     /// 復旧用の記録を `recovery` に置くアプリで始める (そこにある記録は、前の起動が残したものとして並ぶ)。
     fn recovering(socket: PathBuf, recovery: &Path) -> Self {
         let app = App::with_recovery(Session::default(), recovery, |_| {});
-        assert_eq!(app.recovery_fault(), None);
+        assert_eq!(app.protection(), aoto_ipc::Protection::Protected);
         Self::serving(socket, app)
     }
 
@@ -332,7 +335,7 @@ impl Side {
                 expected,
             } => Request::Save {
                 path: path.as_deref().map(|path| self.dir.join(path)),
-                overwrite: *overwrite,
+                overwrite: overwrite.as_ref().map(|identity| self.what_is_in(identity)),
                 expected: *expected,
             },
             Request::Show
@@ -341,6 +344,24 @@ impl Side {
             | Request::New { .. }
             | Request::Recover { .. }
             | Request::RecoveryDiscard { .. } => request.clone(),
+        }
+    }
+
+    /// 表の「このファイルにいまある版」([`what_is_in`]) を、この側のそのファイルの、本物の指紋にする。
+    fn what_is_in(&self, identity: &FileIdentity) -> FileIdentity {
+        let Some(name) = identity.sha256.strip_prefix(WHAT_IS_IN) else {
+            return identity.clone();
+        };
+        // ファイルに対する側には、そのファイルがない (保存は、起動中のアプリにしかできない)。
+        match aoto_file::identity_at(&self.dir.join(name)).expect("read") {
+            Some(found) => FileIdentity {
+                bytes: found.bytes(),
+                sha256: found.sha256(),
+            },
+            None => FileIdentity {
+                bytes: 0,
+                sha256: "0".repeat(64),
+            },
         }
     }
 
@@ -418,7 +439,15 @@ fn cli(target: &[&str], arguments: &[String]) -> Cli {
 /// 文書の名前は、アプリとファイルで別のもの)。
 fn saved_part(output: &str) -> serde_json::Value {
     let mut json: serde_json::Value = serde_json::from_str(output).expect("json");
-    for key in ["runtime", "document", "sequence", "recovery"] {
+    for key in [
+        "runtime",
+        "document",
+        "sequence",
+        "recovery",
+        "recovery_bytes",
+        "protection",
+        "recovered",
+    ] {
         json[key].take();
     }
     json
@@ -514,7 +543,8 @@ impl Rig {
         // どちらのアプリにも、前の起動が残した同じ記録が 2 つある (まだ保存していなかった文書の作業)。
         let recovery = |name: &str| {
             let dir = workspace.dir.join(name);
-            std::fs::create_dir_all(&dir).expect("dir");
+            // フォルダは、アプリが作るとおりに作る (この利用者だけのフォルダ。aoto のものだという印つき)。
+            drop(App::with_recovery(Session::default(), &dir, |_| {}));
             for journal in &JOURNALS[..2] {
                 left_by_a_crash(&dir.join(format!("{journal}.journal")));
             }
@@ -523,7 +553,7 @@ impl Rig {
         let live = LiveApp::recovering(workspace.dir.join("app.sock"), &recovery("live-recovery"));
         let mut direct =
             App::with_recovery(Session::default(), &recovery("direct-recovery"), |_| {});
-        assert_eq!(direct.recovery_fault(), None);
+        assert_eq!(direct.protection(), aoto_ipc::Protection::Protected);
 
         let open = Request::Open {
             path: SEED.into(),
@@ -605,6 +635,9 @@ impl Rig {
                     document: answer.document,
                     sequence: Some(answer.sequence),
                     recovery: answer.recovery,
+                    recovery_bytes: answer.recovery_bytes,
+                    protection: Some(answer.protection),
+                    recovered: answer.recovered,
                 };
                 let output = serde_json::to_string_pretty(&shown).expect("json");
                 Ok(without_origin(&output, direct_document))
@@ -772,6 +805,25 @@ fn variant(request: &Request) -> String {
     }
 }
 
+/// 表に書く「`name` にいまある版を、確かめたうえで置き換える」の印。実行するときに、それぞれの側が、
+/// 自分のフォルダのそのファイルの本物の指紋に置き換える ([`Side::what_is_in`])。
+const WHAT_IS_IN: &str = "what is in ";
+
+fn what_is_in(name: &str) -> FileIdentity {
+    FileIdentity {
+        bytes: 0,
+        sha256: format!("{WHAT_IS_IN}{name}"),
+    }
+}
+
+/// どのファイルのものでもない指紋。
+fn another_version() -> FileIdentity {
+    FileIdentity {
+        bytes: 1,
+        sha256: "0".repeat(64),
+    }
+}
+
 /// 決まった依頼の並びと、それぞれが通るかどうか。どの variant も 1 度は通り、失敗する依頼も挟まる。
 /// 空のプロジェクトから始めて、トラック 1・シーン 1・そのクリップとノートを作りながら進む。
 fn table() -> Vec<(Request, bool)> {
@@ -794,7 +846,7 @@ fn table() -> Vec<(Request, bool)> {
         overwrite,
         expected: Expected::NOTHING,
     };
-    let save = |name: Option<&str>| save_with(name, false);
+    let save = |name: Option<&str>| save_with(name, None);
     let [untitled, spare, missing] = JOURNALS;
     let recover = |journal, force| Request::Recover {
         journal,
@@ -1003,11 +1055,13 @@ fn table() -> Vec<(Request, bool)> {
         ok(Command::Undo),
         (expecting(new(), here), true),
         (new(), true),
-        // 別の文書のファイルへの保存は、黙っては上書きしない。「それでも上書きする」と言えば通る。
+        // 別の文書のファイルへの保存は、黙っては上書きしない。置き換えるのは、確かめた版の指紋を添えたときだけ
+        // (別の版の指紋では、通らない)。
         ok(Command::TempoSet { bpm: 151.0 }),
         (save(Some("a.aoto")), false),
-        (save_with(Some("a.aoto"), true), true),
-        (save_with(None, true), true),
+        (save_with(Some("a.aoto"), Some(another_version())), false),
+        (save_with(Some("a.aoto"), Some(what_is_in("a.aoto"))), true),
+        (save_with(None, Some(what_is_in("a.aoto"))), true),
         // 前の起動が残した、保存していない作業。ない名前は断る。捨てたものは、もうない。
         (recover(missing, true), false),
         (discard(missing), false),
@@ -1516,7 +1570,10 @@ fn the_help_states_the_exit_codes_and_what_a_file_document_id_identifies() {
         "6  待ちきれなかった (\"kind\":\"locked\")",
         // 待つ長さは、実際に待つ長さ (aoto_file::LOCK_WAIT) と同じことを言う。
         &format!("{} 秒待っても", aoto_file::LOCK_WAIT.as_secs()),
-        "save --overwrite / recover --force",
+        "save --overwrite sha256:<found の sha256>:<found の bytes>",
+        "recover --force",
+        "7  実行されたが、ディスクへの書き出しを確かめられなかった (\"kind\":\"not_durable\")",
+        "同じコマンドをもう 1 度実行しない",
         "名前が表すのは、ファイルの場所だけ",
     ] {
         assert!(help.contains(said), "{said}\n{help}");
@@ -1524,7 +1581,7 @@ fn the_help_states_the_exit_codes_and_what_a_file_document_id_identifies() {
 }
 
 /// 起動中のアプリが開いているファイルを、ファイルモードの `aoto` が書き換えたあとの `--live save` は、
-/// 終了コード 5 (`"kind":"conflict"`) で断られ、何も変えない。`--overwrite` を付ければ通る。
+/// 終了コード 5 (`"kind":"conflict"`) で断られ、何も変えない。断りにある指紋 (`found`) を `--overwrite` に書けば通る。
 #[test]
 fn a_live_save_over_a_file_edited_in_between_exits_with_the_conflict_code_until_told_to_overwrite()
 {
@@ -1549,9 +1606,45 @@ fn a_live_save_over_a_file_edited_in_between_exits_with_the_conflict_code_until_
     assert_eq!(state(&live), before, "断られた保存は、アプリの何も変えない");
     assert_eq!(std::fs::read(&file).expect("read"), on_disk);
 
-    run(&["--live"], &["save", "--overwrite"]).expect("on purpose");
+    // 断りの JSON の `found` が、そのときディスクにあった版。エラーの文には、そのまま書ける形で出ている。
+    let found: FileIdentity = serde_json::from_value(report["found"].clone()).expect("found");
+    let token = found.to_string();
+    assert!(
+        report["error"]
+            .as_str()
+            .expect("error")
+            .contains(&format!("--overwrite {token}")),
+        "{text}"
+    );
+    // 別の版の指紋では、置き換えない。
+    let another = format!("sha256:{}:{}", "0".repeat(64), found.bytes);
+    let refused = run(&["--live"], &["save", "--overwrite", &another]).expect_err("conflict");
+    assert_eq!(failure_report(&refused).1, 5);
+    assert_eq!(std::fs::read(&file).expect("read"), on_disk);
+    run(&["--live"], &["save", "--overwrite", &token]).expect("on purpose");
     let saved = aoto_file::load(&file).expect("load");
     assert!((saved.project().tempo - 140.0).abs() < f64::EPSILON);
+    // 置き換えは済んだが、書き出しを確かめられなかった依頼は、起動中のアプリのものも、ファイルに対するものも、
+    // 終了コード 7 (`"kind":"not_durable"`): 「通らなかった」(1) と、機械が見分けられる。
+    let on_file = CliError::OnFile(aoto_app::Error::File(aoto_file::FileError::NotDurable {
+        path: file.clone(),
+        written: aoto_file::identity_at(&file)
+            .expect("read")
+            .expect("a file"),
+        source: std::io::ErrorKind::StorageFull.into(),
+    }));
+    let live_one = CliError::App(aoto_ipc::Failure::NotDurable {
+        message: "replaced".to_owned(),
+    });
+    for not_durable in [on_file, live_one] {
+        let (text, code) = failure_report(&not_durable);
+        let report: serde_json::Value = serde_json::from_str(&text).expect("json");
+        assert_eq!(
+            (code, &report["kind"]),
+            (7, &serde_json::json!("not_durable")),
+            "{text}"
+        );
+    }
     // 待ちきれなかった依頼は、ファイルに対しても、終了コード 6 (`"kind":"locked"`)。
     let locked = CliError::OnFile(aoto_app::Error::File(aoto_file::FileError::Locked {
         path: file.clone(),
@@ -1686,6 +1779,11 @@ fn what_show_prints_can_be_expected_by_the_next_command_on_the_app_and_on_a_file
     let now: serde_json::Value =
         serde_json::from_str(&run(&["show"]).expect("show")).expect("json");
     let document = now["document"].as_str().expect("a document").to_owned();
+    // 保存先には、もうファイルがある。置き換えるのは、いまそこにある版。
+    let there = aoto_file::identity_at(&other)
+        .expect("read")
+        .expect("a file")
+        .token();
     run(&[
         "--expected-document",
         &document,
@@ -1693,6 +1791,7 @@ fn what_show_prints_can_be_expected_by_the_next_command_on_the_app_and_on_a_file
         "1",
         "save",
         "--overwrite",
+        &there,
         &other_arg,
     ])
     .expect("save");

@@ -8,15 +8,19 @@
 
 #![cfg(test)]
 
+use std::ffi::OsStr;
 use std::fs::File;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Arc;
 
-use aoto_app::{execute_on_file, App, Error, SYNC_EVERY};
+use aoto_app::{execute_on_file, App, Error, PENDING_LIMIT_BYTES, SYNC_EVERY};
 use aoto_core::{Command, Session};
-use aoto_file::{Belief, Disk, FileError, Files};
-use aoto_ipc::{Expected, Failure, Recoverable, Request, Response, View};
+use aoto_file::{Belief, Dir, Disk, FileError, Files, Replace};
+use aoto_ipc::{
+    Expected, Failure, FileIdentity, Protection, Recoverable, RecoveredWork, Request, Response,
+    View,
+};
 
 /// テスト 1 つぶんのフォルダ: プロジェクトを置く場所と、復旧用の記録を置く場所。
 struct Workspace {
@@ -67,7 +71,7 @@ impl Workspace {
     /// 起動したアプリ (前の起動の記録があれば、それが並ぶ)。
     fn app(&self) -> App {
         let app = App::with_recovery(Session::demo(), &self.recovery(), |_| {});
-        assert_eq!(app.recovery_fault(), None);
+        assert_eq!(app.protection(), Protection::Protected);
         app
     }
 }
@@ -96,10 +100,11 @@ fn open(path: &Path) -> Request {
     }
 }
 
-fn save(path: Option<&Path>, overwrite: bool) -> Request {
+/// 保存。`overwrite` は、確かめたうえで置き換える版の指紋 (断りの `found`)。
+fn save(path: Option<&Path>, overwrite: Option<&FileIdentity>) -> Request {
     Request::Save {
         path: path.map(Path::to_owned),
-        overwrite,
+        overwrite: overwrite.cloned(),
         expected: Expected::NOTHING,
     }
 }
@@ -143,18 +148,33 @@ fn refused(app: &mut App, request: &Request, file: &Path) -> Error {
     error
 }
 
-/// 競合として断られ、CLI にも画面にも、その種類で伝わる。
-fn conflict(app: &mut App, request: &Request, file: &Path) -> String {
+/// いまディスクにある `file` の指紋 (依頼と応答での形)。
+fn identity_of(file: &Path) -> FileIdentity {
+    let found = aoto_file::identity_at(file).expect("read").expect("a file");
+    FileIdentity {
+        bytes: found.bytes(),
+        sha256: found.sha256(),
+    }
+}
+
+/// 競合として断られ、CLI にも画面にも、その種類で伝わる。返すのは、断りの文と、そのときディスクにあった版の指紋。
+fn conflict_with(app: &mut App, request: &Request, file: &Path) -> (String, Option<FileIdentity>) {
     let error = refused(app, request, file);
     assert!(error.is_conflict(), "{request:?}: {error}");
-    let message = error.to_string();
+    let (message, found) = (error.to_string(), error.found());
+    assert_eq!(aoto_app::refusal(&error).found, found);
     assert_eq!(
         aoto_app::response(&Err(error)),
         Response::Error(Failure::Conflict {
-            message: message.clone()
+            message: message.clone(),
+            found: found.clone(),
         })
     );
-    message
+    (message, found)
+}
+
+fn conflict(app: &mut App, request: &Request, file: &Path) -> String {
+    conflict_with(app, request, file).0
 }
 
 // 独立レビュー (#79) の再現: 同じ曲を revision 0 から、ファイルの編集で 130 BPM、アプリで 140 BPM にして、アプリが保存すると、
@@ -169,61 +189,91 @@ fn a_save_over_a_file_that_someone_else_saved_in_between_is_refused_and_overwrit
     execute_on_file(&song, &tempo(130.0)).expect("the other writer");
     run(&mut app, &tempo(140.0));
 
-    let message = conflict(&mut app, &save(None, false), &song);
+    let (message, found) = conflict_with(&mut app, &save(None, None), &song);
     assert!(
-        message.contains("changed since it was read") && message.contains("--overwrite"),
+        message.contains("changed since it was read") && message.contains("--overwrite sha256:"),
         "{message}"
     );
+    // 断りには、そのときディスクにあった版の指紋が付く。
+    let found = found.expect("the version on disk");
+    assert_eq!(found, identity_of(&song));
+    assert!(message.contains(&found.to_string()), "{message}");
     assert!(
         app.document().dirty(),
         "保存していない変更は、保存していないまま"
     );
     assert_eq!(aoto_file::load(&song).expect("load").project().tempo, 130.0);
     // 場所を言っても同じ (開いているファイルへの保存)。
-    conflict(&mut app, &save(Some(&song), false), &song);
+    conflict(&mut app, &save(Some(&song), None), &song);
 
-    // 「それでも上書きする」と言えば、通る。そのあとは、ふつうの保存も通る。
-    assert!(!run(&mut app, &save(None, true)).dirty);
+    // 置き換えられるのは、確かめた版だけ。確かめたあとで、また誰かが保存していたら、また断る (新しい版の指紋を付けて)。
+    execute_on_file(&song, &tempo(135.0)).expect("the other writer, again");
+    let (_, newer) = conflict_with(&mut app, &save(None, Some(&found)), &song);
+    let newer = newer.expect("the newer version");
+    assert_ne!(newer, found);
+    assert_eq!(aoto_file::load(&song).expect("load").project().tempo, 135.0);
+    // 指紋として読めないものは、競合ではなく、書き方の誤り。
+    let garbage = FileIdentity {
+        bytes: 1,
+        sha256: "zz".to_owned(),
+    };
+    let error = refused(&mut app, &save(None, Some(&garbage)), &song);
+    assert!(matches!(error, Error::InvalidIdentity(_)), "{error}");
+
+    // 確かめた版の指紋を添えれば、通る。そのあとは、ふつうの保存も通る。
+    assert!(!run(&mut app, &save(None, Some(&newer))).dirty);
     assert_eq!(aoto_file::load(&song).expect("load").project().tempo, 140.0);
     run(&mut app, &tempo(150.0));
-    assert!(!run(&mut app, &save(None, false)).dirty);
+    assert!(!run(&mut app, &save(None, None)).dirty);
 
     // 開き直せば、相手の保存した中身から続けられる。
     execute_on_file(&song, &tempo(160.0)).expect("the other writer");
     run(&mut app, &open(&song));
     assert_eq!(app.document().session().project().tempo, 160.0);
     run(&mut app, &tempo(170.0));
-    run(&mut app, &save(None, false));
+    run(&mut app, &save(None, None));
 }
 
+// 独立レビュー (#89) の再現: 保存ダイアログで空いている名前を選んだあと、ファイルモードの CLI がそこに曲を作り、
+// 画面の保存が「上書きする」印つきで届くと、CLI の曲が消えた。別の場所への保存は、上書きの印なしで送られ、
+// そこにファイルがあれば断る。置き換えるには、確かめた版の指紋が要る。
 #[test]
 fn a_save_to_another_place_never_replaces_a_file_that_is_already_there_unless_told_to() {
     let workspace = Workspace::new("save-as");
     let (song, other) = (workspace.song(), workspace.file("other.aoto"));
-    aoto_file::save(&other, &Session::default(), Belief::Unchecked).expect("the other document");
     let mut app = workspace.app();
     run(&mut app, &open(&song));
     run(&mut app, &tempo(140.0));
 
-    // ほかの文書のファイル。
-    let message = conflict(&mut app, &save(Some(&other), false), &other);
+    // 保存先を選んだときには、そこにファイルはなかった。選んだあとで、ほかの aoto がそこに曲を作った。
+    assert!(!other.exists());
+    execute_on_file(&other, &tempo(77.0)).expect("another aoto");
+    let theirs = std::fs::read(&other).expect("read");
+    let (message, found) = conflict_with(&mut app, &save(Some(&other), None), &other);
     assert!(message.contains("already a file"), "{message}");
+    assert_eq!(std::fs::read(&other).expect("read"), theirs);
     assert_eq!(app.document().path(), Some(song.as_path()));
-    // 開いていたファイルが消えていても、黙って作り直さない。
+    let found = found.expect("what is there");
+    assert_eq!(found, identity_of(&other));
+    // 開いていたファイルが消えていても、黙って作り直さない。なくなったものに、置き換える版はない。
     std::fs::remove_file(&song).expect("remove");
-    let message = conflict(&mut app, &save(None, false), &song);
+    let (message, gone) = conflict_with(&mut app, &save(None, None), &song);
     assert!(message.contains("removed or moved"), "{message}");
+    assert_eq!(gone, None);
 
-    // 確かめたうえでの上書きは通り、そこが開いているファイルになる。
-    let view = run(&mut app, &save(Some(&other), true));
+    // 確かめた版が、確かめたあとで替わっていたら、置き換えない。
+    execute_on_file(&other, &tempo(78.0)).expect("another aoto, again");
+    let (_, newer) = conflict_with(&mut app, &save(Some(&other), Some(&found)), &other);
+    // 確かめた版のままなら通り、そこが開いているファイルになる。
+    let view = run(&mut app, &save(Some(&other), newer.as_ref()));
     assert_eq!((view.path.as_deref(), view.dirty), (other.to_str(), false));
     assert_eq!(
         aoto_file::load(&other).expect("load").project().tempo,
         140.0
     );
     // まだない場所への保存は、何も言わなくても通る。同じ中身がもうある場所も、誰の変更も消さないので通る。
-    run(&mut app, &save(Some(&song), false));
-    run(&mut app, &save(Some(&other), false));
+    run(&mut app, &save(Some(&song), None));
+    run(&mut app, &save(Some(&other), None));
 }
 
 #[test]
@@ -325,7 +375,7 @@ fn after_a_crash_the_next_run_reports_the_unsaved_work_and_recovers_exactly_the_
     );
     run(&mut app, &step(Command::Redo));
     // ファイルは、作業をしたときの中身のままなので、ふつうに保存できる。保存したら、記録は要らない。
-    assert!(!run(&mut app, &save(None, false)).dirty);
+    assert!(!run(&mut app, &save(None, None)).dirty);
     assert_eq!(workspace.journals(), Vec::<String>::new());
 }
 
@@ -368,9 +418,9 @@ fn unsaved_work_whose_file_has_changed_is_never_applied_silently() {
     }
     assert!(app.document().dirty());
     // 保存も、黙っては上書きしない。
-    conflict(&mut app, &save(None, false), &song);
+    let (_, found) = conflict_with(&mut app, &save(None, None), &song);
     assert_eq!(aoto_file::load(&song).expect("load").project().tempo, 66.0);
-    run(&mut app, &save(None, true));
+    run(&mut app, &save(None, found.as_ref()));
     assert_eq!(workspace.journals(), Vec::<String>::new());
 }
 
@@ -442,7 +492,7 @@ fn saving_opening_and_starting_anew_drop_the_journal_of_the_work_they_end() {
         expected: Expected::NOTHING,
     };
     let other = workspace.file("other.aoto");
-    for end in [save(Some(&other), true), open(&song), new] {
+    for end in [save(Some(&other), None), open(&song), new] {
         run(&mut app, &tempo(123.0));
         assert_eq!(workspace.journals().len(), 1, "{end:?}");
         // 通らなかった依頼は、記録を消さない。
@@ -464,8 +514,10 @@ fn a_second_app_on_the_same_recovery_folder_runs_without_a_journal_and_touches_n
     let journals = workspace.journals();
 
     let mut second = App::with_recovery(Session::demo(), &workspace.recovery(), |_| {});
-    let fault = second.recovery_fault().expect("no journal").to_owned();
-    assert!(fault.contains("another aoto app"), "{fault}");
+    let Protection::Off { reason } = second.protection() else {
+        panic!("{:?}", second.protection());
+    };
+    assert!(reason.contains("another aoto app"), "{reason}");
     // 生きているアプリの記録を、前の起動の作業として並べない。編集しても、記録を書かない。
     assert_eq!(second.view().recovery, NONE);
     run(&mut second, &tempo(99.0));
@@ -481,11 +533,12 @@ struct Counting {
     syncs: Arc<AtomicUsize>,
     writes: Arc<AtomicUsize>,
     full: Arc<AtomicBool>,
+    fail_sync: Arc<AtomicBool>,
 }
 
 impl Files for Counting {
-    fn create(&self, path: &Path) -> std::io::Result<File> {
-        Disk.create(path)
+    fn create(&self, dir: &Dir, name: &OsStr, mode: u32) -> std::io::Result<File> {
+        Disk.create(dir, name, mode)
     }
 
     fn write(&self, file: &mut File, bytes: &[u8]) -> std::io::Result<()> {
@@ -497,20 +550,23 @@ impl Files for Counting {
     }
 
     fn sync(&self, file: &File) -> std::io::Result<()> {
+        if self.fail_sync.load(Ordering::Relaxed) {
+            return Err(std::io::Error::other("the disk does not answer"));
+        }
         self.syncs.fetch_add(1, Ordering::Relaxed);
         Disk.sync(file)
     }
 
-    fn rename(&self, from: &Path, to: &Path) -> std::io::Result<()> {
-        Disk.rename(from, to)
+    fn rename(&self, dir: &Dir, from: &OsStr, to: &OsStr, replace: Replace) -> std::io::Result<()> {
+        Disk.rename(dir, from, to, replace)
     }
 
-    fn sync_dir(&self, dir: &Path) -> std::io::Result<()> {
+    fn sync_dir(&self, dir: &Dir) -> std::io::Result<()> {
         Disk.sync_dir(dir)
     }
 
-    fn remove(&self, path: &Path) -> std::io::Result<()> {
-        Disk.remove(path)
+    fn remove(&self, dir: &Dir, name: &OsStr) -> std::io::Result<()> {
+        Disk.remove(dir, name)
     }
 }
 
@@ -518,7 +574,7 @@ impl Files for Counting {
 fn every_edit_reaches_the_journal_before_the_answer_and_the_disk_every_few_edits_or_on_flush() {
     let workspace = Workspace::new("window");
     let files = Counting::default();
-    let on = Box::new(files.clone());
+    let on = files.clone();
     let mut app = App::with_recovery_on(Session::demo(), &workspace.recovery(), on, |_| {});
     let counts = || {
         (
@@ -530,6 +586,7 @@ fn every_edit_reaches_the_journal_before_the_answer_and_the_disk_every_few_edits
     let journalled = || aoto_file::recovery::read(&journal()).expect("read");
 
     // 最初の編集で記録を始める: いまの状態を書いて、fsync する。
+    // (フォルダを作ったことの書き出しは、フォルダの書き出し。ここで数えているのは、ファイルの書き出し。)
     run(&mut app, &tempo(100.0));
     assert_eq!(counts(), (1, 1));
     // そのあとの編集は、依頼に答える前に 1 行ずつ書く (プロセスが落ちても残る)。fsync は SYNC_EVERY 個ごと。
@@ -560,22 +617,118 @@ fn every_edit_reaches_the_journal_before_the_answer_and_the_disk_every_few_edits
     app.flush();
     assert_eq!(counts(), (2 + 2 * every, 4));
 
-    // 記録を書けなくても、編集は通る。書けなかったことは分かり、記録は、書けていたところまでを保っている。
+    // 記録を書けなくても、編集は通る。書けなかったことは、その編集の答えに出る。記録は、書けていたところまでを保っている。
     let kept = saved_form(app.document().session());
     files.full.store(true, Ordering::Relaxed);
     let view = run(&mut app, &tempo(91.0));
     assert_eq!(view.project.tempo, 91.0);
-    let fault = app.recovery_fault().expect("a fault").to_owned();
-    assert!(fault.contains("journal"), "{fault}");
+    let Protection::Degraded { reason } = &view.protection else {
+        panic!("{:?}", view.protection);
+    };
+    assert!(reason.contains("journal"), "{reason}");
     assert_eq!(saved_form(&journalled().session), kept);
     // 書けるようになったら、次の編集で、いまの状態から記録を作り直す。
     files.full.store(false, Ordering::Relaxed);
-    run(&mut app, &tempo(92.0));
-    assert_eq!(app.recovery_fault(), None);
+    let view = run(&mut app, &tempo(92.0));
+    assert_eq!(view.protection, Protection::Protected);
     let read = journalled();
     assert_eq!(
         (saved_form(&read.session), read.entries),
         (saved_form(app.document().session()), 0)
+    );
+}
+
+// 独立レビュー (#89): 記録が止まっても、利用者には分からなかった (空きがなくても編集は通り、次の何かが通ると理由は消えた。
+// 2 つめのアプリは、ずっと記録なしで動いた)。守りの状態は、どの答えにも出る。弱まったら、記録が働いていると
+// 確かめ直せるまで (いまの状態を新しく書いて、ディスクに届かせるまで) 戻らない。
+#[test]
+fn every_answer_says_whether_unsaved_edits_are_journalled_and_a_fault_stays_until_journalling_works_again(
+) {
+    let workspace = Workspace::new("protection");
+    let song = workspace.song();
+    let files = Counting::default();
+    let mut app = App::with_recovery_on(
+        Session::demo(),
+        &workspace.recovery(),
+        files.clone(),
+        |_| {},
+    );
+    let state = |app: &App| {
+        let view = app.view();
+        // 画面の表示にも、CLI への応答にも、同じ状態が出る。
+        let Response::Ok(answer) = aoto_app::response(&Ok(view.clone())) else {
+            panic!("an answer");
+        };
+        assert_eq!(
+            (&answer.protection, app.protection()),
+            (&view.protection, view.protection.clone())
+        );
+        view.protection
+    };
+    assert_eq!(state(&app), Protection::Protected);
+    run(&mut app, &open(&song));
+    run(&mut app, &tempo(100.0));
+    assert_eq!(state(&app), Protection::Protected);
+
+    // 空きがなくなった。編集は通るが、書き留められていない。
+    files.full.store(true, Ordering::Relaxed);
+    let view = run(&mut app, &tempo(101.0));
+    let degraded = view.protection.clone();
+    assert!(
+        matches!(&degraded, Protection::Degraded { reason } if reason.contains("no storage space")),
+        "{degraded:?}"
+    );
+    // 空きが戻っても、ほかの依頼がいくつ通っても、記録を書き直せるまでは「守られている」と言わない:
+    // 読むだけの依頼、再生、時間での書き出し、通らなかった依頼、保存 (記録の片付けは通る)。
+    files.full.store(false, Ordering::Relaxed);
+    run(&mut app, &Request::Show);
+    app.flush();
+    let launch = Request::Dispatch {
+        command: Command::SceneLaunch { scene: 1.into() },
+        expected: Expected::NOTHING,
+        gesture: None,
+    };
+    run(&mut app, &launch);
+    assert!(app.execute(&open(&workspace.file("missing.aoto"))).is_err());
+    assert_eq!(state(&app), degraded);
+    assert_eq!(run(&mut app, &save(None, None)).protection, degraded);
+    // 次の編集で、いまの状態を記録として書き直せた。
+    assert_eq!(
+        run(&mut app, &tempo(102.0)).protection,
+        Protection::Protected
+    );
+
+    // 時間での書き出しが失敗しても、同じ。
+    files.fail_sync.store(true, Ordering::Relaxed);
+    run(&mut app, &tempo(103.0));
+    app.flush();
+    assert!(matches!(state(&app), Protection::Degraded { .. }));
+    files.fail_sync.store(false, Ordering::Relaxed);
+    app.flush();
+    assert!(matches!(state(&app), Protection::Degraded { .. }));
+    assert_eq!(
+        run(&mut app, &tempo(104.0)).protection,
+        Protection::Protected
+    );
+
+    // 同じフォルダを使う 2 つめのアプリは、書き留めていない。そのことが、最初の答えから出る。
+    let mut second = App::with_recovery(Session::demo(), &workspace.recovery(), |_| {});
+    let off = run(&mut second, &tempo(99.0)).protection;
+    assert!(
+        matches!(&off, Protection::Off { reason } if reason.contains("another aoto app")),
+        "{off:?}"
+    );
+    // 記録のフォルダなしで起動したアプリ (フォルダを決められなかった理由は、アプリ本体が渡す)。
+    let plain = App::new(Session::demo(), |_| {});
+    assert!(
+        matches!(plain.protection(), Protection::Off { reason } if reason.contains("without a recovery folder"))
+    );
+    let homeless = App::unprotected(Session::demo(), "HOME is not set", |_| {});
+    assert_eq!(
+        homeless.view().protection,
+        Protection::Off {
+            reason: "HOME is not set".to_owned()
+        }
     );
 }
 
@@ -614,8 +767,8 @@ impl FailingAt {
 }
 
 impl Files for FailingAt {
-    fn create(&self, path: &Path) -> std::io::Result<File> {
-        self.run(|| Disk.create(path))
+    fn create(&self, dir: &Dir, name: &OsStr, mode: u32) -> std::io::Result<File> {
+        self.run(|| Disk.create(dir, name, mode))
     }
 
     fn write(&self, file: &mut File, bytes: &[u8]) -> std::io::Result<()> {
@@ -626,20 +779,21 @@ impl Files for FailingAt {
         self.run(|| Disk.sync(file))
     }
 
-    fn rename(&self, from: &Path, to: &Path) -> std::io::Result<()> {
-        self.run(|| Disk.rename(from, to))
+    fn rename(&self, dir: &Dir, from: &OsStr, to: &OsStr, replace: Replace) -> std::io::Result<()> {
+        self.run(|| Disk.rename(dir, from, to, replace))
     }
 
-    fn sync_dir(&self, dir: &Path) -> std::io::Result<()> {
+    fn sync_dir(&self, dir: &Dir) -> std::io::Result<()> {
         self.run(|| Disk.sync_dir(dir))
     }
 
-    fn remove(&self, path: &Path) -> std::io::Result<()> {
-        self.run(|| Disk.remove(path))
+    fn remove(&self, dir: &Dir, name: &OsStr) -> std::io::Result<()> {
+        self.run(|| Disk.remove(dir, name))
     }
 }
 
-/// フォルダの中のファイルの名前と中身。
+/// フォルダの中のファイルの名前と中身。「作れなかった」と言われたのに作れていた書きかけ (空のファイル) は、数えない:
+/// 自分のものと分からないので、誰も消さない (`aoto-file/tests/durable/save.rs`)。
 fn contents(dir: &Path) -> std::collections::BTreeMap<String, Vec<u8>> {
     std::fs::read_dir(dir)
         .expect("list")
@@ -650,17 +804,28 @@ fn contents(dir: &Path) -> std::collections::BTreeMap<String, Vec<u8>> {
                 std::fs::read(entry.path()).expect("read"),
             )
         })
+        .filter(|(name, content)| !(name.contains(".aoto-tmp-") && content.is_empty()))
         .collect()
 }
 
 // 独立レビュー (#89) の再現: フォルダの書き出しに失敗すると、取り戻す依頼は「失敗」と答えたのに記録が 2 つに増え、
 // 捨てる依頼は「失敗」と答えたのに記録を消していた (一覧には残り、読めない)。
+//
+// どの操作の前後で失敗しても、結果は 3 つのどれか:
+// - 失敗 (何も変わっていない): フォルダも、一覧も、文書も、もとのまま。
+// - 実行されたが、書き出しを確かめられなかった (`not_durable`): 一覧とフォルダは合っている。
+// - 通った: 一覧とフォルダは合っている。
 #[test]
 fn a_recover_or_a_discard_that_fails_at_any_step_leaves_the_folder_and_the_list_as_they_were() {
     for discarding in [false, true] {
-        let mut steps = 1;
-        let mut at = 0;
-        while at < steps {
+        // 失敗を差し込まずに 1 度実行して、操作の数を数える (`NEVER` 番めの操作は来ない)。
+        const NEVER: usize = 1_000_000;
+        let mut steps = 0;
+        let mut outcomes = std::collections::BTreeSet::new();
+        for at in std::iter::once(NEVER).chain(0..16) {
+            if at != NEVER && at >= steps {
+                break;
+            }
             for after in [false, true] {
                 let what = format!(
                     "{} の操作 {at} の{}で失敗",
@@ -675,7 +840,7 @@ fn a_recover_or_a_discard_that_fails_at_any_step_leaves_the_folder_and_the_list_
                 let song = workspace.song();
                 work_then_crash(&workspace, &song);
                 let files = FailingAt::default();
-                let on = Box::new(files.clone());
+                let on = files.clone();
                 let mut app =
                     App::with_recovery_on(Session::demo(), &workspace.recovery(), on, |_| {});
                 let listed = app.view().recovery;
@@ -688,29 +853,58 @@ fn a_recover_or_a_discard_that_fails_at_any_step_leaves_the_folder_and_the_list_
 
                 files.arm(at, after);
                 let result = app.execute(&request);
-                steps = steps.max(files.disarm());
+                let seen = files.disarm();
+                if at == NEVER {
+                    result.as_ref().expect("no fault");
+                    steps = seen;
+                }
 
                 let now = (contents(&workspace.recovery()), app.view());
+                // 一覧にあるのは、フォルダにある前の起動の記録だけ。フォルダにあるのは、それと、いまの文書の記録だけ。
+                let agree = |current: usize| {
+                    let journals = workspace.journals();
+                    for listed in &now.1.recovery {
+                        assert!(
+                            journals.contains(&format!("{}.journal", listed.journal)),
+                            "{what}: {listed:?} / {journals:?}"
+                        );
+                    }
+                    assert_eq!(journals.len(), now.1.recovery.len() + current, "{what}");
+                };
                 match result {
+                    Err(error) if error.is_not_durable() => {
+                        // 捨てたが、そのことを書き出せなかった。記録は、フォルダにも一覧にもない。種類で、そうと分かる。
+                        assert!(discarding, "{what}: {error}");
+                        assert_eq!(now.1.recovery, NONE, "{what}");
+                        agree(0);
+                        assert_eq!(now.1.sequence, before.1.sequence + 1, "{what}");
+                        let message = error.to_string();
+                        assert_eq!(
+                            aoto_app::response(&Err(error)),
+                            Response::Error(Failure::NotDurable { message })
+                        );
+                        outcomes.insert("not durable");
+                    }
                     // 失敗と答えたなら、フォルダも、一覧も、文書も、もとのまま。
-                    Err(error) => assert_eq!(now, before, "{what}: {error}"),
-                    // 通ったと答えたなら、一覧にあるのは、フォルダにある前の起動の記録だけ。
+                    Err(error) => {
+                        assert_eq!(now, before, "{what}: {error}");
+                        outcomes.insert("failed");
+                    }
                     Ok(view) => {
-                        let journals = workspace.journals();
-                        for listed in &view.recovery {
-                            assert!(
-                                journals.contains(&format!("{}.journal", listed.journal)),
-                                "{what}: {listed:?} / {journals:?}"
-                            );
-                        }
-                        let current = usize::from(!discarding);
-                        assert_eq!(journals.len(), view.recovery.len() + current, "{what}");
+                        assert_eq!(view, now.1, "{what}");
+                        agree(usize::from(!discarding));
+                        outcomes.insert("done");
                     }
                 }
             }
-            at += 1;
         }
-        assert!(steps >= 2, "失敗を差し込む操作がありません");
+        assert!((2..16).contains(&steps), "失敗を差し込む操作の数: {steps}");
+        let expected: &[&str] = if discarding {
+            &["done", "failed", "not durable"]
+        } else {
+            &["done", "failed"]
+        };
+        assert_eq!(outcomes.into_iter().collect::<Vec<_>>(), expected);
     }
 }
 
@@ -729,15 +923,309 @@ fn the_recovery_folder_is_private_and_files_that_are_not_ours_are_left_alone() {
         (0o700, 0o600),
         "復旧用のフォルダと記録は、作ったときから、この利用者だけが読める"
     );
+    assert_eq!(mode(&workspace.recovery().join(".lock")), 0o600);
     drop(app);
 
-    // 名前が書きかけに似ているだけのファイルは、消さない。
-    let unrelated = workspace.recovery().join(".unrelated.tmp");
-    std::fs::write(&unrelated, "not a journal").expect("write");
+    // 名前が書きかけに似ているだけのファイルは、消さない。記録の書きかけの形でも、中身が aoto の記録でなければ、消さない。
+    // 消すのは、名前の形が合い、中身が aoto の記録として始まっている、止まった自分の書きかけだけ。
+    let stem = workspace.journals()[0].clone();
+    let strangers = [
+        (".unrelated.tmp".to_owned(), "not a journal"),
+        (format!(".{stem}.aoto-tmp-1-0"), "not a journal either"),
+        (
+            ".other.aoto.aoto-tmp-1-0".to_owned(),
+            r#"{"format":"aoto-journal""#,
+        ),
+        ("notes.txt".to_owned(), "mine"),
+    ];
+    for (name, content) in &strangers {
+        std::fs::write(workspace.recovery().join(name), content).expect("write");
+    }
+    let ours = workspace.recovery().join(format!(".{stem}.aoto-tmp-1-1"));
+    std::fs::write(&ours, r#"{"format":"aoto-journal","version":1,"#).expect("write");
     let app = workspace.app();
     assert_eq!(app.view().recovery.len(), 1);
-    assert_eq!(
-        std::fs::read(&unrelated).expect("still there"),
-        b"not a journal"
+    for (name, content) in &strangers {
+        let left = std::fs::read(workspace.recovery().join(name)).expect("still there");
+        assert_eq!(left, content.as_bytes(), "{name}");
+    }
+    assert!(!ours.exists(), "止まった自分の書きかけは片付ける");
+}
+
+/// `dir` を記録のフォルダにして起動したアプリが、書き留めない理由。
+fn refused_folder(dir: &Path) -> String {
+    let app = App::with_recovery(Session::demo(), dir, |_| {});
+    match app.protection() {
+        Protection::Off { reason } => reason,
+        other => panic!("{}: {other:?}", dir.display()),
+    }
+}
+
+// `AOTO_RECOVERY` が、aoto の記録のためのフォルダでない場所を指していたら、使わない。中のものを片付けもしない。
+#[test]
+fn a_folder_that_aoto_did_not_make_for_recovery_is_refused_and_nothing_in_it_is_touched() {
+    use std::os::unix::fs::PermissionsExt;
+    let workspace = Workspace::new("not-dedicated");
+    let chmod = |path: &Path, mode| {
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode)).expect("chmod");
+    };
+
+    // ほかのファイルが入っているフォルダ (書類のフォルダなど)。権限がこの利用者だけでも、使わない。
+    let documents = workspace.dir.join("documents");
+    std::fs::create_dir(&documents).expect("dir");
+    chmod(&documents, 0o700);
+    std::fs::write(
+        documents.join(".song.journal.aoto-tmp-1-0"),
+        r#"{"format":"aoto-journal""#,
+    )
+    .expect("write");
+    std::fs::write(documents.join("0000000000000000.7.journal"), "a journal?").expect("write");
+    let before = contents(&documents);
+    let reason = refused_folder(&documents);
+    assert!(
+        reason.contains("other files") && reason.contains("nothing in it was touched"),
+        "{reason}"
     );
+    assert_eq!(contents(&documents), before);
+
+    // ほかの利用者が読めるフォルダ (空でも)。権限を、あとから変えることもしない。
+    let open = workspace.dir.join("open");
+    std::fs::create_dir(&open).expect("dir");
+    chmod(&open, 0o755);
+    let reason = refused_folder(&open);
+    assert!(reason.contains("mode 755"), "{reason}");
+    assert_eq!(
+        std::fs::metadata(&open).expect("meta").permissions().mode() & 0o777,
+        0o755
+    );
+    assert_eq!(contents(&open).len(), 0);
+
+    // フォルダへのシンボリックリンク、ふつうのファイル。
+    let real = workspace.dir.join("real");
+    drop(App::with_recovery(Session::demo(), &real, |_| {}));
+    let link = workspace.dir.join("link");
+    std::os::unix::fs::symlink(&real, &link).expect("symlink");
+    let file = workspace.dir.join("file");
+    std::fs::write(&file, "x").expect("write");
+    for path in [&link, &file] {
+        let reason = refused_folder(path);
+        assert!(reason.contains("not a folder"), "{reason}");
+    }
+    // aoto が作ったフォルダは、次の起動でも使える (関係のないファイルが紛れ込んでいても)。
+    std::fs::write(real.join(".DS_Store"), "finder").expect("write");
+    let app = App::with_recovery(Session::demo(), &real, |_| {});
+    assert_eq!(app.protection(), Protection::Protected);
+    assert_eq!(
+        std::fs::read(real.join(".DS_Store")).expect("read"),
+        b"finder"
+    );
+}
+
+// 独立レビュー (#89) の再現: テンポを 3 度変えた記録の 2 行めのチェックサムを 1 字変えると、3 行めがそろっているのに
+// 「revision 1 まで取り戻せた」と答え、もとの記録を消した。
+#[test]
+fn a_journal_damaged_in_the_middle_is_refused_and_kept_and_a_torn_last_line_is_reported() {
+    let workspace = Workspace::new("damaged-middle");
+    let song = workspace.song();
+    {
+        let mut app = workspace.app();
+        run(&mut app, &open(&song));
+        for bpm in [100.0, 110.0, 120.0] {
+            run(&mut app, &tempo(bpm));
+        }
+    }
+    let file = workspace.recovery().join(&workspace.journals()[0]);
+    let whole = std::fs::read(&file).expect("read");
+    let lines: Vec<&[u8]> = whole.split_inclusive(|byte| *byte == b'\n').collect();
+    // 先頭の 2 行と、最初の編集 (記録を始めた編集) のあとの 2 行。
+    assert_eq!(lines.len(), 4);
+    let second = lines[..2].concat().len();
+
+    // 途中の行 (うしろに行が続いている) が壊れている: 取り戻さずに断る。記録は、そのまま残る。
+    let mut damaged = whole.clone();
+    damaged[second] ^= 1;
+    std::fs::write(&file, &damaged).expect("damage");
+    let mut app = workspace.app();
+    let listed = app.view().recovery;
+    let error = refused(&mut app, &recover(&listed[0], true), &song);
+    assert!(
+        matches!(&error, Error::File(FileError::Recovery(_)))
+            && error.to_string().contains("entries after it"),
+        "{error}"
+    );
+    assert_eq!(std::fs::read(&file).expect("kept"), damaged);
+    assert_eq!(app.view().recovery, listed);
+    assert_eq!(app.view().recovered, None);
+    drop(app);
+
+    // 最後の行だけが欠けている (書いている途中で落ちた): その 1 行を落として取り戻し、落としたことを結果に出す。
+    std::fs::write(&file, &whole[..whole.len() - 5]).expect("torn");
+    let mut app = workspace.app();
+    let listed = app.view().recovery;
+    let view = run(&mut app, &recover(&listed[0], false));
+    assert_eq!(view.project.tempo, 110.0);
+    let recovered = RecoveredWork {
+        journal: listed[0].journal,
+        entries: 1,
+        dropped_last_entry: true,
+    };
+    assert_eq!(view.recovered, Some(recovered.clone()));
+    // 取り戻した文書であるあいだ、どの答えにも出る。CLI への応答にも。別の文書に替われば、出ない。
+    let view = run(&mut app, &tempo(111.0));
+    assert_eq!(view.recovered, Some(recovered.clone()));
+    let Response::Ok(answer) = aoto_app::response(&Ok(view)) else {
+        panic!("an answer");
+    };
+    assert_eq!(answer.recovered, Some(recovered));
+    let new = Request::New {
+        expected: Expected::NOTHING,
+    };
+    assert_eq!(run(&mut app, &new).recovered, None);
+}
+
+// 置き換えは済んだが、フォルダの書き出しが失敗した保存。「失敗」ではなく、「実行されたが、書き出しを確かめられなかった」
+// と種類で分かる (同じコマンドをもう 1 度実行させない)。アプリが覚えている中身は、ディスクにいまあるものと合っている
+// (次の保存が、自分の書き込みと競合しない)。
+#[test]
+fn a_save_that_replaced_the_file_but_could_not_flush_the_folder_says_so_and_the_next_save_passes() {
+    // 保存の操作: 作る (0)、書く (1)、書き出す (2)、置き換える (3)、フォルダを書き出す (4)。
+    const SYNC_DIR: usize = 4;
+    for save_as in [false, true] {
+        let workspace = Workspace::new("not-durable");
+        let song = workspace.song();
+        let target = if save_as {
+            workspace.file("other.aoto")
+        } else {
+            song.clone()
+        };
+        let files = FailingAt::default();
+        let mut app = App::with_recovery_on(
+            Session::demo(),
+            &workspace.recovery(),
+            files.clone(),
+            |_| {},
+        );
+        run(&mut app, &open(&song));
+        let before = run(&mut app, &tempo(140.0));
+
+        files.arm(SYNC_DIR, false);
+        let error = app
+            .execute(&save(Some(&target), None))
+            .expect_err("not durable");
+        files.disarm();
+        assert!(
+            error.is_not_durable() && !error.is_conflict(),
+            "{save_as}: {error}"
+        );
+        let message = error.to_string();
+        assert!(
+            message.contains("WAS replaced") && message.contains("Do not run the command again"),
+            "{message}"
+        );
+        assert_eq!(
+            aoto_app::response(&Err(error)),
+            Response::Error(Failure::NotDurable { message })
+        );
+
+        // ファイルは、もう新しい中身。アプリは、それを開いているファイルとして覚えている。保存済みとは言わない。
+        assert_eq!(
+            aoto_file::load(&target).expect("load").project().tempo,
+            140.0
+        );
+        let view = app.view();
+        assert_eq!(
+            (view.path.as_deref(), view.dirty, view.sequence),
+            (target.to_str(), true, before.sequence + 1),
+            "{save_as}"
+        );
+        // いま落ちても、記録は、ディスクにいまある中身から続くものとして取り戻せる (--force は要らない)。
+        let journals = workspace.journals();
+        assert_eq!(journals.len(), 1);
+        let journalled = aoto_file::recovery::read(&workspace.recovery().join(&journals[0]))
+            .expect("the journal");
+        assert_eq!(
+            (journalled.origin.path.as_deref(), journalled.origin.base),
+            (
+                Some(target.as_path()),
+                aoto_file::identity_at(&target).expect("read")
+            ),
+            "{save_as}"
+        );
+
+        // 編集を挟んでも、次の保存は、自分の書き込みと競合しない。通れば、保存済み。
+        run(&mut app, &tempo(141.0));
+        let view = run(&mut app, &save(None, None));
+        assert_eq!((view.path.as_deref(), view.dirty), (target.to_str(), false));
+        assert_eq!(
+            aoto_file::load(&target).expect("load").project().tempo,
+            141.0
+        );
+        assert_eq!(workspace.journals(), Vec::<String>::new());
+    }
+}
+
+// 前の起動の記録は、取り戻すか捨てるまで残す。数に上限がないので、合計の大きさに上限を置く:
+// 超えているあいだは、新しい編集を書き留めず、いちばん古い記録の名前と合計を理由にして知らせる。黙って消さない。
+#[test]
+fn previous_journals_over_the_size_limit_are_reported_oldest_first_and_never_removed_silently() {
+    let workspace = Workspace::new("limit");
+    let song = workspace.song();
+    work_then_crash(&workspace, &song);
+    let real = workspace.journals()[0].clone();
+    // 大きな記録 (中身のない、長さだけのファイル)。いちばん古い。
+    let (old, big) = ("0000000000000000.3.journal", "0000000000000000.4.journal");
+    let hour = std::time::Duration::from_secs(3600);
+    for (name, bytes, age) in [(old, 1024, 2 * hour), (big, PENDING_LIMIT_BYTES, hour)] {
+        let file = File::create(workspace.recovery().join(name)).expect("create");
+        file.set_len(bytes).expect("a sparse file");
+        file.set_modified(std::time::SystemTime::now() - age)
+            .expect("time");
+    }
+
+    let mut app = App::with_recovery(Session::demo(), &workspace.recovery(), |_| {});
+    let view = app.view();
+    // 一覧には、記録ごとの大きさと、合計が出る。
+    let sizes: Vec<u64> = view.recovery.iter().map(|listed| listed.bytes).collect();
+    let real_bytes = std::fs::metadata(workspace.recovery().join(&real))
+        .expect("meta")
+        .len();
+    assert_eq!(view.recovery.len(), 3);
+    assert!(
+        sizes.contains(&1024)
+            && sizes.contains(&PENDING_LIMIT_BYTES)
+            && sizes.contains(&real_bytes)
+    );
+    assert_eq!(view.recovery_bytes, 1024 + PENDING_LIMIT_BYTES + real_bytes);
+    let Response::Ok(answer) = aoto_app::response(&Ok(view.clone())) else {
+        panic!("an answer");
+    };
+    assert_eq!(answer.recovery_bytes, view.recovery_bytes);
+    // 上限を超えている: 起動したときから、そう言う。いちばん古い記録の名前と、合計が理由に入っている。
+    let Protection::Degraded { reason } = &view.protection else {
+        panic!("{:?}", view.protection);
+    };
+    assert!(
+        reason.contains("0000000000000000.3")
+            && reason.contains(&view.recovery_bytes.to_string())
+            && reason.contains("Nothing was removed"),
+        "{reason}"
+    );
+    // 編集は通るが、書き留めない。記録は 1 つも消えない。
+    let view = run(&mut app, &tempo(99.0));
+    assert!(matches!(view.protection, Protection::Degraded { .. }));
+    let mut names = workspace.journals();
+    names.sort();
+    assert_eq!(names, [old.to_owned(), big.to_owned(), real.clone()]);
+
+    // 捨てて上限を下回れば、次の編集から、また書き留める。
+    let big = view
+        .recovery
+        .iter()
+        .find(|listed| listed.bytes == PENDING_LIMIT_BYTES)
+        .expect("the big one");
+    let view = run(&mut app, &discard(big));
+    assert_eq!(view.recovery_bytes, 1024 + real_bytes);
+    let view = run(&mut app, &tempo(98.0));
+    assert_eq!(view.protection, Protection::Protected);
+    assert_eq!(workspace.journals().len(), 3);
 }

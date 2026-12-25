@@ -2,12 +2,13 @@
 
 use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
+use std::ffi::OsStr;
 use std::fs::File;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use aoto_core::{Command, Session};
-use aoto_file::{Disk, Files};
+use aoto_file::{Dir, Disk, Files, Replace};
 
 /// 保存がファイルシステムに頼む操作。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -86,8 +87,8 @@ impl Faulty {
 }
 
 impl Files for Faulty {
-    fn create(&self, path: &Path) -> std::io::Result<File> {
-        self.run(Op::Create, || Disk.create(path))
+    fn create(&self, dir: &Dir, name: &OsStr, mode: u32) -> std::io::Result<File> {
+        self.run(Op::Create, || Disk.create(dir, name, mode))
     }
 
     fn write(&self, file: &mut File, bytes: &[u8]) -> std::io::Result<()> {
@@ -104,17 +105,32 @@ impl Files for Faulty {
         self.run(Op::Sync, || Disk.sync(file))
     }
 
-    fn rename(&self, from: &Path, to: &Path) -> std::io::Result<()> {
-        self.run(Op::Rename, || Disk.rename(from, to))
+    fn rename(&self, dir: &Dir, from: &OsStr, to: &OsStr, replace: Replace) -> std::io::Result<()> {
+        self.run(Op::Rename, || Disk.rename(dir, from, to, replace))
     }
 
-    fn sync_dir(&self, dir: &Path) -> std::io::Result<()> {
+    fn sync_dir(&self, dir: &Dir) -> std::io::Result<()> {
         self.run(Op::SyncDir, || Disk.sync_dir(dir))
     }
 
-    fn remove(&self, path: &Path) -> std::io::Result<()> {
-        self.run(Op::Remove, || Disk.remove(path))
+    fn remove(&self, dir: &Dir, name: &OsStr) -> std::io::Result<()> {
+        self.run(Op::Remove, || Disk.remove(dir, name))
     }
+}
+
+/// フォルダ `dir` の中のファイルの名前と中身。
+pub fn files_in(dir: &Path) -> BTreeMap<String, Vec<u8>> {
+    std::fs::read_dir(dir)
+        .expect("list")
+        .flatten()
+        .filter(|entry| entry.path().is_file())
+        .map(|entry| {
+            (
+                entry.file_name().to_string_lossy().into_owned(),
+                std::fs::read(entry.path()).expect("read"),
+            )
+        })
+        .collect()
 }
 
 /// テスト 1 つぶんの、空のフォルダ。
@@ -141,24 +157,7 @@ impl Folder {
 
     /// フォルダの中のファイルの名前と中身。
     pub fn files(&self) -> BTreeMap<String, Vec<u8>> {
-        std::fs::read_dir(&self.dir)
-            .expect("list")
-            .flatten()
-            .filter(|entry| entry.path().is_file())
-            .map(|entry| {
-                (
-                    entry.file_name().to_string_lossy().into_owned(),
-                    std::fs::read(entry.path()).expect("read"),
-                )
-            })
-            .collect()
-    }
-
-    /// [`Folder::files`]。テストが用意したフォルダの下のフォルダを見るためのもの: 終わっても、そのフォルダを消さない。
-    pub fn files_and_forget(self) -> BTreeMap<String, Vec<u8>> {
-        let files = self.files();
-        std::mem::forget(self);
-        files
+        files_in(&self.dir)
     }
 
     pub fn names(&self) -> Vec<String> {

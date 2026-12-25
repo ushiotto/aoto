@@ -9,6 +9,9 @@
 //! - 依頼の型は [`aoto_ipc::Request`] そのもの。アプリと CLI が交わす型と、実行の入口が受ける型を分けない
 //!   (2 つの enum を手でそろえ続けることになるため)。
 //! - [`App::execute`] が失敗したら、何も変わらない (プロジェクト、再生、未保存の印、ファイルの場所、世代、通し番号、ディスクのファイル)。
+//!   種類つきの例外が 1 つ: [`Error::is_not_durable`] (保存の置き換え・記録の削除は済んだが、ディスクへの書き出しを
+//!   確かめられなかった)。そのときは、**依頼は実行されていて**、アプリの状態は、ディスクにいまあるものに合わせてある
+//!   (通し番号も進む)。同じ依頼を送り直すと、2 度実行することになる。
 //!   ディスクについての例外は 1 つだけ: 保存しようとした場所の隣に、排他のための `.<ファイル名>.lock` が新しくできることがある
 //!   (消さない決まり。[`aoto_file::save`])。ほかのファイルは、書きかけを置く名前にもとからあったものも含めて、変わらない。
 //! - 成功して、鳴らすものが変わりうる依頼のあとは、`App::new` に渡した `publish` が必ず 1 度呼ばれる
@@ -18,7 +21,8 @@
 //! - ファイルは読み書きするが、スレッド・スレッドの間のロック・音声デバイス・ウィンドウは持たない。
 //! - 保存していない編集は、復旧用の記録に書き留める ([`App::with_recovery`])。アプリが落ちても、次の起動の
 //!   [`View::recovery`] に「前の起動の、保存していない作業」として並び、取り戻す ([`Request::Recover`]) か
-//!   捨てる ([`Request::RecoveryDiscard`]) かを選べる。
+//!   捨てる ([`Request::RecoveryDiscard`]) かを選べる。書き留めが働いているかどうかは、どの応答にも出る
+//!   ([`View::protection`])。
 //!
 //! # 外からは変えられない
 //!
@@ -98,7 +102,7 @@
 //! ```compile_fail,E0624
 //! let app = aoto_app::App::new(aoto_core::Session::demo(), |_| {});
 //! let mut document = app.document().clone();
-//! document.save(None, false);
+//! document.save(&aoto_file::Disk, None, None);
 //! ```
 //!
 //! `execute` が返す [`View`] は写し。書き換えても、アプリの状態は変わらない。
@@ -122,11 +126,14 @@ use std::path::{Path, PathBuf};
 use aoto_core::{CommandClass, CommandError, ProjectView, Session};
 use aoto_file::recovery::Entry;
 use aoto_file::{Disk, FileError, Files, Identity};
-use aoto_ipc::{Answer, DocumentId, Failure, Refusal, Request, RequestClass, Response, View};
+use aoto_ipc::{
+    Answer, DocumentId, Failure, FileIdentity, Protection, Refusal, Request, RequestClass,
+    Response, View,
+};
 
 pub use document::{file_document, Document, ProjectFile};
 use recovery::Recovery;
-pub use recovery::SYNC_EVERY;
+pub use recovery::{PENDING_LIMIT_BYTES, SYNC_EVERY};
 
 /// 依頼が通らなかった理由。
 #[derive(Debug, thiserror::Error)]
@@ -156,6 +163,19 @@ pub enum Error {
         path.display()
     )]
     JournalMismatch { journal: DocumentId, path: PathBuf },
+    /// 取り戻そうとした作業を、記録として置き直せなかった (空きがない、など)。何も変えていない:
+    /// 取り戻した作業が、書き留められないままいまの文書になることはない。
+    #[error(
+        "the unsaved work {journal} was not recovered, and nothing was changed: \
+         it could not be journalled again ({problem})"
+    )]
+    NotJournalled {
+        journal: DocumentId,
+        problem: String,
+    },
+    /// 保存の `overwrite` に書かれたものが、指紋として読めない。
+    #[error("overwrite: {0}")]
+    InvalidIdentity(#[from] aoto_file::InvalidIdentity),
     /// 依頼が前提にした文書が、いまの文書と違う。何も変えていない。
     #[error(
         "this is document {actual}, but the request expected document {expected} \
@@ -187,6 +207,31 @@ impl Error {
         )
     }
 
+    /// **依頼は実行された**が、ディスクへの書き出しを確かめられなかったのか (保存の置き換えは済んだ・記録は消えた)。
+    /// ほかの失敗と違って、状態は変わっている。同じ依頼を送り直すと、2 度実行することになる。
+    #[must_use]
+    pub fn is_not_durable(&self) -> bool {
+        matches!(
+            self,
+            Self::File(
+                FileError::NotDurable { .. }
+                    | FileError::Recovery(aoto_file::recovery::JournalError::NotDurable { .. })
+            )
+        )
+    }
+
+    /// 保存の競合で、そのときディスクにあった版の指紋 (確かめたうえで置き換えるときに、依頼に書くもの)。
+    #[must_use]
+    pub fn found(&self) -> Option<FileIdentity> {
+        match self {
+            Self::File(FileError::Conflict { found, .. }) => found.map(|found| FileIdentity {
+                bytes: found.bytes(),
+                sha256: found.sha256(),
+            }),
+            _ => None,
+        }
+    }
+
     /// ほかの aoto がファイルを書き換えている最中で、待つ時間を過ぎたのか。
     #[must_use]
     pub fn is_locked(&self) -> bool {
@@ -201,11 +246,14 @@ pub struct App {
     sequence: u64,
     /// 鳴らすものが変わりうる依頼が通るたびに、変わったあとの文書を受け取る。
     publish: Box<dyn FnMut(&Document) + Send>,
-    /// 復旧用の記録。使わないアプリ ([`App::new`]、ファイルモード) と、フォルダを使えなかったアプリでは `None`。
-    recovery: Option<Recovery>,
-    /// 復旧用の記録のフォルダを使えなかった理由。
-    recovery_refused: Option<String>,
+    /// 復旧用の記録。使わないアプリ ([`App::new`]、ファイルモード) と、フォルダを使えなかったアプリでは、使わない理由。
+    recovery: Result<Recovery, String>,
+    /// プロジェクトファイルの保存が頼むファイルシステム (ふだんは本物のディスク。テストは、失敗を差し込んだものを渡す)。
+    files: Box<dyn Files + Send>,
 }
+
+/// [`App::new`] で作ったアプリが、編集を書き留めない理由。
+const NO_RECOVERY_FOLDER: &str = "this aoto was started without a recovery folder";
 
 impl App {
     /// `session` を、まだ保存していない文書として開いた状態から始める。
@@ -221,9 +269,22 @@ impl App {
     /// - **待たない。** ファイル・通信・ほかのロックを待つあいだ、画面と CLI からの依頼がすべて止まる。
     ///
     /// 受け取った文書から要るものを写して、待たずに置ける場所 (待たない列など) に置くだけにする。
+    ///
+    /// 保存していない編集は、書き留めない ([`Protection::Off`])。書き留めるアプリは [`App::with_recovery`]。
     #[must_use]
     pub fn new(session: Session, publish: impl FnMut(&Document) + Send + 'static) -> Self {
-        Self::opening(Document::unsaved(session), publish)
+        Self::unprotected(session, NO_RECOVERY_FOLDER, publish)
+    }
+
+    /// [`App::new`] と同じ。保存していない編集を書き留めない理由 (`reason`) を、応答に出す
+    /// ([`Protection::Off`])。記録のフォルダを決められなかったアプリ本体が使う。
+    #[must_use]
+    pub fn unprotected(
+        session: Session,
+        reason: &str,
+        publish: impl FnMut(&Document) + Send + 'static,
+    ) -> Self {
+        Self::opening(Document::unsaved(session), reason, publish)
     }
 
     /// [`App::new`] に加えて、保存していない編集を `recovery` (フォルダ) に書き留める。
@@ -239,40 +300,43 @@ impl App {
     ///   編集 [`SYNC_EVERY`] 個ごとと、[`App::flush`] を呼んだとき。
     /// - 記録を書くのは、依頼を実行するスレッド (制御側)。音声スレッドは触らない。
     ///
-    /// フォルダを使えなければ (作れない、ほかのアプリが使っている)、記録なしで動く ([`App::recovery_fault`])。
+    /// フォルダを使えなければ (作れない、aoto の記録のフォルダではない、ほかのアプリが使っている)、記録なしで動く
+    /// ([`App::protection`] が [`Protection::Off`] と、その理由を言う)。
     #[must_use]
     pub fn with_recovery(
         session: Session,
         recovery: &Path,
         publish: impl FnMut(&Document) + Send + 'static,
     ) -> Self {
-        Self::with_recovery_on(session, recovery, Box::new(Disk), publish)
+        Self::with_recovery_on(session, recovery, Disk, publish)
     }
 
-    /// [`App::with_recovery`] を、記録を読み書きするファイルシステム (`files`) を決めて行う。
-    /// テストが、失敗を差し込んだものや、操作を数えるものを渡す。
+    /// [`App::with_recovery`] を、ファイルシステム (`files`) を決めて行う: 記録の読み書きも、プロジェクトファイルの保存も、
+    /// これに頼む。テストが、失敗を差し込んだものや、操作を数えるものを渡す。
     #[must_use]
     pub fn with_recovery_on(
         session: Session,
         recovery: &Path,
-        files: Box<dyn Files + Send>,
+        files: impl Files + Clone + Send + 'static,
         publish: impl FnMut(&Document) + Send + 'static,
     ) -> Self {
-        let mut app = Self::opening(Document::unsaved(session), publish);
-        match Recovery::open(recovery, files) {
-            Ok(recovery) => app.recovery = Some(recovery),
-            Err(problem) => app.recovery_refused = Some(problem),
-        }
+        let mut app = Self::opening(Document::unsaved(session), NO_RECOVERY_FOLDER, publish);
+        app.recovery = Recovery::open(recovery, Box::new(files.clone()));
+        app.files = Box::new(files);
         app
     }
 
-    fn opening(document: Document, publish: impl FnMut(&Document) + Send + 'static) -> Self {
+    fn opening(
+        document: Document,
+        unprotected: &str,
+        publish: impl FnMut(&Document) + Send + 'static,
+    ) -> Self {
         let mut app = Self {
             document,
             sequence: 0,
             publish: Box::new(publish),
-            recovery: None,
-            recovery_refused: None,
+            recovery: Err(unprotected.to_owned()),
+            files: Box::new(Disk),
         };
         (app.publish)(&app.document);
         app
@@ -297,18 +361,22 @@ impl App {
     /// アプリ本体が、時間を決めて呼ぶ (編集が続かないあいだに電源が切れても、失われるのがその時間ぶんで済むように)。
     /// 書き出すものがなければ、何もしない。
     pub fn flush(&mut self) {
-        if let Some(recovery) = &mut self.recovery {
+        if let Ok(recovery) = &mut self.recovery {
             recovery.flush();
         }
     }
 
-    /// 復旧用の記録が、いま働いていない理由: フォルダを使えなかった、最後の編集を書き留められなかった。
-    /// 働いていれば `None`。
+    /// 保存していない編集が、いま復旧用の記録に書き留められているか ([`View::protection`])。
+    ///
+    /// 書き留められなくなったら (空きがない、など)、[`Protection::Degraded`] になり、記録が働いていると確かめ直せるまで
+    /// (いまの状態を、記録として新しく書き、ディスクに届かせるまで) 戻らない。
     #[must_use]
-    pub fn recovery_fault(&self) -> Option<&str> {
+    pub fn protection(&self) -> Protection {
         match &self.recovery {
-            Some(recovery) => recovery.fault(),
-            None => self.recovery_refused.as_deref(),
+            Ok(recovery) => recovery.protection(),
+            Err(reason) => Protection::Off {
+                reason: reason.clone(),
+            },
         }
     }
 
@@ -327,15 +395,19 @@ impl App {
                 .path()
                 .map(|path| path.to_string_lossy().into_owned()),
             dirty: self.document.dirty(),
-            recovery: self.recovery.as_ref().map_or_else(Vec::new, |recovery| {
-                recovery.recoverable(self.document.path())
-            }),
+            recovery: self.recovery.as_ref().map_or_else(
+                |_| Vec::new(),
+                |recovery| recovery.recoverable(self.document.path()),
+            ),
+            recovery_bytes: self.recovery.as_ref().map_or(0, Recovery::pending_bytes),
+            protection: self.protection(),
+            recovered: self.document.recovered().cloned(),
         }
     }
 
     /// 通った編集を、復旧用の記録に書き留める。
     fn journal(&mut self, entry: &Entry) {
-        if let Some(recovery) = &mut self.recovery {
+        if let Ok(recovery) = &mut self.recovery {
             let document = &self.document;
             recovery.note(document.id(), &document.origin(), document.session(), entry);
         }
@@ -343,23 +415,38 @@ impl App {
 
     /// いまの文書の記録を消す (保存した。新規・開くで、保存していない変更を捨てた)。`document` は、その文書の名前。
     fn forget_journal(&mut self, document: DocumentId) {
-        if let Some(recovery) = &mut self.recovery {
+        if let Ok(recovery) = &mut self.recovery {
             recovery.forget(document);
         }
     }
 
+    /// いまの文書の記録を、いまの状態と、いまのファイルから始め直す (置き換えは済んだが、書き出しを確かめられなかった保存のあと:
+    /// 記録の出どころを、ディスクにいまある中身に合わせる)。書けなければ、守りが弱まったと知らせる。
+    fn restart_journal(&mut self) {
+        if let Ok(recovery) = &mut self.recovery {
+            let document = &self.document;
+            let started = recovery.start(document.id(), &document.origin(), document.session());
+            if let Err(problem) = started {
+                recovery.keep_fault(problem);
+            }
+        }
+    }
+
     /// 前の起動が残した作業 `journal` を取り戻して、いまの文書にする。
+    ///
+    /// 順に進む: 記録を読む → いまのファイルと比べる → 取り戻した文書の記録を置く (ここまでの失敗は、何も変えない:
+    /// 置いたあとでフォルダを書き出せなかったら、置いたものを消す) → 文書を替える → 前の文書の記録と、取り戻した記録を消す。
+    /// 最後の後始末が失敗しても、取り戻したことは変わらない (消せなかった記録は、ディスクにも一覧にも残る。
+    /// 守りが弱まったことは [`View::protection`] に出る)。
     fn recover(&mut self, journal: DocumentId, force: bool) -> Result<(), Error> {
         let missing = || Error::NoSuchJournal { journal };
-        let recovery = self.recovery.as_mut().ok_or_else(missing)?;
+        let recovery = self.recovery.as_mut().map_err(|_| missing())?;
         let file = recovery.pending(journal).ok_or_else(missing)?;
         let recovered = aoto_file::recovery::read(file).map_err(FileError::from)?;
         // 記録が始まったときのファイルの中身が、いまもそこにあるか。まだ保存していなかった文書の記録は、比べる相手がない。
         let matches = match &recovered.origin.path {
             Some(path) => {
-                let found = aoto_file::save::resolve(path).and_then(|target| {
-                    Identity::of_file(&target).map_err(FileError::io_at(path))
-                })?;
+                let found = aoto_file::identity_at(path)?;
                 if found != recovered.origin.base && !force {
                     return Err(Error::JournalMismatch {
                         journal,
@@ -376,25 +463,33 @@ impl App {
         origin.saved = origin.saved.filter(|_| matches);
         recovery
             .start(next, &origin, &recovered.session)
-            .map_err(FileError::from)?;
+            .map_err(|problem| Error::NotJournalled { journal, problem })?;
         // ここから先は失敗しない。
-        self.document.recover(recovered, matches);
-        if let Some(recovery) = &mut self.recovery {
-            recovery.erase(replaced);
-            if let Err(error) = recovery.discard(journal) {
-                // 消せなかった記録は、一覧に残る (取り戻した文書の記録は、もう別にある)。
-                recovery.keep_fault(error.to_string());
-            }
+        self.document.recover(journal, recovered, matches);
+        recovery.erase(replaced);
+        if let Err(error) = recovery.discard(journal) {
+            recovery.keep_fault(error.to_string());
         }
         Ok(())
     }
 
     /// 前の起動が残した作業 `journal` を捨てる。
+    ///
+    /// 失敗は 2 種類。消せなかった: 記録は、ディスクにも一覧にも残る。消したが書き出しを確かめられなかった
+    /// ([`Error::is_not_durable`]): 記録は、ディスクにも一覧にもない。
     fn discard(&mut self, journal: DocumentId) -> Result<(), Error> {
         let missing = || Error::NoSuchJournal { journal };
-        let recovery = self.recovery.as_mut().ok_or_else(missing)?;
+        let recovery = self.recovery.as_mut().map_err(|_| missing())?;
         recovery.pending(journal).ok_or_else(missing)?;
         Ok(recovery.discard(journal).map_err(FileError::from)?)
+    }
+
+    /// 実行されたが、ディスクへの書き出しを確かめられなかった依頼の結果。状態は変わっているので、通し番号を進める。
+    fn applied_but_not_durable(&mut self, error: Error) -> Error {
+        if error.is_not_durable() {
+            self.sequence = self.sequence.saturating_add(1);
+        }
+        error
     }
 
     /// 依頼を実行し、そのあとの状態を返す。画面からも CLI からも、状態を変える操作はすべてここを通る。
@@ -407,6 +502,9 @@ impl App {
     ///
     /// 前提がいまと違うとき ([`Error::is_stale`])、コマンドが通らないとき ([`Error::Command`])、
     /// ファイルが読めない・書けないとき ([`Error::File`])。その場合、何も変わらず、`publish` も呼ばれない。
+    ///
+    /// [`Error::is_not_durable`] だけは別: 依頼は実行されていて (ファイルは置き換わった・記録は消えた)、
+    /// アプリの状態はディスクに合わせてあり、通し番号も進んでいる。
     pub fn execute(&mut self, request: &Request) -> Result<View, Error> {
         match request {
             Request::Show => {}
@@ -456,7 +554,21 @@ impl App {
                 expected,
             } => {
                 self.document.expect(*expected)?;
-                self.document.save(path.as_deref(), *overwrite)?;
+                let acknowledged = overwrite
+                    .as_ref()
+                    .map(|identity| Identity::from_parts(identity.bytes, &identity.sha256))
+                    .transpose()?;
+                let saved = self
+                    .document
+                    .save(&*self.files, path.as_deref(), acknowledged);
+                if let Err(error) = saved {
+                    let error = Error::from(error);
+                    if error.is_not_durable() {
+                        // ファイルは、もう新しい中身。保存済みとは言えないので、記録は続ける (出どころは、いまのファイル)。
+                        self.restart_journal();
+                    }
+                    return Err(self.applied_but_not_durable(error));
+                }
                 // 保存した変更は、もうファイルにある。
                 self.forget_journal(self.document.id());
             }
@@ -470,7 +582,9 @@ impl App {
             }
             Request::RecoveryDiscard { journal, expected } => {
                 self.document.expect(*expected)?;
-                self.discard(*journal)?;
+                if let Err(error) = self.discard(*journal) {
+                    return Err(self.applied_but_not_durable(error));
+                }
             }
         }
         // ここへ来るのは、依頼が通ったときだけ。
@@ -535,7 +649,8 @@ impl ProjectFile {
     pub fn execute(&self, request: &Request) -> Result<ProjectView, Error> {
         let path = self.path();
         let run = |session: Session| -> Result<Session, Error> {
-            let mut app = App::opening(Document::on_file(self, session), |_| {});
+            let mut app =
+                App::opening(Document::on_file(self, session), NO_RECOVERY_FOLDER, |_| {});
             app.execute(request)?;
             Ok(app.document.into_session())
         };
@@ -566,6 +681,9 @@ pub fn response(result: &Result<View, Error>) -> Response {
             document: view.document,
             sequence: view.sequence,
             recovery: view.recovery.clone(),
+            recovery_bytes: view.recovery_bytes,
+            protection: view.protection.clone(),
+            recovered: view.recovered.clone(),
         }),
         Err(error) => Response::Error(failure(error)),
     }
@@ -577,7 +695,12 @@ fn failure(error: &Error) -> Failure {
     if error.is_stale() {
         Failure::Stale { message }
     } else if error.is_conflict() {
-        Failure::Conflict { message }
+        Failure::Conflict {
+            message,
+            found: error.found(),
+        }
+    } else if error.is_not_durable() {
+        Failure::NotDurable { message }
     } else if error.is_locked() {
         Failure::Locked { message }
     } else {

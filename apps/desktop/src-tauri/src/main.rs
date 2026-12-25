@@ -6,6 +6,7 @@ mod audio;
 #[cfg(test)]
 mod tests;
 
+use std::ffi::OsString;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -14,7 +15,7 @@ use std::time::Duration;
 
 use aoto_app::App;
 use aoto_core::Session;
-use aoto_ipc::{ExternalChange, Refusal, Request, RequestClass, View};
+use aoto_ipc::{ExternalChange, Protection, Refusal, Request, RequestClass, View};
 use tauri::{Emitter, Manager};
 
 struct AppState {
@@ -25,12 +26,17 @@ impl AppState {
     /// `session` を開いた状態から始める。音声スレッドへ渡すのは、ここで `App` につなぐ `feed` の 1 か所だけ:
     /// 変更が通るたびに、世代・プロジェクト・再生の状態を 1 つの計画にまとめて送る。
     ///
-    /// `recovery` は、保存していない編集を書き留めるフォルダ (`App::with_recovery`)。なければ、書き留めない。
-    fn starting_from(session: Session, mut feed: audio::Feed, recovery: Option<&Path>) -> Self {
+    /// `recovery` は、保存していない編集を書き留めるフォルダ (`App::with_recovery`)。決められなかったのなら、その理由:
+    /// 書き留めずに動き、どの答えにも、その理由つきで「書き留めていない」と出る (`View.protection`)。
+    fn starting_from(
+        session: Session,
+        mut feed: audio::Feed,
+        recovery: Result<&Path, &str>,
+    ) -> Self {
         let publish = move |document: &aoto_app::Document| feed.publish(document);
         let app = match recovery {
-            Some(recovery) => App::with_recovery(session, recovery, publish),
-            None => App::new(session, publish),
+            Ok(recovery) => App::with_recovery(session, recovery, publish),
+            Err(reason) => App::unprotected(session, reason, publish),
         };
         Self {
             app: Mutex::new(app),
@@ -50,35 +56,56 @@ impl AppState {
 const JOURNAL_FLUSH_INTERVAL: Duration = Duration::from_secs(2);
 
 /// 復旧用の記録を置くフォルダ: アプリの状態を置く場所の下 (プロジェクトファイルの隣ではない)。
-/// `AOTO_RECOVERY` で上書きできる。決められなければ (`HOME` がない)、記録なしで動く。
-fn recovery_dir() -> Option<PathBuf> {
-    std::env::var_os("AOTO_RECOVERY")
-        .map(PathBuf::from)
-        .or_else(|| {
-            let home = PathBuf::from(std::env::var_os("HOME")?);
-            Some(home.join("Library/Application Support/dev.aoto.app/recovery"))
-        })
+/// `AOTO_RECOVERY` (aoto の記録だけを置くフォルダ) で上書きできる。決められなければ、その理由。
+fn recovery_dir() -> Result<PathBuf, String> {
+    recovery_dir_from(std::env::var_os("AOTO_RECOVERY"), std::env::var_os("HOME"))
 }
 
-/// 復旧用の記録を、決まった間隔でディスクへ書き出し続ける。記録が働かなくなったら (働き始めたら)、1 度だけ知らせる。
+fn recovery_dir_from(chosen: Option<OsString>, home: Option<OsString>) -> Result<PathBuf, String> {
+    let absolute = |name: &str, value: OsString| {
+        let path = PathBuf::from(value);
+        if path.is_absolute() {
+            Ok(path)
+        } else {
+            Err(format!(
+                "{name} is \"{}\", which is not an absolute path",
+                path.display()
+            ))
+        }
+    };
+    match (chosen, home) {
+        (Some(chosen), _) => absolute("AOTO_RECOVERY", chosen),
+        (None, Some(home)) => Ok(absolute("HOME", home)?
+            .join("Library/Application Support/dev.aoto.app/recovery")),
+        (None, None) => Err(
+            "HOME is not set, so there is no place for the recovery folder (set AOTO_RECOVERY to choose one)"
+                .to_owned(),
+        ),
+    }
+}
+
+/// 復旧用の記録を、決まった間隔でディスクへ書き出し続ける。守りの状態が変わったら、そのたびに 1 度だけ知らせる
+/// (画面と CLI には、どの答えにも状態が出る: `View.protection`)。
 fn keep_the_journal_flushed(handle: tauri::AppHandle) {
     std::thread::spawn(move || {
-        let mut told: Option<String> = None;
+        let mut told = Protection::Protected;
         loop {
-            let fault = {
+            let now = {
                 let state = handle.state::<AppState>();
                 let mut app = state.app();
                 app.flush();
-                app.recovery_fault().map(str::to_owned)
+                app.protection()
             };
-            if fault != told {
-                match &fault {
-                    Some(fault) => report(format_args!(
-                        "unsaved work is not being journalled: {fault}"
-                    )),
-                    None => report(format_args!("unsaved work is journalled again")),
+            if now != told {
+                match &now {
+                    Protection::Protected => {
+                        report(format_args!("unsaved work is journalled again"));
+                    }
+                    Protection::Degraded { reason } | Protection::Off { reason } => report(
+                        format_args!("unsaved work is not being journalled: {reason}"),
+                    ),
                 }
-                told = fault;
+                told = now;
             }
             std::thread::sleep(JOURNAL_FLUSH_INTERVAL);
         }
@@ -146,7 +173,11 @@ fn main() -> ExitCode {
     // 文書を開いてから、デバイスを開く (待たない)。最初の計画は仮のレートで作り、デバイスのレートが
     // 分かったときに違っていれば、音声用スレッドがいまの文書を送り直させる。
     let (feed, output) = audio::feed();
-    let state = AppState::starting_from(Session::demo(), feed, recovery_dir().as_deref());
+    let state = AppState::starting_from(
+        Session::demo(),
+        feed,
+        recovery_dir().as_deref().map_err(String::as_str),
+    );
 
     let result = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
