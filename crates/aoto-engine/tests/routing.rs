@@ -815,6 +815,7 @@ fn a_removed_late_device_no_longer_counts_in_the_tail() {
         &[
             insert(1, 7, DeviceKind::Saturator),
             set(1, 7, ParamId::SatDriveDb, 36.0),
+            set(1, 7, ParamId::SatMix, 1.0),
         ],
     );
     let run = |first: &Session| {
