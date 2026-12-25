@@ -552,7 +552,7 @@ fn resonant_solo(pitch: u8) -> Session {
 #[test]
 fn another_document_with_the_same_ids_sounds_as_if_nothing_had_played_before() {
     const BEFORE: usize = 5000;
-    // 切り替えた先のノートは、次の回の頭 (4 拍 = 96000 フレーム) で発音する。そこを過ぎるまで鳴らす。
+    // 次の回の頭 (4 拍 = 96000 フレーム) を過ぎるまで鳴らす。
     const AFTER: usize = 100_000;
     let (low, high) = (resonant_solo(36), resonant_solo(72));
     assert_eq!(low.runtime().playing(), high.runtime().playing());
@@ -567,16 +567,8 @@ fn another_document_with_the_same_ids_sounds_as_if_nothing_had_played_before() {
     let mut switched = vec![0.0f32; AFTER * 2];
     engine.render_project(second, high.project(), high.runtime(), &mut switched);
 
-    // 同じ時間だけ何も鳴らさずにいたエンジンで、high を鳴らしたとき (再生位置は続く)。
-    // 何も鳴らさないあいだも、曲は動いている (止めたのはトラックだけ)。
-    let mut quiet = high.clone();
-    quiet
-        .dispatch(&Command::TrackStop { track: 1.into() })
-        .expect("stop");
+    // 何も鳴らしていないエンジンで、high を頭から鳴らしたとき (再生位置も、前の文書から引き継がない)。
     let mut fresh = Engine::new(SR);
-    let mut silence = vec![0.0f32; BEFORE * 2];
-    fresh.render_project(second, high.project(), quiet.runtime(), &mut silence);
-    assert!(silence.iter().all(|x| *x == 0.0));
     let mut expected = vec![0.0f32; AFTER * 2];
     fresh.render_project(second, high.project(), high.runtime(), &mut expected);
     assert!(expected.iter().any(|x| *x != 0.0));
@@ -704,13 +696,14 @@ fn one_note_at_beat_one() -> Session {
     session
 }
 
-/// 別のサンプルレートのエンジンが止まった位置から続ける ([`Engine::locate_beats`]): 止まる直前のフレームで発音した
+/// 別のサンプルレートのエンジンが止まった位置から続ける ([`Engine::resume`]): 止まる直前のフレームで発音した
 /// ノートは、続きでは「もう鳴っているノート」で、頭から鳴らし直さない。続きの音は、新しいレートで頭から鳴らした
 /// ものの、発音から 1 フレームたったところと同じ (発音からの時間で決まる音なので)。
 #[test]
 fn continuing_from_a_beat_position_does_not_fire_again_what_already_fired() {
     use aoto_core::SampleFrame;
     use aoto_engine::plan::RenderPlan;
+    use aoto_engine::transport::Resume;
 
     let session = one_note_at_beat_one();
     let plan =
@@ -721,7 +714,9 @@ fn continuing_from_a_beat_position_does_not_fire_again_what_already_fired() {
     let mut heard = vec![0.0f32; 24_001 * 2];
     old.render(&plan(48_000), &mut heard);
     assert!(heard[..24_000 * 2].iter().all(|sample| *sample == 0.0));
-    let stopped = old.beat_position().expect("a clock");
+    let from = old.resume_point().expect("a plan was applied");
+    let stopped = from.position;
+    assert_eq!(old.beat_position(), Some(stopped));
     assert_eq!(
         stopped.beats().ticks(),
         aoto_core::TICKS_PER_BEAT + aoto_core::TICKS_PER_BEAT / 24_000
@@ -729,7 +724,10 @@ fn continuing_from_a_beat_position_does_not_fire_again_what_already_fired() {
 
     // 44.1 kHz で続ける。まだ鳴らしていなくても、位置は、渡したもの。
     let mut new = Engine::new(44_100);
-    new.locate_beats(SampleFrame::new(22_051), stopped);
+    new.resume(&Resume {
+        frame: SampleFrame::new(22_051),
+        ..from
+    });
     assert_eq!(new.beat_position(), Some(stopped));
     let mut continued = vec![0.0f32; 64 * 2];
     new.render(&plan(44_100), &mut continued);
@@ -770,7 +768,10 @@ fn continuing_from_a_beat_position_does_not_fire_again_what_already_fired() {
         44_100,
     );
     let mut retimed = Engine::new(44_100);
-    retimed.locate_beats(SampleFrame::new(5), stopped);
+    retimed.resume(&Resume {
+        frame: SampleFrame::new(5),
+        ..from
+    });
     retimed.render(&slow, &mut [0.0f32; 0]);
     assert_eq!(
         retimed.beat_position().map(aoto_core::BeatPosition::beats),

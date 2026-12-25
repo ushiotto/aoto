@@ -634,6 +634,7 @@ impl TempoMap {
                 frame: previous.first_frame_reaching(change.at.0, frames_per_span),
                 ticks_per_span: change.bpm.ticks_per_span(),
                 remainder: 0,
+                behind: 0,
             };
             tail.push(segment);
             previous = segment;
@@ -649,6 +650,9 @@ impl TempoMap {
 
 /// テンポが一定の区間。`frame` の頭で拍が `tick + remainder / frames_per_span` になり、そこから
 /// `frames_per_span` フレームごとに `ticks_per_span` tick 進む。
+///
+/// `behind` があれば、本当の位置は区間の頭より `behind / frames_per_span` tick だけ手前にいて、追いつくまでは
+/// `tick` にとどまる (ループを折り返したフレーム: [`TempoClock::wrap`])。`remainder` と `behind` の、どちらかは 0。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct Segment {
     tick: u64,
@@ -657,12 +661,25 @@ struct Segment {
     /// `frame` の頭での、tick に満たない端数 (`frames_per_span` 分のいくつか)。`frames_per_span` より小さい。
     /// [`TempoMap`] の区間は拍がフレームにそろうので 0。[`TempoClock::retempo`] は、ここに端数を持ち越す。
     remainder: u64,
+    /// `frame` の頭で、`tick` に足りないぶん (`frames_per_span` 分のいくつか)。
+    behind: u64,
 }
 
 impl Segment {
     /// 区間の頭から `frames` フレーム進んだところの、区間の頭の tick から数えた拍 (`frames_per_span` 分のいくつか)。
     fn progress(&self, frames: u64) -> u128 {
+        self.unbounded(frames)
+            .saturating_sub(u128::from(self.behind))
+    }
+
+    /// [`progress`](Self::progress) に、`behind` を足した値 (`behind` を引く前)。
+    fn unbounded(&self, frames: u64) -> u128 {
         u128::from(frames) * u128::from(self.ticks_per_span) + u128::from(self.remainder)
+    }
+
+    /// 本当の位置が `tick` に追いつくまでの、区間の頭からのフレーム数 (`behind` がなければ 0)。
+    fn frames_to_catch_up(&self) -> u64 {
+        saturate(u128::from(self.behind).div_ceil(u128::from(self.ticks_per_span)))
     }
 
     /// `frame` (この区間の中) の拍。端数は切り捨てる。
@@ -675,16 +692,20 @@ impl Segment {
     fn frame_at(&self, tick: u64, frames_per_span: u64) -> u64 {
         let ticks = u128::from(tick.saturating_sub(self.tick));
         // remainder < frames_per_span なので、引いても 0 より大きい。
-        let frames = ((ticks + 1) * u128::from(frames_per_span) - u128::from(self.remainder))
-            .div_ceil(u128::from(self.ticks_per_span))
-            .saturating_sub(1);
+        let frames = ((ticks + 1) * u128::from(frames_per_span) + u128::from(self.behind)
+            - u128::from(self.remainder))
+        .div_ceil(u128::from(self.ticks_per_span))
+        .saturating_sub(1);
         self.frame.saturating_add(saturate(frames))
     }
 
     /// `ticks_at(f) >= tick` を満たす最初のフレーム `f`。次の区間はここから始まる。
     fn first_frame_reaching(&self, tick: u64, frames_per_span: u64) -> u64 {
         let ticks = u128::from(tick.saturating_sub(self.tick));
-        let frames = (ticks * u128::from(frames_per_span))
+        if ticks == 0 {
+            return self.frame;
+        }
+        let frames = (ticks * u128::from(frames_per_span) + u128::from(self.behind))
             .saturating_sub(u128::from(self.remainder))
             .div_ceil(u128::from(self.ticks_per_span));
         self.frame.saturating_add(saturate(frames))
@@ -694,10 +715,14 @@ impl Segment {
     /// この区間のテンポが、頭より前にも続いていたものとして数える。
     fn frames_before(&self, tick: u64, frames_per_span: u64) -> u64 {
         let ticks = u128::from(self.tick.saturating_sub(tick));
-        let frames = (ticks.saturating_sub(1) * u128::from(frames_per_span)
-            + u128::from(self.remainder))
-            / u128::from(self.ticks_per_span);
-        saturate(frames).saturating_add(1)
+        let distance =
+            ticks.saturating_sub(1) * u128::from(frames_per_span) + u128::from(self.remainder);
+        // 本当の位置が頭より手前にいれば、そのぶん近い (同じフレームに来るなら 0)。
+        distance
+            .checked_sub(u128::from(self.behind))
+            .map_or(0, |distance| {
+                saturate(distance / u128::from(self.ticks_per_span)).saturating_add(1)
+            })
     }
 }
 
@@ -731,6 +756,7 @@ impl TempoClock {
                 frame: 0,
                 ticks_per_span: bpm.ticks_per_span(),
                 remainder: 0,
+                behind: 0,
             },
             tail: Vec::new(),
         }
@@ -792,6 +818,33 @@ impl TempoClock {
             frame,
             ticks_per_span: bpm.ticks_per_span(),
             remainder: saturate(progress % span),
+            behind: saturate(
+                u128::from(current.behind).saturating_sub(current.unbounded(frame - current.frame)),
+            ),
+        };
+        self.tail.clear();
+    }
+
+    /// 拍 `from` を含むフレーム `at` ([`frame_at`](Self::frame_at)`(from)`) で、拍 `to` へ折り返す。
+    ///
+    /// `at` の頭は `to` になり (`to` ちょうどのイベントは、このフレームで起きる)、次のフレームからは、折り返さずに進んだ
+    /// 位置から `from - to` を引いた値ちょうど: `at` の頭が `from` に届いていなかったぶんを、次のフレームで差し引く。
+    /// だから、何度折り返しても、1 周はちょうど `from - to` で、端数を捨てて早くなることがない。
+    /// メモリを確保しないので、音声スレッドから呼べる。
+    pub fn wrap(&mut self, at: SampleFrame, from: Beats, to: Beats) {
+        let count = self.tail.partition_point(|segment| segment.frame <= at.0);
+        let current = *self.segment(count);
+        let span = u128::from(self.frames_per_span);
+        let here =
+            u128::from(current.tick) * span + current.unbounded(at.0.saturating_sub(current.frame));
+        let edge = u128::from(from.0) * span + u128::from(current.behind);
+        self.head = Segment {
+            tick: to.0,
+            frame: at.0,
+            ticks_per_span: current.ticks_per_span,
+            // at が from を含むので、過ぎているのは 1 tick 未満、足りないのは 1 フレームぶん以下。
+            remainder: saturate(here.saturating_sub(edge)),
+            behind: saturate(edge.saturating_sub(here)),
         };
         self.tail.clear();
     }
@@ -945,6 +998,19 @@ impl BeatsFrom<'_> {
             self.step_ticks = 0;
             self.step_remainder = 0;
             self.segment_end = segment.frame;
+            return;
+        }
+        let caught_up = segment.frame.saturating_add(segment.frames_to_catch_up());
+        if self.frame < caught_up {
+            // 折り返したフレーム ([`TempoClock::wrap`]): 本当の位置が追いつくまで、頭の拍にとどまる。
+            self.tick = segment.tick;
+            self.remainder = 0;
+            self.step_ticks = 0;
+            self.step_remainder = 0;
+            self.segment_end = clock
+                .tail
+                .get(count)
+                .map_or(caught_up, |next| next.frame.min(caught_up));
             return;
         }
         let span = u128::from(clock.frames_per_span);

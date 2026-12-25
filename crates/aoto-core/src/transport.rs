@@ -27,6 +27,12 @@ pub const MAX_SONG_BEATS: f64 = 1_000_000.0;
 /// どのテンポ・サンプルレートでも 120 フレーム以上 (999 BPM・8 kHz で 120.1 フレーム) なので、
 /// 128 フレームのブロックに入る折り返しは 2 回まで。
 pub const MIN_LOOP_BEATS: f64 = 0.25;
+/// [`MIN_LOOP_BEATS`] を、時計の tick で。長さは、いつもこの整数で比べる。
+const MIN_LOOP_TICKS: u64 = TICKS_PER_BEAT / 4;
+const _: () = assert!(
+    MIN_LOOP_TICKS as f64 == MIN_LOOP_BEATS * TICKS_PER_BEAT as f64,
+    "MIN_LOOP_TICKS と MIN_LOOP_BEATS が、別の長さになっています"
+);
 /// カウントインの小節数の上限。
 pub const MAX_COUNT_IN_BARS: u8 = 4;
 /// メトロノームの音量の範囲 (dB)。
@@ -236,10 +242,7 @@ impl Span {
     /// 範囲を tick で。値が範囲の決まり ([`check_span`]) を満たしていなければ `None`。
     #[must_use]
     pub fn beats(&self) -> Option<BeatRange> {
-        check_span(self.start, self.end).ok()?;
-        let start = Beats::from_f64(self.start).ok()?;
-        let end = Beats::from_f64(self.end).ok()?;
-        BeatRange::new(start, end).ok()
+        check_span(self.start, self.end).ok()
     }
 
     /// 使うことになっていれば、範囲を tick で。
@@ -249,12 +252,14 @@ impl Span {
     }
 }
 
-/// 範囲 `[start, end)` (拍) が、ループ・パンチの範囲として通るか。
+/// 範囲 `[start, end)` (拍) が、ループ・パンチの範囲として通るなら、それを tick で。
+///
+/// 前後と長さは、時計の tick (整数) で比べる。小数の拍で引き算すると、ちょうど下限の長さの範囲が、誤差で断られる。
 ///
 /// # Errors
 ///
 /// 数でない・負・[`MAX_SONG_BEATS`] を超える位置、終わりが始まり以下の範囲、[`MIN_LOOP_BEATS`] より短い範囲。
-pub(crate) fn check_span(start: f64, end: f64) -> Result<(), CommandError> {
+pub(crate) fn check_span(start: f64, end: f64) -> Result<BeatRange, CommandError> {
     let invalid = |problem: String| Err(CommandError::InvalidValue(problem));
     let on_the_song = |beats: f64| {
         beats.is_finite() && beats.is_sign_positive() && (0.0..=MAX_SONG_BEATS).contains(&beats)
@@ -264,15 +269,19 @@ pub(crate) fn check_span(start: f64, end: f64) -> Result<(), CommandError> {
             "a range must lie between 0 and {MAX_SONG_BEATS} beats"
         ));
     }
-    if end <= start {
-        return invalid("a range must end after it starts".to_owned());
-    }
-    if end - start < MIN_LOOP_BEATS {
+    let ticks =
+        |beats: f64| Beats::from_f64(beats).map_err(|e| CommandError::InvalidValue(e.to_string()));
+    let (start, end) = (ticks(start)?, ticks(end)?);
+    let range = match BeatRange::new(start, end) {
+        Ok(range) if !range.is_empty() => range,
+        _ => return invalid("a range must end after it starts".to_owned()),
+    };
+    if end.ticks() - start.ticks() < MIN_LOOP_TICKS {
         return invalid(format!(
             "a range must be at least {MIN_LOOP_BEATS} beats long"
         ));
     }
-    Ok(())
+    Ok(range)
 }
 
 /// メトロノームの設定。
@@ -423,8 +432,10 @@ impl PunchWindow {
 
 /// 再生の状態に入る、トランスポートの状態。再生のコマンドで変える (Undo・revision・保存の対象外)。
 ///
-/// 世代は、起きるたびに 1 増える数。音声エンジンは、最後に見た世代を自分で持ち、違っていれば「あいだに起きた」と分かる
-/// (停止 → 開始が、2 回のコールバックのあいだに続けて通っても、失われない)。
+/// 音声エンジンに届くのは、2 回のコールバックのあいだに通った状態のうち、**最後の 1 つだけ**。だから、起きたことは
+/// 「前の状態との差」ではなく、この 1 つと、エンジンが最後に当てたものから分かる形で持つ:
+/// 世代 (起きるたびに 1 増える数) と、いまの再生がどう始まったか。
+/// 停止の世代が同じで、どちらも再生中なら、同じ再生が続いている。違えば、あいだに止まっている。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
 pub struct TransportState {
@@ -438,9 +449,12 @@ pub struct TransportState {
     /// 頭出しの世代。
     #[cfg_attr(feature = "ts", ts(type = "number"))]
     pub(crate) seeks: u64,
-    /// カウントインつきの開始の世代 (止まっているときの `transport-start` で、カウントインが 1 小節以上のとき 1 増える)。
+    /// 停止の世代 (再生中の停止で 1 増える)。
     #[cfg_attr(feature = "ts", ts(type = "number"))]
-    pub(crate) count_ins: u64,
+    pub(crate) stops: u64,
+    /// いまの再生が、カウントインつきで始まったか (止まっているときの `transport-start` で、カウントインが 1 小節以上)。
+    /// 止まっているあいだは偽。
+    pub(crate) counted_in: bool,
 }
 
 impl TransportState {
@@ -465,14 +479,19 @@ impl TransportState {
     }
 
     #[must_use]
-    pub const fn count_ins(&self) -> u64 {
-        self.count_ins
+    pub const fn stops(&self) -> u64 {
+        self.stops
+    }
+
+    #[must_use]
+    pub const fn counted_in(&self) -> bool {
+        self.counted_in
     }
 
     /// 再生を始める。`count_in` なら、カウントインつき。
     pub(crate) const fn start(&mut self, count_in: bool) {
-        if count_in && !self.playing {
-            self.count_ins = self.count_ins.saturating_add(1);
+        if !self.playing {
+            self.counted_in = count_in;
         }
         self.playing = true;
         self.starts = self.starts.saturating_add(1);
@@ -489,6 +508,8 @@ impl TransportState {
     pub(crate) const fn stop(&mut self) {
         if self.playing {
             self.playing = false;
+            self.counted_in = false;
+            self.stops = self.stops.saturating_add(1);
         } else {
             self.seek(Beats::ZERO);
         }

@@ -609,7 +609,9 @@ pub struct RenderPlan {
 /// 計画の印。作るたびに違う値になる (写し [`Clone`] は、中身が同じなので同じ印)。
 ///
 /// 同じ印の計画は、中身が同じ。印が違っても中身が同じことはある (エンジンは、そのとき中身を比べる)。
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+///
+/// あとから作った計画の印ほど大きい (制御側は、送った計画かそれより新しいものが当たったことを、大小で確かめる)。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct Stamp(u64);
 
 /// 次の印。数えるだけで、待たない (ロックではない)。計画を作るのは制御側。
@@ -618,6 +620,17 @@ static NEXT_STAMP: AtomicU64 = AtomicU64::new(0);
 impl Stamp {
     fn next() -> Self {
         Self(NEXT_STAMP.fetch_add(1, Ordering::Relaxed))
+    }
+
+    /// 数として (音声スレッドが、原子変数で書くため)。[`from_raw`](Self::from_raw) で戻る。
+    #[must_use]
+    pub const fn to_raw(self) -> u64 {
+        self.0
+    }
+
+    #[must_use]
+    pub const fn from_raw(raw: u64) -> Self {
+        Self(raw)
     }
 }
 
@@ -686,14 +699,19 @@ impl RenderPlan {
         &self.transport
     }
 
-    /// 書き出し用の計画 (印は新しくなる): 止めてあっても、命じた位置から再生する。メトロノームは、`click` のときだけ
-    /// 入れる (プロジェクトの設定で切ってあっても、入れる)。カウントインは入らない: 書き出しは、いつも新しいエンジンでする
-    /// (初めて計画を受け取ったエンジンは、それより前に起きた開始を数えない。`Transport::adopt`)。
+    /// 書き出し用の計画 (印は新しくなる): 曲の頭 (拍 0) から再生する。再生の状態のうち、停止・頭出し・カウントインは
+    /// 捨てる (起動中のアプリの再生位置は、書き出しに影響しない)。メトロノームは、`click` のときだけ
+    /// 入れる (プロジェクトの設定で切ってあっても、入れる)。
     #[must_use]
     pub fn for_export(mut self, click: bool) -> Self {
         self.stamp = Stamp::next();
-        self.transport.playing = true;
-        self.transport.click = click;
+        self.transport = TransportPlan {
+            loop_range: self.transport.loop_range,
+            signature: self.transport.signature,
+            click,
+            click_gain: self.transport.click_gain,
+            ..TransportPlan::PLAYING
+        };
         self
     }
 
@@ -819,7 +837,8 @@ impl Planner {
             origin: state.position(),
             starts: state.starts(),
             seeks: state.seeks(),
-            count_ins: state.count_ins(),
+            stops: state.stops(),
+            counted_in: state.counted_in(),
             loop_range: settings.loop_range.active(),
             signature: settings.time_signature,
             click: settings.metronome.enabled,

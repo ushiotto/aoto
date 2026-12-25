@@ -307,7 +307,7 @@ fn start_stop_and_seek_mean_what_the_design_says() {
         },
     );
     let launched = state(&session);
-    assert!(launched.playing() && launched.starts() == 1 && launched.count_ins() == 0);
+    assert!(launched.playing() && launched.starts() == 1 && !launched.counted_in());
     run(&mut session, Command::SceneLaunch { scene: 2.into() });
     assert_eq!(state(&session), launched);
     // 起動の世代は、起動のたびに進む (同じクリップの起動し直しが分かる)。
@@ -359,17 +359,19 @@ fn start_stop_and_seek_mean_what_the_design_says() {
         (Beats::ZERO, 3)
     );
 
-    // カウントインの世代は、止まっているところからの開始で、小節数が 1 以上のときだけ進む。
+    // カウントインつきなのは、止まっているところからの開始で、小節数が 1 以上のときだけ。止めれば、消える。
     run(&mut session, Command::TransportStart);
-    assert_eq!(state(&session).count_ins(), 0);
+    assert!(!state(&session).counted_in());
+    let stops = state(&session).stops();
     run(&mut session, Command::TransportStop);
+    assert_eq!(state(&session).stops(), stops + 1);
     session
         .dispatch(&Command::CountInSet { bars: 2 })
         .expect("count-in");
     run(&mut session, Command::TransportStart);
-    assert_eq!(state(&session).count_ins(), 1);
+    assert!(state(&session).counted_in());
     run(&mut session, Command::TransportStart);
-    assert_eq!(state(&session).count_ins(), 1);
+    assert!(state(&session).counted_in());
     // 止めたトラックだけが止まる (トランスポートは動いたまま)。
     run(&mut session, Command::TrackStop { track: 1.into() });
     assert!(state(&session).playing());

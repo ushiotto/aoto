@@ -804,3 +804,56 @@ proptest! {
         prop_assert!(behind <= ahead && ahead - behind <= 1);
     }
 }
+
+proptest! {
+    /// 折り返し ([`TempoClock::wrap`]) を何度くり返しても、位置は「折り返さずに進んだ位置から、周の長さを周の数だけ
+    /// 引いたもの」ちょうど (折り返したフレームの頭だけは、範囲の始まりにとどまる)。逆変換も、続いたフレームの拍も、
+    /// 同じ時計。途中でテンポを変えても同じ。
+    #[test]
+    fn wrapping_any_number_of_times_never_drifts(
+        hz in prop::sample::select(RATES.to_vec()),
+        micro in micro_bpm(),
+        next in micro_bpm(),
+        start in 0u64..TICKS_PER_BEAT * 3,
+        length in TICKS_PER_BEAT / 4..TICKS_PER_BEAT * 2,
+        laps in 1usize..60,
+        retempo_at in 0usize..60,
+        probe in 0u64..64,
+    ) {
+        let span = 60_000_000 * u128::from(hz);
+        let speed = |micro: u32| u128::from(TICKS_PER_BEAT) * u128::from(micro);
+        let (from, to) = (Beats::from_ticks(start + length), Beats::from_ticks(start));
+        let mut clock = TempoClock::anchored(
+            from_micro(micro), rate(hz), SampleFrame::ZERO, aoto_core::BeatPosition::new(to, 0),
+        );
+        // 始まりから数えた、折り返さない位置 (span 分のいくつか) と、そのフレーム、いまの速さ。
+        let (mut walked, mut frame, mut now) = (0u128, 0u64, micro);
+        for lap in 1..=laps {
+            let at = clock.frame_at(from);
+            clock.wrap(at, from, to);
+            walked += u128::from(at.get() - frame) * speed(now);
+            frame = at.get();
+            prop_assert_eq!(clock.beats_at(at), to);
+            if lap == retempo_at {
+                clock.retempo(at, from_micro(next));
+                now = next;
+            }
+            let gone = lap as u128 * u128::from(length) * span;
+            let first = at.saturating_add(probe);
+            for (offset, beats) in (probe..).zip(clock.beats_from(first).take(4)) {
+                let here = at.saturating_add(offset);
+                let exact = (walked + u128::from(offset) * speed(now)).saturating_sub(gone);
+                let ticks = u64::try_from(exact / span).expect("fits");
+                prop_assert_eq!(clock.beats_at(here), Beats::from_ticks(start + ticks));
+                prop_assert_eq!(beats, clock.beats_at(here));
+                let fraction = u64::try_from(((exact % span) << 64) / span).expect("fits");
+                prop_assert_eq!(clock.position_at(here).fraction(), fraction);
+                // 逆: その拍を含む最後のフレーム。
+                let found = clock.frame_at(clock.beats_at(here));
+                prop_assert!(found >= here);
+                prop_assert_eq!(clock.beats_at(found), clock.beats_at(here));
+                prop_assert!(clock.beats_at(found.saturating_add(1)) > clock.beats_at(here));
+            }
+        }
+    }
+}
