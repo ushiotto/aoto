@@ -20,6 +20,8 @@ serde_json.workspace = true
 tauri-plugin-dialog = "2"
 
 [dev-dependencies]
+# 読み込んだ音が計画に入ったことを確かめる。
+aoto-pcm.workspace = true
 assert_no_alloc = "1"
 aoto-ipc = { workspace = true, features = ["proptest"] }
 proptest = "1"

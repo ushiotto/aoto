@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use aoto_app::Work;
 use aoto_core::Command;
-use aoto_ipc::{Expected, FailureKind, Job, JobKind, JobState, Request};
+use aoto_ipc::{Expected, FailureKind, Job, JobKind, JobState, Request, SampleStatus};
 
 use super::jobs::{Feed, From, Told};
 use super::tests::{dispatch, handle, state};
@@ -254,4 +254,56 @@ fn the_preparation_does_not_need_the_app_lock() {
         assert!(matches!(told.join().expect("join"), Told::Ended(_)));
     });
     assert_eq!(bench.assets(), 1);
+}
+
+/// 選んだサンプルは、別のスレッドで読まれて、計画に入る。読んでいるあいだも、依頼は通り、取り込みの仕事も進む。
+#[test]
+fn a_chosen_sample_reaches_the_audio_thread_after_it_was_read_elsewhere() {
+    let dir = std::env::temp_dir().join(format!("aoto-loads-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).expect("dir");
+    let mut loud = wav(1000);
+    loud[44..].fill(64);
+    std::fs::write(dir.join("kick.wav"), loud).expect("wav");
+    let (state, mut output) = state();
+    let (state, works) = state.with_jobs();
+    let (state, loads) = state.with_loads();
+    let bench = Bench { dir, state, works };
+    handle(&bench.state, &bench.save("song.aoto")).expect("save");
+    handle(&bench.state, &bench.import()).expect("begin");
+    bench.state.work_through(bench.work());
+    assert!(loads.try_recv().is_err(), "使っていない音は読まない");
+    let choose = Command::TrackSetSample {
+        track: 1.into(),
+        asset: 1.into(),
+    };
+    let view = handle(&bench.state, &dispatch(choose)).expect("choose");
+    assert_eq!(view.samples[0].state, SampleStatus::Loading);
+    let silent = output.latest().expect("a plan");
+    // 読み終わる前でも、ほかの依頼と仕事は進む。
+    let load = loads.try_recv().expect("a load");
+    handle(&bench.state, &bench.import()).expect("a job during the load");
+    bench.state.work_through(bench.work());
+    let view = bench.state.load_through(load).expect("loaded");
+    assert_eq!(view.samples[0].state, SampleStatus::Ready);
+    let sounding = output.latest().expect("a plan");
+    assert_ne!(sounding, silent);
+    let expected = |samples: &aoto_pcm::Samples| {
+        let (project, runtime) = (&view.project, &view.runtime);
+        aoto_engine::plan::RenderPlan::with_samples(
+            sounding.generation(),
+            project,
+            runtime,
+            samples,
+            48_000,
+        )
+    };
+    assert_eq!(sounding, expected(bench.state.app().document().samples()));
+    // 出力を開き直しても、読み直さずに鳴る。
+    handle(&bench.state, &Request::audio_restart()).expect("restart");
+    assert!(loads.try_recv().is_err());
+    assert_eq!(
+        output.latest().expect("a plan"),
+        expected(bench.state.app().document().samples())
+    );
 }

@@ -180,6 +180,7 @@ dependencies = [
  "aoto-core",
  "aoto-engine",
  "aoto-ipc",
+ "aoto-pcm",
  "assert_no_alloc",
  "cpal",
  "proptest",
