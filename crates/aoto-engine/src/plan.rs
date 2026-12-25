@@ -595,6 +595,8 @@ impl ClipPlan {
 pub(crate) struct TrackPlan {
     pub(crate) id: TrackId,
     pub(crate) instrument: Instrument,
+    /// 録音の対象か。弾いた音 ([`crate::live`]) が鳴る。
+    pub(crate) armed: bool,
     /// 音源のあとに並ぶエフェクト (チェーンの順。[`MAX_EFFECTS`] 個まで)。
     pub(crate) effects: Vec<DevicePlan>,
     pub(crate) strip: StripPlan,
@@ -1028,6 +1030,7 @@ impl Planner {
                 edges,
                 id: track.id,
                 instrument: track.instrument(),
+                armed: track.strip.armed,
                 effects: track
                     .devices
                     .iter()

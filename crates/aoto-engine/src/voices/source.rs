@@ -299,9 +299,10 @@ impl Hat {
         note.id.get().wrapping_mul(SEED_STEP)
     }
 
-    fn tune(&mut self, pitch: u8, tuning: &Tuning) {
+    /// 高さを、1 フレームで進む位相が `increment` のノートに合わせる。
+    fn tune(&mut self, increment: f64, tuning: &Tuning) {
         // ノート 60 の周波数に対する比 (2^((pitch - 60) / 12))。
-        let scale = tuning.increment(pitch) / tuning.increment(60);
+        let scale = increment / tuning.increment(60);
         for (increment, partial) in self.increments.iter_mut().zip(HAT_PARTIALS) {
             let turns = (partial * scale / tuning.sample_rate).fract();
             #[expect(
@@ -430,7 +431,7 @@ impl Voice {
                     gate: Gate::open(0),
                     amp: velocity * HAT_AMP,
                 };
-                hat.tune(note.pitch, tuning);
+                hat.tune(increment, tuning);
                 Self::Hat(hat)
             }
         }
@@ -485,7 +486,15 @@ impl Voice {
     /// 鳴っている途中で、ノートの高さや長さ、テンポが変わった。位相と音量は途切れない (進み方だけが変わる)。
     /// 強さは、発音したときのまま。
     pub(super) fn retune(&mut self, note: &PlannedNote, tuning: &Tuning) {
-        let increment = tuning.increment(note.pitch);
+        self.bend(note.pitch, 1.0, tuning);
+        if let Self::Hat(hat) = self {
+            hat.decay = tuning.hat_decay(note);
+        }
+    }
+
+    /// 鳴っている途中で、高さをノート番号 `pitch` の周波数の `ratio` 倍にする。位相と音量は途切れない。
+    pub(super) fn bend(&mut self, pitch: u8, ratio: f64, tuning: &Tuning) {
+        let increment = tuning.increment(pitch) * ratio;
         match self {
             Self::Saw(saw) => saw.increment = increment,
             Self::Kick(kick) => {
@@ -494,10 +503,7 @@ impl Voice {
                 }
                 kick.increment = increment;
             }
-            Self::Hat(hat) => {
-                hat.tune(note.pitch, tuning);
-                hat.decay = tuning.hat_decay(note);
-            }
+            Self::Hat(hat) => hat.tune(increment, tuning),
         }
     }
 

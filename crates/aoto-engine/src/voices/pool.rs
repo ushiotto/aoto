@@ -1,9 +1,10 @@
 //! トラック 1 つぶんの発音プール。決まりは [`super`] に書いてある。
 
-use aoto_core::{ClipId, Instrument, NoteId, MAX_NOTES_PER_CLIP};
+use aoto_core::{ClipId, Instrument, NoteId, MAX_NOTES_PER_CLIP, TICKS_PER_BEAT};
 
 use super::source::{Fade, Tuning, Voice};
 use super::{Census, VOICES_PER_TRACK};
+use crate::live::{channel_of, Strike, KEYS};
 use crate::plan::{ClipPlan, PlannedNote};
 
 /// 「ない」の印 (列のつなぎ、ノートを押さえている発音)。
@@ -14,6 +15,9 @@ const _: () = assert!(
     VOICES_PER_TRACK <= 64,
     "発音の数が、鳴っている発音の旗 (64 bit) に入りません。voices/pool.rs の旗を広げてください"
 );
+
+/// 弾いた音の長さ (ハットの減り方だけに効く): 1/4 拍。鍵をいつ離すかは、弾いたときには分からない。
+const PLAYED_TICKS: u64 = TICKS_PER_BEAT / 4;
 
 /// 発音 1 つぶんの置き場。
 #[derive(Debug, Clone, Copy)]
@@ -27,6 +31,7 @@ struct Slot {
     /// 押さえているノートの、計画の中の添字と ID。
     index: usize,
     note: Option<NoteId>,
+    pitch: u8,
     /// 発音した拍 (クリップの頭からの tick。何回めのループかを含む)。消音は、同じ拍で発音したものだけを離す。
     on: u64,
     /// 同じ列 (押さえている順、離した順) の前と後ろ。
@@ -41,6 +46,7 @@ impl Slot {
         fresh: false,
         index: 0,
         note: None,
+        pitch: 0,
         on: 0,
         prev: NONE,
         next: NONE,
@@ -127,10 +133,20 @@ impl Default for Pool {
 impl Pool {
     #[must_use]
     pub fn new() -> Self {
+        Self::holding(MAX_NOTES_PER_CLIP)
+    }
+
+    /// 弾いた音 ([`crate::live`]) のためのプール。添字は鍵の表の場所、発音の拍の代わりは [`Strike::tag`]。
+    pub(crate) fn played() -> Self {
+        Self::holding(KEYS)
+    }
+
+    /// `notes` 個のノートを押さえられるプール。
+    fn holding(notes: usize) -> Self {
         Self {
             slots: vec![Slot::FREE; VOICES_PER_TRACK],
             tails: vec![None; VOICES_PER_TRACK],
-            holder: vec![NONE; MAX_NOTES_PER_CLIP],
+            holder: vec![NONE; notes],
             held: Queue::EMPTY,
             released: Queue::EMPTY,
             voiced: 0,
@@ -400,6 +416,37 @@ impl Pool {
         }
     }
 
+    /// 鍵を弾いた。高さは、ノート番号の周波数の `bend` 倍。
+    pub(crate) fn strike(
+        &mut self,
+        strike: Strike,
+        bend: f64,
+        instrument: Instrument,
+        tuning: &Tuning,
+    ) {
+        let note = PlannedNote {
+            id: NoteId::PLAYED,
+            start: 0,
+            end: PLAYED_TICKS,
+            pitch: strike.pitch,
+            velocity: strike.velocity,
+        };
+        let mut voice = Voice::start(instrument, &note, tuning);
+        voice.bend(note.pitch, bend, tuning);
+        self.hold(strike.index, &note, strike.tag, voice, tuning);
+    }
+
+    /// 弾いた音のうち、チャンネル `channel` のものの高さを変える (離したあとの余韻も)。
+    pub(crate) fn bend(&mut self, channel: u8, bend: f64, tuning: &Tuning) {
+        for slot in &mut self.slots {
+            if let Some(voice) = slot.voice.as_mut() {
+                if channel_of(slot.on) == channel {
+                    voice.bend(slot.pitch, bend, tuning);
+                }
+            }
+        }
+    }
+
     /// `voice` を、添字 `index` のノート `note` を押さえている発音として置く。
     fn hold(&mut self, index: usize, note: &PlannedNote, on: u64, voice: Voice, tuning: &Tuning) {
         // 同じノートを押さえたままなら (前の回でも)、先に離す。
@@ -417,6 +464,7 @@ impl Pool {
         slot.fresh = true;
         slot.index = index;
         slot.note = Some(note.id);
+        slot.pitch = note.pitch;
         slot.on = on;
         if let Some(holder) = self.holder.get_mut(index) {
             *holder = place;

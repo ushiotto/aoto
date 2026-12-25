@@ -9,10 +9,11 @@
 #![cfg(test)]
 
 use aoto_core::{
-    Command, DeviceKind, Distortion, Filter, FollowDeed, FollowUnit, Generation, ParamId, Session,
-    MAX_EFFECTS_PER_TRACK, MAX_GROUP_DEPTH, MAX_RETURNS, MAX_TRACKS,
+    Command, DeviceKind, Distortion, Filter, FollowDeed, FollowUnit, Generation, MidiMessage,
+    ParamId, Session, MAX_EFFECTS_PER_TRACK, MAX_GROUP_DEPTH, MAX_RETURNS, MAX_TRACKS,
 };
 use aoto_engine::exchange::{exchange, Capacity};
+use aoto_engine::live::{LiveDeed, LiveEvent, LiveSource};
 use aoto_engine::plan::{ClipPlan, RenderPlan};
 use aoto_engine::voices::VOICES_PER_TRACK;
 use aoto_engine::Engine;
@@ -1011,4 +1012,51 @@ fn follow_actions_cost_the_callback_no_allocation_and_no_free() {
         }
     }
     assert!(follows > 100, "{follows}");
+}
+
+/// 弾いた音は、鍵の表がいっぱいでも、計画が替わっても、確保も解放もしない。
+#[test]
+fn played_notes_never_allocate() {
+    let mut session = Session::demo();
+    for track in 1..=session.project().tracks.len() {
+        let track = track.into();
+        // リターンとグループは、録音の対象にできない。
+        let _ = session.dispatch(&Command::TrackSetArm { track, armed: true });
+    }
+    let plans = [plan(&session), plan(&session)];
+    let mut engine = Engine::new(48_000);
+    let mut out = vec![0.0f32; 1024];
+    let source = LiveSource(1);
+    for round in 0..40u8 {
+        let deeds = [
+            MidiMessage::NoteOn {
+                channel: 0,
+                key: 30 + round,
+                velocity: 90,
+            },
+            MidiMessage::Bend {
+                channel: 0,
+                value: i16::from(round) * 50,
+            },
+            MidiMessage::Control {
+                channel: 0,
+                controller: 64,
+                value: 127,
+            },
+            MidiMessage::NoteOff {
+                channel: 0,
+                key: 20 + round,
+            },
+        ];
+        let mut events = deeds.map(|message| LiveEvent {
+            offset: usize::from(round) * 7,
+            deed: LiveDeed::Message { source, message },
+        });
+        if round == 38 {
+            events[3].deed = LiveDeed::ReleaseAll;
+        }
+        let plan = &plans[usize::from(round >= 20)];
+        assert_no_alloc(|| engine.render_live(plan, &events, &mut out));
+        assert!(out.iter().any(|x| *x != 0.0));
+    }
 }
