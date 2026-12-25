@@ -342,6 +342,29 @@ pub fn all_notes_sounding() -> Result<Session, BuildError> {
     })
 }
 
+/// [`all_notes_looping`] のループの終わり (拍)。コマンドが許すいちばん短い範囲 (`aoto_core::MIN_LOOP_BEATS`)。
+pub const LOOPING_END_BEATS: f64 = aoto_core::MIN_LOOP_BEATS;
+
+/// トランスポートのループの折り返しが、いちばん重い状態: [`all_notes_sounding`] に、いちばん短いループ
+/// (曲の頭から [`LOOPING_END_BEATS`] 拍) を入れたもの。折り返すたびに、すべてのトラックで、押さえている発音をすべて離し、
+/// 鳴っているはずのノートを上限の数まで途中から鳴らす。
+///
+/// # Errors
+///
+/// 値の範囲が変わって、この状態がコマンドでは作れなくなったとき。
+pub fn all_notes_looping() -> Result<Session, BuildError> {
+    session(
+        all_notes_sounding()?,
+        &[
+            Command::LoopSet {
+                start: 0.0.into(),
+                end: LOOPING_END_BEATS.into(),
+            },
+            Command::LoopSetEnabled { enabled: true },
+        ],
+    )
+}
+
 /// ノートが始まるまでの拍 ([`all_notes_waiting`])。
 pub const WAITING_BEATS: f64 = 3.0;
 

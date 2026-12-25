@@ -38,12 +38,16 @@ const UNHEARD: &str = "all_notes_unheard";
 const RESUMED: &str = "all_notes_resumed";
 const WRAPPING: &str = "all_notes_wrapping";
 const CROSSING: &str = "short_notes_crossing";
+const LOOPING: &str = "all_notes_looping";
 
 /// [`RESUMED`] が書き出しを始める位置 (174 BPM・48 kHz で 1 拍と少し。4 拍のノートがすべて鳴っている)。
 const RESUMED_START: u64 = 20_000;
 /// [`WRAPPING`] が書き出しを始める位置。ループの折り返し (174 BPM の 4 拍 = 66,206.9 フレーム) の少し手前で、
 /// 書き出す 1,024 フレームのうちに、すべてのノートの消音と次の回の発音が、同じフレームに来る。
 const WRAPPING_START: u64 = 65_536;
+/// [`LOOPING`] が書き出しを始める位置。トランスポートのループの折り返し (174 BPM の 1/4 拍 = 4,137.9 フレーム) の少し手前で、
+/// 書き出す 1,024 フレームのうちに 1 度、折り返す (すべての発音を離して、途中から鳴らし直す)。
+const LOOPING_START: u64 = 3_584;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -99,7 +103,12 @@ pub fn case_names() -> Result<Vec<String>, BuildError> {
         .into_iter()
         .map(|(name, _)| name.to_owned())
         .collect();
-    names.extend([BUSY, WORST, WRAPPING, RESUMED, WAITING, UNHEARD, CROSSING].map(str::to_owned));
+    names.extend(
+        [
+            BUSY, WORST, WRAPPING, LOOPING, RESUMED, WAITING, UNHEARD, CROSSING,
+        ]
+        .map(str::to_owned),
+    );
     Ok(names)
 }
 
@@ -112,6 +121,7 @@ pub fn session(name: &str) -> Result<Option<Session>, BuildError> {
     Ok(match name {
         BUSY => Some(projects::all_tracks_busy()?),
         WORST | RESUMED | WRAPPING => Some(projects::all_notes_sounding()?),
+        LOOPING => Some(projects::all_notes_looping()?),
         CROSSING => Some(projects::short_notes_crossing()?),
         WAITING => Some(projects::all_notes_waiting()?),
         UNHEARD => Some(projects::all_notes_unheard()?),
@@ -127,9 +137,9 @@ pub fn session(name: &str) -> Result<Option<Session>, BuildError> {
 #[must_use]
 pub fn plan(name: &str, mode: Mode) -> Plan {
     let (frames, runs) = match (name, mode) {
-        (WORST | RESUMED | WRAPPING, Mode::Full) => (1_024, 2),
-        // 折り返しのフレーム (66,206) を含むところまで。
-        (WRAPPING, Mode::Smoke) => (1_024, 1),
+        (WORST | RESUMED | WRAPPING | LOOPING, Mode::Full) => (1_024, 2),
+        // 折り返しのフレーム (66,206、ループは 4,137) を含むところまで。
+        (WRAPPING | LOOPING, Mode::Smoke) => (1_024, 1),
         (WORST | RESUMED, Mode::Smoke) => (512, 1),
         (CROSSING, Mode::Full) => (8_192, 5),
         (BUSY, Mode::Full) => (98_304, 5),
@@ -143,6 +153,7 @@ pub fn plan(name: &str, mode: Mode) -> Plan {
         start: match name {
             RESUMED => RESUMED_START,
             WRAPPING => WRAPPING_START,
+            LOOPING => LOOPING_START,
             _ => 0,
         },
         frames,
@@ -832,6 +843,9 @@ pub fn baseline_markdown(report: &Report) -> Result<String, serde_json::Error> {
          - `all_notes_wrapping` は `all_notes_sounding` を、ループの折り返しの少し手前から書き出すもの: 書き出すあいだに、\n  \
          すべてのノートの消音と次の回の発音 (64 トラック × 4096 個ずつ) が同じフレームに来る。`all_notes_resumed` は 1 拍と少し\n  \
          進んだところから書き出すもの (全部のノートが鳴っている途中から始める。途中から鳴らすノートを探す索引の重さを見る)。\n\
+         - `all_notes_looping` は `all_notes_sounding` に、いちばん短いトランスポートのループ (曲の頭から 1/4 拍) を入れて、\n  \
+         折り返しの少し手前から書き出すもの: 書き出すあいだに 1 度、すべてのトラックで、押さえている発音をすべて離し、\n  \
+         鳴っているはずのノートを途中から鳴らし直す (`aoto-engine/src/transport.rs`)。\n\
          - `short_notes_crossing` は 999 BPM・1/480 拍のループで、1 フレームに満たない長さのノートが上限の数だけ並び、\n  \
          その多くがフレームの境をまたいで 1 フレームだけ鳴るもの (1 トラック)。毎フレーム、発音と消音が何百も起きて、\n  \
          発音の置き場 (`aoto-engine/src/voices`) の横取りが続く。これも、ブロックの時間の中央値が締め切りを超えると失敗する。\n\

@@ -403,6 +403,7 @@ impl Engine {
     }
 
     /// トランスポートに何も起きない範囲 `out` を書く (位置は、その長さだけ進む)。
+    #[inline]
     fn render_span(&mut self, plan: &RenderPlan, out: &mut [f32]) {
         let timeline = self.transport.timeline();
         let Slots {
