@@ -632,3 +632,196 @@ fn the_app_ends_only_after_a_quit_request_that_went_through() {
         "通った依頼も、文書を変えない"
     );
 }
+
+/// 保存していない編集を `recovery` に書き留めるアプリ。
+fn journalling(recovery: &std::path::Path) -> AppState {
+    let audio = Controller::new(
+        Mock::with(vec![device("mock:a")]),
+        Preferences::nowhere(),
+        || 0,
+    );
+    AppState::starting_from(Session::demo(), audio, Ok(recovery))
+}
+
+/// `recovery` を使って次に起動したアプリに並ぶ、前の起動の作業の数。
+fn left_behind(recovery: &std::path::Path) -> usize {
+    let next = journalling(recovery);
+    let shown = handle(&next, &Request::Show).expect("show");
+    shown.recovery.len()
+}
+
+/// レビュー (#93): 終える依頼が通ったあと、応答を待つあいだに届いた編集が通り、失われた。窓からも CLI からも断る。
+/// 終えるのを始めるのは、通った依頼 1 つにつき 1 度だけで、応答を書き終えたあと。
+#[test]
+fn after_a_granted_quit_both_doors_refuse_changes_and_the_exit_starts_exactly_once() {
+    let state = std::sync::Arc::new(state().0);
+    let (end, ended) = std::sync::mpsc::channel();
+    let path = temp("quit-door").with_extension("sock");
+    let server = aoto_ipc::serve(&path, {
+        let state = std::sync::Arc::clone(&state);
+        move |request: Request| {
+            let end = end.clone();
+            super::reply_to_cli(&state, &request, move |complete| {
+                end.send(complete).expect("end");
+            })
+            .0
+        }
+    })
+    .expect("serve");
+    let ask = |request: Request| aoto_ipc::call(&path, &request).expect("an answer");
+    let refused = |response: aoto_ipc::Response| match response {
+        aoto_ipc::Response::Error(failure) => failure.class(),
+        aoto_ipc::Response::Ok(_) => panic!("通ってしまいました"),
+    };
+
+    ask(dispatch(Command::TempoSet { bpm: 99.0 }));
+    assert_eq!(refused(ask(quit(false))), FailureKind::Unsaved);
+    assert!(ended.try_recv().is_err(), "断られた依頼では、終えない");
+
+    assert!(matches!(ask(quit(true)), aoto_ipc::Response::Ok(_)));
+    let limit = std::time::Duration::from_secs(5);
+    assert_eq!(ended.recv_timeout(limit), Ok(true), "応答を書き終えてから");
+
+    for late in [
+        dispatch(Command::TempoSet { bpm: 137.0 }),
+        quit(false),
+        quit(true),
+    ] {
+        assert_eq!(refused(ask(late.clone())), FailureKind::Quitting, "CLI");
+        let window = answer(&state, &late);
+        assert_eq!(
+            window.as_ref().expect_err("the window").kind,
+            FailureKind::Quitting
+        );
+        assert!(!super::ends_the_app(&late, &window));
+    }
+    assert!(matches!(ask(Request::Show), aoto_ipc::Response::Ok(_)));
+    server.shutdown().expect("shutdown");
+    assert!(ended.try_recv().is_err(), "終えるのを始めるのは 1 度だけ");
+}
+
+/// プロセスを終えられなかったら、また依頼を受け、捨てるはずだった変更も、また書き留められている。
+#[test]
+fn an_exit_that_does_not_happen_leaves_the_app_usable_and_journalled() {
+    let recovery = temp("no-exit").with_extension("recovery");
+    let state = journalling(&recovery);
+    handle(&state, &dispatch(Command::TempoSet { bpm: 99.0 })).expect("edit");
+    handle(&state, &quit(true)).expect("discard");
+    let mut tried = 0;
+    super::closing::exit_or_resume(&state, || tried += 1, std::time::Duration::ZERO);
+    assert_eq!(tried, 1);
+    let view = handle(&state, &dispatch(Command::TempoSet { bpm: 137.0 })).expect("usable");
+    assert_eq!(view.protection, Protection::Protected);
+    drop(state);
+    assert_eq!(left_behind(&recovery), 1);
+    std::fs::remove_dir_all(&recovery).expect("clean up");
+}
+
+/// Dock の「終了」・ログアウト・「それでも終了」は、終える依頼を通らない。そのとき、保存していない作業の記録は残る。
+/// 終える依頼が通ったあとの終了では、捨てた作業は残らない。
+#[test]
+fn leaving_without_a_quit_request_keeps_the_journal_and_after_one_there_is_none() {
+    let recovery = temp("leave").with_extension("recovery");
+    for (asked, left) in [(false, 1), (true, 0)] {
+        let state = journalling(&recovery);
+        handle(&state, &dispatch(Command::TempoSet { bpm: 99.0 })).expect("edit");
+        if asked {
+            handle(&state, &quit(true)).expect("discard");
+        }
+        super::closing::leave(&state);
+        drop(state);
+        assert_eq!(left_behind(&recovery), left, "quit: {asked}");
+        std::fs::remove_dir_all(&recovery).expect("clean up");
+    }
+}
+
+/// 終わる途中で、ほかのスレッドが文書をつかんだままでも、待ち続けない (ログアウトを止めない)。
+#[test]
+fn leaving_does_not_wait_forever_for_a_stuck_request() {
+    let (state, _output) = state();
+    let held = state.app();
+    std::thread::scope(|scope| {
+        let left = scope.spawn(|| super::closing::leave(&state));
+        let started = std::time::Instant::now();
+        left.join().expect("leave");
+        assert!(started.elapsed() < std::time::Duration::from_secs(5));
+    });
+    drop(held);
+}
+
+/// 画面が受け取ったと言わなければ、ネイティブのダイアログを 1 つだけ出す。受け取ったら出さない。勝手には終えない。
+#[test]
+fn a_window_that_does_not_acknowledge_the_close_request_gets_one_native_question() {
+    let mut watch = super::closing::Watch::default();
+    // 受け取った。期限が来ても、尋ねない。
+    let asked = watch.ask().expect("ask");
+    watch.acknowledge();
+    assert!(!watch.overdue(asked));
+
+    // 受け取らない。何度押されても、出すのは 1 つ。出ているあいだは、画面にも尋ねない。
+    let first = watch.ask().expect("ask");
+    let second = watch.ask().expect("ask");
+    assert!(watch.overdue(first));
+    assert!(!watch.overdue(second));
+    assert_eq!(watch.ask(), None);
+    // 選んだら、前に押したぶんの期限が来ても、もう出さない。次に押せば、また尋ねる。
+    watch.answered();
+    assert!(!watch.overdue(second));
+    let third = watch.ask().expect("ask again");
+    assert!(watch.overdue(third));
+}
+
+/// 終えるのは、「それでも終了」を選んだときだけ。ダイアログを閉じた・知らない答えは、キャンセル。
+#[test]
+fn only_the_explicit_button_quits_an_unresponsive_window_and_the_question_says_what_is_unknown() {
+    use super::closing::{choice_of, question, Choice, CANCEL, QUIT_ANYWAY, RETRY};
+    use tauri_plugin_dialog::MessageDialogResult as Pressed;
+    for (pressed, choice) in [
+        (Pressed::Custom(RETRY.to_owned()), Choice::Retry),
+        (Pressed::Custom(QUIT_ANYWAY.to_owned()), Choice::QuitAnyway),
+        (Pressed::Custom(CANCEL.to_owned()), Choice::Cancel),
+        (Pressed::Custom("?".to_owned()), Choice::Cancel),
+        (Pressed::Cancel, Choice::Cancel),
+        (Pressed::Ok, Choice::Cancel),
+        (Pressed::Yes, Choice::Cancel),
+        (Pressed::No, Choice::Cancel),
+    ] {
+        assert_eq!(choice_of(&pressed), choice, "{pressed:?}");
+    }
+    let off = Protection::Off {
+        reason: "no folder".to_owned(),
+    };
+    let known = [
+        Some((false, Protection::Protected)),
+        Some((true, Protection::Protected)),
+        Some((true, off)),
+        None,
+    ];
+    let texts = known.map(|state| question(state.as_ref()));
+    for text in &texts {
+        assert!(text.contains("まだ送っていない操作"), "{text}");
+    }
+    let [clean, journalled, unprotected, unknown] = texts;
+    assert!(!clean.contains("保存していない変更"), "{clean}");
+    assert!(
+        journalled.contains("次の起動で取り戻せます"),
+        "{journalled}"
+    );
+    assert!(unprotected.contains("失われます") && unprotected.contains("no folder"));
+    assert!(unknown.contains("分かりません"), "{unknown}");
+}
+
+/// イベントの名前は、画面とアプリで同じ。
+#[test]
+fn the_window_and_the_app_use_the_same_event_names_for_closing() {
+    let api = include_str!("../../src/api.ts");
+    for name in [
+        super::closing::CLOSE_REQUESTED,
+        super::closing::CLOSE_ACKNOWLEDGED,
+    ] {
+        assert!(
+            api.contains(&format!("\"{name}\"")),
+            "src/api.ts に {name} がありません"
+        );
+    }
+}
