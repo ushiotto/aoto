@@ -1,7 +1,17 @@
 // 音声の設定の欄と、下の帯の音声の状態。Tauri との境界 (src/api.ts) だけを差し替え、送られる依頼と、出る行を確かめる。
 import { screen, within } from "@testing-library/react";
 import { beforeEach, expect, test, vi } from "vitest";
-import { answering, audioBecomes, audioReads, listingFails, renderApp, requests, serve, tellAudio } from "./appHarness";
+import {
+  answering,
+  audioAsked,
+  audioBecomes,
+  audioReads,
+  listingFails,
+  renderApp,
+  requests,
+  serve,
+  tellAudio,
+} from "./appHarness";
 import { audioDevice, audioLost, audioReport, audioStatus, view } from "./fixtures";
 
 vi.mock(import("../api"));
@@ -24,7 +34,8 @@ test("the status bar shows the audio state, and the panel is closed until asked 
   expect((await screen.findByText("audio 48k")).title).toBe("動作中 · Speakers · 48000 Hz · 2 ch · 512 フレーム");
   expect(screen.queryByRole("region", { name: "音声の設定" })).toBeNull();
   expect(indicator().getAttribute("aria-expanded")).toBe("false");
-  // 起動時に読むだけ。何も変える依頼は送らず、下の帯の行も変わらない。
+  // 起動時に読むのは、状態だけ (デバイスは調べない)。何も変える依頼は送らず、下の帯の行も変わらない。
+  expect(audioAsked()).toEqual(["audio_status"]);
   expect(requests()).toEqual([]);
   expect(screen.getByText("$ aoto --live show")).toBeDefined();
 });
@@ -183,7 +194,8 @@ test("audio settings stay when the document is replaced, and never ride on a pro
   answering({ document: "00000000000000a1.1", revision: 0 });
   await user.click(screen.getByRole("button", { name: "New" }));
   expect(await screen.findByText(/^\$ aoto --live new /u)).toBeDefined();
-  // 別の文書になっても、欄は開いたまま、状態もそのまま。
+  // 別の文書になっても、欄は開いたまま、状態もそのまま。音声を読み直しもしない (起動時の状態と、欄を開いたときの一覧だけ)。
+  expect(audioAsked()).toEqual(["audio_status", "audio_devices"]);
   expect(screen.getByRole("region", { name: "音声の設定" })).toBeDefined();
   expect(screen.getByText("audio 48k")).toBeDefined();
   await user.click(within(screen.getByRole("region", { name: "音声の設定" })).getByRole("button", { name: "Restart" }));

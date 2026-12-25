@@ -158,18 +158,16 @@ export function external(change: Partial<View>, request: Request, notify = true)
   return changed;
 }
 
-const isAudioRead = (request: Request) => request.op === "audio_status" || request.op === "audio_devices";
-
-/** アプリ役に届いた、表示についての依頼 (読むだけの `show` を含む。音声の状態と一覧を読む依頼は数えない)。古い順。 */
-export const asked = () =>
+/**
+ * 画面が送った、音声を読む依頼 (`audio_status` / `audio_devices`) の op。古い順。
+ * 読むのは、決めたときだけ: 起動したときに状態を 1 度、設定の欄を開いたときと、新しい出来事が届いたときに一覧を 1 度ずつ。
+ * 文書の編集・読み直し・文書の入れ替えでは、1 つも読まない。
+ */
+export const audioAsked = () =>
   vi
     .mocked(api.execute)
-    .mock.calls.map(([request]) => request)
-    .filter((request) => !isAudioRead(request));
-
-/** そのうち、答えが画面に届いたものの数 (音声の状態と一覧を読む依頼には、アプリ役がすぐ答える)。 */
-export const answered = () =>
-  vi.mocked(api.execute).mock.settledResults.length - (vi.mocked(api.execute).mock.calls.length - asked().length);
+    .mock.calls.map(([request]) => request.op)
+    .filter((op) => op === "audio_status" || op === "audio_devices");
 
 /** 画面が送った依頼 (読むだけのものを除く)。古い順。 */
 export const requests = () =>
