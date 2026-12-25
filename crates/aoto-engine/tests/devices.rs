@@ -374,6 +374,94 @@ fn a_ramped_parameter_arrives_after_the_ramp_and_then_matches_a_chain_that_alway
     assert_ne!(stepped[1][..24], unswitched[1][..24]);
 }
 
+// 独立レビュー (#85): 変わらないプロジェクトを書き出すとき、どの値も向かう途中にならない
+// (書き出しは、最初のフレームから、プロジェクトに書いてある値で鳴る)。
+#[test]
+fn an_offline_render_of_a_fixed_project_never_ramps() {
+    let ramp = usize::try_from(ramp_frames(RATE)).expect("frames");
+    let frames = FIRST + 2 * ramp;
+    let offline = |session: &Session| {
+        aoto_engine::render_offline(session.project(), session.runtime(), RATE, frames)
+    };
+    let loud = playing();
+    let quiet = edited(&loud, &[set(GAIN, ParamId::GainDb, -18.0)]);
+    // 音量は最後のデバイスで、状態を持たない。-18 dB の書き出しは、どのフレームも、0 dB の書き出しの 10^(-18/20) 倍。
+    let gain = 10f64.powf(-18.0 / 20.0);
+    let (reference, heard) = (offline(&loud), offline(&quiet));
+    let mut compared = 0;
+    for (frame, (before, now)) in reference.iter().zip(&heard).enumerate() {
+        let expected = f64::from(*before) * gain;
+        assert!(
+            (f64::from(*now) - expected).abs() <= expected.abs() * 1e-6 + 1e-9,
+            "sample {frame}: {now} (期待は {expected})"
+        );
+        compared += usize::from(before.abs() > 1e-3);
+    }
+    assert!(
+        compared > frames,
+        "ほとんどが無音です。比べる意味がありません"
+    );
+    // 比べる意味があること: 鳴らしている途中で値を変えた音は、最初の 240 フレームが違う (向かっている途中)。
+    let switched = render(&[(&loud, FIRST), (&quiet, 2 * ramp)]);
+    let tail = bits(&heard[FIRST * 2..]);
+    assert_ne!(switched[1][..ramp * 2], tail[..ramp * 2]);
+    assert_eq!(switched[1][ramp * 2..], tail[ramp * 2..]);
+    // 向かう値 (カットオフ、レゾナンス) を変えたプロジェクトの書き出しは、ブロックをどう切って鳴らしても同じビット
+    // (向かっている途中があれば、切り方ではなく、鳴らし始めからのフレーム数で音が変わる)。
+    let swept = edited(
+        &quiet,
+        &[
+            Command::tune(1, ParamId::CutoffHz, 3_000.0),
+            Command::tune(1, ParamId::Resonance, 0.2),
+        ],
+    );
+    let whole = bits(&offline(&swept));
+    let cut = render(&[(&swept, 100), (&swept, ramp - 100), (&swept, frames - ramp)]).concat();
+    assert_eq!(cut, whole);
+}
+
+// 上限いっぱい (音源と 15 個のエフェクト) のチェーンは、すべてのエフェクトが効く。その次の 1 つは、コマンドが断る。
+#[test]
+fn a_full_chain_processes_every_effect_and_one_more_device_is_refused() {
+    use aoto_core::{MAX_DEVICES_PER_TRACK, MAX_EFFECTS_PER_TRACK};
+    let insert = Command::DeviceInsert {
+        track: 1.into(),
+        position: 6,
+        kind: DeviceKind::Gain,
+    };
+    let base = playing();
+    let mut full = base.clone();
+    let mut added = 0u8;
+    while full.project().tracks[0].devices.len() < MAX_DEVICES_PER_TRACK {
+        run(&mut full, &[insert.clone(), set(6, ParamId::GainDb, -1.0)]);
+        added += 1;
+    }
+    assert_eq!(usize::from(added) + 4, MAX_EFFECTS_PER_TRACK);
+    let error = full.dispatch(&insert).expect_err("one more device");
+    assert_eq!(
+        error.to_string(),
+        "a track holds at most 16 devices (the instrument and 15 effects): \
+         remove a device before inserting another"
+    );
+    // 足した音量のデバイスは、どれも -1 dB。1 つでも抜けていれば、その分だけ大きい音になる。
+    let gain = 10f64.powf(-f64::from(added) / 20.0);
+    let offline = |session: &Session| {
+        aoto_engine::render_offline(session.project(), session.runtime(), RATE, FIRST)
+    };
+    let (reference, heard) = (offline(&base), offline(&full));
+    assert!(
+        reference.iter().any(|sample| sample.abs() > 1e-2),
+        "無音です"
+    );
+    for (frame, (before, now)) in reference.iter().zip(&heard).enumerate() {
+        let expected = f64::from(*before) * gain;
+        assert!(
+            (f64::from(*now) - expected).abs() <= expected.abs() * 1e-5 + 1e-9,
+            "sample {frame}: {now} (期待は {expected}。{added} 個の -1 dB)"
+        );
+    }
+}
+
 /// チェーンの編集。失敗するもの (ない番号など) も混ざる。
 fn chain_edit() -> impl Strategy<Value = Command> {
     let device = 2usize..8;

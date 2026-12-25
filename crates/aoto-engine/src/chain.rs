@@ -498,7 +498,7 @@ mod tests {
     use aoto_core::{DeviceId, DeviceSettings, Distortion, Filter};
     use proptest::prelude::*;
 
-    use super::{fold, ramp_frames, Chain, DevicePlan, Smoothed};
+    use super::{fold, ramp_frames, Chain, DevicePlan, DeviceSlot, Smoothed, MAX_EFFECTS};
 
     /// デバイスチェーンにする前 (`6b233ef`) の、トラックの音の加工。比べる相手として、そのまま残してある。
     /// **直さない**: ここを変えると、「前と同じ音」の意味が変わる。
@@ -801,5 +801,132 @@ mod tests {
         // 同じ目標値をもう一度言っても、向かい直さない。
         value.aim(0.1, 240);
         assert_eq!(value.left, 0);
+    }
+    /// 音量のデバイス 1 つ。ID は `aoto-core` の外では作れないので、ファイルと同じ入口 (JSON) から読む。
+    fn gain(id: u64, gain_db: f32) -> DevicePlan {
+        DevicePlan {
+            id: serde_json::from_value(id.into()).expect("id"),
+            bypassed: false,
+            settings: DeviceSettings::Gain { gain_db },
+        }
+    }
+
+    /// 1.0 が並んだ音を `effects` に通す。出てくるのは、かかった音量そのもの。`sizes` は、ブロックの切り方。
+    fn gains(chain: &mut Chain, effects: &[DevicePlan], sizes: &[usize]) -> Vec<f64> {
+        let mut heard = Vec::new();
+        for size in sizes {
+            let mut block = vec![1.0; *size];
+            chain.settle(effects, ramp_frames(48_000), 48_000.0);
+            chain.process(effects, 48_000.0, &mut block);
+            heard.extend(block);
+        }
+        heard
+    }
+
+    /// `heard` が、`from` dB から 1 フレームに `step` dB ずつ進んだ音量であること (最初のフレームで、もう 1 つ進んでいる)。
+    #[track_caller]
+    fn assert_line(heard: &[f64], from: f64, step: f64) {
+        for (frame, gain) in heard.iter().enumerate() {
+            let db = from + step * (frame + 1) as f64;
+            let expected = 10f64.powf(db / 20.0);
+            assert!(
+                (gain - expected).abs() < 1e-12,
+                "frame {frame}: {gain} (期待は {db} dB = {expected})"
+            );
+        }
+    }
+
+    // 独立レビュー (#85): 向かっている途中の値を、数で決めておく。48 kHz では 240 フレームで着く。
+    // 向かっている途中で目標が変わったら (つまみを動かし続ける、途中で Undo する)、いまの値から、あらためて 240 フレームかけて向かう。
+    #[test]
+    fn a_ramp_is_a_straight_line_in_decibels_and_a_new_target_starts_from_the_value_it_has_reached()
+    {
+        let bits = |gains: &[f64]| gains.iter().map(|x| x.to_bits()).collect::<Vec<_>>();
+        // (向かっている途中で言う目標, その 1 フレームの進み, 着いたときの音量)。0 → -18 dB の 100 フレームめは -7.5 dB。
+        let retarget = (-6.0, (-6.0 - -7.5) / 240.0, 10f64.powf(-6.0 / 20.0));
+        let undo = (0.0, 7.5 / 240.0, 1.0);
+        for (target, step, arrived) in [retarget, undo] {
+            let run = |sizes: [&[usize]; 3]| {
+                let mut chain = Chain::FREE;
+                let before = gains(&mut chain, &[gain(7, 0.0)], sizes[0]);
+                let first = gains(&mut chain, &[gain(7, -18.0)], sizes[1]);
+                let second = gains(&mut chain, &[gain(7, target)], sizes[2]);
+                (before, first, second)
+            };
+            let (before, first, second) = run([&[50], &[100], &[300]]);
+            // はじめて会ったデバイスの値は、向かう途中なしで、その値。
+            assert_eq!(bits(&before), bits(&[1.0; 50]));
+            assert_line(&first, 0.0, -18.0 / 240.0);
+            assert!(
+                (first[0] - 0.991_402_48).abs() < 1e-7,
+                "-0.075 dB: {}",
+                first[0]
+            );
+            assert!(
+                (first[99] - 0.421_696_50).abs() < 1e-7,
+                "-7.5 dB: {}",
+                first[99]
+            );
+            assert_line(&second[..239], -7.5, step);
+            // 240 フレームめに、目標ちょうどに着く。そのあとは動かない。
+            assert_eq!(bits(&second[239..]), bits(&[arrived; 61]), "{target} dB");
+            // ブロックをどう切っても、同じビット。
+            let cut = run([&[1, 49], &[33, 1, 66], &[7, 200, 32, 1, 60]]);
+            assert_eq!(bits(&cut.0), bits(&before));
+            assert_eq!(bits(&cut.1), bits(&first));
+            assert_eq!(bits(&cut.2), bits(&second), "{target} dB");
+        }
+    }
+
+    // 変わらないプロジェクトを鳴らす (書き出し) あいだは、どの値も向かう途中にならない: はじめて会ったデバイスの値は、
+    // その値から始まる。同じ並びを何度合わせても、向かい直さない。
+    #[test]
+    fn a_chain_that_never_changes_never_ramps() {
+        let track = legacy::Track {
+            gain_db: -18.0,
+            drive_db: 12.0,
+            distortion: Distortion::Fold,
+            crush_bits: 6,
+            crush_rate_hz: 9_000.0,
+            filter: Filter::Lowpass,
+            cutoff_hz: 700.0,
+            resonance: 0.9,
+        };
+        let effects = chain_of(&track);
+        let mut chain = Chain::FREE;
+        for _ in 0..3 {
+            chain.settle(&effects, ramp_frames(48_000), 48_000.0);
+            assert!(chain.slots.iter().all(|slot| !slot.ramping()));
+            chain.process(&effects, 48_000.0, &mut [0.5; 64]);
+        }
+        // 比べる意味があること: 値を変えれば、向かう途中になる。
+        let quieter = chain_of(&legacy::Track {
+            gain_db: -3.0,
+            ..track
+        });
+        chain.settle(&quieter, ramp_frames(48_000), 48_000.0);
+        assert!(chain.slots.iter().any(DeviceSlot::ramping));
+    }
+
+    // 置き場は、1 トラックのエフェクトの上限 (`aoto_core::MAX_EFFECTS_PER_TRACK`) と同じ数。上限いっぱいのエフェクトが、すべて効く。
+    #[test]
+    fn every_effect_of_a_full_chain_is_processed() {
+        assert_eq!(MAX_EFFECTS, aoto_core::MAX_DEVICES_PER_TRACK - 1);
+        let effects: Vec<DevicePlan> = (1..=MAX_EFFECTS as u64).map(|id| gain(id, -1.0)).collect();
+        let mut chain = Chain::FREE;
+        assert_eq!(chain.slots.len(), effects.len());
+        let heard = gains(&mut chain, &effects, &[8]);
+        let all = 10f64.powf(-(MAX_EFFECTS as f64) / 20.0);
+        assert!(
+            heard.iter().all(|gain| (gain - all).abs() < 1e-12),
+            "{heard:?} (期待は {all})"
+        );
+        // 並びを逆にしても、置き場は足りる (空けてから割り当てる)。
+        let reversed: Vec<DevicePlan> = effects.iter().rev().copied().collect();
+        let heard = gains(&mut chain, &reversed, &[8]);
+        assert!(
+            heard.iter().all(|gain| (gain - all).abs() < 1e-12),
+            "{heard:?}"
+        );
     }
 }
