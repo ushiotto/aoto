@@ -29,7 +29,7 @@ test("Save on an unsaved project asks where to save, then saves there", async ()
   const user = await renderApp();
   await user.click(screen.getByRole("button", { name: "Save" }));
 
-  expect(await screen.findByText(`${live()} save /Users/me/song.aoto`)).toBeDefined();
+  expect(await screen.findByText(live("save /Users/me/song.aoto"))).toBeDefined();
   expect(api.pickFileToSave).toHaveBeenCalledExactlyOnceWith(null);
   expect(requests()).toEqual([{ op: "save", path: "/Users/me/song.aoto", ...seen() }]);
 });
@@ -42,11 +42,11 @@ test("⌘S saves to the file on screen and ⌘O opens after confirming unsaved c
 
   await user.keyboard("{Meta>}s{/Meta}");
   // 保存先は、見ていたファイルの場所を書いて送る。
-  expect(await screen.findByText(`${live(4)} save /Users/me/song.aoto`)).toBeDefined();
+  expect(await screen.findByText(live("save /Users/me/song.aoto", 4))).toBeDefined();
   expect(lastRequest()).toEqual({ op: "save", path: "/Users/me/song.aoto", ...seen(4) });
 
   await user.keyboard("{Meta>}o{/Meta}");
-  expect(await screen.findByText(`${live(4)} open /Users/me/other.aoto`)).toBeDefined();
+  expect(await screen.findByText(live("open /Users/me/other.aoto", 4))).toBeDefined();
   expect(api.confirmDiscard).toHaveBeenCalledOnce();
   expect(lastRequest()).toEqual({ op: "open", path: "/Users/me/other.aoto", ...seen(4) });
 });
@@ -84,7 +84,7 @@ test("an edit from the CLI while the open dialog is up is not discarded: the app
   ).toBeDefined();
   expect(await screen.findByText("140.00")).toBeDefined();
   expect(requests()).toEqual([{ op: "open", path: "/Users/me/other.aoto", ...seen(4) }]);
-  expect(screen.getByText(`${live(4)} open /Users/me/other.aoto`)).toBeDefined();
+  expect(screen.getByText(live("open /Users/me/other.aoto", 4))).toBeDefined();
 });
 
 // レビュー (#82): テンポ ＋ → 保存 → すぐにテンポ ＋ が同じ合言葉で送られ、保存した状態が、まとめた段の途中に埋もれていた。
@@ -103,7 +103,7 @@ test.each([
 
   await user.click(faster);
   expect(gestureKey()).toBe("tempo:0");
-  await screen.findByText(`${live()} --gesture tempo:0 tempo-set 121`);
+  await screen.findByText(live("tempo-set 121", 0, "tempo:0"));
   await user.click(faster);
   expect(gestureKey()).toBe("tempo:0");
 
@@ -111,13 +111,15 @@ test.each([
   await vi.waitFor(() => {
     expect(lastRequest()).toEqual({ ...request, ...seen(1) });
   });
-  await screen.findByText(/^\$ aoto --live .* (save|open|new)( |$)/u);
+  await screen.findByText(/^\$ aoto --live (save|open|new)( |$)/u);
 
   await user.click(faster);
   expect(gestureKey()).toBe("tempo:1");
 });
 
-test("a file request that fails keeps the gesture going and does not reload", async () => {
+// 保存を頼んだ時点で、ジェスチャーは終わる (答えを待たない: レビュー #86)。断られても、続きには戻さない:
+// Undo の段が 1 つ増えるだけで、失うものはない。
+test("a file request that fails does not reload, and the gesture it ended stays ended", async () => {
   serve(view({ path: "/Users/me/song.aoto" }));
   const user = await renderApp();
   const faster = screen.getByRole("button", { name: "テンポを上げる" });
@@ -129,5 +131,6 @@ test("a file request that fails keeps the gesture going and does not reload", as
   expect(reads()).toBe(2);
   answering({});
   await user.click(faster);
-  expect(gestureKey()).toBe("tempo:0");
+  // 画面の revision は 0 のまま (このアプリ役は進めない)。同じ「tempo:0」をもう 1 度使わない。
+  expect(gestureKey()).toBe("tempo:0.1");
 });

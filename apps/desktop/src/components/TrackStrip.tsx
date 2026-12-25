@@ -18,13 +18,14 @@ import {
   stepTrackCutoff,
   stepTrackResonance,
 } from "../logic/trackCommands";
-import type { Command, Track } from "../types";
+import type { Track } from "../types";
 import { Choice } from "./Choice";
 import { Stepper } from "./Stepper";
+import type { Action } from "../logic/action";
 
 interface Props {
   track: Track;
-  run: (command: Command) => void;
+  run: (action: Action) => void;
 }
 
 /**
@@ -88,7 +89,7 @@ export function TrackStrip({ track, run }: Props) {
 interface DeviceProps {
   /** デバイスが入っているトラック (名前は、ボタンの読み上げに使う) */
   track: Track;
-  run: (command: Command) => void;
+  run: (action: Action) => void;
 }
 
 /** ビットクラッシャー: ビット数とレート。 */

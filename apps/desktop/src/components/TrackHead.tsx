@@ -2,13 +2,14 @@ import { useState, type KeyboardEvent } from "react";
 import { useFocusOnMount } from "../hooks/useFocusOnMount";
 import { formatTrackNumber } from "../logic/trackCommands";
 import { cancelsConfirm, removeTrack, renameKey, renameTrack, startsRename, type HeadMode } from "../logic/trackEdit";
-import type { Command, Track } from "../types";
+import type { Track } from "../types";
+import type { Action } from "../logic/action";
 
 interface Props {
   track: Track;
   /** 表示するトラック番号 (1 始まり)。対象を指すのには使わない (ID で指す)。 */
   number: number;
-  run: (command: Command) => void;
+  run: (action: Action) => void;
 }
 
 /** トラックの見出し: 名前 (ダブルクリックか Enter で書き換え)、番号、消すボタン。 */

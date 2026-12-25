@@ -1,42 +1,14 @@
-import { PianoRoll } from "./components/PianoRoll";
-import { SceneColumn } from "./components/SceneColumn";
-import { StatusBar } from "./components/StatusBar";
-import { TopBar } from "./components/TopBar";
-import { TrackColumn } from "./components/TrackColumn";
+import { Workspace } from "./components/Workspace";
 import { useSession } from "./hooks/useSession";
-import { playingClip } from "./logic/slots";
 
+/**
+ * 画面の根。文書ごとに、画面の部品をまるごと作り直す (`key` が文書の名前): 部品が持つ編集中の状態
+ * (削除の確認、書きかけの名前、ドラッグ、ピアノロールの表示範囲) は、文書が替わると必ず消える。
+ * 前の文書で始めた操作が、替わった先の文書に当たらない。部品は、この下にだけ置く (src/test/structure.test.ts)。
+ */
 export function App() {
-  const { view, last, selected, run, runFile, select } = useSession();
-
-  if (!view) return <div className="loading">{last.error ?? "loading…"}</div>;
-  const { project } = view;
-
-  return (
-    <div className="app">
-      <TopBar view={view} run={run} runFile={runFile} />
-
-      <main className="session">
-        <div className="tracks">
-          {project.tracks.map((track, ti) => (
-            <TrackColumn
-              key={track.id}
-              track={track}
-              scenes={project.scenes}
-              number={ti + 1}
-              playing={playingClip(view.runtime, track)}
-              selected={selected}
-              run={run}
-              select={select}
-            />
-          ))}
-        </div>
-        <SceneColumn scenes={project.scenes} run={run} />
-      </main>
-
-      <PianoRoll project={project} selected={selected} run={run} />
-
-      <StatusBar last={last} />
-    </div>
-  );
+  const session = useSession();
+  const { view } = session;
+  if (!view) return <div className="loading">{session.last.error ?? "loading…"}</div>;
+  return <Workspace key={view.document} view={view} session={session} />;
 }

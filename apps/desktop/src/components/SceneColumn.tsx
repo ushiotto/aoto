@@ -1,9 +1,10 @@
 import { launchScene } from "../logic/trackCommands";
-import type { Command, Scene } from "../types";
+import type { Scene } from "../types";
+import type { Action } from "../logic/action";
 
 interface Props {
   scenes: Scene[];
-  run: (command: Command) => void;
+  run: (action: Action) => void;
 }
 
 /** 右端の列: シーンをまとめて再生するボタン。 */

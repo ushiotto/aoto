@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { clip, note } from "../test/fixtures";
+import { clip, note, project, track } from "../test/fixtures";
 import {
   addNote,
   clearClip,
@@ -78,6 +78,21 @@ test("a drag goes on only while its note is still in the clip", () => {
   expect(liveDrag(null, [ORIGINAL])).toBeNull();
 });
 
+// レビュー (#86): ノートが残っていれば続けていたので、CLI が同じノートを動かしても、ドラッグ中の姿がそれを隠し、
+// 離すと、つかんだときの位置から決めた行き先で上書きしていた。
+test("a drag ends when its note is no longer as it was grabbed", () => {
+  const drag = startDrag("move", ORIGINAL, PRESS);
+  // つかんだときと同じ値なら、別のオブジェクトでも続く (表示が届くたびに、ノートは作り直される)。
+  expect(liveDrag(drag, [{ ...ORIGINAL }])).toBe(drag);
+  for (const moved of [{ start: 2 }, { pitch: 55 }, { length: 0.5 }, { velocity: 64 }]) {
+    expect(liveDrag(drag, [{ ...ORIGINAL, ...moved }]), JSON.stringify(moved)).toBeNull();
+  }
+  // 途中まで動かしたドラッグも、同じ。
+  const dragged = updateDrag(drag, { x: 140, y: 100 }, AREA);
+  expect(liveDrag(dragged, [ORIGINAL])).toBe(dragged);
+  expect(liveDrag(dragged, [{ ...ORIGINAL, start: 2 }])).toBeNull();
+});
+
 test("toolbar and grid commands", () => {
   expect(addNote(TARGET, { pitch: 60, start: 0.5 })).toEqual({
     type: "note_add",
@@ -87,8 +102,19 @@ test("toolbar and grid commands", () => {
     length: 0.25,
     velocity: 100,
   });
-  expect(scaleClipLength(TARGET, clip({ length_beats: 4 }), 2)).toEqual({ type: "clip_set_length", ...AT, beats: 8 });
-  expect(scaleClipLength(TARGET, clip({ length_beats: 4 }), 0.5)).toEqual({ type: "clip_set_length", ...AT, beats: 2 });
   expect(clearNotes(TARGET)).toEqual({ type: "notes_clear", ...AT });
   expect(clearClip(TARGET)).toEqual({ type: "clip_clear", ...AT });
+});
+
+test("the clip length is scaled from the length the clip has when the command is made", () => {
+  const holding = (beats: number) =>
+    project({ tracks: [track({ id: TARGET.track, clips: [clip({ id: TARGET.clip, length_beats: beats }), null] })] });
+  const double = scaleClipLength(TARGET, 2);
+  expect(double(holding(4))).toEqual({ type: "clip_set_length", ...AT, beats: 8 });
+  // 続けて押した 2 つめは、1 つめが通ったあとの長さから。
+  expect(double(holding(8))).toEqual({ type: "clip_set_length", ...AT, beats: 16 });
+  expect(scaleClipLength(TARGET, 0.5)(holding(4))).toEqual({ type: "clip_set_length", ...AT, beats: 2 });
+  // クリップがもう無ければ、何も送らない。
+  expect(double(project({ tracks: [track({ id: TARGET.track, clips: [null, null] })] }))).toBeNull();
+  expect(double(project({ tracks: [] }))).toBeNull();
 });

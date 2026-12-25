@@ -1,6 +1,7 @@
 import { clearClip, clearNotes, scaleClipLength, type ClipTarget } from "../logic/rollDrag";
 import { hiddenCount } from "../logic/rollMath";
-import type { Clip, Command, Track } from "../types";
+import type { Clip, Track } from "../types";
+import type { Action } from "../logic/action";
 
 interface Props {
   track: Track;
@@ -8,7 +9,7 @@ interface Props {
   target: ClipTarget;
   lowest: number;
   onShiftOctave: (octaves: number) => void;
-  run: (command: Command) => void;
+  run: (action: Action) => void;
 }
 
 /** ピアノロールの上の帯: 開いているクリップと、表示範囲・長さ・消去のボタン。 */
@@ -42,14 +43,14 @@ export function RollToolbar({ track, clip, target, lowest, onShiftOctave, run }:
       </button>
       <button
         onClick={() => {
-          run(scaleClipLength(target, clip, 0.5));
+          run(scaleClipLength(target, 0.5));
         }}
       >
         長さ ÷2
       </button>
       <button
         onClick={() => {
-          run(scaleClipLength(target, clip, 2));
+          run(scaleClipLength(target, 2));
         }}
       >
         長さ ×2

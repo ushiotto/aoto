@@ -1,13 +1,14 @@
 import { useState } from "react";
 import { initialLowest, shiftOctave } from "../logic/rollMath";
 import { openClip, type Slot } from "../logic/slots";
-import type { Command, Project } from "../types";
+import type { Project } from "../types";
 import { ClipEditor } from "./ClipEditor";
+import type { Action } from "../logic/action";
 
 interface Props {
   project: Project;
   selected: Slot | null;
-  run: (command: Command) => void;
+  run: (action: Action) => void;
 }
 
 /** 選択中のクリップのノートを編集する欄。クリップを開いていなければ案内を出す。 */

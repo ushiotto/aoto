@@ -6,7 +6,6 @@ import {
   fileShortcut,
   INITIAL_SESSION,
   sessionReducer,
-  statusText,
   type FilePrompts,
   type SessionState,
 } from "./session";
@@ -15,7 +14,7 @@ const AT = { track: 10, scene: 1 };
 const DOC = "00000000000000a1.0";
 const NEXT_DOC = "00000000000000a1.1";
 const shown = view({ sequence: "5" });
-const open: SessionState = { view: shown, last: { line: "aoto --live show" }, selected: AT };
+const open: SessionState = { view: shown, last: { line: "aoto --live show" }, waiting: null, selected: AT };
 /** `open` の表示より `steps` だけ新しい表示。 */
 const later = (steps: number, overrides: Partial<View> = {}) => view({ sequence: String(5 + steps), ...overrides });
 
@@ -29,15 +28,21 @@ test("a loaded project is shown without touching the last command", () => {
 
 test("a command that ran replaces the view and becomes the last command", () => {
   const next = later(1, { dirty: true });
-  expect(sessionReducer(open, { kind: "ran", line: "aoto --live undo", view: next })).toEqual({
+  expect(sessionReducer(open, { kind: "ran", line: "aoto --live undo", view: next, dropped: 0 })).toEqual({
     view: next,
     last: { line: "aoto --live undo" },
+    waiting: null,
     selected: AT,
   });
 });
 
 test("a failed command keeps the view and records the error", () => {
-  const failed = sessionReducer(open, { kind: "failed", line: "aoto --live tempo-set 0", error: "out of range" });
+  const failed = sessionReducer(open, {
+    kind: "failed",
+    line: "aoto --live tempo-set 0",
+    error: "out of range",
+    dropped: 0,
+  });
   expect(failed.view).toBe(open.view);
   expect(failed.last).toEqual({ line: "aoto --live tempo-set 0", error: "out of range" });
   expect(failed.selected).toEqual(AT);
@@ -58,7 +63,7 @@ test("answers that arrive in the reverse order leave the newest view on screen",
   const mine = later(1, { project: { ...shown.project, tempo: 121 } });
   const theirs = later(2, { project: { ...shown.project, tempo: 140 } });
   const external = { kind: "external", view: theirs, request: { op: "new" } } as const;
-  const ran = { kind: "ran", line: "aoto --live tempo-set 121", view: mine } as const;
+  const ran = { kind: "ran", line: "aoto --live tempo-set 121", view: mine, dropped: 0 } as const;
 
   const inOrder = sessionReducer(sessionReducer(open, ran), external);
   const reversed = sessionReducer(sessionReducer(open, external), ran);
@@ -72,7 +77,7 @@ test("a view that is not newer than the one on screen changes nothing at all", (
   for (const sequence of ["5", "4", "0"]) {
     const stale = view({ sequence, dirty: true, project: { ...shown.project, tempo: 99 } });
     expect(sessionReducer(open, { kind: "loaded", view: stale })).toBe(open);
-    expect(sessionReducer(open, { kind: "ran", line: "aoto --live undo", view: stale })).toBe(open);
+    expect(sessionReducer(open, { kind: "ran", line: "aoto --live undo", view: stale, dropped: 0 })).toEqual(open);
     expect(sessionReducer(open, { kind: "external", view: stale, request: { op: "new" } })).toBe(open);
   }
 });
@@ -80,38 +85,38 @@ test("a view that is not newer than the one on screen changes nothing at all", (
 test("a save is newer although no revision moved", () => {
   const dirty: SessionState = { ...open, view: view({ sequence: "5", revision: 3, dirty: true }) };
   const saved = later(1, { revision: 3, dirty: false, path: "/a.aoto" });
-  expect(sessionReducer(dirty, { kind: "ran", line: "aoto --live save /a.aoto", view: saved }).view).toBe(saved);
+  expect(sessionReducer(dirty, { kind: "ran", line: "aoto --live save /a.aoto", view: saved, dropped: 0 }).view).toBe(
+    saved,
+  );
 });
 
 test("a late answer about the previous document is dropped, whatever its revision", () => {
   // 新規のあとの文書 (revision 0) を表示している。前の文書の revision 50 への応答が、遅れて届く。
   const current: SessionState = { ...open, view: later(3, { document: NEXT_DOC, revision: 0 }), selected: null };
   const late = later(1, { document: DOC, revision: 50, runtime: { revision: 9, playing: [] } });
-  expect(sessionReducer(current, { kind: "ran", line: "aoto --live undo", view: late })).toBe(current);
+  expect(sessionReducer(current, { kind: "ran", line: "aoto --live undo", view: late, dropped: 0 })).toEqual(current);
   expect(sessionReducer(current, { kind: "loaded", view: late })).toBe(current);
 });
 
 test("another document closes the open clip, the same document keeps it", () => {
   const replaced = later(1, { document: NEXT_DOC });
   expect(sessionReducer(open, { kind: "external", view: replaced, request: { op: "new" } }).selected).toBeNull();
-  expect(sessionReducer(open, { kind: "ran", line: "aoto --live open /a.aoto", view: replaced }).selected).toBeNull();
+  expect(
+    sessionReducer(open, { kind: "ran", line: "aoto --live open /a.aoto", view: replaced, dropped: 0 }).selected,
+  ).toBeNull();
   // 読み直しで別の文書だと分かったとき (CLI が替えたあとの通知より先に届いた) も閉じる。
   expect(sessionReducer(open, { kind: "loaded", view: replaced }).selected).toBeNull();
 
   const saved = later(1, { path: "/a.aoto" });
-  expect(sessionReducer(open, { kind: "ran", line: "aoto --live save /a.aoto", view: saved }).selected).toEqual(AT);
+  expect(
+    sessionReducer(open, { kind: "ran", line: "aoto --live save /a.aoto", view: saved, dropped: 0 }).selected,
+  ).toEqual(AT);
   const edited = { kind: "external", view: later(1), request: { op: "save", path: null } } as const;
   expect(sessionReducer(open, edited).selected).toEqual(AT);
 });
 
 test("selecting a slot opens it", () => {
   expect(sessionReducer(INITIAL_SESSION, { kind: "selected", at: AT }).selected).toEqual(AT);
-});
-
-test("status shows the error, or ok with the origin", () => {
-  expect(statusText({ line: "x" })).toBe("ok");
-  expect(statusText({ line: "x", external: true })).toBe("ok · CLI から");
-  expect(statusText({ line: "x", error: "boom" })).toBe("boom");
 });
 
 test("only ⌘S, ⇧⌘S and ⌘O are file shortcuts", () => {

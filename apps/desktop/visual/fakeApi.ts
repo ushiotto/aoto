@@ -68,7 +68,7 @@ function answer(current: Stage, request: Exclude<Request, { op: "show" }>): Prom
 }
 
 const fake: typeof Api = {
-  onExternalChange: () => () => {},
+  onExternalChange: () => Promise.resolve(() => {}),
 
   execute(request) {
     const current = stage();

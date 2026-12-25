@@ -20,9 +20,24 @@ function originOf(document: DocumentId): string {
  * ここでは `BigInt` にして比べる (桁を落とさない)。
  *
  * 出どころが違う表示は、起動し直したアプリのもの。通し番号は 0 から数え直されているので、比べずに採る。
+ * 出どころが同じなら、文書が違っても番号で比べる (新規のあとに遅れて届いた、前の文書の最初の表示は、古い)。
  */
 export function isNewer(incoming: View, shown: View | null): boolean {
+  const arrived = sequenceOf(incoming);
+  if (arrived === null) return false;
   if (shown === null) return true;
   if (originOf(incoming.document) !== originOf(shown.document)) return true;
-  return BigInt(incoming.sequence) > BigInt(shown.sequence);
+  const drawn = sequenceOf(shown);
+  return drawn === null || arrived > drawn;
+}
+
+/** アプリが書く通し番号の形: 10 進の数字だけで、余分な 0 を前に付けない (`aoto_ipc::View` の `sequence`)。 */
+const SEQUENCE = /^(?:0|[1-9]\d*)$/u;
+
+/**
+ * 表示の通し番号。アプリが書く形でなければ null: 空の文字列・符号つき・0 で始まる数・数字でない文字は、番号として読まない
+ * (`BigInt("")` は 0 になり、`BigInt("x")` は例外になる。どちらにも頼らない)。番号の読めない表示は、描かない。
+ */
+export function sequenceOf(view: View): bigint | null {
+  return SEQUENCE.test(view.sequence) ? BigInt(view.sequence) : null;
 }

@@ -93,8 +93,8 @@ export function devicesOf(sound: Partial<Sound> = {}): Record<DeviceKind, Device
 }
 
 /** 数のパラメータを書き換えるコマンドの、パラメータと値。そうでなければ失敗する。 */
-export function numberSent(command: Command): { param: ParamId; value: number } {
-  if (command.type !== "device_set_param" || typeof command.value !== "number") {
+export function numberSent(command: Command | null): { param: ParamId; value: number } {
+  if (command?.type !== "device_set_param" || typeof command.value !== "number") {
     throw new Error(`not a number parameter: ${JSON.stringify(command)}`);
   }
   return { param: command.param, value: command.value };

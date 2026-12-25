@@ -37,12 +37,18 @@ const POSITIONALS: { readonly [T in Command["type"]]: readonly Fields<T>[] } = {
 const quote = (word: string) => (/^[\w.+\-/:]+$/u.test(word) ? word : `'${word.replaceAll("'", "'\\''")}'`);
 
 /**
- * 起動中のアプリに対して実行する CLI の行。`-` で始まる引数がオプションと読まれないよう、その前に `--` を置く。
- * `options` (`--expected-revision 12` など) はサブコマンドの前に置く (CLI の使い方に出る順: 文書、revision、合言葉)。
+ * 起動中のアプリに対して実行する CLI の行。サブコマンドとその引数を先に書き、`options` (`--expected-revision 12` など) は
+ * そのあとに置く: 行は長いので、狭い画面で切れても「何をしたか」が残る (前提は、どの操作にも付く同じ形のもの)。
+ *
+ * `-` で始まる引数 (負の数、`-` で始まる名前) は、オプションと読まれないよう、`--` のうしろに置く。`--` のうしろには
+ * オプションを書けないので、そのときは「`-` で始まらない引数、オプション、`--`、残りの引数」の順になる
+ * (`aoto --live device-set-param id:7 id:12 gain_db --expected-revision 12 -- -3`)。
  */
 function liveLine(subcommand: string, words: readonly string[], options: readonly string[] = []): string {
-  const separator = words.some((word) => word.startsWith("-")) ? ["--"] : [];
-  return ["aoto", "--live", ...options, subcommand, ...separator, ...words.map((word) => quote(word))].join(" ");
+  const dashed = words.findIndex((word) => word.startsWith("-"));
+  const plain = dashed === -1 ? words : words.slice(0, dashed);
+  const rest = dashed === -1 ? [] : ["--", ...words.slice(dashed).map((word) => quote(word))];
+  return ["aoto", "--live", subcommand, ...plain.map((word) => quote(word)), ...options, ...rest].join(" ");
 }
 
 /** 引数 1 つを CLI の書き方にする。対象を ID で指す `{ id }` / `{ clip }` は `id:17` / `clip:17`、ほかはそのまま。 */
@@ -55,7 +61,7 @@ function argument(value: unknown): string {
 }
 
 /**
- * サブコマンドの前に置くオプション (`--expected-document 9f3c2a1b00e4d571.2 --expected-revision 12 --gesture tempo:12`)。
+ * 行に添えるオプション (`--expected-document 9f3c2a1b00e4d571.2 --expected-revision 12 --gesture tempo:12`)。
  * 前提が付いた行は、あとで実行しても、見ていた文書の見ていた状態にしか当たらない (違っていれば CLI が断る)。
  */
 function optionWords(expected: Expected, gesture?: string): string[] {

@@ -1,6 +1,6 @@
 // レビュー (#86): 画面と CLI が同時に動かすときの、押した操作の行く末。押したときに見ていた表示を前提に送ること、
 // 続けて押した相対的な操作が積み重なること、送らなかった操作を知らせること、答えが返らない依頼で止まらないこと。
-import { fireEvent, screen } from "@testing-library/react";
+import { act, fireEvent, screen } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import * as api from "../api";
 import {
@@ -47,10 +47,10 @@ test("three quick steps add up: each one starts from the value the one before it
   });
   deliver();
   expect(await screen.findByText("123.00")).toBeDefined();
-  expect(requests().map((request) => "command" in request && request.command)).toEqual([
-    tempoSet(121),
-    tempoSet(122),
-    tempoSet(123),
+  expect(requests()).toMatchObject([
+    { command: tempoSet(121) },
+    { command: tempoSet(122) },
+    { command: tempoSet(123) },
   ]);
   // 自分の依頼どうしで「古い」と断られない: 前の応答の revision を、次の前提にする。
   expect(expectedRevisions()).toEqual([0, 1, 2]);
@@ -155,11 +155,11 @@ test("a request that never answers shows that it waits, then is given up without
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
   fireEvent.click(faster());
   fireEvent.click(screen.getByRole("button", { name: "Undo" }));
-  await vi.advanceTimersByTimeAsync(1000);
+  await act(() => vi.advanceTimersByTimeAsync(1000));
   expect(status()).toContain("応答待ち");
   expect(status()).toContain("tempo-set 121");
 
-  await vi.advanceTimersByTimeAsync(60_000);
+  await act(() => vi.advanceTimersByTimeAsync(60_000));
   vi.useRealTimers();
   // 実行されたか分からない。読み直すだけで、送り直さない。待っていた Undo も送らない。
   expect(await screen.findByText(/実行されたか分かりません/u)).toBeDefined();

@@ -23,10 +23,10 @@ test("gain steps by 3 dB and the new value is shown hot above 0 dB", async () =>
   // つまみの操作には、ジェスチャーの合言葉が付く (対象と、始めたときの revision)。
   const gain = { type: "device_set_param", track: BASS, device: { id: 1005 }, param: "gain_db" } as const;
   expect(requests()).toEqual([
-    { op: "dispatch", command: { ...gain, value: 3 }, ...seen(0), gesture: "param:id:1005:gain_db:0" },
+    { op: "dispatch", command: { ...gain, value: 3 }, ...seen(0), gesture: "param:1005:gain_db:0" },
   ]);
   expect(
-    await screen.findByText(`${live()} --gesture param:id:1005:gain_db:0 device-set-param id:10 id:1005 gain_db 3`),
+    await screen.findByText(live("device-set-param id:10 id:1005 gain_db 3", 0, "param:1005:gain_db:0")),
   ).toBeDefined();
   const shown = screen.getByRole("button", { name: "Bass のGainを上げる" }).previousElementSibling;
   expect(shown?.textContent).toBe("3");
@@ -38,16 +38,16 @@ test("gain steps by 3 dB and the new value is shown hot above 0 dB", async () =>
     op: "dispatch",
     command: { ...gain, value: 0 },
     ...seen(1),
-    gesture: "param:id:1005:gain_db:0",
+    gesture: "param:1005:gain_db:0",
   });
 
   // ほかの操作をはさむと、ジェスチャーは終わる。次に動かすときは、そのときの revision の合言葉になる。
   answering({ project: louder, revision: 5 });
   await user.click(screen.getByRole("button", { name: "Undo" }));
   expect(requests().at(-1)).toEqual({ op: "dispatch", command: { type: "undo" }, ...seen(2) });
-  await screen.findByText(`${live(2)} undo`);
+  await screen.findByText(live("undo", 2));
   await user.click(screen.getByRole("button", { name: "Bass のGainを上げる" }));
-  expect(requests().at(-1)).toMatchObject({ command: { ...gain, value: 6 }, gesture: "param:id:1005:gain_db:5" });
+  expect(requests().at(-1)).toMatchObject({ command: { ...gain, value: 6 }, gesture: "param:1005:gain_db:5" });
 });
 
 test("every control of the track strip sends its own command", async () => {

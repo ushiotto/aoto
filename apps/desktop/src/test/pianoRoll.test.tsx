@@ -1,10 +1,11 @@
 // ピアノロールの操作。グリッドの幅を 320px (4 拍 = 16 マス、1 マス 20px) に固定し、送られる Command を確かめる。
 import { fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { beforeEach, expect, test, vi } from "vitest";
+import { beforeEach, expect, test, vi, type Mock } from "vitest";
 import { PianoRoll } from "../components/PianoRoll";
 import { ROW_HEIGHT } from "../logic/rollMath";
-import type { Command, Note, Project } from "../types";
+import { commandOf, type Action } from "../logic/action";
+import type { Note, Project } from "../types";
 import { clip, note, project, track } from "./fixtures";
 import { releasePointerCapture, setPointerCapture } from "./pointerCapture";
 
@@ -19,8 +20,14 @@ const VELOCITY_LABEL = "D2 1 拍目のノートの強さ";
 /** D2 (50) が 1 つあるクリップを開く。表示範囲は C2 (48) から 2 オクターブ。 */
 const opened = (notes: Note[]) => project({ tracks: [track({ clips: [clip({ name: "Riff", notes }), null] })] });
 
+/** 最後に `run` に渡された操作が、`now` に対して送る Command。 */
+function sent(run: Mock<(action: Action) => void>, now: Project) {
+  const [action] = run.mock.lastCall ?? [() => null];
+  return commandOf(action, now);
+}
+
 function renderRoll(notes: Note[] = [note({ pitch: 50 })]) {
-  const run = vi.fn<(command: Command) => void>();
+  const run = vi.fn<(action: Action) => void>();
   const { container, rerender } = render(<PianoRoll project={opened(notes)} selected={SELECTED} run={run} />);
   /** CLI などが外から変えたあとのプロジェクトで描き直す。 */
   const change = (next: Project) => {
@@ -40,7 +47,7 @@ beforeEach(() => {
 });
 
 test("explains how to open a clip when none is selected", () => {
-  const run = vi.fn<(command: Command) => void>();
+  const run = vi.fn<(action: Action) => void>();
   render(<PianoRoll project={project()} selected={null} run={run} />);
   expect(screen.getByText(/クリップをクリックするとここでノートを編集できます/u)).toBeDefined();
 });
@@ -121,10 +128,12 @@ test("a cancelled drag sends nothing", () => {
 
 test("the toolbar changes the clip length, clears notes and removes the clip", async () => {
   const { run, user } = renderRoll();
+  // 長さは、いまの長さから決まる操作: 送るときの中身 (ここでは、開いているクリップの 4 拍) から Command になる。
+  const now = opened([note({ pitch: 50 })]);
   await user.click(screen.getByRole("button", { name: "長さ ÷2" }));
-  expect(run).toHaveBeenLastCalledWith({ type: "clip_set_length", ...AT, beats: 2 });
+  expect(sent(run, now)).toEqual({ type: "clip_set_length", ...AT, beats: 2 });
   await user.click(screen.getByRole("button", { name: "長さ ×2" }));
-  expect(run).toHaveBeenLastCalledWith({ type: "clip_set_length", ...AT, beats: 8 });
+  expect(sent(run, now)).toEqual({ type: "clip_set_length", ...AT, beats: 8 });
   await user.click(screen.getByRole("button", { name: "全消去" }));
   expect(run).toHaveBeenLastCalledWith({ type: "notes_clear", ...AT });
   await user.click(screen.getByRole("button", { name: "クリップ削除" }));

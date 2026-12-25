@@ -144,25 +144,19 @@ test("the lines the GUI shows are the ones the real CLI is tested against", asyn
   ).toMatchFileSnapshot("../../../../crates/aoto-cli/fixtures/gui-cli-lines.json");
 });
 
-test("every line runs against the running app", () => {
-  for (const { line } of lines) expect(line).toMatch(/^aoto --live (--[a-z-]+ \S+ )*[a-z-]+( |$)/u);
+test("every line runs against the running app, and names what it does before anything else", () => {
+  for (const { line } of lines) expect(line).toMatch(/^aoto --live [a-z-]+( |$)/u);
 });
 
-test("expectations come before the subcommand, in the order the CLI lists them", () => {
-  expect(requestToCli({ op: "dispatch", command: { type: "undo" }, ...SEEN })).toBe(
-    "aoto --live --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12 undo",
-  );
-  expect(requestToCli({ op: "new", ...SEEN })).toBe(
-    "aoto --live --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12 new",
-  );
-  expect(requestToCli({ op: "open", path: "/a b.aoto", ...SEEN })).toBe(
-    "aoto --live --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12 open '/a b.aoto'",
-  );
-  expect(requestToCli({ op: "save", path: "/a.aoto", ...SEEN })).toBe(
-    "aoto --live --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12 save /a.aoto",
-  );
+// レビュー (#86): 前提を先に書いていたので、狭い画面では行が前提だけで埋まり、何をしたかが見えなかった。
+test("the subcommand and its arguments come first, the expectations after them in the order the CLI lists them", () => {
+  const after = "--expected-document 9f3c2a1b00e4d571.2 --expected-revision 12";
+  expect(requestToCli({ op: "dispatch", command: { type: "undo" }, ...SEEN })).toBe(`aoto --live undo ${after}`);
+  expect(requestToCli({ op: "new", ...SEEN })).toBe(`aoto --live new ${after}`);
+  expect(requestToCli({ op: "open", path: "/a b.aoto", ...SEEN })).toBe(`aoto --live open '/a b.aoto' ${after}`);
+  expect(requestToCli({ op: "save", path: "/a.aoto", ...SEEN })).toBe(`aoto --live save /a.aoto ${after}`);
   expect(requestToCli({ op: "dispatch", command: { type: "tempo_set", bpm: 121 }, ...SEEN, gesture: "tempo:12" })).toBe(
-    "aoto --live --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12 --gesture tempo:12 tempo-set 121",
+    `aoto --live tempo-set 121 ${after} --gesture tempo:12`,
   );
   // 読むだけの依頼には、前提を付けられない (CLI が断る)。
   expect(requestToCli({ op: "show" })).toBe("aoto --live show");
@@ -180,10 +174,18 @@ test("words the shell would split or expand are quoted", () => {
 });
 
 test("arguments starting with - are kept from being read as options", () => {
+  // `--` のうしろにはオプションを書けない。`-` で始まらない引数、(オプション、) `--`、残りの引数の順。
   expect(toCli({ type: "device_set_param", track: 1, device: 5, param: "gain_db", value: -6.5 })).toBe(
-    "aoto --live device-set-param -- 1 5 gain_db -6.5",
+    "aoto --live device-set-param 1 5 gain_db -- -6.5",
   );
   expect(toCli({ type: "track_add", name: "--live" })).toBe("aoto --live track-add -- --live");
+  // `-` で始まる引数のうしろは、どれも `--` のうしろ (引数の順は変えない)。
+  expect(toCli({ type: "track_rename", track: 2, name: "-x y" })).toBe("aoto --live track-rename 2 -- '-x y'");
+  expect(
+    toCli({ type: "note_add", track: 1, scene: 1, pitch: -1, start: 0, length: 0.25, velocity: 100 }, SEEN, "g"),
+  ).toBe(
+    "aoto --live note-add 1 1 --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12 --gesture g -- -1 0 0.25 100",
+  );
 });
 
 test("file actions become live CLI lines", () => {
@@ -198,14 +200,14 @@ test("file actions become live CLI lines", () => {
 });
 
 test("a gesture and a batch become live CLI lines", () => {
-  expect(toCli({ type: "tempo_set", bpm: 175 }, {}, "tempo:12")).toBe("aoto --live --gesture tempo:12 tempo-set 175");
+  expect(toCli({ type: "tempo_set", bpm: 175 }, {}, "tempo:12")).toBe("aoto --live tempo-set 175 --gesture tempo:12");
   expect(
     toCli(
       { type: "device_set_param", track: 1, device: 5, param: "gain_db", value: -3 },
       { expected_revision: 7 },
       "param:1:5:gain_db:7",
     ),
-  ).toBe("aoto --live --expected-revision 7 --gesture param:1:5:gain_db:7 device-set-param -- 1 5 gain_db -3");
+  ).toBe("aoto --live device-set-param 1 5 gain_db --expected-revision 7 --gesture param:1:5:gain_db:7 -- -3");
   expect(requestToCli({ op: "batch", commands: [{ type: "tempo_set", bpm: 120 }, { type: "undo" }] })).toBe(
     `aoto --live batch '[{"type":"tempo_set","bpm":120},{"type":"undo"}]'`,
   );

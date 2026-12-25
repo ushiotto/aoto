@@ -1,7 +1,8 @@
 import { clipClick, isSelected, slotsOf, type Slot } from "../logic/slots";
-import type { ClipId, Command, Scene, Track } from "../types";
+import type { ClipId, Scene, Track } from "../types";
 import { TrackHead } from "./TrackHead";
 import { TrackStrip } from "./TrackStrip";
+import type { Action } from "../logic/action";
 
 interface Props {
   track: Track;
@@ -11,7 +12,7 @@ interface Props {
   /** このトラックが鳴らしているクリップ。止まっていれば null */
   playing: ClipId | null;
   selected: Slot | null;
-  run: (command: Command) => void;
+  run: (action: Action) => void;
   select: (at: Slot) => void;
 }
 

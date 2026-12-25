@@ -15,11 +15,15 @@ export interface LastRun {
   /** CLI など画面の外から実行された */
   external?: boolean;
   error?: string;
+  /** この依頼の答えのせいで送らなかった、うしろで待っていた操作の数。 */
+  dropped?: number;
 }
 
 export interface SessionState {
   view: View | null;
   last: LastRun;
+  /** 答えがなかなか返らない依頼の行。待っていなければ null。 */
+  waiting: string | null;
   /** ピアノロールで開いているスロット (トラックとシーンの ID)。画面だけの状態。 */
   selected: Slot | null;
 }
@@ -27,13 +31,15 @@ export interface SessionState {
 export const INITIAL_SESSION: SessionState = {
   view: null,
   last: { line: requestToCli(SHOW) },
+  waiting: null,
   selected: null,
 };
 
 export type SessionEvent =
   | { kind: "loaded"; view: View }
-  | { kind: "ran"; line: string; view: View }
-  | { kind: "failed"; line: string; error: string }
+  | { kind: "ran"; line: string; view: View; dropped: number }
+  | { kind: "failed"; line: string; error: string; dropped: number }
+  | { kind: "waiting"; request: Request }
   | { kind: "external"; view: View; request: Request }
   | { kind: "selected"; at: Slot };
 
@@ -48,18 +54,32 @@ export type SessionEvent =
 function show(state: SessionState, view: View, last: LastRun): SessionState {
   if (!isNewer(view, state.view)) return state;
   const sameDocument = state.view?.document === view.document;
-  return { view, last, selected: sameDocument ? state.selected : null };
+  return { ...state, view, last, selected: sameDocument ? state.selected : null };
 }
+
+/** 送らなかった操作の数を、行に添える (無ければ添えない)。 */
+const withDropped = (last: LastRun, dropped: number): LastRun => (dropped > 0 ? { ...last, dropped } : last);
 
 export function sessionReducer(state: SessionState, event: SessionEvent): SessionState {
   switch (event.kind) {
     case "loaded":
       return show(state, event.view, state.last);
-    case "ran":
-      return show(state, event.view, { line: event.line });
+    case "ran": {
+      // 答えが返った。もう待っていない。
+      const answered = { ...state, waiting: null };
+      const shown = show(answered, event.view, withDropped({ line: event.line }, event.dropped));
+      // もっと新しい表示が出ていて、この答えを描かなくても、送らなかった操作があったことは知らせる。
+      return shown === answered ? { ...answered, last: withDropped(state.last, event.dropped) } : shown;
+    }
     case "failed":
       // 断りには通し番号が無い。遅れて届いても、その依頼の行と一緒に出す (表示は変えない)。
-      return { ...state, last: { line: event.line, error: event.error } };
+      return {
+        ...state,
+        waiting: null,
+        last: withDropped({ line: event.line, error: event.error }, event.dropped),
+      };
+    case "waiting":
+      return { ...state, waiting: requestToCli(event.request) };
     case "external":
       return show(state, event.view, { line: requestToCli(event.request), external: true });
     case "selected":
@@ -71,30 +91,38 @@ export function sessionReducer(state: SessionState, event: SessionEvent): Sessio
 
 /**
  * 送った依頼の結果を、画面に起こすことにする: 状態に伝える出来事と、アプリのいまの状態を読み直すかどうか。
- * 送らなかった依頼 (前の依頼が読み直しになった、文書が替わった) は、何も起こさない。
+ * 送らなかった依頼 (前の依頼が読み直しになった、文書が替わった) は、何も起こさない: 送らなかったことは、
+ * そうさせた依頼の結果 (`dropped`) が知らせる。
  *
  * 断られたら、その依頼の行と一緒に理由を出す。前提が違っていた (`stale`) などで読み直すときも、依頼は送り直さない
  * (src/logic/refusal.ts)。
  */
 export function reportOf(delivery: Delivery): { event: SessionEvent; reload: boolean } | null {
   if (!delivery.sent) return null;
-  const { request, outcome } = delivery;
+  const { request, outcome, dropped } = delivery;
   const line = requestToCli(request);
   if (!outcome.ok) {
     return {
-      event: { kind: "failed", line, error: refusalText(outcome.refusal) },
+      event: { kind: "failed", line, error: refusalText(outcome.refusal), dropped },
       reload: reloadsAfter(outcome.refusal),
     };
   }
   // 読んだだけの表示は、最後の操作の行を変えない。
   const event: SessionEvent =
-    request.op === "show" ? { kind: "loaded", view: outcome.view } : { kind: "ran", line, view: outcome.view };
+    request.op === "show" ? { kind: "loaded", view: outcome.view } : { kind: "ran", line, view: outcome.view, dropped };
   return { event, reload: false };
 }
 
+/** 下の帯に出す行: 答えを待っている依頼があればその行、なければ最後の操作の行。 */
+export function statusLine(state: Pick<SessionState, "last" | "waiting">): string {
+  return state.waiting ?? state.last.line;
+}
+
 /** 画面下部の右端に出す結果。 */
-export function statusText(last: LastRun): string {
-  return last.error ?? (last.external === true ? "ok · CLI から" : "ok");
+export function statusText({ last, waiting }: Pick<SessionState, "last" | "waiting">): string {
+  if (waiting !== null) return "応答待ち…";
+  const result = last.error ?? (last.external === true ? "ok · CLI から" : "ok");
+  return last.dropped === undefined ? result : `${result} · 待っていた操作 ${last.dropped} 件は送っていません`;
 }
 
 export type FileAction = "new" | "open" | "save" | "save_as";

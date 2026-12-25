@@ -45,7 +45,7 @@
       "expected_document": "9f3c2a1b00e4d571.2",
       "expected_revision": 12
     },
-    "line": "aoto --live --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12 new"
+    "line": "aoto --live new --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12"
   },
   {
     "request": {
@@ -54,7 +54,7 @@
       "expected_document": "9f3c2a1b00e4d571.2",
       "expected_revision": 12
     },
-    "line": "aoto --live --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12 open '/Users/me/my song.aoto'"
+    "line": "aoto --live open '/Users/me/my song.aoto' --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12"
   },
   {
     "request": {
@@ -63,7 +63,7 @@
       "expected_document": "9f3c2a1b00e4d571.2",
       "expected_revision": 12
     },
-    "line": "aoto --live --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12 save /Users/me/song.aoto"
+    "line": "aoto --live save /Users/me/song.aoto --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12"
   },
   {
     "request": {
@@ -72,14 +72,14 @@
       "expected_document": "00000000000000a1.0",
       "expected_revision": 0
     },
-    "line": "aoto --live --expected-document 00000000000000a1.0 --expected-revision 0 save '/tmp/-draft/ベース.aoto'"
+    "line": "aoto --live save '/tmp/-draft/ベース.aoto' --expected-document 00000000000000a1.0 --expected-revision 0"
   },
   {
     "request": {
       "op": "new",
       "expected_document": "9f3c2a1b00e4d571.18446744073709551615"
     },
-    "line": "aoto --live --expected-document 9f3c2a1b00e4d571.18446744073709551615 new"
+    "line": "aoto --live new --expected-document 9f3c2a1b00e4d571.18446744073709551615"
   },
   {
     "request": {
@@ -207,7 +207,7 @@
         "name": "-12 dB キック"
       }
     },
-    "line": "aoto --live track-rename -- 3 '-12 dB キック'"
+    "line": "aoto --live track-rename 3 -- '-12 dB キック'"
   },
   {
     "request": {
@@ -233,7 +233,7 @@
         "value": -6.5
       }
     },
-    "line": "aoto --live device-set-param -- 2 5 gain_db -6.5"
+    "line": "aoto --live device-set-param 2 5 gain_db -- -6.5"
   },
   {
     "request": {
@@ -749,7 +749,7 @@
       "expected_document": "9f3c2a1b00e4d571.2",
       "expected_revision": 12
     },
-    "line": "aoto --live --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12 track-add Bass"
+    "line": "aoto --live track-add Bass --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12"
   },
   {
     "request": {
@@ -763,7 +763,7 @@
       "expected_document": "9f3c2a1b00e4d571.2",
       "expected_revision": 12
     },
-    "line": "aoto --live --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12 track-remove id:7"
+    "line": "aoto --live track-remove id:7 --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12"
   },
   {
     "request": {
@@ -777,7 +777,7 @@
       "expected_document": "9f3c2a1b00e4d571.2",
       "expected_revision": 12
     },
-    "line": "aoto --live --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12 scene-launch id:3"
+    "line": "aoto --live scene-launch id:3 --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12"
   },
   {
     "request": {
@@ -799,7 +799,7 @@
       "expected_document": "9f3c2a1b00e4d571.2",
       "expected_revision": 12
     },
-    "line": "aoto --live --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12 note-move id:7 clip:8 id:9 60 1.5"
+    "line": "aoto --live note-move id:7 clip:8 id:9 60 1.5 --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12"
   },
   {
     "request": {
@@ -814,7 +814,7 @@
       "expected_document": "9f3c2a1b00e4d571.2",
       "expected_revision": 12
     },
-    "line": "aoto --live --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12 clip-launch 2 id:3"
+    "line": "aoto --live clip-launch 2 id:3 --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12"
   },
   {
     "request": {
@@ -826,7 +826,7 @@
       "expected_document": "9f3c2a1b00e4d571.2",
       "expected_revision": 12
     },
-    "line": "aoto --live --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12 track-add 'Sub Bass'"
+    "line": "aoto --live track-add 'Sub Bass' --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12"
   },
   {
     "request": {
@@ -838,7 +838,7 @@
       "expected_document": "9f3c2a1b00e4d571.2",
       "expected_revision": 12
     },
-    "line": "aoto --live --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12 track-add ''"
+    "line": "aoto --live track-add '' --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12"
   },
   {
     "request": {
@@ -850,7 +850,7 @@
       "expected_document": "9f3c2a1b00e4d571.2",
       "expected_revision": 12
     },
-    "line": "aoto --live --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12 track-add -- --live"
+    "line": "aoto --live track-add --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12 -- --live"
   },
   {
     "request": {
@@ -862,7 +862,7 @@
       "expected_document": "9f3c2a1b00e4d571.2",
       "expected_revision": 12
     },
-    "line": "aoto --live --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12 track-add 'it'\\''s $HOME `x` \\ * ; #1'"
+    "line": "aoto --live track-add 'it'\\''s $HOME `x` \\ * ; #1' --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12"
   },
   {
     "request": {
@@ -874,7 +874,7 @@
       "expected_document": "9f3c2a1b00e4d571.2",
       "expected_revision": 12
     },
-    "line": "aoto --live --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12 track-remove 2"
+    "line": "aoto --live track-remove 2 --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12"
   },
   {
     "request": {
@@ -887,7 +887,7 @@
       "expected_document": "9f3c2a1b00e4d571.2",
       "expected_revision": 12
     },
-    "line": "aoto --live --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12 track-rename -- 3 '-12 dB キック'"
+    "line": "aoto --live track-rename 3 --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12 -- '-12 dB キック'"
   },
   {
     "request": {
@@ -902,7 +902,7 @@
       "expected_document": "9f3c2a1b00e4d571.2",
       "expected_revision": 12
     },
-    "line": "aoto --live --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12 device-set-param 1 5 gain_db 3"
+    "line": "aoto --live device-set-param 1 5 gain_db 3 --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12"
   },
   {
     "request": {
@@ -917,7 +917,7 @@
       "expected_document": "9f3c2a1b00e4d571.2",
       "expected_revision": 12
     },
-    "line": "aoto --live --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12 device-set-param -- 2 5 gain_db -6.5"
+    "line": "aoto --live device-set-param 2 5 gain_db --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12 -- -6.5"
   },
   {
     "request": {
@@ -932,7 +932,7 @@
       "expected_document": "9f3c2a1b00e4d571.2",
       "expected_revision": 12
     },
-    "line": "aoto --live --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12 device-set-param 1 2 drive_db 24.25"
+    "line": "aoto --live device-set-param 1 2 drive_db 24.25 --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12"
   },
   {
     "request": {
@@ -947,7 +947,7 @@
       "expected_document": "9f3c2a1b00e4d571.2",
       "expected_revision": 12
     },
-    "line": "aoto --live --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12 device-set-param 1 1 instrument saw"
+    "line": "aoto --live device-set-param 1 1 instrument saw --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12"
   },
   {
     "request": {
@@ -962,7 +962,7 @@
       "expected_document": "9f3c2a1b00e4d571.2",
       "expected_revision": 12
     },
-    "line": "aoto --live --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12 device-set-param 2 1 instrument kick"
+    "line": "aoto --live device-set-param 2 1 instrument kick --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12"
   },
   {
     "request": {
@@ -979,7 +979,7 @@
       "expected_document": "9f3c2a1b00e4d571.2",
       "expected_revision": 12
     },
-    "line": "aoto --live --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12 device-set-param 3 id:21 instrument hat"
+    "line": "aoto --live device-set-param 3 id:21 instrument hat --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12"
   },
   {
     "request": {
@@ -994,7 +994,7 @@
       "expected_document": "9f3c2a1b00e4d571.2",
       "expected_revision": 12
     },
-    "line": "aoto --live --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12 device-set-param 1 2 distortion fold"
+    "line": "aoto --live device-set-param 1 2 distortion fold --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12"
   },
   {
     "request": {
@@ -1009,7 +1009,7 @@
       "expected_document": "9f3c2a1b00e4d571.2",
       "expected_revision": 12
     },
-    "line": "aoto --live --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12 device-set-param 2 2 distortion clip"
+    "line": "aoto --live device-set-param 2 2 distortion clip --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12"
   },
   {
     "request": {
@@ -1024,7 +1024,7 @@
       "expected_document": "9f3c2a1b00e4d571.2",
       "expected_revision": 12
     },
-    "line": "aoto --live --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12 device-set-param 4 3 crush_bits 6"
+    "line": "aoto --live device-set-param 4 3 crush_bits 6 --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12"
   },
   {
     "request": {
@@ -1039,7 +1039,7 @@
       "expected_document": "9f3c2a1b00e4d571.2",
       "expected_revision": 12
     },
-    "line": "aoto --live --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12 device-set-param 4 3 crush_rate_hz 8000"
+    "line": "aoto --live device-set-param 4 3 crush_rate_hz 8000 --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12"
   },
   {
     "request": {
@@ -1054,7 +1054,7 @@
       "expected_document": "9f3c2a1b00e4d571.2",
       "expected_revision": 12
     },
-    "line": "aoto --live --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12 device-set-param 1 4 filter off"
+    "line": "aoto --live device-set-param 1 4 filter off --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12"
   },
   {
     "request": {
@@ -1069,7 +1069,7 @@
       "expected_document": "9f3c2a1b00e4d571.2",
       "expected_revision": 12
     },
-    "line": "aoto --live --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12 device-set-param 2 4 filter lowpass"
+    "line": "aoto --live device-set-param 2 4 filter lowpass --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12"
   },
   {
     "request": {
@@ -1084,7 +1084,7 @@
       "expected_document": "9f3c2a1b00e4d571.2",
       "expected_revision": 12
     },
-    "line": "aoto --live --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12 device-set-param 3 4 filter highpass"
+    "line": "aoto --live device-set-param 3 4 filter highpass --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12"
   },
   {
     "request": {
@@ -1099,7 +1099,7 @@
       "expected_document": "9f3c2a1b00e4d571.2",
       "expected_revision": 12
     },
-    "line": "aoto --live --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12 device-set-param 4 4 filter bandpass"
+    "line": "aoto --live device-set-param 4 4 filter bandpass --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12"
   },
   {
     "request": {
@@ -1114,7 +1114,7 @@
       "expected_document": "9f3c2a1b00e4d571.2",
       "expected_revision": 12
     },
-    "line": "aoto --live --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12 device-set-param 5 4 cutoff_hz 440.5"
+    "line": "aoto --live device-set-param 5 4 cutoff_hz 440.5 --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12"
   },
   {
     "request": {
@@ -1129,7 +1129,7 @@
       "expected_document": "9f3c2a1b00e4d571.2",
       "expected_revision": 12
     },
-    "line": "aoto --live --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12 device-set-param 5 4 resonance 0.75"
+    "line": "aoto --live device-set-param 5 4 resonance 0.75 --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12"
   },
   {
     "request": {
@@ -1143,7 +1143,7 @@
       "expected_document": "9f3c2a1b00e4d571.2",
       "expected_revision": 12
     },
-    "line": "aoto --live --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12 device-insert 1 2 drive"
+    "line": "aoto --live device-insert 1 2 drive --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12"
   },
   {
     "request": {
@@ -1157,7 +1157,7 @@
       "expected_document": "9f3c2a1b00e4d571.2",
       "expected_revision": 12
     },
-    "line": "aoto --live --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12 device-insert 1 3 crush"
+    "line": "aoto --live device-insert 1 3 crush --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12"
   },
   {
     "request": {
@@ -1173,7 +1173,7 @@
       "expected_document": "9f3c2a1b00e4d571.2",
       "expected_revision": 12
     },
-    "line": "aoto --live --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12 device-insert id:7 6 filter"
+    "line": "aoto --live device-insert id:7 6 filter --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12"
   },
   {
     "request": {
@@ -1187,7 +1187,7 @@
       "expected_document": "9f3c2a1b00e4d571.2",
       "expected_revision": 12
     },
-    "line": "aoto --live --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12 device-insert 2 2 gain"
+    "line": "aoto --live device-insert 2 2 gain --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12"
   },
   {
     "request": {
@@ -1201,7 +1201,7 @@
       "expected_document": "9f3c2a1b00e4d571.2",
       "expected_revision": 12
     },
-    "line": "aoto --live --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12 device-insert 2 1 instrument"
+    "line": "aoto --live device-insert 2 1 instrument --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12"
   },
   {
     "request": {
@@ -1214,7 +1214,7 @@
       "expected_document": "9f3c2a1b00e4d571.2",
       "expected_revision": 12
     },
-    "line": "aoto --live --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12 device-remove 1 3"
+    "line": "aoto --live device-remove 1 3 --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12"
   },
   {
     "request": {
@@ -1229,7 +1229,7 @@
       "expected_document": "9f3c2a1b00e4d571.2",
       "expected_revision": 12
     },
-    "line": "aoto --live --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12 device-remove 1 id:21"
+    "line": "aoto --live device-remove 1 id:21 --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12"
   },
   {
     "request": {
@@ -1243,7 +1243,7 @@
       "expected_document": "9f3c2a1b00e4d571.2",
       "expected_revision": 12
     },
-    "line": "aoto --live --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12 device-move 1 5 2"
+    "line": "aoto --live device-move 1 5 2 --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12"
   },
   {
     "request": {
@@ -1259,7 +1259,7 @@
       "expected_document": "9f3c2a1b00e4d571.2",
       "expected_revision": 12
     },
-    "line": "aoto --live --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12 device-move 1 id:21 6"
+    "line": "aoto --live device-move 1 id:21 6 --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12"
   },
   {
     "request": {
@@ -1273,7 +1273,7 @@
       "expected_document": "9f3c2a1b00e4d571.2",
       "expected_revision": 12
     },
-    "line": "aoto --live --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12 device-set-bypass 1 4 true"
+    "line": "aoto --live device-set-bypass 1 4 true --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12"
   },
   {
     "request": {
@@ -1289,7 +1289,7 @@
       "expected_document": "9f3c2a1b00e4d571.2",
       "expected_revision": 12
     },
-    "line": "aoto --live --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12 device-set-bypass 1 id:21 false"
+    "line": "aoto --live device-set-bypass 1 id:21 false --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12"
   },
   {
     "request": {
@@ -1301,7 +1301,7 @@
       "expected_document": "9f3c2a1b00e4d571.2",
       "expected_revision": 12
     },
-    "line": "aoto --live --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12 track-stop 6"
+    "line": "aoto --live track-stop 6 --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12"
   },
   {
     "request": {
@@ -1313,7 +1313,7 @@
       "expected_document": "9f3c2a1b00e4d571.2",
       "expected_revision": 12
     },
-    "line": "aoto --live --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12 scene-add 'Drop 2'"
+    "line": "aoto --live scene-add 'Drop 2' --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12"
   },
   {
     "request": {
@@ -1325,7 +1325,7 @@
       "expected_document": "9f3c2a1b00e4d571.2",
       "expected_revision": 12
     },
-    "line": "aoto --live --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12 scene-launch 7"
+    "line": "aoto --live scene-launch 7 --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12"
   },
   {
     "request": {
@@ -1339,7 +1339,7 @@
       "expected_document": "9f3c2a1b00e4d571.2",
       "expected_revision": 12
     },
-    "line": "aoto --live --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12 clip-set 1 2 'Clip 2'"
+    "line": "aoto --live clip-set 1 2 'Clip 2' --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12"
   },
   {
     "request": {
@@ -1352,7 +1352,7 @@
       "expected_document": "9f3c2a1b00e4d571.2",
       "expected_revision": 12
     },
-    "line": "aoto --live --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12 clip-clear 3 4"
+    "line": "aoto --live clip-clear 3 4 --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12"
   },
   {
     "request": {
@@ -1366,7 +1366,7 @@
       "expected_document": "9f3c2a1b00e4d571.2",
       "expected_revision": 12
     },
-    "line": "aoto --live --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12 clip-set-length 5 6 7.5"
+    "line": "aoto --live clip-set-length 5 6 7.5 --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12"
   },
   {
     "request": {
@@ -1383,7 +1383,7 @@
       "expected_document": "9f3c2a1b00e4d571.2",
       "expected_revision": 12
     },
-    "line": "aoto --live --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12 note-add 1 2 41 0.25 1.5 96"
+    "line": "aoto --live note-add 1 2 41 0.25 1.5 96 --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12"
   },
   {
     "request": {
@@ -1397,7 +1397,7 @@
       "expected_document": "9f3c2a1b00e4d571.2",
       "expected_revision": 12
     },
-    "line": "aoto --live --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12 note-remove 1 2 3"
+    "line": "aoto --live note-remove 1 2 3 --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12"
   },
   {
     "request": {
@@ -1413,7 +1413,7 @@
       "expected_document": "9f3c2a1b00e4d571.2",
       "expected_revision": 12
     },
-    "line": "aoto --live --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12 note-move 1 2 3 60 3.75"
+    "line": "aoto --live note-move 1 2 3 60 3.75 --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12"
   },
   {
     "request": {
@@ -1428,7 +1428,7 @@
       "expected_document": "9f3c2a1b00e4d571.2",
       "expected_revision": 12
     },
-    "line": "aoto --live --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12 note-set-length 4 5 6 0.125"
+    "line": "aoto --live note-set-length 4 5 6 0.125 --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12"
   },
   {
     "request": {
@@ -1443,7 +1443,7 @@
       "expected_document": "9f3c2a1b00e4d571.2",
       "expected_revision": 12
     },
-    "line": "aoto --live --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12 note-set-velocity 7 8 9 127"
+    "line": "aoto --live note-set-velocity 7 8 9 127 --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12"
   },
   {
     "request": {
@@ -1456,7 +1456,7 @@
       "expected_document": "9f3c2a1b00e4d571.2",
       "expected_revision": 12
     },
-    "line": "aoto --live --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12 notes-clear 2 1"
+    "line": "aoto --live notes-clear 2 1 --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12"
   },
   {
     "request": {
@@ -1469,7 +1469,7 @@
       "expected_document": "9f3c2a1b00e4d571.2",
       "expected_revision": 12
     },
-    "line": "aoto --live --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12 clip-launch 2 3"
+    "line": "aoto --live clip-launch 2 3 --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12"
   },
   {
     "request": {
@@ -1481,7 +1481,7 @@
       "expected_document": "9f3c2a1b00e4d571.2",
       "expected_revision": 12
     },
-    "line": "aoto --live --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12 tempo-set 174.5"
+    "line": "aoto --live tempo-set 174.5 --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12"
   },
   {
     "request": {
@@ -1492,7 +1492,7 @@
       "expected_document": "9f3c2a1b00e4d571.2",
       "expected_revision": 12
     },
-    "line": "aoto --live --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12 undo"
+    "line": "aoto --live undo --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12"
   },
   {
     "request": {
@@ -1503,7 +1503,7 @@
       "expected_document": "9f3c2a1b00e4d571.2",
       "expected_revision": 12
     },
-    "line": "aoto --live --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12 redo"
+    "line": "aoto --live redo --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12"
   },
   {
     "request": {
@@ -1521,7 +1521,7 @@
       },
       "expected_revision": 12
     },
-    "line": "aoto --live --expected-revision 12 device-set-param -- id:7 id:12 gain_db -6.5"
+    "line": "aoto --live device-set-param id:7 id:12 gain_db --expected-revision 12 -- -6.5"
   },
   {
     "request": {
@@ -1531,7 +1531,7 @@
       },
       "expected_document": "9f3c2a1b00e4d571.2"
     },
-    "line": "aoto --live --expected-document 9f3c2a1b00e4d571.2 undo"
+    "line": "aoto --live undo --expected-document 9f3c2a1b00e4d571.2"
   },
   {
     "request": {
@@ -1542,7 +1542,7 @@
       },
       "gesture": "tempo:12"
     },
-    "line": "aoto --live --gesture tempo:12 tempo-set 175"
+    "line": "aoto --live tempo-set 175 --gesture tempo:12"
   },
   {
     "request": {
@@ -1556,7 +1556,7 @@
       },
       "gesture": "param:2:5:gain_db:40"
     },
-    "line": "aoto --live --gesture param:2:5:gain_db:40 device-set-param -- 2 5 gain_db -3"
+    "line": "aoto --live device-set-param 2 5 gain_db --gesture param:2:5:gain_db:40 -- -3"
   },
   {
     "request": {
@@ -1568,7 +1568,7 @@
       "expected_revision": 3,
       "gesture": "my gesture's key"
     },
-    "line": "aoto --live --expected-revision 3 --gesture 'my gesture'\\''s key' tempo-set 90"
+    "line": "aoto --live tempo-set 90 --expected-revision 3 --gesture 'my gesture'\\''s key'"
   },
   {
     "request": {
@@ -1581,7 +1581,7 @@
       "expected_revision": 12,
       "gesture": "tempo:12"
     },
-    "line": "aoto --live --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12 --gesture tempo:12 tempo-set 175"
+    "line": "aoto --live tempo-set 175 --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12 --gesture tempo:12"
   },
   {
     "request": {
@@ -1601,7 +1601,7 @@
       "expected_revision": 12,
       "gesture": "param:id:12:gain_db:12"
     },
-    "line": "aoto --live --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12 --gesture param:id:12:gain_db:12 device-set-param -- id:7 id:12 gain_db -3"
+    "line": "aoto --live device-set-param id:7 id:12 gain_db --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12 --gesture param:id:12:gain_db:12 -- -3"
   },
   {
     "request": {
@@ -1661,7 +1661,7 @@
       "expected_revision": 12,
       "gesture": "sweep"
     },
-    "line": "aoto --live --expected-revision 12 --gesture sweep batch '[{\"type\":\"tempo_set\",\"bpm\":120}]'"
+    "line": "aoto --live batch '[{\"type\":\"tempo_set\",\"bpm\":120}]' --expected-revision 12 --gesture sweep"
   },
   {
     "request": {
@@ -1676,6 +1676,6 @@
       "expected_revision": 12,
       "gesture": "sweep"
     },
-    "line": "aoto --live --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12 --gesture sweep batch '[{\"type\":\"tempo_set\",\"bpm\":120}]'"
+    "line": "aoto --live batch '[{\"type\":\"tempo_set\",\"bpm\":120}]' --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12 --gesture sweep"
   }
 ]

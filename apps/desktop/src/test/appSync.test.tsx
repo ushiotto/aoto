@@ -5,6 +5,7 @@ import * as api from "../api";
 import type { Refusal } from "../types";
 import {
   answering,
+  applying,
   expectedRevisions,
   external,
   holdNextAnswer,
@@ -95,7 +96,7 @@ test("a stale answer reloads exactly once, tells the user, and nothing is sent a
     { op: "dispatch", command: { type: "tempo_set", bpm: 121 }, ...seen(0), gesture: "tempo:0" },
   ]);
   expect(reads()).toBe(2);
-  expect(status()).toContain(`${live(0)} --gesture tempo:0 tempo-set 121`);
+  expect(status()).toContain(live("tempo-set 121", 0, "tempo:0"));
 
   // 読み直したあとの操作は、読み直した状態を前提にして通る (続いていたジェスチャーも切れている)。
   await user.click(faster());
@@ -110,7 +111,7 @@ test("a stale answer reloads exactly once, tells the user, and nothing is sent a
 
 test("clicks made before the first answer wait their turn and expect what the answer before them produced", async () => {
   await renderApp();
-  answering(strictly());
+  answering(applying());
   const deliver = holdNextAnswer();
   // 応答を待たずに 3 回押す (画面は、まだ revision 0 を描いている)。
   fireEvent.click(faster());
@@ -127,7 +128,9 @@ test("clicks made before the first answer wait their turn and expect what the an
   });
   // 自分の依頼どうしで「古い」と断られない: 前の応答の revision を、次の前提にする。
   expect(expectedRevisions()).toEqual([0, 1, 2]);
-  await screen.findByText(`${live(2)} --gesture tempo:0 tempo-set 121`);
+  // 3 回押したら、3 つ進む (レビュー #86: 押したときの画面の値から作っていて、121 を 3 回送っていた)。
+  expect(requests()).toMatchObject([{ command: { bpm: 121 } }, { command: { bpm: 122 } }, { command: { bpm: 123 } }]);
+  await screen.findByText(live("tempo-set 123", 2, "tempo:0"));
   expect(reads()).toBe(1);
 });
 
@@ -137,7 +140,7 @@ test("a gesture does not go on into a document that the CLI opened", async () =>
   answering({ revision: 1 });
   await user.click(faster());
   expect(lastRequest()).toMatchObject({ gesture: "tempo:0" });
-  await screen.findByText(`${live()} --gesture tempo:0 tempo-set 121`);
+  await screen.findByText(live("tempo-set 121", 0, "tempo:0"));
 
   // 開いた先の文書は revision 3 で、履歴の末尾に、同じ合言葉 (tempo:0) のジェスチャーが残っているかもしれない。
   external({ document: NEXT_DOC, revision: 3 }, { op: "open", path: "/tmp/other.aoto" });

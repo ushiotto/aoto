@@ -1,6 +1,7 @@
 // セッションのマス目 (トラック × シーン) と、そこで選ぶ・鳴らす操作。DOM に依存しない。
 // 「どれか」は ID で決める。並びの位置は、表示する番号にだけ使う。
-import type { Clip, ClipId, Command, Project, Runtime, Scene, SceneId, Track, TrackId } from "../types";
+import type { Clip, ClipId, Project, Runtime, Scene, SceneId, Track, TrackId } from "../types";
+import type { ScreenCommand } from "./action";
 
 /** スロット (あるトラックの、あるシーンの行)。並びが変わっても、同じスロットを指し続ける。 */
 export interface Slot {
@@ -48,7 +49,11 @@ export function playingClip(runtime: Runtime, track: Track): ClipId | null {
  * クリップがあれば再生して開く。空なら再生中のトラックを止め、止まっていれば新しいクリップを作って開く。
  * 対象は ID で指す (トラック・シーン・クリップ)。
  */
-export function clipClick(track: Track, slot: SlotView, playing: ClipId | null): { command: Command; select: boolean } {
+export function clipClick(
+  track: Track,
+  slot: SlotView,
+  playing: ClipId | null,
+): { command: ScreenCommand; select: boolean } {
   const target = { id: track.id };
   if (slot.clip) {
     return { command: { type: "clip_launch", track: target, scene: { clip: slot.clip.id } }, select: true };

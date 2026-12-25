@@ -11,9 +11,13 @@ import { view } from "./fixtures";
 /** テストの文書 (fixtures の `view()` の `document`) と、その次の文書 (新規・開くのあと)。 */
 export const DOC = "00000000000000a1.0";
 export const NEXT_DOC = "00000000000000a1.1";
-/** 下の帯に出る行の先頭: 画面からの依頼には、見ていた文書と revision が付く。 */
-export const live = (revision = 0, document = DOC) =>
-  `$ aoto --live --expected-document ${document} --expected-revision ${revision}`;
+/**
+ * 下の帯に出る行: サブコマンドと引数 (`command`) が先で、そのあとに、見ていた文書と revision (と、つまみの合言葉) が付く。
+ */
+export const live = (command: string, revision = 0, gesture?: string, document = DOC) =>
+  `$ aoto --live ${command} --expected-document ${document} --expected-revision ${revision}${
+    gesture === undefined ? "" : ` --gesture ${gesture}`
+  }`;
 /** 依頼に付く前提。 */
 export const seen = (revision = 0, document = DOC) => ({ expected_document: document, expected_revision: revision });
 
@@ -44,7 +48,7 @@ export function serve(initial = view()) {
     const answer = app.answering(request, app.current);
     return Promise.resolve(isRefusal(answer) ? { ok: false, refusal: answer } : { ok: true, view: advance(answer) });
   });
-  vi.mocked(api.onExternalChange).mockReturnValue(vi.fn<() => void>());
+  vi.mocked(api.onExternalChange).mockResolvedValue(vi.fn<() => void>());
 }
 
 /** これからの依頼への答えを決める。 */
@@ -85,15 +89,18 @@ export const applying =
   };
 
 /**
- * 次の依頼 1 つの答えを、テストが決めた時まで止める。アプリ役は依頼をすぐ実行するが、その応答が画面に届くのが遅れる。
- * 戻り値を呼ぶと、止めていた応答が届く。
+ * 次の依頼 1 つ (読むだけのものは数えない) の答えを、テストが決めた時まで止める。アプリ役は依頼をすぐ実行するが、
+ * その応答が画面に届くのが遅れる。戻り値を呼ぶと、止めていた応答が届く。
  */
 export function holdNextAnswer() {
   const original = vi.mocked(api.execute).getMockImplementation();
   let deliver: (() => void) | undefined;
-  vi.mocked(api.execute).mockImplementationOnce(async (request) => {
+  let held = false;
+  vi.mocked(api.execute).mockImplementation(async (request) => {
     const outcome = await original?.(request);
     if (!outcome) throw new Error("アプリ役がありません (serve() を先に呼ぶ)");
+    if (request.op === "show" || held) return outcome;
+    held = true;
     await new Promise<void>((resolve) => {
       deliver = resolve;
     });

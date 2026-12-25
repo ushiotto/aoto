@@ -1,6 +1,6 @@
 import { expect, test } from "vitest";
 import { view } from "../test/fixtures";
-import { isNewer } from "./viewOrder";
+import { isNewer, sequenceOf } from "./viewOrder";
 
 const at = (sequence: string, overrides = {}) => view({ sequence, ...overrides });
 
@@ -46,4 +46,24 @@ test("a view from a restarted app is taken although its sequence number started 
   const before = at("900", { document: "00000000000000a1.4" });
   const restarted = at("0", { document: "00000000000000b2.0" });
   expect(isNewer(restarted, before)).toBe(true);
+});
+
+// レビュー (#86) の変異「別の文書で通し番号 0 なら、同じ出どころでも無条件に採る」が、どのテストにも落とされなかった。
+test("within one run of the app the number decides, even across documents and even at zero", () => {
+  const afterNew = at("1", { document: "00000000000000a1.1" });
+  const firstRead = at("0", { document: "00000000000000a1.0" });
+  expect(isNewer(firstRead, afterNew)).toBe(false);
+  expect(isNewer(afterNew, firstRead)).toBe(true);
+});
+
+// レビュー (#86): BigInt に任せると、空の文字列は 0 になり、数字でない文字は例外になる。
+test("a sequence number that the app would not write is not a number: such a view is never drawn", () => {
+  expect(sequenceOf(at("0"))).toBe(0n);
+  expect(sequenceOf(at("18446744073709551615"))).toBe(18446744073709551615n);
+  for (const malformed of ["", " ", "-1", "+7", "07", "00", "1.0", "1e3", "0x10", "7n", " 7", "7 ", "seven", "１２"]) {
+    expect(sequenceOf(at(malformed)), JSON.stringify(malformed)).toBeNull();
+    expect(isNewer(at(malformed), at("0")), JSON.stringify(malformed)).toBe(false);
+    expect(isNewer(at(malformed), null), JSON.stringify(malformed)).toBe(false);
+    expect(isNewer(at(malformed, { document: "00000000000000b2.0" }), at("0")), JSON.stringify(malformed)).toBe(false);
+  }
 });

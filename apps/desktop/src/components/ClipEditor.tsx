@@ -1,9 +1,10 @@
 import { useNoteDrag } from "../hooks/useNoteDrag";
 import { addNote, shownNotes } from "../logic/rollDrag";
-import type { Clip, Command, Track } from "../types";
+import type { Clip, Track } from "../types";
 import { NoteGrid } from "./NoteGrid";
 import { RollToolbar } from "./RollToolbar";
 import { VelocityLane } from "./VelocityLane";
+import type { Action } from "../logic/action";
 
 interface Props {
   track: Track;
@@ -11,7 +12,7 @@ interface Props {
   /** 表示範囲の下端の音 */
   lowest: number;
   onShiftOctave: (octaves: number) => void;
-  run: (command: Command) => void;
+  run: (action: Action) => void;
 }
 
 /** 1 つのクリップのノートを編集する。 */

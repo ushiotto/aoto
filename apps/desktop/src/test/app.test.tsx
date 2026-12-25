@@ -61,7 +61,7 @@ test("clicking a clip launches it, opens it in the piano roll and shows the CLI 
   expect(requests()).toEqual([
     { op: "dispatch", command: { type: "clip_launch", track: { id: 10 }, scene: { clip: 50 } }, ...seen() },
   ]);
-  expect(await screen.findByText(`${live()} clip-launch id:10 clip:50`)).toBeDefined();
+  expect(await screen.findByText(live("clip-launch id:10 clip:50"))).toBeDefined();
   expect(screen.getByRole("button", { name: "Bass シーン1 Riff" }).className).toBe("clip selected");
   expect(screen.getByText("Bass › Riff")).toBeDefined();
 });
@@ -95,13 +95,13 @@ test("renaming and removing a track from its header send the commands and show t
   expect(requests()).toEqual([
     { op: "dispatch", command: { type: "track_rename", track: { id: 11 }, name: "Kick 909" }, ...seen() },
   ]);
-  expect(await screen.findByText(`${live()} track-rename id:11 'Kick 909'`)).toBeDefined();
+  expect(await screen.findByText(live("track-rename id:11 'Kick 909'"))).toBeDefined();
 
   await user.click(screen.getByRole("button", { name: "Bass を消す" }));
   expect(requests()).toHaveLength(1);
   await user.click(screen.getByRole("button", { name: "Yes" }));
   expect(sent()).toEqual({ type: "track_remove", track: BASS });
-  expect(await screen.findByText(`${live()} track-remove id:10`)).toBeDefined();
+  expect(await screen.findByText(live("track-remove id:10"))).toBeDefined();
 });
 
 test("removing the track of the open clip closes the piano roll", async () => {
@@ -113,7 +113,7 @@ test("removing the track of the open clip closes the piano roll", async () => {
   answering({ project: project({ tracks: [track({ id: 11, name: "Drums", clips: [clip({ id: 51 }), null] })] }) });
   await user.click(screen.getByRole("button", { name: "Bass を消す" }));
   await user.click(screen.getByRole("button", { name: "Yes" }));
-  expect(await screen.findByText(`${live()} track-remove id:10`)).toBeDefined();
+  expect(await screen.findByText(live("track-remove id:10"))).toBeDefined();
   // 同じ位置に来たトラックのクリップを、開いていることにしない。
   expect(screen.queryByText(/›/u)).toBeNull();
   expect(screen.getByRole("button", { name: "Drums シーン1 Clip 1" }).className).toBe("clip");
@@ -143,7 +143,7 @@ test("a rejected command leaves the project as it was and shows the error", asyn
 
   const error = await screen.findByText("tempo must be between 20 and 999");
   expect(error.classList.contains("error")).toBe(true);
-  expect(screen.getByText(`${live()} --gesture tempo:0 tempo-set 121`)).toBeDefined();
+  expect(screen.getByText(live("tempo-set 121", 0, "tempo:0"))).toBeDefined();
   expect(screen.getByText("120.00")).toBeDefined();
   // 断られただけなら、読み直さない (起動時の 1 回だけ)。
   expect(reads()).toBe(1);

@@ -4,18 +4,14 @@ import { ask, open, save } from "@tauri-apps/plugin-dialog";
 import { asRefusal, type Outcome } from "./logic/refusal";
 import type { ExternalChange, Request, View } from "./types";
 
-/** CLI など、画面の外から来た変更を受け取る。戻り値は購読解除の関数。 */
-export function onExternalChange(handler: (change: ExternalChange) => void) {
-  const unlisten = listen<ExternalChange>("external_change", (e) => {
+/**
+ * CLI など、画面の外から来た変更を受け取る。購読が成り立ってから、購読解除の関数を返す:
+ * 成り立つ前に起きた変更は届かないので、いまの状態を読むのは、これを待ってから (src/hooks/useViewSync.ts)。
+ */
+export const onExternalChange = (handler: (change: ExternalChange) => void): Promise<() => void> =>
+  listen<ExternalChange>("external_change", (e) => {
     handler(e.payload);
   });
-  const stop = async () => {
-    (await unlisten)();
-  };
-  return () => {
-    void stop();
-  };
-}
 
 /**
  * アプリに依頼する唯一の入口。CLI (`aoto --live ...`) が送るものと同じ形で、アプリの中の同じ実行口に届く。
