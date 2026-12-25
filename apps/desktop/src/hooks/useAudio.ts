@@ -8,11 +8,13 @@ import {
   lastEventSerial,
   listingOf,
   newsSince,
+  type AudioSeen,
 } from "../logic/audio";
+import type { Delivery } from "../logic/outbox";
 import { refusalText } from "../logic/refusal";
+import type { AudioNotice } from "../logic/session";
 import type { AudioChange, AudioStatus, Request } from "../types";
 import { useAudioSync } from "./useAudioSync";
-import type { Session } from "./useSession";
 
 export interface Audio {
   /** 音声の設定を変える。CLI の `aoto --live audio-set …` と同じ操作。 */
@@ -23,18 +25,24 @@ export interface Audio {
   show: (open: boolean) => void;
 }
 
+/** 画面全体の状態 (src/hooks/useSession.ts) とのつなぎ。 */
+interface Wiring {
+  /** 設定の依頼を、ほかの依頼と同じ列で送る。 */
+  send: (request: Request) => Promise<Delivery>;
+  /** 音声について起きたことを、画面の状態に伝える。 */
+  notice: (event: AudioNotice) => void;
+  /** 設定の欄を開いているか。 */
+  preferences: boolean;
+  audio: AudioSeen;
+}
+
 /**
  * 音声の状態を読み、知らせを受け取り、設定の操作を送る。状態そのもの (音声の状態、デバイスの一覧、欄を開いているか) は
  * 画面全体の状態 (src/logic/session.ts) にあり、文書が替わっても変わらない。ここが覚えるのは、一覧の読みの番号と、
  * どの出来事までを見て一覧を読んだか、だけ。
- * 設定と開き直しは、`session.send` で、ほかの依頼と同じ列に入れて送る (結果は下の帯に出る)。
+ * 設定と開き直しは、`send` で、ほかの依頼と同じ列に入れて送る (結果は下の帯に出る)。
  */
-export function useAudio({
-  send,
-  notice,
-  preferences,
-  audio,
-}: Pick<Session, "send" | "notice" | "preferences" | "audio">): Audio {
+export function useAudio({ send, notice, preferences, audio }: Wiring): Audio {
   // 一覧の読みを始めるたびに 1 つ進める番号。答えは頼んだ順に届くとは限らないので、あとに始めた読みの答えだけを採る
   // (src/logic/audio.ts の seeListing)。
   const tickets = useRef(0);
