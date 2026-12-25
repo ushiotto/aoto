@@ -1,7 +1,7 @@
 // 依頼の種類ごとに、当てにしているものが送る直前にあれば送り、なければ (違うものになっていれば) 送らない。
 import { expect, test } from "vitest";
 import { bus, clip, FOLLOW, note, project, track, view } from "../test/fixtures";
-import type { Project, Track } from "../types";
+import type { Mapping, Project, Track } from "../types";
 import type { ScreenCommand } from "./action";
 import { checkedRequest } from "./premise";
 
@@ -14,7 +14,13 @@ const asset = (sha256: string) => ({
   id: 70,
   source: { name: "a.wav", content: { bytes: 1, sha256 }, channels: 1, sample_rate: 48_000, frames: 1 },
 });
-const SEEN = project({ tracks: [kick, bass, room, drums], assets: [asset("a")] });
+const MAPPED: Mapping = {
+  id: 90,
+  source: { input: null, channel: 1, control: { cc: 1 } },
+  target: { type: "send_level", track: 10, to: 20 },
+  range: { from: -60, to: 0 },
+};
+const SEEN = project({ tracks: [kick, bass, room, drums], assets: [asset("a")], mappings: [MAPPED] });
 const replaced = (one: Track, change: Partial<Track>): Track => ({ ...one, ...change });
 const without = (id: number): Project => project({ tracks: SEEN.tracks.filter((one) => one.id !== id) });
 const kickWith = (change: Partial<Track>): Project => project({ tracks: [replaced(kick, change), bass, room, drums] });
@@ -94,6 +100,22 @@ test.each(CASES)("a request about %s is not sent once that is gone or another", 
     expect(sent(SEEN, command), `${command.type} as seen`).toBe(true);
     expect(sent(now, command), command.type).toBe(false);
   }
+});
+
+test("a mapping is changed or removed only while it is there, and added only while its target is", () => {
+  const mapping = { id: 90 };
+  const { source } = MAPPED;
+  for (const command of [
+    { type: "mapping_set_source", mapping, source },
+    { type: "mapping_set_range", mapping, from: 0, to: -60 },
+    { type: "mapping_remove", mapping },
+  ] as const) {
+    expect(sent(SEEN, command), `${command.type} as seen`).toBe(true);
+    expect(sent(project({ tracks: SEEN.tracks }), command), command.type).toBe(false);
+  }
+  const add: ScreenCommand = { type: "mapping_add", source, target: { type: "send_level", ...SEND } };
+  expect(sent(SEEN, add)).toBe(true);
+  expect(sent(kickWith({ sends: [] }), add)).toBe(false);
 });
 
 test("a group is removed only with the members that were seen, one by one", () => {

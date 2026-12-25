@@ -2,6 +2,7 @@ import { useRef } from "react";
 import type { Action } from "../logic/action";
 import { tooltipOf } from "../logic/keyHelp";
 import { clipTitle, phaseOf, slotClasses } from "../logic/launch";
+import { mapSlot } from "../logic/mapTargets";
 import type { Feed } from "../logic/routing";
 import { clipClick, creatable, createClip, isSelected, slotsOf, type Slot } from "../logic/slots";
 import type { Scene, SceneId, SlotPhase, SlotState, Track } from "../types";
@@ -49,6 +50,7 @@ export function Slots({ track, scenes, feeds, active, moving, selected, run, sel
         return (
           <OpButton
             operation="slot_click"
+            {...mapSlot(track.id, scene.id)}
             key={scene.id}
             className={`clip${clip ? "" : " empty"}${state}${selectedHere ? " selected" : ""}`}
             aria-label={`${track.name} シーン${slot.number} ${clip?.name ?? "空"}`}

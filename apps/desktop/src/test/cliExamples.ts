@@ -1,11 +1,29 @@
 // 画面の下に出る行の例のうち、文書の操作 (読む・新規・開く・保存・前の起動の作業)。src/logic/cli.test.ts が、
 // Command の例と合わせて crates/aoto-cli/fixtures/gui-cli-lines.json に書き出す。
+import type { ScreenTarget } from "../logic/mapTargets";
 import type { AssetSource, Command, Request } from "../types";
 
 /** 断られた保存で、ディスクにあった版の指紋。 */
 const FOUND = { bytes: 1234, sha256: "0123456789abcdef".repeat(4) };
 /** 画面が見ていた文書と revision。画面からの依頼には、必ず両方が付く (src/logic/request.ts)。 */
 export const SEEN = { expected_document: "9f3c2a1b00e4d571.2", expected_revision: 12 };
+
+/** 画面から選べる、割り当ての先の種類のすべて。 */
+const LEARNED: readonly ScreenTarget[] = [
+  { type: "device_param", track: { id: 7 }, device: { id: 12 }, param: "cutoff_hz" },
+  { type: "track_mix", track: { id: 7 }, param: "pan" },
+  { type: "send_level", track: { id: 7 }, to: { id: 9 } },
+  { type: "master_volume" },
+  { type: "clip_launch", track: { id: 7 }, scene: { id: 3 } },
+  { type: "scene_launch", scene: { id: 3 } },
+  { type: "track_stop", track: { id: 7 } },
+  { type: "play_stop" },
+  { type: "transport_start" },
+  { type: "transport_stop" },
+  { type: "track_arm", track: { id: 7 } },
+  { type: "track_mute", track: { id: 7 } },
+  { type: "track_solo", track: { id: 7 } },
+];
 
 export const FILE_EXAMPLES: Request[] = [
   { op: "show" },
@@ -49,6 +67,11 @@ export const FILE_EXAMPLES: Request[] = [
   { op: "midi_set", inputs: { only: ["-1287654", "92"] } },
   { op: "midi_send", bytes: [0x90, 0x3c, 0x64] },
   { op: "midi_send", bytes: [0x80, 60, 0] },
+  // MIDI の割り当てを覚えさせる。先の書き方のすべて。
+  ...LEARNED.map((target): Request => ({ op: "midi_learn", target, expected_document: SEEN.expected_document })),
+  { op: "midi_learn", target: { type: "clip_launch", track: 1, scene: 2 } },
+  { op: "midi_learn", target: { type: "master_volume" }, ...SEEN },
+  { op: "midi_learn", target: null },
   // 終える: 保存していない変更を捨てるのは、`--discard` を付けたときだけ。画面からは、前提が付く。
   { op: "quit", discard: false },
   { op: "quit", discard: true },
@@ -142,6 +165,24 @@ export const ASSET_COMMANDS: Command[] = [
   { type: "asset_add", source: KICK },
   { type: "asset_replace", asset: { id: 40 }, source: { ...KICK, name: "-my kick.wav" } },
   { type: "asset_remove", asset: 1 },
+];
+
+/** MIDI の割り当て。入力の ID は、負の数のことがある。 */
+export const MAPPING_EXAMPLES: Command[] = [
+  {
+    type: "mapping_add",
+    source: { input: null, channel: 1, control: { cc: 74 } },
+    target: { type: "device_param", track: 1, device: 4, param: "cutoff_hz" },
+  },
+  {
+    type: "mapping_add",
+    source: { input: "-1287654", channel: 10, control: { note: 36 } },
+    target: { type: "clip_launch", track: { id: 7 }, scene: { id: 3 } },
+  },
+  { type: "mapping_set_source", mapping: { id: 90 }, source: { input: "92", channel: 16, control: { cc: 1 } } },
+  { type: "mapping_set_range", mapping: { id: 90 }, from: -12, to: 6 },
+  { type: "mapping_set_range", mapping: 1, from: 8000, to: 100.5 },
+  { type: "mapping_remove", mapping: { id: 90 } },
 ];
 
 /** デバイスの並び (CLI だけ。画面の外から来たものを、画面の下に出す)。種類のすべて。 */

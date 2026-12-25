@@ -222,6 +222,7 @@ export default defineConfig({
         "visual/**/*.spec.ts",
         "visual/mapKeys.ts",
         "visual/mapChain.ts",
+        "visual/mapPanels.ts",
         "visual/mapSession.ts",
         "visual/mapSurveys.ts",
       ],

@@ -30,6 +30,7 @@ export function SendRow({ track, send, to, run, grasp, remove }: Props) {
         value={send.level_db}
         turning={turning}
         label={label}
+        map={{ type: "send_level", track: { id: track.id }, to: { id: send.to } }}
         set={(level) => {
           run(setSend(track.id, send.to, level));
         }}

@@ -16,6 +16,9 @@ export const midiStatus = (overrides: Partial<MidiStatus> = {}): MidiStatus => (
   inputs: "all",
   ports: [midiPort()],
   lost: 0,
+  learning: null,
+  waiting: [],
+  missed: 0,
   unavailable: null,
   ...overrides,
 });

@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { useKeyTarget } from "../hooks/useKeyTarget";
 import type { SendAside } from "../hooks/useMidi";
 import type { AudioChoice, AudioSeen } from "../logic/audio";
@@ -9,6 +9,8 @@ import { MidiInputs } from "./MidiInputs";
 import { OpButton } from "./OpButton";
 
 interface Props {
+  /** MIDI の割り当ての面 (文書の中のものなので、画面が渡す)。 */
+  mappings: ReactNode;
   audio: AudioSeen;
   setAudio: (choice: AudioChoice) => void;
   restartAudio: () => void;
@@ -18,11 +20,11 @@ interface Props {
 }
 
 /**
- * 音声の設定: 出力 ({@link AudioOutput}) と MIDI の入力 ({@link MidiInputs}) を、切り替えて見せる (並べると、最小の窓で
- * トラックの列が入りきらない)。その下に、音声のいまの状態。プロジェクトには入らない。
+ * 音声の設定: 出力 ({@link AudioOutput}) と MIDI の入力 ({@link MidiInputs}) と MIDI の割り当て (src/components/Mappings.tsx) を、切り替えて見せる (並べると、最小の窓で
+ * トラックの列が入りきらない)。その下に、音声のいまの状態。割り当てだけは、プロジェクトに入る。
  */
-export function Preferences({ audio, setAudio, restartAudio, send, close }: Props) {
-  const [face, setFace] = useState<"audio" | "midi">("audio");
+export function Preferences({ mappings, audio, setAudio, restartAudio, send, close }: Props) {
+  const [face, setFace] = useState<"audio" | "midi" | "map">("audio");
   // 「やめる」(Escape) で、欄を閉じる。
   const target = useKeyTarget({ cancel: close });
   const { status } = audio;
@@ -54,11 +56,20 @@ export function Preferences({ audio, setAudio, restartAudio, send, close }: Prop
         >
           MIDI
         </OpButton>
-        {face === "audio" ? (
-          <AudioOutput audio={audio} setAudio={setAudio} restartAudio={restartAudio} />
-        ) : (
-          <MidiInputs send={send} />
-        )}
+        <OpButton
+          operation="mapping_open"
+          className={face === "map" ? "on" : undefined}
+          aria-pressed={face === "map"}
+          title="MIDI のつまみとパッドの割り当てを見せる"
+          onClick={() => {
+            setFace("map");
+          }}
+        >
+          Map
+        </OpButton>
+        {face === "audio" && <AudioOutput audio={audio} setAudio={setAudio} restartAudio={restartAudio} />}
+        {face === "midi" && <MidiInputs send={send} />}
+        {face === "map" && mappings}
         <OpButton
           operation="preferences"
           aria-label="音声の設定を閉じる"

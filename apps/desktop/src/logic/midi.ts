@@ -1,5 +1,6 @@
 // MIDI の入力の設定の、依頼の組み立てと、画面に出す言葉。React にも Tauri にも依存しない。
-import type { MidiInputs, MidiMessage, MidiPort, MidiPortState, MidiStatus, Request } from "../types";
+import type { ScreenTarget } from "./mapTargets";
+import type { DocumentId, MidiInputs, MidiMessage, MidiPort, MidiPortState, MidiStatus, Request } from "../types";
 import { noteName } from "./rollMath";
 
 /** MIDI の入力の状態を読む。CLI の `aoto --live midi-status`。 */
@@ -7,6 +8,16 @@ export const MIDI_STATUS: Request = { op: "midi_status" };
 
 /** 使う入力を選ぶ。CLI の `aoto --live midi-set all|none|<ID>…`。 */
 export const midiSet = (inputs: MidiInputs): Request => ({ op: "midi_set", inputs });
+
+/**
+ * 次に動いたつまみ・パッドを `target` に割り当てる。null なら、待つのをやめる。CLI の `aoto --live midi-learn <TARGET|off>`。
+ * 先は ID で指すので、前提は文書だけ (待っているあいだに、ほかの編集が入ってもよい)。
+ */
+export const midiLearn = (target: ScreenTarget | null, document: DocumentId): Request => ({
+  op: "midi_learn",
+  target,
+  expected_document: document,
+});
 
 /** `midi-set` の引数。 */
 export const inputWords = (inputs: MidiInputs): readonly string[] => {
@@ -74,5 +85,7 @@ export function midiNotice(status: MidiStatus | null, unread: string | null): { 
   if (status.unavailable !== null) return { text: `入力の一覧を読めません: ${status.unavailable}`, error: true };
   if (status.lost > 0)
     return { text: `届くのが速すぎて ${status.lost} 件を落としました (音はすべて離しました)`, error: true };
+  if (status.missed > 0)
+    return { text: `割り当てたパッドが多すぎて、${status.missed} 回ぶんを落としました`, error: true };
   return status.ports.length === 0 ? { text: "MIDI の入力がつながっていません", error: false } : null;
 }

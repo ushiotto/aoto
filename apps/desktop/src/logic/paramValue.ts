@@ -20,6 +20,9 @@ const UNITS: Readonly<Record<Unit, string>> = {
   none: "",
 };
 
+/** 単位の、画面での書き方。単位のないものは空。 */
+export const unitText = (unit: Unit): string => UNITS[unit];
+
 /**
  * アプリが持っている値 (32-bit float) を書く、いちばん短い 10 進の数。CLI (`aoto show`) が出すのと同じ数になる:
  * 0.7071067690849304 (32-bit の値をそのまま広げたもの) は 0.70710677。

@@ -1,13 +1,20 @@
 // 画面が送る操作の形。対象 (トラック・シーン・クリップ・ノート・デバイス) は、ID でしか指せない。
 import type { Command, Project } from "../types";
 
-/** 対象の指し方のうち、番号 (並びの中の位置) を除いたもの (`{ id }` / `{ clip }`)。 */
-type ById<R> = Exclude<R, number>;
+/**
+ * 対象の指し方のうち、番号 (並びの中の位置) を除いたもの (`{ id }` / `{ clip }`)。指し方ではない、ただの数 (`mapping_set_range` の
+ * `to`) は、そのまま。
+ */
+type ById<R> = [Exclude<R, number>] extends [never] ? R : Exclude<R, number>;
 
 /** 対象を指す項目の名前。Command に対象の項目を足したら、ここにも足す (足さないと、番号でも指せてしまう)。 */
-type TargetField = "track" | "scene" | "note" | "device" | "to" | "group" | "asset";
+type TargetField = "track" | "scene" | "note" | "device" | "to" | "group" | "asset" | "mapping";
 
-type Addressed<C> = { [K in keyof C]: K extends TargetField ? ById<C[K]> : C[K] };
+/** MIDI の割り当ての先は、中に対象の項目を持つ。 */
+type Addressed<C> = {
+  [K in keyof C]: K extends TargetField ? ById<C[K]> : K extends "target" ? AddressedEach<C[K]> : C[K];
+};
+type AddressedEach<C> = C extends unknown ? { [K in keyof C]: K extends TargetField ? ById<C[K]> : C[K] } : never;
 
 /**
  * 画面が組み立ててよい Command。生成された `Command` と同じ形で、対象を番号で指す書き方だけがない:

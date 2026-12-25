@@ -1,5 +1,6 @@
 // キーの登録簿 (src/logic/keymap.ts) の検査。表の間違いを、直し方つきの文にする (src/test/keymap.test.ts が使う)。
-import { FILE_CLI, hasCliLine } from "./cli";
+import { FILE_CLI } from "./cli";
+import { hasCliLine } from "./cliOrder";
 import { AREA_NAMES, formatChord } from "./keyHelp";
 import { OPERATIONS } from "./keymap";
 import { appliesIn, type Area, type Chord, type Operation } from "./keyPress";

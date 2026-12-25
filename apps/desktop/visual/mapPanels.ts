@@ -1,0 +1,56 @@
+// 機能地図 (docs/feature-map.md) の、開いたときだけ出る欄の行: メトロノームの設定、MIDI の入力と割り当て、フォローアクション。
+import { open, sendsOf, takeReceived } from "./app";
+import { CONTROLS, describeControl } from "./controls";
+import type { Row } from "./featureMap";
+import { SLICE, type Survey } from "./mapParts";
+import {
+  CLICK_PANEL,
+  CLICK_SETTINGS,
+  CLIP,
+  FOLLOW,
+  FOLLOW_PANEL,
+  gesturesOf,
+  MAP_PANEL,
+  MIDI_PANEL,
+  PREFERENCES,
+} from "./mapSession";
+import type { Script } from "./stage";
+
+const LEARN = "割り当てる";
+/** 割り当て 1 つの部品の名前の頭 (`ch1 CC10 · KEYS → 01 Bass · パン `)。 */
+const MAPPING_NAME = /^ch\d+ .* → .* (?=の(?:左端|右端|向き|割り当て))/u;
+
+/** `buttons` を順に押して出る欄 `panel` の、中の部品を 1 つずつ。 */
+const panelSurvey = (id: string, state: Script, panel: string, buttons: readonly string[]): Survey => ({
+  id,
+  size: SLICE,
+  items: async (page) => {
+    await open(page, state, { lenient: true });
+    for (const name of buttons) await page.getByRole("button", { name, exact: true }).click();
+    const controls = page.locator(panel).locator(CONTROLS);
+    return Array.from({ length: await controls.count() }, (_, index) => async () => {
+      // 「割り当てる」を押したままだと、部品が 1 つ増え、ほかの部品を押しても選ぶだけになる。数えたときの状態に戻す。
+      const learning = (await page.locator("body.mapping").count()) > 0;
+      if (learning !== buttons.includes(LEARN)) await page.getByRole("button", { name: LEARN, exact: true }).click();
+      const element = controls.nth(index);
+      const described = await describeControl(element);
+      const control = { ...described, name: described.name.replace(MAPPING_NAME, "<mapping> ") };
+      const rows: Row[] = [];
+      for (const { gesture, act } of await gesturesOf(element, control.role)) {
+        await takeReceived(page);
+        await act(page);
+        rows.push({ ...control, gesture, sends: sendsOf(await takeReceived(page)) });
+      }
+      return rows;
+    });
+  },
+});
+
+/** 開いたときだけ出る欄: メトロノームの設定と、クリップのフォローアクション。 */
+export const panelSurveys = (state: Script): Survey[] => [
+  panelSurvey("click-panel", state, CLICK_PANEL, [CLICK_SETTINGS]),
+  panelSurvey("midi-inputs", state, MIDI_PANEL, [PREFERENCES, "MIDI"]),
+  panelSurvey("mappings", state, MAP_PANEL, [PREFERENCES, "Map"]),
+  panelSurvey("mapping-learn", state, MAP_PANEL, [PREFERENCES, "Map", LEARN]),
+  panelSurvey("follow-panel", state, FOLLOW_PANEL, [CLIP, FOLLOW]),
+];

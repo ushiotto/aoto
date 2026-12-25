@@ -3,6 +3,7 @@ import type { Action } from "../logic/action";
 import { choicesOf, rowsOf, setParam, valueOf, type Dial, type ParamRow } from "../logic/devices";
 import { isSwitch } from "../logic/eqCurve";
 import { resetKnob } from "../logic/knobs";
+import { mappable, paramTarget, type ScreenTarget } from "../logic/mapTargets";
 import type { Device, ParamDescriptor, Track } from "../types";
 import { Choice } from "./Choice";
 import { OpButton } from "./OpButton";
@@ -35,6 +36,7 @@ function Row({ row, track, device, turning, prefix, run }: Props & { row: ParamR
         <Selector
           parameter={row.choice}
           device={device}
+          map={paramTarget(track, device, row.choice.id)}
           label={`${prefix} ${row.choice.label}`}
           onChange={(command) => {
             run(command(track));
@@ -67,6 +69,7 @@ function DeviceDial({ dial, track, device, turning, prefix, run }: Props & { dia
       value={value}
       turning={turning}
       label={`${prefix} ${dial.label}`}
+      map={paramTarget(track, device, dial.param)}
       set={(next) => {
         run(setParam(track, device, dial.param, next));
       }}
@@ -80,12 +83,13 @@ function DeviceDial({ dial, track, device, turning, prefix, run }: Props & { dia
 interface SelectorProps {
   parameter: ParamDescriptor;
   device: Device;
+  map: ScreenTarget;
   label: string;
   onChange: (command: (track: Track) => Action) => void;
 }
 
 /** 選ぶパラメータ。切・入だけなら押しボタン、ほかは選択欄。 */
-function Selector({ parameter, device, label, onChange }: SelectorProps) {
+function Selector({ parameter, device, map, label, onChange }: SelectorProps) {
   const options = choicesOf(parameter.id);
   const value = options.find((option) => option === valueOf(device, parameter.id));
   if (value === undefined) return null;
@@ -96,7 +100,7 @@ function Selector({ parameter, device, label, onChange }: SelectorProps) {
     return (
       <label className="dial-choice">
         <span className="dim">{parameter.label}</span>
-        <Choice label={label} value={value} options={options} onChange={choose} />
+        <Choice label={label} value={value} options={options} map={map} onChange={choose} />
       </label>
     );
   }
@@ -104,6 +108,7 @@ function Selector({ parameter, device, label, onChange }: SelectorProps) {
   return (
     <OpButton
       operation="device_param"
+      {...mappable(map)}
       className="band-switch"
       aria-label={label}
       aria-pressed={on}

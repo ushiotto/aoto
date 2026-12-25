@@ -10,6 +10,7 @@ import { script as many_scenes } from "./many_scenes";
 import { script as long_names } from "./long_names";
 import { script as grid_32x32 } from "./grid_32x32";
 import { script as empty } from "./empty";
+import { script as mapped } from "./mapped";
 import { script as transport } from "./transport";
 import { script as click_settings } from "./click_settings";
 import { script as follow } from "./follow";
@@ -28,4 +29,4 @@ import { script as map_stopped } from "./map_stopped";
 import { script as map_playing } from "./map_playing";
 import { script as map_stopping } from "./map_stopping";
 
-export const SCRIPTS = { demo, demo_clip_launch, demo_scene_launch, mixer, demo_tempo_up, tempo_limit, many_tracks, many_scenes, long_names, grid_32x32, empty, transport, click_settings, follow, launching, transport_limit, chain_short, chain_full, chain_eq, chain_delay, chain_reverb, chain_bypassed, routing, routing_full, map_routing, map_stopped, map_playing, map_stopping };
+export const SCRIPTS = { demo, demo_clip_launch, demo_scene_launch, mixer, demo_tempo_up, tempo_limit, many_tracks, many_scenes, long_names, grid_32x32, empty, mapped, transport, click_settings, follow, launching, transport_limit, chain_short, chain_full, chain_eq, chain_delay, chain_reverb, chain_bypassed, routing, routing_full, map_routing, map_stopped, map_playing, map_stopping };

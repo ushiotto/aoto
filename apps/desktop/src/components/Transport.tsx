@@ -1,14 +1,11 @@
 import { usePlayhead } from "../hooks/usePlayhead";
 import type { Action } from "../logic/action";
-import { tooltipOf } from "../logic/keyHelp";
 import {
   DENOMINATORS,
   denominatorOf,
   formatPosition,
   setDenominator,
-  START,
   stepNumerator,
-  STOP,
   toggleLoop,
 } from "../logic/transport";
 import type { View } from "../types";
@@ -17,6 +14,7 @@ import { ClickControls } from "./ClickControls";
 import { LaunchChoices } from "./LaunchChoices";
 import { LoopRange } from "./LoopRange";
 import { OpButton } from "./OpButton";
+import { PlayButtons } from "./PlayButtons";
 
 interface Props {
   view: View;
@@ -27,31 +25,9 @@ interface Props {
 export function Transport({ view, run }: Props) {
   const { time_signature: signature, loop, metronome } = view.project.transport;
   const { launch } = view.project;
-  const playing = view.runtime.transport.playing;
   return (
     <section className="transport" aria-label="トランスポート">
-      <OpButton
-        operation="transport_start"
-        className={playing ? "on" : undefined}
-        aria-label="再生"
-        aria-pressed={playing}
-        title={tooltipOf("transport_start")}
-        onClick={() => {
-          run(START);
-        }}
-      >
-        Play
-      </OpButton>
-      <OpButton
-        operation="transport_stop"
-        aria-label="停止"
-        title={tooltipOf("transport_stop")}
-        onClick={() => {
-          run(STOP);
-        }}
-      >
-        Stop
-      </OpButton>
+      <PlayButtons playing={view.runtime.transport.playing} run={run} />
       <Position view={view} />
       <div className="signature">
         <OpButton

@@ -12,8 +12,9 @@ use std::path::PathBuf;
 
 use aoto_core::{
     BandSwitch, Command, DelayMode, DelaySync, DeviceKind, Distortion, Filter, FollowDeed,
-    FollowUnit, Generation, Instrument, LaunchQuantize, MixParam, ParamId, ParamValue, Project,
-    SatShape, Session, MAX_DEVICES_PER_TRACK, MAX_GROUP_DEPTH, MAX_RETURNS, MAX_TRACKS,
+    FollowUnit, Generation, Instrument, LaunchQuantize, MapControl, MapSource, MapTarget,
+    MapTargetRef, MixParam, ParamId, ParamValue, Project, SatShape, Session, MAX_DEVICES_PER_TRACK,
+    MAX_GROUP_DEPTH, MAX_RETURNS, MAX_TRACKS,
 };
 use aoto_engine::meters::{Board, Level};
 use aoto_engine::plan::RenderPlan;
@@ -553,6 +554,61 @@ fn map_names() -> Vec<Command> {
         insert(1, 8, DeviceKind::Delay),
         insert(1, 9, DeviceKind::Reverb),
         follow(1, 1, 16, 1),
+        map(
+            MapControl::Cc(10),
+            MapTarget::TrackMix {
+                track: 1.into(),
+                param: MixParam::Pan,
+            },
+        ),
+    ]
+}
+
+/// 入力 `keys` のチャンネル 1 の `control` を、`target` に割り当てる。
+fn map(control: MapControl, target: MapTargetRef) -> Command {
+    let source = MapSource {
+        input: Some("keys".to_owned()),
+        channel: 1,
+        control,
+    };
+    Command::MappingAdd { source, target }
+}
+
+/// つまみとパッドの割り当て。CC 74 は 2 つを動かし、パンは逆向き。
+fn mapped() -> Vec<Command> {
+    let (track, scene) = (2.into(), 3.into());
+    vec![
+        map(
+            MapControl::Cc(74),
+            MapTarget::DeviceParam {
+                track,
+                device: 4.into(),
+                param: ParamId::CutoffHz,
+            },
+        ),
+        map(
+            MapControl::Cc(74),
+            MapTarget::DeviceParam {
+                track,
+                device: 2.into(),
+                param: ParamId::DriveDb,
+            },
+        ),
+        map(
+            MapControl::Cc(10),
+            MapTarget::TrackMix {
+                track,
+                param: MixParam::Pan,
+            },
+        ),
+        Command::MappingSetRange {
+            mapping: 3.into(),
+            from: 0.5,
+            to: -0.5,
+        },
+        map(MapControl::Note(36), MapTarget::ClipLaunch { track, scene }),
+        map(MapControl::Note(37), MapTarget::SceneLaunch { scene }),
+        map(MapControl::Note(38), MapTarget::PlayStop),
     ]
 }
 
@@ -584,6 +640,7 @@ fn scripts() -> Vec<Script> {
             .setup(grid_32x32())
             .heard(TAKEN),
         script("empty", Session::default()),
+        script("mapped", Session::demo()).setup(mapped()),
         script("transport", Session::demo())
             .setup(transport_setup())
             .steps(vec![toggle_loop(), toggle_click(), press_play()]),

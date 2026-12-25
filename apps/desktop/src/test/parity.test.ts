@@ -8,7 +8,8 @@ import { commandBuilders, commandVariants, guiSources, isCalled, requestBuilders
 
 const variants = commandVariants();
 const listed = Object.keys(cliOnly);
-const sources = guiSources().filter(({ path }) => path !== "cliOnly.ts");
+// 割り当ての先の名前 (`{ type: "clip_launch", … }`) は、送る Command ではないので、組み立てに数えない。
+const sources = guiSources().filter(({ path }) => path !== "cliOnly.ts" && path !== "logic/mapTargets.ts");
 const builders = commandBuilders(sources, variants);
 const dead = builders.filter((builder) => !isCalled(builder, sources));
 /** 画面から実行できる variant。 */
@@ -34,6 +35,13 @@ const unknownOps = listedOps.filter((op) => !ops.includes(op));
 const unexplainedOps = Object.entries(cliOnlyRequests)
   .filter(([, reason]) => reason.trim().length < 10)
   .map(([op]) => op);
+
+test("the names of MIDI mapping targets cannot be sent as Commands", () => {
+  const targets = guiSources().find(({ path }) => path === "logic/mapTargets.ts");
+  expect(targets?.text, "src/logic/mapTargets.ts は、Command を扱わない (上で、組み立てに数えていない)。").not.toMatch(
+    /\bCommand\b|ScreenCommand|from "\.\/action"/u,
+  );
+});
 
 test("the generated Command union is readable", () => {
   expect(variants.length).toBeGreaterThan(0);

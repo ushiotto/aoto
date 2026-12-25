@@ -40,7 +40,10 @@ function accept(current: Stage, change: Partial<View>): Promise<Outcome> {
   return Promise.resolve({ ok: true, view: current.view });
 }
 
-type AudioRequest = Extract<Request, { op: `audio_${string}` | "meters" | "midi_status" | "midi_set" | "midi_send" }>;
+type AudioRequest = Extract<
+  Request,
+  { op: `audio_${string}` | "meters" | "midi_status" | "midi_set" | "midi_send" | "midi_learn" }
+>;
 /** 音声のほかで、前提の付かない依頼。送られるのは、文書の台本にあるものだけ。 */
 type JobRequest = Extract<Request, { op: "asset_verify" | "asset_unused" | "job_status" | "job_cancel" }>;
 type DocumentRequest = Exclude<Request, AudioRequest | JobRequest | { op: "show" }>;
@@ -54,6 +57,7 @@ const AUDIO_OPS: ReadonlySet<string> = new Set<AudioRequest["op"]>([
   "midi_status",
   "midi_set",
   "midi_send",
+  "midi_learn",
 ]);
 const JOB_OPS: ReadonlySet<string> = new Set<JobRequest["op"]>([
   "asset_verify",

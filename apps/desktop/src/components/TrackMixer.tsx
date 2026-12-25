@@ -1,5 +1,6 @@
 import type { MeterFeed } from "../hooks/useMeters";
 import type { Action } from "../logic/action";
+import { mappable } from "../logic/mapTargets";
 import { formatPan, stepMix, toggleArm, toggleMute, toggleSolo } from "../logic/mixer";
 import { formatDb } from "../logic/trackCommands";
 import type { Track } from "../types";
@@ -27,6 +28,7 @@ export function TrackMixer({ track, meters, run }: Props) {
     <div className="mixer">
       <Stepper
         operation="track_mix"
+        map={{ type: "track_mix", track: { id: track.id }, param: "volume_db" }}
         name="Vol"
         label={`${track.name} の音量`}
         value={formatDb(volume)}
@@ -37,6 +39,7 @@ export function TrackMixer({ track, meters, run }: Props) {
       />
       <Stepper
         operation="track_mix"
+        map={{ type: "track_mix", track: { id: track.id }, param: "pan" }}
         name="Pan"
         label={`${track.name} のパン`}
         value={formatPan(pan)}
@@ -49,6 +52,7 @@ export function TrackMixer({ track, meters, run }: Props) {
           <OpButton
             key={name}
             operation={operation}
+            {...mappable({ type: operation, track: { id: track.id } })}
             className={`switch ${name}`}
             aria-label={`${track.name} の${label}`}
             aria-pressed={on}

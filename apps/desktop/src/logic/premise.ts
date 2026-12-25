@@ -5,6 +5,8 @@
 // だから Command の種類ごとに、何を当てにしているかをここに書く。種類を足したら、書くまで型が通らない。
 import type { Project, Request, Track, View } from "../types";
 import type { ScreenCommand } from "./action";
+import { mappables } from "./mapTargets";
+import { targetText } from "./mapWords";
 import { believedOf, commandsRequest } from "./request";
 import { insideOf, keyOf } from "./routing";
 
@@ -44,6 +46,9 @@ const noteThere: Premise<InSlot & { note: Id }> = (at, { now }) =>
 const sendIn = (project: Project, track: Id, to: Id) =>
   trackIn(project, track)?.sends.find((send) => send.to === to.id);
 const sendThere: Premise<{ track: Id; to: Id }> = ({ track, to }, { now }) => sendIn(now, track, to) !== undefined;
+
+const mappingThere: Premise<{ mapping: Id }> = ({ mapping }, { now }) =>
+  now.mappings?.some(({ id }) => id === mapping.id) === true;
 
 const contentOf = (project: Project, { id }: Id) =>
   project.assets?.find((asset) => asset.id === id)?.source.content.sha256;
@@ -111,6 +116,12 @@ function holds(command: ScreenCommand, between: Between): boolean {
     case "note_set_length":
     case "note_set_velocity":
       return noteThere(command, between);
+    case "mapping_add":
+      return mappables(now).has(targetText(command.target));
+    case "mapping_set_source":
+    case "mapping_set_range":
+    case "mapping_remove":
+      return mappingThere(command, between);
     // 何も指さない操作。asset_* は、画面からは送らない (src/cliOnly.ts)。
     case "track_add":
     case "return_add":

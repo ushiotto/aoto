@@ -4,7 +4,8 @@ import type { Row } from "./featureMap";
 import { chainSurveys, routingSurveys } from "./mapChain";
 import { overlaySurveys } from "./mapKeys";
 import type { Part, Plan, Slice, Survey } from "./mapParts";
-import { panelSurveys, sessionSurveys } from "./mapSession";
+import { panelSurveys } from "./mapPanels";
+import { sessionSurveys } from "./mapSession";
 import { SCRIPTS } from "./scripts/index";
 
 /** 機能地図用の台本 (`map_*`) は、名前が `<track>` などになっていて、そのまま表に出る。表は、この順に並ぶ。 */

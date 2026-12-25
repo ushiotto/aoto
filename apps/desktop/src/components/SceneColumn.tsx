@@ -2,6 +2,7 @@ import { launchScene } from "../logic/trackCommands";
 import type { MeterFeed } from "../hooks/useMeters";
 import type { View } from "../types";
 import type { Action } from "../logic/action";
+import { mapScene } from "../logic/mapTargets";
 import { MasterStrip } from "./MasterStrip";
 import { OpButton } from "./OpButton";
 
@@ -23,6 +24,7 @@ export function SceneColumn({ routed, view, meters, run }: Props) {
         {view.project.scenes.map((scene, si) => (
           <OpButton
             operation="scene_launch"
+            {...mapScene(scene.id)}
             key={scene.id}
             className="scene"
             title={scene.name}

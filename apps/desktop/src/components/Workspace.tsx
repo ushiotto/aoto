@@ -1,6 +1,7 @@
 import type { Session } from "../hooks/useSession";
 import type { View } from "../types";
 import { Desk } from "./Desk";
+import { Mappings } from "./Mappings";
 import { Overlays } from "./Overlays";
 import { Preferences } from "./Preferences";
 import { StatusBar } from "./StatusBar";
@@ -28,6 +29,7 @@ export function Workspace({ view, session }: Props) {
 
         {session.preferences && (
           <Preferences
+            mappings={<Mappings view={view} send={audio.send} run={run} />}
             audio={session.audio}
             setAudio={audio.set}
             restartAudio={audio.restart}

@@ -103,6 +103,11 @@ export const STEPPED: Readonly<Record<ScreenCommand["type"], "steps" | "playback
   note_set_length: "once",
   note_set_velocity: "once",
   notes_clear: "once",
+  // MIDI の割り当て。つまみを回して動かすほうの合言葉は、アプリが付ける (`midi:<番号>`: 画面の合言葉とは重ならない)。
+  mapping_add: "once",
+  mapping_set_source: "once",
+  mapping_set_range: "once",
+  mapping_remove: "once",
   undo: "once",
   redo: "once",
 };
