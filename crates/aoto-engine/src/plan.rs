@@ -428,6 +428,11 @@ impl ClipPlan {
             .saturating_mul(self.length)
     }
 
+    /// `note` が、この索引で長いノート (必ずフレームの境をまたぐ) か。
+    pub(crate) const fn is_long(&self, note: &PlannedNote) -> bool {
+        note.sounds() && note.end - note.start >= self.shortest_long
+    }
+
     /// 拍 `position` (tick) で鳴っている途中の、**長い**ノートを、`limit` 個まで `found` に渡す
     /// (添字、ノート、発音の tick)。`next` は、次のフレームの頭の拍: 消音がそれより前のノート (このフレームで
     /// 消音する) は、渡さないが、`limit` には数える。短いノートは、鳴っていても次のフレームで消音するので、渡さない。

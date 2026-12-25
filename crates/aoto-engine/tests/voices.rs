@@ -1237,7 +1237,8 @@ fn work_per_block_depends_on_active_voices_and_events_not_on_the_number_of_notes
     // ループの折り返し (4 拍 = 66206.9 フレーム) のブロックも同じ: 4096 個の消音と 4096 個の発音が、同じフレームに来る。
     // 消音は、押さえている発音 (上限 32) のぶんだけを当てる。
     let mut wrap = Engine::new(SR);
-    render(&mut wrap, &plan, 66_048);
+    render(&mut wrap, &plan, 512);
+    render(&mut wrap, &plan, 65_536);
     assert_eq!(wrap.work().events, 0);
     render(&mut wrap, &plan, 512);
     assert!(
@@ -1261,7 +1262,8 @@ fn work_per_block_depends_on_active_voices_and_events_not_on_the_number_of_notes
         (8192, 32, 8192 - 32, 0),
         "{census:?}"
     );
-    assert_eq!((census.sounding, census.fading), (32, 32), "{census:?}");
+    // 前の回の 32 個は、横取りされて 1 ms で消えた (折り返しは、このブロックの 158 フレームめ)。
+    assert_eq!((census.sounding, census.fading), (32, 0), "{census:?}");
     assert_eq!(held(&wrap), ids[MAX_NOTES_PER_CLIP - VOICES_PER_TRACK..]);
     render(&mut wrap, &plan, 512);
     for _ in 0..20 {

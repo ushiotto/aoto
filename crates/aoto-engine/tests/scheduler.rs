@@ -122,6 +122,18 @@ struct Listener {
 }
 
 impl Sink for Listener {
+    fn burst(&self) -> usize {
+        usize::MAX
+    }
+
+    fn note_offs(&mut self, _: SampleFrame, _: (u64, usize), _: (u64, usize)) {
+        unreachable!("まとめずに受け取る");
+    }
+
+    fn note_ons_skipped(&mut self, _: SampleFrame, _: usize) {
+        unreachable!("まとめずに受け取る");
+    }
+
     fn note_off(&mut self, frame: SampleFrame, note: usize) {
         self.heard.push((frame, false, note, 0));
     }

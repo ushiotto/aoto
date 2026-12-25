@@ -21,6 +21,20 @@
 //!
 //! 消音が先なので、前のノートやループの前の回の終わりは、次の発音より先に片づく。
 //!
+//! # まとまり (同じフレームに、たくさん来るとき)
+//!
+//! 受け取り手が、同時に鳴らせる発音の数 ([`Sink::burst`]) を持つなら、同じフレーム・同じ回の長いノートのイベントは、
+//! その数までを 1 つずつ渡したあと、残りをまとめて渡す。結果は、1 つずつ渡したときと同じ (切り方にもよらない):
+//!
+//! - **消音**: 残りの範囲 (消音の tick と添字の、最初と最後) を 1 度で渡す ([`Sink::note_offs`])。受け取り手は、
+//!   押さえている発音のうち、範囲に入るものだけを離す (押さえていないノートの消音は、もともと何もしない)。
+//! - **発音**: 残りが `burst` の 2 倍以上あれば、先頭から `burst` の倍数だけ飛ばして ([`Sink::note_ons_skipped`])、
+//!   最後の `burst` 個以上 `2 × burst` 個未満を 1 つずつ渡す。`burst` 個を渡したあとは、置き場がすべて「このフレームで
+//!   発音したばかり」になっていて、そこから先の発音は、いちばん古いものを順に入れ替えるだけ (`burst` 個で 1 周する)。
+//!   飛ばしたぶんは、1 フレームも鳴らずに入れ替わる発音。
+//!
+//! 短いノート (フレームの境をまたぐもの) は、まとめない。
+//!
 //! # 仕事の量
 //!
 //! 読むノートの数 (`visited` に足す) は、`n` をクリップのノート数として
@@ -32,6 +46,8 @@
 //! ```
 //!
 //! 以下 (`tests/scheduler.rs` の性質テスト)。鳴らないノートの数には比例しない。
+//! まとめて渡すときは、まとまり 1 つにつき `log2(n) + 2` を足し、飛ばした・まとめた数は「渡したイベントの数」に入らない:
+//! 同じフレームの長いノートのイベントは、回ごとに、消音が `burst` 個、発音が `3 × burst` 個まで。
 
 use std::ops::ControlFlow;
 
@@ -42,6 +58,15 @@ use crate::timeline::Timeline;
 
 /// [`ClipPlan::schedule`] が、発音と消音を渡す相手。
 pub trait Sink {
+    /// 同時に鳴らせる発音の数。同じフレーム・同じ回の長いノートのイベントがこれを超えたら、残りをまとめて受け取る
+    /// (モジュール先頭の「まとまり」)。まとめずに 1 つずつ受け取るなら、`usize::MAX`。
+    fn burst(&self) -> usize;
+    /// 長いノートのうち、(消音の tick, 添字) が `first` 以上 `last` 以下のものが、すべて `frame` で消音する
+    /// (その順に)。tick は、ループの頭から。
+    fn note_offs(&mut self, frame: SampleFrame, first: (u64, usize), last: (u64, usize));
+    /// `frame` の発音を `count` 個 ([`burst`](Self::burst) の倍数) 飛ばした。このあとに続く発音が、それらを
+    /// 鳴る前に入れ替える。
+    fn note_ons_skipped(&mut self, frame: SampleFrame, count: usize);
     /// 添字 `note` のノートが、`frame` で消音する。
     fn note_off(&mut self, frame: SampleFrame, note: usize);
     /// 添字 `note` のノートが、`frame` で発音する。`tick` は、発音の拍 (再生の頭からの tick)。
@@ -67,6 +92,23 @@ impl<'a> Stream<'a> {
 
     fn pull(&mut self, table: &Table, visited: &mut u64) {
         self.next = self.ids.next().and_then(|id| table.span(*id, visited));
+    }
+
+    /// 次に渡すノートから数えて、`before` が真のノートがいくつ続くか (列は `before` が真のものが先に並んでいる)。
+    /// 次のノートは、真だと分かっているものとして数える。二分探索で求める。
+    fn run(&self, table: &Table, visited: &mut u64, before: impl Fn(&Span) -> bool) -> usize {
+        let rest = self.ids.as_slice();
+        1 + rest.partition_point(|id| table.span(*id, visited).is_some_and(|span| before(&span)))
+    }
+
+    /// 次に渡すノートから `count` 個 (1 以上) を、渡さずに飛ばす。最後に飛ばしたノートを返す。
+    fn skip(&mut self, count: usize, table: &Table, visited: &mut u64) -> Option<Span> {
+        let last = match count.checked_sub(2) {
+            None => self.next,
+            Some(nth) => self.ids.nth(nth).and_then(|id| table.span(*id, visited)),
+        };
+        self.pull(table, visited);
+        last
     }
 }
 
@@ -114,10 +156,22 @@ impl Pass<'_> {
         visited: &mut u64,
         sink: &mut impl Sink,
     ) -> usize {
+        let (base, burst) = (self.base, sink.burst());
         let mut count = 0;
         while let Some(span) = self.offs.next {
-            if self.base.saturating_add(span.end) >= bound {
+            if base.saturating_add(span.end) >= bound {
                 break;
+            }
+            if count == burst {
+                // 残りは、範囲で渡す。
+                let before = |span: &Span| base.saturating_add(span.end) < bound;
+                let rest = self.offs.run(self.table, visited, before);
+                let Some(last) = self.offs.skip(rest, self.table, visited) else {
+                    break;
+                };
+                let key = |span: Span| (span.end, usize::from(span.note));
+                sink.note_offs(frame, key(span), key(last));
+                return count + rest;
             }
             sink.note_off(frame, usize::from(span.note));
             self.offs.pull(self.table, visited);
@@ -134,11 +188,25 @@ impl Pass<'_> {
         visited: &mut u64,
         sink: &mut impl Sink,
     ) -> usize {
+        let (base, burst) = (self.base, sink.burst());
         let mut count = 0;
         while let Some(span) = self.ons.next {
-            let tick = self.base.saturating_add(span.start);
+            let tick = base.saturating_add(span.start);
             if tick >= bound {
                 break;
+            }
+            if count == burst {
+                // 残りが多ければ、先頭から burst の倍数だけ飛ばす。残すのは burst 個以上: 先に渡したぶんも、
+                // 飛ばしたぶんも、すべて入れ替わる。
+                let before = |span: &Span| base.saturating_add(span.start) < bound;
+                let rest = self.ons.run(self.table, visited, before);
+                let skipped = (rest / burst).saturating_sub(1).saturating_mul(burst);
+                if skipped > 0 {
+                    self.ons.skip(skipped, self.table, visited);
+                    sink.note_ons_skipped(frame, skipped);
+                    count += skipped;
+                    continue;
+                }
             }
             sink.note_on(frame, usize::from(span.note), tick);
             self.ons.pull(self.table, visited);

@@ -116,6 +116,18 @@ fn render_never_allocates_while_tracks_come_and_go() {
 #[derive(Default)]
 struct Count(usize);
 impl aoto_engine::scheduler::Sink for Count {
+    fn burst(&self) -> usize {
+        usize::MAX
+    }
+
+    fn note_offs(&mut self, _: aoto_core::SampleFrame, _: (u64, usize), _: (u64, usize)) {
+        unreachable!("まとめずに受け取る");
+    }
+
+    fn note_ons_skipped(&mut self, _: aoto_core::SampleFrame, _: usize) {
+        unreachable!("まとめずに受け取る");
+    }
+
     fn note_off(&mut self, _: aoto_core::SampleFrame, _: usize) {
         self.0 += 1;
     }

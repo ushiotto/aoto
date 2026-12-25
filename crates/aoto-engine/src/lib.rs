@@ -174,6 +174,9 @@ pub struct Engine {
     tuning: Tuning,
     /// 処理中のトラックの、エフェクトに入る前の音 (`CHUNK_FRAMES` ぶん)。
     dry: Vec<f64>,
+    /// 同じフレームのイベントを、いくつからまとめて受け取るか ([`scheduler`] の「まとまり」)。
+    /// いつも [`voices::VOICES_PER_TRACK`]。テストだけが、まとめない経路 (`usize::MAX`) と比べるために変える。
+    burst: usize,
     work: Work,
 }
 
@@ -194,6 +197,7 @@ impl Engine {
             ramp_frames: chain::ramp_frames(rate.hz()),
             tuning: Tuning::new(rate),
             dry: vec![0.0; CHUNK_FRAMES],
+            burst: voices::VOICES_PER_TRACK,
             work: Work::default(),
         }
     }
@@ -331,6 +335,7 @@ impl Engine {
                     clip,
                     instrument: track.instrument,
                     tuning: &self.tuning,
+                    burst: self.burst,
                     events: 0,
                 };
                 if let Some(clip) = clip {
@@ -408,6 +413,7 @@ struct Stage<'a> {
     clip: Option<&'a ClipPlan>,
     instrument: Instrument,
     tuning: &'a Tuning,
+    burst: usize,
     events: u64,
 }
 
@@ -430,6 +436,22 @@ impl Stage<'_> {
 }
 
 impl Sink for Stage<'_> {
+    fn burst(&self) -> usize {
+        self.burst
+    }
+
+    fn note_offs(&mut self, frame: SampleFrame, first: (u64, usize), last: (u64, usize)) {
+        self.advance(frame);
+        if let Some(clip) = self.clip {
+            self.events += self.pool.note_offs(clip, first, last, self.tuning);
+        }
+    }
+
+    fn note_ons_skipped(&mut self, frame: SampleFrame, count: usize) {
+        self.advance(frame);
+        self.pool.note_ons_skipped(count);
+    }
+
     fn note_off(&mut self, frame: SampleFrame, note: usize) {
         self.advance(frame);
         self.events += 1;
@@ -569,4 +591,105 @@ pub fn render_offline(
     let plan = RenderPlan::new(Generation::FIRST, project, runtime, sample_rate);
     Engine::new(sample_rate).render(&plan, &mut out);
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use aoto_core::{Command, Instrument, ParamId, Session};
+    use proptest::prelude::*;
+
+    use super::{Engine, Generation, RenderPlan};
+
+    const SR: u32 = 48_000;
+
+    /// 1 トラックに 1 クリップを置いて鳴らす。`notes` は (位置, 長さ)。
+    fn session(instrument: Instrument, length: f64, notes: &[(f64, f64)]) -> Session {
+        let mut commands = vec![
+            Command::TrackAdd {
+                name: "Voice".to_owned(),
+            },
+            Command::SceneAdd {
+                name: "A".to_owned(),
+            },
+            Command::ClipSet {
+                track: 1.into(),
+                scene: 1.into(),
+                name: "Clip".to_owned(),
+            },
+            Command::ClipSetLength {
+                track: 1.into(),
+                scene: 1.into(),
+                beats: length,
+            },
+            Command::tune(1, ParamId::Instrument, instrument),
+        ];
+        for (index, (start, length)) in notes.iter().enumerate() {
+            commands.push(Command::NoteAdd {
+                track: 1.into(),
+                scene: 1.into(),
+                pitch: 30 + u8::try_from(index % 60).expect("pitch"),
+                start: *start,
+                length: *length,
+                velocity: 100,
+            });
+        }
+        commands.push(Command::ClipLaunch {
+            track: 1.into(),
+            scene: 1.into(),
+        });
+        let mut session = Session::default();
+        for command in &commands {
+            session.dispatch(command).expect("setup");
+        }
+        session
+    }
+
+    proptest! {
+        #![proptest_config(ProptestConfig::with_cases(256))]
+
+        /// 同じフレームに来たイベントをまとめて受け取っても (消音は押さえている発音のぶんだけ、発音は置き場を 1 周する
+        /// ぶんを飛ばす)、1 つずつ受け取ったときと、音は 1 ビットも変わらず、数えたものも、押さえている発音も同じ。
+        /// 同じ拍に何十・何百と重なるノート、短いループ (折り返しで、消音と発音が同じフレームに来る)、
+        /// 余韻や消えていく発音が残っているところへの発音、断られる発音を含む。
+        #[test]
+        fn taking_same_frame_events_in_bulk_changes_nothing(
+            groups in prop::collection::vec(
+                (
+                    // 位置 (ループの中の割合)、長さ (拍)、重ねる数。
+                    prop::sample::select(&[0.0, 0.0, 0.25, 0.251, 0.252, 0.5, 0.9][..]),
+                    prop::sample::select(&[0.000_5, 0.002, 0.01, 0.05, 8.0][..]),
+                    prop::sample::select(&[1usize, 3, 31, 32, 33, 63, 64, 65, 97, 200, 500][..]),
+                ),
+                1..6,
+            ),
+            length in prop::sample::select(&[0.002, 0.01, 0.04, 0.25][..]),
+            instrument in prop::sample::select(&[Instrument::Saw, Instrument::Kick, Instrument::Hat][..]),
+            blocks in prop::collection::vec(1usize..700, 1..8),
+        ) {
+            let notes: Vec<(f64, f64)> = groups
+                .iter()
+                .flat_map(|(at, long, count)| std::iter::repeat_n((at * length, *long), *count))
+                .take(aoto_core::MAX_NOTES_PER_CLIP)
+                .collect();
+            let session = session(instrument, length, &notes);
+            let plan = RenderPlan::new(Generation::FIRST, session.project(), session.runtime(), SR);
+            let mut bulk = Engine::new(SR);
+            let mut single = Engine::new(SR);
+            single.burst = usize::MAX;
+            let mut most = 0;
+            for frames in blocks {
+                let mut heard = [vec![0.0f32; frames * 2], vec![0.0f32; frames * 2]];
+                bulk.render(&plan, &mut heard[0]);
+                single.render(&plan, &mut heard[1]);
+                let bits = |out: &[f32]| out.iter().map(|x| x.to_bits()).collect::<Vec<u32>>();
+                prop_assert_eq!(bits(&heard[0]), bits(&heard[1]));
+                prop_assert_eq!(bulk.census(), single.census());
+                prop_assert_eq!(bulk.held().collect::<Vec<_>>(), single.held().collect::<Vec<_>>());
+                prop_assert!(bulk.work().events <= single.work().events);
+                most = most.max(single.work().events);
+            }
+            // まとめる数に届く例を、実際に通っている (届かない例も混ざる)。
+            prop_assume!(most > 0);
+        }
+    }
 }

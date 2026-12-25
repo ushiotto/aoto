@@ -258,6 +258,64 @@ impl Pool {
         }
     }
 
+    /// 長いノートのうち、(消音の tick, 添字) が `first` 以上 `last` 以下のものが、その順に消音する。
+    /// 押さえている発音を見て、範囲に入るものだけを離す: 1 つずつ [`note_off`](Self::note_off) したときと同じ
+    /// (押さえていないノートの消音は、何もしない)。離した数を返す。
+    pub(crate) fn note_offs(
+        &mut self,
+        clip: &ClipPlan,
+        first: (u64, usize),
+        last: (u64, usize),
+        tuning: &Tuning,
+    ) -> u64 {
+        let mut due = [(0u64, 0usize, NONE); VOICES_PER_TRACK];
+        let mut found = 0;
+        let mut at = self.held.head;
+        while let Some(slot) = self.slots.get(usize::from(at)) {
+            let this = at;
+            at = slot.next;
+            self.work += 1;
+            let Some(note) = clip.note(slot.index) else {
+                continue;
+            };
+            let key = (note.end, slot.index);
+            let holds = self.holder.get(slot.index) == Some(&this);
+            if holds && clip.is_long(note) && first <= key && key <= last {
+                if let Some(place) = due.get_mut(found) {
+                    *place = (key.0, key.1, this);
+                    found += 1;
+                }
+            }
+        }
+        let due = due.get_mut(..found).unwrap_or_default();
+        due.sort_unstable();
+        for (_, _, slot) in due.iter() {
+            self.release(*slot, tuning);
+        }
+        due.len() as u64
+    }
+
+    /// 同じフレームの発音を `count` 個 ([`VOICES_PER_TRACK`] の倍数) 飛ばした。同じフレームで、その前に
+    /// [`VOICES_PER_TRACK`] 個の発音を当ててあり、あとに [`VOICES_PER_TRACK`] 個以上が続く。
+    ///
+    /// 置き場がすべて「このフレームで発音したばかり」なら、飛ばした発音は、どれも置き場を 1 つ入れ替えて、
+    /// 鳴る前に入れ替えられる ([`VOICES_PER_TRACK`] 個で 1 周して、置き場の並びは元に戻る): 数えるだけでよい。
+    /// そうでなければ、置き場は「消えていく発音の置き場がふさがっていて、鳴っている発音を横取りできない」状態で、
+    /// 飛ばした発音は、どれも鳴らせない。
+    pub(crate) fn note_ons_skipped(&mut self, count: usize) {
+        let count = count as u64;
+        let oldest = self.slots.get(usize::from(self.held.head));
+        let all_fresh = self.voiced == ALL
+            && self.released.head == NONE
+            && oldest.is_some_and(|slot| slot.fresh);
+        if all_fresh {
+            self.census.started += count;
+            self.census.stolen += count;
+        } else {
+            self.census.rejected += count;
+        }
+    }
+
     /// 新しい発音のための置き場を決める。空きがなければ横取りする。鳴らせなければ `None`。
     fn allocate(&mut self, tuning: &Tuning) -> Option<u8> {
         let free = !self.voiced & ALL;
