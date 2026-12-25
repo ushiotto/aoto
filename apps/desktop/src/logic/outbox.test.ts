@@ -157,3 +157,22 @@ test("an action that has nothing to send any more is skipped, and the next one g
   await expect(third).resolves.toMatchObject({ sent: true });
   expect(execute).toHaveBeenCalledTimes(2);
 });
+
+// レビュー (#90): 画面は revision 1 のまま、CLI が 2 に進めた (知らせは、まだ描かれていない)。そこで Restart (設定の依頼。
+// 前提は付かない) と、絶対値の編集を押す。Restart の答えは revision 2 の表示を運んでくるが、それは描かれたものではない:
+// 編集の前提にしてはいけない (すると、見ていない CLI の編集を、古い値で上書きする)。
+test("the answer to a settings request never becomes what a document request expects", async () => {
+  const { outbox, answer, execute } = app();
+  const shown = at(1);
+  const restart = outbox.send(shown, (): Request => ({ op: "audio_restart" }), true);
+  const edit = outbox.send(shown, (base) => dispatchRequest({ type: "tempo_set", bpm: 90 }, believedOf(base)));
+  await answer(ok(2, tempo(140)));
+  await answer(refused("stale"));
+  await Promise.all([restart, edit]);
+  expect(execute.mock.calls.at(1)?.[0]).toMatchObject({ command: { bpm: 90 }, expected_revision: 1 });
+  // 答えが返ったあとで押しても、同じ (画面は、まだ 1 を描いている)。
+  const later = outbox.send(shown, (base) => dispatchRequest({ type: "tempo_set", bpm: 91 }, believedOf(base)));
+  await answer(refused("stale"));
+  await later;
+  expect(execute.mock.calls.at(2)?.[0]).toMatchObject({ command: { bpm: 91 }, expected_revision: 1 });
+});
