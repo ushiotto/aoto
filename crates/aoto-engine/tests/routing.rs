@@ -1451,6 +1451,73 @@ fn moving_a_device_while_sounding_does_not_step() {
     }
 }
 
+/// 並べ替えのつなぎは、鳴っているあいだのもの: つなぐ途中で消したものにも、無音の中で並べ替えたものにも、前の並びは残らない。
+#[test]
+fn an_order_left_behind_is_not_heard_later() {
+    let to_the_end = Command::DeviceMove {
+        track: 1.into(),
+        device: 2.into(),
+        position: 5,
+    };
+    let moved = |session: &Session| edited(session, std::slice::from_ref(&to_the_end));
+
+    // どこにあるかで音が変わるように、よく歪ませる。
+    let driven = edited(&band(1), &[set(1, 2, ParamId::DriveDb, 24.0)]);
+
+    // つなぐ途中で、次のコールバックまでに、消して、戻して、鳴らし直す。
+    let playing = driven.clone();
+    let shifted = moved(&playing);
+    let mut engine = Engine::new(RATE);
+    play(&mut engine, &playing, 6_000);
+    play(&mut engine, &shifted, 100);
+    let again = edited(
+        &shifted,
+        &[
+            Command::TrackRemove { track: 1.into() },
+            Command::Undo,
+            Command::TransportStop,
+            Command::TransportSeek {
+                position: SongPosition::Beats(0.0),
+            },
+            Command::SceneLaunch { scene: 1.into() },
+        ],
+    );
+    let heard = play(&mut engine, &again, 2_000);
+    assert_eq!(
+        bits(&heard),
+        bits(&play(&mut Engine::new(RATE), &again, 2_000))
+    );
+
+    // ノートの始まる前に並べ替える。
+    let track = 1.into();
+    let waiting = edited(
+        &driven,
+        &[
+            Command::NotesClear {
+                track,
+                scene: 1.into(),
+            },
+            Command::NoteAdd {
+                track,
+                scene: 1.into(),
+                pitch: 45,
+                start: 1.0,
+                length: 1.0,
+                velocity: 110,
+            },
+        ],
+    );
+    let shifted = moved(&waiting);
+    let mut engine = Engine::new(RATE);
+    let mut heard = play(&mut engine, &waiting, 3_000);
+    for _ in 0..270 {
+        // ノートの手前だけが短く残る切り方 (無音のブロックは、チェーンを通さない)。
+        heard.extend(play(&mut engine, &shifted, 100));
+    }
+    assert!(peak(&heard) > 0.01);
+    assert_eq!(bits(&heard), bits(&once(&shifted, 30_000)));
+}
+
 /// 上限いっぱいのトラック数で、どれも同じグループとリターンに集まる。
 #[test]
 fn a_full_house_of_strips_meets_in_one_group_and_one_return() {
