@@ -2,7 +2,7 @@ import { expect, test } from "vitest";
 import { eqDevice } from "../test/deviceFixtures";
 import { fullChain, project, track, view } from "../test/fixtures";
 import type { Project } from "../types";
-import { commandOf } from "./action";
+import { commandsOf } from "./action";
 import { nudgeDevice, nudgeParam, resetFocused } from "./chainKeys";
 import type { Context, Focus } from "./keyPress";
 
@@ -15,7 +15,7 @@ const at = (key: string, focus: Partial<Focus>): Context => ({
   focus: { area: "chain", field: null, note: null, local: [], ...focus },
   key,
 });
-const sent = (actions: ReturnType<typeof nudgeDevice>) => actions.map((action) => commandOf(action, song));
+const sent = (actions: ReturnType<typeof nudgeDevice>) => actions.flatMap((action) => commandsOf(action, song));
 
 test("an arrow moves the focused dial: right and up are more", () => {
   const focus: Partial<Focus> = { device: gain.id, params: ["gain_db"] };
@@ -36,7 +36,8 @@ test("on an EQ handle left and right are the frequency, up and down the gain", (
   expect(sent(nudgeParam(false)(at("ArrowDown", focus)))).toMatchObject([{ param: "eq_bell1_db", value: 2 }]);
 });
 
-test("delete puts every value of the focused dial back to its default", () => {
+test("delete puts every value of the focused dial back to its default, as one operation", () => {
+  expect(resetFocused(at("Delete", { device: eq.id, params: ["eq_bell1_hz", "eq_bell1_db"] }))).toHaveLength(1);
   expect(sent(resetFocused(at("Delete", { device: eq.id, params: ["eq_bell1_hz", "eq_bell1_db"] })))).toMatchObject([
     { param: "eq_bell1_hz", value: 500 },
     { param: "eq_bell1_db", value: 0 },

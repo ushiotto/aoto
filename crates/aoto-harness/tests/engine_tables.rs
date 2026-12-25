@@ -1,6 +1,7 @@
 //! 画面が使う、エンジンの答えの表を、TypeScript の値として書き出す。
 //!
-//! - `EQ_RESPONSE.ts` — EQ の周波数特性 (`aoto_engine::chain::eq_response_db`) の、設定・レート・周波数ごとの答え。
+//! - `EQ_RESPONSE.ts` — EQ の周波数特性 (`aoto_engine::chain::eq_response_db`) の、設定・レート・周波数ごとの答えと、
+//!   画面に描く範囲でいちばん高いところ。
 //!   画面の曲線の式 (`apps/desktop/src/logic/eqCurve.ts`) を、`eqCurve.test.ts` がこの表と突き合わせる。
 //!   式は Rust のものが正で、ずれたら TypeScript の側を直す。
 //! - `LATENCY_FRAMES.ts` — デバイスの種類ごとの遅れ (`aoto_engine::chain::latency`)。
@@ -16,7 +17,9 @@ use aoto_core::{DeviceKind, DeviceSettings, EqSettings, ParamId, ParamValue};
 use aoto_engine::chain::{eq_response_db, latency};
 use serde_json::json;
 
-const RATES: [u32; 5] = [8_000, 44_100, 48_000, 96_000, 192_000];
+const RATES: [u32; 6] = [8_000, 32_000, 44_100, 48_000, 96_000, 192_000];
+/// 画面の曲線が描く範囲 (Hz)。レートの半分より下だけを描く。
+const DRAWN: (f64, f64) = (20.0, 20_000.0);
 /// 調べる周波数 (Hz)。レートの半分より下のものだけを使う。
 const HZ: [f64; 14] = [
     0.0, 20.0, 45.0, 80.0, 120.0, 330.0, 500.0, 1_000.0, 2_500.0, 3_900.0, 8_000.0, 12_000.0,
@@ -62,6 +65,15 @@ fn cases() -> Vec<(&'static str, EqSettings)> {
                 (P::EqBell1Db, 24.0.into()),
                 (P::EqBell1Q, 20.0.into()),
                 (P::EqBell1Hz, 330.0.into()),
+            ]),
+        ),
+        // 8 kHz と 32 kHz では、中心がレートの 0.49 倍で抑えられる、いちばん細くて高いベル。
+        (
+            "bell_narrow_high",
+            eq(&[
+                (P::EqBell1Db, 24.0.into()),
+                (P::EqBell1Q, 20.0.into()),
+                (P::EqBell1Hz, 20_000.0.into()),
             ]),
         ),
         (
@@ -110,6 +122,29 @@ fn number(db: f64) -> String {
     json!(rounded + 0.0).to_string()
 }
 
+/// 描く範囲でいちばん高いところ (dB)。粗い目盛りで山を見つけてから、その両隣のあいだを三分探索で詰める。
+/// 中心周波数の抑え方は知らずに、式の答えだけから探す。
+fn peak(settings: &EqSettings, rate: f64) -> f64 {
+    const STEPS: u32 = 4_000;
+    let (low, high) = (DRAWN.0, DRAWN.1.min(rate / 2.0 * 0.999_999));
+    let at = |step: f64| low * (high / low).powf((step / f64::from(STEPS)).clamp(0.0, 1.0));
+    let db = |step: f64| eq_response_db(settings, at(step), rate);
+    let top = (0..=STEPS)
+        .map(f64::from)
+        .max_by(|a, b| db(*a).total_cmp(&db(*b)))
+        .expect("there are steps");
+    let (mut left, mut right) = (top - 1.0, top + 1.0);
+    for _ in 0..60 {
+        let third = (right - left) / 3.0;
+        if db(left + third) < db(right - third) {
+            left += third;
+        } else {
+            right -= third;
+        }
+    }
+    db(f64::midpoint(left, right))
+}
+
 fn eq_response() -> String {
     let rows: Vec<String> = cases()
         .iter()
@@ -122,8 +157,9 @@ fn eq_response() -> String {
                     .map(|hz| format!("[{hz}, {}]", number(eq_response_db(settings, *hz, rate_hz))))
                     .collect();
                 format!(
-                    "  {{ name: \"{name}\", rate: {rate}, settings: {}, points: [{}] }},\n",
+                    "  {{ name: \"{name}\", rate: {rate}, settings: {}, peak: {}, points: [{}] }},\n",
                     json!(settings),
+                    number(peak(settings, rate_hz)),
                     points.join(", ")
                 )
             })
@@ -131,10 +167,11 @@ fn eq_response() -> String {
         .collect();
     format!(
         "{}import type {{ EqSettings }} from \"./EqSettings\";\n\n\
-         /**\n * EQ の周波数特性の答え: `points` は [Hz, dB] の並び。エンジンの `chain::eq_response_db` が作った。\n \
+         /**\n * EQ の周波数特性の答え: `points` は [Hz, dB] の並び、`peak` は、描く範囲 (20 Hz から 20 kHz、レートの半分より下) でいちばん高い dB。\n \
+         * エンジンの `chain::eq_response_db` が作った。\n \
          * 画面の式 (src/logic/eqCurve.ts) を突き合わせるためのもので、アプリには入らない。\n */\n\
          export const EQ_RESPONSE: ReadonlyArray<{{\n  readonly name: string;\n  readonly rate: number;\n  \
-         readonly settings: EqSettings;\n  readonly points: ReadonlyArray<readonly [number, number]>;\n}}> = [\n{}];\n",
+         readonly settings: EqSettings;\n  readonly peak: number;\n  readonly points: ReadonlyArray<readonly [number, number]>;\n}}> = [\n{}];\n",
         header(),
         rows.concat()
     )
@@ -194,4 +231,18 @@ fn the_table_covers_silence_and_the_sample_rate() {
     ]);
     let at = |rate| eq_response_db(&bell, 3_900.0, rate);
     assert!((at(8_000.0) - at(48_000.0)).abs() > 3.0);
+}
+
+/// 細いベルの頂点は、中心がレートで抑えられても、そのゲインの高さにある。
+#[test]
+fn the_peak_of_a_narrow_bell_is_its_gain_at_every_rate() {
+    for (name, settings) in cases() {
+        if !name.starts_with("bell_narrow") {
+            continue;
+        }
+        for rate in RATES {
+            let found = peak(&settings, f64::from(rate));
+            assert!((found - 24.0).abs() < 0.01, "{name} at {rate} Hz: {found}");
+        }
+    }
 }

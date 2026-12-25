@@ -550,6 +550,23 @@ fn a_batch_merges_only_onto_the_same_parameters_of_the_same_device() {
     assert_eq!(s.undo_depth(), 7);
 }
 
+/// レビュー (#107): 違うトラックの、違うパラメータの組は、同じ合言葉で続けてもまとめない (1 つのデバイスではない)。
+#[test]
+fn a_batch_across_two_tracks_never_merges_even_when_its_parameters_differ() {
+    let mut s = Session::demo();
+    let across = |db: f32, bits: f32| {
+        [
+            Command::tune(1, ParamId::GainDb, db),
+            Command::tune(2, ParamId::CrushBits, bits),
+        ]
+    };
+    s.transact(&across(3.0, 8.0), None, Some("k"))
+        .expect("first");
+    s.transact(&across(5.0, 7.0), None, Some("k"))
+        .expect("again");
+    assert_eq!(s.undo_depth(), 2);
+}
+
 #[test]
 fn a_gesture_merges_only_the_same_key_and_the_same_target() {
     let mut s = Session::demo();

@@ -96,6 +96,12 @@ export function openDevice(devices: readonly Device[], chosen: DeviceId | null):
 export const arrived = (before: readonly DeviceId[], devices: readonly Device[]): Device | undefined =>
   devices.find((device) => !before.includes(device.id));
 
+/** `id` の隣のデバイス (うしろ、なければ前)。`id` を消したあと、フォーカスを移す先。 */
+export function neighbourOf(devices: readonly Device[], id: DeviceId): DeviceId | null {
+  const at = devices.findIndex((device) => device.id === id);
+  return at === -1 ? null : ((devices[at + 1] ?? devices[at - 1])?.id ?? null);
+}
+
 /** デバイスのパラメータ 1 つを、決まった値にする。 */
 export const setParam = (track: Track, device: Device, param: ParamId, value: ParamValue): ScreenCommand => ({
   type: "device_set_param",

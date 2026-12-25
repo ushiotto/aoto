@@ -19,7 +19,7 @@ export interface Gesture {
   at: number;
   /** 続けられるか。保存を頼んだ・読み直した・文書を替えたあとは、同じつまみでも続きにしない ({@link endGesture})。 */
   open: boolean;
-  /** 始めたときの revision と、同じ対象・同じ revision から始めた何個めか (0 始まり)。合言葉を重ねないためのもの。 */
+  /** 始めたときの revision と、その revision から始めた何個めか (0 始まり。対象によらない)。合言葉を重ねないためのもの。 */
   revision: number;
   round: number;
   /**
@@ -113,7 +113,8 @@ export function endGesture(gesture: Gesture | null): Gesture | null {
 }
 
 /**
- * `command` を送るときのジェスチャー。まとまらない操作なら null (続いていたジェスチャーも終わる)。
+ * `command` を送るときのジェスチャー。まとまらない操作なら、続いていたジェスチャーを終わらせて返す (合言葉は付けない:
+ * {@link gestureKey})。
  * `seen` は、操作したときに画面に出ていた文書と revision。
  *
  * 直前と同じ対象を、同じ文書で、{@link GESTURE_WINDOW_MS} 以内に動かしたなら、同じ合言葉を続ける。そうでなければ新しい合言葉にする。
@@ -121,8 +122,8 @@ export function endGesture(gesture: Gesture | null): Gesture | null {
  * (開いたファイルに残っていたものも含む) と同じ合言葉にはならない。
  *
  * 画面の revision は、答えが届くまで進まない。直前のジェスチャーを終えたあと (保存を頼んだ、間が空いた)、同じ revision を
- * 見たまま同じつまみを動かすと「対象:revision」が重なるので、そのときは何個めかを足す (`tempo:12.1`)。
- * 終えたジェスチャーと同じ合言葉を、もう 1 度使うことはない。
+ * 見たまま同じつまみを動かすと「対象:revision」が重なるので、そのときは何個めかを足す (`tempo:12.1`)。あいだに別のつまみや
+ * まとまらない操作をはさんでも、数え続ける。終えたジェスチャーと同じ合言葉を、もう 1 度使うことはない。
  *
  * 文書が替わったら (画面からでも、CLI の `aoto --live new / open` でも)、続きにしない: 替わった先の文書の revision が
  * たまたま同じでも、前の文書で始めたジェスチャーの合言葉は使わない。依頼そのものにも文書の名前が前提として付くので
@@ -136,13 +137,17 @@ export function nextGesture(
 ): Gesture | null {
   const target = gestureTarget(command);
   if (target === null)
-    return PLAYBACK.has(command.type) && previous !== null && previous.grip !== null ? previous : null;
+    return PLAYBACK.has(command.type) && previous !== null && previous.grip !== null ? previous : endGesture(previous);
   return continued(previous, target, seen, now, null);
 }
 
+/** `command` に付ける合言葉。まとまらない操作には付けない。 */
+export const gestureKey = (gesture: Gesture | null, command: ScreenCommand): string | undefined =>
+  gestureTarget(command) === null ? undefined : gesture?.key;
+
 /**
- * つまみを掴んで動かしているあいだの、値の書き換え `commands` (1 つか、同じデバイスの 2 つ) を送るときのジェスチャー。
- * `grip` はドラッグの名前。同じドラッグのあいだは、どれだけ間が空いても同じ合言葉を続ける。
+ * つまみの値の書き換え `commands` (1 つか、同じデバイスの 2 つ) を送るときのジェスチャー。
+ * `grip` はドラッグの名前 (null なら、ボタンやキーで動かしたもの: 間の長さで区切る)。同じドラッグのあいだは、どれだけ間が空いても同じ合言葉を続ける。
  * 保存・読み直し・Undo・ほかの編集のあとは、同じドラッグでも、別の合言葉で始まる。
  */
 export function grippedGesture(
@@ -150,7 +155,7 @@ export function grippedGesture(
   commands: readonly ScreenCommand[],
   seen: Believed,
   now: number,
-  grip: string,
+  grip: string | null,
 ): Gesture | null {
   const [first] = commands.map((command) => gestureTarget(command));
   if (first === undefined || first === null) return null;
@@ -165,10 +170,10 @@ function continued(
   now: number,
   grip: string | null,
 ): Gesture {
-  const same = previous?.target === target && previous.document === seen.document;
-  const held = same && previous.open && previous.grip === grip;
+  const here = previous?.document === seen.document;
+  const held = here && previous.target === target && previous.open && previous.grip === grip;
   if (held && (grip !== null || now - previous.at <= GESTURE_WINDOW_MS)) return { ...previous, at: now };
-  const round = same && previous.revision === seen.revision ? previous.round + 1 : 0;
+  const round = here && previous.revision === seen.revision ? previous.round + 1 : 0;
   const start = `${target}:${seen.revision}`;
   return {
     key: round === 0 ? start : `${start}.${round}`,

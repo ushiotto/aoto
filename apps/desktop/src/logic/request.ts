@@ -20,22 +20,17 @@ export const expecting = (believed: Believed): Required<Expected> => ({
 export const SHOW: Request = { op: "show" };
 
 /**
- * Command 1 つを実行する依頼。`gesture` は、つまみを続けて動かしたときの合言葉 (src/logic/gesture.ts)。
- * 画面が送る Command は、対象を ID で指すものだけ ({@link ScreenCommand})。
+ * 1 回の操作の依頼。Command が 1 つならふつうの依頼、2 つ以上 (EQ のハンドルの周波数とゲイン) なら、まとめて 1 つの依頼に
+ * する: どちらかだけが通ることも、Undo が 2 回になることもない。`gesture` は、つまみを続けて動かしたときの合言葉
+ * (src/logic/gesture.ts)。画面が送る Command は、対象を ID で指すものだけ ({@link ScreenCommand})。
  */
-export function dispatchRequest(command: ScreenCommand, believed: Believed, gesture?: string): Request {
-  const request: Request = { op: "dispatch", command, ...expecting(believed) };
+export function commandsRequest(commands: readonly ScreenCommand[], believed: Believed, gesture?: string): Request {
+  const [command, ...others] = commands;
+  const request: Request =
+    command !== undefined && others.length === 0
+      ? { op: "dispatch", command, ...expecting(believed) }
+      : { op: "batch", commands: [...commands], ...expecting(believed) };
   return gesture === undefined ? request : { ...request, gesture };
-}
-
-/**
- * つまみを掴んで動かしているあいだの依頼。値が 1 つならふつうの依頼、2 つ (EQ のハンドルの周波数とゲイン) なら、まとめて
- * 1 つの依頼にする: どちらかだけが通ることも、Undo が 2 回になることもない。
- */
-export function turnRequest(commands: readonly ScreenCommand[], believed: Believed, gesture: string): Request {
-  const [only, ...others] = commands;
-  if (only !== undefined && others.length === 0) return dispatchRequest(only, believed, gesture);
-  return { op: "batch", commands: [...commands], ...expecting(believed), gesture };
 }
 
 /** 新規・開く・保存。CLI (`aoto --live new / open / save`) が送るものと同じ形。 */

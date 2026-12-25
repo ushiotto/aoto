@@ -1,5 +1,5 @@
 // デバイスチェーンの欄: 開く、足す、消す、バイパス、並べ替え、値を打つ・選ぶ・既定値に戻す。
-import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor } from "@testing-library/react";
 import { expect, test, vi } from "vitest";
 import * as api from "../api";
 import type { Device, Meter } from "../types";
@@ -45,21 +45,6 @@ test("adding a device puts it at the end and opens it", async () => {
   expect(sent()).toEqual({ type: "device_insert", ...BASS, position: 8, kind: "saturator" });
   await waitFor(() => {
     expect(dial("Bass 8 Saturator Drive")).toBeDefined();
-  });
-});
-
-test("removing asks first, with the focus on No", async () => {
-  await openChain();
-  press("Bass 6 EQ を消す");
-  const question = within(panel().getByRole("alertdialog", { name: "Bass 6 EQ を消しますか" }));
-  expect(document.activeElement).toBe(question.getByRole("button", { name: "No" }));
-  fireEvent.click(question.getByRole("button", { name: "No" }));
-  expect(requests()).toEqual([]);
-  press("Bass 6 EQ を消す");
-  fireEvent.click(panel().getByRole("button", { name: "Yes" }));
-  expect(sent()).toEqual({ type: "device_remove", ...BASS, device: { id: eq.id } });
-  await waitFor(() => {
-    expect(order()).not.toContain("6 EQ");
   });
 });
 
@@ -157,7 +142,7 @@ test("dragging a device sends one move by id when it is dropped", async () => {
   expect(sent()).toEqual({ type: "device_move", ...BASS, device: { id: eq.id }, position: 2 });
 });
 
-test("a reorder ends without a request when the chain changes under it, and on Escape", async () => {
+test("a reorder ends without a request when the chain changes under it, on Escape, and when the window goes back", async () => {
   const user = await openChain();
   let grip = gripOf("Bass 6 EQ");
   down(grip, 0, 110);
@@ -172,6 +157,11 @@ test("a reorder ends without a request when the chain changes under it, and on E
   move(grip, 0, 25);
   await user.keyboard("{Escape}");
   up(grip, 0, 25);
+  down(grip, 0, 110);
+  move(grip, 0, 25);
+  fireEvent.blur(window);
+  move(grip, 0, 45);
+  up(grip, 0, 45);
   expect(requests()).toEqual([]);
 });
 

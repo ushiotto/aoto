@@ -54,14 +54,15 @@ export interface Outbox {
    */
   send: (seen: View, build: (base: View) => Request | null, fresh?: boolean) => Promise<Delivery>;
   /**
-   * つまみを掴んで動かしているあいだの、絶対値の依頼を 1 つ送る。`same` は、何を動かしているか (ジェスチャーの合言葉:
-   * デバイス・パラメータ・ドラッグの組)。
+   * つまみの、絶対値の依頼を 1 つ送る ({@link Replaceable})。
    *
    * まだ送っていない同じ `same` の依頼が、列の **いちばんうしろ** にあれば、それと入れ替わる: 送るのは最新の値だけ。
    * うしろでなければ (保存・停止・Undo・ほかの操作が、あとに並んでいる)、入れ替えずに並ぶ。先に頼んだ操作を追い越さない。
    * 入れ替えられた依頼は `{ sent: false }` で終わる。失われた操作ではないので、どの数にも入れない。
+   *
+   * 断られたら、その値の上に重ねた、まだ送っていない依頼 ({@link dependents}) を、次を送る前に列から除く。ほかの操作は残す。
    */
-  replace: (seen: View, same: string, build: (base: View) => Request | null) => Promise<Delivery>;
+  replace: (seen: View, what: Replaceable, build: (base: View) => Request | null) => Promise<Delivery>;
   /**
    * 文書の外の依頼 (アプリの設定) を 1 つ、同じ列の順番で送る。前提 (文書と revision) を持たないので、どのつながりにも
    * 入らない: その答えが運んでくる表示は、だれも見て押していない。文書の依頼の前提にも、値の元にもしない。
@@ -79,6 +80,30 @@ export interface Outbox {
   idle: () => Promise<Tally>;
 }
 
+/** 絶対値の依頼が、何を動かしているか。 */
+export interface Replaceable {
+  /** ジェスチャーの合言葉 (デバイス・パラメータ・ドラッグの組)。同じなら、未送信の前の値と入れ替わる。 */
+  same: string;
+  /** 書き換える値の名前 (デバイスとパラメータの組)。 */
+  touches: readonly string[];
+}
+
+/**
+ * `touches` の値の上に重ねたもの: 同じ値に触れるものと、さらにその上に重ねたもの。`later` は古い順。
+ * 絶対値は、そのとき画面に出ていた値から決めるので、下の値が通らなければ、上のものも、見ていた値から決めたことにならない。
+ */
+export function dependents<T extends { touches: readonly string[] }>(
+  touches: readonly string[],
+  later: readonly T[],
+): T[] {
+  const reached = new Set(touches);
+  return later.filter((one) => {
+    const based = one.touches.some((name) => reached.has(name));
+    if (based) for (const name of one.touches) reached.add(name);
+    return based;
+  });
+}
+
 /** 続けて出した自分の依頼のつながり。`base` は、その最後の依頼が通ったあとの表示 (まだ無ければ、始めたときの表示)。 */
 interface Chain {
   base: View;
@@ -94,7 +119,7 @@ interface Entry {
   /** 送る直前に、送る依頼を作る。送るものが無ければ null。 */
   next: () => Request | null;
   /** 値の置き換えができる依頼なら、何を動かしているか ({@link Outbox.replace})。 */
-  same: string | null;
+  what: Replaceable | null;
   settle: (delivery: Delivery) => void;
 }
 
@@ -168,14 +193,22 @@ export function createOutbox(courier: Courier): Outbox {
     return entries.length;
   };
 
+  /** `outcome` が `entry` の答えのとき、もう送らない依頼。 */
+  const doomedBy = ({ chain: own, what }: Entry, outcome: Outcome): Entry[] => {
+    if (outcome.ok)
+      return own === null
+        ? []
+        : queue.filter((entry) => entry.chain === own && entry.document !== outcome.view.document);
+    if (reloadsAfter(outcome.refusal)) return queue.slice();
+    const waiting = queue.map((entry) => ({ entry, touches: entry.what?.touches ?? [] }));
+    return dependents(what?.touches ?? [], waiting).map(({ entry }) => entry);
+  };
+
   /** 答えのあと、送らないことになった依頼を列から除く。その数を返す。 */
-  const dropAfter = (own: Chain | null, outcome: Outcome): number => {
-    if (!outcome.ok) return reloadsAfter(outcome.refusal) ? drop(queue.splice(0)) : 0;
-    if (own === null) return 0;
-    const replaced = (entry: Entry) => entry.chain === own && entry.document !== outcome.view.document;
-    const dropped = drop(queue.filter((entry) => replaced(entry)));
-    queue.splice(0, queue.length, ...queue.filter((entry) => !replaced(entry)));
-    return dropped;
+  const dropAfter = (entry: Entry, outcome: Outcome): number => {
+    const doomed = new Set(doomedBy(entry, outcome));
+    queue.splice(0, queue.length, ...queue.filter((waiting) => !doomed.has(waiting)));
+    return drop([...doomed]);
   };
 
   const pump = async () => {
@@ -198,7 +231,7 @@ export function createOutbox(courier: Courier): Outbox {
         if (own === null) answered = outcome.view;
         else own.base = outcome.view;
       }
-      const delivery: Delivery = { sent: true, request, outcome, dropped: dropAfter(own, outcome) };
+      const delivery: Delivery = { sent: true, request, outcome, dropped: dropAfter(entry, outcome) };
       count(delivery);
       entry.settle(delivery);
     }
@@ -210,26 +243,26 @@ export function createOutbox(courier: Courier): Outbox {
   const enqueue = (
     seen: View,
     build: (base: View) => Request | null,
-    { fresh, same }: { fresh: boolean; same: string | null },
+    { fresh, what }: { fresh: boolean; what: Replaceable | null },
   ): Promise<Delivery> => {
     const continued = fresh || chain?.base.document !== seen.document || isNewer(seen, chain.base) ? null : chain;
     const own = continued ?? { base: seen };
     chain = own;
     return new Promise((resolve) => {
-      queue.push({ chain: own, document: seen.document, next: () => build(own.base), same, settle: resolve });
+      queue.push({ chain: own, document: seen.document, next: () => build(own.base), what, settle: resolve });
       void pump();
     });
   };
 
   return {
-    send: (seen, build, fresh = false) => enqueue(seen, build, { fresh, same: null }),
-    replace(seen, same, build) {
-      if (queue.at(-1)?.same === same) queue.pop()?.settle({ sent: false });
-      return enqueue(seen, build, { fresh: false, same });
+    send: (seen, build, fresh = false) => enqueue(seen, build, { fresh, what: null }),
+    replace(seen, what, build) {
+      if (queue.at(-1)?.what?.same === what.same) queue.pop()?.settle({ sent: false });
+      return enqueue(seen, build, { fresh: false, what });
     },
     aside(build) {
       return new Promise((resolve) => {
-        queue.push({ chain: null, document: null, next: () => build(answered), same: null, settle: resolve });
+        queue.push({ chain: null, document: null, next: () => build(answered), what: null, settle: resolve });
         void pump();
       });
     },

@@ -1,7 +1,6 @@
 // 登録簿の表そのもの: どのキーが、どの場所で、何になるか。場所ごとに確かめる。
 import { expect, test } from "vitest";
-import { clip, note, project, track, view } from "../test/fixtures";
-import { commandOf } from "./action";
+import { commandOf, clip, note, project, track, view } from "../test/fixtures";
 import type { Area, Field, Focus, KeyState, LocalOp, Press } from "./keyPress";
 import { OPERATIONS, resolve } from "./keymap";
 

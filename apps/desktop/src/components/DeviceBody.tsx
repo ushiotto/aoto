@@ -1,5 +1,4 @@
-import type { TurnTo } from "../hooks/useEdits";
-import { useTurn } from "../hooks/useTurn";
+import { useTurn, type Grasp } from "../hooks/useTurn";
 import type { Action } from "../logic/action";
 import { isEq } from "../logic/eqCurve";
 import type { AudioStatus, Device, Track } from "../types";
@@ -13,16 +12,15 @@ interface Props {
   prefix: string;
   audio: AudioStatus | null;
   run: (action: Action) => void;
-  turnTo: TurnTo;
+  grasp: Grasp;
 }
 
 /** 開いているデバイスのつまみ。EQ は、その上に曲線が出る。 */
-export function DeviceBody({ track, device, prefix, audio, run, turnTo }: Props) {
-  const turning = useTurn(track, device, turnTo);
-  const { shown } = turning;
+export function DeviceBody({ track, device, prefix, audio, run, grasp }: Props) {
+  const turning = useTurn(device.id, grasp);
   return (
     <div className="device-body">
-      {isEq(shown) && <EqGraph turning={{ ...turning, shown }} audio={audio} prefix={prefix} run={run} />}
+      {isEq(device) && <EqGraph device={device} turning={turning} audio={audio} prefix={prefix} run={run} />}
       <ParamRows track={track} device={device} turning={turning} prefix={prefix} run={run} />
     </div>
   );

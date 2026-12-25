@@ -10,7 +10,9 @@ import type { AudioStatus, Device } from "../types";
 
 type Eq = Extract<Device, { kind: "eq" }>;
 interface Props {
-  turning: Turning<Eq>;
+  /** 画面に出す値の EQ (動かしている値も入っている)。 */
+  device: Eq;
+  turning: Turning;
   audio: AudioStatus | null;
   /** 読み上げの名前の頭 (どのトラックの、どのデバイスか)。 */
   prefix: string;
@@ -21,11 +23,10 @@ interface Props {
  * EQ の周波数特性と、バンドのハンドル。曲線は、いまの音声の流れのサンプルレートで計算する。
  * バイパスしていれば全体が薄い破線に、切ってあるバンドのハンドルは中抜きになる。
  */
-export function EqGraph({ turning, audio, prefix, run }: Props) {
-  const { shown } = turning;
+export function EqGraph({ device, turning, audio, prefix, run }: Props) {
   const rate = curveRate(audio);
   return (
-    <figure className={`eq${shown.bypassed ? " bypassed" : ""}`} aria-label={`${prefix} の周波数特性`}>
+    <figure className={`eq${device.bypassed ? " bypassed" : ""}`} aria-label={`${prefix} の周波数特性`}>
       <div className="eq-plot">
         <svg viewBox={`0 0 ${PLOT.width} ${PLOT.height}`} preserveAspectRatio="none" aria-hidden="true">
           {GRID.hz.map(({ hz, x }) => (
@@ -34,17 +35,24 @@ export function EqGraph({ turning, audio, prefix, run }: Props) {
           {GRID.db.map(({ db, y }) => (
             <line key={db} className={db === 0 ? "eq-zero" : "eq-grid"} x1={0} x2={PLOT.width} y1={y} y2={y} />
           ))}
-          <path className="eq-curve" d={curvePath(shown, rate.rate)} />
+          <path className="eq-curve" d={curvePath(device, rate.rate)} />
         </svg>
         {BANDS.map((band) => (
-          <Handle key={band.on} band={band} turning={turning} label={`${prefix} ${band.name}`} run={run} />
+          <Handle
+            key={band.on}
+            band={band}
+            device={device}
+            turning={turning}
+            label={`${prefix} ${band.name}`}
+            run={run}
+          />
         ))}
       </div>
       <figcaption className="eq-note">
         <span className="fit" title={rateText(rate)}>
           {rateText(rate)}
         </span>
-        <span>{shown.bypassed ? "バイパス中" : "±30 dB"}</span>
+        <span>{device.bypassed ? "バイパス中" : "±30 dB"}</span>
       </figcaption>
     </figure>
   );
@@ -52,32 +60,33 @@ export function EqGraph({ turning, audio, prefix, run }: Props) {
 
 interface HandleProps {
   band: Band;
-  turning: Turning<Eq>;
+  device: Eq;
+  turning: Turning;
   label: string;
   run: (action: Action) => void;
 }
 
 /** バンド 1 つのハンドル。ドラッグで周波数とゲイン、⌥ ドラッグかホイールで Q、矢印でも動く。 */
-function Handle({ band, turning, label, run }: HandleProps) {
-  const { shown, holding } = turning;
+function Handle({ band, device, turning, label, run }: HandleProps) {
+  const { holding } = turning;
   const ref = useWheelSteps<HTMLDivElement>((direction, fine) => {
-    run(stepParam(shown.id, band.q, direction, fine));
+    run(stepParam(device.id, band.q, direction, fine));
   });
   const { min, max } = spokenRange(band.hz);
-  const text = bandText(shown, band);
-  const on = isOn(shown, band);
+  const text = bandText(device, band);
+  const on = isOn(device, band);
   return (
     <div
       ref={ref}
       className={`eq-handle${on ? "" : " off"}${holding.includes(band.hz) || holding.includes(band.q) ? " dragging" : ""}`}
-      style={handleStyle(shown, band)}
+      style={handleStyle(device, band)}
       // oxlint-disable-next-line jsx-a11y/prefer-tag-over-role -- <input type="range"> は、縦と横の 2 つの値を持つ点にならない
       role="slider"
       tabIndex={0}
       aria-label={label}
       aria-valuemin={min}
       aria-valuemax={max}
-      aria-valuenow={hzOf(shown, band)}
+      aria-valuenow={hzOf(device, band)}
       aria-valuetext={text}
       title={`${band.name}: ${text} — ドラッグで周波数とゲイン、⌥ ドラッグかホイールで Q`}
       onPointerDown={(e) => {

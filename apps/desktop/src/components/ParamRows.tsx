@@ -10,7 +10,7 @@ import { ParamDial } from "./ParamDial";
 interface Props {
   track: Track;
   device: Device;
-  turning: Turning<Device>;
+  turning: Turning;
   /** 読み上げの名前の頭 (どのトラックの、どのデバイスか)。 */
   prefix: string;
   run: (action: Action) => void;

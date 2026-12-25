@@ -11,7 +11,7 @@ export interface Session
     Pick<
       DocumentSession,
       | "run"
-      | "turnTo"
+      | "grasp"
       | "showChain"
       | "runFile"
       | "chooseClose"

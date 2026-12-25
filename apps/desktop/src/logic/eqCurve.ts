@@ -63,7 +63,9 @@ export const numberIn = (settings: EqSettings, param: keyof EqSettings): number 
 };
 export const isOn = (settings: EqSettings, band: Band): boolean => settings[band.on] === "enabled";
 
-const warp = (hz: number, rate: number) => Math.tan((Math.PI * Math.min(rate * MAX_RATIO, Math.max(1, hz))) / rate);
+/** エンジンが実際に使う中心周波数: サンプルレートの {@link MAX_RATIO} 倍で抑える (8 kHz で 20 kHz のバンドは 3.92 kHz)。 */
+const centerOf = (hz: number, rate: number) => Math.min(rate * MAX_RATIO, Math.max(1, hz));
+const warp = (hz: number, rate: number) => Math.tan((Math.PI * centerOf(hz, rate)) / rate);
 
 /** 伝達関数の大きさ。`w` は中心周波数を 1 とした周波数、`a` は 10^(dB / 40)。 */
 function magnitude(shape: Shape, w: number, a: number, q: number): number {
@@ -120,12 +122,14 @@ const across = (hz: number) => Math.log(hz / LOWEST) / Math.log(HIGHEST / LOWEST
 const fixed = (value: number) => String(Math.round(value * 100) / 100);
 
 /**
- * 曲線の SVG の path。等間隔 (対数) の点に、バンドの中心を足す: 細いベルの頂点が、点のあいだに落ちて低く見えない。
+ * 曲線の SVG の path。等間隔 (対数) の点に、バンドの実際の中心を足す: 細いベルの頂点が、点のあいだに落ちて低く見えない。
  * サンプルレートの半分から上には音がないので、描かない。
  */
 export function curvePath(settings: EqSettings, rate: number): string {
   const even = Array.from({ length: POINTS + 1 }, (_, at) => LOWEST * (HIGHEST / LOWEST) ** (at / POINTS));
-  const centers = BANDS.filter((band) => isOn(settings, band)).map((band) => numberIn(settings, band.hz));
+  const centers = BANDS.filter((band) => isOn(settings, band)).map((band) =>
+    centerOf(numberIn(settings, band.hz), rate),
+  );
   return [...even, ...centers]
     .filter((hz) => hz < rate / 2)
     .toSorted((a, b) => a - b)

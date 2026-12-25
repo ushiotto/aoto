@@ -11,6 +11,7 @@ import {
   findDevice,
   insertDevice,
   latencyText,
+  neighbourOf,
   moveDevice,
   openDevice,
   removeDevice,
@@ -160,4 +161,13 @@ test("the saturator fixture has every parameter of its kind", () => {
   for (const { id } of PARAMETERS.filter((parameter) => parameter.device === "saturator")) {
     expect(valueOf(saturator, id), id).toBeDefined();
   }
+});
+
+test("the neighbour of a device is the one after it, or the one before the last", () => {
+  const chain = fullChain();
+  const devices = [chain.instrument, chain.drive, chain.crush];
+  expect(neighbourOf(devices, chain.drive.id)).toBe(chain.crush.id);
+  expect(neighbourOf(devices, chain.crush.id)).toBe(chain.drive.id);
+  expect(neighbourOf(devices, 999)).toBeNull();
+  expect(neighbourOf([chain.instrument], chain.instrument.id)).toBeNull();
 });

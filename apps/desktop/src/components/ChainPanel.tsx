@@ -1,12 +1,11 @@
 import { useState } from "react";
-import { useChainDrag } from "../hooks/useChainDrag";
-import type { TurnTo } from "../hooks/useEdits";
 import { type MeterFeed, useMeter } from "../hooks/useMeters";
+import type { Grasp } from "../hooks/useTurn";
 import type { Action } from "../logic/action";
 import { arrived, EFFECT_KINDS, insertDevice, KIND_NAMES, openDevice } from "../logic/devices";
 import { keyArea } from "../logic/keyFocus";
 import type { AudioStatus, DeviceId, Track } from "../types";
-import { DeviceCard } from "./DeviceCard";
+import { ChainList } from "./ChainList";
 import { OpButton } from "./OpButton";
 
 interface Props {
@@ -14,7 +13,7 @@ interface Props {
   audio: AudioStatus | null;
   meters: MeterFeed;
   run: (action: Action) => void;
-  turnTo: TurnTo;
+  grasp: Grasp;
   close: () => void;
 }
 
@@ -22,7 +21,7 @@ interface Props {
  * トラックのデバイスチェーンの欄。上から順に音が通る。つまみを見せるのは 1 つずつ (16 個あっても、見出しは一覧できる)。
  * 画面の右に置く: 窓が低いとき、下にはピアノロールと分け合う高さが残らない。
  */
-export function ChainPanel({ track, audio, meters, run, turnTo, close }: Props) {
+export function ChainPanel({ track, audio, meters, run, grasp, close }: Props) {
   const { devices } = track;
   const [chosen, setChosen] = useState<DeviceId | null>(null);
   /** デバイスを足すと頼んだとき、もうあったもの。現れたら、それを開く。 */
@@ -32,8 +31,6 @@ export function ChainPanel({ track, audio, meters, run, turnTo, close }: Props) 
     setChosen(added.id);
     setBefore(null);
   }
-  const dragging = useChainDrag(devices, run);
-  const opened = openDevice(devices, chosen);
   return (
     <section className="chain" aria-label="デバイスチェーン" {...keyArea("chain")}>
       <div className="chain-head">
@@ -50,24 +47,14 @@ export function ChainPanel({ track, audio, meters, run, turnTo, close }: Props) 
           ×
         </OpButton>
       </div>
-      <ol className={`chain-list${dragging.drag?.before === null ? " drop-last" : ""}`}>
-        {devices.map((device, at) => (
-          <DeviceCard
-            key={device.id}
-            track={track}
-            device={device}
-            number={at + 1}
-            open={device === opened}
-            audio={audio}
-            dragging={dragging}
-            run={run}
-            turnTo={turnTo}
-            onOpen={() => {
-              setChosen(device.id);
-            }}
-          />
-        ))}
-      </ol>
+      <ChainList
+        track={track}
+        opened={openDevice(devices, chosen)}
+        audio={audio}
+        run={run}
+        grasp={grasp}
+        open={setChosen}
+      />
       <select
         className="chain-add"
         aria-label="デバイスを足す"

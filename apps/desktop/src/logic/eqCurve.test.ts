@@ -63,6 +63,22 @@ test("the curve stops at half the sample rate, stays in the frame and reaches th
   expect(Math.min(...bell.map(({ y }) => y))).toBeCloseTo(heightOf(24) * PLOT.height, 1);
 });
 
+// 式だけでなく、点の取り方を確かめる: 描いた線のいちばん高いところが、エンジンの式のいちばん高いところと同じ高さ。
+const NARROW = EQ_RESPONSE.filter(({ name }) => name.startsWith("bell_narrow"));
+
+test.each(NARROW)("the drawn curve reaches the engine's own peak: $name at $rate Hz", ({ settings, rate, peak }) => {
+  const drawn = Math.min(...pointsOf(curvePath(settings, rate)).map(({ y }) => y));
+  expect(Math.abs(drawn - heightOf(peak) * PLOT.height)).toBeLessThan(0.05);
+});
+
+test("the narrow bells are drawn at every rate, some of them held down by the rate", () => {
+  expect(new Set(NARROW.map(({ name }) => name)).size).toBe(2);
+  expect(new Set(NARROW.map(({ rate }) => rate))).toEqual(new Set(EQ_RESPONSE.map(({ rate }) => rate)));
+  expect(NARROW.filter(({ settings, rate }) => settings.eq_bell1_hz > rate / 2).map(({ rate }) => rate)).toEqual([
+    8000, 32_000,
+  ]);
+});
+
 test("silence is drawn at the bottom edge", () => {
   expect(heightOf(-Infinity)).toBe(1);
   expect(heightOf(0)).toBe(0.5);

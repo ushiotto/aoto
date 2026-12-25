@@ -2,7 +2,7 @@ import { expect, test } from "vitest";
 import { commandVariants } from "../test/sources";
 import type { ParamId, ParamValue } from "../types";
 import type { ScreenCommand } from "./action";
-import { endGesture, GESTURE_WINDOW_MS, gestureTarget, nextGesture, STEPPED } from "./gesture";
+import { endGesture, GESTURE_WINDOW_MS, gestureTarget, nextGesture, STEPPED, gestureKey } from "./gesture";
 
 const DOC = "00000000000000a1.0";
 const tempo = (bpm: number): ScreenCommand => ({ type: "tempo_set", bpm });
@@ -75,7 +75,11 @@ test("another control, or any other command, ends the gesture", () => {
   expect(nextGesture(first, gain(2, 3), at(6), 10)?.key).toBe("param:205:gain_db:6");
   expect(nextGesture(first, param(1, 102, "drive_db", 3), at(6), 10)?.key).toBe("param:102:drive_db:6");
   expect(nextGesture(first, tempo(100), at(6), 10)?.key).toBe("tempo:6");
-  expect(nextGesture(first, { type: "undo" }, at(6), 10)).toBeNull();
+  const undone = nextGesture(first, { type: "undo" }, at(6), 10);
+  expect(undone?.open).toBe(false);
+  expect(gestureKey(undone, { type: "undo" })).toBeUndefined();
+  expect(gestureKey(first, gain(1, 3))).toBe(first?.key);
+  expect(nextGesture(undone, gain(1, 3), at(6), 20)?.key).toBe("param:105:gain_db:6");
   // Undo のあとは、同じつまみでも新しいジェスチャー。
   expect(nextGesture(null, gain(1, 6), at(7), 20)?.key).toBe("param:105:gain_db:7");
 });
@@ -111,10 +115,20 @@ test("a gesture ended while the screen still shows the same revision is not give
   expect(nextGesture(second, tempo(123), at(12), 1200)?.key).toBe("tempo:12.1");
   // 間が空いて終わったジェスチャーのあとも、同じ revision を見たままなら、別の合言葉。
   expect(nextGesture(before, tempo(122), at(12), 1000 + GESTURE_WINDOW_MS + 1)?.key).toBe("tempo:12.1");
-  // 画面の revision が進んでいれば、数えなおす。別の対象は、重ならないので、そのまま。
+  // 画面の revision が進んでいれば、数えなおす。同じ revision なら、別の対象も一緒に数える。
   expect(nextGesture(endGesture(second), tempo(123), at(13), 1200)?.key).toBe("tempo:13");
-  expect(nextGesture(endGesture(before), gain(1, 3), at(12), 1100)?.key).toBe("param:105:gain_db:12");
+  expect(nextGesture(endGesture(before), gain(1, 3), at(12), 1100)?.key).toBe("param:105:gain_db:12.1");
   expect(endGesture(null)).toBeNull();
+});
+
+// 性質テスト (editor.test.ts) が見つけた: あいだに別の操作をはさむと数え直して、前のジェスチャーと同じ合言葉になっていた。
+test("a key is not used twice even when another operation came in between at the same revision", () => {
+  const first = nextGesture(null, tempo(121), at(12), 0);
+  const between = [
+    nextGesture(first, gain(1, 3), at(12), 10),
+    nextGesture(first, { type: "track_stop", track: { id: 1 } }, at(12), 10),
+  ];
+  for (const other of between) expect(nextGesture(other, tempo(122), at(12), 20)?.key).not.toBe(first?.key);
 });
 
 // レビュー (#82): 画面のジェスチャーは、画面自身のファイル操作でしか切れなかった。CLI が別の文書に替えると、

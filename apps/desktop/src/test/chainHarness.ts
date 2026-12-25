@@ -1,5 +1,6 @@
 // デバイスチェーンの欄のテストの土台: 値の書き換え・並べ替え・足す・消すを、本物と同じ前提の確かめ方で中身に当てるアプリ役。
 import { act, fireEvent, screen, within } from "@testing-library/react";
+import { vi } from "vitest";
 import type { Command, Device, Project, Request, View } from "../types";
 import { answering, holdNextAnswer, renderApp, requests, serve } from "./appHarness";
 import { tick } from "./closeHarness";
@@ -65,6 +66,12 @@ export function chainApp(request: Request, current: View) {
   return { project: commands.reduce((song, command) => apply(song, command), current.project), revision };
 }
 
+/** 値の書き換えは断り、ほかの依頼は {@link chainApp} のとおりに答える。 */
+export const refusingValues = (request: Request, current: View) =>
+  commandsIn(request).some((command) => command.type === "device_set_param")
+    ? { kind: "rejected" as const, message: "no" }
+    : chainApp(request, current);
+
 /** 1 つめのトラック (Bass) のチェーンの欄を開いた画面。 */
 export async function openChain(devices: readonly Device[] = CHAIN) {
   serve(view({ project: project({ tracks: [track({ devices: [...devices] }), track({ id: 11, name: "Drums" })] }) }));
@@ -79,6 +86,14 @@ export const dial = (name: string) => panel().getByRole("slider", { name });
 /** 読み上げられる値。 */
 export const spoken = (name: string) => dial(name).getAttribute("aria-valuetext");
 export const press = (name: string) => fireEvent.click(panel().getByRole("button", { name }));
+/** EQ を開いて、ハンドルを返す。枠は 300 × 120 px。 */
+export async function handleOf(name: string) {
+  const user = await openChain();
+  press("Bass 6 EQ");
+  const handle = dial(`Bass 6 EQ ${name}`);
+  vi.spyOn(handle.parentElement ?? handle, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, 300, 120));
+  return { user, handle };
+}
 /** 欄に並んでいるデバイス (見出しの文字)。 */
 export const order = () =>
   panel()

@@ -12,7 +12,7 @@ interface Props {
 
 /** 上の帯と下の帯のあいだ: トラックとシーンのマス目、その下にピアノロール、右に (開いていれば) デバイスチェーンの欄。 */
 export function Desk({ view, session }: Props) {
-  const { selected, run, turnTo, select, showChain } = session;
+  const { selected, run, grasp, select, showChain } = session;
   const { project } = view;
   const meters = useMeterFeed();
   // 開いていたトラックが消えたら、欄も出ない (Undo で戻れば、また出る)。
@@ -38,7 +38,7 @@ export function Desk({ view, session }: Props) {
           audio={session.audio.status}
           meters={meters}
           run={run}
-          turnTo={turnTo}
+          grasp={grasp}
           close={() => {
             showChain(null);
           }}

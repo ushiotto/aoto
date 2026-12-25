@@ -22,6 +22,7 @@ import type {
 } from "../types";
 import { playhead, runtime, transport } from "./transportFixtures";
 
+export { commandOf } from "./onlyCommand";
 export { playhead, runtime, transport } from "./transportFixtures";
 
 export function note(overrides: Partial<Note> = {}): Note {

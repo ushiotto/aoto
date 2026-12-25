@@ -38,7 +38,7 @@ test("playing and stopping do not split a drag, but saving, undo and another edi
   for (const ended of others) expect(grippedGesture(ended, drive, at(5), 20, "g1")?.key).not.toBe(first?.key);
   // ボタンの連打は、これまでどおり、再生の操作で区切れる。
   const pressed = nextGesture(null, set("sat_drive_db", 4), at(4), 0);
-  expect(nextGesture(pressed, { type: "transport_toggle" }, at(4), 10)).toBeNull();
+  expect(nextGesture(pressed, { type: "transport_toggle" }, at(4), 10)?.open).toBe(false);
 });
 
 test("a handle that moves two values has its own key, short enough for the app", () => {

@@ -11,10 +11,9 @@ import type { Device, Track } from "../types";
 
 interface Props {
   track: Track;
-  /** アプリが持っているデバイス。 */
   device: Device;
   dial: Dial;
-  turning: Turning<Device>;
+  turning: Turning;
   /** 読み上げの名前 (どのトラックの、どのデバイスの、何か)。 */
   label: string;
   run: (action: Action) => void;
@@ -30,7 +29,7 @@ const TRAVEL = 200;
  */
 export function ParamDial({ track, device, dial, turning, label, run }: Props) {
   const [mode, setMode] = useState<"idle" | "typing" | "typed">("idle");
-  const value = valueOf(turning.shown, dial.param);
+  const value = valueOf(device, dial.param);
   if (typeof value !== "number") return null;
   if (mode === "typing") {
     return (

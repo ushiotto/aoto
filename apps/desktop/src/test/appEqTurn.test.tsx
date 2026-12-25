@@ -1,19 +1,11 @@
 // EQ のハンドルのドラッグ: 周波数とゲインを 1 つの依頼で、⌥ とホイールで Q、矢印でも動く。
-import { fireEvent, waitFor } from "@testing-library/react";
+import { createEvent, fireEvent, waitFor } from "@testing-library/react";
 import { expect, test, vi } from "vitest";
+import { GESTURE_WINDOW_MS } from "../logic/gesture";
 import { requests } from "./appHarness";
-import { dial, down, hold, move, openChain, panel, press, settled, spoken, turnsSent, up } from "./chainHarness";
+import { down, handleOf, hold, move, panel, settled, spoken, turnsSent, up } from "./chainHarness";
 
 vi.mock(import("../api"));
-
-/** EQ を開いて、ハンドルを返す。枠は 300 × 120 px。 */
-async function handleOf(name: string) {
-  const user = await openChain();
-  press("Bass 6 EQ");
-  const handle = dial(`Bass 6 EQ ${name}`);
-  vi.spyOn(handle.parentElement ?? handle, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, 300, 120));
-  return { user, handle };
-}
 
 /** 描かれている曲線。 */
 const curve = () => panel().getByRole("figure").querySelector("path")?.getAttribute("d");
@@ -55,6 +47,22 @@ test("the wheel on a handle steps Q and does not scroll the panel", async () => 
     expect(turnsSent().map((turn) => turn.values)).toEqual(["eq_bell2_q=1.12", "eq_bell2_q=1.26"]);
   });
   expect(new Set(turnsSent().map((turn) => turn.gesture)).size).toBe(1);
+});
+
+test("a wheel movement too small for a step is forgotten when the gesture is over", async () => {
+  const { handle } = await handleOf("Bell 2");
+  const wheel = (at: number) => {
+    const event = createEvent.wheel(handle, { deltaY: -20 });
+    Object.defineProperty(event, "timeStamp", { value: at });
+    fireEvent(handle, event);
+  };
+  wheel(1000);
+  wheel(1001 + GESTURE_WINDOW_MS);
+  await settled();
+  expect(requests()).toEqual([]);
+  wheel(1002 + GESTURE_WINDOW_MS);
+  await settled();
+  expect(turnsSent().map((turn) => turn.values)).toEqual(["eq_bell2_q=1.12"]);
 });
 
 test("arrows on a handle move its frequency and its gain", async () => {

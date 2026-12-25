@@ -1,7 +1,7 @@
-import { useEffect, useId, useRef, useState, type PointerEvent } from "react";
-import { changed, grab, liveTurn, turnCommands, turned, undone, withTurn, type Turn } from "../logic/turn";
-import type { Device, ParamId, Track } from "../types";
-import type { TurnTo } from "./useEdits";
+import { useEffect, useEffectEvent, useId, useRef, type PointerEvent } from "react";
+import type { TurnEvent } from "../logic/hand";
+import type { Turn } from "../logic/turn";
+import type { DeviceId, ParamId } from "../types";
 import { useKeyTarget } from "./useKeyTarget";
 import { usePointerHold } from "./usePointerHold";
 
@@ -9,9 +9,13 @@ type Pointer = PointerEvent<HTMLElement>;
 /** ポインターの位置を、向きごとの、つまみ 1 本ぶんの長さを 1 とする数にする。 */
 type Reading = (e: Pointer) => readonly number[];
 
-export interface Turning<D extends Device> {
-  /** 画面に出すデバイス。動かしているあいだと、最後の答えが届くまでは、動かしている値。 */
-  shown: D;
+/** 掴んで動かしているもの (画面全体で 1 つ) と、ポインターの出来事を渡す口。中身は src/logic/hand.ts。 */
+export interface Grasp {
+  drag: Turn | null;
+  turn: (event: TurnEvent) => void;
+}
+
+export interface Turning {
   /** いま掴んでいるパラメータ。掴んでいなければ空。 */
   holding: readonly ParamId[];
   /** `params` を掴む。`onPointerDown` から呼ぶ。 */
@@ -26,103 +30,65 @@ export interface Turning<D extends Device> {
 }
 
 /**
- * デバイス 1 つのつまみ (と EQ のハンドル) のドラッグ。動かすたびに絶対値を送り、1 回のドラッグは Undo の 1 段になる。
- *
- * 画面に出すのは手元の値で、遅れて届いた答えでは戻らない。デバイスが無くなったら・ほかの誰かが同じ値を変えたら・
- * 送ったものが断られたら、そこで終わり、もう何も送らない。Escape は、掴む前の値に戻す (送った分は、同じ Undo の段に入る)。
+ * デバイス 1 つのつまみ (と EQ のハンドル) の、ポインターの出来事を集める。値も、続けてよいかも持たない:
+ * 掴む・動かす・放すを {@link Grasp} に伝え、そこでドラッグが終わったら、ポインターを放すだけ。
  */
-export function useTurn<D extends Device>(track: Track, device: D, turnTo: TurnTo): Turning<D> {
+export function useTurn(device: DeviceId, { drag, turn }: Grasp): Turning {
   const id = useId();
-  const [shown, setShown] = useState<Turn | null>(null);
-  const [dragging, setDragging] = useState(false);
-  const held = useRef<{ turn: Turn; reading: Reading } | null>(null);
   const grips = useRef(0);
-  /** 答えを待っている依頼の数。 */
-  const waiting = useRef(0);
-  const { take, release, ours } = usePointerHold();
+  const reading = useRef<Reading>(() => []);
+  const grip = () => `${id}${grips.current}`;
 
-  const live = liveTurn(shown, device);
-  if (shown !== null && live === null) {
-    setShown(null);
-    setDragging(false);
-  }
-
-  /** 掴んでいるのをやめる。もう何も送らない。 */
-  const letGo = () => {
-    held.current = null;
+  const leave = () => {
+    turn({ kind: "release", grip: grip() });
+  };
+  const { take, release, ours } = usePointerHold(leave);
+  const end = () => {
+    leave();
     release();
-    setDragging(false);
-    if (waiting.current === 0) setShown(null);
   };
-
-  const gone = live === null;
-  useEffect(() => {
-    if (!gone) return;
-    held.current = null;
-    release();
-  }, [gone, release]);
-
-  const send = async (turn: Turn) => {
-    waiting.current += 1;
-    const delivery = await turnTo(turnCommands(track, device, turn), turn.grip);
-    waiting.current -= 1;
-    const refused = delivery.sent && !delivery.outcome.ok;
-    if (refused && (held.current === null || held.current.turn.grip === turn.grip)) {
-      held.current = null;
-      release();
-      setDragging(false);
-      setShown(null);
-    } else if (waiting.current === 0 && held.current === null) setShown(null);
-  };
-
-  const begin = (e: Pointer, params: readonly ParamId[], reading: Reading) => {
-    if (e.button !== 0 || held.current !== null) return;
-    grips.current += 1;
-    const same = live !== null && live.axes.map((axis) => axis.param).join(" ") === params.join(" ");
-    const turn = grab(`${id}${grips.current}`, device, params, reading(e), same ? live : null);
-    if (turn === null) return;
-    take(e);
-    held.current = { turn, reading };
-    setShown(turn);
-    setDragging(true);
-  };
-
-  const onPointerMove = (e: Pointer) => {
-    const now = held.current;
-    if (now === null || !ours(e)) return;
-    if (liveTurn(now.turn, device) === null) {
-      letGo();
-      return;
-    }
-    const next = turned(now.turn, now.reading(e), e.shiftKey);
-    held.current = { ...now, turn: next };
-    setShown(next);
-    if (changed(now.turn, next)) void send(next);
-  };
-
-  const onPointerUp = (e: Pointer) => {
-    if (ours(e)) letGo();
-  };
-
   const cancel = () => {
-    const now = held.current;
-    held.current = null;
+    turn({ kind: "cancel", grip: grip() });
     release();
-    setDragging(false);
-    if (now?.turn.moved !== true) {
-      setShown(null);
-      return;
-    }
-    const back = undone(now.turn);
-    setShown(back);
-    void send(back);
   };
-  useKeyTarget({ cancel, interrupted: letGo }, { active: dragging });
+
+  const dragging = drag?.device === device;
+  useKeyTarget({ cancel, interrupted: end }, { active: dragging });
+
+  // ドラッグが終わったら (状態機械が終えたときも) ポインターを放し、部品が消えたらドラッグも終える。
+  const ended = useEffectEvent((held: string) => {
+    release();
+    turn({ kind: "release", grip: held });
+  });
+  const held = dragging ? drag.grip : null;
+  useEffect(
+    () =>
+      held === null
+        ? undefined
+        : () => {
+            ended(held);
+          },
+    [held],
+  );
 
   return {
-    shown: withTurn(device, live),
-    holding: dragging && live !== null ? live.axes.map((axis) => axis.param) : [],
-    begin,
-    handlers: { onPointerMove, onPointerUp, onPointerCancel: letGo, onLostPointerCapture: letGo },
+    holding: dragging ? drag.axes.map((axis) => axis.param) : [],
+    begin: (e, params, read) => {
+      if (e.button !== 0 || drag !== null) return;
+      grips.current += 1;
+      reading.current = read;
+      take(e);
+      turn({ kind: "press", grip: grip(), device, params, pointer: read(e) });
+    },
+    handlers: {
+      onPointerMove: (e) => {
+        if (ours(e)) turn({ kind: "move", grip: grip(), pointer: reading.current(e), fine: e.shiftKey });
+      },
+      onPointerUp: (e) => {
+        if (ours(e)) end();
+      },
+      onPointerCancel: end,
+      onLostPointerCapture: end,
+    },
   };
 }

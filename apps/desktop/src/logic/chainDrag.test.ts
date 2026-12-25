@@ -1,6 +1,5 @@
 import { expect, test } from "vitest";
-import { devicesOf, project, track } from "../test/fixtures";
-import { commandOf } from "./action";
+import { commandOf, devicesOf, project, track } from "../test/fixtures";
 import { drop, hover, lift, liveChainDrag, type ChainDrag } from "./chainDrag";
 
 const bass = track();

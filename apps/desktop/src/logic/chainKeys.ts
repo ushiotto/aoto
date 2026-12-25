@@ -21,12 +21,13 @@ export const nudgeParam =
     return [stepParam(focus.device, param, directionOf(key), fine)];
   };
 
-/** Delete: フォーカスのあるつまみを既定値に戻す。 */
+/** Delete: フォーカスのあるつまみを既定値に戻す。値が 2 つ (EQ のハンドル) でも、1 回の操作。 */
 export function resetFocused({ state, focus }: Context): readonly Action[] {
   if (state.view === null || typeof focus.device !== "number") return [];
   const found = findDevice(state.view.project, focus.device);
   if (found === null) return [];
-  return (focus.params ?? []).map((param) => resetParam(found.track, found.device, descriptor(param)));
+  const together = (focus.params ?? []).map((param) => resetParam(found.track, found.device, descriptor(param)));
+  return together.length === 0 ? [] : [{ together }];
 }
 
 /** ⌘↑ / ⌘↓: フォーカスのあるデバイスを、1 つ前・1 つうしろへ動かす。 */

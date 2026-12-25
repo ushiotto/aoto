@@ -29,22 +29,22 @@ const boxesAround = (from: Element): Box[] =>
 
 /**
  * デバイスの並べ替えのドラッグ。離したときに 1 コマンドだけ送る。途中でチェーンの並びが変わったら・Escape・
- * ダイアログ・ポインターを失ったときは、何も送らずに終わる。
+ * ダイアログ・ポインターを失った・窓がうしろに回ったときは、何も送らずに終わる。
  */
 export function useChainDrag(devices: readonly Device[], run: (action: Action) => void): ChainDragging {
   const [held, setHeld] = useState<ChainDrag | null>(null);
-  const { take, release, ours } = usePointerHold();
   const drag = liveChainDrag(held, devices);
   if (held !== null && drag === null) setHeld(null);
 
+  const cancel = () => {
+    setHeld(null);
+  };
+  const { take, release, ours } = usePointerHold(cancel);
   const dragging = drag !== null;
   useEffect(() => {
     if (!dragging) release();
   }, [dragging, release]);
 
-  const cancel = () => {
-    setHeld(null);
-  };
   useKeyTarget({ cancel, interrupted: cancel }, { active: dragging });
 
   return {
