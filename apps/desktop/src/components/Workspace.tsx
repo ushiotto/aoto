@@ -1,3 +1,4 @@
+import { useMeterFeed } from "../hooks/useMeters";
 import type { Session } from "../hooks/useSession";
 import type { View } from "../types";
 import { Overlays } from "./Overlays";
@@ -19,12 +20,13 @@ interface Props {
 export function Workspace({ view, session }: Props) {
   const { selected, run, runFile, select, sound: audio } = session;
   const { project } = view;
+  const meters = useMeterFeed();
   return (
     <>
       <div className="app" inert={session.closing.phase !== "idle" || session.shortcuts}>
         <TopBar view={view} run={run} runFile={runFile} />
 
-        <SessionGrid view={view} selected={selected} run={run} select={select} />
+        <SessionGrid view={view} selected={selected} meters={meters} run={run} select={select} />
 
         <PianoRoll project={project} selected={selected} run={run} />
 

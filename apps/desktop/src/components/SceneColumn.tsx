@@ -1,15 +1,19 @@
 import { launchScene } from "../logic/trackCommands";
-import type { Scene } from "../types";
+import type { MeterFeed } from "../hooks/useMeters";
+import type { Master, Scene } from "../types";
 import type { Action } from "../logic/action";
+import { MasterStrip } from "./MasterStrip";
 import { OpButton } from "./OpButton";
 
 interface Props {
   scenes: Scene[];
+  master: Master;
+  meters: MeterFeed;
   run: (action: Action) => void;
 }
 
-/** 右端の列: シーンをまとめて再生するボタン。 */
-export function SceneColumn({ scenes, run }: Props) {
+/** 右端の列: シーンをまとめて再生するボタンと、マスター。 */
+export function SceneColumn({ scenes, master, meters, run }: Props) {
   return (
     <section className="column scenes">
       <div className="head plain">Scenes</div>
@@ -29,9 +33,7 @@ export function SceneColumn({ scenes, run }: Props) {
           </OpButton>
         ))}
       </div>
-      <div className="strip">
-        <span className="dim">Limiter OFF</span>
-      </div>
+      <MasterStrip master={master} meters={meters} run={run} />
     </section>
   );
 }

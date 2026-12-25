@@ -9,6 +9,7 @@
 //! - **トラックごとの音源と、エフェクトの並び ([`crate::chain`])。** エフェクトは、デバイスの ID・バイパス・設定値
 //!   (エンジンが向かう目標値) で、係数にはしていない: 係数は、エンジンが「いまの値」から作る (値は、目標値へなめらかに向かう)。
 //!   トラックの並びは `Project` と同じで、[`aoto_core::MAX_TRACKS`] まで。
+//! - **トラックのストリップと、マスターの音量 ([`crate::strip`])。** ミュートとソロは、聞こえるかどうかの 1 つに決めてある。
 //! - **鳴らしているクリップ ([`ClipPlan`])。** 止まっているトラックにはない。ノートの位置は tick にして並べてあり、
 //!   索引がついている。ID を引くのも、浮動小数の拍を tick にするのも、作るときに済んでいる。
 //!
@@ -51,6 +52,7 @@ use aoto_core::{
 };
 
 use crate::chain::{DevicePlan, MAX_EFFECTS};
+use crate::strip::StripPlan;
 
 #[cfg(doc)]
 use crate::timeline::Timeline;
@@ -586,6 +588,7 @@ pub(crate) struct TrackPlan {
     pub(crate) instrument: Instrument,
     /// 音源のあとに並ぶエフェクト (チェーンの順。[`MAX_EFFECTS`] 個まで)。
     pub(crate) effects: Vec<DevicePlan>,
+    pub(crate) strip: StripPlan,
     /// 鳴らしているクリップ。止まっていれば `None`。
     pub(crate) clip: Option<Arc<ClipPlan>>,
 }
@@ -599,6 +602,8 @@ pub struct RenderPlan {
     generation: Generation,
     rate: SampleRate,
     bpm: Bpm,
+    /// マスターの音量 (dB)。
+    master_db: f32,
     tracks: Vec<TrackPlan>,
 }
 
@@ -625,10 +630,12 @@ impl PartialEq for RenderPlan {
             generation,
             rate,
             bpm,
+            master_db,
             tracks,
         } = self;
         (generation, rate, bpm, tracks)
             == (&other.generation, &other.rate, &other.bpm, &other.tracks)
+            && master_db.to_bits() == other.master_db.to_bits()
     }
 }
 
@@ -667,6 +674,10 @@ impl RenderPlan {
     #[must_use]
     pub const fn bpm(&self) -> Bpm {
         self.bpm
+    }
+
+    pub(crate) const fn master_db(&self) -> f32 {
+        self.master_db
     }
 
     /// 鳴らしているクリップ (トラックの並び順)。
@@ -760,6 +771,7 @@ impl Planner {
         let bpm = Bpm::clamped(project.tempo);
         let frame_ticks = whole_ticks_per_frame(self.rate, bpm);
         let mut kept = Vec::new();
+        let any_solo = project.any_solo();
         let tracks: Vec<TrackPlan> = project
             .tracks
             .iter()
@@ -774,6 +786,11 @@ impl Planner {
                     .take(MAX_EFFECTS)
                     .map(DevicePlan::of)
                     .collect(),
+                strip: StripPlan {
+                    volume_db: track.strip.volume_db,
+                    pan: track.strip.pan,
+                    audible: track.strip.is_audible(any_solo),
+                },
                 clip: runtime.playing_clip(track).map(|clip| {
                     let mut entry = self.take(clip);
                     let index = entry.index(clip, frame_ticks);
@@ -788,6 +805,7 @@ impl Planner {
             generation,
             rate: self.rate,
             bpm,
+            master_db: project.master.volume_db,
             tracks,
         }
     }

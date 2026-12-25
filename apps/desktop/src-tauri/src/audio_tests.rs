@@ -2014,6 +2014,7 @@ proptest! {
                         outcome: None,
                         status: before.clone(),
                         devices: None,
+                        meters: None,
                     });
                     prop_assert_eq!(&report.status, &rig.status());
                     if report.outcome.is_none() {

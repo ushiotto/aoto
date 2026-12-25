@@ -24,6 +24,8 @@ const RECOVERY_UI =
 export const cliOnlyRequests: Partial<Record<Request["op"], string>> = {
   recover: RECOVERY_UI,
   recovery_discard: RECOVERY_UI,
+  meters:
+    "画面には、同じ値が、アプリからひとりでに届く (src/api.ts の onMeters)。依頼の答えは、いつもプロジェクト全体を運ぶので、くり返し読むのには使わない",
   batch:
     "画面の操作は、どれも Command 1 つで足りている (ドラッグは離したときに 1 つ送り、つまみの連打は gesture でまとまる)。スクリプトから編集をまとめて送るためのもの",
 };

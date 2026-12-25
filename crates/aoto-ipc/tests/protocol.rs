@@ -150,6 +150,14 @@ fn audio_report(full: bool) -> AudioReport {
         outcome: full.then_some(aoto_ipc::AudioOutcome::Applied),
         status,
         devices: full.then(|| vec![device]),
+        meters: full.then(|| {
+            let meter = aoto_ipc::Meter::from_amplitude([1.0, 0.0], [1.0, 0.0], 0, 0);
+            let track = aoto_core::Session::demo().project().tracks[0].id;
+            aoto_ipc::Meters {
+                tracks: vec![aoto_ipc::TrackMeter { id: track, meter }],
+                master: meter,
+            }
+        }),
     }
 }
 
@@ -275,6 +283,7 @@ fn samples() -> Vec<String> {
         },
         Request::AudioStatus,
         Request::AudioDevices,
+        Request::Meters,
         Request::audio_set(AudioChange::default()),
         Request::audio_set(AudioChange {
             device: Some(DeviceChoice::Id(String::new())),

@@ -14,13 +14,13 @@ use std::path::PathBuf;
 use aoto_core::{Bpm, Command, Generation, Instrument, ParamId, Project, Runtime, Session};
 use aoto_engine::plan::RenderPlan;
 use aoto_engine::Engine;
-use aoto_ipc::{Expected, FailureKind, Protection, Request, View};
+use aoto_ipc::{Expected, FailureKind, Meter, Meters, Protection, Request, View};
 use assert_no_alloc::{assert_no_alloc, AllocDisabler};
 
 use super::audio_control::Controller;
 use super::audio_devices::mock::{device, Mock};
 use super::preferences::Preferences;
-use super::{answer, audio, handle, AppState};
+use super::{answer, audio, handle, AppState, MeterFeed};
 
 #[global_allocator]
 static ALLOCATOR: AllocDisabler = AllocDisabler;
@@ -578,6 +578,105 @@ fn the_frontend_has_one_door_and_it_is_the_registered_command() {
         include_str!("main.rs").contains("tauri::generate_handler![execute]"),
         "{FIX}"
     );
+}
+
+/// 実際のコールバックの中身を通した、メーターの道。ミキサーを動かし続けながら (値は傾斜の途中)、
+/// `aoto --live meters` の依頼を挟んでも、挟まなくても、書かれる音は 1 ビットも違わない。読んでも、文書・通し番号・設定は
+/// 変わらない。(`Mock::pump` が、コールバックの中身を `assert_no_alloc` の中で呼ぶ。)
+#[test]
+fn meters_go_through_the_real_callback_without_changing_the_sound_or_the_document() {
+    use aoto_core::MixParam;
+    let play = |read: bool| {
+        let (state, mock) = state();
+        handle(&state, &dispatch(Command::SceneLaunch { scene: 3.into() })).expect("launch");
+        let mut heard = Vec::new();
+        for round in 0..12u8 {
+            let track = (usize::from(round) % 6 + 1).into();
+            let command = match round % 4 {
+                0 => Command::TrackSetMix {
+                    track,
+                    param: MixParam::Pan,
+                    value: -0.5,
+                },
+                1 => Command::TrackSetMute { track, muted: true },
+                2 => Command::TrackSetSolo {
+                    track,
+                    soloed: true,
+                },
+                _ => Command::MasterSetVolume { volume_db: 6.0 },
+            };
+            let view = handle(&state, &dispatch(command)).expect("mix");
+            let samples = mock.pump(700).expect("a running stream");
+            heard.extend(samples.into_iter().map(f32::to_bits));
+            if read {
+                let answer = handle(&state, &Request::Meters).expect("meters");
+                let meters = answer.audio.clone().and_then(|audio| audio.meters);
+                let meters = meters.expect("meters in the answer");
+                assert!(meters.master.peak_db[0].is_some(), "{meters:?}");
+                assert_eq!(
+                    Some(&meters),
+                    state.meters().as_ref(),
+                    "画面に届くのも、同じ値"
+                );
+                assert_eq!(meters.tracks.len(), view.project.tracks.len());
+                assert_eq!(
+                    (answer.sequence, answer.revision),
+                    (view.sequence, view.revision)
+                );
+                assert_eq!(handle(&state, &Request::Show).expect("show"), view);
+            }
+        }
+        heard
+    };
+    assert_eq!(play(false), play(true));
+}
+
+/// 音の出ていないあいだと、別の文書に替わったあと (前の文書の音の大きさを、新しい文書のものとして見せない) は、無音。
+#[test]
+fn meters_are_silent_without_a_stream_and_never_show_the_previous_document() {
+    let (state, mock) = state();
+    let quiet = |meters: &Option<Meters>| {
+        let meters = meters.as_ref().expect("meters");
+        let mut all = meters.tracks.iter().map(|track| track.meter);
+        meters.master == Meter::default() && all.all(|meter| meter == Meter::default())
+    };
+    assert!(quiet(&state.meters()), "まだ 1 度も鳴っていない");
+    handle(&state, &dispatch(Command::SceneLaunch { scene: 3.into() })).expect("launch");
+    mock.pump(4_000).expect("a running stream");
+    assert!(!quiet(&state.meters()));
+
+    let new = Request::New {
+        expected: Expected::NOTHING,
+    };
+    handle(&state, &new).expect("new");
+    assert!(quiet(&state.meters()), "コールバックが新しい文書に替わる前");
+    mock.pump(4_000).expect("a running stream");
+    assert!(quiet(&state.meters()));
+
+    mock.unplug("mock:a");
+    state.tick_audio();
+    assert!(quiet(&state.meters()), "デバイスがいなくなった");
+}
+
+/// 画面へは、窓が見えていて、値が変わったときだけ送る。見えないあいだは読みもせず、見えるようになったら 1 度送る。
+#[test]
+fn meters_are_sent_to_the_window_only_while_visible_and_only_when_they_change() {
+    let level = |peak: f32| {
+        Some(Meters {
+            tracks: Vec::new(),
+            master: Meter::from_amplitude([peak; 2], [peak; 2], 0, 0),
+        })
+    };
+    let mut feed = MeterFeed::default();
+    assert_eq!(feed.next(true, || level(0.5)), level(0.5));
+    assert_eq!(feed.next(true, || level(0.5)), None);
+    assert_eq!(feed.next(true, || level(0.25)), level(0.25));
+    // 読めなかったら、送らない (無音も送らない)。次に読めた値が同じなら、それも送らない。
+    assert_eq!(feed.next(true, || None), None);
+    assert_eq!(feed.next(true, || level(0.25)), None);
+    assert_eq!(feed.next(false, || panic!("見えないのに読んだ")), None);
+    assert_eq!(feed.next(true, || None), None);
+    assert_eq!(feed.next(true, || level(0.25)), level(0.25));
 }
 
 // ---- 窓を閉じる・アプリを終える ----

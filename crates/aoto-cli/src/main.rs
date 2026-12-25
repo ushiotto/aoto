@@ -10,7 +10,8 @@ use std::process::ExitCode;
 
 use aoto_audiofile::{Format, WavWriter};
 use aoto_core::{
-    Catalog, ClipRef, Command, Launch, Project, ProjectView, Revision, Runtime, SceneRef, TrackRef,
+    Catalog, ClipRef, Command, Launch, MixParam, Project, ProjectView, Revision, Runtime, SceneRef,
+    TrackRef,
 };
 use aoto_engine::{render_blocks, Stats};
 use aoto_ipc::{
@@ -163,6 +164,11 @@ enum Action {
     AudioStatus,
     /// (--live のみ) 出力デバイスの一覧と、それぞれで選べるサンプルレート・バッファの大きさを JSON で表示する
     AudioDevices,
+    /// (--live のみ) いま出ている音の大きさを JSON で表示する。"meters" に、トラックごと (音量・パン・ミュートのあと) と
+    /// マスター (最後の出力) の、直近 0.4 秒のピークと RMS (dBFS、[左, 右]。無音は null)、0 dB を超えたサンプルの数、
+    /// 数でない値になったサンプルの数 (0 でなければ、エンジンの誤り)。
+    /// 読むだけで、音もメーターも変えない (何度読んでも、ピークは消えない)
+    Meters,
     /// (--live のみ) 音声の設定を変える。書いた項目だけが変わる。デバイスが受け付けない組み合わせは、何も変えずに断る
     /// (動いていた音は、止まらない)。設定はアプリの設定ファイルに残り、プロジェクトにも Undo にも入らない
     AudioSet {
@@ -472,6 +478,7 @@ fn request(cli: &Cli, input: impl std::io::Read) -> Result<Request, CliError> {
             | Action::Render { .. }
             | Action::AudioStatus
             | Action::AudioDevices
+            | Action::Meters
             | Action::AudioSet { .. }
             | Action::AudioRestart
     );
@@ -520,6 +527,7 @@ fn request(cli: &Cli, input: impl std::io::Read) -> Result<Request, CliError> {
         },
         Action::AudioStatus => Request::AudioStatus,
         Action::AudioDevices => Request::AudioDevices,
+        Action::Meters => Request::Meters,
         Action::AudioSet {
             device,
             sample_rate,
@@ -604,6 +612,7 @@ fn absolute_paths(request: Request) -> Result<Request, CliError> {
         | Request::RecoveryDiscard { .. }
         | Request::AudioStatus
         | Request::AudioDevices
+        | Request::Meters
         | Request::AudioSet { .. }
         | Request::AudioRestart { .. } => request,
     })
@@ -653,10 +662,25 @@ fn parameters_help() -> String {
         .join("\n")
 }
 
-/// `aoto` のコマンドの定義。`device-set-param` のヘルプに、パラメータの表を足したもの。
+/// ストリップとマスターの値の表を、ヘルプに載せる文にする ([`aoto_core::MixParam::descriptor`] から作る)。
+fn mix_parameters_help() -> String {
+    let rows = MixParam::ALL.map(|param| {
+        let row = param.descriptor();
+        format!(
+            "  {:<14} {}. default {}",
+            param.name(),
+            row.allowed(),
+            row.default
+        )
+    });
+    format!("PARAM:\n{}", rows.join("\n"))
+}
+
+/// `aoto` のコマンドの定義。`device-set-param` と `track-set-mix` のヘルプに、値の表を足したもの。
 fn command() -> clap::Command {
     <Cli as clap::CommandFactory>::command()
         .mut_subcommand("device-set-param", |sub| sub.after_help(parameters_help()))
+        .mut_subcommand("track-set-mix", |sub| sub.after_help(mix_parameters_help()))
 }
 
 /// 終了コード。`aoto --help` の「終了コード」と同じ。
@@ -874,6 +898,51 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// ストリップとマスターの値も同じ: ヘルプ・コマンドの検査・`show` の一覧が、表 1 つから来る。
+    #[test]
+    fn the_help_validation_and_show_agree_on_every_mix_parameter() {
+        let mut sub = command();
+        let help = sub.find_subcommand_mut("track-set-mix").expect("command");
+        let help = help.render_long_help().to_string();
+        let mut session = aoto_core::Session::default();
+        let name = "T".to_owned();
+        session.dispatch(&Command::TrackAdd { name }).expect("add");
+        let shown = serde_json::to_value(session.view()).expect("view");
+        for (index, param) in MixParam::ALL.into_iter().enumerate() {
+            let row = param.descriptor();
+            assert_eq!(
+                shown["mix_parameters"][index],
+                serde_json::to_value(row).expect("json")
+            );
+            let line = help
+                .lines()
+                .find(|line| line.split_whitespace().next() == Some(param.name()));
+            let line = line.unwrap_or_else(|| panic!("{param} がヘルプにありません:\n{help}"));
+            let (min, max, unit) = (row.min, row.max, row.unit.suffix());
+            let end = format!("between {min} and {max}{unit}. default {}", row.default);
+            assert!(line.ends_with(&end), "{line}");
+            let mut set = |value: f32| {
+                let track = 1.into();
+                let set = Command::TrackSetMix {
+                    track,
+                    param,
+                    value,
+                };
+                let accepted = session.dispatch(&set).is_ok();
+                if row.master {
+                    let master = Command::MasterSetVolume { volume_db: value };
+                    assert_eq!(session.dispatch(&master).is_ok(), accepted, "{value}");
+                }
+                accepted
+            };
+            assert!(set(min) && set(max) && set(row.default), "{param}");
+            for outside in [min - 0.01, max + 0.01, f32::NAN, f32::INFINITY] {
+                assert!(!set(outside), "{param}: {outside} が通ります");
+            }
+        }
+        assert_eq!(shown["mix_parameters"].as_array().map(Vec::len), Some(2));
     }
 
     #[test]

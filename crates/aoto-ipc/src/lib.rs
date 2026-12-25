@@ -32,6 +32,7 @@
 
 mod audio;
 mod identity;
+mod meters;
 mod recorded;
 mod server;
 #[cfg(feature = "proptest")]
@@ -53,6 +54,7 @@ pub use audio::{
 pub use identity::{
     DocumentId, InstanceId, InvalidDocumentId, InvalidInstanceId, InvalidRequestId, RequestId,
 };
+pub use meters::{Meter, Meters, TrackMeter};
 pub use server::{serve, serve_with, Reply, Server};
 
 /// クライアントが、1 度の読み書きを待つ時間。版を交わす 1 行は、全体でこの時間まで。
@@ -163,6 +165,9 @@ pub enum Request {
     AudioStatus,
     /// 出力デバイスの一覧と、それぞれで選べるレート・バッファを返す。何も変えない。
     AudioDevices,
+    /// トラックとマスターの、いま出ている音の大きさを返す ([`Meters`])。何も変えない: 読んでもピークは消えず、
+    /// 通し番号も進まず、画面にも知らせない。何度・何人が読んでもよい。
+    Meters,
     /// 音声の設定 (デバイス・サンプルレート・バッファ) を変える。書いた項目だけが変わる。
     /// 変えたあとの組み合わせをデバイスが受け付けなければ、何も変えずに断る (動いていた流れは、動いたまま)。
     /// アプリの設定で、プロジェクトにも Undo の履歴にも入らない。
@@ -279,7 +284,9 @@ impl Request {
     pub fn class(&self) -> RequestClass {
         match self {
             // 音声の状態と一覧も、読むだけ (起動中のアプリが要る)。
-            Self::Show | Self::AudioStatus | Self::AudioDevices => RequestClass::Read,
+            Self::Show | Self::AudioStatus | Self::AudioDevices | Self::Meters => {
+                RequestClass::Read
+            }
             Self::AudioSet { .. } | Self::AudioRestart { .. } => RequestClass::Settings,
             Self::Dispatch { command, .. } => RequestClass::Command(command.class()),
             // バッチに入るのは編集だけ (ほかのコマンドが入っていれば、実行のときに断られる)。
@@ -793,7 +800,7 @@ pub enum SendError {
 /// 既定のソケットの名前にも入る ([`default_socket_name`]) ので、版の違う CLI とアプリは、ふつうは互いを見つけない。
 ///
 /// 形を変えたら 1 上げる。上げ忘れると `tests/protocol.rs` が落ちる。
-pub const PROTOCOL_VERSION: u32 = 9;
+pub const PROTOCOL_VERSION: u32 = 10;
 
 /// 版 `version` のアプリが、既定で待ち受けるソケットの名前。版が違えば名前も違う。
 /// 版 1 (この数ができる前) の名前は `aoto.sock`。

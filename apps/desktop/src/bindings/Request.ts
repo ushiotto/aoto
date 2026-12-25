@@ -82,4 +82,4 @@ expected_document?: DocumentId,
 /**
  * プロジェクトがこの revision のときだけ。JSON では `expected_revision`。
  */
-expected_revision?: Revision, } | { "op": "audio_status" } | { "op": "audio_devices" } | { "op": "audio_set", device?: DeviceChoice, sample_rate?: RateChoice, buffer?: BufferChoice, } | { "op": "audio_restart", };
+expected_revision?: Revision, } | { "op": "audio_status" } | { "op": "audio_devices" } | { "op": "meters" } | { "op": "audio_set", device?: DeviceChoice, sample_rate?: RateChoice, buffer?: BufferChoice, } | { "op": "audio_restart", };
