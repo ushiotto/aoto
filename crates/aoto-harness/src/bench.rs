@@ -20,6 +20,10 @@ pub const BLOCK_SIZES: [usize; 2] = [128, 512];
 /// 結果の形を変えたら上げる。基準値 (`docs/perf-baseline.md`) は `scripts/bench.sh --update` で作り直す。
 pub const SCHEMA: u32 = 3;
 
+/// 測り始めたときの load average (1 分) がこれを超えていたら、ほかの処理が動いている機械で測ったとみなす
+/// (時間の数値は、遅いほうへ揺れる)。
+pub const BUSY_LOAD: f64 = 4.0;
+
 /// 基準と比べて「落ちた」とみなす境。同じ機種で繰り返し測ったときの揺れより外側に置いてある。
 pub const MIN_REALTIME_RATIO: f64 = 0.8;
 pub const MAX_WORST_BLOCK_RATIO: f64 = 1.5;
@@ -286,6 +290,10 @@ pub struct Report {
     pub commit: String,
     pub cpu: String,
     pub os: String,
+    /// 測り始めたときの、機械の load average (1 分)。測っていなければ `None`。
+    /// [`BUSY_LOAD`] を超えていたら、基準値の表に「暫定」と書く。
+    #[serde(default)]
+    pub load_average: Option<f64>,
     pub sample_rate: u32,
     pub cases: Vec<CaseReport>,
     /// 計画を作る時間 ([`Build`])。
@@ -803,6 +811,7 @@ pub fn baseline_markdown(report: &Report) -> Result<String, serde_json::Error> {
          | commit | `{commit}` |\n\
          | CPU | {cpu} |\n\
          | OS | {os} |\n\
+         | load average | {load} |\n\
          \n\
          ## 読み方\n\
          \n\
@@ -879,6 +888,14 @@ pub fn baseline_markdown(report: &Report) -> Result<String, serde_json::Error> {
         commit = report.commit,
         cpu = report.cpu,
         os = report.os,
+        load = match report.load_average {
+            None => "-".to_owned(),
+            Some(load) if load > BUSY_LOAD => format!(
+                "{load} — **暫定**: ほかの処理が動いている機械で測った (load average が {BUSY_LOAD} を超えている)。\
+                 時間の数値は遅いほうへ揺れている。静かな機械で `scripts/bench.sh --update` し直すこと"
+            ),
+            Some(load) => load.to_string(),
+        },
         rows = rows.concat(),
         builds = builds.concat(),
         json = serde_json::to_string_pretty(report)?,
@@ -957,6 +974,7 @@ mod tests {
             commit: "abc1234".to_owned(),
             cpu: "Test CPU".to_owned(),
             os: "TestOS 1".to_owned(),
+            load_average: Some(1.5),
             sample_rate: SAMPLE_RATE,
             cases,
             builds: vec![BuildReport {
