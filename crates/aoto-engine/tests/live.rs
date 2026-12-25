@@ -14,8 +14,21 @@ use aoto_engine::Engine;
 use proptest::prelude::*;
 
 const RATE: u32 = 48_000;
+/// 新しいプロジェクトのテンポ。
+const TEMPO: usize = 174;
 const PORT: LiveSource = LiveSource(1);
 const OTHER: LiveSource = LiveSource(2);
+
+/// 初めて違うサンプルの番号 (長さが違えば、短いほうの長さ)。
+fn first_difference(one: &[f32], other: &[f32]) -> Option<usize> {
+    let differs = one.iter().zip(other).position(|(a, b)| a != b);
+    differs.or_else(|| (one.len() != other.len()).then(|| one.len().min(other.len())))
+}
+
+#[track_caller]
+fn assert_same(heard: &[f32], expected: &[f32]) {
+    assert_eq!(first_difference(heard, expected), None);
+}
 
 fn plan_in(generation: Generation, session: &Session, rate: u32) -> RenderPlan {
     RenderPlan::new(generation, session.project(), session.runtime(), rate)
@@ -167,7 +180,7 @@ fn a_played_note_sounds_exactly_like_a_note_of_a_clip_from_the_frame_it_was_give
                 },
             ],
         );
-        let length = 60 * RATE as usize / clip.project().tempo as usize;
+        let length = 60 * RATE as usize / TEMPO;
         let expected = fresh(&clip, &[], length + 2_000);
         assert!(expected.iter().any(|x| *x != 0.0));
         for at in [0, 1, 511, 512, 700] {
@@ -210,7 +223,13 @@ fn played_notes_go_through_the_devices_the_strip_and_the_sends() {
         value: 1.0,
     }]);
     assert!(louder.iter().step_by(2).all(|left| *left == 0.0));
-    assert!(changed(&[Command::tune(1, ParamId::Filter, Filter::Lowpass)]) != plain);
+    assert_ne!(
+        first_difference(
+            &changed(&[Command::tune(1, ParamId::Filter, Filter::Lowpass)]),
+            &plain
+        ),
+        None
+    );
     let sent = changed(&[
         Command::ReturnAdd {
             name: "r".to_owned(),
@@ -256,7 +275,7 @@ fn velocity_scales_and_the_bend_moves_the_pitch_of_what_sounds() {
     }
     // 真ん中に戻すと、曲げなかったのと同じ鍵。
     let back = [(0, bend(-8192)), (0, bend(0)), (0, on(50))];
-    assert!(fresh(&session, &back, 2_000) == loud);
+    assert_same(&fresh(&session, &back, 2_000), &loud);
 }
 
 /// 押さえている鍵の数を、イベントごとに並べる。
@@ -341,16 +360,21 @@ fn an_input_that_goes_away_takes_only_its_own_keys_pedal_and_bend() {
     });
     let plain = fresh(&session, &[(0, on(50))], 2_000);
     let after = |deed| fresh(&session, &[(0, bent), (0, deed), (0, on(50))], 2_000);
-    assert!(after(LiveDeed::Release(OTHER)) == plain);
-    assert!(after(LiveDeed::ReleaseAll) == plain);
-    assert!(after(LiveDeed::Release(PORT)) != plain);
+    assert_same(&after(LiveDeed::Release(OTHER)), &plain);
+    assert_same(&after(LiveDeed::ReleaseAll), &plain);
+    assert_ne!(
+        first_difference(&after(LiveDeed::Release(PORT)), &plain),
+        None
+    );
 }
 
 /// 鍵の表がいっぱいなら、いちばん古いものを離す。ペダルだけで伸びているものが先。
 #[test]
 fn the_oldest_key_gives_way_when_there_are_too_many() {
     let session = band(&[Instrument::Saw], 1);
-    let full: Vec<LiveDeed> = (0..KEYS as u8).map(|key| on(key + 20)).collect();
+    let full: Vec<LiveDeed> = (0..u8::try_from(KEYS).expect("small"))
+        .map(|key| on(key + 20))
+        .collect();
     let more = [&full[..], &[on(100)]].concat();
     assert_eq!(counts(&session, &more).last(), Some(&KEYS));
     // 20 は、もう離れている。
@@ -430,7 +454,7 @@ fn the_transport_and_a_new_instrument_leave_a_held_key_alone() {
         run(&mut session, &[command]);
         heard.extend(play(&mut engine, &plan(&session), &[], &[500], 1_500));
     }
-    assert!(heard == steady);
+    assert_same(&heard, &steady);
     let gone = play(&mut engine, &plan(&session), &[(0, off(50))], &[500], 1_500);
     assert!(is_silent(&gone[1_000..]));
 }
@@ -457,7 +481,7 @@ fn a_note_after_silence_starts_at_the_volume_of_the_plan() {
     };
     quieter(&mut session, -12.0);
     let heard = play(&mut engine, &plan(&session), &tap, &[512], 2_048);
-    assert!(heard == fresh(&session, &tap, 2_048));
+    assert_same(&heard, &fresh(&session, &tap, 2_048));
     // 鳴っている途中の変更は、傾斜で効く (その場で飛ばない)。
     let mut engine = Engine::new(RATE);
     play(&mut engine, &plan(&session), &tap[..1], &[512], 2_048);
@@ -596,7 +620,7 @@ proptest! {
         let whole = play(&mut engine, &plan, &events, &[frames], frames);
         prop_assert_eq!(engine.keys(), model.keys.len());
         // 押さえている鍵は、余韻が消えたあとも鳴っている (ハットは減りきることがあるので、ノコギリ波だけを数える下限)。
-        prop_assert!(engine.census().sounding as usize >= model.keys.len());
+        prop_assert!(engine.census().sounding >= model.keys.len() as u64);
         let mut cut = Engine::new(RATE);
         prop_assert!(play(&mut cut, &plan.clone(), &events, &sizes, frames) == whole);
         let gone: Vec<_> = [PORT, OTHER].map(|port| (0, LiveDeed::Release(port))).into();
@@ -648,9 +672,11 @@ fn arming_alone_changes_nothing_and_playing_never_steals_from_the_clips() {
     for track in 1..=tracks {
         let _ = armed.dispatch(&arm(track, true));
     }
-    assert!(fresh(&armed, &[], 48_000) == before);
+    assert_same(&fresh(&armed, &[], 48_000), &before);
     let mut engine = Engine::new(RATE);
-    let events: Vec<_> = (0..KEYS).map(|n| (n * 100, on(30 + n as u8))).collect();
+    let events: Vec<_> = (0..KEYS)
+        .map(|n| (n * 100, on(30 + u8::try_from(n).expect("small"))))
+        .collect();
     play(&mut engine, &plan(&armed), &events, &[512], 48_000);
     let mut plain = Engine::new(RATE);
     play(&mut plain, &plan(&session), &[], &[512], 48_000);
@@ -665,7 +691,7 @@ fn a_full_project_plays_and_releases_on_every_track() {
     let session = band(&[Instrument::Saw; MAX_TRACKS], MAX_TRACKS);
     let mut engine = Engine::new(RATE);
     play(&mut engine, &plan(&session), &[(0, on(50))], &[512], 512);
-    assert_eq!(engine.census().sounding as usize, MAX_TRACKS);
+    assert_eq!(engine.census().sounding, MAX_TRACKS as u64);
     play(&mut engine, &plan(&session), &[(0, off(50))], &[512], 1_024);
     assert_eq!(engine.census().sounding, 0);
 }
