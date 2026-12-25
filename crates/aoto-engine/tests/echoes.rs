@@ -308,7 +308,7 @@ fn moving_the_time_while_sounding_does_not_step() {
         let steady = step(&play(&[(&base, 40_000)])[20_000..]);
         let mut player = Player::new();
         player.hear(&base, 20_000);
-        for turn in 0..60u8 {
+        for turn in 0..60u16 {
             let share = f32::from(turn * 37 % 60) / 60.0;
             let moved = match kind {
                 DeviceKind::Delay => vec![
