@@ -469,7 +469,7 @@ pub(crate) struct Now {
 impl Now {
     /// 待つ依頼 `entry` が、もう過ぎた境界に数えるものなら、その拍 ([`Hearing::missed`])。
     fn missed(&self, entry: &PlannedLaunch) -> Option<Beats> {
-        let waits = entry.quantize != LaunchQuantize::None && entry.seeks == self.seeks;
+        let waits = entry.quantize != LaunchQuantize::None;
         let (hearing, pressed) = (self.hearing.as_ref()?, entry.pressed.filter(|_| waits)?);
         hearing.missed(
             pressed,

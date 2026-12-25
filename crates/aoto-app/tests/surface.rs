@@ -267,6 +267,25 @@ fn knobs_turned_together_are_one_step_and_one_after_the_other_are_two() {
     assert_eq!(stage.depth(), depth + 2);
 }
 
+/// 一緒に回しているあいだに、画面が片方を動かした。もう片方を回し続けても、画面が置いた値は戻らない。
+#[test]
+fn a_turn_never_puts_back_what_the_screen_set_meanwhile() {
+    let mut stage = Stage::new(&[VOLUME, MASTER]);
+    stage.catch(7);
+    stage.catch(20);
+    stage.cc(7, 100);
+    stage.cc(20, 100);
+    assert!(matches!(stage.after(5)[..], [Request::Batch { .. }]));
+    stage.edit(Command::MasterSetVolume { volume_db: -20.0 });
+    stage.cc(7, 90);
+    stage.after(5);
+    assert!(stage.at(0, 90));
+    assert_eq!(
+        stage.project().master.volume_db.to_bits(),
+        (-20f32).to_bits()
+    );
+}
+
 /// 1 つのつまみに 2 つの先。どちらも動き、1 度の回しは Undo 1 回。
 #[test]
 fn one_knob_can_drive_two_targets() {
