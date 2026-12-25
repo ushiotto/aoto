@@ -1118,3 +1118,81 @@ fn the_oracle_uses_the_same_tick_resolution() {
     assert_eq!(TICKS_PER_BEAT, 9_676_800);
     assert_eq!(oracle::ticks(1.0), u128::from(TICKS_PER_BEAT));
 }
+
+/// 止めたあとの無音の区間をどう切っても、起動し直したあとの音は同じ: 止めたトラックのエフェクトの状態
+/// (フィルターの積分器、向かっている途中の値、クラッシャーが持っているサンプル) は、余韻の最後のフレームで捨てる。
+/// 次のブロックの先頭まで持ち越すと、そのブロックが起動の計画だったときに、古い状態のまま鳴り始める。
+#[test]
+fn the_cut_of_the_silent_gap_while_stopped_does_not_change_the_relaunch() {
+    type Shape = (&'static str, Vec<Command>, Vec<Command>);
+    let shapes: [Shape; 3] = [
+        (
+            "filter",
+            vec![
+                Command::tune(1, ParamId::Filter, Filter::Lowpass),
+                Command::tune(1, ParamId::CutoffHz, 200.0),
+                Command::tune(1, ParamId::Resonance, 1.0),
+            ],
+            vec![],
+        ),
+        (
+            "ramp",
+            vec![Command::tune(1, ParamId::GainDb, 0.0)],
+            // 止めてから 100 フレームめに動かす: 余韻が終わるとき、値はまだ向かっている途中。
+            vec![Command::tune(1, ParamId::GainDb, -30.0)],
+        ),
+        (
+            "crusher",
+            vec![
+                Command::tune(1, ParamId::CrushBits, 4.0),
+                Command::tune(1, ParamId::CrushRateHz, 300.0),
+            ],
+            vec![],
+        ),
+    ];
+    // 止めてから起動し直すまで (余韻の 240 フレームより 1 フレーム長い)。後ろの 141 フレームの切り方を変える。
+    const GAP: usize = 141;
+    let mut cuts: Vec<Vec<usize>> = (0..=GAP).map(|first| vec![first, GAP - first]).collect();
+    cuts.extend([
+        vec![28, 113],
+        vec![1; GAP],
+        vec![70, 1, 69, 1],
+        vec![139, 1, 1],
+    ]);
+    let mut different = Vec::new();
+    for (name, shape, moved) in shapes {
+        // 2 つめのノートは、起動し直した 11 フレームあと (フレーム 6252) に発音する。
+        let notes = [(45, 0.0, 0.5, 127), (57, 0.260_5, 0.2, 127)];
+        let mut playing = session(Instrument::Saw, 120.0, 1.0, &notes);
+        for command in &shape {
+            playing.dispatch(command).expect("shape");
+        }
+        let stopped = edited(&playing, &[Command::TrackStop { track: 1.into() }]);
+        let waiting = edited(&stopped, &moved);
+        let relaunched = edited(
+            &waiting,
+            &[Command::ClipLaunch {
+                track: 1.into(),
+                scene: 1.into(),
+            }],
+        );
+        let after = |cut: &[usize]| {
+            let mut engine = Engine::new(SR);
+            render(&mut engine, &plan(&playing), 6_000);
+            render(&mut engine, &plan(&stopped), 100);
+            let waiting = plan(&waiting);
+            for frames in cut {
+                render(&mut engine, &waiting, *frames);
+            }
+            bits(&render(&mut engine, &plan(&relaunched), 500))
+        };
+        let expected = after(&[GAP]);
+        if let Some(cut) = cuts.iter().find(|cut| after(cut) != expected) {
+            different.push(format!("{name}: {cut:?}"));
+        }
+    }
+    assert!(
+        different.is_empty(),
+        "止めているあいだの切り方で、起動し直したあとの音が変わります (エフェクト: 切り方): {different:?}"
+    );
+}
