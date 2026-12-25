@@ -1229,3 +1229,32 @@ fn locating_onto_a_note_on_frame_still_fades_the_stolen_voices() {
         .fold((f64::from(rest[0]) - first).abs(), f64::max);
     assert!(step < 0.2, "消えていく途中で、差が {step} あります");
 }
+
+/// サンプルレートの合わない計画が来ているあいだ (無音で、位置だけ進む) に過ぎた消音を、落とさない:
+/// 合わない計画に入ったところで、発音もエフェクトも捨てる。合う計画に戻ったとき、押さえたままの発音は残っていない。
+#[test]
+fn a_note_off_that_passes_under_a_mismatched_plan_is_not_lost() {
+    let session = session(Instrument::Saw, 120.0, 4.0, &[(45, 0.0, 0.5, 127)]);
+    let matching = plan(&session);
+    let other = plan_at(&session, 44_100);
+    let mut engine = Engine::new(SR);
+    render(&mut engine, &matching, 6_000);
+    assert_eq!(engine.held().count(), 1);
+    let silent = render(&mut engine, &other, 8_000);
+    assert!(silent.iter().all(|sample| sample.to_bits() == 0));
+    let census = engine.census();
+    assert_eq!(
+        (engine.held().count(), census.sounding, census.cut),
+        (0, 0, 1),
+        "{census:?}"
+    );
+    // 消音はフレーム 12000 だった。同じ計画 (同じ印) に戻っても、鳴らない。
+    let back = render(&mut engine, &matching, 12_000);
+    let census = engine.census();
+    assert_eq!(
+        (engine.held().count(), census.sounding),
+        (0, 0),
+        "{census:?}"
+    );
+    assert!(back.iter().all(|sample| sample.to_bits() == 0));
+}
