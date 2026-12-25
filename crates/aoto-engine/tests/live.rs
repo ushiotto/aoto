@@ -14,8 +14,8 @@ use aoto_engine::Engine;
 use proptest::prelude::*;
 
 const RATE: u32 = 48_000;
-/// 新しいプロジェクトのテンポ。
-const TEMPO: usize = 174;
+/// クリップと比べるときのテンポ (1 拍が、ちょうど 24,000 フレーム)。
+const TEMPO: u32 = 120;
 const PORT: LiveSource = LiveSource(1);
 const OTHER: LiveSource = LiveSource(2);
 
@@ -174,13 +174,16 @@ fn a_played_note_sounds_exactly_like_a_note_of_a_clip_from_the_frame_it_was_give
                     length: 1.0,
                     velocity: 100,
                 },
+                Command::TempoSet {
+                    bpm: f64::from(TEMPO),
+                },
                 Command::ClipLaunch {
                     track: 1.into(),
                     scene: 1.into(),
                 },
             ],
         );
-        let length = 60 * RATE as usize / TEMPO;
+        let length = (60 * RATE / TEMPO) as usize;
         let expected = fresh(&clip, &[], length + 2_000);
         assert!(expected.iter().any(|x| *x != 0.0));
         for at in [0, 1, 511, 512, 700] {
