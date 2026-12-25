@@ -5,3 +5,4 @@
 # It is recommended to check this file in to source control so that
 # everyone who runs the test benefits from these saved cases.
 cc 79edb4e37d85bb78ced2eae536a8dbc3e07a7d5e3ea0cabfba67999656f44527 # shrinks to rate = 8000, kinds = [false], moves = [(2, (EqLowCut, BandSwitch(Disabled)), 1)]
+cc c40685907a8a28cc564869256f24ee963e3eede421832659c6173296ccfdb943

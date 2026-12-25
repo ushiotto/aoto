@@ -489,6 +489,66 @@ fn the_new_devices_cost_the_callback_no_allocation_and_no_free() {
     );
 }
 
+/// 止めたトラックの余韻を鳴らし、終わりを決め、上限で消すあいだも、鳴らし直しても、確保も解放もしない。
+/// どの種類のデバイスでも (種類を足せば、[`DeviceKind::ALL`] から、ここでも試される)。
+#[test]
+fn a_tail_ringing_out_costs_the_callback_no_allocation_and_no_free() {
+    let mut s = Session::demo();
+    let kinds = DeviceKind::ALL.into_iter();
+    for kind in kinds.filter(|kind| *kind != DeviceKind::Instrument) {
+        s.dispatch(&Command::DeviceInsert {
+            track: 1.into(),
+            position: 2,
+            kind,
+        })
+        .expect("insert");
+    }
+    for (param, value) in [
+        (ParamId::EqBell1Hz, 20.0),
+        (ParamId::EqBell1Db, 24.0),
+        (ParamId::EqBell1Q, 20.0),
+        (ParamId::EqBell2Hz, 20.0),
+        (ParamId::EqBell2Db, 24.0),
+        (ParamId::EqBell2Q, 20.0),
+        (ParamId::GainDb, 24.0),
+    ] {
+        let devices = &s.project().tracks[0].devices;
+        let owner = devices.iter().find(|device| {
+            let kind = device.settings.kind();
+            kind.params().contains(&param)
+        });
+        let set = Command::DeviceSetParam {
+            track: 1.into(),
+            device: owner.expect("a device").id.into(),
+            param,
+            value: value.into(),
+        };
+        s.dispatch(&set).expect("tune");
+    }
+    s.dispatch(&Command::SceneLaunch { scene: 1.into() })
+        .expect("launch");
+    let playing = plan(&s);
+    s.dispatch(&Command::TransportStop).expect("stop");
+    let stopped = plan(&s);
+    s.dispatch(&Command::TransportStart).expect("start");
+    let again = plan(&s);
+    let mut engine = Engine::new(48_000);
+    let mut out = vec![0.0f32; 2 * 512];
+    let mut rung = 0;
+    for (plan, blocks) in [(&playing, 40), (&stopped, 3_000), (&again, 40)] {
+        for _ in 0..blocks {
+            assert_no_alloc(|| engine.render(plan, &mut out));
+            rung += usize::from(
+                std::ptr::eq(plan, &raw const stopped) && engine.work().mixed_frames > 0,
+            );
+        }
+    }
+    assert!(
+        (100..2_900).contains(&rung),
+        "余韻が鳴り、終わっているはず ({rung} ブロック)"
+    );
+}
+
 /// 2 回のコールバックのあいだにたくさんの計画が届いても、コールバックは確保も解放もせず、いちばん新しいものを鳴らす。
 #[test]
 fn many_plans_between_two_callbacks_cost_the_callback_no_allocation_and_no_free() {
