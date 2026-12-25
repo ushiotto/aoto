@@ -409,6 +409,157 @@ mod tests {
         assert_eq!(heard(1.0), heard(0.0));
     }
 
+    use crate::chain::tests::{id, Rig};
+    use crate::chain::DevicePlan;
+    use aoto_core::DeviceSettings;
+
+    /// チェーンの中の、サチュレーター 1 つ。
+    fn plan(shape: SatShape, drive_db: f32, mix: f32, bypassed: bool) -> DevicePlan {
+        DevicePlan {
+            id: id(1),
+            bypassed,
+            settings: DeviceSettings::Saturator {
+                sat_shape: shape,
+                sat_drive_db: drive_db,
+                sat_output_db: 0.0,
+                sat_mix: mix,
+            },
+        }
+    }
+
+    /// `level` の 200 Hz の正弦波を、`steps` (設定と、その設定で鳴らすフレーム数) に順に通す。
+    fn switched(rate: u32, level: f64, steps: &[(DevicePlan, usize)]) -> Vec<f64> {
+        let mut rig = Rig::new(rate);
+        let mut heard = Vec::new();
+        for (plan, frames) in steps {
+            let mut block: Vec<Frame> = (heard.len()..heard.len() + frames)
+                .map(|n| [level * (TAU * 200.0 * n as f64 / f64::from(rate)).sin(); 2])
+                .collect();
+            rig.settle(std::slice::from_ref(plan));
+            rig.process(&mut block);
+            heard.extend(block.iter().map(|frame| frame[0]));
+        }
+        heard
+    }
+
+    /// 隣り合うフレームの差の、いちばん大きいもの。
+    fn step(heard: &[f64]) -> f64 {
+        heard
+            .windows(2)
+            .fold(0.0, |step, pair| step.max((pair[1] - pair[0]).abs()))
+    }
+
+    const RATES: [u32; 4] = [8_000, 44_100, 48_000, 96_000];
+
+    /// 独立レビュー (#99): バイパスから戻すと (Mix を 0 から上げても)、フィルターの履歴が空なので、音が落ちてから跳ねていた
+    /// (48 kHz で段差 0.072、定常は 0.013。8 kHz では 0.46)。`hard` でドライブ 0 dB なら素通しと同じ音なので、切り替えの
+    /// どのフレームでも、遅らせた元の音のまま。途中で切り替え直しても同じ。
+    #[test]
+    fn switching_a_transparent_saturator_off_and_on_never_changes_the_sound() {
+        let on = plan(SatShape::Hard, 0.0, 1.0, false);
+        let bypassed = plan(SatShape::Hard, 0.0, 1.0, true);
+        let dry = plan(SatShape::Hard, 0.0, 0.0, false);
+        for rate in RATES {
+            for off in [bypassed, dry] {
+                for frames in [2_000, 30] {
+                    let heard = switched(rate, 0.5, &[(on, 2_000), (off, frames), (on, 2_000)]);
+                    let input = switched(rate, 0.5, &[(dry, 4_000 + frames)]);
+                    let worst = heard[200..]
+                        .iter()
+                        .zip(&input[200..])
+                        .fold(0.0f64, |worst, (a, b)| worst.max((a - b).abs()));
+                    println!(
+                        "{rate} Hz、{frames} フレーム: ずれ {worst:.5}、段差 {:.4}",
+                        step(&heard[200..])
+                    );
+                    assert!(worst < 1e-3, "{rate} Hz、{frames} フレーム: ずれ {worst}");
+                }
+            }
+        }
+    }
+
+    /// 歪ませている音でも、切り替えているあいだの段差は、効いているときと切っているときの段差の、大きいほうに、
+    /// 2 つの音の開きをつなぐ長さで割ったものを足した大きさまで。入れるときも、切るときも。
+    #[test]
+    fn a_crossfade_of_a_driven_saturator_never_steps_in_either_direction() {
+        for rate in RATES {
+            let fade = f64::from(crate::chain::BYPASS.frames(aoto_core::SampleRate::clamped(rate)));
+            for shape in SatShape::ALL {
+                let on = plan(shape, 18.0, 1.0, false);
+                for off in [plan(shape, 18.0, 1.0, true), plan(shape, 18.0, 0.0, false)] {
+                    let wet = switched(rate, 0.5, &[(on, 4_000)]);
+                    let dry = switched(rate, 0.5, &[(off, 4_000)]);
+                    let gap = wet[200..]
+                        .iter()
+                        .zip(&dry[200..])
+                        .fold(0.0f64, |gap, (a, b)| gap.max((a - b).abs()));
+                    let limit = step(&wet[200..]).max(step(&dry[200..])) + 1.01 * gap / fade;
+                    let heard = switched(rate, 0.5, &[(on, 1_000), (off, 1_000), (on, 2_000)]);
+                    let worst = step(&heard[200..]);
+                    assert!(
+                        worst <= limit,
+                        "{shape:?} {rate} Hz: {worst} (上限 {limit})"
+                    );
+                }
+            }
+        }
+    }
+
+    /// 独立レビュー (#99): 鳴らしながら歪みの形を替えると、その場で切り替わって、大きな段差が出ていた
+    /// (hard → sine、+18 dB で 1.41、定常は 0.125)。12 通りの切り替えと、つなぐ途中でもう 1 度替えたときの段差は、
+    /// 落ち着いているときの段差と、開きをつなぐ長さで割ったものの和まで。
+    #[test]
+    fn changing_the_shape_while_it_sounds_never_clicks() {
+        let of = |shape| plan(shape, 18.0, 1.0, false);
+        for from in SatShape::ALL {
+            for to in SatShape::ALL {
+                for via in SatShape::ALL {
+                    let steady =
+                        [from, via, to].map(|shape| switched(48_000, 0.6, &[(of(shape), 2_000)]));
+                    // つないでいるあいだに混ざる 2 つの音の開きは、多くても 2。
+                    let limit = steady
+                        .iter()
+                        .map(|heard| step(&heard[200..]))
+                        .fold(0.0, f64::max)
+                        + 2.0 * 2.0 / 240.0;
+                    let heard = switched(
+                        48_000,
+                        0.6,
+                        &[(of(from), 1_010), (of(via), 60), (of(to), 1_000)],
+                    );
+                    let worst = step(&heard[200..]);
+                    assert!(
+                        worst <= limit,
+                        "{from:?} → {via:?} → {to:?}: 段差 {worst} (上限 {limit})"
+                    );
+                    // つなぎ終わったら、最初からその形だったのと同じ音。
+                    let settled = 1_070 + 240 + MEMORY;
+                    assert!(
+                        heard[settled..2_000] == steady[2][settled..],
+                        "{from:?} → {via:?} → {to:?}"
+                    );
+                }
+            }
+        }
+    }
+
+    /// 切っているあいだは歪ませない (計算しない) が、戻したときの音は、切らずに歪ませ続けていたのと 1 ビットも違わない。
+    #[test]
+    fn a_saturator_that_wakes_up_sounds_as_if_it_had_never_slept() {
+        let tables = Tables::new();
+        for asleep in [1, 7, MEMORY, 400] {
+            let heard = |gate: f64| {
+                let mut saturator = device(SatShape::Diode, 12.0, 0.0, 1.0);
+                saturator.run(&tables, 1.0, &mut sine(500.0, 0.9, 300));
+                saturator.run(&tables, gate, &mut sine(700.0, 0.2, asleep));
+                let mut after = sine(900.0, 0.1, 200);
+                saturator.run(&tables, 1.0, &mut after);
+                after
+            };
+            assert!(heard(0.0) == heard(1.0), "{asleep}");
+        }
+    }
+
     /// 出口では何も止めない: 出力の音量と、混ぜた元の音は、0 dB を超えたまま出る。
     #[test]
     fn a_level_over_zero_db_leaves_the_saturator_untouched() {
