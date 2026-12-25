@@ -768,6 +768,7 @@ impl Rig {
                     view: answer.view,
                     document: answer.document,
                     sequence: Some(answer.sequence),
+                    playhead: answer.playhead,
                     recovery: answer.recovery,
                     recovery_bytes: answer.recovery_bytes,
                     protection: Some(answer.protection),

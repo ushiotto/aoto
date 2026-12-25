@@ -127,8 +127,8 @@ use aoto_core::{CommandClass, CommandError, ProjectView, Session};
 use aoto_file::recovery::Entry;
 use aoto_file::{Disk, FileError, Files, Identity};
 use aoto_ipc::{
-    Answer, AudioChange, AudioRefusal, AudioReport, DocumentId, Failure, FileIdentity, Protection,
-    Refusal, Request, RequestClass, Response, View,
+    Answer, AudioChange, AudioRefusal, AudioReport, DocumentId, Failure, FileIdentity, Heard,
+    Playhead, Protection, Refusal, Request, RequestClass, Response, View,
 };
 
 pub use document::{file_document, Document, ProjectFile};
@@ -278,6 +278,12 @@ pub trait Sound: Send {
         ask: AudioAsk<'_>,
         document: &Document,
     ) -> Result<AudioReport, AudioRefusal>;
+
+    /// 音声スレッドが最後に書いた再生位置。音声の流れを持たなければ `None` (答えには、命じた位置が載る)。
+    /// 数を読むだけ (待たない)。
+    fn playhead(&self) -> Option<Heard> {
+        None
+    }
 }
 
 /// 文書を受け取るだけの、音声デバイスを持たない「音を鳴らす側」。
@@ -462,6 +468,7 @@ impl App {
             project: session.project().clone(),
             revision: session.revision(),
             runtime: session.runtime().clone(),
+            playhead: Playhead::of(session.project(), session.runtime(), self.sound.playhead()),
             path: self
                 .document
                 .path()
@@ -799,6 +806,7 @@ pub fn response(result: &Result<View, Error>) -> Response {
             path: view.path.as_deref().map(std::path::PathBuf::from),
             document: view.document,
             sequence: view.sequence,
+            playhead: view.playhead,
             recovery: view.recovery.clone(),
             recovery_bytes: view.recovery_bytes,
             protection: view.protection.clone(),

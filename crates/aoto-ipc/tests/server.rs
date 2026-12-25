@@ -76,6 +76,7 @@ impl State {
 
     fn answer(&self, session: &Session) -> Answer {
         Answer {
+            playhead: aoto_ipc::Playhead::AT_START,
             view: session.view(),
             path: None,
             document: self.document(),
@@ -151,6 +152,7 @@ fn document() -> DocumentId {
 /// 最初の文書についての応答。通し番号は、それまでに実行した、読むだけでない依頼の数。
 fn answer(session: &Session, sequence: usize) -> Answer {
     Answer {
+        playhead: aoto_ipc::Playhead::AT_START,
         view: session.view(),
         path: None,
         document: document(),

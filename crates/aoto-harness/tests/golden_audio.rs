@@ -188,9 +188,14 @@ fn streamed_export_matches_legacy_wav_and_json() {
             Format::F32,
         )
         .unwrap();
-        let stats = render_blocks(project, runtime, SAMPLE_RATE, FRAMES, |block| {
-            writer.write(block)
-        })
+        let stats = render_blocks(
+            project,
+            runtime,
+            SAMPLE_RATE,
+            FRAMES,
+            Export::default(),
+            |block| writer.write(block),
+        )
         .unwrap();
         assert!(
             writer.finish().unwrap().into_inner() == wav_bytes(&samples, SAMPLE_RATE),

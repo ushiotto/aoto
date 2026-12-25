@@ -32,6 +32,7 @@
 
 mod audio;
 mod identity;
+mod playhead;
 mod recorded;
 mod server;
 #[cfg(feature = "proptest")]
@@ -53,6 +54,7 @@ pub use audio::{
 pub use identity::{
     DocumentId, InstanceId, InvalidDocumentId, InvalidInstanceId, InvalidRequestId, RequestId,
 };
+pub use playhead::{Heard, Playhead};
 pub use server::{serve, serve_with, Server};
 
 /// クライアントが、1 度の読み書きを待つ時間。版を交わす 1 行は、全体でこの時間まで。
@@ -381,6 +383,8 @@ pub struct Answer {
     pub document: DocumentId,
     /// アプリの状態の通し番号 ([`View::sequence`])。
     pub sequence: u64,
+    /// 再生位置 ([`View::playhead`])。
+    pub playhead: Playhead,
     /// 前の起動が残した、保存していない作業 ([`View::recovery`])。なければ、項目ごと出ない。
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub recovery: Vec<Recoverable>,
@@ -408,6 +412,9 @@ pub struct Shown {
     /// 起動中のアプリの、状態の通し番号 ([`View::sequence`])。プロジェクトファイルにはない。
     #[serde(skip_serializing_if = "Option::is_none")]
     pub sequence: Option<u64>,
+    /// 再生位置: 拍、小節:拍:tick、動いているか。起動中のアプリでは、音声スレッドが書いた位置と、読んだ時刻 (`at_ms`)。
+    /// プロジェクトファイルでは、いつも曲の頭で、止まっている (ファイルは再生の状態を持たない)。
+    pub playhead: Playhead,
     /// (--live) 前の起動が残した、保存していない作業。`aoto --live recover <journal>` で取り戻し、
     /// `aoto --live recovery-discard <journal>` で捨てる。なければ、項目ごと出ない。
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -1034,6 +1041,8 @@ pub struct View {
     pub revision: Revision,
     /// 何が鳴っているか。
     pub runtime: Runtime,
+    /// 再生位置 (この答えを作ったときのもの)。画面は、ここから先を自分で進める。
+    pub playhead: Playhead,
     /// 開いているファイル。まだ保存していなければ null。
     pub path: Option<String>,
     /// 保存していない変更があるか。再生 (起動・停止) では変わらない。

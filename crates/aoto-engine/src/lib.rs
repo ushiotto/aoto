@@ -361,7 +361,11 @@ impl Engine {
         let mut rest = out;
         while rest.len() >= 2 {
             // このフレームで起きること (カウントインの終わり、ループの折り返し) を済ませてから、次に起きるフレームの手前までを書く。
-            while self.transport.due(plan.transport(), self.frame) {
+            // 1 つのフレームで起きるのは、多くても 2 つ (カウントインが終わったフレームが、ループの終わりでもある)。
+            for _ in 0..2 {
+                if !self.transport.due(plan.transport(), self.frame) {
+                    break;
+                }
                 self.work.jumps += 1;
                 self.enter(plan, true);
             }
@@ -648,7 +652,15 @@ impl Levels {
     }
 }
 
-/// `runtime` が鳴らしているクリップを、先頭から一定長ずつ渡し、量子化前の音量を返す。
+/// 書き出しに入れるもの。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Export {
+    /// メトロノームを入れるか (プロジェクトの設定によらない。既定は、入れない)。
+    pub click: bool,
+}
+
+/// `runtime` が鳴らしているクリップを、命じた位置から一定長ずつ渡し、量子化前の音量を返す。
+/// トランスポートが止めてあっても、再生する。プロジェクトのループが入っていれば、折り返す。カウントインは数えない。
 /// # Errors
 /// 受け取り側のエラーで即座に中断する。
 pub fn render_blocks<E>(
@@ -656,10 +668,12 @@ pub fn render_blocks<E>(
     runtime: &Runtime,
     sample_rate: u32,
     frames: usize,
+    export: Export,
     mut emit: impl FnMut(&[f32]) -> Result<(), E>,
 ) -> Result<Stats, E> {
     let mut engine = Engine::new(sample_rate);
-    let plan = RenderPlan::new(Generation::FIRST, project, runtime, sample_rate);
+    let plan =
+        RenderPlan::new(Generation::FIRST, project, runtime, sample_rate).for_export(export.click);
     let mut levels = Levels::default();
     let mut block = [0.; 4096];
     let mut remaining = frames;
@@ -674,7 +688,7 @@ pub fn render_blocks<E>(
     Ok(levels.stats(sample_rate))
 }
 
-/// `runtime` が鳴らしているクリップを、先頭から `frames` フレームぶん書き出す (オフライン)。
+/// `runtime` が鳴らしているクリップを、命じた位置から `frames` フレームぶん書き出す (オフライン。メトロノームなし)。
 #[must_use]
 pub fn render_offline(
     project: &Project,
@@ -683,7 +697,7 @@ pub fn render_offline(
     frames: usize,
 ) -> Vec<f32> {
     let mut out = vec![0.0; frames * 2];
-    let plan = RenderPlan::new(Generation::FIRST, project, runtime, sample_rate);
+    let plan = RenderPlan::new(Generation::FIRST, project, runtime, sample_rate).for_export(false);
     Engine::new(sample_rate).render(&plan, &mut out);
     out
 }

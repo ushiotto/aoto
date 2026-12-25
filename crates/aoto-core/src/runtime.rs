@@ -157,7 +157,7 @@ impl Runtime {
                 let index = project.scene_index(scene)?;
                 let launch = self.launches.saturating_add(1);
                 self.launches = launch;
-                self.transport.start(false);
+                self.transport.roll();
                 self.playing = project
                     .tracks
                     .iter()
@@ -175,7 +175,7 @@ impl Runtime {
                 let (track, clip) = project.clip(track, scene)?;
                 let launch = self.launches.saturating_add(1);
                 self.launches = launch;
-                self.transport.start(false);
+                self.transport.roll();
                 let launched = Playing {
                     track: track.id,
                     clip: clip.id,

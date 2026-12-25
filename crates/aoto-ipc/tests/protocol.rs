@@ -170,6 +170,7 @@ fn samples() -> Vec<String> {
     };
     let answer = |path: Option<&str>, audio: Option<AudioReport>| {
         Response::Ok(Answer {
+            playhead: aoto_ipc::Playhead::AT_START,
             view: Session::default().view(),
             path: path.map(PathBuf::from),
             document: DocumentId::named(b""),
@@ -196,6 +197,7 @@ fn samples() -> Vec<String> {
     };
     let unprotected = || {
         Response::Ok(Answer {
+            playhead: aoto_ipc::Playhead::AT_START,
             view: Session::default().view(),
             path: None,
             document: DocumentId::named(b""),

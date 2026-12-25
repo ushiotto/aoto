@@ -170,7 +170,7 @@ impl FromStr for SongPosition {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
 pub struct BarBeatTick {
-    pub bar: u64,
+    pub bar: u32,
     pub beat: u32,
     pub tick: u32,
 }
@@ -183,7 +183,8 @@ impl BarBeatTick {
         let unit = signature.beat_unit().ticks();
         let within = position.ticks() % bar;
         Self {
-            bar: position.ticks() / bar + 1,
+            bar: u32::try_from(position.ticks() / bar)
+                .map_or(u32::MAX, |bar| bar.saturating_add(1)),
             beat: u32::try_from(within / unit).map_or(u32::MAX, |beat| beat.saturating_add(1)),
             tick: u32::try_from(within % unit / TICK).unwrap_or(u32::MAX),
         }
@@ -471,6 +472,13 @@ impl TransportState {
         }
         self.playing = true;
         self.starts = self.starts.saturating_add(1);
+    }
+
+    /// 止まっていたら、始める (クリップやシーンの起動。カウントインなし)。再生中なら、何もしない (鳴らし直さない)。
+    pub(crate) const fn roll(&mut self) {
+        if !self.playing {
+            self.start(false);
+        }
     }
 
     /// 止める。止まっていたら、頭に戻す。

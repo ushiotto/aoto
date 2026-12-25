@@ -686,11 +686,13 @@ impl RenderPlan {
         &self.transport
     }
 
-    /// メトロノームとカウントインを外した計画 (書き出し用。印は新しくなる)。
+    /// 書き出し用の計画 (印は新しくなる): 止めてあっても、命じた位置から再生する。メトロノームは、`click` のときだけ
+    /// 入れる (プロジェクトの設定で切ってあっても、入れる)。カウントインは数えない。
     #[must_use]
-    pub fn without_click(mut self) -> Self {
+    pub fn for_export(mut self, click: bool) -> Self {
         self.stamp = Stamp::next();
-        self.transport.click = false;
+        self.transport.playing = true;
+        self.transport.click = click;
         self.transport.count_in = Beats::ZERO;
         self
     }

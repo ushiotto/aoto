@@ -63,7 +63,7 @@ use aoto_engine::voices::VOICES_PER_TRACK;
 use aoto_ipc::{
     AudioDevice, AudioEvent, AudioEventKind, AudioFailure, AudioOutcome, AudioRefusal,
     AudioRefusalReason, AudioReport, AudioRetry, AudioSettings, AudioState, AudioStatus,
-    AudioStream, AudioWarning, BufferChoice, DeviceChoice, RateChoice,
+    AudioStream, AudioWarning, BufferChoice, DeviceChoice, Heard, RateChoice,
 };
 
 use crate::audio::{Fault, Link, Located, Renderer, Returned};
@@ -948,6 +948,29 @@ impl Controller {
         (self.notify)(&status);
     }
 
+    /// 音声スレッドが最後に書いた再生位置と、いまの時刻。流れが動いていなければ、最後に止まった流れの位置
+    /// (曲は動いていない)。位置がまだ決まっていなければ `None`。数を読むだけ (待たない)。
+    pub fn playhead(&self) -> Option<Heard> {
+        let at_ms = (self.clock)();
+        match &self.live {
+            Some(live) => {
+                let (position, rolling, counting_in) = live.wire.link.heard()?;
+                Some(Heard {
+                    position,
+                    rolling,
+                    counting_in,
+                    at_ms,
+                })
+            }
+            None => self.resume.0.position.map(|position| Heard {
+                position: position.beats(),
+                rolling: false,
+                counting_in: false,
+                at_ms,
+            }),
+        }
+    }
+
     /// 出来事にはしない変化 (間に合わなかった回数、開き直しの予定、注意) を知らせる。
     fn touch(&mut self) {
         self.serial = self.serial.saturating_add(1);
@@ -977,5 +1000,12 @@ impl Sound for Port {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .request(ask, document)
+    }
+
+    fn playhead(&self) -> Option<Heard> {
+        self.0
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .playhead()
     }
 }

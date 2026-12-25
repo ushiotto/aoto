@@ -1,0 +1,1059 @@
+//! トランスポート (`aoto_engine::transport`) の契約: 位置、ループの折り返し、頭出し、鳴らし直し、メトロノーム、カウントイン。
+//!
+//! 期待値の作り方は 2 つ。
+//!
+//! - **位置**: 1 フレームずつ進める単純な実装 ([`Model`]) と比べる。時計 (`Timeline`) だけを分け合い、「次に何かが起きる
+//!   フレームまで一気に進む」計算 (`Transport::run`) は使わない。
+//! - **音**: 同じ依頼を、別の切り方・別の届け方で鳴らしたものと比べる (1 ビットも違わないこと)。
+
+#![cfg(test)]
+
+use aoto_core::{
+    BeatPosition, BeatRange, Beats, Bpm, Command, Generation, ParamId, SampleFrame, SampleRate,
+    Session, SongPosition, TimeSignature, TICKS_PER_BEAT,
+};
+use aoto_engine::plan::RenderPlan;
+use aoto_engine::timeline::Timeline;
+use aoto_engine::transport::{
+    Transport, TransportPlan, Turn, CLICK_ACCENT_HZ, CLICK_BEAT_HZ, CLICK_SECONDS,
+};
+use aoto_engine::{render_blocks, Engine, Export};
+use proptest::prelude::*;
+
+const SR: u32 = 48_000;
+/// 120 BPM、48 kHz での 1 拍。
+const BEAT: usize = 24_000;
+
+fn at(beats: f64) -> SongPosition {
+    SongPosition::from(beats)
+}
+
+fn run(session: &mut Session, commands: &[Command]) {
+    for command in commands {
+        session
+            .dispatch(command)
+            .unwrap_or_else(|error| panic!("{command:?}: {error:?}"));
+    }
+}
+
+/// トラック 1 つ、4 拍のクリップ 1 つ。ノートは `notes` (開始の拍、長さ、高さ)。クリップは起動していない。
+fn song(notes: &[(f64, f64, u8)]) -> Session {
+    let mut session = Session::default();
+    run(
+        &mut session,
+        &[
+            Command::TrackAdd {
+                name: "A".to_owned(),
+            },
+            Command::SceneAdd {
+                name: "1".to_owned(),
+            },
+            Command::ClipSet {
+                track: 1.into(),
+                scene: 1.into(),
+                name: "clip".to_owned(),
+            },
+        ],
+    );
+    for (start, length, pitch) in notes {
+        run(
+            &mut session,
+            &[Command::NoteAdd {
+                track: 1.into(),
+                scene: 1.into(),
+                pitch: *pitch,
+                start: *start,
+                length: *length,
+                velocity: 110,
+            }],
+        );
+    }
+    session
+}
+
+fn launch() -> Command {
+    Command::ClipLaunch {
+        track: 1.into(),
+        scene: 1.into(),
+    }
+}
+
+fn plan(session: &Session) -> RenderPlan {
+    RenderPlan::new(Generation::FIRST, session.project(), session.runtime(), SR)
+}
+
+/// 台本: `(フレーム, そのフレームで届く計画)` の並び (フレームの小さい順)。同じフレームの計画は、順に届く。
+type Script = Vec<(usize, RenderPlan)>;
+
+/// 台本を `frames` フレームぶん鳴らす。計画が届くフレームのほかに、`block` フレームごとにも切る。
+fn play(script: &Script, frames: usize, block: usize) -> Vec<f32> {
+    let mut engine = Engine::new(SR);
+    play_on(&mut engine, script, frames, block)
+}
+
+fn play_on(engine: &mut Engine, script: &Script, frames: usize, block: usize) -> Vec<f32> {
+    let mut out = vec![0.0f32; frames * 2];
+    let mut done = 0;
+    let mut pending = script.iter().peekable();
+    let mut current: Option<&RenderPlan> = None;
+    while done < frames || pending.peek().is_some() {
+        while let Some((_, plan)) = pending.next_if(|(frame, _)| *frame <= done) {
+            // 同じフレームに続けて届く計画は、長さ 0 のブロックで受け取らせる (1 つずつ届いたのと同じ)。
+            if let Some(earlier) = current.replace(plan) {
+                engine.render(earlier, &mut []);
+            }
+        }
+        let until = pending
+            .peek()
+            .map_or(frames, |(frame, _)| (*frame).min(frames));
+        let end = until.min(done + block).max(done);
+        let Some(plan) = current else {
+            done = end;
+            continue;
+        };
+        engine.render(plan, &mut out[done * 2..end * 2]);
+        if end == done {
+            break;
+        }
+        done = end;
+    }
+    out
+}
+
+/// 音が鳴り始めるフレーム (無音のあとの、0 でない最初のフレーム) の並び。`gap` フレーム以上の無音で区切る。
+fn onsets(out: &[f32], gap: usize) -> Vec<usize> {
+    let mut found = Vec::new();
+    let mut quiet = gap;
+    for (frame, pair) in out.chunks(2).enumerate() {
+        if pair.iter().any(|x| *x != 0.0) {
+            if quiet >= gap {
+                found.push(frame);
+            }
+            quiet = 0;
+        } else {
+            quiet += 1;
+        }
+    }
+    found
+}
+
+// ---------------------------------------------------------------------------------------------
+// 位置: 1 フレームずつ進める実装と比べる。
+// ---------------------------------------------------------------------------------------------
+
+/// 1 フレームずつ進める、トランスポートの単純な実装。
+struct Model {
+    /// 動いていれば時計、止まっていれば位置。
+    clock: Result<Timeline, BeatPosition>,
+    count_in: Option<Timeline>,
+    seen: Option<(u64, u64, u64)>,
+}
+
+impl Model {
+    fn new() -> Self {
+        Self {
+            clock: Err(BeatPosition::START),
+            count_in: None,
+            seen: None,
+        }
+    }
+
+    fn position(&self, frame: SampleFrame) -> BeatPosition {
+        match &self.clock {
+            Ok(clock) => clock.position_at(frame),
+            Err(position) => *position,
+        }
+    }
+
+    /// 計画を、フレーム `frame` で受け取る。
+    fn adopt(&mut self, plan: &TransportPlan, rate: SampleRate, bpm: Bpm, frame: SampleFrame) {
+        let now = (plan.starts, plan.seeks, plan.count_ins);
+        let before = self.seen.replace(now).unwrap_or(now);
+        let anchored = |position| Timeline::anchored(rate, bpm, frame, position);
+        // 停止 → 頭出し → 開始。
+        let mut position = self.position(frame);
+        if now.1 != before.1 {
+            position = BeatPosition::new(plan.origin, 0);
+        }
+        if !plan.playing {
+            self.clock = Err(position);
+            self.count_in = None;
+            return;
+        }
+        if now.2 != before.2 && plan.count_in > Beats::ZERO {
+            self.clock = Err(position);
+            self.count_in = Some(anchored(BeatPosition::START));
+            return;
+        }
+        if let Some(count_in) = &mut self.count_in {
+            count_in.retempo(frame, bpm);
+            self.clock = Err(position);
+            return;
+        }
+        self.clock = Ok(match &self.clock {
+            Ok(clock) if now.1 == before.1 => {
+                let mut clock = clock.clone();
+                clock.retempo(frame, bpm);
+                clock
+            }
+            _ => anchored(position),
+        });
+    }
+
+    /// フレーム `frame` を書く前に、そこで起きることを済ませる。
+    fn step(&mut self, plan: &TransportPlan, frame: SampleFrame) {
+        let next = frame.saturating_add(1);
+        let holds = |clock: &Timeline, beat: Beats| {
+            clock.beats_at(frame) <= beat && beat < clock.beats_at(next)
+        };
+        if let Some(count_in) = &self.count_in {
+            if !holds(count_in, plan.count_in) {
+                return;
+            }
+            let (rate, bpm) = (count_in.sample_rate(), count_in.bpm());
+            let position = self.position(frame);
+            self.count_in = None;
+            self.clock = Ok(Timeline::anchored(rate, bpm, frame, position));
+        }
+        let (Ok(clock), Some(range)) = (&self.clock, plan.loop_range) else {
+            return;
+        };
+        if holds(clock, range.end()) {
+            let start = BeatPosition::new(range.start(), 0);
+            self.clock = Ok(Timeline::anchored(
+                clock.sample_rate(),
+                clock.bpm(),
+                frame,
+                start,
+            ));
+        }
+    }
+}
+
+/// 計画の変わり方 1 つ。
+#[derive(Debug, Clone)]
+enum Step {
+    Start { count_in: bool },
+    Stop,
+    Seek(u64),
+    Loop(Option<(u64, u64)>),
+    Tempo(f64),
+}
+
+fn step() -> impl Strategy<Value = Step> {
+    // 位置は 1/8 拍の刻み (ループは 1/4 拍以上)。
+    let eighth = TICKS_PER_BEAT / 8;
+    prop_oneof![
+        3 => any::<bool>().prop_map(|count_in| Step::Start { count_in }),
+        2 => Just(Step::Stop),
+        2 => (0u64..40).prop_map(move |n| Step::Seek(n * eighth)),
+        3 => prop::option::of((0u64..24, 2u64..24))
+            .prop_map(move |range| Step::Loop(range.map(|(a, n)| (a * eighth, (a + n) * eighth)))),
+        2 => prop_oneof![Just(60.0), Just(97.3), Just(120.0), Just(174.0), Just(300.0)]
+            .prop_map(Step::Tempo),
+    ]
+}
+
+/// `step` を、計画と「制御側の状態」に当てる (`aoto_core::TransportState` と同じ世代の進め方)。
+fn apply(plan: &mut TransportPlan, bpm: &mut f64, step: &Step) {
+    match step {
+        Step::Start { count_in } => {
+            if *count_in && !plan.playing {
+                plan.count_ins += 1;
+            }
+            plan.playing = true;
+            plan.starts += 1;
+        }
+        Step::Stop => {
+            if plan.playing {
+                plan.playing = false;
+            } else {
+                plan.origin = Beats::ZERO;
+                plan.seeks += 1;
+            }
+        }
+        Step::Seek(ticks) => {
+            plan.origin = Beats::from_ticks(*ticks);
+            plan.seeks += 1;
+        }
+        Step::Loop(range) => {
+            plan.loop_range = range.and_then(|(start, end)| {
+                BeatRange::new(Beats::from_ticks(start), Beats::from_ticks(end)).ok()
+            });
+        }
+        Step::Tempo(next) => *bpm = *next,
+    }
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(96))]
+
+    /// どのフレームでも、位置・動いているか・数えているかが、1 フレームずつ進める実装と同じ。ブロックの切り方によらない。
+    #[test]
+    fn the_position_is_what_a_frame_at_a_time_transport_would_reach(
+        steps in prop::collection::vec((0usize..6000, step()), 0..14),
+        blocks in prop::collection::vec(1u64..900, 1..40),
+        count_in_bars in 0u64..3,
+        low_rate in any::<bool>(),
+    ) {
+        const FRAMES: u64 = 30_000;
+        // 低いレートでは、短い時間で何度も折り返す。
+        let rate = SampleRate::new(if low_rate { 8_000 } else { 48_000 }).expect("rate");
+        let mut steps = steps;
+        steps.sort_by_key(|(frame, _)| *frame);
+        let mut plan = TransportPlan {
+            playing: false,
+            count_in: Beats::from_ticks(TICKS_PER_BEAT * count_in_bars),
+            ..TransportPlan::PLAYING
+        };
+        let mut bpm = 120.0;
+
+        let mut transport = Transport::new();
+        let mut model = Model::new();
+        let tempo = |bpm: f64| Bpm::new(bpm).expect("bpm");
+        transport.adopt(&plan, rate, tempo(bpm), SampleFrame::ZERO);
+        model.adopt(&plan, rate, tempo(bpm), SampleFrame::ZERO);
+
+        let mut pending = steps.iter().peekable();
+        let mut blocks = blocks.iter().cycle();
+        let mut frame = 0u64;
+        let mut block_end = 0u64;
+        // エンジンと同じ進め方: ブロックの頭で計画を受け取り、起きることを済ませ、何も起きないフレーム数だけ進む。
+        let mut checked = 0u64;
+        while frame < FRAMES {
+            if frame == block_end {
+                block_end = frame + blocks.next().copied().unwrap_or(1);
+                while let Some((_, step)) = pending.next_if(|(at, _)| (*at as u64) <= frame) {
+                    apply(&mut plan, &mut bpm, step);
+                    transport.adopt(&plan, rate, tempo(bpm), SampleFrame::new(frame));
+                    model.adopt(&plan, rate, tempo(bpm), SampleFrame::new(frame));
+                }
+            }
+            for _ in 0..2 {
+                if !transport.due(&plan, SampleFrame::new(frame)) {
+                    break;
+                }
+            }
+            let run = transport.run(&plan, SampleFrame::new(frame), block_end - frame);
+            prop_assert!(run >= 1 && run <= block_end - frame, "run {run}");
+            for offset in 0..run {
+                let at = SampleFrame::new(frame + offset);
+                model.step(&plan, at);
+                prop_assert_eq!(
+                    transport.position_at(at),
+                    Some(model.position(at)),
+                    "frame {}", frame + offset
+                );
+                prop_assert_eq!(transport.is_rolling(), model.clock.is_ok());
+                prop_assert_eq!(transport.is_counting_in(), model.count_in.is_some());
+                checked += 1;
+            }
+            frame += run;
+        }
+        prop_assert!(checked >= FRAMES);
+    }
+}
+
+#[test]
+fn a_loop_wraps_in_the_frame_that_holds_its_end_and_lands_exactly_on_its_start() {
+    let rate = SampleRate::new(SR).expect("rate");
+    let bpm = Bpm::new(120.0).expect("bpm");
+    let range = BeatRange::new(Beats::whole(1), Beats::whole(3)).expect("range");
+    let plan = TransportPlan {
+        loop_range: Some(range),
+        ..TransportPlan::PLAYING
+    };
+    let mut transport = Transport::new();
+    assert_eq!(
+        transport.adopt(&plan, rate, bpm, SampleFrame::ZERO),
+        Turn::Kept
+    );
+    // 範囲より前から始めると、範囲に入っていく。3 拍め (72000 フレーム) の手前までは、何も起きない。
+    assert!(!transport.due(&plan, SampleFrame::ZERO));
+    assert_eq!(transport.run(&plan, SampleFrame::ZERO, 1 << 20), 72_000);
+    let last = SampleFrame::new(71_999);
+    assert!(!transport.due(&plan, last));
+    assert!(transport.position_at(last).expect("position").beats() < range.end());
+    // 3 拍めを含むフレームの頭が、1 拍めちょうど。
+    let wrap = SampleFrame::new(72_000);
+    assert!(transport.due(&plan, wrap));
+    assert_eq!(
+        transport.position_at(wrap),
+        Some(BeatPosition::new(range.start(), 0))
+    );
+    assert!(!transport.due(&plan, wrap));
+    // 次は 2 拍 (48000 フレーム) 先。
+    assert_eq!(transport.run(&plan, wrap, 1 << 20), 48_000);
+}
+
+#[test]
+fn a_playhead_past_the_loop_end_does_not_wrap_and_a_seek_onto_the_end_lands_on_the_start() {
+    let rate = SampleRate::new(SR).expect("rate");
+    let bpm = Bpm::new(120.0).expect("bpm");
+    let range = BeatRange::new(Beats::whole(1), Beats::whole(3)).expect("range");
+    let mut plan = TransportPlan {
+        loop_range: Some(range),
+        origin: Beats::whole(5),
+        seeks: 1,
+        ..TransportPlan::PLAYING
+    };
+    let mut transport = Transport::new();
+    transport.adopt(&plan, rate, bpm, SampleFrame::ZERO);
+    assert!(!transport.due(&plan, SampleFrame::ZERO));
+    assert_eq!(transport.run(&plan, SampleFrame::ZERO, 1 << 30), 1 << 30);
+
+    // 終わりちょうどへの頭出しは、始まりに着く (終わりは範囲の外)。
+    plan.origin = range.end();
+    plan.seeks = 2;
+    let frame = SampleFrame::new(1000);
+    assert_eq!(transport.adopt(&plan, rate, bpm, frame), Turn::Retriggered);
+    assert!(transport.due(&plan, frame));
+    assert_eq!(
+        transport.position_at(frame),
+        Some(BeatPosition::new(range.start(), 0))
+    );
+}
+
+// ---------------------------------------------------------------------------------------------
+// 音。
+// ---------------------------------------------------------------------------------------------
+
+/// 短いノート 4 つと、長いノート 1 つ。
+fn busy() -> Session {
+    let mut session = song(&[
+        (0.0, 0.25, 48),
+        (1.0, 0.5, 55),
+        (1.5, 2.0, 60),
+        (2.75, 0.25, 67),
+        (3.5, 0.5, 72),
+    ]);
+    run(
+        &mut session,
+        &[
+            Command::tune(1, ParamId::DriveDb, 9.0),
+            Command::tune(1, ParamId::CutoffHz, 2400.0),
+            launch(),
+        ],
+    );
+    session
+}
+
+/// 再生中に、ループを入れ、テンポを変え、頭出しし、ループを変え、止めて、始める台本。
+fn eventful() -> Script {
+    let mut session = busy();
+    let mut script = vec![(0, plan(&session))];
+    let mut push = |frame: usize, session: &mut Session, commands: &[Command]| {
+        run(session, commands);
+        script.push((frame, plan(session)));
+    };
+    push(
+        5_000,
+        &mut session,
+        &[
+            Command::LoopSet {
+                start: at(1.0),
+                end: at(2.25),
+            },
+            Command::LoopSetEnabled { enabled: true },
+        ],
+    );
+    push(61_111, &mut session, &[Command::TempoSet { bpm: 171.5 }]);
+    push(
+        90_001,
+        &mut session,
+        &[Command::TransportSeek { position: at(1.75) }],
+    );
+    push(
+        120_000,
+        &mut session,
+        &[
+            Command::LoopSet {
+                start: at(0.0),
+                end: at(0.5),
+            },
+            Command::tune(1, ParamId::CutoffHz, 700.0),
+        ],
+    );
+    push(140_017, &mut session, &[Command::TransportStop]);
+    push(150_000, &mut session, &[Command::TransportStart]);
+    push(
+        170_000,
+        &mut session,
+        &[Command::MetronomeSetEnabled { enabled: true }],
+    );
+    script
+}
+
+#[test]
+fn the_output_does_not_depend_on_how_blocks_fall() {
+    const FRAMES: usize = 200_000;
+    let script = eventful();
+    let whole = play(&script, FRAMES, FRAMES);
+    assert!(whole.iter().any(|x| *x != 0.0));
+    for block in [1, 63, 64, 127, 128, 480, 4096] {
+        assert!(
+            play(&script, FRAMES, block) == whole,
+            "ブロック {block} フレームで切ると、音が変わりました"
+        );
+    }
+}
+
+#[test]
+fn a_transport_loop_sounds_like_a_clip_of_that_length() {
+    const FRAMES: usize = 6 * BEAT;
+    // 2 拍のループ (4 拍のクリップの前半) と、2 拍のクリップ。ノートは、どちらも折り返しの前に鳴り終わる。
+    let notes = [(0.0, 0.25, 48), (1.0, 0.25, 60)];
+    let mut looped = song(&notes);
+    run(
+        &mut looped,
+        &[
+            Command::NoteAdd {
+                track: 1.into(),
+                scene: 1.into(),
+                pitch: 72,
+                start: 2.5,
+                length: 0.25,
+                velocity: 110,
+            },
+            Command::LoopSet {
+                start: at(0.0),
+                end: at(2.0),
+            },
+            Command::LoopSetEnabled { enabled: true },
+            launch(),
+        ],
+    );
+    let mut short = song(&notes);
+    run(
+        &mut short,
+        &[
+            Command::ClipSetLength {
+                track: 1.into(),
+                scene: 1.into(),
+                beats: 2.0,
+            },
+            launch(),
+        ],
+    );
+    let expected = play(&vec![(0, plan(&short))], FRAMES, FRAMES);
+    // (発音の最初のフレームは 0 なので、見つかるのは 1 フレームあと。)
+    let heard: Vec<usize> = onsets(&expected, 2000)
+        .into_iter()
+        .map(|at| at - 1)
+        .collect();
+    let beats: Vec<usize> = (0..6).map(|n| n * BEAT).collect();
+    assert_eq!(heard, beats);
+    for block in [FRAMES, 128, 1] {
+        assert!(
+            play(&vec![(0, plan(&looped))], FRAMES, block) == expected,
+            "ループの折り返しが、範囲の終わりを含むフレームちょうどではありません (ブロック {block})"
+        );
+    }
+}
+
+#[test]
+fn a_note_held_across_the_loop_end_is_cut_and_one_under_way_at_the_start_is_chased() {
+    const FRAMES: usize = 5 * BEAT;
+    // ノートは 0.5〜3.5 拍。ループは 1〜2 拍: 折り返すたびに、鳴っている途中のノートを離して、途中から鳴らし直す。
+    let mut session = song(&[(0.5, 3.0, 57)]);
+    run(
+        &mut session,
+        &[
+            Command::LoopSet {
+                start: at(1.0),
+                end: at(2.0),
+            },
+            Command::LoopSetEnabled { enabled: true },
+            launch(),
+        ],
+    );
+    let looped = play(&vec![(0, plan(&session))], FRAMES, 128);
+    run(&mut session, &[Command::LoopSetEnabled { enabled: false }]);
+    let straight = play(&vec![(0, plan(&session))], FRAMES, 128);
+    // 折り返すまでは同じ。折り返したフレーム (2 拍) から違う。
+    assert!(looped[..2 * BEAT * 2] == straight[..2 * BEAT * 2]);
+    assert!(
+        looped[2 * BEAT * 2..(2 * BEAT + 64) * 2] != straight[2 * BEAT * 2..(2 * BEAT + 64) * 2]
+    );
+    // 折り返したあとも鳴っている (鳴らし直している)。鳴りっぱなしでもない: ループを抜けて止めれば、消える。
+    let tail = &looped[(4 * BEAT + BEAT / 2) * 2..];
+    assert!(tail.iter().any(|x| x.abs() > 1e-3));
+
+    // 2 周めの音は、1 拍めへ頭出しして鳴らし直した音と同じ (どちらも、1 拍めで、0.5 拍ぶん鳴ったところから)。
+    let mut sought = session.clone();
+    run(&mut sought, &[Command::LoopSetEnabled { enabled: true }]);
+    let before = plan(&sought);
+    run(&mut sought, &[Command::TransportSeek { position: at(1.0) }]);
+    let script = vec![(0, before), (2 * BEAT, plan(&sought))];
+    assert!(play(&script, FRAMES, 128) == looped);
+}
+
+#[test]
+fn a_seek_cuts_what_sounds_and_chases_what_is_under_way_at_the_target() {
+    const FRAMES: usize = 3 * BEAT;
+    let mut session = song(&[(0.0, 1.0, 48), (2.0, 1.5, 64)]);
+    run(&mut session, &[launch()]);
+    let playing = plan(&session);
+    run(
+        &mut session,
+        &[Command::TransportSeek { position: at(2.5) }],
+    );
+    let sought = plan(&session);
+    let at_frame = BEAT / 2;
+    let script = vec![(0, playing.clone()), (at_frame, sought)];
+    let out = play(&script, FRAMES, 256);
+    let straight = play(&vec![(0, playing)], FRAMES, 256);
+    assert!(out[..at_frame * 2] == straight[..at_frame * 2]);
+    // 頭出しの直後から、行き先で鳴っているはずのノート (2 拍めから 0.5 拍ぶん鳴ったところ) が鳴る。
+    let after = &out[at_frame * 2..(at_frame + 4800) * 2];
+    assert!(after.iter().any(|x| x.abs() > 1e-2));
+    assert!(after != &straight[at_frame * 2..(at_frame + 4800) * 2]);
+    // そのノートは、3.5 拍めで終わる (頭出しから 1 拍)。そのあとは、4 拍め (クリップの頭) まで無音。
+    let engine_position = {
+        let mut engine = Engine::new(SR);
+        play_on(&mut engine, &script, at_frame + BEAT, 256);
+        engine.beat_position().expect("position")
+    };
+    assert_eq!(
+        engine_position.beats(),
+        Beats::from_ticks(TICKS_PER_BEAT * 7 / 2)
+    );
+    let gap = &out[(at_frame + BEAT + BEAT / 4) * 2..(at_frame + BEAT + BEAT / 2 - 100) * 2];
+    assert!(
+        gap.iter().all(|x| x.abs() < 1e-4),
+        "頭出しの前のノートが、鳴り続けています"
+    );
+
+    // 同じ位置への頭出しでも、もう 1 度鳴らし直す (世代が進む)。
+    run(
+        &mut session,
+        &[Command::TransportSeek { position: at(2.5) }],
+    );
+    let again = vec![
+        script[0].clone(),
+        script[1].clone(),
+        (at_frame + 6000, plan(&session)),
+    ];
+    assert!(play(&again, FRAMES, 256) != out);
+}
+
+#[test]
+fn stop_and_start_between_two_blocks_retrigger_exactly_as_if_each_had_been_heard() {
+    const FRAMES: usize = 3 * BEAT;
+    let mut session = busy();
+    let playing = plan(&session);
+    run(&mut session, &[Command::TransportStop]);
+    let stopped = plan(&session);
+    run(&mut session, &[Command::TransportStart]);
+    let restarted = plan(&session);
+    let frame = BEAT * 7 / 4;
+
+    // 1 つずつ届いた場合 (止めた計画を、長さ 0 のブロックが受け取る)。
+    let separately = vec![
+        (0, playing.clone()),
+        (frame, stopped.clone()),
+        (frame, restarted.clone()),
+    ];
+    // 2 回の render のあいだに両方が通って、最後の計画だけが届いた場合。
+    let coalesced = vec![(0, playing.clone()), (frame, restarted)];
+    let expected = play(&separately, FRAMES, 512);
+    for block in [512, 1, FRAMES] {
+        assert!(play(&coalesced, FRAMES, block) == expected);
+    }
+    // 鳴らし直している: 何も届かなかったときとは違う (長いノートが、途中から鳴り直す)。
+    let untouched = play(&vec![(0, playing.clone())], FRAMES, 512);
+    assert!(expected[..frame * 2] == untouched[..frame * 2]);
+    assert!(expected[frame * 2..] != untouched[frame * 2..]);
+
+    // 止めているあいだ、位置は動かない: 100 ms 止めてから始めると、そのぶん遅れて続きが鳴る。
+    let mut engine = Engine::new(SR);
+    play_on(
+        &mut engine,
+        &vec![(0, playing), (frame, stopped)],
+        frame + 4800,
+        512,
+    );
+    assert!(!engine.is_rolling());
+    assert_eq!(
+        engine.beat_position().expect("position").beats(),
+        Beats::from_ticks(TICKS_PER_BEAT * 7 / 4)
+    );
+}
+
+#[test]
+fn stopping_the_transport_silences_every_track_and_keeps_the_clips_launched() {
+    let mut session = busy();
+    let playing = plan(&session);
+    run(&mut session, &[Command::TransportStop]);
+    assert!(!session.runtime().playing().is_empty());
+    let out = play(&vec![(0, playing), (BEAT, plan(&session))], 3 * BEAT, 256);
+    assert!(out[..BEAT * 2].iter().any(|x| *x != 0.0));
+    // 余韻が消えたあとは、無音。
+    assert!(out[(BEAT + BEAT / 2) * 2..].iter().all(|x| *x == 0.0));
+}
+
+#[test]
+fn launching_a_clip_again_retriggers_that_track_only() {
+    const FRAMES: usize = 3 * BEAT;
+    let mut session = song(&[(0.0, 3.5, 52)]);
+    run(
+        &mut session,
+        &[
+            Command::TrackAdd {
+                name: "B".to_owned(),
+            },
+            Command::ClipSet {
+                track: 2.into(),
+                scene: 1.into(),
+                name: "empty".to_owned(),
+            },
+            Command::SceneLaunch { scene: 1.into() },
+        ],
+    );
+    let playing = plan(&session);
+    let untouched = play(&vec![(0, playing.clone())], FRAMES, 256);
+
+    // ノートのないトラック 2 を起動し直しても、トラック 1 は鳴らし直さない。
+    let mut other = session.clone();
+    run(
+        &mut other,
+        &[Command::ClipLaunch {
+            track: 2.into(),
+            scene: 1.into(),
+        }],
+    );
+    let script = vec![(0, playing.clone()), (BEAT, plan(&other))];
+    assert!(play(&script, FRAMES, 256) == untouched);
+
+    // トラック 1 を起動し直すと、そのフレームで鳴らし直す。ブロックの切り方によらない。
+    run(&mut session, &[launch()]);
+    let script = vec![(0, playing), (BEAT, plan(&session))];
+    let relaunched = play(&script, FRAMES, 256);
+    assert!(relaunched[..BEAT * 2] == untouched[..BEAT * 2]);
+    assert!(relaunched[BEAT * 2..(BEAT + 256) * 2] != untouched[BEAT * 2..(BEAT + 256) * 2]);
+    assert!(play(&script, FRAMES, 1) == relaunched);
+}
+
+#[test]
+fn a_parameter_change_and_a_seek_in_the_same_frame_apply_in_one_order_however_they_arrive() {
+    const FRAMES: usize = 2 * BEAT;
+    let mut session = busy();
+    let playing = plan(&session);
+    run(&mut session, &[Command::tune(1, ParamId::CutoffHz, 500.0)]);
+    let tuned = plan(&session);
+    run(
+        &mut session,
+        &[Command::TransportSeek { position: at(1.5) }],
+    );
+    let both = plan(&session);
+    let frame = 10_000;
+    let separately = vec![(0, playing.clone()), (frame, tuned), (frame, both.clone())];
+    let coalesced = vec![(0, playing), (frame, both)];
+    assert!(play(&coalesced, FRAMES, 128) == play(&separately, FRAMES, 128));
+}
+
+// ---------------------------------------------------------------------------------------------
+// メトロノームとカウントイン。
+// ---------------------------------------------------------------------------------------------
+
+/// メトロノームの音 1 つが、0 を何度またぐか (高さの見分けに使う)。
+fn crossings(out: &[f32], onset: usize) -> usize {
+    let length = (CLICK_SECONDS * f64::from(SR)).round() as usize;
+    let mono: Vec<f32> = out[onset * 2..(onset + length) * 2]
+        .chunks(2)
+        .map(|pair| pair[0])
+        .collect();
+    mono.windows(2)
+        .filter(|pair| (pair[0] < 0.0) != (pair[1] < 0.0))
+        .count()
+}
+
+/// 何も鳴らさずに、メトロノームだけを `frames` フレーム書き出す。
+fn click_only(setup: &[Command], frames: usize) -> Vec<f32> {
+    let mut session = Session::default();
+    run(&mut session, setup);
+    run(&mut session, &[Command::TransportStart]);
+    let mut out = Vec::new();
+    render_blocks(
+        session.project(),
+        session.runtime(),
+        SR,
+        frames,
+        Export { click: true },
+        |block| {
+            out.extend_from_slice(block);
+            Ok::<(), ()>(())
+        },
+    )
+    .expect("render");
+    out
+}
+
+#[test]
+fn the_click_ticks_on_every_beat_of_the_signature_and_accents_the_bar() {
+    let accent = (CLICK_ACCENT_HZ * CLICK_SECONDS * 2.0) as usize;
+    let beat = (CLICK_BEAT_HZ * CLICK_SECONDS * 2.0) as usize;
+    let is_accent = |out: &[f32], onset: usize| {
+        let n = crossings(out, onset);
+        assert!(n.abs_diff(accent) <= 2 || n.abs_diff(beat) <= 2, "{n}");
+        n.abs_diff(accent) <= 2
+    };
+    let pattern = |setup: &[Command], frames: usize| -> Vec<(usize, bool)> {
+        let out = click_only(setup, frames);
+        // 鳴り始めのフレームは sin(0) = 0 なので、見つかるのは 1 フレームあと。
+        onsets(&out, 1000)
+            .into_iter()
+            .map(|onset| (onset - 1, is_accent(&out, onset - 1)))
+            .collect()
+    };
+
+    // 4/4: 4 分音符ごと。小節の頭 (4 つめごと) が高い。
+    let four = pattern(&[], 9 * BEAT);
+    let expected: Vec<(usize, bool)> = (0..9).map(|n| (n * BEAT, n % 4 == 0)).collect();
+    assert_eq!(four, expected);
+
+    // 3/4: 3 つめごと。
+    let three = pattern(
+        &[Command::TimeSignatureSet {
+            numerator: 3,
+            denominator: 4,
+        }],
+        7 * BEAT,
+    );
+    let expected: Vec<(usize, bool)> = (0..7).map(|n| (n * BEAT, n % 3 == 0)).collect();
+    assert_eq!(three, expected);
+
+    // 6/8: 8 分音符ごと (半拍)。6 つめごと。
+    let six = pattern(
+        &[Command::TimeSignatureSet {
+            numerator: 6,
+            denominator: 8,
+        }],
+        7 * BEAT,
+    );
+    let expected: Vec<(usize, bool)> = (0..14).map(|n| (n * BEAT / 2, n % 6 == 0)).collect();
+    assert_eq!(six, expected);
+}
+
+#[test]
+fn the_click_level_is_its_own_and_the_peak_follows_it() {
+    let peak = |db: f64| {
+        let out = click_only(&[Command::MetronomeSetLevel { db }], BEAT);
+        out.iter().fold(0.0f32, |peak, x| peak.max(x.abs()))
+    };
+    let (quiet, loud) = (peak(-24.0), peak(-12.0));
+    assert!(quiet > 0.0);
+    let ratio = f64::from(loud / quiet);
+    assert!((ratio - 10f64.powf(12.0 / 20.0)).abs() < 1e-3, "{ratio}");
+    // 既定の -12 dB: ピークは、その少し下 (音の頭は、まだ立ち上がっていない)。
+    assert!(loud < 0.2512 && loud > 0.2, "{loud}");
+}
+
+#[test]
+fn a_click_that_is_off_adds_nothing_to_the_output() {
+    const FRAMES: usize = 4 * BEAT;
+    let session = busy();
+    let plain = play(&vec![(0, plan(&session))], FRAMES, 128);
+
+    // 音量・カウントイン・拍子を変えても、切ってあるあいだは 1 ビットも変わらない。
+    let mut configured = session.clone();
+    run(
+        &mut configured,
+        &[
+            Command::MetronomeSetLevel { db: 6.0 },
+            Command::CountInSet { bars: 2 },
+            Command::TimeSignatureSet {
+                numerator: 7,
+                denominator: 8,
+            },
+        ],
+    );
+    assert!(play(&vec![(0, plan(&configured))], FRAMES, 128) == plain);
+
+    // 入れると変わる。切ると、そのフレームから元の音 (鳴っている途中の音も止める)。
+    let mut on = session.clone();
+    run(&mut on, &[Command::MetronomeSetEnabled { enabled: true }]);
+    let clicked = play(&vec![(0, plan(&on))], FRAMES, 128);
+    assert!(clicked != plain);
+    let script = vec![(0, plan(&on)), (BEAT + 100, plan(&session))];
+    let cut = play(&script, FRAMES, 128);
+    assert!(cut[..(BEAT + 100) * 2] == clicked[..(BEAT + 100) * 2]);
+    assert!(cut[(BEAT + 100) * 2..] == plain[(BEAT + 100) * 2..]);
+
+    // 書き出しは、プロジェクトで入れてあっても、頼まなければメトロノームを入れない。
+    let exported = |session: &Session, click: bool| {
+        let mut out = Vec::new();
+        render_blocks(
+            session.project(),
+            session.runtime(),
+            SR,
+            FRAMES,
+            Export { click },
+            |block| {
+                out.extend_from_slice(block);
+                Ok::<(), ()>(())
+            },
+        )
+        .expect("render");
+        out
+    };
+    assert!(exported(&on, false) == plain);
+    assert!(exported(&session, true) == clicked);
+}
+
+#[test]
+fn a_count_in_clicks_for_its_bars_before_the_song_moves_and_then_starts_on_the_exact_frame() {
+    const BAR: usize = 3 * BEAT;
+    let mut session = busy();
+    run(
+        &mut session,
+        &[
+            Command::TimeSignatureSet {
+                numerator: 3,
+                denominator: 4,
+            },
+            Command::CountInSet { bars: 2 },
+            Command::TransportStop,
+            Command::TransportSeek { position: at(1.0) },
+        ],
+    );
+    let stopped = plan(&session);
+    run(&mut session, &[Command::TransportStart]);
+    let counting = plan(&session);
+    let start = 777;
+    let script = vec![(0, stopped.clone()), (start, counting)];
+    let frames = start + 2 * BAR + 2 * BEAT;
+    let out = play(&script, frames, 128);
+    assert!(play(&script, frames, 1) == out);
+
+    // 数えているあいだは、メトロノームだけ: 6 つ、小節の頭が高い。
+    let counted = &out[..(start + 2 * BAR) * 2];
+    let ticks: Vec<usize> = onsets(counted, 1000).into_iter().map(|at| at - 1).collect();
+    let expected: Vec<usize> = (0..6).map(|n| start + n * BEAT).collect();
+    assert_eq!(ticks, expected);
+    let accent = (CLICK_ACCENT_HZ * CLICK_SECONDS * 2.0) as usize;
+    let accents: Vec<bool> = ticks
+        .iter()
+        .map(|at| crossings(&out, *at).abs_diff(accent) <= 2)
+        .collect();
+    assert_eq!(accents, [true, false, false, true, false, false]);
+
+    // 数えているあいだ、曲の位置は動かない。数え終わったフレームから動く。
+    let mut engine = Engine::new(SR);
+    play_on(&mut engine, &script, start + 2 * BAR - 1, 128);
+    assert!(engine.is_counting_in() && !engine.is_rolling());
+    assert_eq!(
+        engine.beat_position(),
+        Some(BeatPosition::new(Beats::whole(1), 0))
+    );
+    let mut engine = Engine::new(SR);
+    play_on(&mut engine, &script, start + 2 * BAR + 1, 128);
+    assert!(!engine.is_counting_in() && engine.is_rolling());
+
+    // 数え終わったあとの音は、カウントインなしで同じ位置から始めたときの音 (メトロノームは入れていない)。
+    let mut direct = session.clone();
+    run(
+        &mut direct,
+        &[
+            Command::TransportStop,
+            Command::CountInSet { bars: 0 },
+            Command::TransportStart,
+        ],
+    );
+    let script = vec![(0, stopped), (0, plan(&direct))];
+    let expected = play(&script, 2 * BEAT, 128);
+    assert!(expected.iter().any(|x| *x != 0.0));
+    assert!(out[(start + 2 * BAR) * 2..] == expected[..]);
+}
+
+#[test]
+fn stopping_cancels_a_count_in_and_launching_a_clip_does_not_count() {
+    let mut session = song(&[(0.0, 1.0, 60)]);
+    run(&mut session, &[Command::CountInSet { bars: 1 }]);
+    let idle = plan(&session);
+    let mut counting = session.clone();
+    run(
+        &mut counting,
+        &[launch(), Command::TransportStop, Command::TransportStart],
+    );
+    let started = plan(&counting);
+    run(&mut counting, &[Command::TransportStop]);
+    let cancelled = plan(&counting);
+    let script = vec![(0, idle.clone()), (0, started), (BEAT + 5000, cancelled)];
+    let mut engine = Engine::new(SR);
+    let out = play_on(&mut engine, &script, 6 * BEAT, 128);
+    // 2 つ鳴って、やめる。曲は始まらない。
+    assert_eq!(onsets(&out, 1000).len(), 2);
+    assert!(!engine.is_rolling() && !engine.is_counting_in());
+
+    // クリップの起動で始まる再生は、数えない: 起動したフレームから鳴る。
+    run(&mut session, &[launch()]);
+    let out = play(&vec![(0, idle), (100, plan(&session))], BEAT, 128);
+    // (発音の最初のフレームは 0 なので、見つかるのは 1 フレームあと。)
+    assert_eq!(onsets(&out, 1000).first(), Some(&101));
+}
+
+#[test]
+fn the_work_of_a_block_is_bounded_by_the_wraps_inside_it() {
+    // いちばん短いループ (1/4 拍) を、いちばん速いテンポで。
+    let mut session = busy();
+    run(
+        &mut session,
+        &[
+            Command::TempoSet { bpm: 300.0 },
+            Command::LoopSet {
+                start: at(1.5),
+                end: at(1.75),
+            },
+            Command::LoopSetEnabled { enabled: true },
+            Command::TransportSeek { position: at(1.5) },
+        ],
+    );
+    let plan = plan(&session);
+    let mut engine = Engine::new(SR);
+    let mut out = vec![0.0f32; 128 * 2];
+    // 最初のブロックは、クリップに入る (途中から鳴らすノートを探す)。折り返しも、同じ仕事を 1 度するだけ。
+    engine.render(&plan, &mut out);
+    let entry = engine.work().index_reads;
+    let mut jumps = 0;
+    let (mut steady, mut wrapping) = (0, 0);
+    for _ in 1..400 {
+        engine.render(&plan, &mut out);
+        let work = engine.work();
+        // 1/4 拍 = 2400 フレーム: 128 フレームのブロックに、折り返しは 1 つまで。
+        assert!(work.jumps <= 1, "{work:?}");
+        if work.jumps == 0 {
+            steady = steady.max(work.index_reads);
+        } else {
+            wrapping = wrapping.max(work.index_reads);
+        }
+        jumps += work.jumps;
+    }
+    assert!(
+        wrapping <= steady + entry,
+        "{wrapping} > {steady} + {entry}"
+    );
+    assert_eq!(jumps, 400 * 128 / 2400);
+}
+
+#[test]
+fn time_signature_changes_nothing_but_the_click() {
+    let session = busy();
+    let mut waltz = session.clone();
+    run(
+        &mut waltz,
+        &[Command::TimeSignatureSet {
+            numerator: 3,
+            denominator: 4,
+        }],
+    );
+    let frames = 4 * BEAT;
+    assert!(
+        play(&vec![(0, plan(&waltz))], frames, 128)
+            == play(&vec![(0, plan(&session))], frames, 128)
+    );
+    assert_eq!(
+        plan(&waltz).transport().signature,
+        TimeSignature::new(3, 4).expect("3/4")
+    );
+}

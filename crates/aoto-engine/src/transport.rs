@@ -13,7 +13,9 @@
 //!   同じフレームでの順は「停止 → 頭出し → 開始」:
 //!   - 頭出しの世代が違う: 位置は、命じた拍ちょうど (端数 0)。
 //!   - 計画が止まっている: 止める (位置は、その場に残す)。数えている途中のカウントインは、やめる。
-//!   - 計画が再生していて、止まっていた: 始める。カウントインの世代が違い、小節数が 1 以上なら、先に数える。
+//!   - カウントインの世代が違い、小節数が 1 以上: その場に止めて、数え始める (世代が進むのは、止まっているところから
+//!     始めたときだけ。動いていたなら、あいだに止まっている)。
+//!   - 計画が再生していて、止まっていた: 始める。
 //!   - 計画が再生していて、動いていた: 開始か頭出しの世代が違えば、鳴らし直す ([`Turn::Retriggered`])。同じなら、続ける。
 //!   - はじめての計画 (作ったばかり、[`Transport::forget`] のあと) は、世代を覚えるだけ (鳴らし直さず、数えない)。
 //!   - 位置が決まっていないとき: 止まっている計画なら、命じた位置に置く。再生している計画なら、エンジンのフレームが 0 のときは
@@ -211,14 +213,21 @@ impl Transport {
             self.count_in = None;
             return Turn::Kept;
         }
+        if counted && plan.count_in > Beats::ZERO {
+            // カウントインつきで始めた (世代が進むのは、止まっているところから始めたときだけ)。動いていたなら、あいだに
+            // 止まっている: この場に止めて、数え始める (数えている途中だったなら、数え直す)。
+            self.clock = Clock::Held(match &self.clock {
+                Clock::Running(timeline) => timeline.position_at(frame),
+                Clock::Held(position) => *position,
+                Clock::Unset => BeatPosition::new(plan.origin, 0),
+            });
+            self.count_in = Some(Timeline::anchored(rate, bpm, frame, BeatPosition::START));
+            return Turn::Kept;
+        }
         if let Some(count_in) = &mut self.count_in {
             if count_in.bpm() != bpm {
                 count_in.retempo(frame, bpm);
             }
-            return Turn::Kept;
-        }
-        if !was_rolling && counted && plan.count_in > Beats::ZERO {
-            self.count_in = Some(Timeline::anchored(rate, bpm, frame, BeatPosition::START));
             return Turn::Kept;
         }
         self.roll(plan, rate, bpm, frame);

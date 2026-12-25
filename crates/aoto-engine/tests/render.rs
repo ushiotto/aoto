@@ -1,5 +1,5 @@
 #![cfg(test)]
-use aoto_core::{Command, Distortion, Filter, Generation, Instrument, ParamId, Runtime, Session};
+use aoto_core::{Command, Distortion, Filter, Generation, Instrument, ParamId, Session};
 use aoto_engine::{analyze, render_offline, Engine};
 
 const SR: u32 = 48_000;

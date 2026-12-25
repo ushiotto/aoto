@@ -200,6 +200,7 @@ fn a_refusal_names_its_kind_like_the_failure_it_came_from() {
 #[test]
 fn the_sequence_number_reaches_the_window_as_exact_decimal_text() {
     let view = |sequence: u64| View {
+        playhead: aoto_ipc::Playhead::AT_START,
         document: DocumentId::named(b""),
         sequence,
         project: Session::default().project().clone(),

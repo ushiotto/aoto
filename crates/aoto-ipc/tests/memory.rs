@@ -148,6 +148,7 @@ fn slow_clients_sending_maximal_lines_stay_within_the_stated_memory_and_others_a
     let server = serve_with(&path, limits, move |_| {
         calls.fetch_add(1, Ordering::SeqCst);
         Response::Ok(Answer {
+            playhead: aoto_ipc::Playhead::AT_START,
             view: view.clone(),
             path: None,
             document: DocumentId::named(b""),

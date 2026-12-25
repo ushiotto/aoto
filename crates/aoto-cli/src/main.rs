@@ -12,7 +12,7 @@ use aoto_audiofile::{Format, WavWriter};
 use aoto_core::{
     Catalog, ClipRef, Command, Launch, Project, ProjectView, Revision, Runtime, SceneRef, TrackRef,
 };
-use aoto_engine::{render_blocks, Stats};
+use aoto_engine::{render_blocks, Export, Stats};
 use aoto_ipc::{
     Answer, AudioChange, BufferChoice, DeviceChoice, DocumentId, Expected, FileIdentity,
     RateChoice, Request, Response, Shown,
@@ -103,9 +103,12 @@ enum Action {
         /// このクリップを鳴らす (clip-launch と同じ)。何度でも書ける。--scene のあとに適用する
         #[arg(long, num_args = 2, value_names = ["TRACK", "SCENE"], action = clap::ArgAction::Append)]
         clip: Vec<String>,
-        /// 書き出す長さ (4/4 の小節数)
+        /// 書き出す長さ (プロジェクトの拍子の小節数)。ループが入っていれば、そのあいだ折り返し続ける
         #[arg(long, default_value_t = 4.0)]
         bars: f64,
+        /// メトロノームを入れる (入れなければ、プロジェクトで入れてあっても書き出さない。カウントインは書き出さない)
+        #[arg(long)]
+        click: bool,
         #[arg(long, default_value_t = 48_000)]
         sample_rate: u32,
         /// PCM (i24/i16) は範囲外をクリップする。統計は変換前の値
@@ -346,10 +349,12 @@ fn render(
     runtime: &Runtime,
     out: &Path,
     bars: f64,
+    click: bool,
     sample_rate: u32,
     format: Encoding,
 ) -> Result<Stats, CliError> {
-    let seconds = bars * 4.0 * 60.0 / project.tempo;
+    let bar = project.transport.time_signature.bar().to_f64();
+    let seconds = bars * bar * 60.0 / project.tempo;
     if !seconds.is_finite() || seconds <= 0.0 || seconds > MAX_RENDER_SECONDS {
         return Err(CliError::RenderLength);
     }
@@ -374,6 +379,7 @@ fn render(
         runtime,
         sample_rate,
         frame_count(seconds, sample_rate),
+        Export { click },
         |samples| writer.write(samples),
     )?;
     writer.finish()?;
@@ -403,6 +409,7 @@ fn run_with(cli: &Cli, socket: &Path) -> Result<String, CliError> {
             view: answer.view,
             document: answer.document,
             sequence: Some(answer.sequence),
+            playhead: answer.playhead,
             recovery: answer.recovery,
             recovery_bytes: answer.recovery_bytes,
             protection: Some(answer.protection),
@@ -410,8 +417,10 @@ fn run_with(cli: &Cli, socket: &Path) -> Result<String, CliError> {
         };
         (shown, answer.path)
     } else {
+        let view = run_file(&file, &request)?;
         let shown = Shown {
-            view: run_file(&file, &request)?,
+            playhead: aoto_ipc::Playhead::of(&view.project, &view.runtime, None),
+            view,
             document: file.document(),
             sequence: None,
             recovery: Vec::new(),
@@ -427,6 +436,7 @@ fn run_with(cli: &Cli, socket: &Path) -> Result<String, CliError> {
         scene,
         clip,
         bars,
+        click,
         sample_rate,
         format,
     } = &cli.action
@@ -444,6 +454,7 @@ fn run_with(cli: &Cli, socket: &Path) -> Result<String, CliError> {
             &runtime,
             out,
             *bars,
+            *click,
             *sample_rate,
             *format,
         )?;
@@ -1174,6 +1185,7 @@ mod tests {
         let app = MockApp::answering(
             "render-over",
             Answer {
+                playhead: aoto_ipc::Playhead::AT_START,
                 view: aoto_app::execute_on_file(&project, &Request::Show).expect("load"),
                 path: Some(project.clone()),
                 document: DocumentId::named(b"mock"),
@@ -1310,6 +1322,7 @@ mod tests {
         let app = MockApp::answering(
             "render-order",
             Answer {
+                playhead: aoto_ipc::Playhead::AT_START,
                 view: session.view(),
                 path: None,
                 document: DocumentId::named(b"mock"),

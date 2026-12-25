@@ -51,6 +51,9 @@ pub const MAX_BLOCK_FRAMES: usize = 4096;
 
 /// 時計がまだない (拍が決まっていない) ことを表す、[`Position`] の拍の値。
 const NO_CLOCK: u64 = u64::MAX;
+/// [`Link`] の `motion` の旗: 曲が動いている、カウントインを数えている。
+const ROLLING: u32 = 1;
+const COUNTING_IN: u32 = 2;
 
 /// 再生位置。音声スレッドがコールバックのたびに書き、制御側が、流れが止まったと確かめたあとで読む
 /// (止まったあとは、もう書かれない)。
@@ -115,6 +118,11 @@ pub struct Link {
     /// 流れから届いた知らせ。エラーのコールバックが数え、制御側が刻みで読む。
     pub faults: Faults,
     position: Position,
+    /// 画面に見せる再生位置: 次のブロックの先頭の拍 (tick)。まだ決まっていなければ [`NO_CLOCK`]。
+    /// 数 1 つなので、流れが動いている最中に読んでも、書きかけを読むことがない。
+    heard: AtomicU64,
+    /// 曲が動いているか ([`ROLLING`])、カウントインを数えているか ([`COUNTING_IN`])。
+    motion: AtomicU32,
     /// 制御側が、止めるよう頼んだ。
     asked_to_stop: AtomicBool,
     /// コールバックが、持っていたものを返した: もう鳴らさず、位置も書かない。
@@ -128,6 +136,12 @@ impl Link {
         Self {
             faults: Faults::default(),
             position: Position::at(located),
+            heard: AtomicU64::new(
+                located
+                    .position
+                    .map_or(NO_CLOCK, |position| position.beats().ticks()),
+            ),
+            motion: AtomicU32::new(0),
             asked_to_stop: AtomicBool::new(false),
             stopped: AtomicBool::new(false),
         }
@@ -138,6 +152,21 @@ impl Link {
     #[must_use]
     pub fn position(&self) -> Located {
         self.position.read()
+    }
+
+    /// 音声スレッドが最後に書いた、画面に見せる再生位置: 拍 (tick 未満は切り捨て)、曲が動いているか、
+    /// カウントインを数えているか。位置がまだ決まっていなければ `None`。流れが動いている最中に読んでよい (待たない)。
+    #[must_use]
+    pub fn heard(&self) -> Option<(Beats, bool, bool)> {
+        let ticks = self.heard.load(Ordering::Acquire);
+        let motion = self.motion.load(Ordering::Acquire);
+        (ticks != NO_CLOCK).then(|| {
+            (
+                Beats::from_ticks(ticks),
+                motion & ROLLING != 0,
+                motion & COUNTING_IN != 0,
+            )
+        })
     }
 
     /// 止めるよう頼む (制御側)。コールバックは、次の呼び出しで、持っているものを返して答える。
@@ -288,10 +317,22 @@ impl Renderer {
             }
         }
         if plan.is_some() {
+            let position = core.engine.beat_position();
             self.link.position.store(Located {
                 frame: core.engine.position(),
-                position: core.engine.beat_position(),
+                position,
             });
+            let ticks = position.map_or(NO_CLOCK, |position| position.beats().ticks());
+            self.link.heard.store(ticks, Ordering::Release);
+            let rolling = if core.engine.is_rolling() { ROLLING } else { 0 };
+            let counting = if core.engine.is_counting_in() {
+                COUNTING_IN
+            } else {
+                0
+            };
+            self.link
+                .motion
+                .store(rolling | counting, Ordering::Release);
         }
         let refused = core.engine.census().rejected;
         if refused != self.refused {
