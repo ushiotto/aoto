@@ -9,7 +9,8 @@ use std::collections::BTreeSet;
 
 use aoto_core::strategies::any_command;
 use aoto_core::{
-    Command, CommandClass, CommandError, Launch, LaunchMode, Playing, Revision, Runtime, Session,
+    Command, CommandClass, CommandError, Launch, LaunchAction, LaunchMode, Playing, Revision,
+    Runtime, Session,
 };
 use proptest::prelude::*;
 
@@ -60,6 +61,40 @@ fn playing_demo() -> Session {
     s
 }
 
+/// 待っていたクリップを消したトラックでは、その前から起動してあったクリップが続く (上の性質テストが見つけた並び)。
+#[test]
+fn clearing_a_waiting_clip_leaves_the_one_before_it_playing() {
+    let mut s = Session::demo();
+    let run = |s: &mut Session, command: Command| s.dispatch(&command).expect("command");
+    run(
+        &mut s,
+        Command::ClipLaunch {
+            track: 1.into(),
+            scene: 1.into(),
+        },
+    );
+    let before = playing(&s);
+    run(
+        &mut s,
+        Command::ClipLaunch {
+            track: 1.into(),
+            scene: 2.into(),
+        },
+    );
+    assert_ne!(playing(&s), before);
+    run(
+        &mut s,
+        Command::ClipClear {
+            track: 1.into(),
+            scene: 2.into(),
+        },
+    );
+    assert_eq!(playing(&s), before);
+    // Undo でクリップが戻っても、待っていた起動は戻らない。
+    run(&mut s, Command::Undo);
+    assert_eq!(playing(&s), before);
+}
+
 proptest! {
     #[test]
     fn a_runtime_command_changes_nothing_but_the_runtime_and_an_edit_starts_nothing(
@@ -93,7 +128,8 @@ proptest! {
                 }
                 CommandClass::Edit => {
                     // 編集 (Undo / Redo を含む) のあとも鳴っているのは、鳴っていたもののうち、同じトラックにまだあるクリップ。
-                    // それより多ければ編集で鳴り出していて、少なければ関係のないトラックが止まっている。
+                    // 少なければ、関係のないトラックが止まっている。多くてよいのは、待っていたクリップを消したトラックで、
+                    // その前から起動してあったクリップが続くときだけ。ほかに増えたら、編集で鳴り出している。
                     let still_there: BTreeSet<(u64, u64)> = s
                         .project()
                         .tracks
@@ -103,11 +139,22 @@ proptest! {
                         })
                         .collect();
                     let was = playing(&before);
-                    let expected: BTreeSet<(u64, u64)> =
+                    let kept: BTreeSet<(u64, u64)> =
                         was.intersection(&still_there).copied().collect();
-                    prop_assert_eq!(
-                        playing(&s), expected,
-                        "{:?} のあとの再生が、鳴っていたもの {:?} のうち残っているクリップと一致しません", c, was
+                    let cut: BTreeSet<u64> =
+                        was.difference(&still_there).map(|(track, _)| *track).collect();
+                    let launched = before.runtime().requests().iter().filter_map(|entry| {
+                        let LaunchAction::Start { clip } = entry.action else { return None };
+                        Some((entry.track.get(), clip.get()))
+                    });
+                    let earlier: BTreeSet<(u64, u64)> = launched
+                        .filter(|playing| cut.contains(&playing.0) && still_there.contains(playing))
+                        .collect();
+                    let now = playing(&s);
+                    prop_assert!(
+                        now.is_superset(&kept)
+                            && now.difference(&kept).all(|playing| earlier.contains(playing)),
+                        "{:?} のあとの再生 {:?} が、鳴っていたもの {:?} のうち残っているクリップと一致しません", c, now, was
                     );
                     prop_assert_eq!(s.revision().get(), before.revision().get() + 1);
                     prop_assert_eq!(s.runtime().revision(), before.runtime().revision());
