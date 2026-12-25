@@ -1,0 +1,8 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc d59afc5774a5ae63529805f9eda16952f1b139cbb30522358e9612d8fbadcc85 # shrinks to shape = LowShelf, stops = [((LowCut, 20.0, -10.691423416137695, 20.0), true), ((LowCut, 20.0, 24.0, 0.10000000149011612), true)], moves = (false, true, false), every = 4800, (octaves, phase) = (0.0, 0.0), rate = 8000.0
+cc 9b4b7bed94a7cc3e3f757f09dca8ef160928bb65a29c54f62deddee1c137d58e # shrinks to shape = Bell, stops = [[1.0, 20.0, -24.0, 20.0], [1.0, 20.0, -24.0, 0.1]], moves = (false, false, true), every = 4800, (octaves, phase) = (0.0, 0.0), rate = 8000

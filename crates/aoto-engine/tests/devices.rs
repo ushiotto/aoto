@@ -860,3 +860,44 @@ proptest! {
         prop_assert!(listen(&session, 100).iter().all(|x| x.to_bits() == 0));
     }
 }
+
+/// 音源のすぐあとに `kind` だけを挿し、`values` にしたもの。ほかのエフェクトはない。
+fn only(kind: DeviceKind, values: &[(ParamId, ParamValue)]) -> Session {
+    let remove = Command::DeviceRemove {
+        track: 1.into(),
+        device: 2.into(),
+    };
+    let mut commands = vec![remove; 4];
+    commands.push(Command::DeviceInsert {
+        track: 1.into(),
+        position: 2,
+        kind,
+    });
+    commands.extend(values.iter().map(|(param, value)| set(2, *param, *value)));
+    edited(&playing(), &commands)
+}
+
+fn peak(samples: &[f64]) -> f64 {
+    samples.iter().fold(0.0, |peak, x| peak.max(x.abs()))
+}
+
+/// 独立レビュー (#99): 110 Hz のノートに 110 Hz のベル (+24 dB、Q 20) をかけて鳴らしながら Q を 0.1 に下げると、
+/// 途中のピークが 225 (+47 dBFS) になっていた。前後の、落ち着いているときのピークの、大きいほうを超えない。
+#[test]
+fn lowering_the_q_of_a_sounding_band_does_not_burst() {
+    for (db, from, to) in [(24.0, 20.0, 0.1), (24.0, 20.0, 1.0), (12.0, 8.0, 1.0)] {
+        let before = only(
+            DeviceKind::Eq,
+            &[
+                (ParamId::EqBell1Hz, 110.0.into()),
+                (ParamId::EqBell1Db, db.into()),
+                (ParamId::EqBell1Q, from.into()),
+            ],
+        );
+        let after = edited(&before, &[set(2, ParamId::EqBell1Q, to)]);
+        let heard = render(&[(&before, 48_000), (&after, 4_800), (&after, 9_600)]);
+        let [old, during, new] = [0, 1, 2].map(|n| peak(&samples(&heard[n..=n])));
+        println!("+{db} dB, Q {from} → {to}: {old:.2} → {during:.2} → {new:.2}");
+        assert!(during <= 1.05 * old.max(new), "{old} → {during} → {new}");
+    }
+}

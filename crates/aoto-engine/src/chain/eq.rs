@@ -173,6 +173,14 @@ impl Band {
         }
     }
 
+    /// 値を `knobs` にする。変わらなければ、係数を作り直さない。
+    fn tune(&mut self, knobs: Knobs, rate: f64) {
+        if knobs != self.knobs {
+            self.knobs = knobs;
+            self.coefficients = Coefficients::new(self.shape, knobs.hz, knobs.db, knobs.q, rate);
+        }
+    }
+
     /// 音を変えないか (切か、0 dB)。
     fn is_flat(&self) -> bool {
         self.knobs.level <= 0.0 || (self.shape.has_gain() && self.knobs.db == 0.0)
@@ -249,10 +257,7 @@ impl Eq {
                 db,
                 q: next(),
             };
-            if knobs != band.knobs {
-                band.knobs = knobs;
-                band.coefficients = Coefficients::new(band.shape, hz, db, knobs.q, rate);
-            }
+            band.tune(knobs, rate);
         }
     }
 
@@ -550,6 +555,10 @@ mod tests {
 
     /// `param` の範囲の値 (端を多めに)。
     fn value(param: ParamId) -> BoxedStrategy<f64> {
+        exact(param).prop_map(f64::from).boxed()
+    }
+
+    fn exact(param: ParamId) -> BoxedStrategy<f32> {
         match param.descriptor().range {
             Range::Number { min, max, .. } => prop_oneof![
                 Just(min),
@@ -557,10 +566,150 @@ mod tests {
                 min..=max,
                 (min.max(0.1).ln()..=max.ln()).prop_map(f32::exp)
             ]
-            .prop_map(f64::from)
             .boxed(),
             Range::Choice { .. } => panic!("{param} は数ではありません"),
         }
+    }
+
+    /// 値を動かしているあいだの、出力のピーク。
+    #[derive(Debug, Clone, Copy)]
+    struct Motion {
+        /// 動かし始めてから、落ち着くまでの出力のピーク。
+        peak: f64,
+        /// 通り道のどこかの設定で落ち着いていたときのピークの、いちばん大きいもの (入力のピークより小さければ、入力のピーク)。
+        steady: f64,
+    }
+
+    impl Motion {
+        /// 落ち着いているときより、どれだけ大きいか (dB)。
+        fn over_db(self) -> f64 {
+            20.0 * (self.peak / self.steady).log10()
+        }
+    }
+
+    /// [入なら 1・切なら 0, 周波数, ゲイン (dB), Q]。
+    type Stop = [f32; 4];
+
+    /// `path` の先頭の値で、大きさ 1・`tone` Hz の正弦波 (位相 `phase`) が落ち着くまで鳴らしてから、残りの値へ順に、エンジンと同じ
+    /// なめらかさ (10 ms) で向かわせる。次の値を言うのは、`every` フレームごと (途中なら、そこから向かい直す)。
+    fn moved(shape: Shape, path: &[Stop], every: u32, tone: f64, phase: f64, rate: u32) -> Motion {
+        let hz_of = f64::from(rate);
+        let mut values = path[0].map(|start| {
+            let mut value = Smoothed::IDLE;
+            value.snap(start);
+            value
+        });
+        let mut band = Band::new(shape);
+        let step = std::f64::consts::TAU * tone / hz_of;
+        let mut frame = 0u32;
+        let mut heard = |values: &[Smoothed; 4]| {
+            let [level, hz, db, q] = values.each_ref().map(Smoothed::current);
+            band.tune(Knobs { level, hz, db, q }, hz_of);
+            let mut buf = [[(step * f64::from(frame) + phase).sin(); 2]];
+            frame += 1;
+            band.run(&mut buf);
+            buf[0][0].abs()
+        };
+        // 切のあいだと、入・切の途中は、元の音 (とのあいだ)。
+        let point = warp(tone, hz_of);
+        let steady = |values: &[Smoothed; 4]| {
+            let [level, hz, db, q] = values.each_ref().map(Smoothed::current);
+            let a = 10f64.powf(if shape.has_gain() { db } else { 0.0 } / 40.0);
+            let magnitude = shape.magnitude(point / warp(hz, hz_of), a, q);
+            if level > 0.0 {
+                magnitude.max(1.0)
+            } else {
+                1.0
+            }
+        };
+        // いちばん遅い余韻の、6 倍の長さ。
+        let [_, hz, db, q] = path[0].map(f64::from);
+        let bell = if shape == Shape::Bell {
+            10f64.powf(db / 40.0)
+        } else {
+            1.0
+        };
+        let k = 1.0 / (q * bell);
+        let slowest = (2.0 / k).max(k) / (std::f64::consts::TAU * hz.min(MAX_RATIO * hz_of));
+        let settled = 6.0 * slowest * hz_of;
+        for _ in (0u32..).take_while(|n| f64::from(*n) < settled) {
+            heard(&values);
+        }
+        let mut motion = Motion {
+            peak: 0.0,
+            steady: steady(&values),
+        };
+        let ramp = ParamId::EqBell1Q
+            .descriptor()
+            .smoothing
+            .frames(SampleRate::clamped(rate));
+        // 終わりの値に着いてから、4 周期 (か 50 ms) まで聴く。
+        let last = f64::from(ramp) + (4.0 / tone).max(0.05) * hz_of;
+        for (index, next) in path.iter().enumerate().skip(1) {
+            for (value, target) in values.iter_mut().zip(next) {
+                value.aim(*target, ramp);
+            }
+            let frames = if index + 1 == path.len() {
+                last
+            } else {
+                f64::from(every)
+            };
+            for _ in (0u32..).take_while(|n| f64::from(*n) < frames) {
+                values.iter_mut().for_each(Smoothed::advance);
+                motion.steady = motion.steady.max(steady(&values));
+                motion.peak = motion.peak.max(heard(&values));
+            }
+        }
+        motion
+    }
+
+    /// 鳴っている音の真ん中で、つまみを動かす (独立レビュー #99 の表と、同じ仕組みで跳ねていたもの)。
+    /// (形, 前, 後, 途中のピークが、落ち着いているときのピークを超えてよい dB)。
+    /// 積分器の中身をそのままにすると、1 度に動かしたとき、上から +43、+24、+13、0、+10、+2、+36、+35 dB になる。
+    #[test]
+    fn a_resonating_band_does_not_burst_when_its_knobs_move() {
+        // (形, 前の (dB, Q), 後の (Hz, dB, Q), 上限)。前の周波数は、どれも音と同じ 110 Hz。
+        let cases = [
+            (Shape::Bell, (24.0, 20.0), (110.0, 24.0, 0.1), 1.0),
+            (Shape::Bell, (24.0, 20.0), (110.0, 24.0, 1.0), 1.0),
+            (Shape::Bell, (12.0, 8.0), (110.0, 12.0, 1.0), 1.0),
+            (Shape::Bell, (24.0, 20.0), (440.0, 24.0, 20.0), 1.0),
+            (Shape::LowCut, (0.0, 20.0), (110.0, 0.0, 0.1), 1.0),
+            (Shape::LowShelf, (24.0, 20.0), (110.0, 24.0, 0.7), 1.0),
+            (Shape::LowShelf, (0.5, 20.0), (110.0, 24.0, 20.0), 1.0),
+            (Shape::HighShelf, (-0.5, 20.0), (110.0, 24.0, 20.0), 1.0),
+        ];
+        let mut loud = Vec::new();
+        for (shape, (db, q), to, limit) in cases {
+            // 1 度に動かすのと、20 回に分けて 0.3 秒かけるの。
+            for steps in [1u8, 20] {
+                let path: Vec<Stop> = (0..=steps)
+                    .map(|n| {
+                        let mix = |a: f32, b: f32| a + (b - a) * f32::from(n) / f32::from(steps);
+                        [1.0, mix(110.0, to.0), mix(db, to.1), mix(q, to.2)]
+                    })
+                    .collect();
+                let worst = (0..8)
+                    .map(|n| moved(shape, &path, 720, 110.0, 0.4 * f64::from(n), 48_000))
+                    .map(Motion::over_db)
+                    .fold(f64::MIN, f64::max);
+                println!("{shape:?} {db:+} dB Q {q} → {to:?}、{steps} 回: {worst:+.1} dB");
+                if worst >= limit {
+                    loud.push((shape, (db, q), to, steps, worst));
+                }
+            }
+        }
+        assert!(loud.is_empty(), "跳ねています: {loud:#?}");
+    }
+
+    fn any_stop() -> impl Strategy<Value = Stop> {
+        (
+            prop::bool::weighted(0.9),
+            exact(ParamId::EqBell1Hz),
+            exact(ParamId::EqBell1Db),
+            exact(ParamId::EqBell1Q),
+        )
+            .prop_map(|(on, hz, db, q)| [f32::from(u8::from(on)), hz, db, q])
     }
 
     fn any_band() -> impl Strategy<Value = (Shape, f64, f64, f64)> {
@@ -591,6 +740,34 @@ mod tests {
             prop_assert!(c.a1 > 0.0 && c.a1 < 1.0 && c.a2 > 0.0 && c.a3 > 0.0 && c.a3 < 1.0, "{c:?}");
             let point = warp(1_000.0, rate) / warp(hz, rate);
             prop_assert!(shape.magnitude(point, 10f64.powf(db / 40.0), q).is_finite());
+        }
+
+        /// 鳴っている最中に、周波数・Q・ゲイン・入/切をどう動かしても (1 度に、少しずつ、途中で向きを変えて)、出力のピークは、
+        /// 通り道のどこかで落ち着いているときのピーク (か、入力のピーク) の +18 dB まで。
+        ///
+        /// 上限いっぱいに近いのは、音の 1 周期より速く、山 (か段) を +24 dB で動かしたとき (山登りで探したいちばん大きい値は
+        /// +15.7 dB)。同じ設定のフィルターに音が鳴り始めたときの跳ね (+24 dB まで) より小さい。
+        #[test]
+        fn the_output_peak_is_bounded_while_any_knob_moves(
+            shape in prop::sample::select(&SHAPES[..]),
+            stops in prop::collection::vec(any_stop(), 2..6),
+            moves in (any::<bool>(), any::<bool>(), any::<bool>()),
+            every in prop_oneof![Just(4_800u32), 1u32..1_000],
+            (octaves, phase) in (prop_oneof![-0.2f64..0.2, -4.0f64..4.0], 0.0f64..6.3),
+            rate in prop::sample::select(&[8_000u32, 48_000, 96_000][..]),
+        ) {
+            let mut path = stops;
+            // 動かさないつまみは、先頭の値のまま。
+            for index in 1..path.len() {
+                for (knob, moves) in [(1, moves.0), (2, moves.1), (3, moves.2)] {
+                    if !moves {
+                        path[index][knob] = path[0][knob];
+                    }
+                }
+            }
+            let tone = (f64::from(path[0][1]) * octaves.exp2()).clamp(20.0, 0.45 * f64::from(rate));
+            let motion = moved(shape, &path, every, tone, phase, rate);
+            prop_assert!(motion.over_db() < 18.0, "{tone} Hz: {:+.1} dB {motion:?}", motion.over_db());
         }
 
         /// 入力が止まったバンドの積分器の大きさは、毎フレーム別の形・周波数・ゲイン・Q にしても、増えない。
