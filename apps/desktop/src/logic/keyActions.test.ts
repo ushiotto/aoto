@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { commandOf, clip, note, project, track, view } from "../test/fixtures";
+import { bus, commandOf, clip, note, project, track, view } from "../test/fixtures";
 import type { Project } from "../types";
 import { createSelected, deleteClip, deleteNote, moveSelection, nudgeNote } from "./keyActions";
 import type { Context, Focus } from "./keyPress";
@@ -52,6 +52,14 @@ test("the create key makes a clip in the selected empty slot, and nothing anywhe
   });
   expect(commandOf(only(createSelected(context({ selected: RIFF }))), project())).toBeNull();
   expect(createSelected(context())).toEqual([]);
+});
+
+test("the arrows step over returns and groups, which have no slots", () => {
+  const tracks = [track(), bus("return"), track({ id: 11, name: "Drums" }), bus("group", { id: 21 })];
+  const state = { view: view({ project: project({ tracks }) }), selected: RIFF };
+  expect(moveSelection(context(state, "ArrowRight"))).toEqual({ type: "select", slot: { track: 11, scene: 1 } });
+  const last = { ...state, selected: { track: 11, scene: 1 } };
+  expect(moveSelection(context(last, "ArrowRight"))).toBeNull();
 });
 
 test("Delete in the piano roll removes the focused note of the open clip", () => {

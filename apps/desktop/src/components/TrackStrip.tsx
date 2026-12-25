@@ -43,9 +43,9 @@ export function TrackStrip({ track, meters, chained, run, toggleChain }: Props) 
   const { instrument, drive, crush, filter, gain } = chainOf(track);
   return (
     <div className="strip">
-      {instrument && (
-        <div className="param">
-          <span className="dim">Src</span>
+      <div className="param">
+        <span className="dim">{instrument ? "Src" : "Chain"}</span>
+        {instrument && (
           <Choice
             label={`${track.name} の音源`}
             value={instrument.instrument}
@@ -54,18 +54,18 @@ export function TrackStrip({ track, meters, chained, run, toggleChain }: Props) 
               run(setInstrument(track, instrument, value));
             }}
           />
-          <OpButton
-            operation="chain_open"
-            className="switch"
-            aria-label={`${track.name} のデバイスチェーン`}
-            aria-pressed={chained}
-            title={chained ? "デバイスチェーンを閉じる" : "デバイスチェーンを開く"}
-            onClick={toggleChain}
-          >
-            FX
-          </OpButton>
-        </div>
-      )}
+        )}
+        <OpButton
+          operation="chain_open"
+          className="switch"
+          aria-label={`${track.name} のデバイスチェーン`}
+          aria-pressed={chained}
+          title={chained ? "デバイスチェーンを閉じる" : "デバイスチェーンを開く"}
+          onClick={toggleChain}
+        >
+          FX
+        </OpButton>
+      </div>
       {gain && (
         <Stepper
           operation="device_param"

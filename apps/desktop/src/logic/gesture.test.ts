@@ -34,6 +34,8 @@ test("stepped values have a target, everything else has none", () => {
   );
   expect(gestureTarget({ type: "track_set_mix", track: { id: 2 }, param: "pan", value: 0.1 })).toBe("mix:2:pan");
   expect(gestureTarget({ type: "master_set_volume", volume_db: -3 })).toBe("master");
+  // センドの量は、送り元と宛先の組ごと。
+  expect(gestureTarget({ type: "send_set", track: { id: 2 }, to: { id: 9 }, level_db: -3 })).toBe("send:2:9");
   // メトロノームの音量は、文書に 1 つ。
   expect(gestureTarget({ type: "metronome_set_level", db: -6 })).toBe("click");
   // 切り替えと、カウントインの小節数は、1 回が 1 段。

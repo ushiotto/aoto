@@ -22,7 +22,7 @@
 //!
 //! ```compile_fail,E0624
 //! let project = aoto_core::Project::demo();
-//! aoto_core::Runtime::default().reconcile(&project);
+//! aoto_core::Runtime::default().reconcile(&[], &project);
 //! ```
 
 use serde::{Deserialize, Serialize};
@@ -66,7 +66,7 @@ pub enum LaunchAction {
     /// 鳴らすはずだったクリップが、プロジェクトからなくなった。待っていれば取り消し、鳴っていれば止まる。
     /// 消さずに印にする: 消すと、この依頼が置き換えた前の依頼が、生き返る。
     Cancelled,
-    /// トラックそのものがなくなった。Undo で戻っても、前の音 (余韻も) は残らない。
+    /// トラックそのもの (リターンとグループも) がなくなった。Undo で戻っても、前の音 (余韻も) は残らない。
     Cut,
 }
 
@@ -273,16 +273,17 @@ impl Runtime {
         let global = project.launch.quantize;
         match command {
             RuntimeCommand::TrackStop { track } => {
-                let id = project.track(track)?.id;
+                let id = project.clip_track(track)?.id;
                 self.request(&[(id, LaunchAction::Stop, global)])?;
             }
             RuntimeCommand::TrackStopNow { track } => {
-                let id = project.track(track)?.id;
+                let id = project.clip_track(track)?.id;
                 self.request(&[(id, LaunchAction::Stop, LaunchQuantize::None)])?;
             }
             RuntimeCommand::SceneLaunch { scene } => {
                 let index = project.scene_index(scene)?;
-                let row = project.tracks.iter().filter_map(|track| {
+                let tracks = project.tracks.iter().filter(|track| track.role.has_clips());
+                let row = tracks.filter_map(|track| {
                     let clip = track.clips.get(index).and_then(Option::as_ref);
                     match (clip, project.launch.empty_slots) {
                         (Some(clip), _) => Some((
@@ -407,19 +408,15 @@ impl Runtime {
         self.requests.insert(end, request);
     }
 
-    /// プロジェクトが変わったあとに呼ぶ。もうないクリップを鳴らす依頼を取り消し、もうないトラックの依頼を [`LaunchAction::Cut`]
-    /// 1 つに替える。起動の依頼を足すことはないので、これで鳴り出すものはない。
-    pub(crate) fn reconcile(&mut self, project: &Project) {
+    /// プロジェクトが変わったあとに呼ぶ。`before` は、変わる前にあったトラック。もうないクリップを鳴らす依頼を取り消し、
+    /// 消えたトラックの依頼を [`LaunchAction::Cut`] 1 つに替える。起動の依頼を足すことはないので、これで鳴り出すものはない。
+    ///
+    /// 消えたことは、1 度も起動していなくても記録する: リターンとグループは起動しないが、音 (余韻、遅れの線、メーター) は持つ。
+    /// 前に消したときの記録が残っていても、新しい世代で書き直す: そのあいだに戻って、また鳴っていたかもしれない。
+    pub(crate) fn reconcile(&mut self, before: &[TrackId], project: &Project) {
         let track_of = |id| project.tracks.iter().find(|track| track.id == id);
-        let gone = |entry: &LaunchRequest| track_of(entry.track).is_none();
-        let mut cut: Vec<TrackId> = self
-            .requests
-            .chunk_by(|a, b| a.track == b.track)
-            .filter_map(|requests| requests.last())
-            .filter(|last| gone(last) && last.action != LaunchAction::Cut)
-            .map(|last| last.track)
-            .collect();
-        cut.dedup();
+        let gone = before.iter().filter(|id| track_of(**id).is_none());
+        let cut: Vec<TrackId> = gone.copied().collect();
         self.requests.retain(|entry| !cut.contains(&entry.track));
         if !cut.is_empty() {
             self.launches = self.launches.saturating_add(1);
@@ -473,6 +470,10 @@ impl Runtime {
         self.requests.retain(|entry| {
             if entry.launch <= report.applied {
                 return held(entry) || is_last(entry) && here(entry.track);
+            }
+            // 受け取るものがなければ、消えたトラックの音も、どこにもない。
+            if idle && entry.action == LaunchAction::Cut && !here(entry.track) {
+                return false;
             }
             // 受け取るものがなければ、待っている依頼は、同じトラックのあとの依頼に置き換えられる。
             !idle || entry.quantize == LaunchQuantize::None || is_last(entry)

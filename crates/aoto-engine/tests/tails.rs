@@ -906,13 +906,15 @@ fn a_resting_device_moved_behind_a_ringing_one_works_again() {
     let ([still, rest], [louder, lower]) = (heard([&stopped; 2]), heard([&moved, &lowered]));
     assert!(peak(&still) > 0.1);
     let gain = 10f64.powf(12.0 / 20.0);
-    for (a, b) in still.iter().zip(&louder) {
+    // 動かした音量は、飛ばずに (5 ms かけて) 効きはじめる。
+    let near = |a: f32, gain: f64, b: f32| (f64::from(a) * gain - f64::from(b)).abs();
+    assert!(near(still[0], 1.0, louder[0]) < 0.02 * f64::from(still[0].abs()));
+    for (a, b) in still.iter().zip(&louder).skip(2 * 240) {
         assert!(
             (f64::from(*a) * gain - f64::from(*b)).abs() < 1e-5,
             "{a} / {b}"
         );
     }
-    let near = |a: f32, gain: f64, b: f32| (f64::from(a) * gain - f64::from(b)).abs();
     assert!(near(rest[0], gain, lower[0]) < 0.02 * f64::from(rest[0].abs()) * gain);
     assert!(near(rest[300], 1.0, lower[300]) < 1e-5);
 }

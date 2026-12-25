@@ -16,7 +16,7 @@
 //! # ミュートとソロは、プロジェクトの一部
 //!
 //! ミュート・ソロ・アームも編集で、Undo で戻り、ファイルに残る。どのトラックを鳴らすかは曲の一部で、書き出し (`aoto render`)
-//! にも効く。再生の状態 ([`crate::Runtime`]) に置くと、保存して開いた曲と、ファイルから書き出した音が、聞いていたものと違ってしまう。
+//! にも効く。何が聞こえるかは [`crate::Project::heard`] が決める。再生の状態 ([`crate::Runtime`]) に置くと、保存して開いた曲と、ファイルから書き出した音が、聞いていたものと違ってしまう。
 //!
 //! # パラメータの表
 //!
@@ -248,15 +248,6 @@ impl Strip {
     pub fn check(&self) -> Result<(), MixError> {
         let mut params = MixParam::ALL.into_iter();
         params.try_for_each(|param| param.check(self.get(param)))
-    }
-
-    /// このトラックが聞こえるか。`any_solo` は、ソロのトラックが 1 本でもあるか。
-    ///
-    /// - ソロが 1 本でもあれば、ソロでないトラックは鳴らない。
-    /// - 同じトラックでは、ミュートがソロに勝つ (ミュートしたソロのトラックも、ほかのトラックを黙らせる)。
-    #[must_use]
-    pub const fn is_audible(&self, any_solo: bool) -> bool {
-        !self.muted && (self.soloed || !any_solo)
     }
 }
 

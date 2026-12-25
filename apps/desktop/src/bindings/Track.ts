@@ -3,10 +3,24 @@ import type { Clip } from "./Clip";
 import type { Device } from "./Device";
 import type { Strip } from "./Strip";
 import type { TrackId } from "./TrackId";
+import type { TrackRole } from "./TrackRole";
+import type { TrackSend } from "./TrackSend";
 
 export type Track = { id: TrackId, name: string, 
 /**
- * デバイスチェーン。先頭が音源で、音は並び順に通る ([`crate::devices`])。
+ * 役割 (トラック・リターン・グループ)。作ったあとは変わらない ([`crate::routing`])。
+ */
+role: TrackRole, 
+/**
+ * 出力が入るグループ。`None` ならマスター。
+ */
+output: TrackId | null, 
+/**
+ * リターンへのセンド (宛先の ID の小さい順)。
+ */
+sends: Array<TrackSend>, 
+/**
+ * デバイスチェーン。先頭が音源で (リターンとグループにはない)、音は並び順に通る ([`crate::devices`])。
  */
 devices: Array<Device>, 
 /**
@@ -14,6 +28,6 @@ devices: Array<Device>,
  */
 strip: Strip, 
 /**
- * シーンと同じ長さ。空スロットは `None`。
+ * シーンと同じ長さ。空スロットは `None`。リターンとグループでは、いつも空の並び。
  */
 clips: Array<Clip | null>, };

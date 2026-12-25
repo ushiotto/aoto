@@ -1,6 +1,6 @@
 // セッションのマス目 (トラック × シーン) と、そこで選ぶ・鳴らす操作。DOM に依存しない。
 // 「どれか」は ID で決める。並びの位置は、表示する番号にだけ使う。
-import type { Clip, Project, Scene, SceneId, SlotState, Track, TrackId } from "../types";
+import type { Clip, Project, Scene, SceneId, SlotState, Track, TrackId, TrackRole } from "../types";
 import type { Intent, ScreenCommand } from "./action";
 
 /** スロット (あるトラックの、あるシーンの行)。並びが変わっても、同じスロットを指し続ける。 */
@@ -18,8 +18,12 @@ export interface SlotView {
   number: number;
 }
 
-/** トラックのスロットを、シーンの順に。`track.clips` はシーンと同じ並び。 */
+/** スロットのないトラックの列に出す、役割の名前。 */
+export const ROLE_NAMES: Readonly<Record<TrackRole, string>> = { track: "Track", return: "Return", group: "Group" };
+
+/** トラックのスロットを、シーンの順に。`track.clips` はシーンと同じ並び。リターンとグループには、スロットがない。 */
 export function slotsOf(track: Track, scenes: readonly Scene[]): SlotView[] {
+  if (track.role !== "track") return [];
   return scenes.map((scene, index) => ({ scene, clip: track.clips[index] ?? null, number: index + 1 }));
 }
 

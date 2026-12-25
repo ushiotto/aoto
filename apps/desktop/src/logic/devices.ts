@@ -159,7 +159,8 @@ export const toggleBypass =
 /** デバイスを、チェーンの `position` 番め (1 始まり) へ動かす。動かないなら・音源の前や端の外なら、null。 */
 function moveTo(track: Track, device: Device, position: number): ScreenCommand | null {
   const now = track.devices.indexOf(device) + 1;
-  if (isSource(device) || position === now || position < 2 || position > track.devices.length) return null;
+  const first = track.role === "track" ? 2 : 1;
+  if (isSource(device) || position === now || position < first || position > track.devices.length) return null;
   return { type: "device_move", track: { id: track.id }, device: { id: device.id }, position };
 }
 

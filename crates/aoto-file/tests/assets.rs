@@ -42,12 +42,13 @@ fn a_version_9_file_is_saved_back_with_nothing_changed_but_the_version() {
         "launch",
     ] {
         let old = fixture(&format!("v9-{name}.aoto"));
-        let saved = encode(&decode(&old).expect("decode")).expect("encode");
-        let expected = old
-            .trim_end()
-            .replacen("\"version\":9", "\"version\":10", 1);
-        assert_eq!(saved.trim_end(), expected, "{name}");
-        assert_eq!(saved, fixture(&format!("v10-{name}.aoto")), "{name}");
+        let new = fixture(&format!("v10-{name}.aoto"));
+        let expected = old.replacen("\"version\":9", "\"version\":10", 1);
+        assert_eq!(new.trim_end(), expected.trim_end(), "{name}");
+        // あとの版が足す項目は、どちらにも同じように入る。
+        let resaved = |text: &str| encode(&decode(text).expect("decode")).expect("encode");
+        let saved = resaved(&old);
+        assert_eq!(saved, resaved(&new), "{name}");
         assert!(!saved.contains("\"assets\""));
     }
 }
@@ -95,7 +96,7 @@ fn the_history_of_asset_edits_survives_a_save_and_returns_the_same_ids() {
 /// 書き換えられたファイルの表。フォルダの外を指す書き方は、どれも知らない項目か、指紋の形でないもの。
 #[test]
 fn a_hostile_asset_table_is_refused() {
-    let text = fixture("v10-assets.aoto");
+    let text = fixture("v11-assets.aoto");
     let asset = "/payload/project/assets/0";
     for (key, value) in [
         ("path", json!("../../secret.wav")),

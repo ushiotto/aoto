@@ -3,6 +3,7 @@ import type { Action } from "../logic/action";
 import { keyArea } from "../logic/keyFocus";
 import { activeSlots } from "../logic/launch";
 import type { Slot } from "../logic/slots";
+import { membersOf } from "../logic/trackEdit";
 import type { TrackId, View } from "../types";
 import { SceneColumn } from "./SceneColumn";
 import { TrackColumn } from "./TrackColumn";
@@ -33,6 +34,7 @@ export function SessionGrid({ view, selected, meters, chain, run, select, showCh
             track={track}
             scenes={project.scenes}
             number={ti + 1}
+            members={membersOf(project.tracks, track)}
             active={activeSlots(view, track)}
             moving={view.playhead.rolling}
             selected={selected}

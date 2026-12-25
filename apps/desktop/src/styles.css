@@ -652,6 +652,8 @@ button:active {
 /* トラックを消す前の確認。見出しがそのまま問いに替わる。 */
 .head.confirm {
   justify-content: flex-start;
+  gap: 4px;
+  padding: 0 6px;
   color: var(--on-warn);
   background: var(--warn);
 }
@@ -659,6 +661,9 @@ button:active {
 .head.confirm span {
   flex: 1;
   min-width: 0;
+
+  /* グループでは「Remove with 3?」が、狭い列で 2 行になる。 */
+  line-height: 1.1;
 }
 
 .confirm-choice {
