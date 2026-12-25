@@ -448,9 +448,6 @@ pub struct Left {
     pub modified: Option<std::time::SystemTime>,
 }
 
-/// 復旧用のフォルダの権限: この利用者だけが、読めて、入れる。
-const PRIVATE_FOLDER: u32 = 0o700;
-
 /// フォルダの排他のためのファイルの名前。これがあるフォルダは、aoto が記録のために使ってきたフォルダ。
 const FOLDER_LOCK: &str = ".lock";
 
@@ -484,8 +481,8 @@ impl Folder {
                 .filter(|parent| !parent.as_os_str().is_empty())
                 .unwrap_or(Path::new("."));
             std::fs::create_dir_all(parent).map_err(io)?;
-            let mode = rustix::fs::Mode::from_bits_truncate(PRIVATE_FOLDER.try_into().unwrap_or(0));
-            match rustix::fs::mkdir(path, mode) {
+            // 復旧用のフォルダの権限: この利用者だけが、読めて、書けて、入れる (0700)。作るときから、そうする。
+            match rustix::fs::mkdir(path, rustix::fs::Mode::RWXU) {
                 // 同時に起動した別のアプリが、先に作った。
                 Ok(()) | Err(rustix::io::Errno::EXIST) => {}
                 Err(error) => return Err(io(error.into())),

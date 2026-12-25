@@ -110,6 +110,11 @@ fn read_more(client: &mut BufReader<UnixStream>, mut received: Vec<u8>) -> Reply
                     Reply::Partial(received)
                 };
             }
+            // サーバーが、こちらの送りかけの行を読み残したまま閉じた。OS によっては、切断が「相手が切った」として届く
+            // (Linux)。届いた分の読み取りは、そこで終わり。
+            Err(error) if error.kind() == ErrorKind::ConnectionReset => {
+                return Reply::Closed(received);
+            }
             Err(error) => panic!("応答を読めません: {error}"),
         }
     }

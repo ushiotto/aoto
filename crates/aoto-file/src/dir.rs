@@ -210,6 +210,10 @@ impl AsFd for Dir {
 /// 保証するのは、「この呼び出しが成功を返したなら、OS は装置にキャッシュの書き出しを頼み、装置は済んだと答えた」まで。
 /// 装置がその答えを守るかどうかは、確かめられない。`F_FULLFSYNC` を受けないボリューム (ネットワークの共有など) では、
 /// `fsync` までしかできない: そこでは、装置のキャッシュに残った書き込みは、電源が切れると失われうる。
+///
+/// aoto は macOS のアプリ。ほかの OS (CI がテストを走らせる Linux) には `F_FULLFSYNC` がなく、そこでは `fsync` を呼ぶ
+/// (Linux の `fsync` は、装置のキャッシュの書き出しまで頼む)。
+#[cfg(target_vendor = "apple")]
 pub(crate) fn durable(file: impl AsFd) -> std::io::Result<()> {
     loop {
         match rustix::fs::fcntl_fullfsync(&file) {
@@ -222,10 +226,15 @@ pub(crate) fn durable(file: impl AsFd) -> std::io::Result<()> {
     }
 }
 
-/// `F_FULLFSYNC` を受けないボリュームでの書き出し: OS から装置へ渡すところまで。
+#[cfg(not(target_vendor = "apple"))]
+pub(crate) fn durable(file: impl AsFd) -> std::io::Result<()> {
+    flushed(file)
+}
+
+/// `F_FULLFSYNC` がないところ (それを受けないボリューム、macOS でない OS) での書き出し。
 #[expect(
     clippy::disallowed_methods,
-    reason = "F_FULLFSYNC を受けないボリュームでは、fsync が、できるいちばん強い書き出し"
+    reason = "F_FULLFSYNC がないところでは、fsync が、できるいちばん強い書き出し"
 )]
 fn flushed(file: impl AsFd) -> std::io::Result<()> {
     loop {
