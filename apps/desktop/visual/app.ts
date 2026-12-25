@@ -2,7 +2,8 @@
 import { join } from "node:path";
 import type { Page } from "@playwright/test";
 import { AUDIO_SCRIPTS } from "./scripts/audio";
-import type { Script, Stage } from "./stage";
+import { DIALOG_SCRIPTS } from "./scripts/dialogs";
+import type { DocumentScript, Script, Stage } from "./stage";
 
 const DIST = join(import.meta.dirname, "dist");
 /** サーバーは立てない。この架空の場所への要求に、visual/dist のファイルを返す。 */
@@ -20,16 +21,22 @@ interface Options {
   dirty?: boolean;
   /** 音声の台本 (visual/scripts/audio.ts)。書かなければ、既定の出力で動いている状態。 */
   audio?: keyof typeof AUDIO_SCRIPTS;
+  /** 文書の台本 (visual/scripts/dialogs.ts)。書けば、最初の状態は、この台本のもの (`script`・`path`・`dirty` は使わない)。 */
+  dialogs?: keyof typeof DIALOG_SCRIPTS;
 }
+
+const documentScript = (name: Options["dialogs"]): DocumentScript | undefined =>
+  name === undefined ? undefined : DIALOG_SCRIPTS[name];
 
 /** 台本の最初の状態で画面を開き、描き終わる (プロジェクトが出て、フォントが読み込まれる) まで待つ。 */
 export async function open(
   page: Page,
   script: Script,
-  { path = null, lenient = false, dirty = false, audio = "running" }: Options = {},
+  { path = null, lenient = false, dirty = false, audio = "running", dialogs }: Options = {},
 ) {
+  const scripted = documentScript(dialogs);
   const stage: Stage = {
-    view: {
+    view: scripted?.start ?? {
       document: DOCUMENT,
       sequence: "0",
       project: script.project,
@@ -42,6 +49,7 @@ export async function open(
     audio: AUDIO_SCRIPTS[audio].report,
     audioSteps: AUDIO_SCRIPTS[audio].steps,
     steps: script.steps,
+    documentSteps: scripted?.steps ?? [],
     lenient,
     received: [],
   };

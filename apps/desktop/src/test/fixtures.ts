@@ -14,6 +14,7 @@ import type {
   Note,
   ParamId,
   Project,
+  Recoverable,
   Track,
   View,
 } from "../types";
@@ -127,6 +128,11 @@ export function view(overrides: Partial<View> = {}): View {
     protection: { state: "protected" },
     ...overrides,
   };
+}
+
+/** 前の起動が残した、保存していない作業。 */
+export function recoverable(overrides: Partial<Recoverable> = {}): Recoverable {
+  return { journal: "00000000000000b1.0", path: "/music/song.aoto", current: false, bytes: 100, ...overrides };
 }
 
 /** `track` (ID) が `clip` (ID) を鳴らしている再生の状態。 */

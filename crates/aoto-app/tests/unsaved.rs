@@ -14,7 +14,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Arc;
 
-use aoto_app::{execute_on_file, App, Error, PENDING_LIMIT_BYTES, SYNC_EVERY};
+use aoto_app::{execute_on_file, App, Error, ProtectionWatch, PENDING_LIMIT_BYTES, SYNC_EVERY};
 use aoto_core::{Command, Session};
 use aoto_file::{Belief, Dir, Disk, FileError, Files, Replace};
 use aoto_ipc::{
@@ -1356,4 +1356,92 @@ fn previous_journals_over_the_size_limit_are_reported_oldest_first_and_never_rem
     let view = run(&mut app, &tempo(98.0));
     assert_eq!(view.protection, Protection::Protected);
     assert_eq!(workspace.journals().len(), 3);
+}
+
+// 時間での書き出しだけが失敗すると、依頼への答えが無いので、画面は次の答えまで知らなかった (#87)。
+// 変わったときに 1 度だけ知らせ、同じ状態のあいだは黙っている。
+#[test]
+fn a_change_of_protection_without_a_request_is_told_exactly_once() {
+    let workspace = Workspace::new("watch");
+    let files = Counting::default();
+    let mut app = App::with_recovery_on(
+        Session::demo(),
+        &workspace.recovery(),
+        files.clone(),
+        |_| {},
+    );
+    let mut watch = ProtectionWatch::START;
+    run(&mut app, &tempo(100.0));
+    let shown = run(&mut app, &tempo(101.0));
+    assert_eq!(watch.flush(&mut app), None);
+
+    run(&mut app, &tempo(102.0));
+    files.fail_sync.store(true, Ordering::Relaxed);
+    let change = watch.flush(&mut app).expect("the flush failed");
+    assert!(matches!(&change.protection, Protection::Degraded { .. }));
+    // どの表示のあとのことかが分かる (古い知らせが、あとの表示を上書きしない)。
+    assert_eq!(
+        (change.document, change.sequence),
+        (shown.document, shown.sequence + 1)
+    );
+    for _ in 0..3 {
+        assert_eq!(watch.flush(&mut app), None);
+    }
+
+    files.fail_sync.store(false, Ordering::Relaxed);
+    run(&mut app, &tempo(103.0));
+    let again = watch.flush(&mut app).expect("journalled again");
+    assert_eq!(again.protection, Protection::Protected);
+    assert_eq!(watch.flush(&mut app), None);
+
+    // 弱まり、編集で戻り (その答えには「守られている」と出る)、見張りが見る前に、また時間での書き出しだけが失敗した。
+    // 前に知らせたものと同じ状態でも、画面が見ているのは「守られている」なので、もう 1 度知らせる。
+    files.fail_sync.store(true, Ordering::Relaxed);
+    run(&mut app, &tempo(104.0));
+    assert!(watch.flush(&mut app).is_some());
+    files.fail_sync.store(false, Ordering::Relaxed);
+    let shown = run(&mut app, &tempo(105.0));
+    assert_eq!(shown.protection, Protection::Protected);
+    run(&mut app, &tempo(106.0));
+    files.fail_sync.store(true, Ordering::Relaxed);
+    let change = watch.flush(&mut app).expect("the flush failed again");
+    assert!(matches!(&change.protection, Protection::Degraded { .. }));
+    assert_eq!(watch.flush(&mut app), None);
+}
+
+// 取り戻すかを決めるための目安: いつの作業で、編集がいくつあるか。
+#[test]
+fn unsaved_work_is_listed_with_when_it_was_written_and_how_many_edits_it_holds() {
+    let workspace = Workspace::new("listed");
+    let song = workspace.song();
+    let now = || {
+        let since = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .expect("after 1970");
+        u64::try_from(since.as_millis()).expect("fits")
+    };
+    let before = now();
+    let mut app = workspace.app();
+    run(&mut app, &open(&song));
+    for bpm in [100.0, 101.0, 102.0] {
+        run(&mut app, &tempo(bpm));
+    }
+    drop(app);
+    std::fs::write(
+        workspace.recovery().join("0000000000000000.7.journal"),
+        "not a journal",
+    )
+    .expect("damaged");
+
+    let listed = workspace.app().view().recovery;
+    let [damaged, found] = &listed[..] else {
+        panic!("{listed:?}");
+    };
+    assert_eq!((found.edits, damaged.edits), (Some(3), None));
+    let written = found.modified_ms.expect("a time");
+    // ファイルシステムの時刻は、時計より粗いことがある。
+    assert!(
+        (before.saturating_sub(2000)..=now() + 2000).contains(&written),
+        "{written}"
+    );
 }

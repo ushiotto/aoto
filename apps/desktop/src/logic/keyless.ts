@@ -42,7 +42,33 @@ export const KEYLESS = [
   request("close_save", "保存してから、窓を閉じる", ["save", "quit"], "aoto --live save / aoto --live quit"),
   request("close_discard", "保存しないで、窓を閉じる", ["quit"], "aoto --live quit --discard"),
   request("close_proceed", "通らなかった操作があっても、窓を閉じる", ["quit"], "aoto --live quit"),
+  // ---- 保存の競合と、前の起動が残した作業 (src/logic/conflict.ts、src/logic/recovery.ts) ----
+  request(
+    "conflict_overwrite",
+    "保存の競合で、見せられた版を置き換えて保存する",
+    ["save"],
+    "aoto --live save --overwrite sha256:<HEX>:<BYTES> <PATH>",
+  ),
+  request("conflict_elsewhere", "保存の競合で、別の場所に保存する", ["save"], "aoto --live save <PATH>"),
+  request("conflict_reopen", "保存の競合で、ディスクの版を開き直す", ["open"], "aoto --live open <PATH>"),
+  request(
+    "recovery_recover",
+    "前の起動の、保存していない作業を取り戻す",
+    ["recover"],
+    "aoto --live recover [--force] <JOURNAL>",
+  ),
+  request(
+    "recovery_discard",
+    "前の起動の、保存していない作業を捨てる",
+    ["recovery_discard"],
+    "aoto --live recovery-discard <JOURNAL>",
+  ),
   // ---- 画面だけのボタン ----
+  screenOnly(
+    "recovery_open",
+    "前の起動の、保存していない作業の一覧を出す",
+    "一覧を出すだけで、何も送らない (CLI では show の recovery)",
+  ),
   screenOnly("close_wait", "閉じる前に、操作が終わるのをもう一度待つ", "待つだけで、アプリには何も送らない"),
   screenOnly("roll_octave", "ピアノロールの表示を 1 オクターブ動かす", "見えている範囲を動かすだけで、中身は変えない"),
 ] as const satisfies readonly Operation[];

@@ -170,6 +170,8 @@ fn samples() -> Vec<String> {
         path: path.map(str::to_owned),
         current: false,
         bytes: 0,
+        modified_ms: problem.is_none().then_some(0),
+        edits: problem.is_none().then_some(1),
         problem: problem.map(str::to_owned),
     };
     let answer = |path: Option<&str>, audio: Option<AudioReport>| {

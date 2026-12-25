@@ -1,5 +1,9 @@
 // アプリが依頼を断ったときに、画面がすること。種類 (`Refusal.kind`) だけで決め、文面は読まない。
 import type { FailureKind, FileIdentity, Refusal, View } from "../types";
+import type { Delivery } from "./outbox";
+
+/** アプリのいまの状態を読むのを待つ、いちばん長い時間 (ミリ秒)。 */
+export const READ_WAIT_MS = 5000;
 
 /** 依頼の結果。通れば、そのあとの表示。断られたら、その種類と文。 */
 export type Outcome = { ok: true; view: View } | { ok: false; refusal: Refusal };
@@ -30,8 +34,9 @@ const HANDLING: Readonly<Record<FailureKind, Handling>> = {
   unsaved: { reload: true, notice: "保存していない変更があるので、閉じませんでした" },
   // 終える依頼がもう通っていて、アプリは終わるところ (終えられなければ、また依頼を受ける)。
   quitting: { reload: false, notice: "アプリを終えるところなので、実行していません" },
-  // ファイルが、開いたあとで書き換えられていた。アプリの中の状態は正しいので、読み直さない (選ばせるダイアログは #87)。
-  conflict: { reload: false, notice: "ディスクのファイルが変わっていたので、上書きしませんでした" },
+  // ファイルが、知っている中身と違った (保存の競合、ファイルと合わない前の起動の作業)。アプリの中の状態は正しいので、
+  // 読み直さない。どうするかは、ダイアログで選んでもらう (src/logic/conflict.ts、src/logic/recovery.ts)。
+  conflict: { reload: false, notice: "ディスクのファイルが、知っている中身と違うので、実行しませんでした" },
   locked: { reload: false, notice: "ほかの aoto がファイルを書き換えている最中でした。もう 1 度実行してください" },
   already_done: { reload: true, notice: "もう実行してあります。もう 1 度は実行せずに読み直しました" },
   outcome_unknown: { reload: true, notice: "実行されたか分かりません。もう 1 度は実行せずに読み直しました" },
@@ -50,6 +55,12 @@ export const reloadsAfter = (refusal: Refusal): boolean => HANDLING[refusal.kind
 export function refusalText(refusal: Refusal): string {
   const { notice } = HANDLING[refusal.kind];
   return notice === undefined ? refusal.message : `${notice}: ${refusal.message}`;
+}
+
+/** 依頼が通らなかった理由 (ダイアログに出す)。 */
+export function whyNot(delivery: Delivery): string {
+  if (!delivery.sent) return "前の操作が通らなかったので、送っていません";
+  return delivery.outcome.ok ? "" : refusalText(delivery.outcome.refusal);
 }
 
 const isKind = (value: unknown): value is FailureKind => typeof value === "string" && Object.hasOwn(HANDLING, value);

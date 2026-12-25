@@ -1,28 +1,33 @@
 import { indicatorText, isSilent, stateText, type AudioSeen } from "../logic/audio";
 import { tooltipOf } from "../logic/keyHelp";
-import { protectionNotice, statusLine, statusText, type SessionState } from "../logic/session";
+import { protectionNotice, protectionOf } from "../logic/protection";
+import { recoveryMark } from "../logic/recoveryDialog";
+import { statusLine, statusText, type SessionState } from "../logic/session";
 import { OpButton } from "./OpButton";
 
 interface Props {
   /** 最後の操作と、いまの表示 (保存していない編集が書き留められているかを、ここから読む)。 */
-  status: Pick<SessionState, "last" | "waiting" | "view">;
+  status: Pick<SessionState, "last" | "waiting" | "view" | "told">;
   /** 音声の状態 (まだ読めていなければ、読めなかった理由)。 */
   audio: Pick<AudioSeen, "status" | "statusError">;
   /** 音声の設定の欄を開いているか。 */
   preferences: boolean;
   showPreferences: (open: boolean) => void;
   showShortcuts: (open: boolean) => void;
+  /** 前の起動が残した、保存していない作業の一覧を出す。 */
+  showRecovery: () => void;
 }
 
 /**
  * 下の帯: 最後の操作 (答えを待っているあいだは、その依頼) と同じ意味の CLI コマンドと、その結果。
- * 右の端は、ショートカットの一覧を開くボタンと、音声の状態 (押すと、設定の欄が開く)。
+ * 右の端は、前の起動が残した作業のしるし (あるときだけ。押すと、一覧が出る)、ショートカットの一覧を開くボタンと、音声の状態 (押すと、設定の欄が開く)。
  */
-export function StatusBar({ status, audio, preferences, showPreferences, showShortcuts }: Props) {
+export function StatusBar({ status, audio, preferences, showPreferences, showShortcuts, showRecovery }: Props) {
   const line = statusLine(status);
   const result = statusText(status);
   // 保存していない編集が書き留められていないあいだは、そのことを出し続ける (書き留められていれば、何も出さない)。
-  const unprotected = status.view === null ? null : protectionNotice(status.view.protection);
+  const unprotected = status.view === null ? null : protectionNotice(protectionOf(status.view, status.told));
+  const leftover = recoveryMark(status.view);
   return (
     <footer className="status">
       <span className="label dim">CLI</span>
@@ -30,8 +35,8 @@ export function StatusBar({ status, audio, preferences, showPreferences, showSho
         $ {line}
       </span>
       {unprotected !== null && (
-        <span className="guard fit error" title={`${unprotected.text}: ${unprotected.reason}`}>
-          {unprotected.text}
+        <span className="guard fit error" title={unprotected}>
+          {unprotected}
         </span>
       )}
       <span
@@ -41,6 +46,16 @@ export function StatusBar({ status, audio, preferences, showPreferences, showSho
         {result}
       </span>
       <span className="spacer" />
+      {leftover !== null && (
+        <OpButton
+          operation="recovery_open"
+          className="recovery-mark"
+          title={tooltipOf("recovery_open")}
+          onClick={showRecovery}
+        >
+          {leftover}
+        </OpButton>
+      )}
       <OpButton
         operation="shortcuts"
         className="keys-button"

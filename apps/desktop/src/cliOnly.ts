@@ -17,13 +17,7 @@ export const cliOnly: Partial<Record<Command["type"], string>> = {
  * 画面にまだ操作がなく、CLI からしか送れない依頼 (Request の op: 新規・開く・保存など、Command ではない操作)。
  * 決まりは上と同じ: ここに無い op は、画面のどこかから送られていなければならない。
  */
-/** 前の起動が残した、保存していない作業 (View.recovery) を選ぶ画面が、まだない。 */
-const RECOVERY_UI =
-  "recovery UI arrives with #87 (前の起動が残した作業を取り戻す・捨てるダイアログと、保存の競合のダイアログ)";
-
 export const cliOnlyRequests: Partial<Record<Request["op"], string>> = {
-  recover: RECOVERY_UI,
-  recovery_discard: RECOVERY_UI,
   batch:
     "画面の操作は、どれも Command 1 つで足りている (ドラッグは離したときに 1 つ送り、つまみの連打は gesture でまとまる)。スクリプトから編集をまとめて送るためのもの",
 };

@@ -1,5 +1,5 @@
 // 届いた表示 (View) のうち、どれが新しいか。応答とイベントは、アプリが実行した順に届くとは限らない。
-import type { DocumentId, View } from "../types";
+import type { DocumentId, ProtectionChange, View } from "../types";
 
 /**
  * 文書の名前 (`<出どころ>.<世代>`) の出どころ。アプリの起動 1 回ごとに変わる。
@@ -38,6 +38,17 @@ const SEQUENCE = /^(?:0|[1-9]\d*)$/u;
  * 表示の通し番号。アプリが書く形でなければ null: 空の文字列・符号つき・0 で始まる数・数字でない文字は、番号として読まない
  * (`BigInt("")` は 0 になり、`BigInt("x")` は例外になる。どちらにも頼らない)。番号の読めない表示は、描かない。
  */
-export function sequenceOf(view: View): bigint | null {
+export function sequenceOf(view: Pick<View, "sequence">): bigint | null {
   return SEQUENCE.test(view.sequence) ? BigInt(view.sequence) : null;
+}
+
+/**
+ * 依頼なしの知らせ (`told`) が、表示 `shown` と同じ状態か、それよりあとの状態のものか。出どころ (アプリの起動) が違えば、
+ * 比べられないので、違うものとして扱う。
+ */
+export function isAsNewAs(told: Pick<ProtectionChange, "document" | "sequence">, shown: View): boolean {
+  if (originOf(told.document) !== originOf(shown.document)) return false;
+  const arrived = sequenceOf(told);
+  const drawn = sequenceOf(shown);
+  return arrived !== null && drawn !== null && arrived >= drawn;
 }

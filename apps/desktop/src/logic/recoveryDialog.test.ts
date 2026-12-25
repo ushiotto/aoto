@@ -1,0 +1,111 @@
+import { expect, test } from "vitest";
+import { recoverable, view } from "../test/fixtures";
+import type { RecoveryState } from "./recovery";
+import { formatBytes, formatWhen, recoveryDialog, recoveryMark } from "./recoveryDialog";
+
+const SONG = "/music/song.aoto";
+const WHEN = new Date(2026, 11, 5, 9, 3).getTime();
+const ENTRY = recoverable({ path: SONG, modified_ms: WHEN, edits: 7, bytes: 1536 });
+const BROKEN = recoverable({ journal: "00000000000000b1.2", path: null, problem: "not a journal", bytes: 13 });
+const list = (entries = [ENTRY, BROKEN], unprotected: string | null = null): RecoveryState => ({
+  phase: "list",
+  shelf: { entries, bytes: 1549, unprotected },
+  error: null,
+});
+
+const text = (state: RecoveryState) => recoveryDialog(state)?.lines.join("\n");
+const result = (dropped: boolean) =>
+  recoveryDialog({
+    phase: "recovered",
+    path: null,
+    work: { journal: ENTRY.journal, entries: 1, dropped_last_entry: dropped },
+  })?.lines;
+
+test("sizes and times are readable", () => {
+  expect([0, 1023, 1024, 1536, 5 * 1024 ** 2, 3 * 1024 ** 3, 2048 * 1024 ** 3].map((n) => formatBytes(n))).toEqual([
+    "0 B",
+    "1023 B",
+    "1.0 KiB",
+    "1.5 KiB",
+    "5.0 MiB",
+    "3.0 GiB",
+    "2048.0 GiB",
+  ]);
+  expect(formatWhen(WHEN)).toBe("2026-12-05 09:03");
+});
+
+test("the list says which file, when, how many edits, and the total size", () => {
+  const dialog = recoveryDialog(list());
+  expect(dialog?.lines).toEqual(["2 件、合計 1.5 KiB。取り戻すか捨てるまで、消えません。"]);
+  // 書き留められていないなら、その理由も (片づければ戻ることがある)。
+  expect(recoveryDialog(list([ENTRY], "too much work is left"))?.lines[1]).toBe("too much work is left");
+  expect(dialog?.rows).toEqual([
+    {
+      journal: ENTRY.journal,
+      name: "song.aoto",
+      place: SONG,
+      detail: "最後の編集 2026-12-05 09:03 · 編集 7 件以上 · 1.5 KiB",
+      problem: null,
+      buttons: [
+        { choice: "recover", label: "取り戻す", name: "song.aoto の作業を取り戻す" },
+        { choice: "discard", label: "捨てる…", name: "song.aoto の作業を捨てる" },
+      ],
+    },
+    {
+      journal: BROKEN.journal,
+      name: "読めない記録",
+      place: BROKEN.journal,
+      detail: "13 B",
+      problem: "not a journal",
+      buttons: [{ choice: "discard", label: "捨てる…", name: "読めない記録 の作業を捨てる" }],
+    },
+  ]);
+  expect(recoveryDialog(list([{ ...ENTRY, current: true }]))?.rows[0]?.detail).toMatch(/^いま開いているファイル · /u);
+});
+
+const seen = view({ path: "/music/open.aoto", dirty: true });
+test("a choice that loses something is never the default, and Escape always loses nothing", () => {
+  const states: RecoveryState[] = [
+    list(),
+    { phase: "unsaved", entry: ENTRY, seen },
+    { phase: "mismatch", entry: ENTRY, seen },
+    { phase: "discard", entry: ENTRY },
+    { phase: "recovered", path: SONG, work: null },
+  ];
+  for (const state of states) {
+    const dialog = recoveryDialog(state);
+    const primary = dialog?.buttons.filter((button) => button.primary).map(({ choice }) => choice);
+    expect(primary).toEqual([dialog?.escape]);
+    expect(["later", "back", "done"]).toContain(primary?.[0]);
+  }
+});
+
+test("each question says what would be lost or what does not match", () => {
+  expect(text({ phase: "unsaved", entry: ENTRY, seen })).toContain("保存していない編集は失われます");
+  const mismatch = text({ phase: "mismatch", entry: ENTRY, seen });
+  expect(mismatch).toContain(`${SONG} は、この作業を始めたあとで書き換えられたか、消えています。`);
+  expect(mismatch).toContain("保存していない編集は失われます");
+  expect(text({ phase: "mismatch", entry: ENTRY, seen: { ...seen, dirty: false } })).not.toContain("失われます");
+  expect(text({ phase: "discard", entry: ENTRY })).toContain("元に戻せません");
+});
+
+test("the result says when the last edit may be missing", () => {
+  expect(result(false)).toEqual([
+    "保存していなかったプロジェクト を開いています。まだ保存していません。",
+    `記録 ${ENTRY.journal} から、編集 2 件以上を戻しました。`,
+  ]);
+  expect(result(true)?.[2]).toContain("落ちる直前の編集 1 つ");
+});
+
+test("nothing is shown when idle, and nothing can be chosen while the answer is awaited", () => {
+  expect(recoveryDialog({ phase: "idle" })).toBeNull();
+  for (const doing of ["reading", "recovering", "discarding"] as const) {
+    expect(recoveryDialog({ phase: "working", doing })).toMatchObject({ buttons: [], escape: null });
+  }
+});
+
+test("the status bar marks work that is left", () => {
+  expect(recoveryMark(null)).toBeNull();
+  expect(recoveryMark(view())).toBeNull();
+  expect(recoveryMark(view({ recovery: [ENTRY, BROKEN] }))).toBe("未保存の作業 2 件");
+});

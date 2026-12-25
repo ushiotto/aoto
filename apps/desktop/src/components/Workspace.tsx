@@ -1,4 +1,5 @@
 import type { Session } from "../hooks/useSession";
+import { isModal } from "../logic/dialogs";
 import type { View } from "../types";
 import { Overlays } from "./Overlays";
 import { PianoRoll } from "./PianoRoll";
@@ -14,14 +15,14 @@ interface Props {
 
 /**
  * 1 つの文書の画面: 上の帯、トラックとシーンのマス目、ピアノロール、下の帯。その上に重ねて、ダイアログ
- * (窓を閉じる確認、ショートカットの一覧)。ダイアログが出ているあいだ、うしろの画面は操作できない (`inert`)。
+ * (窓を閉じる確認、保存の競合、前の起動が残した作業、ショートカットの一覧)。ダイアログが出ているあいだ、うしろの画面は操作できない (`inert`)。
  */
 export function Workspace({ view, session }: Props) {
   const { selected, run, runFile, select, sound: audio } = session;
   const { project } = view;
   return (
     <>
-      <div className="app" inert={session.closing.phase !== "idle" || session.shortcuts}>
+      <div className="app" inert={isModal(session)}>
         <TopBar view={view} run={run} runFile={runFile} />
 
         <SessionGrid view={view} selected={selected} run={run} select={select} />
@@ -45,6 +46,7 @@ export function Workspace({ view, session }: Props) {
           preferences={session.preferences}
           showPreferences={audio.show}
           showShortcuts={session.showShortcuts}
+          showRecovery={session.recoveries.open}
         />
       </div>
       <Overlays session={session} />

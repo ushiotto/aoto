@@ -612,22 +612,52 @@ pub struct Recovered {
     pub torn: bool,
 }
 
-/// 記録の先頭の行だけを読む: どの文書の記録か。
+/// 記録を当て直さずに分かること: どの文書の記録で、編集の行がいくつあるか。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Outline {
+    pub origin: Origin,
+    /// 書き終わっている編集の行の数。行の中身は確かめていない (確かめるのは [`read`])。
+    pub entries: u64,
+}
+
+/// 記録の先頭の行を読み、編集の行を数える。記録を始めたときのセッション (大きいことがある) は、読まずに飛ばす。
 ///
 /// # Errors
 ///
 /// 読めないとき、aoto の記録でないとき、いまの aoto より新しい版のとき。
-pub fn origin(path: &Path) -> Result<Origin, JournalError> {
-    use std::io::{BufRead, Read};
-    let file = File::open(path).map_err(JournalError::io(path))?;
+pub fn outline(path: &Path) -> Result<Outline, JournalError> {
+    use std::io::{BufRead, BufReader, Read, Seek, SeekFrom};
+    let io = || JournalError::io(path);
+    let mut file = File::open(path).map_err(io())?;
     let mut first = Vec::new();
-    std::io::BufReader::new(file.take(HEADER_BYTES))
+    BufReader::new((&mut file).take(HEADER_BYTES))
         .read_until(b'\n', &mut first)
-        .map_err(JournalError::io(path))?;
+        .map_err(io())?;
     if first.pop() != Some(b'\n') {
         return Err(JournalError::damaged(path, "the first line is cut short"));
     }
-    Ok(header(path, &first)?.origin)
+    let header = header(path, &first)?;
+    // 編集の行が始まるのは、先頭の行とセッションと、それぞれの改行のあと。
+    let log = (first.len() as u64)
+        .saturating_add(header.snapshot.bytes())
+        .saturating_add(2);
+    file.seek(SeekFrom::Start(log)).map_err(io())?;
+    let mut rest = BufReader::new(file);
+    let mut entries = 0_u64;
+    loop {
+        let read = rest.fill_buf().map_err(io())?;
+        if read.is_empty() {
+            break;
+        }
+        let ends = read.split(|byte| *byte == b'\n').count().saturating_sub(1);
+        entries = entries.saturating_add(ends as u64);
+        let read = read.len();
+        rest.consume(read);
+    }
+    Ok(Outline {
+        origin: header.origin,
+        entries,
+    })
 }
 
 fn header(path: &Path, first: &[u8]) -> Result<Header, JournalError> {

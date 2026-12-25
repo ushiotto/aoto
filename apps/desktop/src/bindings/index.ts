@@ -43,6 +43,7 @@ export type { Playing } from "./Playing";
 export type { Project } from "./Project";
 export type { ProjectView } from "./ProjectView";
 export type { Protection } from "./Protection";
+export type { ProtectionChange } from "./ProtectionChange";
 export type { Range } from "./Range";
 export type { RateChoice } from "./RateChoice";
 export type { Recoverable } from "./Recoverable";

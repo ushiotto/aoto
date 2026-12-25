@@ -13,7 +13,9 @@
 use std::path::{Path, PathBuf};
 
 use aoto_core::Session;
-use aoto_file::recovery::{self, Entry, Folder, Journal, JournalError, Origin, LOG_LIMIT_BYTES};
+use aoto_file::recovery::{
+    self, Entry, Folder, Journal, JournalError, Origin, Outline, LOG_LIMIT_BYTES,
+};
 use aoto_file::Files;
 use aoto_ipc::{DocumentId, Protection, Recoverable};
 
@@ -43,8 +45,8 @@ struct Pending {
     file: PathBuf,
     bytes: u64,
     modified: Option<std::time::SystemTime>,
-    /// どの文書の記録か。先頭の行が読めなければ、その理由。
-    origin: Result<Origin, String>,
+    /// どの文書の記録で、編集の行がいくつあるか。先頭の行が読めなければ、その理由。
+    outline: Result<Outline, String>,
 }
 
 /// 復旧用の記録のフォルダと、その中の記録。
@@ -85,13 +87,13 @@ impl Recovery {
                 .file_stem()
                 .and_then(|stem| stem.to_str()?.parse::<DocumentId>().ok());
             if let Some(journal) = journal {
-                let origin = recovery::origin(&file).map_err(|error| error.to_string());
+                let outline = recovery::outline(&file).map_err(|error| error.to_string());
                 pending.push(Pending {
                     journal,
                     file,
                     bytes: left.bytes,
                     modified: left.modified,
-                    origin,
+                    outline,
                 });
             }
         }
@@ -116,7 +118,8 @@ impl Recovery {
         self.pending
             .iter()
             .map(|pending| {
-                let path = pending.origin.as_ref().ok().map(|origin| &origin.path);
+                let outline = pending.outline.as_ref();
+                let path = outline.ok().map(|outline| &outline.origin.path);
                 Recoverable {
                     journal: pending.journal,
                     path: path
@@ -124,7 +127,15 @@ impl Recovery {
                         .map(|path| path.to_string_lossy().into_owned()),
                     current: path.is_some_and(|path| path.as_deref() == current),
                     bytes: pending.bytes,
-                    problem: pending.origin.as_ref().err().cloned(),
+                    modified_ms: pending.modified.and_then(|modified| {
+                        let since = modified.duration_since(std::time::UNIX_EPOCH).ok()?;
+                        u64::try_from(since.as_millis()).ok()
+                    }),
+                    // 記録は、編集が 1 つ通ったあとの状態から始まる。その 1 つは、行にはならない。
+                    edits: outline
+                        .ok()
+                        .map(|outline| outline.entries.saturating_add(1)),
+                    problem: outline.err().cloned(),
                 }
             })
             .collect()
@@ -143,14 +154,14 @@ impl Recovery {
         let oldest = self.pending.iter().min_by_key(|pending| pending.modified)?;
         (total > PENDING_LIMIT_BYTES).then(|| {
             format!(
-                "{}: unsaved work from previous runs takes {total} bytes, more than the limit of \
+                "unsaved work from previous runs takes {total} bytes, more than the limit of \
                  {PENDING_LIMIT_BYTES} bytes, so new edits are not being journalled. Nothing was removed. \
                  Recover or discard previous work, the oldest first: {} \
-                 (`aoto --live recover {}` / `aoto --live recovery-discard {}`)",
-                self.folder.path().display(),
+                 (`aoto --live recover {}` / `aoto --live recovery-discard {}`). The journals are in {}",
                 oldest.journal,
                 oldest.journal,
-                oldest.journal
+                oldest.journal,
+                self.folder.path().display()
             )
         })
     }

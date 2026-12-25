@@ -1,12 +1,17 @@
 import { useEffect, useEffectEvent } from "react";
-import { onExternalChange } from "../api";
-import type { ExternalChange } from "../types";
+import { onExternalChange, onProtectionChanged } from "../api";
+import type { ExternalChange, ProtectionChange } from "../types";
+
+/** 購読できなかったときの、購読解除。 */
+const nothing = () => {};
 
 interface Handlers {
   /** いまの状態を読む。 */
   load: () => void;
   /** CLI など、画面の外から来た変更。 */
   onExternal: (change: ExternalChange) => void;
+  /** 依頼なしで、守りの状態が変わった。 */
+  onProtection: (change: ProtectionChange) => void;
 }
 
 /**
@@ -19,12 +24,19 @@ interface Handlers {
 export function useViewSync(handlers: Handlers): void {
   const load = useEffectEvent(handlers.load);
   const onExternal = useEffectEvent(handlers.onExternal);
+  const onProtection = useEffectEvent(handlers.onProtection);
   useEffect(() => {
     let unmounted = false;
     let stop = () => {};
     const start = async () => {
       // 購読できなくても、いまの状態は読む (画面の外からの変更が届かないだけで、画面は使える)。
-      stop = await onExternalChange(onExternal).catch(() => stop);
+      const stops = await Promise.all([
+        onExternalChange(onExternal).catch(() => nothing),
+        onProtectionChanged(onProtection).catch(() => nothing),
+      ]);
+      stop = () => {
+        for (const each of stops) each();
+      };
       if (unmounted) stop();
       else load();
     };
