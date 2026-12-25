@@ -12,7 +12,7 @@
 //! - **エフェクトの状態の置き場 ([`crate::chain`] の「置き場は、制御側が、要るぶんだけ確保する」)。** 計画のデバイスと
 //!   ちょうど同じだけのまっさらな置き場で、鳴らすエンジンが 1 度だけ受け取る。
 //! - **トラックのストリップと、マスターの音量 ([`crate::strip`])。** ミュートとソロは、聞こえるかどうかの 1 つに決めてある。
-//! - **鳴らしているクリップ ([`ClipPlan`])。** 止まっているトラックにはない。ノートの位置は tick にして並べてあり、
+//! - **起動と停止の依頼 ([`crate::launch`]) と、それが鳴らすクリップ ([`ClipPlan`])。**ノートの位置は tick にして並べてあり、
 //!   索引がついている。ID を引くのも、浮動小数の拍を tick にするのも、作るときに済んでいる。
 //!
 //! [`crate::Engine::render`] は、これだけを読む (`Project` も `Runtime` も見ない)。
@@ -49,8 +49,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 
 use aoto_core::{
-    Beats, Bpm, Clip, ClipId, Generation, Instrument, Note, NoteId, Project, Runtime, SampleRate,
-    TrackId, MAX_NOTES_PER_CLIP, MAX_TRACKS,
+    Beats, Bpm, Clip, ClipId, Generation, Instrument, LaunchAction, LaunchQuantize, Note, NoteId,
+    Project, Runtime, SampleRate, TrackId, MAX_NOTES_PER_CLIP, MAX_TRACKS,
 };
 
 use crate::chain::{Chain, DevicePlan, Racks, MAX_EFFECTS};
@@ -405,7 +405,8 @@ pub(crate) fn between<'a>(
     ids.get(first..last).unwrap_or_default()
 }
 
-/// 鳴らしているクリップ 1 つの、準備済みのノート。頭 (拍 0) から回り続けているものとして鳴らす。
+/// 鳴らしているクリップ 1 つの、準備済みのノート。拍 0 (クリップの頭) から回り続けているものとして引く。
+/// 頭が曲のどこにあるかは、引く側が持つ ([`crate::launch`])。
 ///
 /// 索引は、1 フレームに必ず入る tick 数 ([`Timeline::whole_ticks_per_frame`]) でノートを分けて作る。
 /// 作ったときと分かれ方が違う時計 (テンポやサンプルレートが違う) では引けない ([`fits`](Self::fits))。
@@ -584,7 +585,7 @@ impl ClipPlan {
     }
 }
 
-/// トラック 1 つの音源と、エフェクトの並び、鳴らしているクリップ。
+/// トラック 1 つの音源と、エフェクトの並び、起動の依頼。
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct TrackPlan {
     pub(crate) id: TrackId,
@@ -592,10 +593,38 @@ pub(crate) struct TrackPlan {
     /// 音源のあとに並ぶエフェクト (チェーンの順。[`MAX_EFFECTS`] 個まで)。
     pub(crate) effects: Vec<DevicePlan>,
     pub(crate) strip: StripPlan,
-    /// 鳴らしているクリップ。止まっていれば `None`。
-    pub(crate) clip: Option<Arc<ClipPlan>>,
-    /// 起動の世代 (`aoto_core::Playing::launch`)。止まっていれば 0。前に見た世代と違えば、起動し直されている。
+    /// 鳴らすことになっている起動の世代 (`aoto_core::Runtime::launch_of`)。書き出しは、これを鳴らす。
+    pub(crate) standing: Option<u64>,
+    /// 起動と停止の依頼 (世代の順)。いま鳴っているものの依頼も入っている ([`crate::launch`])。
+    pub(crate) launches: Vec<PlannedLaunch>,
+}
+
+impl TrackPlan {
+    /// 世代が `launch` の依頼。
+    pub(crate) fn find(&self, launch: u64) -> Option<&PlannedLaunch> {
+        self.launches.iter().find(|entry| entry.launch == launch)
+    }
+}
+
+/// 計画の中の、起動か停止の依頼 1 つ (`aoto_core::LaunchRequest`)。
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct PlannedLaunch {
     pub(crate) launch: u64,
+    pub(crate) deed: Deed,
+    pub(crate) quantize: LaunchQuantize,
+    /// 依頼したときの、頭出しの世代。
+    pub(crate) seeks: u64,
+}
+
+/// 依頼の中身 (`aoto_core::LaunchAction`)。
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) enum Deed {
+    Start(Arc<ClipPlan>),
+    Stop,
+    /// この世代の起動を取り下げる。
+    Withdraw(u64),
+    Cancelled,
+    Cut,
 }
 
 /// 音声スレッドに渡す、ある時点の演奏の計画。中身はモジュール先頭のコメント。
@@ -610,6 +639,8 @@ pub struct RenderPlan {
     transport: TransportPlan,
     /// マスターの音量 (dB)。
     master_db: f32,
+    /// 入っている依頼の世代の、いちばん大きいもの (`aoto_core::Runtime::launches`)。
+    launches: u64,
     tracks: Vec<TrackPlan>,
     /// エフェクトの置き場。鳴らすエンジンが、1 度だけ受け取る ([`crate::chain`])。
     racks: Racks,
@@ -635,6 +666,7 @@ impl Clone for RenderPlan {
             bpm: self.bpm,
             transport: self.transport,
             master_db: self.master_db,
+            launches: self.launches,
             tracks: self.tracks.clone(),
             racks: racks(&self.tracks, self.rate),
         }
@@ -679,15 +711,17 @@ impl PartialEq for RenderPlan {
             bpm,
             transport,
             master_db,
+            launches,
             tracks,
             racks: _,
         } = self;
-        (generation, rate, bpm, transport, tracks)
+        (generation, rate, bpm, transport, launches, tracks)
             == (
                 &other.generation,
                 &other.rate,
                 &other.bpm,
                 &other.transport,
+                &other.launches,
                 &other.tracks,
             )
             && master_db.to_bits() == other.master_db.to_bits()
@@ -750,6 +784,17 @@ impl RenderPlan {
             click_gain: self.transport.click_gain,
             ..TransportPlan::PLAYING
         };
+        // 鳴らすことになっているものだけを、はじめから鳴っていたものとして鳴らす (境界を待っていても、待たない)。
+        for track in &mut self.tracks {
+            let standing = track.standing;
+            track
+                .launches
+                .retain(|entry| Some(entry.launch) == standing);
+            for entry in &mut track.launches {
+                entry.quantize = LaunchQuantize::None;
+                entry.seeks = 0;
+            }
+        }
         self
     }
 
@@ -757,9 +802,17 @@ impl RenderPlan {
         self.master_db
     }
 
-    /// 鳴らしているクリップ (トラックの並び順)。
+    /// 起動の依頼が指すクリップ (トラックの並び順、依頼の順)。
     pub fn clips(&self) -> impl Iterator<Item = &ClipPlan> {
-        self.tracks.iter().filter_map(|track| track.clip.as_deref())
+        let launches = self.tracks.iter().flat_map(|track| &track.launches);
+        launches.filter_map(|entry| match &entry.deed {
+            Deed::Start(clip) => Some(&**clip),
+            Deed::Stop | Deed::Withdraw(_) | Deed::Cancelled | Deed::Cut => None,
+        })
+    }
+
+    pub(crate) const fn launches(&self) -> u64 {
+        self.launches
     }
 
     pub(crate) const fn racks(&self) -> &Racks {
@@ -872,13 +925,31 @@ impl Planner {
                     pan: track.strip.pan,
                     audible: track.strip.is_audible(any_solo),
                 },
-                clip: runtime.playing_clip(track).map(|clip| {
-                    let mut entry = self.take(clip);
-                    let index = entry.index(clip, frame_ticks);
-                    kept.push(entry);
-                    index
-                }),
-                launch: runtime.launch_of(track.id).unwrap_or(0),
+                standing: runtime.launch_of(track.id),
+                launches: runtime
+                    .requests_of(track.id)
+                    .iter()
+                    .map(|request| {
+                        let clip = match request.action {
+                            LaunchAction::Start { clip } => {
+                                track.clips.iter().flatten().find(|own| own.id == clip)
+                            }
+                            _ => None,
+                        };
+                        let index = clip.map(|clip| {
+                            let mut entry = self.take(clip, &mut kept);
+                            let index = entry.index(clip, frame_ticks);
+                            kept.push(entry);
+                            index
+                        });
+                        PlannedLaunch {
+                            launch: request.launch,
+                            deed: crate::launch::deed(request.action, index),
+                            quantize: request.quantize,
+                            seeks: request.seeks,
+                        }
+                    })
+                    .collect(),
             })
             .collect();
         let settings = &project.transport;
@@ -891,6 +962,7 @@ impl Planner {
             seeks: state.seeks(),
             stops: state.stops(),
             counted_in: state.counted_in(),
+            align: state.align().grid(),
             loop_range: settings.loop_range.active(),
             signature: settings.time_signature,
             click: settings.metronome.enabled,
@@ -905,15 +977,21 @@ impl Planner {
             bpm,
             transport,
             master_db: project.master.volume_db,
+            launches: runtime.launches(),
             racks: racks(&tracks, self.rate),
             tracks,
         }
     }
 
-    /// `clip` の索引の控えを取り出す。なければ、空の控えを作る。
-    fn take(&mut self, clip: &Clip) -> Kept {
-        match self.kept.iter().position(|kept| kept.is_of(clip)) {
-            Some(position) => self.kept.swap_remove(position),
+    /// `clip` の索引の控えを取り出す。いま作っている計画で、もう使っていれば (同じクリップの依頼が 2 つ以上ある)
+    /// `used` から、そうでなければ前の計画のものから。なければ、空の控えを作る。
+    fn take(&mut self, clip: &Clip, used: &mut Vec<Kept>) -> Kept {
+        let find = |all: &mut Vec<Kept>| {
+            let position = all.iter().position(|kept| kept.is_of(clip))?;
+            Some(all.swap_remove(position))
+        };
+        match find(used).or_else(|| find(&mut self.kept)) {
+            Some(kept) => kept,
             None => Kept {
                 clip: clip.id,
                 notes: Arc::clone(&clip.notes),

@@ -94,7 +94,10 @@ fn a_crash_between_any_two_steps_leaves_a_project_that_opens_with_its_assets() {
         let workspace = Workspace::new("crash");
         let (song, copy) = (workspace.at("song.aoto"), workspace.at("copy.aoto"));
         let left = Arc::new(AtomicUsize::new(usize::MAX));
-        let mut app = workspace.app_on(Dying { left: left.clone() });
+        let mut app = workspace.app_on(Dying {
+            left: left.clone(),
+            ..Dying::default()
+        });
         left.store(at, Ordering::SeqCst);
         let steps = [
             import(workspace.at("kick.wav")),

@@ -45,6 +45,17 @@ export const FILE_EXAMPLES: Request[] = [
   { op: "quit", discard: true, ...SEEN },
 ];
 
+/** 停止と、起動の設定 (曲のものと、クリップのもの)。 */
+export const LAUNCH_EXAMPLES: Command[] = [
+  { type: "track_stop_now", track: { id: 7 } },
+  // 起動の設定。
+  { type: "launch_set_quantize", quantize: "two_bars" },
+  { type: "launch_set_empty_slots", empty_slots: "leave" },
+  { type: "clip_set_launch_mode", track: 1, scene: { clip: 9 }, mode: "toggle" },
+  { type: "clip_set_launch_quantize", track: { id: 7 }, scene: { clip: 9 }, quantize: "quarter" },
+  { type: "clip_set_launch_quantize", track: 1, scene: 2, quantize: null },
+];
+
 /** トランスポートの Command の例 (src/logic/cli.test.ts の COMMANDS に入る)。 */
 export const TRANSPORT_EXAMPLES: Command[] = [
   // トランスポート。位置は、拍か、小節:拍:tick。負の音量は `--` のうしろ。

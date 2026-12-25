@@ -289,11 +289,12 @@ impl AssetFolder {
     /// `content` が、隔離に移してあるか。
     #[must_use]
     pub fn is_quarantined(&self, content: &Identity) -> bool {
-        let name = asset_file_name(content);
+        let name = OsString::from(asset_file_name(content));
         let batches = self.open().ok().flatten();
-        let batches = batches.and_then(|dir| quarantine::listed(&dir).ok());
-        let mut files = batches.iter().flatten().flat_map(|batch| &batch.files);
-        files.any(|file| file.name == name)
+        let batches = batches.and_then(|dir| quarantine::batches(&dir).ok());
+        let whole = Some((true, content.bytes()));
+        let mut batches = batches.iter().flatten();
+        batches.any(|batch| matches!(batch.dir.length_of(&name), Ok(found) if found == whole))
     }
 
     /// `contents` の状態を、同じ順で返す。フォルダは 1 度だけ開き、同じ中身は 1 度だけ読む。
@@ -309,11 +310,7 @@ impl AssetFolder {
             Ok(None) => AssetCheck::Missing,
             Err(_) => AssetCheck::Unreadable,
         };
-        let mut known = std::collections::BTreeMap::new();
-        let contents = contents.into_iter();
-        contents
-            .map(|content| *known.entry(*content).or_insert_with(|| one(content)))
-            .collect()
+        once_each(contents, one)
     }
 }
 
@@ -334,6 +331,18 @@ fn check_one(dir: &Dir, content: &Identity, depth: Depth) -> std::io::Result<Ass
     } else {
         AssetCheck::Changed
     })
+}
+
+/// `contents` の答えを、同じ順で返す。同じ中身のことは、1 度だけきく。
+fn once_each<'a>(
+    contents: impl IntoIterator<Item = &'a Identity>,
+    mut ask: impl FnMut(&Identity) -> AssetCheck,
+) -> Vec<AssetCheck> {
+    let mut known = std::collections::BTreeMap::new();
+    let contents = contents.into_iter();
+    contents
+        .map(|content| *known.entry(*content).or_insert_with(|| ask(content)))
+        .collect()
 }
 
 /// 開いたファイルの中身が `content` か。長さが違えば読まず、合っていても、長さの 1 つ先で読むのをやめる。
@@ -430,13 +439,23 @@ impl Held {
             .dir
             .as_ref()
             .ok_or_else(|| refuse(problem.unwrap_or("it cannot be opened")))?;
-        match dir.claim() {
-            Ok(Taken::Yes) => Ok(Exclusive(dir)),
-            Ok(Taken::Busy) => Err(refuse(
-                "another aoto has this project open, and may use files that this one cannot see. Close it there first",
-            )),
-            Err(error) => Err(refuse(&cannot_lock(&error))),
+        match why_not_alone(dir.claim()) {
+            None => Ok(Exclusive(dir)),
+            Some(why) => Err(refuse(&why)),
         }
+    }
+}
+
+/// 独り占めを試した結果 `taken` から、独り占めできたと言えない理由。
+fn why_not_alone(taken: std::io::Result<Taken>) -> Option<String> {
+    match taken {
+        Ok(Taken::Yes) => None,
+        Ok(Taken::Busy) => Some(
+            "another aoto has this project open, and may use files that this one cannot see. \
+             Close it there first"
+                .to_owned(),
+        ),
+        Err(error) => Some(cannot_lock(&error)),
     }
 }
 
@@ -1037,7 +1056,7 @@ pub fn purge<E: From<FileError>>(
     if !unused.is_empty() {
         let admitted = quarantine::admit(files, dir, &unused, "nothing used it").map_err(io())?;
         left.extend(admitted.left);
-        done.moved_to = Some(admitted.folder).filter(|_| !admitted.moved.is_empty());
+        done.moved_to = (!admitted.moved.is_empty()).then_some(admitted.folder);
         done.files = admitted.moved;
     }
     done.left = left;
@@ -1164,4 +1183,38 @@ pub fn retire(
         quarantine::expire(files, &dir, keep).map_err(io())?;
     }
     removal::emptied_folder(&folder.parent, &folder.name, &dir).map_err(io())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::identity::Identify as _;
+
+    #[test]
+    fn the_same_content_is_read_once_however_many_references_it_has() {
+        let (a, b) = (Identity::of(b"a"), Identity::of(b"b"));
+        let mut read = Vec::new();
+        let states = once_each([&a, &b, &a, &a, &b], |content| {
+            read.push(*content);
+            if *content == a {
+                AssetCheck::Ok
+            } else {
+                AssetCheck::Changed
+            }
+        });
+        let (ok, changed) = (AssetCheck::Ok, AssetCheck::Changed);
+        assert_eq!(states, [ok, changed, ok, ok, changed]);
+        assert_eq!(read, [a, b]);
+    }
+
+    /// 排他できないファイルシステムでは、ほかの誰かが使っていても分からない。独り占めできたことにしない。
+    #[test]
+    fn a_folder_that_cannot_be_locked_is_never_taken_for_free() {
+        assert_eq!(why_not_alone(Ok(Taken::Yes)), None);
+        let busy = why_not_alone(Ok(Taken::Busy)).expect("a reason");
+        assert!(busy.contains("another aoto"), "{busy}");
+        let unsupported = why_not_alone(Err(std::io::ErrorKind::Unsupported.into()));
+        let unsupported = unsupported.expect("a reason");
+        assert!(unsupported.contains("cannot lock"), "{unsupported}");
+    }
 }

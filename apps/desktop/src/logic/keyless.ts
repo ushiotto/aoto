@@ -19,14 +19,26 @@ export const KEYLESS = [
   // ---- キーが値を決められない操作 (対象や値は、押したボタン・ポインターの位置で決まる) ----
   pointer(
     "slot_click",
-    "クリップを鳴らして開く / 空のスロットで止める・クリップを作る",
-    ["clip_launch", "track_stop", "clip_set"],
+    "クリップを起動して開く / 空のスロットで止める (もう一度で、いますぐ)",
+    ["clip_launch", "track_stop", "track_stop_now"],
     TAB_THEN_ENTER,
   ),
   pointer("scene_launch", "シーンを鳴らす", ["scene_launch"], TAB_THEN_ENTER),
   pointer("track_rename", "トラックの名前を変える", ["track_rename"], "トラック名へ Tab で移り、Enter か F2"),
   pointer("track_remove", "トラックを消す", ["track_remove"], TAB_THEN_ENTER),
   pointer("device_param", "音作りの値を変える (音源、歪み、フィルター、音量)", ["device_set_param"], TAB_THEN_ENTER),
+  pointer(
+    "launch_settings",
+    "起動が待つ境界と、シーンの空きスロットの扱いを選ぶ",
+    ["launch_set_quantize", "launch_set_empty_slots"],
+    "帯の選択欄へ Tab で移り、矢印で選ぶ",
+  ),
+  pointer(
+    "clip_launch_settings",
+    "クリップごとの境界と、鳴っているときの起動の動きを選ぶ",
+    ["clip_set_launch_quantize", "clip_set_launch_mode"],
+    "ピアノロールの選択欄へ Tab で移り、矢印で選ぶ",
+  ),
   pointer("loop_range", "ループの範囲を変える", ["loop_set"], "範囲の入力欄へ Tab で移り、書いて Enter"),
   pointer("track_mix", "トラックの音量とパンを変える", ["track_set_mix"], TAB_THEN_ENTER),
   pointer("track_mute", "トラックをミュートする・戻す", ["track_set_mute"], TAB_THEN_ENTER),

@@ -214,3 +214,23 @@ fn the_strategies_generate_every_request_in_every_class() {
         )));
     }
 }
+
+/// テストのスレッドのスタックは 2 MiB。その半分で作れれば、依頼の種類が増えても、使う側のテストは溢れない。
+/// (溢れると、このテストの名前を添えてプロセスごと止まる。`any_request` の `boxed` を見る。)
+#[test]
+fn requests_are_generated_well_within_a_test_thread_s_stack() {
+    let generate = || {
+        let steps = prop::collection::vec((0usize..3, any_request(paths())), 24);
+        let mut runner = TestRunner::deterministic();
+        steps
+            .new_tree(&mut runner)
+            .expect("generate")
+            .current()
+            .len()
+    };
+    let thread = std::thread::Builder::new()
+        .name("requests_are_generated_well_within_a_test_thread_s_stack".to_owned())
+        .stack_size(1 << 20);
+    let made = thread.spawn(generate).expect("spawn").join();
+    assert_eq!(made.expect("generated"), 24);
+}

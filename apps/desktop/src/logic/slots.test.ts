@@ -1,6 +1,6 @@
 import { expect, test } from "vitest";
-import { clip, playing, project, runtime, track } from "../test/fixtures";
-import { clipClick, isSelected, openClip, playingClip, slotsOf } from "./slots";
+import { clip, project, slotState, track } from "../test/fixtures";
+import { clipClick, creatable, createClip, isSelected, openClip, slotsOf } from "./slots";
 
 const INTRO = { id: 1, name: "Intro" };
 const DROP = { id: 2, name: "Drop" };
@@ -13,16 +13,50 @@ test("a track's slots follow the scenes, each with its scene, its clip and the n
   expect(slotsOf(BASS, [])).toEqual([]);
 });
 
-test("clicking a slot launches a clip, stops a playing track, or creates a clip, all by id", () => {
-  expect(clipClick(BASS, RIFF, null)).toEqual({
+test("one press on a slot launches a clip or stops a track, by id, and never creates one", () => {
+  expect(clipClick(BASS, RIFF, [])).toEqual({
     command: { type: "clip_launch", track: { id: 10 }, scene: { clip: 50 } },
     select: true,
   });
-  expect(clipClick(BASS, EMPTY, 50)).toEqual({ command: { type: "track_stop", track: { id: 10 } }, select: false });
-  expect(clipClick(BASS, EMPTY, null)).toEqual({
-    command: { type: "clip_set", track: { id: 10 }, scene: { id: 2 }, name: "Clip 2" },
-    select: true,
+  for (const active of [
+    [slotState(10, 50)],
+    [slotState(10, 50, "queued")],
+    [slotState(10, 50, "stopping"), slotState(10, 51, "queued")],
+  ]) {
+    expect(clipClick(BASS, EMPTY, active)).toEqual({
+      command: { type: "track_stop", track: { id: 10 } },
+      select: false,
+    });
+  }
+  // もう止まるのを待っている: 2 度めは、いますぐ。
+  expect(clipClick(BASS, EMPTY, [slotState(10, 50, "stopping")])).toEqual({
+    command: { type: "track_stop_now", track: { id: 10 } },
+    select: false,
   });
+  // 何も鳴っていなければ、選びもしない (行がずれて、2 打めが隣に当たらないように)。
+  expect(clipClick(BASS, EMPTY, [])).toBeNull();
+});
+
+test("a clip is created only in a slot that is still empty when it is sent", () => {
+  const song = project({ tracks: [BASS], scenes: [INTRO, DROP] });
+  const at = { track: 10, scene: 2 };
+  expect(createClip(at)(song)).toEqual({ type: "clip_set", track: { id: 10 }, scene: { id: 2 }, name: "Clip 2" });
+  expect(createClip({ track: 10, scene: 1 })(song)).toBeNull();
+  expect(createClip({ track: 11, scene: 2 })(song)).toBeNull();
+  expect(createClip(at)(project({ tracks: [BASS], scenes: [INTRO] }))).toBeNull();
+});
+
+test("a double click creates only if the track was idle from its first press on that slot", () => {
+  const active = [slotState(10, 50)];
+  expect(creatable(creatable(null, EMPTY, [], 1), EMPTY, [], 2)).toBe(2);
+  // 1 打めが止める操作だった: 2 打め・3 打めまでに止まっていても、作らない。
+  const stopped = creatable(null, EMPTY, active, 1);
+  expect(stopped).toBeNull();
+  expect(creatable(creatable(stopped, EMPTY, [], 2), EMPTY, [], 3)).toBeNull();
+  // 途中で鳴り始めた、別のスロット、クリップのあるスロット。
+  expect(creatable(2, EMPTY, active, 2)).toBeNull();
+  expect(creatable(1, EMPTY, [], 2)).toBeNull();
+  expect(creatable(null, RIFF, [], 1)).toBeNull();
 });
 
 test("a slot is selected by the ids of its track and scene", () => {
@@ -50,10 +84,4 @@ test("nothing is open once the track, the scene or the clip is gone", () => {
   expect(openClip(project({ tracks: [BASS], scenes: [DROP] }), selected)).toBeNull();
   const cleared = project({ tracks: [track({ id: 10, clips: [null, null] })], scenes: [INTRO, DROP] });
   expect(openClip(cleared, selected)).toBeNull();
-});
-
-test("a track plays the clip the runtime names for it", () => {
-  expect(playingClip(playing(10, 50), BASS)).toBe(50);
-  expect(playingClip(playing(11, 50), BASS)).toBeNull();
-  expect(playingClip(runtime(), BASS)).toBeNull();
 });

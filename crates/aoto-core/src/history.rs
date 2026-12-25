@@ -57,6 +57,7 @@ use crate::assets::{asset_uses, check_asset_count, check_unused, Asset, AssetSou
 use crate::command::CommandError;
 use crate::devices::{ChainError, Device, DeviceKind, MAX_DEVICES_PER_TRACK};
 use crate::ids::{AssetId, DeviceId, Raw, TrackId, MAX_COUNTER};
+use crate::launch::{ClipLaunchSettings, LaunchSettings};
 use crate::mixer::{MixParam, Switch};
 use crate::parameters::{ParamError, ParamId, ParamValue};
 use crate::project::{
@@ -116,6 +117,11 @@ pub(crate) enum Change {
     Transport {
         before: TransportSettings,
         after: TransportSettings,
+    },
+    /// 起動の設定 (クオンタイズ、空きスロット) の書き換え。設定を丸ごと、前とあとで持つ。
+    Launch {
+        before: LaunchSettings,
+        after: LaunchSettings,
     },
     TrackAdded {
         track: usize,
@@ -206,6 +212,13 @@ pub(crate) enum Change {
         scene: usize,
         before: f64,
         after: f64,
+    },
+    /// クリップの起動の設定の書き換え。設定を丸ごと、前とあとで持つ。
+    ClipLaunch {
+        track: usize,
+        scene: usize,
+        before: ClipLaunchSettings,
+        after: ClipLaunchSettings,
     },
     NoteAdded {
         track: usize,
@@ -511,6 +524,33 @@ impl Change {
                 }
                 to.check()?;
                 project.transport = *to;
+                Ok(())
+            }
+            (Self::Launch { before, after }, _) => {
+                let (from, to) = direction.pick(before, after);
+                if project.launch != *from {
+                    return Err(broken("the launch settings differ"));
+                }
+                project.launch = *to;
+                Ok(())
+            }
+            (
+                Self::ClipLaunch {
+                    track,
+                    scene,
+                    before,
+                    after,
+                },
+                _,
+            ) => {
+                let (from, to) = direction.pick(before, after);
+                let clip = clip_at(project, *track, *scene)?;
+                if clip.launch != *from {
+                    return Err(broken(format!(
+                        "the launch settings of the clip at track {track} / scene {scene} differ"
+                    )));
+                }
+                clip.launch = *to;
                 Ok(())
             }
             (Self::TrackAdded { track, value }, Forward)
@@ -823,6 +863,8 @@ impl Change {
                 Some(bit(!before.same_bits(after), 0))
             }
             Self::Transport { before, after } => Some(before.differing(after)),
+            Self::Launch { before, after } => Some(before.differing(*after)),
+            Self::ClipLaunch { before, after, .. } => Some(before.differing(*after)),
             Self::TrackName { before, after, .. } => Some(bit(before != after, 0)),
             Self::DeviceBypass { before, after, .. } | Self::StripSwitch { before, after, .. } => {
                 Some(bit(before != after, 0))
@@ -891,6 +933,37 @@ impl Change {
                 before: *before,
                 after: *newer,
             }),
+            (
+                Self::Launch { before, after },
+                Self::Launch {
+                    before: joint,
+                    after: newer,
+                },
+            ) if after == joint => Some(Self::Launch {
+                before: *before,
+                after: *newer,
+            }),
+            (
+                Self::ClipLaunch {
+                    track,
+                    scene,
+                    before,
+                    after,
+                },
+                Self::ClipLaunch {
+                    track: same_track,
+                    scene: same_scene,
+                    before: joint,
+                    after: newer,
+                },
+            ) if (track, scene) == (same_track, same_scene) && after == joint => {
+                Some(Self::ClipLaunch {
+                    track: *track,
+                    scene: *scene,
+                    before: *before,
+                    after: *newer,
+                })
+            }
             (
                 Self::TrackName {
                     track,
@@ -1066,6 +1139,8 @@ impl Change {
         let heap = match self {
             Self::Tempo { .. }
             | Self::Transport { .. }
+            | Self::Launch { .. }
+            | Self::ClipLaunch { .. }
             | Self::ClipLength { .. }
             | Self::DeviceAdded { .. }
             | Self::DeviceRemoved { .. }
@@ -1119,9 +1194,11 @@ impl Change {
             | Self::SceneRemoved { .. }
             | Self::Slot { .. }
             | Self::ClipLength { .. }
+            | Self::ClipLaunch { .. }
             | Self::NoteAdded { .. }
             | Self::NoteRemoved { .. }
             | Self::Note { .. }
+            | Self::Launch { .. }
             | Self::Transport { .. } => [None, None],
         }
     }
@@ -1677,6 +1754,8 @@ impl Ids {
         match change {
             Change::Tempo { .. }
             | Change::Transport { .. }
+            | Change::Launch { .. }
+            | Change::ClipLaunch { .. }
             | Change::TrackName { .. }
             | Change::DeviceMoved { .. }
             | Change::DeviceBypass { .. }

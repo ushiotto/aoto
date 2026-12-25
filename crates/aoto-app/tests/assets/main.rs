@@ -5,5 +5,7 @@
 #![cfg(test)]
 
 mod loss;
+mod quarantine;
+mod reachable;
 mod requests;
 mod studio;

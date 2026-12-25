@@ -8,13 +8,16 @@
 use std::collections::BTreeSet;
 
 use aoto_core::strategies::any_command;
-use aoto_core::{Command, CommandClass, CommandError, Launch, Playing, Revision, Runtime, Session};
+use aoto_core::{
+    Command, CommandClass, CommandError, Launch, LaunchAction, LaunchMode, Playing, Revision,
+    Runtime, Session,
+};
 use proptest::prelude::*;
 
 /// 再生の状態が指すものは、すべていまのプロジェクトにある。1 トラックにつき 1 行で、ID の小さい順。
 fn assert_runtime_fits(s: &Session) {
     let playing = s.runtime().playing();
-    for entry in playing {
+    for entry in &playing {
         let track = s
             .project()
             .tracks
@@ -58,6 +61,40 @@ fn playing_demo() -> Session {
     s
 }
 
+/// 待っていたクリップを消したトラックでは、その前から起動してあったクリップが続く (上の性質テストが見つけた並び)。
+#[test]
+fn clearing_a_waiting_clip_leaves_the_one_before_it_playing() {
+    let mut s = Session::demo();
+    let run = |s: &mut Session, command: Command| s.dispatch(&command).expect("command");
+    run(
+        &mut s,
+        Command::ClipLaunch {
+            track: 1.into(),
+            scene: 1.into(),
+        },
+    );
+    let before = playing(&s);
+    run(
+        &mut s,
+        Command::ClipLaunch {
+            track: 1.into(),
+            scene: 2.into(),
+        },
+    );
+    assert_ne!(playing(&s), before);
+    run(
+        &mut s,
+        Command::ClipClear {
+            track: 1.into(),
+            scene: 2.into(),
+        },
+    );
+    assert_eq!(playing(&s), before);
+    // Undo でクリップが戻っても、待っていた起動は戻らない。
+    run(&mut s, Command::Undo);
+    assert_eq!(playing(&s), before);
+}
+
 proptest! {
     #[test]
     fn a_runtime_command_changes_nothing_but_the_runtime_and_an_edit_starts_nothing(
@@ -91,7 +128,8 @@ proptest! {
                 }
                 CommandClass::Edit => {
                     // 編集 (Undo / Redo を含む) のあとも鳴っているのは、鳴っていたもののうち、同じトラックにまだあるクリップ。
-                    // それより多ければ編集で鳴り出していて、少なければ関係のないトラックが止まっている。
+                    // 少なければ、関係のないトラックが止まっている。多くてよいのは、待っていたクリップを消したトラックで、
+                    // その前から起動してあったクリップが続くときだけ。ほかに増えたら、編集で鳴り出している。
                     let still_there: BTreeSet<(u64, u64)> = s
                         .project()
                         .tracks
@@ -101,11 +139,22 @@ proptest! {
                         })
                         .collect();
                     let was = playing(&before);
-                    let expected: BTreeSet<(u64, u64)> =
+                    let kept: BTreeSet<(u64, u64)> =
                         was.intersection(&still_there).copied().collect();
-                    prop_assert_eq!(
-                        playing(&s), expected,
-                        "{:?} のあとの再生が、鳴っていたもの {:?} のうち残っているクリップと一致しません", c, was
+                    let cut: BTreeSet<u64> =
+                        was.difference(&still_there).map(|(track, _)| *track).collect();
+                    let launched = before.runtime().requests().iter().filter_map(|entry| {
+                        let LaunchAction::Start { clip } = entry.action else { return None };
+                        Some((entry.track.get(), clip.get()))
+                    });
+                    let earlier: BTreeSet<(u64, u64)> = launched
+                        .filter(|playing| cut.contains(&playing.0) && still_there.contains(playing))
+                        .collect();
+                    let now = playing(&s);
+                    prop_assert!(
+                        now.is_superset(&kept)
+                            && now.difference(&kept).all(|playing| earlier.contains(playing)),
+                        "{:?} のあとの再生 {:?} が、鳴っていたもの {:?} のうち残っているクリップと一致しません", c, now, was
                     );
                     prop_assert_eq!(s.revision().get(), before.revision().get() + 1);
                     prop_assert_eq!(s.runtime().revision(), before.runtime().revision());
@@ -125,7 +174,7 @@ proptest! {
         let json = serde_json::to_value(&s).expect("serialize");
         let keys: Vec<&String> = json.as_object().expect("object").keys().collect();
         prop_assert_eq!(keys, ["history", "next_id", "project", "revision"]);
-        prop_assert!(!json.to_string().contains("playing"));
+        prop_assert!(!json.to_string().contains("requests"));
 
         // 読んだセッション (開いたファイル) では何も鳴っておらず、Undo / Redo をどれだけしても鳴り出さない。
         let mut back: Session = serde_json::from_value(json).expect("deserialize");
@@ -322,16 +371,38 @@ fn a_view_tells_what_is_playing() {
     assert_eq!(view["runtime"]["revision"], 1);
     let kick = &s.project().tracks[0];
     assert_eq!(
-        view["runtime"]["playing"][0],
+        view["runtime"]["requests"][0],
         serde_json::json!({
             "track": kick.id.get(),
-            "clip": kick.clips[2].as_ref().expect("clip").id.get(),
             "launch": 1,
+            "action": {"type": "start", "clip": kick.clips[2].as_ref().expect("clip").id.get()},
+            "quantize": "none",
+            "seeks": 0,
         })
     );
     assert!(view["tracks"][0].get("playing").is_none());
     let back: aoto_core::ProjectView = serde_json::from_value(view).expect("read");
     assert_eq!(back, s.view());
+}
+
+/// 書き出しで指したクリップは、toggle でも、シーンと同じものを指しても、鳴る。
+#[test]
+fn launching_a_toggle_clip_that_its_scene_already_started_still_plays_it() {
+    let mut s = Session::demo();
+    s.dispatch(&Command::ClipSetLaunchMode {
+        track: 1.into(),
+        scene: 1.into(),
+        mode: LaunchMode::Toggle,
+    })
+    .expect("toggle");
+    let clip = Launch::Clip {
+        track: 1.into(),
+        scene: 1.into(),
+    };
+    let built = Runtime::launching(s.project(), &[Launch::Scene(1.into()), clip]).expect("launch");
+    let kick = &s.project().tracks[0];
+    let own = kick.clips[0].as_ref().expect("clip").id;
+    assert_eq!(built.clip_of(kick.id), Some(own));
 }
 
 #[test]

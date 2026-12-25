@@ -32,21 +32,30 @@ fn refusal(text: &str) -> String {
 
 /// 音声ファイルを使わないプロジェクトは、版の番号のほかは 1 バイトも変わらずに保存し直される。
 #[test]
-fn a_version_8_file_is_saved_back_with_nothing_changed_but_the_version() {
-    for name in ["early", "history", "mixer", "transport", "devices"] {
-        let old = fixture(&format!("v8-{name}.aoto"));
+fn a_version_9_file_is_saved_back_with_nothing_changed_but_the_version() {
+    for name in [
+        "early",
+        "history",
+        "mixer",
+        "transport",
+        "devices",
+        "launch",
+    ] {
+        let old = fixture(&format!("v9-{name}.aoto"));
         let saved = encode(&decode(&old).expect("decode")).expect("encode");
-        let expected = old.trim_end().replacen("\"version\":8", "\"version\":9", 1);
+        let expected = old
+            .trim_end()
+            .replacen("\"version\":9", "\"version\":10", 1);
         assert_eq!(saved.trim_end(), expected, "{name}");
-        assert_eq!(saved, fixture(&format!("v9-{name}.aoto")), "{name}");
+        assert_eq!(saved, fixture(&format!("v10-{name}.aoto")), "{name}");
         assert!(!saved.contains("\"assets\""));
     }
 }
 
 #[test]
-fn a_version_8_file_that_already_holds_assets_is_refused() {
-    let current = fixture("v9-assets.aoto");
-    let relabelled = |text: &str| edited(text, "/version", |version| *version = json!(8));
+fn a_version_9_file_that_already_holds_assets_is_refused() {
+    let current = fixture("v10-assets.aoto");
+    let relabelled = |text: &str| edited(text, "/version", |version| *version = json!(9));
     assert!(refusal(&relabelled(&current)).contains("/project/assets"));
     // 表がなくても、履歴にアセットの変更があれば同じ。
     let history_only = edited(&current, "/payload/project", |project| {
@@ -61,7 +70,7 @@ fn a_version_8_file_that_already_holds_assets_is_refused() {
 
 #[test]
 fn the_history_of_asset_edits_survives_a_save_and_returns_the_same_ids() {
-    let mut session = decode(&fixture("v9-assets.aoto")).expect("decode");
+    let mut session = decode(&fixture("v10-assets.aoto")).expect("decode");
     let shown = |session: &Session| serde_json::to_value(&session.project().assets).expect("json");
     let now = shown(&session);
     let mut states = vec![now.clone()];
@@ -86,7 +95,7 @@ fn the_history_of_asset_edits_survives_a_save_and_returns_the_same_ids() {
 /// 書き換えられたファイルの表。フォルダの外を指す書き方は、どれも知らない項目か、指紋の形でないもの。
 #[test]
 fn a_hostile_asset_table_is_refused() {
-    let text = fixture("v9-assets.aoto");
+    let text = fixture("v10-assets.aoto");
     let asset = "/payload/project/assets/0";
     for (key, value) in [
         ("path", json!("../../secret.wav")),

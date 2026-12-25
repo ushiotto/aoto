@@ -62,6 +62,12 @@ export const STEPPED: Readonly<Record<ScreenCommand["type"], boolean>> = {
   track_remove: false,
   track_rename: false,
   track_stop: false,
+  // 起動の設定は、選ぶもの: 1 回が 1 段。
+  track_stop_now: false,
+  launch_set_quantize: false,
+  launch_set_empty_slots: false,
+  clip_set_launch_mode: false,
+  clip_set_launch_quantize: false,
   scene_add: false,
   scene_launch: false,
   clip_set: false,

@@ -3,8 +3,9 @@ use serde::{Deserialize, Serialize};
 use crate::assets::AssetSource;
 use crate::devices::{ChainError, DeviceKind, LEGACY_CHAIN};
 use crate::ids::{
-    AssetId, AssetRef, ClipRef, DeviceRef, NoteRef, Ref, Revision, SceneRef, TrackRef,
+    AssetId, AssetRef, ClipRef, DeviceRef, NoteRef, Ref, Revision, SceneRef, TrackId, TrackRef,
 };
+use crate::launch::{EmptySlots, LaunchMode, LaunchQuantize};
 use crate::mixer::{MixError, MixParam};
 use crate::parameters::{ParamError, ParamId, ParamValue};
 use crate::project::Location;
@@ -86,11 +87,13 @@ pub enum Command {
         #[cfg_attr(feature = "cli", arg(allow_negative_numbers = true))]
         volume_db: f32,
     },
-    /// トラックの再生を止める (再生のコマンド。Undo の対象外で、プロジェクトファイルには実行できない)
+    /// トラックの再生を、次の境界で止める (境界は launch-set-quantize。再生のコマンド。Undo の対象外で、プロジェクトファイルには実行できない)
     TrackStop { track: TrackRef },
+    /// トラックの再生を、境界を待たずに止める。待っている起動も取り消す (再生のコマンド)
+    TrackStopNow { track: TrackRef },
     /// シーンを末尾に追加する
     SceneAdd { name: String },
-    /// シーンを起動する (その行にクリップがないトラックは停止。再生のコマンド)
+    /// シーンを、次の境界で起動する (その行にクリップがないトラックの扱いは launch-set-empty-slots。再生のコマンド)
     SceneLaunch { scene: SceneRef },
     /// スロットにクリップを置く (既存のクリップは置き換え)
     ClipSet {
@@ -147,8 +150,32 @@ pub enum Command {
     },
     /// クリップのノートをすべて消す
     NotesClear { track: TrackRef, scene: ClipRef },
-    /// クリップを再生する (再生のコマンド。Undo の対象外で、プロジェクトファイルには実行できない)
+    /// クリップを、次の境界で頭から再生する。toggle のクリップは、鳴っていれば止める (再生のコマンド。Undo の対象外で、プロジェクトファイルには実行できない)
     ClipLaunch { track: TrackRef, scene: ClipRef },
+    /// 起動と停止が待つ境界を設定する (クリップごとの設定がなければ、これに従う)
+    LaunchSetQuantize {
+        #[cfg_attr(feature = "cli", arg(value_enum))]
+        quantize: LaunchQuantize,
+    },
+    /// シーンを起動したとき、その行にクリップがないトラックを止める (stop) か、そのまま続ける (leave) か
+    LaunchSetEmptySlots {
+        #[cfg_attr(feature = "cli", arg(value_enum))]
+        empty_slots: EmptySlots,
+    },
+    /// 鳴っているクリップをもう一度起動したとき、頭から鳴らし直す (trigger) か、止める (toggle) か
+    ClipSetLaunchMode {
+        track: TrackRef,
+        scene: ClipRef,
+        #[cfg_attr(feature = "cli", arg(value_enum))]
+        mode: LaunchMode,
+    },
+    /// クリップの起動が待つ境界を設定する。省くと、プロジェクトの設定 (launch-set-quantize) に従う
+    ClipSetLaunchQuantize {
+        track: TrackRef,
+        scene: ClipRef,
+        #[cfg_attr(feature = "cli", arg(value_enum))]
+        quantize: Option<LaunchQuantize>,
+    },
     /// テンポを BPM で設定する
     TempoSet { bpm: f64 },
     /// 音声ファイルへの参照を足す。足すのは参照だけ (ファイルを調べて写し、参照を足すまでをするのは asset-import)
@@ -232,6 +259,7 @@ pub enum CommandClass {
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) enum RuntimeCommand {
     TrackStop { track: TrackRef },
+    TrackStopNow { track: TrackRef },
     SceneLaunch { scene: SceneRef },
     ClipLaunch { track: TrackRef, scene: ClipRef },
     TransportStart,
@@ -308,7 +336,11 @@ impl Command {
             | Self::PunchSetEnabled { .. }
             | Self::MetronomeSetEnabled { .. }
             | Self::MetronomeSetLevel { .. }
-            | Self::CountInSet { .. } => Route::Edit(self),
+            | Self::CountInSet { .. }
+            | Self::LaunchSetQuantize { .. }
+            | Self::LaunchSetEmptySlots { .. }
+            | Self::ClipSetLaunchMode { .. }
+            | Self::ClipSetLaunchQuantize { .. } => Route::Edit(self),
             Self::TransportStart => Route::Runtime(RuntimeCommand::TransportStart),
             Self::TransportStop => Route::Runtime(RuntimeCommand::TransportStop),
             Self::TransportToggle => Route::Runtime(RuntimeCommand::TransportToggle),
@@ -319,6 +351,9 @@ impl Command {
             Self::Redo => Route::Redo,
             Self::TrackStop { track } => {
                 Route::Runtime(RuntimeCommand::TrackStop { track: *track })
+            }
+            Self::TrackStopNow { track } => {
+                Route::Runtime(RuntimeCommand::TrackStopNow { track: *track })
             }
             Self::SceneLaunch { scene } => {
                 Route::Runtime(RuntimeCommand::SceneLaunch { scene: *scene })
@@ -398,6 +433,12 @@ pub enum CommandError {
     /// 履歴の中の変更が、いまのプロジェクトに合わない。コマンドが作った履歴では起きない。何も変えていない。
     #[error("the history does not fit the project: {0}")]
     BrokenHistory(String),
+    /// 音声エンジンがまだ受け取っていない起動・停止が、トラックに溜まりすぎている。何も変えていない。
+    #[error(
+        "track {track} already has {limit} launches or stops that the audio engine has not taken yet: \
+         wait a moment and retry, or use track-stop-now"
+    )]
+    TooManyLaunches { track: TrackId, limit: usize },
     #[error("nothing to undo")]
     NothingToUndo,
     #[error("nothing to redo")]

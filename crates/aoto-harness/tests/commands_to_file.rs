@@ -37,6 +37,18 @@ fn before_ids(session: &Session) -> Value {
 fn before_devices(value: &mut Value) {
     match value {
         Value::Object(fields) => {
+            // 起動の設定は、版 8 から。プロジェクトと、クリップにある。
+            if let Some(launch) = fields.remove("launch") {
+                let defaults = if fields.contains_key("tempo") {
+                    json!(aoto_core::LaunchSettings::default())
+                } else {
+                    json!(aoto_core::ClipLaunchSettings::default())
+                };
+                assert_eq!(
+                    launch, defaults,
+                    "版 7 までの形には、既定の設定しか書けません"
+                );
+            }
             // トランスポートの設定は、版 7 から (版 6 までのプロジェクトには、ない)。
             if fields.contains_key("tempo") {
                 let transport = fields.remove("transport").expect("a project has transport");
@@ -72,7 +84,7 @@ fn before_devices(value: &mut Value) {
     }
 }
 
-/// 版 4 までのファイルには書けない編集: チェーンの並びやバイパス、ミキサー、トランスポートの設定を変える。
+/// 版 4 までのファイルには書けない編集: チェーンの並びやバイパス、ミキサー、トランスポートと起動の設定を変える。
 fn needs_a_newer_version(command: &Command) -> bool {
     matches!(
         command,
@@ -84,6 +96,10 @@ fn needs_a_newer_version(command: &Command) -> bool {
             | Command::MetronomeSetEnabled { .. }
             | Command::MetronomeSetLevel { .. }
             | Command::CountInSet { .. }
+            | Command::LaunchSetQuantize { .. }
+            | Command::LaunchSetEmptySlots { .. }
+            | Command::ClipSetLaunchMode { .. }
+            | Command::ClipSetLaunchQuantize { .. }
             | Command::DeviceInsert { .. }
             | Command::DeviceRemove { .. }
             | Command::DeviceMove { .. }

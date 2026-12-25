@@ -7,7 +7,7 @@ use aoto_file::recovery::{Origin, Recovered};
 use aoto_file::{AssetFolder, Belief, FileError, Files, Identity, LeftFile, LOCK_WAIT};
 use aoto_ipc::{DocumentId, Expected, RecoveredWork};
 
-use crate::Error;
+use crate::{Acknowledged, Error};
 
 /// アプリが開いている 1 つのプロジェクト。どのファイルか、保存していない変更があるかを覚えている。
 ///
@@ -172,7 +172,8 @@ impl Document {
     }
 
     /// コマンドを実行する。`expected_revision` があれば、いまの revision がそれと同じときだけ実行する。
-    /// `gesture` は、ジェスチャーの合言葉 ([`Session::dispatch_with`])。
+    /// `gesture` は、ジェスチャーの合言葉 ([`Session::dispatch_with`])。`launches` は、音声スレッドが当てた起動の依頼
+    /// (当て終わったものを、先に消す)。
     ///
     /// # Errors
     ///
@@ -182,9 +183,12 @@ impl Document {
         command: &Command,
         expected_revision: Option<Revision>,
         gesture: Option<&str>,
+        launches: &Acknowledged,
     ) -> Result<(), CommandError> {
+        let run =
+            |session: &mut Session| session.dispatch_with(command, expected_revision, gesture);
         self.session
-            .dispatch_with(command, expected_revision, gesture)
+            .with_settled_launches(&launches.report, launches.idle, run)
     }
 
     /// 編集コマンドの並びを、1 つのまとまりとして実行する ([`Session::transact`])。
@@ -197,8 +201,11 @@ impl Document {
         commands: &[Command],
         expected_revision: Option<Revision>,
         gesture: Option<&str>,
+        launches: &Acknowledged,
     ) -> Result<(), CommandError> {
-        self.session.transact(commands, expected_revision, gesture)
+        let run = |session: &mut Session| session.transact(commands, expected_revision, gesture);
+        self.session
+            .with_settled_launches(&launches.report, launches.idle, run)
     }
 
     /// 空のプロジェクトにする。保存していない変更は捨てる。再生は止まり、世代が進む。

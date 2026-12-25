@@ -32,7 +32,10 @@ fn somewhere(dir: &std::path::Path, seed: u8) -> bool {
 fn a_purge_refuses_while_a_journal_on_disk_may_say_more_than_the_live_session() {
     let workspace = Workspace::new("stale-journal");
     let left = Arc::new(AtomicUsize::new(usize::MAX));
-    let mut app = workspace.app_on(Dying { left: left.clone() });
+    let mut app = workspace.app_on(Dying {
+        left: left.clone(),
+        ..Dying::default()
+    });
     run(&mut app, &save(Some(workspace.at("song.aoto"))));
     run(&mut app, &import(workspace.at("kick.wav")));
     left.store(0, Ordering::SeqCst);
@@ -166,7 +169,10 @@ fn a_quit_that_was_cancelled_finds_every_import() {
 fn a_journal_that_could_not_be_deleted_keeps_its_audio() {
     let workspace = Workspace::new("undeleted");
     let left = Arc::new(AtomicUsize::new(usize::MAX));
-    let mut app = workspace.app_on(Dying { left: left.clone() });
+    let mut app = workspace.app_on(Dying {
+        left: left.clone(),
+        ..Dying::default()
+    });
     run(&mut app, &import(workspace.at("kick.wav")));
     left.store(0, Ordering::SeqCst);
     run(&mut app, &QUIT);

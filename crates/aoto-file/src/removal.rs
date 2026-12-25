@@ -27,7 +27,7 @@ use crate::save::temporary_parts;
 use crate::Files;
 
 /// 隔離したファイルを、消してよくなるまでの時間 (30 日)。
-pub const TERM: Duration = Duration::from_secs(30 * 24 * 60 * 60);
+pub const TERM: Duration = Duration::from_hours(30 * 24);
 
 /// ファイルを消してよいという許し。作れるのは、このモジュールだけ。
 #[derive(Debug, Clone, Copy)]

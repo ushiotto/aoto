@@ -20,6 +20,7 @@
 | 取り消す | ⌘Z | どこでも | `aoto --live undo` |
 | やり直す | ⇧⌘Z | どこでも | `aoto --live redo` |
 | 再生する・止める | Space | どこでも | `aoto --live transport-toggle` |
+| 選んだ空のスロットにクリップを作る (何も鳴っていないトラックでは、ダブルクリックでも) | ⇧⌘M | セッション | `aoto --live clip-set` |
 | 選んだスロットのクリップを消す | ⌫ / ⌦ | セッション | `aoto --live clip-clear` |
 | 選ぶスロットを隣へ動かす | ← / → / ↑ / ↓ | セッション | — |
 | フォーカスのあるノートを消す | ⌫ / ⌦ | ピアノロール | `aoto --live note-remove` |
@@ -41,11 +42,13 @@
 | 拍子の分子を 1 下げる | — | Tab でボタンへ移り、Enter か Space | `aoto --live time-signature-set` |
 | トラックを足す | — | Tab でボタンへ移り、Enter か Space | `aoto --live track-add` |
 | シーンを足す | — | Tab でボタンへ移り、Enter か Space | `aoto --live scene-add` |
-| クリップを鳴らして開く / 空のスロットで止める・クリップを作る | — | Tab でボタンへ移り、Enter か Space | `aoto --live clip-launch / aoto --live track-stop / aoto --live clip-set` |
+| クリップを起動して開く / 空のスロットで止める (もう一度で、いますぐ) | — | Tab でボタンへ移り、Enter か Space | `aoto --live clip-launch / aoto --live track-stop / aoto --live track-stop-now` |
 | シーンを鳴らす | — | Tab でボタンへ移り、Enter か Space | `aoto --live scene-launch` |
 | トラックの名前を変える | — | トラック名へ Tab で移り、Enter か F2 | `aoto --live track-rename` |
 | トラックを消す | — | Tab でボタンへ移り、Enter か Space | `aoto --live track-remove` |
 | 音作りの値を変える (音源、歪み、フィルター、音量) | — | Tab でボタンへ移り、Enter か Space | `aoto --live device-set-param` |
+| 起動が待つ境界と、シーンの空きスロットの扱いを選ぶ | — | 帯の選択欄へ Tab で移り、矢印で選ぶ | `aoto --live launch-set-quantize / aoto --live launch-set-empty-slots` |
+| クリップごとの境界と、鳴っているときの起動の動きを選ぶ | — | ピアノロールの選択欄へ Tab で移り、矢印で選ぶ | `aoto --live clip-set-launch-quantize / aoto --live clip-set-launch-mode` |
 | ループの範囲を変える | — | 範囲の入力欄へ Tab で移り、書いて Enter | `aoto --live loop-set` |
 | トラックの音量とパンを変える | — | Tab でボタンへ移り、Enter か Space | `aoto --live track-set-mix` |
 | トラックをミュートする・戻す | — | Tab でボタンへ移り、Enter か Space | `aoto --live track-set-mute` |

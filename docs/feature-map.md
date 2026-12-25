@@ -38,13 +38,16 @@
 | Workspace › Transport › LoopRange | textbox | `ループの始まり` | 入力して Enter | `loop_set` |
 | Workspace › Transport › LoopRange | textbox | `ループの終わり` | 入力して Enter | `loop_set` |
 | Workspace › Transport | button | `メトロノーム` | クリック | `metronome_set_enabled` |
+| Workspace › Transport › LaunchChoices › Choice | combobox | `起動が待つ境界` | 選択 | `launch_set_quantize` |
+| Workspace › Transport › LaunchChoices › Choice | combobox | `シーンの空きスロット` | 選択 | `launch_set_empty_slots` |
 | Workspace › SessionGrid › TrackColumn › TrackHead | button | `<track> の名前を変える` | ダブルクリックして入力、Enter | `track_rename` |
 | Workspace › SessionGrid › TrackColumn › TrackHead | button | `<track> の名前を変える` | Enter か F2 を押して入力、Enter | `track_rename` |
 | Workspace › SessionGrid › TrackColumn › TrackHead | button | `<track> の名前を変える` | ダブルクリックして入力、Escape | — (画面の中だけ) |
 | Workspace › SessionGrid › TrackColumn › TrackHead | button | `<track> を消す` | クリックして Yes | `track_remove` |
 | Workspace › SessionGrid › TrackColumn › TrackHead | button | `<track> を消す` | クリックして No | — (画面の中だけ) |
 | Workspace › SessionGrid › TrackColumn | button | `<track> シーン1 <clip>` | クリック | `clip_launch` |
-| Workspace › SessionGrid › TrackColumn | button | `<track> シーン2 空` | クリック | `clip_set` `track_stop` |
+| Workspace › SessionGrid › TrackColumn | button | `<track> シーン2 空` | クリック | `track_stop` `track_stop_now` |
+| Workspace › SessionGrid › TrackColumn | button | `<track> シーン2 空` | ダブルクリック | `clip_set` `track_stop` `track_stop_now` |
 | Workspace › SessionGrid › TrackColumn › TrackStrip › Choice | combobox | `<track> の音源` | 選択 | `device_set_param` |
 | Workspace › SessionGrid › TrackColumn › TrackStrip › Stepper | button | `<track> のGainを下げる` | クリック | `device_set_param` |
 | Workspace › SessionGrid › TrackColumn › TrackStrip › Stepper | button | `<track> のGainを上げる` | クリック | `device_set_param` |
@@ -71,6 +74,8 @@
 | Workspace › SessionGrid › SceneColumn | button | `<scene> 2` | クリック | `scene_launch` |
 | Workspace › SessionGrid › SceneColumn › MasterStrip › Stepper | button | `マスターの音量を下げる` | クリック | `master_set_volume` |
 | Workspace › SessionGrid › SceneColumn › MasterStrip › Stepper | button | `マスターの音量を上げる` | クリック | `master_set_volume` |
+| Workspace › PianoRoll › ClipEditor › RollToolbar › Choice | combobox | `このクリップの起動が待つ境界` | 選択 | `clip_set_launch_quantize` |
+| Workspace › PianoRoll › ClipEditor › RollToolbar › Choice | combobox | `鳴っているときの起動` | 選択 | `clip_set_launch_mode` |
 | Workspace › PianoRoll › ClipEditor › RollToolbar | button | `表示を 1 オクターブ下げる` | クリック | — (画面の中だけ) |
 | Workspace › PianoRoll › ClipEditor › RollToolbar | button | `表示を 1 オクターブ上げる` | クリック | — (画面の中だけ) |
 | Workspace › PianoRoll › ClipEditor › RollToolbar | button | `長さ ÷2` | クリック | `clip_set_length` |
@@ -98,6 +103,7 @@
 | (ウィンドウ全体) | (キー) | `⌘Z` | 押す | `undo` |
 | (ウィンドウ全体) | (キー) | `⇧⌘Z` | 押す | `redo` |
 | (ウィンドウ全体) | (キー) | `Space` | 押す | `transport_toggle` |
+| (ウィンドウ全体) | (キー) | `⇧⌘M` | 空のスロットを選んで押す | `clip_set` |
 | (ウィンドウ全体) | (キー) | `⌫ / ⌦` | セッションにフォーカスを置いて押す | `clip_clear` |
 | (ウィンドウ全体) | (キー) | `← / → / ↑ / ↓` | セッションにフォーカスを置いて押す | — (画面の中だけ) |
 | (ウィンドウ全体) | (キー) | `⌫ / ⌦` | ノートにフォーカスを置いて押す | `note_remove` |

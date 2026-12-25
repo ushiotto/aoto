@@ -406,6 +406,10 @@ pub enum Grid {
     None,
     #[default]
     Bar,
+    /// 指定した数の小節 (0 は 1 と同じ)。曲の頭から数える。
+    Bars(u8),
+    /// 2 分音符 (2 拍)。
+    Half,
     /// 4 分音符 (1 拍)。
     Quarter,
     /// 8 分音符。
@@ -415,14 +419,29 @@ pub enum Grid {
 }
 
 impl Grid {
-    /// 小節の中での刻み。`None` は刻みなし (どこでも境界)。
+    /// 刻み。`None` は刻みなし (どこでも境界)。小節より長い刻みは、小節の長さの倍数。
     const fn step(self, signature: TimeSignature) -> Option<u64> {
         match self {
             Self::None => None,
-            Self::Bar => Some(signature.bar().0),
+            Self::Bar | Self::Bars(0) => Some(signature.bar().0),
+            Self::Bars(count) => Some(signature.bar().0 * count as u64),
+            Self::Half => Some(TICKS_PER_BEAT * 2),
             Self::Quarter => Some(TICKS_PER_BEAT),
             Self::Eighth => Some(TICKS_PER_BEAT / 2),
             Self::Sixteenth => Some(TICKS_PER_BEAT / 4),
+        }
+    }
+
+    /// 刻みを数え直す周期。
+    const fn cycle(self, step: u64, signature: TimeSignature) -> u64 {
+        match self {
+            Self::Bars(_) => step,
+            Self::None
+            | Self::Bar
+            | Self::Half
+            | Self::Quarter
+            | Self::Eighth
+            | Self::Sixteenth => signature.bar().0,
         }
     }
 
@@ -432,7 +451,8 @@ impl Grid {
         let Some(step) = self.step(signature) else {
             return position;
         };
-        let bar = signature.bar().0;
+        // 小節の頭で数え直す。刻みが小節より長ければ、刻みごとに。
+        let bar = self.cycle(step, signature);
         let within = position.0 % bar;
         let rounded = within.div_ceil(step).saturating_mul(step);
         let within_next = if rounded < bar { rounded } else { bar };
@@ -445,7 +465,7 @@ impl Grid {
         let Some(step) = self.step(signature) else {
             return position;
         };
-        let within = position.0 % signature.bar().0;
+        let within = position.0 % self.cycle(step, signature);
         Beats(position.0 - within % step)
     }
 }
@@ -711,10 +731,10 @@ impl Segment {
         self.frame.saturating_add(saturate(frames))
     }
 
-    /// 拍 `tick` (この区間の頭より前) を含むフレームが、区間の頭の何フレーム前か。
+    /// この区間の頭より `ticks` 前の拍を含むフレームが、区間の頭の何フレーム前か。
     /// この区間のテンポが、頭より前にも続いていたものとして数える。
-    fn frames_before(&self, tick: u64, frames_per_span: u64) -> u64 {
-        let ticks = u128::from(self.tick.saturating_sub(tick));
+    fn frames_before(&self, ticks: u64, frames_per_span: u64) -> u64 {
+        let ticks = u128::from(ticks);
         let distance =
             ticks.saturating_sub(1) * u128::from(frames_per_span) + u128::from(self.remainder);
         // 本当の位置が頭より手前にいれば、そのぶん近い (同じフレームに来るなら 0)。
@@ -859,9 +879,26 @@ impl TempoClock {
         if since.0 >= self.head.tick {
             return now.0.saturating_sub(self.frame_at(since).0);
         }
+        self.frames_since_before_head(self.head.tick - since.0, now)
+    }
+
+    /// [`frames_since`](Self::frames_since) と同じ。ただし `since` は、曲の頭より前 (負) でもよい tick
+    /// (ループを折り返したあとの、前の周に起きたイベント)。
+    #[must_use]
+    pub fn frames_since_tick(&self, since: i64, now: SampleFrame) -> u64 {
+        if let Ok(since) = u64::try_from(since) {
+            self.frames_since(Beats(since), now)
+        } else {
+            let before = self.head.tick.saturating_add(since.unsigned_abs());
+            self.frames_since_before_head(before, now)
+        }
+    }
+
+    /// 時計の頭より `ticks` 前のイベントから `now` までのフレーム数。
+    fn frames_since_before_head(&self, ticks: u64, now: SampleFrame) -> u64 {
         now.0
             .saturating_sub(self.head.frame)
-            .saturating_add(self.head.frames_before(since.0, self.frames_per_span))
+            .saturating_add(self.head.frames_before(ticks, self.frames_per_span))
     }
 
     /// `frame`、`frame + 1`、… の頭での拍を順に返す ([`beats_at`](Self::beats_at) と同じ値。時計の頭より前から始めても)。

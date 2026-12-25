@@ -15,6 +15,7 @@
 pub mod chain;
 pub mod dsp;
 pub mod exchange;
+pub mod launch;
 pub mod meters;
 pub mod plan;
 pub mod scheduler;
@@ -25,17 +26,18 @@ pub mod transport;
 pub mod voices;
 
 use aoto_core::{
-    BeatPosition, Beats, ClipId, FrameRange, Generation, Instrument, NoteId, Project, Runtime,
-    SampleFrame, SampleRate, TrackId, MAX_TRACKS,
+    BeatPosition, Beats, ClipId, ClipOrigin, FrameRange, Generation, Instrument, NoteId, Project,
+    Runtime, SampleFrame, SampleRate, TrackId, MAX_TRACKS,
 };
 use chain::{Chain, Frame, Tables};
+use launch::{Lane, Launches, Now, TrackLane};
 use meters::{Board, Window};
 use plan::{ClipPlan, RenderPlan, Stamp};
 use scheduler::Sink;
 use serde::Serialize;
 use strip::{Master, Strip};
 use timeline::Timeline;
-use transport::{Click, Resume, Transport, Turn};
+use transport::{Click, Jump, Resume, Transport, Turn};
 use voices::{Census, Pool, Tuning};
 
 /// 1 度に処理するフレーム数の上限。これより長いブロックは、この長さに切って処理する
@@ -65,8 +67,10 @@ struct Slots {
     windows: Vec<Window>,
     /// 置き場ごとの、そのトラックの発音。
     pools: Vec<Pool>,
-    /// 置き場ごとの、最後に見た起動の世代 (`TrackPlan::launch`)。違う世代が来たら、起動し直されている。
-    launches: Vec<u64>,
+    /// 置き場ごとの、そのトラックの起動の状態 ([`launch`])。
+    lanes: Vec<Lane>,
+    /// 置き場ごとの、発音を最後に合わせた起動の世代 (鳴っていなければ 0)。違う世代が鳴っていたら、起動し直されている。
+    sounded: Vec<u64>,
     /// 最後に合わせた計画のトラック (並び順) ごとの、置き場の番号。
     route: Vec<usize>,
 }
@@ -78,28 +82,95 @@ impl Slots {
             strips: vec![Strip::FREE; MAX_TRACKS],
             windows: vec![Window::CLEAR; MAX_TRACKS],
             pools: (0..MAX_TRACKS).map(|_| Pool::new()).collect(),
-            launches: vec![0; MAX_TRACKS],
+            lanes: vec![Lane::EMPTY; MAX_TRACKS],
+            sounded: vec![0; MAX_TRACKS],
             route: vec![NO_SLOT; MAX_TRACKS],
         }
     }
 
     /// 持ち主が `leaves` に当てはまる置き場を空ける。鳴っている発音は、その場で捨てる。
     fn free(&mut self, leaves: impl Fn(TrackId) -> bool) {
-        let levels = self.strips.iter_mut().zip(&mut self.windows);
-        let states = levels.zip(&mut self.pools);
-        for (owner, ((strip, window), pool)) in self.owners.iter_mut().zip(states) {
+        self.silence(&leaves);
+        for (owner, lane) in self.owners.iter_mut().zip(&mut self.lanes) {
             if owner.is_some_and(&leaves) {
                 *owner = None;
-                strip.clear();
-                *window = Window::CLEAR;
-                pool.clear();
+                *lane = Lane::EMPTY;
             }
         }
     }
 
-    /// 置き場を、計画 `plan` に合わせる: いなくなったトラックの置き場を空け、新しいトラックに割り当て、
-    /// ストリップと、押さえている発音を、計画に合わせ、鳴るトラックのチェーンを起こす (`chains` は計画の並び順)。
-    /// `clock` は、曲が動いていれば、その時計と、次に書くフレーム。
+    /// 持ち主が `whose` に当てはまる置き場の発音とストリップを、その場で捨てる。何が起動しているかは、残す。
+    fn silence(&mut self, whose: impl Fn(TrackId) -> bool) {
+        let levels = self.strips.iter_mut().zip(&mut self.windows);
+        let states = levels.zip(&mut self.pools).zip(&mut self.sounded);
+        for (owner, (((strip, window), pool), sounded)) in self.owners.iter().zip(states) {
+            if owner.is_some_and(&whose) {
+                strip.clear();
+                *window = Window::CLEAR;
+                pool.clear();
+                *sounded = 0;
+            }
+        }
+    }
+
+    /// `track` の置き場。まだなければ、空いているところ。どちらもなければ `None`。
+    fn place_of(&self, track: TrackId) -> Option<usize> {
+        let owners = &self.owners;
+        owners
+            .iter()
+            .position(|owner| *owner == Some(track))
+            .or_else(|| owners.iter().position(Option::is_none))
+    }
+
+    /// トラックに置き場を割り当てる: いなくなったトラックの置き場を空け、新しいトラックに割り当てる。
+    fn seat(&mut self, plan: &RenderPlan) {
+        // 空けてから割り当てるので、上限ぶんのトラックには必ず置き場がある。
+        self.free(|owner| !plan.tracks().iter().any(|track| track.id == owner));
+        self.route.fill(NO_SLOT);
+        for (position, track) in plan.tracks().iter().enumerate() {
+            let Some(index) = self.place_of(track.id) else {
+                continue;
+            };
+            if let (Some(owner), Some(route)) =
+                (self.owners.get_mut(index), self.route.get_mut(position))
+            {
+                *owner = Some(track.id);
+                *route = index;
+            }
+        }
+    }
+
+    /// 計画の起動の依頼のうち、まだ当てていないもの (世代が `applied` より新しいもの) を当てる。1 度なくなったトラックの音は、
+    /// エフェクトの余韻 (`chains`。計画の並び順) も捨てる。
+    fn launch(&mut self, plan: &RenderPlan, applied: u64, now: &Now, chains: &mut [Chain]) {
+        for (position, (track, chain)) in plan.tracks().iter().zip(chains).enumerate() {
+            let index = self.route.get(position).copied().unwrap_or(NO_SLOT);
+            let lane = self.lanes.get_mut(index);
+            if lane.is_some_and(|lane| lane.adopt(track, applied, now)) {
+                self.silence(|owner| owner == track.id);
+                chain.clear();
+            }
+        }
+    }
+
+    /// 待っている依頼があるか。
+    fn waiting(&self) -> bool {
+        self.lanes.iter().any(|lane| lane.queued.is_some())
+    }
+
+    /// 待っている依頼のうち、拍 `before` より前のものを起こす ([`Lane::due`])。1 つでも起きたら真。
+    fn due(&mut self, plan: &RenderPlan, before: Beats, wrapped: Option<Beats>) -> bool {
+        let mut fired = false;
+        for (track, route) in plan.tracks().iter().zip(&self.route) {
+            if let Some(lane) = self.lanes.get_mut(*route) {
+                fired |= lane.due(track, before, wrapped);
+            }
+        }
+        fired
+    }
+
+    /// 割り当てた置き場 ([`seat`](Self::seat)) の、エフェクトとストリップの値と、押さえている発音を、計画 `plan` と、
+    /// いま鳴っている起動に合わせ、鳴るトラックのチェーンを起こす (`chains` は計画の並び順)。`clock` は、曲が動いていれば、その時計と、次に書くフレーム。
     /// 止まっていれば `None`: どのトラックも、クリップを鳴らしていないものとして扱う (押さえている発音は離す)。
     ///
     /// 同じフレームでの順は「消音 (止まった・替わった・起動し直したトラックの発音を離す) → パラメータの目標値 → 発音
@@ -118,36 +189,31 @@ impl Slots {
         chains: &mut [Chain],
         index_reads: &mut u64,
     ) {
-        let position = clock.map_or(0, |(timeline, frame)| timeline.beats_at(frame).ticks());
-        // 空けてから割り当てるので、上限ぶんのトラックには必ず置き場がある。
-        self.free(|owner| !plan.tracks().iter().any(|track| track.id == owner));
-        self.route.fill(NO_SLOT);
+        let song = clock.map_or(Beats::ZERO, |(timeline, frame)| timeline.beats_at(frame));
         let tracks = plan.tracks().iter().zip(chains);
-        for ((track, chain), route) in tracks.zip(&mut self.route) {
-            let owners = &mut self.owners;
-            let Some(index) = owners
-                .iter()
-                .position(|owner| *owner == Some(track.id))
-                .or_else(|| owners.iter().position(Option::is_none))
-            else {
-                continue;
-            };
-            let (Some(owner), Some(strip), Some(pool), Some(launch)) = (
-                owners.get_mut(index),
+        for ((track, chain), index) in tracks.zip(self.route.iter().copied()) {
+            let (Some(lane), Some(strip), Some(pool), Some(sounded)) = (
+                self.lanes.get_mut(index),
                 self.strips.get_mut(index),
                 self.pools.get_mut(index),
-                self.launches.get_mut(index),
+                self.sounded.get_mut(index),
             ) else {
                 continue;
             };
+            if let Some((timeline, frame)) = clock {
+                lane.rewind(track, song, timeline.beats_at(frame.saturating_add(1)));
+            }
+            let sounding = lane.sounding(track);
+            let launch = lane.active.map_or(0, |active| active.launch);
             // 起動し直したトラック: 押さえている発音を離して、クリップに入り直したものとして扱う。
-            if *owner == Some(track.id) && *launch != track.launch {
+            if *sounded != launch {
                 pool.release_all(tuning);
             }
-            *owner = Some(track.id);
-            *launch = track.launch;
-            *route = index;
-            let clip = clock.and(track.clip.as_deref());
+            *sounded = launch;
+            // ここから先の位置は、クリップの頭から数える。
+            let origin = sounding.map_or(ClipOrigin::SONG_START, |(_, origin)| origin);
+            let position = origin.elapsed(song).ticks();
+            let clip = clock.and(sounding).map(|(clip, _)| clip);
             let entered = pool.reconcile(clip, position, tuning);
             // 止まっていて、余韻もないトラックの状態は、ここでは捨てない (1 フレームでも進んだところで render が捨てる):
             // 1 フレームも進まないうちに止めて始めたら、続けて鳴らしていたのと同じになる。
@@ -159,11 +225,13 @@ impl Slots {
                 continue;
             };
             if entered && clip.fits(timeline.whole_ticks_per_frame()) {
-                let next = timeline.beats_at(frame.saturating_add(1)).ticks();
+                let next = origin.elapsed(timeline.beats_at(frame.saturating_add(1)));
+                let next = next.ticks();
                 let limit = voices::VOICES_PER_TRACK;
                 clip.under_way(position, next, limit, index_reads, |index, note, on| {
-                    let age = timeline.frames_since(Beats::from_ticks(on), frame);
-                    pool.resume(index, note, track.instrument, tuning, age);
+                    let since = origin.after(Beats::from_ticks(on));
+                    let age = timeline.frames_since_tick(since, frame);
+                    pool.resume(index, note, on, track.instrument, tuning, age);
                 });
             }
         }
@@ -198,6 +266,8 @@ pub struct Engine {
     click: Click,
     /// `slots` と `transport` が、どの文書の状態か。まだ計画を 1 つも当てていなければ `None`。
     generation: Option<Generation>,
+    /// 当てた起動の依頼の世代の、いちばん大きいもの ([`launch`])。
+    launched: u64,
     /// `slots` を最後に合わせた計画の印。同じ印の計画が続くあいだ、合わせ直さない。
     adopted: Option<Stamp>,
     /// トラックごとの状態。並び順ではなくトラックの ID に結びつくので、トラックを消したり並べ替えたりしても、
@@ -244,6 +314,7 @@ impl Engine {
             transport: Transport::new(),
             click: Click::new(),
             generation: None,
+            launched: 0,
             adopted: None,
             slots: Slots::new(),
             chains: Vec::new(),
@@ -266,13 +337,20 @@ impl Engine {
         self.frame = SampleFrame::ZERO;
         self.transport = Transport::new();
         self.generation = None;
+        self.launched = 0;
         self.click.cut();
         self.clear_tracks();
         self.master.clear();
         self.adopted = None;
     }
 
-    /// トラックごとの状態をすべて捨てる。
+    /// すべてのトラックの音を、その場で捨てる (発音も、エフェクトの余韻も)。何が起動していて、何を待っているかは残す。
+    fn silence(&mut self) {
+        self.slots.silence(|_| true);
+        self.chains.iter_mut().for_each(Chain::clear);
+    }
+
+    /// トラックごとの状態をすべて捨てる (何が起動しているかも)。
     fn clear_tracks(&mut self) {
         self.slots.free(|_| true);
         self.chains.iter_mut().for_each(Chain::clear);
@@ -353,7 +431,24 @@ impl Engine {
             counted: self.transport.counted_at(self.frame),
             document: self.generation?,
             applied: self.transport.applied(),
+            launches: self.launches(),
         })
+    }
+
+    /// 起動の依頼をどこまで当てて、いま何が鳴り、何を待っているか。確保しない。
+    #[must_use]
+    pub fn launches(&self) -> Launches {
+        let mut launches = Launches {
+            applied: self.launched,
+            ..Launches::default()
+        };
+        let seated = self.slots.owners.iter().zip(&self.slots.lanes);
+        for (place, (owner, lane)) in launches.lanes.iter_mut().zip(seated) {
+            *place = owner
+                .filter(|_| *lane != Lane::EMPTY)
+                .map(|track| TrackLane { track, lane: *lane });
+        }
+        launches
     }
 
     /// 最後に合わせた計画の印。まだ 1 つも合わせていなければ `None`。
@@ -385,6 +480,20 @@ impl Engine {
         self.locate(resume.frame);
         self.transport.resume(resume);
         self.generation = Some(resume.document);
+        self.launched = resume.launches.applied;
+        self.slots.lanes.fill(Lane::EMPTY);
+        for TrackLane { track, lane } in resume.launches.lanes.iter().flatten() {
+            let Some(index) = self.slots.place_of(*track) else {
+                continue;
+            };
+            if let (Some(owner), Some(place)) = (
+                self.slots.owners.get_mut(index),
+                self.slots.lanes.get_mut(index),
+            ) {
+                *owner = Some(*track);
+                *place = *lane;
+            }
+        }
     }
 
     /// 発音の出入りを数えたもの (すべてのトラックの合計。[`Engine::new`] から)。
@@ -448,6 +557,7 @@ impl Engine {
             self.clear_tracks();
             self.click.cut();
             self.transport.open();
+            self.launched = 0;
             self.master.clear();
             self.window = Window::CLEAR;
         }
@@ -457,7 +567,7 @@ impl Engine {
             // 鳴らさないあいだに過ぎたイベントは、当てられない。押さえたままの発音を残さないよう、ここで捨てて、
             // 合う計画が来たら (同じ印でも) 合わせ直す。
             if self.adopted.take().is_some() {
-                self.clear_tracks();
+                self.silence();
                 self.master.clear();
             }
             self.meter_clock.advance(frames);
@@ -466,39 +576,108 @@ impl Engine {
         }
         if changed {
             self.adopted = Some(plan.stamp());
+            let transport = plan.transport();
             self.generation = Some(plan.generation());
             self.tuning.set_tempo(plan.bpm().get());
+            let unset = self.transport.position_at(self.frame).is_none();
+            let sought = transport.seeks != self.transport.applied().seeks;
             let turn = self
                 .transport
-                .adopt(plan.transport(), self.rate, plan.bpm(), self.frame);
+                .adopt(transport, self.rate, plan.bpm(), self.frame);
+            let position = self.transport.position_at(self.frame);
+            let position = position.map_or(transport.origin, BeatPosition::beats);
+            self.slots.seat(plan);
+            let now = Now {
+                position,
+                launch_beat: match unset {
+                    true if self.frame == SampleFrame::ZERO => transport.origin,
+                    true => Beats::ZERO,
+                    false => position,
+                },
+                signature: transport.signature,
+                seeks: transport.seeks,
+                sought,
+            };
+            self.slots
+                .launch(plan, self.launched, &now, &mut self.chains);
+            self.launched = plan.launches();
             self.enter(plan, turn == Turn::Retriggered, silent);
         }
 
         let mut rest = out;
         while rest.len() >= 2 {
-            // このフレームで起きること (カウントインの終わり、ループの折り返し) を済ませてから、次に起きるフレームの手前までを書く。
-            // 1 つのフレームで起きるのは、多くても 2 つ (カウントインが終わったフレームが、ループの終わりでもある)。
+            // このフレームで起きること (カウントインの終わり、ループの折り返し、起動) を済ませてから、次に起きるフレームの
+            // 手前までを書く。1 つのフレームで起きるのは、多くても 1 つずつ (カウントインが終わったフレームが、ループの終わりでも、
+            // 境界でもある)。
+            let (mut wrapped, mut lead) = (None, Beats::ZERO);
             for _ in 0..2 {
-                if !self.transport.due(plan.transport(), self.frame) {
+                let Some(jump) = self.transport.due(plan.transport(), self.frame) else {
                     break;
-                }
+                };
                 self.work.jumps += 1;
+                match jump {
+                    Jump::Rolled => {}
+                    Jump::Aligned { from, to } => {
+                        let signature = plan.transport().signature;
+                        for (track, route) in plan.tracks().iter().zip(&self.slots.route) {
+                            if let Some(lane) = self.slots.lanes.get_mut(*route) {
+                                lane.align(track, from, to, signature);
+                            }
+                        }
+                    }
+                    Jump::Wrapped {
+                        start,
+                        by,
+                        lead: before,
+                    } => {
+                        // クリップは自分の時計で続く: 頭だけを動かし、鳴っている発音には触らない。
+                        self.slots.lanes.iter_mut().for_each(|lane| lane.wrap(by));
+                        (wrapped, lead) = (Some(start), before);
+                        continue;
+                    }
+                }
                 let silent = self.is_silent();
                 self.enter(plan, true, silent);
             }
+            if self.launch_due(plan, wrapped) {
+                self.work.jumps += 1;
+                let silent = self.is_silent();
+                self.enter(plan, false, silent);
+            }
             let left = u64::try_from(rest.len() / 2).unwrap_or(u64::MAX);
             let run = self.transport.run(plan.transport(), self.frame, left);
+            let run = run.min(self.frames_to_launch().unwrap_or(u64::MAX));
             let run = usize::try_from(run).map_or(rest.len() / 2, |run| run.max(1));
             let (span, later) = rest.split_at_mut((run * 2).min(rest.len()));
-            self.render_span(plan, span);
+            self.render_span(plan, lead, span);
             rest = later;
         }
     }
 
+    /// 曲が動いていれば、次に書くフレームで起きる起動と停止を起こす。1 つでも起きたら真。
+    fn launch_due(&mut self, plan: &RenderPlan, wrapped: Option<Beats>) -> bool {
+        if !self.slots.waiting() {
+            return false;
+        }
+        let Some(timeline) = self.transport.timeline() else {
+            return false;
+        };
+        let before = timeline.beats_at(self.frame.saturating_add(1));
+        self.slots.due(plan, before, wrapped)
+    }
+
+    /// 次に起動か停止が起きるまでのフレーム数。曲が止まっているか、待っているものがなければ `None`。
+    fn frames_to_launch(&self) -> Option<u64> {
+        let timeline = self.transport.timeline()?;
+        let waiting = self.slots.lanes.iter();
+        let next = waiting.filter_map(|lane| lane.next_frame(timeline)).min()?;
+        Some(next.frames_since(self.frame).unwrap_or(0).max(1))
+    }
+
     /// 置き場を、計画といまの位置に合わせる。`retrigger` なら、その前に、押さえている発音をすべて離す
-    /// (鳴らし直し・頭出し・ループの折り返し: 移った先で鳴っているはずのノートは、途中から鳴る)。
+    /// (鳴らし直し・頭出し・カウントインの終わり: 移った先で鳴っているはずのノートは、途中から鳴る)。
     ///
-    /// 値の目標が同じなら、向かう途中のもの (ストリップ、マスター) は、そのまま続く: 折り返しても頭出しをしても、傾斜は
+    /// 値の目標が同じなら、向かう途中のもの (ストリップ、マスター) は、そのまま続く: 頭出しをしても、傾斜は
     /// やり直しにも飛ばしにもならない。`silent` は、合わせる前に、鳴っているものがなかったか ([`Self::is_silent`])。
     fn enter(&mut self, plan: &RenderPlan, retrigger: bool, silent: bool) {
         if retrigger {
@@ -516,21 +695,24 @@ impl Engine {
         self.master.settle(plan.master_db(), self.rate, silent);
     }
 
-    /// トランスポートに何も起きない範囲 `out` を書く (位置は、その長さだけ進む)。
+    /// トランスポートに何も起きない範囲 `out` を書く (位置は、その長さだけ進む)。`lead` は、範囲の最初のフレームでループを
+    /// 折り返したときの、クリップの時計で足りない長さ ([`ClipPlan::schedule_from`])。
     #[inline]
-    fn render_span(&mut self, plan: &RenderPlan, out: &mut [f32]) {
+    fn render_span(&mut self, plan: &RenderPlan, lead: Beats, out: &mut [f32]) {
         let timeline = self.transport.timeline();
         let Slots {
             strips,
             windows,
             pools,
             route,
+            lanes,
             owners: _,
-            launches: _,
+            sounded: _,
         } = &mut self.slots;
         let tracks = plan.tracks().iter().zip(&mut self.chains);
         for ((track, chain), route) in tracks.zip(route.iter()) {
-            let (Some(strip), Some(window), Some(pool)) = (
+            let (Some(lane), Some(strip), Some(window), Some(pool)) = (
+                lanes.get(*route),
                 strips.get_mut(*route),
                 windows.get_mut(*route),
                 pools.get_mut(*route),
@@ -538,7 +720,10 @@ impl Engine {
                 continue;
             };
             // 曲が止まっているあいだは、どのトラックも、クリップを鳴らしていない (余韻だけが鳴る)。
-            let clip = timeline.and(track.clip.as_deref());
+            let sounding = timeline.and(lane.sounding(track));
+            let origin = sounding.map_or(ClipOrigin::SONG_START, |(_, origin)| origin);
+            let clip = sounding.map(|(clip, _)| clip);
+            let mut lead = lead;
             let mut start = self.frame;
             let mut offset = 0;
             for chunk in out.chunks_mut(CHUNK_FRAMES * 2) {
@@ -569,7 +754,9 @@ impl Engine {
                 if let (Some(clip), Some(timeline)) = (clip, timeline) {
                     // 引けない索引 (別のテンポのために作ったもの) は、鳴らさない。エンジンは、計画のテンポで時計を作るので、
                     // ここで断られることはない。
-                    clip.schedule(timeline, block, &mut self.work.index_reads, &mut stage);
+                    let reads = &mut self.work.index_reads;
+                    clip.schedule_from(timeline, origin, lead, block, reads, &mut stage);
+                    lead = Beats::ZERO;
                 }
                 stage.advance(block.end());
                 self.work.events += stage.events;
@@ -621,7 +808,7 @@ impl Engine {
         }
         self.master.process(out);
         // 曲が止まっているあいだは、どのトラックも鳴らしていない (上と同じ)。
-        let playing = timeline.is_some() && plan.tracks().iter().any(|track| track.clip.is_some());
+        let playing = timeline.is_some() && lanes.iter().any(|lane| lane.active.is_some());
         if !playing && pools.iter().all(Pool::is_idle) && !self.chains.iter().any(Chain::owes) {
             // すべて鳴り終わった。次に鳴らすのは新しい計画なので、その値から始める (ストリップと同じ)。
             self.master.clear();
@@ -717,10 +904,16 @@ impl Sink for Stage<'_> {
         self.burst
     }
 
-    fn note_offs(&mut self, frame: SampleFrame, first: (u64, usize), last: (u64, usize)) {
+    fn note_offs(
+        &mut self,
+        frame: SampleFrame,
+        base: u64,
+        first: (u64, usize),
+        last: (u64, usize),
+    ) {
         self.advance(frame);
         if let Some(clip) = self.clip {
-            self.events += self.pool.note_offs(clip, first, last, self.tuning);
+            self.events += self.pool.note_offs(clip, base, first, last, self.tuning);
         }
     }
 
@@ -729,18 +922,18 @@ impl Sink for Stage<'_> {
         self.pool.note_ons_skipped(count);
     }
 
-    fn note_off(&mut self, frame: SampleFrame, note: usize) {
+    fn note_off(&mut self, frame: SampleFrame, note: usize, tick: u64) {
         self.advance(frame);
         self.events += 1;
-        self.pool.note_off(note, self.tuning);
+        self.pool.note_off(note, tick, self.tuning);
     }
 
-    fn note_on(&mut self, frame: SampleFrame, note: usize, _: u64) {
+    fn note_on(&mut self, frame: SampleFrame, note: usize, tick: u64) {
         self.advance(frame);
         self.events += 1;
         if let Some(planned) = self.clip.and_then(|clip| clip.note(note)) {
             self.pool
-                .note_on(note, planned, self.instrument, self.tuning);
+                .note_on(note, planned, tick, self.instrument, self.tuning);
         }
     }
 }

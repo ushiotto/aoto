@@ -27,6 +27,8 @@ struct Slot {
     /// 押さえているノートの、計画の中の添字と ID。
     index: usize,
     note: Option<NoteId>,
+    /// 発音した拍 (クリップの頭からの tick。何回めのループかを含む)。消音は、同じ拍で発音したものだけを離す。
+    on: u64,
     /// 同じ列 (押さえている順、離した順) の前と後ろ。
     prev: u8,
     next: u8,
@@ -39,6 +41,7 @@ impl Slot {
         fresh: false,
         index: 0,
         note: None,
+        on: 0,
         prev: NONE,
         next: NONE,
     };
@@ -251,9 +254,14 @@ impl Pool {
         self.census.finished += 1;
     }
 
-    /// 添字 `index` のノートが消音する。押さえている発音がなければ (横取りされた、鳴り終わった)、何もしない。
-    pub(crate) fn note_off(&mut self, index: usize, tuning: &Tuning) {
-        if let Some(holder) = self.holder.get(index).copied() {
+    /// 添字 `index` のノートのうち、拍 `on` で発音したものが消音する。それを押さえている発音がなければ
+    /// (横取りされた、鳴り終わった、離して新しい回が鳴っている)、何もしない。
+    pub(crate) fn note_off(&mut self, index: usize, on: u64, tuning: &Tuning) {
+        let Some(holder) = self.holder.get(index).copied() else {
+            return;
+        };
+        let slot = self.slots.get(usize::from(holder));
+        if slot.is_some_and(|slot| slot.on == on) {
             self.release(holder, tuning);
         }
     }
@@ -264,6 +272,7 @@ impl Pool {
     pub(crate) fn note_offs(
         &mut self,
         clip: &ClipPlan,
+        base: u64,
         first: (u64, usize),
         last: (u64, usize),
         tuning: &Tuning,
@@ -279,7 +288,8 @@ impl Pool {
                 continue;
             };
             let key = (note.end, slot.index);
-            let holds = self.holder.get(slot.index) == Some(&this);
+            let holds = self.holder.get(slot.index) == Some(&this)
+                && slot.on == base.saturating_add(note.start);
             if holds && clip.is_long(note) && first <= key && key <= last {
                 if let Some(place) = due.get_mut(found) {
                     *place = (key.0, key.1, this);
@@ -366,10 +376,12 @@ impl Pool {
         &mut self,
         index: usize,
         note: &PlannedNote,
+        on: u64,
         instrument: Instrument,
         tuning: &Tuning,
     ) {
-        self.hold(index, note, Voice::start(instrument, note, tuning), tuning);
+        let voice = Voice::start(instrument, note, tuning);
+        self.hold(index, note, on, voice, tuning);
     }
 
     /// 添字 `index` のノート `note` は、`age` フレーム前に発音していた。次に書くフレームで、途中から鳴らし始める。
@@ -378,19 +390,22 @@ impl Pool {
         &mut self,
         index: usize,
         note: &PlannedNote,
+        on: u64,
         instrument: Instrument,
         tuning: &Tuning,
         age: u64,
     ) {
         if let Some(voice) = Voice::resume(instrument, note, tuning, age) {
-            self.hold(index, note, voice, tuning);
+            self.hold(index, note, on, voice, tuning);
         }
     }
 
     /// `voice` を、添字 `index` のノート `note` を押さえている発音として置く。
-    fn hold(&mut self, index: usize, note: &PlannedNote, voice: Voice, tuning: &Tuning) {
-        // 同じノートを押さえたままなら、先に離す。
-        self.note_off(index, tuning);
+    fn hold(&mut self, index: usize, note: &PlannedNote, on: u64, voice: Voice, tuning: &Tuning) {
+        // 同じノートを押さえたままなら (前の回でも)、先に離す。
+        if let Some(holder) = self.holder.get(index).copied() {
+            self.release(holder, tuning);
+        }
         let Some(place) = self.allocate(tuning) else {
             return;
         };
@@ -402,6 +417,7 @@ impl Pool {
         slot.fresh = true;
         slot.index = index;
         slot.note = Some(note.id);
+        slot.on = on;
         if let Some(holder) = self.holder.get_mut(index) {
             *holder = place;
         }
@@ -427,6 +443,7 @@ impl Pool {
         tuning: &Tuning,
     ) -> bool {
         let same = clip.filter(|clip| Some(clip.id()) == self.clip);
+        let base = same.map_or(0, |clip| clip.first_base(position));
         // 添字は計画ごとに変わるので、押さえているノートの表を、いちど消してから書き直す。
         let mut at = self.held.head;
         while let Some(slot) = self.slots.get(usize::from(at)) {
@@ -455,6 +472,8 @@ impl Pool {
                 (Some((index, note)), Some(holder)) if *holder == NONE => {
                     *holder = this;
                     slot.index = index;
+                    // ノートが動いていれば、消音も動いた先の拍から数える。
+                    slot.on = base.saturating_add(note.start);
                     if let Some(voice) = slot.voice.as_mut() {
                         voice.retune(&note, tuning);
                     }
@@ -510,5 +529,45 @@ impl Pool {
             }
         }
         lived
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use aoto_core::{Instrument, SampleRate, Session};
+
+    use super::{ClipPlan, Pool, Tuning};
+
+    /// 消音は、同じ拍で発音したものだけを離す: 前の起動や、前の回の消音があとから来ても、新しい発音は鳴り続ける。
+    /// いまのエンジンの呼ぶ順では起きないが、発音の見分け方の決まりなので、ここで確かめる。
+    #[test]
+    fn an_old_note_off_never_releases_a_newer_voice_of_the_same_note() {
+        let session = Session::demo();
+        let clip = session.project().tracks[0].clips[0].as_ref().expect("clip");
+        let clip = ClipPlan::new(clip, 1);
+        let note = *clip.note(0).expect("note");
+        let tuning = Tuning::new(SampleRate::new(48_000).expect("rate"));
+        let again = clip.length + note.start;
+        let playing = || {
+            let mut pool = Pool::new();
+            pool.reconcile(Some(&clip), 0, &tuning);
+            pool.note_on(0, &note, note.start, Instrument::Saw, &tuning);
+            pool.note_on(0, &note, again, Instrument::Saw, &tuning);
+            assert_eq!(pool.held().count(), 1);
+            pool
+        };
+
+        let mut pool = playing();
+        pool.note_off(0, note.start, &tuning);
+        assert_eq!(pool.held().count(), 1, "前の回の消音");
+        pool.note_off(0, again, &tuning);
+        assert_eq!(pool.held().count(), 0);
+
+        let mut pool = playing();
+        let key = (note.end, 0);
+        assert_eq!(pool.note_offs(&clip, 0, key, key, &tuning), 0);
+        assert_eq!(pool.held().count(), 1, "前の回の、まとめた消音");
+        assert_eq!(pool.note_offs(&clip, clip.length, key, key, &tuning), 1);
+        assert_eq!(pool.held().count(), 0);
     }
 }

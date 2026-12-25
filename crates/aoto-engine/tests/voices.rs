@@ -9,11 +9,12 @@
 
 use aoto_core::strategies::any_command;
 use aoto_core::{
-    Beats, Bpm, Clip, Command, DeviceKind, Filter, Generation, Instrument, NoteId, ParamId,
-    Project, Runtime, SampleFrame, SampleRate, Session, MAX_EFFECTS_PER_TRACK, MAX_NOTES_PER_CLIP,
-    TICKS_PER_BEAT,
+    Beats, Bpm, Clip, Command, DeviceKind, Filter, Generation, Instrument, LaunchAction,
+    LaunchQuantize, NoteId, ParamId, Project, Runtime, SampleFrame, SampleRate, Session,
+    MAX_EFFECTS_PER_TRACK, MAX_NOTES_PER_CLIP, TICKS_PER_BEAT,
 };
 use aoto_engine::chain;
+use aoto_engine::launch::Lane;
 use aoto_engine::plan::{Planner, RenderPlan};
 use aoto_engine::timeline::{Timeline, MIN_LOOP};
 use aoto_engine::voices::{RELEASE_SECONDS, STEAL_FADE_SECONDS, VOICES_PER_TRACK};
@@ -449,10 +450,12 @@ fn every_instrument_matches_formulas_that_share_no_engine_code() {
 
 /// 鳴っているはずのノートか: `project` を `runtime` で鳴らしていて、拍 `position` (tick) の手前までのイベントを
 /// すべて済ませた時点。索引も、エンジンの走査も使わない。
+///
+/// 何が鳴っているかと、クリップの頭がどこにあるかは、エンジンの報告 (`lane`) から。報告が正しいことは `tests/launch.rs` が見る。
 fn should_sound(
     project: &Project,
     runtime: &Runtime,
-    track: aoto_core::TrackId,
+    (track, lane): (aoto_core::TrackId, Lane),
     clip: aoto_core::ClipId,
     note: NoteId,
     position: u64,
@@ -464,15 +467,24 @@ fn should_sound(
     else {
         return false;
     };
-    let Some(playing) = runtime
-        .playing_clip(track)
-        .filter(|playing| playing.id == clip)
+    let mut requests = runtime.requests_of(track.id).iter();
+    let launched = requests.any(|request| {
+        lane.active
+            .is_some_and(|active| active.launch == request.launch)
+            && request.action == LaunchAction::Start { clip }
+    });
+    let mut clips = track.clips.iter().flatten();
+    let (Some(playing), Some(active), true) =
+        (clips.find(|own| own.id == clip), lane.active, launched)
     else {
         return false;
     };
     let length = Beats::from_f64(playing.length_beats)
         .map_or(MIN_LOOP, |length| length.max(MIN_LOOP))
         .ticks();
+    // クリップの頭から数えた位置。
+    let position = i128::from(position) - i128::from(active.origin.ticks());
+    let position = u64::try_from(position).expect("曲は、鳴っているクリップの頭より前にない");
     let notes = playing.notes.iter().take(MAX_NOTES_PER_CLIP);
     notes.filter(|candidate| candidate.id == note).any(|note| {
         let (Ok(start), Ok(note_length)) =
@@ -488,6 +500,18 @@ fn should_sound(
         let base = position.div_ceil(length).saturating_sub(1) * length;
         base + start < position && position <= base + end
     })
+}
+
+/// 起動と停止だけ。
+fn launch_command() -> impl Strategy<Value = Command> {
+    prop_oneof![
+        3 => (1usize..=6, 1usize..=6).prop_map(|(track, scene)| Command::ClipLaunch {
+            track: track.into(),
+            scene: scene.into(),
+        }),
+        2 => (1usize..=6).prop_map(|scene| Command::SceneLaunch { scene: scene.into() }),
+        1 => (1usize..=6).prop_map(|track| Command::TrackStop { track: track.into() }),
+    ]
 }
 
 proptest! {
@@ -554,8 +578,21 @@ proptest! {
         steps in prop::collection::vec((any_command(), 1usize..900), 1..40),
         rate in prop::sample::select(&RATES),
         scene in 1usize..=4,
+        quantize in prop::sample::select(&LaunchQuantize::ALL[..]),
+        // 速い曲では、起動を待つ境界が、いくつも来る。
+        fast in any::<bool>(),
+        launches in prop::collection::vec((0usize..40, launch_command()), 0..12),
     ) {
         let mut session = Session::demo();
+        let _ = session.dispatch(&Command::LaunchSetQuantize { quantize });
+        if fast {
+            let _ = session.dispatch(&Command::TempoSet { bpm: 999.0 });
+        }
+        let mut steps = steps;
+        for (at, command) in launches {
+            let at = at.min(steps.len());
+            steps.insert(at, (command, 700));
+        }
         let _ = session.dispatch(&Command::SceneLaunch { scene: scene.into() });
         let mut planner = Planner::new(rate);
         let mut engine = Engine::new(rate);
@@ -572,9 +609,14 @@ proptest! {
             let position = engine.beat_position().map_or(0, |position| position.beats().ticks());
             let rolling = engine.is_rolling();
             prop_assert_eq!(rolling, runtime.transport().playing() && !engine.is_counting_in());
+            let launches = engine.launches();
+            let lane_of = |track| {
+                let lane = launches.lanes.iter().flatten().find(|lane| lane.track == track);
+                lane.map_or_else(Lane::default, |lane| lane.lane)
+            };
             for (track, clip, note) in engine.held() {
                 prop_assert!(
-                    rolling && should_sound(project, runtime, track, clip, note, position),
+                    rolling && should_sound(project, runtime, (track, lane_of(track)), clip, note, position),
                     "{:?} のあと、{} フレームめで、鳴っていないはずのノート {} ({} の {}) を押さえています",
                     command, engine.position().get(), note, track, clip
                 );
@@ -589,7 +631,7 @@ proptest! {
         }
 
         for track in 1..=session.project().tracks.len() {
-            let _ = session.dispatch(&Command::TrackStop { track: track.into() });
+            let _ = session.dispatch(&Command::TrackStopNow { track: track.into() });
         }
         // メトロノームとカウントインは、トラックの外で鳴る (発音ではない)。ここで見るのは発音なので、切っておく。
         let _ = session.dispatch(&Command::MetronomeSetEnabled { enabled: false });
@@ -992,18 +1034,22 @@ fn a_plan_switch_mid_note_keeps_releases_or_retunes_the_voice_by_note_id() {
     assert_ne!(bits(&heard[12_000..]), bits(&steady[12_000..]));
 }
 
-/// 止めると余韻に入り、余韻は止めたあとも鳴って、決まった長さで終わる。起動し直すと、鳴っている途中のノートは、
-/// そのフレームから鳴る。
+/// 止めると余韻に入り、余韻は止めたあとも鳴って、決まった長さで終わる。起動し直すと、クリップは、そのフレームから、頭から鳴る。
 #[test]
-fn stopping_releases_the_voices_and_relaunching_resumes_the_note_under_way() {
+fn stopping_releases_the_voices_and_relaunching_starts_the_clip_from_its_beginning() {
     let playing = session(Instrument::Saw, 120.0, 1.0, &[(45, 0.0, 0.5, 127)]);
-    let stopped = edited(&playing, &[Command::TrackStop { track: 1.into() }]);
+    let stopped = edited(&playing, &[Command::TrackStopNow { track: 1.into() }]);
     let relaunched = edited(
         &stopped,
-        &[Command::ClipLaunch {
-            track: 1.into(),
-            scene: 1.into(),
-        }],
+        &[
+            Command::LaunchSetQuantize {
+                quantize: LaunchQuantize::None,
+            },
+            Command::ClipLaunch {
+                track: 1.into(),
+                scene: 1.into(),
+            },
+        ],
     );
     let steady = render(&mut Engine::new(SR), &plan(&playing), 28_000);
     let mut engine = Engine::new(SR);
@@ -1017,10 +1063,10 @@ fn stopping_releases_the_voices_and_relaunching_resumes_the_note_under_way() {
     );
     assert!(tail[release..].iter().all(|sample| sample.to_bits() == 0));
     assert_eq!(engine.census().sounding, 0);
-    // ノートの途中 (0.33 拍め、フレーム 8000) で起動し直す: そのフレームから、止めなかったときと同じ音が鳴る。
+    // ノートの途中 (0.33 拍め、フレーム 8000) で起動し直す: そのフレームから、曲の頭で起動したときと同じ音が鳴る。
     let rest = render(&mut engine, &plan(&relaunched), 20_000);
-    assert_close(&rest, &steady[8_000..], "起動し直したあと");
-    assert_eq!(engine.census().started, 3);
+    assert_close(&rest, &steady[..20_000], "起動し直したあと");
+    assert_eq!(engine.census().started, 2);
 }
 
 /// `actual` が、`expected` と (足し込みと式の丸めの違いを除いて) 同じ音か。無音どうしを比べていないことも確かめる。
@@ -1035,7 +1081,7 @@ fn assert_close(actual: &[f32], expected: &[f32], what: &str) {
     assert!(worst < 1e-6, "{what}: 差が {worst} あります");
 }
 
-/// 鳴っている途中のノートは、途中から鳴る (chase): クリップを起動したとき、再生位置を移したとき、
+/// 鳴っている途中のノートは、途中から鳴る (chase): 再生位置を移したとき、
 /// 鳴らせる計画が遅れて届いたとき (デバイスのレートが分かる前に通り過ぎたノート)。発音は、そのフレームで、
 /// 発音からの経過フレームぶん進んだ状態 (位相、音量、雑音の列) から始まる: 頭から鳴らし続けたときと同じ音になる。
 /// 消音は、もとの拍で来る。
@@ -1049,16 +1095,9 @@ fn a_note_under_way_sounds_from_the_frame_playback_enters_it() {
         // 2 拍 (48000 フレーム) のノートと、その途中で始まって終わる短いノート。
         let notes = [(45, 0.0, 2.0, 127), (57, 0.5, 0.25, 90)];
         let playing = session(instrument, 120.0, 4.0, &notes);
-        let stopped = edited(&playing, &[Command::TrackStop { track: 1.into() }]);
         let ids = note_ids(&playing);
         let steady = render(&mut Engine::new(SR), &plan(&playing), TOTAL);
-        let entered: [(&str, Enter<'_>); 3] = [
-            (
-                "起動",
-                Box::new(|engine| {
-                    render(engine, &plan(&stopped), ENTER);
-                }),
-            ),
+        let entered: [(&str, Enter<'_>); 2] = [
             (
                 "位置の移動",
                 Box::new(|engine| engine.locate(SampleFrame::new(ENTER as u64))),
@@ -1414,13 +1453,21 @@ fn the_cut_of_the_silent_gap_while_stopped_does_not_change_the_relaunch() {
     ]);
     let mut different = Vec::new();
     for (name, shape, moved) in shapes {
-        // 2 つめのノートは、起動し直した 11 フレームあと (フレーム 6252) に発音する。
-        let notes = [(45, 0.0, 0.5, 127), (57, 0.260_5, 0.2, 127)];
+        // 2 つめのノートは、クリップの頭から 11 フレームあとに発音する。
+        let notes = [(45, 0.0, 0.5, 127), (57, 0.000_5, 0.2, 127)];
         let mut playing = session(Instrument::Saw, 120.0, 1.0, &notes);
         for command in &shape {
             playing.dispatch(command).expect("shape");
         }
-        let stopped = edited(&playing, &[Command::TrackStop { track: 1.into() }]);
+        let stopped = edited(
+            &playing,
+            &[
+                Command::TrackStopNow { track: 1.into() },
+                Command::LaunchSetQuantize {
+                    quantize: LaunchQuantize::None,
+                },
+            ],
+        );
         let waiting = edited(&stopped, &moved);
         let relaunched = edited(
             &waiting,

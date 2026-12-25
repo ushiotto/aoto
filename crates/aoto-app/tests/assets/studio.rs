@@ -5,6 +5,7 @@ use std::fs::File;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
+use std::time::{Duration, SystemTime};
 
 use aoto_app::App;
 use aoto_core::{Command, Session};
@@ -165,12 +166,21 @@ pub fn recover_first(app: &App) -> Request {
 }
 
 /// `at` 番めの操作から先は、何もせずに失敗する (プロセスが落ちた、空きがない)。
-#[derive(Clone)]
+#[derive(Clone, Default)]
 pub struct Dying {
     pub left: Arc<AtomicUsize>,
+    /// 時計を、何日進めて見せるか。
+    pub days: Arc<AtomicUsize>,
 }
 
 impl Dying {
+    /// 何も失敗しない。`left` を減らすと、そこから失敗する。
+    pub fn healthy() -> Self {
+        let files = Self::default();
+        files.left.store(usize::MAX, Ordering::SeqCst);
+        files
+    }
+
     fn step(&self) -> std::io::Result<()> {
         let taken = |left: usize| left.checked_sub(1);
         let left = self
@@ -182,6 +192,10 @@ impl Dying {
 }
 
 impl Files for Dying {
+    fn now(&self) -> SystemTime {
+        let days = u64::try_from(self.days.load(Ordering::SeqCst)).expect("days");
+        SystemTime::now() + Duration::from_secs(days * 86_400)
+    }
     fn create(&self, dir: &Dir, name: &OsStr, mode: u32) -> std::io::Result<File> {
         self.step()?;
         Disk.create(dir, name, mode)

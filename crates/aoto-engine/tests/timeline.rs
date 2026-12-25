@@ -1226,7 +1226,7 @@ fn stopping_a_track_silences_the_audio_from_that_block_on() {
         let playing = session(2.0, &[(0.0, 2.0), (0.5, 1.0)], 174.0, instrument);
         let mut stopped = playing.clone();
         stopped
-            .dispatch(&Command::TrackStop { track: 1.into() })
+            .dispatch(&Command::TrackStopNow { track: 1.into() })
             .expect("stop");
         let uninterrupted = render(&mut Engine::new(48_000), &playing, &[10_000]);
         for sizes in [&[10_000usize][..], &[1], &[1024, 77], &[4096]] {
@@ -1244,14 +1244,24 @@ fn stopping_a_track_silences_the_audio_from_that_block_on() {
                 after[480..].iter().all(|sample| sample.to_bits() == 0),
                 "{instrument:?} {sizes:?}: 余韻のあとに音が残った"
             );
-            // 鳴らし直すと、時計は進んだまま (位置 15,000 から) 続く。次の回の頭 (33,103 フレームめ) の発音までを比べる。
-            let resumed = render(&mut engine, &playing, &[30_000]);
+            // 起動し直すと、クリップの頭から鳴る: 消音のフレームが、曲の頭から鳴らしたときと丸めで違う手前までを比べる。
+            let mut again = stopped.clone();
+            again
+                .dispatch(&Command::LaunchSetQuantize {
+                    quantize: aoto_core::LaunchQuantize::None,
+                })
+                .expect("quantize");
+            again
+                .dispatch(&Command::ClipLaunch {
+                    track: 1.into(),
+                    scene: 1.into(),
+                })
+                .expect("launch");
+            let resumed = render(&mut engine, &again, &[8_000]);
             assert!(resumed.iter().any(|sample| *sample != 0.0));
-            let mut direct = Engine::new(48_000);
-            direct.locate(SampleFrame::new(15_000));
             assert!(
-                bits(&resumed) == bits(&render(&mut direct, &playing, &[30_000])),
-                "{instrument:?} {sizes:?}: 鳴らし直した音が、その位置から書き出した音と違う"
+                bits(&resumed) == bits(&uninterrupted[..16_000]),
+                "{instrument:?} {sizes:?}: 起動し直した音が、クリップの頭からの音と違う"
             );
         }
     }

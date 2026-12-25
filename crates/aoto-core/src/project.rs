@@ -14,6 +14,7 @@ use crate::ids::{
     AssetId, AssetRef, ClipId, ClipRef, DeviceId, DeviceRef, IdAllocator, NoteId, NoteRef, Raw,
     Ref, SceneId, SceneRef, TrackId, TrackRef,
 };
+use crate::launch::{ClipLaunchSettings, LaunchSettings};
 use crate::mixer::{Master, MixParam, Strip, Switch};
 use crate::parameters::{ParamError, ParamId, ParamValue};
 use crate::time::TimeSignature;
@@ -227,6 +228,8 @@ pub struct Clip {
     pub name: String,
     /// ループの長さ (拍)
     pub length_beats: f64,
+    /// 起動の設定 (モードと、クオンタイズの上書き)。
+    pub launch: ClipLaunchSettings,
     /// ノートの並び。`Arc` で持つ: プロジェクトを写しても中身は分け合い、書き換えるときだけ写す
     /// (`Arc::make_mut`)。だから「同じ `Arc` なら、ノートは変わっていない」と言える。
     /// 計画を作る側 (`aoto-engine` の `Planner`) は、それで索引を使い回す。
@@ -239,11 +242,13 @@ impl PartialEq for Clip {
             id,
             name,
             length_beats,
+            launch,
             notes,
         } = self;
         *id == other.id
             && *name == other.name
             && length_beats.same_bits(&other.length_beats)
+            && *launch == other.launch
             && *notes == other.notes
     }
 }
@@ -255,6 +260,7 @@ impl Clip {
             id,
             name: name.to_owned(),
             length_beats: DEFAULT_CLIP_BEATS,
+            launch: ClipLaunchSettings::default(),
             notes: Arc::default(),
         }
     }
@@ -288,6 +294,8 @@ pub struct Project {
     pub tempo: f64,
     /// 拍子、ループ、パンチ、メトロノーム (`docs/architecture.md` の「トランスポート」)。
     pub transport: TransportSettings,
+    /// 起動のクオンタイズと、シーンの空きスロットの扱い。
+    pub launch: LaunchSettings,
     /// マスター。すべてのトラックの和が通る。
     pub master: Master,
     pub tracks: Vec<Track>,
@@ -321,6 +329,7 @@ impl PartialEq for Project {
         let Self {
             tempo,
             transport,
+            launch,
             master,
             tracks,
             scenes,
@@ -328,6 +337,7 @@ impl PartialEq for Project {
         } = self;
         tempo.same_bits(&other.tempo)
             && *transport == other.transport
+            && *launch == other.launch
             && *master == other.master
             && *tracks == other.tracks
             && *scenes == other.scenes
@@ -403,6 +413,7 @@ impl Default for Project {
         Self {
             tempo: 120.0,
             transport: TransportSettings::default(),
+            launch: LaunchSettings::default(),
             master: Master::default(),
             tracks: Vec::new(),
             scenes: Vec::new(),
@@ -485,6 +496,7 @@ impl Project {
         Self {
             tempo: 174.0,
             transport: TransportSettings::default(),
+            launch: LaunchSettings::default(),
             master: Master::default(),
             tracks,
             scenes,
@@ -791,6 +803,34 @@ impl Project {
         }])
     }
 
+    /// プロジェクトの起動の設定を `set` で書き換える変更。
+    fn relaunch(&self, set: impl FnOnce(&mut LaunchSettings)) -> Vec<Change> {
+        let mut after = self.launch;
+        set(&mut after);
+        vec![Change::Launch {
+            before: self.launch,
+            after,
+        }]
+    }
+
+    /// クリップの起動の設定を `set` で書き換える変更。
+    fn reclip(
+        &self,
+        track: TrackRef,
+        scene: ClipRef,
+        set: impl FnOnce(&mut ClipLaunchSettings),
+    ) -> Result<Vec<Change>, CommandError> {
+        let (track_index, scene_index, clip) = self.clip_position(track, scene)?;
+        let mut after = clip.launch;
+        set(&mut after);
+        Ok(vec![Change::ClipLaunch {
+            track: track_index + 1,
+            scene: scene_index + 1,
+            before: clip.launch,
+            after,
+        }])
+    }
+
     /// 編集コマンドを、いまの状態に対する変更の並び ([`Change`]) にする。プロジェクトは変えない。
     /// 並びを順に適用すると、コマンドを実行したことになる。逆順に逆向きで適用すると、取り消したことになる。
     ///
@@ -1081,6 +1121,7 @@ impl Project {
                     id: clip.id,
                     name: clip.name.clone(),
                     length_beats: clip.length_beats,
+                    launch: clip.launch,
                     notes: Arc::default(),
                 };
                 Ok(vec![Change::Slot {
@@ -1164,8 +1205,23 @@ impl Project {
                 check_count_in(*bars)?;
                 Ok(self.retransport(|transport| transport.metronome.count_in_bars = *bars))
             }
+            Command::LaunchSetQuantize { quantize } => {
+                Ok(self.relaunch(|launch| launch.quantize = *quantize))
+            }
+            Command::LaunchSetEmptySlots { empty_slots } => {
+                Ok(self.relaunch(|launch| launch.empty_slots = *empty_slots))
+            }
+            Command::ClipSetLaunchMode { track, scene, mode } => {
+                self.reclip(*track, *scene, |launch| launch.mode = *mode)
+            }
+            Command::ClipSetLaunchQuantize {
+                track,
+                scene,
+                quantize,
+            } => self.reclip(*track, *scene, |launch| launch.quantize = *quantize),
             // 編集ではないコマンド。Session が、ここへは渡さずに処理する (`Command::route`)。
             Command::TrackStop { .. }
+            | Command::TrackStopNow { .. }
             | Command::SceneLaunch { .. }
             | Command::ClipLaunch { .. }
             | Command::TransportStart

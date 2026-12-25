@@ -2,7 +2,7 @@ import { expect, test } from "vitest";
 import { clip, note, project, track, view } from "../test/fixtures";
 import type { Project } from "../types";
 import { commandOf } from "./action";
-import { deleteClip, deleteNote, moveSelection, nudgeNote } from "./keyActions";
+import { createSelected, deleteClip, deleteNote, moveSelection, nudgeNote } from "./keyActions";
 import type { Context, Focus } from "./keyPress";
 import type { Slot } from "./slots";
 
@@ -41,6 +41,18 @@ test("Delete in the session clears the clip of the selected slot, by id", () => 
   // 空のスロット、選んでいない。
   expect(deleteClip(context({ selected: { track: 10, scene: 2 } }))).toEqual([]);
   expect(deleteClip(context())).toEqual([]);
+});
+
+test("the create key makes a clip in the selected empty slot, and nothing anywhere else", () => {
+  const empty = only(createSelected(context({ selected: { track: 10, scene: 2 } })));
+  expect(commandOf(empty, project())).toEqual({
+    type: "clip_set",
+    track: { id: 10 },
+    scene: { id: 2 },
+    name: "Clip 2",
+  });
+  expect(commandOf(only(createSelected(context({ selected: RIFF }))), project())).toBeNull();
+  expect(createSelected(context())).toEqual([]);
 });
 
 test("Delete in the piano roll removes the focused note of the open clip", () => {

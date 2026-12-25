@@ -109,4 +109,20 @@ expected_document?: DocumentId,
 /**
  * プロジェクトがこの revision のときだけ。JSON では `expected_revision`。
  */
+expected_revision?: Revision, } | { "op": "asset_restore", folder?: string, 
+/**
+ * この文書のときだけ。JSON では `expected_document`。
+ */
+expected_document?: DocumentId, 
+/**
+ * プロジェクトがこの revision のときだけ。JSON では `expected_revision`。
+ */
+expected_revision?: Revision, } | { "op": "asset_collect", folder: string, 
+/**
+ * この文書のときだけ。JSON では `expected_document`。
+ */
+expected_document?: DocumentId, 
+/**
+ * プロジェクトがこの revision のときだけ。JSON では `expected_revision`。
+ */
 expected_revision?: Revision, } | { "op": "audio_status" } | { "op": "audio_devices" } | { "op": "meters" } | { "op": "audio_set", device?: DeviceChoice, sample_rate?: RateChoice, buffer?: BufferChoice, pair?: ChannelPair, } | { "op": "audio_restart", };

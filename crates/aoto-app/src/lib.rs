@@ -123,7 +123,9 @@ mod recovery;
 
 use std::path::{Path, PathBuf};
 
-use aoto_core::{AssetRef, Command, CommandClass, CommandError, ProjectView, Session};
+use aoto_core::{
+    AssetRef, Command, CommandClass, CommandError, LaunchReport, ProjectView, Session,
+};
 use aoto_file::assets::{self, Located};
 use aoto_file::recovery::Entry;
 use aoto_file::{
@@ -303,6 +305,25 @@ pub trait Sound: Send {
         let _ = document;
         None
     }
+
+    /// 音声スレッドが、`document` の起動の依頼をどこまで当てたか。コマンドを実行する前に読み、当て終わった依頼を消す
+    /// ([`aoto_core::Session::with_settled_launches`])。数を読むだけ (待たない)。
+    fn launches(&self, document: &Document) -> Acknowledged {
+        let _ = document;
+        Acknowledged {
+            report: LaunchReport::default(),
+            idle: true,
+        }
+    }
+}
+
+/// 起動の依頼の受け取り状況 ([`Sound::launches`])。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Acknowledged {
+    /// どこまで当て、何が鳴り、何が待っているか。
+    pub report: LaunchReport,
+    /// 受け取るものが、いまは無いか (音声の流れが開いていない)。真なら、置き換えられた依頼は、当たるのを待たずに消せる。
+    pub idle: bool,
 }
 
 /// 文書を受け取るだけの、音声デバイスを持たない「音を鳴らす側」。
@@ -582,19 +603,18 @@ impl App {
         let missing = |state: &&AssetState| state.state == AssetStatus::Missing;
         let count = states.iter().filter(missing).count();
         let folder = self.asset_folder().ok().filter(|_| count > 0)?;
-        let mut help = format!(
+        let mut help = vec![format!(
             "{count} audio file(s) are not in {}.",
             folder.path().display()
-        );
+        )];
         if let Some(project) = self.document.path().and_then(Path::file_name) {
-            help.push_str(&format!(
-                " That folder goes with the project file by its name: if {} was renamed or copied without its folder, \
+            help.push(format!("That folder goes with the project file by its name: if {} was renamed or copied without its folder, \
                  rename (or copy) the old `<old name>.assets` folder to that name, or copy what is missing \
                  from it with `asset-collect <FOLDER>`.",
                 project.display()
             ));
         }
-        help.push_str(" To bring back one file, use `asset-locate <ASSET> <FILE>`.");
+        help.push("To bring back one file, use `asset-locate <ASSET> <FILE>`.".to_owned());
         let assets = &self.document.session().project().assets;
         let quarantined = assets
             .iter()
@@ -604,16 +624,16 @@ impl App {
             .filter(|(asset, _)| folder.is_quarantined(&asset.source.content))
             .count();
         if quarantined > 0 {
-            help.push_str(&format!(
-                " {quarantined} of them are in the quarantine there: `aoto --live asset-restore` puts them back."
+            help.push(format!("{quarantined} of them are in the quarantine there: `aoto --live asset-restore` puts them back."
             ));
         }
-        Some(help)
+        Some(help.join(" "))
     }
 
     /// 編集を 1 つ実行して、書き留める。
     fn edit(&mut self, command: Command, expected: aoto_ipc::Expected) -> Result<(), Error> {
-        self.document.dispatch(&command, expected.revision, None)?;
+        let launches = self.sound.launches(&self.document);
+        (self.document).dispatch(&command, expected.revision, None, &launches)?;
         self.journal(&Entry::Dispatch {
             command,
             gesture: None,
@@ -720,7 +740,7 @@ impl App {
         }
         // いまのフォルダを開けなくても、保存は止めない (持っていけなかったものは、`View::assets` に出る)。
         let from = self.asset_folder().ok();
-        let shown = from.as_ref().map(AssetFolder::path).unwrap_or_default();
+        let shown = from.as_ref().map_or_else(PathBuf::new, AssetFolder::path);
         let unsaved = self.document.path().is_none();
         let mut left = Vec::new();
         let files = &*self.files;
@@ -949,8 +969,13 @@ impl App {
                 gesture,
             } => {
                 self.document.expect(*expected)?;
-                self.document
-                    .dispatch(command, expected.revision, gesture.as_deref())?;
+                let launches = self.sound.launches(&self.document);
+                self.document.dispatch(
+                    command,
+                    expected.revision,
+                    gesture.as_deref(),
+                    &launches,
+                )?;
                 if command.class() == CommandClass::Edit {
                     self.journal(&Entry::Dispatch {
                         command: command.clone(),
@@ -964,8 +989,13 @@ impl App {
                 gesture,
             } => {
                 self.document.expect(*expected)?;
-                self.document
-                    .transact(commands, expected.revision, gesture.as_deref())?;
+                let launches = self.sound.launches(&self.document);
+                self.document.transact(
+                    commands,
+                    expected.revision,
+                    gesture.as_deref(),
+                    &launches,
+                )?;
                 self.journal(&Entry::Batch {
                     commands: commands.clone(),
                     gesture: gesture.clone(),
@@ -1278,7 +1308,7 @@ pub fn response(result: &Result<View, Error>) -> Response {
             path: view.path.as_deref().map(std::path::PathBuf::from),
             document: view.document,
             sequence: view.sequence,
-            playhead: view.playhead,
+            playhead: view.playhead.clone(),
             recovery: view.recovery.clone(),
             recovery_bytes: view.recovery_bytes,
             protection: view.protection.clone(),

@@ -37,7 +37,7 @@ test("the bar shows what the project and the runtime hold", async () => {
           metronome: { enabled: true, level_db: -12, count_in_bars: 0 },
         }),
       }),
-      runtime: playing(10, 50),
+      runtime: playing(10, 50).runtime,
       // 時刻のない位置: 画面は、時間で進めない。
       playhead: playhead({ beats: 5.125, position: { bar: 2, beat: 4, tick: 60 }, rolling: true }),
     }),
@@ -164,4 +164,13 @@ test("after play the position waits for the correction, then moves; a correction
   await screen.findByText(live("transport-stop"));
   expect(screen.getByLabelText("再生位置").textContent).toBe("2:3:000");
   frames.mockRestore();
+});
+
+test("the launch settings of the song are chosen in the transport bar", async () => {
+  const user = await renderApp();
+  await user.selectOptions(screen.getByRole("combobox", { name: "起動が待つ境界" }), "4 小節");
+  expect(sent()).toEqual({ type: "launch_set_quantize", quantize: "four_bars" });
+  expect(await screen.findByText(live("launch-set-quantize four_bars"))).toBeDefined();
+  await user.selectOptions(screen.getByRole("combobox", { name: "シーンの空きスロット" }), "続ける");
+  expect(sent()).toEqual({ type: "launch_set_empty_slots", empty_slots: "leave" });
 });

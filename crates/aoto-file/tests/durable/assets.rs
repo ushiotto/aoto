@@ -602,7 +602,7 @@ fn a_purge_moves_only_whole_assets_that_nothing_reaches() {
     let moved = left.remove(&asset_file_name(&unused.content));
     assert_eq!(files_in(&studio.dir()), left);
     let batch = studio.dir().join(done.moved_to.expect("a quarantine"));
-    assert_eq!(files_in(&batch).get(&names[0].to_owned()), moved.as_ref());
+    assert_eq!(files_in(&batch).get(names[0]), moved.as_ref());
 }
 
 /// `keep` のほかの、使われていないものを片付ける。

@@ -49,7 +49,7 @@
 //! まとめて渡すときは、まとまり 1 つにつき `log2(n) + 2` を足し、飛ばした・まとめた数は「渡したイベントの数」に入らない:
 //! 同じフレームの長いノートのイベントは、回ごとに、消音が `burst` 個、発音が `3 × burst` 個まで。
 
-use aoto_core::{Beats, FrameRange, SampleFrame};
+use aoto_core::{Beats, ClipOrigin, FrameRange, SampleFrame};
 
 use crate::plan::{between, ClipPlan, Id, Span, Table};
 use crate::timeline::Timeline;
@@ -60,14 +60,14 @@ pub trait Sink {
     /// (モジュール先頭の「まとまり」)。まとめずに 1 つずつ受け取るなら、`usize::MAX`。
     fn burst(&self) -> usize;
     /// 長いノートのうち、(消音の tick, 添字) が `first` 以上 `last` 以下のものが、すべて `frame` で消音する
-    /// (その順に)。tick は、ループの頭から。
-    fn note_offs(&mut self, frame: SampleFrame, first: (u64, usize), last: (u64, usize));
+    /// (その順に)。tick は、ループの頭から。`base` は、その回のループの頭 (クリップの頭からの tick)。
+    fn note_offs(&mut self, frame: SampleFrame, base: u64, first: (u64, usize), last: (u64, usize));
     /// `frame` の発音を `count` 個 ([`burst`](Self::burst) の倍数) 飛ばした。このあとに続く発音が、それらを
     /// 鳴る前に入れ替える。
     fn note_ons_skipped(&mut self, frame: SampleFrame, count: usize);
-    /// 添字 `note` のノートが、`frame` で消音する。
-    fn note_off(&mut self, frame: SampleFrame, note: usize);
-    /// 添字 `note` のノートが、`frame` で発音する。`tick` は、発音の拍 (再生の頭からの tick)。
+    /// 添字 `note` のノートのうち、`tick` で発音したものが、`frame` で消音する。
+    fn note_off(&mut self, frame: SampleFrame, note: usize, tick: u64);
+    /// 添字 `note` のノートが、`frame` で発音する。`tick` は、発音の拍 (クリップの頭からの tick。何回めのループかを含む)。
     fn note_on(&mut self, frame: SampleFrame, note: usize, tick: u64);
 }
 
@@ -168,10 +168,11 @@ impl Pass<'_> {
                     break;
                 };
                 let key = |span: Span| (span.end, usize::from(span.note));
-                sink.note_offs(frame, key(span), key(last));
+                sink.note_offs(frame, base, key(span), key(last));
                 return count + rest;
             }
-            sink.note_off(frame, usize::from(span.note));
+            let on = base.saturating_add(span.start);
+            sink.note_off(frame, usize::from(span.note), on);
             self.offs.pull(self.table, visited);
             count += 1;
         }
@@ -238,6 +239,29 @@ impl ClipPlan {
         visited: &mut u64,
         sink: &mut impl Sink,
     ) -> bool {
+        self.schedule_from(
+            timeline,
+            ClipOrigin::SONG_START,
+            Beats::ZERO,
+            range,
+            visited,
+            sink,
+        )
+    }
+
+    /// [`schedule`](Self::schedule) と同じ。ただしクリップの頭は、曲の `origin` にある ([`crate::launch`])。
+    ///
+    /// `lead` は、範囲の最初のフレームが、その頭の拍より前に受け持つ長さ: ループを折り返したフレームの頭は、ループの始まり
+    /// ちょうどになるが、クリップの時計では、折り返す前の拍から始まっている。そのあいだのイベントも、このフレームで起きる。
+    pub fn schedule_from(
+        &self,
+        timeline: &Timeline,
+        origin: ClipOrigin,
+        lead: Beats,
+        range: FrameRange,
+        visited: &mut u64,
+        sink: &mut impl Sink,
+    ) -> bool {
         if !self.fits(timeline.whole_ticks_per_frame()) {
             return false;
         }
@@ -245,11 +269,16 @@ impl ClipPlan {
         if head >= range.end() || (self.long_by_start.is_empty() && self.short.is_empty()) {
             return true;
         }
-        let start = timeline.beats_at(head).ticks();
-        let end = timeline.beats_at(range.end()).ticks();
+        let start = origin.elapsed(timeline.beats_at(head)).ticks();
+        let start = start.saturating_sub(lead.ticks());
+        let end = origin.elapsed(timeline.beats_at(range.end())).ticks();
         // 短いノートがあれば、フレームを 1 つずつ進んで、境ごとに木を引く。なければ、イベントのあるフレームだけを見る。
-        let mut frames =
-            (!self.short.is_empty()).then(|| Frames::new(head, timeline.beats_from(head)));
+        let mut frames = (!self.short.is_empty()).then(|| {
+            let elapsed = move |song| origin.elapsed(song);
+            let mut frames = Frames::new(head, timeline.beats_from(head).map(elapsed));
+            frames.at = start;
+            frames
+        });
         let mut base = self.first_base(start);
         while base < end {
             let (from, to) = (start.saturating_sub(base), end - base);
@@ -272,7 +301,7 @@ impl ClipPlan {
             };
             let loop_end = base.saturating_add(self.length);
             match frames.as_mut() {
-                None => sparse(timeline, &mut pass, visited, sink),
+                None => sparse(timeline, origin, &mut pass, visited, sink),
                 Some(frames) => {
                     if !self.dense(frames, range.end(), &mut pass, loop_end, visited, sink) {
                         return true;
@@ -309,7 +338,7 @@ impl ClipPlan {
             // このフレームの頭の境をまたいでいる短いノートは、前のフレームで発音していて、ここで消音する。
             if base < at {
                 self.short.stab(&self.table, at - base, visited, |span| {
-                    sink.note_off(frame, usize::from(span.note));
+                    sink.note_off(frame, usize::from(span.note), base + span.start);
                 });
             }
             pass.ons_before(next, frame, visited, sink);
@@ -331,10 +360,20 @@ impl ClipPlan {
 }
 
 /// 短いノートのないクリップの、ループ 1 回ぶん。イベントのあるフレームだけを見る。
-fn sparse(timeline: &Timeline, pass: &mut Pass<'_>, visited: &mut u64, sink: &mut impl Sink) {
+fn sparse(
+    timeline: &Timeline,
+    origin: ClipOrigin,
+    pass: &mut Pass<'_>,
+    visited: &mut u64,
+    sink: &mut impl Sink,
+) {
     while let Some(tick) = pass.next_tick() {
-        let frame = timeline.frame_at(Beats::from_ticks(pass.base.saturating_add(tick)));
-        let bound = timeline.beats_at(frame.saturating_add(1)).ticks();
+        // 折り返したフレームの頭より前のイベントは、時計の起点 (そのフレーム) に来る。曲の頭より前でも同じ。
+        let song = origin.after(Beats::from_ticks(pass.base.saturating_add(tick)));
+        let song = Beats::from_ticks(u64::try_from(song).unwrap_or(0));
+        let frame = timeline.frame_at(song);
+        let bound = origin.elapsed(timeline.beats_at(frame.saturating_add(1)));
+        let bound = bound.ticks();
         let passed = pass.offs_before(bound, frame, visited, sink)
             + pass.ons_before(bound, frame, visited, sink);
         // いちばん早いイベントは、必ずこのフレームにある。位置があふれたときだけ、ここで止める。

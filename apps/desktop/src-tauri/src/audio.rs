@@ -45,6 +45,7 @@ use std::sync::Arc;
 
 use aoto_core::{BeatPosition, Beats, Generation, SampleFrame};
 use aoto_engine::exchange::{handback, Giver, Receiver, Taker};
+use aoto_engine::launch::{Launches, LAUNCH_WORDS};
 use aoto_engine::meters::Board as MeterBoard;
 use aoto_engine::plan::{RenderPlan, Stamp};
 use aoto_engine::transport::{Applied, Resume};
@@ -70,8 +71,10 @@ pub struct Progress {
     pub count_in_left: Option<Beats>,
 }
 
-/// [`Progress`] を数にしたもの。
-type Words = [u64; 12];
+/// [`Progress`] を数にしたもの: 位置などの [`HEAD`] 個と、起動の状態。
+pub(crate) type Words = [u64; HEAD + LAUNCH_WORDS];
+
+const HEAD: usize = 12;
 
 impl Progress {
     fn to_words(self) -> Words {
@@ -81,8 +84,9 @@ impl Progress {
             counted,
             document,
             applied,
+            launches,
         } = self.resume;
-        [
+        let head: [u64; HEAD] = [
             self.adopted.to_raw(),
             frame.get(),
             position.beats().ticks(),
@@ -95,12 +99,20 @@ impl Progress {
             applied.stops,
             u64::from(applied.playing) | u64::from(self.rolling) << 1,
             self.count_in_left.map_or(NONE, Beats::ticks),
-        ]
+        ];
+        let mut words = [0; HEAD + LAUNCH_WORDS];
+        for (place, word) in words
+            .iter_mut()
+            .zip(head.into_iter().chain(launches.to_words()))
+        {
+            *place = word;
+        }
+        words
     }
 
-    fn from_words(words: Words) -> Self {
-        let [adopted, frame, ticks, fraction, counted, counted_fraction, document, starts, seeks, stops, flags, left] =
-            words;
+    fn from_words(words: &Words) -> Self {
+        let [adopted, frame, ticks, fraction, counted, counted_fraction, document, starts, seeks, stops, flags, left, launches @ ..] =
+            *words;
         let some = |ticks: u64| (ticks != NONE).then(|| Beats::from_ticks(ticks));
         Self {
             adopted: Stamp::from_raw(adopted),
@@ -115,6 +127,7 @@ impl Progress {
                     seeks,
                     stops,
                 },
+                launches: Launches::from_words(&launches),
             },
             rolling: flags & 2 != 0,
             count_in_left: some(left),
@@ -126,23 +139,32 @@ impl Progress {
 ///
 /// 書き始めに番号を奇数に、書き終わりに偶数にする。読む側は、読む前と後の番号が同じ偶数なら、1 組として受け取り、
 /// 違えば読み直す: 別々のコールバックの数が混ざらない。書く側は、待たず、確保しない。
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub(crate) struct Board {
     version: AtomicU64,
-    words: [AtomicU64; 12],
+    words: [AtomicU64; HEAD + LAUNCH_WORDS],
+}
+
+impl Default for Board {
+    fn default() -> Self {
+        Self {
+            version: AtomicU64::new(0),
+            words: std::array::from_fn(|_| AtomicU64::new(0)),
+        }
+    }
 }
 
 impl Board {
-    /// 読み直す回数の上限 (書くのは数が 12 個ぶんなので、ふつうは 1 度で読める)。
+    /// 読み直す回数の上限 (書くのは数が数百個ぶんで、コールバックに 1 度なので、ふつうは 1 度で読める)。
     const TRIES: u32 = 10_000;
 
-    pub(crate) fn write(&self, words: Words) {
+    pub(crate) fn write(&self, words: &Words) {
         let version = self.version.load(Ordering::Relaxed);
         self.version
             .store(version.wrapping_add(1), Ordering::Relaxed);
         fence(Ordering::Release);
         for (place, word) in self.words.iter().zip(words) {
-            place.store(word, Ordering::Relaxed);
+            place.store(*word, Ordering::Relaxed);
         }
         self.version
             .store(version.wrapping_add(2), Ordering::Release);
@@ -192,11 +214,11 @@ pub struct Link {
 impl Link {
     /// `start` から続け、左右を `pair` に出す流れのもの。
     #[must_use]
-    pub fn from(start: Option<Resume>, pair: ChannelPair) -> Self {
+    pub fn from(start: Option<&Resume>, pair: ChannelPair) -> Self {
         Self {
             faults: Faults::default(),
             meters: MeterBoard::default(),
-            start,
+            start: start.copied(),
             progress: Board::default(),
             left: AtomicU16::new(pair.offset()),
             asked_to_stop: AtomicBool::new(false),
@@ -208,7 +230,7 @@ impl Link {
     /// 流れが動いている最中に読んでよい。[`stopped`](Self::stopped) を確かめたあとで読めば、止まったところ。
     #[must_use]
     pub fn progress(&self) -> Option<Progress> {
-        self.progress.read().map(Progress::from_words)
+        self.progress.read().as_ref().map(Progress::from_words)
     }
 
     /// 左右を出す組を替える (制御側)。流れは止めない: 次のコールバックが、頭から新しい組に書く。
@@ -373,7 +395,7 @@ impl Renderer {
                     .counted()
                     .map(|counted| whole.checked_sub(counted).unwrap_or(Beats::ZERO)),
             };
-            self.link.progress.write(progress.to_words());
+            self.link.progress.write(&progress.to_words());
         }
         if plan.is_some() {
             core.engine.publish_meters(&self.link.meters);

@@ -18,8 +18,8 @@ use std::sync::{Arc, Mutex, MutexGuard};
 
 use aoto_app::{App, Document};
 use aoto_core::{
-    BandSwitch, CommandClass, DeviceKind, Distortion, Filter, Generation, Instrument, MixParam,
-    ParamId, SatShape, Session,
+    BandSwitch, CommandClass, DeviceKind, Distortion, EmptySlots, Filter, Generation, Instrument,
+    LaunchMode, LaunchQuantize, MixParam, ParamId, SatShape, Session,
 };
 use aoto_ipc::strategies::{
     aim, any_request, ANOTHER_DOCUMENT, AUDIO_DEVICES, CURRENT_DOCUMENT, JOURNALS,
@@ -250,6 +250,26 @@ fn command_arguments(command: &Command) -> Vec<String> {
             values.extend(source_arguments(source));
             ("asset-replace", values)
         }
+        Command::TrackStopNow { track } => ("track-stop-now", vec![s(track)]),
+        Command::LaunchSetQuantize { quantize } => ("launch-set-quantize", vec![value(quantize)]),
+        Command::LaunchSetEmptySlots { empty_slots } => {
+            ("launch-set-empty-slots", vec![value(empty_slots)])
+        }
+        Command::ClipSetLaunchMode { track, scene, mode } => (
+            "clip-set-launch-mode",
+            vec![s(track), s(scene), value(mode)],
+        ),
+        Command::ClipSetLaunchQuantize {
+            track,
+            scene,
+            quantize,
+        } => (
+            "clip-set-launch-quantize",
+            [s(track), s(scene)]
+                .into_iter()
+                .chain(quantize.as_ref().map(value))
+                .collect(),
+        ),
         Command::SceneAdd { name } => ("scene-add", vec![name.clone()]),
         Command::SceneLaunch { scene } => ("scene-launch", vec![s(scene)]),
         Command::ClipSet { track, scene, name } => {
@@ -532,6 +552,7 @@ impl Side {
     fn new(dir: PathBuf) -> Self {
         std::fs::create_dir_all(&dir).expect("dir");
         std::fs::write(dir.join("garbage.aoto"), "not json").expect("garbage");
+        std::fs::create_dir(dir.join(FOUND)).expect("found");
         for (name, frames) in [(KICK, 10), (HAT, 20)] {
             std::fs::write(dir.join(name), wav(frames)).expect("wav");
         }
@@ -1044,7 +1065,9 @@ impl Rig {
             }
             RequestClass::Read | RequestClass::Command(CommandClass::Edit) => {
                 prop_assert_eq!(
-                    from_file.as_deref().map(saved_part),
+                    from_file
+                        .as_deref()
+                        .map(|output| saved_part(&self.live_side.neutral(output))),
                     from_cli.as_deref().map(saved_part),
                     "aoto {:?}: ファイルに対する結果が、起動中のアプリに対する結果と違います\n{}",
                     arguments,
@@ -1310,6 +1333,10 @@ fn table() -> Vec<(Request, bool)> {
         ok(Command::AssetRemove { asset: 1.into() }),
         (purge(), true),
         (expecting(purge(), elsewhere), false),
+        (restore(None), true),
+        (restore(Some("quarantine-2000-01-01")), false),
+        (collect(FOUND), true),
+        (collect("no-such-folder"), false),
         ok(bass()),
         no(Command::Redo),
         ok(Command::TrackRename {
@@ -1462,6 +1489,28 @@ fn table() -> Vec<(Request, bool)> {
         ok(Command::ClipLaunch { track, scene: clip }),
         ok(Command::SceneLaunch { scene }),
         ok(Command::TrackStop { track }),
+        ok(Command::TrackStopNow { track }),
+        ok(Command::LaunchSetQuantize {
+            quantize: LaunchQuantize::Quarter,
+        }),
+        ok(Command::LaunchSetEmptySlots {
+            empty_slots: EmptySlots::Leave,
+        }),
+        ok(Command::ClipSetLaunchMode {
+            track,
+            scene: clip,
+            mode: LaunchMode::Toggle,
+        }),
+        ok(Command::ClipSetLaunchQuantize {
+            track,
+            scene: clip,
+            quantize: Some(LaunchQuantize::EightBars),
+        }),
+        ok(Command::ClipSetLaunchQuantize {
+            track,
+            scene: clip,
+            quantize: None,
+        }),
         no(Command::SceneLaunch { scene: 99.into() }),
         ok(Command::TransportStop),
         ok(Command::TransportToggle),
@@ -1640,6 +1689,23 @@ fn locate(asset: usize, name: &str, replace: bool) -> Request {
         asset: asset.into(),
         path: name.into(),
         replace,
+        expected: Expected::NOTHING,
+    }
+}
+
+/// 見つかったアセットのフォルダ (中は空)。
+const FOUND: &str = "found.assets";
+
+fn collect(folder: &str) -> Request {
+    Request::AssetCollect {
+        folder: folder.into(),
+        expected: Expected::NOTHING,
+    }
+}
+
+fn restore(folder: Option<&str>) -> Request {
+    Request::AssetRestore {
+        folder: folder.map(str::to_owned),
         expected: Expected::NOTHING,
     }
 }

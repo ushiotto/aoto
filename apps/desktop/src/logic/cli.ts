@@ -22,6 +22,11 @@ const POSITIONALS: { readonly [T in Command["type"]]: readonly Fields<T>[] } = {
   track_set_arm: ["track", "armed"],
   master_set_volume: ["volume_db"],
   track_stop: ["track"],
+  track_stop_now: ["track"],
+  launch_set_quantize: ["quantize"],
+  launch_set_empty_slots: ["empty_slots"],
+  clip_set_launch_mode: ["track", "scene", "mode"],
+  clip_set_launch_quantize: ["track", "scene", "quantize"],
   scene_add: ["name"],
   scene_launch: ["scene"],
   clip_set: ["track", "scene", "name"],
@@ -138,7 +143,8 @@ export function toCli(command: Command, expected: Expected = {}, gesture?: strin
   return liveLine(
     command.type.replaceAll("_", "-"),
     [
-      ...order.filter((field) => field !== "source").map((field) => argument(fields[field])),
+      // null は「指定しない」: 引数ごと書かない (`clip-set-launch-quantize` の境界。省くと、曲の設定に従う)。
+      ...order.filter((field) => field !== "source" && fields[field] !== null).map((field) => argument(fields[field])),
       ...("source" in command ? sourceWords(command.source) : []),
     ],
     optionWords(expected, gesture),

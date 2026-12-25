@@ -1,4 +1,4 @@
-import type { MouseEvent } from "react";
+import type { MouseEvent, ReactNode } from "react";
 import type { NoteDrag } from "../hooks/useNoteDrag";
 import { keyNote } from "../logic/keyFocus";
 import { shortcutOf } from "../logic/keyHelp";
@@ -13,13 +13,15 @@ interface Props {
   lowest: number;
   noteDrag: NoteDrag;
   onAddNote: (cell: Pick<Note, "pitch" | "start">) => void;
+  /** ノートの上に重ねるもの (再生位置の線)。 */
+  children?: ReactNode;
 }
 
 /** フォーカスのあるノートに効くキー (登録簿から)。 */
 const NOTE_KEYS = `${shortcutOf("note_nudge")} で動かす、${shortcutOf("note_delete")} で消す`;
 
 /** ノートを並べるグリッド。空いたマスをクリックで追加、ノートをクリックで削除、ドラッグで移動、右端をドラッグで長さ変更。 */
-export function NoteGrid({ clip, shown, lowest, noteDrag, onAddNote }: Props) {
+export function NoteGrid({ clip, shown, lowest, noteDrag, onAddNote, children }: Props) {
   const steps = stepCount(clip.length_beats);
   const { drag, begin, handlers } = noteDrag;
 
@@ -58,6 +60,7 @@ export function NoteGrid({ clip, shown, lowest, noteDrag, onAddNote }: Props) {
             </OpButton>
           );
         })}
+        {children}
       </div>
     </div>
   );

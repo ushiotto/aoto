@@ -83,7 +83,7 @@ test("a dialog that opens in the middle of a drag ends the drag: nothing is sent
 // レビュー (#93): 画面が送り分けていたので、最初の答えの前に 2 回押すと、2 回とも「鳴らす」になっていた。
 test.each([
   ["stopped", {}],
-  ["playing", { runtime: playing(10, 50) }],
+  ["playing", playing(10, 50)],
 ])("Space pressed twice before the first answer while %s sends the same toggle twice", async (_name, change) => {
   serve({ ...DIRTY, ...change });
   const user = await renderApp();

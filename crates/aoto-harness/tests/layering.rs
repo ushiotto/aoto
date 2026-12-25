@@ -236,3 +236,114 @@ fn every_crate_inherits_the_workspace_lints() {
         );
     }
 }
+
+/// ディスクから名前を外してよいコードと、その理由。音声を消してよいかを決めるのは、`removal.rs` だけ。
+const REMOVALS: [(&str, &str); 4] = [
+    (
+        "crates/aoto-file/src/dir.rs",
+        "許し (removal::Permit) を受け取る、いちばん下の操作",
+    ),
+    (
+        "crates/aoto-file/src/removal.rs",
+        "消してよいかを確かめて、許しを作る",
+    ),
+    ("crates/aoto-ipc/src/server.rs", "自分のソケット"),
+    (
+        "apps/desktop/src-tauri/src/preferences.rs",
+        "自分の設定ファイルの書きかけ",
+    ),
+];
+
+/// ディスクから名前を外す、std と rustix の呼び方。
+const REMOVING_CALLS: [&str; 4] = ["remove_file", "remove_dir", "unlinkat", "fs::unlink"];
+
+/// テストのモジュールの宣言 `line` の名前と、中身がこのファイルにあるか (`mod … {`)。
+fn module(line: &str) -> Option<(&str, bool)> {
+    let rest = line.strip_prefix("mod ")?;
+    let inline = rest.strip_suffix(" {").map(|name| (name, true));
+    inline.or_else(|| rest.strip_suffix(';').map(|name| (name, false)))
+}
+
+/// `text` の、`#[cfg(test)]` の付いたモジュール: 宣言の行番号と [`module`]。
+fn test_modules(text: &str) -> impl Iterator<Item = (usize, &str, bool)> {
+    let next = text.lines().skip(1);
+    let pairs = text.lines().zip(next).enumerate();
+    pairs
+        .filter(|(_, (mark, _))| *mark == "#[cfg(test)]")
+        .filter_map(|(index, (_, line))| {
+            module(line).map(|(name, inline)| (index + 2, name, inline))
+        })
+}
+
+/// `text` のうち、テストのモジュールより前の、コメントでない行。番号は 1 から。
+fn shipped_lines(text: &str) -> impl Iterator<Item = (usize, &str)> {
+    let end = test_modules(text).find(|(_, _, inline)| *inline);
+    let end = end.map_or(usize::MAX, |(line, _, _)| line);
+    let lines = (1..end).zip(text.lines());
+    lines.filter(|(_, line)| !line.trim_start().starts_with("//"))
+}
+
+fn sources(dir: &std::path::Path, found: &mut Vec<PathBuf>) {
+    for entry in std::fs::read_dir(dir).expect("list").flatten() {
+        let path = entry.path();
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if path.is_dir() {
+            if !name.ends_with("tests") {
+                sources(&path, found);
+            }
+        } else if path.extension().is_some_and(|extension| extension == "rs") {
+            found.push(path);
+        }
+    }
+}
+
+/// 音声のファイルを消すかどうかを決める場所は、1 つだけ。
+#[test]
+fn only_the_removal_module_takes_names_off_the_disk() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let mut files = Vec::new();
+    for entry in std::fs::read_dir(root.join("crates"))
+        .expect("crates")
+        .flatten()
+    {
+        sources(&entry.path().join("src"), &mut files);
+    }
+    sources(&root.join("apps/desktop/src-tauri/src"), &mut files);
+    // テストのときだけのファイル (`#[cfg(test)] mod parity;`) は、出荷しない。
+    let mut tests = BTreeSet::new();
+    for file in &files {
+        let text = std::fs::read_to_string(file).expect("read");
+        for (_, name, _) in test_modules(&text).filter(|(_, _, inline)| !inline) {
+            tests.insert(file.with_file_name(format!("{name}.rs")));
+        }
+    }
+    files.retain(|file| !tests.contains(file));
+    let mut seen = BTreeSet::new();
+    let mut elsewhere = Vec::new();
+    for file in files {
+        let name = file
+            .strip_prefix(&root)
+            .expect("inside")
+            .to_string_lossy()
+            .into_owned();
+        let text = std::fs::read_to_string(&file).expect("read");
+        for (line, source) in shipped_lines(&text) {
+            if !REMOVING_CALLS.iter().any(|call| source.contains(call)) {
+                continue;
+            }
+            seen.insert(name.clone());
+            if REMOVALS.iter().all(|(allowed, _)| *allowed != name) {
+                elsewhere.push(format!("{name}:{line}: {}", source.trim()));
+            }
+        }
+    }
+    assert!(
+        elsewhere.is_empty(),
+        "ファイルを直に消しています:\n{}\n\
+         aoto は、要らないと確かめられない音声を消しません。使われていない音声は aoto_file::assets::purge で隔離し、\
+         それ以外のものは crates/aoto-file/src/removal.rs に、消してよいことを確かめる関数を足して、それを呼んでください。",
+        elsewhere.join("\n")
+    );
+    // 検査が何も見なくなっていないこと。
+    assert!(seen.contains("crates/aoto-file/src/dir.rs"), "{seen:?}");
+}
