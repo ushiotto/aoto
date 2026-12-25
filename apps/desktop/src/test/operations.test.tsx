@@ -1,11 +1,12 @@
 // 画面のどのボタンも、キーの登録簿 (src/logic/keymap.ts) の操作を名乗り、押すと、その操作が書いているとおりのものだけを送ること。
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { beforeEach, expect, test, vi } from "vitest";
 import * as api from "../api";
 import { OpButton } from "../components/OpButton";
 import { OPERATIONS } from "../logic/keymap";
 import type { Operation } from "../logic/keyPress";
 import { answering, askToClose, renderApp, requests, serve } from "./appHarness";
+import { tick } from "./closeHarness";
 import { clip, note, project, track, view } from "./fixtures";
 
 vi.mock(import("../api"));
@@ -21,6 +22,7 @@ const STATE = view({
 
 beforeEach(() => {
   serve(STATE);
+  vi.mocked(api.confirmDiscard).mockResolvedValue(true);
   vi.mocked(api.pickFileToOpen).mockResolvedValue("/Users/me/other.aoto");
   vi.mocked(api.pickFileToSave).mockResolvedValue("/Users/me/copy.aoto");
 });
@@ -54,7 +56,9 @@ const SCREENS: Record<string, () => Promise<unknown>> = {
 
 const buttons = () => screen.getAllByRole("button", { hidden: true });
 const operationOf = (element: Element): Operation | undefined =>
-  OPERATIONS.find((operation) => operation.id === element.getAttribute("data-operation"));
+  OPERATIONS.find(
+    (operation) => operation.id === (element instanceof HTMLElement ? element.dataset["operation"] : undefined),
+  );
 
 /** その操作が、アプリに送ってよいもの。 */
 function allowed(operation: Operation | undefined): readonly string[] {
@@ -81,37 +85,41 @@ async function show(name: string) {
   await SCREENS[name]?.();
 }
 
+const nameOf = (element: Element) => element.getAttribute("aria-label") ?? element.textContent;
+
+/** 画面 `name` の `index` 番めのボタンを押して、操作に書いていないのに送られたもの。 */
+async function pressed(name: string, index: number): Promise<string[]> {
+  cleanup();
+  await show(name);
+  const element = buttons()[index];
+  if (element === undefined) throw new Error(`${name}: ボタン ${index} がありません`);
+  const before = requests().length;
+  const may = allowed(operationOf(element));
+  fireEvent.click(element);
+  // 選んでもらう (保存先など) のあとに続く依頼まで、出そろうのを待つ。
+  await act(tick);
+  return requests()
+    .slice(before)
+    .map((request) => (request.op === "dispatch" ? request.command.type : request.op))
+    .filter((sent) => !may.includes(sent))
+    .map((sent) => `${nameOf(element)}: ${sent}`);
+}
+
 test.each(Object.keys(SCREENS))("every button on %s names a registered operation", async (name) => {
   await show(name);
-  const strangers = buttons()
-    .filter((element) => operationOf(element) === undefined)
-    .map((element) => element.getAttribute("aria-label") ?? element.textContent);
+  const strangers = buttons().filter((element) => operationOf(element) === undefined);
   expect(
-    strangers,
+    strangers.map((element) => nameOf(element)),
     "ボタンは src/components/OpButton.tsx で描き、`operation` に src/logic/keymap.ts の操作の id を書いてください。",
   ).toEqual([]);
 });
 
 test.each(Object.keys(SCREENS))("pressing any button on %s sends only what its operation says", async (name) => {
   await show(name);
-  const count = buttons().length;
   const wrong: string[] = [];
-  for (let index = 0; index < count; index += 1) {
-    cleanup();
+  for (const index of buttons().keys()) {
     // oxlint-disable-next-line no-await-in-loop -- 1 つ押すたびに、同じ画面を作り直す
-    await show(name);
-    const before = requests().length;
-    const element = buttons()[index];
-    if (element === undefined) throw new Error(`${name}: ボタン ${index} がありません`);
-    const operation = operationOf(element);
-    fireEvent.click(element);
-    // oxlint-disable-next-line no-await-in-loop -- 押したあとの依頼が出そろうのを待つ
-    await vi.waitFor(() => Promise.resolve());
-    const sent = requests()
-      .slice(before)
-      .map((request) => (request.op === "dispatch" ? request.command.type : request.op));
-    const extra = sent.filter((type) => !allowed(operation).includes(type));
-    if (extra.length > 0) wrong.push(`${operation?.id ?? "?"} (${element.textContent}): ${extra.join(", ")}`);
+    wrong.push(...(await pressed(name, index)));
   }
   expect(wrong, "ボタンの `operation` が、押したときに送るものと違います。").toEqual([]);
 });

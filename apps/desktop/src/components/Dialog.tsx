@@ -2,10 +2,14 @@ import { useId, type ReactNode } from "react";
 import { useFocusOnMount } from "../hooks/useFocusOnMount";
 import { useKeyTarget } from "../hooks/useKeyTarget";
 import { keyArea } from "../logic/keyFocus";
+import type { OperationId } from "../logic/keymap";
+import { OpButton } from "./OpButton";
 
 /** ダイアログのボタン。 */
 export interface DialogChoice<C extends string> {
   choice: C;
+  /** どの操作か (キーの登録簿 src/logic/keymap.ts の id)。 */
+  operation: OperationId;
   label: string;
   /** 現れたときにフォーカスを置くボタン (Enter で押せる)。 */
   primary: boolean;
@@ -58,7 +62,8 @@ export function Dialog<C extends string>({ title, buttons, escape, onChoose, chi
         {buttons.length > 0 && (
           <div className="dialog-buttons">
             {buttons.map((button) => (
-              <button
+              <OpButton
+                operation={button.operation}
                 key={button.choice}
                 ref={button.primary ? first : undefined}
                 className={button.primary ? "primary" : undefined}
@@ -67,7 +72,7 @@ export function Dialog<C extends string>({ title, buttons, escape, onChoose, chi
                 }}
               >
                 {button.label}
-              </button>
+              </OpButton>
             ))}
           </div>
         )}

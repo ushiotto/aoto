@@ -1,9 +1,11 @@
 import { fileName } from "../logic/cli";
 import { tooltipOf } from "../logic/keyHelp";
+import type { OperationId } from "../logic/keymap";
 import type { FileAction } from "../logic/session";
 import { addScene, addTrack, formatTempo, REDO, stepTempo, UNDO } from "../logic/trackCommands";
 import type { View } from "../types";
 import type { Action } from "../logic/action";
+import { OpButton } from "./OpButton";
 
 interface Props {
   view: View;
@@ -21,7 +23,8 @@ export function TopBar({ view, run, runFile }: Props) {
     <header className="bar">
       <h1>aoto</h1>
       <div className="tempo">
-        <button
+        <OpButton
+          operation="tempo_down"
           aria-label="テンポを下げる"
           title={tooltipOf("tempo_down")}
           onClick={() => {
@@ -29,10 +32,11 @@ export function TopBar({ view, run, runFile }: Props) {
           }}
         >
           −
-        </button>
+        </OpButton>
         <strong>{formatTempo(project.tempo)}</strong>
         <span className="dim">BPM</span>
-        <button
+        <OpButton
+          operation="tempo_up"
           aria-label="テンポを上げる"
           title={tooltipOf("tempo_up")}
           onClick={() => {
@@ -40,7 +44,7 @@ export function TopBar({ view, run, runFile }: Props) {
           }}
         >
           ＋
-        </button>
+        </OpButton>
       </div>
       <div className="file" title={view.path ?? "まだ保存していないプロジェクト"}>
         <strong className="fit">{view.path === null ? "未保存" : fileName(view.path)}</strong>
@@ -113,15 +117,15 @@ export function TopBar({ view, run, runFile }: Props) {
 
 interface BarButtonProps {
   /** 操作の名前 (src/logic/keymap.ts の id)。ツールチップ (操作の名前とキー) は、そこから作る。 */
-  id: string;
+  id: OperationId;
   label: string;
   onPress: () => void;
 }
 
 function BarButton({ id, label, onPress }: BarButtonProps) {
   return (
-    <button title={tooltipOf(id)} onClick={onPress}>
+    <OpButton operation={id} title={tooltipOf(id)} onClick={onPress}>
       {label}
-    </button>
+    </OpButton>
   );
 }

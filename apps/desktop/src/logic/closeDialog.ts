@@ -1,6 +1,7 @@
 // 窓を閉じる手順 (src/logic/close.ts) の、いまの段で出すダイアログの中身。React に依存しない。
 import { fileName } from "./cli";
 import { CLOSE_WAIT_MS, type CloseChoice, type CloseState } from "./close";
+import type { OperationId } from "./keymap";
 import type { Tally } from "./outbox";
 
 /** ダイアログのボタン。 */
@@ -21,6 +22,15 @@ export interface DialogView {
   /** Escape で選ぶもの。ボタンが無いあいだ (答えを待っている) は、無い。 */
   escape: CloseChoice | null;
 }
+
+/** どのボタンが、キーの登録簿のどの操作か。 */
+export const CLOSE_OPERATIONS: Readonly<Record<CloseChoice, OperationId>> = {
+  save: "close_save",
+  discard: "close_discard",
+  proceed: "close_proceed",
+  wait: "close_wait",
+  cancel: "cancel",
+};
 
 const CANCEL: DialogButton = { choice: "cancel", label: "閉じない", primary: false };
 

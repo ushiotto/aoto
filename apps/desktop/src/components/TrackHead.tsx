@@ -5,6 +5,7 @@ import { formatTrackNumber } from "../logic/trackCommands";
 import { removeTrack, renameTrack, type HeadMode } from "../logic/trackEdit";
 import type { Track } from "../types";
 import type { Action } from "../logic/action";
+import { OpButton } from "./OpButton";
 
 interface Props {
   track: Track;
@@ -58,7 +59,8 @@ export function TrackHead({ track, number, run }: Props) {
           }}
         />
       ) : (
-        <button
+        <OpButton
+          operation="track_rename"
           className="track-name fit"
           aria-label={`${track.name} の名前を変える`}
           title={`${track.name} — ダブルクリックか Enter で名前を変える`}
@@ -68,10 +70,11 @@ export function TrackHead({ track, number, run }: Props) {
           {...nameTarget}
         >
           {track.name}
-        </button>
+        </OpButton>
       )}
       <span className="dim">{formatTrackNumber(number)}</span>
-      <button
+      <OpButton
+        operation="track_remove"
         className="track-remove"
         aria-label={`${track.name} を消す`}
         title="トラックを消す"
@@ -80,7 +83,7 @@ export function TrackHead({ track, number, run }: Props) {
         }}
       >
         ×
-      </button>
+      </OpButton>
     </div>
   );
 }
@@ -126,12 +129,17 @@ function RemoveConfirm({ name, onConfirm, onCancel }: RemoveConfirmProps) {
   return (
     <div className="head confirm" role="alertdialog" aria-label={`${name} を消しますか`} {...target}>
       <span>Remove?</span>
-      <button className="confirm-choice" title="このトラックを消す (Undo で戻せる)" onClick={onConfirm}>
+      <OpButton
+        operation="track_remove"
+        className="confirm-choice"
+        title="このトラックを消す (Undo で戻せる)"
+        onClick={onConfirm}
+      >
         Yes
-      </button>
-      <button ref={no} className="confirm-choice" title="消さない (Esc)" onClick={onCancel}>
+      </OpButton>
+      <OpButton operation="cancel" ref={no} className="confirm-choice" title="消さない (Esc)" onClick={onCancel}>
         No
-      </button>
+      </OpButton>
     </div>
   );
 }

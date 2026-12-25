@@ -4,6 +4,7 @@ import { keyNote } from "../logic/keyFocus";
 import { shortcutOf } from "../logic/keyHelp";
 import { cellAt, GRID_HEIGHT, gridLines, highestOf, isVisible, noteBox, noteName, stepCount } from "../logic/rollMath";
 import type { Clip, Note } from "../types";
+import { OpButton } from "./OpButton";
 
 interface Props {
   clip: Clip;
@@ -39,7 +40,8 @@ export function NoteGrid({ clip, shown, lowest, noteDrag, onAddNote }: Props) {
         {shown.map((note) => {
           if (!isVisible(note.pitch, lowest)) return null;
           return (
-            <button
+            <OpButton
+              operation="note_drag"
               key={note.id}
               className={`note${drag?.note === note.id ? " dragging" : ""}`}
               aria-label={`${noteName(note.pitch)} ${note.start} 拍目のノート。クリックで削除、ドラッグで移動`}
@@ -53,7 +55,7 @@ export function NoteGrid({ clip, shown, lowest, noteDrag, onAddNote }: Props) {
               {...handlers}
             >
               <span className="note-edge" aria-hidden="true" onPointerDown={begin("resize", note.id)} {...handlers} />
-            </button>
+            </OpButton>
           );
         })}
       </div>

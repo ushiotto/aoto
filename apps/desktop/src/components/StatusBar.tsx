@@ -1,6 +1,7 @@
 import { indicatorText, isSilent, stateText, type AudioSeen } from "../logic/audio";
 import { tooltipOf } from "../logic/keyHelp";
 import { protectionNotice, statusLine, statusText, type SessionState } from "../logic/session";
+import { OpButton } from "./OpButton";
 
 interface Props {
   /** 最後の操作と、いまの表示 (保存していない編集が書き留められているかを、ここから読む)。 */
@@ -40,7 +41,8 @@ export function StatusBar({ status, audio, preferences, showPreferences, showSho
         {result}
       </span>
       <span className="spacer" />
-      <button
+      <OpButton
+        operation="shortcuts"
         className="keys-button"
         aria-label="ショートカットの一覧"
         title={tooltipOf("shortcuts")}
@@ -49,8 +51,9 @@ export function StatusBar({ status, audio, preferences, showPreferences, showSho
         }}
       >
         Keys
-      </button>
-      <button
+      </OpButton>
+      <OpButton
+        operation="preferences"
         className={`audio-state ${isSilent(audio.status) ? "silent" : ""}`}
         aria-label="音声の設定"
         aria-expanded={preferences}
@@ -60,7 +63,7 @@ export function StatusBar({ status, audio, preferences, showPreferences, showSho
         }}
       >
         {indicatorText(audio.status)}
-      </button>
+      </OpButton>
     </footer>
   );
 }

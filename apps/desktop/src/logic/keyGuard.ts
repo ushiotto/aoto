@@ -14,6 +14,7 @@ interface Declared {
   produces:
     | { kind: "actions" | "pointer"; commands: readonly string[]; how?: string }
     | { kind: "file"; action: string }
+    | { kind: "request"; ops: readonly string[]; cli: string }
     | { kind: "ui"; reason: string };
 }
 
@@ -60,6 +61,13 @@ export function registryProblems(operations: readonly Declared[]): string[] {
       if (!Object.hasOwn(FILE_CLI, produces.action)) {
         problems.push(
           `${operation.id}: ファイル操作 ${produces.action} に、CLI の行がありません。src/logic/cli.ts の FILE_CLI に足してください。`,
+        );
+      }
+    } else if (produces.kind === "request") {
+      const unnamed = produces.ops.filter((op) => !produces.cli.includes(`aoto --live ${op.replaceAll("_", "-")}`));
+      if (produces.ops.length === 0 || unnamed.length > 0) {
+        problems.push(
+          `${operation.id}: 送る依頼 (${unnamed.join(", ") || "ops が書いていない"}) と同じことをする CLI の行を、cli に書いてください。`,
         );
       }
     } else {

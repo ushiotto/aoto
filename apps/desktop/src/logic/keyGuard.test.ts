@@ -7,6 +7,9 @@ const ui = { kind: "ui", reason: "欄を開け閉めするだけで、アプリ�
 const undo = { kind: "actions", commands: ["undo"] } as const;
 const z = { key: "z", meta: true } as const;
 
+const row = (ops: readonly string[], cli: string) =>
+  registryProblems([{ id: "restart", chords: [], areas: [], produces: { kind: "request", ops, cli } }]).join("\n");
+
 test("the table itself has no problems", () => {
   expect(registryProblems(OPERATIONS)).toEqual([]);
 });
@@ -50,6 +53,12 @@ test("an operation sent to the app must have a CLI line", () => {
   expect(empty.join("\n")).toContain("nothing: CLI の行が無い操作です (Command が書いていない)");
   const file = registryProblems([{ id: "print", chords: [], areas: [], produces: { kind: "file", action: "print" } }]);
   expect(file.join("\n")).toContain("print: ファイル操作 print に、CLI の行がありません");
+});
+
+test("a request sent by a button must name its CLI line", () => {
+  expect(row(["audio_restart"], "aoto --live audio-restart")).toBe("");
+  expect(row(["audio_restart"], "")).toContain("restart: 送る依頼 (audio_restart) と同じことをする CLI の行");
+  expect(row([], "aoto --live quit")).toContain("ops が書いていない");
 });
 
 test("a UI-only operation must say why, and a keyless one how to reach it", () => {

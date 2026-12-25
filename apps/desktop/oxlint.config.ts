@@ -75,6 +75,8 @@ export default defineConfig({
     "aoto/no-raw-effect": "error",
     "aoto/no-handwritten-binding-type": "error",
     "aoto/no-color-outside-css": "error",
+    "aoto/no-key-listener": "error",
+    "aoto/button-needs-operation": "error",
     "aoto/disable-needs-description": "error",
     "unicorn/no-abusive-eslint-disable": "error",
     "no-console": "error",
@@ -176,6 +178,16 @@ export default defineConfig({
         "aoto/no-formatting-in-component": "error",
         "aoto/no-position-identity": "error",
       },
+    },
+    {
+      // キーのリスナーがある、ただ 1 つの場所。
+      files: ["src/hooks/useKeyboard.ts"],
+      rules: { "aoto/no-key-listener": ["error", { max: 1 }] },
+    },
+    {
+      // `<button>` を描く、ただ 1 つの場所。
+      files: ["src/components/OpButton.tsx"],
+      rules: { "aoto/button-needs-operation": "off" },
     },
     {
       // 純粋なロジック: React・画面・ブラウザ・API のどれにも依存しない。

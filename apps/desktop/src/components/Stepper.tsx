@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
 import type { Direction } from "../logic/trackCommands";
+import { OpButton } from "./OpButton";
 
 interface Props {
   /** 項目名か、種類を選ぶ `Choice`。 */
@@ -15,23 +16,25 @@ export function Stepper({ name, label, value, hot = false, onStep }: Props) {
   return (
     <div className="param">
       {typeof name === "string" ? <span className="dim">{name}</span> : name}
-      <button
+      <OpButton
+        operation="device_param"
         aria-label={`${label}を下げる`}
         onClick={() => {
           onStep(-1);
         }}
       >
         −
-      </button>
+      </OpButton>
       <strong className={hot ? "hot" : undefined}>{value}</strong>
-      <button
+      <OpButton
+        operation="device_param"
         aria-label={`${label}を上げる`}
         onClick={() => {
           onStep(1);
         }}
       >
         ＋
-      </button>
+      </OpButton>
     </div>
   );
 }

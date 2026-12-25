@@ -2,7 +2,7 @@
 //
 // ここにあるのは、表の行の型と、当て方の決まり: 変換中のキーは当てない、入力欄が自分で使うキーは当てない、
 // 押しっぱなしの繰り返しは押したものと同じ。どの行があるかは、表が決める。
-import type { NoteId, View } from "../types";
+import type { NoteId, Request, View } from "../types";
 import type { Action, ScreenCommand } from "./action";
 import type { FileAction } from "./session";
 import type { Slot } from "./slots";
@@ -85,6 +85,8 @@ export type Produces =
   /** `Action` を出す (0 個なら、いまはすることがない)。`commands` は、出しうる Command の種類。 */
   | { kind: "actions"; commands: readonly CommandType[]; build: (context: Context) => readonly Action[] }
   | { kind: "file"; action: FileAction }
+  /** Command ではない依頼を送るボタン (音声の設定、閉じる手順の選択)。`cli` は、同じことをする CLI の行。 */
+  | { kind: "request"; ops: readonly Exclude<Request["op"], "dispatch">[]; cli: string; how: string }
   /** 画面だけの操作。`reason` は、CLI に同じ操作が無い理由。 */
   | { kind: "ui"; reason: string; build: (context: Context) => UiOp | null }
   /** 画面にはあるが、キーが値を決められない操作 (対象や値をポインターで決める)。`how` は、キーボードでの行き方。 */
@@ -109,7 +111,12 @@ export const key = (name: string): Chord => ({ key: name });
 export const ARROWS: readonly Chord[] = [key("ArrowLeft"), key("ArrowRight"), key("ArrowUp"), key("ArrowDown")];
 export const DELETE: readonly Chord[] = [key("Backspace"), key("Delete")];
 
-export const file = (id: FileAction, label: string, chords: readonly Chord[]): Operation => ({
+export const TAB_THEN_ENTER = "Tab でボタンへ移り、Enter か Space";
+
+/** 表の行。`Id` は、名前そのものの型: 部品が名乗れる操作 (`OperationId`) を、表から作るため。 */
+type Row<Id extends string> = Operation & { id: Id };
+
+export const file = <Id extends FileAction>(id: Id, label: string, chords: readonly Chord[]): Row<Id> => ({
   id,
   label,
   chords,
@@ -118,7 +125,12 @@ export const file = (id: FileAction, label: string, chords: readonly Chord[]): O
   produces: { kind: "file", action: id },
 });
 
-export const button = (id: string, label: string, commands: readonly CommandType[], action: Action): Operation => ({
+export const button = <Id extends string>(
+  id: Id,
+  label: string,
+  commands: readonly CommandType[],
+  action: Action,
+): Row<Id> => ({
   id,
   label,
   chords: [],
@@ -127,7 +139,12 @@ export const button = (id: string, label: string, commands: readonly CommandType
   produces: { kind: "actions", commands, build: () => [action] },
 });
 
-export const pointer = (id: string, label: string, commands: readonly CommandType[], how: string): Operation => ({
+export const pointer = <Id extends string>(
+  id: Id,
+  label: string,
+  commands: readonly CommandType[],
+  how: string,
+): Row<Id> => ({
   id,
   label,
   chords: [],
@@ -136,7 +153,30 @@ export const pointer = (id: string, label: string, commands: readonly CommandTyp
   produces: { kind: "pointer", commands, how },
 });
 
-export const TAB_THEN_ENTER = "Tab でボタンへ移り、Enter か Space";
+/** キーの無い、画面だけのボタン。`reason` は、CLI に同じ操作が無い理由。 */
+export const screenOnly = <Id extends string>(id: Id, label: string, reason: string): Row<Id> => ({
+  id,
+  label,
+  chords: [],
+  areas: [],
+  repeat: false,
+  produces: { kind: "ui", reason, build: () => null },
+});
+
+export const request = <Id extends string>(
+  id: Id,
+  label: string,
+  ops: Extract<Produces, { kind: "request" }>["ops"],
+  cli: string,
+): Row<Id> => ({
+  id,
+  label,
+  chords: [],
+  areas: [],
+  repeat: false,
+  produces: { kind: "request", ops, cli, how: TAB_THEN_ENTER },
+});
+
 export const POINTER_ONLY = "ポインターで位置を決める。キーボードからは CLI";
 
 /** 変換中 (日本語入力) のキーか。変換中のキーは、どの操作にも当てない。 */
@@ -194,6 +234,7 @@ function effectOf(operation: Operation, context: Context): Effect | null {
       return op === null ? null : { kind: "ui", op };
     }
     case "pointer":
+    case "request":
       return null;
     default:
       return produces satisfies never;

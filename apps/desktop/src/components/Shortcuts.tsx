@@ -1,7 +1,9 @@
 import { shortcutRows } from "../logic/keyHelp";
 import { Dialog, type DialogChoice } from "./Dialog";
 
-const CLOSE: readonly DialogChoice<"close">[] = [{ choice: "close", label: "閉じる (Esc)", primary: true }];
+const CLOSE: readonly DialogChoice<"close">[] = [
+  { choice: "close", operation: "cancel", label: "閉じる (Esc)", primary: true },
+];
 
 /**
  * ショートカットの一覧。行は、キーの登録簿 (src/logic/keymap.ts) からそのまま作る (ここには 1 行も書かない):

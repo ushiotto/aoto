@@ -19,7 +19,6 @@
 | 窓を閉じる (アプリを終える) | ⌘W / ⌘Q | どこでも | `aoto --live quit [--discard]` |
 | 取り消す | ⌘Z | どこでも | `aoto --live undo` |
 | やり直す | ⇧⌘Z | どこでも | `aoto --live redo` |
-| 鳴らす・止める (Space は #27 で付ける) | — | Tab でシーンのボタンか空のスロットへ移り、Enter か Space | `aoto --live track-stop / aoto --live scene-launch` |
 | 選んだスロットのクリップを消す | ⌫ / ⌦ | セッション | `aoto --live clip-clear` |
 | 選ぶスロットを隣へ動かす | ← / → / ↑ / ↓ | セッション | — |
 | フォーカスのあるノートを消す | ⌫ / ⌦ | ピアノロール | `aoto --live note-remove` |
@@ -31,6 +30,7 @@
 | トラック名の上で、名前を書き換える | F2 | どこでも | — |
 | ダイアログの次のボタンへ | Tab | ダイアログ | — |
 | ダイアログの前のボタンへ | ⇧Tab | ダイアログ | — |
+| 鳴らす・止める (Space は #27 で付ける) | — | Tab でシーンのボタンか空のスロットへ移り、Enter か Space | `aoto --live track-stop / aoto --live scene-launch` |
 | テンポを 1 上げる | — | Tab でボタンへ移り、Enter か Space | `aoto --live tempo-set` |
 | テンポを 1 下げる | — | Tab でボタンへ移り、Enter か Space | `aoto --live tempo-set` |
 | トラックを足す | — | Tab でボタンへ移り、Enter か Space | `aoto --live track-add` |
@@ -45,3 +45,10 @@
 | クリップを消す | — | Tab でボタンへ移り、Enter か Space | `aoto --live clip-clear` |
 | ノートを置く | — | ポインターで位置を決める。キーボードからは CLI | `aoto --live note-add` |
 | ノートを動かす・長さと強さを変える・クリックで消す | — | ノートへ Tab で移り、矢印で動かす・Delete で消す。長さと強さは CLI | `aoto --live note-move / aoto --live note-set-length / aoto --live note-set-velocity / aoto --live note-remove` |
+| システムの既定の出力についていく | — | Tab でボタンへ移り、Enter か Space | `aoto --live audio-set --device default` |
+| 音声の流れを開き直す | — | Tab でボタンへ移り、Enter か Space | `aoto --live audio-restart` |
+| 保存してから、窓を閉じる | — | Tab でボタンへ移り、Enter か Space | `aoto --live save / aoto --live quit` |
+| 保存しないで、窓を閉じる | — | Tab でボタンへ移り、Enter か Space | `aoto --live quit --discard` |
+| 通らなかった操作があっても、窓を閉じる | — | Tab でボタンへ移り、Enter か Space | `aoto --live quit` |
+| 閉じる前に、操作が終わるのをもう一度待つ | — | Tab でボタンへ移り、Enter か Space | — |
+| ピアノロールの表示を 1 オクターブ動かす | — | Tab でボタンへ移り、Enter か Space | — |

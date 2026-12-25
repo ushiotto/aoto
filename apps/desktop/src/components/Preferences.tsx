@@ -19,6 +19,7 @@ import {
   type Option,
 } from "../logic/audio";
 import type { AudioChange } from "../types";
+import { OpButton } from "./OpButton";
 
 interface Props {
   audio: AudioSeen;
@@ -84,7 +85,8 @@ export function Preferences({ audio, setAudio, restartAudio, close }: Props) {
             setAudio(deviceChange(audio, id));
           }}
         />
-        <button
+        <OpButton
+          operation="audio_follow"
           className={follows ? "on" : undefined}
           aria-pressed={follows}
           title="システムの既定の出力が替わったら、そちらへ移る"
@@ -93,7 +95,7 @@ export function Preferences({ audio, setAudio, restartAudio, close }: Props) {
           }}
         >
           既定についていく
-        </button>
+        </OpButton>
         <Pick
           label="サンプルレート"
           value={chosen.rate}
@@ -111,12 +113,17 @@ export function Preferences({ audio, setAudio, restartAudio, close }: Props) {
           }}
         />
         <span className="spacer" />
-        <button title="音声の流れを開き直す" onClick={restartAudio}>
+        <OpButton operation="audio_restart" title="音声の流れを開き直す" onClick={restartAudio}>
           Restart
-        </button>
-        <button aria-label="音声の設定を閉じる" title={`閉じる (Esc / ${shortcutOf("preferences")})`} onClick={close}>
+        </OpButton>
+        <OpButton
+          operation="preferences"
+          aria-label="音声の設定を閉じる"
+          title={`閉じる (Esc / ${shortcutOf("preferences")})`}
+          onClick={close}
+        >
           ×
-        </button>
+        </OpButton>
       </div>
       <output className="prefs-row prefs-state">
         <span className={`fit ${isSilent(status) ? "error" : ""}`} title={state}>

@@ -4,22 +4,19 @@
 // `Action` (run に渡す)、`FileAction` (runFile に渡す)、画面だけの操作 (欄の開け閉め、選択の移動)。
 // キー専用の送り口は無い: 前提の付け方・送らなかった操作の数・応答待ちは、ボタンと同じ道 (src/logic/outbox.ts) を通る。
 //
-// 再生の操作 (R12 / #27 の再生・停止・ループ) は、Command が入ったら、ここに行を足す: `play_stop` を、その Command 1 つを
-// 出す行に替えて Space を付け、ループなどは新しい行にする。画面が「鳴っているか」を見て送り分けると、答えの前にもう 1 度
+// 再生の操作 (R12 / #27 の再生・停止・ループ) は、Command が入ったら、ここに行を足す: `play_stop` (src/logic/keyless.ts) を、
+// その Command 1 つを出す行に替えて Space を付け、ループなどは新しい行にする。画面が「鳴っているか」を見て送り分けると、答えの前にもう 1 度
 // 押したときに同じ向きを 2 度送るので、切り替えは 1 つの Command になるまで付けない。キーを決める場所は、ここだけ。
 import { deleteClip, deleteNote, moveSelection, nudgeNote } from "./keyActions";
+import { KEYLESS } from "./keyless";
 import {
   ARROWS,
-  button,
   cmd,
   DELETE,
   file,
   key,
-  pointer,
-  POINTER_ONLY,
   resolveIn,
   shiftCmd,
-  TAB_THEN_ENTER,
   type Context,
   type Focus,
   type KeyState,
@@ -29,7 +26,7 @@ import {
   type Resolved,
   type UiOp,
 } from "./keyPress";
-import { addScene, addTrack, REDO, stepTempo, UNDO } from "./trackCommands";
+import { REDO, UNDO } from "./trackCommands";
 
 const local =
   (...ops: readonly LocalOp[]) =>
@@ -45,10 +42,10 @@ const PART = "部品が持つ編集中の状態 (確認・入力の途中・ド�
  * 操作の一覧。画面が受け付けるキーと、画面が送る操作のすべて (キーの無いものも)。
  *
  * - キーを足す・変える: ここだけ。同じ場所で同じキーを 2 つの操作に付けると、テストが落ちる ({@link registryProblems})。
- * - 画面にボタンを足す: その Command を出す行を、ここに足す (キーが無くてもよい)。足さないと、テストが落ちる
- *   (src/test/keymap.test.ts)。
+ * - 画面にボタンを足す: その操作の行を足す (キーが無ければ src/logic/keyless.ts)。ボタンは src/components/OpButton.tsx で
+ *   描き、行の `id` を名乗る。足さないと、lint か型かテスト (src/test/registry.test.ts、operations.test.tsx) が落ちる。
  */
-export const OPERATIONS: readonly Operation[] = [
+const TABLE = [
   file("new", "新規プロジェクト", [cmd("n")]),
   file("open", "プロジェクトを開く", [cmd("o")]),
   file("save", "保存", [cmd("s")]),
@@ -70,12 +67,6 @@ export const OPERATIONS: readonly Operation[] = [
     repeat: true,
     produces: { kind: "actions", commands: ["redo"], build: () => [REDO] },
   },
-  pointer(
-    "play_stop",
-    "鳴らす・止める (Space は #27 で付ける)",
-    ["track_stop", "scene_launch"],
-    "Tab でシーンのボタンか空のスロットへ移り、Enter か Space",
-  ),
   {
     id: "clip_delete",
     label: "選んだスロットのクリップを消す",
@@ -172,33 +163,13 @@ export const OPERATIONS: readonly Operation[] = [
       build: () => ({ type: "focus", step: -1 }),
     },
   },
-  // ---- キーの無い操作 (ボタン)。値が決まっているので、あとからキーを付けられる ----
-  button("tempo_up", "テンポを 1 上げる", ["tempo_set"], stepTempo(1)),
-  button("tempo_down", "テンポを 1 下げる", ["tempo_set"], stepTempo(-1)),
-  button("track_add", "トラックを足す", ["track_add"], addTrack),
-  button("scene_add", "シーンを足す", ["scene_add"], addScene),
-  // ---- キーが値を決められない操作 (対象や値は、押したボタン・ポインターの位置で決まる) ----
-  pointer(
-    "slot_click",
-    "クリップを鳴らして開く / 空のスロットで止める・クリップを作る",
-    ["clip_launch", "track_stop", "clip_set"],
-    TAB_THEN_ENTER,
-  ),
-  pointer("scene_launch", "シーンを鳴らす", ["scene_launch"], TAB_THEN_ENTER),
-  pointer("track_rename", "トラックの名前を変える", ["track_rename"], "トラック名へ Tab で移り、Enter か F2"),
-  pointer("track_remove", "トラックを消す", ["track_remove"], TAB_THEN_ENTER),
-  pointer("device_param", "音作りの値を変える (音源、歪み、フィルター、音量)", ["device_set_param"], TAB_THEN_ENTER),
-  pointer("clip_length", "クリップの長さを半分・倍にする", ["clip_set_length"], TAB_THEN_ENTER),
-  pointer("notes_clear", "クリップのノートをすべて消す", ["notes_clear"], TAB_THEN_ENTER),
-  pointer("clip_clear", "クリップを消す", ["clip_clear"], TAB_THEN_ENTER),
-  pointer("note_add", "ノートを置く", ["note_add"], POINTER_ONLY),
-  pointer(
-    "note_drag",
-    "ノートを動かす・長さと強さを変える・クリックで消す",
-    ["note_move", "note_set_length", "note_set_velocity", "note_remove"],
-    "ノートへ Tab で移り、矢印で動かす・Delete で消す。長さと強さは CLI",
-  ),
-];
+  ...KEYLESS,
+] as const satisfies readonly Operation[];
+
+/** 表にある操作の名前。ボタン (src/components/OpButton.tsx) は、このどれかを名乗る。 */
+export type OperationId = (typeof TABLE)[number]["id"];
+
+export const OPERATIONS: readonly Operation[] = TABLE;
 
 /** 押したキーに当たる操作 (src/logic/keyPress.ts の決まりで、この表に当てる)。当たらなければ null。 */
 export const resolve = (press: Press, focus: Focus, state: KeyState): Resolved | null =>

@@ -2,6 +2,7 @@ import { clearClip, clearNotes, scaleClipLength, type ClipTarget } from "../logi
 import { hiddenCount } from "../logic/rollMath";
 import type { Clip, Track } from "../types";
 import type { Action } from "../logic/action";
+import { OpButton } from "./OpButton";
 
 interface Props {
   track: Track;
@@ -25,50 +26,56 @@ export function RollToolbar({ track, clip, target, lowest, onShiftOctave, run }:
         {info}
       </span>
       <div className="spacer" />
-      <button
+      <OpButton
+        operation="roll_octave"
         aria-label="表示を 1 オクターブ下げる"
         onClick={() => {
           onShiftOctave(-1);
         }}
       >
         ▼ Oct
-      </button>
-      <button
+      </OpButton>
+      <OpButton
+        operation="roll_octave"
         aria-label="表示を 1 オクターブ上げる"
         onClick={() => {
           onShiftOctave(1);
         }}
       >
         ▲ Oct
-      </button>
-      <button
+      </OpButton>
+      <OpButton
+        operation="clip_length"
         onClick={() => {
           run(scaleClipLength(target, 0.5));
         }}
       >
         長さ ÷2
-      </button>
-      <button
+      </OpButton>
+      <OpButton
+        operation="clip_length"
         onClick={() => {
           run(scaleClipLength(target, 2));
         }}
       >
         長さ ×2
-      </button>
-      <button
+      </OpButton>
+      <OpButton
+        operation="notes_clear"
         onClick={() => {
           run(clearNotes(target));
         }}
       >
         全消去
-      </button>
-      <button
+      </OpButton>
+      <OpButton
+        operation="clip_clear"
         onClick={() => {
           run(clearClip(target));
         }}
       >
         クリップ削除
-      </button>
+      </OpButton>
     </div>
   );
 }
