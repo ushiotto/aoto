@@ -170,8 +170,9 @@ impl Pool {
         work
     }
 
-    /// すべての発音を、その場で捨てる (余韻も)。
+    /// すべての発音を、その場で捨てる (余韻も)。どのクリップを鳴らしていたかも忘れる (何も鳴っていなくても)。
     pub(crate) fn clear(&mut self) {
+        self.clip = None;
         if self.is_idle() {
             return;
         }
@@ -189,7 +190,6 @@ impl Pool {
         self.released = Queue::EMPTY;
         self.voiced = 0;
         self.fading = 0;
-        self.clip = None;
     }
 
     /// 押さえている発音を、すべて離す (余韻は鳴る)。どのクリップを鳴らしていたかも忘れる: 次に計画に合わせるとき、

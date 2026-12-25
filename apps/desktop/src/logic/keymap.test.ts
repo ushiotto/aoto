@@ -66,10 +66,13 @@ test("⌘Z and ⇧⌘Z produce undo and redo, in every area", () => {
   }
 });
 
-test("Space is not bound yet: starting and stopping becomes one command first (#27)", () => {
-  for (const area of [...AREAS, "dialog"] satisfies Area[]) expect(at(press(" "), focus(area)), area).toBeNull();
-  const row = OPERATIONS.find((operation) => operation.id === "play_stop");
-  expect(row).toMatchObject({ chords: [], areas: [], produces: { kind: "pointer" } });
+test("Space sends the one toggle command, wherever the focus is not using it, and does not repeat", () => {
+  const toggle = { kind: "actions", actions: [{ type: "transport_toggle" }] };
+  for (const area of AREAS) {
+    expect(at(press(" "), focus(area))?.effect, area).toEqual(toggle);
+    expect(at(press(" ", { repeat: true }), focus(area)), area).toEqual({ id: "play_stop", effect: null });
+  }
+  expect(at(press(" "), focus("dialog"))).toBeNull();
 });
 
 test("Delete and the arrows mean the clip and the selection in the session, the note in the piano roll", () => {

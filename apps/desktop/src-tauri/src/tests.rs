@@ -405,10 +405,6 @@ fn the_device_callback_body_never_allocates_or_frees_for_any_channel_layout() {
 fn the_device_callback_body_writes_silence_without_a_plan() {
     use aoto_engine::exchange::{exchange, Capacity};
 
-    let located = audio::Located {
-        frame: aoto_core::SampleFrame::ZERO,
-        position: None,
-    };
     let silence = |renderer: &mut audio::Renderer| {
         let mut buffer = vec![1.0f32; 9_000 * 2];
         assert_no_alloc(|| renderer.fill(&mut buffer));
@@ -416,14 +412,14 @@ fn the_device_callback_body_writes_silence_without_a_plan() {
     };
     // まだ 1 つも届いていない。
     let (_sender, receiver) = exchange::<RenderPlan>(Capacity::MIN);
-    let link = std::sync::Arc::new(audio::Link::at(located));
+    let link = std::sync::Arc::new(audio::Link::from(None));
     let (mut renderer, _returned) =
         audio::Renderer::new(receiver, 44_100, 2, std::sync::Arc::clone(&link));
     silence(&mut renderer);
     assert_eq!(
-        link.position(),
-        located,
-        "鳴らしていないあいだ、位置は進まない"
+        link.progress(),
+        None,
+        "計画を当てていなければ、進み具合もない"
     );
 
     // 48 kHz のための計画は、44.1 kHz のエンジンでは鳴らさない。
@@ -580,6 +576,70 @@ fn the_frontend_has_one_door_and_it_is_the_registered_command() {
     );
 }
 
+/// トランスポートの切り替わり (頭出し、鳴らし直し、ループの折り返し、カウントイン、メトロノーム、停止) を、
+/// アプリがデバイスのコールバックに渡す中身そのもので通す: 確保も解放もしない (`Mock::pump` が `assert_no_alloc` の中で呼ぶ)。
+/// 再生位置は、コールバックが数で書き、制御側が待たずに読む。
+#[test]
+fn the_device_callback_body_never_allocates_through_transport_changes() {
+    let (state, mock) = state();
+    let run = |command: Command| handle(&state, &dispatch(command)).expect("command");
+    for command in [
+        Command::SceneLaunch { scene: 3.into() },
+        Command::TempoSet { bpm: 300.0 },
+        Command::LoopSet {
+            start: 1.0.into(),
+            end: 1.25.into(),
+        },
+        Command::LoopSetEnabled { enabled: true },
+        Command::MetronomeSetEnabled { enabled: true },
+        Command::CountInSet { bars: 1 },
+    ] {
+        run(command);
+    }
+    let (mut rolled, mut counted, mut held) = (false, false, false);
+    for command in [
+        Command::TransportSeek {
+            position: 1.0.into(),
+        },
+        Command::TransportStart,
+        Command::TransportStop,
+        Command::TransportStart,
+        Command::ClipLaunch {
+            track: 1.into(),
+            scene: 3.into(),
+        },
+        Command::LoopSetEnabled { enabled: false },
+        Command::MetronomeSetEnabled { enabled: false },
+        Command::TransportStop,
+        Command::TransportStop,
+    ] {
+        run(command);
+        // 1 つの依頼のあと 0.4 秒: 1/4 拍のループ (2400 フレーム) を何度も折り返し、カウントイン (0.8 秒) の途中で次が届く。
+        for _ in 0..40 {
+            mock.pump(480).expect("a running stream");
+            let playhead = handle(&state, &Request::Show).expect("show").playhead;
+            assert_eq!(playhead.at_ms, Some(0), "音声スレッドが書いた位置");
+            rolled |= playhead.rolling;
+            counted |= playhead.count_in_left.is_some();
+            held |= !playhead.rolling && playhead.count_in_left.is_none();
+            // ループの中を回っているあいだ、位置は範囲を出ない。
+            let looping = handle(&state, &Request::Show)
+                .expect("show")
+                .project
+                .transport;
+            if playhead.rolling && looping.loop_range.enabled {
+                assert!((1.0..1.25).contains(&playhead.beats), "{playhead:?}");
+            }
+        }
+        state.tick_audio();
+    }
+    assert!(rolled && counted && held);
+    // 止まっているときの停止で、頭に戻っている。
+    let playhead = handle(&state, &Request::Show).expect("show").playhead;
+    assert_eq!((playhead.beats, playhead.rolling), (0.0, false));
+    assert_eq!(playhead.position.to_string(), "1:1:0");
+}
+
 /// 実際のコールバックの中身を通した、メーターの道。ミキサーを動かし続けながら (値は傾斜の途中)、
 /// `aoto --live meters` の依頼を挟んでも、挟まなくても、書かれる音は 1 ビットも違わない。読んでも、文書・通し番号・設定は
 /// 変わらない。(`Mock::pump` が、コールバックの中身を `assert_no_alloc` の中で呼ぶ。)
@@ -609,6 +669,7 @@ fn meters_go_through_the_real_callback_without_changing_the_sound_or_the_documen
             let samples = mock.pump(700).expect("a running stream");
             heard.extend(samples.into_iter().map(f32::to_bits));
             if read {
+                let before = handle(&state, &Request::Show).expect("show");
                 let answer = handle(&state, &Request::Meters).expect("meters");
                 let meters = answer.audio.clone().and_then(|audio| audio.meters);
                 let meters = meters.expect("meters in the answer");
@@ -623,7 +684,7 @@ fn meters_go_through_the_real_callback_without_changing_the_sound_or_the_documen
                     (answer.sequence, answer.revision),
                     (view.sequence, view.revision)
                 );
-                assert_eq!(handle(&state, &Request::Show).expect("show"), view);
+                assert_eq!(handle(&state, &Request::Show).expect("show"), before);
             }
         }
         heard

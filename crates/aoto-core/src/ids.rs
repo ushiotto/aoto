@@ -321,10 +321,15 @@ impl Generation {
         Self(self.0.wrapping_add(1))
     }
 
-    /// 番号。音声スレッドが、どの文書の値かを原子的な数で伝えるためのもの。
+    /// 番号。音声スレッドが、どの文書の値かを原子的な数で伝えるためのもの。[`from_raw`](Self::from_raw) で戻る。
     #[must_use]
     pub const fn get(self) -> u64 {
         self.0
+    }
+
+    #[must_use]
+    pub const fn from_raw(raw: u64) -> Self {
+        Self(raw)
     }
 }
 

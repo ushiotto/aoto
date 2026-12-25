@@ -7,4 +7,9 @@ import type { TrackId } from "./TrackId";
  *
  * シーンの番号ではなく ID で持つので、並びが変わっても同じクリップを指し続ける。
  */
-export type Playing = { track: TrackId, clip: ClipId, };
+export type Playing = { track: TrackId, clip: ClipId, 
+/**
+ * 起動の世代: このトラックを起動するたびに、新しい (前より大きい) 数になる。同じクリップを起動し直しても変わるので、
+ * 音声エンジンは「起動し直した」ことを、いちばん新しい状態だけから見分けられる。
+ */
+launch: number, };

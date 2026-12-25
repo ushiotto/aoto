@@ -122,7 +122,8 @@ impl Timeline {
     }
 
     /// 1 フレームに必ず入る tick 数 (端数は切り捨て)。どのフレームが受け持つ tick も、この数か、それより 1 多い
-    /// (テンポを付け替えたあとも)。だから、これより長いノートは必ずフレームの境をまたぎ、
+    /// (テンポを付け替えたあとも。折り返したフレーム ([`wrap`](Self::wrap)) だけは、足りないぶんを差し引くので少ない)。
+    /// だから、これより長いノートは必ずフレームの境をまたぎ、
     /// これ以下の長さのノートがまたぐ境は 1 つまで。[`crate::plan`] の索引が、ノートをこの長さで分ける。
     #[must_use]
     pub const fn whole_ticks_per_frame(&self) -> u64 {
@@ -159,6 +160,12 @@ impl Timeline {
         self.clock.retempo(at, bpm);
         self.bpm = bpm;
         self.frame_ticks = whole_ticks_per_frame(self.clock.sample_rate(), bpm);
+    }
+
+    /// 拍 `from` を含むフレーム `at` で、拍 `to` へ折り返す。`at` の頭が `to` になり、1 周はちょうど `from - to`
+    /// (端数を次のフレームで差し引くので、何周しても早くならない。[`TempoClock::wrap`])。確保しない。
+    pub fn wrap(&mut self, at: SampleFrame, from: Beats, to: Beats) {
+        self.clock.wrap(at, from, to);
     }
 
     /// フレームの頭での拍 (tick 未満は切り捨て)。起点より前のフレームは、起点の拍になる。

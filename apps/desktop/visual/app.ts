@@ -42,6 +42,7 @@ export async function open(
       project: script.project,
       revision: script.revision,
       runtime: script.runtime,
+      playhead: script.playhead,
       path,
       dirty,
       protection: { state: "protected" },

@@ -76,6 +76,7 @@ impl State {
 
     fn answer(&self, session: &Session) -> Answer {
         Answer {
+            playhead: aoto_ipc::Playhead::AT_START,
             view: session.view(),
             path: None,
             document: self.document(),
@@ -102,13 +103,13 @@ impl State {
         let mut s = self.session.lock().expect("lock");
         let rejected = |message: String| Response::Error(Failure::Rejected { message });
         let response = match request {
-            Request::Show => Response::Ok(self.answer(&s)),
+            Request::Show => Response::ok(self.answer(&s)),
             Request::Dispatch {
                 command,
                 expected,
                 gesture,
             } => match s.dispatch_with(&command, expected.revision, gesture.as_deref()) {
-                Ok(()) => Response::Ok(self.answer(&s)),
+                Ok(()) => Response::ok(self.answer(&s)),
                 Err(e) => rejected(e.to_string()),
             },
             Request::Batch {
@@ -116,14 +117,14 @@ impl State {
                 expected,
                 gesture,
             } => match s.transact(&commands, expected.revision, gesture.as_deref()) {
-                Ok(()) => Response::Ok(self.answer(&s)),
+                Ok(()) => Response::ok(self.answer(&s)),
                 Err(e) => rejected(e.to_string()),
             },
             Request::Open { path, .. } => rejected(path.display().to_string()),
             Request::New { .. } => {
                 *s = Session::default();
                 self.generation.fetch_add(1, Ordering::SeqCst);
-                Response::Ok(self.answer(&s))
+                Response::ok(self.answer(&s))
             }
             Request::Save { .. } | Request::Recover { .. } | Request::RecoveryDiscard { .. } => {
                 rejected("no files in this test".to_owned())
@@ -153,6 +154,7 @@ fn document() -> DocumentId {
 /// 最初の文書についての応答。通し番号は、それまでに実行した、読むだけでない依頼の数。
 fn answer(session: &Session, sequence: usize) -> Answer {
     Answer {
+        playhead: aoto_ipc::Playhead::AT_START,
         view: session.view(),
         path: None,
         document: document(),
@@ -600,11 +602,11 @@ fn the_wire_format_is_one_json_object_per_line() {
             response
         );
     }
-    let ok = serde_json::to_string(&Response::Ok(answer(&Session::demo(), 5))).expect("json");
+    let ok = serde_json::to_string(&Response::ok(answer(&Session::demo(), 5))).expect("json");
     assert!(ok.starts_with(r#"{"ok":{"#), "{ok}");
     assert!(
         ok.ends_with(
-            r#","path":null,"document":"4ff92b72da108f6c.0","sequence":5,"protection":{"state":"protected"}}}"#
+            r#","path":null,"document":"4ff92b72da108f6c.0","sequence":5,"playhead":{"beats":0.0,"position":{"bar":1,"beat":1,"tick":0},"rolling":false},"protection":{"state":"protected"}}}"#
         ),
         "{ok}"
     );
@@ -1923,7 +1925,7 @@ proptest! {
             executed += 1;
             let expected_response =
                 match oracle.dispatch_with(command, expected.revision, gesture.as_deref()) {
-                    Ok(()) => Response::Ok(answer(&oracle, executed)),
+                    Ok(()) => Response::ok(answer(&oracle, executed)),
                     Err(e) => rejected(&e.to_string()),
                 };
             prop_assert_eq!(&response, &expected_response, "{:?} {:?}", cut, request);
@@ -1972,7 +1974,7 @@ const OTHER: &str = "00000000000000b2";
 
 /// 通った応答の 1 行。
 fn ok_line() -> &'static str {
-    let ok = serde_json::to_string(&Response::Ok(answer(&Session::demo(), 1))).expect("json");
+    let ok = serde_json::to_string(&Response::ok(answer(&Session::demo(), 1))).expect("json");
     format!("{ok}\n").leak()
 }
 
@@ -2573,7 +2575,7 @@ proptest! {
                 runs += 1;
                 expected_response = Some(
                     match oracle.dispatch_with(command, expected.revision, gesture.as_deref()) {
-                        Ok(()) => Response::Ok(answer(&oracle, runs)),
+                        Ok(()) => Response::ok(answer(&oracle, runs)),
                         Err(e) => rejected(&e.to_string()),
                     },
                 );

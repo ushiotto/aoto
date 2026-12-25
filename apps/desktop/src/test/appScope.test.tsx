@@ -35,7 +35,8 @@ test("a name being typed on one document is not carried into the next one", asyn
 
   external({ document: NEXT_DOC, revision: 0 }, { op: "open", path: "/tmp/other.aoto" });
   await vi.waitFor(() => {
-    expect(screen.queryByRole("textbox")).toBeNull();
+    // (トランスポートの帯の入力欄は、いつもある。見るのは、名前の入力欄。)
+    expect(screen.queryByRole("textbox", { name: /の新しい名前$/u })).toBeNull();
   });
   await user.keyboard("{Enter}");
   expect(requests()).toEqual([]);

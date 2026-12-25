@@ -4,9 +4,8 @@
 // `Action` (run に渡す)、`FileAction` (runFile に渡す)、画面だけの操作 (欄の開け閉め、選択の移動)。
 // キー専用の送り口は無い: 前提の付け方・送らなかった操作の数・応答待ちは、ボタンと同じ道 (src/logic/outbox.ts) を通る。
 //
-// 再生の操作 (R12 / #27 の再生・停止・ループ) は、Command が入ったら、ここに行を足す: `play_stop` (src/logic/keyless.ts) を、
-// その Command 1 つを出す行に替えて Space を付け、ループなどは新しい行にする。画面が「鳴っているか」を見て送り分けると、答えの前にもう 1 度
-// 押したときに同じ向きを 2 度送るので、切り替えは 1 つの Command になるまで付けない。キーを決める場所は、ここだけ。
+// Space (再生・停止) は、切り替えの Command 1 つを出す。画面が「鳴っているか」を見て送り分けると、答えの前にもう 1 度
+// 押したときに同じ向きを 2 度送る。キーを決める場所は、ここだけ。
 import { deleteClip, deleteNote, moveSelection, nudgeNote } from "./keyActions";
 import { KEYLESS } from "./keyless";
 import {
@@ -27,6 +26,7 @@ import {
   type UiOp,
 } from "./keyPress";
 import { REDO, UNDO } from "./trackCommands";
+import { TOGGLE } from "./transport";
 
 const local =
   (...ops: readonly LocalOp[]) =>
@@ -66,6 +66,14 @@ const TABLE = [
     areas: ["global"],
     repeat: true,
     produces: { kind: "actions", commands: ["redo"], build: () => [REDO] },
+  },
+  {
+    id: "play_stop",
+    label: "再生する・止める",
+    chords: [key(" ")],
+    areas: ["global"],
+    repeat: false,
+    produces: { kind: "actions", commands: ["transport_toggle"], build: () => [TOGGLE] },
   },
   {
     id: "clip_delete",

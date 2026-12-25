@@ -71,6 +71,7 @@ export function serve(initial = view(), audio = audioReport()) {
   });
   vi.mocked(api.onExternalChange).mockResolvedValue(vi.fn<() => void>());
   vi.mocked(api.onAudioChanged).mockResolvedValue(vi.fn<() => void>());
+  vi.mocked(api.onPlayheadMoved).mockResolvedValue(vi.fn<() => void>());
   vi.mocked(api.onMeters).mockResolvedValue(vi.fn<() => void>());
   vi.mocked(api.onCloseRequested).mockResolvedValue(vi.fn<() => void>());
   vi.mocked(api.onProtectionChanged).mockResolvedValue(vi.fn<() => void>());

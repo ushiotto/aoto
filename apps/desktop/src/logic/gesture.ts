@@ -31,6 +31,19 @@ export interface Gesture {
  */
 export const STEPPED: Readonly<Record<ScreenCommand["type"], boolean>> = {
   tempo_set: true,
+  // トランスポート: 設定は 1 回が 1 段。再生・停止・頭出しは、再生のコマンド (合言葉を付けられない)。
+  time_signature_set: false,
+  loop_set: false,
+  loop_set_enabled: false,
+  punch_set: false,
+  punch_set_enabled: false,
+  metronome_set_enabled: false,
+  metronome_set_level: false,
+  count_in_set: false,
+  transport_start: false,
+  transport_stop: false,
+  transport_toggle: false,
+  transport_seek: false,
   // 数のパラメータだけ ({@link gestureTarget})。種類を選ぶパラメータ (音源など) は 1 回が 1 段。
   device_set_param: true,
   track_set_mix: true,
