@@ -4,6 +4,7 @@
 
 #![cfg(test)]
 
+mod assets;
 mod faults;
 mod journal;
 mod save;

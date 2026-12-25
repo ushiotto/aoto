@@ -13,6 +13,13 @@ fn word(r: &mut impl Read) -> Result<u32, Error> {
     Ok(u32::from_le_bytes(bytes(r)?))
 }
 
+/// サンプルの符号化。中身はビット数。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Encoding {
+    Int(u16),
+    Float(u16),
+}
+
 struct Spec {
     channels: u16,
     rate: u32,
@@ -156,6 +163,19 @@ impl<R: Read + Seek> WavReader<R> {
     #[must_use]
     pub fn sample_rate(&self) -> u32 {
         self.spec.rate
+    }
+
+    #[must_use]
+    pub fn encoding(&self) -> Encoding {
+        match self.spec.tag {
+            3 => Encoding::Float(self.spec.bits),
+            _ => Encoding::Int(self.spec.bits),
+        }
+    }
+    /// まだ読んでいないフレームの数 (開いた直後なら、ファイル全体の長さ)。
+    #[must_use]
+    pub fn frames(&self) -> u64 {
+        u64::from(self.remaining / u32::from(self.spec.channels).max(1))
     }
 
     /// チャンネル交互で読み、サンプル数を返す。末尾では 0。

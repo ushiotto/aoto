@@ -3,6 +3,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 use std::sync::Arc;
 
+use crate::assets::{asset_uses, check_asset_count, check_unused, dangling, Asset};
 use crate::command::{Command, CommandError};
 use crate::devices::{
     check_chain, ChainError, Device, DeviceKind, DeviceSettings, LEGACY_CHAIN,
@@ -10,8 +11,8 @@ use crate::devices::{
 };
 use crate::history::Change;
 use crate::ids::{
-    ClipId, ClipRef, DeviceId, DeviceRef, IdAllocator, NoteId, NoteRef, Raw, Ref, SceneId,
-    SceneRef, TrackId, TrackRef,
+    AssetId, AssetRef, ClipId, ClipRef, DeviceId, DeviceRef, IdAllocator, NoteId, NoteRef, Raw,
+    Ref, SceneId, SceneRef, TrackId, TrackRef,
 };
 use crate::launch::{ClipLaunchSettings, LaunchSettings};
 use crate::mixer::{Master, MixParam, Strip, Switch};
@@ -299,6 +300,10 @@ pub struct Project {
     pub master: Master,
     pub tracks: Vec<Track>,
     pub scenes: Vec<Scene>,
+    /// 使う音声ファイル ([`crate::Asset`])。1 つもなければ、JSON には現れない。
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "ts", ts(as = "Option<Vec<Asset>>", optional))]
+    pub assets: Vec<Asset>,
 }
 
 impl PartialEq for Track {
@@ -328,6 +333,7 @@ impl PartialEq for Project {
             master,
             tracks,
             scenes,
+            assets,
         } = self;
         tempo.same_bits(&other.tempo)
             && *transport == other.transport
@@ -335,6 +341,7 @@ impl PartialEq for Project {
             && *master == other.master
             && *tracks == other.tracks
             && *scenes == other.scenes
+            && *assets == other.assets
     }
 }
 
@@ -410,6 +417,7 @@ impl Default for Project {
             master: Master::default(),
             tracks: Vec::new(),
             scenes: Vec::new(),
+            assets: Vec::new(),
         }
     }
 }
@@ -492,6 +500,7 @@ impl Project {
             master: Master::default(),
             tracks,
             scenes,
+            assets: Vec::new(),
         }
     }
 
@@ -513,6 +522,9 @@ impl Project {
     ) -> Result<(), InvalidProject> {
         for scene in &self.scenes {
             visit(scene.id.raw(), Location::Project)?;
+        }
+        for (index, asset) in self.assets.iter().enumerate() {
+            visit(asset.id.raw(), Location::Asset(index + 1))?;
         }
         for (track_index, track) in self.tracks.iter().enumerate() {
             let track_number = track_index + 1;
@@ -572,6 +584,18 @@ impl Project {
         for (index, track) in self.tracks.iter().enumerate() {
             self.validate_track(index + 1, track)?;
         }
+        let count = self.assets.len();
+        located(whole, &count, check_asset_count(count))?;
+        for (index, asset) in self.assets.iter().enumerate() {
+            let here = Location::Asset(index + 1);
+            located(here, &asset.source.content, asset.source.check())?;
+        }
+        if let Some((id, location)) = dangling(&self.assets, &asset_uses(self)) {
+            return Err(InvalidProject {
+                location,
+                problem: format!("it uses asset {id}, which does not exist"),
+            });
+        }
         let mut seen = BTreeSet::new();
         self.for_each_id(|raw, location| {
             if seen.insert(raw) {
@@ -580,7 +604,7 @@ impl Project {
             Err(InvalidProject {
                 location,
                 problem: format!(
-                    "id {raw} is used more than once, but every track, device, scene, clip and note needs its own id"
+                    "id {raw} is used more than once, but every track, device, scene, clip, note and asset needs its own id"
                 ),
             })
         })
@@ -625,6 +649,31 @@ impl Project {
 
     pub(crate) fn scene_index(&self, scene: SceneRef) -> Result<usize, CommandError> {
         position_of(&self.scenes, scene).ok_or(CommandError::NoSuchScene(scene))
+    }
+
+    /// アセットと、その位置 (0 始まり)。
+    pub(crate) fn asset_position(&self, asset: AssetRef) -> Result<(usize, &Asset), CommandError> {
+        position_of(&self.assets, asset)
+            .and_then(|index| Some((index, self.assets.get(index)?)))
+            .ok_or(CommandError::NoSuchAsset(asset))
+    }
+
+    /// `asset` が指すアセット。
+    ///
+    /// # Errors
+    ///
+    /// そのアセットがないとき。
+    pub fn asset(&self, asset: AssetRef) -> Result<&Asset, CommandError> {
+        self.asset_position(asset).map(|(_, asset)| asset)
+    }
+
+    /// アセットをもう 1 つ足せるか。ファイルを写す前に確かめるためのもの。
+    ///
+    /// # Errors
+    ///
+    /// 上限 ([`crate::MAX_ASSETS`]) まであるとき。
+    pub fn check_room_for_asset(&self) -> Result<(), CommandError> {
+        check_asset_count(self.assets.len() + 1)
     }
 
     pub(crate) fn track(&self, track: TrackRef) -> Result<&Track, CommandError> {
@@ -1089,6 +1138,34 @@ impl Project {
                     after: *bpm,
                 }])
             }
+            Command::AssetAdd { source } => {
+                self.check_room_for_asset()?;
+                source.check()?;
+                Ok(vec![Change::AssetAdded {
+                    asset: self.assets.len() + 1,
+                    value: Box::new(Asset {
+                        id: ids.allocate()?,
+                        source: (**source).clone(),
+                    }),
+                }])
+            }
+            Command::AssetRemove { asset } => {
+                let (index, value) = self.asset_position(*asset)?;
+                check_unused(value.id, &asset_uses(self))?;
+                Ok(vec![Change::AssetRemoved {
+                    asset: index + 1,
+                    value: Box::new(value.clone()),
+                }])
+            }
+            Command::AssetReplace { asset, source } => {
+                let (_, found) = self.asset_position(*asset)?;
+                source.check()?;
+                Ok(vec![Change::AssetReplaced {
+                    asset_id: found.id,
+                    before: Box::new(found.source.clone()),
+                    after: source.clone(),
+                }])
+            }
             Command::TimeSignatureSet {
                 numerator,
                 denominator,
@@ -1161,6 +1238,7 @@ impl Project {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Location {
     Project,
+    Asset(usize),
     Track(usize),
     Device {
         track: usize,
@@ -1181,6 +1259,7 @@ impl std::fmt::Display for Location {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::Project => write!(f, "whole project"),
+            Self::Asset(asset) => write!(f, "asset {asset}"),
             Self::Track(track) => write!(f, "track {track}"),
             Self::Device { track, device } => write!(f, "track {track} / device {device}"),
             Self::Slot { track, scene } => write!(f, "track {track} / scene {scene}"),
@@ -1267,6 +1346,13 @@ impl Entity for Device {
 impl Entity for Scene {
     type Id = SceneId;
     fn id(&self) -> SceneId {
+        self.id
+    }
+}
+
+impl Entity for Asset {
+    type Id = AssetId;
+    fn id(&self) -> AssetId {
         self.id
     }
 }

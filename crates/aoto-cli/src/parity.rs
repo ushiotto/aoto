@@ -117,6 +117,35 @@ fn arguments(request: &Request) -> Vec<String> {
             let words = words.chain([journal.as_str()]);
             with(expected, &None, words.map(str::to_owned).collect())
         }
+        Request::AssetImport { path, expected } => with(
+            expected,
+            &None,
+            words(&["asset-import", &path.to_string_lossy()]),
+        ),
+        Request::AssetLocate {
+            asset,
+            path,
+            replace,
+            expected,
+        } => {
+            let (asset, path) = (asset.to_string(), path.to_string_lossy());
+            let words = ["asset-locate"].into_iter();
+            let words = words.chain(replace.then_some("--replace"));
+            let words = words.chain([asset.as_str(), &*path]);
+            with(expected, &None, words.map(str::to_owned).collect())
+        }
+        Request::AssetVerify => words(&["asset-verify"]),
+        Request::AssetUnused => words(&["asset-unused"]),
+        Request::AssetPurge { expected } => with(expected, &None, words(&["asset-purge"])),
+        Request::AssetRestore { folder, expected } => {
+            let words = ["asset-restore"].into_iter().chain(folder.as_deref());
+            with(expected, &None, words.map(str::to_owned).collect())
+        }
+        Request::AssetCollect { folder, expected } => with(
+            expected,
+            &None,
+            words(&["asset-collect", &folder.to_string_lossy()]),
+        ),
         Request::RecoveryDiscard { journal, expected } => with(
             expected,
             &None,
@@ -153,6 +182,24 @@ fn value(choice: &impl ValueEnum) -> String {
 /// 引数 1 つの、CLI での書き方。
 fn s(value: &impl ToString) -> String {
     value.to_string()
+}
+
+/// 音声ファイルの中身 ([`aoto_core::AssetSource`]) の引数。
+fn source_arguments(source: &aoto_core::AssetSource) -> Vec<String> {
+    let aoto_core::AssetSource {
+        name,
+        content,
+        channels,
+        sample_rate,
+        frames,
+    } = source;
+    vec![
+        name.clone(),
+        content.token(),
+        s(channels),
+        s(sample_rate),
+        s(frames),
+    ]
 }
 
 /// コマンドを、サブコマンドと引数にする。引数の順は `crates/aoto-core/src/command.rs` の項目の順。
@@ -196,6 +243,13 @@ fn command_arguments(command: &Command) -> Vec<String> {
         Command::TrackSetArm { track, armed } => ("track-set-arm", vec![s(track), s(armed)]),
         Command::MasterSetVolume { volume_db } => ("master-set-volume", vec![s(volume_db)]),
         Command::TrackStop { track } => ("track-stop", vec![s(track)]),
+        Command::AssetAdd { source } => ("asset-add", source_arguments(source)),
+        Command::AssetRemove { asset } => ("asset-remove", vec![s(asset)]),
+        Command::AssetReplace { asset, source } => {
+            let mut values = vec![s(asset)];
+            values.extend(source_arguments(source));
+            ("asset-replace", values)
+        }
         Command::TrackStopNow { track } => ("track-stop-now", vec![s(track)]),
         Command::LaunchSetQuantize { quantize } => ("launch-set-quantize", vec![value(quantize)]),
         Command::LaunchSetEmptySlots { empty_slots } => {
@@ -469,6 +523,19 @@ impl LiveApp {
 /// 実行する側 ([`Side`]) ごとに、別のフォルダの中の場所になる。
 const NAMES: [&str; 4] = ["a.aoto", "b.aoto", "garbage.aoto", "no-such-folder/c.aoto"];
 
+/// 取り込める音声ファイル。中身は違う。
+const KICK: &str = "kick.wav";
+const HAT: &str = "hat.wav";
+
+/// 48 kHz モノラルの、無音の WAV の中身。
+fn wav(frames: usize) -> Vec<u8> {
+    let bytes = std::io::Cursor::new(Vec::new());
+    let mut writer =
+        aoto_audiofile::WavWriter::new(bytes, 1, 48_000, aoto_audiofile::Format::I16).expect("wav");
+    writer.write(&vec![0.0; frames]).expect("write");
+    writer.finish().expect("finish").into_inner()
+}
+
 /// どの側も最初に開く、デモのプロジェクト。
 const SEED: &str = "seed.aoto";
 
@@ -485,6 +552,10 @@ impl Side {
     fn new(dir: PathBuf) -> Self {
         std::fs::create_dir_all(&dir).expect("dir");
         std::fs::write(dir.join("garbage.aoto"), "not json").expect("garbage");
+        std::fs::create_dir(dir.join(FOUND)).expect("found");
+        for (name, frames) in [(KICK, 10), (HAT, 20)] {
+            std::fs::write(dir.join(name), wav(frames)).expect("wav");
+        }
         aoto_file::save(
             &dir.join(SEED),
             &Session::demo(),
@@ -514,7 +585,30 @@ impl Side {
                 overwrite: overwrite.as_ref().map(|identity| self.what_is_in(identity)),
                 expected: *expected,
             },
+            Request::AssetImport { path, expected } => Request::AssetImport {
+                path: self.dir.join(path),
+                expected: *expected,
+            },
+            Request::AssetCollect { folder, expected } => Request::AssetCollect {
+                folder: self.dir.join(folder),
+                expected: *expected,
+            },
+            Request::AssetLocate {
+                asset,
+                path,
+                replace,
+                expected,
+            } => Request::AssetLocate {
+                asset: *asset,
+                path: self.dir.join(path),
+                replace: *replace,
+                expected: *expected,
+            },
             Request::Show
+            | Request::AssetVerify
+            | Request::AssetUnused
+            | Request::AssetPurge { .. }
+            | Request::AssetRestore { .. }
             | Request::Dispatch { .. }
             | Request::Batch { .. }
             | Request::New { .. }
@@ -622,6 +716,8 @@ fn cli(target: &[&str], arguments: &[String]) -> Cli {
 fn saved_part(output: &str) -> serde_json::Value {
     let mut json: serde_json::Value = serde_json::from_str(output).expect("json");
     for key in [
+        // 探したフォルダは、側ごとに別の場所。
+        "asset_help",
         "runtime",
         // 再生位置は、再生の状態 (ファイルでは、いつも曲の頭)。
         "playhead",
@@ -774,6 +870,17 @@ impl Rig {
             .file_side
             .path(&format!("project-{}.aoto", self.files_used));
         if let Some(Request::Open { path, .. }) = opened.map(|open| self.live_side.resolve(open)) {
+            // 音声ファイルのフォルダも、プロジェクトと一緒に写す。
+            let assets = |file: &Path| PathBuf::from(format!("{}.assets", file.display()));
+            for entry in std::fs::read_dir(assets(&path))
+                .into_iter()
+                .flatten()
+                .flatten()
+            {
+                let to = assets(&self.file);
+                std::fs::create_dir_all(&to).expect("assets");
+                std::fs::copy(entry.path(), to.join(entry.file_name())).expect("copy");
+            }
             std::fs::copy(path, &self.file).expect("copy");
         }
     }
@@ -833,9 +940,10 @@ impl Rig {
                     recovery_bytes: answer.recovery_bytes,
                     protection: Some(answer.protection),
                     recovered: answer.recovered,
+                    files: *answer.files,
                 };
                 let output = serde_json::to_string_pretty(&shown).expect("json");
-                Ok(without_origin(&output, direct_document))
+                Ok(neutral(&self.direct_side, &output, direct_document))
             }
             Response::Error(failure) => Err(neutral(
                 &self.direct_side,
@@ -892,6 +1000,9 @@ impl Rig {
             prop_assert_eq!(self.direct.document(), &before.1, "{:?}", arguments);
             // 増えてよいのは、保存しようとした場所の、排他のためのファイルだけ (競合で断られた保存も、排他は取る)。
             let unchanged = match (&on_live, before.0.path()) {
+                (Request::AssetPurge { .. }, Some(open)) => {
+                    self.live_side.files_but_a_new_lock(&before.2, open)
+                }
                 (Request::Save { path, .. }, open) => match path.as_deref().or(open) {
                     Some(target) => self.live_side.files_but_a_new_lock(&before.2, target),
                     None => live_files.clone(),
@@ -909,13 +1020,21 @@ impl Rig {
         // 文書の名前は、ファイルの場所から決まるもの。前提は、起動中のアプリと同じように効く。
         let file_arg = self.file.to_string_lossy().into_owned();
         let file_document = aoto_app::file_document(&self.file);
+        // 取り込むもとのファイルは、起動中のアプリと同じもの (ファイルモードの側には、保存したファイルがそろっていない)。
+        let sources = match request {
+            Request::AssetImport { .. }
+            | Request::AssetLocate { .. }
+            | Request::AssetCollect { .. } => &self.live_side,
+            _ => &self.file_side,
+        };
         let on_file = cli(
             &["--project", &file_arg],
-            &self::arguments(&aim(&self.file_side.resolve(request), file_document)),
+            &self::arguments(&aim(&sources.resolve(request), file_document)),
         );
         let disk = self.file_side.files();
         let from_file = run_with(&on_file, &self.live.socket).map_err(|error| {
             let error = neutral(&self.file_side, &error.to_string(), file_document);
+            let error = neutral(sources, &error, file_document);
             without_document(&error, file_document)
         });
         if is_audio {
@@ -937,9 +1056,18 @@ impl Rig {
         match request.class() {
             // 音声の依頼は、上で確かめた。
             RequestClass::Read | RequestClass::Settings if is_audio => {}
+            // どれが使われていないかは、起動中のアプリの、保存していない作業を見ないと決まらない。
+            RequestClass::Read if *request == Request::AssetUnused => {
+                let error = from_file
+                    .as_ref()
+                    .expect_err("ファイルに対して実行できてしまいました");
+                prop_assert!(error.contains("--live"), "{:?}: {}", arguments, error);
+            }
             RequestClass::Read | RequestClass::Command(CommandClass::Edit) => {
                 prop_assert_eq!(
-                    from_file.as_deref().map(saved_part),
+                    from_file
+                        .as_deref()
+                        .map(|output| saved_part(&self.live_side.neutral(output))),
                     from_cli.as_deref().map(saved_part),
                     "aoto {:?}: ファイルに対する結果が、起動中のアプリに対する結果と違います\n{}",
                     arguments,
@@ -996,6 +1124,13 @@ impl Rig {
                 );
             }
             Request::Show
+            | Request::AssetImport { .. }
+            | Request::AssetLocate { .. }
+            | Request::AssetCollect { .. }
+            | Request::AssetVerify
+            | Request::AssetUnused
+            | Request::AssetPurge { .. }
+            | Request::AssetRestore { .. }
             | Request::Dispatch { .. }
             | Request::Batch { .. }
             | Request::New { .. }
@@ -1035,6 +1170,14 @@ fn variant(request: &Request) -> String {
         Request::Save { path: None, .. } => "save".to_owned(),
         Request::Save { path: Some(_), .. } => "save <path>".to_owned(),
         Request::Recover { .. } => "recover".to_owned(),
+        Request::AssetImport { .. } => "asset-import".to_owned(),
+        Request::AssetLocate { replace: false, .. } => "asset-locate".to_owned(),
+        Request::AssetLocate { replace: true, .. } => "asset-locate --replace".to_owned(),
+        Request::AssetVerify => "asset-verify".to_owned(),
+        Request::AssetUnused => "asset-unused".to_owned(),
+        Request::AssetPurge { .. } => "asset-purge".to_owned(),
+        Request::AssetRestore { .. } => "asset-restore".to_owned(),
+        Request::AssetCollect { .. } => "asset-collect".to_owned(),
         Request::RecoveryDiscard { .. } => "recovery-discard".to_owned(),
         Request::Quit { discard: false, .. } => "quit".to_owned(),
         Request::Quit { discard: true, .. } => "quit --discard".to_owned(),
@@ -1164,6 +1307,36 @@ fn table() -> Vec<(Request, bool)> {
         ),
         (Request::audio_restart(), true),
         (Request::AudioStatus, true),
+        // 音声ファイル。まだ保存していないので、復旧用の記録の隣に置かれる。
+        (import(KICK), true),
+        (import("garbage.aoto"), false),
+        (import("no-such-folder/c.wav"), false),
+        (locate(1, KICK, false), true),
+        (locate(1, HAT, false), false),
+        (locate(1, HAT, true), true),
+        (locate(2, HAT, true), false),
+        (Request::AssetVerify, true),
+        (Request::AssetUnused, true),
+        ok(Command::AssetRemove { asset: 1.into() }),
+        no(Command::AssetRemove { asset: 1.into() }),
+        ok(Command::AssetAdd {
+            source: Box::new(nowhere()),
+        }),
+        ok(Command::AssetReplace {
+            asset: 1.into(),
+            source: Box::new(nowhere()),
+        }),
+        no(Command::AssetReplace {
+            asset: 2.into(),
+            source: Box::new(nowhere()),
+        }),
+        ok(Command::AssetRemove { asset: 1.into() }),
+        (purge(), true),
+        (expecting(purge(), elsewhere), false),
+        (restore(None), true),
+        (restore(Some("quarantine-2000-01-01")), false),
+        (collect(FOUND), true),
+        (collect("no-such-folder"), false),
         ok(bass()),
         no(Command::Redo),
         ok(Command::TrackRename {
@@ -1504,6 +1677,56 @@ fn quit(discard: bool) -> Request {
     }
 }
 
+fn import(name: &str) -> Request {
+    Request::AssetImport {
+        path: name.into(),
+        expected: Expected::NOTHING,
+    }
+}
+
+fn locate(asset: usize, name: &str, replace: bool) -> Request {
+    Request::AssetLocate {
+        asset: asset.into(),
+        path: name.into(),
+        replace,
+        expected: Expected::NOTHING,
+    }
+}
+
+/// 見つかったアセットのフォルダ (中は空)。
+const FOUND: &str = "found.assets";
+
+fn collect(folder: &str) -> Request {
+    Request::AssetCollect {
+        folder: folder.into(),
+        expected: Expected::NOTHING,
+    }
+}
+
+fn restore(folder: Option<&str>) -> Request {
+    Request::AssetRestore {
+        folder: folder.map(str::to_owned),
+        expected: Expected::NOTHING,
+    }
+}
+
+fn purge() -> Request {
+    Request::AssetPurge {
+        expected: Expected::NOTHING,
+    }
+}
+
+/// どのファイルの中身でもない、音声ファイルへの参照。
+fn nowhere() -> aoto_core::AssetSource {
+    aoto_core::AssetSource {
+        name: "- gone.wav".to_owned(),
+        content: aoto_core::Identity::from_digest(100, [9; 32]),
+        channels: 2,
+        sample_rate: 44_100,
+        frames: 14,
+    }
+}
+
 fn new() -> Request {
     Request::New {
         expected: Expected::NOTHING,
@@ -1514,6 +1737,8 @@ fn new() -> Request {
 fn expecting(mut request: Request, expected: Expected) -> Request {
     match &mut request {
         Request::Show
+        | Request::AssetVerify
+        | Request::AssetUnused
         | Request::AudioStatus
         | Request::AudioDevices
         | Request::Meters
@@ -1525,6 +1750,11 @@ fn expecting(mut request: Request, expected: Expected) -> Request {
         | Request::Open { expected: slot, .. }
         | Request::Save { expected: slot, .. }
         | Request::Recover { expected: slot, .. }
+        | Request::AssetImport { expected: slot, .. }
+        | Request::AssetLocate { expected: slot, .. }
+        | Request::AssetPurge { expected: slot }
+        | Request::AssetRestore { expected: slot, .. }
+        | Request::AssetCollect { expected: slot, .. }
         | Request::RecoveryDiscard { expected: slot, .. }
         | Request::Quit { expected: slot, .. } => *slot = expected,
     }
@@ -1575,7 +1805,7 @@ fn every_variant_runs_at_least_once_from_the_cli_with_the_same_bytes_on_disk() {
         .get_subcommands()
         .map(|sub| sub.get_name().to_owned())
         .filter(|name| name != "render")
-        .chain(["save <path>".to_owned(), "quit --discard".to_owned()])
+        .chain(["save <path>", "quit --discard", "asset-locate --replace"].map(str::to_owned))
         .collect();
     let missing: Vec<&String> = every.difference(&passed).collect();
     assert!(
