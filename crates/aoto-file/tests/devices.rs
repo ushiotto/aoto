@@ -9,7 +9,7 @@
 
 #![cfg(test)]
 
-use aoto_core::{Command, ParamId, ParamValue, Range, Session};
+use aoto_core::{Command, DeviceKind, DeviceSettings, ParamId, ParamValue, Range, Session};
 use aoto_file::format::{decode, encode, migrate};
 use aoto_file::CURRENT_VERSION;
 use serde_json::{json, Value};
@@ -208,8 +208,13 @@ fn a_version_4_track_becomes_a_chain_in_the_order_the_engine_applied_its_fields(
     let payload = &file["payload"];
     // デバイスの ID は、`next_id` (2) から 5 つ。すでにある ID (トラックの 1) は動かない。
     let chain = |gain_db: f64, drive_db: f64| {
+        // 版 13 の手順が足す、サンプラーの既定の設定。
+        let mut source = json!(DeviceSettings::default_of(DeviceKind::Instrument));
+        source["id"] = json!(2);
+        source["bypassed"] = json!(false);
+        source["instrument"] = json!("kick");
         json!([
-            {"id": 2, "bypassed": false, "kind": "instrument", "instrument": "kick"},
+            source,
             {"id": 3, "bypassed": false, "kind": "drive", "drive_db": drive_db, "distortion": "clip"},
             {"id": 4, "bypassed": false, "kind": "crush", "crush_bits": 6, "crush_rate_hz": 8000.5},
             {"id": 5, "bypassed": false, "kind": "filter", "filter": "bandpass", "cutoff_hz": 432.1, "resonance": 0.3},

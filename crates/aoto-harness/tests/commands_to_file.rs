@@ -91,43 +91,42 @@ fn before_devices(value: &mut Value) {
 
 /// 版 4 までのファイルには書けない編集: チェーンの並びやバイパス、ミキサー、トランスポートと起動の設定を変える。
 fn needs_a_newer_version(command: &Command) -> bool {
-    matches!(
-        command,
-        Command::ReturnAdd { .. }
-            | Command::GroupAdd { .. }
-            | Command::TrackSetOutput { .. }
-            | Command::SendSet { .. }
-            | Command::SendSetPre { .. }
-            | Command::SendRemove { .. }
-            | Command::TimeSignatureSet { .. }
-            | Command::LoopSet { .. }
-            | Command::LoopSetEnabled { .. }
-            | Command::PunchSet { .. }
-            | Command::PunchSetEnabled { .. }
-            | Command::MetronomeSetEnabled { .. }
-            | Command::MetronomeSetLevel { .. }
-            | Command::CountInSet { .. }
-            | Command::LaunchSetQuantize { .. }
-            | Command::LaunchSetEmptySlots { .. }
-            | Command::ClipSetLaunchMode { .. }
-            | Command::ClipSetLaunchQuantize { .. }
-            | Command::ClipSetFollow { .. }
-            | Command::ClipClearFollow { .. }
-            | Command::DeviceInsert { .. }
-            | Command::DeviceRemove { .. }
-            | Command::DeviceMove { .. }
-            | Command::DeviceSetBypass { .. }
-            | Command::TrackSetMix { .. }
-            | Command::TrackSetMute { .. }
-            | Command::TrackSetSolo { .. }
-            | Command::TrackSetArm { .. }
-            | Command::MasterSetVolume { .. }
-            | Command::TrackSetSample { .. }
-            | Command::TrackClearSample { .. }
-            | Command::AssetAdd { .. }
-            | Command::AssetRemove { .. }
-            | Command::AssetReplace { .. }
-    )
+    aoto_core::strategies::needs_the_sampler(command)
+        || matches!(
+            command,
+            Command::ReturnAdd { .. }
+                | Command::GroupAdd { .. }
+                | Command::TrackSetOutput { .. }
+                | Command::SendSet { .. }
+                | Command::SendSetPre { .. }
+                | Command::SendRemove { .. }
+                | Command::TimeSignatureSet { .. }
+                | Command::LoopSet { .. }
+                | Command::LoopSetEnabled { .. }
+                | Command::PunchSet { .. }
+                | Command::PunchSetEnabled { .. }
+                | Command::MetronomeSetEnabled { .. }
+                | Command::MetronomeSetLevel { .. }
+                | Command::CountInSet { .. }
+                | Command::LaunchSetQuantize { .. }
+                | Command::LaunchSetEmptySlots { .. }
+                | Command::ClipSetLaunchMode { .. }
+                | Command::ClipSetLaunchQuantize { .. }
+                | Command::ClipSetFollow { .. }
+                | Command::ClipClearFollow { .. }
+                | Command::DeviceInsert { .. }
+                | Command::DeviceRemove { .. }
+                | Command::DeviceMove { .. }
+                | Command::DeviceSetBypass { .. }
+                | Command::TrackSetMix { .. }
+                | Command::TrackSetMute { .. }
+                | Command::TrackSetSolo { .. }
+                | Command::TrackSetArm { .. }
+                | Command::MasterSetVolume { .. }
+                | Command::AssetAdd { .. }
+                | Command::AssetRemove { .. }
+                | Command::AssetReplace { .. }
+        )
 }
 
 /// `value` から、すべての `id` を取り除いた形 (中身だけの比較に使う)。

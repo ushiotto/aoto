@@ -9,9 +9,9 @@ use proptest::prelude::*;
 use crate::ids::Raw;
 use crate::{
     AssetId, AssetRef, AssetSource, ClipId, ClipRef, Command, DeviceId, DeviceKind, DeviceRef,
-    EmptySlots, FollowDeed, FollowUnit, Identity, LaunchMode, LaunchQuantize, MixParam, NoteId,
-    NoteRef, ParamId, ParamValue, Range, Ref, SceneId, SceneRef, SongPosition, TrackId, TrackRef,
-    LEGACY_CHAIN,
+    EmptySlots, FollowDeed, FollowUnit, Identity, Instrument, LaunchMode, LaunchQuantize, MixParam,
+    NoteId, NoteRef, ParamId, ParamValue, Range, Ref, SceneId, SceneRef, SongPosition, TrackId,
+    TrackRef, LEGACY_CHAIN,
 };
 
 /// enum の値すべてから選ぶ。値を足しても、ここは書き換えなくてよい。
@@ -437,4 +437,17 @@ pub fn gesture() -> impl Strategy<Value = Option<String>> {
         1 => Just(Some(String::new())),
         1 => Just(Some("x".repeat(crate::MAX_GESTURE_BYTES + 1))),
     ]
+}
+
+/// サンプラー (ファイルの版 13 から) の設定を書くコマンドか。古い版の形にするテストが、除くために使う。
+#[must_use]
+pub fn needs_the_sampler(command: &Command) -> bool {
+    match command {
+        Command::TrackSetSample { .. } | Command::TrackClearSample { .. } => true,
+        Command::DeviceSetParam { param, value, .. } => {
+            param.name().starts_with("smp_")
+                || *value == ParamValue::Instrument(Instrument::Sampler)
+        }
+        _ => false,
+    }
 }
