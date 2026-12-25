@@ -1761,6 +1761,42 @@ mod tests {
         }
     }
 
+    /// 無音しか入らない音量は、うしろのフィルターがまだ鳴っていて、その値が動いている途中でも休む。自分の値が動いていても、
+    /// 休んだところで目標値になる。
+    #[test]
+    fn a_device_in_front_rests_while_the_ones_behind_still_ring_and_move() {
+        let set = |plan: &DevicePlan, param, value: f32| {
+            let mut plan = *plan;
+            plan.settings
+                .set(param, ParamValue::Number(value))
+                .expect("in range");
+            plan
+        };
+        let gain = device(1, DeviceKind::Gain, &[0.5]);
+        let mut filter = device(2, DeviceKind::Filter, &[0.5]);
+        filter
+            .settings
+            .set(ParamId::Filter, Filter::Lowpass.into())
+            .expect("a choice");
+        let filter = set(&filter, ParamId::Resonance, 1.0);
+        let mut rig = Rig::new(48_000);
+        rig.settle(&[gain, filter]);
+        rig.process(&mut both(&noise(7, 2_000)));
+        rig.settle(&[
+            set(&gain, ParamId::GainDb, 24.0),
+            set(&filter, ParamId::CutoffHz, 90.0),
+        ]);
+        let bound = super::TailBound::at(rig.rate);
+        let mut out = [[0.0; 2]; 10];
+        assert_eq!(rig.chain.ring(&rig.tables, bound, &mut out), 10);
+        let [gain, filter] = rig.chain.slots.as_slice() else {
+            panic!("two devices");
+        };
+        assert!(gain.resting && !gain.ramping(), "音量が休んでいません");
+        assert!(!filter.resting && filter.ramping(), "前提: まだ動いている");
+        assert!(out.iter().any(|frame| super::peak(frame) > 1e-3));
+    }
+
     /// どの種類のデバイスも、どの設定でも値が入るように、範囲の中の割合で決めた設定。
     fn device(number: u64, kind: DeviceKind, picks: &[f32]) -> DevicePlan {
         let mut settings = DeviceSettings::default_of(kind);
