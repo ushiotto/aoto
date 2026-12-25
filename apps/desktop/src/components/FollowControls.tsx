@@ -76,6 +76,7 @@ function FollowPanel({ id, track, clip, target, run, close }: PanelProps) {
   const { follow } = clip.launch;
   return (
     <section id={id} className="follow-panel launch" aria-label="フォローアクションの設定" {...keys}>
+      <span className="dim">A</span>
       <Choice
         label="フォローアクション A"
         value={actionChoice(follow)}
@@ -89,7 +90,7 @@ function FollowPanel({ id, track, clip, target, run, close }: PanelProps) {
         <>
           <Stepper
             operation="follow_chance"
-            name="A"
+            name="割合"
             label="フォローアクション A の割合"
             value={`${chanceOf(follow)}%`}
             onStep={(direction) => {
