@@ -1,8 +1,8 @@
 // キーボードの操作を、画面全体で確かめる: キーは、ボタンと同じ依頼になる。入力欄の中・変換中・ダイアログの下では効かない。
-import { fireEvent, screen, within } from "@testing-library/react";
+import { fireEvent, screen } from "@testing-library/react";
 import { beforeEach, expect, test, vi } from "vitest";
 import { answering, applying, live, renderApp, requests, seen, sent, serve } from "./appHarness";
-import { clip, note, playing, project, track, view } from "./fixtures";
+import { clip, note, project, track, view } from "./fixtures";
 
 vi.mock(import("../api"));
 
@@ -104,28 +104,6 @@ test("a held ⌘Z undoes once per repeat, each expecting what the one before pro
   keydown({ key: "s", metaKey: true, repeat: true });
   await screen.findByText(live("save /Users/me/song.aoto", 8));
   expect(requests().filter((request) => request.op === "save")).toHaveLength(1);
-});
-
-test("Space launches the scene of the selected slot, and does nothing while no slot is selected", async () => {
-  const user = await renderApp();
-  await user.keyboard(" ");
-  expect(requests()).toEqual([]);
-  await user.click(screen.getByRole("button", { name: RIFF }));
-  grid().focus();
-  await user.keyboard(" ");
-  await vi.waitFor(() => {
-    expect(sent()).toEqual({ type: "scene_launch", scene: { id: 1 } });
-  });
-  expect(within(screen.getByRole("contentinfo")).getByText(/^\$ aoto --live scene-launch /u)).toBeDefined();
-});
-
-test("Space stops every playing track when something plays", async () => {
-  serve(view({ project: SONG, runtime: playing(10, 50) }));
-  const user = await renderApp();
-  await user.keyboard(" ");
-  await vi.waitFor(() => {
-    expect(commands()).toEqual([{ type: "track_stop", track: { id: 10 } }]);
-  });
 });
 
 test("Space on a focused button presses the button instead", async () => {

@@ -27,7 +27,7 @@ test("the list has one row per operation, in the table's order, with keys, place
   expect(row("close")).toMatchObject({ keys: "⌘W / ⌘Q", cli: "aoto --live quit [--discard]" });
   expect(row("undo")).toMatchObject({ keys: "⌘Z", cli: "aoto --live undo" });
   expect(row("play_stop")).toMatchObject({
-    keys: "Space",
+    keys: "",
     cli: "aoto --live track-stop / aoto --live scene-launch",
   });
   expect(row("clip_delete")).toMatchObject({ keys: "⌫ / ⌦", where: "セッション", cli: "aoto --live clip-clear" });

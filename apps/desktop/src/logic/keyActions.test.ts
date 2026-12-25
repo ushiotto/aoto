@@ -1,8 +1,8 @@
 import { expect, test } from "vitest";
-import { clip, note, playing, project, track, view } from "../test/fixtures";
+import { clip, note, project, track, view } from "../test/fixtures";
 import type { Project } from "../types";
 import { commandOf } from "./action";
-import { deleteClip, deleteNote, moveSelection, nudgeNote, playOrStop } from "./keyActions";
+import { deleteClip, deleteNote, moveSelection, nudgeNote } from "./keyActions";
 import type { Context, Focus } from "./keyPress";
 import type { Slot } from "./slots";
 
@@ -21,7 +21,7 @@ const focus = (overrides: Partial<Focus> = {}): Focus => ({
   local: [],
   ...overrides,
 });
-const context = (overrides: Partial<Context["state"]> = {}, key = " ", at = focus()): Context => ({
+const context = (overrides: Partial<Context["state"]> = {}, key = "Delete", at = focus()): Context => ({
   state: { view: view(), selected: null, ...overrides },
   focus: at,
   key,
@@ -33,33 +33,6 @@ function only<T>(actions: readonly T[]): T {
   if (action === undefined || actions.length !== 1) throw new Error(`expected one action, got ${actions.length}`);
   return action;
 }
-
-test("Space stops every playing track, one track-stop each", () => {
-  const runtime = {
-    revision: 2,
-    playing: [
-      { track: 10, clip: 50 },
-      { track: 11, clip: 51 },
-    ],
-  };
-  expect(playOrStop(context({ view: view({ runtime }), selected: RIFF }))).toEqual([
-    { type: "track_stop", track: { id: 10 } },
-    { type: "track_stop", track: { id: 11 } },
-  ]);
-});
-
-test("Space with nothing playing launches the scene of the selected slot, and does nothing without a selection", () => {
-  expect(playOrStop(context({ selected: { track: 11, scene: 2 } }))).toEqual([
-    { type: "scene_launch", scene: { id: 2 } },
-  ]);
-  expect(playOrStop(context())).toEqual([]);
-  // 選んだシーンが、もう無い (CLI が消した)。
-  expect(playOrStop(context({ selected: { track: 10, scene: 9 } }))).toEqual([]);
-  expect(playOrStop(context({ view: null, selected: RIFF }))).toEqual([]);
-  expect(playOrStop(context({ view: view({ runtime: playing(10, 50) }) }))).toEqual([
-    { type: "track_stop", track: { id: 10 } },
-  ]);
-});
 
 test("Delete in the session clears the clip of the selected slot, by id", () => {
   expect(deleteClip(context({ selected: RIFF }))).toEqual([

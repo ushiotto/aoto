@@ -44,29 +44,38 @@ test("the attributes a part declares are read back from the focused element outw
 });
 
 test("text inputs, textareas, selects and contenteditable are fields that keep their keys", () => {
-  expect(fieldOf(seen("input"))).toBe("text");
+  expect(fieldOf([seen("input")])).toBe("text");
   for (const type of ["text", "search", "number", "email", "password"]) {
-    expect(fieldOf(seen("input", { type })), type).toBe("text");
+    expect(fieldOf([seen("input", { type })]), type).toBe("text");
   }
-  expect(fieldOf(seen("textarea"))).toBe("text");
-  expect(fieldOf(seen("div", { editable: true }))).toBe("text");
-  expect(fieldOf(seen("select"))).toBe("select");
+  expect(fieldOf([seen("textarea")])).toBe("text");
+  expect(fieldOf([seen("select")])).toBe("select");
   for (const type of ["button", "submit", "checkbox", "radio"]) {
-    expect(fieldOf(seen("input", { type })), type).toBe("button");
+    expect(fieldOf([seen("input", { type })]), type).toBe("button");
   }
-  expect(fieldOf(seen("button"))).toBe("button");
-  expect(fieldOf(seen("a"))).toBe("button");
-  expect(fieldOf(seen("main"))).toBeNull();
+  expect(fieldOf([seen("button")])).toBe("button");
+  expect(fieldOf([seen("a")])).toBe("button");
+  expect(fieldOf([seen("main")])).toBeNull();
   // フォーカスが、どこにも無い。
-  expect(seenFrom(null).map((at) => fieldOf(at))).toEqual([]);
+  expect(fieldOf(seenFrom(null))).toBeNull();
   expect(focusOf([], false, NONE).field).toBeNull();
 });
 
-test("contenteditable counts unless it says false", () => {
-  expect(seenFrom(element("div", { contenteditable: "" }))[0]?.editable).toBe(true);
-  expect(seenFrom(element("div", { contenteditable: "true" }))[0]?.editable).toBe(true);
-  expect(seenFrom(element("div", { contenteditable: "false" }))[0]?.editable).toBe(false);
-  expect(seenFrom(element("div"))[0]?.editable).toBe(false);
+test("contenteditable is decided by the nearest element that says so, and covers what is inside it", () => {
+  const fieldIn = (element: Readable) => focusOf(seenFrom(element), false, NONE).field;
+  const editor = (value: string) => element("div", { contenteditable: value });
+  for (const value of ["", "true", "TRUE", "plaintext-only"]) expect(fieldIn(editor(value)), value).toBe("text");
+  expect(fieldIn(editor("false"))).toBeNull();
+  // レビュー (#93): 編集できる欄の中の、フォーカスできる子 (リンク、メンション) では、保護が外れていた。
+  expect(fieldIn(element("span", { tabindex: "0" }, editor("true")))).toBe("text");
+  expect(fieldIn(element("a", {}, element("p", {}, editor("true"))))).toBe("text");
+  expect(fieldIn(element("button", {}, editor("")))).toBe("text");
+  // 「継ぐ」・知らない値は、外側に従う。編集できない島の中は、ふつうの画面。
+  expect(fieldIn(element("span", { contenteditable: "inherit" }, editor("true")))).toBe("text");
+  expect(fieldIn(element("button", {}, element("span", { contenteditable: "false" }, editor("true"))))).toBe("button");
+  // 選択欄は、編集できる欄の中でも選択欄 (Enter も自分で使う)。
+  expect(fieldIn(element("select", {}, editor("true")))).toBe("select");
+  expect(fieldIn(element("div"))).toBeNull();
 });
 
 test("the area is the nearest declared one; outside any, it is global", () => {
@@ -145,4 +154,30 @@ test("Tab cycles through the buttons of a dialog and wraps at both ends", () => 
   expect(cycle(3, -1, -1)).toBe(2);
   expect(cycle(1, 0, 1)).toBe(0);
   expect(cycle(0, -1, 1)).toBe(-1);
+});
+
+test("while a dialog is up only what the dialog declared can be cancelled", () => {
+  const targets = createKeyTargets();
+  const calls: string[] = [];
+  const say = (text: string) => () => {
+    calls.push(text);
+  };
+  targets.declare("drag", () => ({ cancel: say("drag") }));
+  targets.declare("dialog", () => ({}), true);
+  // 選べるものが無いダイアログ (保存しています…)。フォーカスが、うしろの部品に残っていても。
+  expect(targets.handlerFor("cancel", ["dialog"], true)).toBeNull();
+  expect(targets.handlerFor("cancel", ["drag"], true)).toBeNull();
+  expect(focusOf([], true, targets).local).toEqual([]);
+  targets.declare("next", () => ({ cancel: say("dialog") }), true);
+  targets.handlerFor("cancel", [], true)?.();
+  expect(calls).toEqual(["dialog"]);
+});
+
+test("interrupting tells every declared part that a dialog came up, and only those that listen act", () => {
+  const targets = createKeyTargets();
+  const calls: string[] = [];
+  targets.declare("panel", () => ({ cancel: () => calls.push("panel") }));
+  targets.declare("drag", () => ({ interrupted: () => calls.push("drag") }));
+  targets.interrupt();
+  expect(calls).toEqual(["drag"]);
 });

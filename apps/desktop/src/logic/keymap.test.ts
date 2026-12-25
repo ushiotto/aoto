@@ -1,6 +1,6 @@
 // 登録簿の表そのもの: どのキーが、どの場所で、何になるか。場所ごとに確かめる。
 import { expect, test } from "vitest";
-import { clip, note, playing, project, track, view } from "../test/fixtures";
+import { clip, note, project, track, view } from "../test/fixtures";
 import { commandOf } from "./action";
 import type { Area, Field, Focus, KeyState, LocalOp, Press } from "./keyPress";
 import { OPERATIONS, resolve } from "./keymap";
@@ -66,15 +66,10 @@ test("⌘Z and ⇧⌘Z produce undo and redo, in every area", () => {
   }
 });
 
-test("Space stops everything when something plays, and launches the selected scene when nothing does", () => {
-  expect(at(press(" "))?.effect).toEqual({ kind: "actions", actions: [{ type: "scene_launch", scene: { id: 1 } }] });
-  const sounding = { ...STATE, view: view({ project: PROJECT, runtime: playing(10, 50) }) };
-  expect(at(press(" "), focus(), sounding)?.effect).toEqual({
-    kind: "actions",
-    actions: [{ type: "track_stop", track: { id: 10 } }],
-  });
-  // 選んでいなければ、キーは引き受けるが (ページをスクロールさせない)、何も送らない。
-  expect(at(press(" "), focus(), { ...STATE, selected: null })).toEqual({ id: "play_stop", effect: null });
+test("Space is not bound yet: starting and stopping becomes one command first (#27)", () => {
+  for (const area of [...AREAS, "dialog"] satisfies Area[]) expect(at(press(" "), focus(area)), area).toBeNull();
+  const row = OPERATIONS.find((operation) => operation.id === "play_stop");
+  expect(row).toMatchObject({ chords: [], areas: [], produces: { kind: "pointer" } });
 });
 
 test("Delete and the arrows mean the clip and the selection in the session, the note in the piano roll", () => {
@@ -184,11 +179,22 @@ test("a held key repeats undo, redo, nudges and selection moves, and nothing els
   expect(at(cmd("Z", { shiftKey: true, ...held }))?.effect).not.toBeNull();
   expect(at(press("ArrowRight", held), focus("grid"))?.effect).not.toBeNull();
   expect(at(press("ArrowRight", held), focus("roll", "button", [], 100))?.effect).not.toBeNull();
-  for (const pressed of [cmd("s"), cmd("n"), cmd("o"), cmd("w"), cmd(","), cmd("/"), press(" "), press("Escape")]) {
+  for (const pressed of [cmd("s"), cmd("n"), cmd("o"), cmd("w"), cmd(","), cmd("/"), press("Escape")]) {
     expect(at({ ...pressed, ...held }), pressed.key).toMatchObject({ effect: null });
   }
   expect(at(press("Delete", held), focus("grid"))).toEqual({ id: "clip_delete", effect: null });
   expect(at(press("Delete", held), focus("roll", "button", [], 100))).toEqual({ id: "note_delete", effect: null });
+});
+
+test("in a dialog a held Enter or Space does not press the button; outside, the button keeps it", () => {
+  const held = { repeat: true };
+  for (const name of ["Enter", " "]) {
+    expect(at(press(name, held), focus("dialog", "button")), name).toMatchObject({ effect: null });
+    expect(at(press(name), focus("dialog", "button")), name).toBeNull();
+    expect(at(press(name, held), focus("grid", "button")), name).toBeNull();
+    // スクロールする表の上の Space は、表のもの。
+    expect(at(press(name, held), focus("dialog")), name).toBeNull();
+  }
 });
 
 test("every operation that repeats is relative or local, never a file action", () => {
