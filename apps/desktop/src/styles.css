@@ -612,9 +612,10 @@ button:active {
   flex: 0 1000 auto;
 }
 
-/* 「未保存の編集を記録できていません」は、縮めない (理由は title に出る)。 */
+/* 「未保存の編集を記録できていません: 理由」。理由は長いことがあるので、帯の 4 割まで (全文は title に出る)。 */
 .status .guard {
-  flex: none;
+  flex: 0 1 auto;
+  max-width: 40%;
 }
 
 .status .result {
@@ -866,8 +867,9 @@ button:active {
   outline: none;
 }
 
-/* 下の帯の、ショートカットの一覧を開くボタン。 */
-.status .keys-button {
+/* 下の帯の、ショートカットの一覧を開くボタンと、前の起動が残した作業のしるし。 */
+.status .keys-button,
+.status .recovery-mark {
   flex: none;
   height: 22px;
   padding: 0 8px;
@@ -926,7 +928,8 @@ button:active {
   margin-top: 6px;
 }
 
-.dialog-buttons button {
+.dialog-buttons button,
+.recovery-list button {
   flex: none;
   height: 28px;
   padding: 0 12px;
@@ -937,9 +940,46 @@ button:active {
   background: var(--accent);
 }
 
-.dialog-buttons button:focus-visible {
+/* 前の段で押したボタンと同じ場所に出さないボタン。左の端に離す。 */
+.dialog-buttons button.apart {
+  margin-right: auto;
+}
+
+.dialog-buttons button:focus-visible,
+.recovery-list button:focus-visible {
   outline: 2px solid var(--ink);
   outline-offset: 2px;
+}
+
+/* 前の起動が残した作業の一覧。多ければ、一覧だけが縦にスクロールする (題と「あとで」は残る)。 */
+.recovery-list {
+  min-height: 0;
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  list-style: none;
+  border: var(--bw) solid var(--ink);
+}
+
+.recovery-list li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px;
+}
+
+.recovery-list li + li {
+  border-top: 1px solid var(--grid-row);
+}
+
+.recovery-entry {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: 11px;
+  overflow-wrap: anywhere;
 }
 
 /* ショートカットの一覧。長ければ、表だけが縦にスクロールする (題と「閉じる」は残る)。 */

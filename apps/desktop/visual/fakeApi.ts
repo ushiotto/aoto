@@ -34,8 +34,8 @@ function accept(current: Stage, change: Partial<View>): Promise<Outcome> {
   return Promise.resolve({ ok: true, view: current.view });
 }
 
-type DocumentRequest = Extract<Request, { op: "dispatch" | "batch" | "new" | "open" | "save" | "quit" }>;
-type AudioRequest = Exclude<Request, DocumentRequest | { op: "show" }>;
+type AudioRequest = Extract<Request, { op: `audio_${string}` | "meters" }>;
+type DocumentRequest = Exclude<Request, AudioRequest | { op: "show" }>;
 
 const AUDIO_OPS: ReadonlySet<string> = new Set<AudioRequest["op"]>([
   "audio_status",
@@ -51,7 +51,7 @@ function expectsCurrent(request: DocumentRequest, view: View): boolean {
   return request.expected_document === view.document && request.expected_revision === view.revision;
 }
 
-const replaces = (request: Request) => request.op === "new" || request.op === "open";
+const replaces = (request: Request) => request.op === "new" || request.op === "open" || request.op === "recover";
 
 /** 同じ出どころの、次の文書の名前 (`<出どころ>.<世代>` の世代を 1 つ進める)。 */
 function nextDocument(view: View): string {
@@ -89,6 +89,14 @@ function answer(current: Stage, request: DocumentRequest): Promise<Outcome> {
       `画面が、見ていた文書と revision を添えずに (または違うものを添えて) 依頼を送りました: ${JSON.stringify(request)}。依頼は src/logic/request.ts で組み立ててください。`,
     );
   }
+  // 文書の台本に、次の手としてある依頼には、本物のアプリの答えをそのまま返す (同じ依頼は、同じ CLI の行になる)。
+  const [scripted] = current.documentSteps;
+  if (scripted && requestToCli(scripted.request) === requestToCli(request)) {
+    current.documentSteps.shift();
+    if ("refusal" in scripted) return Promise.resolve({ ok: false, refusal: scripted.refusal });
+    current.view = scripted.view;
+    return Promise.resolve({ ok: true, view: current.view });
+  }
   // 終える: アプリ本体と同じく、保存していない変更があれば、捨てると言わないかぎり断る。通っても、何も変わらない
   // (本物は、ここで終わる)。
   if (request.op === "quit") {
@@ -125,6 +133,7 @@ const fake: typeof Api = {
   onExternalChange: () => Promise.resolve(() => {}),
   onAudioChanged: () => Promise.resolve(() => {}),
   onPlayheadMoved: () => Promise.resolve(() => {}),
+  onProtectionChanged: () => Promise.resolve(() => {}),
   onMeters(handler) {
     hearMeters = handler;
     handler(metersNow(stage()));
@@ -149,6 +158,7 @@ export const {
   onExternalChange,
   onAudioChanged,
   onPlayheadMoved,
+  onProtectionChanged,
   onMeters,
   onCloseRequested,
   execute,

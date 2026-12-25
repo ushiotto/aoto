@@ -5,7 +5,7 @@
 import type { Request, View } from "../types";
 import { drained, newOperation, within, type Operation } from "./closeWait";
 import type { Delivery, Pending, Tally } from "./outbox";
-import { refusalText } from "./refusal";
+import { READ_WAIT_MS, whyNot } from "./refusal";
 import { believedOf, expecting } from "./request";
 
 /**
@@ -13,9 +13,6 @@ import { believedOf, expecting } from "./request";
  * 10 秒で待つのをやめる (src/logic/outbox.ts の `ANSWER_TIMEOUT_MS`) ので、ふつうは、それより先には来ない。
  */
 export const CLOSE_WAIT_MS = 15_000;
-
-/** アプリのいまの状態を読むのを待つ、いちばん長い時間 (ミリ秒)。 */
-export const READ_WAIT_MS = 5000;
 
 /**
  * 終える依頼が通ってから、アプリが終わるのを待つ、いちばん長い時間 (ミリ秒)。アプリの側は、これより先に
@@ -76,6 +73,13 @@ export interface CloseDeps {
   send: (seen: View, request: Request) => Promise<Delivery>;
   /** 保存の依頼を作る (保存先が無ければ、選んでもらう)。選ぶのをやめたら null。 */
   saveRequest: (seen: View) => Promise<Request | null>;
+  /**
+   * 保存が競合として断られた。どうするかを選んでもらう (src/logic/conflict.ts)。保存できたら、そのあとの表示。
+   * 保存しなかったら null。
+   */
+  resolve: (seen: View, delivery: Delivery) => Promise<View | null>;
+  /** 手順が始まる。ほかに出ているダイアログを、何もせずに閉じる。 */
+  takeOver: () => void;
   /** いまの段を画面に出す。 */
   show: (state: CloseState) => void;
 }
@@ -100,12 +104,6 @@ interface Run {
 const abort = (run: Run, reason: string) => {
   run.set({ phase: "aborted", reason });
 };
-
-/** 依頼が通らなかった理由 (ダイアログに出す)。 */
-function whyNot(delivery: Delivery): string {
-  if (!delivery.sent) return "前の操作が通らなかったので、送っていません";
-  return delivery.outcome.ok ? "" : refusalText(delivery.outcome.refusal);
-}
 
 /** 断られた理由が、「見ていた状態が違った」だと、はっきり分かっているか。それなら、何も実行されていない。 */
 const outdated = (delivery: Delivery): boolean =>
@@ -184,7 +182,10 @@ async function settle(run: Run): Promise<void> {
   else await decide(run);
 }
 
-/** 保存してから、終える。保存が通ったと分からなければ、終えるのをやめて、理由を出す。 */
+/**
+ * 保存してから、終える。競合として断られたら、どうするかを選んでもらい、保存できたときだけ終える。
+ * 保存が通ったと分からなければ、終えるのをやめて、理由を出す。
+ */
 async function save(run: Run, view: View): Promise<void> {
   run.set({ phase: "working", doing: "saving" });
   const request = await run.deps.saveRequest(view);
@@ -197,7 +198,13 @@ async function save(run: Run, view: View): Promise<void> {
   const delivery = await run.deps.send(view, request);
   if (!run.alive()) return;
   if (delivery.sent && delivery.outcome.ok) await quit(run, delivery.outcome.view, false, 0);
-  else abort(run, `保存できませんでした: ${whyNot(delivery)}`);
+  else if (delivery.sent && !delivery.outcome.ok && delivery.outcome.refusal.kind === "conflict") {
+    const saved = await run.deps.resolve(view, delivery);
+    if (!run.alive()) return;
+    // 保存しなかったのは、そのダイアログで選んだこと。もう 1 度は尋ねずに、開いたままにする。
+    if (saved === null) run.set(NOT_CLOSING);
+    else await quit(run, saved, false, 0);
+  } else abort(run, `保存できませんでした: ${whyNot(delivery)}`);
 }
 
 /**
@@ -207,7 +214,8 @@ async function save(run: Run, view: View): Promise<void> {
  *    待つあいだに送られなかった・断られた・答えの無い操作があったら、閉じずに数を出す。時間までに終わらなくても、
  *    閉じずに数を出す。待ち直しても、数は、窓を閉じようとしたときからの合計。**閉じるために操作を捨てることはしない。**
  * 2. アプリのいまの状態を読む ({@link READ_WAIT_MS} まで)。保存していない変更が無ければ、終える依頼を送る。
- * 3. あれば、尋ねる。保存 → 保存の依頼 (保存先が無ければ、選んでもらう) が通ってから、終える依頼。通らなければ、
+ * 3. あれば、尋ねる。保存 → 保存の依頼 (保存先が無ければ、選んでもらう) が通ってから、終える依頼。競合として断られたら、
+ *    どうするかを選んでもらい ({@link CloseDeps.resolve})、保存できたときだけ続ける。ほかの理由で通らなければ、
  *    閉じるのをやめて理由を出す。保存しない → `discard` を付けた終える依頼。やめる → 何もしない。
  * 4. 終える依頼が、見ていた状態が違うと断られたら (`stale` / `unsaved`。見ていたあとに CLI が編集した、など)、同じ文書の
  *    ままなら、読み直して 2 から。ほかの理由・成否が分からないときは、送り直さず、閉じるのをやめて理由を出す。
@@ -250,6 +258,7 @@ export function createCloser(deps: CloseDeps): Closer {
   return {
     request() {
       if (state.phase !== "idle" && state.phase !== "aborted") return;
+      deps.takeOver();
       operation = newOperation();
       start(settle);
     },

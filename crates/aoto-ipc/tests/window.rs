@@ -22,6 +22,7 @@ const WINDOW_ONLY: &[&str] = &[
     "View",
     "ExternalChange",
     "PlayheadChange",
+    "ProtectionChange",
     "Refusal",
     "FailureKind",
     "Project",

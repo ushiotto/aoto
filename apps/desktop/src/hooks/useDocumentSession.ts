@@ -75,6 +75,9 @@ export function useDocumentSession(): DocumentSession {
     onMoved: (change) => {
       emit({ kind: "moved", change });
     },
+    onProtection: (change) => {
+      emit({ kind: "protection", change });
+    },
   });
 
   /** 送った依頼の結果を画面に出す。前提が違って断られたら、読み直すだけで、送り直さない。 */
@@ -112,7 +115,7 @@ export function useDocumentSession(): DocumentSession {
   );
 
   /**
-   * 文書の依頼 (新規・開く・保存・終える) を、ほかの操作と同じ列で送り、結果を下の帯に出す。前提は、確かめたときに
+   * 文書の依頼 (新規・開く・保存・終える、前の起動の作業を取り戻す・捨てる) を、ほかの操作と同じ列で送り、結果を下の帯に出す。前提は、確かめたときに
    * 見ていた表示だけ。
    */
   const sendFile = useCallback(
@@ -130,14 +133,13 @@ export function useDocumentSession(): DocumentSession {
 
   // 新規・開く・保存・窓を閉じる (赤いボタン・⌘W・⌘Q は、どれもここへ来る)。
   const files = useFileActions({
+    view,
     outbox,
     after,
     read,
     send: sendFile,
-    // いま下の帯に出ている断りが保存の競合なら、その保存先と版 (同じ場所へのもう 1 度の保存は、その版を置き換える)。
-    acknowledged: state.last.conflict ?? null,
-    show: (closing) => {
-      emit({ kind: "closing", state: closing });
+    show: (change) => {
+      emit({ kind: "dialog", change });
     },
     failed: (error) => {
       emit({ kind: "failed", line: "aoto --live", error, dropped: 0 });

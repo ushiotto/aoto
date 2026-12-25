@@ -5,7 +5,7 @@ import userEvent from "@testing-library/user-event";
 import { expect, vi } from "vitest";
 import * as api from "../api";
 import { App } from "../App";
-import type { AudioReport, AudioStatus, Meters, Refusal, Request, View } from "../types";
+import type { AudioReport, AudioStatus, Meters, Protection, Refusal, Request, View } from "../types";
 import { audioReport, view } from "./fixtures";
 
 /** テストの文書 (fixtures の `view()` の `document`) と、その次の文書 (新規・開くのあと)。 */
@@ -74,6 +74,15 @@ export function serve(initial = view(), audio = audioReport()) {
   vi.mocked(api.onPlayheadMoved).mockResolvedValue(vi.fn<() => void>());
   vi.mocked(api.onMeters).mockResolvedValue(vi.fn<() => void>());
   vi.mocked(api.onCloseRequested).mockResolvedValue(vi.fn<() => void>());
+  vi.mocked(api.onProtectionChanged).mockResolvedValue(vi.fn<() => void>());
+}
+
+/** アプリが、依頼なしで守りの状態が変わったと知らせてきた (いまの状態のあとのこととして)。 */
+export function tellProtection(protection: Protection, of: View = app.current) {
+  const { document, sequence } = of;
+  act(() => {
+    vi.mocked(api.onProtectionChanged).mock.lastCall?.[0]({ document, sequence, protection });
+  });
 }
 
 /** 窓を閉じようとした (赤いボタン、メニューの Close Window・Quit): アプリが、画面に知らせてきた。 */

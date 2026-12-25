@@ -3,9 +3,11 @@ import { expect, type Page } from "@playwright/test";
 import { formatChord } from "../src/logic/keyHelp";
 import { OPERATIONS } from "../src/logic/keymap";
 import type { Area, Chord } from "../src/logic/keyPress";
+import type { Request } from "../src/types";
 import { open, takeReceived } from "./app";
 import { describeControl, type Control } from "./controls";
 import type { Row } from "./featureMap";
+import type { DIALOG_SCRIPTS } from "./scripts/dialogs";
 import type { Script } from "./stage";
 
 /** ショートカットの一覧のダイアログ。 */
@@ -36,7 +38,7 @@ const FOCUS: Readonly<Record<Area, { selector: string; gesture: string }>> = {
 
 /**
  * キーの操作。キーの登録簿 (src/logic/keymap.ts) から作る: ここに、キーを 1 つも書かない。
- * ダイアログの中だけのキーと、窓を閉じるキー (終える依頼が通ると、画面はそこで終わる) は、{@link overlayRows} が見る。
+ * ダイアログの中だけのキーと、窓を閉じるキー (終える依頼が通ると、画面はそこで終わる) は、{@link overlaySurveys} が見る。
  */
 export function keyRows(): (Control & Gesture)[] {
   return OPERATIONS.filter((operation) => operation.chords.length > 0 && operation.id !== "close").flatMap(
@@ -64,67 +66,137 @@ export function keyRows(): (Control & Gesture)[] {
 
 /** 画面の上に重なるもの (ダイアログ) の開き方。 */
 interface Overlay {
-  /** 開くキー (Playwright の書き方) と、その表示 (`⌘W`)。 */
-  press: string;
-  key: string;
+  /** 開くまでの操作。 */
+  open: Act;
+  /** キー 1 つで開くなら、その表示 (`⌘W`)。 */
+  key?: string;
   /** 開く前の状態。 */
-  stage: { dirty: boolean; path: string | null };
+  stage: { dirty: boolean; path: string | null } | { dialogs: keyof typeof DIALOG_SCRIPTS };
   /** 出るダイアログの名前。出ない (そのまま終える依頼が出る) なら null。 */
   dialog: string | null;
   /** 表に出す、開き方。 */
   how: string;
 }
 
+/** セッションにフォーカスを置いて、キーを押す。 */
+const pressing =
+  (key: string): Act =>
+  async (page) => {
+    await page.locator("main.session").focus();
+    await page.keyboard.press(key);
+  };
+
+/** ボタンを順に押す。 */
+const clicking =
+  (...names: string[]): Act =>
+  async (page) => {
+    for (const name of names) await page.getByRole("button", { name, exact: true }).click();
+  };
+
 const SAVED = "/Users/demo/Music/song.aoto";
 const closeChords = OPERATIONS.find((operation) => operation.id === "close")?.chords ?? [];
+/** ダイアログの台本 (visual/scripts/dialogs.ts) の、作業が残っているファイル。 */
+const SONG = "night drive.aoto";
+const conflict = (dialog: string, how: string, ...then: string[]): Overlay => ({
+  open: clicking("Save", ...then),
+  stage: { dialogs: "conflict" },
+  dialog,
+  how,
+});
+const recovery = (dialog: string, how: string, ...then: string[]): Overlay => ({
+  open: clicking(...then),
+  stage: { dialogs: "recovery" },
+  dialog,
+  how,
+});
+
 const OVERLAYS: Overlay[] = [
-  { press: "Meta+/", key: "⌘/", stage: { dirty: false, path: null }, dialog: SHORTCUTS, how: "⌘/ で開いて" },
+  { open: pressing("Meta+/"), key: "⌘/", stage: { dirty: false, path: null }, dialog: SHORTCUTS, how: "⌘/ で開いて" },
   ...closeChords.flatMap((chord): Overlay[] => [
     {
-      press: pressOf(chord),
+      open: pressing(pressOf(chord)),
       key: formatChord(chord),
       stage: { dirty: false, path: SAVED },
       dialog: null,
       how: "保存していない変更が無いとき",
     },
     {
-      press: pressOf(chord),
+      open: pressing(pressOf(chord)),
       key: formatChord(chord),
       stage: { dirty: true, path: SAVED },
       dialog: UNSAVED,
       how: `保存していない変更があるとき ${formatChord(chord)} で開いて`,
     },
     {
-      press: pressOf(chord),
+      open: pressing(pressOf(chord)),
       key: formatChord(chord),
       stage: { dirty: true, path: null },
       dialog: UNSAVED,
       how: `まだ保存していないプロジェクトで ${formatChord(chord)} で開いて`,
     },
   ]),
+  conflict("ファイルが、ほかで書き換えられています", "保存の競合で"),
+  conflict("保存していない編集を捨てて、開き直しますか?", "保存の競合で開き直すとき", "ディスクの版を開き直す"),
+  conflict("確かめているあいだに、ファイルがまた変わりました", "ファイルがまた変わったとき", "この版を置き換える"),
+  conflict("新しい版を置き換えますか?", "新しい版を置き換えるとき", "この版を置き換える", "この版を置き換える…"),
+  recovery("前の起動の、保存していない作業があります", "前の起動の作業が残っているとき"),
+  recovery("この作業を捨てますか?", "残った作業を捨てるとき", `${SONG} の作業を捨てる`),
+  recovery(
+    "ファイルの中身が、作業を始めたときと違います",
+    "残った作業とファイルが合わないとき",
+    `${SONG} の作業を取り戻す`,
+  ),
+  recovery("作業を取り戻しました", "残った作業を取り戻したあと", `${SONG} の作業を取り戻す`, "それでも取り戻す"),
 ];
 
+/** 残っている作業のしるし (「あとで」を選んだあとの、下の帯)。 */
+async function markRow(page: Page, state: Script): Promise<Row> {
+  await open(page, state, { lenient: true, dialogs: "recovery" });
+  await clicking("あとで")(page);
+  const mark = page.locator(".recovery-mark");
+  const control = await describeControl(mark);
+  await takeReceived(page);
+  await mark.click();
+  await expect(page.getByRole("alertdialog")).toBeVisible();
+  return { ...control, gesture: "前の起動の作業が残っているときクリック", sends: sendsOf(await takeReceived(page)) };
+}
+
+const sendsOf = (received: Request[]) =>
+  received.map((request) => (request.op === "dispatch" ? request.command.type : request.op));
+
+/** ダイアログを、いくつのページに分けて調べるか。増やしすぎると、混み合って 1 つずつが遅くなる。 */
+const PAGES = 3;
+
 /**
- * ダイアログのボタンと、窓を閉じるキー。操作のたびに、画面を開き直す (終える依頼が通ると、画面はそこで終わるので)。
+ * ダイアログのボタンと、窓を閉じるキーと、残っている作業のしるし。互いに独立なので、別々のページで並べて調べられるよう、
+ * 分けて返す。結果をこの順につなぐと、{@link OVERLAYS} の順になる。
  */
-export async function overlayRows(page: Page, state: Script): Promise<Row[]> {
+export function overlaySurveys(state: Script): ((page: Page) => Promise<Row[]>)[] {
+  const size = Math.ceil(OVERLAYS.length / PAGES);
+  const parts = Array.from({ length: PAGES }, (_, index) => OVERLAYS.slice(index * size, (index + 1) * size));
+  return [
+    ...parts.map((part) => (page: Page) => overlayRows(page, state, part)),
+    async (page) => [await markRow(page, state)],
+  ];
+}
+
+/** `overlays` を順に調べる。操作のたびに、画面を開き直す (終える依頼が通ると、画面はそこで終わるので)。 */
+async function overlayRows(page: Page, state: Script, overlays: readonly Overlay[]): Promise<Row[]> {
   const rows: Row[] = [];
-  const show = async ({ press, stage }: Overlay) => {
-    await open(page, state, { lenient: true, ...stage });
+  const show = async (overlay: Overlay) => {
+    await open(page, state, { lenient: true, ...overlay.stage });
     await takeReceived(page);
-    await page.locator("main.session").focus();
-    await page.keyboard.press(press);
+    await overlay.open(page);
   };
-  const sent = async () =>
-    (await takeReceived(page)).map((request) => (request.op === "dispatch" ? request.command.type : request.op));
-  for (const overlay of OVERLAYS) {
+  const sent = async () => sendsOf(await takeReceived(page));
+  for (const overlay of overlays) {
     await show(overlay);
     if (overlay.dialog === null) {
       await expect.poll(() => page.evaluate(() => window.aotoStage?.received.length ?? 0)).toBeGreaterThan(0);
       rows.push({
         component: WINDOW,
         role: KEY,
-        name: overlay.key,
+        name: overlay.key ?? "",
         gesture: `${overlay.how}押す`,
         sends: await sent(),
       });
@@ -136,6 +208,8 @@ export async function overlayRows(page: Page, state: Script): Promise<Row[]> {
     for (let index = 0; index < count; index += 1) {
       if (index > 0) await show(overlay);
       const control = await describeControl(buttons.nth(index));
+      // 開くまでに送ったもの (断られた保存など) は、数えない。
+      await takeReceived(page);
       await buttons.nth(index).click();
       // 保存してから終える、のように、依頼が続くことがある。出そろうまで待つ。
       await page.waitForTimeout(100);

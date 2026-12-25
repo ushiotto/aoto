@@ -8,7 +8,7 @@ import { commandVariants } from "../src/test/sources";
 import { open, takeReceived } from "./app";
 import { componentOf, CONTROLS, describeControl, REGIONS, type Control } from "./controls";
 import { FEATURE_MAP, formatFeatureMap, type Region, type Row } from "./featureMap";
-import { keyRows, overlayRows, SHORTCUTS, type Act, type Gesture } from "./mapKeys";
+import { keyRows, overlaySurveys, SHORTCUTS, type Act, type Gesture } from "./mapKeys";
 import { SCRIPTS } from "./scripts/index";
 
 /** 機能地図用の台本。名前が `<track>` などになっていて、そのまま表に出る。 */
@@ -179,9 +179,9 @@ test("docs/feature-map.md lists every control of the running GUI and what it sen
   // 部品が増えるほど長くかかるので、状態ごとの調査とダイアログを、並べて調べる。結果の順は、終わった順ではなく、書いた順。
   const [surveys, overlays] = await Promise.all([
     Promise.all(STATES.map((state) => onOwnPage(browser, (page) => survey(page, state)))),
-    onOwnPage(browser, (page) => overlayRows(page, SCRIPTS.map_stopped)),
+    Promise.all(overlaySurveys(SCRIPTS.map_stopped).map((look) => onOwnPage(browser, look))),
   ]);
-  const rows = merge([...surveys.flatMap((found) => found.rows), ...overlays]);
+  const rows = merge([...surveys.flatMap((found) => found.rows), ...overlays.flat()]);
   const actual = formatFeatureMap(surveys[0]?.regions ?? [], rows);
 
   const reachable = commandVariants().filter((variant) => !Object.keys(cliOnly).includes(variant));

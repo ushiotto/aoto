@@ -1,20 +1,36 @@
 // 画面の状態を 1 つずつ作り、スクリーンショットを撮って、基準の画像・デザインの決まり・機能地図と突き合わせる。
 import { join } from "node:path";
-import { expect, test } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
 import { requestToCli, toCli } from "../src/logic/cli";
 import { DOCUMENT, open, takeReceived } from "./app";
 import { listControls } from "./controls";
 import { DESIGN_MESSAGE, designProblems } from "./designGuard";
 import { unmapped } from "./featureMap";
 import { LAYOUT_MESSAGE, layoutProblems } from "./layoutGuard";
+import { DIALOG_SCRIPTS } from "./scripts/dialogs";
 import { audioStepsOf, scriptOf, SHOTS } from "./shots";
 
 const OUT = join(import.meta.dirname, "out");
 
+/** ダイアログが出ているあいだ、うしろの帯のボタンを押しても、フォーカスを外して Space を押しても、何も送らない。 */
+async function expectTransportBehind(page: Page) {
+  await takeReceived(page);
+  const bar = page.getByRole("region", { name: "トランスポート", includeHidden: true });
+  const buttons = await bar.locator("button").all();
+  expect(buttons.length).toBeGreaterThan(4);
+  for (const button of buttons) await button.click({ force: true });
+  await page.keyboard.press("Space");
+  expect(await takeReceived(page)).toEqual([]);
+}
+
 for (const shot of SHOTS) {
   test(`${shot.name}: ${shot.shows}`, async ({ page }, testInfo) => {
     const script = scriptOf(shot);
-    await open(page, script, { path: shot.path ?? null, audio: shot.preferences?.audio ?? "running" });
+    await open(page, script, {
+      path: shot.path ?? null,
+      audio: shot.preferences?.audio ?? "running",
+      ...(shot.dialogs ? { dialogs: shot.dialogs.script } : {}),
+    });
 
     const status = page.getByRole("contentinfo");
     for (const [index, name] of (shot.clicks ?? []).entries()) {
@@ -59,6 +75,17 @@ for (const shot of SHOTS) {
       // ダイアログを開くだけでは、何も送らない (終える依頼は、選んだあと)。
       expect(await takeReceived(page)).toEqual([]);
     }
+    if (shot.dialogs) {
+      for (const name of shot.dialogs.presses) await page.getByRole("button", { name, exact: true }).click();
+      const dialog = page.getByRole("alertdialog");
+      if (shot.dialogs.shows === null) await expect(dialog).toHaveCount(0);
+      else await expect(page.getByRole("alertdialog", { name: shot.dialogs.shows, exact: true })).toBeVisible();
+      // 送った依頼は、どれも台本の手 (偽の API は、台本の手に当たる依頼が来るたびに、それを 1 つ減らす)。
+      // 起動したときに 1 度だけ音声の状態を読む依頼は、数えない。
+      const left = await page.evaluate(() => window.aotoStage?.documentSteps.length);
+      const asked = (await takeReceived(page)).filter(({ op }) => op !== "audio_status");
+      expect(asked).toHaveLength(DIALOG_SCRIPTS[shot.dialogs.script].steps.length - (left ?? 0));
+    }
     if (shot.saveAs) {
       await page.getByRole("button", { name: "Save As", exact: true }).click();
       // 保存先は場所を書いて送り、見ていた文書と revision を添える (この状態では、まだ何も編集していない)。
@@ -92,5 +119,7 @@ for (const shot of SHOTS) {
       page,
       "画面が基準の画像と違います。変えるつもりがなかったなら、いまの変更が見た目を変えています。意図した変更なら、CI の artifact `visual` (report/index.html に expected / actual / diff) で違いを確かめ、scripts/update-visual.sh --from-ci で基準を CI の画像に置き換えて、画像の差分をコミットしてください。",
     ).toHaveScreenshot([testInfo.project.name, image]);
+
+    if (await page.getByRole("alertdialog").isVisible()) await expectTransportBehind(page);
   });
 }

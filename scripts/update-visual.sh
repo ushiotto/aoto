@@ -33,6 +33,7 @@ fi
 
 AOTO_UPDATE_GUI_SCRIPTS=1 cargo test -q -p aoto-harness --test gui_scripts gui_scripts_match_the_model
 cargo test -q -p aoto-harness --test gui_scripts
+AOTO_UPDATE_GUI_SCRIPTS=1 cargo test -q -p aoto-harness --test gui_dialogs the_dialog_scripts_match_what_the_app_answers
 # 音声の台本は、アプリ本体 (macOS でだけビルドできる) の音声の持ち主が作る。
 if [ "$(uname)" = "Darwin" ]; then
   AOTO_UPDATE_GUI_SCRIPTS=1 cargo test -q -p aoto-desktop the_audio_script_for_the_screenshots_matches_the_controller

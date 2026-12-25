@@ -816,7 +816,7 @@ pub enum SendError {
 /// 既定のソケットの名前にも入る ([`default_socket_name`]) ので、版の違う CLI とアプリは、ふつうは互いを見つけない。
 ///
 /// 形を変えたら 1 上げる。上げ忘れると `tests/protocol.rs` が落ちる。
-pub const PROTOCOL_VERSION: u32 = 11;
+pub const PROTOCOL_VERSION: u32 = 12;
 
 /// 版 `version` のアプリが、既定で待ち受けるソケットの名前。版が違えば名前も違う。
 /// 版 1 (この数ができる前) の名前は `aoto.sock`。
@@ -1209,10 +1209,32 @@ pub struct Recoverable {
     /// 記録のファイルの大きさ (バイト)。
     #[cfg_attr(feature = "ts", ts(type = "number"))]
     pub bytes: u64,
+    /// 記録に最後に書いた時刻 (1970-01-01 UTC からのミリ秒)。分からなければ、項目ごと出ない。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(type = "number", optional))]
+    pub modified_ms: Option<u64>,
+    /// この作業に入っている編集の依頼の数。記録が読めなければ、項目ごと出ない。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub edits: Option<EditCount>,
     /// 記録が読めないときの理由。読めない記録は取り戻せないが、捨てられる。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
     pub problem: Option<String>,
+}
+
+/// 前の起動が残した作業に入っている、編集の依頼の数。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum EditCount {
+    /// 少なくともこの数: 長い作業では、記録をいまの状態から始め直すことがあり、その前の編集は (中身は入っているが) 数えられない。
+    AtLeast {
+        #[cfg_attr(feature = "ts", ts(type = "number"))]
+        count: u64,
+    },
+    /// 数えていない: 記録が大きいか、残っている記録が多く、起動のときに読む量の上限を超えた。取り戻すことも、捨てることもできる。
+    Unknown,
 }
 
 /// `u64` を、JSON の 10 進の文字列として読み書きする ([`View::sequence`])。
@@ -1245,6 +1267,21 @@ mod decimal {
 pub struct ExternalChange {
     pub view: View,
     pub request: Request,
+}
+
+/// 依頼なしで守りの状態が変わったことを、画面に知らせるイベント (書き留めた編集の書き出しだけが失敗した、など)。
+/// 変わったときに 1 度だけ届く。
+///
+/// `document` と `sequence` は、変わったのを見たときの [`View`] のもの。画面は、これより新しい表示が出ていれば使わない
+/// (その表示が、あとの状態を運んできている)。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
+pub struct ProtectionChange {
+    pub document: DocumentId,
+    #[serde(with = "decimal")]
+    #[cfg_attr(feature = "ts", ts(type = "string"))]
+    pub sequence: u64,
+    pub protection: Protection,
 }
 
 #[cfg(test)]

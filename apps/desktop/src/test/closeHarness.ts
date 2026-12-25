@@ -48,7 +48,12 @@ export function closeScene(current: View) {
   const saveRequest = vi.fn<(seen: View) => Promise<Request | null>>((seen) =>
     Promise.resolve({ op: "save", path: null, expected_document: seen.document, expected_revision: seen.revision }),
   );
+  /** 保存の競合を選んでもらった結果 (保存できたら、そのあとの表示)。決めていなければ、保存しなかった。 */
+  const resolveConflict = vi.fn<(seen: View, delivery: Delivery) => Promise<View | null>>(() => Promise.resolve(null));
+  const takeOver = vi.fn<() => void>();
   const closer = createCloser({
+    resolve: resolveConflict,
+    takeOver,
     pending: () => pending,
     idle: () =>
       pending.unanswered + pending.queued === 0
@@ -106,6 +111,8 @@ export function closeScene(current: View) {
     sent,
     answers,
     saveRequest,
+    resolveConflict,
+    takeOver,
     closer,
     last: () => states.at(-1),
   };

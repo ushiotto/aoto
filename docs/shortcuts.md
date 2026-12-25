@@ -62,5 +62,11 @@
 | 保存してから、窓を閉じる | — | Tab でボタンへ移り、Enter か Space | `aoto --live save / aoto --live quit` |
 | 保存しないで、窓を閉じる | — | Tab でボタンへ移り、Enter か Space | `aoto --live quit --discard` |
 | 通らなかった操作があっても、窓を閉じる | — | Tab でボタンへ移り、Enter か Space | `aoto --live quit` |
+| 保存の競合で、見せられた版を置き換えて保存する | — | Tab でボタンへ移り、Enter か Space | `aoto --live save --overwrite sha256:<HEX>:<BYTES> <PATH>` |
+| 保存の競合で、別の場所に保存する | — | Tab でボタンへ移り、Enter か Space | `aoto --live save <PATH>` |
+| 保存の競合で、ディスクの版を開き直す | — | Tab でボタンへ移り、Enter か Space | `aoto --live open <PATH>` |
+| 前の起動の、保存していない作業を取り戻す | — | Tab でボタンへ移り、Enter か Space | `aoto --live recover [--force] <JOURNAL>` |
+| 前の起動の、保存していない作業を捨てる | — | Tab でボタンへ移り、Enter か Space | `aoto --live recovery-discard <JOURNAL>` |
+| 前の起動の、保存していない作業の一覧を出す | — | Tab でボタンへ移り、Enter か Space | — |
 | 閉じる前に、操作が終わるのをもう一度待つ | — | Tab でボタンへ移り、Enter か Space | — |
 | ピアノロールの表示を 1 オクターブ動かす | — | Tab でボタンへ移り、Enter か Space | — |

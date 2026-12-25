@@ -108,16 +108,40 @@
 | (ウィンドウ全体) | (キー) | `F2` | 押す | — (画面の中だけ) |
 | Workspace › Overlays › Shortcuts › Dialog | button | `閉じる (Esc)` | ⌘/ で開いてクリック | — (画面の中だけ) |
 | (ウィンドウ全体) | (キー) | `⌘W` | 保存していない変更が無いとき押す | `quit` |
-| Workspace › Overlays › CloseDialog › Dialog | button | `保存` | 保存していない変更があるとき ⌘W で開いてクリック | `save` `quit` |
-| Workspace › Overlays › CloseDialog › Dialog | button | `保存しない` | 保存していない変更があるとき ⌘W で開いてクリック | `quit` |
-| Workspace › Overlays › CloseDialog › Dialog | button | `キャンセル` | 保存していない変更があるとき ⌘W で開いてクリック | — (画面の中だけ) |
-| Workspace › Overlays › CloseDialog › Dialog | button | `保存先を選んで保存` | まだ保存していないプロジェクトで ⌘W で開いてクリック | `save` `quit` |
-| Workspace › Overlays › CloseDialog › Dialog | button | `保存しない` | まだ保存していないプロジェクトで ⌘W で開いてクリック | `quit` |
-| Workspace › Overlays › CloseDialog › Dialog | button | `キャンセル` | まだ保存していないプロジェクトで ⌘W で開いてクリック | — (画面の中だけ) |
+| Workspace › Overlays › CloseDialog › Ask › Dialog | button | `保存` | 保存していない変更があるとき ⌘W で開いてクリック | `save` `quit` |
+| Workspace › Overlays › CloseDialog › Ask › Dialog | button | `保存しない` | 保存していない変更があるとき ⌘W で開いてクリック | `quit` |
+| Workspace › Overlays › CloseDialog › Ask › Dialog | button | `キャンセル` | 保存していない変更があるとき ⌘W で開いてクリック | — (画面の中だけ) |
+| Workspace › Overlays › CloseDialog › Ask › Dialog | button | `保存先を選んで保存` | まだ保存していないプロジェクトで ⌘W で開いてクリック | `save` `quit` |
+| Workspace › Overlays › CloseDialog › Ask › Dialog | button | `保存しない` | まだ保存していないプロジェクトで ⌘W で開いてクリック | `quit` |
+| Workspace › Overlays › CloseDialog › Ask › Dialog | button | `キャンセル` | まだ保存していないプロジェクトで ⌘W で開いてクリック | — (画面の中だけ) |
 | (ウィンドウ全体) | (キー) | `⌘Q` | 保存していない変更が無いとき押す | `quit` |
-| Workspace › Overlays › CloseDialog › Dialog | button | `保存` | 保存していない変更があるとき ⌘Q で開いてクリック | `save` `quit` |
-| Workspace › Overlays › CloseDialog › Dialog | button | `保存しない` | 保存していない変更があるとき ⌘Q で開いてクリック | `quit` |
-| Workspace › Overlays › CloseDialog › Dialog | button | `キャンセル` | 保存していない変更があるとき ⌘Q で開いてクリック | — (画面の中だけ) |
-| Workspace › Overlays › CloseDialog › Dialog | button | `保存先を選んで保存` | まだ保存していないプロジェクトで ⌘Q で開いてクリック | `save` `quit` |
-| Workspace › Overlays › CloseDialog › Dialog | button | `保存しない` | まだ保存していないプロジェクトで ⌘Q で開いてクリック | `quit` |
-| Workspace › Overlays › CloseDialog › Dialog | button | `キャンセル` | まだ保存していないプロジェクトで ⌘Q で開いてクリック | — (画面の中だけ) |
+| Workspace › Overlays › CloseDialog › Ask › Dialog | button | `保存` | 保存していない変更があるとき ⌘Q で開いてクリック | `save` `quit` |
+| Workspace › Overlays › CloseDialog › Ask › Dialog | button | `保存しない` | 保存していない変更があるとき ⌘Q で開いてクリック | `quit` |
+| Workspace › Overlays › CloseDialog › Ask › Dialog | button | `キャンセル` | 保存していない変更があるとき ⌘Q で開いてクリック | — (画面の中だけ) |
+| Workspace › Overlays › CloseDialog › Ask › Dialog | button | `保存先を選んで保存` | まだ保存していないプロジェクトで ⌘Q で開いてクリック | `save` `quit` |
+| Workspace › Overlays › CloseDialog › Ask › Dialog | button | `保存しない` | まだ保存していないプロジェクトで ⌘Q で開いてクリック | `quit` |
+| Workspace › Overlays › CloseDialog › Ask › Dialog | button | `キャンセル` | まだ保存していないプロジェクトで ⌘Q で開いてクリック | — (画面の中だけ) |
+| Workspace › Overlays › ConflictDialog › Ask › Dialog | button | `別の場所に保存…` | 保存の競合でクリック | `save` |
+| Workspace › Overlays › ConflictDialog › Ask › Dialog | button | `ディスクの版を開き直す` | 保存の競合でクリック | — (画面の中だけ) |
+| Workspace › Overlays › ConflictDialog › Ask › Dialog | button | `この版を置き換える` | 保存の競合でクリック | `save` |
+| Workspace › Overlays › ConflictDialog › Ask › Dialog | button | `キャンセル` | 保存の競合でクリック | — (画面の中だけ) |
+| Workspace › Overlays › ConflictDialog › Ask › Dialog | button | `戻る` | 保存の競合で開き直すときクリック | — (画面の中だけ) |
+| Workspace › Overlays › ConflictDialog › Ask › Dialog | button | `編集を捨てて開き直す` | 保存の競合で開き直すときクリック | `open` |
+| Workspace › Overlays › ConflictDialog › Ask › Dialog | button | `別の場所に保存…` | ファイルがまた変わったときクリック | `save` |
+| Workspace › Overlays › ConflictDialog › Ask › Dialog | button | `ディスクの版を開き直す` | ファイルがまた変わったときクリック | — (画面の中だけ) |
+| Workspace › Overlays › ConflictDialog › Ask › Dialog | button | `この版を置き換える…` | ファイルがまた変わったときクリック | — (画面の中だけ) |
+| Workspace › Overlays › ConflictDialog › Ask › Dialog | button | `キャンセル` | ファイルがまた変わったときクリック | — (画面の中だけ) |
+| Workspace › Overlays › ConflictDialog › Ask › Dialog | button | `新しい版を置き換える` | 新しい版を置き換えるときクリック | `save` |
+| Workspace › Overlays › ConflictDialog › Ask › Dialog | button | `戻る` | 新しい版を置き換えるときクリック | — (画面の中だけ) |
+| Workspace › Overlays › RecoveryDialog › Ask › Dialog › Entry | button | `night drive.aoto の作業を取り戻す` | 前の起動の作業が残っているときクリック | `recover` |
+| Workspace › Overlays › RecoveryDialog › Ask › Dialog › Entry | button | `night drive.aoto の作業を捨てる` | 前の起動の作業が残っているときクリック | — (画面の中だけ) |
+| Workspace › Overlays › RecoveryDialog › Ask › Dialog › Entry | button | `保存していなかったプロジェクト の作業を取り戻す` | 前の起動の作業が残っているときクリック | `recover` |
+| Workspace › Overlays › RecoveryDialog › Ask › Dialog › Entry | button | `保存していなかったプロジェクト の作業を捨てる` | 前の起動の作業が残っているときクリック | — (画面の中だけ) |
+| Workspace › Overlays › RecoveryDialog › Ask › Dialog › Entry | button | `読めない記録 の作業を捨てる` | 前の起動の作業が残っているときクリック | — (画面の中だけ) |
+| Workspace › Overlays › RecoveryDialog › Ask › Dialog | button | `あとで` | 前の起動の作業が残っているときクリック | — (画面の中だけ) |
+| Workspace › Overlays › RecoveryDialog › Ask › Dialog | button | `戻る` | 残った作業を捨てるときクリック | — (画面の中だけ) |
+| Workspace › Overlays › RecoveryDialog › Ask › Dialog | button | `捨てる` | 残った作業を捨てるときクリック | `recovery_discard` |
+| Workspace › Overlays › RecoveryDialog › Ask › Dialog | button | `戻る` | 残った作業とファイルが合わないときクリック | — (画面の中だけ) |
+| Workspace › Overlays › RecoveryDialog › Ask › Dialog | button | `それでも取り戻す` | 残った作業とファイルが合わないときクリック | `recover` |
+| Workspace › Overlays › RecoveryDialog › Ask › Dialog | button | `閉じる` | 残った作業を取り戻したあとクリック | — (画面の中だけ) |
+| Workspace › StatusBar | button | `未保存の作業 3 件` | 前の起動の作業が残っているときクリック | — (画面の中だけ) |

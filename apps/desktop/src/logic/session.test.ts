@@ -1,6 +1,6 @@
 import { expect, test, vi } from "vitest";
 import { runtime, view } from "../test/fixtures";
-import type { View } from "../types";
+import type { Protection, View } from "../types";
 import {
   FILE_ACTIONS,
   fileRequestFor,
@@ -189,9 +189,29 @@ test("the shortcut list and the close flow are screen state that survives a new 
   const listed = sessionReducer(INITIAL_SESSION, { kind: "shortcuts", open: true });
   expect(listed.shortcuts).toBe(true);
   expect(sessionReducer(listed, { kind: "shortcuts", open: false }).shortcuts).toBe(false);
-  const asking = sessionReducer(listed, { kind: "closing", state: { phase: "confirm", path: null, error: null } });
+  const asking = sessionReducer(listed, {
+    kind: "dialog",
+    change: { closing: { phase: "confirm", path: null, error: null } },
+  });
   expect(asking.closing).toEqual({ phase: "confirm", path: null, error: null });
   expect(asking.shortcuts).toBe(true);
   expect(INITIAL_SESSION.closing).toEqual({ phase: "idle" });
   expect(FILE_ACTIONS).toEqual(["new", "open", "save", "save_as", "close"]);
+});
+
+test("a notice of protection older than the newest one taken is dropped", () => {
+  const drawn = view({ sequence: "7" });
+  const told = (sequence: string, protection: Protection, document = drawn.document) => ({
+    kind: "protection" as const,
+    change: { document, sequence, protection },
+  });
+  const full: Protection = { state: "degraded", reason: "no space" };
+  const safe: Protection = { state: "protected" };
+  const warned = sessionReducer({ ...INITIAL_SESSION, view: drawn }, told("7", full));
+  expect(sessionReducer(warned, told("6", safe))).toBe(warned);
+  // 桁が違っても、文字列ではなく数で比べる。同じ番号なら、あとから届いたほう。
+  expect(sessionReducer(warned, told("10", safe)).told?.protection).toEqual(safe);
+  expect(sessionReducer(warned, told("7", safe)).told?.protection).toEqual(safe);
+  // 起動し直したアプリの知らせは、番号が小さくても新しい。
+  expect(sessionReducer(warned, told("1", safe, "00000000000000ff.0")).told?.protection).toEqual(safe);
 });
