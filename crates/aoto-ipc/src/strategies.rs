@@ -42,7 +42,8 @@ pub fn aim(request: &Request, current: DocumentId) -> Request {
         | Request::Open { expected, .. }
         | Request::Save { expected, .. }
         | Request::Recover { expected, .. }
-        | Request::RecoveryDiscard { expected, .. } => {
+        | Request::RecoveryDiscard { expected, .. }
+        | Request::Quit { expected, .. } => {
             if expected.document == Some(CURRENT_DOCUMENT) {
                 expected.document = Some(current);
             }
@@ -117,7 +118,8 @@ pub fn overwrite() -> impl Strategy<Value = Option<crate::FileIdentity>> {
     ]
 }
 
-/// 文書の操作 (新規・開く・保存、前の起動の作業を取り戻す・捨てる)。場所は `paths` から選ぶ。記録は [`JOURNALS`] から選ぶ。
+/// 文書の操作 (新規・開く・保存、前の起動の作業を取り戻す・捨てる) と、アプリを終える依頼 (捨てると書いたものも、
+/// 書いていないものも)。場所は `paths` から選ぶ。記録は [`JOURNALS`] から選ぶ。
 /// 読めないファイル・書けない場所を `paths` に混ぜておけば、失敗する依頼も出る。前提つきのものも含む。
 ///
 /// # Panics
@@ -144,8 +146,10 @@ pub fn document(paths: Vec<PathBuf>) -> impl Strategy<Value = Request> {
             .prop_map(|(path, overwrite, expected)| Request::Save { path: Some(path), overwrite, expected }),
         1 => (prop::sample::select(JOURNALS.to_vec()), any::<bool>(), expected.clone())
             .prop_map(|(journal, force, expected)| Request::Recover { journal, force, expected }),
-        1 => (prop::sample::select(JOURNALS.to_vec()), expected)
+        1 => (prop::sample::select(JOURNALS.to_vec()), expected.clone())
             .prop_map(|(journal, expected)| Request::RecoveryDiscard { journal, expected }),
+        2 => (any::<bool>(), expected)
+            .prop_map(|(discard, expected)| Request::Quit { discard, expected }),
     ]
 }
 

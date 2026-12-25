@@ -81,6 +81,14 @@ fn arguments(request: &Request) -> Vec<String> {
             ],
         ),
         Request::New { expected } => with(expected, &None, words(&["new"])),
+        Request::Quit {
+            discard: false,
+            expected,
+        } => with(expected, &None, words(&["quit"])),
+        Request::Quit {
+            discard: true,
+            expected,
+        } => with(expected, &None, words(&["quit", "--discard"])),
         Request::Open { path, expected } => {
             with(expected, &None, words(&["open", &path.to_string_lossy()]))
         }
@@ -472,6 +480,7 @@ impl Side {
             | Request::New { .. }
             | Request::Recover { .. }
             | Request::RecoveryDiscard { .. }
+            | Request::Quit { .. }
             | Request::AudioStatus
             | Request::AudioDevices
             | Request::Meters
@@ -841,6 +850,9 @@ impl Rig {
             prop_assert_eq!(&unchanged, &before.2, "aoto --live {:?}", arguments);
             prop_assert_eq!(&live_view, &before.3, "aoto --live {:?}", arguments);
         }
+        // 終える依頼が通ったアプリは、もう変更を受けない。続きの依頼を試すために、終えられなかったことにして戻す。
+        self.live.app().resume();
+        self.direct.resume();
 
         // ファイルモード。
         // 文書の名前は、ファイルの場所から決まるもの。前提は、起動中のアプリと同じように効く。
@@ -940,6 +952,7 @@ impl Rig {
             | Request::Save { .. }
             | Request::Recover { .. }
             | Request::RecoveryDiscard { .. }
+            | Request::Quit { .. }
             | Request::AudioStatus
             | Request::AudioDevices
             | Request::Meters
@@ -972,6 +985,8 @@ fn variant(request: &Request) -> String {
         Request::Save { path: Some(_), .. } => "save <path>".to_owned(),
         Request::Recover { .. } => "recover".to_owned(),
         Request::RecoveryDiscard { .. } => "recovery-discard".to_owned(),
+        Request::Quit { discard: false, .. } => "quit".to_owned(),
+        Request::Quit { discard: true, .. } => "quit --discard".to_owned(),
         Request::AudioStatus => "audio-status".to_owned(),
         Request::AudioDevices => "audio-devices".to_owned(),
         Request::Meters => "meters".to_owned(),
@@ -1289,8 +1304,13 @@ fn table() -> Vec<(Request, bool)> {
         (open("a.aoto"), true),
         // 開き直しても、履歴は続いている。
         ok(Command::Undo),
+        // 終える: 保存していない変更があれば、捨てると書いたときだけ。見ていない文書の変更は、書いてあっても捨てない。
+        (quit(false), false),
+        (expecting(quit(true), elsewhere), false),
+        (expecting(quit(true), here), true),
         (expecting(new(), here), true),
         (new(), true),
+        (quit(false), true),
         // 別の文書のファイルへの保存は、黙っては上書きしない。置き換えるのは、確かめた版の指紋を添えたときだけ
         // (別の版の指紋では、通らない)。
         ok(Command::TempoSet { bpm: 151.0 }),
@@ -1309,6 +1329,13 @@ fn table() -> Vec<(Request, bool)> {
         (discard(spare), true),
         (discard(spare), false),
     ]
+}
+
+fn quit(discard: bool) -> Request {
+    Request::Quit {
+        discard,
+        expected: Expected::NOTHING,
+    }
 }
 
 fn new() -> Request {
@@ -1332,7 +1359,8 @@ fn expecting(mut request: Request, expected: Expected) -> Request {
         | Request::Open { expected: slot, .. }
         | Request::Save { expected: slot, .. }
         | Request::Recover { expected: slot, .. }
-        | Request::RecoveryDiscard { expected: slot, .. } => *slot = expected,
+        | Request::RecoveryDiscard { expected: slot, .. }
+        | Request::Quit { expected: slot, .. } => *slot = expected,
     }
     request
 }
@@ -1381,7 +1409,7 @@ fn every_variant_runs_at_least_once_from_the_cli_with_the_same_bytes_on_disk() {
         .get_subcommands()
         .map(|sub| sub.get_name().to_owned())
         .filter(|name| name != "render")
-        .chain(["save <path>".to_owned()])
+        .chain(["save <path>".to_owned(), "quit --discard".to_owned()])
         .collect();
     let missing: Vec<&String> = every.difference(&passed).collect();
     assert!(

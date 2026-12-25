@@ -39,6 +39,8 @@ fn index(failure: &Failure) -> usize {
         Failure::Locked { .. } => 10,
         Failure::NotDurable { .. } => 11,
         Failure::Audio { .. } => 12,
+        Failure::Unsaved { .. } => 13,
+        Failure::Quitting { .. } => 14,
     }
 }
 
@@ -91,6 +93,8 @@ fn failures() -> Vec<Failure> {
             reason: aoto_ipc::AudioRefusalReason::UnknownDevice,
             message: message(),
         },
+        Failure::Unsaved { message: message() },
+        Failure::Quitting { message: message() },
     ]
 }
 
@@ -163,7 +167,7 @@ fn samples() -> Vec<String> {
     // どの variant も、少なくとも 1 つ。
     let mut kinds: Vec<usize> = failures.iter().map(index).collect();
     kinds.dedup();
-    assert_eq!(kinds, (0..=12).collect::<Vec<_>>());
+    assert_eq!(kinds, (0..=14).collect::<Vec<_>>());
     // `Failure::kind` は、JSON の `kind` と同じ名前。
     for failure in &failures {
         let json = serde_json::to_value(failure).expect("json");
@@ -267,6 +271,14 @@ fn samples() -> Vec<String> {
         },
         Request::RecoveryDiscard {
             journal: DocumentId::named(b""),
+            expected,
+        },
+        Request::Quit {
+            discard: false,
+            expected: Expected::NOTHING,
+        },
+        Request::Quit {
+            discard: true,
             expected,
         },
         Request::AudioStatus,

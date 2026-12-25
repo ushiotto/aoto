@@ -3,6 +3,7 @@ import type { MeterFeed } from "../hooks/useMeters";
 import type { Master, Scene } from "../types";
 import type { Action } from "../logic/action";
 import { MasterStrip } from "./MasterStrip";
+import { OpButton } from "./OpButton";
 
 interface Props {
   scenes: Scene[];
@@ -18,7 +19,8 @@ export function SceneColumn({ scenes, master, meters, run }: Props) {
       <div className="head plain">Scenes</div>
       <div className="slots">
         {scenes.map((scene, si) => (
-          <button
+          <OpButton
+            operation="scene_launch"
             key={scene.id}
             className="scene"
             title={scene.name}
@@ -28,7 +30,7 @@ export function SceneColumn({ scenes, master, meters, run }: Props) {
           >
             <span className="fit">{scene.name}</span>
             <span className="dim">{si + 1}</span>
-          </button>
+          </OpButton>
         ))}
       </div>
       <MasterStrip master={master} meters={meters} run={run} />

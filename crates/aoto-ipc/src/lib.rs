@@ -55,7 +55,7 @@ pub use identity::{
     DocumentId, InstanceId, InvalidDocumentId, InvalidInstanceId, InvalidRequestId, RequestId,
 };
 pub use meters::{Meter, Meters, TrackMeter};
-pub use server::{serve, serve_with, Server};
+pub use server::{serve, serve_with, Reply, Server};
 
 /// クライアントが、1 度の読み書きを待つ時間。版を交わす 1 行は、全体でこの時間まで。
 const CLIENT_TIMEOUT: Duration = Duration::from_secs(5);
@@ -150,6 +150,17 @@ pub enum Request {
         #[serde(flatten)]
         expected: Expected,
     },
+    /// アプリを終える (窓を閉じる・⌘Q と同じ)。保存していない変更があるときは、`discard` を付けたときだけ終える:
+    /// 付けていなければ、何も変えずに断る ([`Failure::Unsaved`])。変更を捨てるのは、いつも、そう書いた依頼だけ。
+    /// `expected` があれば、終える (捨てる) ことになる文書が、見ていたものと同じときだけ実行する。
+    /// 通ったら、プロセスが終わるまで、読むだけの依頼のほかは、どれも断る ([`Failure::Quitting`])。
+    Quit {
+        /// 保存していない変更を捨てて終える。JSON で省くと `false` (捨てない)。
+        #[serde(default)]
+        discard: bool,
+        #[serde(flatten)]
+        expected: Expected,
+    },
     /// 音声の状態を返す (いまのデバイス・レート・バッファ・チャンネル数、動いているか、最近起きたこと)。何も変えない。
     AudioStatus,
     /// 出力デバイスの一覧と、それぞれで選べるレート・バッファを返す。何も変えない。
@@ -237,7 +248,7 @@ pub enum RequestClass {
     Read,
     /// プロジェクト (編集) か再生の状態を変える [`Command`]。
     Command(CommandClass),
-    /// 文書そのものの操作 (新規・開く・保存、前の起動の作業を取り戻す・捨てる)。
+    /// 文書そのものの操作 (新規・開く・保存、前の起動の作業を取り戻す・捨てる) と、アプリを終えること。
     /// プロジェクトファイルに対しては実行できず、起動中のアプリが要る。
     Document,
     /// アプリの設定 (音声デバイス)。プロジェクトにも Undo の履歴にも入らず、プロジェクトの revision を進めない。
@@ -284,7 +295,8 @@ impl Request {
             | Self::Open { .. }
             | Self::Save { .. }
             | Self::Recover { .. }
-            | Self::RecoveryDiscard { .. } => RequestClass::Document,
+            | Self::RecoveryDiscard { .. }
+            | Self::Quit { .. } => RequestClass::Document,
         }
     }
 }
@@ -454,6 +466,14 @@ pub enum Failure {
     /// 依頼が前提にした文書か revision ([`Expected`]) が、いまと違う。状態は変わっていない。
     #[error("{message}")]
     Stale { message: String },
+    /// 保存していない変更があるので、アプリを終えなかった ([`Request::Quit`] に `discard` が付いていない)。
+    /// 何も変わっていない。
+    #[error("{message}")]
+    Unsaved { message: String },
+    /// アプリを終えると決めたあとに届いた ([`Request::Quit`] が通って、プロセスが終わるまでのあいだ)。
+    /// 読むだけの依頼のほかは、もう 1 度の終了も含めて、どれも断る。何も変わっていない。
+    #[error("{message}")]
+    Quitting { message: String },
     /// ディスクのファイルが、アプリの信じていた中身と違う (ほかの誰かが、そのあいだに保存した。保存先にもうファイルがある。
     /// 取り戻そうとした記録が、いまのファイルのものではない)。状態もファイルも変わっていない。
     /// それでも進めるなら、`save` は `overwrite` に `found` (そのときディスクにあった版の指紋) を書いて、
@@ -524,6 +544,8 @@ pub enum FailureKind {
     Busy,
     Rejected,
     Stale,
+    Unsaved,
+    Quitting,
     Conflict,
     NotDurable,
     Locked,
@@ -544,6 +566,8 @@ impl FailureKind {
             Self::Busy => "busy",
             Self::Rejected => "rejected",
             Self::Stale => "stale",
+            Self::Unsaved => "unsaved",
+            Self::Quitting => "quitting",
             Self::Conflict => "conflict",
             Self::NotDurable => "not_durable",
             Self::Locked => "locked",
@@ -594,6 +618,8 @@ impl Failure {
             Self::Busy => FailureKind::Busy,
             Self::Rejected { .. } => FailureKind::Rejected,
             Self::Stale { .. } => FailureKind::Stale,
+            Self::Unsaved { .. } => FailureKind::Unsaved,
+            Self::Quitting { .. } => FailureKind::Quitting,
             Self::Conflict { .. } => FailureKind::Conflict,
             Self::NotDurable { .. } => FailureKind::NotDurable,
             Self::Locked { .. } => FailureKind::Locked,
@@ -616,6 +642,8 @@ impl Failure {
         match self {
             Self::Rejected { .. }
             | Self::Stale { .. }
+            | Self::Unsaved { .. }
+            | Self::Quitting { .. }
             | Self::Conflict { .. }
             | Self::NotDurable { .. }
             | Self::Locked { .. }
@@ -772,7 +800,7 @@ pub enum SendError {
 /// 既定のソケットの名前にも入る ([`default_socket_name`]) ので、版の違う CLI とアプリは、ふつうは互いを見つけない。
 ///
 /// 形を変えたら 1 上げる。上げ忘れると `tests/protocol.rs` が落ちる。
-pub const PROTOCOL_VERSION: u32 = 9;
+pub const PROTOCOL_VERSION: u32 = 10;
 
 /// 版 `version` のアプリが、既定で待ち受けるソケットの名前。版が違えば名前も違う。
 /// 版 1 (この数ができる前) の名前は `aoto.sock`。

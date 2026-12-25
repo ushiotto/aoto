@@ -20,6 +20,7 @@ export function MasterStrip({ master, meters, run }: Props) {
       <div className="mixer">
         <strong>Master</strong>
         <Stepper
+          operation="master_volume"
           name="Vol"
           label="マスターの音量"
           value={formatDb(master.volume_db)}

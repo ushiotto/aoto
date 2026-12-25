@@ -54,6 +54,7 @@ export function TrackStrip({ track, meters, run }: Props) {
       )}
       {gain && (
         <Stepper
+          operation="device_param"
           name="Gain"
           label={`${track.name} のGain`}
           value={formatDb(gain.gain_db)}
@@ -65,6 +66,7 @@ export function TrackStrip({ track, meters, run }: Props) {
       )}
       {drive && (
         <Stepper
+          operation="device_param"
           name={
             <Choice
               label={`${track.name} の歪みの種類`}
@@ -101,6 +103,7 @@ function CrushSteppers({ track, crush, run }: DeviceProps & { crush: Placed<"cru
   return (
     <>
       <Stepper
+        operation="device_param"
         name="Bits"
         label={`${track.name} のビット数`}
         value={formatBits(crush.crush_bits)}
@@ -110,6 +113,7 @@ function CrushSteppers({ track, crush, run }: DeviceProps & { crush: Placed<"cru
         }}
       />
       <Stepper
+        operation="device_param"
         name="Rate"
         label={`${track.name} のクラッシャーのレート`}
         value={formatRate(crush.crush_rate_hz)}
@@ -127,6 +131,7 @@ function FilterSteppers({ track, filter, run }: DeviceProps & { filter: Placed<"
   return (
     <>
       <Stepper
+        operation="device_param"
         name={
           <Choice
             label={`${track.name} のフィルター`}
@@ -144,6 +149,7 @@ function FilterSteppers({ track, filter, run }: DeviceProps & { filter: Placed<"
         }}
       />
       <Stepper
+        operation="device_param"
         name="Reso"
         label={`${track.name} のレゾナンス`}
         value={formatResonance(filter.resonance)}

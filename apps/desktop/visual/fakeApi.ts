@@ -34,7 +34,7 @@ function accept(current: Stage, change: Partial<View>): Promise<Outcome> {
   return Promise.resolve({ ok: true, view: current.view });
 }
 
-type DocumentRequest = Extract<Request, { op: "dispatch" | "batch" | "new" | "open" | "save" }>;
+type DocumentRequest = Extract<Request, { op: "dispatch" | "batch" | "new" | "open" | "save" | "quit" }>;
 type AudioRequest = Exclude<Request, DocumentRequest | { op: "show" }>;
 
 const AUDIO_OPS: ReadonlySet<string> = new Set<AudioRequest["op"]>([
@@ -89,6 +89,13 @@ function answer(current: Stage, request: DocumentRequest): Promise<Outcome> {
       `画面が、見ていた文書と revision を添えずに (または違うものを添えて) 依頼を送りました: ${JSON.stringify(request)}。依頼は src/logic/request.ts で組み立ててください。`,
     );
   }
+  // 終える: アプリ本体と同じく、保存していない変更があれば、捨てると言わないかぎり断る。通っても、何も変わらない
+  // (本物は、ここで終わる)。
+  if (request.op === "quit") {
+    return current.view.dirty && !request.discard
+      ? refuse("unsaved", "the project has unsaved changes")
+      : accept(current, {});
+  }
   // 新規・開くのあとは、別の文書 (アプリ本体と同じく、世代が 1 つ進んだ名前になる)。
   if (current.lenient) return accept(current, replaces(request) ? { document: nextDocument(current.view) } : {});
   if (request.op === "save") return accept(current, { path: request.path ?? current.view.path, dirty: false });
@@ -121,6 +128,8 @@ const fake: typeof Api = {
     handler(metersNow(stage()));
     return Promise.resolve(() => {});
   },
+  // 撮影では、窓を閉じる操作はキー (⌘W) から始める。アプリからの知らせは来ない。
+  onCloseRequested: () => Promise.resolve(() => {}),
 
   execute(request) {
     const current = stage();
@@ -134,5 +143,13 @@ const fake: typeof Api = {
   confirmDiscard: () => Promise.resolve(true),
 };
 
-export const { onExternalChange, onAudioChanged, onMeters, execute, pickFileToOpen, pickFileToSave, confirmDiscard } =
-  fake;
+export const {
+  onExternalChange,
+  onAudioChanged,
+  onMeters,
+  onCloseRequested,
+  execute,
+  pickFileToOpen,
+  pickFileToSave,
+  confirmDiscard,
+} = fake;

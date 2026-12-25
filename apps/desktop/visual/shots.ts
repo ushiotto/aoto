@@ -15,6 +15,11 @@ export interface Shot {
   path?: string;
   /** 順に押すボタン (アクセシブルな名前)。 */
   clicks?: string[];
+  /**
+   * そのあと、順に押すキー (Playwright の書き方: `Meta+w`)。キーは、依頼を送らないもの (欄・ダイアログを開く) だけ。
+   * `dialog` は、キーを押したあとに出ているはずのダイアログの名前。
+   */
+  keys?: { press: string[]; dialog: string };
   /** 最後に「Save As」を押し、いまのファイルに保存する (下の帯に、ファイルの場所が入った CLI の行が出る)。 */
   saveAs?: true;
   /** 撮る前に、セッションの領域を右下の端までスクロールする。 */
@@ -109,6 +114,27 @@ export const SHOTS: Shot[] = [
     shows: "サンプルレートを選んだ。下の帯に、同じ意味の CLI の行が出る",
     script: "demo",
     preferences: { audio: "running", acts: [{ select: "サンプルレート", option: "96000 Hz" }] },
+  },
+  {
+    name: "close-unsaved",
+    shows: "保存していない変更があるまま ⌘W: 保存・保存しない・キャンセルを尋ねる。うしろは操作できない",
+    script: "demo_tempo_up",
+    path: SONG,
+    clicks: ["テンポを上げる"],
+    keys: { press: ["Meta+w"], dialog: "保存していない変更があります" },
+  },
+  {
+    name: "close-unsaved-new",
+    shows: "まだファイルに保存していないプロジェクトで ⌘Q: 保存は、保存先を選ぶところから",
+    script: "demo_tempo_up",
+    clicks: ["テンポを上げる"],
+    keys: { press: ["Meta+q"], dialog: "保存していない変更があります" },
+  },
+  {
+    name: "shortcuts",
+    shows: "⌘/ でショートカットの一覧。キーの登録簿から作った表 (キー、効く場所、同じ操作の CLI)",
+    script: "demo",
+    keys: { press: ["Meta+/"], dialog: "ショートカット" },
   },
   {
     name: "preferences-lost",

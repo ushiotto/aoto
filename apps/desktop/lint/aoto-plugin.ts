@@ -3,6 +3,7 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import { definePlugin, defineRule, type ESTree } from "@oxlint/plugins";
+import { buttonNeedsOperation, noKeyListener } from "./operations.ts";
 import { noPositionIdentity } from "./positionIdentity.ts";
 
 const bindingsDir = join(import.meta.dirname, "../src/bindings");
@@ -43,7 +44,7 @@ export default definePlugin({
         type: "problem",
         schema: [],
         messages: {
-          raw: "{{name}} は src/hooks/ の中だけで使う。ここでは、目的を名前にしたフックを src/hooks/ から呼ぶ (例: useViewSync, useWindowKeydown)。合うものが無ければ src/hooks/ に 1 つ足す。値を計算するだけなら effect は要らない — レンダー中に計算する。",
+          raw: "{{name}} は src/hooks/ の中だけで使う。ここでは、目的を名前にしたフックを src/hooks/ から呼ぶ (例: useViewSync, useKeyTarget)。合うものが無ければ src/hooks/ に 1 つ足す。値を計算するだけなら effect は要らない — レンダー中に計算する。",
         },
       },
       create(context) {
@@ -160,6 +161,8 @@ export default definePlugin({
     }),
 
     "no-position-identity": noPositionIdentity,
+    "no-key-listener": noKeyListener,
+    "button-needs-operation": buttonNeedsOperation,
 
     "no-command-literal-in-component": defineRule({
       meta: {

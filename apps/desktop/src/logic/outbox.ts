@@ -24,6 +24,26 @@ export interface Courier {
   waiting: (request: Request) => void;
 }
 
+/** いま列にある依頼の数。 */
+export interface Pending {
+  /** 送って、答えを待っている依頼 (0 か 1)。 */
+  unanswered: number;
+  /** まだ送っていない依頼。 */
+  queued: number;
+}
+
+/** 列が空になるまでに終わった依頼の、行く末の数。 */
+export interface Tally {
+  /** 送って、通った。 */
+  done: number;
+  /** 送ったが、断られた。 */
+  refused: number;
+  /** 送ったが、答えが無い (実行されたか分からない)。 */
+  unknown: number;
+  /** 送らなかった (前の依頼が読み直しになった、文書が替わった、対象がもう無い)。 */
+  unsent: number;
+}
+
 export interface Outbox {
   /**
    * 依頼を 1 つ、前の依頼の答えが返ってから送る。
@@ -38,6 +58,13 @@ export interface Outbox {
    * 入らない: その答えが運んでくる表示は、だれも見て押していない。あとの依頼の前提にも、値の元にもしない。
    */
   aside: (request: Request) => Promise<Delivery>;
+  /** いま列にある依頼の数 (窓を閉じる前に、待つものがあるかを見る)。 */
+  pending: () => Pending;
+  /**
+   * 列が空になるのを待つ。返すのは、待ちはじめてから空になるまでに終わった依頼の行く末の数。
+   * もう空なら、すぐ返る。待つあいだに足された依頼も、数に入る。
+   */
+  idle: () => Promise<Tally>;
 }
 
 /** 続けて出した自分の依頼のつながり。`base` は、その最後の依頼が通ったあとの表示 (まだ無ければ、始めたときの表示)。 */
@@ -79,7 +106,21 @@ const unknown = (message: string): Outcome => ({ ok: false, refusal: { kind: "ou
 export function createOutbox(courier: Courier): Outbox {
   const queue: Entry[] = [];
   let running = false;
+  /** 送って、答えを待っている依頼があるか。 */
+  let unanswered = false;
   let chain: Chain | null = null;
+  /** 列が空になるのを待っている人たち ({@link Outbox.idle})。 */
+  const watchers: { tally: Tally; resolve: (tally: Tally) => void }[] = [];
+
+  /** 依頼 1 つの行く末を、待っている人たちの数に入れる。 */
+  const count = (delivery: Delivery) => {
+    for (const { tally } of watchers) {
+      if (!delivery.sent) tally.unsent += 1;
+      else if (delivery.outcome.ok) tally.done += 1;
+      else if (delivery.outcome.refusal.kind === "outcome_unknown") tally.unknown += 1;
+      else tally.refused += 1;
+    }
+  };
 
   /** 依頼を送って、答えを待つ。待ちすぎたら、待つのをやめる。 */
   const attempt = (request: Request): Promise<Outcome> =>
@@ -104,7 +145,10 @@ export function createOutbox(courier: Courier): Outbox {
 
   /** 待っている依頼を、送らないことにする。 */
   const drop = (entries: Entry[]): number => {
-    for (const entry of entries) entry.settle({ sent: false });
+    for (const entry of entries) {
+      count({ sent: false });
+      entry.settle({ sent: false });
+    }
     return entries.length;
   };
 
@@ -125,16 +169,22 @@ export function createOutbox(courier: Courier): Outbox {
       const own = entry.chain;
       const request = entry.next();
       if (request === null) {
+        count({ sent: false });
         entry.settle({ sent: false });
         continue;
       }
+      unanswered = true;
       // oxlint-disable-next-line no-await-in-loop -- 依頼は 1 つずつ順に送る。前の答えが、次の依頼の前提になる
       const outcome = await attempt(request);
+      unanswered = false;
       // つながりの前提を進めるのは、文書の依頼の答えだけ。
       if (outcome.ok && own !== null) own.base = outcome.view;
-      entry.settle({ sent: true, request, outcome, dropped: dropAfter(own, outcome) });
+      const delivery: Delivery = { sent: true, request, outcome, dropped: dropAfter(own, outcome) };
+      count(delivery);
+      entry.settle(delivery);
     }
     running = false;
+    for (const watcher of watchers.splice(0)) watcher.resolve(watcher.tally);
   };
 
   return {
@@ -151,6 +201,14 @@ export function createOutbox(courier: Courier): Outbox {
       return new Promise((resolve) => {
         queue.push({ chain: null, document: null, next: () => request, settle: resolve });
         void pump();
+      });
+    },
+    pending: () => ({ unanswered: unanswered ? 1 : 0, queued: queue.length }),
+    idle() {
+      const tally: Tally = { done: 0, refused: 0, unknown: 0, unsent: 0 };
+      if (!running) return Promise.resolve(tally);
+      return new Promise((resolve) => {
+        watchers.push({ tally, resolve });
       });
     },
   };

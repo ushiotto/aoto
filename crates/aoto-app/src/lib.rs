@@ -145,8 +145,8 @@ pub enum Error {
     /// 再生のコマンドを、プロジェクトファイルに対して実行しようとした ([`execute_on_file`])。
     #[error("a project file does not store what is playing: playback needs the running app")]
     PlaybackNeedsApp,
-    /// 新規・開く・保存、取り戻す・捨てるを、プロジェクトファイルに対して実行しようとした ([`execute_on_file`])。
-    #[error("new / open / save / recover / recovery-discard act on the running app, not on a project file")]
+    /// 新規・開く・保存、取り戻す・捨てる、終了を、プロジェクトファイルに対して実行しようとした ([`execute_on_file`])。
+    #[error("new / open / save / recover / recovery-discard / quit act on the running app, not on a project file")]
     DocumentNeedsApp,
     /// その名前の、前の起動が残した作業はない。
     #[error(
@@ -186,6 +186,15 @@ pub enum Error {
         expected: DocumentId,
         actual: DocumentId,
     },
+    /// 保存していない変更があるのに、捨てると言わずにアプリを終えようとした。何も変えていない。
+    #[error(
+        "there are unsaved changes, so the app was not quit: save first (`aoto --live save [PATH]`), \
+         or quit with --discard to throw them away"
+    )]
+    UnsavedChanges,
+    /// 終える依頼が通ったあとに、何かを変える依頼か、もう 1 度の終了が届いた。何も変えていない。
+    #[error("the app is quitting, so nothing was changed: start it again, then repeat this")]
+    Quitting,
     /// 音声の依頼を、音を鳴らす側が断った (知らないデバイス、受け付けないレート、音声デバイスのない実行先)。
     #[error(transparent)]
     Audio(#[from] AudioRefusal),
@@ -310,6 +319,9 @@ pub struct App {
     recovery: Result<Recovery, String>,
     /// プロジェクトファイルの保存が頼むファイルシステム (ふだんは本物のディスク。テストは、失敗を差し込んだものを渡す)。
     files: Box<dyn Files + Send>,
+    /// 終える依頼 ([`Request::Quit`]) が通ったか。通ったあとは、読むだけの依頼のほかは、どれも断る
+    /// (通しても、プロセスと一緒に失われるため)。
+    quitting: bool,
 }
 
 /// [`App::new`] で作ったアプリが、編集を書き留めない理由。
@@ -419,6 +431,7 @@ impl App {
             sound: Box::new(sound),
             recovery: Err(unprotected.to_owned()),
             files: Box::new(Disk),
+            quitting: false,
         };
         app.sound.publish(&app.document);
         app
@@ -437,6 +450,16 @@ impl App {
     pub fn flush(&mut self) {
         if let Ok(recovery) = &mut self.recovery {
             recovery.flush();
+        }
+    }
+
+    /// 終える依頼は通ったが、プロセスを終えられなかった。また、依頼を受ける状態に戻す。
+    ///
+    /// 通ったときに記録は消してあるので、保存していない変更があれば、いまの状態から記録を始め直す
+    /// (書けなければ、守りが弱まったと [`View::protection`] に出る)。
+    pub fn resume(&mut self) {
+        if std::mem::take(&mut self.quitting) && self.document.dirty() {
+            self.restart_journal();
         }
     }
 
@@ -488,7 +511,7 @@ impl App {
         }
     }
 
-    /// いまの文書の記録を消す (保存した。新規・開くで、保存していない変更を捨てた)。`document` は、その文書の名前。
+    /// いまの文書の記録を消す (保存した。新規・開く・終えるで、保存していない変更を捨てた)。`document` は、その文書の名前。
     fn forget_journal(&mut self, document: DocumentId) {
         if let Ok(recovery) = &mut self.recovery {
             recovery.forget(document);
@@ -576,12 +599,16 @@ impl App {
     /// # Errors
     ///
     /// 前提がいまと違うとき ([`Error::is_stale`])、コマンドが通らないとき ([`Error::Command`])、
-    /// ファイルが読めない・書けないとき ([`Error::File`])、音を鳴らす側が音声の依頼を断ったとき ([`Error::Audio`])。
+    /// ファイルが読めない・書けないとき ([`Error::File`])、音を鳴らす側が音声の依頼を断ったとき ([`Error::Audio`])、
+    /// 終える依頼が通ったあとに届いたとき ([`Error::Quitting`])。
     /// その場合、何も変わらず、`publish` も呼ばれない。
     ///
     /// [`Error::is_not_durable`] だけは別: 依頼は実行されていて (ファイルは置き換わった・記録は消えた)、
     /// アプリの状態はディスクに合わせてあり、通し番号も進んでいる。
     pub fn execute(&mut self, request: &Request) -> Result<View, Error> {
+        if self.quitting && request.class() != RequestClass::Read {
+            return Err(Error::Quitting);
+        }
         let mut audio = None;
         let mut ask = |sound: &mut dyn Sound, ask, document: &Document| {
             sound
@@ -679,6 +706,17 @@ impl App {
                     return Err(self.applied_but_not_durable(error));
                 }
             }
+            // 終えてよいかを決めるだけ。プロセスを終えるのは、通ったのを見たアプリ本体 (窓を持つ側)。
+            Request::Quit { discard, expected } => {
+                self.document.expect(*expected)?;
+                if self.document.dirty() && !*discard {
+                    return Err(Error::UnsavedChanges);
+                }
+                // 通った依頼は、作業の終わり: 保存してあるか、捨てると決めた。記録を残すと、次の起動が、
+                // 捨てたはずの作業を「前の起動が残した作業」として並べる。
+                self.forget_journal(self.document.id());
+                self.quitting = true;
+            }
         }
         // ここへ来るのは、依頼が通ったときだけ。
         if request.class() != RequestClass::Read {
@@ -707,8 +745,10 @@ fn reaches_the_sound(request: &Request) -> bool {
     match request {
         // 読むだけ。保存も、前の起動の記録を捨てるのも、鳴らすものを変えない。
         // 音声の依頼は、文書を変えない: 流れを開き直したときは、音を鳴らす側が、受け取った文書を自分で鳴らす。
+        // 終える依頼は、文書を変えない (鳴っているものは、プロセスが終わるときに止まる)。
         Request::Show
         | Request::Save { .. }
+        | Request::Quit { .. }
         | Request::RecoveryDiscard { .. }
         | Request::AudioStatus
         | Request::AudioDevices
@@ -836,6 +876,10 @@ fn failure(error: &Error) -> Failure {
         Failure::NotDurable { message }
     } else if error.is_locked() {
         Failure::Locked { message }
+    } else if matches!(error, Error::UnsavedChanges) {
+        Failure::Unsaved { message }
+    } else if matches!(error, Error::Quitting) {
+        Failure::Quitting { message }
     } else {
         Failure::Rejected { message }
     }

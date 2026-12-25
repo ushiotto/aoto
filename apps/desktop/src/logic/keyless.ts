@@ -1,0 +1,53 @@
+// キーボードの操作の登録簿 (src/logic/keymap.ts) のうち、キーの無い行: 画面のボタン・つまみ・ノート。
+// ショートカットの一覧に、キーボードでの行き方と、同じことをする CLI が出る。
+import { button, pointer, POINTER_ONLY, request, screenOnly, TAB_THEN_ENTER, type Operation } from "./keyPress";
+import { addScene, addTrack, stepTempo } from "./trackCommands";
+
+export const KEYLESS = [
+  pointer(
+    "play_stop",
+    "鳴らす・止める (Space は #27 で付ける)",
+    ["track_stop", "scene_launch"],
+    "Tab でシーンのボタンか空のスロットへ移り、Enter か Space",
+  ),
+  // ---- キーの無い操作 (ボタン)。値が決まっているので、あとからキーを付けられる ----
+  button("tempo_up", "テンポを 1 上げる", ["tempo_set"], stepTempo(1)),
+  button("tempo_down", "テンポを 1 下げる", ["tempo_set"], stepTempo(-1)),
+  button("track_add", "トラックを足す", ["track_add"], addTrack),
+  button("scene_add", "シーンを足す", ["scene_add"], addScene),
+  // ---- キーが値を決められない操作 (対象や値は、押したボタン・ポインターの位置で決まる) ----
+  pointer(
+    "slot_click",
+    "クリップを鳴らして開く / 空のスロットで止める・クリップを作る",
+    ["clip_launch", "track_stop", "clip_set"],
+    TAB_THEN_ENTER,
+  ),
+  pointer("scene_launch", "シーンを鳴らす", ["scene_launch"], TAB_THEN_ENTER),
+  pointer("track_rename", "トラックの名前を変える", ["track_rename"], "トラック名へ Tab で移り、Enter か F2"),
+  pointer("track_remove", "トラックを消す", ["track_remove"], TAB_THEN_ENTER),
+  pointer("device_param", "音作りの値を変える (音源、歪み、フィルター、音量)", ["device_set_param"], TAB_THEN_ENTER),
+  pointer("track_mix", "トラックの音量とパンを変える", ["track_set_mix"], TAB_THEN_ENTER),
+  pointer("track_mute", "トラックをミュートする・戻す", ["track_set_mute"], TAB_THEN_ENTER),
+  pointer("track_solo", "トラックをソロにする・戻す", ["track_set_solo"], TAB_THEN_ENTER),
+  pointer("track_arm", "トラックを録音の対象にする・外す", ["track_set_arm"], TAB_THEN_ENTER),
+  pointer("master_volume", "マスターの音量を変える", ["master_set_volume"], TAB_THEN_ENTER),
+  pointer("clip_length", "クリップの長さを半分・倍にする", ["clip_set_length"], TAB_THEN_ENTER),
+  pointer("notes_clear", "クリップのノートをすべて消す", ["notes_clear"], TAB_THEN_ENTER),
+  pointer("clip_clear", "クリップを消す", ["clip_clear"], TAB_THEN_ENTER),
+  pointer("note_add", "ノートを置く", ["note_add"], POINTER_ONLY),
+  pointer(
+    "note_drag",
+    "ノートを動かす・長さと強さを変える・クリックで消す",
+    ["note_move", "note_set_length", "note_set_velocity", "note_remove"],
+    "ノートへ Tab で移り、矢印で動かす・Delete で消す。長さと強さは CLI",
+  ),
+  // ---- Command ではない依頼を送るボタン ----
+  request("audio_follow", "システムの既定の出力についていく", ["audio_set"], "aoto --live audio-set --device default"),
+  request("audio_restart", "音声の流れを開き直す", ["audio_restart"], "aoto --live audio-restart"),
+  request("close_save", "保存してから、窓を閉じる", ["save", "quit"], "aoto --live save / aoto --live quit"),
+  request("close_discard", "保存しないで、窓を閉じる", ["quit"], "aoto --live quit --discard"),
+  request("close_proceed", "通らなかった操作があっても、窓を閉じる", ["quit"], "aoto --live quit"),
+  // ---- 画面だけのボタン ----
+  screenOnly("close_wait", "閉じる前に、操作が終わるのをもう一度待つ", "待つだけで、アプリには何も送らない"),
+  screenOnly("roll_octave", "ピアノロールの表示を 1 オクターブ動かす", "見えている範囲を動かすだけで、中身は変えない"),
+] as const satisfies readonly Operation[];

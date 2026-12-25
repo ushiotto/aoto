@@ -3,6 +3,7 @@
 //   1. ページそのものはスクロールしない (あふれた分を持つのは、中のスクロールする領域)。
 //   2. 中身が箱からあふれるのは、スクロールする領域か、… で省略する文字 (全文が title にある) だけ。
 //   3. 操作できる部品は、スクロールすれば全体が見える (overflow: hidden で切れない、固定された見出しの下に残らない)。
+//      ダイアログが出ているあいだは、ダイアログの部品だけが操作できる (うしろは inert)。
 //   4. 操作できる部品どうしが重ならない。
 import type { Page } from "@playwright/test";
 import { CONTROLS } from "./controls";
@@ -105,7 +106,10 @@ function controlProblems({ selector, slack }: { selector: string; slack: number 
     },
   };
   const problems = new Set<string>();
-  const controls = Array.from(document.querySelectorAll(selector));
+  // ダイアログの下になって操作できない部品 (inert) は、見ない: 見えなくてよい。
+  const controls = Array.from(document.querySelectorAll(selector)).filter(
+    (control) => control.closest("[inert]") === null,
+  );
   const scrolled = Array.from(document.querySelectorAll("*"), (element) => ({
     element,
     left: element.scrollLeft,
