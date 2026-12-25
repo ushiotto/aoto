@@ -22,7 +22,7 @@ pub mod timeline;
 pub mod voices;
 
 use aoto_core::{
-    Bpm, ClipId, FrameRange, Generation, Instrument, NoteId, Project, Runtime, SampleFrame,
+    Beats, Bpm, ClipId, FrameRange, Generation, Instrument, NoteId, Project, Runtime, SampleFrame,
     SampleRate, TrackId, MAX_TRACKS,
 };
 use chain::Chain;
@@ -80,17 +80,25 @@ impl Slots {
     }
 
     /// 置き場を、新しい計画 `plan` に合わせる: いなくなったトラックの置き場を空け、新しいトラックに割り当て、
-    /// エフェクトの置き場と、押さえている発音を、計画に合わせる。`position` は、次に書くフレームの頭の拍 (tick)。
+    /// エフェクトの置き場と、押さえている発音を、計画に合わせる。`frame` は、次に書くフレーム。
+    ///
+    /// クリップに入ったトラック (起動した、別のクリップに替えた、再生位置を移した、鳴らせる計画がはじめて届いた) では、
+    /// `frame` で鳴っている途中のノートを、途中から鳴らし始める ([`voices`] の「途中から鳴らす」)。
+    /// 読んだノートの数を `index_reads` に足す。
     ///
     /// 同じ中身の計画で 2 度呼んでも、1 度と同じ。
     fn adopt(
         &mut self,
         plan: &RenderPlan,
-        position: u64,
+        timeline: &Timeline,
+        frame: SampleFrame,
         tuning: &Tuning,
         ramp_frames: u32,
         sample_rate: f64,
+        index_reads: &mut u64,
     ) {
+        let position = timeline.beats_at(frame).ticks();
+        let next = timeline.beats_at(frame.saturating_add(1)).ticks();
         // 空けてから割り当てるので、上限ぶんのトラックには必ず置き場がある。
         self.free(|owner| !plan.tracks().iter().any(|track| track.id == owner));
         self.route.fill(NO_SLOT);
@@ -112,7 +120,17 @@ impl Slots {
             };
             *owner = Some(track.id);
             *route = index;
-            pool.reconcile(track.clip.as_deref(), position, tuning);
+            let clip = track.clip.as_deref();
+            let entered = pool.reconcile(clip, position, tuning);
+            if let Some(clip) =
+                clip.filter(|clip| entered && clip.fits(timeline.whole_ticks_per_frame()))
+            {
+                let limit = voices::VOICES_PER_TRACK;
+                clip.under_way(position, next, limit, index_reads, |index, note, on| {
+                    let age = timeline.frames_since(Beats::from_ticks(on), frame);
+                    pool.resume(index, note, track.instrument, tuning, age);
+                });
+            }
             // 止まっていて、余韻もないトラックのエフェクトは、空けたままにする (render が空ける)。
             if track.clip.is_some() || !pool.is_idle() {
                 chain.settle(&track.effects, ramp_frames, sample_rate);
@@ -195,11 +213,12 @@ impl Engine {
     }
 
     /// 再生位置を `frame` に移す。拍は、次の `render` のテンポで頭から数えた位置になる (テンポを変えた履歴は捨てる)。
-    /// 押さえている発音は離す (余韻は鳴る)。移った先で鳴っている途中のノートは、次に発音の拍が来るまで鳴らない。
+    /// 押さえている発音は離す (余韻は鳴る)。移った先で鳴っている途中のノートは、次の `render` の先頭から、途中から鳴る。
     /// トラックごとのエフェクトの状態 (フィルターなど) は捨てない。
     pub fn locate(&mut self, frame: SampleFrame) {
         self.frame = frame;
         self.timeline = None;
+        self.adopted = None;
         for pool in &mut self.slots.pools {
             pool.release_all(&self.tuning);
         }
@@ -268,13 +287,14 @@ impl Engine {
                 self.slots.free(|_| true);
             }
             self.tuning.set_tempo(plan.bpm().get());
-            let position = timeline.beats_at(self.frame).ticks();
             self.slots.adopt(
                 plan,
-                position,
+                timeline,
+                self.frame,
                 &self.tuning,
                 self.ramp_frames,
                 self.sample_rate,
+                &mut self.work.index_reads,
             );
         }
 

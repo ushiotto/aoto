@@ -41,6 +41,7 @@
 //! 確保するのは、計画を作るとき ([`Planner::plan`]、[`RenderPlan::new`]) だけ。
 //! 計画の解放は、作った側 (制御側) でする ([`crate::exchange`])。
 
+use std::ops::ControlFlow;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 
@@ -242,13 +243,14 @@ impl StabTree {
         self.root == NONE
     }
 
-    /// `start < point <= end` のノートを `found` に渡す (順は決まっていない)。読んだノートの数を `visited` に足す。
+    /// `start < point <= end` のノートを `found` に渡す (順は、木の形だけで決まる)。`found` が `Break` を返したら、
+    /// そこでやめる。読んだノートの数を `visited` に足す。
     pub(crate) fn stab(
         &self,
         table: &Table,
         point: u64,
         visited: &mut u64,
-        mut found: impl FnMut(Span),
+        mut found: impl FnMut(Span) -> ControlFlow<()>,
     ) {
         let mut next = self.root;
         while let Some(node) = self.nodes.get(usize::from(next)) {
@@ -271,7 +273,9 @@ impl StabTree {
                 if !crosses {
                     break;
                 }
-                found(span);
+                if found(span).is_break() {
+                    return;
+                }
             }
             next = match side {
                 std::cmp::Ordering::Equal => return,
@@ -307,7 +311,8 @@ pub(crate) fn between<'a>(
 /// 索引は、1 フレームに必ず入る tick 数 ([`Timeline::whole_ticks_per_frame`]) でノートを分けて作る。
 /// 作ったときと分かれ方が違う時計 (テンポやサンプルレートが違う) では引けない ([`fits`](Self::fits))。
 ///
-/// 大きさは、ノート 1 つにつき 42 バイトほど (ID・位置・音の表が 32 バイト、添字の列が 2 バイト × 5 本)。
+/// 大きさは、ノート 1 つにつき 42 バイトほど (ID・位置・音の表が 32 バイト、添字の列が 2 バイト × 5 本) と、
+/// 区間の木の節 (端の tick 1 種類につき 16 バイトまで)。
 #[derive(Debug, Clone, PartialEq)]
 pub struct ClipPlan {
     id: ClipId,
@@ -320,6 +325,9 @@ pub struct ClipPlan {
     /// 長いノートを、消音の tick の順 (同じならノートの並び順) に。
     pub(crate) long_by_end: Vec<Id>,
     pub(crate) short: StabTree,
+    /// 長いノートを、「ある tick をまたいでいるもの」で引く木。途中から鳴らすノートを探すのに使う
+    /// ([`under_way`](Self::under_way))。
+    long: StabTree,
     /// ノートを、ID の順に。
     by_id: Vec<Id>,
     /// 短いノートのうち、いちばん長いものの長さ (なければ 0)。
@@ -348,6 +356,7 @@ impl ClipPlan {
             });
         let (short, long): (Vec<Span>, Vec<Span>) =
             spans.partition(|span| span.end - span.start <= frame_ticks);
+        let long_tree = StabTree::new(long.clone());
         let sorted_by = |key: fn(&Span) -> u64| -> Vec<Id> {
             let mut spans = long.clone();
             spans.sort_unstable_by_key(|span| (key(span), span.note));
@@ -364,6 +373,7 @@ impl ClipPlan {
             longest_short: short.iter().map(length_of).max().unwrap_or(0),
             shortest_long: long.iter().map(length_of).min().unwrap_or(u64::MAX),
             short: StabTree::new(short),
+            long: long_tree,
             by_id,
             table: Table::new(entries),
         }
@@ -416,6 +426,42 @@ impl ClipPlan {
             .div_ceil(self.length)
             .saturating_sub(1)
             .saturating_mul(self.length)
+    }
+
+    /// 拍 `position` (tick) で鳴っている途中の、**長い**ノートを、`limit` 個まで `found` に渡す
+    /// (添字、ノート、発音の tick)。`next` は、次のフレームの頭の拍: 消音がそれより前のノート (このフレームで
+    /// 消音する) は、渡さないが、`limit` には数える。短いノートは、鳴っていても次のフレームで消音するので、渡さない。
+    ///
+    /// どれを渡すかは、索引の木の形 (クリップと、1 フレームに入る tick 数) だけで決まる。
+    /// 読むノートの数 (`visited` に足す) は `limit + 2 × (log2(n) + 1)` 以下で、クリップのノートの数にはよらない。
+    pub(crate) fn under_way(
+        &self,
+        position: u64,
+        next: u64,
+        limit: usize,
+        visited: &mut u64,
+        mut found: impl FnMut(usize, &PlannedNote, u64),
+    ) {
+        let base = self.first_base(position);
+        let mut left = limit;
+        if position == base || left == 0 {
+            return;
+        }
+        self.long
+            .stab(&self.table, position - base, visited, |span| {
+                let index = usize::from(span.note);
+                if let Some(note) = self.table.note(index) {
+                    if base.saturating_add(span.end) >= next {
+                        found(index, note, base.saturating_add(span.start));
+                    }
+                }
+                left -= 1;
+                if left == 0 {
+                    ControlFlow::Break(())
+                } else {
+                    ControlFlow::Continue(())
+                }
+            });
     }
 
     /// 拍 `position` (tick) の手前までのイベントをすべて済ませた時点で、添字 `note` のノートが鳴っているか

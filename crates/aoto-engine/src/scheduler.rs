@@ -33,6 +33,8 @@
 //!
 //! 以下 (`tests/scheduler.rs` の性質テスト)。鳴らないノートの数には比例しない。
 
+use std::ops::ControlFlow;
+
 use aoto_core::{Beats, FrameRange, SampleFrame};
 
 use crate::plan::{between, ClipPlan, Id, Span, Table};
@@ -242,6 +244,7 @@ impl ClipPlan {
             if base < at {
                 self.short.stab(&self.table, at - base, visited, |span| {
                     sink.note_off(frame, usize::from(span.note));
+                    ControlFlow::Continue(())
                 });
             }
             pass.ons_before(next, frame, visited, sink);
@@ -249,6 +252,7 @@ impl ClipPlan {
             if base < next && next <= loop_end {
                 self.short.stab(&self.table, next - base, visited, |span| {
                     sink.note_on(frame, usize::from(span.note), base + span.start);
+                    ControlFlow::Continue(())
                 });
             }
             if next > loop_end {

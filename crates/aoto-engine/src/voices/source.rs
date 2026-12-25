@@ -153,6 +153,22 @@ impl Gate {
         }
     }
 
+    /// [`open`](Self::open) してから `age` フレーム進んだもの (式で求める)。
+    fn opened(attack: u32, age: u64) -> Self {
+        let mut gate = Self::open(attack);
+        match u32::try_from(age) {
+            Ok(age) if age < attack => {
+                gate.level = f64::from(age) * gate.step;
+                gate.left = attack - age;
+            }
+            Ok(_) | Err(_) => {
+                gate.level = 1.0;
+                gate.left = 0;
+            }
+        }
+        gate
+    }
+
     /// いまの値から、`release` フレームかけて 0 へ。もう閉じていれば、何も変えない。
     fn close(&mut self, release: u32) {
         if self.closed {
@@ -278,6 +294,11 @@ impl Hat {
         self.gate.done() || self.level < SILENCE
     }
 
+    /// 雑音の種。ノートの ID だけで決まる。
+    fn seed(note: &PlannedNote) -> u64 {
+        note.id.get().wrapping_mul(SEED_STEP)
+    }
+
     fn tune(&mut self, pitch: u8, tuning: &Tuning) {
         // ノート 60 の周波数に対する比 (2^((pitch - 60) / 12))。
         let scale = tuning.increment(pitch) / tuning.increment(60);
@@ -397,8 +418,7 @@ impl Voice {
             Instrument::Hat => {
                 // 種は、ノートの ID だけで決まる: 同じノートは、どの回でも同じ音で (再生位置によらない)、
                 // ほかのノートを足しても消しても変わらない。
-                let seed = note.id.get().wrapping_mul(SEED_STEP);
-                let mut noise = WhiteNoise::new(seed);
+                let mut noise = WhiteNoise::new(Hat::seed(note));
                 let previous = noise.tick();
                 let mut hat = Hat {
                     phases: [0; 6],
@@ -414,6 +434,52 @@ impl Voice {
                 Self::Hat(hat)
             }
         }
+    }
+
+    /// `note` を、発音から `age` フレームたったところから鳴らし始める (途中から鳴らす)。状態は、発音からの経過の式で
+    /// 求める (1 フレームずつ進めない): [`start`](Self::start) してから `age` フレーム書いたあとと、丸めの違いを除いて同じ。
+    /// もう鳴り終わっている (kick と hat が減りきった) なら `None`。
+    ///
+    /// - saw: 位相は `age × 進み` の小数部分、立ち上がりは `age` フレームめの値。
+    /// - kick: 位相は音程の落ち方を `age` フレームぶん積分した式、音程の上乗せと音量は指数の式。
+    /// - hat: 矩形波の位相は整数の掛け算 (ちょうど同じ値)、雑音は `age` 個めから (ちょうど同じ列)、音量は指数の式。
+    pub(super) fn resume(
+        instrument: Instrument,
+        note: &PlannedNote,
+        tuning: &Tuning,
+        age: u64,
+    ) -> Option<Self> {
+        let mut voice = Self::start(instrument, note, tuning);
+        #[expect(
+            clippy::cast_precision_loss,
+            reason = "経過フレーム数は、2^53 (48 kHz で 5900 年) よりずっと小さい"
+        )]
+        let frames = age as f64;
+        match &mut voice {
+            Self::Saw(saw) => {
+                saw.oscillator.set_phase(frames * saw.increment);
+                saw.gate = Gate::opened(tuning.attack_frames, age);
+            }
+            Self::Kick(kick) => {
+                let seconds = frames / tuning.sample_rate;
+                let swept = (-seconds / KICK_SWEEP_SECONDS).exp();
+                // 1 フレームめからの上乗せの和: sweep × (1 - d^age) / (1 - d)。
+                let sweep =
+                    KICK_SWEEP_RATIO * KICK_SWEEP_SECONDS * tuning.sample_rate * (1.0 - swept);
+                kick.phase = (kick.increment * (frames + sweep)).fract();
+                kick.sweep *= swept;
+                kick.level = (-seconds / KICK_DECAY_SECONDS).exp();
+            }
+            Self::Hat(hat) => {
+                for (phase, increment) in hat.phases.iter_mut().zip(&hat.increments) {
+                    *phase = increment.wrapping_mul(age);
+                }
+                hat.noise = WhiteNoise::at(Hat::seed(note), age);
+                hat.previous = hat.noise.tick();
+                hat.level = (hat.decay.ln() * frames).exp();
+            }
+        }
+        (!voice.done()).then_some(voice)
     }
 
     /// 鳴っている途中で、ノートの高さや長さ、テンポが変わった。位相と音量は途切れない (進み方だけが変わる)。

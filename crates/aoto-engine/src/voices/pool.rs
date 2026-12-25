@@ -192,11 +192,13 @@ impl Pool {
         self.clip = None;
     }
 
-    /// 押さえている発音を、すべて離す (余韻は鳴る)。
+    /// 押さえている発音を、すべて離す (余韻は鳴る)。どのクリップを鳴らしていたかも忘れる: 次に計画に合わせるとき、
+    /// クリップに入り直したものとして、鳴っている途中のノートを途中から鳴らす。
     pub(crate) fn release_all(&mut self, tuning: &Tuning) {
         while self.held.head != NONE {
             self.release(self.held.head, tuning);
         }
+        self.clip = None;
     }
 
     /// 番号 `index` の、押さえている発音を離す。
@@ -205,6 +207,12 @@ impl Pool {
             return;
         };
         if !slot.held {
+            return;
+        }
+        if slot.fresh {
+            // まだ 1 フレームも鳴っていない (途中から鳴らし始めたフレームで、消音が来た)。余韻だけを鳴らさない。
+            self.census.released += 1;
+            self.finish(index);
             return;
         }
         slot.held = false;
@@ -303,6 +311,26 @@ impl Pool {
         instrument: Instrument,
         tuning: &Tuning,
     ) {
+        self.hold(index, note, Voice::start(instrument, note, tuning), tuning);
+    }
+
+    /// 添字 `index` のノート `note` は、`age` フレーム前に発音していた。次に書くフレームで、途中から鳴らし始める。
+    /// もう鳴り終わっているはずなら、鳴らさない。
+    pub(crate) fn resume(
+        &mut self,
+        index: usize,
+        note: &PlannedNote,
+        instrument: Instrument,
+        tuning: &Tuning,
+        age: u64,
+    ) {
+        if let Some(voice) = Voice::resume(instrument, note, tuning, age) {
+            self.hold(index, note, voice, tuning);
+        }
+    }
+
+    /// `voice` を、添字 `index` のノート `note` を押さえている発音として置く。
+    fn hold(&mut self, index: usize, note: &PlannedNote, voice: Voice, tuning: &Tuning) {
         // 同じノートを押さえたままなら、先に離す。
         self.note_off(index, tuning);
         let Some(place) = self.allocate(tuning) else {
@@ -311,7 +339,7 @@ impl Pool {
         let Some(slot) = self.slots.get_mut(usize::from(place)) else {
             return;
         };
-        slot.voice = Some(Voice::start(instrument, note, tuning));
+        slot.voice = Some(voice);
         slot.held = true;
         slot.fresh = true;
         slot.index = index;
@@ -331,7 +359,15 @@ impl Pool {
     /// (高さや長さが変わっていれば、進み方を合わせる)。そうでなければ (クリップを止めた・替えた、ノートを消した、
     /// ノートが再生位置の外へ動いた)、離す。発音し直すことはない: 動かしたノートがもう一度鳴るのは、
     /// 発音の拍が再生位置を通ったとき。
-    pub(crate) fn reconcile(&mut self, clip: Option<&ClipPlan>, position: u64, tuning: &Tuning) {
+    ///
+    /// 返すのは、`clip` に入ったところか (前に合わせたときは、止まっていたか、別のクリップを鳴らしていた)。
+    /// そのとき、呼ぶ側が、鳴っている途中のノートを途中から鳴らす ([`resume`](Self::resume))。
+    pub(crate) fn reconcile(
+        &mut self,
+        clip: Option<&ClipPlan>,
+        position: u64,
+        tuning: &Tuning,
+    ) -> bool {
         let same = clip.filter(|clip| Some(clip.id()) == self.clip);
         // 添字は計画ごとに変わるので、押さえているノートの表を、いちど消してから書き直す。
         let mut at = self.held.head;
@@ -369,6 +405,7 @@ impl Pool {
             }
         }
         self.clip = clip.map(ClipPlan::id);
+        clip.is_some() && same.is_none()
     }
 
     /// 鳴っている発音の次の `out.len()` フレームを、置き場の番号の順に `out` に足す (押さえている発音と余韻が先、
