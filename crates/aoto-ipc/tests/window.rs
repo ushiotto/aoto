@@ -237,6 +237,8 @@ fn the_sequence_number_reaches_the_window_as_exact_decimal_text() {
         asset_help: None,
         left_behind: None,
         asset_report: None,
+        job: None,
+        started: None,
     };
     for sequence in [0, 1, 9_007_199_254_740_992, 9_007_199_254_740_993, u64::MAX] {
         let json = serde_json::to_value(view(sequence)).expect("json");

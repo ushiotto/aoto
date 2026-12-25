@@ -4,11 +4,13 @@ import { tooltipOf } from "../logic/keyHelp";
 import { currentNotice } from "../logic/protection";
 import { recoveryMark } from "../logic/recoveryDialog";
 import { statusLine, statusText, type SessionState } from "../logic/session";
+import type { JobId } from "../types";
+import { JobProgress } from "./JobProgress";
 import { OpButton } from "./OpButton";
 
 interface Props {
   /** 最後の操作と、いまの表示 (保存していない編集が書き留められているかを、ここから読む)。 */
-  status: Pick<SessionState, "last" | "waiting" | "view" | "told">;
+  status: Pick<SessionState, "last" | "waiting" | "view" | "told" | "job">;
   /** 音声の状態 (まだ読めていなければ、読めなかった理由)。 */
   audio: Pick<AudioSeen, "status" | "statusError">;
   /** 音声の設定の欄を開いているか。 */
@@ -17,13 +19,24 @@ interface Props {
   showShortcuts: (open: boolean) => void;
   /** 前の起動が残した、保存していない作業の一覧を出す。 */
   showRecovery: () => void;
+  /** 進んでいる仕事をやめる。 */
+  cancelJob: (job: JobId) => void;
 }
 
 /**
  * 下の帯: 最後の操作 (答えを待っているあいだは、その依頼) と同じ意味の CLI コマンドと、その結果。
+ * 仕事 (音声ファイルの取り込みなど) が進んでいるあいだは、進み具合と、やめるボタンも出す。
  * 右の端は、前の起動が残した作業のしるし (あるときだけ。押すと、一覧が出る)、ショートカットの一覧を開くボタンと、音声の状態 (押すと、設定の欄が開く)。
  */
-export function StatusBar({ status, audio, preferences, showPreferences, showShortcuts, showRecovery }: Props) {
+export function StatusBar({
+  status,
+  audio,
+  preferences,
+  showPreferences,
+  showShortcuts,
+  showRecovery,
+  cancelJob,
+}: Props) {
   const line = statusLine(status);
   const result = statusText(status);
   // 保存していない編集が書き留められていないあいだは、そのことを出し続ける (書き留められていれば、何も出さない)。
@@ -47,6 +60,7 @@ export function StatusBar({ status, audio, preferences, showPreferences, showSho
         {result}
       </span>
       <span className="spacer" />
+      <JobProgress job={status.job} cancel={cancelJob} />
       {leftover !== null && (
         <OpButton
           operation="recovery_open"

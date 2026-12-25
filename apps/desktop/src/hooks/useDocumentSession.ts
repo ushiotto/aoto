@@ -13,6 +13,7 @@ import {
 import type { Request, TrackId, View } from "../types";
 import { useEditor, useEdits, type Edits } from "./useEdits";
 import { useFileActions, type FileActions } from "./useFileActions";
+import { useSendFile } from "./useSendFile";
 import { useViewSync } from "./useViewSync";
 
 /** 文書についての操作と、文書の外の依頼を送る口。 */
@@ -65,22 +66,6 @@ export function useDocumentSession(): DocumentSession {
     return outcome.ok ? outcome.view : null;
   }, [editor]);
 
-  useViewSync({
-    load: () => {
-      void read();
-    },
-    onExternal: ({ view, request }) => {
-      editor.heard(view);
-      emit({ kind: "external", view, request });
-    },
-    onMoved: (change) => {
-      emit({ kind: "moved", change });
-    },
-    onProtection: (change) => {
-      emit({ kind: "protection", change });
-    },
-  });
-
   /** 送った依頼の結果を画面に出す。前提が違って断られたら、読み直すだけで、送り直さない。 */
   const show = useCallback(
     (delivery: Delivery) => {
@@ -99,23 +84,27 @@ export function useDocumentSession(): DocumentSession {
 
   const { run, grasp, shown } = useEdits({ view, hand, editor, show });
 
-  /**
-   * 文書の依頼 (新規・開く・保存・終える、前の起動の作業を取り戻す・捨てる) を、ほかの操作と同じ列で送り、結果を下の帯に出す。前提は、確かめたときに
-   * 見ていた表示だけ。
-   */
-  const sendFile = useCallback(
-    async (confirmed: View, request: Request): Promise<Delivery> => {
-      // 保存・開く・新規を頼んだら、続いていたジェスチャーは終わり (答えを待たない)。終えないと、保存の直後に同じつまみを
-      // 動かしたとき、保存した状態が、まとめた段の途中に埋もれる (Undo で保存した状態に戻れなくなる)。
-      // アプリも、保存が通ったらジェスチャーを切る (CLI の保存でも同じ)。
-      editor.endGesture();
-      const delivery = await outbox.send(confirmed, () => request, true);
-      editor.answered(delivery);
-      show(delivery);
-      return delivery;
+  const { sendFile, jobEnded } = useSendFile({ execute, after, outbox, editor, show });
+
+  useViewSync({
+    load: () => {
+      void read();
     },
-    [outbox, editor, show],
-  );
+    onExternal: (change) => {
+      editor.heard(change.view);
+      emit({ kind: "external", ...change });
+    },
+    onMoved: (change) => {
+      emit({ kind: "moved", change });
+    },
+    onProtection: (change) => {
+      emit({ kind: "protection", change });
+    },
+    onJob: ({ job }) => {
+      emit({ kind: "job", job: job ?? null });
+    },
+    onJobEnd: jobEnded,
+  });
 
   // 新規・開く・保存・窓を閉じる (赤いボタン・⌘W・⌘Q は、どれもここへ来る)。
   const files = useFileActions({
@@ -156,5 +145,16 @@ export function useDocumentSession(): DocumentSession {
     [view, outbox, editor, show],
   );
 
-  return { ...state, view: shown, ...files, run, grasp, showChain, select, showShortcuts, send, notice: emit };
+  return {
+    ...state,
+    view: shown,
+    ...files,
+    run,
+    grasp,
+    showChain,
+    select,
+    showShortcuts,
+    send,
+    notice: emit,
+  };
 }

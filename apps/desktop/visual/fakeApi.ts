@@ -35,9 +35,9 @@ function accept(current: Stage, change: Partial<View>): Promise<Outcome> {
 }
 
 type AudioRequest = Extract<Request, { op: `audio_${string}` | "meters" }>;
-/** 読むだけで、前提の付かない依頼。画面からは送らない (src/cliOnly.ts)。 */
-type CliRequest = Extract<Request, { op: "asset_verify" | "asset_unused" }>;
-type DocumentRequest = Exclude<Request, AudioRequest | CliRequest | { op: "show" }>;
+/** 音声のほかで、前提の付かない依頼。撮影する画面では、どれも送られない (仕事は始まらない)。 */
+type JobRequest = Extract<Request, { op: "asset_verify" | "asset_unused" | "job_status" | "job_cancel" }>;
+type DocumentRequest = Exclude<Request, AudioRequest | JobRequest | { op: "show" }>;
 
 const AUDIO_OPS: ReadonlySet<string> = new Set<AudioRequest["op"]>([
   "audio_status",
@@ -46,6 +46,13 @@ const AUDIO_OPS: ReadonlySet<string> = new Set<AudioRequest["op"]>([
   "audio_restart",
   "meters",
 ]);
+const JOB_OPS: ReadonlySet<string> = new Set<JobRequest["op"]>([
+  "asset_verify",
+  "asset_unused",
+  "job_status",
+  "job_cancel",
+]);
+const isJob = (request: Exclude<Request, { op: "show" }>): request is JobRequest => JOB_OPS.has(request.op);
 const isAudio = (request: DocumentRequest | AudioRequest): request is AudioRequest => AUDIO_OPS.has(request.op);
 
 /** 依頼の前提 (見ていた文書と revision) が、いまと同じか。画面からの依頼には、必ず両方が付いている。 */
@@ -136,6 +143,8 @@ const fake: typeof Api = {
   onAudioChanged: () => Promise.resolve(() => {}),
   onPlayheadMoved: () => Promise.resolve(() => {}),
   onProtectionChanged: () => Promise.resolve(() => {}),
+  onJobChanged: () => Promise.resolve(() => {}),
+  onJobEnded: () => Promise.resolve(() => {}),
   onMeters(handler) {
     hearMeters = handler;
     handler(metersNow(stage()));
@@ -148,7 +157,7 @@ const fake: typeof Api = {
     const current = stage();
     if (request.op === "show") return Promise.resolve({ ok: true, view: current.view });
     current.received.push(request);
-    if (request.op === "asset_verify" || request.op === "asset_unused") return refuse("rejected", "CLI だけの依頼です");
+    if (isJob(request)) return refuse("rejected", "撮影する画面では、仕事は始まりません");
     return isAudio(request) ? answerAudio(current, request) : answer(current, request);
   },
 
@@ -162,6 +171,8 @@ export const {
   onAudioChanged,
   onPlayheadMoved,
   onProtectionChanged,
+  onJobChanged,
+  onJobEnded,
   onMeters,
   onCloseRequested,
   execute,

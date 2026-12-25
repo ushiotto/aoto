@@ -3,6 +3,8 @@ import type { AssetReport } from "./AssetReport";
 import type { AssetState } from "./AssetState";
 import type { AudioReport } from "./AudioReport";
 import type { DocumentId } from "./DocumentId";
+import type { Job } from "./Job";
+import type { JobId } from "./JobId";
 import type { LeftBehind } from "./LeftBehind";
 import type { Playhead } from "./Playhead";
 import type { Project } from "./Project";
@@ -92,4 +94,14 @@ left_behind?: LeftBehind,
 /**
  * `asset_unused` / `asset_purge` / `asset_restore` の結果。ほかの依頼への答えには無い。
  */
-asset_report?: AssetReport, };
+asset_report?: AssetReport, 
+/**
+ * いま進んでいる仕事 (音声ファイルの取り込みなど)。どの答えにも出る。なければ、項目ごと出ない。
+ * 進み具合は、通し番号が同じでも変わる。
+ */
+job?: Job, 
+/**
+ * この依頼が始めた仕事。この答えの時点では、まだ何も変わっていない。結果は [`Request::JobStatus`] で尋ねる
+ * (画面には [`JobChange`] が届く)。ほかの答えには無い。
+ */
+started?: JobId, };

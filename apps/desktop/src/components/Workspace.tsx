@@ -44,6 +44,7 @@ export function Workspace({ view, session }: Props) {
           showPreferences={audio.show}
           showShortcuts={session.showShortcuts}
           showRecovery={session.recoveries.open}
+          cancelJob={session.cancelJob}
         />
       </div>
       <Overlays session={session} />

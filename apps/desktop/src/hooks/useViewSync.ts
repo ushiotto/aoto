@@ -1,6 +1,6 @@
 import { useEffect, useEffectEvent } from "react";
-import { onExternalChange, onPlayheadMoved, onProtectionChanged } from "../api";
-import type { ExternalChange, PlayheadChange, ProtectionChange } from "../types";
+import { onExternalChange, onJobChanged, onJobEnded, onPlayheadMoved, onProtectionChanged } from "../api";
+import type { ExternalChange, JobChange, JobEnd, PlayheadChange, ProtectionChange } from "../types";
 
 interface Handlers {
   /** いまの状態を読む。 */
@@ -11,6 +11,10 @@ interface Handlers {
   onMoved: (change: PlayheadChange) => void;
   /** 依頼なしで、守りの状態が変わった。 */
   onProtection: (change: ProtectionChange) => void;
+  /** 進んでいる仕事が変わった。 */
+  onJob: (change: JobChange) => void;
+  /** 画面が始めた仕事が終わった。 */
+  onJobEnd: (end: JobEnd) => void;
 }
 
 /** 購読できなかったときの、購読解除。 */
@@ -28,6 +32,8 @@ export function useViewSync(handlers: Handlers): void {
   const onExternal = useEffectEvent(handlers.onExternal);
   const onMoved = useEffectEvent(handlers.onMoved);
   const onProtection = useEffectEvent(handlers.onProtection);
+  const onJob = useEffectEvent(handlers.onJob);
+  const onJobEnd = useEffectEvent(handlers.onJobEnd);
   useEffect(() => {
     let unmounted = false;
     let stops: (() => void)[] = [];
@@ -40,6 +46,8 @@ export function useViewSync(handlers: Handlers): void {
         onExternalChange(onExternal).catch(none),
         onPlayheadMoved(onMoved).catch(none),
         onProtectionChanged(onProtection).catch(none),
+        onJobChanged(onJob).catch(none),
+        onJobEnded(onJobEnd).catch(none),
       ]);
       if (unmounted) stop();
       else load();

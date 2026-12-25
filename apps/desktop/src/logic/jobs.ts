@@ -1,0 +1,108 @@
+// 仕事 (音声ファイルを持っていく保存など、アプリが別のスレッドで進める長い準備)。その結果を待つところと、下の帯に出す文。
+// React にも Tauri にも時計にも依存しない。
+import type { Job, JobEnd, JobId, JobKind, Request } from "../types";
+import type { After } from "./closeWait";
+import type { Delivery } from "./outbox";
+import type { Outcome } from "./refusal";
+
+/** 終わった知らせが届かないときに、アプリへ尋ねる間隔 (ミリ秒)。ふつうは、尋ねる前に知らせが届く。 */
+export const ASK_MS = 2000;
+
+/** 仕事をやめる依頼。見ているのと別の仕事は、やめない。 */
+export const cancelJobRequest = (job: JobId): Request => ({ op: "job_cancel", job });
+
+const statusRequest = (job: JobId): Request => ({ op: "job_status", job });
+
+export interface JobDeps {
+  execute: (request: Request) => Promise<Outcome>;
+  after: After;
+}
+
+export interface Jobs {
+  /**
+   * 依頼 `delivery` が仕事を始めていたら、それが終わるのを待って、その結果を依頼の結果にする。始めていなければ、そのまま。
+   *
+   * 待つのは、依頼の列の外: 待っているあいだも、ほかの操作は送られ、答えが返る。
+   */
+  settled: (delivery: Delivery) => Promise<Delivery>;
+  /** 画面が始めた仕事が終わった、という知らせ。 */
+  ended: (end: JobEnd) => void;
+}
+
+const outcomeOf = ({ view, refusal }: JobEnd): Outcome | null => {
+  if (view !== undefined) return { ok: true, view };
+  return refusal === undefined ? null : { ok: false, refusal };
+};
+
+const nothing = () => {};
+
+const isOver = (outcome: Outcome): boolean => !outcome.ok || outcome.view.job?.state === "done";
+
+export function createJobs({ execute, after }: JobDeps): Jobs {
+  /** 最後に届いた、終わった知らせ。依頼の答えより先に届くことがある。仕事は 1 度に 1 つなので、1 つ覚えれば足りる。 */
+  let last: JobEnd | null = null;
+  const waiting = new Map<JobId, (outcome: Outcome) => void>();
+
+  const result = (job: JobId): Promise<Outcome> =>
+    new Promise((resolve) => {
+      const known = last?.id === job ? outcomeOf(last) : null;
+      if (known !== null) {
+        resolve(known);
+        return;
+      }
+      let stop = nothing;
+      const settle = (outcome: Outcome) => {
+        waiting.delete(job);
+        stop();
+        resolve(outcome);
+      };
+      const ask = async () => {
+        const outcome = await execute(statusRequest(job));
+        if (!waiting.has(job)) return;
+        if (isOver(outcome)) settle(outcome);
+        else later();
+      };
+      const later = () => {
+        stop = after(ASK_MS, () => {
+          void ask();
+        });
+      };
+      waiting.set(job, settle);
+      later();
+    });
+
+  return {
+    async settled(delivery) {
+      if (!delivery.sent || !delivery.outcome.ok || delivery.outcome.view.started === undefined) return delivery;
+      return { ...delivery, outcome: await result(delivery.outcome.view.started) };
+    },
+    ended(end) {
+      last = end;
+      const outcome = outcomeOf(end);
+      if (outcome !== null) waiting.get(end.id)?.(outcome);
+    },
+  };
+}
+
+const NAMES: Readonly<Record<JobKind, string>> = {
+  import: "音声ファイルの取り込み",
+  locate: "音声ファイルの差し替え",
+  collect: "音声ファイルの収集",
+  verify: "音声ファイルの確認",
+  unused: "使われていない音声ファイルの確認",
+  purge: "使われていない音声ファイルの隔離",
+  restore: "隔離した音声ファイルの復元",
+  save: "音声ファイルごとの保存",
+  recover: "作業の取り戻し",
+};
+
+const MIB = 1024 * 1024;
+
+/** 進み具合の文 (`音声ファイルの取り込み 42% (430 / 1024 MiB)`)。合計が分からないあいだは、数を出さない。 */
+export function jobText({ kind, state, done_bytes: done, total_bytes: total }: Job): string {
+  const name = NAMES[kind];
+  if (state === "cancelling") return `${name}をやめています…`;
+  if (total === undefined || total === 0) return `${name}…`;
+  const [read, all] = [done, total].map((bytes) => String(Math.floor(bytes / MIB)));
+  return `${name} ${Math.floor((done / total) * 100)}% (${read} / ${all} MiB)`;
+}

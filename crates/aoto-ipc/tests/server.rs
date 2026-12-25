@@ -140,6 +140,9 @@ impl State {
             | Request::AssetPurge { .. }
             | Request::AssetRestore { .. }
             | Request::AssetCollect { .. } => rejected("no files in this test".to_owned()),
+            Request::JobStatus { .. } | Request::JobCancel { .. } => {
+                rejected("no jobs in this test".to_owned())
+            }
             Request::Quit { .. } => rejected("this test never quits".to_owned()),
             Request::AudioStatus
             | Request::AudioDevices
@@ -621,7 +624,7 @@ fn the_wire_format_is_one_json_object_per_line() {
     assert!(ok.starts_with(r#"{"ok":{"#), "{ok}");
     assert!(
         ok.ends_with(
-            r#","path":null,"document":"4ff92b72da108f6c.0","sequence":5,"playhead":{"beats":0.0,"position":{"bar":1,"beat":1,"tick":0},"rolling":false},"protection":{"state":"protected"}}}"#
+            r#","path":null,"dirty":false,"document":"4ff92b72da108f6c.0","sequence":5,"playhead":{"beats":0.0,"position":{"bar":1,"beat":1,"tick":0},"rolling":false},"protection":{"state":"protected"}}}"#
         ),
         "{ok}"
     );

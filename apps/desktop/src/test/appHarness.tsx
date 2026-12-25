@@ -5,7 +5,7 @@ import userEvent from "@testing-library/user-event";
 import { expect, vi } from "vitest";
 import * as api from "../api";
 import { App } from "../App";
-import type { AudioReport, AudioStatus, Meters, Protection, Refusal, Request, View } from "../types";
+import type { AudioReport, AudioStatus, Job, JobEnd, Meters, Protection, Refusal, Request, View } from "../types";
 import { audioReport, view } from "./fixtures";
 
 /** テストの文書 (fixtures の `view()` の `document`) と、その次の文書 (新規・開くのあと)。 */
@@ -75,6 +75,8 @@ export function serve(initial = view(), audio = audioReport()) {
   vi.mocked(api.onMeters).mockResolvedValue(vi.fn<() => void>());
   vi.mocked(api.onCloseRequested).mockResolvedValue(vi.fn<() => void>());
   vi.mocked(api.onProtectionChanged).mockResolvedValue(vi.fn<() => void>());
+  vi.mocked(api.onJobChanged).mockResolvedValue(vi.fn<() => void>());
+  vi.mocked(api.onJobEnded).mockResolvedValue(vi.fn<() => void>());
 }
 
 /** アプリが、依頼なしで守りの状態が変わったと知らせてきた (いまの状態のあとのこととして)。 */
@@ -82,6 +84,21 @@ export function tellProtection(protection: Protection, of: View = app.current) {
   const { document, sequence } = of;
   act(() => {
     vi.mocked(api.onProtectionChanged).mock.lastCall?.[0]({ document, sequence, protection });
+  });
+}
+
+/** アプリが、進んでいる仕事を知らせてきた (無ければ null)。 */
+export function tellJob(job: Job | null) {
+  act(() => {
+    vi.mocked(api.onJobChanged).mock.lastCall?.[0](job === null ? {} : { job });
+  });
+}
+
+/** 画面が始めた仕事が終わった。通ったなら、`result` は変わるところ (通し番号も進む)。断られたなら、その断り。 */
+export function endJob(id: string, request: Request, result: Answer) {
+  const end: JobEnd = isRefusal(result) ? { id, request, refusal: result } : { id, request, view: advance(result) };
+  act(() => {
+    vi.mocked(api.onJobEnded).mock.lastCall?.[0](end);
   });
 }
 

@@ -34,6 +34,10 @@ export const FILE_EXAMPLES: Request[] = [
   { op: "asset_locate", asset: { id: 40 }, path: "/tmp/kick.wav", replace: true, ...SEEN },
   { op: "asset_verify" },
   { op: "asset_unused" },
+  // 仕事 (音声ファイルの取り込みなど) の様子と、やめること。
+  { op: "job_status", job: "9f3c2a1b00e4d571.2" },
+  { op: "job_cancel" },
+  { op: "job_cancel", job: "9f3c2a1b00e4d571.2" },
   { op: "asset_purge", ...SEEN },
   { op: "asset_restore", ...SEEN },
   { op: "asset_restore", folder: "quarantine-2026-12-25" },

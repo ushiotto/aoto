@@ -1,5 +1,5 @@
 // 画面全体の状態と、その移り変わり。React にも Tauri にも依存しない。
-import type { AudioReport, AudioStatus, PlayheadChange, ProtectionChange, Request, TrackId, View } from "../types";
+import type { AudioReport, AudioStatus, Job, PlayheadChange, ProtectionChange, Request, TrackId, View } from "../types";
 import { NO_AUDIO, seeListing, seeReport, seeStatus, seeStatusFailure, type AudioSeen, type Listing } from "./audio";
 import { requestToCli } from "./cli";
 import { NO_DIALOGS, type Dialogs } from "./dialogs";
@@ -41,6 +41,8 @@ export interface SessionState extends Dialogs {
   shortcuts: boolean;
   /** 依頼なしで守りの状態が変わったという、いちばん新しい知らせ (いまの表示より古ければ使わない: src/logic/protection.ts)。 */
   told: ProtectionChange | null;
+  /** いま進んでいる仕事 (アプリの状態。画面が始めたものとは限らない)。無ければ null。 */
+  job: Job | null;
 }
 
 export const INITIAL_SESSION: SessionState = {
@@ -55,6 +57,7 @@ export const INITIAL_SESSION: SessionState = {
   shortcuts: false,
   ...NO_DIALOGS,
   told: null,
+  job: null,
 };
 
 /** 音声について、画面に起きること: アプリからの知らせ、読んだ報告、読めなかった状態、一覧の読みの結果、欄の開け閉め。 */
@@ -77,6 +80,7 @@ export type SessionEvent =
   | { kind: "shortcuts"; open: boolean }
   | { kind: "dialog"; change: Partial<Dialogs> }
   | { kind: "protection"; change: ProtectionChange }
+  | { kind: "job"; job: Job | null }
   | AudioNotice;
 
 /**
@@ -145,6 +149,8 @@ export function sessionReducer(state: SessionState, event: SessionEvent): Sessio
     case "protection":
       // 逆の順に届いた古い知らせで、新しい知らせ (警告) を消さない。
       return isOlderNotice(event.change, state.told) ? state : { ...state, told: event.change };
+    case "job":
+      return { ...state, job: event.job };
     case "audio": {
       const audio = seeStatus(state.audio, event.status);
       return audio === state.audio ? state : { ...state, audio };

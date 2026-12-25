@@ -6,6 +6,7 @@ import type { Command } from "./Command";
 import type { DeviceChoice } from "./DeviceChoice";
 import type { DocumentId } from "./DocumentId";
 import type { FileIdentity } from "./FileIdentity";
+import type { JobId } from "./JobId";
 import type { RateChoice } from "./RateChoice";
 import type { Ref } from "./Ref";
 import type { Revision } from "./Revision";
@@ -125,4 +126,4 @@ expected_document?: DocumentId,
 /**
  * プロジェクトがこの revision のときだけ。JSON では `expected_revision`。
  */
-expected_revision?: Revision, } | { "op": "audio_status" } | { "op": "audio_devices" } | { "op": "meters" } | { "op": "audio_set", device?: DeviceChoice, sample_rate?: RateChoice, buffer?: BufferChoice, pair?: ChannelPair, } | { "op": "audio_restart", };
+expected_revision?: Revision, } | { "op": "job_status", job: JobId, } | { "op": "job_cancel", job?: JobId, } | { "op": "audio_status" } | { "op": "audio_devices" } | { "op": "meters" } | { "op": "audio_set", device?: DeviceChoice, sample_rate?: RateChoice, buffer?: BufferChoice, pair?: ChannelPair, } | { "op": "audio_restart", };

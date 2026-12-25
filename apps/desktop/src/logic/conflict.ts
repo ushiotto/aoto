@@ -102,7 +102,7 @@ function conflictIn(delivery: Delivery): { path: string; refusal: Refusal } | nu
 }
 
 /** 何も変わっていないと分かっている断り。同じ場面のまま、選び直してもらえる。 */
-const RETRY: ReadonlySet<Refusal["kind"]> = new Set(["rejected", "stale", "locked"]);
+const RETRY: ReadonlySet<Refusal["kind"]> = new Set(["rejected", "stale", "locked", "job_running", "cancelled"]);
 
 const sameVersion = (a: FileIdentity | null, b: FileIdentity | null): boolean =>
   a?.sha256 === b?.sha256 && a?.bytes === b?.bytes;
