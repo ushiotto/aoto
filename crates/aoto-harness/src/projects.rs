@@ -318,7 +318,7 @@ fn every_track_playing(
         .join(",");
         let clip_id = take_id();
         let open = format!(
-            r#"{separator}{{"id":{track_id},"name":"T{number}","devices":[{devices}],"strip":{{"volume_db":0.0,"pan":0.0,"muted":false,"soloed":false,"armed":false}},"clips":[{{"id":{clip_id},"name":"Stress","length_beats":{clip_beats:?},"launch":{clip_launch},"notes":["#
+            r#"{separator}{{"id":{track_id},"name":"T{number}","role":"track","output":null,"sends":[],"devices":[{devices}],"strip":{{"volume_db":0.0,"pan":0.0,"muted":false,"soloed":false,"armed":false}},"clips":[{{"id":{clip_id},"name":"Stress","length_beats":{clip_beats:?},"launch":{clip_launch},"notes":["#
         );
         let notes = tones(index).into_iter().enumerate().map(|(nth, tone)| {
             let Tone {

@@ -35,6 +35,34 @@ export const FILE_EXAMPLES: Request[] = [
   { op: "quit", discard: true, ...SEEN },
 ];
 
+/** デバイスの並び。種類のすべて。 */
+export const DEVICE_EXAMPLES: Command[] = [
+  { type: "device_insert", track: 1, position: 2, kind: "drive" },
+  { type: "device_insert", track: 1, position: 3, kind: "crush" },
+  { type: "device_insert", track: { id: 7 }, position: 6, kind: "filter" },
+  { type: "device_insert", track: 2, position: 2, kind: "gain" },
+  { type: "device_insert", track: 2, position: 1, kind: "instrument" },
+  { type: "device_remove", track: 1, device: 3 },
+  { type: "device_remove", track: 1, device: { id: 21 } },
+  { type: "device_move", track: 1, device: 5, position: 2 },
+  { type: "device_move", track: 1, device: { id: 21 }, position: 6 },
+  { type: "device_set_bypass", track: 1, device: 4, bypassed: true },
+  { type: "device_set_bypass", track: 1, device: { id: 21 }, bypassed: false },
+];
+
+/** 音の行き先 (CLI だけ。画面の外から来たものを、画面の下に出す)。 */
+export const ROUTING_EXAMPLES: Command[] = [
+  { type: "return_add", name: "Room" },
+  { type: "group_add", name: "Drum bus" },
+  { type: "track_set_output", track: 1, group: 3 },
+  { type: "track_set_output", track: { id: 7 }, group: { id: 9 } },
+  { type: "track_set_output", track: 1, group: null },
+  { type: "send_set", track: 1, to: 4, level_db: -6.5 },
+  { type: "send_set", track: { id: 7 }, to: { id: 9 }, level_db: 0 },
+  { type: "send_set_pre", track: 1, to: 4, pre: true },
+  { type: "send_remove", track: { id: 7 }, to: 4 },
+];
+
 /** 停止と、起動の設定 (曲のものと、クリップのもの)。 */
 export const LAUNCH_EXAMPLES: Command[] = [
   { type: "track_stop_now", track: { id: 7 } },

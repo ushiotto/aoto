@@ -34,6 +34,8 @@ test("stepped values have a target, everything else has none", () => {
   );
   expect(gestureTarget({ type: "track_set_mix", track: { id: 2 }, param: "pan", value: 0.1 })).toBe("mix:2:pan");
   expect(gestureTarget({ type: "master_set_volume", volume_db: -3 })).toBe("master");
+  // センドの量は、送り元と宛先の組ごと。
+  expect(gestureTarget({ type: "send_set", track: { id: 2 }, to: { id: 9 }, level_db: -3 })).toBe("send:2:9");
   // 切り替えは、1 回が 1 段。
   expect(gestureTarget({ type: "track_set_mute", track: { id: 2 }, muted: true })).toBeNull();
   expect(gestureTarget({ type: "track_set_solo", track: { id: 2 }, soloed: true })).toBeNull();

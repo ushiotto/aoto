@@ -8,7 +8,16 @@ const PUNCH_UI = "punch UI arrives with recording (#51: 範囲を使うのは録
 /** トランスポートの帯は、入・切と範囲だけ。細かい設定の置き場が、まだ画面にない。 */
 const CLICK_UI = "metronome settings arrive with #96 (帯にあるのは、入・切だけ)";
 
+/** リターン・グループ・センドは、帯として見えるだけ。作る・つなぐ操作は、まだ画面にない。 */
+const ROUTING_UI = "R20-B (#35: リターン・グループ・センドの操作は、次のプルリクエストで画面に入る)";
+
 export const cliOnly: Partial<Record<Command["type"], string>> = {
+  return_add: ROUTING_UI,
+  group_add: ROUTING_UI,
+  track_set_output: ROUTING_UI,
+  send_set: ROUTING_UI,
+  send_set_pre: ROUTING_UI,
+  send_remove: ROUTING_UI,
   punch_set: PUNCH_UI,
   punch_set_enabled: PUNCH_UI,
   metronome_set_level: CLICK_UI,

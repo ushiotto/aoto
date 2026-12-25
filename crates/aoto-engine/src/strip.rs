@@ -49,7 +49,7 @@ fn frames(param: MixParam, rate: SampleRate) -> u32 {
 pub(crate) struct StripPlan {
     pub(crate) volume_db: f32,
     pub(crate) pan: f32,
-    /// 聞こえるか (ミュートとソロから、制御側が決めておく: [`aoto_core::Strip::is_audible`])。
+    /// 聞こえるか (ミュートとソロから、制御側が決めておく: [`aoto_core::Project::heard`])。
     pub(crate) audible: bool,
 }
 

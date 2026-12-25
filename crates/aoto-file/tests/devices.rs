@@ -220,7 +220,7 @@ fn a_version_4_track_becomes_a_chain_in_the_order_the_engine_applied_its_fields(
     let strip = json!(aoto_core::Strip::default());
     assert_eq!(
         payload["project"]["tracks"],
-        json!([{"id": 1, "name": "Sub", "devices": chain(-3.5, 0.0), "strip": strip, "clips": []}])
+        json!([{"id": 1, "name": "Sub", "role": "track", "output": null, "sends": [], "devices": chain(-3.5, 0.0), "strip": strip, "clips": []}])
     );
     assert_eq!(payload["next_id"], 7);
     assert_eq!(payload["revision"], 3);
@@ -237,7 +237,7 @@ fn a_version_4_track_becomes_a_chain_in_the_order_the_engine_applied_its_fields(
         json!({"position": 1, "changes": [{
             "type": "track_added",
             "track": 1,
-            "value": {"id": 1, "name": "Bass", "devices": chain(0.0, 0.0), "strip": strip, "clips": []},
+            "value": {"id": 1, "name": "Bass", "role": "track", "output": null, "sends": [], "devices": chain(0.0, 0.0), "strip": strip, "clips": []},
         }]})
     );
     // 丸ごとの写しは、違っていた項目ごとの変更になる (名前、それからデバイスの順)。

@@ -24,15 +24,19 @@ fn clip(session: &Session) -> ClipLaunchSettings {
     clip.expect("a clip").launch
 }
 
-/// 版 8 のファイルを読んで保存し直すと、版 9 の aoto が同じスクリプトで作ったファイルと、1 バイトも違わない。
+/// 版 8 のファイルを読んで保存し直すと、版 9 の aoto が同じスクリプトで作ったファイルを読んで保存し直したものと、1 バイトも違わない。
 #[test]
 fn a_version_8_file_becomes_what_version_9_writes() {
     for name in ["early", "history", "mixer", "transport", "devices"] {
         let old = decode(&fixture(&format!("v8-{name}.aoto"))).expect("decode");
         assert_eq!(validate(&old), Ok(()));
         assert_eq!(old.project().launch, LaunchSettings::default());
-        let real = fixture(&format!("v9-{name}.aoto"));
-        assert_eq!(encode(&old).expect("encode"), real.trim_end(), "{name}");
+        let real = decode(&fixture(&format!("v9-{name}.aoto"))).expect("decode");
+        assert_eq!(
+            encode(&old).expect("encode"),
+            encode(&real).expect("encode"),
+            "{name}"
+        );
     }
 }
 

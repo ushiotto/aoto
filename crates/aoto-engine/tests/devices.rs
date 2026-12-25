@@ -448,7 +448,7 @@ fn a_full_chain_processes_every_effect_and_one_more_device_is_refused() {
     let error = full.dispatch(&insert).expect_err("one more device");
     assert_eq!(
         error.to_string(),
-        "a track holds at most 16 devices (the instrument and 15 effects): \
+        "a chain holds at most 15 effects (16 devices with the instrument of a track): \
          remove a device before inserting another"
     );
     // 足した音量のデバイスは、どれも -1 dB。1 つでも抜けていれば、その分だけ大きい音になる。

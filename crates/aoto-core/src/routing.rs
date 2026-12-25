@@ -143,21 +143,22 @@ impl Project {
         if track.role == TrackRole::Return {
             return Err(RoutingError::ReturnIntoGroup);
         }
-        // 外へたどる: 自分に戻れば輪、数えた段と、自分の中の段を足して、上限を超えれば深すぎる。
-        let mut depth = self.height(track, MAX_GROUP_DEPTH);
+        // 外へたどる。通ったところに戻れば輪 (ファイルから来たものでは、自分を通らない輪もある)。
+        let mut path = vec![track.id];
         let mut next = Some(group);
         while let Some(id) = next {
             let outer = self.track_of(id);
             let outer = outer.filter(|outer| outer.role == TrackRole::Group);
             let outer = outer.ok_or(RoutingError::NotAGroup(id))?;
-            if id == track.id {
+            if path.contains(&id) {
                 return Err(RoutingError::Loop(id));
             }
-            depth += 1;
-            if depth > MAX_GROUP_DEPTH {
-                return Err(RoutingError::TooDeep);
-            }
+            path.push(id);
             next = outer.output;
+        }
+        // 自分の外の段と、自分から中の段。
+        if path.len() - 1 + self.height(track, MAX_GROUP_DEPTH) > MAX_GROUP_DEPTH {
+            return Err(RoutingError::TooDeep);
         }
         Ok(())
     }

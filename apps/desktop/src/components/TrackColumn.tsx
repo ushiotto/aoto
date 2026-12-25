@@ -1,7 +1,7 @@
 import { useRef } from "react";
 import { tooltipOf } from "../logic/keyHelp";
 import { phaseOf, slotClasses } from "../logic/launch";
-import { clipClick, creatable, createClip, isSelected, slotsOf, type Slot } from "../logic/slots";
+import { clipClick, creatable, createClip, isSelected, ROLE_NAMES, slotsOf, type Slot } from "../logic/slots";
 import type { MeterFeed } from "../hooks/useMeters";
 import type { Scene, SceneId, SlotPhase, SlotState, Track, TrackId } from "../types";
 import { TrackHead } from "./TrackHead";
@@ -47,6 +47,7 @@ export function TrackColumn(props: Props) {
     <section className="column">
       <TrackHead key={track.name} track={track} number={number} run={run} />
       <div className="slots">
+        {track.role !== "track" && <span className="dim">{ROLE_NAMES[track.role]}</span>}
         {slotsOf(track, scenes).map((slot) => {
           const { scene, clip } = slot;
           const phase = phaseOf(active, clip);

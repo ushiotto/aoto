@@ -905,25 +905,26 @@ impl Planner {
         let bpm = Bpm::clamped(project.tempo);
         let frame_ticks = whole_ticks_per_frame(self.rate, bpm);
         let mut kept = Vec::new();
-        let any_solo = project.any_solo();
+        let heard = project.heard();
         let tracks: Vec<TrackPlan> = project
             .tracks
             .iter()
+            .zip(&heard)
             .take(MAX_TRACKS)
-            .map(|track| TrackPlan {
+            .map(|(track, heard)| TrackPlan {
                 id: track.id,
                 instrument: track.instrument(),
                 effects: track
                     .devices
                     .iter()
-                    .skip(1)
+                    .skip(usize::from(track.role.has_clips()))
                     .take(MAX_EFFECTS)
                     .map(DevicePlan::of)
                     .collect(),
                 strip: StripPlan {
                     volume_db: track.strip.volume_db,
                     pan: track.strip.pan,
-                    audible: track.strip.is_audible(any_solo),
+                    audible: heard.output,
                 },
                 standing: runtime.launch_of(track.id),
                 launches: runtime

@@ -85,7 +85,12 @@ fn before_devices(mut value: Value) -> Value {
     fn walk(value: &mut Value) {
         match value {
             Value::Object(fields) => {
-                // 起動の設定は、版 8 から。プロジェクトと、クリップにある。
+                // 役割・出力の先・センドは、版 10 から。どれも、上げたときに入る値のままであること。
+                if fields.contains_key("clips") {
+                    let added = ["role", "output", "sends"].map(|field| fields.remove(field));
+                    assert_eq!(json!(added), json!(["track", null, []]));
+                }
+                // 起動の設定は、版 9 から。プロジェクトと、クリップにある。
                 if let Some(launch) = fields.remove("launch") {
                     let defaults = if fields.contains_key("tempo") {
                         json!(aoto_core::LaunchSettings::default())
@@ -1433,7 +1438,13 @@ proptest::proptest! {
         // 版 3 のトラックは、決まった 5 つのデバイスぶんの項目しか持てない。チェーンの並びとミキサーを変えるコマンドは使わない。
         let reshapes = |command: &Command| matches!(
             command,
-            Command::DeviceInsert { .. }
+            Command::ReturnAdd { .. }
+                | Command::GroupAdd { .. }
+                | Command::TrackSetOutput { .. }
+                | Command::SendSet { .. }
+                | Command::SendSetPre { .. }
+                | Command::SendRemove { .. }
+                | Command::DeviceInsert { .. }
                 | Command::DeviceRemove { .. }
                 | Command::DeviceMove { .. }
                 | Command::DeviceSetBypass { .. }

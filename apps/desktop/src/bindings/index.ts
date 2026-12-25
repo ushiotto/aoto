@@ -88,6 +88,8 @@ export type { TimeSignature } from "./TimeSignature";
 export type { Track } from "./Track";
 export type { TrackId } from "./TrackId";
 export type { TrackMeter } from "./TrackMeter";
+export type { TrackRole } from "./TrackRole";
+export type { TrackSend } from "./TrackSend";
 export type { TransportSettings } from "./TransportSettings";
 export type { TransportState } from "./TransportState";
 export type { Unit } from "./Unit";

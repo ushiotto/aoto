@@ -238,7 +238,7 @@ fn returns_and_groups_have_a_strip_and_effects_but_no_clips_and_no_instrument() 
         .expect("scene");
     s.dispatch(&Command::SceneLaunch { scene: 1.into() })
         .expect("launch");
-    assert!(s.runtime().requests_of(id(&s, 3)).is_empty());
+    assert_eq!(s.runtime().requests_of(id(&s, 3)), []);
     assert_routed(s.project());
 }
 
