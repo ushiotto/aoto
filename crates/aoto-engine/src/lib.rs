@@ -324,6 +324,12 @@ impl Engine {
                 };
                 chain.process(&track.effects, self.sample_rate, wet);
                 mix(wet, chunk);
+                if clip.is_none() && pool.is_idle() {
+                    // 余韻の最後のフレームで捨てる (次のブロックの先頭まで持ち越さない): 止めているあいだを
+                    // どこで切っても、次に鳴らすときのエフェクトの状態は同じ。
+                    chain.clear();
+                    break;
+                }
             }
             self.work.voice_visits += pool.take_work();
         }
