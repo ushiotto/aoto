@@ -4,7 +4,7 @@ import type { Playhead } from "./Playhead";
 
 /**
  * 再生位置の訂正。変更が音声スレッドに当たったあとで、画面に 1 度だけ届く (イベント `playhead_moved`)。
- * 流れが止まったとき・開き直したときも、1 度届く。
+ * 待っていた起動・停止が起きたとき、流れが止まったとき・開き直したときも、1 度届く。
  */
 export type PlayheadChange = { 
 /**

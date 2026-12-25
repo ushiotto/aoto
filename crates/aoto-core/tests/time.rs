@@ -12,7 +12,10 @@ use aoto_core::{
 };
 use proptest::prelude::*;
 
-const GRIDS: [Grid; 5] = [
+const GRIDS: [Grid; 8] = [
+    Grid::Half,
+    Grid::Bars(2),
+    Grid::Bars(8),
     Grid::None,
     Grid::Bar,
     Grid::Quarter,
@@ -118,6 +121,8 @@ fn step_ticks(grid: Grid, signature: TimeSignature) -> u64 {
     match grid {
         Grid::None => 1,
         Grid::Bar => signature.bar().ticks(),
+        Grid::Bars(count) => signature.bar().ticks() * u64::from(count),
+        Grid::Half => TICKS_PER_BEAT * 2,
         Grid::Quarter => TICKS_PER_BEAT,
         Grid::Eighth => TICKS_PER_BEAT / 2,
         Grid::Sixteenth => TICKS_PER_BEAT / 4,
@@ -125,8 +130,12 @@ fn step_ticks(grid: Grid, signature: TimeSignature) -> u64 {
 }
 
 fn is_on_grid(position: Beats, grid: Grid, signature: TimeSignature) -> bool {
-    let within = position.ticks() % signature.bar().ticks();
-    within.is_multiple_of(step_ticks(grid, signature))
+    let step = step_ticks(grid, signature);
+    match grid {
+        // 小節より長い刻みは、曲の頭から数える。
+        Grid::Bars(_) => position.ticks().is_multiple_of(step),
+        _ => (position.ticks() % signature.bar().ticks()).is_multiple_of(step),
+    }
 }
 
 /// 理想の (丸めのない) 時刻。拍 `beats` までの秒数。
@@ -550,10 +559,10 @@ proptest! {
             let just_before = Beats::from_ticks(after.ticks() - 1);
             prop_assert_eq!(grid.at_or_before(just_before, signature), before);
         }
-        // 小節の頭は、どの格子でも境界。
+        // 小節の頭は、小節より長くない格子なら、どれでも境界。
         let bar = signature.bar().ticks();
         let bar_start = Beats::from_ticks(ticks - ticks % bar);
-        prop_assert!(is_on_grid(bar_start, grid, signature));
+        prop_assert!(matches!(grid, Grid::Bars(_)) || is_on_grid(bar_start, grid, signature));
         prop_assert_eq!(Grid::Bar.at_or_before(position, signature), bar_start);
     }
 

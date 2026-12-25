@@ -67,6 +67,13 @@ export const SHOTS: Shot[] = [
     clicks: ["Drop 3"],
   },
   {
+    name: "launching",
+    shows:
+      "起動の状態: Lead は止まるのを、Bass の 4 つめは始まるのを待ち、Kick は起動し直しを待つ。クリップの再生位置が出ている",
+    script: "launching",
+    clicks: ["Lead シーン1 空", "Bass シーン4 Sub Only", "Kick シーン3 Kick Dist"],
+  },
+  {
     name: "mixer",
     shows: "ミキサー: 音量・パン・ミュート・ソロ・アーム・マスターを動かしてあり、0 dB を超えて鳴っている",
     script: "mixer",

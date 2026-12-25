@@ -1,7 +1,8 @@
 import type { MeterFeed } from "../hooks/useMeters";
 import type { Action } from "../logic/action";
 import { keyArea } from "../logic/keyFocus";
-import { playingClip, type Slot } from "../logic/slots";
+import { activeSlots } from "../logic/launch";
+import type { Slot } from "../logic/slots";
 import type { View } from "../types";
 import { SceneColumn } from "./SceneColumn";
 import { TrackColumn } from "./TrackColumn";
@@ -29,7 +30,8 @@ export function SessionGrid({ view, selected, meters, run, select }: Props) {
             track={track}
             scenes={project.scenes}
             number={ti + 1}
-            playing={playingClip(view.runtime, track)}
+            active={activeSlots(view, track)}
+            moving={view.playhead.rolling}
             selected={selected}
             meters={meters}
             run={run}

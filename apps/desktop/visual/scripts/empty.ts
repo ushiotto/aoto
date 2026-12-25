@@ -2,9 +2,9 @@
 import type { Script } from "../stage";
 
 export const script: Script = {
-  project: {"master":{"volume_db":0.0},"scenes":[],"tempo":120.0,"tracks":[],"transport":{"loop":{"enabled":false,"end":4.0,"start":0.0},"metronome":{"count_in_bars":0,"enabled":false,"level_db":-12.0},"punch":{"enabled":false,"end":4.0,"start":0.0},"time_signature":{"denominator":4,"numerator":4}}},
+  project: {"launch":{"empty_slots":"stop","quantize":"bar"},"master":{"volume_db":0.0},"scenes":[],"tempo":120.0,"tracks":[],"transport":{"loop":{"enabled":false,"end":4.0,"start":0.0},"metronome":{"count_in_bars":0,"enabled":false,"level_db":-12.0},"punch":{"enabled":false,"end":4.0,"start":0.0},"time_signature":{"denominator":4,"numerator":4}}},
   revision: 0,
-  runtime: {"launches":0,"playing":[],"revision":0,"transport":{"counted_in":false,"playing":false,"position":0,"seeks":0,"starts":0,"stops":0}},
+  runtime: {"launches":0,"requests":[],"revision":0,"transport":{"align":"none","counted_in":false,"playing":false,"position":0,"seeks":0,"starts":0,"stops":0}},
   playhead: {"beats":0.0,"position":{"bar":1,"beat":1,"tick":0},"rolling":false},
   meters: {"master":{"peak_db":[null,null],"rms_db":[null,null],"samples_not_finite":0,"samples_over_0db":0},"tracks":[]},
   steps: [

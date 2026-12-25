@@ -18,8 +18,8 @@ use std::sync::{Arc, Mutex, MutexGuard};
 
 use aoto_app::{App, Document};
 use aoto_core::{
-    BandSwitch, CommandClass, DeviceKind, Distortion, Filter, Generation, Instrument, MixParam,
-    ParamId, SatShape, Session,
+    BandSwitch, CommandClass, DeviceKind, Distortion, EmptySlots, Filter, Generation, Instrument,
+    LaunchMode, LaunchQuantize, MixParam, ParamId, SatShape, Session,
 };
 use aoto_ipc::strategies::{
     aim, any_request, ANOTHER_DOCUMENT, AUDIO_DEVICES, CURRENT_DOCUMENT, JOURNALS,
@@ -196,6 +196,26 @@ fn command_arguments(command: &Command) -> Vec<String> {
         Command::TrackSetArm { track, armed } => ("track-set-arm", vec![s(track), s(armed)]),
         Command::MasterSetVolume { volume_db } => ("master-set-volume", vec![s(volume_db)]),
         Command::TrackStop { track } => ("track-stop", vec![s(track)]),
+        Command::TrackStopNow { track } => ("track-stop-now", vec![s(track)]),
+        Command::LaunchSetQuantize { quantize } => ("launch-set-quantize", vec![value(quantize)]),
+        Command::LaunchSetEmptySlots { empty_slots } => {
+            ("launch-set-empty-slots", vec![value(empty_slots)])
+        }
+        Command::ClipSetLaunchMode { track, scene, mode } => (
+            "clip-set-launch-mode",
+            vec![s(track), s(scene), value(mode)],
+        ),
+        Command::ClipSetLaunchQuantize {
+            track,
+            scene,
+            quantize,
+        } => (
+            "clip-set-launch-quantize",
+            [s(track), s(scene)]
+                .into_iter()
+                .chain(quantize.as_ref().map(value))
+                .collect(),
+        ),
         Command::SceneAdd { name } => ("scene-add", vec![name.clone()]),
         Command::SceneLaunch { scene } => ("scene-launch", vec![s(scene)]),
         Command::ClipSet { track, scene, name } => {
@@ -1296,6 +1316,28 @@ fn table() -> Vec<(Request, bool)> {
         ok(Command::ClipLaunch { track, scene: clip }),
         ok(Command::SceneLaunch { scene }),
         ok(Command::TrackStop { track }),
+        ok(Command::TrackStopNow { track }),
+        ok(Command::LaunchSetQuantize {
+            quantize: LaunchQuantize::Quarter,
+        }),
+        ok(Command::LaunchSetEmptySlots {
+            empty_slots: EmptySlots::Leave,
+        }),
+        ok(Command::ClipSetLaunchMode {
+            track,
+            scene: clip,
+            mode: LaunchMode::Toggle,
+        }),
+        ok(Command::ClipSetLaunchQuantize {
+            track,
+            scene: clip,
+            quantize: Some(LaunchQuantize::EightBars),
+        }),
+        ok(Command::ClipSetLaunchQuantize {
+            track,
+            scene: clip,
+            quantize: None,
+        }),
         no(Command::SceneLaunch { scene: 99.into() }),
         ok(Command::TransportStop),
         ok(Command::TransportToggle),

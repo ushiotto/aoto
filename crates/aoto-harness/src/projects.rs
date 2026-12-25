@@ -6,7 +6,7 @@ use std::io::{BufReader, Read};
 
 use aoto_core::{
     BandSwitch, Command, CommandError, DeviceKind, Distortion, Filter, Instrument, InvalidProject,
-    ParamId, ParamValue, SatShape, Session, MAX_NOTES_PER_CLIP, MAX_TRACKS,
+    LaunchQuantize, ParamId, ParamValue, SatShape, Session, MAX_NOTES_PER_CLIP, MAX_TRACKS,
 };
 
 /// 決まったプロジェクトを組み立てられなかった。コマンドや値の範囲が変わったときに起きる。
@@ -290,8 +290,10 @@ fn every_track_playing(
     }
 
     let transport = json(&aoto_core::TransportSettings::default())?;
+    let launch = json(&aoto_core::LaunchSettings::default())?;
+    let clip_launch = json(&aoto_core::ClipLaunchSettings::default())?;
     let before = format!(
-        r#"{{"revision":0,"history":{{"base":0,"undo":[],"redo":[],"next_position":1}},"project":{{"tempo":{tempo:?},"transport":{transport},"master":{{"volume_db":0.0}},"scenes":[{{"id":{SCENE_ID},"name":"A"}}],"tracks":["#
+        r#"{{"revision":0,"history":{{"base":0,"undo":[],"redo":[],"next_position":1}},"project":{{"tempo":{tempo:?},"transport":{transport},"launch":{launch},"master":{{"volume_db":0.0}},"scenes":[{{"id":{SCENE_ID},"name":"A"}}],"tracks":["#
     );
     let tracks = heads.into_iter().enumerate().flat_map(|(index, head)| {
         let separator = if index == 0 { "" } else { "," };
@@ -316,7 +318,7 @@ fn every_track_playing(
         .join(",");
         let clip_id = take_id();
         let open = format!(
-            r#"{separator}{{"id":{track_id},"name":"T{number}","devices":[{devices}],"strip":{{"volume_db":0.0,"pan":0.0,"muted":false,"soloed":false,"armed":false}},"clips":[{{"id":{clip_id},"name":"Stress","length_beats":{clip_beats:?},"notes":["#
+            r#"{separator}{{"id":{track_id},"name":"T{number}","devices":[{devices}],"strip":{{"volume_db":0.0,"pan":0.0,"muted":false,"soloed":false,"armed":false}},"clips":[{{"id":{clip_id},"name":"Stress","length_beats":{clip_beats:?},"launch":{clip_launch},"notes":["#
         );
         let notes = tones(index).into_iter().enumerate().map(|(nth, tone)| {
             let Tone {
@@ -465,9 +467,9 @@ pub fn equalizers_moved(session: &Session) -> Result<Session, BuildError> {
 /// [`all_notes_looping`] のループの終わり (拍)。コマンドが許すいちばん短い範囲 (`aoto_core::MIN_LOOP_BEATS`)。
 pub const LOOPING_END_BEATS: f64 = aoto_core::MIN_LOOP_BEATS;
 
-/// トランスポートのループの折り返しが、いちばん重い状態: [`all_notes_sounding`] に、いちばん短いループ
-/// (曲の頭から [`LOOPING_END_BEATS`] 拍) を入れたもの。折り返すたびに、すべてのトラックで、押さえている発音をすべて離し、
-/// 鳴っているはずのノートを上限の数まで途中から鳴らす。
+/// トランスポートのループを、いちばん短い間隔で折り返し続ける状態: [`all_notes_sounding`] に、いちばん短いループ
+/// (曲の頭から [`LOOPING_END_BEATS`] 拍) を入れたもの。折り返すたびに、ブロックを切り、すべてのトラックでクリップの頭を動かす
+/// (発音は離さず、鳴らし直しもしない)。
 ///
 /// # Errors
 ///
@@ -492,6 +494,24 @@ pub fn all_notes_looping() -> Result<Session, BuildError> {
 /// 値の範囲が変わって、この状態がコマンドでは作れなくなったとき。
 pub fn all_notes_looping_fast() -> Result<Session, BuildError> {
     session(all_notes_looping()?, &[Command::TempoSet { bpm: 300.0 }])
+}
+
+/// 待っていた起動が、すべてのトラックで同じフレームに起きる状態: [`all_notes_sounding`] を鳴らしながら、同じシーンを次の拍で
+/// 起動し直す。そのフレームで、押さえている発音をすべて離し、すべてのトラックで上限の数のノートを頭から鳴らす。
+///
+/// # Errors
+///
+/// 値の範囲が変わって、この状態がコマンドでは作れなくなったとき。
+pub fn all_tracks_launched() -> Result<Session, BuildError> {
+    session(
+        all_notes_sounding()?,
+        &[
+            Command::LaunchSetQuantize {
+                quantize: LaunchQuantize::Quarter,
+            },
+            Command::SceneLaunch { scene: 1.into() },
+        ],
+    )
 }
 
 /// ノートが始まるまでの拍 ([`all_notes_waiting`])。

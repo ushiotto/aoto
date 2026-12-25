@@ -4,7 +4,7 @@ import { beforeEach, expect, test, vi } from "vitest";
 import * as api from "../api";
 import { App } from "../App";
 import { answering, external, live, NEXT_DOC, reads, renderApp, requests, seen, sent, serve } from "./appHarness";
-import { clip, playing, project, track, view } from "./fixtures";
+import { clip, playing, project, track, view, playhead, slotState } from "./fixtures";
 
 vi.mock(import("../api"));
 
@@ -41,7 +41,7 @@ test("marks the playing clip and shows the file name with its unsaved mark", asy
   serve(
     view({
       project: project({ tracks: [bass] }),
-      runtime: playing(bass.id, 50),
+      ...playing(bass.id, 50),
       path: "/Users/me/my song.aoto",
       dirty: true,
     }),
@@ -68,17 +68,75 @@ test("clicking a clip launches it, opens it in the piano roll and shows the CLI 
 
 test("clicking an empty slot stops a playing track", async () => {
   const bass = track({ clips: [clip(), null] });
-  serve(view({ project: project({ tracks: [bass] }), runtime: playing(bass.id, 50) }));
+  serve(view({ project: project({ tracks: [bass] }), ...playing(bass.id, 50) }));
   const user = await renderApp();
   await user.click(screen.getByRole("button", { name: "Bass シーン2 空" }));
   expect(requests()).toEqual([{ op: "dispatch", command: { type: "track_stop", track: { id: 10 } }, ...seen() }]);
 });
 
-test("clicking an empty slot of a stopped track creates a clip there", async () => {
+test("a slot shows whether its clip waits, plays or is about to stop, and moves only with the song", async () => {
+  const bass = track({ clips: [clip({ name: "Riff" }), clip({ id: 51, name: "Fill" })] });
+  const slots = [slotState(10, 50, "stopping"), slotState(10, 51, "queued")];
+  serve(view({ project: project({ tracks: [bass] }), playhead: playhead({ rolling: true, slots }) }));
+  await renderApp();
+  const riff = screen.getByRole("button", { name: "Bass シーン1 Riff" });
+  const fill = screen.getByRole("button", { name: "Bass シーン2 Fill" });
+  expect([riff.className, fill.className]).toEqual(["clip stopping moving", "clip queued moving"]);
+  expect([riff.title, fill.title]).toEqual([
+    "Riff — 次の境界で止まる — クリックで起動して開く",
+    "Fill — 次の境界で始まる — クリックで起動して開く",
+  ]);
+});
+
+test("clicking an empty slot of a track that already waits to stop stops it now", async () => {
+  const bass = track({ clips: [clip(), null] });
+  const slots = [slotState(10, 50, "stopping")];
+  serve(view({ project: project({ tracks: [bass] }), playhead: playhead({ slots }) }));
   const user = await renderApp();
-  await user.click(screen.getByRole("button", { name: "Drums シーン2 空" }));
-  expect(sent()).toEqual({ type: "clip_set", track: { id: 11 }, scene: { id: 2 }, name: "Clip 2" });
+  await user.click(screen.getByRole("button", { name: "Bass シーン2 空" }));
+  expect(sent()).toEqual({ type: "track_stop_now", track: { id: 10 } });
+});
+
+const CREATED = { type: "clip_set", track: { id: 11 }, scene: { id: 2 }, name: "Clip 2" };
+
+test("one press on an empty slot of an idle track does nothing; a double click creates a clip there", async () => {
+  const user = await renderApp();
+  const slot = screen.getByRole("button", { name: "Drums シーン2 空" });
+  await user.click(slot);
+  expect(requests()).toEqual([]);
+  // 選ぶとピアノロールが開け閉めされ、行がずれて、2 打めが隣のスロットに当たる。
+  expect(slot.className).toBe("clip empty");
+  expect(slot.title).toContain("ダブルクリック");
+  expect(slot.title).toContain("⇧⌘M");
+  // キーで押すのも、1 度押すのと同じ。
+  await user.keyboard("{Enter}{Enter} ");
+  expect(requests()).toEqual([]);
+  await user.dblClick(slot);
+  expect(sent()).toEqual(CREATED);
   expect(requests()).toHaveLength(1);
+  expect(slot.className).toBe("clip empty selected");
+});
+
+test("the key creates a clip in the selected empty slot", async () => {
+  const user = await renderApp();
+  screen.getByRole("main").focus();
+  // 左上から、右へ、下へ。
+  await user.keyboard("{ArrowDown}{ArrowRight}{ArrowDown}");
+  expect(screen.getByRole("button", { name: "Drums シーン2 空" }).className).toBe("clip empty selected");
+  await user.keyboard("{Meta>}{Shift>}m{/Shift}{/Meta}");
+  expect(sent()).toEqual(CREATED);
+  expect(requests()).toHaveLength(1);
+});
+
+test("hitting an empty slot again and again to stop a track never creates a clip, even once it is silent", async () => {
+  const bass = track({ clips: [clip(), null] });
+  serve(view({ project: project({ tracks: [bass] }), ...playing(bass.id, 50) }));
+  const user = await renderApp();
+  // 1 打めの答えで、もう止まっている (境界を待たない設定)。
+  answering(() => ({ playhead: playhead() }));
+  await user.tripleClick(screen.getByRole("button", { name: "Bass シーン2 空" }));
+  expect(requests()[0]).toMatchObject({ command: { type: "track_stop" } });
+  expect(JSON.stringify(requests())).not.toContain("clip_set");
 });
 
 test("scene buttons launch the whole scene", async () => {

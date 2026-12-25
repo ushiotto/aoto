@@ -29,6 +29,7 @@ mod v4_to_v5;
 mod v5_to_v6;
 mod v6_to_v7;
 mod v7_to_v8;
+mod v8_to_v9;
 
 use serde_json::Value;
 
@@ -71,6 +72,7 @@ pub const STEPS: &[Step] = &[
     v5_to_v6::STEP,
     v6_to_v7::STEP,
     v7_to_v8::STEP,
+    v8_to_v9::STEP,
 ];
 
 /// 版 `version` のペイロードを、いまの版まで上げる。

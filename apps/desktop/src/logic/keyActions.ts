@@ -4,7 +4,7 @@ import type { Action, Intent } from "./action";
 import type { Context, UiOp } from "./keyPress";
 import { clearClip } from "./rollDrag";
 import { STEP_BEATS } from "./rollMath";
-import { openClip, slotsOf, type Slot } from "./slots";
+import { createClip, openClip, slotsOf, type Slot } from "./slots";
 
 /** Delete (セッションのマス目): 選んでいるスロットのクリップを消す。 */
 export function deleteClip({ state }: Context): readonly Action[] {
@@ -12,6 +12,10 @@ export function deleteClip({ state }: Context): readonly Action[] {
   const open = openClip(state.view.project, state.selected);
   return open === null ? [] : [clearClip({ track: open.track.id, clip: open.clip.id })];
 }
+
+/** ⇧⌘M (セッションのマス目): 選んでいる空のスロットに、クリップを作る。トラックが鳴っていても、止めない。 */
+export const createSelected = ({ state }: Context): readonly Action[] =>
+  state.selected === null ? [] : [createClip(state.selected)];
 
 /** フォーカスのあるノートと、それが入っているクリップ (開いているクリップ)。 */
 function focusedNote(project: Project, selected: Slot | null, note: NoteId | null) {

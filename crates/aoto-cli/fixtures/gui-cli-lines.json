@@ -940,6 +940,80 @@
     "request": {
       "op": "dispatch",
       "command": {
+        "type": "track_stop_now",
+        "track": {
+          "id": 7
+        }
+      }
+    },
+    "line": "aoto --live track-stop-now id:7"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "launch_set_quantize",
+        "quantize": "two_bars"
+      }
+    },
+    "line": "aoto --live launch-set-quantize two_bars"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "launch_set_empty_slots",
+        "empty_slots": "leave"
+      }
+    },
+    "line": "aoto --live launch-set-empty-slots leave"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "clip_set_launch_mode",
+        "track": 1,
+        "scene": {
+          "clip": 9
+        },
+        "mode": "toggle"
+      }
+    },
+    "line": "aoto --live clip-set-launch-mode 1 clip:9 toggle"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "clip_set_launch_quantize",
+        "track": {
+          "id": 7
+        },
+        "scene": {
+          "clip": 9
+        },
+        "quantize": "quarter"
+      }
+    },
+    "line": "aoto --live clip-set-launch-quantize id:7 clip:9 quarter"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "clip_set_launch_quantize",
+        "track": 1,
+        "scene": 2,
+        "quantize": null
+      }
+    },
+    "line": "aoto --live clip-set-launch-quantize 1 2"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
         "type": "time_signature_set",
         "numerator": 7,
         "denominator": 8
@@ -2004,6 +2078,92 @@
       "expected_revision": 12
     },
     "line": "aoto --live redo --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "track_stop_now",
+        "track": {
+          "id": 7
+        }
+      },
+      "expected_document": "9f3c2a1b00e4d571.2",
+      "expected_revision": 12
+    },
+    "line": "aoto --live track-stop-now id:7 --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "launch_set_quantize",
+        "quantize": "two_bars"
+      },
+      "expected_document": "9f3c2a1b00e4d571.2",
+      "expected_revision": 12
+    },
+    "line": "aoto --live launch-set-quantize two_bars --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "launch_set_empty_slots",
+        "empty_slots": "leave"
+      },
+      "expected_document": "9f3c2a1b00e4d571.2",
+      "expected_revision": 12
+    },
+    "line": "aoto --live launch-set-empty-slots leave --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "clip_set_launch_mode",
+        "track": 1,
+        "scene": {
+          "clip": 9
+        },
+        "mode": "toggle"
+      },
+      "expected_document": "9f3c2a1b00e4d571.2",
+      "expected_revision": 12
+    },
+    "line": "aoto --live clip-set-launch-mode 1 clip:9 toggle --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "clip_set_launch_quantize",
+        "track": {
+          "id": 7
+        },
+        "scene": {
+          "clip": 9
+        },
+        "quantize": "quarter"
+      },
+      "expected_document": "9f3c2a1b00e4d571.2",
+      "expected_revision": 12
+    },
+    "line": "aoto --live clip-set-launch-quantize id:7 clip:9 quarter --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "clip_set_launch_quantize",
+        "track": 1,
+        "scene": 2,
+        "quantize": null
+      },
+      "expected_document": "9f3c2a1b00e4d571.2",
+      "expected_revision": 12
+    },
+    "line": "aoto --live clip-set-launch-quantize 1 2 --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12"
   },
   {
     "request": {

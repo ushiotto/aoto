@@ -1463,6 +1463,9 @@ mod tests {
         assert_eq!(of(&["--clip", "1", "1", "--clip", "1", "2"]), scene_2);
         assert_eq!(of(&["--clip", "1", "2", "--clip", "1", "1"]), bass_a);
         assert_eq!(std::fs::read(&project).expect("project"), saved);
+        // toggle のクリップも、シーンと同じものを指しても、止まらずに鳴る。
+        run(&file(&["clip-set-launch-mode", "1", "1", "toggle"])).expect("toggle");
+        assert_eq!(of(&["--scene", "1", "--clip", "1", "1"]), scene_1);
 
         // 起動中のアプリ (シーン 1 を再生中) に対して。
         session
