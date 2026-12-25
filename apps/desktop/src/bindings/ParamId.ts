@@ -6,4 +6,4 @@
  * 足したら、[`ParamId::descriptor`] と [`DeviceKind::params`]、デバイスの値の読み書き
  * ([`crate::DeviceSettings::get`]) に書くまでコンパイルが通らない。
  */
-export type ParamId = "instrument" | "drive_db" | "distortion" | "crush_bits" | "crush_rate_hz" | "filter" | "cutoff_hz" | "resonance" | "gain_db";
+export type ParamId = "instrument" | "drive_db" | "distortion" | "crush_bits" | "crush_rate_hz" | "filter" | "cutoff_hz" | "resonance" | "gain_db" | "eq_low_cut" | "eq_low_cut_hz" | "eq_low_cut_q" | "eq_low_shelf" | "eq_low_shelf_hz" | "eq_low_shelf_db" | "eq_low_shelf_q" | "eq_bell1" | "eq_bell1_hz" | "eq_bell1_db" | "eq_bell1_q" | "eq_bell2" | "eq_bell2_hz" | "eq_bell2_db" | "eq_bell2_q" | "eq_high_shelf" | "eq_high_shelf_hz" | "eq_high_shelf_db" | "eq_high_shelf_q" | "eq_high_cut" | "eq_high_cut_hz" | "eq_high_cut_q" | "sat_shape" | "sat_drive_db" | "sat_output_db" | "sat_mix";

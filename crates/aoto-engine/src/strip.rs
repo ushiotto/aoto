@@ -23,7 +23,8 @@
 //!
 //! # 動かしたとき
 //!
-//! 音量は dB、パンは位置、門 (聞こえるか) は 0 と 1 のあいだを、どれも [`crate::chain::RAMP_SECONDS`] かけてまっすぐ動く。
+//! 音量は dB、パンは位置、門 (聞こえるか) は 0 と 1 のあいだを、まっすぐ動く。かかる時間は、
+//! 音量とパンが表 ([`aoto_core::MixDescriptor::smoothing`])、門が [`GATE`] (どれも 5 ms)。
 //! 値は 1 フレームずつ進むので、ブロックの切り方によらない。
 //!
 //! 門が閉じているトラック (ミュート、ほかのトラックのソロ) も、発音とエフェクトは止めない: 開いたとき、
@@ -31,7 +32,17 @@
 //!
 //! 鳴っていなかったトラックの値は、向かう途中なしで効く (鳴り始めが、前の値から滑ってこない)。
 
+use aoto_core::{MixParam, SampleRate, Smoothing};
+
 use crate::chain::{db_to_gain, Frame, Smoothed};
+
+/// 門 (ミュートとソロ) が開く・閉じるのにかかる時間。
+const GATE: Smoothing = Smoothing::Ramp { ms: 5 };
+
+/// `param` が動くのにかかるフレーム数。
+fn frames(param: MixParam, rate: SampleRate) -> u32 {
+    param.descriptor().smoothing.frames(rate)
+}
 
 /// 計画の中のストリップ (エンジンが向かう目標値)。
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -75,13 +86,13 @@ impl Strip {
     }
 
     /// ブロックの先頭で、値を `plan` へ向かわせる。同じ目標を何度言っても、1 度と同じ。
-    pub(crate) fn settle(&mut self, plan: &StripPlan, ramp_frames: u32) {
-        let frames = if self.live { ramp_frames } else { 0 };
+    pub(crate) fn settle(&mut self, plan: &StripPlan, rate: SampleRate) {
         let gate = if plan.audible { 1.0 } else { 0.0 };
         if self.live {
-            self.volume_db.aim(plan.volume_db, frames);
-            self.pan.aim(plan.pan, frames);
-            self.gate.aim(gate, frames);
+            self.volume_db
+                .aim(plan.volume_db, frames(MixParam::VolumeDb, rate));
+            self.pan.aim(plan.pan, frames(MixParam::Pan, rate));
+            self.gate.aim(gate, GATE.frames(rate));
         } else {
             self.volume_db.snap(plan.volume_db);
             self.pan.snap(plan.pan);
@@ -148,9 +159,13 @@ impl Master {
 
     /// 計画が替わったブロックの先頭で、値を `volume_db` へ向かわせる。`silent` なら (鳴っているものがない)、
     /// 新しい値は、向かう途中なしで効く。同じ目標を何度言っても、1 度と同じ。
-    pub(crate) fn settle(&mut self, volume_db: f32, ramp_frames: u32, silent: bool) {
+    pub(crate) fn settle(&mut self, volume_db: f32, rate: SampleRate, silent: bool) {
         if self.live {
-            let frames = if silent { 0 } else { ramp_frames };
+            let frames = if silent {
+                0
+            } else {
+                frames(MixParam::VolumeDb, rate)
+            };
             self.volume_db.aim(volume_db, frames);
         } else {
             self.volume_db.snap(volume_db);
@@ -188,7 +203,8 @@ fn attenuate(frame: &mut [f32; 2], gain: f64) {
 mod tests {
     use super::*;
 
-    const RAMP: u32 = 240;
+    /// 5 ms が 240 フレームになるレート。
+    const RATE: SampleRate = SampleRate::clamped(48_000);
 
     fn plan(volume_db: f32, pan: f32, audible: bool) -> StripPlan {
         StripPlan {
@@ -202,7 +218,7 @@ mod tests {
     fn gains(strip: &mut Strip, plan: &StripPlan, sizes: &[usize]) -> Vec<Frame> {
         let mut heard = Vec::new();
         for size in sizes {
-            strip.settle(plan, RAMP);
+            strip.settle(plan, RATE);
             let mut block = vec![[1.0; 2]; *size];
             strip.process(&mut block);
             heard.extend(block);
@@ -233,7 +249,7 @@ mod tests {
     #[test]
     fn a_stereo_source_is_balanced_without_moving_one_side_into_the_other() {
         let mut strip = Strip::FREE;
-        strip.settle(&plan(0.0, 1.0, true), RAMP);
+        strip.settle(&plan(0.0, 1.0, true), RATE);
         let mut block = [[0.5, 0.25]];
         strip.process(&mut block);
         assert_eq!(block, [[0.0, 0.25]]);
@@ -280,12 +296,12 @@ mod tests {
     #[test]
     fn the_master_scales_without_a_ceiling_and_leaves_zero_db_alone() {
         let mut master = Master::FREE;
-        master.settle(0.0, RAMP, false);
+        master.settle(0.0, RATE, false);
         let mut sum = [3.5f32, -7.25, 1e-3, f32::MIN_POSITIVE];
         master.process(&mut sum);
         assert_eq!(sum, [3.5, -7.25, 1e-3, f32::MIN_POSITIVE]);
         master.clear();
-        master.settle(6.0, RAMP, false);
+        master.settle(6.0, RATE, false);
         master.process(&mut sum);
         assert!((f64::from(sum[0]) - 3.5 * db_to_gain(6.0)).abs() < 1e-6);
         assert!(sum[1] < -14.0);
@@ -295,10 +311,10 @@ mod tests {
     fn the_master_ramps_the_same_way_however_the_blocks_are_cut() {
         let run = |sizes: &[usize]| {
             let mut master = Master::FREE;
-            master.settle(0.0, RAMP, false);
+            master.settle(0.0, RATE, false);
             let mut heard = Vec::new();
             for size in sizes {
-                master.settle(-6.0, RAMP, false);
+                master.settle(-6.0, RATE, false);
                 let mut block = vec![1.0f32; size * 2];
                 master.process(&mut block);
                 heard.extend(block);

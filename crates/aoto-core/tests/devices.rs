@@ -27,6 +27,24 @@ fn one_track() -> Session {
     session
 }
 
+/// 1 トラックだけのセッションと、その中の `kind` のデバイスの番号。新しいトラックにない種類なら、末尾に挿す。
+fn one_track_with(kind: DeviceKind) -> (Session, usize) {
+    let mut session = one_track();
+    if !LEGACY_CHAIN.contains(&kind) {
+        session
+            .dispatch(&Command::DeviceInsert {
+                track: 1.into(),
+                position: LEGACY_CHAIN.len() + 1,
+                kind,
+            })
+            .expect("insert");
+    }
+    let index = devices(&session)
+        .iter()
+        .position(|device| device.kind() == kind);
+    (session, index.expect("the device") + 1)
+}
+
 fn devices(session: &Session) -> &[Device] {
     &session.project().tracks[0].devices
 }
@@ -161,11 +179,7 @@ fn a_new_track_holds_the_devices_in_the_order_the_engine_used_to_apply_them() {
 #[test]
 fn every_parameter_accepts_its_range_and_refuses_everything_else_without_changing_anything() {
     for param in ParamId::all() {
-        let mut session = one_track();
-        let home = 1 + LEGACY_CHAIN
-            .iter()
-            .position(|kind| *kind == param.device())
-            .expect("home");
+        let (mut session, home) = one_track_with(param.device());
         let descriptor = param.descriptor();
         let allowed = descriptor.allowed();
         let accept = |session: &mut Session, value: ParamValue| {
@@ -219,7 +233,7 @@ fn every_parameter_accepts_its_range_and_refuses_everything_else_without_changin
                         })
                     );
                 }
-                let between = min + 0.5;
+                let between = min + if integer { 0.5 } else { (max - min) / 2.0 };
                 if integer {
                     let error = refused(&mut session, &set(home, param, between.into()));
                     assert!(
@@ -255,6 +269,7 @@ fn every_parameter_accepts_its_range_and_refuses_everything_else_without_changin
                     })
                     .flatten()
                     .copied()
+                    .filter(|value| !choices.contains(value))
                     .chain([ParamValue::Number(0.0), ParamValue::Number(1.0)]);
                 for value in others {
                     let error = refused(&mut session, &set(home, param, value));
@@ -270,7 +285,8 @@ fn every_parameter_accepts_its_range_and_refuses_everything_else_without_changin
             }
         }
         // そのデバイスにないパラメータは、値がよくても断る。
-        for (index, kind) in LEGACY_CHAIN.iter().enumerate() {
+        let kinds: Vec<_> = devices(&session).iter().map(Device::kind).collect();
+        for (index, kind) in kinds.iter().enumerate() {
             if *kind == param.device() {
                 continue;
             }
@@ -284,6 +300,74 @@ fn every_parameter_accepts_its_range_and_refuses_everything_else_without_changin
             );
         }
     }
+}
+
+/// 値が動く時間も、表に書いてある。これまでの値は 5 ms のまま (変えると、鳴らしながら動かした音が変わる)。
+/// 時間は、サンプルレートからフレーム数に直す (端数は切り捨て)。
+#[test]
+fn every_parameter_says_how_long_a_change_takes() {
+    use aoto_core::{MixParam, SampleRate, Smoothing};
+    let five = Smoothing::Ramp { ms: 5 };
+    for param in [ParamId::GainDb, ParamId::CutoffHz, ParamId::Resonance] {
+        assert_eq!(param.descriptor().smoothing, five, "{param}");
+    }
+    for param in [
+        ParamId::Instrument,
+        ParamId::DriveDb,
+        ParamId::Distortion,
+        ParamId::CrushBits,
+        ParamId::CrushRateHz,
+        ParamId::Filter,
+    ] {
+        assert_eq!(param.descriptor().smoothing, Smoothing::Step, "{param}");
+    }
+    for param in MixParam::ALL {
+        assert_eq!(param.descriptor().smoothing, five, "{param}");
+    }
+    // EQ はどれも 10 ms、サチュレーターは 5 ms。
+    for param in DeviceKind::Eq.params() {
+        let expected = Smoothing::Ramp { ms: 10 };
+        assert_eq!(param.descriptor().smoothing, expected, "{param}");
+    }
+    for param in DeviceKind::Saturator.params() {
+        assert_eq!(param.descriptor().smoothing, five, "{param}");
+    }
+    let frames = |smoothing: Smoothing, hz| smoothing.frames(SampleRate::clamped(hz));
+    assert_eq!(frames(five, 48_000), 240);
+    assert_eq!(frames(five, 44_100), 220);
+    assert_eq!(frames(Smoothing::Ramp { ms: 10 }, 44_100), 441);
+    assert_eq!(frames(Smoothing::Step, 48_000), 0);
+    // 動かしている途中の値がある (数か、スイッチ) パラメータだけが、時間をかけて動く。歪みの形は、前と後の形を混ぜて動く。
+    for param in ParamId::all() {
+        let descriptor = param.descriptor();
+        if let Smoothing::Ramp { ms } = descriptor.smoothing {
+            assert!((1..=50).contains(&ms), "{param}: {ms} ms");
+            let blended = param == ParamId::SatShape;
+            assert!(blended || descriptor.default.level().is_some(), "{param}");
+        }
+    }
+}
+
+/// 挿したての EQ は、どの値を見ても音を変えない: カットは切、ほかのバンドは 0 dB。
+#[test]
+fn a_new_equalizer_is_flat_and_every_band_has_a_switch_a_frequency_and_a_q() {
+    use aoto_core::BandSwitch;
+    let settings = DeviceSettings::default_of(DeviceKind::Eq);
+    let value = |param| settings.get(param).expect("an EQ parameter");
+    for (switch, gain) in [
+        (ParamId::EqLowCut, None),
+        (ParamId::EqLowShelf, Some(ParamId::EqLowShelfDb)),
+        (ParamId::EqBell1, Some(ParamId::EqBell1Db)),
+        (ParamId::EqBell2, Some(ParamId::EqBell2Db)),
+        (ParamId::EqHighShelf, Some(ParamId::EqHighShelfDb)),
+        (ParamId::EqHighCut, None),
+    ] {
+        match gain {
+            Some(gain) => assert_eq!(value(gain), ParamValue::Number(0.0)),
+            None => assert_eq!(value(switch), BandSwitch::Disabled.into()),
+        }
+    }
+    assert_eq!(DeviceKind::Eq.params().len(), 6 * 3 + 4);
 }
 
 /// -0.0 は 0.0 として保存する (JSON を往復すると符号が変わりうる)。

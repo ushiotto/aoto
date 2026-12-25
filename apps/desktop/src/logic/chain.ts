@@ -34,6 +34,10 @@ export function chainOf(track: Track): Chain {
       case "gain":
         chain.gain ??= device;
         break;
+      // EQ とサチュレーターは、まだ帯に出ない (CLI の device-insert / device-set-param で足して動かす)。
+      case "eq":
+      case "saturator":
+        break;
       default:
         device satisfies never;
     }

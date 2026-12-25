@@ -3,4 +3,4 @@
 /**
  * デバイスの種類。
  */
-export type DeviceKind = "instrument" | "drive" | "crush" | "filter" | "gain";
+export type DeviceKind = "instrument" | "drive" | "crush" | "filter" | "gain" | "eq" | "saturator";

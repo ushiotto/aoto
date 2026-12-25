@@ -9,7 +9,7 @@
 
 #![cfg(test)]
 
-use aoto_core::{Command, DeviceKind, ParamId, ParamValue, Range, Session};
+use aoto_core::{Command, ParamId, ParamValue, Range, Session};
 use aoto_file::format::{decode, encode, migrate};
 use aoto_file::CURRENT_VERSION;
 use serde_json::{json, Value};
@@ -49,14 +49,23 @@ fn every_parameter_survives_set_undo_redo_save_and_open_byte_for_byte() {
     let mut checked = 0;
     for param in ParamId::all() {
         let mut session = Session::demo();
-        // デモの 2 番めのトラックの、そのパラメータを持つデバイス。
+        if !aoto_core::LEGACY_CHAIN.contains(&param.device()) {
+            session
+                .dispatch(&Command::DeviceInsert {
+                    track: 2.into(),
+                    position: 3,
+                    kind: param.device(),
+                })
+                .expect("insert");
+        }
+        // 2 番めのトラックの、そのパラメータを持つデバイス。
         let (index, device) = session.project().tracks[1]
             .devices
             .iter()
             .enumerate()
             .find(|(_, device)| device.kind() == param.device())
             .map(|(index, device)| (index, *device))
-            .expect("the demo holds every kind of device");
+            .expect("the track holds the device");
         let before = device.settings.get(param).expect("its own parameter");
         let [value, next] = two_other_values(param, before);
         let set = |value| Command::DeviceSetParam {
@@ -127,7 +136,7 @@ fn every_parameter_survives_set_undo_redo_save_and_open_byte_for_byte() {
         checked += 1;
     }
     assert_eq!(checked, ParamId::all().count());
-    assert!(checked >= 9);
+    assert!(checked >= 35);
 }
 
 /// 版 4 のトラックの設定値 (名前と、音作りの 9 項目)。
@@ -215,7 +224,10 @@ fn a_version_4_track_becomes_a_chain_in_the_order_the_engine_applied_its_fields(
     );
     assert_eq!(payload["next_id"], 7);
     assert_eq!(payload["revision"], 3);
-    let kinds: Vec<&str> = DeviceKind::ALL.iter().map(|kind| kind.name()).collect();
+    let kinds: Vec<&str> = aoto_core::LEGACY_CHAIN
+        .iter()
+        .map(|kind| kind.name())
+        .collect();
     assert_eq!(kinds, ["instrument", "drive", "crush", "filter", "gain"]);
 
     let history = &payload["history"];
@@ -355,7 +367,8 @@ fn a_version_4_history_is_checked_as_version_4_before_it_is_rewritten() {
     let mut relabelled: Value = serde_json::from_str(&current).expect("json");
     assert_eq!(relabelled["version"], CURRENT_VERSION);
     decode(&relabelled.to_string()).expect("the file loads as its own version");
-    for version in 1..CURRENT_VERSION {
+    // 版 7 は入れない: 新しい種類のデバイスがなければ、版 7 と版 8 の中身は同じ形 (`tests/new_kinds.rs`)。
+    for version in 1..7 {
         relabelled["version"] = json!(version);
         let error = decode(&relabelled.to_string())
             .expect_err("a current payload under an older version")

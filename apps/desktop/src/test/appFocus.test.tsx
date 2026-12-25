@@ -72,7 +72,10 @@ test("a dialog that opens in the middle of a drag ends the drag: nothing is sent
   askToClose();
   await dialog();
   expect(target.className).toBe("note");
-  expect(releasePointerCapture).toHaveBeenCalledWith(7);
+  // 放すのは、描かれたあとに走る effect。
+  await vi.waitFor(() => {
+    expect(releasePointerCapture).toHaveBeenCalledWith(7);
+  });
   fireEvent.pointerUp(target, { pointerId: 7, clientX: 65, clientY: 20 });
   expect(requests()).toHaveLength(before);
 });
