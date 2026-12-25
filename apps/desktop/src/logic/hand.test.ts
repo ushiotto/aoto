@@ -168,6 +168,14 @@ test("a device that goes away, or another document, takes its values with it", (
   expect(state.hand).toMatchObject({ drag: null, edits: [] });
 });
 
+test("another document ends everything, even at the same revision and with the same values", () => {
+  const { on, press, move, state } = stage();
+  press("a", DRIVE);
+  move("a", 0.25);
+  on({ kind: "foreign", view: at(1, drive(0), { document: "00000000000000a1.1", sequence: "2" }) });
+  expect(state.hand).toMatchObject({ drag: null, edits: [] });
+});
+
 test("a value set while the same dial is held wins, and ends the drag; another dial does not", () => {
   const { on, press, move, shown, state } = stage();
   press("a", DRIVE);
