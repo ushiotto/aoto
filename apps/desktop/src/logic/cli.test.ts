@@ -75,6 +75,14 @@ const EXAMPLES: Request[] = [
   { op: "open", path: '/Users/me/my song\'s "final" mix.aoto' },
   { op: "save", path: null },
   { op: "save", path: "/tmp/-draft/ベース.aoto" },
+  // 保存ダイアログで選んだ場所は、そこにファイルがあっても置き換える (ダイアログが確かめている)。
+  { op: "save", path: "/Users/me/song.aoto", overwrite: true },
+  { op: "save", path: "/tmp/-draft/ベース.aoto", overwrite: true },
+  { op: "save", path: null, overwrite: true },
+  // 前の起動が残した、保存していない作業 (CLI だけ。画面の外から来たものを、画面の下に出す)。
+  { op: "recover", journal: "9f3c2a1b00e4d571.2" },
+  { op: "recover", journal: "9f3c2a1b00e4d571.2", force: true },
+  { op: "recovery_discard", journal: "9f3c2a1b00e4d571.2" },
   ...COMMANDS.map((command): Request => ({ op: "dispatch", command })),
   {
     op: "dispatch",

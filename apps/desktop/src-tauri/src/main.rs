@@ -7,8 +7,10 @@ mod audio;
 mod tests;
 
 use std::io::Write;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::{Mutex, MutexGuard};
+use std::time::Duration;
 
 use aoto_app::App;
 use aoto_core::Session;
@@ -22,9 +24,16 @@ struct AppState {
 impl AppState {
     /// `session` を開いた状態から始める。音声スレッドへ渡すのは、ここで `App` につなぐ `feed` の 1 か所だけ:
     /// 変更が通るたびに、世代・プロジェクト・再生の状態を 1 つの計画にまとめて送る。
-    fn starting_from(session: Session, mut feed: audio::Feed) -> Self {
+    ///
+    /// `recovery` は、保存していない編集を書き留めるフォルダ (`App::with_recovery`)。なければ、書き留めない。
+    fn starting_from(session: Session, mut feed: audio::Feed, recovery: Option<&Path>) -> Self {
+        let publish = move |document: &aoto_app::Document| feed.publish(document);
+        let app = match recovery {
+            Some(recovery) => App::with_recovery(session, recovery, publish),
+            None => App::new(session, publish),
+        };
         Self {
-            app: Mutex::new(App::new(session, move |document| feed.publish(document))),
+            app: Mutex::new(app),
         }
     }
 
@@ -34,6 +43,46 @@ impl AppState {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
+}
+
+/// 復旧用の記録に足した編集を、ディスクへ書き出す間隔。編集が続かないあいだに電源が切れても、
+/// 失われるのは、この時間ぶんまで (編集が続くあいだは、`aoto_app::SYNC_EVERY` 個ごとにも書き出す)。
+const JOURNAL_FLUSH_INTERVAL: Duration = Duration::from_secs(2);
+
+/// 復旧用の記録を置くフォルダ: アプリの状態を置く場所の下 (プロジェクトファイルの隣ではない)。
+/// `AOTO_RECOVERY` で上書きできる。決められなければ (`HOME` がない)、記録なしで動く。
+fn recovery_dir() -> Option<PathBuf> {
+    std::env::var_os("AOTO_RECOVERY")
+        .map(PathBuf::from)
+        .or_else(|| {
+            let home = PathBuf::from(std::env::var_os("HOME")?);
+            Some(home.join("Library/Application Support/dev.aoto.app/recovery"))
+        })
+}
+
+/// 復旧用の記録を、決まった間隔でディスクへ書き出し続ける。記録が働かなくなったら (働き始めたら)、1 度だけ知らせる。
+fn keep_the_journal_flushed(handle: tauri::AppHandle) {
+    std::thread::spawn(move || {
+        let mut told: Option<String> = None;
+        loop {
+            let fault = {
+                let state = handle.state::<AppState>();
+                let mut app = state.app();
+                app.flush();
+                app.recovery_fault().map(str::to_owned)
+            };
+            if fault != told {
+                match &fault {
+                    Some(fault) => report(format_args!(
+                        "unsaved work is not being journalled: {fault}"
+                    )),
+                    None => report(format_args!("unsaved work is journalled again")),
+                }
+                told = fault;
+            }
+            std::thread::sleep(JOURNAL_FLUSH_INTERVAL);
+        }
+    });
 }
 
 /// GUI からも CLI からも、すべての操作は必ずここを通る。
@@ -91,7 +140,7 @@ fn main() -> ExitCode {
     // 文書を開いてから、デバイスを開く (待たない)。最初の計画は仮のレートで作り、デバイスのレートが
     // 分かったときに違っていれば、音声用スレッドがいまの文書を送り直させる。
     let (feed, output) = audio::feed();
-    let state = AppState::starting_from(Session::demo(), feed);
+    let state = AppState::starting_from(Session::demo(), feed, recovery_dir().as_deref());
 
     let result = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
@@ -101,6 +150,7 @@ fn main() -> ExitCode {
             audio::start(output, move || {
                 handle.state::<AppState>().app().republish();
             });
+            keep_the_journal_flushed(app.handle().clone());
             // アプリが終わるまで待ち受ける。
             app.manage(serve_cli(app.handle().clone()));
             Ok(())

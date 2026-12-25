@@ -165,6 +165,7 @@ export async function fileRequestFor(
     return path === null ? null : { op: "open", path };
   }
   if (action === "save" && current.path !== null) return { op: "save", path: null };
+  // 保存ダイアログは、選んだ場所にファイルがあれば、置き換えてよいかを確かめている。だから「それでも上書きする」で送る。
   const path = await prompts.pickFileToSave(current.path);
-  return path === null ? null : { op: "save", path };
+  return path === null ? null : { op: "save", path, overwrite: true };
 }

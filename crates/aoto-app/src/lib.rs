@@ -327,11 +327,9 @@ impl App {
                 .path()
                 .map(|path| path.to_string_lossy().into_owned()),
             dirty: self.document.dirty(),
-            recovery: self
-                .recovery
-                .as_ref()
-                .map(|recovery| recovery.recoverable(self.document.path()))
-                .unwrap_or_default(),
+            recovery: self.recovery.as_ref().map_or_else(Vec::new, |recovery| {
+                recovery.recoverable(self.document.path())
+            }),
         }
     }
 

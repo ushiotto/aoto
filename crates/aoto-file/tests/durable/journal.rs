@@ -250,7 +250,7 @@ fn a_journal_that_is_damaged_or_cannot_be_replayed_is_refused_not_guessed() {
             whole.replace("\"version\":1,", "\"version\":2,"),
             "version 2",
         ),
-        (whole[..40].to_owned(), "cut short"),
+        (whole.chars().take(40).collect(), "cut short"),
         ("not json\n{}\n".to_owned(), "expected"),
     ] {
         std::fs::write(&bad, content).expect("write");

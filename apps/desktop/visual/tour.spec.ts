@@ -34,7 +34,7 @@ for (const shot of SHOTS) {
     }
     if (shot.saveAs) {
       await page.getByRole("button", { name: "Save As", exact: true }).click();
-      const line = requestToCli({ op: "save", path: shot.path ?? null });
+      const line = requestToCli({ op: "save", path: shot.path ?? null, overwrite: true });
       await expect(status.getByText(`$ ${line}`, { exact: true })).toBeVisible();
     }
     if (shot.scrolled) {

@@ -54,14 +54,12 @@ impl Workspace {
     /// 復旧用の記録のフォルダにある、記録のファイルの名前。
     fn journals(&self) -> Vec<String> {
         let mut names: Vec<String> = std::fs::read_dir(self.recovery())
-            .map(|entries| {
-                entries
-                    .flatten()
-                    .map(|entry| entry.file_name().to_string_lossy().into_owned())
-                    .filter(|name| name.ends_with(".journal"))
-                    .collect()
-            })
-            .unwrap_or_default();
+            .into_iter()
+            .flatten()
+            .flatten()
+            .map(|entry| entry.file_name().to_string_lossy().into_owned())
+            .filter(|name| name.ends_with(".journal"))
+            .collect();
         names.sort();
         names
     }
@@ -79,6 +77,9 @@ impl Drop for Workspace {
         let _ = std::fs::remove_dir_all(&self.dir);
     }
 }
+
+/// 前の起動が残した作業が、1 つも並んでいないこと。
+const NONE: [Recoverable; 0] = [];
 
 fn tempo(bpm: f64) -> Request {
     Request::Dispatch {
@@ -349,7 +350,7 @@ fn unsaved_work_whose_file_has_changed_is_never_applied_silently() {
         journals,
         "断られた記録は、そのまま残る"
     );
-    assert_eq!(app.view().recovery, [found.clone()]);
+    assert_eq!(app.view().recovery, std::slice::from_ref(&found));
 
     // それでも取り戻すと言えば、取り戻せる。ファイルと同じ状態はどこにもないので、どこまで取り消しても「変更あり」。
     run(&mut app, &recover(&found, true));
@@ -417,8 +418,8 @@ fn unsaved_work_can_be_discarded_and_unknown_or_unreadable_work_is_refused() {
     let (document, sequence) = (app.document().clone(), app.view().sequence);
     let view = run(&mut app, &discard(damaged));
     assert_eq!((app.document(), view.sequence), (&document, sequence + 1));
-    assert_eq!(view.recovery, [found.clone()]);
-    assert!(run(&mut app, &discard(found)).recovery.is_empty());
+    assert_eq!(view.recovery, std::slice::from_ref(found));
+    assert_eq!(run(&mut app, &discard(found)).recovery, NONE);
     assert_eq!(workspace.journals(), Vec::<String>::new());
 }
 
@@ -452,7 +453,7 @@ fn saving_opening_and_starting_anew_drop_the_journal_of_the_work_they_end() {
     }
     // どれも、前の起動の作業としては残らない。
     drop(app);
-    assert!(workspace.app().view().recovery.is_empty());
+    assert_eq!(workspace.app().view().recovery, NONE);
 }
 
 #[test]
@@ -466,7 +467,7 @@ fn a_second_app_on_the_same_recovery_folder_runs_without_a_journal_and_touches_n
     let fault = second.recovery_fault().expect("no journal").to_owned();
     assert!(fault.contains("another aoto app"), "{fault}");
     // 生きているアプリの記録を、前の起動の作業として並べない。編集しても、記録を書かない。
-    assert!(second.view().recovery.is_empty());
+    assert_eq!(second.view().recovery, NONE);
     run(&mut second, &tempo(99.0));
     assert_eq!(workspace.journals(), journals);
     // 先のアプリが終われば、次の起動はフォルダを使える。

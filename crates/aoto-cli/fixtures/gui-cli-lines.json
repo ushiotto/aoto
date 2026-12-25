@@ -41,6 +41,52 @@
   },
   {
     "request": {
+      "op": "save",
+      "path": "/Users/me/song.aoto",
+      "overwrite": true
+    },
+    "line": "aoto --live save --overwrite /Users/me/song.aoto"
+  },
+  {
+    "request": {
+      "op": "save",
+      "path": "/tmp/-draft/ベース.aoto",
+      "overwrite": true
+    },
+    "line": "aoto --live save --overwrite '/tmp/-draft/ベース.aoto'"
+  },
+  {
+    "request": {
+      "op": "save",
+      "path": null,
+      "overwrite": true
+    },
+    "line": "aoto --live save --overwrite"
+  },
+  {
+    "request": {
+      "op": "recover",
+      "journal": "9f3c2a1b00e4d571.2"
+    },
+    "line": "aoto --live recover 9f3c2a1b00e4d571.2"
+  },
+  {
+    "request": {
+      "op": "recover",
+      "journal": "9f3c2a1b00e4d571.2",
+      "force": true
+    },
+    "line": "aoto --live recover --force 9f3c2a1b00e4d571.2"
+  },
+  {
+    "request": {
+      "op": "recovery_discard",
+      "journal": "9f3c2a1b00e4d571.2"
+    },
+    "line": "aoto --live recovery-discard 9f3c2a1b00e4d571.2"
+  },
+  {
+    "request": {
       "op": "dispatch",
       "command": {
         "type": "track_add",

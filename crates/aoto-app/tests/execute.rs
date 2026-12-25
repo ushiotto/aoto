@@ -250,9 +250,9 @@ impl Workspace {
 type Pending = Vec<(DocumentId, Option<Origin>)>;
 
 /// 手本から、記録を 1 つ取り除く。なければ `None`。
-fn take(pending: &mut Pending, journal: DocumentId) -> Option<Option<Origin>> {
+fn take(pending: &mut Pending, journal: DocumentId) -> Option<(DocumentId, Option<Origin>)> {
     let index = pending.iter().position(|(name, _)| *name == journal)?;
-    Some(pending.remove(index).1)
+    Some(pending.remove(index))
 }
 
 /// 記録を置くフォルダつきのアプリ (デモから始まる) と、音を鳴らす側に渡った文書を受け取る口。
@@ -304,15 +304,6 @@ fn save_to(path: &Path) -> Request {
     Request::Save {
         path: Some(path.to_owned()),
         overwrite: false,
-        expected: Expected::NOTHING,
-    }
-}
-
-/// それでも上書きする保存。`path` がなければ、開いているファイルに。
-fn overwrite(path: Option<&Path>) -> Request {
-    Request::Save {
-        path: path.map(Path::to_owned),
-        overwrite: true,
         expected: Expected::NOTHING,
     }
 }
@@ -1334,7 +1325,7 @@ proptest! {
                 }
                 Request::Recover { journal, .. } => {
                     // 記録の状態が、いまの文書になる: 落ちる直前の状態そのもの (履歴も)。再生は止まり、世代が進む。
-                    let origin = take(&mut pending, *journal).flatten().expect("読める記録");
+                    let origin = take(&mut pending, *journal).and_then(|taken| taken.1).expect("読める記録");
                     prop_assert_eq!(saved_form(session), saved_form(&recovered));
                     prop_assert_eq!(session.runtime(), &Runtime::default());
                     prop_assert_eq!(

@@ -22,7 +22,7 @@ static ALLOCATOR: AllocDisabler = AllocDisabler;
 /// 起動直後と同じ状態 (`main` が作るもの) と、音声スレッドが計画を受け取る口。デバイスは開かない。
 fn state() -> (AppState, audio::Output) {
     let (feed, output) = audio::feed();
-    (AppState::starting_from(Session::demo(), feed), output)
+    (AppState::starting_from(Session::demo(), feed, None), output)
 }
 
 fn dispatch(command: Command) -> Request {
@@ -104,6 +104,7 @@ fn saving_keeps_playing_and_opening_starts_silent() {
         &state,
         &Request::Save {
             path: Some(path.clone()),
+            overwrite: false,
             expected: Expected::NOTHING,
         },
     )
@@ -166,6 +167,7 @@ fn a_failed_open_or_save_reports_the_file_and_changes_nothing() {
         &state,
         &Request::Save {
             path: None,
+            overwrite: false,
             expected: Expected::NOTHING,
         },
     )

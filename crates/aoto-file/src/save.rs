@@ -32,6 +32,7 @@
 //! ファイルシステムに触る操作は [`Files`] を通る。ふだんは [`Disk`]。テストは、決めた操作の前後で失敗する・
 //! 止まる実装を渡して、どの段で止まっても上の約束が守られることを確かめる (`tests/durable.rs`)。
 
+use std::ffi::OsStr;
 use std::fs::File;
 use std::io::{Read, Seek, Write};
 use std::os::unix::fs::MetadataExt;
@@ -292,7 +293,7 @@ impl WriteLock {
                 .and_then(|prefix| Some(prefix.file_name()?.to_string_lossy().into_owned()))
                 .is_some_and(|prefix| {
                     note.temporary.starts_with(&format!("{prefix}."))
-                        && note.temporary.ends_with(".tmp")
+                        && Path::new(&note.temporary).extension() == Some(OsStr::new("tmp"))
                         && !note.temporary.contains('/')
                 });
             let left = target.with_file_name(&note.temporary);

@@ -837,7 +837,10 @@ mod tests {
             );
             let name = match &entry["request"]["command"]["type"] {
                 serde_json::Value::String(kind) => kind.replace('_', "-"),
-                _ => entry["request"]["op"].as_str().expect("op").to_owned(),
+                _ => entry["request"]["op"]
+                    .as_str()
+                    .expect("op")
+                    .replace('_', "-"),
             };
             seen.insert(name);
         }
@@ -855,7 +858,20 @@ mod tests {
 
     #[test]
     fn file_actions_need_the_running_app() {
-        assert_eq!(parse(&["save"]), Action::Save { path: None });
+        assert_eq!(
+            parse(&["save"]),
+            Action::Save {
+                path: None,
+                overwrite: false
+            }
+        );
+        assert_eq!(
+            parse(&["save", "--overwrite", "song.aoto"]),
+            Action::Save {
+                path: Some(PathBuf::from("song.aoto")),
+                overwrite: true
+            }
+        );
         assert_eq!(
             parse(&["open", "song.aoto"]),
             Action::Open {
@@ -1034,6 +1050,7 @@ mod tests {
                 path: Some(project.clone()),
                 document: DocumentId::named(b"mock"),
                 sequence: 0,
+                recovery: Vec::new(),
             },
         );
         let render = |is_live: bool, out: &Path| {
@@ -1165,6 +1182,7 @@ mod tests {
                 path: None,
                 document: DocumentId::named(b"mock"),
                 sequence: 0,
+                recovery: Vec::new(),
             },
         );
         let on_app = |selection: &[&str]| rendered(&live, &app.socket, selection);

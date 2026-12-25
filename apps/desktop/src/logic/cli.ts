@@ -38,11 +38,17 @@ const quote = (word: string) => (/^[\w.+\-/:]+$/u.test(word) ? word : `'${word.r
 
 /**
  * 起動中のアプリに対して実行する CLI の行。`-` で始まる引数がオプションと読まれないよう、その前に `--` を置く。
- * `options` (`--expected-revision 12` など) はサブコマンドの前に置く。
+ * `options` (`--expected-revision 12` など) はサブコマンドの前に、`flags` (`--overwrite` など) はすぐ後ろに置く。
  */
-function liveLine(subcommand: string, words: readonly string[], options: readonly string[] = []): string {
+function liveLine(
+  subcommand: string,
+  words: readonly string[],
+  options: readonly string[] = [],
+  flags: readonly string[] = [],
+): string {
   const separator = words.some((word) => word.startsWith("-")) ? ["--"] : [];
-  return ["aoto", "--live", ...options, subcommand, ...separator, ...words.map((word) => quote(word))].join(" ");
+  const line = ["aoto", "--live", ...options, subcommand, ...flags, ...separator, ...words.map((word) => quote(word))];
+  return line.join(" ");
 }
 
 /** 引数 1 つを CLI の書き方にする。対象を ID で指す `{ id }` / `{ clip }` は `id:17` / `clip:17`、ほかはそのまま。 */
@@ -94,7 +100,16 @@ export function requestToCli(request: Request): string {
     case "open":
       return liveLine(request.op, [request.path]);
     case "save":
-      return liveLine(request.op, request.path === null ? [] : [request.path]);
+      return liveLine(
+        request.op,
+        request.path === null ? [] : [request.path],
+        [],
+        request.overwrite === true ? ["--overwrite"] : [],
+      );
+    case "recover":
+      return liveLine(request.op, [request.journal], [], request.force === true ? ["--force"] : []);
+    case "recovery_discard":
+      return liveLine("recovery-discard", [request.journal]);
     default:
       return request satisfies never;
   }

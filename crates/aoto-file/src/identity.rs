@@ -124,10 +124,7 @@ impl TryFrom<Written> for Identity {
             _ => None,
         };
         let mut sha256 = [0_u8; 32];
-        for (byte, pair) in sha256.iter_mut().zip(digits.chunks_exact(2)) {
-            let [high, low] = pair else {
-                return Err(invalid());
-            };
+        for (byte, [high, low]) in sha256.iter_mut().zip(digits.as_chunks::<2>().0) {
             *byte = nibble(*high)
                 .zip(nibble(*low))
                 .map(|(high, low)| high << 4 | low)

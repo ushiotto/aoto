@@ -16,9 +16,13 @@ test("Save on an unsaved project asks where to save, then saves there", async ()
   const user = await renderApp();
   await user.click(screen.getByRole("button", { name: "Save" }));
 
-  expect(await screen.findByText("$ aoto --live save /Users/me/song.aoto")).toBeDefined();
+  expect(await screen.findByText("$ aoto --live save --overwrite /Users/me/song.aoto")).toBeDefined();
   expect(api.pickFileToSave).toHaveBeenCalledExactlyOnceWith(null);
-  expect(api.file).toHaveBeenCalledExactlyOnceWith({ op: "save", path: "/Users/me/song.aoto" });
+  expect(api.file).toHaveBeenCalledExactlyOnceWith({
+    op: "save",
+    path: "/Users/me/song.aoto",
+    overwrite: true,
+  });
 });
 
 test("⌘S saves to the current file and ⌘O opens after confirming unsaved changes", async () => {

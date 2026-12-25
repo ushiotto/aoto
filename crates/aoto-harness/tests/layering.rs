@@ -30,7 +30,8 @@ const ALLOWED: &[(&str, &[&str])] = &[
     ("aoto-engine", &["aoto-core", "rtrb", "serde"]),
     (
         "aoto-file",
-        &["aoto-core", "serde", "serde_json", "thiserror"],
+        // sha2: ファイルの中身の同一性 (長さと SHA-256)。計算だけで、I/O を持たない。
+        &["aoto-core", "serde", "serde_json", "sha2", "thiserror"],
     ),
     (
         "aoto-ipc",

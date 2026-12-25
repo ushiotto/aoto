@@ -47,6 +47,7 @@ fn dispatch(command: &Command) -> Request {
 fn save(path: Option<&PathBuf>) -> Request {
     Request::Save {
         path: path.cloned(),
+        overwrite: false,
         expected: Expected::NOTHING,
     }
 }

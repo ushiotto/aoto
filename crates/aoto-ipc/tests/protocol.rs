@@ -91,9 +91,9 @@ fn samples() -> Vec<String> {
             document: DocumentId::named(b""),
             sequence: 0,
             // 開いているファイルがある答えには、前の起動が残した作業も並べる。
-            recovery: path
-                .map(|path| vec![recoverable(Some(path), None), recoverable(None, Some(""))])
-                .unwrap_or_default(),
+            recovery: path.map_or_else(Vec::new, |path| {
+                vec![recoverable(Some(path), None), recoverable(None, Some(""))]
+            }),
         })
     };
     let expected = Expected::seen(DocumentId::named(b""), 0.into());

@@ -134,11 +134,16 @@ test("save reuses the current file, save as always asks", async () => {
   expect(untouched.pickFileToSave).not.toHaveBeenCalled();
 
   const asked = prompts({ save: "/b.aoto" });
-  await expect(fileRequestFor("save_as", saved, asked)).resolves.toEqual({ op: "save", path: "/b.aoto" });
+  await expect(fileRequestFor("save_as", saved, asked)).resolves.toEqual({
+    op: "save",
+    path: "/b.aoto",
+    overwrite: true,
+  });
   expect(asked.pickFileToSave).toHaveBeenCalledExactlyOnceWith("/a.aoto");
   await expect(fileRequestFor("save", view(), prompts({ save: "/c.aoto" }))).resolves.toEqual({
     op: "save",
     path: "/c.aoto",
+    overwrite: true,
   });
 });
 
