@@ -194,7 +194,8 @@ test("docs/feature-map.md lists every control of the running GUI and what it sen
   ).toEqual([]);
 
   if (testInfo.config.updateSnapshots === "all" || testInfo.config.updateSnapshots === "changed") {
-    writeFileSync(FEATURE_MAP, actual);
+    // 同じ中身なら書かない: 画面を撮る検査 (tour) が、同時に読んでいることがある。
+    if (readFileSync(FEATURE_MAP, "utf8") !== actual) writeFileSync(FEATURE_MAP, actual);
     return;
   }
   expect(
