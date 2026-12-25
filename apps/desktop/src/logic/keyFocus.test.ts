@@ -1,4 +1,4 @@
-import { expect, test } from "vitest";
+import { expect, test, vi } from "vitest";
 import {
   createKeyTargets,
   cycle,
@@ -30,6 +30,7 @@ const seen = (tag: string, overrides: Partial<Seen> = {}): Seen => ({
   ...overrides,
 });
 const NONE = { offered: () => [] };
+const fieldIn = (focused: Readable) => focusOf(seenFrom(focused), false, NONE).field;
 
 test("the attributes a part declares are read back from the focused element outwards", () => {
   const main = element("main", keyArea("grid"));
@@ -62,7 +63,6 @@ test("text inputs, textareas, selects and contenteditable are fields that keep t
 });
 
 test("contenteditable is decided by the nearest element that says so, and covers what is inside it", () => {
-  const fieldIn = (element: Readable) => focusOf(seenFrom(element), false, NONE).field;
   const editor = (value: string) => element("div", { contenteditable: value });
   for (const value of ["", "true", "TRUE", "plaintext-only"]) expect(fieldIn(editor(value)), value).toBe("text");
   expect(fieldIn(editor("false"))).toBeNull();
@@ -175,9 +175,11 @@ test("while a dialog is up only what the dialog declared can be cancelled", () =
 
 test("interrupting tells every declared part that a dialog came up, and only those that listen act", () => {
   const targets = createKeyTargets();
-  const calls: string[] = [];
-  targets.declare("panel", () => ({ cancel: () => calls.push("panel") }));
-  targets.declare("drag", () => ({ interrupted: () => calls.push("drag") }));
+  const cancel = vi.fn<() => void>();
+  const interrupted = vi.fn<() => void>();
+  targets.declare("panel", () => ({ cancel }));
+  targets.declare("drag", () => ({ interrupted }));
   targets.interrupt();
-  expect(calls).toEqual(["drag"]);
+  expect(cancel).not.toHaveBeenCalled();
+  expect(interrupted).toHaveBeenCalledTimes(1);
 });

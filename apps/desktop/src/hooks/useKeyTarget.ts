@@ -12,11 +12,15 @@ export const KEY_TARGETS = createKeyTargets();
  *
  * 戻り値の属性を、引き受ける要素に付ける: フォーカスがその中にあるとき、その操作がここへ来る。
  * 「やめる」は、フォーカスがどこにあっても、いちばん新しく宣言した部品へ来る (ドラッグ、開いている欄)。
+ * ダイアログが出ているあいだは、ダイアログ自身 (`modal`) の宣言にだけ来る。
  * `active` が false のあいだは、宣言しない。
  */
-export function useKeyTarget(handlers: LocalHandlers, active = true): ReturnType<typeof keyTarget> {
+export function useKeyTarget(
+  handlers: LocalHandlers,
+  { active = true, modal = false }: { active?: boolean; modal?: boolean } = {},
+): ReturnType<typeof keyTarget> {
   const id = useId();
   const current = useEffectEvent(() => handlers);
-  useEffect(() => (active ? KEY_TARGETS.declare(id, current) : undefined), [id, active]);
+  useEffect(() => (active ? KEY_TARGETS.declare(id, current, modal) : undefined), [id, active, modal]);
   return keyTarget(id);
 }

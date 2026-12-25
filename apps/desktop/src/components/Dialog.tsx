@@ -25,7 +25,8 @@ interface Props<C extends string> {
  * 画面の上に重ねて出し、選んでもらうダイアログ。出ているあいだ、うしろの画面は操作できない (呼ぶ側が `inert` にする)。
  *
  * キーは、登録簿 (src/logic/keymap.ts) が決める: Tab / ⇧Tab はボタンの中を回り、Escape は `escape` を選ぶ。
- * うしろの画面のショートカットは、どれも効かない。現れたとき、`primary` のボタンにフォーカスを置く。
+ * `escape` が無ければ、Escape は何もしない (うしろの画面にも届かない)。うしろの画面のショートカットは、どれも効かない。
+ * 現れたとき、`primary` のボタンにフォーカスを置く。閉じたあとは、出る前の場所へ戻る (src/hooks/useModal.ts)。
  * 中身 (何を尋ねるか) は持たない: 窓を閉じる確認 (src/logic/close.ts) のほか、保存の競合・復旧 (#87) も、これを使う。
  */
 export function Dialog<C extends string>({ title, buttons, escape, onChoose, children }: Props<C>) {
@@ -40,6 +41,7 @@ export function Dialog<C extends string>({ title, buttons, escape, onChoose, chi
             onChoose(escape);
           },
         },
+    { modal: true },
   );
   return (
     <div className="dialog-backdrop" {...keyArea("dialog")} {...target}>

@@ -4,9 +4,10 @@
 // `Action` (run に渡す)、`FileAction` (runFile に渡す)、画面だけの操作 (欄の開け閉め、選択の移動)。
 // キー専用の送り口は無い: 前提の付け方・送らなかった操作の数・応答待ちは、ボタンと同じ道 (src/logic/outbox.ts) を通る。
 //
-// 再生の操作 (R12 / #27 の再生・停止・ループ) は、Command が入ったら、ここに行を足す: `play_stop` の `build` を
-// その Command 1 つに替え、ループなどは新しい行にする。キーを決める場所は、ここだけ。
-import { deleteClip, deleteNote, moveSelection, nudgeNote, playOrStop } from "./keyActions";
+// 再生の操作 (R12 / #27 の再生・停止・ループ) は、Command が入ったら、ここに行を足す: `play_stop` を、その Command 1 つを
+// 出す行に替えて Space を付け、ループなどは新しい行にする。画面が「鳴っているか」を見て送り分けると、答えの前にもう 1 度
+// 押したときに同じ向きを 2 度送るので、切り替えは 1 つの Command になるまで付けない。キーを決める場所は、ここだけ。
+import { deleteClip, deleteNote, moveSelection, nudgeNote } from "./keyActions";
 import {
   ARROWS,
   button,
@@ -69,14 +70,12 @@ export const OPERATIONS: readonly Operation[] = [
     repeat: true,
     produces: { kind: "actions", commands: ["redo"], build: () => [REDO] },
   },
-  {
-    id: "play_stop",
-    label: "鳴っていれば、すべて止める。止まっていれば、選んだスロットのシーンを鳴らす",
-    chords: [key(" ")],
-    areas: ["global"],
-    repeat: false,
-    produces: { kind: "actions", commands: ["track_stop", "scene_launch"], build: playOrStop },
-  },
+  pointer(
+    "play_stop",
+    "鳴らす・止める (Space は #27 で付ける)",
+    ["track_stop", "scene_launch"],
+    "Tab でシーンのボタンか空のスロットへ移り、Enter か Space",
+  ),
   {
     id: "clip_delete",
     label: "選んだスロットのクリップを消す",

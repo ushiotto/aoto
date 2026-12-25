@@ -42,7 +42,7 @@ interface Capture {
  *
  * ドラッグを動かせるのも、確定できるのも、始めたポインターだけ。ポインターのキャプチャを失ったら (ブラウザが取り上げた、
  * 別の要素がつかんだ)、ドラッグは、確定せずに終わる: 始めたポインターが離れたことを、もう知ることができない。
- * Escape でも、確定せずに終わる。
+ * Escape でも、ダイアログが出ても (窓を閉じようとした、など)、確定せずに終わる。
  */
 export function useNoteDrag(clip: Clip, target: ClipTarget, lowest: number, run: (action: Action) => void): NoteDrag {
   const [held, setHeld] = useState<Drag | null>(null);
@@ -111,8 +111,8 @@ export function useNoteDrag(clip: Clip, target: ClipTarget, lowest: number, run:
   const cancel = () => {
     setHeld(null);
   };
-  // ドラッグのあいだ、「やめる」(Escape) を引き受ける: 何も送らずに、元の位置へ戻す。
-  useKeyTarget({ cancel }, dragging);
+  // ドラッグのあいだ、「やめる」(Escape) を引き受ける: 何も送らずに、元の位置へ戻す。ダイアログが出たときも同じ。
+  useKeyTarget({ cancel, interrupted: cancel }, { active: dragging });
 
   return {
     drag,

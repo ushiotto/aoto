@@ -1,27 +1,10 @@
 // キーの操作が出す値を、いまの画面の状態から作る。どれも、画面のボタンが出すのと同じ値 (`Action`、選択の移動)。
 import type { NoteId, Project } from "../types";
-import type { Action, Intent, ScreenCommand } from "./action";
+import type { Action, Intent } from "./action";
 import type { Context, UiOp } from "./keyPress";
 import { clearClip } from "./rollDrag";
 import { STEP_BEATS } from "./rollMath";
 import { openClip, slotsOf, type Slot } from "./slots";
-import { launchScene } from "./trackCommands";
-
-/**
- * Space: 何か鳴っていれば、鳴っているトラックをすべて止める。止まっていれば、選んでいるスロットのシーンを鳴らす。
- *
- * いまある Command だけで作る: 「全部止める」は、鳴っているトラックごとの `track-stop` (トラックの数だけ依頼になり、
- * 下の帯にも 1 つずつ出る)。再生・停止の Command (R12) が入ったら、それ 1 つに替える。
- */
-export function playOrStop({ state }: Context): readonly Action[] {
-  if (state.view === null) return [];
-  const { project, runtime } = state.view;
-  if (runtime.playing.length > 0) {
-    return runtime.playing.map(({ track }): ScreenCommand => ({ type: "track_stop", track: { id: track } }));
-  }
-  const scene = project.scenes.find((candidate) => candidate.id === state.selected?.scene);
-  return scene === undefined ? [] : [launchScene(scene)];
-}
 
 /** Delete (セッションのマス目): 選んでいるスロットのクリップを消す。 */
 export function deleteClip({ state }: Context): readonly Action[] {

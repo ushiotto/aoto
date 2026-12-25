@@ -2,6 +2,7 @@ import type { SessionState } from "../logic/session";
 import { useAudio, type Audio } from "./useAudio";
 import { useDocumentSession, type DocumentSession } from "./useDocumentSession";
 import { useKeyboard } from "./useKeyboard";
+import { useModal } from "./useModal";
 
 export interface Session
   extends SessionState, Pick<DocumentSession, "run" | "runFile" | "chooseClose" | "select" | "showShortcuts"> {
@@ -16,11 +17,13 @@ export interface Session
 export function useSession(): Session {
   const { send, notice, ...session } = useDocumentSession();
   const sound = useAudio({ send, notice, preferences: session.preferences, audio: session.audio });
+  const modal = session.closing.phase !== "idle" || session.shortcuts;
+  useModal(modal);
   // キーの操作は、ボタンと同じ口 (run / runFile) を通る (src/hooks/useKeyboard.ts)。
   useKeyboard({
     view: session.view,
     selected: session.selected,
-    modal: session.closing.phase !== "idle" || session.shortcuts,
+    modal,
     preferences: session.preferences,
     run: session.run,
     runFile: session.runFile,

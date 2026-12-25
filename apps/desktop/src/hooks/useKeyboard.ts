@@ -56,7 +56,7 @@ export function useKeyboard(wiring: Wiring): void {
         wiring.select(op.slot);
         return;
       case "local":
-        KEY_TARGETS.handlerFor(op.op, path)?.();
+        KEY_TARGETS.handlerFor(op.op, path, wiring.modal)?.();
         return;
       case "focus":
         moveFocus(op.step);

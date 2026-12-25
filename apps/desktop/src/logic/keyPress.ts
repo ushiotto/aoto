@@ -205,8 +205,8 @@ function effectOf(operation: Operation, context: Context): Effect | null {
  *
  * - 変換中 (日本語入力) のキーは、どの操作にも当たらない。
  * - フォーカスのある入力欄・ボタンが自分で使うキーは、当たらない ({@link fieldKeeps})。
- * - 押しっぱなしの繰り返しは、押したものと同じ。ただし、繰り返すと困る操作 (保存、開け閉め、再生) は、
- *   繰り返しのあいだ、何もしない。
+ * - 押しっぱなしの繰り返しは、押したものと同じ。ただし、繰り返すと困る操作 (保存、開け閉め、消す) は、
+ *   繰り返しのあいだ、何もしない。ダイアログのボタンも、押しっぱなしでは押せない。
  */
 export function resolveIn(
   operations: readonly Operation[],
@@ -216,6 +216,14 @@ export function resolveIn(
 ): Resolved | null {
   if (isComposing(press)) return null;
   const chord = chordOf(press);
+  // 押したままのキーで、出てきたばかりのダイアログのボタンを押させない。
+  if (
+    press.repeat &&
+    focus.area === "dialog" &&
+    focus.field === "button" &&
+    (press.key === "Enter" || press.key === " ")
+  )
+    return { id: "held", effect: null };
   if (chord === null || fieldKeeps(chord, focus)) return null;
   const operation = operations.find(
     (candidate) => appliesIn(candidate, focus.area) && candidate.chords.some((own) => sameChord(own, chord)),

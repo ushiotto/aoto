@@ -29,7 +29,7 @@ export function TrackHead({ track, number, run }: Props) {
         setMode("renaming");
       },
     },
-    mode === "idle",
+    { active: mode === "idle" },
   );
 
   if (mode === "confirming_remove") {

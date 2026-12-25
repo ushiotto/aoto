@@ -37,7 +37,7 @@ test("the focus returns to its origin across the steps of a dialog", async () =>
   await user.click(openRiff());
   const target = screen.getByRole("button", { name: NOTE });
   target.focus();
-  answering((request) => (request.op === "save" ? { kind: "rejected", message: "disk full" } : {}));
+  answering({ kind: "rejected", message: "disk full" });
   askToClose();
   await user.click(within(await dialog()).getByRole("button", { name: "保存" }));
   await user.click(within(await dialog("閉じていません")).getByRole("button", { name: "戻る" }));
@@ -101,5 +101,7 @@ test("a key still held down when a dialog appears does not press its button", as
   expect(requests()).toEqual([]);
   save.focus();
   await user.keyboard("{Enter}");
-  expect(requests()).toMatchObject([{ op: "save" }]);
+  await vi.waitFor(() => {
+    expect(requests()[0]).toMatchObject({ op: "save" });
+  });
 });

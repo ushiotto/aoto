@@ -29,8 +29,8 @@ export interface Seen {
   tag: string;
   /** `input` の `type` (無ければ null)。 */
   type: string | null;
-  /** contenteditable か。 */
-  editable: boolean;
+  /** 自分で宣言した contenteditable (`true` / `false`)。宣言していなければ (外側に従う) null。 */
+  editable: boolean | null;
   area: string | null;
   note: string | null;
   target: string | null;
@@ -43,6 +43,14 @@ export interface Readable {
   parentElement: Readable | null;
 }
 
+/** contenteditable の値。`inherit` や知らない値は、宣言していないのと同じ。 */
+const EDITABLE: ReadonlyMap<string, boolean> = new Map([
+  ["", true],
+  ["true", true],
+  ["plaintext-only", true],
+  ["false", false],
+]);
+
 /** 要素と、その外側の要素を、内側から順に読む。 */
 export function seenFrom(element: Readable | null): Seen[] {
   const path: Seen[] = [];
@@ -51,7 +59,7 @@ export function seenFrom(element: Readable | null): Seen[] {
     path.push({
       tag: at.tagName.toLowerCase(),
       type: at.getAttribute("type"),
-      editable: editable !== null && editable !== "false",
+      editable: editable === null ? null : (EDITABLE.get(editable.toLowerCase()) ?? null),
       area: at.getAttribute(AREA_ATTRIBUTE),
       note: at.getAttribute(NOTE_ATTRIBUTE),
       target: at.getAttribute(TARGET_ATTRIBUTE),
@@ -63,50 +71,61 @@ export function seenFrom(element: Readable | null): Seen[] {
 /** 押すだけの `input` (文字を打たない)。 */
 const PRESSED_INPUTS = new Set(["button", "submit", "reset", "checkbox", "radio", "image", "file", "color"]);
 
-/** その要素が、自分でキーを使う要素か。 */
-export function fieldOf(seen: Seen | undefined): Field {
+/**
+ * フォーカスのある要素 (`path` の先頭) が、自分でキーを使う要素か。編集できる欄の中かは、いちばん近い宣言で決まる:
+ * 欄の中のフォーカスできる子 (リンク、メンション) でも、打った文字は欄に入る。
+ */
+export function fieldOf(path: readonly Seen[]): Field {
+  const [seen] = path;
   if (seen === undefined) return null;
-  if (seen.editable || seen.tag === "textarea") return "text";
   if (seen.tag === "select") return "select";
+  const editable = path.find((at) => at.editable !== null)?.editable;
+  if (editable === true || seen.tag === "textarea") return "text";
   if (seen.tag === "input") return PRESSED_INPUTS.has(seen.type ?? "text") ? "button" : "text";
   return seen.tag === "button" || seen.tag === "a" || seen.tag === "summary" ? "button" : null;
 }
 
 const isArea = (name: string | null): name is Declarable => name === "grid" || name === "roll" || name === "dialog";
 
-/** 部品が引き受ける操作と、その中身。 */
-export type LocalHandlers = Partial<Record<LocalOp, () => void>>;
+/** 部品が引き受ける操作と、その中身。`interrupted` は、ダイアログが出たとき (ドラッグは、そこでやめる)。 */
+export type LocalHandlers = Partial<Record<LocalOp | "interrupted", () => void>>;
 
 /** 部品が宣言した操作の置き場。 */
 export interface KeyTargets {
-  /** 宣言する。戻り値を呼ぶと、取り下げる。 */
-  declare: (id: string, handlers: () => LocalHandlers) => () => void;
+  /** 宣言する。戻り値を呼ぶと、取り下げる。`modal` は、ダイアログ自身の宣言。 */
+  declare: (id: string, handlers: () => LocalHandlers, modal?: boolean) => () => void;
   /**
    * `path` (フォーカスのある要素から外側への、宣言の `id`) の上で、`op` を引き受ける中身。内側が先。
    * 「やめる」だけは、どれも引き受けなければ、いちばん新しく宣言されたものが引き受ける (ドラッグや開いている欄は、
    * フォーカスがどこにあっても、Escape でやめられる)。
+   *
+   * `modal` (ダイアログが出ている) なら、ダイアログ自身の宣言だけを見る。ダイアログが何も引き受けなければ、うしろの
+   * 部品へは渡さず、null。
    */
-  handlerFor: (op: LocalOp, path: readonly string[]) => (() => void) | null;
+  handlerFor: (op: LocalOp, path: readonly string[], modal?: boolean) => (() => void) | null;
   /** `path` の上で、いま引き受けられる操作。 */
-  offered: (path: readonly string[]) => LocalOp[];
+  offered: (path: readonly string[], modal?: boolean) => LocalOp[];
+  /** ダイアログが出た。途中のもの (ドラッグ) に、やめさせる。 */
+  interrupt: () => void;
 }
 
 const LOCAL_OPS: readonly LocalOp[] = ["cancel", "commit", "edit"];
 
 export function createKeyTargets(): KeyTargets {
   /** 宣言した順 (新しいものが後ろ)。 */
-  const declared: { id: string; handlers: () => LocalHandlers }[] = [];
-  const handlerFor = (op: LocalOp, path: readonly string[]) => {
+  const declared: { id: string; handlers: () => LocalHandlers; modal: boolean }[] = [];
+  const handlerFor = (op: LocalOp, path: readonly string[], modal = false) => {
+    const within = declared.filter((entry) => entry.modal || !modal);
     const onPath = path
-      .map((id) => declared.find((entry) => entry.id === id)?.handlers()[op])
+      .map((id) => within.find((entry) => entry.id === id)?.handlers()[op])
       .find((handler) => handler !== undefined);
     if (onPath !== undefined || op !== "cancel") return onPath ?? null;
-    const cancels = declared.flatMap((entry) => entry.handlers().cancel ?? []);
+    const cancels = within.flatMap((entry) => entry.handlers().cancel ?? []);
     return cancels.at(-1) ?? null;
   };
   return {
-    declare(id, handlers) {
-      const entry = { id, handlers };
+    declare(id, handlers, modal = false) {
+      const entry = { id, handlers, modal };
       declared.push(entry);
       return () => {
         const at = declared.indexOf(entry);
@@ -114,7 +133,10 @@ export function createKeyTargets(): KeyTargets {
       };
     },
     handlerFor,
-    offered: (path) => LOCAL_OPS.filter((op) => handlerFor(op, path) !== null),
+    offered: (path, modal) => LOCAL_OPS.filter((op) => handlerFor(op, path, modal) !== null),
+    interrupt() {
+      for (const { handlers } of declared.slice()) handlers().interrupted?.();
+    },
   };
 }
 
@@ -133,9 +155,9 @@ export function focusOf(path: readonly Seen[], modal: boolean, targets: Pick<Key
   const noteId = note !== undefined && /^\d+$/u.test(note) ? Number(note) : Number.NaN;
   return {
     area: modal ? "dialog" : (area ?? "global"),
-    field: fieldOf(path[0]),
+    field: fieldOf(path),
     note: Number.isInteger(noteId) ? noteId : null,
-    local: targets.offered(targetsOn(path)),
+    local: targets.offered(targetsOn(path), modal),
   };
 }
 

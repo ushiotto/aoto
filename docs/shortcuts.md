@@ -19,7 +19,7 @@
 | 窓を閉じる (アプリを終える) | ⌘W / ⌘Q | どこでも | `aoto --live quit [--discard]` |
 | 取り消す | ⌘Z | どこでも | `aoto --live undo` |
 | やり直す | ⇧⌘Z | どこでも | `aoto --live redo` |
-| 鳴っていれば、すべて止める。止まっていれば、選んだスロットのシーンを鳴らす | Space | どこでも | `aoto --live track-stop / aoto --live scene-launch` |
+| 鳴らす・止める (Space は #27 で付ける) | — | Tab でシーンのボタンか空のスロットへ移り、Enter か Space | `aoto --live track-stop / aoto --live scene-launch` |
 | 選んだスロットのクリップを消す | ⌫ / ⌦ | セッション | `aoto --live clip-clear` |
 | 選ぶスロットを隣へ動かす | ← / → / ↑ / ↓ | セッション | — |
 | フォーカスのあるノートを消す | ⌫ / ⌦ | ピアノロール | `aoto --live note-remove` |
