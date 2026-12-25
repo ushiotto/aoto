@@ -638,7 +638,8 @@ proptest! {
         for (command, frames) in steps {
             let _ = s.dispatch(&command);
             let plan = plan(&s);
-            let expected = render_plan(&mut whole, &plan, frames);
+            // エフェクトの置き場を受け取れるエンジンは 1 つだけなので、もう 1 つには写しを渡す。
+            let expected = render_plan(&mut whole, &plan.clone(), frames);
             let mut heard = Vec::new();
             let mut left = frames;
             while left > 0 {

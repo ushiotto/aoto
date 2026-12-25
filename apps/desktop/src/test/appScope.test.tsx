@@ -69,7 +69,10 @@ test("a note that the CLI moves in the middle of a drag is not overwritten: the 
   const shown = await screen.findByRole("button", { name: /^G2 2 拍目のノート/u });
   expect(shown.className).toBe("note");
   expect(screen.queryByRole("button", { name: /^D2 /u })).toBeNull();
-  expect(releasePointerCapture).toHaveBeenCalledExactlyOnceWith(3);
+  // 放すのは effect で、描かれたあとに走る。ノートが見えた時点では、まだのことがある。
+  await vi.waitFor(() => {
+    expect(releasePointerCapture).toHaveBeenCalledExactlyOnceWith(3);
+  });
 
   fireEvent.pointerUp(shown, { pointerId: 3, clientX: 65, clientY: 100 });
   // ピアノロールを開いたときの 1 つだけ。古い位置 (D2、1.5 拍目) を、新しい revision に送っていない。

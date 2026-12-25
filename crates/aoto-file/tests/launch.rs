@@ -1,5 +1,5 @@
-//! 版 8 (起動の設定) の検査: 版 7 のファイルを上げた結果、設定の検査、依頼がファイルに入らないこと。
-//! 手順そのものは `src/migrations/v7_to_v8.rs` のテスト、見本どうしの一致は `tests/format.rs`。
+//! 版 9 (起動の設定) の検査: 版 8 のファイルを上げた結果、設定の検査、依頼がファイルに入らないこと。
+//! 手順そのものは `src/migrations/v8_to_v9.rs` のテスト、見本どうしの一致は `tests/format.rs`。
 
 #![cfg(test)]
 
@@ -24,21 +24,21 @@ fn clip(session: &Session) -> ClipLaunchSettings {
     clip.expect("a clip").launch
 }
 
-/// 版 7 のファイルを読んで保存し直すと、版 8 の aoto が同じスクリプトで作ったファイルと、1 バイトも違わない。
+/// 版 8 のファイルを読んで保存し直すと、版 9 の aoto が同じスクリプトで作ったファイルと、1 バイトも違わない。
 #[test]
-fn a_version_7_file_becomes_what_version_8_writes() {
-    for name in ["early", "history", "mixer", "transport"] {
-        let old = decode(&fixture(&format!("v7-{name}.aoto"))).expect("decode");
+fn a_version_8_file_becomes_what_version_9_writes() {
+    for name in ["early", "history", "mixer", "transport", "devices"] {
+        let old = decode(&fixture(&format!("v8-{name}.aoto"))).expect("decode");
         assert_eq!(validate(&old), Ok(()));
         assert_eq!(old.project().launch, LaunchSettings::default());
-        let real = fixture(&format!("v8-{name}.aoto"));
+        let real = fixture(&format!("v9-{name}.aoto"));
         assert_eq!(encode(&old).expect("encode"), real.trim_end(), "{name}");
     }
 }
 
 #[test]
 fn the_history_of_launch_settings_survives_a_save() {
-    let mut session = decode(&fixture("v8-launch.aoto")).expect("decode");
+    let mut session = decode(&fixture("v9-launch.aoto")).expect("decode");
     assert_eq!(validate(&session), Ok(()));
     let settings = LaunchSettings {
         quantize: LaunchQuantize::FourBars,
@@ -62,7 +62,7 @@ fn the_history_of_launch_settings_survives_a_save() {
 
 #[test]
 fn a_launch_setting_that_does_not_exist_is_refused() {
-    let file: Value = serde_json::from_str(&fixture("v8-launch.aoto")).expect("json");
+    let file: Value = serde_json::from_str(&fixture("v9-launch.aoto")).expect("json");
     for (pointer, value) in [
         ("/project/launch/quantize", json!("three_bars")),
         ("/project/launch/quantize", json!(null)),
@@ -82,7 +82,7 @@ fn a_launch_setting_that_does_not_exist_is_refused() {
 /// 待っている依頼も、鳴っているクリップも、ファイルには残らない。
 #[test]
 fn queued_launches_never_reach_the_file() {
-    let mut session = decode(&fixture("v8-launch.aoto")).expect("decode");
+    let mut session = decode(&fixture("v9-launch.aoto")).expect("decode");
     let before = encode(&session).expect("encode");
     let launch = Command::ClipLaunch {
         track: 1.into(),

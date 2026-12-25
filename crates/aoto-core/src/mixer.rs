@@ -100,7 +100,7 @@ impl MixParam {
                 max: 6.0,
                 default: 0.0,
                 scaling: Scaling::Linear,
-                smoothing: Smoothing::Ramp,
+                smoothing: Smoothing::Ramp { ms: 5 },
                 master: true,
             },
             Self::Pan => MixDescriptor {
@@ -111,7 +111,7 @@ impl MixParam {
                 max: 1.0,
                 default: 0.0,
                 scaling: Scaling::Linear,
-                smoothing: Smoothing::Ramp,
+                smoothing: Smoothing::Ramp { ms: 5 },
                 master: false,
             },
         }

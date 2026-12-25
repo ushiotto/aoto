@@ -69,6 +69,62 @@ pub enum Filter {
     Bandpass,
 }
 
+/// EQ のバンドを使うか。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
+#[cfg_attr(feature = "cli", derive(clap::ValueEnum))]
+#[serde(rename_all = "snake_case")]
+pub enum BandSwitch {
+    #[default]
+    Disabled,
+    Enabled,
+}
+
+/// サチュレーターの歪みの形。どれも 0 では 0 を出し、そこでの傾きは 1 (小さい音は、そのまま通る)。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
+#[cfg_attr(feature = "cli", derive(clap::ValueEnum))]
+#[serde(rename_all = "snake_case")]
+pub enum SatShape {
+    /// なめらかに ±1 へ近づく (奇数倍音)
+    #[default]
+    Tanh,
+    /// ±1 で平らに切る (角の立った奇数倍音)
+    Hard,
+    /// 正弦で折り返す。押し込むほど何度も折り返す (金属的な倍音)
+    Sine,
+    /// 上は +1、下は -0.5 で頭打ちになる (偶数倍音。大きい音では直流も出る)
+    Diode,
+}
+
+impl BandSwitch {
+    pub const ALL: [Self; 2] = [Self::Disabled, Self::Enabled];
+
+    /// JSON と CLI での名前。
+    #[must_use]
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Disabled => "disabled",
+            Self::Enabled => "enabled",
+        }
+    }
+}
+
+impl SatShape {
+    pub const ALL: [Self; 4] = [Self::Tanh, Self::Hard, Self::Sine, Self::Diode];
+
+    /// JSON と CLI での名前。
+    #[must_use]
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Tanh => "tanh",
+            Self::Hard => "hard",
+            Self::Sine => "sine",
+            Self::Diode => "diode",
+        }
+    }
+}
+
 impl Instrument {
     pub const ALL: [Self; 3] = [Self::Saw, Self::Kick, Self::Hat];
 

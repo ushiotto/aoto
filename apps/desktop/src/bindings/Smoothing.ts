@@ -3,4 +3,4 @@
 /**
  * 値が変わったとき、エンジンがどう追いかけるか。
  */
-export type Smoothing = "ramp" | "step";
+export type Smoothing = { "kind": "ramp", ms: number, } | { "kind": "step" };

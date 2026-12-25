@@ -9,10 +9,11 @@
 
 use aoto_core::strategies::any_command;
 use aoto_core::{
-    Beats, Bpm, Clip, Command, Filter, Generation, Instrument, LaunchAction, LaunchQuantize,
-    NoteId, ParamId, Project, Runtime, SampleFrame, SampleRate, Session, MAX_NOTES_PER_CLIP,
-    TICKS_PER_BEAT,
+    Beats, Bpm, Clip, Command, DeviceKind, Filter, Generation, Instrument, LaunchAction,
+    LaunchQuantize, NoteId, ParamId, Project, Runtime, SampleFrame, SampleRate, Session,
+    MAX_EFFECTS_PER_TRACK, MAX_NOTES_PER_CLIP, TICKS_PER_BEAT,
 };
+use aoto_engine::chain;
 use aoto_engine::launch::Lane;
 use aoto_engine::plan::{Planner, RenderPlan};
 use aoto_engine::timeline::{Timeline, MIN_LOOP};
@@ -96,7 +97,8 @@ fn plan(session: &Session) -> RenderPlan {
 /// 次の `frames` フレームの、左チャンネル。
 fn render(engine: &mut Engine, plan: &RenderPlan, frames: usize) -> Vec<f32> {
     let mut out = vec![0.0f32; frames * 2];
-    engine.render(plan, &mut out);
+    // 1 つの計画を、いくつものエンジンで鳴らす: 写しを渡す (エフェクトの置き場は、1 つのエンジンしか受け取れない)。
+    engine.render(&plan.clone(), &mut out);
     assert!(
         out.chunks(2)
             .all(|frame| frame[0].to_bits() == frame[1].to_bits()),
@@ -635,7 +637,10 @@ proptest! {
         let _ = session.dispatch(&Command::MetronomeSetEnabled { enabled: false });
         let _ = session.dispatch(&Command::CountInSet { bars: 0 });
         let plan = planner.plan(Generation::FIRST, session.project(), session.runtime());
-        let tail = release_frames(rate) + fade_frames(rate);
+        // 余韻と、そのあとに出し切る、エフェクトの遅れ。
+        let late = DeviceKind::ALL.map(|kind| chain::latency(kind).get()).into_iter().max();
+        let late = late.unwrap_or(0) as usize * MAX_EFFECTS_PER_TRACK;
+        let tail = release_frames(rate) + fade_frames(rate) + late;
         let mut out = vec![0.0f32; tail * 2];
         engine.render(&plan, &mut out);
         let census = engine.census();

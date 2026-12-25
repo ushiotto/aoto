@@ -101,6 +101,8 @@ fn play(script: &Script, frames: usize, block: usize) -> Vec<f32> {
 }
 
 fn play_on(engine: &mut Engine, script: &Script, frames: usize, block: usize) -> Vec<f32> {
+    // 1 つの計画の置き場を受け取れるのは、1 つのエンジンだけ。同じ台本を何度も鳴らせるように、写しを渡す。
+    let script = script.clone();
     let mut out = vec![0.0f32; frames * 2];
     let mut done = 0;
     let mut pending = script.iter().peekable();
@@ -1278,10 +1280,10 @@ fn deliver(engine: &mut Engine, plans: &[RenderPlan], every: bool) {
     };
     if every {
         for plan in earlier {
-            engine.render(plan, &mut []);
+            engine.render(&plan.clone(), &mut []);
         }
     }
-    engine.render(last, &mut []);
+    engine.render(&last.clone(), &mut []);
 }
 
 fn plan_of(generation: Generation, session: &Session) -> RenderPlan {
@@ -1512,7 +1514,7 @@ proptest! {
             for (index, (engine, out)) in engines.iter_mut().zip(&mut heard).enumerate() {
                 deliver(engine, &plans, index == 0);
                 if let Some(plan) = plans.last() {
-                    engine.render(plan, out);
+                    engine.render(&plan.clone(), out);
                 }
             }
             let [each, last] = &engines;

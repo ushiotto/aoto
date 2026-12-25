@@ -9,6 +9,8 @@
 //! - **トラックごとの音源と、エフェクトの並び ([`crate::chain`])。** エフェクトは、デバイスの ID・バイパス・設定値
 //!   (エンジンが向かう目標値) で、係数にはしていない: 係数は、エンジンが「いまの値」から作る (値は、目標値へなめらかに向かう)。
 //!   トラックの並びは `Project` と同じで、[`aoto_core::MAX_TRACKS`] まで。
+//! - **エフェクトの状態の置き場 ([`crate::chain`] の「置き場は、制御側が、要るぶんだけ確保する」)。** 計画のデバイスと
+//!   ちょうど同じだけのまっさらな置き場で、鳴らすエンジンが 1 度だけ受け取る。
 //! - **トラックのストリップと、マスターの音量 ([`crate::strip`])。** ミュートとソロは、聞こえるかどうかの 1 つに決めてある。
 //! - **起動と停止の依頼 ([`crate::launch`]) と、それが鳴らすクリップ ([`ClipPlan`])。**ノートの位置は tick にして並べてあり、
 //!   索引がついている。ID を引くのも、浮動小数の拍を tick にするのも、作るときに済んでいる。
@@ -51,7 +53,7 @@ use aoto_core::{
     Project, Runtime, SampleRate, TrackId, MAX_NOTES_PER_CLIP, MAX_TRACKS,
 };
 
-use crate::chain::{DevicePlan, MAX_EFFECTS};
+use crate::chain::{Chain, DevicePlan, Racks, MAX_EFFECTS};
 use crate::strip::StripPlan;
 
 #[cfg(doc)]
@@ -624,7 +626,7 @@ pub(crate) enum Deed {
 /// 音声スレッドに渡す、ある時点の演奏の計画。中身はモジュール先頭のコメント。
 ///
 /// 作るのは [`Planner::plan`] (続けて作るとき。変わっていないクリップの索引を使い回す) か、[`RenderPlan::new`]。
-#[derive(Debug, Clone)]
+#[derive(Debug)]
 pub struct RenderPlan {
     stamp: Stamp,
     generation: Generation,
@@ -636,6 +638,35 @@ pub struct RenderPlan {
     /// 入っている依頼の世代の、いちばん大きいもの (`aoto_core::Runtime::launches`)。
     launches: u64,
     tracks: Vec<TrackPlan>,
+    /// エフェクトの置き場。鳴らすエンジンが、1 度だけ受け取る ([`crate::chain`])。
+    racks: Racks,
+}
+
+/// トラックごとの、まっさらな置き場。
+fn racks(tracks: &[TrackPlan], rate: SampleRate) -> Racks {
+    let chains = tracks.iter();
+    Racks::new(
+        chains
+            .map(|track| Chain::new(track.id, &track.effects, rate))
+            .collect(),
+    )
+}
+
+/// 中身も印も同じ計画に、まだ誰も受け取っていない置き場をつける: 1 つの計画を 2 つのエンジンで鳴らすときは、写しを渡す。
+impl Clone for RenderPlan {
+    fn clone(&self) -> Self {
+        Self {
+            stamp: self.stamp,
+            generation: self.generation,
+            rate: self.rate,
+            bpm: self.bpm,
+            transport: self.transport,
+            master_db: self.master_db,
+            launches: self.launches,
+            tracks: self.tracks.clone(),
+            racks: racks(&self.tracks, self.rate),
+        }
+    }
 }
 
 /// 計画の印。作るたびに違う値になる (写し [`Clone`] は、中身が同じなので同じ印)。
@@ -678,6 +709,7 @@ impl PartialEq for RenderPlan {
             master_db,
             launches,
             tracks,
+            racks: _,
         } = self;
         (generation, rate, bpm, transport, launches, tracks)
             == (
@@ -779,6 +811,10 @@ impl RenderPlan {
 
     pub(crate) const fn launches(&self) -> u64 {
         self.launches
+    }
+
+    pub(crate) const fn racks(&self) -> &Racks {
+        &self.racks
     }
 
     pub(crate) fn tracks(&self) -> &[TrackPlan] {
@@ -938,6 +974,7 @@ impl Planner {
             transport,
             master_db: project.master.volume_db,
             launches: runtime.launches(),
+            racks: racks(&tracks, self.rate),
             tracks,
         }
     }

@@ -183,6 +183,13 @@ PR を squash マージした commit の中身 (git の tree) は、PR の `desk
 | 1 音も鳴らないブロックは、鳴らないノートが上限の数あっても締め切りに間に合う (手元の計測。CI は時間を見ない) | `scripts/bench.sh` の `all_notes_waiting` / `all_notes_unheard` (中央値が締め切りを超えると失敗) | 3 |
 | イベントが置き場に入りきらなくても捨てない (範囲の前のほうだけを埋めて、続きを頼める)。上限を超えた数のノートは、丸ごと鳴らさない | 同 `a_full_buffer_covers_a_shorter_range_and_drops_nothing` / `the_engine_keeps_going_when_one_chunk_overflows_the_buffer` / `notes_beyond_the_limit_are_left_out_whole` | 3 |
 | 1 フレームの中でループが 2 回以上始まらない (イベントの置き場が、いつも 1 フレーム以上進める前提) | `aoto-engine/src/timeline.rs` の `const` の `assert!` (コンパイルが通らない) | 2 |
+| EQ の音は、公開している式 (`eq_response_db`) と、RBJ のフィルターの両方に、どのレートでも一致する。係数は、どの設定・どのレートでも有限で、つまみをどう動かしても状態が増えない | `aoto-engine/src/chain/eq.rs` の `the_measured_response_matches_the_analytic_formula_at_every_rate` / `every_coefficient_is_finite_over_the_whole_parameter_space` / `the_energy_of_a_band_never_grows_whatever_the_parameters_do` | 3 |
+| EQ のつまみを鳴らしながらどう動かしても、途中の出力のピークは、落ち着いているときのピークの +18 dB まで。共振しているバンドの Q を下げても跳ねない | 同 `the_output_peak_is_bounded_while_any_knob_moves` / `a_resonating_band_does_not_burst_when_its_knobs_move`、`aoto-engine/tests/devices.rs` の `lowering_the_q_of_a_sounding_band_does_not_burst` | 3 |
+| サチュレーターの折り返し雑音は、決めた上限より小さく、1 倍のレートで歪ませたときより決めた分だけ小さい。遅れは、言っている数とちょうど同じ | `aoto-engine/src/chain/saturator.rs` の `oversampling_keeps_aliases_well_below_the_naive_shaper` / `the_wet_and_the_dry_sound_are_late_by_exactly_the_reported_latency` | 3 |
+| サチュレーターを切って戻しても、鳴らしながら形を替えても、音は落ちも跳ねもしない。戻したときの音は、歪ませ続けていたのと 1 ビットも違わない | 同 `switching_a_transparent_saturator_off_and_on_never_changes_the_sound` / `changing_the_shape_while_it_sounds_never_clicks` / `a_saturator_that_wakes_up_sounds_as_if_it_had_never_slept` | 3 |
+| デバイスの種類を足すと、値の効かせ方・余韻の有無・バイパスしたあとの状態・割合を自分で使うかを決めるまで、コンパイルが通らない | `aoto-engine/src/chain.rs` の `Unit` (`match` に「それ以外」の腕がない) | 1 |
+| バイパスの切り替えは、どの種類のデバイスでも音を飛ばさない | `aoto-engine/tests/devices.rs` の `toggling_bypass_crossfades_without_a_click_for_every_kind_of_device` | 3 |
+| CLI のヘルプが言うサチュレーターの遅れは、エンジンの遅れと同じ | `aoto-cli` の `the_help_tells_the_latency_of_the_saturator` | 3 |
 | エフェクトの部品 (`aoto_engine::dsp`) は、処理と設定変更でメモリ確保をしない | `aoto-engine/tests/dsp_realtime.rs` | 3 |
 | エフェクトの部品は、ブロックの切り方で出力が変わらず、入力が有限なら出力も有限 (範囲の外の設定でも) | `aoto-engine/tests/dsp_properties.rs` | 3 |
 | エフェクトの部品は、約束した音になっている (周波数応答、遅れ、時定数、残響時間、天井) | `aoto-engine/tests/dsp_contract.rs` | 3 |
@@ -294,15 +301,16 @@ PR を squash マージした commit の中身 (git の tree) は、PR の `desk
    `DeviceKind::params`・`default_of`・`get`・`set` に足す (`aoto-core/tests/devices.rs` の
    `the_parameter_table_agrees_with_itself` が、表とデバイスの食い違いを見つける)。
    保存したファイルの形が変わるので、ファイルの版を上げる (古いファイルのデバイスに、既定値を書き込む手順)。
-3. **音** — `crates/aoto-engine/src/chain.rs` の `Stage::of` で使う。値は `slot.value(...)` から読む
-   (`Smoothing::Ramp` のパラメータは、エンジンが `RAMP_SECONDS` かけて新しい値へ動かす。その途中の値が返る)。
-   デバイスが持ち越す状態は `State` に置く。1 つのデバイスのパラメータが `MAX_PARAMS` を超えたら、コンパイルが止まって教えてくれる。
+3. **音** — `crates/aoto-engine/src/chain.rs` の `Unit::tune` で使う。`value(ParamId::…)` が、いまの値を返す
+   (`Smoothing::Ramp { ms }` のパラメータは、エンジンがその時間をかけて新しい値へ動かす。その途中の値が返る)。
+   デバイスが持ち越す状態は `Unit` の variant に置く (大きいものは `Box` に入れる)。置き場はパラメータの数に合わせて
+   制御側が確保するので、数の上限はない。
 4. **型と確かめ** — `scripts/gen-types.sh`、`scripts/check.sh`。設定 → Undo → Redo → 保存 → 開く、の往復
    (`aoto-file/tests/devices.rs`) と、範囲の端・範囲の外・NaN の検査 (`aoto-core/tests/devices.rs`) は、
    パラメータの一覧を回すので、新しいパラメータも何も書かずに検査される。
 
-新しい種類のデバイスは、`DeviceKind` と `DeviceSettings` に variant を足す (`DeviceKind::ALL`、`chain.rs` の `State::fresh` と
-`Stage::of`。どれも、書くまでコンパイルが通らない)。
+新しい種類のデバイスは、`DeviceKind` と `DeviceSettings` に variant を足す (`DeviceKind::ALL`、`chain.rs` の `Unit::new` と
+`latency`。どれも、書くまでコンパイルが通らない)。ファイルの版も上げる (前の版の aoto が、知らない種類を「新しい版」として断れるように)。
 
 ## Command ではない操作 (文書・設定) を足す
 
@@ -410,7 +418,7 @@ scripts/bench.sh --update   # 測って、基準値を書き直す
 scripts/bench.sh --smoke    # 短く測り、動くことだけを確かめる (scripts/check.sh bench、CI)
 ```
 
-決まったプロジェクト (音の指紋と同じ 6 つ、上限の数のトラックが鳴り続けるもの、コマンドが許す上限いっぱいのもの) を
+決まったプロジェクト (音の指紋と同じ 7 つ、上限の数のトラックが鳴り続けるもの、コマンドが許す上限いっぱいのもの) を
 release ビルドで 48 kHz のオフラインに書き出し、128 フレームと 512 フレームのブロックそれぞれについて測る。
 結果の JSON は標準出力、基準値との比較は標準エラーに出る (20 秒ほど。基準値を作り直すときは 1 分ほど)。プロジェクト 1 つぶんの抜粋:
 
