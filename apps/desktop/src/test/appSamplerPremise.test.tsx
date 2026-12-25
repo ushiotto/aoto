@@ -66,6 +66,20 @@ test("importing, too, belongs to the document in which it was pressed", async ()
   expect(bar().getByText(/別の文書に替わりました/u)).toBeDefined();
 });
 
+test("why something failed in one document is not said in the next one", async () => {
+  const user = await openSampler();
+  await pick(user, "音を選ぶ…");
+  answering({ kind: "rejected", message: "not a WAV" });
+  await pick(user, "取り込む…");
+  await settled();
+  expect(face().getByRole("alert").textContent).toBe("not a WAV");
+  act(() => {
+    external({ document: NEXT_DOC, revision: 0 }, { op: "open", path: "/tmp/copy.aoto" });
+  });
+  await user.click(screen.getByRole("button", { name: "Bass のデバイスチェーン" }));
+  expect(face().queryByRole("alert")).toBeNull();
+});
+
 test("a sound chosen behind an undo that brings the old instrument back is not sent", async () => {
   const user = await openSampler();
   answering(undoingTo(SAW));
