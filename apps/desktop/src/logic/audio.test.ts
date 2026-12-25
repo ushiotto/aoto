@@ -4,6 +4,7 @@ import type { AudioEventKind, AudioFailure, AudioStatus } from "../types";
 import {
   AUDIO_DEVICES,
   AUDIO_RESTART,
+  AUDIO_STATUS,
   audioSet,
   bufferChange,
   bufferOptions,
@@ -14,19 +15,23 @@ import {
   followChange,
   followsDefault,
   indicatorText,
+  listingOf,
+  listErrorText,
   isSilent,
   lastEventText,
   NO_AUDIO,
   rateChange,
   rateOptions,
+  seeListing,
   seeReport,
   seeStatus,
+  seeStatusFailure,
   stateText,
   type AudioSeen,
 } from "./audio";
 
 const report = audioReport();
-const seen: AudioSeen = { status: report.status, devices: report.devices ?? [] };
+const seen: AudioSeen = { ...NO_AUDIO, status: report.status, devices: report.devices ?? [], listed: 1 };
 const fixed = (id: string, extra: Partial<AudioStatus["settings"]> = {}): AudioSeen => ({
   ...seen,
   status: audioStatus({ settings: { device: { id }, sample_rate: "default", buffer: "default", ...extra } }),
@@ -34,6 +39,7 @@ const fixed = (id: string, extra: Partial<AudioStatus["settings"]> = {}): AudioS
 
 test("the requests are the ones the CLI sends", () => {
   expect(AUDIO_DEVICES).toEqual({ op: "audio_devices" });
+  expect(AUDIO_STATUS).toEqual({ op: "audio_status" });
   expect(AUDIO_RESTART).toEqual({ op: "audio_restart" });
   expect(audioSet({ sample_rate: { hz: 96_000 } })).toEqual({ op: "audio_set", sample_rate: { hz: 96_000 } });
   expect(audioSet({ device: "default", buffer: { frames: 256 } })).toEqual({
@@ -52,12 +58,61 @@ test("a status older than the one on screen is not taken, whichever way it arriv
   // 同じ番号は、同じ状態。採っても変わらない。
   expect(seeStatus(now, audioStatus({ serial: 5, xruns: 2 })).status).toEqual(newer);
   expect(seeStatus(NO_AUDIO, older).status).toBe(older);
-  // 答えに入っていた報告: 一覧が付いていれば、一覧も。状態が古くても、一覧は読んだもの。
+  // 答えに入っていた報告からは、状態だけを採る (一覧は、読んだ順で決める)。
   expect(seeReport(now, view().audio)).toBe(now);
-  expect(seeReport(now, { status: older }).devices).toBe(seen.devices);
-  const relisted = seeReport(now, { status: older, devices: [] });
-  expect(relisted.status).toBe(newer);
-  expect(relisted.devices).toEqual([]);
+  expect(seeReport(now, { status: older, devices: [] })).toBe(now);
+  expect(seeReport(seen, { status: newer, devices: [] })).toEqual(now);
+});
+
+// レビュー (#90): 一覧も状態の番号で採っていたので、あとから届いた古い一覧が、設定する先を変えていた
+// (既定が B の一覧 (状態 2) のあとに、既定が A の一覧 (状態 1) が届くと、状態は B のまま、選ぶ先が A になった)。
+test("a device list is taken in the order the reads were started, whatever the status serial says", () => {
+  const a = audioDevice({ id: "mock:a", is_default: true });
+  const b = audioDevice({ id: "mock:b", is_default: true });
+  const onB = audioStatus({ serial: 2, stream: null });
+  const first = seeListing(seeStatus(NO_AUDIO, onB), { ticket: 2, devices: [b] });
+  expect(chosenDevice(first)?.id).toBe("mock:b");
+  // 先に始めた読み (1) の答えが、あとから届いた。採らない。
+  const late = seeListing(first, { ticket: 1, devices: [a] });
+  expect(late).toBe(first);
+  expect(followChange(late)).toMatchObject({ device: { id: "mock:b" } });
+  // 状態の番号が同じでも、古くても、あとに始めた読みの一覧は採る。
+  const next = seeListing(first, { ticket: 3, devices: [a] });
+  expect(chosenDevice(next)?.id).toBe("mock:a");
+  expect(next.status).toBe(onB);
+});
+
+test("a list that could not be read is said so, and the last list stays", () => {
+  const failed = seeListing(seen, { ticket: 2, error: "cannot list the output devices: busy" });
+  expect(failed.devices).toBe(seen.devices);
+  expect(listErrorText(failed)).toBe("デバイスの一覧を読めません: cannot list the output devices: busy");
+  // 先に始めた読みの失敗は、あとの読みの一覧を消さない。
+  expect(seeListing(failed, { ticket: 1, devices: [] })).toBe(failed);
+  // 次に読めたら、消える。
+  const again = seeListing(failed, { ticket: 3, devices: [] });
+  expect(listErrorText(again)).toBeNull();
+  expect(again.devices).toEqual([]);
+  expect(listErrorText(NO_AUDIO)).toBeNull();
+});
+
+test("an answer to a list read becomes a listing with its ticket", () => {
+  expect(listingOf(4, { ok: true, view: { ...view(), audio: report } })).toEqual({
+    ticket: 4,
+    devices: report.devices,
+  });
+  expect(listingOf(5, { ok: false, refusal: { kind: "audio", message: "no" } })).toEqual({ ticket: 5, error: "no" });
+  // 一覧の付いていない答えは、読めなかったのと同じ。
+  expect(listingOf(6, { ok: true, view: view() })).toMatchObject({ ticket: 6, error: expect.any(String) });
+});
+
+test("a status that could not be read the first time is said so until one arrives", () => {
+  expect(stateText(null)).toBe("読み込み中…");
+  const unread = seeStatusFailure(NO_AUDIO, "no answer");
+  expect(stateText(unread.status, unread.statusError)).toBe("音声の状態を読めません: no answer");
+  const heard = seeStatus(unread, report.status);
+  expect(heard.statusError).toBeNull();
+  // もう状態を知っていれば、読めなかったことは、表示を変えない。
+  expect(seeStatusFailure(seen, "no answer")).toBe(seen);
 });
 
 test("the device the settings point at is the default one or the fixed one", () => {
@@ -74,7 +129,7 @@ test("the device the settings point at is the default one or the fixed one", () 
   });
   expect(chosenValues(NO_AUDIO)).toEqual({ device: "", rate: "default", buffer: "default" });
   // 一覧にまだ既定がなくても、開いている流れのデバイスを指す。
-  expect(chosenValues({ status: report.status, devices: [] }).device).toBe("mock:a");
+  expect(chosenValues({ ...NO_AUDIO, status: report.status }).device).toBe("mock:a");
 });
 
 test("the options come from the device list, and a chosen value that is gone stays selectable", () => {
@@ -198,7 +253,7 @@ test("the follow-default toggle fixes the current device or goes back to followi
   });
   expect(followChange(NO_AUDIO)).toBeNull();
   // 指すデバイスが無ければ、固定できない。
-  const nothing: AudioSeen = { status: audioStatus({ stream: null }), devices: [] };
+  const nothing: AudioSeen = { ...NO_AUDIO, status: audioStatus({ stream: null }) };
   expect(followChange(nothing)).toBeNull();
 });
 
