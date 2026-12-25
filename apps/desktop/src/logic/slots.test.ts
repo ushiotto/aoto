@@ -33,8 +33,8 @@ test("one press on a slot launches a clip or stops a track, by id, and never cre
     command: { type: "track_stop_now", track: { id: 10 } },
     select: false,
   });
-  // 何も鳴っていなければ、選ぶだけ。
-  expect(clipClick(BASS, EMPTY, [])).toEqual({ command: null, select: true });
+  // 何も鳴っていなければ、選びもしない (行がずれて、2 打めが隣に当たらないように)。
+  expect(clipClick(BASS, EMPTY, [])).toBeNull();
 });
 
 test("a clip is created only in a slot that is still empty when it is sent", () => {

@@ -437,7 +437,7 @@ impl PunchWindow {
 /// 「前の状態との差」ではなく、この 1 つと、エンジンが最後に当てたものから分かる形で持つ:
 /// 世代 (起きるたびに 1 増える数) と、いまの再生がどう始まったか。
 /// 停止の世代が同じで、どちらも再生中なら、同じ再生が続いている。違えば、あいだに止まっている。
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
 pub struct TransportState {
     /// 再生しているか。
@@ -459,6 +459,22 @@ pub struct TransportState {
     /// いまの再生が、止まっているときの起動で始まったなら、その起動の境界。曲は、止まっていた位置と同じか前の、最後の境界へ
     /// 戻って動き出す。`none` なら、止まっていた位置から。停止と頭出しで `none` に戻る。
     pub(crate) align: LaunchQuantize,
+}
+
+/// 止まっていて、曲の頭にいる。1 度も動いていない。
+impl Default for TransportState {
+    fn default() -> Self {
+        Self {
+            playing: false,
+            position: Beats::ZERO,
+            starts: 0,
+            seeks: 0,
+            stops: 0,
+            counted_in: false,
+            // 起動の境界の既定 (1 小節) ではない: まだ何も起動していない。
+            align: LaunchQuantize::None,
+        }
+    }
 }
 
 impl TransportState {

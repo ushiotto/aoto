@@ -809,7 +809,7 @@ fn a_withdrawn_launch_stops_only_if_it_already_sounds() {
         vec![(0, &playing), (200, &withdrawn)],
     ] {
         let (heard, engine) = play(&script, 3 * BEAT, 512);
-        assert!(heard == expected);
+        assert_eq!(heard, expected);
         assert_eq!(lane(&engine, &withdrawn, 1).queued, None);
     }
     // 起きたあとに届けば、止める依頼になる。
@@ -844,7 +844,7 @@ fn an_export_skips_cancelled_requests_and_keeps_the_sounding_clip() {
     ] {
         let after = with(&playing, &commands);
         let plan = plan(&after).for_export(false);
-        assert!(render_plan(&mut Engine::new(SR), &plan, BEAT) == expected);
+        assert_eq!(render_plan(&mut Engine::new(SR), &plan, BEAT), expected);
     }
 }
 

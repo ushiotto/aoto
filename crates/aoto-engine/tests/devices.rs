@@ -1139,7 +1139,11 @@ fn anywhere(device: usize, kind: DeviceKind, picks: &[f32]) -> Vec<Command> {
                     ParamValue::Number(if integer { value.round() } else { value })
                 }
                 Range::Choice { choices } => {
-                    choices[((choices.len() - 1) as f32 * pick).round() as usize]
+                    // 0〜1 を選択肢の数で等分した、`pick` の入る区間。
+                    let share = 1.0 / choices.len() as f32;
+                    let chosen = choices.iter().zip(1u8..);
+                    let mut chosen = chosen.filter(|(_, n)| pick <= &(share * f32::from(*n)));
+                    chosen.next().map_or(choices[0], |(choice, _)| *choice)
                 }
             };
             set(device, *param, value)

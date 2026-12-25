@@ -46,7 +46,8 @@
 | Workspace › SessionGrid › TrackColumn › TrackHead | button | `<track> を消す` | クリックして Yes | `track_remove` |
 | Workspace › SessionGrid › TrackColumn › TrackHead | button | `<track> を消す` | クリックして No | — (画面の中だけ) |
 | Workspace › SessionGrid › TrackColumn | button | `<track> シーン1 <clip>` | クリック | `clip_launch` |
-| Workspace › SessionGrid › TrackColumn | button | `<track> シーン2 空` | クリック | `clip_set` `track_stop` `track_stop_now` |
+| Workspace › SessionGrid › TrackColumn | button | `<track> シーン2 空` | クリック | `track_stop` `track_stop_now` |
+| Workspace › SessionGrid › TrackColumn | button | `<track> シーン2 空` | ダブルクリック | `clip_set` `track_stop` `track_stop_now` |
 | Workspace › SessionGrid › TrackColumn › TrackStrip › Choice | combobox | `<track> の音源` | 選択 | `device_set_param` |
 | Workspace › SessionGrid › TrackColumn › TrackStrip › Stepper | button | `<track> のGainを下げる` | クリック | `device_set_param` |
 | Workspace › SessionGrid › TrackColumn › TrackStrip › Stepper | button | `<track> のGainを上げる` | クリック | `device_set_param` |
@@ -102,6 +103,7 @@
 | (ウィンドウ全体) | (キー) | `⌘Z` | 押す | `undo` |
 | (ウィンドウ全体) | (キー) | `⇧⌘Z` | 押す | `redo` |
 | (ウィンドウ全体) | (キー) | `Space` | 押す | `transport_toggle` |
+| (ウィンドウ全体) | (キー) | `⇧⌘M` | 空のスロットを選んで押す | `clip_set` |
 | (ウィンドウ全体) | (キー) | `⌫ / ⌦` | セッションにフォーカスを置いて押す | `clip_clear` |
 | (ウィンドウ全体) | (キー) | `← / → / ↑ / ↓` | セッションにフォーカスを置いて押す | — (画面の中だけ) |
 | (ウィンドウ全体) | (キー) | `⌫ / ⌦` | ノートにフォーカスを置いて押す | `note_remove` |

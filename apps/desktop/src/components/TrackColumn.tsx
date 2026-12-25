@@ -59,11 +59,13 @@ export function TrackColumn({ track, scenes, number, active, moving, selected, m
               onClick={({ detail }) => {
                 idle.current = creatable(idle.current, slot, active, detail);
                 const click = clipClick(track, slot, active);
-                if (click.select) select({ track: track.id, scene: scene.id });
-                if (click.command !== null) run(click.command);
+                if (click?.select === true) select({ track: track.id, scene: scene.id });
+                if (click) run(click.command);
               }}
               onDoubleClick={() => {
-                if (idle.current === scene.id) run(createClip({ track: track.id, scene: scene.id }));
+                if (idle.current !== scene.id) return;
+                select({ track: track.id, scene: scene.id });
+                run(createClip({ track: track.id, scene: scene.id }));
               }}
             >
               {clip && <span aria-hidden="true">{phase === null ? "▶" : PHASES[phase].mark}</span>}

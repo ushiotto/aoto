@@ -886,12 +886,11 @@ impl TempoClock {
     /// (ループを折り返したあとの、前の周に起きたイベント)。
     #[must_use]
     pub fn frames_since_tick(&self, since: i64, now: SampleFrame) -> u64 {
-        match u64::try_from(since) {
-            Ok(since) => self.frames_since(Beats(since), now),
-            Err(_) => {
-                let before = self.head.tick.saturating_add(since.unsigned_abs());
-                self.frames_since_before_head(before, now)
-            }
+        if let Ok(since) = u64::try_from(since) {
+            self.frames_since(Beats(since), now)
+        } else {
+            let before = self.head.tick.saturating_add(since.unsigned_abs());
+            self.frames_since_before_head(before, now)
         }
     }
 

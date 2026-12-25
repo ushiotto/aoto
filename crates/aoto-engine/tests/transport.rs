@@ -579,7 +579,7 @@ fn a_note_held_across_the_loop_end_goes_on_as_if_there_were_no_loop() {
     assert!(engine.beat_position().expect("position").beats() <= beats(2.0));
     run(&mut session, &[Command::LoopSetEnabled { enabled: false }]);
     let straight = play(&vec![(0, plan(&session))], FRAMES, 128);
-    assert!(looped == straight);
+    assert_eq!(looped, straight);
 }
 
 #[test]

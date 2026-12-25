@@ -99,12 +99,13 @@ test("clicking an empty slot of a track that already waits to stop stops it now"
 
 const CREATED = { type: "clip_set", track: { id: 11 }, scene: { id: 2 }, name: "Clip 2" };
 
-test("one press on an empty slot of an idle track only selects it; a double click creates a clip there", async () => {
+test("one press on an empty slot of an idle track does nothing; a double click creates a clip there", async () => {
   const user = await renderApp();
   const slot = screen.getByRole("button", { name: "Drums シーン2 空" });
   await user.click(slot);
   expect(requests()).toEqual([]);
-  expect(slot.className).toBe("clip empty selected");
+  // 選ぶとピアノロールが開け閉めされ、行がずれて、2 打めが隣のスロットに当たる。
+  expect(slot.className).toBe("clip empty");
   expect(slot.title).toContain("ダブルクリック");
   expect(slot.title).toContain("⇧⌘M");
   // キーで押すのも、1 度押すのと同じ。
@@ -113,11 +114,15 @@ test("one press on an empty slot of an idle track only selects it; a double clic
   await user.dblClick(slot);
   expect(sent()).toEqual(CREATED);
   expect(requests()).toHaveLength(1);
+  expect(slot.className).toBe("clip empty selected");
 });
 
 test("the key creates a clip in the selected empty slot", async () => {
   const user = await renderApp();
-  await user.click(screen.getByRole("button", { name: "Drums シーン2 空" }));
+  screen.getByRole("main").focus();
+  // 左上から、右へ、下へ。
+  await user.keyboard("{ArrowDown}{ArrowRight}{ArrowDown}");
+  expect(screen.getByRole("button", { name: "Drums シーン2 空" }).className).toBe("clip empty selected");
   await user.keyboard("{Meta>}{Shift>}m{/Shift}{/Meta}");
   expect(sent()).toEqual(CREATED);
   expect(requests()).toHaveLength(1);

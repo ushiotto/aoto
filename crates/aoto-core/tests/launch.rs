@@ -393,6 +393,7 @@ fn a_toggle_clip_pressed_while_the_song_is_stopped_starts() {
 fn a_launch_from_a_stopped_song_asks_to_start_from_its_boundary() {
     let mut s = Session::demo();
     let align = |s: &Session| s.runtime().transport().align();
+    assert_eq!(align(&s), LaunchQuantize::None);
     launch(&mut s, 1, 1);
     assert_eq!(align(&s), LaunchQuantize::Bar);
     run(&mut s, Command::TransportStop);

@@ -43,20 +43,21 @@ export function openClip(project: Project, selected: Slot | null): { track: Trac
  * スロットを 1 度押したときの操作。`active` は、そのトラックの、止まっていないスロット (src/logic/launch.ts の activeSlots)。
  * クリップがあれば起動して開く (境界を待つか、もう一度押すと止まるかは、アプリが設定から決める)。
  * 空なら、止めるだけ: 鳴っているか待っているトラックを次の境界で止め、もう止まるのを待っているなら、すぐに止める。
- * 何も鳴っていなければ、スロットを選ぶだけで、何も送らない (null)。クリップを作るのは、別の操作 ({@link createClip}):
- * 止めるつもりの連打が、クリップを作らないように。
+ * 何も鳴っていなければ、何もしない (null)。クリップを作るのは、別の操作 ({@link createClip}): 止めるつもりの連打が、
+ * クリップを作らないように。選びもしない: 選ぶとピアノロールが開け閉めされて行がずれ、ダブルクリックの 2 打めが、
+ * 隣のスロットに当たる。
  * 対象は ID で指す (トラック・シーン・クリップ)。
  */
 export function clipClick(
   track: Track,
   slot: SlotView,
   active: readonly SlotState[],
-): { command: ScreenCommand | null; select: boolean } {
+): { command: ScreenCommand; select: boolean } | null {
   const target = { id: track.id };
   if (slot.clip) {
     return { command: { type: "clip_launch", track: target, scene: { clip: slot.clip.id } }, select: true };
   }
-  if (active.length === 0) return { command: null, select: true };
+  if (active.length === 0) return null;
   if (active.every(({ phase }) => phase === "stopping")) {
     return { command: { type: "track_stop_now", track: target }, select: false };
   }
