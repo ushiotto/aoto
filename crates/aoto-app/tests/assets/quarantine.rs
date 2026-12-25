@@ -406,6 +406,40 @@ fn what_could_not_be_transferred_is_reported() {
     assert_eq!(view.left_behind.expect("a report").files.len(), 1);
 }
 
+/// 保存・取り戻すときに読めなかったものは、あとで読めるようになっても、次の起動が動かさない。
+#[test]
+fn a_file_left_behind_stays_where_the_answer_said_it_is() {
+    let mode = |path: &Path, mode| {
+        let permissions = std::os::unix::fs::PermissionsExt::from_mode(mode);
+        std::fs::set_permissions(path, permissions).expect("mode");
+    };
+    for way in ["save", "recover"] {
+        let workspace = Workspace::new(way);
+        let mut app = workspace.app();
+        run(&mut app, &import(workspace.at("kick.wav")));
+        run(&mut app, &import(workspace.at("hat.wav")));
+        let staging = workspace.staging();
+        let kick = staging.join(name_of(1));
+        mode(&kick, 0o000);
+        let request = if way == "save" {
+            save(Some(workspace.at("song.aoto")))
+        } else {
+            drop(app);
+            app = workspace.app();
+            recover_first(&app)
+        };
+        let view = run(&mut app, &request);
+        assert_eq!(states(&view), [Missing, Present], "{way}");
+        assert_eq!(view.left_behind.expect("a report").files.len(), 1, "{way}");
+        mode(&kick, 0o600);
+        drop(app);
+        drop(workspace.app());
+        assert_eq!(std::fs::read(&kick).expect("still there"), wav(1), "{way}");
+        // 写し終えたほうは、隔離に移る。
+        assert!(!staging.join(name_of(2)).exists(), "{way}");
+    }
+}
+
 /// 残すという書き付けを置けなければ、記録を消さずに残す。
 #[test]
 fn a_file_left_behind_keeps_the_journal_when_the_note_cannot_be_written() {
