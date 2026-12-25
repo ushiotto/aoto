@@ -992,6 +992,12 @@ button:active {
   justify-content: flex-end;
 }
 
+/* トラックのストリップは中身が中央にあり、下に 3px 余る。同じだけ空ける。 */
+.strip.return,
+.strip.group {
+  padding-bottom: 7px;
+}
+
 .busses {
   display: flex;
   flex-direction: column;
