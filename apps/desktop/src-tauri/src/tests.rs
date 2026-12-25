@@ -8,7 +8,7 @@
 
 use std::path::PathBuf;
 
-use aoto_core::{Bpm, Command, Generation, ParamId, Project, Runtime, Session};
+use aoto_core::{Bpm, Command, Generation, Instrument, ParamId, Project, Runtime, Session};
 use aoto_engine::plan::RenderPlan;
 use aoto_engine::Engine;
 use aoto_ipc::{Expected, FailureKind, Request, View};
@@ -295,6 +295,62 @@ fn the_device_callback_body_never_allocates_or_frees_for_any_channel_layout() {
     }
 }
 
+/// 同時に鳴らせる数を超えるノートが来て横取りが続くときも、コールバックの中身は確保も解放もしない。
+/// 鳴らせなかったノートは、コールバックでは数えるだけで、音声用スレッドの刻みが 1 度だけ書く。
+#[test]
+fn the_device_callback_body_steals_voices_without_allocating_and_reports_refused_notes() {
+    let (state, mut output) = state();
+    let send = |command: Command| handle(&state, &dispatch(command)).expect("edit");
+    let track = send(Command::TrackAdd {
+        name: "Crowd".to_owned(),
+    })
+    .project
+    .tracks
+    .len();
+    send(Command::ClipSet {
+        track: track.into(),
+        scene: 3.into(),
+        name: "Crowd".to_owned(),
+    });
+    send(Command::tune(track, ParamId::Instrument, Instrument::Kick));
+    // 32 個が鳴っているところへ、2 フレームあとから 1 フレームに 1 つずつ、40 個が発音する (120 BPM、48 kHz)。
+    // 1 ms (48 フレーム) のうちに横取りが 32 回を超えるので、33 個めからは鳴らせない。
+    let starts =
+        std::iter::repeat_n(0.0, 32).chain((0..40).map(|late| f64::from(late + 2) / 24_000.0));
+    for start in starts {
+        send(Command::NoteAdd {
+            track: track.into(),
+            scene: 3.into(),
+            pitch: 36,
+            start,
+            length: 1.0,
+            velocity: 100,
+        });
+    }
+    send(Command::SceneLaunch { scene: 3.into() });
+    // 依頼が、手もとに置ける計画の数より多かった。片づけの刻みが、待っていた最後の計画を送る。
+    output.latest();
+    output.reclaim();
+
+    let (mut renderer, upkeep) = output.open(audio::DEFAULT_SAMPLE_RATE, 2);
+    let mut buffer = vec![0.0f32; 480 * 2];
+    assert_no_alloc(|| renderer.fill(&mut buffer));
+    let census = renderer.census();
+    assert!(census.stolen >= 32 && census.fading == 0, "{census:?}");
+    assert_eq!(census.rejected, 8, "{census:?}");
+    assert!(buffer.iter().any(|sample| *sample != 0.0));
+
+    let mut lines = Vec::new();
+    upkeep.tick(|message| lines.push(message.to_string()));
+    assert_eq!(
+        lines,
+        ["audio: 8 notes were not played (more than 32 sounding voices of one track were replaced within 1 ms)"]
+    );
+    // 書いたものは、2 度書かない。そのあと鳴らせなかったノートがなければ、何も書かない。
+    assert_no_alloc(|| renderer.fill(&mut buffer));
+    upkeep.tick(|message| panic!("もう書いたはず: {message}"));
+}
+
 /// 計画がまだ 1 つも届いていない (か、レートが合わない) あいだ、コールバックは無音を書く。確保も解放もしない。
 #[test]
 fn the_device_callback_body_writes_silence_without_a_plan() {
@@ -364,13 +420,17 @@ fn a_device_rate_learned_late_republishes_the_current_document() {
 
     assert!(upkeep.rate_determined(44_100), "送り直しが要る");
     state.app().republish();
-    // 再生位置は進んでいるので、頭のノートは通り過ぎている。次のノートの発音が来るまで (1 秒ぶん) 鳴らす。
-    let mut buffer = vec![0.0f32; 44_100 * 2];
+    // 再生位置は進んでいる (頭のノートの発音は通り過ぎた)。鳴っている途中のノートは、途中から鳴る:
+    // 次のコールバックの最初のフレームから、音が出る。
+    let mut buffer = vec![0.0f32; 2_048];
     renderer.fill(&mut buffer);
     assert!(
-        buffer.iter().any(|sample| *sample != 0.0),
-        "送り直した計画は、デバイスのレートで作られていて、鳴る"
+        buffer[..2].iter().all(|sample| *sample != 0.0),
+        "送り直した計画は、デバイスのレートで作られていて、鳴っている途中のノートが途中から鳴る"
     );
+    let mut buffer = vec![0.0f32; 44_100 * 2];
+    renderer.fill(&mut buffer);
+    assert!(buffer.iter().any(|sample| *sample != 0.0));
     assert!(!upkeep.rate_determined(44_100), "もう合っている");
     // 送り直しても、文書は変わらない。そのあとの依頼の計画も、デバイスのレートで作られる。
     assert_eq!(handle(&state, &Request::Show).expect("show"), view);

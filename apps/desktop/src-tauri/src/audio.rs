@@ -9,6 +9,7 @@
 //!    (戻ってきた古い計画を解放) ◀────────────────────  Receiver::latest ─▶ Engine::render
 //!                                                    (古い計画を返す。解放しない)
 //!                                                 エラーのコールバック
+//!                                                    Faults::refuse (鳴らせなかったノートを数えるだけ)
 //!  音声用スレッド (流れを持ち続けるだけ)                Faults::record (種類ごとに数えるだけ)
 //!    RECLAIM_INTERVAL ごとに Upkeep::tick                 │
 //!      Sender::reclaim (待ちの計画を送り、戻ってきた計画を解放する)
@@ -20,7 +21,7 @@
 //!
 //! 受け渡しの決まり (速く送ったとき、列がいっぱいのとき、終わるとき) は `aoto_engine::exchange` の先頭のコメント。
 
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
@@ -28,6 +29,7 @@ use aoto_app::Document;
 use aoto_core::SampleRate;
 use aoto_engine::exchange::{exchange, Capacity, Receiver, Sender};
 use aoto_engine::plan::{Planner, RenderPlan};
+use aoto_engine::voices::VOICES_PER_TRACK;
 use aoto_engine::Engine;
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use cpal::ErrorKind;
@@ -143,6 +145,8 @@ impl Output {
                 engine: Engine::new(sample_rate),
                 channels: channels.max(1),
                 stereo: vec![0.0; MAX_BLOCK_FRAMES * 2],
+                faults: Arc::clone(&faults),
+                refused: 0,
             },
             Upkeep {
                 sender: self.sender,
@@ -161,6 +165,10 @@ pub struct Renderer {
     channels: usize,
     /// エンジンが書くステレオの作業用バッファ ([`MAX_BLOCK_FRAMES`] ぶん)。
     stereo: Vec<f32>,
+    /// 鳴らせなかったノートの数を知らせる先。
+    faults: Arc<Faults>,
+    /// エンジンが数えた「鳴らせなかったノート」のうち、もう知らせたぶん。
+    refused: u64,
 }
 
 impl Renderer {
@@ -171,6 +179,9 @@ impl Renderer {
     /// (エンジンの出力は、ブロックの切り方によらない)。
     ///
     /// チャンネルの割り当て: 1 チャンネルなら左右の平均、2 チャンネル以上なら先頭の 2 つが左右で、残りは無音。
+    ///
+    /// エンジンが鳴らせなかったノート (同時に鳴らせる数を超えた横取りが続いたとき) があれば、数を [`Faults`] に足す
+    /// (書くのは、音声用スレッドの刻み)。
     pub fn fill(&mut self, data: &mut [f32]) {
         let channels = self.channels;
         let plan = self.receiver.latest();
@@ -197,6 +208,17 @@ impl Renderer {
                 }
             }
         }
+        let refused = self.engine.census().rejected;
+        if refused != self.refused {
+            self.faults.refuse(refused.wrapping_sub(self.refused));
+            self.refused = refused;
+        }
+    }
+
+    /// エンジンが数えた、発音の出入り (テスト用)。
+    #[cfg(test)]
+    pub fn census(&self) -> aoto_engine::voices::Census {
+        self.engine.census()
     }
 }
 
@@ -218,7 +240,7 @@ const FAULT_KINDS: [ErrorKind; 14] = [
     ErrorKind::Other,
 ];
 
-/// 音声の流れのエラーを、起きたスレッドでは数えるだけにして、あとで制御側が書くための置き場。
+/// 音声の流れのエラーと、エンジンが鳴らせなかったノートを、起きたスレッドでは数えるだけにして、あとで制御側が書くための置き場。
 ///
 /// cpal は、エラーのコールバックを音声デバイスのスレッドから呼ぶことがある (処理が間に合わなかった知らせ
 /// `ErrorKind::Xrun`)。そこで文を組み立てたり標準エラーに書いたりすると、標準エラーがふさがっているあいだ、
@@ -227,6 +249,8 @@ const FAULT_KINDS: [ErrorKind; 14] = [
 pub struct Faults {
     /// [`FAULT_KINDS`] と同じ並びの、まだ書いていないエラーの数。
     counts: [AtomicU32; FAULT_KINDS.len()],
+    /// まだ書いていない、鳴らせなかったノートの数。
+    refused: AtomicU64,
 }
 
 impl Faults {
@@ -244,9 +268,22 @@ impl Faults {
         }
     }
 
+    /// データのコールバックの中から: エンジンが、ノートを `count` 個鳴らせなかった。数えるだけ
+    /// (待たず、確保せず、解放せず、書式化も I/O もしない)。
+    pub fn refuse(&self, count: u64) {
+        self.refused.fetch_add(count, Ordering::Relaxed);
+    }
+
     /// 前に呼んでからたまったエラーを、種類ごとに 1 行ずつ `print` に渡す (制御側で呼ぶ)。
     /// 渡したぶんは消えるので、同じエラーが 2 度書かれることはない。
     pub fn report(&self, mut print: impl FnMut(std::fmt::Arguments<'_>)) {
+        match self.refused.swap(0, Ordering::Relaxed) {
+            0 => {}
+            notes => print(format_args!(
+                "audio: {notes} notes were not played (more than {VOICES_PER_TRACK} sounding voices \
+                 of one track were replaced within 1 ms)"
+            )),
+        }
         for (kind, count) in FAULT_KINDS.iter().zip(&self.counts) {
             match count.swap(0, Ordering::Relaxed) {
                 0 => {}
