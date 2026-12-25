@@ -1309,11 +1309,20 @@ button:active {
 
 /* 下の帯の、ショートカットの一覧を開くボタンと、前の起動が残した作業のしるし。 */
 .status .keys-button,
-.status .recovery-mark {
+.status .recovery-mark,
+.job button {
   flex: none;
   height: 22px;
   padding: 0 8px;
   font-size: 11px;
+}
+
+/* 進んでいる仕事 (下の帯と、待っているダイアログ)。 */
+.job {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
 }
 
 /*

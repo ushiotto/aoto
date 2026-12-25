@@ -171,8 +171,19 @@ async function markRow(page: Page, state: Script): Promise<Row> {
   return { ...control, gesture: "前の起動の作業が残っているときクリック", sends: sendsOf(await takeReceived(page)) };
 }
 
+/** 進んでいる仕事をやめるボタン (仕事が進んでいるあいだの、下の帯)。 */
+async function jobRow(page: Page, state: Script): Promise<Row> {
+  await open(page, state, { lenient: true, dialogs: "job" });
+  const cancel = page.locator(".status .job button");
+  const control = await describeControl(cancel);
+  await takeReceived(page);
+  await cancel.click();
+  await expect(cancel).toBeDisabled();
+  return { ...control, gesture: "仕事が進んでいるときクリック", sends: sendsOf(await takeReceived(page)) };
+}
+
 /**
- * ダイアログのボタンと、窓を閉じるキーと、残っている作業のしるし。ダイアログは、ボタン 1 つごとに画面を開き直すので、
+ * ダイアログのボタンと、窓を閉じるキーと、残っている作業のしるしと、仕事をやめるボタン。ダイアログは、ボタン 1 つごとに画面を開き直すので、
  * 1 つを 1 組にする。表は、{@link OVERLAYS} の順に並ぶ。
  */
 export function overlaySurveys(state: Script): Survey[] {
@@ -183,6 +194,7 @@ export function overlaySurveys(state: Script): Survey[] {
       items: (page) => Promise.resolve(OVERLAYS.map((overlay) => () => overlayRows(page, state, overlay))),
     },
     { id: "recovery-mark", size: 1, items: (page) => Promise.resolve([async () => [await markRow(page, state)]]) },
+    { id: "job", size: 1, items: (page) => Promise.resolve([async () => [await jobRow(page, state)]]) },
   ];
 }
 

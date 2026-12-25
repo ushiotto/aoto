@@ -101,6 +101,12 @@ export const KEYLESS = [
     ["recovery_discard"],
     "aoto --live recovery-discard <JOURNAL>",
   ),
+  request(
+    "job_cancel",
+    "進んでいる仕事 (音声ファイルの取り込みなど) をやめる",
+    ["job_cancel"],
+    "aoto --live job-cancel",
+  ),
   // ---- 画面だけのボタン ----
   screenOnly(
     "recovery_open",

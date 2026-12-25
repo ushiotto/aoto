@@ -21,6 +21,8 @@ const WINDOW_ONLY: &[&str] = &[
     // 画面だけが受け取る型と、その中身。
     "View",
     "ExternalChange",
+    "JobChange",
+    "JobEnd",
     "PlayheadChange",
     "ProtectionChange",
     "Refusal",
@@ -46,7 +48,7 @@ const WINDOW_ONLY: &[&str] = &[
 ];
 
 /// ソケットを渡る型の根 (`tests/protocol.rs` の `WIRE_ROOTS` と同じ)。
-const WIRE_ROOTS: [&str; 11] = [
+const WIRE_ROOTS: [&str; 13] = [
     "Request",
     "ProjectView",
     "Playhead",
@@ -58,6 +60,8 @@ const WIRE_ROOTS: [&str; 11] = [
     "AssetState",
     "LeftBehind",
     "AssetReport",
+    "ResultOf",
+    "Job",
 ];
 
 fn bindings_dir() -> PathBuf {
@@ -147,6 +151,9 @@ fn index(failure: &Failure) -> usize {
         Failure::Audio { .. } => 12,
         Failure::Unsaved { .. } => 13,
         Failure::Quitting { .. } => 14,
+        Failure::JobRunning { .. } => 15,
+        Failure::Cancelled { .. } => 16,
+        Failure::NoSuchJob { .. } => 17,
     }
 }
 
@@ -186,6 +193,9 @@ fn failures() -> Vec<Failure> {
         },
         Failure::Unsaved { message: message() },
         Failure::Quitting { message: message() },
+        Failure::JobRunning { message: message() },
+        Failure::Cancelled { message: message() },
+        Failure::NoSuchJob { message: message() },
     ]
 }
 
@@ -194,7 +204,7 @@ fn failures() -> Vec<Failure> {
 fn a_refusal_names_its_kind_like_the_failure_it_came_from() {
     let failures = failures();
     let kinds: Vec<usize> = failures.iter().map(index).collect();
-    assert_eq!(kinds, (0..=14).collect::<Vec<_>>());
+    assert_eq!(kinds, (0..=17).collect::<Vec<_>>());
     for failure in &failures {
         let json = serde_json::to_value(failure).expect("json");
         let refusal = serde_json::to_value(Refusal::from(failure)).expect("json");
@@ -228,6 +238,9 @@ fn the_sequence_number_reaches_the_window_as_exact_decimal_text() {
         asset_help: None,
         left_behind: None,
         asset_report: None,
+        job: None,
+        started: None,
+        result_of: None,
     };
     for sequence in [0, 1, 9_007_199_254_740_992, 9_007_199_254_740_993, u64::MAX] {
         let json = serde_json::to_value(view(sequence)).expect("json");

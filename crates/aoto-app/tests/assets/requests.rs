@@ -106,7 +106,7 @@ fn a_crash_between_any_two_steps_leaves_a_project_that_opens_with_its_assets() {
         ];
         let done = steps
             .iter()
-            .take_while(|step| app.execute(step).is_ok())
+            .take_while(|step| app.execute(*step).is_ok())
             .count();
         let referenced = app.view().assets.len();
         assert_eq!(referenced, usize::from(done > 0), "{at}");
@@ -208,7 +208,9 @@ fn a_missing_or_changed_asset_never_stops_opening_and_locate_wants_the_same_cont
     // 長さの同じ書き換えは、確かめると言ったときだけ分かる。
     std::fs::write(&asset, wav(9)).expect("change");
     assert_eq!(states(&ask(&Request::Show)), [Present]);
-    assert_eq!(states(&ask(&Request::AssetVerify)), [Changed]);
+    let verified = ask(&Request::AssetVerify);
+    let read = report(&verified).verified.as_ref().expect("verified");
+    assert_eq!(read[0].state, Changed);
     std::fs::remove_file(&asset).expect("lose");
     assert_eq!(states(&ask(&Request::Show)), [Missing]);
 

@@ -1,4 +1,4 @@
-// 保存の競合と、前の起動が残した作業のダイアログの、撮る状態。台本は visual/scripts/dialogs.ts。
+// 保存の競合と、前の起動が残した作業のダイアログと、進んでいる仕事の、撮る状態。台本は visual/scripts/dialogs.ts。
 import type { Shot } from "./shots";
 
 export const DIALOG_SHOTS: Shot[] = [
@@ -81,5 +81,17 @@ export const DIALOG_SHOTS: Shot[] = [
     shows: "保存していない編集を記録できていない。下の帯に、理由と、残っている作業のしるしが出る",
     script: "demo",
     dialogs: { script: "degraded", presses: ["あとで"], shows: null },
+  },
+  {
+    name: "job-running",
+    shows: "大きな音声ファイルを取り込んでいる。下の帯に、進み具合と「やめる」が出る",
+    script: "demo",
+    dialogs: { script: "job", presses: [], shows: null },
+  },
+  {
+    name: "job-cancelling",
+    shows: "取り込みをやめた。片づくまで、下の帯に「やめています」と出る",
+    script: "demo",
+    dialogs: { script: "job", presses: ["やめる"], shows: null },
   },
 ];
