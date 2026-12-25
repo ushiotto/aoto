@@ -29,7 +29,7 @@ use aoto_core::{
     BeatPosition, Beats, ClipId, ClipOrigin, FrameRange, Generation, Instrument, NoteId, Project,
     Runtime, SampleFrame, SampleRate, TrackId, MAX_TRACKS,
 };
-use chain::{Chain, Frame, Tables};
+use chain::{Chain, Frame, Tables, TailBound};
 use launch::{Lane, Launches, Now, TrackLane};
 use meters::{Board, Window};
 use plan::{ClipPlan, RenderPlan, Stamp};
@@ -217,8 +217,10 @@ impl Slots {
             let entered = pool.reconcile(clip, position, tuning);
             // 止めたトラックの余韻が終わったかは、ここでは見ない (1 フレームでも進むところで render が見る):
             // 1 フレームも進まないうちに止めて始めたら、続けて鳴らしていたのと同じになる。
-            if clip.is_some() || !pool.is_idle() || chain.is_live() {
+            if clip.is_some() || !pool.is_idle() {
                 chain.wake();
+            }
+            if chain.is_live() {
                 strip.settle(&track.strip, plan.sample_rate());
             }
             let (Some(clip), Some((timeline, frame))) = (clip, clock) else {
@@ -282,6 +284,8 @@ pub struct Engine {
     housed: Option<Stamp>,
     /// サチュレーターのフィルターのタップ。
     tables: Tables,
+    /// 止めたトラックの余韻を、どこまで待つか。
+    tail: TailBound,
     /// 発音を作るのに使う、サンプルレートとテンポで決まる値。
     tuning: Tuning,
     /// マスターの音量。
@@ -320,6 +324,7 @@ impl Engine {
             chains: Vec::new(),
             housed: None,
             tables: Tables::new(),
+            tail: TailBound::at(rate),
             tuning: Tuning::new(rate),
             master: Master::FREE,
             dry: vec![0.0; CHUNK_FRAMES],
@@ -330,6 +335,14 @@ impl Engine {
             rests: true,
             work: Work::default(),
         }
+    }
+
+    /// 余韻を待つ長さを `tail` にしたエンジン。長さを変えても同じ決まりが成り立つことを、短い時間で確かめるためのもの:
+    /// アプリも書き出しも [`Engine::new`] を使う。
+    #[must_use]
+    pub fn with_tail(mut self, tail: TailBound) -> Self {
+        self.tail = tail;
+        self
     }
 
     /// 再生を頭に戻し、トラックごとの状態を捨てる (鳴っている発音も、余韻も)。
@@ -765,9 +778,6 @@ impl Engine {
                 } else {
                     stage.lived
                 };
-                if fed > 0 {
-                    chain.feed();
-                }
                 if self.rests
                     && clip.is_some()
                     && stage.lived == 0
@@ -791,7 +801,7 @@ impl Engine {
                 chain.process(&self.tables, sounding);
                 let mut lived = sounding.len();
                 if clip.is_none() && pool.is_idle() {
-                    lived += chain.ring(&self.tables, silent);
+                    lived += chain.ring(&self.tables, self.tail, silent);
                 }
                 let wet = wet.get_mut(..lived).unwrap_or_default();
                 strip.process(wet);

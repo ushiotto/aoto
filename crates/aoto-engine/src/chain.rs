@@ -49,7 +49,10 @@
 //!
 //! 止めたトラックは、発音が鳴り終わったあとも無音を通し続け、出口にもう聞こえる音が出ないと言えたところ ([`INAUDIBLE`]) で、
 //! 状態を捨てる ([`Chain::ring`])。長くても [`TAIL_LIMIT_SECONDS`] で、[`TAIL_FADE`] かけて消す。
-//! デバイスが足すのは、これから先に出しうる大きさの上界 ([`Unit::reach`]) だけ。
+//! デバイスが足すのは、これから先に出しうる大きさの上界 ([`Unit::reach`]) と、小さな音を大きくする割合 ([`Unit::gain`]) だけ。
+//!
+//! 終わりはデバイスごとに、前から順に来る ([`Chain::settle`]): 入力が無音で、自分も何も出さないデバイスは休む。休んだデバイスは
+//! まっさらで、値を変えると、向かう途中なしで効く。だから、うしろに遅れのあるデバイスがあっても、鳴らし直したときの値は変わらない。
 //!
 //! # ブロックの切り方
 //!
@@ -89,6 +92,31 @@ pub const TAIL_LIMIT_SECONDS: u32 = 30;
 
 /// 上限に着いた余韻を消す時間。20 Hz の音でも 2 周期かかる。
 pub const TAIL_FADE: Smoothing = Smoothing::Ramp { ms: 100 };
+
+/// 止めたトラックの余韻を、どこまで待って、どれだけかけて消すか (フレーム)。発音とクリップがなくなってから
+/// `limit + fade` フレームめで、必ず終わる。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TailBound {
+    /// 余韻だけになってから、消し始めるまで。
+    pub limit: u32,
+    /// 消し始めてから、消しきるまで。
+    pub fade: u32,
+}
+
+impl TailBound {
+    /// エンジンが使う長さ ([`TAIL_LIMIT_SECONDS`] と [`TAIL_FADE`])。
+    #[must_use]
+    pub fn at(rate: SampleRate) -> Self {
+        Self {
+            limit: TAIL_LIMIT_SECONDS.saturating_mul(rate.hz()),
+            fade: TAIL_FADE.frames(rate),
+        }
+    }
+
+    fn end(self) -> u64 {
+        u64::from(self.limit) + u64::from(self.fade)
+    }
+}
 
 /// 余韻が終わったかを見る間隔 (止めてからのフレーム数で数えるので、ブロックの切り方によらない)。
 const TAIL_CHECK_FRAMES: u64 = 64;
@@ -446,6 +474,26 @@ impl Unit {
         }
     }
 
+    /// 入力の小さな違いが、出力で大きくなる割合の上界。持っている状態にはよらない: 前のデバイスの消えかけた余韻が、
+    /// このデバイスを通ったあとに、どれだけの大きさになるかを見積もる ([`Chain::at_rest`])。
+    /// 値は、もう動いていないとする。`shut` は、バイパスしきっているか。
+    fn gain(&self, shut: bool) -> f64 {
+        if shut && !self.blends_itself() {
+            return 1.0;
+        }
+        match self {
+            // 段は、違いを大きくしない (丸める境をまたぐフレームが、わずかに動くだけ)。
+            Self::Idle
+            | Self::Drive(None)
+            | Self::Filter { svf: None, .. }
+            | Self::Crush { .. } => 1.0,
+            Self::Drive(Some((_, gain))) | Self::Gain(gain) => *gain,
+            Self::Filter { svf: Some(svf), .. } => driven(svf.k, svf.mix()),
+            Self::Eq(eq) => eq.gain(),
+            Self::Saturator(saturator) => saturator.gain(shut),
+        }
+    }
+
     /// 余韻だけになっていたチェーンに、また音が入る。止まりきってから鳴らしたときと同じ時計から始める:
     /// うしろに遅れのあるデバイスがあって、止まりきるのが遅くても、鳴らし直した音は同じになる。
     fn restart_clock(&mut self) {
@@ -568,6 +616,9 @@ struct DeviceSlot {
     gate: Smoothed,
     /// 状態と計算。
     unit: Unit,
+    /// 休んでいるか: チェーンの余韻のあいだに、入る音も、出しうる音もなくなって、まっさらに戻した ([`Chain::settle`])。
+    /// 余韻だけのチェーン ([`Chain::rung`] が `Some`) でだけ真になる。
+    resting: bool,
 }
 
 impl DeviceSlot {
@@ -579,6 +630,7 @@ impl DeviceSlot {
             values: vec![Smoothed::IDLE; kind.params().len()].into_boxed_slice(),
             gate: Smoothed::IDLE,
             unit: Unit::new(kind),
+            resting: false,
         };
         slot.restart(rate);
         slot
@@ -691,8 +743,8 @@ pub(crate) struct Chain {
     slots: Vec<DeviceSlot>,
     /// 鳴っているトラックのものか (余韻だけが鳴っているものを含む)。偽なら、まっさら。
     live: bool,
-    /// 発音もクリップもなくなってから、余韻だけを通したフレーム数。
-    rung: u64,
+    /// 余韻だけになってから、通したフレーム数。発音かクリップがあれば `None`。
+    rung: Option<u64>,
     /// 余韻にかける音量。ふだんは 1。上限に着いた余韻を消すときだけ動く。
     fade: Smoothed,
 }
@@ -706,7 +758,7 @@ impl Chain {
             rate,
             slots: effects.map(|plan| DeviceSlot::new(*plan, rate)).collect(),
             live: false,
-            rung: 0,
+            rung: None,
             fade: Smoothed::at(1.0),
         }
     }
@@ -720,27 +772,38 @@ impl Chain {
         if self.live {
             for slot in &mut self.slots {
                 slot.restart(self.rate);
+                slot.resting = false;
             }
             self.live = false;
-            self.rung = 0;
+            self.rung = None;
             self.fade = Smoothed::at(1.0);
         }
     }
 
-    /// 鳴り始める。
-    pub(crate) const fn wake(&mut self) {
+    /// 発音かクリップがある。余韻だけになっていたら、そこから戻る。
+    pub(crate) fn wake(&mut self) {
         self.live = true;
+        if self.rung.take().is_some() {
+            for slot in &mut self.slots {
+                slot.resting = false;
+                slot.unit.restart_clock();
+            }
+            // 上限で消えかけていた余韻に、飛びを作らずに戻す。
+            self.fade.aim(1.0, BYPASS.frames(self.rate));
+        }
     }
 
     /// 前の計画の、同じトラックの置き場 `old` の続きになる。続けているデバイスの中身を入れ替えるだけで、確保も解放もしない:
     /// いなくなったデバイスの状態は `old` に残り、`old` ごと制御側へ返る。`old` が鳴っていなければ、まっさらから始まる。
+    /// 休んでいるデバイスも、余韻の途中ではじめて現れたデバイスも、まっさら: 新しい値は、向かう途中なしで効く。
     pub(crate) fn follow(&mut self, old: &mut Self) {
         if !old.live {
             return;
         }
         for slot in &mut self.slots {
-            if let Some(old) = old.slots.iter_mut().find(|old| slot.is_of(old)) {
-                slot.follow(old, self.rate);
+            match old.slots.iter_mut().find(|old| slot.is_of(old)) {
+                Some(old) if !old.resting => slot.follow(old, self.rate),
+                _ => slot.resting = old.rung.is_some(),
             }
         }
         self.live = true;
@@ -774,7 +837,10 @@ impl Chain {
 
     /// `buf` を、エフェクトに順に通す。
     pub(crate) fn process(&mut self, tables: &Tables, buf: &mut [Frame]) {
-        for slot in &mut self.slots {
+        // 先頭から続く休んでいるデバイスには、無音しか入らず、無音しか出ない。並べ替えで、鳴っているデバイスのうしろに
+        // 来たものは、また働く。
+        for slot in self.slots.iter_mut().skip_while(|slot| slot.resting) {
+            slot.resting = false;
             slot.process(tables, self.rate, buf);
         }
         if self.fade.ramping() || self.fade.current() < 1.0 {
@@ -785,53 +851,78 @@ impl Chain {
         }
     }
 
-    /// 発音が鳴っている (か、クリップが鳴らしうる)。余韻だけになっていたら、そこから戻る。
-    pub(crate) fn feed(&mut self) {
-        if self.rung > 0 {
-            self.rung = 0;
-            for slot in &mut self.slots {
-                slot.unit.restart_clock();
-            }
-            // 上限で消えかけていた余韻に、飛びを作らずに戻す。
-            self.fade.aim(1.0, BYPASS.frames(self.rate));
+    /// 余韻だけのチェーンの先頭から、休ませてよいデバイスの数。
+    ///
+    /// 休ませてよいのは、前のデバイスがどれも休んでいて (入力が無音)、自分も何も出さないもの:
+    ///
+    /// - 無音を入れれば、ちょうど無音が出る ([`Unit::is_at_rest`])。値が動いている途中でもよい。
+    /// - そこまでのデバイスの余韻が、うしろのデバイスを通って出口に着いても、[`INAUDIBLE`] に届かない。見積もりは、
+    ///   値がもう動かないときのものなので、まだ余韻のあるデバイスから先に、動いている途中の値があれば、待つ。
+    ///
+    /// 全部を休ませてよければ、チェーンの余韻は終わり。
+    fn at_rest(&self) -> usize {
+        let exact = self.slots.iter().take_while(|slot| slot.is_at_rest());
+        let exact = exact.count();
+        if self.slots.iter().skip(exact).any(DeviceSlot::ramping) {
+            return exact;
         }
+        // デバイスごとの、うしろのデバイスをすべて通ったときの倍率。
+        let mut behind = [1.0; MAX_EFFECTS];
+        let mut gain = 1.0;
+        for (slot, behind) in self.slots.iter().zip(&mut behind).rev() {
+            *behind = gain;
+            gain *= slot.unit.gain(slot.is_shut());
+        }
+        let mut quiet = exact;
+        let mut reach = 0.0;
+        for ((slot, behind), count) in self.slots.iter().zip(behind).zip(1..).skip(exact) {
+            reach = slot.unit.reach(slot.is_shut(), reach);
+            if reach * behind < INAUDIBLE {
+                quiet = count;
+            }
+        }
+        quiet
     }
 
-    /// これから先、無音だけを入れたときに、出口から出うる、いちばん大きな音。
-    fn reach(&self) -> f64 {
-        let slots = self.slots.iter();
-        slots.fold(0.0, |input, slot| slot.unit.reach(slot.is_shut(), input))
-    }
-
-    /// 余韻が終わったか: もう聞こえないか、上限に着いて消しきった。
-    fn has_rung_out(&self) -> bool {
-        self.fade.current() <= 0.0 || (!self.ramping() && self.reach() < INAUDIBLE)
+    /// 休ませてよいデバイスを休ませる。どれも休んだら真。
+    fn settle(&mut self) -> bool {
+        let count = self.at_rest();
+        for slot in self.slots.iter_mut().take(count) {
+            if !slot.resting {
+                slot.restart(self.rate);
+                slot.resting = true;
+            }
+        }
+        count == self.slots.len()
     }
 
     /// 発音もクリップもないチェーンに、無音 `buf` (0 で埋めてある) を通す。余韻が終わったら、そこでまっさらに戻す。
     /// 返すのは、通したフレーム数: 余韻が続くかぎり `buf` の長さで、それより後ろは書かない。
-    pub(crate) fn ring(&mut self, tables: &Tables, buf: &mut [Frame]) -> usize {
-        let limit = u64::from(TAIL_LIMIT_SECONDS) * u64::from(self.rate.hz());
+    ///
+    /// 終わりは、聞こえなくなったところ ([`Chain::settle`]) か、`bound` で消しきったフレームちょうど。どちらでも、その場で
+    /// 状態をすべて捨てる: **終わったトラックがそれまでに出した音は、そのあとのどのサンプルにも影響しない。**
+    pub(crate) fn ring(&mut self, tables: &Tables, bound: TailBound, buf: &mut [Frame]) -> usize {
+        let (limit, end) = (u64::from(bound.limit), bound.end());
         let mut done = 0;
         while self.live {
-            if self.rung.is_multiple_of(TAIL_CHECK_FRAMES) && self.has_rung_out() {
+            let rung = *self.rung.get_or_insert(0);
+            if rung >= end || (rung.is_multiple_of(TAIL_CHECK_FRAMES) && self.settle()) {
                 self.clear();
                 break;
             }
-            if self.rung == limit {
-                self.fade.aim(0.0, TAIL_FADE.frames(self.rate));
+            if rung == limit {
+                self.fade.aim(0.0, bound.fade);
             }
-            let mut run = TAIL_CHECK_FRAMES - self.rung % TAIL_CHECK_FRAMES;
-            if self.rung < limit {
-                run = run.min(limit - self.rung);
-            }
+            // 次に何かが起きるフレームの手前まで。
+            let check = TAIL_CHECK_FRAMES - rung % TAIL_CHECK_FRAMES;
+            let run = check.min(if rung < limit { limit } else { end } - rung);
             let left = buf.get_mut(done..).unwrap_or_default();
             let run = usize::try_from(run).map_or(left.len(), |run| run.min(left.len()));
             let Some(now) = left.get_mut(..run).filter(|now| !now.is_empty()) else {
                 break;
             };
             self.process(tables, now);
-            self.rung += run as u64;
+            self.rung = Some(rung + run as u64);
             done += run;
         }
         done
@@ -926,8 +1017,12 @@ fn ring_reach(k: f64, [m0, m1, m2]: [f64; 3], ic1: &Frame, ic2: &Frame, input: f
         of(ic1).hypot(of(ic2))
     };
     let state = side(0).max(side(1));
-    let driven = m0.abs() + m1.abs() * 3.0 / k + m2.abs() * (2.0 + 2.0 / k);
-    m1.hypot(m2) * state + driven * input
+    m1.hypot(m2) * state + driven(k, [m0, m1, m2]) * input
+}
+
+/// [`ring_reach`] の、入力のぶんの倍率。
+fn driven(k: f64, [m0, m1, m2]: [f64; 3]) -> f64 {
+    m0.abs() + m1.abs() * 3.0 / k + m2.abs() * (2.0 + 2.0 / k)
 }
 
 /// ステートバリアブルフィルター (台形積分)。カットオフやレゾナンスをどう動かしても発散しない。
@@ -1063,6 +1158,12 @@ mod tests {
 
         pub(super) fn process(&mut self, buf: &mut [Frame]) {
             self.chain.process(&self.tables, buf);
+        }
+
+        /// これから先、無音だけを入れたときに、出口から出うる、いちばん大きな音。
+        fn reach(&self) -> f64 {
+            let slots = self.chain.slots.iter();
+            slots.fold(0.0, |input, slot| slot.unit.reach(slot.is_shut(), input))
         }
     }
 
@@ -1690,7 +1791,7 @@ mod tests {
     proptest! {
         #![proptest_config(ProptestConfig::with_cases(200))]
 
-        /// 「これから先に出うる、いちばん大きな音」([`Chain::reach`]) は、いつも本当に上界: どの種類のデバイスをどう並べても、
+        /// 「これから先に出うる、いちばん大きな音」([`super::Unit::reach`]) は、いつも本当に上界: どの種類のデバイスをどう並べても、
         /// 無音を入れ続けて出てくる音は、それを超えない。これが破れると、余韻が聞こえるうちに切れる。
         #[test]
         fn a_chain_left_in_silence_never_exceeds_what_it_says_it_can_still_reach(
@@ -1716,17 +1817,57 @@ mod tests {
             let quiet: Vec<f64> = noise(seed, heard).iter().map(|x| x * loudness).collect();
             rig.process(&mut both(&quiet));
             for wait in waits {
-                let reach = rig.chain.reach();
+                let reach = rig.reach();
                 let mut out = vec![[0.0; 2]; wait];
                 rig.process(&mut out);
                 let loudest = out.iter().map(super::peak).fold(0.0, f64::max);
                 prop_assert!(loudest <= reach * (1.0 + 1e-9), "{loudest:e} > {reach:e}: {effects:?}");
             }
-            let reach = rig.chain.reach();
+            let reach = rig.reach();
             let mut rest = vec![[0.0; 2]; 3_000];
             rig.process(&mut rest);
             let loudest = rest.iter().map(super::peak).fold(0.0, f64::max);
             prop_assert!(loudest <= reach * (1.0 + 1e-9), "{loudest:e} > {reach:e}: {effects:?}");
+        }
+
+        /// 休ませてよいと言ったデバイス ([`Chain::settle`]) を休ませても、うしろのデバイスがまだ鳴っていても、出口の音は、
+        /// 聞こえるほど変わらない。段に丸めるクラッシャーは除く: 境をまたぐフレームが 1 つ動くだけで、段 1 つぶん変わる。
+        #[test]
+        fn putting_quiet_devices_to_rest_is_inaudible_behind_the_whole_chain(
+            effects in prop::collection::vec(
+                (0..DeviceKind::ALL.len(), prop::collection::vec(0.0f32..1.0, 19)),
+                2..6,
+            ),
+            seed in any::<u64>(),
+            loudness in prop::sample::select(&[1.0, 1e-3, 1e-6][..]),
+            heard in 1usize..1_500,
+            wait in 0usize..3_000,
+        ) {
+            let effects: Vec<DevicePlan> = effects
+                .iter()
+                .zip(1..)
+                .map(|((kind, picks), number)| {
+                    let mut plan = device(number, DeviceKind::ALL[*kind], picks);
+                    let _ = plan.settings.set(ParamId::CrushBits, ParamValue::Number(0.0));
+                    plan
+                })
+                .collect();
+            let input: Vec<f64> = noise(seed, heard).iter().map(|x| x * loudness).collect();
+            let (mut settled, mut kept) = (Rig::new(48_000), Rig::new(48_000));
+            for rig in [&mut settled, &mut kept] {
+                rig.settle(&effects);
+                rig.process(&mut both(&input));
+                rig.process(&mut vec![[0.0; 2]; wait]);
+            }
+            settled.chain.settle();
+            let (mut a, mut b) = (vec![[0.0; 2]; 3_000], vec![[0.0; 2]; 3_000]);
+            settled.process(&mut a);
+            kept.process(&mut b);
+            for (a, b) in a.as_flattened().iter().zip(b.as_flattened()) {
+                // 大きな音との和では、丸めのぶんだけ違う。
+                let limit = super::INAUDIBLE + 1e-9 * b.abs();
+                prop_assert!((a - b).abs() <= limit, "{a:e} / {b:e}: {effects:?}");
+            }
         }
     }
 }

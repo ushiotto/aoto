@@ -5,10 +5,10 @@
 #![cfg(test)]
 
 use aoto_core::{
-    Command, DeviceKind, Filter, Generation, LaunchQuantize, ParamId, ParamValue, Session,
-    SongPosition,
+    Command, DeviceKind, Filter, Generation, LaunchQuantize, MixParam, ParamId, ParamValue,
+    Session, SongPosition,
 };
-use aoto_engine::chain::{INAUDIBLE, TAIL_LIMIT_SECONDS};
+use aoto_engine::chain::{TailBound, INAUDIBLE};
 use aoto_engine::plan::RenderPlan;
 use aoto_engine::{render_offline, Engine};
 use proptest::prelude::*;
@@ -158,6 +158,25 @@ impl Player {
             engine: Engine::new(rate),
             rate,
         }
+    }
+
+    /// 余韻を待つ長さだけが違うエンジン。
+    fn bounded(rate: u32, tail: TailBound) -> Self {
+        Self {
+            engine: Engine::new(rate).with_tail(tail),
+            rate,
+        }
+    }
+
+    /// `session` にして、`frames` フレームを、`sizes` の大きさのブロックに (繰り返して) 分けて。
+    fn hear_in(&mut self, session: &Session, frames: usize, sizes: &[usize]) -> Vec<f32> {
+        let mut heard = Vec::new();
+        let mut sizes = sizes.iter().cycle();
+        while heard.len() < frames {
+            let size = (*sizes.next().expect("sizes")).min(frames - heard.len());
+            heard.extend(self.hear(session, size));
+        }
+        heard
     }
 
     /// `session` にして、`frames` フレーム。左だけを返す (音源はモノラル)。
@@ -494,21 +513,13 @@ fn the_last_sample_before_silence_is_inaudible_whatever_follows_the_resonance() 
 #[test]
 fn a_tail_that_never_dies_fades_out_at_the_limit_without_a_step() {
     const SLOW: u32 = 8_000;
-    let mut chain = Vec::new();
-    for _ in 0..6 {
-        chain.extend(bell(2, 20.0, 24.0, 20.0));
-        chain.extend([
-            set(2, ParamId::EqBell2Hz, 20.0),
-            set(2, ParamId::EqBell2Db, 24.0),
-            set(2, ParamId::EqBell2Q, 20.0),
-        ]);
-    }
-    let before = playing(&chain);
+    let before = playing(&endless());
     let stopped = edited(&before, &[stop_now()]);
     let mut player = Player::new(SLOW);
     player.hear(&before, SLOW as usize / 2);
     let release = SLOW as usize / 200;
-    let limit = (TAIL_LIMIT_SECONDS * SLOW) as usize + release;
+    // 30 秒。定数から作らない: 定数を変えたら、ここも考え直す。
+    let limit = 240_000 + release;
     player.hear(&stopped, limit - 4_000);
     let ringing = player.hear(&stopped, 4_000);
     let level = peak(&ringing);
@@ -592,6 +603,8 @@ proptest! {
         steps in prop::collection::vec((0usize..8, 1usize..6_000), 2..10),
         sizes in prop::collection::vec(1usize..700, 1..6),
         kinds in prop::collection::vec(0..DeviceKind::ALL.len(), 0..3),
+        limit in 0u32..3_000,
+        fade in 0u32..700,
     ) {
         let mut chain = resonant();
         chain.push(set(2, ParamId::CutoffHz, 1_500.0));
@@ -601,10 +614,11 @@ proptest! {
             }
         }
         let mut session = playing(&chain);
-        let (mut whole, mut cut) = (Player::new(RATE), Player::new(RATE));
+        // 途中で上限に着いて、消える。
+        let bound = TailBound { limit, fade };
+        let (mut whole, mut cut) = (Player::bounded(RATE, bound), Player::bounded(RATE, bound));
         whole.hear(&session, 5_000);
         cut.hear(&session, 5_000);
-        let mut sizes = sizes.iter().cycle();
         for (step, frames) in steps {
             let command = match step {
                 0..=2 => stop_now(),
@@ -616,12 +630,268 @@ proptest! {
             };
             session = edited(&session, &[command]);
             let expected = whole.hear(&session, frames);
-            let mut heard = Vec::new();
-            while heard.len() < frames {
-                let size = (*sizes.next().expect("cycle")).min(frames - heard.len());
-                heard.extend(cut.hear(&session, size));
-            }
+            let heard = cut.hear_in(&session, frames, &sizes);
             prop_assert!(heard == expected);
         }
+    }
+}
+
+// ---- 消えきったあとと、鳴らし直し ----
+
+/// 20 Hz・Q 20・+24 dB のベル 12 個: 30 秒経っても 0 dBFS を超えて鳴っている。
+fn endless() -> Vec<Command> {
+    let mut chain = Vec::new();
+    for _ in 0..6 {
+        chain.extend(bell(2, 20.0, 24.0, 20.0));
+        chain.extend([
+            set(2, ParamId::EqBell2Hz, 20.0),
+            set(2, ParamId::EqBell2Db, 24.0),
+            set(2, ParamId::EqBell2Q, 20.0),
+        ]);
+    }
+    chain
+}
+
+/// 8 kHz で `endless` を鳴らして止め、`gap` フレーム後にシーン `scene` を鳴らし直した音。1 つめは、鳴らしてあったもの、
+/// 2 つめは、それまで 1 度も音を出していないもの。
+fn after_the_fade(
+    bound: Option<TailBound>,
+    gap: usize,
+    scene: usize,
+    block: usize,
+) -> [Vec<f32>; 2] {
+    const SLOW: u32 = 8_000;
+    let before = playing(&endless());
+    let never = edited(&before, &[launch(2)]);
+    [before, never].map(|first| {
+        let stopped = edited(&first, &[stop_now()]);
+        let mut player = bound.map_or_else(|| Player::new(SLOW), |b| Player::bounded(SLOW, b));
+        player.hear(&first, SLOW as usize / 2);
+        player.hear_in(&stopped, gap, &[block]);
+        player.hear(&edited(&stopped, &[launch(scene)]), 500)
+    })
+}
+
+/// 上限で消しきるフレームは、ちょうど決まっている。その 1 フレーム前に鳴らし直せば、飛ばずに戻る。そのフレームから先は、
+/// 何を鳴らしても、前に音を出したことのないエンジンと 1 ビットも違わない。
+#[test]
+fn nothing_comes_back_once_the_fade_has_ended() {
+    // 発音の余韻 5 ms、上限、消す時間。終わりは、64 フレームごとの区切りの 32 フレーム手前。
+    let bound = TailBound {
+        limit: 2_496,
+        fade: 800,
+    };
+    let end = 40 + 2_496 + 800;
+    for scene in [1, 2] {
+        for block in [end + 100, 333, 1] {
+            for gap in [end - 1, end, end + 1, end + 31, end + 32, end + 33] {
+                let [again, fresh] = after_the_fade(Some(bound), gap, scene, block);
+                if gap < end {
+                    // 消えかけていた余韻が、5 ms (40 フレーム) かけて戻る。
+                    assert!(peak(&again[..1]) < peak(&again[40..]) / 10.0);
+                    continue;
+                }
+                assert!(
+                    again == fresh,
+                    "終わりから {} フレーム、シーン {scene}、ブロック {block}: 消えた余韻が {:e} で戻りました",
+                    gap - end,
+                    peak(&again)
+                );
+            }
+        }
+    }
+}
+
+/// アプリが使う長さ (止めてから 5 ms + 30 秒 + 100 ms) でも同じ。
+#[test]
+fn nothing_comes_back_after_the_limit_the_application_uses() {
+    let end = 40 + 240_000 + 800;
+    let [again, fresh] = after_the_fade(None, end, 2, 4_096);
+    assert!(again == fresh, "{:e}", peak(&again));
+    let [again, _] = after_the_fade(None, end - 1, 2, 4_096);
+    assert!(
+        peak(&again) > 1.0,
+        "前提: その 1 フレーム前は、まだ消えきっていない"
+    );
+}
+
+/// 止めてから `gap` フレーム後に `change` をして、`rest` フレーム後にシーン 1 を鳴らし直した、そのあとの音。
+fn relaunched(session: &Session, gap: usize, change: &[Command], rest: usize) -> Vec<f32> {
+    let stopped = edited(session, &[stop_now()]);
+    let changed = edited(&stopped, change);
+    let mut player = Player::new(RATE);
+    player.hear(session, HEARD);
+    player.hear(&stopped, gap);
+    player.hear(&changed, rest);
+    player.hear(&edited(&changed, &[launch(1)]), 3_000)
+}
+
+/// 余韻のないチェーンは、発音の余韻 (240 フレーム) が終わったところで休む。そのあと (か、終わる前) に変えた値は、鳴らし直したとき、
+/// 向かう途中なしで効いている: 最初からその値だったのと 1 ビットも違わない。
+#[test]
+fn a_chain_without_a_tail_restarts_at_the_values_it_was_given_in_silence() {
+    let chain = [
+        insert(2, DeviceKind::Gain),
+        insert(2, DeviceKind::Drive),
+        insert(2, DeviceKind::Crush),
+        set(2, ParamId::CrushBits, 8.0),
+    ];
+    let change = [
+        set(2, ParamId::CrushBits, 12.0),
+        set(3, ParamId::DriveDb, 12.0),
+        set(4, ParamId::GainDb, 24.0),
+        bypass(3, true),
+    ];
+    let plain = playing(&chain);
+    let from_the_start = edited(&plain, &change);
+    for (gap, rest) in [
+        (230, 11),
+        (239, 2),
+        (240, 1),
+        (241, 0),
+        (300, 1),
+        (1_000, 7),
+    ] {
+        let heard = relaunched(&plain, gap, &change, rest);
+        let expected = relaunched(&from_the_start, gap, &[], rest);
+        assert!(
+            heard == expected,
+            "止めて {gap} フレーム後に変え、{rest} フレーム後に鳴らし直した: {:e} / {:e}",
+            peak(&heard[..64]),
+            peak(&expected[..64])
+        );
+    }
+}
+
+/// うしろに遅れのあるデバイスを足しても、休んだデバイスの値の効き方は変わらない: 止めているあいだに値を変えて鳴らし直した音は、
+/// 遅れのぶんを除いて同じ。
+#[test]
+fn a_late_device_behind_a_chain_does_not_change_how_new_values_take_effect() {
+    const LATE: usize = 38;
+    let gain = vec![insert(2, DeviceKind::Gain)];
+    let ringing = [resonant(), vec![insert(3, DeviceKind::Gain)]].concat();
+    for (chain, change) in [
+        (gain, vec![set(2, ParamId::GainDb, 24.0)]),
+        (
+            ringing,
+            vec![
+                set(2, ParamId::CutoffHz, 4_000.0),
+                set(3, ParamId::GainDb, 12.0),
+            ],
+        ),
+    ] {
+        let plain = playing(&chain);
+        let end = plain.project().tracks[0].devices.len() + 1;
+        let delay = [
+            insert(end, DeviceKind::Saturator),
+            set(end, ParamId::SatMix, 0.0),
+        ];
+        let late = edited(&plain, &delay);
+        let quiet = last(&after(&plain, &edited(&plain, &[stop_now()]), LONG)).0 + 1;
+        let near = (0..200).step_by(9).map(|frames| quiet + frames);
+        for gap in [100, 230, 241, 1_000].into_iter().chain(near) {
+            for rest in [0, 11, 300] {
+                let plain = relaunched(&plain, gap, &change, rest);
+                let late = relaunched(&late, gap, &change, rest);
+                for (frame, (a, b)) in plain.iter().zip(&late[LATE..]).enumerate() {
+                    let same = (a - b).abs() <= 1e-6 * a.abs().max(1.0);
+                    assert!(same, "間 {gap} + {rest}、{frame}: {a} / {b}");
+                }
+            }
+        }
+    }
+}
+
+/// 休んでいたデバイスを、鳴っているデバイスのうしろへ動かすと、また働く。
+#[test]
+fn a_resting_device_moved_behind_a_ringing_one_works_again() {
+    let chain = [
+        resonant(),
+        vec![insert(2, DeviceKind::Gain), set(2, ParamId::GainDb, 12.0)],
+    ]
+    .concat();
+    let before = playing(&chain);
+    let stopped = edited(&before, &[stop_now()]);
+    let moved = edited(
+        &stopped,
+        &[Command::DeviceMove {
+            track: 1.into(),
+            device: 2.into(),
+            position: 3,
+        }],
+    );
+    let heard = |then: &Session| {
+        let mut player = Player::new(RATE);
+        player.hear(&before, HEARD);
+        player.hear(&stopped, 1_000);
+        player.hear(then, 2_000)
+    };
+    let (still, louder) = (heard(&stopped), heard(&moved));
+    assert!(peak(&still) > 0.1);
+    let gain = 10f64.powf(12.0 / 20.0);
+    for (a, b) in still.iter().zip(&louder) {
+        assert!(
+            (f64::from(*a) * gain - f64::from(*b)).abs() < 1e-5,
+            "{a} / {b}"
+        );
+    }
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(96))]
+
+    /// 決まり: 消えきったトラックがそれまでに出した音は、そのあとのどのサンプルにも影響しない。どんなチェーンでも、どこで
+    /// 鳴らし直しても、黙っているあいだに何を変えても、1 度も音を出していないエンジンと 1 ビットも違わない。
+    #[test]
+    fn a_track_that_has_faded_out_sounds_like_one_that_never_sounded(
+        kinds in prop::collection::vec(0..DeviceKind::ALL.len(), 0..5),
+        loud in 0usize..3,
+        limit in 0u32..2_000,
+        fade in 0u32..600,
+        late in prop_oneof![Just(0usize), Just(1), 0usize..70, 0usize..3_000],
+        change in 0usize..5,
+        rest in 0usize..80,
+        scene in 1usize..3,
+        sizes in prop::collection::vec(1usize..900, 1..5),
+    ) {
+        let mut chain = vec![];
+        for kind in kinds {
+            let kind = DeviceKind::ALL[kind];
+            if kind != DeviceKind::Instrument {
+                chain.push(insert(2, kind));
+            }
+        }
+        for _ in 0..loud {
+            chain.extend(bell(2, 20.0, 24.0, 20.0));
+        }
+        chain.extend(resonant());
+        let before = playing(&chain);
+        let never = edited(&before, &[launch(2)]);
+        let bound = TailBound { limit, fade };
+        let end = RELEASE + (limit + fade) as usize;
+        let change = match change {
+            0 => set(2, ParamId::CutoffHz, 4_000.0),
+            1 => bypass(2, true),
+            2 => insert(3, DeviceKind::Gain),
+            3 => remove(2),
+            _ => Command::TrackSetMix {
+                track: 1.into(),
+                param: MixParam::VolumeDb,
+                value: -12.0,
+            },
+        };
+        let heard = |first: &Session| {
+            let stopped = edited(first, &[stop_now()]);
+            let changed = edited(&stopped, std::slice::from_ref(&change));
+            let mut player = Player::bounded(RATE, bound);
+            player.hear_in(first, 6_000, &sizes);
+            player.hear_in(&stopped, end, &sizes);
+            let mut heard = player.hear_in(&stopped, late, &sizes);
+            heard.extend(player.hear_in(&changed, rest, &sizes));
+            heard.extend(player.hear_in(&edited(&changed, &[launch(scene)]), 2_000, &sizes));
+            heard
+        };
+        let (again, fresh) = (heard(&before), heard(&never));
+        prop_assert!(again == fresh, "{:e} / {:e}", peak(&again), peak(&fresh));
     }
 }

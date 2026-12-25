@@ -303,6 +303,15 @@ impl Saturator {
         dry * (1.0 - self.mix) + wet * self.mix
     }
 
+    /// 入力の小さな違いが、出力で大きくなる割合の上界 ([`super::Unit::gain`])。どの形も、傾きは 1 を超えない。
+    pub(super) fn gain(&self, shut: bool) -> f64 {
+        if shut || self.mix <= 0.0 {
+            return 1.0;
+        }
+        let filters = (TAPS_GAIN * f64::midpoint(1.0, TAPS_GAIN)).powi(2);
+        (1.0 - self.mix) + filters * self.drive * self.output * self.mix
+    }
+
     fn blending(&self) -> bool {
         self.shapes.iter().any(Smoothed::ramping)
     }
