@@ -121,11 +121,16 @@ async function otherRows(page: Page): Promise<(Control & Gesture)[]> {
 async function survey(page: Page, state: Script): Promise<{ regions: Region[]; rows: Row[] }> {
   await open(page, state, { lenient: true });
   const rows: Row[] = [];
-  /** 操作の前に、ピアノロールを開いた状態へ戻す (空のスロットを押すと閉じる)。 */
-  const perform = async (control: Control, { gesture, act }: Gesture) => {
+  /**
+   * 操作の前に、ピアノロールと音声の設定の欄を開いた状態へ戻す (空のスロットを押すとピアノロールが、
+   * 閉じるボタンか下の帯のボタンを押すと音声の設定の欄が閉じる)。部品を数えたときと同じ並びにする。
+   */
+  const restore = async () => {
     if ((await page.locator(".roll-bar").count()) === 0) await page.getByRole("button", { name: CLIP }).click();
-    // 音声の設定の欄も、開いた状態へ戻す (閉じるボタンと、下の帯のボタンで閉じる)。
     if ((await page.locator(".prefs").count()) === 0) await page.getByRole("button", { name: PREFERENCES }).click();
+  };
+  const perform = async (control: Control, { gesture, act }: Gesture) => {
+    await restore();
     await takeReceived(page);
     await act(page);
     const sends = (await takeReceived(page)).map((request) =>
@@ -138,6 +143,7 @@ async function survey(page: Page, state: Script): Promise<{ regions: Region[]; r
   await page.getByRole("button", { name: PREFERENCES, exact: true }).click();
   const count = await page.locator(CONTROLS).count();
   for (let index = 0; index < count; index += 1) {
+    await restore();
     const element = page.locator(CONTROLS).nth(index);
     const control = await describeControl(element);
     for (const gesture of await gesturesOf(element, control.role)) await perform(control, gesture);
