@@ -592,6 +592,48 @@ fn nothing_changes_after_a_quit_was_granted_and_a_second_quit_is_refused() {
     }
 }
 
+/// 終えると決めたのに、プロセスを終えられなかったら: また使えて、捨てるはずだった変更も、また書き留められている。
+#[test]
+fn an_app_that_could_not_exit_takes_requests_again_and_journals_what_it_still_holds() {
+    let workspace = Workspace::new("resume");
+    let discard_and_quit = Request::Quit {
+        discard: true,
+        expected: Expected::NOTHING,
+    };
+    let mut app = workspace.app();
+    run(&mut app, &tempo(124.0));
+    run(&mut app, &discard_and_quit);
+    assert_eq!(workspace.journals(), Vec::<String>::new());
+    app.resume();
+    assert_eq!(
+        workspace.journals().len(),
+        1,
+        "編集する前から、守られている"
+    );
+    assert_eq!(app.protection(), Protection::Protected);
+    let held = run(&mut app, &tempo(137.0));
+    drop(app);
+    // 落ちても、取り戻せる。
+    let mut app = workspace.app();
+    let left = app.view().recovery.first().cloned().expect("left");
+    let recovered = run(
+        &mut app,
+        &Request::Recover {
+            journal: left.journal,
+            force: false,
+            expected: Expected::NOTHING,
+        },
+    );
+    assert_eq!(recovered.project, held.project);
+
+    // 変更がなければ、記録も作らない。終えると決めていないアプリには、何もしない。
+    run(&mut app, &save(Some(&workspace.file("kept.aoto")), None));
+    app.resume();
+    run(&mut app, &discard_and_quit);
+    app.resume();
+    assert_eq!(workspace.journals(), Vec::<String>::new());
+}
+
 #[test]
 fn a_second_app_on_the_same_recovery_folder_runs_without_a_journal_and_touches_nothing() {
     let workspace = Workspace::new("two-apps");

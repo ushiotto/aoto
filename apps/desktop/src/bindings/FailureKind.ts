@@ -7,4 +7,4 @@
  * `Failure` に variant を足すと [`Failure::class`] がコンパイルできなくなるので、ここにも足す。
  * 足すと、生成される TypeScript の型が変わり、画面が反応を選ぶまで `tsc` が通らない。
  */
-export type FailureKind = "line_too_long" | "bad_request" | "timeout" | "busy" | "rejected" | "stale" | "unsaved" | "conflict" | "not_durable" | "locked" | "audio" | "protocol_mismatch" | "already_done" | "outcome_unknown";
+export type FailureKind = "line_too_long" | "bad_request" | "timeout" | "busy" | "rejected" | "stale" | "unsaved" | "quitting" | "conflict" | "not_durable" | "locked" | "audio" | "protocol_mismatch" | "already_done" | "outcome_unknown";

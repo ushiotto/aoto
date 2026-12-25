@@ -1399,6 +1399,7 @@ proptest! {
                 prop_assert!(!conflict && !mismatch, "競合なのに通りました: {:?}", request);
             }
             // 前の起動が残した記録は、取り戻すか捨てるまで、どの表示にも並ぶ。
+            let shown_now = app.view().recovery;
             let listed = |pending: &Pending, open: Option<&Path>| {
                 pending
                     .iter()
@@ -1409,7 +1410,7 @@ proptest! {
                         }),
                         current: origin.as_ref().is_some_and(|origin| origin.path.as_deref() == open),
                         bytes: std::fs::metadata(workspace.journal_of(*journal)).expect("the journal").len(),
-                        problem: app.view().recovery.iter().find_map(|listed| {
+                        problem: shown_now.iter().find_map(|listed| {
                             listed.problem.clone().filter(|_| origin.is_none())
                         }),
                     })
@@ -1633,7 +1634,17 @@ proptest! {
                     prop_assert_eq!(&document, &before);
                     prop_assert_eq!(workspace.files(), files);
                     prop_assert!(*discard || !before.dirty(), "{:?}", request);
-                    journalled = false;
+                    prop_assert!(!workspace.journal_of(document.id()).exists(), "{:?}", request);
+                    // 通ったあとは、どの変更も、もう 1 度の終了も断る。何も変わらない。
+                    let ending = app.view();
+                    for late in [NEW, dispatch(Command::TempoSet { bpm: 62.5 }), quit(true)] {
+                        prop_assert!(matches!(app.execute(&late), Err(Error::Quitting)), "{:?}", late);
+                    }
+                    prop_assert_eq!(&app.view(), &ending);
+                    prop_assert_eq!(published.try_iter().count(), 0);
+                    // プロセスを終えられなければ、続きから使える。変更があれば、また書き留めている。
+                    app.resume();
+                    journalled = before.dirty();
                 }
             }
             // 復旧用の記録のフォルダにあるのは、前の起動が残したものと、いまの文書のもの (保存していない編集があれば) だけ。
@@ -2282,6 +2293,7 @@ fn quitting_with_unsaved_changes_is_refused_unless_the_request_says_discard() {
         let view = app.execute(&quit(discard)).expect("clean");
         assert_eq!(app.document(), &before);
         assert!(!view.dirty);
+        app.resume();
     }
 
     app.execute(&dispatch(Command::TempoSet { bpm: 99.0 }))
@@ -2321,6 +2333,7 @@ fn quitting_with_unsaved_changes_is_refused_unless_the_request_says_discard() {
     // 捨てると書けば通る。保存してあれば、書かなくても通る。
     app.execute(&quit(true)).expect("discard");
     assert_eq!(app.document(), &dirty, "通っても、文書は変わらない");
+    app.resume();
     app.execute(&save_to(&file)).expect("save");
     app.execute(&quit(false)).expect("saved");
     assert_eq!(published.try_iter().count(), 0, "音を鳴らす側には渡らない");

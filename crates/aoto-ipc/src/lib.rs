@@ -53,7 +53,7 @@ pub use audio::{
 pub use identity::{
     DocumentId, InstanceId, InvalidDocumentId, InvalidInstanceId, InvalidRequestId, RequestId,
 };
-pub use server::{serve, serve_with, Server};
+pub use server::{serve, serve_with, Reply, Server};
 
 /// クライアントが、1 度の読み書きを待つ時間。版を交わす 1 行は、全体でこの時間まで。
 const CLIENT_TIMEOUT: Duration = Duration::from_secs(5);
@@ -151,6 +151,7 @@ pub enum Request {
     /// アプリを終える (窓を閉じる・⌘Q と同じ)。保存していない変更があるときは、`discard` を付けたときだけ終える:
     /// 付けていなければ、何も変えずに断る ([`Failure::Unsaved`])。変更を捨てるのは、いつも、そう書いた依頼だけ。
     /// `expected` があれば、終える (捨てる) ことになる文書が、見ていたものと同じときだけ実行する。
+    /// 通ったら、プロセスが終わるまで、読むだけの依頼のほかは、どれも断る ([`Failure::Quitting`])。
     Quit {
         /// 保存していない変更を捨てて終える。JSON で省くと `false` (捨てない)。
         #[serde(default)]
@@ -462,6 +463,10 @@ pub enum Failure {
     /// 何も変わっていない。
     #[error("{message}")]
     Unsaved { message: String },
+    /// アプリを終えると決めたあとに届いた ([`Request::Quit`] が通って、プロセスが終わるまでのあいだ)。
+    /// 読むだけの依頼のほかは、もう 1 度の終了も含めて、どれも断る。何も変わっていない。
+    #[error("{message}")]
+    Quitting { message: String },
     /// ディスクのファイルが、アプリの信じていた中身と違う (ほかの誰かが、そのあいだに保存した。保存先にもうファイルがある。
     /// 取り戻そうとした記録が、いまのファイルのものではない)。状態もファイルも変わっていない。
     /// それでも進めるなら、`save` は `overwrite` に `found` (そのときディスクにあった版の指紋) を書いて、
@@ -533,6 +538,7 @@ pub enum FailureKind {
     Rejected,
     Stale,
     Unsaved,
+    Quitting,
     Conflict,
     NotDurable,
     Locked,
@@ -554,6 +560,7 @@ impl FailureKind {
             Self::Rejected => "rejected",
             Self::Stale => "stale",
             Self::Unsaved => "unsaved",
+            Self::Quitting => "quitting",
             Self::Conflict => "conflict",
             Self::NotDurable => "not_durable",
             Self::Locked => "locked",
@@ -605,6 +612,7 @@ impl Failure {
             Self::Rejected { .. } => FailureKind::Rejected,
             Self::Stale { .. } => FailureKind::Stale,
             Self::Unsaved { .. } => FailureKind::Unsaved,
+            Self::Quitting { .. } => FailureKind::Quitting,
             Self::Conflict { .. } => FailureKind::Conflict,
             Self::NotDurable { .. } => FailureKind::NotDurable,
             Self::Locked { .. } => FailureKind::Locked,
@@ -628,6 +636,7 @@ impl Failure {
             Self::Rejected { .. }
             | Self::Stale { .. }
             | Self::Unsaved { .. }
+            | Self::Quitting { .. }
             | Self::Conflict { .. }
             | Self::NotDurable { .. }
             | Self::Locked { .. }

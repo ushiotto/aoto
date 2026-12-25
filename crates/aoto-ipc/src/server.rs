@@ -72,6 +72,67 @@ struct Shared {
     instance: InstanceId,
 }
 
+/// ハンドラーの答え: 応答と、それを接続に書き終えたときにすること。
+///
+/// 応答だけでよければ、[`Response`] をそのまま返せばよい。
+#[derive(Debug)]
+pub struct Reply {
+    response: Response,
+    written: Written,
+}
+
+impl Reply {
+    #[must_use]
+    pub fn new(response: Response) -> Self {
+        Self {
+            response,
+            written: Written(None),
+        }
+    }
+
+    /// 応答を書き終えたら、`run` をちょうど 1 度呼ぶ (接続のスレッドから)。
+    ///
+    /// 渡すのは、最後のバイトまで渡し終えたか。渡し終えた応答は、そのあとこのプロセスが終わっても、相手に届く。
+    /// `false` になるのは、相手がもういないときと、[`Limits::write_timeout`] を過ぎても読み切らないとき
+    /// (クライアントは、途中で切れた 1 行を応答として扱わない。[`crate::call`])。
+    ///
+    /// 同じ `id` の送り直しに、覚えていた応答を返すときは、呼ばない (ハンドラーが呼ばれないため)。
+    #[must_use]
+    pub fn then(mut self, run: impl FnOnce(bool) + Send + 'static) -> Self {
+        self.written = Written(Some(Box::new(run)));
+        self
+    }
+}
+
+impl From<Response> for Reply {
+    fn from(response: Response) -> Self {
+        Self::new(response)
+    }
+}
+
+/// 応答を書き終えたときにすること ([`Reply::then`])。書かれないまま手放されたら、書けなかったと知らせる。
+struct Written(Option<Box<dyn FnOnce(bool) + Send>>);
+
+impl Written {
+    fn tell(&mut self, complete: bool) {
+        if let Some(run) = self.0.take() {
+            run(complete);
+        }
+    }
+}
+
+impl Drop for Written {
+    fn drop(&mut self) {
+        self.tell(false);
+    }
+}
+
+impl std::fmt::Debug for Written {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_tuple("Written").field(&self.0.is_some()).finish()
+    }
+}
+
 /// 実行係に渡す 1 件。
 struct Job {
     /// 接続のバッファ。先頭の `end` バイトが、依頼の 1 行 (改行は含まない)。
@@ -85,6 +146,8 @@ struct Job {
 struct Done {
     /// 応答の 1 行 (改行つき)。
     response: Arc<[u8]>,
+    /// 書き終えたら知らせる。
+    written: Written,
     /// 渡したバッファ。
     bytes: Vec<u8>,
 }
@@ -94,21 +157,23 @@ struct Done {
 /// # Errors
 ///
 /// [`serve_with`] と同じ。
-pub fn serve<F>(path: &Path, handler: F) -> Result<Server, ServeError>
+pub fn serve<F, R>(path: &Path, handler: F) -> Result<Server, ServeError>
 where
-    F: Fn(Request) -> Response + Send + 'static,
+    F: Fn(Request) -> R + Send + 'static,
+    R: Into<Reply>,
 {
     serve_with(path, Limits::default(), handler)
 }
 
-/// `path` で待ち受け、リクエストを 1 つずつ `handler` に渡す。
+/// `path` で待ち受け、リクエストを 1 つずつ `handler` に渡す。`handler` は、[`Response`] か [`Reply`] を返す。
 ///
 /// # Errors
 ///
 /// すでに別のアプリが同じ場所で待ち受けているとき、ソケットやスレッドを作れないとき。
-pub fn serve_with<F>(path: &Path, limits: Limits, handler: F) -> Result<Server, ServeError>
+pub fn serve_with<F, R>(path: &Path, limits: Limits, handler: F) -> Result<Server, ServeError>
 where
-    F: Fn(Request) -> Response + Send + 'static,
+    F: Fn(Request) -> R + Send + 'static,
+    R: Into<Reply>,
 {
     if UnixStream::connect(path).is_ok() {
         return Err(ServeError::AlreadyRunning {
@@ -141,10 +206,16 @@ where
                 Recorded::new(limits.max_recorded_requests, limits.max_recorded_bytes);
             for job in queue {
                 let line = job.bytes.get(..job.end).unwrap_or_default();
-                let response = answer(&handler, &mut recorded, line);
-                // 接続が先に閉じていたら、応答の行き先がないだけ。
+                let mut written = Written(None);
+                let handler = |request| {
+                    let reply: Reply = handler(request).into();
+                    (reply.response, reply.written)
+                };
+                let response = answer(&handler, &mut recorded, line, &mut written);
+                // 接続が先に閉じていたら、応答の行き先がないだけ (`written` は、書けなかったと知らせる)。
                 let _ = job.reply.send(Done {
                     response,
+                    written,
                     bytes: job.bytes,
                 });
             }
@@ -180,9 +251,9 @@ impl Server {
 
     /// 開いている接続がなくなるのを、`limit` まで待つ。なくなったら `true`。
     ///
-    /// アプリを終える依頼 ([`Request::Quit`]) に答えたあと、その応答がクライアントに届くまでプロセスを終えないためのもの:
-    /// CLI は、応答を読み終えると接続を閉じる。ハンドラーの中 (実行係のスレッド) から呼ぶと、自分の応答が書かれるのを
-    /// 待つことになるので、別のスレッドから呼ぶ。新しい接続は断らない (待つあいだに来た依頼には、ふつうに答える)。
+    /// アプリを終える前に、ほかの接続 (終える依頼より前に実行した依頼の応答を、まだ書いているかもしれない) が
+    /// 片づくのを待つためのもの。終える依頼そのものの応答は、[`Reply::then`] で待つ。ハンドラーの中 (実行係のスレッド) から
+    /// 呼ぶと、自分の応答が書かれるのを待つことになるので、別のスレッドから呼ぶ。新しい接続は断らない。
     #[must_use]
     pub fn drain(&self, limit: Duration) -> bool {
         let deadline = Instant::now().checked_add(limit);
@@ -365,9 +436,11 @@ struct Arrived<'a> {
 /// [`Failure::OutcomeUnknown`] と答える。最初の 1 通がまだ順番を待っている・実行中のときは、実行係が 1 本なので、
 /// 送り直しはそのあとに読まれる (最初の 1 通の応答が返る)。最初の 1 通がまだ実行係に届いていなければ、
 /// 答えは「結果は分からない」で、あとから届いた最初の 1 通が 1 度だけ実行される。
-fn answer<F>(handler: &F, recorded: &mut Recorded, line: &[u8]) -> Arc<[u8]>
+///
+/// `written` には、書き終えたときにすること ([`Reply::then`]) が入る。
+fn answer<F>(handler: &F, recorded: &mut Recorded, line: &[u8], written: &mut Written) -> Arc<[u8]>
 where
-    F: Fn(Request) -> Response,
+    F: Fn(Request) -> (Response, Written),
 {
     let bad = |message: String| encode(&Response::Error(Failure::BadRequest { message }));
     let Arrived { id, retry, request } = match serde_json::from_slice(line) {
@@ -387,7 +460,9 @@ where
             );
         }
         if request.class() == RequestClass::Read {
-            return encode(&run(handler, recorded, request));
+            let (response, then) = run(handler, recorded, request);
+            *written = then;
+            return encode(&response);
         }
         return bad(
             "a request that changes something needs an \"id\" next to \"request\" \
@@ -418,7 +493,8 @@ where
         })),
         None => {
             let reads = request.class() == RequestClass::Read;
-            let response = run(handler, recorded, request);
+            let (response, then) = run(handler, recorded, request);
+            *written = then;
             let changed = !reads && matches!(response, Response::Ok(_));
             let outcome = Outcome::of(&response);
             let response = encode(&response);
@@ -429,15 +505,15 @@ where
 }
 
 /// ハンドラーを呼ぶ。答えから、いまの文書を `recorded` に知らせる (替わっていたら、前の文書の応答は捨てられる)。
-fn run<F>(handler: &F, recorded: &mut Recorded, request: Request) -> Response
+fn run<F>(handler: &F, recorded: &mut Recorded, request: Request) -> (Response, Written)
 where
-    F: Fn(Request) -> Response,
+    F: Fn(Request) -> (Response, Written),
 {
-    let response = handler(request);
+    let (response, written) = handler(request);
     if let Response::Ok(answer) = &response {
         recorded.observe(answer.document);
     }
-    response
+    (response, written)
 }
 
 fn serve_connection(
@@ -485,11 +561,13 @@ fn serve_connection(
                 if shared.stopping() {
                     return Ok(());
                 }
-                let Some(response) = dispatch(jobs, &mut buffer, end) else {
+                let Some((response, mut written)) = dispatch(jobs, &mut buffer, end) else {
                     return Ok(());
                 };
                 buffer.consume_line();
-                write(&response)?;
+                let result = write(&response);
+                written.tell(result.is_ok());
+                result?;
                 continue;
             }
             Line::Closed => return Ok(()),
@@ -505,13 +583,17 @@ fn serve_connection(
 }
 
 /// 実行係に渡して応答を待つ。実行係がもういなければ `None`。
-fn dispatch(jobs: &SyncSender<Job>, buffer: &mut LineBuffer<'_>, end: usize) -> Option<Arc<[u8]>> {
+fn dispatch(
+    jobs: &SyncSender<Job>,
+    buffer: &mut LineBuffer<'_>,
+    end: usize,
+) -> Option<(Arc<[u8]>, Written)> {
     let (reply, done) = mpsc::sync_channel(1);
     let bytes = std::mem::take(&mut buffer.bytes);
     jobs.send(Job { bytes, end, reply }).ok()?;
     let done = done.recv().ok()?;
     buffer.bytes = done.bytes;
-    Some(done.response)
+    Some((done.response, done.written))
 }
 
 enum Line {

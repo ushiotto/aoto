@@ -834,6 +834,9 @@ impl Rig {
             prop_assert_eq!(&unchanged, &before.2, "aoto --live {:?}", arguments);
             prop_assert_eq!(&live_view, &before.3, "aoto --live {:?}", arguments);
         }
+        // 終える依頼が通ったアプリは、もう変更を受けない。続きの依頼を試すために、終えられなかったことにして戻す。
+        self.live.app().resume();
+        self.direct.resume();
 
         // ファイルモード。
         // 文書の名前は、ファイルの場所から決まるもの。前提は、起動中のアプリと同じように効く。

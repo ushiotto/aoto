@@ -705,6 +705,7 @@ fn failure_report(error: &CliError) -> (String, u8) {
             | aoto_ipc::Failure::Rejected { .. }
             | aoto_ipc::Failure::Stale { .. }
             | aoto_ipc::Failure::Unsaved { .. }
+            | aoto_ipc::Failure::Quitting { .. }
             | aoto_ipc::Failure::Audio { .. }
             | aoto_ipc::Failure::ProtocolMismatch { .. } => EXIT_FAILED,
             aoto_ipc::Failure::Conflict { .. } => EXIT_CONFLICT,
