@@ -2,7 +2,7 @@
 import { expect, test } from "vitest";
 import type { ParamId } from "../types";
 import type { ScreenCommand } from "./action";
-import { endGesture, GESTURE_WINDOW_MS, grippedGesture, nextGesture } from "./gesture";
+import { endGesture, GESTURE_WINDOW_MS, grippedGesture, nextGesture, STEPPED } from "./gesture";
 
 const at = (revision: number) => ({ document: "00000000000000a1.0", revision });
 const set = (param: ParamId, value: number): ScreenCommand => ({
@@ -39,6 +39,31 @@ test("playing and stopping do not split a drag, but saving, undo and another edi
   // ボタンの連打は、これまでどおり、再生の操作で区切れる。
   const pressed = nextGesture(null, set("sat_drive_db", 4), at(4), 0);
   expect(nextGesture(pressed, { type: "transport_toggle" }, at(4), 10)?.open).toBe(false);
+});
+
+// #103 が足した track_stop_now が、別に持っていた再生の一覧から漏れていた。いまは STEPPED が全部の Command を分ける。
+test("no playback command splits a drag, stopping a track at once included", () => {
+  const first = grippedGesture(null, drive, at(4), 0, "g1");
+  const track = { id: 1 };
+  const playback: ScreenCommand[] = [
+    { type: "transport_start" },
+    { type: "transport_stop" },
+    { type: "transport_toggle" },
+    { type: "transport_seek", position: { bar: 1, beat: 1, tick: 0 } },
+    { type: "track_stop", track },
+    { type: "track_stop_now", track },
+    { type: "scene_launch", scene: { id: 1 } },
+    { type: "clip_launch", track, scene: { clip: 1 } },
+  ];
+  expect(new Set(playback.map(({ type }) => type))).toEqual(
+    new Set(
+      Object.entries(STEPPED)
+        .filter(([, kind]) => kind === "playback")
+        .map(([type]) => type),
+    ),
+  );
+  for (const command of playback)
+    expect(grippedGesture(nextGesture(first, command, at(5), 10), drive, at(5), 20, "g1")?.key).toBe(first?.key);
 });
 
 test("a handle that moves two values has its own key, short enough for the app", () => {

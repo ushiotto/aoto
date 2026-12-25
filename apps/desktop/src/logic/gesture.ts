@@ -30,60 +30,66 @@ export interface Gesture {
 }
 
 /**
- * 続けて動かすと 1 つにまとまる操作か。まとまるのは、− / ＋ で少しずつ動かす値だけ。
+ * 操作が、続いているジェスチャーをどうするか。
+ *
+ * - `steps`: 続けて動かすと 1 つにまとまる。− / ＋ で少しずつ動かす値だけ。
+ * - `playback`: 再生の操作。アプリの履歴ではジェスチャーを切らない: つまみを掴んだまま鳴らしても・止めても、
+ *   ドラッグ 1 回は Undo 1 回のまま。
+ * - `once`: 1 回が 1 段。続いていたジェスチャーを終わらせる。
+ *
  * 足す・消す・名前を付ける・種類を選ぶ操作は 1 回が 1 段。Undo / Redo と再生には、合言葉を付けられない (アプリが断る)。
  * Command を足したら、ここで選ぶ (選ぶまで型が通らない)。
  */
-export const STEPPED: Readonly<Record<ScreenCommand["type"], boolean>> = {
-  tempo_set: true,
+export const STEPPED: Readonly<Record<ScreenCommand["type"], "steps" | "playback" | "once">> = {
+  tempo_set: "steps",
   // トランスポート: 設定は 1 回が 1 段。再生・停止・頭出しは、再生のコマンド (合言葉を付けられない)。
-  time_signature_set: false,
-  loop_set: false,
-  loop_set_enabled: false,
-  punch_set: false,
-  punch_set_enabled: false,
-  metronome_set_enabled: false,
-  metronome_set_level: false,
-  count_in_set: false,
-  transport_start: false,
-  transport_stop: false,
-  transport_toggle: false,
-  transport_seek: false,
+  time_signature_set: "once",
+  loop_set: "once",
+  loop_set_enabled: "once",
+  punch_set: "once",
+  punch_set_enabled: "once",
+  metronome_set_enabled: "once",
+  metronome_set_level: "once",
+  count_in_set: "once",
+  transport_start: "playback",
+  transport_stop: "playback",
+  transport_toggle: "playback",
+  transport_seek: "playback",
   // 数のパラメータだけ ({@link gestureTarget})。種類を選ぶパラメータ (音源など) は 1 回が 1 段。
-  device_set_param: true,
-  track_set_mix: true,
-  master_set_volume: true,
-  track_set_mute: false,
-  track_set_solo: false,
-  track_set_arm: false,
-  device_insert: false,
-  device_remove: false,
-  device_move: false,
-  device_set_bypass: false,
-  track_add: false,
-  track_remove: false,
-  track_rename: false,
-  track_stop: false,
+  device_set_param: "steps",
+  track_set_mix: "steps",
+  master_set_volume: "steps",
+  track_set_mute: "once",
+  track_set_solo: "once",
+  track_set_arm: "once",
+  device_insert: "once",
+  device_remove: "once",
+  device_move: "once",
+  device_set_bypass: "once",
+  track_add: "once",
+  track_remove: "once",
+  track_rename: "once",
+  track_stop: "playback",
+  track_stop_now: "playback",
   // 起動の設定は、選ぶもの: 1 回が 1 段。
-  track_stop_now: false,
-  launch_set_quantize: false,
-  launch_set_empty_slots: false,
-  clip_set_launch_mode: false,
-  clip_set_launch_quantize: false,
-  scene_add: false,
-  scene_launch: false,
-  clip_set: false,
-  clip_clear: false,
-  clip_set_length: false,
-  clip_launch: false,
-  note_add: false,
-  note_remove: false,
-  note_move: false,
-  note_set_length: false,
-  note_set_velocity: false,
-  notes_clear: false,
-  undo: false,
-  redo: false,
+  launch_set_quantize: "once",
+  launch_set_empty_slots: "once",
+  clip_set_launch_mode: "once",
+  clip_set_launch_quantize: "once",
+  scene_add: "once",
+  scene_launch: "playback",
+  clip_set: "once",
+  clip_clear: "once",
+  clip_set_length: "once",
+  clip_launch: "playback",
+  note_add: "once",
+  note_remove: "once",
+  note_move: "once",
+  note_set_length: "once",
+  note_set_velocity: "once",
+  notes_clear: "once",
+  undo: "once",
+  redo: "once",
 };
 
 /**
@@ -92,26 +98,12 @@ export const STEPPED: Readonly<Record<ScreenCommand["type"], boolean>> = {
  * トラックは書かない (合言葉は 64 文字まで)。
  */
 export function gestureTarget(command: ScreenCommand): string | null {
-  if (!STEPPED[command.type]) return null;
+  if (STEPPED[command.type] !== "steps") return null;
   if (command.type === "track_set_mix") return `mix:${command.track.id}:${command.param}`;
   if (command.type === "master_set_volume") return "master";
   if (command.type !== "device_set_param") return "tempo";
   return typeof command.value === "number" ? `param:${command.device.id}:${command.param}` : null;
 }
-
-/**
- * 再生の操作。アプリの履歴では、再生のコマンドはジェスチャーを切らない: つまみを掴んだまま鳴らしても・止めても、
- * ドラッグ 1 回は Undo 1 回のまま。
- */
-const PLAYBACK: ReadonlySet<ScreenCommand["type"]> = new Set<ScreenCommand["type"]>([
-  "transport_start",
-  "transport_stop",
-  "transport_toggle",
-  "transport_seek",
-  "track_stop",
-  "scene_launch",
-  "clip_launch",
-]);
 
 /** ジェスチャーを、ここで終わりにする。次に同じつまみを動かしても、続きにしない (別の合言葉で始まる)。 */
 export function endGesture(gesture: Gesture | null): Gesture | null {
@@ -143,7 +135,9 @@ export function nextGesture(
 ): Gesture | null {
   const target = gestureTarget(command);
   if (target === null)
-    return PLAYBACK.has(command.type) && previous !== null && previous.grip !== null ? previous : endGesture(previous);
+    return STEPPED[command.type] === "playback" && previous !== null && previous.grip !== null
+      ? previous
+      : endGesture(previous);
   return continued(previous, target, seen, now, null);
 }
 

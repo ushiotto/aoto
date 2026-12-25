@@ -52,7 +52,7 @@ test("stepped values have a target, everything else has none", () => {
 test("only edits of a value are gestures: the app refuses a key on anything else", () => {
   // アプリは、編集でないコマンド (Undo / Redo、再生) に合言葉が付いていると断る。値の書き換えの名前は `_set_` を含む。
   const stepped = Object.entries(STEPPED)
-    .filter(([, merges]) => merges)
+    .filter(([, kind]) => kind === "steps")
     .map(([variant]) => variant);
   expect(stepped.length).toBeGreaterThan(0);
   for (const variant of stepped) expect(variant).toMatch(/_set(_|$)/u);

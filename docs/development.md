@@ -109,7 +109,7 @@ PR を squash マージした commit の中身 (git の tree) は、PR の `desk
 | 依頼のたびに保存して開き直しても (ファイルモードの CLI)、メモリの上で続けたのと同じセッションになる (ジェスチャーも) | 同 `a_session_saved_and_loaded_between_every_request_ends_up_the_same` | 3 |
 | 未保存の印は、履歴の位置が保存したときと違うこと (revision からは決めない)。印がなければ、プロジェクトは保存したものと 1 バイトも違わない | `aoto-app/tests/execute.rs` の `a_failed_request_changes_nothing_and_a_successful_one_only_what_its_class_may` (手本 `Saved` と突き合わせる) | 3 |
 | 版 3 までのファイル (写しの履歴) を上げても、Undo / Redo でたどる状態は変わらない | `aoto-file/tests/format.rs` の `a_version_3_history_of_any_commands_walks_the_same_states_after_the_migration` ほか | 3 |
-| 画面のつまみ (− / ＋) は、Command を足すたびに「続けて動かすとまとまるか」を選ぶ | `apps/desktop/src/logic/gesture.ts` の `STEPPED` (選ぶまで型が通らない) | 2 |
+| 画面のつまみ (− / ＋) は、Command を足すたびに「続けて動かすとまとまるか・再生か・1 回が 1 段か」を選ぶ | `apps/desktop/src/logic/gesture.ts` の `STEPPED` (選ぶまで型が通らない) | 2 |
 | 画面は、いま描いているものより新しい表示だけを描く (通し番号で比べる。revision でも届いた順でもない)。前の文書の遅れた答えは捨てる | `apps/desktop/src/logic/viewOrder.test.ts`、`session.test.ts`、`src/test/appSync.test.tsx` | 3 |
 | 通し番号 (`u64`) は、画面へは 10 進の文字列で渡す (JSON の数にしない) | `aoto-ipc/tests/protocol.rs` の `the_sequence_number_reaches_the_window_as_exact_decimal_text`、生成される型が `string` | 2 |
 | 画面からの依頼は、見ていた文書と revision を必ず添える。`stale` で断られたら 1 度だけ読み直し、送り直さない | 依頼を作る関数が前提を引数に取る (`src/logic/request.ts`)、`src/test/appSync.test.tsx`、`visual/fakeApi.ts` (添えていない依頼を断る) | 2 |
