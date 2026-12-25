@@ -1,6 +1,8 @@
 import { useState } from "react";
+import { useKeyTarget } from "../hooks/useKeyTarget";
 import { usePlayhead } from "../hooks/usePlayhead";
 import type { Action } from "../logic/action";
+import { tooltipOf } from "../logic/keyHelp";
 import {
   DENOMINATORS,
   denominatorOf,
@@ -15,6 +17,7 @@ import {
 } from "../logic/transport";
 import type { TimeSignature, View } from "../types";
 import { Choice } from "./Choice";
+import { OpButton } from "./OpButton";
 
 interface Props {
   view: View;
@@ -27,45 +30,49 @@ export function Transport({ view, run }: Props) {
   const playing = view.runtime.transport.playing;
   return (
     <section className="transport" aria-label="トランスポート">
-      <button
+      <OpButton
+        operation="transport_start"
         className={playing ? "on" : undefined}
         aria-label="再生"
         aria-pressed={playing}
-        title="再生 (再生中は、いまの位置から鳴らし直す)"
+        title={tooltipOf("transport_start")}
         onClick={() => {
           run(START);
         }}
       >
         Play
-      </button>
-      <button
+      </OpButton>
+      <OpButton
+        operation="transport_stop"
         aria-label="停止"
-        title="停止 (止まっているときは、頭に戻す)"
+        title={tooltipOf("transport_stop")}
         onClick={() => {
           run(STOP);
         }}
       >
         Stop
-      </button>
+      </OpButton>
       <Position view={view} />
       <div className="signature">
-        <button
+        <OpButton
+          operation="signature_down"
           aria-label="拍子の分子を下げる"
           onClick={() => {
             run(stepNumerator(-1));
           }}
         >
           −
-        </button>
+        </OpButton>
         <strong aria-label="拍子の分子">{signature.numerator}</strong>
-        <button
+        <OpButton
+          operation="signature_up"
           aria-label="拍子の分子を上げる"
           onClick={() => {
             run(stepNumerator(1));
           }}
         >
           ＋
-        </button>
+        </OpButton>
         <span className="dim">/</span>
         <Choice
           label="拍子の分母"
@@ -76,7 +83,8 @@ export function Transport({ view, run }: Props) {
           }}
         />
       </div>
-      <button
+      <OpButton
+        operation="loop_toggle"
         className={loop.enabled ? "on" : undefined}
         aria-label="ループ"
         aria-pressed={loop.enabled}
@@ -85,7 +93,7 @@ export function Transport({ view, run }: Props) {
         }}
       >
         Loop
-      </button>
+      </OpButton>
       {/* 範囲か拍子が変わったら、書きかけを捨てて作り直す。 */}
       <LoopRange
         key={`${loop.start}:${loop.end}:${signature.numerator}/${signature.denominator}`}
@@ -94,7 +102,8 @@ export function Transport({ view, run }: Props) {
         signature={signature}
         run={run}
       />
-      <button
+      <OpButton
+        operation="metronome_toggle"
         className={metronome.enabled ? "on" : undefined}
         aria-label="メトロノーム"
         aria-pressed={metronome.enabled}
@@ -103,7 +112,7 @@ export function Transport({ view, run }: Props) {
         }}
       >
         Click
-      </button>
+      </OpButton>
     </section>
   );
 }
@@ -132,12 +141,18 @@ interface LoopRangeProps {
 function LoopRange({ start, end, signature, run }: LoopRangeProps) {
   const shown = { start: formatPosition(start, signature), end: formatPosition(end, signature) };
   const [typed, setTyped] = useState(shown);
+  // 最後に確定したもの。Enter のあと、答えが届く前に欄の外へ出ても、もう 1 度は送らない。
+  const [settled, setSettled] = useState(shown);
   const commit = () => {
-    if (typed.start === shown.start && typed.end === shown.end) return;
-    const command = setLoopRange(typed.start, typed.end);
-    if (command) run(command);
-    else setTyped(shown);
+    if (typed.start === settled.start && typed.end === settled.end) return;
+    const command = setLoopRange({ typed: typed.start, beats: start }, { typed: typed.end, beats: end }, signature);
+    if (command) {
+      setSettled(typed);
+      run(command);
+    } else setTyped(settled);
   };
+  // Enter は、書いたものを確定する (欄の外へ出たときと同じ)。
+  const target = useKeyTarget({ commit });
   const field = (side: "start" | "end", label: string) => (
     <input
       className="range"
@@ -148,13 +163,10 @@ function LoopRange({ start, end, signature, run }: LoopRangeProps) {
         setTyped({ ...typed, [side]: e.target.value });
       }}
       onBlur={commit}
-      onKeyDown={(e) => {
-        if (e.key === "Enter") e.currentTarget.blur();
-      }}
     />
   );
   return (
-    <div className="loop-range">
+    <div className="loop-range" {...target}>
       {field("start", "ループの始まり")}
       <span className="dim">–</span>
       {field("end", "ループの終わり")}

@@ -971,6 +971,7 @@ impl Project {
             | Command::ClipLaunch { .. }
             | Command::TransportStart
             | Command::TransportStop
+            | Command::TransportToggle
             | Command::TransportSeek { .. }
             | Command::Undo
             | Command::Redo => Ok(Vec::new()),

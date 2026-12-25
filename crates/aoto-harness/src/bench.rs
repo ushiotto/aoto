@@ -39,6 +39,7 @@ const RESUMED: &str = "all_notes_resumed";
 const WRAPPING: &str = "all_notes_wrapping";
 const CROSSING: &str = "short_notes_crossing";
 const LOOPING: &str = "all_notes_looping";
+const LOOPING_FAST: &str = "all_notes_looping_fast";
 
 /// [`RESUMED`] が書き出しを始める位置 (174 BPM・48 kHz で 1 拍と少し。4 拍のノートがすべて鳴っている)。
 const RESUMED_START: u64 = 20_000;
@@ -105,7 +106,15 @@ pub fn case_names() -> Result<Vec<String>, BuildError> {
         .collect();
     names.extend(
         [
-            BUSY, WORST, WRAPPING, LOOPING, RESUMED, WAITING, UNHEARD, CROSSING,
+            BUSY,
+            WORST,
+            WRAPPING,
+            LOOPING,
+            LOOPING_FAST,
+            RESUMED,
+            WAITING,
+            UNHEARD,
+            CROSSING,
         ]
         .map(str::to_owned),
     );
@@ -122,6 +131,7 @@ pub fn session(name: &str) -> Result<Option<Session>, BuildError> {
         BUSY => Some(projects::all_tracks_busy()?),
         WORST | RESUMED | WRAPPING => Some(projects::all_notes_sounding()?),
         LOOPING => Some(projects::all_notes_looping()?),
+        LOOPING_FAST => Some(projects::all_notes_looping_fast()?),
         CROSSING => Some(projects::short_notes_crossing()?),
         WAITING => Some(projects::all_notes_waiting()?),
         UNHEARD => Some(projects::all_notes_unheard()?),
@@ -141,6 +151,8 @@ pub fn plan(name: &str, mode: Mode) -> Plan {
         // 折り返しのフレーム (66,206、ループは 4,137) を含むところまで。
         (WRAPPING | LOOPING, Mode::Smoke) => (1_024, 1),
         (WORST | RESUMED, Mode::Smoke) => (512, 1),
+        // 27 回折り返す長さ。回ごとの最大の最小値が「どこかの折り返しが必ず払う時間」、全体の最大との差が外乱。
+        (LOOPING_FAST, Mode::Full) => (65_536, 10),
         (CROSSING, Mode::Full) => (8_192, 5),
         (BUSY, Mode::Full) => (98_304, 5),
         // ノートが始まる前 (174 BPM の 3 拍 = 49,655 フレーム) だけを測る。
@@ -845,7 +857,8 @@ pub fn baseline_markdown(report: &Report) -> Result<String, serde_json::Error> {
          進んだところから書き出すもの (全部のノートが鳴っている途中から始める。途中から鳴らすノートを探す索引の重さを見る)。\n\
          - `all_notes_looping` は `all_notes_sounding` に、いちばん短いトランスポートのループ (曲の頭から 1/4 拍) を入れて、\n  \
          折り返しの少し手前から書き出すもの: 書き出すあいだに 1 度、すべてのトラックで、押さえている発音をすべて離し、\n  \
-         鳴っているはずのノートを途中から鳴らし直す (`aoto-engine/src/transport.rs`)。\n\
+         鳴っているはずのノートを途中から鳴らし直す (`aoto-engine/src/transport.rs`)。\n  \
+         `all_notes_looping_fast` は、それを 300 BPM (2,400 フレームごとに折り返す) で 27 周ぶん続けるもの。\n\
          - `short_notes_crossing` は 999 BPM・1/480 拍のループで、1 フレームに満たない長さのノートが上限の数だけ並び、\n  \
          その多くがフレームの境をまたいで 1 フレームだけ鳴るもの (1 トラック)。毎フレーム、発音と消音が何百も起きて、\n  \
          発音の置き場 (`aoto-engine/src/voices`) の横取りが続く。これも、ブロックの時間の中央値が締め切りを超えると失敗する。\n\

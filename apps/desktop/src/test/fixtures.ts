@@ -139,7 +139,7 @@ export function playing(trackId: number, clipId: number): View["runtime"] {
   return runtime({
     revision: 1,
     playing: [{ track: trackId, clip: clipId, launch: 1 }],
-    transport: { playing: true, position: 0, starts: 1, seeks: 0, count_ins: 0 },
+    transport: { playing: true, position: 0, starts: 1, seeks: 0, stops: 0, counted_in: false },
     launches: 1,
   });
 }

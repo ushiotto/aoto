@@ -178,7 +178,10 @@ test("a note that the CLI deletes in the middle of a drag is not edited: no requ
   });
   const left = screen.getByRole("button", { name: /^G2 2 拍目のノート/u });
   expect(left.className).toBe("note");
-  expect(releasePointerCapture).toHaveBeenCalledExactlyOnceWith(3);
+  // ポインターを放すのは、描き直したあとの effect。描かれたのを見てから、放されるのを待つ。
+  await vi.waitFor(() => {
+    expect(releasePointerCapture).toHaveBeenCalledExactlyOnceWith(3);
+  });
 
   fireEvent.pointerUp(left, { pointerId: 3, clientX: 65, clientY: 100 });
   fireEvent.pointerUp(document.body, { pointerId: 3, clientX: 65, clientY: 100 });

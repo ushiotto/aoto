@@ -184,7 +184,8 @@ impl Runtime {
                 self.playing.retain(|playing| playing.track != track.id);
                 self.playing.push(launched);
             }
-            RuntimeCommand::TransportStart => {
+            RuntimeCommand::TransportToggle if self.transport.playing() => self.transport.stop(),
+            RuntimeCommand::TransportStart | RuntimeCommand::TransportToggle => {
                 self.transport
                     .start(project.transport.metronome.count_in_bars > 0);
             }

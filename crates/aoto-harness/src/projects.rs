@@ -365,6 +365,15 @@ pub fn all_notes_looping() -> Result<Session, BuildError> {
     )
 }
 
+/// [`all_notes_looping`] を、折り返しが続けて来る速さ (300 BPM。1/4 拍 = 2,400 フレーム) にしたもの。
+///
+/// # Errors
+///
+/// 値の範囲が変わって、この状態がコマンドでは作れなくなったとき。
+pub fn all_notes_looping_fast() -> Result<Session, BuildError> {
+    session(all_notes_looping()?, &[Command::TempoSet { bpm: 300.0 }])
+}
+
 /// ノートが始まるまでの拍 ([`all_notes_waiting`])。
 pub const WAITING_BEATS: f64 = 3.0;
 

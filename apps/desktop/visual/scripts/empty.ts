@@ -4,7 +4,7 @@ import type { Script } from "../stage";
 export const script: Script = {
   project: {"scenes":[],"tempo":120.0,"tracks":[],"transport":{"loop":{"enabled":false,"end":4.0,"start":0.0},"metronome":{"count_in_bars":0,"enabled":false,"level_db":-12.0},"punch":{"enabled":false,"end":4.0,"start":0.0},"time_signature":{"denominator":4,"numerator":4}}},
   revision: 0,
-  runtime: {"launches":0,"playing":[],"revision":0,"transport":{"count_ins":0,"playing":false,"position":0,"seeks":0,"starts":0}},
+  runtime: {"launches":0,"playing":[],"revision":0,"transport":{"counted_in":false,"playing":false,"position":0,"seeks":0,"starts":0,"stops":0}},
   playhead: {"beats":0.0,"position":{"bar":1,"beat":1,"tick":0},"rolling":false},
   steps: [
   ],

@@ -28,6 +28,11 @@ export const FILE_EXAMPLES: Request[] = [
   { op: "recover", journal: "9f3c2a1b00e4d571.2" },
   { op: "recover", journal: "9f3c2a1b00e4d571.2", force: true },
   { op: "recovery_discard", journal: "9f3c2a1b00e4d571.2" },
+  // 終える: 保存していない変更を捨てるのは、`--discard` を付けたときだけ。画面からは、前提が付く。
+  { op: "quit", discard: false },
+  { op: "quit", discard: true },
+  { op: "quit", discard: false, ...SEEN },
+  { op: "quit", discard: true, ...SEEN },
 ];
 
 /** トランスポートの Command の例 (src/logic/cli.test.ts の COMMANDS に入る)。 */
@@ -46,6 +51,7 @@ export const TRANSPORT_EXAMPLES: Command[] = [
   { type: "count_in_set", bars: 2 },
   { type: "transport_start" },
   { type: "transport_stop" },
+  { type: "transport_toggle" },
   { type: "transport_seek", position: { bar: 3, beat: 2, tick: 0 } },
   { type: "transport_seek", position: 12.25 },
 ];

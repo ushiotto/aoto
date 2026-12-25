@@ -17,7 +17,7 @@ export function runtime(overrides: Partial<Runtime> = {}): Runtime {
   return {
     revision: 0,
     playing: [],
-    transport: { playing: false, position: 0, starts: 0, seeks: 0, count_ins: 0 },
+    transport: { playing: false, position: 0, starts: 0, seeks: 0, stops: 0, counted_in: false },
     launches: 0,
     ...overrides,
   };

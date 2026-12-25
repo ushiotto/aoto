@@ -42,6 +42,7 @@ export type { ParamDescriptor } from "./ParamDescriptor";
 export type { ParamId } from "./ParamId";
 export type { ParamValue } from "./ParamValue";
 export type { Playhead } from "./Playhead";
+export type { PlayheadChange } from "./PlayheadChange";
 export type { Playing } from "./Playing";
 export type { Project } from "./Project";
 export type { ProjectView } from "./ProjectView";

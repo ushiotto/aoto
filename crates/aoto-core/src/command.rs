@@ -154,6 +154,9 @@ pub enum Command {
     TransportStart,
     /// 再生を止める (すべて消音。再生位置はその場に残る)。止まっているときは、再生位置を頭に戻す (再生のコマンド)
     TransportStop,
+    /// 止まっていれば再生を始め (transport-start と同じ)、再生中なら止める (transport-stop と同じ)。どちらにするかは、
+    /// 実行するときの状態で決まる (再生のコマンド)
+    TransportToggle,
     /// 再生位置を移す。位置は <小節>:<拍>[:<tick>] (1 始まり) か、曲の頭からの拍 (0 が頭) (再生のコマンド)
     TransportSeek { position: SongPosition },
     /// 直前の変更を取り消す
@@ -185,6 +188,7 @@ pub(crate) enum RuntimeCommand {
     ClipLaunch { track: TrackRef, scene: ClipRef },
     TransportStart,
     TransportStop,
+    TransportToggle,
     TransportSeek { position: SongPosition },
 }
 
@@ -251,6 +255,7 @@ impl Command {
             | Self::CountInSet { .. } => Route::Edit(self),
             Self::TransportStart => Route::Runtime(RuntimeCommand::TransportStart),
             Self::TransportStop => Route::Runtime(RuntimeCommand::TransportStop),
+            Self::TransportToggle => Route::Runtime(RuntimeCommand::TransportToggle),
             Self::TransportSeek { position } => Route::Runtime(RuntimeCommand::TransportSeek {
                 position: *position,
             }),

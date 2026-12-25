@@ -4,7 +4,6 @@ import { view } from "../test/fixtures";
 import {
   fileRequestFor,
   INITIAL_SESSION,
-  protectionNotice,
   reportOf,
   sessionReducer,
   type FilePrompts,
@@ -94,16 +93,4 @@ test.each([
     dropped: 0,
   });
   expect(report?.event).not.toHaveProperty("conflict");
-});
-
-test("the status bar says so only while unsaved edits are not journalled", () => {
-  expect(protectionNotice({ state: "protected" })).toBeNull();
-  expect(protectionNotice({ state: "degraded", reason: "no space" })).toEqual({
-    text: "未保存の編集を記録できていません",
-    reason: "no space",
-  });
-  expect(protectionNotice({ state: "off", reason: "another aoto app" })).toEqual({
-    text: "未保存の編集は記録されません",
-    reason: "another aoto app",
-  });
 });

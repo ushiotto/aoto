@@ -26,6 +26,8 @@ export function componentOf(element: Locator): Promise<string> {
       if (typeof type === "function") names.unshift(type.name);
       fiber = Reflect.get(fiber, "return");
     }
+    // ボタンを描くだけの部品 (OpButton) は、どこのボタンかを言わない。
+    names.splice(0, names.length, ...names.filter((name) => name !== "OpButton"));
     // どれも App の中にあるので、App はほかに名前が無いときだけ出す。
     return names.slice(names.length > 1 ? 1 : 0).join(" › ");
   });

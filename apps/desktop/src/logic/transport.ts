@@ -10,6 +10,12 @@ export const START: ScreenCommand = { type: "transport_start" };
 /** 再生を止める (位置は残る)。止まっているときは、位置を頭に戻す。 */
 export const STOP: ScreenCommand = { type: "transport_stop" };
 
+/**
+ * 止まっていれば始め、再生中なら止める。どちらにするかは、アプリが実行するときに決める: 画面が送り分けると、
+ * 答えの前に 2 度押したとき、同じ向きを 2 度送る。
+ */
+export const TOGGLE: ScreenCommand = { type: "transport_toggle" };
+
 /** ループの入・切を、いまの逆にする。 */
 export const toggleLoop: Intent = (project) => ({
   type: "loop_set_enabled",
@@ -82,13 +88,24 @@ export function formatPosition(beats: number, signature: TimeSignature): string 
   return `${Math.floor(ticks / bar) + 1}:${Math.floor(inBar / unit) + 1}:${String(tick).padStart(3, "0")}`;
 }
 
+/** 範囲の入力欄の、片側。 */
+export interface RangeEnd {
+  /** 入力欄に書いてある文字。 */
+  typed: string;
+  /** いまの範囲の、この側の拍。 */
+  beats: number;
+}
+
 /**
  * ループの範囲を、入力欄に書いた 2 つの位置にする。どちらかが読めなければ null (何も送らない)。
+ * 書き換えていない側は、もとの拍を、そのまま送る (欄の表示は tick に切り捨ててあるので、読み直すと、ずれる)。
  * 小節:拍 で書いた位置は、アプリが、そのときの拍子で拍に直す。
  */
-export function setLoopRange(start: string, end: string): ScreenCommand | null {
-  const from = parsePosition(start);
-  const to = parsePosition(end);
+export function setLoopRange(start: RangeEnd, end: RangeEnd, signature: TimeSignature): ScreenCommand | null {
+  const read = ({ typed, beats }: RangeEnd) =>
+    typed === formatPosition(beats, signature) ? beats : parsePosition(typed);
+  const from = read(start);
+  const to = read(end);
   return from === null || to === null ? null : { type: "loop_set", start: from, end: to };
 }
 

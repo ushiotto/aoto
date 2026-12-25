@@ -1,6 +1,6 @@
 // 再生位置の進め方。アプリは、答えるたびに位置を 1 つ添えるだけ (View.playhead)。そのあいだは、画面が、
 // 受け取った位置と時刻から、テンポとループの範囲で先を求める。DOM にも時計にも依存しない。
-import type { Playhead, Project } from "../types";
+import type { Playhead, PlayheadChange, Project, View } from "../types";
 
 /** ある時点で受け取った再生位置と、そこから先を求めるのに要るもの。 */
 export interface Anchor {
@@ -17,6 +17,16 @@ export interface Moment {
   beats: number;
   /** カウントインを数えているか。 */
   countingIn: boolean;
+}
+
+/**
+ * 訂正 `change` (音声スレッドに変更が当たったあとの位置) を当てた表示。同じ文書の同じ状態のもので、表示の位置より前に
+ * 読んだものでなければ当てる。答えと訂正は、どちらが先に届くとも限らない。
+ */
+export function corrected(view: View, change: PlayheadChange | null): View {
+  if (change === null || change.document !== view.document || change.sequence !== view.sequence) return view;
+  if ((change.playhead.at_ms ?? 0) < (view.playhead.at_ms ?? 0)) return view;
+  return { ...view, playhead: change.playhead };
 }
 
 /** 位置が、時間とともに動くか: 音声スレッドが書いた位置 (時刻つき) で、曲が動いているか、カウントインを数えている。 */

@@ -1,7 +1,9 @@
 // トランスポートの帯: 押したボタンが送る Command、帯に出る状態、下の帯に出る CLI の行。
-import { screen } from "@testing-library/react";
+import { act, screen } from "@testing-library/react";
 import { beforeEach, expect, test, vi } from "vitest";
+import * as api from "../api";
 import { answering, live, renderApp, requests, seen, sent, serve } from "./appHarness";
+import type { PlayheadChange } from "../types";
 import { playhead, playing, project, runtime, transport, view } from "./fixtures";
 
 vi.mock(import("../api"));
@@ -92,10 +94,10 @@ test("the loop range is sent when a field is left, as it was typed", async () =>
   await user.type(end, "5:1{Enter}");
   expect(sent()).toEqual({
     type: "loop_set",
-    start: { bar: 1, beat: 1, tick: 0 },
+    start: 0,
     end: { bar: 5, beat: 1, tick: 0 },
   });
-  expect(await screen.findByText(live("loop-set 1:1:0 5:1:0"))).toBeDefined();
+  expect(await screen.findByText(live("loop-set 0 5:1:0"))).toBeDefined();
 
   // 読めない書き方は、送らずに、もとの表示に戻す。
   const before = count();
@@ -131,5 +133,35 @@ test("a stop is still at once, even when the answer was read before the audio th
   await renderApp();
   expect(screen.getByLabelText("再生位置").textContent).toBe("2:3:000");
   expect(frames).not.toHaveBeenCalled();
+  frames.mockRestore();
+});
+
+/** アプリが、位置の訂正を知らせてきた。 */
+const move = (change: PlayheadChange) => {
+  act(() => {
+    vi.mocked(api.onPlayheadMoved).mock.lastCall?.[0](change);
+  });
+};
+
+test("after play the position waits for the correction, then moves; a correction that beats its answer is kept", async () => {
+  const frames = vi.spyOn(window, "requestAnimationFrame");
+  const user = await renderApp();
+  const started = { ...runtime(), transport: { ...runtime().transport, playing: true, starts: 1 } };
+  // 答えの位置は、音声スレッドに当たる前のもの: 動かさない。
+  answering({ runtime: started, playhead: playhead({ at_ms: 10, pending: true }) });
+  await user.click(screen.getByRole("button", { name: "再生" }));
+  await screen.findByText(live("transport-start"));
+  expect(frames).not.toHaveBeenCalled();
+  const { document } = view();
+  move({ document, sequence: "1", playhead: playhead({ beats: 1, rolling: true, at_ms: 20 }) });
+  expect(frames).toHaveBeenCalled();
+
+  // 次の答え (通し番号 2) より先に、その訂正が届く。
+  frames.mockClear();
+  move({ document, sequence: "2", playhead: playhead({ beats: 6, at_ms: 40 }) });
+  answering({ runtime: runtime(), playhead: playhead({ beats: 2, rolling: true, at_ms: 30, pending: true }) });
+  await user.click(screen.getByRole("button", { name: "停止" }));
+  await screen.findByText(live("transport-stop"));
+  expect(screen.getByLabelText("再生位置").textContent).toBe("2:3:000");
   frames.mockRestore();
 });

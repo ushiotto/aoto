@@ -1024,7 +1024,10 @@ fn a_click_that_is_off_adds_nothing_to_the_output() {
     let cut = play(&script, FRAMES, 128);
     assert_eq!(cut[..(BEAT + 100) * 2], clicked[..(BEAT + 100) * 2]);
     let faded = (BEAT + 100 + 240) * 2;
-    assert!(cut[faded..] == plain[faded..]);
+    assert!(
+        cut[faded..].iter().eq(&plain[faded..]),
+        "切ったあとの音が違います"
+    );
 
     // 書き出しは、プロジェクトで入れてあっても、頼まなければメトロノームを入れない。
     let exported = |session: &Session, click: bool| {
@@ -1359,7 +1362,10 @@ fn a_count_in_leaves_no_click_ringing_into_the_song_when_the_metronome_is_off() 
         out[faded * 2..].iter().all(|x| *x == 0.0),
         "カウントインの音が、曲に残っています"
     );
-    assert!(play(&script, 4_800, 1) == out);
+    assert!(
+        play(&script, 4_800, 1).iter().eq(&out),
+        "ブロックの切り方で音が違います"
+    );
 }
 
 /// 書き出しは、曲の頭から: 起動中のアプリの頭出しや停止の状態は、書き出しに影響しない。
@@ -1465,11 +1471,11 @@ proptest! {
             let [each, last] = &engines;
             // 止めて始めるたびに、端数は時計の細かさ (1 tick の 60,000,000 × レート 分の 1) に切り捨てられる。
             // あいだの計画を当てたほうは、その回数ぶん (1 回のあいだに 7 つまで) だけ違ってよい。
-            const GRAIN: u64 = u64::MAX / (60_000_000 * SR as u64) + 1;
+            let grain = u64::MAX / (60_000_000 * u64::from(SR)) + 1;
             let place = |engine: &Engine| engine.beat_position().expect("position");
             let (a, b) = (place(each), place(last));
             prop_assert_eq!(a.beats(), b.beats());
-            prop_assert!(a.fraction().abs_diff(b.fraction()) <= 7 * 7 * GRAIN, "{:?} {:?}", a, b);
+            prop_assert!(a.fraction().abs_diff(b.fraction()) <= 7 * 7 * grain, "{:?} {:?}", a, b);
             prop_assert_eq!(each.is_rolling(), last.is_rolling());
             prop_assert_eq!(each.counted(), last.counted());
             prop_assert_eq!(each.held().collect::<Vec<_>>(), last.held().collect::<Vec<_>>());

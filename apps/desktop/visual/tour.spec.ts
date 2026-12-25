@@ -52,6 +52,13 @@ for (const shot of SHOTS) {
         await expect(status.locator("span.result")).toHaveText("error" in step ? step.error : "ok");
       }
     }
+    if (shot.keys) {
+      await takeReceived(page);
+      for (const key of shot.keys.press) await page.keyboard.press(key);
+      await expect(page.getByRole("alertdialog", { name: shot.keys.dialog, exact: true })).toBeVisible();
+      // ダイアログを開くだけでは、何も送らない (終える依頼は、選んだあと)。
+      expect(await takeReceived(page)).toEqual([]);
+    }
     if (shot.saveAs) {
       await page.getByRole("button", { name: "Save As", exact: true }).click();
       // 保存先は場所を書いて送り、見ていた文書と revision を添える (この状態では、まだ何も編集していない)。

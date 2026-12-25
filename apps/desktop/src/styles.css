@@ -31,6 +31,7 @@
   --error: #a32100;
   --grid-step: rgb(10 20 64 / 18%);
   --grid-row: rgb(10 20 64 / 12%);
+  --veil: rgb(10 20 64 / 35%);
   --bw: 1.5px;
   --gap: 4px;
 
@@ -800,4 +801,120 @@ button:active {
 .range:focus {
   border-color: var(--accent);
   outline: none;
+}
+
+/* 下の帯の、ショートカットの一覧を開くボタン。 */
+.status .keys-button {
+  flex: none;
+  height: 22px;
+  padding: 0 8px;
+  font-size: 11px;
+}
+
+/*
+ * ダイアログ (窓を閉じる確認、ショートカットの一覧)。画面の上に重ね、うしろは操作できない。
+ * うしろは隠さない: 線の格子を薄くかけて、止まっていることだけを見せる。
+ */
+.dialog-backdrop {
+  position: fixed;
+  inset: 0;
+
+  /* 固定された見出し・音作り・シーンの列 (z-index 1〜2) より手前。 */
+  z-index: 10;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  background: var(--veil);
+}
+
+.dialog {
+  min-width: 0;
+  max-width: min(720px, 100%);
+  max-height: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 16px;
+  background: var(--panel);
+  border: var(--bw) solid var(--ink);
+  outline: none;
+  box-shadow: 6px 6px 0 var(--ink);
+}
+
+.dialog h2 {
+  margin: 0;
+  font-size: 13px;
+  text-transform: uppercase;
+}
+
+.dialog p {
+  margin: 0;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+
+.dialog-buttons {
+  flex: none;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 6px;
+}
+
+.dialog-buttons button {
+  flex: none;
+  height: 28px;
+  padding: 0 12px;
+}
+
+.dialog-buttons button.primary {
+  color: var(--on-accent);
+  background: var(--accent);
+}
+
+.dialog-buttons button:focus-visible {
+  outline: 2px solid var(--ink);
+  outline-offset: 2px;
+}
+
+/* ショートカットの一覧。長ければ、表だけが縦にスクロールする (題と「閉じる」は残る)。 */
+.shortcuts {
+  min-height: 0;
+  overflow-y: auto;
+  border: var(--bw) solid var(--ink);
+}
+
+.shortcuts:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.shortcuts table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 11px;
+}
+
+.shortcuts th,
+.shortcuts td {
+  padding: 3px 8px;
+  text-align: left;
+  vertical-align: top;
+  overflow-wrap: anywhere;
+  border-bottom: 1px solid var(--grid-row);
+}
+
+.shortcuts th {
+  position: sticky;
+  top: 0;
+  text-transform: uppercase;
+  background: var(--panel2);
+}
+
+.shortcuts td.keys {
+  font-weight: 700;
+  white-space: nowrap;
+  color: var(--accent);
 }

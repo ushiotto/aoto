@@ -3,6 +3,7 @@ import type { ClipId, Scene, Track } from "../types";
 import { TrackHead } from "./TrackHead";
 import { TrackStrip } from "./TrackStrip";
 import type { Action } from "../logic/action";
+import { OpButton } from "./OpButton";
 
 interface Props {
   track: Track;
@@ -27,7 +28,8 @@ export function TrackColumn({ track, scenes, number, playing, selected, run, sel
           const isPlaying = playing !== null && clip?.id === playing;
           const selectedHere = isSelected(selected, track, scene);
           return (
-            <button
+            <OpButton
+              operation="slot_click"
               key={scene.id}
               className={`clip${clip ? "" : " empty"}${isPlaying ? " playing" : ""}${selectedHere ? " selected" : ""}`}
               aria-label={`${track.name} シーン${slot.number} ${clip?.name ?? "空"}`}
@@ -40,7 +42,7 @@ export function TrackColumn({ track, scenes, number, playing, selected, run, sel
             >
               {clip && <span aria-hidden="true">▶</span>}
               {clip && <span className="fit">{clip.name}</span>}
-            </button>
+            </OpButton>
           );
         })}
       </div>

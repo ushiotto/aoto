@@ -243,6 +243,7 @@ pub fn runtime() -> impl Strategy<Value = Command> {
         (track(), clip()).prop_map(|(track, scene)| Command::ClipLaunch { track, scene }),
         Just(Command::TransportStart),
         Just(Command::TransportStop),
+        Just(Command::TransportToggle),
         position().prop_map(|position| Command::TransportSeek { position }),
     ]
 }

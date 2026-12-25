@@ -140,6 +140,38 @@
   },
   {
     "request": {
+      "op": "quit",
+      "discard": false
+    },
+    "line": "aoto --live quit"
+  },
+  {
+    "request": {
+      "op": "quit",
+      "discard": true
+    },
+    "line": "aoto --live quit --discard"
+  },
+  {
+    "request": {
+      "op": "quit",
+      "discard": false,
+      "expected_document": "9f3c2a1b00e4d571.2",
+      "expected_revision": 12
+    },
+    "line": "aoto --live quit --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12"
+  },
+  {
+    "request": {
+      "op": "quit",
+      "discard": true,
+      "expected_document": "9f3c2a1b00e4d571.2",
+      "expected_revision": 12
+    },
+    "line": "aoto --live quit --discard --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12"
+  },
+  {
+    "request": {
       "op": "dispatch",
       "command": {
         "type": "track_add",
@@ -939,6 +971,15 @@
       }
     },
     "line": "aoto --live transport-stop"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "transport_toggle"
+      }
+    },
+    "line": "aoto --live transport-toggle"
   },
   {
     "request": {
@@ -1899,6 +1940,17 @@
       "expected_revision": 12
     },
     "line": "aoto --live transport-stop --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "transport_toggle"
+      },
+      "expected_document": "9f3c2a1b00e4d571.2",
+      "expected_revision": 12
+    },
+    "line": "aoto --live transport-toggle --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12"
   },
   {
     "request": {

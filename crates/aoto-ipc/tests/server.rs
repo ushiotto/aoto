@@ -8,7 +8,7 @@
 use std::io::{self, BufRead, BufReader, Write};
 use std::net::Shutdown;
 use std::os::unix::net::UnixStream;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Barrier, Mutex};
 use std::thread;
@@ -129,6 +129,7 @@ impl State {
             Request::Save { .. } | Request::Recover { .. } | Request::RecoveryDiscard { .. } => {
                 rejected("no files in this test".to_owned())
             }
+            Request::Quit { .. } => rejected("this test never quits".to_owned()),
             Request::AudioStatus
             | Request::AudioDevices
             | Request::AudioSet { .. }
@@ -225,7 +226,11 @@ struct Client {
 impl Client {
     /// 接続して、版を交わす。
     fn connect(fixture: &Fixture) -> Self {
-        let mut client = Self::raw(fixture);
+        Self::connect_to(&fixture.path)
+    }
+
+    fn connect_to(path: &Path) -> Self {
+        let mut client = Self::raw_to(path);
         client.line(&hello(PROTOCOL_VERSION));
         let greeting = client.text().expect("greeting");
         let Ok(Greeting::Hello(theirs)) = serde_json::from_str(&greeting) else {
@@ -239,7 +244,11 @@ impl Client {
 
     /// 接続するだけ。版は交わさない。
     fn raw(fixture: &Fixture) -> Self {
-        let stream = UnixStream::connect(&fixture.path).expect("connect");
+        Self::raw_to(&fixture.path)
+    }
+
+    fn raw_to(path: &Path) -> Self {
+        let stream = UnixStream::connect(path).expect("connect");
         // サーバーがもう閉じていると設定できない (macOS) が、そのときは読み書きが待たずに戻る。
         let _ = stream.set_read_timeout(Some(DEADLINE));
         let _ = stream.set_write_timeout(Some(DEADLINE));
@@ -2595,4 +2604,93 @@ proptest! {
         let app = app.lock().expect("lock").take().expect("running");
         app.stop();
     }
+}
+
+// ---- 終える前に、応答が届くのを待つ ----
+
+/// 応答を書き終えたら知らせる待ち受け。知らせは、接続に書いたかどうかつきで、`written` に届く。
+fn start_telling(
+    limits: Limits,
+    message: String,
+) -> (PathBuf, Server, std::sync::mpsc::Receiver<bool>) {
+    let path = socket();
+    let (tell, written) = std::sync::mpsc::channel();
+    let server = serve_with(&path, limits, move |_: Request| {
+        let tell = tell.clone();
+        aoto_ipc::Reply::new(Response::Error(Failure::Rejected {
+            message: message.clone(),
+        }))
+        .then(move |complete| tell.send(complete).expect("tell"))
+    })
+    .expect("serve");
+    (path, server, written)
+}
+
+/// レビュー (#93): 終える依頼の応答が、遅い読み手には途中までしか届かないまま、プロセスが終わり得た。
+/// 知らせは、応答の最後のバイトを渡し終えてから、ちょうど 1 度。読み手が読み始めるまでは来ない。
+#[test]
+fn the_answer_is_reported_written_only_after_its_last_byte_was_handed_over() {
+    let long = "x".repeat(8 * 1024 * 1024);
+    let limits = Limits {
+        write_timeout: NEVER,
+        ..Limits::default()
+    };
+    let (path, server, written) = start_telling(limits, long.clone());
+    let mut client = Client::connect_to(&path);
+    client.line(SHOW);
+    assert!(
+        written.recv_timeout(Duration::from_millis(100)).is_err(),
+        "読まれていない応答を、書き終えたと言った"
+    );
+    let reply = client.reply().expect("the whole answer");
+    assert!(
+        matches!(&reply, Response::Error(Failure::Rejected { message }) if *message == long),
+        "応答は、最後まで届く"
+    );
+    assert_eq!(written.recv_timeout(DEADLINE), Ok(true));
+    server.shutdown().expect("shutdown");
+    assert!(written.try_recv().is_err(), "知らせは 1 度だけ");
+}
+
+/// 読まない相手を待つのは、`Limits::write_timeout` まで。書き切れなかったことは、黙らずに知らせる。相手が消えたときも。
+#[test]
+fn an_answer_that_could_not_be_written_is_reported_as_such_within_the_write_limit() {
+    let limits = Limits {
+        write_timeout: Duration::from_millis(50),
+        ..Limits::default()
+    };
+    let (path, server, written) = start_telling(limits, "x".repeat(8 * 1024 * 1024));
+    let mut stalled = Client::connect_to(&path);
+    stalled.line(SHOW);
+    assert_eq!(written.recv_timeout(DEADLINE), Ok(false), "読まない相手");
+    let mut gone = Client::connect_to(&path);
+    gone.line(SHOW);
+    drop(gone);
+    assert_eq!(written.recv_timeout(DEADLINE), Ok(false), "消えた相手");
+    server.shutdown().expect("shutdown");
+    assert!(written.try_recv().is_err(), "知らせは、応答ごとに 1 度だけ");
+}
+
+#[test]
+fn drain_waits_for_open_connections_and_gives_up_at_the_limit() {
+    let fixture = start(Limits::default());
+    assert!(
+        fixture.server.drain(Duration::ZERO),
+        "接続がなければ、待たずに true"
+    );
+    let mut client = Client::connect(&fixture);
+    client.line(&envelope(&Request::Show));
+    assert!(client.reply().is_some());
+    // 応答を読んだクライアントが、まだ接続を閉じていない。
+    assert!(
+        !fixture.server.drain(Duration::from_millis(30)),
+        "開いている接続があるあいだは、限りまで待って false"
+    );
+    let waited = std::thread::scope(|scope| {
+        let waiting = scope.spawn(|| fixture.server.drain(DEADLINE));
+        drop(client);
+        waiting.join().expect("join")
+    });
+    assert!(waited, "接続が閉じたら true");
+    fixture.stop();
 }

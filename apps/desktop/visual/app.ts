@@ -16,6 +16,8 @@ export const DOCUMENT = "00000000000000a1.0";
 interface Options {
   path?: string | null;
   lenient?: boolean;
+  /** 保存していない変更がある状態で始める。 */
+  dirty?: boolean;
   /** 音声の台本 (visual/scripts/audio.ts)。書かなければ、既定の出力で動いている状態。 */
   audio?: keyof typeof AUDIO_SCRIPTS;
 }
@@ -24,7 +26,7 @@ interface Options {
 export async function open(
   page: Page,
   script: Script,
-  { path = null, lenient = false, audio = "running" }: Options = {},
+  { path = null, lenient = false, dirty = false, audio = "running" }: Options = {},
 ) {
   const stage: Stage = {
     view: {
@@ -35,7 +37,7 @@ export async function open(
       runtime: script.runtime,
       playhead: script.playhead,
       path,
-      dirty: false,
+      dirty,
       protection: { state: "protected" },
     },
     audio: AUDIO_SCRIPTS[audio].report,

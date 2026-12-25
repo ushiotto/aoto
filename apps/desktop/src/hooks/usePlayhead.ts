@@ -9,20 +9,22 @@ interface Drawn {
 }
 
 /**
- * いまの再生位置。アプリから届くのは、答えごとの位置 1 つ (View.playhead)。動いているあいだは、画面の描画に合わせて
- * 先を求める (src/logic/playhead.ts)。位置のための依頼は送らない。
+ * いまの再生位置。アプリから届くのは、答えごとの位置 1 つ (View.playhead) と、変更が当たったあとの訂正 1 つ。動いている
+ * あいだは、画面の描画に合わせて先を求める (src/logic/playhead.ts)。位置のための依頼は送らない。
+ * 再生を頼んでいなければ、届いた位置がまだ動いていても (止める前に読んだもの)、すぐに止め、描画の予約もしない。
  *
  * `show` は、位置を画面に出す形にする (出る文字が変わったときだけ、描き直される)。
  */
 export function usePlayhead(view: View, show: (moment: Moment) => string): string {
   const { playhead, project } = view;
+  const moving = view.runtime.transport.playing && moves(playhead);
   const [drawn, setDrawn] = useState<Drawn | null>(null);
   const format = useEffectEvent(show);
   const tempo = project.tempo;
   const loop = project.transport.loop;
   useEffect(() => {
     let frame = 0;
-    if (moves(playhead)) {
+    if (moving) {
       // 受け取った位置が替わるたびに、そのときの時刻から数え直す。
       const anchor: Anchor = { playhead, receivedMs: performance.now(), tempo, loop };
       frame = requestAnimationFrame(function draw(now) {
@@ -34,9 +36,12 @@ export function usePlayhead(view: View, show: (moment: Moment) => string): strin
     return () => {
       cancelAnimationFrame(frame);
     };
-  }, [playhead, tempo, loop]);
+  }, [playhead, moving, tempo, loop]);
   // 動かない位置と、まだ 1 度も描いていない位置は、受け取ったまま。
-  return drawn?.playhead === playhead && moves(playhead)
+  return moving && drawn?.playhead === playhead
     ? drawn.text
-    : show({ beats: playhead.beats, countingIn: playhead.count_in_left !== undefined });
+    : show({
+        beats: playhead.beats,
+        countingIn: view.runtime.transport.playing && playhead.count_in_left !== undefined,
+      });
 }

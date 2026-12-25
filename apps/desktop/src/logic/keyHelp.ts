@@ -1,0 +1,106 @@
+// キーの登録簿 (src/logic/keymap.ts) を、人が読む形にする: ボタンのツールチップ、ショートカットの一覧、docs/shortcuts.md。
+// どれも表から作る (キーを、ここにも部品にも書かない)。
+import { FILE_CLI } from "./cli";
+import { OPERATIONS } from "./keymap";
+import { TAB_THEN_ENTER, type Area, type Chord, type Operation, type Produces } from "./keyPress";
+
+const KEY_NAMES: Readonly<Record<string, string>> = {
+  " ": "Space",
+  Escape: "Esc",
+  Enter: "Enter",
+  Backspace: "⌫",
+  Delete: "⌦",
+  ArrowLeft: "←",
+  ArrowRight: "→",
+  ArrowUp: "↑",
+  ArrowDown: "↓",
+  Tab: "Tab",
+};
+
+/** キーの表示 (macOS の書き方: `⇧⌘S`)。 */
+export function formatChord(chord: Chord): string {
+  const name = KEY_NAMES[chord.key] ?? (chord.key.length === 1 ? chord.key.toUpperCase() : chord.key);
+  return `${chord.shift === true ? "⇧" : ""}${chord.meta === true ? "⌘" : ""}${name}`;
+}
+
+export const AREA_NAMES: Readonly<Record<Area, string>> = {
+  global: "どこでも",
+  grid: "セッション",
+  roll: "ピアノロール",
+  dialog: "ダイアログ",
+};
+
+/** 一覧の 1 行。 */
+export interface ShortcutRow {
+  id: string;
+  label: string;
+  /** キー (`⌘W / ⌘Q`)。無ければ空。 */
+  keys: string;
+  /** 効く場所。キーが無ければ、キーボードでの行き方。 */
+  where: string;
+  /** 同じ操作の CLI (`aoto --live undo`)。画面だけの操作は、空。 */
+  cli: string;
+}
+
+const cliName = (command: string) => `aoto --live ${command.replaceAll("_", "-")}`;
+
+function cliOf(produces: Produces): string {
+  switch (produces.kind) {
+    case "actions":
+    case "pointer":
+      return produces.commands.map((command) => cliName(command)).join(" / ");
+    case "file":
+      return FILE_CLI[produces.action];
+    case "request":
+      return produces.cli;
+    case "ui":
+      return "";
+    default:
+      return produces satisfies never;
+  }
+}
+
+function whereOf(operation: Operation): string {
+  if (operation.produces.kind === "pointer" || operation.produces.kind === "request") return operation.produces.how;
+  if (operation.chords.length === 0) return TAB_THEN_ENTER;
+  return operation.areas.map((area) => AREA_NAMES[area]).join("・");
+}
+
+/** 一覧 (ショートカットの欄、docs/shortcuts.md) の行。表の順。 */
+export function shortcutRows(operations: readonly Operation[] = OPERATIONS): ShortcutRow[] {
+  return operations.map((operation) => ({
+    id: operation.id,
+    label: operation.label,
+    keys: operation.chords.map((chord) => formatChord(chord)).join(" / "),
+    where: whereOf(operation),
+    cli: cliOf(operation.produces),
+  }));
+}
+
+/** その操作のキー (`⌘Z`)。キーが無ければ・知らない名前なら、空。 */
+export function shortcutOf(id: string, operations: readonly Operation[] = OPERATIONS): string {
+  return shortcutRows(operations).find((row) => row.id === id)?.keys ?? "";
+}
+
+/** ボタンのツールチップ: 操作の名前と、キー (`保存 (⌘S)`)。 */
+export function tooltipOf(id: string, operations: readonly Operation[] = OPERATIONS): string {
+  const row = shortcutRows(operations).find((candidate) => candidate.id === id);
+  if (row === undefined) return "";
+  return row.keys === "" ? row.label : `${row.label} (${row.keys})`;
+}
+
+const MARKDOWN_HEAD = [
+  "| 操作 | キー | 効く場所 / キーボードでの行き方 | 同じ操作の CLI |",
+  "| --- | --- | --- | --- |",
+];
+
+/** docs/shortcuts.md の表 (Markdown)。手で書かない: この表から作り、テストが比べる (src/test/shortcutsDoc.test.ts)。 */
+const cell = (text: string) => (text === "" ? "—" : text.replaceAll("|", "\\|"));
+const code = (text: string) => (text === "" ? "—" : `\`${text}\``);
+
+export function shortcutMarkdown(operations: readonly Operation[] = OPERATIONS): string {
+  const rows = shortcutRows(operations).map(
+    (row) => `| ${cell(row.label)} | ${cell(row.keys)} | ${cell(row.where)} | ${code(row.cli)} |`,
+  );
+  return [...MARKDOWN_HEAD, ...rows].join("\n");
+}

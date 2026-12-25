@@ -1,6 +1,6 @@
 // 画面全体のテストの土台。Tauri との境界 (src/api.ts) を、小さなアプリ役に差し替えたうえでアプリを描く。
 // 使う側のテストファイルで `vi.mock(import("../api"))` を書くこと (mock はファイルごと)。
-import { render, screen } from "@testing-library/react";
+import { act, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { vi } from "vitest";
 import * as api from "../api";
@@ -71,6 +71,15 @@ export function serve(initial = view(), audio = audioReport()) {
   });
   vi.mocked(api.onExternalChange).mockResolvedValue(vi.fn<() => void>());
   vi.mocked(api.onAudioChanged).mockResolvedValue(vi.fn<() => void>());
+  vi.mocked(api.onPlayheadMoved).mockResolvedValue(vi.fn<() => void>());
+  vi.mocked(api.onCloseRequested).mockResolvedValue(vi.fn<() => void>());
+}
+
+/** 窓を閉じようとした (赤いボタン、メニューの Close Window・Quit): アプリが、画面に知らせてきた。 */
+export function askToClose() {
+  act(() => {
+    vi.mocked(api.onCloseRequested).mock.lastCall?.[0]();
+  });
 }
 
 /** アプリ役の音声の状態と一覧を替える (デバイスが抜かれた、など)。`notify` が true なら、画面にも知らせる。 */
