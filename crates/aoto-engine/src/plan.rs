@@ -59,7 +59,7 @@ use aoto_core::{
 };
 use aoto_pcm::Samples;
 
-use crate::chain::{Chain, DevicePlan, Racks, MAX_EFFECTS};
+use crate::chain::{Chain, DevicePlan, Racks, Tanks, MAX_ALIVE, MAX_EFFECTS};
 use crate::route::{self, EdgePlan};
 use crate::strip::StripPlan;
 
@@ -739,11 +739,11 @@ pub struct RenderPlan {
 }
 
 /// トラックごとの、まっさらな置き場。
-fn racks(tracks: &[TrackPlan], rate: SampleRate) -> Racks {
+fn racks(tracks: &[TrackPlan], tanks: &mut Tanks, rate: SampleRate) -> Racks {
     let chains = tracks.iter();
     Racks::new(
         chains
-            .map(|track| Chain::new(track.id, &track.effects, &track.edges, rate))
+            .map(|track| Chain::new(track.id, &track.effects, &track.edges, tanks, rate))
             .collect(),
     )
 }
@@ -762,7 +762,8 @@ impl Clone for RenderPlan {
             follow_seed: self.follow_seed,
             tracks: self.tracks.clone(),
             latency: self.latency,
-            racks: racks(&self.tracks, self.rate),
+            // 長い履歴も、別に確保する: 2 つのエンジンが、同じ置き場に書かない。
+            racks: racks(&self.tracks, &mut Tanks::default(), self.rate),
         }
     }
 }
@@ -844,7 +845,7 @@ impl RenderPlan {
         runtime: &Runtime,
         sample_rate: u32,
     ) -> Self {
-        Planner::new(sample_rate).plan(generation, project, runtime)
+        Self::with_samples(generation, project, runtime, &Samples::NONE, sample_rate)
     }
 
     /// [`new`](Self::new) と同じだが、サンプラーが `samples` の音を鳴らす。
@@ -856,7 +857,7 @@ impl RenderPlan {
         samples: &Samples,
         sample_rate: u32,
     ) -> Self {
-        Planner::new(sample_rate).plan_with(generation, project, runtime, samples)
+        Planner::starting(sample_rate, generation, project, runtime, samples).1
     }
 
     /// この計画の印。前のブロックと同じ印なら、同じ計画。
@@ -1004,7 +1005,26 @@ pub struct Planner {
     /// 最後に作った計画にあったクリップの、索引の控え。クリップの ID で引く: ノートの並びを分け合う別のクリップ (複製) には、
     /// 長さが同じでも使い回さない (索引は、クリップの ID を持つ)。
     kept: BTreeMap<ClipId, Kept>,
+    /// 長い履歴の置き場。続く計画の、同じデバイスは、同じ置き場を使う ([`crate::chain`])。
+    tanks: Tanks,
 }
+
+/// 長い履歴を持つデバイスが、まだ解放されていない計画のものと合わせて、多くなりすぎる: いま作れば、メモリに上限がなくなる。
+/// 音声スレッドが前の計画を手放して、それを解放したあとなら作れる。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Crowded;
+
+impl std::fmt::Display for Crowded {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "the plans still in use and the new one would hold more than {MAX_ALIVE} delays and reverbs: \
+             release the old plans, then plan again"
+        )
+    }
+}
+
+impl std::error::Error for Crowded {}
 
 impl Planner {
     /// `sample_rate` が対応する範囲の外なら、近いほうの端として扱う。
@@ -1013,7 +1033,14 @@ impl Planner {
         Self {
             rate: SampleRate::clamped(sample_rate),
             kept: BTreeMap::new(),
+            tanks: Tanks::default(),
         }
+    }
+
+    /// 作った計画のうち、まだ解放されていないものが持つ、長い履歴 (ディレイとリバーブ) の大きさの合計 (バイト)。
+    #[must_use]
+    pub fn history_bytes(&self) -> usize {
+        self.tanks.bytes()
     }
 
     #[must_use]
@@ -1025,20 +1052,59 @@ impl Planner {
     /// `runtime` が指すクリップが `project` になければ、そのトラックは鳴らない。
     ///
     /// サンプラーは鳴らない (音を渡していない)。鳴らすときは [`plan_with`](Self::plan_with)。
-    #[must_use]
+    ///
+    /// # Errors
+    ///
+    /// まだ解放されていない計画の長い履歴と合わせて、多くなりすぎるとき ([`Crowded`])。何も確保していない。
     pub fn plan(
         &mut self,
         generation: Generation,
         project: &Project,
         runtime: &Runtime,
-    ) -> RenderPlan {
+    ) -> Result<RenderPlan, Crowded> {
         self.plan_with(generation, project, runtime, &Samples::NONE)
     }
 
     /// [`plan`](Self::plan) と同じだが、サンプラーは `samples` にある音を鳴らす。そこにない音 (読み込みの途中、
     /// ファイルがない・壊れている) を選んだトラックは、鳴らない。
-    #[must_use]
+    ///
+    /// # Errors
+    ///
+    /// [`plan`](Self::plan) と同じ。
     pub fn plan_with(
+        &mut self,
+        generation: Generation,
+        project: &Project,
+        runtime: &Runtime,
+        samples: &Samples,
+    ) -> Result<RenderPlan, Crowded> {
+        self.tanks.begin(generation);
+        let devices = project.tracks.iter().flat_map(|track| &track.devices);
+        let keeping = devices.filter(|device| device.kind().keeps_history());
+        let keeping = keeping.map(|device| (device.id, runtime.arrived_at(device.id)));
+        if !self.tanks.has_room(keeping) {
+            return Err(Crowded);
+        }
+        Ok(self.compile(generation, project, runtime, samples))
+    }
+
+    /// 新しいエンジンのための、制御側と、最初の計画。まだ 1 つも計画がないので、断ることはない。1 つの制御側の計画は、1 つの
+    /// エンジンでだけ鳴らす ([`crate::chain`]) ので、エンジンを作るたびにこれを呼ぶ。
+    #[must_use]
+    pub fn starting(
+        sample_rate: u32,
+        generation: Generation,
+        project: &Project,
+        runtime: &Runtime,
+        samples: &Samples,
+    ) -> (Self, RenderPlan) {
+        let mut planner = Self::new(sample_rate);
+        planner.tanks.begin(generation);
+        let plan = planner.compile(generation, project, runtime, samples);
+        (planner, plan)
+    }
+
+    fn compile(
         &mut self,
         generation: Generation,
         project: &Project,
@@ -1046,6 +1112,7 @@ impl Planner {
         samples: &Samples,
     ) -> RenderPlan {
         let bpm = Bpm::clamped(project.tempo);
+        let beat = 60.0 * f64::from(self.rate.hz()) / bpm.get();
         let frame_ticks = whole_ticks_per_frame(self.rate, bpm);
         let mut kept = BTreeMap::new();
         let heard = project.heard();
@@ -1063,7 +1130,7 @@ impl Planner {
                     .iter()
                     .skip(usize::from(track.role.has_clips()))
                     .take(MAX_EFFECTS)
-                    .map(DevicePlan::of)
+                    .map(|device| DevicePlan::of(device, runtime.arrived_at(device.id), beat))
                     .collect(),
                 strip: StripPlan {
                     volume_db: track.strip.volume_db,
@@ -1128,7 +1195,7 @@ impl Planner {
             master_db: project.master.volume_db,
             launches: runtime.launches(),
             follow_seed: runtime.follow_seed(),
-            racks: racks(&tracks, self.rate),
+            racks: racks(&tracks, &mut self.tanks, self.rate),
             tracks,
             latency: compiled.latency,
         }

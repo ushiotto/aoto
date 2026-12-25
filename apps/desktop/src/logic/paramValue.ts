@@ -10,7 +10,15 @@ import type { Direction } from "./trackCommands";
 const OFF_SHARE = 0.06;
 const offAtTop = (param: KnobParam) => gaugeOf(param).unit !== "ms";
 
-const UNITS: Readonly<Record<Unit, string>> = { db: "dB", hz: "Hz", bits: "bit", ms: "ms", cents: "cent", none: "" };
+const UNITS: Readonly<Record<Unit, string>> = {
+  db: "dB",
+  hz: "Hz",
+  bits: "bit",
+  ms: "ms",
+  cents: "cent",
+  seconds: "s",
+  none: "",
+};
 
 /**
  * アプリが持っている値 (32-bit float) を書く、いちばん短い 10 進の数。CLI (`aoto show`) が出すのと同じ数になる:
@@ -39,24 +47,22 @@ const isInteger = (param: KnobParam) => {
 };
 
 /**
- * 音の中の場所を指すパラメータの、小数の桁とキー 1 回の刻み (ふつう、細かく)。ほかの 0 から 1 の値より細かい: 1 は、音 1 本の
- * 長さ (数分のこともある)。クロスフェードは、1 ミリ秒ずつ。
+ * 音の中の場所を指すパラメータの、小数の桁とキー 1 回の刻み (ふつう、細かく)。ほかの割合より細かい: 1 は、音 1 本の長さ
+ * (数分のこともある)。
  */
 const PLACE = { digits: [3, 5], step: [0.01, 0.001] } as const;
-const FINER: Partial<Record<KnobParam, { digits: readonly [number, number]; step: readonly [number, number] }>> = {
-  smp_start: PLACE,
-  smp_end: PLACE,
-  smp_loop_start: PLACE,
-  smp_loop_end: PLACE,
-  smp_loop_fade_ms: { digits: [1, 2], step: [1, 0.1] },
-};
+const SHARE = { digits: [2, 3], step: [0.05, 0.01] } as const;
+const PLACES: ReadonlySet<KnobParam> = new Set(["smp_start", "smp_end", "smp_loop_start", "smp_loop_end"]);
+const shareOf = (param: KnobParam) => (PLACES.has(param) ? PLACE : SHARE);
+/** 1 dB・1 ms の刻みで動かすパラメータ (ほかの、対数でない数は 0 から 1 の割合)。 */
+const isInUnits = (param: KnobParam) => ["db", "ms"].includes(gaugeOf(param).unit);
 
 /** ドラッグで選べる値にそろえる。`fine` なら、1 桁細かく。周波数と Q は有効数字、ほかは小数の桁でそろえる。 */
 export function rounded(param: KnobParam, value: number, fine: boolean): number {
   const extra = fine ? 1 : 0;
   if (isInteger(param)) return clamp(param, Math.round(value));
   if (isLogarithmic(param)) return clamp(param, Number(value.toPrecision(3 + extra)));
-  const digits = FINER[param]?.digits[extra] ?? (gaugeOf(param).unit === "db" ? 1 : 2) + extra;
+  const digits = isInUnits(param) ? 1 + extra : shareOf(param).digits[extra];
   // `+ 0` で、-0 を 0 にする。
   return clamp(param, Number(value.toFixed(digits)) + 0);
 }
@@ -91,11 +97,12 @@ export function nudged(param: KnobParam, now: number, direction: Direction, fine
   if (now === off) return direction === outward ? null : edge;
   if (off !== null && now === edge && direction === outward) return off;
   const current = exact(now);
+  const extra = fine ? 1 : 0;
   let moved = current;
   if (isInteger(param)) moved += direction;
   else if (isLogarithmic(param)) moved *= 2 ** (direction / (fine ? 48 : 6));
-  else if (gaugeOf(param).unit === "db") moved += direction * (fine ? 0.1 : 1);
-  else moved += direction * (FINER[param]?.step ?? [0.05, 0.01])[fine ? 1 : 0];
+  else if (isInUnits(param)) moved += direction * (fine ? 0.1 : 1);
+  else moved += direction * shareOf(param).step[extra];
   const next = rounded(param, moved, fine);
   return next === current ? null : next;
 }

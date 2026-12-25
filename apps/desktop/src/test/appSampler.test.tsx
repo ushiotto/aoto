@@ -95,6 +95,8 @@ test("a content replaced in one step does not show the old outline while the new
   act(() => {
     external({ revision: 1, project: swapped }, { op: "show" });
   });
+  // 新しい絵が届くまでは、何も描かない。
+  expect(shape()).toBe("");
   await drawn();
   expect(outlinesAsked()).toBe(2);
 });

@@ -22,6 +22,18 @@ export const PANEL_SHOTS: Shot[] = [
     chain: { track: "Kick", device: "2 EQ" },
   },
   {
+    name: "chain-delay",
+    shows: "拍に合わせて左右を行き来するディレイ",
+    script: "chain_delay",
+    chain: { track: "Kick", device: "2 Delay" },
+  },
+  {
+    name: "chain-reverb",
+    shows: "リバーブ",
+    script: "chain_reverb",
+    chain: { track: "Kick", device: "2 Reverb" },
+  },
+  {
     name: "chain-bands-off",
     shows: "EQ のカットが切ってある (ハンドルが中抜き)",
     script: "chain_short",

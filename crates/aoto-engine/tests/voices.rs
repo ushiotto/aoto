@@ -13,7 +13,7 @@ use aoto_core::{
     LaunchQuantize, NoteId, ParamId, Project, Runtime, SampleFrame, SampleRate, Session,
     MAX_EFFECTS_PER_TRACK, MAX_NOTES_PER_CLIP, TICKS_PER_BEAT,
 };
-use aoto_engine::chain;
+use aoto_engine::chain::{self, TailBound};
 use aoto_engine::launch::Lane;
 use aoto_engine::plan::{Planner, RenderPlan};
 use aoto_engine::timeline::{Timeline, MIN_LOOP};
@@ -597,11 +597,13 @@ proptest! {
         }
         let _ = session.dispatch(&Command::SceneLaunch { scene: scene.into() });
         let mut planner = Planner::new(rate);
-        let mut engine = Engine::new(rate);
+        // デバイスの余韻 (やまびこ、残響) を待つ長さは、短くしておく。
+        let bound = TailBound { limit: 1_000, fade: 100 };
+        let mut engine = Engine::new(rate).with_tail(bound);
         for (command, frames) in steps {
             let _ = session.dispatch(&command);
             let (project, runtime) = (session.project(), session.runtime());
-            let plan = planner.plan(Generation::FIRST, project, runtime);
+            let plan = planner.plan(Generation::FIRST, project, runtime).expect("room");
             let mut out = vec![0.0f32; frames * 2];
             engine.render(&plan, &mut out);
             prop_assert!(out.iter().all(|sample| sample.is_finite() && !sample.is_subnormal()));
@@ -638,7 +640,7 @@ proptest! {
         // メトロノームとカウントインは、トラックの外で鳴る (発音ではない)。ここで見るのは発音なので、切っておく。
         let _ = session.dispatch(&Command::MetronomeSetEnabled { enabled: false });
         let _ = session.dispatch(&Command::CountInSet { bars: 0 });
-        let plan = planner.plan(Generation::FIRST, session.project(), session.runtime());
+        let plan = planner.plan(Generation::FIRST, session.project(), session.runtime()).expect("room");
         // 余韻と、そのあとに出し切る、エフェクトの遅れ。
         let late = DeviceKind::ALL.map(|kind| chain::latency(kind).get()).into_iter().max();
         let late = late.unwrap_or(0) as usize * MAX_EFFECTS_PER_TRACK;
@@ -650,7 +652,10 @@ proptest! {
         prop_assert_eq!(census.started, census.finished + census.stolen + census.cut);
         // 途中でやめたカウントインの最後の音は、鳴り終わるまで鳴る (発音ではないので、上の数には入らない)。
         let click = whole((aoto_engine::transport::CLICK_SECONDS * f64::from(rate)).ceil());
-        let mut ringing = vec![0.0f32; click * 2];
+        // デバイスの余韻は、グループとリターンの段ごとに、入ってくる音が終わってから数える (判定は 64 フレームごと)。
+        let stage = (bound.limit + bound.fade) as usize + 64 + late;
+        let ringing = click.max(stage * session.project().tracks.len());
+        let mut ringing = vec![0.0f32; ringing * 2];
         engine.render(&plan, &mut ringing);
         let mut silence = vec![1.0f32; 2_000];
         engine.render(&plan, &mut silence);
