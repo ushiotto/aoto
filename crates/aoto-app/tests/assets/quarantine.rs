@@ -222,6 +222,23 @@ fn an_app_without_a_recovery_folder_does_not_purge() {
     assert!(error.to_string().contains("unsaved work"), "{error}");
 }
 
+/// 別の書き手がファイルを変えて、もうファイルは使っていない。開いている文書だけが使っている (保存してあるので、記録もない)。
+#[test]
+fn a_purge_spares_what_only_the_open_document_uses() {
+    let workspace = Workspace::new("only-open");
+    let song = workspace.at("song.aoto");
+    let mut app = workspace.app();
+    run(&mut app, &save(Some(song.clone())));
+    run(&mut app, &import(workspace.at("kick.wav")));
+    run(&mut app, &save(None));
+    for command in [Command::Undo, Command::TempoSet { bpm: 99.0 }] {
+        aoto_app::execute_on_file(&song, &dispatch(command)).expect("the other writer");
+    }
+    let view = run(&mut app, &PURGE);
+    assert_eq!(report(&view).unused, []);
+    assert_eq!(states(&view), [Present]);
+}
+
 /// 片付けたあとも、フォルダは押さえたまま。ほかのアプリが離れれば、片付けられる。
 #[test]
 fn the_folder_stays_held_after_a_purge_and_is_free_when_the_other_app_leaves() {
