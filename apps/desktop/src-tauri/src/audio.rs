@@ -8,7 +8,7 @@
 //!  Sender::send ──────────▶ exchange ──────────▶ Renderer::fill
 //!  (戻ってきた古い計画を解放) ◀───────────────────  Receiver::latest ─▶ Engine::render
 //!                                                 (古い計画を返す。解放しない)
-//!  Link::position (止まったと確かめてから読む) ◀──  再生位置を書く (フレームと拍)
+//!  Link::progress ◀─────────────────────────────  進み具合を書く (当てた計画の印、位置、数えた拍: 1 組)
 //!  Link::ask_to_stop ───────────────────────────▶ 次のコールバックが、持っているものを返して、答える
 //!  Returned::reclaim (エンジンと受け口を解放) ◀───  handback ── Link::stopped
 //!                                               エラーのコールバック
@@ -30,7 +30,7 @@
 //!    ([`aoto_engine::exchange::handback`])、止まったと答える。そのあとは、無音を書くだけ。コールバックが呼ばれないまま
 //!    壊されるときは、壊されるとき ([`Renderer`] の `Drop`) に、同じことをする。
 //! 3. 制御側は、答えを確かめてから ([`Link::stopped`])、返ってきたものを自分で解放し ([`Returned::reclaim`])、
-//!    再生位置を読む。次の流れを開くのは、そのあと。
+//!    続けるのに要るもの ([`Resume`]) を読む。次の流れを開くのは、そのあと。
 //!
 //! 答えたあとのコールバックは、何も持っていない: デバイスの層が、いつ・どのスレッドで壊しても、そこでは確保も解放も
 //! 起きない (制御側が [`Link`] と [`Returned`] を、デバイスの層が手放すまで持っておく)。
@@ -38,90 +38,143 @@
 //! 流れ 1 つにつき、受け渡しの対 (`exchange`)・エンジン・[`Link`] を 1 組作る。流れを止めたら、どれも使い回さない
 //! (`aoto_engine::exchange` の先頭のコメント「終わるとき」)。
 
-use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
+use std::sync::atomic::{fence, AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::Arc;
 
-use aoto_core::{BeatPosition, Beats, SampleFrame};
+use aoto_core::{BeatPosition, Beats, Generation, SampleFrame};
 use aoto_engine::exchange::{handback, Giver, Receiver, Taker};
-use aoto_engine::plan::RenderPlan;
+use aoto_engine::plan::{RenderPlan, Stamp};
+use aoto_engine::transport::{Applied, Resume};
 use aoto_engine::Engine;
 
 /// 1 回の render に渡す最大フレーム数 (作業用バッファの大きさ)。
 pub const MAX_BLOCK_FRAMES: usize = 4096;
 
-/// 時計がまだない (拍が決まっていない) ことを表す、[`Position`] の拍の値。
-const NO_CLOCK: u64 = u64::MAX;
+/// 数えているカウントインがないことを表す、[`Progress`] の数。
+const NONE: u64 = u64::MAX;
 
-/// 再生位置。音声スレッドがコールバックのたびに書き、制御側が、流れが止まったと確かめたあとで読む
-/// (止まったあとは、もう書かれない)。
-#[derive(Debug)]
-struct Position {
-    /// 次のブロックの先頭のフレーム。
-    frame: AtomicU64,
-    /// 次のブロックの先頭の拍 (tick)。エンジンの時計がまだなければ [`NO_CLOCK`]。
-    ticks: AtomicU64,
-    /// 次のブロックの先頭の拍の、tick に満たない端数 ([`BeatPosition::fraction`])。
-    fraction: AtomicU64,
-}
-
-/// 読み出した再生位置。
+/// 音声スレッドが、コールバックの終わりに書く進み具合。どれも、同じコールバックの終わりのもの。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Located {
-    pub frame: SampleFrame,
-    /// 拍 (tick に満たない端数まで)。これより前の拍のイベントは、もう起きている。
-    /// エンジンがまだ 1 度も鳴らしていなければ `None` (拍は、鳴らし始めるときのテンポで、頭から数える)。
-    pub position: Option<BeatPosition>,
+pub struct Progress {
+    /// 最後に当てた計画。これより新しい計画の中身は、まだ下の値に入っていない。
+    pub adopted: Stamp,
+    /// 次のエンジンが、ここから続けるのに要るもの (次のブロックの先頭の位置を含む)。
+    pub resume: Resume,
+    /// 曲が動いているか。
+    pub rolling: bool,
+    /// 数えているカウントインの残り。数えていなければ `None`。
+    pub count_in_left: Option<Beats>,
 }
 
-impl Position {
-    fn at(located: Located) -> Self {
-        let position = located.position;
+/// [`Progress`] を数にしたもの。
+type Words = [u64; 12];
+
+impl Progress {
+    fn to_words(self) -> Words {
+        let Resume {
+            frame,
+            position,
+            counted,
+            document,
+            applied,
+        } = self.resume;
+        [
+            self.adopted.to_raw(),
+            frame.get(),
+            position.beats().ticks(),
+            position.fraction(),
+            counted.map_or(NONE, |counted| counted.beats().ticks()),
+            counted.map_or(0, BeatPosition::fraction),
+            document.to_raw(),
+            applied.starts,
+            applied.seeks,
+            applied.stops,
+            u64::from(applied.playing) | u64::from(self.rolling) << 1,
+            self.count_in_left.map_or(NONE, Beats::ticks),
+        ]
+    }
+
+    fn from_words(words: Words) -> Self {
+        let [adopted, frame, ticks, fraction, counted, counted_fraction, document, starts, seeks, stops, flags, left] =
+            words;
+        let some = |ticks: u64| (ticks != NONE).then(|| Beats::from_ticks(ticks));
         Self {
-            frame: AtomicU64::new(located.frame.get()),
-            ticks: AtomicU64::new(position.map_or(NO_CLOCK, |position| position.beats().ticks())),
-            fraction: AtomicU64::new(position.map_or(0, BeatPosition::fraction)),
-        }
-    }
-
-    /// 音声スレッドが書く。待たず、確保しない。
-    fn store(&self, located: Located) {
-        let position = located.position;
-        self.frame.store(located.frame.get(), Ordering::Release);
-        self.fraction.store(
-            position.map_or(0, BeatPosition::fraction),
-            Ordering::Release,
-        );
-        self.ticks.store(
-            position.map_or(NO_CLOCK, |position| position.beats().ticks()),
-            Ordering::Release,
-        );
-    }
-
-    fn read(&self) -> Located {
-        let ticks = self.ticks.load(Ordering::Acquire);
-        let fraction = self.fraction.load(Ordering::Acquire);
-        Located {
-            frame: SampleFrame::new(self.frame.load(Ordering::Acquire)),
-            position: (ticks != NO_CLOCK)
-                .then(|| BeatPosition::new(Beats::from_ticks(ticks), fraction)),
+            adopted: Stamp::from_raw(adopted),
+            resume: Resume {
+                frame: SampleFrame::new(frame),
+                position: BeatPosition::new(Beats::from_ticks(ticks), fraction),
+                counted: some(counted).map(|beats| BeatPosition::new(beats, counted_fraction)),
+                document: Generation::from_raw(document),
+                applied: Applied {
+                    playing: flags & 1 != 0,
+                    starts,
+                    seeks,
+                    stops,
+                },
+            },
+            rolling: flags & 2 != 0,
+            count_in_left: some(left),
         }
     }
 }
 
-/// 流れ 1 つの、制御側と音声デバイスのスレッドが分け合うもの: 知らせ、再生位置、止める合図と、その答え。
+/// [`Progress`] の置き場: 書くのは音声スレッド 1 つ、読むのは制御側。
+///
+/// 書き始めに番号を奇数に、書き終わりに偶数にする。読む側は、読む前と後の番号が同じ偶数なら、1 組として受け取り、
+/// 違えば読み直す: 別々のコールバックの数が混ざらない。書く側は、待たず、確保しない。
+#[derive(Debug, Default)]
+pub(crate) struct Board {
+    version: AtomicU64,
+    words: [AtomicU64; 12],
+}
+
+impl Board {
+    /// 読み直す回数の上限 (書くのは数が 12 個ぶんなので、ふつうは 1 度で読める)。
+    const TRIES: u32 = 10_000;
+
+    pub(crate) fn write(&self, words: Words) {
+        let version = self.version.load(Ordering::Relaxed);
+        self.version
+            .store(version.wrapping_add(1), Ordering::Relaxed);
+        fence(Ordering::Release);
+        for (place, word) in self.words.iter().zip(words) {
+            place.store(word, Ordering::Relaxed);
+        }
+        self.version
+            .store(version.wrapping_add(2), Ordering::Release);
+    }
+
+    /// 最後に書かれた 1 組。まだ 1 度も書かれていなければ (か、書いている最中のまま、上限まで読み直しても終わらなければ) `None`。
+    pub(crate) fn read(&self) -> Option<Words> {
+        for _ in 0..Self::TRIES {
+            let version = self.version.load(Ordering::Acquire);
+            if version == 0 {
+                return None;
+            }
+            let words = std::array::from_fn(|index| {
+                self.words
+                    .get(index)
+                    .map_or(0, |word| word.load(Ordering::Relaxed))
+            });
+            fence(Ordering::Acquire);
+            if version.is_multiple_of(2) && self.version.load(Ordering::Relaxed) == version {
+                return Some(words);
+            }
+            std::hint::spin_loop();
+        }
+        None
+    }
+}
+
+/// 流れ 1 つの、制御側と音声デバイスのスレッドが分け合うもの: 知らせ、進み具合、止める合図と、その答え。
 /// どれも、数を読み書きするだけ (待たない)。
 #[derive(Debug)]
 pub struct Link {
     /// 流れから届いた知らせ。エラーのコールバックが数え、制御側が刻みで読む。
     pub faults: Faults,
-    position: Position,
-    /// 画面に見せる再生位置: 次のブロックの先頭の拍 (tick)。まだ決まっていなければ [`NO_CLOCK`]。
-    /// 数 1 つなので、流れが動いている最中に読んでも、書きかけを読むことがない。
-    heard: AtomicU64,
-    /// 曲が動いているか。
-    rolling: AtomicBool,
-    /// 数えているカウントインの残り (tick)。数えていなければ [`NO_CLOCK`]。
-    count_in_left: AtomicU64,
+    /// どこから続けるか。`None` なら、文書をはじめから鳴らす。
+    start: Option<Resume>,
+    progress: Board,
     /// 制御側が、止めるよう頼んだ。
     asked_to_stop: AtomicBool,
     /// コールバックが、持っていたものを返した: もう鳴らさず、位置も書かない。
@@ -129,46 +182,23 @@ pub struct Link {
 }
 
 impl Link {
-    /// `located` から鳴らし始める流れのもの。
+    /// `start` から続ける流れのもの。
     #[must_use]
-    pub fn at(located: Located) -> Self {
+    pub fn from(start: Option<Resume>) -> Self {
         Self {
             faults: Faults::default(),
-            position: Position::at(located),
-            heard: AtomicU64::new(
-                located
-                    .position
-                    .map_or(NO_CLOCK, |position| position.beats().ticks()),
-            ),
-            rolling: AtomicBool::new(false),
-            count_in_left: AtomicU64::new(NO_CLOCK),
+            start,
+            progress: Board::default(),
             asked_to_stop: AtomicBool::new(false),
             stopped: AtomicBool::new(false),
         }
     }
 
-    /// 最後に書かれた再生位置。[`stopped`](Self::stopped) を確かめたあとで読めば、止まった位置
-    /// (確かめる前は、コールバックが書いている最中かもしれない)。
+    /// コールバックが最後に書いた進み具合。計画をまだ 1 つも当てていなければ `None`。
+    /// 流れが動いている最中に読んでよい。[`stopped`](Self::stopped) を確かめたあとで読めば、止まったところ。
     #[must_use]
-    pub fn position(&self) -> Located {
-        self.position.read()
-    }
-
-    /// 音声スレッドが最後に書いた、画面に見せる再生位置: 拍 (tick 未満は切り捨て)、曲が動いているか、
-    /// 数えているカウントインの残り。位置がまだ決まっていなければ `None`。流れが動いている最中に読んでよい (待たない)。
-    /// 3 つの数は別々に読むので、コールバックの前後のものが混ざることがある (画面が次の答えで直す、1 ブロックぶんのずれ)。
-    #[must_use]
-    pub fn heard(&self) -> Option<(Beats, bool, Option<Beats>)> {
-        let ticks = self.heard.load(Ordering::Acquire);
-        let rolling = self.rolling.load(Ordering::Acquire);
-        let left = self.count_in_left.load(Ordering::Acquire);
-        (ticks != NO_CLOCK).then(|| {
-            (
-                Beats::from_ticks(ticks),
-                rolling,
-                (left != NO_CLOCK).then(|| Beats::from_ticks(left)),
-            )
-        })
+    pub fn progress(&self) -> Option<Progress> {
+        self.progress.read().map(Progress::from_words)
     }
 
     /// 止めるよう頼む (制御側)。コールバックは、次の呼び出しで、持っているものを返して答える。
@@ -226,7 +256,7 @@ pub struct Renderer {
 }
 
 impl Renderer {
-    /// `sample_rate` Hz・`channels` チャンネルのデバイスのためのもの。`link` が指す位置から鳴らし始める。
+    /// `sample_rate` Hz・`channels` チャンネルのデバイスのためのもの。`link` が指すところから続ける。
     /// 確保は、ここ (制御側) で済ませる。返すのは、コールバックの中身と、それが止まるときに返してくるものの口。
     #[must_use]
     pub fn new(
@@ -236,10 +266,8 @@ impl Renderer {
         link: Arc<Link>,
     ) -> (Self, Returned) {
         let mut engine = Engine::new(sample_rate);
-        let start = link.position();
-        match start.position {
-            Some(position) => engine.locate_beats(start.frame, position),
-            None => engine.locate(start.frame),
+        if let Some(start) = &link.start {
+            engine.resume(start);
         }
         let (back, taker) = handback();
         let renderer = Self {
@@ -278,7 +306,7 @@ impl Renderer {
     ///
     /// 届いているうちでいちばん新しい計画を借りて鳴らす。待たず、確保せず、解放しない (古い計画は制御側へ返る)。
     /// まだ計画が 1 つも届いていなければ無音。`data` が [`MAX_BLOCK_FRAMES`] より長ければ、分けて書く
-    /// (エンジンの出力は、ブロックの切り方によらない)。終わりに、再生位置を [`Link`] に書く。
+    /// (エンジンの出力は、ブロックの切り方によらない)。終わりに、進み具合 ([`Progress`]) を [`Link`] に書く。
     /// エンジンが鳴らせなかったノート (横取りが続きすぎたとき) があれば、その数を [`Faults::refuse`] で知らせる。
     ///
     /// 止めるよう頼まれていたら ([`Link::ask_to_stop`])、持っているものを制御側へ返して、止まったと答え、無音を書く。
@@ -318,22 +346,20 @@ impl Renderer {
                 }
             }
         }
-        if let Some(plan) = plan {
-            let position = core.engine.beat_position();
-            self.link.position.store(Located {
-                frame: core.engine.position(),
-                position,
-            });
-            let ticks = position.map_or(NO_CLOCK, |position| position.beats().ticks());
-            self.link.heard.store(ticks, Ordering::Release);
-            self.link
-                .rolling
-                .store(core.engine.is_rolling(), Ordering::Release);
-            let left = core.engine.counted().map_or(NO_CLOCK, |counted| {
-                let whole = plan.transport().count_in;
-                whole.checked_sub(counted).map_or(0, Beats::ticks)
-            });
-            self.link.count_in_left.store(left, Ordering::Release);
+        if let (Some(plan), Some(adopted), Some(resume)) =
+            (plan, core.engine.adopted(), core.engine.resume_point())
+        {
+            let whole = plan.transport().count_in;
+            let progress = Progress {
+                adopted,
+                resume,
+                rolling: core.engine.is_rolling(),
+                count_in_left: core
+                    .engine
+                    .counted()
+                    .map(|counted| whole.checked_sub(counted).unwrap_or(Beats::ZERO)),
+            };
+            self.link.progress.write(progress.to_words());
         }
         let refused = core.engine.census().rejected;
         if refused != self.refused {

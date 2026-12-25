@@ -405,10 +405,6 @@ fn the_device_callback_body_never_allocates_or_frees_for_any_channel_layout() {
 fn the_device_callback_body_writes_silence_without_a_plan() {
     use aoto_engine::exchange::{exchange, Capacity};
 
-    let located = audio::Located {
-        frame: aoto_core::SampleFrame::ZERO,
-        position: None,
-    };
     let silence = |renderer: &mut audio::Renderer| {
         let mut buffer = vec![1.0f32; 9_000 * 2];
         assert_no_alloc(|| renderer.fill(&mut buffer));
@@ -416,14 +412,14 @@ fn the_device_callback_body_writes_silence_without_a_plan() {
     };
     // まだ 1 つも届いていない。
     let (_sender, receiver) = exchange::<RenderPlan>(Capacity::MIN);
-    let link = std::sync::Arc::new(audio::Link::at(located));
+    let link = std::sync::Arc::new(audio::Link::from(None));
     let (mut renderer, _returned) =
         audio::Renderer::new(receiver, 44_100, 2, std::sync::Arc::clone(&link));
     silence(&mut renderer);
     assert_eq!(
-        link.position(),
-        located,
-        "鳴らしていないあいだ、位置は進まない"
+        link.progress(),
+        None,
+        "計画を当てていなければ、進み具合もない"
     );
 
     // 48 kHz のための計画は、44.1 kHz のエンジンでは鳴らさない。

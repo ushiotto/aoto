@@ -23,12 +23,17 @@
 //!   確かめ直し、答えたら、ふつうの開き直しの手順で開く)。前の流れと次の流れが、同時に音を出すことはない。
 //! - **流れ 1 つに、受け渡しの対を 1 つ。** 計画は、どれもここ (制御側) で解放される。開き直すたびに、新しい対・新しい
 //!   エンジンを作り、いまの文書の計画を、開いたレートで作って渡す。
-//! - **再生位置は、拍そのもので引き継ぐ。** 止まった流れの位置 (tick に満たない端数までの拍。それより前の拍のイベントは、
-//!   もう起きている) を、新しい流れのエンジンに、そのまま渡す ([`carry_over`]、`Engine::locate_beats`)。フレームの数に
+//! - **続きは、位置と「どこまで当てたか」で引き継ぐ。** 止まった流れのエンジンが最後に当てた文書と世代、位置、カウントインを
+//!   どこまで数えたか ([`Resume`]) を、新しい流れのエンジンに渡す ([`carry_over`]、`Engine::resume`)。だから、流れが
+//!   ないあいだの頭出し・停止・別の文書は、次の流れの最初のコールバックで効き、数えている途中のカウントインは残りを数える。
+//!   位置は、拍そのもの (tick に満たない端数まで。それより前の拍のイベントは、もう起きている)。フレームの数に
 //!   直してから渡さないので、新しい流れが鳴り出す前にテンポを変えても、拍は動かず、つなぎ目のノートを 2 度発音することも
 //!   ない。鳴っていた音は、流れを止めたところで切れる (フェードはしない)。新しいエンジンは、その拍で鳴っているはずの
 //!   ノートを途中から鳴らし、フィルターなどのデバイスの状態は、まっさらから始まる。
 //! - **止まっているあいだも、編集はできる。** 流れがなければ、計画は作らない。開けたときに、そのときの文書を鳴らす。
+//! - **位置の訂正は、変更 1 つにつき 1 度。** 依頼への答えは、音声スレッドがその変更を当てる前に作る。だから、位置に関わる
+//!   変更 (と、流れの開け閉め) のあとは、当たったと確かめた刻みで、画面に位置を 1 度だけ知らせる
+//!   ([`Controller::take_correction`])。フレームごと・拍ごとの知らせはない。
 //! - **立て直し。** デバイスがいなくなったら `failed(device_lost)`。設定が「既定についていく」なら、いまの既定の出力を開く。
 //!   デバイスを固定してあれば、ほかへは移らず、同じデバイスが戻るのを待つ。既定についていく流れは、既定が替わったら
 //!   そちらへ移る。レートが外から変えられたら、デバイスのいまのレートで開き直す (選んであるレートへ、勝手に戻さない。
@@ -56,9 +61,10 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use aoto_app::{AudioAsk, Document, Sound};
-use aoto_core::{SampleFrame, SampleRate, MAX_SAMPLE_RATE_HZ, MIN_SAMPLE_RATE_HZ};
+use aoto_core::{Bpm, Generation, SampleFrame, SampleRate, MAX_SAMPLE_RATE_HZ, MIN_SAMPLE_RATE_HZ};
 use aoto_engine::exchange::{exchange, Capacity, Sender};
-use aoto_engine::plan::{Planner, RenderPlan};
+use aoto_engine::plan::{Planner, RenderPlan, Stamp};
+use aoto_engine::transport::{Resume, TransportPlan};
 use aoto_engine::voices::VOICES_PER_TRACK;
 use aoto_ipc::{
     AudioDevice, AudioEvent, AudioEventKind, AudioFailure, AudioOutcome, AudioRefusal,
@@ -66,7 +72,7 @@ use aoto_ipc::{
     AudioStream, AudioWarning, BufferChoice, DeviceChoice, Heard, RateChoice,
 };
 
-use crate::audio::{Fault, Link, Located, Renderer, Returned};
+use crate::audio::{Fault, Link, Renderer, Returned};
 use crate::audio_devices::{Backend, OpenConfig, OpenError, Stream};
 use crate::preferences::Preferences;
 
@@ -274,18 +280,52 @@ const fn failure_of(reason: AudioRefusalReason) -> AudioFailure {
     }
 }
 
-/// 止まった流れの位置 `located` (`from_rate` Hz の流れのもの) を、`to_rate` Hz の流れが鳴らし始める位置にする。
+/// 止まった流れ (`from_rate` Hz) が残した `resume` を、`to_rate` Hz の流れが続けるところにする。
 ///
-/// 拍は、そのまま渡す (tick に満たない端数まで。新しい流れのエンジンは、最初のブロックの頭を、その拍にする)。
+/// 位置・数えた拍・当てたものは、そのまま渡す (tick に満たない端数まで。新しい流れのエンジンは、最初のブロックの頭を、その拍にする)。
 /// フレーム (再生を始めてからの時間) は、レートの比で直す。拍を、フレームから数え直すことはしない: テンポを変えた
 /// あとの拍は、フレームからは求まらない。
 #[must_use]
-pub fn carry_over(located: Located, from_rate: u32, to_rate: u32) -> Located {
+pub fn carry_over(resume: Resume, from_rate: u32, to_rate: u32) -> Resume {
     let scaled =
-        u128::from(located.frame.get()) * u128::from(to_rate) / u128::from(from_rate.max(1));
-    Located {
+        u128::from(resume.frame.get()) * u128::from(to_rate) / u128::from(from_rate.max(1));
+    Resume {
         frame: SampleFrame::new(u64::try_from(scaled).unwrap_or(u64::MAX)),
-        position: located.position,
+        ..resume
+    }
+}
+
+/// 画面に、位置を 1 度知らせる予定。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Correction {
+    /// 予定はない。
+    Settled,
+    /// 音声スレッドが、この計画か、それより新しいものを当てたら。
+    After(Stamp),
+    /// 流れが止まった: 次の刻みで。
+    Now,
+}
+
+/// 計画のうち、再生位置の進み方を決めるもの。これが前に送った計画と違えば、当たったあとで位置を知らせる。
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Course {
+    document: Generation,
+    bpm: Bpm,
+    transport: TransportPlan,
+}
+
+impl Course {
+    fn of(plan: &RenderPlan) -> Self {
+        Self {
+            document: plan.generation(),
+            bpm: plan.bpm(),
+            // メトロノームの音は、位置を変えない。
+            transport: TransportPlan {
+                click: false,
+                click_gain: 0.0,
+                ..*plan.transport()
+            },
+        }
     }
 }
 
@@ -360,8 +400,11 @@ pub struct Controller {
     /// 止まったという答えを待つ時間の上限 ([`CLOSE_WAIT`])。
     close_wait: Duration,
     planner: Planner,
-    /// 最後に止まった流れの位置と、そのレート。
-    resume: (Located, u32),
+    /// 最後に止まった流れが残したものと、そのレート。どの流れも計画を当てていなければ `None`。
+    resume: Option<(Resume, u32)>,
+    /// 最後に送った計画の、位置の進み方。
+    course: Option<Course>,
+    correction: Correction,
     recovery: Recovery,
     /// レートが外から変えられたデバイス: そのデバイスの立て直しでは、選んであるレートではなく、デバイスのいまのレートで
     /// 開く。利用者が設定し直すか、開き直すまで。
@@ -400,13 +443,9 @@ impl Controller {
             retired: Vec::new(),
             close_wait: CLOSE_WAIT,
             planner: Planner::new(DEFAULT_SAMPLE_RATE),
-            resume: (
-                Located {
-                    frame: SampleFrame::ZERO,
-                    position: None,
-                },
-                DEFAULT_SAMPLE_RATE,
-            ),
+            resume: None,
+            course: None,
+            correction: Correction::Settled,
             recovery: Recovery::default(),
             follow_device_rate: None,
             watched_default: Watch::Off,
@@ -471,11 +510,15 @@ impl Controller {
         }
     }
 
-    /// 動いている流れが、次に鳴らす拍 (テストが、流れを止めずに見る)。
+    /// 動いている流れが、次に鳴らす拍 (テストが、流れを止めずに見る)。まだ計画を当てていなければ、続けるところの拍。
     #[cfg(test)]
     pub fn heard_beats(&self) -> Option<aoto_core::Beats> {
-        let position = self.live.as_ref()?.wire.link.position().position?;
-        Some(position.beats())
+        let live = self.live.as_ref()?;
+        let carried = || self.resume.map(|(resume, _)| resume);
+        let resume = live.wire.link.progress().map(|progress| progress.resume);
+        resume
+            .or_else(carried)
+            .map(|resume| resume.position.beats())
     }
 
     /// 止まった流れのうち、デバイスの層がまだ手放していないものの数 (テストが、片づいたことを見る)。
@@ -498,8 +541,37 @@ impl Controller {
             let plan =
                 self.planner
                     .plan(document.generation(), session.project(), session.runtime());
+            let course = Course::of(&plan);
+            if self.course.replace(course) != Some(course) {
+                self.correction = Correction::After(plan.stamp());
+            }
             live.wire.sender.send(plan);
         }
+    }
+
+    /// 画面に位置を知らせるときが来ていれば真 (1 度だけ)。刻みのあとで呼ぶ。知らせる位置は [`playhead`](Self::playhead)。
+    pub fn take_correction(&mut self) -> bool {
+        let due = match self.correction {
+            Correction::Settled => false,
+            Correction::After(_) => !self.is_pending(),
+            Correction::Now => true,
+        };
+        if due {
+            self.correction = Correction::Settled;
+        }
+        due
+    }
+
+    /// 位置に関わる変更のうち、音声スレッドがまだ当てていないものがあるか。
+    fn is_pending(&self) -> bool {
+        let Correction::After(stamp) = self.correction else {
+            return false;
+        };
+        let progress = self
+            .live
+            .as_ref()
+            .and_then(|live| live.wire.link.progress());
+        progress.is_none_or(|progress| progress.adopted < stamp)
     }
 
     /// 音声の依頼を実行する。
@@ -848,9 +920,10 @@ impl Controller {
         let plan = self
             .planner
             .plan(document.generation(), session.project(), session.runtime());
-        let (stopped, stopped_rate) = self.resume;
-        let start = carry_over(stopped, stopped_rate, config.sample_rate);
-        let link = Arc::new(Link::at(start));
+        let start = self
+            .resume
+            .map(|(resume, rate)| carry_over(resume, rate, config.sample_rate));
+        let link = Arc::new(Link::from(start));
         let (mut sender, receiver) = exchange(PLAN_CAPACITY);
         let (renderer, mut returned) = Renderer::new(
             receiver,
@@ -858,6 +931,7 @@ impl Controller {
             usize::from(config.channels),
             Arc::clone(&link),
         );
+        let (course, stamp) = (Course::of(&plan), plan.stamp());
         // 最初のコールバックから鳴るよう、開く前に渡しておく。
         sender.send(plan);
         let stream = match self.backend.open(config, renderer, Arc::clone(&link)) {
@@ -875,6 +949,8 @@ impl Controller {
         if config.as_default && self.backend.default_output().as_deref() != Some(&config.device) {
             link.faults.record(Fault::DefaultChanged);
         }
+        self.course = Some(course);
+        self.correction = Correction::After(stamp);
         self.live = Some(Live {
             stream,
             wire: Wire {
@@ -923,7 +999,11 @@ impl Controller {
         returned.reclaim();
         sender.reclaim();
         drop(sender);
-        self.resume = (link.position(), sample_rate);
+        // 計画を 1 つも当てないまま止まった流れは、何も進めていない: その前の流れが残したものから続ける。
+        if let Some(progress) = link.progress() {
+            self.resume = Some((progress.resume, sample_rate));
+        }
+        self.correction = Correction::Now;
         let last = link.faults.take();
         self.xruns = self.xruns.saturating_add(last.xruns);
         report_refused(last.refused);
@@ -948,27 +1028,32 @@ impl Controller {
         (self.notify)(&status);
     }
 
-    /// 音声スレッドが最後に書いた再生位置と、いまの時刻。流れが動いていなければ、最後に止まった流れの位置
-    /// (曲は動いていない)。位置がまだ決まっていなければ `None`。数を読むだけ (待たない)。
-    pub fn playhead(&self) -> Option<Heard> {
+    /// 音声スレッドが最後に書いた再生位置と、いまの時刻。流れがまだ計画を当てていなければ、次に続けるところ
+    /// (曲は動いていない)。どの流れも計画を当てたことがなければ `None`。数を読むだけ (待たない)。
+    pub fn playhead(&self, document: &Document) -> Option<Heard> {
         let at_ms = (self.clock)();
-        match &self.live {
-            Some(live) => {
-                let (position, rolling, count_in_left) = live.wire.link.heard()?;
-                Some(Heard {
-                    position,
-                    rolling,
-                    count_in_left,
-                    at_ms,
-                })
-            }
-            None => self.resume.0.position.map(|position| Heard {
-                position: position.beats(),
-                rolling: false,
-                count_in_left: None,
+        let progress = self
+            .live
+            .as_ref()
+            .and_then(|live| live.wire.link.progress());
+        if let Some(progress) = progress {
+            return Some(Heard {
+                position: progress.resume.position.beats(),
+                rolling: progress.rolling,
+                count_in_left: progress.count_in_left,
                 at_ms,
-            }),
+                pending: self.is_pending(),
+            });
         }
+        let (resume, _) = self.resume.as_ref()?;
+        let state = document.session().runtime().transport();
+        Some(Heard {
+            position: resume.position_under(document.generation(), state).beats(),
+            rolling: false,
+            count_in_left: None,
+            at_ms,
+            pending: self.is_pending(),
+        })
     }
 
     /// 出来事にはしない変化 (間に合わなかった回数、開き直しの予定、注意) を知らせる。
@@ -1002,10 +1087,10 @@ impl Sound for Port {
             .request(ask, document)
     }
 
-    fn playhead(&self) -> Option<Heard> {
+    fn playhead(&self, document: &Document) -> Option<Heard> {
         self.0
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
-            .playhead()
+            .playhead(document)
     }
 }

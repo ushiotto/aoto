@@ -8,8 +8,9 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
-use aoto_core::{Bpm, Command, SampleFrame, Session, TICKS_PER_BEAT};
+use aoto_core::{Bpm, Command, Generation, SampleFrame, Session, TICKS_PER_BEAT};
 use aoto_engine::plan::RenderPlan;
+use aoto_engine::transport::{Applied, Resume};
 use aoto_ipc::{
     AudioChange, AudioDevice, AudioEventKind, AudioFailure, AudioOutcome, AudioRefusalReason,
     AudioReport, AudioSettings, AudioState, AudioStatus, AudioWarning, BufferChoice, DeviceChoice,
@@ -17,7 +18,7 @@ use aoto_ipc::{
 };
 use proptest::prelude::*;
 
-use super::audio::{Fault, Located};
+use super::audio::Fault;
 use super::audio_control::{
     carry_over, delay_before, resolve, Controller, Fit, MAX_ATTEMPTS, STABLE_MS,
 };
@@ -367,27 +368,22 @@ fn the_position_is_carried_over_as_the_beat_itself() {
     use aoto_core::{BeatPosition, Beats};
     // 拍は、端数まで、そのまま。フレーム (再生を始めてからの時間) は、レートの比で直す。
     let position = BeatPosition::new(Beats::from_ticks(9_677_203), 0x3333_3333_3333_3333);
-    let stopped = Located {
+    let stopped = Resume {
         frame: SampleFrame::new(24_001),
-        position: Some(position),
+        position,
+        counted: Some(position),
+        document: Generation::FIRST.next(),
+        applied: Applied {
+            playing: true,
+            starts: 3,
+            seeks: 2,
+            stops: 1,
+        },
     };
     for (to, frame) in [(48_000, 24_001), (44_100, 22_050), (96_000, 48_002)] {
-        let carried = carry_over(stopped, 48_000, to);
-        assert_eq!(carried.frame.get(), frame);
-        assert_eq!(carried.position, Some(position));
+        let frame = SampleFrame::new(frame);
+        assert_eq!(carry_over(stopped, 48_000, to), Resume { frame, ..stopped });
     }
-    // まだ 1 度も鳴らしていない (拍がない): 拍は、ないまま。
-    let unclocked = Located {
-        frame: SampleFrame::new(48_000),
-        position: None,
-    };
-    assert_eq!(
-        carry_over(unclocked, 48_000, 44_100),
-        Located {
-            frame: SampleFrame::new(44_100),
-            position: None
-        }
-    );
 }
 
 #[test]
@@ -1129,14 +1125,18 @@ fn reconfiguring_keeps_the_beat_even_after_a_tempo_change() {
     sound(30_000);
     rig.edit(Command::TempoSet { bpm: 97.0 });
     sound(41_234);
-    let stopped = reference.beat_position().expect("a clock");
+    let from = reference.resume_point().expect("a plan was applied");
+    let stopped = from.position;
     assert_eq!(rig.heard_ticks(), stopped.beats().ticks());
 
     for to in [96_000u32, 44_100] {
         rig.set(rate(to)).expect("set");
         let frame = reference.position().get() * u64::from(to) / 48_000;
         let mut expected_engine = Engine::new(to);
-        expected_engine.locate_beats(SampleFrame::new(frame), stopped);
+        expected_engine.resume(&Resume {
+            frame: SampleFrame::new(frame),
+            ..from
+        });
         let mut expected = vec![0.0f32; 2_000 * 2];
         expected_engine.render(&rig.plan_at(to), &mut expected);
         // 流れを替えた直後 (1 フレームも鳴らしていない) に、もう 1 度替えても、同じ拍から。
@@ -2407,4 +2407,87 @@ fn an_answer_says_when_its_position_is_from_before_the_change() {
     assert_eq!(sought["pending"], serde_json::json!(true));
     rig.mock.pump(480).expect("a stream");
     assert_eq!(ask(None)["pending"], serde_json::Value::Null);
+}
+
+/// 位置の訂正は、位置に関わる変更が音声スレッドに当たったあとで、1 度だけ。待っているあいだも、動いているあいだも、
+/// 位置に関わらない編集のあとも、知らせない。
+#[test]
+fn a_change_of_the_transport_is_told_once_after_it_took_effect() {
+    let rig = one_note_at_beat_one();
+    let told = || rig.state.tick_audio();
+    rig.mock.pump(480).expect("a stream");
+    assert!(told().is_some(), "流れを開いたあと");
+    assert!(told().is_none());
+
+    rig.edit(Command::TransportSeek {
+        position: 6.0.into(),
+    });
+    assert!(told().is_none(), "まだ当たっていない");
+    rig.mock.pump(480).expect("a stream");
+    let moved = told().expect("the seek took effect");
+    let shown = handle(&rig.state, &Request::Show).expect("show");
+    assert_eq!(
+        (moved.document, moved.sequence),
+        (shown.document, shown.sequence)
+    );
+    assert!(moved.playhead.rolling && !moved.playhead.pending);
+    assert_eq!(moved.playhead.beats, 6.0 + 480.0 / 24_000.0);
+
+    // 鳴り続けても、位置に関わらない編集をしても、知らせない。
+    for db in [-3.0, -6.0] {
+        rig.mock.pump(4_800).expect("a stream");
+        assert!(told().is_none());
+        rig.edit(Command::MetronomeSetLevel { db });
+    }
+    rig.mock.pump(480).expect("a stream");
+    assert!(told().is_none());
+
+    // 止めたら、止まった位置で。
+    rig.edit(Command::TransportStop);
+    rig.mock.pump(480).expect("a stream");
+    let stopped = told().expect("the stop took effect");
+    assert!(!stopped.playhead.rolling);
+    assert!(told().is_none());
+}
+
+/// 流れを開き直しても、最初のコールバックのあとで 1 度。流れがなくなったときも 1 度 (曲は動いていない)。
+#[test]
+fn a_reopened_stream_tells_its_position_once() {
+    let rig = one_note_at_beat_one();
+    let told = || rig.state.tick_audio();
+    rig.mock.pump(24_000).expect("a stream");
+    assert!(told().is_some());
+    rig.set(rate(44_100)).expect("44.1 kHz");
+    assert!(told().is_none(), "新しい流れは、まだ 1 度も鳴らしていない");
+    rig.mock.pump(441).expect("a stream");
+    let reopened = told().expect("reopened").playhead;
+    assert!(reopened.rolling);
+    assert!((reopened.beats - (1.0 + 441.0 / 22_050.0)).abs() < 1e-3);
+    assert!(told().is_none());
+
+    rig.mock.unplug("mock:a");
+    let gone = (0..4).find_map(|_| rig.state.tick_audio()).expect("gone");
+    assert!(!gone.playhead.rolling);
+}
+
+/// 進み具合は、書いている途中に読んでも、別々のコールバックの数が混ざらない。
+#[test]
+fn progress_is_read_as_one_set_while_it_is_being_written() {
+    use super::audio::Board;
+    let board = Board::default();
+    assert_eq!(board.read(), None);
+    std::thread::scope(|scope| {
+        scope.spawn(|| {
+            for round in 1..=200_000u64 {
+                board.write([round; 12]);
+            }
+        });
+        let mut last = 0;
+        while last < 200_000 {
+            let Some(words) = board.read() else { continue };
+            assert!(words.iter().all(|word| *word == words[0]), "{words:?}");
+            assert!(words[0] >= last);
+            last = words[0];
+        }
+    });
 }

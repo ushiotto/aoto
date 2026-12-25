@@ -21,6 +21,7 @@ const WINDOW_ONLY: &[&str] = &[
     // 画面だけが受け取る型と、その中身。
     "View",
     "ExternalChange",
+    "PlayheadChange",
     "Refusal",
     "FailureKind",
     "Project",

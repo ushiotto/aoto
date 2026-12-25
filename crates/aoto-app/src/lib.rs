@@ -128,7 +128,7 @@ use aoto_file::recovery::Entry;
 use aoto_file::{Disk, FileError, Files, Identity};
 use aoto_ipc::{
     Answer, AudioChange, AudioRefusal, AudioReport, DocumentId, Failure, FileIdentity, Heard,
-    Playhead, Protection, Refusal, Request, RequestClass, Response, View,
+    Playhead, PlayheadChange, Protection, Refusal, Request, RequestClass, Response, View,
 };
 
 pub use document::{file_document, Document, ProjectFile};
@@ -280,8 +280,10 @@ pub trait Sound: Send {
     ) -> Result<AudioReport, AudioRefusal>;
 
     /// 音声スレッドが最後に書いた再生位置。音声の流れを持たなければ `None` (答えには、命じた位置が載る)。
+    /// `document` は、いまの文書 (流れがないあいだは、次に流れを開いたらどこから続くかを、これで決める)。
     /// 数を読むだけ (待たない)。
-    fn playhead(&self) -> Option<Heard> {
+    fn playhead(&self, document: &Document) -> Option<Heard> {
+        let _ = document;
         None
     }
 }
@@ -458,6 +460,21 @@ impl App {
         }
     }
 
+    /// いまの再生位置と、それがどの状態のものか。アプリ本体が、答えのあとで位置を訂正するのに使う。
+    #[must_use]
+    pub fn playhead(&self) -> PlayheadChange {
+        let session = self.document.session();
+        PlayheadChange {
+            document: self.document.id(),
+            sequence: self.sequence,
+            playhead: Playhead::of(
+                session.project(),
+                session.runtime(),
+                self.sound.playhead(&self.document),
+            ),
+        }
+    }
+
     /// 画面が描くのに必要なものの写し。
     #[must_use]
     pub fn view(&self) -> View {
@@ -468,7 +485,7 @@ impl App {
             project: session.project().clone(),
             revision: session.revision(),
             runtime: session.runtime().clone(),
-            playhead: Playhead::of(session.project(), session.runtime(), self.sound.playhead()),
+            playhead: self.playhead().playhead,
             path: self
                 .document
                 .path()

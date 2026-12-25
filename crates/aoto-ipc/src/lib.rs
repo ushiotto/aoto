@@ -54,7 +54,7 @@ pub use audio::{
 pub use identity::{
     DocumentId, InstanceId, InvalidDocumentId, InvalidInstanceId, InvalidRequestId, RequestId,
 };
-pub use playhead::{Heard, Playhead};
+pub use playhead::{Heard, Playhead, PlayheadChange};
 pub use server::{serve, serve_with, Server};
 
 /// クライアントが、1 度の読み書きを待つ時間。版を交わす 1 行は、全体でこの時間まで。

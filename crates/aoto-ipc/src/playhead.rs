@@ -6,6 +6,8 @@
 use aoto_core::{BarBeatTick, Beats, Project, Runtime};
 use serde::{Deserialize, Serialize};
 
+use crate::DocumentId;
+
 /// ある時点の再生位置。
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
@@ -25,6 +27,26 @@ pub struct Playhead {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(type = "number", optional))]
     pub at_ms: Option<u64>,
+    /// 位置に関わる変更 (再生・停止・頭出し・テンポなど) が、まだ音声スレッドに届いていないか。真なら、位置・動いているか・
+    /// 残りは、その変更の前のもの。届いたあとの位置は、画面には [`PlayheadChange`] で届き、CLI は `show` で読める。
+    /// 偽なら、項目ごと出ない。
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[cfg_attr(feature = "ts", ts(as = "Option<bool>", optional))]
+    pub pending: bool,
+}
+
+/// 再生位置の訂正。変更が音声スレッドに当たったあとで、画面に 1 度だけ届く (イベント `playhead_moved`)。
+/// 流れが止まったとき・開き直したときも、1 度届く。
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
+pub struct PlayheadChange {
+    /// どの文書の、どの状態 ([`crate::View::sequence`]) の位置か。
+    pub document: DocumentId,
+    /// JSON では 10 進の文字列 ([`crate::View::sequence`] と同じ)。
+    #[serde(with = "crate::decimal")]
+    #[cfg_attr(feature = "ts", ts(type = "string"))]
+    pub sequence: u64,
+    pub playhead: Playhead,
 }
 
 /// 音声スレッドが書いた位置を、制御側が読んだもの。
@@ -37,6 +59,8 @@ pub struct Heard {
     pub count_in_left: Option<Beats>,
     /// 読んだ時刻 (アプリの起動からのミリ秒)。
     pub at_ms: u64,
+    /// 位置に関わる変更が、まだ当たっていないか ([`Playhead::pending`])。
+    pub pending: bool,
 }
 
 impl Playhead {
@@ -51,6 +75,7 @@ impl Playhead {
         rolling: false,
         count_in_left: None,
         at_ms: None,
+        pending: false,
     };
 
     /// `project` の拍子で書いた再生位置。`heard` (音声スレッドが書いた位置) がなければ、`runtime` の命じた位置。
@@ -73,6 +98,7 @@ impl Playhead {
                 .and_then(|heard| heard.count_in_left)
                 .map(Beats::to_f64),
             at_ms: heard.map(|heard| heard.at_ms),
+            pending: heard.is_some_and(|heard| heard.pending),
         }
     }
 }

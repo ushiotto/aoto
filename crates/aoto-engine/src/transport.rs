@@ -40,6 +40,7 @@
 
 use aoto_core::{
     BeatPosition, BeatRange, Beats, Bpm, Generation, SampleFrame, SampleRate, TimeSignature,
+    TransportState,
 };
 
 use crate::timeline::Timeline;
@@ -162,11 +163,11 @@ pub struct Resume {
 }
 
 impl Resume {
-    /// 文書 `document` の計画 `plan` を当てたら、どの位置から続くか。流れがないあいだ、制御側が答えに使う。
+    /// 文書 `document` の、再生の状態 `state` を当てたら、どの位置から続くか。流れがないあいだ、制御側が答えに使う。
     #[must_use]
-    pub fn position_under(&self, document: Generation, plan: &TransportPlan) -> BeatPosition {
-        if document != self.document || plan.seeks != self.applied.seeks {
-            BeatPosition::new(plan.origin, 0)
+    pub fn position_under(&self, document: Generation, state: &TransportState) -> BeatPosition {
+        if document != self.document || state.seeks() != self.applied.seeks {
+            BeatPosition::new(state.position(), 0)
         } else {
             self.position
         }

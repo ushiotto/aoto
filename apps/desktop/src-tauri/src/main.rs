@@ -20,7 +20,9 @@ use std::time::{Duration, Instant};
 
 use aoto_app::App;
 use aoto_core::Session;
-use aoto_ipc::{AudioStatus, ExternalChange, Protection, Refusal, Request, RequestClass, View};
+use aoto_ipc::{
+    AudioStatus, ExternalChange, PlayheadChange, Protection, Refusal, Request, RequestClass, View,
+};
 use audio_control::Controller;
 use preferences::Preferences;
 use tauri::{Emitter, Manager};
@@ -87,13 +89,16 @@ impl AppState {
         true
     }
 
-    /// 音声の片づけの刻みを 1 度 ([`Controller::tick`])。
-    fn tick_audio(&self) {
+    /// 音声の片づけの刻みを 1 度 ([`Controller::tick`])。位置に関わる変更が当たっていたら (か、流れが止まったら)、
+    /// 画面に知らせる位置を返す (変更 1 つにつき 1 度)。
+    fn tick_audio(&self) -> Option<PlayheadChange> {
         let app = self.app();
-        self.audio
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .tick(app.document());
+        let moved = {
+            let mut audio = self.audio();
+            audio.tick(app.document());
+            audio.take_correction()
+        };
+        moved.then(|| app.playhead())
     }
 }
 
@@ -244,7 +249,11 @@ fn notify_audio(handle: &tauri::AppHandle, status: &AudioStatus) {
 fn keep_ticking(handle: tauri::AppHandle) {
     std::thread::spawn(move || loop {
         std::thread::sleep(TICK_INTERVAL);
-        handle.state::<AppState>().tick_audio();
+        if let Some(change) = handle.state::<AppState>().tick_audio() {
+            if let Err(e) = handle.emit("playhead_moved", change) {
+                report(format_args!("could not notify the window: {e}"));
+            }
+        }
     });
 }
 

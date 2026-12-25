@@ -185,7 +185,8 @@ fn the_state_of_the_transport_never_reaches_the_file() {
         "playing",
         "starts",
         "seeks",
-        "count_ins",
+        "stops",
+        "counted_in",
         "launch",
         "launches",
     ] {
