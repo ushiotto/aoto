@@ -12,7 +12,7 @@
 //!
 //! ピークを「読んだら 0 に戻す」と、読む人が 2 人いれば (画面と CLI)、片方がもう片方のピークを取ってしまう。
 //! ここでは、直近の [`WINDOW_BUCKETS`] 個の区切り (1 つ [`BUCKETS_PER_SECOND`] 分の 1 秒) の最大と二乗平均を出し続ける。
-//! 読む間隔が窓より短ければ、1 サンプルだけのピークも、どの読み手にも必ず見える。
+//! どのサンプルも、少なくとも 0.4 秒は窓に残る: 読む間隔がそれより短ければ、1 サンプルだけのピークも、どの読み手にも必ず見える。
 //! 0 dB を超えたサンプルの数 ([`Level::over`]) は、窓によらず、増えるだけ。
 //!
 //! 区切りは、エンジンが書いたフレームの数で決まる: ブロックの切り方によらず、同じ値になる。
@@ -26,8 +26,9 @@ use std::sync::atomic::{fence, AtomicU32, AtomicU64, Ordering};
 
 use aoto_core::{Generation, TrackId, MAX_TRACKS};
 
-/// 区切りの数。窓の長さは `WINDOW_BUCKETS / BUCKETS_PER_SECOND` = 0.4 秒。
-pub const WINDOW_BUCKETS: usize = 8;
+/// 区切りの数。いま書いている途中の 1 つと、終わった 8 つ (8 / [`BUCKETS_PER_SECOND`] = 0.4 秒):
+/// 窓は、いつでも少なくとも直近 0.4 秒を含み、長くても 0.45 秒。
+pub const WINDOW_BUCKETS: usize = 9;
 pub const BUCKETS_PER_SECOND: u32 = 20;
 
 /// 書いたフレームの数と、そこから決まる、いまの区切り。
@@ -41,7 +42,7 @@ impl Clock {
     pub(crate) fn new(sample_rate: u32) -> Self {
         Self {
             frame: 0,
-            bucket_frames: u64::from((sample_rate / BUCKETS_PER_SECOND).max(1)),
+            bucket_frames: u64::from(sample_rate.div_ceil(BUCKETS_PER_SECOND).max(1)),
         }
     }
 
