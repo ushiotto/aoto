@@ -7,7 +7,7 @@ export const script: Script = {
   runtime: {"follow_seed":0,"launches":2,"requests":[{"action":{"clip":9,"type":"start"},"follows":true,"launch":1,"moved":null,"quantize":"none","seeks":0,"track":1},{"action":{"type":"stop"},"follows":true,"launch":2,"moved":null,"quantize":"bar","seeks":0,"track":1}],"revision":2,"transport":{"align":"bar","counted_in":false,"playing":true,"position":0,"seeks":0,"starts":1,"stops":0}},
   refused_keys: [{"device":15,"sources":[{"reason":"id:1 would feed itself: outputs, sends and compressor keys cannot form a loop","to":[1]}]}],
   playhead: {"beats":0.04,"position":{"bar":1,"beat":1,"tick":19},"rolling":true,"slots":[{"clip":9,"origin":0.0,"phase":"stopping","position":0.04,"target":4.0,"track":1}]},
-  meters: {"master":{"peak_db":[null,null],"rms_db":[null,null],"samples_not_finite":0,"samples_over_0db":0},"reductions":[{"device":15,"reduction_db":0.0},{"device":16,"reduction_db":0.0}],"tracks":[{"id":1,"meter":{"peak_db":[null,null],"rms_db":[null,null],"samples_not_finite":0,"samples_over_0db":0}}]},
+  meters: {"master":{"peak_db":[null,null],"rms_db":[null,null],"samples_not_finite":0,"samples_over_0db":0},"reductions":[{"device":15,"key_wait_frames":0,"reduction_db":0.0},{"device":16,"key_wait_frames":0,"reduction_db":0.0}],"tracks":[{"id":1,"meter":{"peak_db":[null,null],"rms_db":[null,null],"samples_not_finite":0,"samples_over_0db":0}}]},
   steps: [
   ],
 };

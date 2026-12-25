@@ -45,11 +45,16 @@ export type Shown = ReadonlyMap<TrackId | "master", Bars>;
 /** 下げている量の棒の、端から端まで (dB)。 */
 const REDUCTION_DB = 24;
 
-/** コンプレッサーとリミッターごとの、下げている量 (dB。0.1 刻み)。 */
-export type Reductions = ReadonlyMap<DeviceId, number>;
+/** コンプレッサーとリミッターごとの、下げている量 (dB。0.1 刻み) と、鍵を待っているフレーム数。 */
+export type Reductions = ReadonlyMap<DeviceId, { db: number; wait: number }>;
 
 export const reductionsOf = ({ reductions }: Meters): Reductions =>
-  new Map(reductions.map(({ device, reduction_db: db }) => [device, Math.round(db * 10) / 10]));
+  new Map(
+    reductions.map(({ device, reduction_db: db, key_wait_frames: wait }) => [
+      device,
+      { db: Math.round(db * 10) / 10, wait },
+    ]),
+  );
 
 /** 下げている量の棒の長さ (0 から 100) と文字 (`-6.2 dB`)。 */
 export const reductionBar = (db: number) => ({

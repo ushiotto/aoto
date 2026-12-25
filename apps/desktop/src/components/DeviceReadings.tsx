@@ -1,4 +1,4 @@
-import type { MeterFeed } from "../hooks/useMeters";
+import { type MeterFeed, useKeyWait } from "../hooks/useMeters";
 import { latencyText } from "../logic/devices";
 import { curveRate } from "../logic/eqCurve";
 import type { AudioStatus, Device } from "../types";
@@ -14,11 +14,14 @@ interface Props {
 
 /** デバイスの、動かせない数値: 遅れと、いま下げている量。つまみを開いていなくても見える。 */
 export function DeviceReadings({ device, prefix, audio, meters }: Props) {
-  const latency = latencyText(device.kind, curveRate(audio).rate);
+  const latency = latencyText(device.kind, curveRate(audio).rate, useKeyWait(meters, device.id));
   return (
     <>
       {latency !== null && (
-        <p className="device-note" title="このデバイスを通すと、音がこれだけ遅れる (バイパスしても同じ)">
+        <p
+          className="device-note"
+          title="このデバイスを通すと、音がこれだけ遅れる (バイパスしても同じ)。鍵待ちは、鍵のトラックの音が着くのを待つぶん"
+        >
           {latency}
         </p>
       )}

@@ -497,19 +497,12 @@ impl Engine {
         let Some((mut chains, cues)) = plan.racks().take() else {
             return false;
         };
-        let tracks = plan.tracks();
+        let index = plan.index();
         for (own, chain) in chains.iter_mut().enumerate() {
             let old = self.chains.iter_mut();
             if let Some(old) = old.into_iter().find(|old| old.track() == chain.track()) {
-                let place = |id: TrackId| {
-                    let later = tracks.iter().enumerate().skip(own + 1);
-                    let mut later = later.filter(|(_, track)| track.id == id);
-                    later.next().map(|(place, _)| place)
-                };
-                chain.follow(old, place, |id: DeviceId| {
-                    let mut devices = tracks.iter().flat_map(|track| &track.effects);
-                    devices.find(|device| device.id == id)?.cue
-                });
+                let place = |id: TrackId| index.place(id).filter(|place| *place > own);
+                chain.follow(old, place, |id: DeviceId| index.cue(id));
             }
         }
         self.metronome.aim(plan.latency_frames());

@@ -13,7 +13,7 @@ use std::path::PathBuf;
 use aoto_core::{
     BandSwitch, Command, DelayMode, DelaySync, DeviceKind, Distortion, Filter, FollowDeed,
     FollowUnit, Generation, Instrument, LaunchQuantize, MixParam, ParamId, ParamValue, Project,
-    SatShape, Session, MAX_DEVICES_PER_TRACK, MAX_GROUP_DEPTH, MAX_RETURNS, MAX_TRACKS,
+    SampleRate, SatShape, Session, MAX_DEVICES_PER_TRACK, MAX_GROUP_DEPTH, MAX_RETURNS, MAX_TRACKS,
 };
 use aoto_engine::meters::{Board, Level};
 use aoto_engine::plan::RenderPlan;
@@ -234,9 +234,18 @@ fn meters(session: &Session) -> Value {
         .map(|track| json!({"id": track.id, "meter": meter(reading.track(track.id))}))
         .collect();
     let devices = session.project().tracks.iter().flat_map(|own| &own.devices);
+    let rate = SampleRate::clamped(48_000);
+    let waits = aoto_engine::route::key_waits(session.project(), rate);
     let reductions: Vec<Value> = devices
         .filter(|own| matches!(own.kind(), DeviceKind::Compressor | DeviceKind::Limiter))
-        .map(|own| json!({"device": own.id, "reduction_db": reading.reduction_db(own.id).round()}))
+        .map(|own| {
+            let wait = waits.iter().find(|(id, _)| *id == own.id);
+            json!({
+                "device": own.id,
+                "reduction_db": reading.reduction_db(own.id).round(),
+                "key_wait_frames": wait.map_or(0, |(_, wait)| *wait),
+            })
+        })
         .collect();
     json!({"tracks": tracks, "master": meter(reading.master()), "reductions": reductions})
 }

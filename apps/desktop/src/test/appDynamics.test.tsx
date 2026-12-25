@@ -51,8 +51,13 @@ test("the reduction moves with the meters, and goes back when nothing is reporte
   await openCompressor(null);
   const reduction = panel().getByRole("figure", { name: "Bass 6 Compressor が下げている量" });
   expect(reduction.textContent).toBe("0.0 dB");
-  await tellMeters({ tracks: [], master: silent, reductions: [{ device: 1008, reduction_db: 12.04 }] });
+  await tellMeters({
+    tracks: [],
+    master: silent,
+    reductions: [{ device: 1008, reduction_db: 12.04, key_wait_frames: 38 }],
+  });
   expect(reduction.textContent).toBe("-12.0 dB");
+  expect(panel().getByText("遅れ 110 フレーム (2.29 ms、うち鍵待ち 38)")).toBeTruthy();
   expect(reduction.querySelector<HTMLElement>(".reduction-bar")?.style.width).toBe("50%");
   await tellMeters({ tracks: [], master: silent, reductions: [] });
   expect(reduction.textContent).toBe("0.0 dB");

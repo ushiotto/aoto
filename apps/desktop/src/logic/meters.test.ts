@@ -46,8 +46,8 @@ test("the number of samples over 0 dB is kept, and a change of it alone is drawn
 });
 
 test("the reduction runs from nothing to 24 dB, in tenths of a decibel", () => {
-  const shown = reductionsOf({ ...loud(0), reductions: [{ device: 7, reduction_db: 6.234 }] });
-  expect(shown).toEqual(new Map([[7, 6.2]]));
+  const shown = reductionsOf({ ...loud(0), reductions: [{ device: 7, reduction_db: 6.234, key_wait_frames: 38 }] });
+  expect(shown).toEqual(new Map([[7, { db: 6.2, wait: 38 }]]));
   expect([0, 0.1, 6.2, 24, 60].map((db) => reductionBar(db))).toEqual([
     { length: 0, text: "0.0 dB" },
     { length: 0, text: "-0.1 dB" },

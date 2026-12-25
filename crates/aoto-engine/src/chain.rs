@@ -702,6 +702,15 @@ impl Unit {
         }
     }
 
+    /// このデバイスを通さない音 `buf` に、天井のあるデバイスなら、天井を割合 `share` だけ効かせる。
+    fn restrain(&self, share: f64, buf: &mut [Frame]) {
+        if let Self::Limiter(limiter) = self {
+            for frame in buf {
+                limiter.restrain(share, frame);
+            }
+        }
+    }
+
     /// 直近に、いちばん大きく下げた量 (dB)。下げないデバイスでは `None`。
     fn reduction(&self) -> Option<f64> {
         match self {
@@ -932,6 +941,9 @@ struct DeviceSlot {
     unit: Unit,
     /// チェーンに入っている割合。鳴っている途中に挿した・抜いたデバイスが、途中の値を持つ。
     presence: Smoothed,
+    /// チェーンにいることにした割合。挿したフレームから、待たずに上がる: 天井のあるデバイスが、遅れた音が出てくる前の、通さない音にも
+    /// 天井を効かせ始めるため ([`Unit::restrain`])。
+    within: Smoothed,
     /// 挿したデバイスから、遅れた音が出てくるまでの、残りのフレーム数。そのあいだは、入力をそのまま通す。
     wait: u32,
     /// 計画にはもうない (抜いた) デバイス。`presence` が 0 になったら、何もしない。
@@ -951,6 +963,7 @@ impl DeviceSlot {
             gate: Smoothed::IDLE,
             unit: Unit::new(&plan, tanks, rate),
             presence: Smoothed::at(1.0),
+            within: Smoothed::at(1.0),
             wait: 0,
             leaving: false,
             resting: false,
@@ -963,6 +976,7 @@ impl DeviceSlot {
     fn restart(&mut self, rate: SampleRate) {
         self.unit.clear();
         self.presence.snap(if self.leaving { 0.0 } else { 1.0 });
+        self.within = self.presence;
         self.wait = 0;
         self.gate.snap(self.plan.gate());
         self.arrive();
@@ -1010,7 +1024,7 @@ impl DeviceSlot {
 
     /// 挿している途中か、抜いている途中か。
     const fn joining(&self) -> bool {
-        self.wait > 0 || self.presence.ramping()
+        self.wait > 0 || self.presence.ramping() || self.within.ramping()
     }
 
     /// 抜ききったデバイスか。
@@ -1025,6 +1039,7 @@ impl DeviceSlot {
         self.wait = self.plan.delay;
         self.presence.snap(0.0);
         self.presence.aim(1.0, SWITCH.frames(rate));
+        self.within = self.presence;
     }
 
     /// 鳴っているチェーンから抜いた。
@@ -1032,6 +1047,7 @@ impl DeviceSlot {
         self.leaving = true;
         self.wait = 0;
         self.presence.aim(0.0, SWITCH.frames(rate));
+        self.within.aim(0.0, SWITCH.frames(rate));
     }
 
     /// 前の計画の、同じデバイスの置き場 `old` の続きになる: 中身を入れ替え、いまの値から、この計画の目標値へ向かう。
@@ -1053,8 +1069,9 @@ impl DeviceSlot {
 
     /// `old` の中身を受け取った。いまの値から、この計画の目標値へ向かう。
     fn go_on_from(&mut self, old: &Self, rate: SampleRate) {
-        (self.presence, self.wait) = (old.presence, old.wait);
+        (self.presence, self.within, self.wait) = (old.presence, old.within, old.wait);
         self.presence.aim(1.0, SWITCH.frames(rate));
+        self.within.aim(1.0, SWITCH.frames(rate));
         if self.is_shut() {
             // バイパス中に動かした値は、戻したときに、向かう途中なしで効く。
             self.arrive();
@@ -1119,6 +1136,9 @@ impl DeviceSlot {
             wet.copy_from_slice(frame);
             self.run(around.later(done), rate, &mut wet);
             done += 1;
+            self.within.advance();
+            let held = self.within.current() * self.gate.current();
+            self.unit.restrain(held, frame);
             if self.wait > 0 {
                 self.wait -= 1;
                 continue;
@@ -1132,6 +1152,10 @@ impl DeviceSlot {
                 } else {
                     *wet
                 };
+            }
+            if held >= 1.0 {
+                // つなぐ計算の丸めで、天井を超えない。
+                self.unit.restrain(held, frame);
             }
         }
         if let Some(rest) = buf.get_mut(done..).filter(|_| !self.leaving) {

@@ -54,8 +54,9 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 
 use aoto_core::{
-    Beats, Bpm, Clip, ClipId, FollowAction, Generation, LaunchAction, LaunchQuantize, Note, NoteId,
-    Project, Runtime, SampleRate, TimeSignature, Track, TrackId, MAX_NOTES_PER_CLIP, MAX_TRACKS,
+    Beats, Bpm, Clip, ClipId, DeviceId, FollowAction, Generation, LaunchAction, LaunchQuantize,
+    Note, NoteId, Project, Runtime, SampleRate, TimeSignature, Track, TrackId, MAX_NOTES_PER_CLIP,
+    MAX_TRACKS,
 };
 use aoto_pcm::Samples;
 
@@ -738,8 +739,46 @@ pub struct RenderPlan {
     tracks: Vec<TrackPlan>,
     /// 音がマスターに着くまでの遅れ (どのトラックも同じ)。
     latency: u32,
+    /// 計画を受け取るエンジンが、前の計画と突き合わせるための索引。
+    index: Index,
     /// エフェクトの置き場。鳴らすエンジンが、1 度だけ受け取る ([`crate::chain`])。
     racks: Racks,
+}
+
+/// ID の順に並べた、トラックの位置と、鍵のあるデバイスの置き場の番号。計画を受け取るときに、音声スレッドが全部を見て回らない。
+#[derive(Debug, Clone)]
+pub(crate) struct Index {
+    tracks: Vec<(TrackId, usize)>,
+    cues: Vec<(DeviceId, usize)>,
+}
+
+impl Index {
+    fn of(tracks: &[TrackPlan]) -> Self {
+        let ids = tracks.iter().map(|track| track.id);
+        let mut places: Vec<_> = ids.zip(0..).collect();
+        places.sort_unstable();
+        let devices = tracks.iter().flat_map(|track| &track.effects);
+        let mut cues: Vec<_> = devices
+            .filter_map(|device| Some((device.id, device.cue?)))
+            .collect();
+        cues.sort_unstable();
+        Self {
+            tracks: places,
+            cues,
+        }
+    }
+
+    /// トラックの、処理の順の中の位置。
+    pub(crate) fn place(&self, track: TrackId) -> Option<usize> {
+        let found = self.tracks.binary_search_by_key(&track, |(id, _)| *id);
+        Some(self.tracks.get(found.ok()?)?.1)
+    }
+
+    /// デバイスの鍵の置き場の番号。鍵がないか、デバイスがなければ `None`。
+    pub(crate) fn cue(&self, device: DeviceId) -> Option<usize> {
+        let found = self.cues.binary_search_by_key(&device, |(id, _)| *id);
+        Some(self.cues.get(found.ok()?)?.1)
+    }
 }
 
 /// トラックごとの、まっさらな置き場。
@@ -769,6 +808,7 @@ impl Clone for RenderPlan {
             launches: self.launches,
             follow_seed: self.follow_seed,
             tracks: self.tracks.clone(),
+            index: self.index.clone(),
             latency: self.latency,
             // 長い履歴も、別に確保する: 2 つのエンジンが、同じ置き場に書かない。
             racks: racks(&self.tracks, &mut Tanks::default(), self.rate),
@@ -818,6 +858,8 @@ impl PartialEq for RenderPlan {
             follow_seed,
             tracks,
             latency,
+            // `tracks` から決まる。
+            index: _,
             racks: _,
         } = self;
         (
@@ -954,6 +996,10 @@ impl RenderPlan {
     #[must_use]
     pub const fn latency_frames(&self) -> u32 {
         self.latency
+    }
+
+    pub(crate) const fn index(&self) -> &Index {
+        &self.index
     }
 
     pub(crate) const fn racks(&self) -> &Racks {
@@ -1214,6 +1260,7 @@ impl Planner {
             master_db: project.master.volume_db,
             launches: runtime.launches(),
             follow_seed: runtime.follow_seed(),
+            index: Index::of(&tracks),
             racks: racks(&tracks, &mut self.tanks, self.rate),
             tracks,
             latency,

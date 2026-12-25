@@ -925,6 +925,25 @@ pub fn equalizers_moved(session: &Session) -> Result<Session, BuildError> {
     self::session(session.clone(), &commands)
 }
 
+/// `session` ([`all_strips_keyed`]) の、すべてのトラックの先頭のコンプレッサーのしきい値を動かしたもの。2 つの計画を交互に
+/// 鳴らすと、どのブロックでも、鍵のある計画を受け取り、値が向かう途中になる。
+///
+/// # Errors
+///
+/// 値の範囲が変わって、この状態がコマンドでは作れなくなったとき。
+pub fn compressors_moved(session: &Session) -> Result<Session, BuildError> {
+    let tracks = 1..=session.project().tracks.len();
+    let commands: Vec<Command> = tracks
+        .map(|track| Command::DeviceSetParam {
+            track: track.into(),
+            device: 2.into(),
+            param: ParamId::CompThresholdDb,
+            value: (-30.0).into(),
+        })
+        .collect();
+    self::session(session.clone(), &commands)
+}
+
 /// [`all_notes_looping`] のループの終わり (拍)。コマンドが許すいちばん短い範囲 (`aoto_core::MIN_LOOP_BEATS`)。
 pub const LOOPING_END_BEATS: f64 = aoto_core::MIN_LOOP_BEATS;
 

@@ -314,6 +314,35 @@ pub(crate) fn compile(project: &Project, heard: &[Heard], rate: SampleRate) -> C
     }
 }
 
+/// 鍵のあるデバイスごとの、鍵の音を待って余計に遅らせるフレーム数 (デバイスの種類の遅れ [`latency`] に足される)。鍵のほうが
+/// 早く着くなら 0。確保する (制御側で呼ぶ)。
+#[must_use]
+pub fn key_waits(project: &Project, rate: SampleRate) -> Vec<(DeviceId, u32)> {
+    let devices = project.tracks.iter().flat_map(|track| &track.devices);
+    if devices
+        .into_iter()
+        .all(|device| device.settings.key().is_none())
+    {
+        return Vec::new();
+    }
+    let compiled = compile(project, &project.heard(), rate);
+    let tracks = compiled.order.iter().zip(&compiled.delays);
+    let devices = tracks.flat_map(|(at, delays)| {
+        let devices = project
+            .tracks
+            .get(*at)
+            .map(|track| track.devices.as_slice());
+        devices.unwrap_or_default().iter().zip(delays)
+    });
+    let keyed = devices.filter(|(device, _)| device.settings.key().is_some());
+    keyed
+        .map(|(device, late)| {
+            let own = latency(device.kind(), rate).get();
+            (device.id, late.saturating_sub(own))
+        })
+        .collect()
+}
+
 /// チェーンを出た音の、直近の履歴。
 ///
 /// どこまで読めるかは、**道がたどってきたもの**だけで決まり、線の大きさ (まだ取り替えていない、長い線の残り) にはよらない:
@@ -457,8 +486,8 @@ impl Line {
             );
             return;
         }
-        // 線にあるものは、もうどれも 0。
-        self.written = (self.written + frames).min(self.len());
+        // 線にあるものは、もうどれも 0 で、書いていないところは無音として読む: 何も書かずに、進めたことにできる。`written` は
+        // 進めない (書いていないところには、消す前の音が残っている)。
         self.known = self.known.saturating_add(frames);
         self.quiet = self.quiet.saturating_add(frames);
     }
@@ -1025,6 +1054,44 @@ mod tests {
     use super::*;
 
     proptest! {
+        /// 線は、何をどの順に書いて、消して、休ませても、「まっさらに戻してから書いたもの、その前は無音」として読める。
+        /// 消した音は、休ませたあとでも、2 度と読めない。
+        #[test]
+        fn a_line_never_reads_what_was_cleared(
+            size in 1u32..70,
+            deeds in prop::collection::vec((0u8..5, 0usize..100), 1..30),
+        ) {
+            let mut line = Line::new(size);
+            let mut model: Vec<Frame> = Vec::new();
+            let mut next = 0.0;
+            for (deed, frames) in deeds {
+                let mut sound = |frames: usize| -> Vec<Frame> {
+                    (0..frames).map(|_| { next += 1.0; [next, -next] }).collect()
+                };
+                match deed {
+                    0 => { line.clear(); model.clear(); }
+                    1 => { line.rest(frames); model.extend(vec![[0.0; 2]; frames]); }
+                    2 => { let now = sound(frames); line.push(&now); model.extend(now); }
+                    3 => for now in sound(frames) { line.push_one(now); model.push(now); },
+                    _ => {
+                        let mut longer = Line::new(size * 2);
+                        longer.copy_from(&line);
+                        let mut same = Line::new(size);
+                        same.copy_from(&longer);
+                        line = same;
+                    }
+                }
+                for back in 1..=line.len() {
+                    let wanted = model.len().checked_sub(back).map_or([0.0; 2], |at| model[at]);
+                    prop_assert_eq!(line.back(back), wanted, "{} {}", deed, back);
+                }
+                let zeros = model.iter().rev().take_while(|x| **x == [0.0; 2]).count();
+                let quiet = if zeros == model.len() { u32::MAX } else { u32::try_from(zeros).expect("short") };
+                prop_assert!(line.is_quiet_for(quiet.min(size)) );
+                prop_assert!(quiet >= size || !line.is_quiet_for(quiet + 1));
+            }
+        }
+
         /// どうつないでも、全員が 1 度ずつ並び、道の先はいつも後ろにあり、遅れは合流するところでそろう。
         #[test]
         fn every_target_comes_after_its_source_and_every_arrival_agrees(

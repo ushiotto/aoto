@@ -14,21 +14,31 @@
 //!
 //! 下げる量は dB で持つ。鍵の大きさから決まる目標 ([`Curve::reduction`]) へ、2 段で向かう: 1 段めは、増えるときはすぐに、
 //! 減るときはリリースで動く。2 段めは、アタックでならす。だから、鍵が急に大きくなれば、下げる量はアタックの時間で 63 % に着き、
-//! 鍵が消えれば、(アタックがずっと短いかぎり) リリースの時間で 37 % まで戻る。音量が段になって飛ぶことはない。
+//! 鍵が消えれば、(アタックがずっと短いかぎり) リリースの時間で 37 % まで戻る。左右は別々にならし、そのあとでつなぐ: つながりが
+//! 1 なら、いつも左右が同じだけ下がる。
+//!
+//! 測り方の道が替わるとき (鍵を足す・外す・替える、鍵のフィルターを入れる・切る、ピークと二乗平均) は、替わる直前の目標から、
+//! 新しい道の目標へ、dB の上で [`SWITCH`] かけてつなぐ。大きさの上でつなぐと、しきい値が低いとき、つなぎ始めの小さな音で
+//! 一気に下がる。だから、いちばん速いアタックでも、音量が段になって飛ぶことはない。先読みは、目標を遅らせる長さで決まる。
 //!
 //! # リミッター
 //!
 //! 天井に収めるのに要る音量を 1 フレームずつ求め、先読みの長さの最小を取り、リリースで戻し、同じ長さで平均する。平均する値は
 //! どれも、出てくるサンプルが要る音量を超えないので、**どのサンプルも天井を超えない**。平均は整数で足し引きする: 長く鳴らしても
-//! 誤差が溜まらず、下げるもののない音は 1 ビットも変わらない。見るのはサンプルの大きさで、サンプルのあいだの山 (true peak) は見ない。
+//! 誤差が溜まらず、下げるもののない音は 1 ビットも変わらない。先読みは、音が入ったときの入力と天井の値で数えるので、値が動いて
+//! いれば、出ていくときの値でもう 1 度収める。
+//!
+//! 天井を守るのは、効ききっているあいだ。挿す・抜く・バイパスする・戻す 5 ms は、天井が、元の音の大きさと天井の値のあいだを動く
+//! (いきなり天井に収めると、音量が段になる)。挿したときは、遅れた音が出てくるのを待たずに、その場で収め始める ([`Limiter::restrain`])。
+//! バイパスしきれば、元の音がそのまま出る。見るのはサンプルの大きさで、サンプルのあいだの山 (true peak) は見ない。
 //!
 //! # 止める・切る・頭出し
 //!
 //! 頭出しでは、下げる量はそのまま続く。止めたトラックの余韻が終わったところと、バイパスしきったところで、0 に戻る。
 
 use aoto_core::{
-    BandSwitch, CompressorSettings, Detector, Filter, LimiterSettings, ParamId, SampleRate,
-    MAX_LOOKAHEAD_MS,
+    BandSwitch, CompressorSettings, Detector, DeviceSettings, Filter, LimiterSettings, ParamId,
+    SampleRate, TrackId, MAX_LOOKAHEAD_MS,
 };
 
 use super::delay::ROUNDING;
@@ -144,13 +154,11 @@ struct Settings {
     start: f64,
     attack: f64,
     release: f64,
-    /// 二乗平均の、1 フレームの倍率。ピークなら `None`。
+    /// 二乗平均の、1 フレームの倍率。ピークだけを見るなら `None`。
     rms: Option<f64>,
     link: f64,
     makeup: f64,
     mix: f64,
-    /// 鍵を、音が出る何フレーム前まで見ないか。
-    late: u32,
     cuts: [Option<Svf>; 2],
 }
 
@@ -160,10 +168,15 @@ pub(super) struct Compressor {
     /// 入ってきた音。`tap` が、出す位置。
     line: Line,
     tap: Tap,
-    /// 先読みする前の鍵。
-    key: Line,
-    /// ほかのトラックを鍵にしている割合。
-    external: Smoothed,
+    /// 先読みする前の、下げる量の目標。`ear` が、読む位置 (音が出る何フレーム前まで見ないか)。
+    targets: Line,
+    ear: Tap,
+    /// 測り方の道。替わったら、替わる直前の目標 `before` から、いまの道の目標へ、`turn` でつなぐ。
+    path: Path,
+    before: Frame,
+    turn: Smoothed,
+    /// 最後の目標。
+    target: Frame,
     /// 鍵のローカットとハイカットの積分器。
     cut: [[Frame; 2]; 2],
     power: Frame,
@@ -172,7 +185,7 @@ pub(super) struct Compressor {
     held: Frame,
     /// `line` に残っている音の大きさの上界。
     kept: Recent,
-    /// 画面に見せる、下げた量。
+    /// 画面に見せる、出口の音が失った割合 ([`lost_db`])。
     shown: Recent,
     now: Settings,
 }
@@ -184,8 +197,12 @@ impl Compressor {
             rate,
             line: Line::new(plan.delay.max(lookahead)),
             tap: Tap::at(plan.delay),
-            key: Line::new(lookahead),
-            external: Smoothed::at(share(plan)),
+            targets: Line::new(lookahead),
+            ear: Tap::at(late(plan, rate)),
+            path: Path::of(plan),
+            before: [0.0; 2],
+            turn: Smoothed::at(1.0),
+            target: [0.0; 2],
             cut: [[[0.0; 2]; 2]; 2],
             power: [0.0; 2],
             released: [0.0; 2],
@@ -201,7 +218,6 @@ impl Compressor {
                 link: 1.0,
                 makeup: 1.0,
                 mix: 1.0,
-                late: 0,
                 cuts: [None; 2],
             },
         }
@@ -210,7 +226,6 @@ impl Compressor {
     pub(super) fn clear(&mut self) {
         self.line.clear();
         self.tap.settle();
-        self.external.arrive();
         self.kept = Recent::default();
         self.shut();
         self.shown = Recent::default();
@@ -218,11 +233,19 @@ impl Compressor {
 
     /// バイパスし終わった: 鍵の側をまっさらに戻す。遅らせている音は残る。
     pub(super) fn shut(&mut self) {
-        self.key.clear();
+        self.targets.clear();
+        self.settle_path();
+        self.target = [0.0; 2];
         self.cut = [[[0.0; 2]; 2]; 2];
         self.power = [0.0; 2];
         self.released = [0.0; 2];
         self.held = [0.0; 2];
+    }
+
+    /// 測り方の道を、つなぎ終えたことにする。
+    fn settle_path(&mut self) {
+        self.ear.settle();
+        self.turn.arrive();
     }
 
     /// 前の計画の、同じデバイスの中身を受け取った (`fresh` は、この計画が持ってきた、まっさらなもの): 線が短ければ、長いほうに移す。
@@ -237,8 +260,9 @@ impl Compressor {
     /// `old` の写しにする。`old` もそのまま鳴る。前の並びからつなぐので、遅らせる長さは、向かう途中なしで変わる。
     pub(super) fn copy_from(&mut self, old: &Self) {
         self.line.copy_from(&old.line);
-        self.key.copy_from(&old.key);
-        self.external = old.external;
+        self.targets.copy_from(&old.targets);
+        (self.ear, self.path) = (old.ear, old.path);
+        (self.before, self.turn, self.target) = (old.before, old.turn, old.target);
         self.cut = old.cut;
         self.power = old.power;
         self.released = old.released;
@@ -260,56 +284,48 @@ impl Compressor {
             value(ParamId::CompRatio),
             value(ParamId::CompKneeDb),
         );
-        let rms = settings.comp_detector == Detector::Rms;
-        let cut = |on: BandSwitch, kind, hz| {
-            let on = (on == BandSwitch::Enabled).then_some(());
+        let path = Path::of(plan);
+        if path != self.path {
+            self.path = path;
+            self.before = self.target;
+            self.turn.snap(0.0);
+            self.turn.aim(1.0, SWITCH.frames(self.rate));
+            for (on, state) in path.cuts.iter().zip(&mut self.cut) {
+                if !on {
+                    *state = [[0.0; 2]; 2];
+                }
+            }
+        }
+        self.ear.aim(late(plan, self.rate));
+        self.tap.aim(plan.delay);
+        let [low, high] = path.cuts;
+        let cut = |on: bool, kind, hz| {
+            let on = on.then_some(());
             on.and_then(|()| Svf::new(kind, value(hz), FLAT, rate))
         };
         self.now = Settings {
             curve,
-            start: if rms {
+            start: if path.averages {
                 curve.start().powi(2)
             } else {
                 curve.start()
             },
             attack: decay(f64::from(settings.comp_attack_ms), rate),
             release: decay(f64::from(settings.comp_release_ms), rate),
-            rms: rms.then(|| decay(RMS_MS, rate)),
+            rms: path.averages.then(|| decay(RMS_MS, rate)),
             link: value(ParamId::CompLink),
             makeup: db_to_gain(value(ParamId::CompMakeupDb)),
             mix: value(ParamId::CompMix),
-            late: lookahead_frames(self.rate).saturating_sub(early(settings, self.rate)),
             cuts: [
-                cut(
-                    settings.comp_key_low_cut,
-                    Filter::Highpass,
-                    ParamId::CompKeyLowCutHz,
-                ),
-                cut(
-                    settings.comp_key_high_cut,
-                    Filter::Lowpass,
-                    ParamId::CompKeyHighCutHz,
-                ),
+                cut(low, Filter::Highpass, ParamId::CompKeyLowCutHz),
+                cut(high, Filter::Lowpass, ParamId::CompKeyHighCutHz),
             ],
         };
-        for (cut, state) in self.now.cuts.iter().zip(&mut self.cut) {
-            if cut.is_none() {
-                *state = [[0.0; 2]; 2];
-            }
-        }
-        self.tap.aim(plan.delay);
-        let share = share(plan);
-        if share > 0.0 {
-            self.external.aim(share, SWITCH.frames(self.rate));
-        } else {
-            // 前の鍵の音は、もう来ない。
-            self.external.snap(share);
-        }
     }
 
-    /// 音の時間を、つなぎ替えている途中か。
+    /// 音の時間か、測り方の道を、つなぎ替えている途中か。
     pub(super) fn gliding(&self) -> bool {
-        self.tap.moving() || self.external.ramping()
+        self.tap.moving() || self.ear.moving() || self.turn.ramping()
     }
 
     /// 0 を入れれば、ちょうど 0 が出るか。
@@ -324,7 +340,7 @@ impl Compressor {
             && zero(&self.released)
             && zero(&self.power)
             && self.cut.iter().flatten().all(zero)
-            && self.key.is_quiet_for(lookahead_frames(self.rate));
+            && self.targets.is_quiet_for(lookahead_frames(self.rate));
         self.is_at_rest() && !self.gliding() && (shut || calm)
     }
 
@@ -334,7 +350,7 @@ impl Compressor {
         self.shown.rest(frames, self.shown_each());
         self.line.rest(frames);
         if !shut {
-            self.key.rest(frames);
+            self.targets.rest(frames);
         }
     }
 
@@ -342,9 +358,9 @@ impl Compressor {
         self.rate.hz() / SHOWN_PER_SECOND
     }
 
-    /// 直近に、いちばん大きく下げた量 (dB)。
+    /// 直近に、いちばん大きく下げた量 (dB)。メイクアップを除いた、出口の音の減り方: 元の音を混ぜていれば、そのぶん小さい。
     pub(super) fn reduction(&self) -> f64 {
-        self.shown.peak()
+        lost_db(self.shown.peak())
     }
 
     pub(super) fn reach(&self, shut: bool, input: f64) -> f64 {
@@ -364,8 +380,8 @@ impl Compressor {
         }
     }
 
-    /// 鍵の 1 フレームから、左右の下げる量 (dB)。
-    fn detect(&mut self, now: &Settings, mut key: Frame) -> Frame {
+    /// 鍵の 1 フレームから、左右の下げる量の目標 (dB)。
+    fn measure(&mut self, now: &Settings, mut key: Frame) -> Frame {
         for (cut, state) in now.cuts.iter().zip(&mut self.cut) {
             if let Some(cut) = cut {
                 let [one, two] = state;
@@ -386,15 +402,24 @@ impl Compressor {
             level
         };
         let to_db = if now.rms.is_some() { 10.0 } else { 20.0 };
-        let own = level.map(|level| {
+        let target = level.map(|level| {
             if level <= now.start {
                 0.0
             } else {
                 now.curve.reduction(to_db * level.log10())
             }
         });
-        let loud = peak(&own);
-        let target = own.map(|own| own + now.link * (loud - own));
+        self.target = if self.turn.ramping() {
+            self.turn.advance();
+            mix(self.before, target, self.turn.current())
+        } else {
+            target
+        };
+        self.target
+    }
+
+    /// 目標へ、左右を別々にならしてから、つなぐ。
+    fn smooth(&mut self, now: &Settings, target: Frame) -> Frame {
         let stages = self.released.iter_mut().zip(&mut self.held);
         for ((released, held), target) in stages.zip(target) {
             *released = target.max(target + now.release * (*released - target));
@@ -406,55 +431,77 @@ impl Compressor {
                 *held = 0.0;
             }
         }
-        self.held
+        let deepest = peak(&self.held);
+        if now.link >= 1.0 {
+            [deepest; 2]
+        } else {
+            mix(self.held, [deepest; 2], now.link)
+        }
     }
 
     /// `cue` は、鍵のトラックの音 (`buf` と同じフレームから)。なければ無音。
     pub(super) fn run(&mut self, cue: &[Frame], gate: f64, buf: &mut [Frame]) {
         let now = self.now;
-        let (lookahead, shown) = (lookahead_frames(self.rate), self.shown_each());
+        let shown = self.shown_each();
+        if gate <= 0.0 && self.gliding() {
+            // 測っていないので、つなぐものがない (音の時間だけは、つなぐ)。
+            self.settle_path();
+        }
         for (index, frame) in buf.iter_mut().enumerate() {
             let input = finite(*frame);
             let dry = self.tap.next(&self.line, input, self.rate);
             if gate > 0.0 {
-                // 鍵を待って遅らせているぶんは、自分の入力を鍵にするときも遅らせる。
-                self.external.advance();
-                let share = self.external.current();
-                let mut key = [0.0; 2];
-                if share < 1.0 {
-                    let wait = self.tap.longest().saturating_sub(lookahead);
-                    key = self.line.delayed(input, wait).map(|x| x * (1.0 - share));
-                }
-                if share > 0.0 {
-                    let cue = finite(cue.get(index).copied().unwrap_or_default());
-                    key = [key[0] + share * cue[0], key[1] + share * cue[1]];
-                }
-                let heard = self.key.delayed(key, now.late);
-                self.key.push_one(key);
-                let down = self.detect(&now, heard);
-                self.shown.push(peak(&down) * gate, shown);
-                let [left, right] = down;
-                let left = lower(left);
+                let key = if self.path.key.is_some() {
+                    finite(cue.get(index).copied().unwrap_or_default())
+                } else {
+                    // 鍵のトラックがなければ、待つものもない: 遅れは先読みのぶんだけ。
+                    input
+                };
+                let target = self.measure(&now, key);
+                let heard = self.ear.next(&self.targets, target, self.rate);
+                self.targets.push_one(target);
+                let [left, right] = self.smooth(&now, heard);
+                let low = lower(left);
                 let gains = [
-                    left,
-                    if down[0].to_bits() == down[1].to_bits() {
-                        left
+                    low,
+                    if left.to_bits() == right.to_bits() {
+                        low
                     } else {
                         lower(right)
                     },
                 ];
                 let share = gate * now.mix;
+                let gains = gains.map(|gain| 1.0 + share * (gain * now.makeup - 1.0));
                 for ((x, dry), gain) in frame.iter_mut().zip(dry).zip(gains) {
-                    *x = dry * (1.0 + share * (gain * now.makeup - 1.0));
+                    *x = dry * gain;
                 }
+                let [left, right] = gains;
+                let open = 1.0 + share * (now.makeup - 1.0);
+                self.shown.push(1.0 - left.min(right) / open, shown);
             } else {
-                self.external.advance();
                 self.shown.push(0.0, shown);
                 *frame = dry;
             }
             self.kept.push(peak(&input), self.tap.longest());
             self.line.push_one(input);
         }
+    }
+}
+
+/// `from` と `to` を、`share` で混ぜる。
+fn mix(from: Frame, to: Frame, share: f64) -> Frame {
+    [
+        from[0] + share * (to[0] - from[0]),
+        from[1] + share * (to[1] - from[1]),
+    ]
+}
+
+/// 出口の音が失った割合 (0 なら、下げていない) を、下げた量 (dB) にする。
+fn lost_db(lost: f64) -> f64 {
+    if lost > 0.0 {
+        -20.0 * (1.0 - lost).max(f64::MIN_POSITIVE).log10()
+    } else {
+        0.0
     }
 }
 
@@ -466,13 +513,34 @@ fn lower(down_db: f64) -> f64 {
     }
 }
 
-/// ほかのトラックを鍵にしているか。
-fn share(plan: &DevicePlan) -> f32 {
-    if plan.settings.key().is_some() {
-        1.0
-    } else {
-        0.0
+/// 測り方の道: 何を聞き、どう切り、どう測るか。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+struct Path {
+    key: Option<TrackId>,
+    cuts: [bool; 2],
+    averages: bool,
+}
+
+impl Path {
+    fn of(plan: &DevicePlan) -> Self {
+        let DeviceSettings::Compressor { compressor, key } = &plan.settings else {
+            return Self::default();
+        };
+        let cuts = [compressor.comp_key_low_cut, compressor.comp_key_high_cut];
+        Self {
+            key: *key,
+            cuts: cuts.map(|cut| cut == BandSwitch::Enabled),
+            averages: compressor.comp_detector == Detector::Rms,
+        }
     }
+}
+
+/// 鍵を、音が出る何フレーム前まで見ないか。
+fn late(plan: &DevicePlan, rate: SampleRate) -> u32 {
+    let DeviceSettings::Compressor { compressor, .. } = &plan.settings else {
+        return 0;
+    };
+    lookahead_frames(rate).saturating_sub(early(compressor, rate))
 }
 
 #[expect(
@@ -678,7 +746,7 @@ impl Limiter {
     }
 
     pub(super) fn reduction(&self) -> f64 {
-        self.shown.peak()
+        lost_db(self.shown.peak())
     }
 
     pub(super) fn reach(&self, shut: bool, input: f64) -> f64 {
@@ -699,6 +767,31 @@ impl Limiter {
         }
     }
 
+    /// いまの入力と天井で、`frame` を天井に収めるのに要る音量。
+    fn need(&self, frame: &Frame) -> f64 {
+        let loud = peak(frame) * self.input;
+        if loud > self.ceiling {
+            self.ceiling / loud
+        } else {
+            1.0
+        }
+    }
+
+    /// リミッターを通さない音 `frame` (挿した・抜いている途中に混ざる) に、天井を割合 `share` だけ、その場で効かせる: 大きさは、
+    /// 元の大きさから天井まで、`share` で動く。1 なら、ちょうど天井まで。
+    pub(super) fn restrain(&self, share: f64, frame: &mut Frame) {
+        let sound = finite(*frame);
+        let loud = peak(&sound);
+        if share <= 0.0 || loud <= self.ceiling {
+            return;
+        }
+        let gain = 1.0 - share * (1.0 - self.ceiling / loud);
+        *frame = sound.map(|x| x * gain);
+        if share >= 1.0 {
+            *frame = frame.map(|x| x.clamp(-self.ceiling, self.ceiling));
+        }
+    }
+
     pub(super) fn run(&mut self, gate: f64, buf: &mut [Frame]) {
         let (lookahead, shown) = (
             lookahead_frames(self.rate),
@@ -708,35 +801,30 @@ impl Limiter {
             let now = finite(*frame);
             let dry = self.line.delayed(now, lookahead);
             *frame = dry;
-            let mut down = 0.0;
+            let mut lost = 0.0;
             if gate > 0.0 {
-                let loud = peak(&now) * self.input;
-                let need = if loud > self.ceiling {
-                    self.ceiling / loud
-                } else {
-                    1.0
-                };
-                let least = self.window.hold(need);
+                let least = self.window.hold(self.need(&now));
                 let rising = least + self.release * (self.released - least);
                 self.released = if least >= 1.0 && rising > 1.0 - OPEN {
                     1.0
                 } else {
                     rising.min(least)
                 };
-                let gain = self.window.average(self.released);
+                // 窓は、入ったときの入力と天井で数えた。出ていくときの値でも収める。
+                let gain = self.window.average(self.released).min(self.need(&dry));
                 for (x, dry) in frame.iter_mut().zip(dry) {
-                    let wet = dry * self.input * gain;
+                    // 掛け算の丸めでも、超えない。
+                    let wet = (dry * self.input * gain).clamp(-self.ceiling, self.ceiling);
                     *x = if gate < 1.0 {
                         dry + gate * (wet - dry)
                     } else {
                         wet
                     };
                 }
-                if gain < 1.0 {
-                    down = -20.0 * gain.max(f64::MIN_POSITIVE).log10() * gate;
-                }
+                let open = 1.0 + gate * (self.input - 1.0);
+                lost = 1.0 - (1.0 + gate * (self.input * gain - 1.0)) / open;
             }
-            self.shown.push(down, shown);
+            self.shown.push(lost, shown);
             self.kept.push(peak(&now), lookahead);
             self.line.push_one(now);
         }
@@ -747,7 +835,7 @@ impl Limiter {
 mod tests {
     use std::f64::consts::TAU;
 
-    use aoto_core::{DeviceKind, DeviceSettings, ParamValue};
+    use aoto_core::{DeviceKind, ParamValue};
     use proptest::prelude::*;
 
     use super::super::tests::{id, Rig};
@@ -814,14 +902,14 @@ mod tests {
         (ms * f64::from(rate) / 1_000.0).round() as usize
     }
 
-    fn late(rate: u32) -> usize {
+    fn lead_of(rate: u32) -> usize {
         lookahead_frames(SampleRate::clamped(rate)) as usize
     }
 
     /// 1.5 ms (切り上げ)。
     #[test]
     fn the_lookahead_is_one_and_a_half_milliseconds() {
-        assert_eq!(RATES.map(late), [67, 72, 133, 144, 288]);
+        assert_eq!(RATES.map(lead_of), [67, 72, 133, 144, 288]);
     }
 
     /// 落ち着いたあとの音量は、教科書の式 (Giannoulis ほか, 2012) のとおり: しきい値・レシオ・ニー・メイクアップ・割合。
@@ -897,7 +985,7 @@ mod tests {
                 ]);
                 // しきい値より下 → 30 dB 超える (15 dB 下げる)。鍵を先に見ないので、下げる量は、出てくる音と同じ時刻で動く。
                 let soft = db_to_gain(-50.0);
-                let (lead, loud) = (late(rate), frames(f64::from(attack) * 12.0));
+                let (lead, loud) = (lead_of(rate), frames(f64::from(attack) * 12.0));
                 let mut sound = vec![[soft; 2]; lead];
                 sound.extend(vec![[1.0; 2]; loud]);
                 sound.extend(vec![[soft; 2]; frames(f64::from(release)) + lead + 10]);
@@ -991,42 +1079,163 @@ mod tests {
         }
     }
 
-    /// 鳴っている音に鍵を替えても、その大きさは 5 ms かけて入る: いちばん速いアタックでも、音量は段にならない。
-    #[test]
-    fn a_new_key_fades_in() {
-        let own = compressor(&[
-            (ParamId::CompThresholdDb, -20.0),
-            (ParamId::CompRatio, 100.0),
-            (ParamId::CompAttackMs, 0.05),
-        ]);
-        let mut keyed = own;
-        let DeviceSettings::Compressor { key, .. } = &mut keyed.settings else {
+    /// 鍵のトラックの音 `cue` を聞く、コンプレッサーだけ。計画の値へ、すぐに着く。
+    fn hear(
+        unit: &mut Compressor,
+        plan: &DevicePlan,
+        cue: &[Frame],
+        mut sound: Vec<Frame>,
+    ) -> Vec<Frame> {
+        let DeviceSettings::Compressor { compressor, .. } = &plan.settings else {
             panic!("a compressor");
         };
-        *key = Some(aoto_core::Session::demo().project().tracks[0].id);
-        let rate = SampleRate::clamped(48_000);
-        let mut unit = Compressor::new(&own, rate);
-        let mut play = |plan: &DevicePlan| {
-            let DeviceSettings::Compressor { compressor, .. } = &plan.settings else {
-                panic!("a compressor");
-            };
-            let value = |param| match plan.settings.get(param) {
-                Some(ParamValue::Number(value)) => f64::from(value),
-                other => panic!("{param:?}: {other:?}"),
-            };
-            unit.tune(compressor, value, plan);
-            let mut sound = vec![[0.05; 2]; 1_000];
-            unit.run(&vec![[1.0; 2]; 1_000], 1.0, &mut sound);
-            sound
+        let value = |param| match plan.settings.get(param) {
+            Some(ParamValue::Number(value)) => f64::from(value),
+            other => panic!("{param:?}: {other:?}"),
         };
-        assert_eq!(play(&own)[999], [0.05; 2]);
-        let heard = play(&keyed);
-        assert!((db(heard[999][0] / 0.05) + 19.8).abs() < 0.1);
-        // 鍵 (0.05 から 1 へ、240 フレーム) がニーの下の端 (-23 dB) を超えるのは、先読みしないぶんの 72 フレームと、5 フレームのあと。
-        assert!(heard[..77].iter().all(|x| x[0] >= 0.05 * (1.0 - 1e-12)));
-        for two in heard.windows(2) {
-            assert!(db(two[0][0] / two[1][0]) < 0.5, "{two:?}");
+        unit.tune(compressor, value, plan);
+        unit.run(cue, 1.0, &mut sound);
+        sound
+    }
+
+    fn keyed(mut plan: DevicePlan) -> DevicePlan {
+        let DeviceSettings::Compressor { key, .. } = &mut plan.settings else {
+            panic!("a compressor");
+        };
+        *key = Some(id(9));
+        plan
+    }
+
+    /// 隣のフレームとの、音量の違いのいちばん大きいところ (dB)。
+    fn steepest(heard: &[Frame]) -> f64 {
+        let steps = heard.windows(2).map(|two| db(two[1][0] / two[0][0]).abs());
+        steps.fold(0.0, f64::max)
+    }
+
+    /// 鳴っている音に鍵を足しても外しても、下げる量は 5 ms かけて入れ替わる: いちばん速いアタックでも、音量は段にならない。
+    /// 鍵のほうが遅れて着くとき (自分の音を待たせている) も、鍵にローカットがあるときも。
+    #[test]
+    fn a_key_fades_in_and_out() {
+        for (own_level, key_level) in [(1e-4, 1.0), (1.0, 0.0), (1.0, 0.05), (0.05, 0.5)] {
+            for (late, cut) in [(0, false), (500, false), (0, true), (500, true)] {
+                let mut own = compressor(&[
+                    (ParamId::CompThresholdDb, -60.0),
+                    (ParamId::CompRatio, 100.0),
+                    (ParamId::CompAttackMs, 0.05),
+                    (ParamId::CompReleaseMs, 20.0),
+                    (ParamId::CompKeyLowCutHz, 100.0),
+                ]);
+                if cut {
+                    let on = BandSwitch::Enabled.into();
+                    own.settings
+                        .set(ParamId::CompKeyLowCut, on)
+                        .expect("a switch");
+                }
+                own.delay = 72;
+                let keyed = DevicePlan {
+                    delay: 72 + late,
+                    ..keyed(own)
+                };
+                let mut unit = Compressor::new(&keyed, SampleRate::clamped(48_000));
+                let cue = vec![[key_level; 2]; 20_000];
+                let sound = || vec![[own_level; 2]; 20_000];
+                let mut heard = hear(&mut unit, &own, &[], sound());
+                for _ in 0..2 {
+                    heard.extend(hear(&mut unit, &keyed, &cue, sound()));
+                    heard.extend(hear(&mut unit, &own, &[], sound()));
+                }
+                let step = steepest(&heard[1_000..]);
+                assert!(
+                    step < 0.7,
+                    "{own_level} {key_level} {late} {cut}: {step} dB"
+                );
+                if !cut {
+                    let down = |at: usize| db(heard[at][0] / own_level);
+                    let expected = |level: f64| -(0.99 * (db(level.max(1e-9)) + 60.0)).max(0.0);
+                    assert!((down(19_999) - expected(own_level)).abs() < 0.01);
+                    assert!((down(39_999) - expected(key_level)).abs() < 0.01);
+                    assert!((down(59_999) - expected(own_level)).abs() < 0.01);
+                }
+            }
         }
+    }
+
+    /// 同じ大きさの鍵に替えたなら、いちばん速いリリースでも、音量は動かない: つなぎは、替わる直前の下げる量から始まる。
+    #[test]
+    fn swapping_equal_keys_moves_nothing() {
+        let own = compressor(&[
+            (ParamId::CompThresholdDb, -60.0),
+            (ParamId::CompAttackMs, 0.05),
+            (ParamId::CompReleaseMs, 1.0),
+        ]);
+        let own = DevicePlan { delay: 72, ..own };
+        let mut unit = Compressor::new(&own, SampleRate::clamped(48_000));
+        let level = vec![[1.0; 2]; 2_000];
+        let mut heard = hear(&mut unit, &own, &[], level.clone());
+        for plan in [keyed(own), own] {
+            heard.extend(hear(&mut unit, &plan, &level, level.clone()));
+        }
+        assert!(steepest(&heard[1_000..]) < 1e-9);
+    }
+
+    /// 測り方の道 (鍵のフィルター、ピークか二乗平均か、先読み) を鳴っている途中で替えても、いちばん速いアタックで段にならない。
+    #[test]
+    fn changing_how_the_key_is_measured_never_steps() {
+        let base = [
+            (ParamId::CompThresholdDb, ParamValue::Number(-60.0)),
+            (ParamId::CompRatio, 100.0.into()),
+            (ParamId::CompAttackMs, 0.05.into()),
+            (ParamId::CompReleaseMs, 100.0.into()),
+            (ParamId::CompKeyLowCutHz, 100.0.into()),
+            (ParamId::CompKeyHighCutHz, 1_000.0.into()),
+        ];
+        let square: Vec<Frame> = (0..12_000)
+            .map(|n| if n / 40 % 2 == 0 { [1.0; 2] } else { [0.25; 2] })
+            .collect();
+        for (param, on, off) in [
+            (
+                ParamId::CompKeyLowCut,
+                BandSwitch::Enabled.into(),
+                BandSwitch::Disabled.into(),
+            ),
+            (
+                ParamId::CompKeyHighCut,
+                BandSwitch::Enabled.into(),
+                BandSwitch::Disabled.into(),
+            ),
+            (
+                ParamId::CompDetector,
+                ParamValue::Detector(Detector::Rms),
+                ParamValue::Detector(Detector::Peak),
+            ),
+        ] {
+            let plan = |value: ParamValue| {
+                let mut values = base.to_vec();
+                values.push((param, value));
+                device(DeviceKind::Compressor, &values)
+            };
+            let mut rig = Rig::new(48_000);
+            let mut heard = Vec::new();
+            for value in [off, on, off, on, off] {
+                heard.extend(run(&mut rig, plan(value), vec![[1.0; 2]; 12_000]));
+            }
+            let step = steepest(&heard[1_000..]);
+            assert!(step < 0.7, "{param:?}: {step} dB");
+        }
+        // 先読みを替えると、四角い波の角の時刻がずれるだけで、角より急にはならない (リリースの中)。
+        let plan = |ms: f32| {
+            let mut values = base.to_vec();
+            values.push((ParamId::CompLookaheadMs, ms.into()));
+            device(DeviceKind::Compressor, &values)
+        };
+        let mut rig = Rig::new(48_000);
+        let mut gains = Vec::new();
+        for ms in [0.0, 1.5, 0.0] {
+            let heard = run(&mut rig, plan(ms), square.clone());
+            let input = square.iter().cycle().skip(12_000 - 72);
+            gains.extend(heard.iter().zip(input).map(|(out, x)| [out[0] / x[0]; 2]));
+        }
+        assert!(steepest(&gains[1_000..]) < 0.7);
     }
 
     /// 二乗平均は、正弦波をピークより 3 dB 小さく測る。
@@ -1074,6 +1283,30 @@ mod tests {
         assert!((db(settled(0.5)[1] / 0.05) - -7.5).abs() < 1e-3);
     }
 
+    /// 左右の下げる量をならしてからつなぐ: つまみが 1 に着いたフレームから、左右は同じだけ下がる。
+    #[test]
+    fn both_sides_agree_as_soon_as_the_link_is_whole() {
+        let plan = |link: f32| {
+            compressor(&[
+                (ParamId::CompThresholdDb, -20.0),
+                (ParamId::CompKneeDb, 0.0),
+                (ParamId::CompAttackMs, 250.0),
+                (ParamId::CompLink, link),
+            ])
+        };
+        let sound = || vec![[1.0, 0.05]; 120_000];
+        let mut rig = Rig::new(48_000);
+        let apart = run(&mut rig, plan(0.0), sound())[119_999];
+        assert!((db(apart[0]) + 15.0).abs() < 0.01 && (db(apart[1] / 0.05)).abs() < 1e-9);
+        let heard = run(&mut rig, plan(1.0), sound());
+        for [left, right] in &heard[240..] {
+            assert!(
+                (db(*left) - db(right / 0.05)).abs() < 1e-9,
+                "{left} {right}"
+            );
+        }
+    }
+
     /// 鍵のフィルターは、測る音だけを切る: 切った帯域の音では下がらず、通る音は変わらない。
     #[test]
     fn the_key_filters_shape_only_what_is_measured() {
@@ -1104,6 +1337,46 @@ mod tests {
         // -3 dB の周波数で 3 dB 小さく測る (ニーなしなら、下げる量は 3 dB の 4 分の 3 だけ減る)。
         let lost = down(1_000.0, None) - down(1_000.0, Some(ParamId::CompKeyLowCut));
         assert!((lost - 3.01 * 0.75).abs() < 0.05, "{lost}");
+    }
+
+    /// 下げる量は、2 段の漸化式 (1 段めは増えるときすぐ、減るときリリース。2 段めはアタック) と、1 フレームずつ同じ。
+    /// アタックがリリースより長くても。
+    #[test]
+    fn the_reduction_follows_the_two_stages_frame_by_frame() {
+        for rate in RATES {
+            for (attack, release) in [(1.0f32, 50.0f32), (30.0, 30.0), (250.0, 5.0), (0.05, 1.0)] {
+                let plan = compressor(&[
+                    (ParamId::CompThresholdDb, -30.0),
+                    (ParamId::CompRatio, 2.0),
+                    (ParamId::CompKneeDb, 0.0),
+                    (ParamId::CompAttackMs, attack),
+                    (ParamId::CompReleaseMs, release),
+                ]);
+                let level = |n: usize| {
+                    if (3_000..9_000).contains(&n) {
+                        1.0
+                    } else {
+                        0.01
+                    }
+                };
+                let sound: Vec<Frame> = (0..24_000).map(|n| [level(n); 2]).collect();
+                let heard = run(&mut Rig::new(rate), plan, sound);
+                let keep = |ms: f32| (-1_000.0 / (f64::from(ms) * f64::from(rate))).exp();
+                let (mut one, mut two) = (0.0f64, 0.0f64);
+                let lead = lead_of(rate);
+                for n in 0..24_000 - lead {
+                    let target = (db(level(n)) + 30.0).max(0.0) / 2.0;
+                    one = target.max(keep(release) * one + (1.0 - keep(release)) * target);
+                    two = keep(attack) * two + (1.0 - keep(attack)) * one;
+                    // 先読みなし: 音と、その音で決まる下げる量は、一緒に出る。
+                    let down = -db(heard[n + lead][0] / level(n));
+                    assert!(
+                        (down - two).abs() < 3e-4,
+                        "{rate} {attack} {release} {n}: {down} {two}"
+                    );
+                }
+            }
+        }
     }
 
     /// どの値を端から端へ動かしても、効いている音量は段にならない: 一定の音を入れて、隣のフレームとの違いを見る。
@@ -1181,6 +1454,30 @@ mod tests {
         }
     }
 
+    /// 数でない値を含む音は、それを 0 にした音と、遅れて出てくるところまで 1 ビットも違わない。大きすぎる値も、数のまま出る。
+    #[test]
+    fn broken_input_sounds_like_silence_all_the_way_out() {
+        for plan in [
+            compressor(&[(ParamId::CompMakeupDb, 24.0), (ParamId::CompMix, 0.5)]),
+            limiter(&[(ParamId::LimInputDb, 24.0)]),
+        ] {
+            let mut bad = vec![[0.3, -0.2]; 2_000];
+            bad[100] = [f64::NAN, 0.5];
+            bad[101] = [f64::INFINITY, f64::NEG_INFINITY];
+            let mut clean = bad.clone();
+            clean[100] = finite(bad[100]);
+            clean[101] = finite(bad[101]);
+            assert!(clean.as_flattened().iter().all(|x| x.is_finite()));
+            let broken = run(&mut Rig::new(48_000), plan, bad);
+            let whole = run(&mut Rig::new(48_000), plan, clean);
+            assert_eq!(broken, whole);
+            let mut huge = vec![[0.3, -0.2]; 2_000];
+            huge[100] = [1e200, -1e200];
+            let heard = run(&mut Rig::new(48_000), plan, huge);
+            assert!(heard.as_flattened().iter().all(|x| x.is_finite()));
+        }
+    }
+
     /// 無音のあと、下げる量も、鍵のフィルターも、二乗平均も、ちょうど 0 に戻る (非正規化数で残り続けない)。
     #[test]
     fn every_state_settles_to_exactly_zero_in_silence() {
@@ -1233,7 +1530,7 @@ mod tests {
     #[test]
     fn the_limiter_catches_a_single_sample_and_lets_go_in_the_time_it_says() {
         for rate in RATES {
-            let lead = late(rate);
+            let lead = lead_of(rate);
             let release = frames(50.0, rate);
             let mut sound = vec![[0.5, 0.25]; 2 * release + 4 * lead];
             sound[2 * lead] = [4.0, -2.0];
@@ -1264,6 +1561,90 @@ mod tests {
         assert_eq!(shown(&rig), 0.0);
     }
 
+    /// 見せるのは、メイクアップを除いた出口の音が、下げないときよりどれだけ小さいか: 元の音を混ぜていれば、そのぶん浅い。
+    #[test]
+    fn the_shown_reduction_is_what_the_output_lost() {
+        for (mix, makeup) in [
+            (0.0f32, 0.0f32),
+            (0.25, 0.0),
+            (1.0, 0.0),
+            (0.5, 12.0),
+            (1.0, 24.0),
+        ] {
+            let plan = compressor(&[
+                (ParamId::CompThresholdDb, -40.0),
+                (ParamId::CompRatio, 4.0),
+                (ParamId::CompKneeDb, 0.0),
+                (ParamId::CompMix, mix),
+                (ParamId::CompMakeupDb, makeup),
+            ]);
+            let mut rig = Rig::new(48_000);
+            let heard = run(&mut rig, plan, vec![[1.0; 2]; 48_000])[47_999][0];
+            let (mix, up) = (f64::from(mix), db_to_gain(f64::from(makeup)));
+            let gain = db_to_gain(-30.0);
+            assert!((heard - (1.0 - mix + mix * gain * up)).abs() < 1e-6 * up);
+            let shown = rig.chain.reductions().next().expect("a compressor").1;
+            assert!(
+                (shown - db((1.0 - mix + mix * up) / heard)).abs() < 1e-6,
+                "{mix}: {shown}"
+            );
+        }
+        // リミッターの入力を上げている途中でも、見せるのは、そのとき掛けた量。
+        let mut rig = Rig::new(48_000);
+        run(&mut rig, limiter(&[]), vec![[1.0; 2]; 5_000]);
+        let louder = limiter(&[(ParamId::LimInputDb, 24.0)]);
+        run(&mut rig, louder, vec![[1.0; 2]; 120]);
+        let shown = rig.chain.reductions().next().expect("a limiter").1;
+        assert!((shown - 12.0).abs() < 1e-6, "{shown}");
+    }
+
+    /// 深く下げるリミッターを挿しても、抜いても、バイパスしても戻しても、音量は段にならない。バイパスしたまま挿せば、音はそのまま。
+    #[test]
+    fn the_limiter_comes_and_goes_without_a_step() {
+        let on = limiter(&[(ParamId::LimCeilingDb, -20.0)]);
+        let off = DevicePlan {
+            bypassed: true,
+            ..on
+        };
+        let sound = vec![[1.0; 2]; 2_000];
+        let play = |rig: &mut Rig, plans: &[DevicePlan]| {
+            let mut heard = sound.clone();
+            rig.settle(plans);
+            rig.process(&mut heard);
+            heard
+        };
+        let mut rig = Rig::new(48_000);
+        let mut heard = Vec::new();
+        for plans in [&[][..], &[on], &[off], &[on], &[]] {
+            heard.extend(play(&mut rig, plans));
+        }
+        assert!(steepest(&heard) < 0.4, "{}", steepest(&heard));
+        for (part, wanted) in [(0, 1.0), (1, 0.1), (2, 1.0), (3, 0.1), (4, 1.0)] {
+            assert!((heard[part * 2_000 + 1_999][0] - wanted).abs() < 1e-12);
+        }
+        let mut rig = Rig::new(48_000);
+        play(&mut rig, &[]);
+        assert_eq!(play(&mut rig, &[off]), sound);
+    }
+
+    /// リミッターへの出来事 1 つ。
+    #[derive(Debug, Clone, Copy)]
+    enum Turn {
+        Input(f32),
+        Ceiling(f32),
+        Bypass(bool),
+        Present(bool),
+    }
+
+    fn turn() -> impl Strategy<Value = Turn> {
+        prop_oneof![
+            (0.0f32..36.0).prop_map(Turn::Input),
+            (-36.0f32..0.0).prop_map(Turn::Ceiling),
+            any::<bool>().prop_map(Turn::Bypass),
+            any::<bool>().prop_map(Turn::Present),
+        ]
+    }
+
     proptest! {
         #![proptest_config(ProptestConfig::with_cases(64))]
 
@@ -1291,7 +1672,73 @@ mod tests {
             let heard = run(&mut Rig::new(rate), plan, sound);
             let top = db_to_gain(f64::from(ceiling));
             for frame in heard {
-                prop_assert!(peak(&frame) <= top * (1.0 + 1e-12), "{frame:?} {top}");
+                prop_assert!(peak(&frame) <= top, "{frame:?} {top}");
+            }
+        }
+
+        /// 値を動かしても、挿しても抜いても、バイパスしても戻しても、出てくるどのサンプルも、**そのフレームの**天井を超えない。
+        /// 効いている割合が `g` のとちゅうでは、天井は、入ってくる音の大きさから天井の値まで、`g` で動く。
+        #[test]
+        fn no_sample_exceeds_the_ceiling_of_its_moment(
+            rate in prop::sample::select(&RATES[..]),
+            turns in prop::collection::vec((turn(), 1usize..900), 1..12),
+            steady in any::<bool>(),
+            seed in 0.0f64..1.0,
+        ) {
+            let ends = SWITCH.frames(SampleRate::clamped(rate));
+            let mut rig = Rig::new(rate);
+            let (mut input, mut top, mut bypassed, mut present) = (0.0f32, 0.0f32, false, true);
+            let (mut ceiling, mut gate, mut within) = (Smoothed::at(0.0), Smoothed::at(1.0), Smoothed::at(1.0));
+            let loudest = 4.0;
+            let mut count = 0u32;
+            let smoothing = |param: ParamId| super::super::ramp_frames(param.descriptor().smoothing, SampleRate::clamped(rate));
+            for (turn, frames) in std::iter::once((Turn::Input(0.0), 500)).chain(turns) {
+                match turn {
+                    Turn::Input(db) => input = db,
+                    Turn::Ceiling(db) => top = db,
+                    Turn::Bypass(on) => bypassed = on,
+                    Turn::Present(on) => present = on,
+                }
+                let plan = DevicePlan {
+                    bypassed,
+                    ..limiter(&[(ParamId::LimInputDb, input), (ParamId::LimCeilingDb, top)])
+                };
+                rig.settle(if present { std::slice::from_ref(&plan) } else { &[] });
+                let shut = |gate: &Smoothed| gate.current() <= 0.0 && !gate.ramping();
+                if present {
+                    if shut(&within) {
+                        // 抜ききったあとは、新しいデバイス。
+                        (ceiling, gate) = (Smoothed::at(top), Smoothed::at(plan.gate()));
+                    } else if shut(&gate) {
+                        ceiling.snap(top);
+                    } else {
+                        ceiling.aim(top, smoothing(ParamId::LimCeilingDb));
+                    }
+                    within.aim(1.0, ends);
+                    gate.aim(plan.gate(), super::super::BYPASS.frames(SampleRate::clamped(rate)));
+                } else {
+                    within.aim(0.0, ends);
+                }
+                let sound: Vec<Frame> = (0..frames).map(|_| {
+                    count += 1;
+                    let size = if steady { 1.0 } else { fold(f64::from(count / 50) * 1.7 + seed).abs() };
+                    [loudest * size, loudest * size * fold(f64::from(count) * 0.913 + seed)]
+                }).collect();
+                let mut heard = sound;
+                rig.process(&mut heard);
+                for frame in heard {
+                    gate.advance();
+                    if shut(&gate) {
+                        ceiling.arrive();
+                    } else {
+                        ceiling.advance();
+                    }
+                    within.advance();
+                    let share = within.current() * gate.current();
+                    let limit = db_to_gain(ceiling.current());
+                    let bound = if share >= 1.0 { limit } else { ((1.0 - share) * loudest + share * limit) * (1.0 + 1e-12) };
+                    prop_assert!(peak(&frame) <= bound, "{turn:?} {frame:?} {bound} {share}");
+                }
             }
         }
 

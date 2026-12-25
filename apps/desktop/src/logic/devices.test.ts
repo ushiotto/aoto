@@ -100,6 +100,7 @@ test("the delay is the engine's number, in frames and milliseconds; no delay say
   expect(latencyText("saturator", 96_000)).toBe("遅れ 38 フレーム (0.40 ms)");
   expect(latencyText("compressor", 44_100)).toBe("遅れ 67 フレーム (1.52 ms)");
   expect(latencyText("limiter", 192_000)).toBe("遅れ 288 フレーム (1.50 ms)");
+  expect(latencyText("compressor", 48_000, 38)).toBe("遅れ 110 フレーム (2.29 ms、うち鍵待ち 38)");
   expect(latencyText("eq", 48_000)).toBeNull();
 });
 

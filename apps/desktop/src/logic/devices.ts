@@ -95,11 +95,15 @@ export function rowsOf(device: Pick<Device, "kind"> & { instrument?: Instrument 
   return rows;
 }
 
-/** デバイスの遅れの表示 (`遅れ 38 フレーム (0.79 ms)`)。遅れない種類なら null。 */
-export function latencyText(kind: DeviceKind, rate: number): string | null {
+/**
+ * デバイスの遅れの表示 (`遅れ 38 フレーム (0.79 ms)`)。遅れない種類なら null。鍵の音を `wait` フレーム待っていれば、足した長さと、
+ * そのうちの待っているぶん (`遅れ 110 フレーム (2.29 ms、うち鍵待ち 38)`)。
+ */
+export function latencyText(kind: DeviceKind, rate: number, wait = 0): string | null {
   const { frames: fixed, ms } = LATENCY_FRAMES[kind];
-  const frames = fixed + Math.ceil((ms * rate) / 1000);
-  return frames === 0 ? null : `遅れ ${frames} フレーム (${((frames / rate) * 1000).toFixed(2)} ms)`;
+  const frames = fixed + Math.ceil((ms * rate) / 1000) + wait;
+  const waiting = wait === 0 ? "" : `、うち鍵待ち ${wait}`;
+  return frames === 0 ? null : `遅れ ${frames} フレーム (${((frames / rate) * 1000).toFixed(2)} ms${waiting})`;
 }
 
 /** `project` の中の、デバイス `id` と、それが入っているトラック。もう無ければ null。 */

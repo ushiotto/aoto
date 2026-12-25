@@ -16,7 +16,7 @@ export function ReductionMeter({ prefix, device, feed }: Props) {
     <figure
       className="reduction"
       aria-label={`${prefix} が下げている量`}
-      title="いま下げている量 (直近 0.1 秒の、いちばん大きなところ)。棒の左の端が 24 dB"
+      title="出口の音が、いま下がっている量 (直近 0.1 秒の、いちばん大きなところ)。メイクアップは数えず、Mix で元の音を混ぜれば、そのぶん小さい。棒の左の端が 24 dB"
     >
       <div className="reduction-plot">
         <span className="reduction-bar" style={{ width: `${length}%` }} />

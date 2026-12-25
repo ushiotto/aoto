@@ -6,6 +6,11 @@ import type { DeviceId } from "./DeviceId";
  */
 export type Reduction = { device: DeviceId, 
 /**
- * 直近 0.05 秒から 0.1 秒に、いちばん大きく下げた量 (dB。0 以上)。下げていないか、鳴っていなければ 0。
+ * 直近 0.05 秒から 0.1 秒に、出口の音がいちばん大きく下がった量 (dB。0 以上)。メイクアップは数えず、元の音を混ぜていれば、
+ * そのぶん小さい。下げていないか、鳴っていなければ 0。
  */
-reduction_db: number, };
+reduction_db: number, 
+/**
+ * 鍵のトラックの音が着くのを待って、デバイスの遅れ (1.5 ms) に足しているフレーム数。
+ */
+key_wait_frames: number, };

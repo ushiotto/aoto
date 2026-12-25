@@ -6,11 +6,12 @@
 
 use aoto_core::{
     Command, DeviceKind, Generation, LaunchQuantize, MidiMessage, MixParam, ParamId, ParamValue,
-    Session, SongPosition, MAX_EFFECTS_PER_TRACK,
+    SampleRate, Session, SongPosition, MAX_EFFECTS_PER_TRACK,
 };
 use aoto_engine::live::{LiveDeed, LiveEvent, LiveSource};
 use aoto_engine::meters::Board;
 use aoto_engine::plan::{Planner, RenderPlan};
+use aoto_engine::route::key_waits;
 use aoto_engine::Engine;
 use proptest::prelude::*;
 
@@ -605,4 +606,99 @@ fn a_track_played_by_hand_ducks_the_others() {
     assert!(peak(&heard) < peak(&still) * 0.2);
     // 60 ms のリリースで、下げる量がちょうど 0 になったあと (40 dB が 1e-4 dB を切るまで、13 倍)。
     assert!(heard[60_000 * 2..] == still[60_000 * 2..], "戻っていません");
+}
+
+/// 頭に戻したエンジンは、何も鳴らしていなかったのと同じ音を出す: どの種類のデバイスでも、鍵のあるものでも、鳴り始めるまで
+/// 休んでいても、先読みと鍵の線に、前の音は残っていない。
+#[test]
+fn after_a_reset_every_device_sounds_as_if_nothing_had_been_played() {
+    let silent_start = |track: usize| {
+        [
+            Command::NoteRemove {
+                track: track.into(),
+                scene: 1.into(),
+                note: 1.into(),
+            },
+            Command::NoteAdd {
+                track: track.into(),
+                scene: 1.into(),
+                pitch: 45,
+                start: 0.1,
+                length: 0.5,
+                velocity: 100,
+            },
+        ]
+    };
+    let mut commands: Vec<Command> = (1..=3).flat_map(silent_start).collect();
+    let effects = DeviceKind::ALL.into_iter();
+    for kind in effects.filter(|kind| *kind != DeviceKind::Instrument) {
+        let session = edited(&trio(), &commands);
+        let session = edited(&session, &[insert(1, 2, kind)]);
+        sounds_new_after_a_reset(&session, &format!("{kind:?}"));
+    }
+    // 鍵のほうが早い (鍵の線で待つ) のと、鍵のほうが遅い (自分の線で待つ) の。
+    commands.extend([
+        insert(1, 2, DeviceKind::Compressor),
+        set(1, 2, ParamId::CompThresholdDb, -50.0),
+        key(1, 2, 2),
+    ]);
+    for late in [1usize, 2] {
+        let session = edited(&trio(), &commands);
+        let session = edited(&session, &[insert(late, 2, DeviceKind::Saturator)]);
+        sounds_new_after_a_reset(&session, &format!("late {late}"));
+    }
+}
+
+fn sounds_new_after_a_reset(session: &Session, name: &str) {
+    let plan = Player::new().plan(session);
+    let mut engine = Engine::new(RATE);
+    let mut hear = || {
+        let mut out = vec![0.0; 10_000 * 2];
+        engine.render(&plan, &mut out);
+        engine.reset();
+        out
+    };
+    let first = hear();
+    assert!(first.iter().any(|x| *x != 0.0), "{name}");
+    assert!(
+        bits(&hear()) == bits(&first),
+        "{name}: 前の音が残っています"
+    );
+}
+
+/// 画面と `show` に出す、鍵を待つフレーム数: 鍵のほうが遅いぶんだけで、デバイスの遅れは数えない。早い鍵なら 0。
+#[test]
+fn the_wait_for_the_key_is_told_apart_from_the_latency_of_the_device() {
+    let waits = |commands: &[Command]| -> Vec<u32> {
+        let session = edited(&trio(), commands);
+        let waits = key_waits(session.project(), SampleRate::clamped(RATE));
+        waits.into_iter().map(|(_, wait)| wait).collect()
+    };
+    let compressor = insert(1, 2, DeviceKind::Compressor);
+    let late = |track| insert(track, 2, DeviceKind::Saturator);
+    assert_eq!(waits(std::slice::from_ref(&compressor)), Vec::<u32>::new());
+    assert_eq!(waits(&[compressor.clone(), key(1, 2, 2)]), [0]);
+    assert_eq!(waits(&[compressor.clone(), key(1, 2, 2), late(2)]), [38]);
+    assert_eq!(waits(&[compressor, late(1), key(1, 3, 2)]), [0]);
+}
+
+/// 違う鍵を聞くコンプレッサーがいくつあっても、同じ中身の計画に取り替えただけで、聞く相手が入れ替わることはない。
+#[test]
+fn every_device_keeps_its_own_key_across_a_plan_swap() {
+    let commands = [
+        key(1, 2, 2),
+        insert(1, 3, DeviceKind::Compressor),
+        set(1, 3, ParamId::CompThresholdDb, -50.0),
+        key(1, 3, 3),
+    ];
+    let session = edited(&trio(), &commands);
+    let mut player = Player::new();
+    let mut heard = Vec::new();
+    for _ in 0..10 {
+        heard.extend(player.play(&session, 3_000));
+    }
+    assert!(
+        bits(&heard) == bits(&once(&session, 30_000)),
+        "聞く相手が入れ替わりました"
+    );
 }

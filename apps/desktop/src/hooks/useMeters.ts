@@ -9,6 +9,8 @@ export interface MeterFeed {
   of: (key: TrackId | "master") => Bars;
   /** デバイスが下げている量 (dB)。 */
   reductionOf: (device: DeviceId) => number;
+  /** デバイスが、鍵の音を待っているフレーム数。 */
+  waitOf: (device: DeviceId) => number;
   put: (meters: Meters) => void;
 }
 
@@ -24,7 +26,8 @@ function createFeed(): MeterFeed {
       };
     },
     of: (key) => shown.get(key) ?? SILENT,
-    reductionOf: (device) => reductions.get(device) ?? 0,
+    reductionOf: (device) => reductions.get(device)?.db ?? 0,
+    waitOf: (device) => reductions.get(device)?.wait ?? 0,
     put(meters) {
       shown = show(shown, meters);
       reductions = reductionsOf(meters);
@@ -63,4 +66,9 @@ export function useMeter(feed: MeterFeed, key: TrackId | "master"): Bars {
 /** デバイス 1 つが下げている量 (dB)。変わったときだけ、使っている部品が描き直される。 */
 export function useReduction(feed: MeterFeed, device: DeviceId): number {
   return useSyncExternalStore(feed.subscribe, () => feed.reductionOf(device));
+}
+
+/** デバイス 1 つが、鍵の音を待っているフレーム数。変わったときだけ、使っている部品が描き直される。 */
+export function useKeyWait(feed: MeterFeed, device: DeviceId): number {
+  return useSyncExternalStore(feed.subscribe, () => feed.waitOf(device));
 }
