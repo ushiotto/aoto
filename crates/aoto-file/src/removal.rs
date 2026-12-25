@@ -21,7 +21,8 @@ use aoto_core::Identity;
 
 use crate::assets::{IMPORT, LOCK_FILE};
 use crate::dir::{ours_alone, Dir, Found};
-use crate::identity::exactly;
+use crate::identity::{exactly, Stamp};
+use crate::progress::{Metered, Part};
 use crate::quarantine::{Batch, Entry, MANIFEST};
 use crate::save::temporary_parts;
 use crate::Files;
@@ -86,25 +87,55 @@ pub(crate) fn journal(
     }
 }
 
+/// 隔離したファイルのうち、中身まで読んで、隔離したときのままだと確かめたもの。作れるのは [`Expired::check`] だけ。
+pub(crate) struct Expired {
+    content: Identity,
+    stamp: Stamp,
+}
+
+impl Expired {
+    /// `batch` の `entry` を、中身まで読んで確かめる。隔離したときと違えば `None`。
+    pub(crate) fn check(
+        files: &(impl Files + ?Sized),
+        batch: &Batch,
+        entry: &Entry,
+        part: &Part<'_>,
+    ) -> std::io::Result<Option<Self>> {
+        let Found::File(file, found) = batch.dir.find(OsStr::new(&entry.name), None)? else {
+            return Ok(None);
+        };
+        let input = Metered::new(files, file, part);
+        let same = found.len() == entry.content.bytes()
+            && ours_alone(&found).is_ok()
+            && exactly(input, entry.content.bytes())? == Some(entry.content);
+        Ok(same.then(|| Self {
+            content: entry.content,
+            stamp: Stamp::of(&found),
+        }))
+    }
+}
+
 /// 隔離したファイルを、消してよければ消す。消したら `true`。
-/// 期限が来ていない・指しているものがある・中身が隔離したときと違うものは、残す。
+/// 期限が来ていない・指しているものがある・中身を確かめていない (`checked` にない)・確かめたときから変わったものは、残す。
 pub(crate) fn expired(
     files: &(impl Files + ?Sized),
     batch: &Batch,
     entry: &Entry,
     keep: &BTreeSet<Identity>,
+    checked: &[Expired],
 ) -> std::io::Result<bool> {
     if !batch.is_past_its_term(files.now()) || keep.contains(&entry.content) {
         return Ok(false);
     }
     let name = OsStr::new(&entry.name);
-    let Found::File(file, found) = batch.dir.find(name, None)? else {
+    let Found::File(_, found) = batch.dir.find(name, None)? else {
         return Ok(false);
     };
-    let same = found.len() == entry.content.bytes()
-        && ours_alone(&found).is_ok()
-        && exactly(file, entry.content.bytes())? == Some(entry.content);
-    if !same {
+    let now = Stamp::of(&found);
+    let same = checked
+        .iter()
+        .any(|checked| checked.content == entry.content && checked.stamp == now);
+    if !same || ours_alone(&found).is_err() {
         return Ok(false);
     }
     files.unlink(&batch.dir, name, PERMIT)?;

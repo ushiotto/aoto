@@ -15,9 +15,11 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use aoto_core::Identity;
 use serde::{Deserialize, Serialize};
 
-use crate::assets::{identify_by_name, LeftFile};
+use crate::assets::{identify_by_name, length_of, LeftFile};
 use crate::dir::{Dir, Found};
-use crate::removal::{self, TERM};
+use crate::identity::Stamp;
+use crate::progress::Progress;
+use crate::removal::{self, Expired, TERM};
 use crate::{Files, UnusedFile};
 
 const PREFIX: &str = "quarantine-";
@@ -277,12 +279,34 @@ fn make_folder(folder: &Dir, date: &str) -> std::io::Result<OsString> {
     Err(std::io::ErrorKind::AlreadyExists.into())
 }
 
-/// 期限の来たファイルを消す ([`removal::expired`] が、1 つずつ確かめる)。返すのは、消したもの。
-/// `keep` は、いま指されているもの。
+/// 期限の来た隔離にあって、`keep` に入っていないもの。まだ中身は確かめていない。
+pub(crate) fn past_their_term(
+    files: &(impl Files + ?Sized),
+    folder: &Dir,
+    keep: &BTreeSet<Identity>,
+) -> std::io::Result<Vec<(Batch, Entry)>> {
+    let mut past = Vec::new();
+    for batch in batches(folder)? {
+        if !batch.is_past_its_term(files.now()) {
+            continue;
+        }
+        let present: Vec<Entry> = batch.present().into_iter().cloned().collect();
+        for entry in present {
+            if !keep.contains(&entry.content) {
+                past.push((Batch::open(folder, batch.name.clone())?, entry));
+            }
+        }
+    }
+    Ok(past)
+}
+
+/// 期限の来たファイルのうち、中身を確かめてあるもの (`checked`) を消す ([`removal::expired`] が、1 つずつ確かめる)。
+/// 空になった隔離のフォルダも片付ける。返すのは、消したもの。`keep` は、いま指されているもの。
 pub(crate) fn expire(
     files: &(impl Files + ?Sized),
     folder: &Dir,
     keep: &BTreeSet<Identity>,
+    checked: &[Expired],
 ) -> std::io::Result<Vec<UnusedFile>> {
     let mut removed = Vec::new();
     for batch in batches(folder)? {
@@ -291,7 +315,7 @@ pub(crate) fn expire(
         }
         for entry in batch.present() {
             // 確かめられない・消せないものは、残る (次の片付けが、また見る)。
-            if removal::expired(files, &batch, entry, keep).unwrap_or(false) {
+            if removal::expired(files, &batch, entry, keep, checked).unwrap_or(false) {
                 removed.push(entry.into());
             }
         }
@@ -300,13 +324,20 @@ pub(crate) fn expire(
     Ok(removed)
 }
 
-/// 隔離のフォルダ (`only` があれば、その名前のものだけ) にあるアセットを、もとの場所に戻す。
-/// 戻すのは、名前と中身が合うものだけ。もとの場所に何かあれば、上書きしない。`None` は、`only` の名前のフォルダがない。
-pub(crate) fn restore(
+/// 隔離のフォルダ 1 つと、その中の、中身を確かめたファイル。
+pub(crate) struct Returning {
+    batch: Batch,
+    files: Vec<(OsString, Result<(Identity, Stamp), String>)>,
+}
+
+/// 隔離のフォルダ (`only` があれば、その名前のものだけ) にあるものを、中身まで読んで確かめる。
+/// `None` は、`only` の名前のフォルダがない。
+pub(crate) fn to_return(
     files: &(impl Files + ?Sized),
     folder: &Dir,
     only: Option<&str>,
-) -> std::io::Result<Option<(Vec<UnusedFile>, Vec<LeftFile>)>> {
+    progress: &Progress,
+) -> std::io::Result<Option<Vec<Returning>>> {
     let mut batches = batches(folder)?;
     if let Some(only) = only {
         batches.retain(|batch| batch.name == only);
@@ -314,13 +345,52 @@ pub(crate) fn restore(
             return Ok(None);
         }
     }
-    let (mut restored, mut left) = (Vec::new(), Vec::new());
+    let mut total = 0_u64;
+    let mut listed = Vec::new();
     for batch in batches {
-        for name in batch.dir.names()? {
-            if name == MANIFEST {
-                continue;
-            }
-            let back = identify_by_name(&batch.dir, &name).and_then(|content| {
+        let mut names = batch.dir.names()?;
+        names.retain(|name| name != MANIFEST);
+        let lengths = names.iter().map(|name| length_of(&batch.dir, name));
+        total = lengths.fold(total, u64::saturating_add);
+        listed.push((batch, names));
+    }
+    progress.expect(total);
+    let mut returning = Vec::new();
+    for (batch, names) in listed {
+        let mut found = Vec::new();
+        for name in names {
+            let part = progress.part(length_of(&batch.dir, &name));
+            let checked = identify_by_name(files, &batch.dir, &name, &part);
+            part.check()?;
+            found.push((name, checked));
+        }
+        returning.push(Returning {
+            batch,
+            files: found,
+        });
+    }
+    Ok(Some(returning))
+}
+
+/// 確かめたアセットを、もとの場所に戻す。戻すのは、名前と中身が合い、確かめたときのままのものだけ。
+/// もとの場所に何かあれば、上書きしない。
+pub(crate) fn put_back(
+    files: &(impl Files + ?Sized),
+    folder: &Dir,
+    returning: Vec<Returning>,
+) -> std::io::Result<(Vec<UnusedFile>, Vec<LeftFile>)> {
+    let (mut restored, mut left) = (Vec::new(), Vec::new());
+    for Returning {
+        batch,
+        files: found,
+    } in returning
+    {
+        for (name, checked) in found {
+            let back = checked.and_then(|(content, then)| {
+                match batch.dir.find(&name, None) {
+                    Ok(Found::File(_, now)) if Stamp::of(&now) == then => {}
+                    _ => return Err("it changed after it was checked".to_owned()),
+                }
                 let moved = files.relocate(&batch.dir, &name, folder, &name);
                 moved.map(|()| content).map_err(|error| error.to_string())
             });
@@ -339,7 +409,7 @@ pub(crate) fn restore(
         let _ = removal::emptied_batch(folder, &batch);
     }
     files.sync_dir(folder)?;
-    Ok(Some((restored, left)))
+    Ok((restored, left))
 }
 
 #[cfg(test)]

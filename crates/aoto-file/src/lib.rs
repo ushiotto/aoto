@@ -10,6 +10,7 @@ mod dir;
 pub mod format;
 mod identity;
 pub mod migrations;
+pub mod progress;
 mod quarantine;
 pub mod recovery;
 pub mod removal;
@@ -31,6 +32,7 @@ pub use assets::{
 pub use dir::Dir;
 pub use format::{FormatError, CURRENT_VERSION};
 pub use identity::Identify;
+pub use progress::Progress;
 pub use quarantine::Quarantined;
 pub use save::{Belief, Conflict, Disk, Files, Place, Replace, LOCK_WAIT};
 pub use validation::{InvalidFile, MAX_FILE_BYTES};
@@ -299,58 +301,61 @@ pub fn save_with(
     write(files, &lock, &place, session, belief)
 }
 
-/// [`save_with`] と同じ。ただし、プロジェクトファイルを書く前に、`session` が指しうるアセットを `from` から持っていく
-/// ([`assets::bring`]): 新しい場所のプロジェクトファイルが、まだ届いていないアセットを指すことはない。
-/// 持っていけなかったものは `left` に入る (保存が失敗しても、失敗するまでに分かったものは入る)。
-///
-/// アセットを写すのは、保存先がいま `belief` のとおりだと確かめてから (断られる保存は、何も写さない)。
-/// 同じ排他の中で、書く直前にもう 1 度確かめる。
+/// [`save_with`] が断るとすぐに分かるなら、断る (排他は取らず、何も変えない)。保存先が変わって、音声ファイルを
+/// 写す前に確かめるもの: 断られる保存は、何も写さない。
 ///
 /// # Errors
 ///
-/// [`save_with`] と [`assets::bring`] の失敗。どちらでも、保存先のプロジェクトファイルは変わらない
-/// ([`FileError::NotDurable`] を除く)。
-pub fn save_bringing(
+/// 保存先のフォルダが、aoto の管理するフォルダの中のとき。ディスクの中身が `belief` と違うとき。大きすぎるとき。
+pub fn check_save(path: &Path, session: &Session, belief: Belief) -> Result<(), FileError> {
+    save::check_destination(path, None)?;
+    let place = save::resolve(path)?;
+    let text = encode_within_limit(&place, session)?;
+    belief.check_at(&place, Identity::of(text.as_bytes()))
+}
+
+/// [`save_with`] と同じ。ただし、プロジェクトファイルを書く前に、写し終えてある音声ファイル `ready`
+/// ([`assets::prepare_bring`]) に名前を付ける: 新しい場所のプロジェクトファイルが、まだ届いていないアセットを
+/// 指すことはない。返すのは、持っていけなかったもの。
+///
+/// 書くのは、いまの `session`。写しているあいだに編集されていてもよいが、写していないアセットを使うようになっていたら断る。
+///
+/// # Errors
+///
+/// [`save_with`] と [`assets::Ready::commit`] の失敗、[`AssetError::MoreAssets`]。どれでも、保存先のプロジェクトファイルは
+/// 変わらない ([`FileError::NotDurable`] を除く)。`left` には、保存が失敗しても、持っていけなかったものが入る。
+pub fn save_bringing<F: Files>(
     files: &(impl Files + ?Sized),
     wait: Duration,
     path: &Path,
     session: &Session,
     belief: Belief,
-    from: &AssetFolder,
+    ready: assets::Ready<F>,
     left: &mut Vec<LeftFile>,
 ) -> Result<Identity, FileError> {
     save::check_destination(path, None)?;
+    if !ready.covers(&session.asset_contents()) {
+        return Err(AssetError::MoreAssets.into());
+    }
     let place = save::resolve(path)?;
     let lock = save::lock(&place, wait)?;
-    let contents = session.asset_contents();
-    if !contents.is_empty() {
-        let text = encode_within_limit(&place, session)?;
-        belief.check_at(&place, Identity::of(text.as_bytes()))?;
-        // 保存先を押さえるのは、写すあいだだけ (片付けは、プロジェクトファイルの排他でも止まる)。
-        let to = place.assets()?;
-        left.extend(assets::bring(
-            files,
-            wait,
-            from,
-            &to,
-            &mut Held::default(),
-            &contents,
-        )?);
-    }
+    let text = encode_within_limit(&place, session)?;
+    belief.check_at(&place, Identity::of(text.as_bytes()))?;
+    left.extend(ready.commit(&place.assets()?)?);
     write(files, &lock, &place, session, belief)
 }
 
 /// ファイル `path` のプロジェクトと履歴、`references` のどれからも使われていないアセットを隔離し、
-/// 隔離の期限が来たものを消す ([`assets::purge`])。
+/// 隔離の期限が来たものを消す ([`assets::Survey::purge`])。
 ///
 /// プロジェクトファイルを排他したまま行う: ファイルモードの取り込み (写してから、同じ排他の中で参照を書く) の途中の
 /// ファイルに触らない。
 ///
 /// # Errors
 ///
-/// [`assets::purge`] と同じ。プロジェクトファイルがない・読めないとき (何が使われているか分からない)。
-pub fn purge_assets<E: From<FileError>>(
-    files: &(impl Files + ?Sized),
+/// [`assets::Survey::purge`] と同じ。プロジェクトファイルがない・読めないとき (何が使われているか分からない)。
+pub fn purge_assets<F: Files, E: From<FileError>>(
+    survey: assets::Survey<F>,
     wait: Duration,
     path: &Path,
     held: &mut Held,
@@ -358,20 +363,18 @@ pub fn purge_assets<E: From<FileError>>(
 ) -> Result<Unused, E> {
     let place = save::resolve(path)?;
     let _lock = save::lock(&place, wait)?;
-    assets::purge(files, wait, &place.assets()?, held, || {
+    survey.purge(&place.assets()?, held, || {
         Ok(with_file(&place, references()?)?)
     })
 }
 
-/// ファイル `path` のプロジェクトと履歴からも、`references` からも使われていないアセットのファイル。何も変えない。
+/// `references` に、プロジェクトファイル `path` のプロジェクトと履歴が指すものを足す。
 ///
 /// # Errors
 ///
-/// プロジェクトファイルがない・読めないとき、アセットのフォルダが読めないとき。
-pub fn unused_assets(path: &Path, references: References) -> Result<Unused, FileError> {
-    let place = save::resolve(path)?;
-    let references = with_file(&place, references)?;
-    assets::unused(&place.assets()?, &references.keep)
+/// プロジェクトファイルがない・読めないとき。
+pub fn references_of(path: &Path, references: References) -> Result<References, FileError> {
+    with_file(&save::resolve(path)?, references)
 }
 
 /// `references` に、`place` にいまあるプロジェクトファイルが指すものを足す。

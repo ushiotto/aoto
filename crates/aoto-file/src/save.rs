@@ -88,6 +88,15 @@ pub trait Files {
     /// 作れないとき。
     fn create(&self, dir: &Dir, name: &OsStr, mode: u32) -> std::io::Result<File>;
 
+    /// 音声ファイル `file` の続きを、`buffer` に入るだけ読む。返すのは、読んだ長さ (終わりなら 0)。
+    ///
+    /// # Errors
+    ///
+    /// 読めないとき。
+    fn read(&self, file: &mut File, buffer: &mut [u8]) -> std::io::Result<usize> {
+        file.read(buffer)
+    }
+
     /// `bytes` をすべて書く。
     ///
     /// # Errors
@@ -136,39 +145,64 @@ pub trait Files {
     }
 }
 
-impl<F: Files + ?Sized> Files for Box<F> {
-    fn create(&self, dir: &Dir, name: &OsStr, mode: u32) -> std::io::Result<File> {
-        (**self).create(dir, name, mode)
-    }
+/// 指す先のファイルシステムに、そのまま頼む (借りたもの、スレッドの間で分け合うもの)。
+macro_rules! forward {
+    ($pointer:ty) => {
+        impl<F: Files + ?Sized> Files for $pointer {
+            fn create(&self, dir: &Dir, name: &OsStr, mode: u32) -> std::io::Result<File> {
+                (**self).create(dir, name, mode)
+            }
 
-    fn write(&self, file: &mut File, bytes: &[u8]) -> std::io::Result<()> {
-        (**self).write(file, bytes)
-    }
+            fn read(&self, file: &mut File, buffer: &mut [u8]) -> std::io::Result<usize> {
+                (**self).read(file, buffer)
+            }
 
-    fn sync(&self, file: &File) -> std::io::Result<()> {
-        (**self).sync(file)
-    }
+            fn write(&self, file: &mut File, bytes: &[u8]) -> std::io::Result<()> {
+                (**self).write(file, bytes)
+            }
 
-    fn rename(&self, dir: &Dir, from: &OsStr, to: &OsStr, replace: Replace) -> std::io::Result<()> {
-        (**self).rename(dir, from, to, replace)
-    }
+            fn sync(&self, file: &File) -> std::io::Result<()> {
+                (**self).sync(file)
+            }
 
-    fn sync_dir(&self, dir: &Dir) -> std::io::Result<()> {
-        (**self).sync_dir(dir)
-    }
+            fn rename(
+                &self,
+                dir: &Dir,
+                from: &OsStr,
+                to: &OsStr,
+                replace: Replace,
+            ) -> std::io::Result<()> {
+                (**self).rename(dir, from, to, replace)
+            }
 
-    fn relocate(&self, from: &Dir, name: &OsStr, to: &Dir, new: &OsStr) -> std::io::Result<()> {
-        (**self).relocate(from, name, to, new)
-    }
+            fn sync_dir(&self, dir: &Dir) -> std::io::Result<()> {
+                (**self).sync_dir(dir)
+            }
 
-    fn unlink(&self, dir: &Dir, name: &OsStr, permit: Permit) -> std::io::Result<()> {
-        (**self).unlink(dir, name, permit)
-    }
+            fn relocate(
+                &self,
+                from: &Dir,
+                name: &OsStr,
+                to: &Dir,
+                new: &OsStr,
+            ) -> std::io::Result<()> {
+                (**self).relocate(from, name, to, new)
+            }
 
-    fn now(&self) -> SystemTime {
-        (**self).now()
-    }
+            fn unlink(&self, dir: &Dir, name: &OsStr, permit: Permit) -> std::io::Result<()> {
+                (**self).unlink(dir, name, permit)
+            }
+
+            fn now(&self) -> SystemTime {
+                (**self).now()
+            }
+        }
+    };
 }
+
+forward!(&F);
+forward!(Box<F>);
+forward!(std::sync::Arc<F>);
 
 /// 本物のファイルシステム。
 #[derive(Debug, Clone, Copy, Default)]
@@ -267,8 +301,8 @@ const LOCK_POLL: Duration = Duration::from_millis(2);
 /// 書きかけを置く名前を、いくつまで試すか。
 const TEMPORARY_ATTEMPTS: u32 = 1024;
 
-/// 書き留めの長さの上限。
-const NOTE_BYTES: u64 = 4096;
+/// 書き留めの長さの上限 (書きかけ 1 つで 150 バイトほど)。
+const NOTE_BYTES: u64 = 4 * 1024 * 1024;
 
 /// 書きかけの名前の、保存先の名前のうしろに付く部分の始まり。
 const TEMPORARY_MARK: &str = ".aoto-tmp-";
@@ -510,6 +544,10 @@ pub(crate) fn lock(place: &Place, wait: Duration) -> Result<WriteLock, FileError
     }
 }
 
+/// 開いてある書き留め。1 行が、書きかけ 1 つ。まだ 1 つも書き留めていなければ、ファイルもない。
+#[derive(Debug, Default)]
+pub(crate) struct Notes(Option<File>);
+
 // 書き留めを読み書きする 3 つは、排他を持っている証し (`&WriteLock`) を受け取る: 排他なしでは呼べない。
 impl WriteLock {
     /// 止まった書き手が残した書きかけを消す。消すのは、書き留めにあって、名前も i ノードも合い、
@@ -519,16 +557,18 @@ impl WriteLock {
         files: &(impl Files + ?Sized),
         place: &Place,
     ) -> Result<(), FileError> {
-        Self::sweep_with(held, place, |name, _| {
-            removal::stale_temporary(files, &place.dir, name)
+        Self::sweep_with(held, place, |found| {
+            found
+                .iter()
+                .try_for_each(|(name, _)| removal::stale_temporary(files, &place.dir, name))
         })
     }
 
-    /// [`WriteLock::sweep`] と同じ。見つけた書きかけは、`clear` (名前と、開いたファイル) が片付ける。
+    /// [`WriteLock::sweep`] と同じ。見つけた書きかけ (名前と、開いたファイル) は、`clear` が、まとめて片付ける。
     pub(crate) fn sweep_with(
         _held: &Self,
         place: &Place,
-        clear: impl FnOnce(&OsStr, &File) -> std::io::Result<()>,
+        clear: impl FnOnce(Vec<(OsString, File)>) -> std::io::Result<()>,
     ) -> Result<(), FileError> {
         let name = hidden(&place.name, ".aoto-note");
         let shown = place.dir.shown(&name);
@@ -542,33 +582,46 @@ impl WriteLock {
         file.take(NOTE_BYTES + 1)
             .read_to_end(&mut text)
             .map_err(FileError::io(&shown))?;
+        let mut left = Vec::new();
         // 空の書き留めは、作った直後に止まった書き手のもの (書きかけのことは、もう分からない)。
-        if !text.is_empty() {
-            let note = serde_json::from_slice::<Note>(&text)
+        for (index, line) in text.split(|byte| *byte == b'\n').enumerate() {
+            if line.is_empty() {
+                continue;
+            }
+            let note = serde_json::from_slice::<Note>(line)
                 .ok()
-                .filter(|note| note.format == NOTE_FORMAT)
-                .ok_or_else(|| place.foreign(&name, "a file that is not a note written by aoto"))?;
+                .filter(|note| note.format == NOTE_FORMAT);
+            let Some(note) = note else {
+                // 前の行が書き留めなら、これは、書いている途中で止まった最後の行。
+                if index > 0 {
+                    break;
+                }
+                return Err(place.foreign(&name, "a file that is not a note written by aoto"));
+            };
             let temporary = OsString::from(&note.temporary);
-            if is_temporary_of(&temporary, &place.name) {
-                let left = place.dir.find(&temporary, None);
-                if let Ok(Found::File(left, found)) = left {
-                    if found.dev() == note.device
-                        && found.ino() == note.inode
-                        && ours_alone(&found).is_ok()
-                    {
-                        clear(&temporary, &left)
-                            .map_err(FileError::io(&place.dir.shown(&temporary)))?;
-                    }
+            if !is_temporary_of(&temporary, &place.name) {
+                continue;
+            }
+            if let Ok(Found::File(file, found)) = place.dir.find(&temporary, None) {
+                if found.dev() == note.device
+                    && found.ino() == note.inode
+                    && ours_alone(&found).is_ok()
+                {
+                    left.push((temporary, file));
                 }
             }
+        }
+        if !left.is_empty() {
+            clear(left).map_err(FileError::io(place.dir.path()))?;
         }
         removal::note(&place.dir, &name).map_err(FileError::io(&shown))
     }
 
-    /// 書きかけ `temporary` を作ったことを書き留める。書き留めは、新しく作れたときだけ書く。
+    /// 書きかけ `temporary` を作ったことを、`notes` に書き足す。書き留めは、新しく作れたときだけ書く。
     pub(crate) fn note(
         _held: &Self,
         place: &Place,
+        notes: &mut Notes,
         temporary: &OsStr,
         file: &File,
     ) -> std::io::Result<()> {
@@ -579,28 +632,37 @@ impl WriteLock {
             device: found.dev(),
             inode: found.ino(),
         };
-        let text = serde_json::to_vec(&note).map_err(std::io::Error::other)?;
-        place
-            .dir
-            .create(&hidden(&place.name, ".aoto-note"), 0o600)?
-            .write_all(&text)
+        let mut line = serde_json::to_vec(&note).map_err(std::io::Error::other)?;
+        line.push(b'\n');
+        let to = match &mut notes.0 {
+            Some(to) => to,
+            None => notes.0.insert(
+                place
+                    .dir
+                    .create(&hidden(&place.name, ".aoto-note"), 0o600)?,
+            ),
+        };
+        to.write_all(&line)
     }
 
     /// 書き留めを消す (書きかけは、もうない)。
-    pub(crate) fn forget(_held: &Self, place: &Place) {
+    pub(crate) fn forget(_held: &Self, place: &Place, notes: &mut Notes) {
+        notes.0 = None;
         let _ = removal::note(&place.dir, &hidden(&place.name, ".aoto-note"));
     }
 }
 
 /// 書きかけを置くファイルを、保存先の隣に新しく作る。すでにある名前は使わず、別の名前を試す。
 /// だから、返したファイルはこの呼び出しが作ったもので、ほかの誰のものでもない。
+/// `first` は、最初に試す番号 (いくつも作る書き手は、作った数を渡す)。
 pub(crate) fn create_temporary(
     files: &(impl Files + ?Sized),
     place: &Place,
     mode: u32,
+    first: u32,
 ) -> Result<(OsString, File), FileError> {
     let mut taken = None;
-    for attempt in 0..TEMPORARY_ATTEMPTS {
+    for attempt in first..first.saturating_add(TEMPORARY_ATTEMPTS) {
         let temporary = temporary_name(&place.name, attempt);
         match files.create(&place.dir, &temporary, mode) {
             Ok(file) => return Ok((temporary, file)),
@@ -680,9 +742,10 @@ pub(crate) fn replace(
     }
     WriteLock::sweep(lock, files, place)?;
     // 書きかけは、もとのファイルより広い権限では作らない (新しい場所なら、利用者の既定)。
-    let (temporary, mut file) = create_temporary(files, place, permissions.unwrap_or(0o666))?;
+    let (temporary, mut file) = create_temporary(files, place, permissions.unwrap_or(0o666), 0)?;
+    let mut notes = Notes::default();
     let written = (|| {
-        WriteLock::note(lock, place, &temporary, &file)?;
+        WriteLock::note(lock, place, &mut notes, &temporary, &file)?;
         if let Some(permissions) = permissions {
             file.set_permissions(std::fs::Permissions::from_mode(permissions))?;
         }
@@ -709,7 +772,7 @@ pub(crate) fn replace(
     if let Err(error) = renamed {
         // 書きかけが確かに消えたときだけ、書き留めも消す (消せなければ、次の書き手が片付ける)。
         if removal::own_temporary(files, &place.dir, &temporary).is_ok() {
-            WriteLock::forget(lock, place);
+            WriteLock::forget(lock, place, &mut notes);
         }
         if replacing == Replace::Never && error.kind() == std::io::ErrorKind::AlreadyExists {
             return Err(FileError::Conflict {
@@ -720,7 +783,7 @@ pub(crate) fn replace(
         }
         return Err(io()(error));
     }
-    WriteLock::forget(lock, place);
+    WriteLock::forget(lock, place, &mut notes);
     files
         .sync_dir(&place.dir)
         .map_err(|source| FileError::NotDurable {

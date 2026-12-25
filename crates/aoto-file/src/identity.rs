@@ -1,11 +1,35 @@
 //! ファイルの中身の指紋の計算。値の型は [`aoto_core::Identity`] (コアは I/O もハッシュの計算も持たない)。
 
-use std::fs::File;
+use std::fs::{File, Metadata};
 use std::io::Read;
+use std::os::unix::fs::MetadataExt;
 use std::path::Path;
 
 use aoto_core::Identity;
 use sha2::{Digest, Sha256};
+
+/// ファイルの見た目: どのファイルか (デバイスと i ノード)、長さ、更新時刻、状態の変更時刻。
+///
+/// 中身まで読んで確かめたあとで、短く「あのときのままか」を見るためのもの。変わっていれば、中身も変わったとみなす
+/// (名前を替えただけでも変わる。逆に、長さと時刻まで元どおりに書き換えられたことは、分からない)。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Stamp {
+    file: (u64, u64),
+    bytes: u64,
+    modified: (i64, i64),
+    changed: (i64, i64),
+}
+
+impl Stamp {
+    pub(crate) fn of(found: &Metadata) -> Self {
+        Self {
+            file: (found.dev(), found.ino()),
+            bytes: found.len(),
+            modified: (found.mtime(), found.mtime_nsec()),
+            changed: (found.ctime(), found.ctime_nsec()),
+        }
+    }
+}
 
 /// 読みながら指紋を作る。
 #[derive(Default)]
