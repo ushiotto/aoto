@@ -14,8 +14,10 @@ use std::path::{Path, PathBuf};
 
 use aoto_core::{Command, Session};
 use aoto_ipc::{
-    default_socket_name, default_socket_path, Answer, DocumentId, Envelope, Expected, Failure,
-    Greeting, Hello, Request, Response, PROTOCOL_VERSION,
+    default_socket_name, default_socket_path, Answer, AudioChange, AudioDevice, AudioEvent,
+    AudioEventKind, AudioFailure, AudioReport, AudioRetry, AudioSettings, AudioState, AudioStatus,
+    AudioStream, BufferChoice, BufferRange, DeviceChoice, DocumentId, Envelope, Expected, Failure,
+    Greeting, Hello, RateChoice, Request, Response, PROTOCOL_VERSION,
 };
 
 const FINGERPRINT: &str = "tests/protocol.fingerprint";
@@ -32,6 +34,7 @@ fn index(failure: &Failure) -> usize {
         Failure::ProtocolMismatch { .. } => 6,
         Failure::AlreadyDone { .. } => 7,
         Failure::OutcomeUnknown { .. } => 8,
+        Failure::Audio { .. } => 9,
     }
 }
 
@@ -63,7 +66,60 @@ fn failures() -> Vec<Failure> {
             sequence: Some(0),
         },
         Failure::OutcomeUnknown { message: message() },
+        Failure::Audio {
+            reason: aoto_ipc::AudioRefusalReason::UnknownDevice,
+            message: message(),
+        },
     ]
+}
+
+/// 音声の依頼への答えの見本。`full` なら、入りうる項目をすべて入れる。
+fn audio_report(full: bool) -> AudioReport {
+    let status = AudioStatus {
+        serial: 0,
+        state: if full {
+            AudioState::Running
+        } else {
+            AudioState::Failed {
+                reason: AudioFailure::DeviceLost,
+            }
+        },
+        settings: AudioSettings::default(),
+        stream: full.then(|| AudioStream {
+            device: String::new(),
+            name: String::new(),
+            follows_default: false,
+            sample_rate: 0,
+            channels: 0,
+            buffer_frames: Some(0),
+        }),
+        xruns: 0,
+        retry: full.then_some(AudioRetry {
+            attempt: 0,
+            attempts: 0,
+        }),
+        events: if full {
+            vec![AudioEvent {
+                serial: 0,
+                kind: AudioEventKind::Started,
+            }]
+        } else {
+            Vec::new()
+        },
+    };
+    let device = AudioDevice {
+        id: String::new(),
+        name: String::new(),
+        is_default: false,
+        channels: 0,
+        sample_rate: 0,
+        sample_rates: vec![0],
+        buffer_frames: Some(BufferRange { min: 0, max: 0 }),
+    };
+    AudioReport {
+        status,
+        devices: full.then(|| vec![device]),
+    }
 }
 
 /// 応答と依頼の見本。中身は空のプロジェクト (デモの中身を変えても、形は変わらない)。
@@ -72,18 +128,19 @@ fn samples() -> Vec<String> {
     // どの variant も、少なくとも 1 つ。
     let mut kinds: Vec<usize> = failures.iter().map(index).collect();
     kinds.dedup();
-    assert_eq!(kinds, (0..=8).collect::<Vec<_>>());
+    assert_eq!(kinds, (0..=9).collect::<Vec<_>>());
     // `Failure::kind` は、JSON の `kind` と同じ名前。
     for failure in &failures {
         let json = serde_json::to_value(failure).expect("json");
         assert_eq!(json["kind"], failure.kind(), "{failure:?}");
     }
-    let answer = |path: Option<&str>| {
+    let answer = |path: Option<&str>, audio: Option<AudioReport>| {
         Response::Ok(Answer {
             view: Session::default().view(),
             path: path.map(PathBuf::from),
             document: DocumentId::named(b""),
             sequence: 0,
+            audio: audio.map(Box::new),
         })
     };
     let expected = Expected::seen(DocumentId::named(b""), 0.into());
@@ -118,6 +175,26 @@ fn samples() -> Vec<String> {
             path: None,
             expected,
         },
+        Request::AudioStatus,
+        Request::AudioDevices,
+        Request::AudioSet {
+            change: AudioChange::default(),
+        },
+        Request::AudioSet {
+            change: AudioChange {
+                device: Some(DeviceChoice::Id(String::new())),
+                sample_rate: Some(RateChoice::Hz(0)),
+                buffer: Some(BufferChoice::Frames(0)),
+            },
+        },
+        Request::AudioSet {
+            change: AudioChange {
+                device: Some(DeviceChoice::Default),
+                sample_rate: Some(RateChoice::Default),
+                buffer: Some(BufferChoice::Default),
+            },
+        },
+        Request::AudioRestart,
     ];
     // 接続の最初の 1 行と、依頼を包む封筒。
     let frames = [
@@ -136,17 +213,22 @@ fn samples() -> Vec<String> {
         })
         .expect("json"),
     ];
-    [answer(None), answer(Some("a.aoto"))]
-        .into_iter()
-        .chain(failures.into_iter().map(Response::Error))
-        .map(|response| serde_json::to_string(&response).expect("json"))
-        .chain(
-            requests
-                .iter()
-                .map(|request| serde_json::to_string(request).expect("json")),
-        )
-        .chain(frames)
-        .collect()
+    [
+        answer(None, None),
+        answer(Some("a.aoto"), None),
+        answer(None, Some(audio_report(false))),
+        answer(None, Some(audio_report(true))),
+    ]
+    .into_iter()
+    .chain(failures.into_iter().map(Response::Error))
+    .map(|response| serde_json::to_string(&response).expect("json"))
+    .chain(
+        requests
+            .iter()
+            .map(|request| serde_json::to_string(request).expect("json")),
+    )
+    .chain(frames)
+    .collect()
 }
 
 /// 生成された型の置き場所。
@@ -155,7 +237,7 @@ fn bindings_dir() -> PathBuf {
 }
 
 /// 指紋の根。ソケットを渡る JSON のうち、TypeScript の型があるもの: 依頼と、応答に入る表示。
-const WIRE_ROOTS: [&str; 2] = ["Request", "ProjectView"];
+const WIRE_ROOTS: [&str; 3] = ["Request", "ProjectView", "AudioReport"];
 
 /// ソケットを渡る型の名前。[`WIRE_ROOTS`] と、そこから `import` をたどって届く型すべて (名前の順)。
 fn wire_bindings() -> BTreeSet<String> {

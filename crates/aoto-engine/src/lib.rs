@@ -210,6 +210,17 @@ impl Engine {
         self.frame
     }
 
+    /// 次の `render` が書くブロックの先頭の拍。時計がまだないとき (1 度も鳴らしていない、[`locate`](Self::locate) の直後) は
+    /// `None`: 拍は、次の `render` のテンポで、頭から [`position`](Self::position) まで数えた位置になる。
+    ///
+    /// 別のサンプルレートのエンジンで同じ拍から続けるときに読む (音声デバイスを開き直すとき)。確保しない。
+    #[must_use]
+    pub fn beats(&self) -> Option<aoto_core::Beats> {
+        self.timeline
+            .as_ref()
+            .map(|timeline| timeline.beats_at(self.frame))
+    }
+
     /// 再生位置を `frame` に移す。拍は、次の `render` のテンポで頭から数えた位置になる (テンポを変えた履歴は捨てる)。
     /// トラックごとの状態 (フィルターなど) は捨てない。
     pub fn locate(&mut self, frame: SampleFrame) {

@@ -15,7 +15,7 @@ use proptest::strategy::ValueTree;
 use proptest::test_runner::TestRunner;
 
 /// variant の数。足すと [`index`] がコンパイルできなくなるので、そこに腕を足し、ここを増やす。
-const VARIANTS: usize = 6;
+const VARIANTS: usize = 10;
 
 /// どの variant か。「それ以外」の腕を書かない。
 fn index(request: &Request) -> usize {
@@ -26,13 +26,21 @@ fn index(request: &Request) -> usize {
         Request::Open { .. } => 3,
         Request::Save { .. } => 4,
         Request::Batch { .. } => 5,
+        Request::AudioStatus => 6,
+        Request::AudioDevices => 7,
+        Request::AudioSet { .. } => 8,
+        Request::AudioRestart => 9,
     }
 }
 
-/// 依頼の前提 (`show` には、ない)。
+/// 依頼の前提 (`show` と音声の依頼には、ない)。
 fn expected_of(request: &Request) -> Expected {
     match request {
-        Request::Show => Expected::NOTHING,
+        Request::Show
+        | Request::AudioStatus
+        | Request::AudioDevices
+        | Request::AudioSet { .. }
+        | Request::AudioRestart => Expected::NOTHING,
         Request::Dispatch { expected, .. }
         | Request::Batch { expected, .. }
         | Request::New { expected }
@@ -150,4 +158,23 @@ fn the_strategies_generate_every_request_in_every_class() {
         }
     )));
     assert_eq!(Request::Show.class(), RequestClass::Read);
+    // 音声の依頼: 状態と一覧は読むだけ、設定と開き直しはアプリの設定。空の変更も、知らないデバイスも作る。
+    let audio = samples(aoto_ipc::strategies::audio(), 500);
+    for request in &audio {
+        let reads = matches!(request, Request::AudioStatus | Request::AudioDevices);
+        let class = if reads {
+            RequestClass::Read
+        } else {
+            RequestClass::Settings
+        };
+        assert_eq!(request.class(), class, "{request:?}");
+    }
+    assert!(audio
+        .iter()
+        .any(|request| matches!(request, Request::AudioSet { change } if change.is_empty())));
+    assert!(audio.iter().any(|request| matches!(
+        request,
+        Request::AudioSet { change }
+            if change.device == Some(aoto_ipc::DeviceChoice::Id("mock:gone".to_owned()))
+    )));
 }

@@ -179,6 +179,7 @@ dependencies = [
  "aoto-ipc",
  "assert_no_alloc",
  "cpal",
+ "proptest",
  "serde",
  "serde_json",
  "tauri",

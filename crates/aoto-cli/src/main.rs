@@ -13,7 +13,10 @@ use aoto_core::{
     Catalog, ClipRef, Command, Launch, Project, ProjectView, Revision, Runtime, SceneRef, TrackRef,
 };
 use aoto_engine::{render_blocks, Stats};
-use aoto_ipc::{Answer, DocumentId, Expected, Request, Response, Shown};
+use aoto_ipc::{
+    Answer, AudioChange, BufferChoice, DeviceChoice, DocumentId, Expected, RateChoice, Request,
+    Response, Shown,
+};
 use clap::{Parser, Subcommand};
 
 #[cfg(test)]
@@ -116,6 +119,26 @@ enum Action {
         /// コマンドの JSON の配列。省略するか `-` にすると、標準入力から読む
         commands: Option<String>,
     },
+    /// (--live のみ) 音声の状態を JSON で表示する: いまのデバイス・サンプルレート・バッファ・チャンネル数、
+    /// 動いているか ("state": running / stopped / failed と "reason")、間に合わなかった回数 ("xruns")、最近起きたこと ("events")
+    AudioStatus,
+    /// (--live のみ) 出力デバイスの一覧と、それぞれで選べるサンプルレート・バッファの大きさを JSON で表示する
+    AudioDevices,
+    /// (--live のみ) 音声の設定を変える。書いた項目だけが変わる。デバイスが受け付けない組み合わせは、何も変えずに断る
+    /// (動いていた音は、止まらない)。設定はアプリの設定ファイルに残り、プロジェクトにも Undo にも入らない
+    AudioSet {
+        /// 出力デバイス。`default` (システムの既定の出力についていく) か、audio-devices の "id" (そのデバイスに固定する)
+        #[arg(long, value_name = "DEVICE")]
+        device: Option<DeviceChoice>,
+        /// サンプルレート (Hz)。`default` なら、デバイスのいまのレート
+        #[arg(long, value_name = "HZ")]
+        sample_rate: Option<RateChoice>,
+        /// バッファの大きさ (フレーム数)。`default` なら、デバイスの既定
+        #[arg(long, value_name = "FRAMES")]
+        buffer: Option<BufferChoice>,
+    },
+    /// (--live のみ) 音声の流れを、いまの設定で開き直す
+    AudioRestart,
     #[command(flatten)]
     Command(Command),
 }
@@ -165,8 +188,12 @@ enum CliError {
     )]
     NeedsLive,
     #[error(
+        "audio-status / audio-devices / audio-set / audio-restart act on the audio device of the running app: add --live"
+    )]
+    AudioNeedsLive,
+    #[error(
         "--expected-revision and --expected-document go with a command that changes something \
-         (not with show or render, which only read)"
+         (not with show or render, which only read, nor with the audio-* settings, which are not part of a document)"
     )]
     NothingToExpect,
     #[error(
@@ -327,6 +354,9 @@ fn run_with(cli: &Cli, socket: &Path) -> Result<String, CliError> {
     let file = aoto_app::ProjectFile::at(&cli.project);
     let (shown, source) = if cli.live {
         let answer = run_live(socket, &absolute_paths(request)?)?;
+        if let Some(audio) = &answer.audio {
+            return Ok(serde_json::to_string_pretty(audio)?);
+        }
         let shown = Shown {
             view: answer.view,
             document: answer.document,
@@ -379,7 +409,15 @@ fn request(cli: &Cli, input: impl std::io::Read) -> Result<Request, CliError> {
         document: cli.expected_document,
         revision: cli.expected_revision,
     };
-    let reads = matches!(cli.action, Action::Show | Action::Render { .. });
+    let reads = matches!(
+        cli.action,
+        Action::Show
+            | Action::Render { .. }
+            | Action::AudioStatus
+            | Action::AudioDevices
+            | Action::AudioSet { .. }
+            | Action::AudioRestart
+    );
     if expected != Expected::NOTHING && reads {
         return Err(CliError::NothingToExpect);
     }
@@ -409,6 +447,20 @@ fn request(cli: &Cli, input: impl std::io::Read) -> Result<Request, CliError> {
             path: path.clone(),
             expected,
         },
+        Action::AudioStatus => Request::AudioStatus,
+        Action::AudioDevices => Request::AudioDevices,
+        Action::AudioSet {
+            device,
+            sample_rate,
+            buffer,
+        } => Request::AudioSet {
+            change: AudioChange {
+                device: device.clone(),
+                sample_rate: *sample_rate,
+                buffer: *buffer,
+            },
+        },
+        Action::AudioRestart => Request::AudioRestart,
     })
 }
 
@@ -440,6 +492,7 @@ fn run_file(file: &aoto_app::ProjectFile, request: &Request) -> Result<ProjectVi
                 }
             }
             (aoto_app::Error::DocumentNeedsApp, _) => CliError::NeedsLive,
+            (aoto_app::Error::Audio(_), _) => CliError::AudioNeedsLive,
             (error, _) => CliError::OnFile(error),
         })
 }
@@ -468,9 +521,14 @@ fn absolute_paths(request: Request) -> Result<Request, CliError> {
             path: path.as_deref().map(absolute).transpose()?,
             expected,
         },
-        Request::Show | Request::Dispatch { .. } | Request::Batch { .. } | Request::New { .. } => {
-            request
-        }
+        Request::Show
+        | Request::Dispatch { .. }
+        | Request::Batch { .. }
+        | Request::New { .. }
+        | Request::AudioStatus
+        | Request::AudioDevices
+        | Request::AudioSet { .. }
+        | Request::AudioRestart => request,
     })
 }
 
@@ -556,6 +614,7 @@ fn failure_report(error: &CliError) -> (String, u8) {
             | aoto_ipc::Failure::Busy
             | aoto_ipc::Failure::Rejected { .. }
             | aoto_ipc::Failure::Stale { .. }
+            | aoto_ipc::Failure::Audio { .. }
             | aoto_ipc::Failure::ProtocolMismatch { .. } => EXIT_FAILED,
         };
     }
@@ -967,6 +1026,7 @@ mod tests {
                 path: Some(project.clone()),
                 document: DocumentId::named(b"mock"),
                 sequence: 0,
+                audio: None,
             },
         );
         let render = |is_live: bool, out: &Path| {
@@ -1098,6 +1158,7 @@ mod tests {
                 path: None,
                 document: DocumentId::named(b"mock"),
                 sequence: 0,
+                audio: None,
             },
         );
         let on_app = |selection: &[&str]| rendered(&live, &app.socket, selection);

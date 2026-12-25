@@ -1,0 +1,548 @@
+//! 音声デバイスの層。出力デバイスを並べ、流れを開く。それだけ。
+//!
+//! 何を開くか・開けなかったらどうするか・いつ開き直すか・何を知らせるかは、ここでは決めない
+//! (`audio_control` の、デバイスなしで検査できる関数と状態機械が決める)。この層の実装は 2 つ:
+//!
+//! - [`Cpal`]: 本物 (cpal の薄い包み)。
+//! - `mock::Mock`: テスト用。どのテストもこちらを使い、本物のデバイスは開かない。
+//!
+//! 流れが動いているあいだの知らせ (デバイスがいなくなった、設定が無効になった、既定の出力が替わった、
+//! 処理が間に合わなかった) は、[`Backend::open`] に渡した [`Faults`] に数として届く。
+
+use std::sync::Arc;
+
+use aoto_ipc::{AudioDevice, AudioFailure, BufferRange};
+
+use crate::audio::{Fault, Faults, Renderer};
+
+/// 開く流れ。どの項目も、[`Backend::devices`] が返した一覧から決めたもの。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OpenConfig {
+    /// デバイスの `id` ([`AudioDevice::id`])。
+    pub device: String,
+    /// システムの既定の出力として開く。そのデバイスが、開くときにも既定でなければ開かない。
+    pub as_default: bool,
+    pub sample_rate: u32,
+    pub channels: u16,
+    /// バッファの大きさ (フレーム数)。`None` なら、デバイスの既定。
+    pub buffer: Option<u32>,
+}
+
+/// 流れを開けなかった理由。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OpenError {
+    pub failure: AudioFailure,
+    /// 人が読む説明 (デバイスの層の言葉)。
+    pub detail: String,
+}
+
+impl OpenError {
+    pub fn new(failure: AudioFailure, detail: impl Into<String>) -> Self {
+        Self {
+            failure,
+            detail: detail.into(),
+        }
+    }
+}
+
+/// 開いた流れ。捨てると止まり、コールバックに渡した [`Renderer`] も、捨てたスレッドで捨てられる。
+pub trait Stream: Send {
+    /// 実際のバッファの大きさ (フレーム数)。分からなければ `None`。
+    fn buffer_frames(&self) -> Option<u32>;
+}
+
+/// 音声デバイスの層。
+pub trait Backend: Send {
+    /// いまの出力デバイスと、それぞれで選べるもの。呼ぶたびに調べ直す。
+    ///
+    /// # Errors
+    ///
+    /// 一覧を取れないとき (説明の文)。
+    fn devices(&mut self) -> Result<Vec<AudioDevice>, String>;
+
+    /// `config` の流れを開いて、動かす。データのコールバックは `renderer` を、エラーのコールバックは `faults` を呼ぶ。
+    ///
+    /// # Errors
+    ///
+    /// 開けないとき。`renderer` は、ここで (呼んだスレッドで) 捨てられる。
+    fn open(
+        &mut self,
+        config: &OpenConfig,
+        renderer: Renderer,
+        faults: Arc<Faults>,
+    ) -> Result<Box<dyn Stream>, OpenError>;
+}
+
+/// 範囲で言われたサンプルレートから選ぶときの候補。
+const STANDARD_RATES: [u32; 15] = [
+    8_000, 11_025, 16_000, 22_050, 32_000, 44_100, 48_000, 88_200, 96_000, 176_400, 192_000,
+    352_800, 384_000, 705_600, 768_000,
+];
+
+/// デバイスが言う範囲 (`ranges`: 両端を含む) を、選べるサンプルレートの並び (小さい順) にする。
+/// 範囲の端、その中の標準的なレート、いまのレート `current` を並べる。エンジンが扱えないレートは入れない。
+#[must_use]
+pub fn selectable_rates(ranges: &[(u32, u32)], current: u32) -> Vec<u32> {
+    let engine = aoto_core::MIN_SAMPLE_RATE_HZ..=aoto_core::MAX_SAMPLE_RATE_HZ;
+    let supported = |rate: &u32| ranges.iter().any(|(min, max)| (*min..=*max).contains(rate));
+    let mut rates: Vec<u32> = ranges
+        .iter()
+        .flat_map(|(min, max)| [*min, *max])
+        .chain(STANDARD_RATES.into_iter().filter(supported))
+        .chain(Some(current).filter(supported))
+        .filter(|rate| engine.contains(rate))
+        .collect();
+    rates.sort_unstable();
+    rates.dedup();
+    rates
+}
+
+/// 本物のデバイス (cpal)。
+pub struct Cpal {
+    host: cpal::Host,
+}
+
+impl Default for Cpal {
+    fn default() -> Self {
+        Self {
+            host: cpal::default_host(),
+        }
+    }
+}
+
+/// cpal のエラーの種類を、知らせの種類にする。音声デバイスのスレッドから呼ばれる: 確保しない。
+#[must_use]
+pub fn fault_of(kind: cpal::ErrorKind) -> Fault {
+    use cpal::ErrorKind;
+    match kind {
+        ErrorKind::Xrun => Fault::Xrun,
+        ErrorKind::DeviceNotAvailable => Fault::DeviceLost,
+        ErrorKind::StreamInvalidated => Fault::ConfigChanged,
+        ErrorKind::DeviceChanged => Fault::DefaultChanged,
+        _ => Fault::Other,
+    }
+}
+
+/// cpal のエラーを、開けなかった理由にする。
+fn open_error(error: &cpal::Error) -> OpenError {
+    use cpal::ErrorKind;
+    let failure = match error.kind() {
+        ErrorKind::DeviceNotAvailable | ErrorKind::HostUnavailable => AudioFailure::DeviceLost,
+        ErrorKind::UnsupportedConfig | ErrorKind::UnsupportedOperation => AudioFailure::Unsupported,
+        _ => AudioFailure::OpenFailed,
+    };
+    OpenError::new(failure, error.to_string())
+}
+
+impl Cpal {
+    /// デバイス 1 つを、選べるものつきで書く。32-bit float で出せないデバイスは `None`。
+    fn describe(device: &cpal::Device, default: Option<&cpal::DeviceId>) -> Option<AudioDevice> {
+        use cpal::traits::DeviceTrait;
+        let id = device.id().ok()?;
+        let current = device.default_output_config().ok()?;
+        let ranges: Vec<(u32, u32)> = device
+            .supported_output_configs()
+            .ok()?
+            .filter(|range| {
+                range.sample_format() == cpal::SampleFormat::F32
+                    && range.channels() == current.channels()
+            })
+            .map(|range| (range.min_sample_rate(), range.max_sample_rate()))
+            .collect();
+        let sample_rates = selectable_rates(&ranges, current.sample_rate());
+        if sample_rates.is_empty() {
+            return None;
+        }
+        let buffer_frames = match *current.buffer_size() {
+            cpal::SupportedBufferSize::Range { min, max } => Some(BufferRange { min, max }),
+            cpal::SupportedBufferSize::Unknown => None,
+        };
+        let name = device.description().map_or_else(
+            |_| id.to_string(),
+            |description| description.name().to_owned(),
+        );
+        Some(AudioDevice {
+            is_default: default == Some(&id),
+            id: id.to_string(),
+            name,
+            channels: current.channels(),
+            sample_rate: current.sample_rate(),
+            sample_rates,
+            buffer_frames,
+        })
+    }
+}
+
+impl Backend for Cpal {
+    fn devices(&mut self) -> Result<Vec<AudioDevice>, String> {
+        use cpal::traits::{DeviceTrait, HostTrait};
+        let default = self
+            .host
+            .default_output_device()
+            .and_then(|device| device.id().ok());
+        let devices = self
+            .host
+            .output_devices()
+            .map_err(|error| error.to_string())?;
+        Ok(devices
+            .filter_map(|device| Self::describe(&device, default.as_ref()))
+            .collect())
+    }
+
+    fn open(
+        &mut self,
+        config: &OpenConfig,
+        mut renderer: Renderer,
+        faults: Arc<Faults>,
+    ) -> Result<Box<dyn Stream>, OpenError> {
+        use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
+        let gone = || OpenError::new(AudioFailure::DeviceLost, "the device is not there");
+        let device = if config.as_default {
+            // 既定の出力として開いた流れは、既定が替わったことを知らせてくる。
+            let device = self.host.default_output_device().ok_or_else(gone)?;
+            let id = device.id().map_err(|error| open_error(&error))?;
+            if id.to_string() != config.device {
+                return Err(gone());
+            }
+            device
+        } else {
+            let id: cpal::DeviceId = config.device.parse().map_err(|_| gone())?;
+            self.host.device_by_id(&id).ok_or_else(gone)?
+        };
+        let stream_config = cpal::StreamConfig {
+            channels: config.channels,
+            sample_rate: config.sample_rate,
+            buffer_size: config
+                .buffer
+                .map_or(cpal::BufferSize::Default, cpal::BufferSize::Fixed),
+        };
+        let stream = device
+            .build_output_stream(
+                stream_config,
+                move |data: &mut [f32], _: &cpal::OutputCallbackInfo| renderer.fill(data),
+                move |error: cpal::Error| faults.record(fault_of(error.kind())),
+                None,
+            )
+            .map_err(|error| open_error(&error))?;
+        stream.play().map_err(|error| open_error(&error))?;
+        Ok(Box::new(CpalStream(stream)))
+    }
+}
+
+/// cpal の流れ。捨てると止まる。
+struct CpalStream(cpal::Stream);
+
+impl Stream for CpalStream {
+    fn buffer_frames(&self) -> Option<u32> {
+        use cpal::traits::StreamTrait;
+        self.0.buffer_size().ok()
+    }
+}
+
+/// テスト用のデバイスの層。決まったとおりに動き、音は出さない。
+///
+/// 流れのコールバックは、テストが [`Mock::pump`] で呼ぶ。デバイスを抜く・既定を替える・レートを外から変える・
+/// 処理が間に合わなかったことにする、は、本物の層と同じ口 ([`Faults::record`]) で届く。
+#[cfg(test)]
+pub mod mock {
+    use std::sync::{Arc, Mutex, MutexGuard};
+    use std::thread::ThreadId;
+
+    use super::{AudioDevice, AudioFailure, Backend, BufferRange, OpenConfig, OpenError, Stream};
+    use crate::audio::{Fault, Faults, Renderer};
+
+    /// 動いている流れ。
+    struct Running {
+        /// 何番めに開いた流れか (1 から)。
+        number: usize,
+        config: OpenConfig,
+        renderer: Renderer,
+        faults: Arc<Faults>,
+    }
+
+    #[derive(Default)]
+    struct State {
+        devices: Vec<AudioDevice>,
+        running: Option<Running>,
+        /// これまでに開いた流れの数。
+        opened: usize,
+        /// これまでに閉じた流れの番号と、閉じたスレッド。
+        closed: Vec<(usize, ThreadId)>,
+        /// 流れが動いているのに、もう 1 つ開こうとした回数 (0 のはず)。
+        overlaps: usize,
+        /// 次からの `open` を、この数だけ失敗させる。
+        failing_opens: usize,
+        /// `devices` を失敗させるか。
+        listing_fails: bool,
+        /// 開こうとした設定 (失敗したものも)。
+        attempts: Vec<OpenConfig>,
+        /// 一覧を調べた回数。
+        listings: usize,
+    }
+
+    /// テスト用のデバイスの層。写し ([`Clone`]) は同じ中身を指すので、片方を制御側に渡し、もう片方でテストが動かす。
+    #[derive(Clone, Default)]
+    pub struct Mock {
+        state: Arc<Mutex<State>>,
+    }
+
+    /// 44.1 / 48 / 96 kHz、64〜2048 フレーム、2 チャンネルのデバイス。いまのレートは 48 kHz。
+    pub fn device(id: &str) -> AudioDevice {
+        AudioDevice {
+            id: id.to_owned(),
+            name: id.to_uppercase(),
+            is_default: false,
+            channels: 2,
+            sample_rate: 48_000,
+            sample_rates: vec![44_100, 48_000, 96_000],
+            buffer_frames: Some(BufferRange { min: 64, max: 2048 }),
+        }
+    }
+
+    impl Mock {
+        /// `devices` がつながっている状態。先頭が、システムの既定の出力。
+        pub fn with(devices: Vec<AudioDevice>) -> Self {
+            let mock = Self::default();
+            {
+                let mut state = mock.state();
+                state.devices = devices;
+                if let Some(first) = state.devices.first_mut() {
+                    first.is_default = true;
+                }
+            }
+            mock
+        }
+
+        fn state(&self) -> MutexGuard<'_, State> {
+            self.state.lock().expect("lock")
+        }
+
+        /// デバイスをつなぐ。
+        pub fn plug(&self, device: AudioDevice) {
+            self.state().devices.push(device);
+        }
+
+        /// デバイスを抜く。その流れが動いていれば、いなくなったことが届く。既定だったら、残りの先頭が既定になる
+        /// (既定についていく流れには、既定が替わったことではなく、いなくなったことが届く)。
+        pub fn unplug(&self, id: &str) {
+            let mut state = self.state();
+            let was_default = state
+                .devices
+                .iter()
+                .any(|device| device.id == id && device.is_default);
+            state.devices.retain(|device| device.id != id);
+            if was_default {
+                if let Some(first) = state.devices.first_mut() {
+                    first.is_default = true;
+                }
+            }
+            if let Some(running) = &state.running {
+                if running.config.device == id {
+                    running.faults.record(Fault::DeviceLost);
+                }
+            }
+        }
+
+        /// システムの既定の出力を替える。既定についていく流れには、替わったことが届く。
+        pub fn set_default(&self, id: &str) {
+            let mut state = self.state();
+            if !state.devices.iter().any(|device| device.id == id) {
+                return;
+            }
+            for device in &mut state.devices {
+                device.is_default = device.id == id;
+            }
+            if let Some(running) = &state.running {
+                if running.config.as_default && running.config.device != id {
+                    running.faults.record(Fault::DefaultChanged);
+                }
+            }
+        }
+
+        /// デバイスのサンプルレートを、外から変える。その流れが動いていれば、設定が無効になったことが届く。
+        pub fn set_rate(&self, id: &str, sample_rate: u32) {
+            let mut state = self.state();
+            let mut changed = false;
+            for device in &mut state.devices {
+                // デバイスが受け付けないレートには、ならない。
+                if device.id == id
+                    && device.sample_rate != sample_rate
+                    && device.sample_rates.contains(&sample_rate)
+                {
+                    device.sample_rate = sample_rate;
+                    changed = true;
+                }
+            }
+            if let Some(running) = &state.running {
+                if changed && running.config.device == id {
+                    running.faults.record(Fault::ConfigChanged);
+                }
+            }
+        }
+
+        /// 動いている流れで、処理が間に合わなかったことにする。
+        pub fn xrun(&self) {
+            if let Some(running) = &self.state().running {
+                running.faults.record(Fault::Xrun);
+            }
+        }
+
+        /// 次からの `open` を、`count` 回失敗させる。
+        pub fn fail_opens(&self, count: usize) {
+            self.state().failing_opens = count;
+        }
+
+        /// デバイスの一覧を取れなくする・取れるようにする。
+        pub fn fail_listing(&self, fails: bool) {
+            self.state().listing_fails = fails;
+        }
+
+        /// 動いている流れのコールバックを 1 度呼ぶ (`frames` フレーム)。返すのは、書かれた音 (デバイスのチャンネル数で
+        /// interleaved)。流れが動いていなければ `None`。コールバックの中身は、確保も解放もしない。
+        pub fn pump(&self, frames: usize) -> Option<Vec<f32>> {
+            let mut state = self.state();
+            let running = state.running.as_mut()?;
+            let mut data = vec![1.0f32; frames * usize::from(running.config.channels)];
+            assert_no_alloc::assert_no_alloc(|| running.renderer.fill(&mut data));
+            Some(data)
+        }
+
+        /// 動いている流れが、次のコールバックで鳴らす計画。
+        pub fn latest(&self) -> Option<aoto_engine::plan::RenderPlan> {
+            let mut state = self.state();
+            state.running.as_mut()?.renderer.latest().cloned()
+        }
+
+        /// 動いている流れの設定。
+        pub fn running(&self) -> Option<OpenConfig> {
+            self.state()
+                .running
+                .as_ref()
+                .map(|running| running.config.clone())
+        }
+
+        /// いまの一覧 (テストが、状態と突き合わせる)。
+        pub fn listed(&self) -> Vec<AudioDevice> {
+            self.state().devices.clone()
+        }
+
+        /// これまでに開いた流れの数。
+        pub fn opened(&self) -> usize {
+            self.state().opened
+        }
+
+        /// これまでに閉じた流れの番号と、閉じたスレッド。
+        pub fn closed(&self) -> Vec<(usize, ThreadId)> {
+            self.state().closed.clone()
+        }
+
+        /// 流れが動いているのに、もう 1 つ開こうとした回数。
+        pub fn overlaps(&self) -> usize {
+            self.state().overlaps
+        }
+
+        /// 開こうとした設定 (失敗したものも)。
+        pub fn attempts(&self) -> Vec<OpenConfig> {
+            self.state().attempts.clone()
+        }
+
+        /// 一覧を調べた回数 (開き直しは、1 度につき 1 回調べる)。
+        pub fn listings(&self) -> usize {
+            self.state().listings
+        }
+    }
+
+    /// 開いた流れの取っ手。捨てると、その流れが止まる。
+    struct Handle {
+        state: Arc<Mutex<State>>,
+        number: usize,
+        buffer: Option<u32>,
+    }
+
+    impl Stream for Handle {
+        fn buffer_frames(&self) -> Option<u32> {
+            self.buffer
+        }
+    }
+
+    impl Drop for Handle {
+        fn drop(&mut self) {
+            let running = {
+                let mut state = self.state.lock().expect("lock");
+                let running = state
+                    .running
+                    .take_if(|running| running.number == self.number);
+                state
+                    .closed
+                    .push((self.number, std::thread::current().id()));
+                running
+            };
+            // コールバックの中身 (受け渡しの受け口とエンジン) は、流れを捨てたスレッドで捨てる。
+            drop(running);
+        }
+    }
+
+    impl Backend for Mock {
+        fn devices(&mut self) -> Result<Vec<AudioDevice>, String> {
+            let mut state = self.state();
+            state.listings += 1;
+            if state.listing_fails {
+                return Err("the mock cannot list devices".to_owned());
+            }
+            Ok(state.devices.clone())
+        }
+
+        fn open(
+            &mut self,
+            config: &OpenConfig,
+            renderer: Renderer,
+            faults: Arc<Faults>,
+        ) -> Result<Box<dyn Stream>, OpenError> {
+            let mut state = self.state();
+            state.attempts.push(config.clone());
+            if state.running.is_some() {
+                state.overlaps += 1;
+            }
+            if state.failing_opens > 0 {
+                state.failing_opens -= 1;
+                return Err(OpenError::new(AudioFailure::OpenFailed, "the mock is busy"));
+            }
+            let Some(device) = state
+                .devices
+                .iter_mut()
+                .find(|device| device.id == config.device)
+            else {
+                return Err(OpenError::new(AudioFailure::DeviceLost, "no such device"));
+            };
+            if config.as_default && !device.is_default {
+                return Err(OpenError::new(AudioFailure::DeviceLost, "not the default"));
+            }
+            let buffer_fits = config.buffer.is_none_or(|frames| {
+                device
+                    .buffer_frames
+                    .is_some_and(|range| (range.min..=range.max).contains(&frames))
+            });
+            if !device.sample_rates.contains(&config.sample_rate)
+                || config.channels != device.channels
+                || !buffer_fits
+            {
+                return Err(OpenError::new(AudioFailure::Unsupported, "unsupported"));
+            }
+            // 開くと、デバイスのレートが替わる (本物と同じ。自分の流れには、無効になった知らせは来ない)。
+            device.sample_rate = config.sample_rate;
+            state.opened += 1;
+            let number = state.opened;
+            state.running = Some(Running {
+                number,
+                config: config.clone(),
+                renderer,
+                faults,
+            });
+            Ok(Box::new(Handle {
+                state: Arc::clone(&self.state),
+                number,
+                buffer: config.buffer.or(Some(512)),
+            }))
+        }
+    }
+}

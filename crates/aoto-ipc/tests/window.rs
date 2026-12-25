@@ -40,7 +40,7 @@ const WINDOW_ONLY: &[&str] = &[
 ];
 
 /// ソケットを渡る型の根 (`tests/protocol.rs` の `WIRE_ROOTS` と同じ)。
-const WIRE_ROOTS: [&str; 2] = ["Request", "ProjectView"];
+const WIRE_ROOTS: [&str; 3] = ["Request", "ProjectView", "AudioReport"];
 
 fn bindings_dir() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../apps/desktop/src/bindings")
@@ -123,6 +123,7 @@ fn index(failure: &Failure) -> usize {
         Failure::ProtocolMismatch { .. } => 6,
         Failure::AlreadyDone { .. } => 7,
         Failure::OutcomeUnknown { .. } => 8,
+        Failure::Audio { .. } => 9,
     }
 }
 
@@ -147,6 +148,10 @@ fn failures() -> Vec<Failure> {
             sequence: None,
         },
         Failure::OutcomeUnknown { message: message() },
+        Failure::Audio {
+            reason: aoto_ipc::AudioRefusalReason::UnknownDevice,
+            message: message(),
+        },
     ]
 }
 
@@ -155,7 +160,7 @@ fn failures() -> Vec<Failure> {
 fn a_refusal_names_its_kind_like_the_failure_it_came_from() {
     let failures = failures();
     let kinds: Vec<usize> = failures.iter().map(index).collect();
-    assert_eq!(kinds, (0..=8).collect::<Vec<_>>());
+    assert_eq!(kinds, (0..=9).collect::<Vec<_>>());
     for failure in &failures {
         let json = serde_json::to_value(failure).expect("json");
         let refusal = serde_json::to_value(Refusal::from(failure)).expect("json");
@@ -177,6 +182,7 @@ fn the_sequence_number_reaches_the_window_as_exact_decimal_text() {
         runtime: Session::default().runtime().clone(),
         path: None,
         dirty: false,
+        audio: None,
     };
     for sequence in [0, 1, 9_007_199_254_740_992, 9_007_199_254_740_993, u64::MAX] {
         let json = serde_json::to_value(view(sequence)).expect("json");
