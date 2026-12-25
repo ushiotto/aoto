@@ -257,6 +257,26 @@ const REMOVALS: [(&str, &str); 4] = [
 /// ディスクから名前を外す、std と rustix の呼び方。
 const REMOVING_CALLS: [&str; 4] = ["remove_file", "remove_dir", "unlinkat", "fs::unlink"];
 
+/// ファイルの名前を付け替えてよいコードと、その理由。何を・どこへ付け替えてよいかを決めるのは、`moves.rs` だけ。
+const RENAMES: [(&str, &str); 4] = [
+    ("crates/aoto-file/src/dir.rs", "いちばん下の操作"),
+    (
+        "crates/aoto-file/src/files.rs",
+        "操作の口 (Files) と、本物のディスク",
+    ),
+    (
+        "crates/aoto-file/src/moves.rs",
+        "付け替える前とあとに、動かしたものが、思ったとおりのファイルかを確かめる",
+    ),
+    (
+        "apps/desktop/src-tauri/src/preferences.rs",
+        "自分の設定ファイル",
+    ),
+];
+
+/// ファイルの名前を付け替える、std・rustix・`Files` の呼び方。
+const RENAMING_CALLS: [&str; 4] = ["fs::rename", "renameat", ".rename(", ".relocate("];
+
 /// テストのモジュールの宣言 `line` の名前と、中身がこのファイルにあるか (`mod … {`)。
 fn module(line: &str) -> Option<(&str, bool)> {
     let rest = line.strip_prefix("mod ")?;
@@ -297,9 +317,8 @@ fn sources(dir: &std::path::Path, found: &mut Vec<PathBuf>) {
     }
 }
 
-/// 音声のファイルを消すかどうかを決める場所は、1 つだけ。
-#[test]
-fn only_the_removal_module_takes_names_off_the_disk() {
+/// 出荷するコードのうち、`calls` のどれかを呼んでいるファイルと、`allowed` のほかで呼んでいる行。
+fn callers(calls: &[&str], allowed: &[(&str, &str)]) -> (BTreeSet<String>, Vec<String>) {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let mut files = Vec::new();
     for entry in std::fs::read_dir(root.join("crates"))
@@ -328,15 +347,22 @@ fn only_the_removal_module_takes_names_off_the_disk() {
             .into_owned();
         let text = std::fs::read_to_string(&file).expect("read");
         for (line, source) in shipped_lines(&text) {
-            if !REMOVING_CALLS.iter().any(|call| source.contains(call)) {
+            if !calls.iter().any(|call| source.contains(call)) {
                 continue;
             }
             seen.insert(name.clone());
-            if REMOVALS.iter().all(|(allowed, _)| *allowed != name) {
+            if allowed.iter().all(|(allowed, _)| *allowed != name) {
                 elsewhere.push(format!("{name}:{line}: {}", source.trim()));
             }
         }
     }
+    (seen, elsewhere)
+}
+
+/// 音声のファイルを消すかどうかを決める場所は、1 つだけ。
+#[test]
+fn only_the_removal_module_takes_names_off_the_disk() {
+    let (seen, elsewhere) = callers(&REMOVING_CALLS, &REMOVALS);
     assert!(
         elsewhere.is_empty(),
         "ファイルを直に消しています:\n{}\n\
@@ -346,4 +372,23 @@ fn only_the_removal_module_takes_names_off_the_disk() {
     );
     // 検査が何も見なくなっていないこと。
     assert!(seen.contains("crates/aoto-file/src/dir.rs"), "{seen:?}");
+}
+
+/// 名前を付け替えるときに、動かしたものが思ったとおりのファイルかを確かめる場所は、1 つだけ。
+#[test]
+fn only_the_moves_module_renames_files() {
+    let (seen, elsewhere) = callers(&RENAMING_CALLS, &RENAMES);
+    assert!(
+        elsewhere.is_empty(),
+        "ファイルの名前を直に付け替えています:\n{}\n\
+         名前は、確かめてから付け替えるまでのあいだに、ほかの誰かのファイルに替わりえます。直に付け替えると、それを正式な \
+         名前にしたり、別の版を消したりします。crates/aoto-file/src/moves.rs の関数 (promote / swap / set_aside / relocate) を \
+         呼ぶか、そこに、前とあとを確かめる関数を足してください。",
+        elsewhere.join("\n")
+    );
+    let expected: BTreeSet<String> = RENAMES.iter().map(|(file, _)| (*file).to_owned()).collect();
+    assert_eq!(
+        seen, expected,
+        "RENAMES に、もう付け替えていないファイルがあります"
+    );
 }

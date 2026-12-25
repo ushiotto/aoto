@@ -22,7 +22,12 @@ use assert_no_alloc::{assert_no_alloc, AllocDisabler};
 use super::audio_control::Controller;
 use super::audio_devices::mock::{device, Mock};
 use super::preferences::Preferences;
-use super::{answer, audio, handle, AppState, MeterFeed};
+use super::{answer, audio, AppState, MeterFeed};
+
+/// CLI からの依頼。
+pub(super) fn handle(state: &AppState, request: &Request) -> Result<View, aoto_app::Error> {
+    super::handle(state, request, super::jobs::From::Cli)
+}
 
 #[global_allocator]
 static ALLOCATOR: AllocDisabler = AllocDisabler;
@@ -38,7 +43,7 @@ fn state_with(devices: Vec<aoto_ipc::AudioDevice>) -> (AppState, Mock) {
 }
 
 /// 48 kHz・2 チャンネルのデバイスで動いている状態。
-fn state() -> (AppState, Mock) {
+pub(super) fn state() -> (AppState, Mock) {
     state_with(vec![device("mock:a")])
 }
 
@@ -81,7 +86,7 @@ fn an_app_that_has_no_place_for_the_recovery_folder_says_so_in_every_answer() {
     assert_eq!(edited.protection, off);
 }
 
-fn dispatch(command: Command) -> Request {
+pub(super) fn dispatch(command: Command) -> Request {
     Request::Dispatch {
         command,
         expected: Expected::NOTHING,

@@ -134,6 +134,13 @@ fn arguments(request: &Request) -> Vec<String> {
             let words = words.chain([asset.as_str(), &*path]);
             with(expected, &None, words.map(str::to_owned).collect())
         }
+        Request::JobStatus { job } => words(&["job-status", &job.to_string()]),
+        Request::JobCancel { job } => {
+            let job = job.map(|job| job.to_string());
+            std::iter::once("job-cancel".to_owned())
+                .chain(job)
+                .collect()
+        }
         Request::AssetVerify => words(&["asset-verify"]),
         Request::AssetUnused => words(&["asset-unused"]),
         Request::AssetPurge { expected } => with(expected, &None, words(&["asset-purge"])),
@@ -475,6 +482,15 @@ fn recovering_app(recovery: &Path) -> App {
     app
 }
 
+/// 仕事を、進めるスレッドに渡す。
+struct Channel(std::sync::mpsc::Sender<aoto_app::Work>);
+
+impl aoto_app::Worker for Channel {
+    fn start(&mut self, work: aoto_app::Work) -> Result<(), String> {
+        self.0.send(work).map_err(|error| error.to_string())
+    }
+}
+
 impl LiveApp {
     fn start(socket: PathBuf) -> Self {
         let app = App::with_sound(Session::default(), FakeAudio::default());
@@ -488,6 +504,26 @@ impl LiveApp {
     }
 
     fn serving(socket: PathBuf, app: App) -> Self {
+        // 仕事を進めるスレッド (アプリ本体と同じ形)。比べる相手 (`direct`) は、依頼の中で続けて行う:
+        // 書き出すものもディスクも同じなら、仕事にしたことは、CLI からは見えない。
+        let (jobs, works) = std::sync::mpsc::channel();
+        let live = Self::with_works(socket, app.with_worker(Channel(jobs)));
+        std::thread::spawn({
+            let app = Arc::downgrade(&live.app);
+            move || {
+                for work in works {
+                    let work: aoto_app::Work = work;
+                    let finished = work.run();
+                    let Some(app) = app.upgrade() else { return };
+                    let _ = app.lock().expect("lock").execute(finished);
+                }
+            }
+        });
+        live
+    }
+
+    /// 仕事を進めるのは、呼び出し側 (止めておけば、仕事はいつまでも途中)。
+    fn with_works(socket: PathBuf, app: App) -> Self {
         let app = Arc::new(Mutex::new(app));
         let server = aoto_ipc::serve(&socket, {
             let app = Arc::clone(&app);
@@ -618,6 +654,8 @@ impl Side {
                 expected: *expected,
             },
             Request::Show
+            | Request::JobStatus { .. }
+            | Request::JobCancel { .. }
             | Request::AssetVerify
             | Request::AssetUnused
             | Request::AssetPurge { .. }
@@ -740,6 +778,9 @@ fn saved_part(output: &str) -> serde_json::Value {
         "recovery_bytes",
         "protection",
         "recovered",
+        "path",
+        "dirty",
+        "job",
     ] {
         json[key].take();
     }
@@ -906,6 +947,8 @@ impl Rig {
     /// 依頼を 1 つ、3 通りに実行して比べる。返すのは、起動中のアプリで通ったかどうか。
     /// 依頼が「いまの文書」を前提にしていたら、それぞれの側の、いまの文書の名前にして実行する。
     fn step(&mut self, request: &Request) -> Result<bool, TestCaseError> {
+        let _alone =
+            matches!(request, Request::AssetPurge { .. }).then(super::tests::not_while_purging);
         let live_document = self.live.app().document().id();
         let on_live = aim(&self.live_side.resolve(request), live_document);
         let arguments = arguments(&on_live);
@@ -943,18 +986,7 @@ impl Rig {
                 Ok(serde_json::to_string_pretty(&answer.audio).expect("json"))
             }
             Response::Ok(answer) => {
-                let answer = *answer;
-                let shown = Shown {
-                    view: answer.view,
-                    document: answer.document,
-                    sequence: Some(answer.sequence),
-                    playhead: answer.playhead,
-                    recovery: answer.recovery,
-                    recovery_bytes: answer.recovery_bytes,
-                    protection: Some(answer.protection),
-                    recovered: answer.recovered,
-                    files: *answer.files,
-                };
+                let shown = Shown::from(*answer);
                 let output = serde_json::to_string_pretty(&shown).expect("json");
                 Ok(neutral(&self.direct_side, &output, direct_document))
             }
@@ -1070,13 +1102,17 @@ impl Rig {
             // 音声の依頼は、上で確かめた。
             RequestClass::Read | RequestClass::Settings if is_audio => {}
             // どれが使われていないかは、起動中のアプリの、保存していない作業を見ないと決まらない。
-            RequestClass::Read if *request == Request::AssetUnused => {
+            RequestClass::Read | RequestClass::Check
+                if matches!(request, Request::AssetUnused | Request::JobStatus { .. }) =>
+            {
                 let error = from_file
                     .as_ref()
                     .expect_err("ファイルに対して実行できてしまいました");
                 prop_assert!(error.contains("--live"), "{:?}: {}", arguments, error);
             }
-            RequestClass::Read | RequestClass::Command(CommandClass::Edit) => {
+            RequestClass::Read
+            | RequestClass::Check
+            | RequestClass::Command(CommandClass::Edit) => {
                 prop_assert_eq!(
                     from_file
                         .as_deref()
@@ -1140,6 +1176,8 @@ impl Rig {
             | Request::AssetImport { .. }
             | Request::AssetLocate { .. }
             | Request::AssetCollect { .. }
+            | Request::JobStatus { .. }
+            | Request::JobCancel { .. }
             | Request::AssetVerify
             | Request::AssetUnused
             | Request::AssetPurge { .. }
@@ -1186,6 +1224,8 @@ fn variant(request: &Request) -> String {
         Request::AssetImport { .. } => "asset-import".to_owned(),
         Request::AssetLocate { replace: false, .. } => "asset-locate".to_owned(),
         Request::AssetLocate { replace: true, .. } => "asset-locate --replace".to_owned(),
+        Request::JobStatus { .. } => "job-status".to_owned(),
+        Request::JobCancel { .. } => "job-cancel".to_owned(),
         Request::AssetVerify => "asset-verify".to_owned(),
         Request::AssetUnused => "asset-unused".to_owned(),
         Request::AssetPurge { .. } => "asset-purge".to_owned(),
@@ -1330,6 +1370,9 @@ fn table() -> Vec<(Request, bool)> {
         (locate(2, HAT, true), false),
         (Request::AssetVerify, true),
         (Request::AssetUnused, true),
+        // 仕事は、始めたコマンドが終わりまで待つ。だから、次のコマンドのときには、進んでいるものはない。
+        (Request::JobCancel { job: None }, false),
+        (Request::JobStatus { job: some_job() }, false),
         ok(Command::AssetRemove { asset: 1.into() }),
         no(Command::AssetRemove { asset: 1.into() }),
         ok(Command::AssetAdd {
@@ -1717,6 +1760,10 @@ fn table() -> Vec<(Request, bool)> {
     ]
 }
 
+fn some_job() -> aoto_ipc::JobId {
+    "0000000000000001.0".parse().expect("a job id")
+}
+
 fn quit(discard: bool) -> Request {
     Request::Quit {
         discard,
@@ -1784,6 +1831,8 @@ fn new() -> Request {
 fn expecting(mut request: Request, expected: Expected) -> Request {
     match &mut request {
         Request::Show
+        | Request::JobStatus { .. }
+        | Request::JobCancel { .. }
         | Request::AssetVerify
         | Request::AssetUnused
         | Request::AudioStatus
@@ -1852,6 +1901,8 @@ fn every_variant_runs_at_least_once_from_the_cli_with_the_same_bytes_on_disk() {
         .get_subcommands()
         .map(|sub| sub.get_name().to_owned())
         .filter(|name| name != "render")
+        // 通るのは仕事が進んでいるあいだだけ: `a_job_can_be_seen_and_cancelled_from_another_command`。
+        .filter(|name| !name.starts_with("job-"))
         .chain(["save <path>", "quit --discard", "asset-locate --replace"].map(str::to_owned))
         .collect();
     let missing: Vec<&String> = every.difference(&passed).collect();
@@ -2285,6 +2336,8 @@ fn the_help_states_the_exit_codes_and_what_a_file_document_id_identifies() {
         "save --overwrite sha256:<found の sha256>:<found の bytes>",
         "recover --force",
         "7  実行されたが、ディスクへの書き出しを確かめられなかった (\"kind\":\"not_durable\")",
+        "8  (--live) 仕事をやめた (\"kind\":\"cancelled\")",
+        "9  (--live) 別の仕事が進んでいるので、始めなかった (\"kind\":\"job_running\")",
         "同じコマンドをもう 1 度実行しない",
         "名前が表すのは、ファイルの場所だけ",
     ] {
@@ -2539,4 +2592,64 @@ fn workspace_files(workspace: &Workspace) -> Files {
         })
         .map(|path| (path.clone(), std::fs::read(&path).expect("read")))
         .collect()
+}
+
+/// 仕事が進んでいるあいだ、ほかのコマンドは答えを得られる。様子を見て、やめられる。始めたコマンドは終わりまで待ち、
+/// 始めたコマンドと `job-status` は、同じ結果と同じ終了コードになる。
+#[test]
+fn a_job_can_be_seen_and_cancelled_from_another_command() {
+    let workspace = Workspace::new();
+    let sound = workspace.dir.join(KICK);
+    std::fs::write(&sound, wav(100)).expect("wav");
+    let (jobs, works) = std::sync::mpsc::channel();
+    let app = App::with_recovery(Session::default(), &workspace.dir.join("recovery"), |_| {});
+    let app = app.with_worker(Channel(jobs));
+    let live = LiveApp::with_works(workspace.dir.join("app.sock"), app);
+    let socket = live.socket.clone();
+    let run = move |arguments: &[&str]| {
+        run_with(&cli(&["--live"], &words(arguments)), &socket)
+            .map(|output| serde_json::from_str::<serde_json::Value>(&output).expect("json"))
+            .map_err(|error| super::failure_report(&error).1)
+    };
+    let import = ["asset-import", &*sound.to_string_lossy()].map(str::to_owned);
+    let start = || {
+        let (run, import) = (run.clone(), import.clone());
+        let waiting = std::thread::spawn(move || run(&import.each_ref().map(String::as_str)));
+        let work: aoto_app::Work = works
+            .recv_timeout(std::time::Duration::from_secs(20))
+            .expect("the import starts a job");
+        (waiting, work)
+    };
+
+    // やめる。
+    let (waiting, work) = start();
+    let job = work.job().to_string();
+    assert_eq!(run(&["show"]).expect("show")["job"]["id"], job.as_str());
+    let now = run(&["job-status", &job]).expect("status");
+    assert_eq!(now["job"]["kind"], "import");
+    assert_eq!(now["job"]["state"], "running");
+    assert_eq!(run(&["asset-verify"]), Err(super::EXIT_JOB_RUNNING));
+    run(&["track-add", "T"]).expect("an edit during the job");
+    let other = some_job().to_string();
+    assert_eq!(run(&["job-cancel", &other]), Err(super::EXIT_FAILED));
+    let now = run(&["job-cancel"]).expect("cancel");
+    assert_eq!(now["job"]["state"], "cancelling");
+    assert!(!waiting.is_finished(), "終わる前に答えが返りました");
+    let _ = live.app().execute(work.run());
+    assert_eq!(waiting.join().expect("join"), Err(super::EXIT_CANCELLED));
+    assert_eq!(run(&["job-status", &job]), Err(super::EXIT_CANCELLED));
+    let shown = run(&["show"]).expect("show");
+    assert!(shown["job"].is_null(), "{shown}");
+    assert!(shown["assets"].is_null(), "{shown}");
+
+    // 終わりまで進める。
+    let (waiting, work) = start();
+    let job = work.job().to_string();
+    live.app().execute(work.run()).expect("import");
+    let imported = waiting.join().expect("join").expect("import");
+    assert!(imported["job"].is_null(), "{imported}");
+    assert_eq!(imported["assets"].as_array().map(Vec::len), Some(1));
+    let shown = run(&["job-status", &job]).expect("status");
+    assert_eq!(shown["assets"], imported["assets"]);
+    assert_eq!(shown["revision"], imported["revision"]);
 }

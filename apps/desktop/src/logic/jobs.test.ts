@@ -1,0 +1,109 @@
+// 仕事の結果を待つところと、下の帯に出す文。
+import { expect, test, vi } from "vitest";
+import { view } from "../test/fixtures";
+import type { Job, JobEnd, Refusal, Request } from "../types";
+import { ASK_MS, cancelJobRequest, createJobs, jobText } from "./jobs";
+import type { Delivery } from "./outbox";
+import type { Outcome } from "./refusal";
+
+const JOB = "00000000000000a1.7";
+const SAVE: Request = { op: "save", path: "/tmp/b.aoto" };
+const CANCELLED: Refusal = { kind: "cancelled", message: "cancelled" };
+const job = (change: Partial<Job> = {}): Job => ({
+  id: JOB,
+  kind: "import",
+  state: "running",
+  done_bytes: 0,
+  ...change,
+});
+const delivered = (outcome: Outcome): Delivery => ({ sent: true, request: SAVE, outcome, dropped: 0 });
+const started = delivered({ ok: true, view: view({ started: JOB, job: job() }) });
+const ended = (change: Partial<JobEnd>): JobEnd => ({ id: JOB, request: SAVE, ...change });
+
+/** 時計を手で進めるアプリ役。 */
+function bench() {
+  const timers = new Set<() => void>();
+  const execute = vi.fn<(request: Request) => Promise<Outcome>>();
+  const jobs = createJobs({
+    execute,
+    after: (ms, run) => {
+      expect(ms).toBe(ASK_MS);
+      timers.add(run);
+      return () => {
+        timers.delete(run);
+      };
+    },
+  });
+  const tick = () => {
+    const due = [...timers];
+    timers.clear();
+    for (const run of due) run();
+  };
+  return { jobs, execute, tick, timers };
+}
+
+test("a request that started no job keeps its own result", async () => {
+  const { jobs, timers } = bench();
+  const plain = delivered({ ok: true, view: view() });
+  const refused = delivered({ ok: false, refusal: CANCELLED });
+  await expect(jobs.settled(plain)).resolves.toBe(plain);
+  await expect(jobs.settled(refused)).resolves.toBe(refused);
+  await expect(jobs.settled({ sent: false })).resolves.toEqual({ sent: false });
+  expect(timers.size).toBe(0);
+});
+
+test("a request that started a job gets the result of the job, whether it passed or not", async () => {
+  const { jobs, timers } = bench();
+  const after = view({ path: "/tmp/b.aoto", sequence: "9" });
+  const saved = jobs.settled(started);
+  jobs.ended(ended({ id: "00000000000000a1.6", view: view() }));
+  jobs.ended(ended({ view: after }));
+  await expect(saved).resolves.toEqual(delivered({ ok: true, view: after }));
+  expect(timers.size).toBe(0);
+
+  const other = bench();
+  const stopped = other.jobs.settled(started);
+  other.jobs.ended(ended({ refusal: CANCELLED }));
+  await expect(stopped).resolves.toEqual(delivered({ ok: false, refusal: CANCELLED }));
+});
+
+test("the end may arrive before the answer that says the job was started", async () => {
+  const { jobs, execute } = bench();
+  jobs.ended(ended({ refusal: CANCELLED }));
+  await expect(jobs.settled(started)).resolves.toEqual(delivered({ ok: false, refusal: CANCELLED }));
+  expect(execute).not.toHaveBeenCalled();
+});
+
+test("when the end never arrives, the app is asked until the job is over", async () => {
+  const { jobs, execute, tick, timers } = bench();
+  const done: Outcome = { ok: true, view: view({ job: job({ state: "done" }), sequence: "9" }) };
+  execute.mockResolvedValueOnce({ ok: true, view: view({ job: job() }) }).mockResolvedValueOnce(done);
+  const saved = jobs.settled(started);
+  tick();
+  await vi.waitFor(() => {
+    expect(timers.size).toBe(1);
+  });
+  tick();
+  await expect(saved).resolves.toEqual(delivered(done));
+  expect(execute.mock.calls).toEqual([[{ op: "job_status", job: JOB }], [{ op: "job_status", job: JOB }]]);
+  expect(timers.size).toBe(0);
+});
+
+test("cancelling names the job on screen", () => {
+  expect(cancelJobRequest(JOB)).toEqual({ op: "job_cancel", job: JOB });
+});
+
+test("the text says what is going on and how far it is", () => {
+  const MIB = 1024 * 1024;
+  expect(jobText(job())).toBe("音声ファイルの取り込み…");
+  expect(jobText(job({ total_bytes: 0 }))).toBe("音声ファイルの取り込み…");
+  expect(jobText(job({ done_bytes: 430.5 * MIB, total_bytes: 1024 * MIB }))).toBe(
+    "音声ファイルの取り込み 42% (430 / 1024 MiB)",
+  );
+  expect(jobText(job({ kind: "save", done_bytes: 1023.9 * MIB, total_bytes: 1024 * MIB }))).toBe(
+    "音声ファイルごとの保存 99% (1023 / 1024 MiB)",
+  );
+  expect(jobText(job({ state: "cancelling", done_bytes: MIB, total_bytes: MIB }))).toBe(
+    "音声ファイルの取り込みをやめています…",
+  );
+});

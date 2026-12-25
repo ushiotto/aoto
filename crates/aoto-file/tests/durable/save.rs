@@ -36,23 +36,42 @@ fn temporary() -> String {
 /// 書きかけを作ったことの書き留めの名前。
 const NOTE: &str = ".song.aoto.aoto-note";
 
-/// 置き換え (rename) が、何番めの操作か。
-const RENAME: usize = 3;
+/// もうあるファイルを置き換える保存の手順。書き留めは、書きかけを作った直後と、入れ替える直前に書く。
+const REPLACING: [Op; 9] = [
+    Op::Create,
+    Op::Create,
+    Op::Write,
+    Op::Write,
+    Op::Sync,
+    Op::Write,
+    Op::Rename,
+    Op::Remove,
+    Op::SyncDir,
+];
+
+/// 書き留めの 1 行めを書くのが、何番めの操作か。
+const NOTED: usize = 2;
+
+/// 中身を書くのが、何番めの操作か。
+const WRITE: usize = 3;
+
+/// 入れ替え (rename) が、何番めの操作か。
+const RENAME: usize = 6;
 
 #[test]
 fn a_save_writes_syncs_the_file_renames_and_then_syncs_the_folder() {
     let folder = Folder::new("order");
-    for round in [100.0, 110.0] {
+    let creating = [&REPLACING[..5], &[Op::Rename, Op::SyncDir]].concat();
+    for (round, expected) in [(100.0, creating), (110.0, REPLACING.to_vec())] {
         let files = Faulty::new(Fault::None);
         save(&files, &folder.song(), &session(round)).expect("save");
         assert_eq!(
             files.log(),
-            [Op::Create, Op::Write, Op::Sync, Op::Rename, Op::SyncDir],
+            expected,
             "保存の手順が変わりました。ファイルの fsync は置き換えの前、フォルダの fsync は置き換えの後です \
              (crates/aoto-file/src/save.rs の replace)。順を変えると、電源が切れたときに、書き終えていない中身が \
              もとの名前に付きます"
         );
-        assert_eq!(files.log().get(RENAME), Some(&Op::Rename));
     }
     assert_eq!(folder.names(), [".song.aoto.lock", "song.aoto"]);
 }
@@ -60,13 +79,7 @@ fn a_save_writes_syncs_the_file_renames_and_then_syncs_the_folder() {
 #[test]
 fn a_crash_at_any_step_leaves_the_whole_old_file_or_the_whole_new_file() {
     let (old, new, third) = (session(100.0), session(110.0), session(120.0));
-    let steps = {
-        let folder = Folder::new("count");
-        let files = Faulty::new(Fault::None);
-        save(&files, &folder.song(), &old).expect("save");
-        files.log().len()
-    };
-    for at in 0..steps {
+    for at in 0..REPLACING.len() {
         for after in [false, true] {
             let what = format!("操作 {at} の{}で止まった", if after { "後" } else { "前" });
             let folder = Folder::new("crash");
@@ -93,7 +106,7 @@ fn a_crash_at_any_step_leaves_the_whole_old_file_or_the_whole_new_file() {
             let litter = left.contains_key(&temporary());
             assert!(left.len() <= 4, "{what}: {:?}", left.keys());
             assert!(left[".song.aoto.lock"].is_empty(), "{what}");
-            // 書き留めだけが残るのは、置き換えた直後に止まったとき (書きかけは、もう曲になっている)。
+            // 書き留めだけが残るのは、もとの版を消したあとに止まったとき。
             assert!(
                 !noted || litter || replaced,
                 "{what}: 書き留めだけが残りました"
@@ -101,9 +114,9 @@ fn a_crash_at_any_step_leaves_the_whole_old_file_or_the_whole_new_file() {
             save(&Disk, &song, &third).expect("the next writer");
             assert_eq!(aoto_file::load(&song).expect("load"), third, "{what}");
             let mut names = vec![".song.aoto.lock".to_owned(), "song.aoto".to_owned()];
-            // 作った直後 (書き留める前) に止まった書きかけだけは、誰のものか分からないので、消さずに残す。
-            if litter && !noted {
-                assert_eq!((at, after), (0, true), "{what}");
+            // 作った直後 (書き留める前) に止まった、まだ空の書きかけだけは、誰のものか分からないので、消さずに残す。
+            if litter && at <= NOTED && (at, after) != (NOTED, true) {
+                assert_eq!(left[&temporary()], b"", "{what}");
                 names.insert(0, temporary());
             }
             assert_eq!(folder.names(), names, "{what}");
@@ -116,7 +129,7 @@ fn a_crash_at_any_step_leaves_the_whole_old_file_or_the_whole_new_file() {
 fn a_failure_at_any_step_is_reported_and_leaves_the_old_file_until_the_rename() {
     let (old, new) = (session(100.0), session(110.0));
     let mut landed = 0;
-    for at in 0..5 {
+    for at in 0..REPLACING.len() {
         for after in [false, true] {
             let what = format!("操作 {at} の{}で失敗した", if after { "後" } else { "前" });
             let folder = Folder::new("fail");
@@ -128,10 +141,14 @@ fn a_failure_at_any_step_is_reported_and_leaves_the_old_file_until_the_rename() 
             let saved = aoto_file::save_with(&files, LOCK_WAIT, &song, &new, Belief::Holds(base));
             let Some(error) = saved.err() else {
                 // 置き換えが済んでいたのに「失敗した」と言われた。もとの名前が指すものを見て、済んでいると分かる。
-                assert_eq!((at, after), (RENAME, true), "{what}");
+                // もとの版を消せなかったのも、保存の失敗ではない。
+                assert!((at, after) == (RENAME, true) || at == RENAME + 1, "{what}");
                 assert_eq!(std::fs::read(&song).expect("read"), bytes(&new), "{what}");
-                assert_eq!(folder.names(), [".song.aoto.lock", "song.aoto"], "{what}");
                 landed += 1;
+                // 残っていても、次の保存が片付ける。
+                aoto_file::save(&song, &old, Belief::Holds(Identity::of(&bytes(&new))))
+                    .expect("the next save");
+                assert_eq!(folder.names(), [".song.aoto.lock", "song.aoto"], "{what}");
                 continue;
             };
             if at < RENAME || (at == RENAME && !after) {
@@ -142,7 +159,10 @@ fn a_failure_at_any_step_is_reported_and_leaves_the_old_file_until_the_rename() 
                     // 作れたのに「作れなかった」と言われたファイルは、自分のものだと分からないので、残る。
                     expected.insert(temporary(), Vec::new());
                 }
-                assert!(!folder.files().contains_key(NOTE), "{what}");
+                if (at, after) == (1, true) {
+                    // 書き留めも同じ。空の書き留めは、次の書き手が消す。
+                    expected.insert(NOTE.to_owned(), Vec::new());
+                }
                 assert_eq!(folder.files(), expected, "{what}");
             } else {
                 // 置き換えたあと。もとの名前は、新しい中身の全部。
@@ -162,30 +182,57 @@ fn a_failure_at_any_step_is_reported_and_leaves_the_old_file_until_the_rename() 
         }
     }
     assert_eq!(
-        landed, 1,
+        landed, 3,
         "済んでいた置き換えを、失敗として答えています (何も変えていない、とは言えない)"
     );
 }
 
 #[test]
 fn a_full_disk_is_a_typed_error_and_leaves_the_old_file() {
-    let folder = Folder::new("full");
+    // 書き込みは 3 つ: 書き留め、中身、入れ替える前の書き留め。どれも、半分だけ書いて止まる。
+    let writes = (0..REPLACING.len()).filter(|at| REPLACING[*at] == Op::Write);
+    for at in writes {
+        let folder = Folder::new("full");
+        let song = folder.song();
+        save(&Disk, &song, &session(100.0)).expect("old");
+        let clean = folder.files();
+
+        let files = Faulty::new(Fault::Full { at });
+        let error = save(&files, &song, &session(110.0)).expect_err("no space");
+        let FileError::Io { path, source } = &error else {
+            panic!("{at}: {error}");
+        };
+        assert_eq!(
+            (path, source.kind()),
+            (&song, std::io::ErrorKind::StorageFull),
+            "{at}"
+        );
+        // 半分だけ書いた書きかけは消してある。もとのファイルはそのまま。
+        assert_eq!(files.log(), [&REPLACING[..=at], &[Op::Remove]].concat());
+        assert_eq!(folder.files(), clean, "{at}");
+    }
+}
+
+// 書き留めの行を書いている途中で落ちると、半分の行が残る。それを「aoto の書き留めではない」と断ると、
+// 利用者が隠しファイルを消すまで、2 度と保存できない。
+#[test]
+fn a_note_torn_by_a_crash_does_not_block_the_next_save() {
+    let folder = Folder::new("torn");
     let song = folder.song();
     save(&Disk, &song, &session(100.0)).expect("old");
-    let clean = folder.files();
-
-    let files = Faulty::new(Fault::Full { at: 1 });
-    let error = save(&files, &song, &session(110.0)).expect_err("no space");
-    let FileError::Io { path, source } = &error else {
-        panic!("{error}");
-    };
-    assert_eq!(
-        (path, source.kind()),
-        (&song, std::io::ErrorKind::StorageFull)
-    );
-    // 半分だけ書いた書きかけは消してある。もとのファイルはそのまま。
-    assert_eq!(files.log(), [Op::Create, Op::Write, Op::Remove]);
-    assert_eq!(folder.files(), clean);
+    stopped_writer(&folder);
+    let whole = std::fs::read(folder.dir.join(NOTE)).expect("note");
+    std::fs::remove_file(folder.dir.join(temporary())).expect("temporary");
+    for length in 0..whole.len() {
+        std::fs::write(folder.dir.join(NOTE), &whole[..length]).expect("torn");
+        save(&Disk, &song, &session(110.0))
+            .unwrap_or_else(|error| panic!("{length} バイトで切れた書き留め: {error}"));
+        assert!(!folder.files().contains_key(NOTE), "{length}");
+    }
+    // 途中で切れたのではない、別のものは、これまでどおり断る。
+    std::fs::write(folder.dir.join(NOTE), "my notes").expect("notes");
+    let error = save(&Disk, &song, &session(120.0)).expect_err("not a note");
+    assert!(matches!(error, FileError::Foreign { .. }), "{error}");
 }
 
 /// `path` の更新時刻を `like` と同じにする。
@@ -388,8 +435,8 @@ fn saving_through_a_symbolic_link_replaces_the_file_it_points_to() {
 /// 書いている途中 (書き出しの前) で止まった書き手。返すのは、残った書きかけ。
 fn stopped_writer(folder: &Folder) -> std::path::PathBuf {
     let files = Faulty::new(Fault::Crash {
-        at: 2,
-        after: false,
+        at: WRITE,
+        after: true,
     });
     save(&files, &folder.song(), &session(110.0)).expect_err("crash");
     let left = folder.dir.join(temporary());

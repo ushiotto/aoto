@@ -3,22 +3,34 @@ import { topDialog, type Dialogs } from "../logic/dialogs";
 import { currentNotice } from "../logic/protection";
 import { CloseDialog } from "./CloseDialog";
 import { ConflictDialog } from "./ConflictDialog";
+import { JobProgress } from "./JobProgress";
 import { RecoveryDialog } from "./RecoveryDialog";
 import { Shortcuts } from "./Shortcuts";
 
-type Choosing = "shortcuts" | "chooseClose" | "chooseConflict" | "recoveries" | "showShortcuts";
+type Choosing = "shortcuts" | "chooseClose" | "chooseConflict" | "recoveries" | "showShortcuts" | "cancelJob";
 
 /**
  * 画面の上に重ねるもの。1 度に 1 つだけ: 保存の競合 (閉じる途中の保存でも、こちらが先)、窓を閉じる手順、
  * 前の起動が残した作業、ショートカットの一覧の順。
  */
-export function Overlays({ session }: { session: Dialogs & Pick<Session, Choosing | "view" | "told"> }) {
+export function Overlays({ session }: { session: Dialogs & Pick<Session, Choosing | "view" | "told" | "job"> }) {
   const top = topDialog(session);
-  if (top === "conflict") return <ConflictDialog conflict={session.conflict} choose={session.chooseConflict} />;
-  if (top === "closing") return <CloseDialog closing={session.closing} choose={session.chooseClose} />;
+  // うしろの下の帯は操作できないので、待っている仕事は、ダイアログからやめられるようにする。
+  const progress = <JobProgress job={session.job} cancel={session.cancelJob} />;
+  if (top === "conflict")
+    return <ConflictDialog conflict={session.conflict} choose={session.chooseConflict} progress={progress} />;
+  if (top === "closing")
+    return <CloseDialog closing={session.closing} choose={session.chooseClose} progress={progress} />;
   if (top === "recovery") {
     const { recovery, recoveries } = session;
-    return <RecoveryDialog recovery={recovery} unprotected={currentNotice(session)} recoveries={recoveries} />;
+    return (
+      <RecoveryDialog
+        recovery={recovery}
+        unprotected={currentNotice(session)}
+        recoveries={recoveries}
+        progress={progress}
+      />
+    );
   }
   if (!session.shortcuts) return null;
   return (

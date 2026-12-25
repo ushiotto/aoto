@@ -1,5 +1,5 @@
 // 画面全体の状態と、その移り変わり。React にも Tauri にも依存しない。
-import type { AudioReport, AudioStatus, PlayheadChange, ProtectionChange, Request, TrackId, View } from "../types";
+import type { AudioReport, AudioStatus, Job, PlayheadChange, ProtectionChange, Request, TrackId, View } from "../types";
 import { NO_AUDIO, seeListing, seeReport, seeStatus, seeStatusFailure, type AudioSeen, type Listing } from "./audio";
 import { requestToCli } from "./cli";
 import { NO_DIALOGS, type Dialogs } from "./dialogs";
@@ -10,7 +10,7 @@ import { believedOf, expecting, openRequest, saveRequest, SHOW, type FileRequest
 import type { Slot } from "./slots";
 
 export type { Slot } from "./slots";
-import { isNewer, isOlderNotice } from "./viewOrder";
+import { isNewer, isOlderNotice, jobSeen } from "./viewOrder";
 
 /** 画面下部に出す、最後に実行した操作。 */
 export interface LastRun {
@@ -46,6 +46,8 @@ export interface SessionState extends Dialogs {
   shortcuts: boolean;
   /** 依頼なしで守りの状態が変わったという、いちばん新しい知らせ (いまの表示より古ければ使わない: src/logic/protection.ts)。 */
   told: ProtectionChange | null;
+  /** いま進んでいる仕事 (アプリの状態。画面が始めたものとは限らない)。無ければ null。 */
+  job: Job | null;
 }
 
 export const INITIAL_SESSION: SessionState = {
@@ -61,6 +63,7 @@ export const INITIAL_SESSION: SessionState = {
   shortcuts: false,
   ...NO_DIALOGS,
   told: null,
+  job: null,
 };
 
 /** 音声について、画面に起きること: アプリからの知らせ、読んだ報告、読めなかった状態、一覧の読みの結果、欄の開け閉め。 */
@@ -83,6 +86,7 @@ export type SessionEvent =
   | { kind: "shortcuts"; open: boolean }
   | { kind: "dialog"; change: Partial<Dialogs> }
   | { kind: "protection"; change: ProtectionChange }
+  | { kind: "job"; job: Job | null }
   | AudioNotice;
 
 /**
@@ -100,6 +104,16 @@ function show(state: SessionState, view: View, last: LastRun): SessionState {
   return { ...state, view: corrected(view, state.moved), last, selected, chain };
 }
 
+/**
+ * 届いた表示から、進んでいる仕事を採る。進み具合は、通し番号が同じでも変わるので、いま出しているのと同じ番号の表示からも
+ * 採る (古い表示からは採らない)。知らせ (`job_changed`) が届かなくても、出している仕事と、やめるボタンが合う。
+ */
+function working(state: SessionState, view: View): SessionState {
+  if (state.view !== null && isNewer(state.view, view)) return state;
+  const job = jobSeen(state.job, view);
+  return job === state.job ? state : { ...state, job };
+}
+
 /** 送らなかった操作の数を、行に添える (無ければ添えない)。 */
 const withDropped = (last: LastRun, dropped: number): LastRun => (dropped > 0 ? { ...last, dropped } : last);
 
@@ -114,10 +128,10 @@ function hearing(state: SessionState, report: AudioReport | undefined): SessionS
 export function sessionReducer(state: SessionState, event: SessionEvent): SessionState {
   switch (event.kind) {
     case "loaded":
-      return show(state, event.view, state.last);
+      return show(working(state, event.view), event.view, state.last);
     case "ran": {
       // 答えが返った。もう待っていない。
-      const answered = { ...hearing(state, event.view.audio), waiting: null };
+      const answered = { ...hearing(working(state, event.view), event.view.audio), waiting: null };
       const shown = show(answered, event.view, withDropped({ line: event.line }, event.dropped));
       // もっと新しい表示が出ていて、この答えを描かなくても、送らなかった操作があったことは知らせる。
       return shown === answered ? { ...answered, last: withDropped(state.last, event.dropped) } : shown;
@@ -132,7 +146,7 @@ export function sessionReducer(state: SessionState, event: SessionEvent): Sessio
     case "waiting":
       return { ...state, waiting: requestToCli(event.request) };
     case "external":
-      return show(state, event.view, { line: requestToCli(event.request), external: true });
+      return show(working(state, event.view), event.view, { line: requestToCli(event.request), external: true });
     case "moved":
       return {
         ...state,
@@ -151,6 +165,8 @@ export function sessionReducer(state: SessionState, event: SessionEvent): Sessio
     case "protection":
       // 逆の順に届いた古い知らせで、新しい知らせ (警告) を消さない。
       return isOlderNotice(event.change, state.told) ? state : { ...state, told: event.change };
+    case "job":
+      return { ...state, job: event.job };
     case "audio": {
       const audio = seeStatus(state.audio, event.status);
       return audio === state.audio ? state : { ...state, audio };

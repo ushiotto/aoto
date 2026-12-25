@@ -86,6 +86,7 @@
 | 保存の競合で、ディスクの版を開き直す | — | Tab でボタンへ移り、Enter か Space | `aoto --live open <PATH>` |
 | 前の起動の、保存していない作業を取り戻す | — | Tab でボタンへ移り、Enter か Space | `aoto --live recover [--force] <JOURNAL>` |
 | 前の起動の、保存していない作業を捨てる | — | Tab でボタンへ移り、Enter か Space | `aoto --live recovery-discard <JOURNAL>` |
+| 進んでいる仕事 (音声ファイルの取り込みなど) をやめる | — | Tab でボタンへ移り、Enter か Space | `aoto --live job-cancel` |
 | 前の起動の、保存していない作業の一覧を出す | — | Tab でボタンへ移り、Enter か Space | — |
 | メトロノームの設定の欄を開く・閉じる | — | Tab でボタンへ移り、Enter か Space | — |
 | トラックのデバイスチェーンの欄を開く・閉じる | — | Tab でボタンへ移り、Enter か Space | — |

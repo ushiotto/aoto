@@ -419,6 +419,8 @@ fn locked_by(request: &Request, before: &Document) -> Option<PathBuf> {
         Request::AssetPurge { .. } => before.path().map(Path::to_owned),
         Request::Save { path, .. } => path.as_deref().or(before.path()).map(Path::to_owned),
         Request::Show
+        | Request::JobStatus { .. }
+        | Request::JobCancel { .. }
         | Request::AssetVerify
         | Request::AssetUnused
         | Request::AssetImport { .. }
@@ -477,6 +479,8 @@ const SAVE: Request = Request::Save {
 fn expected_of(request: &Request) -> Expected {
     match request {
         Request::Show
+        | Request::JobStatus { .. }
+        | Request::JobCancel { .. }
         | Request::AssetVerify
         | Request::AssetUnused
         | Request::AudioStatus
@@ -505,6 +509,8 @@ fn expecting(request: &Request, expected: Expected) -> Request {
     let mut request = request.clone();
     match &mut request {
         Request::Show
+        | Request::JobStatus { .. }
+        | Request::JobCancel { .. }
         | Request::AssetVerify
         | Request::AssetUnused
         | Request::AudioStatus
@@ -757,10 +763,8 @@ fn every_kind_of_failure_changes_nothing_and_reaches_nobody() {
         );
         assert_eq!(published.try_iter().count(), 0, "{what}: {error}");
     }
-    // 保存先がフォルダのときだけ、排他のためのファイルが残る (フォルダがない・書けない場所には作れない)。
-    let mut left = files.clone();
-    left.insert(lock_of(&workspace.folder()), Vec::new());
-    assert_eq!(workspace.files(), left);
+    // 断られる保存先には、排他のためのファイルも残らない (比べるのは、排他の前)。
+    assert_eq!(workspace.files(), files);
 
     // 開いているファイルに書けなくなったときの保存も、未保存の印を消さない。
     if read_only_holds {
@@ -826,7 +830,6 @@ fn a_file_that_has_the_temporary_name_keeps_its_bytes() {
     let mut expected = vec![
         path.clone(),
         lock_of(&path),
-        lock_of(&folder),
         temporary_of(&path),
         temporary_of(&folder),
         workspace.garbage(),
@@ -1272,7 +1275,7 @@ fn on_a_file_an_edit_is_read_executed_and_saved_and_everything_else_leaves_the_f
 /// 検証の答えは、そのとき中身まで見た報告。アプリの状態ではないので、次の表示には残らない:
 /// 次の表示は、あるかと長さだけを見て、そう言う。
 #[test]
-fn the_answer_to_a_verification_says_content_and_the_next_view_says_length_again() {
+fn the_answer_to_a_verification_carries_what_it_read_and_no_view_ever_does() {
     let mut app = App::new(Session::demo(), |_| {});
     let source = AssetSource {
         name: "gone.wav".to_owned(),
@@ -1300,14 +1303,21 @@ fn the_answer_to_a_verification_says_content_and_the_next_view_says_length_again
         [(AssetStatus::Missing, AssetDepth::Length)]
     );
     let verified = app.execute(&Request::AssetVerify).expect("verify");
-    assert_eq!(
-        checked(&verified),
-        [(AssetStatus::Missing, AssetDepth::Content)]
-    );
-    // 違うのは、どこまで見たかだけ。検証は、アプリの状態を何も変えていない。
+    let read = verified.asset_report.as_ref();
+    let read = read.and_then(|report| report.verified.as_ref());
+    let read = read.expect("what it read").iter();
+    let read: Vec<_> = read.map(|asset| (asset.state, asset.checked)).collect();
+    assert_eq!(read, [(AssetStatus::Missing, AssetDepth::Content)]);
+    // 違うのは、確かめた結果が付いていることだけ。検証は、アプリの状態を何も変えていない。
     assert_eq!(app.view(), added);
-    let assets = added.assets.clone();
-    assert_eq!(aoto_ipc::View { assets, ..verified }, added);
+    let asset_report = None;
+    assert_eq!(
+        aoto_ipc::View {
+            asset_report,
+            ..verified
+        },
+        added
+    );
 }
 
 proptest! {
@@ -1367,7 +1377,7 @@ proptest! {
             let conflict = match &request {
                 Request::Save { path, overwrite, .. } if !stale => {
                     path.as_deref().or(before.path()).is_some_and(|target| {
-                        let found = Identity::of_file(target).ok().flatten();
+                        let found = aoto_file::identity_at(target).ok().flatten();
                         let acknowledged = overwrite.as_ref().map(|identity| {
                             Identity::from_parts(identity.bytes, &identity.sha256).expect("an identity")
                         });
@@ -1384,7 +1394,7 @@ proptest! {
             let continues = |journal: &DocumentId| {
                 let origin = pending.iter().find(|(name, _)| name == journal)?.1.as_ref()?;
                 Some(origin.path.as_deref().is_none_or(|path| {
-                    Identity::of_file(path).ok().flatten() == origin.base
+                    aoto_file::identity_at(path).ok().flatten() == origin.base
                 }))
             };
             let mismatch = match &request {
@@ -1443,6 +1453,7 @@ proptest! {
                         );
                         FailureKind::Unsaved
                     }
+                    Error::NoSuchJob => FailureKind::NoSuchJob,
                     _ if stale => FailureKind::Stale,
                     _ if refused => FailureKind::Conflict,
                     _ => FailureKind::Rejected,
@@ -1452,7 +1463,7 @@ proptest! {
                     (Request::Save { path, .. }, true) => path
                         .as_deref()
                         .or(before.path())
-                        .and_then(|target| Identity::of_file(target).ok().flatten())
+                        .and_then(|target| aoto_file::identity_at(target).ok().flatten())
                         .map(|found| FileIdentity { bytes: found.bytes(), sha256: found.sha256() }),
                     _ => None,
                 };
@@ -1523,15 +1534,14 @@ proptest! {
             // 中身まで見たと言うのは、検証の答えだけ。次の表示は、もう 1 度、あるかと長さだけを見る
             // (生成器のアセットは、どれもファイルがないので、状態は同じ)。
             prop_assert!(next.assets.iter().all(|asset| asset.checked == AssetDepth::Length));
-            let mut answered = next.clone();
-            if matches!(request, Request::AssetVerify) {
-                for asset in &mut answered.assets {
-                    asset.checked = AssetDepth::Content;
-                }
+            // 中身まで読んだ結果は、報告の中だけ。
+            if let Some(verified) = report.as_ref().and_then(|report| report.verified.as_ref()) {
+                prop_assert!(matches!(request, Request::AssetVerify));
+                prop_assert!(verified.iter().all(|asset| asset.checked == AssetDepth::Content));
             }
-            prop_assert_eq!(&view, &answered);
+            prop_assert_eq!(&view, &next);
             // 通し番号は、読むだけでない依頼が通るたびに 1 増える。読むだけなら、表示は何も変わらない。
-            if request.class() == RequestClass::Read {
+            if matches!(request.class(), RequestClass::Read | RequestClass::Check) {
                 prop_assert_eq!(&next, &shown);
             } else {
                 prop_assert_eq!(view.sequence, shown.sequence + 1, "{:?}", request);
@@ -1552,6 +1562,8 @@ proptest! {
             // バッチは、コマンドがいくつ入っていても 1 度。
             let reaches_the_sound = match &request {
                 Request::Show
+                | Request::JobStatus { .. }
+                | Request::JobCancel { .. }
                 | Request::AssetVerify
                 | Request::AssetUnused
                 | Request::AssetPurge { .. }
@@ -1595,12 +1607,17 @@ proptest! {
                 report.is_some(),
                 matches!(
                     request,
-                    Request::AssetUnused
+                    Request::AssetVerify
+                        | Request::AssetUnused
                         | Request::AssetPurge { .. }
                         | Request::AssetRestore { .. }
                 )
             );
             match &request {
+                // このアプリは、仕事を進める先を持たない。
+                Request::JobStatus { .. } | Request::JobCancel { .. } => {
+                    prop_assert!(false, "始めていない仕事があります: {:?}", request);
+                }
                 Request::Show | Request::AssetVerify | Request::AssetUnused => {
                     prop_assert_eq!(&document, &before);
                     prop_assert_eq!(workspace.files(), files);
@@ -1701,7 +1718,7 @@ proptest! {
                     prop_assert_ne!(document.generation(), before.generation());
                     prop_assert_eq!(workspace.files(), files);
                     saved = Saved::now(&document);
-                    believed = Identity::of_file(path).expect("read");
+                    believed = aoto_file::identity_at(path).expect("read");
                     journalled = false;
                 }
                 Request::Save { path, .. } => {
@@ -1798,13 +1815,18 @@ proptest! {
             let reads = matches!(
                 request,
                 Request::Show
+                    | Request::JobStatus { .. }
+                    | Request::JobCancel { .. }
                     | Request::AssetVerify
                     | Request::AssetUnused
                     | Request::AudioStatus
                     | Request::AudioDevices
                     | Request::Meters
             );
-            prop_assert_eq!(request.class() == RequestClass::Read, reads);
+            prop_assert_eq!(
+                matches!(request.class(), RequestClass::Read | RequestClass::Check),
+                reads
+            );
         }
     }
 
@@ -1819,7 +1841,9 @@ proptest! {
             let request = workspace.resolve(&request);
             let files = workspace.files();
             let on_file = match request.class() {
-                RequestClass::Read | RequestClass::Command(CommandClass::Edit) => true,
+                RequestClass::Read
+                | RequestClass::Check
+                | RequestClass::Command(CommandClass::Edit) => true,
                 RequestClass::Command(CommandClass::Runtime)
                 | RequestClass::Document
                 | RequestClass::Settings => false,
@@ -1862,7 +1886,9 @@ proptest! {
             let expected = expected.expect("App::execute でも通る依頼");
             prop_assert_eq!(&view, &expected.view());
             match request.class() {
-                RequestClass::Read => prop_assert_eq!(workspace.files(), files),
+                RequestClass::Read | RequestClass::Check => {
+                    prop_assert_eq!(workspace.files(), files);
+                },
                 RequestClass::Command(CommandClass::Edit) => {
                     prop_assert!(lock_of(&path).is_file());
                     let mut written = files;
@@ -1921,7 +1947,7 @@ impl Workspace {
                     let target = path.as_deref().map(real);
                     target
                         .filter(|_| identity.bytes % 2 == 0)
-                        .and_then(|target| Identity::of_file(&target).ok().flatten())
+                        .and_then(|target| aoto_file::identity_at(&target).ok().flatten())
                         .map_or_else(
                             || identity.clone(),
                             |found| FileIdentity {
@@ -1952,6 +1978,8 @@ impl Workspace {
                 expected: *expected,
             },
             Request::Show
+            | Request::JobStatus { .. }
+            | Request::JobCancel { .. }
             | Request::AssetVerify
             | Request::AssetUnused
             | Request::AssetPurge { .. }
@@ -2198,7 +2226,8 @@ fn the_sequence_number_counts_every_request_that_went_through_and_nothing_else()
         if let Ok(view) = &result {
             assert_eq!(view, &after, "{name}");
         }
-        let counted = passes && request.class() != RequestClass::Read;
+        let counted =
+            passes && !matches!(request.class(), RequestClass::Read | RequestClass::Check);
         assert_eq!(
             after.sequence,
             before.sequence + u64::from(counted),

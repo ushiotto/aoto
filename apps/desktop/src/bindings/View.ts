@@ -3,6 +3,8 @@ import type { AssetReport } from "./AssetReport";
 import type { AssetState } from "./AssetState";
 import type { AudioReport } from "./AudioReport";
 import type { DocumentId } from "./DocumentId";
+import type { Job } from "./Job";
+import type { JobId } from "./JobId";
 import type { LeftBehind } from "./LeftBehind";
 import type { Playhead } from "./Playhead";
 import type { Project } from "./Project";
@@ -10,6 +12,7 @@ import type { Protection } from "./Protection";
 import type { Recoverable } from "./Recoverable";
 import type { RecoveredWork } from "./RecoveredWork";
 import type { RefusedRoutes } from "./RefusedRoutes";
+import type { ResultOf } from "./ResultOf";
 import type { Revision } from "./Revision";
 import type { Runtime } from "./Runtime";
 
@@ -91,11 +94,26 @@ asset_help?: string,
  */
 left_behind?: LeftBehind, 
 /**
- * `asset_unused` / `asset_purge` / `asset_restore` の結果。ほかの依頼への答えには無い。
+ * `asset_verify` / `asset_unused` / `asset_purge` / `asset_restore` の結果。ほかの依頼への答えには無い。
  */
 asset_report?: AssetReport, 
 /**
  * `project` のトラックごとの、つなげないグループとリターン、その理由 ([`Project::refused_routes`])。画面が、選べない行き先を
  * 理由と一緒に見せる。なければ、項目ごと出ない。CLI には渡さない (CLI は、つなごうとしたときに同じ理由で断られる)。
  */
-refused_routes?: Array<RefusedRoutes>, };
+refused_routes?: Array<RefusedRoutes>, 
+/**
+ * 終わった仕事の結果 (`asset_report`・`left_behind`) が、どの文書の、どの状態のものか。あとから尋ねた結果
+ * ([`Request::JobStatus`]) は、この表示の文書 (`document`・`path`・`revision`) のものとは限らない。ほかの答えには無い。
+ */
+result_of?: ResultOf, 
+/**
+ * いま進んでいる仕事 (音声ファイルの取り込みなど)。どの答えにも出る。なければ、項目ごと出ない。
+ * 進み具合は、通し番号が同じでも変わる。
+ */
+job?: Job, 
+/**
+ * この依頼が始めた仕事。この答えの時点では、まだ何も変わっていない。結果は [`Request::JobStatus`] で尋ねる
+ * (画面には [`JobChange`] が届く)。ほかの答えには無い。
+ */
+started?: JobId, };

@@ -9,11 +9,11 @@ use std::os::unix::fs::symlink;
 use std::path::{Path, PathBuf};
 
 use aoto_core::{asset_file_name, AssetSource, Command, Session, MAX_ASSET_BYTES};
-use aoto_file::assets::{self, Located};
+use aoto_file::assets::{self, Located, Task};
 use aoto_file::removal::Permit;
 use aoto_file::{
     AssetCheck, AssetError, AssetFolder, Belief, Depth, Dir, Disk, FileError, Files, Held,
-    Identify, Identity, References, Replace, LOCK_WAIT,
+    Identify, Identity, LeftFile, Progress, References, Replace, LOCK_WAIT,
 };
 use proptest::prelude::*;
 
@@ -35,6 +35,55 @@ fn wav(frames: u16, seed: u8) -> Vec<u8> {
     out.extend(size.to_le_bytes());
     out.extend((0..size).map(|i| seed.wrapping_add(i.to_le_bytes()[0])));
     out
+}
+
+/// 準備と確定を、続けて行う (スレッドを持たない呼び手と同じ)。
+fn task<F>(files: F, progress: &Progress) -> Task<'_, F> {
+    Task {
+        files,
+        wait: LOCK_WAIT,
+        progress,
+    }
+}
+
+fn import(files: &impl Files, folder: &AssetFolder, path: &Path) -> Result<AssetSource, FileError> {
+    let progress = Progress::default();
+    let (source, ready) =
+        assets::prepare_import(task(files, &progress), folder, Held::default(), path)?;
+    ready.commit(folder)?;
+    Ok(source)
+}
+
+fn locate(
+    files: &impl Files,
+    folder: &AssetFolder,
+    path: &Path,
+    wanted: &Identity,
+    replace: bool,
+) -> Result<Located, FileError> {
+    let (progress, held) = (Progress::default(), Held::default());
+    let task = task(files, &progress);
+    let (located, ready) = assets::prepare_locate(task, folder, held, path, wanted, replace)?;
+    ready.commit(folder)?;
+    Ok(located)
+}
+
+fn save_bringing(
+    files: &impl Files,
+    path: &Path,
+    session: &Session,
+    belief: Belief,
+    from: &AssetFolder,
+    left: &mut Vec<LeftFile>,
+) -> Result<Identity, FileError> {
+    let writing = aoto_file::check_target(path, session)?;
+    let progress = Progress::default();
+    let target = aoto_file::prepare_target(&task(files, &progress), path, belief, writing)?;
+    let to = AssetFolder::of_project(path)?;
+    let contents = session.asset_contents();
+    let task = task(files, &progress);
+    let ready = assets::prepare_bring(task, from, &to, Held::default(), &contents)?;
+    aoto_file::save_bringing(files, LOCK_WAIT, path, session, target, ready, left)
 }
 
 /// `folder` に、プロジェクト `song.aoto` のアセットのフォルダと、取り込むファイルを用意する。
@@ -64,7 +113,7 @@ impl Studio {
     }
 
     fn import(&self, files: &impl Files, path: &Path) -> Result<AssetSource, FileError> {
-        assets::import(files, LOCK_WAIT, &self.assets(), &mut Held::default(), path)
+        import(files, &self.assets(), path)
     }
 
     /// 中身の名前のファイルは、どれも名前どおりの中身。返すのは、その数。
@@ -122,7 +171,16 @@ fn an_import_copies_once_syncs_before_the_name_and_reads_the_format_once() {
     let source = studio.import(&files, &kick).expect("import");
     assert_eq!(
         files.log(),
-        [Op::SyncDir, Op::Create, Op::Write, Op::Sync, Op::Rename, Op::SyncDir],
+        [
+            Op::SyncDir,
+            Op::Create,
+            Op::Create,
+            Op::Write,
+            Op::Write,
+            Op::Sync,
+            Op::Rename,
+            Op::SyncDir
+        ],
         "fsync は、中身の名前を付ける前 (ファイル) と後 (フォルダ) です (crates/aoto-file/src/assets.rs)"
     );
     assert_eq!(source.content, Identity::of(&bytes));
@@ -169,15 +227,21 @@ fn every_fault(steps: usize) -> impl Iterator<Item = Fault> {
 
 #[test]
 fn an_import_that_stops_anywhere_leaves_no_partial_file_under_a_final_name() {
-    for fault in every_fault(6) {
+    for fault in every_fault(8) {
         let studio = Studio::new("import-fault");
         let kick = studio.source("kick.wav", &wav(50, 1));
         let files = Faulty::new(fault);
         let imported = studio.import(&files, &kick);
         let full = matches!(fault, Fault::Full { .. });
-        // 「空きがない」が起きるのは、書き込み (2 番) だけ。
-        if full && fault != (Fault::Full { at: 2 }) {
+        // 「空きがない」が起きるのは、書き込み (3 番の書き留めと、4 番の中身) だけ。
+        if full && !matches!(fault, Fault::Full { at: 3 | 4 }) {
             imported.expect("no write at that step");
+            continue;
+        }
+        if fault == (Fault::Fail { at: 6, after: true }) {
+            // 名前は付いていたのに「失敗した」と言われた。中身の名前にあるものを見て、済んでいると分かる。
+            imported.expect("it landed");
+            assert_eq!((studio.whole_files(), temporaries(&studio.dir())), (1, 0));
             continue;
         }
         let error = imported.expect_err("the fault");
@@ -191,7 +255,13 @@ fn an_import_that_stops_anywhere_leaves_no_partial_file_under_a_final_name() {
         assert_eq!(states, [AssetCheck::Ok], "{fault:?}");
         let unnoted = matches!(
             fault,
-            Fault::Crash { at: 1, after: true } | Fault::Fail { at: 1, after: true }
+            Fault::Crash { at: 1, after: true }
+                | Fault::Crash { at: 2, .. }
+                | Fault::Crash {
+                    at: 3,
+                    after: false
+                }
+                | Fault::Fail { at: 1, after: true }
         );
         assert_eq!(
             temporaries(&studio.dir()),
@@ -206,7 +276,7 @@ fn an_import_that_stops_anywhere_leaves_no_partial_file_under_a_final_name() {
 fn a_save_elsewhere_brings_the_assets_before_the_project_file_changes() {
     let old = Session::demo();
     let mut steps = 0;
-    for fault in std::iter::once(Fault::None).chain(every_fault(17)) {
+    for fault in std::iter::once(Fault::None).chain(every_fault(23)) {
         let studio = Studio::new("bring");
         let sources: Vec<AssetSource> = [(50, 1), (60, 2)]
             .map(|(frames, seed)| {
@@ -222,9 +292,8 @@ fn a_save_elsewhere_brings_the_assets_before_the_project_file_changes() {
         let files = Faulty::new(fault);
         let from = studio.assets();
         let save = |files: &Faulty| {
-            aoto_file::save_bringing(
+            save_bringing(
                 files,
-                LOCK_WAIT,
                 &target,
                 &session,
                 Belief::Unchecked,
@@ -236,13 +305,16 @@ fn a_save_elsewhere_brings_the_assets_before_the_project_file_changes() {
         if fault == Fault::None {
             saved.as_ref().expect("save");
             steps = files.log().len();
-            let project = files.log().iter().rposition(|op| *op == Op::Create);
+            // 終わりの 9 つ (書きかけを作る 〜 フォルダの書き出し) が、プロジェクトファイルの置き換え。
+            let ops = files.log();
             assert_eq!(
-                project,
-                Some(steps - 5),
+                ops[steps - 9..steps - 7],
+                [Op::Create; 2],
                 "プロジェクトファイルを書くのは、最後です"
             );
-            assert_eq!(steps, 16);
+            assert!(!ops[steps - 7..].contains(&Op::Create));
+            // フォルダの書き出しは、ファイルがいくつあっても、名前を付け終えてから 1 度。
+            assert_eq!(steps, 22);
         }
         // もとのプロジェクトのままか、すべてのアセットがそろった新しいプロジェクト。間はない。
         let now = aoto_file::load(&target).unwrap_or_else(|error| panic!("{fault:?}: {error}"));
@@ -292,9 +364,8 @@ fn a_save_elsewhere_never_replaces_a_different_file_and_leaves_missing_ones_behi
     std::fs::write(&theirs, "someone's").expect("theirs");
     let left = std::cell::RefCell::new(Vec::new());
     let save = |belief| {
-        aoto_file::save_bringing(
+        save_bringing(
             &Disk,
-            LOCK_WAIT,
             &target,
             &session,
             belief,
@@ -500,15 +571,7 @@ fn a_missing_asset_comes_back_only_from_the_same_content_or_an_explicit_replacem
     let name = studio.dir().join(asset_file_name(&content));
     let state = |depth| studio.assets().check([&content], depth)[0];
     let locate = |files: &Faulty, path: &Path, replace| {
-        assets::locate(
-            files,
-            LOCK_WAIT,
-            &studio.assets(),
-            &mut Held::default(),
-            path,
-            &content,
-            replace,
-        )
+        locate(files, &studio.assets(), path, &content, replace)
     };
     let disk = Faulty::new(Fault::None);
 
@@ -577,11 +640,25 @@ fn a_purge_moves_only_whole_assets_that_nothing_reaches() {
     };
     let clear = || {
         let mut held = Held::default();
-        aoto_file::purge_assets(&Disk, LOCK_WAIT, &song, &mut held, || {
+        let progress = Progress::default();
+        let none = BTreeSet::new();
+        let survey = assets::prepare_survey(task(&Disk, &progress), &studio.assets(), &none, true)?;
+        aoto_file::purge_assets(survey, LOCK_WAIT, &song, &mut held, || {
             Ok::<_, FileError>(keep())
         })
     };
-    let listed = aoto_file::unused_assets(&song, keep()).expect("list");
+    let used = aoto_file::references_of(&song, keep())
+        .expect("references")
+        .keep;
+    let progress = Progress::default();
+    let listed = assets::prepare_survey(task(&Disk, &progress), &studio.assets(), &used, false)
+        .and_then(|survey| survey.list(&studio.assets(), &used))
+        .expect("list");
+    assert_eq!(
+        progress.bytes(),
+        (144, Some(144)),
+        "使っていないものだけを読みます"
+    );
     let names: Vec<&str> = listed.files.iter().map(|file| file.name.as_str()).collect();
     assert_eq!(names, [asset_file_name(&unused.content)]);
     assert_eq!(listed.left.len(), 3, "{listed:?}");
@@ -608,10 +685,17 @@ fn a_purge_moves_only_whole_assets_that_nothing_reaches() {
 /// `keep` のほかの、使われていないものを片付ける。
 fn purge(studio: &Studio, keep: BTreeSet<Identity>) -> Result<aoto_file::Unused, FileError> {
     let (folder, mut held) = (studio.assets(), Held::default());
-    let needed = BTreeSet::new();
-    assets::purge(&Disk, LOCK_WAIT, &folder, &mut held, || {
-        Ok(References { keep, needed })
-    })
+    let (needed, progress) = (BTreeSet::new(), Progress::default());
+    assets::prepare_survey(task(&Disk, &progress), &folder, &keep, true)?.purge(
+        &folder,
+        &mut held,
+        || {
+            Ok(References {
+                keep: keep.clone(),
+                needed,
+            })
+        },
+    )
 }
 
 #[test]

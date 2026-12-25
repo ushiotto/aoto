@@ -16,6 +16,8 @@ use std::path::{Path, PathBuf};
 use rustix::fs::{AtFlags, Mode, OFlags};
 use rustix::io::Errno;
 
+use crate::files::Replace;
+use crate::identity::Stamp;
 use crate::removal::Permit;
 
 /// 開いたまま持つフォルダ。
@@ -35,6 +37,24 @@ pub(crate) enum Found {
     File(File, Metadata),
     /// ふつうのファイルではない (シンボリックリンク、フォルダ、パイプなど)。中身は、何だったか。
     Other(&'static str),
+}
+
+/// 開かずに見て、その名前にあったもの ([`Dir::look`])。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Look {
+    Missing,
+    /// ふつうのファイルと、その見た目。
+    File(Stamp),
+    /// ふつうのファイルではない。
+    Other,
+}
+
+/// 開けるファイルの数・メモリが尽きたための失敗か。「ない」「読めない」とは区別する: 足りないのは、相手ではなくこちら。
+pub(crate) fn is_exhausted(error: &std::io::Error) -> bool {
+    let code = error.raw_os_error();
+    [Errno::MFILE, Errno::NFILE, Errno::NOMEM]
+        .iter()
+        .any(|errno| code == Some(errno.raw_os_error()))
 }
 
 /// 排他を試した結果。
@@ -119,15 +139,31 @@ impl Dir {
         Ok(rustix::fs::unlinkat(&self.fd, name, AtFlags::REMOVEDIR)?)
     }
 
+    /// `name` にあるものを、開かずに見る (ファイルを開ける数を使わない)。リンクはたどらない。
+    pub(crate) fn look(&self, name: &OsStr) -> std::io::Result<Look> {
+        match rustix::fs::statat(&self.fd, name, AtFlags::SYMLINK_NOFOLLOW) {
+            Ok(found) if rustix::fs::FileType::from_raw_mode(found.st_mode).is_file() => {
+                Ok(Look::File(Stamp::of_stat(&found)))
+            }
+            Ok(_) => Ok(Look::Other),
+            Err(Errno::NOENT) => Ok(Look::Missing),
+            Err(error) => Err(error.into()),
+        }
+    }
+
+    /// `name` がフォルダか (リンクは違う)。
+    pub(crate) fn is_folder(&self, name: &OsStr) -> bool {
+        rustix::fs::statat(&self.fd, name, AtFlags::SYMLINK_NOFOLLOW)
+            .is_ok_and(|found| rustix::fs::FileType::from_raw_mode(found.st_mode).is_dir())
+    }
+
     /// `name` の長さを、開かずに見る。なければ `None`。ふつうのファイルか (リンクは違う) と、長さ。
     pub(crate) fn length_of(&self, name: &OsStr) -> std::io::Result<Option<(bool, u64)>> {
-        let found = match rustix::fs::statat(&self.fd, name, AtFlags::SYMLINK_NOFOLLOW) {
-            Ok(found) => found,
-            Err(Errno::NOENT) => return Ok(None),
-            Err(error) => return Err(error.into()),
-        };
-        let regular = rustix::fs::FileType::from_raw_mode(found.st_mode).is_file();
-        Ok(Some((regular, u64::try_from(found.st_size).unwrap_or(0))))
+        Ok(match self.look(name)? {
+            Look::Missing => None,
+            Look::File(stamp) => Some((true, stamp.bytes())),
+            Look::Other => Some((false, 0)),
+        })
     }
 
     /// 開いたときのパス (エラーの文に出すためのもの)。
@@ -242,18 +278,25 @@ impl Dir {
         }
     }
 
-    /// `from` を `to` という名前にする。`replace` でなければ、`to` にもう何かあるときは失敗する (`AlreadyExists`)。
-    pub(crate) fn rename(&self, from: &OsStr, to: &OsStr, replace: bool) -> std::io::Result<()> {
-        if !replace {
-            let flags = rustix::fs::RenameFlags::NOREPLACE;
-            match rustix::fs::renameat_with(&self.fd, from, &self.fd, to, flags) {
-                Ok(()) => return Ok(()),
-                // 「なければ」を 1 つの操作でできないファイルシステム。確かめるのは、呼び手が排他の中で済ませている。
-                Err(Errno::NOTSUP | Errno::INVAL | Errno::NOSYS) => {}
-                Err(error) => return Err(error.into()),
+    /// `from` を `to` という名前にする。`to` にもう何かあるときのことは、`replace` のとおり。
+    pub(crate) fn rename(&self, from: &OsStr, to: &OsStr, replace: Replace) -> std::io::Result<()> {
+        let flags = match replace {
+            Replace::Existing => return Ok(rustix::fs::renameat(&self.fd, from, &self.fd, to)?),
+            Replace::Never => rustix::fs::RenameFlags::NOREPLACE,
+            Replace::Swap => rustix::fs::RenameFlags::EXCHANGE,
+        };
+        match rustix::fs::renameat_with(&self.fd, from, &self.fd, to, flags) {
+            Ok(()) => Ok(()),
+            Err(Errno::NOTSUP | Errno::INVAL | Errno::NOSYS) if replace == Replace::Swap => {
+                Err(std::io::ErrorKind::Unsupported.into())
             }
+            // 「なければ」を 1 つの操作でできないファイルシステム。見てから付け替える (あいだは、守れない)。
+            Err(Errno::NOTSUP | Errno::INVAL | Errno::NOSYS) => match self.look(to)? {
+                Look::Missing => Ok(rustix::fs::renameat(&self.fd, from, &self.fd, to)?),
+                Look::File(_) | Look::Other => Err(std::io::ErrorKind::AlreadyExists.into()),
+            },
+            Err(error) => Err(error.into()),
         }
-        Ok(rustix::fs::renameat(&self.fd, from, &self.fd, to)?)
     }
 
     /// `from` を、別のフォルダ `to_dir` の `to` という名前にする。`to` に何かあれば失敗する (`AlreadyExists`)。

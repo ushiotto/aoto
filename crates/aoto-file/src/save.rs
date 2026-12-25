@@ -10,9 +10,14 @@
 //! 3. 止まった書き手が残した書きかけを片付ける (下の「書きかけ」)。
 //! 4. 同じフォルダに、新しい名前のファイルを作る (`.<ファイル名>.aoto-tmp-<pid>-<番号>`)。もとのファイルの権限を写す。
 //! 5. 中身を書き、**ファイルを装置に届くまで書き出す** (`F_FULLFSYNC`。[`crate::dir`] の `durable`)。
-//! 6. もとの名前に置き換える (rename)。ここまで、もとのファイルは 1 バイトも変わっていない。
+//! 6. もとの名前のファイルと**入れ替える** (`RENAME_SWAP`)。ここまで、もとのファイルは 1 バイトも変わっていない。
+//!    入れ替わって出てきたものを読み、2 で比べた版だと確かめてから消す。違えば (比べたあとで誰かが書いた)、もう 1 度
+//!    入れ替えて戻し、断る。戻すあいだにまた書かれたら、見える名前 (`<名前>.other-<番号>.<拡張子>`) によける
+//!    ([`FileError::Displaced`])。どの版も消えない。
 //!    「そこにファイルはない」と信じて書くときは、「なければ」置く (`RENAME_EXCL`): 比べたあとで誰かが作っていたら、置かずに断る。
 //! 7. **フォルダを装置に届くまで書き出す** (置き換えたことを残す)。
+//!
+//! 6 で動かすのも消すのも、名前ではなく実体で確かめたものだけ ([`crate::temporary`]、[`crate::moves`]、[`crate::removal`])。
 //!
 //! どこで止まっても (プロセスが落ちても、電源が切れても)、もとの名前にあるのは、もとの中身の全部か、
 //! 新しい中身の全部のどちらか。5 より前に置き換えないので、置き換えたあとの名前が、書き終えていない中身を指すことはない。
@@ -22,8 +27,14 @@
 //! - 5 と 7 が通ったあとは、装置とファイルシステムが `F_FULLFSYNC` を守るなら、新しい中身と名前は電源が切れても残る。
 //!   守るかどうかは確かめられない (本物の電源断は試していない)。7 だけが失敗したら [`FileError::NotDurable`]:
 //!   動いているあいだは新しい中身が見えるが、電源が切れたあとにどちらが残るかは決まらない。
-//! - 排他 (`flock`) は、aoto どうしの約束。排他を取らない書き手 (ほかのプログラム) が、2 で比べたあと 6 までのあいだに
-//!   書き換えたものは、置き換えで消えうる (ファイルがなかった場所への保存だけは、6 の「なければ」で守られる)。
+//! - 排他 (`flock`) は、aoto どうしの約束。排他を取らない書き手 (ほかのプログラム) が、2 で比べたあとに書いた版も、
+//!   6 で見つけて残す。防ぎきれないのは、次の 3 つ:
+//!   - 6 で確かめてから消すまでのわずかなあいだの変化。もとのファイルを**開いたままの**書き手がそこへ書き足したもの、
+//!     書きかけの名前に置かれたものは、消える (「開いてあるこのファイルの名前を外す」操作が、OS にない)。
+//!     消したあとで、開いたままの書き手が書いたものも、どこにも残らない。
+//!   - `RENAME_SWAP` のないボリューム (ネットワークの共有など)。直前に見た目 (i ノード・長さ・時刻) を比べて置き換えるので、
+//!     比べてから置き換えるまでのわずかなあいだに書かれた版は消える。`RENAME_EXCL` もなければ、何もない場所への保存も同じ。
+//!   - 見た目を何も変えずに中身だけを替える書き換え (時刻を戻すなど) は、6 の比べ (中身を読む) でしか分からない。
 //!
 //! # シンボリックリンク
 //!
@@ -41,6 +52,7 @@
 //!   (消すと、消す前に開いたプロセスと、消したあとに作ったプロセスが、別々のファイルに掛けてしまう)。
 //! - `.<ファイル名>.aoto-tmp-<pid>-<番号>`: 書きかけ。新しく作れたときだけ使う (その名前に何かあれば、次の番号を試す)。
 //! - `.<ファイル名>.aoto-note`: 書きかけを作ったことの書き留め (書きかけの名前と i ノード)。新しく作れたときだけ書く。
+//!   入れ替える直前に、もとのファイルの i ノードと中身の指紋も書き足す。
 //!
 //! # 書きかけ
 //!
@@ -49,6 +61,9 @@
 //! i ノードの両方が合う書きかけだけを消す。書き留めのないファイルには、同じ名前の形でも触らない。
 //! 書きかけを作った直後、書き留める前に止まった書き手の書きかけは、誰も消さない (空のファイルが残る)。
 //!
+//! 入れ替えたあとで止まると、書きかけの名前にあるのは、もとの版。次の書き手は、中身が書き留めのとおりなら消し、
+//! 違えば (ほかの誰かの版) 見える名前でよける。
+//!
 //! # 失敗を差し込む
 //!
 //! ファイルシステムに触る操作は [`Files`] を通る。ふだんは [`Disk`]。テストは、決めた操作の前後で失敗する・
@@ -56,153 +71,21 @@
 
 use std::ffi::{OsStr, OsString};
 use std::fs::File;
-use std::io::{Read, Write};
+use std::io::Read;
 use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::path::{Path, PathBuf};
-use std::time::{Duration, Instant, SystemTime};
+use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 
-use crate::dir::{durable, ours_alone, Dir, Found};
-use crate::identity::of_open;
-use crate::removal::{self, Permit};
-use crate::{AssetFolder, FileError, Identify, Identity};
-
-/// 置き換えるとき、置き換える先にもうあるものをどうするか。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Replace {
-    /// あれば、置き換える。
-    Existing,
-    /// 何かあれば、置き換えずに失敗する (`AlreadyExists`)。
-    Never,
-}
-
-/// 保存がファイルシステムに頼む操作。どれも、開いてあるフォルダ ([`Dir`]) の中の名前に対して行う。
-///
-/// ふだんの実装は [`Disk`]。テストは、これを包んで、決めた操作で失敗する・止まる実装を作る。
-pub trait Files {
-    /// `dir` の `name` に、新しいファイルを権限 `mode` で作る。その名前にもう何かあれば失敗する (`AlreadyExists`)。
-    ///
-    /// # Errors
-    ///
-    /// 作れないとき。
-    fn create(&self, dir: &Dir, name: &OsStr, mode: u32) -> std::io::Result<File>;
-
-    /// `bytes` をすべて書く。
-    ///
-    /// # Errors
-    ///
-    /// 書ききれないとき (ディスクがいっぱいなど)。
-    fn write(&self, file: &mut File, bytes: &[u8]) -> std::io::Result<()>;
-
-    /// ファイルの中身を、装置に届くまで書き出す (`F_FULLFSYNC`)。
-    ///
-    /// # Errors
-    ///
-    /// 書き出せないとき。
-    fn sync(&self, file: &File) -> std::io::Result<()>;
-
-    /// `dir` の `from` を `to` という名前にする。`to` にあるものは、`replace` のとおりに扱う。
-    ///
-    /// # Errors
-    ///
-    /// 置き換えられないとき。
-    fn rename(&self, dir: &Dir, from: &OsStr, to: &OsStr, replace: Replace) -> std::io::Result<()>;
-
-    /// フォルダ `dir` の中の名前の変更を、装置に届くまで書き出す。
-    ///
-    /// # Errors
-    ///
-    /// 書き出せないとき。
-    fn sync_dir(&self, dir: &Dir) -> std::io::Result<()>;
-
-    /// `from` の `name` を、別のフォルダ `to` の `new` という名前にする。そこに何かあれば失敗する (`AlreadyExists`)。
-    ///
-    /// # Errors
-    ///
-    /// 移せないとき。その場合、もとのまま。
-    fn relocate(&self, from: &Dir, name: &OsStr, to: &Dir, new: &OsStr) -> std::io::Result<()>;
-
-    /// `dir` の `name` のファイルを消す。`permit` を作れるのは [`crate::removal`] だけ。
-    ///
-    /// # Errors
-    ///
-    /// 消せないとき。
-    fn unlink(&self, dir: &Dir, name: &OsStr, permit: Permit) -> std::io::Result<()>;
-
-    /// いまの時刻。隔離した日付と、その期限を数えるのに使う。
-    fn now(&self) -> SystemTime {
-        SystemTime::now()
-    }
-}
-
-impl<F: Files + ?Sized> Files for Box<F> {
-    fn create(&self, dir: &Dir, name: &OsStr, mode: u32) -> std::io::Result<File> {
-        (**self).create(dir, name, mode)
-    }
-
-    fn write(&self, file: &mut File, bytes: &[u8]) -> std::io::Result<()> {
-        (**self).write(file, bytes)
-    }
-
-    fn sync(&self, file: &File) -> std::io::Result<()> {
-        (**self).sync(file)
-    }
-
-    fn rename(&self, dir: &Dir, from: &OsStr, to: &OsStr, replace: Replace) -> std::io::Result<()> {
-        (**self).rename(dir, from, to, replace)
-    }
-
-    fn sync_dir(&self, dir: &Dir) -> std::io::Result<()> {
-        (**self).sync_dir(dir)
-    }
-
-    fn relocate(&self, from: &Dir, name: &OsStr, to: &Dir, new: &OsStr) -> std::io::Result<()> {
-        (**self).relocate(from, name, to, new)
-    }
-
-    fn unlink(&self, dir: &Dir, name: &OsStr, permit: Permit) -> std::io::Result<()> {
-        (**self).unlink(dir, name, permit)
-    }
-
-    fn now(&self) -> SystemTime {
-        (**self).now()
-    }
-}
-
-/// 本物のファイルシステム。
-#[derive(Debug, Clone, Copy, Default)]
-pub struct Disk;
-
-impl Files for Disk {
-    fn create(&self, dir: &Dir, name: &OsStr, mode: u32) -> std::io::Result<File> {
-        dir.create(name, mode)
-    }
-
-    fn write(&self, file: &mut File, bytes: &[u8]) -> std::io::Result<()> {
-        file.write_all(bytes)
-    }
-
-    fn sync(&self, file: &File) -> std::io::Result<()> {
-        durable(file)
-    }
-
-    fn rename(&self, dir: &Dir, from: &OsStr, to: &OsStr, replace: Replace) -> std::io::Result<()> {
-        dir.rename(from, to, replace == Replace::Existing)
-    }
-
-    fn sync_dir(&self, dir: &Dir) -> std::io::Result<()> {
-        dir.sync()
-    }
-
-    fn relocate(&self, from: &Dir, name: &OsStr, to: &Dir, new: &OsStr) -> std::io::Result<()> {
-        from.relocate(name, to, new)
-    }
-
-    fn unlink(&self, dir: &Dir, name: &OsStr, permit: Permit) -> std::io::Result<()> {
-        dir.unlink(name, permit)
-    }
-}
+use crate::dir::{is_exhausted, ours_alone, Dir, Found, Look};
+use crate::identity::{exactly, Stamp};
+use crate::moves;
+use crate::progress::{Metered, Part, Progress};
+use crate::removal::{self, Cleared};
+use crate::temporary::{Draft, Own, Sealed};
+use crate::validation::check_size;
+use crate::{AssetFolder, Disk, Displaced, FileError, Files, Identify, Identity};
 
 /// 保存する側が、いまディスクにあると信じている中身。保存は、排他の中でこれを確かめてから書く。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -211,7 +94,8 @@ pub enum Belief {
     Absent,
     /// その場所に、この中身のファイルがある (読んだとき・前に保存したときの指紋)。
     Holds(Identity),
-    /// 確かめない。何があっても置き換える。アプリは使わない (上書きは、置き換える版の指紋を添えて [`Belief::Holds`] で頼む)。
+    /// 信じていることはない。排他を取ってから見つけた版を (なければ、何もないところに) 置き換える。
+    /// アプリは使わない (上書きは、置き換える版の指紋を添えて [`Belief::Holds`] で頼む)。
     Unchecked,
 }
 
@@ -230,15 +114,11 @@ pub enum Conflict {
 }
 
 impl Belief {
-    /// いま `place` にあるものが信じていた中身と違えば、断る。`writing` は、これから書く中身。
-    pub(crate) fn check_at(self, place: &Place, writing: Identity) -> Result<(), FileError> {
-        let found = place.identity()?;
+    /// いま `place` にあるもの (`found`) が信じていた中身と違えば、断る。`writing` は、これから書く中身。
+    fn hold(self, place: &Place, found: Option<Seen>, writing: Identity) -> Result<(), FileError> {
+        let found = found.map(|seen| seen.identity);
         self.check(found, writing)
-            .map_err(|reason| FileError::Conflict {
-                path: place.path.clone(),
-                reason,
-                found,
-            })
+            .map_err(|reason| place.conflict(reason, found))
     }
 
     /// `found` (いまディスクにある中身。なければ `None`) が、信じていた中身と合うか。
@@ -264,11 +144,8 @@ pub const LOCK_WAIT: Duration = Duration::from_secs(10);
 /// 排他を取り直してみる間隔。
 const LOCK_POLL: Duration = Duration::from_millis(2);
 
-/// 書きかけを置く名前を、いくつまで試すか。
-const TEMPORARY_ATTEMPTS: u32 = 1024;
-
-/// 書き留めの長さの上限。
-const NOTE_BYTES: u64 = 4096;
+/// 書き留めの長さの上限 (書きかけ 1 つで 150 バイトほど)。
+const NOTE_BYTES: u64 = 4 * 1024 * 1024;
 
 /// 書きかけの名前の、保存先の名前のうしろに付く部分の始まり。
 const TEMPORARY_MARK: &str = ".aoto-tmp-";
@@ -291,6 +168,19 @@ pub fn temporary_name(name: &OsStr, attempt: u32) -> OsString {
         name,
         &format!("{TEMPORARY_MARK}{}-{attempt}", std::process::id()),
     )
+}
+
+/// 保存先 `name` に、ほかの誰かが同時に書いた版を残しておく名前: `song.aoto` なら `song.other-1.aoto`。
+/// 見える名前で、そのまま開ける。
+fn other_version(name: &OsStr, attempt: u32) -> OsString {
+    let name = Path::new(name);
+    let mut other = name.file_stem().unwrap_or_default().to_owned();
+    other.push(format!(".other-{}", attempt.saturating_add(1)));
+    if let Some(extension) = name.extension() {
+        other.push(".");
+        other.push(extension);
+    }
+    other
 }
 
 /// `candidate` が、`name` を置き換えるときの書きかけの名前の形か。
@@ -336,6 +226,13 @@ pub struct Place {
     path: PathBuf,
 }
 
+/// 保存先にあったファイルの、中身の指紋と、読んだときの見た目。
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Seen {
+    identity: Identity,
+    stamp: Stamp,
+}
+
 impl Place {
     /// エラーの文に出すパス (操作には使わない)。
     #[must_use]
@@ -354,6 +251,10 @@ impl Place {
 
     pub(crate) fn dir(&self) -> &Dir {
         &self.dir
+    }
+
+    pub(crate) fn name(&self) -> &OsStr {
+        &self.name
     }
 
     /// この場所のプロジェクトの、アセットのフォルダ。
@@ -395,12 +296,82 @@ impl Place {
     ///
     /// # Errors
     ///
-    /// [`Place::open`] と同じ。読めないとき。
+    /// [`Place::open`] と同じ。読めないとき、プロジェクトファイルの上限より大きいとき。
     pub fn identity(&self) -> Result<Option<Identity>, FileError> {
-        self.open()?
-            .map(|(file, _)| of_open(&file))
-            .transpose()
-            .map_err(FileError::io(&self.path))
+        let progress = Progress::default();
+        let seen = self.see(&Disk, &progress.part(0), None)?;
+        Ok(seen.map(|(seen, _)| seen.identity))
+    }
+
+    /// 保存先にいまあるファイルの、中身の指紋・見た目・権限。なければ `None`。
+    ///
+    /// 読むのは、プロジェクトファイルの上限 ([`crate::MAX_FILE_BYTES`]) まで。それより大きければ、読まずに断る
+    /// (保存先が、何 GB もある音声ファイルへのリンクかもしれない)。見た目が `known` のままなら、読まずに、その指紋を使う。
+    ///
+    /// # Errors
+    ///
+    /// [`Place::identity`] と同じ。やめると言われたとき。
+    pub(crate) fn see(
+        &self,
+        files: &(impl Files + ?Sized),
+        part: &Part<'_>,
+        known: Option<Seen>,
+    ) -> Result<Option<(Seen, u32)>, FileError> {
+        let Some((file, found)) = self.open()? else {
+            return Ok(None);
+        };
+        let stamp = Stamp::of(&found);
+        let identity = if let Some(known) = known.filter(|known| known.stamp == stamp) {
+            known.identity
+        } else {
+            check_size(found.len()).map_err(FileError::invalid(&self.path))?;
+            let read = exactly(Metered::new(files, file, part), found.len());
+            let changed = || std::io::Error::other("the file changed while it was being read");
+            let read = read.and_then(|identity| identity.ok_or_else(changed));
+            read.map_err(FileError::io(&self.path))?
+        };
+        let mode = found.permissions().mode() & 0o7777;
+        Ok(Some((Seen { identity, stamp }, mode)))
+    }
+
+    /// 書きかけの名前 `temporary` に残った、ほかの誰かの版を、見える名前でよける。なければ、何もしない。
+    fn keep_other(
+        &self,
+        files: &(impl Files + ?Sized),
+        temporary: &OsStr,
+    ) -> Result<(), FileError> {
+        let io = || FileError::io(&self.path);
+        if self.dir.look(temporary).map_err(io())? == Look::Missing {
+            return Ok(());
+        }
+        let aside = |attempt| other_version(&self.name, attempt);
+        let kept = moves::set_aside(files, &self.dir, temporary, aside);
+        kept.map(drop).map_err(io())
+    }
+
+    fn conflict(&self, reason: Conflict, found: Option<Identity>) -> FileError {
+        FileError::Conflict {
+            path: self.path.clone(),
+            reason,
+            found,
+        }
+    }
+
+    /// `name` (このフォルダの中) にあるファイルの中身が `content` なら、その見た目。
+    fn holding(
+        &self,
+        files: &(impl Files + ?Sized),
+        name: &OsStr,
+        content: Identity,
+    ) -> Option<Stamp> {
+        let Ok(Found::File(file, found)) = self.dir.find(name, None) else {
+            return None;
+        };
+        let progress = Progress::default();
+        let part = progress.part(0);
+        let same = found.len() == content.bytes()
+            && matches!(exactly(Metered::new(files, file, &part), found.len()), Ok(Some(it)) if it == content);
+        same.then(|| Stamp::of(&found))
     }
 }
 
@@ -459,10 +430,21 @@ struct Note {
     temporary: String,
     device: u64,
     inode: u64,
+    /// ある行は、書きかけと入れ替えて置き換えられる、もとのファイル (`device` と `inode` も、そのもの) の中身。
+    /// 入れ替えたあとは、これが書きかけの名前にある。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    replaces: Option<Identity>,
 }
 
 /// 書き留めの形の名前。
 const NOTE_FORMAT: &str = "aoto-note";
+
+/// `line` が、aoto の書き留めの行の始まりか (始まりだけで切れていてもよい)。
+fn is_start_of_note(line: &[u8]) -> bool {
+    let start = format!("{{\"format\":\"{NOTE_FORMAT}\"");
+    let start = start.as_bytes();
+    line.starts_with(start) || start.starts_with(line)
+}
 
 /// `place` を書き換える権利を取る。ほかの書き手が持っていれば、`wait` まで待つ。
 ///
@@ -510,25 +492,35 @@ pub(crate) fn lock(place: &Place, wait: Duration) -> Result<WriteLock, FileError
     }
 }
 
+/// 開いてある書き留め。1 行が、書きかけ 1 つ。まだ 1 つも書き留めていなければ、ファイルもない。
+#[derive(Debug, Default)]
+pub(crate) struct Notes(Option<File>);
+
 // 書き留めを読み書きする 3 つは、排他を持っている証し (`&WriteLock`) を受け取る: 排他なしでは呼べない。
 impl WriteLock {
     /// 止まった書き手が残した書きかけを消す。消すのは、書き留めにあって、名前も i ノードも合い、
     /// この利用者が持っている、ほかに名前のないファイルだけ。書き留めも消す。
+    ///
+    /// 入れ替えたあとで止まっていたら、書きかけの名前にあるのは、もとのファイル: 中身が書き留めのままなら、置き換えは
+    /// 済んでいるので、消す。違えば、ほかの誰かの版なので、見える名前でよける ([`other_version`])。
     pub(crate) fn sweep(
         held: &Self,
         files: &(impl Files + ?Sized),
         place: &Place,
     ) -> Result<(), FileError> {
-        Self::sweep_with(held, place, |name, _| {
-            removal::stale_temporary(files, &place.dir, name)
+        Self::sweep_with(held, files, place, |found| {
+            found.iter().try_for_each(|(name, stamp)| {
+                removal::stale_temporary(files, &place.dir, name, stamp)
+            })
         })
     }
 
-    /// [`WriteLock::sweep`] と同じ。見つけた書きかけは、`clear` (名前と、開いたファイル) が片付ける。
+    /// [`WriteLock::sweep`] と同じ。見つけた書きかけ (名前と、いまの見た目) は、`clear` が、まとめて片付ける。
     pub(crate) fn sweep_with(
         _held: &Self,
+        files: &(impl Files + ?Sized),
         place: &Place,
-        clear: impl FnOnce(&OsStr, &File) -> std::io::Result<()>,
+        clear: impl FnOnce(Vec<(OsString, Stamp)>) -> std::io::Result<()>,
     ) -> Result<(), FileError> {
         let name = hidden(&place.name, ".aoto-note");
         let shown = place.dir.shown(&name);
@@ -538,78 +530,121 @@ impl WriteLock {
             Found::Other(what) => return Err(place.foreign(&name, what)),
         };
         ours_alone(&found).map_err(|what| place.foreign(&name, what))?;
+        let note_file = Stamp::of(&found);
         let mut text = Vec::new();
         file.take(NOTE_BYTES + 1)
             .read_to_end(&mut text)
             .map_err(FileError::io(&shown))?;
+        let mut left: Vec<(OsString, Stamp)> = Vec::new();
         // 空の書き留めは、作った直後に止まった書き手のもの (書きかけのことは、もう分からない)。
-        if !text.is_empty() {
-            let note = serde_json::from_slice::<Note>(&text)
+        for (index, line) in text.split(|byte| *byte == b'\n').enumerate() {
+            if line.is_empty() {
+                continue;
+            }
+            let note = serde_json::from_slice::<Note>(line)
                 .ok()
-                .filter(|note| note.format == NOTE_FORMAT)
-                .ok_or_else(|| place.foreign(&name, "a file that is not a note written by aoto"))?;
+                .filter(|note| note.format == NOTE_FORMAT);
+            let Some(note) = note else {
+                // 書いている途中で止まった行。前の行が書き留めか、書き留めの始まりのまま、行の終わりがない。
+                let torn = !text.ends_with(b"\n") && is_start_of_note(line);
+                if index > 0 || torn {
+                    break;
+                }
+                return Err(place.foreign(&name, "a file that is not a note written by aoto"));
+            };
             let temporary = OsString::from(&note.temporary);
-            if is_temporary_of(&temporary, &place.name) {
-                let left = place.dir.find(&temporary, None);
-                if let Ok(Found::File(left, found)) = left {
-                    if found.dev() == note.device
-                        && found.ino() == note.inode
-                        && ours_alone(&found).is_ok()
-                    {
-                        clear(&temporary, &left)
-                            .map_err(FileError::io(&place.dir.shown(&temporary)))?;
+            if !is_temporary_of(&temporary, &place.name)
+                || left.iter().any(|(known, _)| *known == temporary)
+            {
+                continue;
+            }
+            if let Some(content) = note.replaces {
+                match place.holding(files, &temporary, content) {
+                    Some(stamp) => left.push((temporary, stamp)),
+                    None => place.keep_other(files, &temporary)?,
+                }
+                continue;
+            }
+            match place.dir.find(&temporary, None) {
+                Ok(Found::File(_, found)) => {
+                    let stamp = Stamp::of(&found);
+                    if stamp.file() == (note.device, note.inode) && ours_alone(&found).is_ok() {
+                        left.push((temporary, stamp));
                     }
                 }
+                // 開けるファイルの数が足りないだけなら、書きかけがあることを忘れない。
+                Err(error) if is_exhausted(&error) => return Err(FileError::io(&shown)(error)),
+                _ => {}
             }
         }
-        removal::note(&place.dir, &name).map_err(FileError::io(&shown))
+        if !left.is_empty() {
+            clear(left).map_err(FileError::io(place.dir.path()))?;
+        }
+        removal::note(&place.dir, &name, &note_file).map_err(FileError::io(&shown))
     }
 
-    /// 書きかけ `temporary` を作ったことを書き留める。書き留めは、新しく作れたときだけ書く。
+    /// 書きかけ `draft` を作ったことを、`notes` に書き足す。書き留めは、新しく作れたときだけ書く。
     pub(crate) fn note(
-        _held: &Self,
+        held: &Self,
+        files: &(impl Files + ?Sized),
         place: &Place,
-        temporary: &OsStr,
-        file: &File,
+        notes: &mut Notes,
+        draft: &Draft,
     ) -> std::io::Result<()> {
-        let found = file.metadata()?;
+        let made = Stamp::of(&draft.file().metadata()?);
+        Self::note_line(held, files, place, notes, draft.name(), &made, None)
+    }
+
+    /// 書きかけ `temporary` が、いま保存先にある `seen` と入れ替わることを、`notes` に書き足す。
+    fn note_swap(
+        held: &Self,
+        files: &(impl Files + ?Sized),
+        place: &Place,
+        notes: &mut Notes,
+        temporary: &OsStr,
+        seen: Seen,
+    ) -> std::io::Result<()> {
+        let replaces = Some(seen.identity);
+        Self::note_line(held, files, place, notes, temporary, &seen.stamp, replaces)
+    }
+
+    fn note_line(
+        _held: &Self,
+        files: &(impl Files + ?Sized),
+        place: &Place,
+        notes: &mut Notes,
+        temporary: &OsStr,
+        file: &Stamp,
+        replaces: Option<Identity>,
+    ) -> std::io::Result<()> {
+        let (device, inode) = file.file();
         let note = Note {
             format: NOTE_FORMAT.to_owned(),
             temporary: temporary.to_string_lossy().into_owned(),
-            device: found.dev(),
-            inode: found.ino(),
+            device,
+            inode,
+            replaces,
         };
-        let text = serde_json::to_vec(&note).map_err(std::io::Error::other)?;
-        place
-            .dir
-            .create(&hidden(&place.name, ".aoto-note"), 0o600)?
-            .write_all(&text)
+        let mut line = serde_json::to_vec(&note).map_err(std::io::Error::other)?;
+        line.push(b'\n');
+        if notes.0.is_none() {
+            let name = hidden(&place.name, ".aoto-note");
+            notes.0 = Some(files.create(&place.dir, &name, 0o600)?);
+        }
+        let Some(to) = &mut notes.0 else {
+            return Ok(());
+        };
+        files.write(to, &line)
     }
 
-    /// 書き留めを消す (書きかけは、もうない)。
-    pub(crate) fn forget(_held: &Self, place: &Place) {
-        let _ = removal::note(&place.dir, &hidden(&place.name, ".aoto-note"));
-    }
-}
-
-/// 書きかけを置くファイルを、保存先の隣に新しく作る。すでにある名前は使わず、別の名前を試す。
-/// だから、返したファイルはこの呼び出しが作ったもので、ほかの誰のものでもない。
-pub(crate) fn create_temporary(
-    files: &(impl Files + ?Sized),
-    place: &Place,
-    mode: u32,
-) -> Result<(OsString, File), FileError> {
-    let mut taken = None;
-    for attempt in 0..TEMPORARY_ATTEMPTS {
-        let temporary = temporary_name(&place.name, attempt);
-        match files.create(&place.dir, &temporary, mode) {
-            Ok(file) => return Ok((temporary, file)),
-            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => taken = Some(error),
-            Err(error) => return Err(FileError::io(&place.path)(error)),
+    /// 書き留めを消す (書きかけは、もうない)。消すのは、この書き手が作った書き留めだけ。
+    pub(crate) fn forget(_held: &Self, place: &Place, notes: &mut Notes) {
+        let made = notes.0.take().map(|note| note.metadata());
+        if let Some(Ok(made)) = made {
+            let name = hidden(&place.name, ".aoto-note");
+            let _ = removal::note(&place.dir, &name, &Stamp::of(&made));
         }
     }
-    let error = taken.unwrap_or_else(|| std::io::ErrorKind::AlreadyExists.into());
-    Err(FileError::io(&place.path)(error))
 }
 
 /// `path` が、aoto が片付けるフォルダの中でないことを確かめる: アセットのフォルダ (`….assets`) と、`managed`
@@ -640,87 +675,95 @@ pub fn check_destination(path: &Path, managed: Option<&Path>) -> Result<(), File
     Ok(())
 }
 
-/// 排他を持ったまま、`place` の中身を `bytes` に置き換える (モジュールの先頭の 2 〜 7)。返すのは、書いた中身の指紋。
+/// 保存先を、長い準備のあいだに比べた結果 ([`crate::prepare_target`])。確定は、これがないとできない。
+///
+/// 比べたときの見た目のままなら、確定は、保存先を読まない。変わっていれば、上限まで読み直して、もう 1 度比べる。
+#[derive(Debug, Clone, Copy)]
+pub struct Target {
+    pub(crate) belief: Belief,
+    pub(crate) seen: Option<Seen>,
+}
+
+impl Target {
+    /// `place` にあるものを読み、`belief` と違えば断る。`writing` は、これから書く中身。
+    pub(crate) fn compare(
+        files: &(impl Files + ?Sized),
+        place: &Place,
+        belief: Belief,
+        known: Option<Seen>,
+        writing: Identity,
+        part: &Part<'_>,
+    ) -> Result<(Self, Option<u32>), FileError> {
+        let found = place.see(files, part, known)?;
+        let (seen, mode) = found.unzip();
+        belief.hold(place, seen, writing)?;
+        Ok((Self { belief, seen }, mode))
+    }
+}
+
+/// 排他を持ったまま、`place` の中身を `bytes` に置き換える (モジュールの先頭の 2 〜 8)。返すのは、書いた中身の指紋。
 ///
 /// # Errors
 ///
-/// ディスクの中身が `belief` と違うとき ([`FileError::Conflict`])、書けないとき ([`FileError::Io`])、
+/// ディスクの中身が `target` の信じるものと違うとき ([`FileError::Conflict`])、書けないとき ([`FileError::Io`])、
 /// 隣の名前に aoto のものでないものがあるとき ([`FileError::Foreign`])。
 /// どれも、保存先は 1 バイトも変わらず、この呼び出しが作った書きかけも残らない。
-/// 置き換えたあとでフォルダを書き出せなかったとき ([`FileError::NotDurable`]) だけは、保存先はもう新しい中身になっている。
+/// 置き換えたあとでフォルダを書き出せなかったとき ([`FileError::NotDurable`]) は、保存先はもう新しい中身になっている。
+/// ほかの誰かが同時に書いていて、その版を隣によけたとき ([`FileError::Displaced`])。
 pub(crate) fn replace(
     files: &(impl Files + ?Sized),
     lock: &WriteLock,
     place: &Place,
     bytes: &[u8],
-    belief: Belief,
+    target: Target,
 ) -> Result<Identity, FileError> {
     let io = || FileError::io(&place.path);
     let writing = Identity::of(bytes);
-    let (found, permissions) = match place.open()? {
-        Some((file, metadata)) => (
-            Some(of_open(&file).map_err(io())?),
-            Some(metadata.permissions().mode() & 0o7777),
-        ),
-        None => (None, None),
-    };
-    belief
-        .check(found, writing)
-        .map_err(|reason| FileError::Conflict {
-            path: place.path.clone(),
-            reason,
-            found,
-        })?;
-    if found.is_none() {
+    let progress = Progress::default();
+    let part = progress.part(0);
+    let Target { belief, seen } = target;
+    let (Target { seen, .. }, mode) = Target::compare(files, place, belief, seen, writing, &part)?;
+    if seen.is_none() {
         check_destination(&place.path, None)?;
-    }
-    if found.is_some() {
+    } else {
         // 書き込めないファイル (読み取り専用にしてある) は、置き換えずに断る。
         place.dir.check_writable(&place.name).map_err(io())?;
     }
     WriteLock::sweep(lock, files, place)?;
     // 書きかけは、もとのファイルより広い権限では作らない (新しい場所なら、利用者の既定)。
-    let (temporary, mut file) = create_temporary(files, place, permissions.unwrap_or(0o666))?;
+    let mut draft =
+        Draft::create(files, &place.dir, &place.name, mode.unwrap_or(0o666), 0).map_err(io())?;
+    let mut saving = Saving {
+        files,
+        lock,
+        place,
+        notes: Notes::default(),
+    };
     let written = (|| {
-        WriteLock::note(lock, place, &temporary, &file)?;
-        if let Some(permissions) = permissions {
-            file.set_permissions(std::fs::Permissions::from_mode(permissions))?;
+        WriteLock::note(lock, files, place, &mut saving.notes, &draft)?;
+        if let Some(mode) = mode {
+            draft
+                .file()
+                .set_permissions(std::fs::Permissions::from_mode(mode))?;
         }
-        files.write(&mut file, bytes)?;
-        files.sync(&file)
+        draft.write(files, bytes)?;
+        let sealed = draft.seal(files)?;
+        if let Some(seen) = seen {
+            WriteLock::note_swap(lock, files, place, &mut saving.notes, sealed.name(), seen)?;
+        }
+        Ok(sealed)
     })();
-    let made = file.metadata().map(|made| (made.dev(), made.ino()));
-    drop(file);
-    // ファイルがなかった場所には「なければ」置く: 比べたあとで誰かが作っていたら、置き換えない。
-    let replacing = if found.is_none() && belief != Belief::Unchecked {
-        Replace::Never
-    } else {
-        Replace::Existing
-    };
-    let renamed =
-        written.and_then(|()| files.rename(&place.dir, &temporary, &place.name, replacing));
-    // 「失敗した」と言われても、保存先がいま、この呼び出しが作ったファイルそのものなら、置き換えは済んでいる
-    // (失敗として答えると、「失敗した依頼は何も変えていない」が嘘になる)。
-    let landed = |made: &(u64, u64)| matches!(place.open(), Ok(Some((_, now))) if (now.dev(), now.ino()) == *made);
-    let renamed = match renamed {
-        Err(_) if made.as_ref().is_ok_and(landed) => Ok(()),
-        other => other,
-    };
-    if let Err(error) = renamed {
-        // 書きかけが確かに消えたときだけ、書き留めも消す (消せなければ、次の書き手が片付ける)。
-        if removal::own_temporary(files, &place.dir, &temporary).is_ok() {
-            WriteLock::forget(lock, place);
+    let sealed = match written {
+        Ok(sealed) => sealed,
+        Err(error) => {
+            saving.discard(&draft);
+            return Err(io()(error));
         }
-        if replacing == Replace::Never && error.kind() == std::io::ErrorKind::AlreadyExists {
-            return Err(FileError::Conflict {
-                path: place.path.clone(),
-                reason: Conflict::Exists,
-                found: place.identity().ok().flatten(),
-            });
-        }
-        return Err(io()(error));
+    };
+    match seen {
+        None => saving.place_new(&sealed)?,
+        Some(seen) => saving.exchange(&draft, &sealed, seen, writing)?,
     }
-    WriteLock::forget(lock, place);
     files
         .sync_dir(&place.dir)
         .map_err(|source| FileError::NotDurable {
@@ -729,4 +772,126 @@ pub(crate) fn replace(
             source,
         })?;
     Ok(writing)
+}
+
+/// 書き終えた書きかけを、保存先に置くところ。
+struct Saving<'a, F: ?Sized> {
+    files: &'a F,
+    lock: &'a WriteLock,
+    place: &'a Place,
+    notes: Notes,
+}
+
+impl<F: Files + ?Sized> Saving<'_, F> {
+    fn forget(&mut self) {
+        WriteLock::forget(self.lock, self.place, &mut self.notes);
+    }
+
+    /// 書きかけを消す。書きかけが確かに消えたときだけ、書き留めも消す (消せなければ、次の書き手が片付ける)。
+    fn discard(&mut self, mine: &impl Own) {
+        let cleared = match removal::own_temporary(self.files, &self.place.dir, mine) {
+            // 誰かが、書きかけの中に書いていた。その人のものかもしれないので、見える名前で残す。
+            Ok(Cleared::Altered) => self.place.keep_other(self.files, mine.name()).is_ok(),
+            Ok(Cleared::Gone) => true,
+            Err(_) => false,
+        };
+        if cleared {
+            self.forget();
+        }
+    }
+
+    /// ファイルのなかった場所に置く。比べたあとで誰かが作っていたら、置き換えない。
+    fn place_new(&mut self, sealed: &Sealed) -> Result<(), FileError> {
+        let place = self.place;
+        let aside = |attempt| other_version(&place.name, attempt);
+        let Err(error) = moves::promote(self.files, &place.dir, sealed, &place.name, aside) else {
+            self.forget();
+            return Ok(());
+        };
+        self.discard(sealed);
+        if error.kind() == std::io::ErrorKind::AlreadyExists {
+            return Err(place.conflict(Conflict::Exists, place.identity().ok().flatten()));
+        }
+        Err(FileError::io(&place.path)(error))
+    }
+
+    /// 比べた版 `seen` と入れ替え、**入れ替わって出てきたもの**が、その版かを確かめてから消す。違えば、戻す。
+    ///
+    /// `draft` は、`sealed` を開いたままのもの。もとの名前にあるのが `sealed` でないとき、置いたあとで上書きされたのか、
+    /// 置く直前に書きかけの名前を替えられたのかを、名前がまだどこかにあるかで見分ける。
+    fn exchange(
+        &mut self,
+        draft: &Draft,
+        sealed: &Sealed,
+        seen: Seen,
+        writing: Identity,
+    ) -> Result<(), FileError> {
+        let (files, place) = (self.files, self.place);
+        let (dir, name, temporary) = (&place.dir, &place.name, sealed.name());
+        let changed = || place.conflict(Conflict::Changed, place.identity().ok().flatten());
+        let swapped = match moves::swap(files, dir, sealed, name) {
+            Err(error) if error.kind() == std::io::ErrorKind::Unsupported => {
+                // 入れ替えられないボリューム。直前に見た目を確かめて、置き換える (「言えること・言えないこと」)。
+                let done = moves::overwrite(files, dir, sealed, name, Some(seen.stamp));
+                if done.is_ok() {
+                    self.forget();
+                    return Ok(());
+                }
+                done
+            }
+            swapped => swapped,
+        };
+        if let Err(error) = swapped {
+            self.discard(sealed);
+            return Err(match (error.kind(), dir.look(name)) {
+                (_, Ok(Look::Missing)) => place.conflict(Conflict::Vanished, None),
+                (std::io::ErrorKind::AlreadyExists, _) => changed(),
+                _ => FileError::io(&place.path)(error),
+            });
+        }
+        let landed = moves::holds(dir, name, sealed);
+        if landed {
+            if let Some(old) = place.holding(files, temporary, seen.identity) {
+                // 出てきたのは、置き換えると決めた版。消せなくても、保存は済んでいる (書き留めがあるので、次の書き手が
+                // 片付ける)。
+                if removal::displaced(files, dir, temporary, &old).is_ok() {
+                    self.forget();
+                }
+                return Ok(());
+            }
+        }
+        // 比べたあとで、誰かが別の版を書いていた。もとの名前に戻す。もとの名前に、もう次の版があれば、触らない。
+        if landed || draft.is_named() {
+            let _ = moves::swap_back(files, dir, sealed, name);
+        }
+        match dir.look(temporary) {
+            Ok(Look::Missing) => {
+                self.forget();
+                return Err(changed());
+            }
+            Ok(Look::File(now)) => {
+                if let Some(mine) = sealed.moved(&now) {
+                    self.discard(&mine);
+                    return Err(changed());
+                }
+            }
+            _ => {}
+        }
+        // 書きかけの名前に残ったのも、誰かの版 (戻すあいだに書かれた、戻せなかった)。消さずに、隣に残す。
+        let aside = |attempt| other_version(name, attempt);
+        let kept = match moves::set_aside(files, dir, temporary, aside) {
+            Ok(kept) => {
+                self.forget();
+                kept
+            }
+            Err(_) => temporary.to_owned(),
+        };
+        Err(Box::new(Displaced {
+            path: place.path.clone(),
+            kept: dir.shown(&kept),
+            written: moves::holds(dir, name, sealed).then_some(writing),
+            found: place.identity().ok().flatten(),
+        })
+        .into())
+    }
 }

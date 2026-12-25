@@ -1,5 +1,8 @@
+import { useCallback } from "react";
 import { isModal } from "../logic/dialogs";
+import { cancelJobRequest } from "../logic/jobs";
 import type { SessionState } from "../logic/session";
+import type { JobId } from "../types";
 import { useAudio, type Audio } from "./useAudio";
 import { useDocumentSession, type DocumentSession } from "./useDocumentSession";
 import { useKeyboard } from "./useKeyboard";
@@ -25,6 +28,8 @@ export interface Session
    * (文書が替わって画面の部品が作り直されても、読み直さない)。
    */
   sound: Audio;
+  /** 進んでいる仕事をやめる。書きかけは、アプリが片づける。 */
+  cancelJob: (job: JobId) => void;
   /** ダイアログが出ていて、うしろの画面が操作できないか。キーと、画面の `inert` が、同じこの値を見る。 */
   modal: boolean;
 }
@@ -47,5 +52,11 @@ export function useSession(): Session {
     showPreferences: sound.show,
     showShortcuts: session.showShortcuts,
   });
-  return { ...session, sound, modal };
+  const cancelJob = useCallback(
+    (job: JobId) => {
+      void send(() => cancelJobRequest(job));
+    },
+    [send],
+  );
+  return { ...session, sound, modal, cancelJob };
 }
