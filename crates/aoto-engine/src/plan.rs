@@ -14,6 +14,8 @@
 //! - **トラックのストリップと、マスターの音量 ([`crate::strip`])。** ミュートとソロは、聞こえるかどうかの 1 つに決めてある。
 //! - **起動と停止の依頼 ([`crate::launch`]) と、それが鳴らすクリップ ([`ClipPlan`])。**ノートの位置は tick にして並べてあり、
 //!   索引がついている。ID を引くのも、浮動小数の拍を tick にするのも、作るときに済んでいる。
+//! - **フォローアクションで移りうるトラックの、クリップすべて ([`Cell`])。** どれを、いつ鳴らすかは、エンジンがその中で決める
+//!   (制御側の答えを待たない)。フォローアクションのないトラックでは、空。
 //!
 //! [`crate::Engine::render`] は、これだけを読む (`Project` も `Runtime` も見ない)。
 //!
@@ -44,13 +46,15 @@
 //! 確保するのは、計画を作るとき ([`Planner::plan`]、[`RenderPlan::new`]) だけ。
 //! 計画の解放は、作った側 (制御側) でする ([`crate::exchange`])。
 
-use std::ops::ControlFlow;
+use std::collections::BTreeMap;
+use std::ops::{ControlFlow, Range};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 
 use aoto_core::{
-    Beats, Bpm, Clip, ClipId, Generation, Instrument, LaunchAction, LaunchQuantize, Note, NoteId,
-    Project, Runtime, SampleRate, TrackId, MAX_NOTES_PER_CLIP, MAX_TRACKS,
+    Beats, Bpm, Clip, ClipId, FollowAction, Generation, Instrument, LaunchAction, LaunchQuantize,
+    Note, NoteId, Project, RemovedClip, Runtime, SampleRate, TimeSignature, Track, TrackId,
+    MAX_NOTES_PER_CLIP, MAX_TRACKS,
 };
 
 use crate::chain::{Chain, DevicePlan, Racks, MAX_EFFECTS};
@@ -597,6 +601,78 @@ pub(crate) struct TrackPlan {
     pub(crate) standing: Option<u64>,
     /// 起動と停止の依頼 (世代の順)。いま鳴っているものの依頼も入っている ([`crate::launch`])。
     pub(crate) launches: Vec<PlannedLaunch>,
+    /// フォローアクションで移りうるクリップ。移りえないトラックでは空。
+    pub(crate) cells: Cells,
+    /// プロジェクトから消えたクリップのうち、制御側が、エンジンに伝わったとまだ確かめていないもの。
+    pub(crate) removed: Vec<RemovedClip>,
+}
+
+/// トラックのクリップ 1 つと、そのフォローアクション。
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct Cell {
+    pub(crate) clip: Arc<ClipPlan>,
+    pub(crate) follow: Option<PlannedFollow>,
+    /// 空きスロットをはさまずに続いているクリップの組 ([`Cells`] の中の範囲)。自分も入っている。
+    pub(crate) group: Range<usize>,
+}
+
+/// フォローアクションと、その間隔 (クリップの長さと拍子から、作るときに決める)。
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct PlannedFollow {
+    pub(crate) every: Beats,
+    pub(crate) action: FollowAction,
+}
+
+/// トラックのクリップ (シーンの順。空きスロットは入らない)。
+#[derive(Debug, Clone, PartialEq, Default)]
+pub(crate) struct Cells {
+    all: Vec<Cell>,
+    /// ID の順に、`all` の中の位置。
+    by_id: Vec<(ClipId, usize)>,
+}
+
+impl Cells {
+    /// `track` のクリップすべて。`index` は、クリップの索引を作るか、控えから出す。
+    fn of(
+        track: &Track,
+        signature: TimeSignature,
+        mut index: impl FnMut(&Clip) -> Arc<ClipPlan>,
+    ) -> Self {
+        let mut all = Vec::new();
+        for group in track.clips.split(Option::is_none) {
+            let range = all.len()..all.len() + group.len();
+            all.extend(group.iter().flatten().map(|clip| {
+                let plan = index(clip);
+                let follow = clip.launch.follow.map(|action| PlannedFollow {
+                    every: action.every(plan.loop_length(), signature),
+                    action,
+                });
+                Cell {
+                    clip: plan,
+                    follow,
+                    group: range.clone(),
+                }
+            }));
+        }
+        let ids = all.iter().map(|cell| cell.clip.id());
+        let mut by_id: Vec<(ClipId, usize)> = ids.zip(0..).collect();
+        by_id.sort_unstable();
+        Self { all, by_id }
+    }
+
+    pub(crate) fn get(&self, place: usize) -> Option<&Cell> {
+        self.all.get(place)
+    }
+
+    /// クリップ `clip` の位置。
+    pub(crate) fn place(&self, clip: ClipId) -> Option<usize> {
+        let found = self.by_id.binary_search_by_key(&clip, |(id, _)| *id);
+        Some(self.by_id.get(found.ok()?)?.1)
+    }
+
+    pub(crate) fn find(&self, clip: ClipId) -> Option<&Cell> {
+        self.get(self.place(clip)?)
+    }
 }
 
 impl TrackPlan {
@@ -614,6 +690,8 @@ pub(crate) struct PlannedLaunch {
     pub(crate) quantize: LaunchQuantize,
     /// 依頼したときの、頭出しの世代。
     pub(crate) seeks: u64,
+    /// フォローアクションが移した先 (制御側が知っているもの)。書き出しだけが使う。
+    moved: Option<ClipId>,
 }
 
 /// 依頼の中身 (`aoto_core::LaunchAction`)。
@@ -641,6 +719,8 @@ pub struct RenderPlan {
     master_db: f32,
     /// 入っている依頼の世代の、いちばん大きいもの (`aoto_core::Runtime::launches`)。
     launches: u64,
+    /// フォローアクションの選び方の種。
+    follow_seed: u32,
     tracks: Vec<TrackPlan>,
     /// エフェクトの置き場。鳴らすエンジンが、1 度だけ受け取る ([`crate::chain`])。
     racks: Racks,
@@ -667,6 +747,7 @@ impl Clone for RenderPlan {
             transport: self.transport,
             master_db: self.master_db,
             launches: self.launches,
+            follow_seed: self.follow_seed,
             tracks: self.tracks.clone(),
             racks: racks(&self.tracks, self.rate),
         }
@@ -712,19 +793,27 @@ impl PartialEq for RenderPlan {
             transport,
             master_db,
             launches,
+            follow_seed,
             tracks,
             racks: _,
         } = self;
-        (generation, rate, bpm, transport, launches, tracks)
-            == (
-                &other.generation,
-                &other.rate,
-                &other.bpm,
-                &other.transport,
-                &other.launches,
-                &other.tracks,
-            )
-            && master_db.to_bits() == other.master_db.to_bits()
+        (
+            generation,
+            rate,
+            bpm,
+            transport,
+            launches,
+            follow_seed,
+            tracks,
+        ) == (
+            &other.generation,
+            &other.rate,
+            &other.bpm,
+            &other.transport,
+            &other.launches,
+            &other.follow_seed,
+            &other.tracks,
+        ) && master_db.to_bits() == other.master_db.to_bits()
     }
 }
 
@@ -793,7 +882,13 @@ impl RenderPlan {
             for entry in &mut track.launches {
                 entry.quantize = LaunchQuantize::None;
                 entry.seeks = 0;
+                // 起動したクリップが消えていて、移った先だけが鳴っているなら、移った先から始める。
+                let moved = entry.moved.and_then(|clip| track.cells.find(clip));
+                if let (Deed::Cancelled, Some(cell)) = (&entry.deed, moved) {
+                    entry.deed = Deed::Start(Arc::clone(&cell.clip));
+                }
             }
+            track.removed.clear();
         }
         self
     }
@@ -815,6 +910,10 @@ impl RenderPlan {
         self.launches
     }
 
+    pub(crate) const fn follow_seed(&self) -> u32 {
+        self.follow_seed
+    }
+
     pub(crate) const fn racks(&self) -> &Racks {
         &self.racks
     }
@@ -831,9 +930,6 @@ const KEPT_INDEXES: usize = 2;
 /// 最後に作った計画で鳴らしていたクリップ 1 つの、索引の控え。
 #[derive(Debug)]
 struct Kept {
-    /// どのクリップの索引か。索引は、クリップの ID を持つ ([`ClipPlan`]): ノートの並びを分け合う別のクリップ
-    /// (複製) には、長さが同じでも使い回さない。
-    clip: ClipId,
     /// 索引を作ったときのノートの並びそのもの。握っているあいだ、この `Arc` の中身は変わらない
     /// (書き換える側は `Arc::make_mut` で写しを作り、別の `Arc` になる)。だから、同じ `Arc` なら、同じノート。
     /// 中身を比べないので、Undo の枝をまたいでも取り違えない (同じ中身に戻っても、別の `Arc` なら作り直すだけ)。
@@ -846,9 +942,7 @@ struct Kept {
 
 impl Kept {
     fn is_of(&self, clip: &Clip) -> bool {
-        self.clip == clip.id
-            && Arc::ptr_eq(&self.notes, &clip.notes)
-            && self.length_bits == clip.length_beats.to_bits()
+        Arc::ptr_eq(&self.notes, &clip.notes) && self.length_bits == clip.length_beats.to_bits()
     }
 
     /// `frame_ticks` の時計で引ける索引。控えになければ作り、先頭に置く。
@@ -874,8 +968,9 @@ impl Kept {
 #[derive(Debug)]
 pub struct Planner {
     rate: SampleRate,
-    /// 最後に作った計画で鳴らしていたクリップの、索引の控え。
-    kept: Vec<Kept>,
+    /// 最後に作った計画にあったクリップの、索引の控え。クリップの ID で引く: ノートの並びを分け合う別のクリップ (複製) には、
+    /// 長さが同じでも使い回さない (索引は、クリップの ID を持つ)。
+    kept: BTreeMap<ClipId, Kept>,
 }
 
 impl Planner {
@@ -884,7 +979,7 @@ impl Planner {
     pub fn new(sample_rate: u32) -> Self {
         Self {
             rate: SampleRate::clamped(sample_rate),
-            kept: Vec::new(),
+            kept: BTreeMap::new(),
         }
     }
 
@@ -904,7 +999,7 @@ impl Planner {
     ) -> RenderPlan {
         let bpm = Bpm::clamped(project.tempo);
         let frame_ticks = whole_ticks_per_frame(self.rate, bpm);
-        let mut kept = Vec::new();
+        let mut kept = BTreeMap::new();
         let any_solo = project.any_solo();
         let tracks: Vec<TrackPlan> = project
             .tracks
@@ -936,20 +1031,25 @@ impl Planner {
                             }
                             _ => None,
                         };
-                        let index = clip.map(|clip| {
-                            let mut entry = self.take(clip, &mut kept);
-                            let index = entry.index(clip, frame_ticks);
-                            kept.push(entry);
-                            index
-                        });
+                        let index = clip.map(|clip| self.index(clip, frame_ticks, &mut kept));
                         PlannedLaunch {
                             launch: request.launch,
                             deed: crate::launch::deed(request.action, index),
                             quantize: request.quantize,
                             seeks: request.seeks,
+                            moved: request.moved,
                         }
                     })
                     .collect(),
+                cells: if runtime.requests_of(track.id).iter().any(|own| own.follows) {
+                    let signature = project.transport.time_signature;
+                    Cells::of(track, signature, |clip| {
+                        self.index(clip, frame_ticks, &mut kept)
+                    })
+                } else {
+                    Cells::default()
+                },
+                removed: runtime.removed_from(track.id).copied().collect(),
             })
             .collect();
         let settings = &project.transport;
@@ -978,26 +1078,31 @@ impl Planner {
             transport,
             master_db: project.master.volume_db,
             launches: runtime.launches(),
+            follow_seed: runtime.follow_seed(),
             racks: racks(&tracks, self.rate),
             tracks,
         }
     }
 
-    /// `clip` の索引の控えを取り出す。いま作っている計画で、もう使っていれば (同じクリップの依頼が 2 つ以上ある)
-    /// `used` から、そうでなければ前の計画のものから。なければ、空の控えを作る。
-    fn take(&mut self, clip: &Clip, used: &mut Vec<Kept>) -> Kept {
-        let find = |all: &mut Vec<Kept>| {
-            let position = all.iter().position(|kept| kept.is_of(clip))?;
-            Some(all.swap_remove(position))
-        };
-        match find(used).or_else(|| find(&mut self.kept)) {
-            Some(kept) => kept,
-            None => Kept {
-                clip: clip.id,
-                notes: Arc::clone(&clip.notes),
-                length_bits: clip.length_beats.to_bits(),
-                indexes: Vec::new(),
-            },
-        }
+    /// `clip` の、`frame_ticks` の時計で引ける索引。控えは、いま作っている計画でもう使っていれば (同じクリップを指すものが
+    /// 2 つ以上ある) `used` から、そうでなければ前の計画のものから取り、`used` に移す。なければ作る。
+    fn index(
+        &mut self,
+        clip: &Clip,
+        frame_ticks: u64,
+        used: &mut BTreeMap<ClipId, Kept>,
+    ) -> Arc<ClipPlan> {
+        let found = used
+            .remove(&clip.id)
+            .or_else(|| self.kept.remove(&clip.id))
+            .filter(|kept| kept.is_of(clip));
+        let mut kept = found.unwrap_or_else(|| Kept {
+            notes: Arc::clone(&clip.notes),
+            length_bits: clip.length_beats.to_bits(),
+            indexes: Vec::new(),
+        });
+        let index = kept.index(clip, frame_ticks);
+        used.insert(clip.id, kept);
+        index
     }
 }

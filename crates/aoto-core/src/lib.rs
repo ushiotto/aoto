@@ -7,6 +7,7 @@
 mod assets;
 mod command;
 mod devices;
+pub mod follow;
 mod history;
 mod identity;
 mod ids;
@@ -30,6 +31,9 @@ pub use devices::{
     ChainError, Device, DeviceKind, DeviceSettings, EqSettings, LEGACY_CHAIN,
     MAX_DEVICES_PER_TRACK, MAX_EFFECTS_PER_TRACK,
 };
+pub use follow::{
+    FollowAction, FollowDeed, FollowUnit, MAX_FOLLOW_CHANCE, MAX_FOLLOW_COUNT, MIN_FOLLOW,
+};
 pub use history::{HistoryPlace, InvalidHistory, Position, HISTORY_BYTE_BUDGET, MAX_GESTURE_BYTES};
 pub use identity::{Identity, InvalidIdentity};
 pub use ids::{
@@ -49,8 +53,8 @@ pub use project::{
     SatShape, Scene, Track, MAX_BPM, MAX_CLIP_BEATS, MAX_NOTES_PER_CLIP, MAX_TRACKS, MIN_BPM,
 };
 pub use runtime::{
-    LaneReport, Launch, LaunchAction, LaunchReport, LaunchRequest, Playing, Runtime, SlotPhase,
-    SlotState, MAX_PENDING_LAUNCHES,
+    ActiveReport, LaneReport, Launch, LaunchAction, LaunchReport, LaunchRequest, Playing,
+    RemovedClip, Runtime, SlotPhase, SlotState, DEFAULT_FOLLOW_SEED, MAX_PENDING_LAUNCHES,
 };
 pub use session::{ProjectView, Session};
 pub use time::{

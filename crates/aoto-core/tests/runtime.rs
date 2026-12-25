@@ -378,6 +378,8 @@ fn a_view_tells_what_is_playing() {
             "action": {"type": "start", "clip": kick.clips[2].as_ref().expect("clip").id.get()},
             "quantize": "none",
             "seeks": 0,
+            "follows": false,
+            "moved": null,
         })
     );
     assert!(view["tracks"][0].get("playing").is_none());

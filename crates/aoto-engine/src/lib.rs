@@ -30,7 +30,7 @@ use aoto_core::{
     Runtime, SampleFrame, SampleRate, TrackId, MAX_TRACKS,
 };
 use chain::{Chain, Frame, Tables, TailBound};
-use launch::{Lane, Launches, Now, TrackLane};
+use launch::{Fired, Lane, Launches, Now, TrackLane};
 use meters::{Board, Window};
 use plan::{ClipPlan, RenderPlan, Stamp};
 use scheduler::Sink;
@@ -153,20 +153,36 @@ impl Slots {
         }
     }
 
-    /// 待っている依頼があるか。
+    /// 待っている依頼か、次のフォローアクションがあるか。
     fn waiting(&self) -> bool {
-        self.lanes.iter().any(|lane| lane.queued.is_some())
+        self.lanes.iter().any(Lane::is_waiting)
     }
 
-    /// 待っている依頼のうち、拍 `before` より前のものを起こす ([`Lane::due`])。1 つでも起きたら真。
-    fn due(&mut self, plan: &RenderPlan, before: Beats, wrapped: Option<Beats>) -> bool {
-        let mut fired = false;
+    /// 待っている依頼とフォローアクションのうち、頭の拍が `now.0`、次のフレームの頭の拍が `now.1` のフレームのものを起こす
+    /// ([`Lane::due`])。鳴らすものが 1 つでも変わったら真。起きたフォローアクションの数を `follows` に足す。
+    fn due(
+        &mut self,
+        plan: &RenderPlan,
+        now: (Beats, Beats),
+        wrapped: Option<Beats>,
+        follows: &mut u64,
+    ) -> bool {
+        let mut changed = false;
         for (track, route) in plan.tracks().iter().zip(&self.route) {
-            if let Some(lane) = self.lanes.get_mut(*route) {
-                fired |= lane.due(track, before, wrapped);
+            let (Some(lane), Some(sounded)) =
+                (self.lanes.get_mut(*route), self.sounded.get_mut(*route))
+            else {
+                continue;
+            };
+            let fired = lane.due(track, plan.follow_seed(), now, wrapped);
+            changed |= matches!(fired, Fired::Request | Fired::Moved);
+            *follows += u64::from(matches!(fired, Fired::Moved | Fired::Stayed));
+            if fired == Fired::Moved {
+                // 起動の世代は同じでも、別のクリップか、頭からやり直したクリップ: 起動し直したのと同じに、押さえている発音を離す。
+                *sounded = 0;
             }
         }
-        fired
+        changed
     }
 
     /// 割り当てた置き場 ([`seat`](Self::seat)) の、エフェクトとストリップの値と、押さえている発音を、計画 `plan` と、
@@ -205,7 +221,7 @@ impl Slots {
             }
             let sounding = lane.sounding(track);
             let launch = lane.active.map_or(0, |active| active.launch);
-            // 起動し直したトラック: 押さえている発音を離して、クリップに入り直したものとして扱う。
+            // 起動し直した (か、フォローアクションで移った) トラック: 押さえている発音を離して、クリップに入り直したものとして扱う。
             if *sounded != launch {
                 pool.release_all(tuning);
             }
@@ -254,6 +270,8 @@ pub struct Work {
     /// ブロックの途中で起きた、トランスポートの切り替わり (ループの折り返し、カウントインの終わり) の数。
     /// 1 つにつき、置き場を計画に合わせ直す (トラックの数と、途中から鳴らす発音の数の仕事)。
     pub jumps: u64,
+    /// 起きたフォローアクションの数 (何もしなかったものも数える)。1 つのフレームに、トラックごとに 1 つまで。
+    pub follows: u64,
     /// チェーンとストリップを通し、測って、足したフレームの数 (トラックごとに数える)。無音と決まっている区間は通さない。
     pub mixed_frames: u64,
 }
@@ -459,7 +477,13 @@ impl Engine {
         for (place, (owner, lane)) in launches.lanes.iter_mut().zip(seated) {
             *place = owner
                 .filter(|_| *lane != Lane::EMPTY)
-                .map(|track| TrackLane { track, lane: *lane });
+                .map(|track| TrackLane {
+                    track,
+                    lane: Lane {
+                        next: None,
+                        ..*lane
+                    },
+                });
         }
         launches
     }
@@ -479,6 +503,11 @@ impl Engine {
         self.adopted = None;
         for pool in &mut self.slots.pools {
             pool.release_all(&self.tuning);
+        }
+        // 移った先では、そこから先の最初のフォローアクションから。
+        let lanes = self.slots.lanes.iter_mut();
+        for active in lanes.filter_map(|lane| lane.active.as_mut()) {
+            active.done = Beats::ZERO;
         }
     }
 
@@ -668,7 +697,7 @@ impl Engine {
         }
     }
 
-    /// 曲が動いていれば、次に書くフレームで起きる起動と停止を起こす。1 つでも起きたら真。
+    /// 曲が動いていれば、次に書くフレームで起きる起動・停止・フォローアクションを起こす。鳴らすものが 1 つでも変わったら真。
     fn launch_due(&mut self, plan: &RenderPlan, wrapped: Option<Beats>) -> bool {
         if !self.slots.waiting() {
             return false;
@@ -676,11 +705,12 @@ impl Engine {
         let Some(timeline) = self.transport.timeline() else {
             return false;
         };
-        let before = timeline.beats_at(self.frame.saturating_add(1));
-        self.slots.due(plan, before, wrapped)
+        let next = self.frame.saturating_add(1);
+        let now = (timeline.beats_at(self.frame), timeline.beats_at(next));
+        self.slots.due(plan, now, wrapped, &mut self.work.follows)
     }
 
-    /// 次に起動か停止が起きるまでのフレーム数。曲が止まっているか、待っているものがなければ `None`。
+    /// 次に起動・停止・フォローアクションが起きるまでのフレーム数。曲が止まっているか、待っているものがなければ `None`。
     fn frames_to_launch(&self) -> Option<u64> {
         let timeline = self.transport.timeline()?;
         let waiting = self.slots.lanes.iter();

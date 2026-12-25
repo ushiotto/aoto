@@ -5,7 +5,7 @@ use crate::history::{
     apply_all, Change, Direction, History, InvalidHistory, Position, HISTORY_BYTE_BUDGET,
     MAX_GESTURE_BYTES,
 };
-use crate::ids::{IdAllocator, Revision, MAX_COUNTER};
+use crate::ids::{ClipId, IdAllocator, Revision, TrackId, MAX_COUNTER};
 use crate::mixer::MixCatalog;
 use crate::parameters::Catalog;
 use crate::project::{InvalidProject, Location, Project};
@@ -326,7 +326,7 @@ impl Session {
         }
     }
 
-    /// 音声エンジンの報告にしたがって、用の済んだ起動・停止の依頼を消す。何を鳴らすかも、プロジェクトも、どの revision も変えない。
+    /// 音声エンジンの報告にしたがって、用の済んだ起動・停止の依頼を消し、フォローアクションで進んだぶんを書き写す。何を鳴らすかも、プロジェクトも、どの revision も変えない。
     /// `idle` は、受け取るエンジンがいまは無い (音声の流れが開いていない) とき。
     pub fn settle_launches(&mut self, report: &LaunchReport, idle: bool) {
         self.runtime.settle(&self.project, report, idle);
@@ -403,6 +403,7 @@ impl Session {
         }
         let revision = self.revision.next()?;
         let position = self.history.fresh_position()?;
+        let clips = self.runtime.followable(&self.project);
         let mut next_id = self.next_id;
         let mut changes: Vec<Change> = Vec::new();
         for (index, command) in commands.iter().enumerate() {
@@ -429,7 +430,7 @@ impl Session {
         self.next_id = next_id;
         self.history
             .record(position, changes, gesture, HISTORY_BYTE_BUDGET);
-        self.project_changed(revision);
+        self.project_changed(revision, &clips);
         Ok(())
     }
 
@@ -439,14 +440,16 @@ impl Session {
         step: impl FnOnce(&mut History, &mut Project) -> Result<(), CommandError>,
     ) -> Result<(), CommandError> {
         let revision = self.revision.next()?;
+        let clips = self.runtime.followable(&self.project);
         step(&mut self.history, &mut self.project)?;
-        self.project_changed(revision);
+        self.project_changed(revision, &clips);
         Ok(())
     }
 
     /// プロジェクトを変えたあとに必ず通る (確定 1 つにつき 1 度)。revision を進め、もうないクリップを鳴らしていたトラックを止める。
-    fn project_changed(&mut self, revision: Revision) {
+    /// `clips` は、変える前の、フォローアクションで鳴っているかもしれないクリップ ([`Runtime::followable`])。
+    fn project_changed(&mut self, revision: Revision, clips: &[(TrackId, ClipId)]) {
         self.revision = revision;
-        self.runtime.reconcile(&self.project);
+        self.runtime.reconcile(clips, &self.project);
     }
 }

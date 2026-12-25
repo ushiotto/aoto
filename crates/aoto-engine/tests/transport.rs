@@ -9,8 +9,9 @@
 #![cfg(test)]
 
 use aoto_core::{
-    BeatPosition, BeatRange, Beats, Bpm, Command, Filter, Generation, LaunchQuantize, MixParam,
-    ParamId, SampleFrame, SampleRate, Session, SongPosition, TimeSignature, TICKS_PER_BEAT,
+    BeatPosition, BeatRange, Beats, Bpm, Command, Filter, FollowDeed, FollowUnit, Generation,
+    LaunchQuantize, MixParam, ParamId, SampleFrame, SampleRate, Session, SongPosition,
+    TimeSignature, TICKS_PER_BEAT,
 };
 use aoto_engine::plan::RenderPlan;
 use aoto_engine::timeline::Timeline;
@@ -1403,6 +1404,21 @@ fn order() -> impl Strategy<Value = Option<Command>> {
             scene: scene.into(),
         })),
         1 => Just(Some(Command::TrackRemove { track: 1.into() })),
+        // 移った先 (か、起動したクリップ) が消えることもある。間隔を変えると、もう済んだ拍から数え直す。
+        3 => (1usize..=2, 1u16..4, 0u8..3).prop_map(|(scene, count, stay)| Some(Command::ClipSetFollow {
+            track: 1.into(),
+            scene: scene.into(),
+            count,
+            unit: if stay == 0 { FollowUnit::Loops } else { FollowUnit::Beats },
+            a: FollowDeed::Other,
+            chance_a: 2,
+            b: FollowDeed::Nothing,
+            chance_b: stay,
+        })),
+        1 => (1usize..=2).prop_map(|scene| Some(Command::ClipClearFollow {
+            track: 1.into(),
+            scene: scene.into(),
+        })),
         2 => (0u8..3).prop_map(|bars| Some(Command::CountInSet { bars })),
         1 => any::<bool>().prop_map(|enabled| Some(Command::MetronomeSetEnabled { enabled })),
         1 => any::<bool>().prop_map(|enabled| Some(Command::LoopSetEnabled { enabled })),
@@ -1472,7 +1488,10 @@ proptest! {
                     // 断られる命令 (同じ値など) は、何も変えない。
                     let done = session.dispatch(&command).is_ok();
                     let first = Command::ClipClear { track: 1.into(), scene: 1.into() };
-                    if done && (command == first || matches!(command, Command::TrackRemove { .. })) {
+                    let second = Command::ClipClear { track: 1.into(), scene: 2.into() };
+                    // 2 つめのクリップは、消したままにもする。
+                    let back = command == first || command == second && frames % 2 == 0;
+                    if done && (back || matches!(command, Command::TrackRemove { .. })) {
                         plans.push(plan_of(generation, &session));
                         run(&mut session, &[Command::Undo]);
                     }
