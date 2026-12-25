@@ -8,6 +8,7 @@ import type {
   JobChange,
   JobEnd,
   Meters,
+  MidiStatus,
   PlayheadChange,
   ProtectionChange,
   Request,
@@ -47,6 +48,15 @@ export const onProtectionChanged = (handler: (change: ProtectionChange) => void)
  */
 export const onAudioChanged = (handler: (status: AudioStatus) => void): Promise<() => void> =>
   listen<AudioStatus>("audio_changed", (e) => {
+    handler(e.payload);
+  });
+
+/**
+ * MIDI の入力の状態が変わった (つないだ、抜いた、選んだ、何か届いた)。変わったときだけ、1 秒に 10 回まで届く。
+ * 購読が成り立ってから、購読解除の関数を返す。
+ */
+export const onMidiChanged = (handler: (status: MidiStatus) => void): Promise<() => void> =>
+  listen<MidiStatus>("midi_changed", (e) => {
     handler(e.payload);
   });
 

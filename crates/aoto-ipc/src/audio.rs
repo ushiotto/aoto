@@ -11,6 +11,7 @@ use std::str::FromStr;
 use serde::{Deserialize, Serialize};
 
 use crate::meters::Meters;
+use crate::midi::MidiStatus;
 
 /// 「デバイスに任せる」と書くときの言葉 (CLI の引数と、設定ファイル)。
 const DEFAULT: &str = "default";
@@ -464,6 +465,10 @@ pub struct AudioReport {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
     pub meters: Option<Meters>,
+    /// MIDI の入力の状態。`midi_*` への答えにだけ入る。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub midi: Option<MidiStatus>,
 }
 
 /// 音声の依頼を断った理由の種類。
@@ -491,6 +496,12 @@ pub enum AudioRefusalReason {
     MetersBusy,
     /// 検査は通ったが、デバイスを開けなかった (止めた流れは無い: 音声が動いていないときの `audio_set`)。
     OpenFailed,
+    /// `midi_set`: その `id` の MIDI の入力は、いまはない。
+    UnknownMidiInput,
+    /// MIDI の入力の一覧を取れなかった。
+    MidiUnavailable,
+    /// `midi_send` のバイト列が、aoto の読む MIDI のメッセージの並びではない (1 つも流していない)。
+    BadMidi,
     /// 音声の依頼に、文書の前提 (`expected_document` / `expected_revision`) が付いていた。音声の設定は文書の外に
     /// あるので、前提にできない (黙って読み飛ばさない)。
     Precondition,
@@ -510,7 +521,7 @@ impl AudioRefusal {
     pub fn precondition() -> Self {
         Self {
             reason: AudioRefusalReason::Precondition,
-            message: "audio settings are not part of a document: send audio_set / audio_restart \
+            message: "audio and MIDI are not part of a document: send audio_* / midi_* \
                       without expected_document and expected_revision"
                 .to_owned(),
         }
@@ -521,7 +532,7 @@ impl AudioRefusal {
     pub fn needs_app() -> Self {
         Self {
             reason: AudioRefusalReason::NeedsApp,
-            message: "audio devices belong to the running app, not to a project file: use --live"
+            message: "audio and MIDI devices belong to the running app, not to a project file: use --live"
                 .to_owned(),
         }
     }

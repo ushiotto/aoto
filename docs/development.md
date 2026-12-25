@@ -248,6 +248,9 @@ PR を squash マージした commit の中身 (git の tree) は、PR の `desk
 | 生成した TypeScript の型が Rust と一致 | `scripts/check.sh types` | 3 |
 | 依存のライセンス・脆弱性 | `scripts/check.sh deny` | 3 |
 | `main` へ直接 push しない | `.githooks/pre-push`、`.claude/settings.json` の deny | 3 |
+| MIDI のバイト列は、どこで切れても、割り込まれても、壊れていても、読めるものだけを読み、書いたものは同じに読める | `aoto-core/tests/midi.rs` | 3 |
+| 弾いた音は、どの順のイベント・計画の取り替え・ブロックの切り方でも、押した鍵 1 つに発音と消音が 1 つずつ。指定したフレームから鳴る。確保しない | `aoto-engine/tests/live.rs`、`tests/realtime.rs` の `played_notes_never_allocate` | 3 |
+| 弾いた間隔はコールバックの揺れによらず保たれ、バッファの長さが決まっていれば遅れはバッファ 1 つぶん。受け取るのは 1 回のコールバックで 1 度だけ。パケットの切れ目がどこにあっても消音は落ちない。列があふれても、アームを外して入れ直しても、入力が抜けても、流れを開き直しても、鳴りっぱなしにならない。編集の実行を待たない | `apps/desktop/src-tauri/src/live.rs`・`midi_devices.rs` のテスト、`midi_tests.rs` | 3 |
 | CI のジョブはすべて `ci-ok` が見る。`desktop` を省くのは、`main` への push で同じ tree が検査済みのときだけ | `scripts/check.sh ci` (`scripts/tests/ci_test.py`) | 3 |
 | PR に検証を書く | CI の `PR / body` (`scripts/check-pr-body.sh`) | 3 |
 | 画面の見た目が意図せず変わらない | `apps/desktop/visual/tour.spec.ts` (基準の画像 `visual/baseline/` との比較。CI だけ) | 3 |

@@ -598,6 +598,10 @@ impl ClipPlan {
 pub(crate) struct TrackPlan {
     pub(crate) id: TrackId,
     pub(crate) source: Source,
+    /// 録音の対象か。弾いた音 ([`crate::live`]) が鳴る。
+    pub(crate) armed: bool,
+    /// 最後に録音の対象から外れたときの世代 (`aoto_core::Runtime::disarmed_at`)。当てた世代がこれより小さければ、弾いた音を離す。
+    pub(crate) disarmed: u64,
     /// 音源のあとに並ぶエフェクト (チェーンの順。[`MAX_EFFECTS`] 個まで)。
     pub(crate) effects: Vec<DevicePlan>,
     pub(crate) strip: StripPlan,
@@ -1125,6 +1129,8 @@ impl Planner {
                 edges,
                 id: track.id,
                 source: Source::of(project, track, samples, self.rate),
+                armed: track.strip.armed,
+                disarmed: runtime.disarmed_at(track.id),
                 effects: track
                     .devices
                     .iter()

@@ -66,7 +66,7 @@
 | トラックの音量とパンを変える | — | Tab でボタンへ移り、Enter か Space | `aoto --live track-set-mix` |
 | トラックをミュートする・戻す | — | Tab でボタンへ移り、Enter か Space | `aoto --live track-set-mute` |
 | トラックをソロにする・戻す | — | Tab でボタンへ移り、Enter か Space | `aoto --live track-set-solo` |
-| トラックを録音の対象にする・外す | — | Tab でボタンへ移り、Enter か Space | `aoto --live track-set-arm` |
+| トラックを、MIDI の入力と録音の対象にする・外す | — | Tab でボタンへ移り、Enter か Space | `aoto --live track-set-arm` |
 | 出力の先 (マスターかグループ) を選ぶ | — | トラックの行き先 (I/O) を開き、「出力」へ Tab で移り、矢印で選ぶ | `aoto --live track-set-output` |
 | リターンへのセンドを足す | — | トラックの行き先 (I/O) を開き、「センドを足す」へ Tab で移り、選ぶ | `aoto --live send-set` |
 | センドを、ストリップの前から送る・あとから送る | — | トラックの行き先 (I/O) を開き、Tab でボタンへ移り、Enter か Space | `aoto --live send-set-pre` |
@@ -81,6 +81,9 @@
 | ノートを動かす・長さと強さを変える・クリックで消す | — | ノートへ Tab で移り、矢印で動かす・Delete で消す。長さと強さは CLI | `aoto --live note-move / aoto --live note-set-length / aoto --live note-set-velocity / aoto --live note-remove` |
 | システムの既定の出力についていく | — | Tab でボタンへ移り、Enter か Space | `aoto --live audio-set --device default` |
 | 音声の流れを開き直す | — | Tab でボタンへ移り、Enter か Space | `aoto --live audio-restart` |
+| MIDI の入力の設定を見せる | — | Tab でボタンへ移り、Enter か Space | `aoto --live midi-status` |
+| つながっている MIDI の入力を、すべて使う | — | Tab でボタンへ移り、Enter か Space | `aoto --live midi-set all` |
+| MIDI の入力を使う・使わない | — | Tab でボタンへ移り、Enter か Space | `aoto --live midi-set <ID>...` |
 | 保存してから、窓を閉じる | — | Tab でボタンへ移り、Enter か Space | `aoto --live save / aoto --live quit` |
 | 保存しないで、窓を閉じる | — | Tab でボタンへ移り、Enter か Space | `aoto --live quit --discard` |
 | 通らなかった操作があっても、窓を閉じる | — | Tab でボタンへ移り、Enter か Space | `aoto --live quit` |
@@ -91,6 +94,7 @@
 | 前の起動の、保存していない作業を捨てる | — | Tab でボタンへ移り、Enter か Space | `aoto --live recovery-discard <JOURNAL>` |
 | 進んでいる仕事 (音声ファイルの取り込みなど) をやめる | — | Tab でボタンへ移り、Enter か Space | `aoto --live job-cancel` |
 | 前の起動の、保存していない作業の一覧を出す | — | Tab でボタンへ移り、Enter か Space | — |
+| 音声の出力の設定を見せる | — | Tab でボタンへ移り、Enter か Space | — |
 | メトロノームの設定の欄を開く・閉じる | — | Tab でボタンへ移り、Enter か Space | — |
 | フォローアクションの欄を開く・閉じる | — | Tab でボタンへ移り、Enter か Space | — |
 | トラックのデバイスチェーンの欄を開く・閉じる | — | Tab でボタンへ移り、Enter か Space | — |

@@ -148,7 +148,10 @@ impl State {
             | Request::AudioDevices
             | Request::Meters
             | Request::AudioSet { .. }
-            | Request::AudioRestart { .. } => rejected("no audio in this test".to_owned()),
+            | Request::AudioRestart { .. }
+            | Request::MidiStatus
+            | Request::MidiSet { .. }
+            | Request::MidiSend { .. } => rejected("no audio in this test".to_owned()),
         };
         self.inside.fetch_sub(1, Ordering::SeqCst);
         response

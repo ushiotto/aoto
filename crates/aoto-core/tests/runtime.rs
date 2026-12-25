@@ -442,3 +442,39 @@ fn launching_builds_the_state_the_commands_would_reach_without_touching_a_sessio
         Err(CommandError::NoSuchScene(9.into()))
     );
 }
+
+/// 録音の対象から外したことは、入れ直しても、取り消しても、エンジンがその世代に届くまで残る。消えたトラックのぶんは持たない。
+#[test]
+fn an_arm_that_went_off_is_remembered_until_the_engine_has_seen_it() {
+    let mut s = Session::demo();
+    let ids: Vec<_> = s.project().tracks.iter().map(|track| track.id).collect();
+    let arm = |track: usize, armed| Command::TrackSetArm {
+        track: track.into(),
+        armed,
+    };
+    let at = |s: &Session| [0, 1].map(|track| s.runtime().disarmed_at(ids[track]));
+    let run = |s: &mut Session, command| s.dispatch(&command).expect("command");
+    run(&mut s, arm(1, true));
+    run(&mut s, arm(2, true));
+    assert_eq!(at(&s), [0, 0]);
+    let before = s.runtime().launches();
+    run(&mut s, arm(1, false));
+    run(&mut s, arm(1, true));
+    assert_eq!(at(&s), [before + 1, 0]);
+    // 入れたことの取り消しも、外したこと。
+    run(&mut s, Command::Undo);
+    assert_eq!(at(&s), [before + 2, 0]);
+    let report = |applied| aoto_core::LaunchReport {
+        applied,
+        lanes: Vec::new(),
+    };
+    s.settle_launches(&report(before + 1), false);
+    assert_eq!(at(&s), [before + 2, 0]);
+    s.settle_launches(&report(before + 2), false);
+    assert_eq!(at(&s), [0, 0]);
+    // 消えたトラックは、別の印 (`LaunchAction::Cut`) で止まる。
+    run(&mut s, arm(2, false));
+    assert!(at(&s)[1] > 0);
+    run(&mut s, Command::TrackRemove { track: 2.into() });
+    assert_eq!(at(&s), [0, 0]);
+}

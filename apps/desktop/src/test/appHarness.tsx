@@ -7,6 +7,7 @@ import * as api from "../api";
 import { App } from "../App";
 import type { AudioReport, AudioStatus, Job, JobEnd, Meters, Protection, Refusal, Request, View } from "../types";
 import { audioReport, view } from "./fixtures";
+import { midiStatus } from "./midiFixtures";
 
 /** テストの文書 (fixtures の `view()` の `document`) と、その次の文書 (新規・開くのあと)。 */
 export const DOC = "00000000000000a1.0";
@@ -35,7 +36,10 @@ const app: { current: View; audio: AudioReport; answering: Answering; unlisted: 
 
 /** 読むだけの依頼 (何も変えない)。 */
 const isRead = (request: Request) =>
-  request.op === "show" || request.op === "audio_status" || request.op === "audio_devices";
+  request.op === "show" ||
+  request.op === "midi_status" ||
+  request.op === "audio_status" ||
+  request.op === "audio_devices";
 
 const isRefusal = (answer: Answer): answer is Refusal => "kind" in answer;
 
@@ -59,6 +63,10 @@ export function serve(initial = view(), audio = audioReport()) {
     // 音声の状態と一覧は、いまの表示に添えて返す (通し番号は進まない)。本物と同じく、一覧は `audio_devices` にだけ付く。
     if (request.op === "audio_status")
       return Promise.resolve({ ok: true, view: { ...app.current, audio: { status: app.audio.status } } });
+    if (request.op === "midi_status") {
+      const { status } = app.audio;
+      return Promise.resolve({ ok: true, view: { ...app.current, audio: { status, midi: midiStatus() } } });
+    }
     if (request.op === "audio_devices") {
       return Promise.resolve(
         app.unlisted === null
@@ -71,6 +79,7 @@ export function serve(initial = view(), audio = audioReport()) {
   });
   vi.mocked(api.onExternalChange).mockResolvedValue(vi.fn<() => void>());
   vi.mocked(api.onAudioChanged).mockResolvedValue(vi.fn<() => void>());
+  vi.mocked(api.onMidiChanged).mockResolvedValue(vi.fn<() => void>());
   vi.mocked(api.onPlayheadMoved).mockResolvedValue(vi.fn<() => void>());
   vi.mocked(api.onMeters).mockResolvedValue(vi.fn<() => void>());
   vi.mocked(api.onCloseRequested).mockResolvedValue(vi.fn<() => void>());

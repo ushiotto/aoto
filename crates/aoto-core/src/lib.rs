@@ -13,6 +13,7 @@ mod history;
 mod identity;
 mod ids;
 mod launch;
+mod midi;
 mod mixer;
 mod parameters;
 mod project;
@@ -47,6 +48,7 @@ pub use ids::{
 pub use launch::{
     ClipLaunchSettings, ClipOrigin, EmptySlots, LaunchMode, LaunchQuantize, LaunchSettings,
 };
+pub use midi::{MidiMessage, MidiParser};
 pub use mixer::{Master, MixCatalog, MixDescriptor, MixError, MixParam, Strip};
 pub use parameters::{
     Catalog, InvalidParamValue, ParamDescriptor, ParamError, ParamId, ParamValue, Range, Scaling,

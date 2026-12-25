@@ -22,7 +22,7 @@ use aoto_core::{
     Generation, Instrument, LaunchMode, LaunchQuantize, MixParam, ParamId, SatShape, Session,
 };
 use aoto_ipc::strategies::{
-    aim, any_request, ANOTHER_DOCUMENT, AUDIO_DEVICES, CURRENT_DOCUMENT, JOURNALS,
+    aim, any_request, ANOTHER_DOCUMENT, AUDIO_DEVICES, CURRENT_DOCUMENT, JOURNALS, MIDI_PORTS,
 };
 use aoto_ipc::{AudioSettings, RequestClass};
 use clap::{CommandFactory, ValueEnum};
@@ -43,6 +43,20 @@ fn arguments(request: &Request) -> Vec<String> {
         Request::AudioDevices => words(&["audio-devices"]),
         Request::Meters => words(&["meters"]),
         Request::AudioRestart { .. } => words(&["audio-restart"]),
+        Request::MidiStatus => words(&["midi-status"]),
+        Request::MidiSet { inputs, .. } => {
+            let words = match inputs {
+                MidiInputs::All => vec!["all".to_owned()],
+                MidiInputs::Only(ids) if ids.is_empty() => vec!["none".to_owned()],
+                MidiInputs::Only(ids) => ids.clone(),
+            };
+            std::iter::once("midi-set".to_owned())
+                .chain(words)
+                .collect()
+        }
+        Request::MidiSend { bytes, .. } => std::iter::once("midi-send".to_owned())
+            .chain(bytes.iter().map(|byte| format!("{byte:02X}")))
+            .collect(),
         Request::AudioSet {
             change:
                 AudioChange {
@@ -412,6 +426,7 @@ fn command_arguments(command: &Command) -> Vec<String> {
 #[derive(Default)]
 struct FakeAudio {
     settings: AudioSettings,
+    midi: MidiInputs,
     /// 設定を変えた・開き直した回数。
     serial: u32,
 }
@@ -434,7 +449,16 @@ impl aoto_app::Sound for FakeAudio {
         match ask {
             aoto_app::AudioAsk::Status
             | aoto_app::AudioAsk::Devices
-            | aoto_app::AudioAsk::Meters => {}
+            | aoto_app::AudioAsk::Meters
+            | aoto_app::AudioAsk::Midi(aoto_app::MidiAsk::Status | aoto_app::MidiAsk::Send(_)) => {}
+            aoto_app::AudioAsk::Midi(aoto_app::MidiAsk::Set(inputs)) => {
+                if let MidiInputs::Only(ids) = inputs {
+                    if ids.iter().any(|id| !MIDI_PORTS[..2].contains(&id.as_str())) {
+                        return refuse(Reason::UnknownMidiInput, "no such input");
+                    }
+                }
+                self.midi = inputs.clone();
+            }
             aoto_app::AudioAsk::Restart => self.serial += 1,
             aoto_app::AudioAsk::Set(change) => {
                 let wanted = change.applied_to(&self.settings);
@@ -491,6 +515,11 @@ impl aoto_app::Sound for FakeAudio {
             devices: matches!(ask, aoto_app::AudioAsk::Devices)
                 .then(|| AUDIO_DEVICES[..2].iter().map(|id| device(id)).collect()),
             meters: matches!(ask, aoto_app::AudioAsk::Meters).then(aoto_ipc::Meters::default),
+            midi: matches!(ask, aoto_app::AudioAsk::Midi(_)).then(|| aoto_ipc::MidiStatus {
+                serial: 1,
+                inputs: self.midi.clone(),
+                ..aoto_ipc::MidiStatus::default()
+            }),
         })
     }
 }
@@ -698,7 +727,10 @@ impl Side {
             | Request::AudioDevices
             | Request::Meters
             | Request::AudioSet { .. }
-            | Request::AudioRestart { .. } => request.clone(),
+            | Request::AudioRestart { .. }
+            | Request::MidiStatus
+            | Request::MidiSet { .. }
+            | Request::MidiSend { .. } => request.clone(),
         }
     }
 
@@ -1050,6 +1082,9 @@ impl Rig {
                 | Request::Meters
                 | Request::AudioSet { .. }
                 | Request::AudioRestart { .. }
+                | Request::MidiStatus
+                | Request::MidiSet { .. }
+                | Request::MidiSend { .. }
         );
         if is_audio {
             // 音声の依頼は、通っても通らなくても、文書もディスクも変えない (設定は、プロジェクトにも履歴にも入らない)。
@@ -1223,7 +1258,10 @@ impl Rig {
             | Request::AudioDevices
             | Request::Meters
             | Request::AudioSet { .. }
-            | Request::AudioRestart { .. } => {}
+            | Request::AudioRestart { .. }
+            | Request::MidiStatus
+            | Request::MidiSet { .. }
+            | Request::MidiSend { .. } => {}
         }
         // どの依頼のあとも (編集の直後も、失敗した依頼のあとも)、ファイルモードのファイルは、
         // 起動中のアプリがいま保存したら書く中身と 1 バイトも違わない。
@@ -1268,6 +1306,9 @@ fn variant(request: &Request) -> String {
         Request::Meters => "meters".to_owned(),
         Request::AudioSet { .. } => "audio-set".to_owned(),
         Request::AudioRestart { .. } => "audio-restart".to_owned(),
+        Request::MidiStatus => "midi-status".to_owned(),
+        Request::MidiSet { .. } => "midi-set".to_owned(),
+        Request::MidiSend { .. } => "midi-send".to_owned(),
     }
 }
 
@@ -1389,6 +1430,20 @@ fn table() -> Vec<(Request, bool)> {
         ),
         (Request::audio_restart(), true),
         (Request::AudioStatus, true),
+        // MIDI の依頼。つながっていない入力と、読めないバイト列は断られる。
+        (Request::MidiStatus, true),
+        (
+            Request::midi_set(MidiInputs::Only(vec![MIDI_PORTS[1].to_owned()])),
+            true,
+        ),
+        (
+            Request::midi_set(MidiInputs::Only(vec![MIDI_PORTS[2].to_owned()])),
+            false,
+        ),
+        (Request::midi_set(MidiInputs::Only(Vec::new())), true),
+        (Request::midi_set(MidiInputs::All), true),
+        (Request::midi_send(vec![0x90, 60, 100, 0x80, 60, 0]), true),
+        (Request::midi_send(vec![0x90, 60]), false),
         // 音声ファイル。まだ保存していないので、復旧用の記録の隣に置かれる。
         (import(KICK), true),
         (import("garbage.aoto"), false),
@@ -1906,7 +1961,10 @@ fn expecting(mut request: Request, expected: Expected) -> Request {
         | Request::AudioDevices
         | Request::Meters
         | Request::AudioSet { .. }
-        | Request::AudioRestart { .. } => panic!("show と音声の依頼に前提は付かない"),
+        | Request::AudioRestart { .. }
+        | Request::MidiStatus
+        | Request::MidiSet { .. }
+        | Request::MidiSend { .. } => panic!("show と音声の依頼に前提は付かない"),
         Request::Dispatch { expected: slot, .. }
         | Request::Batch { expected: slot, .. }
         | Request::New { expected: slot }

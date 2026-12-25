@@ -13,6 +13,6 @@ volume_db: number,
  */
 pan: number, muted: boolean, soloed: boolean, 
 /**
- * 録音の対象か。いまは印だけで、音には関わらない (録音は #44 / #51)。
+ * 録音の対象か。入れてあるあいだ、MIDI の入力から弾いた音が、このトラックで鳴る (録音は #44 / #51)。
  */
 armed: boolean, };
