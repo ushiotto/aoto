@@ -11,7 +11,7 @@ use std::fs::File;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::mpsc::{channel, Receiver, Sender};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::thread::JoinHandle;
 use std::time::Duration;
 
@@ -41,12 +41,18 @@ struct Stop {
     go: Receiver<()>,
 }
 
+#[expect(
+    clippy::disallowed_types,
+    reason = "準備を、テストとは別のスレッドで進めて、途中で止める"
+)]
+type Parking = Arc<std::sync::Mutex<Option<Stop>>>;
+
 /// 量を数え、準備を、決めた回数めの操作の直前で止めるファイルシステム。
 #[derive(Clone, Default)]
 struct Watched {
     /// 準備がした操作の数。
     steps: Arc<AtomicUsize>,
-    stop: Arc<Mutex<Option<Stop>>>,
+    stop: Parking,
     /// 準備のほか (依頼を実行するスレッド) が、読み書きしたバイト数と、書き出しを待った回数。
     short_bytes: Arc<AtomicU64>,
     short_syncs: Arc<AtomicUsize>,
@@ -60,12 +66,12 @@ impl Watched {
             return;
         }
         let step = self.steps.fetch_add(1, Ordering::SeqCst);
-        let stop = self
+        let reached = self
             .stop
             .lock()
             .expect("lock")
             .take_if(|stop| stop.at == step);
-        if let Some(Stop { arrived, go, .. }) = stop {
+        if let Some(Stop { arrived, go, .. }) = reached {
             arrived.send(()).expect("the test is waiting");
             go.recv_timeout(STUCK)
                 .expect("テストが、止まっている準備を待っています");
@@ -277,7 +283,7 @@ impl Scene {
     }
 
     /// 準備を別のスレッドで進め、`at` 番めの操作の直前で止める。そこまで行かずに終わったら `None`。
-    fn park(&mut self, work: Work, at: usize) -> Result<Parked, Finished> {
+    fn park(&mut self, work: Work, at: usize) -> Result<Parked, Box<Finished>> {
         self.files.steps.store(0, Ordering::SeqCst);
         let (arrived, has_arrived) = channel();
         let (go, may_go) = channel();
@@ -295,7 +301,7 @@ impl Scene {
             }
             if running.is_finished() {
                 stop.lock().expect("lock").take();
-                return Err(running.join().expect("join"));
+                return Err(Box::new(running.join().expect("join")));
             }
         }
     }
@@ -351,6 +357,10 @@ impl Scene {
 }
 
 /// 準備を、別のスレッドで進める。
+#[expect(
+    clippy::disallowed_methods,
+    reason = "準備を、テストとは別のスレッドで進めて、途中で止める"
+)]
 fn prepare(work: Work) -> JoinHandle<Finished> {
     std::thread::spawn(move || {
         PREPARING.set(true);
@@ -530,7 +540,7 @@ fn a_job_never_adds_a_reference_to_another_document() {
                             // 書きかけは、止まっているあいだだけある。
                             (finished, (project, BTreeMap::new()))
                         }
-                        Err(finished) => (finished, meanwhile(&mut scene)),
+                        Err(finished) => (*finished, meanwhile(&mut scene)),
                     },
                     _ => {
                         let finished = prepare(work).join().expect("join");
@@ -745,7 +755,7 @@ fn wherever_it_is_cancelled_neither_temporary_files_nor_references_remain() {
                     // 準備は、もう終わっている。
                     last = true;
                     run(&mut scene.app, &cancel);
-                    finished
+                    *finished
                 }
             };
             assert_eq!(why(scene.app.execute(finished)), Stopped::Asked, "{label}");

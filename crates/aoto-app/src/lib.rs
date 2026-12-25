@@ -412,7 +412,7 @@ pub struct Order<'r>(Asked<'r>);
 
 enum Asked<'r> {
     Request(&'r Request),
-    Finished(Finished),
+    Finished(Box<Finished>),
 }
 
 impl<'r> From<&'r Request> for Order<'r> {
@@ -423,7 +423,7 @@ impl<'r> From<&'r Request> for Order<'r> {
 
 impl From<Finished> for Order<'_> {
     fn from(finished: Finished) -> Self {
-        Self(Asked::Finished(finished))
+        Self(Asked::Finished(Box::new(finished)))
     }
 }
 
@@ -1275,7 +1275,7 @@ impl App {
     pub fn execute<'r>(&mut self, order: impl Into<Order<'r>>) -> Result<View, Error> {
         let done = match order.into().0 {
             Asked::Request(request) => self.request(request),
-            Asked::Finished(finished) => self.finish(finished),
+            Asked::Finished(finished) => self.finish(*finished),
         };
         self.stop_if_overtaken();
         done.map(|view| View {

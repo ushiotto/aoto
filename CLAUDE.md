@@ -36,6 +36,7 @@ CI も同じスクリプトを呼ぶ。決まりごとの大半はここで検�
 | フロントエンドの整形 (Prettier) | `check.sh frontend`、`.githooks/pre-commit` |
 | 音声スレッドの経路 (`Engine::render`、計画の受け取り、アプリのコールバックの中身 `audio::Renderer::fill` / `Faults::record`) は、メモリの確保も解放も I/O もしない。ブロックの切り方でも、中身が同じ計画への取り替えでも出力が変わらない。仕事は、鳴っている発音 (トラックごとに上限つき) とイベントの数で決まり、発音は鳴りっぱなしにならない。計画を解放するのは制御側だけ | `aoto-engine/tests/realtime.rs`、`tests/render.rs`、`tests/plan.rs`、`tests/voices.rs`、`tests/scheduler.rs`、`tests/exchange.rs`、`aoto-harness/tests/plan_exchange.rs`、`apps/desktop/src-tauri/src/tests.rs` |
 | 音声の設定 (出力デバイス・レート・バッファ) は、プロジェクトにも Undo にも入れない (アプリの設定ファイル)。音声の流れは 1 つまでで、開く・止める・立て直すを決めるのは `audio_control::Controller` だけ。テストは本物のデバイスを開かない (`audio_devices::mock`) | `apps/desktop/src-tauri/src/audio_tests.rs`、`aoto-app/tests/execute.rs` |
+| 音声ファイルの中身を読み書きする依頼は、仕事にする (`aoto-app/src/jobs.rs`): `App::execute` の中では中身に触らず、長い準備は錠なしで進め、確定は 1 度だけ・頼まれた文書にだけ。やめても書きかけも参照も残さない | コンパイル (`jobs.rs` の `compile_fail`)、`aoto-app/tests/assets/jobs.rs`、`reachable.rs` |
 | 音作りの値は、デバイスのパラメータ (`ParamId`)。範囲・単位・既定値を書くのは `ParamId::descriptor` の表だけで、コマンドの検査・CLI のヘルプ・`show`・画面の表 (`bindings/PARAMETERS.ts`) はそこから作る。設定する経路は `device-set-param` だけ | `aoto-core/tests/devices.rs`、`aoto-file/tests/devices.rs`、`aoto-cli` の `the_help_validation_and_show_agree_on_every_parameter`、`check.sh types` |
 | 版 4 までのトラックと同じ並びのデバイスチェーンは、同じ入力に、前のエンジンの加工と 1 ビットも違わない音を出す。エンジンのデバイスの状態は `DeviceId` についていく (動かしても消えず、抜けば残らない) | `aoto-engine/src/chain.rs` のテスト、`aoto-engine/tests/devices.rs` |
 | 0 dB を超える音を勝手に止めない (リミッターは任意) | `aoto-engine/tests/render.rs` |
