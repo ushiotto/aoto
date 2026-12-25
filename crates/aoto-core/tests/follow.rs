@@ -353,6 +353,31 @@ fn the_choices_are_spread_as_the_chances_say() {
 }
 
 /// 選ぶ数は、種・トラック・起動・何度めか、のどれが違っても変わる。値そのものも固定する: 変えると、同じ種の演奏が別のものになる。
+/// 重み 0 の側は、どんな数でも選ばれない。半々なら、数の上半分と下半分で、ちょうど分かれる。
+#[test]
+fn a_chance_of_zero_is_never_taken() {
+    let action = |chance_a, chance_b| FollowAction {
+        count: 1,
+        unit: FollowUnit::Loops,
+        a: FollowDeed::Next,
+        chance_a,
+        b: FollowDeed::Stop,
+        chance_b,
+    };
+    let half = 1u64 << 63;
+    for number in [0, 1, half - 1, half, u64::MAX] {
+        assert_eq!(action(0, 100).choose(number), FollowDeed::Stop);
+        assert_eq!(action(0, 1).choose(number), FollowDeed::Stop);
+        assert_eq!(action(100, 0).choose(number), FollowDeed::Next);
+        let even = if number < half {
+            FollowDeed::Next
+        } else {
+            FollowDeed::Stop
+        };
+        assert_eq!(action(1, 1).choose(number), even);
+    }
+}
+
 #[test]
 fn a_draw_depends_on_everything_it_names() {
     let one = TrackId::from_number(1);
