@@ -95,3 +95,15 @@ test("meters move without a request, and only the sounding side of the sounding 
   expect(screen.getByRole("figure", { name: "Bass のメーター" }).className).toBe("meter");
   expect(requests()).toEqual([]);
 });
+
+test("the question before removing a group counts what is inside it", async () => {
+  const kit = bus("group", { id: 21, name: "Kit" });
+  const hats = bus("group", { id: 22, name: "Hats", output: 21 });
+  const inside = [track({ id: 10, output: 22 }), track({ id: 11, name: "Drums", output: 21 })];
+  serve(view({ project: project({ tracks: [...inside, hats, kit] }) }));
+  const user = await renderApp();
+  await user.click(button("Kit を消す"));
+  expect(screen.getByRole("alertdialog", { name: "Kit と、中の 3 本を消しますか" })).toBeDefined();
+  await user.click(button("Drums を消す"));
+  expect(screen.getByRole("alertdialog", { name: "Drums を消しますか" })).toBeDefined();
+});

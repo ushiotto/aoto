@@ -659,6 +659,9 @@ button:active {
 .head.confirm span {
   flex: 1;
   min-width: 0;
+
+  /* グループでは「Remove with 3?」が、狭い列で 2 行になる。 */
+  line-height: 1.1;
 }
 
 .confirm-choice {
