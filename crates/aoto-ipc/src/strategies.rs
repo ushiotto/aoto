@@ -153,16 +153,16 @@ pub fn document(paths: Vec<PathBuf>) -> impl Strategy<Value = Request> {
     ]
     .boxed();
     prop_oneof![
-        1 => expected.clone().prop_map(|expected| Request::New { expected }),
+        2 => expected.clone().prop_map(|expected| Request::New { expected }),
         3 => (path.clone(), expected.clone())
             .prop_map(|(path, expected)| Request::Open { path, expected }),
         2 => (overwrite(), expected.clone())
             .prop_map(|(overwrite, expected)| Request::Save { path: None, overwrite, expected }),
         3 => (path, overwrite(), expected.clone())
             .prop_map(|(path, overwrite, expected)| Request::Save { path: Some(path), overwrite, expected }),
-        1 => (prop::sample::select(JOURNALS.to_vec()), any::<bool>(), expected.clone())
+        2 => (prop::sample::select(JOURNALS.to_vec()), any::<bool>(), expected.clone())
             .prop_map(|(journal, force, expected)| Request::Recover { journal, force, expected }),
-        1 => (prop::sample::select(JOURNALS.to_vec()), expected.clone())
+        2 => (prop::sample::select(JOURNALS.to_vec()), expected.clone())
             .prop_map(|(journal, expected)| Request::RecoveryDiscard { journal, expected }),
         2 => (any::<bool>(), expected)
             .prop_map(|(discard, expected)| Request::Quit { discard, expected }),
