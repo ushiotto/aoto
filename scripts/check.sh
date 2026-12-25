@@ -99,6 +99,9 @@ run() {
       (cd apps/desktop && npm run build)
       cargo clippy -p aoto-desktop --all-targets --locked -- -D warnings
       cargo test -p aoto-desktop --locked
+      # 書き出した音のビットは OS と CPU ごとに記録してある。macOS の記録を確かめるのは、このジョブ
+      # (Linux の記録は、test のジョブが確かめる)。
+      cargo test -p aoto-harness --test migrated_audio --locked
       ;;
     bench)
       step "bench"
