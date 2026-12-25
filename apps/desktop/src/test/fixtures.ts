@@ -97,7 +97,7 @@ export function fullChain(overrides: Partial<Track & Sound> = {}): Required<Chai
 }
 
 /** `track(sound)` のチェーンのデバイスを、種類の名前で。 */
-export function devicesOf(sound: Partial<Sound> = {}): Record<DeviceKind, Device> {
+export function devicesOf(sound: Partial<Sound> = {}): Record<Exclude<DeviceKind, "eq" | "saturator">, Device> {
   const [instrument, drive, crush, filter, gain] = track(sound).devices;
   if (!instrument || !drive || !crush || !filter || !gain) throw new Error("a new track has all five devices");
   return { instrument, drive, crush, filter, gain };
@@ -176,13 +176,14 @@ export function audioStatus(overrides: Partial<Running> = {}): AudioStatus {
   return {
     serial: 1,
     state: "running",
-    settings: { device: "default", sample_rate: "default", buffer: "default" },
+    settings: { device: "default", sample_rate: "default", buffer: "default", pair: "1/2" },
     stream: {
       device: "mock:a",
       name: "Speakers",
       follows_default: true,
       sample_rate: 48_000,
       channels: 2,
+      pair: "1/2",
       buffer_frames: 512,
     },
     xruns: 0,
@@ -199,7 +200,7 @@ export function audioLost(serial = 2): AudioStatus {
     serial,
     state: "failed",
     reason: "device_lost",
-    settings: { device: { id: "mock:b" }, sample_rate: "default", buffer: "default" },
+    settings: { device: { id: "mock:b" }, sample_rate: "default", buffer: "default", pair: "1/2" },
     stream: null,
     xruns: 3,
     retry: { attempt: 2, attempts: 6 },

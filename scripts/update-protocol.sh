@@ -5,6 +5,6 @@
 set -eu
 cd "$(dirname "$0")/.."
 ./scripts/gen-types.sh
-AOTO_UPDATE_PROTOCOL=1 cargo test -q -p aoto-ipc --test protocol
+AOTO_UPDATE_PROTOCOL=1 cargo test -q -p aoto-ipc --test protocol -- --exact the_wire_shape_does_not_change_without_a_new_protocol_version
 cargo test -q -p aoto-ipc --test protocol
 git status --short crates/aoto-ipc/tests/protocol.fingerprint

@@ -16,9 +16,10 @@ use aoto_core::{Command, Session};
 use aoto_ipc::{
     default_socket_name, default_socket_path, Answer, AssetAnswer, AssetState, AssetStatus,
     AudioChange, AudioDevice, AudioEvent, AudioEventKind, AudioFailure, AudioReport, AudioRetry,
-    AudioSettings, AudioState, AudioStatus, AudioStream, BufferChoice, BufferRange, DeviceChoice,
-    DocumentId, EditCount, Envelope, Expected, Failure, FileIdentity, Greeting, Hello, Protection,
-    RateChoice, Recoverable, RecoveredWork, Request, Response, UnusedAsset, PROTOCOL_VERSION,
+    AudioSettings, AudioState, AudioStatus, AudioStream, BufferChoice, BufferRange, ChannelPair,
+    DeviceChoice, DocumentId, EditCount, Envelope, Expected, Failure, FileIdentity, Greeting,
+    Hello, Protection, RateChoice, Recoverable, RecoveredWork, Request, Response, UnusedAsset,
+    PROTOCOL_VERSION,
 };
 
 const FINGERPRINT: &str = "tests/protocol.fingerprint";
@@ -116,6 +117,7 @@ fn audio_report(full: bool) -> AudioReport {
             follows_default: false,
             sample_rate: 0,
             channels: 0,
+            pair: Some(ChannelPair::FIRST),
             buffer_frames: Some(0),
         }),
         xruns: 0,
@@ -357,11 +359,13 @@ fn samples() -> Vec<String> {
             device: Some(DeviceChoice::Id(String::new())),
             sample_rate: Some(RateChoice::Hz(0)),
             buffer: Some(BufferChoice::Frames(0)),
+            pair: Some(ChannelPair::FIRST),
         }),
         Request::audio_set(AudioChange {
             device: Some(DeviceChoice::Default),
             sample_rate: Some(RateChoice::Default),
             buffer: Some(BufferChoice::Default),
+            pair: None,
         }),
         Request::audio_restart(),
     ];

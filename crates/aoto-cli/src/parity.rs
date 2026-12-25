@@ -18,8 +18,8 @@ use std::sync::{Arc, Mutex, MutexGuard};
 
 use aoto_app::{App, Document};
 use aoto_core::{
-    CommandClass, DeviceKind, Distortion, Filter, Generation, Instrument, MixParam, ParamId,
-    Session,
+    BandSwitch, CommandClass, DeviceKind, Distortion, Filter, Generation, Instrument, MixParam,
+    ParamId, SatShape, Session,
 };
 use aoto_ipc::strategies::{
     aim, any_request, ANOTHER_DOCUMENT, AUDIO_DEVICES, CURRENT_DOCUMENT, JOURNALS,
@@ -49,6 +49,7 @@ fn arguments(request: &Request) -> Vec<String> {
                     device,
                     sample_rate,
                     buffer,
+                    pair,
                 },
             ..
         } => {
@@ -61,6 +62,7 @@ fn arguments(request: &Request) -> Vec<String> {
                 .chain(option("--device", device.as_ref().map(s)))
                 .chain(option("--sample-rate", sample_rate.as_ref().map(s)))
                 .chain(option("--buffer", buffer.as_ref().map(s)))
+                .chain(option("--channels", pair.as_ref().map(s)))
                 .collect()
         }
         Request::Dispatch {
@@ -329,7 +331,7 @@ fn command_arguments(command: &Command) -> Vec<String> {
 }
 
 /// 音声デバイスを持つ側の代わり。設定を覚えるだけで、デバイスは開かない (アプリ本体のものは `apps/desktop/src-tauri`)。
-/// 知っているデバイスは `AUDIO_DEVICES` の前の 2 つ、レートは 44.1 / 48 / 96 kHz、バッファは 64〜2048 フレーム。
+/// 知っているデバイスは `AUDIO_DEVICES` の前の 2 つ、レートは 44.1 / 48 / 96 kHz、バッファは 64〜2048 フレーム、出力は 4 チャンネル。
 #[derive(Default)]
 struct FakeAudio {
     settings: AudioSettings,
@@ -380,6 +382,9 @@ impl aoto_app::Sound for FakeAudio {
                     }
                     BufferChoice::Default | BufferChoice::Frames(_) => {}
                 }
+                if !wanted.pair.is_on(4) {
+                    return refuse(Reason::UnsupportedPair, "no such pair");
+                }
                 self.settings = wanted;
                 self.serial += 1;
             }
@@ -388,7 +393,7 @@ impl aoto_app::Sound for FakeAudio {
             id: id.to_owned(),
             name: id.to_uppercase(),
             is_default: id == AUDIO_DEVICES[0],
-            channels: 2,
+            channels: 4,
             sample_rate: 48_000,
             sample_rates: vec![44_100, 48_000, 96_000],
             buffer_frames: Some(aoto_ipc::BufferRange { min: 64, max: 2048 }),
@@ -1221,8 +1226,16 @@ fn table() -> Vec<(Request, bool)> {
                 device: Some(DeviceChoice::Id(AUDIO_DEVICES[1].to_owned())),
                 sample_rate: Some(RateChoice::Hz(96_000)),
                 buffer: Some(BufferChoice::Frames(256)),
+                pair: Some("3/4".parse().expect("pair")),
             }),
             true,
+        ),
+        (
+            audio_set(AudioChange {
+                pair: Some("5/6".parse().expect("pair")),
+                ..AudioChange::default()
+            }),
+            false,
         ),
         (
             audio_set(AudioChange {
@@ -1243,6 +1256,7 @@ fn table() -> Vec<(Request, bool)> {
                 device: Some(DeviceChoice::Default),
                 sample_rate: Some(RateChoice::Default),
                 buffer: Some(BufferChoice::Default),
+                pair: Some(aoto_ipc::ChannelPair::FIRST),
             }),
             true,
         ),
@@ -1319,6 +1333,42 @@ fn table() -> Vec<(Request, bool)> {
         ok(Command::DeviceRemove {
             track,
             device: 6.into(),
+        }),
+        ok(Command::DeviceInsert {
+            track,
+            position: 2,
+            kind: DeviceKind::Eq,
+        }),
+        ok(Command::DeviceSetParam {
+            track,
+            device: 2.into(),
+            param: ParamId::EqLowCut,
+            value: BandSwitch::Enabled.into(),
+        }),
+        ok(Command::DeviceSetParam {
+            track,
+            device: 2.into(),
+            param: ParamId::EqBell1Db,
+            value: (-7.5).into(),
+        }),
+        ok(Command::DeviceRemove {
+            track,
+            device: 2.into(),
+        }),
+        ok(Command::DeviceInsert {
+            track,
+            position: 2,
+            kind: DeviceKind::Saturator,
+        }),
+        ok(Command::DeviceSetParam {
+            track,
+            device: 2.into(),
+            param: ParamId::SatShape,
+            value: SatShape::Diode.into(),
+        }),
+        ok(Command::DeviceRemove {
+            track,
+            device: 2.into(),
         }),
         no(Command::DeviceRemove {
             track,

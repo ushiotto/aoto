@@ -11,7 +11,9 @@
 
 use std::path::PathBuf;
 
-use aoto_core::{Bpm, Command, Generation, Instrument, ParamId, Project, Runtime, Session};
+use aoto_core::{
+    Bpm, Command, DeviceKind, Generation, Instrument, ParamId, Project, Runtime, Session,
+};
 use aoto_engine::plan::RenderPlan;
 use aoto_engine::Engine;
 use aoto_ipc::{Expected, FailureKind, Meter, Meters, Protection, Request, View};
@@ -259,7 +261,8 @@ fn a_burst_of_requests_leaves_the_audio_thread_on_the_last_state() {
 fn stereo_of(plan: &RenderPlan, from: usize, frames: usize) -> Vec<f32> {
     let mut engine = Engine::new(plan.sample_rate().hz());
     let mut out = vec![0.0f32; (from + frames) * 2];
-    engine.render(plan, &mut out);
+    // 1 つの計画を、いくつものエンジンで鳴らす: 写しを渡す (エフェクトの置き場は、1 つのエンジンしか受け取れない)。
+    engine.render(&plan.clone(), &mut out);
     out.split_off(from * 2)
 }
 
@@ -400,6 +403,48 @@ fn the_device_callback_body_never_allocates_or_frees_for_any_channel_layout() {
     }
 }
 
+/// EQ とサチュレーターを挿す・値を動かす・バイパスする・抜くあいだも、アプリがデバイスのコールバックに渡す中身そのものは、
+/// 確保も解放もしない (`Mock::pump` が `assert_no_alloc` の中で呼ぶ)。置き場を解放するのは、制御側の刻み。
+#[test]
+fn the_device_callback_body_never_allocates_while_equalizers_and_saturators_come_and_go() {
+    let (state, mock) = state();
+    let send = |command: Command| handle(&state, &dispatch(command)).expect("edit");
+    send(Command::SceneLaunch { scene: 3.into() });
+    let (track, device) = (1.into(), 2.into());
+    for (kind, param) in [
+        (DeviceKind::Eq, ParamId::EqBell1Db),
+        (DeviceKind::Saturator, ParamId::SatDriveDb),
+    ] {
+        for round in 0..4u8 {
+            for command in [
+                Command::DeviceInsert {
+                    track,
+                    position: 2,
+                    kind,
+                },
+                Command::DeviceSetParam {
+                    track,
+                    device,
+                    param,
+                    value: (6.0 + f32::from(round)).into(),
+                },
+                Command::DeviceSetBypass {
+                    track,
+                    device,
+                    bypassed: true,
+                },
+                Command::DeviceRemove { track, device },
+            ] {
+                send(command);
+                // 値が着く (480 フレーム) 前に、次の編集が来る。
+                let buffer = mock.pump(100).expect("a running stream");
+                assert!(buffer.iter().any(|sample| *sample != 0.0));
+                state.tick_audio();
+            }
+        }
+    }
+}
+
 /// 計画がまだ 1 つも届いていない (か、レートが合わない) あいだ、コールバックは無音を書く。確保も解放もしない。
 #[test]
 fn the_device_callback_body_writes_silence_without_a_plan() {
@@ -412,7 +457,7 @@ fn the_device_callback_body_writes_silence_without_a_plan() {
     };
     // まだ 1 つも届いていない。
     let (_sender, receiver) = exchange::<RenderPlan>(Capacity::MIN);
-    let link = std::sync::Arc::new(audio::Link::from(None));
+    let link = std::sync::Arc::new(audio::Link::from(None, aoto_ipc::ChannelPair::FIRST));
     let (mut renderer, _returned) =
         audio::Renderer::new(receiver, 44_100, 2, std::sync::Arc::clone(&link));
     silence(&mut renderer);

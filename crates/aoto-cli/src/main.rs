@@ -15,8 +15,8 @@ use aoto_core::{
 };
 use aoto_engine::{render_blocks, Export, Stats};
 use aoto_ipc::{
-    Answer, AudioChange, BufferChoice, DeviceChoice, DocumentId, Expected, FileIdentity,
-    RateChoice, Request, Response, Shown,
+    Answer, AudioChange, BufferChoice, ChannelPair, DeviceChoice, DocumentId, Expected,
+    FileIdentity, RateChoice, Request, Response, Shown,
 };
 use clap::{Parser, Subcommand};
 
@@ -187,7 +187,7 @@ enum Action {
         /// コマンドの JSON の配列。省略するか `-` にすると、標準入力から読む
         commands: Option<String>,
     },
-    /// (--live のみ) 音声の状態を JSON で表示する: いまのデバイス・サンプルレート・バッファ・チャンネル数、
+    /// (--live のみ) 音声の状態を JSON で表示する: いまのデバイス・サンプルレート・バッファ・チャンネル数・左右を出している組、
     /// 動いているか ("state": running / stopped / failed と "reason")、間に合わなかった回数 ("xruns")、最近起きたこと ("events")
     AudioStatus,
     /// (--live のみ) 出力デバイスの一覧と、それぞれで選べるサンプルレート・バッファの大きさを JSON で表示する
@@ -209,6 +209,10 @@ enum Action {
         /// バッファの大きさ (フレーム数)。`default` なら、デバイスの既定
         #[arg(long, value_name = "FRAMES")]
         buffer: Option<BufferChoice>,
+        /// 左右を出す出力チャンネルの組。`1/2`、`3/4`、`5/6` … (audio-devices の "channels" までの、奇数とその次)。
+        /// ほかのチャンネルは無音になる。いま使っている組は、audio-status の "stream" の "pair" (モノラルなら null)
+        #[arg(long, value_name = "PAIR")]
+        channels: Option<ChannelPair>,
     },
     /// (--live のみ) 音声の流れを、いまの設定で開き直す
     AudioRestart,
@@ -610,10 +614,12 @@ fn request(cli: &Cli, input: impl std::io::Read) -> Result<Request, CliError> {
             device,
             sample_rate,
             buffer,
+            channels,
         } => Request::audio_set(AudioChange {
             device: device.clone(),
             sample_rate: *sample_rate,
             buffer: *buffer,
+            pair: *channels,
         }),
         Action::AudioRestart => Request::audio_restart(),
     })
@@ -741,7 +747,7 @@ fn emit(mut to: impl Write, line: &str, code: ExitCode) -> ExitCode {
 fn parameters_help() -> String {
     let rows = Catalog::descriptors().map(|parameter| {
         format!(
-            "  {:<14} {:<11} {}. default {}",
+            "  {:<16} {:<11} {}. default {}",
             parameter.id.name(),
             parameter.device.name(),
             parameter.allowed(),
@@ -749,7 +755,7 @@ fn parameters_help() -> String {
         )
     });
     let header = format!(
-        "PARAM (name, the device kind that has it, VALUE):\n  {:<14} {:<11} VALUE",
+        "PARAM (name, the device kind that has it, VALUE):\n  {:<16} {:<11} VALUE",
         "PARAM", "DEVICE"
     );
     std::iter::once(header)
@@ -928,6 +934,19 @@ mod tests {
         let shown = serde_json::to_value(session.view()).expect("view");
         let shown = shown["parameters"].as_array().expect("parameters").clone();
         assert_eq!(shown.len(), ParamId::all().count());
+        // 新しいトラックのチェーンにない種類のデバイスは、音源のすぐあとに挿す。
+        for kind in aoto_core::DeviceKind::ALL {
+            let track = &session.project().tracks[0];
+            if !track.devices.iter().any(|device| device.kind() == kind) {
+                let insert = Command::DeviceInsert {
+                    track: 1.into(),
+                    position: 2,
+                    kind,
+                };
+                session.dispatch(&insert).expect("insert");
+            }
+        }
+        let devices = session.project().tracks[0].devices.clone();
         for (param, shown) in ParamId::all().zip(&shown) {
             let parameter = param.descriptor();
             assert_eq!(
@@ -971,7 +990,16 @@ mod tests {
             assert!(line.contains(parameter.device.name()), "{line}");
             // コマンドの検査: 表の端と既定値は通り、端の外は通らない。
             let mut set = |value: aoto_core::ParamValue| {
-                session.dispatch(&Command::tune(1, param, value)).is_ok()
+                let kinds = devices.iter().map(aoto_core::Device::kind);
+                let place = kinds.zip(1..).find(|(kind, _)| *kind == param.device());
+                let device = place.expect("a device of every kind").1;
+                let set = Command::DeviceSetParam {
+                    track: 1.into(),
+                    device: aoto_core::Ref::Position(device),
+                    param,
+                    value,
+                };
+                session.dispatch(&set).is_ok()
             };
             assert!(set(parameter.default), "{param}: 既定値が通りません");
             match parameter.range {
@@ -997,6 +1025,20 @@ mod tests {
     }
 
     /// ストリップとマスターの値も同じ: ヘルプ・コマンドの検査・`show` の一覧が、表 1 つから来る。
+    /// ヘルプに書いてある遅れは、エンジンの遅れ (書き写した数が、古くならないように)。
+    #[test]
+    fn the_help_tells_the_latency_of_the_saturator() {
+        let mut cli = command();
+        let sub = cli.find_subcommand_mut("device-insert").expect("command");
+        let help = sub.render_long_help().to_string();
+        let latency = aoto_engine::chain::latency(aoto_core::DeviceKind::Saturator).get();
+        let expected = format!("音が {latency} フレーム遅れる");
+        assert!(
+            help.contains(&expected),
+            "「{expected}」がありません:\n{help}"
+        );
+    }
+
     #[test]
     fn the_help_validation_and_show_agree_on_every_mix_parameter() {
         let mut sub = command();

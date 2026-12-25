@@ -201,4 +201,12 @@ fn the_strategies_generate_every_request_in_every_class() {
         Request::AudioSet { change, .. }
             if change.device == Some(aoto_ipc::DeviceChoice::Id("mock:gone".to_owned()))
     )));
+    // 出力チャンネルの組は、4 チャンネルのデバイスにあるものと、無いものの両方。
+    for fits in [true, false] {
+        assert!(audio.iter().any(|request| matches!(
+            request,
+            Request::AudioSet { change, .. }
+                if change.pair.is_some_and(|pair| pair.is_on(4) == fits)
+        )));
+    }
 }

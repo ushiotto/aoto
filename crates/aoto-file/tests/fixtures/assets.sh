@@ -1,7 +1,7 @@
 #!/bin/sh
-# 版 8 の見本 `assets` を作る。音声ファイルの参照と、その 3 種類の変更 (足す・替える・消す) が、Undo と Redo の両方に入る。
+# 版 9 の見本 `assets` を作る。音声ファイルの参照と、その 3 種類の変更 (足す・替える・消す) が、Undo と Redo の両方に入る。
 # 参照だけを書くので、音声ファイルはいらない (見本を開くと、どれも missing)。
-#   AOTO=target/debug/aoto OUT=/tmp/v8-assets.aoto sh crates/aoto-file/tests/fixtures/assets.sh
+#   AOTO=target/debug/aoto OUT=/tmp/v9-assets.aoto sh crates/aoto-file/tests/fixtures/assets.sh
 set -e
 a() { "$AOTO" --project "$OUT" "$@" >/dev/null; }
 digest() { printf "%064d" "$1"; }

@@ -1,3 +1,4 @@
+import { useId } from "react";
 import { useKeyTarget } from "../hooks/useKeyTarget";
 import { shortcutOf } from "../logic/keyHelp";
 import {
@@ -8,23 +9,22 @@ import {
   deviceOptions,
   followChange,
   followsDefault,
-  isSilent,
-  lastEventText,
-  listErrorText,
+  pairChange,
+  pairLocked,
+  pairOptions,
   rateChange,
   rateOptions,
-  stateText,
-  warningTexts,
+  type AudioChoice,
   type AudioSeen,
   type Option,
 } from "../logic/audio";
-import type { AudioChange } from "../types";
+import { isSilent, lastEventText, listErrorText, stateText, warningTexts } from "../logic/audioText";
 import { OpButton } from "./OpButton";
 
 interface Props {
   audio: AudioSeen;
   /** 音声の設定を変える。CLI の `aoto --live audio-set …` と同じ操作。変えるものが無ければ (null)、何もしない。 */
-  setAudio: (change: AudioChange | null) => void;
+  setAudio: (choice: AudioChoice) => void;
   /** 音声の流れを開き直す。CLI の `aoto --live audio-restart` と同じ操作。 */
   restartAudio: () => void;
   close: () => void;
@@ -35,16 +35,21 @@ interface PickProps {
   value: string;
   options: readonly Option[];
   onPick: (value: string) => void;
+  /** 選べない理由。あれば、欄を無効にして、横に出す。 */
+  locked?: string | null;
 }
 
 /** 設定を 1 つ選ぶ項目。 */
-function Pick({ label, value, options, onPick }: PickProps) {
+function Pick({ label, value, options, onPick, locked = null }: PickProps) {
+  const reason = useId();
   return (
     <label>
       <span className="dim">{label}</span>
       <select
         aria-label={label}
         value={value}
+        disabled={locked !== null}
+        aria-describedby={locked === null ? undefined : reason}
         onChange={(e) => {
           onPick(e.target.value);
         }}
@@ -55,13 +60,18 @@ function Pick({ label, value, options, onPick }: PickProps) {
           </option>
         ))}
       </select>
+      {locked !== null && (
+        <span id={reason} className="dim">
+          {locked}
+        </span>
+      )}
     </label>
   );
 }
 
 /**
- * 音声の設定: 出力デバイス、既定についていくか、サンプルレート、バッファ、いまの状態、開き直し。
- * どの操作も、依頼 1 つ (`aoto --live audio-set …` / `audio-restart`)。設定は、いつも 3 項目とも送る (src/logic/audio.ts)。
+ * 音声の設定: 出力デバイス、既定についていくか、サンプルレート、バッファ、出力チャンネルの組、いまの状態、開き直し。
+ * どの操作も、依頼 1 つ (`aoto --live audio-set …` / `audio-restart`)。設定は、いつも 4 項目とも送る (src/logic/audio.ts)。
  * プロジェクトには入らない。
  */
 export function Preferences({ audio, setAudio, restartAudio, close }: Props) {
@@ -82,7 +92,7 @@ export function Preferences({ audio, setAudio, restartAudio, close }: Props) {
           value={chosen.device}
           options={deviceOptions(audio)}
           onPick={(id) => {
-            setAudio(deviceChange(audio, id));
+            setAudio((seen) => deviceChange(seen, id));
           }}
         />
         <OpButton
@@ -91,7 +101,7 @@ export function Preferences({ audio, setAudio, restartAudio, close }: Props) {
           aria-pressed={follows}
           title="システムの既定の出力が替わったら、そちらへ移る"
           onClick={() => {
-            setAudio(followChange(audio));
+            setAudio(followChange);
           }}
         >
           既定についていく
@@ -101,7 +111,7 @@ export function Preferences({ audio, setAudio, restartAudio, close }: Props) {
           value={chosen.rate}
           options={rateOptions(audio)}
           onPick={(value) => {
-            setAudio(rateChange(audio, value));
+            setAudio((seen) => rateChange(seen, value));
           }}
         />
         <Pick
@@ -109,7 +119,16 @@ export function Preferences({ audio, setAudio, restartAudio, close }: Props) {
           value={chosen.buffer}
           options={bufferOptions(audio)}
           onPick={(value) => {
-            setAudio(bufferChange(audio, value));
+            setAudio((seen) => bufferChange(seen, value));
+          }}
+        />
+        <Pick
+          label="出力チャンネル"
+          value={chosen.pair}
+          options={pairOptions(audio)}
+          locked={pairLocked(audio)}
+          onPick={(value) => {
+            setAudio((seen) => pairChange(seen, value));
           }}
         />
         <span className="spacer" />

@@ -6,8 +6,8 @@
 use std::path::{Path, PathBuf};
 
 use aoto_core::{
-    Clip, Command, DeviceKind, DeviceSettings, Distortion, Filter, Generation, Instrument, Master,
-    Note, ParamId, ParamValue, Project, Range, Scene, Session, Strip, Track, MAX_BPM,
+    Clip, Command, Device, DeviceKind, DeviceSettings, Distortion, Filter, Generation, Instrument,
+    Master, Note, ParamId, ParamValue, Project, Range, Scene, Session, Strip, Track, MAX_BPM,
     MAX_CLIP_BEATS, MAX_NOTES_PER_CLIP, MAX_TRACKS, MIN_BPM,
 };
 use aoto_engine::Engine;
@@ -1137,6 +1137,11 @@ fn valid_track(scenes: usize) -> impl Strategy<Value = Track> {
     )
         .prop_map(|(values, clips, strip)| {
             let mut track = Track::new(id(), "track", 0, [id(); 5]);
+            let kinds = DeviceKind::ALL.into_iter();
+            let added = kinds.filter(|kind| !aoto_core::LEGACY_CHAIN.contains(kind));
+            track
+                .devices
+                .extend(added.map(|kind| Device::new(id(), kind)));
             for (param, value) in values {
                 track.tune(param, value).expect("a value in range");
             }

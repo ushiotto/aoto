@@ -82,14 +82,31 @@ pub fn param_value(param: ParamId) -> BoxedStrategy<ParamValue> {
     }
 }
 
+/// 新しいトラックにない種類のデバイスを、よく挿す位置。
+const ADDED_AT: usize = 2;
+
+/// 新しいトラックにない種類のデバイスを [`ADDED_AT`] に挿す。
+fn insert_added() -> impl Strategy<Value = Command> {
+    let added: Vec<DeviceKind> = DeviceKind::ALL
+        .into_iter()
+        .filter(|kind| !LEGACY_CHAIN.contains(kind))
+        .collect();
+    (track(), prop::sample::select(added)).prop_map(|(track, kind)| Command::DeviceInsert {
+        track,
+        position: ADDED_AT,
+        kind,
+    })
+}
+
 /// パラメータと、それを持つデバイスの指し方、書く値。新しいトラックのチェーンでの位置に当たりやすくしてある
-/// (別の種類のデバイスや、ないデバイスにも当たる)。
+/// (別の種類のデバイスや、ないデバイスにも当たる)。新しいトラックにない種類 (EQ、サチュレーター) は、
+/// [`edit`] がよく挿す位置を指す。
 fn set_param() -> impl Strategy<Value = (DeviceRef, ParamId, ParamValue)> {
     any_value::<ParamId>().prop_flat_map(|param| {
         let home = LEGACY_CHAIN
             .iter()
             .position(|kind| *kind == param.device())
-            .map_or(0, |index| index + 1);
+            .map_or(ADDED_AT, |index| index + 1);
         let device = prop_oneof![3 => Just(Ref::Position(home)), 1 => device()];
         (device, Just(param), param_value(param))
     })
@@ -151,6 +168,7 @@ pub fn edit() -> impl Strategy<Value = Command> {
                 kind,
             }
         }),
+        insert_added(),
         (track(), device()).prop_map(|(track, device)| Command::DeviceRemove { track, device }),
         (track(), device(), 0usize..9).prop_map(|(track, device, position)| {
             Command::DeviceMove {

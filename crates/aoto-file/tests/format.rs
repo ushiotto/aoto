@@ -1419,7 +1419,7 @@ proptest::proptest! {
         dropped in proptest::collection::vec(proptest::bool::weighted(0.3), 40),
     ) {
         // 版 3 のトラックは、決まった 5 つのデバイスぶんの項目しか持てない。チェーンの並びとミキサーを変えるコマンドと、
-        // 音声ファイルのコマンド (版 8 から) は使わない。
+        // 音声ファイルのコマンド (版 9 から) は使わない。
         let reshapes = |command: &Command| matches!(
             command,
             Command::DeviceInsert { .. }

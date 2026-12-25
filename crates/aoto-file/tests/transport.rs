@@ -10,6 +10,7 @@ use std::path::Path;
 use aoto_core::{Command, Session, TimeSignature, TransportSettings};
 use aoto_file::format::{decode, encode, migrate};
 use aoto_file::validation::validate;
+use aoto_file::CURRENT_VERSION;
 use serde_json::{json, Value};
 
 fn fixture(name: &str) -> String {
@@ -28,15 +29,19 @@ fn a_version_6_file_gets_the_default_transport_and_nothing_else_changes() {
     for name in ["early", "history", "mixer"] {
         let old = fixture(&format!("v6-{name}.aoto"));
         let migrated = json_of(&migrate(&old).expect("migrate"));
-        // 版 8 は、音声ファイルのないプロジェクトの形を変えない (`tests/assets.rs`)。
         let mut expected = json_of(&old);
-        expected["version"] = json!(8);
+        expected["version"] = json!(CURRENT_VERSION);
         expected["payload"]["project"]["transport"] = json!(TransportSettings::default());
         assert_eq!(migrated, expected, "{name}");
-        // 読んで保存し直すと、版 8 の aoto が同じスクリプトで作ったファイルと、1 バイトも違わない。
-        let real = fixture(&format!("v8-{name}.aoto"));
+        // 読んで保存し直すと、版 7 の aoto が同じスクリプトで作ったファイルと、版の番号のほかは 1 バイトも違わない。
+        let real = fixture(&format!("v7-{name}.aoto"));
         let saved = encode(&decode(&old).expect("decode")).expect("encode");
-        assert_eq!(saved, real.trim_end(), "{name}");
+        let current = format!(r#""version":{CURRENT_VERSION},"#);
+        assert_eq!(
+            saved,
+            real.trim_end().replacen(r#""version":7,"#, &current, 1),
+            "{name}"
+        );
         // 上げた結果は、もう一度通しても変わらない。
         assert_eq!(
             migrate(&migrate(&old).expect("once")).expect("twice"),

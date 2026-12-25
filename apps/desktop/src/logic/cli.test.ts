@@ -117,6 +117,8 @@ const EXAMPLES: Request[] = [
   { op: "audio_set", sample_rate: { hz: 96000 } },
   { op: "audio_set", sample_rate: "default", buffer: { frames: 256 } },
   { op: "audio_set", device: { id: "coreaudio:42" }, sample_rate: { hz: 44100 }, buffer: "default" },
+  { op: "audio_set", pair: "3/4" },
+  { op: "audio_set", device: "default", sample_rate: "default", buffer: "default", pair: "31/32" },
   // まとめて実行する (CLI だけ。画面の外から来たものを、画面の下に出す)。
   { op: "batch", commands: [] },
   {

@@ -17,8 +17,7 @@ fn export_bindings_parameter_table() {
     let rows: Vec<String> = aoto_core::Catalog::descriptors()
         .map(|parameter| format!("  {},\n", serde_json::to_string(&parameter).expect("json")))
         .collect();
-    // 選ぶパラメータの、選べる値。値の型 (`Instrument` など) の名前は、パラメータの名前の頭を大文字にしたもの
-    // (そういう型がなければ、画面の型検査が落ちる)。
+    // 選ぶパラメータの、選べる値と、その型の名前 (`ParamValue::choice_type`)。
     let choices: Vec<(String, String, String)> = aoto_core::Catalog::descriptors()
         .filter_map(|parameter| {
             let aoto_core::Range::Choice { choices } = parameter.range else {
@@ -26,9 +25,8 @@ fn export_bindings_parameter_table() {
             };
             let id = serde_json::to_value(parameter.id).expect("json");
             let id = id.as_str().expect("a parameter id is a string").to_owned();
-            let mut letters = id.chars();
-            let head = letters.next().expect("a name").to_ascii_uppercase();
-            let type_name: String = std::iter::once(head).chain(letters).collect();
+            let first = choices.first().expect("a choice");
+            let type_name = first.choice_type().expect("a choice has a type").to_owned();
             Some((id, type_name, serde_json::to_string(choices).expect("json")))
         })
         .collect();
@@ -40,6 +38,7 @@ fn export_bindings_parameter_table() {
         imports.push(format!("import type {{ {table} }} from \"./{table}\";\n"));
     }
     imports.sort();
+    imports.dedup();
     let fields: Vec<String> = choices
         .iter()
         .map(|(id, type_name, _)| format!("  readonly {id}: ReadonlyArray<{type_name}>;\n"))

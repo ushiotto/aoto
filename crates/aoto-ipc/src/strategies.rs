@@ -9,7 +9,9 @@ use aoto_core::strategies::{any_command, batch as commands, gesture};
 use aoto_core::Revision;
 use proptest::prelude::*;
 
-use crate::{AudioChange, BufferChoice, DeviceChoice, DocumentId, Expected, RateChoice, Request};
+use crate::{
+    AudioChange, BufferChoice, ChannelPair, DeviceChoice, DocumentId, Expected, RateChoice, Request,
+};
 
 /// 生成器が「いまの文書」の代わりに書く、仮の名前。どのアプリの、どのファイルの文書でもない (出どころが 0)。
 /// 実行する前に [`aim`] で、実行する側のいまの文書の名前に置き換える
@@ -181,10 +183,18 @@ pub fn audio_change() -> impl Strategy<Value = AudioChange> {
         2 => prop::sample::select(vec![64u32, 256, 512, 1 << 20])
             .prop_map(|frames| Some(BufferChoice::Frames(frames))),
     ];
-    (device, sample_rate, buffer).prop_map(|(device, sample_rate, buffer)| AudioChange {
-        device,
-        sample_rate,
-        buffer,
+    let pair = prop_oneof![
+        3 => Just(None),
+        // 4 チャンネルのデバイスにある組と、無い組。
+        3 => prop::sample::select(ChannelPair::all(6).collect::<Vec<_>>()).prop_map(Some),
+    ];
+    (device, sample_rate, buffer, pair).prop_map(|(device, sample_rate, buffer, pair)| {
+        AudioChange {
+            device,
+            sample_rate,
+            buffer,
+            pair,
+        }
     })
 }
 

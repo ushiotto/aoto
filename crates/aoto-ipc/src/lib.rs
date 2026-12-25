@@ -52,7 +52,8 @@ use serde::{Deserialize, Serialize};
 pub use audio::{
     AudioChange, AudioDevice, AudioEvent, AudioEventKind, AudioFailure, AudioOutcome, AudioRefusal,
     AudioRefusalReason, AudioReport, AudioRetry, AudioSettings, AudioState, AudioStatus,
-    AudioStream, AudioWarning, BufferChoice, BufferRange, DeviceChoice, RateChoice,
+    AudioStream, AudioWarning, BufferChoice, BufferRange, ChannelPair, DeviceChoice, NotAPair,
+    RateChoice,
 };
 pub use identity::{
     DocumentId, InstanceId, InvalidDocumentId, InvalidInstanceId, InvalidRequestId, RequestId,
@@ -194,14 +195,14 @@ pub enum Request {
         #[serde(flatten)]
         expected: Expected,
     },
-    /// 音声の状態を返す (いまのデバイス・レート・バッファ・チャンネル数、動いているか、最近起きたこと)。何も変えない。
+    /// 音声の状態を返す (いまのデバイス・レート・バッファ・チャンネル数・左右を出している組、動いているか、最近起きたこと)。何も変えない。
     AudioStatus,
     /// 出力デバイスの一覧と、それぞれで選べるレート・バッファを返す。何も変えない。
     AudioDevices,
     /// トラックとマスターの、いま出ている音の大きさを返す ([`Meters`])。何も変えない: 読んでもピークは消えず、
     /// 通し番号も進まず、画面にも知らせない。何度・何人が読んでもよい。
     Meters,
-    /// 音声の設定 (デバイス・サンプルレート・バッファ) を変える。書いた項目だけが変わる。
+    /// 音声の設定 (デバイス・サンプルレート・バッファ・出力チャンネルの組) を変える。書いた項目だけが変わる。
     /// 変えたあとの組み合わせをデバイスが受け付けなければ、何も変えずに断る (動いていた流れは、動いたまま)。
     /// アプリの設定で、プロジェクトにも Undo の履歴にも入らない。
     ///
@@ -872,7 +873,7 @@ pub enum SendError {
 /// 既定のソケットの名前にも入る ([`default_socket_name`]) ので、版の違う CLI とアプリは、ふつうは互いを見つけない。
 ///
 /// 形を変えたら 1 上げる。上げ忘れると `tests/protocol.rs` が落ちる。
-pub const PROTOCOL_VERSION: u32 = 13;
+pub const PROTOCOL_VERSION: u32 = 15;
 
 /// 版 `version` のアプリが、既定で待ち受けるソケットの名前。版が違えば名前も違う。
 /// 版 1 (この数ができる前) の名前は `aoto.sock`。
