@@ -10,6 +10,12 @@ export const protectionOf = (view: View, told: ProtectionChange | null): Protect
   told !== null && isAsNewAs(told, view) ? told.protection : view.protection;
 
 /**
+ * 画面に出す、いまの守りの文。下の帯も、前の起動の作業の一覧も、これを出す (別々に決めると、片方だけが古くなる)。
+ */
+export const currentNotice = ({ view, told }: { view: View | null; told: ProtectionChange | null }): string | null =>
+  view === null ? null : protectionNotice(protectionOf(view, told));
+
+/**
  * 保存していない編集が書き留められていないときに、下の帯に出す文 (理由つき)。書き留められていれば null。
  * 理由 (アプリが言う文) は、そのまま出す。
  */

@@ -16,9 +16,9 @@ use aoto_core::{Command, Session};
 use aoto_ipc::{
     default_socket_name, default_socket_path, Answer, AudioChange, AudioDevice, AudioEvent,
     AudioEventKind, AudioFailure, AudioReport, AudioRetry, AudioSettings, AudioState, AudioStatus,
-    AudioStream, BufferChoice, BufferRange, DeviceChoice, DocumentId, Envelope, Expected, Failure,
-    FileIdentity, Greeting, Hello, Protection, RateChoice, Recoverable, RecoveredWork, Request,
-    Response, PROTOCOL_VERSION,
+    AudioStream, BufferChoice, BufferRange, DeviceChoice, DocumentId, EditCount, Envelope,
+    Expected, Failure, FileIdentity, Greeting, Hello, Protection, RateChoice, Recoverable,
+    RecoveredWork, Request, Response, PROTOCOL_VERSION,
 };
 
 const FINGERPRINT: &str = "tests/protocol.fingerprint";
@@ -179,7 +179,10 @@ fn samples() -> Vec<String> {
         current: false,
         bytes: 0,
         modified_ms: problem.is_none().then_some(0),
-        edits: problem.is_none().then_some(1),
+        edits: problem.is_none().then_some(match path {
+            Some(_) => EditCount::AtLeast { count: 1 },
+            None => EditCount::Unknown,
+        }),
         problem: problem.map(str::to_owned),
     };
     let answer = |path: Option<&str>, audio: Option<AudioReport>| {
@@ -190,7 +193,11 @@ fn samples() -> Vec<String> {
             sequence: 0,
             // 開いているファイルがある答えには、前の起動が残した作業も並べる。
             recovery: path.map_or_else(Vec::new, |path| {
-                vec![recoverable(Some(path), None), recoverable(None, Some(""))]
+                vec![
+                    recoverable(Some(path), None),
+                    recoverable(None, None),
+                    recoverable(None, Some("")),
+                ]
             }),
             recovery_bytes: u64::from(path.is_some()),
             // 守りの状態は、どの答えにも出る。取り戻した文書の答えには、その結果も。

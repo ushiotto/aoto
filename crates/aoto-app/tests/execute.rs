@@ -23,8 +23,8 @@ use aoto_file::{Disk, FileError, Identity};
 use aoto_ipc::strategies::{aim, any_request, ANOTHER_DOCUMENT, AUDIO_DEVICES, JOURNALS};
 use aoto_ipc::{
     AudioRefusal, AudioRefusalReason, AudioReport, AudioSettings, AudioState, AudioStatus,
-    BufferChoice, DeviceChoice, DocumentId, Expected, Failure, FailureKind, FileIdentity,
-    Protection, RateChoice, Recoverable, Refusal, Request, RequestClass, Response,
+    BufferChoice, DeviceChoice, DocumentId, EditCount, Expected, Failure, FailureKind,
+    FileIdentity, Protection, RateChoice, Recoverable, Refusal, Request, RequestClass, Response,
 };
 use proptest::prelude::*;
 
@@ -1421,7 +1421,9 @@ proptest! {
                         // 先頭の 2 行のうしろの行と、記録を始めた編集 1 つ。
                         edits: origin.as_ref().map(|_| {
                             let content = std::fs::read(workspace.journal_of(*journal)).expect("the journal");
-                            content.split(|byte| *byte == b'\n').count() as u64 - 2
+                            EditCount::AtLeast {
+                                count: content.split(|byte| *byte == b'\n').count() as u64 - 2,
+                            }
                         }),
                         problem: shown_now.iter().find_map(|listed| {
                             listed.problem.clone().filter(|_| origin.is_none())

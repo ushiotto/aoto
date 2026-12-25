@@ -116,6 +116,12 @@
 | Workspace › Overlays › ConflictDialog › Ask › Dialog | button | `キャンセル` | 保存の競合でクリック | — (画面の中だけ) |
 | Workspace › Overlays › ConflictDialog › Ask › Dialog | button | `戻る` | 保存の競合で開き直すときクリック | — (画面の中だけ) |
 | Workspace › Overlays › ConflictDialog › Ask › Dialog | button | `編集を捨てて開き直す` | 保存の競合で開き直すときクリック | `open` |
+| Workspace › Overlays › ConflictDialog › Ask › Dialog | button | `別の場所に保存…` | ファイルがまた変わったときクリック | `save` |
+| Workspace › Overlays › ConflictDialog › Ask › Dialog | button | `ディスクの版を開き直す` | ファイルがまた変わったときクリック | — (画面の中だけ) |
+| Workspace › Overlays › ConflictDialog › Ask › Dialog | button | `この版を置き換える…` | ファイルがまた変わったときクリック | — (画面の中だけ) |
+| Workspace › Overlays › ConflictDialog › Ask › Dialog | button | `キャンセル` | ファイルがまた変わったときクリック | — (画面の中だけ) |
+| Workspace › Overlays › ConflictDialog › Ask › Dialog | button | `新しい版を置き換える` | 新しい版を置き換えるときクリック | `save` |
+| Workspace › Overlays › ConflictDialog › Ask › Dialog | button | `戻る` | 新しい版を置き換えるときクリック | — (画面の中だけ) |
 | Workspace › Overlays › RecoveryDialog › Ask › Dialog › Entry | button | `night drive.aoto の作業を取り戻す` | 前の起動の作業が残っているときクリック | `recover` |
 | Workspace › Overlays › RecoveryDialog › Ask › Dialog › Entry | button | `night drive.aoto の作業を捨てる` | 前の起動の作業が残っているときクリック | — (画面の中だけ) |
 | Workspace › Overlays › RecoveryDialog › Ask › Dialog › Entry | button | `保存していなかったプロジェクト の作業を取り戻す` | 前の起動の作業が残っているときクリック | `recover` |

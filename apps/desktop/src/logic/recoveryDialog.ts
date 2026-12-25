@@ -41,12 +41,17 @@ export interface EntryRow {
   buttons: { choice: EntryChoice; label: string; name: string }[];
 }
 
+/** 編集の数。記録は途中から始め直すことがあるので、数は下限。大きい記録は、アプリが数えていない。 */
+function editsText(edits: NonNullable<Recoverable["edits"]>): string {
+  return edits.kind === "at_least" ? `編集 ${edits.count} 件以上` : "編集の数は不明 (大きいので数えていません)";
+}
+
 function rowOf(entry: Recoverable): EntryRow {
   const name = nameOf(entry);
   const facts = [
     entry.current && entry.path !== null ? "いま開いているファイル" : null,
     entry.modified_ms === undefined ? null : `最後の編集 ${formatWhen(entry.modified_ms)}`,
-    entry.edits === undefined ? null : `編集 ${entry.edits} 件以上`,
+    entry.edits === undefined ? null : editsText(entry.edits),
     formatBytes(entry.bytes),
   ];
   return {
@@ -97,8 +102,11 @@ const confirming = (title: string, lines: string[], choice: RecoveryChoice, labe
   escape: "back",
 });
 
-/** いまの段で出すダイアログ。出さなければ null。Escape は、いつも、何も失わないもの。 */
-export function recoveryDialog(state: RecoveryState): RecoveryDialogView | null {
+/**
+ * いまの段で出すダイアログ。出さなければ null。Escape は、いつも、何も失わないもの。
+ * `unprotected` は、保存していない編集がいま書き留められていないなら、その文 (残っている作業を片づければ戻ることがある)。
+ */
+export function recoveryDialog(state: RecoveryState, unprotected: string | null = null): RecoveryDialogView | null {
   switch (state.phase) {
     case "idle":
       return null;
@@ -107,7 +115,7 @@ export function recoveryDialog(state: RecoveryState): RecoveryDialogView | null 
         title: "前の起動の、保存していない作業があります",
         lines: [
           `${state.shelf.entries.length} 件、合計 ${formatBytes(state.shelf.bytes)}。取り戻すか捨てるまで、消えません。`,
-          ...(state.shelf.unprotected === null ? [] : [state.shelf.unprotected]),
+          ...(unprotected === null ? [] : [unprotected]),
         ],
         error: state.error,
         rows: state.shelf.entries.map((entry) => rowOf(entry)),
@@ -127,8 +135,14 @@ export function recoveryDialog(state: RecoveryState): RecoveryDialogView | null 
         [
           `${state.entry.path ?? state.entry.journal} は、この作業を始めたあとで書き換えられたか、消えています。`,
           FORCE_NOTE,
-          ...(state.seen.dirty ? [LOSES_CURRENT] : []),
         ],
+        state.seen.dirty ? "recover_mismatch" : "recover_force",
+        state.seen.dirty ? "ファイルが違っても取り戻す…" : "それでも取り戻す",
+      );
+    case "force":
+      return confirming(
+        "いまの編集を捨てて、ファイルと合わない作業を取り戻しますか?",
+        [`取り戻す作業: ${aboutEntry(state.entry)}`, LOSES_CURRENT],
         "recover_force",
         "それでも取り戻す",
       );
@@ -145,11 +159,9 @@ export function recoveryDialog(state: RecoveryState): RecoveryDialogView | null 
       return {
         title: "作業を取り戻しました",
         lines: [
-          `${state.path ?? "保存していなかったプロジェクト"} を開いています。まだ保存していません。`,
-          ...(state.work === null
-            ? []
-            : [`記録 ${state.work.journal} から、編集 ${state.work.entries + 1} 件以上を戻しました。`]),
-          ...(state.work?.dropped_last_entry === true
+          `${state.at.path ?? "保存していなかったプロジェクト"} を開いています。${state.at.dirty ? "まだ保存していません。" : ""}`,
+          `記録 ${state.work.journal} から、編集 ${state.work.entries + 1} 件以上を戻しました。`,
+          ...(state.work.dropped_last_entry === true
             ? ["記録の最後の 1 行が書きかけだったので、落ちる直前の編集 1 つは、戻っていないかもしれません。"]
             : []),
         ],

@@ -165,6 +165,16 @@ export const SHOTS: Shot[] = [
     },
   },
   {
+    name: "conflict-replace",
+    shows: "また変わった版を置き換える前に、その版を見せて、別に確かめる",
+    script: "demo",
+    dialogs: {
+      script: "conflict",
+      presses: ["Save", "この版を置き換える", "この版を置き換える…"],
+      shows: "新しい版を置き換えますか?",
+    },
+  },
+  {
     name: "conflict-reopen",
     shows: "ディスクの版を開き直すと、保存していない編集が失われる。確かめる",
     script: "demo",

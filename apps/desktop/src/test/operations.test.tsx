@@ -32,7 +32,10 @@ const CONFLICT: Refusal = { kind: "conflict", message: "changed", found: { bytes
 
 /** 前の起動が残した作業の一覧を出す (この文書には、保存していない編集もある)。 */
 async function leftBehind() {
-  external({ recovery: [recoverable()], recovery_bytes: 100 }, { op: "show" });
+  // 届いた表示が手順に伝わる (描いたあとの effect) まで待ってから、しるしを押す。
+  act(() => {
+    external({ recovery: [recoverable()], recovery_bytes: 100 }, { op: "show" });
+  });
   fireEvent.click(await screen.findByRole("button", { name: "未保存の作業 1 件" }));
   await screen.findByRole("list", { name: "保存していない作業" });
 }
@@ -67,6 +70,19 @@ const SCREENS: Record<string, () => Promise<unknown>> = {
     fireEvent.click(await screen.findByRole("button", { name: "ディスクの版を開き直す" }));
     await screen.findByRole("button", { name: "編集を捨てて開き直す" });
   },
+  "a conflict that was refused again": async () => {
+    answering((request) => (request.op === "save" ? CONFLICT : {}));
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    fireEvent.click(await screen.findByRole("button", { name: "この版を置き換える" }));
+    await screen.findByRole("button", { name: "この版を置き換える…" });
+  },
+  "the question before replacing a newer version": async () => {
+    answering((request) => (request.op === "save" ? CONFLICT : {}));
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    fireEvent.click(await screen.findByRole("button", { name: "この版を置き換える" }));
+    fireEvent.click(await screen.findByRole("button", { name: "この版を置き換える…" }));
+    await screen.findByRole("button", { name: "新しい版を置き換える" });
+  },
   "work left by the previous run": async () => {
     await leftBehind();
   },
@@ -85,6 +101,14 @@ const SCREENS: Record<string, () => Promise<unknown>> = {
     answering((request) => (request.op === "recover" && request.force !== true ? CONFLICT : {}));
     fireEvent.click(screen.getByRole("button", { name: "song.aoto の作業を取り戻す" }));
     fireEvent.click(await screen.findByRole("button", { name: "いまの編集を捨てて取り戻す" }));
+    await screen.findByRole("button", { name: "ファイルが違っても取り戻す…" });
+  },
+  "the question before giving up unsaved edits for that file": async () => {
+    await leftBehind();
+    answering((request) => (request.op === "recover" && request.force !== true ? CONFLICT : {}));
+    fireEvent.click(screen.getByRole("button", { name: "song.aoto の作業を取り戻す" }));
+    fireEvent.click(await screen.findByRole("button", { name: "いまの編集を捨てて取り戻す" }));
+    fireEvent.click(await screen.findByRole("button", { name: "ファイルが違っても取り戻す…" }));
     await screen.findByRole("button", { name: "それでも取り戻す" });
   },
   "a close that stopped": async () => {

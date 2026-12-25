@@ -5,6 +5,8 @@ import { OpButton } from "./OpButton";
 
 interface Props {
   recovery: RecoveryState;
+  /** 保存していない編集が、いま書き留められていないなら、その文 (下の帯と同じもの)。 */
+  unprotected: string | null;
   recoveries: Pick<Recoveries, "pick" | "choose">;
 }
 
@@ -12,8 +14,8 @@ interface Props {
  * 前の起動が残した、保存していない作業のダイアログ。いくつあっても、1 つの一覧にする。何を出すかは
  * src/logic/recoveryDialog.ts が決める。
  */
-export function RecoveryDialog({ recovery, recoveries }: Props) {
-  const dialog = recoveryDialog(recovery);
+export function RecoveryDialog({ recovery, unprotected, recoveries }: Props) {
+  const dialog = recoveryDialog(recovery, unprotected);
   if (dialog === null) return null;
   return (
     <Ask dialog={dialog} operations={RECOVERY_OPERATIONS} choose={recoveries.choose}>

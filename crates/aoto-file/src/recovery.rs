@@ -54,6 +54,17 @@ pub const JOURNAL_VERSION: u32 = 1;
 /// 記録 1 つの大きさは、セッション 1 つぶん ([`crate::MAX_FILE_BYTES`] まで) + これ + 最後の 1 行。
 pub const LOG_LIMIT_BYTES: u64 = 4 * 1024 * 1024;
 
+/// 編集の行を数えるために読む、記録 1 つあたりの上限 ([`outline`])。aoto が書く記録では、編集の行は合わせて
+/// [`LOG_LIMIT_BYTES`] と最後の 1 行までなので、その 2 倍を超えるのは、ごく大きな 1 行があるか、aoto が書いたままではない記録。
+pub const COUNTED_BYTES_EACH: u64 = 2 * LOG_LIMIT_BYTES;
+
+/// 編集の行を数えるために、1 度の起動で読む、合計の上限。記録がいくつ残っていても、起動が待つ時間はこれで決まる。
+/// 行が上限まで伸びた記録 8 つぶん。
+pub const COUNTED_BYTES_TOTAL: u64 = 8 * LOG_LIMIT_BYTES;
+
+/// 取り戻すときに読む、記録 1 つの大きさの上限。aoto が書く記録は、これより小さい (セッション 1 つと、編集の行)。
+const READ_LIMIT_BYTES: u64 = 2 * validation::MAX_FILE_BYTES + LOG_LIMIT_BYTES;
+
 /// 先頭の 1 行を読むときの、長さの上限。
 const HEADER_BYTES: u64 = 64 * 1024;
 
@@ -68,6 +79,12 @@ pub enum JournalError {
     /// 記録として読めない (aoto の記録ではない、新しい版、壊れている)。
     #[error("{}: not a readable recovery journal: {problem}", path.display())]
     Damaged { path: PathBuf, problem: String },
+    /// 大きすぎて、終わりまで読めない。途中までを「取り戻せた」とは言わない。記録は、そのまま残っている。
+    #[error(
+        "{}: this recovery journal is too large to recover (more than {limit} bytes). Nothing was read from it and it was kept",
+        path.display()
+    )]
+    TooLarge { path: PathBuf, limit: u64 },
     /// 消した (置き換えた) が、フォルダを書き出せなかった。**ディスクは、もう変わっている**。電源が切れると、元に戻るかもしれない。
     #[error(
         "{}: the recovery journal WAS removed, but the folder could not be flushed to disk ({source}): \
@@ -617,15 +634,19 @@ pub struct Recovered {
 pub struct Outline {
     pub origin: Origin,
     /// 書き終わっている編集の行の数。行の中身は確かめていない (確かめるのは [`read`])。
-    pub entries: u64,
+    /// 読む量の上限を超えるので数えなかったなら `None`。
+    pub entries: Option<u64>,
 }
 
 /// 記録の先頭の行を読み、編集の行を数える。記録を始めたときのセッション (大きいことがある) は、読まずに飛ばす。
 ///
+/// 編集の行が [`COUNTED_BYTES_EACH`] か `budget` (まだ読んでよいバイト数。読んだぶん減る) より長ければ、1 バイトも読まずに、
+/// 数は不明とする。先頭の行 (長さに上限がある) は、いつも読む。
+///
 /// # Errors
 ///
 /// 読めないとき、aoto の記録でないとき、いまの aoto より新しい版のとき。
-pub fn outline(path: &Path) -> Result<Outline, JournalError> {
+pub fn outline(path: &Path, budget: &mut u64) -> Result<Outline, JournalError> {
     use std::io::{BufRead, BufReader, Read, Seek, SeekFrom};
     let io = || JournalError::io(path);
     let mut file = File::open(path).map_err(io())?;
@@ -641,8 +662,16 @@ pub fn outline(path: &Path) -> Result<Outline, JournalError> {
     let log = (first.len() as u64)
         .saturating_add(header.snapshot.bytes())
         .saturating_add(2);
+    let length = file.metadata().map_err(io())?.len().saturating_sub(log);
+    if length > COUNTED_BYTES_EACH.min(*budget) {
+        return Ok(Outline {
+            origin: header.origin,
+            entries: None,
+        });
+    }
+    *budget = budget.saturating_sub(length);
     file.seek(SeekFrom::Start(log)).map_err(io())?;
-    let mut rest = BufReader::new(file);
+    let mut rest = BufReader::new(file.take(length));
     let mut entries = 0_u64;
     loop {
         let read = rest.fill_buf().map_err(io())?;
@@ -656,7 +685,7 @@ pub fn outline(path: &Path) -> Result<Outline, JournalError> {
     }
     Ok(Outline {
         origin: header.origin,
-        entries,
+        entries: Some(entries),
     })
 }
 
@@ -690,18 +719,26 @@ fn header(path: &Path, first: &[u8]) -> Result<Header, JournalError> {
 ///
 /// 読めないとき、先頭の行・記録を始めたときのセッション・うしろに行が続いている編集の行が壊れているとき
 /// ([`JournalError::Damaged`])、編集の行を当て直せないとき ([`JournalError::Replay`])。
+/// 大きすぎて終わりまで読めないとき ([`JournalError::TooLarge`])。
 /// 最後の行が欠けているだけなら、失敗ではない: その行を落として読み、落としたことを [`Recovered::torn`] に出す。
 pub fn read(path: &Path) -> Result<Recovered, JournalError> {
     use std::io::Read;
-    let limit = validation::MAX_FILE_BYTES
-        .saturating_mul(2)
-        .saturating_add(LOG_LIMIT_BYTES);
+    let too_large = || JournalError::TooLarge {
+        path: path.to_owned(),
+        limit: READ_LIMIT_BYTES,
+    };
+    let file = File::open(path).map_err(JournalError::io(path))?;
+    if file.metadata().map_err(JournalError::io(path))?.len() > READ_LIMIT_BYTES {
+        return Err(too_large());
+    }
     let mut content = Vec::new();
-    File::open(path)
-        .map_err(JournalError::io(path))?
-        .take(limit)
+    // 長さを見たあとで伸びても、途中で切れたものを読まない。
+    file.take(READ_LIMIT_BYTES + 1)
         .read_to_end(&mut content)
         .map_err(JournalError::io(path))?;
+    if content.len() as u64 > READ_LIMIT_BYTES {
+        return Err(too_large());
+    }
     let mut lines = content.split(|byte| *byte == b'\n');
     let (Some(first), Some(snapshot)) = (lines.next(), lines.next()) else {
         return Err(JournalError::damaged(

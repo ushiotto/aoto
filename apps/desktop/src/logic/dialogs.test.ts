@@ -5,7 +5,7 @@ const closing: Dialogs["closing"] = { phase: "working", doing: "saving" };
 const conflict: Dialogs["conflict"] = { phase: "working", doing: "saving" };
 const recovery: Dialogs["recovery"] = {
   phase: "list",
-  shelf: { entries: [], bytes: 0, unprotected: null },
+  shelf: { entries: [], bytes: 0 },
   error: null,
 };
 

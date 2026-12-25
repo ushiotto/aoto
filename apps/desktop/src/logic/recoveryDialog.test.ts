@@ -14,6 +14,7 @@ const list = (entries = [ENTRY, BROKEN]): RecoveryState => ({
 });
 
 const WORK = { journal: ENTRY.journal, entries: 1, dropped_last_entry: false };
+const offered = (state: RecoveryState) => recoveryDialog(state)?.buttons.map(({ choice }) => choice);
 const text = (state: RecoveryState) => recoveryDialog(state)?.lines.join("\n");
 const result = (dropped: boolean) =>
   recoveryDialog({
@@ -84,14 +85,13 @@ test("a choice that loses something is never the default, and Escape always lose
 
 test("each question says what would be lost or what does not match", () => {
   expect(text({ phase: "unsaved", entry: ENTRY, seen })).toContain("保存していない編集は失われます");
-  const mismatch = text({ phase: "force", entry: ENTRY, seen });
-  // 失う編集があるなら、合わないことを言うだけの段を先に出し、確かめるのは次の段。
-  expect(recoveryDialog({ phase: "mismatch", entry: ENTRY, seen })?.buttons.map(({ choice }) => choice)).toEqual([
-    "back",
-    "recover_mismatch",
-  ]);
+  const mismatch = text({ phase: "mismatch", entry: ENTRY, seen });
   expect(mismatch).toContain(`${SONG} は、この作業を始めたあとで書き換えられたか、消えています。`);
-  expect(mismatch).toContain("保存していない編集は失われます");
+  // 失う編集があるなら、合わないことを言う段では送らず、失うものは次の段で確かめる。
+  expect(offered({ phase: "mismatch", entry: ENTRY, seen })).toEqual(["back", "recover_mismatch"]);
+  expect(text({ phase: "force", entry: ENTRY, seen })).toContain("保存していない編集は失われます");
+  const clean = { ...seen, dirty: false };
+  expect(offered({ phase: "mismatch", entry: ENTRY, seen: clean })).toEqual(["back", "recover_force"]);
   expect(text({ phase: "mismatch", entry: ENTRY, seen: { ...seen, dirty: false } })).not.toContain("失われます");
   expect(text({ phase: "discard", entry: ENTRY })).toContain("元に戻せません");
 });

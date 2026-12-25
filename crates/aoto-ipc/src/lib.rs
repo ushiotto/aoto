@@ -1195,15 +1195,28 @@ pub struct Recoverable {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(type = "number", optional))]
     pub modified_ms: Option<u64>,
-    /// この作業に入っている編集の依頼の数。少なくともこの数: 長い作業では、記録をいまの状態から始め直すことがあり、
-    /// その前の編集は (中身は入っているが) 数えられない。記録が読めなければ、項目ごと出ない。
+    /// この作業に入っている編集の依頼の数。記録が読めなければ、項目ごと出ない。
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[cfg_attr(feature = "ts", ts(type = "number", optional))]
-    pub edits: Option<u64>,
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub edits: Option<EditCount>,
     /// 記録が読めないときの理由。読めない記録は取り戻せないが、捨てられる。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
     pub problem: Option<String>,
+}
+
+/// 前の起動が残した作業に入っている、編集の依頼の数。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum EditCount {
+    /// 少なくともこの数: 長い作業では、記録をいまの状態から始め直すことがあり、その前の編集は (中身は入っているが) 数えられない。
+    AtLeast {
+        #[cfg_attr(feature = "ts", ts(type = "number"))]
+        count: u64,
+    },
+    /// 数えていない: 記録が大きいか、残っている記録が多く、起動のときに読む量の上限を超えた。取り戻すことも、捨てることもできる。
+    Unknown,
 }
 
 /// `u64` を、JSON の 10 進の文字列として読み書きする ([`View::sequence`])。

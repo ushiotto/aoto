@@ -6,7 +6,6 @@ import type { DocumentId, Recoverable, RecoveredWork, View } from "../types";
 import type { DialogOperations } from "./closeDialog";
 import type { After } from "./closeWait";
 import type { Delivery } from "./outbox";
-import { protectionNotice } from "./protection";
 import { whyNot } from "./refusal";
 import { discardRequest, recoverRequest, type RecoveryRequest } from "./request";
 import { createSteps, readNow, UNREADABLE } from "./steps";
@@ -16,8 +15,6 @@ import { isNewer } from "./viewOrder";
 export interface Shelf {
   entries: readonly Recoverable[];
   bytes: number;
-  /** 保存していない編集が、いま書き留められていないなら、その理由 (残っている作業が多すぎる、など。片づければ戻る)。 */
-  unprotected: string | null;
 }
 
 /**
@@ -25,27 +22,30 @@ export interface Shelf {
  *
  * - `list`: 一覧を出して、選んでもらっている。`error` は、直前に選んだことが通らなかった理由。
  * - `unsaved`: いまの文書に、保存していない編集がある。取り戻すと失われるので、確かめている。
- * - `mismatch`: 作業を始めたときのファイルの中身と、いまの中身が違う。それでも取り戻すかを、確かめている。
+ * - `mismatch`: 作業を始めたときのファイルの中身と、いまの中身が違う。それでも取り戻すかを、確かめている。いまの編集も
+ *   失うなら、ここでは送らず、`force` で確かめる (直前の確認と同じ場所の押し直しを、`force` への同意にしない)。
+ * - `force`: いまの編集を失い、ファイルとも合わない作業を、それでも取り戻すかを、確かめている。
  * - `discard`: 作業を捨てるかを、確かめている。
  * - `working`: 選んだことを、実行している。
- * - `recovered`: 取り戻した。どこまで戻ったかを見せている。
+ * - `recovered`: 取り戻した文書を、いまも開いている。どこまで戻ったかを見せている。別の文書に替われば、閉じる。
  *
  * `seen` は、確かめたときに見ていた表示。送る依頼の前提にする: そのあとの編集は、確かめていないので、捨てずに断られる。
  */
 export type RecoveryState =
   | { phase: "idle" }
   | { phase: "list"; shelf: Shelf; error: string | null }
-  | { phase: "unsaved" | "mismatch"; entry: Recoverable; seen: View }
+  | { phase: "unsaved" | "mismatch" | "force"; entry: Recoverable; seen: View }
   | { phase: "discard"; entry: Recoverable }
   | { phase: "working"; doing: "reading" | "recovering" | "discarding" }
-  | { phase: "recovered"; path: string | null; work: RecoveredWork | null };
+  | { phase: "recovered"; at: Pick<View, "path" | "dirty">; work: RecoveredWork };
 
 export const NOT_RECOVERING: RecoveryState = { phase: "idle" };
 
 /** 一覧の 1 行ごとに選ぶこと。 */
 export type EntryChoice = "recover" | "discard";
 /** ダイアログの下のボタンで選ぶこと。`later` は、何もせずに残す。`back` は、一覧へ戻る。 */
-export type RecoveryChoice = "later" | "back" | "recover_anyway" | "recover_force" | "discard_confirmed" | "done";
+export type RecoveryChoice =
+  "later" | "back" | "recover_anyway" | "recover_mismatch" | "recover_force" | "discard_confirmed" | "done";
 
 /** どのボタンが、キーの登録簿のどの操作か。 */
 export const RECOVERY_OPERATIONS: DialogOperations<EntryChoice | RecoveryChoice> = {
@@ -54,6 +54,7 @@ export const RECOVERY_OPERATIONS: DialogOperations<EntryChoice | RecoveryChoice>
   later: "cancel",
   back: "cancel",
   recover_anyway: "recovery_recover",
+  recover_mismatch: "recovery_recover",
   recover_force: "recovery_recover",
   discard_confirmed: "recovery_discard",
   done: "cancel",
@@ -93,7 +94,7 @@ export function shelfOf(view: View): Shelf {
     (a, b) => Number(own(b)) - Number(own(a)) || (b.modified_ms ?? 0) - (a.modified_ms ?? 0),
   );
   const bytes = view.recovery_bytes ?? entries.reduce((total, entry) => total + entry.bytes, 0);
-  return { entries, bytes, unprotected: protectionNotice(view.protection) };
+  return { entries, bytes };
 }
 
 /**
@@ -111,6 +112,15 @@ const stillThere = (asking: { entry: Recoverable; seen?: View }, view: View): bo
   (asking.seen === undefined || asking.seen.document === view.document) &&
   shelfOf(view).entries.some((candidate) => candidate.journal === asking.entry.journal);
 
+/** `view` の文書が、記録 `journal` から取り戻したものなら、その結果を見せる段。違えば null。 */
+function resultIn(view: View, journal: DocumentId): RecoveryState | null {
+  const { path, dirty, recovered } = view;
+  return recovered?.journal === journal ? { phase: "recovered", at: { path, dirty }, work: recovered } : null;
+}
+
+const GONE = "その作業は、もう残っていません";
+const REPLACED = "確かめているあいだに、別の文書に替わりました";
+
 export function createRecoveries(deps: RecoveryDeps): Recoveries {
   let state: RecoveryState = NOT_RECOVERING;
   /** 最後に描かれた表示。 */
@@ -121,11 +131,20 @@ export function createRecoveries(deps: RecoveryDeps): Recoveries {
     state = next;
     deps.show(next);
   };
+  /** `now` (手もとに届いた表示) と、最後に描かれた表示の、新しいほう。 */
+  const newest = (now: View): View => (latest === null || isNewer(now, latest) ? now : latest);
   /** 一覧へ戻る。`now` は、いま手もとにある表示 (まだ描かれていないことがある)。残っていなければ、閉じる。 */
   const list = (error: string | null, now: View | null = null) => {
-    const view = now !== null && (latest === null || isNewer(now, latest)) ? now : latest;
-    const shelf = view === null ? { entries: [], bytes: 0, unprotected: null } : shelfOf(view);
+    const view = now === null ? latest : newest(now);
+    const shelf = view === null ? { entries: [], bytes: 0 } : shelfOf(view);
     set(shelf.entries.length === 0 ? NOT_RECOVERING : { phase: "list", shelf, error });
+  };
+
+  /** 確かめる段に進む。答えを待つあいだに、相手 (作業と、替えられる文書) が無くなっていたら、尋ねずに一覧へ戻る。 */
+  const ask = (phase: "unsaved" | "mismatch", entry: Recoverable, seen: View) => {
+    const now = newest(seen);
+    if (stillThere({ entry, seen }, now)) set({ phase, entry, seen });
+    else list(now.document === seen.document ? GONE : REPLACED);
   };
 
   /** 段を 1 つ進める。途中で投げられたら (アプリに届かない、など)、一覧へ戻って理由を出す。 */
@@ -147,7 +166,7 @@ export function createRecoveries(deps: RecoveryDeps): Recoveries {
     }
     const entry = shelfOf(seen).entries.find((candidate) => candidate.journal === journal);
     if (entry !== undefined) return { entry, seen };
-    list("その作業は、もう残っていません", seen);
+    list(GONE, seen);
     return null;
   };
 
@@ -155,10 +174,13 @@ export function createRecoveries(deps: RecoveryDeps): Recoveries {
     const delivery = await deps.send(seen, recoverRequest(seen, entry.journal, force));
     if (!alive()) return;
     if (delivery.sent && delivery.outcome.ok) {
-      const { path, recovered } = delivery.outcome.view;
-      set({ phase: "recovered", path, work: recovered ?? null });
+      // 答えを待つあいだに、別の文書に替わっていることがある。いまの文書が、選んだ作業を取り戻したものかを見る。
+      const now = newest(delivery.outcome.view);
+      const result = resultIn(now, entry.journal);
+      if (result === null) list("取り戻しましたが、いまは別の文書を開いています", now);
+      else set(result);
     } else if (!force && delivery.sent && !delivery.outcome.ok && delivery.outcome.refusal.kind === "conflict") {
-      set({ phase: "mismatch", entry, seen });
+      ask("mismatch", entry, seen);
     } else list(whyNot(delivery));
   };
 
@@ -179,6 +201,7 @@ export function createRecoveries(deps: RecoveryDeps): Recoveries {
       if (state.phase === "idle") {
         if (offers(before, view)) list(null);
       } else if (state.phase === "list") list(state.error);
+      else if (state.phase === "recovered") set(resultIn(view, state.work.journal) ?? NOT_RECOVERING);
       else if ("entry" in state && !stillThere(state, view)) list(null);
     },
     open() {
@@ -193,7 +216,7 @@ export function createRecoveries(deps: RecoveryDeps): Recoveries {
         start("reading", async (alive) => {
           const found = await reread(journal, alive);
           if (found === null) return;
-          if (found.seen.dirty) set({ phase: "unsaved", ...found });
+          if (found.seen.dirty) ask("unsaved", found.entry, found.seen);
           else await recover(found.entry, found.seen, false, alive);
         });
     },
@@ -204,9 +227,11 @@ export function createRecoveries(deps: RecoveryDeps): Recoveries {
       else if (choice === "discard_confirmed" && state.phase === "discard") {
         const { journal } = state.entry;
         start("discarding", (alive) => discard(journal, alive));
+      } else if (choice === "recover_mismatch" && state.phase === "mismatch") {
+        set({ ...state, phase: "force" });
       } else if (
         (choice === "recover_anyway" && state.phase === "unsaved") ||
-        (choice === "recover_force" && state.phase === "mismatch")
+        (choice === "recover_force" && (state.phase === "force" || (state.phase === "mismatch" && !state.seen.dirty)))
       ) {
         const { entry, seen } = state;
         start("recovering", (alive) => recover(entry, seen, choice === "recover_force", alive));

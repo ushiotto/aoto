@@ -10,6 +10,8 @@ export interface DialogButton<C extends string> {
   label: string;
   /** 現れたときにフォーカスを置くボタン (Enter で押せる)。 */
   primary: boolean;
+  /** ほかのボタンから離して、左の端に置くか (前の段で押したボタンと、同じ場所に出さない)。 */
+  apart?: boolean;
 }
 
 /** ダイアログに出すもの。 */

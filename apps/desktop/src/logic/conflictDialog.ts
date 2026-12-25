@@ -26,11 +26,19 @@ function linesOf({ own, found, path }: Situation): string[] {
 }
 
 /** 選べること。既定 (Enter) は、何も失わない「別の場所に保存」。 */
-function buttonsOf({ own, found }: Situation): DialogButton<ConflictChoice>[] {
+function buttonsOf({ own, found, renewed }: Situation): DialogButton<ConflictChoice>[] {
   return [
     { choice: "elsewhere", label: "別の場所に保存…", primary: true },
     ...(own && found !== null ? [{ choice: "reopen", label: "ディスクの版を開き直す", primary: false } as const] : []),
-    ...(found === null ? [] : [{ choice: "overwrite", label: "この版を置き換える", primary: false } as const]),
+    ...(found === null
+      ? []
+      : [
+          {
+            choice: "overwrite",
+            label: renewed ? "この版を置き換える…" : "この版を置き換える",
+            primary: false,
+          } as const,
+        ]),
     { choice: "cancel", label: "キャンセル", primary: false },
   ];
 }
@@ -52,6 +60,21 @@ export function conflictDialog(state: ConflictState): DialogView<ConflictChoice>
         lines: linesOf(state.at),
         error: state.error,
         buttons: buttonsOf(state.at),
+        escape: "cancel",
+      };
+    case "replace":
+      return {
+        title: "新しい版を置き換えますか?",
+        lines: [
+          state.at.path,
+          ...(state.at.found === null ? [] : [versionText(state.at.found)]),
+          "この版は失われます。元には戻せません。",
+        ],
+        error: null,
+        buttons: [
+          { choice: "overwrite_renewed", label: "新しい版を置き換える", primary: false, apart: true },
+          { choice: "cancel", label: "戻る", primary: true },
+        ],
         escape: "cancel",
       };
     case "reopen":

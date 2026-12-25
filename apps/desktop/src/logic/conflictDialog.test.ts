@@ -70,7 +70,9 @@ test("after an answer was refused, overwriting only leads to a question about th
     "ディスクにある版: 2.0 KiB (sha256 0123456789ab…)",
     "この版は失われます。元には戻せません。",
   ]);
-  expect(dialog?.buttons.map(({ choice }) => choice)).toEqual(["cancel", "overwrite_renewed"]);
+  // 失うほうは、直前に押したボタンの場所 (右寄り) から離して、左の端に置く。
+  expect(dialog?.buttons[0]).toMatchObject({ choice: "overwrite_renewed", apart: true });
+  expect(dialog?.buttons.map(({ choice }) => choice)).toEqual(["overwrite_renewed", "cancel"]);
 });
 
 test("nothing can be chosen while the answer is awaited", () => {

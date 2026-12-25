@@ -28,6 +28,7 @@ export type { DeviceKind } from "./DeviceKind";
 export type { DeviceSettings } from "./DeviceSettings";
 export type { Distortion } from "./Distortion";
 export type { DocumentId } from "./DocumentId";
+export type { EditCount } from "./EditCount";
 export type { Expected } from "./Expected";
 export type { ExternalChange } from "./ExternalChange";
 export type { FailureKind } from "./FailureKind";

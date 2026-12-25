@@ -8,7 +8,7 @@ use std::path::Path;
 use crate::faults::{session, Fault, Faulty, Folder, Op};
 use aoto_core::strategies::{any_command, batch, gesture};
 use aoto_core::{Command, CommandClass, Session};
-use aoto_file::recovery::{self, Entry, Journal, JournalError, Origin};
+use aoto_file::recovery::{self, Entry, Journal, JournalError, Origin, Outline};
 use aoto_file::{Disk, Identity};
 use proptest::prelude::*;
 
@@ -218,7 +218,13 @@ fn appending_writes_and_syncing_syncs_and_a_failed_append_keeps_the_lines_before
         (before, 1, true)
     );
     // 当て直さずに数えても同じ。書きかけの行は、数えない。
-    assert_eq!(recovery::outline(&path).expect("outline").entries, 1);
+    assert_eq!(outline(&path).expect("outline").entries, Some(1));
+}
+
+/// 読む量を限らずに数える。
+fn outline(path: &Path) -> Result<Outline, JournalError> {
+    let mut budget = u64::MAX;
+    recovery::outline(path, &mut budget)
 }
 
 fn damaged(path: &Path) -> String {
@@ -234,7 +240,7 @@ fn a_journal_that_is_damaged_or_cannot_be_replayed_is_refused_not_guessed() {
     let path = folder.dir.join("a.journal");
     let mut journal = Journal::create(&Disk, &path, &origin(), &Session::demo()).expect("create");
     let whole = std::fs::read_to_string(&path).expect("read");
-    assert_eq!(recovery::outline(&path).expect("outline").origin, origin());
+    assert_eq!(outline(&path).expect("outline").origin, origin());
 
     // 記録を始めたときのセッションが化けている。
     let bad = folder.dir.join("bad.journal");
@@ -259,7 +265,7 @@ fn a_journal_that_is_damaged_or_cannot_be_replayed_is_refused_not_guessed() {
             "{problem}: {}",
             damaged(&bad)
         );
-        assert!(recovery::outline(&bad).is_err(), "{problem}");
+        assert!(outline(&bad).is_err(), "{problem}");
     }
 
     // 行はそろっているのに、当て直せない (取り消すものがないのに Undo)。途中まで当てた状態は返さない。
@@ -360,7 +366,7 @@ fn the_origin_of_a_journal_is_under_its_checksum() {
         assert!(whole.contains(from), "{from}");
         std::fs::write(&bad, whole.replacen(from, to, 1)).expect("write");
         assert!(
-            recovery::outline(&bad).is_err(),
+            outline(&bad).is_err(),
             "{from} → {to}: 化けた出どころを読みました"
         );
         damaged(&bad);

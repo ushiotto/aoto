@@ -2,7 +2,8 @@
 //
 // 保存は、いつも「上書きする」とは言わずに送る。断られたら (`conflict`)、そのときディスクにあった版を見せて、選んでもらう。
 // 置き換える依頼には、見せた版の指紋を書く。アプリは、ファイルがいまもその版のときだけ置き換える。違えば、また断られ、
-// 新しい版を見せて、選び直してもらう。
+// 新しい版を見せて、選び直してもらう。1 度断られたあとの置き換えは、ボタン 1 つでは送らず、別の段で確かめる:
+// 押し直した (ダブルクリックの 2 打目が、同じ場所に出たボタンに当たった) だけで、いま現れた版に同意したことにしない。
 import type { FileIdentity, Refusal, View } from "../types";
 import type { DialogOperations } from "./closeDialog";
 import type { After } from "./closeWait";
@@ -24,6 +25,8 @@ export interface Situation {
   own: boolean;
   /** 選んでもらっているあいだに、ファイルがまた変わったか。 */
   again: boolean;
+  /** このダイアログで選んだことが、もう 1 度は断られているか。断られていれば、置き換えるのは、確かめてから。 */
+  renewed: boolean;
 }
 
 type Doing = "overwriting" | "saving" | "reopening";
@@ -33,21 +36,24 @@ type Doing = "overwriting" | "saving" | "reopening";
  *
  * - `choose`: 見つかった版を見せて、選んでもらっている。`error` は、直前に選んだことが通らなかった理由。
  * - `reopen`: 開き直すと、保存していない編集が失われる。確かめている (`fresh` は、そのとき見ていた表示)。
+ * - `replace`: 断られたあとで、いまディスクにある版を置き換えるかを、確かめている。
  * - `working`: 選んだことを、実行している。
  */
 export type ConflictState =
   | { phase: "idle" }
   | { phase: "choose"; at: Situation; error: string | null }
   | { phase: "reopen"; at: Situation; fresh: View }
+  | { phase: "replace"; at: Situation }
   | { phase: "working"; doing: Doing };
 
 export const NO_CONFLICT: ConflictState = { phase: "idle" };
 
-export type ConflictChoice = "overwrite" | "elsewhere" | "reopen" | "reopen_discard" | "cancel";
+export type ConflictChoice = "overwrite" | "overwrite_renewed" | "elsewhere" | "reopen" | "reopen_discard" | "cancel";
 
 /** どのボタンが、キーの登録簿のどの操作か。 */
 export const CONFLICT_OPERATIONS: DialogOperations<ConflictChoice> = {
   overwrite: "conflict_overwrite",
+  overwrite_renewed: "conflict_overwrite",
   elsewhere: "conflict_elsewhere",
   reopen: "conflict_reopen",
   reopen_discard: "conflict_reopen",
@@ -104,8 +110,8 @@ const sameVersion = (a: FileIdentity | null, b: FileIdentity | null): boolean =>
 /** 断りから、選んでもらう場面を作る。`before` は、その前に見せていた場面。 */
 function situationOf(seen: View, { path, refusal }: { path: string; refusal: Refusal }, before?: Situation): Situation {
   const found = refusal.found ?? null;
-  const again = before?.path === path && !sameVersion(before.found, found);
-  return { seen, path, found, own: path === seen.path, again };
+  const again = before?.path === path && (before.again || !sameVersion(before.found, found));
+  return { seen, path, found, own: path === seen.path, again, renewed: before !== undefined };
 }
 
 export function createConflicts(deps: ConflictDeps): Conflicts {
@@ -134,7 +140,7 @@ export function createConflicts(deps: ConflictDeps): Conflicts {
     else if (superseded(fresh, latest)) end(null);
     else if (conflict !== null) set({ phase: "choose", at: situationOf(fresh, conflict, at), error: null });
     else if (!delivery.sent || (!delivery.outcome.ok && RETRY.has(delivery.outcome.refusal.kind)))
-      set({ phase: "choose", at, error: whyNot(delivery) });
+      set({ phase: "choose", at: { ...at, renewed: true }, error: whyNot(delivery) });
     // 実行されたかもしれない・終えるところ。見せている場面は、もう正しくない。理由は、下の帯に出ている。
     else end(null);
   };
@@ -166,6 +172,11 @@ export function createConflicts(deps: ConflictDeps): Conflicts {
       const request = build(fresh);
       if (request !== null) await deliver(at, fresh, request, alive);
     }
+  };
+
+  /** 見せた版 (`at.found`) だけを置き換える。 */
+  const overwrite = (at: Situation, found: FileIdentity) => {
+    start(at, "overwriting", (alive) => sendFresh(at, alive, (fresh) => saveRequest(fresh, at.path, found)));
   };
 
   const elsewhere = (at: Situation) => {
@@ -203,9 +214,13 @@ export function createConflicts(deps: ConflictDeps): Conflicts {
         if (choice === "cancel") end(null);
         else if (choice === "elsewhere") elsewhere(at);
         else if (choice === "overwrite" && at.found !== null) {
-          const { path, found } = at;
-          start(at, "overwriting", (alive) => sendFresh(at, alive, (fresh) => saveRequest(fresh, path, found)));
+          if (at.renewed) set({ phase: "replace", at });
+          else overwrite(at, at.found);
         } else if (choice === "reopen" && at.own && at.found !== null) reopen(at);
+      } else if (state.phase === "replace") {
+        const { at } = state;
+        if (choice === "cancel") set({ phase: "choose", at, error: null });
+        else if (choice === "overwrite_renewed" && at.found !== null) overwrite(at, at.found);
       } else if (state.phase === "reopen") {
         const { at, fresh } = state;
         if (choice === "cancel") set({ phase: "choose", at, error: null });
@@ -217,7 +232,7 @@ export function createConflicts(deps: ConflictDeps): Conflicts {
     see(view) {
       if (latest !== null && !isNewer(view, latest)) return;
       latest = view;
-      if ((state.phase === "choose" || state.phase === "reopen") && superseded(state.at.seen, view)) end(null);
+      if ("at" in state && superseded(state.at.seen, view)) end(null);
     },
     dismiss() {
       if (state.phase !== "idle") end(null);

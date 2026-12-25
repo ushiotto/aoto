@@ -1,6 +1,6 @@
 import { indicatorText, isSilent, stateText, type AudioSeen } from "../logic/audio";
 import { tooltipOf } from "../logic/keyHelp";
-import { protectionNotice, protectionOf } from "../logic/protection";
+import { currentNotice } from "../logic/protection";
 import { recoveryMark } from "../logic/recoveryDialog";
 import { statusLine, statusText, type SessionState } from "../logic/session";
 import { OpButton } from "./OpButton";
@@ -26,7 +26,7 @@ export function StatusBar({ status, audio, preferences, showPreferences, showSho
   const line = statusLine(status);
   const result = statusText(status);
   // 保存していない編集が書き留められていないあいだは、そのことを出し続ける (書き留められていれば、何も出さない)。
-  const unprotected = status.view === null ? null : protectionNotice(protectionOf(status.view, status.told));
+  const unprotected = currentNotice(status);
   const leftover = recoveryMark(status.view);
   return (
     <footer className="status">

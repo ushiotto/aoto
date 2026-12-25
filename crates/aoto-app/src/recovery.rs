@@ -14,10 +14,11 @@ use std::path::{Path, PathBuf};
 
 use aoto_core::Session;
 use aoto_file::recovery::{
-    self, Entry, Folder, Journal, JournalError, Origin, Outline, LOG_LIMIT_BYTES,
+    self, Entry, Folder, Journal, JournalError, Origin, Outline, COUNTED_BYTES_TOTAL,
+    LOG_LIMIT_BYTES,
 };
 use aoto_file::Files;
-use aoto_ipc::{DocumentId, Protection, Recoverable};
+use aoto_ipc::{DocumentId, EditCount, Protection, Recoverable};
 
 /// 記録のファイルの拡張子。
 const EXTENSION: &str = "journal";
@@ -77,9 +78,12 @@ impl Recovery {
     /// ([`Folder::open`])。
     pub(crate) fn open(dir: &Path, files: Box<dyn Files + Send>) -> Result<Self, Problem> {
         let folder = Folder::open(&*files, dir).map_err(|error| error.to_string())?;
-        let left = folder
+        let mut left = folder
             .files(EXTENSION)
             .map_err(|error| format!("{}: {error}", dir.display()))?;
+        // 編集の数を数えるために読む量は、合わせて上限まで。新しい記録から数える (取り戻すかを決めるのは、たいてい最後の作業)。
+        left.sort_by_key(|left| std::cmp::Reverse(left.modified));
+        let mut budget = COUNTED_BYTES_TOTAL;
         let mut pending = Vec::new();
         for left in left {
             let file = dir.join(&left.name);
@@ -87,7 +91,8 @@ impl Recovery {
                 .file_stem()
                 .and_then(|stem| stem.to_str()?.parse::<DocumentId>().ok());
             if let Some(journal) = journal {
-                let outline = recovery::outline(&file).map_err(|error| error.to_string());
+                let outline =
+                    recovery::outline(&file, &mut budget).map_err(|error| error.to_string());
                 pending.push(Pending {
                     journal,
                     file,
@@ -132,9 +137,12 @@ impl Recovery {
                         u64::try_from(since.as_millis()).ok()
                     }),
                     // 記録は、編集が 1 つ通ったあとの状態から始まる。その 1 つは、行にはならない。
-                    edits: outline
-                        .ok()
-                        .map(|outline| outline.entries.saturating_add(1)),
+                    edits: outline.ok().map(|outline| match outline.entries {
+                        Some(entries) => EditCount::AtLeast {
+                            count: entries.saturating_add(1),
+                        },
+                        None => EditCount::Unknown,
+                    }),
                     problem: outline.err().cloned(),
                 }
             })

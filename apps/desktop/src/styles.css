@@ -855,6 +855,11 @@ button:active {
   background: var(--accent);
 }
 
+/* 前の段で押したボタンと同じ場所に出さないボタン。左の端に離す。 */
+.dialog-buttons button.apart {
+  margin-right: auto;
+}
+
 .dialog-buttons button:focus-visible,
 .recovery-list button:focus-visible {
   outline: 2px solid var(--ink);

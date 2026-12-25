@@ -42,6 +42,14 @@ export function sequenceOf(view: Pick<View, "sequence">): bigint | null {
   return SEQUENCE.test(view.sequence) ? BigInt(view.sequence) : null;
 }
 
+/** 依頼なしの知らせ `incoming` が、前に採った知らせ `taken` より古いか。起動し直したアプリの知らせは、古くない。 */
+export function isOlderNotice(incoming: ProtectionChange, taken: ProtectionChange | null): boolean {
+  if (taken === null || originOf(incoming.document) !== originOf(taken.document)) return false;
+  const arrived = sequenceOf(incoming);
+  const newest = sequenceOf(taken);
+  return arrived === null || (newest !== null && arrived < newest);
+}
+
 /**
  * 依頼なしの知らせ (`told`) が、表示 `shown` と同じ状態か、それよりあとの状態のものか。出どころ (アプリの起動) が違えば、
  * 比べられないので、違うものとして扱う。

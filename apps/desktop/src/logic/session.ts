@@ -9,7 +9,7 @@ import { believedOf, expecting, openRequest, saveRequest, SHOW, type FileRequest
 import type { Slot } from "./slots";
 
 export type { Slot } from "./slots";
-import { isNewer } from "./viewOrder";
+import { isNewer, isOlderNotice } from "./viewOrder";
 
 /** 画面下部に出す、最後に実行した操作。 */
 export interface LastRun {
@@ -34,7 +34,7 @@ export interface SessionState extends Dialogs {
   preferences: boolean;
   /** ショートカットの一覧を開いているか。画面だけの状態。文書が替わっても、開いたまま。 */
   shortcuts: boolean;
-  /** 依頼なしで守りの状態が変わったという、最後の知らせ (いまの表示より古ければ使わない: src/logic/protection.ts)。 */
+  /** 依頼なしで守りの状態が変わったという、いちばん新しい知らせ (いまの表示より古ければ使わない: src/logic/protection.ts)。 */
   told: ProtectionChange | null;
 }
 
@@ -124,7 +124,8 @@ export function sessionReducer(state: SessionState, event: SessionEvent): Sessio
     case "dialog":
       return { ...state, ...event.change };
     case "protection":
-      return { ...state, told: event.change };
+      // 逆の順に届いた古い知らせで、新しい知らせ (警告) を消さない。
+      return isOlderNotice(event.change, state.told) ? state : { ...state, told: event.change };
     case "audio": {
       const audio = seeStatus(state.audio, event.status);
       return audio === state.audio ? state : { ...state, audio };

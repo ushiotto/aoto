@@ -1,4 +1,4 @@
-import { useId, type ReactNode } from "react";
+import { useId, type MouseEvent, type ReactNode } from "react";
 import { useFocusOnMount } from "../hooks/useFocusOnMount";
 import { useKeyTarget } from "../hooks/useKeyTarget";
 import { keyArea } from "../logic/keyFocus";
@@ -13,6 +13,8 @@ export interface DialogChoice<C extends string> {
   label: string;
   /** 現れたときにフォーカスを置くボタン (Enter で押せる)。 */
   primary: boolean;
+  /** ほかのボタンから離して、左の端に置くか。 */
+  apart?: boolean;
 }
 
 interface Props<C extends string> {
@@ -26,11 +28,22 @@ interface Props<C extends string> {
 }
 
 /**
+ * ダブルクリックの 2 打目からは、ダイアログのどのボタンにも届けない。1 打目で段が替わると、2 打目は、押したときには無かった
+ * ボタンに当たる: 見ていないものへの同意にしない。キーで押したクリックの `detail` は 0 なので、届く。
+ */
+const firstClickOnly = (event: MouseEvent) => {
+  if (event.detail <= 1) return;
+  event.preventDefault();
+  event.stopPropagation();
+};
+
+/**
  * 画面の上に重ねて出し、選んでもらうダイアログ。出ているあいだ、うしろの画面は操作できない (呼ぶ側が `inert` にする)。
  *
  * キーは、登録簿 (src/logic/keymap.ts) が決める: Tab / ⇧Tab はボタンの中を回り、Escape は `escape` を選ぶ。
  * `escape` が無ければ、Escape は何もしない (うしろの画面にも届かない)。うしろの画面のショートカットは、どれも効かない。
  * 現れたとき、`primary` のボタンにフォーカスを置く。閉じたあとは、出る前の場所へ戻る (src/hooks/useModal.ts)。
+ * ダブルクリックは 1 度の選択として数える ({@link firstClickOnly})。
  * 中身 (何を尋ねるか) は持たない: 窓を閉じる確認 (src/logic/close.ts) のほか、保存の競合・復旧 (#87) も、これを使う。
  */
 export function Dialog<C extends string>({ title, buttons, escape, onChoose, children }: Props<C>) {
@@ -48,7 +61,7 @@ export function Dialog<C extends string>({ title, buttons, escape, onChoose, chi
     { modal: true },
   );
   return (
-    <div className="dialog-backdrop" {...keyArea("dialog")} {...target}>
+    <div className="dialog-backdrop" onClickCapture={firstClickOnly} {...keyArea("dialog")} {...target}>
       <div
         ref={buttons.length === 0 ? waiting : undefined}
         className="dialog"
@@ -66,7 +79,7 @@ export function Dialog<C extends string>({ title, buttons, escape, onChoose, chi
                 operation={button.operation}
                 key={button.choice}
                 ref={button.primary ? first : undefined}
-                className={button.primary ? "primary" : undefined}
+                className={button.primary ? "primary" : button.apart === true ? "apart" : undefined}
                 onClick={() => {
                   onChoose(button.choice);
                 }}
