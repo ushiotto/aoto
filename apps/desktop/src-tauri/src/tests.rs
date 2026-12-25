@@ -364,6 +364,8 @@ fn a_device_rate_learned_late_republishes_the_current_document() {
 
     assert!(upkeep.rate_determined(44_100), "送り直しが要る");
     state.app().republish();
+    // 再生位置は進んでいるので、頭のノートは通り過ぎている。次のノートの発音が来るまで (1 秒ぶん) 鳴らす。
+    let mut buffer = vec![0.0f32; 44_100 * 2];
     renderer.fill(&mut buffer);
     assert!(
         buffer.iter().any(|sample| *sample != 0.0),

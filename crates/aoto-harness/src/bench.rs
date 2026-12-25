@@ -7,7 +7,7 @@
 
 use std::time::{Duration, Instant};
 
-use aoto_core::{Command, Generation, ParamId, SampleFrame, Session};
+use aoto_core::{Command, Generation, ParamId, Session};
 use aoto_engine::plan::{Planner, RenderPlan};
 use aoto_engine::Engine;
 use serde::{Deserialize, Serialize};
@@ -31,11 +31,7 @@ const BUSY: &str = "all_tracks_busy";
 const WORST: &str = "all_notes_sounding";
 const WAITING: &str = "all_notes_waiting";
 const UNHEARD: &str = "all_notes_unheard";
-const RESUMED: &str = "all_notes_resumed";
 const CROSSING: &str = "short_notes_crossing";
-
-/// [`RESUMED`] が書き出しを始める位置 (174 BPM・48 kHz で 1 拍と少し。4 拍のノートがすべて鳴っている)。
-const RESUMED_START: u64 = 20_000;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -49,8 +45,6 @@ pub enum Mode {
 /// 1 つのプロジェクトをどれだけ書き出すか。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Plan {
-    /// 書き出しを始める位置 (フレーム)。0 でなければ、クリップの途中から始める。
-    pub start: u64,
     /// 1 回に書き出すフレーム数。どのブロックの大きさでも割り切れる数にする。
     pub frames: usize,
     /// 繰り返す回数。割り込みなどの外乱を、回をまたいだ中央値・最小値で落とす。
@@ -73,6 +67,10 @@ pub enum Expect {
     /// 何も鳴らさないブロックが間に合わないのは、どんな曲でも言い訳が立たないので、基準との比較 (warning) ではなく失敗にする。
     /// 時間を見るので、基準値と同じく手元の計測 ([`Mode::Full`]) でだけ使う。
     SilenceWithinDeadline,
+    /// [`Sound`](Self::Sound) に加えて、ブロックの中央値が締め切りを超えたら [`MeasureError::Late`]。
+    /// 1 トラックの仕事は、鳴っている発音の数 (上限つき) とイベントの数で決まる。ノートの並べ方で間に合わなくなるなら、
+    /// エンジンの側の誤り。時間を見るので、手元の計測 ([`Mode::Full`]) でだけ使う。
+    SoundWithinDeadline,
 }
 
 /// 計測するプロジェクトの名前。音の指紋と同じもの、続けて上限のトラック数のもの 2 つ、鳴らないノートだけのもの 2 つ、
@@ -86,7 +84,7 @@ pub fn case_names() -> Result<Vec<String>, BuildError> {
         .into_iter()
         .map(|(name, _)| name.to_owned())
         .collect();
-    names.extend([BUSY, WORST, WAITING, UNHEARD, RESUMED, CROSSING].map(str::to_owned));
+    names.extend([BUSY, WORST, WAITING, UNHEARD, CROSSING].map(str::to_owned));
     Ok(names)
 }
 
@@ -98,7 +96,7 @@ pub fn case_names() -> Result<Vec<String>, BuildError> {
 pub fn session(name: &str) -> Result<Option<Session>, BuildError> {
     Ok(match name {
         BUSY => Some(projects::all_tracks_busy()?),
-        WORST | RESUMED => Some(projects::all_notes_sounding()?),
+        WORST => Some(projects::all_notes_sounding()?),
         CROSSING => Some(projects::short_notes_crossing()?),
         WAITING => Some(projects::all_notes_waiting()?),
         UNHEARD => Some(projects::all_notes_unheard()?),
@@ -114,8 +112,8 @@ pub fn session(name: &str) -> Result<Option<Session>, BuildError> {
 #[must_use]
 pub fn plan(name: &str, mode: Mode) -> Plan {
     let (frames, runs) = match (name, mode) {
-        (WORST | RESUMED, Mode::Full) => (1_024, 2),
-        (WORST | RESUMED, Mode::Smoke) => (512, 1),
+        (WORST, Mode::Full) => (1_024, 2),
+        (WORST, Mode::Smoke) => (512, 1),
         (CROSSING, Mode::Full) => (8_192, 5),
         (BUSY, Mode::Full) => (98_304, 5),
         // ノートが始まる前 (174 BPM の 3 拍 = 49,655 フレーム) だけを測る。
@@ -125,7 +123,6 @@ pub fn plan(name: &str, mode: Mode) -> Plan {
         (_, Mode::Smoke) => (4_096, 1),
     };
     Plan {
-        start: if name == RESUMED { RESUMED_START } else { 0 },
         frames,
         runs,
         warm_up: match mode {
@@ -134,9 +131,10 @@ pub fn plan(name: &str, mode: Mode) -> Plan {
         },
         expect: match (name, mode) {
             (WAITING | UNHEARD, Mode::Full) => Expect::SilenceWithinDeadline,
-            // CROSSING: 1 フレームだけ鳴るノートは、ノコギリ波では振幅 0 のフレームしか通らない (立ち上がりの最初)。
-            // 発音と消音は本当に起きて並べ替えられるので、締め切りは見ない。
-            (WAITING | UNHEARD, Mode::Smoke) | (CROSSING, _) => Expect::Silence,
+            (WAITING | UNHEARD, Mode::Smoke) => Expect::Silence,
+            // 1 フレームだけ鳴るノートが、毎フレーム発音して、余韻を残して消える (発音は上限の数まで、横取りが続く)。
+            // 鳴っている発音の数は上限で決まるので、ノートがいくつあっても間に合うはず。
+            (CROSSING, Mode::Full) => Expect::SoundWithinDeadline,
             _ => Expect::Sound,
         },
     }
@@ -446,7 +444,6 @@ fn measure_block(session: &Session, block_frames: usize, plan: Plan) -> (BlockRe
     let mut runs = Vec::with_capacity(plan.runs);
     for _ in 0..plan.runs {
         engine.reset();
-        engine.locate(SampleFrame::new(plan.start));
         for time in &mut times {
             let start = Instant::now();
             engine.render(&prepared, &mut out);
@@ -506,12 +503,14 @@ pub fn measure(name: &str, session: &Session, plan: Plan) -> Result<CaseReport, 
         return Err(MeasureError::NotFinite);
     }
     match plan.expect {
-        Expect::Sound if peak == 0.0 => return Err(MeasureError::Silent),
+        Expect::Sound | Expect::SoundWithinDeadline if peak == 0.0 => {
+            return Err(MeasureError::Silent)
+        }
         Expect::Silence | Expect::SilenceWithinDeadline if peak != 0.0 => {
             return Err(MeasureError::NotSilent)
         }
         Expect::Sound | Expect::Silence => {}
-        Expect::SilenceWithinDeadline => {
+        Expect::SilenceWithinDeadline | Expect::SoundWithinDeadline => {
             if let Some(late) = first_late(&blocks) {
                 return Err(late);
             }
@@ -802,9 +801,9 @@ pub fn baseline_markdown(report: &Report) -> Result<String, serde_json::Error> {
          全トラックで 3 拍めを待っている無音の区間、後者は 999 BPM・1/480 拍のループで上限の数のノートが\n  \
          同じフレームの中で始まって終わるもの (1 トラック)。この 2 つは基準と比べるだけでなく、ブロックの時間の\n  \
          **中央値 (median)** が締め切りを超えると `scripts/bench.sh` が失敗する (`--smoke` は時間を見ない)。\n\
-         - `all_notes_resumed` は `all_notes_sounding` を 1 拍と少し進んだところから書き出すもの (全部のノートが鳴っている途中から始める)。\n  \
-         `short_notes_crossing` は 999 BPM・1/480 拍のループで、1 フレームに満たない長さのノートが上限の数だけ並び、\n  \
-         その多くがフレームの境をまたいで 1 フレームだけ鳴るもの (1 トラック。ノコギリ波の立ち上がりの最初のフレームなので、出力は無音)。どちらも、鳴らすノートを探す索引 (`aoto-engine/src/plan.rs`) の重さを見る。\n\
+         - `short_notes_crossing` は 999 BPM・1/480 拍のループで、1 フレームに満たない長さのノートが上限の数だけ並び、\n  \
+         その多くがフレームの境をまたいで 1 フレームだけ鳴るもの (1 トラック)。毎フレーム、発音と消音が何百も起きて、\n  \
+         発音の置き場 (`aoto-engine/src/voices`) の横取りが続く。これも、ブロックの時間の中央値が締め切りを超えると失敗する。\n\
          - 計るのは `Engine::render` だけ。計画 (`RenderPlan`) は、計る前に 1 度作る (アプリでは、変更が通るたびに音声スレッドの外で作る)。\n\
          \n\
          ## 後退とみなす境\n\
@@ -921,7 +920,6 @@ mod tests {
     use super::*;
 
     const TINY: Plan = Plan {
-        start: 0,
         frames: 1_024,
         runs: 2,
         warm_up: Duration::ZERO,

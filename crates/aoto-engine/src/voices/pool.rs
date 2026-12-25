@@ -1,0 +1,399 @@
+//! トラック 1 つぶんの発音プール。決まりは [`super`] に書いてある。
+
+use aoto_core::{ClipId, Instrument, NoteId, SampleFrame, MAX_NOTES_PER_CLIP};
+
+use super::source::{Fade, Tuning, Voice};
+use super::{Census, VOICES_PER_TRACK};
+use crate::plan::{ClipPlan, PlannedNote};
+
+/// 「ない」の印 (列のつなぎ、ノートを押さえている発音)。
+const NONE: u8 = u8::MAX;
+
+// 発音の番号を 8 bit で、鳴っている発音の集合を 64 bit の旗で持つ。
+const _: () = assert!(
+    VOICES_PER_TRACK <= 64,
+    "発音の数が、鳴っている発音の旗 (64 bit) に入りません。voices/pool.rs の旗を広げてください"
+);
+
+/// 発音 1 つぶんの置き場。
+#[derive(Debug, Clone, Copy)]
+struct Slot {
+    /// 鳴っている発音。空いていれば `None`。
+    voice: Option<Voice>,
+    /// 鍵を押さえているか (離したあとの余韻なら `false`)。
+    held: bool,
+    /// 横取りされて、消えていく途中の前の発音。
+    tail: Option<(Voice, Fade)>,
+    /// 発音したフレーム。
+    born: SampleFrame,
+    /// 押さえているノートの、計画の中の添字と ID。
+    index: usize,
+    note: Option<NoteId>,
+    /// 同じ列 (押さえている順、離した順) の前と後ろ。
+    prev: u8,
+    next: u8,
+}
+
+impl Slot {
+    const FREE: Self = Self {
+        voice: None,
+        held: false,
+        tail: None,
+        born: SampleFrame::ZERO,
+        index: 0,
+        note: None,
+        prev: NONE,
+        next: NONE,
+    };
+}
+
+/// 発音を、古い順につないだ列。
+#[derive(Debug, Clone, Copy)]
+struct Queue {
+    head: u8,
+    tail: u8,
+}
+
+impl Queue {
+    const EMPTY: Self = Self {
+        head: NONE,
+        tail: NONE,
+    };
+
+    /// `index` を、いちばん新しいものとして足す。
+    fn push(&mut self, slots: &mut [Slot], index: u8) {
+        if let Some(slot) = slots.get_mut(usize::from(index)) {
+            slot.prev = self.tail;
+            slot.next = NONE;
+        }
+        match slots.get_mut(usize::from(self.tail)) {
+            Some(last) => last.next = index,
+            None => self.head = index,
+        }
+        self.tail = index;
+    }
+
+    /// `index` を抜く。
+    fn unlink(&mut self, slots: &mut [Slot], index: u8) {
+        let Some(slot) = slots.get(usize::from(index)) else {
+            return;
+        };
+        let (prev, next) = (slot.prev, slot.next);
+        match slots.get_mut(usize::from(prev)) {
+            Some(before) => before.next = next,
+            None => self.head = next,
+        }
+        match slots.get_mut(usize::from(next)) {
+            Some(after) => after.prev = prev,
+            None => self.tail = prev,
+        }
+    }
+}
+
+const fn bit(index: u8) -> u64 {
+    1 << index
+}
+
+/// トラック 1 つぶんの発音プール。確保するのは [`Pool::new`] だけ (制御側)。
+#[derive(Debug)]
+pub struct Pool {
+    slots: Vec<Slot>,
+    /// ノートの添字ごとの、そのノートを押さえている発音の番号 (いなければ [`NONE`])。
+    holder: Vec<u8>,
+    /// 押さえている発音 (発音した順) と、離した発音 (離した順)。
+    held: Queue,
+    released: Queue,
+    /// 発音が鳴っている置き場と、消えていく途中の発音がある置き場の旗。
+    voiced: u64,
+    fading: u64,
+    /// 押さえている発音のクリップ。
+    clip: Option<ClipId>,
+    census: Census,
+    /// 発音を 1 つ見るたびに 1 つ数える (区切りごとの書き出し、計画との照らし合わせ)。
+    work: u64,
+}
+
+impl Default for Pool {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl Pool {
+    #[must_use]
+    pub fn new() -> Self {
+        Self {
+            slots: vec![Slot::FREE; VOICES_PER_TRACK],
+            holder: vec![NONE; MAX_NOTES_PER_CLIP],
+            held: Queue::EMPTY,
+            released: Queue::EMPTY,
+            voiced: 0,
+            fading: 0,
+            clip: None,
+            census: Census::default(),
+            work: 0,
+        }
+    }
+
+    /// 鳴っているものが何もないか (余韻も、消えていく途中の発音も)。
+    #[must_use]
+    pub const fn is_idle(&self) -> bool {
+        self.voiced | self.fading == 0
+    }
+
+    /// 数えたもの。`sounding` と `fading` は、いまの数。
+    #[must_use]
+    pub const fn census(&self) -> Census {
+        let mut census = self.census;
+        census.sounding = self.voiced.count_ones() as u64;
+        census.fading = self.fading.count_ones() as u64;
+        census
+    }
+
+    /// 押さえている発音の、クリップとノート (発音した順)。
+    pub fn held(&self) -> impl Iterator<Item = (ClipId, NoteId)> + '_ {
+        let mut at = self.held.head;
+        std::iter::from_fn(move || {
+            let slot = self.slots.get(usize::from(at))?;
+            at = slot.next;
+            Some((self.clip?, slot.note?))
+        })
+    }
+
+    /// 数えた仕事を返して、0 に戻す。
+    pub(crate) const fn take_work(&mut self) -> u64 {
+        let work = self.work;
+        self.work = 0;
+        work
+    }
+
+    /// すべての発音を、その場で捨てる (余韻も)。
+    pub(crate) fn clear(&mut self) {
+        if self.is_idle() {
+            return;
+        }
+        let mut at = self.held.head;
+        while let Some(slot) = self.slots.get(usize::from(at)) {
+            at = slot.next;
+            if let Some(holder) = self.holder.get_mut(slot.index) {
+                *holder = NONE;
+            }
+        }
+        self.census.cut += u64::from(self.voiced.count_ones());
+        self.slots.fill(Slot::FREE);
+        self.held = Queue::EMPTY;
+        self.released = Queue::EMPTY;
+        self.voiced = 0;
+        self.fading = 0;
+        self.clip = None;
+    }
+
+    /// 押さえている発音を、すべて離す (余韻は鳴る)。
+    pub(crate) fn release_all(&mut self, tuning: &Tuning) {
+        while self.held.head != NONE {
+            self.release(self.held.head, tuning);
+        }
+    }
+
+    /// 番号 `index` の、押さえている発音を離す。
+    fn release(&mut self, index: u8, tuning: &Tuning) {
+        let Some(slot) = self.slots.get_mut(usize::from(index)) else {
+            return;
+        };
+        if !slot.held {
+            return;
+        }
+        slot.held = false;
+        if let Some(voice) = slot.voice.as_mut() {
+            voice.release(tuning);
+        }
+        if let Some(holder) = self.holder.get_mut(slot.index) {
+            if *holder == index {
+                *holder = NONE;
+            }
+        }
+        self.held.unlink(&mut self.slots, index);
+        self.released.push(&mut self.slots, index);
+        self.census.released += 1;
+    }
+
+    /// 番号 `index` の発音が鳴り終わった。置き場を空ける。
+    fn finish(&mut self, index: u8) {
+        let Some(slot) = self.slots.get_mut(usize::from(index)) else {
+            return;
+        };
+        let held = slot.held;
+        slot.voice = None;
+        slot.held = false;
+        if held {
+            if let Some(holder) = self.holder.get_mut(slot.index) {
+                if *holder == index {
+                    *holder = NONE;
+                }
+            }
+            self.held.unlink(&mut self.slots, index);
+        } else {
+            self.released.unlink(&mut self.slots, index);
+        }
+        self.voiced &= !bit(index);
+        self.census.finished += 1;
+    }
+
+    /// 添字 `index` のノートが消音する。押さえている発音がなければ (横取りされた、鳴り終わった)、何もしない。
+    pub(crate) fn note_off(&mut self, index: usize, tuning: &Tuning) {
+        if let Some(holder) = self.holder.get(index).copied() {
+            self.release(holder, tuning);
+        }
+    }
+
+    /// 新しい発音のための置き場を決める。空きがなければ横取りする。鳴らせなければ `None`。
+    fn allocate(&mut self, now: SampleFrame, tuning: &Tuning) -> Option<u8> {
+        let all = u64::MAX >> (64 - VOICES_PER_TRACK);
+        let free = !self.voiced & all;
+        if free != 0 {
+            return u8::try_from(free.trailing_zeros()).ok();
+        }
+        let victim = if self.released.head == NONE {
+            self.held.head
+        } else {
+            self.released.head
+        };
+        let slot = self.slots.get_mut(usize::from(victim))?;
+        let voice = slot.voice?;
+        // まだ 1 フレームも鳴っていない発音と、鳴り終わった発音は、消すものがない。そのまま入れ替える。
+        if slot.born != now && !voice.done() {
+            if slot.tail.is_some() {
+                self.census.rejected += 1;
+                return None;
+            }
+            slot.tail = Some((voice, Fade::over(tuning.fade_frames)));
+            self.fading |= bit(victim);
+        }
+        let held = slot.held;
+        slot.voice = None;
+        slot.held = false;
+        if held {
+            if let Some(holder) = self.holder.get_mut(slot.index) {
+                if *holder == victim {
+                    *holder = NONE;
+                }
+            }
+            self.held.unlink(&mut self.slots, victim);
+        } else {
+            self.released.unlink(&mut self.slots, victim);
+        }
+        self.voiced &= !bit(victim);
+        self.census.stolen += 1;
+        Some(victim)
+    }
+
+    /// 添字 `index` のノート `note` が、`now` で発音する。
+    pub(crate) fn note_on(
+        &mut self,
+        now: SampleFrame,
+        index: usize,
+        note: &PlannedNote,
+        instrument: Instrument,
+        tuning: &Tuning,
+    ) {
+        // 同じノートを押さえたままなら、先に離す。
+        self.note_off(index, tuning);
+        let Some(place) = self.allocate(now, tuning) else {
+            return;
+        };
+        let Some(slot) = self.slots.get_mut(usize::from(place)) else {
+            return;
+        };
+        slot.voice = Some(Voice::start(instrument, note, tuning));
+        slot.held = true;
+        slot.born = now;
+        slot.index = index;
+        slot.note = Some(note.id);
+        if let Some(holder) = self.holder.get_mut(index) {
+            *holder = place;
+        }
+        self.held.push(&mut self.slots, place);
+        self.voiced |= bit(place);
+        self.census.started += 1;
+    }
+
+    /// 計画が替わった。押さえている発音を、新しい計画 (`clip` は、このトラックで鳴らしているクリップ) に合わせる。
+    /// `position` は、次に書くフレームの頭の拍 (tick)。
+    ///
+    /// 押さえている発音のノートが、同じクリップに (ID で) まだあり、`position` で鳴っているはずなら、鳴らし続ける
+    /// (高さや長さが変わっていれば、進み方を合わせる)。そうでなければ (クリップを止めた・替えた、ノートを消した、
+    /// ノートが再生位置の外へ動いた)、離す。発音し直すことはない: 動かしたノートがもう一度鳴るのは、
+    /// 発音の拍が再生位置を通ったとき。
+    pub(crate) fn reconcile(&mut self, clip: Option<&ClipPlan>, position: u64, tuning: &Tuning) {
+        let same = clip.filter(|clip| Some(clip.id()) == self.clip);
+        // 添字は計画ごとに変わるので、押さえているノートの表を、いちど消してから書き直す。
+        let mut at = self.held.head;
+        while let Some(slot) = self.slots.get(usize::from(at)) {
+            at = slot.next;
+            if let Some(holder) = self.holder.get_mut(slot.index) {
+                *holder = NONE;
+            }
+        }
+        let mut at = self.held.head;
+        while let Some(slot) = self.slots.get_mut(usize::from(at)) {
+            let (this, next) = (at, slot.next);
+            at = next;
+            self.work += 1;
+            let found = same.and_then(|clip| {
+                let id = slot.note?;
+                // たいていは、同じ添字にいる。いなければ、ID で引く。
+                let index = match clip.note(slot.index) {
+                    Some(note) if note.id == id => slot.index,
+                    Some(_) | None => clip.find(id)?,
+                };
+                let note = clip.note(index)?;
+                clip.is_sounding(note, position).then_some((index, *note))
+            });
+            let holder = found.and_then(|(index, _)| self.holder.get_mut(index));
+            match (found, holder) {
+                (Some((index, note)), Some(holder)) if *holder == NONE => {
+                    *holder = this;
+                    slot.index = index;
+                    if let Some(voice) = slot.voice.as_mut() {
+                        voice.retune(&note, tuning);
+                    }
+                }
+                _ => self.release(this, tuning),
+            }
+        }
+        self.clip = clip.map(ClipPlan::id);
+    }
+
+    /// 鳴っている発音の次の `out.len()` フレームを、置き場の番号の順に `out` に足す。鳴り終わった置き場は空ける。
+    /// 返すのは、音を足したフレーム数 (最後の発音が鳴り終わるまで。まだ鳴っていれば `out.len()`)。
+    pub(crate) fn render(&mut self, out: &mut [f64]) -> usize {
+        let mut lived = 0;
+        let mut bits = self.voiced | self.fading;
+        while bits != 0 {
+            let Ok(index) = u8::try_from(bits.trailing_zeros()) else {
+                break;
+            };
+            bits &= bits - 1;
+            self.work += 1;
+            let Some(slot) = self.slots.get_mut(usize::from(index)) else {
+                continue;
+            };
+            let mut ended = false;
+            if let Some(voice) = slot.voice.as_mut() {
+                lived = lived.max(voice.render(out));
+                ended = voice.done();
+            }
+            if let Some((voice, fade)) = slot.tail.as_mut() {
+                lived = lived.max(voice.render_fading(fade, out));
+                if fade.is_over() || voice.done() {
+                    slot.tail = None;
+                    self.fading &= !bit(index);
+                }
+            }
+            if ended {
+                self.finish(index);
+            }
+        }
+        lived
+    }
+}

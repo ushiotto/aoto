@@ -1,0 +1,474 @@
+//! 3 つの音源 (saw / kick / hat) の発音 1 つぶん。位相と包絡を状態として持ち、1 フレームずつ進む。
+//!
+//! 部品は [`crate::synth`] のもの (段差をならすノコギリ波のオシレーター、白色雑音、音程の式)。
+//! 音の中身は [`super`] の「音」。
+
+use std::f64::consts::TAU;
+
+use aoto_core::{Instrument, SampleRate, TICKS_PER_BEAT};
+
+use crate::plan::PlannedNote;
+use crate::synth::noise::WhiteNoise;
+use crate::synth::osc::{Oscillator, Waveform};
+use crate::synth::pitch_to_hz;
+
+pub const ATTACK_SECONDS: f64 = 0.002;
+pub const RELEASE_SECONDS: f64 = 0.005;
+/// ノート 1 つ (velocity 127) のピーク振幅。和音を重ねる前提で小さめ。
+pub const SAW_AMP: f64 = 0.2;
+pub const KICK_AMP: f64 = 0.8;
+pub const HAT_AMP: f64 = 0.3;
+/// キックの音程が落ちる速さと、音量が減る速さ (秒)。
+pub const KICK_SWEEP_SECONDS: f64 = 0.025;
+pub const KICK_DECAY_SECONDS: f64 = 0.18;
+/// 叩いた瞬間は基音の何倍の高さから落ちてくるか (基音に足す分)。
+pub const KICK_SWEEP_RATIO: f64 = 4.0;
+/// ハットの金属音を作る矩形波の周波数 (Hz、ノート 60 のとき)。互いに倍音関係にない。
+pub const HAT_PARTIALS: [f64; 6] = [2490.0, 3170.0, 4150.0, 5230.0, 6540.0, 8150.0];
+/// ハットの音量が減る速さ (秒) の範囲。ノートの長さの 1/4 を、この範囲に寄せる。
+pub const MIN_HAT_DECAY_SECONDS: f64 = 0.005;
+pub const MAX_HAT_DECAY_SECONDS: f64 = 0.5;
+/// 減っていく音 (kick / hat) は、音量の包絡がこれ (-120 dB) を下回ったフレームで鳴り終わる。
+/// 指数の減り方は 0 に着かないので、ここで止める (止めた先は、ちょうど 0)。
+pub const SILENCE: f64 = 1e-6;
+/// ハットのノートのいちばん高い ID と発音の拍から、雑音の種を作るときの掛け数 (splitmix64 の増分)。
+const SEED_STEP: u64 = 0x9E37_79B9_7F4A_7C15;
+
+/// 矩形波の位相を整数で持つときの 1 周 (2^64)。
+const TURN: f64 = 18_446_744_073_709_551_616.0;
+/// 位相がこれより小さければ、矩形波は +1 (1 周の前半)。
+const HALF_TURN: u64 = 1 << 63;
+
+/// 発音を作るのに使う、サンプルレートとテンポで決まる値。[`crate::Engine::new`] が作る (表を確保する)。
+#[derive(Debug, Clone)]
+pub struct Tuning {
+    sample_rate: f64,
+    /// ノート番号ごとの、1 フレームで進む位相 (周波数 / サンプルレート)。
+    increments: Vec<f64>,
+    attack_frames: u32,
+    release_frames: u32,
+    /// 横取りされた発音を消すフレーム数 ([`super::STEAL_FADE_SECONDS`])。
+    pub(super) fade_frames: u32,
+    /// キックの、最初の 1 フレームの音程の上乗せ (基音の位相の進みの何倍か) と、その減り方、音量の減り方。
+    kick_sweep: f64,
+    kick_sweep_decay: f64,
+    kick_amp_decay: f64,
+    /// いまのテンポでの、1 tick の秒数。
+    seconds_per_tick: f64,
+}
+
+fn frames(seconds: f64, sample_rate: f64) -> u32 {
+    let frames = (seconds * sample_rate)
+        .round()
+        .clamp(0.0, f64::from(u32::MAX));
+    #[expect(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        reason = "すぐ上で 0 以上 u32::MAX 以下に寄せてある"
+    )]
+    let frames = frames as u32;
+    frames
+}
+
+impl Tuning {
+    #[must_use]
+    pub fn new(rate: SampleRate) -> Self {
+        let sample_rate = f64::from(rate.hz());
+        let frame = 1.0 / sample_rate;
+        Self {
+            sample_rate,
+            increments: (0..=u8::MAX)
+                .map(|pitch| pitch_to_hz(f64::from(pitch)) / sample_rate)
+                .collect(),
+            attack_frames: frames(ATTACK_SECONDS, sample_rate),
+            release_frames: frames(RELEASE_SECONDS, sample_rate),
+            fade_frames: frames(super::STEAL_FADE_SECONDS, sample_rate).max(1),
+            // 周波数 base * (1 + R * exp(-t / S)) を 1 フレームぶん積分したものが、位相の進み。
+            kick_sweep: KICK_SWEEP_RATIO
+                * KICK_SWEEP_SECONDS
+                * sample_rate
+                * -(-frame / KICK_SWEEP_SECONDS).exp_m1(),
+            kick_sweep_decay: (-frame / KICK_SWEEP_SECONDS).exp(),
+            kick_amp_decay: (-frame / KICK_DECAY_SECONDS).exp(),
+            seconds_per_tick: 0.0,
+        }
+    }
+
+    /// テンポを `bpm` にする (ノートの長さを秒にするのに使う)。
+    pub fn set_tempo(&mut self, bpm: f64) {
+        #[expect(
+            clippy::cast_precision_loss,
+            reason = "1 拍の tick 数は 2^53 よりずっと小さい"
+        )]
+        let ticks_per_minute = bpm * TICKS_PER_BEAT as f64;
+        self.seconds_per_tick = 60.0 / ticks_per_minute;
+    }
+
+    fn increment(&self, pitch: u8) -> f64 {
+        self.increments
+            .get(usize::from(pitch))
+            .copied()
+            .unwrap_or(0.0)
+    }
+
+    /// ハットの音量が減る速さ (1 フレームの倍率)。ノートの長さ (いまのテンポで) の 1/4 を時定数にする。
+    fn hat_decay(&self, note: &PlannedNote) -> f64 {
+        #[expect(
+            clippy::cast_precision_loss,
+            reason = "ノートの長さ (tick) は、ループの長さ以下。秒にする精度には十分"
+        )]
+        let seconds = (note.end - note.start) as f64 * self.seconds_per_tick;
+        let decay = (seconds / 4.0).clamp(MIN_HAT_DECAY_SECONDS, MAX_HAT_DECAY_SECONDS);
+        (-1.0 / (self.sample_rate * decay)).exp()
+    }
+}
+
+/// 鍵を押しているあいだ開いている包絡。直線で立ち上がり、開いているあいだは 1、閉じると直線で 0 へ。
+#[derive(Debug, Clone, Copy)]
+struct Gate {
+    level: f64,
+    /// 1 フレームで進む量。
+    step: f64,
+    /// いまの傾きで進む残りのフレーム数。0 なら、着いている (開いていれば 1、閉じていれば 0)。
+    left: u32,
+    closed: bool,
+}
+
+impl Gate {
+    /// `attack` フレームかけて、0 から 1 へ。0 フレームなら、最初から 1。
+    fn open(attack: u32) -> Self {
+        if attack == 0 {
+            return Self {
+                level: 1.0,
+                step: 0.0,
+                left: 0,
+                closed: false,
+            };
+        }
+        Self {
+            level: 0.0,
+            step: 1.0 / f64::from(attack),
+            left: attack,
+            closed: false,
+        }
+    }
+
+    /// いまの値から、`release` フレームかけて 0 へ。もう閉じていれば、何も変えない。
+    fn close(&mut self, release: u32) {
+        if self.closed {
+            return;
+        }
+        self.closed = true;
+        if release == 0 || self.level <= 0.0 {
+            self.level = 0.0;
+            self.left = 0;
+        } else {
+            self.step = -self.level / f64::from(release);
+            self.left = release;
+        }
+    }
+
+    /// 閉じて、0 に着いたか。
+    const fn done(&self) -> bool {
+        self.closed && self.left == 0
+    }
+
+    /// いまの値を返してから 1 フレーム進む。着いたフレームでは、ちょうど 1 か 0 になる (足し込んだ誤差を残さない)。
+    fn tick(&mut self) -> f64 {
+        let out = self.level;
+        if self.left > 0 {
+            self.left -= 1;
+            self.level = if self.left > 0 {
+                out + self.step
+            } else if self.closed {
+                0.0
+            } else {
+                1.0
+            };
+        }
+        out
+    }
+}
+
+/// ノコギリ波。段差を `PolyBLEP` でならして、折り返し雑音 (エイリアシング) を抑える。
+#[derive(Debug, Clone, Copy)]
+pub(super) struct Saw {
+    oscillator: Oscillator,
+    increment: f64,
+    gate: Gate,
+    amp: f64,
+}
+
+impl Saw {
+    fn tick(&mut self) -> f64 {
+        self.oscillator.tick(Waveform::Saw, self.increment, 0.5) * self.gate.tick() * self.amp
+    }
+
+    const fn done(&self) -> bool {
+        self.gate.done()
+    }
+}
+
+/// キック。高いところから基音 (ノートの高さ) まで一気に落ちるサイン波。
+#[derive(Debug, Clone, Copy)]
+pub(super) struct Kick {
+    /// 位相 (周期)。
+    phase: f64,
+    /// 基音ぶんの、1 フレームの位相の進み。
+    increment: f64,
+    /// 音程の上乗せぶんの、次の 1 フレームの位相の進み。毎フレーム `sweep_decay` 倍に減る。
+    sweep: f64,
+    sweep_decay: f64,
+    /// 音量の包絡。毎フレーム `decay` 倍に減る。
+    level: f64,
+    decay: f64,
+    gate: Gate,
+    amp: f64,
+}
+
+impl Kick {
+    fn tick(&mut self) -> f64 {
+        let out = (TAU * self.phase).sin() * self.level * self.gate.tick() * self.amp;
+        self.phase = (self.phase + self.increment + self.sweep).fract();
+        self.sweep *= self.sweep_decay;
+        self.level *= self.decay;
+        out
+    }
+
+    fn done(&self) -> bool {
+        self.gate.done() || self.level < SILENCE
+    }
+}
+
+/// ハイハット。倍音関係にない矩形波 6 本 (金属音) と高域の雑音を混ぜる。
+///
+/// 矩形波の位相は整数 (1 周が 2^64) で持つ: `n` フレームめの位相は `n × 進み` を 2^64 で割った余りちょうどで、
+/// 符号は「位相が半周より小さいか」という整数の比較で決まる (丸めの向きに依らない)。段差はならさない (折り返し雑音も音色のうち)。
+#[derive(Debug, Clone, Copy)]
+pub(super) struct Hat {
+    phases: [u64; 6],
+    increments: [u64; 6],
+    noise: WhiteNoise,
+    /// 1 つ前のフレームの白色雑音。
+    previous: f64,
+    /// 音量の包絡。毎フレーム `decay` 倍に減る。
+    level: f64,
+    decay: f64,
+    gate: Gate,
+    amp: f64,
+}
+
+impl Hat {
+    fn tick(&mut self) -> f64 {
+        let mut metal = 0.0;
+        for (phase, increment) in self.phases.iter_mut().zip(&self.increments) {
+            metal += if *phase < HALF_TURN { 1.0 } else { -1.0 };
+            *phase = phase.wrapping_add(*increment);
+        }
+        // 隣り合うサンプルの差を取ると低域が消える。
+        let white = self.noise.tick();
+        let hiss = (white - self.previous) * 0.5;
+        self.previous = white;
+        let out = (metal / 6.0 * 0.5 + hiss * 0.5) * self.level * self.gate.tick() * self.amp;
+        self.level *= self.decay;
+        out
+    }
+
+    fn done(&self) -> bool {
+        self.gate.done() || self.level < SILENCE
+    }
+
+    fn tune(&mut self, pitch: u8, tuning: &Tuning) {
+        // ノート 60 の周波数に対する比 (2^((pitch - 60) / 12))。
+        let scale = tuning.increment(pitch) / tuning.increment(60);
+        for (increment, partial) in self.increments.iter_mut().zip(HAT_PARTIALS) {
+            let turns = (partial * scale / tuning.sample_rate).fract();
+            #[expect(
+                clippy::cast_possible_truncation,
+                clippy::cast_sign_loss,
+                reason = "0 以上 1 未満の周回数に 2^64 を掛けた値。2^64 ちょうどに丸まったら、いちばん大きい値に寄せる"
+            )]
+            let fixed = (turns * TURN) as u64;
+            *increment = fixed;
+        }
+    }
+}
+
+/// 発音 1 つ。
+#[derive(Debug, Clone, Copy)]
+pub(super) enum Voice {
+    Saw(Saw),
+    Kick(Kick),
+    Hat(Hat),
+}
+
+/// 1 フレームずつ進む発音。
+trait Ticking {
+    fn tick(&mut self) -> f64;
+    fn done(&self) -> bool;
+}
+
+macro_rules! ticking {
+    ($($name:ident),*) => {$(
+        impl Ticking for $name {
+            fn tick(&mut self) -> f64 {
+                Self::tick(self)
+            }
+            fn done(&self) -> bool {
+                Self::done(self)
+            }
+        }
+    )*};
+}
+
+ticking!(Saw, Kick, Hat);
+
+/// `voice` の次の `out.len()` フレームを `out` に足す。鳴り終わったら、そこでやめる。足したフレーム数を返す。
+fn add(voice: &mut impl Ticking, out: &mut [f64]) -> usize {
+    for (count, sample) in out.iter_mut().enumerate() {
+        if voice.done() {
+            return count;
+        }
+        *sample += voice.tick();
+    }
+    out.len()
+}
+
+/// [`add`] と同じだが、`fade` の倍率を掛ける。消えきったら、そこでやめる。
+fn add_fading(voice: &mut impl Ticking, fade: &mut Fade, out: &mut [f64]) -> usize {
+    for (count, sample) in out.iter_mut().enumerate() {
+        if voice.done() || fade.left == 0 {
+            fade.left = 0;
+            return count;
+        }
+        *sample += voice.tick() * fade.gain;
+        fade.left -= 1;
+        fade.gain -= fade.step;
+    }
+    out.len()
+}
+
+/// 横取りされた発音を、直線で 0 まで消す倍率。
+#[derive(Debug, Clone, Copy)]
+pub(super) struct Fade {
+    gain: f64,
+    step: f64,
+    /// 残りのフレーム数。0 なら、消えきっている。
+    left: u32,
+}
+
+impl Fade {
+    /// 1 から、`frames` フレームかけて 0 へ。
+    pub(super) fn over(frames: u32) -> Self {
+        Self {
+            gain: 1.0,
+            step: 1.0 / f64::from(frames.max(1)),
+            left: frames.max(1),
+        }
+    }
+
+    pub(super) const fn is_over(&self) -> bool {
+        self.left == 0
+    }
+}
+
+impl Voice {
+    /// `note` を `instrument` で鳴らし始める。
+    pub(super) fn start(instrument: Instrument, note: &PlannedNote, tuning: &Tuning) -> Self {
+        let velocity = f64::from(note.velocity) / 127.0;
+        let increment = tuning.increment(note.pitch);
+        match instrument {
+            Instrument::Saw => Self::Saw(Saw {
+                oscillator: Oscillator::new(),
+                increment,
+                gate: Gate::open(tuning.attack_frames),
+                amp: velocity * SAW_AMP,
+            }),
+            Instrument::Kick => Self::Kick(Kick {
+                phase: 0.0,
+                increment,
+                sweep: increment * tuning.kick_sweep,
+                sweep_decay: tuning.kick_sweep_decay,
+                level: 1.0,
+                decay: tuning.kick_amp_decay,
+                gate: Gate::open(0),
+                amp: velocity * KICK_AMP,
+            }),
+            Instrument::Hat => {
+                // 種は、ノートの ID だけで決まる: 同じノートは、どの回でも同じ音で (再生位置によらない)、
+                // ほかのノートを足しても消しても変わらない。
+                let seed = note.id.get().wrapping_mul(SEED_STEP);
+                let mut noise = WhiteNoise::new(seed);
+                let previous = noise.tick();
+                let mut hat = Hat {
+                    phases: [0; 6],
+                    increments: [0; 6],
+                    noise,
+                    previous,
+                    level: 1.0,
+                    decay: tuning.hat_decay(note),
+                    gate: Gate::open(0),
+                    amp: velocity * HAT_AMP,
+                };
+                hat.tune(note.pitch, tuning);
+                Self::Hat(hat)
+            }
+        }
+    }
+
+    /// 鳴っている途中で、ノートの高さや長さ、テンポが変わった。位相と音量は途切れない (進み方だけが変わる)。
+    /// 強さは、発音したときのまま。
+    pub(super) fn retune(&mut self, note: &PlannedNote, tuning: &Tuning) {
+        let increment = tuning.increment(note.pitch);
+        match self {
+            Self::Saw(saw) => saw.increment = increment,
+            Self::Kick(kick) => {
+                if kick.increment > 0.0 {
+                    kick.sweep *= increment / kick.increment;
+                }
+                kick.increment = increment;
+            }
+            Self::Hat(hat) => {
+                hat.tune(note.pitch, tuning);
+                hat.decay = tuning.hat_decay(note);
+            }
+        }
+    }
+
+    /// 鍵を離す。いまの音量から [`RELEASE_SECONDS`] かけて消える。
+    pub(super) fn release(&mut self, tuning: &Tuning) {
+        let gate = match self {
+            Self::Saw(saw) => &mut saw.gate,
+            Self::Kick(kick) => &mut kick.gate,
+            Self::Hat(hat) => &mut hat.gate,
+        };
+        gate.close(tuning.release_frames);
+    }
+
+    /// 鳴り終わったか。
+    pub(super) fn done(&self) -> bool {
+        match self {
+            Self::Saw(saw) => saw.done(),
+            Self::Kick(kick) => kick.done(),
+            Self::Hat(hat) => hat.done(),
+        }
+    }
+
+    /// 次の `out.len()` フレームを `out` に足す。足したフレーム数 (鳴り終わるまで) を返す。
+    pub(super) fn render(&mut self, out: &mut [f64]) -> usize {
+        match self {
+            Self::Saw(saw) => add(saw, out),
+            Self::Kick(kick) => add(kick, out),
+            Self::Hat(hat) => add(hat, out),
+        }
+    }
+
+    /// 次の `out.len()` フレームを、`fade` で消しながら `out` に足す。
+    pub(super) fn render_fading(&mut self, fade: &mut Fade, out: &mut [f64]) -> usize {
+        match self {
+            Self::Saw(saw) => add_fading(saw, fade, out),
+            Self::Kick(kick) => add_fading(kick, fade, out),
+            Self::Hat(hat) => add_fading(hat, fade, out),
+        }
+    }
+}

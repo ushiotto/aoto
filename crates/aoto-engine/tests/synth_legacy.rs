@@ -1,33 +1,33 @@
-//! いまの音源 (`Engine::render` の中の saw / kick / hat) と、状態を持つ移植 (`synth::legacy`) が
+//! #26 より前のエンジンの音源 (saw / kick / hat) と、それを状態を持つ発音に移したもの (`synth::legacy`) が
 //! 同じ音を出すことを確かめる。
 //!
+//! 前のエンジンは、発音からの経過時間の式で 1 サンプルずつ求めていた。その式を、ここに書き写してある ([`stateless`])。
+//! いまのエンジン (`aoto_engine::voices`) は、消音のあとに余韻が付くなど、音が違う (違いは `voices` の先頭のコメント)。
+//! いまのエンジンの音を式と比べるのは `tests/voices.rs`。
+//!
 //! 比べるのはテンポが変わらない再生。発音するフレームとノートの長さは、エンジンと同じ時計
-//! (`aoto_engine::timeline` のイベント) から求めて移植に渡す。ノートはフレームちょうどで始まるので、端数は 0。
+//! (`aoto_engine::timeline` のイベント) から求めて、式と移植の両方に渡す。ノートはフレームちょうどで始まるので、端数は 0。
 //!
 //! - saw と kick は、どのノートでも 1 サンプルずつ一致する ([`TOLERANCE`] 以内)。
 //! - hat も、1 サンプルずつ一致する ([`TOLERANCE`] 以内)。例外は、鳴っている hat の矩形波 (6 本のどれか) の段差が
 //!   フレームの頭ちょうどに来たサンプルだけ ([`on_a_square_edge`]): 発音からの経過が、その矩形波の周期の整数倍か
-//!   半整数倍になるフレーム。エンジンは位相を `経過時間 × 周波数` で求め、移植は 1 フレームずつ足し込むので、
+//!   半整数倍になるフレーム。式は位相を `経過時間 × 周波数` で求め、移植は 1 フレームずつ足し込むので、
 //!   位相がちょうど 0 か 0.5 のところでは、丸めの向きで `位相 < 0.5` の答え (符号) が分かれる。
 //!   ノートがフレームちょうどで始まるので、矩形波の周波数がサンプルレートと整数比になる高さ
 //!   (ノート 60 とそのオクターブ) では、これが周期的に起きる。それ以外のサンプルの違いは、1 つでも落とす。
-//!   エンジンを移植に切り替えると、その高さの hat の音の指紋は、段差ちょうどのサンプルのぶんだけ変わる (#26)。
 //! - hat の音量は、ブロックごとに一致する ([`HAT_LEVEL_DB`] 以内)。
 //!
-//! 落ちたら: `synth::legacy` の定数や式が `lib.rs` とずれている。音を意図して変えたのなら、
-//! 変えたほうに合わせてもう一方も直す。
+//! 落ちたら: `synth::legacy` の定数や式が、前のエンジンの式とずれている。移植のほうを直す。
 
 #![cfg(test)]
 
 use aoto_core::{
-    Bpm, Command, FrameRange, Generation, Instrument, Launch, ParamId, Project, Runtime,
-    SampleFrame, SampleRate, Session,
+    Bpm, Command, FrameRange, Instrument, ParamId, Project, SampleFrame, SampleRate, Session,
 };
 use aoto_engine::synth::legacy::{LegacyHat, LegacyKick, LegacySaw, HAT_PARTIALS, RELEASE_SECONDS};
 use aoto_engine::synth::noise::white;
 use aoto_engine::synth::{EventQueue, NoteKey, NoteOn, SynthEvent, Voice, VoicePool};
 use aoto_engine::timeline::{EventBuffer, EventKind, Playback, Timeline};
-use aoto_engine::Engine;
 
 const SR: u32 = 48_000;
 
@@ -86,15 +86,65 @@ fn project(instrument: Instrument, tempo: f64, length_beats: f64, notes: &[NoteS
     session.project().clone()
 }
 
+/// #26 より前のエンジンの音。発音からの経過時間の式で、1 サンプルずつ求める (状態を持たない)。
+/// ノートの終わりの手前 [`RELEASE_SECONDS`] から音量を絞り、消音のフレームで鳴り終わる。
 fn stateless(project: &Project, frames: usize) -> Vec<f64> {
-    let mut out = vec![0.0f32; frames * 2];
-    let playing = Runtime::launching(project, &[Launch::Scene(1.into())]).expect("launch");
-    Engine::new(SR).render_project(Generation::FIRST, project, &playing, &mut out);
-    out.as_chunks::<2>()
-        .0
-        .iter()
-        .map(|frame| f64::from(frame[0]))
-        .collect()
+    let instrument = project.tracks[0].instrument();
+    let rate = f64::from(SR);
+    let mut out = vec![0.0f64; frames];
+    for (on, event) in note_ons(project, frames) {
+        let SynthEvent::NoteOn { note, .. } = event else {
+            panic!("note_ons は発音だけを返す");
+        };
+        let length = whole((note.gate_seconds.expect("gate") * rate).round()) as u64;
+        let hz = 440.0 * ((note.pitch - 69.0) / 12.0).exp2();
+        for age in 0..length {
+            let Some(x) = out.get_mut(whole((on + age) as f64)) else {
+                break;
+            };
+            let t = age as f64 / rate;
+            let release = ((length - age) as f64 / rate / RELEASE_SECONDS).min(1.0);
+            let wave = match instrument {
+                Instrument::Saw => {
+                    let phase = (t * hz).fract();
+                    let dt = (hz / rate).min(0.5);
+                    let blep = if phase < dt {
+                        let x = phase / dt;
+                        2.0 * x - x * x - 1.0
+                    } else if phase > 1.0 - dt {
+                        let x = (phase - 1.0) / dt;
+                        x * x + 2.0 * x + 1.0
+                    } else {
+                        0.0
+                    };
+                    (2.0 * phase - 1.0 - blep) * (t / 0.002).min(1.0) * 0.2
+                }
+                Instrument::Kick => {
+                    let cycles = hz * (t + 4.0 * 0.025 * (1.0 - (-t / 0.025).exp()));
+                    (std::f64::consts::TAU * cycles).sin() * (-t / 0.18).exp() * 0.8
+                }
+                Instrument::Hat => {
+                    let scale = ((note.pitch - 60.0) / 12.0).exp2();
+                    let metal: f64 = HAT_PARTIALS
+                        .iter()
+                        .map(|partial| {
+                            if (t * partial * scale).fract() < 0.5 {
+                                1.0
+                            } else {
+                                -1.0
+                            }
+                        })
+                        .sum();
+                    let hiss =
+                        (white(age, note.seed) - white(age.wrapping_sub(1), note.seed)) * 0.5;
+                    let decay = (length as f64 / rate / 4.0).clamp(0.005, 0.5);
+                    (metal / 6.0 * 0.5 + hiss * 0.5) * (-t / decay).exp() * 0.3
+                }
+            };
+            *x += release * note.velocity * wave;
+        }
+    }
+    out
 }
 
 /// エンジンと同じ時計 (`aoto_engine::timeline`) で、ノートが鳴り始めるフレームと長さを求める。
@@ -211,7 +261,7 @@ const TEMPOS: [f64; 4] = [174.0, 120.0, 97.3, 999.0];
 const CLIP_BEATS: f64 = 4.0;
 
 /// テンポごとに、24 個のノート (和音、5 ms より短いノート、クリップの終わりで切れるノートを含む) を
-/// 2 周半鳴らして比べる。`check` には (プロジェクト, いまのエンジンの出力, 移植の出力) が渡る。
+/// 2 周半鳴らして比べる。`check` には (プロジェクト, 前のエンジンの式の出力, 移植の出力) が渡る。
 fn for_each_case<V: Voice<Params = ()>>(
     instrument: Instrument,
     on_grid: bool,
@@ -257,7 +307,7 @@ fn saw_matches_the_stateless_engine_sample_by_sample() {
         println!("saw on_grid={on_grid}: max difference {:e}", d.max);
         assert!(
             d.max <= TOLERANCE,
-            "LegacySaw differs from Engine::render by {:e} (on_grid={on_grid})",
+            "LegacySaw differs from the old engine's formula by {:e} (on_grid={on_grid})",
             d.max
         );
     }
@@ -270,7 +320,7 @@ fn kick_matches_the_stateless_engine_sample_by_sample() {
         println!("kick on_grid={on_grid}: max difference {:e}", d.max);
         assert!(
             d.max <= TOLERANCE,
-            "LegacyKick differs from Engine::render by {:e} (on_grid={on_grid})",
+            "LegacyKick differs from the old engine's formula by {:e} (on_grid={on_grid})",
             d.max
         );
     }
@@ -319,10 +369,10 @@ fn hat_matches_the_stateless_engine_except_exactly_on_square_edges() {
                     }
                     assert!(
                         on_a_square_edge(&sounding, frame),
-                        "LegacyHat differs from Engine::render by {diff:e} at frame {frame} \
+                        "LegacyHat differs from the old engine's formula by {diff:e} at frame {frame} \
                          ({} BPM, on_grid={on_grid}), which is not on a square-wave edge of any sounding note. \
                          Only frames where a partial's phase is exactly 0 or 0.5 may differ (the sign tie); \
-                         fix synth::legacy or lib.rs so they agree again instead of widening this test",
+                         fix synth::legacy so they agree again instead of widening this test",
                         project.tempo
                     );
                     edges += 1;
@@ -358,7 +408,7 @@ fn hat_keeps_its_level() {
                 worst = worst.max(db);
                 assert!(
                     db <= HAT_LEVEL_DB,
-                    "LegacyHat block {block} at {tempo} BPM is {db} dB away from Engine::render"
+                    "LegacyHat block {block} at {tempo} BPM is {db} dB away from the old engine's formula"
                 );
             }
         },

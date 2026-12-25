@@ -449,6 +449,16 @@ fn fold(x: f64) -> f64 {
     1.0 - 4.0 * ((x + 1.0).rem_euclid(4.0) / 4.0 - 0.5).abs()
 }
 
+/// 入力が止まったあとの、積分器の値。[`crate::QUIET`] より小さくなったら 0 にする: 余韻が非正規化数 (denormal) のまま
+/// 残り続けない (出力は、その前に 0 になっている)。
+fn settled(x: f64) -> f64 {
+    if x.abs() < crate::QUIET {
+        0.0
+    } else {
+        x
+    }
+}
+
 /// ステートバリアブルフィルター (台形積分)。カットオフやレゾナンスをどう動かしても発散しない。
 #[derive(Debug, Clone, Copy, PartialEq)]
 struct Svf {
@@ -479,11 +489,21 @@ impl Svf {
     }
 
     fn tick(&self, x: f64, ic1: &mut f64, ic2: &mut f64) -> f64 {
+        // 入力が (正の) 0 のあいだだけ、余韻の終わりを見る: 鳴っているあいだは、積分器の計算に何も足さない。
+        let silent = x.to_bits() == 0;
+        if silent && ic1.to_bits() == 0 && ic2.to_bits() == 0 {
+            // 消えきっている。計算しても、積分器も出力も (正の) 0 のまま (係数はどれも正)。
+            return 0.0;
+        }
         let v3 = x - *ic2;
         let v1 = self.a1 * *ic1 + self.a2 * v3;
         let v2 = *ic2 + self.a2 * *ic1 + self.a3 * v3;
         *ic1 = 2.0 * v1 - *ic1;
         *ic2 = 2.0 * v2 - *ic2;
+        if silent {
+            *ic1 = settled(*ic1);
+            *ic2 = settled(*ic2);
+        }
         match self.kind {
             Filter::Off => x,
             Filter::Lowpass => v2,
@@ -766,6 +786,13 @@ mod tests {
                 crate::mix(&wet, &mut chunk);
                 actual.extend(chunk);
             }
+            // 前のエンジンが 32-bit float の非正規化数 (1.2e-38 より小さい値) を出していたところだけは、いまは 0 を出す
+            // (`crate::to_sample`)。違ってよいのは、そこだけ。
+            for sample in &mut expected {
+                if sample.is_subnormal() {
+                    *sample = 0.0;
+                }
+            }
             let bits = |samples: &[f32]| samples.iter().map(|x| x.to_bits()).collect::<Vec<_>>();
             prop_assert_eq!(bits(&actual), bits(&expected), "{:?}", track);
         }
@@ -906,6 +933,58 @@ mod tests {
         });
         chain.settle(&quieter, ramp_frames(48_000), 48_000.0);
         assert!(chain.slots.iter().any(DeviceSlot::ramping));
+    }
+
+    // 入力が止まったフィルターの積分器は、非正規化数 (denormal) を通らずに、ちょうど 0 になる。
+    // 0 になったあとは、0 の入力を何フレーム通しても 0 のまま。
+    #[test]
+    fn a_filter_left_in_silence_comes_to_rest_at_exact_zero() {
+        let track = legacy::Track {
+            gain_db: 0.0,
+            drive_db: 0.0,
+            distortion: Distortion::Fold,
+            crush_bits: 0,
+            crush_rate_hz: 0.0,
+            filter: Filter::Bandpass,
+            cutoff_hz: 2_000.0,
+            resonance: 1.0,
+        };
+        let effects = chain_of(&track);
+        let mut chain = Chain::FREE;
+        chain.settle(&effects, ramp_frames(48_000), 48_000.0);
+        let state = |chain: &Chain| -> Vec<f64> {
+            chain
+                .slots
+                .iter()
+                .filter_map(|slot| match slot.unit {
+                    super::Unit::Filter { ic1, ic2, .. } => Some([ic1, ic2]),
+                    _ => None,
+                })
+                .flatten()
+                .collect()
+        };
+        let mut ring = vec![0.0; 480];
+        ring[0] = 1.0;
+        chain.process(&effects, 48_000.0, &mut ring);
+        assert!(
+            state(&chain).iter().all(|x| x.abs() > 1e-6),
+            "鳴っていません"
+        );
+        // -1200 dB まで減るのに、Q = 25・2 kHz では 0.6 秒ほど。
+        let mut least = f64::INFINITY;
+        for _ in 0..200 {
+            let mut silence = vec![0.0; 480];
+            chain.process(&effects, 48_000.0, &mut silence);
+            for x in state(&chain) {
+                assert!(x == 0.0 || x.is_normal(), "非正規化数です: {x:e}");
+                if x != 0.0 {
+                    least = least.min(x.abs());
+                }
+            }
+        }
+        assert_eq!(state(&chain), [0.0, 0.0]);
+        assert!(least < 1e-50, "0 にしたのが早すぎます ({least:e})");
+        assert!(least >= crate::QUIET);
     }
 
     // 置き場は、1 トラックのエフェクトの上限 (`aoto_core::MAX_EFFECTS_PER_TRACK`) と同じ数。上限いっぱいのエフェクトが、すべて効く。
