@@ -56,7 +56,7 @@ export function Workspace({ view, session }: Props) {
 
       <StatusBar
         status={session}
-        audio={session.audio.status}
+        audio={session.audio}
         preferences={session.preferences}
         showPreferences={audio.show}
       />

@@ -1,7 +1,7 @@
 // 音声の設定の欄と、下の帯の音声の状態。Tauri との境界 (src/api.ts) だけを差し替え、送られる依頼と、出る行を確かめる。
 import { screen, within } from "@testing-library/react";
 import { beforeEach, expect, test, vi } from "vitest";
-import { answering, audioBecomes, audioReads, renderApp, requests, serve, tellAudio } from "./appHarness";
+import { answering, audioBecomes, audioReads, listingFails, renderApp, requests, serve, tellAudio } from "./appHarness";
 import { audioDevice, audioLost, audioReport, audioStatus, view } from "./fixtures";
 
 vi.mock(import("../api"));
@@ -32,8 +32,8 @@ test("the status bar shows the audio state, and the panel is closed until asked 
 test("the panel shows the settings from the device list and each choice sends one audio-set", async () => {
   const { user, panel } = await openPreferences();
   expect(indicator().getAttribute("aria-expanded")).toBe("true");
-  // 開くたびに、一覧を読み直す (起動時と合わせて 2 回)。
-  expect(audioReads()).toBe(2);
+  // 一覧を読むのは、開いたとき (起動したときに読むのは、状態だけ)。
+  expect(audioReads()).toBe(1);
   const device = panel.getByRole("combobox", { name: "出力デバイス" });
   expect(
     within(device)
@@ -190,4 +190,21 @@ test("audio settings stay when the document is replaced, and never ride on a pro
   expect(requests().at(-1)).toEqual({ op: "audio_restart" });
   expect(panel).toBeDefined();
   expect(view().audio).toBeUndefined();
+});
+
+// レビュー (#90): 最初の一覧を読めないと、黙ったまま、状態が「読み込み中」のままだった。
+test("a device list that cannot be read is said so, and the status still shows", async () => {
+  listingFails({ kind: "audio", message: "cannot list the output devices: busy" });
+  const { user, panel } = await openPreferences();
+  expect(await panel.findByText("デバイスの一覧を読めません: cannot list the output devices: busy")).toBeDefined();
+  // 状態は、別に読んである。
+  expect(panel.getByRole("status").textContent).toContain("動作中 · Speakers · 48000 Hz");
+  expect(indicator().textContent).toBe("audio 48k");
+  // 開き直して読めたら、消える。
+  listingFails(null);
+  await user.click(panel.getByRole("button", { name: "音声の設定を閉じる" }));
+  await user.click(indicator());
+  const again = within(screen.getByRole("region", { name: "音声の設定" }));
+  expect(await again.findByRole("option", { name: "Interface" })).toBeDefined();
+  expect(again.queryByText(/デバイスの一覧を読めません/u)).toBeNull();
 });

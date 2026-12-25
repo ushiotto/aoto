@@ -45,17 +45,15 @@ interface Chain {
   base: View;
 }
 
-/** 文書についての依頼。つながりに入り、答えが、つながりの次の前提になる。 */
-interface Linked {
-  seen: View;
-  build: (base: View) => Request | null;
-  chain: Chain;
-}
-
-/** 列で待つ依頼。`linked` が null なら、文書の外の依頼 ({@link Outbox.aside})。 */
+/**
+ * 列で待つ依頼。`chain` が null なら、文書の外の依頼 ({@link Outbox.aside}): どのつながりにも入らない。
+ */
 interface Entry {
-  linked: Linked | null;
-  request: Request | null;
+  chain: Chain | null;
+  /** 押したときに見ていた文書 (文書の外の依頼には、無い)。 */
+  document: View["document"] | null;
+  /** 送る直前に、送る依頼を作る。送るものが無ければ null。 */
+  next: () => Request | null;
   settle: (delivery: Delivery) => void;
 }
 
@@ -114,8 +112,7 @@ export function createOutbox(courier: Courier): Outbox {
   const dropAfter = (own: Chain | null, outcome: Outcome): number => {
     if (!outcome.ok) return reloadsAfter(outcome.refusal) ? drop(queue.splice(0)) : 0;
     if (own === null) return 0;
-    const replaced = ({ linked }: Entry) =>
-      linked !== null && linked.chain === own && linked.seen.document !== outcome.view.document;
+    const replaced = (entry: Entry) => entry.chain === own && entry.document !== outcome.view.document;
     const dropped = drop(queue.filter((entry) => replaced(entry)));
     queue.splice(0, queue.length, ...queue.filter((entry) => !replaced(entry)));
     return dropped;
@@ -125,8 +122,8 @@ export function createOutbox(courier: Courier): Outbox {
     if (running) return;
     running = true;
     for (let entry = queue.shift(); entry !== undefined; entry = queue.shift()) {
-      const own = entry.linked?.chain ?? null;
-      const request = entry.linked === null ? entry.request : entry.linked.build(entry.linked.chain.base);
+      const own = entry.chain;
+      const request = entry.next();
       if (request === null) {
         entry.settle({ sent: false });
         continue;
@@ -146,13 +143,13 @@ export function createOutbox(courier: Courier): Outbox {
       const own = continued ?? { base: seen };
       chain = own;
       return new Promise((resolve) => {
-        queue.push({ linked: { seen, build, chain: own }, request: null, settle: resolve });
+        queue.push({ chain: own, document: seen.document, next: () => build(own.base), settle: resolve });
         void pump();
       });
     },
     aside(request) {
       return new Promise((resolve) => {
-        queue.push({ linked: null, request, settle: resolve });
+        queue.push({ chain: null, document: null, next: () => request, settle: resolve });
         void pump();
       });
     },

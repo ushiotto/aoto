@@ -8,6 +8,7 @@ import {
   followsDefault,
   isSilent,
   lastEventText,
+  listErrorText,
   rateChange,
   rateOptions,
   stateText,
@@ -64,7 +65,8 @@ export function Preferences({ audio, setAudio, restartAudio, close }: Props) {
   const chosen = chosenValues(audio);
   const follows = status !== null && followsDefault(status);
   const last = lastEventText(status);
-  const state = stateText(status);
+  const state = stateText(status, audio.statusError);
+  const unlisted = listErrorText(audio);
   return (
     <section className="prefs" aria-label="音声の設定">
       <div className="prefs-row">
@@ -116,6 +118,11 @@ export function Preferences({ audio, setAudio, restartAudio, close }: Props) {
           {state}
         </span>
         <span className="dim">xruns {status?.xruns ?? 0}</span>
+        {unlisted !== null && (
+          <span className="error fit" title={unlisted}>
+            {unlisted}
+          </span>
+        )}
         {last !== null && (
           <span className="dim fit" title={last}>
             {last}
