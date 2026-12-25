@@ -69,6 +69,23 @@ fn the_history_of_routing_survives_a_save() {
 }
 
 /// 輪、いない宛先、種類の違う宛先、並びの乱れ、範囲の外の量、クリップや音源を持つリターンは、開かない。
+/// 版 10 と書いてあるのに版 11 の項目を持つファイルは、開くときに断る (黙って書き換えない)。
+#[test]
+fn a_version_10_file_with_routing_in_it_is_not_opened() {
+    let plain: Value = serde_json::from_str(&fixture("v10-mixer.aoto")).expect("json");
+    assert!(decode(&plain.to_string()).is_ok());
+    for (field, value) in [
+        ("role", json!("group")),
+        ("output", json!(null)),
+        ("sends", json!([])),
+    ] {
+        let mut file = plain.clone();
+        file["payload"]["project"]["tracks"][0][field] = value;
+        let error = decode(&file.to_string()).expect_err(field).to_string();
+        assert!(error.contains(field), "{field}: {error}");
+    }
+}
+
 #[test]
 fn a_file_that_breaks_the_routing_rules_is_refused() {
     let file: Value = serde_json::from_str(&fixture("v11-routing.aoto")).expect("json");
