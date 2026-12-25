@@ -8,17 +8,19 @@ import {
   lastEventSerial,
   listingOf,
   newsSince,
+  seeStatus,
+  type AudioChoice,
   type AudioSeen,
 } from "../logic/audio";
 import type { Delivery } from "../logic/outbox";
 import { refusalText } from "../logic/refusal";
 import type { AudioNotice } from "../logic/session";
-import type { AudioChange, AudioStatus, Request } from "../types";
+import type { AudioStatus, Request, View } from "../types";
 import { useAudioSync } from "./useAudioSync";
 
 export interface Audio {
-  /** 音声の設定を変える。CLI の `aoto --live audio-set …` と同じ操作。 */
-  set: (change: AudioChange | null) => void;
+  /** 音声の設定を変える。CLI の `aoto --live audio-set …` と同じ操作。変更は、送る直前の設定から作る。 */
+  set: (choice: AudioChoice) => void;
   /** 音声の流れを開き直す。CLI の `aoto --live audio-restart` と同じ操作。 */
   restart: () => void;
   /** 音声の設定の欄を開く・閉じる。開くときに、デバイスの一覧を読む。 */
@@ -27,8 +29,8 @@ export interface Audio {
 
 /** 画面全体の状態 (src/hooks/useSession.ts) とのつなぎ。 */
 interface Wiring {
-  /** 設定の依頼を、ほかの依頼と同じ列で送る。 */
-  send: (request: Request) => Promise<Delivery>;
+  /** 設定の依頼を、ほかの依頼と同じ列で送る。依頼は、送る直前に、前の設定の依頼の答えを受け取って作る。 */
+  send: (build: (answered: View | null) => Request | null) => Promise<Delivery>;
   /** 音声について起きたことを、画面の状態に伝える。 */
   notice: (event: AudioNotice) => void;
   /** 設定の欄を開いているか。 */
@@ -80,21 +82,25 @@ export function useAudio({ send, notice, preferences, audio }: Wiring): Audio {
     else if (outcome.view.audio !== undefined) notice({ kind: "heard", report: outcome.view.audio });
   }, [notice]);
 
+  // 最後に届いた知らせの状態。列で待っている設定の依頼は、押したあとに届いた知らせも踏まえて作る。
+  const told = useRef<AudioStatus | null>(null);
+
   useAudioSync({
     // 起動したときに読むのは、状態だけ (下の帯に出す)。一覧は、欄を開いたときに読む。
     load: () => {
       void hear();
     },
     onChanged: (status) => {
+      told.current = status;
       notice({ kind: "audio", status });
       relist(status);
     },
   });
 
   const request = useCallback(
-    (asked: Request) => {
+    (build: (answered: View | null) => Request | null) => {
       const perform = async () => {
-        const delivery = await send(asked);
+        const delivery = await send(build);
         if (!delivery.sent) return;
         // 断られたのは、見ていた一覧が古かったから (デバイスが抜かれた、など)。読み直す。
         // 通ったら、答えが運んできた出来事 (設定を変えた、開き直した) で読み直す。
@@ -107,14 +113,22 @@ export function useAudio({ send, notice, preferences, audio }: Wiring): Audio {
   );
 
   const set = useCallback(
-    (change: AudioChange | null) => {
-      if (change !== null) request(audioSet(change));
+    (choice: AudioChoice) => {
+      request((answered) => {
+        // 押したときの設定・前の依頼の答え・知らせのうち、いちばん新しいもの (番号で決まる) から作る。
+        const newest = [answered?.audio?.status, told.current].reduce<AudioSeen>(
+          (seen, status) => (status ? seeStatus(seen, status) : seen),
+          audio,
+        );
+        const change = choice(newest);
+        return change === null ? null : audioSet(change);
+      });
     },
-    [request],
+    [request, audio],
   );
 
   const restart = useCallback(() => {
-    request(AUDIO_RESTART);
+    request(() => AUDIO_RESTART);
   }, [request]);
 
   const show = useCallback(

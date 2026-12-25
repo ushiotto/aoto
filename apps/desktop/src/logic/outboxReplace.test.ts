@@ -46,7 +46,7 @@ test("a value never replaces one from before a save, a stop, an undo or any othe
   void turn(123);
   void outbox.send(at(1), (base) => dispatchRequest({ type: "transport_stop" }, believedOf(base)));
   void turn(124);
-  void outbox.aside({ op: "audio_restart" });
+  void outbox.aside(() => ({ op: "audio_restart" }));
   void turn(125);
   void turn(126);
   void outbox.send(at(1), (base) => dispatchRequest({ type: "undo" }, believedOf(base)));

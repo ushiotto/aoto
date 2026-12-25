@@ -179,6 +179,7 @@ export const stream = (sample_rate = 48_000): AudioStream => ({
   follows_default: true,
   sample_rate,
   channels: 2,
+  pair: "1/2",
   buffer_frames: 512,
 });
 
@@ -187,7 +188,7 @@ export function audioStatus(overrides: Partial<Running> = {}): AudioStatus {
   return {
     serial: 1,
     state: "running",
-    settings: { device: "default", sample_rate: "default", buffer: "default" },
+    settings: { device: "default", sample_rate: "default", buffer: "default", pair: "1/2" },
     stream: stream(),
     xruns: 0,
     retry: null,
@@ -203,7 +204,7 @@ export function audioLost(serial = 2): AudioStatus {
     serial,
     state: "failed",
     reason: "device_lost",
-    settings: { device: { id: "mock:b" }, sample_rate: "default", buffer: "default" },
+    settings: { device: { id: "mock:b" }, sample_rate: "default", buffer: "default", pair: "1/2" },
     stream: null,
     xruns: 3,
     retry: { attempt: 2, attempts: 6 },

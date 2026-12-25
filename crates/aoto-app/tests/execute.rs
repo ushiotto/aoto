@@ -280,7 +280,7 @@ fn app() -> (App, Receiver<Document>) {
 }
 
 /// 音声デバイスを持つ側の代わり。設定を覚えるだけで、デバイスは開かない。
-/// 知っているデバイスは [`AUDIO_DEVICES`] の前の 2 つ、レートは 44.1 / 48 / 96 kHz、バッファは 64〜2048 フレーム。
+/// 知っているデバイスは [`AUDIO_DEVICES`] の前の 2 つ、レートは 44.1 / 48 / 96 kHz、バッファは 64〜2048 フレーム、出力は 4 チャンネル。
 struct FakeAudio {
     published: std::sync::mpsc::Sender<Document>,
     settings: AudioSettings,
@@ -346,6 +346,9 @@ impl FakeAudio {
                         return refuse(AudioRefusalReason::UnsupportedBuffer);
                     }
                     BufferChoice::Default | BufferChoice::Frames(_) => {}
+                }
+                if !wanted.pair.is_on(4) {
+                    return refuse(AudioRefusalReason::UnsupportedPair);
                 }
                 *settings = wanted;
                 let _ = self.reopened.send(document.clone());

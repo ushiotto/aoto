@@ -111,7 +111,8 @@ async function otherRows(page: Page): Promise<(Control & Gesture)[]> {
 
 /** 1 つの状態で、すべての部品を操作して回る。 */
 async function survey(page: Page, state: Script): Promise<{ regions: Region[]; rows: Row[] }> {
-  await open(page, state, { lenient: true });
+  // 出力チャンネルの組も選べるよう、8 チャンネルのデバイスで調べる (2 チャンネルでは、選ぶ欄が無効)。
+  await open(page, state, { lenient: true, audio: "pairs" });
   const rows: Row[] = [];
   /**
    * 操作の前に、ショートカットの一覧を閉じ、ピアノロールと音声の設定の欄を開いた状態へ戻す (空のスロットを押すとピアノロールが、

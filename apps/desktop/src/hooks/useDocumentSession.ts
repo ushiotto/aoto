@@ -28,7 +28,7 @@ export interface DocumentSession extends SessionState, FileActions, Edits {
    * プロジェクトの外の依頼 (音声の設定) を、ほかの依頼と同じ列で送り、結果を下の帯に出す。前提 (文書と revision) は
    * 付けない。まだ何も表示していなければ、送らない。
    */
-  send: (request: Request) => Promise<Delivery>;
+  send: (build: (answered: View | null) => Request | null) => Promise<Delivery>;
   /** 音声について起きたこと (アプリからの知らせ、読んだ報告、欄の開け閉め) を、画面の状態に伝える。 */
   notice: (event: AudioNotice) => void;
 }
@@ -143,9 +143,9 @@ export function useDocumentSession(): DocumentSession {
   }, []);
 
   const send = useCallback(
-    async (request: Request): Promise<Delivery> => {
+    async (build: (answered: View | null) => Request | null): Promise<Delivery> => {
       if (view === null) return { sent: false };
-      const delivery = await outbox.aside(request);
+      const delivery = await outbox.aside(build);
       show(delivery);
       return delivery;
     },

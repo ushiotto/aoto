@@ -3,4 +3,4 @@
 /**
  * 起きたことの種類。
  */
-export type AudioEventKind = "started" | "reconfigured" | "restarted" | "device_lost" | "default_changed" | "rate_changed" | "recovered" | "setting_unavailable" | "open_failed" | "reverted" | "permission_denied" | "gave_up" | "preferences_reset" | "preferences_not_saved";
+export type AudioEventKind = "started" | "reconfigured" | "restarted" | "device_lost" | "default_changed" | "rate_changed" | "channels_changed" | "recovered" | "setting_unavailable" | "open_failed" | "reverted" | "permission_denied" | "gave_up" | "preferences_reset" | "preferences_not_saved";
