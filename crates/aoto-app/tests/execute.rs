@@ -420,6 +420,8 @@ fn locked_by(request: &Request, before: &Document) -> Option<PathBuf> {
         | Request::AssetUnused
         | Request::AssetImport { .. }
         | Request::AssetLocate { .. }
+        | Request::AssetRestore { .. }
+        | Request::AssetCollect { .. }
         | Request::Dispatch { .. }
         | Request::Batch { .. }
         | Request::New { .. }
@@ -488,6 +490,8 @@ fn expected_of(request: &Request) -> Expected {
         | Request::AssetImport { expected, .. }
         | Request::AssetLocate { expected, .. }
         | Request::AssetPurge { expected }
+        | Request::AssetRestore { expected, .. }
+        | Request::AssetCollect { expected, .. }
         | Request::RecoveryDiscard { expected, .. }
         | Request::Quit { expected, .. } => *expected,
     }
@@ -514,6 +518,8 @@ fn expecting(request: &Request, expected: Expected) -> Request {
         | Request::AssetImport { expected: slot, .. }
         | Request::AssetLocate { expected: slot, .. }
         | Request::AssetPurge { expected: slot }
+        | Request::AssetRestore { expected: slot, .. }
+        | Request::AssetCollect { expected: slot, .. }
         | Request::RecoveryDiscard { expected: slot, .. }
         | Request::Quit { expected: slot, .. } => *slot = expected,
     }
@@ -1467,8 +1473,8 @@ proptest! {
             };
             // 音声の依頼への答えは、その依頼の答えにだけ付く (表示には入らない)。
             let audio = view.audio.clone();
-            let unused = view.unused.clone();
-            let view = aoto_ipc::View { audio: None, unused: None, ..view };
+            let report = view.asset_report.clone();
+            let view = aoto_ipc::View { audio: None, asset_report: None, left_behind: None, ..view };
             prop_assert_eq!(&view, &app.view());
             // 通し番号は、読むだけでない依頼が通るたびに 1 増える。読むだけなら、表示は何も変わらない。
             if request.class() == RequestClass::Read {
@@ -1495,6 +1501,8 @@ proptest! {
                 | Request::AssetVerify
                 | Request::AssetUnused
                 | Request::AssetPurge { .. }
+                | Request::AssetRestore { .. }
+                | Request::AssetCollect { .. }
                 | Request::Save { .. }
                 | Request::RecoveryDiscard { .. }
                 | Request::Quit { .. }
@@ -1530,8 +1538,13 @@ proptest! {
                 prop_assert_eq!(&reopened, &[], "{:?}", request);
             }
             prop_assert_eq!(
-                unused.is_some(),
-                matches!(request, Request::AssetUnused | Request::AssetPurge { .. })
+                report.is_some(),
+                matches!(
+                    request,
+                    Request::AssetUnused
+                        | Request::AssetPurge { .. }
+                        | Request::AssetRestore { .. }
+                )
             );
             match &request {
                 Request::Show | Request::AssetVerify | Request::AssetUnused => {
@@ -1539,7 +1552,9 @@ proptest! {
                     prop_assert_eq!(workspace.files(), files);
                 }
                 // 使われていない音声ファイルは、ここにはない (あるときのことは `tests/assets.rs`)。
-                Request::AssetPurge { .. } => {
+                Request::AssetPurge { .. }
+                | Request::AssetRestore { .. }
+                | Request::AssetCollect { .. } => {
                     prop_assert_eq!(&document, &before);
                     let now = workspace.files_but_a_new_lock(&files, document.path());
                     prop_assert_eq!(now, files);
@@ -1760,6 +1775,10 @@ proptest! {
             let session = aoto_file::load_or_default(&path).ok().filter(|_| on_file);
             let readable = session.is_some();
             let expected = session.and_then(|session| {
+                // 足りない音声ファイルを写すのは、フォルダのある文書だけ。通っても、プロジェクトは変わらない。
+                if matches!(request, Request::AssetCollect { .. }) {
+                    return Some(session);
+                }
                 let mut app = App::new(session, |_| {});
                 let request = aim(&request, app.document().id());
                 app.execute(&request).ok().map(|_| app.document().session().clone())
@@ -1874,10 +1893,15 @@ impl Workspace {
                 replace: *replace,
                 expected: *expected,
             },
+            Request::AssetCollect { folder, expected } => Request::AssetCollect {
+                folder: real(folder),
+                expected: *expected,
+            },
             Request::Show
             | Request::AssetVerify
             | Request::AssetUnused
             | Request::AssetPurge { .. }
+            | Request::AssetRestore { .. }
             | Request::Dispatch { .. }
             | Request::Batch { .. }
             | Request::New { .. }

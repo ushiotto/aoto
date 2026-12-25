@@ -187,11 +187,28 @@ pub enum Request {
     /// アセットの中身をすべて読んで、指紋を確かめる。何も変えない。結果は、この答えの [`View::assets`]
     /// (ほかの依頼の答えは、あるかと長さだけを見る)。
     AssetVerify,
-    /// どこからも使われていない音声ファイルを並べる ([`View::unused`])。何も変えない。
+    /// どこからも使われていない音声ファイルを、中身まで読んで確かめて並べる ([`View::asset_report`])。何も変えない。
     /// 使われているのは、いまの文書と履歴、保存してあるファイルと履歴、前の起動が残した作業のどれかが指すもの。
     AssetUnused,
-    /// `asset_unused` が並べるファイルを消す。返すのは、消したもの。Undo では戻らない。
+    /// `asset_unused` が並べるファイルを、消さずに隔離する (アセットのフォルダの中の `quarantine-<日付>`)。`asset_restore` で戻せる。
+    /// 隔離して 30 日たったものは、どこからも使われていないと確かめ直してから消す。
+    /// 何が使われているかを言い切れなければ (ほかの aoto が開いている、読めない記録がある、など)、何も変えずに断る。
     AssetPurge {
+        #[serde(flatten)]
+        expected: Expected,
+    },
+    /// 隔離したファイルを、もとの場所に戻す。`folder` があれば、その隔離のフォルダのものだけ。
+    AssetRestore {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(feature = "ts", ts(optional))]
+        folder: Option<String>,
+        #[serde(flatten)]
+        expected: Expected,
+    },
+    /// プロジェクトが使う音声ファイルのうち、足りないものを、見つかったアセットのフォルダ `folder` から写す。
+    /// 中身が同じものだけを写し、参照は変わらない (プロジェクトファイルの名前だけを変えた・写したときに、前のフォルダを指す)。
+    AssetCollect {
+        folder: PathBuf,
         #[serde(flatten)]
         expected: Expected,
     },
@@ -328,15 +345,17 @@ impl Request {
             Self::Dispatch { command, .. } => RequestClass::Command(command.class()),
             // バッチに入るのは編集だけ (ほかのコマンドが入っていれば、実行のときに断られる)。
             // 取り込みと、戻す・替えるは、ファイルを写してから参照を変える編集。
-            Self::Batch { .. } | Self::AssetImport { .. } | Self::AssetLocate { .. } => {
-                RequestClass::Command(CommandClass::Edit)
-            }
+            Self::Batch { .. }
+            | Self::AssetImport { .. }
+            | Self::AssetLocate { .. }
+            | Self::AssetCollect { .. } => RequestClass::Command(CommandClass::Edit),
             Self::New { .. }
             | Self::Open { .. }
             | Self::Save { .. }
             | Self::Recover { .. }
             | Self::RecoveryDiscard { .. }
             | Self::AssetPurge { .. }
+            | Self::AssetRestore { .. }
             | Self::Quit { .. } => RequestClass::Document,
         }
     }
@@ -476,12 +495,30 @@ pub struct Answer {
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub struct AssetAnswer {
     /// 使っている音声ファイルの状態。`project` の `assets` と同じ順: `state` が `ok` / `missing` / `changed` / `unreadable`。
-    /// 見ているのは、あるかと長さまで (中身まで確かめるのは `asset-verify`)。なければ、項目ごと出ない。
+    /// どこまで見て言っているかが `checked`: あるかと長さだけなら `length`、中身まで読んだなら `content` (`asset-verify`)。
+    /// なければ、項目ごと出ない。
     #[serde(default, rename = "asset_files", skip_serializing_if = "Vec::is_empty")]
     pub assets: Vec<AssetState>,
-    /// `asset-unused` が並べた、または `asset-purge` が消した音声ファイル。ほかの依頼への答えにはない。
+    /// 足りないファイルがあるとき: 探したフォルダと、戻し方。
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub unused: Option<Vec<UnusedAsset>>,
+    pub asset_help: Option<String>,
+    /// この依頼 (保存・取り戻す・集める) が、行き先に写せなかった音声ファイル。もとのフォルダに、そのまま残っている。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub left_behind: Option<LeftBehind>,
+    /// `asset-unused` / `asset-purge` / `asset-restore` の結果。ほかの依頼への答えにはない。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub asset_report: Option<Box<AssetReport>>,
+}
+
+impl From<&View> for AssetAnswer {
+    fn from(view: &View) -> Self {
+        Self {
+            assets: view.assets.clone(),
+            asset_help: view.asset_help.clone(),
+            left_behind: view.left_behind.clone(),
+            asset_report: view.asset_report.clone(),
+        }
+    }
 }
 
 /// CLI が `show` とコマンドの結果として書き出すもの。プロジェクトと revision、再生の状態に、文書の名前が並ぶ。
@@ -1176,10 +1213,18 @@ pub struct View {
     #[serde(default, rename = "asset_files", skip_serializing_if = "Vec::is_empty")]
     #[cfg_attr(feature = "ts", ts(as = "Option<Vec<AssetState>>", optional))]
     pub assets: Vec<AssetState>,
-    /// `asset_unused` が並べた、または `asset_purge` が消した音声ファイル。ほかの依頼への答えには無い。
+    /// 足りない音声ファイルがあるとき: 探したフォルダと、戻し方。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
-    pub unused: Option<Vec<UnusedAsset>>,
+    pub asset_help: Option<String>,
+    /// この依頼が、行き先に写せなかった音声ファイル。もとのフォルダに、そのまま残っている。ほかの答えには無い。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub left_behind: Option<LeftBehind>,
+    /// `asset_unused` / `asset_purge` / `asset_restore` の結果。ほかの依頼への答えには無い。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub asset_report: Option<Box<AssetReport>>,
 }
 
 /// アセット 1 つの、ディスクでの状態。
@@ -1190,6 +1235,19 @@ pub struct AssetState {
     /// アセットのフォルダ (`<プロジェクトのファイル名>.assets`) の中での名前。
     pub file: String,
     pub state: AssetStatus,
+    /// `state` を、どこまで見て言っているか。
+    pub checked: AssetDepth,
+}
+
+/// 音声ファイルを、どこまで確かめたか。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
+#[serde(rename_all = "snake_case")]
+pub enum AssetDepth {
+    /// あるかと、長さだけ。長さを変えずに書き換えられたことは分からない。
+    Length,
+    /// 中身をすべて読んだ。
+    Content,
 }
 
 /// アセットのファイルが、使える状態か。
@@ -1206,13 +1264,66 @@ pub enum AssetStatus {
     Unreadable,
 }
 
-/// どこからも使われていない音声ファイル。
+/// 音声ファイル 1 つの、名前と長さ。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
-pub struct UnusedAsset {
+pub struct AssetFile {
     pub file: String,
     #[cfg_attr(feature = "ts", ts(type = "number"))]
     pub bytes: u64,
+}
+
+/// 触らずに残したファイルと、その理由。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
+pub struct LeftAsset {
+    pub file: String,
+    pub reason: String,
+}
+
+/// 行き先に写せなかった音声ファイル。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
+pub struct LeftBehind {
+    /// もとのフォルダ。
+    pub from: String,
+    pub files: Vec<LeftAsset>,
+}
+
+/// 使われていない音声ファイルについて、分かったことと、したこと。
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
+pub struct AssetReport {
+    /// どこからも使われていないファイル (中身まで読んで、名前と合うもの)。`asset_purge` なら、隔離に移したもの。
+    pub unused: Vec<AssetFile>,
+    /// `asset_purge` が移した先の、隔離のフォルダの名前 (`asset_restore` に渡せる)。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub moved_to: Option<String>,
+    /// `asset_restore` が、もとの場所に戻したもの。
+    pub restored: Vec<AssetFile>,
+    /// 隔離の期限 (30 日) が来ていたので、`asset_purge` が消したもの。これだけは、戻せない。
+    pub removed: Vec<AssetFile>,
+    /// aoto のアセットだと確かめられないので、触らなかったもの。
+    pub left: Vec<LeftAsset>,
+    /// いま隔離にあるもの。
+    pub quarantine: Vec<QuarantinedAssets>,
+}
+
+/// 隔離のフォルダ 1 つ。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
+pub struct QuarantinedAssets {
+    /// アセットのフォルダの中での名前。
+    pub folder: String,
+    /// 隔離した時刻 (UTC) と、理由。
+    pub at: String,
+    pub why: String,
+    pub files: Vec<AssetFile>,
+    /// 書き付けを読めない理由。読めないものは、期限が来ても消さない。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub problem: Option<String>,
 }
 
 /// 保存していない編集が、アプリが落ちても取り戻せるように書き留められているか。

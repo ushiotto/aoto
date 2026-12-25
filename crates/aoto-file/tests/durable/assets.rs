@@ -10,9 +10,10 @@ use std::path::{Path, PathBuf};
 
 use aoto_core::{asset_file_name, AssetSource, Command, Session, MAX_ASSET_BYTES};
 use aoto_file::assets::{self, Located};
+use aoto_file::removal::Permit;
 use aoto_file::{
-    AssetCheck, AssetError, AssetFolder, Belief, Depth, Dir, Disk, FileError, Files, Identify,
-    Identity, Replace, LOCK_WAIT,
+    AssetCheck, AssetError, AssetFolder, Belief, Depth, Dir, Disk, FileError, Files, Held,
+    Identify, Identity, References, Replace, LOCK_WAIT,
 };
 use proptest::prelude::*;
 
@@ -63,7 +64,7 @@ impl Studio {
     }
 
     fn import(&self, files: &impl Files, path: &Path) -> Result<AssetSource, FileError> {
-        assets::import(files, LOCK_WAIT, &self.assets(), path)
+        assets::import(files, LOCK_WAIT, &self.assets(), &mut Held::default(), path)
     }
 
     /// 中身の名前のファイルは、どれも名前どおりの中身。返すのは、その数。
@@ -228,6 +229,7 @@ fn a_save_elsewhere_brings_the_assets_before_the_project_file_changes() {
                 &session,
                 Belief::Unchecked,
                 &from,
+                &mut Vec::new(),
             )
         };
         let saved = save(&files);
@@ -288,6 +290,7 @@ fn a_save_elsewhere_never_replaces_a_different_file_and_leaves_missing_ones_behi
         .join(asset_file_name(&kick.content));
     std::fs::create_dir(theirs.parent().expect("parent")).expect("dir");
     std::fs::write(&theirs, "someone's").expect("theirs");
+    let left = std::cell::RefCell::new(Vec::new());
     let save = |belief| {
         aoto_file::save_bringing(
             &Disk,
@@ -296,6 +299,7 @@ fn a_save_elsewhere_never_replaces_a_different_file_and_leaves_missing_ones_behi
             &session,
             belief,
             &studio.assets(),
+            &mut left.borrow_mut(),
         )
     };
     // プロジェクトファイルを置き換えてよいと言われていても、アセットは置き換えない。
@@ -415,8 +419,12 @@ impl<F: Fn()> Files for Meddling<F> {
     fn sync_dir(&self, dir: &Dir) -> std::io::Result<()> {
         Disk.sync_dir(dir)
     }
-    fn remove(&self, dir: &Dir, name: &OsStr) -> std::io::Result<()> {
-        Disk.remove(dir, name)
+    fn relocate(&self, from: &Dir, name: &OsStr, to: &Dir, new: &OsStr) -> std::io::Result<()> {
+        Disk.relocate(from, name, to, new)
+    }
+
+    fn unlink(&self, dir: &Dir, name: &OsStr, permit: Permit) -> std::io::Result<()> {
+        Disk.unlink(dir, name, permit)
     }
 }
 
@@ -461,7 +469,7 @@ fn links_never_lead_an_asset_out_of_its_folder() {
     let content = Identity::of(&bytes);
     let states = studio.assets().check([&content], Depth::Quick);
     assert_eq!(states, [AssetCheck::Unreadable]);
-    assets::purge(&Disk, LOCK_WAIT, &studio.assets(), &BTreeSet::new()).expect_err("purge");
+    purge(&studio, BTreeSet::new()).expect_err("purge");
     assert_eq!(files_in(&elsewhere).len(), 0);
     // 中身の名前がリンク。指す先の中身が合っていても、アセットではない。
     std::fs::remove_file(studio.dir()).expect("unlink");
@@ -476,8 +484,8 @@ fn links_never_lead_an_asset_out_of_its_folder() {
     }
     let error = studio.import(&Disk, &kick).expect_err("a linked name");
     assert!(matches!(error, FileError::Foreign { .. }), "{error}");
-    let removed = assets::purge(&Disk, LOCK_WAIT, &studio.assets(), &BTreeSet::new());
-    assert_eq!(removed.expect("purge"), []);
+    let done = purge(&studio, BTreeSet::new()).expect("purge");
+    assert_eq!((done.files.len(), done.left.len()), (0, 1), "{done:?}");
     assert!(name.is_symlink());
     assert_eq!(std::fs::read(&kick).expect("the original"), bytes);
 }
@@ -492,7 +500,15 @@ fn a_missing_asset_comes_back_only_from_the_same_content_or_an_explicit_replacem
     let name = studio.dir().join(asset_file_name(&content));
     let state = |depth| studio.assets().check([&content], depth)[0];
     let locate = |files: &Faulty, path: &Path, replace| {
-        assets::locate(files, LOCK_WAIT, &studio.assets(), path, &content, replace)
+        assets::locate(
+            files,
+            LOCK_WAIT,
+            &studio.assets(),
+            &mut Held::default(),
+            path,
+            &content,
+            replace,
+        )
     };
     let disk = Faulty::new(Fault::None);
 
@@ -535,7 +551,7 @@ fn a_missing_asset_comes_back_only_from_the_same_content_or_an_explicit_replacem
 }
 
 #[test]
-fn a_purge_removes_only_whole_assets_that_nothing_reaches() {
+fn a_purge_moves_only_whole_assets_that_nothing_reaches() {
     let studio = Studio::new("purge");
     let song = studio.folder.song();
     let import = |seed| {
@@ -555,24 +571,47 @@ fn a_purge_removes_only_whole_assets_that_nothing_reaches() {
         std::fs::write(studio.dir().join(name), "someone's").expect("theirs");
     }
     let before = files_in(&studio.dir());
-    let keep = BTreeSet::from([kept.content]);
-    let listed = aoto_file::unused_assets(&song, keep.clone()).expect("list");
-    let names: Vec<&str> = listed.iter().map(|file| file.name.as_str()).collect();
+    let keep = || References {
+        keep: BTreeSet::from([kept.content]),
+        needed: BTreeSet::new(),
+    };
+    let clear = || {
+        let mut held = Held::default();
+        aoto_file::purge_assets(&Disk, LOCK_WAIT, &song, &mut held, || {
+            Ok::<_, FileError>(keep())
+        })
+    };
+    let listed = aoto_file::unused_assets(&song, keep()).expect("list");
+    let names: Vec<&str> = listed.files.iter().map(|file| file.name.as_str()).collect();
     assert_eq!(names, [asset_file_name(&unused.content)]);
+    assert_eq!(listed.left.len(), 3, "{listed:?}");
     assert_eq!(files_in(&studio.dir()), before);
 
-    // プロジェクトファイルが読めなければ、何が使われているか分からない。何も消さない。
+    // プロジェクトファイルが読めなければ、何が使われているか分からない。なくても同じ。何も変えない。
     let saved = std::fs::read(&song).expect("read");
     std::fs::write(&song, "garbage").expect("break");
-    aoto_file::purge_assets(&Disk, LOCK_WAIT, &song, keep.clone()).expect_err("unreadable");
+    clear().expect_err("unreadable");
+    std::fs::remove_file(&song).expect("remove");
+    clear().expect_err("gone");
     assert_eq!(files_in(&studio.dir()), before);
     std::fs::write(&song, saved).expect("restore");
 
-    let removed = aoto_file::purge_assets(&Disk, LOCK_WAIT, &song, keep).expect("purge");
-    assert_eq!(removed, listed);
+    let done = clear().expect("purge");
+    assert_eq!((&done.files, &done.left), (&listed.files, &listed.left));
     let mut left = before;
-    left.remove(&asset_file_name(&unused.content));
+    let moved = left.remove(&asset_file_name(&unused.content));
     assert_eq!(files_in(&studio.dir()), left);
+    let batch = studio.dir().join(done.moved_to.expect("a quarantine"));
+    assert_eq!(files_in(&batch).get(&names[0].to_owned()), moved.as_ref());
+}
+
+/// `keep` のほかの、使われていないものを片付ける。
+fn purge(studio: &Studio, keep: BTreeSet<Identity>) -> Result<aoto_file::Unused, FileError> {
+    let (folder, mut held) = (studio.assets(), Held::default());
+    let needed = BTreeSet::new();
+    assets::purge(&Disk, LOCK_WAIT, &folder, &mut held, || {
+        Ok(References { keep, needed })
+    })
 }
 
 #[test]

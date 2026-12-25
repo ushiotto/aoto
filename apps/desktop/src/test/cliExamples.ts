@@ -35,6 +35,9 @@ export const FILE_EXAMPLES: Request[] = [
   { op: "asset_verify" },
   { op: "asset_unused" },
   { op: "asset_purge", ...SEEN },
+  { op: "asset_restore", ...SEEN },
+  { op: "asset_restore", folder: "quarantine-2026-12-25" },
+  { op: "asset_collect", folder: "/tmp/old song.aoto.assets", ...SEEN },
   // 終える: 保存していない変更を捨てるのは、`--discard` を付けたときだけ。画面からは、前提が付く。
   { op: "quit", discard: false },
   { op: "quit", discard: true },

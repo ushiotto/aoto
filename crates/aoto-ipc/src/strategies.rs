@@ -49,6 +49,8 @@ pub fn aim(request: &Request, current: DocumentId) -> Request {
         | Request::RecoveryDiscard { expected, .. }
         | Request::AssetImport { expected, .. }
         | Request::AssetLocate { expected, .. }
+        | Request::AssetCollect { expected, .. }
+        | Request::AssetRestore { expected, .. }
         | Request::AssetPurge { expected }
         | Request::Quit { expected, .. } => {
             if expected.document == Some(CURRENT_DOCUMENT) {
@@ -219,9 +221,12 @@ pub fn assets(paths: Vec<PathBuf>) -> impl Strategy<Value = Request> {
     let path = prop::sample::select(paths);
     prop_oneof![
         2 => (path.clone(), expected()).prop_map(|(path, expected)| Request::AssetImport { path, expected }),
-        2 => (0_usize..3, path, any::<bool>(), expected()).prop_map(|(asset, path, replace, expected)| {
+        2 => (0_usize..3, path.clone(), any::<bool>(), expected()).prop_map(|(asset, path, replace, expected)| {
             Request::AssetLocate { asset: asset.into(), path, replace, expected }
         }),
+        1 => (path, expected()).prop_map(|(folder, expected)| Request::AssetCollect { folder, expected }),
+        1 => (prop::option::of(Just("quarantine-2000-01-01".to_owned())), expected())
+            .prop_map(|(folder, expected)| Request::AssetRestore { folder, expected }),
         1 => Just(Request::AssetVerify),
         1 => Just(Request::AssetUnused),
         1 => expected().prop_map(|expected| Request::AssetPurge { expected }),

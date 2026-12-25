@@ -174,11 +174,23 @@ enum Action {
     /// 音声ファイルの中身をすべて読んで、取り込んだときと同じかを確かめる (答えの "state")。何も変えない。
     /// show が見るのは、あるかと長さまで。こちらは、ファイルの大きさの合計に比例する時間がかかる
     AssetVerify,
-    /// (--live のみ) どこからも使われていない音声ファイルを "unused" に並べる。何も変えない
+    /// 足りない音声ファイルを、見つかったフォルダ (前の <ファイル名>.assets) から写す。中身が同じものだけを写し、
+    /// 参照は変わらない。プロジェクトファイルの名前だけを変えた・ファイルだけを写したときに使う
+    AssetCollect {
+        /// 音声ファイルが入っているフォルダ
+        folder: PathBuf,
+    },
+    /// (--live のみ) どこからも使われていない音声ファイルを "asset_report" に並べる。中身まで読んで確かめる。何も変えない
     AssetUnused,
-    /// (--live のみ) asset-unused が並べるファイルを消す ("unused" は消したもの)。Undo では戻らない。
-    /// いまのプロジェクト・Undo の履歴・保存してあるファイル・前の起動が残した作業のどれかが使うファイルは消さない
+    /// (--live のみ) asset-unused が並べるファイルを、消さずに隔離する (アセットのフォルダの中の quarantine-<日付>)。
+    /// asset-restore で戻せる。隔離して 30 日たったものは、使われていないと確かめ直してから消す。
+    /// 何が使われているかを言い切れなければ (ほかの aoto が同じ曲を開いている、読めない記録がある、など)、何も変えずに断る
     AssetPurge,
+    /// (--live のみ) 隔離した音声ファイルを、もとの場所に戻す
+    AssetRestore {
+        /// 隔離のフォルダの名前 (asset-unused の "quarantine" に出る)。省くと、すべて
+        folder: Option<String>,
+    },
     /// 編集コマンドをまとめて実行する。すべて通ったときだけ反映され、Undo 1 回でまとめて戻る
     /// (1 つでも通らなければ、何も変わらない)。COMMANDS は、コマンドの JSON の配列。
     /// 形は --live の依頼と同じで、`type` がサブコマンド名 (`-` を `_` に)、ほかは引数の名前:
@@ -261,7 +273,7 @@ enum CliError {
     )]
     PlaybackNeedsLive { name: String },
     #[error(
-        "new / open / save / recover / recovery-discard / asset-unused / asset-purge / quit act on the running app: add --live \
+        "new / open / save / recover / recovery-discard / asset-unused / asset-purge / asset-restore / quit act on the running app: add --live \
          (without it, every command already reads and writes --project)"
     )]
     NeedsLive,
@@ -475,6 +487,7 @@ fn run_with(cli: &Cli, socket: &Path) -> Result<String, CliError> {
         (shown, answer.path)
     } else {
         let answer = run_file(&file, &request)?;
+        let files = aoto_ipc::AssetAnswer::from(&answer);
         let shown = Shown {
             playhead: aoto_ipc::Playhead::of(&answer.project, &answer.runtime, None),
             view: ProjectView {
@@ -490,10 +503,7 @@ fn run_with(cli: &Cli, socket: &Path) -> Result<String, CliError> {
             recovery_bytes: 0,
             protection: None,
             recovered: None,
-            files: aoto_ipc::AssetAnswer {
-                assets: answer.assets,
-                unused: None,
-            },
+            files,
         };
         (shown, Some(file.path().to_owned()))
     };
@@ -584,6 +594,14 @@ fn request(cli: &Cli, input: impl std::io::Read) -> Result<Request, CliError> {
         Action::AssetVerify => Request::AssetVerify,
         Action::AssetUnused => Request::AssetUnused,
         Action::AssetPurge => Request::AssetPurge { expected },
+        Action::AssetRestore { folder } => Request::AssetRestore {
+            folder: folder.clone(),
+            expected,
+        },
+        Action::AssetCollect { folder } => Request::AssetCollect {
+            folder: folder.clone(),
+            expected,
+        },
         Action::New => Request::New { expected },
         Action::Open { path } => Request::Open {
             path: path.clone(),
@@ -691,6 +709,10 @@ fn absolute_paths(request: Request) -> Result<Request, CliError> {
             path: absolute(&path)?,
             expected,
         },
+        Request::AssetCollect { folder, expected } => Request::AssetCollect {
+            folder: absolute(&folder)?,
+            expected,
+        },
         Request::AssetLocate {
             asset,
             path,
@@ -706,6 +728,7 @@ fn absolute_paths(request: Request) -> Result<Request, CliError> {
         | Request::AssetVerify
         | Request::AssetUnused
         | Request::AssetPurge { .. }
+        | Request::AssetRestore { .. }
         | Request::Dispatch { .. }
         | Request::Batch { .. }
         | Request::New { .. }

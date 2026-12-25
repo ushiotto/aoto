@@ -1,150 +1,15 @@
-//! 音声ファイルの依頼を、アプリの入口から: 取り込む・保存する・動かす・落ちる・取り戻す・戻す・片付ける。
-//!
-//! ファイルの手順そのもの (どこで止まっても書きかけを残さない、など) は `aoto-file/tests/durable/assets.rs` が見る。
+//! 取り込む・保存する・動かす・落ちる・取り戻す・戻す・片付ける。
 
-#![cfg(test)]
-
-use std::ffi::OsStr;
-use std::fs::File;
-use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 
 use aoto_app::{execute_on_file, App, Error, ProjectFile};
 use aoto_core::{asset_file_name, Command, CommandError, Session};
-use aoto_file::{AssetError, Dir, Disk, FileError, Files, Identify, Identity, Replace};
-use aoto_ipc::{AssetStatus, Expected, Request, View};
+use aoto_file::{AssetError, FileError, Identify, Identity};
+use aoto_ipc::AssetStatus::{Changed, Missing, Ok as Present, Unreadable};
+use aoto_ipc::{Expected, Request};
 
-const ANY: Expected = Expected::NOTHING;
-
-/// 16 bit モノラル 48 kHz の WAV。`seed` が違えば中身も違い、長さは同じ。
-fn wav(seed: u8) -> Vec<u8> {
-    let mut out = b"RIFF\x88\0\0\0WAVEfmt \x10\0\0\0\x01\0\x01\0\x80\xbb\0\0\0\x77\x01\0\x02\0\x10\0data\x64\0\0\0".to_vec();
-    out.resize(out.len() + 100, seed);
-    out
-}
-
-struct Workspace {
-    dir: PathBuf,
-}
-
-impl Workspace {
-    fn new(name: &str) -> Self {
-        static NEXT: AtomicUsize = AtomicUsize::new(0);
-        let n = NEXT.fetch_add(1, Ordering::Relaxed);
-        let dir =
-            std::env::temp_dir().join(format!("aoto-assets-{name}-{}-{n}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(dir.join("songs")).expect("dir");
-        for (name, seed) in [("kick.wav", 1), ("hat.wav", 2), ("snare.wav", 3)] {
-            std::fs::write(dir.join(name), wav(seed)).expect("wav");
-        }
-        std::fs::write(dir.join("broken.wav"), "RIFF").expect("broken");
-        Self { dir }
-    }
-
-    fn at(&self, name: &str) -> PathBuf {
-        self.dir.join(name)
-    }
-
-    /// 起動したアプリ。落ちるのは、後始末なしに捨てること。
-    fn app(&self) -> App {
-        App::with_recovery(Session::default(), &self.at("recovery"), |_| {})
-    }
-
-    fn app_on(&self, files: impl Files + Clone + Send + 'static) -> App {
-        App::with_recovery_on(Session::default(), &self.at("recovery"), files, |_| {})
-    }
-
-    /// `dir` の中の、音声ファイルの数 (フォルダがなければ 0)。
-    fn wavs(&self, dir: &str) -> usize {
-        let entries = std::fs::read_dir(self.at(dir))
-            .into_iter()
-            .flatten()
-            .flatten();
-        entries
-            .filter(|entry| entry.path().extension() == Some(OsStr::new("wav")))
-            .count()
-    }
-
-    /// 復旧用のフォルダにある、音声ファイルのフォルダの数。
-    fn staged(&self) -> usize {
-        let entries = std::fs::read_dir(self.at("recovery"))
-            .into_iter()
-            .flatten()
-            .flatten();
-        entries
-            .filter(|entry| entry.path().extension() == Some(OsStr::new("assets")))
-            .count()
-    }
-}
-
-impl Drop for Workspace {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.dir);
-    }
-}
-
-fn run(app: &mut App, request: &Request) -> View {
-    app.execute(request)
-        .unwrap_or_else(|error| panic!("{request:?}: {error}"))
-}
-
-fn import(path: PathBuf) -> Request {
-    Request::AssetImport {
-        path,
-        expected: ANY,
-    }
-}
-
-fn locate(path: PathBuf, replace: bool) -> Request {
-    Request::AssetLocate {
-        asset: 1.into(),
-        path,
-        replace,
-        expected: ANY,
-    }
-}
-
-fn save(path: Option<PathBuf>) -> Request {
-    Request::Save {
-        path,
-        overwrite: None,
-        expected: ANY,
-    }
-}
-
-fn open(path: PathBuf) -> Request {
-    Request::Open {
-        path,
-        expected: ANY,
-    }
-}
-
-fn dispatch(command: Command) -> Request {
-    Request::Dispatch {
-        command,
-        expected: ANY,
-        gesture: None,
-    }
-}
-
-const PURGE: Request = Request::AssetPurge { expected: ANY };
-
-fn states(view: &View) -> Vec<AssetStatus> {
-    view.assets.iter().map(|asset| asset.state).collect()
-}
-
-/// `app` の 1 番めの記録を取り戻す依頼。
-fn recover_first(app: &App) -> Request {
-    Request::Recover {
-        journal: app.view().recovery[0].journal,
-        force: false,
-        expected: ANY,
-    }
-}
-
-use AssetStatus::{Changed, Missing, Ok as Present, Unreadable};
+use crate::studio::*;
 
 #[test]
 fn an_unsaved_project_keeps_its_imports_until_the_first_save_brings_them_along() {
@@ -159,13 +24,13 @@ fn an_unsaved_project_keeps_its_imports_until_the_first_save_brings_them_along()
     assert_eq!((states(&view), view.dirty), (vec![Present, Present], false));
     assert_eq!(
         (workspace.wavs("songs/song.aoto.assets"), workspace.staged()),
-        (2, 0)
+        (2, 1)
     );
     // 保存のあとの取り込みは、プロジェクトの隣に入る。
     run(&mut app, &import(workspace.at("snare.wav")));
     assert_eq!(
         (workspace.wavs("songs/song.aoto.assets"), workspace.staged()),
-        (3, 0)
+        (3, 1)
     );
     run(&mut app, &save(None));
 
@@ -218,50 +83,6 @@ fn a_refused_import_changes_neither_the_project_nor_the_disk() {
         matches!(error, Error::File(FileError::Asset(AssetError::NoFolder))),
         "{error}"
     );
-}
-
-/// `at` 番めの操作から先は、何もせずに失敗する (プロセスが落ちた、空きがない)。
-#[derive(Clone)]
-struct Dying {
-    left: Arc<AtomicUsize>,
-}
-
-impl Dying {
-    fn step(&self) -> std::io::Result<()> {
-        let taken = |left: usize| left.checked_sub(1);
-        let left = self
-            .left
-            .try_update(Ordering::SeqCst, Ordering::SeqCst, taken);
-        left.map(drop)
-            .map_err(|_| std::io::ErrorKind::StorageFull.into())
-    }
-}
-
-impl Files for Dying {
-    fn create(&self, dir: &Dir, name: &OsStr, mode: u32) -> std::io::Result<File> {
-        self.step()?;
-        Disk.create(dir, name, mode)
-    }
-    fn write(&self, file: &mut File, bytes: &[u8]) -> std::io::Result<()> {
-        self.step()?;
-        Disk.write(file, bytes)
-    }
-    fn sync(&self, file: &File) -> std::io::Result<()> {
-        self.step()?;
-        Disk.sync(file)
-    }
-    fn rename(&self, dir: &Dir, from: &OsStr, to: &OsStr, replace: Replace) -> std::io::Result<()> {
-        self.step()?;
-        Disk.rename(dir, from, to, replace)
-    }
-    fn sync_dir(&self, dir: &Dir) -> std::io::Result<()> {
-        self.step()?;
-        Disk.sync_dir(dir)
-    }
-    fn remove(&self, dir: &Dir, name: &OsStr) -> std::io::Result<()> {
-        self.step()?;
-        Disk.remove(dir, name)
-    }
 }
 
 /// 取り込み → 最初の保存 → 別の場所への保存の、どの操作で落ちても、次の起動で開けて、ないものはないと言う。
@@ -322,20 +143,15 @@ fn recovered_work_keeps_its_audio_and_says_what_is_missing() {
         let mut app = workspace.app();
         let request = recover_first(&app);
         assert_eq!(states(&run(&mut app, &request)), [Present, Present]);
-        assert_eq!(workspace.staged(), 1);
     }
     // ファイルがなくなっていても、作業は戻る。どれがないかを言う。
-    let staging = std::fs::read_dir(workspace.at("recovery"))
-        .expect("list")
-        .flatten()
-        .find(|entry| entry.path().extension() == Some(OsStr::new("assets")))
-        .expect("the staging folder");
     let mut app = workspace.app();
-    std::fs::remove_file(staging.path().join(asset_file_name(&Identity::of(&wav(1)))))
-        .expect("lose");
+    let journal = app.view().recovery[0].journal;
+    let staging = workspace.at(&format!("recovery/{journal}.assets"));
+    std::fs::remove_file(staging.join(asset_file_name(&Identity::of(&wav(1))))).expect("lose");
     let request = recover_first(&app);
     assert_eq!(states(&run(&mut app, &request)), [Missing, Present]);
-    // 捨てれば、音声ファイルも片付く。
+    // 捨てても、音声ファイルはそこに残る (次の起動が隔離する)。
     drop(app);
     let mut app = workspace.app();
     let journal = app.view().recovery[0].journal;
@@ -346,7 +162,9 @@ fn recovered_work_keeps_its_audio_and_says_what_is_missing() {
             expected: ANY,
         },
     );
-    assert_eq!(workspace.staged(), 0);
+    let folder = workspace.at(&format!("recovery/{journal}.assets"));
+    let hat = folder.join(asset_file_name(&Identity::of(&wav(2))));
+    assert!(hat.exists());
 }
 
 #[test]
@@ -442,12 +260,13 @@ fn undoing_an_import_keeps_the_file_and_a_purge_spares_everything_reachable() {
     assert_eq!((undone.project.assets.len(), count()), (0, 2));
     // やり直せるあいだは、使われている。
     let view = run(&mut app, &PURGE);
-    assert_eq!((view.unused, count()), (Some(Vec::new()), 2));
+    assert_eq!((report(&view).unused.len(), count()), (0, 2));
     assert_eq!(states(&run(&mut app, &dispatch(Command::Redo))), [Present]);
     run(&mut app, &dispatch(Command::Undo));
     // やり直せなくなれば、どこからも使われていない。並べるだけでは消えない。
     run(&mut app, &dispatch(Command::TempoSet { bpm: 99.0 }));
-    let listed = run(&mut app, &Request::AssetUnused).unused.expect("a list");
+    let listed = run(&mut app, &Request::AssetUnused);
+    let listed = report(&listed).unused.clone();
     assert_eq!((listed.len(), count()), (1, 2));
 
     // 読めない記録があるあいだは、何が使われているか分からない。
@@ -456,12 +275,12 @@ fn undoing_an_import_keeps_the_file_and_a_purge_spares_everything_reachable() {
     let bytes = std::fs::read(&file).expect("journal");
     std::fs::write(&file, "garbage").expect("break");
     let error = app.execute(&PURGE).expect_err("unreadable work");
-    assert!(matches!(error, Error::UnreadableWork { .. }), "{error}");
+    assert!(is_not_purged(&error), "{error}");
     assert_eq!(count(), 2);
     std::fs::write(&file, bytes).expect("restore");
 
     let view = run(&mut app, &PURGE);
-    assert_eq!((view.unused, count()), (Some(listed), 1));
+    assert_eq!((&report(&view).unused, count()), (&listed, 1));
     // 作業を取り戻せば、snare はある。
     let request = Request::Recover {
         journal,
@@ -480,7 +299,7 @@ fn a_purge_spares_what_only_the_saved_file_uses() {
     // ほかの aoto が、開いているファイルに取り込んで保存した。アプリは、まだ知らない。
     execute_on_file(&song, &import(workspace.at("kick.wav"))).expect("the other writer");
     let view = run(&mut app, &PURGE);
-    assert_eq!((view.unused, view.assets.len()), (Some(Vec::new()), 0));
+    assert_eq!((report(&view).unused.len(), view.assets.len()), (0, 0));
     assert_eq!(workspace.wavs("song.aoto.assets"), 1);
     // 何が使われていないかは、アプリの作業を見ないと決まらない。ファイルに対しては断る。
     for request in [Request::AssetUnused, PURGE] {
@@ -548,22 +367,30 @@ fn a_full_table_is_refused_before_the_file_is_copied() {
     assert_eq!(workspace.wavs("song.aoto.assets"), 1);
 }
 
-/// 記録のない、音声ファイルのフォルダ (取り込んで記録する前に落ちた) は、次の起動が片付ける。
+/// 記録のない、音声ファイルのフォルダ (取り込んで記録する前に落ちた) のものは、次の起動が隔離する。
 /// aoto が作っていない名前のものには触らない。
 #[test]
-fn an_orphaned_staging_folder_is_cleared_but_not_what_someone_put_there() {
+fn an_orphaned_staging_folder_is_quarantined_but_not_what_someone_put_there() {
     let workspace = Workspace::new("orphan");
     drop(workspace.app());
     let folder = workspace.at("recovery/9f3c2a1b00e4d571.2.assets");
     std::fs::create_dir_all(&folder).expect("dir");
     let name = asset_file_name(&Identity::of(&wav(1)));
-    std::fs::write(folder.join(name), wav(1)).expect("left");
+    std::fs::write(folder.join(&name), wav(1)).expect("left");
     std::fs::write(folder.join("notes.txt"), "someone's").expect("theirs");
-    let _app = workspace.app();
-    let left: Vec<_> = std::fs::read_dir(&folder)
-        .expect("list")
-        .flatten()
-        .collect();
-    assert_eq!(left.len(), 1);
-    assert_eq!(left[0].file_name(), "notes.txt");
+    drop(workspace.app());
+    let names = || -> std::collections::BTreeSet<String> {
+        let entries = std::fs::read_dir(&folder).expect("list").flatten();
+        let names = entries.map(|entry| entry.file_name().to_string_lossy().into_owned());
+        names.filter(|name| !name.starts_with('.')).collect()
+    };
+    let left = names();
+    assert_eq!(left.len(), 2, "{left:?}");
+    assert!(left.contains("notes.txt"));
+    let batch = left.iter().find(|name| name.starts_with("quarantine-"));
+    let batch = folder.join(batch.expect("a quarantine"));
+    assert_eq!(std::fs::read(batch.join(&name)).expect("moved"), wav(1));
+    // もう 1 度起動しても、増えない。
+    drop(workspace.app());
+    assert_eq!(names(), left);
 }

@@ -14,12 +14,12 @@ use std::path::{Path, PathBuf};
 
 use aoto_core::{Command, Session};
 use aoto_ipc::{
-    default_socket_name, default_socket_path, Answer, AssetAnswer, AssetState, AssetStatus,
-    AudioChange, AudioDevice, AudioEvent, AudioEventKind, AudioFailure, AudioReport, AudioRetry,
-    AudioSettings, AudioState, AudioStatus, AudioStream, BufferChoice, BufferRange, ChannelPair,
-    DeviceChoice, DocumentId, EditCount, Envelope, Expected, Failure, FileIdentity, Greeting,
-    Hello, Protection, RateChoice, Recoverable, RecoveredWork, Request, Response, UnusedAsset,
-    PROTOCOL_VERSION,
+    default_socket_name, default_socket_path, Answer, AssetAnswer, AssetDepth, AssetFile,
+    AssetReport, AssetState, AssetStatus, AudioChange, AudioDevice, AudioEvent, AudioEventKind,
+    AudioFailure, AudioReport, AudioRetry, AudioSettings, AudioState, AudioStatus, AudioStream,
+    BufferChoice, BufferRange, ChannelPair, DeviceChoice, DocumentId, EditCount, Envelope,
+    Expected, Failure, FileIdentity, Greeting, Hello, LeftAsset, LeftBehind, Protection,
+    QuarantinedAssets, RateChoice, Recoverable, RecoveredWork, Request, Response, PROTOCOL_VERSION,
 };
 
 const FINGERPRINT: &str = "tests/protocol.fingerprint";
@@ -187,14 +187,47 @@ fn asset_answer(full: bool) -> AssetAnswer {
         asset,
         file: String::new(),
         state,
+        checked: if state == AssetStatus::Ok {
+            AssetDepth::Content
+        } else {
+            AssetDepth::Length
+        },
+    };
+    let files = || {
+        vec![AssetFile {
+            file: String::new(),
+            bytes: 0,
+        }]
+    };
+    let left = || {
+        vec![LeftAsset {
+            file: String::new(),
+            reason: String::new(),
+        }]
+    };
+    let batch = QuarantinedAssets {
+        folder: String::new(),
+        at: String::new(),
+        why: String::new(),
+        files: files(),
+        problem: Some(String::new()),
     };
     AssetAnswer {
         assets: states.into_iter().filter(|_| full).map(state).collect(),
-        unused: full.then(|| {
-            vec![UnusedAsset {
-                file: String::new(),
-                bytes: 0,
-            }]
+        asset_help: full.then(String::new),
+        left_behind: full.then(|| LeftBehind {
+            from: String::new(),
+            files: left(),
+        }),
+        asset_report: full.then(|| {
+            Box::new(AssetReport {
+                unused: files(),
+                moved_to: Some(String::new()),
+                restored: files(),
+                removed: files(),
+                left: left(),
+                quarantine: vec![batch],
+            })
         }),
     }
 }
@@ -343,6 +376,18 @@ fn samples() -> Vec<String> {
         Request::AssetVerify,
         Request::AssetUnused,
         Request::AssetPurge { expected },
+        Request::AssetRestore {
+            folder: None,
+            expected: Expected::NOTHING,
+        },
+        Request::AssetRestore {
+            folder: Some(String::new()),
+            expected,
+        },
+        Request::AssetCollect {
+            folder: PathBuf::new(),
+            expected,
+        },
         Request::Quit {
             discard: false,
             expected: Expected::NOTHING,
@@ -414,7 +459,7 @@ fn bindings_dir() -> PathBuf {
 /// 応答に添える再生位置 (`Answer::playhead`)、
 /// 応答に並ぶ、前の起動が残した作業 (`Answer::recovery`)、守りの状態 (`Answer::protection`)、取り戻した結果 (`Answer::recovered`)、
 /// 音声の依頼への答えと、その断りの種類。
-const WIRE_ROOTS: [&str; 10] = [
+const WIRE_ROOTS: [&str; 11] = [
     "Request",
     "ProjectView",
     "Playhead",
@@ -424,7 +469,8 @@ const WIRE_ROOTS: [&str; 10] = [
     "AudioReport",
     "AudioRefusalReason",
     "AssetState",
-    "UnusedAsset",
+    "LeftBehind",
+    "AssetReport",
 ];
 
 /// ソケットを渡る型の名前。[`WIRE_ROOTS`] と、そこから `import` をたどって届く型すべて (名前の順)。

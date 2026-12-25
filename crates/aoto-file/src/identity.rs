@@ -1,5 +1,6 @@
 //! ファイルの中身の指紋の計算。値の型は [`aoto_core::Identity`] (コアは I/O もハッシュの計算も持たない)。
 
+use std::fs::File;
 use std::io::Read;
 use std::path::Path;
 
@@ -34,12 +35,12 @@ pub trait Identify: Sized {
     #[must_use]
     fn of(content: &[u8]) -> Self;
 
-    /// `file` を終わりまで読んだ中身の指紋。
+    /// 開いてあるファイルの、いまの長さぶんの指紋。
     ///
     /// # Errors
     ///
-    /// 読めないとき。
-    fn of_reader(file: impl Read) -> std::io::Result<Self>;
+    /// 読めないとき、読んでいるあいだに長さが変わったとき。
+    fn of_open_file(file: &File) -> std::io::Result<Self>;
 
     /// `path` にいまあるファイルの指紋。ファイルがなければ `None`。
     ///
@@ -48,7 +49,7 @@ pub trait Identify: Sized {
     /// ファイルはあるのに読めないとき。
     fn of_file(path: &Path) -> std::io::Result<Option<Self>> {
         match std::fs::File::open(path) {
-            Ok(file) => Self::of_reader(file).map(Some),
+            Ok(file) => Self::of_open_file(&file).map(Some),
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
             Err(error) => Err(error),
         }
@@ -62,14 +63,32 @@ impl Identify for Identity {
         hashing.finish()
     }
 
-    fn of_reader(mut file: impl Read) -> std::io::Result<Self> {
-        let mut hashing = Hashing::default();
-        let mut buffer = vec![0_u8; 64 * 1024];
-        while let Some(read) = read_some(&mut file, &mut buffer)? {
-            hashing.update(read);
-        }
-        Ok(hashing.finish())
+    fn of_open_file(file: &File) -> std::io::Result<Self> {
+        of_open(file)
     }
+}
+
+/// 長さが `length` のはずの `file` を読んだ指紋。長さが違えば `None`。
+///
+/// 読むのは `length` + 1 バイトまで: 書き足され続けているファイルでも、そこで終わる。
+pub(crate) fn exactly(file: impl Read, length: u64) -> std::io::Result<Option<Identity>> {
+    let mut file = file.take(length.saturating_add(1));
+    let mut hashing = Hashing::default();
+    let mut buffer = vec![0_u8; 64 * 1024];
+    while let Some(read) = read_some(&mut file, &mut buffer)? {
+        hashing.update(read);
+    }
+    Ok((hashing.bytes() == length).then(|| hashing.finish()))
+}
+
+/// 開いてあるファイルの、いまの長さぶんの指紋。
+///
+/// # Errors
+///
+/// 読めないとき、読んでいるあいだに長さが変わったとき。
+pub(crate) fn of_open(file: &File) -> std::io::Result<Identity> {
+    exactly(file, file.metadata()?.len())?
+        .ok_or_else(|| std::io::Error::other("the file changed while it was being read"))
 }
 
 /// `file` から、`buffer` に入るだけ読む。終わりなら `None`。
@@ -108,6 +127,26 @@ mod tests {
             identity.token(),
             "sha256:ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad:3"
         );
+    }
+
+    /// 指摘 6 (#101): 終わりのない読み込みを、期待した長さの 1 つ先で止める。
+    #[test]
+    fn a_read_stops_one_byte_after_the_expected_length() {
+        struct Endless(u64);
+        impl Read for Endless {
+            fn read(&mut self, buffer: &mut [u8]) -> std::io::Result<usize> {
+                assert!(self.0 < 10_000, "期待した長さを超えて読み続けています");
+                self.0 += buffer.len() as u64;
+                buffer.fill(7);
+                Ok(buffer.len())
+            }
+        }
+        let mut endless = Endless(0);
+        assert_eq!(exactly(&mut endless, 1000).expect("read"), None);
+        assert_eq!(endless.0, 1001);
+        let same = exactly(&[7_u8; 1000][..], 1000).expect("read");
+        assert_eq!(same, Some(Identity::of(&[7; 1000])));
+        assert_eq!(exactly(&[7_u8; 999][..], 1000).expect("read"), None);
     }
 
     #[test]

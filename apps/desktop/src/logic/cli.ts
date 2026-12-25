@@ -202,6 +202,10 @@ export function requestToCli(request: Request): string {
       return liveLine(request.op.replaceAll("_", "-"), []);
     case "asset_purge":
       return liveLine("asset-purge", [], optionWords(request));
+    case "asset_restore":
+      return liveLine("asset-restore", request.folder === undefined ? [] : [request.folder], optionWords(request));
+    case "asset_collect":
+      return liveLine("asset-collect", [request.folder], optionWords(request));
     case "recovery_discard":
       return liveLine("recovery-discard", [request.journal], optionWords(request));
     case "quit":

@@ -39,6 +39,8 @@ fn index(request: &Request) -> usize {
         Request::AssetVerify => 16,
         Request::AssetUnused => 17,
         Request::AssetPurge { .. } => 18,
+        Request::AssetRestore { .. } => 19,
+        Request::AssetCollect { .. } => 20,
     }
 }
 
@@ -62,6 +64,8 @@ fn expected_of(request: &Request) -> Expected {
         | Request::AssetImport { expected, .. }
         | Request::AssetLocate { expected, .. }
         | Request::AssetPurge { expected }
+        | Request::AssetRestore { expected, .. }
+        | Request::AssetCollect { expected, .. }
         | Request::RecoveryDiscard { expected, .. }
         | Request::Quit { expected, .. } => *expected,
     }

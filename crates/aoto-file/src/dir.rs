@@ -16,6 +16,8 @@ use std::path::{Path, PathBuf};
 use rustix::fs::{AtFlags, Mode, OFlags};
 use rustix::io::Errno;
 
+use crate::removal::Permit;
+
 /// 開いたまま持つフォルダ。
 #[derive(Debug)]
 pub struct Dir {
@@ -33,6 +35,14 @@ pub(crate) enum Found {
     File(File, Metadata),
     /// ふつうのファイルではない (シンボリックリンク、フォルダ、パイプなど)。中身は、何だったか。
     Other(&'static str),
+}
+
+/// 排他を試した結果。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Taken {
+    Yes,
+    /// ほかの誰かが持っている。
+    Busy,
 }
 
 /// ファイルを作るときの権限を、OS の型にする。
@@ -104,8 +114,8 @@ impl Dir {
         Ok(rustix::fs::mkdirat(&self.fd, name, mode(0o777))?)
     }
 
-    /// `name` の空のフォルダを消す。
-    pub(crate) fn remove_folder(&self, name: &OsStr) -> std::io::Result<()> {
+    /// `name` の空のフォルダを消す。許しを持っているのは [`crate::removal`] だけ。
+    pub(crate) fn unlink_folder(&self, name: &OsStr, _permit: Permit) -> std::io::Result<()> {
         Ok(rustix::fs::unlinkat(&self.fd, name, AtFlags::REMOVEDIR)?)
     }
 
@@ -134,6 +144,38 @@ impl Dir {
 
     pub(crate) fn metadata(&self) -> std::io::Result<Metadata> {
         File::from(self.fd.try_clone()?).metadata()
+    }
+
+    /// 同じフォルダか (デバイスと i ノード)。
+    pub(crate) fn is_same(&self, other: &Self) -> bool {
+        let id = |dir: &Self| dir.metadata().map(|found| (found.dev(), found.ino()));
+        matches!((id(self), id(other)), (Ok(a), Ok(b)) if a == b)
+    }
+
+    /// このフォルダを、共有で押さえる。待たない。独り占めしていたら、共有に戻す。
+    pub(crate) fn share(&self) -> std::io::Result<Taken> {
+        self.flock(rustix::fs::FlockOperation::NonBlockingLockShared)
+    }
+
+    /// このフォルダを独り占めする。待たない。取れなければ、共有に戻す。
+    pub(crate) fn claim(&self) -> std::io::Result<Taken> {
+        let taken = self.flock(rustix::fs::FlockOperation::NonBlockingLockExclusive);
+        if !matches!(taken, Ok(Taken::Yes)) {
+            // 取れなかったとき、持っていた共有が外れることがある。
+            let _ = self.share();
+        }
+        taken
+    }
+
+    fn flock(&self, operation: rustix::fs::FlockOperation) -> std::io::Result<Taken> {
+        loop {
+            match rustix::fs::flock(&self.fd, operation) {
+                Ok(()) => return Ok(Taken::Yes),
+                Err(Errno::INTR) => {}
+                Err(Errno::WOULDBLOCK) => return Ok(Taken::Busy),
+                Err(error) => return Err(error.into()),
+            }
+        }
     }
 
     /// `name` に、新しいファイルを作って、書くために開く。その名前にもう何かあれば (リンクでも) 失敗する (`AlreadyExists`)。
@@ -214,8 +256,17 @@ impl Dir {
         Ok(rustix::fs::renameat(&self.fd, from, &self.fd, to)?)
     }
 
-    /// `name` のファイルを消す (リンクなら、リンクを消す)。
-    pub(crate) fn remove(&self, name: &OsStr) -> std::io::Result<()> {
+    /// `from` を、別のフォルダ `to_dir` の `to` という名前にする。`to` に何かあれば失敗する (`AlreadyExists`)。
+    /// 「なければ」を 1 つの操作でできないファイルシステムと、ボリュームをまたぐときは、何もせずに失敗する。
+    pub(crate) fn relocate(&self, from: &OsStr, to_dir: &Self, to: &OsStr) -> std::io::Result<()> {
+        let flags = rustix::fs::RenameFlags::NOREPLACE;
+        Ok(rustix::fs::renameat_with(
+            &self.fd, from, &to_dir.fd, to, flags,
+        )?)
+    }
+
+    /// `name` のファイルを消す (リンクなら、リンクを消す)。許しを持っているのは [`crate::removal`] だけ。
+    pub(crate) fn unlink(&self, name: &OsStr, _permit: Permit) -> std::io::Result<()> {
         Ok(rustix::fs::unlinkat(&self.fd, name, AtFlags::empty())?)
     }
 

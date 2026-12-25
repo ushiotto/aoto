@@ -13,6 +13,7 @@ use std::time::Duration;
 
 use crate::faults::{files_in, session, Fault, Faulty, Folder, Op};
 use aoto_core::{Command, Session};
+use aoto_file::removal::Permit;
 use aoto_file::{
     Belief, Conflict, Dir, Disk, FileError, Files, Identify, Identity, Replace, LOCK_WAIT,
 };
@@ -599,8 +600,12 @@ impl<F: Fn()> Files for SwitchedBeforeRename<F> {
         Disk.sync_dir(dir)
     }
 
-    fn remove(&self, dir: &Dir, name: &OsStr) -> std::io::Result<()> {
-        Disk.remove(dir, name)
+    fn relocate(&self, from: &Dir, name: &OsStr, to: &Dir, new: &OsStr) -> std::io::Result<()> {
+        Disk.relocate(from, name, to, new)
+    }
+
+    fn unlink(&self, dir: &Dir, name: &OsStr, permit: Permit) -> std::io::Result<()> {
+        Disk.unlink(dir, name, permit)
     }
 }
 

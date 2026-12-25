@@ -102,7 +102,7 @@
 //! ```compile_fail,E0624
 //! let app = aoto_app::App::new(aoto_core::Session::demo(), |_| {});
 //! let mut document = app.document().clone();
-//! document.save(&aoto_file::Disk, None, None, None);
+//! document.save(&aoto_file::Disk, None, None, None, &mut Vec::new());
 //! ```
 //!
 //! `execute` が返す [`View`] は写し。書き換えても、アプリの状態は変わらない。
@@ -123,19 +123,18 @@ mod recovery;
 
 use std::path::{Path, PathBuf};
 
-use std::collections::BTreeSet;
-
 use aoto_core::{AssetRef, Command, CommandClass, CommandError, ProjectView, Session};
 use aoto_file::assets::{self, Located};
 use aoto_file::recovery::Entry;
 use aoto_file::{
-    AssetCheck, AssetError, AssetFolder, Depth, Disk, FileError, Files, Identity, UnusedFile,
-    LOCK_WAIT,
+    AssetCheck, AssetError, AssetFolder, Depth, Disk, FileError, Files, Held, Identity, LeftFile,
+    Quarantined, References, Unused, UnusedFile, LOCK_WAIT,
 };
 use aoto_ipc::{
-    Answer, AssetAnswer, AssetState, AssetStatus, AudioChange, AudioRefusal, AudioReport,
-    DocumentId, Failure, FileIdentity, Heard, Playhead, PlayheadChange, Protection,
-    ProtectionChange, Refusal, Request, RequestClass, Response, UnusedAsset, View,
+    Answer, AssetAnswer, AssetDepth, AssetFile, AssetReport, AssetState, AssetStatus, AudioChange,
+    AudioRefusal, AudioReport, DocumentId, Failure, FileIdentity, Heard, LeftAsset, LeftBehind,
+    Playhead, PlayheadChange, Protection, ProtectionChange, QuarantinedAssets, Refusal, Request,
+    RequestClass, Response, View,
 };
 
 pub use document::{file_document, Document, ProjectFile};
@@ -153,7 +152,7 @@ pub enum Error {
     #[error("a project file does not store what is playing: playback needs the running app")]
     PlaybackNeedsApp,
     /// 新規・開く・保存、取り戻す・捨てる、終了を、プロジェクトファイルに対して実行しようとした ([`execute_on_file`])。
-    #[error("new / open / save / recover / recovery-discard / asset-unused / asset-purge / quit act on the running app, not on a project file")]
+    #[error("new / open / save / recover / recovery-discard / asset-unused / asset-purge / asset-restore / quit act on the running app, not on a project file")]
     DocumentNeedsApp,
     /// その名前の、前の起動が残した作業はない。
     #[error(
@@ -177,16 +176,6 @@ pub enum Error {
          it could not be journalled again ({problem})"
     )]
     NotJournalled {
-        journal: DocumentId,
-        problem: String,
-    },
-    /// 前の起動が残した作業を読めないので、どの音声ファイルが使われているか分からない。何も消していない。
-    #[error(
-        "the unsaved work {journal} from a previous run cannot be read ({problem}), so which audio files it uses \
-         is unknown. Nothing was removed. Recover or discard it first \
-         (`aoto --live recovery-discard {journal}`)"
-    )]
-    UnreadableWork {
         journal: DocumentId,
         problem: String,
     },
@@ -347,6 +336,17 @@ pub struct App {
     /// 終える依頼 ([`Request::Quit`]) が通ったか。通ったあとは、読むだけの依頼のほかは、どれも断る
     /// (通しても、プロセスと一緒に失われるため)。
     quitting: bool,
+    /// 開いている文書の、音声ファイルのフォルダを押さえておくもの (ほかの aoto の片付けを止める)。
+    held: Held,
+    /// 復旧用の記録のフォルダ (使えなかったときも)。この中には保存しない。
+    recovery_area: Option<PathBuf>,
+}
+
+/// 依頼が、音声ファイルについてしたこと ([`View`] に載せる)。
+#[derive(Default)]
+struct AssetWork {
+    left_behind: Option<LeftBehind>,
+    report: Option<Box<AssetReport>>,
 }
 
 /// [`App::new`] で作ったアプリが、編集を書き留めない理由。
@@ -393,6 +393,7 @@ impl App {
             Ok(recovery) => {
                 let mut app = Self::with_sound(session, sound);
                 app.recovery = Recovery::open(recovery, Box::new(Disk));
+                app.recovery_area = Some(recovery.to_owned());
                 app
             }
             Err(reason) => Self::opening(Document::unsaved(session), reason, sound),
@@ -445,6 +446,7 @@ impl App {
     ) -> Self {
         let mut app = Self::new(session, publish);
         app.recovery = Recovery::open(recovery, Box::new(files.clone()));
+        app.recovery_area = Some(recovery.to_owned());
         app.files = Box::new(files);
         app
     }
@@ -457,7 +459,10 @@ impl App {
             recovery: Err(unprotected.to_owned()),
             files: Box::new(Disk),
             quitting: false,
+            held: Held::default(),
+            recovery_area: None,
         };
+        app.hold_assets();
         app.sound.publish(&app.document);
         app
     }
@@ -480,7 +485,8 @@ impl App {
 
     /// 終える依頼は通ったが、プロセスを終えられなかった。また、依頼を受ける状態に戻す。
     ///
-    /// 通ったときに記録は消してあるので、保存していない変更があれば、いまの状態から記録を始め直す
+    /// 通ったときに記録は消してあるので、保存していない変更があれば、いまの状態から記録を始め直す。
+    /// 取り込んだ音声ファイルは、終える依頼では消えないので、そのままある
     /// (書けなければ、守りが弱まったと [`View::protection`] に出る)。
     pub fn resume(&mut self) {
         if std::mem::take(&mut self.quitting) && self.document.dirty() {
@@ -540,6 +546,10 @@ impl App {
         let state = |(asset, check): (&aoto_core::Asset, AssetCheck)| AssetState {
             asset: asset.id,
             file: asset.file_name(),
+            checked: match depth {
+                Depth::Quick => AssetDepth::Length,
+                Depth::Full => AssetDepth::Content,
+            },
             state: match check {
                 AssetCheck::Ok => AssetStatus::Ok,
                 AssetCheck::Missing => AssetStatus::Missing,
@@ -559,6 +569,48 @@ impl App {
         })
     }
 
+    /// いまの文書の音声ファイルのフォルダを押さえる。もう押さえてあれば、何もしない。
+    fn hold_assets(&mut self) {
+        match self.asset_folder() {
+            Ok(folder) => self.held.follow(&folder),
+            Err(_) => self.held.release(),
+        }
+    }
+
+    /// 足りない音声ファイルがあるときの、探したフォルダと、戻し方。
+    fn asset_help(&self, states: &[AssetState]) -> Option<String> {
+        let missing = |state: &&AssetState| state.state == AssetStatus::Missing;
+        let count = states.iter().filter(missing).count();
+        let folder = self.asset_folder().ok().filter(|_| count > 0)?;
+        let mut help = format!(
+            "{count} audio file(s) are not in {}.",
+            folder.path().display()
+        );
+        if let Some(project) = self.document.path().and_then(Path::file_name) {
+            help.push_str(&format!(
+                " That folder goes with the project file by its name: if {} was renamed or copied without its folder, \
+                 rename (or copy) the old `<old name>.assets` folder to that name, or copy what is missing \
+                 from it with `asset-collect <FOLDER>`.",
+                project.display()
+            ));
+        }
+        help.push_str(" To bring back one file, use `asset-locate <ASSET> <FILE>`.");
+        let assets = &self.document.session().project().assets;
+        let quarantined = assets
+            .iter()
+            .zip(states)
+            .filter(|(_, state)| missing(state));
+        let quarantined = quarantined
+            .filter(|(asset, _)| folder.is_quarantined(&asset.source.content))
+            .count();
+        if quarantined > 0 {
+            help.push_str(&format!(
+                " {quarantined} of them are in the quarantine there: `aoto --live asset-restore` puts them back."
+            ));
+        }
+        Some(help)
+    }
+
     /// 編集を 1 つ実行して、書き留める。
     fn edit(&mut self, command: Command, expected: aoto_ipc::Expected) -> Result<(), Error> {
         self.document.dispatch(&command, expected.revision, None)?;
@@ -574,7 +626,7 @@ impl App {
         self.document.expect(expected)?;
         self.document.session().project().check_room_for_asset()?;
         let folder = self.asset_folder()?;
-        let source = assets::import(&*self.files, LOCK_WAIT, &folder, path)?;
+        let source = assets::import(&*self.files, LOCK_WAIT, &folder, &mut self.held, path)?;
         let source = Box::new(source);
         self.edit(Command::AssetAdd { source }, expected)
     }
@@ -596,7 +648,8 @@ impl App {
             .source
             .content;
         let folder = self.asset_folder()?;
-        match assets::locate(&*self.files, LOCK_WAIT, &folder, path, &wanted, replace)? {
+        let (files, held) = (&*self.files, &mut self.held);
+        match assets::locate(files, LOCK_WAIT, &folder, held, path, &wanted, replace)? {
             Located::Found => Ok(()),
             Located::Replacement(source) => {
                 let source = Box::new(source);
@@ -605,36 +658,100 @@ impl App {
         }
     }
 
-    /// ディスクのファイルを別にして、使われている音声ファイルすべて: いまの文書と、前の起動が残した作業が指しうるもの。
-    /// 作業がどのファイルのものかは見ない (同じ場所を別の書き方で指していることがある)。
-    fn assets_in_use(&self) -> Result<BTreeSet<Identity>, Error> {
-        let mut used = self.document.session().asset_contents();
-        for (journal, file) in self.recovery.iter().flat_map(Recovery::all_pending) {
-            let work = aoto_file::recovery::read(file).map_err(|error| Error::UnreadableWork {
-                journal,
-                problem: error.to_string(),
-            })?;
-            used.extend(work.session.asset_contents());
+    /// 足りない音声ファイルを、見つかったフォルダ `from` から写す。返すのは、写せなかったもの。
+    fn collect(
+        &mut self,
+        from: &Path,
+        expected: aoto_ipc::Expected,
+    ) -> Result<Option<LeftBehind>, Error> {
+        self.document.expect(expected)?;
+        let from = AssetFolder::at(from)?;
+        if !from.exists()? {
+            let missing = std::io::ErrorKind::NotFound.into();
+            return Err(FileError::io_at(&from.path())(missing).into());
         }
-        Ok(used)
+        let folder = self.asset_folder()?;
+        let wanted = self.document.session().asset_contents();
+        let (files, held) = (&*self.files, &mut self.held);
+        let left = assets::bring(files, LOCK_WAIT, &from, &folder, held, &wanted)?;
+        Ok(left_behind(&from.path(), left))
     }
 
-    /// どこからも使われていない音声ファイル。`purge` なら、それを消す (返すのは、消したもの)。
-    fn unused(&self, purge: bool) -> Result<Vec<UnusedAsset>, Error> {
-        let used = self.assets_in_use()?;
-        let files = &*self.files;
-        let unused = match (self.document.path(), purge) {
-            (Some(path), true) => aoto_file::purge_assets(files, LOCK_WAIT, path, used)?,
-            (Some(path), false) => aoto_file::unused_assets(path, used)?,
-            (None, true) => assets::purge(files, LOCK_WAIT, &self.asset_folder()?, &used)?,
-            (None, false) => assets::unused(&self.asset_folder()?, &used)?,
+    /// 使われていない音声ファイルを並べる。`purge` なら、隔離する。
+    fn unused(&mut self, purge: bool) -> Result<Box<AssetReport>, Error> {
+        let folder = self.asset_folder()?;
+        let (document, recovery) = (&self.document, &self.recovery);
+        let references = || references(document, recovery);
+        let (files, held) = (&*self.files, &mut self.held);
+        let unused = match (document.path(), purge) {
+            (Some(path), true) => {
+                aoto_file::purge_assets(files, LOCK_WAIT, path, held, references)?
+            }
+            (Some(path), false) => aoto_file::unused_assets(path, references()?)?,
+            (None, true) => assets::purge(files, LOCK_WAIT, &folder, held, references)?,
+            (None, false) => assets::unused(&folder, &references()?.keep)?,
         };
-        let shown = |UnusedFile { name, bytes }| UnusedAsset { file: name, bytes };
-        Ok(unused.into_iter().map(shown).collect())
+        Ok(Box::new(report(unused)))
+    }
+
+    /// 隔離した音声ファイルを、もとの場所に戻す。
+    fn restore(&mut self, batch: Option<&str>) -> Result<Box<AssetReport>, Error> {
+        let folder = self.asset_folder()?;
+        let (files, held) = (&*self.files, &mut self.held);
+        let (restored, left) = assets::restore(files, LOCK_WAIT, &folder, held, batch)?;
+        Ok(Box::new(AssetReport {
+            restored: restored.into_iter().map(asset_file).collect(),
+            left: left.into_iter().map(left_asset).collect(),
+            ..AssetReport::default()
+        }))
+    }
+
+    /// 保存する。まだどこにも保存していなかった文書なら、写せなかった音声ファイルを、もとの場所に残す。
+    fn save(
+        &mut self,
+        path: Option<&Path>,
+        acknowledged: Option<Identity>,
+    ) -> Result<Option<LeftBehind>, Error> {
+        if let Some(target) = path.or(self.document.path()) {
+            let elsewhere = path.is_some_and(|path| self.document.path() != Some(path));
+            if elsewhere {
+                aoto_file::save::check_destination(target, self.recovery_area.as_deref())?;
+            }
+        }
+        // いまのフォルダを開けなくても、保存は止めない (持っていけなかったものは、`View::assets` に出る)。
+        let from = self.asset_folder().ok();
+        let shown = from.as_ref().map(AssetFolder::path).unwrap_or_default();
+        let unsaved = self.document.path().is_none();
+        let mut left = Vec::new();
+        let files = &*self.files;
+        let saved = (self.document).save(files, path, acknowledged, from, &mut left);
+        let saved = saved.map_err(Error::from);
+        if saved.as_ref().is_err_and(|error| !error.is_not_durable()) {
+            return saved.map(|()| None);
+        }
+        let mut keep_journal = saved.is_err();
+        if unsaved && !left.is_empty() {
+            // 残すと書き付けられなければ、記録を残す: 記録のあるフォルダは、次の起動も片付けない。
+            if let Ok(recovery) = &mut self.recovery {
+                if let Err(problem) = recovery.keep_behind(self.document.id(), &left) {
+                    recovery.keep_fault(problem);
+                    keep_journal = true;
+                }
+            }
+        }
+        if keep_journal {
+            // 記録の出どころを、ディスクにいまあるファイルに合わせる。
+            self.restart_journal();
+        } else {
+            // 保存した変更は、もうファイルにある。
+            self.forget_journal(self.document.id());
+        }
+        saved.map(|()| left_behind(&shown, left))
     }
 
     fn view_with(&self, depth: Depth) -> View {
         let session = self.document.session();
+        let assets = self.asset_states(depth);
         View {
             document: self.document.id(),
             sequence: self.sequence,
@@ -655,8 +772,10 @@ impl App {
             protection: self.protection(),
             recovered: self.document.recovered().cloned(),
             audio: None,
-            assets: self.asset_states(depth),
-            unused: None,
+            asset_help: self.asset_help(&assets),
+            assets,
+            left_behind: None,
+            asset_report: None,
         }
     }
 
@@ -693,7 +812,9 @@ impl App {
     /// 置いたあとでフォルダを書き出せなかったら、置いたものを消す) → 文書を替える → 前の文書の記録と、取り戻した記録を消す。
     /// 最後の後始末が失敗しても、取り戻したことは変わらない (消せなかった記録は、ディスクにも一覧にも残る。
     /// 守りが弱まったことは [`View::protection`] に出る)。
-    fn recover(&mut self, journal: DocumentId, force: bool) -> Result<(), Error> {
+    ///
+    /// 返すのは、写せなかった音声ファイル。もとのフォルダに残る。
+    fn recover(&mut self, journal: DocumentId, force: bool) -> Result<Option<LeftBehind>, Error> {
         let missing = || Error::NoSuchJournal { journal };
         let recovery = self.recovery.as_mut().map_err(|_| missing())?;
         let file = recovery.pending(journal).ok_or_else(missing)?;
@@ -718,20 +839,29 @@ impl App {
         origin.saved = origin.saved.filter(|_| matches);
         // まだ保存していなかった文書の音声ファイルは、記録の隣にある。記録より先に、新しい名前のほうへ写す
         // (ないものは写らず、取り戻したあとの `View::assets` に出る)。
+        let mut left = Vec::new();
         if origin.path.is_none() {
-            recovery.hand_over(journal, next, &recovered.session.asset_contents())?;
+            left = recovery.hand_over(journal, next, &recovered.session.asset_contents())?;
         }
+        // 記録を置けなければ、写したものは誰も指さない。次の起動が隔離する。
         if let Err(problem) = recovery.start(next, &origin, &recovered.session) {
-            recovery.clear_assets(next);
             return Err(Error::NotJournalled { journal, problem });
         }
         // ここから先は失敗しない。
         self.document.recover(journal, recovered, matches);
         recovery.erase(replaced);
-        if let Err(error) = recovery.discard(journal) {
-            recovery.keep_fault(error.to_string());
+        let kept = if left.is_empty() {
+            Ok(())
+        } else {
+            recovery.keep_behind(journal, &left)
+        };
+        // 残すと書き付けられなければ、前の記録も残す (記録のあるフォルダは、次の起動も片付けない)。
+        let done = kept.and_then(|()| recovery.discard(journal).map_err(|error| error.to_string()));
+        if let Err(problem) = done {
+            recovery.keep_fault(problem);
         }
-        Ok(())
+        let from = recovery.assets_of(journal).map(|folder| folder.path());
+        Ok(left_behind(&from.unwrap_or_default(), left))
     }
 
     /// 前の起動が残した作業 `journal` を捨てる。
@@ -773,7 +903,7 @@ impl App {
             return Err(Error::Quitting);
         }
         let mut audio = None;
-        let mut unused = None;
+        let mut work = AssetWork::default();
         let mut depth = Depth::Quick;
         let mut ask = |sound: &mut dyn Sound, ask, document: &Document| {
             sound
@@ -783,10 +913,17 @@ impl App {
         match request {
             Request::Show => {}
             Request::AssetVerify => depth = Depth::Full,
-            Request::AssetUnused => unused = Some(self.unused(false)?),
+            Request::AssetUnused => work.report = Some(self.unused(false)?),
             Request::AssetPurge { expected } => {
                 self.document.expect(*expected)?;
-                unused = Some(self.unused(true)?);
+                work.report = Some(self.unused(true)?);
+            }
+            Request::AssetRestore { folder, expected } => {
+                self.document.expect(*expected)?;
+                work.report = Some(self.restore(folder.as_deref())?);
+            }
+            Request::AssetCollect { folder, expected } => {
+                work.left_behind = self.collect(folder, *expected)?;
             }
             Request::AssetImport { path, expected } => self.import(path, *expected)?,
             Request::AssetLocate {
@@ -856,21 +993,10 @@ impl App {
                     .as_ref()
                     .map(|identity| Identity::from_parts(identity.bytes, &identity.sha256))
                     .transpose()?;
-                // いまのフォルダを開けなくても、保存は止めない (持っていけなかったものは、`View::assets` に出る)。
-                let assets = self.asset_folder().ok();
-                let saved = self
-                    .document
-                    .save(&*self.files, path.as_deref(), acknowledged, assets);
-                if let Err(error) = saved {
-                    let error = Error::from(error);
-                    if error.is_not_durable() {
-                        // ファイルは、もう新しい中身。保存済みとは言えないので、記録は続ける (出どころは、いまのファイル)。
-                        self.restart_journal();
-                    }
-                    return Err(self.applied_but_not_durable(error));
+                match self.save(path.as_deref(), acknowledged) {
+                    Ok(left) => work.left_behind = left,
+                    Err(error) => return Err(self.applied_but_not_durable(error)),
                 }
-                // 保存した変更は、もうファイルにある。
-                self.forget_journal(self.document.id());
             }
             Request::Recover {
                 journal,
@@ -878,7 +1004,7 @@ impl App {
                 expected,
             } => {
                 self.document.expect(*expected)?;
-                self.recover(*journal, *force)?;
+                work.left_behind = self.recover(*journal, *force)?;
             }
             Request::RecoveryDiscard { journal, expected } => {
                 self.document.expect(*expected)?;
@@ -899,6 +1025,7 @@ impl App {
             }
         }
         // ここへ来るのは、依頼が通ったときだけ。
+        self.hold_assets();
         if request.class() != RequestClass::Read {
             self.sequence = self.sequence.saturating_add(1);
         }
@@ -907,9 +1034,72 @@ impl App {
         }
         Ok(View {
             audio,
-            unused,
+            left_behind: work.left_behind,
+            asset_report: work.report,
             ..self.view_with(depth)
         })
+    }
+}
+
+/// いま使われている音声ファイルすべてと、プロジェクトが使っているもの。プロジェクトファイルの中身は、`aoto-file` が足す。
+///
+/// 記録は、ディスクにあるもの (いまの起動のものも) を、そのつど読み直す: メモリにあるものより、多くを指していることがある
+/// (書けなかった編集のあとの、古い記録)。どれか 1 つでも読めなければ、何が使われているか分からないので断る。
+fn references(
+    document: &Document,
+    recovery: &Result<Recovery, String>,
+) -> Result<References, Error> {
+    let refuse = |reason: String| Error::from(FileError::from(AssetError::not_purged(reason)));
+    let recovery = recovery.as_ref().map_err(|problem| {
+        refuse(format!(
+            "the folder for unsaved work cannot be used ({problem}), so what unsaved work uses is unknown"
+        ))
+    })?;
+    if let Protection::Degraded { reason } | Protection::Off { reason } = recovery.protection() {
+        return Err(refuse(format!(
+            "unsaved work is not being journalled ({reason}), so what it uses is not certain. \
+             Make an edit or save, then try again"
+        )));
+    }
+    let mut keep = recovery.assets_on_disk().map_err(refuse)?;
+    keep.extend(document.session().asset_contents());
+    Ok(References {
+        keep,
+        needed: aoto_file::used_now(document.session()),
+    })
+}
+
+fn asset_file(UnusedFile { name, bytes }: UnusedFile) -> AssetFile {
+    AssetFile { file: name, bytes }
+}
+
+fn left_asset(LeftFile { name, reason }: LeftFile) -> LeftAsset {
+    LeftAsset { file: name, reason }
+}
+
+fn left_behind(from: &Path, left: Vec<LeftFile>) -> Option<LeftBehind> {
+    (!left.is_empty()).then(|| LeftBehind {
+        from: from.to_string_lossy().into_owned(),
+        files: left.into_iter().map(left_asset).collect(),
+    })
+}
+
+fn report(unused: Unused) -> AssetReport {
+    let files = |files: Vec<UnusedFile>| files.into_iter().map(asset_file).collect();
+    let batch = |batch: Quarantined| QuarantinedAssets {
+        folder: batch.folder,
+        at: batch.at,
+        why: batch.why,
+        files: files(batch.files),
+        problem: batch.problem,
+    };
+    AssetReport {
+        unused: files(unused.files),
+        moved_to: unused.moved_to,
+        restored: Vec::new(),
+        removed: files(unused.removed),
+        left: unused.left.into_iter().map(left_asset).collect(),
+        quarantine: unused.quarantine.into_iter().map(batch).collect(),
     }
 }
 
@@ -964,6 +1154,8 @@ fn reaches_the_sound(request: &Request) -> bool {
         | Request::AssetVerify
         | Request::AssetUnused
         | Request::AssetPurge { .. }
+        | Request::AssetRestore { .. }
+        | Request::AssetCollect { .. }
         | Request::Save { .. }
         | Request::Quit { .. }
         | Request::RecoveryDiscard { .. }
@@ -1092,10 +1284,7 @@ pub fn response(result: &Result<View, Error>) -> Response {
             protection: view.protection.clone(),
             recovered: view.recovered.clone(),
             audio: view.audio.clone().map(Box::new),
-            files: Box::new(AssetAnswer {
-                assets: view.assets.clone(),
-                unused: view.unused.clone(),
-            }),
+            files: Box::new(AssetAnswer::from(view)),
         }),
         Err(error) => Response::Error(failure(error)),
     }

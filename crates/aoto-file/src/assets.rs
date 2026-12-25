@@ -20,6 +20,16 @@
 //!
 //! 参照をプロジェクトに足すのは、このあと。どこで止まっても、中身の名前にあるのは書き終えたファイルだけで、
 //! 残りうるのは、書きかけか、どこからも使われていない完全なファイル ([`unused`] に出る)。
+//!
+//! # 消さない
+//!
+//! 要らないと確かめられない音声は、消さない。間違えても、戻せる。
+//!
+//! - 使われていないファイルは、消さずに隔離する ([`purge`]、[`crate::quarantine`])。消すのは [`crate::removal`] だけ。
+//! - 候補は、名前と中身が合うふつうのファイルだけ。ほかのものは残して、理由を言う ([`LeftFile`])。
+//! - 何が使われているかは、排他を取ってから、移す直前に数え直す。分からないことが 1 つでもあれば、何も変えずに断る
+//!   ([`AssetError::NotPurged`])。
+//! - 文書を開いているあいだ、フォルダを共有で押さえる ([`Held`])。片付けは、ほかの誰も押さえていないときだけ進む。
 
 use std::collections::BTreeSet;
 use std::ffi::{OsStr, OsString};
@@ -32,8 +42,10 @@ use std::time::Duration;
 use aoto_audiofile::{Encoding, WavReader};
 use aoto_core::{asset_file_name, AssetSource, Identity, MAX_ASSET_BYTES, MAX_ASSET_NAME_BYTES};
 
-use crate::dir::{ours_alone, Dir, Found};
-use crate::identity::{read_some, Hashing, Identify};
+use crate::dir::{ours_alone, Dir, Found, Taken};
+use crate::identity::{exactly, read_some, Hashing};
+use crate::quarantine::{self, Entry, Quarantined};
+use crate::removal;
 use crate::save::{create_temporary, is_temporary_of, lock, Files, Place, Replace, WriteLock};
 use crate::FileError;
 
@@ -68,6 +80,21 @@ pub enum AssetError {
     /// 保存していないプロジェクトの音声ファイルを置く場所がない (復旧用のフォルダを使えないアプリ)。
     #[error("this project has no file yet, and this aoto has no folder for unsaved work: save the project first, then import")]
     NoFolder,
+    /// 何が使われているかを言い切れない。だから、何も移していないし、消していない。
+    #[error("nothing was moved or removed: {reason}")]
+    NotPurged { reason: String },
+    /// 隔離のフォルダに、その名前のものがない。
+    #[error("there is no quarantine folder named {folder} (`aoto --live asset-unused` lists the ones that exist)")]
+    NoQuarantine { folder: String },
+}
+
+impl AssetError {
+    /// 片付けを断る。
+    pub fn not_purged(reason: impl Into<String>) -> Self {
+        Self::NotPurged {
+            reason: reason.into(),
+        }
+    }
 }
 
 /// アセット 1 つの、フォルダの中での状態。
@@ -99,6 +126,46 @@ pub struct UnusedFile {
     pub bytes: u64,
 }
 
+/// 触らずに残したファイルと、その理由。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LeftFile {
+    pub name: String,
+    pub reason: String,
+}
+
+impl LeftFile {
+    pub(crate) fn new(name: &OsStr, reason: impl Into<String>) -> Self {
+        Self {
+            name: name.to_string_lossy().into_owned(),
+            reason: reason.into(),
+        }
+    }
+}
+
+/// いま使われているもの。片付けが、移す直前に数える。
+#[derive(Debug, Clone, Default)]
+pub struct References {
+    /// どこかから指されているもの (履歴・やり直しの中のものも)。
+    pub keep: BTreeSet<Identity>,
+    /// プロジェクトがいま使っているもの。1 つでもなければ、フォルダが合っていないかもしれないので、片付けない。
+    pub needed: BTreeSet<Identity>,
+}
+
+/// [`unused`] が並べたもの、または [`purge`] がしたこと。
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct Unused {
+    /// どこからも使われていないファイル。[`purge`] なら、隔離に移したもの。
+    pub files: Vec<UnusedFile>,
+    /// [`purge`] が移した先の、隔離のフォルダの名前。
+    pub moved_to: Option<String>,
+    /// アセットではない・確かめられないので、触らなかったもの。
+    pub left: Vec<LeftFile>,
+    /// 隔離の期限が来ていたので、消したもの。
+    pub removed: Vec<UnusedFile>,
+    /// いま隔離にあるもの。
+    pub quarantine: Vec<Quarantined>,
+}
+
 /// アセットのフォルダ。まだないこともある。
 #[derive(Debug)]
 pub struct AssetFolder {
@@ -107,7 +174,13 @@ pub struct AssetFolder {
 }
 
 /// 取り込みの排他・書きかけ・書き留めの名前のもと (`.import.lock` など)。
-const IMPORT: &str = "import";
+pub(crate) const IMPORT: &str = "import";
+
+/// 取り込みの排他のファイル。
+pub(crate) const LOCK_FILE: &str = ".import.lock";
+
+/// 写せなかったものを、片付けずに残すという書き付け ([`keep_behind`])。
+const KEPT: &str = "kept.json";
 
 /// 名前と中身の合わないファイルをよけるとき、いくつまで名前を試すか。
 const ASIDE_ATTEMPTS: u32 = 1024;
@@ -143,10 +216,33 @@ impl AssetFolder {
         }
     }
 
+    /// `path` にあるフォルダ (見つかった、前のアセットのフォルダなど)。
+    ///
+    /// # Errors
+    ///
+    /// `path` が名前で終わっていないとき、それが入っているフォルダを開けないとき。
+    pub fn at(path: &Path) -> Result<Self, FileError> {
+        let not_a_name = || FileError::NotAFileName {
+            path: path.to_owned(),
+        };
+        let name = path.file_name().ok_or_else(not_a_name)?.to_owned();
+        let parent = Dir::open(crate::save::folder(path)).map_err(FileError::io(path))?;
+        Ok(Self { parent, name })
+    }
+
     /// エラーの文に出すパス。
     #[must_use]
     pub fn path(&self) -> PathBuf {
         self.parent.shown(&self.name)
+    }
+
+    /// フォルダがあるか。
+    ///
+    /// # Errors
+    ///
+    /// その名前にあるものが、フォルダとして開けないとき。
+    pub fn exists(&self) -> Result<bool, FileError> {
+        self.open().map(|dir| dir.is_some())
     }
 
     /// フォルダを開く。なければ `None`。シンボリックリンクはたどらない (アセットを、プロジェクトの外に置かせない)。
@@ -190,7 +286,17 @@ impl AssetFolder {
         self.open()?.ok_or_else(|| self.not_a_folder())
     }
 
-    /// `contents` の状態を、同じ順で返す。フォルダは 1 度だけ開く。
+    /// `content` が、隔離に移してあるか。
+    #[must_use]
+    pub fn is_quarantined(&self, content: &Identity) -> bool {
+        let name = asset_file_name(content);
+        let batches = self.open().ok().flatten();
+        let batches = batches.and_then(|dir| quarantine::listed(&dir).ok());
+        let mut files = batches.iter().flatten().flat_map(|batch| &batch.files);
+        files.any(|file| file.name == name)
+    }
+
+    /// `contents` の状態を、同じ順で返す。フォルダは 1 度だけ開き、同じ中身は 1 度だけ読む。
     #[must_use]
     pub fn check<'a>(
         &self,
@@ -203,7 +309,11 @@ impl AssetFolder {
             Ok(None) => AssetCheck::Missing,
             Err(_) => AssetCheck::Unreadable,
         };
-        contents.into_iter().map(one).collect()
+        let mut known = std::collections::BTreeMap::new();
+        let contents = contents.into_iter();
+        contents
+            .map(|content| *known.entry(*content).or_insert_with(|| one(content)))
+            .collect()
     }
 }
 
@@ -214,7 +324,7 @@ fn check_one(dir: &Dir, content: &Identity, depth: Depth) -> std::io::Result<Ass
         Some(found) if found != (true, content.bytes()) => false,
         Some(_) if depth == Depth::Quick => true,
         Some(_) => match dir.find(&name, None)? {
-            Found::File(file, _) => Identity::of_reader(file)? == *content,
+            Found::File(file, _) => holds_exactly(file, content)?,
             Found::Missing => return Ok(AssetCheck::Missing),
             Found::Other(_) => false,
         },
@@ -224,6 +334,125 @@ fn check_one(dir: &Dir, content: &Identity, depth: Depth) -> std::io::Result<Ass
     } else {
         AssetCheck::Changed
     })
+}
+
+/// 開いたファイルの中身が `content` か。長さが違えば読まず、合っていても、長さの 1 つ先で読むのをやめる。
+fn holds_exactly(file: File, content: &Identity) -> std::io::Result<bool> {
+    Ok(file.metadata()?.len() == content.bytes()
+        && exactly(file, content.bytes())? == Some(*content))
+}
+
+/// `dir` の `name` が、名前どおりの中身のアセットなら、その中身。違えば、その理由。
+pub(crate) fn identify_by_name(dir: &Dir, name: &OsStr) -> Result<Identity, String> {
+    let (file, found) = match dir.find(name, None).map_err(|error| error.to_string())? {
+        Found::File(file, found) => (file, found),
+        Found::Missing => return Err("it is gone".to_owned()),
+        Found::Other(what) => return Err(format!("it is {what}")),
+    };
+    if !is_asset_name(name) {
+        return Err("aoto does not give files this name".to_owned());
+    }
+    ours_alone(&found).map_err(|what| format!("it is {what}"))?;
+    if found.len() > MAX_ASSET_BYTES {
+        return Err("it is larger than any file aoto imports".to_owned());
+    }
+    let content = exactly(file, found.len()).map_err(|error| error.to_string())?;
+    let content = content.ok_or("it changed while it was being read")?;
+    if name == OsStr::new(&asset_file_name(&content)) {
+        Ok(content)
+    } else {
+        Err("its content does not match its name".to_owned())
+    }
+}
+
+/// 開いている文書の、アセットのフォルダを共有で押さえておくもの。
+///
+/// 掛ける相手は、開いたフォルダそのもの (`flock`)。ファイルは増えない。持っているあいだ、ほかの aoto の片付けは進まない。
+#[derive(Debug, Default)]
+pub struct Held {
+    dir: Option<Dir>,
+    /// 押さえられなかった理由 (ほかの aoto が片付けている最中、排他のできないファイルシステム)。
+    problem: Option<String>,
+}
+
+impl Held {
+    /// `folder` を押さえる。もう押さえてあるなら、何もしない。まだないフォルダなら、何も押さえない。
+    /// 待たない。押さえられなければ、次に呼ばれたときにまた試す。
+    pub fn follow(&mut self, folder: &AssetFolder) {
+        let _ = self.take(folder);
+    }
+
+    /// 何も押さえない。
+    pub fn release(&mut self) {
+        *self = Self::default();
+    }
+
+    /// [`Held::follow`] と同じ。返すのは、ほかの誰かが片付けている最中でないか。
+    fn take(&mut self, folder: &AssetFolder) -> bool {
+        let Ok(Some(dir)) = folder.open() else {
+            self.release();
+            return true;
+        };
+        if self.dir.as_ref().is_some_and(|held| held.is_same(&dir)) {
+            return true;
+        }
+        let (dir, problem, free) = match dir.share() {
+            Ok(Taken::Yes) => (Some(dir), None, true),
+            Ok(Taken::Busy) => (None, Some("another aoto is clearing it".to_owned()), false),
+            Err(error) => (None, Some(cannot_lock(&error)), true),
+        };
+        *self = Self { dir, problem };
+        free
+    }
+
+    /// 書く前に押さえる。片付けの最中なら、`wait` まで待つ: 写し終えたばかりのものを、片付けられないように。
+    fn before_writing(&mut self, folder: &AssetFolder, wait: Duration) -> Result<(), FileError> {
+        let started = std::time::Instant::now();
+        while !self.take(folder) {
+            if started.elapsed() >= wait {
+                return Err(FileError::Locked {
+                    path: folder.path(),
+                    waited: wait,
+                });
+            }
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        Ok(())
+    }
+
+    /// ほかの誰も押さえていないと確かめて、独り占めする。返したものを手放すと、共有に戻る。
+    fn exclusively(&mut self, folder: &AssetFolder) -> Result<Exclusive<'_>, AssetError> {
+        self.take(folder);
+        let path = folder.path();
+        let refuse = |why: &str| AssetError::not_purged(format!("{}: {why}", path.display()));
+        let problem = self.problem.as_deref();
+        let dir = self
+            .dir
+            .as_ref()
+            .ok_or_else(|| refuse(problem.unwrap_or("it cannot be opened")))?;
+        match dir.claim() {
+            Ok(Taken::Yes) => Ok(Exclusive(dir)),
+            Ok(Taken::Busy) => Err(refuse(
+                "another aoto has this project open, and may use files that this one cannot see. Close it there first",
+            )),
+            Err(error) => Err(refuse(&cannot_lock(&error))),
+        }
+    }
+}
+
+fn cannot_lock(error: &std::io::Error) -> String {
+    format!(
+        "this file system cannot lock a folder ({error}), so whether another aoto uses it is unknown"
+    )
+}
+
+/// 独り占めしているフォルダ。
+struct Exclusive<'a>(&'a Dir);
+
+impl Drop for Exclusive<'_> {
+    fn drop(&mut self) {
+        let _ = self.0.share();
+    }
 }
 
 /// WAV のヘッダーから読んだこと。
@@ -352,6 +581,9 @@ fn display_name(path: &Path) -> String {
     name
 }
 
+/// 書きかけを隔離する理由。
+const INTERRUPTED: &str = "an import stopped before it was finished";
+
 /// 開いて排他した、アセットのフォルダ。書くのは、これを持っているあいだだけ。
 struct Writing<'a, F: Files + ?Sized> {
     files: &'a F,
@@ -375,10 +607,29 @@ enum Wrong {
 }
 
 impl<'a, F: Files + ?Sized> Writing<'a, F> {
-    fn begin(files: &'a F, wait: Duration, folder: &AssetFolder) -> Result<Self, FileError> {
-        let place = Place::inside(folder.open_or_make(files)?, OsStr::new(IMPORT));
+    /// フォルダを押さえて (`held`)、書く権利を取る。止まった書き手の書きかけは、消さずに隔離する
+    /// (音声の続きかもしれない)。
+    fn begin(
+        files: &'a F,
+        wait: Duration,
+        folder: &AssetFolder,
+        held: &mut Held,
+    ) -> Result<Self, FileError> {
+        let dir = folder.open_or_make(files)?;
+        held.before_writing(folder, wait)?;
+        Self::on(files, wait, dir)
+    }
+
+    /// フォルダ `dir` に書く権利を取る。
+    fn on(files: &'a F, wait: Duration, dir: Dir) -> Result<Self, FileError> {
+        let place = Place::inside(dir, OsStr::new(IMPORT));
         let lock = lock(&place, wait)?;
-        WriteLock::sweep(&lock, files, &place)?;
+        WriteLock::sweep_with(&lock, &place, |name, file| {
+            let content = crate::identity::of_open(file)?;
+            let name = name.to_string_lossy().into_owned();
+            let entry = Entry { name, content };
+            quarantine::admit(files, place.dir(), &[entry], INTERRUPTED).map(drop)
+        })?;
         Ok(Self { files, place, lock })
     }
 
@@ -448,7 +699,7 @@ impl<'a, F: Files + ?Sized> Writing<'a, F> {
 
     /// 書きかけを捨てる。確かに消えたときだけ、書き留めも消す (消せなければ、次の書き手が片付ける)。
     fn discard(&self, temporary: &OsStr) {
-        if self.files.remove(self.place.dir(), temporary).is_ok() {
+        if removal::own_temporary(self.files, self.place.dir(), temporary).is_ok() {
             WriteLock::forget(&self.lock, &self.place);
         }
     }
@@ -460,7 +711,7 @@ impl<'a, F: Files + ?Sized> Writing<'a, F> {
         let settled = (|| {
             let io = || FileError::io(dir.path());
             if self.holds(&name, &copied.content, wrong)? {
-                self.files.remove(dir, &copied.temporary).map_err(io())?;
+                removal::own_temporary(self.files, dir, &copied.temporary).map_err(io())?;
             } else {
                 let renamed = self
                     .files
@@ -483,9 +734,16 @@ impl<'a, F: Files + ?Sized> Writing<'a, F> {
         match dir.find(name, None).map_err(FileError::io(&shown))? {
             Found::Missing => return Ok(false),
             Found::File(file, _) => {
-                if Identity::of_reader(file).map_err(FileError::io(&shown))? == *content {
+                if holds_exactly(file, content).map_err(FileError::io(&shown))? {
                     return Ok(true);
                 }
+            }
+            // フォルダは、よけない: 中に何があるか分からない。
+            Found::Other(what @ "a folder") => {
+                return Err(FileError::Foreign {
+                    path: shown,
+                    problem: what.to_owned(),
+                });
             }
             Found::Other(_) => {}
         }
@@ -517,6 +775,7 @@ impl<'a, F: Files + ?Sized> Writing<'a, F> {
 }
 
 /// `path` の WAV を、`folder` に取り込む (モジュールの先頭の手順)。返すのは、参照に書く中身。
+/// `held` は、`folder` を押さえておくもの (写し始める前から、呼び手が手放すまで)。
 ///
 /// # Errors
 ///
@@ -526,10 +785,11 @@ pub fn import(
     files: &(impl Files + ?Sized),
     wait: Duration,
     folder: &AssetFolder,
+    held: &mut Held,
     path: &Path,
 ) -> Result<AssetSource, FileError> {
     let mut original = Original::open(path)?;
-    let writing = Writing::begin(files, wait, folder)?;
+    let writing = Writing::begin(files, wait, folder, held)?;
     let copied = writing.copy_original(&mut original)?;
     writing.settle(&copied, Wrong::Refuse)?;
     original.source(copied.content)
@@ -547,7 +807,7 @@ pub enum Located {
 /// なくなった (書き換えられた) アセット `wanted` を、`path` のファイルから戻す。
 ///
 /// 中身が同じファイルだけを受け付ける。違う中身は、`replace` のときだけ、新しいアセットとして取り込む。
-/// 中身の名前に違うものがあれば、消さずによける。
+/// 中身の名前に違うファイルがあれば、消さずによける。フォルダがあれば、触らずに断る。
 ///
 /// # Errors
 ///
@@ -556,12 +816,13 @@ pub fn locate(
     files: &(impl Files + ?Sized),
     wait: Duration,
     folder: &AssetFolder,
+    held: &mut Held,
     path: &Path,
     wanted: &Identity,
     replace: bool,
 ) -> Result<Located, FileError> {
     let mut original = Original::open(path)?;
-    let writing = Writing::begin(files, wait, folder)?;
+    let writing = Writing::begin(files, wait, folder, held)?;
     let copied = writing.copy_original(&mut original)?;
     let found = copied.content == *wanted;
     if !found && !replace {
@@ -581,10 +842,34 @@ pub fn locate(
     })
 }
 
-/// `contents` のうち `from` にあるものを、`to` に写す。保存先が変わるとき、プロジェクトファイルを書く前に呼ぶ。
+/// `dir` と、その隔離の中にある、`content` の名前と長さのファイル。1 つもなければ、`Err` に理由。
+/// 中身が合っているかは、写しながら確かめる。
+fn candidates(dir: &Dir, content: &Identity) -> Result<Vec<File>, String> {
+    let name = OsString::from(asset_file_name(content));
+    let batches = quarantine::batches(dir).unwrap_or_default();
+    let mut reason = "it is not there".to_owned();
+    let mut found = Vec::new();
+    for dir in std::iter::once(dir).chain(batches.iter().map(|batch| &batch.dir)) {
+        match dir.find(&name, None) {
+            Ok(Found::File(file, it)) if it.len() == content.bytes() => found.push(file),
+            Ok(Found::File(..)) => "its content was changed".clone_into(&mut reason),
+            Ok(Found::Missing) => {}
+            Ok(Found::Other(what)) => reason = format!("there is {what} in its place"),
+            Err(error) => reason = format!("it cannot be read: {error}"),
+        }
+    }
+    if found.is_empty() {
+        Err(reason)
+    } else {
+        Ok(found)
+    }
+}
+
+/// `contents` を `from` (か、その隔離) から `to` に写す。保存先が変わるとき、プロジェクトファイルを書く前に呼ぶ。
 ///
-/// 写す前に中身を確かめる: ない・書き換えられているものは、写さない (保存は止めない。保存先でも「ない」と出る)。
-/// 保存先にもうある同じ中身は、そのまま使う。中身の名前に**違う中身**があれば、置き換えずに断る
+/// 返すのは、**写せなかったもの**。返さなかったものは、どれも、名前どおりの中身で `to` にある
+/// (写しながら指紋を取ったか、もとからあったものを読んで確かめた)。ない・書き換えられているものは写さないが、保存は止めない。
+/// 中身の名前に**違う中身**があれば、置き換えずに断る
 /// (プロジェクトファイルを置き換えてよいと言われていても、それはアセットへの同意ではない)。
 ///
 /// # Errors
@@ -596,47 +881,61 @@ pub fn bring(
     wait: Duration,
     from: &AssetFolder,
     to: &AssetFolder,
+    held: &mut Held,
     contents: &BTreeSet<Identity>,
-) -> Result<(), FileError> {
+) -> Result<Vec<LeftFile>, FileError> {
+    let mut left = Vec::new();
+    let behind = |content: &Identity, reason: String| {
+        LeftFile::new(OsStr::new(&asset_file_name(content)), reason)
+    };
     let Some(source) = from.open()?.filter(|_| !contents.is_empty()) else {
-        return Ok(());
+        let missing = |content| behind(content, format!("{} is not there", from.path().display()));
+        return Ok(contents.iter().map(missing).collect());
     };
-    let same = |dir: &Dir| -> std::io::Result<bool> {
-        let (a, b) = (source.metadata()?, dir.metadata()?);
-        Ok((a.dev(), a.ino()) == (b.dev(), b.ino()))
-    };
-    if let Some(there) = to.open()? {
-        if same(&there).map_err(FileError::io(&to.path()))? {
-            return Ok(());
-        }
+    if to.open()?.is_some_and(|there| there.is_same(&source)) {
+        let states = to.check(contents, Depth::Quick);
+        let missing = contents.iter().zip(states);
+        let missing = missing.filter(|(_, state)| *state != AssetCheck::Ok);
+        return Ok(missing
+            .map(|(content, _)| behind(content, "it is not there".to_owned()))
+            .collect());
     }
     let mut writing = None;
     for content in contents {
-        let name = OsString::from(asset_file_name(content));
-        let shown = source.shown(&name);
-        let found = source.find(&name, None).map_err(FileError::io(&shown))?;
-        let Found::File(mut file, metadata) = found else {
-            continue;
+        let found = match candidates(&source, content) {
+            Ok(found) => found,
+            Err(reason) => {
+                // もとになくても、行き先にあれば足りている。
+                if to.check([content], Depth::Full) != [AssetCheck::Ok] {
+                    left.push(behind(content, reason));
+                }
+                continue;
+            }
         };
-        if metadata.len() != content.bytes() {
-            continue;
-        }
         let writing = match &writing {
             Some(writing) => writing,
-            None => writing.insert(Writing::begin(files, wait, to)?),
+            None => writing.insert(Writing::begin(files, wait, to, held)?),
         };
-        if writing.holds(&name, content, Wrong::Refuse)? {
-            continue;
-        }
-        if let Some(copied) = writing.copy(&mut file, content.bytes())? {
-            if copied.content == *content {
-                writing.settle(&copied, Wrong::Refuse)?;
-            } else {
-                writing.discard(&copied.temporary);
+        let name = OsString::from(asset_file_name(content));
+        let mut there = writing.holds(&name, content, Wrong::Refuse)?;
+        for mut file in found {
+            if there {
+                break;
+            }
+            match writing.copy(&mut file, content.bytes())? {
+                Some(copied) if copied.content == *content => {
+                    writing.settle(&copied, Wrong::Refuse)?;
+                    there = true;
+                }
+                Some(copied) => writing.discard(&copied.temporary),
+                None => {}
             }
         }
+        if !there {
+            left.push(behind(content, "its content was changed".to_owned()));
+        }
     }
-    Ok(())
+    Ok(left)
 }
 
 /// 名前が、中身から決まる形 (`<小文字の 16 進 64 桁>.wav`) か。
@@ -645,88 +944,224 @@ fn is_asset_name(name: &OsStr) -> bool {
     hex.is_some_and(|hex| Identity::from_parts(0, hex).is_ok())
 }
 
-/// `dir` にある、`keep` のどれでもないアセットのファイル。中身の名前の形で、この利用者の、ほかに名前のないファイルだけ。
-fn unused_in(dir: &Dir, keep: &BTreeSet<Identity>) -> std::io::Result<Vec<UnusedFile>> {
-    let kept: BTreeSet<String> = keep.iter().map(asset_file_name).collect();
-    let mut unused = Vec::new();
-    for name in dir.names()? {
-        if !is_asset_name(&name) || name.to_str().is_some_and(|name| kept.contains(name)) {
-            continue;
-        }
-        if let Found::File(_, found) = dir.find(&name, None)? {
-            if ours_alone(&found).is_ok() {
-                unused.push(UnusedFile {
-                    name: name.to_string_lossy().into_owned(),
-                    bytes: found.len(),
-                });
-            }
-        }
-    }
-    unused.sort_by(|a, b| a.name.cmp(&b.name));
-    Ok(unused)
+/// アセットのフォルダに aoto が置く、音声ではないもの。
+fn is_furniture(name: &OsStr) -> bool {
+    [LOCK_FILE, ".import.aoto-note", KEPT, ".DS_Store"]
+        .iter()
+        .any(|own| name == *own)
+        || is_temporary_of(name, OsStr::new(IMPORT))
+        || quarantine::is_batch_name(name)
 }
 
-/// `folder` にあって、`keep` のどれでもないファイルの一覧。何も変えない。
+/// `dir` にあって、名前が `keep` にないもの。隔離してよいもの (名前と中身が合うアセット) と、触らずに残すものに分ける。
+/// 中身を読むのは、合わせて `limit` バイトを超えるまで (残りは、次のときに)。
+fn survey(
+    dir: &Dir,
+    keep: &BTreeSet<String>,
+    limit: u64,
+) -> std::io::Result<(Vec<Entry>, Vec<LeftFile>)> {
+    let mut names = dir.names()?;
+    names.retain(|name| {
+        !is_furniture(name) && !name.to_str().is_some_and(|name| keep.contains(name))
+    });
+    names.sort();
+    let (mut unused, mut left, mut read) = (Vec::new(), Vec::new(), 0_u64);
+    for name in names {
+        if read >= limit {
+            break;
+        }
+        match identify_by_name(dir, &name) {
+            Ok(content) => {
+                read = read.saturating_add(content.bytes());
+                let name = asset_file_name(&content);
+                unused.push(Entry { name, content });
+            }
+            Err(reason) => left.push(LeftFile::new(&name, reason)),
+        }
+    }
+    Ok((unused, left))
+}
+
+fn names_of(contents: &BTreeSet<Identity>) -> BTreeSet<String> {
+    contents.iter().map(asset_file_name).collect()
+}
+
+/// `folder` にあって、どこからも使われていないファイルの一覧。何も変えない。候補は、中身まで読んで確かめる。
 ///
 /// # Errors
 ///
 /// フォルダを読めないとき。
-pub fn unused(
-    folder: &AssetFolder,
-    keep: &BTreeSet<Identity>,
-) -> Result<Vec<UnusedFile>, FileError> {
-    match folder.open()? {
-        Some(dir) => unused_in(&dir, keep).map_err(FileError::io(&folder.path())),
-        None => Ok(Vec::new()),
-    }
+pub fn unused(folder: &AssetFolder, keep: &BTreeSet<Identity>) -> Result<Unused, FileError> {
+    let Some(dir) = folder.open()? else {
+        return Ok(Unused::default());
+    };
+    let io = || FileError::io_at_owned(folder.path());
+    let (files, left) = survey(&dir, &names_of(keep), u64::MAX).map_err(io())?;
+    Ok(Unused {
+        files: files.iter().map(UnusedFile::from).collect(),
+        left,
+        quarantine: quarantine::listed(&dir).map_err(io())?,
+        ..Unused::default()
+    })
 }
 
-/// `folder` の、`keep` のどれでもないファイル ([`unused`]) を消す。返すのは、消したもの。
-/// 消せなかったものは残り、次の [`unused`] に出る。中身の名前の形でないもの (よけたもの、誰かが置いたもの) には触らない。
+/// `folder` の、どこからも使われていないファイル ([`unused`]) を隔離し、隔離の期限が来たものを消す。
+///
+/// `references` は、フォルダを独り占めしたあとに 1 度呼ばれ、いま使われているものを数える。
 ///
 /// # Errors
 ///
-/// フォルダを読めないとき、排他を取れないとき。その場合、何も消していない。
-pub fn purge(
+/// 何が使われているかを言い切れないとき ([`AssetError::NotPurged`]: ほかの aoto が開いている、排他できない、
+/// プロジェクトの使うものがない) と、`references` が失敗したとき。フォルダを読めないとき、排他を取れないとき、
+/// 書き付けを置けないとき。どの場合も、何も移していないし、消していない。
+pub fn purge<E: From<FileError>>(
     files: &(impl Files + ?Sized),
     wait: Duration,
     folder: &AssetFolder,
-    keep: &BTreeSet<Identity>,
-) -> Result<Vec<UnusedFile>, FileError> {
+    held: &mut Held,
+    references: impl FnOnce() -> Result<References, E>,
+) -> Result<Unused, E> {
     if folder.open()?.is_none() {
-        return Ok(Vec::new());
+        // 片付けるものはなくても、断る理由があれば言う。
+        needs(folder, &references()?.needed)?;
+        return Ok(Unused::default());
     }
-    let writing = Writing::begin(files, wait, folder)?;
+    let _exclusive = held.exclusively(folder).map_err(FileError::from)?;
+    let References { keep, needed } = references()?;
+    needs(folder, &needed)?;
+    let writing = Writing::on(files, wait, folder.open_or_make(files)?)?;
     let dir = writing.place.dir();
-    let mut unused = unused_in(dir, keep).map_err(FileError::io(&folder.path()))?;
-    unused.retain(|file| files.remove(dir, OsStr::new(&file.name)).is_ok());
-    // 書き出せなくても、消したファイルが電源断のあとに戻るだけ (また、使われていないものとして出る)。
-    let _ = files.sync_dir(dir);
-    Ok(unused)
+    let io = || FileError::io_at_owned(folder.path());
+    let (unused, mut left) = survey(dir, &names_of(&keep), u64::MAX).map_err(io())?;
+    let mut done = Unused::default();
+    if !unused.is_empty() {
+        let admitted = quarantine::admit(files, dir, &unused, "nothing used it").map_err(io())?;
+        left.extend(admitted.left);
+        done.moved_to = Some(admitted.folder).filter(|_| !admitted.moved.is_empty());
+        done.files = admitted.moved;
+    }
+    done.left = left;
+    // 移したあとは、読めなくても失敗にしない (移したことを、答えから落とさない)。
+    done.removed = quarantine::expire(files, dir, &keep).unwrap_or_default();
+    done.quarantine = quarantine::listed(dir).unwrap_or_default();
+    Ok(done)
 }
 
-/// まだ保存していなかった文書のフォルダを、中身ごと消す。文書を保存した・捨てたあとに呼ぶ。
-/// 消すのは aoto が付けた名前のものだけ。ほかに何かあれば、それとフォルダは残る。
+/// プロジェクトの使うものが、すべてあるか。
+fn needs(folder: &AssetFolder, needed: &BTreeSet<Identity>) -> Result<(), FileError> {
+    let states = folder.check(needed, Depth::Quick);
+    let missing = states
+        .iter()
+        .filter(|state| **state != AssetCheck::Ok)
+        .count();
+    if missing == 0 {
+        return Ok(());
+    }
+    Err(AssetError::not_purged(format!(
+        "{missing} of the audio files that the project uses are missing or changed in {}, \
+         so it may be the folder of another project. Bring them back first (`aoto --live show` says how)",
+        folder.path().display()
+    ))
+    .into())
+}
+
+/// 隔離にあるアセットを、もとの場所に戻す。`only` があれば、その名前の隔離のフォルダだけ。
+/// 返すのは、戻したものと、戻せなかったもの。
 ///
 /// # Errors
 ///
-/// 読めない・消せないとき。
-pub fn clear(folder: &AssetFolder) -> Result<(), FileError> {
+/// フォルダを読めないとき、排他を取れないとき、`only` の名前のフォルダがないとき ([`AssetError::NoQuarantine`])。
+pub fn restore(
+    files: &(impl Files + ?Sized),
+    wait: Duration,
+    folder: &AssetFolder,
+    held: &mut Held,
+    only: Option<&str>,
+) -> Result<(Vec<UnusedFile>, Vec<LeftFile>), FileError> {
+    let restored = if folder.open()?.is_some() {
+        let writing = Writing::begin(files, wait, folder, held)?;
+        quarantine::restore(files, writing.place.dir(), only)
+            .map_err(FileError::io_at_owned(folder.path()))?
+    } else {
+        only.is_none().then(Default::default)
+    };
+    let missing = || AssetError::NoQuarantine {
+        folder: only.unwrap_or_default().to_owned(),
+    };
+    Ok(restored.ok_or_else(missing)?)
+}
+
+/// [`KEPT`] の中身。
+#[derive(serde::Serialize, serde::Deserialize)]
+struct Kept {
+    why: String,
+    files: BTreeSet<String>,
+}
+
+/// まだ保存していなかった文書のフォルダ `folder` に、行き先に写せなかったもの `left` を残すと書き付ける。
+/// 書き付けのあるものは、[`retire`] も隔離しない。
+///
+/// # Errors
+///
+/// 書けないとき。
+pub fn keep_behind(
+    files: &(impl Files + ?Sized),
+    folder: &AssetFolder,
+    left: &[LeftFile],
+) -> Result<(), FileError> {
     let Some(dir) = folder.open()? else {
         return Ok(());
     };
     let io = || FileError::io_at_owned(folder.path());
-    let own = [".import.lock", ".import.aoto-note"];
-    for name in dir.names().map_err(io())? {
-        let ours = is_asset_name(&name)
-            || is_temporary_of(&name, OsStr::new(IMPORT))
-            || own.iter().any(|own| name == *own);
-        if ours {
-            dir.remove(&name).map_err(io())?;
+    let kept = Kept {
+        why: "these files could not be copied to where the project was saved".to_owned(),
+        files: left.iter().map(|left| left.name.clone()).collect(),
+    };
+    let text = serde_json::to_vec_pretty(&kept).map_err(FileError::Encode)?;
+    let mut file = match files.create(&dir, OsStr::new(KEPT), 0o600) {
+        // 前に書き付けたものが残っている。片付けないことに変わりはない。
+        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => return Ok(()),
+        file => file.map_err(io())?,
+    };
+    files.write(&mut file, &text).map_err(io())?;
+    files.sync(&file).map_err(io())?;
+    files.sync_dir(&dir).map_err(io())
+}
+
+/// もう誰の作業でもない (記録のない) 文書のフォルダを片付ける: 残っているアセットを隔離し、期限の来たものを消し、
+/// 何もなくなったフォルダを外す。中身を読むのは、合わせて `limit` バイトを超えるまで (残りは、次の起動で)。
+/// `keep` は、期限が来ても消さないもの。`None` なら、何も消さない (何が使われているか分からない)。
+///
+/// # Errors
+///
+/// フォルダを読めないとき、書き付けを置けないとき。
+pub fn retire(
+    files: &(impl Files + ?Sized),
+    folder: &AssetFolder,
+    keep: Option<&BTreeSet<Identity>>,
+    limit: u64,
+) -> Result<(), FileError> {
+    let io = || FileError::io_at_owned(folder.path());
+    let Some(dir) = folder.open()? else {
+        return Ok(());
+    };
+    let kept = match dir.find(OsStr::new(KEPT), None).map_err(io())? {
+        Found::Missing => BTreeSet::new(),
+        Found::File(file, _) => {
+            let kept = serde_json::from_reader::<_, Kept>(BufReader::new(file));
+            // 読めない書き付けは、何を残すのかが分からない。何もしない。
+            let Ok(kept) = kept else { return Ok(()) };
+            kept.files
         }
+        Found::Other(_) => return Ok(()),
+    };
+    let (unused, _) = survey(&dir, &kept, limit).map_err(io())?;
+    if !unused.is_empty() {
+        let why = "the unsaved project it was imported into was saved elsewhere or thrown away";
+        quarantine::admit(files, &dir, &unused, why).map_err(io())?;
     }
-    if dir.names().map_err(io())?.is_empty() {
-        folder.parent.remove_folder(&folder.name).map_err(io())?;
+    if let Some(keep) = keep {
+        quarantine::expire(files, &dir, keep).map_err(io())?;
     }
-    Ok(())
+    removal::emptied_folder(&folder.parent, &folder.name, &dir).map_err(io())
 }

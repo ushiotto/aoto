@@ -39,6 +39,8 @@ export const cliOnlyRequests: Partial<Record<Request["op"], string>> = {
   asset_verify: ASSET_UI,
   asset_unused: ASSET_UI,
   asset_purge: ASSET_UI,
+  asset_restore: ASSET_UI,
+  asset_collect: ASSET_UI,
   meters:
     "画面には、同じ値が、アプリからひとりでに届く (src/api.ts の onMeters)。依頼の答えは、いつもプロジェクト全体を運ぶので、くり返し読むのには使わない",
   batch:

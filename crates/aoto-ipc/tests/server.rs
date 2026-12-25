@@ -134,7 +134,9 @@ impl State {
             | Request::AssetLocate { .. }
             | Request::AssetVerify
             | Request::AssetUnused
-            | Request::AssetPurge { .. } => rejected("no files in this test".to_owned()),
+            | Request::AssetPurge { .. }
+            | Request::AssetRestore { .. }
+            | Request::AssetCollect { .. } => rejected("no files in this test".to_owned()),
             Request::Quit { .. } => rejected("this test never quits".to_owned()),
             Request::AudioStatus
             | Request::AudioDevices

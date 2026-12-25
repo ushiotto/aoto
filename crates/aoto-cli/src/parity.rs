@@ -137,6 +137,15 @@ fn arguments(request: &Request) -> Vec<String> {
         Request::AssetVerify => words(&["asset-verify"]),
         Request::AssetUnused => words(&["asset-unused"]),
         Request::AssetPurge { expected } => with(expected, &None, words(&["asset-purge"])),
+        Request::AssetRestore { folder, expected } => {
+            let words = ["asset-restore"].into_iter().chain(folder.as_deref());
+            with(expected, &None, words.map(str::to_owned).collect())
+        }
+        Request::AssetCollect { folder, expected } => with(
+            expected,
+            &None,
+            words(&["asset-collect", &folder.to_string_lossy()]),
+        ),
         Request::RecoveryDiscard { journal, expected } => with(
             expected,
             &None,
@@ -559,6 +568,10 @@ impl Side {
                 path: self.dir.join(path),
                 expected: *expected,
             },
+            Request::AssetCollect { folder, expected } => Request::AssetCollect {
+                folder: self.dir.join(folder),
+                expected: *expected,
+            },
             Request::AssetLocate {
                 asset,
                 path,
@@ -574,6 +587,7 @@ impl Side {
             | Request::AssetVerify
             | Request::AssetUnused
             | Request::AssetPurge { .. }
+            | Request::AssetRestore { .. }
             | Request::Dispatch { .. }
             | Request::Batch { .. }
             | Request::New { .. }
@@ -681,6 +695,8 @@ fn cli(target: &[&str], arguments: &[String]) -> Cli {
 fn saved_part(output: &str) -> serde_json::Value {
     let mut json: serde_json::Value = serde_json::from_str(output).expect("json");
     for key in [
+        // 探したフォルダは、側ごとに別の場所。
+        "asset_help",
         "runtime",
         // 再生位置は、再生の状態 (ファイルでは、いつも曲の頭)。
         "playhead",
@@ -906,7 +922,7 @@ impl Rig {
                     files: *answer.files,
                 };
                 let output = serde_json::to_string_pretty(&shown).expect("json");
-                Ok(without_origin(&output, direct_document))
+                Ok(neutral(&self.direct_side, &output, direct_document))
             }
             Response::Error(failure) => Err(neutral(
                 &self.direct_side,
@@ -985,7 +1001,9 @@ impl Rig {
         let file_document = aoto_app::file_document(&self.file);
         // 取り込むもとのファイルは、起動中のアプリと同じもの (ファイルモードの側には、保存したファイルがそろっていない)。
         let sources = match request {
-            Request::AssetImport { .. } | Request::AssetLocate { .. } => &self.live_side,
+            Request::AssetImport { .. }
+            | Request::AssetLocate { .. }
+            | Request::AssetCollect { .. } => &self.live_side,
             _ => &self.file_side,
         };
         let on_file = cli(
@@ -1085,9 +1103,11 @@ impl Rig {
             Request::Show
             | Request::AssetImport { .. }
             | Request::AssetLocate { .. }
+            | Request::AssetCollect { .. }
             | Request::AssetVerify
             | Request::AssetUnused
             | Request::AssetPurge { .. }
+            | Request::AssetRestore { .. }
             | Request::Dispatch { .. }
             | Request::Batch { .. }
             | Request::New { .. }
@@ -1133,6 +1153,8 @@ fn variant(request: &Request) -> String {
         Request::AssetVerify => "asset-verify".to_owned(),
         Request::AssetUnused => "asset-unused".to_owned(),
         Request::AssetPurge { .. } => "asset-purge".to_owned(),
+        Request::AssetRestore { .. } => "asset-restore".to_owned(),
+        Request::AssetCollect { .. } => "asset-collect".to_owned(),
         Request::RecoveryDiscard { .. } => "recovery-discard".to_owned(),
         Request::Quit { discard: false, .. } => "quit".to_owned(),
         Request::Quit { discard: true, .. } => "quit --discard".to_owned(),
@@ -1665,6 +1687,8 @@ fn expecting(mut request: Request, expected: Expected) -> Request {
         | Request::AssetImport { expected: slot, .. }
         | Request::AssetLocate { expected: slot, .. }
         | Request::AssetPurge { expected: slot }
+        | Request::AssetRestore { expected: slot, .. }
+        | Request::AssetCollect { expected: slot, .. }
         | Request::RecoveryDiscard { expected: slot, .. }
         | Request::Quit { expected: slot, .. } => *slot = expected,
     }

@@ -10,7 +10,9 @@ mod dir;
 pub mod format;
 mod identity;
 pub mod migrations;
+mod quarantine;
 pub mod recovery;
+pub mod removal;
 pub mod save;
 mod unique;
 mod v4;
@@ -23,10 +25,13 @@ use std::time::Duration;
 use aoto_core::Session;
 pub use aoto_core::{Identity, InvalidIdentity};
 
-pub use assets::{AssetCheck, AssetError, AssetFolder, Depth, UnusedFile};
+pub use assets::{
+    AssetCheck, AssetError, AssetFolder, Depth, Held, LeftFile, References, Unused, UnusedFile,
+};
 pub use dir::Dir;
 pub use format::{FormatError, CURRENT_VERSION};
 pub use identity::Identify;
+pub use quarantine::Quarantined;
 pub use save::{Belief, Conflict, Disk, Files, Place, Replace, LOCK_WAIT};
 pub use validation::{InvalidFile, MAX_FILE_BYTES};
 
@@ -68,6 +73,13 @@ pub enum FileError {
         path.display()
     )]
     Foreign { path: PathBuf, problem: String },
+    /// 保存先が、aoto が片付けるフォルダ (アセットのフォルダ、復旧用のフォルダ) の中。何も書いていない。
+    #[error(
+        "{}: is inside a folder that aoto keeps audio files or unsaved work in and clears by itself. \
+         Nothing was written. Save somewhere else",
+        path.display()
+    )]
+    Managed { path: PathBuf },
     /// 置き換えは済んだが、フォルダを書き出せなかった。**ファイルはもう新しい中身** (`written`) で、
     /// 電源が切れると元に戻るかもしれない。
     #[error(
@@ -289,6 +301,7 @@ pub fn save_with(
 
 /// [`save_with`] と同じ。ただし、プロジェクトファイルを書く前に、`session` が指しうるアセットを `from` から持っていく
 /// ([`assets::bring`]): 新しい場所のプロジェクトファイルが、まだ届いていないアセットを指すことはない。
+/// 持っていけなかったものは `left` に入る (保存が失敗しても、失敗するまでに分かったものは入る)。
 ///
 /// アセットを写すのは、保存先がいま `belief` のとおりだと確かめてから (断られる保存は、何も写さない)。
 /// 同じ排他の中で、書く直前にもう 1 度確かめる。
@@ -304,64 +317,87 @@ pub fn save_bringing(
     session: &Session,
     belief: Belief,
     from: &AssetFolder,
+    left: &mut Vec<LeftFile>,
 ) -> Result<Identity, FileError> {
+    save::check_destination(path, None)?;
     let place = save::resolve(path)?;
     let lock = save::lock(&place, wait)?;
     let contents = session.asset_contents();
     if !contents.is_empty() {
         let text = encode_within_limit(&place, session)?;
         belief.check_at(&place, Identity::of(text.as_bytes()))?;
-        assets::bring(files, wait, from, &place.assets()?, &contents)?;
+        // 保存先を押さえるのは、写すあいだだけ (片付けは、プロジェクトファイルの排他でも止まる)。
+        let to = place.assets()?;
+        left.extend(assets::bring(
+            files,
+            wait,
+            from,
+            &to,
+            &mut Held::default(),
+            &contents,
+        )?);
     }
     write(files, &lock, &place, session, belief)
 }
 
-/// ファイル `path` のプロジェクトと履歴、記録 `journals`、`session` のどれからも使われていないアセットのファイルを消す。
-/// 返すのは、消したもの。
+/// ファイル `path` のプロジェクトと履歴、`references` のどれからも使われていないアセットを隔離し、
+/// 隔離の期限が来たものを消す ([`assets::purge`])。
 ///
 /// プロジェクトファイルを排他したまま行う: ファイルモードの取り込み (写してから、同じ排他の中で参照を書く) の途中の
-/// ファイルを消さない。
+/// ファイルに触らない。
 ///
 /// # Errors
 ///
-/// プロジェクトファイルが読めないとき (何が使われているか分からないので、何も消さない)、排他を取れないとき。
-pub fn purge_assets(
+/// [`assets::purge`] と同じ。プロジェクトファイルがない・読めないとき (何が使われているか分からない)。
+pub fn purge_assets<E: From<FileError>>(
     files: &(impl Files + ?Sized),
     wait: Duration,
     path: &Path,
-    keep: std::collections::BTreeSet<Identity>,
-) -> Result<Vec<UnusedFile>, FileError> {
+    held: &mut Held,
+    references: impl FnOnce() -> Result<References, E>,
+) -> Result<Unused, E> {
     let place = save::resolve(path)?;
     let _lock = save::lock(&place, wait)?;
-    let keep = kept_by_file(&place, keep)?;
-    assets::purge(files, wait, &place.assets()?, &keep)
+    assets::purge(files, wait, &place.assets()?, held, || {
+        Ok(with_file(&place, references()?)?)
+    })
 }
 
-/// ファイル `path` のプロジェクトと履歴からも、`keep` からも使われていないアセットのファイル。何も変えない。
+/// ファイル `path` のプロジェクトと履歴からも、`references` からも使われていないアセットのファイル。何も変えない。
 ///
 /// # Errors
 ///
-/// プロジェクトファイルか、アセットのフォルダが読めないとき。
-pub fn unused_assets(
-    path: &Path,
-    keep: std::collections::BTreeSet<Identity>,
-) -> Result<Vec<UnusedFile>, FileError> {
+/// プロジェクトファイルがない・読めないとき、アセットのフォルダが読めないとき。
+pub fn unused_assets(path: &Path, references: References) -> Result<Unused, FileError> {
     let place = save::resolve(path)?;
-    let keep = kept_by_file(&place, keep)?;
-    assets::unused(&place.assets()?, &keep)
+    let references = with_file(&place, references)?;
+    assets::unused(&place.assets()?, &references.keep)
 }
 
-/// `keep` に、`place` にいまあるプロジェクトファイルが指しうるものを足す。
-fn kept_by_file(
-    place: &Place,
-    mut keep: std::collections::BTreeSet<Identity>,
-) -> Result<std::collections::BTreeSet<Identity>, FileError> {
-    if let Some((file, _)) = place.open()? {
-        let text = read_file_within_limit(file, place.path())?;
-        let (session, _) = decode_identified(&text, place.path())?;
-        keep.extend(session.asset_contents());
-    }
-    Ok(keep)
+/// `references` に、`place` にいまあるプロジェクトファイルが指すものを足す。
+fn with_file(place: &Place, mut references: References) -> Result<References, FileError> {
+    let unknown = |problem: String| {
+        AssetError::not_purged(format!(
+            "{}: {problem}, so which audio files it uses is unknown",
+            place.path().display()
+        ))
+    };
+    let Some((file, _)) = place.open()? else {
+        return Err(unknown("the project file is not there".to_owned()).into());
+    };
+    let read = read_file_within_limit(file, place.path())
+        .and_then(|text| decode_identified(&text, place.path()));
+    let (session, _) = read.map_err(|error| unknown(format!("it cannot be read ({error})")))?;
+    references.keep.extend(session.asset_contents());
+    references.needed.extend(used_now(&session));
+    Ok(references)
+}
+
+/// `session` のプロジェクトが、いま使っているもの (履歴の中のものは含まない)。
+#[must_use]
+pub fn used_now(session: &Session) -> std::collections::BTreeSet<Identity> {
+    let assets = session.project().assets.iter();
+    assets.map(|asset| asset.source.content).collect()
 }
 
 /// 保存する中身。開き直せない大きさのファイルは作らない。
