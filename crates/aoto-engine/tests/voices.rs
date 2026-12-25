@@ -1258,3 +1258,23 @@ fn a_note_off_that_passes_under_a_mismatched_plan_is_not_lost() {
     );
     assert!(back.iter().all(|sample| sample.to_bits() == 0));
 }
+
+/// 横取りが 1 ms のあいだに 2 度あっても、2 度めの新しいノートは鳴る: 消えていく途中の発音は、発音の置き場とは別の
+/// 置き場 (同じ数だけある) で消える。前に横取りした置き場が、すぐにまた選ばれても、断らない。
+#[test]
+fn a_second_steal_within_the_fade_still_plays_the_new_note() {
+    let mut notes: Vec<NoteSpec> = (0..VOICES_PER_TRACK).map(|_| (36, 0.0, 2.0, 100)).collect();
+    // フレーム 6000 で 12 フレームだけのノート、フレーム 6024 (前の横取りが消えきる前) で 1 拍のノート。
+    notes.extend([(60, 0.25, 0.000_5, 100), (72, 0.251, 1.0, 100)]);
+    let session = session(Instrument::Saw, 120.0, 4.0, &notes);
+    let ids = note_ids(&session);
+    let mut engine = Engine::new(SR);
+    render(&mut engine, &plan(&session), 6_025);
+    let census = engine.census();
+    assert_eq!(
+        (census.stolen, census.fading, census.rejected),
+        (2, 2, 0),
+        "{census:?}"
+    );
+    assert!(held(&engine).contains(&ids[VOICES_PER_TRACK + 1]));
+}
