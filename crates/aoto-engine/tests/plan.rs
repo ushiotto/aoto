@@ -113,7 +113,7 @@ proptest! {
         for (command, frames) in steps {
             let _ = session.dispatch(&command);
             let (project, runtime) = (session.project(), session.runtime());
-            let plan = planner.plan(Generation::FIRST, project, runtime);
+            let plan = planner.plan(Generation::FIRST, project, runtime).expect("room");
             let again = RenderPlan::new(Generation::FIRST, project, runtime, rate);
             prop_assert!(plan == again, "{:?} のあと", command);
             prop_assert_ne!(plan.stamp(), again.stamp(), "作るたびに、違う印");
@@ -286,8 +286,11 @@ fn the_planner_reuses_the_index_of_an_unchanged_clip() {
     };
     let mut session = session_with_long_notes();
     let mut planner = Planner::new(48_000);
-    let mut plan =
-        |session: &Session| planner.plan(Generation::FIRST, session.project(), session.runtime());
+    let mut plan = |session: &Session| {
+        planner
+            .plan(Generation::FIRST, session.project(), session.runtime())
+            .expect("room")
+    };
     let first = plan(&session);
     session
         .dispatch(&Command::tune(1, ParamId::GainDb, -6.0))
@@ -341,8 +344,11 @@ fn a_clip_that_only_grew_longer_gets_a_new_index_and_its_next_pass_sounds_like_a
     const BEAT: usize = 24_000;
     let mut session = session_with_long_notes();
     let mut planner = Planner::new(RATE);
-    let mut plan =
-        |session: &Session| planner.plan(Generation::FIRST, session.project(), session.runtime());
+    let mut plan = |session: &Session| {
+        planner
+            .plan(Generation::FIRST, session.project(), session.runtime())
+            .expect("room")
+    };
     let short = plan(&session);
     let notes = std::sync::Arc::clone(&clip_of(&session).notes);
     let (track, scene) = (1.into(), 1.into());
@@ -429,8 +435,12 @@ fn clips_that_share_their_notes_do_not_share_an_index() {
     let only_twin = session.runtime().clone();
 
     let mut planner = Planner::new(RATE);
-    let _ = planner.plan(Generation::FIRST, &project, &both);
-    let continued = planner.plan(Generation::FIRST, &project, &only_twin);
+    let _ = planner
+        .plan(Generation::FIRST, &project, &both)
+        .expect("room");
+    let continued = planner
+        .plan(Generation::FIRST, &project, &only_twin)
+        .expect("room");
     let fresh = RenderPlan::new(Generation::FIRST, &project, &only_twin, RATE);
     assert!(
         continued == fresh,

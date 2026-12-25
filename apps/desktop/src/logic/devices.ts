@@ -23,6 +23,8 @@ export const KIND_NAMES: Readonly<Record<DeviceKind, string>> = {
   gain: "Gain",
   eq: "EQ",
   saturator: "Saturator",
+  delay: "Delay",
+  reverb: "Reverb",
 };
 
 /** 挿せる種類: 表にあるもののうち、音源 (先頭に 1 つ、いつもある) を除いたもの。 */

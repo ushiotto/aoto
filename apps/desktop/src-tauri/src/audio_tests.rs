@@ -8,7 +8,9 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
-use aoto_core::{Bpm, Command, Generation, SampleFrame, Session, SlotPhase, TICKS_PER_BEAT};
+use aoto_core::{
+    Bpm, Command, DeviceKind, Generation, SampleFrame, Session, SlotPhase, TICKS_PER_BEAT,
+};
 use aoto_engine::launch::Launches;
 use aoto_engine::plan::RenderPlan;
 use aoto_engine::transport::{Applied, Resume};
@@ -1401,6 +1403,64 @@ fn a_tempo_edit_before_the_first_callback_of_a_reopened_stream_does_not_move_the
         "拍が {heard} tick になった。期待は {expected} tick (1 tick 未満の切り捨てだけを許す)"
     );
     rig.assert_consistent();
+}
+
+/// コールバックが来ないまま、長い履歴を持つデバイスを消しては戻しても、履歴の数には上限がある: 作れない計画は飛ばし、コールバックが
+/// 前の計画を手放したあとの刻みで、そのときの文書の計画を送る。
+#[test]
+fn plans_with_too_many_histories_wait_until_the_audio_thread_lets_go_and_then_only_the_newest_is_sent(
+) {
+    let mut session = Session::default();
+    // 6 トラックに 14 個ずつ。消して戻すたびに 14 個が新しくなるので、受け渡しの列 (16 枚) がいっぱいになる前に、上限を超える。
+    for track in 1..=6usize {
+        let add = Command::TrackAdd {
+            name: "x".to_owned(),
+        };
+        session.dispatch(&add).expect("a track");
+        for _ in 0..4 {
+            let device = 2.into();
+            let remove = Command::DeviceRemove {
+                track: track.into(),
+                device,
+            };
+            session.dispatch(&remove).expect("a device");
+        }
+        for _ in 0..14 {
+            let insert = Command::DeviceInsert {
+                track: track.into(),
+                position: 2,
+                kind: DeviceKind::Delay,
+            };
+            session.dispatch(&insert).expect("a delay");
+        }
+    }
+    let rig = Rig::over(session, vec![device("mock:a")], Preferences::nowhere());
+    rig.state.launch_audio();
+    let bytes = || rig.state.audio.lock().expect("lock").history_bytes();
+    let one = bytes();
+    let mut most = 0;
+    for _ in 0..15 {
+        rig.edit(Command::TrackRemove { track: 1.into() });
+        rig.edit(Command::Undo);
+        most = most.max(bytes());
+        assert!(bytes() * 84 <= one * 192, "{} / {one}", bytes());
+    }
+    assert_eq!(
+        most * 84,
+        one * (84 + 7 * 14),
+        "前提: 上限の手前で止まっている"
+    );
+    let newest = rig.plan_at(48_000);
+    rig.mock.pump(64).expect("a stream");
+    assert!(
+        rig.mock.latest().expect("a plan") != newest,
+        "前提: まだ届いていない"
+    );
+    rig.after(10);
+    assert_eq!(rig.mock.latest().expect("a plan"), newest);
+    rig.mock.pump(64).expect("a stream");
+    rig.after(10);
+    assert_eq!(bytes(), one, "前の計画は、履歴ごと解放されています");
 }
 
 /// 1 つのノート (ノコギリ波、拍 1 から 2 拍ぶん) だけのプロジェクトを、120 BPM で鳴らしている状態。

@@ -146,7 +146,7 @@ fn plan_at(session: &Session, rate: u32) -> RenderPlan {
     )
 }
 
-/// 音を出しているエンジンと、これまでに出した音 (左)。
+/// 音を出しているエンジン。
 struct Player {
     engine: Engine,
     rate: u32,
@@ -168,21 +168,29 @@ impl Player {
         }
     }
 
-    /// `session` にして、`frames` フレームを、`sizes` の大きさのブロックに (繰り返して) 分けて。
+    /// `session` にして、`frames` フレームを、`sizes` の大きさのブロックに (繰り返して) 分けて。左右を交互に並べて返す。
     fn hear_in(&mut self, session: &Session, frames: usize, sizes: &[usize]) -> Vec<f32> {
         let mut heard = Vec::new();
+        let mut left = frames;
         let mut sizes = sizes.iter().cycle();
-        while heard.len() < frames {
-            let size = (*sizes.next().expect("sizes")).min(frames - heard.len());
-            heard.extend(self.hear(session, size));
+        while left > 0 {
+            let size = (*sizes.next().expect("sizes")).min(left);
+            heard.extend(self.hear_both(session, size));
+            left -= size;
         }
         heard
     }
 
-    /// `session` にして、`frames` フレーム。左だけを返す (音源はモノラル)。
-    fn hear(&mut self, session: &Session, frames: usize) -> Vec<f32> {
+    /// `session` にして、`frames` フレーム。左右を交互に並べて返す。
+    fn hear_both(&mut self, session: &Session, frames: usize) -> Vec<f32> {
         let mut out = vec![0.0f32; frames * 2];
         self.engine.render(&plan_at(session, self.rate), &mut out);
+        out
+    }
+
+    /// `session` にして、`frames` フレーム。左だけを返す (音源はモノラル)。
+    fn hear(&mut self, session: &Session, frames: usize) -> Vec<f32> {
+        let out = self.hear_both(session, frames);
         assert!(out.as_chunks::<2>().0.iter().all(|[l, r]| l == r));
         out.iter().copied().step_by(2).collect()
     }
@@ -413,15 +421,19 @@ fn removing_a_device_takes_its_tail_and_leaves_the_others() {
         "残したデバイスの余韻まで消えました"
     );
     assert!(last(&rest).1 < INAUDIBLE);
-    // 抜いたデバイスの状態だけが消えている: 110 Hz のうねりは残らない。
-    let slow: f64 = rest[..4_800].iter().map(|x| f64::from(*x)).sum::<f64>() / 4_800.0;
+    // 抜いたデバイスの状態だけが、つなぎ終わる (5 ms) までに消えている: 110 Hz のうねりは残らない。
+    let slow = rest[240..5_040].iter().map(|x| f64::from(*x));
+    let slow: f64 = slow.sum::<f64>() / 4_800.0;
     assert!(slow.abs() < 1e-3, "{slow}");
 
-    // 余韻を持つデバイスがなくなれば、何も残らない。
+    // 余韻を持つデバイスがなくなれば、5 ms かけて消えて、何も残らない。
     let mut player = Player::new(RATE);
     player.hear(&before, HEARD);
     player.hear(&stopped, RELEASE);
     let none = edited(&without, &[remove(2)]);
+    let closing = player.hear(&none, 1_000);
+    assert!(peak(&closing[..100]) > 1e-3, "飛ばずに閉じる");
+    assert_eq!(peak(&closing[240..]), 0.0);
     assert_eq!(peak(&player.hear(&none, 1_000)), 0.0);
     assert_eq!(player.engine.work().mixed_frames, 0);
 }
@@ -617,8 +629,8 @@ proptest! {
         // 途中で上限に着いて、消える。
         let bound = TailBound { limit, fade };
         let (mut whole, mut cut) = (Player::bounded(RATE, bound), Player::bounded(RATE, bound));
-        whole.hear(&session, 5_000);
-        cut.hear(&session, 5_000);
+        whole.hear_both(&session, 5_000);
+        cut.hear_both(&session, 5_000);
         for (step, frames) in steps {
             let command = match step {
                 0..=2 => stop_now(),
@@ -629,7 +641,7 @@ proptest! {
                 _ => set(2, ParamId::Resonance, 0.5),
             };
             session = edited(&session, &[command]);
-            let expected = whole.hear(&session, frames);
+            let expected = whole.hear_both(&session, frames);
             let heard = cut.hear_in(&session, frames, &sizes);
             prop_assert!(heard == expected);
         }

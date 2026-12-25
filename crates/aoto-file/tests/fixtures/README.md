@@ -32,6 +32,8 @@
 | `v12-follow.aoto` | 同じ `aoto` で `follow.sh` を実行。フォローアクションを付ける・替える・外す・名指ししたクリップを消す変更が、Undo と Redo に入っている |
 | `v13-early.aoto` / `v13-history.aoto` / `v13-mixer.aoto` / `v13-transport.aoto` / `v13-devices.aoto` / `v13-launch.aoto` / `v13-assets.aoto` / `v13-routing.aoto` / `v13-follow.aoto` | 版 13 (音源のデバイスに、サンプラーの設定を足した) にした最初の `aoto` で、同じスクリプトを実行。版 12 の見本との違いは、版の番号と、どの音源にも入る既定の設定だけ (`tests/sampler.rs`) |
 | `v13-sampler.aoto` | 同じ `aoto` で `sampler.sh` を実行。サンプルを選ぶ・替える・外す、設定を変える、使っているトラックごと消す変更が、Undo と Redo に入っている。参照だけなので、開くとどの音声ファイルもない |
+| `v14-early.aoto` / `v14-history.aoto` / `v14-mixer.aoto` / `v14-transport.aoto` / `v14-devices.aoto` / `v14-launch.aoto` / `v14-assets.aoto` / `v14-routing.aoto` / `v14-follow.aoto` / `v14-sampler.aoto` | 版 14 (デバイスの種類に、ディレイとリバーブを足した) にした最初の `aoto` で、同じスクリプトを実行。版 13 の見本とは、版の番号しか違わない (`tests/new_kinds.rs`) |
+| `v14-echoes.aoto` | 同じ `aoto` で `echoes.sh` を実行。ディレイとリバーブが、いまのチェーンにも、履歴 (足す・消す・値・バイパス・トラックごと消す。Undo・Redo の両方) にも入っている。版 14 より前には、この見本はない |
 
 版 2 までのスクリプトには、`tempo-set` のあとに `scene-launch` (early は `1`、history は `3`) の行があった。
 版 3 からは、プロジェクトファイルに対する起動は断られる (ファイルは何が鳴っているかを持たない) ので、その行は外してある。

@@ -11,9 +11,9 @@
 use std::path::PathBuf;
 
 use aoto_core::{
-    BandSwitch, Command, DeviceKind, Distortion, Filter, FollowDeed, FollowUnit, Generation,
-    Instrument, LaunchQuantize, MixParam, ParamId, ParamValue, Project, SatShape, Session,
-    MAX_DEVICES_PER_TRACK, MAX_GROUP_DEPTH, MAX_RETURNS, MAX_TRACKS,
+    BandSwitch, Command, DelayMode, DelaySync, DeviceKind, Distortion, Filter, FollowDeed,
+    FollowUnit, Generation, Instrument, LaunchQuantize, MixParam, ParamId, ParamValue, Project,
+    SatShape, Session, MAX_DEVICES_PER_TRACK, MAX_GROUP_DEPTH, MAX_RETURNS, MAX_TRACKS,
 };
 use aoto_engine::meters::{Board, Level};
 use aoto_engine::plan::RenderPlan;
@@ -405,6 +405,27 @@ fn chain_eq() -> Vec<Command> {
     commands
 }
 
+/// 先頭が、拍に合わせて左右を行き来するディレイ。
+fn chain_delay() -> Vec<Command> {
+    vec![
+        insert(1, 2, DeviceKind::Delay),
+        set(1, 2, ParamId::DelaySync, DelaySync::EighthDotted),
+        set(1, 2, ParamId::DelayMode, DelayMode::PingPong),
+        set(1, 2, ParamId::DelayOffsetMs, -7.5),
+        set(1, 2, ParamId::DelayFeedback, 0.65),
+    ]
+}
+
+/// 先頭がリバーブ。
+fn chain_reverb() -> Vec<Command> {
+    vec![
+        insert(1, 2, DeviceKind::Reverb),
+        set(1, 2, ParamId::ReverbSize, 0.8),
+        set(1, 2, ParamId::ReverbDecayS, 6.5),
+        set(1, 2, ParamId::ReverbPreDelayMs, 30.0),
+    ]
+}
+
 /// 同じ EQ を、バイパスしたもの。
 fn chain_bypassed() -> Vec<Command> {
     let mut commands = chain_eq();
@@ -529,6 +550,8 @@ fn map_names() -> Vec<Command> {
         // どの種類のデバイスの部品も、地図に出す。
         insert(1, 6, DeviceKind::Eq),
         insert(1, 7, DeviceKind::Saturator),
+        insert(1, 8, DeviceKind::Delay),
+        insert(1, 9, DeviceKind::Reverb),
         follow(1, 1, 16, 1),
     ]
 }
@@ -597,6 +620,8 @@ fn scripts() -> Vec<Script> {
             .steps(vec![click_scene(3)]),
         script("chain_full", Session::demo()).setup(chain_full()),
         script("chain_eq", Session::demo()).setup(chain_eq()),
+        script("chain_delay", Session::demo()).setup(chain_delay()),
+        script("chain_reverb", Session::demo()).setup(chain_reverb()),
         script("chain_bypassed", Session::demo()).setup(chain_bypassed()),
         script("routing", Session::demo())
             .setup(routing())

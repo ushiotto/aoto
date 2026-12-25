@@ -68,12 +68,12 @@ use std::time::{Duration, Instant};
 
 use aoto_app::{Acknowledged, AudioAsk, Document, Sound};
 use aoto_core::{
-    Bpm, Generation, LaunchReport, SampleFrame, SampleRate, MAX_SAMPLE_RATE_HZ, MIN_SAMPLE_RATE_HZ,
+    Bpm, Generation, LaunchReport, SampleFrame, MAX_SAMPLE_RATE_HZ, MIN_SAMPLE_RATE_HZ,
 };
 use aoto_engine::exchange::{exchange, Capacity, Sender};
 use aoto_engine::launch::Launches;
 use aoto_engine::meters::{Follower, Level, Missing, Reading};
-use aoto_engine::plan::{Planner, RenderPlan, Stamp};
+use aoto_engine::plan::{Crowded, Planner, RenderPlan, Stamp};
 use aoto_engine::transport::{Resume, TransportPlan};
 use aoto_engine::voices::VOICES_PER_TRACK;
 use aoto_ipc::{
@@ -449,6 +449,8 @@ pub struct Controller {
     /// 止まったという答えを待つ時間の上限 ([`CLOSE_WAIT`])。
     close_wait: Duration,
     planner: Planner,
+    /// いまの文書をまだ送っていないなら、その理由 (計画を作れなかった)。
+    unsent: Option<Crowded>,
     /// 最後に止まった流れが残したものと、そのレート。どの流れも計画を当てていなければ `None`。
     resume: Option<(Resume, u32)>,
     /// 最後に送った計画の、位置の進み方。
@@ -494,6 +496,7 @@ impl Controller {
             retired: Vec::new(),
             close_wait: CLOSE_WAIT,
             planner: Planner::new(DEFAULT_SAMPLE_RATE),
+            unsent: None,
             resume: None,
             told: Launches::default(),
             course: None,
@@ -586,6 +589,12 @@ impl Controller {
         self.restart(document, AudioEventKind::Started);
     }
 
+    /// まだ解放していない計画が持つ、長い履歴の大きさ (バイト)。
+    #[cfg(test)]
+    pub fn history_bytes(&self) -> usize {
+        self.planner.history_bytes()
+    }
+
     /// `document` のいまの状態を鳴らす計画を作って、音声スレッドへ送る。待たない。流れがなければ、何もしない
     /// (開けたときに、そのときの文書の計画を作る)。古い計画は、音声スレッドが手放したあと、ここで解放する。
     pub fn publish(&mut self, document: &Document) {
@@ -597,6 +606,15 @@ impl Controller {
                 session.runtime(),
                 document.samples(),
             );
+            // 前の計画が長い履歴をまだ持っていて、もう作れない。間の状態は飛ばし、解放できたあとの刻みで、そのときの文書の計画を作る。
+            let plan = match plan {
+                Ok(plan) => plan,
+                Err(crowded) => {
+                    self.unsent = Some(crowded);
+                    return;
+                }
+            };
+            self.unsent = None;
             let course = Course::of(&plan);
             if self.course.replace(course) != Some(course) {
                 self.correction = Correction::After(plan.stamp());
@@ -761,6 +779,12 @@ impl Controller {
             return;
         };
         live.wire.sender.reclaim();
+        if self.unsent.is_some() {
+            self.publish(document);
+        }
+        let Some(live) = &mut self.live else {
+            return;
+        };
         let signals = live.wire.link.faults.take();
         let config = &live.resolved.config;
         let follows_default = config.as_default;
@@ -1061,16 +1085,17 @@ impl Controller {
             ));
         }
         let config = &resolved.config;
-        if self.planner.sample_rate() != SampleRate::clamped(config.sample_rate) {
-            self.planner = Planner::new(config.sample_rate);
-        }
         let session = document.session();
-        let plan = self.planner.plan_with(
+        // 流れごとに作り直す: 前の流れの計画は、前の流れのエンジンのもの。
+        let (planner, plan) = Planner::starting(
+            config.sample_rate,
             document.generation(),
             session.project(),
             session.runtime(),
             document.samples(),
         );
+        self.planner = planner;
+        self.unsent = None;
         let start = self
             .resume
             .map(|(resume, rate)| carry_over(&resume, rate, config.sample_rate));
