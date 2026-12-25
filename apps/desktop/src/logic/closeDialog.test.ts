@@ -47,10 +47,9 @@ test("what was not sent or refused is counted, and closing anyway is never the d
 
 test("an operation without an answer is not called refused", () => {
   const dialog = closeDialog({ phase: "unfinished", cause: "lost", unsent: 0, refused: 0, unknown: 1 });
-  const text = dialog?.lines.join("") ?? "";
-  expect(text).toContain("1 件は、答えがありません (実行されたか分かりません)。");
-  expect(text).not.toContain("断られました");
-  expect(text).not.toContain("送っていません");
+  expect(dialog?.lines[0]).toBe(
+    "閉じる前に待っていた操作のうち、1 件は、答えがありません (実行されたか分かりません)。",
+  );
 });
 
 test("reading can be cancelled, and a close that stopped says why", () => {

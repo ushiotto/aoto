@@ -108,9 +108,13 @@ test("a save that fails keeps the window open, says why, and never quits", async
   const user = await renderApp();
   askToClose();
   await user.click(within(await dialog()).getByRole("button", { name: "保存" }));
-  expect((await within(await dialog()).findByRole("alert")).textContent).toBe("disk full");
+  const stopped = await dialog("閉じていません");
+  expect(within(stopped).getByRole("alert").textContent).toBe("保存できませんでした: disk full");
   expect(quits()).toEqual([]);
-  // 尋ねたところへ戻っている: 選び直せる。
+  // 画面に戻って、もう 1 度閉じれば、また選べる。
+  await user.click(within(stopped).getByRole("button", { name: "戻る" }));
+  expect(screen.queryByRole("alertdialog")).toBeNull();
+  askToClose();
   expect(within(await dialog()).getByRole("button", { name: "保存しない" })).toBeDefined();
 });
 

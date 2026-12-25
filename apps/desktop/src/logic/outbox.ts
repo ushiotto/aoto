@@ -36,8 +36,10 @@ export interface Pending {
 export interface Tally {
   /** 送って、通った。 */
   done: number;
-  /** 送ったが、断られた・実行されたか分からない。 */
+  /** 送ったが、断られた。 */
   refused: number;
+  /** 送ったが、答えが無い (実行されたか分からない)。 */
+  unknown: number;
   /** 送らなかった (前の依頼が読み直しになった、文書が替わった、対象がもう無い)。 */
   unsent: number;
 }
@@ -115,6 +117,7 @@ export function createOutbox(courier: Courier): Outbox {
     for (const { tally } of watchers) {
       if (!delivery.sent) tally.unsent += 1;
       else if (delivery.outcome.ok) tally.done += 1;
+      else if (delivery.outcome.refusal.kind === "outcome_unknown") tally.unknown += 1;
       else tally.refused += 1;
     }
   };
@@ -202,7 +205,7 @@ export function createOutbox(courier: Courier): Outbox {
     },
     pending: () => ({ unanswered: unanswered ? 1 : 0, queued: queue.length }),
     idle() {
-      const tally: Tally = { done: 0, refused: 0, unsent: 0 };
+      const tally: Tally = { done: 0, refused: 0, unknown: 0, unsent: 0 };
       if (!running) return Promise.resolve(tally);
       return new Promise((resolve) => {
         watchers.push({ tally, resolve });

@@ -1,6 +1,7 @@
 // 窓を閉じる手順 (src/logic/close.ts) の、いまの段で出すダイアログの中身。React に依存しない。
 import { fileName } from "./cli";
 import { CLOSE_WAIT_MS, type CloseChoice, type CloseState } from "./close";
+import type { Tally } from "./outbox";
 
 /** ダイアログのボタン。 */
 export interface DialogButton {
@@ -23,11 +24,36 @@ export interface DialogView {
 
 const CANCEL: DialogButton = { choice: "cancel", label: "閉じない", primary: false };
 
+/** 通らなかった操作の数。断られたものと、答えが無いものを分ける (答えが無いものは、実行されたかもしれない)。 */
+function lostText({ unsent, refused, unknown }: Pick<Tally, "unsent" | "refused" | "unknown">): string {
+  return [
+    unsent > 0 ? `${unsent} 件は送っていません。` : "",
+    refused > 0 ? `${refused} 件は断られました。` : "",
+    unknown > 0 ? `${unknown} 件は、答えがありません (実行されたか分かりません)。` : "",
+  ].join("");
+}
+
 /** いまの段で出すダイアログ。出さなければ null。Escape は、いつも「閉じない」(ボタンがあるあいだ)。 */
 export function closeDialog(state: CloseState): DialogView | null {
   switch (state.phase) {
     case "idle":
       return null;
+    case "reading":
+      return {
+        title: "閉じてよいかを確かめています…",
+        lines: [],
+        error: null,
+        buttons: [{ ...CANCEL, primary: true }],
+        escape: "cancel",
+      };
+    case "aborted":
+      return {
+        title: "閉じていません",
+        lines: ["何も捨てていません。もう 1 度閉じれば、はじめから確かめます。"],
+        error: state.reason,
+        buttons: [{ choice: "cancel", label: "戻る", primary: true }],
+        escape: "cancel",
+      };
     case "waiting":
       return {
         title: "閉じる前に、送った操作が終わるのを待っています",
@@ -50,10 +76,7 @@ export function closeDialog(state: CloseState): DialogView | null {
           }
         : {
             title: "通らなかった操作があるので、閉じていません",
-            lines: [
-              `閉じる前に待っていた操作のうち、${state.unsent} 件は送っていません。${state.refused} 件は断られました。`,
-              "理由は、下の帯に出ています。",
-            ],
+            lines: [`閉じる前に待っていた操作のうち、${lostText(state)}`, "理由は、下の帯に出ています。"],
             error: null,
             buttons: [
               { ...CANCEL, primary: true },

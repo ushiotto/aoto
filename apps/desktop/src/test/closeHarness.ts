@@ -80,12 +80,12 @@ export function closeScene(current: View) {
   });
   /** これからの依頼への答えを止める。戻り値を呼ぶと、届く。 */
   const holdAnswers = () => {
-    let release = () => {};
+    const opened: (() => void)[] = [];
     gate.open = new Promise((resolve) => {
-      release = resolve;
+      opened.push(resolve);
     });
     return () => {
-      release();
+      for (const open of opened) open();
     };
   };
   /** `ms` ミリ秒の時計のうち、まだ動いているものを鳴らす。 */

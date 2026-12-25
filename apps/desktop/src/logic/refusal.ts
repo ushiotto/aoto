@@ -15,7 +15,7 @@ interface Handling {
  * 断りの種類ごとの反応。Rust の `aoto_ipc::FailureKind` に種類が増えると、ここで選ぶまで型が通らない。
  *
  * どの種類でも、依頼を自動では送り直さない (見ていた状態が違っていたのだから、同じ操作が同じ意味とは限らない)。
- * アプリ本体の `execute` が返すのは `rejected`・`stale`・`unsaved`・`conflict`・`locked`・`audio` だけ。ほかは、アプリと CLI のあいだの通信 (`aoto-ipc`) の種類で、
+ * アプリ本体の `execute` が返すのは `rejected`・`stale`・`unsaved`・`quitting`・`conflict`・`locked`・`audio` だけ。ほかは、アプリと CLI のあいだの通信 (`aoto-ipc`) の種類で、
  * 画面が同じ通信を使うようになったときの反応を、ここで先に決めてある。
  */
 const HANDLING: Readonly<Record<FailureKind, Handling>> = {
@@ -28,6 +28,8 @@ const HANDLING: Readonly<Record<FailureKind, Handling>> = {
   // 終えようとしたが、保存していない変更があった (見ていたあとに、CLI が編集した)。読み直して、保存するか捨てるかを尋ねる
   // (src/logic/close.ts)。
   unsaved: { reload: true, notice: "保存していない変更があるので、閉じませんでした" },
+  // 終える依頼がもう通っていて、アプリは終わるところ (終えられなければ、また依頼を受ける)。
+  quitting: { reload: false, notice: "アプリを終えるところなので、実行していません" },
   // ファイルが、開いたあとで書き換えられていた。アプリの中の状態は正しいので、読み直さない (選ばせるダイアログは #87)。
   conflict: { reload: false, notice: "ディスクのファイルが変わっていたので、上書きしませんでした" },
   locked: { reload: false, notice: "ほかの aoto がファイルを書き換えている最中でした。もう 1 度実行してください" },
