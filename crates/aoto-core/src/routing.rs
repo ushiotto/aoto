@@ -111,6 +111,46 @@ pub enum RoutingError {
     Level(#[from] MixError),
 }
 
+/// 同じ理由で断られる行き先。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
+pub struct RefusedTargets {
+    /// 選んだときに、コマンドが断る文 ([`RoutingError`])。
+    pub reason: String,
+    pub to: Vec<TrackId>,
+}
+
+/// トラック 1 本の、つなげない行き先 ([`Project::refused_routes`])。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
+pub struct RefusedRoutes {
+    pub track: TrackId,
+    /// 出力を入れられないグループ。
+    pub outputs: Vec<RefusedTargets>,
+    /// 送れないリターン。
+    pub sends: Vec<RefusedTargets>,
+}
+
+/// `targets` を 1 つずつ `check` し、断られるものを、理由ごとにまとめる。
+fn refused(
+    targets: &[TrackId],
+    check: impl Fn(TrackId) -> Result<(), RoutingError>,
+) -> Vec<RefusedTargets> {
+    let mut all: Vec<RefusedTargets> = Vec::new();
+    for to in targets.iter().copied() {
+        let Err(error) = check(to) else { continue };
+        let reason = error.to_string();
+        match all.iter_mut().find(|one| one.reason == reason) {
+            Some(same) => same.to.push(to),
+            None => all.push(RefusedTargets {
+                reason,
+                to: vec![to],
+            }),
+        }
+    }
+    all
+}
+
 /// ミュートとソロから決まる、トラック 1 本の音の道が開いているか ([`Project::heard`])。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Heard {
@@ -216,6 +256,27 @@ impl Project {
             at += 1;
         }
         Ok(())
+    }
+
+    /// トラックごとの、つなげないグループとリターン、その理由。つなげないものがないトラックは、載らない。
+    ///
+    /// 答えるのは、`track-set-output` と `send-set` が通る検査そのもの。画面は、選べない行き先とその理由を、ここからだけ知る
+    /// (決まりを書き写さない)。
+    #[must_use]
+    pub fn refused_routes(&self) -> Vec<RefusedRoutes> {
+        let of = |role| {
+            let tracks = self.tracks.iter().filter(move |track| track.role == role);
+            tracks.map(|track| track.id).collect::<Vec<_>>()
+        };
+        let (groups, returns) = (of(TrackRole::Group), of(TrackRole::Return));
+        let routes = self.tracks.iter().map(|track| RefusedRoutes {
+            track: track.id,
+            outputs: refused(&groups, |to| self.check_output(track, Some(to))),
+            sends: refused(&returns, |to| self.check_send(track, to)),
+        });
+        routes
+            .filter(|routes| !routes.outputs.is_empty() || !routes.sends.is_empty())
+            .collect()
     }
 
     /// すべての出力とセンドが決まりどおりか (宛先がある、輪がない、深すぎない、値が範囲の中)。

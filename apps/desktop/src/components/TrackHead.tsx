@@ -50,7 +50,7 @@ export function TrackHead({ track, number, members, run }: Props) {
   }
 
   return (
-    <div className="head">
+    <div className={`head ${track.role}`}>
       {mode === "renaming" ? (
         <NameInput
           name={track.name}

@@ -45,7 +45,8 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use aoto_core::{
-    AssetId, AssetRef, Command, CommandClass, Project, ProjectView, Revision, Runtime,
+    AssetId, AssetRef, Command, CommandClass, Project, ProjectView, RefusedRoutes, Revision,
+    Runtime,
 };
 use serde::{Deserialize, Serialize};
 
@@ -1225,6 +1226,11 @@ pub struct View {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
     pub asset_report: Option<Box<AssetReport>>,
+    /// `project` のトラックごとの、つなげないグループとリターン、その理由 ([`Project::refused_routes`])。画面が、選べない行き先を
+    /// 理由と一緒に見せる。なければ、項目ごと出ない。CLI には渡さない (CLI は、つなごうとしたときに同じ理由で断られる)。
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "ts", ts(as = "Option<Vec<RefusedRoutes>>", optional))]
+    pub refused_routes: Vec<RefusedRoutes>,
 }
 
 /// アセット 1 つの、ディスクでの状態。

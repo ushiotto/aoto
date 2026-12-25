@@ -5,8 +5,8 @@
 use aoto_core::strategies::{edit, routing};
 use aoto_core::{
     ChainError, Command, CommandError, DeviceKind, LaunchAction, LaunchReport, MixParam, Project,
-    RoutingError, Session, TrackId, TrackRole, MAX_EFFECTS_PER_TRACK, MAX_GROUP_DEPTH, MAX_RETURNS,
-    MAX_TRACKS,
+    RefusedTargets, RoutingError, Session, TrackId, TrackRole, MAX_EFFECTS_PER_TRACK,
+    MAX_GROUP_DEPTH, MAX_RETURNS, MAX_TRACKS,
 };
 use proptest::prelude::*;
 
@@ -326,6 +326,113 @@ fn the_limits_are_refused_at_exactly_one_more() {
         .expect("a track is not a level");
     refused(&mut s, &Command::GroupAdd { name: name() });
     refused(&mut s, &Command::TrackAdd { name: name() });
+}
+
+/// 画面に見せる「つなげない行き先」が、つないでみた結果とぴったり同じ: 載っているものは、その文のとおりに断られ、
+/// 載っていないものは通る。
+fn assert_refusals_agree(s: &Session) {
+    let project = s.project();
+    let listed = project.refused_routes();
+    let of = |role| project.tracks.iter().filter(move |t| t.role == role);
+    for track in &project.tracks {
+        let mine = listed.iter().find(|routes| routes.track == track.id);
+        let try_all = |targets: Vec<TrackId>, make: &dyn Fn(TrackId) -> Command| {
+            let tried = targets.into_iter().filter_map(|to| {
+                let error = s.clone().dispatch(&make(to)).err()?;
+                Some((to, error.to_string()))
+            });
+            tried.collect::<Vec<_>>()
+        };
+        let flat = |refused: Option<&Vec<RefusedTargets>>| {
+            let mut all: Vec<_> = refused
+                .into_iter()
+                .flatten()
+                .flat_map(|one| one.to.iter().map(|to| (*to, one.reason.clone())))
+                .collect();
+            all.sort();
+            all
+        };
+        let groups = of(TrackRole::Group).map(|t| t.id).collect();
+        let outputs = try_all(groups, &|to| Command::TrackSetOutput {
+            track: track.id.into(),
+            group: Some(to.into()),
+        });
+        assert_eq!(flat(mine.map(|routes| &routes.outputs)), outputs);
+        let returns = of(TrackRole::Return).map(|t| t.id).collect();
+        let sends = try_all(returns, &|to| Command::SendSet {
+            track: track.id.into(),
+            to: to.into(),
+            level_db: 0.0,
+        });
+        assert_eq!(flat(mine.map(|routes| &routes.sends)), sends);
+        assert!(mine.is_none_or(|routes| !routes.outputs.is_empty() || !routes.sends.is_empty()));
+    }
+}
+
+#[test]
+fn the_refused_routes_are_the_ones_the_commands_refuse_with_the_same_words() {
+    let s = desk(&[output(1, 3), output(3, 4), send(5, 6, -6.0)]);
+    let routes = s.project().refused_routes();
+    let [inner, outer, room, hall] = [3, 4, 5, 6].map(|track| id(&s, track));
+    let of = |track: TrackId| {
+        routes
+            .iter()
+            .find(|one| one.track == track)
+            .expect("listed")
+    };
+    // トラックは、どこへでもつなげるので、載らない。
+    assert_eq!(routes.len(), 4);
+    let itself = RoutingError::Loop(outer).to_string();
+    assert_eq!(
+        of(outer).outputs,
+        [RefusedTargets {
+            reason: itself,
+            to: vec![inner, outer]
+        }]
+    );
+    assert_eq!(of(inner).outputs[0].to, [inner]);
+    assert_eq!(of(inner).sends, []);
+    assert_eq!(
+        of(room).outputs[0].reason,
+        RoutingError::ReturnIntoGroup.to_string()
+    );
+    assert_eq!(of(room).sends[0].to, [room]);
+    assert_eq!(of(hall).sends[0].to, [room, hall]);
+    assert_refusals_agree(&s);
+
+    // 上限の 8 段と、その外のグループ。
+    let mut deep = Session::default();
+    for own in 1..=MAX_GROUP_DEPTH + 1 {
+        deep.dispatch(&Command::GroupAdd { name: name() })
+            .expect("group");
+        if (2..=MAX_GROUP_DEPTH).contains(&own) {
+            deep.dispatch(&output(own - 1, own)).expect("nest");
+        }
+    }
+    let last = deep.project().refused_routes().pop().expect("the last");
+    let [too_deep, itself] = last.outputs.as_slice() else {
+        panic!("{last:?}");
+    };
+    assert_eq!(too_deep.reason, RoutingError::TooDeep.to_string());
+    // 9 段めになるのは、いちばん内側のグループに入れたときだけ。
+    assert_eq!(too_deep.to, [id(&deep, 1)]);
+    assert_eq!(itself.to, [id(&deep, MAX_GROUP_DEPTH + 1)]);
+    assert_refusals_agree(&deep);
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig { cases: 32, ..ProptestConfig::default() })]
+
+    #[test]
+    fn the_refused_routes_agree_with_the_commands_in_any_project(
+        edits in prop::collection::vec(routing(), 1..40),
+    ) {
+        let mut s = desk(&[]);
+        for edit in &edits {
+            let _ = s.dispatch(edit);
+        }
+        assert_refusals_agree(&s);
+    }
 }
 
 /// リターンを消すとそこへのセンドが、グループを消すと中身が消える。Undo で、順番も含めてすべて戻り、Redo で同じに消える。

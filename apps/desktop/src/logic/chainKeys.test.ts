@@ -18,7 +18,7 @@ const at = (key: string, focus: Partial<Focus>): Context => ({
 const sent = (actions: ReturnType<typeof nudgeDevice>) => actions.flatMap((action) => commandsOf(action, song));
 
 test("an arrow moves the focused dial: right and up are more", () => {
-  const focus: Partial<Focus> = { device: gain.id, params: ["gain_db"] };
+  const focus: Partial<Focus> = { owner: gain.id, params: ["gain_db"] };
   for (const [key, value] of [
     ["ArrowRight", 1],
     ["ArrowUp", 1],
@@ -31,27 +31,27 @@ test("an arrow moves the focused dial: right and up are more", () => {
 });
 
 test("on an EQ handle left and right are the frequency, up and down the gain", () => {
-  const focus: Partial<Focus> = { device: eq.id, params: ["eq_bell1_hz", "eq_bell1_db"] };
+  const focus: Partial<Focus> = { owner: eq.id, params: ["eq_bell1_hz", "eq_bell1_db"] };
   expect(sent(nudgeParam(false)(at("ArrowRight", focus)))).toMatchObject([{ param: "eq_bell1_hz", value: 1120 }]);
   expect(sent(nudgeParam(false)(at("ArrowDown", focus)))).toMatchObject([{ param: "eq_bell1_db", value: 2 }]);
 });
 
 test("delete puts every value of the focused dial back to its default, as one operation", () => {
-  expect(resetFocused(at("Delete", { device: eq.id, params: ["eq_bell1_hz", "eq_bell1_db"] }))).toHaveLength(1);
-  expect(sent(resetFocused(at("Delete", { device: eq.id, params: ["eq_bell1_hz", "eq_bell1_db"] })))).toMatchObject([
+  expect(resetFocused(at("Delete", { owner: eq.id, params: ["eq_bell1_hz", "eq_bell1_db"] }))).toHaveLength(1);
+  expect(sent(resetFocused(at("Delete", { owner: eq.id, params: ["eq_bell1_hz", "eq_bell1_db"] })))).toMatchObject([
     { param: "eq_bell1_hz", value: 500 },
     { param: "eq_bell1_db", value: 0 },
   ]);
-  expect(resetFocused(at("Delete", { device: 999, params: ["gain_db"] }))).toEqual([]);
+  expect(resetFocused(at("Delete", { owner: 999, params: ["gain_db"] }))).toEqual([]);
 });
 
 test("command and an arrow move the focused device by one place", () => {
-  expect(sent(nudgeDevice(at("ArrowUp", { device: crush.id })))).toMatchObject([{ type: "device_move", position: 2 }]);
-  expect(sent(nudgeDevice(at("ArrowDown", { device: crush.id })))).toMatchObject([{ position: 4 }]);
+  expect(sent(nudgeDevice(at("ArrowUp", { owner: crush.id })))).toMatchObject([{ type: "device_move", position: 2 }]);
+  expect(sent(nudgeDevice(at("ArrowDown", { owner: crush.id })))).toMatchObject([{ position: 4 }]);
 });
 
 test("without a focused dial or device nothing is sent", () => {
-  expect(nudgeParam(false)(at("ArrowUp", { device: gain.id }))).toEqual([]);
+  expect(nudgeParam(false)(at("ArrowUp", { owner: gain.id }))).toEqual([]);
   expect(nudgeParam(false)(at("ArrowUp", { params: ["gain_db"] }))).toEqual([]);
   expect(resetFocused(at("Delete", {}))).toEqual([]);
   expect(nudgeDevice(at("ArrowUp", {}))).toEqual([]);

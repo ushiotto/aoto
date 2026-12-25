@@ -26,6 +26,8 @@ const WINDOW_ONLY: &[&str] = &[
     "Refusal",
     "FailureKind",
     "Project",
+    "RefusedRoutes",
+    "RefusedTargets",
     // 画面が読む値の表と、型の一覧 (型ではない)。
     "PARAMETERS",
     // エンジンの答えの表 (型ではなく値。crates/aoto-harness/tests/engine_tables.rs)。
@@ -228,6 +230,7 @@ fn the_sequence_number_reaches_the_window_as_exact_decimal_text() {
         asset_help: None,
         left_behind: None,
         asset_report: None,
+        refused_routes: Vec::new(),
     };
     for sequence in [0, 1, 9_007_199_254_740_992, 9_007_199_254_740_993, u64::MAX] {
         let json = serde_json::to_value(view(sequence)).expect("json");

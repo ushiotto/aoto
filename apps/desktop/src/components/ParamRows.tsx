@@ -1,7 +1,8 @@
 import type { Turning } from "../hooks/useTurn";
 import type { Action } from "../logic/action";
-import { choicesOf, rowsOf, setParam, valueOf, type ParamRow } from "../logic/devices";
+import { choicesOf, rowsOf, setParam, valueOf, type Dial, type ParamRow } from "../logic/devices";
 import { isSwitch } from "../logic/eqCurve";
+import { resetKnob } from "../logic/knobs";
 import type { Device, ParamDescriptor, Track } from "../types";
 import { Choice } from "./Choice";
 import { OpButton } from "./OpButton";
@@ -41,17 +42,38 @@ function Row({ row, track, device, turning, prefix, run }: Props & { row: ParamR
         />
       )}
       {row.numbers.map((dial) => (
-        <ParamDial
+        <DeviceDial
           key={dial.param}
           track={track}
           device={device}
           dial={dial}
           turning={turning}
-          label={`${prefix} ${dial.label}`}
+          prefix={prefix}
           run={run}
         />
       ))}
     </div>
+  );
+}
+
+/** デバイスの数のパラメータ 1 つ。 */
+function DeviceDial({ dial, track, device, turning, prefix, run }: Props & { dial: Dial }) {
+  const value = valueOf(device, dial.param);
+  if (typeof value !== "number") return null;
+  return (
+    <ParamDial
+      param={dial.param}
+      caption={dial.caption}
+      value={value}
+      turning={turning}
+      label={`${prefix} ${dial.label}`}
+      set={(next) => {
+        run(setParam(track, device, dial.param, next));
+      }}
+      reset={() => {
+        run(resetKnob(device.id, dial.param));
+      }}
+    />
   );
 }
 

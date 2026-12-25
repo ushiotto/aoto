@@ -35,7 +35,7 @@ test("the panel follows the selected track, goes away with its track, and closes
   });
   expect(screen.queryByRole("region", { name: "デバイスチェーン" })).toBeNull();
   await user.click(screen.getByRole("button", { name: "Bass のデバイスチェーン" }));
-  await user.click(screen.getByRole("button", { name: "デバイスチェーンを閉じる" }));
+  await user.click(screen.getByRole("button", { name: "トラックの欄を閉じる" }));
   expect(screen.queryByRole("region", { name: "デバイスチェーン" })).toBeNull();
 });
 

@@ -2,8 +2,10 @@
 //
 // ここにあるのは、表の行の型と、当て方の決まり: 変換中のキーは当てない、入力欄が自分で使うキーは当てない、
 // 押しっぱなしの繰り返しは押したものと同じ。どの行があるかは、表が決める。
-import type { DeviceId, NoteId, ParamId, Request, View } from "../types";
+import type { NoteId, Request, View } from "../types";
 import type { Action, ScreenCommand } from "./action";
+import type { KnobParam } from "./chain";
+import type { Owner } from "./knobs";
 import type { FileAction } from "./session";
 import type { Slot } from "./slots";
 
@@ -22,10 +24,10 @@ export interface Focus {
   field: Field;
   /** フォーカスのあるノート (ピアノロールのノート)。なければ null。 */
   note: NoteId | null;
-  /** フォーカスのあるデバイス (デバイスチェーンの欄)。なければ null。 */
-  device?: DeviceId | null;
+  /** フォーカスのあるデバイスかセンド (トラックの欄)。なければ null。 */
+  owner?: Owner | null;
   /** フォーカスのあるつまみのパラメータ (EQ のハンドルは 2 つ: 左右の矢印で動くものと、上下で動くもの)。なければ空。 */
-  params?: readonly ParamId[];
+  params?: readonly KnobParam[];
   /** フォーカスのある要素とその外側の部品が、いま引き受ける操作。 */
   local: readonly LocalOp[];
 }

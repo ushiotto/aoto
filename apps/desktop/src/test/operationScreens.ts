@@ -3,7 +3,7 @@ import { act, fireEvent, screen, waitFor } from "@testing-library/react";
 import { answering, askToClose, external } from "./appHarness";
 import type { Refusal } from "../types";
 import { eqDevice } from "./deviceFixtures";
-import { clip, note, project, recoverable, track, view } from "./fixtures";
+import { bus, clip, note, project, recoverable, track, view } from "./fixtures";
 
 /** 始まりの状態。 */
 export const STATE = view({
@@ -71,6 +71,17 @@ export const SCREENS: Record<string, () => Promise<unknown>> = {
     await press("Bass のデバイスチェーン");
     await shown("section", "デバイスチェーン", (element) => nameOf(element) === "デバイスチェーン");
     await press("Bass 6 EQ");
+  },
+  "the routing of a track that sends to a return": async () => {
+    const sends = [{ to: 20, level_db: -6, pre: false }];
+    const routed = project({ tracks: [track({ sends, output: 21 }), bus("return"), bus("group", { id: 21 })] });
+    act(() => {
+      external({ project: routed }, { op: "show" });
+    });
+    await shown("button", "行き先", (element) => nameOf(element).startsWith("Bass の行き先")).then((row) =>
+      fireEvent.click(row),
+    );
+    await shown("section", "行き先", (element) => nameOf(element) === "行き先");
   },
   "the question before removing a device": async () => {
     await press("Bass のデバイスチェーン");

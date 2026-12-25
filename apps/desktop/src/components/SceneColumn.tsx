@@ -6,6 +6,8 @@ import { MasterStrip } from "./MasterStrip";
 import { OpButton } from "./OpButton";
 
 interface Props {
+  /** トラックの見出しの下に、音の行き先の行があるか (同じ高さを空けて、行をそろえる)。 */
+  routed: boolean;
   scenes: Scene[];
   master: Master;
   meters: MeterFeed;
@@ -13,10 +15,11 @@ interface Props {
 }
 
 /** 右端の列: シーンをまとめて再生するボタンと、マスター。 */
-export function SceneColumn({ scenes, master, meters, run }: Props) {
+export function SceneColumn({ routed, scenes, master, meters, run }: Props) {
   return (
     <section className="column scenes">
       <div className="head plain">Scenes</div>
+      {routed && <div className="route plain">Out / Sends</div>}
       <div className="slots">
         {scenes.map((scene, si) => (
           <OpButton

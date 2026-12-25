@@ -4,7 +4,7 @@ import type { Grasp } from "../hooks/useTurn";
 import type { Action } from "../logic/action";
 import { KIND_NAMES, latencyText } from "../logic/devices";
 import { curveRate } from "../logic/eqCurve";
-import { keyDevice } from "../logic/keyFocus";
+import { keyOwner } from "../logic/keyFocus";
 import type { AudioStatus, Device, Track } from "../types";
 import { DeviceBody } from "./DeviceBody";
 import { DeviceHead } from "./DeviceHead";
@@ -37,7 +37,7 @@ export function DeviceCard({ track, device, number, open, audio, dragging, run, 
     drag?.before === device.id ? "drop-before" : "",
   ];
   return (
-    <li className={states.filter(Boolean).join(" ")} {...keyDevice(device.id)}>
+    <li className={states.filter(Boolean).join(" ")} {...keyOwner(device.id)}>
       <DeviceHead
         device={device}
         prefix={prefix}

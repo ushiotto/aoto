@@ -3,7 +3,8 @@
 import type { View } from "../types";
 import { commandsOf, type Action } from "./action";
 import { endGesture, gestureKey, grippedGesture, nextGesture, type Gesture } from "./gesture";
-import { EMPTY_HAND, step, valuesIn, withHand, type Hand, type HandEvent, type Send, type TurnEvent } from "./hand";
+import { EMPTY_HAND, step, withHand, type Hand, type HandEvent, type Send, type TurnEvent } from "./hand";
+import { valuesIn } from "./knobs";
 import type { Built, Delivery, Outbox } from "./outbox";
 import { believedOf, commandsRequest } from "./request";
 
@@ -79,7 +80,7 @@ export function createEditor({ outbox, now, changed }: Wiring): Editor {
       const latest = commandsOf(action, base.project);
       const [first] = latest;
       // つまみの値は、答えを待つ値も重ねて決めてある (withHand)。
-      if (first === undefined || valuesIn(latest) !== null) return "nothing";
+      if (first === undefined || valuesIn(latest, base.project) !== null) return "nothing";
       const next = nextGesture(before, first, believedOf(view), pressed);
       const key = next?.key === before?.key ? gestureKey(next, first) : undefined;
       return commandsRequest(latest, believedOf(base), key);
@@ -90,8 +91,9 @@ export function createEditor({ outbox, now, changed }: Wiring): Editor {
   return {
     run(view, action, show) {
       // 押したときに画面に出ていた値での Command。つまみの値なら、その絶対値を送る。
-      const commands = commandsOf(action, withHand(hand, hand.seen?.project ?? view.project));
-      const values = valuesIn(commands);
+      const shown = withHand(hand, hand.seen?.project ?? view.project);
+      const commands = commandsOf(action, shown);
+      const values = valuesIn(commands, shown);
       if (values !== null) {
         const send = apply({ kind: "set", ...values });
         if (send !== null) void post(view, send, show);

@@ -62,6 +62,12 @@ for (const shot of SHOTS) {
       // 欄を開くのも、つまみを出すのも、画面だけのこと。
       expect(await takeReceived(page)).toEqual([]);
     }
+    if (shot.routing !== undefined) {
+      await takeReceived(page);
+      await page.getByRole("button", { name: new RegExp(`^${shot.routing} の行き先:`, "u") }).click();
+      await expect(page.getByRole("region", { name: "行き先" })).toBeVisible();
+      expect(await takeReceived(page)).toEqual([]);
+    }
     if (shot.preferences) {
       const steps = audioStepsOf(shot);
       await page.getByRole("button", { name: "音声の設定", exact: true }).click();

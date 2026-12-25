@@ -9,6 +9,7 @@ import type { Project } from "./Project";
 import type { Protection } from "./Protection";
 import type { Recoverable } from "./Recoverable";
 import type { RecoveredWork } from "./RecoveredWork";
+import type { RefusedRoutes } from "./RefusedRoutes";
 import type { Revision } from "./Revision";
 import type { Runtime } from "./Runtime";
 
@@ -92,4 +93,9 @@ left_behind?: LeftBehind,
 /**
  * `asset_unused` / `asset_purge` / `asset_restore` の結果。ほかの依頼への答えには無い。
  */
-asset_report?: AssetReport, };
+asset_report?: AssetReport, 
+/**
+ * `project` のトラックごとの、つなげないグループとリターン、その理由 ([`Project::refused_routes`])。画面が、選べない行き先を
+ * 理由と一緒に見せる。なければ、項目ごと出ない。CLI には渡さない (CLI は、つなごうとしたときに同じ理由で断られる)。
+ */
+refused_routes?: Array<RefusedRoutes>, };

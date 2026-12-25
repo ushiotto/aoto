@@ -132,7 +132,7 @@ async function restore(page: Page) {
     await page.keyboard.press("Escape");
   }
   if (hidden.includes(".roll-bar")) await page.getByRole("button", { name: CLIP }).click();
-  if (!hidden.includes("section.chain")) await page.getByRole("button", { name: "デバイスチェーンを閉じる" }).click();
+  if (!hidden.includes("section.chain")) await page.getByRole("button", { name: "トラックの欄を閉じる" }).click();
   if (!hidden.includes(CLICK_PANEL)) await page.getByRole("button", { name: CLICK_SETTINGS, exact: true }).click();
   if (hidden.includes(".prefs")) await page.getByRole("button", { name: PREFERENCES, exact: true }).click();
 }

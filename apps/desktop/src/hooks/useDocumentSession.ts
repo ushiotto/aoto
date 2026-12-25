@@ -7,6 +7,7 @@ import {
   reportOf,
   sessionReducer,
   type AudioNotice,
+  type PanelFace,
   type SessionState,
   type Slot,
 } from "../logic/session";
@@ -17,8 +18,8 @@ import { useViewSync } from "./useViewSync";
 
 /** 文書についての操作と、文書の外の依頼を送る口。 */
 export interface DocumentSession extends SessionState, FileActions, Omit<Edits, "shown"> {
-  /** トラックのデバイスチェーンの欄を開く (null なら閉じる)。 */
-  showChain: (track: TrackId | null) => void;
+  /** トラックの欄の、その面を開く (null なら閉じる)。 */
+  showChain: (track: TrackId | null, face?: PanelFace) => void;
   /** ピアノロールで開くスロットを選ぶ。 */
   select: (at: Slot) => void;
   /** ショートカットの一覧を開く・閉じる。 */
@@ -136,8 +137,8 @@ export function useDocumentSession(): DocumentSession {
     emit({ kind: "selected", at });
   }, []);
 
-  const showChain = useCallback((track: TrackId | null) => {
-    emit({ kind: "chain", track });
+  const showChain = useCallback((track: TrackId | null, face: PanelFace = "devices") => {
+    emit({ kind: "chain", track, face });
   }, []);
 
   const showShortcuts = useCallback((open: boolean) => {
