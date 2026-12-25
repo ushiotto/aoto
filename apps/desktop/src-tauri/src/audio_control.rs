@@ -507,7 +507,9 @@ impl Controller {
     /// 鳴らしていなければ、すべて無音。読むだけ (音声スレッドは待たせない)。
     #[must_use]
     pub fn meters(&self, document: &Document) -> Meters {
-        let meter = |level: Level| Meter::from_amplitude(level.peak, level.rms, level.over);
+        let meter = |level: Level| {
+            Meter::from_amplitude(level.peak, level.rms, level.over, level.non_finite)
+        };
         let live = self.live.as_ref();
         let reading = live
             .and_then(|live| live.wire.link.meters.read())

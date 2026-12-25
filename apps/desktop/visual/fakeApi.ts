@@ -17,7 +17,7 @@ function stage(): Stage {
 const refuse = (kind: FailureKind, message: string): Promise<Outcome> =>
   Promise.resolve({ ok: false, refusal: { kind, message } });
 
-const SILENCE: Meter = { peak_db: [null, null], rms_db: [null, null], samples_over_0db: 0 };
+const SILENCE: Meter = { peak_db: [null, null], rms_db: [null, null], samples_over_0db: 0, samples_not_finite: 0 };
 
 /** 何かが鳴っていれば、台本のメーター (エンジンが測ったもの)。止まっていれば無音。 */
 function metersNow(current: Stage): Meters {

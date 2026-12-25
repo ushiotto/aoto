@@ -142,7 +142,7 @@ fn meters(session: &Session) -> Value {
     let reading = board.read().expect("written");
     let meter = |level: Level| {
         let db = |side: f32| (side > 0.0).then(|| (20.0 * side.log10()).round());
-        json!({"peak_db": level.peak.map(db), "rms_db": level.rms.map(db), "samples_over_0db": level.over})
+        json!({"peak_db": level.peak.map(db), "rms_db": level.rms.map(db), "samples_over_0db": level.over, "samples_not_finite": level.non_finite})
     };
     let tracks = session.project().tracks.iter();
     let tracks: Vec<Value> = tracks

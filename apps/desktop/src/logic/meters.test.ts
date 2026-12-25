@@ -6,6 +6,7 @@ const meter = (peak: number | null, rms: number | null = peak): Meter => ({
   peak_db: [peak, null],
   rms_db: [rms, null],
   samples_over_0db: 0,
+  samples_not_finite: 0,
 });
 
 test("a bar runs from -60 to +6 dBFS", () => {

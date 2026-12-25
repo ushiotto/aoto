@@ -147,7 +147,7 @@ fn audio_report(full: bool) -> AudioReport {
         status,
         devices: full.then(|| vec![device]),
         meters: full.then(|| {
-            let meter = aoto_ipc::Meter::from_amplitude([1.0, 0.0], [1.0, 0.0], 0);
+            let meter = aoto_ipc::Meter::from_amplitude([1.0, 0.0], [1.0, 0.0], 0, 0);
             let track = aoto_core::Session::demo().project().tracks[0].id;
             aoto_ipc::Meters {
                 tracks: vec![aoto_ipc::TrackMeter { id: track, meter }],

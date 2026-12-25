@@ -55,8 +55,8 @@ test("the master steps its volume", async () => {
 
 test("meters move without a request, and only the sounding side of the sounding track", async () => {
   await renderApp();
-  const quiet: Meter = { peak_db: [null, null], rms_db: [null, null], samples_over_0db: 0 };
-  const loud: Meter = { peak_db: [-27, null], rms_db: [-43.5, null], samples_over_0db: 0 };
+  const quiet: Meter = { peak_db: [null, null], rms_db: [null, null], samples_over_0db: 0, samples_not_finite: 0 };
+  const loud: Meter = { peak_db: [-27, null], rms_db: [-43.5, null], samples_over_0db: 0, samples_not_finite: 0 };
   const meters: Meters = {
     tracks: [
       { id: 10, meter: loud },

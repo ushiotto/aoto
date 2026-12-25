@@ -13,7 +13,7 @@
 //! ピークを「読んだら 0 に戻す」と、読む人が 2 人いれば (画面と CLI)、片方がもう片方のピークを取ってしまう。
 //! ここでは、直近の [`WINDOW_BUCKETS`] 個の区切り (1 つ [`BUCKETS_PER_SECOND`] 分の 1 秒) の最大と二乗平均を出し続ける。
 //! どのサンプルも、少なくとも 0.4 秒は窓に残る: 読む間隔がそれより短ければ、1 サンプルだけのピークも、どの読み手にも必ず見える。
-//! 0 dB を超えたサンプルの数 ([`Level::over`]) は、窓によらず、増えるだけ。
+//! 0 dB を超えたサンプルの数 ([`Level::over`]) と、数でない値の数 ([`Level::non_finite`]) は、窓によらず、増えるだけ。
 //!
 //! 区切りは、エンジンが書いたフレームの数で決まる: ブロックの切り方によらず、同じ値になる。
 //!
@@ -70,6 +70,7 @@ struct Bucket {
 pub(crate) struct Window {
     buckets: [Bucket; WINDOW_BUCKETS],
     over: u64,
+    non_finite: u64,
 }
 
 /// 窓の中の音の大きさ (左、右)。1.0 が 0 dB。
@@ -79,6 +80,8 @@ pub struct Level {
     pub rms: [f32; 2],
     /// 0 dB を超えたサンプルの数 (左右の合計)。測り始めてから、増えるだけ。
     pub over: u64,
+    /// 32-bit float の大きさにならない値 (数でない値、無限大) の数 (左右の合計)。増えるだけ。ピーク・RMS・`over` には入れない。
+    pub non_finite: u64,
 }
 
 impl Window {
@@ -89,6 +92,7 @@ impl Window {
             energy: [0.0; 2],
         }; WINDOW_BUCKETS],
         over: 0,
+        non_finite: 0,
     };
 
     /// `frames` を測る。`offset` は、`frames` の先頭が、`clock` から何フレームあとか。
@@ -117,10 +121,15 @@ impl Window {
                     energy: [0.0; 2],
                 };
             }
-            let (mut peak, mut energy, mut over) = (bucket.peak, bucket.energy, 0u64);
+            let (mut peak, mut energy) = (bucket.peak, bucket.energy);
+            let (mut over, mut non_finite) = (0u64, 0u64);
             for frame in now {
                 for ((sample, peak), energy) in frame.iter().zip(&mut peak).zip(&mut energy) {
                     let size = (*sample).into().abs();
+                    // 数でない値は、どの比較も偽: ここで外さないと、二乗の和が、区切りを出るまで数でなくなる。
+                    let measurable = size <= f64::from(f32::MAX);
+                    non_finite += u64::from(!measurable);
+                    let size = if measurable { size } else { 0.0 };
                     *peak = if size > *peak { size } else { *peak };
                     *energy += size * size;
                     over += u64::from(size > 1.0);
@@ -128,6 +137,7 @@ impl Window {
             }
             (bucket.peak, bucket.energy) = (peak, energy);
             self.over = self.over.saturating_add(over);
+            self.non_finite = self.non_finite.saturating_add(non_finite);
         }
     }
 
@@ -152,6 +162,7 @@ impl Window {
             peak: peak.map(crate::to_sample),
             rms: energy.map(|sum| crate::to_sample((sum / covered.max(1) as f64).sqrt())),
             over: self.over,
+            non_finite: self.non_finite,
         }
     }
 }
@@ -164,6 +175,7 @@ struct Cell {
     peak: [AtomicU32; 2],
     rms: [AtomicU32; 2],
     over: AtomicU64,
+    non_finite: AtomicU64,
 }
 
 impl Cell {
@@ -174,6 +186,7 @@ impl Cell {
             cell.store(value.to_bits(), Ordering::Relaxed);
         }
         self.over.store(level.over, Ordering::Relaxed);
+        self.non_finite.store(level.non_finite, Ordering::Relaxed);
     }
 
     fn load(&self) -> (u64, Level) {
@@ -186,6 +199,7 @@ impl Cell {
             peak: pair(&self.peak),
             rms: pair(&self.rms),
             over: self.over.load(Ordering::Relaxed),
+            non_finite: self.non_finite.load(Ordering::Relaxed),
         };
         (self.id.load(Ordering::Relaxed), level)
     }
@@ -388,6 +402,7 @@ mod tests {
             assert_eq!(level.peak, [0.5, 0.25], "{bad}");
             assert!((level.rms[0] - 0.5).abs() < 1e-3, "{bad}: {:?}", level.rms);
             assert_eq!(level.rms[1], 0.25, "{bad}");
+            assert_eq!((level.non_finite, level.over), (1, 0), "{bad}");
         }
     }
 

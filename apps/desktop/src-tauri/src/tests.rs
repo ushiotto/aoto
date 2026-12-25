@@ -658,7 +658,7 @@ fn meters_are_silent_without_a_stream_and_never_show_the_previous_document() {
 fn meters_are_sent_to_the_window_only_while_visible_and_only_when_they_change() {
     let level = |peak: f32| Meters {
         tracks: Vec::new(),
-        master: Meter::from_amplitude([peak; 2], [peak; 2], 0),
+        master: Meter::from_amplitude([peak; 2], [peak; 2], 0, 0),
     };
     let mut feed = MeterFeed::default();
     assert_eq!(feed.next(true, || level(0.5)), Some(level(0.5)));

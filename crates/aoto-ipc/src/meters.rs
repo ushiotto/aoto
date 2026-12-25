@@ -3,7 +3,7 @@
 use aoto_core::{Project, TrackId};
 use serde::{Deserialize, Serialize};
 
-/// 測っている場所 1 つの、直近 0.4 秒の音の大きさ (`[左, 右]`)。
+/// 測っている場所 1 つの、直近 0.4 秒 (長くて 0.45 秒) の音の大きさ (`[左, 右]`)。
 #[derive(Debug, Clone, Copy, PartialEq, Default, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
 pub struct Meter {
@@ -11,9 +11,14 @@ pub struct Meter {
     pub peak_db: [Option<f32>; 2],
     /// RMS (dBFS)。無音は null。
     pub rms_db: [Option<f32>; 2],
-    /// 0 dB を超えたサンプルの数。音声の流れを開いてから、増えるだけ。
+    /// 0 dB を超えたサンプルの数。同じ音声の流れが同じ文書を鳴らしているあいだ、増えるだけ
+    /// (トラックを消すと、そのトラックの数は捨てる)。
     #[cfg_attr(feature = "ts", ts(as = "f64"))]
     pub samples_over_0db: u64,
+    /// 数でない値 (NaN) か無限大になったサンプルの数。0 でなければ、エンジンの誤り。ピーク・RMS・`samples_over_0db` には
+    /// 入らない。`samples_over_0db` と同じく、増えるだけ。
+    #[cfg_attr(feature = "ts", ts(as = "f64"))]
+    pub samples_not_finite: u64,
 }
 
 /// トラック 1 つのメーター。測る場所は、ストリップ (音量・パン・ミュート / ソロ) を出たあと。
@@ -35,12 +40,18 @@ pub struct Meters {
 impl Meter {
     /// 1.0 を 0 dB とする大きさから。
     #[must_use]
-    pub fn from_amplitude(peak: [f32; 2], rms: [f32; 2], samples_over_0db: u64) -> Self {
+    pub fn from_amplitude(
+        peak: [f32; 2],
+        rms: [f32; 2],
+        samples_over_0db: u64,
+        samples_not_finite: u64,
+    ) -> Self {
         let db = |side: f32| (side > 0.0).then(|| 20.0 * side.log10());
         Self {
             peak_db: peak.map(db),
             rms_db: rms.map(db),
             samples_over_0db,
+            samples_not_finite,
         }
     }
 }
