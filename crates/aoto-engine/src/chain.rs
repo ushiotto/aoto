@@ -243,6 +243,18 @@ impl Unit {
         }
     }
 
+    /// 余韻も、取り込んだままの値もないか: 0 を入れれば、ちょうど 0 が出る (出力に使わない状態は数えない)。
+    fn is_at_rest(&self) -> bool {
+        let zero = |frame: &Frame| frame.iter().all(|x| x.to_bits() == 0);
+        match self {
+            Self::Idle | Self::Drive(_) | Self::Gain(_) | Self::Filter { svf: None, .. } => true,
+            Self::Crush {
+                held, per_sample, ..
+            } => *per_sample <= 0.0 || zero(held),
+            Self::Filter { ic1, ic2, .. } => zero(ic1) && zero(ic2),
+        }
+    }
+
     /// `buf` を、その場で加工する。左右は、同じ計算を別々の状態で通る (片方の音は、もう片方に入らない)。
     fn run(&mut self, buf: &mut [Frame]) {
         match self {
@@ -385,6 +397,18 @@ impl Chain {
                 .iter()
                 .all(|effect| seen.next() == Some(&Some(*effect)))
             && seen.next().is_none_or(Option::is_none)
+    }
+
+    /// 余韻がないか: 無音を入れれば、ちょうど無音が出る (バイパス中のデバイスの状態は、音に出ないので数えない)。
+    pub(crate) fn is_at_rest(&self) -> bool {
+        let effects = self.seen.iter().flatten().zip(self.order);
+        effects
+            .filter(|(effect, _)| !effect.bypassed)
+            .all(|(_, index)| {
+                self.slots
+                    .get(index)
+                    .is_none_or(|slot| slot.unit.is_at_rest())
+            })
     }
 
     /// ブロックの先頭で、置き場を `effects` (計画のエフェクト。[`MAX_EFFECTS`] 個まで) に合わせる:

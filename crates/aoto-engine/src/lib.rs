@@ -92,6 +92,12 @@ impl Slots {
         }
     }
 
+    /// 鳴っているものがないか (発音も、消えていく発音も、エフェクトの余韻も)。フレームごとの状態だけで決まり、
+    /// ブロックの切り方によらない。
+    fn is_silent(&self) -> bool {
+        self.pools.iter().all(Pool::is_idle) && self.chains.iter().all(Chain::is_at_rest)
+    }
+
     /// 置き場を、新しい計画 `plan` に合わせる: いなくなったトラックの置き場を空け、新しいトラックに割り当て、
     /// エフェクトの置き場と、押さえている発音を、計画に合わせる。`frame` は、次に書くフレーム (`timeline` は、その時計)。
     ///
@@ -358,6 +364,7 @@ impl Engine {
                 self.master.clear();
                 self.window = Window::CLEAR;
             }
+            let silent = self.slots.is_silent();
             self.tuning.set_tempo(plan.bpm().get());
             self.slots.adopt(
                 plan,
@@ -367,7 +374,8 @@ impl Engine {
                 self.sample_rate,
                 &mut self.work.index_reads,
             );
-            self.master.settle(plan.master_db(), self.ramp_frames);
+            self.master
+                .settle(plan.master_db(), self.ramp_frames, silent);
         }
 
         let Slots {
@@ -450,6 +458,11 @@ impl Engine {
             self.work.voice_visits += pool.take_work();
         }
         self.master.process(out);
+        if plan.tracks().iter().all(|track| track.clip.is_none()) && pools.iter().all(Pool::is_idle)
+        {
+            // すべて鳴り終わった。次に鳴らすのは新しい計画なので、その値から始める (ストリップと同じ)。
+            self.master.clear();
+        }
         self.window
             .add(&self.meter_clock, 0, out.as_chunks::<2>().0);
         self.meter_clock.advance(frames);

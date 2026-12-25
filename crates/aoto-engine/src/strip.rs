@@ -121,7 +121,8 @@ fn scale(frame: &mut Frame, gains: Frame) {
     }
 }
 
-/// マスターの音量。鳴っているトラックがなくても、値は進む。
+/// マスターの音量。鳴っているものがないときに動かした値は、向かう途中なしで効く (トラックのストリップと同じ:
+/// 次の音の鳴り始めが、前の音量から滑ってこない)。
 pub(crate) struct Master {
     volume_db: Smoothed,
     gain: f64,
@@ -135,14 +136,17 @@ impl Master {
         live: false,
     };
 
-    /// 次の値は、向かう途中なしで効く (再生を頭に戻した、別の文書に替わった)。
+    /// 次の値は、向かう途中なしで効く (再生を頭に戻した、別の文書に替わった、すべてのトラックが鳴り終わった)。
     pub(crate) const fn clear(&mut self) {
         self.live = false;
     }
 
-    pub(crate) fn settle(&mut self, volume_db: f32, ramp_frames: u32) {
+    /// 計画が替わったブロックの先頭で、値を `volume_db` へ向かわせる。`silent` なら (鳴っているものがない)、
+    /// 新しい値は、向かう途中なしで効く。同じ目標を何度言っても、1 度と同じ。
+    pub(crate) fn settle(&mut self, volume_db: f32, ramp_frames: u32, silent: bool) {
         if self.live {
-            self.volume_db.aim(volume_db, ramp_frames);
+            let frames = if silent { 0 } else { ramp_frames };
+            self.volume_db.aim(volume_db, frames);
         } else {
             self.volume_db.snap(volume_db);
             self.live = true;
@@ -271,12 +275,12 @@ mod tests {
     #[test]
     fn the_master_scales_without_a_ceiling_and_leaves_zero_db_alone() {
         let mut master = Master::FREE;
-        master.settle(0.0, RAMP);
+        master.settle(0.0, RAMP, false);
         let mut sum = [3.5f32, -7.25, 1e-3, f32::MIN_POSITIVE];
         master.process(&mut sum);
         assert_eq!(sum, [3.5, -7.25, 1e-3, f32::MIN_POSITIVE]);
         master.clear();
-        master.settle(6.0, RAMP);
+        master.settle(6.0, RAMP, false);
         master.process(&mut sum);
         assert!((f64::from(sum[0]) - 3.5 * db_to_gain(6.0)).abs() < 1e-6);
         assert!(sum[1] < -14.0);
@@ -286,10 +290,10 @@ mod tests {
     fn the_master_ramps_the_same_way_however_the_blocks_are_cut() {
         let run = |sizes: &[usize]| {
             let mut master = Master::FREE;
-            master.settle(0.0, RAMP);
+            master.settle(0.0, RAMP, false);
             let mut heard = Vec::new();
             for size in sizes {
-                master.settle(-6.0, RAMP);
+                master.settle(-6.0, RAMP, false);
                 let mut block = vec![1.0f32; size * 2];
                 master.process(&mut block);
                 heard.extend(block);
