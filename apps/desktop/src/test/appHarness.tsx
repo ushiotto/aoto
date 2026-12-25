@@ -26,10 +26,11 @@ type Answer = Partial<View> | Refusal;
 type Answering = (request: Request, current: View) => Answer;
 
 /** アプリ役の状態。 */
-const app: { current: View; audio: AudioReport; answering: Answering } = {
+const app: { current: View; audio: AudioReport; answering: Answering; unlisted: Refusal | null } = {
   current: view(),
   audio: audioReport(),
   answering: () => ({}),
+  unlisted: null,
 };
 
 /** 読むだけの依頼 (何も変えない)。 */
@@ -52,10 +53,19 @@ export function serve(initial = view(), audio = audioReport()) {
   app.current = initial;
   app.audio = audio;
   app.answering = () => ({});
+  app.unlisted = null;
   vi.mocked(api.execute).mockImplementation((request) => {
     if (request.op === "show") return Promise.resolve({ ok: true, view: app.current });
-    // 音声の状態と一覧は、いまの表示に添えて返す (通し番号は進まない)。
-    if (isRead(request)) return Promise.resolve({ ok: true, view: { ...app.current, audio: app.audio } });
+    // 音声の状態と一覧は、いまの表示に添えて返す (通し番号は進まない)。本物と同じく、一覧は `audio_devices` にだけ付く。
+    if (request.op === "audio_status")
+      return Promise.resolve({ ok: true, view: { ...app.current, audio: { status: app.audio.status } } });
+    if (request.op === "audio_devices") {
+      return Promise.resolve(
+        app.unlisted === null
+          ? { ok: true, view: { ...app.current, audio: app.audio } }
+          : { ok: false, refusal: app.unlisted },
+      );
+    }
     const answer = app.answering(request, app.current);
     return Promise.resolve(isRefusal(answer) ? { ok: false, refusal: answer } : { ok: true, view: advance(answer) });
   });
@@ -69,12 +79,17 @@ export function audioBecomes(report: AudioReport, notify = true) {
   if (notify) tellAudio(report.status);
 }
 
+/** デバイスの一覧を読めなくする (null なら、また読める)。状態 (`audio_status`) は、読めるまま。 */
+export function listingFails(refusal: Refusal | null) {
+  app.unlisted = refusal;
+}
+
 /** アプリが、音声の状態が変わったと知らせてきた。 */
 export function tellAudio(status: AudioStatus) {
   vi.mocked(api.onAudioChanged).mock.lastCall?.[0](status);
 }
 
-/** 画面が読んだ、デバイスの一覧の回数 (起動時の 1 回を含む)。 */
+/** 画面が、デバイスの一覧を読んだ回数。 */
 export const audioReads = () =>
   vi.mocked(api.execute).mock.calls.filter(([request]) => request.op === "audio_devices").length;
 
@@ -143,18 +158,16 @@ export function external(change: Partial<View>, request: Request, notify = true)
   return changed;
 }
 
-const isAudioRead = (request: Request) => request.op === "audio_status" || request.op === "audio_devices";
-
-/** アプリ役に届いた、表示についての依頼 (読むだけの `show` を含む。音声の状態と一覧を読む依頼は数えない)。古い順。 */
-export const asked = () =>
+/**
+ * 画面が送った、音声を読む依頼 (`audio_status` / `audio_devices`) の op。古い順。
+ * 読むのは、決めたときだけ: 起動したときに状態を 1 度、設定の欄を開いたときと、新しい出来事が届いたときに一覧を 1 度ずつ。
+ * 文書の編集・読み直し・文書の入れ替えでは、1 つも読まない。
+ */
+export const audioAsked = () =>
   vi
     .mocked(api.execute)
-    .mock.calls.map(([request]) => request)
-    .filter((request) => !isAudioRead(request));
-
-/** そのうち、答えが画面に届いたものの数 (音声の状態と一覧を読む依頼には、アプリ役がすぐ答える)。 */
-export const answered = () =>
-  vi.mocked(api.execute).mock.settledResults.length - (vi.mocked(api.execute).mock.calls.length - asked().length);
+    .mock.calls.map(([request]) => request.op)
+    .filter((op) => op === "audio_status" || op === "audio_devices");
 
 /** 画面が送った依頼 (読むだけのものを除く)。古い順。 */
 export const requests = () =>

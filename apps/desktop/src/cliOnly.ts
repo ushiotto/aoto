@@ -18,8 +18,6 @@ export const cliOnly: Partial<Record<Command["type"], string>> = {
  * 決まりは上と同じ: ここに無い op は、画面のどこかから送られていなければならない。
  */
 export const cliOnlyRequests: Partial<Record<Request["op"], string>> = {
-  audio_status:
-    "画面は、音声の状態を、デバイスの一覧と一緒に読み (audio_devices の答えに入っている)、変わるたびにアプリから知らされる。状態だけを読む依頼は、スクリプトのためのもの",
   batch:
     "画面の操作は、どれも Command 1 つで足りている (ドラッグは離したときに 1 つ送り、つまみの連打は gesture でまとまる)。スクリプトから編集をまとめて送るためのもの",
 };

@@ -157,3 +157,43 @@ test("an action that has nothing to send any more is skipped, and the next one g
   await expect(third).resolves.toMatchObject({ sent: true });
   expect(execute).toHaveBeenCalledTimes(2);
 });
+
+// レビュー (#90): 画面は revision 1 のまま、CLI が 2 に進めた (知らせは、まだ描かれていない)。そこで Restart (設定の依頼。
+// 前提は付かない) と、絶対値の編集を押す。Restart の答えは revision 2 の表示を運んでくるが、それは描かれたものではない:
+// 編集の前提にしてはいけない (すると、見ていない CLI の編集を、古い値で上書きする)。
+test("the answer to a settings request never becomes what a document request expects", async () => {
+  const { outbox, answer, execute } = app();
+  const shown = at(1);
+  const restart = outbox.aside({ op: "audio_restart" });
+  const edit = outbox.send(shown, (base) => dispatchRequest({ type: "tempo_set", bpm: 90 }, believedOf(base)));
+  await answer(ok(2, tempo(140)));
+  await answer(refused("stale"));
+  await Promise.all([restart, edit]);
+  expect(execute.mock.calls.at(1)?.[0]).toMatchObject({ command: { bpm: 90 }, expected_revision: 1 });
+  // 答えが返ったあとで押しても、同じ (画面は、まだ 1 を描いている)。
+  const later = outbox.send(shown, (base) => dispatchRequest({ type: "tempo_set", bpm: 91 }, believedOf(base)));
+  await answer(refused("stale"));
+  await later;
+  expect(execute.mock.calls.at(2)?.[0]).toMatchObject({ command: { bpm: 91 }, expected_revision: 1 });
+});
+
+test("a settings request waits its turn, and what was queued behind a reload is not sent", async () => {
+  const { outbox, execute, answer } = app();
+  const edit = outbox.send(at(4), undo);
+  const set = outbox.aside({ op: "audio_set", device: "default" });
+  await answer(ok(5));
+  expect(execute).toHaveBeenCalledTimes(1);
+  await edit;
+  // 断られても (種類 `audio`)、読み直しにはならない: うしろの依頼は送る。
+  const next = outbox.send(at(5), undo);
+  await answer({ ok: false, refusal: { kind: "audio", message: "no such device" } });
+  await expect(set).resolves.toMatchObject({ sent: true, request: { op: "audio_set" }, dropped: 0 });
+  await answer(ok(6));
+  await expect(next).resolves.toMatchObject({ sent: true });
+  // 読み直しになった依頼のうしろで待っていた設定の依頼は、送らない。
+  const stale = outbox.send(at(4), undo);
+  const waiting = outbox.aside({ op: "audio_restart" });
+  await answer(refused("stale"));
+  await expect(stale).resolves.toMatchObject({ dropped: 1 });
+  await expect(waiting).resolves.toEqual({ sent: false });
+});

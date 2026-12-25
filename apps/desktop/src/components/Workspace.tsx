@@ -1,4 +1,3 @@
-import { useAudio } from "../hooks/useAudio";
 import type { Session } from "../hooks/useSession";
 import { playingClip } from "../logic/slots";
 import type { View } from "../types";
@@ -16,8 +15,7 @@ interface Props {
 
 /** 1 つの文書の画面: 上の帯、トラックとシーンのマス目、ピアノロール、下の帯。 */
 export function Workspace({ view, session }: Props) {
-  const audio = useAudio(session);
-  const { selected, run, runFile, select } = session;
+  const { selected, run, runFile, select, sound: audio } = session;
   const { project } = view;
   return (
     <div className="app">
@@ -56,7 +54,7 @@ export function Workspace({ view, session }: Props) {
 
       <StatusBar
         status={session}
-        audio={session.audio.status}
+        audio={session.audio}
         preferences={session.preferences}
         showPreferences={audio.show}
       />

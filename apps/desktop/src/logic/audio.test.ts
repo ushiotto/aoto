@@ -4,20 +4,17 @@ import type { AudioEventKind, AudioFailure, AudioStatus } from "../types";
 import {
   AUDIO_DEVICES,
   AUDIO_RESTART,
+  AUDIO_STATUS,
   audioSet,
-  bufferChange,
   bufferOptions,
   chosenDevice,
   chosenValues,
-  deviceChange,
   deviceOptions,
-  followChange,
   followsDefault,
   indicatorText,
   isSilent,
   lastEventText,
   NO_AUDIO,
-  rateChange,
   rateOptions,
   seeReport,
   seeStatus,
@@ -26,7 +23,7 @@ import {
 } from "./audio";
 
 const report = audioReport();
-const seen: AudioSeen = { status: report.status, devices: report.devices ?? [] };
+const seen: AudioSeen = { ...NO_AUDIO, status: report.status, devices: report.devices ?? [], listed: 1 };
 const fixed = (id: string, extra: Partial<AudioStatus["settings"]> = {}): AudioSeen => ({
   ...seen,
   status: audioStatus({ settings: { device: { id }, sample_rate: "default", buffer: "default", ...extra } }),
@@ -34,6 +31,7 @@ const fixed = (id: string, extra: Partial<AudioStatus["settings"]> = {}): AudioS
 
 test("the requests are the ones the CLI sends", () => {
   expect(AUDIO_DEVICES).toEqual({ op: "audio_devices" });
+  expect(AUDIO_STATUS).toEqual({ op: "audio_status" });
   expect(AUDIO_RESTART).toEqual({ op: "audio_restart" });
   expect(audioSet({ sample_rate: { hz: 96_000 } })).toEqual({ op: "audio_set", sample_rate: { hz: 96_000 } });
   expect(audioSet({ device: "default", buffer: { frames: 256 } })).toEqual({
@@ -52,12 +50,10 @@ test("a status older than the one on screen is not taken, whichever way it arriv
   // 同じ番号は、同じ状態。採っても変わらない。
   expect(seeStatus(now, audioStatus({ serial: 5, xruns: 2 })).status).toEqual(newer);
   expect(seeStatus(NO_AUDIO, older).status).toBe(older);
-  // 答えに入っていた報告: 一覧が付いていれば、一覧も。状態が古くても、一覧は読んだもの。
+  // 答えに入っていた報告からは、状態だけを採る (一覧は、読んだ順で決める)。
   expect(seeReport(now, view().audio)).toBe(now);
-  expect(seeReport(now, { status: older }).devices).toBe(seen.devices);
-  const relisted = seeReport(now, { status: older, devices: [] });
-  expect(relisted.status).toBe(newer);
-  expect(relisted.devices).toEqual([]);
+  expect(seeReport(now, { status: older, devices: [] })).toBe(now);
+  expect(seeReport(seen, { status: newer, devices: [] })).toEqual(now);
 });
 
 test("the device the settings point at is the default one or the fixed one", () => {
@@ -74,7 +70,7 @@ test("the device the settings point at is the default one or the fixed one", () 
   });
   expect(chosenValues(NO_AUDIO)).toEqual({ device: "", rate: "default", buffer: "default" });
   // 一覧にまだ既定がなくても、開いている流れのデバイスを指す。
-  expect(chosenValues({ status: report.status, devices: [] }).device).toBe("mock:a");
+  expect(chosenValues({ ...NO_AUDIO, status: report.status }).device).toBe("mock:a");
 });
 
 test("the options come from the device list, and a chosen value that is gone stays selectable", () => {
@@ -120,23 +116,6 @@ test("the options come from the device list, and a chosen value that is gone sta
     "default",
     "480",
   ]);
-});
-
-test("each choice becomes the change of that one setting", () => {
-  expect(deviceChange("mock:b")).toEqual({ device: { id: "mock:b" } });
-  expect(rateChange("96000")).toEqual({ sample_rate: { hz: 96_000 } });
-  expect(rateChange("default")).toEqual({ sample_rate: "default" });
-  expect(bufferChange("256")).toEqual({ buffer: { frames: 256 } });
-  expect(bufferChange("default")).toEqual({ buffer: "default" });
-});
-
-test("the follow-default toggle fixes the current device or goes back to following", () => {
-  expect(followChange(seen)).toEqual({ device: { id: "mock:a" } });
-  expect(followChange(fixed("mock:b"))).toEqual({ device: "default" });
-  expect(followChange(NO_AUDIO)).toBeNull();
-  // 指すデバイスが無ければ、固定できない。
-  const nothing: AudioSeen = { status: audioStatus({ stream: null }), devices: [] };
-  expect(followChange(nothing)).toBeNull();
 });
 
 test("the indicator and the state line say whether sound comes out", () => {

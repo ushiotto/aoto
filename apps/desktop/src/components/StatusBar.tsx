@@ -1,10 +1,10 @@
-import { indicatorText, isSilent, stateText } from "../logic/audio";
+import { indicatorText, isSilent, stateText, type AudioSeen } from "../logic/audio";
 import { statusLine, statusText, type SessionState } from "../logic/session";
-import type { AudioStatus } from "../types";
 
 interface Props {
   status: Pick<SessionState, "last" | "waiting">;
-  audio: AudioStatus | null;
+  /** 音声の状態 (まだ読めていなければ、読めなかった理由)。 */
+  audio: Pick<AudioSeen, "status" | "statusError">;
   /** 音声の設定の欄を開いているか。 */
   preferences: boolean;
   showPreferences: (open: boolean) => void;
@@ -31,15 +31,15 @@ export function StatusBar({ status, audio, preferences, showPreferences }: Props
       </span>
       <span className="spacer" />
       <button
-        className={`audio-state ${isSilent(audio) ? "silent" : ""}`}
+        className={`audio-state ${isSilent(audio.status) ? "silent" : ""}`}
         aria-label="音声の設定"
         aria-expanded={preferences}
-        title={stateText(audio)}
+        title={stateText(audio.status, audio.statusError)}
         onClick={() => {
           showPreferences(!preferences);
         }}
       >
-        {indicatorText(audio)}
+        {indicatorText(audio.status)}
       </button>
     </footer>
   );

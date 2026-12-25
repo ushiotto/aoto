@@ -6,12 +6,16 @@ import type {
   AudioEventKind,
   AudioFailure,
   AudioReport,
+  AudioSettings,
   AudioStatus,
   Request,
 } from "../types";
+import { refusalText, type Outcome } from "./refusal";
 
-/** 出力デバイスの一覧と、音声の状態を読む。CLI の `aoto --live audio-devices`。 */
+/** 出力デバイスの一覧を読む。CLI の `aoto --live audio-devices`。 */
 export const AUDIO_DEVICES: Request = { op: "audio_devices" };
+/** 音声の状態を読む (デバイスは調べない)。CLI の `aoto --live audio-status`。 */
+export const AUDIO_STATUS: Request = { op: "audio_status" };
 /** 音声の流れを開き直す。CLI の `aoto --live audio-restart`。 */
 export const AUDIO_RESTART: Request = { op: "audio_restart" };
 
@@ -24,24 +28,79 @@ export function audioSet(change: AudioChange): Request {
 export interface AudioSeen {
   status: AudioStatus | null;
   devices: readonly AudioDevice[];
+  /** 採った一覧 (か、その失敗) の、読みの番号 ({@link Listing})。まだ 1 つも採っていなければ 0。 */
+  listed: number;
+  /** 最後に採った一覧の読みが失敗していたら、その理由。 */
+  listError: string | null;
+  /** 状態を 1 度も読めていないときの、読めなかった理由。 */
+  statusError: string | null;
 }
 
-export const NO_AUDIO: AudioSeen = { status: null, devices: [] };
+export const NO_AUDIO: AudioSeen = { status: null, devices: [], listed: 0, listError: null, statusError: null };
 
 /**
  * 届いた状態を採る。いま覚えているものより古ければ、採らない (番号 `serial` が大きいほうが新しい):
  * 依頼への答えと、アプリからの知らせは、起きた順に届くとは限らない。
  */
 export function seeStatus(seen: AudioSeen, status: AudioStatus): AudioSeen {
-  return seen.status !== null && status.serial < seen.status.serial ? seen : { ...seen, status };
+  if (seen.status !== null && status.serial < seen.status.serial) return seen;
+  return { ...seen, status, statusError: null };
 }
 
-/** 依頼への答えに入っていた音声の報告を採る。一覧が付いていれば、一覧も。 */
-export function seeReport(seen: AudioSeen, report: AudioReport | undefined): AudioSeen {
-  if (report === undefined) return seen;
-  const next = seeStatus(seen, report.status);
-  return report.devices === undefined ? next : { ...next, devices: report.devices };
+/** 状態を読めなかった。まだ 1 度も読めていないときだけ、理由を覚える (知っている状態は、そのまま出す)。 */
+export function seeStatusFailure(seen: AudioSeen, error: string): AudioSeen {
+  return seen.status === null ? { ...seen, statusError: error } : seen;
 }
+
+/**
+ * 依頼への答えに入っていた音声の報告から、状態を採る。一覧は、ここでは採らない: 一覧の新しさは、状態の番号では
+ * 決まらない (デバイスが増えても減っても、状態の番号は進まないことがある)。読んだ順で決める ({@link seeListing})。
+ */
+export function seeReport(seen: AudioSeen, report: AudioReport | undefined): AudioSeen {
+  return report === undefined ? seen : seeStatus(seen, report.status);
+}
+
+/**
+ * 一覧の読み 1 回の結果。`ticket` は、画面が読みを始めるたびに 1 つ進める番号 (あとに始めた読みほど大きい)。
+ */
+export type Listing = { ticket: number; devices: readonly AudioDevice[] } | { ticket: number; error: string };
+
+/**
+ * 一覧の読みの結果を採る。もっとあとに始めた読みの結果を、もう採っていれば、採らない: 答えは、頼んだ順に届くとは限らず、
+ * 古い一覧が、設定する先 (既定のデバイス、選べるレート) を変えてはいけない。読めなかったときは、前の一覧を残して、理由を覚える。
+ */
+export function seeListing(seen: AudioSeen, listing: Listing): AudioSeen {
+  if (listing.ticket <= seen.listed) return seen;
+  return "error" in listing
+    ? { ...seen, listed: listing.ticket, listError: listing.error }
+    : { ...seen, listed: listing.ticket, listError: null, devices: listing.devices };
+}
+
+/** `ticket` 番めの読み (`audio_devices`) への答えを、その結果にする。一覧の付いていない答えは、読めなかったものとする。 */
+export function listingOf(ticket: number, outcome: Outcome): Listing {
+  if (!outcome.ok) return { ticket, error: refusalText(outcome.refusal) };
+  const devices = outcome.view.audio?.devices;
+  return devices === undefined ? { ticket, error: "the answer has no device list" } : { ticket, devices };
+}
+
+/** 状態が運んでいる、いちばん新しい出来事の番号。出来事が無ければ 0。 */
+export const lastEventSerial = (status: AudioStatus | null): number => status?.events.at(-1)?.serial ?? 0;
+
+/**
+ * 一覧を読み直すきっかけになる出来事の番号。`listedFor` (前に一覧を読んだときの、いちばん新しい出来事の番号) より
+ * 新しい出来事を `status` が運んでいれば、その番号。なければ null (読み直さない)。
+ *
+ * 知らせは、出来事が無くても届く (間に合わなかった回数、開き直しの予定)。そのたびにデバイスを調べ直さない:
+ * デバイスが増えた・減った・替わったことは、出来事として届く。
+ */
+export function newsSince(listedFor: number, status: AudioStatus | null): number | null {
+  const latest = lastEventSerial(status);
+  return latest > listedFor ? latest : null;
+}
+
+/** 設定の欄に出す、一覧を読めなかった理由。読めていれば null。 */
+export const listErrorText = (seen: AudioSeen): string | null =>
+  seen.listError === null ? null : `デバイスの一覧を読めません: ${seen.listError}`;
 
 /** 「既定」を選ぶ値。デバイスの ID・レート・バッファの数とは重ならない。 */
 export const DEFAULT = "default";
@@ -130,8 +189,30 @@ export function chosenValues(seen: AudioSeen): { device: string; rate: string; b
   };
 }
 
+/**
+ * 設定の全体を、依頼 1 つぶんの変更にする (デバイス・レート・バッファを、いつも 3 つとも書く)。
+ *
+ * 行き先のデバイスが受け付けないレート・バッファは、同じ依頼の中で既定に戻す: 1 項目ずつ送ると、どの順でも断られる
+ * 組み合わせがある (固定したデバイスが抜かれ、残ったデバイスが、選んであるレートを受け付けない)。
+ * 行き先のデバイスが一覧に無ければ、何を受け付けるか分からないので、そのまま送る (アプリが、種類つきで断る)。
+ */
+function fitted(seen: AudioSeen, settings: AudioSettings): AudioChange {
+  const { device, sample_rate: rate, buffer } = settings;
+  const target = seen.devices.find((listed) => (device === DEFAULT ? listed.is_default : listed.id === device.id));
+  if (target === undefined) return { device, sample_rate: rate, buffer };
+  const range = target.buffer_frames;
+  const rateFits = rate === DEFAULT || target.sample_rates.includes(rate.hz);
+  const bufferFits = buffer === DEFAULT || (range !== null && buffer.frames >= range.min && buffer.frames <= range.max);
+  return { device, sample_rate: rateFits ? rate : DEFAULT, buffer: bufferFits ? buffer : DEFAULT };
+}
+
+/** いまの設定の一部を替えた変更。まだ状態を読んでいなければ null (元にする設定が無い)。 */
+function changed(seen: AudioSeen, change: Partial<AudioSettings>): AudioChange | null {
+  return seen.status === null ? null : fitted(seen, { ...seen.status.settings, ...change });
+}
+
 /** デバイスを選んだ: そのデバイスに固定する。 */
-export const deviceChange = (id: string): AudioChange => ({ device: { id } });
+export const deviceChange = (seen: AudioSeen, id: string): AudioChange | null => changed(seen, { device: { id } });
 
 /**
  * 「既定についていく」を切り替えた。入れたら、既定についていく。切ったら、いま指しているデバイスに固定する
@@ -139,20 +220,18 @@ export const deviceChange = (id: string): AudioChange => ({ device: { id } });
  */
 export function followChange(seen: AudioSeen): AudioChange | null {
   if (seen.status === null) return null;
-  if (!followsDefault(seen.status)) return { device: DEFAULT };
+  if (!followsDefault(seen.status)) return changed(seen, { device: DEFAULT });
   const id = chosenDeviceId(seen);
-  return id === null ? null : deviceChange(id);
+  return id === null ? null : deviceChange(seen, id);
 }
 
 /** サンプルレートを選んだ。 */
-export const rateChange = (value: string): AudioChange => ({
-  sample_rate: value === DEFAULT ? DEFAULT : { hz: Number(value) },
-});
+export const rateChange = (seen: AudioSeen, value: string): AudioChange | null =>
+  changed(seen, { sample_rate: value === DEFAULT ? DEFAULT : { hz: Number(value) } });
 
 /** バッファの大きさを選んだ。 */
-export const bufferChange = (value: string): AudioChange => ({
-  buffer: value === DEFAULT ? DEFAULT : { frames: Number(value) },
-});
+export const bufferChange = (seen: AudioSeen, value: string): AudioChange | null =>
+  changed(seen, { buffer: value === DEFAULT ? DEFAULT : { frames: Number(value) } });
 
 const FAILURES: Readonly<Record<AudioFailure, string>> = {
   device_lost: "デバイスが見つかりません",
@@ -187,9 +266,9 @@ export function indicatorText(status: AudioStatus | null): string {
 /** 音が出ない状態か (表示を目立たせる)。 */
 export const isSilent = (status: AudioStatus | null): boolean => status !== null && status.state !== "running";
 
-/** 設定の欄に出す、いまの状態。 */
-export function stateText(status: AudioStatus | null): string {
-  if (status === null) return "読み込み中…";
+/** 設定の欄に出す、いまの状態。`unread` は、状態をまだ読めていないときの、読めなかった理由 ({@link AudioSeen.statusError})。 */
+export function stateText(status: AudioStatus | null, unread: string | null = null): string {
+  if (status === null) return unread === null ? "読み込み中…" : `音声の状態を読めません: ${unread}`;
   if (status.state === "stopped") return "停止";
   if (status.state === "failed") {
     const retry = status.retry === null ? "" : ` · 開き直し ${status.retry.attempt}/${status.retry.attempts}`;

@@ -8,6 +8,7 @@ import {
   followsDefault,
   isSilent,
   lastEventText,
+  listErrorText,
   rateChange,
   rateOptions,
   stateText,
@@ -18,8 +19,8 @@ import type { AudioChange } from "../types";
 
 interface Props {
   audio: AudioSeen;
-  /** 音声の設定を変える。CLI の `aoto --live audio-set …` と同じ操作。 */
-  setAudio: (change: AudioChange) => void;
+  /** 音声の設定を変える。CLI の `aoto --live audio-set …` と同じ操作。変えるものが無ければ (null)、何もしない。 */
+  setAudio: (change: AudioChange | null) => void;
   /** 音声の流れを開き直す。CLI の `aoto --live audio-restart` と同じ操作。 */
   restartAudio: () => void;
   close: () => void;
@@ -56,14 +57,16 @@ function Pick({ label, value, options, onPick }: PickProps) {
 
 /**
  * 音声の設定: 出力デバイス、既定についていくか、サンプルレート、バッファ、いまの状態、開き直し。
- * どの操作も、依頼 1 つ (`aoto --live audio-set …` / `audio-restart`)。プロジェクトには入らない。
+ * どの操作も、依頼 1 つ (`aoto --live audio-set …` / `audio-restart`)。設定は、いつも 3 項目とも送る (src/logic/audio.ts)。
+ * プロジェクトには入らない。
  */
 export function Preferences({ audio, setAudio, restartAudio, close }: Props) {
   const { status } = audio;
   const chosen = chosenValues(audio);
   const follows = status !== null && followsDefault(status);
   const last = lastEventText(status);
-  const state = stateText(status);
+  const state = stateText(status, audio.statusError);
+  const unlisted = listErrorText(audio);
   return (
     <section className="prefs" aria-label="音声の設定">
       <div className="prefs-row">
@@ -73,7 +76,7 @@ export function Preferences({ audio, setAudio, restartAudio, close }: Props) {
           value={chosen.device}
           options={deviceOptions(audio)}
           onPick={(id) => {
-            setAudio(deviceChange(id));
+            setAudio(deviceChange(audio, id));
           }}
         />
         <button
@@ -81,8 +84,7 @@ export function Preferences({ audio, setAudio, restartAudio, close }: Props) {
           aria-pressed={follows}
           title="システムの既定の出力が替わったら、そちらへ移る"
           onClick={() => {
-            const change = followChange(audio);
-            if (change !== null) setAudio(change);
+            setAudio(followChange(audio));
           }}
         >
           既定についていく
@@ -92,7 +94,7 @@ export function Preferences({ audio, setAudio, restartAudio, close }: Props) {
           value={chosen.rate}
           options={rateOptions(audio)}
           onPick={(value) => {
-            setAudio(rateChange(value));
+            setAudio(rateChange(audio, value));
           }}
         />
         <Pick
@@ -100,7 +102,7 @@ export function Preferences({ audio, setAudio, restartAudio, close }: Props) {
           value={chosen.buffer}
           options={bufferOptions(audio)}
           onPick={(value) => {
-            setAudio(bufferChange(value));
+            setAudio(bufferChange(audio, value));
           }}
         />
         <span className="spacer" />
@@ -116,6 +118,11 @@ export function Preferences({ audio, setAudio, restartAudio, close }: Props) {
           {state}
         </span>
         <span className="dim">xruns {status?.xruns ?? 0}</span>
+        {unlisted !== null && (
+          <span className="error fit" title={unlisted}>
+            {unlisted}
+          </span>
+        )}
         {last !== null && (
           <span className="dim fit" title={last}>
             {last}

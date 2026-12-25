@@ -1,6 +1,6 @@
 // 画面全体の状態と、その移り変わり。React にも Tauri にも依存しない。
 import type { AudioReport, AudioStatus, Request, View } from "../types";
-import { NO_AUDIO, seeReport, seeStatus, type AudioSeen } from "./audio";
+import { NO_AUDIO, seeListing, seeReport, seeStatus, seeStatusFailure, type AudioSeen, type Listing } from "./audio";
 import { requestToCli } from "./cli";
 import type { Delivery } from "./outbox";
 import { refusalText, reloadsAfter } from "./refusal";
@@ -42,10 +42,12 @@ export const INITIAL_SESSION: SessionState = {
   preferences: false,
 };
 
-/** 音声について、画面に起きること: アプリからの知らせ、読んだ報告、欄の開け閉め。 */
+/** 音声について、画面に起きること: アプリからの知らせ、読んだ報告、読めなかった状態、一覧の読みの結果、欄の開け閉め。 */
 export type AudioNotice =
   | { kind: "audio"; status: AudioStatus }
   | { kind: "heard"; report: AudioReport }
+  | { kind: "unheard"; error: string }
+  | { kind: "listed"; listing: Listing }
   | { kind: "preferences"; open: boolean };
 
 export type SessionEvent =
@@ -112,6 +114,12 @@ export function sessionReducer(state: SessionState, event: SessionEvent): Sessio
     }
     case "heard":
       return hearing(state, event.report);
+    case "unheard":
+      return { ...state, audio: seeStatusFailure(state.audio, event.error) };
+    case "listed": {
+      const audio = seeListing(state.audio, event.listing);
+      return audio === state.audio ? state : { ...state, audio };
+    }
     case "preferences":
       return { ...state, preferences: event.open };
     default:

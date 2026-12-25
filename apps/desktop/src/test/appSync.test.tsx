@@ -1,12 +1,12 @@
 // 画面と CLI が同じアプリを同時に動かすとき: 表示の順序、依頼の前提、断られたあとの読み直し、途中で消えた対象。
 import { fireEvent, screen } from "@testing-library/react";
 import { beforeEach, expect, test, vi } from "vitest";
+import * as api from "../api";
 import type { Refusal } from "../types";
 import {
-  answered,
   answering,
   applying,
-  asked,
+  audioAsked,
   expectedRevisions,
   external,
   holdNextAnswer,
@@ -48,8 +48,10 @@ test("an answer that arrives after a newer change from the CLI does not put the 
 
   deliver();
   await vi.waitFor(() => {
-    expect(answered()).toBe(2);
+    // 起動時の show と audio_status、それに、この依頼。音声を余分に読んでいれば、ここで数が合わない。
+    expect(vi.mocked(api.execute).mock.settledResults).toHaveLength(3);
   });
+  expect(audioAsked()).toEqual(["audio_status"]);
   // 古い応答 (121) で上書きしない。下の帯も、いちばん新しい操作のまま。
   expect(screen.getByText("140.00")).toBeDefined();
   expect(screen.queryByText("121.00")).toBeNull();
@@ -71,8 +73,10 @@ test("a late answer about the previous document is not drawn over the new one", 
 
   deliver();
   await vi.waitFor(() => {
-    expect(answered()).toBe(2);
+    // 文書が替わっても、音声は読み直さない (起動時の show と audio_status、それに、この依頼)。
+    expect(vi.mocked(api.execute).mock.settledResults).toHaveLength(3);
   });
+  expect(audioAsked()).toEqual(["audio_status"]);
   expect(screen.getByText("90.00")).toBeDefined();
   expect(screen.queryByText("121.00")).toBeNull();
   expect(screen.queryByRole("button", { name: /Bass/u })).toBeNull();
@@ -119,9 +123,11 @@ test("clicks made before the first answer wait their turn and expect what the an
   fireEvent.click(faster());
   fireEvent.click(faster());
   await vi.waitFor(() => {
-    expect(asked()).toHaveLength(2);
+    // 起動時の show と audio_status、それに、最初の 1 つ。
+    expect(vi.mocked(api.execute).mock.calls).toHaveLength(3);
   });
   expect(requests()).toHaveLength(1);
+  expect(audioAsked()).toEqual(["audio_status"]);
 
   deliver();
   await vi.waitFor(() => {
