@@ -17,6 +17,11 @@ export interface DialogChoice<C extends string> {
   apart?: boolean;
 }
 
+const classOf = ({ primary, apart }: Pick<DialogChoice<string>, "primary" | "apart">): string | undefined => {
+  if (primary) return "primary";
+  return apart === true ? "apart" : undefined;
+};
+
 interface Props<C extends string> {
   title: string;
   /** 選べること。無ければ、待っているだけのダイアログ (ボタンなし)。 */
@@ -79,7 +84,7 @@ export function Dialog<C extends string>({ title, buttons, escape, onChoose, chi
                 operation={button.operation}
                 key={button.choice}
                 ref={button.primary ? first : undefined}
-                className={button.primary ? "primary" : button.apart === true ? "apart" : undefined}
+                className={classOf(button)}
                 onClick={() => {
                   onChoose(button.choice);
                 }}

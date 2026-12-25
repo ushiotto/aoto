@@ -26,6 +26,13 @@ const THERE = "保存先に、もうファイルがあります";
 const dialog = (name: string) => screen.findByRole("alertdialog", { name });
 const button = (name: string) => screen.getByRole("button", { name });
 
+/** 3 つめ (「この版を置き換える」のあるところ) のボタンを押す。 */
+const pressed = (detail: number) =>
+  within(screen.getByRole("alertdialog"))
+    .getAllByRole("button")
+    .slice(2, 3)
+    .map((target) => fireEvent.click(target, { detail }));
+
 beforeEach(() => {
   serve(view({ path: SONG, dirty: true, revision: 4 }));
   answering(guarding(FOUND));
@@ -62,12 +69,6 @@ test("the second half of a double click never consents to the version that has j
   await user.click(button("Save"));
   await dialog(CHANGED);
   answering(guarding(NEWER));
-  const place = 2;
-  const pressed = (detail: number) => {
-    const target = within(screen.getByRole("alertdialog")).getAllByRole("button")[place];
-    if (target === undefined) throw new Error("ボタンがありません");
-    fireEvent.click(target, { detail });
-  };
   pressed(1);
   await dialog(AGAIN);
   pressed(2);

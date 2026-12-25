@@ -61,6 +61,7 @@ const DESTRUCTIVE: [string, string[], string][] = [
 
 test.each(DESTRUCTIVE)("%s is not done by the second half of a double click", async (_, before, name) => {
   await renderApp();
+  // oxlint-disable-next-line no-await-in-loop -- 前の段が出てから、次のボタンを押す
   for (const each of before) await press(each);
   const sent = requests().length;
   await press(name, 2);

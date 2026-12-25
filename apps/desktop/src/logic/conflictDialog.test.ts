@@ -16,6 +16,9 @@ const choosing = (change: Partial<Situation> = {}, error: string | null = null) 
   conflictDialog({ phase: "choose", at: { ...at, ...change }, error });
 const choices = (state: ConflictState) => conflictDialog(state)?.buttons.map(({ choice }) => choice);
 const offered = (change: Partial<Situation>) => choices({ phase: "choose", at: { ...at, ...change }, error: null });
+/** 「置き換える」のボタンの文。 */
+const label = (change: Partial<Situation>) =>
+  choosing(change)?.buttons.find(({ choice }) => choice === "overwrite")?.label;
 
 test("nothing is shown while there is no conflict", () => {
   expect(conflictDialog({ phase: "idle" })).toBeNull();
@@ -61,8 +64,6 @@ test("reopening says that the unsaved edits are lost", () => {
 });
 
 test("after an answer was refused, overwriting only leads to a question about the version on disk now", () => {
-  const label = (change: Partial<Situation>) =>
-    choosing(change)?.buttons.find(({ choice }) => choice === "overwrite")?.label;
   expect([label({}), label({ renewed: true })]).toEqual(["この版を置き換える", "この版を置き換える…"]);
   const dialog = conflictDialog({ phase: "replace", at });
   expect(dialog?.lines).toEqual([

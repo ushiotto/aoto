@@ -114,6 +114,24 @@ function situationOf(seen: View, { path, refusal }: { path: string; refusal: Ref
   return { seen, path, found, own: path === seen.path, again, renewed: before !== undefined };
 }
 
+/** 送った依頼の結果で決まる、次の段。片づいたなら、保存できたときの表示 (`saved`)。`latest` は、最後に描かれた表示。 */
+function afterAnswer(
+  at: Situation,
+  fresh: View,
+  latest: View | null,
+  delivery: Delivery,
+): Extract<ConflictState, { phase: "choose" }> | { saved: View | null } {
+  const conflict = conflictIn(delivery);
+  if (delivery.sent && delivery.outcome.ok)
+    return { saved: delivery.request.op === "save" ? delivery.outcome.view : null };
+  if (superseded(fresh, latest)) return { saved: null };
+  if (conflict !== null) return { phase: "choose", at: situationOf(fresh, conflict, at), error: null };
+  if (!delivery.sent || (!delivery.outcome.ok && RETRY.has(delivery.outcome.refusal.kind)))
+    return { phase: "choose", at: { ...at, renewed: true }, error: whyNot(delivery) };
+  // 実行されたかもしれない・終えるところ。見せている場面は、もう正しくない。理由は、下の帯に出ている。
+  return { saved: null };
+}
+
 export function createConflicts(deps: ConflictDeps): Conflicts {
   let state: ConflictState = NO_CONFLICT;
   /** 最後に描かれた表示。 */
@@ -133,18 +151,12 @@ export function createConflicts(deps: ConflictDeps): Conflicts {
     settled?.(saved);
   };
 
-  /** 送った依頼の結果で、次の段を決める。 */
+  /** 送った依頼の結果で、次の段へ進む。 */
   const conclude = (at: Situation, fresh: View, delivery: Delivery) => {
-    const conflict = conflictIn(delivery);
-    if (delivery.sent && delivery.outcome.ok) end(delivery.request.op === "save" ? delivery.outcome.view : null);
-    else if (superseded(fresh, latest)) end(null);
-    else if (conflict !== null) set({ phase: "choose", at: situationOf(fresh, conflict, at), error: null });
-    else if (!delivery.sent || (!delivery.outcome.ok && RETRY.has(delivery.outcome.refusal.kind)))
-      set({ phase: "choose", at: { ...at, renewed: true }, error: whyNot(delivery) });
-    // 実行されたかもしれない・終えるところ。見せている場面は、もう正しくない。理由は、下の帯に出ている。
-    else end(null);
+    const next = afterAnswer(at, fresh, latest, delivery);
+    if ("saved" in next) end(next.saved);
+    else set(next);
   };
-
   /** 段を 1 つ進める。途中で投げられたら (アプリに届かない、など)、選ぶところへ戻って理由を出す。 */
   const start = (at: Situation, doing: Doing, step: (alive: () => boolean) => Promise<void>) => {
     set({ phase: "working", doing });
@@ -217,15 +229,14 @@ export function createConflicts(deps: ConflictDeps): Conflicts {
           if (at.renewed) set({ phase: "replace", at });
           else overwrite(at, at.found);
         } else if (choice === "reopen" && at.own && at.found !== null) reopen(at);
-      } else if (state.phase === "replace") {
+      } else if (choice === "cancel" && "at" in state) set({ phase: "choose", at: state.at, error: null });
+      else if (state.phase === "replace") {
         const { at } = state;
-        if (choice === "cancel") set({ phase: "choose", at, error: null });
-        else if (choice === "overwrite_renewed" && at.found !== null) overwrite(at, at.found);
+        if (choice === "overwrite_renewed" && at.found !== null) overwrite(at, at.found);
       } else if (state.phase === "reopen") {
         const { at, fresh } = state;
-        if (choice === "cancel") set({ phase: "choose", at, error: null });
         // 確かめたときに見ていた状態を前提にする: そのあとの編集は、確かめていないので、捨てずに断られる。
-        else if (choice === "reopen_discard")
+        if (choice === "reopen_discard")
           start(at, "reopening", (alive) => deliver(at, fresh, openRequest(fresh, at.path), alive));
       }
     },

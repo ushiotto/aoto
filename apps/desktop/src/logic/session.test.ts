@@ -200,14 +200,14 @@ test("the shortcut list and the close flow are screen state that survives a new 
 });
 
 test("a notice of protection older than the newest one taken is dropped", () => {
-  const shown = view({ sequence: "7" });
-  const told = (sequence: string, protection: Protection, document = shown.document) => ({
+  const drawn = view({ sequence: "7" });
+  const told = (sequence: string, protection: Protection, document = drawn.document) => ({
     kind: "protection" as const,
     change: { document, sequence, protection },
   });
   const full: Protection = { state: "degraded", reason: "no space" };
   const safe: Protection = { state: "protected" };
-  const warned = sessionReducer({ ...INITIAL_SESSION, view: shown }, told("7", full));
+  const warned = sessionReducer({ ...INITIAL_SESSION, view: drawn }, told("7", full));
   expect(sessionReducer(warned, told("6", safe))).toBe(warned);
   // 桁が違っても、文字列ではなく数で比べる。同じ番号なら、あとから届いたほう。
   expect(sessionReducer(warned, told("10", safe)).told?.protection).toEqual(safe);

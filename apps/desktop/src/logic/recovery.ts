@@ -118,8 +118,38 @@ function resultIn(view: View, journal: DocumentId): RecoveryState | null {
   return recovered?.journal === journal ? { phase: "recovered", at: { path, dirty }, work: recovered } : null;
 }
 
+/** `choice` が、何も頼まずに段を替えるだけのもの (閉じる、合わないことを読んで先へ進む) なら、その段。違えば null。 */
+function turned(state: RecoveryState, choice: RecoveryChoice): RecoveryState | null {
+  if (choice === "later" && state.phase === "list") return NOT_RECOVERING;
+  if (choice === "done" && state.phase === "recovered") return NOT_RECOVERING;
+  return choice === "recover_mismatch" && state.phase === "mismatch" ? { ...state, phase: "force" } : null;
+}
+
+/** `choice` が、いまの段で、確かめたうえで取り戻すことなら、その相手。いまの段で選べないものなら null。 */
+function agreedTo(state: RecoveryState, choice: RecoveryChoice): { entry: Recoverable; seen: View } | null {
+  if (choice === "recover_anyway") return state.phase === "unsaved" ? state : null;
+  if (choice !== "recover_force") return null;
+  if (state.phase === "force") return state;
+  return state.phase === "mismatch" && !state.seen.dirty ? state : null;
+}
+
 const GONE = "その作業は、もう残っていません";
 const REPLACED = "確かめているあいだに、別の文書に替わりました";
+
+/** 一覧の段。`view` に残っている作業が無ければ、閉じる。 */
+function listOf(view: View | null, error: string | null): RecoveryState {
+  const shelf = view === null ? null : shelfOf(view);
+  return shelf === null || shelf.entries.length === 0 ? NOT_RECOVERING : { phase: "list", shelf, error };
+}
+
+/** 確かめる段。答えを待つあいだに、相手 (作業と、替えられる文書) が `now` から無くなっていたら、尋ねずに一覧へ戻る。 */
+function questionOn(
+  asking: { phase: "unsaved" | "mismatch"; entry: Recoverable; seen: View },
+  now: View,
+): RecoveryState {
+  if (stillThere(asking, now)) return asking;
+  return listOf(now, now.document === asking.seen.document ? GONE : REPLACED);
+}
 
 export function createRecoveries(deps: RecoveryDeps): Recoveries {
   let state: RecoveryState = NOT_RECOVERING;
@@ -135,16 +165,11 @@ export function createRecoveries(deps: RecoveryDeps): Recoveries {
   const newest = (now: View): View => (latest === null || isNewer(now, latest) ? now : latest);
   /** 一覧へ戻る。`now` は、いま手もとにある表示 (まだ描かれていないことがある)。残っていなければ、閉じる。 */
   const list = (error: string | null, now: View | null = null) => {
-    const view = now === null ? latest : newest(now);
-    const shelf = view === null ? { entries: [], bytes: 0 } : shelfOf(view);
-    set(shelf.entries.length === 0 ? NOT_RECOVERING : { phase: "list", shelf, error });
+    set(listOf(now === null ? latest : newest(now), error));
   };
 
-  /** 確かめる段に進む。答えを待つあいだに、相手 (作業と、替えられる文書) が無くなっていたら、尋ねずに一覧へ戻る。 */
   const ask = (phase: "unsaved" | "mismatch", entry: Recoverable, seen: View) => {
-    const now = newest(seen);
-    if (stillThere({ entry, seen }, now)) set({ phase, entry, seen });
-    else list(now.document === seen.document ? GONE : REPLACED);
+    set(questionOn({ phase, entry, seen }, newest(seen)));
   };
 
   /** 段を 1 つ進める。途中で投げられたら (アプリに届かない、など)、一覧へ戻って理由を出す。 */
@@ -221,20 +246,16 @@ export function createRecoveries(deps: RecoveryDeps): Recoveries {
         });
     },
     choose(choice) {
-      if (choice === "later" && state.phase === "list") set(NOT_RECOVERING);
-      else if (choice === "done" && state.phase === "recovered") set(NOT_RECOVERING);
+      const next = turned(state, choice);
+      if (next !== null) set(next);
       else if (choice === "back" && "entry" in state) list(null);
       else if (choice === "discard_confirmed" && state.phase === "discard") {
         const { journal } = state.entry;
         start("discarding", (alive) => discard(journal, alive));
-      } else if (choice === "recover_mismatch" && state.phase === "mismatch") {
-        set({ ...state, phase: "force" });
-      } else if (
-        (choice === "recover_anyway" && state.phase === "unsaved") ||
-        (choice === "recover_force" && (state.phase === "force" || (state.phase === "mismatch" && !state.seen.dirty)))
-      ) {
-        const { entry, seen } = state;
-        start("recovering", (alive) => recover(entry, seen, choice === "recover_force", alive));
+      } else {
+        const agreed = agreedTo(state, choice);
+        if (agreed !== null)
+          start("recovering", (alive) => recover(agreed.entry, agreed.seen, choice === "recover_force", alive));
       }
     },
     dismiss() {
