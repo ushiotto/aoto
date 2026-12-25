@@ -348,8 +348,33 @@ mod tests {
                 seen += 1;
             }
         }
-        // 少なくとも 7 区切り (0.35 秒)、長くても 8 区切り (0.4 秒)。
-        assert!((35..=40).contains(&seen), "{seen}");
+        // 区切りの頭のピークは、いちばん長く残る: 9 区切り (0.45 秒) の手前まで。
+        assert_eq!(seen, 44);
+    }
+
+    /// ピークは、どこで起きても、少なくとも 0.4 秒は見える。いちばん短いのは、区切りの最後のフレームで起きたとき
+    /// (読む直前でも同じ)。20 で割り切れないレートでも短くならない。
+    #[test]
+    fn a_peak_is_held_for_at_least_400_ms_wherever_it_falls() {
+        for rate in [11_025u32, 22_050, 44_100, 48_000, 96_000] {
+            let hold = u64::from(rate) * 2 / 5;
+            let bucket = Clock::new(rate).bucket_frames;
+            for at in [0, 1, bucket - 1, bucket, bucket * 9 - 1, bucket * 20 - 1] {
+                let (mut clock, mut window) = (Clock::new(rate), Window::CLEAR);
+                clock.advance(at);
+                window.add(&clock, 0, &[[1.5, 0.0]]);
+                clock.advance(1);
+                for wait in [0, hold * 7 / 8, hold - 1] {
+                    let mut now = clock;
+                    now.advance(wait);
+                    let level = window.level(&now);
+                    assert_eq!(level.peak, [1.5, 0.0], "{rate} Hz、{at} から {wait}");
+                    assert!(level.rms[0] > 0.0);
+                }
+                clock.advance(hold + 2 * bucket);
+                assert_eq!(window.level(&clock).peak, [0.0; 2], "いつまでも残らない");
+            }
+        }
     }
 
     #[test]

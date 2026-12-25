@@ -341,6 +341,26 @@ fn meters_report_the_track_after_its_strip_and_the_output_after_the_master() {
     assert_eq!(reading.master().over, u64::try_from(over).expect("count"));
 }
 
+/// 契約の境を、エンジンの外から: 読む直前 (フレーム 2399) に終わったピークは、2400 で読めて、そのあと
+/// 0.4 秒 (19,200 フレーム) たつ手前まで残る。
+#[test]
+fn a_peak_just_before_a_read_survives_400_ms_of_silence() {
+    // 2,399 フレームの無音のあと、1 フレームだけ (ノートの途中から) 鳴らし、トラックごと消す (余韻も残らない)。
+    let session = band(&[40]);
+    let silent = with(&session, &[Command::TrackStop { track: 1.into() }]);
+    let mut engine = Engine::new(RATE);
+    play(&mut engine, &silent, 2_399);
+    engine.locate(aoto_core::SampleFrame::new(300));
+    let heard = play(&mut engine, &session, 1);
+    let peak = heard[0].abs();
+    assert!(peak > 0.0);
+    let nothing = with(&session, &[Command::TrackRemove { track: 1.into() }]);
+    for (wait, expected) in [(0, peak), (16_800, peak), (2_399, peak), (1, 0.0)] {
+        assert!(play(&mut engine, &nothing, wait).iter().all(|x| *x == 0.0));
+        assert_eq!(reading(&engine).master().peak[0], expected, "+{wait}");
+    }
+}
+
 /// ミキサーの編集と、再生の出入り。
 fn mixer_edit() -> impl Strategy<Value = Command> {
     let track = 1usize..=TRACKS;
