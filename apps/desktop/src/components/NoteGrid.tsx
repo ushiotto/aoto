@@ -1,5 +1,7 @@
 import type { MouseEvent } from "react";
 import type { NoteDrag } from "../hooks/useNoteDrag";
+import { keyNote } from "../logic/keyFocus";
+import { shortcutOf } from "../logic/keyHelp";
 import { cellAt, GRID_HEIGHT, gridLines, highestOf, isVisible, noteBox, noteName, stepCount } from "../logic/rollMath";
 import type { Clip, Note } from "../types";
 
@@ -11,6 +13,9 @@ interface Props {
   noteDrag: NoteDrag;
   onAddNote: (cell: Pick<Note, "pitch" | "start">) => void;
 }
+
+/** フォーカスのあるノートに効くキー (登録簿から)。 */
+const NOTE_KEYS = `${shortcutOf("note_nudge")} で動かす、${shortcutOf("note_delete")} で消す`;
 
 /** ノートを並べるグリッド。空いたマスをクリックで追加、ノートをクリックで削除、ドラッグで移動、右端をドラッグで長さ変更。 */
 export function NoteGrid({ clip, shown, lowest, noteDrag, onAddNote }: Props) {
@@ -38,7 +43,8 @@ export function NoteGrid({ clip, shown, lowest, noteDrag, onAddNote }: Props) {
               key={note.id}
               className={`note${drag?.note === note.id ? " dragging" : ""}`}
               aria-label={`${noteName(note.pitch)} ${note.start} 拍目のノート。クリックで削除、ドラッグで移動`}
-              title={`${noteName(note.pitch)} · ${note.start} 拍目 · 長さ ${note.length} · 強さ ${note.velocity}`}
+              title={`${noteName(note.pitch)} · ${note.start} 拍目 · 長さ ${note.length} · 強さ ${note.velocity} — ${NOTE_KEYS}`}
+              {...keyNote(note.id)}
               style={noteBox(note, clip.length_beats, lowest)}
               onClick={(e) => {
                 e.stopPropagation();

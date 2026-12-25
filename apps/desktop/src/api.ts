@@ -23,6 +23,16 @@ export const onAudioChanged = (handler: (status: AudioStatus) => void): Promise<
   });
 
 /**
+ * 窓を閉じようとした (赤いボタン、メニューの Close Window・Quit)。アプリは、自分では閉じずに、これを知らせる。
+ * 閉じるかどうかは、画面が決めて、終える依頼 (`quit`) を送る (src/logic/close.ts)。
+ * 購読が成り立ってから、購読解除の関数を返す。
+ */
+export const onCloseRequested = (handler: () => void): Promise<() => void> =>
+  listen("close_requested", () => {
+    handler();
+  });
+
+/**
  * アプリに依頼する唯一の入口。CLI (`aoto --live ...`) が送るものと同じ形で、アプリの中の同じ実行口に届く。
  * 依頼の組み立て (前提の文書と revision を添える) は src/logic/request.ts。
  *

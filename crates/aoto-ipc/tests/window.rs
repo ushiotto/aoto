@@ -132,6 +132,7 @@ fn index(failure: &Failure) -> usize {
         Failure::AlreadyDone { .. } => 7,
         Failure::OutcomeUnknown { .. } => 8,
         Failure::Audio { .. } => 9,
+        Failure::Unsaved { .. } => 10,
     }
 }
 
@@ -144,6 +145,7 @@ fn failures() -> Vec<Failure> {
         Failure::Busy,
         Failure::Rejected { message: message() },
         Failure::Stale { message: message() },
+        Failure::Unsaved { message: message() },
         Failure::ProtocolMismatch {
             server: 0,
             client: None,

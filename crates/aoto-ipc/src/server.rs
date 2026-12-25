@@ -41,6 +41,9 @@ const FIRST_CAPACITY: usize = 4096;
 /// 受付のスレッドが止まったと知らせてくるまで、`Server::shutdown` が待つ時間。
 const STOP_TIMEOUT: Duration = Duration::from_secs(1);
 
+/// [`Server::drain`] が、開いている接続を数え直す間隔。
+const DRAIN_POLL: Duration = Duration::from_millis(5);
+
 /// 待ち受け中のサーバー。手放す (drop する) と止まる。
 #[derive(Debug)]
 pub struct Server {
@@ -173,6 +176,25 @@ impl Server {
     #[must_use]
     pub fn borrowed_request_bytes(&self) -> usize {
         self.shared.borrowed_bytes.load(Ordering::SeqCst)
+    }
+
+    /// 開いている接続がなくなるのを、`limit` まで待つ。なくなったら `true`。
+    ///
+    /// アプリを終える依頼 ([`Request::Quit`]) に答えたあと、その応答がクライアントに届くまでプロセスを終えないためのもの:
+    /// CLI は、応答を読み終えると接続を閉じる。ハンドラーの中 (実行係のスレッド) から呼ぶと、自分の応答が書かれるのを
+    /// 待つことになるので、別のスレッドから呼ぶ。新しい接続は断らない (待つあいだに来た依頼には、ふつうに答える)。
+    #[must_use]
+    pub fn drain(&self, limit: Duration) -> bool {
+        let deadline = Instant::now().checked_add(limit);
+        loop {
+            if self.shared.connections().iter().all(Option::is_none) {
+                return true;
+            }
+            if deadline.is_none_or(|deadline| Instant::now() >= deadline) {
+                return false;
+            }
+            thread::sleep(DRAIN_POLL);
+        }
     }
 
     /// 新しい接続を断り、開いている接続を閉じ、実行中のリクエストが終わるのを待って止まる。

@@ -1,7 +1,8 @@
-import { useState, type KeyboardEvent } from "react";
+import { useState } from "react";
 import { useFocusOnMount } from "../hooks/useFocusOnMount";
+import { useKeyTarget } from "../hooks/useKeyTarget";
 import { formatTrackNumber } from "../logic/trackCommands";
-import { cancelsConfirm, removeTrack, renameKey, renameTrack, startsRename, type HeadMode } from "../logic/trackEdit";
+import { removeTrack, renameTrack, type HeadMode } from "../logic/trackEdit";
 import type { Track } from "../types";
 import type { Action } from "../logic/action";
 
@@ -12,12 +13,24 @@ interface Props {
   run: (action: Action) => void;
 }
 
-/** トラックの見出し: 名前 (ダブルクリックか Enter で書き換え)、番号、消すボタン。 */
+/**
+ * トラックの見出し: 名前 (ダブルクリックか Enter / F2 で書き換え)、番号、消すボタン。
+ * キーは、引き受ける操作を宣言するだけ (どのキーかは src/logic/keymap.ts が決める)。
+ */
 export function TrackHead({ track, number, run }: Props) {
   const [mode, setMode] = useState<HeadMode>("idle");
   const idle = () => {
     setMode("idle");
   };
+  // 名前の上で「書き換えを始める」(Enter / F2) を引き受ける。
+  const nameTarget = useKeyTarget(
+    {
+      edit: () => {
+        setMode("renaming");
+      },
+    },
+    mode === "idle",
+  );
 
   if (mode === "confirming_remove") {
     return (
@@ -52,9 +65,7 @@ export function TrackHead({ track, number, run }: Props) {
           onDoubleClick={() => {
             setMode("renaming");
           }}
-          onKeyDown={(e) => {
-            if (startsRename(e)) setMode("renaming");
-          }}
+          {...nameTarget}
         >
           {track.name}
         </button>
@@ -80,9 +91,15 @@ interface NameInputProps {
   onCancel: () => void;
 }
 
-/** 名前の入力欄。Enter で確定、Escape か欄の外へ出るとやめる。 */
+/** 名前の入力欄。「確定する」(Enter) と「やめる」(Escape) を引き受ける。欄の外へ出ても、やめる。 */
 function NameInput({ name, onCommit, onCancel }: NameInputProps) {
   const ref = useFocusOnMount<HTMLInputElement>();
+  const target = useKeyTarget({
+    commit: () => {
+      if (ref.current !== null) onCommit(ref.current.value);
+    },
+    cancel: onCancel,
+  });
   return (
     <input
       ref={ref}
@@ -91,11 +108,7 @@ function NameInput({ name, onCommit, onCancel }: NameInputProps) {
       defaultValue={name}
       spellCheck={false}
       onBlur={onCancel}
-      onKeyDown={(e) => {
-        const action = renameKey(e.nativeEvent);
-        if (action === "commit") onCommit(e.currentTarget.value);
-        if (action === "cancel") onCancel();
-      }}
+      {...target}
     />
   );
 }
@@ -106,24 +119,17 @@ interface RemoveConfirmProps {
   onCancel: () => void;
 }
 
-/** 消す前の確認。見出しの場所にそのまま出る。フォーカスは「No」に置く。 */
+/** 消す前の確認。見出しの場所にそのまま出る。フォーカスは「No」に置く。「やめる」(Escape) を引き受ける。 */
 function RemoveConfirm({ name, onConfirm, onCancel }: RemoveConfirmProps) {
   const no = useFocusOnMount<HTMLButtonElement>();
-  const onKeyDown = (e: KeyboardEvent) => {
-    if (cancelsConfirm(e)) onCancel();
-  };
+  const target = useKeyTarget({ cancel: onCancel });
   return (
-    <div className="head confirm" role="alertdialog" aria-label={`${name} を消しますか`}>
+    <div className="head confirm" role="alertdialog" aria-label={`${name} を消しますか`} {...target}>
       <span>Remove?</span>
-      <button
-        className="confirm-choice"
-        title="このトラックを消す (Undo で戻せる)"
-        onClick={onConfirm}
-        onKeyDown={onKeyDown}
-      >
+      <button className="confirm-choice" title="このトラックを消す (Undo で戻せる)" onClick={onConfirm}>
         Yes
       </button>
-      <button ref={no} className="confirm-choice" title="消さない" onClick={onCancel} onKeyDown={onKeyDown}>
+      <button ref={no} className="confirm-choice" title="消さない (Esc)" onClick={onCancel}>
         No
       </button>
     </div>

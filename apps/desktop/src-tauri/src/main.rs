@@ -1,4 +1,8 @@
 //! デスクトップアプリ。フロントエンドからの依頼の入口は `execute` だけ。画面も CLI も `aoto_app::App::execute` に届く。
+//!
+//! 窓を閉じる (赤いボタン・⌘W・メニューの Quit = ⌘Q) は、ここでは閉じない: 画面に `close_requested` を知らせるだけ。
+//! 閉じてよいか (保存していない変更・送り終えていない操作) を決めるのは画面 (`apps/desktop/src/logic/close.ts`) で、
+//! 終えるのは、終える依頼 ([`Request::Quit`]) が通ったときだけ ([`ends_the_app`])。CLI の `aoto --live quit` も同じ依頼。
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
@@ -22,6 +26,7 @@ use aoto_core::Session;
 use aoto_ipc::{AudioStatus, ExternalChange, Refusal, Request, RequestClass, View};
 use audio_control::Controller;
 use preferences::Preferences;
+use tauri::menu::{Menu, MenuBuilder, MenuItemBuilder, SubmenuBuilder};
 use tauri::{Emitter, Manager};
 
 /// 待ちの計画を送り、戻ってきた計画を解放し、音声の流れの知らせを読む間隔。次の依頼を待たずに片づけ、
@@ -115,6 +120,66 @@ fn handle(state: &AppState, request: &Request) -> Result<View, aoto_app::Error> 
     Ok(view)
 }
 
+/// 窓を閉じる・アプリを終える操作を、画面に知らせるイベントの名前。
+const CLOSE_REQUESTED: &str = "close_requested";
+
+/// メニューの「Quit aoto」(⌘Q) の ID。
+const QUIT_MENU: &str = "quit";
+
+/// CLI に終える依頼の応答が届くのを待つ、いちばん長い時間。CLI は、応答を読むと接続を閉じる。
+const QUIT_DRAIN: Duration = Duration::from_secs(1);
+
+/// 通った依頼が、アプリを終えるものか。終えるのは、終える依頼 ([`Request::Quit`]) が通ったときだけ:
+/// 保存していない変更があるのに、捨てると書いていない依頼は、`App::execute` が断っている。
+fn ends_the_app<E>(request: &Request, result: &Result<View, E>) -> bool {
+    matches!(request, Request::Quit { .. }) && result.is_ok()
+}
+
+/// 窓を閉じてよいかを、画面に尋ねる。閉じるかどうかは、画面が終える依頼を送って決める。
+fn ask_to_close(handle: &tauri::AppHandle) {
+    if let Err(e) = handle.emit(CLOSE_REQUESTED, ()) {
+        report(format_args!("could not ask the window to close: {e}"));
+    }
+}
+
+/// アプリのメニュー。Tauri の既定のメニューと同じ並びで、Quit だけが違う: 既定の Quit は、何も尋ねずにプロセスを
+/// 終える (窓を閉じる知らせも来ない) ので、自前の項目にして、赤いボタンと同じ道 ([`ask_to_close`]) を通す。
+fn menu(handle: &tauri::AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
+    let quit = MenuItemBuilder::with_id(QUIT_MENU, "Quit aoto")
+        .accelerator("CmdOrCtrl+Q")
+        .build(handle)?;
+    let app = SubmenuBuilder::new(handle, "aoto")
+        .about(None)
+        .separator()
+        .services()
+        .separator()
+        .hide()
+        .hide_others()
+        .show_all()
+        .separator()
+        .item(&quit)
+        .build()?;
+    let edit = SubmenuBuilder::new(handle, "Edit")
+        .undo()
+        .redo()
+        .separator()
+        .cut()
+        .copy()
+        .paste()
+        .select_all()
+        .build()?;
+    let view = SubmenuBuilder::new(handle, "View").fullscreen().build()?;
+    let window = SubmenuBuilder::new(handle, "Window")
+        .minimize()
+        .maximize()
+        .separator()
+        .close_window()
+        .build()?;
+    MenuBuilder::new(handle)
+        .items(&[&app, &edit, &view, &window])
+        .build()
+}
+
 /// 画面への答え。通らなかった理由は、CLI への応答と同じ種類つきの断り (`{"kind":"stale","message":"…"}`) にする。
 /// 画面は、種類で反応を選ぶ (前提が違っていたら読み直す。文面は読まない)。
 fn answer(state: &AppState, request: &Request) -> Result<View, Refusal> {
@@ -123,8 +188,32 @@ fn answer(state: &AppState, request: &Request) -> Result<View, Refusal> {
 
 /// 画面からの依頼。`request` は CLI が送るものと同じ形。
 #[tauri::command]
-fn execute(state: tauri::State<'_, AppState>, request: Request) -> Result<View, Refusal> {
-    answer(&state, &request)
+fn execute(
+    app: tauri::AppHandle,
+    state: tauri::State<'_, AppState>,
+    request: Request,
+) -> Result<View, Refusal> {
+    let result = answer(&state, &request);
+    if ends_the_app(&request, &result) {
+        app.exit(0);
+    }
+    result
+}
+
+/// CLI の終える依頼が通ったあと、応答が CLI に届くのを待ってから、アプリを終える。
+/// 待つのは別のスレッド: ここ (依頼を実行するスレッド) が戻らないと、応答は書かれない。
+fn exit_after_the_response(handle: tauri::AppHandle) {
+    std::thread::spawn(move || {
+        if let Some(Some(server)) = handle
+            .try_state::<Option<aoto_ipc::Server>>()
+            .as_deref()
+            .map(Option::as_ref)
+        {
+            // 待ちきれなくても終える (CLI は、応答を受け取れなければ「結果は分からない」と言う)。
+            let _ = server.drain(QUIT_DRAIN);
+        }
+        handle.exit(0);
+    });
 }
 
 /// 返ってきた `Server` を持っているあいだ、待ち受けが続く。
@@ -134,7 +223,9 @@ fn serve_cli(handle_: tauri::AppHandle) -> Option<aoto_ipc::Server> {
         let state = handle_.state::<AppState>();
         let result = handle(&state, &request);
         let response = aoto_app::response(&result);
-        if let Ok(view) = result {
+        if ends_the_app(&request, &result) {
+            exit_after_the_response(handle_.clone());
+        } else if let Ok(view) = result {
             notify_window(&handle_, view, request);
         }
         response
@@ -186,6 +277,18 @@ fn keep_ticking(handle: tauri::AppHandle) {
 fn main() -> ExitCode {
     let result = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
+        .menu(menu)
+        .on_menu_event(|handle, event| {
+            if event.id() == QUIT_MENU {
+                ask_to_close(handle);
+            }
+        })
+        .on_window_event(|window, event| {
+            if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+                api.prevent_close();
+                ask_to_close(window.app_handle());
+            }
+        })
         .setup(|app| {
             let handle = app.handle().clone();
             // 文書を開いてから、設定ファイルの設定でデバイスを開く。開けたときに、いまの文書の計画を、開いたレートで作る。

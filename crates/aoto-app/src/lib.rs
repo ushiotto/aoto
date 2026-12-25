@@ -134,8 +134,8 @@ pub enum Error {
     /// 再生のコマンドを、プロジェクトファイルに対して実行しようとした ([`execute_on_file`])。
     #[error("a project file does not store what is playing: playback needs the running app")]
     PlaybackNeedsApp,
-    /// 新規・開く・保存を、プロジェクトファイルに対して実行しようとした ([`execute_on_file`])。
-    #[error("new / open / save act on the running app, not on a project file")]
+    /// 新規・開く・保存・終了を、プロジェクトファイルに対して実行しようとした ([`execute_on_file`])。
+    #[error("new / open / save / quit act on the running app, not on a project file")]
     DocumentNeedsApp,
     /// 依頼が前提にした文書が、いまの文書と違う。何も変えていない。
     #[error(
@@ -147,6 +147,12 @@ pub enum Error {
         expected: DocumentId,
         actual: DocumentId,
     },
+    /// 保存していない変更があるのに、捨てると言わずにアプリを終えようとした。何も変えていない。
+    #[error(
+        "there are unsaved changes, so the app was not quit: save first (`aoto --live save [PATH]`), \
+         or quit with --discard to throw them away"
+    )]
+    UnsavedChanges,
     /// 音声の依頼を、音を鳴らす側が断った (知らないデバイス、受け付けないレート、音声デバイスのない実行先)。
     #[error(transparent)]
     Audio(#[from] AudioRefusal),
@@ -348,6 +354,13 @@ impl App {
                 self.document.expect(*expected)?;
                 self.document.save(path.as_deref())?;
             }
+            // 終えてよいかを決めるだけ。プロセスを終えるのは、通ったのを見たアプリ本体 (窓を持つ側)。
+            Request::Quit { discard, expected } => {
+                self.document.expect(*expected)?;
+                if self.document.dirty() && !*discard {
+                    return Err(Error::UnsavedChanges);
+                }
+            }
         }
         // ここへ来るのは、依頼が通ったときだけ。
         if request.class() != RequestClass::Read {
@@ -376,8 +389,10 @@ fn reaches_the_sound(request: &Request) -> bool {
     match request {
         // 読むだけ。保存も、鳴らすものを変えない。
         // 音声の依頼は、文書を変えない: 流れを開き直したときは、音を鳴らす側が、受け取った文書を自分で鳴らす。
+        // 終える依頼は、文書を変えない (鳴っているものは、プロセスが終わるときに止まる)。
         Request::Show
         | Request::Save { .. }
+        | Request::Quit { .. }
         | Request::AudioStatus
         | Request::AudioDevices
         | Request::AudioSet { .. }
@@ -481,6 +496,7 @@ fn failure(error: &Error) -> Failure {
             message,
         },
         _ if error.is_stale() => Failure::Stale { message },
+        Error::UnsavedChanges => Failure::Unsaved { message },
         Error::Command(_)
         | Error::File(_)
         | Error::PlaybackNeedsApp

@@ -1,4 +1,5 @@
 import type { BufferChoice, Command, DeviceChoice, Expected, RateChoice, Request } from "../types";
+import type { FileAction } from "./session";
 
 type Fields<T extends Command["type"]> = Exclude<keyof Extract<Command, { type: T }>, "type">;
 
@@ -31,6 +32,21 @@ const POSITIONALS: { readonly [T in Command["type"]]: readonly Fields<T>[] } = {
   tempo_set: ["bpm"],
   undo: [],
   redo: [],
+};
+
+/** その名前の Command に、CLI の行があるか (ある = 上の表にある)。 */
+export const hasCliLine = (command: string): boolean => Object.hasOwn(POSITIONALS, command);
+
+/**
+ * ファイル操作と同じことをする CLI の書き方 (引数の形つき)。ショートカットの一覧 (src/logic/keymap.ts) に出す。
+ * 実際に送った依頼の行は、{@link requestToCli} が作る。
+ */
+export const FILE_CLI: Readonly<Record<FileAction, string>> = {
+  new: "aoto --live new",
+  open: "aoto --live open <PATH>",
+  save: "aoto --live save",
+  save_as: "aoto --live save <PATH>",
+  close: "aoto --live quit [--discard]",
 };
 
 /** シェルが 1 語として読む形にする。 */
@@ -118,6 +134,9 @@ export function requestToCli(request: Request): string {
       return liveLine(request.op, [request.path], optionWords(request));
     case "save":
       return liveLine(request.op, request.path === null ? [] : [request.path], optionWords(request));
+    case "quit":
+      // 捨てると書いた依頼だけが、保存していない変更を捨てる (`--discard`)。
+      return liveLine(request.op, [], [...(request.discard ? ["--discard"] : []), ...optionWords(request)]);
     default:
       return request satisfies never;
   }

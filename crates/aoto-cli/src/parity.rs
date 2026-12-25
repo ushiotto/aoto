@@ -77,6 +77,14 @@ fn arguments(request: &Request) -> Vec<String> {
             ],
         ),
         Request::New { expected } => with(expected, &None, words(&["new"])),
+        Request::Quit {
+            discard: false,
+            expected,
+        } => with(expected, &None, words(&["quit"])),
+        Request::Quit {
+            discard: true,
+            expected,
+        } => with(expected, &None, words(&["quit", "--discard"])),
         Request::Open { path, expected } => {
             with(expected, &None, words(&["open", &path.to_string_lossy()]))
         }
@@ -409,6 +417,7 @@ impl Side {
             | Request::Dispatch { .. }
             | Request::Batch { .. }
             | Request::New { .. }
+            | Request::Quit { .. }
             | Request::AudioStatus
             | Request::AudioDevices
             | Request::AudioSet { .. }
@@ -793,6 +802,7 @@ impl Rig {
             | Request::New { .. }
             | Request::Open { .. }
             | Request::Save { .. }
+            | Request::Quit { .. }
             | Request::AudioStatus
             | Request::AudioDevices
             | Request::AudioSet { .. }
@@ -822,6 +832,8 @@ fn variant(request: &Request) -> String {
         Request::Open { .. } => "open".to_owned(),
         Request::Save { path: None, .. } => "save".to_owned(),
         Request::Save { path: Some(_), .. } => "save <path>".to_owned(),
+        Request::Quit { discard: false, .. } => "quit".to_owned(),
+        Request::Quit { discard: true, .. } => "quit --discard".to_owned(),
         Request::AudioStatus => "audio-status".to_owned(),
         Request::AudioDevices => "audio-devices".to_owned(),
         Request::AudioSet { .. } => "audio-set".to_owned(),
@@ -1083,9 +1095,21 @@ fn table() -> Vec<(Request, bool)> {
         (open("a.aoto"), true),
         // 開き直しても、履歴は続いている。
         ok(Command::Undo),
+        // 終える: 保存していない変更があれば、捨てると書いたときだけ。見ていない文書の変更は、書いてあっても捨てない。
+        (quit(false), false),
+        (expecting(quit(true), elsewhere), false),
+        (expecting(quit(true), here), true),
         (expecting(new(), here), true),
         (new(), true),
+        (quit(false), true),
     ]
+}
+
+fn quit(discard: bool) -> Request {
+    Request::Quit {
+        discard,
+        expected: Expected::NOTHING,
+    }
 }
 
 fn new() -> Request {
@@ -1106,7 +1130,8 @@ fn expecting(mut request: Request, expected: Expected) -> Request {
         | Request::Batch { expected: slot, .. }
         | Request::New { expected: slot }
         | Request::Open { expected: slot, .. }
-        | Request::Save { expected: slot, .. } => *slot = expected,
+        | Request::Save { expected: slot, .. }
+        | Request::Quit { expected: slot, .. } => *slot = expected,
     }
     request
 }
@@ -1155,7 +1180,7 @@ fn every_variant_runs_at_least_once_from_the_cli_with_the_same_bytes_on_disk() {
         .get_subcommands()
         .map(|sub| sub.get_name().to_owned())
         .filter(|name| name != "render")
-        .chain(["save <path>".to_owned()])
+        .chain(["save <path>".to_owned(), "quit --discard".to_owned()])
         .collect();
     let missing: Vec<&String> = every.difference(&passed).collect();
     assert!(

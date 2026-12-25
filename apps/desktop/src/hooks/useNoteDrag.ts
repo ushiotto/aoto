@@ -10,6 +10,7 @@ import {
 } from "../logic/rollDrag";
 import type { Clip, NoteId } from "../types";
 import type { Action } from "../logic/action";
+import { useKeyTarget } from "./useKeyTarget";
 
 type Pointer = PointerEvent<HTMLElement>;
 
@@ -41,6 +42,7 @@ interface Capture {
  *
  * ドラッグを動かせるのも、確定できるのも、始めたポインターだけ。ポインターのキャプチャを失ったら (ブラウザが取り上げた、
  * 別の要素がつかんだ)、ドラッグは、確定せずに終わる: 始めたポインターが離れたことを、もう知ることができない。
+ * Escape でも、確定せずに終わる。
  */
 export function useNoteDrag(clip: Clip, target: ClipTarget, lowest: number, run: (action: Action) => void): NoteDrag {
   const [held, setHeld] = useState<Drag | null>(null);
@@ -109,6 +111,8 @@ export function useNoteDrag(clip: Clip, target: ClipTarget, lowest: number, run:
   const cancel = () => {
     setHeld(null);
   };
+  // ドラッグのあいだ、「やめる」(Escape) を引き受ける: 何も送らずに、元の位置へ戻す。
+  useKeyTarget({ cancel }, dragging);
 
   return {
     drag,

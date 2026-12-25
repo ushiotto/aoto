@@ -23,7 +23,7 @@ tester.run("no-raw-effect", rule("no-raw-effect"), {
   valid: [
     'import { useState } from "react";',
     'import { useEffect } from "some-other-library";',
-    'import { useWindowKeydown } from "../hooks/useWindowKeydown"; useWindowKeydown(() => {});',
+    'import { useKeyTarget } from "../hooks/useKeyTarget"; useKeyTarget({ cancel: () => {} });',
   ],
   invalid: [
     { code: 'import { useEffect } from "react";', errors: [{ messageId: "raw", data: { name: "useEffect" } }] },

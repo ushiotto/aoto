@@ -483,3 +483,53 @@ fn the_frontend_has_one_door_and_it_is_the_registered_command() {
         "{FIX}"
     );
 }
+
+// ---- 窓を閉じる・アプリを終える ----
+
+fn quit(discard: bool) -> Request {
+    Request::Quit {
+        discard,
+        expected: Expected::NOTHING,
+    }
+}
+
+/// 窓を閉じる操作 (赤いボタン・⌘W・⌘Q) も `aoto --live quit` も、同じ依頼。終えるのは、それが通ったときだけ。
+#[test]
+fn the_app_ends_only_after_a_quit_request_that_went_through() {
+    let (state, mut output) = state();
+    // 終える依頼ではないものは、通っても終えない。
+    let shown = answer(&state, &Request::Show);
+    assert!(!super::ends_the_app(&Request::Show, &shown));
+
+    handle(&state, &dispatch(Command::TempoSet { bpm: 99.0 })).expect("edit");
+    let dirty = handle(&state, &Request::Show).expect("show");
+    assert!(dirty.dirty);
+
+    // 保存していない変更があれば、捨てると書いていない依頼は断られる。種類つきで、何も変えない。終えない。
+    let refused = answer(&state, &quit(false));
+    let refusal = refused.as_ref().expect_err("unsaved");
+    assert_eq!(refusal.kind, FailureKind::Unsaved, "{refusal:?}");
+    assert!(!super::ends_the_app(&quit(false), &refused));
+    assert_eq!(handle(&state, &Request::Show).expect("show"), dirty);
+    assert_sounds_like(&mut output, &dirty);
+
+    // 見ていた文書と違えば、捨てると書いてあっても断る。
+    let stale = answer(
+        &state,
+        &Request::Quit {
+            discard: true,
+            expected: Expected::revision(0.into()),
+        },
+    );
+    assert_eq!(stale.as_ref().expect_err("stale").kind, FailureKind::Stale);
+    assert!(!super::ends_the_app(&quit(true), &stale));
+
+    // 捨てると書けば通る。文書は、そのまま (終えるのは、このあとの `AppHandle::exit`)。
+    let discarded = answer(&state, &quit(true));
+    assert!(super::ends_the_app(&quit(true), &discarded));
+    assert_eq!(
+        discarded.expect("discard").project,
+        dirty.project,
+        "通った依頼も、文書を変えない"
+    );
+}

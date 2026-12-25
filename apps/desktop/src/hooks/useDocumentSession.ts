@@ -1,32 +1,29 @@
 import { useCallback, useReducer, useRef, useState } from "react";
-import { confirmDiscard, execute, pickFileToOpen, pickFileToSave } from "../api";
+import { execute } from "../api";
 import { commandOf, type Action } from "../logic/action";
 import { endGesture, nextGesture, type Gesture } from "../logic/gesture";
 import { createOutbox, type Delivery } from "../logic/outbox";
 import { believedOf, dispatchRequest, SHOW } from "../logic/request";
 import {
-  fileRequestFor,
-  fileShortcut,
   INITIAL_SESSION,
   reportOf,
   sessionReducer,
   type AudioNotice,
-  type FileAction,
   type SessionState,
   type Slot,
 } from "../logic/session";
 import type { Request, View } from "../types";
+import { useFileActions, type FileActions } from "./useFileActions";
 import { useViewSync } from "./useViewSync";
-import { useWindowKeydown } from "./useWindowKeydown";
 
 /** 文書についての操作と、文書の外の依頼を送る口。 */
-export interface DocumentSession extends SessionState {
+export interface DocumentSession extends SessionState, FileActions {
   /** プロジェクトを変える唯一の経路。CLI の `aoto --live <コマンド>` と同じ操作。 */
   run: (action: Action) => void;
-  /** 新規・開く・保存。CLI の `aoto --live new / open / save` と同じ操作。 */
-  runFile: (action: FileAction) => void;
   /** ピアノロールで開くスロットを選ぶ。 */
   select: (at: Slot) => void;
+  /** ショートカットの一覧を開く・閉じる。 */
+  showShortcuts: (open: boolean) => void;
   /**
    * プロジェクトの外の依頼 (音声の設定) を、ほかの依頼と同じ列で送り、結果を下の帯に出す。前提 (文書と revision) は
    * 付けない。まだ何も表示していなければ、送らない。
@@ -35,8 +32,6 @@ export interface DocumentSession extends SessionState {
   /** 音声について起きたこと (アプリからの知らせ、読んだ報告、欄の開け閉め) を、画面の状態に伝える。 */
   notice: (event: AudioNotice) => void;
 }
-
-const PROMPTS = { confirmDiscard, pickFileToOpen, pickFileToSave };
 
 /** `ms` ミリ秒たったら `run` を呼ぶ。戻り値を呼ぶと、やめる。 */
 function after(ms: number, run: () => void): () => void {
@@ -113,36 +108,43 @@ export function useDocumentSession(): DocumentSession {
     [view, outbox, show],
   );
 
-  const runFile = useCallback(
-    (action: FileAction) => {
-      const perform = async () => {
-        // 確かめる (捨ててよいか、どこに保存するか) 直前の状態を読み、その文書と revision を依頼の前提にする。
-        const confirmed = await read();
-        if (confirmed === null) return;
-        const request = await fileRequestFor(action, confirmed, PROMPTS);
-        if (request === null) return;
-        // 保存・開く・新規を頼んだら、続いていたジェスチャーは終わり (答えを待たない)。終えないと、保存の直後に同じつまみを
-        // 動かしたとき、保存した状態が、まとめた段の途中に埋もれる (Undo で保存した状態に戻れなくなる)。
-        // アプリも、保存が通ったらジェスチャーを切る (CLI の保存でも同じ)。
-        gesture.current = endGesture(gesture.current);
-        show(await outbox.send(confirmed, () => request, true));
-      };
-      perform().catch((error: unknown) => {
-        emit({ kind: "failed", line: "aoto --live", error: String(error), dropped: 0 });
-      });
+  /**
+   * 文書の依頼 (新規・開く・保存・終える) を、ほかの操作と同じ列で送り、結果を下の帯に出す。前提は、確かめたときに
+   * 見ていた表示だけ。
+   */
+  const sendFile = useCallback(
+    async (confirmed: View, request: Request): Promise<Delivery> => {
+      // 保存・開く・新規を頼んだら、続いていたジェスチャーは終わり (答えを待たない)。終えないと、保存の直後に同じつまみを
+      // 動かしたとき、保存した状態が、まとめた段の途中に埋もれる (Undo で保存した状態に戻れなくなる)。
+      // アプリも、保存が通ったらジェスチャーを切る (CLI の保存でも同じ)。
+      gesture.current = endGesture(gesture.current);
+      const delivery = await outbox.send(confirmed, () => request, true);
+      show(delivery);
+      return delivery;
     },
-    [read, outbox, show],
+    [outbox, show],
   );
 
-  useWindowKeydown((event) => {
-    const action = fileShortcut(event);
-    if (action === null) return;
-    event.preventDefault();
-    runFile(action);
+  // 新規・開く・保存・窓を閉じる (赤いボタン・⌘W・⌘Q は、どれもここへ来る)。
+  const files = useFileActions({
+    outbox,
+    after,
+    read,
+    send: sendFile,
+    show: (closing) => {
+      emit({ kind: "closing", state: closing });
+    },
+    failed: (error) => {
+      emit({ kind: "failed", line: "aoto --live", error, dropped: 0 });
+    },
   });
 
   const select = useCallback((at: Slot) => {
     emit({ kind: "selected", at });
+  }, []);
+
+  const showShortcuts = useCallback((open: boolean) => {
+    emit({ kind: "shortcuts", open });
   }, []);
 
   const send = useCallback(
@@ -155,5 +157,5 @@ export function useDocumentSession(): DocumentSession {
     [view, outbox, show],
   );
 
-  return { ...state, run, runFile, select, send, notice: emit };
+  return { ...state, ...files, run, select, showShortcuts, send, notice: emit };
 }

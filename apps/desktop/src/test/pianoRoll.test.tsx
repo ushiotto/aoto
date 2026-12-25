@@ -7,6 +7,7 @@ import { ROW_HEIGHT } from "../logic/rollMath";
 import { commandOf, type Action } from "../logic/action";
 import type { Note, Project } from "../types";
 import { clip, note, project, track } from "./fixtures";
+import { Keys } from "./keys";
 import { releasePointerCapture, setPointerCapture } from "./pointerCapture";
 
 /** 開いているスロット: トラック 10 の、シーン 1 の行。 */
@@ -123,6 +124,27 @@ test("a cancelled drag sends nothing", () => {
   fireEvent.pointerMove(target, { clientX: 65, clientY: 100 });
   fireEvent.pointerCancel(target);
   fireEvent.pointerUp(screen.getByRole("button", { name: NOTE_LABEL }), { clientX: 65, clientY: 100 });
+  expect(run).not.toHaveBeenCalled();
+});
+
+test("Escape in the middle of a drag puts the note back and sends nothing, wherever the focus is", () => {
+  const run = vi.fn<(action: Action) => void>();
+  render(
+    <Keys>
+      <PianoRoll project={opened([note({ pitch: 50 })])} selected={SELECTED} run={run} />
+    </Keys>,
+  );
+  const target = screen.getByRole("button", { name: NOTE_LABEL });
+  fireEvent.pointerDown(target, { button: 0, clientX: 25, clientY: 100 });
+  fireEvent.pointerMove(target, { clientX: 65, clientY: 100 });
+  expect(screen.getByRole("button", { name: /^D2 1.5 拍目のノート/u }).className).toBe("note dragging");
+
+  fireEvent.keyDown(document.body, { key: "Escape" });
+  expect(screen.getByRole("button", { name: NOTE_LABEL }).className).toBe("note");
+  fireEvent.pointerUp(screen.getByRole("button", { name: NOTE_LABEL }), { clientX: 65, clientY: 100 });
+  expect(run).not.toHaveBeenCalled();
+  // ドラッグしていないあいだの Escape は、何もしない。
+  fireEvent.keyDown(document.body, { key: "Escape" });
   expect(run).not.toHaveBeenCalled();
 });
 

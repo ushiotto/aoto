@@ -15,7 +15,7 @@ use proptest::strategy::ValueTree;
 use proptest::test_runner::TestRunner;
 
 /// variant の数。足すと [`index`] がコンパイルできなくなるので、そこに腕を足し、ここを増やす。
-const VARIANTS: usize = 10;
+const VARIANTS: usize = 11;
 
 /// どの variant か。「それ以外」の腕を書かない。
 fn index(request: &Request) -> usize {
@@ -30,6 +30,7 @@ fn index(request: &Request) -> usize {
         Request::AudioDevices => 7,
         Request::AudioSet { .. } => 8,
         Request::AudioRestart { .. } => 9,
+        Request::Quit { .. } => 10,
     }
 }
 
@@ -45,7 +46,8 @@ fn expected_of(request: &Request) -> Expected {
         | Request::Batch { expected, .. }
         | Request::New { expected }
         | Request::Open { expected, .. }
-        | Request::Save { expected, .. } => *expected,
+        | Request::Save { expected, .. }
+        | Request::Quit { expected, .. } => *expected,
     }
 }
 
@@ -89,6 +91,7 @@ fn the_strategies_generate_every_request_in_every_class() {
         ("open", 3),
         ("save", 4),
         ("batch", 5),
+        ("quit", 10),
     ] {
         for document in [CURRENT_DOCUMENT, ANOTHER_DOCUMENT] {
             assert!(

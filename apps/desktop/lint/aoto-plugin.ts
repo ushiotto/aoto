@@ -43,7 +43,7 @@ export default definePlugin({
         type: "problem",
         schema: [],
         messages: {
-          raw: "{{name}} は src/hooks/ の中だけで使う。ここでは、目的を名前にしたフックを src/hooks/ から呼ぶ (例: useViewSync, useWindowKeydown)。合うものが無ければ src/hooks/ に 1 つ足す。値を計算するだけなら effect は要らない — レンダー中に計算する。",
+          raw: "{{name}} は src/hooks/ の中だけで使う。ここでは、目的を名前にしたフックを src/hooks/ から呼ぶ (例: useViewSync, useKeyTarget)。合うものが無ければ src/hooks/ に 1 つ足す。値を計算するだけなら effect は要らない — レンダー中に計算する。",
         },
       },
       create(context) {

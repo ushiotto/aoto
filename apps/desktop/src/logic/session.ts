@@ -2,6 +2,7 @@
 import type { AudioReport, AudioStatus, Request, View } from "../types";
 import { NO_AUDIO, seeListing, seeReport, seeStatus, seeStatusFailure, type AudioSeen, type Listing } from "./audio";
 import { requestToCli } from "./cli";
+import { NOT_CLOSING, type CloseState } from "./close";
 import type { Delivery } from "./outbox";
 import { refusalText, reloadsAfter } from "./refusal";
 import { believedOf, expecting, SHOW, type FileRequest } from "./request";
@@ -31,6 +32,10 @@ export interface SessionState {
   audio: AudioSeen;
   /** 音声の設定の欄を開いているか。画面だけの状態。文書が替わっても、開いたまま。 */
   preferences: boolean;
+  /** ショートカットの一覧を開いているか。画面だけの状態。文書が替わっても、開いたまま。 */
+  shortcuts: boolean;
+  /** 窓を閉じる手順の、いまの段 (src/logic/close.ts)。文書が替わっても続く。 */
+  closing: CloseState;
 }
 
 export const INITIAL_SESSION: SessionState = {
@@ -40,6 +45,8 @@ export const INITIAL_SESSION: SessionState = {
   selected: null,
   audio: NO_AUDIO,
   preferences: false,
+  shortcuts: false,
+  closing: NOT_CLOSING,
 };
 
 /** 音声について、画面に起きること: アプリからの知らせ、読んだ報告、読めなかった状態、一覧の読みの結果、欄の開け閉め。 */
@@ -57,6 +64,8 @@ export type SessionEvent =
   | { kind: "waiting"; request: Request }
   | { kind: "external"; view: View; request: Request }
   | { kind: "selected"; at: Slot }
+  | { kind: "shortcuts"; open: boolean }
+  | { kind: "closing"; state: CloseState }
   | AudioNotice;
 
 /**
@@ -108,6 +117,10 @@ export function sessionReducer(state: SessionState, event: SessionEvent): Sessio
       return show(state, event.view, { line: requestToCli(event.request), external: true });
     case "selected":
       return { ...state, selected: event.at };
+    case "shortcuts":
+      return { ...state, shortcuts: event.open };
+    case "closing":
+      return { ...state, closing: event.state };
     case "audio": {
       const audio = seeStatus(state.audio, event.status);
       return audio === state.audio ? state : { ...state, audio };
@@ -163,24 +176,17 @@ export function statusText({ last, waiting }: Pick<SessionState, "last" | "waiti
   return last.dropped === undefined ? result : `${result} · 待っていた操作 ${last.dropped} 件は送っていません`;
 }
 
-export type FileAction = "new" | "open" | "save" | "save_as";
+/** 文書を入れ替える・保存する操作。依頼 1 つになる ({@link fileRequestFor})。 */
+export type DocumentAction = "new" | "open" | "save" | "save_as";
 
-interface KeyPress {
-  key: string;
-  metaKey: boolean;
-  altKey: boolean;
-  ctrlKey: boolean;
-  shiftKey: boolean;
-}
+/**
+ * ファイルの操作。`close` (窓を閉じる = アプリを終える) は、保存していない変更や送り終えていない操作を確かめてから、
+ * 終える依頼を送る (src/logic/close.ts)。
+ */
+export type FileAction = DocumentAction | "close";
 
-/** ⌘S = 保存、⇧⌘S = 別名で保存、⌘O = 開く。それ以外は null。 */
-export function fileShortcut(e: KeyPress): FileAction | null {
-  if (!e.metaKey || e.altKey || e.ctrlKey) return null;
-  const key = e.key.toLowerCase();
-  if (key === "s") return e.shiftKey ? "save_as" : "save";
-  if (key === "o" && !e.shiftKey) return "open";
-  return null;
-}
+/** ファイルの操作すべて。 */
+export const FILE_ACTIONS: readonly FileAction[] = ["new", "open", "save", "save_as", "close"];
 
 /** ファイル操作の途中で人に尋ねること。 */
 export interface FilePrompts {
@@ -200,7 +206,7 @@ export interface FilePrompts {
  * revision は変わらないので、場所を書かないと、見ていたのと別のファイルに書くことがある。
  */
 export async function fileRequestFor(
-  action: FileAction,
+  action: DocumentAction,
   current: View,
   prompts: FilePrompts,
 ): Promise<FileRequest | null> {

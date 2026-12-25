@@ -39,7 +39,8 @@ pub fn aim(request: &Request, current: DocumentId) -> Request {
         | Request::Batch { expected, .. }
         | Request::New { expected }
         | Request::Open { expected, .. }
-        | Request::Save { expected, .. } => {
+        | Request::Save { expected, .. }
+        | Request::Quit { expected, .. } => {
             if expected.document == Some(CURRENT_DOCUMENT) {
                 expected.document = Some(current);
             }
@@ -84,7 +85,7 @@ pub fn batch() -> impl Strategy<Value = Request> {
     })
 }
 
-/// 文書の操作 (新規・開く・保存)。場所は `paths` から選ぶ。
+/// 文書の操作 (新規・開く・保存) と、アプリを終える依頼 (捨てると書いたものも、書いていないものも)。場所は `paths` から選ぶ。
 /// 読めないファイル・書けない場所を `paths` に混ぜておけば、失敗する依頼も出る。前提つきのものも含む。
 ///
 /// # Panics
@@ -106,8 +107,10 @@ pub fn document(paths: Vec<PathBuf>) -> impl Strategy<Value = Request> {
         3 => (path.clone(), expected.clone())
             .prop_map(|(path, expected)| Request::Open { path, expected }),
         2 => expected.clone().prop_map(|expected| Request::Save { path: None, expected }),
-        3 => (path, expected)
+        3 => (path, expected.clone())
             .prop_map(|(path, expected)| Request::Save { path: Some(path), expected }),
+        2 => (any::<bool>(), expected)
+            .prop_map(|(discard, expected)| Request::Quit { discard, expected }),
     ]
 }
 

@@ -1,0 +1,170 @@
+import { expect, test } from "vitest";
+import { closeScene as scene, refused, tick } from "../test/closeHarness";
+import { view } from "../test/fixtures";
+import type { Request } from "../types";
+
+const CLEAN = view({ path: "/music/song.aoto" });
+const DIRTY = view({ path: "/music/song.aoto", dirty: true, revision: 3 });
+const UNSAVED = view({ dirty: true, revision: 1 });
+const SEEN = { expected_document: DIRTY.document, expected_revision: 3 };
+const QUIT = { op: "quit", discard: false, ...SEEN };
+const DISCARD = { op: "quit", discard: true, ...SEEN };
+const SAVE: Request = { op: "save", path: null, ...SEEN };
+
+test("a clean document with nothing pending closes at once: one quit request, without discard", async () => {
+  const { closer, sent, states } = scene(CLEAN);
+  closer.request();
+  await tick();
+  expect(sent).toEqual([{ op: "quit", discard: false, expected_document: CLEAN.document, expected_revision: 0 }]);
+  expect(states).toEqual([{ phase: "working", doing: "closing" }, { phase: "closed" }]);
+});
+
+test("a dirty document asks, and sends nothing until the answer", async () => {
+  const { closer, sent, last } = scene(DIRTY);
+  closer.request();
+  await tick();
+  expect(last()).toEqual({ phase: "confirm", path: "/music/song.aoto", error: null });
+  expect(sent).toEqual([]);
+});
+
+test("cancel keeps the window open and sends nothing; the next close asks again", async () => {
+  const { closer, sent, states, last } = scene(DIRTY);
+  closer.request();
+  await tick();
+  closer.choose("cancel");
+  await tick();
+  expect(last()).toEqual({ phase: "idle" });
+  expect(sent).toEqual([]);
+  expect(states).not.toContainEqual({ phase: "closed" });
+  closer.request();
+  await tick();
+  expect(last()?.phase).toBe("confirm");
+});
+
+test("discard sends quit --discard, expecting exactly what was asked about", async () => {
+  const { closer, sent, last } = scene(DIRTY);
+  closer.request();
+  await tick();
+  closer.choose("discard");
+  await tick();
+  expect(sent).toEqual([DISCARD]);
+  expect(last()).toEqual({ phase: "closed" });
+});
+
+test("save sends the save, and quits without discard only after it went through", async () => {
+  const { closer, sent, states, saveRequest } = scene(DIRTY);
+  closer.request();
+  await tick();
+  closer.choose("save");
+  await tick();
+  expect(saveRequest).toHaveBeenCalledExactlyOnceWith(DIRTY);
+  expect(sent).toEqual([SAVE, QUIT]);
+  expect(states.slice(-3)).toEqual([
+    { phase: "working", doing: "saving" },
+    { phase: "working", doing: "closing" },
+    { phase: "closed" },
+  ]);
+});
+
+test("a save that fails keeps the window open and says why; nothing is discarded", async () => {
+  const { closer, sent, states, answers, last } = scene(DIRTY);
+  closer.request();
+  await tick();
+  answers.push(refused("rejected", "disk full"));
+  closer.choose("save");
+  await tick();
+  expect(sent).toEqual([SAVE]);
+  expect(last()).toEqual({ phase: "confirm", path: "/music/song.aoto", error: "disk full" });
+  expect(states).not.toContainEqual({ phase: "closed" });
+});
+
+test("a project without a file asks where to save; giving up the file dialog returns to the question", async () => {
+  const { closer, sent, saveRequest, last } = scene(UNSAVED);
+  saveRequest.mockResolvedValueOnce(null);
+  closer.request();
+  await tick();
+  expect(last()).toEqual({ phase: "confirm", path: null, error: null });
+  closer.choose("save");
+  await tick();
+  expect(sent).toEqual([]);
+  expect(last()).toEqual({ phase: "confirm", path: null, error: null });
+});
+
+test("a discard refused because the document changed since the question asks again, about the new state", async () => {
+  const { closer, app, sent, answers, last } = scene(DIRTY);
+  closer.request();
+  await tick();
+  // 尋ねているあいだに、CLI が編集した。
+  app.view = { ...DIRTY, revision: 4 };
+  answers.push(refused("stale", "revision is 4"));
+  closer.choose("discard");
+  await tick();
+  expect(sent).toEqual([DISCARD]);
+  expect(last()).toEqual({
+    phase: "confirm",
+    path: "/music/song.aoto",
+    error: "画面の外で変更されていたので、実行せずに読み直しました: revision is 4",
+  });
+  closer.choose("discard");
+  await tick();
+  expect(sent.at(-1)).toEqual({ ...DISCARD, expected_revision: 4 });
+  expect(last()).toEqual({ phase: "closed" });
+});
+
+test("a quit refused as unsaved (edited between the read and the quit) asks instead of closing", async () => {
+  const { closer, app, answers, last, states } = scene(CLEAN);
+  answers.push(refused("unsaved", "unsaved changes"));
+  closer.request();
+  app.view = { ...CLEAN, dirty: true, revision: 1 };
+  await tick();
+  expect(last()).toEqual({
+    phase: "confirm",
+    path: "/music/song.aoto",
+    error: "保存していない変更があるので、閉じませんでした: unsaved changes",
+  });
+  expect(states).not.toContainEqual({ phase: "closed" });
+});
+
+test("a quit that keeps being refused gives up after a few rounds instead of looping", async () => {
+  const { closer, answers, sent, last } = scene(CLEAN);
+  answers.push(...Array.from({ length: 10 }, () => refused("stale", "revision moved")));
+  closer.request();
+  await tick();
+  await tick();
+  expect(sent).toHaveLength(4);
+  expect(last()).toEqual({ phase: "idle" });
+});
+
+test("when the state cannot be read the window stays open", async () => {
+  const { closer, app, sent, last } = scene(CLEAN);
+  app.view = null;
+  closer.request();
+  await tick();
+  expect(sent).toEqual([]);
+  expect(last()).toEqual({ phase: "idle" });
+});
+
+test("a second close request and choices that do not belong to the phase do nothing", async () => {
+  const { closer, sent, states } = scene(DIRTY);
+  closer.choose("discard");
+  closer.request();
+  closer.request();
+  await tick();
+  expect(states).toHaveLength(1);
+  closer.choose("wait");
+  closer.choose("proceed");
+  await tick();
+  expect(states).toHaveLength(1);
+  expect(sent).toEqual([]);
+});
+
+test("if a step throws, the window stays open", async () => {
+  const { closer, saveRequest, last, sent } = scene(DIRTY);
+  saveRequest.mockRejectedValueOnce(new Error("dialog failed"));
+  closer.request();
+  await tick();
+  closer.choose("save");
+  await tick();
+  expect(last()).toEqual({ phase: "idle" });
+  expect(sent).toEqual([]);
+});

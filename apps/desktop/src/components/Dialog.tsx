@@ -1,0 +1,75 @@
+import { useId, type ReactNode } from "react";
+import { useFocusOnMount } from "../hooks/useFocusOnMount";
+import { useKeyTarget } from "../hooks/useKeyTarget";
+import { keyArea } from "../logic/keyFocus";
+
+/** ダイアログのボタン。 */
+export interface DialogChoice<C extends string> {
+  choice: C;
+  label: string;
+  /** 現れたときにフォーカスを置くボタン (Enter で押せる)。 */
+  primary: boolean;
+}
+
+interface Props<C extends string> {
+  title: string;
+  /** 選べること。無ければ、待っているだけのダイアログ (ボタンなし)。 */
+  buttons: readonly DialogChoice<C>[];
+  /** Escape で選ぶもの。無ければ、Escape では閉じない。 */
+  escape: C | null;
+  onChoose: (choice: C) => void;
+  children?: ReactNode;
+}
+
+/**
+ * 画面の上に重ねて出し、選んでもらうダイアログ。出ているあいだ、うしろの画面は操作できない (呼ぶ側が `inert` にする)。
+ *
+ * キーは、登録簿 (src/logic/keymap.ts) が決める: Tab / ⇧Tab はボタンの中を回り、Escape は `escape` を選ぶ。
+ * うしろの画面のショートカットは、どれも効かない。現れたとき、`primary` のボタンにフォーカスを置く。
+ * 中身 (何を尋ねるか) は持たない: 窓を閉じる確認 (src/logic/close.ts) のほか、保存の競合・復旧 (#87) も、これを使う。
+ */
+export function Dialog<C extends string>({ title, buttons, escape, onChoose, children }: Props<C>) {
+  const titleId = useId();
+  const first = useFocusOnMount<HTMLButtonElement>();
+  const waiting = useFocusOnMount<HTMLDivElement>();
+  const target = useKeyTarget(
+    escape === null
+      ? {}
+      : {
+          cancel: () => {
+            onChoose(escape);
+          },
+        },
+  );
+  return (
+    <div className="dialog-backdrop" {...keyArea("dialog")} {...target}>
+      <div
+        ref={buttons.length === 0 ? waiting : undefined}
+        className="dialog"
+        role="alertdialog"
+        aria-modal="true"
+        aria-labelledby={titleId}
+        tabIndex={-1}
+      >
+        <h2 id={titleId}>{title}</h2>
+        {children}
+        {buttons.length > 0 && (
+          <div className="dialog-buttons">
+            {buttons.map((button) => (
+              <button
+                key={button.choice}
+                ref={button.primary ? first : undefined}
+                className={button.primary ? "primary" : undefined}
+                onClick={() => {
+                  onChoose(button.choice);
+                }}
+              >
+                {button.label}
+              </button>
+            ))}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}

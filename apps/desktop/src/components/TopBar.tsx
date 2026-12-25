@@ -1,4 +1,5 @@
 import { fileName } from "../logic/cli";
+import { tooltipOf } from "../logic/keyHelp";
 import type { FileAction } from "../logic/session";
 import { addScene, addTrack, formatTempo, REDO, stepTempo, UNDO } from "../logic/trackCommands";
 import type { View } from "../types";
@@ -10,7 +11,10 @@ interface Props {
   runFile: (action: FileAction) => void;
 }
 
-/** 上の帯: テンポ、開いているファイル、新規・開く・保存、Undo/Redo、トラックとシーンの追加。 */
+/**
+ * 上の帯: テンポ、開いているファイル、新規・開く・保存、Undo/Redo、トラックとシーンの追加。
+ * ツールチップ (操作の名前とキー) は、キーの登録簿 (src/logic/keymap.ts) から作る。
+ */
 export function TopBar({ view, run, runFile }: Props) {
   const { project } = view;
   return (
@@ -19,6 +23,7 @@ export function TopBar({ view, run, runFile }: Props) {
       <div className="tempo">
         <button
           aria-label="テンポを下げる"
+          title={tooltipOf("tempo_down")}
           onClick={() => {
             run(stepTempo(-1));
           }}
@@ -29,6 +34,7 @@ export function TopBar({ view, run, runFile }: Props) {
         <span className="dim">BPM</span>
         <button
           aria-label="テンポを上げる"
+          title={tooltipOf("tempo_up")}
           onClick={() => {
             run(stepTempo(1));
           }}
@@ -44,66 +50,78 @@ export function TopBar({ view, run, runFile }: Props) {
           </span>
         )}
       </div>
-      <button
-        onClick={() => {
+      <BarButton
+        id="new"
+        label="New"
+        onPress={() => {
           runFile("new");
         }}
-      >
-        New
-      </button>
-      <button
-        title="⌘O"
-        onClick={() => {
+      />
+      <BarButton
+        id="open"
+        label="Open"
+        onPress={() => {
           runFile("open");
         }}
-      >
-        Open
-      </button>
-      <button
-        title="⌘S"
-        onClick={() => {
+      />
+      <BarButton
+        id="save"
+        label="Save"
+        onPress={() => {
           runFile("save");
         }}
-      >
-        Save
-      </button>
-      <button
-        title="⇧⌘S"
-        onClick={() => {
+      />
+      <BarButton
+        id="save_as"
+        label="Save As"
+        onPress={() => {
           runFile("save_as");
         }}
-      >
-        Save As
-      </button>
+      />
       <div className="spacer" />
-      <button
-        onClick={() => {
+      <BarButton
+        id="undo"
+        label="Undo"
+        onPress={() => {
           run(UNDO);
         }}
-      >
-        Undo
-      </button>
-      <button
-        onClick={() => {
+      />
+      <BarButton
+        id="redo"
+        label="Redo"
+        onPress={() => {
           run(REDO);
         }}
-      >
-        Redo
-      </button>
-      <button
-        onClick={() => {
+      />
+      <BarButton
+        id="track_add"
+        label="+ Track"
+        onPress={() => {
           run(addTrack);
         }}
-      >
-        + Track
-      </button>
-      <button
-        onClick={() => {
+      />
+      <BarButton
+        id="scene_add"
+        label="+ Scene"
+        onPress={() => {
           run(addScene);
         }}
-      >
-        + Scene
-      </button>
+      />
     </header>
+  );
+}
+
+interface BarButtonProps {
+  /** 操作の名前 (src/logic/keymap.ts の id)。ツールチップ (操作の名前とキー) は、そこから作る。 */
+  id: string;
+  label: string;
+  onPress: () => void;
+}
+
+function BarButton({ id, label, onPress }: BarButtonProps) {
+  return (
+    <button title={tooltipOf(id)} onClick={onPress}>
+      {label}
+    </button>
   );
 }

@@ -1,0 +1,147 @@
+// キーを押したときの「フォーカスの状況」を決める。DOM に依存しない (要素から読んだ属性を受け取る)。
+//
+// 部品は、自分がどの場所か・何を引き受けるかを、属性で宣言するだけ (キーのリスナーは持たない):
+//
+// - 場所: `<main {...keyArea("grid")}>`。その中にフォーカスがあるあいだ、その場所のキーが効く。
+// - ノート: `<button {...keyNote(note.id)}>`。フォーカスのあるノートを、矢印と Delete の対象にする。
+// - やめる・確定する・書き換えを始める: src/hooks/useKeyTarget.ts が返す属性を付ける。
+import type { NoteId } from "../types";
+import type { Area, Field, Focus, LocalOp } from "./keyPress";
+
+const AREA_ATTRIBUTE = "data-key-area";
+const NOTE_ATTRIBUTE = "data-key-note";
+const TARGET_ATTRIBUTE = "data-key-target";
+
+type Declarable = Exclude<Area, "global">;
+
+/** その要素の中を、キーの効く場所 `area` として宣言する属性。 */
+export const keyArea = (area: Declarable): { [AREA_ATTRIBUTE]: Declarable } => ({ [AREA_ATTRIBUTE]: area });
+
+/** その要素が、ノート `note` であることを宣言する属性。 */
+export const keyNote = (note: NoteId): { [NOTE_ATTRIBUTE]: string } => ({ [NOTE_ATTRIBUTE]: String(note) });
+
+/** その要素 (と中身) が、宣言 `id` の操作を引き受けることを示す属性 (src/hooks/useKeyTarget.ts が付ける)。 */
+export const keyTarget = (id: string): { [TARGET_ATTRIBUTE]: string } => ({ [TARGET_ATTRIBUTE]: id });
+
+/** フォーカスのある要素か、その外側の要素 1 つから読んだもの。 */
+export interface Seen {
+  /** 小文字のタグ名。 */
+  tag: string;
+  /** `input` の `type` (無ければ null)。 */
+  type: string | null;
+  /** contenteditable か。 */
+  editable: boolean;
+  area: string | null;
+  note: string | null;
+  target: string | null;
+}
+
+/** 要素から読むもの (DOM の `Element` が、そのまま当てはまる)。 */
+export interface Readable {
+  tagName: string;
+  getAttribute: (name: string) => string | null;
+  parentElement: Readable | null;
+}
+
+/** 要素と、その外側の要素を、内側から順に読む。 */
+export function seenFrom(element: Readable | null): Seen[] {
+  const path: Seen[] = [];
+  for (let at = element; at !== null; at = at.parentElement) {
+    const editable = at.getAttribute("contenteditable");
+    path.push({
+      tag: at.tagName.toLowerCase(),
+      type: at.getAttribute("type"),
+      editable: editable !== null && editable !== "false",
+      area: at.getAttribute(AREA_ATTRIBUTE),
+      note: at.getAttribute(NOTE_ATTRIBUTE),
+      target: at.getAttribute(TARGET_ATTRIBUTE),
+    });
+  }
+  return path;
+}
+
+/** 押すだけの `input` (文字を打たない)。 */
+const PRESSED_INPUTS = new Set(["button", "submit", "reset", "checkbox", "radio", "image", "file", "color"]);
+
+/** その要素が、自分でキーを使う要素か。 */
+export function fieldOf(seen: Seen | undefined): Field {
+  if (seen === undefined) return null;
+  if (seen.editable || seen.tag === "textarea") return "text";
+  if (seen.tag === "select") return "select";
+  if (seen.tag === "input") return PRESSED_INPUTS.has(seen.type ?? "text") ? "button" : "text";
+  return seen.tag === "button" || seen.tag === "a" || seen.tag === "summary" ? "button" : null;
+}
+
+const isArea = (name: string | null): name is Declarable => name === "grid" || name === "roll" || name === "dialog";
+
+/** 部品が引き受ける操作と、その中身。 */
+export type LocalHandlers = Partial<Record<LocalOp, () => void>>;
+
+/** 部品が宣言した操作の置き場。 */
+export interface KeyTargets {
+  /** 宣言する。戻り値を呼ぶと、取り下げる。 */
+  declare: (id: string, handlers: () => LocalHandlers) => () => void;
+  /**
+   * `path` (フォーカスのある要素から外側への、宣言の `id`) の上で、`op` を引き受ける中身。内側が先。
+   * 「やめる」だけは、どれも引き受けなければ、いちばん新しく宣言されたものが引き受ける (ドラッグや開いている欄は、
+   * フォーカスがどこにあっても、Escape でやめられる)。
+   */
+  handlerFor: (op: LocalOp, path: readonly string[]) => (() => void) | null;
+  /** `path` の上で、いま引き受けられる操作。 */
+  offered: (path: readonly string[]) => LocalOp[];
+}
+
+const LOCAL_OPS: readonly LocalOp[] = ["cancel", "commit", "edit"];
+
+export function createKeyTargets(): KeyTargets {
+  /** 宣言した順 (新しいものが後ろ)。 */
+  const declared: { id: string; handlers: () => LocalHandlers }[] = [];
+  const handlerFor = (op: LocalOp, path: readonly string[]) => {
+    const onPath = path
+      .map((id) => declared.find((entry) => entry.id === id)?.handlers()[op])
+      .find((handler) => handler !== undefined);
+    if (onPath !== undefined || op !== "cancel") return onPath ?? null;
+    const cancels = declared.flatMap((entry) => entry.handlers().cancel ?? []);
+    return cancels.at(-1) ?? null;
+  };
+  return {
+    declare(id, handlers) {
+      const entry = { id, handlers };
+      declared.push(entry);
+      return () => {
+        const at = declared.indexOf(entry);
+        if (at !== -1) declared.splice(at, 1);
+      };
+    },
+    handlerFor,
+    offered: (path) => LOCAL_OPS.filter((op) => handlerFor(op, path) !== null),
+  };
+}
+
+/** `path` の上の宣言の `id` (内側が先)。 */
+export const targetsOn = (path: readonly Seen[]): string[] =>
+  path.flatMap((seen) => (seen.target === null ? [] : [seen.target]));
+
+/**
+ * フォーカスの状況。`path` は、フォーカスのある要素から外側へ読んだもの ({@link seenFrom})。
+ * `modal` は、ダイアログが出ているか: 出ているあいだは、フォーカスがどこにあっても、場所は「ダイアログ」
+ * (うしろの画面のキーは、どれも効かない)。
+ */
+export function focusOf(path: readonly Seen[], modal: boolean, targets: Pick<KeyTargets, "offered">): Focus {
+  const area = path.map((seen) => seen.area).find((name) => isArea(name));
+  const note = path.map((seen) => seen.note).find((id) => id !== null);
+  const noteId = note !== undefined && /^\d+$/u.test(note) ? Number(note) : Number.NaN;
+  return {
+    area: modal ? "dialog" : (area ?? "global"),
+    field: fieldOf(path[0]),
+    note: Number.isInteger(noteId) ? noteId : null,
+    local: targets.offered(targetsOn(path)),
+  };
+}
+
+/** ダイアログの中で、フォーカスを次 (前) のボタンへ動かしたときの位置。端からは、反対の端へ回る。 */
+export function cycle(count: number, current: number, step: 1 | -1): number {
+  if (count <= 0) return -1;
+  if (current < 0) return step === 1 ? 0 : count - 1;
+  return (current + step + count) % count;
+}

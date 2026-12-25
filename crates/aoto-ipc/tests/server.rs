@@ -122,6 +122,7 @@ impl State {
                 Response::Ok(self.answer(&s))
             }
             Request::Save { .. } => rejected("no files in this test".to_owned()),
+            Request::Quit { .. } => rejected("this test never quits".to_owned()),
             Request::AudioStatus
             | Request::AudioDevices
             | Request::AudioSet { .. }
@@ -2578,4 +2579,30 @@ proptest! {
         let app = app.lock().expect("lock").take().expect("running");
         app.stop();
     }
+}
+
+// ---- 終える前に、応答が届くのを待つ ----
+
+#[test]
+fn drain_waits_for_open_connections_and_gives_up_at_the_limit() {
+    let fixture = start(Limits::default());
+    assert!(
+        fixture.server.drain(Duration::ZERO),
+        "接続がなければ、待たずに true"
+    );
+    let mut client = Client::connect(&fixture);
+    client.line(&envelope(&Request::Show));
+    assert!(client.reply().is_some());
+    // 応答を読んだクライアントが、まだ接続を閉じていない。
+    assert!(
+        !fixture.server.drain(Duration::from_millis(30)),
+        "開いている接続があるあいだは、限りまで待って false"
+    );
+    let waited = std::thread::scope(|scope| {
+        let waiting = scope.spawn(|| fixture.server.drain(DEADLINE));
+        drop(client);
+        waiting.join().expect("join")
+    });
+    assert!(waited, "接続が閉じたら true");
+    fixture.stop();
 }

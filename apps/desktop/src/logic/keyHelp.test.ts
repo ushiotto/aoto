@@ -1,0 +1,60 @@
+import { expect, test } from "vitest";
+import { formatChord, shortcutMarkdown, shortcutOf, shortcutRows, tooltipOf } from "./keyHelp";
+import { OPERATIONS } from "./keymap";
+
+test("a chord is written the macOS way", () => {
+  expect(formatChord({ key: "s", meta: true, shift: true })).toBe("⇧⌘S");
+  expect(formatChord({ key: "z", meta: true })).toBe("⌘Z");
+  expect(formatChord({ key: " " })).toBe("Space");
+  expect(formatChord({ key: "Escape" })).toBe("Esc");
+  expect(formatChord({ key: "ArrowLeft" })).toBe("←");
+  expect(formatChord({ key: "Tab", shift: true })).toBe("⇧Tab");
+  expect(formatChord({ key: "F2" })).toBe("F2");
+  expect(formatChord({ key: ",", meta: true })).toBe("⌘,");
+});
+
+test("the list has one row per operation, in the table's order, with keys, place and CLI", () => {
+  const rows = shortcutRows();
+  expect(rows.map((row) => row.id)).toEqual(OPERATIONS.map((operation) => operation.id));
+  const row = (id: string) => rows.find((candidate) => candidate.id === id);
+  expect(row("save")).toEqual({
+    id: "save",
+    label: "保存",
+    keys: "⌘S",
+    where: "どこでも",
+    cli: "aoto --live save",
+  });
+  expect(row("close")).toMatchObject({ keys: "⌘W / ⌘Q", cli: "aoto --live quit [--discard]" });
+  expect(row("undo")).toMatchObject({ keys: "⌘Z", cli: "aoto --live undo" });
+  expect(row("play_stop")).toMatchObject({
+    keys: "Space",
+    cli: "aoto --live track-stop / aoto --live scene-launch",
+  });
+  expect(row("clip_delete")).toMatchObject({ keys: "⌫ / ⌦", where: "セッション", cli: "aoto --live clip-clear" });
+  expect(row("note_nudge")).toMatchObject({ keys: "← / → / ↑ / ↓", where: "ピアノロール" });
+  expect(row("cancel")).toMatchObject({ keys: "Esc", where: "どこでも・ダイアログ", cli: "" });
+  // キーの無い操作は、キーボードでの行き方が出る。
+  expect(row("track_add")).toMatchObject({ keys: "", where: "Tab でボタンへ移り、Enter か Space" });
+  expect(row("note_add")).toMatchObject({ keys: "", where: "ポインターで位置を決める。キーボードからは CLI" });
+});
+
+test("a button's tooltip is the operation's name and its keys, both from the table", () => {
+  expect(tooltipOf("save_as")).toBe("別名で保存 (⇧⌘S)");
+  expect(tooltipOf("undo")).toBe("取り消す (⌘Z)");
+  expect(tooltipOf("track_add")).toBe("トラックを足す");
+  expect(tooltipOf("no_such_operation")).toBe("");
+  expect(shortcutOf("redo")).toBe("⇧⌘Z");
+  expect(shortcutOf("scene_add")).toBe("");
+  expect(shortcutOf("no_such_operation")).toBe("");
+});
+
+test("the Markdown table has a row per operation and marks what is missing with a dash", () => {
+  const lines = shortcutMarkdown().split("\n");
+  expect(lines).toHaveLength(OPERATIONS.length + 2);
+  expect(lines[0]).toBe("| 操作 | キー | 効く場所 / キーボードでの行き方 | 同じ操作の CLI |");
+  expect(lines).toContain("| 保存 | ⌘S | どこでも | `aoto --live save` |");
+  expect(lines).toContain("| トラックを足す | — | Tab でボタンへ移り、Enter か Space | `aoto --live track-add` |");
+  expect(lines.find((line) => line.startsWith("| 音声の設定を開く・閉じる"))).toBe(
+    "| 音声の設定を開く・閉じる | ⌘, | どこでも | — |",
+  );
+});

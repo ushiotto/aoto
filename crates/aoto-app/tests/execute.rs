@@ -321,6 +321,7 @@ fn locked_by(request: &Request, before: &Document) -> Option<PathBuf> {
         | Request::Batch { .. }
         | Request::New { .. }
         | Request::Open { .. }
+        | Request::Quit { .. }
         | Request::AudioStatus
         | Request::AudioDevices
         | Request::AudioSet { .. }
@@ -371,7 +372,8 @@ fn expected_of(request: &Request) -> Expected {
         | Request::Batch { expected, .. }
         | Request::New { expected }
         | Request::Open { expected, .. }
-        | Request::Save { expected, .. } => *expected,
+        | Request::Save { expected, .. }
+        | Request::Quit { expected, .. } => *expected,
     }
 }
 
@@ -388,7 +390,8 @@ fn expecting(request: &Request, expected: Expected) -> Request {
         | Request::Batch { expected: slot, .. }
         | Request::New { expected: slot }
         | Request::Open { expected: slot, .. }
-        | Request::Save { expected: slot, .. } => *slot = expected,
+        | Request::Save { expected: slot, .. }
+        | Request::Quit { expected: slot, .. } => *slot = expected,
     }
     request
 }
@@ -1180,6 +1183,14 @@ proptest! {
                 let refusal = aoto_app::refusal(error);
                 let kind = match error {
                     Error::Audio(_) => FailureKind::Audio,
+                    // 捨てると書かずに終えようとして断られるのは、保存していない変更があるときだけ。
+                    Error::UnsavedChanges => {
+                        prop_assert!(
+                            matches!(request, Request::Quit { discard: false, .. }) && before.dirty(),
+                            "{:?}", request
+                        );
+                        FailureKind::Unsaved
+                    }
                     _ if stale => FailureKind::Stale,
                     _ => FailureKind::Rejected,
                 };
@@ -1235,6 +1246,7 @@ proptest! {
             let reaches_the_sound = match &request {
                 Request::Show
                 | Request::Save { .. }
+                | Request::Quit { .. }
                 | Request::AudioStatus
                 | Request::AudioDevices
                 | Request::AudioSet { .. }
@@ -1371,6 +1383,13 @@ proptest! {
                     );
                     saved = Saved::now(&document);
                 }
+                // 終える依頼は、通っても、文書もディスクも変えない (プロセスを終えるのは、窓を持つ側)。
+                // 通るのは、保存していない変更がないときか、捨てると書いたときだけ。
+                Request::Quit { discard, .. } => {
+                    prop_assert_eq!(&document, &before);
+                    prop_assert_eq!(workspace.files(), files);
+                    prop_assert!(*discard || !before.dirty(), "{:?}", request);
+                }
             }
             // 未保存の印は、手本と同じ。印がなければ、プロジェクトは最後に保存・読み込みしたものと 1 バイトも違わない。
             prop_assert_eq!(document.dirty(), saved.depth != Some(session.undo_depth()), "{:?}", request);
@@ -1491,6 +1510,7 @@ impl Workspace {
             | Request::Dispatch { .. }
             | Request::Batch { .. }
             | Request::New { .. }
+            | Request::Quit { .. }
             | Request::AudioStatus
             | Request::AudioDevices
             | Request::AudioSet { .. }
@@ -1955,4 +1975,75 @@ fn an_audio_request_in_file_mode_is_answered_without_reading_the_project_file() 
         std::fs::read_to_string(workspace.garbage()).expect("read"),
         "not json"
     );
+}
+
+// ---- アプリを終える ----
+
+fn quit(discard: bool) -> Request {
+    Request::Quit {
+        discard,
+        expected: Expected::NOTHING,
+    }
+}
+
+/// 保存していない変更を捨てるのは、いつも、そう書いた依頼だけ。窓を閉じるのも `aoto --live quit` も、この依頼を送る。
+#[test]
+fn quitting_with_unsaved_changes_is_refused_unless_the_request_says_discard() {
+    let workspace = Workspace::new("quit");
+    let file = workspace.file("song.aoto");
+    let (mut app, published) = app();
+    published.try_iter().for_each(drop);
+
+    // 変更がなければ、どちらでも通る。通っても、文書は変わらない (終えるのは、窓を持つ側)。
+    for discard in [false, true] {
+        let before = app.document().clone();
+        let view = app.execute(&quit(discard)).expect("clean");
+        assert_eq!(app.document(), &before);
+        assert!(!view.dirty);
+    }
+
+    app.execute(&dispatch(Command::TempoSet { bpm: 99.0 }))
+        .expect("edit");
+    published.try_iter().for_each(drop);
+    let dirty = app.document().clone();
+    let sequence = app.view().sequence;
+    let error = app.execute(&quit(false)).expect_err("dirty");
+    assert!(matches!(error, Error::UnsavedChanges), "{error:?}");
+    assert!(!error.is_stale());
+    assert_eq!(
+        aoto_app::refusal(&error).kind,
+        aoto_ipc::FailureKind::Unsaved
+    );
+    assert!(
+        error.to_string().contains("--discard") && error.to_string().contains("save"),
+        "断りの文は、次にできること (保存する・--discard) を言う: {error}"
+    );
+    assert_eq!(app.document(), &dirty, "断られた依頼は、何も変えない");
+    assert_eq!(app.view().sequence, sequence);
+
+    // 見ていた文書と違えば、捨てると書いてあっても断る (見ていない変更を捨てない)。
+    let elsewhere = Expected {
+        document: Some(ANOTHER_DOCUMENT),
+        revision: None,
+    };
+    let stale = app
+        .execute(&expecting(&quit(true), elsewhere))
+        .expect_err("another document");
+    assert!(stale.is_stale(), "{stale:?}");
+    let old = app
+        .execute(&expecting(&quit(true), Expected::revision(0.into())))
+        .expect_err("an older revision");
+    assert!(old.is_stale(), "{old:?}");
+    assert_eq!(app.document(), &dirty);
+
+    // 捨てると書けば通る。保存してあれば、書かなくても通る。
+    app.execute(&quit(true)).expect("discard");
+    assert_eq!(app.document(), &dirty, "通っても、文書は変わらない");
+    app.execute(&save_to(&file)).expect("save");
+    app.execute(&quit(false)).expect("saved");
+    assert_eq!(published.try_iter().count(), 0, "音を鳴らす側には渡らない");
+
+    // プロジェクトファイルに対しては、終えるものがない。
+    let on_file = aoto_app::execute_on_file(&file, &quit(true)).expect_err("needs the app");
+    assert!(matches!(on_file, Error::DocumentNeedsApp), "{on_file:?}");
 }

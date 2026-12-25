@@ -15,7 +15,7 @@ interface Handling {
  * 断りの種類ごとの反応。Rust の `aoto_ipc::FailureKind` に種類が増えると、ここで選ぶまで型が通らない。
  *
  * どの種類でも、依頼を自動では送り直さない (見ていた状態が違っていたのだから、同じ操作が同じ意味とは限らない)。
- * アプリ本体の `execute` が返すのは `rejected` と `stale` だけ。ほかは、アプリと CLI のあいだの通信 (`aoto-ipc`) の種類で、
+ * アプリ本体の `execute` が返すのは `rejected`・`stale`・`unsaved`・`audio` だけ。ほかは、アプリと CLI のあいだの通信 (`aoto-ipc`) の種類で、
  * 画面が同じ通信を使うようになったときの反応を、ここで先に決めてある。
  */
 const HANDLING: Readonly<Record<FailureKind, Handling>> = {
@@ -25,6 +25,9 @@ const HANDLING: Readonly<Record<FailureKind, Handling>> = {
   timeout: { reload: false },
   busy: { reload: false },
   stale: { reload: true, notice: "画面の外で変更されていたので、実行せずに読み直しました" },
+  // 終えようとしたが、保存していない変更があった (見ていたあとに、CLI が編集した)。読み直して、保存するか捨てるかを尋ねる
+  // (src/logic/close.ts)。
+  unsaved: { reload: true, notice: "保存していない変更があるので、閉じませんでした" },
   already_done: { reload: true, notice: "もう実行してあります。もう 1 度は実行せずに読み直しました" },
   outcome_unknown: { reload: true, notice: "実行されたか分かりません。もう 1 度は実行せずに読み直しました" },
   audio: { reload: false },

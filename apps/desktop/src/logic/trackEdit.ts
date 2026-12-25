@@ -16,26 +16,3 @@ export function renameTrack(track: Track, typed: string): ScreenCommand | null {
 }
 
 export const removeTrack = (track: Track): ScreenCommand => ({ type: "track_remove", track: { id: track.id } });
-
-interface KeyPress {
-  key: string;
-  /** 日本語入力などの変換中 */
-  isComposing: boolean;
-}
-
-/** 名前の表示にフォーカスがあるとき、書き換えを始めるキーか (Enter か F2)。 */
-export const startsRename = ({ key }: Pick<KeyPress, "key">): boolean => key === "Enter" || key === "F2";
-
-/**
- * 名前の入力欄でのキー。Enter = 確定、Escape = やめる。
- * 変換中の Enter / Escape は変換の確定・取り消しなので、何もしない。
- */
-export function renameKey({ key, isComposing }: KeyPress): "commit" | "cancel" | null {
-  if (isComposing) return null;
-  if (key === "Enter") return "commit";
-  if (key === "Escape") return "cancel";
-  return null;
-}
-
-/** 確認中に、やめるキーか (Escape)。 */
-export const cancelsConfirm = ({ key }: Pick<KeyPress, "key">): boolean => key === "Escape";

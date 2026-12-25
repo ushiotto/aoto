@@ -1,4 +1,5 @@
 import { useNoteDrag } from "../hooks/useNoteDrag";
+import { keyArea } from "../logic/keyFocus";
 import { addNote, shownNotes } from "../logic/rollDrag";
 import type { Clip, Track } from "../types";
 import { NoteGrid } from "./NoteGrid";
@@ -22,7 +23,7 @@ export function ClipEditor({ track, clip, lowest, onShiftOctave, run }: Props) {
   const noteDrag = useNoteDrag(clip, target, lowest, run);
   const shown = shownNotes(clip.notes, noteDrag.drag);
   return (
-    <section className="roll">
+    <section className="roll" tabIndex={-1} {...keyArea("roll")}>
       <RollToolbar track={track} clip={clip} target={target} lowest={lowest} onShiftOctave={onShiftOctave} run={run} />
       <NoteGrid
         clip={clip}

@@ -116,6 +116,16 @@ pub enum Request {
         #[serde(flatten)]
         expected: Expected,
     },
+    /// アプリを終える (窓を閉じる・⌘Q と同じ)。保存していない変更があるときは、`discard` を付けたときだけ終える:
+    /// 付けていなければ、何も変えずに断る ([`Failure::Unsaved`])。変更を捨てるのは、いつも、そう書いた依頼だけ。
+    /// `expected` があれば、終える (捨てる) ことになる文書が、見ていたものと同じときだけ実行する。
+    Quit {
+        /// 保存していない変更を捨てて終える。JSON で省くと `false` (捨てない)。
+        #[serde(default)]
+        discard: bool,
+        #[serde(flatten)]
+        expected: Expected,
+    },
     /// 音声の状態を返す (いまのデバイス・レート・バッファ・チャンネル数、動いているか、最近起きたこと)。何も変えない。
     AudioStatus,
     /// 出力デバイスの一覧と、それぞれで選べるレート・バッファを返す。何も変えない。
@@ -200,7 +210,8 @@ pub enum RequestClass {
     Read,
     /// プロジェクト (編集) か再生の状態を変える [`Command`]。
     Command(CommandClass),
-    /// 文書そのものの操作 (新規・開く・保存)。プロジェクトファイルに対しては実行できず、起動中のアプリが要る。
+    /// 文書そのものの操作 (新規・開く・保存) と、アプリを終えること。プロジェクトファイルに対しては実行できず、
+    /// 起動中のアプリが要る。
     Document,
     /// アプリの設定 (音声デバイス)。プロジェクトにも Undo の履歴にも入らず、プロジェクトの revision を進めない。
     /// プロジェクトファイルに対しては実行できず、起動中のアプリが要る。
@@ -240,7 +251,9 @@ impl Request {
             Self::Dispatch { command, .. } => RequestClass::Command(command.class()),
             // バッチに入るのは編集だけ (ほかのコマンドが入っていれば、実行のときに断られる)。
             Self::Batch { .. } => RequestClass::Command(CommandClass::Edit),
-            Self::New { .. } | Self::Open { .. } | Self::Save { .. } => RequestClass::Document,
+            Self::New { .. } | Self::Open { .. } | Self::Save { .. } | Self::Quit { .. } => {
+                RequestClass::Document
+            }
         }
     }
 }
@@ -376,6 +389,10 @@ pub enum Failure {
     /// 依頼が前提にした文書か revision ([`Expected`]) が、いまと違う。状態は変わっていない。
     #[error("{message}")]
     Stale { message: String },
+    /// 保存していない変更があるので、アプリを終えなかった ([`Request::Quit`] に `discard` が付いていない)。
+    /// 何も変わっていない。
+    #[error("{message}")]
+    Unsaved { message: String },
     /// 音声の依頼を断った (知らないデバイス、受け付けないレート、など。`reason` が種類)。何も変わっていない。
     #[error("{message}")]
     Audio {
@@ -428,6 +445,7 @@ pub enum FailureKind {
     Busy,
     Rejected,
     Stale,
+    Unsaved,
     Audio,
     ProtocolMismatch,
     AlreadyDone,
@@ -445,6 +463,7 @@ impl FailureKind {
             Self::Busy => "busy",
             Self::Rejected => "rejected",
             Self::Stale => "stale",
+            Self::Unsaved => "unsaved",
             Self::Audio => "audio",
             Self::ProtocolMismatch => "protocol_mismatch",
             Self::AlreadyDone => "already_done",
@@ -483,6 +502,7 @@ impl Failure {
             Self::Busy => FailureKind::Busy,
             Self::Rejected { .. } => FailureKind::Rejected,
             Self::Stale { .. } => FailureKind::Stale,
+            Self::Unsaved { .. } => FailureKind::Unsaved,
             Self::Audio { .. } => FailureKind::Audio,
             Self::ProtocolMismatch { .. } => FailureKind::ProtocolMismatch,
             Self::AlreadyDone { .. } => FailureKind::AlreadyDone,
@@ -502,6 +522,7 @@ impl Failure {
         match self {
             Self::Rejected { .. }
             | Self::Stale { .. }
+            | Self::Unsaved { .. }
             | Self::Audio { .. }
             | Self::AlreadyDone { .. }
             | Self::OutcomeUnknown { .. } => true,

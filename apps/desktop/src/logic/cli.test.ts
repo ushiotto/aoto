@@ -84,6 +84,11 @@ const EXAMPLES: Request[] = [
   { op: "save", path: "/Users/me/song.aoto", ...SEEN },
   { op: "save", path: "/tmp/-draft/ベース.aoto", expected_document: "00000000000000a1.0", expected_revision: 0 },
   { op: "new", expected_document: "9f3c2a1b00e4d571.18446744073709551615" },
+  // 終える: 保存していない変更を捨てるのは、`--discard` を付けたときだけ。画面からは、前提が付く。
+  { op: "quit", discard: false },
+  { op: "quit", discard: true },
+  { op: "quit", discard: false, ...SEEN },
+  { op: "quit", discard: true, ...SEEN },
   ...COMMANDS.map((command): Request => ({ op: "dispatch", command })),
   // 画面からの操作: どれにも前提が付く。
   ...COMMANDS.map((command): Request => ({ op: "dispatch", command, ...SEEN })),
