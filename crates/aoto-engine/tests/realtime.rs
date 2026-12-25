@@ -120,7 +120,7 @@ impl aoto_engine::scheduler::Sink for Count {
         usize::MAX
     }
 
-    fn note_offs(&mut self, _: aoto_core::SampleFrame, _: (u64, usize), _: (u64, usize)) {
+    fn note_offs(&mut self, _: aoto_core::SampleFrame, _: u64, _: (u64, usize), _: (u64, usize)) {
         panic!("まとめずに受け取る受け手です (burst が usize::MAX)");
     }
 
@@ -128,7 +128,7 @@ impl aoto_engine::scheduler::Sink for Count {
         panic!("まとめずに受け取る受け手です (burst が usize::MAX)");
     }
 
-    fn note_off(&mut self, _: aoto_core::SampleFrame, _: usize) {
+    fn note_off(&mut self, _: aoto_core::SampleFrame, _: usize, _: u64) {
         self.0 += 1;
     }
     fn note_on(&mut self, _: aoto_core::SampleFrame, _: usize, _: u64) {

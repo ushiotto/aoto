@@ -11,6 +11,7 @@ import { script as long_names } from "./long_names";
 import { script as grid_32x32 } from "./grid_32x32";
 import { script as empty } from "./empty";
 import { script as transport } from "./transport";
+import { script as launching } from "./launching";
 import { script as transport_limit } from "./transport_limit";
 import { script as chain_short } from "./chain_short";
 import { script as chain_full } from "./chain_full";
@@ -18,5 +19,6 @@ import { script as chain_eq } from "./chain_eq";
 import { script as chain_bypassed } from "./chain_bypassed";
 import { script as map_stopped } from "./map_stopped";
 import { script as map_playing } from "./map_playing";
+import { script as map_stopping } from "./map_stopping";
 
-export const SCRIPTS = { demo, demo_clip_launch, demo_scene_launch, mixer, demo_tempo_up, tempo_limit, many_tracks, many_scenes, long_names, grid_32x32, empty, transport, transport_limit, chain_short, chain_full, chain_eq, chain_bypassed, map_stopped, map_playing };
+export const SCRIPTS = { demo, demo_clip_launch, demo_scene_launch, mixer, demo_tempo_up, tempo_limit, many_tracks, many_scenes, long_names, grid_32x32, empty, transport, launching, transport_limit, chain_short, chain_full, chain_eq, chain_bypassed, map_stopped, map_playing, map_stopping };

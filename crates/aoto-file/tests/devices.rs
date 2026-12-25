@@ -373,10 +373,11 @@ fn a_version_4_history_is_checked_as_version_4_before_it_is_rewritten() {
         let error = decode(&relabelled.to_string())
             .expect_err("a current payload under an older version")
             .to_string();
-        // 版 4 までは、トラックの形が違う。版 5 はマスターを、版 6 はトランスポートの設定を持たない (`tests/transport.rs`)。
+        // 版 4 までは、トラックの形が違う。版 5 はマスターを、版 6 はトランスポートの設定を、版 7 は起動の設定を持たない。
         let expected = match version {
             5 => "/project/master",
             6 => "unknown field at /project/transport",
+            7 => "unknown field at /project/launch",
             _ => "it does not have the shape of that version",
         };
         assert!(error.contains(expected), "{version}: {error}");

@@ -721,6 +721,44 @@ button:active {
   font-weight: 700;
 }
 
+/* 境界を待っているスロット: 線と印で見せ、曲が動いているあいだは点滅する。撮影と「視差効果を減らす」では、点滅しない。 */
+.clip.queued {
+  background: var(--clip);
+  border-color: var(--accent);
+  border-style: dashed;
+  font-weight: 700;
+}
+
+/* 起動し直しを待っているあいだも、前の回が鳴っている。 */
+.clip.queued.sounding {
+  background: var(--accent);
+  border-color: var(--on-accent);
+  color: var(--on-accent);
+}
+
+.clip.stopping {
+  background: var(--ink);
+  color: var(--bg);
+  font-weight: 700;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .clip.queued.moving > span:first-child,
+  .clip.stopping.moving > span:first-child {
+    animation: waiting 0.5s steps(2, jump-none) infinite alternate;
+  }
+}
+
+@keyframes waiting {
+  from {
+    opacity: 1;
+  }
+
+  to {
+    opacity: 0.2;
+  }
+}
+
 .scene {
   justify-content: space-between;
   font-weight: 700;
@@ -1064,6 +1102,17 @@ button:active {
     100% var(--row);
 }
 
+/* クリップの中の再生位置。ノートの操作を邪魔しない。 */
+.clip-playhead {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  z-index: 1;
+  width: 2px;
+  background: var(--warn);
+  pointer-events: none;
+}
+
 .note {
   position: absolute;
   scroll-margin-top: var(--roll-bar-h);
@@ -1180,6 +1229,15 @@ button:active {
   text-align: center;
 }
 
+.launch {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.transport .launch select,
+.roll-bar .launch select,
 .transport .signature select {
   flex: none;
   height: 26px;

@@ -137,7 +137,8 @@ pub fn document(paths: Vec<PathBuf>) -> impl Strategy<Value = Request> {
         2 => Just(Expected { document: Some(CURRENT_DOCUMENT), revision: None }),
         1 => Just(Expected { document: Some(ANOTHER_DOCUMENT), revision: None }),
         1 => expected(),
-    ];
+    ]
+    .boxed();
     prop_oneof![
         1 => expected.clone().prop_map(|expected| Request::New { expected }),
         3 => (path.clone(), expected.clone())
@@ -207,15 +208,18 @@ pub fn audio() -> impl Strategy<Value = Request> {
 /// すべての依頼。[`Request`] に variant を足したら、ここにも足す
 /// (足し忘れは `aoto-ipc/tests/strategies.rs` が失敗して教えてくれる)。
 ///
+/// 組ごとに `boxed` でヒープに置く: 入れ子の strategy が作る木は、置かなければ値のまま関数の枠に積まれ、種類が増えると、
+/// 最適化しないビルドでテストのスレッドのスタックを使いきる (`requests_are_generated_well_within_a_test_thread_s_stack`)。
+///
 /// # Panics
 ///
 /// `paths` が空のとき。
 pub fn any_request(paths: Vec<PathBuf>) -> impl Strategy<Value = Request> {
     prop_oneof![
         1 => Just(Request::Show),
-        6 => dispatch(),
-        2 => batch(),
-        3 => document(paths),
-        2 => audio(),
+        6 => dispatch().boxed(),
+        2 => batch().boxed(),
+        3 => document(paths).boxed(),
+        2 => audio().boxed(),
     ]
 }

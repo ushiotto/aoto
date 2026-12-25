@@ -17,6 +17,7 @@ import {
 } from "../logic/transport";
 import type { TimeSignature, View } from "../types";
 import { Choice } from "./Choice";
+import { LaunchChoices } from "./LaunchChoices";
 import { OpButton } from "./OpButton";
 
 interface Props {
@@ -24,9 +25,10 @@ interface Props {
   run: (action: Action) => void;
 }
 
-/** トランスポートの帯: 再生・停止、再生位置、拍子、ループ (入・切と範囲)、メトロノーム。 */
+/** トランスポートの帯: 再生・停止、再生位置、拍子、ループ (入・切と範囲)、メトロノーム、起動の設定。 */
 export function Transport({ view, run }: Props) {
   const { time_signature: signature, loop, metronome } = view.project.transport;
+  const { launch } = view.project;
   const playing = view.runtime.transport.playing;
   return (
     <section className="transport" aria-label="トランスポート">
@@ -113,6 +115,7 @@ export function Transport({ view, run }: Props) {
       >
         Click
       </OpButton>
+      <LaunchChoices launch={launch} run={run} />
     </section>
   );
 }

@@ -168,6 +168,14 @@ entity_id!(
     "note"
 );
 
+impl TrackId {
+    /// [`get`](Self::get) の逆。音声スレッドが、原子的な数で伝えたトラックを読み戻すためのもの (新しい ID は、これでは作らない)。
+    #[must_use]
+    pub const fn from_number(number: u64) -> Self {
+        Self(number)
+    }
+}
+
 /// 対象の指し方: 1 始まりの番号 (いまの並び順) か、ID。
 ///
 /// JSON では、番号はそのままの数、ID は `{"id": 17}`。CLI では `3` と `id:17`。

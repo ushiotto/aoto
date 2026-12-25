@@ -11,7 +11,7 @@ import { keyRows, overlaySurveys, SHORTCUTS, type Act, type Gesture } from "./ma
 import { SCRIPTS } from "./scripts/index";
 
 /** 機能地図用の台本。名前が `<track>` などになっていて、そのまま表に出る。 */
-const STATES = [SCRIPTS.map_stopped, SCRIPTS.map_playing];
+const STATES = [SCRIPTS.map_stopped, SCRIPTS.map_playing, SCRIPTS.map_stopping];
 type Script = (typeof STATES)[number];
 const CLIP = "<track> シーン1 <clip>";
 /** 下の帯の、音声の設定の欄を開くボタン。 */
@@ -54,6 +54,8 @@ async function gesturesOf(element: Locator, role: string): Promise<Gesture[]> {
   const classes = await element.evaluate((node) => Array.from(node.classList));
   if (classes.includes("track-name")) return renameGestures(element);
   if (classes.includes("track-remove")) return removeGestures(element);
+  // 空のスロット: 1 度押すと止めるだけで、ダブルクリックで作る。
+  if (classes.includes("empty")) return [click, { gesture: "ダブルクリック", act: () => element.dblclick() }];
   if (!classes.includes("note")) return [click];
   return [
     click,

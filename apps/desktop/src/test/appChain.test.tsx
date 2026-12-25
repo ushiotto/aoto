@@ -28,7 +28,7 @@ test("the panel lists every device in the order of the signal, and only the sour
 
 test("the panel follows the selected track, goes away with its track, and closes", async () => {
   const user = await openChain();
-  await user.click(screen.getByRole("button", { name: "Drums シーン1 空" }));
+  await user.dblClick(screen.getByRole("button", { name: "Drums シーン1 空" }));
   expect(panel().getByText("Drums")).toBeDefined();
   act(() => {
     external({ project: project({ tracks: [track()] }), revision: 9 }, { op: "show" });

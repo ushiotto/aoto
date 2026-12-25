@@ -29,7 +29,7 @@ export function Desk({ view, session }: Props) {
           select={select}
           showChain={showChain}
         />
-        <PianoRoll project={project} selected={selected} run={run} />
+        <PianoRoll view={view} selected={selected} run={run} />
       </div>
       {chained && (
         <ChainPanel

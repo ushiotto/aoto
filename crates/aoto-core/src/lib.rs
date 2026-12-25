@@ -8,6 +8,7 @@ mod command;
 mod devices;
 mod history;
 mod ids;
+mod launch;
 mod mixer;
 mod parameters;
 mod project;
@@ -28,6 +29,9 @@ pub use ids::{
     ClipId, ClipRef, DeviceId, DeviceRef, Generation, InvalidSelector, NoteId, NoteRef, Ref,
     Revision, SceneId, SceneRef, TrackId, TrackRef, MAX_COUNTER,
 };
+pub use launch::{
+    ClipLaunchSettings, ClipOrigin, EmptySlots, LaunchMode, LaunchQuantize, LaunchSettings,
+};
 pub use mixer::{Master, MixCatalog, MixDescriptor, MixError, MixParam, Strip};
 pub use parameters::{
     Catalog, InvalidParamValue, ParamDescriptor, ParamError, ParamId, ParamValue, Range, Scaling,
@@ -37,7 +41,10 @@ pub use project::{
     BandSwitch, Clip, Distortion, Filter, Instrument, InvalidProject, Location, Note, Project,
     SatShape, Scene, Track, MAX_BPM, MAX_CLIP_BEATS, MAX_NOTES_PER_CLIP, MAX_TRACKS, MIN_BPM,
 };
-pub use runtime::{Launch, Playing, Runtime};
+pub use runtime::{
+    LaneReport, Launch, LaunchAction, LaunchReport, LaunchRequest, Playing, Runtime, SlotPhase,
+    SlotState, MAX_PENDING_LAUNCHES,
+};
 pub use session::{ProjectView, Session};
 pub use time::{
     BeatPosition, BeatRange, Beats, BeatsFrom, BlockEvent, BlockEvents, BlockSegment, BlockSplit,

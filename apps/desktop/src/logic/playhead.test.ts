@@ -1,5 +1,6 @@
 import { expect, test } from "vitest";
 import { playhead, view } from "../test/fixtures";
+import { clipProgress } from "./launch";
 import { corrected, moves, positionAt, type Anchor } from "./playhead";
 
 const NO_LOOP = { enabled: false, start: 0, end: 4 };
@@ -22,18 +23,18 @@ test("only a position the audio thread wrote, rolling or counting in, moves with
 });
 
 test("a rolling playhead advances by the tempo from the moment it was received", () => {
-  expect(positionAt(anchor(), 1000)).toEqual({ beats: 2, countingIn: false });
-  expect(positionAt(anchor(), 1500)).toEqual({ beats: 3, countingIn: false });
-  expect(positionAt(anchor({ tempo: 60 }), 1500)).toEqual({ beats: 2.5, countingIn: false });
+  expect(positionAt(anchor(), 1000)).toEqual({ beats: 2, unwrapped: 2, countingIn: false });
+  expect(positionAt(anchor(), 1500)).toEqual({ beats: 3, unwrapped: 3, countingIn: false });
+  expect(positionAt(anchor({ tempo: 60 }), 1500)).toEqual({ beats: 2.5, unwrapped: 2.5, countingIn: false });
   // 時計が戻っても、受け取った位置より前には戻らない。
-  expect(positionAt(anchor(), 900)).toEqual({ beats: 2, countingIn: false });
+  expect(positionAt(anchor(), 900)).toEqual({ beats: 2, unwrapped: 2, countingIn: false });
 });
 
 test("a held playhead stays where it is", () => {
   const held = anchor({ playhead: playhead({ beats: 6, rolling: false, at_ms: 77 }) });
-  expect(positionAt(held, 99_999)).toEqual({ beats: 6, countingIn: false });
+  expect(positionAt(held, 99_999)).toEqual({ beats: 6, unwrapped: 6, countingIn: false });
   const commanded = anchor({ playhead: playhead({ beats: 6, rolling: true }) });
-  expect(positionAt(commanded, 99_999)).toEqual({ beats: 6, countingIn: false });
+  expect(positionAt(commanded, 99_999)).toEqual({ beats: 6, unwrapped: 6, countingIn: false });
 });
 
 test("the loop wraps at its end, which is outside, onto its start", () => {
@@ -45,6 +46,18 @@ test("the loop wraps at its end, which is outside, onto its start", () => {
   expect(positionAt(looped, 1500 + 1000 * 7 + 250).beats).toBe(1.5);
   // ループを切ってあれば、折り返さない。
   expect(positionAt(anchor({ loop: { enabled: false, start: 1, end: 3 } }), 1750).beats).toBe(3.5);
+});
+
+test("the beat a clip counts from goes on across the wrap", () => {
+  const looped = anchor({ loop: { enabled: true, start: 1, end: 3 } });
+  expect(positionAt(looped, 1750)).toEqual({ beats: 1.5, unwrapped: 3.5, countingIn: false });
+  // 8 拍のクリップ (頭は 0 拍め) は、4 拍のループの 2 周めに、後半を鳴らす。
+  const bars = anchor({
+    playhead: playhead({ beats: 0, rolling: true, at_ms: 0 }),
+    loop: { ...NO_LOOP, enabled: true },
+  });
+  const second = positionAt(bars, 1000 + 500 * 5);
+  expect([second.beats, clipProgress(second.unwrapped, 0, 8)]).toEqual([1, 5 / 8]);
 });
 
 test("a playhead before the loop plays into it, and one past its end does not wrap", () => {
@@ -63,10 +76,10 @@ test("a playhead before the loop plays into it, and one past its end does not wr
 
 test("during a count-in the song does not move, and it starts when the count is over", () => {
   const counting = anchor({ playhead: playhead({ beats: 4, rolling: false, count_in_left: 3, at_ms: 0 }) });
-  expect(positionAt(counting, 1000)).toEqual({ beats: 4, countingIn: true });
-  expect(positionAt(counting, 2499)).toEqual({ beats: 4, countingIn: true });
-  expect(positionAt(counting, 2500)).toEqual({ beats: 4, countingIn: false });
-  expect(positionAt(counting, 3000)).toEqual({ beats: 5, countingIn: false });
+  expect(positionAt(counting, 1000)).toEqual({ beats: 4, unwrapped: 4, countingIn: true });
+  expect(positionAt(counting, 2499)).toEqual({ beats: 4, unwrapped: 4, countingIn: true });
+  expect(positionAt(counting, 2500)).toEqual({ beats: 4, unwrapped: 4, countingIn: false });
+  expect(positionAt(counting, 3000)).toEqual({ beats: 5, unwrapped: 5, countingIn: false });
 });
 
 // エンジンの `ten_thousand_passes_of_a_loop_stay_on_the_exact_timeline` (crates/aoto-engine/tests/transport.rs) と同じ数:

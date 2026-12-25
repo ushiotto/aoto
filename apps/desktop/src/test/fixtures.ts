@@ -23,14 +23,21 @@ import type {
 import { playhead, runtime, transport } from "./transportFixtures";
 
 export { commandOf } from "./onlyCommand";
-export { playhead, runtime, transport } from "./transportFixtures";
+export { playhead, playing, runtime, slotState, transport } from "./transportFixtures";
 
 export function note(overrides: Partial<Note> = {}): Note {
   return { id: 100, pitch: 48, start: 1, length: 0.25, velocity: 100, ...overrides };
 }
 
 export function clip(overrides: Partial<Clip> = {}): Clip {
-  return { id: 50, name: "Clip 1", length_beats: 4, notes: [], ...overrides };
+  return {
+    id: 50,
+    name: "Clip 1",
+    length_beats: 4,
+    launch: { mode: "trigger", quantize: null },
+    notes: [],
+    ...overrides,
+  };
 }
 
 /** トラックの音作りの値 (新しいトラックのチェーンの、5 つのデバイスの設定値)。 */
@@ -117,6 +124,7 @@ export function project(overrides: Partial<Project> = {}): Project {
   return {
     tempo: 120,
     transport: transport(),
+    launch: { quantize: "bar", empty_slots: "stop" },
     master: { volume_db: 0 },
     tracks: [track({ clips: [clip({ name: "Riff" }), null] }), track({ id: 11, name: "Drums", instrument: "kick" })],
     scenes: [
@@ -145,16 +153,6 @@ export function view(overrides: Partial<View> = {}): View {
 /** 前の起動が残した、保存していない作業。 */
 export function recoverable(overrides: Partial<Recoverable> = {}): Recoverable {
   return { journal: "00000000000000b1.0", path: "/music/song.aoto", current: false, bytes: 100, ...overrides };
-}
-
-/** `track` (ID) が `clip` (ID) を鳴らしている再生の状態。 */
-export function playing(trackId: number, clipId: number): View["runtime"] {
-  return runtime({
-    revision: 1,
-    playing: [{ track: trackId, clip: clipId, launch: 1 }],
-    transport: { playing: true, position: 0, starts: 1, seeks: 0, stops: 0, counted_in: false },
-    launches: 1,
-  });
 }
 
 /** 出力デバイス。44.1 / 48 / 96 kHz、バッファは 64 から 2048 フレーム。 */

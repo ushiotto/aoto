@@ -85,6 +85,15 @@ PR を squash マージした commit の中身 (git の tree) は、PR の `desk
 | 編集・Undo・Redo で鳴り出さない。再生の状態は、プロジェクトにないクリップを指さない | 同上 (`assert_runtime_fits`) | 3 |
 | 再生の状態はファイルに入らない。開いた直後も、そのあとの Undo / Redo でも鳴らない | `aoto-core/tests/runtime.rs` の `the_runtime_is_not_written_and_a_session_read_back_plays_nothing`、`aoto-harness/tests/playback_runtime.rs` の `play_edit_save_open_undo_is_silent` (監査 #15 の再現手順を音で確かめる) | 3 |
 | プロジェクトファイルに対する起動・停止は、黙って成功させずに断る | `aoto-cli` の `playback_commands_are_refused_on_a_project_file_and_point_to_live_and_render` | 3 |
+| 起動と停止は、境界のフレームちょうどで起き、クリップは頭から鳴る。ブロックをどう切っても、1 ビットも違わない | `aoto-engine/tests/launch.rs` の `a_launch_starts_on_the_first_boundary_at_or_after_the_request_for_every_partition` / `launches_do_not_depend_on_how_the_blocks_are_cut` | 3 |
+| クリップは自分の時計で回る: トランスポートのループは、クリップの音を 1 ビットも変えない (クリップより短いループも、フレームに割り切れないテンポも) | 同 `a_transport_loop_never_changes_what_a_clip_plays`、`aoto-engine/tests/transport.rs` の `a_note_held_across_the_loop_end_goes_on_as_if_there_were_no_loop` | 3 |
+| 止まっているときの起動は、すぐに鳴り、格子にも合う。前から起動してあったクリップの頭は動かない | 同 `a_launch_from_a_stopped_song_is_heard_at_once_and_lands_on_the_grid` / `launches_made_while_stopped_start_together_and_leave_older_clips_alone` | 3 |
+| toggle をもう一度押しても、鳴っている別のクリップは止まらない。押したときと当てるときのあいだに境界が来ても、どちらかに決まる | 同 `a_withdrawn_launch_stops_only_if_it_already_sounds`、`aoto-core/tests/launch.rs` の `pressing_a_queued_toggle_clip_again_withdraws_only_that_launch` | 3 |
+| 音声スレッドが受け取っていない起動を、鳴っていると見せない | `aoto-core/tests/launch.rs` の `slots_tell_queued_playing_and_stopping_apart` | 3 |
+| 空のスロットを 1 度押すだけでは、クリップができない | `src/logic/keyless.ts` の `slot_click` に `clip_set` が無い (`src/test/operations.test.tsx` がすべてのボタンを押す)、`src/test/app.test.tsx` の連打のテスト | 3 |
+| 消したトラックが持っていた音は、どの種類のデバイスの余韻も、次のコールバックからちょうど 0 (消して Undo した計画だけが届いても)。`DeviceKind::ALL` を回るので、足した種類も試される | `aoto-engine/tests/devices.rs` の `a_cut_track_is_silent_from_the_next_callback_whatever_devices_it_had` | 3 |
+| 起動した長さの違うクリップは、1 万周してもずれない | 同 `clips_of_different_lengths_stay_in_phase_after_ten_thousand_loops` | 3 |
+| 起動・停止の依頼は、あいだの計画が飛ばされても失われない。上限を超えたら、何も変えずに断る | `aoto-engine/tests/transport.rs` の `the_last_plan_alone_does_what_every_plan_in_between_would_have_done`、`aoto-core/tests/launch.rs`、`apps/desktop/src-tauri/src/audio_tests.rs` の `too_many_launches_before_a_callback_are_refused_and_the_next_callback_makes_room` | 3 |
 | 版 2 までのファイルの `playing` と、起動だけの履歴は、上げるときに消える | `aoto-file/tests/format.rs` の `a_version_2_file_loses_playing_and_the_history_entries_that_only_launched` ほか | 3 |
 | 失敗したコマンドは状態を一切変えない | 同 `state_stays_consistent_and_failures_change_nothing` | 3 |
 | Undo で前の状態に戻る / JSON を往復できる | 同 `undo_restores_every_previous_state` / `commands_and_sessions_survive_json` | 3 |
@@ -110,8 +119,9 @@ PR を squash マージした commit の中身 (git の tree) は、PR の `desk
 | 答えを待たずに続けた相対的な操作は積み重なる (＋ 3 回で 3 つ進む)。新しい表示を見て押した操作は、その表示を前提にする | `Intent` (`src/logic/action.ts`)、`src/logic/outbox.test.ts`、`src/test/appRace.test.tsx` | 3 |
 | つまみのドラッグは、まだ送っていない値を最新の 1 つにまとめる。保存・停止・Undo・ほかの操作はまたがない | `src/logic/outboxReplace.test.ts`、`src/test/appTurn.test.tsx` | 3 |
 | ドラッグ 1 回は Undo の 1 段 (2 つの値を動かす `batch` も) | `src/logic/gestureGrip.test.ts`、`aoto-core/tests/history.rs` の `k_batches_on_the_same_parameters_of_one_device_are_one_undo_step` | 3 |
-| 遅れて届いた答えで、つまみが戻らない。対象が消えたら、何も送らずに終わる | `src/logic/turn.test.ts`、`src/test/appTurn.test.tsx` | 3 |
-| 画面の EQ の曲線は、エンジンの答えと同じ (どのサンプルレートでも) | 生成された `src/bindings/EQ_RESPONSE.ts` と `src/logic/eqCurve.test.ts` | 3 |
+| 遅れて届いた答えで、つまみが戻らない。対象が消えたら、何も送らずに終わる | `src/logic/hand.test.ts`、`src/test/appTurn.test.tsx` | 3 |
+| 出来事がどんな順に起きても、すべて答えたあとは、画面・最後に送った値・アプリの値がそろう。断り・ほかの誰かの変更のあとに、前の値を送らない。1 つのジェスチャーは Undo の 1 段 | `src/logic/editor.test.ts` (性質テスト。土台は `src/test/editorWorld.ts`)、`src/test/appHeld.test.tsx` | 3 |
+| 画面の EQ の曲線は、エンジンの答えと同じ (どのサンプルレートでも。描いた線の頂点の高さも) | 生成された `src/bindings/EQ_RESPONSE.ts` と `src/logic/eqCurve.test.ts` | 3 |
 | スクリーンショットの台本に、ファイルの形式の版で変わる値 (保存したファイルの指紋) を残さない | `aoto-harness/tests/gui_dialogs.rs` の `Place::pin_versions` (残っていると止まる) | 3 |
 | 送らなかった操作の数を知らせる。答えが返らない依頼は、待ちを知らせ、10 秒でやめて読み直す (送り直さない) | `src/logic/outboxTimeout.test.ts`、`sessionStatus.test.ts`、`src/test/appRace.test.tsx` | 3 |
 | 番号は 1 始まり | 同 `numbers_are_one_based_so_zero_is_never_valid` / `number_one_is_the_first_and_the_count_is_the_last` | 3 |

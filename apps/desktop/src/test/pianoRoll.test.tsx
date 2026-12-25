@@ -6,7 +6,7 @@ import { PianoRoll } from "../components/PianoRoll";
 import { ROW_HEIGHT } from "../logic/rollMath";
 import type { Action } from "../logic/action";
 import type { Note, Project } from "../types";
-import { commandOf, clip, note, project, track } from "./fixtures";
+import { commandOf, clip, note, project, track, view } from "./fixtures";
 import { Keys } from "./keys";
 import { releasePointerCapture, setPointerCapture } from "./pointerCapture";
 
@@ -29,10 +29,12 @@ function sent(run: Mock<(action: Action) => void>, now: Project) {
 
 function renderRoll(notes: Note[] = [note({ pitch: 50 })]) {
   const run = vi.fn<(action: Action) => void>();
-  const { container, rerender } = render(<PianoRoll project={opened(notes)} selected={SELECTED} run={run} />);
+  const { container, rerender } = render(
+    <PianoRoll view={view({ project: opened(notes) })} selected={SELECTED} run={run} />,
+  );
   /** CLI などが外から変えたあとのプロジェクトで描き直す。 */
   const change = (next: Project) => {
-    rerender(<PianoRoll project={next} selected={SELECTED} run={run} />);
+    rerender(<PianoRoll view={view({ project: next })} selected={SELECTED} run={run} />);
   };
   return { run, container, change, user: userEvent.setup() };
 }
@@ -49,7 +51,7 @@ beforeEach(() => {
 
 test("explains how to open a clip when none is selected", () => {
   const run = vi.fn<(action: Action) => void>();
-  render(<PianoRoll project={project()} selected={null} run={run} />);
+  render(<PianoRoll view={view()} selected={null} run={run} />);
   expect(screen.getByText(/クリップをクリックするとここでノートを編集できます/u)).toBeDefined();
 });
 
@@ -131,7 +133,7 @@ test("Escape in the middle of a drag puts the note back and sends nothing, where
   const run = vi.fn<(action: Action) => void>();
   render(
     <Keys>
-      <PianoRoll project={opened([note({ pitch: 50 })])} selected={SELECTED} run={run} />
+      <PianoRoll view={view({ project: opened([note({ pitch: 50 })]) })} selected={SELECTED} run={run} />
     </Keys>,
   );
   const target = screen.getByRole("button", { name: NOTE_LABEL });

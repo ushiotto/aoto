@@ -1,13 +1,15 @@
 import { useNoteDrag } from "../hooks/useNoteDrag";
 import { keyArea } from "../logic/keyFocus";
 import { addNote, shownNotes } from "../logic/rollDrag";
-import type { Clip, Track } from "../types";
+import type { Clip, Track, View } from "../types";
+import { ClipPlayhead } from "./ClipPlayhead";
 import { NoteGrid } from "./NoteGrid";
 import { RollToolbar } from "./RollToolbar";
 import { VelocityLane } from "./VelocityLane";
 import type { Action } from "../logic/action";
 
 interface Props {
+  view: View;
   track: Track;
   clip: Clip;
   /** 表示範囲の下端の音 */
@@ -17,7 +19,7 @@ interface Props {
 }
 
 /** 1 つのクリップのノートを編集する。 */
-export function ClipEditor({ track, clip, lowest, onShiftOctave, run }: Props) {
+export function ClipEditor({ view, track, clip, lowest, onShiftOctave, run }: Props) {
   // トラックもクリップも ID で指す。並びが変わっても、開いているクリップだけを書き換える。
   const target = { track: track.id, clip: clip.id };
   const noteDrag = useNoteDrag(clip, target, lowest, run);
@@ -33,7 +35,9 @@ export function ClipEditor({ track, clip, lowest, onShiftOctave, run }: Props) {
         onAddNote={(cell) => {
           run(addNote(target, cell));
         }}
-      />
+      >
+        <ClipPlayhead view={view} track={track} clip={clip} />
+      </NoteGrid>
       <VelocityLane clip={clip} shown={shown} noteDrag={noteDrag} />
     </section>
   );

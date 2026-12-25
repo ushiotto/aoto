@@ -37,6 +37,12 @@ const FOCUS: Readonly<Record<Area, { selector: string; gesture: string }>> = {
   dialog: { selector: "[role=alertdialog]", gesture: "ダイアログの中で押す" },
 };
 
+/** 押す前に要る準備: 操作の id → 先に押すキー。`gesture` は、表に出す言葉。 */
+const FIRST: Readonly<Record<string, { key: string; gesture: string }>> = {
+  // 開いているクリップ (1 行め) の下の、空のスロットを選ぶ。
+  clip_create: { key: "ArrowDown", gesture: "空のスロットを選んで押す" },
+};
+
 /**
  * キーの操作。キーの登録簿 (src/logic/keymap.ts) から作る: ここに、キーを 1 つも書かない。
  * デバイスチェーンの欄の中だけのキー (`chain`) は、欄を開いて調べる (visual/mapChain.ts)。
@@ -48,15 +54,17 @@ export function keyRows(where: "chain" | "elsewhere"): (Control & Gesture)[] {
       const area = operation.areas.find((candidate) => candidate !== "dialog");
       if (area === undefined || (area === "chain") !== (where === "chain")) return [];
       const { selector, gesture } = FOCUS[area];
+      const first = FIRST[operation.id];
       return [
         {
           component: WINDOW,
           role: KEY,
           name: operation.chords.map((chord) => formatChord(chord)).join(" / "),
-          gesture,
+          gesture: first?.gesture ?? gesture,
           act: async (page: Page) => {
             for (const chord of operation.chords) {
               await page.locator(selector).first().focus();
+              if (first !== undefined) await page.keyboard.press(first.key);
               await page.keyboard.press(pressOf(chord));
             }
           },

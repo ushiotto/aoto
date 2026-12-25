@@ -15,6 +15,11 @@ export interface Anchor {
 export interface Moment {
   /** 曲の頭からの拍。 */
   beats: number;
+  /**
+   * ループで折り返していなければ、いた拍。クリップは折り返しても自分の時計で進むので、クリップの中の位置は、これで数える
+   * (受け取ったときの頭の拍 `SlotState.origin` は、そのあとの折り返しを知らない)。
+   */
+  unwrapped: number;
   /** カウントインを数えているか。 */
   countingIn: boolean;
 }
@@ -34,6 +39,9 @@ export function moves(playhead: Playhead): boolean {
   return playhead.at_ms !== undefined && (playhead.rolling || playhead.count_in_left !== undefined);
 }
 
+/** 受け取った位置のまま。 */
+export const still = ({ beats }: Playhead, countingIn: boolean): Moment => ({ beats, unwrapped: beats, countingIn });
+
 /**
  * 時刻 `nowMs` での再生位置。
  *
@@ -44,14 +52,14 @@ export function moves(playhead: Playhead): boolean {
  */
 export function positionAt(anchor: Anchor, nowMs: number): Moment {
   const { playhead, loop } = anchor;
-  if (!moves(playhead)) return { beats: playhead.beats, countingIn: false };
+  if (!moves(playhead)) return still(playhead, false);
   const elapsed = (Math.max(0, nowMs - anchor.receivedMs) / 60_000) * anchor.tempo;
   const waiting = playhead.count_in_left ?? 0;
-  if (elapsed < waiting) return { beats: playhead.beats, countingIn: true };
+  if (elapsed < waiting) return still(playhead, true);
   const beats = playhead.beats + (elapsed - waiting);
   const length = loop.end - loop.start;
   if (!loop.enabled || length <= 0 || playhead.beats >= loop.end || beats < loop.end) {
-    return { beats, countingIn: false };
+    return { beats, unwrapped: beats, countingIn: false };
   }
-  return { beats: loop.start + ((beats - loop.end) % length), countingIn: false };
+  return { beats: loop.start + ((beats - loop.end) % length), unwrapped: beats, countingIn: false };
 }

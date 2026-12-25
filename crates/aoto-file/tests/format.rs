@@ -85,6 +85,18 @@ fn before_devices(mut value: Value) -> Value {
     fn walk(value: &mut Value) {
         match value {
             Value::Object(fields) => {
+                // 起動の設定は、版 8 から。プロジェクトと、クリップにある。
+                if let Some(launch) = fields.remove("launch") {
+                    let defaults = if fields.contains_key("tempo") {
+                        json!(aoto_core::LaunchSettings::default())
+                    } else {
+                        json!(aoto_core::ClipLaunchSettings::default())
+                    };
+                    assert_eq!(
+                        launch, defaults,
+                        "版 7 までの形には、既定の設定しか書けません"
+                    );
+                }
                 // トランスポートの設定は、版 7 から (版 6 までのプロジェクトにはない)。上げると、既定の設定が入る。
                 if fields.contains_key("tempo") {
                     if let Some(transport) = fields.remove("transport") {
@@ -1434,6 +1446,10 @@ proptest::proptest! {
                 | Command::MetronomeSetEnabled { .. }
                 | Command::MetronomeSetLevel { .. }
                 | Command::CountInSet { .. }
+                | Command::LaunchSetQuantize { .. }
+                | Command::LaunchSetEmptySlots { .. }
+                | Command::ClipSetLaunchMode { .. }
+                | Command::ClipSetLaunchQuantize { .. }
                 | Command::TrackSetMix { .. }
                 | Command::TrackSetMute { .. }
                 | Command::TrackSetSolo { .. }

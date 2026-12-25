@@ -6,7 +6,7 @@
 //
 // Space (再生・停止) は、切り替えの Command 1 つを出す。画面が「鳴っているか」を見て送り分けると、答えの前にもう 1 度
 // 押したときに同じ向きを 2 度送る。キーを決める場所は、ここだけ。
-import { deleteClip, deleteNote, moveSelection, nudgeNote } from "./keyActions";
+import { createSelected, deleteClip, deleteNote, moveSelection, nudgeNote } from "./keyActions";
 import { nudgeDevice, nudgeParam, resetFocused } from "./chainKeys";
 import { KEYLESS } from "./keyless";
 import {
@@ -39,6 +39,8 @@ const local =
 
 const PANEL = "欄を開け閉めするだけで、アプリの状態は変えない";
 const PART = "部品が持つ編集中の状態 (確認・入力の途中・ドラッグ) を動かすだけで、アプリには何も送らない";
+/** ダイアログのボタンを移る操作の理由。 */
+const FOCUS = "フォーカスをダイアログの中に留めるだけ";
 
 /**
  * 操作の一覧。画面が受け付けるキーと、画面が送る操作のすべて (キーの無いものも)。
@@ -76,6 +78,14 @@ const TABLE = [
     areas: ["global"],
     repeat: false,
     produces: { kind: "actions", commands: ["transport_toggle"], build: () => [TOGGLE] },
+  },
+  {
+    id: "clip_create",
+    label: "選んだ空のスロットにクリップを作る (何も鳴っていないトラックでは、ダブルクリックでも)",
+    chords: [shiftCmd("m")],
+    areas: ["grid"],
+    repeat: false,
+    produces: { kind: "actions", commands: ["clip_set"], build: createSelected },
   },
   {
     id: "clip_delete",
@@ -187,11 +197,7 @@ const TABLE = [
     chords: [key("Tab")],
     areas: ["dialog"],
     repeat: true,
-    produces: {
-      kind: "ui",
-      reason: "フォーカスをダイアログの中に留めるだけ",
-      build: () => ({ type: "focus", step: 1 }),
-    },
+    produces: { kind: "ui", reason: FOCUS, build: () => ({ type: "focus", step: 1 }) },
   },
   {
     id: "focus_previous",
@@ -199,11 +205,7 @@ const TABLE = [
     chords: [{ key: "Tab", shift: true }],
     areas: ["dialog"],
     repeat: true,
-    produces: {
-      kind: "ui",
-      reason: "フォーカスをダイアログの中に留めるだけ",
-      build: () => ({ type: "focus", step: -1 }),
-    },
+    produces: { kind: "ui", reason: FOCUS, build: () => ({ type: "focus", step: -1 }) },
   },
   ...KEYLESS,
 ] as const satisfies readonly Operation[];

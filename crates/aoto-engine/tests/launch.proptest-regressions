@@ -1,0 +1,7 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc d63ee5b4bf22af8852184400f4e3fc4933da02cde7237147184b4643d00c8924 # shrinks to steps = [(ClipLaunch { track: Position(1), scene: Scene(Position(1)) }, 1)], tempo = 240.0, cut = 1

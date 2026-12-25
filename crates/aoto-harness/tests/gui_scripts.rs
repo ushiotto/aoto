@@ -11,13 +11,13 @@
 use std::path::PathBuf;
 
 use aoto_core::{
-    BandSwitch, Command, DeviceKind, Distortion, Filter, Generation, Instrument, MixParam, ParamId,
-    ParamValue, Project, SatShape, Session, MAX_DEVICES_PER_TRACK,
+    BandSwitch, Command, DeviceKind, Distortion, Filter, Generation, Instrument, LaunchQuantize,
+    MixParam, ParamId, ParamValue, Project, SatShape, Session, MAX_DEVICES_PER_TRACK,
 };
 use aoto_engine::meters::{Board, Level};
 use aoto_engine::plan::RenderPlan;
 use aoto_engine::Engine;
-use aoto_ipc::Playhead;
+use aoto_ipc::{Heard, Playhead};
 use serde_json::{json, Value};
 
 const UPDATE_ENV: &str = "AOTO_UPDATE_GUI_SCRIPTS";
@@ -36,6 +36,8 @@ struct Script {
     start: Session,
     setup: Vec<Command>,
     steps: Vec<Step>,
+    /// 音声の流れがあるアプリの答えにするなら、準備のあとと、1 手ごとに、エンジンが鳴らすフレーム数 (48 kHz)。
+    heard: Option<usize>,
 }
 
 fn script(name: &'static str, start: Session) -> Script {
@@ -44,6 +46,7 @@ fn script(name: &'static str, start: Session) -> Script {
         start,
         setup: Vec::new(),
         steps: Vec::new(),
+        heard: None,
     }
 }
 
@@ -57,7 +60,16 @@ impl Script {
         self.steps = steps;
         self
     }
+
+    fn heard(mut self, frames: usize) -> Self {
+        self.heard = Some(frames);
+        self
+    }
 }
+
+/// 音声スレッドが起動を受け取るだけの長さ (フレーム)。受け取るまでは「待っている」と見えるので、鳴っている画面を撮る台本は、
+/// これだけ聞かせる (画面の位置の表示は、まだ動かない)。
+const TAKEN: usize = 1;
 
 /// クリップのスロットを押す: `track` 番めのトラックの、`scene` 番めのシーンにあるクリップを鳴らす
 /// (番号は、台本を読みやすくするためのもの。送るのは、そのトラックとクリップの ID)。
@@ -69,6 +81,13 @@ fn click_clip(track: usize, scene: usize) -> Step {
             track: track.id.into(),
             scene: clip.id.into(),
         }
+    })
+}
+
+/// 鳴っているトラックの、空のスロットを押す: `track` 番めのトラックを止める。
+fn click_empty(track: usize) -> Step {
+    Box::new(move |project| Command::TrackStop {
+        track: project.tracks[track - 1].id.into(),
     })
 }
 
@@ -402,11 +421,16 @@ fn map_names() -> Vec<Command> {
 fn scripts() -> Vec<Script> {
     vec![
         script("demo", Session::demo()),
-        script("demo_clip_launch", Session::demo()).steps(vec![click_clip(2, 2)]),
-        script("demo_scene_launch", Session::demo()).steps(vec![click_scene(3)]),
+        script("demo_clip_launch", Session::demo())
+            .steps(vec![click_clip(2, 2)])
+            .heard(TAKEN),
+        script("demo_scene_launch", Session::demo())
+            .steps(vec![click_scene(3)])
+            .heard(TAKEN),
         script("mixer", Session::demo())
             .setup(mixer())
-            .steps(vec![click_scene(3), toggle_solo(3)]),
+            .steps(vec![click_scene(3), toggle_solo(3)])
+            .heard(TAKEN),
         script("demo_tempo_up", Session::demo()).steps(vec![tempo_up()]),
         script("tempo_limit", Session::demo())
             .setup(vec![Command::TempoSet { bpm: 999.0 }])
@@ -415,12 +439,27 @@ fn scripts() -> Vec<Script> {
         script("many_scenes", Session::demo()).setup(many_scenes()),
         script("long_names", Session::default())
             .setup(long_names())
-            .steps(vec![click_clip(1, 1)]),
-        script("grid_32x32", Session::default()).setup(grid_32x32()),
+            .steps(vec![click_clip(1, 1)])
+            .heard(TAKEN),
+        script("grid_32x32", Session::default())
+            .setup(grid_32x32())
+            .heard(TAKEN),
         script("empty", Session::default()),
         script("transport", Session::demo())
             .setup(transport_setup())
             .steps(vec![toggle_loop(), toggle_click(), press_play()]),
+        // シーン 3 を鳴らしながら、Lead を止め、Bass の別のクリップを待たせ、Kick を起動し直す (どれも、次の小節を待つ)。
+        script("launching", Session::demo())
+            .setup(vec![
+                Command::ClipSetLaunchQuantize {
+                    track: 1.into(),
+                    scene: 3.into(),
+                    quantize: Some(LaunchQuantize::FourBars),
+                },
+                Command::SceneLaunch { scene: 3.into() },
+            ])
+            .steps(vec![click_empty(3), click_clip(2, 4), click_clip(1, 3)])
+            .heard(11_000),
         script("transport_limit", Session::demo())
             .setup(vec![Command::TimeSignatureSet {
                 numerator: 64,
@@ -435,14 +474,28 @@ fn scripts() -> Vec<Script> {
         script("chain_eq", Session::demo()).setup(chain_eq()),
         script("chain_bypassed", Session::demo()).setup(chain_bypassed()),
         script("map_stopped", Session::default()).setup(map_names()),
-        script("map_playing", Session::default()).setup({
-            let mut commands = map_names();
-            commands.push(Command::ClipLaunch {
-                track: 1.into(),
-                scene: 1.into(),
-            });
-            commands
-        }),
+        script("map_playing", Session::default())
+            .setup({
+                let mut commands = map_names();
+                commands.push(Command::ClipLaunch {
+                    track: 1.into(),
+                    scene: 1.into(),
+                });
+                commands
+            })
+            .heard(480),
+        // 止まるのを待っているトラック (音声スレッドが起動を受け取ったあと): 空のスロットは「いますぐ止める」になる。
+        script("map_stopping", Session::default())
+            .setup({
+                let mut commands = map_names();
+                commands.push(Command::ClipLaunch {
+                    track: 1.into(),
+                    scene: 1.into(),
+                });
+                commands.push(Command::TrackStop { track: 1.into() });
+                commands
+            })
+            .heard(480),
     ]
 }
 
@@ -452,18 +505,39 @@ const GENERATED: &str = "// This file was generated by crates/aoto-harness/tests
 /// 差分が読めるよう 1 手を 1 行にする (プロジェクトは 1 行に詰める)。
 fn to_text(script: &Script) -> String {
     let mut session = script.start.clone();
+    // 再生位置は、音声の流れのないアプリが答えるもの (命じた位置) か、エンジンに `heard` フレーム鳴らさせたもの。
+    // どちらも時刻なし: 画面は、時間で進めない (撮る画像が、時刻によって変わらない)。
+    let mut engine = Engine::new(48_000);
+    let mut playhead = |session: &Session| {
+        let (project, runtime) = (session.project(), session.runtime());
+        let heard = script.heard.map(|frames| {
+            let plan = RenderPlan::new(Generation::FIRST, project, runtime, 48_000);
+            engine.render(&plan, &mut vec![0.0; frames * 2]);
+            Heard {
+                position: engine.beat_position().expect("a position").beats(),
+                rolling: engine.is_rolling(),
+                count_in_left: None,
+                at_ms: 0,
+                pending: false,
+                launches: engine.launches().report(),
+            }
+        });
+        json!(Playhead {
+            at_ms: None,
+            ..Playhead::of(project, runtime, heard)
+        })
+    };
+    // 準備も、1 つずつエンジンに聞かせる (起動と、それを止める依頼が、同じブロックに届かないように)。
+    let mut at_start = playhead(&session);
     for command in &script.setup {
         session
             .dispatch(command)
             .unwrap_or_else(|e| panic!("{} の準備 {command:?}: {e}", script.name));
+        at_start = playhead(&session);
     }
     let start = json!(session.project());
     let revision = session.revision();
     let runtime = json!(session.runtime());
-    // 再生位置は、音声の流れのないアプリが答えるもの (命じた位置。時刻なし: 画面は、時間で進めない)。
-    let playhead =
-        |session: &Session| json!(Playhead::of(session.project(), session.runtime(), None));
-    let at_start = playhead(&session);
     let steps: Vec<String> = script
         .steps
         .iter()
