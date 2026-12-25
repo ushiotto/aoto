@@ -214,6 +214,10 @@ export function requestToCli(request: Request): string {
         optionWords(request),
         request.replace === true ? ["--replace"] : [],
       );
+    case "job_status":
+      return liveLine("job-status", [request.job]);
+    case "job_cancel":
+      return liveLine("job-cancel", request.job === undefined ? [] : [request.job]);
     case "asset_verify":
     case "asset_unused":
       return liveLine(request.op.replaceAll("_", "-"), []);

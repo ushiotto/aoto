@@ -329,7 +329,14 @@ impl Session {
     /// 音声エンジンの報告にしたがって、用の済んだ起動・停止の依頼を消し、フォローアクションで進んだぶんを書き写す。何を鳴らすかも、プロジェクトも、どの revision も変えない。
     /// `idle` は、受け取るエンジンがいまは無い (音声の流れが開いていない) とき。
     pub fn settle_launches(&mut self, report: &LaunchReport, idle: bool) {
-        self.runtime.settle(&self.project, report, idle);
+        self.runtime = self.runtime.settled(&self.project, report, idle);
+    }
+
+    /// 報告 `report` のところまで進んだ、再生の状態。セッションは変えない: 読むだけの答え (画面と CLI が見るもの、
+    /// いま鳴っているものの書き出し) を、鳴っているものの表示と同じ報告から作るため。
+    #[must_use]
+    pub fn runtime_as_of(&self, report: &LaunchReport) -> Runtime {
+        self.runtime.settled(&self.project, report, false)
     }
 
     /// 用の済んだ依頼を消してから ([`settle_launches`](Self::settle_launches))、`run` を実行する。`run` が失敗したら、
@@ -403,7 +410,7 @@ impl Session {
         }
         let revision = self.revision.next()?;
         let position = self.history.fresh_position()?;
-        let before = self.runtime.before(&self.project);
+        let before = Before::of(&self.project);
         let mut next_id = self.next_id;
         let mut changes: Vec<Change> = Vec::new();
         for (index, command) in commands.iter().enumerate() {
@@ -440,14 +447,14 @@ impl Session {
         step: impl FnOnce(&mut History, &mut Project) -> Result<(), CommandError>,
     ) -> Result<(), CommandError> {
         let revision = self.revision.next()?;
-        let before = self.runtime.before(&self.project);
+        let before = Before::of(&self.project);
         step(&mut self.history, &mut self.project)?;
         self.project_changed(revision, &before);
         Ok(())
     }
 
     /// プロジェクトを変えたあとに必ず通る (確定 1 つにつき 1 度)。revision を進め、もうないクリップを鳴らしていたトラックを止め、
-    /// 消えたトラックを記録する。`before` は、変える前にあったもの ([`Runtime::before`])。
+    /// 消えたトラックを記録する。`before` は、変える前にあったもの ([`Before::of`])。
     fn project_changed(&mut self, revision: Revision, before: &Before) {
         self.revision = revision;
         self.runtime.reconcile(before, &self.project);

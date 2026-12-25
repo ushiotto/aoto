@@ -500,30 +500,101 @@ fn removing_clips_ends_only_what_sounds_and_undo_does_not_restart_it() {
     run(&mut moved, Command::Undo);
     assert_eq!(moved.runtime().playing(), []);
     assert_eq!(shown(&moved, &report), []);
-    let gone: Vec<_> = moved.runtime().removed_from(track(&s)).collect();
-    assert_eq!((gone.len(), gone[0].clip), (1, two));
-    assert_eq!(gone[0].launch, moved.runtime().launches());
+    assert_eq!(moved.runtime().returned_at(two), moved.runtime().launches());
+    // 消す前の報告を、何度読んでも、戻った同じ ID は生き返らない。読むだけなら、セッションも変わらない。
+    let before = moved.clone();
+    for _ in 0..3 {
+        assert_eq!(moved.runtime_as_of(&report).playing(), []);
+        assert_eq!(moved, before);
+        moved.settle_launches(&report, false);
+        assert_eq!(moved.runtime().playing(), []);
+        assert_eq!(moved.runtime_as_of(&report), *moved.runtime());
+    }
     // エンジンが受け取ったら、忘れる。
     let taken = moved_to(&s, moved.runtime().launches(), 1, Some(clip(&s, 3)));
     moved.settle_launches(&taken, false);
-    assert_eq!(moved.runtime().removed_from(track(&s)).count(), 0);
+    assert_eq!(moved.runtime().returned_at(two), 0);
     assert_eq!(moved.runtime().clip_of(track(&s)), Some(clip(&s, 3)));
 }
 
-/// 流れがないあいだは、開き直したときに鳴っているはずのクリップが消えたことだけを覚えておく。
+/// 起動したクリップが消えていても、移った先が止まったら、止まったものとして扱う: toggle は、取り下げではなく、起動になる。
 #[test]
-fn without_a_stream_only_the_removal_of_the_sounding_clip_is_kept() {
+fn a_moved_clip_whose_source_is_gone_is_forgotten_when_it_stops() {
+    let mut s = three();
+    run(&mut s, set(1, FollowDeed::Next));
+    run(
+        &mut s,
+        Command::ClipSetLaunchMode {
+            track: 1.into(),
+            scene: 2.into(),
+            mode: LaunchMode::Toggle,
+        },
+    );
+    run(&mut s, launch(1));
+    let two = clip(&s, 2);
+    let report = moved_to(&s, 1, 1, Some(two));
+    s.settle_launches(&report, false);
+    run(&mut s, clear(1));
+    s.settle_launches(&report, false);
+    assert_eq!(s.runtime().clip_of(track(&s)), Some(two));
+
+    let ended = LaunchReport {
+        applied: s.runtime().launches(),
+        lanes: Vec::new(),
+    };
+    assert_eq!(s.runtime_as_of(&ended).playing(), []);
+    s.settle_launches(&ended, false);
+    assert_eq!(s.runtime().playing(), []);
+    run(&mut s, launch(2));
+    let last = s.runtime().requests().last().expect("a request").action;
+    assert_eq!(last, LaunchAction::Start { clip: two });
+}
+
+/// 制御側が移ったことを知らないうちに、移った先が消えて戻った: 消す前の報告は、起動したクリップも鳴っていることにしない。
+#[test]
+fn a_late_report_of_a_removed_clip_ends_the_launch() {
+    let mut s = three();
+    run(&mut s, set(1, FollowDeed::Next));
+    run(&mut s, launch(1));
+    let late = moved_to(&s, 1, 1, Some(clip(&s, 2)));
+    run(&mut s, clear(2));
+    assert_eq!(s.runtime_as_of(&late).playing(), []);
+    run(&mut s, Command::Undo);
+    assert_eq!(s.runtime_as_of(&late).playing(), []);
+    assert_eq!(shown(&s, &late), []);
+    s.settle_launches(&late, false);
+    assert_eq!(s.runtime().playing(), []);
+    // エンジンは、計画を受け取る前に、もう次へ移っていた: それは続く。
+    let third = clip(&s, 3);
+    let on = moved_to(&s, 1, 1, Some(third));
+    s.settle_launches(&on, false);
+    assert_eq!(s.runtime().clip_of(track(&s)), Some(third));
+}
+
+/// 覚えておくのは、いまあるクリップが戻った世代だけ。何度消しても、いなくなった ID は残らない。
+#[test]
+fn only_clips_that_are_here_remember_when_they_came_back() {
     let mut s = three();
     run(&mut s, set(1, FollowDeed::Next));
     run(&mut s, launch(1));
     let report = moved_to(&s, 1, 1, Some(clip(&s, 2)));
-    let two = clip(&s, 2);
-    for scene in [3, 2] {
-        run(&mut s, clear(scene));
-        s.settle_launches(&report, true);
+    let mut gone = Vec::new();
+    for _ in 0..50 {
+        s.settle_launches(&report, false);
+        gone.push(clip(&s, 3));
+        let name = "new".to_owned();
+        let (track, scene) = (1.into(), 3.into());
+        run(&mut s, Command::ClipSet { track, scene, name });
     }
-    let gone: Vec<_> = s.runtime().removed_from(track(&s)).collect();
-    assert_eq!(gone.iter().map(|gone| gone.clip).collect::<Vec<_>>(), [two]);
+    assert!(gone.iter().all(|clip| s.runtime().returned_at(*clip) == 0));
+    assert_eq!(s.runtime().clip_of(track(&s)), Some(clip(&s, 2)));
+    // 消えて戻ったものは、流れがなくても覚えている (開き直したときに、鳴り出さないように)。
+    let two = clip(&s, 2);
+    run(&mut s, clear(2));
+    assert_eq!(s.runtime().returned_at(two), 0);
+    run(&mut s, Command::Undo);
+    s.settle_launches(&report, true);
+    assert_eq!(s.runtime().returned_at(two), s.runtime().launches());
 }
 
 /// 起動のあとで足したフォローアクションでも、消したあとでも、移りうる印は残る。

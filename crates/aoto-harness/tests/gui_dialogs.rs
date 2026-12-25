@@ -10,7 +10,7 @@
 use std::fs::File;
 use std::path::{Path, PathBuf};
 
-use aoto_app::{App, PENDING_LIMIT_BYTES};
+use aoto_app::{App, Work, Worker, PENDING_LIMIT_BYTES};
 use aoto_core::{Command, Session};
 use aoto_file::Belief;
 use aoto_ipc::{Expected, FileIdentity, Request, View};
@@ -33,6 +33,10 @@ const LAST_NIGHT_MS: u64 = 1_798_147_800_000;
 const DAY_MS: u64 = 24 * 60 * 60 * 1000;
 /// 記録の大きさの代わり (場所の長さで変わるので、本物の値は使えない)。
 const JOURNAL_BYTES: u64 = 24_680;
+/// 進んでいる仕事の名前の、起動ごとに変わるところ。
+const JOBS: &str = "00000000000000c1";
+/// 台本に出す、仕事の進み具合 (済んだバイト数と、合計)。本物の仕事は、ここでは始まったばかりのまま進めない。
+const JOB_BYTES: (u64, u64) = (440_401_920, 1_073_741_824);
 
 /// 台本に出す、ディスクの版の指紋 (大きさと、SHA-256)。見つかった順に使う。本物の値は、ファイルの形式の版が上がるだけで
 /// 変わり、画像まで変わってしまう。
@@ -138,6 +142,10 @@ impl Place {
             text = text.replace(folder.to_str().expect("utf-8"), shown);
         }
         let mut value: Value = serde_json::from_str(&self.pin_versions(text)).expect("json");
+        if let Some(job) = value.get_mut("job").filter(|job| job.is_object()) {
+            job["done_bytes"] = json!(JOB_BYTES.0);
+            job["total_bytes"] = json!(JOB_BYTES.1);
+        }
         if let Some(entries) = value.get_mut("recovery").and_then(Value::as_array_mut) {
             // 並びは、名前の順にそろえる (起動の名前は毎回変わるので、アプリが返す順も変わる)。
             entries.sort_by_key(|entry| entry["journal"].to_string());
@@ -298,11 +306,44 @@ fn degraded() -> Value {
     json!({ "start": place.settle(&app.view()), "steps": [] })
 }
 
+/// 渡された仕事を、進めずに持っておく。
+struct Holding(Vec<Work>);
+
+impl Worker for Holding {
+    fn start(&mut self, work: Work) -> Result<(), String> {
+        self.0.push(work);
+        Ok(())
+    }
+}
+
+/// 大きな音声ファイルを取り込んでいる途中。画面から、やめさせる。
+fn job() -> Value {
+    let mut place = Place::new("job");
+    let song = place.song();
+    saved_elsewhere(&song, 126.0);
+    let mut app = place.start(NOW).with_worker(Holding(Vec::new()));
+    open(&mut app, &song);
+    let expected = expecting(&app.view());
+    let path = place.root.join("music").join("field recording.wav");
+    run(&mut app, &Request::AssetImport { path, expected });
+    let start = app.view();
+    let id = start.job.as_ref().expect("a running job").id;
+    let name = id.to_string();
+    let (origin, _) = name.split_once('.').expect("<origin>.<number>");
+    if !place.runs.iter().any(|(run, _)| run == origin) {
+        place.runs.push((origin.to_owned(), JOBS.to_owned()));
+    }
+    let cancel = Request::JobCancel { job: Some(id) };
+    let cancelled = step(&mut place, &mut app, &cancel);
+    json!({ "start": place.settle(&start), "steps": [cancelled] })
+}
+
 fn text() -> String {
     let scripts = [
         ("conflict", conflict()),
         ("recovery", recovery()),
         ("degraded", degraded()),
+        ("job", job()),
     ];
     let rows: Vec<String> = scripts
         .iter()

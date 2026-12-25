@@ -36,13 +36,18 @@ interface Option {
 /** すること。決まったもののあとに、同じトラックのクリップが、シーンの順に並ぶ。 */
 const optionsOf = (track: Track): Option[] => [
   ...PLAINS.map((type) => ({ value: type, label: PLAIN[type], deed: { type } })),
-  ...track.clips
-    .filter((clip) => clip !== null)
-    .map(({ id, name }): Option => ({
-      value: `clip:${id}`,
-      label: `→ ${name}`,
-      deed: { type: "clip", clip: { clip: id } },
-    })),
+  ...track.clips.flatMap((clip, index): Option[] =>
+    clip === null
+      ? []
+      : [
+          {
+            value: `clip:${clip.id}`,
+            // 名前は重なってよいので、シーンの番号も出す。
+            label: `→ ${index + 1} ${clip.name}`,
+            deed: { type: "clip", clip: { clip: clip.id } },
+          },
+        ],
+  ),
 ];
 
 /** 欄に出す選択肢と、その名前。 */

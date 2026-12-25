@@ -1,5 +1,5 @@
 // 届いた表示 (View) のうち、どれが新しいか。応答とイベントは、アプリが実行した順に届くとは限らない。
-import type { DocumentId, ProtectionChange, View } from "../types";
+import type { DocumentId, Job, ProtectionChange, View } from "../types";
 
 /**
  * 文書の名前 (`<出どころ>.<世代>`) の出どころ。アプリの起動 1 回ごとに変わる。
@@ -59,4 +59,11 @@ export function isAsNewAs(told: Pick<ProtectionChange, "document" | "sequence">,
   const arrived = sequenceOf(told);
   const drawn = sequenceOf(shown);
   return arrived !== null && drawn !== null && arrived >= drawn;
+}
+
+/** 出している仕事 `shown` を、届いた表示のとおりにする。どの表示にも、そのとき進んでいた仕事が入っている。 */
+export function jobSeen(shown: Job | null, { job }: View): Job | null {
+  // 終わった仕事のことを尋ねた答え。ほかに進んでいる仕事があるかは、言っていない。
+  if (job?.state === "done") return shown?.id === job.id ? null : shown;
+  return job ?? null;
 }

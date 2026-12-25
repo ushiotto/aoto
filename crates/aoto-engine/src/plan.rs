@@ -53,8 +53,8 @@ use std::sync::Arc;
 
 use aoto_core::{
     Beats, Bpm, Clip, ClipId, FollowAction, Generation, Instrument, LaunchAction, LaunchQuantize,
-    Note, NoteId, Project, RemovedClip, Runtime, SampleRate, TimeSignature, Track, TrackId,
-    MAX_NOTES_PER_CLIP, MAX_TRACKS,
+    Note, NoteId, Project, Runtime, SampleRate, TimeSignature, Track, TrackId, MAX_NOTES_PER_CLIP,
+    MAX_TRACKS,
 };
 
 use crate::chain::{Chain, DevicePlan, Racks, MAX_EFFECTS};
@@ -606,8 +606,6 @@ pub(crate) struct TrackPlan {
     pub(crate) launches: Vec<PlannedLaunch>,
     /// フォローアクションで移りうるクリップ。移りえないトラックでは空。
     pub(crate) cells: Cells,
-    /// プロジェクトから消えたクリップのうち、制御側が、エンジンに伝わったとまだ確かめていないもの。
-    pub(crate) removed: Vec<RemovedClip>,
 }
 
 /// トラックのクリップ 1 つと、そのフォローアクション。
@@ -617,6 +615,9 @@ pub(crate) struct Cell {
     pub(crate) follow: Option<PlannedFollow>,
     /// 空きスロットをはさまずに続いているクリップの組 ([`Cells`] の中の範囲)。自分も入っている。
     pub(crate) group: Range<usize>,
+    /// 1 度消えて戻ったときの世代 (なければ 0。`aoto_core::Runtime::returned_at`)。当てた世代がこれより小さければ、
+    /// いまここへ移って鳴っているのは、消える前のもの。
+    pub(crate) returned: u64,
 }
 
 /// フォローアクションと、その間隔 (クリップの長さと拍子から、作るときに決める)。
@@ -638,6 +639,7 @@ impl Cells {
     /// `track` のクリップすべて。`index` は、クリップの索引を作るか、控えから出す。
     fn of(
         track: &Track,
+        runtime: &Runtime,
         signature: TimeSignature,
         mut index: impl FnMut(&Clip) -> Arc<ClipPlan>,
     ) -> Self {
@@ -654,6 +656,7 @@ impl Cells {
                     clip: plan,
                     follow,
                     group: range.clone(),
+                    returned: runtime.returned_at(clip.id),
                 }
             }));
         }
@@ -898,7 +901,6 @@ impl RenderPlan {
                     entry.deed = Deed::Start(Arc::clone(&cell.clip));
                 }
             }
-            track.removed.clear();
         }
         self
     }
@@ -1061,13 +1063,12 @@ impl Planner {
                     .collect(),
                 cells: if runtime.requests_of(track.id).iter().any(|own| own.follows) {
                     let signature = project.transport.time_signature;
-                    Cells::of(track, signature, |clip| {
+                    Cells::of(track, runtime, signature, |clip| {
                         self.index(clip, frame_ticks, &mut kept)
                     })
                 } else {
                     Cells::default()
                 },
-                removed: runtime.removed_from(track.id).copied().collect(),
             })
             .collect();
         let settings = &project.transport;

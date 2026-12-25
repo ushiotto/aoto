@@ -50,7 +50,7 @@ test("a clip without an action shows only what to choose, and choosing it sets o
   const user = await openPanel();
   expect(select("フォローアクション A")).toHaveProperty("value", "none");
   expect(screen.queryByRole("button", { name: "フォローアクションの間隔を上げる" })).toBeNull();
-  await user.selectOptions(select("フォローアクション A"), "→ Fill");
+  await user.selectOptions(select("フォローアクション A"), "→ 2 Fill");
   expect(sent()).toMatchObject({ type: "clip_set_follow", count: 1, a: { type: "clip", clip: { clip: 51 } } });
   expect(await screen.findByText(live("clip-set-follow id:10 clip:50 1 loops clip:51 100 nothing 0"))).toBeDefined();
 });

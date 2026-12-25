@@ -87,7 +87,7 @@ test("nothing is sent for a clip, an action or a target that is gone", () => {
 test("the choices are the named moves and then the clips of the track", () => {
   const { options, labels } = deedChoices(withFollow());
   expect(options.slice(-3)).toEqual(["other", "clip:50", "clip:51"]);
-  expect(labels["clip:51"]).toBe("→ Fill");
+  expect(labels["clip:51"]).toBe("→ 3 Fill");
   const follow: FollowAction = { ...FOLLOW, a: { type: "clip", clip: 51 } };
   expect([actionChoice(riff().launch.follow), actionChoice(follow), otherChoice(follow)]).toEqual([
     "none",
@@ -100,7 +100,7 @@ test("the choices are the named moves and then the clips of the track", () => {
 test.each<[string, FollowAction | undefined]>([
   ["", undefined],
   ["2 回ごとに 次へ 70% / 止める 30%", FOLLOW],
-  ["2 小節ごとに → Fill", { ...FOLLOW, chance_b: 0, unit: "bars", a: { type: "clip", clip: 51 } }],
+  ["2 小節ごとに → 3 Fill", { ...FOLLOW, chance_b: 0, unit: "bars", a: { type: "clip", clip: 51 } }],
   ["2 拍ごとに 止める", { ...FOLLOW, chance_a: 0, unit: "beats" }],
 ])("a slot says in words what its clip will do: %s", (words, follow) => {
   expect(followWords(withFollow(follow), riff(follow))).toBe(words);

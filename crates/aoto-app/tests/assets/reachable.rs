@@ -1,13 +1,14 @@
 //! 何をどの順にしても、使われている音声が失われないこと (性質テスト)。
 //!
 //! 見るのは、ディスクのプロジェクトファイル・生きているセッション・復旧用の記録のどれかから指されている中身すべて
-//! (履歴・やり直しの中のものも)。それが、その文書のフォルダにあるか、そこの隔離にあるかを、1 歩ごとに中身まで読んで確かめる。
+//! (履歴・やり直しの中のものも)。仕事は、始めてすぐ終わらせるほか、準備の前・あとで止めておき、そのあいだにほかの手を挟む。それが、その文書のフォルダにあるか、そこの隔離にあるかを、1 歩ごとに中身まで読んで確かめる。
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
+use std::sync::mpsc::{channel, Receiver};
 
-use aoto_app::App;
+use aoto_app::{App, Finished, Work};
 use aoto_core::{asset_file_name, Command, Session};
 use aoto_file::{Identify, Identity};
 use aoto_ipc::Request;
@@ -44,6 +45,12 @@ enum Step {
     Collect(usize),
     /// 日がたつ (1 つのセッションのときだけ)。
     Days(usize),
+    /// 次に始まる仕事は、すぐには進めない。
+    Later,
+    /// 止めてある仕事の、準備を進める / 確定する / やめる。
+    Prepare,
+    Commit,
+    Cancel,
 }
 
 fn step() -> impl Strategy<Value = Step> {
@@ -67,6 +74,10 @@ fn step() -> impl Strategy<Value = Step> {
         1 => Just(Step::Restore),
         1 => (0..SONGS.len()).prop_map(Step::Collect),
         1 => prop_oneof![Just(29_usize), Just(31)].prop_map(Step::Days),
+        5 => Just(Step::Later),
+        4 => Just(Step::Prepare),
+        4 => Just(Step::Commit),
+        1 => Just(Step::Cancel),
     ]
 }
 
@@ -75,6 +86,11 @@ struct Seat {
     app: Option<App>,
     recovery: PathBuf,
     files: Dying,
+    works: Receiver<Work>,
+    later: bool,
+    /// 止めてある仕事: 準備の前か、あと。
+    waiting: Option<Work>,
+    ready: Option<Finished>,
 }
 
 impl Seat {
@@ -83,6 +99,10 @@ impl Seat {
             app: None,
             recovery,
             files: Dying::healthy(),
+            works: channel().1,
+            later: false,
+            waiting: None,
+            ready: None,
         };
         seat.start();
         seat
@@ -91,13 +111,27 @@ impl Seat {
     fn start(&mut self) {
         // 前の起動が、フォルダの排他を手放してから。
         self.app = None;
+        self.waiting = None;
+        self.ready = None;
+        let (works, received) = channel();
+        self.works = received;
         let files = self.files.clone();
-        self.app = Some(App::with_recovery_on(
-            Session::default(),
-            &self.recovery,
-            files,
-            |_| {},
-        ));
+        let app = App::with_recovery_on(Session::default(), &self.recovery, files, |_| {});
+        self.app = Some(app.with_worker(Queue(works)));
+    }
+
+    /// 止めてある仕事を、`Prepare` なら準備まで、`Commit` なら終わりまで進める。
+    fn go_on(&mut self, step: &Step) -> bool {
+        if let Some(work) = self.waiting.take() {
+            self.ready = Some(work.run());
+        }
+        if matches!(step, Step::Prepare) {
+            return self.ready.is_some();
+        }
+        let app = self.app.as_mut().expect("running");
+        self.ready
+            .take()
+            .is_some_and(|finished| app.execute(finished).is_ok())
     }
 
     /// 通っても断られてもよい。通ったかを返す。
@@ -155,6 +189,12 @@ impl Seat {
                 self.files.days.fetch_add(*days, Ordering::SeqCst);
                 return true;
             }
+            Step::Later => {
+                self.later = true;
+                return true;
+            }
+            Step::Prepare | Step::Commit => return self.go_on(step),
+            Step::Cancel => Request::JobCancel { job: None },
             Step::Crash => {
                 self.start();
                 return true;
@@ -170,7 +210,16 @@ impl Seat {
                 return quit;
             }
         };
-        app.execute(&request).is_ok()
+        let Ok(view) = app.execute(&request) else {
+            return false;
+        };
+        if view.started.is_some() {
+            self.waiting = Some(self.works.try_recv().expect("the work"));
+            if !std::mem::take(&mut self.later) {
+                return self.go_on(&Step::Commit);
+            }
+        }
+        true
     }
 }
 

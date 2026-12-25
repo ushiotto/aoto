@@ -2,7 +2,17 @@ import { invoke } from "@tauri-apps/api/core";
 import { emit, listen } from "@tauri-apps/api/event";
 import { ask, open, save } from "@tauri-apps/plugin-dialog";
 import { asRefusal, type Outcome } from "./logic/refusal";
-import type { AudioStatus, ExternalChange, Meters, PlayheadChange, ProtectionChange, Request, View } from "./types";
+import type {
+  AudioStatus,
+  ExternalChange,
+  JobChange,
+  JobEnd,
+  Meters,
+  PlayheadChange,
+  ProtectionChange,
+  Request,
+  View,
+} from "./types";
 
 /**
  * CLI など、画面の外から来た変更を受け取る。購読が成り立ってから、購読解除の関数を返す:
@@ -37,6 +47,24 @@ export const onProtectionChanged = (handler: (change: ProtectionChange) => void)
  */
 export const onAudioChanged = (handler: (status: AudioStatus) => void): Promise<() => void> =>
   listen<AudioStatus>("audio_changed", (e) => {
+    handler(e.payload);
+  });
+
+/**
+ * 進んでいる仕事 (音声ファイルの取り込みなど) が始まった・進んだ・無くなった。誰が始めたものでも届く。
+ * 購読が成り立ってから、購読解除の関数を返す。
+ */
+export const onJobChanged = (handler: (change: JobChange) => void): Promise<() => void> =>
+  listen<JobChange>("job_changed", (e) => {
+    handler(e.payload);
+  });
+
+/**
+ * 画面が始めた仕事が終わった (結果つき)。CLI が始めたものは、{@link onExternalChange} で届く。
+ * 購読が成り立ってから、購読解除の関数を返す。
+ */
+export const onJobEnded = (handler: (end: JobEnd) => void): Promise<() => void> =>
+  listen<JobEnd>("job_ended", (e) => {
     handler(e.payload);
   });
 

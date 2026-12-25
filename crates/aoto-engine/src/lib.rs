@@ -82,6 +82,16 @@ struct Slots {
 /// 起動の世代ではない数: フォローアクションで移ったばかりの置き場の印 ([`Slots::sounded`])。
 const MOVED: u64 = u64::MAX;
 
+/// 動いている曲の、いまのところ ([`Slots::adopt`])。
+#[derive(Clone, Copy)]
+struct Clock<'a> {
+    timeline: &'a Timeline,
+    /// 次に書くフレーム。
+    frame: SampleFrame,
+    /// ループを折り返したフレームで、そのフレームの頭の拍より前に受け持つ長さ (ふだんは 0)。
+    lead: Beats,
+}
+
 /// どの置き場を、計画といまの位置に合わせるか ([`Slots::adopt`])。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Whose {
@@ -221,12 +231,13 @@ impl Slots {
         &mut self,
         plan: &RenderPlan,
         whose: Whose,
-        clock: Option<(&Timeline, SampleFrame)>,
+        clock: Option<Clock<'_>>,
         tuning: &Tuning,
         chains: &mut [Chain],
         index_reads: &mut u64,
     ) {
-        let song = clock.map_or(Beats::ZERO, |(timeline, frame)| timeline.beats_at(frame));
+        let song = clock.map_or(Beats::ZERO, |at| at.timeline.beats_at(at.frame));
+        let lead = clock.map_or(Beats::ZERO, |at| at.lead);
         let tracks = plan.tracks().iter().zip(chains);
         for ((track, chain), index) in tracks.zip(self.route.iter().copied()) {
             let (Some(lane), Some(strip), Some(pool), Some(sounded)) = (
@@ -240,8 +251,9 @@ impl Slots {
             if whose == Whose::Changed && *sounded == lane.active.map_or(0, |own| own.launch) {
                 continue;
             }
-            if let Some((timeline, frame)) = clock {
-                lane.rewind(track, song, timeline.beats_at(frame.saturating_add(1)));
+            if let Some(at) = clock {
+                let next = at.timeline.beats_at(at.frame.saturating_add(1));
+                lane.rewind(track, song, next);
             }
             let sounding = lane.sounding(track);
             let launch = lane.active.map_or(0, |active| active.launch);
@@ -252,7 +264,9 @@ impl Slots {
             *sounded = launch;
             // ここから先の位置は、クリップの頭から数える。
             let origin = sounding.map_or(ClipOrigin::SONG_START, |(_, origin)| origin);
-            let position = origin.elapsed(song).ticks();
+            // ループを折り返したフレームは、折り返す前の拍から始まっている。続けて書く範囲 (`ClipPlan::schedule_from`) と同じところから
+            // 数えないと、そのあいだに始まるノートが、途中から鳴るものと、これから始まるものの、2 つになる。
+            let position = origin.elapsed(song).ticks().saturating_sub(lead.ticks());
             let clip = clock.and(sounding).map(|(clip, _)| clip);
             let entered = pool.reconcile(clip, position, tuning);
             // 鳴り終わって、遅らせている音だけが残っているトラックは、ストリップの値だけを合わせる。
@@ -264,7 +278,13 @@ impl Slots {
             if chain.is_active() {
                 strip.settle(&track.strip, plan.sample_rate());
             }
-            let (Some(clip), Some((timeline, frame))) = (clip, clock) else {
+            let (
+                Some(clip),
+                Some(Clock {
+                    timeline, frame, ..
+                }),
+            ) = (clip, clock)
+            else {
                 continue;
             };
             if entered && clip.fits(timeline.whole_ticks_per_frame()) {
@@ -691,7 +711,7 @@ impl Engine {
                 Turn::Retriggered => Whose::Retriggered,
                 Turn::Kept => Whose::All,
             };
-            self.enter(plan, whose, silent);
+            self.enter(plan, whose, Beats::ZERO, silent);
         }
 
         let mut rest = out;
@@ -727,12 +747,12 @@ impl Engine {
                     }
                 }
                 let silent = self.is_silent();
-                self.enter(plan, Whose::Retriggered, silent);
+                self.enter(plan, Whose::Retriggered, lead, silent);
             }
             if self.launch_due(plan, wrapped) {
                 self.work.jumps += 1;
                 let silent = self.is_silent();
-                self.enter(plan, Whose::Changed, silent);
+                self.enter(plan, Whose::Changed, lead, silent);
             }
             let left = u64::try_from(rest.len() / 2).unwrap_or(u64::MAX);
             let run = self.transport.run(plan.transport(), self.frame, left);
@@ -770,7 +790,7 @@ impl Engine {
     ///
     /// 値の目標が同じなら、向かう途中のもの (ストリップ、マスター) は、そのまま続く: 頭出しをしても、傾斜は
     /// やり直しにも飛ばしにもならない。`silent` は、合わせる前に、鳴っているものがなかったか ([`Self::is_silent`])。
-    fn enter(&mut self, plan: &RenderPlan, whose: Whose, silent: bool) {
+    fn enter(&mut self, plan: &RenderPlan, whose: Whose, lead: Beats, silent: bool) {
         if whose == Whose::Retriggered {
             for pool in &mut self.slots.pools {
                 pool.release_all(&self.tuning);
@@ -779,7 +799,11 @@ impl Engine {
         self.slots.adopt(
             plan,
             whose,
-            self.transport.timeline().map(|clock| (clock, self.frame)),
+            self.transport.timeline().map(|timeline| Clock {
+                timeline,
+                frame: self.frame,
+                lead,
+            }),
             &self.tuning,
             &mut self.chains,
             &mut self.work.index_reads,

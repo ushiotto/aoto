@@ -182,6 +182,26 @@
   },
   {
     "request": {
+      "op": "job_status",
+      "job": "9f3c2a1b00e4d571.2"
+    },
+    "line": "aoto --live job-status 9f3c2a1b00e4d571.2"
+  },
+  {
+    "request": {
+      "op": "job_cancel"
+    },
+    "line": "aoto --live job-cancel"
+  },
+  {
+    "request": {
+      "op": "job_cancel",
+      "job": "9f3c2a1b00e4d571.2"
+    },
+    "line": "aoto --live job-cancel 9f3c2a1b00e4d571.2"
+  },
+  {
+    "request": {
       "op": "asset_purge",
       "expected_document": "9f3c2a1b00e4d571.2",
       "expected_revision": 12

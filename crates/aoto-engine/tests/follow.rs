@@ -664,6 +664,95 @@ fn a_seed_names_one_performance_live_and_rendered() {
     assert_ne!(scenes(1), scenes(2));
 }
 
+/// くじは、起動の世代ごとに引き直す: 同じクリップを起動し直すと、`follow::draw` の、その世代の並びになる。
+#[test]
+fn a_new_launch_draws_a_new_order() {
+    let actions = SCENES.map(|scene| after(scene, 1, Deed::Any));
+    let mut s = with(&grid(1), &actions[..3]);
+    let mut orders = Vec::new();
+    for launched in 1..=4u64 {
+        run(&mut s, &[launch(1, 1)]);
+        let track = s.project().tracks[0].id;
+        assert_eq!(s.runtime().launches(), launched);
+        let own = |scene: usize| s.project().tracks[0].clips[scene].as_ref().map(|c| c.id);
+        let mut expected = Vec::new();
+        for step in 0..3 {
+            let draw = aoto_core::follow::draw(0, track, launched, step);
+            let to = aoto_core::follow::follow(FollowDeed::Any, 0, &(0..3), draw, |_| None);
+            let aoto_core::follow::Followed::Start(place) = to else {
+                panic!("{to:?}")
+            };
+            expected.push(own(place));
+        }
+        let (plan, mut engine) = (plan(&s), Engine::new(SR));
+        let mut heard = Vec::new();
+        while heard.len() < 3 {
+            bits(&mut engine, &plan, 8);
+            let now = active(&engine, &s, 1).expect("active");
+            if now.step > heard.len() as u64 {
+                heard.push(now.moved);
+            }
+        }
+        assert_eq!(heard, expected, "世代 {launched}");
+        orders.push(heard);
+    }
+    assert!(orders.iter().any(|order| *order != orders[0]));
+}
+
+/// 消えて戻ったことをエンジンがもう知っていれば、そのあとでそこへ移った演奏は、同じ計画をもう 1 度受け取っても続く。
+#[test]
+fn a_clip_that_came_back_before_the_move_is_not_stopped_by_an_equal_plan() {
+    let base = with(&grid(1), &[after(1, 1, Deed::Next), launch(1, 1)]);
+    let back = with(&base, &[clear(2), Command::Undo]);
+    let script = [(0, &base), (100, &back), (BEAT + 100, &back)];
+    let (_, engine) = play(&script, BEAT + 200, 512);
+    assert_eq!(scene_of(&engine, &back, 1), 2);
+}
+
+/// 移るフレームとループを折り返すフレームが重なっても、移った先の頭の音を鳴らすのは 1 度だけ: 発音と消音の数も、ループなしと同じ。
+#[test]
+fn a_move_on_the_frame_of_a_wrap_starts_its_first_notes_once() {
+    for (tempo, chord) in [
+        (240.0, 13u8),
+        (240.0, 1),
+        (137.0, 1),
+        (137.0, 13),
+        (97.3, 5),
+    ] {
+        let mut s = with(&grid(1), &[Command::TempoSet { bpm: tempo }]);
+        for pitch in 0..chord {
+            run(
+                &mut s,
+                &[Command::NoteAdd {
+                    track: 1.into(),
+                    scene: 2.into(),
+                    pitch: 60 + pitch,
+                    start: 0.0,
+                    length: 0.3,
+                    velocity: 90,
+                }],
+            );
+        }
+        let s = with(&s, &[after(1, 1, Deed::Next), launch(1, 1)]);
+        let (expected, straight) = play(&[(0, &s)], 60_000, 512);
+        for end in [0.99999, 0.999_999, 1.0, 1.000_001, 1.00001, 1.0001] {
+            let around = with(
+                &s,
+                &[
+                    Command::LoopSet {
+                        start: SongPosition::Beats(0.0),
+                        end: SongPosition::Beats(end),
+                    },
+                    Command::LoopSetEnabled { enabled: true },
+                ],
+            );
+            let (heard, engine) = play(&[(0, &around)], 60_000, 512);
+            assert!(heard == expected, "{tempo} BPM、{end} 拍");
+            assert_eq!(engine.census(), straight.census(), "{tempo} BPM、{end} 拍");
+        }
+    }
+}
+
 /// 種だけが違う計画は、同じ計画ではない (取り替えを省くと、くじが変わらない)。
 #[test]
 fn plans_with_different_seeds_are_different() {
@@ -911,7 +1000,12 @@ proptest! {
     #[test]
     fn a_transport_loop_never_changes_the_performance(
         actions in prop::collection::vec(action(2), 4..12),
-        range in prop_oneof![Just((0.0, 1.0)), (0.0..1.0f64, 0.25..2.0f64).prop_map(|(a, b)| (a, a + b))],
+        range in prop_oneof![
+            Just((0.0, 1.0)),
+            (0.0..1.0f64, 0.25..2.0f64).prop_map(|(a, b)| (a, a + b)),
+            // 移る拍のすぐ前後で折り返す。
+            (1u8..8, -1e-4..1e-4f64).prop_map(|(quarters, off)| (0.0, f64::from(quarters) * 0.25 + 1e-4 + off)),
+        ],
         tempo in prop::sample::select(&[240.0, 137.0, 97.3, 999.0][..]),
         cut in prop::sample::select(&[61usize, 512, 60_000][..]),
     ) {

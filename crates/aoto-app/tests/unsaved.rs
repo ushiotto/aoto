@@ -1227,9 +1227,9 @@ fn a_journal_damaged_in_the_middle_is_refused_and_kept_and_a_torn_last_line_is_r
 // (次の保存が、自分の書き込みと競合しない)。
 #[test]
 fn a_save_that_replaced_the_file_but_could_not_flush_the_folder_says_so_and_the_next_save_passes() {
-    // 保存の操作: 作る (0)、書く (1)、書き出す (2)、置き換える (3)、フォルダを書き出す (4)。
-    const SYNC_DIR: usize = 4;
-    for save_as in [false, true] {
+    // 最後の操作 (フォルダを書き出す) の番号。何もない場所には、作る・書き留めを作る・書き留める・書く・書き出す・置く、の次。
+    // もとのファイルがあれば、書き足す・入れ替える・もとの版を消す、の次。
+    for (save_as, sync_dir) in [(false, 8), (true, 6)] {
         let workspace = Workspace::new("not-durable");
         let song = workspace.song();
         let target = if save_as {
@@ -1247,7 +1247,7 @@ fn a_save_that_replaced_the_file_but_could_not_flush_the_folder_says_so_and_the_
         run(&mut app, &open(&song));
         let before = run(&mut app, &tempo(140.0));
 
-        files.arm(SYNC_DIR, false);
+        files.arm(sync_dir, false);
         let error = app
             .execute(&save(Some(&target), None))
             .expect_err("not durable");
@@ -1556,4 +1556,101 @@ fn the_edits_of_previous_work_are_counted_newest_first_up_to_a_total() {
         .iter()
         .skip(usize::try_from(known).expect("fits"))
         .all(|entry| edits_of(entry) == unknown));
+}
+
+/// 曲を入れ替える直前に、ほかの誰かが別の版を書く。戻すときは、`stuck` なら戻せず、違えば、また別の版が置かれる。
+#[derive(Clone)]
+struct Contested {
+    song: PathBuf,
+    versions: [Vec<u8>; 2],
+    swaps: Arc<AtomicUsize>,
+    stuck: bool,
+}
+
+impl Files for Contested {
+    fn create(&self, dir: &Dir, name: &OsStr, mode: u32) -> std::io::Result<File> {
+        Disk.create(dir, name, mode)
+    }
+
+    fn write(&self, file: &mut File, bytes: &[u8]) -> std::io::Result<()> {
+        Disk.write(file, bytes)
+    }
+
+    fn sync(&self, file: &File) -> std::io::Result<()> {
+        Disk.sync(file)
+    }
+
+    fn rename(&self, dir: &Dir, from: &OsStr, to: &OsStr, replace: Replace) -> std::io::Result<()> {
+        if replace == Replace::Swap {
+            let swap = self.swaps.fetch_add(1, Ordering::Relaxed);
+            if swap == 1 && self.stuck {
+                return Err(std::io::ErrorKind::PermissionDenied.into());
+            }
+            if let Some(version) = self.versions.get(swap) {
+                let draft = self.song.with_extension("theirs");
+                std::fs::write(&draft, version).expect("write");
+                std::fs::rename(&draft, &self.song).expect("replace");
+            }
+        }
+        Disk.rename(dir, from, to, replace)
+    }
+
+    fn sync_dir(&self, dir: &Dir) -> std::io::Result<()> {
+        Disk.sync_dir(dir)
+    }
+
+    fn relocate(&self, from: &Dir, name: &OsStr, to: &Dir, new: &OsStr) -> std::io::Result<()> {
+        Disk.relocate(from, name, to, new)
+    }
+
+    fn unlink(&self, dir: &Dir, name: &OsStr, permit: Permit) -> std::io::Result<()> {
+        Disk.unlink(dir, name, permit)
+    }
+}
+
+// 保存しているあいだに、排他を守らない誰かが書いた。もとの名前に残ったのが誰の版かで、答えの種類が違う: 相手の版なら
+// 「競合」(何も保存していない)、自分の版なら「実行されたが、もう 1 度実行しない」。よけた版の場所は、どちらも言う。
+#[test]
+fn a_save_that_met_another_writer_says_which_version_is_in_place_and_where_the_other_is() {
+    for stuck in [false, true] {
+        let workspace = Workspace::new("contested");
+        let song = workspace.song();
+        let versions = [b"their first".to_vec(), b"their second".to_vec()];
+        let files = Contested {
+            song: song.clone(),
+            versions: versions.clone(),
+            swaps: Arc::default(),
+            stuck,
+        };
+        let mut app = App::with_recovery_on(Session::demo(), &workspace.recovery(), files, |_| {});
+        run(&mut app, &open(&song));
+        run(&mut app, &tempo(140.0));
+        let error = app.execute(&save(None, None)).expect_err("contested");
+        assert_eq!(
+            (error.is_conflict(), error.is_not_durable()),
+            (!stuck, stuck),
+            "{error}"
+        );
+        let kept = song.with_file_name("song.other-1.aoto");
+        assert!(error.to_string().contains("song.other-1.aoto"), "{error}");
+        let there = std::fs::read(&song).expect("song");
+        let aside = std::fs::read(&kept).expect("kept");
+        assert!(app.view().dirty);
+        if stuck {
+            assert_eq!(aside, versions[0]);
+            assert_eq!(aoto_file::load(&song).expect("load").project().tempo, 140.0);
+            // 覚えている中身は、いまディスクにあるもの。次の保存は、自分の書き込みと競合しない。
+            assert!(!run(&mut app, &save(None, None)).dirty);
+        } else {
+            assert_eq!((there, aside), (versions[0].clone(), versions[1].clone()));
+            let Response::Error(Failure::Conflict { found, .. }) = aoto_app::response(&Err(error))
+            else {
+                panic!("a conflict");
+            };
+            assert_eq!(
+                found.map(|found| found.bytes),
+                Some(versions[0].len() as u64)
+            );
+        }
+    }
 }

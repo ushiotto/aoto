@@ -22,7 +22,7 @@
 //!
 //! - **移りうる起動か** ([`LaunchRequest::follows`])。1 度でも、そのトラックにフォローアクションがあれば真のまま。計画は、真のトラックの
 //!   クリップをすべて持つ: 設定を消した計画が、もう移っていたクリップを知らずに消音することはない。
-//! - **消えたクリップ** ([`RemovedClip`])。消して戻すあいだに 1 つも計画が届かなくても、そのとき鳴っていたなら止まる。
+//! - **消えて戻ったクリップ** ([`Runtime::returned_at`])。消して戻すあいだに 1 つも計画が届かなくても、そのとき鳴っていたなら止まる。
 //!
 //! 変える手段は、プロジェクトと同じく [`crate::Session::dispatch`] だけ
 //! ([`crate::CommandClass::Runtime`] のコマンド)。外からは読めるだけ。
@@ -34,9 +34,10 @@
 //!
 //! ```compile_fail,E0624
 //! let project = aoto_core::Project::demo();
-//! let runtime = aoto_core::Runtime::default();
-//! runtime.clone().reconcile(&runtime.before(&project), &project);
+//! aoto_core::Runtime::default().reconcile(&project, &project);
 //! ```
+
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 
@@ -101,15 +102,6 @@ pub struct LaunchRequest {
     pub follows: bool,
     /// フォローアクションが移した先のクリップ (最後に受け取った報告のもの)。まだ移っていなければ `null`。
     pub moved: Option<ClipId>,
-}
-
-/// プロジェクトから消えたクリップ。移りうる起動 ([`LaunchRequest::follows`]) があるトラックのものだけを、エンジンが受け取るまで持つ。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct RemovedClip {
-    pub track: TrackId,
-    pub clip: ClipId,
-    /// 消えたときの世代。起動の依頼と同じ並びの数で、当てた世代より大きければ、エンジンはまだ知らない。
-    pub launch: u64,
 }
 
 /// フォローアクションの種の、はじめの値。
@@ -181,12 +173,22 @@ pub enum Launch {
     Clip { track: TrackRef, scene: ClipRef },
 }
 
-/// プロジェクトを変える前にあったもの ([`Runtime::before`])。
+/// プロジェクトを変える前にあったもの ([`Before::of`])。
 pub(crate) struct Before {
     /// すべてのトラック。
     tracks: Vec<TrackId>,
-    /// フォローアクションで鳴っているかもしれないクリップ: 移りうる起動があるトラックの、すべてのクリップ。
-    clips: Vec<(TrackId, ClipId)>,
+    /// すべてのクリップ。
+    clips: BTreeSet<(TrackId, ClipId)>,
+}
+
+impl Before {
+    /// プロジェクトを変える前に控えて、[`Runtime::reconcile`] に渡すもの。
+    pub(crate) fn of(project: &Project) -> Self {
+        Self {
+            tracks: project.tracks.iter().map(|track| track.id).collect(),
+            clips: clips_of(project).collect(),
+        }
+    }
 }
 
 /// 再生の状態。[`crate::Session`] がプロジェクトの隣に 1 つ持つ。
@@ -219,9 +221,11 @@ pub struct Runtime {
     launches: u64,
     /// フォローアクションの選び方の種 ([`crate::follow::draw`])。
     follow_seed: u32,
-    /// エンジンがまだ知らない、消えたクリップ。画面にも CLI にも見せない。
+    /// 1 度消えて、いまは戻っているクリップと、戻ったときの世代 (起動の依頼と同じ並びの数)。移りうる起動
+    /// ([`LaunchRequest::follows`]) があるトラックの、いまあるクリップだけを、エンジンがその世代に届くまで持つ:
+    /// 何度消しても、いまのクリップの数より多くならない。画面にも CLI にも見せない。
     #[serde(skip)]
-    removed: Vec<RemovedClip>,
+    returned: BTreeMap<ClipId, u64>,
 }
 
 impl Runtime {
@@ -257,9 +261,11 @@ impl Runtime {
         self.follow_seed
     }
 
-    /// `track` から消えたクリップのうち、エンジンがまだ知らないもの。
-    pub fn removed_from(&self, track: TrackId) -> impl Iterator<Item = &RemovedClip> {
-        self.removed.iter().filter(move |gone| gone.track == track)
+    /// `clip` が 1 度消えて戻ったときの世代 (戻っていないか、エンジンがもう知っていれば 0)。当てた世代がこれより小さい
+    /// エンジンで `clip` が鳴っているなら、それは消える前に移った先で、もう鳴ってはいけない。
+    #[must_use]
+    pub fn returned_at(&self, clip: ClipId) -> u64 {
+        self.returned.get(&clip).copied().unwrap_or(0)
     }
 
     /// 種を `seed` にしたもの (書き出しが使う。セッションの種を変えるのは [`crate::Command::FollowSetSeed`])。
@@ -421,18 +427,6 @@ impl Runtime {
         }
     }
 
-    /// プロジェクトを変える前に控えて、[`reconcile`](Self::reconcile) に渡すもの。
-    pub(crate) fn before(&self, project: &Project) -> Before {
-        let follows = |track: &&Track| self.requests_of(track.id).iter().any(|e| e.follows);
-        let tracks = project.tracks.iter().filter(follows);
-        Before {
-            tracks: project.tracks.iter().map(|track| track.id).collect(),
-            clips: tracks
-                .flat_map(|track| track.clips.iter().flatten().map(|clip| (track.id, clip.id)))
-                .collect(),
-        }
-    }
-
     /// `clip` を頭から鳴らす。曲が止まっていれば、動かす。
     fn start(&mut self, project: &Project, track: &Track, clip: &Clip) -> Result<(), CommandError> {
         let quantize = clip.launch.quantize.unwrap_or(project.launch.quantize);
@@ -509,13 +503,13 @@ impl Runtime {
         self.requests.insert(end, request);
     }
 
-    /// プロジェクトが変わったあとに呼ぶ。`before` は、変わる前にあったもの ([`before`](Self::before))。もうないクリップを鳴らす
+    /// プロジェクトが変わったあとに呼ぶ。`before` は、変わる前にあったもの ([`Before::of`])。もうないクリップを鳴らす
     /// 依頼を取り消し、消えたトラックの依頼を [`LaunchAction::Cut`] 1 つに替える。起動の依頼を足すことはないので、
     /// これで鳴り出すものはない。
     ///
     /// トラックが消えたことは、1 度も起動していなくても記録する: リターンとグループは起動しないが、音 (余韻、遅れの線、メーター)
     /// は持つ。前に消したときの記録が残っていても、新しい世代で書き直す: そのあいだに戻って、また鳴っていたかもしれない。
-    /// なくなったクリップは、フォローアクションで移った先かもしれないので、これも記録してエンジンに伝える。
+    /// 戻ってきたクリップは、消える前に、フォローアクションで移った先かもしれないので、これも記録してエンジンに伝える。
     pub(crate) fn reconcile(&mut self, before: &Before, project: &Project) {
         let track_of = |id| project.tracks.iter().find(|track| track.id == id);
         let gone = before.tracks.iter().filter(|id| track_of(**id).is_none());
@@ -549,37 +543,59 @@ impl Runtime {
                 entry.moved = None;
             }
         }
-        // トラックごと消えたなら、依頼が `Cut` に替わっている。
-        let mut gone = before
-            .clips
-            .iter()
-            .filter(|(track, clip)| track_of(*track).is_some_and(|found| !has(found, *clip)));
-        if let Some(first) = gone.next() {
+        // いまないクリップは、計画にもないので、覚えなくてよい。戻ってきたものだけに、その世代を付ける。
+        let now: BTreeSet<(TrackId, ClipId)> = clips_of(project).collect();
+        let kept: BTreeSet<ClipId> = now.iter().map(|(_, clip)| *clip).collect();
+        self.returned.retain(|clip, _| kept.contains(clip));
+        let could_move = |track| self.requests_of(track).iter().any(|entry| entry.follows);
+        let new = now.difference(&before.clips);
+        let new: Vec<ClipId> = new
+            .filter(|(track, _)| could_move(*track))
+            .map(|(_, clip)| *clip)
+            .collect();
+        if !new.is_empty() {
             self.launches = self.launches.saturating_add(1);
-            for (track, clip) in std::iter::once(first).chain(gone) {
-                self.removed.retain(|old| old.clip != *clip);
-                self.removed.push(RemovedClip {
-                    track: *track,
-                    clip: *clip,
-                    launch: self.launches,
-                });
-            }
+            let launch = self.launches;
+            self.returned
+                .extend(new.into_iter().map(|clip| (clip, launch)));
         }
         self.mark_followers(project);
     }
 
-    /// エンジンの報告にしたがって、用の済んだ依頼を消す。当て終わっていて、鳴っても待ってもいないものだけを消すので、
-    /// 何を鳴らすかは変わらない (だから revision も変わらない)。
+    /// 報告 `report` のところまで進んだ、再生の状態。再生の状態を報告に合わせるのは、ここだけ: コマンドの前にセッションを
+    /// 進めるのも ([`crate::Session::settle_launches`])、読むだけの答えを作るのも ([`crate::Session::runtime_as_of`])、これを使う。
+    ///
+    /// 用の済んだ依頼を消す。当て終わっていて、鳴っても待ってもいないものだけを消すので、何を鳴らすかは変わらない
+    /// (だから revision も変わらない)。
     ///
     /// フォローアクションで進んだぶんは、ここで依頼に書き写す: 移った先 ([`LaunchRequest::moved`]) と、止まったこと
-    /// (起動の依頼を、停止に替える)。
+    /// (起動の依頼は停止に替え、依頼のクリップが消えていれば、移った先を忘れる)。報告より新しい編集で消えたクリップは、
+    /// 戻っていても、書き写さない ([`Self::sounds_at`])。同じ報告を何度受け取っても、1 度と同じ。
     ///
     /// いまあるトラックの最後の依頼は、用が済んでも残す: 1 度でも鳴らしたトラックだと分かるように
     /// (余韻が鳴っているうちにトラックが消えたら、[`LaunchAction::Cut`] に替える)。
     ///
     /// `idle` は、受け取るエンジンがいまは無い (音声の流れが開いていない) とき。途中の依頼を受け取るものがないので、
     /// 置き換えられた依頼も消せる。
-    pub(crate) fn settle(&mut self, project: &Project, report: &LaunchReport, idle: bool) {
+    pub(crate) fn settled(&self, project: &Project, report: &LaunchReport, idle: bool) -> Self {
+        let mut next = self.clone();
+        next.settle(project, report, idle);
+        next
+    }
+
+    /// 報告 `report` で `track` が移った先の `clip` は、エンジンがいまの計画を受け取っても、鳴り続けるか:
+    /// いまもあって、報告のあとで消えて戻ったものではない。
+    fn sounds_at(
+        &self,
+        project: &Project,
+        report: &LaunchReport,
+        track: TrackId,
+        clip: ClipId,
+    ) -> bool {
+        has_clip(project, track, clip) && self.returned_at(clip) <= report.applied
+    }
+
+    fn settle(&mut self, project: &Project, report: &LaunchReport, idle: bool) {
         let here = |id| project.tracks.iter().any(|track| track.id == id);
         let last: Vec<(TrackId, u64)> = self
             .requests
@@ -597,31 +613,35 @@ impl Runtime {
                     .contains(&Some(entry.launch))
             })
         };
-        for entry in &mut self.requests {
+        let moved = |entry: &LaunchRequest| {
             let mut lanes = report.lanes.iter().filter(|lane| lane.track == entry.track);
-            let active = lanes.find_map(|lane| lane.active);
-            if let Some(active) = active.filter(|active| active.launch == entry.launch) {
-                let there = |clip: &ClipId| has_clip(project, entry.track, *clip);
-                entry.moved = active.moved.filter(there).or(entry.moved);
+            let active = lanes.find_map(|lane| lane.active)?;
+            let clip = active.moved.filter(|_| active.launch == entry.launch)?;
+            Some((clip, self.sounds_at(project, report, entry.track, clip)))
+        };
+        let moved: Vec<Option<(ClipId, bool)>> = self.requests.iter().map(moved).collect();
+        for (entry, moved) in self.requests.iter_mut().zip(moved) {
+            match moved {
+                Some((clip, true)) => entry.moved = Some(clip),
+                // 移った先が、報告のあとで消えている: エンジンが受け取れば止まる ([`reconcile`](Self::reconcile) と同じ)。
+                Some((_, false)) => {
+                    entry.moved = None;
+                    if matches!(entry.action, LaunchAction::Start { .. }) {
+                        entry.action = LaunchAction::Cancelled;
+                    }
+                }
+                None => {}
             }
-        }
-        for entry in &mut self.requests {
             // 当てた起動が、置き換えられてもいないのに鳴っていない: フォローアクションが止めた。
-            let started = matches!(entry.action, LaunchAction::Start { .. });
-            if started && entry.launch <= report.applied && is_last(entry) && !held(entry) {
-                entry.action = LaunchAction::Stop;
-                entry.quantize = LaunchQuantize::None;
+            if entry.launch <= report.applied && is_last(entry) && !held(entry) {
                 entry.moved = None;
+                if matches!(entry.action, LaunchAction::Start { .. }) {
+                    entry.action = LaunchAction::Stop;
+                    entry.quantize = LaunchQuantize::None;
+                }
             }
         }
-        // 流れがなければ、消えたクリップで意味があるのは、開き直したときに鳴っているはずのものだけ。
-        self.removed.retain(|gone| {
-            let sounds = |lane: &LaneReport| {
-                let moved = lane.active.and_then(|active| active.moved);
-                lane.track == gone.track && moved == Some(gone.clip)
-            };
-            gone.launch > report.applied && (!idle || report.lanes.iter().any(sounds))
-        });
+        self.returned.retain(|_, launch| *launch > report.applied);
         self.requests.retain(|entry| {
             if entry.launch <= report.applied {
                 return held(entry) || is_last(entry) && here(entry.track);
@@ -650,11 +670,9 @@ impl Runtime {
             // 移った先が鳴っているなら、依頼のクリップが消えていても続く。移った先が消えたなら、エンジンが受け取れば止まる。
             let sounding = |active: ActiveReport| match active.moved {
                 None => clip_of(find(active.launch)?),
-                Some(clip) => {
-                    let mut gone = self.removed_from(track.id);
-                    let gone = gone.any(|gone| gone.clip == clip && gone.launch > report.applied);
-                    (!gone).then_some(clip)
-                }
+                Some(clip) => self
+                    .sounds_at(project, report, track.id, clip)
+                    .then_some(clip),
             };
             let active = lane.and_then(|lane| lane.active);
             let mut active = active.and_then(|active| Some((sounding(active)?, active)));
@@ -713,6 +731,14 @@ impl Runtime {
         }
         slots
     }
+}
+
+/// `project` のすべてのクリップと、そのトラック。
+fn clips_of(project: &Project) -> impl Iterator<Item = (TrackId, ClipId)> + '_ {
+    project.tracks.iter().flat_map(|track| {
+        let clips = track.clips.iter().flatten();
+        clips.map(|clip| (track.id, clip.id))
+    })
 }
 
 /// `project` の `track` に、クリップ `clip` があるか。

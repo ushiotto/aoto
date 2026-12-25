@@ -32,6 +32,7 @@
 
 mod audio;
 mod identity;
+mod job;
 mod meters;
 mod playhead;
 mod recorded;
@@ -58,6 +59,7 @@ pub use audio::{
 pub use identity::{
     DocumentId, InstanceId, InvalidDocumentId, InvalidInstanceId, InvalidRequestId, RequestId,
 };
+pub use job::{InvalidJobId, Job, JobChange, JobEnd, JobId, JobKind, JobState};
 pub use meters::{Meter, Meters, TrackMeter};
 pub use playhead::{Heard, Playhead, PlayheadChange};
 pub use server::{serve, serve_with, Reply, Server};
@@ -212,6 +214,19 @@ pub enum Request {
         #[serde(flatten)]
         expected: Expected,
     },
+    /// 仕事 `job` ([`View::started`]) の結果を返す。何も変えない。進んでいるあいだは、進み具合 ([`View::job`])。
+    /// 終わっていれば、仕事を始めた依頼への答えと同じもの: 通ったなら、いまの状態に、その依頼の結果
+    /// ([`View::left_behind`]・[`View::asset_report`]・中身まで確かめた [`View::assets`]) が載る。
+    /// 通らなかったなら、その断りがそのまま返る (やめたなら [`Failure::Cancelled`])。
+    /// 覚えているのは最近のものだけで、知らない名前には [`Failure::NoSuchJob`] と答える。
+    JobStatus { job: JobId },
+    /// 進んでいる仕事をやめる。`job` があれば、その仕事のときだけ。この依頼が通ったあとは、その仕事がプロジェクトや
+    /// 保存先を変えることはない。書きかけは、そのあとすぐに片付く。やめる仕事がなければ、断る ([`Failure::NoSuchJob`])。
+    JobCancel {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(feature = "ts", ts(optional))]
+        job: Option<JobId>,
+    },
     /// 音声の状態を返す (いまのデバイス・レート・バッファ・チャンネル数・左右を出している組、動いているか、最近起きたこと)。何も変えない。
     AudioStatus,
     /// 出力デバイスの一覧と、それぞれで選べるレート・バッファを返す。何も変えない。
@@ -297,6 +312,9 @@ impl Expected {
 pub enum RequestClass {
     /// 読むだけ。何も変えない。
     Read,
+    /// 何も変えないが、音声ファイルの中身をすべて読む。長くかかるので、起動中のアプリでは仕事になる
+    /// (1 つしか動かないので、読むだけの依頼と違って `id` が要り、知らないうちに 2 度は始まらない)。
+    Check,
     /// プロジェクト (編集) か再生の状態を変える [`Command`]。
     Command(CommandClass),
     /// 文書そのものの操作 (新規・開く・保存、前の起動の作業を取り戻す・捨てる) と、アプリを終えること。
@@ -336,11 +354,11 @@ impl Request {
         match self {
             // 音声の状態と一覧も、読むだけ (起動中のアプリが要る)。
             Self::Show
-            | Self::AssetVerify
-            | Self::AssetUnused
+            | Self::JobStatus { .. }
             | Self::AudioStatus
             | Self::AudioDevices
             | Self::Meters => RequestClass::Read,
+            Self::AssetVerify | Self::AssetUnused => RequestClass::Check,
             Self::AudioSet { .. } | Self::AudioRestart { .. } => RequestClass::Settings,
             Self::Dispatch { command, .. } => RequestClass::Command(command.class()),
             // バッチに入るのは編集だけ (ほかのコマンドが入っていれば、実行のときに断られる)。
@@ -356,6 +374,7 @@ impl Request {
             | Self::RecoveryDiscard { .. }
             | Self::AssetPurge { .. }
             | Self::AssetRestore { .. }
+            | Self::JobCancel { .. }
             | Self::Quit { .. } => RequestClass::Document,
         }
     }
@@ -465,6 +484,8 @@ pub struct Answer {
     /// アプリが開いているファイル。まだ保存していなければ null。
     /// CLI は、書き出し先がこのファイルでないことを確かめるのに使う (`aoto --live render`)。
     pub path: Option<PathBuf>,
+    /// 保存していない変更があるか ([`View::dirty`])。
+    pub dirty: bool,
     /// どの文書か ([`View::document`])。
     pub document: DocumentId,
     /// アプリの状態の通し番号 ([`View::sequence`])。
@@ -486,6 +507,12 @@ pub struct Answer {
     /// (箱に入れてあるのは、ほかの応答を大きくしないため。JSON の形には関わらない。)
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub audio: Option<Box<AudioReport>>,
+    /// 進んでいる仕事 ([`View::job`])。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub job: Option<Box<Job>>,
+    /// この依頼が始めた仕事 ([`View::started`])。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub started: Option<JobId>,
     /// 音声ファイルのこと。(箱に入れてあるのは、`audio` と同じ理由。)
     #[serde(flatten)]
     pub files: Box<AssetAnswer>,
@@ -495,8 +522,8 @@ pub struct Answer {
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub struct AssetAnswer {
     /// 使っている音声ファイルの状態。`project` の `assets` と同じ順: `state` が `ok` / `missing` / `changed` / `unreadable`。
-    /// どこまで見て言っているかが `checked`: あるかと長さだけなら `length`、中身まで読んだなら `content` (`asset-verify`)。
-    /// なければ、項目ごと出ない。
+    /// いつも、いま見たもの: あるかと長さだけ (`checked` が `length`)。中身まで読んだ結果 (`asset-verify`) は
+    /// `asset_report` の `verified`。なければ、項目ごと出ない。
     #[serde(default, rename = "asset_files", skip_serializing_if = "Vec::is_empty")]
     pub assets: Vec<AssetState>,
     /// 足りないファイルがあるとき: 探したフォルダと、戻し方。
@@ -505,9 +532,31 @@ pub struct AssetAnswer {
     /// この依頼 (保存・取り戻す・集める) が、行き先に写せなかった音声ファイル。もとのフォルダに、そのまま残っている。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub left_behind: Option<LeftBehind>,
-    /// `asset-unused` / `asset-purge` / `asset-restore` の結果。ほかの依頼への答えにはない。
+    /// `asset-verify` / `asset-unused` / `asset-purge` / `asset-restore` の結果。ほかの依頼への答えにはない。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub asset_report: Option<Box<AssetReport>>,
+    /// 終わった仕事の結果なら、それがどの文書の、どの状態のものか ([`View::result_of`])。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub result_of: Option<Box<ResultOf>>,
+}
+
+impl Answer {
+    /// 終わった仕事の結果を、仕事にならない依頼への答えと同じ形にする。結果といまの文書が違うときだけ、
+    /// `result_of` を残す (残りの項目は、結果のころの文書のものではない)。
+    #[must_use]
+    pub fn of_finished_job(mut self) -> Self {
+        self.job = None;
+        let now = ResultOf {
+            document: self.document,
+            path: self
+                .path
+                .as_ref()
+                .map(|path| path.to_string_lossy().into_owned()),
+            revision: self.view.revision,
+        };
+        self.files.result_of.take_if(|of| **of == now);
+        self
+    }
 }
 
 impl From<&View> for AssetAnswer {
@@ -517,6 +566,7 @@ impl From<&View> for AssetAnswer {
             asset_help: view.asset_help.clone(),
             left_behind: view.left_behind.clone(),
             asset_report: view.asset_report.clone(),
+            result_of: view.result_of.clone(),
         }
     }
 }
@@ -528,6 +578,9 @@ pub struct Shown {
     pub view: ProjectView,
     /// どの文書か。`--expected-document` に書ける。
     pub document: DocumentId,
+    /// (--live) `path` と `dirty`。プロジェクトファイルでは、項目ごと出ない。
+    #[serde(flatten)]
+    pub open: Option<Open>,
     /// 起動中のアプリの、状態の通し番号 ([`View::sequence`])。プロジェクトファイルにはない。
     #[serde(skip_serializing_if = "Option::is_none")]
     pub sequence: Option<u64>,
@@ -549,9 +602,44 @@ pub struct Shown {
     /// (--live) いまの文書が、前の起動の作業を取り戻したものなら、その結果。
     #[serde(skip_serializing_if = "Option::is_none")]
     pub recovered: Option<RecoveredWork>,
+    /// (--live) いま進んでいる仕事 (取り込みなど) と、その進み具合。なければ、項目ごと出ない。
+    /// `aoto --live job-cancel` でやめる。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub job: Option<Job>,
     /// 音声ファイルのこと。
     #[serde(flatten)]
     pub files: AssetAnswer,
+}
+
+impl From<Answer> for Shown {
+    /// 起動中のアプリの答えを、CLI が書き出す形に。
+    fn from(answer: Answer) -> Self {
+        Self {
+            view: answer.view,
+            document: answer.document,
+            open: Some(Open {
+                path: answer.path,
+                dirty: answer.dirty,
+            }),
+            sequence: Some(answer.sequence),
+            playhead: answer.playhead,
+            recovery: answer.recovery,
+            recovery_bytes: answer.recovery_bytes,
+            protection: Some(answer.protection),
+            recovered: answer.recovered,
+            job: answer.job.map(|job| *job),
+            files: *answer.files,
+        }
+    }
+}
+
+/// アプリが、文書をどのファイルとして開いているか。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Open {
+    /// 開いているファイル。まだ保存していなければ null。
+    pub path: Option<PathBuf>,
+    /// 保存していない変更があるか。
+    pub dirty: bool,
 }
 
 /// リクエストが通らなかった理由。`kind` で見分ける (`{"error":{"kind":"busy"}}`)。
@@ -602,6 +690,16 @@ pub enum Failure {
     /// ほかの aoto がそのファイルを書き換えている最中で、待つ時間を過ぎた。状態もファイルも変わっていない。
     #[error("{message}")]
     Locked { message: String },
+    /// 別の仕事が進んでいるので、仕事になる依頼を始めなかった (1 度に 1 つ)。何も変わっていない。
+    #[error("{message}")]
+    JobRunning { message: String },
+    /// 仕事をやめた (頼まれた、別のプロジェクトに替わった、別の場所に保存した、アプリを終える)。
+    /// 参照も、書きかけも残っていない。
+    #[error("{message}")]
+    Cancelled { message: String },
+    /// その名前の仕事を知らない (終わってから時間がたった、アプリが起動し直した)。やめる仕事がないときも。
+    #[error("{message}")]
+    NoSuchJob { message: String },
     /// 音声の依頼を断った (知らないデバイス、受け付けないレート、など。`reason` が種類)。何も変わっていない。
     #[error("{message}")]
     Audio {
@@ -659,6 +757,9 @@ pub enum FailureKind {
     Conflict,
     NotDurable,
     Locked,
+    JobRunning,
+    Cancelled,
+    NoSuchJob,
     Audio,
     ProtocolMismatch,
     AlreadyDone,
@@ -681,6 +782,9 @@ impl FailureKind {
             Self::Conflict => "conflict",
             Self::NotDurable => "not_durable",
             Self::Locked => "locked",
+            Self::JobRunning => "job_running",
+            Self::Cancelled => "cancelled",
+            Self::NoSuchJob => "no_such_job",
             Self::Audio => "audio",
             Self::ProtocolMismatch => "protocol_mismatch",
             Self::AlreadyDone => "already_done",
@@ -733,6 +837,9 @@ impl Failure {
             Self::Conflict { .. } => FailureKind::Conflict,
             Self::NotDurable { .. } => FailureKind::NotDurable,
             Self::Locked { .. } => FailureKind::Locked,
+            Self::JobRunning { .. } => FailureKind::JobRunning,
+            Self::Cancelled { .. } => FailureKind::Cancelled,
+            Self::NoSuchJob { .. } => FailureKind::NoSuchJob,
             Self::Audio { .. } => FailureKind::Audio,
             Self::ProtocolMismatch { .. } => FailureKind::ProtocolMismatch,
             Self::AlreadyDone { .. } => FailureKind::AlreadyDone,
@@ -757,6 +864,9 @@ impl Failure {
             | Self::Conflict { .. }
             | Self::NotDurable { .. }
             | Self::Locked { .. }
+            | Self::JobRunning { .. }
+            | Self::Cancelled { .. }
+            | Self::NoSuchJob { .. }
             | Self::Audio { .. }
             | Self::AlreadyDone { .. }
             | Self::OutcomeUnknown { .. } => true,
@@ -910,7 +1020,7 @@ pub enum SendError {
 /// 既定のソケットの名前にも入る ([`default_socket_name`]) ので、版の違う CLI とアプリは、ふつうは互いを見つけない。
 ///
 /// 形を変えたら 1 上げる。上げ忘れると `tests/protocol.rs` が落ちる。
-pub const PROTOCOL_VERSION: u32 = 18;
+pub const PROTOCOL_VERSION: u32 = 19;
 
 /// 版 `version` のアプリが、既定で待ち受けるソケットの名前。版が違えば名前も違う。
 /// 版 1 (この数ができる前) の名前は `aoto.sock`。
@@ -1221,10 +1331,25 @@ pub struct View {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
     pub left_behind: Option<LeftBehind>,
-    /// `asset_unused` / `asset_purge` / `asset_restore` の結果。ほかの依頼への答えには無い。
+    /// `asset_verify` / `asset_unused` / `asset_purge` / `asset_restore` の結果。ほかの依頼への答えには無い。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
     pub asset_report: Option<Box<AssetReport>>,
+    /// 終わった仕事の結果 (`asset_report`・`left_behind`) が、どの文書の、どの状態のものか。あとから尋ねた結果
+    /// ([`Request::JobStatus`]) は、この表示の文書 (`document`・`path`・`revision`) のものとは限らない。ほかの答えには無い。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub result_of: Option<Box<ResultOf>>,
+    /// いま進んでいる仕事 (音声ファイルの取り込みなど)。どの答えにも出る。なければ、項目ごと出ない。
+    /// 進み具合は、通し番号が同じでも変わる。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub job: Option<Job>,
+    /// この依頼が始めた仕事。この答えの時点では、まだ何も変わっていない。結果は [`Request::JobStatus`] で尋ねる
+    /// (画面には [`JobChange`] が届く)。ほかの答えには無い。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub started: Option<JobId>,
 }
 
 /// アセット 1 つの、ディスクでの状態。
@@ -1290,7 +1415,17 @@ pub struct LeftBehind {
     pub files: Vec<LeftAsset>,
 }
 
-/// 使われていない音声ファイルについて、分かったことと、したこと。
+/// 仕事が終わったときの、文書と場所と revision。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
+pub struct ResultOf {
+    pub document: DocumentId,
+    /// そのときのファイル。まだ保存していなければ null。
+    pub path: Option<String>,
+    pub revision: Revision,
+}
+
+/// 音声ファイルについて、分かったことと、したこと。
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
 pub struct AssetReport {
@@ -1304,6 +1439,10 @@ pub struct AssetReport {
     pub restored: Vec<AssetFile>,
     /// 隔離の期限 (30 日) が来ていたので、`asset_purge` が消したもの。これだけは、戻せない。
     pub removed: Vec<AssetFile>,
+    /// `asset_verify` が、中身まで読んで確かめた結果 (そのときの `project.assets` の順)。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub verified: Option<Vec<AssetState>>,
     /// aoto のアセットだと確かめられないので、触らなかったもの。
     pub left: Vec<LeftAsset>,
     /// いま隔離にあるもの。

@@ -55,8 +55,8 @@ pub use project::{
 };
 pub use routing::{Heard, RoutingError, TrackRole, TrackSend, MAX_GROUP_DEPTH, MAX_RETURNS};
 pub use runtime::{
-    ActiveReport, LaneReport, Launch, LaunchAction, LaunchReport, LaunchRequest, Playing,
-    RemovedClip, Runtime, SlotPhase, SlotState, DEFAULT_FOLLOW_SEED, MAX_PENDING_LAUNCHES,
+    ActiveReport, LaneReport, Launch, LaunchAction, LaunchReport, LaunchRequest, Playing, Runtime,
+    SlotPhase, SlotState, DEFAULT_FOLLOW_SEED, MAX_PENDING_LAUNCHES,
 };
 pub use session::{ProjectView, Session};
 pub use time::{

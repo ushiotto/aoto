@@ -243,14 +243,13 @@ impl Lane {
             let found = track.find(launch);
             found.is_some_and(|entry| !matches!(entry.deed, Deed::Cancelled | Deed::Cut))
         };
-        let gone = |clip| {
-            let mut removed = track.removed.iter();
-            removed.any(|gone| gone.clip == clip && gone.launch > applied)
-        };
         self.active = self.active.filter(|active| match active.moved {
             Some(clip) => {
                 let held = track.find(active.launch).is_some();
-                held && track.cells.place(clip).is_some() && !gone(clip)
+                held && track
+                    .cells
+                    .find(clip)
+                    .is_some_and(|cell| cell.returned <= applied)
             }
             None => stands(active.launch),
         });
