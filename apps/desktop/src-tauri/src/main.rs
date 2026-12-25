@@ -12,6 +12,9 @@ mod audio_devices;
 #[cfg(test)]
 mod audio_tests;
 mod closing;
+#[cfg(test)]
+mod job_tests;
+mod jobs;
 mod preferences;
 #[cfg(test)]
 mod tests;
@@ -45,6 +48,8 @@ struct AppState {
     audio: Arc<Mutex<Controller>>,
     /// 設定ファイルに書いているあいだ持つ錠。書く順番を決めるだけのもの (`app` も `audio` も、持ったまま書かない)。
     saving: Mutex<()>,
+    /// 進んでいる仕事を、どこからの、どの依頼が始めたか。`app` を持ったまま書くので、仕事が終わるより先に入っている。
+    started: Mutex<Option<jobs::Started>>,
 }
 
 impl AppState {
@@ -61,6 +66,7 @@ impl AppState {
             app: Mutex::new(App::with_sound_and_recovery(session, port, recovery)),
             audio,
             saving: Mutex::new(()),
+            started: Mutex::new(None),
         }
     }
 
@@ -198,8 +204,13 @@ fn keep_the_journal_flushed(handle: tauri::AppHandle) {
 ///
 /// 音声の設定が変わっていたら、`app` の錠を放したあとで設定ファイルに書き、答えの音声の状態を、書いたあとのものにする
 /// (書けなかったら、その注意が入る)。
-fn handle(state: &AppState, request: &Request) -> Result<View, aoto_app::Error> {
-    let mut view = state.app().execute(request)?;
+fn handle(state: &AppState, request: &Request, from: jobs::From) -> Result<View, aoto_app::Error> {
+    let mut view = {
+        let mut app = state.app();
+        let view = app.execute(request)?;
+        state.job_started(&view, request, from);
+        view
+    };
     if let Some(report) = &mut view.audio {
         if state.save_preferences() {
             report.status = state.audio().status();
@@ -258,7 +269,7 @@ fn menu(handle: &tauri::AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
 /// 画面への答え。通らなかった理由は、CLI への応答と同じ種類つきの断り (`{"kind":"stale","message":"…"}`) にする。
 /// 画面は、種類で反応を選ぶ (前提が違っていたら読み直す。文面は読まない)。
 fn answer(state: &AppState, request: &Request) -> Result<View, Refusal> {
-    handle(state, request).map_err(|error| aoto_app::refusal(&error))
+    handle(state, request, jobs::From::Window).map_err(|error| aoto_app::refusal(&error))
 }
 
 /// 画面からの依頼。`request` は CLI が送るものと同じ形。
@@ -285,7 +296,7 @@ fn reply_to_cli(
     request: &Request,
     end: impl FnOnce(bool) + Send + 'static,
 ) -> (aoto_ipc::Reply, Option<View>) {
-    let result = handle(state, request);
+    let result = handle(state, request, jobs::From::Cli);
     let reply = aoto_ipc::Reply::new(aoto_app::response(&result));
     if ends_the_app(request, &result) {
         (reply.then(end), None)
@@ -321,11 +332,15 @@ fn serve_cli(handle_: tauri::AppHandle) -> Option<aoto_ipc::Server> {
     }
 }
 
-/// CLI から来た依頼で変わったことを、画面に知らせる。読むだけの依頼は知らせない。
+/// CLI から来た依頼で変わったことを、画面に知らせる。読むだけの依頼と、仕事を始めただけの依頼は知らせない
+/// (仕事の結果は、終わったときに知らせる: [`jobs`])。
 fn notify_window(handle: &tauri::AppHandle, view: View, request: Request) {
+    if view.started.is_some() {
+        return;
+    }
     match request.class() {
         // 音声の設定が変わったことは、`audio_changed` で届く (状態が変わるたびに。画面の外からでも、ひとりでにでも)。
-        RequestClass::Read | RequestClass::Settings => {}
+        RequestClass::Read | RequestClass::Check | RequestClass::Settings => {}
         RequestClass::Command(_) | RequestClass::Document => {
             let change = ExternalChange { view, request };
             if let Err(e) = handle.emit("external_change", change) {
@@ -350,11 +365,20 @@ fn notify_audio(handle: &tauri::AppHandle, status: &AudioStatus) {
 
 /// 刻みのスレッドを起こす。アプリが終わるまで、[`TICK_INTERVAL`] ごとに [`AppState::tick_audio`] を呼ぶ。
 fn keep_ticking(handle: tauri::AppHandle) {
-    std::thread::spawn(move || loop {
-        std::thread::sleep(TICK_INTERVAL);
-        if let Some(change) = handle.state::<AppState>().tick_audio() {
-            if let Err(e) = handle.emit("playhead_moved", change) {
-                report(format_args!("could not notify the window: {e}"));
+    std::thread::spawn(move || {
+        let mut feed = jobs::Feed::default();
+        loop {
+            std::thread::sleep(TICK_INTERVAL);
+            let job = handle.state::<AppState>().app().job();
+            if let Some(change) = feed.next(job) {
+                if let Err(e) = handle.emit(jobs::JOB_CHANGED, change) {
+                    report(format_args!("could not notify the window: {e}"));
+                }
+            }
+            if let Some(change) = handle.state::<AppState>().tick_audio() {
+                if let Err(e) = handle.emit("playhead_moved", change) {
+                    report(format_args!("could not notify the window: {e}"));
+                }
             }
         }
     });
@@ -440,8 +464,10 @@ fn main() -> ExitCode {
                 audio,
                 recovery.as_deref().map_err(String::as_str),
             );
+            let (state, works) = state.with_jobs();
             state.launch_audio();
             app.manage(state);
+            jobs::keep_working(handle.clone(), works);
             closing::listen(&handle);
             keep_the_journal_flushed(handle.clone());
             keep_metering(handle.clone());

@@ -134,7 +134,7 @@ pub struct Job {
     pub total_bytes: Option<u64>,
 }
 
-/// 仕事が進んだ・終わったことを、画面に知らせるイベント。
+/// いま進んでいる仕事を、画面に知らせるイベント。知らせるのは 1 か所 (アプリの刻み) だけなので、起きた順に届く。
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
 pub struct JobChange {
@@ -142,13 +142,10 @@ pub struct JobChange {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
     pub job: Option<Job>,
-    /// いま終わった仕事。進んだだけなら、項目ごと出ない。
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[cfg_attr(feature = "ts", ts(optional))]
-    pub ended: Option<JobEnd>,
 }
 
-/// 終わった仕事と、その結果。`view` か `refusal` の、どちらか 1 つがある。
+/// 画面が始めた仕事が終わったことを、画面に知らせるイベント。`view` か `refusal` の、どちらか 1 つがある。
+/// CLI が始めた仕事の結果は、ほかの CLI の依頼と同じく [`crate::ExternalChange`] で届く。
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
 pub struct JobEnd {

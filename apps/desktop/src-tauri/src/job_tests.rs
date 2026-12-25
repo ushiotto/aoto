@@ -1,0 +1,189 @@
+//! 仕事 (音声ファイルの取り込みなど) を、アプリ本体が別のスレッドで進めること。
+//! どの順に進むかは、仕事を手で進めて決める (時計に頼らない)。
+
+use std::path::PathBuf;
+use std::sync::mpsc::Receiver;
+use std::time::Duration;
+
+use aoto_app::Work;
+use aoto_core::Command;
+use aoto_ipc::{Expected, FailureKind, Job, JobKind, JobState, Request};
+
+use super::jobs::{Feed, From, Told};
+use super::tests::{dispatch, handle, state};
+use super::{answer, reply_to_cli, AppState};
+
+/// 仕事を手で進める状態と、取り込める音声ファイル。
+struct Bench {
+    dir: PathBuf,
+    state: AppState,
+    works: Receiver<Work>,
+}
+
+impl Bench {
+    fn new(name: &str) -> Self {
+        let dir = std::env::temp_dir().join(format!("aoto-jobs-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("dir");
+        std::fs::write(dir.join("kick.wav"), wav(1000)).expect("wav");
+        let (state, _) = state();
+        let (state, works) = state.with_jobs();
+        let bench = Self { dir, state, works };
+        // 音声ファイルの置き場所は、保存したファイルの隣。
+        handle(&bench.state, &bench.save("song.aoto")).expect("save");
+        bench
+    }
+
+    fn save(&self, name: &str) -> Request {
+        Request::Save {
+            path: Some(self.dir.join(name)),
+            overwrite: None,
+            expected: Expected::NOTHING,
+        }
+    }
+
+    fn import(&self) -> Request {
+        Request::AssetImport {
+            path: self.dir.join("kick.wav"),
+            expected: Expected::NOTHING,
+        }
+    }
+
+    fn work(&self) -> Work {
+        self.works.try_recv().expect("a job was started")
+    }
+
+    fn assets(&self) -> usize {
+        self.state.app().document().session().project().assets.len()
+    }
+}
+
+impl Drop for Bench {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.dir);
+    }
+}
+
+fn wav(frames: u32) -> Vec<u8> {
+    let bytes = frames * 2;
+    let mut wav = b"RIFF".to_vec();
+    wav.extend((36 + bytes).to_le_bytes());
+    wav.extend(b"WAVEfmt ");
+    wav.extend(16u32.to_le_bytes());
+    wav.extend([1, 0, 1, 0]);
+    wav.extend(48_000u32.to_le_bytes());
+    wav.extend(96_000u32.to_le_bytes());
+    wav.extend([2, 0, 16, 0]);
+    wav.extend(b"data");
+    wav.extend(bytes.to_le_bytes());
+    wav.resize(wav.len() + bytes as usize, 0);
+    wav
+}
+
+/// 準備が途中で止まっていても、編集・停止・`show`・音声の刻みは、錠を待たずに終わる。
+#[test]
+fn edits_stops_shows_and_the_tick_go_on_while_a_job_is_being_prepared() {
+    let bench = Bench::new("tick");
+    let started = answer(&bench.state, &bench.import()).expect("begin");
+    assert!(started.started.is_some());
+    // 進めない: 準備は、いつまでも途中。
+    let work = bench.work();
+    let before = bench.state.audio().status().events.len();
+    for command in [
+        Command::TempoSet { bpm: 99.0 },
+        Command::SceneLaunch { scene: 1.into() },
+        Command::TransportStop,
+    ] {
+        handle(&bench.state, &dispatch(command)).expect("a command during the job");
+        let _ = bench.state.tick_audio();
+    }
+    let shown = handle(&bench.state, &Request::Show).expect("show");
+    assert_eq!(shown.job.expect("the job").kind, JobKind::Import);
+    assert_eq!(bench.state.audio().status().events.len(), before);
+
+    let told = bench.state.work_through(work);
+    let Told::Ended(end) = told else {
+        panic!("{told:?}");
+    };
+    assert_eq!(Some(end.id), started.started);
+    assert_eq!(end.request, bench.import());
+    let view = end.view.expect("the view after the import");
+    assert_eq!(view.project.assets.len(), 1);
+    assert!((view.project.tempo - 99.0).abs() < 1e-9);
+}
+
+/// 結果を誰に知らせるかは、始めた側で決まる: 画面が始めたら、待っている画面に。CLI が始めたら、外からの変更として
+/// (通らなければ、画面には何も知らせない)。始めただけでは、どちらにも知らせない。
+#[test]
+fn the_result_of_a_job_goes_to_the_side_that_started_it() {
+    let bench = Bench::new("sides");
+    let (_, view) = reply_to_cli(&bench.state, &bench.import(), |_| {});
+    assert!(view.expect("begin").started.is_some());
+    match bench.state.work_through(bench.work()) {
+        Told::External(view, request) => {
+            assert_eq!(request, bench.import());
+            assert_eq!(view.project.assets.len(), 1);
+        }
+        told => panic!("{told:?}"),
+    }
+
+    let cancel = Request::JobCancel { job: None };
+    reply_to_cli(&bench.state, &bench.import(), |_| {});
+    answer(&bench.state, &cancel).expect("cancel");
+    assert_eq!(bench.state.work_through(bench.work()), Told::Nothing);
+
+    answer(&bench.state, &bench.import()).expect("begin");
+    reply_to_cli(&bench.state, &cancel, |_| {});
+    match bench.state.work_through(bench.work()) {
+        Told::Ended(end) => {
+            assert_eq!(end.view, None);
+            assert_eq!(end.refusal.expect("refusal").kind, FailureKind::Cancelled);
+        }
+        told => panic!("{told:?}"),
+    }
+    assert_eq!(bench.assets(), 1);
+}
+
+/// 終える依頼が通ると、進んでいる仕事はやめることになる。片づくまで待てて、片づかなければ、待つのをやめる。
+#[test]
+fn quitting_waits_for_the_job_to_clean_up_but_not_forever() {
+    let bench = Bench::new("quit");
+    answer(&bench.state, &bench.import()).expect("begin");
+    let work = bench.work();
+    let quit = Request::Quit {
+        discard: true,
+        expected: Expected::NOTHING,
+    };
+    super::handle(&bench.state, &quit, From::Window).expect("quit");
+    assert!(!bench.state.jobs_settle(Duration::from_millis(30)));
+    match bench.state.work_through(work) {
+        Told::Ended(end) => {
+            assert_eq!(end.refusal.expect("refusal").kind, FailureKind::Cancelled);
+        }
+        told => panic!("{told:?}"),
+    }
+    assert!(bench.state.jobs_settle(Duration::from_millis(30)));
+    assert_eq!(bench.assets(), 0);
+}
+
+/// 進み具合は、変わったときに知らせる。変わらなくても、進んでいるあいだは時々知らせ直す。終わったことは 1 度だけ。
+#[test]
+fn progress_is_told_when_it_changes_and_again_from_time_to_time_until_the_end() {
+    let job = |done_bytes| {
+        Some(Job {
+            id: "0000000000000001.0".parse().expect("a job id"),
+            kind: JobKind::Import,
+            state: JobState::Running,
+            done_bytes,
+            total_bytes: Some(10),
+        })
+    };
+    let mut feed = Feed::default();
+    assert_eq!(feed.next(None), None);
+    assert_eq!(feed.next(job(1)).expect("changed").job, job(1));
+    let again = (0..100).filter(|_| feed.next(job(1)).is_some()).count();
+    assert_eq!(again, 5);
+    assert_eq!(feed.next(job(2)).expect("changed").job, job(2));
+    assert_eq!(feed.next(None).expect("ended").job, None);
+    assert!((0..100).all(|_| feed.next(None).is_none()));
+}

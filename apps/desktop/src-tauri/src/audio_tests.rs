@@ -26,7 +26,8 @@ use super::audio_control::{
 use super::audio_devices::mock::{device, Mock};
 use super::audio_devices::{selectable_rates, OpenConfig};
 use super::preferences::Preferences;
-use super::{handle, AppState};
+use super::tests::handle;
+use super::AppState;
 
 /// 左右を出す、出力チャンネルの組 (#91)。
 mod pairs;

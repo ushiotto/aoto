@@ -1,0 +1,167 @@
+//! 仕事 (音声ファイルの取り込みなど、ファイルの中身を読み書きする長い準備) を進めるスレッド。
+//!
+//! 準備は、`app` の錠を持たずに進む ([`Work::run`])。錠を取るのは、始める依頼と、終わった準備を渡す
+//! `App::execute` だけ: どちらも短い。だから、準備のあいだも、停止・編集・`show`・音声の刻みは、いつもどおり進む。
+//! スレッドは 1 本で足りる: 仕事は 1 度に 1 つで、決めるのは `App` (`aoto_app::jobs`)。
+
+use std::sync::mpsc::{Receiver, Sender};
+use std::sync::{Mutex, PoisonError};
+use std::time::{Duration, Instant};
+
+use aoto_app::{App, Work, Worker};
+use aoto_ipc::{Job, JobChange, JobEnd, JobId, Request, View};
+use tauri::{Emitter, Manager};
+
+use super::{notify_window, report, AppState};
+
+/// 進んでいる仕事が変わったことを、画面に知らせるイベントの名前 ([`JobChange`])。
+pub const JOB_CHANGED: &str = "job_changed";
+/// 画面が始めた仕事が終わったことを、画面に知らせるイベントの名前 ([`JobEnd`])。
+pub const JOB_ENDED: &str = "job_ended";
+
+/// 仕事が進んでいるあいだ、変わっていなくても知らせ直すまでの刻みの数 (約 1 秒)。読み込み直した画面にも届くように。
+const REPEAT: u32 = 20;
+
+/// 依頼が、どこから来たか。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum From {
+    Window,
+    Cli,
+}
+
+/// 進んでいる仕事と、それを始めた依頼。
+#[derive(Debug)]
+pub struct Started {
+    job: JobId,
+    request: Request,
+    from: From,
+}
+
+/// 終わった仕事について、画面に知らせること。
+#[derive(Debug, PartialEq)]
+pub enum Told {
+    /// 画面が待っている結果。
+    Ended(Box<JobEnd>),
+    /// CLI が始めた仕事が通った。
+    External(Box<View>, Request),
+    /// CLI が始めた仕事が通らなかった (知るのは、待っている CLI)。
+    Nothing,
+}
+
+struct Channel(Sender<Work>);
+
+impl Worker for Channel {
+    fn start(&mut self, work: Work) -> Result<(), String> {
+        self.0.send(work).map_err(|error| error.to_string())
+    }
+}
+
+impl AppState {
+    /// 仕事を、このあと [`keep_working`] が進めるようにする。
+    pub fn with_jobs(self) -> (Self, Receiver<Work>) {
+        let (works, received) = std::sync::mpsc::channel();
+        let app: App = self
+            .app
+            .into_inner()
+            .unwrap_or_else(PoisonError::into_inner);
+        let app = Mutex::new(app.with_worker(Channel(works)));
+        (Self { app, ..self }, received)
+    }
+
+    /// 依頼 `request` が仕事を始めていたら、誰が始めたかを覚える。`app` の錠を持ったまま呼ぶ。
+    pub fn job_started(&self, view: &View, request: &Request, from: From) {
+        if let Some(job) = view.started {
+            *self.started.lock().unwrap_or_else(PoisonError::into_inner) = Some(Started {
+                job,
+                request: request.clone(),
+                from,
+            });
+        }
+    }
+
+    /// 仕事を 1 つ、終わりまで進めて、結果を確定する。
+    pub fn work_through(&self, work: Work) -> Told {
+        let id = work.job();
+        let finished = work.run();
+        let result = {
+            let mut app = self.app();
+            app.execute(finished)
+        };
+        let started = self
+            .started
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take_if(|started| started.job == id);
+        let Some(Started { request, from, .. }) = started else {
+            return Told::Nothing;
+        };
+        match (from, result) {
+            (From::Window, result) => {
+                let (view, refusal) = match result {
+                    Ok(view) => (Some(Box::new(view)), None),
+                    Err(error) => (None, Some(aoto_app::refusal(&error))),
+                };
+                Told::Ended(Box::new(JobEnd {
+                    id,
+                    request,
+                    view,
+                    refusal,
+                }))
+            }
+            (From::Cli, Ok(view)) => Told::External(Box::new(view), request),
+            (From::Cli, Err(_)) => Told::Nothing,
+        }
+    }
+
+    /// 進んでいる仕事が片づく (書きかけを消し終える) のを待つ。待つのは `limit` まで。片づいたら `true`。
+    pub fn jobs_settle(&self, limit: Duration) -> bool {
+        let started = Instant::now();
+        while started.elapsed() < limit {
+            if self
+                .app_within(limit.saturating_sub(started.elapsed()))
+                .is_some_and(|app| app.job().is_none())
+            {
+                return true;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        false
+    }
+}
+
+/// 仕事を進めるスレッドを起こす。アプリが終わるまで、来た仕事を 1 つずつ終わらせ、結果を画面に知らせる。
+pub fn keep_working(handle: tauri::AppHandle, works: Receiver<Work>) {
+    std::thread::spawn(move || {
+        for work in works {
+            match handle.state::<AppState>().work_through(work) {
+                Told::Ended(end) => {
+                    if let Err(e) = handle.emit(JOB_ENDED, end) {
+                        report(format_args!("could not notify the window: {e}"));
+                    }
+                }
+                Told::External(view, request) => notify_window(&handle, *view, request),
+                Told::Nothing => {}
+            }
+        }
+    });
+}
+
+/// 画面に最後に知らせた仕事。変わったときと、進んでいるあいだは [`REPEAT`] ごとに知らせる。
+#[derive(Default)]
+pub struct Feed {
+    sent: Option<Job>,
+    since: u32,
+}
+
+impl Feed {
+    /// いま知らせること。
+    pub fn next(&mut self, now: Option<Job>) -> Option<JobChange> {
+        self.since = self.since.saturating_add(1);
+        if now == self.sent && (now.is_none() || self.since < REPEAT) {
+            return None;
+        }
+        self.since = 0;
+        self.sent.clone_from(&now);
+        Some(JobChange { job: now })
+    }
+}

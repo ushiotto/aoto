@@ -38,6 +38,9 @@ const EXIT_LIMIT: Duration = Duration::from_secs(5);
 /// 終わる途中で、文書の錠を待つ、いちばん長い時間。
 const LOCK_LIMIT: Duration = Duration::from_secs(2);
 
+/// 終わる前に、やめた仕事が書きかけを片づけるのを待つ、いちばん長い時間。
+const JOB_LIMIT: Duration = Duration::from_secs(2);
+
 /// 画面が、閉じる知らせに答えているか。
 #[derive(Debug, Default)]
 pub struct Watch {
@@ -197,6 +200,9 @@ pub fn end_the_process(handle: &tauri::AppHandle) {
         {
             let _ = server.drain(DRAIN_LIMIT);
         }
+        // 終える依頼が通ったとき、進んでいる仕事はやめることになっている。書きかけを消し終えるのを待つ。
+        // 間に合わなくても、次にそのフォルダへ書くときに片づく。
+        app.state::<AppState>().jobs_settle(JOB_LIMIT);
         exit_or_resume(&app.state::<AppState>(), || app.exit(0), EXIT_LIMIT);
     });
     if !started {
@@ -221,7 +227,10 @@ pub fn exit_or_resume(state: &AppState, exit: impl FnOnce(), limit: Duration) {
 pub fn leave(state: &AppState) {
     if let Some(mut app) = state.app_within(LOCK_LIMIT) {
         app.flush();
+        // 尋ねずに終わる道では、仕事はまだ進んでいるかもしれない。進んでいなければ断られるだけ。
+        let _ = app.execute(&aoto_ipc::Request::JobCancel { job: None });
     }
+    state.jobs_settle(JOB_LIMIT);
 }
 
 /// スレッドを起こす。起こせたら `true`。
