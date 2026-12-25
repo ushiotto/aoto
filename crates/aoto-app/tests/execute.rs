@@ -17,14 +17,17 @@ use std::sync::mpsc::{channel, Receiver};
 use aoto_app::{
     execute_on_file, file_document, App, AudioAsk, Document, Error, ProjectFile, Sound,
 };
-use aoto_core::{Command, CommandClass, CommandError, ParamId, Project, Runtime, Session};
+use aoto_core::{
+    AssetSource, Command, CommandClass, CommandError, ParamId, Project, Runtime, Session,
+};
 use aoto_file::recovery::{Entry, Journal, Origin};
 use aoto_file::{Disk, FileError, Identify, Identity};
 use aoto_ipc::strategies::{aim, any_request, ANOTHER_DOCUMENT, AUDIO_DEVICES, JOURNALS};
 use aoto_ipc::{
-    AudioRefusal, AudioRefusalReason, AudioReport, AudioSettings, AudioState, AudioStatus,
-    BufferChoice, DeviceChoice, DocumentId, EditCount, Expected, Failure, FailureKind,
-    FileIdentity, Protection, RateChoice, Recoverable, Refusal, Request, RequestClass, Response,
+    AssetDepth, AssetStatus, AudioRefusal, AudioRefusalReason, AudioReport, AudioSettings,
+    AudioState, AudioStatus, BufferChoice, DeviceChoice, DocumentId, EditCount, Expected, Failure,
+    FailureKind, FileIdentity, Protection, RateChoice, Recoverable, Refusal, Request, RequestClass,
+    Response,
 };
 use proptest::prelude::*;
 
@@ -1272,6 +1275,47 @@ fn on_a_file_an_edit_is_read_executed_and_saved_and_everything_else_leaves_the_f
     );
 }
 
+/// 検証の答えは、そのとき中身まで見た報告。アプリの状態ではないので、次の表示には残らない:
+/// 次の表示は、あるかと長さだけを見て、そう言う。
+#[test]
+fn the_answer_to_a_verification_says_content_and_the_next_view_says_length_again() {
+    let mut app = App::new(Session::demo(), |_| {});
+    let source = AssetSource {
+        name: "gone.wav".to_owned(),
+        content: Identity::of(b"a file that is not on the disk"),
+        channels: 1,
+        sample_rate: 48_000,
+        frames: 1,
+    };
+    let add = Request::Batch {
+        commands: vec![Command::AssetAdd {
+            source: Box::new(source),
+        }],
+        expected: Expected::NOTHING,
+        gesture: None,
+    };
+    let added = app.execute(&add).expect("add");
+    let checked = |view: &aoto_ipc::View| {
+        let assets = view.assets.iter();
+        assets
+            .map(|asset| (asset.state, asset.checked))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        checked(&added),
+        [(AssetStatus::Missing, AssetDepth::Length)]
+    );
+    let verified = app.execute(&Request::AssetVerify).expect("verify");
+    assert_eq!(
+        checked(&verified),
+        [(AssetStatus::Missing, AssetDepth::Content)]
+    );
+    // 違うのは、どこまで見たかだけ。検証は、アプリの状態を何も変えていない。
+    assert_eq!(app.view(), added);
+    let assets = added.assets.clone();
+    assert_eq!(aoto_ipc::View { assets, ..verified }, added);
+}
+
 proptest! {
     #[test]
     fn a_failed_request_changes_nothing_and_a_successful_one_only_what_its_class_may(
@@ -1482,10 +1526,20 @@ proptest! {
             let audio = view.audio.clone();
             let report = view.asset_report.clone();
             let view = aoto_ipc::View { audio: None, asset_report: None, left_behind: None, ..view };
-            prop_assert_eq!(&view, &app.view());
+            let next = app.view();
+            // 中身まで見たと言うのは、検証の答えだけ。次の表示は、もう 1 度、あるかと長さだけを見る
+            // (生成器のアセットは、どれもファイルがないので、状態は同じ)。
+            prop_assert!(next.assets.iter().all(|asset| asset.checked == AssetDepth::Length));
+            let mut answered = next.clone();
+            if matches!(request, Request::AssetVerify) {
+                for asset in &mut answered.assets {
+                    asset.checked = AssetDepth::Content;
+                }
+            }
+            prop_assert_eq!(&view, &answered);
             // 通し番号は、読むだけでない依頼が通るたびに 1 増える。読むだけなら、表示は何も変わらない。
             if matches!(request.class(), RequestClass::Read | RequestClass::Check) {
-                prop_assert_eq!(&view, &shown);
+                prop_assert_eq!(&next, &shown);
             } else {
                 prop_assert_eq!(view.sequence, shown.sequence + 1, "{:?}", request);
             }
