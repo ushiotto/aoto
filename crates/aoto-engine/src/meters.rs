@@ -392,6 +392,21 @@ mod tests {
         }
     }
 
+    /// 書いている最中にしか読めなかったのは、「まだ 1 度も書かれていない」とは別のこと。
+    #[test]
+    fn a_read_that_loses_to_the_writer_is_not_mistaken_for_an_unpublished_board() {
+        let (board, clock) = (Board::default(), Clock::new(48_000));
+        let unpublished = board.read();
+        let mut contended = None;
+        // 書き手が並びを書いている途中 (最初のトラックを取り出すところ) で読む。
+        let tracks = std::iter::from_fn(|| {
+            contended = Some(board.read());
+            None
+        });
+        board.write(Generation::FIRST, &clock, tracks, &Window::CLEAR);
+        assert_ne!(contended, Some(unpublished));
+    }
+
     /// 数でない値と無限大は、窓を汚さない: 前後のサンプルの大きさは、そのまま読める。
     #[test]
     fn values_that_are_not_finite_do_not_poison_the_window() {
