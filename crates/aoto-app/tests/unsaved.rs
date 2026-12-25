@@ -578,3 +578,166 @@ fn every_edit_reaches_the_journal_before_the_answer_and_the_disk_every_few_edits
         (saved_form(app.document().session()), 0)
     );
 }
+
+/// 決めた番号の操作 (`arm` してから数えて) で失敗するファイルシステム。`after` なら、その操作をしてから失敗を返す。
+#[derive(Clone, Default)]
+struct FailingAt {
+    /// 失敗させる操作の番号 + 1。0 なら、失敗させない。
+    at: Arc<AtomicUsize>,
+    after: Arc<AtomicBool>,
+    seen: Arc<AtomicUsize>,
+}
+
+impl FailingAt {
+    fn arm(&self, at: usize, after: bool) {
+        self.seen.store(0, Ordering::Relaxed);
+        self.after.store(after, Ordering::Relaxed);
+        self.at.store(at + 1, Ordering::Relaxed);
+    }
+
+    /// 失敗させるのをやめる。返すのは、`arm` してから頼まれた操作の数。
+    fn disarm(&self) -> usize {
+        self.at.store(0, Ordering::Relaxed);
+        self.seen.load(Ordering::Relaxed)
+    }
+
+    fn run<T>(&self, act: impl FnOnce() -> std::io::Result<T>) -> std::io::Result<T> {
+        let index = self.seen.fetch_add(1, Ordering::Relaxed);
+        if self.at.load(Ordering::Relaxed) != index + 1 {
+            return act();
+        }
+        if self.after.load(Ordering::Relaxed) {
+            act()?;
+        }
+        Err(std::io::ErrorKind::StorageFull.into())
+    }
+}
+
+impl Files for FailingAt {
+    fn create(&self, path: &Path) -> std::io::Result<File> {
+        self.run(|| Disk.create(path))
+    }
+
+    fn write(&self, file: &mut File, bytes: &[u8]) -> std::io::Result<()> {
+        self.run(|| Disk.write(file, bytes))
+    }
+
+    fn sync(&self, file: &File) -> std::io::Result<()> {
+        self.run(|| Disk.sync(file))
+    }
+
+    fn rename(&self, from: &Path, to: &Path) -> std::io::Result<()> {
+        self.run(|| Disk.rename(from, to))
+    }
+
+    fn sync_dir(&self, dir: &Path) -> std::io::Result<()> {
+        self.run(|| Disk.sync_dir(dir))
+    }
+
+    fn remove(&self, path: &Path) -> std::io::Result<()> {
+        self.run(|| Disk.remove(path))
+    }
+}
+
+/// フォルダの中のファイルの名前と中身。
+fn contents(dir: &Path) -> std::collections::BTreeMap<String, Vec<u8>> {
+    std::fs::read_dir(dir)
+        .expect("list")
+        .flatten()
+        .map(|entry| {
+            (
+                entry.file_name().to_string_lossy().into_owned(),
+                std::fs::read(entry.path()).expect("read"),
+            )
+        })
+        .collect()
+}
+
+// 独立レビュー (#89) の再現: フォルダの書き出しに失敗すると、取り戻す依頼は「失敗」と答えたのに記録が 2 つに増え、
+// 捨てる依頼は「失敗」と答えたのに記録を消していた (一覧には残り、読めない)。
+#[test]
+fn a_recover_or_a_discard_that_fails_at_any_step_leaves_the_folder_and_the_list_as_they_were() {
+    for discarding in [false, true] {
+        let mut steps = 1;
+        let mut at = 0;
+        while at < steps {
+            for after in [false, true] {
+                let what = format!(
+                    "{} の操作 {at} の{}で失敗",
+                    if discarding {
+                        "捨てる"
+                    } else {
+                        "取り戻す"
+                    },
+                    if after { "後" } else { "前" }
+                );
+                let workspace = Workspace::new("recover-fails");
+                let song = workspace.song();
+                work_then_crash(&workspace, &song);
+                let files = FailingAt::default();
+                let on = Box::new(files.clone());
+                let mut app =
+                    App::with_recovery_on(Session::demo(), &workspace.recovery(), on, |_| {});
+                let listed = app.view().recovery;
+                let before = (contents(&workspace.recovery()), app.view());
+                let request = if discarding {
+                    discard(&listed[0])
+                } else {
+                    recover(&listed[0], false)
+                };
+
+                files.arm(at, after);
+                let result = app.execute(&request);
+                steps = steps.max(files.disarm());
+
+                let now = (contents(&workspace.recovery()), app.view());
+                match result {
+                    // 失敗と答えたなら、フォルダも、一覧も、文書も、もとのまま。
+                    Err(error) => assert_eq!(now, before, "{what}: {error}"),
+                    // 通ったと答えたなら、一覧にあるのは、フォルダにある前の起動の記録だけ。
+                    Ok(view) => {
+                        let journals = workspace.journals();
+                        for listed in &view.recovery {
+                            assert!(
+                                journals.contains(&format!("{}.journal", listed.journal)),
+                                "{what}: {listed:?} / {journals:?}"
+                            );
+                        }
+                        let current = usize::from(!discarding);
+                        assert_eq!(journals.len(), view.recovery.len() + current, "{what}");
+                    }
+                }
+            }
+            at += 1;
+        }
+        assert!(steps >= 2, "失敗を差し込む操作がありません");
+    }
+}
+
+// 独立レビュー (#89) の再現: アプリを起動しただけで、復旧用のフォルダにあった関係のない `.unrelated.tmp` が消えた。
+// フォルダは 0755、記録は 0644 で、ほかの利用者が履歴ごと読めた。
+#[test]
+fn the_recovery_folder_is_private_and_files_that_are_not_ours_are_left_alone() {
+    use std::os::unix::fs::PermissionsExt;
+    let mode = |path: &Path| std::fs::metadata(path).expect("meta").permissions().mode() & 0o777;
+    let workspace = Workspace::new("private");
+    let mut app = workspace.app();
+    run(&mut app, &tempo(123.0));
+    let journal = workspace.recovery().join(&workspace.journals()[0]);
+    assert_eq!(
+        (mode(&workspace.recovery()), mode(&journal)),
+        (0o700, 0o600),
+        "復旧用のフォルダと記録は、作ったときから、この利用者だけが読める"
+    );
+    drop(app);
+
+    // 名前が書きかけに似ているだけのファイルは、消さない。
+    let unrelated = workspace.recovery().join(".unrelated.tmp");
+    std::fs::write(&unrelated, "not a journal").expect("write");
+    let app = workspace.app();
+    assert_eq!(app.view().recovery.len(), 1);
+    assert_eq!(
+        std::fs::read(&unrelated).expect("still there"),
+        b"not a journal"
+    );
+}
