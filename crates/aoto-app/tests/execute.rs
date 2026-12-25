@@ -329,7 +329,7 @@ impl FakeAudio {
             AudioAsk::Status
             | AudioAsk::Devices
             | AudioAsk::Meters
-            | AudioAsk::Midi(MidiAsk::Status | MidiAsk::Send(_)) => {}
+            | AudioAsk::Midi(MidiAsk::Status | MidiAsk::Send(_) | MidiAsk::Learn(_)) => {}
             AudioAsk::Midi(MidiAsk::Set(inputs)) => {
                 if let MidiInputs::Only(ids) = inputs {
                     if ids.iter().any(|id| !MIDI_PORTS[..2].contains(&id.as_str())) {
@@ -461,7 +461,8 @@ fn locked_by(request: &Request, before: &Document) -> Option<PathBuf> {
         | Request::AudioRestart { .. }
         | Request::MidiStatus
         | Request::MidiSet { .. }
-        | Request::MidiSend { .. } => None,
+        | Request::MidiSend { .. }
+        | Request::MidiLearn { .. } => None,
     }
 }
 
@@ -526,6 +527,7 @@ fn expected_of(request: &Request) -> Expected {
         | Request::AssetRestore { expected, .. }
         | Request::AssetCollect { expected, .. }
         | Request::RecoveryDiscard { expected, .. }
+        | Request::MidiLearn { expected, .. }
         | Request::Quit { expected, .. } => *expected,
     }
 }
@@ -549,6 +551,7 @@ fn expecting(request: &Request, expected: Expected) -> Request {
         | Request::MidiSend { .. } => panic!("show と音声の依頼に前提は付かない"),
         Request::Dispatch { expected: slot, .. }
         | Request::Batch { expected: slot, .. }
+        | Request::MidiLearn { expected: slot, .. }
         | Request::New { expected: slot }
         | Request::Open { expected: slot, .. }
         | Request::Save { expected: slot, .. }
@@ -1605,7 +1608,7 @@ proptest! {
                 | Request::AudioDevices
                 | Request::Meters
                 | Request::AudioSet { .. }
-                | Request::AudioRestart { .. } | Request::MidiStatus | Request::MidiSet { .. } | Request::MidiSend { .. } => false,
+                | Request::AudioRestart { .. } | Request::MidiStatus | Request::MidiSet { .. } | Request::MidiSend { .. } | Request::MidiLearn { .. } => false,
                 Request::Dispatch { .. }
                 | Request::Batch { .. }
                 | Request::AssetImport { .. }
@@ -1625,7 +1628,7 @@ proptest! {
                     | Request::AudioDevices
                     | Request::Meters
                     | Request::AudioSet { .. }
-                    | Request::AudioRestart { .. } | Request::MidiStatus | Request::MidiSet { .. } | Request::MidiSend { .. }
+                    | Request::AudioRestart { .. } | Request::MidiStatus | Request::MidiSet { .. } | Request::MidiSend { .. } | Request::MidiLearn { .. }
             );
             prop_assert_eq!(audio.is_some(), is_audio, "{:?}", request);
             if !is_audio {
@@ -1686,7 +1689,7 @@ proptest! {
                     );
                 }
                 // MIDI の依頼も同じ。選んだ入力は、答えにだけ出る。弾いた音は、再生の状態にも入らない。
-                Request::MidiStatus | Request::MidiSet { .. } | Request::MidiSend { .. } => {
+                Request::MidiStatus | Request::MidiSet { .. } | Request::MidiSend { .. } | Request::MidiLearn { .. } => {
                     prop_assert_eq!(&document, &before);
                     prop_assert_eq!(workspace.files(), files);
                     prop_assert_eq!(&audio_now, &audio_before);
@@ -2039,7 +2042,8 @@ impl Workspace {
             | Request::AudioRestart { .. }
             | Request::MidiStatus
             | Request::MidiSet { .. }
-            | Request::MidiSend { .. } => request.clone(),
+            | Request::MidiSend { .. }
+            | Request::MidiLearn { .. } => request.clone(),
         }
     }
 }

@@ -4,13 +4,17 @@ import type { BufferChoice } from "./BufferChoice";
 import type { ChannelPair } from "./ChannelPair";
 import type { Command } from "./Command";
 import type { DeviceChoice } from "./DeviceChoice";
+import type { DeviceId } from "./DeviceId";
 import type { DocumentId } from "./DocumentId";
 import type { FileIdentity } from "./FileIdentity";
 import type { JobId } from "./JobId";
+import type { MapTarget } from "./MapTarget";
 import type { MidiInputs } from "./MidiInputs";
 import type { RateChoice } from "./RateChoice";
 import type { Ref } from "./Ref";
 import type { Revision } from "./Revision";
+import type { SceneId } from "./SceneId";
+import type { TrackId } from "./TrackId";
 
 /**
  * アプリに頼めることのすべて。画面も CLI も、これを `aoto_app::App::execute` に渡す。
@@ -127,4 +131,12 @@ expected_document?: DocumentId,
 /**
  * プロジェクトがこの revision のときだけ。JSON では `expected_revision`。
  */
-expected_revision?: Revision, } | { "op": "job_status", job: JobId, } | { "op": "job_cancel", job?: JobId, } | { "op": "audio_status" } | { "op": "audio_devices" } | { "op": "meters" } | { "op": "audio_set", device?: DeviceChoice, sample_rate?: RateChoice, buffer?: BufferChoice, pair?: ChannelPair, } | { "op": "audio_restart", } | { "op": "midi_status" } | { "op": "midi_set", inputs: MidiInputs, } | { "op": "midi_send", bytes: Array<number>, };
+expected_revision?: Revision, } | { "op": "job_status", job: JobId, } | { "op": "job_cancel", job?: JobId, } | { "op": "audio_status" } | { "op": "audio_devices" } | { "op": "meters" } | { "op": "audio_set", device?: DeviceChoice, sample_rate?: RateChoice, buffer?: BufferChoice, pair?: ChannelPair, } | { "op": "audio_restart", } | { "op": "midi_status" } | { "op": "midi_set", inputs: MidiInputs, } | { "op": "midi_send", bytes: Array<number>, } | { "op": "midi_learn", target: MapTarget<Ref<TrackId>, Ref<DeviceId>, Ref<SceneId>> | null, 
+/**
+ * この文書のときだけ。JSON では `expected_document`。
+ */
+expected_document?: DocumentId, 
+/**
+ * プロジェクトがこの revision のときだけ。JSON では `expected_revision`。
+ */
+expected_revision?: Revision, };

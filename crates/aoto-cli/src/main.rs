@@ -12,8 +12,8 @@ use std::time::Duration;
 use aoto_app::SAMPLE_BUDGET_BYTES;
 use aoto_audiofile::{Format, WavWriter};
 use aoto_core::{
-    AssetRef, Catalog, ClipRef, Command, Launch, MixParam, Project, ProjectView, Revision, Runtime,
-    SceneRef, TrackRef,
+    AssetRef, Catalog, ClipRef, Command, Launch, MapTargetRef, MixParam, Project, ProjectView,
+    Revision, Runtime, SceneRef, TrackRef,
 };
 use aoto_engine::{render_blocks, Export, Stats};
 use aoto_ipc::{
@@ -95,6 +95,21 @@ enum Encoding {
     F32,
     I24,
     I16,
+}
+
+/// `midi-learn` の相手 (`off` なら `None`)。
+#[derive(Debug, PartialEq, Clone, Copy)]
+struct Learn(Option<MapTargetRef>);
+
+impl std::str::FromStr for Learn {
+    type Err = <MapTargetRef as std::str::FromStr>::Err;
+
+    fn from_str(text: &str) -> Result<Self, Self::Err> {
+        if text == "off" {
+            return Ok(Self(None));
+        }
+        text.parse().map(|target| Self(Some(target)))
+    }
 }
 
 #[derive(Debug, PartialEq, Subcommand)]
@@ -273,6 +288,14 @@ enum Action {
         /// 16 進 2 桁のバイト (1〜256 個)
         #[arg(value_name = "HEX", value_parser = hex_byte)]
         bytes: Vec<u8>,
+    },
+    /// (--live のみ) 次に動かしたつまみ・パッドを、TARGET に割り当てる (mapping-add として足される。Undo できる)。
+    /// 待っているあいだは midi-status の "learning" に TARGET が出る。機器がなくても、midi-send で覚えさせられる:
+    /// `aoto --live midi-learn master_volume` のあと `aoto --live midi-send B0 07 40` で、どの入力の 1/cc/7 でも動く割り当てになる
+    MidiLearn {
+        /// 割り当てる先 (書き方は mapping-add --help) か、`off` (待つのをやめる)
+        #[arg(value_name = "TARGET")]
+        target: Learn,
     },
     #[command(flatten)]
     Command(Command),
@@ -711,6 +734,10 @@ fn request(cli: &Cli, input: impl std::io::Read) -> Result<Request, CliError> {
         Action::MidiStatus => Request::MidiStatus,
         Action::MidiSet { inputs } => Request::midi_set(midi_inputs(inputs)),
         Action::MidiSend { bytes } => Request::midi_send(bytes.clone()),
+        Action::MidiLearn { target } => Request::MidiLearn {
+            target: target.0,
+            expected,
+        },
     })
 }
 
@@ -833,7 +860,8 @@ fn absolute_paths(request: Request) -> Result<Request, CliError> {
         | Request::AudioRestart { .. }
         | Request::MidiStatus
         | Request::MidiSet { .. }
-        | Request::MidiSend { .. } => request,
+        | Request::MidiSend { .. }
+        | Request::MidiLearn { .. } => request,
     })
 }
 

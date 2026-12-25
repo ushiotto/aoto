@@ -12,7 +12,7 @@
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
-use aoto_core::{Command, MidiMessage, Session};
+use aoto_core::{Command, MappingId, MidiMessage, Session};
 use aoto_ipc::{
     default_socket_name, default_socket_path, Answer, AssetAnswer, AssetDepth, AssetFile,
     AssetReport, AssetState, AssetStatus, AudioChange, AudioDevice, AudioEvent, AudioEventKind,
@@ -146,11 +146,16 @@ fn midi_status() -> MidiStatus {
         received: 0,
         last,
     };
+    // ID は、読み取りでだけ作れる。
+    let mapping: MappingId = serde_json::from_str("1").expect("id");
     MidiStatus {
         serial: 1,
         inputs: MidiInputs::All,
         ports: messages.map(port).into(),
         lost: 0,
+        learning: Some(aoto_core::MappedTo::MasterVolume),
+        waiting: vec![mapping],
+        missed: 0,
         unavailable: Some(String::new()),
     }
 }
@@ -516,6 +521,8 @@ fn samples() -> Vec<String> {
         Request::midi_set(MidiInputs::All),
         Request::midi_set(MidiInputs::Only(vec![String::new()])),
         Request::midi_send(vec![0]),
+        Request::midi_learn(None),
+        Request::midi_learn(Some(aoto_core::MapTargetRef::MasterVolume)),
     ];
     // 接続の最初の 1 行と、依頼を包む封筒。
     let frames = [

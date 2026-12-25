@@ -10,7 +10,9 @@
 //!   閉じたあとに遅れて来たコールバックは、何も送らない ([`Intake::receive`])。
 //! - 弾いた音は、`App` を通らない: 文書も再生の状態も変えないので、編集の実行を待たず、待たせもしない。
 //!
-//! 錠の順番は `App` → ここ。ここを持ったまま、`App` も音声の `Controller` も取らない。
+//! - 割り当て ([`aoto_core::Mapping`]) が受け取ったものは、弾いた音にはしない ([`Deck::receive`])。
+//!
+//! 錠の順番は `App` → ここ → [`Deck`]。ここを持ったまま、`App` も音声の `Controller` も取らない。
 
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
@@ -19,6 +21,7 @@ use aoto_core::{MidiMessage, MidiParser};
 use aoto_engine::live::{plays, LiveDeed, LiveSource};
 use aoto_ipc::{AudioRefusal, AudioRefusalReason, MidiInputs, MidiPort, MidiPortState, MidiStatus};
 
+use crate::deck::Deck;
 use crate::live::Hub;
 
 /// `midi-send` の入力の番号。機器の入力は 1 から。
@@ -69,8 +72,11 @@ fn lock(activity: &Shared) -> MutexGuard<'_, Activity> {
 /// 入力 1 つのコールバックの中身。機器の層のスレッドで動く。
 pub struct Intake {
     parser: MidiParser,
+    /// 入力の ID ([`Found::id`])。割り当ての出どころになる。
+    id: Arc<str>,
     source: LiveSource,
     hub: Arc<Hub>,
+    deck: Arc<Deck>,
     activity: Shared,
 }
 
@@ -80,8 +86,10 @@ impl Intake {
     pub fn to(hub: Arc<Hub>) -> Self {
         Self {
             parser: MidiParser::new(),
+            id: "test".into(),
             source: LiveSource(1),
             hub,
+            deck: Arc::default(),
             activity: Shared::default(),
         }
     }
@@ -96,13 +104,15 @@ impl Intake {
         for message in bytes.iter().filter_map(|byte| self.parser.feed(*byte)) {
             activity.received = activity.received.wrapping_add(1);
             activity.last = Some(message);
-            play(&self.hub, at, self.source, message);
+            let mapped = self.deck.receive(Some(&self.id), at, message);
+            play(&self.hub, at, self.source, message, mapped);
         }
     }
 }
 
-fn play(hub: &Hub, at: Option<u64>, source: LiveSource, message: MidiMessage) {
-    if plays(message) {
+/// 弾いた音として送る。割り当てが受け取ったもの (`mapped`) は、弾いた音にはしない。
+fn play(hub: &Hub, at: Option<u64>, source: LiveSource, message: MidiMessage, mapped: bool) {
+    if plays(message) && !mapped {
         hub.send(at, LiveDeed::Message { source, message });
     }
 }
@@ -120,6 +130,7 @@ pub struct Controller {
     /// まだつないでいなければ `None`。
     backend: Option<Box<dyn Backend>>,
     hub: Arc<Hub>,
+    deck: Arc<Deck>,
     inputs: MidiInputs,
     found: Vec<Found>,
     open: Vec<Open>,
@@ -136,10 +147,11 @@ pub struct Controller {
 
 impl Controller {
     /// `inputs` を使う設定で始める。[`connect`](Self::connect) まで、何も開かない。
-    pub fn new(hub: Arc<Hub>, inputs: MidiInputs) -> Self {
+    pub fn new(hub: Arc<Hub>, deck: Arc<Deck>, inputs: MidiInputs) -> Self {
         Self {
             backend: None,
             hub,
+            deck,
             inputs,
             found: Vec::new(),
             open: Vec::new(),
@@ -191,6 +203,7 @@ impl Controller {
         let stays = |open: &mut Open| here(&open.id, open.arrival) && inputs.takes(&open.id);
         for closed in self.open.extract_if(.., |open| !stays(open)) {
             let Open {
+                id,
                 source,
                 activity,
                 connection,
@@ -198,6 +211,7 @@ impl Controller {
             } = closed;
             lock(&activity).closed = true;
             self.hub.send(None, LiveDeed::Release(source));
+            self.deck.with(|surface| surface.forget(&id));
             drop(connection);
         }
         let Some(backend) = &mut self.backend else {
@@ -218,8 +232,10 @@ impl Controller {
             let activity = Shared::default();
             let intake = Intake {
                 parser: MidiParser::new(),
+                id: id.as_str().into(),
                 source,
                 hub: Arc::clone(&self.hub),
+                deck: Arc::clone(&self.deck),
                 activity: Arc::clone(&activity),
             };
             match backend.open(id, intake) {
@@ -287,11 +303,18 @@ impl Controller {
                 received: 0,
                 last: None,
             });
+        let (learning, waiting, missed) = self.deck.with(|surface| {
+            let waiting = surface.waiting().to_vec();
+            (surface.learning(), waiting, surface.missed())
+        });
         MidiStatus {
             serial,
             inputs: self.inputs.clone(),
             ports: self.found.iter().map(port).chain(missing).collect(),
             lost: self.hub.lost(),
+            learning,
+            waiting,
+            missed,
             unavailable: self.unavailable.clone(),
         }
     }
@@ -323,9 +346,11 @@ impl Controller {
             }
             MidiAsk::Send(messages) => {
                 for message in messages {
-                    play(&self.hub, None, INJECTED, *message);
+                    let mapped = self.deck.receive(None, None, *message);
+                    play(&self.hub, None, INJECTED, *message, mapped);
                 }
             }
+            MidiAsk::Learn(target) => self.deck.with(|surface| surface.learn(target)),
         }
         Ok(self.status())
     }

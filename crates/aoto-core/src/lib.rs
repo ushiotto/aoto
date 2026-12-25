@@ -13,6 +13,7 @@ mod history;
 mod identity;
 mod ids;
 mod launch;
+mod mapping;
 mod midi;
 mod mixer;
 mod parameters;
@@ -42,11 +43,16 @@ pub use follow::{
 pub use history::{HistoryPlace, InvalidHistory, Position, HISTORY_BYTE_BUDGET, MAX_GESTURE_BYTES};
 pub use identity::{Identity, InvalidIdentity};
 pub use ids::{
-    AssetId, AssetRef, ClipId, ClipRef, DeviceId, DeviceRef, Generation, InvalidSelector, NoteId,
-    NoteRef, Ref, Revision, SceneId, SceneRef, TrackId, TrackRef, MAX_COUNTER,
+    AssetId, AssetRef, ClipId, ClipRef, DeviceId, DeviceRef, Generation, InvalidSelector,
+    MappingId, MappingRef, NoteId, NoteRef, Ref, Revision, SceneId, SceneRef, TrackId, TrackRef,
+    MAX_COUNTER,
 };
 pub use launch::{
     ClipLaunchSettings, ClipOrigin, EmptySlots, LaunchMode, LaunchQuantize, LaunchSettings,
+};
+pub use mapping::{
+    control_of, share_of, MapControl, MapRange, MapSource, MapTarget, MapTargetRef, MappedTo,
+    Mapping, MAX_INPUT_BYTES, MAX_MAPPED_CC, MAX_MAPPINGS, PRESSED_FROM,
 };
 pub use midi::{MidiMessage, MidiParser};
 pub use mixer::{Master, MixCatalog, MixDescriptor, MixError, MixParam, Strip};

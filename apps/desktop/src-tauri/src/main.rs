@@ -12,6 +12,9 @@ mod audio_devices;
 #[cfg(test)]
 mod audio_tests;
 mod closing;
+mod deck;
+#[cfg(test)]
+mod deck_tests;
 #[cfg(test)]
 mod job_tests;
 mod jobs;
@@ -53,6 +56,9 @@ struct AppState {
     audio: Arc<Mutex<Controller>>,
     /// MIDI の入力の持ち主。取る順番は `app` が先で、`audio` とは同時に持たない。
     midi: Arc<Mutex<midi::Controller>>,
+    /// 割り当てたつまみ・パッドに届いたものと、それを当てる側 ([`deck`])。
+    deck: Arc<deck::Deck>,
+    hand: deck::Hand,
     /// 設定ファイルに書いているあいだ持つ錠。書く順番を決めるだけのもの (`app` も `audio` も、持ったまま書かない)。
     saving: Mutex<()>,
     /// 進んでいる仕事を、どこからの、どの依頼が始めたか。`app` を持ったまま書くので、仕事が終わるより先に入っている。
@@ -67,14 +73,21 @@ impl AppState {
     /// `recovery` は、保存していない編集を書き留めるフォルダ (`App::with_recovery`)。決められなかったのなら、その理由:
     /// 書き留めずに動き、どの答えにも、その理由つきで「書き留めていない」と出る (`View.protection`)。
     fn starting_from(session: Session, audio: Controller, recovery: Result<&Path, &str>) -> Self {
-        let midi = midi::Controller::new(audio.hub(), audio.midi().clone());
+        let deck = Arc::<deck::Deck>::default();
+        let midi = midi::Controller::new(audio.hub(), Arc::clone(&deck), audio.midi().clone());
         let midi = Arc::new(Mutex::new(midi));
         let audio = Arc::new(Mutex::new(audio));
-        let port = audio_control::Port(Arc::clone(&audio), Arc::clone(&midi));
+        let port = audio_control::Port {
+            audio: Arc::clone(&audio),
+            midi: Arc::clone(&midi),
+            deck: Arc::clone(&deck),
+        };
         Self {
             app: Mutex::new(App::with_sound_and_recovery(session, port, recovery)),
             audio,
             midi,
+            deck,
+            hand: deck::Hand::default(),
             saving: Mutex::new(()),
             started: Mutex::new(None),
         }
@@ -225,6 +238,10 @@ fn handle(state: &AppState, request: &Request, from: jobs::From) -> Result<View,
         state.job_started(&view, request, from);
         view
     };
+    if matches!(request, Request::MidiSend { .. }) {
+        // 流したものが割り当てを動かすなら、答える前に当てる: 続けて `show` すれば、もう動いている。
+        state.play_deck();
+    }
     if let Some(report) = &mut view.audio {
         if state.save_preferences() {
             report.status = state.audio().status();
@@ -515,6 +532,7 @@ fn main() -> ExitCode {
             keep_the_journal_flushed(handle.clone());
             keep_metering(handle.clone());
             keep_listening(handle.clone());
+            deck::keep_playing(handle.clone());
             keep_ticking(handle);
             // アプリが終わるまで待ち受ける。
             app.manage(serve_cli(app.handle().clone()));

@@ -122,13 +122,15 @@ mod document;
 mod jobs;
 mod recovery;
 mod samples;
+pub mod surface;
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use aoto_core::{
-    AssetRef, Command, CommandClass, CommandError, LaunchReport, MidiMessage, ProjectView, Session,
+    AssetRef, Command, CommandClass, CommandError, LaunchReport, MappedTo, MidiMessage,
+    ProjectView, Session,
 };
 use aoto_file::assets::{self, Located, Ready};
 use aoto_file::recovery::{Entry, Recovered};
@@ -324,6 +326,8 @@ pub enum MidiAsk<'a> {
     Set(&'a MidiInputs),
     /// 機器から届いたのと同じ道で、流す (検査は済んでいる)。
     Send(&'a [MidiMessage]),
+    /// 次に動いたつまみ・パッドを割り当てる先 (`None` なら、待つのをやめる)。
+    Learn(Option<MappedTo>),
 }
 
 /// 音を鳴らす側。[`App`] が、変わったあとの文書と、音声の依頼を渡す先。
@@ -433,8 +437,19 @@ pub struct Order<'r>(Asked<'r>);
 
 enum Asked<'r> {
     Request(&'r Request),
+    /// 依頼と、パッドを押した時刻。
+    Pressed(&'r Request, u64),
     Finished(Box<Finished>),
     Loaded(Loaded),
+}
+
+impl<'r> Order<'r> {
+    /// 割り当てたパッドを、時刻 `at` (ホストの時計、ナノ秒) に押した依頼。同じ依頼をそのまま渡すのと、起動の境界の決まり方だけが
+    /// 違う (`aoto_engine::launch` の「パッドで押した依頼」)。
+    #[must_use]
+    pub const fn pressed(request: &'r Request, at: u64) -> Self {
+        Self(Asked::Pressed(request, at))
+    }
 }
 
 impl<'r> From<&'r Request> for Order<'r> {
@@ -1352,7 +1367,8 @@ impl App {
     /// 進まない)。[`Finished`] を渡すと確定し、そのときに、依頼が通ったのと同じことが起きる。
     pub fn execute<'r>(&mut self, order: impl Into<Order<'r>>) -> Result<View, Error> {
         let done = match order.into().0 {
-            Asked::Request(request) => self.request(request),
+            Asked::Request(request) => self.request(request, None),
+            Asked::Pressed(request, at) => self.request(request, Some(at)),
             Asked::Finished(finished) => self.finish(*finished),
             Asked::Loaded(loaded) => Ok(self.loaded(loaded)),
         };
@@ -1367,7 +1383,7 @@ impl App {
         })
     }
 
-    fn request(&mut self, request: &Request) -> Result<View, Error> {
+    fn request(&mut self, request: &Request, pressed: Option<u64>) -> Result<View, Error> {
         if self.quitting && request.class() != RequestClass::Read {
             return Err(Error::Quitting);
         }
@@ -1451,6 +1467,15 @@ impl App {
                 let send = AudioAsk::Midi(MidiAsk::Send(&messages));
                 ask(&mut *self.sound, send, &self.document)?;
             }
+            Request::MidiLearn { target, expected } => {
+                self.document.expect(*expected)?;
+                let project = self.document.session().project();
+                let target = target
+                    .map(|target| project.map_target(target))
+                    .transpose()?;
+                let learn = AudioAsk::Midi(MidiAsk::Learn(target));
+                ask(&mut *self.sound, learn, &self.document)?;
+            }
             Request::AudioSet { change, expected } => {
                 without_precondition(expected)?;
                 ask(&mut *self.sound, AudioAsk::Set(change), &self.document)?;
@@ -1466,12 +1491,15 @@ impl App {
             } => {
                 self.document.expect(*expected)?;
                 let launches = self.sound.launches(&self.document);
-                self.document.dispatch(
-                    command,
-                    expected.revision,
-                    gesture.as_deref(),
-                    &launches,
-                )?;
+                match pressed {
+                    Some(at) => self.document.press(command, at, &launches)?,
+                    None => self.document.dispatch(
+                        command,
+                        expected.revision,
+                        gesture.as_deref(),
+                        &launches,
+                    )?,
+                }
                 if command.class() == CommandClass::Edit {
                     self.journal(&Entry::Dispatch {
                         command: command.clone(),
@@ -1747,7 +1775,8 @@ fn reaches_the_sound(request: &Request) -> bool {
         | Request::AudioRestart { .. }
         | Request::MidiStatus
         | Request::MidiSet { .. }
-        | Request::MidiSend { .. } => false,
+        | Request::MidiSend { .. }
+        | Request::MidiLearn { .. } => false,
         // 編集・Undo・Redo はプロジェクトを、再生のコマンドは再生の状態を変える。
         // バッチは、中のコマンドがいくつあっても 1 つの依頼なので、渡すのも 1 度。
         // 新規と開く、取り戻すは、別のプロジェクトに替わり、再生が止まり、世代が進む。

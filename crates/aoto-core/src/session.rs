@@ -284,7 +284,7 @@ impl Session {
     /// つまみを動かしているあいだの編集のように、細かい編集がいくつも続くとき、呼ぶ側は同じ合言葉を付ける。
     /// 直前の履歴が同じ合言葉の編集で、今回が同じものの同じパラメータの書き換え (テンポ、同じトラックの Gain、
     /// 同じノートの位置、同じクリップの長さ、など) なら、履歴は 1 段のまま、あとの値だけが替わる:
-    /// Undo 1 回で、ジェスチャーの前に戻る。同じデバイスの同じパラメータの組を書き換えるバッチどうしも、同じようにまとまる。
+    /// Undo 1 回で、ジェスチャーの前に戻る。つまみの値だけを書き換えるバッチどうしも、あとのバッチが前のつまみをすべて含めば、同じようにまとまる。
     /// そうでなければ (別のパラメータ、ほかのバッチ、足す・消す編集)、
     /// ふつうの編集と同じく新しい段になる。どちらでも revision は 1 進む。決まりの全体は [`crate::history`] の「ジェスチャー」。
     /// 合言葉は呼ぶ側が決める (コアは時計を持たない)。
@@ -313,7 +313,7 @@ impl Session {
             Route::Edit(_) => self.commit(std::slice::from_ref(command), gesture),
             Route::Runtime(runtime) => {
                 not_in_a_gesture()?;
-                self.runtime.apply(&self.project, runtime)
+                self.runtime.apply(&self.project, runtime, None)
             }
             Route::Undo => {
                 not_in_a_gesture()?;
@@ -323,6 +323,19 @@ impl Session {
                 not_in_a_gesture()?;
                 self.step(History::redo)
             }
+        }
+    }
+
+    /// パッドで押した再生のコマンドを実行する。[`Session::dispatch`] と同じで、起動の依頼が、押した時刻 `pressed`
+    /// (ホストの時計、ナノ秒) を持つところだけが違う ([`crate::LaunchRequest::pressed`])。編集には、時刻は関わらない。
+    ///
+    /// # Errors
+    ///
+    /// [`Session::dispatch`] が失敗するとき。その場合、状態は一切変わらない。
+    pub fn press(&mut self, command: &Command, pressed: u64) -> Result<(), CommandError> {
+        match command.route() {
+            Route::Runtime(runtime) => self.runtime.apply(&self.project, runtime, Some(pressed)),
+            Route::Edit(_) | Route::Undo | Route::Redo => self.dispatch(command),
         }
     }
 

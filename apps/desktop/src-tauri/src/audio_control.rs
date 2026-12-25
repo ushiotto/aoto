@@ -85,6 +85,7 @@ use aoto_ipc::{
 
 use crate::audio::{Fault, Link, Renderer, Returned};
 use crate::audio_devices::{Backend, OpenConfig, OpenError, Stream};
+use crate::deck::Deck;
 use crate::live::Hub;
 use crate::midi;
 use crate::preferences::{Preferences, Settings};
@@ -1291,15 +1292,21 @@ impl Controller {
 /// [`Controller`] を、`App` につなぐ口 ([`Sound`])。`App` の `Mutex` を持ったまま、`Controller` の `Mutex` を取る
 /// (順番は、いつもこの向き)。
 ///
-/// MIDI の依頼は、MIDI の `Controller` に渡す。2 つの錠は、同時には持たない。
-pub struct Port(pub Arc<Mutex<Controller>>, pub Arc<Mutex<midi::Controller>>);
+/// MIDI の依頼は、MIDI の `Controller` に渡す。2 つの錠は、同時には持たない。文書が変わるたびに、割り当ての写し ([`Deck`]) も
+/// 新しくする: `App` を持ったままなので、当てるスレッドが見る文書とずれない。
+pub struct Port {
+    pub audio: Arc<Mutex<Controller>>,
+    pub midi: Arc<Mutex<midi::Controller>>,
+    pub deck: Arc<Deck>,
+}
 
 impl Sound for Port {
     fn publish(&mut self, document: &Document) {
-        self.0
+        self.audio
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .publish(document);
+        self.deck.with(|surface| surface.follow(document));
     }
 
     fn audio(
@@ -1309,17 +1316,17 @@ impl Sound for Port {
     ) -> Result<AudioReport, AudioRefusal> {
         let AudioAsk::Midi(midi) = ask else {
             return self
-                .0
+                .audio
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner)
                 .request(ask, document);
         };
         let status = self
-            .1
+            .midi
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .request(midi)?;
-        let mut audio = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut audio = self.audio.lock().unwrap_or_else(PoisonError::into_inner);
         audio.remember_midi(&status.inputs);
         let report = audio.request(ask, document)?;
         Ok(AudioReport {
@@ -1329,14 +1336,14 @@ impl Sound for Port {
     }
 
     fn playhead(&self, document: &Document) -> Option<Heard> {
-        self.0
+        self.audio
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .playhead(document)
     }
 
     fn launches(&self, document: &Document) -> Acknowledged {
-        self.0
+        self.audio
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .launches(document)

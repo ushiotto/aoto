@@ -20,7 +20,7 @@ use crate::sounds::Sound;
 #[derive(Debug, Clone, PartialEq)]
 pub enum BuildError {
     Command {
-        command: Command,
+        command: Box<Command>,
         source: CommandError,
     },
     Invalid(InvalidProject),
@@ -48,7 +48,7 @@ fn session(mut session: Session, commands: &[Command]) -> Result<Session, BuildE
         session
             .dispatch(command)
             .map_err(|source| BuildError::Command {
-                command: command.clone(),
+                command: Box::new(command.clone()),
                 source,
             })?;
     }

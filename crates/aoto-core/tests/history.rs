@@ -522,9 +522,9 @@ proptest! {
     }
 }
 
-/// バッチがまとまるのは、同じデバイスの同じパラメータの組だけ。
+/// バッチがまとまるのは、直前の段のつまみをすべて含むときだけ。
 #[test]
-fn a_batch_merges_only_onto_the_same_parameters_of_the_same_device() {
+fn a_batch_merges_only_onto_an_entry_whose_dials_it_all_turns() {
     let mut s = Session::demo();
     let set = |track: usize, param, value: f32| Command::tune(track, param, value);
     let pair = |track: usize, bits: f32, rate: f32| {
@@ -547,18 +547,20 @@ fn a_batch_merges_only_onto_the_same_parameters_of_the_same_device() {
     assert_eq!(s.undo_depth(), 4, "組と 1 つ");
     s.transact(&pair(2, 4.0, 400.0), None, Some("l"))
         .expect("pair");
-    assert_eq!(s.undo_depth(), 5, "1 つと組");
+    assert_eq!(s.undo_depth(), 4, "1 つに、つまみが 1 つ増えた");
     // 同じパラメータが 2 度出るバッチは、値がつながっていてもまとめない。
     let twice = [set(1, ParamId::GainDb, 1.0), set(1, ParamId::GainDb, 0.0)];
     s.transact(&twice, None, Some("m")).expect("twice");
     s.transact(&twice, None, Some("m")).expect("twice");
-    assert_eq!(s.undo_depth(), 7);
+    assert_eq!(s.undo_depth(), 6);
 }
 
-/// レビュー (#107): 違うトラックの、違うパラメータの組は、同じ合言葉で続けてもまとめない (1 つのデバイスではない)。
+/// 違うトラックのつまみの組も、同じ合言葉で続ければ 1 段 (MIDI のつまみを 2 つ同時に回す: #43)。Undo で、どちらも回す前に戻る。
+/// 途中までまとめて壊れた段を作らないこと (レビュー #82 / #107) は、`after_every_request_…` が、どの並びでも確かめる。
 #[test]
-fn a_batch_across_two_tracks_never_merges_even_when_its_parameters_differ() {
+fn a_batch_across_two_tracks_is_one_undo_step_that_restores_both() {
     let mut s = Session::demo();
+    let start = s.project().clone();
     let across = |db: f32, bits: f32| {
         [
             Command::tune(1, ParamId::GainDb, db),
@@ -569,7 +571,9 @@ fn a_batch_across_two_tracks_never_merges_even_when_its_parameters_differ() {
         .expect("first");
     s.transact(&across(5.0, 7.0), None, Some("k"))
         .expect("again");
-    assert_eq!(s.undo_depth(), 2);
+    assert_eq!(s.undo_depth(), 1);
+    s.dispatch(&Command::Undo).expect("undo");
+    assert_eq!(*s.project(), start);
 }
 
 /// 画面の ＋ を続けて押したときと同じ: メトロノームの音量は 1 段にまとまり、カウントインの小節数とはまとまらない。
@@ -666,19 +670,19 @@ fn a_gesture_merges_only_the_same_key_and_the_same_target() {
     s.dispatch_with(&add, None, Some("c")).expect("c");
     s.dispatch_with(&add, None, Some("c")).expect("c");
     assert_eq!(depth(&s), 8);
-    // 2 つのデバイスにまたがるバッチは、同じ合言葉でもまとまらない。まとめないほうが、いつでも安全。
+    // 2 つのデバイスにまたがるバッチも、つまみが同じなら、同じ合言葉でまとまる。
     let both = |db: f32| [gain(1, db), gain(2, db)];
     s.transact(&both(1.0), None, Some("d")).expect("d");
     s.transact(&both(2.0), None, Some("d")).expect("d");
-    assert_eq!(depth(&s), 10);
+    assert_eq!(depth(&s), 9);
     // バッチのあとの 1 つの編集も、バッチの段にはまとまらない (新しい段になり、そこから先はまとまる)。
     s.dispatch_with(&gain(2, 3.0), None, Some("d")).expect("d");
-    assert_eq!(depth(&s), 11);
+    assert_eq!(depth(&s), 10);
     s.dispatch_with(&gain(2, 4.0), None, Some("d")).expect("d");
-    assert_eq!(depth(&s), 11);
+    assert_eq!(depth(&s), 10);
     // 変更が 1 つだけのバッチは、そのコマンドを 1 つ実行したのと同じ。
     s.transact(&[gain(2, 5.0)], None, Some("d")).expect("d");
-    assert_eq!(depth(&s), 11);
+    assert_eq!(depth(&s), 10);
     s.dispatch(&Command::Undo).expect("undo");
     assert_eq!(s.project().tracks[1].number(ParamId::GainDb), Some(2.0));
 }

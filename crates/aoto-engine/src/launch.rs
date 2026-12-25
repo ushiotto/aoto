@@ -12,6 +12,13 @@
 //!   ([`Timeline::frame_at`] と同じ決まり)。ブロックは、そのフレームで切る。
 //!   計画が替わるたびに決め直す: 拍子を変えても、頭出しをしても、新しい曲の位置から見た次の境界になる。テンポを変えても、
 //!   拍は同じ (フレームが変わる)。
+//! - **パッドで押した依頼は、押したときに聞こえていた位置から決める** ([`Hearing`])。押してから計画が届くまでに位置は進むので、
+//!   受け取った位置から決めると、境界の直前に押したものが、次の境界まで待つ。だから:
+//!   - 境界の前に押したものは、届くのが境界のあとでも、その境界に数える。
+//!   - 境界を少し過ぎて押したものも、その境界に数える ([`LATE_TOLERANCE_NS`] まで。ただし、境界の間隔の 1/4 まで)。
+//!   - どちらも、すぐに起きて、クリップの頭はその境界にある: 頭から鳴っていたのと同じ位置を、途中から鳴らす。
+//!   - 届いたのが境界から [`LATE_LIMIT_NS`] よりあとなら、間に合わなかったものとして、次の境界を待つ。
+//!   - 出力の時刻が分からないとき (書き出しなど) と、画面・CLI の依頼は、受け取った位置から決める。
 //! - **クリップは、自分の時計で回る。** 起動した拍が 0。クリップの中の位置は `(曲の拍 - 頭) mod クリップの長さ` で、すべて整数の
 //!   tick。曲の時計から引くだけなので、何周しても、曲とも、ほかのクリップともずれない。
 //! - **ループの折り返し**: 鳴っているクリップの頭は、曲と一緒に、ループの長さだけ前へ動く ([`ClipOrigin::moved_back`])。だから、
@@ -41,12 +48,85 @@
 
 use aoto_core::{
     follow::{draw, follow, Followed},
-    Beats, ClipId, ClipOrigin, LaunchAction, LaunchQuantize, SampleFrame, TimeSignature, TrackId,
-    MAX_TRACKS,
+    Beats, ClipId, ClipOrigin, Grid, LaunchAction, LaunchQuantize, SampleFrame, TimeSignature,
+    TrackId, MAX_TRACKS,
 };
 
 use crate::plan::{Cell, ClipPlan, Deed, PlannedLaunch, TrackPlan};
 use crate::timeline::Timeline;
+
+/// 境界を過ぎて押したパッドを、その境界に数える幅 (ナノ秒)。50 ms: 拍に合わせて叩いたときのずれは、ふつうこれより小さい。
+pub const LATE_TOLERANCE_NS: u64 = 50_000_000;
+/// 境界からこれより遅れて届いた押しは、次の境界を待つ (ナノ秒)。遅れて起きるほど、頭の音を多く失う。
+pub const LATE_LIMIT_NS: u64 = 250_000_000;
+
+/// 押した時刻に、曲のどこが聞こえていたかを決めるもの。
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Hearing {
+    /// 次に書くフレームがスピーカーから出る時刻 (ホストの時計、ナノ秒)。
+    pub(crate) output: u64,
+    /// 1 秒の拍 (tick)。
+    pub(crate) ticks_per_second: f64,
+    pub(crate) passage: Passage,
+}
+
+/// 曲が途切れずに進み始めた拍。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Passage {
+    pub(crate) from: Beats,
+    /// ループの折り返しで始まったか (折り返しは、待っている依頼が起きるところ)。
+    pub(crate) wrapped: bool,
+}
+
+impl Passage {
+    pub(crate) const START: Self = Self {
+        from: Beats::ZERO,
+        wrapped: false,
+    };
+}
+
+impl Hearing {
+    /// `nanos` のあいだに進む tick。
+    fn ticks(&self, nanos: u64) -> u64 {
+        // 7 分ほどまでの差は f64 で正確。押してから届くまでは、ずっと短い。
+        let seconds = std::time::Duration::from_nanos(nanos).as_secs_f64();
+        #[expect(
+            clippy::cast_possible_truncation,
+            clippy::cast_sign_loss,
+            reason = "負にならない。大きすぎる値は、端に寄る"
+        )]
+        let ticks = (seconds * self.ticks_per_second).round() as u64;
+        ticks
+    }
+
+    /// `pressed` に押した、格子 `grid` の依頼が起きるはずだった拍。もう過ぎているときだけ返す: まだなら、待てばよい。
+    /// `position` は、次に書くフレームの頭の拍。
+    fn missed(
+        &self,
+        pressed: u64,
+        grid: Grid,
+        position: Beats,
+        signature: TimeSignature,
+    ) -> Option<Beats> {
+        let Passage { from, wrapped } = self.passage;
+        let back = self.ticks(self.output.saturating_sub(pressed));
+        // 折り返し・頭出しの前に押していたら、`from` より前。
+        let before = position.ticks().saturating_sub(from.ticks()) < back;
+        let heard = Beats::from_ticks(position.ticks().saturating_sub(back)).max(from);
+        let next = grid.at_or_after(heard, signature);
+        let after = grid.at_or_after(Beats::from_ticks(next.ticks().saturating_add(1)), signature);
+        let interval = after.ticks().saturating_sub(next.ticks());
+        let tolerance = self.ticks(LATE_TOLERANCE_NS).min(interval / 4);
+        let earliest = heard.ticks().saturating_sub(tolerance);
+        let target = if wrapped && (before || earliest <= from.ticks()) {
+            from
+        } else {
+            grid.at_or_after(Beats::from_ticks(earliest).max(from), signature)
+        };
+        let late = position.ticks().checked_sub(target.ticks())?;
+        (late <= self.ticks(LATE_LIMIT_NS)).then_some(target)
+    }
+}
 
 /// 待っている依頼の世代と、起きる拍。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -271,11 +351,11 @@ impl Lane {
 
     /// 起動 `launch` の取り下げ `entry` を当てる。まだ待っていれば、待つのをやめるだけ。もう鳴っていれば、止まるのを待つ
     /// (待たない依頼なら、いま止める)。どちらでもなければ、もう用はない。
-    fn withdraw(&mut self, entry: &PlannedLaunch, launch: u64, position: Beats) {
+    fn withdraw(&mut self, entry: &PlannedLaunch, launch: u64, position: Beats, late: bool) {
         if self.queued.is_some_and(|queued| queued.launch == launch) {
             self.queued = None;
         } else if self.active.is_some_and(|active| active.launch == launch) {
-            if entry.quantize == LaunchQuantize::None {
+            if entry.quantize == LaunchQuantize::None || late {
                 self.fire(entry, position, position);
             } else {
                 self.queued = Some(Mark {
@@ -298,8 +378,9 @@ impl Lane {
         self.forget_cancelled(track, applied);
         let mut cut = false;
         for entry in track.launches.iter().filter(|entry| entry.launch > applied) {
+            let late = now.missed(entry);
             if let Deed::Withdraw(launch) = entry.deed {
-                self.withdraw(entry, launch, now.position);
+                self.withdraw(entry, launch, now.position, late.is_some());
             } else if entry.quantize == LaunchQuantize::None {
                 cut |= matches!(entry.deed, Deed::Cut);
                 // 依頼のあとに頭出しがあれば、頭出しをしたときに鳴っていたことになる。
@@ -309,6 +390,8 @@ impl Lane {
                     now.launch_beat
                 };
                 self.fire(entry, origin, now.position);
+            } else if let (Some(beat), Deed::Start(_) | Deed::Stop) = (late, &entry.deed) {
+                self.fire(entry, beat, now.position);
             } else {
                 self.queued = matches!(entry.deed, Deed::Start(_) | Deed::Stop).then_some(Mark {
                     launch: entry.launch,
@@ -379,6 +462,22 @@ pub(crate) struct Now {
     pub(crate) seeks: u64,
     /// この計画で、頭出しをしたか。
     pub(crate) sought: bool,
+    /// 曲が動いていて、出力の時刻が分かっていれば、いつ、どこが聞こえていたか。
+    pub(crate) hearing: Option<Hearing>,
+}
+
+impl Now {
+    /// 待つ依頼 `entry` が、もう過ぎた境界に数えるものなら、その拍 ([`Hearing::missed`])。
+    fn missed(&self, entry: &PlannedLaunch) -> Option<Beats> {
+        let waits = entry.quantize != LaunchQuantize::None && entry.seeks == self.seeks;
+        let (hearing, pressed) = (self.hearing.as_ref()?, entry.pressed.filter(|_| waits)?);
+        hearing.missed(
+            pressed,
+            entry.quantize.grid(),
+            self.position,
+            self.signature,
+        )
+    }
 }
 
 /// トラック 1 つの起動の状態と、どのトラックのものか。

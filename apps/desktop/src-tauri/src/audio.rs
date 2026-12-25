@@ -383,6 +383,7 @@ impl Renderer {
             core.inbox
                 .collect(moment, core.sample_rate, frames, &mut core.events);
         }
+        core.engine.hear_at(moment.map(|moment| moment.output));
         let mut live = &mut core.events[..];
         let mut start = 0;
         for block in data.chunks_mut(MAX_BLOCK_FRAMES * channels) {

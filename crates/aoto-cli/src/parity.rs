@@ -57,6 +57,10 @@ fn arguments(request: &Request) -> Vec<String> {
         Request::MidiSend { bytes, .. } => std::iter::once("midi-send".to_owned())
             .chain(bytes.iter().map(|byte| format!("{byte:02X}")))
             .collect(),
+        Request::MidiLearn { target, expected } => {
+            let target = target.map_or_else(|| "off".to_owned(), |target| target.to_string());
+            with(expected, &None, vec!["midi-learn".to_owned(), target])
+        }
         Request::AudioSet {
             change:
                 AudioChange {
@@ -410,6 +414,14 @@ fn command_arguments(command: &Command) -> Vec<String> {
         Command::TransportStop => ("transport-stop", vec![]),
         Command::TransportToggle => ("transport-toggle", vec![]),
         Command::TransportSeek { position } => ("transport-seek", vec![s(position)]),
+        Command::MappingAdd { source, target } => ("mapping-add", vec![s(source), s(target)]),
+        Command::MappingSetSource { mapping, source } => {
+            ("mapping-set-source", vec![s(mapping), s(source)])
+        }
+        Command::MappingSetRange { mapping, from, to } => {
+            ("mapping-set-range", vec![s(mapping), s(from), s(to)])
+        }
+        Command::MappingRemove { mapping } => ("mapping-remove", vec![s(mapping)]),
         Command::Undo => ("undo", vec![]),
         Command::Redo => ("redo", vec![]),
     };
@@ -450,7 +462,11 @@ impl aoto_app::Sound for FakeAudio {
             aoto_app::AudioAsk::Status
             | aoto_app::AudioAsk::Devices
             | aoto_app::AudioAsk::Meters
-            | aoto_app::AudioAsk::Midi(aoto_app::MidiAsk::Status | aoto_app::MidiAsk::Send(_)) => {}
+            | aoto_app::AudioAsk::Midi(
+                aoto_app::MidiAsk::Status
+                | aoto_app::MidiAsk::Send(_)
+                | aoto_app::MidiAsk::Learn(_),
+            ) => {}
             aoto_app::AudioAsk::Midi(aoto_app::MidiAsk::Set(inputs)) => {
                 if let MidiInputs::Only(ids) = inputs {
                     if ids.iter().any(|id| !MIDI_PORTS[..2].contains(&id.as_str())) {
@@ -730,7 +746,8 @@ impl Side {
             | Request::AudioRestart { .. }
             | Request::MidiStatus
             | Request::MidiSet { .. }
-            | Request::MidiSend { .. } => request.clone(),
+            | Request::MidiSend { .. }
+            | Request::MidiLearn { .. } => request.clone(),
         }
     }
 
@@ -1085,6 +1102,7 @@ impl Rig {
                 | Request::MidiStatus
                 | Request::MidiSet { .. }
                 | Request::MidiSend { .. }
+                | Request::MidiLearn { .. }
         );
         if is_audio {
             // 音声の依頼は、通っても通らなくても、文書もディスクも変えない (設定は、プロジェクトにも履歴にも入らない)。
@@ -1261,7 +1279,8 @@ impl Rig {
             | Request::AudioRestart { .. }
             | Request::MidiStatus
             | Request::MidiSet { .. }
-            | Request::MidiSend { .. } => {}
+            | Request::MidiSend { .. }
+            | Request::MidiLearn { .. } => {}
         }
         // どの依頼のあとも (編集の直後も、失敗した依頼のあとも)、ファイルモードのファイルは、
         // 起動中のアプリがいま保存したら書く中身と 1 バイトも違わない。
@@ -1309,6 +1328,7 @@ fn variant(request: &Request) -> String {
         Request::MidiStatus => "midi-status".to_owned(),
         Request::MidiSet { .. } => "midi-set".to_owned(),
         Request::MidiSend { .. } => "midi-send".to_owned(),
+        Request::MidiLearn { .. } => "midi-learn".to_owned(),
     }
 }
 
@@ -1444,6 +1464,33 @@ fn table() -> Vec<(Request, bool)> {
         (Request::midi_set(MidiInputs::All), true),
         (Request::midi_send(vec![0x90, 60, 100, 0x80, 60, 0]), true),
         (Request::midi_send(vec![0x90, 60]), false),
+        (Request::midi_learn(Some(MapTargetRef::MasterVolume)), true),
+        (
+            Request::midi_learn(Some(MapTargetRef::TrackMute { track: 99.into() })),
+            false,
+        ),
+        (Request::midi_learn(None), true),
+        // 割り当て。同じ組と、値へのノートは断られる。
+        (map("1/cc/7", "master_volume"), true),
+        (map("1/cc/7", "master_volume"), false),
+        (map("10/note/36", "master_volume"), false),
+        (map("10/note/36/101", "play_stop"), true),
+        (
+            dispatch(Command::MappingSetSource {
+                mapping: 2.into(),
+                source: "10/note/37".parse().expect("source"),
+            }),
+            true,
+        ),
+        (
+            dispatch(Command::MappingSetRange {
+                mapping: 1.into(),
+                from: 0.0,
+                to: -12.0,
+            }),
+            true,
+        ),
+        (dispatch(Command::MappingRemove { mapping: 2.into() }), true),
         // 音声ファイル。まだ保存していないので、復旧用の記録の隣に置かれる。
         (import(KICK), true),
         (import("garbage.aoto"), false),
@@ -1943,6 +1990,14 @@ fn nowhere() -> aoto_core::AssetSource {
     }
 }
 
+/// 割り当てを足す。
+fn map(source: &str, target: &str) -> Request {
+    dispatch(Command::MappingAdd {
+        source: source.parse().expect("source"),
+        target: target.parse().expect("target"),
+    })
+}
+
 fn new() -> Request {
     Request::New {
         expected: Expected::NOTHING,
@@ -1967,6 +2022,7 @@ fn expecting(mut request: Request, expected: Expected) -> Request {
         | Request::MidiSend { .. } => panic!("show と音声の依頼に前提は付かない"),
         Request::Dispatch { expected: slot, .. }
         | Request::Batch { expected: slot, .. }
+        | Request::MidiLearn { expected: slot, .. }
         | Request::New { expected: slot }
         | Request::Open { expected: slot, .. }
         | Request::Save { expected: slot, .. }

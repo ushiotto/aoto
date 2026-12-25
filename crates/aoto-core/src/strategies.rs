@@ -9,9 +9,10 @@ use proptest::prelude::*;
 use crate::ids::Raw;
 use crate::{
     AssetId, AssetRef, AssetSource, ClipId, ClipRef, Command, DeviceId, DeviceKind, DeviceRef,
-    EmptySlots, FollowDeed, FollowUnit, Identity, Instrument, LaunchMode, LaunchQuantize, MixParam,
-    NoteId, NoteRef, ParamId, ParamValue, Range, Ref, SceneId, SceneRef, SongPosition, TrackId,
-    TrackRef, LEGACY_CHAIN,
+    EmptySlots, FollowDeed, FollowUnit, Identity, Instrument, LaunchMode, LaunchQuantize,
+    MapControl, MapSource, MapTarget, MapTargetRef, MappingId, MappingRef, MixParam, NoteId,
+    NoteRef, ParamId, ParamValue, Range, Ref, SceneId, SceneRef, SongPosition, TrackId, TrackRef,
+    LEGACY_CHAIN,
 };
 
 /// enum の値すべてから選ぶ。値を足しても、ここは書き換えなくてよい。
@@ -179,7 +180,73 @@ fn asset_source() -> impl Strategy<Value = Box<AssetSource>> {
 ///
 /// 組ごとに `boxed` でヒープに置く (置かなければ、作った木が値のまま、テストのスレッドのスタックに積まれる)。
 pub fn edit() -> impl Strategy<Value = Command> {
-    prop_oneof![5 => sound_and_notes().boxed(), 1 => routing().boxed()]
+    prop_oneof![
+        10 => sound_and_notes().boxed(),
+        2 => routing().boxed(),
+        1 => mapping().boxed(),
+    ]
+}
+
+/// 割り当ての出どころ。少ない種類から選ぶので、同じつまみが何度も出る。範囲の外の番号も混ざる。
+pub fn map_source() -> impl Strategy<Value = MapSource> {
+    let control = prop_oneof![
+        6 => prop::sample::select(vec![0u8, 1, 64, 74, 119, 120]).prop_map(MapControl::Cc),
+        3 => prop::sample::select(vec![0u8, 36, 37, 127, 128]).prop_map(MapControl::Note),
+    ];
+    let input = prop_oneof![
+        3 => Just(None),
+        2 => prop::sample::select(vec!["101", "102", "a/b", ""])
+            .prop_map(|id| Some(id.to_owned())),
+    ];
+    let channel = prop::sample::select(vec![1u8, 1, 1, 2, 16, 0, 17]);
+    (input, channel, control).prop_map(|(input, channel, control)| MapSource {
+        input,
+        channel,
+        control,
+    })
+}
+
+/// 割り当ての先。すべての種類が出る。
+pub fn map_target() -> impl Strategy<Value = MapTargetRef> {
+    prop_oneof![
+        4 => (track(), set_param()).prop_map(|(track, (device, param, _))| {
+            MapTarget::DeviceParam { track, device, param }
+        }),
+        2 => (track(), any_value::<MixParam>())
+            .prop_map(|(track, param)| MapTarget::TrackMix { track, param }),
+        2 => (track(), (6usize..12).prop_map(Ref::Position))
+            .prop_map(|(track, to)| MapTarget::SendLevel { track, to }),
+        1 => Just(MapTarget::MasterVolume),
+        2 => (track(), scene()).prop_map(|(track, scene)| MapTarget::ClipLaunch { track, scene }),
+        1 => scene().prop_map(|scene| MapTarget::SceneLaunch { scene }),
+        1 => track().prop_map(|track| MapTarget::TrackStop { track }),
+        1 => Just(MapTarget::PlayStop),
+        1 => Just(MapTarget::TransportStart),
+        1 => Just(MapTarget::TransportStop),
+        1 => track().prop_map(|track| MapTarget::TrackArm { track }),
+        1 => track().prop_map(|track| MapTarget::TrackMute { track }),
+        1 => track().prop_map(|track| MapTarget::TrackSolo { track }),
+    ]
+}
+
+/// MIDI の割り当てを足す・変える・消す編集。
+pub fn mapping() -> impl Strategy<Value = Command> {
+    let mapping = || selector::<MappingId>(5).prop_map(|mapping: MappingRef| mapping);
+    let end = || {
+        prop_oneof![
+            4 => prop::sample::select(vec![-1.0f32, -0.0, 0.0, 1.0, 2.0, 6.0]),
+            1 => -80.0f32..20_000.0,
+        ]
+    };
+    prop_oneof![
+        5 => (map_source(), map_target())
+            .prop_map(|(source, target)| Command::MappingAdd { source, target }),
+        1 => (mapping(), map_source())
+            .prop_map(|(mapping, source)| Command::MappingSetSource { mapping, source }),
+        2 => (mapping(), end(), end())
+            .prop_map(|(mapping, from, to)| Command::MappingSetRange { mapping, from, to }),
+        1 => mapping().prop_map(|mapping| Command::MappingRemove { mapping }),
+    ]
 }
 
 /// [`routing`] のほかの編集すべて。
