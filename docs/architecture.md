@@ -422,6 +422,8 @@ aoto-desktop (Tauri、cpal)     aoto-cli (clap)      一番上: CLI は aoto-aud
   | CLI | `aoto --live meters` のとき | 同じ値を読む (`Request::Meters`。読むだけの依頼) |
 
   音声の流れがない、または流れがまだ前の文書を鳴らしているあいだは、すべて無音と答える。
+  読むたびに書き込みと重なって読めなかったときは、無音とは答えない: 同じ流れ・同じ文書の、前に読めた値を返し (`Follower`)、
+  それもなければ、CLI は `meters_busy` で断り、画面には何も送らない (前の表示のまま)。
 
 ### 準備済みの計画
 

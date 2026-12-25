@@ -13,7 +13,8 @@ peak_db: [number | null, number | null],
  */
 rms_db: [number | null, number | null], 
 /**
- * 0 dB を超えたサンプルの数。同じ音声の流れが同じ文書を鳴らしているあいだ、増えるだけ。
+ * 0 dB を超えたサンプルの数。同じ音声の流れが同じ文書を鳴らしているあいだ、増えるだけ
+ * (トラックを消すと、そのトラックの数は捨てる)。
  */
 samples_over_0db: number, 
 /**

@@ -613,7 +613,7 @@ fn meters_go_through_the_real_callback_without_changing_the_sound_or_the_documen
                 let meters = answer.audio.clone().and_then(|audio| audio.meters);
                 let meters = meters.expect("meters in the answer");
                 assert!(meters.master.peak_db[0].is_some(), "{meters:?}");
-                assert_eq!(meters, state.meters(), "画面に届くのも、同じ値");
+                assert_eq!(Some(meters), state.meters(), "画面に届くのも、同じ値");
                 assert_eq!(meters.tracks.len(), view.project.tracks.len());
                 assert_eq!(
                     (answer.sequence, answer.revision),
@@ -631,7 +631,8 @@ fn meters_go_through_the_real_callback_without_changing_the_sound_or_the_documen
 #[test]
 fn meters_are_silent_without_a_stream_and_never_show_the_previous_document() {
     let (state, mock) = state();
-    let quiet = |meters: &Meters| {
+    let quiet = |meters: &Option<Meters>| {
+        let meters = meters.as_ref().expect("meters");
         let mut all = meters.tracks.iter().map(|track| track.meter);
         meters.master == Meter::default() && all.all(|meter| meter == Meter::default())
     };
@@ -656,14 +657,20 @@ fn meters_are_silent_without_a_stream_and_never_show_the_previous_document() {
 /// 画面へは、窓が見えていて、値が変わったときだけ送る。見えないあいだは読みもせず、見えるようになったら 1 度送る。
 #[test]
 fn meters_are_sent_to_the_window_only_while_visible_and_only_when_they_change() {
-    let level = |peak: f32| Meters {
-        tracks: Vec::new(),
-        master: Meter::from_amplitude([peak; 2], [peak; 2], 0, 0),
+    let level = |peak: f32| {
+        Some(Meters {
+            tracks: Vec::new(),
+            master: Meter::from_amplitude([peak; 2], [peak; 2], 0, 0),
+        })
     };
     let mut feed = MeterFeed::default();
-    assert_eq!(feed.next(true, || level(0.5)), Some(level(0.5)));
+    assert_eq!(feed.next(true, || level(0.5)), level(0.5));
     assert_eq!(feed.next(true, || level(0.5)), None);
-    assert_eq!(feed.next(true, || level(0.25)), Some(level(0.25)));
+    assert_eq!(feed.next(true, || level(0.25)), level(0.25));
+    // 読めなかったら、送らない (無音も送らない)。次に読めた値が同じなら、それも送らない。
+    assert_eq!(feed.next(true, || None), None);
+    assert_eq!(feed.next(true, || level(0.25)), None);
     assert_eq!(feed.next(false, || panic!("見えないのに読んだ")), None);
-    assert_eq!(feed.next(true, || level(0.25)), Some(level(0.25)));
+    assert_eq!(feed.next(true, || None), None);
+    assert_eq!(feed.next(true, || level(0.25)), level(0.25));
 }

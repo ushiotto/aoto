@@ -20,7 +20,9 @@
 //! # 受け渡し
 //!
 //! [`Board`] は、大きさの決まった、原子的な数の並び。書き手は待たない。読み手は、書いている最中に読んだと分かったら読み直す
-//! (前とあとの番号 `sequence` が同じ偶数なら、まるごと 1 回ぶん)。書き手は 1 人 (音声の流れ 1 つにつき、エンジン 1 つと [`Board`] 1 つ)。
+//! (前とあとの番号 `sequence` が同じ偶数なら、まるごと 1 回ぶん)。読み直しても読めなかったこと ([`Unread::Contended`]) は、
+//! まだ書かれていないこと ([`Unread::Unpublished`]) とは別に返る: 無音ではない。[`Follower`] は、そのとき、前に読めた値を返す。
+//!書き手は 1 人 (音声の流れ 1 つにつき、エンジン 1 つと [`Board`] 1 つ)。
 
 use std::sync::atomic::{fence, AtomicU32, AtomicU64, Ordering};
 
@@ -225,6 +227,50 @@ pub struct Reading {
     master: Level,
 }
 
+/// 掲示板から読めなかった理由。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Unread {
+    /// まだ 1 度も書かれていない。
+    Unpublished,
+    /// 書かれているが、読むたびに書き手と重なった。値は分からない (無音ではない)。
+    Contended,
+}
+
+/// 値は書かれているが、いまは分からない: 読むたびに書き手と重なり、代わりにできる前の値もない。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Missing;
+
+/// 掲示板 1 つを読み続ける人。書き手と重なって読めなかったら、前に読めた値を返す: 音が消えたようにも、
+/// 増えるだけの数 ([`Level::over`]) が 0 に戻ったようにも見せない。流れ 1 つ ([`Board`] 1 つ) につき 1 つ作る。
+#[derive(Debug, Default)]
+pub struct Follower {
+    last: Option<Reading>,
+}
+
+impl Follower {
+    /// `board` の、文書 `generation` を鳴らしているときの値。まだ書かれていないか、流れがまだ別の文書を鳴らしていれば
+    /// `None` (無音)。
+    ///
+    /// # Errors
+    ///
+    /// 書き手と重なって読めず、この文書の値を、まだ 1 度も読めていないとき ([`Missing`])。
+    pub fn read(
+        &mut self,
+        board: &Board,
+        generation: Generation,
+    ) -> Result<Option<&Reading>, Missing> {
+        match board.read() {
+            Ok(reading) => self.last = Some(reading),
+            Err(Unread::Unpublished) => return Ok(None),
+            Err(Unread::Contended) => {
+                let last = self.last.as_ref().filter(|last| last.is_of(generation));
+                return last.map(Some).ok_or(Missing);
+            }
+        }
+        Ok(self.last.as_ref().filter(|now| now.is_of(generation)))
+    }
+}
+
 impl Default for Board {
     fn default() -> Self {
         Self {
@@ -265,13 +311,16 @@ impl Board {
             .store(sequence.wrapping_add(2), Ordering::Release);
     }
 
-    /// 最後に書かれた値を、まるごと 1 回ぶん読む。まだ書かれていないか、読めなかったら `None`。書き手は待たせない。
-    #[must_use]
-    pub fn read(&self) -> Option<Reading> {
+    /// 最後に書かれた値を、まるごと 1 回ぶん読む。書き手は待たせない。
+    ///
+    /// # Errors
+    ///
+    /// まだ書かれていないとき、[`Self::ATTEMPTS`] 回とも書き手と重なったとき ([`Unread`])。
+    pub fn read(&self) -> Result<Reading, Unread> {
         for _ in 0..Self::ATTEMPTS {
             let before = self.sequence.load(Ordering::Acquire);
             if before == 0 {
-                return None;
+                return Err(Unread::Unpublished);
             }
             if before.is_multiple_of(2) {
                 let count = self.count.load(Ordering::Relaxed);
@@ -283,12 +332,12 @@ impl Board {
                 };
                 fence(Ordering::Acquire);
                 if self.sequence.load(Ordering::Relaxed) == before {
-                    return Some(reading);
+                    return Ok(reading);
                 }
             }
             std::hint::spin_loop();
         }
-        None
+        Err(Unread::Contended)
     }
 }
 
@@ -405,6 +454,53 @@ mod tests {
         });
         board.write(Generation::FIRST, &clock, tracks, &Window::CLEAR);
         assert_ne!(contended, Some(unpublished));
+        assert_eq!(contended, Some(Err(Unread::Contended)));
+    }
+
+    /// 続けて読む人には、重なって読めなかったとき、同じ文書の前の値が見える。前の値がないか、別の文書のものなら、
+    /// 無音ではなく「分からない」。
+    #[test]
+    fn a_follower_keeps_the_last_reading_of_the_same_document_when_it_loses_to_the_writer() {
+        let (board, mut clock) = (Board::default(), Clock::new(48_000));
+        let mut window = Window::CLEAR;
+        window.add(&clock, 0, &[[1.5, 0.5]; 10]);
+        clock.advance(10);
+        let first = Generation::FIRST;
+        let write = |generation, during: &mut dyn FnMut()| {
+            let tracks = std::iter::from_fn(|| {
+                during();
+                None
+            });
+            board.write(generation, &clock, tracks, &window);
+        };
+        let mut follower = Follower::default();
+        assert_eq!(follower.read(&board, first), Ok(None), "まだ書かれていない");
+        write(first, &mut || {
+            assert_eq!(follower.read(&board, first), Err(Missing), "前の値がない");
+        });
+        let over = |read: Result<Option<&Reading>, Missing>| {
+            read.map(|now| now.map(|now| (now.master().peak, now.master().over)))
+        };
+        assert_eq!(
+            over(follower.read(&board, first)),
+            Ok(Some(([1.5, 0.5], 10)))
+        );
+        write(first, &mut || {
+            assert_eq!(
+                over(follower.read(&board, first)),
+                Ok(Some(([1.5, 0.5], 10)))
+            );
+            assert_eq!(
+                follower.read(&board, first.next()),
+                Err(Missing),
+                "別の文書の値"
+            );
+        });
+        assert_eq!(
+            follower.read(&board, first.next()),
+            Ok(None),
+            "まだ前の文書を鳴らしている"
+        );
     }
 
     /// 数でない値と無限大は、窓を汚さない: 前後のサンプルの大きさは、そのまま読める。

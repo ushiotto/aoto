@@ -89,10 +89,10 @@ impl AppState {
         true
     }
 
-    /// いま出ている音の大きさ。
-    fn meters(&self) -> Meters {
+    /// いま出ている音の大きさ。いまは分からなければ `None` ([`Controller::meters`])。
+    fn meters(&self) -> Option<Meters> {
         let app = self.app();
-        self.audio().meters(app.document())
+        self.audio().meters(app.document()).ok()
     }
 
     /// 音声の片づけの刻みを 1 度 ([`Controller::tick`])。
@@ -256,7 +256,7 @@ fn keep_ticking(handle: tauri::AppHandle) {
     });
 }
 
-/// 画面のメーターに、音の大きさを送る間隔 (1 秒に 20 回)。エンジンは直近 0.4 秒のピークを出し続けるので、
+/// 画面のメーターに、音の大きさを送る間隔 (1 秒に 20 回)。エンジンは少なくとも直近 0.4 秒のピークを出し続けるので、
 /// この間隔で、1 サンプルのピークも見落とさない。
 const METER_INTERVAL: Duration = Duration::from_millis(50);
 
@@ -268,12 +268,13 @@ struct MeterFeed {
 
 impl MeterFeed {
     /// いま送る値。窓が見えていなければ読まず、見えるようになったら、変わっていなくても 1 度送る。
-    fn next(&mut self, visible: bool, read: impl FnOnce() -> Meters) -> Option<Meters> {
+    /// 読めなかったら (`None`) 何も送らない: 画面は、前の値のまま。
+    fn next(&mut self, visible: bool, read: impl FnOnce() -> Option<Meters>) -> Option<Meters> {
         if !visible {
             self.sent = None;
             return None;
         }
-        let now = read();
+        let now = read()?;
         if self.sent.as_ref() == Some(&now) {
             return None;
         }

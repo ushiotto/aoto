@@ -386,6 +386,8 @@ pub enum AudioRefusalReason {
     UnsupportedBuffer,
     /// デバイスの一覧を取れなかった。
     DevicesUnavailable,
+    /// `meters`: 音は出ているが、読むたびに音声スレッドの書き込みと重なって、大きさを読めなかった (無音ではない)。
+    MetersBusy,
     /// 検査は通ったが、デバイスを開けなかった (止めた流れは無い: 音声が動いていないときの `audio_set`)。
     OpenFailed,
     /// 音声の依頼に、文書の前提 (`expected_document` / `expected_revision`) が付いていた。音声の設定は文書の外に

@@ -533,7 +533,7 @@ proptest! {
                 let mut block = vec![0.0f32; left.min(*cut.next().expect("cycle")) * 2];
                 pieces.render(&plan, &mut block);
                 pieces.publish_meters(&board);
-                prop_assert!(board.read().is_some());
+                prop_assert!(board.read().is_ok());
                 actual.extend(block);
             }
             prop_assert_eq!(bits(&actual), bits(&expected), "{:?} のあと", command);
