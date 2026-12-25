@@ -342,17 +342,31 @@ fn same_file(a: &Path, b: &Path) -> bool {
     }
 }
 
+/// 書き出しの注文 (`aoto render` の引数)。
+struct Rendering<'a> {
+    out: &'a Path,
+    /// 長さ (プロジェクトの拍子の小節)。
+    bars: f64,
+    /// メトロノームを入れるか。
+    click: bool,
+    sample_rate: u32,
+    format: Encoding,
+}
+
 /// `source` は、`project` を読んだファイル (あれば)。そこには書き出さない。
 fn render(
     project: &Project,
     source: Option<&Path>,
     runtime: &Runtime,
-    out: &Path,
-    bars: f64,
-    click: bool,
-    sample_rate: u32,
-    format: Encoding,
+    order: &Rendering,
 ) -> Result<Stats, CliError> {
+    let Rendering {
+        out,
+        bars,
+        click,
+        sample_rate,
+        format,
+    } = *order;
     let bar = project.transport.time_signature.bar().to_f64();
     let seconds = bars * bar * 60.0 / project.tempo;
     if !seconds.is_finite() || seconds <= 0.0 || seconds > MAX_RENDER_SECONDS {
@@ -448,16 +462,14 @@ fn run_with(cli: &Cli, socket: &Path) -> Result<String, CliError> {
             (true, false) => return Err(CliError::NothingToPlay),
             (false, _) => Runtime::launching(&view.project, &launches)?,
         };
-        let stats = render(
-            &view.project,
-            source.as_deref(),
-            &runtime,
+        let order = Rendering {
             out,
-            *bars,
-            *click,
-            *sample_rate,
-            *format,
-        )?;
+            bars: *bars,
+            click: *click,
+            sample_rate: *sample_rate,
+            format: *format,
+        };
+        let stats = render(&view.project, source.as_deref(), &runtime, &order)?;
         return Ok(serde_json::to_string_pretty(&stats)?);
     }
     Ok(serde_json::to_string_pretty(&shown)?)
@@ -613,7 +625,7 @@ fn absolute_paths(request: Request) -> Result<Request, CliError> {
 /// それでも分からなければ「結果は分からない」で終わる (`aoto_ipc::call`)。
 fn run_live(socket: &Path, request: &Request) -> Result<Answer, CliError> {
     match aoto_ipc::call(socket, request) {
-        Ok(Response::Ok(answer)) => Ok(answer),
+        Ok(Response::Ok(answer)) => Ok(*answer),
         Ok(Response::Error(failure)) => Err(CliError::App(failure)),
         Err(source) => Err(CliError::AppUnreachable {
             path: socket.to_owned(),
@@ -1147,7 +1159,7 @@ mod tests {
                 let requests = std::sync::Arc::clone(&requests);
                 move |request| {
                     requests.lock().expect("lock").push(request);
-                    Response::Ok(answer.clone())
+                    Response::ok(answer.clone())
                 }
             })
             .expect("serve");

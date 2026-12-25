@@ -348,12 +348,21 @@ impl Engine {
         }
         if self.adopted != Some(plan.stamp()) {
             self.adopted = Some(plan.stamp());
+            let transport = plan.transport();
             if plan.generation() != self.generation {
+                // 別の文書: 前の文書の音 (発音も、メトロノームの鳴りかけも) を持ち越さない。
                 self.generation = plan.generation();
                 self.slots.free(|_| true);
+                self.click.cut();
+                if !transport.playing {
+                    // 止まっている文書 (開いた直後は、いつもそう) は、位置も、見た世代も、前の文書から引き継がない:
+                    // 新しい文書の命じた位置に置く。
+                    self.transport.forget();
+                    self.transport
+                        .locate_beats(BeatPosition::new(transport.origin, 0));
+                }
             }
             self.tuning.set_tempo(plan.bpm().get());
-            let transport = plan.transport();
             let turn = self
                 .transport
                 .adopt(transport, self.rate, plan.bpm(), self.frame);

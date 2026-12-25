@@ -35,17 +35,16 @@ const WINDOW_ONLY: &[&str] = &[
     "AudioChange",
     "AudioState",
     // まだ、どの JSON にも入っていない型 (テンポの地図)。JSON に入れるときは、ここから消える (届くようになる)。
-    "Beats",
     "Bpm",
     "TempoChange",
     "TempoMap",
-    "TimeSignature",
 ];
 
 /// ソケットを渡る型の根 (`tests/protocol.rs` の `WIRE_ROOTS` と同じ)。
-const WIRE_ROOTS: [&str; 7] = [
+const WIRE_ROOTS: [&str; 8] = [
     "Request",
     "ProjectView",
+    "Playhead",
     "Recoverable",
     "Protection",
     "RecoveredWork",

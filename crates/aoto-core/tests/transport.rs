@@ -294,7 +294,7 @@ fn start_stop_and_seek_mean_what_the_design_says() {
     let mut session = session(&[]);
     let state = |session: &Session| *session.runtime().transport();
     let run = |session: &mut Session, command: Command| {
-        session.dispatch(&command).expect("runtime command")
+        session.dispatch(&command).expect("runtime command");
     };
     assert!(!state(&session).playing());
 

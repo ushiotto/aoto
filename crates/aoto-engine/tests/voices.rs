@@ -599,7 +599,7 @@ proptest! {
         prop_assert_eq!((census.sounding, census.fading, engine.held().count()), (0, 0, 0));
         prop_assert_eq!(census.started, census.finished + census.stolen + census.cut);
         // 途中でやめたカウントインの最後の音は、鳴り終わるまで鳴る (発音ではないので、上の数には入らない)。
-        let click = (aoto_engine::transport::CLICK_SECONDS * f64::from(rate)).ceil() as usize;
+        let click = whole((aoto_engine::transport::CLICK_SECONDS * f64::from(rate)).ceil());
         let mut ringing = vec![0.0f32; click * 2];
         engine.render(&plan, &mut ringing);
         let mut silence = vec![1.0f32; 2_000];

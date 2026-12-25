@@ -24,6 +24,15 @@ const SR: u32 = 48_000;
 /// 120 BPM、48 kHz での 1 拍。
 const BEAT: usize = 24_000;
 
+#[expect(
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    reason = "ここで使う値は、小さな正の数だけ"
+)]
+fn whole(x: f64) -> usize {
+    x as usize
+}
+
 fn at(beats: f64) -> SongPosition {
     SongPosition::from(beats)
 }
@@ -497,8 +506,9 @@ fn the_output_does_not_depend_on_how_blocks_fall() {
     let whole = play(&script, FRAMES, FRAMES);
     assert!(whole.iter().any(|x| *x != 0.0));
     for block in [1, 63, 64, 127, 128, 480, 4096] {
-        assert!(
-            play(&script, FRAMES, block) == whole,
+        assert_eq!(
+            play(&script, FRAMES, block),
+            whole,
             "ブロック {block} フレームで切ると、音が変わりました"
         );
     }
@@ -550,10 +560,8 @@ fn a_transport_loop_sounds_like_a_clip_of_that_length() {
     let beats: Vec<usize> = (0..6).map(|n| n * BEAT).collect();
     assert_eq!(heard, beats);
     for block in [FRAMES, 128, 1] {
-        assert!(
-            play(&vec![(0, plan(&looped))], FRAMES, block) == expected,
-            "ループの折り返しが、範囲の終わりを含むフレームちょうどではありません (ブロック {block})"
-        );
+        assert_eq!(play(&vec![(0, plan(&looped))], FRAMES, block), expected,
+            "ループの折り返しが、範囲の終わりを含むフレームちょうどではありません (ブロック {block})");
     }
 }
 
@@ -577,9 +585,10 @@ fn a_note_held_across_the_loop_end_is_cut_and_one_under_way_at_the_start_is_chas
     run(&mut session, &[Command::LoopSetEnabled { enabled: false }]);
     let straight = play(&vec![(0, plan(&session))], FRAMES, 128);
     // 折り返すまでは同じ。折り返したフレーム (2 拍) から違う。
-    assert!(looped[..2 * BEAT * 2] == straight[..2 * BEAT * 2]);
-    assert!(
-        looped[2 * BEAT * 2..(2 * BEAT + 64) * 2] != straight[2 * BEAT * 2..(2 * BEAT + 64) * 2]
+    assert_eq!(looped[..2 * BEAT * 2], straight[..2 * BEAT * 2]);
+    assert_ne!(
+        looped[2 * BEAT * 2..(2 * BEAT + 64) * 2],
+        straight[2 * BEAT * 2..(2 * BEAT + 64) * 2]
     );
     // 折り返したあとも鳴っている (鳴らし直している)。鳴りっぱなしでもない: ループを抜けて止めれば、消える。
     let tail = &looped[(4 * BEAT + BEAT / 2) * 2..];
@@ -591,7 +600,7 @@ fn a_note_held_across_the_loop_end_is_cut_and_one_under_way_at_the_start_is_chas
     let before = plan(&sought);
     run(&mut sought, &[Command::TransportSeek { position: at(1.0) }]);
     let script = vec![(0, before), (2 * BEAT, plan(&sought))];
-    assert!(play(&script, FRAMES, 128) == looped);
+    assert_eq!(play(&script, FRAMES, 128), looped);
 }
 
 #[test]
@@ -609,11 +618,11 @@ fn a_seek_cuts_what_sounds_and_chases_what_is_under_way_at_the_target() {
     let script = vec![(0, playing.clone()), (at_frame, sought)];
     let out = play(&script, FRAMES, 256);
     let straight = play(&vec![(0, playing)], FRAMES, 256);
-    assert!(out[..at_frame * 2] == straight[..at_frame * 2]);
+    assert_eq!(out[..at_frame * 2], straight[..at_frame * 2]);
     // 頭出しの直後から、行き先で鳴っているはずのノート (2 拍めから 0.5 拍ぶん鳴ったところ) が鳴る。
     let after = &out[at_frame * 2..(at_frame + 4800) * 2];
     assert!(after.iter().any(|x| x.abs() > 1e-2));
-    assert!(after != &straight[at_frame * 2..(at_frame + 4800) * 2]);
+    assert_ne!(after, &straight[at_frame * 2..(at_frame + 4800) * 2]);
     // そのノートは、3.5 拍めで終わる (頭出しから 1 拍)。そのあとは、4 拍め (クリップの頭) まで無音。
     let engine_position = {
         let mut engine = Engine::new(SR);
@@ -640,7 +649,7 @@ fn a_seek_cuts_what_sounds_and_chases_what_is_under_way_at_the_target() {
         script[1].clone(),
         (at_frame + 6000, plan(&session)),
     ];
-    assert!(play(&again, FRAMES, 256) != out);
+    assert_ne!(play(&again, FRAMES, 256), out);
 }
 
 #[test]
@@ -664,12 +673,12 @@ fn stop_and_start_between_two_blocks_retrigger_exactly_as_if_each_had_been_heard
     let coalesced = vec![(0, playing.clone()), (frame, restarted)];
     let expected = play(&separately, FRAMES, 512);
     for block in [512, 1, FRAMES] {
-        assert!(play(&coalesced, FRAMES, block) == expected);
+        assert_eq!(play(&coalesced, FRAMES, block), expected);
     }
     // 鳴らし直している: 何も届かなかったときとは違う (長いノートが、途中から鳴り直す)。
     let untouched = play(&vec![(0, playing.clone())], FRAMES, 512);
-    assert!(expected[..frame * 2] == untouched[..frame * 2]);
-    assert!(expected[frame * 2..] != untouched[frame * 2..]);
+    assert_eq!(expected[..frame * 2], untouched[..frame * 2]);
+    assert_ne!(expected[frame * 2..], untouched[frame * 2..]);
 
     // 止めているあいだ、位置は動かない: 100 ms 止めてから始めると、そのぶん遅れて続きが鳴る。
     let mut engine = Engine::new(SR);
@@ -691,7 +700,7 @@ fn stopping_the_transport_silences_every_track_and_keeps_the_clips_launched() {
     let mut session = busy();
     let playing = plan(&session);
     run(&mut session, &[Command::TransportStop]);
-    assert!(!session.runtime().playing().is_empty());
+    assert_ne!(session.runtime().playing(), &[]);
     let out = play(&vec![(0, playing), (BEAT, plan(&session))], 3 * BEAT, 256);
     assert!(out[..BEAT * 2].iter().any(|x| *x != 0.0));
     // 余韻が消えたあとは、無音。
@@ -729,15 +738,18 @@ fn launching_a_clip_again_retriggers_that_track_only() {
         }],
     );
     let script = vec![(0, playing.clone()), (BEAT, plan(&other))];
-    assert!(play(&script, FRAMES, 256) == untouched);
+    assert_eq!(play(&script, FRAMES, 256), untouched);
 
     // トラック 1 を起動し直すと、そのフレームで鳴らし直す。ブロックの切り方によらない。
     run(&mut session, &[launch()]);
     let script = vec![(0, playing), (BEAT, plan(&session))];
     let relaunched = play(&script, FRAMES, 256);
-    assert!(relaunched[..BEAT * 2] == untouched[..BEAT * 2]);
-    assert!(relaunched[BEAT * 2..(BEAT + 256) * 2] != untouched[BEAT * 2..(BEAT + 256) * 2]);
-    assert!(play(&script, FRAMES, 1) == relaunched);
+    assert_eq!(relaunched[..BEAT * 2], untouched[..BEAT * 2]);
+    assert_ne!(
+        relaunched[BEAT * 2..(BEAT + 256) * 2],
+        untouched[BEAT * 2..(BEAT + 256) * 2]
+    );
+    assert_eq!(play(&script, FRAMES, 1), relaunched);
 }
 
 #[test]
@@ -755,7 +767,10 @@ fn a_parameter_change_and_a_seek_in_the_same_frame_apply_in_one_order_however_th
     let frame = 10_000;
     let separately = vec![(0, playing.clone()), (frame, tuned), (frame, both.clone())];
     let coalesced = vec![(0, playing), (frame, both)];
-    assert!(play(&coalesced, FRAMES, 128) == play(&separately, FRAMES, 128));
+    assert_eq!(
+        play(&coalesced, FRAMES, 128),
+        play(&separately, FRAMES, 128)
+    );
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -764,7 +779,7 @@ fn a_parameter_change_and_a_seek_in_the_same_frame_apply_in_one_order_however_th
 
 /// メトロノームの音 1 つが、0 を何度またぐか (高さの見分けに使う)。
 fn crossings(out: &[f32], onset: usize) -> usize {
-    let length = (CLICK_SECONDS * f64::from(SR)).round() as usize;
+    let length = whole((CLICK_SECONDS * f64::from(SR)).round());
     let mono: Vec<f32> = out[onset * 2..(onset + length) * 2]
         .chunks(2)
         .map(|pair| pair[0])
@@ -797,8 +812,8 @@ fn click_only(setup: &[Command], frames: usize) -> Vec<f32> {
 
 #[test]
 fn the_click_ticks_on_every_beat_of_the_signature_and_accents_the_bar() {
-    let accent = (CLICK_ACCENT_HZ * CLICK_SECONDS * 2.0) as usize;
-    let beat = (CLICK_BEAT_HZ * CLICK_SECONDS * 2.0) as usize;
+    let accent = whole(CLICK_ACCENT_HZ * CLICK_SECONDS * 2.0);
+    let beat = whole(CLICK_BEAT_HZ * CLICK_SECONDS * 2.0);
     let is_accent = |out: &[f32], onset: usize| {
         let n = crossings(out, onset);
         assert!(n.abs_diff(accent) <= 2 || n.abs_diff(beat) <= 2, "{n}");
@@ -874,17 +889,17 @@ fn a_click_that_is_off_adds_nothing_to_the_output() {
             },
         ],
     );
-    assert!(play(&vec![(0, plan(&configured))], FRAMES, 128) == plain);
+    assert_eq!(play(&vec![(0, plan(&configured))], FRAMES, 128), plain);
 
     // 入れると変わる。切ると、そのフレームから元の音 (鳴っている途中の音も止める)。
     let mut on = session.clone();
     run(&mut on, &[Command::MetronomeSetEnabled { enabled: true }]);
     let clicked = play(&vec![(0, plan(&on))], FRAMES, 128);
-    assert!(clicked != plain);
+    assert_ne!(clicked, plain);
     let script = vec![(0, plan(&on)), (BEAT + 100, plan(&session))];
     let cut = play(&script, FRAMES, 128);
-    assert!(cut[..(BEAT + 100) * 2] == clicked[..(BEAT + 100) * 2]);
-    assert!(cut[(BEAT + 100) * 2..] == plain[(BEAT + 100) * 2..]);
+    assert_eq!(cut[..(BEAT + 100) * 2], clicked[..(BEAT + 100) * 2]);
+    assert_eq!(cut[(BEAT + 100) * 2..], plain[(BEAT + 100) * 2..]);
 
     // 書き出しは、プロジェクトで入れてあっても、頼まなければメトロノームを入れない。
     let exported = |session: &Session, click: bool| {
@@ -903,8 +918,8 @@ fn a_click_that_is_off_adds_nothing_to_the_output() {
         .expect("render");
         out
     };
-    assert!(exported(&on, false) == plain);
-    assert!(exported(&session, true) == clicked);
+    assert_eq!(exported(&on, false), plain);
+    assert_eq!(exported(&session, true), clicked);
 }
 
 #[test]
@@ -930,14 +945,14 @@ fn a_count_in_clicks_for_its_bars_before_the_song_moves_and_then_starts_on_the_e
     let script = vec![(0, stopped.clone()), (start, counting)];
     let frames = start + 2 * BAR + 2 * BEAT;
     let out = play(&script, frames, 128);
-    assert!(play(&script, frames, 1) == out);
+    assert_eq!(play(&script, frames, 1), out);
 
     // 数えているあいだは、メトロノームだけ: 6 つ、小節の頭が高い。
     let counted = &out[..(start + 2 * BAR) * 2];
     let ticks: Vec<usize> = onsets(counted, 1000).into_iter().map(|at| at - 1).collect();
     let expected: Vec<usize> = (0..6).map(|n| start + n * BEAT).collect();
     assert_eq!(ticks, expected);
-    let accent = (CLICK_ACCENT_HZ * CLICK_SECONDS * 2.0) as usize;
+    let accent = whole(CLICK_ACCENT_HZ * CLICK_SECONDS * 2.0);
     let accents: Vec<bool> = ticks
         .iter()
         .map(|at| crossings(&out, *at).abs_diff(accent) <= 2)
@@ -975,7 +990,58 @@ fn a_count_in_clicks_for_its_bars_before_the_song_moves_and_then_starts_on_the_e
     let script = vec![(0, stopped), (0, plan(&direct))];
     let expected = play(&script, 2 * BEAT, 128);
     assert!(expected.iter().any(|x| *x != 0.0));
-    assert!(out[(start + 2 * BAR) * 2..] == expected[..]);
+    assert_eq!(out[(start + 2 * BAR) * 2..], expected[..]);
+}
+
+/// 開き直した文書 (世代が違い、止まっている) は、前の文書のメトロノームの鳴りかけも、再生位置も引き継がない。
+#[test]
+fn another_document_takes_neither_the_click_tail_nor_the_position_of_the_one_before() {
+    let mut before = song(&[]);
+    run(
+        &mut before,
+        &[
+            Command::MetronomeSetEnabled { enabled: true },
+            Command::TransportSeek { position: at(8.0) },
+            Command::TransportStart,
+        ],
+    );
+    let mut engine = Engine::new(SR);
+    // 8 拍めの音が鳴っている途中 (30 ms = 1440 フレームのうちの 256 フレーム) で、文書が替わる。
+    let mut out = vec![0.0f32; 512];
+    engine.render_project(
+        Generation::FIRST,
+        before.project(),
+        before.runtime(),
+        &mut out,
+    );
+    assert!(
+        out.iter().any(|x| *x != 0.0),
+        "メトロノームが鳴っていません"
+    );
+
+    // 同じ設定 (メトロノームは入ったまま) を、開き直したもの: 再生の状態は、まっさら。
+    let mut opened = song(&[]);
+    run(
+        &mut opened,
+        &[Command::MetronomeSetEnabled { enabled: true }],
+    );
+    let second = Generation::FIRST.next();
+    engine.render_project(second, opened.project(), opened.runtime(), &mut out);
+    assert!(
+        out.iter().all(|x| *x == 0.0),
+        "前の文書のメトロノームの音が残っています"
+    );
+    assert_eq!(engine.beat_position(), Some(BeatPosition::START));
+    assert!(!engine.is_rolling());
+
+    // 開き直した文書を再生すれば、頭から鳴る (前の文書の 8 拍めからではない)。
+    run(&mut opened, &[Command::TransportStart]);
+    let mut started = vec![0.0f32; 512];
+    engine.render_project(second, opened.project(), opened.runtime(), &mut started);
+    let mut fresh = Engine::new(SR);
+    let mut expected = vec![0.0f32; 512];
+    fresh.render_project(second, opened.project(), opened.runtime(), &mut expected);
+    assert_eq!(started, expected);
 }
 
 #[test]
@@ -1060,9 +1126,9 @@ fn time_signature_changes_nothing_but_the_click() {
         }],
     );
     let frames = 4 * BEAT;
-    assert!(
-        play(&vec![(0, plan(&waltz))], frames, 128)
-            == play(&vec![(0, plan(&session))], frames, 128)
+    assert_eq!(
+        play(&vec![(0, plan(&waltz))], frames, 128),
+        play(&vec![(0, plan(&session))], frames, 128)
     );
     assert_eq!(
         plan(&waltz).transport().signature,

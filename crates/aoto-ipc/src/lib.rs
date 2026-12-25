@@ -366,8 +366,17 @@ impl Envelope {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Response {
-    Ok(Answer),
+    /// (箱に入れてあるのは、断りの応答を大きくしないため。JSON の形には関わらない。)
+    Ok(Box<Answer>),
     Error(Failure),
+}
+
+impl Response {
+    /// 通ったリクエストへの応答。
+    #[must_use]
+    pub fn ok(answer: Answer) -> Self {
+        Self::Ok(Box::new(answer))
+    }
 }
 
 /// 通ったリクエストへの答え。JSON では、[`ProjectView`] の項目と同じ階層に、ほかの項目が並ぶ。

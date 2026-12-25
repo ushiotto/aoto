@@ -796,7 +796,7 @@ fn without_precondition(expected: &aoto_ipc::Expected) -> Result<(), Error> {
 #[must_use]
 pub fn response(result: &Result<View, Error>) -> Response {
     match result {
-        Ok(view) => Response::Ok(Answer {
+        Ok(view) => Response::ok(Answer {
             view: ProjectView {
                 revision: view.revision,
                 project: view.project.clone(),

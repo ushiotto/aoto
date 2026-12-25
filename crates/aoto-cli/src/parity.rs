@@ -762,10 +762,11 @@ impl Rig {
         let on_direct = aim(&self.direct_side.resolve(request), direct_document);
         let expected = match aoto_app::response(&self.direct.execute(&on_direct)) {
             // 音声の依頼には、音声の答えだけを書き出す。
-            Response::Ok(Answer {
-                audio: Some(audio), ..
-            }) => Ok(serde_json::to_string_pretty(&audio).expect("json")),
+            Response::Ok(answer) if answer.audio.is_some() => {
+                Ok(serde_json::to_string_pretty(&answer.audio).expect("json"))
+            }
             Response::Ok(answer) => {
+                let answer = *answer;
                 let shown = Shown {
                     view: answer.view,
                     document: answer.document,
