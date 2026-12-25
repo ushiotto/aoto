@@ -400,6 +400,60 @@ fn the_oldest_key_gives_way_when_there_are_too_many() {
     assert_eq!(counts(&session, &kept).last(), Some(&(KEYS - 1)));
 }
 
+/// 譲るのは、いちばん前に弾いた鍵: 表の空いたところに入った新しい鍵ではない。
+#[test]
+fn a_reused_place_in_the_table_does_not_make_a_key_old() {
+    let session = band(&[Instrument::Saw], 1);
+    let full: Vec<LiveDeed> = (0..).take(KEYS).map(on).collect();
+    // 1 つめを離し、その場所に 100 が入る。101 を弾くと、2 つめが譲る。
+    let steps = [&full[..], &[off(0), on(100), on(101), off(1), off(100)]].concat();
+    let counts = counts(&session, &steps);
+    assert_eq!(counts[KEYS..], [KEYS - 1, KEYS, KEYS, KEYS, KEYS - 1]);
+}
+
+/// ベンドと「すべて止める」は、同じチャンネルのものだけに効く (0 番のことが、ほかのチャンネルに漏れない)。
+#[test]
+fn a_channel_leaves_the_others_alone() {
+    let press = from(
+        PORT,
+        MidiMessage::NoteOn {
+            channel: 1,
+            key: 60,
+            velocity: 100,
+        },
+    );
+    let lift = from(
+        PORT,
+        MidiMessage::NoteOff {
+            channel: 1,
+            key: 60,
+        },
+    );
+    let session = band(&[Instrument::Saw], 1);
+    let plain = fresh(&session, &[(0, press)], 4_000);
+    assert_same(
+        &fresh(&session, &[(0, press), (900, bend(-8192))], 4_000),
+        &plain,
+    );
+    let studio = sampler(SampleMode::OneShot);
+    let silence = |channel| {
+        from(
+            PORT,
+            MidiMessage::Control {
+                channel,
+                controller: 120,
+                value: 0,
+            },
+        )
+    };
+    for (channel, sounding) in [(0, 1), (1, 0)] {
+        let mut engine = Engine::new(RATE);
+        let events = [(0, press), (900, lift), (1_000, silence(channel))];
+        play(&mut engine, &studio.plan(), &events, &[256], 20_000);
+        assert_eq!(engine.census().sounding, sounding, "{channel}");
+    }
+}
+
 /// 鍵を押さえたまま、`change` のあとの計画に替えると、しばらくして静かになる。
 fn falls_silent(change: impl Fn(&mut Session) -> RenderPlan) {
     let mut session = band(&[Instrument::Saw, Instrument::Saw], 1);

@@ -172,7 +172,7 @@ impl Inbox {
             return;
         }
         // 前のイベントのフレーム。後ろのイベントが、これより前に出ることはない。
-        let mut last = 0;
+        let mut floor = 0;
         for _ in 0..waiting {
             let Ok(Item { at, deed }) = self.items.peek().copied() else {
                 return;
@@ -181,8 +181,11 @@ impl Inbox {
                 return;
             };
             let _ = self.items.pop();
-            last = frame.max(last);
-            events.push(LiveEvent { offset: last, deed });
+            floor = frame.max(floor);
+            events.push(LiveEvent {
+                offset: floor,
+                deed,
+            });
         }
     }
 }
@@ -467,7 +470,7 @@ mod tests {
                     let sounds = wake + offset as u64 * 1_000_000_000 / 48_000;
                     heard.push((deed, sounds));
                 }
-                let length = frames as i64 * 1_000_000_000 / 48_000;
+                let length = i64::try_from(frames).expect("短い") * 1_000_000_000 / 48_000;
                 wake += (length + length * drift / 1_000_000).cast_unsigned();
                 n += 1;
                 prop_assert!(n < 10_000);

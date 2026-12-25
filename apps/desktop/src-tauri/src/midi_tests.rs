@@ -137,38 +137,47 @@ fn a_key_sounds_from_its_press_to_its_release_without_touching_the_document() {
 #[test]
 fn a_timed_key_sounds_on_its_own_frame_as_the_offline_engine_renders_it() {
     const FRAMES: usize = 9_600;
-    let rig = Rig::new();
-    // 48 kHz で 1 ミリ秒が 48 フレーム。いまは 1,000 ms、バッファは 200 ms。
     let at = |ms: u64| ms * 1_000_000;
-    rig.midi.play("keys", at(812), ON);
-    rig.midi.play("keys", at(937), OFF);
-    rig.midi.play("keys", at(1_050), ON);
-    let moment = |now| super::live::Moment {
-        output: at(now + 6),
-        now: at(now),
-    };
-    let first = rig.devices.pump_at(FRAMES, moment(1_000)).expect("audio");
-    let second = rig.devices.pump_at(FRAMES, moment(1_200)).expect("audio");
-    let heard = [first, second].concat();
+    // 区間 (4,096 フレーム) の境の前後と、バッファの頭と終わりを含む。
+    for frames in [
+        [576, 6_576, 12_000],
+        [4_095, 4_096, 8_192],
+        [0, 4_097, 9_599],
+        [9_599, 9_600, 19_199],
+    ] {
+        let rig = Rig::new();
+        // 1 度めのコールバックは 1,000 ms、2 度めは 1,200 ms に起きる。バッファは 200 ms。鳴るのは、届いてから 200 ms あと。
+        let arrival = |frame: u64| at(1_200) - (2 * FRAMES as u64 - frame) * 1_000_000_000 / 48_000;
+        for (frame, bytes) in frames.into_iter().zip([ON, OFF, ON]) {
+            rig.midi.play("keys", arrival(frame), bytes);
+        }
+        let moment = |now| super::live::Moment {
+            output: at(now + 6),
+            now: at(now),
+        };
+        let first = rig.devices.pump_at(FRAMES, moment(1_000)).expect("audio");
+        let second = rig.devices.pump_at(FRAMES, moment(1_200)).expect("audio");
+        let heard = [first, second].concat();
 
-    let session = armed();
-    let generation = aoto_core::Generation::FIRST;
-    let (project, runtime) = (session.project(), session.runtime());
-    let plan = aoto_engine::plan::RenderPlan::new(generation, project, runtime, 48_000);
-    let source = aoto_engine::live::LiveSource(1);
-    let message = |bytes| {
-        let message = aoto_ipc::midi_messages(bytes).expect("midi").remove(0);
-        LiveDeed::Message { source, message }
-    };
-    let events = [(576, ON), (6_576, OFF), (12_000, ON)].map(|(offset, bytes)| LiveEvent {
-        offset,
-        deed: message(bytes),
-    });
-    let mut expected = vec![0.0; FRAMES * 4];
-    aoto_engine::Engine::new(48_000).render_live(&plan, &events, &mut expected);
-    let differs = heard.iter().zip(&expected).position(|(a, b)| a != b);
-    assert_eq!(differs, None);
-    assert!(expected[1_152..].iter().any(|x| *x != 0.0));
+        let session = armed();
+        let generation = aoto_core::Generation::FIRST;
+        let (project, runtime) = (session.project(), session.runtime());
+        let plan = aoto_engine::plan::RenderPlan::new(generation, project, runtime, 48_000);
+        let source = aoto_engine::live::LiveSource(1);
+        let message = |bytes| {
+            let message = aoto_ipc::midi_messages(bytes).expect("midi").remove(0);
+            LiveDeed::Message { source, message }
+        };
+        let events = [0, 1, 2].map(|n| LiveEvent {
+            offset: usize::try_from(frames[n]).expect("fits"),
+            deed: message([ON, OFF, ON][n]),
+        });
+        let mut expected = vec![0.0; FRAMES * 4];
+        aoto_engine::Engine::new(48_000).render_live(&plan, &events, &mut expected);
+        let differs = heard.iter().zip(&expected).position(|(a, b)| a != b);
+        assert_eq!(differs, None, "{frames:?}");
+        assert!(expected.iter().any(|x| *x != 0.0));
+    }
 }
 
 #[test]
@@ -408,7 +417,7 @@ fn a_refused_choice_opens_and_closes_nothing() {
     let refused = rig.set(only(&["keys", "nobody"]));
     assert_eq!(refused, Err(AudioRefusalReason::UnknownMidiInput));
     assert_eq!(rig.midi.opened("new"), 0);
-    assert!(rig.midi.closed().is_empty());
+    assert_eq!(rig.midi.closed(), Vec::<String>::new());
     assert_eq!(rig.status().inputs, MidiInputs::All);
     assert!(rig.hangs());
 }

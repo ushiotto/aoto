@@ -3,7 +3,7 @@
 //! - **口 (クライアント) は、アプリに 1 つ。** `CoreMIDI` は、つなぎ・抜きの知らせを、口を作ったスレッドの実行ループに届ける。
 //!   だから、実行ループの回っているスレッド (アプリのメインスレッド) で作り、アプリが終わるまで持っておく。
 //! - **届いたバイト列は、切り分けずに [`Intake`] に渡す。** 1 つのパケットに、ランニングステータスの続きや、途中に挟まった
-//!   リアルタイムのバイトが入っていることも、終わらないまま途切れた SysEx のあとに次のメッセージが来ることもある。どれも、
+//!   リアルタイムのバイトが入っていることも、終わらないまま途切れた `SysEx` のあとに次のメッセージが来ることもある。どれも、
 //!   [`aoto_core::MidiParser`] が 1 バイトずつ読めば、消音を落とさない。
 //! - **抜けた知らせは、次に一覧を調べるまで取っておく** ([`Arrivals`])。一覧だけでは、あいだに抜いて戻した入力が、
 //!   つながったままに見える。
@@ -33,7 +33,7 @@ fn nanos(ticks: u64) -> Option<u64> {
 
 /// 届いたものを、パケットごとの時刻で渡す。
 fn deliver(packets: &PacketList, intake: &mut Intake) {
-    for packet in packets.iter() {
+    for packet in packets {
         intake.receive(nanos(packet.timestamp()), packet.data());
     }
 }
@@ -88,10 +88,12 @@ impl<K: PartialEq> Arrivals<K> {
         before.retain(|(_, key, _)| !left(key));
         for (id, key) in found {
             let same = before.iter().find(|own| own.0 == id && own.1 == key);
-            let arrival = same.map(|own| own.2).unwrap_or_else(|| {
+            let arrival = if let Some(own) = same {
+                own.2
+            } else {
                 self.last = self.last.wrapping_add(1);
                 self.last
-            });
+            };
             self.here.push((id, key, arrival));
         }
     }
