@@ -1,6 +1,5 @@
 import { useMeterFeed } from "../hooks/useMeters";
 import type { Session } from "../hooks/useSession";
-import { isModal } from "../logic/dialogs";
 import type { View } from "../types";
 import { Overlays } from "./Overlays";
 import { PianoRoll } from "./PianoRoll";
@@ -25,7 +24,7 @@ export function Workspace({ view, session }: Props) {
   const meters = useMeterFeed();
   return (
     <>
-      <div className="app" inert={isModal(session)}>
+      <div className="app" inert={session.modal}>
         <TopBar view={view} run={run} runFile={runFile} />
         <Transport view={view} run={run} />
 

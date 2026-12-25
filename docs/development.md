@@ -365,7 +365,7 @@ Tauri との境界 (`src/api.ts`) だけを偽物 (`visual/fakeApi.ts`) に差�
 
 | 見るもの | 場所 |
 | --- | --- |
-| 撮る状態の一覧 (デモ、ピアノロール、再生中、未保存、エラー、あふれ、長い名前、長い CLI の行、32 トラック × 32 シーン、空) | `apps/desktop/visual/shots.ts` |
+| 撮る状態の一覧 (デモ、ピアノロール、再生中、未保存、エラー、あふれ、長い名前、長い CLI の行、32 トラック × 32 シーン、空) | `apps/desktop/visual/shots.ts` (ダイアログは `dialogShots.ts`) |
 | 窓の大きさ (既定 1440×900、対応する最小 1000×640)。どの状態も両方で撮り、検査する | `apps/desktop/visual/windows.ts` |
 | 手元で撮った画像 | `apps/desktop/visual/out/` |
 | 基準の画像 (CI の環境で撮ったもの) | `apps/desktop/visual/baseline/` |
