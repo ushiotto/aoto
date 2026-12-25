@@ -336,14 +336,14 @@ impl Library {
         }
     }
 
-    /// 前に読めなかったことがあっても、いまなら読めるかもしれないか。読む前に、いま使っていない音を片づける。
+    /// 前に読めなかったことがあっても、いまなら読めるかもしれないか。
+    /// メモリが足りなかったのなら、いま使っていない音を、先にすべて手放す。
     fn may_read(&mut self, key: &SoundKey, place: &Place) -> bool {
         let failed = self.failed.get(key);
-        // いま使っていない音は、上限の余りにだけ残す。メモリが足りなかったことがあるなら、1 つも残さない。
-        let short = failed.is_some_and(|failed| failed.held.is_some());
-        let idle = if short { 0 } else { self.budget };
-        self.shelf.trim(idle.saturating_sub(key.bytes()));
-        self.waiting |= short;
+        if failed.is_some_and(|failed| failed.held.is_some()) {
+            self.shelf.trim(0);
+            self.waiting = true;
+        }
         failed.is_none_or(|failed| failed.may_pass(&self.shelf, place))
     }
 

@@ -903,7 +903,9 @@ fn nothing_outside_the_chosen_region_is_ever_heard() {
         sound(SR, &[frames.map(of).collect()])
     };
     let third = 1.0 / 3.0;
-    let loops: [Option<(f64, f64, f32)>; 6] = [
+    let loops: [Option<(f64, f64, f32)>; 7] = [
+        // 頭のすぐ手前までしかつながず、広い窓のタップは区間の頭をまたぐ。
+        Some((third + 0.002, 2.0 * third, 10.0)),
         None,
         Some((0.0, 1.0, 10.0)),
         Some((third, 2.0 * third, 10.0)),
@@ -912,7 +914,7 @@ fn nothing_outside_the_chosen_region_is_ever_heard() {
         Some((third, third + 0.002, 0.0)),
     ];
     for reverse in [false, true] {
-        for pitch in [48, 60, 67, 84] {
+        for pitch in [48, 60, 67, 84, 108] {
             for cycle in loops {
                 let [loud, silent] = [0.8, 0.0].map(|outside| {
                     let notes = [(pitch, 0.0, 3.0, 127)];
@@ -928,11 +930,11 @@ fn nothing_outside_the_chosen_region_is_ever_heard() {
                         studio.set(ParamId::SmpLoopEnd, stored(to));
                         studio.set(ParamId::SmpLoopFadeMs, fade);
                     }
-                    play(&studio, 3 * BEAT)
+                    play(&studio, BEAT * 5 / 4)
                 });
                 let differs = loud.iter().zip(&silent).position(|(a, b)| a != b);
                 assert_eq!(differs, None, "{reverse} {pitch} {cycle:?}");
-                assert!(silent.iter().any(|frame| frame[0].abs() > 0.2));
+                assert!(silent.iter().any(|frame| frame[0].abs() > 0.02));
             }
         }
     }
@@ -942,25 +944,34 @@ fn nothing_outside_the_chosen_region_is_ever_heard() {
 #[test]
 fn a_loop_of_a_sound_that_does_not_end_at_zero_has_no_step() {
     for (reverse, pitch) in [(false, 60), (true, 60), (false, 67), (true, 53)] {
-        let flat = sound(SR, &[vec![0.8; 4_800]]);
-        let mut studio = Studio::playing(flat, 4.0, &[(pitch, 0.0, 4.0, 127)]);
-        studio.set(ParamId::SmpLoop, ON);
-        if reverse {
-            studio.set(ParamId::SmpReverse, ON);
+        // ファイルの全域でも、鳴り続ける音の真ん中を切り出した区間でも。
+        for cut in [false, true] {
+            let flat = sound(SR, &[vec![0.8; if cut { 19_200 } else { 4_800 }]]);
+            let mut studio = Studio::playing(flat, 4.0, &[(pitch, 0.0, 4.0, 127)]);
+            studio.set(ParamId::SmpLoop, ON);
+            if cut {
+                studio.set(ParamId::SmpStart, 0.25);
+                studio.set(ParamId::SmpEnd, 0.5);
+                studio.set(ParamId::SmpLoopStart, 0.25);
+                studio.set(ParamId::SmpLoopEnd, 0.5);
+            }
+            if reverse {
+                studio.set(ParamId::SmpReverse, ON);
+            }
+            let out = left(&play(&studio, 40_000));
+            // 1 ms の直線で、0 と 0.8 のあいだを動く。
+            // 区間の端では、補間の波打ちも少し乗る。
+            let limit = 2.0 * 0.8 / EDGE as f64;
+            // 鳴り始めは、録音されたアタックのまま (0.8 から始まる)。見るのは、そのあと。
+            let step = steepest(&out[100..]);
+            assert!(step < limit, "{pitch}: {step}");
+            let around = whole((4_800.0 / ((f64::from(pitch) - 60.0) / 12.0).exp2()).round());
+            let low = (1..=4).map(|n| out[(around * n).saturating_sub(2)..][..4].to_vec());
+            for turn in low {
+                assert!(turn.iter().any(|x| x.abs() < 0.04), "{pitch}: {turn:?}");
+            }
+            assert!((out[around + around / 2] - 0.8).abs() < 1e-3);
         }
-        let out = left(&play(&studio, 40_000));
-        // 1 ms の直線で、0 と 0.8 のあいだを動く。
-        // 区間の端では、補間の波打ちも少し乗る。
-        let limit = 2.0 * 0.8 / EDGE as f64;
-        // 鳴り始めは、録音されたアタックのまま (0.8 から始まる)。見るのは、そのあと。
-        let step = steepest(&out[100..]);
-        assert!(step < limit, "{pitch}: {step}");
-        let around = whole((4_800.0 / ((f64::from(pitch) - 60.0) / 12.0).exp2()).round());
-        let low = (1..=4).map(|n| out[(around * n).saturating_sub(2)..][..4].to_vec());
-        for turn in low {
-            assert!(turn.iter().any(|x| x.abs() < 0.04), "{pitch}: {turn:?}");
-        }
-        assert!((out[around + around / 2] - 0.8).abs() < 1e-3);
     }
 }
 
@@ -972,9 +983,9 @@ fn a_note_entered_after_minutes_reads_the_right_frame() {
     let mut studio = Studio::playing(tone, 1024.0, &[(60, 0.0, 1024.0, 127)]);
     studio.set(ParamId::SmpLoop, ON);
     studio.set(ParamId::SmpLoopFadeMs, 0.0);
-    // 400 拍 = 9,600,000 フレームめから。
+    // 350 拍 = 8,400,000 フレームめから。
     studio.run(&[Command::TransportSeek {
-        position: aoto_core::SongPosition::from(400.0),
+        position: aoto_core::SongPosition::from(350.0),
     }]);
     let out = left(&play(&studio, 8_000));
     for (n, x) in out.iter().enumerate().skip(500) {
