@@ -15,7 +15,7 @@ use aoto_engine::chain::TailBound;
 use aoto_engine::meters::{Board, Follower};
 use aoto_engine::plan::RenderPlan;
 use aoto_engine::route::MAX_COMPENSATION_FRAMES;
-use aoto_engine::Engine;
+use aoto_engine::{analyze, render_blocks, render_offline, Engine, Export};
 use proptest::prelude::*;
 
 const RATE: u32 = 48_000;
@@ -359,7 +359,7 @@ proptest! {
 
 /// 余韻を持つデバイスを、声とバスのどれかに挿す。
 fn colouring() -> impl Strategy<Value = Vec<Command>> {
-    (1..=STRIPS, 0usize..4).prop_map(|(track, kind)| {
+    (1..=STRIPS, 0usize..6).prop_map(|(track, kind)| {
         let at = if track <= VOICES { 2 } else { 1 };
         match kind {
             0 => vec![
@@ -372,6 +372,11 @@ fn colouring() -> impl Strategy<Value = Vec<Command>> {
                 set(track, at, ParamId::CrushRateHz, 5_000.0),
             ],
             2 => vec![remove(track, at)],
+            3 => vec![Command::DeviceMove {
+                track: track.into(),
+                device: at.into(),
+                position: at + 1,
+            }],
             _ => vec![insert(track, at, DeviceKind::Saturator)],
         }
     })
@@ -931,6 +936,7 @@ fn a_bus_fed_with_silence_costs_nothing_once_it_is_at_rest() {
 }
 
 /// リターンやグループを消すと、その場で音がなくなり、Undo で戻しても、前の余韻は出てこない。
+/// 消したことがエンジンに届かず (コールバックのあいだに消して戻した)、戻したあとの計画だけが届いても、同じ。
 #[test]
 fn a_deleted_return_or_group_leaves_nothing_even_after_undo() {
     let quiet = |session: &Session| {
@@ -949,16 +955,235 @@ fn a_deleted_return_or_group_leaves_nothing_even_after_undo() {
         ],
     );
     for (what, playing) in [("return", ringing()), ("group", group)] {
-        let playing = edited(&playing, &delay(2, 1));
-        let stopped = quiet(&playing);
-        let mut engine = Engine::new(RATE);
-        play(&mut engine, &playing, 12_000);
-        assert!(peak(&play(&mut engine, &stopped, 2_000)[2_000..]) > 0.01);
-        let gone = edited(&stopped, &[Command::TrackRemove { track: 2.into() }]);
-        assert_eq!(peak(&play(&mut engine, &gone, 500)), 0.0, "{what}");
-        let back = edited(&gone, &[Command::Undo]);
-        assert_eq!(peak(&play(&mut engine, &back, 4_000)), 0.0, "{what}: undo");
+        for seen in [true, false] {
+            let mut session = edited(&playing, &delay(2, 1));
+            let mut engine = Engine::new(RATE);
+            // 2 度: 前に消したときの記録が残っていても、また効く。
+            for round in 1..=2 {
+                session = edited(&session, &[Command::SceneLaunch { scene: 1.into() }]);
+                play(&mut engine, &session, 12_000);
+                let stopped = quiet(&session);
+                assert!(peak(&play(&mut engine, &stopped, 2_000)[2_000..]) > 0.01);
+                let gone = edited(&stopped, &[Command::TrackRemove { track: 2.into() }]);
+                if seen {
+                    assert_eq!(peak(&play(&mut engine, &gone, 500)), 0.0, "{what}");
+                }
+                session = edited(&gone, &[Command::Undo]);
+                let heard = play(&mut engine, &session, 4_000);
+                assert_eq!(peak(&heard), 0.0, "{what}: undo {round} (seen: {seen})");
+            }
+        }
     }
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(200))]
+
+    /// 消した帯は、どの役割でも (トラック、グループ、リターン)、何も残さない: 発音も、デバイスの状態も、遅れの線も、メーターも。
+    /// 消したことがエンジンに届かず、すべて戻したあとの計画だけが届いても、出る音はちょうど 0 で、鳴らし直した音は、1 度も
+    /// 鳴らしていないエンジンと 1 ビットも違わない。
+    #[test]
+    fn deleted_strips_of_every_role_leave_nothing_even_if_the_engine_never_saw_them_go(
+        edits in prop::collection::vec(prop_oneof![2 => wiring(), 1 => colouring()], 0..20),
+        heard in 1usize..4_000,
+        stopped in prop::option::of(1usize..400),
+        seen in any::<bool>(),
+    ) {
+        let mut session = wired(&desk(), &edits);
+        let mut engine = Engine::new(RATE);
+        play(&mut engine, &session, heard);
+        if let Some(tail) = stopped {
+            session = edited(&session, &[Command::TransportStop]);
+            play(&mut engine, &session, tail);
+        }
+        let mut removed = 0;
+        while !session.project().tracks.is_empty() {
+            session = edited(&session, &[Command::TrackRemove { track: 1.into() }]);
+            removed += 1;
+        }
+        if seen {
+            play(&mut engine, &session, 0);
+        }
+        session = edited(&session, &vec![Command::Undo; removed]);
+        prop_assert_eq!(peak(&play(&mut engine, &session, 700)), 0.0);
+        for (id, level, over) in levels(&engine) {
+            prop_assert_eq!((level, over), ([0.0; 2], 0), "メーター {}", id);
+        }
+        let again = edited(&session, &[
+            Command::TransportStop,
+            Command::TransportSeek { position: SongPosition::Beats(0.0) },
+            Command::SceneLaunch { scene: 1.into() },
+        ]);
+        let heard = play(&mut engine, &again, 1_500);
+        prop_assert!(bits(&heard) == bits(&play(&mut Engine::new(RATE), &again, 1_500)));
+    }
+}
+
+/// 線からどこまで読んでよいかは、鳴らしてきた道だけで決まる: 中身が同じ計画がもう 1 度届いても、そのあとに足した
+/// センドが開くフレームは変わらない (要らなくなった線が、まだ残っているかどうかを見ない)。
+#[test]
+fn a_new_path_opens_on_the_same_frame_whether_or_not_an_equal_plan_arrived_before() {
+    let plain = edited(&band(2), &[Command::ReturnAdd { name: name() }]);
+    let late = edited(&plain, &delay(2, 2));
+    let sent = edited(&late, &[send(1, 3, 0.0), send(2, 3, 0.0)]);
+    let sound = |between: &[usize]| {
+        let mut engine = Engine::new(RATE);
+        play(&mut engine, &late, 4_000);
+        for frames in between {
+            play(&mut engine, &plain, *frames);
+        }
+        play(&mut engine, &sent, 2_000)
+    };
+    let whole = sound(&[800]);
+    for again in [1, 100, 300, 400, 799] {
+        let apart = sound(&[again, 800 - again]);
+        assert!(bits(&apart) == bits(&whole), "{again}");
+    }
+}
+
+/// 遅れの出し入れとセンドだけを、少ない相手のあいだで行き来する。
+fn shuttling() -> impl Strategy<Value = Vec<Command>> {
+    prop_oneof![
+        3 => (1..=VOICES, 1usize..=3).prop_map(|(t, n)| vec![delay(t, 2).to_vec(); n].concat()),
+        4 => (1..=VOICES).prop_map(|t| vec![remove(t, 2)]),
+        4 => (1..=VOICES, 0usize..2).prop_map(|(t, n)| vec![send(t, VOICES + 2 + 2 * n, 0.0)]),
+        3 => (1..=VOICES, 0usize..2).prop_map(|(t, n)| vec![Command::SendRemove {
+            track: t.into(), to: (VOICES + 2 + 2 * n).into(),
+        }]),
+        2 => (1..=VOICES, 0usize..2).prop_map(|(t, n)| vec![output(t, (n == 0).then_some(VOICES + 1))]),
+        2 => Just(vec![Command::Undo]),
+        1 => Just(vec![Command::TransportStop]),
+        2 => Just(vec![Command::TransportStart]),
+        1 => any::<bool>().prop_map(|enabled| vec![Command::MetronomeSetEnabled { enabled }]),
+    ]
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(300))]
+
+    /// 遅れが伸び縮みし続けるあいだに道を足しても、ブロックの切り方と、同じ計画の再送によらない。短い余韻でも。
+    #[test]
+    fn delays_that_come_and_go_sound_the_same_however_the_blocks_are_cut(
+        steps in prop::collection::vec(
+            (prop::collection::vec(shuttling(), 1..5), 1usize..900), 2..16,
+        ),
+        cuts in prop::collection::vec(1usize..500, 1..8),
+        limit in 0u32..600,
+    ) {
+        let bound = TailBound { limit, fade: 100 };
+        let mut whole = Engine::new(RATE).with_tail(bound);
+        let mut cut = Engine::new(RATE).with_tail(bound);
+        let mut session = edited(&desk(), &[
+            insert(VOICES + 2, 1, DeviceKind::Filter),
+            set(VOICES + 2, 1, ParamId::Filter, Filter::Lowpass),
+            set(VOICES + 2, 1, ParamId::Resonance, 1.0),
+        ]);
+        let mut sizes = cuts.iter().cycle();
+        for (commands, frames) in &steps {
+            for command in commands.iter().flatten() {
+                let _ = session.dispatch(command);
+            }
+            let expected = play(&mut whole, &session, *frames);
+            let mut heard = Vec::new();
+            while heard.len() < frames * 2 {
+                let size = sizes.next().expect("cycle").min(&(frames - heard.len() / 2)).to_owned();
+                heard.extend(play(&mut cut, &session, size));
+            }
+            prop_assert!(bits(&heard) == bits(&expected), "{:?}", commands);
+            prop_assert_eq!(levels(&cut), levels(&whole));
+        }
+    }
+}
+
+/// 止めるのと同時に、そろえる長さも短くなると、線に残った音は、短い長さへつなぎ終えたフレームで尽きる。送り先の余韻は、
+/// ブロックをどう切っても、そのフレームから始まる。
+#[test]
+fn a_stop_meeting_a_shorter_compensation_ends_the_input_on_one_exact_frame() {
+    let dry = (0..4).map(|_| remove(1, 2)).collect::<Vec<_>>();
+    let mut commands = vec![Command::TrackAdd { name: name() }];
+    commands.extend((0..4).map(|_| remove(3, 2)));
+    commands.extend((0..10).map(|_| insert(3, 2, DeviceKind::Saturator)));
+    let playing = edited(&edited(&ringing(), &dry), &commands);
+    assert_eq!(plan(&playing).latency_frames(), 380);
+    let stopped = edited(
+        &playing,
+        &[
+            Command::TransportStop,
+            Command::TrackRemove { track: 3.into() },
+        ],
+    );
+    let bounds = [
+        None,
+        Some(TailBound {
+            limit: 500,
+            fade: 240,
+        }),
+    ];
+    for (bound, frames) in bounds.into_iter().zip([60_000, 4_000]) {
+        let sound = |first: usize| {
+            let mut engine = Engine::new(RATE);
+            if let Some(bound) = bound {
+                engine = engine.with_tail(bound);
+            }
+            play(&mut engine, &playing, 12_000);
+            let mut out = play(&mut engine, &stopped, first);
+            out.extend(play(&mut engine, &stopped, frames - first));
+            out
+        };
+        let whole = sound(1_024);
+        assert!(peak(&whole[1_000..]) > 0.01);
+        for first in [1, 239, 240, 241, 380, 500] {
+            assert!(bits(&sound(first)) == bits(&whole), "{bound:?}: {first}");
+        }
+    }
+}
+
+/// そろえる長さが伸びて線を取り替えても、待っているあいだは、前の長さのまま 1 フレームも欠けずに続く。
+#[test]
+fn a_line_that_grows_keeps_every_frame_it_is_still_reading() {
+    let once_late = edited(&band(2), &delay(2, 2));
+    let twice_late = edited(&once_late, &delay(2, 2));
+    let muted = Command::TrackSetMute {
+        track: 2.into(),
+        muted: true,
+    };
+    let mute = |session: &Session| edited(session, std::slice::from_ref(&muted));
+    let (first, then) = (mute(&once_late), mute(&twice_late));
+    let run = |next: &Session| {
+        let mut engine = Engine::new(RATE);
+        play(&mut engine, &first, 6_000);
+        play(&mut engine, next, LATE)
+    };
+    let kept = run(&first);
+    assert!(peak(&kept) > 0.001);
+    assert!(bits(&run(&then)) == bits(&kept));
+}
+
+/// 前から送るセンドも、リターンで合流するほかの道と同じだけ遅れる。
+#[test]
+fn a_pre_fader_send_waits_for_the_other_paths_into_the_return() {
+    let source = once(&band(1), 2_000);
+    let session = edited(
+        &band(1),
+        &[
+            &[
+                Command::TrackAdd { name: name() },
+                Command::ReturnAdd { name: name() },
+                send(1, 3, 0.0),
+                pre(1, 3, true),
+                send(2, 3, 0.0),
+                Command::TrackSetMute {
+                    track: 1.into(),
+                    muted: true,
+                },
+            ][..],
+            &delay(2, 2),
+        ]
+        .concat(),
+    );
+    let heard = once(&session, 2_000);
+    assert_eq!(peak(&heard[..LATE * 2]), 0.0);
+    assert_close(&heard, &shifted(&source, LATE), 1e-6, "pre");
 }
 
 /// 遅れのないプロジェクトは、線を持たず、メンバーを集めるだけのグループは音を変えない。
@@ -1041,6 +1266,130 @@ fn the_click_moves_with_the_song_without_a_step() {
         let mut heard = play(&mut engine, &late, 150);
         heard.extend(play(&mut engine, &plain, 1_500));
         assert!(step(&heard) < steady * 1.6, "{at}: {}", step(&heard));
+    }
+}
+
+/// 書き出しは、遅れをそろえたぶんの無音を頭に入れず、その長さだけ終わりを切ることもない: 遅れのないものを書き出したのと、
+/// 同じフレームに同じ音があり、長さも、音量の要約も、頼んだ長さちょうどのもの。メトロノームも同じ。
+#[test]
+fn an_export_starts_on_the_first_beat_and_holds_exactly_the_length_asked_for() {
+    const FRAMES: usize = 24_000;
+    let plain = edited(&band(2), &[Command::MetronomeSetEnabled { enabled: true }]);
+    let late = edited(&plain, &vec![delay(1, 2); 10].concat());
+    assert_eq!(plan(&late).latency_frames(), 380);
+    let export = |session: &Session, click: bool| {
+        let mut out = Vec::new();
+        let stats = render_blocks(
+            session.project(),
+            session.runtime(),
+            RATE,
+            FRAMES,
+            Export { click },
+            |block| {
+                out.extend_from_slice(block);
+                Ok::<_, std::convert::Infallible>(())
+            },
+        )
+        .expect("export");
+        assert_eq!(stats.frames, FRAMES);
+        assert_eq!(stats, analyze(&out, RATE));
+        out
+    };
+    for click in [false, true] {
+        let (expected, heard) = (export(&plain, click), export(&late, click));
+        assert!(peak(&expected[..200]) > 0.0 && peak(&expected[FRAMES * 2 - 200..]) > 0.0);
+        assert_close(&heard, &expected, 1e-6, "export");
+        if !click {
+            let whole = render_offline(late.project(), late.runtime(), RATE, FRAMES);
+            assert!(bits(&whole) == bits(&heard));
+        }
+    }
+}
+
+/// 別のレートの計画が挟まったら (音は出ない)、前の拍の音は、遅らせている線の中にも残らない。
+#[test]
+fn a_click_waiting_in_its_line_is_gone_after_a_plan_for_another_rate() {
+    let session = edited(
+        &band(1),
+        &[
+            &[
+                Command::MetronomeSetEnabled { enabled: true },
+                Command::ClipClear {
+                    track: 1.into(),
+                    scene: 1.into(),
+                },
+                Command::TransportStart,
+            ][..],
+            &vec![delay(1, 2); 10].concat(),
+        ]
+        .concat(),
+    );
+    let mut engine = Engine::new(RATE);
+    assert!(peak(&play(&mut engine, &session, 1_500)) > 0.01);
+    let other = RenderPlan::new(
+        Generation::FIRST,
+        session.project(),
+        session.runtime(),
+        44_100,
+    );
+    let mut out = vec![0.0; 10_000];
+    engine.render(&other, &mut out);
+    assert_eq!(peak(&out), 0.0);
+    assert_eq!(peak(&play(&mut engine, &session, 5_000)), 0.0);
+}
+
+/// チェーンの中でデバイスを動かしても、音は飛ばない: 前の並びの音と新しい並びの音を、5 ms かけてつなぐ。動かしている途中で
+/// また動かしても、戻しても。つなぎ終われば、はじめからその並びだったのと同じ音。
+#[test]
+fn moving_a_device_while_sounding_does_not_step() {
+    let shift = |track: usize, device: usize, position: usize| Command::DeviceMove {
+        track: track.into(),
+        device: device.into(),
+        position,
+    };
+    // 声: 音源・歪み・クラッシャー・フィルター・音量 (-9 dB)・遅れるだけのもの。グループ: 遅れ・+12 dB。
+    let base = edited(
+        &band(1),
+        &[
+            &delay(1, 6)[..],
+            &[Command::GroupAdd { name: name() }, output(1, 2)],
+            &delay(2, 1),
+            &[
+                insert(2, 2, DeviceKind::Gain),
+                set(2, 2, ParamId::GainDb, 12.0),
+            ],
+        ]
+        .concat(),
+    );
+    let steady = step(&once(&base, 20_000)[4_000..]);
+    let moves: [(&str, Vec<Command>); 4] = [
+        ("late before the gain", vec![shift(1, 6, 5)]),
+        ("filter behind the late one", vec![shift(1, 4, 6)]),
+        ("group", vec![shift(2, 1, 2)]),
+        ("two at once", vec![shift(1, 6, 2), shift(1, 5, 3)]),
+    ];
+    for (what, commands) in moves {
+        let moved = edited(&base, &commands);
+        for blocks in [
+            vec![(&moved, 2_000)],
+            vec![(&moved, 100), (&base, 60), (&moved, 2_000)],
+        ] {
+            for at in [6_000, 6_111, 6_257, 6_390, 6_500, 6_640] {
+                let mut engine = Engine::new(RATE);
+                let mut heard = play(&mut engine, &base, at);
+                for (session, frames) in &blocks {
+                    heard.extend(play(&mut engine, session, *frames));
+                }
+                let largest = step(&heard[(at - 10) * 2..]);
+                assert!(
+                    largest < steady * 1.5,
+                    "{what} ({at}): 差が {largest} (ふだんは {steady})"
+                );
+                let whole = once(&moved, heard.len() / 2);
+                let end = heard.len() - 1_000;
+                assert_close(&heard[end..], &whole[end..], 1e-5, what);
+            }
+        }
     }
 }
 

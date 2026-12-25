@@ -570,7 +570,7 @@ impl Engine {
     ///   [`chain::TAIL_LIMIT_SECONDS`])、そこでエフェクトの状態を捨てる。そのあとの仕事は 0。
     /// - 計画のサンプルレートがエンジンのものと違えば、このブロックは無音にする (位置は進める)。
     ///   違うレートのために作った係数と索引で鳴らすと、高さも長さも違う音になるため。
-    ///   鳴っていた発音とエフェクトの状態は、そこで捨てる (余韻もない)。合う計画に戻ると、そのフレームで鳴っている途中の
+    ///   鳴っていた発音とエフェクトの状態と、メトロノームの音は、そこで捨てる (余韻もない)。合う計画に戻ると、そのフレームで鳴っている途中の
     ///   ノートは、途中から鳴る ([`voices`] の「途中から鳴らす」)。
     /// - 計画が持ってきたエフェクトの置き場を、ほかのエンジンが先に受け取っていたら ([`chain`])、このブロックは同じように無音にする。
     ///   1 つの計画を 2 つのエンジンで鳴らすときや、前に鳴らした計画に戻すときは、計画の写し ([`Clone`]) を渡す。
@@ -603,6 +603,7 @@ impl Engine {
             // 合う計画が来たら (同じ印でも) 合わせ直す。
             if self.adopted.take().is_some() {
                 self.silence();
+                self.metronome.cut();
                 self.master.clear();
             }
             self.meter_clock.advance(frames);
@@ -837,8 +838,8 @@ impl Engine {
                     lived += chain.ring(&self.tables, self.tail, silent);
                 }
                 // チェーンが鳴り終わったあとも、遅らせている音が出きるまでは流す。
-                let flow = chain.route.extent(lived, len);
-                let active = steady || chain.is_active();
+                let (flow, draining) = chain.route.extent(lived, len);
+                let active = steady || chain.is_live() || draining;
                 for edge in chain.route.edges() {
                     if let Some(next) = edge.plan.place.and_then(|at| self.inlets.get_mut(at)) {
                         let (fed, steady) = edge.reach(flow, len, active);
@@ -1162,6 +1163,9 @@ pub struct Export {
 
 /// `runtime` が鳴らしているクリップを、曲の頭 (拍 0) から一定長ずつ渡し、量子化前の音量を返す。
 /// トランスポートが止めてあっても、再生する。どこへ頭出ししてあっても、曲の頭から始める。プロジェクトのループが入っていれば、折り返す。カウントインは数えない。
+///
+/// 渡すのは、曲の `frames` フレームちょうど。音の遅れをそろえたぶん ([`RenderPlan::latency_frames`]) は、余分に鳴らして頭から落とす:
+/// 頭に無音が入らず、終わりも欠けない。音量は、渡したものだけを数える。
 /// # Errors
 /// 受け取り側のエラーで即座に中断する。
 pub fn render_blocks<E>(
@@ -1177,11 +1181,19 @@ pub fn render_blocks<E>(
         RenderPlan::new(Generation::FIRST, project, runtime, sample_rate).for_export(export.click);
     let mut levels = Levels::default();
     let mut block = [0.; 4096];
+    let mut early = usize::try_from(plan.latency_frames()).unwrap_or(0);
     let mut remaining = frames;
     while remaining > 0 {
-        let n = remaining.min(block.len() / 2);
+        let n = (early + remaining).min(block.len() / 2);
         let (samples, _) = block.split_at_mut(n * 2);
         engine.render(&plan, samples);
+        let dropped = early.min(n);
+        early -= dropped;
+        let samples = samples.get(dropped * 2..).unwrap_or_default();
+        let n = n - dropped;
+        if n == 0 {
+            continue;
+        }
         levels.add(samples);
         emit(samples)?;
         remaining -= n;
@@ -1189,7 +1201,8 @@ pub fn render_blocks<E>(
     Ok(levels.stats(sample_rate))
 }
 
-/// `runtime` が鳴らしているクリップを、曲の頭 (拍 0) から `frames` フレームぶん書き出す (オフライン。メトロノームなし)。
+/// `runtime` が鳴らしているクリップを、曲の頭 (拍 0) から `frames` フレームぶん書き出す (オフライン。メトロノームなし。
+/// [`render_blocks`] と同じもの)。
 #[must_use]
 pub fn render_offline(
     project: &Project,
@@ -1197,9 +1210,19 @@ pub fn render_offline(
     sample_rate: u32,
     frames: usize,
 ) -> Vec<f32> {
-    let mut out = vec![0.0; frames * 2];
-    let plan = RenderPlan::new(Generation::FIRST, project, runtime, sample_rate).for_export(false);
-    Engine::new(sample_rate).render(&plan, &mut out);
+    let mut out = Vec::with_capacity(frames * 2);
+    let write = |block: &[f32]| {
+        out.extend_from_slice(block);
+        Ok::<_, std::convert::Infallible>(())
+    };
+    let Ok(_) = render_blocks(
+        project,
+        runtime,
+        sample_rate,
+        frames,
+        Export::default(),
+        write,
+    );
     out
 }
 

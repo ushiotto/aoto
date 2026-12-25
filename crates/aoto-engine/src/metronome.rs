@@ -41,10 +41,15 @@ impl Metronome {
     pub(crate) const fn cut(&mut self) {
         self.click.cut();
         self.line.clear();
+        self.tap.settle();
     }
 
     /// 曲の音の遅れが `latency` になった。
     pub(crate) fn aim(&mut self, latency: u32) {
+        if self.tap.aims_at(latency) {
+            // 中身が同じ計画がもう 1 度届いても、つなぎ替えの途中は、そのまま進む。
+            return;
+        }
         if !self.is_sounding() {
             self.line.clear();
             self.tap = Tap::at(latency);

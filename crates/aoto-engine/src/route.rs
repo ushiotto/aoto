@@ -37,6 +37,10 @@ use crate::strip::{scale, Strip};
 /// 道をつなぎ替える時間。
 pub const SWITCH: Smoothing = Smoothing::Ramp { ms: 5 };
 
+fn switch_frames(rate: SampleRate) -> u32 {
+    SWITCH.frames(rate).max(1)
+}
+
 /// 1 つの道が通るトラックの数の上限: トラック 1 つ、入れ子のグループ、リターンからリターンへ。
 const LONGEST_PATH: usize = 1 + MAX_GROUP_DEPTH + MAX_RETURNS;
 
@@ -195,17 +199,21 @@ pub(crate) fn compile(project: &Project, heard: &[Heard]) -> Compiled {
 }
 
 /// チェーンを出た音の、直近の履歴。
+///
+/// どこまで読めるかは、**道がたどってきたもの**だけで決まり、線の大きさ (まだ取り替えていない、長い線の残り) にはよらない:
+/// 計画を引き継ぐたびに、そのとき読んでいる長さより前は「知らない」ことにする ([`Line::follow`])。同じ中身の計画がもう 1 度
+/// 届いても、線が取り替わっても、答えは変わらない。
 #[derive(Debug)]
 pub(crate) struct Line {
     ring: Box<[Frame]>,
     /// 次に書くところ。
     head: usize,
     /// まっさらに戻してから書いたフレーム数 (`ring` の長さで止まる)。それより前は、無音として読む。
+    written: usize,
+    /// 何フレーム前までが、本当に出た音か。まっさらに戻してからずっと書いていれば、どこまでも (その前は、本当に無音)。
     known: usize,
-    /// 最後に書いた、0 の続きのフレーム数 (`ring` の長さで止まる)。
+    /// 最後に書いた、0 の続きのフレーム数。まっさらなら、どこまでも。
     quiet: usize,
-    /// `known` より前は無音ではなく、知らないのか (鳴っている途中から書き始めた)。
-    partial: bool,
 }
 
 impl Line {
@@ -220,9 +228,9 @@ impl Line {
         Self {
             ring: vec![[0.0; 2]; frames].into_boxed_slice(),
             head: 0,
-            known: 0,
-            quiet: frames,
-            partial: false,
+            written: 0,
+            known: usize::MAX,
+            quiet: usize::MAX,
         }
     }
 
@@ -232,14 +240,9 @@ impl Line {
 
     /// 履歴を消す。確保も解放もしない。
     pub(crate) const fn clear(&mut self) {
-        self.known = 0;
-        self.quiet = self.ring.len();
-        self.partial = false;
-    }
-
-    /// どこを読んでも 0 か。
-    const fn is_quiet(&self) -> bool {
-        self.quiet >= self.ring.len()
+        self.written = 0;
+        self.known = usize::MAX;
+        self.quiet = usize::MAX;
     }
 
     /// いちばん新しい `frames` フレームが、どれも 0 か。
@@ -249,46 +252,37 @@ impl Line {
 
     /// `delay` フレーム前が、本当に出た音になるまでの、あと何フレームか。
     fn missing(&self, delay: u32) -> u32 {
-        let known = u32::try_from(self.known).unwrap_or(u32::MAX);
-        if self.partial {
-            delay.saturating_sub(known)
-        } else {
-            0
-        }
+        delay.saturating_sub(u32::try_from(self.known).unwrap_or(u32::MAX))
     }
 
-    /// 前の計画の線 `old` の続きになる。`old` で足りれば入れ替える。足りなければ、`needed` フレーム前までを写す:
-    /// いま読んでいる長さがそれで、もっと長く遅らせる道は、そのぶんが溜まるのを待つ ([`Tap`])。
+    /// 前の計画の線 `old` の続きになる。`needed` は、いま読んでいる長さ。それより前は、残っていても忘れる: もっと長く
+    /// 遅らせる道は、そのぶんが溜まるのを待つ ([`Tap`]、[`Edge`] の `hold`)。`old` で足りれば入れ替え、足りなければ写す。
     fn follow(&mut self, old: &mut Self, needed: u32) {
+        let needed = usize::try_from(needed).unwrap_or(usize::MAX);
+        let (known, quiet) = (old.known.min(needed), old.quiet.min(needed));
         if old.len() >= self.len() {
             std::mem::swap(self, old);
-            return;
-        }
-        let needed = usize::try_from(needed).unwrap_or(usize::MAX);
-        let kept = old.known.min(needed);
-        let start = (old.head + old.len()).saturating_sub(kept);
-        let (from, wrapped) = if start >= old.len() {
-            (start - old.len(), 0)
         } else {
-            (start, (start + kept).saturating_sub(old.len()))
-        };
-        let early = old.ring.get(from..from + kept - wrapped);
-        let late = old.ring.get(..wrapped);
-        self.clear();
-        for part in [early, late].into_iter().flatten() {
-            self.push(part);
+            let kept = old.written.min(needed);
+            let start = (old.head + old.len()).saturating_sub(kept);
+            let (from, wrapped) = if start >= old.len() {
+                (start - old.len(), 0)
+            } else {
+                (start, (start + kept).saturating_sub(old.len()))
+            };
+            let early = old.ring.get(from..from + kept - wrapped);
+            let late = old.ring.get(..wrapped);
+            self.clear();
+            for part in [early, late].into_iter().flatten() {
+                self.push(part);
+            }
         }
-        // 写した履歴の前は、`old` がまっさらから書いたものを写しきったのでなければ、知らない。
-        self.partial = old.len() == 0 || old.partial || kept < old.known;
-        self.quiet = self
-            .quiet
-            .min(old.quiet)
-            .min(if self.partial { kept } else { self.len() });
+        (self.known, self.quiet) = (known, quiet);
     }
 
     /// `back` フレーム前に書いたもの (1 が、いちばん新しい)。
     fn back(&self, back: usize) -> Frame {
-        if back > self.known {
+        if back > self.written {
             return [0.0; 2];
         }
         let at = (self.head + self.len() - back) & self.len().wrapping_sub(1);
@@ -318,14 +312,14 @@ impl Line {
             places.copy_from_slice(late);
         }
         self.head = (self.head + kept.len()) & (len - 1);
-        self.known = (self.known + kept.len()).min(len);
-        self.partial &= self.known < len;
+        self.written = (self.written + kept.len()).min(len);
+        self.known = self.known.saturating_add(now.len());
         let silent = |frame: &&Frame| frame.iter().all(|x| *x == 0.0);
         let zeros = now.iter().rev().take_while(silent).count();
         self.quiet = if zeros == now.len() {
-            (self.quiet + zeros).min(len)
+            self.quiet.saturating_add(zeros)
         } else {
-            zeros.min(len)
+            zeros
         };
     }
 }
@@ -374,6 +368,39 @@ impl Tap {
         self.share.ramping() || self.now != self.target
     }
 
+    /// これから `ahead` フレーム進んだときの [`longest`](Self::longest) と、それが次に変わるフレーム (`ahead` より後。
+    /// もう変わらなければ `None`)。
+    fn longest_after(&self, ahead: u32, frames: u32) -> (u32, Option<u32>) {
+        let mut now = self.now;
+        let mut end = 0;
+        let mut waited = self.waited;
+        if self.share.ramping() {
+            end = self.share.left();
+            if ahead < end {
+                return (self.longest(), Some(end));
+            }
+            (now, waited) = (self.next, 0);
+        }
+        if now != self.target {
+            // 溜まるのを待って、つなぐ。
+            end += self.target.saturating_sub(now).saturating_sub(waited) + frames;
+            if ahead < end {
+                return (now.max(self.target), Some(end));
+            }
+        }
+        (self.target, None)
+    }
+
+    /// つなぎ替えを終えたことにする。
+    pub(crate) const fn settle(&mut self) {
+        *self = Self::at(self.target);
+    }
+
+    /// 目標が、もう `delay` か。
+    pub(crate) const fn aims_at(&self, delay: u32) -> bool {
+        self.target == delay
+    }
+
     /// 遅らせずに、線を読まないで済むか。
     pub(crate) const fn is_direct(&self) -> bool {
         self.now == 0 && !self.moving()
@@ -388,7 +415,7 @@ impl Tap {
                 self.waited = 0;
                 self.next = self.target;
                 self.share.snap(0.0);
-                self.share.aim(1.0, frames.max(1));
+                self.share.aim(1.0, frames);
             }
         }
         let read = |delay: u32| line.at(now, index, usize::try_from(delay).unwrap_or(0));
@@ -411,7 +438,7 @@ impl Tap {
 
     /// `now` を遅らせた音を `out` (同じ長さ) に書く。`line` には、まだ `now` を書いていない。
     pub(crate) fn read(&mut self, line: &Line, now: &[Frame], out: &mut [Frame], rate: SampleRate) {
-        let frames = SWITCH.frames(rate);
+        let frames = switch_frames(rate);
         let mut done = 0;
         while self.moving() {
             let Some(place) = out.get_mut(done) else {
@@ -501,6 +528,20 @@ impl Edge {
     /// (残っているかどうかは、計画がいつ届いたかで決まるので、音に出てはいけない)。
     fn is_gone(&self) -> bool {
         self.leaving && self.is_shut()
+    }
+
+    /// これから `ahead` フレーム進んだときに、この道が読む (か、これから読む) いちばん前と、それが次に変わるフレーム。
+    /// なくなる道は、閉じきったら何も読まない。
+    fn longest_after(&self, ahead: u32, frames: u32) -> (u32, Option<u32>) {
+        let (longest, next) = self.tap.longest_after(ahead, frames);
+        if !self.leaving {
+            return (longest, next);
+        }
+        let shut = self.gate.left();
+        if ahead >= shut {
+            return (0, None);
+        }
+        (longest, Some(next.map_or(shut, |next| next.min(shut))))
     }
 
     /// `len` フレームのブロックで、出どころが `flow` フレームめまで鳴り、`steady` ならそのあとも続くとき、この道の先に
@@ -685,25 +726,51 @@ impl Route {
                 .any(|edge| edge.ramping() || edge.tap.moving())
     }
 
-    /// 線に残った音がないか。
-    pub(crate) const fn is_quiet(&self) -> bool {
-        self.line.is_quiet()
+    /// これから読むところに、音が残っていないか。
+    pub(crate) fn is_quiet(&self) -> bool {
+        self.line.is_quiet_for(self.longest_read())
     }
 
-    /// このブロック (`len` フレーム) で、道に音が流れる長さ。`lived` はチェーンから音が出た長さで、`len` より短ければ、
-    /// そこで鳴り終わっている。そのあとは、線に残った音を出しきるまで。
-    pub(crate) fn extent(&mut self, lived: usize, len: usize) -> usize {
+    /// これから `ahead` フレーム進んだときの [`longest_read`](Self::longest_read) と、それが次に変わるフレーム。
+    fn longest_read_after(&self, ahead: u32) -> (u32, Option<u32>) {
+        let frames = switch_frames(self.rate);
+        let edges = self.edges.iter();
+        let all = edges.map(|edge| edge.longest_after(ahead, frames));
+        all.fold((0, None), |(longest, first), (own, next)| {
+            let first = match (first, next) {
+                (Some(a), Some(b)) => Some(b.min(a)),
+                (one, other) => one.or(other),
+            };
+            (longest.max(own), first)
+        })
+    }
+
+    /// このブロック (`len` フレーム) で、道に音が流れる長さと、そのあとも線に残った音が続くか。`lived` はチェーンから音が
+    /// 出た長さで、`len` より短ければ、そこで鳴り終わっている。そのあとは、線に残った音を出しきるまで。
+    ///
+    /// 出しきるフレームは、ブロックの切り方によらない: 読む長さがブロックの途中で変わる (短くつなぎ終えた、道が閉じきった) なら、
+    /// そのフレームで数え直す。
+    pub(crate) fn extent(&mut self, lived: usize, len: usize) -> (usize, bool) {
         if lived > 0 {
             self.used = true;
             self.drained = 0;
         }
-        if !self.is_draining() {
-            return lived;
+        let count = |frames: usize| u32::try_from(frames).unwrap_or(u32::MAX);
+        let (mut at, end) = (count(lived), count(len));
+        while self.used {
+            let (longest, change) = self.longest_read_after(at);
+            if self.drained >= longest {
+                return (usize::try_from(at).unwrap_or(len), false);
+            }
+            if at >= end {
+                break;
+            }
+            let run = (longest - self.drained).min(end - at);
+            let run = change.map_or(run, |change| run.min(change - at));
+            self.drained += run;
+            at += run;
         }
-        let left = self.longest_read() - self.drained;
-        let more = u32::try_from(len.saturating_sub(lived)).map_or(left, |room| room.min(left));
-        self.drained += more;
-        lived + usize::try_from(more).unwrap_or(0)
+        (usize::try_from(at).unwrap_or(len), self.used)
     }
 
     pub(crate) fn edges(&self) -> &[Edge] {
@@ -838,7 +905,7 @@ mod tests {
         assert_eq!(short.at(&[], 0, 37), [31.0; 2]);
         short.clear();
         assert_eq!(short.at(&[], 0, 1), [0.0; 2]);
-        assert!(short.is_quiet());
+        assert!(short.is_quiet_for(u32::MAX));
     }
 
     /// 長くするときは、増えるぶんだけ待ってから、5 ms でつなぐ。そのあとは、ちょうど新しい長さ。

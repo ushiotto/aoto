@@ -557,6 +557,11 @@ fn the_new_devices_cost_the_callback_no_allocation_and_no_free() {
         position: 2,
         kind,
     };
+    let shift = |device: usize, position: usize| Command::DeviceMove {
+        track,
+        device: device.into(),
+        position,
+    };
     let mut heard = 0;
     for round in 0..20u8 {
         let level = f32::from(round);
@@ -573,6 +578,13 @@ fn the_new_devices_cost_the_callback_no_allocation_and_no_free() {
             set(2, ParamId::EqBell1Hz, (300.0 + level * 50.0).into()),
             set(3, ParamId::SatDriveDb, level.into()),
             set(3, ParamId::SatShape, aoto_core::SatShape::Sine.into()),
+            // 並べ替えの途中 (200 フレームで次が届く) に、また並べ替える: 前の並びが重なる。
+            shift(2, 5),
+            shift(5, 2),
+            shift(3, 6),
+            shift(6, 3),
+            shift(2, 4),
+            Command::Undo,
             bypass(true),
             bypass(false),
             Command::DeviceRemove {
@@ -597,8 +609,8 @@ fn the_new_devices_cost_the_callback_no_allocation_and_no_free() {
         }
     }
     assert!(
-        heard > 200,
-        "ほとんどのブロックで音が出ているはず ({heard} / 260)"
+        heard > 300,
+        "ほとんどのブロックで音が出ているはず ({heard} / 380)"
     );
 }
 
