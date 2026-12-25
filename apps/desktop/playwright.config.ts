@@ -18,6 +18,8 @@ export default defineConfig({
   snapshotPathTemplate: "visual/baseline/{arg}{ext}",
   fullyParallel: true,
   forbidOnly: true,
+  // 機能地図の調査は、ほとんどが画面の 1 コマを待つ時間なので、CI ではコアをすべて使う (既定は半分)。手元では、ほかの作業に残す。
+  ...(process.env["CI"] === undefined ? {} : { workers: "100%" }),
   retries: 0,
   timeout: 15_000,
   reporter: [["list"], ["html", { open: "never", outputFolder: "visual/report" }]],
