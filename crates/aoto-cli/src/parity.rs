@@ -650,6 +650,13 @@ fn left_by_a_crash(file: &Path) {
         };
         journal.append(&aoto_file::Disk, &entry).expect("append");
     }
+    // 最後に書いた時刻も一覧に出る。どの側の記録も、同じ時刻にそろえる。
+    let written = std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1_000_000_000);
+    std::fs::File::options()
+        .write(true)
+        .open(file)
+        .and_then(|journal| journal.set_modified(written))
+        .expect("the time of the last write");
 }
 
 /// テスト 1 回ぶんの作業フォルダ。

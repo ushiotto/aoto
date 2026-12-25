@@ -2,7 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { emit, listen } from "@tauri-apps/api/event";
 import { ask, open, save } from "@tauri-apps/plugin-dialog";
 import { asRefusal, type Outcome } from "./logic/refusal";
-import type { AudioStatus, ExternalChange, Meters, Request, View } from "./types";
+import type { AudioStatus, ExternalChange, Meters, ProtectionChange, Request, View } from "./types";
 
 /**
  * CLI など、画面の外から来た変更を受け取る。購読が成り立ってから、購読解除の関数を返す:
@@ -10,6 +10,15 @@ import type { AudioStatus, ExternalChange, Meters, Request, View } from "./types
  */
 export const onExternalChange = (handler: (change: ExternalChange) => void): Promise<() => void> =>
   listen<ExternalChange>("external_change", (e) => {
+    handler(e.payload);
+  });
+
+/**
+ * 依頼なしで、保存していない編集の守りの状態が変わった (2 秒おきの書き出しだけが失敗した、など)。変わったときに 1 度だけ届く。
+ * 購読が成り立ってから、購読解除の関数を返す。
+ */
+export const onProtectionChanged = (handler: (change: ProtectionChange) => void): Promise<() => void> =>
+  listen<ProtectionChange>("protection_changed", (e) => {
     handler(e.payload);
   });
 

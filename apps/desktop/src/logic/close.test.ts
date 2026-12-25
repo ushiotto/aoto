@@ -174,3 +174,36 @@ test("if a step throws, the window stays open", async () => {
   expect(last()).toEqual({ phase: "aborted", reason: "手順の途中で失敗しました: dialog failed" });
   expect(sent).toEqual([]);
 });
+
+// #87: 保存の競合は、閉じるのをやめる理由ではなく、選んでもらうこと。保存できたときだけ、終える。
+test("a save refused as a conflict is handed to the conflict dialog; only a real save goes on to quit", async () => {
+  const { closer, sent, answers, resolveConflict, last } = scene(DIRTY);
+  const conflict = refused("conflict", "changed on disk");
+  closer.request();
+  await tick();
+  answers.push(conflict);
+  closer.choose("save");
+  await tick();
+  expect(resolveConflict.mock.lastCall?.[1]).toMatchObject({ request: SAVE, outcome: conflict });
+  // 保存しなかった: 閉じない。もう 1 度は尋ねない。
+  expect(sent).toEqual([SAVE]);
+  expect(last()).toEqual({ phase: "idle" });
+
+  closer.request();
+  await tick();
+  answers.push(conflict);
+  resolveConflict.mockResolvedValueOnce({ ...DIRTY, dirty: false, revision: 9 });
+  closer.choose("save");
+  await tick();
+  expect(sent.at(-1)).toMatchObject({ op: "quit", discard: false, expected_revision: 9 });
+  expect(last()).toEqual({ phase: "closed" });
+});
+
+test("closing takes over from the other dialogs once, when it starts", async () => {
+  const { closer, takeOver } = scene(DIRTY);
+  closer.request();
+  closer.request();
+  await tick();
+  closer.request();
+  expect(takeOver).toHaveBeenCalledOnce();
+});

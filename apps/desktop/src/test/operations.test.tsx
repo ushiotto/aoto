@@ -5,9 +5,10 @@ import * as api from "../api";
 import { OpButton } from "../components/OpButton";
 import { OPERATIONS } from "../logic/keymap";
 import type { Operation } from "../logic/keyPress";
-import { answering, askToClose, renderApp, requests, serve } from "./appHarness";
+import { answering, askToClose, external, renderApp, requests, serve } from "./appHarness";
+import type { Refusal } from "../types";
 import { tick } from "./closeHarness";
-import { clip, note, project, track, view } from "./fixtures";
+import { clip, note, project, recoverable, track, view } from "./fixtures";
 
 vi.mock(import("../api"));
 
@@ -27,6 +28,18 @@ beforeEach(() => {
   vi.mocked(api.pickFileToSave).mockResolvedValue("/Users/me/copy.aoto");
 });
 
+const CONFLICT: Refusal = { kind: "conflict", message: "changed", found: { bytes: 12, sha256: "ab".repeat(32) } };
+
+/** 前の起動が残した作業の一覧を出す (この文書には、保存していない編集もある)。 */
+async function leftBehind() {
+  // 届いた表示が手順に伝わる (描いたあとの effect) まで待ってから、しるしを押す。
+  act(() => {
+    external({ recovery: [recoverable()], recovery_bytes: 100 }, { op: "show" });
+  });
+  fireEvent.click(await screen.findByRole("button", { name: "未保存の作業 1 件" }));
+  await screen.findByRole("list", { name: "保存していない作業" });
+}
+
 /** 確かめる画面: 何かを開いた状態を作る。 */
 const SCREENS: Record<string, () => Promise<unknown>> = {
   "the session, the piano roll and the audio settings": async () => {
@@ -45,6 +58,58 @@ const SCREENS: Record<string, () => Promise<unknown>> = {
   "the question before closing": async () => {
     askToClose();
     await screen.findByRole("alertdialog", { name: "保存していない変更があります" });
+  },
+  "a save conflict": async () => {
+    answering((request) => (request.op === "save" ? CONFLICT : {}));
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await screen.findByRole("alertdialog", { name: "ファイルが、ほかで書き換えられています" });
+  },
+  "the question before reopening": async () => {
+    answering((request) => (request.op === "save" ? CONFLICT : {}));
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    fireEvent.click(await screen.findByRole("button", { name: "ディスクの版を開き直す" }));
+    await screen.findByRole("button", { name: "編集を捨てて開き直す" });
+  },
+  "a conflict that was refused again": async () => {
+    answering((request) => (request.op === "save" ? CONFLICT : {}));
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    fireEvent.click(await screen.findByRole("button", { name: "この版を置き換える" }));
+    await screen.findByRole("button", { name: "この版を置き換える…" });
+  },
+  "the question before replacing a newer version": async () => {
+    answering((request) => (request.op === "save" ? CONFLICT : {}));
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    fireEvent.click(await screen.findByRole("button", { name: "この版を置き換える" }));
+    fireEvent.click(await screen.findByRole("button", { name: "この版を置き換える…" }));
+    await screen.findByRole("button", { name: "新しい版を置き換える" });
+  },
+  "work left by the previous run": async () => {
+    await leftBehind();
+  },
+  "the question before discarding that work": async () => {
+    await leftBehind();
+    fireEvent.click(screen.getByRole("button", { name: "song.aoto の作業を捨てる" }));
+    await screen.findByRole("button", { name: "捨てる" });
+  },
+  "the question before recovering over unsaved edits": async () => {
+    await leftBehind();
+    fireEvent.click(screen.getByRole("button", { name: "song.aoto の作業を取り戻す" }));
+    await screen.findByRole("button", { name: "いまの編集を捨てて取り戻す" });
+  },
+  "the question before recovering onto a file that does not match": async () => {
+    await leftBehind();
+    answering((request) => (request.op === "recover" && request.force !== true ? CONFLICT : {}));
+    fireEvent.click(screen.getByRole("button", { name: "song.aoto の作業を取り戻す" }));
+    fireEvent.click(await screen.findByRole("button", { name: "いまの編集を捨てて取り戻す" }));
+    await screen.findByRole("button", { name: "ファイルが違っても取り戻す…" });
+  },
+  "the question before giving up unsaved edits for that file": async () => {
+    await leftBehind();
+    answering((request) => (request.op === "recover" && request.force !== true ? CONFLICT : {}));
+    fireEvent.click(screen.getByRole("button", { name: "song.aoto の作業を取り戻す" }));
+    fireEvent.click(await screen.findByRole("button", { name: "いまの編集を捨てて取り戻す" }));
+    fireEvent.click(await screen.findByRole("button", { name: "ファイルが違っても取り戻す…" }));
+    await screen.findByRole("button", { name: "それでも取り戻す" });
   },
   "a close that stopped": async () => {
     answering({ kind: "rejected", message: "disk full" });

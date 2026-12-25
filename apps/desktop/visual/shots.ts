@@ -1,6 +1,7 @@
 // スクリーンショットに撮る画面の状態の一覧。足すときはここに 1 つ足す。
 // 台本 (script) は crates/aoto-harness/tests/gui_scripts.rs にあり、clicks の 1 つ 1 つが台本の 1 手を送る。
 import { AUDIO_SCRIPTS } from "./scripts/audio";
+import type { DIALOG_SCRIPTS } from "./scripts/dialogs";
 import { SCRIPTS } from "./scripts/index";
 import type { AudioStep, Script } from "./stage";
 
@@ -24,6 +25,11 @@ export interface Shot {
   saveAs?: true;
   /** 撮る前に、セッションの領域を右下の端までスクロールする。 */
   scrolled?: true;
+  /**
+   * 文書の台本 (visual/scripts/dialogs.ts) から始め、順にボタンを押す。`script` は使わない。`shows` は、押したあとに
+   * 出ているはずのダイアログの名前 (出ていないはずなら null)。
+   */
+  dialogs?: { script: keyof typeof DIALOG_SCRIPTS; presses: string[]; shows: string | null };
   /**
    * 音声の設定の欄を開き、順に操作する。`audio` は音声の台本の名前 (visual/scripts/audio.ts) で、
    * `acts` の 1 つ 1 つが、その台本の 1 手を送る。
@@ -141,5 +147,85 @@ export const SHOTS: Shot[] = [
     shows: "固定したデバイスがいなくなって、音が止まっている。開き直しても、まだ見つからない",
     script: "demo",
     preferences: { audio: "lost", acts: [{ click: "Restart" }] },
+  },
+  {
+    name: "conflict",
+    shows: "保存しようとしたら、ファイルがほかで書き換えられていた。見つかった版と、選べること",
+    script: "demo",
+    dialogs: { script: "conflict", presses: ["Save"], shows: "ファイルが、ほかで書き換えられています" },
+  },
+  {
+    name: "conflict-again",
+    shows: "見た版を置き換えようとしたら、ファイルがまた変わっていた。新しい版を見せて、尋ね直す",
+    script: "demo",
+    dialogs: {
+      script: "conflict",
+      presses: ["Save", "この版を置き換える"],
+      shows: "確かめているあいだに、ファイルがまた変わりました",
+    },
+  },
+  {
+    name: "conflict-replace",
+    shows: "また変わった版を置き換える前に、その版を見せて、別に確かめる",
+    script: "demo",
+    dialogs: {
+      script: "conflict",
+      presses: ["Save", "この版を置き換える", "この版を置き換える…"],
+      shows: "新しい版を置き換えますか?",
+    },
+  },
+  {
+    name: "conflict-reopen",
+    shows: "ディスクの版を開き直すと、保存していない編集が失われる。確かめる",
+    script: "demo",
+    dialogs: {
+      script: "conflict",
+      presses: ["Save", "ディスクの版を開き直す"],
+      shows: "保存していない編集を捨てて、開き直しますか?",
+    },
+  },
+  {
+    name: "recovery",
+    shows: "起動したとき、前の起動の作業が 3 つ残っていた (1 つは、まだ保存していなかったもの。1 つは、読めない)",
+    script: "demo",
+    dialogs: { script: "recovery", presses: [], shows: "前の起動の、保存していない作業があります" },
+  },
+  {
+    name: "recovery-mismatch",
+    shows: "取り戻そうとしたら、ファイルの中身が作業を始めたときと違った。何が違うかを言って、確かめる",
+    script: "demo",
+    dialogs: {
+      script: "recovery",
+      presses: ["night drive.aoto の作業を取り戻す"],
+      shows: "ファイルの中身が、作業を始めたときと違います",
+    },
+  },
+  {
+    name: "recovery-discard",
+    shows: "作業を捨てる前に確かめる",
+    script: "demo",
+    dialogs: { script: "recovery", presses: ["night drive.aoto の作業を捨てる"], shows: "この作業を捨てますか?" },
+  },
+  {
+    name: "recovery-done",
+    shows: "取り戻した。まだ保存していない",
+    script: "demo",
+    dialogs: {
+      script: "recovery",
+      presses: ["night drive.aoto の作業を取り戻す", "それでも取り戻す"],
+      shows: "作業を取り戻しました",
+    },
+  },
+  {
+    name: "recovery-later",
+    shows: "「あとで」を選んだ。下の帯に、残っている作業のしるしだけが出る",
+    script: "demo",
+    dialogs: { script: "recovery", presses: ["あとで"], shows: null },
+  },
+  {
+    name: "protection-degraded",
+    shows: "保存していない編集を記録できていない。下の帯に、理由と、残っている作業のしるしが出る",
+    script: "demo",
+    dialogs: { script: "degraded", presses: ["あとで"], shows: null },
   },
 ];

@@ -5,26 +5,31 @@ import type { OperationId } from "./keymap";
 import type { Tally } from "./outbox";
 
 /** ダイアログのボタン。 */
-export interface DialogButton {
-  choice: CloseChoice;
+export interface DialogButton<C extends string> {
+  choice: C;
   label: string;
   /** 現れたときにフォーカスを置くボタン (Enter で押せる)。 */
   primary: boolean;
+  /** ほかのボタンから離して、左の端に置くか (前の段で押したボタンと、同じ場所に出さない)。 */
+  apart?: boolean;
 }
 
 /** ダイアログに出すもの。 */
-export interface DialogView {
+export interface DialogView<C extends string> {
   title: string;
   lines: string[];
   /** 直前の依頼が通らなかった理由。 */
   error: string | null;
-  buttons: DialogButton[];
+  buttons: DialogButton<C>[];
   /** Escape で選ぶもの。ボタンが無いあいだ (答えを待っている) は、無い。 */
-  escape: CloseChoice | null;
+  escape: C | null;
 }
 
+/** ダイアログで選べることが、それぞれキーの登録簿のどの操作か。 */
+export type DialogOperations<C extends string> = Readonly<Record<C, OperationId>>;
+
 /** どのボタンが、キーの登録簿のどの操作か。 */
-export const CLOSE_OPERATIONS: Readonly<Record<CloseChoice, OperationId>> = {
+export const CLOSE_OPERATIONS: DialogOperations<CloseChoice> = {
   save: "close_save",
   discard: "close_discard",
   proceed: "close_proceed",
@@ -32,7 +37,7 @@ export const CLOSE_OPERATIONS: Readonly<Record<CloseChoice, OperationId>> = {
   cancel: "cancel",
 };
 
-const CANCEL: DialogButton = { choice: "cancel", label: "閉じない", primary: false };
+const CANCEL: DialogButton<CloseChoice> = { choice: "cancel", label: "閉じない", primary: false };
 
 /** 通らなかった操作の数。断られたものと、答えが無いものを分ける (答えが無いものは、実行されたかもしれない)。 */
 function lostText({ unsent, refused, unknown }: Pick<Tally, "unsent" | "refused" | "unknown">): string {
@@ -44,7 +49,7 @@ function lostText({ unsent, refused, unknown }: Pick<Tally, "unsent" | "refused"
 }
 
 /** いまの段で出すダイアログ。出さなければ null。Escape は、いつも「閉じない」(ボタンがあるあいだ)。 */
-export function closeDialog(state: CloseState): DialogView | null {
+export function closeDialog(state: CloseState): DialogView<CloseChoice> | null {
   switch (state.phase) {
     case "idle":
       return null;
