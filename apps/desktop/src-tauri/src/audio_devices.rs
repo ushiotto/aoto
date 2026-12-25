@@ -19,11 +19,14 @@
 //!   [`Backend::default_output`] を 1 度確かめる。
 //! - **流れの取っ手を捨てても、コールバックがすぐ壊されるとは限らない** (`audio.rs` の「流れを止めるとき」)。
 
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
+use std::time::Instant;
 
 use aoto_ipc::{AudioDevice, AudioFailure, BufferRange};
 
 use crate::audio::{Fault, Link, Renderer};
+use crate::live::Moment;
 
 /// 開く流れ。どの項目も、[`Backend::devices`] が返した一覧から決めたもの。
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -264,16 +267,62 @@ impl Backend for Cpal {
                 .buffer
                 .map_or(cpal::BufferSize::Default, cpal::BufferSize::Fixed),
         };
+        let host = Arc::new(HostClock::start());
         let stream = device
             .build_output_stream(
                 stream_config,
-                move |data: &mut [f32], _: &cpal::OutputCallbackInfo| renderer.fill(data),
+                {
+                    let host = Arc::clone(&host);
+                    move |data: &mut [f32], info: &cpal::OutputCallbackInfo| {
+                        renderer.fill(data, host.moment(info.timestamp().callback));
+                    }
+                },
                 move |error: cpal::Error| link.faults.record(fault_of(error.kind())),
                 None,
             )
             .map_err(|error| open_error(&error))?;
+        host.set(stream.now());
         stream.play().map_err(|error| open_error(&error))?;
         Ok(Box::new(CpalStream { stream, device }))
+    }
+}
+
+/// ホストの時計 (MIDI の時刻と、コールバックの時刻の時計) の、いまを読むもの。
+///
+/// cpal は、いまの時刻を、流れの取っ手からしか答えない (コールバックの中では読めない)。だから、流れを作ったときに 1 度だけ
+/// 読み、あとは [`Instant`] の経過を足す (macOS では、どちらも同じ時計で進む)。
+struct HostClock {
+    epoch: Instant,
+    /// `epoch` のときの、ホストの時計 (ナノ秒)。まだ読んでいなければ 0。
+    base: AtomicU64,
+}
+
+impl HostClock {
+    fn start() -> Self {
+        Self {
+            epoch: Instant::now(),
+            base: AtomicU64::new(0),
+        }
+    }
+
+    fn elapsed(&self) -> u64 {
+        u64::try_from(self.epoch.elapsed().as_nanos()).unwrap_or(u64::MAX)
+    }
+
+    fn set(&self, now: cpal::StreamInstant) {
+        let now = u64::try_from(now.as_nanos()).unwrap_or(0);
+        self.base
+            .store(now.saturating_sub(self.elapsed()), Ordering::Relaxed);
+    }
+
+    /// 頭が `output` に出るバッファを書くコールバックの、いま。
+    fn moment(&self, output: cpal::StreamInstant) -> Option<Moment> {
+        let base = self.base.load(Ordering::Relaxed);
+        let output = u64::try_from(output.as_nanos()).ok()?;
+        (base != 0 && output != 0).then(|| Moment {
+            output,
+            now: base.saturating_add(self.elapsed()),
+        })
     }
 }
 
@@ -323,6 +372,7 @@ pub mod mock {
         AudioDevice, AudioFailure, Backend, BufferRange, OpenConfig, OpenError, Shape, Stream,
     };
     use crate::audio::{Fault, Link, Renderer};
+    use crate::live::Moment;
 
     /// コールバックの中身: データのコールバックが持つものと、エラーのコールバックが持つもの。
     struct Callbacks {
@@ -369,11 +419,11 @@ pub mod mock {
         }
 
         /// コールバックを 1 度呼ぶ。中身は、確保も解放もしない。壊されていたら `None`。
-        fn pump(&self, frames: usize) -> Option<Vec<f32>> {
+        fn pump(&self, frames: usize, moment: Option<Moment>) -> Option<Vec<f32>> {
             let mut callbacks = self.callbacks();
             let callbacks = callbacks.as_mut()?;
             let mut data = vec![1.0f32; frames * usize::from(self.config.channels)];
-            assert_no_alloc::assert_no_alloc(|| callbacks.renderer.fill(&mut data));
+            assert_no_alloc::assert_no_alloc(|| callbacks.renderer.fill(&mut data, moment));
             Some(data)
         }
     }
@@ -597,7 +647,13 @@ pub mod mock {
         /// interleaved)。流れが動いていなければ `None`。コールバックの中身は、確保も解放もしない。
         pub fn pump(&self, frames: usize) -> Option<Vec<f32>> {
             let running = self.state().running.as_ref().map(Arc::clone)?;
-            running.pump(frames)
+            running.pump(frames, None)
+        }
+
+        /// [`pump`](Self::pump) と同じ。コールバックは、`moment` に起きる。
+        pub fn pump_at(&self, frames: usize, moment: Moment) -> Option<Vec<f32>> {
+            let running = self.state().running.as_ref().map(Arc::clone)?;
+            running.pump(frames, Some(moment))
         }
 
         /// まだ壊されていない流れすべて (取っ手を捨てられたものも) のコールバックを、開いた順に 1 度ずつ呼ぶ。
@@ -605,7 +661,7 @@ pub mod mock {
         pub fn pump_all(&self, frames: usize) -> Vec<(usize, Vec<f32>)> {
             self.slots()
                 .iter()
-                .filter_map(|slot| Some((slot.number, slot.pump(frames)?)))
+                .filter_map(|slot| Some((slot.number, slot.pump(frames, None)?)))
                 .collect()
         }
 

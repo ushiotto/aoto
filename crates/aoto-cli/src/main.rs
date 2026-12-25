@@ -18,7 +18,7 @@ use aoto_core::{
 use aoto_engine::{render_blocks, Export, Stats};
 use aoto_ipc::{
     Answer, AudioChange, BufferChoice, ChannelPair, DeviceChoice, DocumentId, Expected, Failure,
-    FileIdentity, Job, JobId, JobState, RateChoice, Request, Response, Shown,
+    FileIdentity, Job, JobId, JobState, MidiInputs, RateChoice, Request, Response, Shown,
 };
 use aoto_pcm::Samples;
 use clap::{Parser, Subcommand};
@@ -255,6 +255,25 @@ enum Action {
     },
     /// (--live のみ) 音声の流れを、いまの設定で開き直す
     AudioRestart,
+    /// (--live のみ) MIDI の入力の状態を JSON で表示する。"midi" に、つながっている入力 ("ports": "id"、名前、使っているか、
+    /// 届いたメッセージの数と最後の 1 つ) と、選んである入力 ("inputs")。
+    /// 弾いた音が鳴るのは、録音の対象にしたトラック (track-set-arm)。何も変えない
+    MidiStatus,
+    /// (--live のみ) 使う MIDI の入力を選ぶ。設定はアプリの設定ファイルに残り、プロジェクトにも Undo にも入らない
+    MidiSet {
+        /// `all` (すべて。あとからつないだものも)、`none` (使わない)、midi-status の "id" の並び
+        #[arg(required = true, value_name = "INPUT")]
+        inputs: Vec<String>,
+    },
+    /// (--live のみ) MIDI のバイト列を、鍵盤から届いたのと同じ道で流す。**起動中のアプリが、スピーカーから音を出す**
+    /// (録音の対象にしたトラックで。離すメッセージを送るまで鳴り続ける): `aoto --live midi-send 90 3C 64` で発音、
+    /// `aoto --live midi-send 80 3C 00` で消音、`aoto --live midi-send B0 7B 00` ですべて離す。
+    /// 使えるのは 8n (消音)、9n (発音)、Bn (コントロールチェンジ)、En (ピッチベンド)。発音と消音を 1 度に送ると、音は出ない
+    MidiSend {
+        /// 16 進 2 桁のバイト (1〜256 個)
+        #[arg(value_name = "HEX", value_parser = hex_byte)]
+        bytes: Vec<u8>,
+    },
     #[command(flatten)]
     Command(Command),
 }
@@ -601,6 +620,9 @@ fn request(cli: &Cli, input: impl std::io::Read) -> Result<Request, CliError> {
             | Action::Meters
             | Action::AudioSet { .. }
             | Action::AudioRestart
+            | Action::MidiStatus
+            | Action::MidiSet { .. }
+            | Action::MidiSend { .. }
     );
     if expected != Expected::NOTHING && reads {
         return Err(CliError::NothingToExpect);
@@ -687,7 +709,28 @@ fn request(cli: &Cli, input: impl std::io::Read) -> Result<Request, CliError> {
             pair: *channels,
         }),
         Action::AudioRestart => Request::audio_restart(),
+        Action::MidiStatus => Request::MidiStatus,
+        Action::MidiSet { inputs } => Request::midi_set(midi_inputs(inputs)),
+        Action::MidiSend { bytes } => Request::midi_send(bytes.clone()),
     })
+}
+
+/// `midi-send` の 1 バイト。
+fn hex_byte(text: &str) -> Result<u8, String> {
+    let digits = text.len() == 2 && text.bytes().all(|digit| digit.is_ascii_hexdigit());
+    match u8::from_str_radix(text, 16) {
+        Ok(byte) if digits => Ok(byte),
+        _ => Err("expected a byte as two hex digits, like 90 or 3C".to_owned()),
+    }
+}
+
+/// `midi-set` の言葉。`all` と `none` は、1 つだけ書いたときの言葉 (並べて書けば、そういう `id` の入力を探して断られる)。
+fn midi_inputs(words: &[String]) -> MidiInputs {
+    match words {
+        [word] if word == "all" => MidiInputs::All,
+        [word] if word == "none" => MidiInputs::Only(Vec::new()),
+        ids => MidiInputs::Only(ids.to_vec()),
+    }
 }
 
 /// `batch` のコマンドの並び。引数がないか `-` なら、`input` (標準入力) から読む。
@@ -788,7 +831,10 @@ fn absolute_paths(request: Request) -> Result<Request, CliError> {
         | Request::AudioDevices
         | Request::Meters
         | Request::AudioSet { .. }
-        | Request::AudioRestart { .. } => request,
+        | Request::AudioRestart { .. }
+        | Request::MidiStatus
+        | Request::MidiSet { .. }
+        | Request::MidiSend { .. } => request,
     })
 }
 

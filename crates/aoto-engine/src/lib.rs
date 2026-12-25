@@ -16,6 +16,7 @@ pub mod chain;
 pub mod dsp;
 pub mod exchange;
 pub mod launch;
+pub mod live;
 pub mod meters;
 mod metronome;
 pub mod plan;
@@ -34,6 +35,7 @@ use aoto_core::{
 use aoto_pcm::Samples;
 use chain::{Around, Chain, Frame, Tables, TailBound};
 use launch::{Fired, Lane, Launches, Now, TrackLane};
+use live::{Group, Keys, LiveDeed, LiveEvent, Player, Strike};
 use meters::{Board, Window};
 use metronome::{Beat, Metronome};
 use plan::{ClipPlan, RenderPlan, Stamp};
@@ -72,6 +74,8 @@ struct Slots {
     windows: Vec<Window>,
     /// 置き場ごとの、そのトラックの発音。
     pools: Vec<Pool>,
+    /// 置き場ごとの、そのトラックで弾いた音 ([`live`])。
+    played: Vec<Pool>,
     /// 置き場ごとの、そのトラックの起動の状態 ([`launch`])。
     lanes: Vec<Lane>,
     /// 置き場ごとの、発音を最後に合わせた起動の世代 (鳴っていなければ 0)。違う世代が鳴っていたら、起動し直されている。
@@ -112,6 +116,7 @@ impl Slots {
             strips: vec![Strip::FREE; MAX_TRACKS],
             windows: vec![Window::CLEAR; MAX_TRACKS],
             pools: (0..MAX_TRACKS).map(|_| Pool::new()).collect(),
+            played: (0..MAX_TRACKS).map(|_| Pool::played()).collect(),
             lanes: vec![Lane::EMPTY; MAX_TRACKS],
             sounded: vec![0; MAX_TRACKS],
             route: vec![NO_SLOT; MAX_TRACKS],
@@ -132,15 +137,23 @@ impl Slots {
     /// 持ち主が `whose` に当てはまる置き場の発音とストリップを、その場で捨てる。何が起動しているかは、残す。
     fn silence(&mut self, whose: impl Fn(TrackId) -> bool) {
         let levels = self.strips.iter_mut().zip(&mut self.windows);
-        let states = levels.zip(&mut self.pools).zip(&mut self.sounded);
-        for (owner, (((strip, window), pool), sounded)) in self.owners.iter().zip(states) {
+        let pools = self.pools.iter_mut().zip(&mut self.played);
+        let states = levels.zip(pools).zip(&mut self.sounded);
+        for (owner, (((strip, window), (pool, played)), sounded)) in self.owners.iter().zip(states)
+        {
             if owner.is_some_and(&whose) {
+                played.clear();
                 strip.clear();
                 *window = Window::CLEAR;
                 pool.clear();
                 *sounded = 0;
             }
         }
+    }
+
+    /// 鳴っている発音がないか (クリップの音も、弾いた音も)。
+    fn is_idle(&self) -> bool {
+        self.pools.iter().chain(&self.played).all(Pool::is_idle)
     }
 
     /// `track` の置き場。まだなければ、空いているところ。どちらもなければ `None`。
@@ -166,6 +179,17 @@ impl Slots {
             {
                 *owner = Some(track.id);
                 *route = index;
+            }
+        }
+    }
+
+    /// 当てた世代 `applied` のあとで録音の対象から外れたトラックの、弾いた音を離す (いまは入れ直してあっても)。
+    fn disarm(&mut self, plan: &RenderPlan, applied: u64, tuning: &Tuning) {
+        for (track, route) in plan.tracks().iter().zip(&self.route) {
+            if let Some(played) = self.played.get_mut(*route) {
+                if track.disarmed > applied {
+                    played.release_all(tuning);
+                }
             }
         }
     }
@@ -242,10 +266,11 @@ impl Slots {
         let lead = clock.map_or(Beats::ZERO, |at| at.lead);
         let tracks = plan.tracks().iter().zip(chains);
         for ((track, chain), index) in tracks.zip(self.route.iter().copied()) {
-            let (Some(lane), Some(strip), Some(pool), Some(sounded)) = (
+            let (Some(lane), Some(strip), Some(pool), Some(played), Some(sounded)) = (
                 self.lanes.get_mut(index),
                 self.strips.get_mut(index),
                 self.pools.get_mut(index),
+                self.played.get_mut(index),
                 self.sounded.get_mut(index),
             ) else {
                 continue;
@@ -274,7 +299,7 @@ impl Slots {
             // 鳴り終わって、遅らせている音だけが残っているトラックは、ストリップの値だけを合わせる。
             // 止めたトラックの余韻が終わったかは、ここでは見ない (1 フレームでも進むところで render が見る):
             // 1 フレームも進まないうちに止めて始めたら、続けて鳴らしていたのと同じになる。
-            if clip.is_some() || !pool.is_idle() {
+            if clip.is_some() || !pool.is_idle() || !played.is_idle() {
                 chain.wake();
             }
             if chain.is_active() {
@@ -357,6 +382,8 @@ pub struct Engine {
     tail: TailBound,
     /// 発音を作るのに使う、サンプルレートとテンポで決まる値。
     tuning: Tuning,
+    /// 弾いて、押さえている鍵。
+    keys: Keys,
     /// マスターの音量。
     master: Master,
     /// 計画のトラック (並び順) ごとの、ほかのトラックから入ってくる音 ([`route`])。
@@ -402,6 +429,7 @@ impl Engine {
             tables: Tables::new(),
             tail: TailBound::at(rate),
             tuning: Tuning::new(rate),
+            keys: Keys::NEW,
             master: Master::FREE,
             inlets: (0..MAX_TRACKS).map(|_| Inlet::new()).collect(),
             branch: vec![[0.0; 2]; CHUNK_FRAMES],
@@ -432,6 +460,7 @@ impl Engine {
         self.launched = 0;
         self.metronome.cut();
         self.clear_tracks();
+        self.keys = Keys::NEW;
         self.master.clear();
         self.adopted = None;
     }
@@ -451,7 +480,7 @@ impl Engine {
     /// 鳴っているものがないか (発音も、消えていく発音も、エフェクトの余韻も)。フレームごとの状態だけで決まり、
     /// ブロックの切り方によらない。
     fn is_silent(&self) -> bool {
-        self.slots.pools.iter().all(Pool::is_idle) && {
+        self.slots.is_idle() && {
             let resting = |chain: &Chain| chain.is_at_rest() && chain.route.is_quiet();
             self.chains.iter().all(resting)
         }
@@ -617,7 +646,8 @@ impl Engine {
     /// 発音の出入りを数えたもの (すべてのトラックの合計。[`Engine::new`] から)。
     #[must_use]
     pub fn census(&self) -> Census {
-        let pools = self.slots.pools.iter().map(Pool::census);
+        let pools = self.slots.pools.iter().chain(&self.slots.played);
+        let pools = pools.map(Pool::census);
         pools.fold(Census::default(), Census::plus)
     }
 
@@ -628,6 +658,12 @@ impl Engine {
             let held = owner.map(|track| pool.held().map(move |(clip, note)| (track, clip, note)));
             held.into_iter().flatten()
         })
+    }
+
+    /// 弾いて、押さえている鍵の数 (ペダルで伸びているものを含む)。
+    #[must_use]
+    pub fn keys(&self) -> usize {
+        self.keys.count()
     }
 
     /// 最後の [`render`](Self::render) の仕事。
@@ -661,6 +697,13 @@ impl Engine {
     ///
     /// 時計は整数のフレームで、ノートの発音と消音は [`timeline`] が決めたフレームちょうどで起きる。
     pub fn render(&mut self, plan: &RenderPlan, out: &mut [f32]) {
+        self.render_live(plan, &[], out);
+    }
+
+    /// [`render`](Self::render) と同じだが、弾いた音 `events` を、それぞれのフレームちょうどで鳴らす ([`live`])。
+    /// `events` は、起きるフレームの順。同じフレームのものは、並びの順に効く。
+    /// 鳴らせないブロック (計画のレートが違う) でも、鍵とペダルの状態は進む: 離した鍵が、押さえたままにならない。
+    pub fn render_live(&mut self, plan: &RenderPlan, events: &[LiveEvent], out: &mut [f32]) {
         out.fill(0.0);
         self.work = Work::default();
         let frames = u64::try_from(out.len() / 2).unwrap_or(u64::MAX);
@@ -674,6 +717,7 @@ impl Engine {
             // エフェクトの置き場を受け取る前に、まっさらにしておく。
             self.generation = Some(plan.generation());
             self.clear_tracks();
+            self.keys.forget();
             self.metronome.cut();
             self.transport.open();
             self.launched = 0;
@@ -689,6 +733,9 @@ impl Engine {
                 self.silence();
                 self.metronome.cut();
                 self.master.clear();
+            }
+            for event in events {
+                self.keys.apply(event.deed, &mut Mute);
             }
             self.meter_clock.advance(frames);
             self.frame = self.frame.saturating_add(frames);
@@ -718,6 +765,7 @@ impl Engine {
                 seeks: transport.seeks,
                 sought,
             };
+            self.slots.disarm(plan, self.launched, &self.tuning);
             self.slots
                 .launch(plan, self.launched, &now, &mut self.chains);
             self.launched = plan.launches();
@@ -728,8 +776,14 @@ impl Engine {
             self.enter(plan, whose, Beats::ZERO, silent);
         }
 
+        let whole = out.len() / 2;
+        let mut events = events.iter().peekable();
         let mut rest = out;
         while rest.len() >= 2 {
+            let written = whole - rest.len() / 2;
+            while let Some(event) = events.next_if(|event| event.offset <= written) {
+                self.play(plan, event.deed);
+            }
             // このフレームで起きること (カウントインの終わり、ループの折り返し、起動) を済ませてから、次に起きるフレームの
             // 手前までを書く。1 つのフレームで起きるのは、多くても 1 つずつ (カウントインが終わったフレームが、ループの終わりでも、
             // 境界でもある)。
@@ -772,10 +826,31 @@ impl Engine {
             let run = self.transport.run(plan.transport(), self.frame, left);
             let run = run.min(self.frames_to_launch().unwrap_or(u64::MAX));
             let run = usize::try_from(run).map_or(rest.len() / 2, |run| run.max(1));
+            // 次に弾いた音の手前まで。
+            let run = events
+                .peek()
+                .map_or(run, |event| run.min(event.offset - written));
             let (span, later) = rest.split_at_mut((run * 2).min(rest.len()));
             self.render_span(plan, lead, span);
             rest = later;
         }
+        for event in events {
+            self.play(plan, event.deed);
+        }
+    }
+
+    /// 弾いた音のイベント 1 つを、次に書くフレームで起こす。
+    fn play(&mut self, plan: &RenderPlan, deed: LiveDeed) {
+        self.work.events += 1;
+        // 鳴っているものがないときに片づけたマスターの音量は、鳴り始めるときの値から。
+        self.master.settle(plan.master_db(), self.rate, false);
+        let mut band = Band {
+            plan,
+            slots: &mut self.slots,
+            chains: &mut self.chains,
+            tuning: &self.tuning,
+        };
+        self.keys.apply(deed, &mut band);
     }
 
     /// 曲が動いていれば、次に書くフレームで起きる起動・停止・フォローアクションを起こす。鳴らすものが 1 つでも変わったら真。
@@ -834,6 +909,7 @@ impl Engine {
             strips,
             windows,
             pools,
+            played,
             route,
             lanes,
             owners: _,
@@ -847,11 +923,12 @@ impl Engine {
             // 音の来るものが先に並んでいるので、頭から 1 度なぞれば、入ってくる音はそろっている。
             let tracks = plan.tracks().iter().zip(&mut self.chains).enumerate();
             for ((position, (track, chain)), route) in tracks.zip(route.iter()) {
-                let (Some(lane), Some(strip), Some(window), Some(pool)) = (
+                let (Some(lane), Some(strip), Some(window), Some(pool), Some(played)) = (
                     lanes.get(*route),
                     strips.get_mut(*route),
                     windows.get_mut(*route),
                     pools.get_mut(*route),
+                    played.get_mut(*route),
                 ) else {
                     continue;
                 };
@@ -861,7 +938,7 @@ impl Engine {
                 let clip = sounding.map(|(clip, _)| clip);
                 let inlet = self.inlets.get_mut(position);
                 let inlet = inlet.filter(|inlet| inlet.fed > 0);
-                let idle = clip.is_none() && pool.is_idle();
+                let idle = clip.is_none() && pool.is_idle() && played.is_idle();
                 if idle && inlet.is_none() && !chain.is_active() {
                     strip.clear();
                     continue;
@@ -910,7 +987,11 @@ impl Engine {
                     }
                     stage.advance(block.end());
                     self.work.events += stage.events;
-                    let (lived, sampled) = (stage.lived, stage.sampled);
+                    // 弾いた音は、クリップの音のあとに足す (足す順は、ブロックの切り方によらない)。
+                    let (clipped, mut sampled) = (stage.lived, stage.sampled);
+                    let mut bus = Bus::new(dry, broad);
+                    let lived = clipped.max(played.render(&mut bus));
+                    sampled |= bus.sampled;
                     for (frame, x) in wet.iter_mut().zip(dry.iter()) {
                         *frame = [*x; 2];
                     }
@@ -922,7 +1003,11 @@ impl Engine {
                     }
                     // 発音かクリップのあるところまで。そこから先は、チェーンの余韻だけ。
                     let fed = if clip.is_some() { len } else { lived };
-                    (fed, clip.is_some() || !pool.is_idle(), lived > 0)
+                    (
+                        fed,
+                        clip.is_some() || !pool.is_idle() || !played.is_idle(),
+                        lived > 0,
+                    )
                 };
                 let resting = chain.is_still(&self.cues) && !chain.ramping();
                 let resting = resting && chain.route.is_at_rest();
@@ -1006,14 +1091,14 @@ impl Engine {
             offset += len;
             lead = Beats::ZERO;
         }
-        for pool in pools.iter_mut() {
+        for pool in pools.iter_mut().chain(played.iter_mut()) {
             self.work.voice_visits += pool.take_work();
         }
         self.master.process(out);
         // 曲が止まっているあいだは、どのトラックも鳴らしていない (上と同じ)。
         let playing = timeline.is_some() && lanes.iter().any(|lane| lane.active.is_some());
-        if !playing && pools.iter().all(Pool::is_idle) && !self.chains.iter().any(Chain::is_active)
-        {
+        let mut sounding = pools.iter().chain(played.iter());
+        if !playing && sounding.all(Pool::is_idle) && !self.chains.iter().any(Chain::is_active) {
             // すべて鳴り終わった。次に鳴らすのは新しい計画なので、その値から始める (ストリップと同じ)。
             self.master.clear();
         }
@@ -1068,6 +1153,62 @@ impl Engine {
         let plan = RenderPlan::new(generation, project, runtime, self.rate.hz());
         self.render(&plan, out);
     }
+}
+
+/// 弾いた音を、アームしたトラックで鳴らす。
+struct Band<'a> {
+    plan: &'a RenderPlan,
+    slots: &'a mut Slots,
+    /// 計画の並び順。
+    chains: &'a mut [Chain],
+    tuning: &'a Tuning,
+}
+
+impl Player for Band<'_> {
+    fn strike(&mut self, strike: Strike, bend: f64) {
+        let tracks = self.plan.tracks().iter().zip(self.chains.iter_mut());
+        for ((track, chain), route) in tracks.zip(&self.slots.route) {
+            let (Some(pool), Some(strip)) = (
+                self.slots.played.get_mut(*route),
+                self.slots.strips.get_mut(*route),
+            ) else {
+                continue;
+            };
+            if track.armed {
+                pool.strike(strike, bend, &track.source, self.tuning);
+                chain.wake();
+                strip.settle(&track.strip, self.plan.sample_rate());
+            }
+        }
+    }
+
+    fn release(&mut self, index: usize, tag: u64) {
+        for pool in &mut self.slots.played {
+            pool.note_off(index, tag, self.tuning);
+        }
+    }
+
+    fn stop(&mut self, whose: Group) {
+        for pool in &mut self.slots.played {
+            pool.stop(whose, self.tuning);
+        }
+    }
+
+    fn bend(&mut self, channel: u8, bend: f64) {
+        for pool in &mut self.slots.played {
+            pool.bend(Group::channel(channel), bend, self.tuning);
+        }
+    }
+}
+
+/// 鳴らせないあいだ。
+struct Mute;
+
+impl Player for Mute {
+    fn strike(&mut self, _: Strike, _: f64) {}
+    fn release(&mut self, _: usize, _: u64) {}
+    fn stop(&mut self, _: Group) {}
+    fn bend(&mut self, _: u8, _: f64) {}
 }
 
 /// トラック 1 つの、エフェクトに入る前の音を、ブロック 1 つぶん作る。イベントを受け取るたびに、

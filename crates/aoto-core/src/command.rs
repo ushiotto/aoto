@@ -109,7 +109,8 @@ pub enum Command {
         #[cfg_attr(feature = "cli", arg(action = clap::ArgAction::Set))]
         soloed: bool,
     },
-    /// トラックを録音の対象にする (true) / 戻す (false)。いまは印だけで、音には関わらない。リターンとグループにはない
+    /// トラックを、MIDI の入力と録音の対象にする (true) / 戻す (false)。入れてあるあいだ、MIDI の入力から弾いた音が、このトラックで鳴る。
+    /// 何本でも入れられる (どれも鳴る)。外すと、弾いて鳴っている音は離れる。リターンとグループにはない
     TrackSetArm {
         track: TrackRef,
         #[cfg_attr(feature = "cli", arg(action = clap::ArgAction::Set))]

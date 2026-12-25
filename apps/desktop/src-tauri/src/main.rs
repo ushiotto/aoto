@@ -15,6 +15,11 @@ mod closing;
 #[cfg(test)]
 mod job_tests;
 mod jobs;
+mod live;
+mod midi;
+mod midi_devices;
+#[cfg(test)]
+mod midi_tests;
 mod preferences;
 #[cfg(test)]
 mod tests;
@@ -46,6 +51,8 @@ struct AppState {
     /// 音声の流れの持ち主。`App` の中の口 (`audio_control::Port`) と、刻みが分け合う。
     /// 取る順番は、いつも `app` が先 (`App::execute` が、`app` を持ったままここを取るため)。
     audio: Arc<Mutex<Controller>>,
+    /// MIDI の入力の持ち主。取る順番は `app` が先で、`audio` とは同時に持たない。
+    midi: Arc<Mutex<midi::Controller>>,
     /// 設定ファイルに書いているあいだ持つ錠。書く順番を決めるだけのもの (`app` も `audio` も、持ったまま書かない)。
     saving: Mutex<()>,
     /// 進んでいる仕事を、どこからの、どの依頼が始めたか。`app` を持ったまま書くので、仕事が終わるより先に入っている。
@@ -60,11 +67,14 @@ impl AppState {
     /// `recovery` は、保存していない編集を書き留めるフォルダ (`App::with_recovery`)。決められなかったのなら、その理由:
     /// 書き留めずに動き、どの答えにも、その理由つきで「書き留めていない」と出る (`View.protection`)。
     fn starting_from(session: Session, audio: Controller, recovery: Result<&Path, &str>) -> Self {
+        let midi = midi::Controller::new(audio.hub(), audio.midi().clone());
+        let midi = Arc::new(Mutex::new(midi));
         let audio = Arc::new(Mutex::new(audio));
-        let port = audio_control::Port(Arc::clone(&audio));
+        let port = audio_control::Port(Arc::clone(&audio), Arc::clone(&midi));
         Self {
             app: Mutex::new(App::with_sound_and_recovery(session, port, recovery)),
             audio,
+            midi,
             saving: Mutex::new(()),
             started: Mutex::new(None),
         }
@@ -101,7 +111,11 @@ impl AppState {
         self.audio.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// まだ書いていない音声の設定があれば、設定ファイルに書く。返すのは、書こうとしたか。
+    fn midi(&self) -> MutexGuard<'_, midi::Controller> {
+        self.midi.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// まだ書いていない音声と MIDI の設定があれば、設定ファイルに書く。返すのは、書こうとしたか。
     ///
     /// ディスクまで届くのを待つ (`fsync`) あいだ、`app` の錠も `audio` の錠も持たない: 編集も、音声の刻みも止めない。
     /// `saving` を持ったまま、いちばん新しい設定を取り出して書くので、続けて変えても、最後に書かれるのは最後の設定。
@@ -382,6 +396,30 @@ fn keep_ticking(handle: tauri::AppHandle) {
     });
 }
 
+/// MIDI の入力に届いたものを、画面に知らせる間隔と、つなぎ・抜きを調べる間隔 (その何回に 1 回か)。
+const MIDI_INTERVAL: Duration = Duration::from_millis(100);
+const MIDI_REFRESH_EVERY: u32 = 10;
+
+/// MIDI の入力のつなぎ・抜きに応じ、状態が変わるたびに、画面に知らせる。弾いた音は、ここを通らない。
+fn keep_listening(handle: tauri::AppHandle) {
+    std::thread::spawn(move || {
+        for turn in (0..MIDI_REFRESH_EVERY).cycle() {
+            std::thread::sleep(MIDI_INTERVAL);
+            let changed = {
+                let state = handle.state::<AppState>();
+                let mut midi = state.midi();
+                if turn == 0 {
+                    midi.refresh();
+                }
+                midi.changed()
+            };
+            if let Some(Err(e)) = changed.map(|status| handle.emit("midi_changed", status)) {
+                report(format_args!("could not notify the window: {e}"));
+            }
+        }
+    });
+}
+
 /// 画面のメーターに、音の大きさを送る間隔 (1 秒に 20 回)。エンジンは少なくとも直近 0.4 秒のピークを出し続けるので、
 /// この間隔で、1 サンプルのピークも見落とさない。
 const METER_INTERVAL: Duration = Duration::from_millis(50);
@@ -465,12 +503,18 @@ fn main() -> ExitCode {
             let (state, works) = state.with_jobs();
             let (state, loads) = state.with_loads();
             state.launch_audio();
+            // メインスレッドで: つなぎ・抜きは、ここの実行ループに届く ([`midi_devices::CoreMidi`])。
+            let inputs = midi_devices::CoreMidi::new();
+            state
+                .midi()
+                .connect(inputs.map(|inputs| Box::new(inputs) as Box<dyn midi::Backend>));
             app.manage(state);
             jobs::keep_working(handle.clone(), works);
             jobs::keep_loading(handle.clone(), loads);
             closing::listen(&handle);
             keep_the_journal_flushed(handle.clone());
             keep_metering(handle.clone());
+            keep_listening(handle.clone());
             keep_ticking(handle);
             // アプリが終わるまで待ち受ける。
             app.manage(serve_cli(app.handle().clone()));

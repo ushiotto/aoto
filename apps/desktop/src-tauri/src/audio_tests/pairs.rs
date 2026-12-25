@@ -162,7 +162,7 @@ fn changing_only_the_pair_keeps_the_stream_and_anything_more_reopens_it() {
     );
     assert_eq!(rig.told(), [after]);
     assert_eq!(
-        Preferences::at(path).load().audio.pair,
+        Preferences::at(path).load().settings.audio.pair,
         "5/6".parse().expect("pair")
     );
     // 同じ組をもう 1 度頼んでも、何も起きない。
@@ -338,7 +338,13 @@ fn a_pair_changed_while_the_callback_writes_never_splits_one_callback() {
     let (mut sender, receiver) =
         aoto_engine::exchange::exchange(aoto_engine::exchange::Capacity::of::<4>());
     sender.send(rig.plan_at(48_000));
-    let (mut renderer, _returned) = Renderer::new(receiver, 48_000, CHANNELS, Arc::clone(&link));
+    let (mut renderer, _returned) = Renderer::new(
+        receiver,
+        crate::live::Hub::default().attach(),
+        48_000,
+        CHANNELS,
+        Arc::clone(&link),
+    );
     let done = AtomicBool::new(false);
     let mut used = [false; CHANNELS / 2];
     std::thread::scope(|scope| {
@@ -357,7 +363,7 @@ fn a_pair_changed_while_the_callback_writes_never_splits_one_callback() {
         let mut split = false;
         for _ in 0..40 {
             data.fill(1.0);
-            assert_no_alloc::assert_no_alloc(|| renderer.fill(&mut data));
+            assert_no_alloc::assert_no_alloc(|| renderer.fill(&mut data, None));
             let mut sounding = [false; CHANNELS / 2];
             for (index, sample) in data.iter().enumerate() {
                 sounding[index % CHANNELS / 2] |= *sample != 0.0;

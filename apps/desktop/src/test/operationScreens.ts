@@ -70,6 +70,11 @@ export const SCREENS: Record<string, () => Promise<unknown>> = {
     await press("音声の設定");
     await screen.findByRole("region", { name: "音声の設定" });
   },
+  "the MIDI inputs": async () => {
+    await press("音声の設定");
+    await press("MIDI");
+    await button("すべて使う");
+  },
   "the metronome settings": async () => {
     await press("メトロノームの設定");
     await button("カウントインの小節数を上げる");

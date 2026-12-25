@@ -31,6 +31,7 @@ export function Workspace({ view, session }: Props) {
             audio={session.audio}
             setAudio={audio.set}
             restartAudio={audio.restart}
+            send={audio.send}
             close={() => {
               audio.show(false);
             }}

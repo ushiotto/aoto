@@ -1,4 +1,5 @@
 import type { AssetSource, AudioChange, Command, Expected, Request } from "../types";
+import { byteWords, inputWords } from "./midi";
 import type { FileAction } from "./session";
 
 type Fields<T extends Command["type"]> = Exclude<keyof Extract<Command, { type: T }>, "type">;
@@ -159,13 +160,10 @@ export function toCli(command: Command, expected: Expected = {}, gesture?: strin
   const asset = typeof source === "object" && source !== null && "content" in source ? source : null;
   return liveLine(
     command.type.replaceAll("_", "-"),
-    [
-      // null は「指定しない」: 引数ごと書かない (`clip-set-launch-quantize` の境界。省くと、曲の設定に従う)。
-      ...order
-        .filter((field) => fields[field] !== null && fields[field] !== asset)
-        .map((field) => argument(fields[field])),
-      ...(asset === null ? [] : sourceWords(asset)),
-    ],
+    // null は「指定しない」: 引数ごと書かない (`clip-set-launch-quantize` の境界。省くと、曲の設定に従う)。
+    order
+      .filter((field) => fields[field] !== null)
+      .flatMap((field) => (field === "source" && asset !== null ? sourceWords(asset) : [argument(fields[field])])),
     optionWords(expected, gesture),
   );
 }
@@ -194,9 +192,14 @@ export function requestToCli(request: Request): string {
     case "audio_devices":
     case "audio_restart":
     case "meters":
+    case "midi_status":
       return liveLine(request.op.replaceAll("_", "-"), []);
     case "audio_set":
       return liveLine("audio-set", [], audioWords(request));
+    case "midi_set":
+      return liveLine("midi-set", inputWords(request.inputs));
+    case "midi_send":
+      return liveLine("midi-send", byteWords(request.bytes));
     case "new":
       return liveLine(request.op, [], optionWords(request));
     case "open":

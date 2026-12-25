@@ -27,6 +27,7 @@ use super::audio_control::{
 };
 use super::audio_devices::mock::{device, Mock};
 use super::audio_devices::{selectable_rates, OpenConfig};
+use super::midi;
 use super::preferences::Preferences;
 use super::tests::handle;
 use super::AppState;
@@ -1921,7 +1922,11 @@ fn a_preferences_warning_stays_until_a_save_succeeds() {
     assert_eq!(report.status.warnings, []);
     assert_eq!(rig.told().last().expect("told").warnings, []);
     assert_eq!(
-        Preferences::at(path.clone()).load().audio.sample_rate,
+        Preferences::at(path.clone())
+            .load()
+            .settings
+            .audio
+            .sample_rate,
         RateChoice::Hz(96_000)
     );
 
@@ -1938,7 +1943,7 @@ fn a_preferences_warning_stays_until_a_save_succeeds() {
     let report = rig.set(rate(44_100)).expect("44.1 kHz");
     assert_eq!(report.status.warnings, []);
     assert_eq!(
-        Preferences::at(path).load().audio.sample_rate,
+        Preferences::at(path).load().settings.audio.sample_rate,
         RateChoice::Hz(44_100)
     );
     let _ = std::fs::remove_dir_all(&dir);
@@ -2135,6 +2140,7 @@ proptest! {
                         prop_assert_eq!(&rig.status(), &before, "{:?}", request);
                     }
                     let report = answered.unwrap_or_else(|_| AudioReport {
+                        midi: None,
                         outcome: None,
                         status: before.clone(),
                         devices: None,
@@ -2224,7 +2230,17 @@ proptest! {
 /// 画面のスクリーンショット (apps/desktop/visual) が使う、音声の台本 1 つ: 最初の状態と一覧、依頼とその答えの並び。
 /// 答えは、ここで `Controller` がテスト用のデバイスの層に対して出したもの。ブラウザの中の偽の API は、それを返すだけ。
 fn audio_script(rig: &Rig, steps: &[Request]) -> serde_json::Value {
-    let report = rig.ask(&Request::AudioDevices).expect("devices");
+    // 鍵盤 2 台: 1 台は弾いてあり、もう 1 台は使わない。画面は、欄を開いたときに `midi_status` で読む。
+    let midi = midi::mock::Mock::with(&["keys", "pads"]);
+    rig.state
+        .midi()
+        .connect(Ok(Box::new(midi.clone()) as Box<dyn midi::Backend>));
+    let only = aoto_ipc::MidiInputs::Only(vec!["keys".to_owned()]);
+    rig.ask(&Request::midi_set(only)).expect("inputs");
+    midi.play("keys", 1, &[0x90, 60, 100, 60, 0, 0xB0, 1, 64]);
+    let midi = Some(rig.state.midi().status());
+    let devices = rig.ask(&Request::AudioDevices).expect("devices");
+    let report = AudioReport { midi, ..devices };
     let steps: Vec<serde_json::Value> = steps
         .iter()
         .map(|request| match handle(&rig.state, request) {
@@ -2234,6 +2250,7 @@ fn audio_script(rig: &Rig, steps: &[Request]) -> serde_json::Value {
                 let devices = rig.ask(&Request::AudioDevices).expect("devices").devices;
                 let report = AudioReport {
                     devices,
+                    midi: report.midi.clone(),
                     ..answered
                 };
                 serde_json::json!({ "request": request, "report": report })

@@ -451,9 +451,9 @@ impl Sampler {
         (!voice.done()).then_some(voice)
     }
 
-    /// 高さが変わった。位置は途切れない (進み方だけが変わる)。
-    pub(super) fn retune(&mut self, key: u8) {
-        let speed = self.patch.speed * (f64::from(key) / 12.0).exp2();
+    /// 高さが、ノート番号 `key` の `ratio` 倍に変わった。位置は途切れない (進み方だけが変わる)。
+    pub(super) fn retune(&mut self, key: u8, ratio: f64) {
+        let speed = self.patch.speed * (f64::from(key) / 12.0).exp2() * ratio;
         let step = step_of(speed);
         if step == self.head.step {
             return;

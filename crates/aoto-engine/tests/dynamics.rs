@@ -5,9 +5,10 @@
 #![cfg(test)]
 
 use aoto_core::{
-    Command, DeviceKind, Generation, LaunchQuantize, MixParam, ParamId, ParamValue, Session,
-    SongPosition, MAX_EFFECTS_PER_TRACK,
+    Command, DeviceKind, Generation, LaunchQuantize, MidiMessage, MixParam, ParamId, ParamValue,
+    Session, SongPosition, MAX_EFFECTS_PER_TRACK,
 };
+use aoto_engine::live::{LiveDeed, LiveEvent, LiveSource};
 use aoto_engine::meters::Board;
 use aoto_engine::plan::{Planner, RenderPlan};
 use aoto_engine::Engine;
@@ -534,4 +535,74 @@ impl Player {
         self.engine.publish_meters(&board);
         board.read().ok()
     }
+}
+
+/// 弾いた音も鍵になる: ミュートしたトラックを弾くと、弾いたフレームから下がり、離せば戻る。ブロックの切り方によらない。
+#[test]
+fn a_track_played_by_hand_ducks_the_others() {
+    let session = edited(
+        &trio(),
+        &[
+            key(1, 2, 2),
+            stop(2),
+            Command::TrackSetArm {
+                track: 2.into(),
+                armed: true,
+            },
+        ],
+    );
+    let deed = |message| LiveDeed::Message {
+        source: LiveSource(1),
+        message,
+    };
+    let (down, up) = (6_000, 14_000);
+    let played = [
+        (
+            down,
+            deed(MidiMessage::NoteOn {
+                channel: 0,
+                key: 45,
+                velocity: 100,
+            }),
+        ),
+        (
+            up,
+            deed(MidiMessage::NoteOff {
+                channel: 0,
+                key: 45,
+            }),
+        ),
+    ];
+    let perform = |cut: usize| {
+        let mut engine = Engine::new(RATE);
+        let plan = Player::new().plan(&session);
+        let mut out = vec![0.0; 64_000 * 2];
+        for (index, block) in out.chunks_mut(cut * 2).enumerate() {
+            let start = index * cut;
+            let events: Vec<LiveEvent> = played
+                .iter()
+                .filter(|(at, _)| (start..start + block.len() / 2).contains(at))
+                .map(|(at, deed)| LiveEvent {
+                    offset: at - start,
+                    deed: *deed,
+                })
+                .collect();
+            engine.render_live(&plan, &events, block);
+        }
+        out
+    };
+    let heard = perform(64_000);
+    assert!(bits(&heard) == bits(&perform(333)), "ブロックの切り方");
+    let still = once(&session, 64_000);
+    let ducked = heard.iter().zip(&still).position(|(a, b)| a != b);
+    let first = ducked.expect("下がっていません") / 2;
+    // 弾いた音も、下がる音も、同じだけ (先読みの 1.5 ms) 遅れて出る。
+    assert!((down..down + 200).contains(&first), "{first}");
+    let peak = |sound: &[f32]| {
+        let part = &sound[10_000 * 2..12_000 * 2];
+        part.iter().fold(0.0f32, |top, x| top.max(x.abs()))
+    };
+    assert!(peak(&heard) < peak(&still) * 0.2);
+    // 60 ms のリリースで、下げる量がちょうど 0 になったあと (40 dB が 1e-4 dB を切るまで、13 倍)。
+    assert!(heard[60_000 * 2..] == still[60_000 * 2..], "戻っていません");
 }
