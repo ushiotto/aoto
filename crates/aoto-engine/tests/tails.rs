@@ -818,6 +818,35 @@ fn a_late_device_behind_a_chain_does_not_change_how_new_values_take_effect() {
     }
 }
 
+/// 余韻の途中で挿したデバイスも、音が来るまでは休んでいる: 挿してすぐに変えた値は、向かう途中なしで効く。
+#[test]
+fn a_device_inserted_into_a_late_tail_takes_new_values_at_once() {
+    let plain = playing(&[]);
+    let delay = [
+        insert(2, DeviceKind::Saturator),
+        set(2, ParamId::SatMix, 0.0),
+    ];
+    let late = edited(&plain, &delay);
+    let heard = |session: &Session| {
+        let stopped = edited(session, &[stop_now()]);
+        let inserted = edited(&stopped, &[insert(2, DeviceKind::Gain)]);
+        let louder = edited(&inserted, &[set(2, ParamId::GainDb, 24.0)]);
+        let mut player = Player::new(RATE);
+        player.hear(session, HEARD);
+        player.hear(&stopped, 250);
+        player.hear(&inserted, 5);
+        player.hear(&louder, 3);
+        player.hear(&edited(&louder, &[launch(1)]), 2_000)
+    };
+    let (plain, late) = (heard(&plain), heard(&late));
+    for (frame, (a, b)) in plain.iter().zip(&late[38..]).enumerate() {
+        assert!(
+            (a - b).abs() <= 1e-6 * a.abs().max(1.0),
+            "{frame}: {a} / {b}"
+        );
+    }
+}
+
 /// 休んでいたデバイスを、鳴っているデバイスのうしろへ動かすと、また働く。
 #[test]
 fn a_resting_device_moved_behind_a_ringing_one_works_again() {
@@ -836,13 +865,15 @@ fn a_resting_device_moved_behind_a_ringing_one_works_again() {
             position: 3,
         }],
     );
-    let heard = |then: &Session| {
+    // 続けて 0 dB にすると、鳴っている音に効くので、飛ばずに (5 ms かけて) 動く。
+    let lowered = edited(&moved, &[set(3, ParamId::GainDb, 0.0)]);
+    let heard = |then: [&Session; 2]| {
         let mut player = Player::new(RATE);
         player.hear(&before, HEARD);
         player.hear(&stopped, 1_000);
-        player.hear(then, 2_000)
+        then.map(|session| player.hear(session, 2_000))
     };
-    let (still, louder) = (heard(&stopped), heard(&moved));
+    let ([still, rest], [louder, lower]) = (heard([&stopped; 2]), heard([&moved, &lowered]));
     assert!(peak(&still) > 0.1);
     let gain = 10f64.powf(12.0 / 20.0);
     for (a, b) in still.iter().zip(&louder) {
@@ -851,6 +882,9 @@ fn a_resting_device_moved_behind_a_ringing_one_works_again() {
             "{a} / {b}"
         );
     }
+    let near = |a: f32, gain: f64, b: f32| (f64::from(a) * gain - f64::from(b)).abs();
+    assert!(near(rest[0], gain, lower[0]) < 0.02 * f64::from(rest[0].abs()) * gain);
+    assert!(near(rest[300], 1.0, lower[300]) < 1e-5);
 }
 
 proptest! {
