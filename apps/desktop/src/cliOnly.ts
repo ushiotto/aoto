@@ -9,7 +9,7 @@ const DEVICE_UI = "device UI arrives with #36 (デバイスの専用パネル。
 /** 録音がまだないので、パンチの範囲を使う場面が画面にない。 */
 const PUNCH_UI = "punch UI arrives with recording (#51: 範囲を使うのは録音。それまでは、値を置けるだけ)";
 /** トランスポートの帯は、入・切と範囲だけ。細かい設定の置き場が、まだ画面にない。 */
-const CLICK_UI = "metronome settings arrive with the preferences of the transport (帯にあるのは、入・切だけ)";
+const CLICK_UI = "metronome settings arrive with #96 (帯にあるのは、入・切だけ)";
 
 export const cliOnly: Partial<Record<Command["type"], string>> = {
   punch_set: PUNCH_UI,
