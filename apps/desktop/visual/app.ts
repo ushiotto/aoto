@@ -44,6 +44,8 @@ export async function open(
       revision: script.revision,
       runtime: script.runtime,
       playhead: script.playhead,
+      refused_routes: script.refused_routes ?? [],
+      refused_adds: script.refused_adds ?? [],
       path,
       dirty,
       protection: { state: "protected" },

@@ -5,7 +5,7 @@ import {
   fieldOf,
   focusOf,
   keyArea,
-  keyDevice,
+  keyOwner,
   keyParams,
   keyNote,
   keyTarget,
@@ -83,7 +83,7 @@ test("contenteditable is decided by the nearest element that says so, and covers
 test("the area is the nearest declared one; outside any, it is global", () => {
   const roll = element("section", keyArea("roll"), element("div", keyArea("grid")));
   const noteButton = element("button", keyNote(100), roll);
-  const none = { device: null, params: [], local: [] };
+  const none = { owner: null, params: [], local: [] };
   expect(focusOf(seenFrom(noteButton), false, NONE)).toEqual({ area: "roll", field: "button", note: 100, ...none });
   expect(focusOf(seenFrom(element("body")), false, NONE)).toEqual({
     area: "global",
@@ -96,16 +96,16 @@ test("the area is the nearest declared one; outside any, it is global", () => {
 });
 
 test("a dial says which device it belongs to and which values it moves, in the order it declares them", () => {
-  const card = element("li", keyDevice(1007), element("section", keyArea("chain")));
+  const card = element("li", keyOwner(1007), element("section", keyArea("chain")));
   const handle = element("div", keyParams("eq_bell1_hz", "eq_bell1_db"), card);
   expect(focusOf(seenFrom(handle), false, NONE)).toMatchObject({
     area: "chain",
     field: null,
-    device: 1007,
+    owner: 1007,
     params: ["eq_bell1_hz", "eq_bell1_db"],
   });
   // デバイスの中の、つまみではない部品: デバイスは分かるが、動かす値は無い。
-  expect(focusOf(seenFrom(element("button", {}, card)), false, NONE)).toMatchObject({ device: 1007, params: [] });
+  expect(focusOf(seenFrom(element("button", {}, card)), false, NONE)).toMatchObject({ owner: 1007, params: [] });
 });
 
 test("while a dialog is up the area is the dialog, wherever the focus is", () => {

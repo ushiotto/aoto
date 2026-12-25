@@ -8,16 +8,7 @@ const ASSET_UI = "sample UI arrives with #45 (サンプラー。音声ファイ�
 /** 録音がまだないので、パンチの範囲を使う場面が画面にない。 */
 const PUNCH_UI = "punch UI arrives with recording (#51: 範囲を使うのは録音。それまでは、値を置けるだけ)";
 
-/** リターン・グループ・センドは、帯として見えるだけ。作る・つなぐ操作は、まだ画面にない。 */
-const ROUTING_UI = "R20-B (#35: リターン・グループ・センドの操作は、次のプルリクエストで画面に入る)";
-
 export const cliOnly: Partial<Record<Command["type"], string>> = {
-  return_add: ROUTING_UI,
-  group_add: ROUTING_UI,
-  track_set_output: ROUTING_UI,
-  send_set: ROUTING_UI,
-  send_set_pre: ROUTING_UI,
-  send_remove: ROUTING_UI,
   punch_set: PUNCH_UI,
   punch_set_enabled: PUNCH_UI,
   transport_seek:

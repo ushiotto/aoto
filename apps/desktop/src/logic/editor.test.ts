@@ -92,9 +92,9 @@ function happenings(world: World, next: () => number, quiet: boolean) {
       });
     },
     () => {
-      pick(TARGETS, ({ device, params: [param] }) => {
+      pick(TARGETS, ({ owner, params: [param] }) => {
         world.interrupt();
-        if (param !== undefined) world.app.set(device, param, 1 + Math.floor(next() * 3));
+        if (param !== undefined) world.app.set(owner, param, 1 + Math.floor(next() * 3));
       });
     },
     () => {

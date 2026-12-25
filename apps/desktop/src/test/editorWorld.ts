@@ -1,32 +1,33 @@
 // つまみの値の性質テスト (src/logic/editor.test.ts) の土台: 本物の入口・状態機械・送る列と、アプリ役・CLI 役・時計。
 // 依頼が届く・実行される・答えが届く・CLI の知らせが届くを、それぞれ別の時に起こせる。
-import type { Action } from "../logic/action";
-import { descriptor } from "../logic/chain";
-import { findDevice, resetParam, stepParam } from "../logic/devices";
+import { commandsOf, type Action } from "../logic/action";
+import type { KnobParam } from "../logic/chain";
 import { createEditor } from "../logic/editor";
 import { EMPTY_HAND, withHand, type Hand, type TurnEvent } from "../logic/hand";
+import { findKnobs, parseOwner, resetKnob, sendKey, stepKnob, type Owner } from "../logic/knobs";
 import { createOutbox, type Delivery } from "../logic/outbox";
 import { reloadsAfter, type Outcome } from "../logic/refusal";
 import { isNewer } from "../logic/viewOrder";
-import type { DeviceId, ParamId, Request, View } from "../types";
+import type { Request, View } from "../types";
 import { editorApp, nameOf, START, valueIn, type Origin } from "./editorApp";
 
 const EQ = 1006;
 export const SATURATOR = 1007;
 interface Target {
-  device: DeviceId;
-  params: readonly ParamId[];
+  owner: Owner;
+  params: readonly KnobParam[];
 }
-/** 掴めるもの: EQ のハンドル (2 つの値)、同じ値のつまみ、別の値のつまみ、別のデバイスのつまみ。 */
+/** 掴めるもの: EQ のハンドル (2 つの値)、同じ値のつまみ、別の値のつまみ、別のデバイスのつまみ、センド。 */
 export const TARGETS: readonly Target[] = [
-  { device: EQ, params: ["eq_bell1_hz", "eq_bell1_db"] },
-  { device: EQ, params: ["eq_bell1_db"] },
-  { device: EQ, params: ["eq_bell1_q"] },
-  { device: SATURATOR, params: ["sat_drive_db"] },
-  { device: SATURATOR, params: ["sat_output_db"] },
+  { owner: EQ, params: ["eq_bell1_hz", "eq_bell1_db"] },
+  { owner: EQ, params: ["eq_bell1_db"] },
+  { owner: EQ, params: ["eq_bell1_q"] },
+  { owner: SATURATOR, params: ["sat_drive_db"] },
+  { owner: SATURATOR, params: ["sat_output_db"] },
+  { owner: sendKey(10, 20), params: ["level_db"] },
 ];
 
-const VALUES = TARGETS.flatMap(({ device, params }) => params.map((param) => ({ device, param })));
+const VALUES = TARGETS.flatMap(({ owner, params }) => params.map((param) => ({ owner, param })));
 
 export type Refuse = "rejected" | "outcome_unknown";
 
@@ -53,14 +54,19 @@ export function editorWorld() {
   /** いま起こしている操作のドラッグ。 */
   const current: { grip: string | null } = { grip: null };
 
+  /** 値の名前 (`<持ち主>:<パラメータ>`) の持ち主が、画面の知っているかぎり、まだあるか。 */
+  const isThere = (name: string) => {
+    const owner = parseOwner(name.slice(0, name.lastIndexOf(":")));
+    return owner !== null && findKnobs(screen.view.project, owner) !== null;
+  };
+
   /** 送られた瞬間に、送ってよいものだったかを確かめる。 */
   const check = ({ touches, began, made }: Origin) => {
     const names = touches.join(" ");
     if (refusals.some((past) => began < past.at && (past.touches ?? touches).some((name) => touches.includes(name))))
       problems.push(`sent after a refusal: ${names}`);
     if (made < clock.heard) problems.push(`sent after a change from elsewhere: ${names}`);
-    if (touches.some((name) => findDevice(screen.view.project, Number(name.split(":")[0])) === null))
-      problems.push(`sent to a device the screen knows is gone: ${names}`);
+    if (touches.some((name) => !isThere(name))) problems.push(`sent to something the screen knows is gone: ${names}`);
   };
 
   const outbox = createOutbox({
@@ -81,7 +87,7 @@ export function editorWorld() {
     changed: (hand) => {
       const newest = hand.edits.at(-1);
       if (newest !== undefined && newest !== screen.hand.edits.at(-1))
-        for (const { param, value } of newest.values) wished.set(nameOf(newest.device, param), Math.fround(value));
+        for (const { param, value } of newest.values) wished.set(nameOf(newest.owner, param), Math.fround(value));
       screen.hand = hand;
     },
     outbox: {
@@ -141,13 +147,12 @@ export function editorWorld() {
       current.grip = event.grip;
       editor.turn(screen.view, event, show);
     },
-    nudge({ device, params: [param] }: Target, direction: 1 | -1) {
-      if (param !== undefined) press(stepParam(device, param, direction, false));
+    nudge({ owner, params: [param] }: Target, direction: 1 | -1) {
+      if (param !== undefined) press(stepKnob(owner, param, direction, false));
     },
-    reset({ device, params }: Target) {
-      const found = findDevice(screen.view.project, device);
-      if (found !== null)
-        press({ together: params.map((param) => resetParam(found.track, found.device, descriptor(param))) });
+    reset({ owner, params }: Target) {
+      const together = params.flatMap((param) => commandsOf(resetKnob(owner, param), screen.view.project));
+      if (together.length > 0) press({ together });
     },
     async save() {
       interrupt();
@@ -188,10 +193,10 @@ export function editorWorld() {
     /** すべて片付いたあとの確かめ: 画面とアプリが同じ値で、待っているものはない。`last` なら、最後に頼んだ値とも同じ。 */
     verify(last: boolean) {
       const shown = withHand(screen.hand, screen.view.project);
-      for (const { device, param } of VALUES) {
-        const inApp = valueIn(app.now.view.project, device, param);
-        if (valueIn(shown, device, param) !== inApp) problems.push(`the screen and the app differ: ${param}`);
-        const wish = wished.get(nameOf(device, param)) ?? inApp;
+      for (const { owner, param } of VALUES) {
+        const inApp = valueIn(app.now.view.project, owner, param);
+        if (valueIn(shown, owner, param) !== inApp) problems.push(`the screen and the app differ: ${param}`);
+        const wish = wished.get(nameOf(owner, param)) ?? inApp;
         if (last && wish !== inApp) problems.push(`the last value asked for was ${wish}, not ${inApp}: ${param}`);
       }
       if (screen.hand.edits.length > 0) problems.push("an answered value is still held");

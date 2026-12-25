@@ -1,13 +1,15 @@
 // つまみの値の性質テスト (src/test/editorWorld.ts) の、アプリ役と CLI 役: 前提を確かめて実行し、履歴を合言葉でまとめる。
 import type { ScreenCommand } from "../logic/action";
-import { findDevice, valueOf } from "../logic/devices";
+import type { KnobParam } from "../logic/chain";
+import { findDevice } from "../logic/devices";
+import { findKnobs, sendKey, withValues, type Owner } from "../logic/knobs";
 import type { Outcome } from "../logic/refusal";
-import type { DeviceId, ParamId, Project, Request, View } from "../types";
+import type { DeviceId, Project, Request, View } from "../types";
 import { eqDevice, saturatorDevice } from "./deviceFixtures";
-import { project, track, view } from "./fixtures";
+import { bus, project, track, view } from "./fixtures";
 
-/** 値 1 つの名前 (デバイスとパラメータの組)。 */
-export const nameOf = (device: DeviceId, param: ParamId) => `${device}:${param}`;
+/** 値 1 つの名前 (持ち主とパラメータの組)。 */
+export const nameOf = (owner: Owner, param: KnobParam) => `${owner}:${param}`;
 
 /** 値の書き換えが、どの操作から出たか。 */
 export interface Origin {
@@ -30,17 +32,33 @@ interface Entry {
 }
 
 export const START = view({
-  project: project({ tracks: [track({ devices: [...track().devices, eqDevice(), saturatorDevice()] })] }),
+  project: project({
+    tracks: [
+      track({
+        devices: [...track().devices, eqDevice(), saturatorDevice()],
+        sends: [{ to: 20, level_db: 0, pre: false }],
+      }),
+      bus("return"),
+    ],
+  }),
 });
 
 /** 画面が送る形の Command だけを取り出す (アプリ役は、画面からの依頼しか受けない)。 */
 function screenCommand(command: Extract<Request, { op: "dispatch" }>["command"]): ScreenCommand[] {
+  if (command.type === "send_set") {
+    const { track: from, to } = command;
+    return typeof from === "number" || typeof to === "number" ? [] : [{ ...command, track: from, to }];
+  }
   if (command.type !== "device_set_param" && command.type !== "device_set_bypass") return [];
   const { track: on, device } = command;
   return typeof on === "number" || typeof device === "number" ? [] : [{ ...command, track: on, device }];
 }
 
 function change(song: Project, command: ScreenCommand): Project {
+  if (command.type === "send_set") {
+    const values = [{ param: "level_db", value: Math.fround(command.level_db) }] as const;
+    return withValues(song, [{ owner: sendKey(command.track.id, command.to.id), values }]);
+  }
   if (command.type !== "device_set_param" && command.type !== "device_set_bypass") return song;
   // アプリは 32-bit float で持つ。
   const fields =
@@ -54,10 +72,9 @@ function change(song: Project, command: ScreenCommand): Project {
   return { ...song, tracks };
 }
 
-export function valueIn(song: Project, device: DeviceId, param: ParamId): number | null {
-  const found = findDevice(song, device);
-  const value = found && valueOf(found.device, param);
-  return typeof value === "number" ? Math.fround(value) : null;
+export function valueIn(song: Project, owner: Owner, param: KnobParam): number | null {
+  const value = findKnobs(song, owner)?.read(param);
+  return value === undefined ? null : Math.fround(value);
 }
 
 const refused = (kind: "stale" | "rejected"): Outcome => ({ ok: false, refusal: { kind, message: kind } });
@@ -134,12 +151,11 @@ export function editorApp(problems: string[], tell: (changed: View) => void) {
       return record(own, request.gesture ?? null, origin);
     },
     /** CLI が、値を 1 つ変えた。 */
-    set(device: DeviceId, param: ParamId, value: number) {
+    set(owner: Owner, param: KnobParam, value: number) {
       const { project: song } = now.view;
-      const found = findDevice(song, device);
-      if (found === null || valueIn(song, device, param) === Math.fround(value)) return;
-      const target = { track: { id: found.track.id }, device: { id: device } };
-      outside(change(song, { type: "device_set_param", ...target, param, value }), [nameOf(device, param)]);
+      const found = findKnobs(song, owner);
+      if (found === null || valueIn(song, owner, param) === Math.fround(value)) return;
+      outside(change(song, found.set(param, value)), [nameOf(owner, param)]);
     },
     /** CLI が、つまみとは関係のないものを変えた。 */
     unrelated() {

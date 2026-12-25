@@ -11,6 +11,8 @@ import type { Project } from "./Project";
 import type { Protection } from "./Protection";
 import type { Recoverable } from "./Recoverable";
 import type { RecoveredWork } from "./RecoveredWork";
+import type { RefusedAdd } from "./RefusedAdd";
+import type { RefusedRoutes } from "./RefusedRoutes";
 import type { ResultOf } from "./ResultOf";
 import type { Revision } from "./Revision";
 import type { Runtime } from "./Runtime";
@@ -96,6 +98,16 @@ left_behind?: LeftBehind,
  * `asset_verify` / `asset_unused` / `asset_purge` / `asset_restore` の結果。ほかの依頼への答えには無い。
  */
 asset_report?: AssetReport, 
+/**
+ * `project` のトラックごとの、つなげないグループとリターン、その理由 ([`Project::refused_routes`])。画面が、選べない行き先を
+ * 理由と一緒に見せる。なければ、項目ごと出ない。CLI には渡さない (CLI は、つなごうとしたときに同じ理由で断られる)。
+ */
+refused_routes?: Array<RefusedRoutes>, 
+/**
+ * `project` に、いまは足せない役割 (トラック・リターン・グループ) と、その理由 ([`Project::refused_adds`])。上限に
+ * 達していなければ、項目ごと出ない。`refused_routes` と同じく、CLI には渡さない。
+ */
+refused_adds?: Array<RefusedAdd>, 
 /**
  * 終わった仕事の結果 (`asset_report`・`left_behind`) が、どの文書の、どの状態のものか。あとから尋ねた結果
  * ([`Request::JobStatus`]) は、この表示の文書 (`document`・`path`・`revision`) のものとは限らない。ほかの答えには無い。

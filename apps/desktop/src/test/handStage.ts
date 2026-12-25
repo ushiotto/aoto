@@ -7,10 +7,10 @@ import type { Device, FailureKind, ParamId, View } from "../types";
 import { eqDevice, saturatorDevice } from "./deviceFixtures";
 import { project, track, view } from "./fixtures";
 
-export const DRIVE = { device: 1007, params: ["sat_drive_db"] } as const;
-export const OUTPUT = { device: 1007, params: ["sat_output_db"] } as const;
-export const GAIN = { device: 1006, params: ["eq_bell1_db"] } as const;
-export const HANDLE = { device: 1006, params: ["eq_bell1_hz", "eq_bell1_db"] } as const;
+export const DRIVE = { owner: 1007, params: ["sat_drive_db"] } as const;
+export const OUTPUT = { owner: 1007, params: ["sat_output_db"] } as const;
+export const GAIN = { owner: 1006, params: ["eq_bell1_db"] } as const;
+export const HANDLE = { owner: 1006, params: ["eq_bell1_hz", "eq_bell1_db"] } as const;
 
 /** revision `at` の表示。 */
 export const at = (
@@ -55,7 +55,7 @@ export function stage() {
   return {
     state,
     on,
-    press: (grip: string, target: { device: number; params: readonly ParamId[] }) => {
+    press: (grip: string, target: { owner: number; params: readonly ParamId[] }) => {
       on({ kind: "press", grip, ...target, pointer: [0, 0] });
     },
     move: (grip: string, ...pointer: readonly number[]) => {

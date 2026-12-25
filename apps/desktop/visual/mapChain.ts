@@ -68,7 +68,12 @@ async function gesturesOf(element: Locator, role: string): Promise<Gesture[]> {
   if (classes.includes("eq-handle")) return handleGestures(element);
   if (classes.includes("device-remove")) return removeGestures(element);
   if (classes.includes("device-grip")) return [{ gesture: "上下にドラッグ", act: drag(element, 0, 60) }];
-  if (role === "combobox") return [{ gesture: "選択", act: () => element.selectOption({ index: 1 }) }];
+  if (role === "combobox") {
+    const other = await element.evaluate((node) =>
+      node instanceof HTMLSelectElement ? (node.selectedIndex + 1) % node.options.length : 0,
+    );
+    return [{ gesture: "選択", act: () => element.selectOption({ index: other }) }];
+  }
   return [{ gesture: "クリック", act: () => element.click() }];
 }
 
@@ -81,13 +86,13 @@ async function openDevice(page: Page, state: Script, index: number) {
   await page.locator(".device-name").nth(index).click();
 }
 
-/** 開いた欄の、`selector` に当たる部品を、1 つずつ操作する調査。 */
-const controlSurvey = (id: string, state: Script, device: number, selector: string): Survey => ({
+/** `opened` で開いた画面の、`selector` に当たる部品を、1 つずつ操作する調査。 */
+const controlSurvey = (id: string, opened: (page: Page) => Promise<void>, selector: string): Survey => ({
   id,
   size: SLICE,
   items: async (page) => {
-    await openDevice(page, state, device);
-    const found = page.locator(PANEL).locator(selector);
+    await opened(page);
+    const found = page.locator(selector);
     return Array.from({ length: await found.count() }, (_, index) => async () => {
       const element = found.nth(index);
       const control = await describeControl(element);
@@ -101,6 +106,20 @@ const controlSurvey = (id: string, state: Script, device: number, selector: stri
     });
   },
 });
+
+/** 行き先の欄を開く。 */
+async function openRouting(page: Page, state: Script) {
+  await open(page, state, { lenient: true });
+  await page.getByRole("button", { name: /^<track> の行き先:/u }).click();
+}
+
+/** 音の行き先の調査: 列の行と、開いた欄の、出力とセンド。 */
+export function routingSurveys(state: Script): Survey[] {
+  return [
+    controlSurvey("routing-rows", (page) => open(page, state, { lenient: true }), ".route-open"),
+    controlSurvey("routing-panel", (page) => openRouting(page, state), `.routing :is(${CONTROLS})`),
+  ];
+}
 
 /** 欄の中だけで効くキー。 */
 const keySurvey = (state: Script): Survey => ({
@@ -121,13 +140,14 @@ const keySurvey = (state: Script): Survey => ({
  * `map_*` の台本のチェーンには、どの種類も 1 つずつある。表は、この順に並ぶ。
  */
 export function chainSurveys(state: Script): Survey[] {
+  const at = (device: number) => (page: Page) => openDevice(page, state, device);
   const devices = state.project.tracks[0]?.devices ?? [];
   return [
-    controlSurvey("chain-devices", state, 0, ".device-head button, .chain-add"),
+    controlSurvey("chain-devices", at(0), `${PANEL} :is(.device-head button, .chain-add)`),
     keySurvey(state),
-    controlSurvey("chain-head", state, 1, ".chain-head button"),
+    controlSurvey("chain-head", at(1), `${PANEL} .chain-head button`),
     ...devices.map((_device, index) =>
-      controlSurvey(`chain-device${index + 1}`, state, index, `.device-body :is(${CONTROLS})`),
+      controlSurvey(`chain-device${index + 1}`, at(index), `${PANEL} .device-body :is(${CONTROLS})`),
     ),
   ];
 }

@@ -1,6 +1,7 @@
 // スクリーンショットに撮る画面の状態の一覧。足すときはここに 1 つ足す。
 // 台本 (script) は crates/aoto-harness/tests/gui_scripts.rs にあり、clicks の 1 つ 1 つが台本の 1 手を送る。
 import { DIALOG_SHOTS } from "./dialogShots";
+import { PANEL_SHOTS } from "./panelShots";
 import { FOLLOW_SHOT } from "./followShot";
 import { AUDIO_SCRIPTS } from "./scripts/audio";
 import type { DIALOG_SCRIPTS } from "./scripts/dialogs";
@@ -24,6 +25,8 @@ export interface Shot {
   last?: string;
   /** そのあと、このトラックのデバイスチェーンの欄を開き、このデバイス (`<番号> <種類>`) のつまみを出す。何も送らない。 */
   chain?: { track: string; device: string };
+  /** そのあと、このトラックの行き先の欄を開く。何も送らない。 */
+  routing?: string;
   /** そのあと、順に押すキー (`Meta+w`)。依頼を送らないものだけ。`dialog` は、そのあとに出ているはずのダイアログの名前。 */
   keys?: { press: string[]; dialog: string };
   /** 最後に「Save As」を押し、いまのファイルに保存する (下の帯に、ファイルの場所が入った CLI の行が出る)。 */
@@ -179,37 +182,6 @@ export const SHOTS: Shot[] = [
     preferences: { audio: "lost", acts: [{ click: "Restart" }] },
   },
   {
-    name: "chain",
-    shows: "デバイスチェーンの欄: 短いチェーンで、サチュレーターを開いてある。遅れと、0 dB を超えたサンプルの数が出る",
-    script: "chain_short",
-    clicks: ["Drop 3"],
-    chain: { track: "Kick", device: "7 Saturator" },
-  },
-  {
-    name: "chain-full",
-    shows: "デバイスが上限の 16 個。一覧だけがスクロールする",
-    script: "chain_full",
-    chain: { track: "Kick", device: "2 Drive" },
-  },
-  {
-    name: "chain-eq",
-    shows: "EQ の 6 つのバンドをすべて使っている",
-    script: "chain_eq",
-    chain: { track: "Kick", device: "2 EQ" },
-  },
-  {
-    name: "chain-bands-off",
-    shows: "EQ のカットが切ってある (ハンドルが中抜き)",
-    script: "chain_short",
-    chain: { track: "Kick", device: "6 EQ" },
-  },
-  {
-    name: "chain-bypassed",
-    shows: "同じ EQ をバイパスしている (曲線が薄い破線)",
-    script: "chain_bypassed",
-    chain: { track: "Kick", device: "2 EQ" },
-  },
-  {
     name: "preferences-pairs",
     shows: "8 チャンネルのデバイスで、出力チャンネルの組を 3/4 から 5/6 に替えた",
     script: "demo",
@@ -221,5 +193,6 @@ export const SHOTS: Shot[] = [
     script: "demo",
     preferences: { audio: "missing", acts: [] },
   },
+  ...PANEL_SHOTS,
   ...DIALOG_SHOTS,
 ];

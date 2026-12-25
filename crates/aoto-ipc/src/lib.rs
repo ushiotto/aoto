@@ -46,7 +46,8 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use aoto_core::{
-    AssetId, AssetRef, Command, CommandClass, Project, ProjectView, Revision, Runtime,
+    AssetId, AssetRef, Command, CommandClass, Project, ProjectView, RefusedAdd, RefusedRoutes,
+    Revision, Runtime,
 };
 use serde::{Deserialize, Serialize};
 
@@ -1335,6 +1336,16 @@ pub struct View {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
     pub asset_report: Option<Box<AssetReport>>,
+    /// `project` のトラックごとの、つなげないグループとリターン、その理由 ([`Project::refused_routes`])。画面が、選べない行き先を
+    /// 理由と一緒に見せる。なければ、項目ごと出ない。CLI には渡さない (CLI は、つなごうとしたときに同じ理由で断られる)。
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "ts", ts(as = "Option<Vec<RefusedRoutes>>", optional))]
+    pub refused_routes: Vec<RefusedRoutes>,
+    /// `project` に、いまは足せない役割 (トラック・リターン・グループ) と、その理由 ([`Project::refused_adds`])。上限に
+    /// 達していなければ、項目ごと出ない。`refused_routes` と同じく、CLI には渡さない。
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "ts", ts(as = "Option<Vec<RefusedAdd>>", optional))]
+    pub refused_adds: Vec<RefusedAdd>,
     /// 終わった仕事の結果 (`asset_report`・`left_behind`) が、どの文書の、どの状態のものか。あとから尋ねた結果
     /// ([`Request::JobStatus`]) は、この表示の文書 (`document`・`path`・`revision`) のものとは限らない。ほかの答えには無い。
     #[serde(default, skip_serializing_if = "Option::is_none")]
