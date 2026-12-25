@@ -324,27 +324,26 @@ fn every_parameter_says_how_long_a_change_takes() {
     for param in MixParam::ALL {
         assert_eq!(param.descriptor().smoothing, five, "{param}");
     }
-    // EQ はどれも 10 ms、サチュレーターは 5 ms (歪みの形だけは、段で切り替わる)。
+    // EQ はどれも 10 ms、サチュレーターは 5 ms。
     for param in DeviceKind::Eq.params() {
         let expected = Smoothing::Ramp { ms: 10 };
         assert_eq!(param.descriptor().smoothing, expected, "{param}");
     }
     for param in DeviceKind::Saturator.params() {
-        let step = *param == ParamId::SatShape;
-        let expected = if step { Smoothing::Step } else { five };
-        assert_eq!(param.descriptor().smoothing, expected, "{param}");
+        assert_eq!(param.descriptor().smoothing, five, "{param}");
     }
     let frames = |smoothing: Smoothing, hz| smoothing.frames(SampleRate::clamped(hz));
     assert_eq!(frames(five, 48_000), 240);
     assert_eq!(frames(five, 44_100), 220);
     assert_eq!(frames(Smoothing::Ramp { ms: 10 }, 44_100), 441);
     assert_eq!(frames(Smoothing::Step, 48_000), 0);
-    // 動かしている途中の値がある (数か、スイッチ) パラメータだけが、時間をかけて動く。
+    // 動かしている途中の値がある (数か、スイッチ) パラメータだけが、時間をかけて動く。歪みの形は、前と後の形を混ぜて動く。
     for param in ParamId::all() {
         let descriptor = param.descriptor();
         if let Smoothing::Ramp { ms } = descriptor.smoothing {
             assert!((1..=50).contains(&ms), "{param}: {ms} ms");
-            assert!(descriptor.default.level().is_some(), "{param}");
+            let blended = param == ParamId::SatShape;
+            assert!(blended || descriptor.default.level().is_some(), "{param}");
         }
     }
 }

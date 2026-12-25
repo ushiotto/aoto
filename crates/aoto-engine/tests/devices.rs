@@ -15,7 +15,7 @@
 
 use aoto_core::{
     BandSwitch, Command, DeviceKind, Filter, Generation, ParamId, ParamValue, Range, SampleRate,
-    Session,
+    Session, SongPosition,
 };
 use aoto_engine::chain::{latency, BYPASS};
 use aoto_engine::plan::RenderPlan;
@@ -484,6 +484,27 @@ fn added_param() -> impl Strategy<Value = (ParamId, ParamValue)> {
     })
 }
 
+/// 曲を動かす・止める命令。
+fn transport_edit() -> impl Strategy<Value = Command> {
+    let beat = |tenths: u8| SongPosition::Beats(f64::from(tenths) / 10.0);
+    prop_oneof![
+        Just(Command::TransportStart),
+        Just(Command::TransportStop),
+        (0u8..45).prop_map(move |tenths| Command::TransportSeek {
+            position: beat(tenths)
+        }),
+        (0u8..20, 3u8..20).prop_map(move |(start, length)| Command::LoopSet {
+            start: beat(start),
+            end: beat(start + length),
+        }),
+        any::<bool>().prop_map(|enabled| Command::LoopSetEnabled { enabled }),
+        any::<bool>().prop_map(|enabled| Command::MetronomeSetEnabled { enabled }),
+        (0u8..=1).prop_map(|bars| Command::CountInSet { bars }),
+        // カウントインの 1 小節が短くなるように。
+        prop::sample::select(vec![120.0, 300.0]).prop_map(|bpm| Command::TempoSet { bpm }),
+    ]
+}
+
 /// チェーンの編集。失敗するもの (ない番号など) も混ざる。
 fn chain_edit() -> impl Strategy<Value = Command> {
     let device = 2usize..8;
@@ -536,12 +557,20 @@ fn chain_edit() -> impl Strategy<Value = Command> {
         }),
         Just(Command::Undo),
         Just(Command::Redo),
+        Just(Command::TrackStop {
+            track: track.into()
+        }),
+        Just(Command::ClipLaunch {
+            track: track.into(),
+            scene: 1.into(),
+        }),
+        transport_edit(),
     ]
 }
 
 proptest! {
     /// チェーンを編集しながら鳴らした音は、ブロックをどう切っても同じ
-    /// (パラメータが向かっている途中に切れ目が来ても、デバイスが出入りしても)。
+    /// (パラメータが向かっている途中に切れ目が来ても、デバイスが出入りしても、曲を止めて始めても、頭出しやループで折り返しても)。
     #[test]
     fn edits_of_the_chain_sound_the_same_however_the_blocks_are_cut(
         steps in prop::collection::vec((chain_edit(), 1usize..900), 1..24),
@@ -690,8 +719,28 @@ fn toggling_bypass_crossfades_without_a_click_for_every_kind_of_device() {
                 jump.abs() <= gap * 1.5 / 240.0 + 1e-6,
                 "{kind:?}: {jump} (開き {gap})"
             );
-            if from.project() == on.project() {
-                // 通す側へは、ちょうど 5 ms で着く。
+            // つないでいるあいだの段差は、2 つの音のそれぞれの段差と、開きの 1/240 の和まで。入れるときも、切るときも。
+            let step = |sound: &[f64]| {
+                (FIRST..FIRST + fade)
+                    .map(|frame| (at(sound, frame) - at(sound, frame - 1)).abs())
+                    .fold(0.0, f64::max)
+            };
+            let limit = step(&kept) + step(&always) + gap * 1.5 / 240.0;
+            assert!(
+                step(&heard) <= limit,
+                "{kind:?}: 段差 {} (上限 {limit})",
+                step(&heard)
+            );
+            // 切るときと、状態がバイパスで途切れないデバイスを入れるときは、2 つの音をまっすぐつないだもの。
+            let seamless = match kind {
+                DeviceKind::Drive
+                | DeviceKind::Crush
+                | DeviceKind::Gain
+                | DeviceKind::Saturator => true,
+                DeviceKind::Instrument | DeviceKind::Filter | DeviceKind::Eq => false,
+            };
+            if seamless || from.project() == on.project() {
+                // どちら向きでも、ちょうど 5 ms で着く。
                 let end = (FIRST + fade) * 2;
                 assert_eq!(heard[end..], always[end..], "{kind:?}");
                 assert_ne!(heard[end - 4], always[end - 4], "{kind:?}");
@@ -704,6 +753,174 @@ fn toggling_bypass_crossfades_without_a_click_for_every_kind_of_device() {
             }
         }
     }
+}
+
+/// バイパスし終わった EQ は、それまでに聴いた音を忘れる: 戻したときの音は、ずっとバイパスしていたのと同じ。
+#[test]
+fn an_equalizer_switched_back_on_does_not_replay_what_it_heard_before_the_bypass() {
+    let on = only(
+        DeviceKind::Eq,
+        &[
+            (ParamId::EqBell1Hz, 110.0.into()),
+            (ParamId::EqBell1Db, 24.0.into()),
+            (ParamId::EqBell1Q, 20.0.into()),
+        ],
+    );
+    let off = edited(&on, &[bypass(2, true)]);
+    let sounded = render(&[(&on, FIRST), (&off, SECOND), (&on, SECOND)]);
+    let silent = render(&[(&off, FIRST), (&off, SECOND), (&on, SECOND)]);
+    assert_ne!(sounded[0], silent[0], "前提: EQ は音を変えている");
+    assert!(
+        sounded[2] == silent[2],
+        "バイパスし終わった EQ の状態が残っています (`Unit::shut` で消してください)"
+    );
+}
+
+/// 止めたトラックが遅れのぶんを出している途中で計画が替わっても、最後の音は切れない。
+#[test]
+fn a_plan_switch_right_after_a_stop_does_not_cut_the_late_tail() {
+    let playing = only(DeviceKind::Saturator, &[]);
+    let stopped = edited(&playing, &[Command::TrackStop { track: 1.into() }]);
+    // 音に関わらない編集。
+    let renamed = edited(
+        &stopped,
+        &[Command::SceneAdd {
+            name: "Later".to_owned(),
+        }],
+    );
+    let heard = |frames: usize| {
+        let mut engine = Engine::new(RATE);
+        let mut heard = Vec::new();
+        for (session, frames) in [
+            (&playing, FIRST),
+            (&stopped, frames),
+            (&renamed, 600 - frames),
+        ] {
+            let mut out = vec![0.0f32; frames * 2];
+            engine.render(&plan(session), &mut out);
+            heard.extend(bits(&out));
+        }
+        heard
+    };
+    let reference = heard(600);
+    let last = reference.iter().rposition(|x| *x != 0).expect("sound") / 2 - FIRST;
+    // 余韻 (240 フレーム) が鳴り終わったあと、遅れのぶんだけ続いている。
+    assert!((241..=240 + 38).contains(&last), "{last}");
+    for frames in (0..=300).step_by(7) {
+        assert!(
+            heard(frames) == reference,
+            "止めてから {frames} フレームで計画を替えると、音が変わります"
+        );
+    }
+}
+
+/// サチュレーターの遅れと、トランスポートの組み合わせ: 頭出し・ループの折り返し・停止と開始・カウントインのどこを通っても、
+/// (バイパスした) サチュレーターを挿したトラックは、挿さないトラックの、ちょうど 38 フレームあとの音。
+/// マスターのあとで足すメトロノームは遅れず、曲の位置も変わらない。
+#[test]
+fn a_late_track_is_the_same_track_38_frames_later_through_every_move_of_the_transport() {
+    const LATE: usize = 38;
+    let at = SongPosition::Beats;
+    let steps: [(&[Command], usize); 10] = [
+        (&[Command::TempoSet { bpm: 300.0 }], 5_000),
+        (&[Command::TransportSeek { position: at(2.1) }], 5_000),
+        (
+            &[
+                Command::LoopSet {
+                    start: at(0.3),
+                    end: at(0.9),
+                },
+                Command::LoopSetEnabled { enabled: true },
+                Command::TransportSeek { position: at(0.4) },
+            ],
+            20_011,
+        ),
+        // 余韻の途中、遅れを出している途中、鳴り終わったあとで、動かし直す。
+        (&[Command::TransportStop], 100),
+        (&[Command::TransportStart], 3_000),
+        (&[Command::TransportStop], 255),
+        (&[Command::TransportStart], 3_000),
+        (&[Command::TransportStop], 900),
+        // 1 小節 (4 拍) を数えてから動く。数えているあいだは、前の余韻だけ。
+        (
+            &[Command::CountInSet { bars: 1 }, Command::TransportStart],
+            50_000,
+        ),
+        (&[Command::TransportStop], 2_000),
+    ];
+    let play = |notes: bool, late: bool, click: bool| {
+        let mut session = playing();
+        // 余韻を持つデバイスは切っておく: 止めたトラックは余韻を切って黙るが、遅れを出しているあいだに動かし直すと切らずに続く。
+        // その違いは遅れとは別のこと。
+        let dry = [
+            Command::tune(1, ParamId::Filter, Filter::Off),
+            Command::tune(1, ParamId::CrushRateHz, 0.0),
+        ];
+        run(&mut session, &dry);
+        if late {
+            // チェーンの末尾に挿す (サンプルホールドの刻みは、音より先に始まっているので、その前で遅らせると、拾う値が変わる)。
+            let last = session.project().tracks[0].devices.len() + 1;
+            let insert = Command::DeviceInsert {
+                track: 1.into(),
+                position: last,
+                kind: DeviceKind::Saturator,
+            };
+            run(&mut session, &[insert, bypass(last, true)]);
+        }
+        if !notes {
+            run(
+                &mut session,
+                &[Command::ClipClear {
+                    track: 1.into(),
+                    scene: 1.into(),
+                }],
+            );
+        }
+        run(
+            &mut session,
+            &[Command::MetronomeSetEnabled { enabled: click }],
+        );
+        let mut engine = Engine::new(RATE);
+        let (mut heard, mut places) = (Vec::new(), Vec::new());
+        for (commands, frames) in &steps {
+            run(&mut session, commands);
+            let mut out = vec![0.0f32; frames * 2];
+            engine.render(&plan(&session), &mut out);
+            heard.extend(out);
+            places.push(engine.beat_position());
+        }
+        (heard, places)
+    };
+    let (plain, places) = play(true, false, false);
+    let (late, late_places) = play(true, true, false);
+    assert_eq!(
+        late_places, places,
+        "遅れのあるデバイスで、曲の位置が変わりました"
+    );
+    // カウントインの音は、遅れない (マスターのあとで足す)。
+    let (clicks, _) = play(false, false, false);
+    assert!(
+        clicks.iter().any(|x| *x != 0.0),
+        "カウントインが鳴っていません"
+    );
+    let expect = |plain: &[f32], late: &[f32], clicks: &[f32]| {
+        for (index, heard) in late.iter().enumerate().skip(LATE * 2) {
+            let expected = plain[index - LATE * 2] - clicks[index - LATE * 2] + clicks[index];
+            assert!(
+                (heard - expected).abs() < 1e-6,
+                "フレーム {}: {heard} (期待は {expected})",
+                index / 2
+            );
+        }
+    };
+    expect(&plain, &late, &clicks);
+    // メトロノームを入れても同じ。
+    let (clicks, _) = play(false, false, true);
+    expect(
+        &play(true, false, true).0,
+        &play(true, true, true).0,
+        &clicks,
+    );
 }
 
 /// バイパス中に動かした値は、戻したときに、向かう途中なしで効く (値と一緒に戻しても)。

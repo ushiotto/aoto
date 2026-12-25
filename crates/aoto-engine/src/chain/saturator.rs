@@ -24,10 +24,21 @@
 //!
 //! レートを上げ下げするフィルターは直線位相で、往復の遅れはちょうど整数 ([`LATENCY`])。元の音も同じだけ遅らせるので、
 //! 混ぜても打ち消し合わない。バイパス中も、割合が 0 のときも、同じだけ遅れる (入れ・切りで、音の時間がずれない)。
+//!
+//! # 切っているあいだと、戻すとき
+//!
+//! バイパス中と、割合が 0 のあいだは、歪ませない (計算しない)。戻すフレームで、フィルターの履歴を、直前の [`MEMORY`] フレームの
+//! 入力から作り直す ([`Saturator::wake`])。履歴はその長さより前の音に依らないので、歪ませ続けていたのと 1 ビットも違わない
+//! (`a_saturator_that_wakes_up_sounds_as_if_it_had_never_slept`)。代わりに、戻したブロックだけ、[`MEMORY`] フレームぶんの計算が増える。
+//!
+//! # 形を替えるとき
+//!
+//! 前の形と新しい形を、4 倍のレートのまま、同じドライブの音にかけて混ぜる。割合は、値の表が決める時間をかけて動く。
+//! フィルターは 1 組のまま。つないでいる途中でまた替えたら、そのときの混ざり方から、新しい形へ向かう。
 
 use aoto_core::SatShape;
 
-use super::Frame;
+use super::{Frame, Smoothed};
 
 /// 1 段めのハーフバンドフィルター (1 倍と 2 倍のあいだ) の、0 でないタップの数 (真ん中を除く)。
 /// 48 kHz で 20 kHz まで通し、28 kHz から上を落とす。
@@ -194,13 +205,16 @@ fn bend(shape: SatShape, x: f64) -> f64 {
 pub(super) struct Saturator {
     steep: Halfband<STEEP>,
     gentle: Halfband<GENTLE>,
-    /// 元の音の履歴。
-    dry: History<{ LATENCY + 1 }>,
-    /// 歪ませるほうの履歴に、音が入っているか。
+    /// 元の音の履歴。遅らせた元の音と、戻すときに歪ませ直す音 ([`Saturator::wake`]) を読む。
+    dry: History<MEMORY>,
+    /// 歪ませるほうの履歴が、`dry` の続きになっているか。
     wet: bool,
     /// 0 の入力が続いているフレーム数 ([`MEMORY`] で止まる。そのときは、どの履歴も 0)。
     quiet: usize,
+    /// 目標の形。
     shape: SatShape,
+    /// 形ごとの、混ぜる割合 ([`SatShape::ALL`] の順)。つないでいる途中でなければ、1 つだけが 1。
+    shapes: [Smoothed; SatShape::ALL.len()],
     drive: f64,
     output: f64,
     mix: f64,
@@ -215,6 +229,7 @@ impl Saturator {
             wet: false,
             quiet: MEMORY,
             shape: SatShape::Tanh,
+            shapes: [Smoothed::IDLE; SatShape::ALL.len()],
             drive: 1.0,
             output: 1.0,
             mix: 0.0,
@@ -223,20 +238,33 @@ impl Saturator {
 
     /// 履歴を消す (設定は残る)。確保も解放もしない。
     pub(super) fn clear(&mut self) {
-        self.clear_wet();
+        self.steep = Halfband::SILENT;
+        self.gentle = Halfband::SILENT;
+        self.wet = false;
         self.dry = History::SILENT;
         self.quiet = MEMORY;
     }
 
-    fn clear_wet(&mut self) {
-        self.steep = Halfband::SILENT;
-        self.gentle = Halfband::SILENT;
-        self.wet = false;
+    /// 前の形から `shape` へ、`blend` フレームかけて向かう。歪ませた音が出ていなければ、いますぐ `shape` にする。
+    pub(super) fn bend_as(&mut self, shape: SatShape, blend: u32) {
+        let frames = if self.wet && !self.is_at_rest() {
+            blend
+        } else {
+            0
+        };
+        self.shape = shape;
+        for (own, share) in SatShape::ALL.into_iter().zip(&mut self.shapes) {
+            let target = if own == shape { 1.0 } else { 0.0 };
+            if frames == 0 {
+                share.snap(target);
+            } else {
+                share.aim(target, frames);
+            }
+        }
     }
 
     /// `drive_db`・`output_db`・`mix` は、いまの値。
-    pub(super) fn tune(&mut self, shape: SatShape, drive_db: f64, output_db: f64, mix: f64) {
-        self.shape = shape;
+    pub(super) fn tune(&mut self, drive_db: f64, output_db: f64, mix: f64) {
         self.drive = super::db_to_gain(drive_db);
         self.output = super::db_to_gain(output_db);
         self.mix = mix;
@@ -246,12 +274,51 @@ impl Saturator {
         self.quiet >= MEMORY
     }
 
+    fn blending(&self) -> bool {
+        self.shapes.iter().any(Smoothed::ramping)
+    }
+
+    /// 形をつないでいる途中を終わらせる (歪ませた音が出ていない)。
+    pub(super) fn settle(&mut self) {
+        if self.blending() {
+            for share in &mut self.shapes {
+                share.arrive();
+            }
+        }
+    }
+
+    /// 歪ませるほうの履歴を、直前の [`MEMORY`] フレームの入力から作り直す。前の中身は残らない。
+    fn wake(&mut self, tables: &Tables) {
+        for age in (0..MEMORY).rev() {
+            let input = self.dry.delayed(age);
+            self.bent(tables, input);
+        }
+        self.wet = true;
+    }
+
+    /// つないでいる途中の形で歪ませる。
+    fn blended(&self, x: f64) -> f64 {
+        let shares = SatShape::ALL.into_iter().zip(&self.shapes);
+        shares
+            .map(|(shape, share)| share.current() * bend(shape, x))
+            .sum()
+    }
+
     #[inline]
     fn bent(&mut self, tables: &Tables, input: Frame) -> Frame {
+        let blending = self.blending();
         let doubled = self.steep.up(&tables.steep, input);
         let shaped = doubled.map(|frame| {
             let fast = self.gentle.up(&tables.gentle, frame);
-            let bent = fast.map(|frame| frame.map(|x| bend(self.shape, x * self.drive)));
+            let bent = fast.map(|frame| {
+                frame.map(|x| {
+                    if blending {
+                        self.blended(x * self.drive)
+                    } else {
+                        bend(self.shape, x * self.drive)
+                    }
+                })
+            });
             self.gentle.down(&tables.gentle, bent)
         });
         self.steep.down(&tables.steep, shaped)
@@ -263,6 +330,7 @@ impl Saturator {
         for frame in buf {
             if frame.iter().all(|x| *x == 0.0) {
                 if self.is_at_rest() {
+                    self.settle();
                     *frame = [0.0; 2];
                     continue;
                 }
@@ -271,11 +339,14 @@ impl Saturator {
                 self.quiet = 0;
             }
             let input = *frame;
+            if mix > 0.0 && !self.wet {
+                self.wake(tables);
+            }
             self.dry.push(input);
             let dry = self.dry.delayed(LATENCY);
             // `+ 0.0` は、-0.0 を 0.0 にする (うしろのデバイスは、ちょうど +0.0 を無音とみなす)。
             *frame = if mix > 0.0 {
-                self.wet = true;
+                self.shapes.iter_mut().for_each(Smoothed::advance);
                 let wet = self.bent(tables, input).map(|x| x * self.output);
                 if mix < 1.0 {
                     let blend = |dry: f64, wet: f64| dry * (1.0 - mix) + wet * mix + 0.0;
@@ -284,10 +355,9 @@ impl Saturator {
                     wet.map(|x| x + 0.0)
                 }
             } else {
-                if self.wet {
-                    // 次に歪ませ始めるとき、止めたときの音を出さない (そのときは 0 から、割合と一緒に立ち上がる)。
-                    self.clear_wet();
-                }
+                // 履歴はここで途切れる。次に歪ませ始めるときに、作り直す。
+                self.wet = false;
+                self.settle();
                 dry.map(|x| x + 0.0)
             };
         }
@@ -302,7 +372,8 @@ mod tests {
 
     fn device(shape: SatShape, drive_db: f64, output_db: f64, mix: f64) -> Saturator {
         let mut saturator = Saturator::new();
-        saturator.tune(shape, drive_db, output_db, mix);
+        saturator.bend_as(shape, 0);
+        saturator.tune(drive_db, output_db, mix);
         saturator
     }
 

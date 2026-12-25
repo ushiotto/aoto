@@ -181,8 +181,12 @@ PR を squash マージした commit の中身 (git の tree) は、PR の `desk
 | イベントが置き場に入りきらなくても捨てない (範囲の前のほうだけを埋めて、続きを頼める)。上限を超えた数のノートは、丸ごと鳴らさない | 同 `a_full_buffer_covers_a_shorter_range_and_drops_nothing` / `the_engine_keeps_going_when_one_chunk_overflows_the_buffer` / `notes_beyond_the_limit_are_left_out_whole` | 3 |
 | 1 フレームの中でループが 2 回以上始まらない (イベントの置き場が、いつも 1 フレーム以上進める前提) | `aoto-engine/src/timeline.rs` の `const` の `assert!` (コンパイルが通らない) | 2 |
 | EQ の音は、公開している式 (`eq_response_db`) と、RBJ のフィルターの両方に、どのレートでも一致する。係数は、どの設定・どのレートでも有限で、つまみをどう動かしても状態が増えない | `aoto-engine/src/chain/eq.rs` の `the_measured_response_matches_the_analytic_formula_at_every_rate` / `every_coefficient_is_finite_over_the_whole_parameter_space` / `the_energy_of_a_band_never_grows_whatever_the_parameters_do` | 3 |
+| EQ のつまみを鳴らしながらどう動かしても、途中の出力のピークは、落ち着いているときのピークの +18 dB まで。共振しているバンドの Q を下げても跳ねない | 同 `the_output_peak_is_bounded_while_any_knob_moves` / `a_resonating_band_does_not_burst_when_its_knobs_move`、`aoto-engine/tests/devices.rs` の `lowering_the_q_of_a_sounding_band_does_not_burst` | 3 |
 | サチュレーターの折り返し雑音は、決めた上限より小さく、1 倍のレートで歪ませたときより決めた分だけ小さい。遅れは、言っている数とちょうど同じ | `aoto-engine/src/chain/saturator.rs` の `oversampling_keeps_aliases_well_below_the_naive_shaper` / `the_wet_and_the_dry_sound_are_late_by_exactly_the_reported_latency` | 3 |
+| サチュレーターを切って戻しても、鳴らしながら形を替えても、音は落ちも跳ねもしない。戻したときの音は、歪ませ続けていたのと 1 ビットも違わない | 同 `switching_a_transparent_saturator_off_and_on_never_changes_the_sound` / `changing_the_shape_while_it_sounds_never_clicks` / `a_saturator_that_wakes_up_sounds_as_if_it_had_never_slept` | 3 |
+| デバイスの種類を足すと、値の効かせ方・余韻の有無・バイパスしたあとの状態・割合を自分で使うかを決めるまで、コンパイルが通らない | `aoto-engine/src/chain.rs` の `Unit` (`match` に「それ以外」の腕がない) | 1 |
 | バイパスの切り替えは、どの種類のデバイスでも音を飛ばさない | `aoto-engine/tests/devices.rs` の `toggling_bypass_crossfades_without_a_click_for_every_kind_of_device` | 3 |
+| CLI のヘルプが言うサチュレーターの遅れは、エンジンの遅れと同じ | `aoto-cli` の `the_help_tells_the_latency_of_the_saturator` | 3 |
 | エフェクトの部品 (`aoto_engine::dsp`) は、処理と設定変更でメモリ確保をしない | `aoto-engine/tests/dsp_realtime.rs` | 3 |
 | エフェクトの部品は、ブロックの切り方で出力が変わらず、入力が有限なら出力も有限 (範囲の外の設定でも) | `aoto-engine/tests/dsp_properties.rs` | 3 |
 | エフェクトの部品は、約束した音になっている (周波数応答、遅れ、時定数、残響時間、天井) | `aoto-engine/tests/dsp_contract.rs` | 3 |

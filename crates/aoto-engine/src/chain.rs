@@ -179,6 +179,11 @@ impl Smoothed {
         self.left = frames;
     }
 
+    /// いますぐ、向かっている目標値にする。
+    pub(crate) fn arrive(&mut self) {
+        self.snap(self.target);
+    }
+
     /// 1 フレーム進む。着いたフレームでは、目標値ちょうどになる (足し込んだ誤差を残さない)。
     pub(crate) fn advance(&mut self) {
         if self.left == 0 {
@@ -267,53 +272,97 @@ impl Unit {
     }
 
     /// いまの値 `values` ([`DeviceKind::params`] の順) での計算を作る。持ち越す状態は変えない。
-    fn tune(&mut self, settings: &DeviceSettings, values: &[Smoothed], rate: f64) {
+    fn tune(&mut self, settings: &DeviceSettings, values: &[Smoothed], sample_rate: SampleRate) {
+        let rate = f64::from(sample_rate.hz());
         let params = settings.kind().params();
         let value = |param: ParamId| {
             let mut pairs = params.iter().zip(values);
             let found = pairs.find(|(own, _)| **own == param);
             found.map_or(0.0, |(_, value)| value.current())
         };
-        match (self, settings) {
-            (Self::Drive(drive), DeviceSettings::Drive { distortion, .. }) => {
+        // 状態は、いつも同じ設定の種類から作り ([`DeviceSlot::new`])、同じ種類どうしでしか入れ替えないので、設定の種類は
+        // 合っている。場合分けは `Unit` だけでする: 種類を足したら、ここに書くまでコンパイルできない。
+        match self {
+            Self::Idle => {}
+            Self::Drive(drive) => {
+                let DeviceSettings::Drive { distortion, .. } = settings else {
+                    return;
+                };
                 let db = value(ParamId::DriveDb);
                 *drive = (db > 0.0).then(|| (*distortion, db_to_gain(db)));
             }
-            (
-                Self::Crush {
-                    per_sample, step, ..
-                },
-                DeviceSettings::Crush { crush_bits, .. },
-            ) => {
+            Self::Crush {
+                per_sample, step, ..
+            } => {
+                let DeviceSettings::Crush { crush_bits, .. } = settings else {
+                    return;
+                };
                 let levels = (*crush_bits > 0)
                     .then(|| 1u32.checked_shl(u32::from(*crush_bits)))
                     .flatten();
                 *per_sample = value(ParamId::CrushRateHz) / rate;
                 *step = levels.map(|levels| 2.0 / f64::from(levels));
             }
-            (Self::Filter { svf, .. }, DeviceSettings::Filter { filter, .. }) => {
+            Self::Filter { svf, .. } => {
+                let DeviceSettings::Filter { filter, .. } = settings else {
+                    return;
+                };
                 let (cutoff, resonance) = (value(ParamId::CutoffHz), value(ParamId::Resonance));
                 *svf = Svf::new(*filter, cutoff, resonance, rate);
             }
-            (Self::Gain(gain), DeviceSettings::Gain { .. }) => {
-                *gain = db_to_gain(value(ParamId::GainDb));
-            }
-            (Self::Eq(eq), DeviceSettings::Eq(_)) => eq.tune(values, rate),
-            (Self::Saturator(saturator), DeviceSettings::Saturator { sat_shape, .. }) => {
+            Self::Gain(gain) => *gain = db_to_gain(value(ParamId::GainDb)),
+            Self::Eq(eq) => eq.tune(values, rate),
+            Self::Saturator(saturator) => {
+                let DeviceSettings::Saturator { sat_shape, .. } = settings else {
+                    return;
+                };
+                let blend = ParamId::SatShape.descriptor().smoothing;
+                saturator.bend_as(*sat_shape, blend.frames(sample_rate));
                 saturator.tune(
-                    *sat_shape,
                     value(ParamId::SatDriveDb),
                     value(ParamId::SatOutputDb),
                     value(ParamId::SatMix),
                 );
             }
-            // 状態は、いつも同じ設定の種類から作り ([`DeviceSlot::new`])、同じ種類どうしでしか入れ替えない。
-            _ => {}
+        }
+    }
+
+    /// 効いている割合 (門) を、デバイスが自分で使うか。元の音も遅らせてつなぐデバイスがそうする: バイパスしきっていても
+    /// 音 (遅らせている音) を持っているので、通さなければならない。`false` なら、[`Unit::run`] が元の音とつなぎ、
+    /// バイパスしきっているあいだは通さない。
+    const fn blends_itself(&self) -> bool {
+        match self {
+            Self::Saturator(_) => true,
+            Self::Idle
+            | Self::Drive(_)
+            | Self::Crush { .. }
+            | Self::Filter { .. }
+            | Self::Gain(_)
+            | Self::Eq(_) => false,
+        }
+    }
+
+    /// バイパスし終わった。戻したときに前の音を出さないデバイスは、ここで状態を消す。確保も解放もしない。
+    fn shut(&mut self) {
+        match self {
+            Self::Eq(eq) => eq.clear(),
+            // 歪み・クラッシャー・フィルター・音量は、止めたときのまま残す。サチュレーターの歪ませるほうの履歴は、
+            // 戻すときに、遅らせている音から作り直す。
+            Self::Idle
+            | Self::Drive(_)
+            | Self::Crush { .. }
+            | Self::Filter { .. }
+            | Self::Gain(_)
+            | Self::Saturator(_) => {}
         }
     }
 
     /// 余韻も、取り込んだままの値もないか: 0 を入れれば、ちょうど 0 が出る (出力に使わない状態は数えない)。
-    fn is_at_rest(&self) -> bool {
+    /// `shut` は、バイパスしきっているか。
+    fn is_at_rest(&self, shut: bool) -> bool {
+        if shut && !self.blends_itself() {
+            return true;
+        }
         let zero = |frame: &Frame| frame.iter().all(|x| x.to_bits() == 0);
         match self {
             Self::Idle | Self::Drive(_) | Self::Gain(_) | Self::Filter { svf: None, .. } => true,
@@ -329,34 +378,37 @@ impl Unit {
     /// 余韻のないデバイス ([`Self::is_at_rest`]) に、無音を `frames` フレーム通したのと同じだけ、時計を進める。
     /// 1 フレームずつ足す: まとめて掛けると、丸めが変わる。
     fn rest(&mut self, frames: usize) {
-        if let Self::Crush {
-            phase, per_sample, ..
-        } = self
-        {
-            if *per_sample <= 0.0 {
-                return;
-            }
-            for _ in 0..frames {
-                if *phase >= 1.0 {
-                    *phase -= phase.floor();
+        match self {
+            Self::Crush {
+                phase, per_sample, ..
+            } if *per_sample > 0.0 => {
+                for _ in 0..frames {
+                    if *phase >= 1.0 {
+                        *phase -= phase.floor();
+                    }
+                    *phase += *per_sample;
                 }
-                *phase += *per_sample;
             }
+            Self::Saturator(saturator) => saturator.settle(),
+            // 時計を持たない。
+            Self::Idle
+            | Self::Drive(_)
+            | Self::Crush { .. }
+            | Self::Filter { .. }
+            | Self::Gain(_)
+            | Self::Eq(_) => {}
         }
     }
 
     /// `buf` を、その場で加工する。左右は、同じ計算を別々の状態で通る (片方の音は、もう片方に入らない)。
     /// `gate` は、デバイスが効いている割合。1 より小さければ、通す前の音とつなぐ。
     fn run(&mut self, tables: &Tables, gate: f64, buf: &mut [Frame]) {
-        if let Self::Saturator(saturator) = self {
-            // 元の音も遅らせてつなぐので、割合は、サチュレーターが自分で使う。
-            saturator.run(tables, gate, buf);
-        } else if gate >= 1.0 {
-            self.shape(buf);
+        if self.blends_itself() || gate >= 1.0 {
+            self.shape(tables, gate, buf);
         } else if gate > 0.0 {
             for frame in buf {
                 let dry = *frame;
-                self.shape(std::slice::from_mut(frame));
+                self.shape(tables, 1.0, std::slice::from_mut(frame));
                 for (x, dry) in frame.iter_mut().zip(dry) {
                     *x = dry + gate * (*x - dry);
                 }
@@ -364,13 +416,10 @@ impl Unit {
         }
     }
 
-    /// [`Unit::run`] の、つながない (効ききっている) とき。
-    fn shape(&mut self, buf: &mut [Frame]) {
+    /// [`Unit::run`] の、つながないとき。`gate` を見るのは、自分で使うデバイス ([`Self::blends_itself`]) だけ。
+    fn shape(&mut self, tables: &Tables, gate: f64, buf: &mut [Frame]) {
         match self {
-            Self::Idle
-            | Self::Drive(None)
-            | Self::Filter { svf: None, .. }
-            | Self::Saturator(_) => {}
+            Self::Idle | Self::Drive(None) | Self::Filter { svf: None, .. } => {}
             Self::Drive(Some((Distortion::Fold, gain))) => {
                 for x in buf.as_flattened_mut() {
                     *x = fold(*x * *gain);
@@ -417,6 +466,7 @@ impl Unit {
                 }
             }
             Self::Eq(eq) => eq.run(buf),
+            Self::Saturator(saturator) => saturator.run(tables, gate, buf),
         }
     }
 }
@@ -476,8 +526,7 @@ impl DeviceSlot {
     }
 
     fn tune(&mut self, rate: SampleRate) {
-        self.unit
-            .tune(&self.plan.settings, &self.values, f64::from(rate.hz()));
+        self.unit.tune(&self.plan.settings, &self.values, rate);
     }
 
     /// 同じデバイス (同じ ID で、同じ種類) の置き場か。
@@ -513,11 +562,7 @@ impl DeviceSlot {
     }
 
     fn is_at_rest(&self) -> bool {
-        match &self.unit {
-            // バイパス中も、遅らせている音がある。
-            Unit::Saturator(saturator) => saturator.is_at_rest(),
-            unit => self.is_shut() || unit.is_at_rest(),
-        }
+        self.unit.is_at_rest(self.is_shut())
     }
 
     /// 1 フレーム進める。
@@ -526,9 +571,7 @@ impl DeviceSlot {
         if self.is_shut() {
             // バイパスし終わった。向かう途中の値を残さない。
             self.arrive();
-            if let Unit::Eq(eq) = &mut self.unit {
-                eq.clear();
-            }
+            self.unit.shut();
         } else if self.values.iter().any(Smoothed::ramping) {
             self.values.iter_mut().for_each(Smoothed::advance);
         } else {

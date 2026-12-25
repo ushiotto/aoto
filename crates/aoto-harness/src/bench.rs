@@ -33,6 +33,7 @@ pub const MAX_BUILD_RATIO: f64 = 1.5;
 
 const BUSY: &str = "all_tracks_busy";
 const DEVICES: &str = "all_tracks_eq_saturator";
+const MOVING: &str = "all_tracks_eq_moving";
 const WORST: &str = "all_notes_sounding";
 const WAITING: &str = "all_notes_waiting";
 const UNHEARD: &str = "all_notes_unheard";
@@ -73,6 +74,9 @@ pub struct Plan {
     pub warm_up: Duration,
     /// 何を測るか。
     pub expect: Expect,
+    /// ブロックごとに、すべてのトラックの EQ の全バンドの値を動かすか ([`projects::equalizers_moved`])。
+    /// 値がいつも向かう途中になり、毎フレーム、すべてのバンドの係数を作り直す。
+    pub moving: bool,
 }
 
 /// 計測するプロジェクトが、書き出すあいだに音を出すか。
@@ -93,7 +97,7 @@ pub enum Expect {
     SoundWithinDeadline,
 }
 
-/// 計測するプロジェクトの名前。音の指紋と同じもの、続けて上限のトラック数のもの 5 つ (鳴り続ける、それに EQ とサチュレーターを足したもの、すべてのノートが同時に
+/// 計測するプロジェクトの名前。音の指紋と同じもの、続けて上限のトラック数のもの (鳴り続ける、それに EQ とサチュレーターを足したもの、その EQ を動かし続けるもの、すべてのノートが同時に
 /// 始まる、ループの折り返しですべてが消音して発音する、すべてが鳴っている途中から始める)、鳴らないノートだけのもの 2 つ、
 /// 短いノートがフレームの境をまたぐもの。
 ///
@@ -109,6 +113,7 @@ pub fn case_names() -> Result<Vec<String>, BuildError> {
         [
             BUSY,
             DEVICES,
+            MOVING,
             WORST,
             WRAPPING,
             LOOPING,
@@ -131,7 +136,7 @@ pub fn case_names() -> Result<Vec<String>, BuildError> {
 pub fn session(name: &str) -> Result<Option<Session>, BuildError> {
     Ok(match name {
         BUSY => Some(projects::all_tracks_busy()?),
-        DEVICES => Some(projects::all_tracks_equalized_and_saturated()?),
+        DEVICES | MOVING => Some(projects::all_tracks_equalized_and_saturated()?),
         WORST | RESUMED | WRAPPING => Some(projects::all_notes_sounding()?),
         LOOPING => Some(projects::all_notes_looping()?),
         LOOPING_FAST => Some(projects::all_notes_looping_fast()?),
@@ -157,7 +162,7 @@ pub fn plan(name: &str, mode: Mode) -> Plan {
         // 27 回折り返す長さ。回ごとの最大の最小値が「どこかの折り返しが必ず払う時間」、全体の最大との差が外乱。
         (LOOPING_FAST, Mode::Full) => (65_536, 10),
         (CROSSING, Mode::Full) => (8_192, 5),
-        (BUSY | DEVICES, Mode::Full) => (98_304, 5),
+        (BUSY | DEVICES | MOVING, Mode::Full) => (98_304, 5),
         // ノートが始まる前 (174 BPM の 3 拍 = 49,655 フレーム) だけを測る。
         (WAITING | UNHEARD, Mode::Full) => (32_768, 5),
         // 軽いプロジェクトは 1 回が 1 ミリ秒ほどで終わる。回数を増やして、中央値を外乱から守る。
@@ -185,6 +190,7 @@ pub fn plan(name: &str, mode: Mode) -> Plan {
             (CROSSING, Mode::Full) => Expect::SoundWithinDeadline,
             _ => Expect::Sound,
         },
+        moving: name == MOVING,
     }
 }
 
@@ -396,6 +402,8 @@ pub enum MeasureError {
         median_us: f64,
         deadline_us: f64,
     },
+    /// EQ を動かした計画を作れなかった。
+    Build(BuildError),
     /// フレーム数がブロックの大きさで割り切れない、または 0 回・0 フレーム。
     BadPlan(Plan),
 }
@@ -427,6 +435,7 @@ impl std::fmt::Display for MeasureError {
                  鳴らないノートを読んでいないか確かめてください (読むノートの数の上限は、同じファイルの先頭の「仕事の量」。\
                  aoto-engine/tests/plan.rs が、走査ごとに数えて検査しています)"
             ),
+            Self::Build(source) => source.fmt(f),
             Self::BadPlan(plan) => write!(
                 f,
                 "計測の設定が正しくありません ({plan:?})。frames は {BLOCK_SIZES:?} のどれでも割り切れる 1 以上の数、runs は 1 以上にしてください"
@@ -436,6 +445,12 @@ impl std::fmt::Display for MeasureError {
 }
 
 impl std::error::Error for MeasureError {}
+
+impl From<BuildError> for MeasureError {
+    fn from(source: BuildError) -> Self {
+        Self::Build(source)
+    }
+}
 
 /// 表に出す数値は有効数字 4 桁にする (それより下は測るたびに変わる)。
 fn rounded(x: f64) -> f64 {
@@ -476,7 +491,13 @@ fn summarize(times: &mut [f64]) -> Run {
 }
 
 /// 1 つのブロックの大きさで `plan.runs` 回書き出す。返すのは要約と、出力のピーク (絶対値)。
-fn measure_block(session: &Session, block_frames: usize, plan: Plan) -> (BlockReport, f32) {
+/// `moved` があれば、ブロックごとに、`session` の計画と `moved` の計画を交互に渡す。
+fn measure_block(
+    session: &Session,
+    moved: Option<&Session>,
+    block_frames: usize,
+    plan: Plan,
+) -> (BlockReport, f32) {
     // 計画は、音声スレッドの外で 1 度だけ作る (アプリでは、変更が通るたびに制御側が作る)。測るのは render だけ。
     let prepared = RenderPlan::new(
         Generation::FIRST,
@@ -484,6 +505,14 @@ fn measure_block(session: &Session, block_frames: usize, plan: Plan) -> (BlockRe
         session.runtime(),
         SAMPLE_RATE,
     );
+    let moved = moved.map(|moved| {
+        RenderPlan::new(
+            Generation::FIRST,
+            moved.project(),
+            moved.runtime(),
+            SAMPLE_RATE,
+        )
+    });
     let blocks = plan.frames / block_frames;
     let mut out = vec![0.0f32; block_frames * 2];
     let mut times = vec![0.0f64; blocks];
@@ -497,9 +526,14 @@ fn measure_block(session: &Session, block_frames: usize, plan: Plan) -> (BlockRe
     for _ in 0..plan.runs {
         engine.reset();
         engine.locate(SampleFrame::new(plan.start));
-        for time in &mut times {
+        for (block, time) in times.iter_mut().enumerate() {
+            // 計画は 1 度しか鳴らせない (置き場を渡す) ので、ブロックごとに写しを作る。作る時間と解放は測らない。
+            let fresh = moved.as_ref().map(|moved| {
+                let next = if block % 2 == 0 { moved } else { &prepared };
+                next.clone()
+            });
             let start = Instant::now();
-            engine.render(&prepared, &mut out);
+            engine.render(fresh.as_ref().unwrap_or(&prepared), &mut out);
             *time = micros(start.elapsed());
             // NaN は max で消えるので、無限大に置き換えて残す。
             peak = out.iter().fold(peak, |peak, sample| {
@@ -545,10 +579,14 @@ pub fn measure(name: &str, session: &Session, plan: Plan) -> Result<CaseReport, 
     {
         return Err(MeasureError::BadPlan(plan));
     }
+    let moved = plan
+        .moving
+        .then(|| projects::equalizers_moved(session))
+        .transpose()?;
     let mut peak = 0.0f32;
     let mut blocks = Vec::with_capacity(BLOCK_SIZES.len());
     for block_frames in BLOCK_SIZES {
-        let (report, block_peak) = measure_block(session, block_frames, plan);
+        let (report, block_peak) = measure_block(session, moved.as_ref(), block_frames, plan);
         peak = peak.max(block_peak);
         blocks.push(report);
     }
@@ -994,6 +1032,7 @@ mod tests {
         runs: 2,
         warm_up: Duration::ZERO,
         expect: Expect::Sound,
+        moving: false,
     };
 
     fn report(cases: Vec<CaseReport>) -> Report {

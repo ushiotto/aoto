@@ -99,7 +99,7 @@ pub enum ParamId {
     EqHighCutHz,
     /// EQ のハイカットの Q
     EqHighCutQ,
-    /// サチュレーターの歪みの形 (tanh、hard、sine、diode)
+    /// サチュレーターの歪みの形 (tanh、hard、sine、diode)。sine は、高い音に強いドライブをかけると、4 倍のレートでも折り返し雑音を抑えられない (4990 Hz に +36 dB で、音程のない雑音になる)
     SatShape,
     /// サチュレーターの入力ゲイン (dB)
     SatDriveDb,
@@ -315,6 +315,7 @@ pub enum Scaling {
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Smoothing {
     /// `ms` ミリ秒かけて、まっすぐ目標へ向かう (つまみを動かしても、段にならない)。
+    /// 選択肢 (歪みの形) では、前の選択肢の音と新しい選択肢の音を、この時間をかけてつなぐ。
     Ramp { ms: u16 },
     /// 次のブロックの最初のフレームで切り替わる。
     Step,
@@ -711,7 +712,7 @@ impl ParamId {
                 },
                 ParamValue::SatShape(SatShape::Tanh),
                 Scaling::Discrete,
-                Smoothing::Step,
+                RAMP,
             ),
             Self::SatDriveDb => (
                 DeviceKind::Saturator,

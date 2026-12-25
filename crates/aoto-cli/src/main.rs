@@ -947,6 +947,20 @@ mod tests {
     }
 
     /// ストリップとマスターの値も同じ: ヘルプ・コマンドの検査・`show` の一覧が、表 1 つから来る。
+    /// ヘルプに書いてある遅れは、エンジンの遅れ (書き写した数が、古くならないように)。
+    #[test]
+    fn the_help_tells_the_latency_of_the_saturator() {
+        let mut cli = command();
+        let sub = cli.find_subcommand_mut("device-insert").expect("command");
+        let help = sub.render_long_help().to_string();
+        let latency = aoto_engine::chain::latency(aoto_core::DeviceKind::Saturator).get();
+        let expected = format!("音が {latency} フレーム遅れる");
+        assert!(
+            help.contains(&expected),
+            "「{expected}」がありません:\n{help}"
+        );
+    }
+
     #[test]
     fn the_help_validation_and_show_agree_on_every_mix_parameter() {
         let mut sub = command();

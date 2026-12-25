@@ -436,6 +436,32 @@ pub fn all_tracks_equalized_and_saturated() -> Result<Session, BuildError> {
     session(all_tracks_busy()?, &commands)
 }
 
+/// `session` ([`all_tracks_equalized_and_saturated`]) の、すべてのトラックの EQ の全バンドの周波数・Q・ゲインを動かしたもの。
+/// 2 つの計画を交互に鳴らすと、どのバンドの値も、いつも向かう途中になる。
+///
+/// # Errors
+///
+/// 値の範囲が変わって、この状態がコマンドでは作れなくなったとき。
+pub fn equalizers_moved(session: &Session) -> Result<Session, BuildError> {
+    let mut commands = Vec::new();
+    for track in 1..=session.project().tracks.len() {
+        for param in DeviceKind::Eq.params() {
+            let ParamValue::Number(default) = param.descriptor().default else {
+                continue;
+            };
+            // 既定値も、上の例の値 (±3 dB) も動く。ゲインは 0 dB のまわり、ほかは既定値の 1.5 倍。
+            let value = if default == 0.0 { 6.0 } else { default * 1.5 };
+            commands.push(Command::DeviceSetParam {
+                track: track.into(),
+                device: 2.into(),
+                param: *param,
+                value: value.into(),
+            });
+        }
+    }
+    self::session(session.clone(), &commands)
+}
+
 /// [`all_notes_looping`] のループの終わり (拍)。コマンドが許すいちばん短い範囲 (`aoto_core::MIN_LOOP_BEATS`)。
 pub const LOOPING_END_BEATS: f64 = aoto_core::MIN_LOOP_BEATS;
 

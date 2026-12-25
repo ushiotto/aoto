@@ -42,7 +42,7 @@ export const PARAMETERS: ReadonlyArray<ParamDescriptor> = [
   {"id":"eq_high_cut","device":"eq","label":"High cut","unit":"none","range":{"choices":["disabled","enabled"]},"default":"disabled","scaling":"discrete","smoothing":{"kind":"ramp","ms":10}},
   {"id":"eq_high_cut_hz","device":"eq","label":"High cut freq","unit":"hz","range":{"min":20.0,"max":20000.0,"off":null,"integer":false},"default":12000.0,"scaling":"logarithmic","smoothing":{"kind":"ramp","ms":10}},
   {"id":"eq_high_cut_q","device":"eq","label":"High cut Q","unit":"none","range":{"min":0.1,"max":20.0,"off":null,"integer":false},"default":0.70710677,"scaling":"logarithmic","smoothing":{"kind":"ramp","ms":10}},
-  {"id":"sat_shape","device":"saturator","label":"Shape","unit":"none","range":{"choices":["tanh","hard","sine","diode"]},"default":"tanh","scaling":"discrete","smoothing":{"kind":"step"}},
+  {"id":"sat_shape","device":"saturator","label":"Shape","unit":"none","range":{"choices":["tanh","hard","sine","diode"]},"default":"tanh","scaling":"discrete","smoothing":{"kind":"ramp","ms":5}},
   {"id":"sat_drive_db","device":"saturator","label":"Drive","unit":"db","range":{"min":0.0,"max":48.0,"off":null,"integer":false},"default":0.0,"scaling":"linear","smoothing":{"kind":"ramp","ms":5}},
   {"id":"sat_output_db","device":"saturator","label":"Output","unit":"db","range":{"min":-48.0,"max":24.0,"off":null,"integer":false},"default":0.0,"scaling":"linear","smoothing":{"kind":"ramp","ms":5}},
   {"id":"sat_mix","device":"saturator","label":"Mix","unit":"none","range":{"min":0.0,"max":1.0,"off":null,"integer":false},"default":1.0,"scaling":"linear","smoothing":{"kind":"ramp","ms":5}},

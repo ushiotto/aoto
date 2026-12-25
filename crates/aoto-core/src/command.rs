@@ -37,7 +37,7 @@ pub enum Command {
         device: DeviceRef,
         position: usize,
     },
-    /// デバイスをバイパスする (true) / 戻す (false)。音は、次のブロックの最初のフレームで切り替わる
+    /// デバイスをバイパスする (true) / 戻す (false)。音は、5 ms かけてつなぐ (デバイスの遅れは、バイパスしても変わらない)
     DeviceSetBypass {
         track: TrackRef,
         device: DeviceRef,
