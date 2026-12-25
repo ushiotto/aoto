@@ -1,0 +1,34 @@
+// 画面が送る操作の形。対象 (トラック・シーン・クリップ・ノート・デバイス) は、ID でしか指せない。
+import type { Command, Project } from "../types";
+
+/** 対象の指し方のうち、番号 (並びの中の位置) を除いたもの (`{ id }` / `{ clip }`)。 */
+type ById<R> = Exclude<R, number>;
+
+/** 対象を指す項目の名前。Command に対象の項目を足したら、ここにも足す (足さないと、番号でも指せてしまう)。 */
+type TargetField = "track" | "scene" | "note" | "device";
+
+type Addressed<C> = { [K in keyof C]: K extends TargetField ? ById<C[K]> : C[K] };
+
+/**
+ * 画面が組み立ててよい Command。生成された `Command` と同じ形で、対象を番号で指す書き方だけがない:
+ * 番号は、CLI や Undo で並びが変わると別のものを指すので、画面からは `{ track: 2 }` と書いても型が通らない。
+ * CLI から来た依頼 (番号で指していてよい) を読む側は、`Command` のまま扱う (src/logic/cli.ts)。
+ */
+export type ScreenCommand = Command extends infer C ? (C extends Command ? Addressed<C> : never) : never;
+
+/**
+ * いまの値から決まる操作 (「テンポを 1 上げる」「Gain を 3 dB 下げる」)。送る直前の中身を受け取って Command を作る。
+ * 対象がもう無ければ null (何も送らない)。
+ *
+ * 続けて押したとき、2 つめは「1 つめが通ったあとの値」から作る (src/logic/outbox.ts)。押した瞬間の画面の値で
+ * 作ってしまうと、答えを待つあいだの連打が、同じ値を何度も送るだけになる (120 で ＋ を 3 回 → 121, 121, 121)。
+ */
+export type Intent = (project: Project) => ScreenCommand | null;
+
+/** 画面の操作 1 つ: 値の決まった Command か、いまの値から決まる {@link Intent}。 */
+export type Action = ScreenCommand | Intent;
+
+/** `project` に対して、その操作が送る Command。 */
+export function commandOf(action: Action, project: Project): ScreenCommand | null {
+  return typeof action === "function" ? action(project) : action;
+}

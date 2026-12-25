@@ -168,6 +168,13 @@ where
 }
 
 impl Server {
+    /// 受け取りのバッファのうち、接続ごとの取り分を超えて、分け合う分 (`Limits::shared_request_bytes`) から
+    /// いま借りているバイト数。大きな行を受け取っている接続があるあいだだけ、0 より大きい。
+    #[must_use]
+    pub fn borrowed_request_bytes(&self) -> usize {
+        self.shared.borrowed_bytes.load(Ordering::SeqCst)
+    }
+
     /// 新しい接続を断り、開いている接続を閉じ、実行中のリクエストが終わるのを待って止まる。
     ///
     /// # Errors

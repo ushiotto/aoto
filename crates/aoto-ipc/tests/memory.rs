@@ -30,6 +30,8 @@ static HEAP: Cap<System> = Cap::new(System, usize::MAX);
 
 /// これより長く待たされたら、サーバーが止まっているとみなす。
 const DEADLINE: Duration = Duration::from_secs(5);
+/// はじめに 1 つずつ送って、サーバーに持たせておく行の数。分け合う分に、まるごと入る。
+const HELD: usize = 3;
 /// 行のバッファのほかに、サーバーとこのテストが使ってよい量 (スレッド、小さな応答、チャンネルなど)。
 const SLACK: usize = 512 * 1024;
 
@@ -90,13 +92,36 @@ fn slow_clients_sending_maximal_lines_stay_within_the_stated_memory_and_others_a
     // 1 つは、ほかのクライアントのために空けておく。
     let slow = limits.max_connections - 1;
     let mut clients: Vec<BufReader<UnixStream>> = (0..slow).map(|_| connect(&path)).collect();
+    // 上限いっぱいの 1 行を受け取った接続が、分け合う分から借りる量。
+    let borrowed_by_one = limits.max_request_bytes - limits.reserved_bytes_per_connection;
+    assert!(HELD * borrowed_by_one <= limits.shared_request_bytes);
 
     let before = HEAP.allocated();
     let peak_before = HEAP.max_allocated();
-    // どの接続も、1 行をまるごと送ろうとする。サーバーが読むのをやめた接続では、書き込みが途中で止まる。
-    let (mut held, mut refused) = (0, 0);
+    // はじめの 3 つは、1 つずつ送る。サーバーが、その行のバッファを借り切るまで待つ: 借り切った接続は、
+    // 行の最後まで受け取れる (もう借り足さない) ので、あとの接続と取り合っても、必ず受け取ってもらえる。
+    // 書き込みが返っただけでは、カーネルに渡っただけで、サーバーが読んだとは言えない。だから、サーバーの勘定を見る。
+    let (first, rest) = clients.split_at(HELD);
+    for (index, client) in first.iter().enumerate() {
+        client.get_ref().write_all(&line).expect("the line fits");
+        let started = Instant::now();
+        while server.borrowed_request_bytes() < (index + 1) * borrowed_by_one {
+            assert!(
+                started.elapsed() < DEADLINE,
+                "{} 本めの行を、サーバーが受け取りません (借りている量 {})",
+                index + 1,
+                server.borrowed_request_bytes()
+            );
+            thread::yield_now();
+        }
+    }
+    let held = HELD;
+    assert!(server.borrowed_request_bytes() >= held * borrowed_by_one);
+
+    // 残りの接続は、同時に 1 行をまるごと送ろうとする。分け合う分の残りには 1 行ぶんしかないので、
+    // ほとんどが断られる。サーバーが読むのをやめた接続では、書き込みが途中で止まる。
     thread::scope(|scope| {
-        let writers: Vec<_> = clients
+        let writers: Vec<_> = rest
             .iter()
             .map(|client| {
                 let mut stream = client.get_ref();
@@ -120,21 +145,27 @@ fn slow_clients_sending_maximal_lines_stay_within_the_stated_memory_and_others_a
         );
 
         for writer in writers {
-            if writer.join().expect("writer") {
-                held += 1;
-            } else {
-                refused += 1;
-            }
+            // 受け取ってもらえたか、断られたか。どちらでも、書き込みは終わる (止まったままにならない)。
+            let _accepted: bool = writer.join().expect("writer");
         }
     });
+    // はじめの 3 つは、取り合いのあいだも、借りたまま持っている。
+    assert!(
+        server.borrowed_request_bytes() >= held * borrowed_by_one,
+        "受け取ってもらえた行が、取り合いのあいだに手放されました"
+    );
     // 断られた接続には busy が届いていて、閉じている。受け取ってもらえた接続は、まだ行の途中。
     let mut busy = 0;
-    for client in &mut clients {
+    for (index, client) in clients.iter_mut().enumerate() {
         let _ = client
             .get_ref()
             .set_read_timeout(Some(Duration::from_millis(50)));
         let mut reply = String::new();
         if client.read_line(&mut reply).is_ok_and(|read| read > 0) {
+            assert!(
+                index >= held,
+                "受け取ってもらえた {index} 本めが断られました"
+            );
             assert_eq!(
                 serde_json::from_str::<Response>(&reply).expect("json"),
                 Response::Error(Failure::Busy)
@@ -159,12 +190,12 @@ fn slow_clients_sending_maximal_lines_stay_within_the_stated_memory_and_others_a
         grown >= 3 * limits.max_request_bytes,
         "{grown} バイトしか確保されていません。行が届いていないようです"
     );
-    assert!(held >= 3, "受け取ってもらえた接続が少なすぎます ({held})");
+    // 残りの 12 本のうち、受け取ってもらえるのは多くて 1 本 (分け合う分の残りは、1 行ぶん)。
+    let competing = slow - held;
     assert!(
-        busy >= slow - 5,
-        "busy で断られた接続が少なすぎます ({busy} / {slow})"
+        busy >= competing - 1,
+        "busy で断られた接続が少なすぎます ({busy} / {competing})"
     );
-    assert!(refused <= busy, "{refused} {busy}");
 
     // 受け取りを終えれば、メモリは返る。断られた接続の場所も空いている。
     drop(clients);

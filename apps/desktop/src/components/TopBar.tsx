@@ -1,11 +1,12 @@
 import { fileName } from "../logic/cli";
 import type { FileAction } from "../logic/session";
 import { addScene, addTrack, formatTempo, REDO, stepTempo, UNDO } from "../logic/trackCommands";
-import type { Command, View } from "../types";
+import type { View } from "../types";
+import type { Action } from "../logic/action";
 
 interface Props {
   view: View;
-  run: (command: Command) => void;
+  run: (action: Action) => void;
   runFile: (action: FileAction) => void;
 }
 
@@ -19,7 +20,7 @@ export function TopBar({ view, run, runFile }: Props) {
         <button
           aria-label="テンポを下げる"
           onClick={() => {
-            run(stepTempo(project, -1));
+            run(stepTempo(-1));
           }}
         >
           −
@@ -29,7 +30,7 @@ export function TopBar({ view, run, runFile }: Props) {
         <button
           aria-label="テンポを上げる"
           onClick={() => {
-            run(stepTempo(project, 1));
+            run(stepTempo(1));
           }}
         >
           ＋
@@ -91,14 +92,14 @@ export function TopBar({ view, run, runFile }: Props) {
       </button>
       <button
         onClick={() => {
-          run(addTrack(project));
+          run(addTrack);
         }}
       >
         + Track
       </button>
       <button
         onClick={() => {
-          run(addScene(project));
+          run(addScene);
         }}
       >
         + Scene

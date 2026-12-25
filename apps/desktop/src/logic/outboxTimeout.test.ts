@@ -1,0 +1,65 @@
+// 依頼の列: 答えが返らない・届かない依頼。
+import { expect, test, vi } from "vitest";
+import { view } from "../test/fixtures";
+import { outboxApp as app } from "../test/outboxHarness";
+import type { View } from "../types";
+import { ANSWER_TIMEOUT_MS, WAITING_NOTICE_MS } from "./outbox";
+import type { Outcome } from "./refusal";
+import { believedOf, dispatchRequest } from "./request";
+
+const at = (revision: number): View => view({ revision, sequence: String(revision) });
+const ok = (revision: number): Outcome => ({ ok: true, view: at(revision) });
+const undo = (base: View) => dispatchRequest({ type: "undo" }, believedOf(base));
+const faster = (base: View) => dispatchRequest({ type: "tempo_set", bpm: base.project.tempo + 1 }, believedOf(base));
+
+// レビュー (#86): 答えが返らない依頼は、何も出さずに、うしろの操作を永久に止めていた。
+test("a request that never answers is announced, then given up as unknown without being sent again", async () => {
+  const { outbox, execute, advance, waiting } = app();
+  const stuck = outbox.send(at(4), faster);
+  const behind = outbox.send(at(4), undo);
+  await vi.waitFor(() => {
+    expect(execute).toHaveBeenCalledTimes(1);
+  });
+  advance(WAITING_NOTICE_MS - 1);
+  expect(waiting).not.toHaveBeenCalled();
+  advance(1);
+  expect(waiting).toHaveBeenCalledExactlyOnceWith(
+    expect.objectContaining({ command: { type: "tempo_set", bpm: 121 } }),
+  );
+
+  advance(ANSWER_TIMEOUT_MS - WAITING_NOTICE_MS);
+  await expect(stuck).resolves.toMatchObject({
+    sent: true,
+    outcome: { ok: false, refusal: { kind: "outcome_unknown" } },
+    dropped: 1,
+  });
+  await expect(behind).resolves.toEqual({ sent: false });
+  // 送り直していない。うしろの操作も送っていない。
+  expect(execute).toHaveBeenCalledTimes(1);
+});
+
+test("an answer in time cancels the notice and the timeout", async () => {
+  const { outbox, answer, advance, waiting, pending } = app();
+  const sent = outbox.send(at(4), undo);
+  await answer(ok(5));
+  await expect(sent).resolves.toMatchObject({ outcome: { ok: true } });
+  expect(pending()).toBe(0);
+  advance(ANSWER_TIMEOUT_MS);
+  expect(waiting).not.toHaveBeenCalled();
+});
+
+test("a request that could not be delivered is unknown too: the queue goes on after a reload, not before", async () => {
+  const { outbox, execute, answer, pending } = app();
+  execute.mockRejectedValueOnce(new Error("the window lost the app"));
+  const broken = outbox.send(at(4), undo);
+  const behind = outbox.send(at(4), undo);
+  await expect(broken).resolves.toMatchObject({
+    outcome: { ok: false, refusal: { kind: "outcome_unknown", message: "the window lost the app" } },
+    dropped: 1,
+  });
+  await expect(behind).resolves.toEqual({ sent: false });
+  expect(pending()).toBe(0);
+  const later = outbox.send(at(9), undo);
+  await answer(ok(10));
+  await expect(later).resolves.toMatchObject({ sent: true });
+});

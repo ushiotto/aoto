@@ -1,0 +1,7 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc ff7efd7bc38ddd4f8d78773930fb606a13c3150bd7d6d5cfb1a7fe03c9a77b35 # shrinks to requests = [Dispatch { command: TrackSetGain { track: Position(1), db: 0.0 }, expected: Expected { document: None, revision: None }, gesture: Some("a") }, Save { path: None, expected: Expected { document: None, revision: None } }]

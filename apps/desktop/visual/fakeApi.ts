@@ -2,7 +2,9 @@
 // モデルは持たない: 送られた Command が台本 (window.aotoStage.steps) の次の手なら、台本に書いてある結果を返す。
 // 結果は Rust のモデルが作ったもの (crates/aoto-harness/tests/gui_scripts.rs)。
 import type * as Api from "../src/api";
-import type { Command, View } from "../src/types";
+import { toCli } from "../src/logic/cli";
+import type { Outcome } from "../src/logic/refusal";
+import type { FailureKind, Request, View } from "../src/types";
 import type { Stage } from "./stage";
 
 function stage(): Stage {
@@ -11,53 +13,68 @@ function stage(): Stage {
   return current;
 }
 
-/** 項目の順によらず、同じ Command か。 */
-function sameCommand(a: Command, b: Command): boolean {
-  const others: Record<string, unknown> = b;
-  const fields = Object.entries(a);
-  return fields.length === Object.keys(b).length && fields.every(([key, value]) => others[key] === value);
+/** アプリ本体と同じく、断りは種類つきで返す。 */
+const refuse = (kind: FailureKind, message: string): Promise<Outcome> =>
+  Promise.resolve({ ok: false, refusal: { kind, message } });
+
+/** 依頼が通った: 通し番号を 1 進めて、いまの状態を置き換える (アプリ本体と同じ)。 */
+function accept(current: Stage, change: Partial<View>): Promise<Outcome> {
+  current.view = { ...current.view, ...change, sequence: String(BigInt(current.view.sequence) + 1n) };
+  return Promise.resolve({ ok: true, view: current.view });
 }
 
-/** アプリ本体 (Tauri) と同じく、失敗は文字列で伝える。 */
-const refuse = (message: string) =>
-  // oxlint-disable-next-line typescript/prefer-promise-reject-errors -- Tauri の invoke は Rust 側のエラー文を文字列のまま reject する。画面はそれを表示するので、同じ形で返す
-  Promise.reject<View>(message);
+/** 依頼の前提 (見ていた文書と revision) が、いまと同じか。画面からの依頼には、必ず両方が付いている。 */
+function expectsCurrent(request: Exclude<Request, { op: "show" }>, view: View): boolean {
+  return request.expected_document === view.document && request.expected_revision === view.revision;
+}
+
+const replaces = (request: Request) => request.op === "new" || request.op === "open";
+
+/** 同じ出どころの、次の文書の名前 (`<出どころ>.<世代>` の世代を 1 つ進める)。 */
+function nextDocument(view: View): string {
+  const [origin = "", generation = "0"] = view.document.split(".");
+  return `${origin}.${BigInt(generation) + 1n}`;
+}
+
+function answer(current: Stage, request: Exclude<Request, { op: "show" }>): Promise<Outcome> {
+  if (!expectsCurrent(request, current.view)) {
+    return refuse(
+      "stale",
+      `画面が、見ていた文書と revision を添えずに (または違うものを添えて) 依頼を送りました: ${JSON.stringify(request)}。依頼は src/logic/request.ts で組み立ててください。`,
+    );
+  }
+  // 新規・開くのあとは、別の文書 (アプリ本体と同じく、世代が 1 つ進んだ名前になる)。
+  if (current.lenient) return accept(current, replaces(request) ? { document: nextDocument(current.view) } : {});
+  if (request.op === "save") return accept(current, { path: request.path ?? current.view.path, dirty: false });
+  if (request.op !== "dispatch") return refuse("rejected", `台本に無い依頼です: ${request.op}`);
+  const [next] = current.steps;
+  // 同じ Command は、同じ CLI の行になる (項目の順によらない)。
+  if (!next || toCli(next.command) !== toCli(request.command)) {
+    return refuse(
+      "rejected",
+      `台本に無い Command です: ${JSON.stringify(request.command)} (次の手: ${JSON.stringify(next?.command ?? null)})。crates/aoto-harness/tests/gui_scripts.rs の台本に足して scripts/update-visual.sh を実行してください。`,
+    );
+  }
+  current.steps.shift();
+  if ("error" in next) return refuse("rejected", next.error);
+  // 再生 (起動・停止) は project の revision を進めず、未保存にもしない。
+  const edited = next.revision !== current.view.revision;
+  return accept(current, {
+    project: next.project,
+    revision: next.revision,
+    runtime: next.runtime,
+    dirty: current.view.dirty || edited,
+  });
+}
 
 const fake: typeof Api = {
-  onExternalChange: () => () => {},
-  getView: () => Promise.resolve(stage().view),
+  onExternalChange: () => Promise.resolve(() => {}),
 
-  dispatch(command, gesture) {
+  execute(request) {
     const current = stage();
-    current.received.push(gesture === undefined ? { op: "dispatch", command } : { op: "dispatch", command, gesture });
-    if (current.lenient) return Promise.resolve(current.view);
-    const [next] = current.steps;
-    if (!next || !sameCommand(next.command, command)) {
-      return refuse(
-        `台本に無い Command です: ${JSON.stringify(command)} (次の手: ${JSON.stringify(next?.command ?? null)})。crates/aoto-harness/tests/gui_scripts.rs の台本に足して scripts/update-visual.sh を実行してください。`,
-      );
-    }
-    current.steps.shift();
-    if ("error" in next) return refuse(next.error);
-    // 再生 (起動・停止) は project の revision を進めず、未保存にもしない。
-    const edited = next.revision !== current.view.revision;
-    current.view = {
-      ...current.view,
-      project: next.project,
-      revision: next.revision,
-      runtime: next.runtime,
-      dirty: current.view.dirty || edited,
-    };
-    return Promise.resolve(current.view);
-  },
-
-  file(request) {
-    const current = stage();
+    if (request.op === "show") return Promise.resolve({ ok: true, view: current.view });
     current.received.push(request);
-    if (current.lenient) return Promise.resolve(current.view);
-    if (request.op !== "save") return refuse(`台本に無い依頼です: ${request.op}`);
-    current.view = { ...current.view, path: request.path ?? current.view.path, dirty: false };
-    return Promise.resolve(current.view);
+    return answer(current, request);
   },
 
   pickFileToOpen: () => Promise.resolve("/Users/demo/Music/other.aoto"),
@@ -65,4 +82,4 @@ const fake: typeof Api = {
   confirmDiscard: () => Promise.resolve(true),
 };
 
-export const { onExternalChange, getView, dispatch, file, pickFileToOpen, pickFileToSave, confirmDiscard } = fake;
+export const { onExternalChange, execute, pickFileToOpen, pickFileToSave, confirmDiscard } = fake;

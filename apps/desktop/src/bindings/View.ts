@@ -17,8 +17,11 @@ document: DocumentId,
  * アプリの状態の通し番号。何かを変えうる依頼 (編集・再生・新規・開く・保存) が通るたびに 1 増える。
  * 読むだけの依頼と、通らなかった依頼では増えない。だから、同じ番号の表示は同じ中身で、
  * 2 つの表示のどちらが新しいかは、この番号が大きいほう。文書が替わっても戻らない。
+ *
+ * JSON では 10 進の文字列 (`"12"`)。画面 (JavaScript) の数は 2⁵³ を超えると 1 つずつ数えられないので、
+ * 数としては渡さない。画面は、文字列を桁のまま比べる (`apps/desktop/src/logic/viewOrder.ts`)。
  */
-sequence: number, project: Project, 
+sequence: string, project: Project, 
 /**
  * `project` の revision。成功した編集 1 つごとに増える (`aoto_core::Session::revision`)。
  * 再生 (起動・停止) では増えない。そちらは `runtime.revision` が数える。

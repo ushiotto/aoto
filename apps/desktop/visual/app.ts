@@ -9,6 +9,9 @@ const ORIGIN = "http://aoto.test";
 /** 画面が使う字の太さ (src/styles.css)。 */
 const FONTS = ['400 12px "JetBrains Mono"', '700 12px "JetBrains Mono"'];
 
+/** 舞台の文書の名前。画面からの依頼には、これと、そのときの revision が前提として付く。 */
+export const DOCUMENT = "00000000000000a1.0";
+
 interface Options {
   path?: string | null;
   lenient?: boolean;
@@ -18,8 +21,8 @@ interface Options {
 export async function open(page: Page, script: Script, { path = null, lenient = false }: Options = {}) {
   const stage: Stage = {
     view: {
-      document: "00000000000000a1.0",
-      sequence: 0,
+      document: DOCUMENT,
+      sequence: "0",
       project: script.project,
       revision: script.revision,
       runtime: script.runtime,

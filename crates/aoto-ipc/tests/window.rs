@@ -1,0 +1,200 @@
+//! 画面だけが受け取る型。アプリと画面は同じプロセスの中にいて、ソケットを渡らないので、CLI との版
+//! ([`aoto_ipc::PROTOCOL_VERSION`]。`tests/protocol.rs`) には関わらない。ここでは、
+//!
+//! - 生成された型 (`apps/desktop/src/bindings`) のどれもが、「ソケットを渡る」か「画面だけ」のどちらかに
+//!   分けてあること (分けていない型を足すと落ちる。黙って版の指紋から外れない)、
+//! - 画面への断り (`Refusal`) が、CLI への応答の断り (`Failure`) と同じ名前の種類を持つこと、
+//! - 通し番号が、桁を落とさない形で画面に届くこと
+//!
+//! を確かめる。型そのものが Rust と合っていることは、`scripts/check.sh types` と `tsc` が見る。
+
+#![cfg(test)]
+
+use std::collections::BTreeSet;
+use std::path::{Path, PathBuf};
+
+use aoto_core::Session;
+use aoto_ipc::{DocumentId, Failure, Refusal, View};
+
+/// ソケットを渡る型から届かない、生成された型。版の指紋 (`tests/protocol.rs`) には入らない。
+const WINDOW_ONLY: &[&str] = &[
+    // 画面だけが受け取る型と、その中身。
+    "View",
+    "ExternalChange",
+    "Refusal",
+    "FailureKind",
+    "Project",
+    // 画面が読む値の表と、型の一覧 (型ではない)。
+    "PARAMETERS",
+    "index",
+    // 形が、ソケットを渡る型の中にそのまま書き込まれている型 (`Request` の前提、`Device` の設定値)。
+    // 変えると、書き込まれた先の型が変わるので、指紋も変わる。
+    "Expected",
+    "DeviceSettings",
+    // まだ、どの JSON にも入っていない型 (テンポの地図)。JSON に入れるときは、ここから消える (届くようになる)。
+    "Beats",
+    "Bpm",
+    "TempoChange",
+    "TempoMap",
+    "TimeSignature",
+];
+
+/// ソケットを渡る型の根 (`tests/protocol.rs` の `WIRE_ROOTS` と同じ)。
+const WIRE_ROOTS: [&str; 2] = ["Request", "ProjectView"];
+
+fn bindings_dir() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../apps/desktop/src/bindings")
+}
+
+/// `name` の型が `import` している型。
+fn imports_of(name: &str) -> Vec<String> {
+    let file = bindings_dir().join(format!("{name}.ts"));
+    let text = std::fs::read_to_string(&file)
+        .unwrap_or_else(|error| panic!("{}: {error}", file.display()));
+    text.lines()
+        .filter_map(|line| {
+            let (_, rest) = line.trim().split_once(" from \"./")?;
+            Some(rest.strip_suffix("\";")?.to_owned())
+        })
+        .collect()
+}
+
+/// `roots` と、そこから `import` をたどって届く型すべて。
+fn reachable_from(roots: &[&str]) -> BTreeSet<String> {
+    let mut found = BTreeSet::new();
+    let mut todo: Vec<String> = roots.iter().map(|name| (*name).to_owned()).collect();
+    while let Some(name) = todo.pop() {
+        if found.insert(name.clone()) {
+            todo.extend(imports_of(&name));
+        }
+    }
+    found
+}
+
+#[test]
+fn every_generated_type_either_crosses_the_socket_or_is_listed_as_window_only() {
+    let all: BTreeSet<String> = std::fs::read_dir(bindings_dir())
+        .expect("bindings")
+        .map(|entry| entry.expect("entry").path())
+        .filter(|path| path.extension().is_some_and(|ext| ext == "ts"))
+        .map(|path| {
+            path.file_stem()
+                .expect("name")
+                .to_string_lossy()
+                .into_owned()
+        })
+        .collect();
+    let wire = reachable_from(&WIRE_ROOTS);
+    let window: BTreeSet<String> = WINDOW_ONLY.iter().map(|name| (*name).to_owned()).collect();
+    let unclassified: Vec<&String> = all
+        .iter()
+        .filter(|name| !wire.contains(*name) && !window.contains(*name))
+        .collect();
+    assert!(
+        unclassified.is_empty(),
+        "生成された型 {unclassified:?} が、ソケットを渡るのか、画面だけが受け取るのか、決まっていません。\n\
+         - CLI とアプリのあいだの JSON に入るなら、Request か ProjectView から届くはずです \
+         (届かないなら、その JSON の見本を tests/protocol.rs の samples に足し、WIRE_ROOTS に根を足す)。\
+         形が変わるので、PROTOCOL_VERSION を上げます。\n\
+         - 画面だけが受け取るなら、このファイルの WINDOW_ONLY に名前を足す (版は上げない)。"
+    );
+    let both: Vec<&String> = window.intersection(&wire).collect();
+    assert!(
+        both.is_empty(),
+        "{both:?} は WINDOW_ONLY に載っていますが、Request か ProjectView から届きます (ソケットを渡る)。\
+         WINDOW_ONLY から消してください。形を変えたのなら、PROTOCOL_VERSION を上げます (tests/protocol.rs)。"
+    );
+    let gone: Vec<&String> = window.difference(&all).collect();
+    assert!(
+        gone.is_empty(),
+        "{gone:?} は、もう生成されていません。WINDOW_ONLY から消してください。"
+    );
+}
+
+/// どの `Failure` も見本に入れる。variant を足すとここがコンパイルできなくなるので、`failures` にも足す。
+fn index(failure: &Failure) -> usize {
+    match failure {
+        Failure::LineTooLong { .. } => 0,
+        Failure::BadRequest { .. } => 1,
+        Failure::Timeout => 2,
+        Failure::Busy => 3,
+        Failure::Rejected { .. } => 4,
+        Failure::Stale { .. } => 5,
+        Failure::ProtocolMismatch { .. } => 6,
+        Failure::AlreadyDone { .. } => 7,
+        Failure::OutcomeUnknown { .. } => 8,
+    }
+}
+
+fn failures() -> Vec<Failure> {
+    let message = String::new;
+    vec![
+        Failure::LineTooLong { limit: 0 },
+        Failure::BadRequest { message: message() },
+        Failure::Timeout,
+        Failure::Busy,
+        Failure::Rejected { message: message() },
+        Failure::Stale { message: message() },
+        Failure::ProtocolMismatch {
+            server: 0,
+            client: None,
+        },
+        Failure::AlreadyDone {
+            succeeded: false,
+            failure: None,
+            document: None,
+            revision: None,
+            sequence: None,
+        },
+        Failure::OutcomeUnknown { message: message() },
+    ]
+}
+
+/// 画面への断り (`Refusal`) の `kind` は、CLI への応答の `kind` と同じ名前 (画面と CLI が、同じ断りを同じ名前で見分ける)。
+#[test]
+fn a_refusal_names_its_kind_like_the_failure_it_came_from() {
+    let failures = failures();
+    let kinds: Vec<usize> = failures.iter().map(index).collect();
+    assert_eq!(kinds, (0..=8).collect::<Vec<_>>());
+    for failure in &failures {
+        let json = serde_json::to_value(failure).expect("json");
+        let refusal = serde_json::to_value(Refusal::from(failure)).expect("json");
+        assert_eq!(refusal["kind"], json["kind"], "{failure:?}");
+        assert_eq!(refusal["kind"], failure.kind(), "{failure:?}");
+        assert_eq!(refusal["message"], failure.to_string(), "{failure:?}");
+    }
+}
+
+/// 画面に渡す通し番号は、JSON では 10 進の文字列。JavaScript の数は 2⁵³ を超えると 1 つずつ数えられないので、
+/// 数として渡すと、大きい番号どうしが同じに見える。文字列なら `u64` の端まで 1 つも落とさない。
+#[test]
+fn the_sequence_number_reaches_the_window_as_exact_decimal_text() {
+    let view = |sequence: u64| View {
+        document: DocumentId::named(b""),
+        sequence,
+        project: Session::default().project().clone(),
+        revision: 0.into(),
+        runtime: Session::default().runtime().clone(),
+        path: None,
+        dirty: false,
+    };
+    for sequence in [0, 1, 9_007_199_254_740_992, 9_007_199_254_740_993, u64::MAX] {
+        let json = serde_json::to_value(view(sequence)).expect("json");
+        assert_eq!(json["sequence"], sequence.to_string());
+        let back: View = serde_json::from_value(json).expect("view");
+        assert_eq!(back.sequence, sequence);
+    }
+    // 同じ番号は、同じ文字列だけ (画面は文字列を比べる)。数や、別の書き方は読まない。
+    for other in [
+        serde_json::json!(7),
+        serde_json::json!("07"),
+        serde_json::json!("+7"),
+        serde_json::json!("-1"),
+        serde_json::json!("18446744073709551616"),
+        serde_json::json!(""),
+    ] {
+        let mut json = serde_json::to_value(view(7)).expect("json");
+        json["sequence"] = other.clone();
+        assert!(serde_json::from_value::<View>(json).is_err(), "{other}");
+    }
+}

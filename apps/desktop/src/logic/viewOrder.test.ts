@@ -1,0 +1,69 @@
+import { expect, test } from "vitest";
+import { view } from "../test/fixtures";
+import { isNewer, sequenceOf } from "./viewOrder";
+
+const at = (sequence: string, overrides = {}) => view({ sequence, ...overrides });
+
+test("the first view is always shown", () => {
+  expect(isNewer(at("0"), null)).toBe(true);
+});
+
+test("a view is newer only when its sequence number is greater", () => {
+  expect(isNewer(at("8"), at("7"))).toBe(true);
+  expect(isNewer(at("7"), at("7"))).toBe(false);
+  expect(isNewer(at("6"), at("7"))).toBe(false);
+  // 文字列として比べると "10" < "9" になる。桁の数として比べる。
+  expect(isNewer(at("10"), at("9"))).toBe(true);
+  expect(isNewer(at("9"), at("10"))).toBe(false);
+});
+
+test("revisions do not decide the order: saving keeps them and new / open rewind them", () => {
+  // 保存: revision は同じまま、通し番号だけが進む。
+  expect(isNewer(at("5", { revision: 3, dirty: false }), at("4", { revision: 3, dirty: true }))).toBe(true);
+  // 再生の revision が大きくても、通し番号が小さければ古い。
+  const played = at("4", { runtime: { revision: 9, playing: [] } });
+  expect(isNewer(played, at("5"))).toBe(false);
+});
+
+test("a view of the previous document is older than any view of the current one", () => {
+  // 前の文書 (世代 1) の revision 50 への遅れた応答。いまは新規のあとの文書 (世代 2) の revision 0。
+  const late = at("7", { document: "00000000000000a1.1", revision: 50 });
+  const current = at("9", { document: "00000000000000a1.2", revision: 0 });
+  expect(isNewer(late, current)).toBe(false);
+  expect(isNewer(current, late)).toBe(true);
+});
+
+test("sequence numbers are compared exactly up to the end of u64", () => {
+  // 2⁵³ と 2⁵³ + 1 は、JavaScript の数にすると同じになる。
+  expect(Number("9007199254740993")).toBe(Number("9007199254740992"));
+  expect(isNewer(at("9007199254740993"), at("9007199254740992"))).toBe(true);
+  expect(isNewer(at("9007199254740992"), at("9007199254740993"))).toBe(false);
+  expect(isNewer(at("18446744073709551615"), at("18446744073709551614"))).toBe(true);
+  expect(isNewer(at("18446744073709551615"), at("18446744073709551615"))).toBe(false);
+});
+
+test("a view from a restarted app is taken although its sequence number started over", () => {
+  const before = at("900", { document: "00000000000000a1.4" });
+  const restarted = at("0", { document: "00000000000000b2.0" });
+  expect(isNewer(restarted, before)).toBe(true);
+});
+
+// レビュー (#86) の変異「別の文書で通し番号 0 なら、同じ出どころでも無条件に採る」が、どのテストにも落とされなかった。
+test("within one run of the app the number decides, even across documents and even at zero", () => {
+  const afterNew = at("1", { document: "00000000000000a1.1" });
+  const firstRead = at("0", { document: "00000000000000a1.0" });
+  expect(isNewer(firstRead, afterNew)).toBe(false);
+  expect(isNewer(afterNew, firstRead)).toBe(true);
+});
+
+// レビュー (#86): BigInt に任せると、空の文字列は 0 になり、数字でない文字は例外になる。
+test("a sequence number that the app would not write is not a number: such a view is never drawn", () => {
+  expect(sequenceOf(at("0"))).toBe(0n);
+  expect(sequenceOf(at("18446744073709551615"))).toBe(18446744073709551615n);
+  for (const malformed of ["", " ", "-1", "+7", "07", "00", "1.0", "1e3", "0x10", "7n", " 7", "7 ", "seven", "１２"]) {
+    expect(sequenceOf(at(malformed)), JSON.stringify(malformed)).toBeNull();
+    expect(isNewer(at(malformed), at("0")), JSON.stringify(malformed)).toBe(false);
+    expect(isNewer(at(malformed), null), JSON.stringify(malformed)).toBe(false);
+    expect(isNewer(at(malformed, { document: "00000000000000b2.0" }), at("0")), JSON.stringify(malformed)).toBe(false);
+  }
+});
