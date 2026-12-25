@@ -91,6 +91,6 @@ fn queued_launches_never_reach_the_file() {
     for command in [&launch, &Command::TransportStart, &launch, &launch] {
         session.dispatch(command).expect("a playback command");
     }
-    assert!(!session.runtime().requests().is_empty());
+    assert_ne!(session.runtime().requests(), []);
     assert_eq!(encode(&session).expect("encode"), before);
 }

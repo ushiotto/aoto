@@ -108,12 +108,12 @@ pub struct LaunchSettings {
 
 impl LaunchSettings {
     /// 書き換えられた項目の集まり (1 ビットが 1 つの項目)。
-    pub(crate) fn differing(&self, other: &Self) -> u16 {
+    pub(crate) fn differing(self, other: Self) -> u16 {
         let Self {
             quantize,
             empty_slots,
         } = self;
-        u16::from(*quantize != other.quantize) | u16::from(*empty_slots != other.empty_slots) << 1
+        u16::from(quantize != other.quantize) | u16::from(empty_slots != other.empty_slots) << 1
     }
 }
 
@@ -129,8 +129,8 @@ pub struct ClipLaunchSettings {
 
 impl ClipLaunchSettings {
     /// 書き換えられた項目の集まり (1 ビットが 1 つの項目)。
-    pub(crate) fn differing(&self, other: &Self) -> u16 {
+    pub(crate) fn differing(self, other: Self) -> u16 {
         let Self { mode, quantize } = self;
-        u16::from(*mode != other.mode) | u16::from(*quantize != other.quantize) << 1
+        u16::from(mode != other.mode) | u16::from(quantize != other.quantize) << 1
     }
 }

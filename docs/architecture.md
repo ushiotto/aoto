@@ -201,7 +201,7 @@ Command ─▶ Session::dispatch ──┤
 
 画面と CLI には、スロットごとに `playhead.slots` で見せる (`queued` / `playing` / `stopping`、始まるか止まる拍 `target`、頭の拍
 `origin`、クリップの中の位置 `position`)。まだ音声スレッドが受け取っていない依頼は、`target` が `null`。
-`aoto --live render` は、最後に頼まれたものを、待たずに頭から書き出す。
+`aoto --live render out.wav` は、最後に頼まれたものを、待たずに頭から書き出す。
 
 ### ループ
 

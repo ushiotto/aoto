@@ -291,12 +291,12 @@ const fn failure_of(reason: AudioRefusalReason) -> AudioFailure {
 /// フレーム (再生を始めてからの時間) は、レートの比で直す。拍を、フレームから数え直すことはしない: テンポを変えた
 /// あとの拍は、フレームからは求まらない。
 #[must_use]
-pub fn carry_over(resume: Resume, from_rate: u32, to_rate: u32) -> Resume {
+pub fn carry_over(resume: &Resume, from_rate: u32, to_rate: u32) -> Resume {
     let scaled =
         u128::from(resume.frame.get()) * u128::from(to_rate) / u128::from(from_rate.max(1));
     Resume {
         frame: SampleFrame::new(u64::try_from(scaled).unwrap_or(u64::MAX)),
-        ..resume
+        ..*resume
     }
 }
 
@@ -1005,8 +1005,8 @@ impl Controller {
             .plan(document.generation(), session.project(), session.runtime());
         let start = self
             .resume
-            .map(|(resume, rate)| carry_over(resume, rate, config.sample_rate));
-        let link = Arc::new(Link::from(start));
+            .map(|(resume, rate)| carry_over(&resume, rate, config.sample_rate));
+        let link = Arc::new(Link::from(start.as_ref()));
         let (mut sender, receiver) = exchange(PLAN_CAPACITY);
         let (renderer, mut returned) = Renderer::new(
             receiver,

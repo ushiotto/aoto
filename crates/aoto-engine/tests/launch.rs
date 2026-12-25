@@ -253,7 +253,7 @@ fn relaunching_the_same_clip_restarts_it_and_a_toggle_clip_stops_on_the_boundary
     let total = 2 * BEAT;
     let (heard, engine) = play(&[(0, &toggle), (100, &off)], total, 512);
     let (expected, _) = play(&[(0, &toggle), (BEAT, &now)], total, 512);
-    assert!(heard == expected);
+    assert_eq!(heard, expected);
     assert_eq!(lane(&engine, &off, 1), Lane::default());
 }
 

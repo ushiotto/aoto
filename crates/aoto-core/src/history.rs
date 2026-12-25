@@ -801,8 +801,8 @@ impl Change {
                 Some(bit(!before.same_bits(after), 0))
             }
             Self::Transport { before, after } => Some(before.differing(after)),
-            Self::Launch { before, after } => Some(before.differing(after)),
-            Self::ClipLaunch { before, after, .. } => Some(before.differing(after)),
+            Self::Launch { before, after } => Some(before.differing(*after)),
+            Self::ClipLaunch { before, after, .. } => Some(before.differing(*after)),
             Self::TrackName { before, after, .. } => Some(bit(before != after, 0)),
             Self::DeviceBypass { before, after, .. } | Self::StripSwitch { before, after, .. } => {
                 Some(bit(before != after, 0))

@@ -210,11 +210,11 @@ pub struct Link {
 impl Link {
     /// `start` から続ける流れのもの。
     #[must_use]
-    pub fn from(start: Option<Resume>) -> Self {
+    pub fn from(start: Option<&Resume>) -> Self {
         Self {
             faults: Faults::default(),
             meters: MeterBoard::default(),
-            start,
+            start: start.copied(),
             progress: Board::default(),
             asked_to_stop: AtomicBool::new(false),
             stopped: AtomicBool::new(false),

@@ -384,7 +384,10 @@ fn the_position_is_carried_over_as_the_beat_itself() {
     };
     for (to, frame) in [(48_000, 24_001), (44_100, 22_050), (96_000, 48_002)] {
         let frame = SampleFrame::new(frame);
-        assert_eq!(carry_over(stopped, 48_000, to), Resume { frame, ..stopped });
+        assert_eq!(
+            carry_over(&stopped, 48_000, to),
+            Resume { frame, ..stopped }
+        );
     }
 }
 

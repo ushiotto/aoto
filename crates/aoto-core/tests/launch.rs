@@ -82,8 +82,13 @@ fn a_launch_waits_only_while_the_song_moves_and_the_clip_setting_wins_over_the_g
     launch(&mut s, 1, 2);
     stop(&mut s, 1);
     let waits: Vec<_> = of(&s, 1).iter().map(|entry| entry.quantize).collect();
-    use LaunchQuantize::{Bar, EightBars, None, Quarter};
-    assert_eq!(waits, [None, Bar, Quarter, EightBars, EightBars]);
+    let [none, bar, quarter, eight] = [
+        LaunchQuantize::None,
+        LaunchQuantize::Bar,
+        LaunchQuantize::Quarter,
+        LaunchQuantize::EightBars,
+    ];
+    assert_eq!(waits, [none, bar, quarter, eight, eight]);
 }
 
 #[test]
