@@ -343,7 +343,8 @@ pub mod mock {
             }
         }
 
-        /// システムの既定の出力を替える。既定についていく流れには、替わったことが届く。
+        /// システムの既定の出力を替える。動いている流れには、替わったことが届く (本物では、既定として開いた流れにだけ
+        /// 届く。ここでは、どの流れにも届ける: 固定したデバイスの流れを替えないと決めるのは、制御側)。
         pub fn set_default(&self, id: &str) {
             let mut state = self.state();
             if !state.devices.iter().any(|device| device.id == id) {
@@ -353,7 +354,7 @@ pub mod mock {
                 device.is_default = device.id == id;
             }
             if let Some(running) = &state.running {
-                if running.config.as_default && running.config.device != id {
+                if running.config.device != id {
                     running.faults.record(Fault::DefaultChanged);
                 }
             }
