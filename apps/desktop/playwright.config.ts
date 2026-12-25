@@ -12,10 +12,14 @@ const tour = { testMatch: "tour.spec.ts" };
 
 export default defineConfig({
   testDir: "visual",
+  // 機能地図の調査の組を、画面の部品を数えて決める。テストを読み込む前に動く。
+  globalSetup: "./visual/mapPlan.ts",
   outputDir: "visual/test-results",
   snapshotPathTemplate: "visual/baseline/{arg}{ext}",
   fullyParallel: true,
   forbidOnly: true,
+  // 機能地図の調査は、ほとんどが画面の 1 コマを待つ時間なので、CI ではコアをすべて使う (既定は半分)。手元では、ほかの作業に残す。
+  ...(process.env["CI"] === undefined ? {} : { workers: "100%" }),
   retries: 0,
   timeout: 15_000,
   reporter: [["list"], ["html", { open: "never", outputFolder: "visual/report" }]],
@@ -28,6 +32,13 @@ export default defineConfig({
     // アプリの窓の既定の大きさと最小の大きさ (visual/windows.ts)。
     { name: "laptop", ...tour, use: { viewport: DEFAULT_WINDOW } },
     { name: "small", ...tour, use: { viewport: MIN_WINDOW } },
-    { name: "map", testMatch: "featureMap.spec.ts", use: { viewport: DEFAULT_WINDOW } },
+    // 機能地図: 部品の調査 (組ごとに独立) がすべて終わってから、結果を 1 つの表にして比べる。
+    { name: "map-survey", testMatch: "mapSurvey.spec.ts", use: { viewport: DEFAULT_WINDOW } },
+    {
+      name: "map",
+      testMatch: "featureMap.spec.ts",
+      use: { viewport: DEFAULT_WINDOW },
+      dependencies: ["map-survey"],
+    },
   ],
 });

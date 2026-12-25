@@ -215,7 +215,13 @@ export default defineConfig({
     },
     {
       // ブラウザを動かすテスト (Playwright)。操作は 1 つずつ順に行い、結果を待ってから次へ進む。
-      files: ["visual/**/*.spec.ts", "visual/mapKeys.ts", "visual/mapChain.ts"],
+      files: [
+        "visual/**/*.spec.ts",
+        "visual/mapKeys.ts",
+        "visual/mapChain.ts",
+        "visual/mapSession.ts",
+        "visual/mapSurveys.ts",
+      ],
       rules: { "no-await-in-loop": "off", "max-lines-per-function": "off" },
     },
     {
