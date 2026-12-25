@@ -1041,20 +1041,20 @@ impl Chain {
 
     /// 休ませてよいデバイスを休ませる。どれも休んだら真。
     ///
-    /// 休ませると、その分の余韻がなくなって、うしろのデバイスも休ませてよくなることがある。増えなくなるまで繰り返すので、同じところで
-    /// もう 1 度呼んでも何も変わらない: ブロックの境が、見るところに重なっても (終わりと、次の始まりの 2 度見る)、余韻の終わりは同じ。
+    /// 前のデバイスが休むと、その残りが見積もりから消えて、次のデバイスも休ませてよくなることがある。だから、増えなくなるまで
+    /// 繰り返す: 同じフレームで 2 度呼んでも結果は変わらず、余韻の終わりはブロックの切り方によらない。
     fn settle(&mut self) -> bool {
         let mut rested = 0;
         loop {
             let count = self.at_rest();
+            if count <= rested {
+                return rested == self.slots.len();
+            }
             for slot in self.slots.iter_mut().take(count) {
                 if !slot.resting {
                     slot.restart(self.rate);
                     slot.resting = true;
                 }
-            }
-            if count <= rested {
-                return count == self.slots.len();
             }
             rested = count;
         }
@@ -1959,6 +1959,36 @@ mod tests {
         assert!(gain.resting && !gain.ramping(), "音量が休んでいません");
         assert!(!filter.resting && filter.ramping(), "前提: まだ動いている");
         assert!(out.iter().any(|frame| super::peak(frame) > 1e-3));
+    }
+
+    /// 休ませる判定は、続けて 2 度しても 1 度と同じ: ブロックの終わりと次の頭で 2 度呼ばれても、余韻の終わりは変わらない。
+    #[test]
+    fn settling_twice_is_the_same_as_settling_once() {
+        let lowpass = |number, hz: f32| {
+            let mut plan = device(number, DeviceKind::Filter, &[0.0]);
+            for (param, value) in [
+                (ParamId::Filter, Filter::Lowpass.into()),
+                (ParamId::CutoffHz, ParamValue::Number(hz)),
+                (ParamId::Resonance, ParamValue::Number(0.5)),
+            ] {
+                plan.settings.set(param, value).expect("in range");
+            }
+            plan
+        };
+        let effects = [lowpass(1, 300.0), lowpass(2, 310.0), lowpass(3, 320.0)];
+        for wait in (0..6_000).step_by(20) {
+            let mut rig = Rig::new(48_000);
+            rig.settle(&effects);
+            rig.process(&mut both(&noise(7, 300)));
+            rig.process(&mut vec![[0.0; 2]; wait]);
+            let resting = |rig: &mut Rig| {
+                let done = rig.chain.settle();
+                let slots = rig.chain.slots.iter();
+                (done, slots.filter(|slot| slot.resting).count())
+            };
+            let once = resting(&mut rig);
+            assert_eq!(once, resting(&mut rig), "{wait} フレーム待ったとき");
+        }
     }
 
     /// いまは聞こえない余韻も、うしろの音量が上がっていく途中なら、待つ: 着いたところでは聞こえる。
