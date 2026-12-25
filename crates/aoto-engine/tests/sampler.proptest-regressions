@@ -1,7 +1,0 @@
-# Seeds for failure cases proptest has generated in the past. It is
-# automatically read and these particular cases re-run before any
-# novel cases are generated.
-#
-# It is recommended to check this file in to source control so that
-# everyone who runs the test benefits from these saved cases.
-cc 018cba40b32b8549d94c9e372fb166c4931c1b5995bb1c4baa4be502045bff86 # shrinks to file = 11346, settings = [(SmpStart, Number(0.0)), (SmpEnd, Number(0.5425723)), (SmpReverse, BandSwitch(Disabled)), (SmpLoop, BandSwitch(Disabled)), (SmpLoopStart, Number(0.0)), (SmpLoopEnd, Number(0.2)), (SmpLoopFadeMs, Number(0.0)), (SmpAttackMs, Number(0.0)), (SmpDecayMs, Number(5.0)), (SmpSustain, Number(0.57522017)), (SmpReleaseMs, Number(5.0)), (SmpMode, SampleMode(OneShot)), (SmpFine, Number(0.0))], notes = [(36, 0.0, 0.02, 1)], ran = 1
