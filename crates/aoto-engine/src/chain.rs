@@ -1797,6 +1797,37 @@ mod tests {
         assert!(out.iter().any(|frame| super::peak(frame) > 1e-3));
     }
 
+    /// いまは聞こえない余韻も、うしろの音量が上がっていく途中なら、待つ: 着いたところでは聞こえる。
+    #[test]
+    fn a_faint_tail_waits_while_the_gain_behind_it_is_rising() {
+        let gain = |db: f32| {
+            let mut plan = device(2, DeviceKind::Gain, &[0.5]);
+            plan.settings
+                .set(ParamId::GainDb, ParamValue::Number(db))
+                .expect("in range");
+            plan
+        };
+        let mut filter = device(1, DeviceKind::Filter, &[0.0]);
+        for (param, value) in [
+            (ParamId::Filter, Filter::Lowpass.into()),
+            (ParamId::CutoffHz, ParamValue::Number(110.0)),
+            (ParamId::Resonance, ParamValue::Number(1.0)),
+        ] {
+            filter.settings.set(param, value).expect("in range");
+        }
+        let mut rig = Rig::new(48_000);
+        rig.settle(&[filter, gain(-48.0)]);
+        let faint: Vec<f64> = noise(7, 2_000).iter().map(|x| x * 1e-5).collect();
+        rig.process(&mut both(&faint));
+        assert!(rig.reach() < super::INAUDIBLE, "前提: いまは聞こえない");
+        rig.settle(&[filter, gain(24.0)]);
+        let bound = super::TailBound::at(rig.rate);
+        let mut out = vec![[0.0; 2]; 1_000];
+        assert_eq!(rig.chain.ring(&rig.tables, bound, &mut out), 1_000);
+        let loudest = out.iter().map(super::peak).fold(0.0, f64::max);
+        assert!(loudest > super::INAUDIBLE, "{loudest:e}");
+    }
+
     /// どの種類のデバイスも、どの設定でも値が入るように、範囲の中の割合で決めた設定。
     fn device(number: u64, kind: DeviceKind, picks: &[f32]) -> DevicePlan {
         let mut settings = DeviceSettings::default_of(kind);
