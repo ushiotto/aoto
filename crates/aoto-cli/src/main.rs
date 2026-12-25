@@ -662,6 +662,31 @@ mod tests {
             .action
     }
 
+    /// 受け付けられたのに開けなかった設定は、成功として返さない: 終了コードは 1 で、種類と、いまの音声の状態が付く。
+    #[test]
+    fn a_reverted_audio_setting_is_reported_as_a_failure_with_its_kind_and_the_status() {
+        let report: aoto_ipc::AudioReport = serde_json::from_value(serde_json::json!({
+            "outcome": "reverted",
+            "status": {
+                "serial": 2, "state": "running",
+                "settings": { "device": "default", "sample_rate": "default", "buffer": "default" },
+                "stream": null, "xruns": 0, "retry": null,
+                "events": [{ "serial": 2, "kind": "reverted" }], "warnings": []
+            }
+        }))
+        .expect("a report");
+        let (line, code) = failure_report(&CliError::AudioReverted(Box::new(report)));
+        assert_eq!(code, EXIT_FAILED);
+        let line: serde_json::Value = serde_json::from_str(&line).expect("json");
+        assert_eq!(line["kind"], "audio_reverted");
+        assert_eq!(line["audio"]["outcome"], "reverted");
+        assert_eq!(line["audio"]["status"]["events"][0]["kind"], "reverted");
+        assert!(line["error"]
+            .as_str()
+            .expect("text")
+            .contains("NOT changed"));
+    }
+
     #[test]
     fn cli_definition_is_valid() {
         Cli::command().debug_assert();

@@ -146,7 +146,7 @@ pub fn audio() -> impl Strategy<Value = Request> {
     prop_oneof![
         1 => Just(Request::AudioStatus),
         1 => Just(Request::AudioDevices),
-        3 => audio_change().prop_map(|change| Request::audio_set(change)),
+        3 => audio_change().prop_map(Request::audio_set),
         1 => Just(Request::audio_restart()),
     ]
 }

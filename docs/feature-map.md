@@ -20,8 +20,8 @@
 | --- | --- | --- | --- | --- |
 | Workspace › TopBar | button | `テンポを下げる` | クリック | `tempo_set` |
 | Workspace › TopBar | button | `テンポを上げる` | クリック | `tempo_set` |
-| Workspace › TopBar | button | `New` | クリック | `new` `audio_devices` |
-| Workspace › TopBar | button | `Open` | クリック | `open` `audio_devices` |
+| Workspace › TopBar | button | `New` | クリック | `new` |
+| Workspace › TopBar | button | `Open` | クリック | `open` |
 | Workspace › TopBar | button | `Save` | クリック | `save` |
 | Workspace › TopBar | button | `Save As` | クリック | `save` |
 | Workspace › TopBar | button | `Undo` | クリック | `undo` |
@@ -72,4 +72,4 @@
 | Workspace › PianoRoll › ClipEditor › NoteGrid | (マス目) | `ノートのグリッドの空いたマス` | クリック | `note_add` |
 | (ウィンドウ全体) | (キー) | `⌘S` | 押す | `save` |
 | (ウィンドウ全体) | (キー) | `⇧⌘S` | 押す | `save` |
-| (ウィンドウ全体) | (キー) | `⌘O` | 押す | `open` `audio_devices` |
+| (ウィンドウ全体) | (キー) | `⌘O` | 押す | `open` |

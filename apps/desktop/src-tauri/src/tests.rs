@@ -365,7 +365,7 @@ fn stream_errors_are_counted_on_the_audio_thread_and_read_once_by_the_control_si
         faults.take(),
         audio::Signals {
             xruns: 3,
-            lost: true,
+            lost: 1,
             ..audio::Signals::default()
         }
     );
@@ -386,10 +386,10 @@ fn stream_errors_are_counted_on_the_audio_thread_and_read_once_by_the_control_si
         faults.take(),
         audio::Signals {
             xruns: 0,
-            lost: false,
-            config_changed: true,
-            default_changed: true,
-            permission_denied: false,
+            lost: 0,
+            config_changed: 1,
+            default_changed: 1,
+            permission_denied: 0,
             other: 2,
         }
     );

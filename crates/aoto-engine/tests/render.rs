@@ -764,7 +764,7 @@ fn continuing_from_a_beat_position_does_not_fire_again_what_already_fired() {
     retimed.locate_beats(SampleFrame::new(5), stopped);
     retimed.render(&slow, &mut [0.0f32; 0]);
     assert_eq!(
-        retimed.beat_position().map(|position| position.beats()),
+        retimed.beat_position().map(aoto_core::BeatPosition::beats),
         Some(stopped.beats())
     );
     // 拍から決める位置づけ (`locate`) に戻せば、位置は、次の render のテンポで頭から数える。

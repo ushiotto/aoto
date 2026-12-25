@@ -313,6 +313,14 @@ struct Recovery {
     stable_at: Option<u64>,
 }
 
+/// 開き直しを使い切ったあと、既定の出力が替わるのを見ているか。
+enum Watch {
+    /// 見ていない。
+    Off,
+    /// 見ている。中身は、使い切ったときの既定の出力 (無ければ `None`)。
+    Since(Option<String>),
+}
+
 /// 音声の流れの持ち主。`App` の `Mutex` の中から呼ぶ (文書を受け取るため)。
 pub struct Controller {
     backend: Box<dyn Backend>,
@@ -340,7 +348,7 @@ pub struct Controller {
     /// 開く。利用者が設定し直すか、開き直すまで。
     follow_device_rate: Option<String>,
     /// 開き直しを使い切ったときの、既定の出力 (設定が「既定についていく」のときだけ)。これが替わったら、もう 1 度だけ試す。
-    watched_default: Option<Option<String>>,
+    watched_default: Watch,
     xruns: u32,
     serial: u32,
     events: VecDeque<AudioEvent>,
@@ -382,7 +390,7 @@ impl Controller {
             ),
             recovery: Recovery::default(),
             follow_device_rate: None,
-            watched_default: None,
+            watched_default: Watch::Off,
             xruns: 0,
             serial: 0,
             events: VecDeque::new(),
@@ -548,16 +556,16 @@ impl Controller {
             self.xruns = self.xruns.saturating_add(signals.xruns);
             self.touch();
         }
-        let cause = if signals.lost {
+        let cause = if signals.lost > 0 {
             Some((AudioEventKind::DeviceLost, AudioFailure::DeviceLost))
-        } else if signals.permission_denied {
+        } else if signals.permission_denied > 0 {
             Some((
                 AudioEventKind::PermissionDenied,
                 AudioFailure::PermissionDenied,
             ))
-        } else if signals.config_changed || rate_moved {
+        } else if signals.config_changed > 0 || rate_moved {
             Some((AudioEventKind::RateChanged, AudioFailure::Invalidated))
-        } else if signals.default_changed && follows_default {
+        } else if signals.default_changed > 0 && follows_default {
             Some((AudioEventKind::DefaultChanged, AudioFailure::Invalidated))
         } else {
             None
@@ -586,14 +594,14 @@ impl Controller {
     /// 開き直しを使い切ったあと、設定が「既定についていく」なら、既定の出力が替わったかを見る。替わっていたら、
     /// もう 1 度だけ試す (だめなら、また、替わるのを待つ)。
     fn watch_the_default(&mut self, document: &Document) {
-        let Some(seen) = &self.watched_default else {
+        let Watch::Since(seen) = &self.watched_default else {
             return;
         };
         let default = self.backend.default_output();
         if default == *seen {
             return;
         }
-        self.watched_default = None;
+        self.watched_default = Watch::Off;
         self.recovery = Recovery {
             made: MAX_ATTEMPTS.saturating_sub(1),
             ..Recovery::default()
@@ -712,7 +720,7 @@ impl Controller {
     fn restart(&mut self, document: &Document, succeeded: AudioEventKind) {
         self.follow_device_rate = None;
         self.recovery = Recovery::default();
-        self.watched_default = None;
+        self.watched_default = Watch::Off;
         self.close();
         match self.attempt(document) {
             Ok(fell_back) => self.running(succeeded, fell_back),
@@ -750,7 +758,7 @@ impl Controller {
     fn settled(&mut self) {
         self.recovery.due = None;
         self.recovery.stable_at = Some((self.clock)().saturating_add(STABLE_MS));
-        self.watched_default = None;
+        self.watched_default = Watch::Off;
     }
 
     /// 頼まれて開こうとして、開けなかった。それを 1 度めに数えて、開き直しを予定する。
@@ -774,7 +782,7 @@ impl Controller {
         } else {
             self.recovery.due = None;
             if self.settings.device == DeviceChoice::Default {
-                self.watched_default = Some(self.backend.default_output());
+                self.watched_default = Watch::Since(self.backend.default_output());
             }
             self.note(AudioEventKind::GaveUp);
         }

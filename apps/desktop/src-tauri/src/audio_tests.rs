@@ -2001,24 +2001,30 @@ proptest! {
                 Step::Set(change) => {
                     let before = rig.status();
                     let request = Request::audio_set(change.clone());
-                    match rig.ask(&request) {
-                        Ok(report) => {
-                            prop_assert_eq!(&report.status, &rig.status());
-                            if report.outcome == Some(AudioOutcome::Applied) {
-                                settings = change.applied_to(&settings);
-                                // 起動していて、設定が変わったなら、その設定で動いている。
-                                if launched && report.status.settings != before.settings {
-                                    prop_assert_eq!(report.status.state, AudioState::Running);
-                                }
-                            } else {
-                                // 受け付けたのに開けなかった: 動いていた流れを 1 度止めたときだけ。設定は変えない。
-                                prop_assert_eq!(report.outcome, Some(AudioOutcome::Reverted));
-                                prop_assert!(before.stream.is_some(), "{:?}", request);
-                                prop_assert!(report.status.serial > before.serial);
-                            }
+                    // 断った依頼は、何も変えない (状態も、番号も、開き直しの予定も)。
+                    let answered = rig.ask(&request);
+                    if answered.is_err() {
+                        prop_assert_eq!(&rig.status(), &before, "{:?}", request);
+                    }
+                    let report = answered.unwrap_or_else(|_| AudioReport {
+                        outcome: None,
+                        status: before.clone(),
+                        devices: None,
+                    });
+                    prop_assert_eq!(&report.status, &rig.status());
+                    if report.outcome.is_none() {
+                        // (断られた。上で確かめてある。)
+                    } else if report.outcome == Some(AudioOutcome::Applied) {
+                        settings = change.applied_to(&settings);
+                        // 起動していて、設定が変わったなら、その設定で動いている。
+                        if launched && report.status.settings != before.settings {
+                            prop_assert_eq!(report.status.state, AudioState::Running);
                         }
-                        // 断った依頼は、何も変えない (状態も、番号も、開き直しの予定も)。
-                        Err(_) => prop_assert_eq!(&rig.status(), &before, "{:?}", request),
+                    } else {
+                        // 受け付けたのに開けなかった: 動いていた流れを 1 度止めたときだけ。設定は変えない。
+                        prop_assert_eq!(report.outcome, Some(AudioOutcome::Reverted));
+                        prop_assert!(before.stream.is_some(), "{:?}", request);
+                        prop_assert!(report.status.serial > before.serial);
                     }
                 }
                 Step::Restart => {
@@ -2196,7 +2202,7 @@ fn the_audio_script_for_the_screenshots_matches_the_controller() {
 
 // ---- 本物のデバイス (音は出さない) ----
 
-/// 本物の既定の出力デバイスを、無音の文書で 2 秒未満だけ開く。音は出ない (何も鳴らしていない空のプロジェクト)。
+/// 本物の既定の出力デバイスを、無音の文書で 3 秒未満だけ開く (開く・開き直す・バッファを変える)。音は出ない (何も鳴らしていない空のプロジェクト)。
 /// ふだんは走らせない: `cargo test -p aoto-desktop -- --ignored real_default_device`。
 /// 書き出すのは、レート・バッファ・チャンネル数だけ (デバイスの名前は、書かない)。
 #[test]
@@ -2212,11 +2218,44 @@ fn real_default_device_opens_silently_and_closes() {
     let state = AppState::starting_from(Session::default(), audio);
     let listed = handle(&state, &Request::AudioDevices).expect("devices");
     let devices = listed.audio.expect("audio").devices.expect("a list");
-    state.launch_audio();
-    for _ in 0..10 {
-        std::thread::sleep(std::time::Duration::from_millis(100));
-        state.tick_audio();
-    }
+    // `App` の錠を持つ時間を測る: どの操作も、錠を持ったまま、流れを止めて (止まったと確かめて) 開く。
+    // 設定ファイルへの書き込みは、錠の外 (ここでは、書く場所が無い)。
+    let timed = |what: &str, run: &dyn Fn()| {
+        let before = std::time::Instant::now();
+        run();
+        let held = before.elapsed();
+        eprintln!("smoke: the App lock was held for {held:?} by {what}");
+        held
+    };
+    let mut longest = timed("the first open", &|| state.launch_audio());
+    let mut slowest_tick = std::time::Duration::ZERO;
+    let mut ticks = |count: usize| {
+        for _ in 0..count {
+            std::thread::sleep(std::time::Duration::from_millis(50));
+            let before = std::time::Instant::now();
+            state.tick_audio();
+            slowest_tick = slowest_tick.max(before.elapsed());
+        }
+    };
+    ticks(6);
+    longest = longest.max(timed("audio_restart (stop, confirm, open)", &|| {
+        handle(&state, &Request::audio_restart()).expect("restart");
+    }));
+    ticks(6);
+    longest = longest.max(timed("audio_set (stop, confirm, open)", &|| {
+        handle(
+            &state,
+            &Request::audio_set(AudioChange {
+                buffer: Some(BufferChoice::Frames(256)),
+                ..AudioChange::default()
+            }),
+        )
+        .expect("set");
+    }));
+    ticks(6);
+    eprintln!(
+        "smoke: the longest hold was {longest:?}; the slowest of 18 idle ticks (one read of the device's rate) took {slowest_tick:?}"
+    );
     let status = state.audio.lock().expect("lock").status();
     eprintln!(
         "smoke: {} output device(s) listed; state {:?}; xruns {}; events {:?}",
@@ -2236,6 +2275,6 @@ fn real_default_device_opens_silently_and_closes() {
         );
     }
     drop(state);
-    assert!(started.elapsed() < std::time::Duration::from_secs(2));
+    assert!(started.elapsed() < std::time::Duration::from_secs(3));
     assert_eq!(status.state, AudioState::Running);
 }

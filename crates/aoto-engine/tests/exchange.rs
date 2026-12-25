@@ -298,14 +298,16 @@ fn a_value_handed_back_is_freed_by_whoever_takes_it() {
     assert!(!taker.is_released());
     assert!(giver.give(ledger.value(0)).is_ok());
     // 2 つめは渡せない。捨てられずに、そのまま返ってくる。
-    let refused = giver.give(ledger.value(1)).expect_err("the slot is taken");
+    let refused = giver
+        .give(ledger.value(1))
+        .expect_err("the slot is received");
     assert_eq!(ledger.dropped(), Vec::<u64>::new());
     drop(giver);
     assert!(taker.is_released());
     assert_eq!(ledger.dropped(), Vec::<u64>::new());
-    let taken = taker.take().expect("the value");
+    let received = taker.take().expect("the value");
     assert!(taker.take().is_none());
-    drop(taken);
+    drop(received);
     drop(refused);
     assert_eq!(ledger.times_dropped(0), 1);
     assert_eq!(ledger.times_dropped(1), 1);

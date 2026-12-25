@@ -326,14 +326,14 @@ const FAULTS: [Fault; 6] = [
     Fault::Other,
 ];
 
-/// 前に読んでからたまった知らせ。
+/// 前に読んでからたまった知らせ: 種類ごとの、届いた数。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct Signals {
     pub xruns: u32,
-    pub lost: bool,
-    pub config_changed: bool,
-    pub default_changed: bool,
-    pub permission_denied: bool,
+    pub lost: u32,
+    pub config_changed: u32,
+    pub default_changed: u32,
+    pub permission_denied: u32,
     pub other: u32,
 }
 
@@ -367,10 +367,10 @@ impl Faults {
         let [xruns, lost, config_changed, default_changed, permission_denied, other] = taken;
         Signals {
             xruns,
-            lost: lost != 0,
-            config_changed: config_changed != 0,
-            default_changed: default_changed != 0,
-            permission_denied: permission_denied != 0,
+            lost,
+            config_changed,
+            default_changed,
+            permission_denied,
             other,
         }
     }
