@@ -27,6 +27,7 @@ fn a_version_10_file_becomes_what_version_11_writes() {
         "transport",
         "devices",
         "launch",
+        "assets",
     ] {
         let old = decode(&fixture(&format!("v10-{name}.aoto"))).expect("decode");
         assert_eq!(validate(&old), Ok(()));

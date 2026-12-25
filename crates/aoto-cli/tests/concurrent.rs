@@ -235,3 +235,46 @@ fn of_writers_racing_from_the_same_revision_exactly_one_wins_and_the_file_is_its
         "プロジェクトファイルと lock ファイルのほかに、書きかけのファイルが残っています"
     );
 }
+
+/// 別々のプロセスが同時に取り込んでも、参照は 1 つも消えず、どのファイルもそろう。同じ中身は 1 つのファイルになる。
+#[test]
+fn processes_that_import_at_the_same_time_keep_every_reference_and_every_file() {
+    let directory = std::env::temp_dir().join(format!("aoto-cli-import-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&directory);
+    std::fs::create_dir_all(&directory).expect("directory");
+    let project = directory.join("song.aoto");
+    let importers: Vec<_> = (0_u8..8)
+        .map(|n| {
+            let source = directory.join(format!("{n}.wav"));
+            let file = std::fs::File::create(&source).expect("create");
+            let format = aoto_audiofile::Format::F32;
+            let mut wav = aoto_audiofile::WavWriter::new(file, 1, 48_000, format).expect("wav");
+            wav.write(&vec![f32::from(n / 2) / 8.0; 5000])
+                .expect("write");
+            wav.finish().expect("finish");
+            let source = source.to_string_lossy().into_owned();
+            aoto(&project, &["asset-import", &source])
+                .spawn()
+                .expect("spawn")
+        })
+        .collect();
+    for importer in importers {
+        let output = importer.wait_with_output().expect("wait");
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+    let output = aoto(&project, &["asset-verify"]).output().expect("verify");
+    let states = json(&output.stdout)["asset_files"].clone();
+    let states = states.as_array().expect("asset_files");
+    assert_eq!(states.len(), 8);
+    assert!(
+        states.iter().all(|asset| asset["state"] == "ok"),
+        "{states:?}"
+    );
+    let kept = names(&directory.join("song.aoto.assets"));
+    assert_eq!(kept.len(), 5, "4 つの中身と .import.lock: {kept:?}");
+    let _ = std::fs::remove_dir_all(&directory);
+}

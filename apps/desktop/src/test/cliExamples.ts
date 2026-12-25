@@ -1,6 +1,6 @@
 // 画面の下に出る行の例のうち、文書の操作 (読む・新規・開く・保存・前の起動の作業)。src/logic/cli.test.ts が、
 // Command の例と合わせて crates/aoto-cli/fixtures/gui-cli-lines.json に書き出す。
-import type { Command, Request } from "../types";
+import type { AssetSource, Command, Request } from "../types";
 
 /** 断られた保存で、ディスクにあった版の指紋。 */
 const FOUND = { bytes: 1234, sha256: "0123456789abcdef".repeat(4) };
@@ -28,26 +28,21 @@ export const FILE_EXAMPLES: Request[] = [
   { op: "recover", journal: "9f3c2a1b00e4d571.2" },
   { op: "recover", journal: "9f3c2a1b00e4d571.2", force: true },
   { op: "recovery_discard", journal: "9f3c2a1b00e4d571.2" },
+  // 音声ファイル (CLI だけ)。
+  { op: "asset_import", path: "/tmp/my kick.wav", ...SEEN },
+  { op: "asset_locate", asset: 1, path: "/tmp/-kick.wav" },
+  { op: "asset_locate", asset: { id: 40 }, path: "/tmp/kick.wav", replace: true, ...SEEN },
+  { op: "asset_verify" },
+  { op: "asset_unused" },
+  { op: "asset_purge", ...SEEN },
+  { op: "asset_restore", ...SEEN },
+  { op: "asset_restore", folder: "quarantine-2026-12-25" },
+  { op: "asset_collect", folder: "/tmp/old song.aoto.assets", ...SEEN },
   // 終える: 保存していない変更を捨てるのは、`--discard` を付けたときだけ。画面からは、前提が付く。
   { op: "quit", discard: false },
   { op: "quit", discard: true },
   { op: "quit", discard: false, ...SEEN },
   { op: "quit", discard: true, ...SEEN },
-];
-
-/** デバイスの並び。種類のすべて。 */
-export const DEVICE_EXAMPLES: Command[] = [
-  { type: "device_insert", track: 1, position: 2, kind: "drive" },
-  { type: "device_insert", track: 1, position: 3, kind: "crush" },
-  { type: "device_insert", track: { id: 7 }, position: 6, kind: "filter" },
-  { type: "device_insert", track: 2, position: 2, kind: "gain" },
-  { type: "device_insert", track: 2, position: 1, kind: "instrument" },
-  { type: "device_remove", track: 1, device: 3 },
-  { type: "device_remove", track: 1, device: { id: 21 } },
-  { type: "device_move", track: 1, device: 5, position: 2 },
-  { type: "device_move", track: 1, device: { id: 21 }, position: 6 },
-  { type: "device_set_bypass", track: 1, device: 4, bypassed: true },
-  { type: "device_set_bypass", track: 1, device: { id: 21 }, bypassed: false },
 ];
 
 /** 音の行き先 (CLI だけ。画面の外から来たものを、画面の下に出す)。 */
@@ -93,4 +88,34 @@ export const TRANSPORT_EXAMPLES: Command[] = [
   { type: "transport_toggle" },
   { type: "transport_seek", position: { bar: 3, beat: 2, tick: 0 } },
   { type: "transport_seek", position: 12.25 },
+];
+
+const KICK: AssetSource = {
+  name: "my kick.wav",
+  content: { bytes: 144, sha256: "0123456789abcdef".repeat(4) },
+  channels: 1,
+  sample_rate: 48000,
+  frames: 50,
+};
+
+/** 音声ファイルのコマンド (CLI だけ)。 */
+export const ASSET_COMMANDS: Command[] = [
+  { type: "asset_add", source: KICK },
+  { type: "asset_replace", asset: { id: 40 }, source: { ...KICK, name: "-my kick.wav" } },
+  { type: "asset_remove", asset: 1 },
+];
+
+/** デバイスの並び (CLI だけ。画面の外から来たものを、画面の下に出す)。種類のすべて。 */
+export const DEVICE_CHAIN_EXAMPLES: Command[] = [
+  { type: "device_insert", track: 1, position: 2, kind: "drive" },
+  { type: "device_insert", track: 1, position: 3, kind: "crush" },
+  { type: "device_insert", track: { id: 7 }, position: 6, kind: "filter" },
+  { type: "device_insert", track: 2, position: 2, kind: "gain" },
+  { type: "device_insert", track: 2, position: 1, kind: "instrument" },
+  { type: "device_remove", track: 1, device: 3 },
+  { type: "device_remove", track: 1, device: { id: 21 } },
+  { type: "device_move", track: 1, device: 5, position: 2 },
+  { type: "device_move", track: 1, device: { id: 21 }, position: 6 },
+  { type: "device_set_bypass", track: 1, device: 4, bypassed: true },
+  { type: "device_set_bypass", track: 1, device: { id: 21 }, bypassed: false },
 ];

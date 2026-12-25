@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 
 use aoto_core::{Command, CommandError, Generation, Position, Revision, Session};
 use aoto_file::recovery::{Origin, Recovered};
-use aoto_file::{Belief, FileError, Files, Identity, LOCK_WAIT};
+use aoto_file::{AssetFolder, Belief, FileError, Files, Identity, LeftFile, LOCK_WAIT};
 use aoto_ipc::{DocumentId, Expected, RecoveredWork};
 
 use crate::{Acknowledged, Error};
@@ -247,12 +247,16 @@ impl Document {
     /// だから、開いているファイルと、その中身の指紋は、ディスクにいまあるものに合わせる (次の保存が、自分の書き込みと
     /// 競合しない)。「保存済み」にはしない: もう 1 度保存するまで、保存していない変更がある扱いのまま。
     ///
+    /// `assets` は、いまアセットがあるフォルダ。保存先が変わるときは、使っているものを、プロジェクトファイルより先に持っていく。
+    /// 持っていけなかったものは、`left` に入る。
     /// `files` は、保存が頼むファイルシステム (ふだんは本物のディスク)。
     pub(crate) fn save(
         &mut self,
         files: &dyn Files,
         path: Option<&Path>,
         overwrite: Option<Identity>,
+        assets: Option<AssetFolder>,
+        left: &mut Vec<LeftFile>,
     ) -> Result<(), FileError> {
         let own = self.path.as_deref();
         let path = path.or(own).ok_or(FileError::NoFileYet)?.to_owned();
@@ -262,7 +266,12 @@ impl Document {
             (None, None) => Belief::Absent,
         };
         let saved = self.session.end_gesture_with(|session| {
-            aoto_file::save_with(files, LOCK_WAIT, &path, session, belief)
+            match assets.filter(|_| own != Some(path.as_path())) {
+                Some(from) => {
+                    aoto_file::save_bringing(files, LOCK_WAIT, &path, session, belief, &from, left)
+                }
+                None => aoto_file::save_with(files, LOCK_WAIT, &path, session, belief),
+            }
         });
         match saved {
             Ok(written) => {

@@ -167,6 +167,11 @@ entity_id!(
     NoteId,
     "note"
 );
+entity_id!(
+    /// アセット (プロジェクトが使う音声ファイル) の ID。中身を差し替えても変わらない。
+    AssetId,
+    "asset"
+);
 
 impl TrackId {
     /// [`get`](Self::get) の逆。音声スレッドが、原子的な数で伝えたトラックを読み戻すためのもの (新しい ID は、これでは作らない)。
@@ -215,6 +220,8 @@ pub type TrackRef = Ref<TrackId>;
 pub type DeviceRef = Ref<DeviceId>;
 /// シーンの指し方。
 pub type SceneRef = Ref<SceneId>;
+/// アセットの指し方。
+pub type AssetRef = Ref<AssetId>;
 /// ノートの指し方 (クリップの中で)。
 pub type NoteRef = Ref<NoteId>;
 

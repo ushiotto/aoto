@@ -1,6 +1,7 @@
 import { expect, test } from "vitest";
 import {
-  DEVICE_EXAMPLES,
+  ASSET_COMMANDS,
+  DEVICE_CHAIN_EXAMPLES,
   FILE_EXAMPLES,
   LAUNCH_EXAMPLES,
   ROUTING_EXAMPLES,
@@ -46,7 +47,7 @@ const COMMANDS: Command[] = [
   { type: "device_set_param", track: 4, device: 4, param: "filter", value: "bandpass" },
   { type: "device_set_param", track: 5, device: 4, param: "cutoff_hz", value: 440.5 },
   { type: "device_set_param", track: 5, device: 4, param: "resonance", value: 0.75 },
-  ...DEVICE_EXAMPLES,
+  ...DEVICE_CHAIN_EXAMPLES,
   // ミキサー。
   { type: "track_set_mix", track: 3, param: "volume_db", value: -6.5 },
   { type: "track_set_mix", track: { id: 7 }, param: "pan", value: -0.3 },
@@ -57,6 +58,7 @@ const COMMANDS: Command[] = [
   { type: "track_set_arm", track: 2, armed: true },
   { type: "track_set_arm", track: { id: 7 }, armed: false },
   { type: "master_set_volume", volume_db: -2 },
+  ...ASSET_COMMANDS,
   { type: "track_stop", track: 6 },
   { type: "scene_add", name: "Drop 2" },
   { type: "scene_launch", scene: 7 },

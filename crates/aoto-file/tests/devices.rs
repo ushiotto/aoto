@@ -367,7 +367,8 @@ fn a_version_4_history_is_checked_as_version_4_before_it_is_rewritten() {
     let mut relabelled: Value = serde_json::from_str(&current).expect("json");
     assert_eq!(relabelled["version"], CURRENT_VERSION);
     decode(&relabelled.to_string()).expect("the file loads as its own version");
-    // 版 7 は入れない: 新しい種類のデバイスがなければ、版 7 と版 8 の中身は同じ形 (`tests/new_kinds.rs`)。
+    // 版 7 と版 8 は入れない: 新しい種類のデバイスも音声ファイルの参照もなければ、版 7 から 9 の中身は同じ形
+    // (`tests/new_kinds.rs`、`tests/assets.rs`)。
     for version in 1..7 {
         relabelled["version"] = json!(version);
         let error = decode(&relabelled.to_string())
