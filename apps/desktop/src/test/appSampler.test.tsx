@@ -202,3 +202,14 @@ test("a sample over the budget offers another choice, and the missing one leads 
   expect(requests()).toEqual([]);
   expect(KICK.source.name).toBe("kick.wav");
 });
+
+test("a file that is no longer the one that was missing is not located, and the panel says why", async () => {
+  vi.mocked(api.pickAudioFile).mockResolvedValue("/tmp/found.wav");
+  const user = await openSampler({ samples: [loaded(40, "missing")] });
+  const swapped = { ...song(), assets: [asset(40, "kick.wav", "cc"), PAD] };
+  external({ revision: 1, project: swapped }, { op: "show" }, false);
+  await user.click(face().getByRole("button", { name: "探す…" }));
+  await settled();
+  expect(requests()).toEqual([]);
+  expect(face().getByRole("alert").textContent).toContain("別の中身");
+});

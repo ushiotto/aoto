@@ -68,6 +68,11 @@ export function SamplerFace({ view, track, sampler, assets, turning, prefix, run
           />
         </>
       )}
+      {assets.problem !== null && (
+        <div className="sample-state error" role="alert">
+          {assets.problem}
+        </div>
+      )}
       {open && (
         <SamplePicker id={panel} view={view} track={track} chosen={asset} assets={assets} run={run} close={close} />
       )}
