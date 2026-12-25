@@ -7,8 +7,9 @@
 
 use aoto_core::strategies::{any_command, batch, edit, gesture};
 use aoto_core::{
-    ClipRef, Command, CommandClass, CommandError, DeviceKind, DeviceSettings, NoteRef, ParamId,
-    Project, Runtime, Session, TrackRef, HISTORY_BYTE_BUDGET, MAX_NOTES_PER_CLIP, MAX_TRACKS,
+    ClipRef, Command, CommandClass, CommandError, DeviceKind, DeviceSettings, LaunchAction,
+    NoteRef, ParamId, Project, Revision, Session, TrackRef, HISTORY_BYTE_BUDGET,
+    MAX_NOTES_PER_CLIP, MAX_TRACKS,
 };
 use proptest::prelude::*;
 
@@ -320,7 +321,11 @@ proptest! {
                 }).collect();
                 prop_assert_eq!(live.runtime().playing(), still_there.as_slice());
                 prop_assert_eq!(live.runtime().revision(), s.runtime().revision());
-                prop_assert_eq!(loaded.runtime(), &Runtime::default());
+                // 開いたセッションでは、何も鳴り出さない。残るのは、消えたトラックの記録だけ。
+                prop_assert_eq!(loaded.runtime().playing(), &[]);
+                let mut requests = loaded.runtime().requests().iter();
+                prop_assert!(requests.all(|entry| entry.action == LaunchAction::Cut));
+                prop_assert_eq!(loaded.runtime().revision(), Revision::default());
             }
             // 歩き終えたら、元の位置。保存し直しても、プロジェクトと ID のカウンタは同じ。
             prop_assert_eq!(differ(&bytes(&loaded), &states[cursor]), None);

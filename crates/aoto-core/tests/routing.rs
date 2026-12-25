@@ -4,8 +4,9 @@
 
 use aoto_core::strategies::{edit, routing};
 use aoto_core::{
-    ChainError, Command, CommandError, DeviceKind, MixParam, Project, RoutingError, Session,
-    TrackId, TrackRole, MAX_EFFECTS_PER_TRACK, MAX_GROUP_DEPTH, MAX_RETURNS, MAX_TRACKS,
+    ChainError, Command, CommandError, DeviceKind, LaunchAction, LaunchReport, MixParam, Project,
+    RoutingError, Session, TrackId, TrackRole, MAX_EFFECTS_PER_TRACK, MAX_GROUP_DEPTH, MAX_RETURNS,
+    MAX_TRACKS,
 };
 use proptest::prelude::*;
 
@@ -507,4 +508,76 @@ fn soloing_a_return_keeps_the_returns_on_its_way() {
     assert_eq!((up[4].output, &up[4].sends[..]), (false, &[true][..]));
     let down = desk(&[&chain[..], &[solo(5)]].concat()).project().heard();
     assert!(down[4].output && down[4].sends[0] && down[5].output);
+}
+
+/// 消えたものは、1 度も起動していなくても、どの役割でも、新しい世代の [`LaunchAction::Cut`] として残る (エンジンが、
+/// その音を捨てられるように)。もう 1 度消せば、また新しい世代。受け取るものがなければ、残さない。
+#[test]
+fn removing_a_strip_of_any_role_is_recorded_even_if_it_never_launched() {
+    let mut s = desk(&[output(2, 3), send(1, 5, 0.0)]);
+    let ids: Vec<TrackId> = (1..=6).map(|track| id(&s, track)).collect();
+    assert_eq!(s.runtime().requests(), []);
+    let cut = |s: &Session, id| match s.runtime().requests_of(id) {
+        [only] => {
+            assert_eq!(only.action, LaunchAction::Cut);
+            Some(only.launch)
+        }
+        none => {
+            assert_eq!(none, []);
+            None
+        }
+    };
+    // グループ 3 は、メンバーの 2 も連れていく。
+    for (track, gone) in [(1, vec![0]), (3, vec![1, 2]), (5, vec![4])] {
+        let before: Vec<_> = ids.iter().map(|id| cut(&s, *id)).collect();
+        for round in 0..2 {
+            let newest = ids.iter().filter_map(|id| cut(&s, *id)).max();
+            s.dispatch(&Command::TrackRemove {
+                track: track.into(),
+            })
+            .expect("remove");
+            for (at, id) in ids.iter().enumerate() {
+                if gone.contains(&at) {
+                    assert!(cut(&s, *id) > newest, "{track}: {round}");
+                } else {
+                    assert_eq!(cut(&s, *id), before[at]);
+                }
+            }
+            s.dispatch(&Command::Undo).expect("undo");
+        }
+    }
+    s.dispatch(&Command::TrackRemove { track: 5.into() })
+        .expect("remove");
+    s.settle_launches(&LaunchReport::default(), true);
+    assert_eq!(cut(&s, ids[4]), None);
+}
+
+/// リターンやグループを録音待ちにする変更は、履歴の中にあっても当たらない (検査を通っていないファイルの履歴でも)。
+#[test]
+fn a_history_cannot_arm_a_return_or_a_group() {
+    for track in [3, 5] {
+        for back in [false, true] {
+            let made = desk(&[mute(track)]);
+            let mut file = serde_json::to_value(&made).expect("json");
+            let changes = &mut file["history"]["undo"];
+            let entry = changes.as_array_mut().expect("undo").pop().expect("mute");
+            let mut entry = entry;
+            // 「ミュートした」を、「録音待ちにした」(戻すほうなら「やめた」) にする。
+            entry["changes"][0]["switch"] = "armed".into();
+            entry["changes"][0]["before"] = back.into();
+            entry["changes"][0]["after"] = (!back).into();
+            file["project"]["tracks"][track - 1]["strip"]["muted"] = false.into();
+            let list = if back { "undo" } else { "redo" };
+            file["history"][list]
+                .as_array_mut()
+                .expect("history")
+                .push(entry);
+            let mut s: Session = serde_json::from_value(file).expect("session");
+            let error = s.validate_history().expect_err("validate").to_string();
+            assert!(error.contains("armed"), "{error}");
+            let step = if back { Command::Undo } else { Command::Redo };
+            let error = refused(&mut s, &step).to_string();
+            assert!(error.contains("armed"), "{error}");
+        }
+    }
 }

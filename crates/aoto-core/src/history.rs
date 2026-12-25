@@ -336,20 +336,11 @@ fn clip_at(project: &mut Project, track: usize, scene: usize) -> Result<&mut Cli
 fn insert_track(project: &mut Project, track: usize, value: &Track) -> Result<(), CommandError> {
     let index = insertion(track, project.tracks.len(), "track")?;
     check_track_count(project.tracks.len() + 1)?;
-    if value.clips.len() != value.slots(project.scenes.len()) {
-        return Err(broken(format!(
-            "track {track} comes back with {} slots for {} scenes",
-            value.clips.len(),
-            project.scenes.len()
-        )));
-    }
+    value.check_role(project.scenes.len()).map_err(broken)?;
     check_devices(value)?;
     value.strip.check()?;
     for clip in value.clips.iter().flatten() {
         check_clip(clip)?;
-    }
-    if value.strip.armed && !value.role.has_clips() {
-        return Err(broken(format!("a {} cannot be armed", value.role)));
     }
     project.tracks.insert(index, value.clone());
     keep_routed(project, |project| {
@@ -739,14 +730,18 @@ impl Change {
                 _,
             ) => {
                 let (from, to) = direction.pick(before, after);
-                let value = track_by_id(project, *track_id)?.strip.switch_mut(*switch);
-                if value != from {
+                let scenes = project.scenes.len();
+                let track = track_by_id(project, *track_id)?;
+                if track.strip.switch(*switch) != *from {
                     return Err(broken(format!(
                         "the {switch:?} switch of track {track_id} is not {from}"
                     )));
                 }
-                *value = *to;
-                Ok(())
+                *track.strip.switch_mut(*switch) = *to;
+                track.check_role(scenes).map_err(|problem| {
+                    *track.strip.switch_mut(*switch) = *from;
+                    broken(problem)
+                })
             }
             (
                 Self::Output {

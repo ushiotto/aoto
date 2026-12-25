@@ -672,22 +672,12 @@ impl Project {
             location: here,
             problem: error.to_string(),
         })?;
-        if track.strip.armed && !track.role.has_clips() {
-            return Err(InvalidProject {
+        track
+            .check_role(self.scenes.len())
+            .map_err(|problem| InvalidProject {
                 location: here,
-                problem: format!("a {} cannot be armed", track.role),
-            });
-        }
-        if track.clips.len() != track.slots(self.scenes.len()) {
-            return Err(InvalidProject {
-                location: here,
-                problem: format!(
-                    "a track needs one clip slot per scene (a return or a group: none), but it has {} slots for {} scenes",
-                    track.clips.len(),
-                    self.scenes.len()
-                ),
-            });
-        }
+                problem,
+            })?;
         for (index, clip) in track.clips.iter().enumerate() {
             if let Some(clip) = clip {
                 validate_clip(number, index + 1, clip)?;

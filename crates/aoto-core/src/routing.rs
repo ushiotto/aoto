@@ -22,6 +22,8 @@
 //!
 //! ソロがあるあいだ聞こえるのは、ソロのものを通る道だけ ([`Project::heard`])。
 
+use std::collections::BTreeMap;
+
 use serde::{Deserialize, Serialize};
 
 use crate::ids::TrackId;
@@ -119,6 +121,21 @@ pub struct Heard {
 }
 
 impl Track {
+    /// 役割にないものを持っていないか: スロットの数と録音待ち (チェーンは [`crate::devices::check_chain`])。
+    /// トラックを戻す変更も、切り替えの変更も、ファイルの検査も、ここを通る。
+    pub(crate) fn check_role(&self, scenes: usize) -> Result<(), String> {
+        if self.strip.armed && !self.role.has_clips() {
+            return Err(format!("a {} cannot be armed", self.role));
+        }
+        if self.clips.len() != self.slots(scenes) {
+            return Err(format!(
+                "a track needs one clip slot per scene (a return or a group: none), but it has {} slots for {scenes} scenes",
+                self.clips.len()
+            ));
+        }
+        Ok(())
+    }
+
     /// `to` へのセンド。
     #[must_use]
     pub fn send_to(&self, to: TrackId) -> Option<&TrackSend> {
@@ -179,6 +196,10 @@ impl Project {
         if target.is_none_or(|target| target.role != TrackRole::Return) {
             return Err(RoutingError::NotAReturn(to));
         }
+        if track.role != TrackRole::Return {
+            // センドが戻ってくることはない。
+            return Ok(());
+        }
         // センドの先はリターンだけなので、`to` から先へたどって自分に戻れば輪。
         let mut seen = vec![to];
         let mut at = 0;
@@ -199,6 +220,9 @@ impl Project {
 
     /// すべての出力とセンドが決まりどおりか (宛先がある、輪がない、深すぎない、値が範囲の中)。
     ///
+    /// ファイルから来たものは、いくらでも大きいことがある。だから、1 度ずつ見るだけで分かること (数、重なり、宛先の種類、値) を
+    /// 先に見る。輪と深さをたどるのは、そのあと: センドがどれもリターンへの 1 つずつなら、たどる道は [`MAX_RETURNS`] で抑えられる。
+    ///
     /// # Errors
     ///
     /// 決まりに反する最初の 1 つと、そのトラックの番号 (1 始まり)。
@@ -208,17 +232,47 @@ impl Project {
         if let Some((index, _)) = returns.nth(MAX_RETURNS) {
             return Err((index + 1, RoutingError::TooManyReturns));
         }
-        for (index, track) in self.tracks.iter().enumerate() {
-            let here = |error| (index + 1, error);
+        let roles: BTreeMap<TrackId, TrackRole> = self
+            .tracks
+            .iter()
+            .map(|track| (track.id, track.role))
+            .collect();
+        let numbered = || (1..).zip(&self.tracks);
+        for (number, track) in numbered() {
+            Self::check_targets(track, &roles).map_err(|error| (number, error))?;
+        }
+        for (number, track) in numbered() {
+            let here = |error| (number, error);
             self.check_output(track, track.output).map_err(here)?;
-            if !track.sends.is_sorted_by(|a, b| a.to < b.to) {
-                return Err(here(RoutingError::Unordered(track.id)));
-            }
             for send in &track.sends {
                 self.check_send(track, send.to).map_err(here)?;
-                let level = MixParam::VolumeDb.check(send.level_db);
-                level.map_err(|error| here(error.into()))?;
             }
+        }
+        Ok(())
+    }
+
+    /// `track` の出力とセンドの、1 度ずつ見るだけで分かること。
+    fn check_targets(
+        track: &Track,
+        roles: &BTreeMap<TrackId, TrackRole>,
+    ) -> Result<(), RoutingError> {
+        let is = |id: &TrackId, role| roles.get(id) == Some(&role);
+        if let Some(group) = &track.output {
+            if track.role == TrackRole::Return {
+                return Err(RoutingError::ReturnIntoGroup);
+            }
+            if !is(group, TrackRole::Group) {
+                return Err(RoutingError::NotAGroup(*group));
+            }
+        }
+        if !track.sends.is_sorted_by(|a, b| a.to < b.to) {
+            return Err(RoutingError::Unordered(track.id));
+        }
+        for send in &track.sends {
+            if !is(&send.to, TrackRole::Return) {
+                return Err(RoutingError::NotAReturn(send.to));
+            }
+            MixParam::VolumeDb.check(send.level_db)?;
         }
         Ok(())
     }

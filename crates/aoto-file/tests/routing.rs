@@ -135,3 +135,110 @@ fn a_file_that_breaks_the_routing_rules_is_refused() {
         assert!(error.contains(says), "{pointer}: {error}");
     }
 }
+
+/// 履歴の中の変更も、役割の決まりを破れない: 録音待ち、クリップ、音源、出力、センド。取り消しの段でも、やり直しの段でも。
+#[test]
+fn a_history_that_breaks_the_rules_of_a_role_is_refused() {
+    let file: Value = serde_json::from_str(&fixture("v11-routing.aoto")).expect("json");
+    let project = &file["payload"]["project"];
+    let id = |track: usize| project["tracks"][track]["id"].clone();
+    let clip = project["tracks"]
+        .as_array()
+        .expect("tracks")
+        .iter()
+        .flat_map(|track| track["clips"].as_array().expect("clips"))
+        .find(|clip| !clip.is_null())
+        .cloned()
+        .unwrap_or_else(|| json!({"id": 990, "name": "x", "length_beats": 4.0, "notes": []}));
+    let mut bus = project["tracks"][4].clone();
+    bus["id"] = json!(991);
+    bus["sends"] = json!([]);
+    let with = |field: &str, value: Value| {
+        let mut bus = bus.clone();
+        bus[field] = value;
+        bus
+    };
+    let mut armed = bus.clone();
+    armed["strip"]["armed"] = json!(true);
+    let instrument =
+        json!({"id": 992, "bypassed": false, "kind": "instrument", "instrument": "saw"});
+    let added = |value: Value| json!({"type": "track_added", "track": 7, "value": value});
+    // 6 番めのリターン (ID 16) と、3 番めのグループ (ID 14) について。
+    let ret = id(4);
+    let group = id(2);
+    let send = json!({"to": group, "level_db": 0.0, "pre": false});
+    let table = [
+        (
+            json!({"type": "strip_switch", "track_id": ret, "switch": "armed", "before": false, "after": true}),
+            "armed",
+        ),
+        (
+            json!({"type": "strip_switch", "track_id": group, "switch": "armed", "before": false, "after": true}),
+            "armed",
+        ),
+        (
+            json!({"type": "slot", "track": 5, "scene": 1, "before": null, "after": clip}),
+            "slot",
+        ),
+        (
+            json!({"type": "device_added", "track": 5, "device": 1, "value": instrument}),
+            "instrument",
+        ),
+        (
+            json!({"type": "output", "track_id": ret, "before": null, "after": group}),
+            "a return always plays into the master",
+        ),
+        (
+            json!({"type": "send", "track_id": id(0), "to": group, "before": null, "after": send}),
+            "not a return",
+        ),
+        (added(armed), "armed"),
+        (added(with("clips", json!([null]))), "slots"),
+        (added(with("devices", json!([instrument]))), "instrument"),
+        (added(with("output", group.clone())), "a return always"),
+        (added(with("sends", json!([send]))), "not a return"),
+    ];
+    let read = |change: Option<&Value>| {
+        let mut file = file.clone();
+        let redo: Vec<Value> = change
+            .map(|change| json!({"position": 2, "changes": [change]}))
+            .into_iter()
+            .collect();
+        file["payload"]["history"] =
+            json!({"base": 1, "undo": [], "redo": redo, "next_position": 3});
+        file["payload"]["next_id"] = json!(1000);
+        let session = decode(&file.to_string()).map_err(|error| error.to_string())?;
+        validate(&session).map_err(|error| error.to_string())?;
+        Ok::<_, String>(())
+    };
+    assert_eq!(read(None), Ok(()));
+    let fine = json!({"type": "strip_switch", "track_id": ret, "switch": "soloed", "before": false, "after": true});
+    assert_eq!(read(Some(&fine)), Ok(()));
+    for (change, says) in &table {
+        let error = read(Some(change)).expect_err(says);
+        assert!(error.contains(says), "{change}: {error}");
+    }
+}
+
+/// 音の行き先の検査は、センドの数に比例する時間で終わる: いない宛先が何十万も並んでいても、輪を探す前に断る。
+#[test]
+fn a_file_with_a_mountain_of_sends_is_refused_at_once() {
+    let mut file: Value = serde_json::from_str(&fixture("v11-routing.aoto")).expect("json");
+    let history = json!({"base": 1, "undo": [], "redo": [], "next_position": 2});
+    file["payload"]["history"] = history;
+    let to = file["payload"]["project"]["tracks"][4]["id"].clone();
+    let far = (0..200_000).map(|n| json!({"to": 1_000 + n, "level_db": 0.0, "pre": false}));
+    // 1 番めのトラックが、山を持つリターンへ送る (輪を探す順に、山が 2 度めに当たる)。
+    file["payload"]["project"]["tracks"][0]["sends"] =
+        json!([{"to": to, "level_db": 0.0, "pre": false}]);
+    file["payload"]["project"]["tracks"][4]["sends"] = far.collect();
+    let session = decode(&file.to_string());
+    let started = std::time::Instant::now();
+    let error = session
+        .map_err(|error| error.to_string())
+        .and_then(|session| validate(&session).map_err(|error| error.to_string()))
+        .expect_err("refused");
+    assert!(error.contains("not a return"), "{error}");
+    let took = started.elapsed();
+    assert!(took.as_secs() < 5, "{took:?}");
+}
