@@ -122,7 +122,7 @@ CI (`.github/workflows/ci.yml`) は同じスクリプトをジョブごとに呼
 | ファイルの形を変えたら版を上げる (手順と見本を足す)。古いファイルは開け続ける | `aoto-file/tests/format.rs` (見本が読めなくなる / `every_version_has_a_fixture`) | 3 |
 | 手順は版 0 から抜けなく並ぶ | `aoto-file/src/migrations/mod.rs` の `the_chain_has_no_gap` | 3 |
 | 新しい版のファイルを開かない。知らない項目を読み飛ばさない | `aoto-file/tests/format.rs` | 3 |
-| 音声スレッドの経路 (`exchange::Receiver::latest` と `Engine::render`) は、メモリの確保も解放もしない (テンポの変更、ループの境界、イベントが置き場に入りきらないとき、鳴らしている最中に新しい計画が届いたとき、2 回のコールバックのあいだにたくさん届いたときも) | `aoto-engine/tests/realtime.rs`。解放で止まること自体は `aoto-harness/tests/realtime_guard.rs` | 3 |
+| 音声スレッドの経路 (`exchange::Receiver::latest` と `Engine::render`) は、メモリの確保も解放もしない (テンポの変更、ループの境界、イベントが置き場に入りきらないとき、鳴らしている最中に新しい計画が届いたとき、2 回のコールバックのあいだにたくさん届いたとき、発音が始まる・横取りされる・鳴り終わるときも) | `aoto-engine/tests/realtime.rs`。解放で止まること自体は `aoto-harness/tests/realtime_guard.rs` | 3 |
 | アプリがデバイスのコールバックに渡す中身そのもの (`audio::Renderer::fill`: 4096 フレームごとの分割、1・2・多チャンネルへの割り当て) と、エラーのコールバックの中身 (`audio::Faults::record`) は、確保も解放もしない。知らせを読むのは制御側の刻みで、1 度ずつ | `apps/desktop/src-tauri/src/tests.rs` の `the_device_callback_body_never_allocates_or_frees_for_any_channel_layout` / `stream_errors_are_counted_on_the_audio_thread_and_read_once_by_the_control_side` | 3 |
 | 計画は、開いた流れのレートで作る (最初のコールバックから鳴る) | 同 `the_plan_is_made_at_the_rate_of_the_device_that_was_opened` | 3 |
 | 音声の流れは、いつも 1 つまで。前の流れと受け渡しの口は、ちょうど 1 度、制御側のスレッドで捨てる。動いている流れが鳴らすのは、いまの文書を、流れのレートで作った計画 (設定・切断・既定の変更・外からのレートの変更・開き直し・編集・起動を、どんな順で混ぜても) | `apps/desktop/src-tauri/src/audio_tests.rs` の `any_sequence_of_events_keeps_one_stream_a_consistent_state_and_the_current_document` ほか (テスト用のデバイスの層と、にせの時計。本物のデバイスは開かない) | 3 |
@@ -133,11 +133,18 @@ CI (`.github/workflows/ci.yml`) は同じスクリプトをジョブごとに呼
 | 音声の台本 (スクリーンショット用) は、音声の持ち主の答えから作る (手で書き換えない) | 同 `the_audio_script_for_the_screenshots_matches_the_controller` | 3 |
 | 計画は、制御側のスレッドでだけ解放する (値ごとに、ちょうど 1 度)。速く送り続けても、生きている計画の数は上限を超えず、いちばん新しいものが勝ち、終わったあとに残らない。受け手を捨てるのと同時に送っても同じ | `aoto-harness/tests/plan_exchange.rs` (2 スレッド、1 万回)、`aoto-engine/tests/exchange.rs` | 3 |
 | 受け渡しの容量は 2 以上 (1 つでは、新しい計画が永久に届かない) | コンパイル (`exchange::Capacity::of`)、`aoto-engine/tests/exchange.rs` の `a_capacity_below_two_is_refused` / `the_newest_value_arrives_at_the_minimum_capacity` | 1 |
-| 計画を通した音は、`Project` を直接読む書き出し (`Engine::render_reference`、テスト用) と 1 ビットも違わない | `aoto-engine/tests/plan.rs` の `planned_audio_is_bit_identical_to_the_reference_across_any_commands` / `a_planned_clip_sounds_bit_identical_to_the_reference` | 3 |
-| 計画を通した音は、エンジンの部品 (時計、声の合成) を使わずに式から求めた値とも 1 ビットも違わない (決まった意地の悪い例、切り方 512 通り) | `aoto-engine/tests/plan_oracle.rs` | 3 |
-| 中身が同じ計画に取り替えても (ノートが鳴っている最中でも)、音は 1 ビットも変わらない | 同 `switching_to_an_equal_plan_mid_note_changes_nothing` | 3 |
-| 中身の違う計画に取り替えると、新しい値は、取り替えたコールバックの最初のフレームから効く | 同 `a_different_plan_takes_effect_at_the_first_frame_after_the_switch` | 3 |
-| 1 ブロックで読むノートの数は、鳴らないノートの数に比例しない (イベントの数 + 探索の段数ぶん)。索引が返すイベントは、全ノートをなめたものと同じ | 同 `the_index_finds_exactly_what_scanning_every_note_finds` / `waiting_notes_cost_a_binary_search_however_many_there_are` / `unheard_notes_are_never_read_and_sounding_notes_are_read_once` | 3 |
+| 続けて作った計画 (索引を使い回す) は、いちから作った計画と同じもので、同じ音になる (どんなコマンドの並びのあとでも) | `aoto-engine/tests/plan.rs` の `continued_plans_sound_bit_identical_to_fresh_plans_across_any_commands` | 3 |
+| 発音と消音のフレームは、エンジンの部品 (時計、索引、走査) を使わずに式から求めたものと同じ (決まった意地の悪い例、切り方 512 通り。音はどの切り方でも 1 ビットも違わない) | `aoto-engine/tests/plan_oracle.rs` | 3 |
+| 音源の波形・包絡・音量は、エンジンの部品を使わない式と合う (3 つの音源、3 つのテンポとレート。1 サンプルの差は 2e-6 まで) | `aoto-engine/tests/voices.rs` の `every_instrument_matches_formulas_that_share_no_engine_code` | 3 |
+| 出力は、ブロックの切り方によらない (1 フレームのブロックも、境ちょうどのイベントも) | 同 `output_does_not_depend_on_how_the_blocks_are_cut` | 3 |
+| 同時に鳴る発音は、トラックごとに `VOICES_PER_TRACK` まで。超えたら、決まった相手 (先に離したもの、なければ先に発音したもの) を横取りし、止められた発音は 1 ms かけて消える (隣り合うサンプルの差が跳ねない)。消えていく途中の音は切らない | 同 `one_note_too_many_leaves_exactly_the_limit_and_steals_the_first_started` / `a_stolen_voice_fades_out_without_a_click` / `a_note_that_would_cut_a_fading_voice_is_not_played` | 3 |
+| 鳴りっぱなしの発音がない: 押さえている発音は、どんなコマンドの並びのあとでも「いま鳴っているはずのノート」のもの。始まった発音は、鳴り終わるか、横取りされるか、捨てられるかの、ちょうど 1 つ。すべて止めれば、余韻の長さのうちにちょうど 0 になる | 同 `no_voice_outlives_its_note_across_any_commands` | 3 |
+| 計画を取り替えても、テンポを変えても、ノートがまだあれば発音は鳴り続ける (鳴り直さない)。消したノートは余韻に入り、止めたトラックと移した再生位置は離す | 同 `a_plan_switch_mid_note_keeps_releases_or_retunes_the_voice_by_note_id` / `a_tempo_change_mid_note_keeps_the_voice_and_moves_its_note_off` / `stopping_releases_the_voices_and_relaunching_waits_for_the_next_note_on` / `locating_releases_and_resetting_cuts` | 3 |
+| 1 ブロックの仕事は、鳴っている発音の数とイベントの数で決まる (ノートの数によらない) | 同 `work_per_block_depends_on_active_voices_and_events_not_on_the_number_of_notes` (`Engine::work` が、通った道で数える) | 3 |
+| 発音が終わったあとの出力は、ちょうど 0。フィルターの余韻も、非正規化数を通らずに 0 になる | 同 `after_the_last_voice_ends_the_output_is_exactly_zero` / `a_resonant_filter_tail_reaches_exact_zero_without_denormals`、`aoto-engine/src/chain.rs` の `a_filter_left_in_silence_comes_to_rest_at_exact_zero` | 3 |
+| 中身が同じ計画に取り替えても (ノートが鳴っている最中でも)、音は 1 ビットも変わらない | `aoto-engine/tests/plan.rs` の `switching_to_an_equal_plan_mid_note_changes_nothing` | 3 |
+| 中身の違う計画に取り替えると、新しい値は、取り替えたコールバックの最初のフレームから効く | `aoto-engine/tests/plan.rs` の `a_different_plan_takes_effect_at_the_first_frame_after_the_switch` | 3 |
+| 1 ブロックで読むノートの数は、鳴らないノートの数に比例しない (イベントの数 + 探索の段数ぶん)。走査が渡すイベントは、全ノートをなめたものと同じで、起きるフレームの順 (同じフレームでは消音が先) | `aoto-engine/tests/scheduler.rs` の `the_schedule_is_the_audible_events_in_frame_order_however_the_range_is_cut` / `waiting_notes_cost_a_binary_search_however_many_there_are` / `unheard_notes_are_never_read_and_sounding_notes_are_not_read_again` / `within_a_frame_note_offs_come_before_note_ons_and_long_notes_follow_tick_order` | 3 |
 | フレームと拍を混ぜて計算しない | `SampleFrame` / `Beats` は別の型で、単位をまたぐ演算子がない (`aoto-core/src/time.rs`) | 1 |
 | 範囲の外のテンポ・サンプルレート・拍子、順序の乱れたテンポ変更は作れない (JSON からも) | `Bpm::new` などが `Result` を返し、中身は非公開。`aoto-core/tests/time.rs` の `json_cannot_smuggle_in_invalid_values` | 1 |
 | 1 フレームは 1 tick 以上 (フレーム → 拍 → フレームが元に戻る前提) | `time.rs` の `const` の `assert!` (コンパイルが通らない) | 2 |
@@ -170,7 +177,7 @@ CI (`.github/workflows/ci.yml`) は同じスクリプトをジョブごとに呼
 | 音源の部品 (`aoto_engine::synth`) は、イベントの追加・発音・消音・処理でメモリ確保をしない | `aoto-engine/tests/synth_realtime.rs` | 3 |
 | 待ち行列と発音プールは、ブロックの切り方で出力が変わらない。同時に鳴る数は容量まで。離したノートは必ず鳴り終わる | `aoto-engine/tests/synth_pool.rs` | 3 |
 | オシレーターの音程・折り返し雑音・位相のつながり、フィルターの効き方が約束どおり | `aoto-engine/tests/synth_osc.rs` | 3 |
-| 状態を持つ saw / kick / hat は、いまのエンジンと同じ音を出す | `aoto-engine/tests/synth_legacy.rs` | 3 |
+| 状態を持つ saw / kick / hat の移植 (`synth::legacy`) は、#26 より前のエンジンの式と同じ音を出す | `aoto-engine/tests/synth_legacy.rs` | 3 |
 | 発音 (`impl Voice`) を足したら、確保なしと分割一致のテストにも足す | `aoto-harness/tests/synth_voices.rs` | 3 |
 | アプリの依頼 (`Request`) は、画面に返すものと音声スレッドが読むものを同じにする。失敗は何も変えない | `apps/desktop/src-tauri/src/tests.rs` | 3 |
 | 性能の計測が動き続ける (基準値は読める形でコミットされている) | `scripts/check.sh bench`、`aoto-harness/src/bench.rs` のテスト | 3 |

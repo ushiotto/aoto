@@ -10,7 +10,8 @@
 
 use aoto_core::{Command, DeviceKind, Distortion, Filter, Generation, ParamId, Session};
 use aoto_engine::exchange::{exchange, Capacity};
-use aoto_engine::plan::{ClipPlan, EventList, RenderPlan};
+use aoto_engine::plan::{ClipPlan, RenderPlan};
+use aoto_engine::voices::VOICES_PER_TRACK;
 use aoto_engine::Engine;
 use assert_no_alloc::{assert_no_alloc, AllocDisabler};
 
@@ -111,6 +112,30 @@ fn render_never_allocates_while_tracks_come_and_go() {
     }
 }
 
+/// 渡されたイベントを数えるだけの受け手。
+#[derive(Default)]
+struct Count(usize);
+impl aoto_engine::scheduler::Sink for Count {
+    fn burst(&self) -> usize {
+        usize::MAX
+    }
+
+    fn note_offs(&mut self, _: aoto_core::SampleFrame, _: (u64, usize), _: (u64, usize)) {
+        panic!("まとめずに受け取る受け手です (burst が usize::MAX)");
+    }
+
+    fn note_ons_skipped(&mut self, _: aoto_core::SampleFrame, _: usize) {
+        panic!("まとめずに受け取る受け手です (burst が usize::MAX)");
+    }
+
+    fn note_off(&mut self, _: aoto_core::SampleFrame, _: usize) {
+        self.0 += 1;
+    }
+    fn note_on(&mut self, _: aoto_core::SampleFrame, _: usize, _: u64) {
+        self.0 += 1;
+    }
+}
+
 /// 時計とイベントの経路 (`aoto_engine::timeline`) も確保しない: テンポの変更で時計を付け替えるとき、
 /// 1 度に入りきらない数のイベントを続きから頼み直すとき、ループの境界をまたぐとき。
 #[test]
@@ -201,7 +226,7 @@ fn render_never_allocates_on_the_timeline_path() {
     });
     assert!(events > 100_000);
 
-    // 索引で引く側も確保しない (置き場を作る EventList::new だけが確保する)。
+    // 索引で引く側も確保しない。
     // ノートを 1 フレームに満たない長さにして、フレームの境をまたぐものだけを木で引く経路も通す。
     let mut shorter = s.clone();
     for note in 1..=64 {
@@ -214,7 +239,6 @@ fn render_never_allocates_on_the_timeline_path() {
             })
             .expect("shorter");
     }
-    let mut list = EventList::new();
     for session in [&s, &shorter] {
         let clip = session.project().tracks[0].clips[0].as_ref().expect("clip");
         let timeline = Timeline::new(
@@ -223,19 +247,12 @@ fn render_never_allocates_on_the_timeline_path() {
         );
         let index = ClipPlan::new(clip, timeline.whole_ticks_per_frame());
         let events = assert_no_alloc(|| {
-            let mut events = 0usize;
-            let mut start = SampleFrame::new(12_345);
-            let end = start.saturating_add(200_000);
-            let mut fills = 0;
-            while start < end {
-                let rest = FrameRange::new(start, end).expect("range");
-                let filled = index.fill_sounding(&timeline, rest, &mut list);
-                start = filled.map_or(end, FrameRange::end);
-                events += list.events().len() + list.sounding().len();
-                fills += 1;
-            }
-            assert!(fills > 1, "1 度に入りきる大きさでは、あふれを試せない");
-            events
+            let mut count = Count::default();
+            let mut visited = 0;
+            let start = SampleFrame::new(12_345);
+            let whole = FrameRange::new(start, start.saturating_add(200_000)).expect("range");
+            assert!(index.schedule(&timeline, whole, &mut visited, &mut count));
+            count.0
         });
         assert!(events > 100_000);
     }
@@ -435,4 +452,144 @@ fn many_plans_between_two_callbacks_cost_the_callback_no_allocation_and_no_free(
             Some(aoto_core::Bpm::clamped(s.project().tempo))
         );
     }
+}
+
+/// 発音が始まるとき、横取りされるとき、鳴り終わるとき、計画が替わって離すときも、コールバックは確保も解放もしない。
+/// 上限より多いノートを、少しずつずらして鳴らし続ける (横取りが続き、鳴らさないノートも出る)。
+#[test]
+fn voices_starting_stealing_and_ending_cost_the_callback_no_allocation_and_no_free() {
+    let mut s = Session::default();
+    let mut commands = vec![
+        Command::TrackAdd {
+            name: "Crowd".to_owned(),
+        },
+        Command::SceneAdd {
+            name: "A".to_owned(),
+        },
+        Command::ClipSet {
+            track: 1.into(),
+            scene: 1.into(),
+            name: "Clip".to_owned(),
+        },
+        Command::ClipSetLength {
+            track: 1.into(),
+            scene: 1.into(),
+            beats: 0.25,
+        },
+    ];
+    // 0.25 拍 (6000 フレーム) のループに、上限の 3 倍のノート。前半は同じフレームに重なり、後半は 1 フレームおき。
+    let notes = u8::try_from(VOICES_PER_TRACK * 3).expect("notes");
+    commands.extend((0..notes).map(|index| Command::NoteAdd {
+        track: 1.into(),
+        scene: 1.into(),
+        pitch: 30 + index % 60,
+        start: if index < notes / 2 {
+            0.0
+        } else {
+            0.01 + f64::from(index) / 24_000.0
+        },
+        length: 0.02 + f64::from(index % 7) * 0.01,
+        velocity: 100,
+    }));
+    commands.push(Command::ClipLaunch {
+        track: 1.into(),
+        scene: 1.into(),
+    });
+    for command in &commands {
+        s.dispatch(command).expect("setup");
+    }
+    let mut stopped = s.clone();
+    stopped
+        .dispatch(&Command::TrackStop { track: 1.into() })
+        .expect("stop");
+    let mut hats = s.clone();
+    hats.dispatch(&Command::tune(
+        1,
+        ParamId::Instrument,
+        aoto_core::Instrument::Hat,
+    ))
+    .expect("hat");
+
+    let (mut sender, mut receiver) = exchange(Capacity::of::<4>());
+    let mut engine = Engine::new(48_000);
+    let mut out = vec![0.0f32; 257 * 2];
+    let plans = [&s, &hats, &stopped, &s];
+    for round in 0..120 {
+        if round % 30 == 0 {
+            sender.send(plan(plans[round / 30]));
+        }
+        assert_no_alloc(|| callback(&mut receiver, &mut engine, &mut out));
+        sender.reclaim();
+    }
+    let census = engine.census();
+    assert!(census.started > 300, "{census:?}");
+    assert!(census.stolen > 30 && census.rejected > 0, "{census:?}");
+    assert!(census.finished > 30 && census.released > 30, "{census:?}");
+}
+
+/// 同じフレームに何百ものノートが重なるとき (まとめて受け取る消音と、飛ばす発音) も、クリップに入って途中のノートを
+/// 途中から鳴らすとき (起動し直し、位置の移動) も、コールバックは確保も解放もしない。
+#[test]
+fn same_frame_bursts_and_resumed_notes_cost_the_callback_no_allocation_and_no_free() {
+    let mut s = Session::default();
+    let mut commands = vec![
+        Command::TrackAdd {
+            name: "Crowd".to_owned(),
+        },
+        Command::SceneAdd {
+            name: "A".to_owned(),
+        },
+        Command::ClipSet {
+            track: 1.into(),
+            scene: 1.into(),
+            name: "Clip".to_owned(),
+        },
+        Command::ClipSetLength {
+            track: 1.into(),
+            scene: 1.into(),
+            beats: 0.25,
+        },
+    ];
+    // 0.25 拍 (6000 フレーム) のループに、頭から終わりまで鳴るノートが 200 個: 折り返しのフレームに、200 個の消音と
+    // 200 個の発音が来る。
+    commands.extend((0..200u8).map(|index| Command::NoteAdd {
+        track: 1.into(),
+        scene: 1.into(),
+        pitch: 30 + index % 60,
+        start: 0.0,
+        length: 0.25,
+        velocity: 100,
+    }));
+    commands.push(Command::ClipLaunch {
+        track: 1.into(),
+        scene: 1.into(),
+    });
+    for command in &commands {
+        s.dispatch(command).expect("setup");
+    }
+    let mut stopped = s.clone();
+    stopped
+        .dispatch(&Command::TrackStop { track: 1.into() })
+        .expect("stop");
+
+    let (mut sender, mut receiver) = exchange(Capacity::of::<4>());
+    let mut engine = Engine::new(48_000);
+    let mut out = vec![0.0f32; 257 * 2];
+    let plans = [&s, &stopped, &s, &stopped, &s];
+    for round in 0..150 {
+        if round % 30 == 0 {
+            sender.send(plan(plans[round / 30]));
+        }
+        if round == 140 {
+            assert_no_alloc(|| engine.locate(aoto_core::SampleFrame::new(1_000)));
+        }
+        assert_no_alloc(|| callback(&mut receiver, &mut engine, &mut out));
+        assert!(engine.census().sounding <= 32);
+        sender.reclaim();
+    }
+    let census = engine.census();
+    // 折り返しを 3 回通り、そのたびに 200 個が始まる (飛ばしたぶんも数える)。途中から鳴らしたのは 32 個ずつ 3 回。
+    assert!(census.started > 600, "{census:?}");
+    assert!(census.released > 100 && census.stolen > 500, "{census:?}");
+    assert!(out.iter().any(|x| *x != 0.0));
 }

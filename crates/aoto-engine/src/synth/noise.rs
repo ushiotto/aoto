@@ -25,6 +25,12 @@ impl WhiteNoise {
         Self { seed, index: 0 }
     }
 
+    /// `index` 個めから続ける ([`new`](Self::new) から `index` 回 [`tick`](Self::tick) したあとと同じ)。
+    #[must_use]
+    pub const fn at(seed: u64, index: u64) -> Self {
+        Self { seed, index }
+    }
+
     pub fn tick(&mut self) -> f64 {
         let out = white(self.index, self.seed);
         self.index = self.index.wrapping_add(1);

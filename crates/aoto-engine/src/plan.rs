@@ -24,47 +24,37 @@
 //!   範囲の中のフレームの境ごとに「その tick をまたいでいるノート」を区間の木で引く。
 //!   またがないノート (1 フレームも鳴らない) は、見ない。
 //!
-//! 範囲の先頭で鳴っているノートは、「先頭の tick をまたいでいるノート」を区間の木で引く。
+//! 索引からイベントを取り出すのは [`crate::scheduler`] (並べ替えも、置き場への書き込みもしない)。
+//! ノートの位置を読む道は 1 つだけで、読むたびに数える (`table` モジュール。数えずには読めない)。
 //!
-//! # 仕事の量
+//! 鳴っている発音が「自分のノートが、まだ計画にあるか」を確かめるために、ノートを ID で引く列も持つ
+//! ([`ClipPlan::find`])。
 //!
-//! 走査がノートの位置を読む道は 1 つだけで、読むたびに数える (`table` モジュール。数えずには読めない)。
-//! 1 回の走査で読むノートの数 ([`EventList::visited`]) は、`n` をクリップのノート数として
+//! # 同じ計画かどうか
 //!
-//! ```text
-//! 入れたイベントの数 + 先頭で鳴っているノートの数
-//!   + 範囲に入るループの回数 × 4 × (log2(n) + 1)       (二分探索)
-//!   + (短いノートがあれば フレーム数 + 2、なければ 1) × (log2(n) + 3)    (区間の木)
-//! ```
-//!
-//! 以下 (`tests/plan.rs` の性質テスト)。鳴らないノートの数には比例しない。
-//!
-//! # イベントの契約
-//!
-//! [`ClipPlan::fill_sounding`] と [`ClipPlan::fill_audible`] が入れるものは、頭から回り続けているクリップ
-//! ([`Playback::looping`]) についての [`crate::timeline::EventBuffer`] の同じ名前の走査と同じ
-//! (順序、`until`、先頭で鳴っているノート。`tests/plan.rs` が比べる)。1 度に入りきらないときに
-//! どこまで埋めるかだけが違ってよい (続きの頼み方は同じ)。
+//! 計画は、作るたびに違う印 ([`RenderPlan::stamp`]) を持つ。エンジンは、前のブロックと同じ印の計画なら、
+//! トラックの置き場・エフェクトの並び・鳴っている発音を、合わせ直さない (中身は変わらないと分かっている)。
+//! 印が違えば、中身を比べて合わせる: 中身が同じ別の計画に取り替えても、出力は 1 ビットも変わらない。
 //!
 //! # 確保
 //!
-//! 確保するのは、計画を作るとき ([`Planner::plan`]、[`RenderPlan::new`]) と [`EventList::new`] だけ。
-//! 走査は確保も解放もしない。計画の解放は、作った側 (制御側) でする ([`crate::exchange`])。
+//! 確保するのは、計画を作るとき ([`Planner::plan`]、[`RenderPlan::new`]) だけ。
+//! 計画の解放は、作った側 (制御側) でする ([`crate::exchange`])。
 
+use std::ops::ControlFlow;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 
 use aoto_core::{
-    Beats, Bpm, Clip, ClipId, FrameRange, Generation, Instrument, Note, Project, Runtime,
-    SampleFrame, SampleRate, TrackId, MAX_NOTES_PER_CLIP, MAX_TRACKS,
+    Beats, Bpm, Clip, ClipId, Generation, Instrument, Note, NoteId, Project, Runtime, SampleRate,
+    TrackId, MAX_NOTES_PER_CLIP, MAX_TRACKS,
 };
 
 use crate::chain::{DevicePlan, MAX_EFFECTS};
 
-use crate::timeline::{
-    offset_in, whole_ticks_per_frame, Event, EventKind, Playback, SoundingNote, Timeline,
-    EVENT_CAPACITY,
-};
-use crate::Tone;
+#[cfg(doc)]
+use crate::timeline::Timeline;
+use crate::timeline::{whole_ticks_per_frame, Playback};
 
 // ノートの添字を 16 bit で持つ (索引の大きさを、ノート 1 つにつき数十バイトに抑える)。
 const _: () = assert!(
@@ -73,24 +63,28 @@ const _: () = assert!(
 );
 
 /// [`ClipPlan`] の中でのノートの添字 (クリップの中の並び順)。
-type Id = u16;
+pub(crate) type Id = u16;
 /// 「ない」の印 (木の子)。
 const NONE: Id = Id::MAX;
 
-/// ノート 1 つの、鳴らし方。[`ClipPlan`] の表に、クリップの中の並び順で入る。
+/// 計画の中のノート 1 つ。[`ClipPlan`] の表に、クリップの中の並び順で入る。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct Entry {
+pub struct PlannedNote {
+    pub id: NoteId,
     /// ループの頭からの tick。鳴るノートは `start < end` で、`end` はループの長さ以下。鳴らないノートは、どちらも 0。
-    start: u64,
-    end: u64,
-    pitch: u8,
-    velocity: u8,
+    pub start: u64,
+    pub end: u64,
+    pub pitch: u8,
+    pub velocity: u8,
 }
 
-impl Entry {
+type Entry = PlannedNote;
+
+impl PlannedNote {
     fn of(playback: &Playback<'_>, note: &Note) -> Self {
         let (start, end) = playback.ticks_of(note).unwrap_or((0, 0));
         Self {
+            id: note.id,
             start,
             end,
             pitch: note.pitch,
@@ -105,23 +99,23 @@ impl Entry {
 
 /// ループの中のノート 1 つ (ループの頭からの tick)。`start < end`。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct Span {
-    start: u64,
-    end: u64,
-    note: Id,
+pub(crate) struct Span {
+    pub(crate) start: u64,
+    pub(crate) end: u64,
+    pub(crate) note: Id,
 }
 
 /// ノートの表を、読んだ数を数えずには読めないようにする囲い。
 ///
-/// 走査 ([`ClipPlan::fill_sounding`] など) がノートの位置を知る道は [`Table::span`] だけで、呼ぶたびに 1 つ数える。
+/// 走査 ([`crate::scheduler`]) がノートの位置を知る道は [`Table::span`] だけで、呼ぶたびに 1 つ数える。
 /// 中の列はこのモジュールの外から見えないので、数えずに全ノートをなめる走査は書けない
-/// (`tests/plan.rs` が、数えた値 [`EventList::visited`] に上限をかけている)。
+/// (`tests/scheduler.rs` が、数えた値に上限をかけている)。
 mod table {
     use super::{Entry, Id, Span};
 
     /// ノートの位置 (tick) と音。クリップの中の並び順。
     #[derive(Debug, Clone, PartialEq, Eq)]
-    pub(super) struct Table(Vec<Entry>);
+    pub(crate) struct Table(Vec<Entry>);
 
     impl Table {
         pub(super) const fn new(entries: Vec<Entry>) -> Self {
@@ -133,7 +127,7 @@ mod table {
         }
 
         /// 添字 `id` のノートの位置。読んだ数として `visited` に 1 つ足す。
-        pub(super) fn span(&self, id: Id, visited: &mut u64) -> Option<Span> {
+        pub(crate) fn span(&self, id: Id, visited: &mut u64) -> Option<Span> {
             *visited += 1;
             let entry = self.0.get(usize::from(id))?;
             Some(Span {
@@ -143,14 +137,15 @@ mod table {
             })
         }
 
-        /// 添字 `note` のノートの高さと強さ (位置は分からない。鳴らすと決まったノートの音を作るのに使う)。
-        pub(super) fn tone(&self, note: usize) -> Option<(u8, u8)> {
-            self.0.get(note).map(|entry| (entry.pitch, entry.velocity))
+        /// 添字 `note` のノートそのもの。数えない: 走査が見つけたノート (鳴らすと決まったもの) の音を作るのと、
+        /// 鳴っている発音が自分のノートを確かめるのにだけ使う (どちらも、読む数はイベントと発音の数まで)。
+        pub(super) fn note(&self, note: usize) -> Option<&Entry> {
+            self.0.get(note)
         }
     }
 }
 
-use table::Table;
+pub(crate) use table::Table;
 
 /// 区間の木の節。`center` をまたぐノート (`start < center <= end`) を持つ。
 /// 左の子は `center` より前で終わるもの、右の子は `center` 以降に始まるもの。
@@ -169,7 +164,7 @@ struct Node {
 ///
 /// 深さは `log2(端の tick の種類) + 1` 以下: 節は、端の tick を小さい順に並べた列の真ん中で分ける。
 #[derive(Debug, Clone, PartialEq, Eq)]
-struct StabTree {
+pub(crate) struct StabTree {
     nodes: Vec<Node>,
     /// 節ごとに、発音の早い順。
     by_start: Vec<Id>,
@@ -244,12 +239,18 @@ impl StabTree {
         index
     }
 
-    const fn is_empty(&self) -> bool {
+    pub(crate) const fn is_empty(&self) -> bool {
         self.root == NONE
     }
 
     /// `start < point <= end` のノートを `found` に渡す (順は決まっていない)。読んだノートの数を `visited` に足す。
-    fn stab(&self, table: &Table, point: u64, visited: &mut u64, mut found: impl FnMut(Span)) {
+    pub(crate) fn stab(
+        &self,
+        table: &Table,
+        point: u64,
+        visited: &mut u64,
+        mut found: impl FnMut(Span),
+    ) {
         let mut next = self.root;
         while let Some(node) = self.nodes.get(usize::from(next)) {
             let side = point.cmp(&node.center);
@@ -282,8 +283,105 @@ impl StabTree {
     }
 }
 
+/// 長いノートを「発音が早い順に並べた列の、先頭からいくつかのうち、消音がある tick 以降のもの」で引く木。
+/// 途中から鳴らすノートを探すのに使う ([`ClipPlan::under_way`])。
+///
+/// 発音の順の列 (`long_by_start`) を葉にした勝ち抜きの木で、節は、その下の葉のうち消音がいちばん遅いノートを持つ。
+/// 作るのは、ノート 1 つにつき比較 1 回 (並べ替えない)。大きさは、ノート 1 つにつき 4〜8 バイト。
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Latest {
+    /// 葉の数 (2 のべき。ノートがなければ 0)。
+    leaves: usize,
+    /// 節 `n` の子は `2n` と `2n + 1`。根は 1、葉は `leaves` から。空いている葉は [`NONE`]。
+    nodes: Vec<Id>,
+}
+
+impl Latest {
+    /// `by_start` (発音の順) のノートの木。`end` は、添字からノートの消音の tick を引く。
+    fn new(by_start: &[Id], end: impl Fn(Id) -> u64) -> Self {
+        if by_start.is_empty() {
+            return Self {
+                leaves: 0,
+                nodes: Vec::new(),
+            };
+        }
+        let leaves = by_start.len().next_power_of_two();
+        let mut nodes = vec![NONE; leaves * 2];
+        for (leaf, id) in nodes.iter_mut().skip(leaves).zip(by_start) {
+            *leaf = *id;
+        }
+        for node in (1..leaves).rev() {
+            let child = |index: usize| nodes.get(index).copied().unwrap_or(NONE);
+            let (left, right) = (child(node * 2), child(node * 2 + 1));
+            // 同じなら左 (発音が早いほう)。空いている葉には、負ける。
+            let winner = if right != NONE && (left == NONE || end(right) > end(left)) {
+                right
+            } else {
+                left
+            };
+            if let Some(place) = nodes.get_mut(node) {
+                *place = winner;
+            }
+        }
+        Self { leaves, nodes }
+    }
+
+    /// 列の先頭から `prefix` 個のうち、消音が `bound` 以降のノートを、列の順 (発音の早い順) に `found` に渡す。
+    /// `found` が `Break` を返したら、そこでやめる。読むノートの数 (`visited` に足す) は、
+    /// 渡したノート 1 つにつき `2 × (log2(n) + 1)` 以下と、はじめの `2 × (log2(n) + 1)`。
+    fn each(
+        &self,
+        table: &Table,
+        prefix: usize,
+        bound: u64,
+        visited: &mut u64,
+        found: &mut impl FnMut(Span) -> ControlFlow<()>,
+    ) {
+        let _ = self.walk(table, (1, 0, self.leaves), (prefix, bound), visited, found);
+    }
+
+    /// 節 `node` (葉 `first` から `last` の手前までを持つ) の下を見る。
+    fn walk(
+        &self,
+        table: &Table,
+        (node, first, last): (usize, usize, usize),
+        (prefix, bound): (usize, u64),
+        visited: &mut u64,
+        found: &mut impl FnMut(Span) -> ControlFlow<()>,
+    ) -> ControlFlow<()> {
+        let Some(id) = self.nodes.get(node).copied().filter(|id| *id != NONE) else {
+            return ControlFlow::Continue(());
+        };
+        if first >= prefix {
+            return ControlFlow::Continue(());
+        }
+        // この下でいちばん遅い消音が bound に届かなければ、この下には、ない。
+        let Some(span) = table.span(id, visited).filter(|span| span.end >= bound) else {
+            return ControlFlow::Continue(());
+        };
+        if last - first <= 1 {
+            return found(span);
+        }
+        let middle = first + (last - first) / 2;
+        self.walk(
+            table,
+            (node * 2, first, middle),
+            (prefix, bound),
+            visited,
+            found,
+        )?;
+        self.walk(
+            table,
+            (node * 2 + 1, middle, last),
+            (prefix, bound),
+            visited,
+            found,
+        )
+    }
+}
+
 /// `ids` (`key` の小さい順) のうち、`key` が `from` 以上 `to` 未満のもの。
-fn between<'a>(
+pub(crate) fn between<'a>(
     ids: &'a [Id],
     table: &Table,
     key: impl Fn(&Span) -> u64,
@@ -307,22 +405,25 @@ fn between<'a>(
 /// 索引は、1 フレームに必ず入る tick 数 ([`Timeline::whole_ticks_per_frame`]) でノートを分けて作る。
 /// 作ったときと分かれ方が違う時計 (テンポやサンプルレートが違う) では引けない ([`fits`](Self::fits))。
 ///
-/// 大きさは、ノート 1 つにつき 32 バイトほど (位置と音の表が 24 バイト、添字の列が 2 バイト × 4 本)。
+/// 大きさは、ノート 1 つにつき 50 バイトほど (ID・位置・音の表が 32 バイト、添字の列が 2 バイト × 5 本、
+/// 途中から鳴らすノートを引く木が 4〜8 バイト)。
 #[derive(Debug, Clone, PartialEq)]
 pub struct ClipPlan {
     id: ClipId,
-    /// ノートの位置 (tick) と音。クリップの先頭から [`MAX_NOTES_PER_CLIP`] 個まで、並び順。イベントの `note` は、この添字。
-    table: Table,
+    /// ノートの ID・位置 (tick)・音。クリップの先頭から [`MAX_NOTES_PER_CLIP`] 個まで、並び順。イベントの `note` は、この添字。
+    pub(crate) table: Table,
     /// 実際に回すループの長さ (tick)。
-    length: u64,
+    pub(crate) length: u64,
     /// 長いノートを、発音の tick の順 (同じならノートの並び順) に。
-    long_by_start: Vec<Id>,
+    pub(crate) long_by_start: Vec<Id>,
     /// 長いノートを、消音の tick の順 (同じならノートの並び順) に。
-    long_by_end: Vec<Id>,
-    long: StabTree,
-    short: StabTree,
-    /// 短いノートの数。
-    short_count: usize,
+    pub(crate) long_by_end: Vec<Id>,
+    pub(crate) short: StabTree,
+    /// 長いノートを、「発音がある tick より前で、消音がある tick 以降のもの」で引く木 (`long_by_start` の上)。
+    /// 途中から鳴らすノートを探すのに使う ([`under_way`](Self::under_way))。
+    long_latest: Latest,
+    /// ノートを、ID の順に。
+    by_id: Vec<Id>,
     /// 短いノートのうち、いちばん長いものの長さ (なければ 0)。
     longest_short: u64,
     /// 長いノートのうち、いちばん短いものの長さ (なければ `u64::MAX`)。
@@ -355,18 +456,29 @@ impl ClipPlan {
             spans.iter().map(|span| span.note).collect()
         };
         let length_of = |span: &Span| span.end - span.start;
+        let mut by_id: Vec<Id> = (0..NONE).take(entries.len()).collect();
+        by_id.sort_unstable_by_key(|id| entries.get(usize::from(*id)).map(|entry| (entry.id, *id)));
+        let long_by_start = sorted_by(|span| span.start);
         Self {
             id: clip.id,
             length: playback.loop_length().ticks(),
-            long_by_start: sorted_by(|span| span.start),
+            long_latest: Latest::new(&long_by_start, |id| {
+                entries.get(usize::from(id)).map_or(0, |entry| entry.end)
+            }),
+            long_by_start,
             long_by_end: sorted_by(|span| span.end),
-            short_count: short.len(),
             longest_short: short.iter().map(length_of).max().unwrap_or(0),
             shortest_long: long.iter().map(length_of).min().unwrap_or(u64::MAX),
-            long: StabTree::new(long),
             short: StabTree::new(short),
+            by_id,
             table: Table::new(entries),
         }
+    }
+
+    /// どのクリップか。
+    #[must_use]
+    pub const fn id(&self) -> ClipId {
+        self.id
     }
 
     /// 1 フレームに必ず入る tick 数が `frame_ticks` の時計で、この索引を引けるか
@@ -382,11 +494,19 @@ impl ClipPlan {
         self.table.len()
     }
 
-    /// 添字 `note` のノートの音。
-    pub(crate) fn tone(&self, note: usize) -> Option<Tone> {
-        self.table
-            .tone(note)
-            .map(|(pitch, velocity)| Tone { pitch, velocity })
+    /// 添字 `note` のノート。
+    #[must_use]
+    pub fn note(&self, note: usize) -> Option<&PlannedNote> {
+        self.table.note(note)
+    }
+
+    /// ID が `id` のノートの添字 (同じ ID が 2 つあれば、並び順で先のもの)。二分探索で引く。
+    #[must_use]
+    pub fn find(&self, id: NoteId) -> Option<usize> {
+        let key = |index: &Id| self.table.note(usize::from(*index)).map(|entry| entry.id);
+        let first = self.by_id.partition_point(|index| key(index) < Some(id));
+        let index = self.by_id.get(first)?;
+        (key(index) == Some(id)).then_some(usize::from(*index))
     }
 
     /// 実際に回すループの長さ。
@@ -395,275 +515,67 @@ impl ClipPlan {
         Beats::from_ticks(self.length)
     }
 
-    /// `range` の先頭で鳴っているノートを [`EventList::sounding`] に、`range` の中の音になるイベントを
-    /// [`EventList::events`] に入れる。返すのは、埋めた範囲 ([`crate::timeline::EventBuffer::fill_sounding`] と同じ決まり)。
-    ///
-    /// `range` は、時計の起点 ([`Timeline::origin`]) より前から始まってもよい: 起点より前のフレームでは拍が進まないので、
-    /// イベントはすべて起点のフレーム以降に来る (`EventBuffer` と同じ)。
-    ///
-    /// `timeline` でこの索引を引けなければ ([`fits`](Self::fits))、何も入れずに `None`。
-    pub fn fill_sounding(
-        &self,
-        timeline: &Timeline,
-        range: FrameRange,
-        list: &mut EventList,
-    ) -> Option<FrameRange> {
-        self.scan(timeline, range, true, list)
-    }
-
-    /// `range` の中の音になるイベントを [`EventList::events`] に入れる
-    /// ([`crate::timeline::EventBuffer::fill_audible`] と同じ決まり)。先頭で鳴っているノートは入れない。
-    ///
-    /// `timeline` でこの索引を引けなければ ([`fits`](Self::fits))、何も入れずに `None`。
-    pub fn fill_audible(
-        &self,
-        timeline: &Timeline,
-        range: FrameRange,
-        list: &mut EventList,
-    ) -> Option<FrameRange> {
-        self.scan(timeline, range, false, list)
-    }
-
     /// `position` 以降にイベントがありうる最初のループの頭 (tick)。
     /// (`position` がループの頭ちょうどなら、その前の回: ループの終わりまで鳴るノートの消音が `position` に来る。)
-    fn first_base(&self, position: u64) -> u64 {
+    pub(crate) fn first_base(&self, position: u64) -> u64 {
         position
             .div_ceil(self.length)
             .saturating_sub(1)
             .saturating_mul(self.length)
     }
 
-    fn scan(
+    /// `note` が、この索引で長いノート (必ずフレームの境をまたぐ) か。
+    pub(crate) const fn is_long(&self, note: &PlannedNote) -> bool {
+        note.sounds() && note.end - note.start >= self.shortest_long
+    }
+
+    /// 拍 `position` (tick) で鳴っている途中で、次のフレームでも鳴っている**長い**ノートを、発音の早い順
+    /// (同じなら並び順) に `limit` 個まで `found` に渡す (添字、ノート、発音の tick)。`next` は、次のフレームの頭の拍:
+    /// 消音がそれより前のノート (このフレームで消音する) は、渡さない。短いノートも、鳴っていても次のフレームまでに
+    /// 消音するので、渡さない。
+    ///
+    /// 読むノートの数 (`visited` に足す) は `(limit + 2) × 2 × (log2(n) + 1)` 以下で、クリップのノートの数にはよらない。
+    pub(crate) fn under_way(
         &self,
-        timeline: &Timeline,
-        range: FrameRange,
-        with_sounding: bool,
-        list: &mut EventList,
-    ) -> Option<FrameRange> {
-        list.clear();
-        if !self.fits(timeline.whole_ticks_per_frame()) {
-            return None;
+        position: u64,
+        next: u64,
+        limit: usize,
+        visited: &mut u64,
+        mut found: impl FnMut(usize, &PlannedNote, u64),
+    ) {
+        let base = self.first_base(position);
+        let mut left = limit;
+        if position == base || left == 0 {
+            return;
         }
-        if self.long.is_empty() && self.short.is_empty() {
-            return Some(range);
-        }
-        let start = timeline.beats_at(range.start()).ticks();
-        let end = timeline.beats_at(range.end()).ticks();
-        let first = self.first_base(start);
-        // 時計の起点より前のフレームでは拍が進まない (どのフレームの頭も、起点の拍)。そこにはフレームの境をまたぐ
-        // ノートがないので、短いノートのために境を見るのは、起点のフレームから。range が起点より前から始まっていれば、
-        // 先頭で鳴っている短いノートが消音するのも、range の先頭ではなく起点のフレームになる。
-        let head = range.start().max(timeline.origin());
-        if with_sounding {
-            let EventList {
-                sounding, visited, ..
-            } = list;
-            let mut found = |span: Span, until: Option<SampleFrame>| {
-                let on = Beats::from_ticks(first + span.start);
-                let off = Beats::from_ticks(first.saturating_add(span.end));
-                push(
-                    sounding,
-                    SoundingNote {
-                        note: usize::from(span.note),
-                        age: timeline.frames_since(on, range.start()),
-                        until: until.unwrap_or_else(|| timeline.frame_at(off)),
-                    },
-                );
-            };
-            self.long.stab(&self.table, start - first, visited, |span| {
-                found(span, None);
-            });
-            // 先頭の境をまたいでいる短いノートは、その境のフレームで消音する (またぐ境は 1 つまで)。
-            self.short
-                .stab(&self.table, start - first, visited, |span| {
-                    found(span, Some(head));
-                });
-        }
-
-        // ループの回ごとに進む。回 1 つぶんが入らなければ、その回の頭を含むフレームの手前までで切る
-        // (短いノートのぶんは、引くまで数が分からないので、その回のあいだだけ「全部が鳴る」と見積もる)。
-        // 最初の 2 回は必ず入り、2 回めの終わりは range の先頭より 1 フレーム以上先にある (MIN_LOOP)。
-        let mut covered = range.end();
-        let mut room = EVENT_CAPACITY;
-        let mut base = first;
-        // 短いノートのために見る、フレームの境 (フレームと、その頭の tick)。range の先頭 (起点より前なら起点) から終わりまで。
-        let mut boundaries = (!self.short.is_empty()).then(|| {
-            (head.get()..=range.end().get())
-                .zip(timeline.beats_from(head))
-                .peekable()
+        let (point, bound) = (position - base, next.saturating_sub(base));
+        // 発音が position より前の長いノートは、発音の順の列の先頭から、ここまで。
+        let started = self.long_by_start.partition_point(|id| {
+            let span = self.table.span(*id, visited);
+            span.is_some_and(|span| span.start < point)
         });
-        while base < end {
-            let (from, to) = (start.saturating_sub(base), end - base);
-            let ons = between(
-                &self.long_by_start,
-                &self.table,
-                |span| span.start,
-                from,
-                to,
-                &mut list.visited,
-            );
-            let offs = between(
-                &self.long_by_end,
-                &self.table,
-                |span| span.end,
-                from,
-                to,
-                &mut list.visited,
-            );
-            if ons.len() + offs.len() + self.short_count * 2 > room {
-                covered = timeline.frame_at(Beats::from_ticks(base)).min(range.end());
-                break;
+        let table = &self.table;
+        let mut each = |span: Span| {
+            let index = usize::from(span.note);
+            if let Some(note) = table.note(index) {
+                found(index, note, base.saturating_add(span.start));
             }
-            let before = list.events.len();
-            let EventList {
-                events, visited, ..
-            } = &mut *list;
-            // 長いノート: この回の、範囲に入る発音と消音。
-            for id in ons {
-                let Some(span) = self.table.span(*id, visited) else {
-                    continue;
-                };
-                let on = Beats::from_ticks(base + span.start);
-                let off = Beats::from_ticks(base.saturating_add(span.end));
-                let frame = timeline.frame_at(on);
-                push(
-                    events,
-                    Event {
-                        offset: offset_in(range, frame),
-                        frame,
-                        beats: on,
-                        kind: EventKind::On {
-                            until: timeline.frame_at(off),
-                        },
-                        note: usize::from(span.note),
-                    },
-                );
+            left -= 1;
+            if left == 0 {
+                ControlFlow::Break(())
+            } else {
+                ControlFlow::Continue(())
             }
-            for id in offs {
-                let Some(span) = self.table.span(*id, visited) else {
-                    continue;
-                };
-                let off = Beats::from_ticks(base + span.end);
-                let frame = timeline.frame_at(off);
-                push(
-                    events,
-                    Event {
-                        offset: offset_in(range, frame),
-                        frame,
-                        beats: off,
-                        kind: EventKind::Off,
-                        note: usize::from(span.note),
-                    },
-                );
-            }
-            // 短いノート: この回の中にあるフレームの境ごとに、その境をまたいでいるものを引く。
-            // 境の手前のフレームで発音し、境のフレームで消音する。先頭の境 (`head`) をまたいでいるものの発音と、
-            // range の終わりの境をまたいでいるものの消音は、range の外。
-            let loop_end = base.saturating_add(self.length);
-            while let Some((frame, boundary)) = boundaries.as_mut().and_then(|boundaries| {
-                boundaries.next_if(|(_, boundary)| boundary.ticks() <= loop_end)
-            }) {
-                let frame = SampleFrame::new(frame);
-                let point = boundary.ticks().saturating_sub(base);
-                self.short.stab(&self.table, point, visited, |span| {
-                    if let Some(before) = frame.get().checked_sub(1).map(SampleFrame::new) {
-                        if frame > head {
-                            push(
-                                events,
-                                Event {
-                                    offset: offset_in(range, before),
-                                    frame: before,
-                                    beats: Beats::from_ticks(base + span.start),
-                                    kind: EventKind::On { until: frame },
-                                    note: usize::from(span.note),
-                                },
-                            );
-                        }
-                    }
-                    if frame < range.end() {
-                        push(
-                            events,
-                            Event {
-                                offset: offset_in(range, frame),
-                                frame,
-                                beats: Beats::from_ticks(base.saturating_add(span.end)),
-                                kind: EventKind::Off,
-                                note: usize::from(span.note),
-                            },
-                        );
-                    }
-                });
-            }
-            room = room.saturating_sub(list.events.len() - before);
-            let Some(next) = base.checked_add(self.length) else {
-                break;
-            };
-            base = next;
-        }
-
-        list.sounding.sort_unstable_by_key(|sounding| sounding.note);
-        list.events
-            .sort_unstable_by_key(|event| (event.beats, event.kind.rank(), event.note));
-        let kept = list.events.partition_point(|event| event.frame < covered);
-        list.events.truncate(kept);
-        FrameRange::new(range.start(), covered).ok()
-    }
-}
-
-/// 置き場の大きさを超えては入れない (確保しない)。走査は、入る数だけを入れるように範囲を切っている。
-fn push<T>(items: &mut Vec<T>, item: T) {
-    if items.len() < items.capacity() {
-        items.push(item);
-    }
-}
-
-/// [`ClipPlan`] の走査の結果の置き場。大きさは決まっていて、作るときにだけ確保する。
-#[derive(Debug)]
-pub struct EventList {
-    events: Vec<Event>,
-    sounding: Vec<SoundingNote>,
-    visited: u64,
-}
-
-impl Default for EventList {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
-impl EventList {
-    #[must_use]
-    pub fn new() -> Self {
-        Self {
-            events: Vec::with_capacity(EVENT_CAPACITY),
-            sounding: Vec::with_capacity(MAX_NOTES_PER_CLIP),
-            visited: 0,
-        }
+        };
+        self.long_latest
+            .each(table, started, bound, visited, &mut each);
     }
 
-    fn clear(&mut self) {
-        self.events.clear();
-        self.sounding.clear();
-        self.visited = 0;
-    }
-
-    /// 最後の走査が入れたイベント。順序は [`crate::timeline`] の「イベントの順序」。
-    #[must_use]
-    pub fn events(&self) -> &[Event] {
-        &self.events
-    }
-
-    /// 最後の [`ClipPlan::fill_sounding`] の範囲の先頭で鳴っていたノート (ノートの並び順)。ほかの走査のあとは空。
-    #[must_use]
-    pub fn sounding(&self) -> &[SoundingNote] {
-        &self.sounding
-    }
-
-    /// 最後の走査が読んだノートの数 (二分探索で比べたもの、木で見たものを含む)。
-    /// 上限はモジュール先頭の「仕事の量」。
-    #[must_use]
-    pub const fn visited(&self) -> u64 {
-        self.visited
+    /// 拍 `position` (tick) の手前までのイベントをすべて済ませた時点で、添字 `note` のノートが鳴っているか
+    /// (`position` ちょうどで消音するノートは鳴っている。`position` ちょうどで発音するノートは、まだ)。
+    pub(crate) fn is_sounding(&self, note: &PlannedNote, position: u64) -> bool {
+        let base = self.first_base(position);
+        note.sounds() && base + note.start < position && position <= base.saturating_add(note.end)
     }
 }
 
@@ -681,12 +593,43 @@ pub(crate) struct TrackPlan {
 /// 音声スレッドに渡す、ある時点の演奏の計画。中身はモジュール先頭のコメント。
 ///
 /// 作るのは [`Planner::plan`] (続けて作るとき。変わっていないクリップの索引を使い回す) か、[`RenderPlan::new`]。
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone)]
 pub struct RenderPlan {
+    stamp: Stamp,
     generation: Generation,
     rate: SampleRate,
     bpm: Bpm,
     tracks: Vec<TrackPlan>,
+}
+
+/// 計画の印。作るたびに違う値になる (写し [`Clone`] は、中身が同じなので同じ印)。
+///
+/// 同じ印の計画は、中身が同じ。印が違っても中身が同じことはある (エンジンは、そのとき中身を比べる)。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct Stamp(u64);
+
+/// 次の印。数えるだけで、待たない (ロックではない)。計画を作るのは制御側。
+static NEXT_STAMP: AtomicU64 = AtomicU64::new(0);
+
+impl Stamp {
+    fn next() -> Self {
+        Self(NEXT_STAMP.fetch_add(1, Ordering::Relaxed))
+    }
+}
+
+/// 中身を比べる (印は比べない: 同じ入力から 2 度作った計画は、等しい)。
+impl PartialEq for RenderPlan {
+    fn eq(&self, other: &Self) -> bool {
+        let Self {
+            stamp: _,
+            generation,
+            rate,
+            bpm,
+            tracks,
+        } = self;
+        (generation, rate, bpm, tracks)
+            == (&other.generation, &other.rate, &other.bpm, &other.tracks)
+    }
 }
 
 impl RenderPlan {
@@ -701,6 +644,12 @@ impl RenderPlan {
         sample_rate: u32,
     ) -> Self {
         Planner::new(sample_rate).plan(generation, project, runtime)
+    }
+
+    /// この計画の印。前のブロックと同じ印なら、同じ計画。
+    #[must_use]
+    pub const fn stamp(&self) -> Stamp {
+        self.stamp
     }
 
     /// どの文書の計画か。
@@ -835,6 +784,7 @@ impl Planner {
             .collect();
         self.kept = kept;
         RenderPlan {
+            stamp: Stamp::next(),
             generation,
             rate: self.rate,
             bpm,

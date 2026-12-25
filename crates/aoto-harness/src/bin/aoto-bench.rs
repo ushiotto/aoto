@@ -18,6 +18,7 @@ struct Args {
     cpu: String,
     os: String,
     date: String,
+    load: Option<f64>,
 }
 
 impl Args {
@@ -34,6 +35,7 @@ impl Args {
                 "--cpu" => args.cpu = value()?,
                 "--os" => args.os = value()?,
                 "--date" => args.date = value()?,
+                "--load" => args.load = value()?.parse().ok(),
                 _ => {
                     return Err(format!(
                     "知らない引数です: {flag} (scripts/bench.sh で使えるのは --smoke と --update)"
@@ -160,6 +162,7 @@ fn run_all(args: &Args) -> Result<String, String> {
         commit: args.commit.clone(),
         cpu: args.cpu.clone(),
         os: args.os.clone(),
+        load_average: args.load,
         sample_rate: bench::SAMPLE_RATE,
         cases,
         builds,
