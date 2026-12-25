@@ -14,7 +14,7 @@ use std::time::Duration;
 
 use aoto_app::App;
 use aoto_core::Session;
-use aoto_ipc::{ExternalChange, Request, RequestClass, View};
+use aoto_ipc::{ExternalChange, Refusal, Request, RequestClass, View};
 use tauri::{Emitter, Manager};
 
 struct AppState {
@@ -90,10 +90,16 @@ fn handle(state: &AppState, request: &Request) -> Result<View, aoto_app::Error> 
     state.app().execute(request)
 }
 
+/// 画面への答え。通らなかった理由は、CLI への応答と同じ種類つきの断り (`{"kind":"stale","message":"…"}`) にする。
+/// 画面は、種類で反応を選ぶ (前提が違っていたら読み直す。文面は読まない)。
+fn answer(state: &AppState, request: &Request) -> Result<View, Refusal> {
+    handle(state, request).map_err(|error| aoto_app::refusal(&error))
+}
+
 /// 画面からの依頼。`request` は CLI が送るものと同じ形。
 #[tauri::command]
-fn execute(state: tauri::State<'_, AppState>, request: Request) -> Result<View, String> {
-    handle(&state, &request).map_err(|error| error.to_string())
+fn execute(state: tauri::State<'_, AppState>, request: Request) -> Result<View, Refusal> {
+    answer(&state, &request)
 }
 
 /// 返ってきた `Server` を持っているあいだ、待ち受けが続く。

@@ -3,21 +3,21 @@ import { PARAMETERS } from "../parameters";
 import { devicesOf, track } from "../test/fixtures";
 import { chainOf, clamp, descriptor, numberRange } from "./chain";
 
-test("the strip sees the first device of each kind, with its number in the chain", () => {
+test("the strip sees the first device of each kind", () => {
   const chain = chainOf(track({ gain_db: -3, instrument: "kick" }));
-  expect(chain.instrument).toMatchObject({ position: 1, instrument: "kick" });
-  expect(chain.drive?.position).toBe(2);
-  expect(chain.crush?.position).toBe(3);
-  expect(chain.filter?.position).toBe(4);
-  expect(chain.gain).toMatchObject({ position: 5, gain_db: -3, bypassed: false });
+  expect(chain.instrument).toMatchObject({ id: 1001, instrument: "kick" });
+  expect(chain.drive?.id).toBe(1002);
+  expect(chain.crush?.id).toBe(1003);
+  expect(chain.filter?.id).toBe(1004);
+  expect(chain.gain).toMatchObject({ id: 1005, gain_db: -3, bypassed: false });
 });
 
 test("a chain edited from the CLI: moved, doubled and removed devices", () => {
   const { instrument, filter, gain } = devicesOf();
   const second = { ...gain, id: 99 };
   const chain = chainOf(track({ devices: [instrument, gain, second, filter] }));
-  expect(chain.gain).toMatchObject({ position: 2, id: gain.id });
-  expect(chain.filter?.position).toBe(4);
+  expect(chain.gain).toEqual(gain);
+  expect(chain.filter).toEqual(filter);
   expect(chain.drive).toBeUndefined();
   expect(chain.crush).toBeUndefined();
 });

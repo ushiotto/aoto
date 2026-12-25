@@ -1,26 +1,70 @@
-import { useState, type PointerEvent } from "react";
-import { dragCommand, startDrag, updateDrag, type Drag, type DragKind } from "../logic/rollDrag";
-import type { ClipAt } from "../logic/session";
-import type { Clip, Command, Note } from "../types";
+import { useCallback, useEffect, useRef, useState, type PointerEvent } from "react";
+import {
+  dragCommand,
+  liveDrag,
+  startDrag,
+  updateDrag,
+  type ClipTarget,
+  type Drag,
+  type DragKind,
+} from "../logic/rollDrag";
+import type { Clip, NoteId } from "../types";
+import type { Action } from "../logic/action";
 
 type Pointer = PointerEvent<HTMLElement>;
 
 export interface NoteDrag {
   /** ドラッグ中のノート。していなければ null。 */
   drag: Drag | null;
-  /** ノート (またはその右端・強さの棒) の `onPointerDown` に渡す。 */
-  begin: (kind: DragKind, index: number, note: Note) => (e: Pointer) => void;
+  /** ノート (またはその右端・強さの棒) の `onPointerDown` に渡す。ノートは ID で指す。 */
+  begin: (kind: DragKind, note: NoteId) => (e: Pointer) => void;
   /** ドラッグを始められる要素すべてに広げて渡す。 */
   handlers: {
     onPointerMove: (e: Pointer) => void;
     onPointerUp: (e: Pointer) => void;
     onPointerCancel: () => void;
+    onLostPointerCapture: () => void;
   };
 }
 
-/** ピアノロールのノートのドラッグ。動かしている間は画面だけを変え、離したときに 1 コマンドだけ送る。 */
-export function useNoteDrag(clip: Clip, at: ClipAt, lowest: number, run: (command: Command) => void): NoteDrag {
-  const [drag, setDrag] = useState<Drag | null>(null);
+/** ポインターをつかんでいる要素。 */
+interface Capture {
+  element: Element;
+  pointerId: number;
+}
+
+/**
+ * ピアノロールのノートのドラッグ。動かしている間は画面だけを変え、離したときに 1 コマンドだけ送る。
+ *
+ * つかんでいるのはノートの ID。ドラッグの途中でそのノートがなくなったら・動かされたら (CLI が消した・移した、Undo された)、
+ * ドラッグはそこで終わる: 何も送らず、ポインターを放し、つかんでいた状態を捨てる。
+ *
+ * ドラッグを動かせるのも、確定できるのも、始めたポインターだけ。ポインターのキャプチャを失ったら (ブラウザが取り上げた、
+ * 別の要素がつかんだ)、ドラッグは、確定せずに終わる: 始めたポインターが離れたことを、もう知ることができない。
+ */
+export function useNoteDrag(clip: Clip, target: ClipTarget, lowest: number, run: (action: Action) => void): NoteDrag {
+  const [held, setHeld] = useState<Drag | null>(null);
+  const capture = useRef<Capture | null>(null);
+  const drag = liveDrag(held, clip.notes);
+  // つかんでいたノートがなくなった・動かされた。つかんでいた状態を捨てる (同じノートが Undo で戻ってきても、続きにしない)。
+  if (held !== null && drag === null) setHeld(null);
+
+  const release = useCallback(() => {
+    const captured = capture.current;
+    capture.current = null;
+    if (captured?.element.hasPointerCapture(captured.pointerId) === true) {
+      captured.element.releasePointerCapture(captured.pointerId);
+    }
+  }, []);
+
+  // ドラッグしていないあいだは、ポインターをつかんでいない: 離した・やめたときも、つかんでいたノートがなくなったときも放す。
+  const dragging = drag !== null;
+  useEffect(() => {
+    if (!dragging) release();
+  }, [dragging, release]);
+
+  // クリップごと閉じたとき (クリップが消えた、別の文書に替わった) も放す。
+  useEffect(() => release, [release]);
 
   const follow = (d: Drag, e: Pointer): Drag => {
     // ノートの右端 (ノートの中にある) からでも、外側の欄を基準にする。
@@ -34,32 +78,41 @@ export function useNoteDrag(clip: Clip, at: ClipAt, lowest: number, run: (comman
     );
   };
 
-  const begin = (kind: DragKind, index: number, note: Note) => (e: Pointer) => {
-    if (e.button !== 0) return;
+  const begin = (kind: DragKind, id: NoteId) => (e: Pointer) => {
+    const note = clip.notes.find((candidate) => candidate.id === id);
+    if (e.button !== 0 || !note) return;
     e.stopPropagation();
     e.currentTarget.setPointerCapture(e.pointerId);
-    const start = startDrag(kind, index, note, { x: e.clientX, y: e.clientY });
+    capture.current = { element: e.currentTarget, pointerId: e.pointerId };
+    const start = startDrag(kind, note, { x: e.clientX, y: e.clientY });
     // 強さの欄は押した瞬間にその高さへ動く。
-    setDrag(kind === "velocity" ? follow(start, e) : start);
+    setHeld(kind === "velocity" ? follow(start, e) : start);
   };
+
+  /** ドラッグを始めたポインターのイベントか。 */
+  const ours = (e: Pointer) => capture.current?.pointerId === e.pointerId;
 
   // 右端のイベントは外側のノートにも伝わるので、二重に処理しないよう止める。
   const onPointerMove = (e: Pointer) => {
     e.stopPropagation();
-    if (drag) setDrag(follow(drag, e));
+    if (drag && ours(e)) setHeld(follow(drag, e));
   };
 
   const onPointerUp = (e: Pointer) => {
     e.stopPropagation();
-    if (!drag) return;
-    setDrag(null);
-    const command = dragCommand(drag, at);
+    if (!drag || !ours(e)) return;
+    setHeld(null);
+    const command = dragCommand(drag, target);
     if (command) run(command);
   };
 
-  const onPointerCancel = () => {
-    setDrag(null);
+  const cancel = () => {
+    setHeld(null);
   };
 
-  return { drag, begin, handlers: { onPointerMove, onPointerUp, onPointerCancel } };
+  return {
+    drag,
+    begin,
+    handlers: { onPointerMove, onPointerUp, onPointerCancel: cancel, onLostPointerCapture: cancel },
+  };
 }

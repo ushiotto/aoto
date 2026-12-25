@@ -1,21 +1,37 @@
 import { useEffect, useEffectEvent } from "react";
-import { getView, onExternalChange } from "../api";
-import type { ExternalChange, View } from "../types";
+import { onExternalChange } from "../api";
+import type { ExternalChange } from "../types";
 
 interface Handlers {
-  onLoaded: (view: View) => void;
-  onLoadFailed: (error: unknown) => void;
+  /** いまの状態を読む。 */
+  load: () => void;
   /** CLI など、画面の外から来た変更。 */
   onExternal: (change: ExternalChange) => void;
 }
 
-/** 起動時に今の状態を読み、そのあとは画面の外から来た変更を受け取り続ける。 */
+/**
+ * 画面の外から来た変更を受け取りはじめ、それから今の状態を読む。
+ *
+ * 順番が大事: 先に読むと、読んでから購読が成り立つまでのあいだに起きた変更は、どこからも届かない
+ * (画面は、次の変更が来るまで古いまま)。購読してから読めば、そのあいだの変更は通知で届き、読んだ表示と
+ * どちらが新しいかは、通し番号で決まる (src/logic/viewOrder.ts)。
+ */
 export function useViewSync(handlers: Handlers): void {
-  const onLoaded = useEffectEvent(handlers.onLoaded);
-  const onLoadFailed = useEffectEvent(handlers.onLoadFailed);
+  const load = useEffectEvent(handlers.load);
   const onExternal = useEffectEvent(handlers.onExternal);
   useEffect(() => {
-    getView().then(onLoaded, onLoadFailed);
-    return onExternalChange(onExternal);
+    let unmounted = false;
+    let stop = () => {};
+    const start = async () => {
+      // 購読できなくても、いまの状態は読む (画面の外からの変更が届かないだけで、画面は使える)。
+      stop = await onExternalChange(onExternal).catch(() => stop);
+      if (unmounted) stop();
+      else load();
+    };
+    void start();
+    return () => {
+      unmounted = true;
+      stop();
+    };
   }, []);
 }

@@ -252,8 +252,9 @@ impl Client {
     }
 
     fn line(&mut self, bytes: &[u8]) {
-        self.write(bytes).expect("write");
-        self.write(b"\n").expect("write");
+        // 1 行と改行を、1 度の書き込みで送る。分けて書くと、長すぎる 1 行を読んだサーバーが、改行を待たずに断って
+        // 閉じることがあり、そのあとの改行の書き込みが BrokenPipe で落ちる (どちらが先かは、時間しだい)。
+        self.write(&[bytes, b"\n"].concat()).expect("write");
     }
 
     /// 応答を 1 行読む。サーバーが接続を閉じていたら `None`。時間内に何も来なければ落ちる。

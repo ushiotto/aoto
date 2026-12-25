@@ -1,8 +1,12 @@
 // トラック・シーン・テンポを画面から動かすときの Command と、値の表示。DOM に依存しない。
-import type { Command, Distortion, Filter, Instrument, ParamId, ParamValue, Project } from "../types";
+import type { DeviceKind, Distortion, Filter, Instrument, ParamId, ParamValue, Project, Scene, Track } from "../types";
 import { CHOICES } from "../parameters";
+import type { Intent, ScreenCommand } from "./action";
 import type { Placed } from "./chain";
 import { formatHz, stepBits, stepCutoff, stepRate, stepResonance } from "./sound";
+
+/** トラックを ID で指す (`id:7`)。並びが変わっても、同じトラックを指し続ける。 */
+const byId = (track: Track) => ({ id: track.id });
 
 /** − / ＋ ボタンの向き。 */
 export type Direction = -1 | 1;
@@ -17,61 +21,75 @@ const GAIN_STEP_DB = 3;
 /** Drive の 1 刻み (dB)。 */
 const DRIVE_STEP_DB = 6;
 
-export const stepTempo = (project: Project, direction: Direction): Command => ({
-  type: "tempo_set",
-  bpm: project.tempo + direction,
-});
+// − / ＋ と「足す」は、いまの値から決まる操作 (Intent): 送る直前の中身から作るので、答えを待たずに続けて押しても積み重なる。
 
-export const addTrack = (project: Project): Command => ({
-  type: "track_add",
-  name: `Track ${project.tracks.length + 1}`,
-});
+export const stepTempo =
+  (direction: Direction): Intent =>
+  (project) => ({ type: "tempo_set", bpm: project.tempo + direction });
 
-export const addScene = (project: Project): Command => ({
-  type: "scene_add",
-  name: `Scene ${project.scenes.length + 1}`,
-});
+export const addTrack: Intent = (project) => ({ type: "track_add", name: `Track ${project.tracks.length + 1}` });
 
-export const launchScene = (scene: number): Command => ({ type: "scene_launch", scene });
+export const addScene: Intent = (project) => ({ type: "scene_add", name: `Scene ${project.scenes.length + 1}` });
 
-export const UNDO: Command = { type: "undo" };
-export const REDO: Command = { type: "redo" };
+export const launchScene = (scene: Scene): ScreenCommand => ({ type: "scene_launch", scene: { id: scene.id } });
 
-/** デバイスのパラメータ 1 つを書き換える。デバイスは、チェーンの中の番号で指す (画面の下に出る CLI の行も同じ番号)。 */
-const setParam = (track: number, device: number, param: ParamId, value: ParamValue): Command => ({
+export const UNDO: ScreenCommand = { type: "undo" };
+export const REDO: ScreenCommand = { type: "redo" };
+
+/**
+ * デバイスのパラメータ 1 つを書き換える。トラックもデバイスも ID で指す (`id:7`): CLI がチェーンを並べ替えても、
+ * 同じデバイスを指し続ける。
+ */
+const setParam = (track: Track, device: Placed<DeviceKind>, param: ParamId, value: ParamValue): ScreenCommand => ({
   type: "device_set_param",
-  track,
-  device,
+  track: byId(track),
+  device: { id: device.id },
   param,
   value,
 });
 
-export const setInstrument = (track: number, device: Placed<"instrument">, instrument: Instrument): Command =>
-  setParam(track, device.position, "instrument", instrument);
+/** `project` の中の、いまのそのデバイス (同じ ID で、同じ種類のもの)。もう無ければ undefined。 */
+function current<K extends DeviceKind>(project: Project, track: Track, device: Placed<K>): Placed<K> | undefined {
+  const devices = project.tracks.find((candidate) => candidate.id === track.id)?.devices ?? [];
+  return devices.find(
+    (candidate): candidate is Placed<K> => candidate.id === device.id && candidate.kind === device.kind,
+  );
+}
 
-export const setDistortion = (track: number, device: Placed<"drive">, distortion: Distortion): Command =>
-  setParam(track, device.position, "distortion", distortion);
+/** デバイスの数のパラメータを、いまの値から 1 刻み動かす。デバイスがもう無ければ、何も送らない。 */
+const step =
+  <K extends DeviceKind>(track: Track, device: Placed<K>, param: ParamId, next: (now: Placed<K>) => number): Intent =>
+  (project) => {
+    const now = current(project, track, device);
+    return now === undefined ? null : setParam(track, now, param, next(now));
+  };
 
-export const setFilter = (track: number, device: Placed<"filter">, filter: Filter): Command =>
-  setParam(track, device.position, "filter", filter);
+export const setInstrument = (track: Track, device: Placed<"instrument">, instrument: Instrument): ScreenCommand =>
+  setParam(track, device, "instrument", instrument);
 
-export const stepGain = (track: number, device: Placed<"gain">, direction: Direction): Command =>
-  setParam(track, device.position, "gain_db", device.gain_db + direction * GAIN_STEP_DB);
+export const setDistortion = (track: Track, device: Placed<"drive">, distortion: Distortion): ScreenCommand =>
+  setParam(track, device, "distortion", distortion);
 
-export const stepDrive = (track: number, device: Placed<"drive">, direction: Direction): Command =>
-  setParam(track, device.position, "drive_db", device.drive_db + direction * DRIVE_STEP_DB);
+export const setFilter = (track: Track, device: Placed<"filter">, filter: Filter): ScreenCommand =>
+  setParam(track, device, "filter", filter);
 
-export const stepCrushBits = (track: number, device: Placed<"crush">, direction: Direction): Command =>
-  setParam(track, device.position, "crush_bits", stepBits(device.crush_bits, direction));
+export const stepGain = (track: Track, device: Placed<"gain">, direction: Direction): Intent =>
+  step(track, device, "gain_db", (now) => now.gain_db + direction * GAIN_STEP_DB);
 
-export const stepCrushRate = (track: number, device: Placed<"crush">, direction: Direction): Command =>
-  setParam(track, device.position, "crush_rate_hz", stepRate(device.crush_rate_hz, direction));
+export const stepDrive = (track: Track, device: Placed<"drive">, direction: Direction): Intent =>
+  step(track, device, "drive_db", (now) => now.drive_db + direction * DRIVE_STEP_DB);
 
-export const stepTrackCutoff = (track: number, device: Placed<"filter">, direction: Direction): Command =>
-  setParam(track, device.position, "cutoff_hz", stepCutoff(device.cutoff_hz, direction));
+export const stepCrushBits = (track: Track, device: Placed<"crush">, direction: Direction): Intent =>
+  step(track, device, "crush_bits", (now) => stepBits(now.crush_bits, direction));
 
-export const stepTrackResonance = (track: number, device: Placed<"filter">, direction: Direction): Command =>
-  setParam(track, device.position, "resonance", stepResonance(device.resonance, direction));
+export const stepCrushRate = (track: Track, device: Placed<"crush">, direction: Direction): Intent =>
+  step(track, device, "crush_rate_hz", (now) => stepRate(now.crush_rate_hz, direction));
+
+export const stepTrackCutoff = (track: Track, device: Placed<"filter">, direction: Direction): Intent =>
+  step(track, device, "cutoff_hz", (now) => stepCutoff(now.cutoff_hz, direction));
+
+export const stepTrackResonance = (track: Track, device: Placed<"filter">, direction: Direction): Intent =>
+  step(track, device, "resonance", (now) => stepResonance(now.resonance, direction));
 
 /** テンポの表示 ("120.00")。 */
 export const formatTempo = (bpm: number): string => bpm.toFixed(2);

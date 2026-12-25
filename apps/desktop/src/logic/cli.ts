@@ -1,4 +1,4 @@
-import type { Command, Request } from "../types";
+import type { Command, Expected, Request } from "../types";
 
 type Fields<T extends Command["type"]> = Exclude<keyof Extract<Command, { type: T }>, "type">;
 
@@ -37,8 +37,13 @@ const POSITIONALS: { readonly [T in Command["type"]]: readonly Fields<T>[] } = {
 const quote = (word: string) => (/^[\w.+\-/:]+$/u.test(word) ? word : `'${word.replaceAll("'", "'\\''")}'`);
 
 /**
- * 起動中のアプリに対して実行する CLI の行。`-` で始まる引数がオプションと読まれないよう、その前に `--` を置く。
- * `options` (`--expected-revision 12` など) はサブコマンドの前に、`flags` (`--overwrite` など) はすぐ後ろに置く。
+ * 起動中のアプリに対して実行する CLI の行。サブコマンドとその引数を先に書き、`options` (`--expected-revision 12` など) は
+ * そのあとに置く: 行は長いので、狭い画面で切れても「何をしたか」が残る (前提は、どの操作にも付く同じ形のもの)。
+ * `flags` (`--overwrite` など、その操作だけのもの) は、サブコマンドのすぐ後ろに置く。
+ *
+ * `-` で始まる引数 (負の数、`-` で始まる名前) は、オプションと読まれないよう、`--` のうしろに置く。`--` のうしろには
+ * オプションを書けないので、そのときは「`-` で始まらない引数、オプション、`--`、残りの引数」の順になる
+ * (`aoto --live device-set-param id:7 id:12 gain_db --expected-revision 12 -- -3`)。
  */
 function liveLine(
   subcommand: string,
@@ -46,9 +51,10 @@ function liveLine(
   options: readonly string[] = [],
   flags: readonly string[] = [],
 ): string {
-  const separator = words.some((word) => word.startsWith("-")) ? ["--"] : [];
-  const line = ["aoto", "--live", ...options, subcommand, ...flags, ...separator, ...words.map((word) => quote(word))];
-  return line.join(" ");
+  const dashed = words.findIndex((word) => word.startsWith("-"));
+  const plain = dashed === -1 ? words : words.slice(0, dashed);
+  const rest = dashed === -1 ? [] : ["--", ...words.slice(dashed).map((word) => quote(word))];
+  return ["aoto", "--live", subcommand, ...flags, ...plain.map((word) => quote(word)), ...options, ...rest].join(" ");
 }
 
 /** 引数 1 つを CLI の書き方にする。対象を ID で指す `{ id }` / `{ clip }` は `id:17` / `clip:17`、ほかはそのまま。 */
@@ -60,10 +66,15 @@ function argument(value: unknown): string {
   return String(value);
 }
 
-/** サブコマンドの前に置くオプション (`--expected-revision 12 --gesture tempo:12`)。 */
-function optionWords(expectedRevision?: number, gesture?: string): string[] {
+/**
+ * 行に添えるオプション (`--expected-document 9f3c2a1b00e4d571.2 --expected-revision 12 --gesture tempo:12`)。
+ * 前提が付いた行は、あとで実行しても、見ていた文書の見ていた状態にしか当たらない (違っていれば CLI が断る)。
+ */
+function optionWords(expected: Expected, gesture?: string): string[] {
+  const { expected_document: document, expected_revision: revision } = expected;
   return [
-    ...(expectedRevision === undefined ? [] : ["--expected-revision", String(expectedRevision)]),
+    ...(document === undefined ? [] : ["--expected-document", quote(document)]),
+    ...(revision === undefined ? [] : ["--expected-revision", String(revision)]),
     ...(gesture === undefined ? [] : ["--gesture", quote(gesture)]),
   ];
 }
@@ -72,13 +83,13 @@ function optionWords(expectedRevision?: number, gesture?: string): string[] {
  * GUI の操作を、起動中のアプリに対してそのまま再現する CLI の行を返す (画面下部に表示する)。
  * `gesture` は、つまみを続けて動かしたときの合言葉 (src/logic/gesture.ts)。
  */
-export function toCli(command: Command, expectedRevision?: number, gesture?: string): string {
+export function toCli(command: Command, expected: Expected = {}, gesture?: string): string {
   const fields: Record<string, unknown> = command;
   const order: readonly string[] = POSITIONALS[command.type];
   return liveLine(
     command.type.replaceAll("_", "-"),
     order.map((field) => argument(fields[field])),
-    optionWords(expectedRevision, gesture),
+    optionWords(expected, gesture),
   );
 }
 
@@ -86,30 +97,27 @@ export function toCli(command: Command, expectedRevision?: number, gesture?: str
 export function requestToCli(request: Request): string {
   switch (request.op) {
     case "dispatch":
-      return toCli(request.command, request.expected_revision, request.gesture);
+      return toCli(request.command, request, request.gesture);
     case "batch":
       // まとめて実行するコマンドは、依頼と同じ形の JSON で渡す (`aoto batch '[{"type":"tempo_set","bpm":120}]'`)。
-      return liveLine(
-        request.op,
-        [JSON.stringify(request.commands)],
-        optionWords(request.expected_revision, request.gesture),
-      );
+      return liveLine(request.op, [JSON.stringify(request.commands)], optionWords(request, request.gesture));
     case "show":
-    case "new":
       return liveLine(request.op, []);
+    case "new":
+      return liveLine(request.op, [], optionWords(request));
     case "open":
-      return liveLine(request.op, [request.path]);
+      return liveLine(request.op, [request.path], optionWords(request));
     case "save":
       return liveLine(
         request.op,
         request.path === null ? [] : [request.path],
-        [],
+        optionWords(request),
         request.overwrite === true ? ["--overwrite"] : [],
       );
     case "recover":
-      return liveLine(request.op, [request.journal], [], request.force === true ? ["--force"] : []);
+      return liveLine(request.op, [request.journal], optionWords(request), request.force === true ? ["--force"] : []);
     case "recovery_discard":
-      return liveLine("recovery-discard", [request.journal]);
+      return liveLine("recovery-discard", [request.journal], optionWords(request));
     default:
       return request satisfies never;
   }

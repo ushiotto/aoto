@@ -1,19 +1,19 @@
-import { clearClip, clearNotes, scaleClipLength } from "../logic/rollDrag";
+import { clearClip, clearNotes, scaleClipLength, type ClipTarget } from "../logic/rollDrag";
 import { hiddenCount } from "../logic/rollMath";
-import type { ClipAt } from "../logic/session";
-import type { Clip, Command, Track } from "../types";
+import type { Clip, Track } from "../types";
+import type { Action } from "../logic/action";
 
 interface Props {
   track: Track;
   clip: Clip;
-  at: ClipAt;
+  target: ClipTarget;
   lowest: number;
   onShiftOctave: (octaves: number) => void;
-  run: (command: Command) => void;
+  run: (action: Action) => void;
 }
 
 /** ピアノロールの上の帯: 開いているクリップと、表示範囲・長さ・消去のボタン。 */
-export function RollToolbar({ track, clip, at, lowest, onShiftOctave, run }: Props) {
+export function RollToolbar({ track, clip, target, lowest, onShiftOctave, run }: Props) {
   const hidden = hiddenCount(clip.notes, lowest);
   const info = `${clip.length_beats} 拍 · ${clip.notes.length} ノート${hidden > 0 ? ` (${hidden} 個は表示範囲外)` : ""}`;
   return (
@@ -43,28 +43,28 @@ export function RollToolbar({ track, clip, at, lowest, onShiftOctave, run }: Pro
       </button>
       <button
         onClick={() => {
-          run(scaleClipLength(at, clip, 0.5));
+          run(scaleClipLength(target, 0.5));
         }}
       >
         長さ ÷2
       </button>
       <button
         onClick={() => {
-          run(scaleClipLength(at, clip, 2));
+          run(scaleClipLength(target, 2));
         }}
       >
         長さ ×2
       </button>
       <button
         onClick={() => {
-          run(clearNotes(at));
+          run(clearNotes(target));
         }}
       >
         全消去
       </button>
       <button
         onClick={() => {
-          run(clearClip(at));
+          run(clearClip(target));
         }}
       >
         クリップ削除

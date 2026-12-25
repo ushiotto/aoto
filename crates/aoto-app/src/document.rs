@@ -209,9 +209,13 @@ impl Document {
     /// ときの指紋。別の場所なら「そこにファイルはない」。違っていたら、何も書かずに断られる。
     /// `overwrite` なら、確かめずに置き換える。
     ///
+    /// 続いているジェスチャーは、ここで終わる (ファイルにも残らない): 保存した状態は、いつも履歴の段の境目にあり、
+    /// 保存のあとの編集が、同じ合言葉でも、保存の前の段にまとまらない (Undo で、保存した状態に戻れる)。
+    ///
     /// # Errors
     ///
-    /// 保存先がまだ決まっていないとき、[`aoto_file::save`] が失敗したとき。その場合は何も変わらない。
+    /// 保存先がまだ決まっていないとき、[`aoto_file::save`] が失敗したとき。その場合は何も変わらない
+    /// (ジェスチャーも続いたまま)。
     pub(crate) fn save(&mut self, path: Option<&Path>, overwrite: bool) -> Result<(), FileError> {
         let own = self.path.as_deref();
         let path = path.or(own).ok_or(FileError::NoFileYet)?.to_owned();
@@ -220,7 +224,9 @@ impl Document {
             Some(base) => Belief::Holds(base),
             None => Belief::Absent,
         };
-        let written = aoto_file::save(&path, &self.session, belief)?;
+        let written = self
+            .session
+            .end_gesture_with(|session| aoto_file::save(&path, session, belief))?;
         self.path = Some(path);
         self.base = Some(written);
         self.saved = Some(self.session.position());

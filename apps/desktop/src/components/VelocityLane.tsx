@@ -19,10 +19,10 @@ export function VelocityLane({ clip, shown, noteDrag }: Props) {
         <span>Vel</span>
       </div>
       <div className="roll-velocity" style={{ height: VELOCITY_HEIGHT }}>
-        {shown.map((note, i) => (
+        {shown.map((note) => (
           <div
-            key={i}
-            className={`velocity${drag?.index === i ? " dragging" : ""}`}
+            key={note.id}
+            className={`velocity${drag?.note === note.id ? " dragging" : ""}`}
             // oxlint-disable-next-line jsx-a11y/prefer-tag-over-role -- <input type="range"> は横向きで、ノートの位置に立つ縦の棒にならない
             role="slider"
             aria-label={`${noteName(note.pitch)} ${note.start} 拍目のノートの強さ`}
@@ -31,7 +31,7 @@ export function VelocityLane({ clip, shown, noteDrag }: Props) {
             aria-valuenow={note.velocity}
             title={`${noteName(note.pitch)} · 強さ ${note.velocity}`}
             style={{ left: noteLeft(note, clip.length_beats) }}
-            onPointerDown={begin("velocity", i, clip.notes[i] ?? note)}
+            onPointerDown={begin("velocity", note.id)}
             {...handlers}
           >
             <div style={{ height: velocityBarHeight(note.velocity) }} />

@@ -19,7 +19,10 @@ use aoto_core::{Command, CommandClass, CommandError, ParamId, Project, Runtime, 
 use aoto_file::recovery::{Entry, Journal, Origin};
 use aoto_file::{Disk, FileError, Identity};
 use aoto_ipc::strategies::{aim, any_request, ANOTHER_DOCUMENT, JOURNALS};
-use aoto_ipc::{DocumentId, Expected, Failure, Recoverable, Request, RequestClass, Response};
+use aoto_ipc::{
+    DocumentId, Expected, Failure, FailureKind, Recoverable, Refusal, Request, RequestClass,
+    Response,
+};
 use proptest::prelude::*;
 
 /// ディスクにあるファイルと、その中身。
@@ -937,6 +940,56 @@ fn a_failing_batch_leaves_the_open_gesture_and_the_sound_alone() {
     assert_eq!(app.document().session().project(), &Project::demo());
 }
 
+// レビュー (#86): 保存はジェスチャーを切らなかったので、保存の直後に同じ合言葉で続けた編集が、保存の前の段にまとまり、
+// 保存した状態が Undo で通れなくなっていた (121、保存、122: Undo 1 回で動かす前に戻り、121 には止まらない)。
+// 保存が通ったら、アプリがジェスチャーを切る (画面の保存でも、CLI の `aoto --live save` でも同じ)。
+#[test]
+fn a_successful_save_ends_the_gesture_so_the_saved_state_stays_reachable_by_undo() {
+    let scratch = Workspace::new("save-ends-gesture");
+    let path = scratch.file("song.aoto");
+    let (mut app, _published) = app();
+    let tempo = |bpm: f64| Request::Dispatch {
+        command: Command::TempoSet { bpm },
+        expected: Expected::NOTHING,
+        gesture: Some("tempo:0".to_owned()),
+    };
+    let bpm = |app: &App| app.document().session().project().tempo;
+    app.execute(&tempo(121.0)).expect("121");
+
+    // 通らなかった保存は、何も変えない: ジェスチャーは続いている (次の同じ合言葉の編集は、同じ段にまとまる)。
+    let before = app.document().clone();
+    app.execute(&save_to(&scratch.folder()))
+        .expect_err("a folder is not a file");
+    assert_eq!(app.document(), &before);
+    app.execute(&tempo(121.5)).expect("121.5");
+    assert_eq!(
+        app.document().session().undo_depth(),
+        before.session().undo_depth()
+    );
+
+    app.execute(&save_to(&path)).expect("save");
+    assert!(!app.view().dirty);
+    // ファイルにも、続いているジェスチャーは残らない (開き直しても、保存した状態の上にまとまらない)。
+    let on_disk = std::fs::read_to_string(&path).expect("read");
+    assert!(
+        !on_disk.contains(r#""gesture""#),
+        "保存したファイルに、続いているジェスチャーが残っています"
+    );
+    assert_eq!(on_disk, saved_form(app.document().session()));
+    let saved_depth = app.document().session().undo_depth();
+
+    // 保存のあと、同じ合言葉で続ける。新しい段になる。
+    app.execute(&tempo(122.0)).expect("122");
+    assert_eq!(app.document().session().undo_depth(), saved_depth + 1);
+    assert!(app.view().dirty);
+    // Undo 1 回で、保存した状態 (121.5) に戻る。
+    app.execute(&dispatch(Command::Undo)).expect("undo");
+    assert!((bpm(&app) - 121.5).abs() < f64::EPSILON, "{}", bpm(&app));
+    assert!(!app.view().dirty);
+    app.execute(&dispatch(Command::Undo)).expect("undo");
+    assert_eq!(app.document().session().project(), &Project::demo());
+}
+
 // レビュー (#82): バッチの途中で、鳴っているクリップが消える。そのあとのコマンドが通らなければ、再生の状態も元のまま
 // (止まらない)。再生の状態を合わせ直すのは、確定したときの 1 度だけ。
 #[test]
@@ -1172,6 +1225,16 @@ proptest! {
                 prop_assert_eq!(
                     matches!(error, Error::JournalMismatch { .. }), mismatch, "{:?}", request
                 );
+                // 画面への断りは、CLI への応答と同じ種類・同じ文。
+                let refusal = aoto_app::refusal(error);
+                let kind = if stale {
+                    FailureKind::Stale
+                } else if refused {
+                    FailureKind::Conflict
+                } else {
+                    FailureKind::Rejected
+                };
+                prop_assert_eq!(refusal, Refusal { kind, message: error.to_string() });
             } else {
                 prop_assert!(!conflict && !mismatch, "競合なのに通りました: {:?}", request);
             }
@@ -1304,8 +1367,14 @@ proptest! {
                 }
                 Request::Save { path, .. } => {
                     let target = path.as_deref().or(before.path()).expect("saved somewhere");
-                    // 保存しても、同じ文書のまま鳴り続ける。
-                    prop_assert_eq!(session, was);
+                    // 保存しても、同じ文書のまま鳴り続ける。変わるのは、続いていたジェスチャーが終わることだけ。
+                    let mut sealed = was.clone();
+                    sealed.end_gesture_with(|_| Ok::<(), ()>(())).expect("nothing fails");
+                    prop_assert_eq!(session, &sealed);
+                    prop_assert_eq!(
+                        (session.project(), session.revision(), session.position()),
+                        (was.project(), was.revision(), was.position())
+                    );
                     prop_assert_eq!(document.generation(), before.generation());
                     prop_assert_eq!(
                         (document.path(), document.dirty()), (Some(target), false)

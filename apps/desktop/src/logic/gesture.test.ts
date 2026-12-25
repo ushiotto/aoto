@@ -1,40 +1,42 @@
 import { expect, test } from "vitest";
 import { commandVariants } from "../test/sources";
-import type { Command, ParamId, ParamValue } from "../types";
-import { GESTURE_WINDOW_MS, gestureTarget, nextGesture, STEPPED } from "./gesture";
+import type { ParamId, ParamValue } from "../types";
+import type { ScreenCommand } from "./action";
+import { endGesture, GESTURE_WINDOW_MS, gestureTarget, nextGesture, STEPPED } from "./gesture";
 
-const tempo = (bpm: number): Command => ({ type: "tempo_set", bpm });
-const param = (track: number, device: number, name: ParamId, value: ParamValue): Command => ({
+const DOC = "00000000000000a1.0";
+const tempo = (bpm: number): ScreenCommand => ({ type: "tempo_set", bpm });
+/** 画面が送る形: トラックもデバイスも ID で指す。 */
+const param = (track: number, device: number, name: ParamId, value: ParamValue): ScreenCommand => ({
   type: "device_set_param",
-  track,
-  device,
+  track: { id: track },
+  device: { id: device },
   param: name,
   value,
 });
-const gain = (track: number, db: number): Command => param(track, 5, "gain_db", db);
+const gain = (track: number, db: number): ScreenCommand => param(track, track * 100 + 5, "gain_db", db);
+const at = (revision: number, document = DOC) => ({ document, revision });
 
 test("stepped values have a target, everything else has none", () => {
   expect(gestureTarget(tempo(120))).toBe("tempo");
-  // 数のパラメータは、トラック・デバイス・パラメータごとに別の対象。
-  expect(gestureTarget(gain(2, -3))).toBe("param:2:5:gain_db");
-  expect(gestureTarget(param(2, 2, "drive_db", 6))).toBe("param:2:2:drive_db");
-  expect(gestureTarget(param(1, 3, "crush_bits", 8))).toBe("param:1:3:crush_bits");
-  expect(gestureTarget(param(1, 3, "crush_rate_hz", 8000))).toBe("param:1:3:crush_rate_hz");
-  expect(gestureTarget(param(1, 4, "cutoff_hz", 800))).toBe("param:1:4:cutoff_hz");
-  expect(gestureTarget(param(1, 4, "resonance", 0.5))).toBe("param:1:4:resonance");
+  // 数のパラメータは、デバイス・パラメータごとに別の対象。デバイスの ID は文書の中で 1 つなので、トラックは書かない。
+  expect(gestureTarget(gain(2, -3))).toBe("param:205:gain_db");
+  expect(gestureTarget(param(2, 202, "drive_db", 6))).toBe("param:202:drive_db");
+  expect(gestureTarget(param(1, 103, "crush_bits", 8))).toBe("param:103:crush_bits");
+  expect(gestureTarget(param(1, 103, "crush_rate_hz", 8000))).toBe("param:103:crush_rate_hz");
+  expect(gestureTarget(param(1, 104, "cutoff_hz", 800))).toBe("param:104:cutoff_hz");
+  expect(gestureTarget(param(1, 104, "resonance", 0.5))).toBe("param:104:resonance");
   // 同じパラメータでも、別のデバイスなら別の対象 (アプリも、デバイスが違えばまとめない)。
-  expect(gestureTarget(param(1, 6, "cutoff_hz", 800))).toBe("param:1:6:cutoff_hz");
+  expect(gestureTarget(param(1, 106, "cutoff_hz", 800))).toBe("param:106:cutoff_hz");
   expect(gestureTarget({ type: "track_add", name: "Bass" })).toBeNull();
   // 種類を選ぶパラメータは、1 回が 1 段。
   expect(gestureTarget(param(1, 4, "filter", "lowpass"))).toBeNull();
   expect(gestureTarget(param(1, 1, "instrument", "kick"))).toBeNull();
-  expect(gestureTarget({ type: "device_set_bypass", track: 1, device: 4, bypassed: true })).toBeNull();
-  // 番号ではなく ID で指した依頼 (CLI から来る) には、画面は合言葉を付けない。
   expect(
-    gestureTarget({ type: "device_set_param", track: { id: 7 }, device: 5, param: "gain_db", value: 1 }),
+    gestureTarget({ type: "device_set_bypass", track: { id: 1 }, device: { id: 104 }, bypassed: true }),
   ).toBeNull();
   expect(gestureTarget({ type: "undo" })).toBeNull();
-  expect(gestureTarget({ type: "clip_launch", track: 1, scene: 1 })).toBeNull();
+  expect(gestureTarget({ type: "clip_launch", track: { id: 1 }, scene: { clip: 50 } })).toBeNull();
 });
 
 test("only edits of a value are gestures: the app refuses a key on anything else", () => {
@@ -48,38 +50,73 @@ test("only edits of a value are gestures: the app refuses a key on anything else
 });
 
 test("steps on the same control in quick succession share one key", () => {
-  const first = nextGesture(null, tempo(121), 12, 1000);
-  expect(first).toEqual({ key: "tempo:12", target: "tempo", at: 1000 });
-  const second = nextGesture(first, tempo(122), 13, 1000 + GESTURE_WINDOW_MS);
-  expect(second).toEqual({ key: "tempo:12", target: "tempo", at: 1000 + GESTURE_WINDOW_MS });
+  const first = nextGesture(null, tempo(121), at(12), 1000);
+  const started = { key: "tempo:12", target: "tempo", document: DOC, open: true, revision: 12, round: 0 };
+  expect(first).toEqual({ ...started, at: 1000 });
+  const second = nextGesture(first, tempo(122), at(13), 1000 + GESTURE_WINDOW_MS);
+  expect(second).toEqual({ ...started, at: 1000 + GESTURE_WINDOW_MS });
   // 間が空いたら、新しいジェスチャー。revision が進んでいるので、合言葉も変わる。
-  const later = nextGesture(second, tempo(123), 14, 1000 + 2 * GESTURE_WINDOW_MS + 1);
+  const later = nextGesture(second, tempo(123), at(14), 1000 + 2 * GESTURE_WINDOW_MS + 1);
   expect(later?.key).toBe("tempo:14");
 });
 
 test("another control, or any other command, ends the gesture", () => {
-  const first = nextGesture(null, gain(1, 3), 5, 0);
-  expect(nextGesture(first, gain(2, 3), 6, 10)?.key).toBe("param:2:5:gain_db:6");
-  expect(nextGesture(first, param(1, 2, "drive_db", 3), 6, 10)?.key).toBe("param:1:2:drive_db:6");
-  expect(nextGesture(first, tempo(100), 6, 10)?.key).toBe("tempo:6");
-  expect(nextGesture(first, { type: "undo" }, 6, 10)).toBeNull();
+  const first = nextGesture(null, gain(1, 3), at(5), 0);
+  expect(nextGesture(first, gain(2, 3), at(6), 10)?.key).toBe("param:205:gain_db:6");
+  expect(nextGesture(first, param(1, 102, "drive_db", 3), at(6), 10)?.key).toBe("param:102:drive_db:6");
+  expect(nextGesture(first, tempo(100), at(6), 10)?.key).toBe("tempo:6");
+  expect(nextGesture(first, { type: "undo" }, at(6), 10)).toBeNull();
   // Undo のあとは、同じつまみでも新しいジェスチャー。
-  expect(nextGesture(null, gain(1, 6), 7, 20)?.key).toBe("param:1:5:gain_db:7");
+  expect(nextGesture(null, gain(1, 6), at(7), 20)?.key).toBe("param:105:gain_db:7");
 });
 
 test("a key fits what the app accepts", () => {
-  const key = nextGesture(null, param(64, 16, "crush_rate_hz", 1), 9_007_199_254_740_991, 0)?.key;
-  expect(key).toBe("param:64:16:crush_rate_hz:9007199254740991");
+  // いちばん長い名前のパラメータ、いちばん大きい ID と revision でも、アプリが受け取る長さ (64 文字) に収まる。
+  const widest = param(1, Number.MAX_SAFE_INTEGER, "crush_rate_hz", 1);
+  const key = nextGesture(null, widest, at(Number.MAX_SAFE_INTEGER), 0)?.key;
+  expect(key).toBe("param:9007199254740991:crush_rate_hz:9007199254740991");
   expect(key?.length).toBeLessThanOrEqual(64);
 });
 
 test("a gesture that starts over after a save gets another key, although saving does not advance the revision", () => {
   // テンポ ＋ (revision 12 → 13)、保存 (13 のまま)、すぐにテンポ ＋。
-  const before = nextGesture(null, tempo(121), 12, 1000);
-  const continued = nextGesture(before, tempo(122), 13, 1100);
+  const before = nextGesture(null, tempo(121), at(12), 1000);
+  const continued = nextGesture(before, tempo(122), at(13), 1100);
   expect(continued?.key).toBe(before?.key);
-  // 保存が成功したら、呼ぶ側は続きを切る (previous を null にする)。合言葉は、保存の前のものと別になる。
-  const afterSave = nextGesture(null, tempo(122), 13, 1100);
+  // 保存を頼んだら、呼ぶ側はジェスチャーを終える。合言葉は、保存の前のものと別になる。
+  const afterSave = nextGesture(endGesture(continued), tempo(122), at(13), 1100);
   expect(afterSave?.key).toBe("tempo:13");
   expect(afterSave?.key).not.toBe(before?.key);
+});
+
+// レビュー (#86): 保存の答えを待つあいだ、画面の revision は進まない。終えたジェスチャーと同じ「対象:revision」を、
+// もう 1 度作っていた (保存の前の段にまとまり、保存した状態が Undo で通れなくなる)。
+test("a gesture ended while the screen still shows the same revision is not given the same key again", () => {
+  // テンポ ＋ (画面は revision 12 のまま、答えを待っている)、保存を頼む、すぐにテンポ ＋。
+  const before = nextGesture(null, tempo(121), at(12), 1000);
+  const second = nextGesture(endGesture(before), tempo(122), at(12), 1100);
+  expect(second?.key).toBe("tempo:12.1");
+  // もう 1 度終えて始めても、どれとも重ならない。終えていなければ、続き。
+  expect(nextGesture(endGesture(second), tempo(123), at(12), 1200)?.key).toBe("tempo:12.2");
+  expect(nextGesture(second, tempo(123), at(12), 1200)?.key).toBe("tempo:12.1");
+  // 間が空いて終わったジェスチャーのあとも、同じ revision を見たままなら、別の合言葉。
+  expect(nextGesture(before, tempo(122), at(12), 1000 + GESTURE_WINDOW_MS + 1)?.key).toBe("tempo:12.1");
+  // 画面の revision が進んでいれば、数えなおす。別の対象は、重ならないので、そのまま。
+  expect(nextGesture(endGesture(second), tempo(123), at(13), 1200)?.key).toBe("tempo:13");
+  expect(nextGesture(endGesture(before), gain(1, 3), at(12), 1100)?.key).toBe("param:105:gain_db:12");
+  expect(endGesture(null)).toBeNull();
+});
+
+// レビュー (#82): 画面のジェスチャーは、画面自身のファイル操作でしか切れなかった。CLI が別の文書に替えると、
+// 替わった先の revision がたまたま同じとき、前の文書で始めた合言葉のまま続いていた。
+test("a gesture does not go on into another document, even at the same revision and within the window", () => {
+  const before = nextGesture(null, tempo(121), at(12), 1000);
+  const elsewhere = nextGesture(before, tempo(122), at(12, "00000000000000a1.1"), 1100);
+  expect(elsewhere).toMatchObject({ key: "tempo:12", target: "tempo", document: "00000000000000a1.1", at: 1100 });
+  // 合言葉の文字は同じでも、続きではない: 替わった先で始まった、別のジェスチャー。
+  expect(elsewhere?.document).not.toBe(before?.document);
+  // 続きにならないので、始めたときの revision が違えば、合言葉も違う。
+  expect(nextGesture(before, tempo(122), at(40, "00000000000000a1.1"), 1100)?.key).toBe("tempo:40");
+  // 同じ文書なら、revision が進んでいても続き (合言葉は、始めたときのまま)。
+  expect(nextGesture(before, tempo(122), at(40), 1100)?.key).toBe("tempo:12");
 });

@@ -122,7 +122,7 @@ use std::path::{Path, PathBuf};
 use aoto_core::{CommandClass, CommandError, ProjectView, Session};
 use aoto_file::recovery::Entry;
 use aoto_file::{Disk, FileError, Files, Identity};
-use aoto_ipc::{Answer, DocumentId, Failure, Request, RequestClass, Response, View};
+use aoto_ipc::{Answer, DocumentId, Failure, Refusal, Request, RequestClass, Response, View};
 
 pub use document::{file_document, Document, ProjectFile};
 use recovery::Recovery;
@@ -567,17 +567,26 @@ pub fn response(result: &Result<View, Error>) -> Response {
             sequence: view.sequence,
             recovery: view.recovery.clone(),
         }),
-        Err(error) if error.is_stale() => Response::Error(Failure::Stale {
-            message: error.to_string(),
-        }),
-        Err(error) if error.is_conflict() => Response::Error(Failure::Conflict {
-            message: error.to_string(),
-        }),
-        Err(error) if error.is_locked() => Response::Error(Failure::Locked {
-            message: error.to_string(),
-        }),
-        Err(error) => Response::Error(Failure::Rejected {
-            message: error.to_string(),
-        }),
+        Err(error) => Response::Error(failure(error)),
     }
+}
+
+/// 通らなかった理由を、CLI にも画面にも同じ種類で伝える形にする。
+fn failure(error: &Error) -> Failure {
+    let message = error.to_string();
+    if error.is_stale() {
+        Failure::Stale { message }
+    } else if error.is_conflict() {
+        Failure::Conflict { message }
+    } else if error.is_locked() {
+        Failure::Locked { message }
+    } else {
+        Failure::Rejected { message }
+    }
+}
+
+/// [`App::execute`] が通らなかった理由を、画面に返す断りにする。種類は、CLI への応答 ([`response`]) と同じ。
+#[must_use]
+pub fn refusal(error: &Error) -> Refusal {
+    Refusal::from(&failure(error))
 }

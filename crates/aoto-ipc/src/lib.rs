@@ -2,7 +2,7 @@
 //!
 //! 1 つの接続は、こう進む。
 //!
-//! 1. **版を交わす。** クライアントの最初の 1 行は [`Greeting::Hello`] (`{"hello":{"protocol":5}}`)。
+//! 1. **版を交わす。** クライアントの最初の 1 行は [`Greeting::Hello`] (`{"hello":{"protocol":6}}`)。
 //!    サーバーは、自分の版 ([`PROTOCOL_VERSION`]) と同じなら、同じ形の 1 行に、この待ち受けの名前
 //!    ([`Hello::instance`]) を添えて答え、違えば
 //!    [`Failure::ProtocolMismatch`] を返して閉じる。最初の 1 行が版でなければ (版を交わさない古いクライアント)、
@@ -398,23 +398,90 @@ pub enum Failure {
     OutcomeUnknown { message: String },
 }
 
+/// [`Failure`] の種類だけを取り出したもの。JSON では、`Failure` の `kind` と同じ名前 (`"stale"`)。
+///
+/// 画面は、これで断りへの反応を選ぶ (`apps/desktop/src/logic/refusal.ts`。文面は読まない)。
+/// `Failure` に variant を足すと [`Failure::class`] がコンパイルできなくなるので、ここにも足す。
+/// 足すと、生成される TypeScript の型が変わり、画面が反応を選ぶまで `tsc` が通らない。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
+#[serde(rename_all = "snake_case")]
+pub enum FailureKind {
+    LineTooLong,
+    BadRequest,
+    Timeout,
+    Busy,
+    Rejected,
+    Stale,
+    Conflict,
+    Locked,
+    ProtocolMismatch,
+    AlreadyDone,
+    OutcomeUnknown,
+}
+
+impl FailureKind {
+    /// JSON に書かれる名前。
+    #[must_use]
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::LineTooLong => "line_too_long",
+            Self::BadRequest => "bad_request",
+            Self::Timeout => "timeout",
+            Self::Busy => "busy",
+            Self::Rejected => "rejected",
+            Self::Stale => "stale",
+            Self::Conflict => "conflict",
+            Self::Locked => "locked",
+            Self::ProtocolMismatch => "protocol_mismatch",
+            Self::AlreadyDone => "already_done",
+            Self::OutcomeUnknown => "outcome_unknown",
+        }
+    }
+}
+
+/// 画面への断り: 種類と、人が読む文。アプリ本体の `execute` コマンドが、失敗として画面に返す。
+///
+/// CLI への応答 ([`Failure`]) と同じ種類を使うので、画面と CLI は、同じ断りを同じ名前で見分ける。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
+pub struct Refusal {
+    pub kind: FailureKind,
+    pub message: String,
+}
+
+impl From<&Failure> for Refusal {
+    fn from(failure: &Failure) -> Self {
+        Self {
+            kind: failure.class(),
+            message: failure.to_string(),
+        }
+    }
+}
+
 impl Failure {
+    /// 種類だけ。
+    #[must_use]
+    pub fn class(&self) -> FailureKind {
+        match self {
+            Self::LineTooLong { .. } => FailureKind::LineTooLong,
+            Self::BadRequest { .. } => FailureKind::BadRequest,
+            Self::Timeout => FailureKind::Timeout,
+            Self::Busy => FailureKind::Busy,
+            Self::Rejected { .. } => FailureKind::Rejected,
+            Self::Stale { .. } => FailureKind::Stale,
+            Self::Conflict { .. } => FailureKind::Conflict,
+            Self::Locked { .. } => FailureKind::Locked,
+            Self::ProtocolMismatch { .. } => FailureKind::ProtocolMismatch,
+            Self::AlreadyDone { .. } => FailureKind::AlreadyDone,
+            Self::OutcomeUnknown { .. } => FailureKind::OutcomeUnknown,
+        }
+    }
+
     /// JSON の `kind` に書かれる名前。
     #[must_use]
     pub fn kind(&self) -> &'static str {
-        match self {
-            Self::LineTooLong { .. } => "line_too_long",
-            Self::BadRequest { .. } => "bad_request",
-            Self::Timeout => "timeout",
-            Self::Busy => "busy",
-            Self::Rejected { .. } => "rejected",
-            Self::Stale { .. } => "stale",
-            Self::Conflict { .. } => "conflict",
-            Self::Locked { .. } => "locked",
-            Self::ProtocolMismatch { .. } => "protocol_mismatch",
-            Self::AlreadyDone { .. } => "already_done",
-            Self::OutcomeUnknown { .. } => "outcome_unknown",
-        }
+        self.class().name()
     }
 
     /// 送り直しへの答えとして届いたとき、これが最初の 1 通について何かを言っているか。
@@ -834,7 +901,11 @@ pub struct View {
     /// アプリの状態の通し番号。何かを変えうる依頼 (編集・再生・新規・開く・保存) が通るたびに 1 増える。
     /// 読むだけの依頼と、通らなかった依頼では増えない。だから、同じ番号の表示は同じ中身で、
     /// 2 つの表示のどちらが新しいかは、この番号が大きいほう。文書が替わっても戻らない。
-    #[cfg_attr(feature = "ts", ts(type = "number"))]
+    ///
+    /// JSON では 10 進の文字列 (`"12"`)。画面 (JavaScript) の数は 2⁵³ を超えると 1 つずつ数えられないので、
+    /// 数としては渡さない。画面は、文字列を桁のまま比べる (`apps/desktop/src/logic/viewOrder.ts`)。
+    #[serde(with = "decimal")]
+    #[cfg_attr(feature = "ts", ts(type = "string"))]
     pub sequence: u64,
     pub project: Project,
     /// `project` の revision。成功した編集 1 つごとに増える (`aoto_core::Session::revision`)。
@@ -867,6 +938,30 @@ pub struct Recoverable {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
     pub problem: Option<String>,
+}
+
+/// `u64` を、JSON の 10 進の文字列として読み書きする ([`View::sequence`])。
+mod decimal {
+    use std::fmt::Display;
+
+    use serde::{Deserialize, Deserializer, Serializer};
+
+    /// 数を、その 10 進の表記で書く。
+    pub(super) fn serialize<T: Display, S: Serializer>(
+        value: &T,
+        serializer: S,
+    ) -> Result<S::Ok, S::Error> {
+        serializer.collect_str(value)
+    }
+
+    pub(super) fn deserialize<'de, D: Deserializer<'de>>(deserializer: D) -> Result<u64, D::Error> {
+        let text = String::deserialize(deserializer)?;
+        // 書くときと同じ形 (符号なし・先頭に 0 なし) だけを読む。同じ番号は、同じ文字列。
+        let canonical = text == "0" || !text.starts_with(['0', '+']);
+        text.parse().ok().filter(|_| canonical).ok_or_else(|| {
+            serde::de::Error::custom(format!("not a decimal sequence number: {text:?}"))
+        })
+    }
 }
 
 /// CLI など、画面の外から来た操作をフロントエンドに知らせるイベント。

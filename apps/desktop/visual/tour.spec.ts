@@ -2,7 +2,7 @@
 import { join } from "node:path";
 import { expect, test } from "@playwright/test";
 import { requestToCli, toCli } from "../src/logic/cli";
-import { open, takeReceived } from "./app";
+import { DOCUMENT, open, takeReceived } from "./app";
 import { listControls } from "./controls";
 import { DESIGN_MESSAGE, designProblems } from "./designGuard";
 import { unmapped } from "./featureMap";
@@ -24,7 +24,7 @@ for (const shot of SHOTS) {
         throw new Error(`台本 ${shot.script} に ${index + 1} 手めがありません (visual/shots.ts の clicks が多い)。`);
       await takeReceived(page);
       await page.getByRole("button", { name, exact: true }).click();
-      // 下の帯に出るのは、画面がいま送った依頼の行 (つまみの操作にはジェスチャーの合言葉が付く)。
+      // 下の帯に出るのは、画面がいま送った依頼の行 (見ていた文書と revision が付き、つまみの操作にはジェスチャーの合言葉も付く)。
       // 送った Command が台本の手と同じことは、偽の API (fakeApi.ts) が確かめている。
       const [sent] = await takeReceived(page);
       if (sent?.op !== "dispatch") throw new Error(`「${name}」を押しても Command が送られませんでした。`);
@@ -34,7 +34,14 @@ for (const shot of SHOTS) {
     }
     if (shot.saveAs) {
       await page.getByRole("button", { name: "Save As", exact: true }).click();
-      const line = requestToCli({ op: "save", path: shot.path ?? null, overwrite: true });
+      // 保存先は場所を書いて送り、見ていた文書と revision を添える (この状態では、まだ何も編集していない)。
+      const line = requestToCli({
+        op: "save",
+        path: shot.path ?? null,
+        overwrite: true,
+        expected_document: DOCUMENT,
+        expected_revision: script.revision,
+      });
       await expect(status.getByText(`$ ${line}`, { exact: true })).toBeVisible();
     }
     if (shot.scrolled) {
