@@ -1084,10 +1084,8 @@ impl Chain {
     fn keep_layers(&mut self, old: &mut Self, moved: bool) {
         let mut sounding = old.layers.iter().filter(|layer| layer.sounds());
         // `old` のいまの並びが、まだ待たれていて聞こえていないなら、飛ばしてよい。
-        let heard = !sounding
-            .clone()
-            .next_back()
-            .is_some_and(|last| last.wait > 0);
+        let last = sounding.clone().next_back();
+        let heard = last.is_none_or(|last| last.wait == 0);
         let kept = sounding.by_ref().count();
         let extra = (kept + usize::from(moved && heard)).saturating_sub(MAX_LAYERS);
         let sounding = old.layers.iter_mut().filter(|layer| layer.sounds());

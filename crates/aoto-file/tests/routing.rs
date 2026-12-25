@@ -163,7 +163,7 @@ fn a_history_that_breaks_the_rules_of_a_role_is_refused() {
     let instrument =
         json!({"id": 992, "bypassed": false, "kind": "instrument", "instrument": "saw"});
     let added = |value: Value| json!({"type": "track_added", "track": 7, "value": value});
-    // 6 番めのリターン (ID 16) と、3 番めのグループ (ID 14) について。
+    // 5 番めのリターンと、3 番めのグループについて。
     let ret = id(4);
     let group = id(2);
     let send = json!({"to": group, "level_db": 0.0, "pre": false});
@@ -212,8 +212,8 @@ fn a_history_that_breaks_the_rules_of_a_role_is_refused() {
         Ok::<_, String>(())
     };
     assert_eq!(read(None), Ok(()));
-    let fine = json!({"type": "strip_switch", "track_id": ret, "switch": "soloed", "before": false, "after": true});
-    assert_eq!(read(Some(&fine)), Ok(()));
+    let soloed = json!({"type": "strip_switch", "track_id": ret, "switch": "soloed", "before": false, "after": true});
+    assert_eq!(read(Some(&soloed)), Ok(()));
     for (change, says) in &table {
         let error = read(Some(change)).expect_err(says);
         assert!(error.contains(says), "{change}: {error}");

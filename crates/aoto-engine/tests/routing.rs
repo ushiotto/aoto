@@ -1156,7 +1156,7 @@ fn a_line_that_grows_keeps_every_frame_it_is_still_reading() {
     };
     let kept = run(&first);
     assert!(peak(&kept) > 0.001);
-    assert!(bits(&run(&then)) == bits(&kept));
+    assert_eq!(bits(&run(&then)), bits(&kept));
 }
 
 /// 前から送るセンドも、リターンで合流するほかの道と同じだけ遅れる。
@@ -1301,7 +1301,7 @@ fn an_export_starts_on_the_first_beat_and_holds_exactly_the_length_asked_for() {
         assert_close(&heard, &expected, 1e-6, "export");
         if !click {
             let whole = render_offline(late.project(), late.runtime(), RATE, FRAMES);
-            assert!(bits(&whole) == bits(&heard));
+            assert_eq!(bits(&whole), bits(&heard));
         }
     }
 }
@@ -1362,13 +1362,13 @@ fn moving_a_device_while_sounding_does_not_step() {
         .concat(),
     );
     let steady = step(&once(&base, 20_000)[4_000..]);
-    let moves: [(&str, Vec<Command>); 4] = [
+    let shifts: [(&str, Vec<Command>); 4] = [
         ("late before the gain", vec![shift(1, 6, 5)]),
         ("filter behind the late one", vec![shift(1, 4, 6)]),
         ("group", vec![shift(2, 1, 2)]),
         ("two at once", vec![shift(1, 6, 2), shift(1, 5, 3)]),
     ];
-    for (what, commands) in moves {
+    for (what, commands) in shifts {
         let moved = edited(&base, &commands);
         for blocks in [
             vec![(&moved, 2_000)],
