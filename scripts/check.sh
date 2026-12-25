@@ -6,6 +6,7 @@
 #   scripts/check.sh fmt clippy 名前を並べると、その検査だけ
 #
 # 検査の名前:
+#   ci        CI の定義 (.github/workflows/ci.yml) と、その判定のスクリプト (scripts/ci-*.sh)
 #   fmt       cargo fmt --check
 #   clippy    clippy (アプリ本体以外。Cargo.toml の [workspace.lints] と clippy.toml が中身)
 #   test      cargo test (アプリ本体以外。性質テスト・層の検査・音の指紋を含む)
@@ -17,7 +18,7 @@
 #   bench     性能の計測が動くこと (scripts/bench.sh --smoke。時間は検査しない)
 # まとめ:
 #   rust      fmt clippy test types
-#   all       rust deny frontend visual desktop bench (既定)
+#   all       ci rust deny frontend visual desktop bench (既定)
 set -eu
 cd "$(dirname "$0")/.."
 
@@ -34,6 +35,10 @@ need_node_modules() {
 
 run() {
   case "$1" in
+    ci)
+      step "ci"
+      python3 scripts/tests/ci_test.py
+      ;;
     fmt)
       step "fmt"
       cargo fmt --all --check
@@ -111,10 +116,10 @@ run() {
       for name in fmt clippy test types; do run "$name"; done
       ;;
     all)
-      for name in rust deny frontend visual desktop bench; do run "$name"; done
+      for name in ci rust deny frontend visual desktop bench; do run "$name"; done
       ;;
     *)
-      echo "error: 知らない検査です: $1 (使えるもの: fmt clippy test types deny frontend visual desktop bench rust all)" >&2
+      echo "error: 知らない検査です: $1 (使えるもの: ci fmt clippy test types deny frontend visual desktop bench rust all)" >&2
       exit 2
       ;;
   esac
