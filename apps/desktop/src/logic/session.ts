@@ -1,9 +1,8 @@
 // 画面全体の状態と、その移り変わり。React にも Tauri にも依存しない。
-import type { FileIdentity, Protection, Request, View } from "../types";
+import type { FileIdentity, Protection, Refusal, Request, View } from "../types";
 import { requestToCli } from "./cli";
 import type { Delivery } from "./outbox";
 import { refusalText, reloadsAfter } from "./refusal";
-import type { Refusal } from "../types";
 import { believedOf, expecting, SHOW, type FileRequest } from "./request";
 import type { Slot } from "./slots";
 

@@ -39,11 +39,8 @@ test("Save As never overwrites unasked: a refusal shows what is there, and savin
   const found = { bytes: 12, sha256: "ab".repeat(32) };
   serve(view({ path: "/Users/me/song.aoto" }));
   vi.mocked(api.pickFileToSave).mockResolvedValue("/Users/me/other.aoto");
-  answering((request) =>
-    request.op === "save" && request.overwrite === undefined
-      ? { kind: "conflict", message: "there is already a file", found }
-      : { path: "/Users/me/other.aoto" },
-  );
+  // 保存先には、ほかの aoto が作った曲がある。アプリは、何も書かずに、そこにある版を添えて断る。
+  answering({ kind: "conflict", message: "there is already a file", found });
   const user = await renderApp();
   const status = within(screen.getByRole("contentinfo"));
 
@@ -53,6 +50,7 @@ test("Save As never overwrites unasked: a refusal shows what is there, and savin
   ).toBeDefined();
   expect(requests()).toEqual([{ op: "save", path: "/Users/me/other.aoto", ...seen() }]);
 
+  answering({ path: "/Users/me/other.aoto" });
   await user.click(screen.getByRole("button", { name: "Save As" }));
   const token = `sha256:${found.sha256}:${found.bytes}`;
   expect(await status.findByText(live(`save --overwrite ${token} /Users/me/other.aoto`))).toBeDefined();
