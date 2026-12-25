@@ -564,8 +564,9 @@ CLI の側も、アプリが別の版を名乗ったら依頼を送らない。�
 
 既定のソケットの名前にも版が入るので、版の違う CLI とアプリは、ふつうは互いを見つけない (見つからないときの文も、版の違いに触れる)。
 JSON の形を変えたら版を上げる (上げ忘れると `aoto-ipc/tests/protocol.rs` が落ちる。指紋の書き直しは `scripts/update-protocol.sh`)。
-指紋は、生成した型 (`apps/desktop/src/bindings`) の全部から作るので、画面だけが受け取る型 (`View`、`Refusal`) を変えても版が上がる
-(`View.sequence` を文字列にし、`Refusal` を足したときがそう)。
+指紋に入るのは、ソケットを渡るものだけ: 生成した型 (`apps/desktop/src/bindings`) のうち `Request` と `ProjectView` から届く型と、
+挨拶・封筒・応答・断りの見本の JSON。画面だけが受け取る型 (`View`、`ExternalChange`、`Refusal`) は、アプリと同じプロセスの中で
+渡るので、変えても版は上がらない (`aoto-ipc/tests/window.rs` が、生成した型のどれもがどちらかに分けてあることを確かめる)。
 
 ### 依頼の `id` と送り直し
 

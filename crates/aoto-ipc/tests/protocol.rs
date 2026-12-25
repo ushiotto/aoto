@@ -1,17 +1,21 @@
 //! アプリと CLI が交わす JSON の形と、その版 ([`aoto_ipc::PROTOCOL_VERSION`]) を結びつける。
 //!
-//! 形の指紋 (`tests/protocol.fingerprint`) は、Rust から生成した TypeScript の型 (`apps/desktop/src/bindings`。
-//! `Request` と、応答に入る `ProjectView` から届く型すべて) と、TypeScript にならない `Response` / `Failure` の
-//! 見本の JSON から作る。版を上げずに形を変えると、ここで落ちる。
+//! 形の指紋 (`tests/protocol.fingerprint`) は、ソケットを渡るものだけから作る: Rust から生成した TypeScript の型のうち、
+//! 依頼 (`Request`) と、応答に入る表示 (`ProjectView`) から届く型すべて ([`wire_bindings`]) と、TypeScript にならない
+//! 挨拶・封筒・`Response` / `Failure` の見本の JSON。版を上げずに形を変えると、ここで落ちる。
+//!
+//! 画面だけが受け取る型 (`View`、`ExternalChange`、`Refusal` など) は、ソケットを渡らないので、指紋に入れない
+//! (変えても、CLI とアプリのあいだの版は上がらない)。そちらは `tests/window.rs` が見る。
 
 #![cfg(test)]
 
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 use aoto_core::{Command, Session};
 use aoto_ipc::{
     default_socket_name, default_socket_path, Answer, DocumentId, Envelope, Expected, Failure,
-    Greeting, Hello, Refusal, Request, Response, View, PROTOCOL_VERSION,
+    Greeting, Hello, Request, Response, PROTOCOL_VERSION,
 };
 
 const FINGERPRINT: &str = "tests/protocol.fingerprint";
@@ -73,10 +77,6 @@ fn samples() -> Vec<String> {
     for failure in &failures {
         let json = serde_json::to_value(failure).expect("json");
         assert_eq!(json["kind"], failure.kind(), "{failure:?}");
-        // 画面への断り (`Refusal`) の `kind` も、同じ名前 (画面と CLI が、同じ断りを同じ名前で見分ける)。
-        let refusal = serde_json::to_value(Refusal::from(failure)).expect("json");
-        assert_eq!(refusal["kind"], json["kind"], "{failure:?}");
-        assert_eq!(refusal["message"], failure.to_string(), "{failure:?}");
     }
     let answer = |path: Option<&str>| {
         Response::Ok(Answer {
@@ -149,25 +149,43 @@ fn samples() -> Vec<String> {
         .collect()
 }
 
-/// 生成された型の、コメント以外の行 (説明を書き直しても、形は変わらない)。
+/// 生成された型の置き場所。
+fn bindings_dir() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../apps/desktop/src/bindings")
+}
+
+/// 指紋の根。ソケットを渡る JSON のうち、TypeScript の型があるもの: 依頼と、応答に入る表示。
+const WIRE_ROOTS: [&str; 2] = ["Request", "ProjectView"];
+
+/// ソケットを渡る型の名前。[`WIRE_ROOTS`] と、そこから `import` をたどって届く型すべて (名前の順)。
+fn wire_bindings() -> BTreeSet<String> {
+    let dir = bindings_dir();
+    let mut found = BTreeSet::new();
+    let mut todo: Vec<String> = WIRE_ROOTS.iter().map(|name| (*name).to_owned()).collect();
+    while let Some(name) = todo.pop() {
+        if !found.insert(name.clone()) {
+            continue;
+        }
+        let file = dir.join(format!("{name}.ts"));
+        let text = std::fs::read_to_string(&file)
+            .unwrap_or_else(|error| panic!("{}: {error}", file.display()));
+        // 生成された型は、`import type { X } from "./X";` の形でだけ、ほかの型を読む。
+        todo.extend(text.lines().filter_map(|line| {
+            let (_, rest) = line.trim().split_once(" from \"./")?;
+            Some(rest.strip_suffix("\";")?.to_owned())
+        }));
+    }
+    found
+}
+
+/// ソケットを渡る型の、コメント以外の行 (説明を書き直しても、形は変わらない)。
 fn bindings() -> Vec<String> {
-    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../apps/desktop/src/bindings");
-    let mut files: Vec<PathBuf> = std::fs::read_dir(&dir)
-        .unwrap_or_else(|error| panic!("{}: {error}", dir.display()))
-        .map(|entry| entry.expect("entry").path())
-        .filter(|path| path.extension().is_some_and(|ext| ext == "ts"))
-        .collect();
-    files.sort();
-    assert!(!files.is_empty(), "{} に型がありません", dir.display());
+    let dir = bindings_dir();
     let mut lines = Vec::new();
-    for file in files {
-        lines.push(
-            file.file_name()
-                .expect("name")
-                .to_string_lossy()
-                .into_owned(),
-        );
-        let text = std::fs::read_to_string(&file).expect("read");
+    for name in wire_bindings() {
+        let file = format!("{name}.ts");
+        let text = std::fs::read_to_string(dir.join(&file)).expect("read");
+        lines.push(file);
         lines.extend(
             text.lines()
                 .map(str::trim)
@@ -239,6 +257,8 @@ fn the_wire_shape_does_not_change_without_a_new_protocol_version() {
              依頼が実行されたあとで応答が読めずに失敗します)\n\
              2. scripts/update-protocol.sh を実行し、{FINGERPRINT} をコミットする\n\
              (apps/desktop/src/bindings が古いだけなら、先に scripts/gen-types.sh)\n\
+             指紋に入るのは、ソケットを渡る型だけ (Request と ProjectView から届く型)。\
+             画面だけが受け取る型を変えたのなら、版は上げない: tests/window.rs\n\
              記録:\n{recorded}いま:\n{now}"
         ),
         Verdict::RecordTheNewVersion => {
@@ -310,38 +330,4 @@ fn the_default_socket_name_changes_with_the_protocol_version() {
     );
     let distinct: std::collections::BTreeSet<&String> = names.iter().collect();
     assert_eq!(distinct.len(), names.len(), "{names:?}");
-}
-
-/// 画面に渡す通し番号は、JSON では 10 進の文字列。JavaScript の数は 2⁵³ を超えると 1 つずつ数えられないので、
-/// 数として渡すと、大きい番号どうしが同じに見える。文字列なら `u64` の端まで 1 つも落とさない。
-#[test]
-fn the_sequence_number_reaches_the_window_as_exact_decimal_text() {
-    let view = |sequence: u64| View {
-        document: DocumentId::named(b""),
-        sequence,
-        project: Session::default().project().clone(),
-        revision: 0.into(),
-        runtime: Session::default().runtime().clone(),
-        path: None,
-        dirty: false,
-    };
-    for sequence in [0, 1, 9_007_199_254_740_992, 9_007_199_254_740_993, u64::MAX] {
-        let json = serde_json::to_value(view(sequence)).expect("json");
-        assert_eq!(json["sequence"], sequence.to_string());
-        let back: View = serde_json::from_value(json).expect("view");
-        assert_eq!(back.sequence, sequence);
-    }
-    // 同じ番号は、同じ文字列だけ (画面は文字列を比べる)。数や、別の書き方は読まない。
-    for other in [
-        serde_json::json!(7),
-        serde_json::json!("07"),
-        serde_json::json!("+7"),
-        serde_json::json!("-1"),
-        serde_json::json!("18446744073709551616"),
-        serde_json::json!(""),
-    ] {
-        let mut json = serde_json::to_value(view(7)).expect("json");
-        json["sequence"] = other.clone();
-        assert!(serde_json::from_value::<View>(json).is_err(), "{other}");
-    }
 }
