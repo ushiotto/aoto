@@ -179,17 +179,13 @@ test("save names the file it saw, save as always asks", async () => {
   expect(untouched.pickFileToSave).not.toHaveBeenCalled();
 
   const asked = prompts({ save: "/b.aoto" });
-  await expect(fileRequestFor("save_as", saved, asked)).resolves.toEqual({
-    op: "save",
-    path: "/b.aoto",
-    overwrite: true,
-    ...SEEN,
-  });
+  // 選んだ場所にファイルがあるかどうかを、画面は知らない (選んだあとで、ほかの誰かが作ることもある)。だから、
+  // 「上書きする」とは言わずに送る: そこにファイルがあれば、アプリが何も書かずに断る。
+  await expect(fileRequestFor("save_as", saved, asked)).resolves.toEqual({ op: "save", path: "/b.aoto", ...SEEN });
   expect(asked.pickFileToSave).toHaveBeenCalledExactlyOnceWith("/a.aoto");
   await expect(fileRequestFor("save", seen(), prompts({ save: "/c.aoto" }))).resolves.toEqual({
     op: "save",
     path: "/c.aoto",
-    overwrite: true,
     ...SEEN,
   });
 });
