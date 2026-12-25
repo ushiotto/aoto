@@ -1115,25 +1115,90 @@ fn a_note_that_has_died_away_or_ends_on_the_frame_is_not_resumed() {
         .all(|sample| sample.to_bits() == 0));
 }
 
-/// 途中から鳴らすノートを探す仕事は、クリップのノートの数によらない: 再生位置をまたぐノートを、索引の木から
-/// [`VOICES_PER_TRACK`] 個まで取り出すだけ。
+proptest! {
+    /// 再生位置を移したとき、途中から鳴るのは、ちょうど「そのフレームの頭より前に発音していて、次のフレームでも
+    /// 鳴っている、1 フレームより長いノート」。`Project` を直接読む別の計算 (全ノートをなめる) と比べる。
+    /// 上限を超えるぶんは、発音の早い順 (同じなら並び順) に上限の数まで。
+    #[test]
+    fn locating_resumes_exactly_the_notes_under_way(
+        notes in prop::collection::vec(
+            (
+                prop_oneof![Just(0.0), 0.0..1.0f64],
+                prop_oneof![1e-7..3e-3f64, 0.01..1.0f64, Just(8.0)],
+            ),
+            1..80,
+        ),
+        length in prop_oneof![Just(1.0), Just(0.002), 0.001..2.0f64],
+        tempo in prop_oneof![Just(120.0), Just(999.0), 20.0..999.0f64],
+        rate in prop::sample::select(&RATES),
+        frame in prop_oneof![0u64..2_000, 0u64..500_000],
+    ) {
+        let notes: Vec<NoteSpec> = notes
+            .into_iter()
+            .map(|(start, note_length)| (60, start * length, note_length, 100))
+            .collect();
+        let session = session(Instrument::Saw, tempo, length, &notes);
+        let timeline = Timeline::new(
+            SampleRate::new(rate).expect("rate"),
+            Bpm::clamped(session.project().tempo),
+        );
+        let position = timeline.beats_at(SampleFrame::new(frame)).ticks();
+        let next = timeline.beats_at(SampleFrame::new(frame + 1)).ticks();
+        let clip = clip_of(&session);
+        let loop_ticks = Beats::from_f64(clip.length_beats)
+            .map_or(MIN_LOOP, |length| length.max(MIN_LOOP))
+            .ticks();
+        let base = position.div_ceil(loop_ticks).saturating_sub(1) * loop_ticks;
+        let mut expected: Vec<(u64, usize, NoteId)> = clip
+            .notes
+            .iter()
+            .enumerate()
+            .filter_map(|(index, note)| {
+                let start = Beats::from_f64(note.start).ok()?.ticks();
+                let ticks = Beats::from_f64(note.length).ok()?.ticks().max(1);
+                let end = start.saturating_add(ticks).min(loop_ticks);
+                let long = end.saturating_sub(start) > timeline.whole_ticks_per_frame();
+                let under_way = start < loop_ticks && base + start < position && base + end >= next;
+                (long && under_way).then_some((start, index, note.id))
+            })
+            .collect();
+        expected.sort_unstable();
+        expected.truncate(VOICES_PER_TRACK);
+        let mut expected: Vec<NoteId> = expected.into_iter().map(|(_, _, id)| id).collect();
+        expected.sort_unstable();
+
+        let mut engine = Engine::new(rate);
+        engine.locate(SampleFrame::new(frame));
+        // 0 フレームのブロック: 計画に合わせるだけで、このフレームのイベントは当てない。
+        render(&mut engine, &plan_at(&session, rate), 0);
+        prop_assert_eq!(held(&engine), expected);
+    }
+}
+
+/// 途中から鳴らすノートを探す仕事は、クリップのノートの数によらない: 再生位置をまたぐノートを、索引の木から、
+/// 発音の早い順に [`VOICES_PER_TRACK`] 個まで取り出すだけ。
 #[test]
 fn resuming_reads_a_bounded_number_of_notes_however_many_are_under_way() {
     let notes: Vec<NoteSpec> = (0..MAX_NOTES_PER_CLIP)
         .map(|_| (45, 0.0, 4.0, 100))
         .collect();
-    let plan = plan(&session(Instrument::Saw, 174.0, 4.0, &notes));
+    let crowd = session(Instrument::Saw, 174.0, 4.0, &notes);
+    let plan = plan(&crowd);
     let mut engine = Engine::new(SR);
     engine.locate(SampleFrame::new(20_000));
     let out = render(&mut engine, &plan, 512);
     let (work, census) = (engine.work(), engine.census());
     assert!(out.iter().any(|sample| *sample != 0.0));
     assert_eq!((census.started, census.sounding), (32, 32), "{census:?}");
+    // 途中から鳴らすノート 1 つにつき、木を根から葉まで (行きと帰り)。それと、このブロックの走査のぶん。
     let log = u64::from(MAX_NOTES_PER_CLIP.ilog2());
     assert!(
-        work.index_reads <= VOICES_PER_TRACK as u64 + 6 * (log + 1) + 2,
+        work.index_reads <= (VOICES_PER_TRACK as u64 + 2) * 2 * (log + 1) + 4 * (log + 1) + 2,
         "{work:?}"
     );
+    // 発音の早い順 (同じなら並び順) に、上限の数まで。
+    let ids = note_ids(&crowd);
+    assert_eq!(held(&engine), ids[..VOICES_PER_TRACK]);
 }
 
 /// ループの終わりまで鳴るノートは、次の回の頭の発音と同じフレームで消音する。回ごとに発音は 1 つずつ増え、

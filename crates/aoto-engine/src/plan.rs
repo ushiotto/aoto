@@ -243,14 +243,13 @@ impl StabTree {
         self.root == NONE
     }
 
-    /// `start < point <= end` のノートを `found` に渡す (順は、木の形だけで決まる)。`found` が `Break` を返したら、
-    /// そこでやめる。読んだノートの数を `visited` に足す。
+    /// `start < point <= end` のノートを `found` に渡す (順は決まっていない)。読んだノートの数を `visited` に足す。
     pub(crate) fn stab(
         &self,
         table: &Table,
         point: u64,
         visited: &mut u64,
-        mut found: impl FnMut(Span) -> ControlFlow<()>,
+        mut found: impl FnMut(Span),
     ) {
         let mut next = self.root;
         while let Some(node) = self.nodes.get(usize::from(next)) {
@@ -273,9 +272,7 @@ impl StabTree {
                 if !crosses {
                     break;
                 }
-                if found(span).is_break() {
-                    return;
-                }
+                found(span);
             }
             next = match side {
                 std::cmp::Ordering::Equal => return,
@@ -283,6 +280,103 @@ impl StabTree {
                 std::cmp::Ordering::Greater => node.right,
             };
         }
+    }
+}
+
+/// 長いノートを「発音が早い順に並べた列の、先頭からいくつかのうち、消音がある tick 以降のもの」で引く木。
+/// 途中から鳴らすノートを探すのに使う ([`ClipPlan::under_way`])。
+///
+/// 発音の順の列 (`long_by_start`) を葉にした勝ち抜きの木で、節は、その下の葉のうち消音がいちばん遅いノートを持つ。
+/// 作るのは、ノート 1 つにつき比較 1 回 (並べ替えない)。大きさは、ノート 1 つにつき 4〜8 バイト。
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Latest {
+    /// 葉の数 (2 のべき。ノートがなければ 0)。
+    leaves: usize,
+    /// 節 `n` の子は `2n` と `2n + 1`。根は 1、葉は `leaves` から。空いている葉は [`NONE`]。
+    nodes: Vec<Id>,
+}
+
+impl Latest {
+    /// `by_start` (発音の順) のノートの木。`end` は、添字からノートの消音の tick を引く。
+    fn new(by_start: &[Id], end: impl Fn(Id) -> u64) -> Self {
+        if by_start.is_empty() {
+            return Self {
+                leaves: 0,
+                nodes: Vec::new(),
+            };
+        }
+        let leaves = by_start.len().next_power_of_two();
+        let mut nodes = vec![NONE; leaves * 2];
+        for (leaf, id) in nodes.iter_mut().skip(leaves).zip(by_start) {
+            *leaf = *id;
+        }
+        for node in (1..leaves).rev() {
+            let child = |index: usize| nodes.get(index).copied().unwrap_or(NONE);
+            let (left, right) = (child(node * 2), child(node * 2 + 1));
+            // 同じなら左 (発音が早いほう)。空いている葉には、負ける。
+            let winner = if right != NONE && (left == NONE || end(right) > end(left)) {
+                right
+            } else {
+                left
+            };
+            if let Some(place) = nodes.get_mut(node) {
+                *place = winner;
+            }
+        }
+        Self { leaves, nodes }
+    }
+
+    /// 列の先頭から `prefix` 個のうち、消音が `bound` 以降のノートを、列の順 (発音の早い順) に `found` に渡す。
+    /// `found` が `Break` を返したら、そこでやめる。読むノートの数 (`visited` に足す) は、
+    /// 渡したノート 1 つにつき `2 × (log2(n) + 1)` 以下と、はじめの `2 × (log2(n) + 1)`。
+    fn each(
+        &self,
+        table: &Table,
+        prefix: usize,
+        bound: u64,
+        visited: &mut u64,
+        found: &mut impl FnMut(Span) -> ControlFlow<()>,
+    ) {
+        let _ = self.walk(table, (1, 0, self.leaves), (prefix, bound), visited, found);
+    }
+
+    /// 節 `node` (葉 `first` から `last` の手前までを持つ) の下を見る。
+    fn walk(
+        &self,
+        table: &Table,
+        (node, first, last): (usize, usize, usize),
+        (prefix, bound): (usize, u64),
+        visited: &mut u64,
+        found: &mut impl FnMut(Span) -> ControlFlow<()>,
+    ) -> ControlFlow<()> {
+        let Some(id) = self.nodes.get(node).copied().filter(|id| *id != NONE) else {
+            return ControlFlow::Continue(());
+        };
+        if first >= prefix {
+            return ControlFlow::Continue(());
+        }
+        // この下でいちばん遅い消音が bound に届かなければ、この下には、ない。
+        let Some(span) = table.span(id, visited).filter(|span| span.end >= bound) else {
+            return ControlFlow::Continue(());
+        };
+        if last - first <= 1 {
+            return found(span);
+        }
+        let middle = first + (last - first) / 2;
+        self.walk(
+            table,
+            (node * 2, first, middle),
+            (prefix, bound),
+            visited,
+            found,
+        )?;
+        self.walk(
+            table,
+            (node * 2 + 1, middle, last),
+            (prefix, bound),
+            visited,
+            found,
+        )
     }
 }
 
@@ -311,8 +405,8 @@ pub(crate) fn between<'a>(
 /// 索引は、1 フレームに必ず入る tick 数 ([`Timeline::whole_ticks_per_frame`]) でノートを分けて作る。
 /// 作ったときと分かれ方が違う時計 (テンポやサンプルレートが違う) では引けない ([`fits`](Self::fits))。
 ///
-/// 大きさは、ノート 1 つにつき 42 バイトほど (ID・位置・音の表が 32 バイト、添字の列が 2 バイト × 5 本) と、
-/// 区間の木の節 (端の tick 1 種類につき 16 バイトまで)。
+/// 大きさは、ノート 1 つにつき 50 バイトほど (ID・位置・音の表が 32 バイト、添字の列が 2 バイト × 5 本、
+/// 途中から鳴らすノートを引く木が 4〜8 バイト)。
 #[derive(Debug, Clone, PartialEq)]
 pub struct ClipPlan {
     id: ClipId,
@@ -325,9 +419,9 @@ pub struct ClipPlan {
     /// 長いノートを、消音の tick の順 (同じならノートの並び順) に。
     pub(crate) long_by_end: Vec<Id>,
     pub(crate) short: StabTree,
-    /// 長いノートを、「ある tick をまたいでいるもの」で引く木。途中から鳴らすノートを探すのに使う
-    /// ([`under_way`](Self::under_way))。
-    long: StabTree,
+    /// 長いノートを、「発音がある tick より前で、消音がある tick 以降のもの」で引く木 (`long_by_start` の上)。
+    /// 途中から鳴らすノートを探すのに使う ([`under_way`](Self::under_way))。
+    long_latest: Latest,
     /// ノートを、ID の順に。
     by_id: Vec<Id>,
     /// 短いノートのうち、いちばん長いものの長さ (なければ 0)。
@@ -356,7 +450,6 @@ impl ClipPlan {
             });
         let (short, long): (Vec<Span>, Vec<Span>) =
             spans.partition(|span| span.end - span.start <= frame_ticks);
-        let long_tree = StabTree::new(long.clone());
         let sorted_by = |key: fn(&Span) -> u64| -> Vec<Id> {
             let mut spans = long.clone();
             spans.sort_unstable_by_key(|span| (key(span), span.note));
@@ -365,15 +458,18 @@ impl ClipPlan {
         let length_of = |span: &Span| span.end - span.start;
         let mut by_id: Vec<Id> = (0..NONE).take(entries.len()).collect();
         by_id.sort_unstable_by_key(|id| entries.get(usize::from(*id)).map(|entry| (entry.id, *id)));
+        let long_by_start = sorted_by(|span| span.start);
         Self {
             id: clip.id,
             length: playback.loop_length().ticks(),
-            long_by_start: sorted_by(|span| span.start),
+            long_latest: Latest::new(&long_by_start, |id| {
+                entries.get(usize::from(id)).map_or(0, |entry| entry.end)
+            }),
+            long_by_start,
             long_by_end: sorted_by(|span| span.end),
             longest_short: short.iter().map(length_of).max().unwrap_or(0),
             shortest_long: long.iter().map(length_of).min().unwrap_or(u64::MAX),
             short: StabTree::new(short),
-            long: long_tree,
             by_id,
             table: Table::new(entries),
         }
@@ -433,12 +529,12 @@ impl ClipPlan {
         note.sounds() && note.end - note.start >= self.shortest_long
     }
 
-    /// 拍 `position` (tick) で鳴っている途中の、**長い**ノートを、`limit` 個まで `found` に渡す
-    /// (添字、ノート、発音の tick)。`next` は、次のフレームの頭の拍: 消音がそれより前のノート (このフレームで
-    /// 消音する) は、渡さないが、`limit` には数える。短いノートは、鳴っていても次のフレームで消音するので、渡さない。
+    /// 拍 `position` (tick) で鳴っている途中で、次のフレームでも鳴っている**長い**ノートを、発音の早い順
+    /// (同じなら並び順) に `limit` 個まで `found` に渡す (添字、ノート、発音の tick)。`next` は、次のフレームの頭の拍:
+    /// 消音がそれより前のノート (このフレームで消音する) は、渡さない。短いノートも、鳴っていても次のフレームまでに
+    /// 消音するので、渡さない。
     ///
-    /// どれを渡すかは、索引の木の形 (クリップと、1 フレームに入る tick 数) だけで決まる。
-    /// 読むノートの数 (`visited` に足す) は `limit + 2 × (log2(n) + 1)` 以下で、クリップのノートの数にはよらない。
+    /// 読むノートの数 (`visited` に足す) は `(limit + 2) × 2 × (log2(n) + 1)` 以下で、クリップのノートの数にはよらない。
     pub(crate) fn under_way(
         &self,
         position: u64,
@@ -452,21 +548,27 @@ impl ClipPlan {
         if position == base || left == 0 {
             return;
         }
-        self.long
-            .stab(&self.table, position - base, visited, |span| {
-                let index = usize::from(span.note);
-                if let Some(note) = self.table.note(index) {
-                    if base.saturating_add(span.end) >= next {
-                        found(index, note, base.saturating_add(span.start));
-                    }
-                }
-                left -= 1;
-                if left == 0 {
-                    ControlFlow::Break(())
-                } else {
-                    ControlFlow::Continue(())
-                }
-            });
+        let (point, bound) = (position - base, next.saturating_sub(base));
+        // 発音が position より前の長いノートは、発音の順の列の先頭から、ここまで。
+        let started = self.long_by_start.partition_point(|id| {
+            let span = self.table.span(*id, visited);
+            span.is_some_and(|span| span.start < point)
+        });
+        let table = &self.table;
+        let mut each = |span: Span| {
+            let index = usize::from(span.note);
+            if let Some(note) = table.note(index) {
+                found(index, note, base.saturating_add(span.start));
+            }
+            left -= 1;
+            if left == 0 {
+                ControlFlow::Break(())
+            } else {
+                ControlFlow::Continue(())
+            }
+        };
+        self.long_latest
+            .each(table, started, bound, visited, &mut each);
     }
 
     /// 拍 `position` (tick) の手前までのイベントをすべて済ませた時点で、添字 `note` のノートが鳴っているか

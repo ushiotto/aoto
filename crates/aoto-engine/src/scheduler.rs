@@ -49,8 +49,6 @@
 //! まとめて渡すときは、まとまり 1 つにつき `log2(n) + 2` を足し、飛ばした・まとめた数は「渡したイベントの数」に入らない:
 //! 同じフレームの長いノートのイベントは、回ごとに、消音が `burst` 個、発音が `3 × burst` 個まで。
 
-use std::ops::ControlFlow;
-
 use aoto_core::{Beats, FrameRange, SampleFrame};
 
 use crate::plan::{between, ClipPlan, Id, Span, Table};
@@ -312,7 +310,6 @@ impl ClipPlan {
             if base < at {
                 self.short.stab(&self.table, at - base, visited, |span| {
                     sink.note_off(frame, usize::from(span.note));
-                    ControlFlow::Continue(())
                 });
             }
             pass.ons_before(next, frame, visited, sink);
@@ -320,7 +317,6 @@ impl ClipPlan {
             if base < next && next <= loop_end {
                 self.short.stab(&self.table, next - base, visited, |span| {
                     sink.note_on(frame, usize::from(span.note), base + span.start);
-                    ControlFlow::Continue(())
                 });
             }
             if next > loop_end {
