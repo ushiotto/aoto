@@ -415,3 +415,33 @@ fn transport_commands_are_runtime_and_settings_are_edits() {
         "表示の tick は、内部の tick を割り切る"
     );
 }
+
+/// 範囲の長さは、時計の tick (整数) で比べる: 小数の拍の引き算の誤差で、ちょうど 1/4 拍の範囲を断らない。
+#[test]
+fn a_range_of_exactly_a_quarter_beat_is_accepted_wherever_it_starts() {
+    let mut session = session(&[]);
+    for tick in 0..=360 {
+        let (start, end) = (
+            bar(1, 1, tick),
+            bar(1, 1 + (tick + 120) / 480, (tick + 120) % 480),
+        );
+        for command in [
+            Command::LoopSet { start, end },
+            Command::PunchSet { start, end },
+        ] {
+            session
+                .dispatch(&command)
+                .unwrap_or_else(|error| panic!("{command:?}: {error}"));
+        }
+        // 1 tick でも短ければ、断る。
+        let short = bar(1, 1, tick + 119);
+        if tick + 119 < 480 {
+            for command in [
+                Command::LoopSet { start, end: short },
+                Command::PunchSet { start, end: short },
+            ] {
+                assert!(session.dispatch(&command).is_err(), "{command:?}");
+            }
+        }
+    }
+}

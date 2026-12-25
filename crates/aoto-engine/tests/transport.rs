@@ -1256,3 +1256,303 @@ fn time_signature_changes_nothing_but_the_click() {
         TimeSignature::new(3, 4).expect("3/4")
     );
 }
+
+// ---------------------------------------------------------------------------------------------
+// 最後の計画だけが届く: 音声スレッドは、2 回の render のあいだに通った計画のうち、いちばん新しいものしか見ない。
+// ---------------------------------------------------------------------------------------------
+
+/// `plans` のうち、`every` なら 1 つずつ (長さ 0 のブロックで) 受け取らせ、そうでなければ最後だけを渡す。
+fn deliver(engine: &mut Engine, plans: &[RenderPlan], every: bool) {
+    let Some((last, earlier)) = plans.split_last() else {
+        return;
+    };
+    if every {
+        for plan in earlier {
+            engine.render(plan, &mut []);
+        }
+    }
+    engine.render(last, &mut []);
+}
+
+fn plan_of(generation: Generation, session: &Session) -> RenderPlan {
+    RenderPlan::new(generation, session.project(), session.runtime(), SR)
+}
+
+/// 別の文書が開かれて、次のブロックまでに起動まで済んでも、前の文書の位置から始めない (前の文書が再生中でも)。
+#[test]
+fn a_document_opened_and_started_between_two_blocks_starts_from_its_own_position() {
+    let mut before = song(&[(0.0, 1.0, 40)]);
+    run(&mut before, &[launch()]);
+    let mut opened = song(&[(0.0, 0.5, 60), (1.0, 0.5, 72)]);
+    run(&mut opened, &[launch()]);
+    let second = Generation::FIRST.next();
+    let mut engine = Engine::new(SR);
+    let mut out = vec![0.0f32; BEAT * 2];
+    engine.render(&plan(&before), &mut out);
+    let mut heard = vec![0.0f32; 128 * 2];
+    engine.render(&plan_of(second, &opened), &mut heard);
+    let mut fresh = Engine::new(SR);
+    let mut expected = vec![0.0f32; 128 * 2];
+    fresh.render(&plan_of(second, &opened), &mut expected);
+    assert_eq!(engine.beat_position(), fresh.beat_position());
+    assert!(heard == expected, "前の文書の途中から鳴っています");
+}
+
+/// カウントインの途中で停止し、次のブロックまでにクリップを起動したら、数えずに鳴り出す。
+#[test]
+fn a_stop_and_a_launch_during_a_count_in_end_the_count_even_when_only_the_last_plan_arrives() {
+    let mut session = song(&[(0.0, 1.0, 60)]);
+    run(&mut session, &[Command::CountInSet { bars: 1 }]);
+    let idle = plan(&session);
+    run(&mut session, &[Command::TransportStart]);
+    let counting = plan(&session);
+    let mut engine = Engine::new(SR);
+    let mut out = vec![0.0f32; 128 * 2];
+    engine.render(&idle, &mut []);
+    engine.render(&counting, &mut out);
+    assert!(engine.is_counting_in());
+    run(&mut session, &[Command::TransportStop, launch()]);
+    engine.render(&plan(&session), &mut out);
+    assert!(!engine.is_counting_in() && engine.is_rolling());
+}
+
+/// 最初のブロックより前に始めた再生も、カウントインを数える。
+#[test]
+fn a_start_before_the_first_block_counts_in() {
+    let mut session = song(&[(0.0, 1.0, 60)]);
+    run(
+        &mut session,
+        &[Command::CountInSet { bars: 1 }, Command::TransportStart],
+    );
+    let mut engine = Engine::new(SR);
+    engine.render(&plan(&session), &mut [0.0; 256]);
+    assert!(engine.is_counting_in() && !engine.is_rolling());
+}
+
+/// 数え終わったあと、メトロノームが切ってあれば、曲に残るのは短く消える音 (発音の余韻と同じ 5 ms) だけ。
+#[test]
+fn a_count_in_leaves_no_click_ringing_into_the_song_when_the_metronome_is_off() {
+    let mut session = song(&[]);
+    run(
+        &mut session,
+        &[
+            Command::TempoSet { bpm: 300.0 },
+            Command::TimeSignatureSet {
+                numerator: 1,
+                denominator: 64,
+            },
+            Command::CountInSet { bars: 1 },
+        ],
+    );
+    let idle = plan(&session);
+    run(&mut session, &[Command::TransportStart]);
+    // 1/64 音符 1 つ = 600 フレーム。音の長さは 1440 フレーム。
+    let script = vec![(0, idle), (0, plan(&session))];
+    let out = play(&script, 4_800, 128);
+    assert!(out[..600 * 2].iter().any(|x| *x != 0.0));
+    let faded = 600 + 240;
+    assert!(
+        out[faded * 2..].iter().all(|x| *x == 0.0),
+        "カウントインの音が、曲に残っています"
+    );
+    assert!(play(&script, 4_800, 1) == out);
+}
+
+/// 書き出しは、曲の頭から: 起動中のアプリの頭出しや停止の状態は、書き出しに影響しない。
+#[test]
+fn an_export_starts_at_the_beginning_of_the_song_wherever_the_transport_was_sent() {
+    let mut session = song(&[(0.0, 0.5, 60)]);
+    run(
+        &mut session,
+        &[
+            Command::LoopSet {
+                start: at(0.0),
+                end: at(1.0),
+            },
+            Command::LoopSetEnabled { enabled: true },
+            launch(),
+        ],
+    );
+    let export = |session: &Session| {
+        aoto_engine::render_offline(session.project(), session.runtime(), SR, 2 * BEAT)
+    };
+    let expected = export(&session);
+    assert!(expected[..BEAT].iter().any(|x| *x != 0.0));
+    run(
+        &mut session,
+        &[Command::TransportSeek { position: at(2.0) }],
+    );
+    assert!(
+        export(&session) == expected,
+        "書き出しの起点が、曲の頭ではありません"
+    );
+    run(&mut session, &[Command::TransportStop]);
+    assert!(
+        export(&session) == expected,
+        "書き出しの起点が、曲の頭ではありません"
+    );
+}
+
+/// 命令 1 つ (`None` は、同じ中身の別の文書を開く)。
+fn order() -> impl Strategy<Value = Option<Command>> {
+    let position = || prop_oneof![Just(0.0), Just(0.75), Just(1.0), Just(2.5), Just(6.0)];
+    prop_oneof![
+        4 => Just(Some(Command::TransportStart)),
+        4 => Just(Some(Command::TransportStop)),
+        3 => position().prop_map(|beats| Some(Command::TransportSeek { position: at(beats) })),
+        3 => Just(Some(launch())),
+        1 => Just(Some(Command::TrackStop { track: 1.into() })),
+        2 => (0u8..3).prop_map(|bars| Some(Command::CountInSet { bars })),
+        1 => any::<bool>().prop_map(|enabled| Some(Command::MetronomeSetEnabled { enabled })),
+        1 => any::<bool>().prop_map(|enabled| Some(Command::LoopSetEnabled { enabled })),
+        1 => prop_oneof![Just(97.3), Just(120.0), Just(300.0)]
+            .prop_map(|bpm| Some(Command::TempoSet { bpm })),
+        1 => Just(None),
+    ]
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(192))]
+
+    /// どんな命令の列でも、ブロックのあいだに通った計画を 1 つずつ受け取ったエンジンと、最後の計画だけを受け取った
+    /// エンジンは、同じ位置で、同じ状態で、1 ビットも違わない音を出す。
+    #[test]
+    fn the_last_plan_alone_does_what_every_plan_in_between_would_have_done(
+        rounds in prop::collection::vec(
+            (prop::collection::vec(order(), 0..7), 1usize..9_000),
+            1..7,
+        ),
+    ) {
+        let opened = || {
+            let mut session = song(&[(0.0, 0.25, 48), (0.5, 3.0, 57), (2.5, 0.5, 64)]);
+            run(&mut session, &[
+                // 1/8 音符 1 つの小節: カウントインが、ブロックいくつかぶんで終わる。
+                Command::TimeSignatureSet { numerator: 1, denominator: 8 },
+                Command::LoopSet { start: at(0.5), end: at(0.8125) },
+            ]);
+            session
+        };
+        let mut session = opened();
+        let mut generation = Generation::FIRST;
+        let mut engines = [Engine::new(SR), Engine::new(SR)];
+        // 1 つめの計画は、止まっている文書。片方だけが受け取る (最初の render より前の命令も、失われない)。
+        let mut plans = vec![plan_of(generation, &session)];
+        for (orders, frames) in rounds {
+            for order in orders {
+                if let Some(command) = order {
+                    // 断られる命令 (同じ値など) は、何も変えない。
+                    let _ = session.dispatch(&command);
+                } else {
+                    generation = generation.next();
+                    session = opened();
+                }
+                plans.push(plan_of(generation, &session));
+            }
+            let mut heard = [vec![0.0f32; frames * 2], vec![0.0f32; frames * 2]];
+            for (index, (engine, out)) in engines.iter_mut().zip(&mut heard).enumerate() {
+                deliver(engine, &plans, index == 0);
+                if let Some(plan) = plans.last() {
+                    engine.render(plan, out);
+                }
+            }
+            let [each, last] = &engines;
+            prop_assert_eq!(each.beat_position(), last.beat_position());
+            prop_assert_eq!(each.is_rolling(), last.is_rolling());
+            prop_assert_eq!(each.counted(), last.counted());
+            prop_assert_eq!(each.held().collect::<Vec<_>>(), last.held().collect::<Vec<_>>());
+            prop_assert!(heard[0] == heard[1], "音が違います");
+            let current = plans.pop();
+            plans.clear();
+            plans.extend(current);
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// 折り返しの端数: 何周しても、範囲の長さちょうどの周期で回る。
+// ---------------------------------------------------------------------------------------------
+
+/// 137 BPM・48 kHz の 1/4 拍は 5255.47… フレーム。1 周ごとに端数を捨てると、1 万周で 98.8 ms 早くなる。
+/// どの周でも、位置は「頭から進んだ拍を、範囲の長さで割った余り」ちょうど (tick に満たない端数まで)。
+#[test]
+fn ten_thousand_passes_of_a_loop_stay_on_the_exact_timeline() {
+    const LAST: u64 = 52_550_001;
+    let rate = SampleRate::new(SR).expect("rate");
+    let bpm = Bpm::new(137.0).expect("bpm");
+    let length = TICKS_PER_BEAT / 4;
+    let range = BeatRange::new(Beats::ZERO, Beats::from_ticks(length)).expect("range");
+    let plan = TransportPlan {
+        loop_range: Some(range),
+        ..TransportPlan::PLAYING
+    };
+    let mut transport = Transport::new();
+    transport.adopt(&plan, rate, bpm, SampleFrame::ZERO);
+    let (mut frame, mut wraps) = (0, 0);
+    // 1 フレームで進む tick は 137 × TICKS_PER_BEAT / (60 × 48000)。
+    let (per, span) = (137 * u128::from(TICKS_PER_BEAT), 60 * u128::from(SR));
+    let exact = |frame: u64| {
+        let along = (u128::from(frame) * per) % (u128::from(length) * span);
+        let fraction = ((along % span) << 64) / span;
+        BeatPosition::new(
+            Beats::from_ticks(u64::try_from(along / span).expect("ticks")),
+            u64::try_from(fraction).expect("fraction"),
+        )
+    };
+    while frame < LAST {
+        wraps += u64::from(transport.due(&plan, SampleFrame::new(frame)));
+        // 折り返すフレームは、終わりをまたいでいるので、頭は始まりちょうど。その次のフレームからは、端数まで正確。
+        let next = SampleFrame::new(frame + 1);
+        assert_eq!(
+            transport.position_at(next),
+            Some(exact(frame + 1)),
+            "{wraps} 周め"
+        );
+        frame += transport.run(&plan, SampleFrame::new(frame), LAST - frame);
+    }
+    assert_eq!(wraps, 9_999);
+    let end = transport
+        .position_at(SampleFrame::new(LAST))
+        .expect("position");
+    assert_eq!(end, exact(LAST));
+}
+
+/// フレームに割り切れないテンポでも、範囲を回る音は、その長さのクリップが回る音と 1 ビットも違わない。
+#[test]
+fn a_transport_loop_keeps_time_with_a_clip_of_that_length_at_any_tempo() {
+    const FRAMES: usize = 40 * 5_300;
+    let sixteenth = [(0.0, 0.0625, 60), (0.125, 0.0625, 72)];
+    for bpm in [137.0, 97.3, 999.0] {
+        let mut looped = song(&sixteenth);
+        run(
+            &mut looped,
+            &[
+                Command::TempoSet { bpm },
+                Command::LoopSet {
+                    start: at(0.0),
+                    end: at(0.25),
+                },
+                Command::LoopSetEnabled { enabled: true },
+                launch(),
+            ],
+        );
+        let mut clip = song(&sixteenth);
+        run(
+            &mut clip,
+            &[
+                Command::TempoSet { bpm },
+                Command::ClipSetLength {
+                    track: 1.into(),
+                    scene: 1.into(),
+                    beats: 0.25,
+                },
+                launch(),
+            ],
+        );
+        let expected = play(&vec![(0, plan(&clip))], FRAMES, FRAMES);
+        for block in [FRAMES, 128, 61] {
+            let heard = play(&vec![(0, plan(&looped))], FRAMES, block);
+            let differs = heard.iter().zip(&expected).position(|(a, b)| a != b);
+            assert_eq!(differs, None, "{bpm} BPM、ブロック {block}");
+        }
+    }
+}

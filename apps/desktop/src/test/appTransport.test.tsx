@@ -104,3 +104,32 @@ test("the loop range is sent when a field is left, as it was typed", async () =>
   expect(count()).toBe(before);
   expect(screen.getByLabelText<HTMLInputElement>("ループの始まり").value).toBe("1:1:000");
 });
+
+test("editing one end of the loop leaves the other exactly as it was", async () => {
+  // 0.101 拍は 1:1:048 と表示される (0.1 拍)。触っていない側は、表示した文字ではなく、もとの数を送る。
+  const loop = { enabled: true, start: 0.101, end: 2.0003 };
+  serve(view({ project: project({ transport: transport({ loop }) }) }));
+  const user = await renderApp();
+  const end = screen.getByLabelText<HTMLInputElement>("ループの終わり");
+  await user.clear(end);
+  await user.type(end, "5:1{Enter}");
+  expect(sent()).toEqual({ type: "loop_set", start: 0.101, end: { bar: 5, beat: 1, tick: 0 } });
+  const start = screen.getByLabelText<HTMLInputElement>("ループの始まり");
+  await user.clear(start);
+  await user.type(start, "1:2{Enter}");
+  expect(sent()).toMatchObject({ type: "loop_set", start: { bar: 1, beat: 2, tick: 0 } });
+});
+
+test("a stop is still at once, even when the answer was read before the audio thread saw it", async () => {
+  const frames = vi.spyOn(window, "requestAnimationFrame");
+  serve(
+    view({
+      runtime: runtime(),
+      playhead: playhead({ beats: 6, position: { bar: 2, beat: 3, tick: 0 }, rolling: true, at_ms: 5 }),
+    }),
+  );
+  await renderApp();
+  expect(screen.getByLabelText("再生位置").textContent).toBe("2:3:000");
+  expect(frames).not.toHaveBeenCalled();
+  frames.mockRestore();
+});

@@ -2341,3 +2341,70 @@ fn every_answer_carries_the_playhead_the_audio_thread_last_wrote() {
         "{moved:?} {stopped:?}"
     );
 }
+
+/// 流れがないあいだの頭出しは、次の流れで効く (前の流れが止まった位置へ、戻らない)。
+#[test]
+fn a_seek_made_while_the_stream_was_gone_is_where_the_next_stream_starts() {
+    let rig = one_note_at_beat_one();
+    rig.mock.pump(24_000).expect("a stream");
+    rig.edit(Command::TransportStop);
+    rig.mock.pump(480).expect("a stream");
+    rig.mock.unplug("mock:a");
+    rig.after(50);
+    assert!(rig.mock.pump(1).is_none(), "流れがない");
+    rig.edit(Command::TransportSeek {
+        position: 8.0.into(),
+    });
+    rig.mock.plug(AudioDevice {
+        sample_rate: 44_100,
+        ..device("mock:c")
+    });
+    rig.mock.set_default("mock:c");
+    rig.ask(&Request::audio_restart()).expect("restart");
+    rig.mock.pump(441).expect("a stream");
+    assert_eq!(rig.heard_ticks(), 8 * TICKS_PER_BEAT);
+}
+
+/// 数えている途中で流れを開き直しても、残りを数えてから始まる。
+#[test]
+fn a_count_in_goes_on_across_a_reopen() {
+    let rig = one_note_at_beat_one();
+    let show = || handle(&rig.state, &Request::Show).expect("show").playhead;
+    rig.edit(Command::TransportStop);
+    rig.edit(Command::CountInSet { bars: 1 });
+    rig.mock.pump(480).expect("a stream");
+    rig.edit(Command::TransportStart);
+    // 4 拍のうちの 1 拍ぶんを数えた。
+    rig.mock.pump(24_000).expect("a stream");
+    assert_eq!(show().count_in_left, Some(3.0));
+    rig.set(rate(44_100)).expect("44.1 kHz");
+    rig.mock.pump(22_050).expect("a stream");
+    let counting = show();
+    assert!(!counting.rolling);
+    assert!((counting.count_in_left.expect("counting") - 2.0).abs() < 1e-3);
+    rig.mock.pump(2 * 22_050 + 1).expect("a stream");
+    assert!(show().rolling);
+}
+
+/// 計画がまだ音声スレッドに届いていないあいだの答えは、位置が変更の前のものだと言う。
+#[test]
+fn an_answer_says_when_its_position_is_from_before_the_change() {
+    let rig = one_note_at_beat_one();
+    rig.mock.pump(480).expect("a stream");
+    let ask = |command: Option<Command>| {
+        let request = command.map_or(Request::Show, |command| Request::Dispatch {
+            command,
+            expected: Expected::NOTHING,
+            gesture: None,
+        });
+        let view = handle(&rig.state, &request).expect("request");
+        serde_json::to_value(view.playhead).expect("json")
+    };
+    assert_eq!(ask(None)["pending"], serde_json::Value::Null);
+    let sought = ask(Some(Command::TransportSeek {
+        position: 6.0.into(),
+    }));
+    assert_eq!(sought["pending"], serde_json::json!(true));
+    rig.mock.pump(480).expect("a stream");
+    assert_eq!(ask(None)["pending"], serde_json::Value::Null);
+}
