@@ -233,8 +233,9 @@ fn every_track_playing(
         ));
     }
 
+    let transport = json(&aoto_core::TransportSettings::default())?;
     let before = format!(
-        r#"{{"revision":0,"history":{{"base":0,"undo":[],"redo":[],"next_position":1}},"project":{{"tempo":{tempo:?},"scenes":[{{"id":{SCENE_ID},"name":"A"}}],"tracks":["#
+        r#"{{"revision":0,"history":{{"base":0,"undo":[],"redo":[],"next_position":1}},"project":{{"tempo":{tempo:?},"transport":{transport},"scenes":[{{"id":{SCENE_ID},"name":"A"}}],"tracks":["#
     );
     let tracks = heads.into_iter().enumerate().flat_map(|(index, head)| {
         let separator = if index == 0 { "" } else { "," };

@@ -37,6 +37,15 @@ fn before_ids(session: &Session) -> Value {
 fn before_devices(value: &mut Value) {
     match value {
         Value::Object(fields) => {
+            // トランスポートの設定は、版 6 から (版 5 までのプロジェクトには、ない)。
+            if fields.contains_key("tempo") {
+                let transport = fields.remove("transport").expect("a project has transport");
+                let defaults = json!(aoto_core::TransportSettings::default());
+                assert_eq!(
+                    transport, defaults,
+                    "版 5 までの形には、既定の設定しか書けません"
+                );
+            }
             if let Some(Value::Array(devices)) = fields.remove("devices") {
                 let kinds: Vec<&Value> = devices.iter().map(|device| &device["kind"]).collect();
                 assert_eq!(kinds, ["instrument", "drive", "crush", "filter", "gain"]);
@@ -56,11 +65,19 @@ fn before_devices(value: &mut Value) {
     }
 }
 
-/// 版 4 までのトラックには書けない編集: チェーンの並びやバイパスを変える。
+/// 版 4 までのファイルには書けない編集: チェーンの並びやバイパスを変える (版 5 から)、トランスポートの設定を変える (版 6 から)。
 fn reshapes_the_chain(command: &Command) -> bool {
     matches!(
         command,
-        Command::DeviceInsert { .. }
+        Command::TimeSignatureSet { .. }
+            | Command::LoopSet { .. }
+            | Command::LoopSetEnabled { .. }
+            | Command::PunchSet { .. }
+            | Command::PunchSetEnabled { .. }
+            | Command::MetronomeSetEnabled { .. }
+            | Command::MetronomeSetLevel { .. }
+            | Command::CountInSet { .. }
+            | Command::DeviceInsert { .. }
             | Command::DeviceRemove { .. }
             | Command::DeviceMove { .. }
             | Command::DeviceSetBypass { .. }

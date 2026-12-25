@@ -55,6 +55,7 @@ use crate::chain::{DevicePlan, MAX_EFFECTS};
 #[cfg(doc)]
 use crate::timeline::Timeline;
 use crate::timeline::{whole_ticks_per_frame, Playback};
+use crate::transport::TransportPlan;
 
 // ノートの添字を 16 bit で持つ (索引の大きさを、ノート 1 つにつき数十バイトに抑える)。
 const _: () = assert!(
@@ -588,6 +589,8 @@ pub(crate) struct TrackPlan {
     pub(crate) effects: Vec<DevicePlan>,
     /// 鳴らしているクリップ。止まっていれば `None`。
     pub(crate) clip: Option<Arc<ClipPlan>>,
+    /// 起動の世代 (`aoto_core::Playing::launch`)。止まっていれば 0。前に見た世代と違えば、起動し直されている。
+    pub(crate) launch: u64,
 }
 
 /// 音声スレッドに渡す、ある時点の演奏の計画。中身はモジュール先頭のコメント。
@@ -599,6 +602,7 @@ pub struct RenderPlan {
     generation: Generation,
     rate: SampleRate,
     bpm: Bpm,
+    transport: TransportPlan,
     tracks: Vec<TrackPlan>,
 }
 
@@ -625,10 +629,17 @@ impl PartialEq for RenderPlan {
             generation,
             rate,
             bpm,
+            transport,
             tracks,
         } = self;
-        (generation, rate, bpm, tracks)
-            == (&other.generation, &other.rate, &other.bpm, &other.tracks)
+        (generation, rate, bpm, transport, tracks)
+            == (
+                &other.generation,
+                &other.rate,
+                &other.bpm,
+                &other.transport,
+                &other.tracks,
+            )
     }
 }
 
@@ -667,6 +678,21 @@ impl RenderPlan {
     #[must_use]
     pub const fn bpm(&self) -> Bpm {
         self.bpm
+    }
+
+    /// トランスポートのぶん (再生しているか、世代、ループ、メトロノーム)。
+    #[must_use]
+    pub const fn transport(&self) -> &TransportPlan {
+        &self.transport
+    }
+
+    /// メトロノームとカウントインを外した計画 (書き出し用。印は新しくなる)。
+    #[must_use]
+    pub fn without_click(mut self) -> Self {
+        self.stamp = Stamp::next();
+        self.transport.click = false;
+        self.transport.count_in = Beats::ZERO;
+        self
     }
 
     /// 鳴らしているクリップ (トラックの並び順)。
@@ -780,14 +806,31 @@ impl Planner {
                     kept.push(entry);
                     index
                 }),
+                launch: runtime.launch_of(track.id).unwrap_or(0),
             })
             .collect();
+        let settings = &project.transport;
+        let state = runtime.transport();
+        let bars = u64::from(settings.metronome.count_in_bars);
+        let transport = TransportPlan {
+            playing: state.playing(),
+            origin: state.position(),
+            starts: state.starts(),
+            seeks: state.seeks(),
+            count_ins: state.count_ins(),
+            loop_range: settings.loop_range.active(),
+            signature: settings.time_signature,
+            click: settings.metronome.enabled,
+            click_gain: 10f64.powf(settings.metronome.level_db / 20.0),
+            count_in: Beats::from_ticks(settings.time_signature.bar().ticks().saturating_mul(bars)),
+        };
         self.kept = kept;
         RenderPlan {
             stamp: Stamp::next(),
             generation,
             rate: self.rate,
             bpm,
+            transport,
             tracks,
         }
     }

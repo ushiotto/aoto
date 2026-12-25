@@ -238,6 +238,20 @@ fn command_arguments(command: &Command) -> Vec<String> {
         Command::NotesClear { track, scene } => ("notes-clear", vec![s(track), s(scene)]),
         Command::ClipLaunch { track, scene } => ("clip-launch", vec![s(track), s(scene)]),
         Command::TempoSet { bpm } => ("tempo-set", vec![s(bpm)]),
+        Command::TimeSignatureSet {
+            numerator,
+            denominator,
+        } => ("time-signature-set", vec![s(numerator), s(denominator)]),
+        Command::LoopSet { start, end } => ("loop-set", vec![s(start), s(end)]),
+        Command::LoopSetEnabled { enabled } => ("loop-set-enabled", vec![s(enabled)]),
+        Command::PunchSet { start, end } => ("punch-set", vec![s(start), s(end)]),
+        Command::PunchSetEnabled { enabled } => ("punch-set-enabled", vec![s(enabled)]),
+        Command::MetronomeSetEnabled { enabled } => ("metronome-set-enabled", vec![s(enabled)]),
+        Command::MetronomeSetLevel { db } => ("metronome-set-level", vec![s(db)]),
+        Command::CountInSet { bars } => ("count-in-set", vec![s(bars)]),
+        Command::TransportStart => ("transport-start", vec![]),
+        Command::TransportStop => ("transport-stop", vec![]),
+        Command::TransportSeek { position } => ("transport-seek", vec![s(position)]),
         Command::Undo => ("undo", vec![]),
         Command::Redo => ("redo", vec![]),
     };
@@ -1164,6 +1178,52 @@ fn table() -> Vec<(Request, bool)> {
         ok(Command::SceneLaunch { scene }),
         ok(Command::TrackStop { track }),
         no(Command::SceneLaunch { scene: 99.into() }),
+        ok(Command::TransportStop),
+        ok(Command::TransportSeek {
+            position: aoto_core::SongPosition::Bar {
+                bar: 3,
+                beat: 2,
+                tick: 240,
+            },
+        }),
+        ok(Command::TransportStart),
+        ok(Command::TransportSeek {
+            position: 6.5.into(),
+        }),
+        no(Command::TransportSeek {
+            position: (-1.0).into(),
+        }),
+        ok(Command::TimeSignatureSet {
+            numerator: 7,
+            denominator: 8,
+        }),
+        no(Command::TimeSignatureSet {
+            numerator: 4,
+            denominator: 3,
+        }),
+        ok(Command::LoopSet {
+            start: aoto_core::SongPosition::Bar {
+                bar: 2,
+                beat: 1,
+                tick: 0,
+            },
+            end: 12.0.into(),
+        }),
+        no(Command::LoopSet {
+            start: 4.0.into(),
+            end: 4.0.into(),
+        }),
+        ok(Command::LoopSetEnabled { enabled: true }),
+        ok(Command::PunchSet {
+            start: 1.0.into(),
+            end: 2.5.into(),
+        }),
+        ok(Command::PunchSetEnabled { enabled: true }),
+        ok(Command::MetronomeSetEnabled { enabled: true }),
+        ok(Command::MetronomeSetLevel { db: -6.0 }),
+        no(Command::MetronomeSetLevel { db: 7.0 }),
+        ok(Command::CountInSet { bars: 2 }),
+        no(Command::CountInSet { bars: 9 }),
         ok(Command::TempoSet { bpm: 140.0 }),
         (
             Request::Dispatch {

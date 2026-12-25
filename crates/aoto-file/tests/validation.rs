@@ -1141,6 +1141,7 @@ fn valid_project() -> impl Strategy<Value = Project> {
             prop::collection::vec(valid_track(scenes), 0..5).prop_map(move |tracks| {
                 numbered(&Project {
                     tempo,
+                    transport: aoto_core::TransportSettings::default(),
                     scenes: vec![
                         Scene {
                             id: id(),
@@ -1254,6 +1255,7 @@ fn a_project_at_the_track_limit_renders_finite_audio() {
     ));
     let project = Project {
         tempo: MAX_BPM,
+        transport: aoto_core::TransportSettings::default(),
         scenes: vec![Scene {
             id: id(),
             name: "A".to_owned(),

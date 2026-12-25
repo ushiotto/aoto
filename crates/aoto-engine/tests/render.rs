@@ -568,9 +568,14 @@ fn another_document_with_the_same_ids_sounds_as_if_nothing_had_played_before() {
     engine.render_project(second, high.project(), high.runtime(), &mut switched);
 
     // 同じ時間だけ何も鳴らさずにいたエンジンで、high を鳴らしたとき (再生位置は続く)。
+    // 何も鳴らさないあいだも、曲は動いている (止めたのはトラックだけ)。
+    let mut quiet = high.clone();
+    quiet
+        .dispatch(&Command::TrackStop { track: 1.into() })
+        .expect("stop");
     let mut fresh = Engine::new(SR);
     let mut silence = vec![0.0f32; BEFORE * 2];
-    fresh.render_project(second, high.project(), &Runtime::default(), &mut silence);
+    fresh.render_project(second, high.project(), quiet.runtime(), &mut silence);
     assert!(silence.iter().all(|x| *x == 0.0));
     let mut expected = vec![0.0f32; AFTER * 2];
     fresh.render_project(second, high.project(), high.runtime(), &mut expected);
