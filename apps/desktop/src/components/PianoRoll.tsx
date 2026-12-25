@@ -26,7 +26,7 @@ export function PianoRoll({ view, selected, run }: Props) {
     return (
       <section className="roll">
         <div className="roll-empty dim">
-          クリップをクリックするとここでノートを編集できます。停止中のトラックの空きスロットをクリックすると新しいクリップができます。
+          クリップをクリックするとここでノートを編集できます。何も鳴っていないトラックの空のスロットをダブルクリックすると、新しいクリップができます。
         </div>
       </section>
     );
