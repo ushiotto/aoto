@@ -269,9 +269,7 @@ impl Unit {
                 ic2,
                 svf: Some(svf),
             } => {
-                for x in buf {
-                    *x = svf.tick(*x, ic1, ic2);
-                }
+                svf.run(ic1, ic2, buf);
             }
             Self::Gain(gain) => {
                 for x in buf {
@@ -488,28 +486,44 @@ impl Svf {
         })
     }
 
-    fn tick(&self, x: f64, ic1: &mut f64, ic2: &mut f64) -> f64 {
-        // 入力が (正の) 0 のあいだだけ、余韻の終わりを見る: 鳴っているあいだは、積分器の計算に何も足さない。
-        let silent = x.to_bits() == 0;
-        if silent && ic1.to_bits() == 0 && ic2.to_bits() == 0 {
-            // 消えきっている。計算しても、積分器も出力も (正の) 0 のまま (係数はどれも正)。
-            return 0.0;
-        }
-        let v3 = x - *ic2;
-        let v1 = self.a1 * *ic1 + self.a2 * v3;
-        let v2 = *ic2 + self.a2 * *ic1 + self.a3 * v3;
-        *ic1 = 2.0 * v1 - *ic1;
-        *ic2 = 2.0 * v2 - *ic2;
-        if silent {
-            *ic1 = settled(*ic1);
-            *ic2 = settled(*ic2);
-        }
-        match self.kind {
+    /// 入力 `x` と積分器の値から、(出力, 次の積分器の値)。
+    #[inline]
+    fn step(&self, x: f64, ic1: f64, ic2: f64) -> (f64, f64, f64) {
+        let v3 = x - ic2;
+        let v1 = self.a1 * ic1 + self.a2 * v3;
+        let v2 = ic2 + self.a2 * ic1 + self.a3 * v3;
+        let out = match self.kind {
             Filter::Off => x,
             Filter::Lowpass => v2,
             Filter::Bandpass => v1,
             Filter::Highpass => x - self.k * v1 - v2,
+        };
+        (out, 2.0 * v1 - ic1, 2.0 * v2 - ic2)
+    }
+
+    /// `buf` を、その場で通す。
+    ///
+    /// 入力が (正の) 0 のあいだだけ、余韻の終わりを見る: 鳴っているあいだは、積分器の計算に何も足さない。
+    /// 消えきったあと (積分器が 0 で、入力も 0) は、計算しない: 計算しても、積分器も出力も (正の) 0 のまま (係数はどれも正)。
+    fn run(&self, ic1: &mut f64, ic2: &mut f64, buf: &mut [f64]) {
+        let (mut a, mut b) = (*ic1, *ic2);
+        for x in buf {
+            if x.to_bits() == 0 {
+                if a.to_bits() != 0 || b.to_bits() != 0 {
+                    let (out, next_a, next_b) = self.step(0.0, a, b);
+                    *x = out;
+                    a = settled(next_a);
+                    b = settled(next_b);
+                }
+            } else {
+                let (out, next_a, next_b) = self.step(*x, a, b);
+                *x = out;
+                a = next_a;
+                b = next_b;
+            }
         }
+        *ic1 = a;
+        *ic2 = b;
     }
 }
 
