@@ -316,6 +316,7 @@ fn a_renamed_project_names_the_folder_it_expects_and_collects_from_the_old_one()
     for part in ["take 2.aoto.assets", "asset-collect", "rename"] {
         assert!(help.contains(part), "{help}");
     }
+    assert!(!help.contains("/./"), "{help}");
     let view = run(&mut app, &collect(workspace.at("song.aoto.assets")));
     assert_eq!(
         (states(&view), view.asset_help, view.left_behind),

@@ -230,10 +230,10 @@ impl AssetFolder {
         Ok(Self { parent, name })
     }
 
-    /// エラーの文に出すパス。
+    /// 人に見せるパス (途中の `/./` は除く)。
     #[must_use]
     pub fn path(&self) -> PathBuf {
-        self.parent.shown(&self.name)
+        self.parent.shown(&self.name).components().collect()
     }
 
     /// フォルダがあるか。
