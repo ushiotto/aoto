@@ -1,7 +1,7 @@
 // 機能地図 (docs/feature-map.md) を、動いている画面から作る。
 // 部品を 1 つずつ実際に操作し、偽の API に届いた依頼を「送るもの」として記録する。
 import { readFileSync, writeFileSync } from "node:fs";
-import { expect, test, type Locator, type Page } from "@playwright/test";
+import { expect, test, type Browser, type Locator, type Page } from "@playwright/test";
 import { cliOnly } from "../src/cliOnly";
 import { noteName } from "../src/logic/rollMath";
 import { commandVariants } from "../src/test/sources";
@@ -165,10 +165,22 @@ function merge(rows: Row[]): Row[] {
   return Array.from(merged.values());
 }
 
-test("docs/feature-map.md lists every control of the running GUI and what it sends", async ({ page }, testInfo) => {
-  const surveys = [];
-  for (const state of STATES) surveys.push(await survey(page, state));
-  const overlays = await overlayRows(page, SCRIPTS.map_stopped);
+/** ほかと何も分け合わないページ (別のコンテキスト) を 1 つ開いて調べ、終わったら閉じる。 */
+async function onOwnPage<Found>(browser: Browser, look: (page: Page) => Promise<Found>): Promise<Found> {
+  const context = await browser.newContext();
+  try {
+    return await look(await context.newPage());
+  } finally {
+    await context.close();
+  }
+}
+
+test("docs/feature-map.md lists every control of the running GUI and what it sends", async ({ browser }, testInfo) => {
+  // 部品が増えるほど長くかかるので、状態ごとの調査とダイアログを、並べて調べる。結果の順は、終わった順ではなく、書いた順。
+  const [surveys, overlays] = await Promise.all([
+    Promise.all(STATES.map((state) => onOwnPage(browser, (page) => survey(page, state)))),
+    onOwnPage(browser, (page) => overlayRows(page, SCRIPTS.map_stopped)),
+  ]);
   const rows = merge([...surveys.flatMap((found) => found.rows), ...overlays]);
   const actual = formatFeatureMap(surveys[0]?.regions ?? [], rows);
 
