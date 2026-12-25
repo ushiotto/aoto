@@ -124,6 +124,7 @@ export function view(overrides: Partial<View> = {}): View {
     runtime: { revision: 0, playing: [] },
     path: null,
     dirty: false,
+    protection: { state: "protected" },
     ...overrides,
   };
 }

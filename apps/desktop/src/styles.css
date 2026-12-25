@@ -547,6 +547,11 @@ button:active {
   flex: 0 1000 auto;
 }
 
+/* 「未保存の編集を記録できていません」は、縮めない (理由は title に出る)。 */
+.status .guard {
+  flex: none;
+}
+
 .status .result {
   flex: 0 1 auto;
   max-width: 60%;

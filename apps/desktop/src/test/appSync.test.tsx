@@ -193,6 +193,8 @@ test.each<{ refusal: Refusal; text: string; read: number }>([
   { refusal: { kind: "stale", message: "moved on" }, text: "実行せずに読み直しました: moved on", read: 2 },
   { refusal: { kind: "outcome_unknown", message: "lost" }, text: "もう 1 度は実行せずに読み直しました: lost", read: 2 },
   { refusal: { kind: "protocol_mismatch", message: "v6" }, text: "aoto を更新してください: v6", read: 1 },
+  // 実行されたが、書き出しを確かめられなかった: 状態は変わっているので、読み直す。同じ依頼は送り直さない。
+  { refusal: { kind: "not_durable", message: "replaced" }, text: "もう 1 度保存してください: replaced", read: 2 },
 ])("a refusal of kind $refusal.kind is shown and reloads only when the state is in doubt", async (row) => {
   const user = await renderApp();
   answering(row.refusal);

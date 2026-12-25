@@ -11,15 +11,16 @@ mod preferences;
 #[cfg(test)]
 mod tests;
 
+use std::ffi::OsString;
 use std::io::Write;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use aoto_app::App;
 use aoto_core::Session;
-use aoto_ipc::{AudioStatus, ExternalChange, Refusal, Request, RequestClass, View};
+use aoto_ipc::{AudioStatus, ExternalChange, Protection, Refusal, Request, RequestClass, View};
 use audio_control::Controller;
 use preferences::Preferences;
 use tauri::{Emitter, Manager};
@@ -41,11 +42,14 @@ impl AppState {
     /// `session` を開いた状態から始める。音声スレッドへ渡すのは、ここで `App` につなぐ `audio` の 1 か所だけ:
     /// 変更が通るたびに、世代・プロジェクト・再生の状態を 1 つの計画にまとめて送る。音声の依頼も、同じ口へ届く。
     /// 流れは、まだ開かない ([`AppState::launch_audio`])。
-    fn starting_from(session: Session, audio: Controller) -> Self {
+    ///
+    /// `recovery` は、保存していない編集を書き留めるフォルダ (`App::with_recovery`)。決められなかったのなら、その理由:
+    /// 書き留めずに動き、どの答えにも、その理由つきで「書き留めていない」と出る (`View.protection`)。
+    fn starting_from(session: Session, audio: Controller, recovery: Result<&Path, &str>) -> Self {
         let audio = Arc::new(Mutex::new(audio));
         let port = audio_control::Port(Arc::clone(&audio));
         Self {
-            app: Mutex::new(App::with_sound(session, port)),
+            app: Mutex::new(App::with_sound_and_recovery(session, port, recovery)),
             audio,
             saving: Mutex::new(()),
         }
@@ -99,6 +103,67 @@ fn preferences_at(config_dir: Option<PathBuf>) -> Preferences {
         .map(PathBuf::from)
         .or_else(|| config_dir.map(|dir| dir.join("preferences.json")))
         .map_or_else(Preferences::nowhere, Preferences::at)
+}
+
+/// 復旧用の記録に足した編集を、ディスクへ書き出す間隔。編集が続かないあいだに電源が切れても、
+/// 失われるのは、この時間ぶんまで (編集が続くあいだは、`aoto_app::SYNC_EVERY` 個ごとにも書き出す)。
+const JOURNAL_FLUSH_INTERVAL: Duration = Duration::from_secs(2);
+
+/// 復旧用の記録を置くフォルダ: アプリの状態を置く場所の下 (プロジェクトファイルの隣ではない)。
+/// `AOTO_RECOVERY` (aoto の記録だけを置くフォルダ) で上書きできる。決められなければ、その理由。
+fn recovery_dir() -> Result<PathBuf, String> {
+    recovery_dir_from(std::env::var_os("AOTO_RECOVERY"), std::env::var_os("HOME"))
+}
+
+fn recovery_dir_from(chosen: Option<OsString>, home: Option<OsString>) -> Result<PathBuf, String> {
+    let absolute = |name: &str, value: OsString| {
+        let path = PathBuf::from(value);
+        if path.is_absolute() {
+            Ok(path)
+        } else {
+            Err(format!(
+                "{name} is \"{}\", which is not an absolute path",
+                path.display()
+            ))
+        }
+    };
+    match (chosen, home) {
+        (Some(chosen), _) => absolute("AOTO_RECOVERY", chosen),
+        (None, Some(home)) => Ok(absolute("HOME", home)?
+            .join("Library/Application Support/dev.aoto.app/recovery")),
+        (None, None) => Err(
+            "HOME is not set, so there is no place for the recovery folder (set AOTO_RECOVERY to choose one)"
+                .to_owned(),
+        ),
+    }
+}
+
+/// 復旧用の記録を、決まった間隔でディスクへ書き出し続ける。守りの状態が変わったら、そのたびに 1 度だけ知らせる
+/// (画面と CLI には、どの答えにも状態が出る: `View.protection`)。
+fn keep_the_journal_flushed(handle: tauri::AppHandle) {
+    std::thread::spawn(move || {
+        let mut told = Protection::Protected;
+        loop {
+            let now = {
+                let state = handle.state::<AppState>();
+                let mut app = state.app();
+                app.flush();
+                app.protection()
+            };
+            if now != told {
+                match &now {
+                    Protection::Protected => {
+                        report(format_args!("unsaved work is journalled again"));
+                    }
+                    Protection::Degraded { reason } | Protection::Off { reason } => report(
+                        format_args!("unsaved work is not being journalled: {reason}"),
+                    ),
+                }
+                told = now;
+            }
+            std::thread::sleep(JOURNAL_FLUSH_INTERVAL);
+        }
+    });
 }
 
 /// GUI からも CLI からも、すべての操作は必ずここを通る。
@@ -199,9 +264,15 @@ fn main() -> ExitCode {
                 let handle = handle.clone();
                 move |status| notify_audio(&handle, status)
             });
-            let state = AppState::starting_from(Session::demo(), audio);
+            let recovery = recovery_dir();
+            let state = AppState::starting_from(
+                Session::demo(),
+                audio,
+                recovery.as_deref().map_err(String::as_str),
+            );
             state.launch_audio();
             app.manage(state);
+            keep_the_journal_flushed(handle.clone());
             keep_ticking(handle);
             // アプリが終わるまで待ち受ける。
             app.manage(serve_cli(app.handle().clone()));

@@ -91,7 +91,7 @@ fn every_parameter_survives_set_undo_redo_save_and_open_byte_for_byte() {
             param.name(),
             std::process::id()
         ));
-        aoto_file::save(&path, &session).expect("save");
+        aoto_file::save(&path, &session, aoto_file::Belief::Unchecked).expect("save");
         let text = std::fs::read_to_string(&path).expect("read");
         let opened = aoto_file::load(&path);
         let _ = std::fs::remove_file(&path);

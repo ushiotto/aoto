@@ -30,7 +30,17 @@ const ALLOWED: &[(&str, &[&str])] = &[
     ("aoto-engine", &["aoto-core", "rtrb", "serde"]),
     (
         "aoto-file",
-        &["aoto-core", "serde", "serde_json", "thiserror"],
+        // sha2: ファイルの中身の同一性 (長さと SHA-256)。計算だけで、I/O を持たない。
+        // rustix: 開いたフォルダを基準にしたファイル操作 (openat・renameat・unlinkat、「なければ作る」置き換え、
+        // F_FULLFSYNC)。std には、フォルダのハンドルを基準にする口がない。`unsafe` なしで呼べる。
+        &[
+            "aoto-core",
+            "rustix",
+            "serde",
+            "serde_json",
+            "sha2",
+            "thiserror",
+        ],
     ),
     (
         "aoto-ipc",

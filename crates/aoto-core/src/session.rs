@@ -219,11 +219,11 @@ impl Session {
     ///
     /// # Errors
     ///
-    /// `write` が失敗したとき、その失敗をそのまま返す。
-    pub fn end_gesture_with<E>(
+    /// `write` が失敗したとき、その失敗をそのまま返す。通ったら、`write` が返したもの (保存した中身の指紋など) を返す。
+    pub fn end_gesture_with<T, E>(
         &mut self,
-        write: impl FnOnce(&Self) -> Result<(), E>,
-    ) -> Result<(), E> {
+        write: impl FnOnce(&Self) -> Result<T, E>,
+    ) -> Result<T, E> {
         let open = self.history.take_gesture();
         let written = write(self);
         if written.is_err() {

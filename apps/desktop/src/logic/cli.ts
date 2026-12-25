@@ -39,16 +39,22 @@ const quote = (word: string) => (/^[\w.+\-/:]+$/u.test(word) ? word : `'${word.r
 /**
  * 起動中のアプリに対して実行する CLI の行。サブコマンドとその引数を先に書き、`options` (`--expected-revision 12` など) は
  * そのあとに置く: 行は長いので、狭い画面で切れても「何をしたか」が残る (前提は、どの操作にも付く同じ形のもの)。
+ * `flags` (`--overwrite` など、その操作だけのもの) は、サブコマンドのすぐ後ろに置く。
  *
  * `-` で始まる引数 (負の数、`-` で始まる名前) は、オプションと読まれないよう、`--` のうしろに置く。`--` のうしろには
  * オプションを書けないので、そのときは「`-` で始まらない引数、オプション、`--`、残りの引数」の順になる
  * (`aoto --live device-set-param id:7 id:12 gain_db --expected-revision 12 -- -3`)。
  */
-function liveLine(subcommand: string, words: readonly string[], options: readonly string[] = []): string {
+function liveLine(
+  subcommand: string,
+  words: readonly string[],
+  options: readonly string[] = [],
+  flags: readonly string[] = [],
+): string {
   const dashed = words.findIndex((word) => word.startsWith("-"));
   const plain = dashed === -1 ? words : words.slice(0, dashed);
   const rest = dashed === -1 ? [] : ["--", ...words.slice(dashed).map((word) => quote(word))];
-  return ["aoto", "--live", subcommand, ...plain.map((word) => quote(word)), ...options, ...rest].join(" ");
+  return ["aoto", "--live", subcommand, ...flags, ...plain.map((word) => quote(word)), ...options, ...rest].join(" ");
 }
 
 /** 引数 1 つを CLI の書き方にする。対象を ID で指す `{ id }` / `{ clip }` は `id:17` / `clip:17`、ほかはそのまま。 */
@@ -117,7 +123,19 @@ export function requestToCli(request: Request): string {
     case "open":
       return liveLine(request.op, [request.path], optionWords(request));
     case "save":
-      return liveLine(request.op, request.path === null ? [] : [request.path], optionWords(request));
+      return liveLine(
+        request.op,
+        request.path === null ? [] : [request.path],
+        optionWords(request),
+        // 確かめたうえで置き換える版の指紋 (CLI では `sha256:<16 進 64 桁>:<バイト数>`)。
+        request.overwrite === undefined
+          ? []
+          : ["--overwrite", `sha256:${request.overwrite.sha256}:${request.overwrite.bytes}`],
+      );
+    case "recover":
+      return liveLine(request.op, [request.journal], optionWords(request), request.force === true ? ["--force"] : []);
+    case "recovery_discard":
+      return liveLine("recovery-discard", [request.journal], optionWords(request));
     default:
       return request satisfies never;
   }

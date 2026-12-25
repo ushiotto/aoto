@@ -17,7 +17,8 @@ use aoto_ipc::{
     default_socket_name, default_socket_path, Answer, AudioChange, AudioDevice, AudioEvent,
     AudioEventKind, AudioFailure, AudioReport, AudioRetry, AudioSettings, AudioState, AudioStatus,
     AudioStream, BufferChoice, BufferRange, DeviceChoice, DocumentId, Envelope, Expected, Failure,
-    Greeting, Hello, RateChoice, Request, Response, PROTOCOL_VERSION,
+    FileIdentity, Greeting, Hello, Protection, RateChoice, Recoverable, RecoveredWork, Request,
+    Response, PROTOCOL_VERSION,
 };
 
 const FINGERPRINT: &str = "tests/protocol.fingerprint";
@@ -34,7 +35,17 @@ fn index(failure: &Failure) -> usize {
         Failure::ProtocolMismatch { .. } => 6,
         Failure::AlreadyDone { .. } => 7,
         Failure::OutcomeUnknown { .. } => 8,
-        Failure::Audio { .. } => 9,
+        Failure::Conflict { .. } => 9,
+        Failure::Locked { .. } => 10,
+        Failure::NotDurable { .. } => 11,
+        Failure::Audio { .. } => 12,
+    }
+}
+
+fn identity() -> FileIdentity {
+    FileIdentity {
+        bytes: 0,
+        sha256: "0".repeat(64),
     }
 }
 
@@ -66,6 +77,16 @@ fn failures() -> Vec<Failure> {
             sequence: Some(0),
         },
         Failure::OutcomeUnknown { message: message() },
+        Failure::Conflict {
+            message: message(),
+            found: None,
+        },
+        Failure::Conflict {
+            message: message(),
+            found: Some(identity()),
+        },
+        Failure::Locked { message: message() },
+        Failure::NotDurable { message: message() },
         Failure::Audio {
             reason: aoto_ipc::AudioRefusalReason::UnknownDevice,
             message: message(),
@@ -134,19 +155,58 @@ fn samples() -> Vec<String> {
     // どの variant も、少なくとも 1 つ。
     let mut kinds: Vec<usize> = failures.iter().map(index).collect();
     kinds.dedup();
-    assert_eq!(kinds, (0..=9).collect::<Vec<_>>());
+    assert_eq!(kinds, (0..=12).collect::<Vec<_>>());
     // `Failure::kind` は、JSON の `kind` と同じ名前。
     for failure in &failures {
         let json = serde_json::to_value(failure).expect("json");
         assert_eq!(json["kind"], failure.kind(), "{failure:?}");
     }
+    let recoverable = |path: Option<&str>, problem: Option<&str>| Recoverable {
+        journal: DocumentId::named(b""),
+        path: path.map(str::to_owned),
+        current: false,
+        bytes: 0,
+        problem: problem.map(str::to_owned),
+    };
     let answer = |path: Option<&str>, audio: Option<AudioReport>| {
         Response::Ok(Answer {
             view: Session::default().view(),
             path: path.map(PathBuf::from),
             document: DocumentId::named(b""),
             sequence: 0,
+            // 開いているファイルがある答えには、前の起動が残した作業も並べる。
+            recovery: path.map_or_else(Vec::new, |path| {
+                vec![recoverable(Some(path), None), recoverable(None, Some(""))]
+            }),
+            recovery_bytes: u64::from(path.is_some()),
+            // 守りの状態は、どの答えにも出る。取り戻した文書の答えには、その結果も。
+            protection: match path {
+                Some(_) => Protection::Degraded {
+                    reason: String::new(),
+                },
+                None => Protection::Protected,
+            },
+            recovered: path.map(|_| RecoveredWork {
+                journal: DocumentId::named(b""),
+                entries: 0,
+                dropped_last_entry: false,
+            }),
             audio: audio.map(Box::new),
+        })
+    };
+    let unprotected = || {
+        Response::Ok(Answer {
+            view: Session::default().view(),
+            path: None,
+            document: DocumentId::named(b""),
+            sequence: 0,
+            recovery: Vec::new(),
+            recovery_bytes: 0,
+            protection: Protection::Off {
+                reason: String::new(),
+            },
+            recovered: None,
+            audio: None,
         })
     };
     let expected = Expected::seen(DocumentId::named(b""), 0.into());
@@ -179,6 +239,26 @@ fn samples() -> Vec<String> {
         },
         Request::Save {
             path: None,
+            overwrite: None,
+            expected,
+        },
+        Request::Save {
+            path: Some(PathBuf::new()),
+            overwrite: Some(identity()),
+            expected: Expected::NOTHING,
+        },
+        Request::Recover {
+            journal: DocumentId::named(b""),
+            force: false,
+            expected,
+        },
+        Request::Recover {
+            journal: DocumentId::named(b""),
+            force: true,
+            expected: Expected::NOTHING,
+        },
+        Request::RecoveryDiscard {
+            journal: DocumentId::named(b""),
             expected,
         },
         Request::AudioStatus,
@@ -216,6 +296,7 @@ fn samples() -> Vec<String> {
     [
         answer(None, None),
         answer(Some("a.aoto"), None),
+        unprotected(),
         answer(None, Some(audio_report(false))),
         answer(None, Some(audio_report(true))),
     ]
@@ -236,10 +317,15 @@ fn bindings_dir() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../apps/desktop/src/bindings")
 }
 
-/// 指紋の根。ソケットを渡る JSON のうち、TypeScript の型があるもの: 依頼と、応答に入る表示。
-const WIRE_ROOTS: [&str; 4] = [
+/// 指紋の根。ソケットを渡る JSON のうち、TypeScript の型があるもの: 依頼と、応答に入る表示、
+/// 応答に並ぶ、前の起動が残した作業 (`Answer::recovery`)、守りの状態 (`Answer::protection`)、取り戻した結果 (`Answer::recovered`)、
+/// 音声の依頼への答えと、その断りの種類。
+const WIRE_ROOTS: [&str; 7] = [
     "Request",
     "ProjectView",
+    "Recoverable",
+    "Protection",
+    "RecoveredWork",
     "AudioReport",
     "AudioRefusalReason",
 ];

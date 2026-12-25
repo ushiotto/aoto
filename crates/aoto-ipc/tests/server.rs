@@ -80,6 +80,10 @@ impl State {
             path: None,
             document: self.document(),
             sequence: self.runs.load(Ordering::SeqCst) as u64,
+            recovery: Vec::new(),
+            recovery_bytes: 0,
+            protection: aoto_ipc::Protection::Protected,
+            recovered: None,
             audio: None,
         }
     }
@@ -121,7 +125,9 @@ impl State {
                 self.generation.fetch_add(1, Ordering::SeqCst);
                 Response::Ok(self.answer(&s))
             }
-            Request::Save { .. } => rejected("no files in this test".to_owned()),
+            Request::Save { .. } | Request::Recover { .. } | Request::RecoveryDiscard { .. } => {
+                rejected("no files in this test".to_owned())
+            }
             Request::AudioStatus
             | Request::AudioDevices
             | Request::AudioSet { .. }
@@ -149,6 +155,10 @@ fn answer(session: &Session, sequence: usize) -> Answer {
         path: None,
         document: document(),
         sequence: sequence as u64,
+        recovery: Vec::new(),
+        recovery_bytes: 0,
+        protection: aoto_ipc::Protection::Protected,
+        recovered: None,
         audio: None,
     }
 }
@@ -450,6 +460,7 @@ fn the_wire_format_is_one_json_object_per_line() {
             r#"{"op":"save","path":null}"#,
             Request::Save {
                 path: None,
+                overwrite: None,
                 expected: Expected::NOTHING,
             },
         ),
@@ -490,6 +501,7 @@ fn the_wire_format_is_one_json_object_per_line() {
             r#"{"op":"save","path":"/a.aoto","expected_document":"86b0e2ab0b7d0a25.3","expected_revision":7}"#,
             Request::Save {
                 path: Some("/a.aoto".into()),
+                overwrite: None,
                 expected: Expected::seen(seen, 7.into()),
             },
         ),
@@ -581,7 +593,9 @@ fn the_wire_format_is_one_json_object_per_line() {
     let ok = serde_json::to_string(&Response::Ok(answer(&Session::demo(), 5))).expect("json");
     assert!(ok.starts_with(r#"{"ok":{"#), "{ok}");
     assert!(
-        ok.ends_with(r#","path":null,"document":"4ff92b72da108f6c.0","sequence":5}}"#),
+        ok.ends_with(
+            r#","path":null,"document":"4ff92b72da108f6c.0","sequence":5,"protection":{"state":"protected"}}}"#
+        ),
         "{ok}"
     );
     assert!(!ok.contains('\n'), "応答は 1 行");
@@ -1257,6 +1271,7 @@ fn a_request_that_changes_something_needs_an_id_and_a_read_does_not() {
         open("/a.aoto"),
         Request::Save {
             path: None,
+            overwrite: None,
             expected: Expected::NOTHING,
         },
     ] {
@@ -1298,7 +1313,7 @@ fn the_same_id_again_gets_the_recorded_response_and_runs_nothing() {
     let mut client = Client::connect(&fixture);
     client.line(&line(&ok));
     let first = client.text().expect("response");
-    assert!(first.contains(r#""tempo":90.0"#) && first.ends_with(r#""sequence":1}}"#));
+    assert!(first.contains(r#""tempo":90.0"#) && first.contains(r#""sequence":1,"#));
     client.line(&line(&failed));
     let second = client.text().expect("response");
     assert_eq!(
