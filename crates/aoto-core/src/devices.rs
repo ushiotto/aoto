@@ -3,7 +3,8 @@
 //! # チェーンの決まり
 //!
 //! - 先頭 (位置 1) は音源 ([`DeviceKind::Instrument`]) で、ちょうど 1 つ。挿せない・消せない・動かせない・バイパスできない。
-//! - 2 番め以降はエフェクト。同じ種類をいくつ並べてもよい。音は並び順に通る。
+//!   リターンとグループ ([`crate::TrackRole`]) のチェーンには音源がなく、位置 1 からエフェクト。
+//! - 残りはエフェクト。同じ種類をいくつ並べてもよい。音は並び順に通る。
 //! - 1 トラックに [`MAX_DEVICES_PER_TRACK`] 個まで。超える挿入は、型のあるエラー ([`ChainError::Full`]) で断る。
 //!   エンジンの状態の置き場は、いまチェーンにあるデバイスのぶんだけを、制御側が計画と一緒に確保する。
 //!
@@ -24,6 +25,7 @@ use serde::{Deserialize, Serialize};
 use crate::ids::DeviceId;
 use crate::parameters::{ParamError, ParamId, ParamValue};
 use crate::project::{BandSwitch, Distortion, Filter, Instrument, SameBits, SatShape};
+use crate::routing::TrackRole;
 
 /// 1 トラックに置けるデバイスの数の上限 (音源を含む)。
 ///
@@ -432,18 +434,25 @@ pub enum ChainError {
     )]
     InstrumentIsFixed,
     #[error(
-        "a track holds at most {MAX_DEVICES_PER_TRACK} devices (the instrument and {MAX_EFFECTS_PER_TRACK} effects): \
+        "a chain holds at most {MAX_EFFECTS_PER_TRACK} effects ({MAX_DEVICES_PER_TRACK} devices with the instrument of a track): \
          remove a device before inserting another"
     )]
     Full,
-    /// エフェクトを置けない位置。`last` は、いま置ける最後の位置。
+    /// エフェクトを置けない位置。`first` から `last` までが、いま置ける位置。
     #[error(
-        "an effect goes at position 2 to {last}, found {position} (position 1 is the instrument)"
+        "an effect goes at position {first} to {last}, found {position} (position 1 of a track is the instrument)"
     )]
-    NoSuchPosition { position: usize, last: usize },
+    NoSuchPosition {
+        position: usize,
+        first: usize,
+        last: usize,
+    },
     /// チェーンが、音源から始まっていない (ファイルや履歴から来たトラック)。
     #[error("a device chain starts with exactly one instrument")]
     NoInstrument,
+    /// リターンかグループのチェーンに、音源がある (ファイルや履歴から来たもの)。
+    #[error("only a track has an instrument, not a return or a group")]
+    NoPlaceForInstrument,
 }
 
 /// チェーン全体が決まりどおりか (コマンドを通らずに来たトラックのためのもの)。
@@ -451,26 +460,33 @@ pub enum ChainError {
 /// # Errors
 ///
 /// 音源から始まっていない、音源が 2 つある、多すぎる、値が範囲の外、のどれか。場所は、デバイスの番号 (1 始まり)。
-pub(crate) fn check_chain(devices: &[Device]) -> Result<(), (usize, String)> {
-    let Some((first, effects)) = devices.split_first() else {
-        return Err((1, ChainError::NoInstrument.to_string()));
+pub(crate) fn check_chain(role: TrackRole, devices: &[Device]) -> Result<(), (usize, String)> {
+    let effects = if role.has_clips() {
+        let first = devices.first();
+        if first.is_none_or(|first| first.kind() != DeviceKind::Instrument || first.bypassed) {
+            return Err((1, ChainError::NoInstrument.to_string()));
+        }
+        devices.get(1..).unwrap_or_default()
+    } else {
+        devices
     };
-    if first.kind() != DeviceKind::Instrument || first.bypassed {
-        return Err((1, ChainError::NoInstrument.to_string()));
-    }
-    if devices.len() > MAX_DEVICES_PER_TRACK {
-        return Err((MAX_DEVICES_PER_TRACK + 1, ChainError::Full.to_string()));
+    let skipped = devices.len() - effects.len();
+    if effects.len() > MAX_EFFECTS_PER_TRACK {
+        let extra = skipped + MAX_EFFECTS_PER_TRACK + 1;
+        return Err((extra, ChainError::Full.to_string()));
     }
     for (index, device) in devices.iter().enumerate() {
         if let Err(error) = device.settings.check() {
             return Err((index + 1, error.to_string()));
         }
     }
-    match effects
-        .iter()
-        .position(|device| device.kind() == DeviceKind::Instrument)
-    {
-        Some(index) => Err((index + 2, ChainError::InstrumentIsFixed.to_string())),
+    let mut kinds = effects.iter().map(Device::kind);
+    match kinds.position(|kind| kind == DeviceKind::Instrument) {
+        Some(index) if role.has_clips() => Err((
+            skipped + index + 1,
+            ChainError::InstrumentIsFixed.to_string(),
+        )),
+        Some(index) => Err((index + 1, ChainError::NoPlaceForInstrument.to_string())),
         None => Ok(()),
     }
 }

@@ -6,7 +6,7 @@
 use std::collections::BTreeSet;
 
 use aoto_core::strategies::{any_command, direct, edit, runtime};
-use aoto_core::{Command, CommandClass, CommandError, DeviceKind, Project, Session};
+use aoto_core::{Command, CommandClass, CommandError, DeviceKind, Project, Session, TrackRole};
 use proptest::prelude::*;
 use proptest::strategy::ValueTree;
 use proptest::test_runner::TestRunner;
@@ -25,12 +25,13 @@ fn assert_consistent(p: &Project) {
     );
     assert!(metronome.count_in_bars <= aoto_core::MAX_COUNT_IN_BARS);
     for t in &p.tracks {
-        assert_eq!(t.clips.len(), p.scenes.len());
-        // チェーン: 音源が先頭に 1 つ、上限まで、どの値も表の範囲。
-        assert!((1..=aoto_core::MAX_DEVICES_PER_TRACK).contains(&t.devices.len()));
+        let own = usize::from(t.role == TrackRole::Track);
+        assert_eq!(t.clips.len(), p.scenes.len() * own);
+        // チェーン: トラックだけが、先頭に音源を 1 つ持つ。エフェクトは上限まで、どの値も表の範囲。
+        assert!((own..=aoto_core::MAX_EFFECTS_PER_TRACK + own).contains(&t.devices.len()));
         for (index, device) in t.devices.iter().enumerate() {
-            assert_eq!(device.kind() == DeviceKind::Instrument, index == 0);
-            assert!(!(index == 0 && device.bypassed));
+            assert_eq!(device.kind() == DeviceKind::Instrument, index < own);
+            assert!(!(index < own && device.bypassed));
             device.settings.check().expect("in range");
         }
         for clip in t.clips.iter().flatten() {

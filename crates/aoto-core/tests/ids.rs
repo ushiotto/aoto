@@ -164,6 +164,16 @@ fn with_ids(original: &Command, project: &Project, clip_ids: bool) -> (Command, 
         original,
         Command::SceneLaunch { .. } | Command::ClipSet { .. }
     );
+    // 音の行き先 (センドの宛先と、入るグループ)。
+    for field in ["to", "group"] {
+        let target = number(&json[field])
+            .and_then(|n| n.checked_sub(1))
+            .and_then(|i| project.tracks.get(i));
+        if let Some(target) = target {
+            json[field] = by_id(target.id.get());
+            replaced += 1;
+        }
+    }
     let note = number(&json["note"])
         .and_then(|n| n.checked_sub(1))
         .and_then(|i| clip?.notes.get(i));
@@ -250,7 +260,10 @@ proptest! {
                 );
                 changed += usize::from(was.own != now.own);
             }
-            prop_assert!(changed <= 1, "{c:?} が {changed} 個の中身を変えました");
+            // リターンを消すと、そこへのセンドも、どのトラックからも消える。
+            if !matches!(c, Command::TrackRemove { .. }) {
+                prop_assert!(changed <= 1, "{c:?} が {changed} 個の中身を変えました");
+            }
 
             // 消すコマンドは、指したものとその中身だけを消す。
             let gone: BTreeSet<u64> = before.keys().filter(|id| !after.contains_key(id)).copied().collect();
@@ -260,9 +273,20 @@ proptest! {
                         Ref::Position(number) => project.tracks[number - 1].id.get(),
                         Ref::Id { id } => id.get(),
                     };
+                    // グループは、入れ子の中身ごと消える。
+                    let inside = |mut id: u64| loop {
+                        if id == target {
+                            break true;
+                        }
+                        let track = project.tracks.iter().find(|track| track.id.get() == id);
+                        match track.and_then(|track| track.output) {
+                            Some(group) => id = group.get(),
+                            None => break false,
+                        }
+                    };
                     let expected: BTreeSet<u64> = before
                         .iter()
-                        .filter(|(id, entity)| **id == target || entity.track == Some(target))
+                        .filter(|(id, entity)| inside(entity.track.unwrap_or(**id)))
                         .map(|(id, _)| *id)
                         .collect();
                     prop_assert_eq!(gone, expected, "{:?}", c);
@@ -458,7 +482,7 @@ fn the_id_translation_used_by_the_equivalence_test_covers_every_selector() {
             }
             assert_ne!(same, c);
             let json = serde_json::to_value(&same).expect("serialize");
-            for field in ["track", "scene", "note", "device"] {
+            for field in ["track", "scene", "note", "device", "to", "group"] {
                 for key in ["id", "clip"] {
                     if json[field].get(key).is_some() {
                         kinds.insert((json["type"].as_str().expect("type").to_owned(), field, key));
@@ -467,7 +491,7 @@ fn the_id_translation_used_by_the_equivalence_test_covers_every_selector() {
             }
         }
     }
-    // 25 個のコマンドが track を、13 個が scene を、4 個が note を、4 個が device を取る。クリップの ID で指せるのは 11 個。
+    // 29 個のコマンドが track を、13 個が scene を、4 個が note を、4 個が device を、3 個が to を、1 個が group を取る。クリップの ID で指せるのは 11 個。
     let count = |field: &str, key: &str| {
         kinds
             .iter()
@@ -480,9 +504,11 @@ fn the_id_translation_used_by_the_equivalence_test_covers_every_selector() {
             count("scene", "id"),
             count("scene", "clip"),
             count("note", "id"),
-            count("device", "id")
+            count("device", "id"),
+            count("to", "id"),
+            count("group", "id")
         ),
-        (25, 13, 11, 4, 4),
+        (29, 13, 11, 4, 4, 3, 1),
         "{kinds:?}"
     );
 }

@@ -12,6 +12,7 @@ mod launch;
 mod mixer;
 mod parameters;
 mod project;
+mod routing;
 mod runtime;
 mod session;
 #[cfg(feature = "proptest")]
@@ -41,6 +42,7 @@ pub use project::{
     BandSwitch, Clip, Distortion, Filter, Instrument, InvalidProject, Location, Note, Project,
     SatShape, Scene, Track, MAX_BPM, MAX_CLIP_BEATS, MAX_NOTES_PER_CLIP, MAX_TRACKS, MIN_BPM,
 };
+pub use routing::{Heard, RoutingError, TrackRole, TrackSend, MAX_GROUP_DEPTH, MAX_RETURNS};
 pub use runtime::{
     LaneReport, Launch, LaunchAction, LaunchReport, LaunchRequest, Playing, Runtime, SlotPhase,
     SlotState, MAX_PENDING_LAUNCHES,

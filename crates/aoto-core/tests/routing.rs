@@ -1,0 +1,510 @@
+//! リターン・グループ・センド: 何が通り、何を断り、消したときに何が残り、ソロとミュートで何が聞こえるか。
+
+#![cfg(test)]
+
+use aoto_core::strategies::{edit, routing};
+use aoto_core::{
+    ChainError, Command, CommandError, DeviceKind, MixParam, Project, RoutingError, Session,
+    TrackId, TrackRole, MAX_EFFECTS_PER_TRACK, MAX_GROUP_DEPTH, MAX_RETURNS, MAX_TRACKS,
+};
+use proptest::prelude::*;
+
+fn name() -> String {
+    "x".to_owned()
+}
+
+fn output(track: usize, group: impl Into<Option<usize>>) -> Command {
+    Command::TrackSetOutput {
+        track: track.into(),
+        group: group.into().map(Into::into),
+    }
+}
+
+fn send(track: usize, to: usize, level_db: f32) -> Command {
+    Command::SendSet {
+        track: track.into(),
+        to: to.into(),
+        level_db,
+    }
+}
+
+fn pre(track: usize, to: usize, pre: bool) -> Command {
+    Command::SendSetPre {
+        track: track.into(),
+        to: to.into(),
+        pre,
+    }
+}
+
+fn solo(track: usize) -> Command {
+    Command::TrackSetSolo {
+        track: track.into(),
+        soloed: true,
+    }
+}
+
+fn mute(track: usize) -> Command {
+    Command::TrackSetMute {
+        track: track.into(),
+        muted: true,
+    }
+}
+
+/// トラック 1・2、グループ 3・4、リターン 5・6。
+fn desk(commands: &[Command]) -> Session {
+    let mut s = Session::default();
+    for command in [
+        Command::SceneAdd { name: name() },
+        Command::TrackAdd { name: name() },
+        Command::TrackAdd { name: name() },
+        Command::GroupAdd { name: name() },
+        Command::GroupAdd { name: name() },
+        Command::ReturnAdd { name: name() },
+        Command::ReturnAdd { name: name() },
+    ]
+    .iter()
+    .chain(commands)
+    {
+        s.dispatch(command).expect("setup");
+    }
+    s
+}
+
+fn id(s: &Session, track: usize) -> TrackId {
+    s.project().tracks[track - 1].id
+}
+
+fn json(s: &Session) -> String {
+    serde_json::to_string(s).expect("json")
+}
+
+/// 断られて、何も変わらない。
+fn refused(s: &mut Session, command: &Command) -> CommandError {
+    let before = json(s);
+    let error = s.dispatch(command).expect_err("refused");
+    assert_eq!(json(s), before, "{command:?}");
+    error
+}
+
+/// 行き先が、すべてあって、種類が合っていて、輪がなく、深すぎない。`check_routing` とは別の書き方で確かめる:
+/// 行き先のないものから 1 つずつ外していき、全部外せれば輪はない。
+fn assert_routed(project: &Project) {
+    let role = |id: TrackId| {
+        let mut tracks = project.tracks.iter();
+        tracks.find(|t| t.id == id).map(|t| t.role)
+    };
+    let mut left: Vec<_> = project.tracks.iter().collect();
+    for track in &left {
+        if let Some(group) = track.output {
+            assert_eq!(role(group), Some(TrackRole::Group));
+            assert_ne!(track.role, TrackRole::Return);
+        }
+        assert!(track.sends.iter().is_sorted_by(|a, b| a.to < b.to));
+        for send in &track.sends {
+            assert_eq!(role(send.to), Some(TrackRole::Return));
+            MixParam::VolumeDb.check(send.level_db).expect("level");
+        }
+        if track.role != TrackRole::Track {
+            assert!(track.clips.is_empty() && !track.strip.armed);
+            assert!(track.devices.len() <= MAX_EFFECTS_PER_TRACK);
+        }
+    }
+    while !left.is_empty() {
+        let before = left.len();
+        let waiting = left.clone();
+        left.retain(|track| {
+            let mut to = track.output.iter().chain(track.sends.iter().map(|s| &s.to));
+            to.any(|to| waiting.iter().any(|other| other.id == *to))
+        });
+        assert!(left.len() < before, "輪があります: {left:?}");
+    }
+    for track in &project.tracks {
+        let mut depth = usize::from(track.role == TrackRole::Group);
+        let mut group = track.output;
+        while let Some(id) = group {
+            depth += 1;
+            let mut tracks = project.tracks.iter();
+            group = tracks.find(|t| t.id == id).and_then(|t| t.output);
+        }
+        assert!(depth <= MAX_GROUP_DEPTH);
+    }
+    let returns = project.tracks.iter();
+    assert!(returns.filter(|t| t.role == TrackRole::Return).count() <= MAX_RETURNS);
+    project.validate().expect("valid");
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(400))]
+
+    /// どんな編集・バッチ・Undo・Redo の並びでも、輪も、宛先のないセンドも、いないグループもできない。
+    /// 断ったものは何も変えず、保存して読み直した履歴も検査を通る。
+    #[test]
+    fn no_sequence_of_edits_makes_a_loop_or_a_dangling_target(
+        steps in prop::collection::vec(
+            prop_oneof![
+                6 => prop::collection::vec(prop_oneof![5 => routing(), 1 => edit()], 1..5),
+                2 => Just(vec![Command::Undo]),
+                1 => Just(vec![Command::Redo]),
+            ],
+            0..60,
+        )
+    ) {
+        let mut s = Session::demo();
+        for step in &steps {
+            let before = s.clone();
+            let done = match step.as_slice() {
+                [one] => s.dispatch(one),
+                many => s.transact(many, None, None),
+            };
+            if done.is_err() {
+                prop_assert_eq!(&s, &before);
+            }
+            assert_routed(s.project());
+        }
+        let back: Session = serde_json::from_str(&json(&s)).expect("json");
+        back.validate_history().expect("history");
+        while s.dispatch(&Command::Undo).is_ok() {
+            assert_routed(s.project());
+        }
+    }
+}
+
+#[test]
+fn returns_and_groups_have_a_strip_and_effects_but_no_clips_and_no_instrument() {
+    let mut s = desk(&[]);
+    for bus in [3, 5] {
+        let role = s.project().tracks[bus - 1].role;
+        for command in [
+            Command::ClipSet {
+                track: bus.into(),
+                scene: 1.into(),
+                name: name(),
+            },
+            Command::ClipLaunch {
+                track: bus.into(),
+                scene: 1.into(),
+            },
+            Command::TrackStop { track: bus.into() },
+            Command::TrackStopNow { track: bus.into() },
+            Command::TrackSetArm {
+                track: bus.into(),
+                armed: true,
+            },
+        ] {
+            let error = refused(&mut s, &command);
+            let track = bus.into();
+            assert_eq!(error, CommandError::NoClips { track, role });
+        }
+        let insert = |position, kind| Command::DeviceInsert {
+            track: bus.into(),
+            position,
+            kind,
+        };
+        refused(&mut s, &insert(1, DeviceKind::Instrument));
+        refused(&mut s, &insert(2, DeviceKind::Gain));
+        for _ in 0..MAX_EFFECTS_PER_TRACK {
+            s.dispatch(&insert(1, DeviceKind::Gain)).expect("effect");
+        }
+        let full = refused(&mut s, &insert(1, DeviceKind::Gain));
+        assert_eq!(full, CommandError::Chain(ChainError::Full));
+        // 先頭のエフェクトも、バイパスし、動かし、抜ける。
+        for command in [
+            Command::DeviceSetBypass {
+                track: bus.into(),
+                device: 1.into(),
+                bypassed: true,
+            },
+            Command::DeviceMove {
+                track: bus.into(),
+                device: 1.into(),
+                position: 2,
+            },
+            Command::DeviceRemove {
+                track: bus.into(),
+                device: 1.into(),
+            },
+            Command::TrackSetMix {
+                track: bus.into(),
+                param: MixParam::VolumeDb,
+                value: -6.0,
+            },
+        ] {
+            s.dispatch(&command).expect("a strip and a chain");
+        }
+        assert!(s.project().tracks[bus - 1].devices[0].bypassed);
+    }
+    // シーンの起動は、クリップのないものを飛ばす。シーンを足しても、スロットはできない。
+    s.dispatch(&Command::SceneAdd { name: name() })
+        .expect("scene");
+    s.dispatch(&Command::SceneLaunch { scene: 1.into() })
+        .expect("launch");
+    assert!(s.runtime().requests_of(id(&s, 3)).is_empty());
+    assert_routed(s.project());
+}
+
+#[test]
+fn outputs_go_to_groups_and_sends_to_returns_and_neither_can_loop() {
+    let mut s = desk(&[
+        output(1, 3),
+        output(3, 4),
+        send(1, 5, -6.0),
+        send(5, 6, 0.0),
+    ]);
+    let ids: Vec<TrackId> = (1..=6).map(|track| id(&s, track)).collect();
+    for (command, expected) in [
+        (output(4, 3), RoutingError::Loop(ids[3])),
+        (output(3, 3), RoutingError::Loop(ids[2])),
+        (output(2, 1), RoutingError::NotAGroup(ids[0])),
+        (output(2, 5), RoutingError::NotAGroup(ids[4])),
+        (output(5, 3), RoutingError::ReturnIntoGroup),
+        (send(1, 2, 0.0), RoutingError::NotAReturn(ids[1])),
+        (send(1, 3, 0.0), RoutingError::NotAReturn(ids[2])),
+        (send(5, 5, 0.0), RoutingError::Loop(ids[4])),
+        (send(6, 5, 0.0), RoutingError::Loop(ids[5])),
+        (
+            pre(2, 5, true),
+            RoutingError::NoSuchSend {
+                from: ids[1],
+                to: ids[4],
+            },
+        ),
+        (
+            Command::SendRemove {
+                track: 2.into(),
+                to: 5.into(),
+            },
+            RoutingError::NoSuchSend {
+                from: ids[1],
+                to: ids[4],
+            },
+        ),
+    ] {
+        assert_eq!(refused(&mut s, &command), CommandError::Routing(expected));
+    }
+    refused(&mut s, &send(1, 5, 6.1));
+    refused(&mut s, &send(1, 5, f32::NAN));
+    // 量を変えても、前からかあとからかは残る。もう一度足しても、宛先 1 つにつき 1 つ。
+    for command in [pre(1, 5, true), send(1, 5, 3.0)] {
+        s.dispatch(&command).expect("send");
+    }
+    let sends = &s.project().tracks[0].sends;
+    assert_eq!(sends.len(), 1);
+    assert!(sends[0].pre && sends[0].level_db == 3.0);
+}
+
+#[test]
+fn the_limits_are_refused_at_exactly_one_more() {
+    let mut s = Session::default();
+    for _ in 0..MAX_RETURNS {
+        s.dispatch(&Command::ReturnAdd { name: name() })
+            .expect("return");
+    }
+    assert_eq!(
+        refused(&mut s, &Command::ReturnAdd { name: name() }),
+        CommandError::Routing(RoutingError::TooManyReturns)
+    );
+    let first = MAX_RETURNS + 1;
+    for depth in 0..=MAX_GROUP_DEPTH {
+        s.dispatch(&Command::GroupAdd { name: name() })
+            .expect("group");
+        if (1..MAX_GROUP_DEPTH).contains(&depth) {
+            s.dispatch(&output(first + depth - 1, first + depth))
+                .expect("nest");
+        }
+    }
+    // 8 段の外側にも、内側にも、もう 1 段は足せない。
+    let last = first + MAX_GROUP_DEPTH;
+    let deep = CommandError::Routing(RoutingError::TooDeep);
+    assert_eq!(refused(&mut s, &output(last - 1, last)), deep);
+    assert_eq!(refused(&mut s, &output(last, first)), deep);
+    while s.project().tracks.len() < MAX_TRACKS {
+        s.dispatch(&Command::TrackAdd { name: name() })
+            .expect("track");
+    }
+    s.dispatch(&output(MAX_TRACKS, first))
+        .expect("a track is not a level");
+    refused(&mut s, &Command::GroupAdd { name: name() });
+    refused(&mut s, &Command::TrackAdd { name: name() });
+}
+
+/// リターンを消すとそこへのセンドが、グループを消すと中身が消える。Undo で、順番も含めてすべて戻り、Redo で同じに消える。
+#[test]
+fn removing_a_return_or_a_group_takes_its_sends_or_members_and_undo_brings_all_back() {
+    let mut s = desk(&[
+        output(1, 3),
+        output(3, 4),
+        send(1, 5, -6.0),
+        send(2, 5, -3.0),
+        send(2, 6, -9.0),
+        send(4, 5, 0.0),
+        send(6, 5, 1.0),
+    ]);
+    let full = s.project().clone();
+    let remove = |track: usize| Command::TrackRemove {
+        track: track.into(),
+    };
+    s.dispatch(&remove(5)).expect("remove the return");
+    let gone = full.tracks[4].id;
+    assert_eq!(s.project().tracks.len(), 5);
+    assert!(s.project().tracks.iter().all(|t| t.send_to(gone).is_none()));
+    assert_eq!(
+        s.project().tracks[1].sends.len(),
+        1,
+        "ほかのセンドは残ります"
+    );
+    let without = s.project().clone();
+    s.dispatch(&Command::Undo).expect("undo");
+    assert_eq!(s.project(), &full);
+    s.dispatch(&Command::Redo).expect("redo");
+    assert_eq!(s.project(), &without);
+    s.dispatch(&Command::Undo).expect("undo");
+
+    s.dispatch(&remove(4)).expect("remove the outer group");
+    let left: Vec<TrackId> = s.project().tracks.iter().map(|t| t.id).collect();
+    assert_eq!(left, [1, 4, 5].map(|index| full.tracks[index].id));
+    s.dispatch(&Command::Undo).expect("undo");
+    assert_eq!(s.project(), &full);
+}
+
+#[test]
+fn a_gesture_on_one_send_is_one_step_and_other_sends_and_the_switch_are_not() {
+    let mut s = desk(&[send(1, 5, 0.0), send(1, 6, 0.0)]);
+    let start = s.undo_depth();
+    for (command, depth) in [
+        (send(1, 5, -1.0), 1),
+        (send(1, 5, -2.0), 1),
+        (send(1, 6, -2.0), 2),
+        (pre(1, 6, true), 3),
+        (send(1, 5, -3.0), 4),
+    ] {
+        s.dispatch_with(&command, None, Some("a")).expect("edit");
+        assert_eq!(s.undo_depth() - start, depth, "{command:?}");
+    }
+}
+
+/// どの道が開いているか: (トラックの番号, 出力, センドごと)。
+type Open<'a> = (usize, bool, &'a [bool]);
+
+#[test]
+fn mute_and_solo_open_exactly_the_paths_in_the_table() {
+    // 1 はグループ 3 の中。1 と 2 とグループ 3 が、リターン 5 へ送る。2 は 6 へも送る。
+    let base = [
+        output(1, 3),
+        send(1, 5, 0.0),
+        send(2, 5, 0.0),
+        send(2, 6, 0.0),
+        send(3, 5, 0.0),
+    ];
+    let cases: [(&[Command], [Open<'_>; 5]); 8] = [
+        (
+            &[],
+            [
+                (1, true, &[true]),
+                (2, true, &[true, true]),
+                (3, true, &[true]),
+                (5, true, &[]),
+                (6, true, &[]),
+            ],
+        ),
+        // ミュート: 出力と、あとから送るセンドが閉じ、前から送るセンドは開いたまま。
+        (
+            &[pre(2, 6, true), mute(2)],
+            [
+                (1, true, &[true]),
+                (2, false, &[false, true]),
+                (3, true, &[true]),
+                (5, true, &[]),
+                (6, true, &[]),
+            ],
+        ),
+        // グループのミュート: 中身のセンドは、グループを通らないので残る。
+        (
+            &[mute(3)],
+            [
+                (1, true, &[true]),
+                (2, true, &[true, true]),
+                (3, false, &[false]),
+                (5, true, &[]),
+                (6, true, &[]),
+            ],
+        ),
+        // メンバーのソロ: 通っていくグループも開く。ほかのトラックは、前から送るセンドも黙る。
+        (
+            &[pre(2, 6, true), solo(1)],
+            [
+                (1, true, &[true]),
+                (2, false, &[false, false]),
+                (3, true, &[true]),
+                (5, true, &[]),
+                (6, true, &[]),
+            ],
+        ),
+        // グループのソロ: 中身と、中身のセンド。
+        (
+            &[solo(3)],
+            [
+                (1, true, &[true]),
+                (2, false, &[false, false]),
+                (3, true, &[true]),
+                (5, true, &[]),
+                (6, true, &[]),
+            ],
+        ),
+        // リターンのソロ: そこへ送る音だけ。グループへの道は、グループがそのリターンへ送るので開く。
+        (
+            &[solo(5)],
+            [
+                (1, true, &[true]),
+                (2, false, &[true, false]),
+                (3, false, &[true]),
+                (5, true, &[]),
+                (6, false, &[]),
+            ],
+        ),
+        // トラックとリターンのソロ。
+        (
+            &[solo(2), solo(5)],
+            [
+                (1, true, &[true]),
+                (2, true, &[true, true]),
+                (3, false, &[true]),
+                (5, true, &[]),
+                (6, true, &[]),
+            ],
+        ),
+        // ミュートしたソロも、ソロとして数える。
+        (
+            &[solo(1), mute(1)],
+            [
+                (1, false, &[false]),
+                (2, false, &[false, false]),
+                (3, true, &[true]),
+                (5, true, &[]),
+                (6, true, &[]),
+            ],
+        ),
+    ];
+    for (commands, expected) in cases {
+        let s = desk(&[&base[..], commands].concat());
+        let heard = s.project().heard();
+        for (track, output, sends) in expected {
+            let found = &heard[track - 1];
+            assert_eq!(
+                (found.output, found.sends.as_slice()),
+                (output, sends),
+                "トラック {track}: {commands:?}"
+            );
+        }
+    }
+}
+
+/// リターンがリターンへ送る道も、ソロでたどる。
+#[test]
+fn soloing_a_return_keeps_the_returns_on_its_way() {
+    let chain = [send(1, 5, 0.0), send(5, 6, 0.0)];
+    let up = desk(&[&chain[..], &[solo(6)]].concat()).project().heard();
+    assert_eq!((up[0].output, &up[0].sends[..]), (false, &[true][..]));
+    assert_eq!((up[4].output, &up[4].sends[..]), (false, &[true][..]));
+    let down = desk(&[&chain[..], &[solo(5)]].concat()).project().heard();
+    assert!(down[4].output && down[4].sends[0] && down[5].output);
+}

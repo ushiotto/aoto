@@ -273,16 +273,17 @@ impl Runtime {
         let global = project.launch.quantize;
         match command {
             RuntimeCommand::TrackStop { track } => {
-                let id = project.track(track)?.id;
+                let id = project.clip_track(track)?.id;
                 self.request(&[(id, LaunchAction::Stop, global)])?;
             }
             RuntimeCommand::TrackStopNow { track } => {
-                let id = project.track(track)?.id;
+                let id = project.clip_track(track)?.id;
                 self.request(&[(id, LaunchAction::Stop, LaunchQuantize::None)])?;
             }
             RuntimeCommand::SceneLaunch { scene } => {
                 let index = project.scene_index(scene)?;
-                let row = project.tracks.iter().filter_map(|track| {
+                let tracks = project.tracks.iter().filter(|track| track.role.has_clips());
+                let row = tracks.filter_map(|track| {
                     let clip = track.clips.get(index).and_then(Option::as_ref);
                     match (clip, project.launch.empty_slots) {
                         (Some(clip), _) => Some((

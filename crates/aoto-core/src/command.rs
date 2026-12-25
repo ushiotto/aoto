@@ -5,6 +5,7 @@ use crate::ids::{ClipRef, DeviceRef, NoteRef, Ref, Revision, SceneRef, TrackId, 
 use crate::launch::{EmptySlots, LaunchMode, LaunchQuantize};
 use crate::mixer::{MixError, MixParam};
 use crate::parameters::{ParamError, ParamId, ParamValue};
+use crate::routing::{RoutingError, TrackRole};
 use crate::transport::SongPosition;
 
 // 状態を変える唯一の手段。プロジェクトを変える「編集」と、再生の状態だけを変える「再生」がある (`Command::class`)。
@@ -20,11 +21,36 @@ use crate::transport::SongPosition;
 pub enum Command {
     /// トラックを末尾に追加する
     TrackAdd { name: String },
-    /// トラックを削除する
+    /// リターンを末尾に追加する (センドを受け取るトラック。クリップはなく、出力はいつもマスター。12 本まで)
+    ReturnAdd { name: String },
+    /// グループを末尾に追加する (中に入れたトラックの出力を集めるトラック。クリップはない)
+    GroupAdd { name: String },
+    /// トラックの出力をグループに入れる。group を省くとマスターに戻す。グループもグループに入れられる (8 段まで)。リターンは入れられない
+    TrackSetOutput {
+        track: TrackRef,
+        group: Option<TrackRef>,
+    },
+    /// トラック・グループ・リターンからリターン to へのセンドの量を dB で設定する (範囲は track-set-mix の `volume_db` と同じ)。なければ、ストリップのあとから送るセンドを作る。輪になる送り方は断る
+    SendSet {
+        track: TrackRef,
+        to: TrackRef,
+        #[cfg_attr(feature = "cli", arg(allow_negative_numbers = true))]
+        level_db: f32,
+    },
+    /// センドを、ストリップ (音量・パン・ミュート) の前から送る (true) / あとから送る (false)。前から送るセンドは、ミュートしても鳴る
+    SendSetPre {
+        track: TrackRef,
+        to: TrackRef,
+        #[cfg_attr(feature = "cli", arg(action = clap::ArgAction::Set))]
+        pre: bool,
+    },
+    /// センドを消す
+    SendRemove { track: TrackRef, to: TrackRef },
+    /// トラックを削除する。グループなら中身ごと消す (中身を残すには、先に track-set-output で外へ出す)。リターンなら、そこへのセンドも消す
     TrackRemove { track: TrackRef },
     /// トラック名を変える
     TrackRename { track: TrackRef, name: String },
-    /// トラックのチェーンにデバイスを挿す。position は挿したあとの位置 (1 始まり。2 から、末尾の次まで。1 は音源)
+    /// トラックのチェーンにデバイスを挿す。position は挿したあとの位置 (1 始まり。末尾の次まで。トラックでは 1 が音源なので 2 から、リターンとグループでは 1 から)
     DeviceInsert {
         track: TrackRef,
         position: usize,
@@ -32,7 +58,7 @@ pub enum Command {
     },
     /// チェーンからデバイスを抜く。device はチェーンの中の番号 (1 始まり) か id:<n>。音源 (1) は抜けない
     DeviceRemove { track: TrackRef, device: DeviceRef },
-    /// チェーンの中でデバイスを動かす。position は動かしたあとの位置 (2 から末尾まで)。エンジンの状態はデバイスについていく
+    /// チェーンの中でデバイスを動かす。position は動かしたあとの位置 (末尾まで。トラックでは 2 から)。エンジンの状態はデバイスについていく
     DeviceMove {
         track: TrackRef,
         device: DeviceRef,
@@ -66,13 +92,13 @@ pub enum Command {
         #[cfg_attr(feature = "cli", arg(action = clap::ArgAction::Set))]
         muted: bool,
     },
-    /// トラックをソロにする (true) / 戻す (false)。ソロが 1 本でもあれば、ソロでないトラックは鳴らない
+    /// トラックをソロにする (true) / 戻す (false)。ソロが 1 本でもあれば、ソロのものを通る音だけが聞こえる (グループのソロは中身ごと。リターンは、トラックのソロでは黙らない)
     TrackSetSolo {
         track: TrackRef,
         #[cfg_attr(feature = "cli", arg(action = clap::ArgAction::Set))]
         soloed: bool,
     },
-    /// トラックを録音の対象にする (true) / 戻す (false)。いまは印だけで、音には関わらない
+    /// トラックを録音の対象にする (true) / 戻す (false)。いまは印だけで、音には関わらない。リターンとグループにはない
     TrackSetArm {
         track: TrackRef,
         #[cfg_attr(feature = "cli", arg(action = clap::ArgAction::Set))]
@@ -286,6 +312,12 @@ impl Command {
     pub(crate) fn route(&self) -> Route<'_> {
         match self {
             Self::TrackAdd { .. }
+            | Self::ReturnAdd { .. }
+            | Self::GroupAdd { .. }
+            | Self::TrackSetOutput { .. }
+            | Self::SendSet { .. }
+            | Self::SendSetPre { .. }
+            | Self::SendRemove { .. }
             | Self::TrackRemove { .. }
             | Self::TrackRename { .. }
             | Self::DeviceInsert { .. }
@@ -375,6 +407,12 @@ pub enum CommandError {
     /// ストリップかマスターの値が通らない (範囲の外、数でない)。何も変えていない。
     #[error("invalid parameter: {0}")]
     InvalidMix(#[from] MixError),
+    /// 音の行き先の決まりに反する (輪、深すぎる入れ子、グループやリターンでない宛先)。何も変えていない。
+    #[error("{0}")]
+    Routing(#[from] RoutingError),
+    /// クリップを持つトラックにしかできない操作を、リターンかグループにした。何も変えていない。
+    #[error("track {track} is a {role}: it has no clips, no instrument and nothing to record")]
+    NoClips { track: TrackRef, role: TrackRole },
     /// チェーンの決まりに反する (音源は動かせない、多すぎる、置けない位置)。何も変えていない。
     #[error("{0}")]
     Chain(#[from] ChainError),

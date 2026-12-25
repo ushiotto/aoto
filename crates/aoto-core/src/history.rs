@@ -29,7 +29,7 @@
 //! (Undo 1 回で、動かす前に戻る)。
 //!
 //! - 直前の段も今回の編集も、変更が **ちょうど 1 つ** で、どちらも値の書き換え
-//!   (テンポ、トラックの名前、デバイスのパラメータ、バイパス、ストリップとマスターの値、クリップの長さ、ノートの値)。
+//!   (テンポ、トラックの名前、デバイスのパラメータ、バイパス、ストリップとマスターの値、出力の先、センドの値、クリップの長さ、ノートの値)。
 //! - 2 つの変更の宛先 (どのトラック・デバイス・クリップ・ノートか) が同じ。
 //! - 2 つの変更が書き換えた **パラメータが同じ**。デバイスのパラメータは、変更そのものが名前
 //!   ([`crate::ParamId`]) を持つ: 同じデバイスでも Cutoff と Resonance は別。ノートは位置 (高さ・開始) と長さと強さが別
@@ -58,7 +58,7 @@ use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 
 use crate::command::CommandError;
-use crate::devices::{ChainError, Device, DeviceKind, MAX_DEVICES_PER_TRACK};
+use crate::devices::{ChainError, Device, DeviceKind, MAX_EFFECTS_PER_TRACK};
 use crate::ids::{DeviceId, Raw, TrackId, MAX_COUNTER};
 use crate::launch::{ClipLaunchSettings, LaunchSettings};
 use crate::mixer::{MixParam, Switch};
@@ -67,6 +67,7 @@ use crate::project::{
     check_clip, check_clip_length, check_devices, check_note, check_note_count, check_tempo,
     check_track_count, Clip, Note, Project, SameBits, Scene, Track,
 };
+use crate::routing::{TrackRole, TrackSend};
 use crate::transport::TransportSettings;
 
 /// 履歴 (Undo と Redo を合わせたもの) の大きさの上限 (バイト)。[`History::bytes`] で数える。
@@ -172,6 +173,19 @@ pub(crate) enum Change {
         param: ParamId,
         before: ParamValue,
         after: ParamValue,
+    },
+    /// 出力の先 (グループ。`None` ならマスター) の書き換え。
+    Output {
+        track_id: TrackId,
+        before: Option<TrackId>,
+        after: Option<TrackId>,
+    },
+    /// リターン `to` へのセンド 1 つの書き換え。`None` は、センドがないこと。
+    Send {
+        track_id: TrackId,
+        to: TrackId,
+        before: Option<TrackSend>,
+        after: Option<TrackSend>,
     },
     /// ストリップの数の値 1 つの書き換え。宛先は、トラックの ID と値の名前。
     StripValue {
@@ -305,7 +319,7 @@ fn clip_at(project: &mut Project, track: usize, scene: usize) -> Result<&mut Cli
 fn insert_track(project: &mut Project, track: usize, value: &Track) -> Result<(), CommandError> {
     let index = insertion(track, project.tracks.len(), "track")?;
     check_track_count(project.tracks.len() + 1)?;
-    if value.clips.len() != project.scenes.len() {
+    if value.clips.len() != value.slots(project.scenes.len()) {
         return Err(broken(format!(
             "track {track} comes back with {} slots for {} scenes",
             value.clips.len(),
@@ -317,8 +331,13 @@ fn insert_track(project: &mut Project, track: usize, value: &Track) -> Result<()
     for clip in value.clips.iter().flatten() {
         check_clip(clip)?;
     }
+    if value.strip.armed && !value.role.has_clips() {
+        return Err(broken(format!("a {} cannot be armed", value.role)));
+    }
     project.tracks.insert(index, value.clone());
-    Ok(())
+    keep_routed(project, |project| {
+        project.tracks.remove(index);
+    })
 }
 
 fn remove_track(project: &mut Project, track: usize, value: &Track) -> Result<(), CommandError> {
@@ -328,14 +347,35 @@ fn remove_track(project: &mut Project, track: usize, value: &Track) -> Result<()
             "track {track} is not the one that was recorded"
         )));
     }
-    project.tracks.remove(index);
-    Ok(())
+    let removed = project.tracks.remove(index);
+    keep_routed(project, |project| project.tracks.insert(index, removed))
+}
+
+/// 適用し終えた変更のあと、音の行き先が決まりどおりかを確かめる。だめなら `revert` で戻して断る。
+fn keep_routed(
+    project: &mut Project,
+    revert: impl FnOnce(&mut Project),
+) -> Result<(), CommandError> {
+    let checked = project.check_routing();
+    checked.map_err(|(_, error)| {
+        revert(project);
+        error.into()
+    })
+}
+
+/// センドを、宛先の ID の順のまま入れ替える。
+fn put_send(sends: &mut Vec<TrackSend>, to: TrackId, send: Option<TrackSend>) {
+    sends.retain(|own| own.to != to);
+    if let Some(send) = send {
+        let at = sends.partition_point(|own| own.to < send.to);
+        sends.insert(at, send);
+    }
 }
 
 /// エフェクト (音源ではないデバイス) の、チェーンの中の位置 (0 始まり)。音源の位置 (1) は断る。
 fn effect_at(chain: &[Device], track: usize, device: usize) -> Result<usize, CommandError> {
     let index = position(device, chain.len(), &format!("device of track {track},"))?;
-    if index == 0 {
+    if chain.get(index).map(Device::kind) == Some(DeviceKind::Instrument) {
         return Err(ChainError::InstrumentIsFixed.into());
     }
     Ok(index)
@@ -347,12 +387,14 @@ fn insert_device(
     device: usize,
     value: &Device,
 ) -> Result<(), CommandError> {
-    let chain = &mut track_at(project, track)?.devices;
+    let target = track_at(project, track)?;
+    let first = target.first_effect();
+    let chain = &mut target.devices;
     let index = insertion(device, chain.len(), "device")?;
-    if index == 0 || value.kind() == DeviceKind::Instrument {
+    if index < first || value.kind() == DeviceKind::Instrument {
         return Err(ChainError::InstrumentIsFixed.into());
     }
-    if chain.len() >= MAX_DEVICES_PER_TRACK {
+    if chain.len() >= first + MAX_EFFECTS_PER_TRACK {
         return Err(ChainError::Full.into());
     }
     value.settings.check()?;
@@ -391,24 +433,29 @@ fn move_device(
     Ok(())
 }
 
-/// ID が `track_id` のトラックの、ID が `device_id` のデバイスと、チェーンの中の位置 (0 始まり)。
+/// ID が `track_id` のトラックの、ID が `device_id` のデバイス。
 fn device_by_id(
     project: &mut Project,
     track_id: TrackId,
     device_id: DeviceId,
-) -> Result<(usize, &mut Device), CommandError> {
+) -> Result<&mut Device, CommandError> {
     let track = track_by_id(project, track_id)?;
-    let chain = track.devices.iter_mut().enumerate();
+    let mut chain = track.devices.iter_mut();
     chain
-        .into_iter()
-        .find(|(_, device)| device.id == device_id)
+        .find(|device| device.id == device_id)
         .ok_or_else(|| broken(format!("track {track_id} has no device {device_id}")))
+}
+
+/// スロットを持つトラック。
+fn with_slots(project: &mut Project) -> impl Iterator<Item = &mut Track> {
+    let tracks = project.tracks.iter_mut();
+    tracks.filter(|track| track.role.has_clips())
 }
 
 fn insert_scene(project: &mut Project, scene: usize, value: &Scene) -> Result<(), CommandError> {
     let index = insertion(scene, project.scenes.len(), "scene")?;
     project.scenes.insert(index, value.clone());
-    for track in &mut project.tracks {
+    for track in with_slots(project) {
         track.clips.insert(index, None);
     }
     Ok(())
@@ -422,11 +469,11 @@ fn remove_scene(project: &mut Project, scene: usize, value: &Scene) -> Result<()
         )));
     }
     let empty = |track: &Track| track.clips.get(index).is_some_and(Option::is_none);
-    if !project.tracks.iter().all(empty) {
+    if !with_slots(project).all(|track| empty(track)) {
         return Err(broken(format!("scene {scene} still holds a clip")));
     }
     project.scenes.remove(index);
-    for track in &mut project.tracks {
+    for track in with_slots(project) {
         track.clips.remove(index);
     }
     Ok(())
@@ -590,8 +637,8 @@ impl Change {
                 _,
             ) => {
                 let (from, to) = direction.pick(before, after);
-                let (index, target) = device_by_id(project, *track_id, *device_id)?;
-                if index == 0 {
+                let target = device_by_id(project, *track_id, *device_id)?;
+                if target.kind() == DeviceKind::Instrument {
                     return Err(ChainError::InstrumentIsFixed.into());
                 }
                 if target.bypassed != *from {
@@ -613,7 +660,7 @@ impl Change {
                 _,
             ) => {
                 let (from, to) = direction.pick(before, after);
-                let (_, target) = device_by_id(project, *track_id, *device_id)?;
+                let target = device_by_id(project, *track_id, *device_id)?;
                 let missing = ParamError::NoSuchParam {
                     device: target.kind(),
                     param: *param,
@@ -663,6 +710,52 @@ impl Change {
                 }
                 *value = *to;
                 Ok(())
+            }
+            (
+                Self::Output {
+                    track_id,
+                    before,
+                    after,
+                },
+                _,
+            ) => {
+                let (from, to) = direction.pick(before, after);
+                let output = &mut track_by_id(project, *track_id)?.output;
+                if output != from {
+                    return Err(broken(format!(
+                        "the output of track {track_id} is not the one that was recorded"
+                    )));
+                }
+                *output = *to;
+                keep_routed(project, |project| {
+                    if let Ok(track) = track_by_id(project, *track_id) {
+                        track.output = *from;
+                    }
+                })
+            }
+            (
+                Self::Send {
+                    track_id,
+                    to: target,
+                    before,
+                    after,
+                },
+                _,
+            ) => {
+                let (from, to) = direction.pick(before, after);
+                let track = track_by_id(project, *track_id)?;
+                let of = |send: &Option<TrackSend>| send.is_none_or(|send| send.to == *target);
+                if track.send_to(*target) != from.as_ref() || !of(from) || !of(to) {
+                    return Err(broken(format!(
+                        "the send of track {track_id} to {target} is not the one that was recorded"
+                    )));
+                }
+                put_send(&mut track.sends, *target, *to);
+                keep_routed(project, |project| {
+                    if let Ok(track) = track_by_id(project, *track_id) {
+                        put_send(&mut track.sends, *target, *from);
+                    }
+                })
             }
             (Self::MasterVolume { before, after }, _) => {
                 let (from, to) = direction.pick(before, after);
@@ -815,6 +908,13 @@ impl Change {
                 Some(bit(!before.same_bits(after), 0))
             }
             Self::Param { before, after, .. } => Some(bit(!before.same_bits(after), 0)),
+            Self::Output { before, after, .. } => Some(bit(before != after, 0)),
+            // 量と、前からかあとからかは、別のパラメータ。作る・消すのは、値の書き換えではない。
+            Self::Send { before, after, .. } => {
+                let (before, after) = (before.as_ref()?, after.as_ref()?);
+                let louder = !before.level_db.same_bits(&after.level_db);
+                Some(bit(louder, 0) | bit(before.pre != after.pre, 1))
+            }
             Self::Note { before, after, .. } => {
                 let Note {
                     id,
@@ -1011,6 +1111,41 @@ impl Change {
                 })
             }
             (
+                Self::Output {
+                    track_id,
+                    before,
+                    after,
+                },
+                Self::Output {
+                    track_id: same_track,
+                    before: joint,
+                    after: newer,
+                },
+            ) if track_id == same_track && after == joint => Some(Self::Output {
+                track_id: *track_id,
+                before: *before,
+                after: *newer,
+            }),
+            (
+                Self::Send {
+                    track_id,
+                    to,
+                    before,
+                    after,
+                },
+                Self::Send {
+                    track_id: same_track,
+                    to: same_to,
+                    before: joint,
+                    after: newer,
+                },
+            ) if (track_id, to) == (same_track, same_to) && after == joint => Some(Self::Send {
+                track_id: *track_id,
+                to: *to,
+                before: *before,
+                after: *newer,
+            }),
+            (
                 Self::MasterVolume { before, after },
                 Self::MasterVolume {
                     before: joint,
@@ -1088,6 +1223,8 @@ impl Change {
             | Self::Param { .. }
             | Self::StripValue { .. }
             | Self::StripSwitch { .. }
+            | Self::Output { .. }
+            | Self::Send { .. }
             | Self::MasterVolume { .. }
             | Self::NoteAdded { .. }
             | Self::NoteRemoved { .. }
@@ -1114,6 +1251,7 @@ fn track_bytes(track: &Track) -> usize {
     size_of::<Track>()
         + track.name.len()
         + track.devices.len() * size_of::<Device>()
+        + track.sends.len() * size_of::<TrackSend>()
         + track.clips.len() * size_of::<Option<Clip>>()
         + clips
 }
@@ -1536,7 +1674,8 @@ impl History {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Kind {
     Scene,
-    Track,
+    /// トラックは、その役割まで (役割は、作ったあとは変わらない)。
+    Track(TrackRole),
     /// デバイスは、その種類まで。同じ ID のデバイスが別の種類になることは、ない
     /// (エンジンは、デバイスの状態を ID に結びつけて持つ)。
     Device(DeviceKind),
@@ -1548,7 +1687,7 @@ impl std::fmt::Display for Kind {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::Scene => f.write_str("scene"),
-            Self::Track => f.write_str("track"),
+            Self::Track(role) => write!(f, "{role}"),
             Self::Device(kind) => write!(f, "{kind} device"),
             Self::Clip => f.write_str("clip"),
             Self::Note => f.write_str("note"),
@@ -1581,7 +1720,7 @@ fn device_named(device: &Device, track: Option<u64>) -> Named {
 }
 
 fn track_ids(track: &Track, out: &mut Vec<(u64, Named)>) {
-    out.push((track.id.raw(), (Kind::Track, None)));
+    out.push((track.id.raw(), (Kind::Track(track.role), None)));
     let devices = track.devices.iter();
     out.extend(devices.map(|device| (device.id.raw(), device_named(device, Some(track.id.raw())))));
     for clip in track.clips.iter().flatten() {
@@ -1688,6 +1827,8 @@ impl Ids {
             | Change::Param { .. }
             | Change::StripValue { .. }
             | Change::StripSwitch { .. }
+            | Change::Output { .. }
+            | Change::Send { .. }
             | Change::MasterVolume { .. }
             | Change::ClipLength { .. }
             | Change::Note { .. } => {}

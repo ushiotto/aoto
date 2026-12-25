@@ -1,0 +1,303 @@
+//! 音の行き先: トラックの役割 ([`TrackRole`])、出力 (マスターかグループ)、センド ([`TrackSend`])。
+//!
+//! # 役割
+//!
+//! リターンもグループも、トラックと同じ型 ([`crate::Track`]) で、同じストリップとデバイスチェーンを持つ。違うのは役割だけ:
+//!
+//! | 役割 | クリップと音源 | 音の入口 | 出力 |
+//! | --- | --- | --- | --- |
+//! | `track` | ある | 音源 | マスターかグループ |
+//! | `group` | ない | メンバーの出力の和 | マスターか、別のグループ |
+//! | `return` | ない | センドの和 | いつもマスター |
+//!
+//! 役割は作るときに決まり、変わらない。番号 (1 始まり) と上限 ([`crate::MAX_TRACKS`]) は、3 つの役割を通して 1 つ。
+//!
+//! # 輪はできない
+//!
+//! 出力の先はグループだけで、グループは [`MAX_GROUP_DEPTH`] 段まで。センドの先はリターンだけで、リターンからリターンへは、
+//! 輪にならないかぎり送れる。リターンの出力はグループに入らないので、輪は「グループどうし」か「リターンどうし」にしかできない。
+//! その 2 つを、変更を適用するたびに確かめる ([`Project::check_routing`]): コマンドも、バッチも、Undo も、ファイルも、同じところを通る。
+//!
+//! # ソロ
+//!
+//! ソロがあるあいだ聞こえるのは、ソロのものを通る道だけ ([`Project::heard`])。
+
+use serde::{Deserialize, Serialize};
+
+use crate::ids::TrackId;
+use crate::mixer::{MixError, MixParam};
+use crate::project::{Project, SameBits, Track};
+
+/// グループの入れ子の深さの上限 (いちばん外のグループが 1 段め)。
+pub const MAX_GROUP_DEPTH: usize = 8;
+
+/// リターンの数の上限。
+pub const MAX_RETURNS: usize = 12;
+
+/// トラックの役割。作るときに決まり、変わらない。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
+#[serde(rename_all = "snake_case")]
+pub enum TrackRole {
+    /// クリップを鳴らすトラック。
+    #[default]
+    Track,
+    /// センドを受け取る。
+    Return,
+    /// メンバーの出力を集める。
+    Group,
+}
+
+impl TrackRole {
+    /// クリップと音源を持つか。
+    #[must_use]
+    pub const fn has_clips(self) -> bool {
+        matches!(self, Self::Track)
+    }
+}
+
+impl std::fmt::Display for TrackRole {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::Track => "track",
+            Self::Return => "return",
+            Self::Group => "group",
+        })
+    }
+}
+
+/// トラックからリターンへのセンド 1 つ。宛先 1 つにつき 1 つまでで、宛先の ID の小さい順に並ぶ。
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
+pub struct TrackSend {
+    /// 宛先のリターン。
+    pub to: TrackId,
+    /// 送る量 (dB)。範囲は、ストリップの音量 ([`MixParam::VolumeDb`]) と同じ。
+    pub level_db: f32,
+    /// ストリップ (音量・パン・ミュート) の前から送るか。
+    pub pre: bool,
+}
+
+impl PartialEq for TrackSend {
+    /// 小数をビットまで見る (`SameBits`)。
+    fn eq(&self, other: &Self) -> bool {
+        let Self { to, level_db, pre } = self;
+        *to == other.to && level_db.same_bits(&other.level_db) && *pre == other.pre
+    }
+}
+
+/// 音の行き先の決まりに反する操作。
+#[derive(Debug, Clone, PartialEq, thiserror::Error)]
+pub enum RoutingError {
+    #[error("{0} is not a group: the output of a track goes to the master or to a group (make one with group-add)")]
+    NotAGroup(TrackId),
+    #[error("{0} is not a return: a send goes to a return (make one with return-add)")]
+    NotAReturn(TrackId),
+    #[error("a return always plays into the master: it cannot go into a group")]
+    ReturnIntoGroup,
+    #[error("{0} would feed itself: groups and returns cannot form a loop")]
+    Loop(TrackId),
+    #[error("groups nest at most {MAX_GROUP_DEPTH} deep")]
+    TooDeep,
+    #[error("a project holds at most {MAX_RETURNS} returns")]
+    TooManyReturns,
+    #[error("the sends of {0} are not in order: one per return, by the id of the return")]
+    Unordered(TrackId),
+    #[error("{from} has no send to {to}: make one with send-set")]
+    NoSuchSend { from: TrackId, to: TrackId },
+    #[error("send level: {0}")]
+    Level(#[from] MixError),
+}
+
+/// ミュートとソロから決まる、トラック 1 本の音の道が開いているか ([`Project::heard`])。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Heard {
+    /// 出力 (マスターかグループへ)。
+    pub output: bool,
+    /// センドごと ([`Track::sends`] の順)。
+    pub sends: Vec<bool>,
+}
+
+impl Track {
+    /// `to` へのセンド。
+    #[must_use]
+    pub fn send_to(&self, to: TrackId) -> Option<&TrackSend> {
+        self.sends.iter().find(|send| send.to == to)
+    }
+}
+
+impl Project {
+    pub(crate) fn track_of(&self, id: TrackId) -> Option<&Track> {
+        self.tracks.iter().find(|track| track.id == id)
+    }
+
+    /// `track` の出力を `group` に入れてよいか。
+    pub(crate) fn check_output(
+        &self,
+        track: &Track,
+        group: Option<TrackId>,
+    ) -> Result<(), RoutingError> {
+        let Some(group) = group else {
+            return Ok(());
+        };
+        if track.role == TrackRole::Return {
+            return Err(RoutingError::ReturnIntoGroup);
+        }
+        // 外へたどる: 自分に戻れば輪、数えた段と、自分の中の段を足して、上限を超えれば深すぎる。
+        let mut depth = self.height(track, MAX_GROUP_DEPTH);
+        let mut next = Some(group);
+        while let Some(id) = next {
+            let outer = self.track_of(id);
+            let outer = outer.filter(|outer| outer.role == TrackRole::Group);
+            let outer = outer.ok_or(RoutingError::NotAGroup(id))?;
+            if id == track.id {
+                return Err(RoutingError::Loop(id));
+            }
+            depth += 1;
+            if depth > MAX_GROUP_DEPTH {
+                return Err(RoutingError::TooDeep);
+            }
+            next = outer.output;
+        }
+        Ok(())
+    }
+
+    /// `track` から始まる、グループの段の数 (グループでなければ 0)。`limit` 段より先は数えない。
+    fn height(&self, track: &Track, limit: usize) -> usize {
+        if track.role != TrackRole::Group || limit == 0 {
+            return 0;
+        }
+        let members = self.tracks.iter().filter(|t| t.output == Some(track.id));
+        let tallest = members.map(|member| self.height(member, limit - 1)).max();
+        1 + tallest.unwrap_or(0)
+    }
+
+    /// `track` から `to` へ送ってよいか。
+    pub(crate) fn check_send(&self, track: &Track, to: TrackId) -> Result<(), RoutingError> {
+        let target = self.track_of(to);
+        if target.is_none_or(|target| target.role != TrackRole::Return) {
+            return Err(RoutingError::NotAReturn(to));
+        }
+        // センドの先はリターンだけなので、`to` から先へたどって自分に戻れば輪。
+        let mut seen = vec![to];
+        let mut at = 0;
+        while let Some(id) = seen.get(at).copied() {
+            if id == track.id {
+                return Err(RoutingError::Loop(id));
+            }
+            let sends = self.track_of(id).into_iter().flat_map(|t| &t.sends);
+            for send in sends {
+                if !seen.contains(&send.to) {
+                    seen.push(send.to);
+                }
+            }
+            at += 1;
+        }
+        Ok(())
+    }
+
+    /// すべての出力とセンドが決まりどおりか (宛先がある、輪がない、深すぎない、値が範囲の中)。
+    ///
+    /// # Errors
+    ///
+    /// 決まりに反する最初の 1 つと、そのトラックの番号 (1 始まり)。
+    pub(crate) fn check_routing(&self) -> Result<(), (usize, RoutingError)> {
+        let returns = self.tracks.iter().enumerate();
+        let mut returns = returns.filter(|(_, track)| track.role == TrackRole::Return);
+        if let Some((index, _)) = returns.nth(MAX_RETURNS) {
+            return Err((index + 1, RoutingError::TooManyReturns));
+        }
+        for (index, track) in self.tracks.iter().enumerate() {
+            let here = |error| (index + 1, error);
+            self.check_output(track, track.output).map_err(here)?;
+            if !track.sends.is_sorted_by(|a, b| a.to < b.to) {
+                return Err(here(RoutingError::Unordered(track.id)));
+            }
+            for send in &track.sends {
+                self.check_send(track, send.to).map_err(here)?;
+                let level = MixParam::VolumeDb.check(send.level_db);
+                level.map_err(|error| here(error.into()))?;
+            }
+        }
+        Ok(())
+    }
+
+    /// ID が `id` のグループの中身 (入れ子の中も) と、そのグループ。中のものが先に並ぶ。グループでなければ、それだけ。
+    pub(crate) fn with_members(&self, id: TrackId) -> Vec<TrackId> {
+        let mut all = vec![id];
+        let mut at = 0;
+        while let Some(group) = all.get(at).copied() {
+            let members = self.tracks.iter().filter(|t| t.output == Some(group));
+            all.extend(members.map(|member| member.id));
+            at += 1;
+        }
+        all.reverse();
+        all
+    }
+
+    /// ミュートとソロから決まる、どの音の道が開いているか (トラックの並び順)。
+    ///
+    /// ソロが 1 本でもあれば (ミュートしていても数える)、開くのは **ソロのものを通る道だけ**: 音が、ソロのものから来ているか、
+    /// ソロのものへ向かっているか。だから:
+    ///
+    /// - トラックのソロ: そのトラックと、通っていくグループと、送り先のリターンが聞こえる。ほかのトラックは、センドも黙る。
+    /// - グループのソロ: 中身がすべてソロなのと同じ。
+    /// - リターンのソロ: ほかのものは直接には聞こえず、そのリターンへ送る音だけが通る。
+    /// - リターンは、トラックやグループのソロでは黙らない (solo-safe)。黙るのは、別のリターンがソロのときだけ。
+    ///
+    /// ミュートは、出力と、ストリップのあとから送るセンドを閉じる。前から送るセンド (`pre`) は、ミュートしても送り続ける。
+    #[must_use]
+    pub fn heard(&self) -> Vec<Heard> {
+        let solo = self.any_solo();
+        let mut soloed: Vec<TrackId> = Vec::new();
+        for track in self.tracks.iter().filter(|track| track.strip.soloed) {
+            soloed.extend(self.with_members(track.id));
+        }
+        let return_solo = self
+            .tracks
+            .iter()
+            .any(|track| track.role == TrackRole::Return && track.strip.soloed);
+        // ソロのものから来る音が通るところ (下流) と、ソロのものへ向かう音が通るところ (上流)。
+        let (mut from, mut toward) = (soloed.clone(), soloed);
+        let mut at = 0;
+        while let Some(id) = from.get(at).copied() {
+            for next in self.track_of(id).into_iter().flat_map(targets) {
+                if !from.contains(&next) {
+                    from.push(next);
+                }
+            }
+            at += 1;
+        }
+        let mut at = 0;
+        while let Some(id) = toward.get(at).copied() {
+            for track in &self.tracks {
+                if !toward.contains(&track.id) && targets(track).any(|target| target == id) {
+                    toward.push(track.id);
+                }
+            }
+            at += 1;
+        }
+        let of = |track: &Track| {
+            let safe = track.role == TrackRole::Return && !return_solo;
+            let carries = !solo || safe || from.contains(&track.id);
+            let open = |to: Option<TrackId>| carries || to.is_some_and(|to| toward.contains(&to));
+            let live = !track.strip.muted;
+            let sends = track.sends.iter();
+            Heard {
+                output: live && open(track.output),
+                sends: sends
+                    .map(|send| (live || send.pre) && open(Some(send.to)))
+                    .collect(),
+            }
+        };
+        self.tracks.iter().map(of).collect()
+    }
+}
+
+/// `track` の音が次に入るもの (マスターを除く)。
+fn targets(track: &Track) -> impl Iterator<Item = TrackId> + '_ {
+    track
+        .output
+        .into_iter()
+        .chain(track.sends.iter().map(|send| send.to))
+}
