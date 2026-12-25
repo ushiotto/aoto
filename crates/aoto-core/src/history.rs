@@ -41,7 +41,8 @@
 //! 別のパラメータ) は、まとめずに新しい段にする: まとめないのは、いつでも安全。
 //! 合言葉は続いたままなので、そのあとの同じパラメータの編集は、新しい段にまとまる。
 //!
-//! ジェスチャーは、合言葉のない編集か、別の合言葉の編集か、Undo / Redo で終わる。再生のコマンドや保存では終わらない。
+//! ジェスチャーは、合言葉のない編集か、別の合言葉の編集か、Undo / Redo で終わる。再生のコマンドでは終わらない。
+//! アプリの「保存」は、保存した状態の上にあとの編集をまとめないよう、自分で終える ([`crate::Session::end_gesture_with`])。
 //! 続いているジェスチャーの合言葉は、ファイルにも入る: ファイルを 1 コマンドずつ編集する CLI は、
 //! 起動のたびに別のプロセスになるが、同じ合言葉を付ければ、起動中のアプリと同じようにまとまる (そういう決まり)。
 
@@ -958,6 +959,16 @@ impl History {
                 self.base = oldest.position;
             }
         }
+    }
+
+    /// 続いているジェスチャーを終える。終えたジェスチャーの合言葉を返す ([`History::resume_gesture`] で元に戻せる)。
+    pub(crate) fn take_gesture(&mut self) -> Option<String> {
+        self.gesture.take()
+    }
+
+    /// [`History::take_gesture`] で終えたジェスチャーを、続いていたことにする。
+    pub(crate) fn resume_gesture(&mut self, gesture: Option<String>) {
+        self.gesture = gesture;
     }
 
     /// 直前の変更を取り消す。

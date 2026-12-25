@@ -207,6 +207,26 @@ impl Session {
         self.history.position()
     }
 
+    /// 続いているジェスチャーを終えた状態で `write` を呼ぶ。`write` が失敗したら、ジェスチャーは続いたまま (何も変わらない)。
+    ///
+    /// 保存した状態を、あとの編集とまとめないためのもの: ジェスチャーを切らずに保存すると、保存の直後に同じ合言葉で
+    /// 続けた編集が、保存の前の段にまとまり、保存した状態が Undo で通れなくなる。プロジェクトも revision も位置も変わらない。
+    ///
+    /// # Errors
+    ///
+    /// `write` が失敗したとき、その失敗をそのまま返す。
+    pub fn end_gesture_with<E>(
+        &mut self,
+        write: impl FnOnce(&Self) -> Result<(), E>,
+    ) -> Result<(), E> {
+        let open = self.history.take_gesture();
+        let written = write(self);
+        if written.is_err() {
+            self.history.resume_gesture(open);
+        }
+        written
+    }
+
     /// コマンドを実行する。
     ///
     /// 編集 ([`crate::CommandClass::Edit`]) はプロジェクトを変え、Undo の履歴に残り、revision を進める。
@@ -251,8 +271,8 @@ impl Session {
     ///
     /// 続いている合言葉は、セッションと一緒に保存される。ファイルを 1 コマンドずつ編集する CLI は、
     /// 起動のたびに別のプロセスになるが、同じ合言葉を続けて付ければ 1 段にまとまる (そういう決まり)。
-    /// ジェスチャーを切るのは、合言葉のない編集、別の合言葉の編集、Undo / Redo。再生のコマンドと保存では切れない
-    /// (保存をまたいでまとめたくない呼び手は、保存のあとで合言葉を替える。画面はそうする)。
+    /// ジェスチャーを切るのは、合言葉のない編集、別の合言葉の編集、Undo / Redo。再生のコマンドでは切れない。
+    /// 保存した状態の上にまとめたくない呼び手 (アプリの「保存」) は、[`Session::end_gesture_with`] で切る。
     ///
     /// # Errors
     ///

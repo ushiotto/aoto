@@ -1,0 +1,7 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc 3ff1e6875ce41d0bb80ab2a26b7996ee6c8695dddac3571f56f8d4c5661927d8 # shrinks to requests = [Dispatch { command: ClipClear { track: Position(1), scene: Scene(Position(1)) }, expected: Expected { document: None, revision: None }, gesture: Some("a") }, Save { path: Some("0"), expected: Expected { document: None, revision: None } }], occupied = [false, false, false, false, false, false]
