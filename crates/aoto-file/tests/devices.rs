@@ -356,12 +356,15 @@ fn a_version_4_history_is_checked_as_version_4_before_it_is_rewritten() {
     for version in 1..CURRENT_VERSION {
         relabelled["version"] = json!(version);
         let error = decode(&relabelled.to_string())
-            .expect_err("a version 5 payload under an older version")
+            .expect_err("a current payload under an older version")
             .to_string();
-        assert!(
-            error.contains("it does not have the shape of that version"),
-            "{version}: {error}"
-        );
+        // 版 4 までは、トラックの形が違う。版 5 は、トランスポートの設定を持たない (`tests/transport.rs`)。
+        let reason = if version < 5 {
+            "it does not have the shape of that version"
+        } else {
+            "unknown field at /project/transport"
+        };
+        assert!(error.contains(reason), "{version}: {error}");
     }
     let bare = relabelled["payload"].to_string();
     assert!(decode(&bare).is_err(), "封筒のない、版 5 の形の中身");

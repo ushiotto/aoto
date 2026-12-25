@@ -100,7 +100,7 @@ Command ─▶ Session::dispatch ──┤
 | 拍子 | `Project::transport` (編集。Undo でき、保存される) | `time-signature-set` | 曲の中身。小節の数え方が変わる |
 | ループの範囲と入・切 | 同上 | `loop-set`、`loop-set-enabled` | Ableton Live・Logic・Cubase・Reaper は、どれもプロジェクトに保存する |
 | パンチの範囲と入・切 | 同上 | `punch-set`、`punch-set-enabled` | 同上 (録音 #44 / #51 が使う。いまは、持って、判定するだけ) |
-| メトロノームの入・切、音量、カウントインの小節数 | 同上 | `metronome-set-enabled`、`metronome-set-level`、`count-in-set` | Logic・Cubase・Reaper はプロジェクトに保存する。ファイルに対する `aoto render --click` が、同じ設定で鳴らせる |
+| メトロノームの入・切、音量、カウントインの小節数 | 同上 | `metronome-set-enabled`、`metronome-set-level`、`count-in-set` | Logic・Cubase・Reaper はプロジェクトに保存する。ファイルからの書き出し (`aoto render out.wav --scene 1 --click`) が、同じ音量と拍子で鳴らせる |
 | 再生しているか、命じた位置、開始・頭出しの世代 | `Runtime::transport` (再生。Undo・revision・保存の対象外) | `transport-start`、`transport-stop`、`transport-seek` | 開いた直後に鳴り出さない。Undo で再生位置が動かない |
 | トラックごとの起動の世代 | `Runtime` の `playing` の行 | `clip-launch`、`scene-launch` | 同上 |
 | 実際の再生位置 (拍・tick に満たない端数) | エンジン (音声スレッド) | — | 制御側は時計を持たない。音声スレッドが書いた位置を、答えに添える (下の「位置を見せる」) |

@@ -573,6 +573,8 @@ fn saved_part(output: &str) -> serde_json::Value {
     let mut json: serde_json::Value = serde_json::from_str(output).expect("json");
     for key in [
         "runtime",
+        // 再生位置は、再生の状態 (ファイルでは、いつも曲の頭)。
+        "playhead",
         "document",
         "sequence",
         "recovery",

@@ -148,7 +148,11 @@ impl FromStr for SongPosition {
     fn from_str(text: &str) -> Result<Self, Self::Err> {
         let invalid = || InvalidPosition(text.to_owned());
         if !text.contains(':') {
-            return text.parse().map(Self::Beats).map_err(|_| invalid());
+            // 数でないもの (`nan`、`inf`) は、位置ではない (JSON にも書けない)。
+            return match text.parse::<f64>() {
+                Ok(beats) if beats.is_finite() => Ok(Self::Beats(beats)),
+                _ => Err(invalid()),
+            };
         }
         let mut parts = text.split(':').map(|part| part.parse::<u32>().ok());
         let (Some(Some(bar)), Some(Some(beat))) = (parts.next(), parts.next()) else {

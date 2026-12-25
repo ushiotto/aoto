@@ -207,7 +207,7 @@ impl Model {
             clock.beats_at(frame) <= beat && beat < clock.beats_at(next)
         };
         if let Some(count_in) = &self.count_in {
-            if !holds(count_in, plan.count_in) {
+            if plan.count_in >= count_in.beats_at(next) {
                 return;
             }
             let (rate, bpm) = (count_in.sample_rate(), count_in.bpm());
@@ -233,11 +233,15 @@ impl Model {
 /// 計画の変わり方 1 つ。
 #[derive(Debug, Clone)]
 enum Step {
-    Start { count_in: bool },
+    Start {
+        count_in: bool,
+    },
     Stop,
     Seek(u64),
     Loop(Option<(u64, u64)>),
     Tempo(f64),
+    /// カウントインの長さ (拍) を変える。
+    CountIn(u64),
 }
 
 fn step() -> impl Strategy<Value = Step> {
@@ -251,6 +255,7 @@ fn step() -> impl Strategy<Value = Step> {
             .prop_map(move |range| Step::Loop(range.map(|(a, n)| (a * eighth, (a + n) * eighth)))),
         2 => prop_oneof![Just(60.0), Just(97.3), Just(120.0), Just(174.0), Just(300.0)]
             .prop_map(Step::Tempo),
+        1 => (0u64..5).prop_map(Step::CountIn),
     ]
 }
 
@@ -282,6 +287,7 @@ fn apply(plan: &mut TransportPlan, bpm: &mut f64, step: &Step) {
             });
         }
         Step::Tempo(next) => *bpm = *next,
+        Step::CountIn(beats) => plan.count_in = Beats::from_ticks(TICKS_PER_BEAT / 2 * beats),
     }
 }
 

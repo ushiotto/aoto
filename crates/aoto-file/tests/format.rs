@@ -85,6 +85,16 @@ fn before_devices(mut value: Value) -> Value {
     fn walk(value: &mut Value) {
         match value {
             Value::Object(fields) => {
+                // トランスポートの設定は、版 6 から (版 5 までのプロジェクトにはない)。上げると、既定の設定が入る。
+                if fields.contains_key("tempo") {
+                    if let Some(transport) = fields.remove("transport") {
+                        assert_eq!(
+                            transport,
+                            json!(aoto_core::TransportSettings::default()),
+                            "版 5 までの形には、既定の設定しか書けません"
+                        );
+                    }
+                }
                 if let Some(Value::Array(devices)) = fields.remove("devices") {
                     let kinds: Vec<&Value> = devices.iter().map(|device| &device["kind"]).collect();
                     assert_eq!(kinds, ["instrument", "drive", "crush", "filter", "gain"]);
@@ -1408,6 +1418,15 @@ proptest::proptest! {
                 | Command::DeviceRemove { .. }
                 | Command::DeviceMove { .. }
                 | Command::DeviceSetBypass { .. }
+                // トランスポートの設定は、版 6 から。
+                | Command::TimeSignatureSet { .. }
+                | Command::LoopSet { .. }
+                | Command::LoopSetEnabled { .. }
+                | Command::PunchSet { .. }
+                | Command::PunchSetEnabled { .. }
+                | Command::MetronomeSetEnabled { .. }
+                | Command::MetronomeSetLevel { .. }
+                | Command::CountInSet { .. }
         );
         let mut session = Session::demo();
         for command in commands.iter().filter(|command| !reshapes(command)) {

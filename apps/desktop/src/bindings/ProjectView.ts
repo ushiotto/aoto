@@ -4,6 +4,7 @@ import type { Revision } from "./Revision";
 import type { Runtime } from "./Runtime";
 import type { Scene } from "./Scene";
 import type { Track } from "./Track";
+import type { TransportSettings } from "./TransportSettings";
 
 /**
  * ある時点のプロジェクトと、その revision、再生の状態。`show` やコマンドの結果として返すもの。
@@ -20,4 +21,8 @@ runtime: Runtime,
 /**
  * デバイスのパラメータの決まり (範囲・単位・既定値) の一覧。プロジェクトによらず同じ。
  */
-parameters: Array<ParamDescriptor>, tempo: number, tracks: Array<Track>, scenes: Array<Scene>, };
+parameters: Array<ParamDescriptor>, tempo: number, 
+/**
+ * 拍子、ループ、パンチ、メトロノーム (`docs/architecture.md` の「トランスポート」)。
+ */
+transport: TransportSettings, tracks: Array<Track>, scenes: Array<Scene>, };
