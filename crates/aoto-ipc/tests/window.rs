@@ -242,6 +242,7 @@ fn the_sequence_number_reaches_the_window_as_exact_decimal_text() {
         assets: Vec::new(),
         asset_folder: None,
         samples: Vec::new(),
+        sample_outline: None,
         asset_help: None,
         left_behind: None,
         asset_report: None,

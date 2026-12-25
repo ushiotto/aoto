@@ -201,6 +201,13 @@ enum Action {
     /// asset-restore で戻せる。隔離して 30 日たったものは、使われていないと確かめ直してから消す。
     /// 何が使われているかを言い切れなければ (ほかの aoto が同じ曲を開いている、読めない記録がある、など)、何も変えずに断る
     AssetPurge,
+    /// (--live のみ) サンプラーが鳴らしている音の、波形の絵を JSON で表示する。`sample_outline` の "points" に、長さを等分した
+    /// 区間 (多くても 1024 個) ごとの [最小, 最大]。フルスケールが 1000。読み込めていない音 (show の "samples" が ready でない)
+    /// なら断る。何も変えない
+    SampleOutline {
+        /// アセットの番号 (1 始まり、show の "assets" の順) か id:<n>
+        asset: AssetRef,
+    },
     /// (--live のみ) 進んでいる仕事 (音声ファイルの取り込みなど) か、最近終わった仕事の結果を見る。何も変えない。
     /// 終わっていれば、その仕事を始めたコマンドと同じ結果と終了コードになる。その結果がどの文書の、どの状態のものかは
     /// `result_of` (ほかの項目は、いま開いている文書のもの)
@@ -300,7 +307,7 @@ enum CliError {
     )]
     PlaybackNeedsLive { name: String },
     #[error(
-        "new / open / save / recover / recovery-discard / asset-unused / asset-purge / asset-restore / quit act on the running app: add --live \
+        "new / open / save / recover / recovery-discard / asset-unused / asset-purge / asset-restore / sample-outline / quit act on the running app: add --live \
          (without it, every command already reads and writes --project)"
     )]
     NeedsLive,
@@ -593,6 +600,7 @@ fn request(cli: &Cli, input: impl std::io::Read) -> Result<Request, CliError> {
             | Action::Render { .. }
             | Action::AssetVerify
             | Action::AssetUnused
+            | Action::SampleOutline { .. }
             | Action::JobStatus { .. }
             | Action::JobCancel { .. }
             | Action::AudioStatus
@@ -637,6 +645,7 @@ fn request(cli: &Cli, input: impl std::io::Read) -> Result<Request, CliError> {
         },
         Action::AssetVerify => Request::AssetVerify,
         Action::AssetUnused => Request::AssetUnused,
+        Action::SampleOutline { asset } => Request::SampleOutline { asset: *asset },
         Action::AssetPurge => Request::AssetPurge { expected },
         Action::AssetRestore { folder } => Request::AssetRestore {
             folder: folder.clone(),
@@ -775,6 +784,7 @@ fn absolute_paths(request: Request) -> Result<Request, CliError> {
         | Request::JobCancel { .. }
         | Request::AssetVerify
         | Request::AssetUnused
+        | Request::SampleOutline { .. }
         | Request::AssetPurge { .. }
         | Request::AssetRestore { .. }
         | Request::Dispatch { .. }

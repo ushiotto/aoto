@@ -43,6 +43,7 @@ fn index(request: &Request) -> usize {
         Request::AssetCollect { .. } => 20,
         Request::JobStatus { .. } => 21,
         Request::JobCancel { .. } => 22,
+        Request::SampleOutline { .. } => 23,
     }
 }
 
@@ -54,6 +55,7 @@ fn expected_of(request: &Request) -> Expected {
         | Request::JobCancel { .. }
         | Request::AssetVerify
         | Request::AssetUnused
+        | Request::SampleOutline { .. }
         | Request::AudioStatus
         | Request::AudioDevices
         | Request::Meters

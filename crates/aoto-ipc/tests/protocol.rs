@@ -258,6 +258,13 @@ fn asset_answer(full: bool) -> AssetAnswer {
                 broken_samples: 1,
             })
             .collect(),
+        sample_outline: full.then(|| {
+            Box::new(aoto_ipc::SampleOutline {
+                asset,
+                content: aoto_core::Identity::from_digest(2, [0; 32]),
+                points: vec![[-1, 1]],
+            })
+        }),
         asset_help: full.then(String::new),
         left_behind: full.then(|| LeftBehind {
             from: String::new(),
@@ -433,6 +440,7 @@ fn samples() -> Vec<String> {
         },
         Request::AssetVerify,
         Request::AssetUnused,
+        Request::SampleOutline { asset: 1.into() },
         Request::AssetPurge { expected },
         Request::AssetRestore {
             folder: None,

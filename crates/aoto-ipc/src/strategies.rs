@@ -38,6 +38,7 @@ pub fn aim(request: &Request, current: DocumentId) -> Request {
         | Request::JobCancel { .. }
         | Request::AssetVerify
         | Request::AssetUnused
+        | Request::SampleOutline { .. }
         | Request::AudioStatus
         | Request::AudioDevices
         | Request::Meters
@@ -233,6 +234,7 @@ pub fn assets(paths: Vec<PathBuf>) -> impl Strategy<Value = Request> {
             .prop_map(|(folder, expected)| Request::AssetRestore { folder, expected }),
         1 => Just(Request::AssetVerify),
         1 => Just(Request::AssetUnused),
+        1 => (0_usize..3).prop_map(|asset| Request::SampleOutline { asset: asset.into() }),
         1 => expected().prop_map(|expected| Request::AssetPurge { expected }),
     ]
 }
