@@ -9,8 +9,8 @@
 #![cfg(test)]
 
 use aoto_core::{
-    BeatPosition, BeatRange, Beats, Bpm, Command, Generation, ParamId, SampleFrame, SampleRate,
-    Session, SongPosition, TimeSignature, TICKS_PER_BEAT,
+    BeatPosition, BeatRange, Beats, Bpm, Command, Filter, Generation, ParamId, SampleFrame,
+    SampleRate, Session, SongPosition, TimeSignature, TICKS_PER_BEAT,
 };
 use aoto_engine::plan::RenderPlan;
 use aoto_engine::timeline::Timeline;
@@ -705,6 +705,88 @@ fn stopping_the_transport_silences_every_track_and_keeps_the_clips_launched() {
     assert!(out[..BEAT * 2].iter().any(|x| *x != 0.0));
     // 余韻が消えたあとは、無音。
     assert!(out[(BEAT + BEAT / 2) * 2..].iter().all(|x| *x == 0.0));
+}
+
+/// 止めているあいだ、トラックのエフェクトは回り続けない: 余韻が消えたら状態を捨てるので、止めて、頭から始め直した音は、
+/// 何も鳴らしていなかったエンジンの音と 1 ビットも違わない。
+#[test]
+fn a_stopped_transport_leaves_no_effect_state_behind() {
+    let mut session = busy();
+    run(
+        &mut session,
+        &[
+            Command::tune(1, ParamId::Filter, Filter::Lowpass),
+            Command::tune(1, ParamId::CutoffHz, 700.0),
+            Command::tune(1, ParamId::Resonance, 0.9),
+            Command::tune(1, ParamId::CrushRateHz, 5000.0),
+        ],
+    );
+    let playing = plan(&session);
+    run(&mut session, &[Command::TransportStop]);
+    let stopped = plan(&session);
+    run(
+        &mut session,
+        &[
+            Command::TransportSeek { position: at(0.0) },
+            Command::TransportStart,
+        ],
+    );
+    let again = plan(&session);
+    let fresh = play(&vec![(0, again.clone())], BEAT, 256);
+    assert!(fresh.iter().any(|x| *x != 0.0));
+    for block in [1, 64, 256] {
+        let script = vec![
+            (0, playing.clone()),
+            (BEAT, stopped.clone()),
+            (2 * BEAT, again.clone()),
+        ];
+        let out = play(&script, 3 * BEAT, block);
+        assert_eq!(out[2 * BEAT * 2..], fresh[..], "ブロック {block}");
+    }
+}
+
+/// 書き出しは、カウントインを数えない: カウントインつきで始めた再生の状態を渡しても、メトロノームを入れても。
+#[test]
+fn an_export_never_counts_in() {
+    let mut session = busy();
+    let mut plain = Vec::new();
+    let export = Export { click: true };
+    render_blocks(
+        session.project(),
+        session.runtime(),
+        SR,
+        2 * BEAT,
+        export,
+        |x| {
+            plain.extend_from_slice(x);
+            Ok::<(), std::convert::Infallible>(())
+        },
+    )
+    .expect("render");
+
+    run(
+        &mut session,
+        &[
+            Command::TransportStop,
+            Command::CountInSet { bars: 2 },
+            Command::TransportStart,
+        ],
+    );
+    assert_eq!(session.runtime().transport().count_ins(), 1);
+    let mut counted = Vec::new();
+    render_blocks(
+        session.project(),
+        session.runtime(),
+        SR,
+        2 * BEAT,
+        export,
+        |x| {
+            counted.extend_from_slice(x);
+            Ok::<(), std::convert::Infallible>(())
+        },
+    )
+    .expect("render");
+    assert_eq!(counted, plain);
 }
 
 #[test]

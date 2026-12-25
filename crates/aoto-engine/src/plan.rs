@@ -687,13 +687,13 @@ impl RenderPlan {
     }
 
     /// 書き出し用の計画 (印は新しくなる): 止めてあっても、命じた位置から再生する。メトロノームは、`click` のときだけ
-    /// 入れる (プロジェクトの設定で切ってあっても、入れる)。カウントインは数えない。
+    /// 入れる (プロジェクトの設定で切ってあっても、入れる)。カウントインは入らない: 書き出しは、いつも新しいエンジンでする
+    /// (初めて計画を受け取ったエンジンは、それより前に起きた開始を数えない。`Transport::adopt`)。
     #[must_use]
     pub fn for_export(mut self, click: bool) -> Self {
         self.stamp = Stamp::next();
         self.transport.playing = true;
         self.transport.click = click;
-        self.transport.count_in = Beats::ZERO;
         self
     }
 
