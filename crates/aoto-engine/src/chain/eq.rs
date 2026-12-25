@@ -325,6 +325,28 @@ impl Eq {
         self.bands.iter_mut().for_each(Band::clear);
     }
 
+    /// これから先に出うる、いちばん大きな音 ([`super::Unit::reach`])。バンドを順にたどる。
+    pub(super) fn reach(&self, input: f64) -> f64 {
+        self.bands.iter().fold(input, |input, band| {
+            if band.is_flat() {
+                return input;
+            }
+            let c = &band.coefficients;
+            super::ring_reach(c.k, [c.m0, c.m1, c.m2], &band.ic1, &band.ic2, input)
+        })
+    }
+
+    /// 入力の小さな違いが、出力で大きくなる割合の上界 ([`super::Unit::gain`])。
+    pub(super) fn gain(&self) -> f64 {
+        let bands = self.bands.iter().filter(|band| !band.is_flat());
+        let gains = bands.map(
+            |Band {
+                 coefficients: c, ..
+             }| super::driven(c.k, [c.m0, c.m1, c.m2]),
+        );
+        gains.product()
+    }
+
     /// 余韻がないか。
     pub(super) fn is_at_rest(&self) -> bool {
         let zero = |frame: &Frame| frame.iter().all(|x| x.to_bits() == 0);

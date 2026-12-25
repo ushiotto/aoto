@@ -3,7 +3,7 @@
 //! - デバイスの状態 (フィルターの中身、サンプルホールドの位置) は、デバイスの ID についていく。チェーンの中で動かしても消えない。
 //! - チェーンからいなくなったデバイスの状態は、残らない (同じ ID が Undo で戻ってきても、まっさらから始まる)。
 //! - バイパス中のデバイスは、音を素通しする (サチュレーターは、遅らせて通す)。切り替えは、短い時間でつなぐ。
-//!   前からあるデバイスの状態は、止めたときのまま残る。
+//!   フィルターと EQ は、バイパスしきると、それまでに聴いた音を忘れる。クラッシャーは、止めたときのまま残る。
 //! - なめらかに動かすパラメータ (`Smoothing::Ramp`) は、表が決める時間をかけて新しい値に着く。着いたあとは、
 //!   最初からその値だったときと 1 ビットも違わない。
 //! - どれも、ブロックをどう切っても同じ音になる。
@@ -17,7 +17,7 @@ use aoto_core::{
     BandSwitch, Command, DeviceKind, Filter, Generation, ParamId, ParamValue, Range, SampleRate,
     Session, SongPosition,
 };
-use aoto_engine::chain::{latency, BYPASS};
+use aoto_engine::chain::{latency, BYPASS, INAUDIBLE};
 use aoto_engine::plan::RenderPlan;
 use aoto_engine::Engine;
 use proptest::prelude::*;
@@ -246,7 +246,7 @@ fn a_device_that_left_the_chain_leaves_no_state_behind() {
 }
 
 #[test]
-fn a_bypassed_device_passes_sound_through_and_keeps_its_state() {
+fn a_bypassed_device_passes_sound_through_and_a_crusher_keeps_its_clock() {
     let with = playing();
     // エフェクトをすべてバイパスした音は、エフェクトをすべて抜いた音と同じ。
     let all_bypassed = edited(&with, &[2, 3, 4, 5].map(|device| bypass(device, true)));
@@ -266,17 +266,15 @@ fn a_bypassed_device_passes_sound_through_and_keeps_its_state() {
         "前提: エフェクトは音を変えている"
     );
 
-    // バイパスしているあいだ、状態は止めたときのまま残る: 戻したときの音は、新しいデバイスに取り替えたときとは違う。
-    for device in [FILTER, CRUSH] {
-        let off = edited(&with, &[bypass(device, true)]);
-        let on_again = edited(&off, &[bypass(device, false)]);
-        assert_eq!(on_again.project(), with.project());
-        let resumed = render(&[(&with, FIRST), (&off, SECOND), (&on_again, SECOND)]);
-        let fresh = replaced(&with, device);
-        let restarted = render(&[(&with, FIRST), (&off, SECOND), (&fresh, SECOND)]);
-        assert_eq!(resumed[1], restarted[1]);
-        assert_ne!(resumed[2], restarted[2], "デバイス {device}");
-    }
+    // クラッシャーの状態は、バイパスしているあいだ、止めたときのまま残る: 戻したときの音は、新しいデバイスに取り替えたときとは違う。
+    let off = edited(&with, &[bypass(CRUSH, true)]);
+    let on_again = edited(&off, &[bypass(CRUSH, false)]);
+    assert_eq!(on_again.project(), with.project());
+    let resumed = render(&[(&with, FIRST), (&off, SECOND), (&on_again, SECOND)]);
+    let fresh = replaced(&with, CRUSH);
+    let restarted = render(&[(&with, FIRST), (&off, SECOND), (&fresh, SECOND)]);
+    assert_eq!(resumed[1], restarted[1]);
+    assert_ne!(resumed[2], restarted[2]);
 }
 
 /// `session` の、チェーンの `device` 番めを、JSON で書いたデバイスに差し替えたもの (コマンドでは作れない状態を作る)。
@@ -755,10 +753,10 @@ fn toggling_bypass_crossfades_without_a_click_for_every_kind_of_device() {
     }
 }
 
-/// バイパスし終わった EQ は、それまでに聴いた音を忘れる: 戻したときの音は、ずっとバイパスしていたのと同じ。
+/// バイパスし終わった EQ とフィルターは、それまでに聴いた音を忘れる: 戻したときの音は、ずっとバイパスしていたのと同じ。
 #[test]
-fn an_equalizer_switched_back_on_does_not_replay_what_it_heard_before_the_bypass() {
-    let on = only(
+fn a_resonance_switched_back_on_does_not_replay_what_it_heard_before_the_bypass() {
+    let eq = only(
         DeviceKind::Eq,
         &[
             (ParamId::EqBell1Hz, 110.0.into()),
@@ -766,14 +764,24 @@ fn an_equalizer_switched_back_on_does_not_replay_what_it_heard_before_the_bypass
             (ParamId::EqBell1Q, 20.0.into()),
         ],
     );
-    let off = edited(&on, &[bypass(2, true)]);
-    let sounded = render(&[(&on, FIRST), (&off, SECOND), (&on, SECOND)]);
-    let silent = render(&[(&off, FIRST), (&off, SECOND), (&on, SECOND)]);
-    assert_ne!(sounded[0], silent[0], "前提: EQ は音を変えている");
-    assert!(
-        sounded[2] == silent[2],
-        "バイパスし終わった EQ の状態が残っています (`Unit::shut` で消してください)"
+    let filter = only(
+        DeviceKind::Filter,
+        &[
+            (ParamId::Filter, Filter::Lowpass.into()),
+            (ParamId::CutoffHz, 110.0.into()),
+            (ParamId::Resonance, 1.0.into()),
+        ],
     );
+    for on in [eq, filter] {
+        let off = edited(&on, &[bypass(2, true)]);
+        let sounded = render(&[(&on, FIRST), (&off, SECOND), (&on, SECOND)]);
+        let silent = render(&[(&off, FIRST), (&off, SECOND), (&on, SECOND)]);
+        assert_ne!(sounded[0], silent[0], "前提: デバイスは音を変えている");
+        assert!(
+            sounded[2] == silent[2],
+            "バイパスし終わったデバイスの状態が残っています (`Unit::shut` で消してください)"
+        );
+    }
 }
 
 /// 止めたトラックが遅れのぶんを出している途中で計画が替わっても、最後の音は切れない。
@@ -804,8 +812,8 @@ fn a_plan_switch_right_after_a_stop_does_not_cut_the_late_tail() {
     };
     let reference = heard(600);
     let last = reference.iter().rposition(|x| *x != 0).expect("sound") / 2 - FIRST;
-    // 余韻 (240 フレーム) が鳴り終わったあと、遅れのぶんだけ続いている。
-    assert!((241..=240 + 38).contains(&last), "{last}");
+    // 発音の余韻 (240 フレーム) が鳴り終わったあと、レートを上げ下げするフィルターの長さ (遅れの 2 倍) まで続いている。
+    assert!((240 + 38..=240 + 2 * 38).contains(&last), "{last}");
     for frames in (0..=300).step_by(7) {
         assert!(
             heard(frames) == reference,
@@ -849,14 +857,8 @@ fn a_late_track_is_the_same_track_38_frames_later_through_every_move_of_the_tran
         (&[Command::TransportStop], 2_000),
     ];
     let play = |notes: bool, late: bool, click: bool| {
+        // 余韻を持つデバイス (フィルター) と、時計を持つデバイス (サンプルホールド) も効いている。
         let mut session = playing();
-        // 余韻を持つデバイスは切っておく: 止めたトラックは余韻を切って黙るが、遅れを出しているあいだに動かし直すと切らずに続く。
-        // その違いは遅れとは別のこと。
-        let dry = [
-            Command::tune(1, ParamId::Filter, Filter::Off),
-            Command::tune(1, ParamId::CrushRateHz, 0.0),
-        ];
-        run(&mut session, &dry);
         if late {
             // チェーンの末尾に挿す (サンプルホールドの刻みは、音より先に始まっているので、その前で遅らせると、拾う値が変わる)。
             let last = session.project().tracks[0].devices.len() + 1;
@@ -991,8 +993,11 @@ fn the_latency_is_constant_and_the_late_tail_of_a_stopped_track_is_heard() {
     let last = reference.iter().rposition(|x| *x != 0).expect("sound");
     for session in [&dry, &bypassed] {
         let heard = whole(session);
-        assert_eq!(heard[2 * late..], reference[..reference.len() - 2 * late]);
-        assert_eq!(heard.iter().rposition(|x| *x != 0), Some(last + 2 * late));
+        // 余韻が終わったかは、遅らせた音も見て決める: 遅らせたぶんまで出たあとに、聞こえない音が少し続くことはある。
+        let end = last + 1 + 2 * late;
+        assert_eq!(heard[2 * late..end], reference[..=last]);
+        let after = samples(&[heard[end..].to_vec()]);
+        assert!(peak(&after) < INAUDIBLE, "{}", peak(&after));
     }
 }
 
@@ -1000,7 +1005,7 @@ fn the_latency_is_constant_and_the_late_tail_of_a_stopped_track_is_heard() {
 fn render_tail(playing: &Session, stopped: &Session) -> Vec<u32> {
     let mut engine = Engine::new(RATE);
     let mut heard = Vec::new();
-    for (session, blocks) in [(playing, 30), (stopped, 30)] {
+    for (session, blocks) in [(playing, 30), (stopped, 150)] {
         let plan = plan(session);
         for _ in 0..blocks {
             let mut out = vec![0.0f32; 2 * 100];
@@ -1047,7 +1052,8 @@ proptest! {
     #![proptest_config(ProptestConfig::with_cases(48))]
 
     /// どのレートでも、パラメータを端から端へ速く動かし続けても、上限いっぱいのチェーンでも、出力は有限で、
-    /// 非正規化数がない。止めたあとは、ちょうど 0 に落ち着く。
+    /// 非正規化数がない。止めて、余韻の途中でデバイスをすべてバイパスすると、ちょうど 0 に落ち着く
+    /// (余韻が自分で終わることは `tests/tails.rs`)。
     #[test]
     fn extreme_motion_of_the_new_devices_stays_finite_at_every_rate(
         rate in prop::sample::select(&[8_000u32, 44_100, 48_000, 192_000, 768_000][..]),
@@ -1073,6 +1079,11 @@ proptest! {
             prop_assert!(out.iter().all(|x| x.is_finite() && !x.is_subnormal()), "{param:?}");
         }
         run(&mut session, &[Command::TrackStopNow { track: 1.into() }]);
+        let ringing = listen(&session, rate as usize / 100 + 2_000);
+        prop_assert!(ringing.iter().all(|x| x.is_finite() && !x.is_subnormal()));
+        for device in 2..=session.project().tracks[0].devices.len() {
+            run(&mut session, &[bypass(device, true)]);
+        }
         listen(&session, rate as usize / 100 + 2_000);
         prop_assert!(listen(&session, 100).iter().all(|x| x.to_bits() == 0));
     }

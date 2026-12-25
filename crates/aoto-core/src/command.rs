@@ -50,7 +50,7 @@ pub enum Command {
     },
     /// センドを消す
     SendRemove { track: TrackRef, to: TrackRef },
-    /// トラックを削除する。グループなら中身ごと消す (中身を残すには、先に track-set-output で外へ出す)。リターンなら、そこへのセンドも消す
+    /// トラックを削除する。グループなら中身ごと消す (中身を残すには、先に track-set-output で外へ出す)。リターンなら、そこへのセンドも消す。鳴っている音は、余韻も残さず、すぐ切れる
     TrackRemove { track: TrackRef },
     /// トラック名を変える
     TrackRename { track: TrackRef, name: String },
@@ -113,9 +113,9 @@ pub enum Command {
         #[cfg_attr(feature = "cli", arg(allow_negative_numbers = true))]
         volume_db: f32,
     },
-    /// トラックの再生を、次の境界で止める (境界は launch-set-quantize。再生のコマンド。Undo の対象外で、プロジェクトファイルには実行できない)
+    /// トラックの再生を、次の境界で止める (エフェクトの余韻は、聞こえなくなるまで鳴る。境界は launch-set-quantize。再生のコマンド。Undo の対象外で、プロジェクトファイルには実行できない)
     TrackStop { track: TrackRef },
-    /// トラックの再生を、境界を待たずに止める。待っている起動も取り消す (再生のコマンド)
+    /// トラックの再生を、境界を待たずに止める (エフェクトの余韻は、聞こえなくなるまで鳴る)。待っている起動も取り消す (再生のコマンド)
     TrackStopNow { track: TrackRef },
     /// シーンを末尾に追加する
     SceneAdd { name: String },
@@ -253,7 +253,7 @@ pub enum Command {
     CountInSet { bars: u8 },
     /// 再生を始める。再生中なら、いまの位置から鳴らし直す (再生のコマンド。Undo の対象外で、プロジェクトファイルには実行できない)
     TransportStart,
-    /// 再生を止める (すべて消音。再生位置はその場に残る)。止まっているときは、再生位置を頭に戻す (再生のコマンド)
+    /// 再生を止める (ノートをすべて離す。エフェクトの余韻は、聞こえなくなるまで鳴る。再生位置はその場に残る)。止まっているときは、再生位置を頭に戻す (再生のコマンド)
     TransportStop,
     /// 止まっていれば再生を始め (transport-start と同じ)、再生中なら止める (transport-stop と同じ)。どちらにするかは、
     /// 実行するときの状態で決まる (再生のコマンド)
