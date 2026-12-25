@@ -1,12 +1,12 @@
 // 画面全体の状態と、その移り変わり。React にも Tauri にも依存しない。
 import type { AudioReport, AudioStatus, Job, PlayheadChange, ProtectionChange, Request, TrackId, View } from "../types";
+import { checkedAfter, resultIn, stillChecked, type Checked } from "./assetCheck";
 import { NO_AUDIO, seeListing, seeReport, seeStatus, seeStatusFailure, type AudioSeen, type Listing } from "./audio";
 import { requestToCli } from "./cli";
 import { NO_DIALOGS, type Dialogs } from "./dialogs";
 import type { Delivery } from "./outbox";
 import { corrected } from "./playhead";
 import { refusalText, reloadsAfter } from "./refusal";
-import { believedOf, expecting, openRequest, saveRequest, SHOW, type FileRequest } from "./request";
 import type { Slot } from "./slots";
 
 export type { Slot } from "./slots";
@@ -48,6 +48,8 @@ export interface SessionState extends Dialogs {
   assetList: boolean;
   /** 依頼なしで守りの状態が変わったという、いちばん新しい知らせ (いまの表示より古ければ使わない: src/logic/protection.ts)。 */
   told: ProtectionChange | null;
+  /** 音声ファイルを中身まで確かめた、いちばん新しい結果 (いまの表示に当てはまるものだけ: src/logic/assetCheck.ts)。 */
+  checked: Checked | null;
   /** いま進んでいる仕事 (アプリの状態。画面が始めたものとは限らない)。無ければ null。 */
   job: Job | null;
 }
@@ -55,7 +57,7 @@ export interface SessionState extends Dialogs {
 export const INITIAL_SESSION: SessionState = {
   view: null,
   moved: null,
-  last: { line: requestToCli(SHOW) },
+  last: { line: requestToCli({ op: "show" }) },
   waiting: null,
   selected: null,
   chain: null,
@@ -66,6 +68,7 @@ export const INITIAL_SESSION: SessionState = {
   assetList: false,
   ...NO_DIALOGS,
   told: null,
+  checked: null,
   job: null,
 };
 
@@ -85,7 +88,7 @@ export interface ListNotice {
 
 export type SessionEvent =
   | { kind: "loaded"; view: View }
-  | { kind: "ran"; line: string; view: View; dropped: number }
+  | { kind: "ran"; line: string; request?: Request; view: View; dropped: number }
   | { kind: "failed"; line: string; error: string; dropped: number }
   | { kind: "waiting"; request: Request }
   | { kind: "external"; view: View; request: Request }
@@ -111,7 +114,8 @@ function show(state: SessionState, view: View, last: LastRun): SessionState {
   if (!isNewer(view, state.view)) return state;
   const sameDocument = state.view?.document === view.document;
   const { selected, chain, assetList } = sameDocument ? state : { selected: null, chain: null, assetList: false };
-  return { ...state, view: corrected(view, state.moved), last, selected, chain, assetList };
+  const checked = stillChecked(state.checked, state.view, view);
+  return { ...state, view: corrected(view, state.moved), last, selected, chain, assetList, checked };
 }
 
 /**
@@ -120,7 +124,19 @@ function show(state: SessionState, view: View, last: LastRun): SessionState {
  */
 function answer(state: SessionState, view: View, last: LastRun): SessionState {
   if (state.view === null || !isSame(view, state.view)) return show(state, view, last);
-  return { ...state, view: refreshed(state.view, view), last };
+  const checked = stillChecked(state.checked, state.view, view);
+  return { ...state, view: refreshed(state.view, view), last, checked };
+}
+
+/** 通った依頼 `request` で、確かめた結果を新しくする: 直したかもしれないファイルの結果は忘れ、答えにある結果は、当てはまれば採る。 */
+function checking(state: SessionState, request: Request | undefined, view: View): SessionState {
+  if (request === undefined) return state;
+  const found = resultIn(view);
+  const checked =
+    found === null || state.view === null
+      ? checkedAfter(state.checked, request)
+      : stillChecked(found, view, state.view);
+  return checked === state.checked ? state : { ...state, checked };
 }
 
 /**
@@ -151,9 +167,10 @@ export function sessionReducer(state: SessionState, event: SessionEvent): Sessio
     case "ran": {
       // 答えが返った。もう待っていない。
       const answered = { ...hearing(working(state, event.view), event.view.audio), waiting: null };
-      const shown = answer(answered, event.view, withDropped({ line: event.line }, event.dropped));
+      const drawn = answer(answered, event.view, withDropped({ line: event.line }, event.dropped));
+      const shown = checking(drawn, event.request, event.view);
       // もっと新しい表示が出ていて、この答えを描かなくても、送らなかった操作があったことは知らせる。
-      return shown === answered ? { ...answered, last: withDropped(state.last, event.dropped) } : shown;
+      return drawn === answered ? { ...shown, last: withDropped(state.last, event.dropped) } : shown;
     }
     case "failed":
       // 断りには通し番号が無い。遅れて届いても、その依頼の行と一緒に出す (表示は変えない)。
@@ -165,7 +182,11 @@ export function sessionReducer(state: SessionState, event: SessionEvent): Sessio
     case "waiting":
       return { ...state, waiting: requestToCli(event.request) };
     case "external":
-      return show(working(state, event.view), event.view, { line: requestToCli(event.request), external: true });
+      return checking(
+        show(working(state, event.view), event.view, { line: requestToCli(event.request), external: true }),
+        event.request,
+        event.view,
+      );
     case "samples":
       // 誰かの操作ではないので、下の帯の行は変えない。
       return show(state, event.view, state.last);
@@ -230,7 +251,9 @@ export function reportOf(delivery: Delivery): { event: SessionEvent; reload: boo
   }
   // 読んだだけの表示は、最後の操作の行を変えない。
   const event: SessionEvent =
-    request.op === "show" ? { kind: "loaded", view: outcome.view } : { kind: "ran", line, view: outcome.view, dropped };
+    request.op === "show"
+      ? { kind: "loaded", view: outcome.view }
+      : { kind: "ran", line, request, view: outcome.view, dropped };
   return { event, reload: false };
 }
 
@@ -244,52 +267,4 @@ export function statusText({ last, waiting }: Pick<SessionState, "last" | "waiti
   if (waiting !== null) return "応答待ち…";
   const result = last.error ?? (last.external === true ? "ok · CLI から" : "ok");
   return last.dropped === undefined ? result : `${result} · 待っていた操作 ${last.dropped} 件は送っていません`;
-}
-
-/** 文書を入れ替える・保存する操作。依頼 1 つになる ({@link fileRequestFor})。 */
-export type DocumentAction = "new" | "open" | "save" | "save_as";
-
-/**
- * ファイルの操作。`close` (窓を閉じる = アプリを終える) は、保存していない変更や送り終えていない操作を確かめてから、
- * 終える依頼を送る (src/logic/close.ts)。
- */
-export type FileAction = DocumentAction | "close";
-
-/** ファイルの操作すべて。 */
-export const FILE_ACTIONS: readonly FileAction[] = ["new", "open", "save", "save_as", "close"];
-
-/** ファイル操作の途中で人に尋ねること。 */
-export interface FilePrompts {
-  confirmDiscard: () => Promise<boolean>;
-  pickFileToOpen: () => Promise<string | null>;
-  pickFileToSave: (current: string | null) => Promise<string | null>;
-}
-
-/**
- * ファイル操作を、アプリに送る依頼にする。途中でやめたら null。
- * 保存していない変更があるときに新規・開くをするなら、先に捨ててよいか確かめる。
- *
- * 依頼には、確かめたときの状態 (`current` の文書と revision) を前提として添える。ファイルを選んでいるあいだに
- * CLI が編集したり別の文書に替えたりしていたら、アプリは何も捨てずに断る (確かめていない変更を捨てない)。
- *
- * 保存先は、いつも場所を書いて送る (「いま開いているファイルに」とは頼まない)。別のクライアントが保存先を変えても
- * revision は変わらないので、場所を書かないと、見ていたのと別のファイルに書くことがある。
- *
- * 保存は、「上書きする」とは言わずに送る: 保存先に、知らない中身のファイルがあれば、アプリが断る (保存ダイアログが
- * 「置き換えますか」と確かめていても、確かめたあとで別のファイルが作られているかもしれない)。断られたら、そこにある版を
- * 見せて、置き換えるかを選んでもらう (src/logic/conflict.ts)。
- */
-export async function fileRequestFor(
-  action: DocumentAction,
-  current: View,
-  prompts: FilePrompts,
-): Promise<FileRequest | null> {
-  if ((action === "new" || action === "open") && current.dirty && !(await prompts.confirmDiscard())) return null;
-  if (action === "new") return { op: "new", ...expecting(believedOf(current)) };
-  if (action === "open") {
-    const path = await prompts.pickFileToOpen();
-    return path === null ? null : openRequest(current, path);
-  }
-  const path = action === "save" && current.path !== null ? current.path : await prompts.pickFileToSave(current.path);
-  return path === null ? null : saveRequest(current, path);
 }

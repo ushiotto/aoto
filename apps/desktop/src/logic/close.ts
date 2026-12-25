@@ -2,11 +2,12 @@
 //
 // 赤いボタン・⌘W・⌘Q は、どれもここへ来る。終えるのは、終える依頼 (`quit`。CLI の `aoto --live quit [--discard]` と同じもの)
 // が通ったときだけで、保存していない変更を捨てるのは、人が「保存しない」を選んで `discard` を付けた依頼だけ。
-import type { Request, View } from "../types";
+import type { View } from "../types";
 import { drained, newOperation, within, type Operation } from "./closeWait";
 import type { Delivery, Pending, Tally } from "./outbox";
 import { READ_WAIT_MS, whyNot } from "./refusal";
-import { believedOf, expecting } from "./request";
+import { stated, type Stated } from "./premise";
+import { believedOf, expecting, type DocumentRequest } from "./request";
 
 /**
  * 閉じる前に、送った操作が終わるのを待つ、いちばん長い時間 (ミリ秒)。答えの返らない依頼は、列のほうが
@@ -53,7 +54,7 @@ export const NOT_CLOSING: CloseState = { phase: "idle" };
 export type CloseChoice = "save" | "discard" | "cancel" | "wait" | "proceed";
 
 /** 終える依頼。保存していない変更を捨てるのは、`discard` を付けたものだけ。見ていた文書と revision を前提にする。 */
-const quitRequest = (seen: View, discard: boolean): Request => ({
+const quitRequest = (seen: View, discard: boolean): DocumentRequest => ({
   op: "quit",
   discard,
   ...expecting(believedOf(seen)),
@@ -70,9 +71,9 @@ export interface CloseDeps {
   /** アプリのいまの状態を読む。読めなければ null (理由は、下の帯に出る)。 */
   read: () => Promise<View | null>;
   /** 依頼を、ほかの操作と同じ列で送り、結果を下の帯に出す。前提は、`seen` だけ。 */
-  send: (seen: View, request: Request) => Promise<Delivery>;
+  send: (seen: View, request: Stated | null) => Promise<Delivery>;
   /** 保存の依頼を作る (保存先が無ければ、選んでもらう)。選ぶのをやめたら null。 */
-  saveRequest: (seen: View) => Promise<Request | null>;
+  saveRequest: (seen: View) => Promise<DocumentRequest | null>;
   /**
    * 保存が競合として断られた。どうするかを選んでもらう (src/logic/conflict.ts)。保存できたら、そのあとの表示。
    * 保存しなかったら null。
@@ -125,7 +126,7 @@ interface Refused {
  */
 async function quit(run: Run, view: View, discard: boolean, rounds: number): Promise<void> {
   run.set({ phase: "working", doing: "closing" });
-  const delivery = await run.deps.send(view, quitRequest(view, discard));
+  const delivery = await run.deps.send(view, stated(quitRequest(view, discard), view, view));
   if (!run.alive()) return;
   if (delivery.sent && delivery.outcome.ok) {
     run.set({ phase: "closed" });
@@ -195,7 +196,7 @@ async function save(run: Run, view: View): Promise<void> {
     run.ask(view, null);
     return;
   }
-  const delivery = await run.deps.send(view, request);
+  const delivery = await run.deps.send(view, stated(request, view, view));
   if (!run.alive()) return;
   if (delivery.sent && delivery.outcome.ok) await quit(run, delivery.outcome.view, false, 0);
   else if (delivery.sent && !delivery.outcome.ok && delivery.outcome.refusal.kind === "conflict") {

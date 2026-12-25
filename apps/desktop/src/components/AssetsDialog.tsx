@@ -1,8 +1,9 @@
 import type { ReactNode } from "react";
-import type { AssetActions } from "../hooks/useAssets";
+import { problemIn, type AssetActions } from "../hooks/useAssets";
 import { useMore } from "../hooks/useMore";
+import type { Checked } from "../logic/assetCheck";
 import { assetRows, type AssetRow } from "../logic/assets";
-import type { View } from "../types";
+import type { Asset, View } from "../types";
 import { Dialog, type DialogChoice } from "./Dialog";
 import { OpButton } from "./OpButton";
 
@@ -14,14 +15,20 @@ const BUTTONS: readonly DialogChoice<Choosing>[] = [
 
 interface Props {
   view: View;
+  /** 中身まで確かめた結果。 */
+  checked: Checked | null;
   assets: AssetActions;
   /** 進んでいる仕事 (取り込み・確認) の進み具合と、やめるボタン。 */
   progress: ReactNode;
 }
 
 /** プロジェクトの音声ファイルの一覧: 使えないものが先。探す・差し替える・中身まで確かめる。 */
-export function AssetsDialog({ view, assets, progress }: Props) {
-  const rows = assetRows(view, assets.verified);
+export function AssetsDialog({ view, checked, assets, progress }: Props) {
+  const rows = assetRows(view, checked);
+  const problem = problemIn(assets, view);
+  const locate = (asset: Asset, replace: boolean) => {
+    assets.locate(view, asset, replace);
+  };
   const more = useMore<HTMLUListElement>(rows.length);
   return (
     <Dialog
@@ -29,7 +36,7 @@ export function AssetsDialog({ view, assets, progress }: Props) {
       buttons={BUTTONS}
       escape="close"
       onChoose={(choice) => {
-        if (choice === "verify") assets.verify();
+        if (choice === "verify") assets.verify(view);
         else assets.show(false);
       }}
     >
@@ -39,14 +46,14 @@ export function AssetsDialog({ view, assets, progress }: Props) {
       ) : (
         <ul {...more} className="recovery-list" aria-label="プロジェクトの音声ファイル">
           {rows.map((row) => (
-            <AssetEntry key={row.asset.id} row={row} locate={assets.locate} />
+            <AssetEntry key={row.asset.id} row={row} locate={locate} />
           ))}
         </ul>
       )}
       {view.asset_help !== undefined && <p className="asset-help dim">{view.asset_help}</p>}
-      {assets.problem !== null && (
+      {problem !== null && (
         <p className="error" role="alert">
-          {assets.problem}
+          {problem}
         </p>
       )}
       {progress}
@@ -59,7 +66,7 @@ function AssetEntry({
   locate,
 }: {
   row: AssetRow;
-  locate: AssetActions["locate"];
+  locate: (asset: Asset, replace: boolean) => void;
 }) {
   const { name } = asset.source;
   return (

@@ -1,7 +1,7 @@
 import { expect, test } from "vitest";
 import { registeredCommands, registeredFileActions, registryProblems } from "./keyGuard";
 import { OPERATIONS } from "./keymap";
-import { FILE_ACTIONS } from "./session";
+import { FILE_ACTIONS } from "./fileRequests";
 
 const ui = { kind: "ui", reason: "欄を開け閉めするだけで、アプリの状態は変えない" } as const;
 const undo = { kind: "actions", commands: ["undo"] } as const;

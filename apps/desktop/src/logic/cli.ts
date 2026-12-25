@@ -1,6 +1,6 @@
 import type { AssetSource, AudioChange, Command, Expected, Request } from "../types";
 import { byteWords, inputWords } from "./midi";
-import type { FileAction } from "./session";
+import type { FileAction } from "./fileRequests";
 
 type Fields<T extends Command["type"]> = Exclude<keyof Extract<Command, { type: T }>, "type">;
 

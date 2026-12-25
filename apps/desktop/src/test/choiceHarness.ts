@@ -42,7 +42,8 @@ export function choiceScene<S>(current: View) {
         return () => {};
       },
       read: (): Promise<View | null> => (app.answering ? Promise.resolve(app.view) : new Promise(() => {})),
-      send: async (seen: View, request: Request): Promise<Delivery> => {
+      send: async (seen: View, request: Request | null): Promise<Delivery> => {
+        if (request === null) return { sent: false };
         sent.push(request);
         const outcome = answers.shift() ?? { ok: true, view: seen };
         await gate.open;

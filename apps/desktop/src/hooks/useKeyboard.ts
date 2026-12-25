@@ -3,7 +3,8 @@ import type { Action } from "../logic/action";
 import { cycle, focusOf, seenFrom, targetsOn } from "../logic/keyFocus";
 import { resolve } from "../logic/keymap";
 import type { KeyState, UiOp } from "../logic/keyPress";
-import type { FileAction, Slot } from "../logic/session";
+import type { FileAction } from "../logic/fileRequests";
+import type { Slot } from "../logic/slots";
 import { KEY_TARGETS } from "./useKeyTarget";
 
 /** キーの操作が動かすもの。どれも、画面のボタンが使うのと同じ口。 */

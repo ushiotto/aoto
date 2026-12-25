@@ -1,14 +1,7 @@
-import { expect, test, vi } from "vitest";
+import { expect, test } from "vitest";
 import { runtime, view } from "../test/fixtures";
 import type { Protection, View } from "../types";
-import {
-  FILE_ACTIONS,
-  fileRequestFor,
-  INITIAL_SESSION,
-  sessionReducer,
-  type FilePrompts,
-  type SessionState,
-} from "./session";
+import { INITIAL_SESSION, sessionReducer, type SessionState } from "./session";
 
 const AT = { track: 10, scene: 1 };
 const DOC = "00000000000000a1.0";
@@ -136,65 +129,6 @@ test("selecting a slot opens it", () => {
   expect(sessionReducer(INITIAL_SESSION, { kind: "selected", at: AT }).selected).toEqual(AT);
 });
 
-function prompts(answers: { discard?: boolean; open?: string | null; save?: string | null } = {}): FilePrompts {
-  return {
-    confirmDiscard: vi.fn<FilePrompts["confirmDiscard"]>().mockResolvedValue(answers.discard ?? true),
-    pickFileToOpen: vi.fn<FilePrompts["pickFileToOpen"]>().mockResolvedValue(answers.open ?? null),
-    pickFileToSave: vi.fn<FilePrompts["pickFileToSave"]>().mockResolvedValue(answers.save ?? null),
-  };
-}
-
-/** 確かめたときに見ていた文書と revision。どのファイル操作にも、前提として付く。 */
-const SEEN = { expected_document: DOC, expected_revision: 7 };
-const seen = (overrides: Partial<View> = {}) => view({ document: DOC, revision: 7, ...overrides });
-
-test("new and open ask before discarding unsaved changes", async () => {
-  const dirty = seen({ dirty: true });
-  const declined = prompts({ discard: false });
-  await expect(fileRequestFor("new", dirty, declined)).resolves.toBeNull();
-  await expect(fileRequestFor("open", dirty, declined)).resolves.toBeNull();
-  expect(declined.pickFileToOpen).not.toHaveBeenCalled();
-
-  await expect(fileRequestFor("new", dirty, prompts())).resolves.toEqual({ op: "new", ...SEEN });
-
-  const clean = prompts({ open: "/a.aoto" });
-  await expect(fileRequestFor("open", seen(), clean)).resolves.toEqual({ op: "open", path: "/a.aoto", ...SEEN });
-  expect(clean.confirmDiscard).not.toHaveBeenCalled();
-});
-
-// レビュー (#79): 「捨ててよいか」はダイアログの前にしか確かめていなかった。ファイルを選んでいるあいだの CLI の編集を、
-// 確認なしに捨てられた。確かめたときの文書と revision を依頼に添えるので、違っていればアプリが断る。
-test("what was confirmed is what the request expects, however long the dialogs take", async () => {
-  const confirmed = seen({ dirty: true });
-  const slow = prompts({ open: "/other.aoto" });
-  const request = await fileRequestFor("open", confirmed, slow);
-  expect(request).toEqual({ op: "open", path: "/other.aoto", expected_document: DOC, expected_revision: 7 });
-});
-
-test("open and save stop when the file dialog is cancelled", async () => {
-  await expect(fileRequestFor("open", seen(), prompts())).resolves.toBeNull();
-  await expect(fileRequestFor("save", seen(), prompts())).resolves.toBeNull();
-});
-
-test("save names the file it saw, save as always asks", async () => {
-  const saved = seen({ path: "/a.aoto" });
-  const untouched = prompts();
-  // 「いま開いているファイルに」とは頼まない: 別のクライアントが保存先を変えていても、見ていたファイルに書く。
-  await expect(fileRequestFor("save", saved, untouched)).resolves.toEqual({ op: "save", path: "/a.aoto", ...SEEN });
-  expect(untouched.pickFileToSave).not.toHaveBeenCalled();
-
-  const asked = prompts({ save: "/b.aoto" });
-  // 選んだ場所にファイルがあるかどうかを、画面は知らない (選んだあとで、ほかの誰かが作ることもある)。だから、
-  // 「上書きする」とは言わずに送る: そこにファイルがあれば、アプリが何も書かずに断る。
-  await expect(fileRequestFor("save_as", saved, asked)).resolves.toEqual({ op: "save", path: "/b.aoto", ...SEEN });
-  expect(asked.pickFileToSave).toHaveBeenCalledExactlyOnceWith("/a.aoto");
-  await expect(fileRequestFor("save", seen(), prompts({ save: "/c.aoto" }))).resolves.toEqual({
-    op: "save",
-    path: "/c.aoto",
-    ...SEEN,
-  });
-});
-
 test("the shortcut list and the close flow are screen state that survives a new view", () => {
   const listed = sessionReducer(INITIAL_SESSION, { kind: "shortcuts", open: true });
   expect(listed.shortcuts).toBe(true);
@@ -206,7 +140,6 @@ test("the shortcut list and the close flow are screen state that survives a new 
   expect(asking.closing).toEqual({ phase: "confirm", path: null, error: null });
   expect(asking.shortcuts).toBe(true);
   expect(INITIAL_SESSION.closing).toEqual({ phase: "idle" });
-  expect(FILE_ACTIONS).toEqual(["new", "open", "save", "save_as", "close"]);
 });
 
 test("a notice of protection older than the newest one taken is dropped", () => {

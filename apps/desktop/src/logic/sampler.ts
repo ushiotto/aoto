@@ -17,10 +17,20 @@ export const samplerIn = (device: Device): Source | null =>
 export const assetOf = (project: Project, id: AssetId | null): Asset | null =>
   project.assets?.find((asset) => asset.id === id) ?? null;
 
-/** トラック `id` が選んでいる音の中身の指紋。選んでいない・もう無いなら null。 */
-export function soundOf(project: Project, id: TrackId): string | null {
+/** トラック `id` の、サンプラーとして鳴る音源のデバイス。もう無い・ほかの音源なら null。 */
+export function samplerOf(project: Project, id: TrackId): Source | null {
   const source = sourceIn(project.tracks.find((track) => track.id === id));
-  return source === undefined ? null : (assetOf(project, source.sample)?.source.content.sha256 ?? null);
+  return source === undefined ? null : samplerIn(source);
+}
+
+/**
+ * トラック `id` で鳴る音の名前: どのデバイスの、どの音声ファイルの、どの中身か。選んでいない・サンプラーではないなら null。
+ * 中身が同じでも、別の音声ファイルなら別の音: 片方を外す・差し替える操作は、もう片方には効かない。
+ */
+export function soundOf(project: Project, id: TrackId): string | null {
+  const sampler = samplerOf(project, id);
+  const asset = sampler && assetOf(project, sampler.sample);
+  return sampler && asset && `${sampler.id} ${asset.id} ${asset.source.content.sha256}`;
 }
 
 /** 値が、選んでいる音の中の場所を指すパラメータ。音が替わると、同じ値でも別の場所になる。 */

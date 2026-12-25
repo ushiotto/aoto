@@ -29,6 +29,10 @@ export function SamplePicker({ id, view, track, chosen, assets, run, close }: Pr
   const found = searchAssets(all, typed);
   const search = useFocusOnMount<HTMLInputElement>();
   const more = useMore<HTMLUListElement>(found.length);
+  /** 取り込めたら、探す文字を消す: 取り込んだものが、その名前に合わずに隠れない。 */
+  const importFile = async () => {
+    if (await assets.importFile(view)) setTyped("");
+  };
   // 「やめる」(Escape) で、欄を閉じる。
   const target = useKeyTarget({ cancel: close });
   return (
@@ -70,7 +74,11 @@ export function SamplePicker({ id, view, track, chosen, assets, run, close }: Pr
         </p>
       )}
       <div className="sample-actions">
-        <OpButton operation="asset_import" title="WAV を選んで、プロジェクトに取り込む" onClick={assets.importFile}>
+        <OpButton
+          operation="asset_import"
+          title="WAV を選んで、プロジェクトに取り込む"
+          onClick={() => void importFile()}
+        >
           取り込む…
         </OpButton>
         <OpButton

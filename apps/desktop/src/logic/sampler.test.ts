@@ -8,9 +8,11 @@ import {
   formatText,
   isPlace,
   samplerIn,
+  samplerOf,
   searchAssets,
   secondsText,
   soundOf,
+  type Source,
 } from "./sampler";
 
 const bass = track({ devices: [samplerDevice(40)] });
@@ -22,10 +24,18 @@ test("only an instrument that plays samples is a sampler", () => {
   expect(track().devices.map((device) => samplerIn(device))).toEqual([null, null, null, null, null]);
 });
 
-test("the sound of a track is the content of the file it chose", () => {
-  const song = project({ tracks: [bass, track({ id: 11 })], assets: [kick] });
-  expect(soundOf(song, 10)).toBe("aa");
-  expect(soundOf({ ...song, assets: [asset(40, "Kick 01.wav", "bb")] }, 10)).toBe("bb");
+test("the sound of a track is its sampler, the file it chose and what is in it", () => {
+  const twin = asset(41, "Copy.wav", "aa");
+  const song = project({ tracks: [bass, track({ id: 11 })], assets: [kick, twin] });
+  const playing = (sample: number | null, device: Partial<Source> = {}) =>
+    soundOf({ ...song, tracks: [track({ devices: [samplerDevice(sample, device)] })] }, 10);
+  expect(playing(40)).toBe(soundOf(song, 10));
+  const others = [playing(41), playing(40, { id: 1009 }), soundOf({ ...song, assets: [asset(40, "k", "bb")] }, 10)];
+  expect(new Set([playing(40), ...others]).size).toBe(4);
+  expect(playing(null)).toBeNull();
+  expect(playing(40, { instrument: "saw" })).toBeNull();
+  expect(samplerOf(song, 10)?.id).toBe(1001);
+  expect(samplerOf(song, 11)).toBeNull();
   expect(soundOf({ ...song, assets: [] }, 10)).toBeNull();
   expect(soundOf(song, 11)).toBeNull();
   expect(soundOf(song, 99)).toBeNull();

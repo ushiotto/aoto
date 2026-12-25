@@ -1,119 +1,97 @@
 import { useCallback, useState } from "react";
 import { pickAudioFile } from "../api";
-import {
-  forgotten,
-  importRequest,
-  locateRequest,
-  NOT_VERIFIED,
-  VERIFY,
-  verifiedIn,
-  type Verified,
-} from "../logic/assets";
+import { assetRequest, IMPORT, locating, needsFile, VERIFY, type AssetAim } from "../logic/assets";
 import type { Delivery } from "../logic/outbox";
+import { objection, stated, type Stated } from "../logic/premise";
 import { whyNot } from "../logic/refusal";
-import type { Asset, Request, View } from "../types";
+import type { Asset, View } from "../types";
 
-/** 音声ファイルの操作。どれも依頼 1 つで、アプリの仕事になる (進み具合とやめるボタンは、下の帯と一覧に出る)。 */
+/**
+ * 音声ファイルの操作。どれも依頼 1 つで、アプリの仕事になる (進み具合とやめるボタンは、下の帯と一覧に出る)。
+ * `seen` は、押したときに見ていた表示: 別の文書に替わっていたら、ファイルを尋ねる前にやめる。
+ */
 export interface AssetActions {
-  /** ファイルを選んで、取り込む。取り込むだけで、どのサンプラーの音も変えない。 */
-  importFile: () => void;
+  /** ファイルを選んで、取り込む。取り込むだけで、どのサンプラーの音も変えない。返すのは、取り込めたか。 */
+  importFile: (seen: View) => Promise<boolean>;
   /** ファイルを選んで、`asset` をそこから持ってくる。`replace` なら、中身が違っても差し替える。 */
-  locate: (asset: Asset, replace: boolean) => void;
+  locate: (seen: View, asset: Asset, replace: boolean) => void;
   /** すべて、中身まで読んで確かめる。 */
-  verify: () => void;
+  verify: (seen: View) => void;
   /** 一覧を開く・閉じる。 */
   show: (open: boolean) => void;
-  /** 確かめた結果。 */
-  verified: Verified;
-  /** 直前の操作が通らなかった理由。 */
-  problem: string | null;
+  /** 直前の操作が通らなかった理由と、その文書。 */
+  problem: AssetProblem | null;
 }
+
+interface AssetProblem {
+  document: string;
+  text: string;
+}
+
+/** 表示 `view` の文書での、直前の操作が通らなかった理由。前の文書のものは、出さない。 */
+export const problemIn = ({ problem }: Pick<AssetActions, "problem">, view: View): string | null =>
+  problem?.document === view.document ? problem.text : null;
 
 interface Wiring {
   /** アプリのいまの状態を読む。 */
   read: () => Promise<View | null>;
   /** 文書の依頼を、ほかの操作と同じ列で送り、終わりまで待って、結果を下の帯に出す。 */
-  send: (seen: View, request: Request) => Promise<Delivery>;
+  send: (current: View, request: Stated | null) => Promise<Delivery>;
   /** 一覧の開け閉めを、画面の状態に伝える。 */
   open: (open: boolean) => void;
+  /** 送らなかった理由を、下の帯に出す。 */
+  failed: (error: string) => void;
 }
 
-/** 送る依頼か、送らない理由。選ぶのをやめたら null。 */
-type Asked = Request | { problem: string } | null;
-
 /** 音声ファイルの操作。`wiring` の関数は、作り直されないものであること (useCallback)。 */
-export function useAssets({ read, send, open }: Wiring): AssetActions {
-  const [verified, setVerified] = useState(NOT_VERIFIED);
-  const [problem, setProblem] = useState<string | null>(null);
+export function useAssets({ read, send, open, failed }: Wiring): AssetActions {
+  const [problem, setProblem] = useState<AssetProblem | null>(null);
 
-  /** 選ぶ直前の状態を読み、それを前提に送る: 選んでいるあいだに文書が替わったら、アプリが断る。通ったら、そのあとの表示を返す。 */
+  /**
+   * 選ぶ直前の状態を読み、`aim` がまだ押したときのもの (文書と相手) を指しているかを確かめてから、選んでもらい、送る。
+   * 選んでいるあいだに文書が替わったら、アプリが断る。返すのは、通らなかった理由か、`"done"`・`"given_up"` (選ぶのをやめた)。
+   */
   const perform = useCallback(
-    async (ask: (current: View) => Promise<Asked>): Promise<View | null> => {
-      setProblem(null);
+    async (seen: View, aim: AssetAim): Promise<"done" | "given_up" | { why: string }> => {
       const current = await read();
-      if (current === null) {
-        setProblem("アプリの状態を読めませんでした。もう 1 度実行してください");
-        return null;
+      if (current === null) return { why: "アプリの状態を読めませんでした。もう 1 度実行してください" };
+      const why = objection(aim, seen, current);
+      if (why !== null) {
+        // 文書が替わると、一覧も欄も閉じている。下の帯にも出す。
+        if (seen.document !== current.document) failed(why);
+        return { why };
       }
-      const asked = await ask(current);
-      if (asked === null) return null;
-      if ("problem" in asked) {
-        setProblem(asked.problem);
-        return null;
-      }
-      const delivery = await send(current, asked);
-      if (delivery.sent && delivery.outcome.ok) return delivery.outcome.view;
-      setProblem(whyNot(delivery));
-      return null;
+      const path = needsFile(aim) ? await pickAudioFile() : "";
+      if (path === null) return "given_up";
+      const delivery = await send(current, stated(assetRequest(aim, current, path), seen, current));
+      return delivery.sent && delivery.outcome.ok ? "done" : { why: whyNot(delivery) };
     },
-    [read, send],
+    [read, send, failed],
   );
   const start = useCallback(
-    async (ask: (current: View) => Promise<Asked>, then: (view: View) => void = () => {}) => {
-      try {
-        const view = await perform(ask);
-        if (view !== null) then(view);
-      } catch (error: unknown) {
-        // ファイルを選ぶダイアログが開けない、など。
-        setProblem(String(error));
-      }
+    async (seen: View, aim: AssetAim): Promise<boolean> => {
+      setProblem(null);
+      // ファイルを選ぶダイアログが開けない、なども、理由として出す。
+      const result = await perform(seen, aim).catch((error: unknown) => ({ why: String(error) }));
+      if (typeof result !== "string") setProblem({ document: seen.document, text: result.why });
+      return result === "done";
     },
     [perform],
   );
 
-  const importFile = useCallback(() => {
-    void start(async (current) => {
-      const path = await pickAudioFile();
-      return path === null ? null : importRequest(current, path);
-    });
-  }, [start]);
+  const importFile = useCallback((seen: View) => start(seen, IMPORT), [start]);
   const locate = useCallback(
-    (asset: Asset, replace: boolean) => {
-      void start(
-        async (current) => {
-          const path = await pickAudioFile();
-          if (path === null) return null;
-          return (
-            locateRequest(asset, current, path, replace) ?? {
-              problem: "見ていた音声ファイルが、もう無いか、別の中身に替わっています。一覧から選び直してください",
-            }
-          );
-        },
-        (view) => {
-          setVerified((before) => forgotten(before, view.document, asset));
-        },
-      );
+    (seen: View, asset: Asset, replace: boolean) => {
+      void start(seen, locating(asset, replace));
     },
     [start],
   );
-  const verify = useCallback(() => {
-    void start(
-      () => Promise.resolve(VERIFY),
-      (view) => {
-        setVerified((before) => verifiedIn(view) ?? before);
-      },
-    );
-  }, [start]);
+  const verify = useCallback(
+    (seen: View) => {
+      void start(seen, VERIFY);
+    },
+    [start],
+  );
   const show = useCallback(
     (shown: boolean) => {
       setProblem(null);
@@ -121,5 +99,5 @@ export function useAssets({ read, send, open }: Wiring): AssetActions {
     },
     [open],
   );
-  return { importFile, locate, verify, show, verified, problem };
+  return { importFile, locate, verify, show, problem };
 }

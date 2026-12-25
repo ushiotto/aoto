@@ -33,7 +33,7 @@ export interface Session
 
 /** 画面全体の状態と、それを動かす操作: 文書の操作 (src/hooks/useDocumentSession.ts) と、音声の設定の操作。 */
 export function useSession(): Session {
-  const { send, notice, read, sendFile, ...session } = useDocumentSession();
+  const { send, notice, read, sendFile, failed, ...session } = useDocumentSession();
   const sound = useAudio({ send, notice, preferences: session.preferences, audio: session.audio });
   const showShortcuts = useCallback(
     (open: boolean) => {
@@ -47,7 +47,7 @@ export function useSession(): Session {
     },
     [notice],
   );
-  const assets = useAssets({ read, send: sendFile, open: showAssets });
+  const assets = useAssets({ read, send: sendFile, open: showAssets, failed });
   const modal = isModal(session);
   useModal(modal);
   // キーの操作は、ボタンと同じ口 (run / runFile) を通る (src/hooks/useKeyboard.ts)。

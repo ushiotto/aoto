@@ -1,5 +1,5 @@
 import { useId, useRef, useState } from "react";
-import type { AssetActions } from "../hooks/useAssets";
+import { problemIn, type AssetActions } from "../hooks/useAssets";
 import type { Turning } from "../hooks/useTurn";
 import type { Action } from "../logic/action";
 import { assetOf, formatText, type Source } from "../logic/sampler";
@@ -27,6 +27,7 @@ export function SamplerFace({ view, track, sampler, assets, turning, prefix, run
   const panel = useId();
   const opener = useRef<HTMLButtonElement>(null);
   const asset = assetOf(view.project, sampler.sample);
+  const problem = problemIn(assets, view);
   /** 選ぶ欄を閉じる。フォーカスが欄の中にあったら、開いたボタンへ戻す。 */
   const close = () => {
     const inside = document.activeElement?.closest(".sample-picker") ?? null;
@@ -68,9 +69,9 @@ export function SamplerFace({ view, track, sampler, assets, turning, prefix, run
           />
         </>
       )}
-      {assets.problem !== null && (
+      {problem !== null && (
         <div className="sample-state error" role="alert">
-          {assets.problem}
+          {problem}
         </div>
       )}
       {open && (
@@ -92,9 +93,11 @@ function State({ view, asset, assets, choose }: StateProps) {
   if (note === null) return null;
   const buttons: Readonly<Record<SampleRemedy, () => void>> = {
     locate: () => {
-      assets.locate(asset, false);
+      assets.locate(view, asset, false);
     },
-    verify: assets.verify,
+    verify: () => {
+      assets.verify(view);
+    },
     choose,
     list: () => {
       assets.show(true);

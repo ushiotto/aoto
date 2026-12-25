@@ -4,24 +4,33 @@ import { at, passed, stage } from "../test/handStage";
 import { asset, samplerDevice } from "../test/samplerFixture";
 
 /** サンプラーの音 `sample` を鳴らす、revision `at` の表示。 */
-const sampling = (revision: number, sample: number, sha = "a", start = 0) => {
+const sampling = (revision: number, sample: number | null, sha = "a", start = 0) => {
   const shown = at(revision, [samplerDevice(sample, { smp_start: start })]);
   return { ...shown, project: { ...shown.project, assets: [asset(40, "a.wav", sha), asset(41, "b.wav", "z")] } };
 };
 const START = { owner: 1001, params: ["smp_start"] } as const;
 
-test.each([
-  ["another sound", sampling(3, 41)],
-  ["new content under the same file", sampling(3, 40, "b")],
-])("a place in the sound is let go when the track gets %s, even if no value moved", (_what, swapped) => {
-  const { on, press, move, values, state } = stage();
-  on({ kind: "foreign", view: sampling(2, 40) });
-  press("a", START);
-  on({ kind: "foreign", view: swapped });
-  expect(state.hand.drag).toBeNull();
-  move("a", 0.5);
-  expect(values()).toEqual([]);
-});
+const PLACES = ["smp_start", "smp_end", "smp_loop_start", "smp_loop_end", "smp_loop_fade_ms"] as const;
+const CHANGES = [
+  ["another sound", sampling(3, 41), sampling(2, 40)],
+  ["another file with the same content", sampling(3, 41, "z"), sampling(2, 40, "z")],
+  ["new content under the same file", sampling(3, 40, "b"), sampling(2, 40)],
+  ["no sound", sampling(3, null), sampling(2, 40)],
+] as const;
+
+test.each(CHANGES.flatMap(([what, after, before]) => PLACES.map((param) => [param, what, after, before] as const)))(
+  "%s is let go as soon as the track gets %s, even if no value moved",
+  (param, _what, after, before) => {
+    const { on, press, move, values, state } = stage();
+    on({ kind: "foreign", view: before });
+    press("a", { owner: 1001, params: [param] });
+    expect(state.hand.drag).not.toBeNull();
+    on({ kind: "foreign", view: after });
+    expect(state.hand.drag).toBeNull();
+    move("a", 0.5);
+    expect(values()).toEqual([]);
+  },
+);
 
 test("an own operation that changes the sound also drops the places still waiting", () => {
   const { on, press, move, shown, state } = stage();

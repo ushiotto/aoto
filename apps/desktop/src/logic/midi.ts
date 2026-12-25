@@ -1,12 +1,13 @@
 // MIDI の入力の設定の、依頼の組み立てと、画面に出す言葉。React にも Tauri にも依存しない。
-import type { MidiInputs, MidiMessage, MidiPort, MidiPortState, MidiStatus, Request } from "../types";
+import type { MidiInputs, MidiMessage, MidiPort, MidiPortState, MidiStatus } from "../types";
+import type { OutsideRequest } from "./request";
 import { noteName } from "./rollMath";
 
 /** MIDI の入力の状態を読む。CLI の `aoto --live midi-status`。 */
-export const MIDI_STATUS: Request = { op: "midi_status" };
+export const MIDI_STATUS: OutsideRequest = { op: "midi_status" };
 
 /** 使う入力を選ぶ。CLI の `aoto --live midi-set all|none|<ID>…`。 */
-export const midiSet = (inputs: MidiInputs): Request => ({ op: "midi_set", inputs });
+export const midiSet = (inputs: MidiInputs): OutsideRequest => ({ op: "midi_set", inputs });
 
 /** `midi-set` の引数。 */
 export const inputWords = (inputs: MidiInputs): readonly string[] => {

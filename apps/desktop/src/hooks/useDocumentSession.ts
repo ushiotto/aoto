@@ -1,7 +1,7 @@
 import { useCallback, useReducer, useState } from "react";
 import { execute } from "../api";
 import { createOutbox, type Delivery } from "../logic/outbox";
-import { SHOW } from "../logic/request";
+import { SHOW, type OutsideRequest } from "../logic/request";
 import {
   INITIAL_SESSION,
   reportOf,
@@ -12,10 +12,10 @@ import {
   type SessionState,
   type Slot,
 } from "../logic/session";
-import type { Request, TrackId, View } from "../types";
+import type { TrackId, View } from "../types";
 import { useEditor, useEdits, type Edits } from "./useEdits";
 import { useFileActions, type FileActions } from "./useFileActions";
-import { useSendFile } from "./useSendFile";
+import { useSendFile, type SendFile } from "./useSendFile";
 import { useViewSync } from "./useViewSync";
 
 /** 文書についての操作と、文書の外の依頼を送る口。 */
@@ -27,14 +27,16 @@ export interface DocumentSession extends SessionState, FileActions, Omit<Edits, 
   /** アプリのいまの状態を読む。 */
   read: () => Promise<View | null>;
   /** 文書の依頼を、ほかの操作と同じ列で送り、仕事になったら終わりまで待って、結果を下の帯に出す。 */
-  sendFile: (confirmed: View, request: Request) => Promise<Delivery>;
+  sendFile: SendFile["sendFile"];
   /**
    * プロジェクトの外の依頼 (音声の設定) を、ほかの依頼と同じ列で送り、結果を下の帯に出す。前提 (文書と revision) は
    * 付けない。まだ何も表示していなければ、送らない。
    */
-  send: (build: (answered: View | null) => Request | null) => Promise<Delivery>;
+  send: (build: (answered: View | null) => OutsideRequest | null) => Promise<Delivery>;
   /** 音声について起きたこと (アプリからの知らせ、読んだ報告、欄の開け閉め) と、一覧の開け閉めを、画面の状態に伝える。 */
   notice: (event: AudioNotice | ListNotice) => void;
+  /** 依頼を送らずに終わった操作の理由を、下の帯に出す。 */
+  failed: (error: string) => void;
 }
 
 /** `ms` ミリ秒たったら `run` を呼ぶ。戻り値を呼ぶと、やめる。 */
@@ -117,6 +119,10 @@ export function useDocumentSession(): DocumentSession {
     },
   });
 
+  const failed = useCallback((error: string) => {
+    emit({ kind: "failed", line: "aoto --live", error, dropped: 0 });
+  }, []);
+
   // 新規・開く・保存・窓を閉じる (赤いボタン・⌘W・⌘Q は、どれもここへ来る)。
   const files = useFileActions({
     view,
@@ -127,9 +133,7 @@ export function useDocumentSession(): DocumentSession {
     show: (change) => {
       emit({ kind: "dialog", change });
     },
-    failed: (error) => {
-      emit({ kind: "failed", line: "aoto --live", error, dropped: 0 });
-    },
+    failed,
   });
 
   const select = useCallback((at: Slot) => {
@@ -141,7 +145,7 @@ export function useDocumentSession(): DocumentSession {
   }, []);
 
   const send = useCallback(
-    async (build: (answered: View | null) => Request | null): Promise<Delivery> => {
+    async (build: (answered: View | null) => OutsideRequest | null): Promise<Delivery> => {
       if (view === null) return { sent: false };
       const delivery = await outbox.aside(build);
       // 文書の外の依頼の答えが運んでくる表示には、ほかの誰かの変更も入っている。
@@ -164,5 +168,6 @@ export function useDocumentSession(): DocumentSession {
     sendFile,
     send,
     notice: emit,
+    failed,
   };
 }

@@ -1,4 +1,5 @@
 // サンプラーの波形の絵: 形、鳴らす区間とループの場所、つまみ (ハンドル) の置き場所と動き。DOM に依存しない。
+import { SAMPLE_JOIN } from "../parameters";
 import type { AssetSource, SampleOutline } from "../types";
 import type { KnobParam } from "./chain";
 import { exact, showParam } from "./paramValue";
@@ -18,10 +19,17 @@ const MIDDLE = PLOT.height / 2;
 export const peakOf = (points: Points): number =>
   points.reduce((peak, [low, high]) => Math.max(peak, -low, high), 0) / OUTLINE_FULL;
 
-/** 0 dB を超える音なら、いちばん大きいところの説明。 */
+/** 絵の値の端 (Rust の `i16`)。これに届いた値は、もっと大きい音が頭打ちになったものかもしれない。 */
+const OUTLINE_EDGE = { low: -32_768, high: 32_767 };
+const isCapped = (points: Points): boolean =>
+  points.some(([low, high]) => low <= OUTLINE_EDGE.low || high >= OUTLINE_EDGE.high);
+
+/** 0 dB を超える音なら、いちばん大きいところの説明。絵の値が頭打ちなら、下限として書く。 */
 export function overText(points: Points): string | null {
   const peak = peakOf(points);
-  return peak > 1 ? `0 dB を超える音です (最大 +${(20 * Math.log10(peak)).toFixed(1)} dB)。絵は縮めてあります` : null;
+  if (peak <= 1) return null;
+  const most = `+${(20 * Math.log10(peak)).toFixed(1)} dB${isCapped(points) ? " 以上" : ""}`;
+  return `0 dB を超える音です (最大 ${most})。絵は縮めてあります`;
 }
 
 /**
@@ -53,6 +61,8 @@ export interface Regions {
   fade: Stretch | null;
   /** 効くクロスフェードの長さ (ミリ秒)。ループがなければ null。 */
   fadeMs: number | null;
+  /** 重ねる音が短すぎるので、重ねずに、つなぎ目の前後で音量を下げるか。 */
+  dipped: boolean;
 }
 
 /** ループが効く設定か (ワンショットは、くり返さない)。 */
@@ -60,31 +70,42 @@ export const isLooped = (sampler: Source): boolean => sampler.smp_loop === "enab
 const isReverse = (sampler: Source) => sampler.smp_reverse === "enabled";
 
 /**
- * 鳴る区間・くり返す区間・重ねる区間。エンジン (crates/aoto-engine/src/voices/sampler.rs の `Patch::new`) と同じ決まり:
- * ループは鳴らす区間に収め、クロスフェードは、ループの長さと、ループの頭より手前の (区間の中の) 音の長さまで。
+ * 鳴る区間・くり返す区間・重ねる区間。エンジン (`aoto_engine::voices::Regions`) と同じ答えを出す: ループは鳴らす区間に収め、
+ * クロスフェードは、ループの長さと、ループの頭より手前の (区間の中の) 音の長さまで。
+ *
+ * 動かしている途中の値でも描くので、アプリには尋ねず、ここで求める。エンジンの答えの表 (src/bindings/SAMPLE_REGIONS.ts) と
+ * waveform.test.ts が突き合わせる。式は Rust のものが正で、ずれたらこちらを直す。
  */
 export function regionsOf(sampler: Source, { frames, sample_rate: rate }: Sound): Regions {
-  const place = (share: number) => Math.round(share * frames);
+  // エンジンの値は 32-bit float。
+  const place = (share: number) => Math.round(Math.fround(share) * frames);
   const [start, end] = [place(sampler.smp_start), place(sampler.smp_end)];
-  if (end <= start) return { played: null, loop: null, fade: null, fadeMs: null };
+  const none = { loop: null, fade: null, fadeMs: null, dipped: false };
+  if (end <= start) return { played: null, ...none };
   const span = (from: number, to: number): Stretch => ({ from: from / frames, to: to / frames });
   const inside = (share: number) => Math.min(end, Math.max(start, place(share)));
   const [from, to] = [inside(sampler.smp_loop_start), inside(sampler.smp_loop_end)];
   const played = span(start, end);
-  if (!isLooped(sampler) || to <= from) return { played, loop: null, fade: null, fadeMs: null };
+  if (!isLooped(sampler) || to <= from) return { played, ...none };
   const reverse = isReverse(sampler);
-  const wanted = Math.round((sampler.smp_loop_fade_ms / 1000) * rate);
-  const fade = Math.min(wanted, to - from, reverse ? end - to : from - start);
+  const wanted = Math.round((Math.fround(sampler.smp_loop_fade_ms) / 1000) * rate);
+  const usable = Math.min(wanted, to - from, reverse ? end - to : from - start);
+  const dipped = wanted > 0 && to - from >= SAMPLE_JOIN.long_loop * rate && usable < SAMPLE_JOIN.edge * rate;
+  const fade = dipped ? 0 : usable;
   const joined = reverse ? span(from, from + fade) : span(to - fade, to);
-  return { played, loop: span(from, to), fade: fade > 0 ? joined : null, fadeMs: (fade / rate) * 1000 };
+  return { played, loop: span(from, to), fade: fade > 0 ? joined : null, fadeMs: (fade / rate) * 1000, dipped };
 }
 
 /** 設定のとおりには鳴らないところ。 */
 export function regionNotes(sampler: Source, sound: Sound): string[] {
-  const { played, loop, fadeMs } = regionsOf(sampler, sound);
+  const { played, loop, fadeMs, dipped } = regionsOf(sampler, sound);
   if (played === null) return ["鳴らす区間が空なので、鳴りません。始点を、終点より前に置いてください"];
   if (!isLooped(sampler)) return [];
   if (loop === null || fadeMs === null) return ["ループの区間が空なので、くり返しません"];
+  if (dipped)
+    return [
+      `重ねる音が ${secondsText(SAMPLE_JOIN.edge)} に満たないので、クロスフェードをせず、つなぎ目で音量を短く下げてつなぎます`,
+    ];
   // 1 フレームに満たない違いは、丸めただけ。
   if (sampler.smp_loop_fade_ms - fadeMs <= 1000 / sound.sample_rate) return [];
   return [`クロスフェードは、実際は ${secondsText(fadeMs / 1000)} (ループの長さと、その手前の音の長さまで)`];

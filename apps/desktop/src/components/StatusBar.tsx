@@ -11,7 +11,7 @@ import { OpButton } from "./OpButton";
 
 interface Props {
   /** 最後の操作と、いまの表示 (保存していない編集が書き留められているかを、ここから読む)。 */
-  status: Pick<SessionState, "last" | "waiting" | "view" | "told" | "job">;
+  status: Pick<SessionState, "last" | "waiting" | "view" | "told" | "job" | "checked">;
   /** 音声の状態 (まだ読めていなければ、読めなかった理由)。 */
   audio: Pick<AudioSeen, "status" | "statusError">;
   /** 音声の設定の欄を開いているか。 */
@@ -45,7 +45,7 @@ export function StatusBar({
   const result = statusText(status);
   // 保存していない編集が書き留められていないあいだは、そのことを出し続ける (書き留められていれば、何も出さない)。
   const unprotected = currentNotice(status);
-  const broken = assetMark(status.view);
+  const broken = assetMark(status.view, status.checked);
   const leftover = recoveryMark(status.view);
   return (
     <footer className="status">
