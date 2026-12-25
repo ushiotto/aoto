@@ -85,6 +85,13 @@ fn before_devices(mut value: Value) -> Value {
     fn walk(value: &mut Value) {
         match value {
             Value::Object(fields) => {
+                // 版 6 で足したもの。値を変えていないこと (古いファイルが持てない編集は、使わない)。
+                if let Some(strip) = fields.remove("strip") {
+                    assert_eq!(strip, json!(aoto_core::Strip::default()));
+                }
+                if let Some(master) = fields.remove("master") {
+                    assert_eq!(master, json!(aoto_core::Master::default()));
+                }
                 if let Some(Value::Array(devices)) = fields.remove("devices") {
                     let kinds: Vec<&Value> = devices.iter().map(|device| &device["kind"]).collect();
                     assert_eq!(kinds, ["instrument", "drive", "crush", "filter", "gain"]);
@@ -1401,13 +1408,18 @@ proptest::proptest! {
         commands in proptest::collection::vec(aoto_core::strategies::any_command(), 0..40),
         dropped in proptest::collection::vec(proptest::bool::weighted(0.3), 40),
     ) {
-        // 版 3 のトラックは、決まった 5 つのデバイスぶんの項目しか持てない。チェーンの並びを変えるコマンドは使わない。
+        // 版 3 のトラックは、決まった 5 つのデバイスぶんの項目しか持てない。チェーンの並びとミキサーを変えるコマンドは使わない。
         let reshapes = |command: &Command| matches!(
             command,
             Command::DeviceInsert { .. }
                 | Command::DeviceRemove { .. }
                 | Command::DeviceMove { .. }
                 | Command::DeviceSetBypass { .. }
+                | Command::TrackSetMix { .. }
+                | Command::TrackSetMute { .. }
+                | Command::TrackSetSolo { .. }
+                | Command::TrackSetArm { .. }
+                | Command::MasterSetVolume { .. }
         );
         let mut session = Session::demo();
         for command in commands.iter().filter(|command| !reshapes(command)) {

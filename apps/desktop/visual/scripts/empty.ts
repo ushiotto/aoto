@@ -2,9 +2,10 @@
 import type { Script } from "../stage";
 
 export const script: Script = {
-  project: {"scenes":[],"tempo":120.0,"tracks":[]},
+  project: {"master":{"volume_db":0.0},"scenes":[],"tempo":120.0,"tracks":[]},
   revision: 0,
   runtime: {"playing":[],"revision":0},
+  meters: {"master":{"peak_db":[null,null],"rms_db":[null,null],"samples_over_0db":0},"tracks":[]},
   steps: [
   ],
 };

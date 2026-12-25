@@ -13,6 +13,7 @@
 //!  Returned::reclaim (エンジンと受け口を解放) ◀───  handback ── Link::stopped
 //!                                               エラーのコールバック
 //!  Faults::take (刻みで読む) ◀──────────────────  Faults::record (種類ごとに数えるだけ)
+//!  Link::meters (読みたいときに) ◀────────────────  Engine::publish_meters (直近 0.4 秒の大きさ)
 //!                              ◀──────────────────  Faults::refuse (鳴らせなかったノートを数えるだけ。Renderer::fill から)
 //! ```
 //!
@@ -43,6 +44,7 @@ use std::sync::Arc;
 
 use aoto_core::{BeatPosition, Beats, SampleFrame};
 use aoto_engine::exchange::{handback, Giver, Receiver, Taker};
+use aoto_engine::meters::Board;
 use aoto_engine::plan::RenderPlan;
 use aoto_engine::Engine;
 
@@ -114,6 +116,8 @@ impl Position {
 pub struct Link {
     /// 流れから届いた知らせ。エラーのコールバックが数え、制御側が刻みで読む。
     pub faults: Faults,
+    /// メーター。コールバックのたびに書かれる。書くのは、この流れのエンジンだけ。読むのは、いつ・何度でもよい。
+    pub meters: Board,
     position: Position,
     /// 制御側が、止めるよう頼んだ。
     asked_to_stop: AtomicBool,
@@ -127,6 +131,7 @@ impl Link {
     pub fn at(located: Located) -> Self {
         Self {
             faults: Faults::default(),
+            meters: Board::default(),
             position: Position::at(located),
             asked_to_stop: AtomicBool::new(false),
             stopped: AtomicBool::new(false),
@@ -292,6 +297,7 @@ impl Renderer {
                 frame: core.engine.position(),
                 position: core.engine.beat_position(),
             });
+            core.engine.publish_meters(&self.link.meters);
         }
         let refused = core.engine.census().rejected;
         if refused != self.refused {

@@ -2,6 +2,7 @@
 import type { Distortion } from "./Distortion";
 import type { Filter } from "./Filter";
 import type { Instrument } from "./Instrument";
+import type { MixDescriptor } from "./MixDescriptor";
 import type { ParamDescriptor } from "./ParamDescriptor";
 
 /**
@@ -30,4 +31,12 @@ export const CHOICES: {
   instrument: ["saw","kick","hat"],
   distortion: ["fold","clip"],
   filter: ["off","lowpass","highpass","bandpass"],
+};
+
+/**
+ * ストリップとマスターの値の決まり。Rust の表 (crates/aoto-core/src/mixer.rs) の写し。
+ */
+export const MIX_PARAMETERS: { readonly [id in MixDescriptor["id"]]: MixDescriptor } = {
+  volume_db: {"id":"volume_db","label":"Vol","unit":"db","min":-70.0,"max":6.0,"default":0.0,"scaling":"linear","smoothing":"ramp","master":true},
+  pan: {"id":"pan","label":"Pan","unit":"none","min":-1.0,"max":1.0,"default":0.0,"scaling":"linear","smoothing":"ramp","master":false},
 };

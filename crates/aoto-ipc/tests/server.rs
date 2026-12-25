@@ -130,6 +130,7 @@ impl State {
             }
             Request::AudioStatus
             | Request::AudioDevices
+            | Request::Meters
             | Request::AudioSet { .. }
             | Request::AudioRestart { .. } => rejected("no audio in this test".to_owned()),
         };

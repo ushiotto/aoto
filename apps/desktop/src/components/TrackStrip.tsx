@@ -18,21 +18,24 @@ import {
   stepTrackCutoff,
   stepTrackResonance,
 } from "../logic/trackCommands";
+import type { MeterFeed } from "../hooks/useMeters";
 import type { Track } from "../types";
 import { Choice } from "./Choice";
 import { Stepper } from "./Stepper";
+import { TrackMixer } from "./TrackMixer";
 import type { Action } from "../logic/action";
 
 interface Props {
   track: Track;
+  meters: MeterFeed;
   run: (action: Action) => void;
 }
 
 /**
- * トラックの音作り: 音源、Gain、歪み、ビットクラッシャー、フィルター。
+ * トラックの音作り (音源、Gain、歪み、ビットクラッシャー、フィルター) と、その下にミキサー。
  * それぞれ、チェーンの中で最初のその種類のデバイスを動かす。その種類のデバイスがなければ、その項目は出ない。
  */
-export function TrackStrip({ track, run }: Props) {
+export function TrackStrip({ track, meters, run }: Props) {
   const { instrument, drive, crush, filter, gain } = chainOf(track);
   return (
     <div className="strip">
@@ -82,6 +85,7 @@ export function TrackStrip({ track, run }: Props) {
       )}
       {crush && <CrushSteppers track={track} crush={crush} run={run} />}
       {filter && <FilterSteppers track={track} filter={filter} run={run} />}
+      <TrackMixer track={track} meters={meters} run={run} />
     </div>
   );
 }

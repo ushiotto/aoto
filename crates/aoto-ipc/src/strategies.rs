@@ -33,6 +33,7 @@ pub fn aim(request: &Request, current: DocumentId) -> Request {
         Request::Show
         | Request::AudioStatus
         | Request::AudioDevices
+        | Request::Meters
         | Request::AudioSet { .. }
         | Request::AudioRestart { .. } => {}
         Request::Dispatch { expected, .. }
@@ -183,6 +184,7 @@ pub fn audio() -> impl Strategy<Value = Request> {
     prop_oneof![
         1 => Just(Request::AudioStatus),
         1 => Just(Request::AudioDevices),
+        1 => Just(Request::Meters),
         3 => audio_change().prop_map(Request::audio_set),
         1 => Just(Request::audio_restart()),
     ]

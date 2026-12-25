@@ -86,8 +86,8 @@ test("src/types.ts only re-exports the generated types", () => {
 test("src/parameters.ts only re-exports the generated parameter table", () => {
   expect(
     parametersEntry,
-    "src/parameters.ts は、生成されたパラメータの表 (src/bindings/PARAMETERS.ts) をそのまま再 export する 1 行だけのファイルです。範囲・単位・既定値・選べる値を手で書かない: Rust の表 (crates/aoto-core/src/parameters.rs) を変えて scripts/gen-types.sh を実行してください。",
-  ).toEqual(['export { CHOICES, PARAMETERS } from "./bindings/PARAMETERS";']);
+    "src/parameters.ts は、生成されたパラメータの表 (src/bindings/PARAMETERS.ts) をそのまま再 export する 1 行だけのファイルです。範囲・単位・既定値・選べる値を手で書かない: Rust の表 (crates/aoto-core/src/parameters.rs、ミキサーは mixer.rs) を変えて scripts/gen-types.sh を実行してください。",
+  ).toEqual(['export { CHOICES, MIX_PARAMETERS, PARAMETERS } from "./bindings/PARAMETERS";']);
 });
 
 test("tests live next to logic or in src/test", () => {

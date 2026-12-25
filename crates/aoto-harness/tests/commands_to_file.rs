@@ -37,6 +37,13 @@ fn before_ids(session: &Session) -> Value {
 fn before_devices(value: &mut Value) {
     match value {
         Value::Object(fields) => {
+            // 版 6 で足したもの。値を変えていないこと (古いファイルが持てない編集は、使わない)。
+            if let Some(strip) = fields.remove("strip") {
+                assert_eq!(strip, json!(aoto_core::Strip::default()));
+            }
+            if let Some(master) = fields.remove("master") {
+                assert_eq!(master, json!(aoto_core::Master::default()));
+            }
             if let Some(Value::Array(devices)) = fields.remove("devices") {
                 let kinds: Vec<&Value> = devices.iter().map(|device| &device["kind"]).collect();
                 assert_eq!(kinds, ["instrument", "drive", "crush", "filter", "gain"]);
@@ -56,14 +63,19 @@ fn before_devices(value: &mut Value) {
     }
 }
 
-/// 版 4 までのトラックには書けない編集: チェーンの並びやバイパスを変える。
-fn reshapes_the_chain(command: &Command) -> bool {
+/// 版 4 までのトラックには書けない編集: チェーンの並びやバイパス、ミキサーを変える。
+fn needs_a_newer_version(command: &Command) -> bool {
     matches!(
         command,
         Command::DeviceInsert { .. }
             | Command::DeviceRemove { .. }
             | Command::DeviceMove { .. }
             | Command::DeviceSetBypass { .. }
+            | Command::TrackSetMix { .. }
+            | Command::TrackSetMute { .. }
+            | Command::TrackSetSolo { .. }
+            | Command::TrackSetArm { .. }
+            | Command::MasterSetVolume { .. }
     )
 }
 
@@ -280,7 +292,7 @@ proptest! {
         from_demo in any::<bool>(),
     ) {
         let mut real = if from_demo { Session::demo() } else { Session::default() };
-        for c in cmds.iter().filter(|c| !reshapes_the_chain(c)) {
+        for c in cmds.iter().filter(|c| !needs_a_newer_version(c)) {
             let _ = real.dispatch(c);
         }
         let old = before_ids(&real).to_string();

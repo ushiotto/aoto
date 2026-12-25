@@ -15,8 +15,10 @@
 pub mod chain;
 pub mod dsp;
 pub mod exchange;
+pub mod meters;
 pub mod plan;
 pub mod scheduler;
+pub mod strip;
 pub mod synth;
 pub mod timeline;
 pub mod voices;
@@ -25,10 +27,12 @@ use aoto_core::{
     BeatPosition, Beats, Bpm, ClipId, FrameRange, Generation, Instrument, NoteId, Project, Runtime,
     SampleFrame, SampleRate, TrackId, MAX_TRACKS,
 };
-use chain::Chain;
+use chain::{Chain, Frame};
+use meters::{Board, Window};
 use plan::{ClipPlan, RenderPlan, Stamp};
 use scheduler::Sink;
 use serde::Serialize;
+use strip::{Master, Strip};
 use timeline::Timeline;
 use voices::{Census, Pool, Tuning};
 
@@ -51,6 +55,10 @@ struct Slots {
     owners: Vec<Option<TrackId>>,
     /// 置き場ごとの、そのトラックのエフェクトの置き場。
     chains: Vec<Chain>,
+    /// 置き場ごとの、そのトラックのストリップ。
+    strips: Vec<Strip>,
+    /// 置き場ごとの、そのトラックのメーター。
+    windows: Vec<Window>,
     /// 置き場ごとの、そのトラックの発音。
     pools: Vec<Pool>,
     /// 最後に合わせた計画のトラック (並び順) ごとの、置き場の番号。
@@ -62,6 +70,8 @@ impl Slots {
         Self {
             owners: vec![None; MAX_TRACKS],
             chains: vec![Chain::FREE; MAX_TRACKS],
+            strips: vec![Strip::FREE; MAX_TRACKS],
+            windows: vec![Window::CLEAR; MAX_TRACKS],
             pools: (0..MAX_TRACKS).map(|_| Pool::new()).collect(),
             route: vec![NO_SLOT; MAX_TRACKS],
         }
@@ -69,11 +79,14 @@ impl Slots {
 
     /// 持ち主が `leaves` に当てはまる置き場を空ける。鳴っている発音は、その場で捨てる。
     fn free(&mut self, leaves: impl Fn(TrackId) -> bool) {
-        let states = self.chains.iter_mut().zip(&mut self.pools);
-        for (owner, (chain, pool)) in self.owners.iter_mut().zip(states) {
+        let levels = self.strips.iter_mut().zip(&mut self.windows);
+        let states = self.chains.iter_mut().zip(levels).zip(&mut self.pools);
+        for (owner, ((chain, (strip, window)), pool)) in self.owners.iter_mut().zip(states) {
             if owner.is_some_and(&leaves) {
                 *owner = None;
                 chain.clear();
+                strip.clear();
+                *window = Window::CLEAR;
                 pool.clear();
             }
         }
@@ -110,9 +123,10 @@ impl Slots {
             else {
                 continue;
             };
-            let (Some(owner), Some(chain), Some(pool)) = (
+            let (Some(owner), Some(chain), Some(strip), Some(pool)) = (
                 owners.get_mut(index),
                 self.chains.get_mut(index),
+                self.strips.get_mut(index),
                 self.pools.get_mut(index),
             ) else {
                 continue;
@@ -133,6 +147,7 @@ impl Slots {
             // 止まっていて、余韻もないトラックのエフェクトは、空けたままにする (render が空ける)。
             if track.clip.is_some() || !pool.is_idle() {
                 chain.settle(&track.effects, ramp_frames, sample_rate);
+                strip.settle(&track.strip, ramp_frames);
             }
         }
     }
@@ -174,8 +189,16 @@ pub struct Engine {
     ramp_frames: u32,
     /// 発音を作るのに使う、サンプルレートとテンポで決まる値。
     tuning: Tuning,
-    /// 処理中のトラックの、エフェクトに入る前の音 (`CHUNK_FRAMES` ぶん)。
+    /// マスターの音量。
+    master: Master,
+    /// 処理中のトラックの、音源の音 (モノラル。`CHUNK_FRAMES` ぶん)。
     dry: Vec<f64>,
+    /// 処理中のトラックの、チェーンとストリップを通る音 (ステレオ。`CHUNK_FRAMES` ぶん)。
+    wet: Vec<Frame>,
+    /// マスターのメーター。
+    window: Window,
+    /// メーターの時計。再生位置と違って、戻らない。
+    meter_clock: meters::Clock,
     /// 同じフレームのイベントを、いくつからまとめて受け取るか ([`scheduler`] の「まとまり」)。
     /// いつも [`voices::VOICES_PER_TRACK`]。テストだけが、まとめない経路 (`usize::MAX`) と比べるために変える。
     burst: usize,
@@ -199,7 +222,11 @@ impl Engine {
             slots: Slots::new(),
             ramp_frames: chain::ramp_frames(rate.hz()),
             tuning: Tuning::new(rate),
+            master: Master::FREE,
             dry: vec![0.0; CHUNK_FRAMES],
+            wet: vec![[0.0; 2]; CHUNK_FRAMES],
+            window: Window::CLEAR,
+            meter_clock: meters::Clock::new(rate.hz()),
             burst: voices::VOICES_PER_TRACK,
             work: Work::default(),
         }
@@ -210,6 +237,7 @@ impl Engine {
         self.frame = SampleFrame::ZERO;
         self.timeline = None;
         self.slots.free(|_| true);
+        self.master.clear();
         self.adopted = None;
     }
 
@@ -309,7 +337,9 @@ impl Engine {
             // 合う計画が来たら (同じ印でも) 合わせ直す。
             if self.adopted.take().is_some() {
                 self.slots.free(|_| true);
+                self.master.clear();
             }
+            self.meter_clock.advance(frames);
             self.frame = self.frame.saturating_add(frames);
             return;
         }
@@ -325,6 +355,8 @@ impl Engine {
             if plan.generation() != self.generation {
                 self.generation = plan.generation();
                 self.slots.free(|_| true);
+                self.master.clear();
+                self.window = Window::CLEAR;
             }
             self.tuning.set_tempo(plan.bpm().get());
             self.slots.adopt(
@@ -335,24 +367,34 @@ impl Engine {
                 self.sample_rate,
                 &mut self.work.index_reads,
             );
+            self.master.settle(plan.master_db(), self.ramp_frames);
         }
 
         let Slots {
             chains,
+            strips,
+            windows,
             pools,
             route,
-            ..
+            owners: _,
         } = &mut self.slots;
         for (track, route) in plan.tracks().iter().zip(route.iter()) {
-            let (Some(chain), Some(pool)) = (chains.get_mut(*route), pools.get_mut(*route)) else {
+            let (Some(chain), Some(strip), Some(window), Some(pool)) = (
+                chains.get_mut(*route),
+                strips.get_mut(*route),
+                windows.get_mut(*route),
+                pools.get_mut(*route),
+            ) else {
                 continue;
             };
             let clip = track.clip.as_deref();
             let mut start = self.frame;
+            let mut offset = 0;
             for chunk in out.chunks_mut(CHUNK_FRAMES * 2) {
                 if clip.is_none() && pool.is_idle() {
                     // 止めたトラックは、次に鳴らすとき前の残響を引きずらない。
                     chain.clear();
+                    strip.clear();
                     break;
                 }
                 let block = FrameRange::block(start, chunk.len() / 2);
@@ -386,22 +428,40 @@ impl Engine {
                 } else {
                     stage.lived
                 };
-                let Some(wet) = dry.get_mut(..lived) else {
+                let Some(wet) = self.wet.get_mut(..lived) else {
                     continue;
                 };
+                for (frame, x) in wet.iter_mut().zip(dry.iter()) {
+                    *frame = [*x; 2];
+                }
                 chain.process(&track.effects, self.sample_rate, wet);
+                strip.process(wet);
+                window.add(&self.meter_clock, offset, wet);
+                offset += chunk.len() / 2;
                 mix(wet, chunk);
                 if clip.is_none() && pool.is_idle() {
                     // 余韻の最後のフレームで捨てる (次のブロックの先頭まで持ち越さない): 止めているあいだを
                     // どこで切っても、次に鳴らすときのエフェクトの状態は同じ。
                     chain.clear();
+                    strip.clear();
                     break;
                 }
             }
             self.work.voice_visits += pool.take_work();
         }
+        self.master.process(out);
+        self.window
+            .add(&self.meter_clock, 0, out.as_chunks::<2>().0);
+        self.meter_clock.advance(frames);
 
         self.frame = self.frame.saturating_add(frames);
+    }
+
+    /// いまのメーターの値を `board` に書く。待たず、確保しない。書くのは 1 つのエンジンだけ ([`meters`])。
+    pub fn publish_meters(&self, board: &Board) {
+        let tracks = self.slots.owners.iter().zip(&self.slots.windows);
+        let tracks = tracks.filter_map(|(owner, window)| owner.map(|track| (track, window)));
+        board.write(self.generation, &self.meter_clock, tracks, &self.window);
     }
 
     /// `project` を `runtime` が鳴らしているもので鳴らす計画を作って、[`render`](Self::render) する。
@@ -510,12 +570,11 @@ impl Sink for Stage<'_> {
     }
 }
 
-/// トラックの音 `wet` (モノラル) を、`chunk` (ステレオ) の左右に足す。
-fn mix(wet: &[f64], chunk: &mut [f32]) {
-    for (frame, x) in chunk.as_chunks_mut::<2>().0.iter_mut().zip(wet) {
-        let s = to_sample(*x);
-        frame[0] += s;
-        frame[1] += s;
+/// トラックの音 `wet` を、`chunk` に足す。
+fn mix(wet: &[Frame], chunk: &mut [f32]) {
+    for (frame, [left, right]) in chunk.as_chunks_mut::<2>().0.iter_mut().zip(wet) {
+        frame[0] += to_sample(*left);
+        frame[1] += to_sample(*right);
     }
 }
 

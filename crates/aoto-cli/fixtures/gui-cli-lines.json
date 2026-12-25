@@ -618,6 +618,114 @@
     "request": {
       "op": "dispatch",
       "command": {
+        "type": "track_set_mix",
+        "track": 3,
+        "param": "volume_db",
+        "value": -6.5
+      }
+    },
+    "line": "aoto --live track-set-mix 3 volume_db -- -6.5"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "track_set_mix",
+        "track": {
+          "id": 7
+        },
+        "param": "pan",
+        "value": -0.3
+      }
+    },
+    "line": "aoto --live track-set-mix id:7 pan -- -0.3"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "track_set_mute",
+        "track": 2,
+        "muted": true
+      }
+    },
+    "line": "aoto --live track-set-mute 2 true"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "track_set_mute",
+        "track": {
+          "id": 7
+        },
+        "muted": false
+      }
+    },
+    "line": "aoto --live track-set-mute id:7 false"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "track_set_solo",
+        "track": 2,
+        "soloed": false
+      }
+    },
+    "line": "aoto --live track-set-solo 2 false"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "track_set_solo",
+        "track": {
+          "id": 7
+        },
+        "soloed": true
+      }
+    },
+    "line": "aoto --live track-set-solo id:7 true"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "track_set_arm",
+        "track": 2,
+        "armed": true
+      }
+    },
+    "line": "aoto --live track-set-arm 2 true"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "track_set_arm",
+        "track": {
+          "id": 7
+        },
+        "armed": false
+      }
+    },
+    "line": "aoto --live track-set-arm id:7 false"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "master_set_volume",
+        "volume_db": -2
+      }
+    },
+    "line": "aoto --live master-set-volume -- -2"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
         "type": "track_stop",
         "track": 6
       }
@@ -1352,6 +1460,132 @@
     "request": {
       "op": "dispatch",
       "command": {
+        "type": "track_set_mix",
+        "track": 3,
+        "param": "volume_db",
+        "value": -6.5
+      },
+      "expected_document": "9f3c2a1b00e4d571.2",
+      "expected_revision": 12
+    },
+    "line": "aoto --live track-set-mix 3 volume_db --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12 -- -6.5"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "track_set_mix",
+        "track": {
+          "id": 7
+        },
+        "param": "pan",
+        "value": -0.3
+      },
+      "expected_document": "9f3c2a1b00e4d571.2",
+      "expected_revision": 12
+    },
+    "line": "aoto --live track-set-mix id:7 pan --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12 -- -0.3"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "track_set_mute",
+        "track": 2,
+        "muted": true
+      },
+      "expected_document": "9f3c2a1b00e4d571.2",
+      "expected_revision": 12
+    },
+    "line": "aoto --live track-set-mute 2 true --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "track_set_mute",
+        "track": {
+          "id": 7
+        },
+        "muted": false
+      },
+      "expected_document": "9f3c2a1b00e4d571.2",
+      "expected_revision": 12
+    },
+    "line": "aoto --live track-set-mute id:7 false --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "track_set_solo",
+        "track": 2,
+        "soloed": false
+      },
+      "expected_document": "9f3c2a1b00e4d571.2",
+      "expected_revision": 12
+    },
+    "line": "aoto --live track-set-solo 2 false --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "track_set_solo",
+        "track": {
+          "id": 7
+        },
+        "soloed": true
+      },
+      "expected_document": "9f3c2a1b00e4d571.2",
+      "expected_revision": 12
+    },
+    "line": "aoto --live track-set-solo id:7 true --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "track_set_arm",
+        "track": 2,
+        "armed": true
+      },
+      "expected_document": "9f3c2a1b00e4d571.2",
+      "expected_revision": 12
+    },
+    "line": "aoto --live track-set-arm 2 true --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "track_set_arm",
+        "track": {
+          "id": 7
+        },
+        "armed": false
+      },
+      "expected_document": "9f3c2a1b00e4d571.2",
+      "expected_revision": 12
+    },
+    "line": "aoto --live track-set-arm id:7 false --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "master_set_volume",
+        "volume_db": -2
+      },
+      "expected_document": "9f3c2a1b00e4d571.2",
+      "expected_revision": 12
+    },
+    "line": "aoto --live master-set-volume --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12 -- -2"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
         "type": "track_stop",
         "track": 6
       },
@@ -1677,6 +1911,12 @@
       "op": "audio_restart"
     },
     "line": "aoto --live audio-restart"
+  },
+  {
+    "request": {
+      "op": "meters"
+    },
+    "line": "aoto --live meters"
   },
   {
     "request": {

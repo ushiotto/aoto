@@ -1,0 +1,75 @@
+// ミキサーを画面から動かす: 送る依頼 (対象は ID、つまみにはジェスチャーの合言葉)、下の帯の CLI の行、メーターの表示。
+import { act, screen } from "@testing-library/react";
+import { beforeEach, expect, test, vi } from "vitest";
+import type { Meter, Meters } from "../types";
+import { gestureKey, live, renderApp, requests, sent, serve, tellMeters } from "./appHarness";
+import { project, track, view } from "./fixtures";
+
+vi.mock("../api");
+
+beforeEach(() => {
+  serve();
+});
+
+const button = (name: string) => screen.getByRole("button", { name });
+
+const peaks = (name: string) =>
+  Array.from(
+    screen.getByRole("figure", { name }).querySelectorAll<HTMLElement>(".meter-peak"),
+    (bar) => bar.style.width,
+  );
+
+test("the strip steps volume and pan of its own track, by id", async () => {
+  const user = await renderApp();
+  await user.click(button("Drums の音量を下げる"));
+  expect(sent()).toEqual({ type: "track_set_mix", track: { id: 11 }, param: "volume_db", value: -1 });
+  expect(
+    await screen.findByText(`${live("track-set-mix id:11 volume_db", 0, "mix:11:volume_db:0")} -- -1`),
+  ).toBeDefined();
+  await user.click(button("Bass のパンを上げる"));
+  expect(sent()).toEqual({ type: "track_set_mix", track: { id: 10 }, param: "pan", value: 0.1 });
+});
+
+test("the switches flip, show their state, and are one undo step each", async () => {
+  const soloed = track({ strip: { ...track().strip, soloed: true } });
+  serve(view({ project: project({ tracks: [soloed] }) }));
+  const user = await renderApp();
+  expect(button("Bass のソロ").getAttribute("aria-pressed")).toBe("true");
+  expect(button("Bass のミュート").getAttribute("aria-pressed")).toBe("false");
+  await user.click(button("Bass のソロ"));
+  expect(sent()).toEqual({ type: "track_set_solo", track: { id: 10 }, soloed: false });
+  await user.click(button("Bass のミュート"));
+  expect(sent()).toEqual({ type: "track_set_mute", track: { id: 10 }, muted: true });
+  await user.click(button("Bass の録音の対象"));
+  expect(sent()).toEqual({ type: "track_set_arm", track: { id: 10 }, armed: true });
+  expect(gestureKey()).toBeUndefined();
+  expect(await screen.findByText(live("track-set-arm id:10 true"))).toBeDefined();
+});
+
+test("the master steps its volume", async () => {
+  const user = await renderApp();
+  await user.click(button("マスターの音量を下げる"));
+  expect(sent()).toEqual({ type: "master_set_volume", volume_db: -1 });
+  expect(await screen.findByText(`${live("master-set-volume", 0, "master:0")} -- -1`)).toBeDefined();
+});
+
+test("meters move without a request, and only the sounding side of the sounding track", async () => {
+  await renderApp();
+  const quiet: Meter = { peak_db: [null, null], rms_db: [null, null], samples_over_0db: 0 };
+  const loud: Meter = { peak_db: [-27, null], rms_db: [-60, null], samples_over_0db: 0 };
+  const meters: Meters = {
+    tracks: [
+      { id: 10, meter: loud },
+      { id: 11, meter: quiet },
+    ],
+    master: { ...loud, peak_db: [3, null] },
+  };
+  act(() => {
+    tellMeters(meters);
+  });
+  expect(peaks("Bass のメーター")).toEqual(["50%", "0%"]);
+  expect(peaks("Drums のメーター")).toEqual(["0%", "0%"]);
+  expect(screen.getByRole("figure", { name: "マスターのメーター" }).className).toBe("meter over");
+  expect(screen.getByRole("figure", { name: "Bass のメーター" }).className).toBe("meter");
+  expect(requests()).toEqual([]);
+});

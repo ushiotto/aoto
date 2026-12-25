@@ -1,4 +1,5 @@
 import { clipClick, isSelected, slotsOf, type Slot } from "../logic/slots";
+import type { MeterFeed } from "../hooks/useMeters";
 import type { ClipId, Scene, Track } from "../types";
 import { TrackHead } from "./TrackHead";
 import { TrackStrip } from "./TrackStrip";
@@ -12,12 +13,13 @@ interface Props {
   /** このトラックが鳴らしているクリップ。止まっていれば null */
   playing: ClipId | null;
   selected: Slot | null;
+  meters: MeterFeed;
   run: (action: Action) => void;
   select: (at: Slot) => void;
 }
 
-/** 1 トラックの列: 名前、クリップのスロット、音作り。 */
-export function TrackColumn({ track, scenes, number, playing, selected, run, select }: Props) {
+/** 1 トラックの列: 名前、クリップのスロット、音作り、ミキサー。 */
+export function TrackColumn({ track, scenes, number, playing, selected, meters, run, select }: Props) {
   return (
     <section className="column">
       <TrackHead key={track.name} track={track} number={number} run={run} />
@@ -44,7 +46,7 @@ export function TrackColumn({ track, scenes, number, playing, selected, run, sel
           );
         })}
       </div>
-      <TrackStrip track={track} run={run} />
+      <TrackStrip track={track} meters={meters} run={run} />
     </section>
   );
 }

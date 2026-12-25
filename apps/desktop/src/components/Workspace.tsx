@@ -1,3 +1,4 @@
+import { useMeterFeed } from "../hooks/useMeters";
 import type { Session } from "../hooks/useSession";
 import { playingClip } from "../logic/slots";
 import type { View } from "../types";
@@ -17,6 +18,7 @@ interface Props {
 export function Workspace({ view, session }: Props) {
   const { selected, run, runFile, select, sound: audio } = session;
   const { project } = view;
+  const meters = useMeterFeed();
   return (
     <div className="app">
       <TopBar view={view} run={run} runFile={runFile} />
@@ -31,12 +33,13 @@ export function Workspace({ view, session }: Props) {
               number={ti + 1}
               playing={playingClip(view.runtime, track)}
               selected={selected}
+              meters={meters}
               run={run}
               select={select}
             />
           ))}
         </div>
-        <SceneColumn scenes={project.scenes} run={run} />
+        <SceneColumn scenes={project.scenes} master={project.master} meters={meters} run={run} />
       </main>
 
       <PianoRoll project={project} selected={selected} run={run} />

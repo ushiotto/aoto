@@ -5,7 +5,7 @@ import userEvent from "@testing-library/user-event";
 import { vi } from "vitest";
 import * as api from "../api";
 import { App } from "../App";
-import type { AudioReport, AudioStatus, Refusal, Request, View } from "../types";
+import type { AudioReport, AudioStatus, Meters, Refusal, Request, View } from "../types";
 import { audioReport, view } from "./fixtures";
 
 /** テストの文書 (fixtures の `view()` の `document`) と、その次の文書 (新規・開くのあと)。 */
@@ -71,6 +71,7 @@ export function serve(initial = view(), audio = audioReport()) {
   });
   vi.mocked(api.onExternalChange).mockResolvedValue(vi.fn<() => void>());
   vi.mocked(api.onAudioChanged).mockResolvedValue(vi.fn<() => void>());
+  vi.mocked(api.onMeters).mockResolvedValue(vi.fn<() => void>());
 }
 
 /** アプリ役の音声の状態と一覧を替える (デバイスが抜かれた、など)。`notify` が true なら、画面にも知らせる。 */
@@ -88,6 +89,9 @@ export function listingFails(refusal: Refusal | null) {
 export function tellAudio(status: AudioStatus) {
   vi.mocked(api.onAudioChanged).mock.lastCall?.[0](status);
 }
+
+/** アプリから、メーターの値が届く。 */
+export const tellMeters = (meters: Meters) => vi.mocked(api.onMeters).mock.lastCall?.[0](meters);
 
 /** 画面が、デバイスの一覧を読んだ回数。 */
 export const audioReads = () =>

@@ -320,6 +320,12 @@ impl Generation {
     pub fn next(self) -> Self {
         Self(self.0.wrapping_add(1))
     }
+
+    /// 番号。音声スレッドが、どの文書の値かを原子的な数で伝えるためのもの。
+    #[must_use]
+    pub const fn get(self) -> u64 {
+        self.0
+    }
 }
 
 /// プロジェクトの版。成功したコマンド 1 つごとに 1 増える ([`crate::Session::revision`])。

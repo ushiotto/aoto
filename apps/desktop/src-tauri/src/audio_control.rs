@@ -58,12 +58,13 @@ use std::time::{Duration, Instant};
 use aoto_app::{AudioAsk, Document, Sound};
 use aoto_core::{SampleFrame, SampleRate, MAX_SAMPLE_RATE_HZ, MIN_SAMPLE_RATE_HZ};
 use aoto_engine::exchange::{exchange, Capacity, Sender};
+use aoto_engine::meters::{Level, Reading};
 use aoto_engine::plan::{Planner, RenderPlan};
 use aoto_engine::voices::VOICES_PER_TRACK;
 use aoto_ipc::{
     AudioDevice, AudioEvent, AudioEventKind, AudioFailure, AudioOutcome, AudioRefusal,
     AudioRefusalReason, AudioReport, AudioRetry, AudioSettings, AudioState, AudioStatus,
-    AudioStream, AudioWarning, BufferChoice, DeviceChoice, RateChoice,
+    AudioStream, AudioWarning, BufferChoice, DeviceChoice, Meter, Meters, RateChoice,
 };
 
 use crate::audio::{Fault, Link, Located, Renderer, Returned};
@@ -502,6 +503,29 @@ impl Controller {
         }
     }
 
+    /// `document` のトラックとマスターの、いま出ている音の大きさ。流れが動いていないか、流れがまだ `document` を
+    /// 鳴らしていなければ、すべて無音。読むだけ (音声スレッドは待たせない)。
+    #[must_use]
+    pub fn meters(&self, document: &Document) -> Meters {
+        let meter = |level: Level| Meter::from_amplitude(level.peak, level.rms, level.over);
+        let live = self.live.as_ref();
+        let reading = live
+            .and_then(|live| live.wire.link.meters.read())
+            .filter(|reading| reading.is_of(document.generation()));
+        Meters::of(
+            document.session().project(),
+            |track| {
+                let level = reading.as_ref().map(|reading| reading.track(track));
+                meter(level.unwrap_or_default())
+            },
+            meter(
+                reading
+                    .as_ref()
+                    .map_or_else(Level::default, Reading::master),
+            ),
+        )
+    }
+
     /// 音声の依頼を実行する。
     ///
     /// # Errors
@@ -513,10 +537,12 @@ impl Controller {
         document: &Document,
     ) -> Result<AudioReport, AudioRefusal> {
         let mut devices = None;
+        let mut meters = None;
         let mut outcome = None;
         match ask {
             AudioAsk::Status => {}
             AudioAsk::Devices => devices = Some(self.list()?),
+            AudioAsk::Meters => meters = Some(self.meters(document)),
             AudioAsk::Set(change) => {
                 if change.is_empty() {
                     return Err(refusal(
@@ -541,6 +567,7 @@ impl Controller {
             outcome,
             status: self.status(),
             devices,
+            meters,
         })
     }
 

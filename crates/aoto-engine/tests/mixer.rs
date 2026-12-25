@@ -1,0 +1,367 @@
+//! ミキサー (ストリップとマスター) の、エンジン全体を通した決まり。
+//!
+//! - 誰が聞こえるかは、ミュートとソロのすべての組み合わせで、下の規則のとおり。
+//! - 聞こえないトラックも、時計と発音は進む: 開いたら、閉じていなかったのと 1 ビットも違わない続きが鳴る。
+//! - 値を動かした音は、ブロックをどう切っても同じ。
+//! - マスターも 0 dB で止めない。メーターは、測るだけで音を変えない。
+//!
+//! パンの式と傾斜そのものは `src/strip.rs`、メーターの窓は `src/meters.rs` のテスト。
+
+#![cfg(test)]
+
+use aoto_core::{Command, Filter, Generation, MixParam, ParamId, Session};
+use aoto_engine::chain::ramp_frames;
+use aoto_engine::meters::{Board, Reading};
+use aoto_engine::plan::RenderPlan;
+use aoto_engine::Engine;
+use proptest::prelude::*;
+
+const RATE: u32 = 48_000;
+const TRACKS: usize = 3;
+
+fn run(session: &mut Session, commands: &[Command]) {
+    for command in commands {
+        session
+            .dispatch(command)
+            .unwrap_or_else(|error| panic!("{command:?}: {error}"));
+    }
+}
+
+/// `pitches` の数だけトラックがあり、どれも、短いノートと長いノートをフィルターに通して鳴らし続ける。
+fn band(pitches: &[u8]) -> Session {
+    let mut session = Session::default();
+    run(
+        &mut session,
+        &[Command::SceneAdd {
+            name: "A".to_owned(),
+        }],
+    );
+    for (index, pitch) in pitches.iter().enumerate() {
+        let track = index + 1;
+        let note = |start, length, up| Command::NoteAdd {
+            track: track.into(),
+            scene: 1.into(),
+            pitch: pitch + up,
+            start,
+            length,
+            velocity: 110,
+        };
+        run(
+            &mut session,
+            &[
+                Command::TrackAdd {
+                    name: "Voice".to_owned(),
+                },
+                Command::ClipSet {
+                    track: track.into(),
+                    scene: 1.into(),
+                    name: "Clip".to_owned(),
+                },
+                note(0.0, 0.1, 0),
+                note(0.13, 3.0, 7),
+                Command::tune(track, ParamId::Filter, Filter::Lowpass),
+                Command::tune(track, ParamId::Resonance, 0.8),
+            ],
+        );
+    }
+    run(&mut session, &[Command::SceneLaunch { scene: 1.into() }]);
+    session
+}
+
+fn mute(track: usize, muted: bool) -> Command {
+    Command::TrackSetMute {
+        track: track.into(),
+        muted,
+    }
+}
+
+fn solo(track: usize, soloed: bool) -> Command {
+    Command::TrackSetSolo {
+        track: track.into(),
+        soloed,
+    }
+}
+
+fn mix(track: usize, param: MixParam, value: f32) -> Command {
+    Command::TrackSetMix {
+        track: track.into(),
+        param,
+        value,
+    }
+}
+
+fn with(session: &Session, commands: &[Command]) -> Session {
+    let mut session = session.clone();
+    run(&mut session, commands);
+    session
+}
+
+fn plan(session: &Session) -> RenderPlan {
+    RenderPlan::new(
+        Generation::FIRST,
+        session.project(),
+        session.runtime(),
+        RATE,
+    )
+}
+
+fn play(engine: &mut Engine, session: &Session, frames: usize) -> Vec<f32> {
+    let mut out = vec![0.0f32; frames * 2];
+    engine.render(&plan(session), &mut out);
+    out
+}
+
+fn once(session: &Session, frames: usize) -> Vec<f32> {
+    play(&mut Engine::new(RATE), session, frames)
+}
+
+fn bits(samples: &[f32]) -> Vec<u32> {
+    samples.iter().map(|sample| sample.to_bits()).collect()
+}
+
+fn side(samples: &[f32], side: usize) -> Vec<f32> {
+    samples.iter().skip(side).step_by(2).copied().collect()
+}
+
+fn reading(engine: &Engine) -> Reading {
+    let board = Board::default();
+    engine.publish_meters(&board);
+    board.read().expect("a reading")
+}
+
+/// 3 トラックの、ミュートとソロの 64 通りすべて。聞こえるのは「ソロがあればソロのトラック、なければ全部」から、
+/// ミュートしたものを除いたもの。音は、聞こえるトラックだけを足したものと 1 ビットも違わない。
+#[test]
+fn every_combination_of_solo_and_mute_for_three_tracks_follows_the_truth_table() {
+    let band = band(&[40, 47, 55]);
+    let alone: Vec<Vec<f32>> = (1..=TRACKS)
+        .map(|heard| {
+            let others: Vec<Command> = (1..=TRACKS)
+                .filter(|track| *track != heard)
+                .map(|track| Command::TrackStop {
+                    track: track.into(),
+                })
+                .collect();
+            once(&with(&band, &others), 600)
+        })
+        .collect();
+    assert!(alone.iter().all(|out| out.iter().any(|x| *x != 0.0)));
+
+    let on = |mask: usize, track: usize| mask >> (track - 1) & 1 == 1;
+    let mut seen = std::collections::BTreeMap::new();
+    for mutes in 0..8usize {
+        for solos in 0..8usize {
+            let commands: Vec<Command> = (1..=TRACKS)
+                .flat_map(|track| [mute(track, on(mutes, track)), solo(track, on(solos, track))])
+                .collect();
+            let candidates = if solos == 0 { 0b111 } else { solos };
+            let audible = candidates & !mutes;
+            let mut expected = vec![0.0f32; 1200];
+            for track in (1..=TRACKS).filter(|track| on(audible, *track)) {
+                for (sum, x) in expected.iter_mut().zip(&alone[track - 1]) {
+                    *sum += x;
+                }
+            }
+            let heard = once(&with(&band, &commands), 600);
+            // 閉じたトラックは 0.0 を足す: 符号だけの違い (-0.0) は、音ではない。
+            assert!(
+                heard.iter().zip(&expected).all(|(a, b)| a == b),
+                "ミュート {mutes:03b}、ソロ {solos:03b}: 聞こえるはずなのは {audible:03b}"
+            );
+            seen.insert((mutes, solos), audible);
+        }
+    }
+    // 規則の書き写しではない、手で決めた答え (右端の桁がトラック 1)。
+    for (mutes, solos, audible) in [
+        (0b000, 0b000, 0b111),
+        (0b001, 0b000, 0b110),
+        (0b000, 0b010, 0b010),
+        (0b010, 0b010, 0b000),
+        (0b001, 0b011, 0b010),
+        (0b100, 0b001, 0b001),
+        (0b111, 0b111, 0b000),
+    ] {
+        assert_eq!(seen[&(mutes, solos)], audible, "{mutes:03b} {solos:03b}");
+    }
+}
+
+/// 閉じているあいだも、時計・発音・フィルターは進む: ミュートやソロを外すと、傾斜のあとは、
+/// 1 度も閉じなかったときと 1 ビットも違わない (クリップが頭から鳴り直さない)。
+#[test]
+fn opening_a_silenced_track_continues_in_time_bit_for_bit() {
+    let open = band(&[40, 47]);
+    let ramp = usize::try_from(ramp_frames(RATE)).expect("frames");
+    for closed in [with(&open, &[mute(1, true)]), with(&open, &[solo(2, true)])] {
+        let mut steady = Engine::new(RATE);
+        let mut toggled = Engine::new(RATE);
+        // 鳴っている途中で閉じる (短いノートの消音も、長いノートの発音も、閉じているあいだに起きる)。
+        play(&mut steady, &open, 1_000);
+        play(&mut toggled, &open, 1_000);
+        let heard = play(&mut toggled, &closed, 9_000);
+        let full = play(&mut steady, &open, 9_000);
+        assert_ne!(bits(&heard[ramp * 2..]), bits(&full[ramp * 2..]));
+
+        let returning = play(&mut toggled, &open, 4_000);
+        let expected = play(&mut steady, &open, 4_000);
+        assert_ne!(
+            bits(&returning[..ramp * 2]),
+            bits(&expected[..ramp * 2]),
+            "開くのも、なめらかに"
+        );
+        assert_eq!(bits(&returning[ramp * 2..]), bits(&expected[ramp * 2..]));
+    }
+}
+
+/// 音量・パン・門・マスターのどれも、`RAMP_SECONDS` のあいだは途中の値を通り、そのあとは、最初からその値だったのと同じ。
+#[test]
+fn every_mixer_change_ramps_and_then_equals_the_final_value() {
+    let before = band(&[40]);
+    let ramp = usize::try_from(ramp_frames(RATE)).expect("frames");
+    for change in [
+        mix(1, MixParam::VolumeDb, -12.0),
+        mix(1, MixParam::Pan, 0.7),
+        mute(1, true),
+        Command::MasterSetVolume { volume_db: -9.0 },
+    ] {
+        let after = with(&before, std::slice::from_ref(&change));
+        let mut engine = Engine::new(RATE);
+        let mut settled = Engine::new(RATE);
+        play(&mut engine, &before, 9_000);
+        play(&mut settled, &after, 9_000);
+        let moving = play(&mut engine, &after, 2_000);
+        let target = play(&mut settled, &after, 2_000);
+        let distance = |frames: std::ops::Range<usize>| -> f64 {
+            let range = frames.start * 2..frames.end * 2;
+            let pairs = moving[range.clone()].iter().zip(&target[range]);
+            pairs.map(|(a, b)| f64::from((a - b).abs())).sum()
+        };
+        assert!(distance(0..ramp / 2) > 0.0, "{change:?}: 飛んだ");
+        assert_eq!(distance(ramp..2_000), 0.0, "{change:?}: 着いていない");
+    }
+}
+
+/// 端まで振ると、反対側はちょうど無音で、こちら側は中央のときと 1 ビットも違わない (大きくならない)。
+#[test]
+fn hard_pan_silences_one_side_and_leaves_the_other_untouched() {
+    let centre = once(&band(&[40]), 3_000);
+    assert_eq!(bits(&side(&centre, 0)), bits(&side(&centre, 1)));
+    for (pan, near, far) in [(-1.0, 0, 1), (1.0, 1, 0)] {
+        let panned = once(&with(&band(&[40]), &[mix(1, MixParam::Pan, pan)]), 3_000);
+        assert_eq!(bits(&side(&panned, near)), bits(&side(&centre, near)));
+        assert!(side(&panned, far).iter().all(|x| *x == 0.0), "{pan}");
+    }
+}
+
+/// マスターを上げて 0 dB を超えた音は、そのまま出る: どのサンプルも、上げる前のちょうど同じ倍率。
+#[test]
+fn the_master_passes_what_is_over_0_db() {
+    let loud = with(
+        &band(&[40, 40]),
+        &[1, 2].map(|track| Command::tune(track, ParamId::GainDb, 12.0)),
+    );
+    let before = once(&loud, 6_000);
+    let after = once(
+        &with(&loud, &[Command::MasterSetVolume { volume_db: 6.0 }]),
+        6_000,
+    );
+    assert!(before.iter().any(|x| x.abs() > 1.0), "和が 0 dB を超える");
+    let gain = 10f64.powf(6.0 / 20.0);
+    for (a, b) in before.iter().zip(&after) {
+        let expected = f64::from(*a) * gain;
+        assert!((f64::from(*b) - expected).abs() <= expected.abs() * 1e-6);
+    }
+}
+
+/// アームは印だけ: 音は 1 ビットも変わらない。
+#[test]
+fn arming_a_track_does_not_change_the_sound() {
+    let band = band(&[40, 47]);
+    let armed = with(
+        &band,
+        &[Command::TrackSetArm {
+            track: 1.into(),
+            armed: true,
+        }],
+    );
+    assert_eq!(bits(&once(&armed, 3_000)), bits(&once(&band, 3_000)));
+}
+
+/// メーターが出すのは、ストリップを出たあとのトラックと、最後の出力の大きさ。
+#[test]
+fn meters_report_the_track_after_its_strip_and_the_output_after_the_master() {
+    let peak =
+        |out: &[f32]| [0, 1].map(|at| side(out, at).iter().fold(0f32, |m, x| m.max(x.abs())));
+    let quiet = with(
+        &band(&[40, 47]),
+        &[
+            mix(1, MixParam::VolumeDb, -6.0),
+            mix(1, MixParam::Pan, -1.0),
+            mute(2, true),
+        ],
+    );
+    let session = with(&quiet, &[Command::MasterSetVolume { volume_db: 6.0 }]);
+    let ids: Vec<_> = session.project().tracks.iter().map(|t| t.id).collect();
+    let mut engine = Engine::new(RATE);
+    let out = play(&mut engine, &session, 4_000);
+    let reading = reading(&engine);
+    assert_eq!(reading.master().peak, peak(&out));
+    // マスターの音量は、トラックのメーターには入らない。
+    assert_eq!(reading.track(ids[0]).peak, peak(&once(&quiet, 4_000)));
+    assert_eq!(reading.track(ids[0]).peak[1], 0.0);
+    assert_eq!(reading.track(ids[1]).peak, [0.0; 2], "ミュートしたトラック");
+    let over = out.iter().filter(|x| x.abs() > 1.0).count();
+    assert_eq!(reading.master().over, u64::try_from(over).expect("count"));
+}
+
+/// ミキサーの編集と、再生の出入り。
+fn mixer_edit() -> impl Strategy<Value = Command> {
+    let track = 1usize..=TRACKS;
+    prop_oneof![
+        3 => (track.clone(), -70i8..=6).prop_map(|(t, db)| mix(t, MixParam::VolumeDb, f32::from(db))),
+        3 => (track.clone(), -10i8..=10).prop_map(|(t, pan)| mix(t, MixParam::Pan, f32::from(pan) / 10.0)),
+        2 => (track.clone(), any::<bool>()).prop_map(|(t, on)| mute(t, on)),
+        2 => (track.clone(), any::<bool>()).prop_map(|(t, on)| solo(t, on)),
+        2 => (-70i8..=6).prop_map(|db| Command::MasterSetVolume { volume_db: f32::from(db) }),
+        1 => track.prop_map(|t| Command::TrackStop { track: t.into() }),
+        1 => Just(Command::SceneLaunch { scene: 1.into() }),
+        1 => Just(Command::Undo),
+    ]
+}
+
+proptest! {
+    /// ミキサーを動かしながら鳴らした音は、ブロックをどう切っても、途中で何度メーターを読んでも同じ。
+    /// メーターの値も、切り方によらない。
+    #[test]
+    fn mixer_edits_sound_the_same_however_the_blocks_are_cut_and_the_meters_are_read(
+        steps in prop::collection::vec((mixer_edit(), 1usize..900), 1..24),
+        cuts in prop::collection::vec(1usize..300, 1..8),
+    ) {
+        let mut session = band(&[40, 47, 55]);
+        let mut whole = Engine::new(RATE);
+        let mut pieces = Engine::new(RATE);
+        let board = Board::default();
+        let mut cut = cuts.iter().cycle();
+        for (command, frames) in steps {
+            let _ = session.dispatch(&command);
+            let plan = plan(&session);
+            let mut expected = vec![0.0f32; frames * 2];
+            whole.render(&plan, &mut expected);
+
+            let mut actual = Vec::with_capacity(expected.len());
+            while actual.len() < expected.len() {
+                let left = (expected.len() - actual.len()) / 2;
+                let mut block = vec![0.0f32; left.min(*cut.next().expect("cycle")) * 2];
+                pieces.render(&plan, &mut block);
+                pieces.publish_meters(&board);
+                prop_assert!(board.read().is_some());
+                actual.extend(block);
+            }
+            prop_assert_eq!(bits(&actual), bits(&expected), "{:?} のあと", command);
+            let (a, b) = (reading(&whole), reading(&pieces));
+            prop_assert_eq!(a.master(), b.master());
+            for track in &session.project().tracks {
+                prop_assert_eq!(a.track(track.id), b.track(track.id));
+            }
+        }
+    }
+}

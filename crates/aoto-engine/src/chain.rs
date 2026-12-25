@@ -87,9 +87,12 @@ impl DevicePlan {
     }
 }
 
+/// ステレオの 1 フレーム (左、右)。チェーンの入口から出口まで、この形で通る。
+pub(crate) type Frame = [f64; 2];
+
 /// パラメータ 1 つの、いまの値と、向かっている目標値。
 #[derive(Clone, Copy)]
-struct Smoothed {
+pub(crate) struct Smoothed {
     current: f64,
     target: f32,
     /// 1 フレームで進む量。
@@ -99,15 +102,24 @@ struct Smoothed {
 }
 
 impl Smoothed {
-    const IDLE: Self = Self {
+    pub(crate) const IDLE: Self = Self {
         current: 0.0,
         target: 0.0,
         step: 0.0,
         left: 0,
     };
 
+    pub(crate) const fn current(&self) -> f64 {
+        self.current
+    }
+
+    /// 目標値へ向かっている途中か。
+    pub(crate) const fn ramping(&self) -> bool {
+        self.left > 0
+    }
+
     /// いますぐ `target` にする。
-    fn snap(&mut self, target: f32) {
+    pub(crate) fn snap(&mut self, target: f32) {
         *self = Self {
             current: f64::from(target),
             target,
@@ -117,7 +129,7 @@ impl Smoothed {
     }
 
     /// `target` へ、`frames` フレームかけて向かう。目標値が (ビットまで) 同じなら、何も変えない。
-    fn aim(&mut self, target: f32, frames: u32) {
+    pub(crate) fn aim(&mut self, target: f32, frames: u32) {
         if target.to_bits() == self.target.to_bits() {
             return;
         }
@@ -131,7 +143,7 @@ impl Smoothed {
     }
 
     /// 1 フレーム進む。着いたフレームでは、目標値ちょうどになる (足し込んだ誤差を残さない)。
-    fn advance(&mut self) {
+    pub(crate) fn advance(&mut self) {
         if self.left == 0 {
             return;
         }
@@ -156,10 +168,10 @@ enum Unit {
     Idle,
     /// 歪み。`None` なら歪みなし。
     Drive(Option<(Distortion, f64)>),
-    /// サンプルホールドと、段。`phase` が 1 から始まるので、最初のサンプルは必ず取り込まれる。
+    /// サンプルホールドと、段。取り込む時計 (`phase`) は左右で 1 つ、取り込んだ値は左右別々。`phase` が 1 から始まるので、最初のサンプルは必ず取り込まれる。
     Crush {
         phase: f64,
-        held: f64,
+        held: Frame,
         /// 1 サンプルで進む位相 (0 で、サンプルホールドなし)。
         per_sample: f64,
         /// 段の幅 (ビット数がオフなら `None`)。
@@ -167,8 +179,8 @@ enum Unit {
     },
     /// フィルター。`None` ならフィルターなし (積分器は、そのまま残る)。
     Filter {
-        ic1: f64,
-        ic2: f64,
+        ic1: Frame,
+        ic2: Frame,
         svf: Option<Svf>,
     },
     Gain(f64),
@@ -199,7 +211,9 @@ impl Unit {
             DeviceSettings::Crush { crush_bits, .. } => {
                 let (phase, held) = match self {
                     Self::Crush { phase, held, .. } => (phase, held),
-                    Self::Idle | Self::Drive(_) | Self::Filter { .. } | Self::Gain(_) => (1.0, 0.0),
+                    Self::Idle | Self::Drive(_) | Self::Filter { .. } | Self::Gain(_) => {
+                        (1.0, [0.0; 2])
+                    }
                 };
                 let levels = (crush_bits > 0)
                     .then(|| 1u32.checked_shl(u32::from(crush_bits)))
@@ -214,7 +228,9 @@ impl Unit {
             DeviceSettings::Filter { filter, .. } => {
                 let (ic1, ic2) = match self {
                     Self::Filter { ic1, ic2, .. } => (ic1, ic2),
-                    Self::Idle | Self::Drive(_) | Self::Crush { .. } | Self::Gain(_) => (0.0, 0.0),
+                    Self::Idle | Self::Drive(_) | Self::Crush { .. } | Self::Gain(_) => {
+                        ([0.0; 2], [0.0; 2])
+                    }
                 };
                 let (cutoff, resonance) = (value(ParamId::CutoffHz), value(ParamId::Resonance));
                 Self::Filter {
@@ -227,17 +243,17 @@ impl Unit {
         }
     }
 
-    /// `buf` を、その場で加工する。
-    fn run(&mut self, buf: &mut [f64]) {
+    /// `buf` を、その場で加工する。左右は、同じ計算を別々の状態で通る (片方の音は、もう片方に入らない)。
+    fn run(&mut self, buf: &mut [Frame]) {
         match self {
             Self::Idle | Self::Drive(None) | Self::Filter { svf: None, .. } => {}
             Self::Drive(Some((Distortion::Fold, gain))) => {
-                for x in buf {
+                for x in buf.as_flattened_mut() {
                     *x = fold(*x * *gain);
                 }
             }
             Self::Drive(Some((Distortion::Clip, gain))) => {
-                for x in buf {
+                for x in buf.as_flattened_mut() {
                     *x = (*x * *gain).clamp(-1.0, 1.0);
                 }
             }
@@ -250,17 +266,17 @@ impl Unit {
                 if *per_sample <= 0.0 && step.is_none() {
                     return;
                 }
-                for x in buf {
+                for frame in buf {
                     if *per_sample > 0.0 {
                         if *phase >= 1.0 {
                             *phase -= phase.floor();
-                            *held = *x;
+                            *held = *frame;
                         }
                         *phase += *per_sample;
-                        *x = *held;
+                        *frame = *held;
                     }
                     if let Some(step) = step {
-                        *x = (*x / *step).round() * *step;
+                        *frame = frame.map(|x| (x / *step).round() * *step);
                     }
                 }
             }
@@ -272,7 +288,7 @@ impl Unit {
                 svf.run(ic1, ic2, buf);
             }
             Self::Gain(gain) => {
-                for x in buf {
+                for x in buf.as_flattened_mut() {
                     *x *= *gain;
                 }
             }
@@ -303,7 +319,7 @@ impl DeviceSlot {
     }
 
     fn ramping(&self) -> bool {
-        self.values.iter().any(|value| value.left > 0)
+        self.values.iter().any(Smoothed::ramping)
     }
 
     /// `settings` の数のパラメータを、目標値にする。`frames` が `None` なら、向かう途中なしで。
@@ -410,7 +426,7 @@ impl Chain {
     }
 
     /// `buf` を、`effects` に順に通す ([`Chain::settle`] に渡したのと同じ並び)。
-    pub(crate) fn process(&mut self, effects: &[DevicePlan], sample_rate: f64, buf: &mut [f64]) {
+    pub(crate) fn process(&mut self, effects: &[DevicePlan], sample_rate: f64, buf: &mut [Frame]) {
         for (effect, index) in effects.iter().zip(self.order) {
             let Some(slot) = self.slots.get_mut(index) else {
                 continue;
@@ -438,7 +454,7 @@ impl Chain {
     }
 }
 
-fn db_to_gain(db: f64) -> f64 {
+pub(crate) fn db_to_gain(db: f64) -> f64 {
     10f64.powf(db / 20.0)
 }
 
@@ -501,29 +517,34 @@ impl Svf {
         (out, 2.0 * v1 - ic1, 2.0 * v2 - ic2)
     }
 
-    /// `buf` を、その場で通す。
+    /// 片側の 1 サンプルを通す。
     ///
     /// 入力が (正の) 0 のあいだだけ、余韻の終わりを見る: 鳴っているあいだは、積分器の計算に何も足さない。
     /// 消えきったあと (積分器が 0 で、入力も 0) は、計算しない: 計算しても、積分器も出力も (正の) 0 のまま (係数はどれも正)。
-    fn run(&self, ic1: &mut f64, ic2: &mut f64, buf: &mut [f64]) {
-        let (mut a, mut b) = (*ic1, *ic2);
-        for x in buf {
-            if x.to_bits() == 0 {
-                if a.to_bits() != 0 || b.to_bits() != 0 {
-                    let (out, next_a, next_b) = self.step(0.0, a, b);
-                    *x = out;
-                    a = settled(next_a);
-                    b = settled(next_b);
-                }
-            } else {
-                let (out, next_a, next_b) = self.step(*x, a, b);
-                *x = out;
-                a = next_a;
-                b = next_b;
-            }
+    #[inline]
+    fn tick(&self, x: &mut f64, ic1: &mut f64, ic2: &mut f64) {
+        let silent = x.to_bits() == 0;
+        if silent && ic1.to_bits() == 0 && ic2.to_bits() == 0 {
+            return;
         }
-        *ic1 = a;
-        *ic2 = b;
+        let (out, a, b) = self.step(*x, *ic1, *ic2);
+        *x = out;
+        (*ic1, *ic2) = if silent {
+            (settled(a), settled(b))
+        } else {
+            (a, b)
+        };
+    }
+
+    /// `buf` を、その場で通す。係数は左右で同じ、積分器は左右別々。
+    fn run(&self, ic1: &mut Frame, ic2: &mut Frame, buf: &mut [Frame]) {
+        let ([mut left_1, mut right_1], [mut left_2, mut right_2]) = (*ic1, *ic2);
+        for [left, right] in buf {
+            self.tick(left, &mut left_1, &mut left_2);
+            self.tick(right, &mut right_1, &mut right_2);
+        }
+        *ic1 = [left_1, right_1];
+        *ic2 = [left_2, right_2];
     }
 }
 
@@ -532,7 +553,7 @@ mod tests {
     use aoto_core::{DeviceId, DeviceSettings, Distortion, Filter};
     use proptest::prelude::*;
 
-    use super::{fold, ramp_frames, Chain, DevicePlan, DeviceSlot, Smoothed, MAX_EFFECTS};
+    use super::{fold, ramp_frames, Chain, DevicePlan, DeviceSlot, Frame, Smoothed, MAX_EFFECTS};
 
     /// デバイスチェーンにする前 (`6b233ef`) の、トラックの音の加工。比べる相手として、そのまま残してある。
     /// **直さない**: ここを変えると、「前と同じ音」の意味が変わる。
@@ -755,6 +776,11 @@ mod tests {
         ]
     }
 
+    /// モノラルの音を、左右に写す (エンジンが、チェーンの入口ですること)。
+    fn both(mono: &[f64]) -> Vec<Frame> {
+        mono.iter().map(|x| [*x; 2]).collect()
+    }
+
     /// 決まった乱数の音 (-1.5 から 1.5。歪みが折り返す大きさを含む)。
     fn noise(seed: u64, frames: usize) -> Vec<f64> {
         let mut state = seed | 1;
@@ -793,7 +819,7 @@ mod tests {
             for size in sizes {
                 let (block, after) = rest.split_at(size);
                 rest = after;
-                let mut wet = block.to_vec();
+                let mut wet = both(block);
                 chain.settle(&effects, ramp_frames(rate), sample_rate);
                 chain.process(&effects, sample_rate, &mut wet);
                 let mut chunk = vec![0.0f32; size * 2];
@@ -856,10 +882,11 @@ mod tests {
     fn gains(chain: &mut Chain, effects: &[DevicePlan], sizes: &[usize]) -> Vec<f64> {
         let mut heard = Vec::new();
         for size in sizes {
-            let mut block = vec![1.0; *size];
+            let mut block = both(&vec![1.0; *size]);
             chain.settle(effects, ramp_frames(48_000), 48_000.0);
             chain.process(effects, 48_000.0, &mut block);
-            heard.extend(block);
+            assert!(block.iter().all(|[left, right]| left == right));
+            heard.extend(block.iter().map(|[left, _]| *left));
         }
         heard
     }
@@ -938,7 +965,7 @@ mod tests {
         for _ in 0..3 {
             chain.settle(&effects, ramp_frames(48_000), 48_000.0);
             assert!(chain.slots.iter().all(|slot| !slot.ramping()));
-            chain.process(&effects, 48_000.0, &mut [0.5; 64]);
+            chain.process(&effects, 48_000.0, &mut [[0.5; 2]; 64]);
         }
         // 比べる意味があること: 値を変えれば、向かう途中になる。
         let quieter = chain_of(&legacy::Track {
@@ -971,14 +998,14 @@ mod tests {
                 .slots
                 .iter()
                 .filter_map(|slot| match slot.unit {
-                    super::Unit::Filter { ic1, ic2, .. } => Some([ic1, ic2]),
+                    super::Unit::Filter { ic1, ic2, .. } => Some([ic1, ic2].concat()),
                     _ => None,
                 })
                 .flatten()
                 .collect()
         };
-        let mut ring = vec![0.0; 480];
-        ring[0] = 1.0;
+        let mut ring = vec![[0.0; 2]; 480];
+        ring[0] = [1.0; 2];
         chain.process(&effects, 48_000.0, &mut ring);
         assert!(
             state(&chain).iter().all(|x| x.abs() > 1e-6),
@@ -987,7 +1014,7 @@ mod tests {
         // -1200 dB まで減るのに、Q = 25・2 kHz では 0.6 秒ほど。
         let mut least = f64::INFINITY;
         for _ in 0..200 {
-            let mut silence = vec![0.0; 480];
+            let mut silence = vec![[0.0; 2]; 480];
             chain.process(&effects, 48_000.0, &mut silence);
             for x in state(&chain) {
                 assert!(x == 0.0 || x.is_normal(), "非正規化数です: {x:e}");
@@ -996,7 +1023,7 @@ mod tests {
                 }
             }
         }
-        assert_eq!(state(&chain), [0.0, 0.0]);
+        assert_eq!(state(&chain), [0.0; 4]);
         assert!(least < 1e-50, "0 にしたのが早すぎます ({least:e})");
         assert!(least >= crate::QUIET);
     }
@@ -1021,5 +1048,57 @@ mod tests {
             heard.iter().all(|gain| (gain - all).abs() < 1e-12),
             "{heard:?}"
         );
+    }
+
+    /// 左右に別々の音を通した結果は、それぞれの側だけを通した結果と同じビット: どのデバイスも、片方の音をもう片方に漏らさず、
+    /// 状態も分け合わない。
+    #[test]
+    fn independent_sides_do_not_leak_into_each_other_through_any_device() {
+        let track = legacy::Track {
+            gain_db: -3.0,
+            drive_db: 9.0,
+            distortion: Distortion::Fold,
+            crush_bits: 5,
+            crush_rate_hz: 7_000.0,
+            filter: Filter::Lowpass,
+            cutoff_hz: 900.0,
+            resonance: 0.8,
+        };
+        let bits = |side: Vec<f64>| side.iter().map(|x| x.to_bits()).collect::<Vec<_>>();
+        let run = |effects: &[DevicePlan], input: &[Frame]| {
+            let mut chain = Chain::FREE;
+            let mut out = input.to_vec();
+            for block in out.chunks_mut(77) {
+                chain.settle(effects, ramp_frames(48_000), 48_000.0);
+                chain.process(effects, 48_000.0, block);
+            }
+            let side = |index: usize| bits(out.iter().map(|frame| frame[index]).collect());
+            (side(0), side(1))
+        };
+        let whole = chain_of(&track);
+        let clipped = chain_of(&legacy::Track {
+            distortion: Distortion::Clip,
+            filter: Filter::Highpass,
+            ..track
+        });
+        let cases = whole.iter().chain(&clipped).map(std::slice::from_ref);
+        for effects in cases.chain([&whole[..], &clipped]) {
+            // 左だけのインパルスは、右を (ちょうど) 無音のままにする。逆も同じ。
+            let mut impulse = vec![[0.0; 2]; 600];
+            impulse[0] = [1.0, 0.0];
+            let (left, right) = run(effects, &impulse);
+            assert!(left.iter().any(|x| *x != 0), "{effects:?}");
+            assert!(right.iter().all(|x| *x == 0), "{effects:?}");
+            impulse[0] = [0.0, 1.0];
+            let (left, right) = run(effects, &impulse);
+            assert!(left.iter().all(|x| *x == 0), "{effects:?}");
+            assert!(right.iter().any(|x| *x != 0), "{effects:?}");
+            // 別々の雑音。
+            let (a, b) = (noise(3, 600), noise(99, 600));
+            let pair: Vec<Frame> = a.iter().zip(&b).map(|(a, b)| [*a, *b]).collect();
+            let (left, right) = run(effects, &pair);
+            assert_eq!(left, run(effects, &both(&a)).0, "{effects:?}");
+            assert_eq!(right, run(effects, &both(&b)).1, "{effects:?}");
+        }
     }
 }

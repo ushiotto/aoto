@@ -1,0 +1,305 @@
+//! チェーンを出たあとの音量: トラックのチャンネルストリップ ([`Strip`]) と、マスター ([`Master`])。
+//!
+//! ```text
+//! 音源 (モノラル) ─▶ 左右に写す ─▶ チェーン (ステレオ) ─▶ Strip: 音量 × パン × ミュート/ソロの門 ─┬▶ メーター
+//!                                                                                              └▶ 32-bit float で和
+//! 和 ─▶ (将来: マスターに挿すエフェクト) ─▶ Master: 音量 ─▶ (リミッターを挿すなら、ここ。いまはない) ─▶ メーター ─▶ 出力
+//! ```
+//!
+//! # パン
+//!
+//! 直線のバランス: 左は `min(1, 1 - pan)`、右は `min(1, 1 + pan)`。
+//!
+//! | パン | 左 | 右 |
+//! | --- | --- | --- |
+//! | -1 (L) | 1 | 0 |
+//! | 0 (C) | 1 | 1 |
+//! | 1 (R) | 0 | 1 |
+//!
+//! 中央がちょうど 0 dB: ストリップがなかった頃のプロジェクトは、1 ビットも変わらない。等パワーの法則 (中央で -3 dB) や、
+//! それを 0 dB に持ち上げたもの (端で +3 dB) は使えない: 前者は中央の音が変わり、後者はパンを振ると大きくなる。
+//! ステレオの音 (いまは作るデバイスがないが、チェーンは左右を別々に運ぶ) にも、同じ規則: 遠いほうの側を下げるだけで、
+//! 左の音を右へ混ぜない。どの位置でも、どちらの側も 0 dB を超えて持ち上げない。
+//!
+//! # 動かしたとき
+//!
+//! 音量は dB、パンは位置、門 (聞こえるか) は 0 と 1 のあいだを、どれも [`crate::chain::RAMP_SECONDS`] かけてまっすぐ動く。
+//! 値は 1 フレームずつ進むので、ブロックの切り方によらない。
+//!
+//! 門が閉じているトラック (ミュート、ほかのトラックのソロ) も、発音とエフェクトは止めない: 開いたとき、
+//! 閉じていなかったのと同じ場所の、同じ音が続く。
+//!
+//! 鳴っていなかったトラックの値は、向かう途中なしで効く (鳴り始めが、前の値から滑ってこない)。
+
+use crate::chain::{db_to_gain, Frame, Smoothed};
+
+/// 計画の中のストリップ (エンジンが向かう目標値)。
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct StripPlan {
+    pub(crate) volume_db: f32,
+    pub(crate) pan: f32,
+    /// 聞こえるか (ミュートとソロから、制御側が決めておく: [`aoto_core::Strip::is_audible`])。
+    pub(crate) audible: bool,
+}
+
+/// パン `pan` (-1 から 1) の、左右の音量。
+fn balance(pan: f64) -> Frame {
+    [(1.0 - pan).min(1.0), (1.0 + pan).min(1.0)]
+}
+
+/// トラック 1 つの、ストリップの値。
+#[derive(Clone, Copy)]
+pub(crate) struct Strip {
+    volume_db: Smoothed,
+    pan: Smoothed,
+    /// 門。1 で開いている (聞こえる)、0 で閉じている。
+    gate: Smoothed,
+    /// いまの値から作った、左右の音量。
+    gains: Frame,
+    /// 値が入っているか。鳴っていないトラックでは偽。
+    live: bool,
+}
+
+impl Strip {
+    pub(crate) const FREE: Self = Self {
+        volume_db: Smoothed::IDLE,
+        pan: Smoothed::IDLE,
+        gate: Smoothed::IDLE,
+        gains: [0.0; 2],
+        live: false,
+    };
+
+    /// 鳴り終わった。次に鳴るときは、そのときの値から始まる。
+    pub(crate) const fn clear(&mut self) {
+        self.live = false;
+    }
+
+    /// ブロックの先頭で、値を `plan` へ向かわせる。同じ目標を何度言っても、1 度と同じ。
+    pub(crate) fn settle(&mut self, plan: &StripPlan, ramp_frames: u32) {
+        let frames = if self.live { ramp_frames } else { 0 };
+        let gate = if plan.audible { 1.0 } else { 0.0 };
+        if self.live {
+            self.volume_db.aim(plan.volume_db, frames);
+            self.pan.aim(plan.pan, frames);
+            self.gate.aim(gate, frames);
+        } else {
+            self.volume_db.snap(plan.volume_db);
+            self.pan.snap(plan.pan);
+            self.gate.snap(gate);
+            self.live = true;
+        }
+        self.tune();
+    }
+
+    fn tune(&mut self) {
+        let level = db_to_gain(self.volume_db.current()) * self.gate.current();
+        self.gains = balance(self.pan.current()).map(|side| level * side);
+    }
+
+    pub(crate) fn process(&mut self, buf: &mut [Frame]) {
+        let mut rest = buf.iter_mut();
+        while self.volume_db.ramping() || self.pan.ramping() || self.gate.ramping() {
+            let Some(frame) = rest.next() else {
+                return;
+            };
+            self.volume_db.advance();
+            self.pan.advance();
+            self.gate.advance();
+            self.tune();
+            scale(frame, self.gains);
+        }
+        let gains = self.gains;
+        for frame in rest {
+            scale(frame, gains);
+        }
+    }
+}
+
+fn scale(frame: &mut Frame, gains: Frame) {
+    for (sample, gain) in frame.iter_mut().zip(gains) {
+        *sample *= gain;
+    }
+}
+
+/// マスターの音量。鳴っているトラックがなくても、値は進む。
+pub(crate) struct Master {
+    volume_db: Smoothed,
+    gain: f64,
+    live: bool,
+}
+
+impl Master {
+    pub(crate) const FREE: Self = Self {
+        volume_db: Smoothed::IDLE,
+        gain: 1.0,
+        live: false,
+    };
+
+    /// 次の値は、向かう途中なしで効く (再生を頭に戻した、別の文書に替わった)。
+    pub(crate) const fn clear(&mut self) {
+        self.live = false;
+    }
+
+    pub(crate) fn settle(&mut self, volume_db: f32, ramp_frames: u32) {
+        if self.live {
+            self.volume_db.aim(volume_db, ramp_frames);
+        } else {
+            self.volume_db.snap(volume_db);
+            self.live = true;
+        }
+        self.gain = db_to_gain(self.volume_db.current());
+    }
+
+    /// 和 `out` に音量をかける。0 dB を超えても止めない。ちょうど 0 dB なら、和をそのまま出す。
+    pub(crate) fn process(&mut self, out: &mut [f32]) {
+        let mut frames = out.as_chunks_mut::<2>().0.iter_mut();
+        while self.volume_db.ramping() {
+            let Some(frame) = frames.next() else {
+                return;
+            };
+            self.volume_db.advance();
+            self.gain = db_to_gain(self.volume_db.current());
+            attenuate(frame, self.gain);
+        }
+        if self.gain.to_bits() != 1.0f64.to_bits() {
+            for frame in frames {
+                attenuate(frame, self.gain);
+            }
+        }
+    }
+}
+
+fn attenuate(frame: &mut [f32; 2], gain: f64) {
+    for sample in frame {
+        *sample = crate::to_sample(f64::from(*sample) * gain);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const RAMP: u32 = 240;
+
+    fn plan(volume_db: f32, pan: f32, audible: bool) -> StripPlan {
+        StripPlan {
+            volume_db,
+            pan,
+            audible,
+        }
+    }
+
+    /// 1.0 が並んだ音を通す。出てくるのは、左右の音量そのもの。
+    fn gains(strip: &mut Strip, plan: &StripPlan, sizes: &[usize]) -> Vec<Frame> {
+        let mut heard = Vec::new();
+        for size in sizes {
+            strip.settle(plan, RAMP);
+            let mut block = vec![[1.0; 2]; *size];
+            strip.process(&mut block);
+            heard.extend(block);
+        }
+        heard
+    }
+
+    #[test]
+    fn the_pan_law_is_exact_at_left_centre_and_right_and_never_boosts() {
+        for (pan, expected) in [
+            (-1.0f32, [1.0, 0.0]),
+            (-0.5, [1.0, 0.5]),
+            (0.0, [1.0, 1.0]),
+            (0.25, [0.75, 1.0]),
+            (1.0, [0.0, 1.0]),
+        ] {
+            assert_eq!(balance(f64::from(pan)), expected, "{pan}");
+            let heard = gains(&mut Strip::FREE.clone(), &plan(0.0, pan, true), &[3]);
+            assert_eq!(heard, [expected; 3], "{pan}");
+        }
+        for step in -100..=100 {
+            let sides = balance(f64::from(step) / 100.0);
+            assert!(sides.iter().all(|side| (0.0..=1.0).contains(side)));
+            assert!(sides.contains(&1.0), "近いほうの側は、いつも 0 dB");
+        }
+    }
+
+    #[test]
+    fn a_stereo_source_is_balanced_without_moving_one_side_into_the_other() {
+        let mut strip = Strip::FREE;
+        strip.settle(&plan(0.0, 1.0, true), RAMP);
+        let mut block = [[0.5, 0.25]];
+        strip.process(&mut block);
+        assert_eq!(block, [[0.0, 0.25]]);
+    }
+
+    #[test]
+    fn every_change_ramps_for_its_frames_and_does_not_depend_on_the_blocks() {
+        for (from, to) in [
+            (plan(0.0, 0.0, true), plan(-12.0, 0.0, true)),
+            (plan(0.0, -1.0, true), plan(0.0, 1.0, true)),
+            (plan(-3.0, 0.5, true), plan(-3.0, 0.5, false)),
+            (plan(0.0, 0.0, false), plan(6.0, -0.5, true)),
+        ] {
+            let run = |sizes: &[usize]| {
+                let mut strip = Strip::FREE;
+                let before = gains(&mut strip, &from, &[10]);
+                (before, gains(&mut strip, &to, sizes))
+            };
+            let (before, heard) = run(&[300]);
+            let settled = gains(&mut Strip::FREE.clone(), &to, &[1])[0];
+            assert_eq!(heard[239..], [settled; 61], "{to:?}");
+            assert_ne!(heard[238], settled, "{to:?}");
+            // 途中に飛びがない: どちらの側も、1 フレームに動くのは全体のごく一部。
+            let mut previous = before[9];
+            for frame in &heard {
+                for (now, was) in frame.iter().zip(previous) {
+                    assert!((now - was).abs() < 0.02, "{to:?}: {was} → {now}");
+                }
+                previous = *frame;
+            }
+            assert_eq!(run(&[1, 99, 7, 133, 60]).1, heard, "{to:?}");
+        }
+    }
+
+    #[test]
+    fn a_strip_that_was_not_sounding_starts_at_its_value() {
+        let mut strip = Strip::FREE;
+        gains(&mut strip, &plan(0.0, 0.0, true), &[10]);
+        strip.clear();
+        let heard = gains(&mut strip, &plan(0.0, 1.0, true), &[2]);
+        assert_eq!(heard, [[0.0, 1.0]; 2]);
+    }
+
+    #[test]
+    fn the_master_scales_without_a_ceiling_and_leaves_zero_db_alone() {
+        let mut master = Master::FREE;
+        master.settle(0.0, RAMP);
+        let mut sum = [3.5f32, -7.25, 1e-3, f32::MIN_POSITIVE];
+        master.process(&mut sum);
+        assert_eq!(sum, [3.5, -7.25, 1e-3, f32::MIN_POSITIVE]);
+        master.clear();
+        master.settle(6.0, RAMP);
+        master.process(&mut sum);
+        assert!((f64::from(sum[0]) - 3.5 * db_to_gain(6.0)).abs() < 1e-6);
+        assert!(sum[1] < -14.0);
+    }
+
+    #[test]
+    fn the_master_ramps_the_same_way_however_the_blocks_are_cut() {
+        let run = |sizes: &[usize]| {
+            let mut master = Master::FREE;
+            master.settle(0.0, RAMP);
+            let mut heard = Vec::new();
+            for size in sizes {
+                master.settle(-6.0, RAMP);
+                let mut block = vec![1.0f32; size * 2];
+                master.process(&mut block);
+                heard.extend(block);
+            }
+            heard
+        };
+        let whole = run(&[300]);
+        assert_eq!(run(&[1, 99, 7, 133, 60]), whole);
+        assert!(whole[0] < 1.0 && whole[0] > 0.99);
+        let arrived = crate::to_sample(db_to_gain(-6.0));
+        assert_eq!(whole[239 * 2..], [arrived; 122]);
+    }
+}

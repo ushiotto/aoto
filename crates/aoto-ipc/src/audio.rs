@@ -10,6 +10,8 @@ use std::str::FromStr;
 
 use serde::{Deserialize, Serialize};
 
+use crate::meters::Meters;
+
 /// 「デバイスに任せる」と書くときの言葉 (CLI の引数と、設定ファイル)。
 const DEFAULT: &str = "default";
 
@@ -347,7 +349,7 @@ pub enum AudioOutcome {
 }
 
 /// 音声の依頼への答え。
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
 pub struct AudioReport {
     /// `audio_set` が、どうなったか。ほかの依頼への答えには無い。
@@ -359,6 +361,10 @@ pub struct AudioReport {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
     pub devices: Option<Vec<AudioDevice>>,
+    /// いま出ている音の大きさ。`meters` への答えにだけ入る。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub meters: Option<Meters>,
 }
 
 /// 音声の依頼を断った理由の種類。

@@ -15,6 +15,11 @@ const POSITIONALS: { readonly [T in Command["type"]]: readonly Fields<T>[] } = {
   device_move: ["track", "device", "position"],
   device_set_bypass: ["track", "device", "bypassed"],
   device_set_param: ["track", "device", "param", "value"],
+  track_set_mix: ["track", "param", "value"],
+  track_set_mute: ["track", "muted"],
+  track_set_solo: ["track", "soloed"],
+  track_set_arm: ["track", "armed"],
+  master_set_volume: ["volume_db"],
   track_stop: ["track"],
   scene_add: ["name"],
   scene_launch: ["scene"],
@@ -115,6 +120,7 @@ export function requestToCli(request: Request): string {
     case "audio_status":
     case "audio_devices":
     case "audio_restart":
+    case "meters":
       return liveLine(request.op.replaceAll("_", "-"), []);
     case "audio_set":
       return liveLine("audio-set", [], audioWords(request.device, request.sample_rate, request.buffer));

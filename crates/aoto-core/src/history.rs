@@ -29,7 +29,7 @@
 //! (Undo 1 回で、動かす前に戻る)。
 //!
 //! - 直前の段も今回の編集も、変更が **ちょうど 1 つ** で、どちらも値の書き換え
-//!   (テンポ、トラックの名前、デバイスのパラメータ、バイパス、クリップの長さ、ノートの値)。
+//!   (テンポ、トラックの名前、デバイスのパラメータ、バイパス、ストリップとマスターの値、クリップの長さ、ノートの値)。
 //! - 2 つの変更の宛先 (どのトラック・デバイス・クリップ・ノートか) が同じ。
 //! - 2 つの変更が書き換えた **パラメータが同じ**。デバイスのパラメータは、変更そのものが名前
 //!   ([`crate::ParamId`]) を持つ: 同じデバイスでも Cutoff と Resonance は別。ノートは位置 (高さ・開始) と長さと強さが別
@@ -56,6 +56,7 @@ use std::sync::Arc;
 use crate::command::CommandError;
 use crate::devices::{ChainError, Device, DeviceKind, MAX_DEVICES_PER_TRACK};
 use crate::ids::{DeviceId, Raw, TrackId, MAX_COUNTER};
+use crate::mixer::{MixParam, Switch};
 use crate::parameters::{ParamError, ParamId, ParamValue};
 use crate::project::{
     check_clip, check_clip_length, check_devices, check_note, check_note_count, check_tempo,
@@ -156,6 +157,25 @@ pub(crate) enum Change {
         before: ParamValue,
         after: ParamValue,
     },
+    /// ストリップの数の値 1 つの書き換え。宛先は、トラックの ID と値の名前。
+    StripValue {
+        track_id: TrackId,
+        param: MixParam,
+        before: f32,
+        after: f32,
+    },
+    /// ストリップの切り替え (ミュート・ソロ・アーム) 1 つの書き換え。
+    StripSwitch {
+        track_id: TrackId,
+        switch: Switch,
+        before: bool,
+        after: bool,
+    },
+    /// マスターの音量。
+    MasterVolume {
+        before: f32,
+        after: f32,
+    },
     /// シーンを足す。どのトラックにも、その位置に空のスロットが入る。
     SceneAdded {
         scene: usize,
@@ -234,6 +254,13 @@ fn track_at(project: &mut Project, track: usize) -> Result<&mut Track, CommandEr
         .ok_or_else(|| broken(format!("there is no track {track}")))
 }
 
+fn track_by_id(project: &mut Project, track_id: TrackId) -> Result<&mut Track, CommandError> {
+    let mut tracks = project.tracks.iter_mut();
+    tracks
+        .find(|track| track.id == track_id)
+        .ok_or_else(|| broken(format!("there is no track {track_id}")))
+}
+
 fn slot_at(
     project: &mut Project,
     track: usize,
@@ -263,6 +290,7 @@ fn insert_track(project: &mut Project, track: usize, value: &Track) -> Result<()
         )));
     }
     check_devices(value)?;
+    value.strip.check()?;
     for clip in value.clips.iter().flatten() {
         check_clip(clip)?;
     }
@@ -346,8 +374,7 @@ fn device_by_id(
     track_id: TrackId,
     device_id: DeviceId,
 ) -> Result<(usize, &mut Device), CommandError> {
-    let track = project.tracks.iter_mut().find(|track| track.id == track_id);
-    let track = track.ok_or_else(|| broken(format!("there is no track {track_id}")))?;
+    let track = track_by_id(project, track_id)?;
     let chain = track.devices.iter_mut().enumerate();
     chain
         .into_iter()
@@ -541,6 +568,52 @@ impl Change {
                 target.settings.set(*param, *to)?;
                 Ok(())
             }
+            (
+                Self::StripValue {
+                    track_id,
+                    param,
+                    before,
+                    after,
+                },
+                _,
+            ) => {
+                let (from, to) = direction.pick(before, after);
+                let value = track_by_id(project, *track_id)?.strip.value_mut(*param);
+                if !value.same_bits(from) {
+                    return Err(broken(format!("{param} of track {track_id} is not {from}")));
+                }
+                param.check(*to)?;
+                *value = *to;
+                Ok(())
+            }
+            (
+                Self::StripSwitch {
+                    track_id,
+                    switch,
+                    before,
+                    after,
+                },
+                _,
+            ) => {
+                let (from, to) = direction.pick(before, after);
+                let value = track_by_id(project, *track_id)?.strip.switch_mut(*switch);
+                if value != from {
+                    return Err(broken(format!(
+                        "the {switch:?} switch of track {track_id} is not {from}"
+                    )));
+                }
+                *value = *to;
+                Ok(())
+            }
+            (Self::MasterVolume { before, after }, _) => {
+                let (from, to) = direction.pick(before, after);
+                if !project.master.volume_db.same_bits(from) {
+                    return Err(broken(format!("the master volume is not {from} dB")));
+                }
+                MixParam::VolumeDb.check(*to)?;
+                project.master.volume_db = *to;
+                Ok(())
+            }
             (Self::SceneAdded { scene, value }, Forward)
             | (Self::SceneRemoved { scene, value }, Back) => insert_scene(project, *scene, value),
             (Self::SceneAdded { scene, value }, Back)
@@ -673,7 +746,12 @@ impl Change {
                 Some(bit(!before.same_bits(after), 0))
             }
             Self::TrackName { before, after, .. } => Some(bit(before != after, 0)),
-            Self::DeviceBypass { before, after, .. } => Some(bit(before != after, 0)),
+            Self::DeviceBypass { before, after, .. } | Self::StripSwitch { before, after, .. } => {
+                Some(bit(before != after, 0))
+            }
+            Self::StripValue { before, after, .. } | Self::MasterVolume { before, after } => {
+                Some(bit(!before.same_bits(after), 0))
+            }
             Self::Param { before, after, .. } => Some(bit(!before.same_bits(after), 0)),
             Self::Note { before, after, .. } => {
                 let Note {
@@ -788,6 +866,58 @@ impl Change {
                 })
             }
             (
+                Self::StripValue {
+                    track_id,
+                    param,
+                    before,
+                    after,
+                },
+                Self::StripValue {
+                    track_id: same_track,
+                    param: same_param,
+                    before: joint,
+                    after: newer,
+                },
+            ) if (track_id, param) == (same_track, same_param) && after.same_bits(joint) => {
+                Some(Self::StripValue {
+                    track_id: *track_id,
+                    param: *param,
+                    before: *before,
+                    after: *newer,
+                })
+            }
+            (
+                Self::StripSwitch {
+                    track_id,
+                    switch,
+                    before,
+                    after,
+                },
+                Self::StripSwitch {
+                    track_id: same_track,
+                    switch: same_switch,
+                    before: joint,
+                    after: newer,
+                },
+            ) if (track_id, switch) == (same_track, same_switch) && after == joint => {
+                Some(Self::StripSwitch {
+                    track_id: *track_id,
+                    switch: *switch,
+                    before: *before,
+                    after: *newer,
+                })
+            }
+            (
+                Self::MasterVolume { before, after },
+                Self::MasterVolume {
+                    before: joint,
+                    after: newer,
+                },
+            ) if after.same_bits(joint) => Some(Self::MasterVolume {
+                before: *before,
+                after: *newer,
+            }),
+            (
                 Self::ClipLength {
                     track,
                     scene,
@@ -850,6 +980,9 @@ impl Change {
             | Self::DeviceMoved { .. }
             | Self::DeviceBypass { .. }
             | Self::Param { .. }
+            | Self::StripValue { .. }
+            | Self::StripSwitch { .. }
+            | Self::MasterVolume { .. }
             | Self::NoteAdded { .. }
             | Self::NoteRemoved { .. }
             | Self::Note { .. } => 0,
@@ -1408,6 +1541,9 @@ impl Ids {
             | Change::DeviceMoved { .. }
             | Change::DeviceBypass { .. }
             | Change::Param { .. }
+            | Change::StripValue { .. }
+            | Change::StripSwitch { .. }
+            | Change::MasterVolume { .. }
             | Change::ClipLength { .. }
             | Change::Note { .. } => {}
             Change::DeviceAdded { track, value, .. } => {

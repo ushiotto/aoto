@@ -2,6 +2,7 @@
 import type { AudioDevice } from "./AudioDevice";
 import type { AudioOutcome } from "./AudioOutcome";
 import type { AudioStatus } from "./AudioStatus";
+import type { Meters } from "./Meters";
 
 /**
  * 音声の依頼への答え。
@@ -14,4 +15,8 @@ outcome?: AudioOutcome, status: AudioStatus,
 /**
  * 出力デバイスの一覧。`audio_devices` への答えにだけ入る。
  */
-devices?: Array<AudioDevice>, };
+devices?: Array<AudioDevice>, 
+/**
+ * いま出ている音の大きさ。`meters` への答えにだけ入る。
+ */
+meters?: Meters, };
