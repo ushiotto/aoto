@@ -6,7 +6,8 @@ use std::io::{BufReader, Read};
 
 use aoto_core::{
     BandSwitch, Command, CommandError, DeviceKind, Distortion, Filter, Instrument, InvalidProject,
-    LaunchQuantize, ParamId, ParamValue, SatShape, Session, MAX_NOTES_PER_CLIP, MAX_TRACKS,
+    LaunchQuantize, ParamId, ParamValue, SatShape, Session, MAX_DEVICES_PER_TRACK,
+    MAX_NOTES_PER_CLIP, MAX_TRACKS,
 };
 
 /// 決まったプロジェクトを組み立てられなかった。コマンドや値の範囲が変わったときに起きる。
@@ -436,6 +437,66 @@ pub fn all_tracks_equalized_and_saturated() -> Result<Session, BuildError> {
         );
     }
     session(all_tracks_busy()?, &commands)
+}
+
+/// [`all_tracks_busy`] の、すべてのトラックに、EQ (6 バンドすべてが効く) とサチュレーターを、上限の数まで交互に挿したもの。
+/// 先頭の EQ は、60 Hz で長く共振する: 止めたあとも、余韻がチェーンのすべてのデバイスを通り続ける。
+///
+/// # Errors
+///
+/// 値の範囲が変わって、この状態がコマンドでは作れなくなったとき。
+pub fn all_tracks_full_of_resonance() -> Result<Session, BuildError> {
+    let mut commands = Vec::new();
+    let busy = all_tracks_busy()?;
+    for (track, own) in (1..).zip(&busy.project().tracks) {
+        let set = |device: usize, param, value: ParamValue| Command::DeviceSetParam {
+            track: track.into(),
+            device: device.into(),
+            param,
+            value,
+        };
+        commands.extend(own.devices.iter().skip(1).map(|_| Command::DeviceRemove {
+            track: track.into(),
+            device: 2.into(),
+        }));
+        for device in 2..=MAX_DEVICES_PER_TRACK {
+            let kind = if device % 2 == 0 {
+                DeviceKind::Eq
+            } else {
+                DeviceKind::Saturator
+            };
+            commands.push(Command::DeviceInsert {
+                track: track.into(),
+                position: device,
+                kind,
+            });
+            if kind == DeviceKind::Eq {
+                commands.extend([
+                    set(device, ParamId::EqLowCut, BandSwitch::Enabled.into()),
+                    set(device, ParamId::EqLowShelfDb, 1.0.into()),
+                    set(device, ParamId::EqBell1Db, 1.0.into()),
+                    set(device, ParamId::EqBell2Db, (-1.0).into()),
+                    set(device, ParamId::EqHighShelfDb, 1.0.into()),
+                    set(device, ParamId::EqHighCut, BandSwitch::Enabled.into()),
+                ]);
+            }
+        }
+        commands.extend([
+            set(2, ParamId::EqBell1Hz, 60.0.into()),
+            set(2, ParamId::EqBell1Q, 20.0.into()),
+            set(2, ParamId::EqBell1Db, 24.0.into()),
+        ]);
+    }
+    session(busy, &commands)
+}
+
+/// `session` を止めたもの。
+///
+/// # Errors
+///
+/// 止めるコマンドが通らなかったとき。
+pub fn stopped(session: &Session) -> Result<Session, BuildError> {
+    self::session(session.clone(), &[Command::TransportStop])
 }
 
 /// `session` ([`all_tracks_equalized_and_saturated`]) の、すべてのトラックの EQ の全バンドの周波数・Q・ゲインを動かしたもの。

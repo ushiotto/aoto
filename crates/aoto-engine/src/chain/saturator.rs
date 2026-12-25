@@ -57,6 +57,10 @@ const _: () = assert!(LATENCY == STEEP + GENTLE / 2);
 /// 上げる履歴、2 段めの上げ・下げの履歴、下げる履歴を、順に抜けていく。
 const MEMORY: usize = 2 * (STEEP + 1) + 2 * (GENTLE / 2 + 1);
 
+/// ハーフバンドフィルターのタップの絶対値の和の上界: フィルター 1 つを通った音は、入った音のこの倍を超えない
+/// (`no_filter_gains_more_than_its_bound` が確かめる)。
+const TAPS_GAIN: f64 = 2.5;
+
 /// 第 1 種の変形ベッセル関数 I0 (カイザー窓に使う)。
 fn bessel_i0(x: f64) -> f64 {
     let quarter = x * x / 4.0;
@@ -132,6 +136,11 @@ impl<const N: usize> History<N> {
     #[inline]
     fn delayed(&self, age: usize) -> Frame {
         self.window().get(age).copied().unwrap_or_default()
+    }
+
+    /// 履歴の中の、いちばん大きな音。
+    fn peak(&self) -> f64 {
+        self.window().iter().map(super::peak).fold(0.0, f64::max)
     }
 
     /// 履歴とタップの積の和。4 つに分けて足す (左右と合わせて、8 本を並べて計算できる)。
@@ -274,6 +283,35 @@ impl Saturator {
         self.quiet >= MEMORY
     }
 
+    /// これから先に出うる、いちばん大きな音 ([`super::Unit::reach`])。音の通る順に、履歴とその段の倍率をたどる。
+    /// `shut` は、バイパスしきっているか (遅らせた元の音だけが出る)。
+    pub(super) fn reach(&self, shut: bool, input: f64) -> f64 {
+        let dry = self.dry.peak().max(input);
+        if shut || self.mix <= 0.0 {
+            return dry;
+        }
+        let up = |history: f64, input: f64| history.max(input) * TAPS_GAIN;
+        let down = |even: f64, odd: f64, input: f64| {
+            even.max(odd).max(input) * f64::midpoint(1.0, TAPS_GAIN)
+        };
+        let doubled = up(self.steep.up.peak(), dry);
+        let fast = up(self.gentle.up.peak(), doubled);
+        // どの形も、入った大きさを超えず、1 も超えない。
+        let bent = (fast * self.drive).min(1.0);
+        let halved = down(self.gentle.even.peak(), self.gentle.odd.peak(), bent);
+        let wet = down(self.steep.even.peak(), self.steep.odd.peak(), halved) * self.output;
+        dry * (1.0 - self.mix) + wet * self.mix
+    }
+
+    /// 入力の小さな違いが、出力で大きくなる割合の上界 ([`super::Unit::gain`])。どの形も、傾きは 1 を超えない。
+    pub(super) fn gain(&self, shut: bool) -> f64 {
+        if shut || self.mix <= 0.0 {
+            return 1.0;
+        }
+        let filters = (TAPS_GAIN * f64::midpoint(1.0, TAPS_GAIN)).powi(2);
+        (1.0 - self.mix) + filters * self.drive * self.output * self.mix
+    }
+
     fn blending(&self) -> bool {
         self.shapes.iter().any(Smoothed::ramping)
     }
@@ -386,6 +424,15 @@ mod tests {
     fn run(saturator: &mut Saturator, mut buf: Vec<Frame>) -> Vec<Frame> {
         saturator.run(&Tables::new(), 1.0, &mut buf);
         buf
+    }
+
+    #[test]
+    fn no_filter_gains_more_than_its_bound() {
+        let tables = Tables::new();
+        for taps in [&tables.steep[..], &tables.gentle[..]] {
+            let gain: f64 = taps.iter().map(|tap| tap.abs()).sum();
+            assert!((1.0..TAPS_GAIN).contains(&gain), "{gain}");
+        }
     }
 
     /// 遅れは、ちょうど [`LATENCY`] フレーム。元の音と混ぜても、打ち消し合わない。
