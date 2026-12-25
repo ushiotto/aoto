@@ -1,10 +1,10 @@
 import type { Turning } from "../hooks/useTurn";
 import { useWheelSteps } from "../hooks/useWheelSteps";
 import type { Action } from "../logic/action";
-import { stepParam } from "../logic/devices";
 import { BANDS, curvePath, curveRate, GRID, isOn, PLOT, rateText, type Band } from "../logic/eqCurve";
 import { bandText, handleParams, handleReading, handleStyle, hzOf } from "../logic/eqHandles";
 import { keyParams } from "../logic/keyFocus";
+import { stepKnob } from "../logic/knobs";
 import { spokenRange } from "../logic/paramValue";
 import type { AudioStatus, Device } from "../types";
 
@@ -70,7 +70,7 @@ interface HandleProps {
 function Handle({ band, device, turning, label, run }: HandleProps) {
   const { holding } = turning;
   const ref = useWheelSteps<HTMLDivElement>((direction, fine) => {
-    run(stepParam(device.id, band.q, direction, fine));
+    run(stepKnob(device.id, band.q, direction, fine));
   });
   const { min, max } = spokenRange(band.hz);
   const text = bandText(device, band);

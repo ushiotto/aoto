@@ -661,6 +661,8 @@ impl App {
             assets,
             left_behind: None,
             asset_report: None,
+            refused_routes: session.project().refused_routes(),
+            refused_adds: session.project().refused_adds(),
             job: self.job(),
             started: None,
             result_of: None,

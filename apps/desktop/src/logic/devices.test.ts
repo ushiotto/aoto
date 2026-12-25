@@ -3,7 +3,6 @@ import { CHOICES, PARAMETERS } from "../parameters";
 import { eqDevice, saturatorDevice } from "../test/deviceFixtures";
 import { bus, devicesOf, fullChain, project, track } from "../test/fixtures";
 import type { DeviceId, Project } from "../types";
-import { descriptor } from "./chain";
 import {
   arrived,
   choicesOf,
@@ -15,11 +14,9 @@ import {
   moveDevice,
   openDevice,
   removeDevice,
-  resetParam,
   rowsOf,
   setParam,
   shiftDevice,
-  stepParam,
   toggleBypass,
   valueOf,
 } from "./devices";
@@ -105,20 +102,10 @@ test("a device is found with the track it is in now", () => {
   expect(findDevice(song, 5)).toBeNull();
 });
 
-test("setting, resetting and removing name the device by id", () => {
+test("setting and removing name the device by id", () => {
   const at = { track: { id: 10 }, device: { id: gain.id } };
   expect(setParam(bass, gain, "gain_db", 3)).toEqual({ type: "device_set_param", ...at, param: "gain_db", value: 3 });
-  expect(resetParam(bass, gain, descriptor("gain_db"))).toMatchObject({ ...at, param: "gain_db", value: 0 });
-  expect(resetParam(bass, eq, descriptor("eq_low_cut_hz"))).toMatchObject({ value: 80 });
-  expect(resetParam(bass, eq, descriptor("eq_low_cut_q"))).toMatchObject({ value: 0.70710677 });
   expect(removeDevice(bass, gain)).toEqual({ type: "device_remove", ...at });
-});
-
-test("a step is taken from the value at the time it is sent", () => {
-  const louder = project({ tracks: [track({ gain_db: 5 })] });
-  expect(stepParam(gain.id, "gain_db", 1, false)(louder)).toMatchObject({ value: 6 });
-  expect(stepParam(gain.id, "gain_db", 1, false)(project({ tracks: [track({ gain_db: 24 })] }))).toBeNull();
-  expect(stepParam(gain.id, "gain_db", 1, false)(without(gain.id))).toBeNull();
 });
 
 test("a device goes to the end of the chain as it is when sent", () => {

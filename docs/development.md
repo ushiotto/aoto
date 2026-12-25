@@ -123,6 +123,9 @@ PR を squash マージした commit の中身 (git の tree) は、PR の `desk
 | 答えを待たずに続けた相対的な操作は積み重なる (＋ 3 回で 3 つ進む)。新しい表示を見て押した操作は、その表示を前提にする | `Intent` (`src/logic/action.ts`)、`src/logic/outbox.test.ts`、`src/test/appRace.test.tsx` | 3 |
 | つまみのドラッグは、まだ送っていない値を最新の 1 つにまとめる。保存・停止・Undo・ほかの操作はまたがない | `src/logic/outboxReplace.test.ts`、`src/test/appTurn.test.tsx` | 3 |
 | ドラッグ 1 回は Undo の 1 段 (2 つの値を動かす `batch` も) | `src/logic/gestureGrip.test.ts`、`aoto-core/tests/history.rs` の `k_batches_on_the_same_parameters_of_one_device_are_one_undo_step` | 3 |
+| 画面が「選べない」と見せる行き先と理由は、コマンドが断るものと、どのプロジェクトでも同じ | `aoto-core/tests/routing.rs` の `the_refused_routes_agree_with_the_commands_in_any_project` | 3 |
+| 画面が「足せない」と見せる役割と理由は、コマンドが断るものと同じ | 同じファイルの `the_refused_adds_are_the_ones_the_commands_refuse_with_the_same_words` | 3 |
+| 画面から送る `Command` の種類はすべて、対象について当てにしていることを ID で書き、送る直前に確かめる (崩れていたら送らない) | コンパイル (`src/logic/premise.ts` の `switch`)、`src/logic/premise.test.ts`、`src/test/structure.test.ts` (依頼を作る口が 1 つ) | 1 |
 | 遅れて届いた答えで、つまみが戻らない。対象が消えたら、何も送らずに終わる | `src/logic/hand.test.ts`、`src/test/appTurn.test.tsx` | 3 |
 | 出来事がどんな順に起きても、すべて答えたあとは、画面・最後に送った値・アプリの値がそろう。断り・ほかの誰かの変更のあとに、前の値を送らない。1 つのジェスチャーは Undo の 1 段 | `src/logic/editor.test.ts` (性質テスト。土台は `src/test/editorWorld.ts`)、`src/test/appHeld.test.tsx` | 3 |
 | 画面の EQ の曲線は、エンジンの答えと同じ (どのサンプルレートでも。描いた線の頂点の高さも) | 生成された `src/bindings/EQ_RESPONSE.ts` と `src/logic/eqCurve.test.ts` | 3 |
@@ -437,7 +440,7 @@ Tauri との境界 (`src/api.ts`) だけを偽物 (`visual/fakeApi.ts`) に差�
   (Linux のコンテナの中なら、最初の 1 回で画像も更新される)。画像の差分は PR に現れる。
 - **状態を足す**: `gui_scripts.rs` の `scripts()` に台本を、`visual/shots.ts` に撮る状態を足し、`scripts/update-visual.sh`。
 - **部品を足した**: `scripts/update-visual.sh` が機能地図を作り直す。ボタン・選択・スライダー以外の操作 (ドラッグ、キー) は
-  `visual/mapSession.ts` の `gesturesOf` / `otherRows` (デバイスチェーンの欄は `visual/mapChain.ts`) に足す (足さないと、その `Command` が地図に無いと言って落ちる)。
+  `visual/mapSession.ts` の `gesturesOf` / `otherRows` (トラックの欄は `visual/mapChain.ts`) に足す (足さないと、その `Command` が地図に無いと言って落ちる)。
 - **機能地図の調査**は、画面で数えた部品 10 個ごとに 1 つのテスト (`map-survey`) に分かれる (`visual/mapPlan.ts` が、テストを読み込む前に数える)。
   部品が増えるとテストの数が増える。すべて終わってから `map` が 1 つの表にして比べる。地図だけを確かめるなら `npx playwright test --project=map`。
 - 待つときは画面の状態を待つ (`expect(...).toHaveText` など)。時間で待たない。

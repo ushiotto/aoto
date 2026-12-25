@@ -1,8 +1,9 @@
 import { useState } from "react";
 import { useFocusOnMount } from "../hooks/useFocusOnMount";
 import { useKeyTarget } from "../hooks/useKeyTarget";
+import { keyOf } from "../logic/routing";
 import { formatTrackNumber } from "../logic/trackCommands";
-import { removeAsk, removeTrack, renameTrack, type HeadMode } from "../logic/trackEdit";
+import { askingNow, removeAsk, removeTrack, renameTrack, type HeadMode } from "../logic/trackEdit";
 import type { Track } from "../types";
 import type { Action } from "../logic/action";
 import { OpButton } from "./OpButton";
@@ -11,8 +12,8 @@ interface Props {
   track: Track;
   /** 表示するトラック番号 (1 始まり)。対象を指すのには使わない (ID で指す)。 */
   number: number;
-  /** このトラックを消すと一緒に消える、グループの中身の数。 */
-  members: number;
+  /** このトラックを消すと一緒に消える、グループの中身。 */
+  inside: readonly Track[];
   run: (action: Action) => void;
 }
 
@@ -20,8 +21,11 @@ interface Props {
  * トラックの見出し: 名前 (ダブルクリックか Enter / F2 で書き換え)、番号、消すボタン。
  * キーは、引き受ける操作を宣言するだけ (どのキーかは src/logic/keymap.ts が決める)。
  */
-export function TrackHead({ track, number, members, run }: Props) {
-  const [mode, setMode] = useState<HeadMode>("idle");
+export function TrackHead({ track, number, inside, run }: Props) {
+  const [set, setMode] = useState<HeadMode>("idle");
+  const members = keyOf(inside);
+  const mode = askingNow(set, members);
+  if (mode !== set) setMode(mode);
   const idle = () => {
     setMode("idle");
   };
@@ -35,22 +39,29 @@ export function TrackHead({ track, number, members, run }: Props) {
     { active: mode === "idle" },
   );
 
-  if (mode === "confirming_remove") {
+  if (typeof mode === "object") {
     return (
       <RemoveConfirm
+        // 中身が変わったら、尋ね直す: フォーカスも「No」から始める。
+        key={`${mode.members} ${mode.again}`}
         name={track.name}
-        members={members}
+        inside={inside}
+        again={mode.again}
         onCancel={idle}
         onConfirm={() => {
           idle();
-          run(removeTrack(track));
+          run(
+            removeTrack(track, () => {
+              setMode({ members: null, again: true });
+            }),
+          );
         }}
       />
     );
   }
 
   return (
-    <div className="head">
+    <div className={`head ${track.role}`}>
       {mode === "renaming" ? (
         <NameInput
           name={track.name}
@@ -82,7 +93,7 @@ export function TrackHead({ track, number, members, run }: Props) {
         aria-label={`${track.name} を消す`}
         title="トラックを消す"
         onClick={() => {
-          setMode("confirming_remove");
+          setMode({ members, again: false });
         }}
       >
         ×
@@ -121,16 +132,22 @@ function NameInput({ name, onCommit, onCancel }: NameInputProps) {
 
 interface RemoveConfirmProps {
   name: string;
-  members: number;
+  inside: readonly Track[];
+  /** 中身が変わったので、尋ね直しているか。 */
+  again: boolean;
   onConfirm: () => void;
   onCancel: () => void;
 }
 
 /** 消す前の確認。グループなら、中身が何本一緒に消えるかも言う。見出しの場所にそのまま出る。フォーカスは「No」に置く。「やめる」(Escape) を引き受ける。 */
-function RemoveConfirm({ name, members, onConfirm, onCancel }: RemoveConfirmProps) {
+function RemoveConfirm({ name, inside, again, onConfirm, onCancel }: RemoveConfirmProps) {
   const no = useFocusOnMount<HTMLButtonElement>();
   const target = useKeyTarget({ cancel: onCancel });
-  const { text, label, title } = removeAsk(name, members);
+  const { text, label, title } = removeAsk(
+    name,
+    inside.map((track) => track.name),
+    again,
+  );
   return (
     <div className="head confirm" role="alertdialog" aria-label={label} {...target}>
       <span>{text}</span>

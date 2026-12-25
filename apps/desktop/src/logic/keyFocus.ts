@@ -6,12 +6,14 @@
 // - ノート: `<button {...keyNote(note.id)}>`。フォーカスのあるノートを、矢印と Delete の対象にする。
 // - やめる・確定する・書き換えを始める: src/hooks/useKeyTarget.ts が返す属性を付ける。
 import { PARAMETERS } from "../parameters";
-import type { DeviceId, NoteId, ParamId } from "../types";
+import type { NoteId } from "../types";
+import type { KnobParam } from "./chain";
 import type { Area, Field, Focus, LocalOp } from "./keyPress";
+import { parseOwner, type Owner } from "./knobs";
 
 const AREA_ATTRIBUTE = "data-key-area";
 const NOTE_ATTRIBUTE = "data-key-note";
-export const DEVICE_ATTRIBUTE = "data-key-device";
+export const OWNER_ATTRIBUTE = "data-key-owner";
 const PARAMS_ATTRIBUTE = "data-key-params";
 const TARGET_ATTRIBUTE = "data-key-target";
 
@@ -23,11 +25,11 @@ export const keyArea = (area: Declarable): { [AREA_ATTRIBUTE]: Declarable } => (
 /** その要素が、ノート `note` であることを宣言する属性。 */
 export const keyNote = (note: NoteId): { [NOTE_ATTRIBUTE]: string } => ({ [NOTE_ATTRIBUTE]: String(note) });
 
-/** その要素の中が、デバイス `device` であることを宣言する属性。 */
-export const keyDevice = (device: DeviceId): { [DEVICE_ATTRIBUTE]: string } => ({ [DEVICE_ATTRIBUTE]: String(device) });
+/** その要素の中が、つまみの持ち主 (デバイスかセンド) `owner` であることを宣言する属性。 */
+export const keyOwner = (owner: Owner): { [OWNER_ATTRIBUTE]: string } => ({ [OWNER_ATTRIBUTE]: String(owner) });
 
 /** その要素が、`params` のつまみであることを宣言する属性 (左右の矢印で動くもの、上下で動くもの)。 */
-export const keyParams = (...params: readonly ParamId[]): { [PARAMS_ATTRIBUTE]: string } => ({
+export const keyParams = (...params: readonly KnobParam[]): { [PARAMS_ATTRIBUTE]: string } => ({
   [PARAMS_ATTRIBUTE]: params.join(" "),
 });
 
@@ -44,7 +46,7 @@ export interface Seen {
   editable: boolean | null;
   area: string | null;
   note: string | null;
-  device?: string | null;
+  owner?: string | null;
   params?: string | null;
   target: string | null;
 }
@@ -75,7 +77,7 @@ export function seenFrom(element: Readable | null): Seen[] {
       editable: editable === null ? null : (EDITABLE.get(editable.toLowerCase()) ?? null),
       area: at.getAttribute(AREA_ATTRIBUTE),
       note: at.getAttribute(NOTE_ATTRIBUTE),
-      device: at.getAttribute(DEVICE_ATTRIBUTE),
+      owner: at.getAttribute(OWNER_ATTRIBUTE),
       params: at.getAttribute(PARAMS_ATTRIBUTE),
       target: at.getAttribute(TARGET_ATTRIBUTE),
     });
@@ -102,6 +104,9 @@ export function fieldOf(path: readonly Seen[]): Field {
 
 const isArea = (name: string | null): name is Declarable =>
   name === "grid" || name === "roll" || name === "chain" || name === "dialog";
+
+/** つまみになりうる値のすべて。 */
+const KNOB_PARAMS: readonly KnobParam[] = [...PARAMETERS.map((parameter) => parameter.id), "level_db"];
 
 /** 属性に書かれた ID。書かれていない・数でなければ null。 */
 const idIn = (values: readonly (string | null | undefined)[]): number | null => {
@@ -183,10 +188,8 @@ export function focusOf(path: readonly Seen[], modal: boolean, targets: Pick<Key
     area: modal ? "dialog" : (area ?? "global"),
     field: fieldOf(path),
     note: idIn(path.map((seen) => seen.note)),
-    device: idIn(path.map((seen) => seen.device)),
-    params: PARAMETERS.map((parameter) => parameter.id)
-      .filter((id) => params.includes(id))
-      .toSorted((a, b) => params.indexOf(a) - params.indexOf(b)),
+    owner: parseOwner(path.map((seen) => seen.owner).find((owner) => typeof owner === "string") ?? ""),
+    params: KNOB_PARAMS.filter((id) => params.includes(id)).toSorted((a, b) => params.indexOf(a) - params.indexOf(b)),
     local: targets.offered(targetsOn(path), modal),
   };
 }

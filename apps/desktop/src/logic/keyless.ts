@@ -1,6 +1,7 @@
 // キーボードの操作の登録簿 (src/logic/keymap.ts) のうち、キーの無い行: 画面のボタン・つまみ・ノート。
 // ショートカットの一覧に、キーボードでの行き方と、同じことをする CLI が出る。
 import { button, pointer, POINTER_ONLY, request, screenOnly, TAB_THEN_ENTER, type Operation } from "./keyPress";
+import { addGroup, addReturn } from "./routing";
 import { addScene, addTrack, stepTempo } from "./trackCommands";
 import { START, stepNumerator, STOP, toggleClick, toggleLoop } from "./transport";
 
@@ -8,6 +9,9 @@ import { START, stepNumerator, STOP, toggleClick, toggleLoop } from "./transport
 const IN_CLICK_PANEL = `「メトロノームの設定」を開き、${TAB_THEN_ENTER}`;
 /** フォローアクションの欄にある部品への行き方。 */
 const IN_FOLLOW_PANEL = `ピアノロールの「Follow…」を開き、${TAB_THEN_ENTER}`;
+
+/** トラックの行き先の面にあるボタンへの行き方。 */
+const IN_ROUTING = `トラックの行き先 (I/O) を開き、${TAB_THEN_ENTER}`;
 
 export const KEYLESS = [
   // ---- キーの無い操作 (ボタン)。値が決まっているので、あとからキーを付けられる ----
@@ -20,6 +24,8 @@ export const KEYLESS = [
   button("signature_up", "拍子の分子を 1 上げる", ["time_signature_set"], stepNumerator(1)),
   button("signature_down", "拍子の分子を 1 下げる", ["time_signature_set"], stepNumerator(-1)),
   button("track_add", "トラックを足す", ["track_add"], addTrack),
+  button("return_add", "リターンを足す (センドを受けるトラック)", ["return_add"], addReturn),
+  button("group_add", "グループを足す (ほかのトラックを集めるトラック)", ["group_add"], addGroup),
   button("scene_add", "シーンを足す", ["scene_add"], addScene),
   // ---- キーが値を決められない操作 (対象や値は、押したボタン・ポインターの位置で決まる) ----
   pointer(
@@ -71,6 +77,20 @@ export const KEYLESS = [
   pointer("track_mute", "トラックをミュートする・戻す", ["track_set_mute"], TAB_THEN_ENTER),
   pointer("track_solo", "トラックをソロにする・戻す", ["track_set_solo"], TAB_THEN_ENTER),
   pointer("track_arm", "トラックを録音の対象にする・外す", ["track_set_arm"], TAB_THEN_ENTER),
+  pointer(
+    "track_output",
+    "出力の先 (マスターかグループ) を選ぶ",
+    ["track_set_output"],
+    "トラックの行き先 (I/O) を開き、「出力」へ Tab で移り、矢印で選ぶ",
+  ),
+  pointer(
+    "send_add",
+    "リターンへのセンドを足す",
+    ["send_set"],
+    "トラックの行き先 (I/O) を開き、「センドを足す」へ Tab で移り、選ぶ",
+  ),
+  pointer("send_pre", "センドを、ストリップの前から送る・あとから送る", ["send_set_pre"], IN_ROUTING),
+  pointer("send_remove", "センドを消す", ["send_remove"], IN_ROUTING),
   pointer("metronome_level", "メトロノームの音量を変える", ["metronome_set_level"], IN_CLICK_PANEL),
   pointer("count_in", "カウントインの小節数を変える (0 で切)", ["count_in_set"], IN_CLICK_PANEL),
   pointer("master_volume", "マスターの音量を変える", ["master_set_volume"], TAB_THEN_ENTER),
@@ -126,7 +146,16 @@ export const KEYLESS = [
   screenOnly("click_open", "メトロノームの設定の欄を開く・閉じる", "欄を開け閉めするだけで、中身は変えない"),
   screenOnly("follow_open", "フォローアクションの欄を開く・閉じる", "欄を開け閉めするだけで、中身は変えない"),
   screenOnly("chain_open", "トラックのデバイスチェーンの欄を開く・閉じる", "欄を開け閉めするだけで、中身は変えない"),
-  screenOnly("chain_close", "デバイスチェーンの欄を閉じる", "欄を開け閉めするだけで、中身は変えない"),
+  screenOnly(
+    "routing_open",
+    "トラックの行き先 (出力とセンド) の欄を開く・閉じる",
+    "欄を開け閉めするだけで、中身は変えない",
+  ),
+  screenOnly(
+    "chain_close",
+    "トラックの欄 (デバイスチェーンか行き先) を閉じる",
+    "欄を開け閉めするだけで、中身は変えない",
+  ),
   screenOnly("device_open", "デバイスのつまみを開く", "どのデバイスのつまみを見せるかを選ぶだけで、中身は変えない"),
   screenOnly("close_wait", "閉じる前に、操作が終わるのをもう一度待つ", "待つだけで、アプリには何も送らない"),
   screenOnly("roll_octave", "ピアノロールの表示を 1 オクターブ動かす", "見えている範囲を動かすだけで、中身は変えない"),

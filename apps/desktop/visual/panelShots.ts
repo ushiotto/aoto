@@ -1,7 +1,7 @@
-// 撮る画面のうち、デバイスチェーンの欄のもの。
+// トラックの欄 (デバイスチェーンと、音の行き先) を撮る状態。一覧 (visual/shots.ts) に並ぶ。
 import type { Shot } from "./shots";
 
-export const CHAIN_SHOTS: Shot[] = [
+export const PANEL_SHOTS: Shot[] = [
   {
     name: "chain",
     shows: "デバイスチェーンの欄: 短いチェーンで、サチュレーターを開いてある。遅れと、0 dB を超えたサンプルの数が出る",
@@ -44,5 +44,37 @@ export const CHAIN_SHOTS: Shot[] = [
     shows: "同じ EQ をバイパスしている (曲線が薄い破線)",
     script: "chain_bypassed",
     chain: { track: "Kick", device: "2 EQ" },
+  },
+  {
+    name: "routing",
+    shows: "グループ (入れ子) とリターンにつないで鳴っている。Kick の行き先 (出力とセンド) を開いてある",
+    script: "routing",
+    clicks: ["Drop 3"],
+    routing: "Kick",
+  },
+  {
+    name: "routing-buses",
+    shows: "右の端: リターンとグループの見出しの違い、行き先の行、来る音の一覧 (グループの中身と、リターンの送り元)",
+    script: "routing",
+    clicks: ["Drop 3"],
+    scrolled: true,
+  },
+  {
+    name: "routing-return",
+    shows: "リターンの行き先: 出力はマスターだけ (グループは理由つきで選べない)、リターンから別のリターンへ送っている",
+    script: "routing",
+    routing: "Room",
+  },
+  {
+    name: "routing-full",
+    shows: "上限いっぱいの 64 本。8 段の入れ子のいちばん内側のトラックから、12 のリターンのすべてへ送っている",
+    script: "routing_full",
+    routing: "Kick",
+  },
+  {
+    name: "routing-full-scrolled",
+    shows: "同じ 64 本を右の端までスクロールした: リターンに、送り元が 63 本まで並ぶ",
+    script: "routing_full",
+    scrolled: true,
   },
 ];

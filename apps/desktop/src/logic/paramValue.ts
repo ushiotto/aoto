@@ -1,6 +1,6 @@
 // パラメータの値と、つまみの位置 (0 から 1)・画面の文字との変換。範囲・単位・目盛りは、どれも生成された表 (src/parameters.ts) から読む。
-import type { ParamId, Unit } from "../types";
-import { clamp, descriptor, numberRange } from "./chain";
+import type { Unit } from "../types";
+import { clamp, descriptor, gaugeOf, numberRange, type KnobParam } from "./chain";
 import type { Direction } from "./trackCommands";
 
 /** 「オフ」を持つパラメータ (クラッシャー) の、つまみの右端に取るオフの幅。オフは、いちばん細かい値の隣に置く。 */
@@ -21,23 +21,24 @@ export function exact(value: number): number {
 }
 
 /** 数のパラメータの範囲。選ぶパラメータに呼んだら、組み立ての間違い。 */
-function range(param: ParamId) {
+function range(param: KnobParam) {
   const found = numberRange(param);
   if (found === null) throw new Error(`${param} は、数のパラメータではありません`);
   return found;
 }
 
-const isLogarithmic = (param: ParamId) => descriptor(param).scaling === "logarithmic";
-const isInteger = (param: ParamId) => {
+const isLogarithmic = (param: KnobParam) => gaugeOf(param).scaling === "logarithmic";
+const isInteger = (param: KnobParam) => {
+  if (param === "level_db") return false;
   const { range: limits } = descriptor(param);
   return "integer" in limits && limits.integer;
 };
 
 /** 1 dB・1 ms の刻みで動かすパラメータ (ほかの、対数でない数は 0 から 1 の割合)。 */
-const isInUnits = (param: ParamId) => ["db", "ms"].includes(descriptor(param).unit);
+const isInUnits = (param: KnobParam) => ["db", "ms"].includes(gaugeOf(param).unit);
 
 /** ドラッグで選べる値にそろえる。`fine` なら、1 桁細かく。周波数と Q は有効数字、ほかは小数の桁でそろえる。 */
-export function rounded(param: ParamId, value: number, fine: boolean): number {
+export function rounded(param: KnobParam, value: number, fine: boolean): number {
   const extra = fine ? 1 : 0;
   if (isInteger(param)) return clamp(param, Math.round(value));
   if (isLogarithmic(param)) return clamp(param, Number(value.toPrecision(3 + extra)));
@@ -46,7 +47,7 @@ export function rounded(param: ParamId, value: number, fine: boolean): number {
 }
 
 /** 値の、つまみの上での位置 (0 から 1)。周波数と Q は対数の目盛り。 */
-export function positionOf(param: ParamId, value: number): number {
+export function positionOf(param: KnobParam, value: number): number {
   const { min, max, off } = range(param);
   if (value === off) return 1;
   const inside = Math.min(max, Math.max(min, value));
@@ -55,7 +56,7 @@ export function positionOf(param: ParamId, value: number): number {
 }
 
 /** つまみの位置 (0 から 1。外は端に寄せる) にある値。 */
-export function valueAt(param: ParamId, position: number, fine: boolean): number {
+export function valueAt(param: KnobParam, position: number, fine: boolean): number {
   const { min, max, off } = range(param);
   const at = Math.min(1, Math.max(0, position));
   if (off !== null && at > 1 - OFF_SHARE / 2) return off;
@@ -64,7 +65,7 @@ export function valueAt(param: ParamId, position: number, fine: boolean): number
 }
 
 /** キー 1 回ぶん動かした値 (`fine` なら細かく)。端で動かないときは null。オフは、いちばん上の値の 1 つ上。 */
-export function nudged(param: ParamId, now: number, direction: Direction, fine: boolean): number | null {
+export function nudged(param: KnobParam, now: number, direction: Direction, fine: boolean): number | null {
   const { max, off } = range(param);
   if (now === off) return direction === 1 ? null : max;
   if (off !== null && now === max && direction === 1) return off;
@@ -86,9 +87,9 @@ export interface Shown {
   full: string;
 }
 
-export function showParam(param: ParamId, value: number): Shown {
+export function showParam(param: KnobParam, value: number): Shown {
   if (value === range(param).off) return { text: "off", full: "off" };
-  const unit = UNITS[descriptor(param).unit];
+  const unit = UNITS[gaugeOf(param).unit];
   const withUnit = (number: number) => (unit === "" ? String(number) : `${number} ${unit}`);
   const real = exact(value);
   const short = rounded(param, real, true);
@@ -99,23 +100,24 @@ export function showParam(param: ParamId, value: number): Shown {
  * 打ち込まれた値。単位は書いても書かなくてもよい (`1200`、`1.2k`、`-6 dB`、`off`)。数として読めなければ null。
  * 範囲の外の数は、直さずに返す: CLI と同じく、アプリが理由を言って断る。
  */
-export function parseParam(param: ParamId, typed: string): number | null {
+export function parseParam(param: KnobParam, typed: string): number | null {
   const text = typed.trim().toLowerCase();
   const { off } = range(param);
   if (text === "off") return off;
   const found = /^(?<number>[+-]?(?:\d+\.?\d*|\.\d+))\s*(?<kilo>k?)(?<unit>[a-z]*)$/u.exec(text)?.groups;
   if (found === undefined) return null;
-  const unit = UNITS[descriptor(param).unit].toLowerCase();
+  const unit = UNITS[gaugeOf(param).unit].toLowerCase();
   if (found["unit"] !== "" && found["unit"] !== unit) return null;
   if (found["kilo"] === "k" && unit !== "hz") return null;
   return Number(found["number"]) * (found["kilo"] === "k" ? 1000 : 1);
 }
 
 /** つまみの塗りの長さ (CSS の百分率)。 */
-export const fillOf = (param: ParamId, value: number): string => `${Math.round(positionOf(param, value) * 1000) / 10}%`;
+export const fillOf = (param: KnobParam, value: number): string =>
+  `${Math.round(positionOf(param, value) * 1000) / 10}%`;
 
 /** 読み上げに使う、つまみの範囲。オフのあるパラメータは、オフの値も範囲に入れる。 */
-export function spokenRange(param: ParamId): { min: number; max: number } {
+export function spokenRange(param: KnobParam): { min: number; max: number } {
   const { min, max, off } = range(param);
   return off === null ? { min, max } : { min: Math.min(min, off), max: Math.max(max, off) };
 }

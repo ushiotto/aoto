@@ -40,6 +40,9 @@
   --transport-h: 38px;
   --status-h: 30px;
   --head-h: 30px;
+
+  /* 見出しの下の、音の行き先の行。リターンかグループのあるプロジェクトだけに出る (.session.routed)。 */
+  --route-h: 20px;
   --strip-h: 272px;
   --row-min-h: 22px;
   --track-w: 150px;
@@ -99,6 +102,13 @@ button {
 
 button:active {
   background: var(--panel2);
+}
+
+/* いまは押せないボタン (理由はツールチップ)。 */
+button:disabled {
+  color: var(--dim);
+  background: none;
+  border-style: dashed;
 }
 
 .dim {
@@ -181,6 +191,60 @@ button:active {
 .over-count.hot {
   color: var(--on-warn);
   background: var(--warn);
+}
+
+.chain-head .face {
+  width: 32px;
+  font-size: 10px;
+}
+
+.chain-head .face[aria-pressed="true"] {
+  color: var(--bg);
+  background: var(--ink);
+}
+
+/* 音の行き先の面。センドの一覧だけが縦にスクロールする。 */
+.routing {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.route-output {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.send {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: var(--gap);
+}
+
+.send .send-pre,
+.send .send-remove {
+  height: 24px;
+  flex: none;
+  padding: 0;
+}
+
+.send .send-pre {
+  width: 44px;
+  font-size: 10px;
+}
+
+.send .send-remove {
+  width: 24px;
+}
+
+.send .send-pre[aria-pressed="true"] {
+  color: var(--on-accent);
+  background: var(--accent);
 }
 
 .chain-list {
@@ -360,7 +424,7 @@ button:active {
 }
 
 .dial-choice select,
-.chain-add {
+.route-target {
   height: 24px;
   padding: 0 6px;
   font: inherit;
@@ -380,6 +444,12 @@ button:active {
 .chain-add {
   flex: none;
   height: 28px;
+}
+
+/* 断る理由の付いた選択肢は長い。欄は、残った幅まで。 */
+.route-output .route-target {
+  flex: 1;
+  min-width: 0;
 }
 
 .band-switch {
@@ -539,6 +609,13 @@ button:active {
   grid-template-columns: minmax(max-content, 1fr) calc(var(--scene-w) + var(--gap));
   row-gap: 0;
   overflow: auto;
+
+  /* 中の部品が、この領域の見えている高さ (cqh) を使う (.feeds-view)。大きさは中身によらない。 */
+  container-type: size;
+}
+
+.session.routed {
+  flex-basis: calc(var(--session-min-h) + var(--route-h));
 }
 
 .tracks {
@@ -677,6 +754,128 @@ button:active {
   outline-offset: 1px;
 }
 
+/* 役割は、見出しの塗りで見分ける: グループは濃紺に反転、リターンは一段濃い面に二重の線、トラックは白い面。 */
+.head.group {
+  color: var(--bg);
+  background: var(--ink);
+}
+
+.head.return {
+  background: var(--panel2);
+  border-style: double;
+  border-width: 4px;
+}
+
+/* 音の行き先の行。見出しにくっつけて、一緒に残る (見出しとのすき間を、下のものがくぐらない)。 */
+.route {
+  height: var(--route-h);
+  flex: none;
+  position: sticky;
+  top: var(--head-h);
+  z-index: 1;
+  margin-top: calc(-1 * var(--gap));
+  background: var(--bg);
+}
+
+.route.plain {
+  padding: 2px 10px;
+  font-size: 10px;
+  color: var(--dim);
+}
+
+.route-open {
+  width: 100%;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding: 0 6px;
+  font-size: 10px;
+  text-align: left;
+  background: none;
+  border: var(--bw) solid var(--ink);
+  border-top: 0;
+}
+
+.route-open .fit {
+  flex: 1;
+}
+
+.route-open[aria-pressed="true"] {
+  color: var(--on-accent);
+  background: var(--accent);
+}
+
+/* 入っているグループの段の数だけ、縦線を引く (幅は 1 段 4px)。 */
+.route-depth {
+  height: 10px;
+  flex: none;
+  background: repeating-linear-gradient(to right, currentcolor 0 2px, transparent 2px 4px);
+}
+
+.route-sends {
+  flex: none;
+  font-weight: 700;
+}
+
+/* リターンとグループの列には、スロットの代わりに、来る音の一覧を出す。多くても列を伸ばさず、中でスクロールする。 */
+.feeds {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--gap);
+  padding: 4px 6px;
+  font-size: 10px;
+  border: var(--bw) dashed var(--dim);
+}
+
+/*
+ * 名前と一覧は、縦にスクロールしても、見出しと音作りの間の、いつも見えるところに残る。一覧の先頭と終わりは、一覧の中の
+ * スクロールだけで見える。高さは、列に割り当てられた高さと、見えている高さの、小さいほう。
+ */
+.feeds-view {
+  flex: 1 1 0;
+  min-height: 0;
+  max-height: calc(100cqh - var(--head-h) - var(--route-h) - var(--strip-h) - 2 * var(--gap) - 10px);
+  position: sticky;
+  top: calc(var(--head-h) + var(--route-h) + var(--gap));
+  display: flex;
+  flex-direction: column;
+  gap: var(--gap);
+}
+
+.feeds-head {
+  flex: none;
+  display: flex;
+  justify-content: space-between;
+  text-transform: uppercase;
+}
+
+.feeds ul {
+  flex: 1 1 0;
+  min-height: 0;
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  list-style: none;
+}
+
+/* スクロールの先に続きがある側の端に、太い線を引く (src/hooks/useMore.ts)。 */
+[data-more] {
+  border-block: 3px solid transparent;
+}
+
+[data-more="above"],
+[data-more="both"] {
+  border-top-color: var(--accent);
+}
+
+[data-more="below"],
+[data-more="both"] {
+  border-bottom-color: var(--accent);
+}
+
 .slots {
   flex: 1;
   display: flex;
@@ -697,9 +896,9 @@ button:active {
   text-align: left;
 }
 
-/* クリップとシーンのボタンは、見出しと音作りの下をくぐる。 */
+/* クリップとシーンのボタンは、見出し (と、あれば行き先の行) と音作りの下をくぐる。 */
 .slots > button {
-  scroll-margin-top: calc(var(--head-h) + var(--gap));
+  scroll-margin-top: calc(var(--head-h) + var(--route-h) + var(--gap));
   scroll-margin-bottom: calc(var(--strip-h) + var(--gap));
 }
 
@@ -822,8 +1021,29 @@ button:active {
   border-top: var(--bw) solid var(--ink);
 }
 
-.strip.master {
+/* 音源のないストリップは、下にそろえる: 音量・パン・ミュートの行が、どの列でも同じ高さに並ぶ。 */
+.strip.master,
+.strip.return,
+.strip.group {
   justify-content: flex-end;
+}
+
+/* トラックのストリップは中身が中央にあり、下に 3px 余る。同じだけ空ける。 */
+.strip.return,
+.strip.group {
+  padding-bottom: 7px;
+}
+
+.busses {
+  display: flex;
+  flex-direction: column;
+  gap: var(--gap);
+  margin-bottom: auto;
+}
+
+.busses button {
+  height: 24px;
+  padding: 0 6px;
 }
 
 .param .switch[aria-pressed="true"] {
@@ -1539,4 +1759,19 @@ button:active {
 .eq .eq-handle.dragging {
   color: var(--on-warn);
   background: var(--warn);
+}
+
+/* 反転したグループの見出しの中の文字。 */
+.head.group .dim,
+.head.group .track-name {
+  color: inherit;
+}
+
+.head.group .track-remove,
+.head.group .track-name-input {
+  color: var(--ink);
+}
+
+.head.group .track-name:focus-visible {
+  outline-color: var(--bg);
 }

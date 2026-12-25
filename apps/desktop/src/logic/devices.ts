@@ -2,7 +2,6 @@
 import { CHOICES, LATENCY_FRAMES, PARAMETERS } from "../parameters";
 import type { Device, DeviceId, DeviceKind, ParamDescriptor, ParamId, ParamValue, Project, Track } from "../types";
 import type { Intent, ScreenCommand } from "./action";
-import { nudged } from "./paramValue";
 import type { Direction } from "./trackCommands";
 
 /** 種類の名前。種類を足したら、ここにも足す (足すまで型が通らない)。 */
@@ -112,20 +111,6 @@ export const setParam = (track: Track, device: Device, param: ParamId, value: Pa
   param,
   value,
 });
-
-/** パラメータを、新しく挿したデバイスの値に戻す。 */
-export const resetParam = (track: Track, device: Device, parameter: ParamDescriptor): ScreenCommand =>
-  setParam(track, device, parameter.id, parameter.default);
-
-/** 数のパラメータを、いまの値から 1 刻み動かす。デバイスがもう無ければ・端なら、何も送らない。 */
-export const stepParam =
-  (id: DeviceId, param: ParamId, direction: Direction, fine: boolean): Intent =>
-  (project) => {
-    const found = findDevice(project, id);
-    const now = found && valueOf(found.device, param);
-    const next = typeof now === "number" ? nudged(param, now, direction, fine) : null;
-    return found === null || next === null ? null : setParam(found.track, found.device, param, next);
-  };
 
 /** デバイスを、チェーンのいちばんうしろに挿す。 */
 export const insertDevice =
