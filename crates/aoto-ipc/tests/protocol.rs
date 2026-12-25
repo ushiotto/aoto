@@ -186,7 +186,8 @@ fn samples() -> Vec<String> {
         problem: problem.map(str::to_owned),
     };
     let answer = |path: Option<&str>, audio: Option<AudioReport>| {
-        Response::Ok(Answer {
+        Response::ok(Answer {
+            playhead: aoto_ipc::Playhead::AT_START,
             view: Session::default().view(),
             path: path.map(PathBuf::from),
             document: DocumentId::named(b""),
@@ -216,7 +217,8 @@ fn samples() -> Vec<String> {
         })
     };
     let unprotected = || {
-        Response::Ok(Answer {
+        Response::ok(Answer {
+            playhead: aoto_ipc::Playhead::AT_START,
             view: Session::default().view(),
             path: None,
             document: DocumentId::named(b""),
@@ -348,11 +350,13 @@ fn bindings_dir() -> PathBuf {
 }
 
 /// 指紋の根。ソケットを渡る JSON のうち、TypeScript の型があるもの: 依頼と、応答に入る表示、
+/// 応答に添える再生位置 (`Answer::playhead`)、
 /// 応答に並ぶ、前の起動が残した作業 (`Answer::recovery`)、守りの状態 (`Answer::protection`)、取り戻した結果 (`Answer::recovered`)、
 /// 音声の依頼への答えと、その断りの種類。
-const WIRE_ROOTS: [&str; 7] = [
+const WIRE_ROOTS: [&str; 8] = [
     "Request",
     "ProjectView",
+    "Playhead",
     "Recoverable",
     "Protection",
     "RecoveredWork",

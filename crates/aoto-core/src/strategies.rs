@@ -9,7 +9,7 @@ use proptest::prelude::*;
 use crate::ids::Raw;
 use crate::{
     ClipId, ClipRef, Command, DeviceId, DeviceKind, DeviceRef, MixParam, NoteId, NoteRef, ParamId,
-    ParamValue, Range, Ref, SceneId, SceneRef, TrackId, TrackRef, LEGACY_CHAIN,
+    ParamValue, Range, Ref, SceneId, SceneRef, SongPosition, TrackId, TrackRef, LEGACY_CHAIN,
 };
 
 /// enum の値すべてから選ぶ。値を足しても、ここは書き換えなくてよい。
@@ -242,6 +242,37 @@ pub fn edit() -> impl Strategy<Value = Command> {
         }),
         (track(), clip()).prop_map(|(track, scene)| Command::ClipClear { track, scene }),
         (0.0f64..1200.0).prop_map(|bpm| Command::TempoSet { bpm }),
+        (
+            0u8..70,
+            prop::sample::select(&[0u8, 1, 2, 3, 4, 8, 16, 64, 128][..])
+        )
+            .prop_map(|(numerator, denominator)| Command::TimeSignatureSet {
+                numerator,
+                denominator
+            }),
+        (position(), position()).prop_map(|(start, end)| Command::LoopSet { start, end }),
+        any::<bool>().prop_map(|enabled| Command::LoopSetEnabled { enabled }),
+        (position(), position()).prop_map(|(start, end)| Command::PunchSet { start, end }),
+        any::<bool>().prop_map(|enabled| Command::PunchSetEnabled { enabled }),
+        any::<bool>().prop_map(|enabled| Command::MetronomeSetEnabled { enabled }),
+        prop_oneof![
+            4 => -70.0f64..12.0,
+            1 => prop::sample::select(&[-60.0, 6.0, 0.0, -0.0, 6.5][..]),
+        ]
+        .prop_map(|db| Command::MetronomeSetLevel { db }),
+        (0u8..7).prop_map(|bars| Command::CountInSet { bars }),
+    ]
+}
+
+/// 曲の上の位置。2 つの書き方の両方、通らないもの (負、0 の小節、小節に入らない拍、遠すぎる位置) を含む。
+pub fn position() -> impl Strategy<Value = SongPosition> {
+    prop_oneof![
+        4 => (0u32..40).prop_map(|quarters| SongPosition::Beats(f64::from(quarters) / 4.0)),
+        2 => (-2.0f64..40.0).prop_map(SongPosition::Beats),
+        1 => prop::sample::select(&[-0.0, 1_000_000.0, 1_000_000.5, 2_000_000.0][..])
+            .prop_map(SongPosition::Beats),
+        4 => (0u32..9, 0u32..9, prop::sample::select(&[0u32, 0, 120, 240, 479, 480, 2000][..]))
+            .prop_map(|(bar, beat, tick)| SongPosition::Bar { bar, beat, tick }),
     ]
 }
 
@@ -251,6 +282,10 @@ pub fn runtime() -> impl Strategy<Value = Command> {
         (track()).prop_map(|track| Command::TrackStop { track }),
         scene().prop_map(|scene| Command::SceneLaunch { scene }),
         (track(), clip()).prop_map(|(track, scene)| Command::ClipLaunch { track, scene }),
+        Just(Command::TransportStart),
+        Just(Command::TransportStop),
+        Just(Command::TransportToggle),
+        position().prop_map(|position| Command::TransportSeek { position }),
     ]
 }
 

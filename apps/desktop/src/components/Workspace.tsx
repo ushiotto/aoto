@@ -1,6 +1,5 @@
 import { useMeterFeed } from "../hooks/useMeters";
 import type { Session } from "../hooks/useSession";
-import { isModal } from "../logic/dialogs";
 import type { View } from "../types";
 import { Overlays } from "./Overlays";
 import { PianoRoll } from "./PianoRoll";
@@ -8,6 +7,7 @@ import { Preferences } from "./Preferences";
 import { SessionGrid } from "./SessionGrid";
 import { StatusBar } from "./StatusBar";
 import { TopBar } from "./TopBar";
+import { Transport } from "./Transport";
 
 interface Props {
   view: View;
@@ -15,7 +15,7 @@ interface Props {
 }
 
 /**
- * 1 つの文書の画面: 上の帯、トラックとシーンのマス目、ピアノロール、下の帯。その上に重ねて、ダイアログ
+ * 1 つの文書の画面: 上の帯、トランスポートの帯、トラックとシーンのマス目、ピアノロール、下の帯。その上に重ねて、ダイアログ
  * (窓を閉じる確認、保存の競合、前の起動が残した作業、ショートカットの一覧)。ダイアログが出ているあいだ、うしろの画面は操作できない (`inert`)。
  */
 export function Workspace({ view, session }: Props) {
@@ -24,8 +24,9 @@ export function Workspace({ view, session }: Props) {
   const meters = useMeterFeed();
   return (
     <>
-      <div className="app" inert={isModal(session)}>
+      <div className="app" inert={session.modal}>
         <TopBar view={view} run={run} runFile={runFile} />
+        <Transport view={view} run={run} />
 
         <SessionGrid view={view} selected={selected} meters={meters} run={run} select={select} />
 

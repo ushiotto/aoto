@@ -1,0 +1,7 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc 67bf2995430648867e0fe7e9bdff128fb92bb95f719c794198cd277c57c3659e # shrinks to rounds = [(None, [Some(ClipLaunch { track: Position(1), scene: Scene(Position(1)) })], 6240), (Some(-1), [Some(TransportStop), Some(TransportStop), Some(ClipLaunch { track: Position(1), scene: Scene(Position(1)) })], 2)]

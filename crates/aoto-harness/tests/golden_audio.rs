@@ -177,7 +177,7 @@ fn wav_bytes(samples: &[f32], sample_rate: u32) -> Vec<u8> {
 #[test]
 fn streamed_export_matches_legacy_wav_and_json() {
     use aoto_audiofile::{Format, WavWriter};
-    use aoto_engine::{analyze, render_blocks};
+    use aoto_engine::{analyze, render_blocks, Export};
     for (name, session) in cases() {
         let (project, runtime) = (session.project(), session.runtime());
         let samples = render_offline(project, runtime, SAMPLE_RATE, FRAMES);
@@ -188,9 +188,14 @@ fn streamed_export_matches_legacy_wav_and_json() {
             Format::F32,
         )
         .unwrap();
-        let stats = render_blocks(project, runtime, SAMPLE_RATE, FRAMES, |block| {
-            writer.write(block)
-        })
+        let stats = render_blocks(
+            project,
+            runtime,
+            SAMPLE_RATE,
+            FRAMES,
+            Export::default(),
+            |block| writer.write(block),
+        )
         .unwrap();
         assert!(
             writer.finish().unwrap().into_inner() == wav_bytes(&samples, SAMPLE_RATE),

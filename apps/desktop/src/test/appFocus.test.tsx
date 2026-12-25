@@ -77,18 +77,26 @@ test("a dialog that opens in the middle of a drag ends the drag: nothing is sent
   expect(requests()).toHaveLength(before);
 });
 
-// レビュー (#93): 最初の答えの前に 2 回押すと、2 回とも「鳴らす」になっていた。1 つの Command になるまで (#27)、付けない。
+// レビュー (#93): 画面が送り分けていたので、最初の答えの前に 2 回押すと、2 回とも「鳴らす」になっていた。
 test.each([
   ["stopped", {}],
   ["playing", { runtime: playing(10, 50) }],
-])("Space is left alone while %s, however often it is pressed", async (_name, change) => {
+])("Space pressed twice before the first answer while %s sends the same toggle twice", async (_name, change) => {
   serve({ ...DIRTY, ...change });
   const user = await renderApp();
-  await user.keyboard("{ArrowDown}");
   screen.getByRole("main").focus();
-  await user.keyboard("{ArrowDown}  ");
-  expect(fireEvent.keyDown(document.body, { key: " " })).toBe(true);
-  expect(requests()).toEqual([]);
+  const deliver = holdNextAnswer();
+  await user.keyboard("  ");
+  // 押しっぱなしの繰り返しは、送らない。
+  expect(fireEvent.keyDown(document.body, { key: " ", repeat: true })).toBe(false);
+  deliver();
+  await vi.waitFor(() => {
+    expect(requests()).toHaveLength(2);
+  });
+  expect(requests()).toMatchObject([
+    { op: "dispatch", command: { type: "transport_toggle" } },
+    { op: "dispatch", command: { type: "transport_toggle" } },
+  ]);
 });
 
 test("a key still held down when a dialog appears does not press its button", async () => {

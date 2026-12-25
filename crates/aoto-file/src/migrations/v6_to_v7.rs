@@ -1,68 +1,96 @@
-//! 版 6 → 版 7: デバイスの種類に、EQ (`eq`) とサチュレーター (`saturator`) が増えた。
+//! 版 6 → 版 7: プロジェクトに、トランスポートの設定 (`transport`) を足す。
 //!
-//! 版 6 のファイルは、そのまま版 7 のファイルでもあるので、何も書き換えない。版を上げるのは、逆向きのため: 新しい種類の
-//! デバイスを持つファイルを、版 6 までの aoto が「知らない版」として断れるように (版が同じだと、壊れたファイルに見える)。
+//! 版 7 のプロジェクトは、拍子・ループの範囲・パンチの範囲・メトロノームを持つ (`aoto_core::TransportSettings`)。
+//! 版 6 までのファイルには、それがない。
 //!
-//! 版 6 と書いてあるのに新しい種類のデバイスがあれば ([`check`])、版 6 の aoto が書いたものではないので断る。
+//! # 手順
+//!
+//! 0. 書き換える前に ([`check`]): 版 6 にない `transport` が、プロジェクトにも履歴にもないことを確かめる
+//!    (版 7 の形の中身に版 6 と書いたファイルを、黙って通さない)。
+//! 1. いまのプロジェクトに、既定の設定を書き込む: 4/4、ループは切 (最初の 1 小節 = 0〜4 拍)、パンチは切 (同じ範囲)、
+//!    メトロノームは切 (-12 dB)、カウントインは 0 小節。版 6 までの aoto が鳴らしていた音と、何も変わらない
+//!    (ループもメトロノームも、切ってあるあいだは音に関わらない)。
+//!
+//! 履歴は変えない: 版 6 までの履歴には、トランスポートの設定の変更がなく、取り消し・やり直しは、この項目に触らない。
+//! `revision` と `next_id` も変えない。入力だけで結果が決まり、もう一度通しても変わらない。
 
-use serde_json::Value;
+use serde_json::{json, Value};
 
 use super::{Refusal, Step};
 
 pub const STEP: Step = Step {
     from: 6,
     check: Some(check),
-    run: |_| {},
+    run: migrate,
 };
 
-/// 版 7 で増えた、デバイスの種類。
-const NEW_KINDS: [&str; 2] = ["eq", "saturator"];
-
-fn is_new(device: &Value) -> Option<&str> {
-    let kind = device.get("kind").and_then(Value::as_str)?;
-    NEW_KINDS.contains(&kind).then_some(kind)
-}
-
-/// `at` にあるデバイスの並びに、新しい種類がないか。
-fn check_devices(devices: Option<&Value>, at: &str) -> Result<(), Refusal> {
-    let devices = devices.and_then(Value::as_array).into_iter().flatten();
-    for (index, device) in devices.enumerate() {
-        check_device(device, &format!("{at}/{index}"))?;
-    }
-    Ok(())
-}
-
-fn check_device(device: &Value, at: &str) -> Result<(), Refusal> {
-    is_new(device).map_or(Ok(()), |kind| {
-        Err(Refusal::Shape(format!(
-            "{at} is a {kind} device, which that version does not have"
-        )))
-    })
-}
-
+/// 版 6 のファイルに、版 7 の項目が紛れ込んでいないか。
 fn check(session: &Value) -> Result<(), Refusal> {
-    let tracks = session.pointer("/project/tracks").and_then(Value::as_array);
-    for (index, track) in tracks.into_iter().flatten().enumerate() {
-        check_devices(
-            track.get("devices"),
-            &format!("/project/tracks/{index}/devices"),
-        )?;
+    if session.pointer("/project/transport").is_some() {
+        return Err(Refusal::UnknownField("/project/transport".to_owned()));
     }
     for side in ["undo", "redo"] {
         let entries = session.pointer(&format!("/history/{side}"));
         let entries = entries.and_then(Value::as_array).into_iter().flatten();
-        for (entry_index, entry) in entries.enumerate() {
+        for (index, entry) in entries.enumerate() {
             let changes = entry.get("changes").and_then(Value::as_array);
-            for (index, change) in changes.into_iter().flatten().enumerate() {
-                // 足した・消したトラック (デバイスの並びを持つ) か、足した・消したデバイスそのもの。
-                let at = format!("/history/{side}/{entry_index}/changes/{index}/value");
-                let Some(value) = change.get("value") else {
-                    continue;
-                };
-                check_device(value, &at)?;
-                check_devices(value.get("devices"), &format!("{at}/devices"))?;
+            for (change, value) in changes.into_iter().flatten().enumerate() {
+                if value.get("type").and_then(Value::as_str) == Some("transport") {
+                    return Err(Refusal::Invalid(format!(
+                        "/history/{side}/{index}/changes/{change}: version 6 has no transport change"
+                    )));
+                }
             }
         }
     }
     Ok(())
+}
+
+fn migrate(session: &mut Value) {
+    let Some(project) = session.get_mut("project").and_then(Value::as_object_mut) else {
+        return;
+    };
+    project.entry("transport").or_insert_with(|| {
+        json!({
+            "time_signature": {"numerator": 4, "denominator": 4},
+            "loop": {"enabled": false, "start": 0.0, "end": 4.0},
+            "punch": {"enabled": false, "start": 0.0, "end": 4.0},
+            "metronome": {"enabled": false, "level_db": -12.0, "count_in_bars": 0},
+        })
+    });
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::{check, migrate};
+
+    /// 書き込む既定値は、`aoto_core` の既定の設定そのもの (片方だけを変えると、ここで落ちる)。
+    #[test]
+    fn the_defaults_written_are_the_defaults_of_the_core() {
+        let mut session = json!({"project": {"tempo": 120.0, "tracks": [], "scenes": []}});
+        migrate(&mut session);
+        let written = session.pointer("/project/transport").expect("transport");
+        let core = serde_json::to_value(aoto_core::TransportSettings::default()).expect("json");
+        assert_eq!(*written, core);
+        let once = session.clone();
+        migrate(&mut session);
+        assert_eq!(session, once, "もう一度通しても変わらない");
+    }
+
+    #[test]
+    fn a_version_6_file_that_already_has_transport_is_refused() {
+        let project = json!({"project": {"tempo": 120.0, "transport": {}}});
+        assert!(check(&project).is_err());
+        let history = json!({
+            "project": {"tempo": 120.0},
+            "history": {"undo": [{"position": 1, "changes": [{"type": "transport"}]}], "redo": []},
+        });
+        assert!(check(&history).is_err());
+        assert!(
+            check(&json!({"project": {"tempo": 120.0}, "history": {"undo": [], "redo": []}}))
+                .is_ok()
+        );
+    }
 }

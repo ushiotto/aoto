@@ -59,6 +59,7 @@ use crate::strip::StripPlan;
 #[cfg(doc)]
 use crate::timeline::Timeline;
 use crate::timeline::{whole_ticks_per_frame, Playback};
+use crate::transport::TransportPlan;
 
 // ノートの添字を 16 bit で持つ (索引の大きさを、ノート 1 つにつき数十バイトに抑える)。
 const _: () = assert!(
@@ -593,6 +594,8 @@ pub(crate) struct TrackPlan {
     pub(crate) strip: StripPlan,
     /// 鳴らしているクリップ。止まっていれば `None`。
     pub(crate) clip: Option<Arc<ClipPlan>>,
+    /// 起動の世代 (`aoto_core::Playing::launch`)。止まっていれば 0。前に見た世代と違えば、起動し直されている。
+    pub(crate) launch: u64,
 }
 
 /// 音声スレッドに渡す、ある時点の演奏の計画。中身はモジュール先頭のコメント。
@@ -604,6 +607,7 @@ pub struct RenderPlan {
     generation: Generation,
     rate: SampleRate,
     bpm: Bpm,
+    transport: TransportPlan,
     /// マスターの音量 (dB)。
     master_db: f32,
     tracks: Vec<TrackPlan>,
@@ -629,6 +633,7 @@ impl Clone for RenderPlan {
             generation: self.generation,
             rate: self.rate,
             bpm: self.bpm,
+            transport: self.transport,
             master_db: self.master_db,
             tracks: self.tracks.clone(),
             racks: racks(&self.tracks, self.rate),
@@ -639,7 +644,9 @@ impl Clone for RenderPlan {
 /// 計画の印。作るたびに違う値になる (写し [`Clone`] は、中身が同じなので同じ印)。
 ///
 /// 同じ印の計画は、中身が同じ。印が違っても中身が同じことはある (エンジンは、そのとき中身を比べる)。
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+///
+/// あとから作った計画の印ほど大きい (制御側は、送った計画かそれより新しいものが当たったことを、大小で確かめる)。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct Stamp(u64);
 
 /// 次の印。数えるだけで、待たない (ロックではない)。計画を作るのは制御側。
@@ -648,6 +655,17 @@ static NEXT_STAMP: AtomicU64 = AtomicU64::new(0);
 impl Stamp {
     fn next() -> Self {
         Self(NEXT_STAMP.fetch_add(1, Ordering::Relaxed))
+    }
+
+    /// 数として (音声スレッドが、原子変数で書くため)。[`from_raw`](Self::from_raw) で戻る。
+    #[must_use]
+    pub const fn to_raw(self) -> u64 {
+        self.0
+    }
+
+    #[must_use]
+    pub const fn from_raw(raw: u64) -> Self {
+        Self(raw)
     }
 }
 
@@ -659,12 +677,19 @@ impl PartialEq for RenderPlan {
             generation,
             rate,
             bpm,
+            transport,
             master_db,
             tracks,
             racks: _,
         } = self;
-        (generation, rate, bpm, tracks)
-            == (&other.generation, &other.rate, &other.bpm, &other.tracks)
+        (generation, rate, bpm, transport, tracks)
+            == (
+                &other.generation,
+                &other.rate,
+                &other.bpm,
+                &other.transport,
+                &other.tracks,
+            )
             && master_db.to_bits() == other.master_db.to_bits()
     }
 }
@@ -704,6 +729,28 @@ impl RenderPlan {
     #[must_use]
     pub const fn bpm(&self) -> Bpm {
         self.bpm
+    }
+
+    /// トランスポートのぶん (再生しているか、世代、ループ、メトロノーム)。
+    #[must_use]
+    pub const fn transport(&self) -> &TransportPlan {
+        &self.transport
+    }
+
+    /// 書き出し用の計画 (印は新しくなる): 曲の頭 (拍 0) から再生する。再生の状態のうち、停止・頭出し・カウントインは
+    /// 捨てる (起動中のアプリの再生位置は、書き出しに影響しない)。メトロノームは、`click` のときだけ
+    /// 入れる (プロジェクトの設定で切ってあっても、入れる)。
+    #[must_use]
+    pub fn for_export(mut self, click: bool) -> Self {
+        self.stamp = Stamp::next();
+        self.transport = TransportPlan {
+            loop_range: self.transport.loop_range,
+            signature: self.transport.signature,
+            click,
+            click_gain: self.transport.click_gain,
+            ..TransportPlan::PLAYING
+        };
+        self
     }
 
     pub(crate) const fn master_db(&self) -> f32 {
@@ -831,14 +878,32 @@ impl Planner {
                     kept.push(entry);
                     index
                 }),
+                launch: runtime.launch_of(track.id).unwrap_or(0),
             })
             .collect();
+        let settings = &project.transport;
+        let state = runtime.transport();
+        let bars = u64::from(settings.metronome.count_in_bars);
+        let transport = TransportPlan {
+            playing: state.playing(),
+            origin: state.position(),
+            starts: state.starts(),
+            seeks: state.seeks(),
+            stops: state.stops(),
+            counted_in: state.counted_in(),
+            loop_range: settings.loop_range.active(),
+            signature: settings.time_signature,
+            click: settings.metronome.enabled,
+            click_gain: 10f64.powf(settings.metronome.level_db / 20.0),
+            count_in: Beats::from_ticks(settings.time_signature.bar().ticks().saturating_mul(bars)),
+        };
         self.kept = kept;
         RenderPlan {
             stamp: Stamp::next(),
             generation,
             rate: self.rate,
             bpm,
+            transport,
             master_db: project.master.volume_db,
             racks: racks(&tracks, self.rate),
             tracks,

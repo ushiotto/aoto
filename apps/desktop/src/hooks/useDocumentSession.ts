@@ -72,6 +72,9 @@ export function useDocumentSession(): DocumentSession {
     onExternal: ({ view, request }) => {
       emit({ kind: "external", view, request });
     },
+    onMoved: (change) => {
+      emit({ kind: "moved", change });
+    },
     onProtection: (change) => {
       emit({ kind: "protection", change });
     },

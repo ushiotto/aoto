@@ -3,13 +3,16 @@
 //! - 誰が聞こえるかは、ミュートとソロのすべての組み合わせで、下の規則のとおり。
 //! - 聞こえないトラックも、時計と発音は進む: 開いたら、閉じていなかったのと 1 ビットも違わない続きが鳴る。
 //! - 値を動かした音は、ブロックをどう切っても同じ。
+//! - 頭出し・停止・ループの折り返しをまたいでも、傾斜とメーターは途切れない。メトロノームは、マスターのあとで足し、測らない。
 //! - マスターも 0 dB で止めない。メーターは、測るだけで音を変えない。
 //!
 //! パンの式と傾斜そのものは `src/strip.rs`、メーターの窓は `src/meters.rs` のテスト。
 
 #![cfg(test)]
 
-use aoto_core::{Command, Filter, Generation, MixParam, ParamId, Session};
+use aoto_core::{
+    Command, Filter, Generation, MixParam, ParamId, SampleRate, Session, SongPosition,
+};
 use aoto_engine::meters::{Board, Reading};
 use aoto_engine::plan::RenderPlan;
 use aoto_engine::Engine;
@@ -535,7 +538,227 @@ fn a_peak_just_before_a_read_survives_400_ms_of_silence() {
     }
 }
 
-/// ミキサーの編集と、再生の出入り。
+fn at(beats: f64) -> SongPosition {
+    SongPosition::Beats(beats)
+}
+
+/// `band` を、短い範囲 (1/4 拍 = 6,000 フレーム) で回す。
+fn looping(pitches: &[u8]) -> Session {
+    with(
+        &band(pitches),
+        &[
+            Command::LoopSet {
+                start: at(0.5),
+                end: at(0.75),
+            },
+            Command::LoopSetEnabled { enabled: true },
+        ],
+    )
+}
+
+/// 値を動かしてから、折り返しか頭出しまでのフレーム数 (傾斜は 240 フレーム)。
+const LEAD: usize = 100;
+
+/// 傾斜の途中で折り返しても、頭出ししても、値は途切れず、やり直しにも飛ばしにもならない: 動かしてから何フレームめの
+/// 音量かは、何も起きなかったときと同じ。音量・パン・ミュート・ほかのトラックのソロ・マスターのどれも。
+#[test]
+fn a_ramp_runs_on_across_a_loop_wrap_and_a_seek() {
+    // 2 本めは鳴らないトラック (ソロにするためだけにある)。
+    let base = with(&band(&[40, 47]), &[Command::TrackStop { track: 2.into() }]);
+    let looped = with(
+        &base,
+        &[
+            Command::LoopSet {
+                start: at(0.5),
+                end: at(0.75),
+            },
+            Command::LoopSetEnabled { enabled: true },
+        ],
+    );
+    let seek = Command::TransportSeek { position: at(1.0) };
+    // 動かしてからの、フレームごとの左の音量 (動かさなかった音との比。小さすぎて比べられないフレームは `None`)。
+    let gains = |session: &Session, change: &Command, jump: Option<&Command>| {
+        let hear = |changed: bool| {
+            let mut session = session.clone();
+            let mut engine = Engine::new(RATE);
+            // 0.75 拍 (18,000 フレーム) の手前まで。
+            play(&mut engine, &session, 18_000 - LEAD);
+            if changed {
+                run(&mut session, std::slice::from_ref(change));
+            }
+            let mut heard = play(&mut engine, &session, LEAD);
+            run(&mut session, jump.map_or(&[], std::slice::from_ref));
+            heard.extend(play(&mut engine, &session, 400));
+            (side(&heard, 0), engine.work().jumps)
+        };
+        let ((moved, jumps), (still, _)) = (hear(true), hear(false));
+        let gains: Vec<Option<f32>> = moved
+            .iter()
+            .zip(&still)
+            .map(|(a, b)| (b.abs() > 1e-3).then(|| a / b))
+            .collect();
+        (gains, jumps)
+    };
+    for change in [
+        mix(1, MixParam::VolumeDb, -24.0),
+        mix(1, MixParam::Pan, 0.8),
+        mute(1, true),
+        solo(2, true),
+        Command::MasterSetVolume { volume_db: -24.0 },
+    ] {
+        let (plain, none) = gains(&base, &change, None);
+        assert_eq!(none, 0);
+        let (wrapped, wraps) = gains(&looped, &change, None);
+        assert_eq!(wraps, 1, "折り返しが、傾斜の途中にない");
+        let (sought, _) = gains(&base, &change, Some(&seek));
+        for (name, jumped) in [("折り返し", wrapped), ("頭出し", sought)] {
+            let mut compared = 0;
+            for (frame, (a, b)) in jumped.iter().zip(&plain).enumerate() {
+                if let (Some(a), Some(b)) = (a, b) {
+                    assert!(
+                        (a - b).abs() < 1e-3,
+                        "{change:?}, {name}, {frame} フレームめ: {a} と {b}"
+                    );
+                    compared += usize::from((LEAD..240).contains(&frame));
+                }
+            }
+            assert!(compared > 70, "{change:?}, {name}: 比べた数 {compared}");
+        }
+    }
+}
+
+/// 閉じたトラックは、折り返しても頭出ししても閉じたまま。開くと、1 度も閉じなかったのと 1 ビットも違わない続きが鳴る。
+#[test]
+fn a_silenced_track_stays_silent_across_wraps_and_seeks_and_reopens_in_time() {
+    let open = looping(&[40]);
+    let ramp = usize::try_from(
+        MixParam::VolumeDb
+            .descriptor()
+            .smoothing
+            .frames(SampleRate::clamped(RATE)),
+    )
+    .expect("frames");
+    let seek = [Command::TransportSeek { position: at(0.6) }];
+    let (mut steady, mut toggled) = (Engine::new(RATE), Engine::new(RATE));
+    let (mut open, mut closed) = (open.clone(), with(&open, &[mute(1, true)]));
+    play(&mut steady, &open, 20_000);
+    assert!(play(&mut toggled, &closed, 20_000)
+        .iter()
+        .all(|x| *x == 0.0));
+    run(&mut open, &seek);
+    run(&mut closed, &seek);
+    play(&mut steady, &open, 20_000);
+    assert!(play(&mut toggled, &closed, 20_000)
+        .iter()
+        .all(|x| *x == 0.0));
+    let returning = play(&mut toggled, &open, 9_000);
+    let expected = play(&mut steady, &open, 9_000);
+    assert_eq!(bits(&returning[ramp * 2..]), bits(&expected[ramp * 2..]));
+    assert!(expected.iter().any(|x| *x != 0.0));
+}
+
+/// 曲が止まっているあいだ (と、カウントインのあいだ) に動かした値は、動き出した最初のサンプルから効く。
+#[test]
+fn a_value_moved_while_the_transport_is_held_is_there_when_the_song_moves() {
+    for change in [
+        mix(1, MixParam::VolumeDb, -30.0),
+        mute(1, true),
+        Command::MasterSetVolume { volume_db: -30.0 },
+    ] {
+        for during_count_in in [false, true] {
+            // `early` なら、鳴らす前から動かしておく。
+            let hear = |early: bool| {
+                let mut session = band(&[40]);
+                let mut engine = Engine::new(RATE);
+                let moved = std::slice::from_ref(&change);
+                if early {
+                    run(&mut session, moved);
+                }
+                run(&mut session, &[Command::CountInSet { bars: 1 }]);
+                play(&mut engine, &session, 5_000);
+                run(&mut session, &[Command::TransportStop]);
+                play(&mut engine, &session, 48_000);
+                if !early && !during_count_in {
+                    run(&mut session, moved);
+                }
+                run(&mut session, &[Command::TransportStart]);
+                play(&mut engine, &session, 5_000);
+                assert!(engine.is_counting_in());
+                if !early && during_count_in {
+                    run(&mut session, moved);
+                }
+                // 1 小節 = 96,000 フレーム。数え終わるのは、計画が替わらないブロックの途中。
+                bits(&play(&mut engine, &session, 95_000))
+            };
+            assert!(hear(false) == hear(true), "{change:?} {during_count_in}");
+        }
+    }
+}
+
+/// メトロノームは、マスターを通ったあとで足す: マスターにも、ミュートにもソロにもよらない。
+#[test]
+fn the_click_enters_after_the_master_and_no_mixer_value_reaches_it() {
+    let clicking = |commands: &[Command]| {
+        let mut session = with(
+            &looping(&[40, 47]),
+            &[Command::MetronomeSetEnabled { enabled: true }],
+        );
+        run(&mut session, commands);
+        bits(&once(&session, 60_000))
+    };
+    let silence = [mute(1, true), mute(2, true)];
+    let alone = clicking(&silence);
+    assert!(alone.iter().any(|x| f32::from_bits(*x) != 0.0));
+    for volume_db in [-70.0, 6.0] {
+        let master = Command::MasterSetVolume { volume_db };
+        let [first, second] = silence.clone();
+        assert!(clicking(&[first, second, master]) == alone, "{volume_db}");
+    }
+}
+
+/// メーターは、折り返しと頭出しをまたいで、書いた曲の音をそのまま測る。メトロノームは数えない: 入れても切っても、
+/// トラックもマスターも、1 ビットも同じ値。
+#[test]
+fn meters_follow_the_song_across_wraps_and_seeks_and_never_count_the_click() {
+    let peak =
+        |out: &[f32]| [0, 1].map(|at| side(out, at).iter().fold(0f32, |m, x| m.max(x.abs())));
+    let measure = |click: bool| {
+        let mut session = with(
+            &looping(&[40, 47]),
+            &[
+                Command::MasterSetVolume { volume_db: 6.0 },
+                Command::MetronomeSetLevel { db: 6.0 },
+                Command::MetronomeSetEnabled { enabled: click },
+            ],
+        );
+        let ids: Vec<_> = session.project().tracks.iter().map(|t| t.id).collect();
+        let mut engine = Engine::new(RATE);
+        // 0.4 秒より短いので、窓には、書いた音がすべて入っている (折り返し 1 回と、頭出し)。
+        let mut heard = play(&mut engine, &session, 16_000);
+        run(
+            &mut session,
+            &[Command::TransportSeek { position: at(0.74) }],
+        );
+        heard.extend(play(&mut engine, &session, 3_000));
+        assert!(engine.work().jumps > 0);
+        let reading = reading(&engine);
+        (
+            heard,
+            reading.master(),
+            ids.iter().map(|id| reading.track(*id)).collect::<Vec<_>>(),
+        )
+    };
+    let (plain, master, tracks) = measure(false);
+    let (clicked, clicked_master, clicked_tracks) = measure(true);
+    assert_eq!(master.peak, peak(&plain));
+    let over = plain.iter().filter(|x| x.abs() > 1.0).count();
+    assert_eq!(master.over, u64::try_from(over).expect("count"));
+    assert!(tracks.iter().all(|level| level.peak[0] > 0.0));
+    assert_ne!(bits(&plain), bits(&clicked), "メトロノームが鳴っていない");
+    assert_eq!((master, tracks), (clicked_master, clicked_tracks));
+}
+
+/// ミキサーの編集と、再生の出入り (頭出し、停止、ループの折り返し、メトロノーム)。
 fn mixer_edit() -> impl Strategy<Value = Command> {
     let track = 1usize..=TRACKS;
     prop_oneof![
@@ -547,6 +770,11 @@ fn mixer_edit() -> impl Strategy<Value = Command> {
         1 => track.prop_map(|t| Command::TrackStop { track: t.into() }),
         1 => Just(Command::SceneLaunch { scene: 1.into() }),
         1 => Just(Command::Undo),
+        1 => Just(Command::TransportStart),
+        1 => Just(Command::TransportStop),
+        1 => (0u8..4).prop_map(|to| Command::TransportSeek { position: at(f64::from(to) / 4.0) }),
+        1 => any::<bool>().prop_map(|enabled| Command::LoopSetEnabled { enabled }),
+        1 => any::<bool>().prop_map(|enabled| Command::MetronomeSetEnabled { enabled }),
     ]
 }
 
@@ -558,7 +786,7 @@ proptest! {
         steps in prop::collection::vec((mixer_edit(), 1usize..900), 1..24),
         cuts in prop::collection::vec(1usize..300, 1..8),
     ) {
-        let mut session = band(&[40, 47, 55]);
+        let mut session = looping(&[40, 47, 55]);
         let mut whole = Engine::new(RATE);
         let mut pieces = Engine::new(RATE);
         let board = Board::default();

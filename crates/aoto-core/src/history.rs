@@ -62,6 +62,7 @@ use crate::project::{
     check_clip, check_clip_length, check_devices, check_note, check_note_count, check_tempo,
     check_track_count, Clip, Note, Project, SameBits, Scene, Track,
 };
+use crate::transport::TransportSettings;
 
 /// 履歴 (Undo と Redo を合わせたもの) の大きさの上限 (バイト)。[`History::bytes`] で数える。
 ///
@@ -109,6 +110,11 @@ pub(crate) enum Change {
     Tempo {
         before: f64,
         after: f64,
+    },
+    /// トランスポートの設定 (拍子、ループ、パンチ、メトロノーム) の書き換え。設定を丸ごと、前とあとで持つ。
+    Transport {
+        before: TransportSettings,
+        after: TransportSettings,
     },
     TrackAdded {
         track: usize,
@@ -461,6 +467,15 @@ impl Change {
                 project.tempo = *to;
                 Ok(())
             }
+            (Self::Transport { before, after }, _) => {
+                let (from, to) = direction.pick(before, after);
+                if project.transport != *from {
+                    return Err(broken("the transport settings differ".to_owned()));
+                }
+                to.check()?;
+                project.transport = *to;
+                Ok(())
+            }
             (Self::TrackAdded { track, value }, Forward)
             | (Self::TrackRemoved { track, value }, Back) => insert_track(project, *track, value),
             (Self::TrackAdded { track, value }, Back)
@@ -745,6 +760,7 @@ impl Change {
             Self::Tempo { before, after } | Self::ClipLength { before, after, .. } => {
                 Some(bit(!before.same_bits(after), 0))
             }
+            Self::Transport { before, after } => Some(before.differing(after)),
             Self::TrackName { before, after, .. } => Some(bit(before != after, 0)),
             Self::DeviceBypass { before, after, .. } | Self::StripSwitch { before, after, .. } => {
                 Some(bit(before != after, 0))
@@ -797,6 +813,16 @@ impl Change {
                     after: newer,
                 },
             ) if after.same_bits(joint) => Some(Self::Tempo {
+                before: *before,
+                after: *newer,
+            }),
+            (
+                Self::Transport { before, after },
+                Self::Transport {
+                    before: joint,
+                    after: newer,
+                },
+            ) if after == joint => Some(Self::Transport {
                 before: *before,
                 after: *newer,
             }),
@@ -974,6 +1000,7 @@ impl Change {
     fn bytes(&self) -> usize {
         let heap = match self {
             Self::Tempo { .. }
+            | Self::Transport { .. }
             | Self::ClipLength { .. }
             | Self::DeviceAdded { .. }
             | Self::DeviceRemoved { .. }
@@ -1537,6 +1564,7 @@ impl Ids {
         let (mut removed, mut added) = (Vec::new(), Vec::new());
         match change {
             Change::Tempo { .. }
+            | Change::Transport { .. }
             | Change::TrackName { .. }
             | Change::DeviceMoved { .. }
             | Change::DeviceBypass { .. }

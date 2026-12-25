@@ -1,12 +1,12 @@
-//! 版 7 で増えたデバイスの種類 (EQ とサチュレーター) と、版 6 のファイルの関係。
+//! 版 8 で増えたデバイスの種類 (EQ とサチュレーター) と、版 7 のファイルの関係。
 
 #![cfg(test)]
 
 use aoto_file::format::decode;
 use serde_json::{json, Value};
 
-const V6: &str = include_str!("fixtures/v6-history.aoto");
-const V7: &str = include_str!("fixtures/v7-devices.aoto");
+const V7: &str = include_str!("fixtures/v7-history.aoto");
+const V8: &str = include_str!("fixtures/v8-devices.aoto");
 
 fn json_of(text: &str) -> Value {
     serde_json::from_str(text).expect("json")
@@ -24,24 +24,24 @@ fn count(value: &Value, key: &str, name: &str) -> usize {
     }
 }
 
-/// 版 6 のファイルは、版の番号のほかは何も変わらずに版 7 になる。
+/// 版 7 のファイルは、版の番号のほかは何も変わらずに版 8 になる。
 #[test]
-fn a_version_6_file_is_a_version_7_file_as_it_is() {
-    let mut relabelled = json_of(V6);
-    relabelled["version"] = json!(7);
+fn a_version_7_file_is_a_version_8_file_as_it_is() {
+    let mut relabelled = json_of(V7);
+    relabelled["version"] = json!(8);
     assert_eq!(
-        decode(V6).expect("version 6"),
-        decode(&relabelled.to_string()).expect("version 7")
+        decode(V7).expect("version 7"),
+        decode(&relabelled.to_string()).expect("version 8")
     );
 }
 
-/// 版 6 と書いてあるのに、新しい種類のデバイスを持つファイルは断る。いまのチェーンにあっても、
+/// 版 7 と書いてあるのに、新しい種類のデバイスを持つファイルは断る。いまのチェーンにあっても、
 /// 履歴の中 (足した・消したデバイス、足した・消したトラック) にだけあっても。
 #[test]
-fn a_file_labelled_version_6_that_holds_a_new_kind_of_device_is_refused_wherever_it_is() {
-    decode(V7).expect("the sample itself");
-    let mut file = json_of(V7);
-    file["version"] = json!(6);
+fn a_file_labelled_version_7_that_holds_a_new_kind_of_device_is_refused_wherever_it_is() {
+    decode(V8).expect("the sample itself");
+    let mut file = json_of(V8);
+    file["version"] = json!(7);
     let error = decode(&file.to_string()).expect_err("chain").to_string();
     assert!(error.contains("/project/tracks/0/devices/"), "{error}");
     assert!(
@@ -49,7 +49,7 @@ fn a_file_labelled_version_6_that_holds_a_new_kind_of_device_is_refused_wherever
         "{error}"
     );
 
-    // 版 6 のファイルの履歴に、1 つずつ入れる。
+    // 版 7 のファイルの履歴に、1 つずつ入れる。
     let mut holding = Vec::new();
     for side in ["undo", "redo"] {
         for entry in file["payload"]["history"][side].as_array().expect(side) {
@@ -72,7 +72,7 @@ fn a_file_labelled_version_6_that_holds_a_new_kind_of_device_is_refused_wherever
     assert!(of("device_added") > 0 && of("device_removed") > 0 && of("track_removed") > 0);
     for change in holding {
         for side in ["undo", "redo"] {
-            let mut file = json_of(V6);
+            let mut file = json_of(V7);
             file["payload"]["history"][side][0]["changes"][0] = change.clone();
             let error = decode(&file.to_string()).expect_err("history").to_string();
             let at = format!("/history/{side}/0/changes/0/value");

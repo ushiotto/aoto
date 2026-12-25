@@ -21,10 +21,11 @@ pub mod scheduler;
 pub mod strip;
 pub mod synth;
 pub mod timeline;
+pub mod transport;
 pub mod voices;
 
 use aoto_core::{
-    BeatPosition, Beats, Bpm, ClipId, FrameRange, Generation, Instrument, NoteId, Project, Runtime,
+    BeatPosition, Beats, ClipId, FrameRange, Generation, Instrument, NoteId, Project, Runtime,
     SampleFrame, SampleRate, TrackId, MAX_TRACKS,
 };
 use chain::{Chain, Frame, Tables};
@@ -34,6 +35,7 @@ use scheduler::Sink;
 use serde::Serialize;
 use strip::{Master, Strip};
 use timeline::Timeline;
+use transport::{Click, Resume, Transport, Turn};
 use voices::{Census, Pool, Tuning};
 
 /// 1 度に処理するフレーム数の上限。これより長いブロックは、この長さに切って処理する
@@ -63,6 +65,8 @@ struct Slots {
     windows: Vec<Window>,
     /// 置き場ごとの、そのトラックの発音。
     pools: Vec<Pool>,
+    /// 置き場ごとの、最後に見た起動の世代 (`TrackPlan::launch`)。違う世代が来たら、起動し直されている。
+    launches: Vec<u64>,
     /// 最後に合わせた計画のトラック (並び順) ごとの、置き場の番号。
     route: Vec<usize>,
 }
@@ -74,6 +78,7 @@ impl Slots {
             strips: vec![Strip::FREE; MAX_TRACKS],
             windows: vec![Window::CLEAR; MAX_TRACKS],
             pools: (0..MAX_TRACKS).map(|_| Pool::new()).collect(),
+            launches: vec![0; MAX_TRACKS],
             route: vec![NO_SLOT; MAX_TRACKS],
         }
     }
@@ -92,25 +97,28 @@ impl Slots {
         }
     }
 
-    /// 置き場を、新しい計画 `plan` に合わせる: いなくなったトラックの置き場を空け、新しいトラックに割り当て、
-    /// ストリップと、押さえている発音を、計画に合わせ、鳴るトラックのチェーンを起こす (`chains` は計画の並び順。
-    /// 鳴らないトラックのチェーンは、まっさらに戻す)。`frame` は、次に書くフレーム (`timeline` は、その時計)。
+    /// 置き場を、計画 `plan` に合わせる: いなくなったトラックの置き場を空け、新しいトラックに割り当て、
+    /// ストリップと、押さえている発音を、計画に合わせ、鳴るトラックのチェーンを起こす (`chains` は計画の並び順)。
+    /// `clock` は、曲が動いていれば、その時計と、次に書くフレーム。
+    /// 止まっていれば `None`: どのトラックも、クリップを鳴らしていないものとして扱う (押さえている発音は離す)。
     ///
-    /// クリップに入ったトラック (起動した、別のクリップに替えた、再生位置を移した、鳴らせる計画がはじめて届いた) では、
-    /// `frame` で鳴っている途中のノートを、途中から鳴らし始める ([`voices`] の「途中から鳴らす」)。
+    /// 同じフレームでの順は「消音 (止まった・替わった・起動し直したトラックの発音を離す) → パラメータの目標値 → 発音
+    /// (途中から鳴らすもの)」。どれも、このフレームの音を作る前に済む。
+    ///
+    /// クリップに入ったトラック (起動した・起動し直した、別のクリップに替えた、再生位置を移した、鳴らせる計画がはじめて届いた)
+    /// では、そのフレームで鳴っている途中のノートを、途中から鳴らし始める ([`voices`] の「途中から鳴らす」)。
     /// 読んだノートの数を `index_reads` に足す。
     ///
     /// 同じ中身の計画で 2 度呼んでも、1 度と同じ。
     fn adopt(
         &mut self,
         plan: &RenderPlan,
-        (timeline, frame): (&Timeline, SampleFrame),
+        clock: Option<(&Timeline, SampleFrame)>,
         tuning: &Tuning,
         chains: &mut [Chain],
         index_reads: &mut u64,
     ) {
-        let position = timeline.beats_at(frame).ticks();
-        let next = timeline.beats_at(frame.saturating_add(1)).ticks();
+        let position = clock.map_or(0, |(timeline, frame)| timeline.beats_at(frame).ticks());
         // 空けてから割り当てるので、上限ぶんのトラックには必ず置き場がある。
         self.free(|owner| !plan.tracks().iter().any(|track| track.id == owner));
         self.route.fill(NO_SLOT);
@@ -124,33 +132,39 @@ impl Slots {
             else {
                 continue;
             };
-            let (Some(owner), Some(strip), Some(pool)) = (
+            let (Some(owner), Some(strip), Some(pool), Some(launch)) = (
                 owners.get_mut(index),
                 self.strips.get_mut(index),
                 self.pools.get_mut(index),
+                self.launches.get_mut(index),
             ) else {
                 continue;
             };
+            // 起動し直したトラック: 押さえている発音を離して、クリップに入り直したものとして扱う。
+            if *owner == Some(track.id) && *launch != track.launch {
+                pool.release_all(tuning);
+            }
             *owner = Some(track.id);
+            *launch = track.launch;
             *route = index;
-            let clip = track.clip.as_deref();
+            let clip = clock.and(track.clip.as_deref());
             let entered = pool.reconcile(clip, position, tuning);
-            if let Some(clip) =
-                clip.filter(|clip| entered && clip.fits(timeline.whole_ticks_per_frame()))
-            {
+            // 止まっていて、余韻もないトラックの状態は、ここでは捨てない (1 フレームでも進んだところで render が捨てる):
+            // 1 フレームも進まないうちに止めて始めたら、続けて鳴らしていたのと同じになる。
+            if clip.is_some() || !pool.is_idle() || chain.owes() {
+                chain.wake();
+                strip.settle(&track.strip, plan.sample_rate());
+            }
+            let (Some(clip), Some((timeline, frame))) = (clip, clock) else {
+                continue;
+            };
+            if entered && clip.fits(timeline.whole_ticks_per_frame()) {
+                let next = timeline.beats_at(frame.saturating_add(1)).ticks();
                 let limit = voices::VOICES_PER_TRACK;
                 clip.under_way(position, next, limit, index_reads, |index, note, on| {
                     let age = timeline.frames_since(Beats::from_ticks(on), frame);
                     pool.resume(index, note, track.instrument, tuning, age);
                 });
-            }
-            // 止まっていて、余韻もないトラックは、次に鳴らすとき、まっさらから始まる。
-            if track.clip.is_some() || !pool.is_idle() || chain.owes() {
-                chain.wake();
-                strip.settle(&track.strip, plan.sample_rate());
-            } else {
-                chain.clear();
-                strip.clear();
             }
         }
     }
@@ -167,6 +181,9 @@ pub struct Work {
     /// 発音を見た回数: イベントで区切った区間ごとに、鳴っている発音と、横取りされて消えていく発音 1 つにつき 1 回。
     /// 計画が替わったブロックでは、押さえている発音 1 つにつき、もう 1 回。
     pub voice_visits: u64,
+    /// ブロックの途中で起きた、トランスポートの切り替わり (ループの折り返し、カウントインの終わり) の数。
+    /// 1 つにつき、置き場を計画に合わせ直す (トラックの数と、途中から鳴らす発音の数の仕事)。
+    pub jumps: u64,
     /// チェーンとストリップを通し、測って、足したフレームの数 (トラックごとに数える)。無音と決まっている区間は通さない。
     pub mixed_frames: u64,
 }
@@ -175,13 +192,12 @@ pub struct Engine {
     /// 再生を始めてからの位置 (フレーム)。拍は `timeline` がここから求める。
     frame: SampleFrame,
     rate: SampleRate,
-    /// 時計。`None` のあいだは、次の `render` が、そのときのテンポで作る: `anchor` があれば、いまのフレームの頭が
-    /// その位置の時計を。なければ、頭 (フレーム 0 が拍 0) から数える時計を。
-    timeline: Option<Timeline>,
-    /// [`locate_beats`](Self::locate_beats) で決めた、次の `render` が書くブロックの先頭の位置。
-    anchor: Option<BeatPosition>,
-    /// `slots` が、どの文書のトラックの状態か。
-    generation: Generation,
+    /// 曲の上の位置 (動いていれば時計、止まっていれば拍) と、最後に当てた計画の世代 ([`transport`])。
+    transport: Transport,
+    /// メトロノームの、鳴っている音。
+    click: Click,
+    /// `slots` と `transport` が、どの文書の状態か。まだ計画を 1 つも当てていなければ `None`。
+    generation: Option<Generation>,
     /// `slots` を最後に合わせた計画の印。同じ印の計画が続くあいだ、合わせ直さない。
     adopted: Option<Stamp>,
     /// トラックごとの状態。並び順ではなくトラックの ID に結びつくので、トラックを消したり並べ替えたりしても、
@@ -225,9 +241,9 @@ impl Engine {
         Self {
             frame: SampleFrame::ZERO,
             rate,
-            timeline: None,
-            anchor: None,
-            generation: Generation::FIRST,
+            transport: Transport::new(),
+            click: Click::new(),
+            generation: None,
             adopted: None,
             slots: Slots::new(),
             chains: Vec::new(),
@@ -248,7 +264,9 @@ impl Engine {
     /// 再生を頭に戻し、トラックごとの状態を捨てる (鳴っている発音も、余韻も)。
     pub fn reset(&mut self) {
         self.frame = SampleFrame::ZERO;
-        self.timeline = None;
+        self.transport = Transport::new();
+        self.generation = None;
+        self.click.cut();
         self.clear_tracks();
         self.master.clear();
         self.adopted = None;
@@ -298,16 +316,50 @@ impl Engine {
     /// 次の `render` が書くブロックの先頭の位置 (拍。tick に満たない端数まで)。これより前の拍のイベントは、もう起きている。
     ///
     /// 時計がまだないとき (1 度も鳴らしていない、[`locate`](Self::locate) の直後) は `None`: 拍は、次の `render` の
-    /// テンポで、頭から [`position`](Self::position) まで数えた位置になる。[`locate_beats`](Self::locate_beats) の
-    /// あとなら、1 度も鳴らしていなくても、そこで決めた位置。
-    ///
-    /// 別のサンプルレートのエンジンで同じ位置から続けるときに読む (音声デバイスを開き直すとき)。確保しない。
+    /// テンポで、頭から [`position`](Self::position) まで数えた位置になる。[`resume`](Self::resume) の
+    /// あとなら、1 度も鳴らしていなくても、そこで決めた位置。確保しない。
     #[must_use]
     pub fn beat_position(&self) -> Option<BeatPosition> {
-        self.timeline
-            .as_ref()
-            .map(|timeline| timeline.position_at(self.frame))
-            .or(self.anchor)
+        self.transport.position_at(self.frame)
+    }
+
+    /// 曲が動いているか (止まっているあいだと、カウントインを数えているあいだは、動いていない)。
+    #[must_use]
+    pub const fn is_rolling(&self) -> bool {
+        self.transport.is_rolling()
+    }
+
+    /// カウントインを数えているか。
+    #[must_use]
+    pub const fn is_counting_in(&self) -> bool {
+        self.transport.is_counting_in()
+    }
+
+    /// 数えているカウントインが、次に書くフレームまでに数えた拍。数えていなければ `None`。
+    #[must_use]
+    pub fn counted(&self) -> Option<Beats> {
+        self.transport
+            .counted_at(self.frame)
+            .map(BeatPosition::beats)
+    }
+
+    /// 別のエンジンが、次のブロックから続けるのに要るもの ([`resume`](Self::resume) に渡す)。計画をまだ 1 つも当てて
+    /// いなければ `None`: 続けるものがないので、新しいエンジンが、計画をはじめから当てる。確保しない。
+    #[must_use]
+    pub fn resume_point(&self) -> Option<Resume> {
+        Some(Resume {
+            frame: self.frame,
+            position: self.beat_position()?,
+            counted: self.transport.counted_at(self.frame),
+            document: self.generation?,
+            applied: self.transport.applied(),
+        })
+    }
+
+    /// 最後に合わせた計画の印。まだ 1 つも合わせていなければ `None`。
+    #[must_use]
+    pub const fn adopted(&self) -> Option<Stamp> {
+        self.adopted
     }
 
     /// 再生位置を `frame` に移す。拍は、次の `render` のテンポで頭から数えた位置になる (テンポを変えた履歴は捨てる)。
@@ -315,23 +367,24 @@ impl Engine {
     /// トラックごとのエフェクトの状態 (フィルターなど) は捨てない。
     pub fn locate(&mut self, frame: SampleFrame) {
         self.frame = frame;
-        self.timeline = None;
-        self.anchor = None;
+        self.transport.locate();
         self.adopted = None;
         for pool in &mut self.slots.pools {
             pool.release_all(&self.tuning);
         }
     }
 
-    /// 再生位置を、フレーム `frame`・拍 `position` に移す: 次の `render` が書くブロックの先頭が `position` で、
-    /// そこから、そのときのテンポで進む (次の `render` までにテンポが変わっても、位置は動かない)。
+    /// `resume` のところから続ける: 次の `render` は、書くブロックの先頭を `resume.position` とし、受け取った計画を、
+    /// `resume` を作ったエンジンが最後に当てた計画と比べて当てる。だから、そのあいだに通った頭出し・停止・開始も、
+    /// 文書が替わったことも、続けて鳴らしていたときと同じに効き、カウントインは残りを数える。
+    /// そのあいだにテンポが変わっても、位置は動かない。
+    ///
     /// `position` より前の拍のイベントは、もう起きたものとして扱う: 発音し直さない (鳴っている途中のノートは、
     /// 途中から鳴る)。押さえている発音は離す ([`locate`](Self::locate) と同じ)。トラックごとの状態 (フィルターなど) は捨てない。
-    ///
-    /// 別のサンプルレートのエンジンが止まった位置 ([`beat_position`](Self::beat_position)) から続けるときに使う。
-    pub fn locate_beats(&mut self, frame: SampleFrame, position: BeatPosition) {
-        self.locate(frame);
-        self.anchor = Some(position);
+    pub fn resume(&mut self, resume: &Resume) {
+        self.locate(resume.frame);
+        self.transport.resume(resume);
+        self.generation = Some(resume.document);
     }
 
     /// 発音の出入りを数えたもの (すべてのトラックの合計。[`Engine::new`] から)。
@@ -367,7 +420,8 @@ impl Engine {
     /// - 計画が前のブロックと違えば、このブロックの先頭で、鳴っている発音を新しい計画に合わせる ([`voices`])。
     ///   新しい計画のノートは、このブロックの先頭のフレームから効く。
     /// - 世代 ([`RenderPlan::generation`]) が前のブロックと違えば、別のプロジェクトに切り替わったので、
-    ///   トラックごとの状態をすべて捨てる (別のプロジェクトの同じ数の `TrackId` は、別のトラック)。再生位置は続ける。
+    ///   トラックごとの状態をすべて捨てる (別のプロジェクトの同じ数の `TrackId` は、別のトラック)。再生位置も引き継がない:
+    ///   曲の頭で止まっているところから、受け取った計画を当てる。
     /// - テンポが前のブロックと違えば、このブロックの先頭で時計を付け替える (位置は途切れない)。
     /// - 止めたトラックは、余韻が鳴り終わったフレームで、エフェクトの状態を捨てる。
     /// - 計画のサンプルレートがエンジンのものと違えば、このブロックは無音にする (位置は進める)。
@@ -383,13 +437,21 @@ impl Engine {
         self.work = Work::default();
         let frames = u64::try_from(out.len() / 2).unwrap_or(u64::MAX);
         let changed = self.adopted != Some(plan.stamp());
-        if changed && plan.generation() != self.generation && plan.sample_rate() == self.rate {
-            // 別のプロジェクトの同じ ID は、別のもの。置き場を受け取る前に、まっさらにしておく。
-            self.generation = plan.generation();
+        let opened = self
+            .generation
+            .is_some_and(|before| before != plan.generation());
+        if changed && opened && plan.sample_rate() == self.rate {
+            // 別の文書: 前の文書の音 (発音も、メトロノームの鳴りかけも)、位置、当てたもの、カウントインを持ち越さない
+            // (再生中でも)。新しい文書は、曲の頭で止まっているところから、この計画を当てる。別の文書の同じ ID は別のものなので、
+            // エフェクトの置き場を受け取る前に、まっさらにしておく。
+            self.generation = Some(plan.generation());
             self.clear_tracks();
+            self.click.cut();
+            self.transport.open();
             self.master.clear();
             self.window = Window::CLEAR;
         }
+        // 置き場を受け取る前に見る: 受け取ったあとでは、抜いたデバイスの余韻が見えない。
         let silent = changed && self.is_silent();
         if plan.sample_rate() != self.rate || (changed && !self.house(plan)) {
             // 鳴らさないあいだに過ぎたイベントは、当てられない。押さえたままの発音を残さないよう、ここで捨てて、
@@ -402,32 +464,69 @@ impl Engine {
             self.frame = self.frame.saturating_add(frames);
             return;
         }
-        let timeline = clock(
-            &mut self.timeline,
-            self.anchor,
-            self.rate,
-            self.frame,
-            plan.bpm(),
-        );
         if changed {
             self.adopted = Some(plan.stamp());
+            self.generation = Some(plan.generation());
             self.tuning.set_tempo(plan.bpm().get());
-            self.slots.adopt(
-                plan,
-                (timeline, self.frame),
-                &self.tuning,
-                &mut self.chains,
-                &mut self.work.index_reads,
-            );
-            self.master.settle(plan.master_db(), self.rate, silent);
+            let turn = self
+                .transport
+                .adopt(plan.transport(), self.rate, plan.bpm(), self.frame);
+            self.enter(plan, turn == Turn::Retriggered, silent);
         }
 
+        let mut rest = out;
+        while rest.len() >= 2 {
+            // このフレームで起きること (カウントインの終わり、ループの折り返し) を済ませてから、次に起きるフレームの手前までを書く。
+            // 1 つのフレームで起きるのは、多くても 2 つ (カウントインが終わったフレームが、ループの終わりでもある)。
+            for _ in 0..2 {
+                if !self.transport.due(plan.transport(), self.frame) {
+                    break;
+                }
+                self.work.jumps += 1;
+                let silent = self.is_silent();
+                self.enter(plan, true, silent);
+            }
+            let left = u64::try_from(rest.len() / 2).unwrap_or(u64::MAX);
+            let run = self.transport.run(plan.transport(), self.frame, left);
+            let run = usize::try_from(run).map_or(rest.len() / 2, |run| run.max(1));
+            let (span, later) = rest.split_at_mut((run * 2).min(rest.len()));
+            self.render_span(plan, span);
+            rest = later;
+        }
+    }
+
+    /// 置き場を、計画といまの位置に合わせる。`retrigger` なら、その前に、押さえている発音をすべて離す
+    /// (鳴らし直し・頭出し・ループの折り返し: 移った先で鳴っているはずのノートは、途中から鳴る)。
+    ///
+    /// 値の目標が同じなら、向かう途中のもの (ストリップ、マスター) は、そのまま続く: 折り返しても頭出しをしても、傾斜は
+    /// やり直しにも飛ばしにもならない。`silent` は、合わせる前に、鳴っているものがなかったか ([`Self::is_silent`])。
+    fn enter(&mut self, plan: &RenderPlan, retrigger: bool, silent: bool) {
+        if retrigger {
+            for pool in &mut self.slots.pools {
+                pool.release_all(&self.tuning);
+            }
+        }
+        self.slots.adopt(
+            plan,
+            self.transport.timeline().map(|clock| (clock, self.frame)),
+            &self.tuning,
+            &mut self.chains,
+            &mut self.work.index_reads,
+        );
+        self.master.settle(plan.master_db(), self.rate, silent);
+    }
+
+    /// トランスポートに何も起きない範囲 `out` を書く (位置は、その長さだけ進む)。
+    #[inline]
+    fn render_span(&mut self, plan: &RenderPlan, out: &mut [f32]) {
+        let timeline = self.transport.timeline();
         let Slots {
             strips,
             windows,
             pools,
             route,
             owners: _,
+            launches: _,
         } = &mut self.slots;
         let tracks = plan.tracks().iter().zip(&mut self.chains);
         for ((track, chain), route) in tracks.zip(route.iter()) {
@@ -438,7 +537,8 @@ impl Engine {
             ) else {
                 continue;
             };
-            let clip = track.clip.as_deref();
+            // 曲が止まっているあいだは、どのトラックも、クリップを鳴らしていない (余韻だけが鳴る)。
+            let clip = timeline.and(track.clip.as_deref());
             let mut start = self.frame;
             let mut offset = 0;
             for chunk in out.chunks_mut(CHUNK_FRAMES * 2) {
@@ -466,7 +566,7 @@ impl Engine {
                     burst: self.burst,
                     events: 0,
                 };
-                if let Some(clip) = clip {
+                if let (Some(clip), Some(timeline)) = (clip, timeline) {
                     // 引けない索引 (別のテンポのために作ったもの) は、鳴らさない。エンジンは、計画のテンポで時計を作るので、
                     // ここで断られることはない。
                     clip.schedule(timeline, block, &mut self.work.index_reads, &mut stage);
@@ -520,25 +620,44 @@ impl Engine {
             self.work.voice_visits += pool.take_work();
         }
         self.master.process(out);
-        if plan.tracks().iter().all(|track| track.clip.is_none())
-            && pools.iter().all(Pool::is_idle)
-            && !self.chains.iter().any(Chain::owes)
-        {
+        // 曲が止まっているあいだは、どのトラックも鳴らしていない (上と同じ)。
+        let playing = timeline.is_some() && plan.tracks().iter().any(|track| track.clip.is_some());
+        if !playing && pools.iter().all(Pool::is_idle) && !self.chains.iter().any(Chain::owes) {
             // すべて鳴り終わった。次に鳴らすのは新しい計画なので、その値から始める (ストリップと同じ)。
             self.master.clear();
         }
+        let frames = u64::try_from(out.len() / 2).unwrap_or(u64::MAX);
         self.window
             .add(&self.meter_clock, 0, out.as_chunks::<2>().0);
         self.meter_clock.advance(frames);
+
+        // メトロノームは、マスターを通ったあとの出力に、測ったあとで足す: マスターの音量にも、ミュートやソロにもよらず、
+        // メーターにも数えない (曲の音ではない)。鳴らす拍も、鳴っている音もなければ、出力に触らない。
+        let transport = plan.transport();
+        let clock = self.transport.click_clock(transport);
+        if clock.is_some() || self.click.is_sounding() {
+            self.click.render(
+                clock,
+                transport.signature,
+                transport.click_gain,
+                f64::from(self.rate.hz()),
+                self.frame,
+                out,
+            );
+        }
 
         self.frame = self.frame.saturating_add(frames);
     }
 
     /// いまのメーターの値を `board` に書く。待たず、確保しない。書くのは 1 つのエンジンだけ ([`meters`])。
     pub fn publish_meters(&self, board: &Board) {
+        // まだ計画を 1 つも当てていなければ、測ったものもない (読み手には「まだ書かれていない」のまま)。
+        let Some(generation) = self.generation else {
+            return;
+        };
         let tracks = self.slots.owners.iter().zip(&self.slots.windows);
         let tracks = tracks.filter_map(|(owner, window)| owner.map(|track| (track, window)));
-        board.write(self.generation, &self.meter_clock, tracks, &self.window);
+        board.write(generation, &self.meter_clock, tracks, &self.window);
     }
 
     /// `project` を `runtime` が鳴らしているもので鳴らす計画を作って、[`render`](Self::render) する。
@@ -555,27 +674,6 @@ impl Engine {
         let plan = RenderPlan::new(generation, project, runtime, self.rate.hz());
         self.render(&plan, out);
     }
-}
-
-/// このブロックの時計。まだなければ作り (`anchor` があれば、`frame` の頭がその位置のものを。なければ、頭から数えるものを)、
-/// テンポが変わっていたら `frame` で付け替える。
-fn clock(
-    timeline: &mut Option<Timeline>,
-    anchor: Option<BeatPosition>,
-    rate: SampleRate,
-    frame: SampleFrame,
-    bpm: Bpm,
-) -> &Timeline {
-    let timeline = timeline.get_or_insert_with(|| {
-        anchor.map_or_else(
-            || Timeline::new(rate, bpm),
-            |position| Timeline::anchored(rate, bpm, frame, position),
-        )
-    });
-    if bpm != timeline.bpm() {
-        timeline.retempo(frame, bpm);
-    }
-    timeline
 }
 
 /// トラック 1 つの、エフェクトに入る前の音を、ブロック 1 つぶん作る。イベントを受け取るたびに、
@@ -733,7 +831,15 @@ impl Levels {
     }
 }
 
-/// `runtime` が鳴らしているクリップを、先頭から一定長ずつ渡し、量子化前の音量を返す。
+/// 書き出しに入れるもの。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Export {
+    /// メトロノームを入れるか (プロジェクトの設定によらない。既定は、入れない)。
+    pub click: bool,
+}
+
+/// `runtime` が鳴らしているクリップを、曲の頭 (拍 0) から一定長ずつ渡し、量子化前の音量を返す。
+/// トランスポートが止めてあっても、再生する。どこへ頭出ししてあっても、曲の頭から始める。プロジェクトのループが入っていれば、折り返す。カウントインは数えない。
 /// # Errors
 /// 受け取り側のエラーで即座に中断する。
 pub fn render_blocks<E>(
@@ -741,10 +847,12 @@ pub fn render_blocks<E>(
     runtime: &Runtime,
     sample_rate: u32,
     frames: usize,
+    export: Export,
     mut emit: impl FnMut(&[f32]) -> Result<(), E>,
 ) -> Result<Stats, E> {
     let mut engine = Engine::new(sample_rate);
-    let plan = RenderPlan::new(Generation::FIRST, project, runtime, sample_rate);
+    let plan =
+        RenderPlan::new(Generation::FIRST, project, runtime, sample_rate).for_export(export.click);
     let mut levels = Levels::default();
     let mut block = [0.; 4096];
     let mut remaining = frames;
@@ -759,7 +867,7 @@ pub fn render_blocks<E>(
     Ok(levels.stats(sample_rate))
 }
 
-/// `runtime` が鳴らしているクリップを、先頭から `frames` フレームぶん書き出す (オフライン)。
+/// `runtime` が鳴らしているクリップを、曲の頭 (拍 0) から `frames` フレームぶん書き出す (オフライン。メトロノームなし)。
 #[must_use]
 pub fn render_offline(
     project: &Project,
@@ -768,7 +876,7 @@ pub fn render_offline(
     frames: usize,
 ) -> Vec<f32> {
     let mut out = vec![0.0; frames * 2];
-    let plan = RenderPlan::new(Generation::FIRST, project, runtime, sample_rate);
+    let plan = RenderPlan::new(Generation::FIRST, project, runtime, sample_rate).for_export(false);
     Engine::new(sample_rate).render(&plan, &mut out);
     out
 }

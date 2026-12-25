@@ -664,6 +664,63 @@ fn same_frame_bursts_and_resumed_notes_cost_the_callback_no_allocation_and_no_fr
     assert!(out.iter().any(|x| *x != 0.0));
 }
 
+/// トランスポートの切り替わり (頭出し、鳴らし直し、ループの折り返し、カウントイン、メトロノーム、停止) も確保しない。
+#[test]
+fn render_never_allocates_through_seeks_loop_wraps_count_ins_and_clicks() {
+    let mut s = Session::demo();
+    for c in [
+        Command::SceneLaunch { scene: 3.into() },
+        Command::TempoSet { bpm: 300.0 },
+        Command::LoopSet {
+            start: 1.0.into(),
+            end: 1.25.into(),
+        },
+        Command::LoopSetEnabled { enabled: true },
+        Command::MetronomeSetEnabled { enabled: true },
+        Command::CountInSet { bars: 1 },
+    ] {
+        s.dispatch(&c).expect("setup");
+    }
+    // 計画は、先に作っておく (確保する)。
+    let mut plans = vec![plan(&s)];
+    for c in [
+        Command::TransportSeek {
+            position: 1.0.into(),
+        },
+        Command::TransportStart,
+        Command::TransportStop,
+        Command::TransportStart,
+        Command::ClipLaunch {
+            track: 1.into(),
+            scene: 3.into(),
+        },
+        Command::LoopSetEnabled { enabled: false },
+        Command::TransportSeek {
+            position: "3:2:120".parse().expect("position"),
+        },
+        Command::MetronomeSetEnabled { enabled: false },
+        Command::TransportStop,
+        Command::TransportStop,
+    ] {
+        s.dispatch(&c).expect("step");
+        plans.push(plan(&s));
+    }
+    let mut engine = Engine::new(48_000);
+    let mut out = vec![0.0f32; 256];
+    let (mut jumps, mut counted, mut sounded) = (0, false, false);
+    for plan in &plans {
+        // 1 つの計画で 0.4 秒: 1/4 拍のループ (2400 フレーム) を何度も折り返し、カウントイン (4 拍 = 0.8 秒) の途中で次が届く。
+        for _ in 0..150 {
+            assert_no_alloc(|| engine.render(plan, &mut out));
+            jumps += engine.work().jumps;
+            counted |= engine.is_counting_in();
+            sounded |= out.iter().any(|x| *x != 0.0);
+        }
+    }
+    assert!(jumps > 10 && counted && sounded, "{jumps} {counted}");
+    assert!(!engine.is_rolling());
+}
+
 /// ミキサーを動かし続けても (どの値も傾斜の途中)、メーターを書いても、確保しない。上限のトラック数で。
 #[test]
 fn the_mixer_and_the_meters_never_allocate() {

@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { clip, playing, project, track } from "../test/fixtures";
+import { clip, playing, project, runtime, track } from "../test/fixtures";
 import { clipClick, isSelected, openClip, playingClip, slotsOf } from "./slots";
 
 const INTRO = { id: 1, name: "Intro" };
@@ -55,5 +55,5 @@ test("nothing is open once the track, the scene or the clip is gone", () => {
 test("a track plays the clip the runtime names for it", () => {
   expect(playingClip(playing(10, 50), BASS)).toBe(50);
   expect(playingClip(playing(11, 50), BASS)).toBeNull();
-  expect(playingClip({ revision: 0, playing: [] }, BASS)).toBeNull();
+  expect(playingClip(runtime(), BASS)).toBeNull();
 });

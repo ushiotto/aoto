@@ -16,6 +16,7 @@ mod session;
 #[cfg(feature = "proptest")]
 pub mod strategies;
 mod time;
+mod transport;
 
 pub use command::{Command, CommandClass, CommandError};
 pub use devices::{
@@ -43,4 +44,9 @@ pub use time::{
     Bpm, FrameRange, Grid, LoopRegion, SampleFrame, SampleRate, Seek, TempoChange, TempoClock,
     TempoMap, TimeError, TimeSignature, MAX_SAMPLE_RATE_HZ, MAX_TIME_SIGNATURE_DENOMINATOR,
     MAX_TIME_SIGNATURE_NUMERATOR, MIN_SAMPLE_RATE_HZ, TICKS_PER_BEAT,
+};
+pub use transport::{
+    BarBeatTick, InvalidPosition, Metronome, PunchWindow, SongPosition, Span, TransportSettings,
+    TransportState, DEFAULT_METRONOME_DB, MAX_COUNT_IN_BARS, MAX_METRONOME_DB, MAX_SONG_BEATS,
+    MIN_LOOP_BEATS, MIN_METRONOME_DB, POSITION_TICKS_PER_BEAT,
 };

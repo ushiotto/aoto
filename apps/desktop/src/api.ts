@@ -2,7 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { emit, listen } from "@tauri-apps/api/event";
 import { ask, open, save } from "@tauri-apps/plugin-dialog";
 import { asRefusal, type Outcome } from "./logic/refusal";
-import type { AudioStatus, ExternalChange, Meters, ProtectionChange, Request, View } from "./types";
+import type { AudioStatus, ExternalChange, Meters, PlayheadChange, ProtectionChange, Request, View } from "./types";
 
 /**
  * CLI など、画面の外から来た変更を受け取る。購読が成り立ってから、購読解除の関数を返す:
@@ -10,6 +10,15 @@ import type { AudioStatus, ExternalChange, Meters, ProtectionChange, Request, Vi
  */
 export const onExternalChange = (handler: (change: ExternalChange) => void): Promise<() => void> =>
   listen<ExternalChange>("external_change", (e) => {
+    handler(e.payload);
+  });
+
+/**
+ * 再生位置の訂正: 位置に関わる変更が音声スレッドに当たったあとと、音声の流れが止まった・開き直したあとに、1 度ずつ届く
+ * (フレームごと・拍ごとには届かない)。購読が成り立ってから、購読解除の関数を返す。
+ */
+export const onPlayheadMoved = (handler: (change: PlayheadChange) => void): Promise<() => void> =>
+  listen<PlayheadChange>("playhead_moved", (e) => {
     handler(e.payload);
   });
 

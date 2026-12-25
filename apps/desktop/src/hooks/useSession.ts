@@ -17,6 +17,8 @@ export interface Session
    * (文書が替わって画面の部品が作り直されても、読み直さない)。
    */
   sound: Audio;
+  /** ダイアログが出ていて、うしろの画面が操作できないか。キーと、画面の `inert` が、同じこの値を見る。 */
+  modal: boolean;
 }
 
 /** 画面全体の状態と、それを動かす操作: 文書の操作 (src/hooks/useDocumentSession.ts) と、音声の設定の操作。 */
@@ -37,5 +39,5 @@ export function useSession(): Session {
     showPreferences: sound.show,
     showShortcuts: session.showShortcuts,
   });
-  return { ...session, sound };
+  return { ...session, sound, modal };
 }

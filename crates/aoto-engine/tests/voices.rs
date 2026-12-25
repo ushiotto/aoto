@@ -559,26 +559,22 @@ proptest! {
         let _ = session.dispatch(&Command::SceneLaunch { scene: scene.into() });
         let mut planner = Planner::new(rate);
         let mut engine = Engine::new(rate);
-        let mut timeline = Timeline::new(
-            SampleRate::new(rate).expect("rate"),
-            Bpm::clamped(session.project().tempo),
-        );
         for (command, frames) in steps {
             let _ = session.dispatch(&command);
             let (project, runtime) = (session.project(), session.runtime());
-            let bpm = Bpm::clamped(project.tempo);
-            if bpm != timeline.bpm() {
-                timeline.retempo(engine.position(), bpm);
-            }
             let plan = planner.plan(Generation::FIRST, project, runtime);
             let mut out = vec![0.0f32; frames * 2];
             engine.render(&plan, &mut out);
             prop_assert!(out.iter().all(|sample| sample.is_finite() && !sample.is_subnormal()));
 
-            let position = timeline.beats_at(engine.position()).ticks();
+            // 位置は、トランスポートが決める (頭出し・ループ・停止で、フレームの数とは別に動く。`tests/transport.rs` が、
+            // 1 フレームずつ進める実装と比べている)。曲が止まっているあいだは、何も押さえていない。
+            let position = engine.beat_position().map_or(0, |position| position.beats().ticks());
+            let rolling = engine.is_rolling();
+            prop_assert_eq!(rolling, runtime.transport().playing() && !engine.is_counting_in());
             for (track, clip, note) in engine.held() {
                 prop_assert!(
-                    should_sound(project, runtime, track, clip, note, position),
+                    rolling && should_sound(project, runtime, track, clip, note, position),
                     "{:?} のあと、{} フレームめで、鳴っていないはずのノート {} ({} の {}) を押さえています",
                     command, engine.position().get(), note, track, clip
                 );
@@ -595,6 +591,9 @@ proptest! {
         for track in 1..=session.project().tracks.len() {
             let _ = session.dispatch(&Command::TrackStop { track: track.into() });
         }
+        // メトロノームとカウントインは、トラックの外で鳴る (発音ではない)。ここで見るのは発音なので、切っておく。
+        let _ = session.dispatch(&Command::MetronomeSetEnabled { enabled: false });
+        let _ = session.dispatch(&Command::CountInSet { bars: 0 });
         let plan = planner.plan(Generation::FIRST, session.project(), session.runtime());
         // 余韻と、そのあとに出し切る、エフェクトの遅れ。
         let late = DeviceKind::ALL.map(|kind| chain::latency(kind).get()).into_iter().max();
@@ -605,6 +604,10 @@ proptest! {
         let census = engine.census();
         prop_assert_eq!((census.sounding, census.fading, engine.held().count()), (0, 0, 0));
         prop_assert_eq!(census.started, census.finished + census.stolen + census.cut);
+        // 途中でやめたカウントインの最後の音は、鳴り終わるまで鳴る (発音ではないので、上の数には入らない)。
+        let click = whole((aoto_engine::transport::CLICK_SECONDS * f64::from(rate)).ceil());
+        let mut ringing = vec![0.0f32; click * 2];
+        engine.render(&plan, &mut ringing);
         let mut silence = vec![1.0f32; 2_000];
         engine.render(&plan, &mut silence);
         prop_assert!(silence.iter().all(|sample| sample.to_bits() == 0));

@@ -19,6 +19,7 @@
 | 窓を閉じる (アプリを終える) | ⌘W / ⌘Q | どこでも | `aoto --live quit [--discard]` |
 | 取り消す | ⌘Z | どこでも | `aoto --live undo` |
 | やり直す | ⇧⌘Z | どこでも | `aoto --live redo` |
+| 再生する・止める | Space | どこでも | `aoto --live transport-toggle` |
 | 選んだスロットのクリップを消す | ⌫ / ⌦ | セッション | `aoto --live clip-clear` |
 | 選ぶスロットを隣へ動かす | ← / → / ↑ / ↓ | セッション | — |
 | フォーカスのあるノートを消す | ⌫ / ⌦ | ピアノロール | `aoto --live note-remove` |
@@ -30,9 +31,14 @@
 | トラック名の上で、名前を書き換える | F2 | どこでも | — |
 | ダイアログの次のボタンへ | Tab | ダイアログ | — |
 | ダイアログの前のボタンへ | ⇧Tab | ダイアログ | — |
-| 鳴らす・止める (Space は #27 で付ける) | — | Tab でシーンのボタンか空のスロットへ移り、Enter か Space | `aoto --live track-stop / aoto --live scene-launch` |
 | テンポを 1 上げる | — | Tab でボタンへ移り、Enter か Space | `aoto --live tempo-set` |
 | テンポを 1 下げる | — | Tab でボタンへ移り、Enter か Space | `aoto --live tempo-set` |
+| 再生する (再生中は、いまの位置から鳴らし直す) | — | Tab でボタンへ移り、Enter か Space | `aoto --live transport-start` |
+| 止める (止まっているときは、頭に戻す) | — | Tab でボタンへ移り、Enter か Space | `aoto --live transport-stop` |
+| ループを入れる・切る | — | Tab でボタンへ移り、Enter か Space | `aoto --live loop-set-enabled` |
+| メトロノームを入れる・切る | — | Tab でボタンへ移り、Enter か Space | `aoto --live metronome-set-enabled` |
+| 拍子の分子を 1 上げる | — | Tab でボタンへ移り、Enter か Space | `aoto --live time-signature-set` |
+| 拍子の分子を 1 下げる | — | Tab でボタンへ移り、Enter か Space | `aoto --live time-signature-set` |
 | トラックを足す | — | Tab でボタンへ移り、Enter か Space | `aoto --live track-add` |
 | シーンを足す | — | Tab でボタンへ移り、Enter か Space | `aoto --live scene-add` |
 | クリップを鳴らして開く / 空のスロットで止める・クリップを作る | — | Tab でボタンへ移り、Enter か Space | `aoto --live clip-launch / aoto --live track-stop / aoto --live clip-set` |
@@ -40,6 +46,7 @@
 | トラックの名前を変える | — | トラック名へ Tab で移り、Enter か F2 | `aoto --live track-rename` |
 | トラックを消す | — | Tab でボタンへ移り、Enter か Space | `aoto --live track-remove` |
 | 音作りの値を変える (音源、歪み、フィルター、音量) | — | Tab でボタンへ移り、Enter か Space | `aoto --live device-set-param` |
+| ループの範囲を変える | — | 範囲の入力欄へ Tab で移り、書いて Enter | `aoto --live loop-set` |
 | トラックの音量とパンを変える | — | Tab でボタンへ移り、Enter か Space | `aoto --live track-set-mix` |
 | トラックをミュートする・戻す | — | Tab でボタンへ移り、Enter か Space | `aoto --live track-set-mute` |
 | トラックをソロにする・戻す | — | Tab でボタンへ移り、Enter か Space | `aoto --live track-set-solo` |

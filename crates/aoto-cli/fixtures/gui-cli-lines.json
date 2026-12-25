@@ -940,6 +940,183 @@
     "request": {
       "op": "dispatch",
       "command": {
+        "type": "time_signature_set",
+        "numerator": 7,
+        "denominator": 8
+      }
+    },
+    "line": "aoto --live time-signature-set 7 8"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "loop_set",
+        "start": {
+          "bar": 2,
+          "beat": 1,
+          "tick": 0
+        },
+        "end": {
+          "bar": 4,
+          "beat": 3,
+          "tick": 120
+        }
+      }
+    },
+    "line": "aoto --live loop-set 2:1:0 4:3:120"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "loop_set",
+        "start": 0,
+        "end": 9.5
+      }
+    },
+    "line": "aoto --live loop-set 0 9.5"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "loop_set_enabled",
+        "enabled": true
+      }
+    },
+    "line": "aoto --live loop-set-enabled true"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "loop_set_enabled",
+        "enabled": false
+      }
+    },
+    "line": "aoto --live loop-set-enabled false"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "punch_set",
+        "start": 1.5,
+        "end": {
+          "bar": 3,
+          "beat": 1,
+          "tick": 0
+        }
+      }
+    },
+    "line": "aoto --live punch-set 1.5 3:1:0"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "punch_set_enabled",
+        "enabled": true
+      }
+    },
+    "line": "aoto --live punch-set-enabled true"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "metronome_set_enabled",
+        "enabled": true
+      }
+    },
+    "line": "aoto --live metronome-set-enabled true"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "metronome_set_level",
+        "db": -6.5
+      }
+    },
+    "line": "aoto --live metronome-set-level -- -6.5"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "metronome_set_level",
+        "db": 3
+      }
+    },
+    "line": "aoto --live metronome-set-level 3"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "count_in_set",
+        "bars": 2
+      }
+    },
+    "line": "aoto --live count-in-set 2"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "transport_start"
+      }
+    },
+    "line": "aoto --live transport-start"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "transport_stop"
+      }
+    },
+    "line": "aoto --live transport-stop"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "transport_toggle"
+      }
+    },
+    "line": "aoto --live transport-toggle"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "transport_seek",
+        "position": {
+          "bar": 3,
+          "beat": 2,
+          "tick": 0
+        }
+      }
+    },
+    "line": "aoto --live transport-seek 3:2:0"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "transport_seek",
+        "position": 12.25
+      }
+    },
+    "line": "aoto --live transport-seek 12.25"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
         "type": "track_add",
         "name": "Bass"
       },
@@ -1827,6 +2004,215 @@
       "expected_revision": 12
     },
     "line": "aoto --live redo --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "time_signature_set",
+        "numerator": 7,
+        "denominator": 8
+      },
+      "expected_document": "9f3c2a1b00e4d571.2",
+      "expected_revision": 12
+    },
+    "line": "aoto --live time-signature-set 7 8 --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "loop_set",
+        "start": {
+          "bar": 2,
+          "beat": 1,
+          "tick": 0
+        },
+        "end": {
+          "bar": 4,
+          "beat": 3,
+          "tick": 120
+        }
+      },
+      "expected_document": "9f3c2a1b00e4d571.2",
+      "expected_revision": 12
+    },
+    "line": "aoto --live loop-set 2:1:0 4:3:120 --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "loop_set",
+        "start": 0,
+        "end": 9.5
+      },
+      "expected_document": "9f3c2a1b00e4d571.2",
+      "expected_revision": 12
+    },
+    "line": "aoto --live loop-set 0 9.5 --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "loop_set_enabled",
+        "enabled": true
+      },
+      "expected_document": "9f3c2a1b00e4d571.2",
+      "expected_revision": 12
+    },
+    "line": "aoto --live loop-set-enabled true --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "loop_set_enabled",
+        "enabled": false
+      },
+      "expected_document": "9f3c2a1b00e4d571.2",
+      "expected_revision": 12
+    },
+    "line": "aoto --live loop-set-enabled false --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "punch_set",
+        "start": 1.5,
+        "end": {
+          "bar": 3,
+          "beat": 1,
+          "tick": 0
+        }
+      },
+      "expected_document": "9f3c2a1b00e4d571.2",
+      "expected_revision": 12
+    },
+    "line": "aoto --live punch-set 1.5 3:1:0 --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "punch_set_enabled",
+        "enabled": true
+      },
+      "expected_document": "9f3c2a1b00e4d571.2",
+      "expected_revision": 12
+    },
+    "line": "aoto --live punch-set-enabled true --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "metronome_set_enabled",
+        "enabled": true
+      },
+      "expected_document": "9f3c2a1b00e4d571.2",
+      "expected_revision": 12
+    },
+    "line": "aoto --live metronome-set-enabled true --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "metronome_set_level",
+        "db": -6.5
+      },
+      "expected_document": "9f3c2a1b00e4d571.2",
+      "expected_revision": 12
+    },
+    "line": "aoto --live metronome-set-level --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12 -- -6.5"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "metronome_set_level",
+        "db": 3
+      },
+      "expected_document": "9f3c2a1b00e4d571.2",
+      "expected_revision": 12
+    },
+    "line": "aoto --live metronome-set-level 3 --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "count_in_set",
+        "bars": 2
+      },
+      "expected_document": "9f3c2a1b00e4d571.2",
+      "expected_revision": 12
+    },
+    "line": "aoto --live count-in-set 2 --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "transport_start"
+      },
+      "expected_document": "9f3c2a1b00e4d571.2",
+      "expected_revision": 12
+    },
+    "line": "aoto --live transport-start --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "transport_stop"
+      },
+      "expected_document": "9f3c2a1b00e4d571.2",
+      "expected_revision": 12
+    },
+    "line": "aoto --live transport-stop --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "transport_toggle"
+      },
+      "expected_document": "9f3c2a1b00e4d571.2",
+      "expected_revision": 12
+    },
+    "line": "aoto --live transport-toggle --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "transport_seek",
+        "position": {
+          "bar": 3,
+          "beat": 2,
+          "tick": 0
+        }
+      },
+      "expected_document": "9f3c2a1b00e4d571.2",
+      "expected_revision": 12
+    },
+    "line": "aoto --live transport-seek 3:2:0 --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "transport_seek",
+        "position": 12.25
+      },
+      "expected_document": "9f3c2a1b00e4d571.2",
+      "expected_revision": 12
+    },
+    "line": "aoto --live transport-seek 12.25 --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12"
   },
   {
     "request": {

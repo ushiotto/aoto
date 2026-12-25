@@ -25,6 +25,7 @@ CI (`.github/workflows/ci.yml`) は同じスクリプトをジョブごとに呼
 
 | 名前 | 中身 |
 | --- | --- |
+| `ci` | CI の定義 (`.github/workflows/ci.yml`) と、その判定のスクリプト (`scripts/ci-*.sh`) のテスト。ネットワークは使わない |
 | `fmt` | `cargo fmt --all --check` |
 | `clippy` | clippy (`-D warnings`)。何を止めるかは `Cargo.toml` の `[workspace.lints]` と `clippy.toml` |
 | `test` | `cargo test`。性質テスト、層の検査、音の指紋を含む |
@@ -34,6 +35,20 @@ CI (`.github/workflows/ci.yml`) は同じスクリプトをジョブごとに呼
 | `visual` | 画面のスクリーンショット・機能地図・デザインの決まり (`apps/desktop/visual`)。画像を基準と比べるのは Linux (CI) だけ |
 | `desktop` | アプリ本体 (`aoto-desktop`) の clippy とテスト (依頼の処理がドキュメントと音声スレッドに届くこと)。macOS のみ |
 | `bench` | 性能の計測が動くこと (`scripts/bench.sh --smoke`)。時間は検査しない |
+
+### main で macOS のジョブを省くとき
+
+PR を squash マージした commit の中身 (git の tree) は、PR の `desktop` が検査したものと同じになる。
+そこで `main` への push では、`desktop-proof` ジョブ (`scripts/ci-desktop-proof.sh`) が
+「同じ tree の `desktop` がもう成功している」と確かめられたときだけ、`desktop` を省く。
+確かめられないとき (直接の push、API の失敗、成功以外の結果、fork の実行) は実行する。PR では必ず実行する。
+
+- 証拠と、根拠にした commit・実行・ジョブの番号は、`desktop-proof` と `ci-ok` のログに出る。
+- ブランチが使えるのは `main` が保存したキャッシュだけなので、`main` で最後に `desktop` が通ったときから
+  依存かツールの版 (`Cargo.lock`・`Cargo.toml`・`rust-toolchain.toml`・`package-lock.json`・`ci.yml`) が変わったか、
+  7 日が過ぎたか、キャッシュが消えていたら、証拠があっても実行する。
+- **`main` で全部を実行させる**: `gh workflow run ci.yml --ref main` (手動の実行では省かない。実行中の `main` の CI は打ち切られる)。
+- 過去の commit で判定を試す方法は、`scripts/ci-desktop-proof.sh` の先頭にある。
 
 フック (`git config core.hooksPath .githooks` で有効になる):
 
@@ -190,6 +205,7 @@ CI (`.github/workflows/ci.yml`) は同じスクリプトをジョブごとに呼
 | 生成した TypeScript の型が Rust と一致 | `scripts/check.sh types` | 3 |
 | 依存のライセンス・脆弱性 | `scripts/check.sh deny` | 3 |
 | `main` へ直接 push しない | `.githooks/pre-push`、`.claude/settings.json` の deny | 3 |
+| CI のジョブはすべて `ci-ok` が見る。`desktop` を省くのは、`main` への push で同じ tree が検査済みのときだけ | `scripts/check.sh ci` (`scripts/tests/ci_test.py`) | 3 |
 | PR に検証を書く | CI の `PR / body` (`scripts/check-pr-body.sh`) | 3 |
 | 画面の見た目が意図せず変わらない | `apps/desktop/visual/tour.spec.ts` (基準の画像 `visual/baseline/` との比較。CI だけ) | 3 |
 | 描かれた要素に角丸が無い・フォントは UI のフォントだけ・色は `:root` の変数だけ | `apps/desktop/visual/designGuard.ts` (computed style) | 3 |
@@ -369,7 +385,7 @@ Tauri との境界 (`src/api.ts`) だけを偽物 (`visual/fakeApi.ts`) に差�
 
 | 見るもの | 場所 |
 | --- | --- |
-| 撮る状態の一覧 (デモ、ピアノロール、再生中、未保存、エラー、あふれ、長い名前、長い CLI の行、32 トラック × 32 シーン、空) | `apps/desktop/visual/shots.ts` |
+| 撮る状態の一覧 (デモ、ピアノロール、再生中、未保存、エラー、あふれ、長い名前、長い CLI の行、32 トラック × 32 シーン、空) | `apps/desktop/visual/shots.ts` (ダイアログは `dialogShots.ts`) |
 | 窓の大きさ (既定 1440×900、対応する最小 1000×640)。どの状態も両方で撮り、検査する | `apps/desktop/visual/windows.ts` |
 | 手元で撮った画像 | `apps/desktop/visual/out/` |
 | 基準の画像 (CI の環境で撮ったもの) | `apps/desktop/visual/baseline/` |
