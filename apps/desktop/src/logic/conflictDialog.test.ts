@@ -10,6 +10,7 @@ const at: Situation = {
   found: { bytes: 2048, sha256: "0123456789abcdef".repeat(4) },
   own: true,
   again: false,
+  renewed: false,
 };
 const choosing = (change: Partial<Situation> = {}, error: string | null = null) =>
   conflictDialog({ phase: "choose", at: { ...at, ...change }, error });
@@ -42,6 +43,7 @@ test("a choice that loses something is never the default, and Escape always lose
     { phase: "choose", at: { ...at, own: false }, error: null },
     { phase: "choose", at: { ...at, found: null }, error: null },
     { phase: "reopen", at, fresh: at.seen },
+    { phase: "replace", at },
   ];
   for (const state of states) {
     const dialog = conflictDialog(state);
@@ -56,6 +58,19 @@ test("reopening says that the unsaved edits are lost", () => {
   const dialog = conflictDialog({ phase: "reopen", at, fresh: at.seen });
   expect(dialog?.lines.join("")).toContain("保存していない編集は失われます");
   expect(dialog?.buttons.map(({ choice }) => choice)).toEqual(["cancel", "reopen_discard"]);
+});
+
+test("after an answer was refused, overwriting only leads to a question about the version on disk now", () => {
+  const label = (change: Partial<Situation>) =>
+    choosing(change)?.buttons.find(({ choice }) => choice === "overwrite")?.label;
+  expect([label({}), label({ renewed: true })]).toEqual(["この版を置き換える", "この版を置き換える…"]);
+  const dialog = conflictDialog({ phase: "replace", at });
+  expect(dialog?.lines).toEqual([
+    SONG,
+    "ディスクにある版: 2.0 KiB (sha256 0123456789ab…)",
+    "この版は失われます。元には戻せません。",
+  ]);
+  expect(dialog?.buttons.map(({ choice }) => choice)).toEqual(["cancel", "overwrite_renewed"]);
 });
 
 test("nothing can be chosen while the answer is awaited", () => {

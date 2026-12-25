@@ -1,9 +1,10 @@
 // 保存が競合として断られたとき、画面のダイアログから、見た版だけを置き換える・別の場所へ保存する・開き直す・やめる。
-import { screen, within } from "@testing-library/react";
+import { fireEvent, screen, within } from "@testing-library/react";
 import { beforeEach, expect, test, vi } from "vitest";
 import * as api from "../api";
 import type { FileIdentity, Refusal, Request } from "../types";
 import { answering, askToClose, external, lastRequest, live, renderApp, requests, seen, serve } from "./appHarness";
+import { tick } from "./closeHarness";
 import { view } from "./fixtures";
 
 vi.mock(import("../api"));
@@ -20,6 +21,7 @@ const guarding = (found: FileIdentity) => (request: Request) => {
   return request.overwrite?.sha256 === found.sha256 ? { path: request.path, dirty: false } : conflict(found);
 };
 const CHANGED = "ファイルが、ほかで書き換えられています";
+const AGAIN = "確かめているあいだに、ファイルがまた変わりました";
 const THERE = "保存先に、もうファイルがあります";
 const dialog = (name: string) => screen.findByRole("alertdialog", { name });
 const button = (name: string) => screen.getByRole("button", { name });
@@ -52,6 +54,37 @@ test("a version that appeared after the dialog is not overwritten: it is shown f
   const again = await dialog("確かめているあいだに、ファイルがまた変わりました");
   expect(within(again).getByText("ディスクにある版: 13 B (sha256 cdcdcdcdcdcd…)")).toBeDefined();
   expect(lastRequest()).toMatchObject({ overwrite: FOUND });
+});
+
+// 独立レビュー (#97) の再現: 1 打目への断りが速いと、2 打目 (detail=2) が、同じ場所に出た新しい版への同意になった。
+test("the second half of a double click never consents to the version that has just appeared", async () => {
+  const user = await renderApp();
+  await user.click(button("Save"));
+  await dialog(CHANGED);
+  answering(guarding(NEWER));
+  const place = 2;
+  const pressed = (detail: number) => {
+    const target = within(screen.getByRole("alertdialog")).getAllByRole("button")[place];
+    if (target === undefined) throw new Error("ボタンがありません");
+    fireEvent.click(target, { detail });
+  };
+  pressed(1);
+  await dialog(AGAIN);
+  pressed(2);
+  await tick();
+  expect(requests()).toHaveLength(2);
+  expect(lastRequest()).toMatchObject({ overwrite: FOUND });
+  expect(screen.getByRole("alertdialog", { name: AGAIN })).toBeDefined();
+
+  // 遅い 2 打目 (ダブルクリックとは数えられない) でも、まだ何も送らない。新しい版を、別に確かめる。
+  pressed(1);
+  await dialog("新しい版を置き換えますか?");
+  expect(requests()).toHaveLength(2);
+  expect(document.activeElement).toBe(button("戻る"));
+  await user.click(button("新しい版を置き換える"));
+  await vi.waitFor(() => {
+    expect(lastRequest()).toMatchObject({ overwrite: NEWER });
+  });
 });
 
 test("Save As onto an existing file asks in the same dialog", async () => {

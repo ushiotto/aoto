@@ -46,7 +46,7 @@ test("a refused save shows the version that was found, and sends nothing until t
   const { last, sent, saved } = await asked();
   expect(last()).toEqual({
     phase: "choose",
-    at: { seen: DIRTY, path: SONG, found: FOUND, own: true, again: false },
+    at: { seen: DIRTY, path: SONG, found: FOUND, own: true, again: false, renewed: false },
     error: null,
   });
   expect(sent).toEqual([]);
@@ -77,16 +77,59 @@ test("overwriting names exactly the version that was shown, on the state as it i
   expect(saved).toEqual([after]);
 });
 
-test("a file that changed again is shown again, and only its new version can be overwritten", async () => {
+test("a file that changed again is shown again, and its new version needs a consent of its own", async () => {
   const { conflicts, sent, answers, last, saved } = await asked();
   answers.push(refusedWith("conflict", NEWER));
   conflicts.choose("overwrite");
   await tick();
-  expect(last()).toMatchObject({ phase: "choose", at: { path: SONG, found: NEWER, again: true } });
+  expect(last()).toMatchObject({ phase: "choose", at: { path: SONG, found: NEWER, again: true, renewed: true } });
   expect(saved).toEqual([]);
+  // 前と同じ場所の押し直しは、新しい版への同意ではない: 何も送らず、新しい版を置き換えるかを、別に確かめる。
   conflicts.choose("overwrite");
   await tick();
+  expect(sent).toEqual([OVERWRITE]);
+  expect(last()).toMatchObject({ phase: "replace", at: { found: NEWER } });
+  conflicts.choose("cancel");
+  expect(last()).toMatchObject({ phase: "choose", at: { found: NEWER, renewed: true } });
+  conflicts.choose("overwrite");
+  conflicts.choose("overwrite_renewed");
+  await tick();
   expect(sent).toEqual([OVERWRITE, { ...OVERWRITE, overwrite: NEWER }]);
+});
+
+test("the version that changed once stays marked, even when the same version is refused again", async () => {
+  const { conflicts, answers, last } = await asked();
+  answers.push(refusedWith("conflict", NEWER), refusedWith("conflict", NEWER));
+  conflicts.choose("overwrite");
+  await tick();
+  conflicts.choose("overwrite");
+  conflicts.choose("overwrite_renewed");
+  await tick();
+  expect(last()).toMatchObject({ phase: "choose", at: { found: NEWER, again: true, renewed: true } });
+});
+
+test("a refused reopening never leads straight to overwriting", async () => {
+  const { conflicts, sent, answers, last } = await asked();
+  conflicts.choose("reopen");
+  await tick();
+  answers.push(refusedWith("stale"));
+  conflicts.choose("reopen_discard");
+  await tick();
+  conflicts.choose("overwrite");
+  await tick();
+  expect(sent.map(({ op }) => op)).toEqual(["open"]);
+  expect(last()).toMatchObject({ phase: "replace" });
+});
+
+test("the question about the new version is withdrawn when the document is replaced", async () => {
+  const { conflicts, answers, last, saved } = await asked();
+  answers.push(refusedWith("conflict", NEWER));
+  conflicts.choose("overwrite");
+  await tick();
+  conflicts.choose("overwrite");
+  conflicts.see({ ...DIRTY, document: "00000000000000a1.9", sequence: "9" });
+  await tick();
+  expect([last(), saved]).toEqual([IDLE, [null]]);
 });
 
 test("a file that is gone cannot be overwritten or reopened", async () => {

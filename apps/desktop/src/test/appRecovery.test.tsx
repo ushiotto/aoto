@@ -20,7 +20,7 @@ import { recoverable, view } from "./fixtures";
 vi.mock(import("../api"));
 
 const SONG = "/Users/me/song.aoto";
-const A = recoverable({ journal: "00000000000000b1.0", path: SONG, edits: 3 });
+const A = recoverable({ journal: "00000000000000b1.0", path: SONG, edits: { kind: "at_least", count: 3 } });
 const B = recoverable({ journal: "00000000000000b1.1", path: "/Users/me/other.aoto" });
 const LEFT = view({ recovery: [A, B], recovery_bytes: 200 });
 const LIST = "前の起動の、保存していない作業があります";
@@ -126,4 +126,22 @@ test("the status bar shows a change of protection that no request caused, until 
   await user.click(button("テンポを上げる"));
   await status.findByText(/tempo-set 121/u);
   expect(status.queryByText(text)).toBeNull();
+});
+
+// 独立レビュー (#97) の再現: 帯だけに理由が出て一覧には出ず、そのあとの古い知らせで、帯からも消えた。
+test("the list and the status bar show the same protection, and an older notice never hides the warning", async () => {
+  const started = { ...LEFT, sequence: "7" };
+  serve(started);
+  await renderApp();
+  const list = within(await dialog(LIST));
+  const status = within(screen.getByRole("contentinfo", { hidden: true }));
+  const text = "未保存の編集を記録できていません: no space";
+  const shown = () => [list.queryByText(text) !== null, status.queryByText(text) !== null];
+  expect(shown()).toEqual([false, false]);
+  tellProtection({ state: "degraded", reason: "no space" }, started);
+  expect(shown()).toEqual([true, true]);
+  tellProtection({ state: "protected" }, { ...started, sequence: "6" });
+  expect(shown()).toEqual([true, true]);
+  tellProtection({ state: "protected" }, { ...started, sequence: "8" });
+  expect(shown()).toEqual([false, false]);
 });

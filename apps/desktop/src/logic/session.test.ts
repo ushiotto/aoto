@@ -1,6 +1,6 @@
 import { expect, test, vi } from "vitest";
 import { view } from "../test/fixtures";
-import type { View } from "../types";
+import type { Protection, View } from "../types";
 import {
   FILE_ACTIONS,
   fileRequestFor,
@@ -197,4 +197,21 @@ test("the shortcut list and the close flow are screen state that survives a new 
   expect(asking.shortcuts).toBe(true);
   expect(INITIAL_SESSION.closing).toEqual({ phase: "idle" });
   expect(FILE_ACTIONS).toEqual(["new", "open", "save", "save_as", "close"]);
+});
+
+test("a notice of protection older than the newest one taken is dropped", () => {
+  const shown = view({ sequence: "7" });
+  const told = (sequence: string, protection: Protection, document = shown.document) => ({
+    kind: "protection" as const,
+    change: { document, sequence, protection },
+  });
+  const full: Protection = { state: "degraded", reason: "no space" };
+  const safe: Protection = { state: "protected" };
+  const warned = sessionReducer({ ...INITIAL_SESSION, view: shown }, told("7", full));
+  expect(sessionReducer(warned, told("6", safe))).toBe(warned);
+  // 桁が違っても、文字列ではなく数で比べる。同じ番号なら、あとから届いたほう。
+  expect(sessionReducer(warned, told("10", safe)).told?.protection).toEqual(safe);
+  expect(sessionReducer(warned, told("7", safe)).told?.protection).toEqual(safe);
+  // 起動し直したアプリの知らせは、番号が小さくても新しい。
+  expect(sessionReducer(warned, told("1", safe, "00000000000000ff.0")).told?.protection).toEqual(safe);
 });
