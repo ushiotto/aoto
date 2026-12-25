@@ -378,6 +378,19 @@ mod tests {
         }
     }
 
+    /// 数でない値と無限大は、窓を汚さない: 前後のサンプルの大きさは、そのまま読める。
+    #[test]
+    fn values_that_are_not_finite_do_not_poison_the_window() {
+        for bad in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY, 1e300] {
+            let mut sound = vec![[0.5, 0.25]; BUCKET];
+            sound[7][0] = bad;
+            let level = heard(&[BUCKET], &sound);
+            assert_eq!(level.peak, [0.5, 0.25], "{bad}");
+            assert!((level.rms[0] - 0.5).abs() < 1e-3, "{bad}: {:?}", level.rms);
+            assert_eq!(level.rms[1], 0.25, "{bad}");
+        }
+    }
+
     #[test]
     fn the_level_does_not_depend_on_how_the_blocks_are_cut() {
         let sound: Vec<[f64; 2]> = (0..BUCKET * 10)

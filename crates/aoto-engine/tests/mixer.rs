@@ -420,6 +420,32 @@ fn arming_a_track_does_not_change_the_sound() {
     assert_eq!(bits(&once(&armed, 3_000)), bits(&once(&band, 3_000)));
 }
 
+/// メーターの RMS は、書かれた音から直接計算したもの (ピークではない)。左右は別々。
+#[test]
+fn the_meter_rms_is_the_rms_of_the_samples_that_were_written() {
+    let session = with(&band(&[40, 47]), &[mix(1, MixParam::Pan, -0.5)]);
+    let mut engine = Engine::new(RATE);
+    let out = play(&mut engine, &session, 4_000);
+    let master = reading(&engine).master();
+    for at in 0..2 {
+        let samples = side(&out, at);
+        let sum: f64 = samples.iter().map(|x| f64::from(*x).powi(2)).sum();
+        let rms = (sum / samples.len() as f64).sqrt();
+        assert!(rms > 0.0 && (f64::from(master.rms[at]) - rms).abs() < 1e-6);
+        assert!(master.rms[at] < master.peak[at] * 0.9);
+    }
+    assert!(master.rms[0] > master.rms[1]);
+}
+
+/// ソロは、鳴っているかどうかによらない: 止まっているトラックのソロも、ほかのトラックを黙らせる。
+#[test]
+fn a_soloed_but_stopped_track_still_silences_the_others() {
+    let stopped = with(&band(&[40, 47]), &[Command::TrackStop { track: 2.into() }]);
+    assert!(once(&stopped, 3_000).iter().any(|x| *x != 0.0));
+    let soloed = with(&stopped, &[solo(2, true)]);
+    assert!(once(&soloed, 3_000).iter().all(|x| *x == 0.0));
+}
+
 /// メーターが出すのは、ストリップを出たあとのトラックと、最後の出力の大きさ。
 #[test]
 fn meters_report_the_track_after_its_strip_and_the_output_after_the_master() {
