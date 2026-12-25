@@ -12,8 +12,7 @@ use std::fmt::Write as _;
 use std::path::PathBuf;
 
 use aoto_core::Session;
-use aoto_engine::render_offline;
-use aoto_harness::projects;
+use aoto_harness::{projects, sounds};
 
 const SAMPLE_RATE: u32 = 48_000;
 const FRAMES: usize = 96_000;
@@ -100,12 +99,7 @@ fn rendered_audio_matches_the_committed_fingerprints() {
     let update = std::env::var_os(UPDATE_ENV).is_some();
     let mut failures = Vec::new();
     for (name, session) in cases() {
-        let actual = fingerprint(&render_offline(
-            session.project(),
-            session.runtime(),
-            SAMPLE_RATE,
-            FRAMES,
-        ));
+        let actual = fingerprint(&sounds::render(&session, SAMPLE_RATE, FRAMES));
         assert!(
             actual.iter().any(|row| row[0] > 0.0),
             "{name}: 無音です。指紋を取る意味がありません"
@@ -180,7 +174,7 @@ fn streamed_export_matches_legacy_wav_and_json() {
     use aoto_engine::{analyze, render_blocks, Export};
     for (name, session) in cases() {
         let (project, runtime) = (session.project(), session.runtime());
-        let samples = render_offline(project, runtime, SAMPLE_RATE, FRAMES);
+        let samples = sounds::render(&session, SAMPLE_RATE, FRAMES);
         let mut writer = WavWriter::new(
             std::io::Cursor::new(Vec::new()),
             2,
@@ -193,7 +187,10 @@ fn streamed_export_matches_legacy_wav_and_json() {
             runtime,
             SAMPLE_RATE,
             FRAMES,
-            Export::PLAIN,
+            Export {
+                samples: sounds::samples(),
+                ..Export::PLAIN
+            },
             |block| writer.write(block),
         )
         .unwrap();

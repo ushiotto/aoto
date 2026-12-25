@@ -230,6 +230,7 @@ dependencies = [
  "aoto-engine",
  "aoto-file",
  "aoto-ipc",
+ "aoto-pcm",
  "assert_no_alloc",
  "proptest",
  "serde",

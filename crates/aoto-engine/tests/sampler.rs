@@ -57,6 +57,27 @@ fn noise(seed: u64, frames: usize) -> Vec<f64> {
         .collect()
 }
 
+/// 読み込んだ音が持つ値 (32-bit float)。
+#[expect(
+    clippy::cast_possible_truncation,
+    reason = "桁を落とすのがこの関数の役目"
+)]
+fn stored(x: f64) -> f32 {
+    x as f32
+}
+
+#[expect(
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    reason = "ここで使う値は、小さな正の数だけ"
+)]
+fn whole(x: f64) -> usize {
+    x as usize
+}
+
+/// 端の例: 名前、設定、ノートの長さ (拍)。
+type Edge = (&'static str, Vec<(ParamId, ParamValue)>, f64);
+
 /// 隣り合うフレームの差の、いちばん大きいもの。
 fn steepest(samples: &[f64]) -> f64 {
     let steps = samples.windows(2).map(|pair| (pair[1] - pair[0]).abs());
@@ -75,14 +96,18 @@ fn fit(samples: &[f64], cycles: f64) -> (f64, f64) {
         so += s * x;
         co += c * x;
     }
-    let d = ss * cc - sc * sc;
-    let (a, b) = ((so * cc - co * sc) / d, (co * ss - so * sc) / d);
+    let scale = ss * cc - sc * sc;
+    let sine = (so * cc - co * sc) / scale;
+    let cosine = (co * ss - so * sc) / scale;
     let error = samples.iter().enumerate().map(|(n, x)| {
         let (s, c) = wave(n);
-        (x - a * s - b * c).powi(2)
+        (x - sine * s - cosine * c).powi(2)
     });
     let error: f64 = error.sum();
-    (a.hypot(b), (2.0 * error / samples.len() as f64).sqrt())
+    (
+        sine.hypot(cosine),
+        (2.0 * error / samples.len() as f64).sqrt(),
+    )
 }
 
 fn db(x: f64) -> f64 {
@@ -101,7 +126,7 @@ fn the_original_key_plays_the_file_as_it_is() {
             }
             let out = play(&studio, 3_100);
             let at =
-                |channel: &Vec<f64>, n: usize| channel[if reverse { 2_999 - n } else { n }] as f32;
+                |channel: &Vec<f64>, n: usize| stored(channel[if reverse { 2_999 - n } else { n }]);
             for (n, [l, r]) in out.iter().enumerate().take(3_000 - EDGE) {
                 let right = if stereo { &file[1] } else { &file[0] };
                 assert_eq!(
@@ -125,7 +150,7 @@ fn transposing_keeps_noise_and_aliasing_down() {
         let cycles = hz / f64::from(file_rate);
         let speed = (f64::from(semitones) / 12.0).exp2() * f64::from(file_rate) / f64::from(SR);
         let frames = 9_000.0 * speed;
-        let file = sine(cycles, 2_000 + frames.ceil() as usize);
+        let file = sine(cycles, 2_000 + whole(frames.ceil()));
         let pitch = u8::try_from(60 + semitones).expect("pitch");
         let studio = Studio::playing(sound(file_rate, &[file]), 8.0, &[(pitch, 0.0, 8.0, 127)]);
         let out = left(&play(&studio, 8_000));
@@ -174,7 +199,7 @@ fn no_seam_clicks() {
     let limit = 0.0131 + 1000.0_f64.ln() / 240.0 + 1e-3;
     let tone = || sound(SR, &[sine(100.0 / 48_000.0, 48_000)]);
     let start = 0.1 + 120.0 / 48_000.0; // 波の山
-    let cases: [(&str, Vec<(ParamId, ParamValue)>, f64); 6] = [
+    let cases: [Edge; 6] = [
         (
             "区間の始まりと終わり",
             vec![(ParamId::SmpEnd, 0.3.into())],
@@ -222,7 +247,7 @@ fn no_seam_clicks() {
             4.0,
             &[(60, 0.0, length, 127), (55, 1.0, length, 127)],
         );
-        studio.set(ParamId::SmpStart, start as f32);
+        studio.set(ParamId::SmpStart, stored(start));
         for (param, value) in settings {
             studio.set(param, value);
         }
@@ -527,7 +552,7 @@ fn a_tempo_change_moves_the_note_off_and_not_the_sound() {
     for (n, x) in left(&out).iter().enumerate().take(BEAT / 2 + BEAT / 4) {
         assert_eq!(
             *x,
-            f64::from(file[n] as f32),
+            f64::from(stored(file[n])),
             "読む速さは、テンポによらない ({n})"
         );
     }
@@ -556,7 +581,7 @@ fn a_note_keeps_reading_when_the_song_loops() {
     ]);
     let out = left(&play(&studio, 3 * BEAT));
     for (n, x) in out.iter().enumerate() {
-        assert_eq!(*x, f64::from(file[n] as f32), "{n}");
+        assert_eq!(*x, f64::from(stored(file[n])), "{n}");
     }
 }
 
@@ -745,5 +770,5 @@ fn a_retuned_note_keeps_its_place() {
     assert!(steepest(&out) < 0.002 * 2.0 * std::f64::consts::TAU * 1.01);
     let (level, error) = fit(&out[1_200..], 0.004);
     assert!((level - 1.0).abs() < 1e-3 && error < 1e-4);
-    assert!(EDGE as f64 == EDGE_SECONDS * f64::from(SR));
+    assert_eq!(EDGE as f64, EDGE_SECONDS * f64::from(SR));
 }

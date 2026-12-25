@@ -79,6 +79,7 @@ const ALLOWED: &[(&str, &[&str])] = &[
             "aoto-ipc",
             "aoto-pcm",
             "clap",
+            "serde",
             "serde_json",
             "thiserror",
         ],

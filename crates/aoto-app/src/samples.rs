@@ -245,10 +245,10 @@ impl Library {
             }
             return;
         }
-        let shelf = &self.shelf;
+        let resident = &self.shelf;
         let mut waiting = fits
             .into_iter()
-            .filter(|source| shelf.get(&source.content).is_none())
+            .filter(|source| resident.get(&source.content).is_none())
             .peekable();
         if waiting.peek().is_none() {
             return;

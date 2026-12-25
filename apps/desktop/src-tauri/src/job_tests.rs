@@ -262,10 +262,10 @@ fn a_chosen_sample_reaches_the_audio_thread_after_it_was_read_elsewhere() {
     let dir = std::env::temp_dir().join(format!("aoto-loads-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).expect("dir");
-    let mut loud = wav(1000);
-    loud[44..].fill(64);
-    std::fs::write(dir.join("kick.wav"), loud).expect("wav");
-    let (state, mut output) = state();
+    let mut tone = wav(1000);
+    tone[44..].fill(64);
+    std::fs::write(dir.join("kick.wav"), tone).expect("wav");
+    let (state, output) = state();
     let (state, works) = state.with_jobs();
     let (state, loads) = state.with_loads();
     let bench = Bench { dir, state, works };
@@ -281,10 +281,10 @@ fn a_chosen_sample_reaches_the_audio_thread_after_it_was_read_elsewhere() {
     assert_eq!(view.samples[0].state, SampleStatus::Loading);
     let silent = output.latest().expect("a plan");
     // 読み終わる前でも、ほかの依頼と仕事は進む。
-    let load = loads.try_recv().expect("a load");
+    let begun = loads.try_recv().expect("a load");
     handle(&bench.state, &bench.import()).expect("a job during the load");
     bench.state.work_through(bench.work());
-    let view = bench.state.load_through(load).expect("loaded");
+    let view = bench.state.load_through(begun).expect("loaded");
     assert_eq!(view.samples[0].state, SampleStatus::Ready);
     let sounding = output.latest().expect("a plan");
     assert_ne!(sounding, silent);

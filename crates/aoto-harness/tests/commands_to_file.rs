@@ -6,7 +6,7 @@
 use std::collections::BTreeMap;
 
 use aoto_core::strategies::any_command;
-use aoto_core::{Command, Generation, Project, Runtime, Session};
+use aoto_core::{Command, DeviceKind, DeviceSettings, Generation, Project, Runtime, Session};
 use proptest::prelude::*;
 use serde_json::{json, Value};
 
@@ -73,12 +73,20 @@ fn before_devices(value: &mut Value) {
             if let Some(Value::Array(devices)) = fields.remove("devices") {
                 let kinds: Vec<&Value> = devices.iter().map(|device| &device["kind"]).collect();
                 assert_eq!(kinds, ["instrument", "drive", "crush", "filter", "gain"]);
+                // サンプラーの設定は、版 13 から。
+                let sampler = json!(DeviceSettings::default_of(DeviceKind::Instrument));
+                let is_sampler = |key: &str| key == "sample" || key.starts_with("smp_");
                 for device in devices {
                     assert_eq!(device["bypassed"], false);
                     let Value::Object(device) = device else {
                         panic!("a device is an object")
                     };
-                    let own = |key: &String| !["id", "bypassed", "kind"].contains(&key.as_str());
+                    for (key, value) in device.iter().filter(|(key, _)| is_sampler(key)) {
+                        assert_eq!(value, &sampler[key]);
+                    }
+                    let own = |key: &String| {
+                        !["id", "bypassed", "kind"].contains(&key.as_str()) && !is_sampler(key)
+                    };
                     fields.extend(device.into_iter().filter(|(key, _)| own(key)));
                 }
             }

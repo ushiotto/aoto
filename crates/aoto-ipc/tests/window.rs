@@ -41,6 +41,7 @@ const WINDOW_ONLY: &[&str] = &[
     // 変えると、書き込まれた先の型が変わるので、指紋も変わる。
     "Expected",
     "DeviceSettings",
+    "SamplerSettings",
     // (`Request` の `audio_set` の項目、`AudioStatus` の状態。)
     "AudioChange",
     "AudioState",
@@ -51,7 +52,7 @@ const WINDOW_ONLY: &[&str] = &[
 ];
 
 /// ソケットを渡る型の根 (`tests/protocol.rs` の `WIRE_ROOTS` と同じ)。
-const WIRE_ROOTS: [&str; 13] = [
+const WIRE_ROOTS: [&str; 14] = [
     "Request",
     "ProjectView",
     "Playhead",
@@ -61,6 +62,7 @@ const WIRE_ROOTS: [&str; 13] = [
     "AudioReport",
     "AudioRefusalReason",
     "AssetState",
+    "SampleState",
     "LeftBehind",
     "AssetReport",
     "ResultOf",

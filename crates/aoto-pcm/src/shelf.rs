@@ -281,7 +281,7 @@ mod tests {
         let mut shelf = Shelf::new(1 << 20);
         let first = shelf.insert(name(0), sound(10)).expect("room");
         let second = shelf.insert(name(0), sound(10)).expect("room");
-        assert!(first == second);
+        assert_eq!(first, second);
         assert_eq!(shelf.bytes(), first.bytes());
     }
 

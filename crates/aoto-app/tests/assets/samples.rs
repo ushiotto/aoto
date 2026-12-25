@@ -136,7 +136,7 @@ fn value(seed: u8) -> f32 {
 fn choosing_a_sample_loads_it_outside_the_app_and_then_plays_it() {
     let mut desk = Desk::with_song("choose", 1);
     assert!(desk.is_idle(), "使っていない音は読まない");
-    assert!(desk.app.view().samples.is_empty());
+    assert_eq!(desk.app.view().samples, [] as [aoto_ipc::SampleState; 0]);
     desk.heard();
     let chosen = desk.choose(1, 1);
     assert_eq!(status(&chosen), [SampleStatus::Loading]);
@@ -183,7 +183,7 @@ fn an_undo_brings_the_earlier_sound_back_without_reading_and_never_the_wrong_one
     assert!(desk.is_idle());
     // 音を外せば、状態も消える。
     let cleared = desk.edit(Command::TrackClearSample { track: 1.into() });
-    assert!(cleared.samples.is_empty());
+    assert_eq!(cleared.samples, [] as [aoto_ipc::SampleState; 0]);
     assert_eq!(desk.first("kick.wav"), None);
 }
 
@@ -200,7 +200,7 @@ fn a_load_that_is_no_longer_wanted_is_dropped_and_the_wanted_one_follows() {
     let view = desk.app.execute(first.run()).expect("dropped");
     assert_eq!(view.sequence, sequence, "見えるものは変わっていない");
     assert_eq!(status(&view), [SampleStatus::Loading]);
-    assert!(desk.heard().is_empty());
+    assert_eq!(desk.heard(), [] as [aoto_app::Document; 0]);
     assert_eq!(status(&desk.finish()), [SampleStatus::Ready]);
     assert_eq!(desk.first("hat.wav"), Some(value(2)));
     // やめさせても、また要るようになれば、はじめから読む。
@@ -257,7 +257,7 @@ fn opening_replacing_and_recovering_a_project_load_what_it_uses() {
     desk.settle();
     desk.run(&save(None));
     let blank = desk.run(&Request::New { expected: ANY });
-    assert!(blank.samples.is_empty());
+    assert_eq!(blank.samples, [] as [aoto_ipc::SampleState; 0]);
     assert_eq!(desk.first("kick.wav"), None, "前の文書の音は、渡らない");
     let opened = desk.run(&open(desk.workspace.at("songs/one.aoto")));
     // 置き場に残っていれば、すぐに鳴る。
@@ -363,7 +363,7 @@ fn an_app_without_a_loader_says_nothing_about_loading() {
             asset: 1.into(),
         }),
     );
-    assert!(view.samples.is_empty());
+    assert_eq!(view.samples, [] as [aoto_ipc::SampleState; 0]);
     // 書き出しは、フォルダを教われば、自分で読む。
     let folder = view.asset_folder.expect("a folder");
     let gathered = aoto_app::gather(&view.project, Some(folder.as_ref()));
