@@ -2,35 +2,22 @@
 
 #![cfg(test)]
 
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 use aoto_app::surface::{Due, Operator, Ran, Surface, MAX_PRESSES, TOGETHER_NS, TURN_ENDS_NS};
-use aoto_app::{App, AudioAsk, Document, Sound};
+use aoto_app::App;
 use aoto_core::{
     ClipRef, Command, MapSource, MapTargetRef, MidiMessage, MixParam, ParamValue, Project, Session,
     TrackRef,
 };
-use aoto_ipc::{AudioRefusal, AudioReport, Expected, Request};
+use aoto_ipc::{Expected, Request};
 use proptest::prelude::*;
 
 const MS: u64 = 1_000_000;
 
-/// 文書を [`Surface`] に写すだけの、音を鳴らす側 (アプリ本体の `Port` と同じことをする)。
-struct Follow(Arc<Mutex<Surface>>);
-
-impl Sound for Follow {
-    fn publish(&mut self, document: &Document) {
-        self.0.lock().expect("lock").follow(document);
-    }
-
-    fn audio(&mut self, _: AudioAsk<'_>, _: &Document) -> Result<AudioReport, AudioRefusal> {
-        Err(AudioRefusal::needs_app())
-    }
-}
-
 struct Stage {
     app: App,
-    surface: Arc<Mutex<Surface>>,
+    surface: Surface,
     operator: Operator,
     now: u64,
 }
@@ -49,13 +36,19 @@ impl Stage {
         for (source, target) in mappings {
             session.dispatch(&map(source, target)).expect("map");
         }
-        let surface = Arc::new(Mutex::new(Surface::default()));
-        Self {
-            app: App::with_sound(session, Follow(Arc::clone(&surface))),
-            surface,
+        let mut stage = Self {
+            app: App::new(session, |_| {}),
+            surface: Surface::default(),
             operator: Operator::default(),
             now: 0,
-        }
+        };
+        stage.follow();
+        stage
+    }
+
+    /// 文書を [`Surface`] に写す。アプリ本体では、依頼が通るたびに `Port` がする。
+    fn follow(&mut self) {
+        self.surface.follow(self.app.document());
     }
 
     fn project(&self) -> &Project {
@@ -68,15 +61,15 @@ impl Stage {
 
     fn edit(&mut self, command: Command) {
         self.app.execute(&edit(command)).expect("edit");
+        self.follow();
     }
 
-    fn receive(&self, input: Option<&str>, message: MidiMessage) -> bool {
+    fn receive(&mut self, input: Option<&str>, message: MidiMessage) -> bool {
         let input = input.map(Arc::from);
-        let mut surface = self.surface.lock().expect("lock");
-        surface.receive(input.as_ref(), None, message)
+        self.surface.receive(input.as_ref(), None, message)
     }
 
-    fn cc(&self, controller: u8, value: u8) -> bool {
+    fn cc(&mut self, controller: u8, value: u8) -> bool {
         let message = MidiMessage::Control {
             channel: 0,
             controller,
@@ -85,7 +78,7 @@ impl Stage {
         self.receive(Some("101"), message)
     }
 
-    fn note(&self, key: u8, velocity: u8) -> bool {
+    fn note(&mut self, key: u8, velocity: u8) -> bool {
         let message = match velocity {
             0 => MidiMessage::NoteOff { channel: 0, key },
             _ => MidiMessage::NoteOn {
@@ -98,10 +91,10 @@ impl Stage {
     }
 
     fn run(&mut self) -> Ran {
-        let taken = self.surface.lock().expect("lock").take();
+        let taken = self.surface.take();
         let ran = self.operator.run(&mut self.app, taken, self.now);
-        let mut surface = self.surface.lock().expect("lock");
-        surface.wait_for(self.operator.waiting());
+        self.follow();
+        self.surface.wait_for(self.operator.waiting());
         ran
     }
 
@@ -120,7 +113,7 @@ impl Stage {
     }
 
     fn waiting(&self) -> usize {
-        self.surface.lock().expect("lock").waiting().len()
+        self.surface.waiting().len()
     }
 
     /// つまみを、下の端から上の端まで動かす (いまの値を必ず通る)。
@@ -377,9 +370,7 @@ fn a_launch_carries_the_time_of_the_press() {
         velocity: 1,
     };
     for at in [Some(12_345), None] {
-        let mut surface = stage.surface.lock().expect("lock");
-        surface.receive(None, at, on);
-        drop(surface);
+        stage.surface.receive(None, at, on);
         stage.after(0);
         let runtime = stage.app.document().session().runtime();
         let request = runtime.requests_of(track).last().expect("a launch");
@@ -390,14 +381,14 @@ fn a_launch_carries_the_time_of_the_press() {
 /// 待たせすぎた押しは、捨てて数える。値は、いくら届いても 1 つ。
 #[test]
 fn what_waits_is_bounded() {
-    let stage = Stage::new(&[("1/note/36", "track_mute/1"), VOLUME]);
+    let mut stage = Stage::new(&[("1/note/36", "track_mute/1"), VOLUME]);
     for _ in 0..MAX_PRESSES + 3 {
         stage.note(36, 1);
     }
     for value in (0..128).cycle().take(10_000) {
         stage.cc(7, value);
     }
-    assert_eq!(stage.surface.lock().expect("lock").missed(), 3);
+    assert_eq!(stage.surface.missed(), 3);
     let mut stage = stage;
     assert_eq!(stage.after(0).len(), MAX_PRESSES + 1);
 }
@@ -405,7 +396,7 @@ fn what_waits_is_bounded() {
 /// 割り当てのないものは、受け取らない。決まった入力の割り当ては、ほかの入力では動かない。
 #[test]
 fn only_mapped_controls_are_taken() {
-    let stage = Stage::new(&[("1/note/36/101", "track_mute/1"), ("1/cc/64", "play_stop")]);
+    let mut stage = Stage::new(&[("1/note/36/101", "track_mute/1"), ("1/cc/64", "play_stop")]);
     let on = |channel| MidiMessage::NoteOn {
         channel,
         key: 36,
@@ -425,7 +416,7 @@ fn a_button_held_while_its_input_goes_away_can_be_pressed_again() {
     let mut stage = Stage::new(&[("1/cc/64", "play_stop")]);
     stage.cc(64, 127);
     assert_eq!(stage.after(0).len(), 1);
-    stage.surface.lock().expect("lock").forget("101");
+    stage.surface.forget("101");
     stage.cc(64, 127);
     assert_eq!(stage.after(0).len(), 1);
 }
@@ -434,23 +425,23 @@ fn a_button_held_while_its_input_goes_away_can_be_pressed_again() {
 #[test]
 fn the_next_control_that_fits_becomes_the_mapping() {
     let mut stage = Stage::new(&[]);
-    let learn = |stage: &Stage, target: &str| {
+    let learn = |stage: &mut Stage, target: &str| {
         let target: MapTargetRef = target.parse().expect("target");
         let target = stage.project().map_target(target).expect("target");
-        stage.surface.lock().expect("lock").learn(Some(target));
+        stage.surface.learn(Some(target));
     };
-    learn(&stage, "track_mix/1/volume_db");
+    learn(&mut stage, "track_mix/1/volume_db");
     // ノートは値を動かせないので、弾いた音のまま。
     assert!(!stage.note(60, 100));
     assert!(stage.cc(74, 3));
-    assert_eq!(stage.surface.lock().expect("lock").due(), Due::Now);
+    assert_eq!(stage.surface.due(), Due::Now);
     assert_eq!(stage.after(0).len(), 1);
     let source = |stage: &Stage, index: usize| stage.project().mappings[index].source.to_string();
     assert_eq!(source(&stage, 0), "1/cc/74/101");
-    assert_eq!(stage.surface.lock().expect("lock").learning(), None);
+    assert_eq!(stage.surface.learning(), None);
 
     // 操作は、押したときに。離したこと (ボタンの 0) では覚えない。
-    learn(&stage, "track_mute/1");
+    learn(&mut stage, "track_mute/1");
     assert!(!stage.cc(80, 0));
     assert_eq!(stage.after(0), []);
     stage.receive(
@@ -467,7 +458,7 @@ fn the_next_control_that_fits_becomes_the_mapping() {
     assert!(!stage.project().tracks[0].strip.muted);
 
     // 同じ組をもう 1 度覚えても、増えない。
-    learn(&stage, "track_mix/1/volume_db");
+    learn(&mut stage, "track_mix/1/volume_db");
     stage.cc(74, 5);
     assert_eq!(stage.after(0), []);
     assert_eq!(stage.project().mappings.len(), 2);
@@ -488,9 +479,10 @@ fn learning_ends_when_its_target_goes_away() {
         let mut stage = Stage::new(&[]);
         let target: MapTargetRef = "track_mute/1".parse().expect("target");
         let target = stage.project().map_target(target).expect("target");
-        stage.surface.lock().expect("lock").learn(Some(target));
+        stage.surface.learn(Some(target));
         stage.app.execute(&request).expect("request");
-        assert_eq!(stage.surface.lock().expect("lock").learning(), None);
+        stage.follow();
+        assert_eq!(stage.surface.learning(), None);
         assert!(!stage.cc(1, 127));
     }
 }
@@ -500,10 +492,11 @@ fn learning_ends_when_its_target_goes_away() {
 fn what_was_meant_for_the_last_document_never_reaches_the_next() {
     let mut stage = Stage::new(&[("1/note/36", "track_mute/1")]);
     stage.note(36, 1);
-    let taken = stage.surface.lock().expect("lock").take();
+    let taken = stage.surface.take();
     stage.note(36, 1);
     let expected = Expected::NOTHING;
     stage.app.execute(&Request::New { expected }).expect("new");
+    stage.follow();
     stage.edit(Command::TrackAdd {
         name: "T".to_owned(),
     });
@@ -606,11 +599,11 @@ proptest! {
                     stage.app.execute(&Request::New { expected: Expected::NOTHING }).expect("new");
                 }
             }
+            stage.follow();
             let session = stage.app.document().session();
             prop_assert_eq!(aoto_file::validation::validate(session), Ok(()));
             let mappings = &session.project().mappings;
-            let surface = stage.surface.lock().expect("lock");
-            for id in surface.waiting() {
+            for id in stage.surface.waiting() {
                 prop_assert!(mappings.iter().any(|mapping| mapping.id == *id));
             }
         }
