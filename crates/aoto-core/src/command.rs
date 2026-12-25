@@ -2,6 +2,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::assets::AssetSource;
 use crate::devices::{ChainError, DeviceKind, LEGACY_CHAIN};
+use crate::follow::{FollowDeed, FollowUnit};
 use crate::ids::{
     AssetId, AssetRef, ClipRef, DeviceRef, NoteRef, Ref, Revision, SceneRef, TrackId, TrackRef,
 };
@@ -202,6 +203,32 @@ pub enum Command {
         #[cfg_attr(feature = "cli", arg(value_enum))]
         quantize: Option<LaunchQuantize>,
     },
+    /// クリップが決めた長さだけ鳴ったあとにすること (フォローアクション) を決める。<count> <unit> ごとに A か B を、重みで選んで行う。
+    /// することは nothing (続ける)、again (頭から)、stop、next、previous、first、last、any、other か、同じトラックのクリップ
+    /// (シーンの番号、id:<n>、clip:<n>)。next〜other は、空きスロットをはさまずに続いているクリップの中で選ぶ
+    ClipSetFollow {
+        track: TrackRef,
+        scene: ClipRef,
+        /// 間隔 (1〜1024)
+        count: u16,
+        #[cfg_attr(feature = "cli", arg(value_enum))]
+        unit: FollowUnit,
+        /// A: すること
+        a: FollowDeed<ClipRef>,
+        /// A を選ぶ重み (0〜100)
+        #[cfg_attr(feature = "cli", arg(default_value_t = 100))]
+        chance_a: u8,
+        /// B: すること
+        #[cfg_attr(feature = "cli", arg(default_value = "nothing"))]
+        b: FollowDeed<ClipRef>,
+        /// B を選ぶ重み (0〜100)
+        #[cfg_attr(feature = "cli", arg(default_value_t = 0))]
+        chance_b: u8,
+    },
+    /// クリップのフォローアクションをなくす (鳴り続ける)
+    ClipClearFollow { track: TrackRef, scene: ClipRef },
+    /// フォローアクションの選び方の種を決める。同じ種なら、同じ起動はいつも同じ順に進む (再生のコマンド。保存されない)
+    FollowSetSeed { seed: u32 },
     /// テンポを BPM で設定する
     TempoSet { bpm: f64 },
     /// 音声ファイルへの参照を足す。足すのは参照だけ (ファイルを調べて写し、参照を足すまでをするのは asset-import)
@@ -292,6 +319,7 @@ pub(crate) enum RuntimeCommand {
     TransportStop,
     TransportToggle,
     TransportSeek { position: SongPosition },
+    FollowSetSeed { seed: u32 },
 }
 
 /// コマンドの行き先。[`crate::Session::dispatch`] は、これで処理を分ける。
@@ -372,7 +400,12 @@ impl Command {
             | Self::LaunchSetQuantize { .. }
             | Self::LaunchSetEmptySlots { .. }
             | Self::ClipSetLaunchMode { .. }
-            | Self::ClipSetLaunchQuantize { .. } => Route::Edit(self),
+            | Self::ClipSetLaunchQuantize { .. }
+            | Self::ClipSetFollow { .. }
+            | Self::ClipClearFollow { .. } => Route::Edit(self),
+            Self::FollowSetSeed { seed } => {
+                Route::Runtime(RuntimeCommand::FollowSetSeed { seed: *seed })
+            }
             Self::TransportStart => Route::Runtime(RuntimeCommand::TransportStart),
             Self::TransportStop => Route::Runtime(RuntimeCommand::TransportStop),
             Self::TransportToggle => Route::Runtime(RuntimeCommand::TransportToggle),

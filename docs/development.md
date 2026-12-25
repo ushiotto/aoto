@@ -364,6 +364,7 @@ PR を squash マージした commit の中身 (git の tree) は、PR の `desk
 
 ```sh
 aoto render out.wav --bars 4 --scene 3            # シーン 3 の行を鳴らして書き出す
+aoto render out.wav --clip 2 3 --seed 7           # フォローアクションの選び方の種を決める (省くと 0。同じ種なら、同じ演奏)
 aoto render out.wav --clip 2 3 --clip 1 1         # クリップを 1 つずつ指す (何度でも。--scene と併用できる)
 aoto --live render out.wav                        # 起動中のアプリで、いま鳴っているものを書き出す (音は出ない)
 ```

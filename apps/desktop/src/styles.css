@@ -960,6 +960,13 @@ button:active {
 }
 
 /* 種類を選ぶ項目 (音源・歪み・フィルター)。項目名の位置に置く。 */
+
+/* クリップの名前は長い: 欄の幅は、いちばん長い名前では決まらない。 */
+.follow-panel select {
+  width: 13ch;
+  text-overflow: ellipsis;
+}
+
 .param select {
   flex: 1;
   min-width: 0;
@@ -1250,6 +1257,14 @@ button:active {
   background: var(--panel2);
 }
 
+.follow-panel {
+  flex: none;
+}
+
+.follow-panel strong {
+  width: 5ch;
+}
+
 .click-panel {
   flex: none;
   display: flex;
@@ -1268,6 +1283,12 @@ button:active {
 
 .click-panel .param:first-child strong {
   width: 3ch;
+}
+
+/* クリップのフォローアクションの欄。起動の設定と、そのうしろのボタンと入れ替わって、同じ場所に出る。 */
+.roll-bar button.on {
+  color: var(--on-accent);
+  background: var(--accent);
 }
 
 .transport .launch select,

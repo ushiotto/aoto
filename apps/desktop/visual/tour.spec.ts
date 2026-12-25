@@ -52,6 +52,11 @@ for (const shot of SHOTS) {
       await expect(status.getByText(`$ ${requestToCli(sent)}`, { exact: true })).toBeVisible();
       await expect(status.locator("span.result")).toHaveText("error" in step ? step.error : "ok");
     }
+    if (shot.last !== undefined) {
+      await takeReceived(page);
+      await page.getByRole("button", { name: shot.last, exact: true }).click();
+      expect(await takeReceived(page)).toEqual([]);
+    }
     if (shot.chain) {
       await takeReceived(page);
       const { track, device } = shot.chain;

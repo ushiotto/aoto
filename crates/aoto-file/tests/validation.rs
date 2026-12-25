@@ -1086,8 +1086,20 @@ fn quantize() -> impl Strategy<Value = LaunchQuantize> {
 
 fn launch_settings() -> impl Strategy<Value = ClipLaunchSettings> {
     let mode = prop_oneof![Just(LaunchMode::Trigger), Just(LaunchMode::Toggle)];
-    (mode, prop::option::of(quantize()))
-        .prop_map(|(mode, quantize)| ClipLaunchSettings { mode, quantize })
+    (mode, prop::option::of(quantize()), any::<bool>()).prop_map(|(mode, quantize, follows)| {
+        ClipLaunchSettings {
+            mode,
+            quantize,
+            follow: follows.then_some(aoto_core::FollowAction {
+                count: 3,
+                unit: aoto_core::FollowUnit::Bars,
+                a: aoto_core::FollowDeed::Any,
+                chance_a: 1,
+                b: aoto_core::FollowDeed::Stop,
+                chance_b: 100,
+            }),
+        }
+    })
 }
 
 fn valid_clip() -> impl Strategy<Value = Clip> {

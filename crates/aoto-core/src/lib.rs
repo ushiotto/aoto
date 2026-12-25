@@ -8,6 +8,7 @@ mod assets;
 mod command;
 mod devices;
 mod echo;
+pub mod follow;
 mod history;
 mod identity;
 mod ids;
@@ -33,6 +34,9 @@ pub use devices::{
     LEGACY_CHAIN, MAX_DEVICES_PER_TRACK, MAX_EFFECTS_PER_TRACK, MAX_HISTORY_DEVICES,
 };
 pub use echo::{DelayMode, DelaySync};
+pub use follow::{
+    FollowAction, FollowDeed, FollowUnit, MAX_FOLLOW_CHANCE, MAX_FOLLOW_COUNT, MIN_FOLLOW,
+};
 pub use history::{HistoryPlace, InvalidHistory, Position, HISTORY_BYTE_BUDGET, MAX_GESTURE_BYTES};
 pub use identity::{Identity, InvalidIdentity};
 pub use ids::{
@@ -53,8 +57,8 @@ pub use project::{
 };
 pub use routing::{Heard, RoutingError, TrackRole, TrackSend, MAX_GROUP_DEPTH, MAX_RETURNS};
 pub use runtime::{
-    LaneReport, Launch, LaunchAction, LaunchReport, LaunchRequest, Playing, Runtime, SlotPhase,
-    SlotState, MAX_PENDING_LAUNCHES,
+    ActiveReport, LaneReport, Launch, LaunchAction, LaunchReport, LaunchRequest, Playing, Runtime,
+    SlotPhase, SlotState, DEFAULT_FOLLOW_SEED, MAX_PENDING_LAUNCHES,
 };
 pub use session::{ProjectView, Session};
 pub use time::{

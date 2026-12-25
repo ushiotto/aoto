@@ -4,9 +4,9 @@
 
 use aoto_core::strategies::any_command;
 use aoto_core::{
-    Beats, ClipId, ClipOrigin, Command, CommandError, EmptySlots, Grid, LaneReport, LaunchAction,
-    LaunchMode, LaunchQuantize, LaunchReport, LaunchRequest, Session, SlotPhase, TimeSignature,
-    TrackId, MAX_PENDING_LAUNCHES,
+    ActiveReport, Beats, ClipId, ClipOrigin, Command, CommandError, EmptySlots, Grid, LaneReport,
+    LaunchAction, LaunchMode, LaunchQuantize, LaunchReport, LaunchRequest, Session, SlotPhase,
+    TimeSignature, TrackId, MAX_PENDING_LAUNCHES,
 };
 use proptest::prelude::*;
 
@@ -47,6 +47,15 @@ fn clip(s: &Session, track: usize, scene: usize) -> ClipId {
 
 fn of(s: &Session, number: usize) -> Vec<LaunchRequest> {
     s.runtime().requests_of(track(s, number)).to_vec()
+}
+
+/// 起動したクリップのまま鳴っている、世代 `launch` の起動。
+fn playing(launch: u64, origin: ClipOrigin) -> ActiveReport {
+    ActiveReport {
+        launch,
+        origin,
+        moved: None,
+    }
 }
 
 /// 曲が動いているデモ。何も起動していない。
@@ -197,7 +206,7 @@ fn settling_drops_only_what_the_engine_has_finished_with() {
         applied,
         lanes: vec![LaneReport {
             track: all[0].track,
-            active: active.map(|index| (all[index].launch, ClipOrigin::SONG_START)),
+            active: active.map(|index| playing(all[index].launch, ClipOrigin::SONG_START)),
             queued: queued.map(|index| (all[index].launch, Beats::ZERO)),
         }],
     };
@@ -208,10 +217,15 @@ fn settling_drops_only_what_the_engine_has_finished_with() {
     s.settle_launches(&report(all[2].launch, Some(0), Some(2)), false);
     assert_eq!(of(&s, 1), [all[0], all[2], all[3]]);
     assert_eq!(s.runtime().revision(), revision);
-    // すべて当てて、止まっている。最後の依頼だけは、トラックがあるあいだ残す。
+    // すべて当てて、止まっている。最後の依頼だけは、トラックがあるあいだ残す。起動だったなら、フォローアクションが止めた。
     let finished = report(all[3].launch, None, None);
     s.settle_launches(&finished, false);
-    assert_eq!(of(&s, 1), [all[3]]);
+    let ended = LaunchRequest {
+        action: LaunchAction::Stop,
+        quantize: LaunchQuantize::None,
+        ..all[3]
+    };
+    assert_eq!(of(&s, 1), [ended]);
     let id = all[0].track;
     run(&mut s, Command::TrackRemove { track: 1.into() });
     s.settle_launches(&finished, false);
@@ -299,7 +313,10 @@ fn slots_tell_queued_playing_and_stopping_apart() {
         applied: 1,
         lanes: vec![LaneReport {
             track: id,
-            active: Some((1, ClipOrigin::at(Beats::from_f64(8.0).expect("beats")))),
+            active: Some(playing(
+                1,
+                ClipOrigin::at(Beats::from_f64(8.0).expect("beats")),
+            )),
             queued: None,
         }],
     };
@@ -350,7 +367,7 @@ fn pressing_a_queued_toggle_clip_again_withdraws_only_that_launch() {
         applied: 1,
         lanes: vec![LaneReport {
             track: id,
-            active: Some((1, ClipOrigin::SONG_START)),
+            active: Some(playing(1, ClipOrigin::SONG_START)),
             queued: None,
         }],
     };

@@ -9,8 +9,8 @@
 #![cfg(test)]
 
 use aoto_core::{
-    Command, DeviceKind, Distortion, Filter, Generation, ParamId, Session, MAX_EFFECTS_PER_TRACK,
-    MAX_GROUP_DEPTH, MAX_RETURNS, MAX_TRACKS,
+    Command, DeviceKind, Distortion, Filter, FollowDeed, FollowUnit, Generation, ParamId, Session,
+    MAX_EFFECTS_PER_TRACK, MAX_GROUP_DEPTH, MAX_RETURNS, MAX_TRACKS,
 };
 use aoto_engine::exchange::{exchange, Capacity};
 use aoto_engine::plan::{ClipPlan, Planner, RenderPlan};
@@ -1035,4 +1035,62 @@ fn the_mixer_and_the_meters_never_allocate() {
         });
     }
     assert!(board.read().expect("a reading").master().peak[0] > 0.0);
+}
+
+/// すべてのトラックが、フォローアクションで移り続けても (計画が途中で変わっても、ループを折り返しても)、確保も解放もしない。
+#[test]
+fn follow_actions_cost_the_callback_no_allocation_and_no_free() {
+    let mut s = Session::demo();
+    for track in 1..=s.project().tracks.len() {
+        for scene in 1..=s.project().scenes.len() {
+            // 空きスロットには付かない。
+            let _ = s.dispatch(&Command::ClipSetFollow {
+                track: track.into(),
+                scene: scene.into(),
+                count: 1,
+                unit: FollowUnit::Beats,
+                a: FollowDeed::Any,
+                chance_a: 90,
+                b: FollowDeed::Nothing,
+                chance_b: 10,
+            });
+        }
+    }
+    for c in [
+        Command::TempoSet { bpm: 999.0 },
+        Command::LoopSet {
+            start: 0.0.into(),
+            end: 1.25.into(),
+        },
+        Command::SceneLaunch { scene: 3.into() },
+    ] {
+        s.dispatch(&c).expect("setup");
+    }
+    let mut plans = vec![plan(&s)];
+    for c in [
+        Command::LoopSetEnabled { enabled: true },
+        Command::ClipClear {
+            track: 1.into(),
+            scene: 3.into(),
+        },
+        Command::Undo,
+        Command::FollowSetSeed { seed: 5 },
+        Command::TransportSeek {
+            position: 3.0.into(),
+        },
+    ] {
+        s.dispatch(&c).expect("step");
+        plans.push(plan(&s));
+    }
+    let mut engine = Engine::new(48_000);
+    let mut out = vec![0.0f32; 256];
+    let mut follows = 0;
+    for plan in &plans {
+        for _ in 0..200 {
+            assert_no_alloc(|| engine.render(plan, &mut out));
+            follows += engine.work().follows;
+            assert_no_alloc(|| engine.launches().to_words());
+        }
+    }
+    assert!(follows > 100, "{follows}");
 }

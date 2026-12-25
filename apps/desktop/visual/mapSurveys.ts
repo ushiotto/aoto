@@ -4,7 +4,7 @@ import type { Row } from "./featureMap";
 import { chainSurveys } from "./mapChain";
 import { overlaySurveys } from "./mapKeys";
 import type { Part, Plan, Slice, Survey } from "./mapParts";
-import { clickSurvey, sessionSurveys } from "./mapSession";
+import { panelSurveys, sessionSurveys } from "./mapSession";
 import { SCRIPTS } from "./scripts/index";
 
 /** 機能地図用の台本 (`map_*`) は、名前が `<track>` などになっていて、そのまま表に出る。表は、この順に並ぶ。 */
@@ -12,7 +12,7 @@ export const SURVEYS: readonly Survey[] = [
   ...sessionSurveys("stopped", SCRIPTS.map_stopped),
   ...sessionSurveys("playing", SCRIPTS.map_playing),
   ...sessionSurveys("stopping", SCRIPTS.map_stopping),
-  clickSurvey(SCRIPTS.map_stopped),
+  ...panelSurveys(SCRIPTS.map_stopped),
   ...chainSurveys(SCRIPTS.map_stopped),
   ...overlaySurveys(SCRIPTS.map_stopped),
 ];

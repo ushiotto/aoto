@@ -35,8 +35,13 @@ fn a_version_10_file_becomes_what_version_11_writes() {
         assert!(tracks
             .iter()
             .all(|t| t.role == TrackRole::Track && t.output.is_none() && t.sends.is_empty()));
-        let real = fixture(&format!("v11-{name}.aoto"));
-        assert_eq!(encode(&old).expect("encode"), real.trim_end(), "{name}");
+        let real = decode(&fixture(&format!("v11-{name}.aoto"))).expect("decode");
+        // あとの版で変わるもの (版の番号も) は、どちらにも同じように入る。
+        assert_eq!(
+            encode(&old).expect("encode"),
+            encode(&real).expect("encode"),
+            "{name}"
+        );
     }
 }
 

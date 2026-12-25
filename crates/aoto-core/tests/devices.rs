@@ -13,7 +13,7 @@ use std::collections::BTreeSet;
 
 use aoto_core::{
     Catalog, ChainError, Command, CommandError, Device, DeviceKind, DeviceSettings, ParamError,
-    ParamId, ParamValue, Range, Session, LEGACY_CHAIN, MAX_DEVICES_PER_TRACK,
+    ParamId, ParamValue, Range, Session, LEGACY_CHAIN, MAX_DEVICES_PER_TRACK, MAX_HISTORY_DEVICES,
 };
 
 /// 1 トラックだけのセッション。チェーンは、新しいトラックの並び (`LEGACY_CHAIN`)。
@@ -483,6 +483,72 @@ fn the_instrument_stays_first_and_a_chain_holds_a_bounded_number_of_devices() {
         "デバイスの ID が重なっています"
     );
     assert_eq!(devices(&session)[0].kind(), DeviceKind::Instrument);
+}
+
+/// 長い履歴を持つデバイスは、プロジェクト全体で上限まで。どのトラックに、どちらの種類を挿しても数える。ほかの種類は挿せる。
+/// 1 つ抜けば、また 1 つ挿せる。上限を超えたファイルや、履歴の変更も断る。
+#[test]
+fn a_project_holds_a_limited_number_of_devices_with_a_long_history() {
+    let insert = |track: usize, kind| Command::DeviceInsert {
+        track: track.into(),
+        position: 2,
+        kind,
+    };
+    let mut session = Session::default();
+    let tracks = 1 + MAX_HISTORY_DEVICES / 8;
+    for _ in 0..tracks {
+        let add = Command::TrackAdd {
+            name: "x".to_owned(),
+        };
+        session.dispatch(&add).expect("a track");
+    }
+    for n in 0..MAX_HISTORY_DEVICES {
+        let kind = [DeviceKind::Delay, DeviceKind::Reverb][n % 2];
+        session
+            .dispatch(&insert(1 + n % tracks, kind))
+            .expect("insert");
+    }
+    assert_eq!(session.project().validate(), Ok(()));
+    for kind in [DeviceKind::Delay, DeviceKind::Reverb] {
+        let full = refused(&mut session, &insert(tracks, kind));
+        assert_eq!(full, CommandError::Chain(ChainError::TooManyHistories));
+    }
+    session
+        .dispatch(&insert(tracks, DeviceKind::Eq))
+        .expect("another kind");
+
+    // コマンドでは作れない状態: 上限ちょうどのプロジェクトに、もう 1 つ持つファイル。
+    let mut file = serde_json::to_value(&session).expect("json");
+    let devices = &mut file["project"]["tracks"][0]["devices"];
+    let mut extra = devices[1].clone();
+    extra["id"] = 9_000.into();
+    devices.as_array_mut().expect("devices").push(extra);
+    let forged: Session = serde_json::from_value(file).expect("session");
+    let error = forged
+        .project()
+        .validate()
+        .expect_err("too many")
+        .to_string();
+    assert!(error.contains("at most 96 delays and reverbs"), "{error}");
+
+    // 抜いて、代わりに 1 つ挿したあとで、履歴だけが「もう 1 つ足す」ことになっていても、断って何も変えない。
+    let remove = Command::DeviceRemove {
+        track: 1.into(),
+        device: 2.into(),
+    };
+    session.dispatch(&remove).expect("remove");
+    let mut file = serde_json::to_value(&session).expect("json");
+    let extra = &mut file["project"]["tracks"][1]["devices"];
+    let mut copy = extra[1].clone();
+    copy["id"] = 9_001.into();
+    extra.as_array_mut().expect("devices").push(copy);
+    let mut forged: Session = serde_json::from_value(file).expect("session");
+    assert_eq!(forged.project().validate(), Ok(()));
+    refused(&mut forged, &Command::Undo);
+
+    session
+        .dispatch(&insert(1, DeviceKind::Reverb))
+        .expect("room again");
 }
 
 /// 挿す・動かす・バイパスする・抜くの結果と、Undo → Redo で ID まで同じ状態に戻ること。

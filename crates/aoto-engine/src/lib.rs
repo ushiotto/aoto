@@ -32,7 +32,7 @@ use aoto_core::{
     Runtime, SampleFrame, SampleRate, TrackId, MAX_TRACKS,
 };
 use chain::{Chain, Frame, Tables, TailBound};
-use launch::{Lane, Launches, Now, TrackLane};
+use launch::{Fired, Lane, Launches, Now, TrackLane};
 use meters::{Board, Window};
 use metronome::{Beat, Metronome};
 use plan::{ClipPlan, RenderPlan, Stamp};
@@ -73,9 +73,34 @@ struct Slots {
     /// 置き場ごとの、そのトラックの起動の状態 ([`launch`])。
     lanes: Vec<Lane>,
     /// 置き場ごとの、発音を最後に合わせた起動の世代 (鳴っていなければ 0)。違う世代が鳴っていたら、起動し直されている。
+    /// フォローアクションで移ったばかりなら [`MOVED`] (世代は同じでも、合わせ直す)。
     sounded: Vec<u64>,
     /// 最後に合わせた計画のトラック (並び順) ごとの、置き場の番号。
     route: Vec<usize>,
+}
+
+/// 起動の世代ではない数: フォローアクションで移ったばかりの置き場の印 ([`Slots::sounded`])。
+const MOVED: u64 = u64::MAX;
+
+/// 動いている曲の、いまのところ ([`Slots::adopt`])。
+#[derive(Clone, Copy)]
+struct Clock<'a> {
+    timeline: &'a Timeline,
+    /// 次に書くフレーム。
+    frame: SampleFrame,
+    /// ループを折り返したフレームで、そのフレームの頭の拍より前に受け持つ長さ (ふだんは 0)。
+    lead: Beats,
+}
+
+/// どの置き場を、計画といまの位置に合わせるか ([`Slots::adopt`])。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Whose {
+    /// すべて (計画が替わった)。
+    All,
+    /// すべて。その前に、押さえている発音をすべて離す (鳴らし直し、頭出し、カウントインの終わり)。
+    Retriggered,
+    /// 鳴っている起動が変わったところだけ (計画も位置も、そのまま)。
+    Changed,
 }
 
 impl Slots {
@@ -156,20 +181,36 @@ impl Slots {
         }
     }
 
-    /// 待っている依頼があるか。
+    /// 待っている依頼か、次のフォローアクションがあるか。
     fn waiting(&self) -> bool {
-        self.lanes.iter().any(|lane| lane.queued.is_some())
+        self.lanes.iter().any(Lane::is_waiting)
     }
 
-    /// 待っている依頼のうち、拍 `before` より前のものを起こす ([`Lane::due`])。1 つでも起きたら真。
-    fn due(&mut self, plan: &RenderPlan, before: Beats, wrapped: Option<Beats>) -> bool {
-        let mut fired = false;
+    /// 待っている依頼とフォローアクションのうち、頭の拍が `now.0`、次のフレームの頭の拍が `now.1` のフレームのものを起こす
+    /// ([`Lane::due`])。鳴らすものが 1 つでも変わったら真。起きたフォローアクションの数を `follows` に足す。
+    fn due(
+        &mut self,
+        plan: &RenderPlan,
+        now: (Beats, Beats),
+        wrapped: Option<Beats>,
+        follows: &mut u64,
+    ) -> bool {
+        let mut changed = false;
         for (track, route) in plan.tracks().iter().zip(&self.route) {
-            if let Some(lane) = self.lanes.get_mut(*route) {
-                fired |= lane.due(track, before, wrapped);
+            let (Some(lane), Some(sounded)) =
+                (self.lanes.get_mut(*route), self.sounded.get_mut(*route))
+            else {
+                continue;
+            };
+            let fired = lane.due(track, plan.follow_seed(), now, wrapped);
+            changed |= matches!(fired, Fired::Request | Fired::Moved);
+            *follows += u64::from(matches!(fired, Fired::Moved | Fired::Stayed));
+            if fired == Fired::Moved {
+                // 起動の世代は同じでも、別のクリップか、頭からやり直したクリップ: 起動し直したのと同じに、押さえている発音を離す。
+                *sounded = MOVED;
             }
         }
-        fired
+        changed
     }
 
     /// 割り当てた置き場 ([`seat`](Self::seat)) の、エフェクトとストリップの値と、押さえている発音を、計画 `plan` と、
@@ -183,16 +224,20 @@ impl Slots {
     /// では、そのフレームで鳴っている途中のノートを、途中から鳴らし始める ([`voices`] の「途中から鳴らす」)。
     /// 読んだノートの数を `index_reads` に足す。
     ///
-    /// 同じ中身の計画で 2 度呼んでも、1 度と同じ。
+    /// 同じ中身の計画で 2 度呼んでも、1 度と同じ。だから、計画も位置もそのままで起動だけが起きたとき (`whose` が
+    /// [`Whose::Changed`]) は、鳴っている起動が変わったトラックだけを合わせれば足りる: 仕事は、トラックの数ではなく、
+    /// 起きた数で決まる。
     fn adopt(
         &mut self,
         plan: &RenderPlan,
-        clock: Option<(&Timeline, SampleFrame)>,
+        whose: Whose,
+        clock: Option<Clock<'_>>,
         tuning: &Tuning,
         chains: &mut [Chain],
         index_reads: &mut u64,
     ) {
-        let song = clock.map_or(Beats::ZERO, |(timeline, frame)| timeline.beats_at(frame));
+        let song = clock.map_or(Beats::ZERO, |at| at.timeline.beats_at(at.frame));
+        let lead = clock.map_or(Beats::ZERO, |at| at.lead);
         let tracks = plan.tracks().iter().zip(chains);
         for ((track, chain), index) in tracks.zip(self.route.iter().copied()) {
             let (Some(lane), Some(strip), Some(pool), Some(sounded)) = (
@@ -203,19 +248,25 @@ impl Slots {
             ) else {
                 continue;
             };
-            if let Some((timeline, frame)) = clock {
-                lane.rewind(track, song, timeline.beats_at(frame.saturating_add(1)));
+            if whose == Whose::Changed && *sounded == lane.active.map_or(0, |own| own.launch) {
+                continue;
+            }
+            if let Some(at) = clock {
+                let next = at.timeline.beats_at(at.frame.saturating_add(1));
+                lane.rewind(track, song, next);
             }
             let sounding = lane.sounding(track);
             let launch = lane.active.map_or(0, |active| active.launch);
-            // 起動し直したトラック: 押さえている発音を離して、クリップに入り直したものとして扱う。
+            // 起動し直した (か、フォローアクションで移った) トラック: 押さえている発音を離して、クリップに入り直したものとして扱う。
             if *sounded != launch {
                 pool.release_all(tuning);
             }
             *sounded = launch;
             // ここから先の位置は、クリップの頭から数える。
             let origin = sounding.map_or(ClipOrigin::SONG_START, |(_, origin)| origin);
-            let position = origin.elapsed(song).ticks();
+            // ループを折り返したフレームは、折り返す前の拍から始まっている。続けて書く範囲 (`ClipPlan::schedule_from`) と同じところから
+            // 数えないと、そのあいだに始まるノートが、途中から鳴るものと、これから始まるものの、2 つになる。
+            let position = origin.elapsed(song).ticks().saturating_sub(lead.ticks());
             let clip = clock.and(sounding).map(|(clip, _)| clip);
             let entered = pool.reconcile(clip, position, tuning);
             // 鳴り終わって、遅らせている音だけが残っているトラックは、ストリップの値だけを合わせる。
@@ -227,7 +278,13 @@ impl Slots {
             if chain.is_active() {
                 strip.settle(&track.strip, plan.sample_rate());
             }
-            let (Some(clip), Some((timeline, frame))) = (clip, clock) else {
+            let (
+                Some(clip),
+                Some(Clock {
+                    timeline, frame, ..
+                }),
+            ) = (clip, clock)
+            else {
                 continue;
             };
             if entered && clip.fits(timeline.whole_ticks_per_frame()) {
@@ -258,6 +315,8 @@ pub struct Work {
     /// ブロックの途中で起きた、トランスポートの切り替わり (ループの折り返し、カウントインの終わり) の数。
     /// 1 つにつき、置き場を計画に合わせ直す (トラックの数と、途中から鳴らす発音の数の仕事)。
     pub jumps: u64,
+    /// 起きたフォローアクションの数 (何もしなかったものも数える)。1 つのフレームに、トラックごとに 1 つまで。
+    pub follows: u64,
     /// チェーンとストリップを通し、測って、足したフレームの数 (トラックごとに数える)。無音と決まっている区間は通さない。
     pub mixed_frames: u64,
     /// センドと、つなぎ替えている途中の出力に、流したフレームの数 (道ごとに数える)。
@@ -480,7 +539,13 @@ impl Engine {
         for (place, (owner, lane)) in launches.lanes.iter_mut().zip(seated) {
             *place = owner
                 .filter(|_| *lane != Lane::EMPTY)
-                .map(|track| TrackLane { track, lane: *lane });
+                .map(|track| TrackLane {
+                    track,
+                    lane: Lane {
+                        next: None,
+                        ..*lane
+                    },
+                });
         }
         launches
     }
@@ -500,6 +565,11 @@ impl Engine {
         self.adopted = None;
         for pool in &mut self.slots.pools {
             pool.release_all(&self.tuning);
+        }
+        // 移った先では、そこから先の最初のフォローアクションから。
+        let lanes = self.slots.lanes.iter_mut();
+        for active in lanes.filter_map(|lane| lane.active.as_mut()) {
+            active.done = Beats::ZERO;
         }
     }
 
@@ -637,7 +707,11 @@ impl Engine {
             self.slots
                 .launch(plan, self.launched, &now, &mut self.chains);
             self.launched = plan.launches();
-            self.enter(plan, turn == Turn::Retriggered, silent);
+            let whose = match turn {
+                Turn::Retriggered => Whose::Retriggered,
+                Turn::Kept => Whose::All,
+            };
+            self.enter(plan, whose, Beats::ZERO, silent);
         }
 
         let mut rest = out;
@@ -673,12 +747,12 @@ impl Engine {
                     }
                 }
                 let silent = self.is_silent();
-                self.enter(plan, true, silent);
+                self.enter(plan, Whose::Retriggered, lead, silent);
             }
             if self.launch_due(plan, wrapped) {
                 self.work.jumps += 1;
                 let silent = self.is_silent();
-                self.enter(plan, false, silent);
+                self.enter(plan, Whose::Changed, lead, silent);
             }
             let left = u64::try_from(rest.len() / 2).unwrap_or(u64::MAX);
             let run = self.transport.run(plan.transport(), self.frame, left);
@@ -690,7 +764,7 @@ impl Engine {
         }
     }
 
-    /// 曲が動いていれば、次に書くフレームで起きる起動と停止を起こす。1 つでも起きたら真。
+    /// 曲が動いていれば、次に書くフレームで起きる起動・停止・フォローアクションを起こす。鳴らすものが 1 つでも変わったら真。
     fn launch_due(&mut self, plan: &RenderPlan, wrapped: Option<Beats>) -> bool {
         if !self.slots.waiting() {
             return false;
@@ -698,11 +772,12 @@ impl Engine {
         let Some(timeline) = self.transport.timeline() else {
             return false;
         };
-        let before = timeline.beats_at(self.frame.saturating_add(1));
-        self.slots.due(plan, before, wrapped)
+        let next = self.frame.saturating_add(1);
+        let now = (timeline.beats_at(self.frame), timeline.beats_at(next));
+        self.slots.due(plan, now, wrapped, &mut self.work.follows)
     }
 
-    /// 次に起動か停止が起きるまでのフレーム数。曲が止まっているか、待っているものがなければ `None`。
+    /// 次に起動・停止・フォローアクションが起きるまでのフレーム数。曲が止まっているか、待っているものがなければ `None`。
     fn frames_to_launch(&self) -> Option<u64> {
         let timeline = self.transport.timeline()?;
         let waiting = self.slots.lanes.iter();
@@ -710,20 +785,25 @@ impl Engine {
         Some(next.frames_since(self.frame).unwrap_or(0).max(1))
     }
 
-    /// 置き場を、計画といまの位置に合わせる。`retrigger` なら、その前に、押さえている発音をすべて離す
+    /// 置き場を、計画といまの位置に合わせる。[`Whose::Retriggered`] なら、その前に、押さえている発音をすべて離す
     /// (鳴らし直し・頭出し・カウントインの終わり: 移った先で鳴っているはずのノートは、途中から鳴る)。
     ///
     /// 値の目標が同じなら、向かう途中のもの (ストリップ、マスター) は、そのまま続く: 頭出しをしても、傾斜は
     /// やり直しにも飛ばしにもならない。`silent` は、合わせる前に、鳴っているものがなかったか ([`Self::is_silent`])。
-    fn enter(&mut self, plan: &RenderPlan, retrigger: bool, silent: bool) {
-        if retrigger {
+    fn enter(&mut self, plan: &RenderPlan, whose: Whose, lead: Beats, silent: bool) {
+        if whose == Whose::Retriggered {
             for pool in &mut self.slots.pools {
                 pool.release_all(&self.tuning);
             }
         }
         self.slots.adopt(
             plan,
-            self.transport.timeline().map(|clock| (clock, self.frame)),
+            whose,
+            self.transport.timeline().map(|timeline| Clock {
+                timeline,
+                frame: self.frame,
+                lead,
+            }),
             &self.tuning,
             &mut self.chains,
             &mut self.work.index_reads,

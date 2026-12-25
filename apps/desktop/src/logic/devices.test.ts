@@ -33,7 +33,7 @@ const without = (id: DeviceId): Project =>
   project({ tracks: [track({ devices: bass.devices.filter((device) => device.id !== id) })] });
 
 test("every kind but the source can be added, in the order of the table", () => {
-  expect(EFFECT_KINDS).toEqual(["drive", "crush", "filter", "gain", "eq", "saturator"]);
+  expect(EFFECT_KINDS).toEqual(["drive", "crush", "filter", "gain", "eq", "saturator", "delay", "reverb"]);
 });
 
 test("without a source, the first effect can move and others can move before it", () => {

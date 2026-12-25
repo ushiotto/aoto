@@ -21,8 +21,11 @@
 //!
 //! 出したことのある手順は書き換えない。直したいときは、次の版の手順として足す。
 
+mod kinds;
 mod v0_to_v1;
 mod v10_to_v11;
+mod v11_to_v12;
+mod v12_to_v13;
 mod v1_to_v2;
 mod v2_to_v3;
 mod v3_to_v4;
@@ -77,6 +80,8 @@ pub const STEPS: &[Step] = &[
     v8_to_v9::STEP,
     v9_to_v10::STEP,
     v10_to_v11::STEP,
+    v11_to_v12::STEP,
+    v12_to_v13::STEP,
 ];
 
 /// 版 `version` のペイロードを、いまの版まで上げる。

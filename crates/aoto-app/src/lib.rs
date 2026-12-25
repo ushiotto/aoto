@@ -631,13 +631,19 @@ impl App {
     pub fn view(&self) -> View {
         let session = self.document.session();
         let assets = self.asset_states();
+        // 位置とスロットも、書き出しが鳴らす再生の状態も、1 度だけ読んだ同じ報告から作る。セッションは進めない (読むだけ)。
+        let heard = self.sound.playhead(&self.document);
+        let runtime = heard.as_ref().map_or_else(
+            || session.runtime().clone(),
+            |heard| session.runtime_as_of(&heard.launches),
+        );
         View {
             document: self.document.id(),
             sequence: self.sequence,
             project: session.project().clone(),
             revision: session.revision(),
-            runtime: session.runtime().clone(),
-            playhead: self.playhead().playhead,
+            playhead: Playhead::of(session.project(), &runtime, heard),
+            runtime,
             path: self
                 .document
                 .path()

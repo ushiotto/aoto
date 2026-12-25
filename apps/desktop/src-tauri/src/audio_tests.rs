@@ -2744,6 +2744,68 @@ fn launches_do_not_pile_up_without_a_stream_and_survive_a_new_one() {
     assert!(show().runtime.requests_of(first).len() <= 4);
 }
 
+/// フォローアクションが止めた・移したことは、そのあとに何も操作しなくても、`show` の再生の状態に出る: いま鳴っているものの
+/// 書き出しは、表示と同じ報告のものを鳴らす。何度読んでも、同じ。
+#[test]
+fn what_show_says_is_sounding_is_what_a_live_export_plays() {
+    use aoto_core::{FollowDeed, FollowUnit};
+    let follow = |scene: usize, a| Command::ClipSetFollow {
+        track: 1.into(),
+        scene: scene.into(),
+        count: 1,
+        unit: FollowUnit::Beats,
+        a,
+        chance_a: 100,
+        b: FollowDeed::Nothing,
+        chance_b: 0,
+    };
+    // 174 BPM、48 kHz: 1 拍は 16,551.7 フレーム。
+    for (deed, sounding) in [(FollowDeed::Stop, None), (FollowDeed::Next, Some(1))] {
+        let rig = Rig::stopped(vec![device("mock:a")], Preferences::nowhere());
+        rig.state.launch_audio();
+        rig.edit(follow(1, deed));
+        rig.edit(launch(1, 1));
+        rig.mock.pump(480).expect("a stream");
+        let show = || handle(&rig.state, &Request::Show).expect("show");
+        assert_eq!(show().runtime.playing().len(), 1);
+        for _ in 0..40 {
+            rig.mock.pump(480).expect("a stream");
+        }
+        let view = show();
+        let clip = sounding.map(|scene: usize| {
+            let clip = view.project.tracks[0].clips[scene].as_ref();
+            clip.expect("a clip").id
+        });
+        let slots: Vec<_> = view.playhead.slots.iter().map(|slot| slot.clip).collect();
+        assert_eq!(slots, Vec::from_iter(clip));
+        let playing: Vec<_> = view.runtime.playing().iter().map(|own| own.clip).collect();
+        assert_eq!(playing, slots);
+        let heard = aoto_engine::render_offline(&view.project, &view.runtime, 48_000, 20_000);
+        assert_eq!(heard.iter().any(|x| *x != 0.0), clip.is_some());
+        let again = show();
+        assert_eq!(
+            (again.runtime, again.sequence),
+            (view.runtime, view.sequence)
+        );
+
+        // 起動したクリップを消しても、移った先は続く。それが止まれば、どちらも空。
+        if clip.is_some() {
+            rig.edit(Command::ClipClear {
+                track: 1.into(),
+                scene: 1.into(),
+            });
+            assert_eq!(show().runtime.playing().len(), 1);
+            rig.edit(follow(2, FollowDeed::Stop));
+            for _ in 0..80 {
+                rig.mock.pump(480).expect("a stream");
+            }
+            let view = show();
+            assert_eq!(view.playhead.slots, []);
+            assert_eq!(view.runtime.playing(), []);
+        }
+    }
+}
+
 /// 前の文書について当てたことは、次の文書の依頼を消さない (世代は、文書ごとに 1 から数え直す)。
 #[test]
 fn what_was_applied_for_the_last_document_says_nothing_about_the_next() {

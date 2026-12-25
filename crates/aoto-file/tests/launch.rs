@@ -52,6 +52,7 @@ fn the_history_of_launch_settings_survives_a_save() {
     let quarter = ClipLaunchSettings {
         mode: LaunchMode::Toggle,
         quantize: Some(LaunchQuantize::Quarter),
+        follow: None,
     };
     assert_eq!(clip(&session), quarter);
     session.dispatch(&Command::Redo).expect("redo");

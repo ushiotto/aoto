@@ -82,11 +82,18 @@ pub(crate) trait Raw: Copy {
 #[error("{0}")]
 pub struct InvalidSelector(String);
 
+impl InvalidSelector {
+    /// `found` は、`forms` のどれでもない。
+    pub(crate) fn expected(forms: &str, found: &str) -> Self {
+        Self(format!("expected {forms}, found \"{found}\""))
+    }
+}
+
 /// `digits` (`whole` から `id:` などを除いた残り) を数として読む。`forms` は、その場所に書ける形の説明。
 fn parse_number<T: FromStr>(digits: &str, whole: &str, forms: &str) -> Result<T, InvalidSelector> {
     digits
         .parse()
-        .map_err(|_| InvalidSelector(format!("expected {forms}, found \"{whole}\"")))
+        .map_err(|_| InvalidSelector::expected(forms, whole))
 }
 
 macro_rules! entity_id {
@@ -175,6 +182,14 @@ entity_id!(
 
 impl TrackId {
     /// [`get`](Self::get) の逆。音声スレッドが、原子的な数で伝えたトラックを読み戻すためのもの (新しい ID は、これでは作らない)。
+    #[must_use]
+    pub const fn from_number(number: u64) -> Self {
+        Self(number)
+    }
+}
+
+impl ClipId {
+    /// [`get`](Self::get) の逆 ([`TrackId::from_number`] と同じ使いみち)。
     #[must_use]
     pub const fn from_number(number: u64) -> Self {
         Self(number)
