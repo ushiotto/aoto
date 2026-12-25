@@ -85,6 +85,7 @@
 | Workspace › Preferences | button | `既定についていく` | クリック | `audio_set` |
 | Workspace › Preferences › Pick | combobox | `サンプルレート` | 選択 | `audio_set` |
 | Workspace › Preferences › Pick | combobox | `バッファ` | 選択 | `audio_set` |
+| Workspace › Preferences › Pick | combobox | `出力チャンネル` | 選択 | `audio_set` |
 | Workspace › Preferences | button | `Restart` | クリック | `audio_restart` |
 | Workspace › Preferences | button | `音声の設定を閉じる` | クリック | — (画面の中だけ) |
 | Workspace › StatusBar | button | `ショートカットの一覧` | クリック | — (画面の中だけ) |

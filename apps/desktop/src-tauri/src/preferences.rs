@@ -5,12 +5,13 @@
 //! プロジェクトファイルとは別のもの: プロジェクトにも Undo の履歴にも、ここの中身は入らない。
 //!
 //! ```json
-//! {"format":"aoto-preferences","version":1,"audio":{"device":"default","sample_rate":"default","buffer":"default"}}
+//! {"format":"aoto-preferences","version":1,"audio":{"device":"default","sample_rate":"default","buffer":"default","pair":"1/2"}}
 //! ```
 //!
 //! - **読めなくても、起動は止めない。** ファイルがなければ既定の設定。壊れている・知らない版・知らない項目があるときも
 //!   既定の設定で始め、理由を返す ([`Loaded::warning`]。呼ぶ側が、状態の出来事として知らせる)。読めなかったファイルは、
 //!   次に設定を書くまで、そのまま残す。
+//! - **`pair` (左右を出す組) が無いファイルは、`1/2` と読む** (組を選べる前の aoto が書いたもの)。
 //! - **書くときは、途中で切れても前の中身が残るようにする。** 隣に新しく作ったファイルに書き、ディスクまで届けて
 //!   (`sync_all`) から置き換え、フォルダもディスクまで届ける。
 //! - **設定ファイルは、利用者だけが読み書きできる (0600)。** 書きかけのファイルは、作るときから 0600 で、必ず新しく作る
@@ -187,7 +188,7 @@ fn parse(text: &[u8]) -> Result<AudioSettings, String> {
 
 #[cfg(test)]
 mod tests {
-    use aoto_ipc::{BufferChoice, DeviceChoice, RateChoice};
+    use aoto_ipc::{BufferChoice, ChannelPair, DeviceChoice, RateChoice};
 
     use super::*;
 
@@ -203,6 +204,7 @@ mod tests {
             device: DeviceChoice::Id("coreaudio:some device".to_owned()),
             sample_rate: RateChoice::Hz(96_000),
             buffer: BufferChoice::Frames(256),
+            pair: "3/4".parse().expect("pair"),
         }
     }
 
@@ -239,7 +241,7 @@ mod tests {
         assert_eq!(
             text,
             "{\"format\":\"aoto-preferences\",\"version\":1,\"audio\":{\"device\":{\"id\":\"coreaudio:some device\"},\
-             \"sample_rate\":{\"hz\":96000},\"buffer\":{\"frames\":256}}}\n"
+             \"sample_rate\":{\"hz\":96000},\"buffer\":{\"frames\":256},\"pair\":\"3/4\"}}\n"
         );
         let _ = fs::remove_dir_all(&dir);
     }
@@ -282,6 +284,32 @@ mod tests {
                 "cannot read the preferences",
             ),
         ];
+        // 出力チャンネルの組として読めないもの。
+        let pairs = [
+            "\"2/3\"",
+            "\"3/5\"",
+            "\"0/1\"",
+            "\"4/3\"",
+            "\"03/4\"",
+            "\"65535/65536\"",
+            "\"\"",
+            "\"default\"",
+            "3",
+            "null",
+            "[3,4]",
+            "{\"left\":3}",
+        ]
+        .map(|pair| {
+            good.replace(
+                "\"buffer\":\"default\"",
+                &format!("\"buffer\":\"default\",\"pair\":{pair}"),
+            )
+        });
+        let cases = cases.into_iter().chain(
+            pairs
+                .iter()
+                .map(|text| (text.as_str(), "cannot read the preferences")),
+        );
         let preferences = Preferences::at(path.clone());
         for (text, reason) in cases {
             fs::write(&path, text).expect("write");
@@ -298,6 +326,8 @@ mod tests {
         let loaded = preferences.load();
         assert_eq!(loaded.warning, None);
         assert_eq!(loaded.audio.sample_rate, RateChoice::Hz(44_100));
+        // (これは、組を選べる前の aoto が書いた形でもある: 組は 1/2。)
+        assert_eq!(loaded.audio.pair, ChannelPair::FIRST);
         // 次に書けば、読めるファイルになる。
         fs::write(&path, "garbage").expect("write");
         preferences.save(&chosen()).expect("save");

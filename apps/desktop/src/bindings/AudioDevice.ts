@@ -18,7 +18,7 @@ name: string,
  */
 is_default: boolean, 
 /**
- * 出力のチャンネル数。
+ * 出力のチャンネル数。選べる組 ([`ChannelPair`]) は、これで決まる。
  */
 channels: number, 
 /**
