@@ -208,6 +208,7 @@ fn every_partition_of_the_adversarial_clip_matches_an_oracle_that_shares_no_engi
     let mut checked = 0usize;
     for cuts in 0..512u32 {
         let mut engine = Engine::new(RATE);
+        let plan = plan.clone();
         let mut actual = Vec::with_capacity(20);
         let mut end = 0u64;
         for frames in partition(cuts) {

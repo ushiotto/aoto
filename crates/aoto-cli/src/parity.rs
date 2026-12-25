@@ -18,8 +18,8 @@ use std::sync::{Arc, Mutex, MutexGuard};
 
 use aoto_app::{App, Document};
 use aoto_core::{
-    CommandClass, DeviceKind, Distortion, Filter, Generation, Instrument, MixParam, ParamId,
-    Session,
+    BandSwitch, CommandClass, DeviceKind, Distortion, Filter, Generation, Instrument, MixParam,
+    ParamId, SatShape, Session,
 };
 use aoto_ipc::strategies::{
     aim, any_request, ANOTHER_DOCUMENT, AUDIO_DEVICES, CURRENT_DOCUMENT, JOURNALS,
@@ -1149,6 +1149,42 @@ fn table() -> Vec<(Request, bool)> {
         ok(Command::DeviceRemove {
             track,
             device: 6.into(),
+        }),
+        ok(Command::DeviceInsert {
+            track,
+            position: 2,
+            kind: DeviceKind::Eq,
+        }),
+        ok(Command::DeviceSetParam {
+            track,
+            device: 2.into(),
+            param: ParamId::EqLowCut,
+            value: BandSwitch::Enabled.into(),
+        }),
+        ok(Command::DeviceSetParam {
+            track,
+            device: 2.into(),
+            param: ParamId::EqBell1Db,
+            value: (-7.5).into(),
+        }),
+        ok(Command::DeviceRemove {
+            track,
+            device: 2.into(),
+        }),
+        ok(Command::DeviceInsert {
+            track,
+            position: 2,
+            kind: DeviceKind::Saturator,
+        }),
+        ok(Command::DeviceSetParam {
+            track,
+            device: 2.into(),
+            param: ParamId::SatShape,
+            value: SatShape::Diode.into(),
+        }),
+        ok(Command::DeviceRemove {
+            track,
+            device: 2.into(),
         }),
         no(Command::DeviceRemove {
             track,

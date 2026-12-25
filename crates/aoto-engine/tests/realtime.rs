@@ -185,14 +185,17 @@ fn render_never_allocates_on_the_timeline_path() {
         .dispatch(&Command::TempoSet { bpm: 173.25 })
         .expect("tempo");
 
-    let (fast, slow) = (plan(&s), plan(&slower));
+    let fast = plan(&s);
+    let alternating: Vec<_> = (0..40)
+        .map(|round| plan(if round % 2 == 0 { &slower } else { &s }))
+        .collect();
     let mut engine = Engine::new(48_000);
     let mut long = vec![0.0f32; 96_000];
     let mut short = vec![0.0f32; 256];
     assert_no_alloc(|| {
         engine.render(&fast, &mut long);
-        for round in 0..40 {
-            engine.render(if round % 2 == 0 { &slow } else { &fast }, &mut short);
+        for plan in &alternating {
+            engine.render(plan, &mut short);
         }
     });
     assert!(long.iter().any(|x| *x != 0.0));
@@ -322,7 +325,7 @@ fn a_new_plan_arriving_mid_stream_costs_the_callback_no_allocation_and_no_free()
 }
 
 /// 鳴らしている最中にチェーンを編集しても (デバイスを挿す・値を動かす・動かす・バイパスする・抜く・Undo で戻す)、
-/// コールバックは確保も解放もしない。デバイスの状態の置き場は `Engine::new` が持っていて、増えも減りもしない。
+/// コールバックは確保も解放もしない。デバイスの状態の置き場は計画が持ってきて、前の置き場は計画と一緒に帰る。
 /// チェーンを持つ計画 (`Vec`) を解放するのは、制御側の `send` / `reclaim` (ここでは `assert_no_alloc` の外)。
 #[test]
 fn editing_the_device_chain_mid_note_costs_the_callback_no_allocation_and_no_free() {
@@ -401,7 +404,8 @@ fn editing_the_device_chain_mid_note_costs_the_callback_no_allocation_and_no_fre
 
     // 上限いっぱいのチェーンでも同じ。
     while s.project().tracks[0].devices.len() < aoto_core::MAX_DEVICES_PER_TRACK {
-        let kind = DeviceKind::ALL[1 + s.project().tracks[0].devices.len() % 4];
+        let kind =
+            DeviceKind::ALL[1 + s.project().tracks[0].devices.len() % (DeviceKind::ALL.len() - 1)];
         s.dispatch(&Command::DeviceInsert {
             track,
             position: 2,
@@ -417,6 +421,72 @@ fn editing_the_device_chain_mid_note_costs_the_callback_no_allocation_and_no_fre
         kind: DeviceKind::Gain,
     };
     assert!(s.dispatch(&full).is_err(), "上限を超えては挿せない");
+}
+
+/// EQ とサチュレーターを挿す・動かす・バイパスする・抜くあいだも、確保も解放もしない。
+#[test]
+fn the_new_devices_cost_the_callback_no_allocation_and_no_free() {
+    let mut s = Session::demo();
+    s.dispatch(&Command::SceneLaunch { scene: 3.into() })
+        .expect("launch");
+    let (mut sender, mut receiver) = exchange(Capacity::of::<4>());
+    let mut engine = Engine::new(48_000);
+    let mut out = vec![0.0f32; 2 * 100];
+    let track = 1.into();
+    let set = |device: usize, param, value: aoto_core::ParamValue| Command::DeviceSetParam {
+        track,
+        device: device.into(),
+        param,
+        value,
+    };
+    let insert = |kind| Command::DeviceInsert {
+        track,
+        position: 2,
+        kind,
+    };
+    let mut heard = 0;
+    for round in 0..20u8 {
+        let level = f32::from(round);
+        let bypass = |bypassed| Command::DeviceSetBypass {
+            track,
+            device: 2.into(),
+            bypassed,
+        };
+        let cycle = [
+            insert(DeviceKind::Saturator),
+            insert(DeviceKind::Eq),
+            set(2, ParamId::EqLowCut, aoto_core::BandSwitch::Enabled.into()),
+            set(2, ParamId::EqBell1Db, level.into()),
+            set(2, ParamId::EqBell1Hz, (300.0 + level * 50.0).into()),
+            set(3, ParamId::SatDriveDb, level.into()),
+            set(3, ParamId::SatShape, aoto_core::SatShape::Sine.into()),
+            bypass(true),
+            bypass(false),
+            Command::DeviceRemove {
+                track,
+                device: 2.into(),
+            },
+            Command::DeviceRemove {
+                track,
+                device: 2.into(),
+            },
+            Command::Undo,
+            Command::Redo,
+        ];
+        for command in cycle {
+            s.dispatch(&command).expect("edit");
+            sender.send(plan(&s));
+            assert_no_alloc(|| {
+                callback(&mut receiver, &mut engine, &mut out);
+                callback(&mut receiver, &mut engine, &mut out);
+            });
+            heard += usize::from(out.iter().any(|x| *x != 0.0));
+        }
+    }
+    assert!(
+        heard > 200,
+        "ほとんどのブロックで音が出ているはず ({heard} / 260)"
+    );
 }
 
 /// 2 回のコールバックのあいだにたくさんの計画が届いても、コールバックは確保も解放もせず、いちばん新しいものを鳴らす。

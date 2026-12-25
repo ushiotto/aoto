@@ -3,7 +3,7 @@
 # (tests/migrated_audio.rs の先頭)。
 #
 # macos-aarch64: 手元で記録した。CI (macos-latest) の desktop ジョブでも同じ値。
-# linux-x86_64:  be47388 を CI (ubuntu-latest) で動かして出た行。16 個のうち 15 個は macos-aarch64 と同じ値で、
+# linux-x86_64:  be47388 を CI (ubuntu-latest) で動かして出た行。`demo_eq_saturator` のほかの 16 個のうち 15 個は macos-aarch64 と同じ値で、
 #                違うのは solo_saw_fold_bandpass だけ (三角関数の最下位ビット)。
 macos-aarch64 demo_drop 7a584cd065f89911
 macos-aarch64 demo_shaped 3dfc83f1aecd2cb1
@@ -11,6 +11,7 @@ macos-aarch64 solo_saw 50fb6613be252489
 macos-aarch64 solo_kick e482def85a355dcd
 macos-aarch64 solo_hat 1987773da6a5c8fd
 macos-aarch64 solo_saw_fold_bandpass c59f2c4060860581
+macos-aarch64 demo_eq_saturator 0ea0a0f923640ba1
 macos-aarch64 v4-early/scene-1 c8a562c086ef2d2d
 macos-aarch64 v4-early/scene-2 64212afe8f7f0671
 macos-aarch64 v4-history/scene-1 7a3e8024d02edb55

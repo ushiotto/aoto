@@ -645,7 +645,7 @@ fn emit(mut to: impl Write, line: &str, code: ExitCode) -> ExitCode {
 fn parameters_help() -> String {
     let rows = Catalog::descriptors().map(|parameter| {
         format!(
-            "  {:<14} {:<11} {}. default {}",
+            "  {:<16} {:<11} {}. default {}",
             parameter.id.name(),
             parameter.device.name(),
             parameter.allowed(),
@@ -653,7 +653,7 @@ fn parameters_help() -> String {
         )
     });
     let header = format!(
-        "PARAM (name, the device kind that has it, VALUE):\n  {:<14} {:<11} VALUE",
+        "PARAM (name, the device kind that has it, VALUE):\n  {:<16} {:<11} VALUE",
         "PARAM", "DEVICE"
     );
     std::iter::once(header)
@@ -832,6 +832,19 @@ mod tests {
         let shown = serde_json::to_value(session.view()).expect("view");
         let shown = shown["parameters"].as_array().expect("parameters").clone();
         assert_eq!(shown.len(), ParamId::all().count());
+        // 新しいトラックのチェーンにない種類のデバイスは、音源のすぐあとに挿す。
+        for kind in aoto_core::DeviceKind::ALL {
+            let track = &session.project().tracks[0];
+            if !track.devices.iter().any(|device| device.kind() == kind) {
+                let insert = Command::DeviceInsert {
+                    track: 1.into(),
+                    position: 2,
+                    kind,
+                };
+                session.dispatch(&insert).expect("insert");
+            }
+        }
+        let devices = session.project().tracks[0].devices.clone();
         for (param, shown) in ParamId::all().zip(&shown) {
             let parameter = param.descriptor();
             assert_eq!(
@@ -875,7 +888,16 @@ mod tests {
             assert!(line.contains(parameter.device.name()), "{line}");
             // コマンドの検査: 表の端と既定値は通り、端の外は通らない。
             let mut set = |value: aoto_core::ParamValue| {
-                session.dispatch(&Command::tune(1, param, value)).is_ok()
+                let kinds = devices.iter().map(aoto_core::Device::kind);
+                let place = kinds.zip(1..).find(|(kind, _)| *kind == param.device());
+                let device = place.expect("a device of every kind").1;
+                let set = Command::DeviceSetParam {
+                    track: 1.into(),
+                    device: aoto_core::Ref::Position(device),
+                    param,
+                    value,
+                };
+                session.dispatch(&set).is_ok()
             };
             assert!(set(parameter.default), "{param}: 既定値が通りません");
             match parameter.range {

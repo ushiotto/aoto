@@ -10,13 +10,19 @@
 #![cfg(test)]
 
 use aoto_core::{Command, Filter, Generation, MixParam, ParamId, Session};
-use aoto_engine::chain::ramp_frames;
 use aoto_engine::meters::{Board, Reading};
 use aoto_engine::plan::RenderPlan;
 use aoto_engine::Engine;
 use proptest::prelude::*;
 
 const RATE: u32 = 48_000;
+
+/// 音量が新しい値に着くまでのフレーム数 (パン・門・マスターも同じ)。
+fn ramp() -> usize {
+    let smoothing = MixParam::VolumeDb.descriptor().smoothing;
+    let frames = smoothing.frames(aoto_core::SampleRate::clamped(RATE));
+    usize::try_from(frames).expect("frames")
+}
 const TRACKS: usize = 3;
 
 fn run(session: &mut Session, commands: &[Command]) {
@@ -190,7 +196,7 @@ fn every_combination_of_solo_and_mute_for_three_tracks_follows_the_truth_table()
 #[test]
 fn opening_a_silenced_track_continues_in_time_bit_for_bit() {
     let open = band(&[40, 47]);
-    let ramp = usize::try_from(ramp_frames(RATE)).expect("frames");
+    let ramp = ramp();
     for closed in [with(&open, &[mute(1, true)]), with(&open, &[solo(2, true)])] {
         let mut steady = Engine::new(RATE);
         let mut toggled = Engine::new(RATE);
@@ -212,11 +218,11 @@ fn opening_a_silenced_track_continues_in_time_bit_for_bit() {
     }
 }
 
-/// 音量・パン・門・マスターのどれも、`RAMP_SECONDS` のあいだは途中の値を通り、そのあとは、最初からその値だったのと同じ。
+/// 音量・パン・門・マスターのどれも、表が決める時間 (5 ms) のあいだは途中の値を通り、そのあとは、最初からその値だったのと同じ。
 #[test]
 fn every_mixer_change_ramps_and_then_equals_the_final_value() {
     let before = band(&[40]);
-    let ramp = usize::try_from(ramp_frames(RATE)).expect("frames");
+    let ramp = ramp();
     for change in [
         mix(1, MixParam::VolumeDb, -12.0),
         mix(1, MixParam::Pan, 0.7),
@@ -560,6 +566,7 @@ proptest! {
         for (command, frames) in steps {
             let _ = session.dispatch(&command);
             let plan = plan(&session);
+            let same = plan.clone();
             let mut expected = vec![0.0f32; frames * 2];
             whole.render(&plan, &mut expected);
 
@@ -567,7 +574,7 @@ proptest! {
             while actual.len() < expected.len() {
                 let left = (expected.len() - actual.len()) / 2;
                 let mut block = vec![0.0f32; left.min(*cut.next().expect("cycle")) * 2];
-                pieces.render(&plan, &mut block);
+                pieces.render(&same, &mut block);
                 pieces.publish_meters(&board);
                 prop_assert!(board.read().is_ok());
                 actual.extend(block);

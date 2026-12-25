@@ -19,8 +19,8 @@ mod time;
 
 pub use command::{Command, CommandClass, CommandError};
 pub use devices::{
-    ChainError, Device, DeviceKind, DeviceSettings, LEGACY_CHAIN, MAX_DEVICES_PER_TRACK,
-    MAX_EFFECTS_PER_TRACK,
+    ChainError, Device, DeviceKind, DeviceSettings, EqSettings, LEGACY_CHAIN,
+    MAX_DEVICES_PER_TRACK, MAX_EFFECTS_PER_TRACK,
 };
 pub use history::{HistoryPlace, InvalidHistory, Position, HISTORY_BYTE_BUDGET, MAX_GESTURE_BYTES};
 pub use ids::{
@@ -33,8 +33,8 @@ pub use parameters::{
     Smoothing, Unit,
 };
 pub use project::{
-    Clip, Distortion, Filter, Instrument, InvalidProject, Location, Note, Project, Scene, Track,
-    MAX_BPM, MAX_CLIP_BEATS, MAX_NOTES_PER_CLIP, MAX_TRACKS, MIN_BPM,
+    BandSwitch, Clip, Distortion, Filter, Instrument, InvalidProject, Location, Note, Project,
+    SatShape, Scene, Track, MAX_BPM, MAX_CLIP_BEATS, MAX_NOTES_PER_CLIP, MAX_TRACKS, MIN_BPM,
 };
 pub use runtime::{Launch, Playing, Runtime};
 pub use session::{ProjectView, Session};

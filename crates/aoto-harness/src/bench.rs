@@ -32,6 +32,7 @@ pub const MAX_RSS_RATIO: f64 = 1.2;
 pub const MAX_BUILD_RATIO: f64 = 1.5;
 
 const BUSY: &str = "all_tracks_busy";
+const DEVICES: &str = "all_tracks_eq_saturator";
 const WORST: &str = "all_notes_sounding";
 const WAITING: &str = "all_notes_waiting";
 const UNHEARD: &str = "all_notes_unheard";
@@ -87,7 +88,7 @@ pub enum Expect {
     SoundWithinDeadline,
 }
 
-/// 計測するプロジェクトの名前。音の指紋と同じもの、続けて上限のトラック数のもの 4 つ (鳴り続ける、すべてのノートが同時に
+/// 計測するプロジェクトの名前。音の指紋と同じもの、続けて上限のトラック数のもの 5 つ (鳴り続ける、それに EQ とサチュレーターを足したもの、すべてのノートが同時に
 /// 始まる、ループの折り返しですべてが消音して発音する、すべてが鳴っている途中から始める)、鳴らないノートだけのもの 2 つ、
 /// 短いノートがフレームの境をまたぐもの。
 ///
@@ -99,7 +100,12 @@ pub fn case_names() -> Result<Vec<String>, BuildError> {
         .into_iter()
         .map(|(name, _)| name.to_owned())
         .collect();
-    names.extend([BUSY, WORST, WRAPPING, RESUMED, WAITING, UNHEARD, CROSSING].map(str::to_owned));
+    names.extend(
+        [
+            BUSY, DEVICES, WORST, WRAPPING, RESUMED, WAITING, UNHEARD, CROSSING,
+        ]
+        .map(str::to_owned),
+    );
     Ok(names)
 }
 
@@ -111,6 +117,7 @@ pub fn case_names() -> Result<Vec<String>, BuildError> {
 pub fn session(name: &str) -> Result<Option<Session>, BuildError> {
     Ok(match name {
         BUSY => Some(projects::all_tracks_busy()?),
+        DEVICES => Some(projects::all_tracks_equalized_and_saturated()?),
         WORST | RESUMED | WRAPPING => Some(projects::all_notes_sounding()?),
         CROSSING => Some(projects::short_notes_crossing()?),
         WAITING => Some(projects::all_notes_waiting()?),
@@ -132,7 +139,7 @@ pub fn plan(name: &str, mode: Mode) -> Plan {
         (WRAPPING, Mode::Smoke) => (1_024, 1),
         (WORST | RESUMED, Mode::Smoke) => (512, 1),
         (CROSSING, Mode::Full) => (8_192, 5),
-        (BUSY, Mode::Full) => (98_304, 5),
+        (BUSY | DEVICES, Mode::Full) => (98_304, 5),
         // ノートが始まる前 (174 BPM の 3 拍 = 49,655 フレーム) だけを測る。
         (WAITING | UNHEARD, Mode::Full) => (32_768, 5),
         // 軽いプロジェクトは 1 回が 1 ミリ秒ほどで終わる。回数を増やして、中央値を外乱から守る。

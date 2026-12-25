@@ -5,8 +5,8 @@ use std::cell::Cell;
 use std::io::{BufReader, Read};
 
 use aoto_core::{
-    Command, CommandError, Distortion, Filter, Instrument, InvalidProject, ParamId, Session,
-    MAX_NOTES_PER_CLIP, MAX_TRACKS,
+    BandSwitch, Command, CommandError, DeviceKind, Distortion, Filter, Instrument, InvalidProject,
+    ParamId, ParamValue, SatShape, Session, MAX_NOTES_PER_CLIP, MAX_TRACKS,
 };
 
 /// 決まったプロジェクトを組み立てられなかった。コマンドや値の範囲が変わったときに起きる。
@@ -125,7 +125,63 @@ pub fn golden() -> Result<Vec<(&'static str, Session)>, BuildError> {
                 ],
             )?,
         ),
+        ("demo_eq_saturator", equalized_and_saturated()?),
     ])
+}
+
+/// デモのドロップに、EQ とサチュレーターを挿したもの。EQ のバンドも、サチュレーターの形も、どれも 1 度は通る。
+/// 最後のトラックのサチュレーターは、バイパスしてある (遅れだけが残る)。
+fn equalized_and_saturated() -> Result<Session, BuildError> {
+    let mut commands = vec![Command::SceneLaunch { scene: 3.into() }];
+    let settings: [(SatShape, f32, f32, f32, f32); 4] = [
+        (SatShape::Hard, 24.0, -6.0, 1.0, 60.0),
+        (SatShape::Diode, 18.0, -3.0, 0.8, 220.0),
+        (SatShape::Sine, 15.0, -3.0, 0.6, 400.0),
+        (SatShape::Tanh, 30.0, -6.0, 1.0, 900.0),
+    ];
+    for (track, (shape, drive, output, mix, bell_hz)) in (1..).zip(settings) {
+        for kind in [DeviceKind::Saturator, DeviceKind::Eq] {
+            commands.push(Command::DeviceInsert {
+                track: track.into(),
+                position: 2,
+                kind,
+            });
+        }
+        let values: [(usize, ParamId, ParamValue); 16] = [
+            (2, ParamId::EqLowCut, BandSwitch::Enabled.into()),
+            (2, ParamId::EqLowCutHz, (bell_hz / 2.0).into()),
+            (2, ParamId::EqLowShelfDb, 4.0.into()),
+            (2, ParamId::EqBell1Hz, bell_hz.into()),
+            (2, ParamId::EqBell1Db, 12.0.into()),
+            (2, ParamId::EqBell1Q, 4.0.into()),
+            (2, ParamId::EqBell2Hz, 3_000.0.into()),
+            (2, ParamId::EqBell2Db, (-9.0).into()),
+            (2, ParamId::EqHighShelfDb, 5.0.into()),
+            (2, ParamId::EqHighCut, BandSwitch::Enabled.into()),
+            (2, ParamId::EqHighCutHz, 14_000.0.into()),
+            (2, ParamId::EqHighCutQ, 2.0.into()),
+            (3, ParamId::SatShape, shape.into()),
+            (3, ParamId::SatDriveDb, drive.into()),
+            (3, ParamId::SatOutputDb, output.into()),
+            (3, ParamId::SatMix, mix.into()),
+        ];
+        commands.extend(
+            values
+                .into_iter()
+                .map(|(device, param, value)| Command::DeviceSetParam {
+                    track: track.into(),
+                    device: device.into(),
+                    param,
+                    value,
+                }),
+        );
+    }
+    commands.push(Command::DeviceSetBypass {
+        track: 4.into(),
+        device: 3.into(),
+        bypassed: true,
+    });
+    session(Session::demo(), &commands)
 }
 
 const INSTRUMENTS: [Instrument; 3] = [Instrument::Saw, Instrument::Kick, Instrument::Hat];
@@ -339,6 +395,44 @@ pub fn all_notes_sounding() -> Result<Session, BuildError> {
             })
             .collect()
     })
+}
+
+/// [`all_tracks_busy`] の、上限の数のトラックすべてに、EQ (6 バンドすべてが効く) とサチュレーターを 1 つずつ足したもの。
+///
+/// # Errors
+///
+/// 値の範囲が変わって、この状態がコマンドでは作れなくなったとき。
+pub fn all_tracks_equalized_and_saturated() -> Result<Session, BuildError> {
+    let mut commands = Vec::new();
+    for track in 1..=MAX_TRACKS {
+        for kind in [DeviceKind::Saturator, DeviceKind::Eq] {
+            commands.push(Command::DeviceInsert {
+                track: track.into(),
+                position: 2,
+                kind,
+            });
+        }
+        let values: [(usize, ParamId, ParamValue); 7] = [
+            (2, ParamId::EqLowCut, BandSwitch::Enabled.into()),
+            (2, ParamId::EqLowShelfDb, 3.0.into()),
+            (2, ParamId::EqBell1Db, 3.0.into()),
+            (2, ParamId::EqBell2Db, (-3.0).into()),
+            (2, ParamId::EqHighShelfDb, 3.0.into()),
+            (2, ParamId::EqHighCut, BandSwitch::Enabled.into()),
+            (3, ParamId::SatDriveDb, 12.0.into()),
+        ];
+        commands.extend(
+            values
+                .into_iter()
+                .map(|(device, param, value)| Command::DeviceSetParam {
+                    track: track.into(),
+                    device: device.into(),
+                    param,
+                    value,
+                }),
+        );
+    }
+    session(all_tracks_busy()?, &commands)
 }
 
 /// ノートが始まるまでの拍 ([`all_notes_waiting`])。
