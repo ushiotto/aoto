@@ -251,6 +251,11 @@ PR を squash マージした commit の中身 (git の tree) は、PR の `desk
 | MIDI のバイト列は、どこで切れても、割り込まれても、壊れていても、読めるものだけを読み、書いたものは同じに読める | `aoto-core/tests/midi.rs` | 3 |
 | 弾いた音は、どの順のイベント・計画の取り替え・ブロックの切り方でも、押した鍵 1 つに発音と消音が 1 つずつ。指定したフレームから鳴る。確保しない | `aoto-engine/tests/live.rs`、`tests/realtime.rs` の `played_notes_never_allocate` | 3 |
 | 弾いた間隔はコールバックの揺れによらず保たれ、バッファの長さが決まっていれば遅れはバッファ 1 つぶん。受け取るのは 1 回のコールバックで 1 度だけ。パケットの切れ目がどこにあっても消音は落ちない。列があふれても、アームを外して入れ直しても、入力が抜けても、流れを開き直しても、鳴りっぱなしにならない。編集の実行を待たない | `apps/desktop/src-tauri/src/live.rs`・`midi_devices.rs` のテスト、`midi_tests.rs` | 3 |
+| MIDI の割り当ての指す先が消えれば割り当ても消え、Undo で一緒に戻る。割り当てのないプロジェクトの書き方は変わらない | `aoto-core/tests/mapping.rs`、`tests/ids.rs`・`properties.rs`、`aoto-file/tests/mapping.rs` | 3 |
+| つまみは、どれだけ速く届いても最新の値だけを当て、1 度回すのが Undo 1 回。画面の編集・Undo・削除・文書の入れ替えとどう混ざっても、割り当てと履歴が食い違わない。前の文書へ向けたものは、次の文書に当たらない | `aoto-app/tests/surface.rs` | 3 |
+| 機器のコールバックは `App` の錠を待たない。割り当てたノートは弾いた音にならない | `apps/desktop/src-tauri/src/deck_tests.rs` | 3 |
+| 境界のすぐあとに押した起動は、その境界から始まったのと同じ位置を鳴らす。押した時刻のない依頼は変わらない | `aoto-engine/tests/press.rs` | 3 |
+| 割り当てるあいだ、部品を押しても、その操作は送られない。割り当てられる部品は、どれも、あるものを指し、その部品の操作と同じ種類 | `apps/desktop/src/test/appMapping.test.tsx`、`src/logic/mapTargets.ts` の型 | 1・3 |
 | CI のジョブはすべて `ci-ok` が見る。`desktop` を省くのは、`main` への push で同じ tree が検査済みのときだけ | `scripts/check.sh ci` (`scripts/tests/ci_test.py`) | 3 |
 | PR に検証を書く | CI の `PR / body` (`scripts/check-pr-body.sh`) | 3 |
 | 画面の見た目が意図せず変わらない | `apps/desktop/visual/tour.spec.ts` (基準の画像 `visual/baseline/` との比較。CI だけ) | 3 |
