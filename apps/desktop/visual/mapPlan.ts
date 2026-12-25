@@ -1,17 +1,20 @@
 // 機能地図の調査の計画を立てる。Playwright の globalSetup: テストを読み込む前に動くので、画面で数えた部品の数だけ、テストを作れる。
 import { randomUUID } from "node:crypto";
-import { chromium } from "@playwright/test";
+import { chromium, type FullConfig } from "@playwright/test";
 import { slicesOf } from "./mapParts";
 import { savePlan } from "./mapStore";
 import { SURVEYS } from "./mapSurveys";
 import { DEFAULT_WINDOW } from "./windows";
 
-export default async function planSurveys() {
+export default async function planSurveys({ projects }: FullConfig) {
+  const timeout = Math.max(...projects.map((project) => project.timeout));
   const browser = await chromium.launch();
   try {
     const counted = await Promise.all(
       SURVEYS.map(async (survey) => {
         const page = await browser.newPage({ viewport: DEFAULT_WINDOW });
+        // テストの外なので、テストの timeout が効かない。同じ長さで諦める。
+        page.setDefaultTimeout(timeout);
         return slicesOf(survey, (await survey.items(page)).length);
       }),
     );
