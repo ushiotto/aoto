@@ -34,4 +34,8 @@ transport: TransportState,
 /**
  * これまでに配った起動の世代の、いちばん大きいもの。
  */
-launches: number, };
+launches: number, 
+/**
+ * フォローアクションの選び方の種 ([`crate::follow::draw`])。
+ */
+follow_seed: number, };

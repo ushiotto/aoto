@@ -9,8 +9,9 @@ use proptest::prelude::*;
 use crate::ids::Raw;
 use crate::{
     AssetId, AssetRef, AssetSource, ClipId, ClipRef, Command, DeviceId, DeviceKind, DeviceRef,
-    EmptySlots, Identity, LaunchMode, LaunchQuantize, MixParam, NoteId, NoteRef, ParamId,
-    ParamValue, Range, Ref, SceneId, SceneRef, SongPosition, TrackId, TrackRef, LEGACY_CHAIN,
+    EmptySlots, FollowDeed, FollowUnit, Identity, LaunchMode, LaunchQuantize, MixParam, NoteId,
+    NoteRef, ParamId, ParamValue, Range, Ref, SceneId, SceneRef, SongPosition, TrackId, TrackRef,
+    LEGACY_CHAIN,
 };
 
 /// enum の値すべてから選ぶ。値を足しても、ここは書き換えなくてよい。
@@ -333,7 +334,45 @@ fn sound_and_notes() -> impl Strategy<Value = Command> {
                 scene,
                 quantize
             }),
+        (
+            (track(), clip()),
+            prop::sample::select(&[0u16, 1, 1, 2, 3, 8, 1_024, 1_025][..]),
+            any_value::<FollowUnit>(),
+            (choice(), choice()),
+        )
+            .prop_map(|((track, scene), count, unit, (a, b))| {
+                Command::ClipSetFollow {
+                    track,
+                    scene,
+                    count,
+                    unit,
+                    a: a.0,
+                    chance_a: a.1,
+                    b: b.0,
+                    chance_b: b.1,
+                }
+            }),
+        (track(), clip()).prop_map(|(track, scene)| Command::ClipClearFollow { track, scene }),
     ]
+}
+
+/// フォローアクションの、すること 1 つと、その重み。範囲の外の重みと、ないクリップを含む。
+fn choice() -> impl Strategy<Value = (FollowDeed<ClipRef>, u8)> {
+    let deed = prop_oneof![
+        3 => prop::sample::select(vec![
+            FollowDeed::Nothing,
+            FollowDeed::Again,
+            FollowDeed::Stop,
+            FollowDeed::Next,
+            FollowDeed::Previous,
+            FollowDeed::First,
+            FollowDeed::Last,
+            FollowDeed::Any,
+            FollowDeed::Other,
+        ]),
+        2 => clip().prop_map(|clip| FollowDeed::Clip { clip }),
+    ];
+    (deed, prop::sample::select(&[0u8, 1, 50, 100, 100, 101][..]))
 }
 
 /// 曲の上の位置。2 つの書き方の両方、通らないもの (負、0 の小節、小節に入らない拍、遠すぎる位置) を含む。
@@ -359,6 +398,7 @@ pub fn runtime() -> impl Strategy<Value = Command> {
         Just(Command::TransportStop),
         Just(Command::TransportToggle),
         position().prop_map(|position| Command::TransportSeek { position }),
+        any::<u32>().prop_map(|seed| Command::FollowSetSeed { seed }),
     ]
 }
 

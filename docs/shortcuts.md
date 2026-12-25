@@ -57,6 +57,9 @@
 | デバイスをチェーンのうしろに足す | — | 「デバイスを足す」へ Tab で移り、選ぶ | `aoto --live device-insert` |
 | 起動が待つ境界と、シーンの空きスロットの扱いを選ぶ | — | 帯の選択欄へ Tab で移り、矢印で選ぶ | `aoto --live launch-set-quantize / aoto --live launch-set-empty-slots` |
 | クリップごとの境界と、鳴っているときの起動の動きを選ぶ | — | ピアノロールの選択欄へ Tab で移り、矢印で選ぶ | `aoto --live clip-set-launch-quantize / aoto --live clip-set-launch-mode` |
+| クリップが決めた長さだけ鳴ったあとにすること (フォローアクション) を選ぶ | — | ピアノロールの「Follow…」を開き、選択欄へ Tab で移り、矢印で選ぶ | `aoto --live clip-set-follow / aoto --live clip-clear-follow` |
+| フォローアクション A になる割合を変える | — | ピアノロールの「Follow…」を開き、Tab でボタンへ移り、Enter か Space | `aoto --live clip-set-follow` |
+| フォローアクションの間隔を変える | — | ピアノロールの「Follow…」を開き、Tab でボタンへ移り、Enter か Space | `aoto --live clip-set-follow` |
 | ループの範囲を変える | — | 範囲の入力欄へ Tab で移り、書いて Enter | `aoto --live loop-set` |
 | トラックの音量とパンを変える | — | Tab でボタンへ移り、Enter か Space | `aoto --live track-set-mix` |
 | トラックをミュートする・戻す | — | Tab でボタンへ移り、Enter か Space | `aoto --live track-set-mute` |
@@ -83,6 +86,7 @@
 | 進んでいる仕事 (音声ファイルの取り込みなど) をやめる | — | Tab でボタンへ移り、Enter か Space | `aoto --live job-cancel` |
 | 前の起動の、保存していない作業の一覧を出す | — | Tab でボタンへ移り、Enter か Space | — |
 | メトロノームの設定の欄を開く・閉じる | — | Tab でボタンへ移り、Enter か Space | — |
+| フォローアクションの欄を開く・閉じる | — | Tab でボタンへ移り、Enter か Space | — |
 | トラックのデバイスチェーンの欄を開く・閉じる | — | Tab でボタンへ移り、Enter か Space | — |
 | デバイスチェーンの欄を閉じる | — | Tab でボタンへ移り、Enter か Space | — |
 | デバイスのつまみを開く | — | Tab でボタンへ移り、Enter か Space | — |

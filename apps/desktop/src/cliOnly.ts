@@ -22,6 +22,8 @@ export const cliOnly: Partial<Record<Command["type"], string>> = {
   punch_set_enabled: PUNCH_UI,
   transport_seek:
     "seeking from the screen arrives with the timeline ruler (#49: 位置を指す場所が、まだ画面にない。帯の位置は、読むだけ)",
+  follow_set_seed:
+    "決まった演奏をもう一度聞くための、確かめと書き出しの道具。画面からの演奏では、値を選ぶ場面がない (書き出しの種は aoto render --seed)",
   asset_add: ASSET_UI,
   asset_remove: ASSET_UI,
   asset_replace: ASSET_UI,

@@ -28,6 +28,8 @@
 | `v10-assets.aoto` | 同じ `aoto` で `assets.sh` を実行。音声ファイルの参照と、その変更 3 種類 (足す・替える・消す) が、Undo と Redo の両方に入っている。参照だけなので、開くとどのファイルもない |
 | `v11-early.aoto` / `v11-history.aoto` / `v11-mixer.aoto` / `v11-transport.aoto` / `v11-devices.aoto` / `v11-launch.aoto` / `v11-assets.aoto` | 版 11 (トラックに、役割・出力の先・センドを足した) にした最初の `aoto` で、同じスクリプトを実行。版 10 の見本を読んで保存し直すと、これと 1 バイトも違わない (`tests/routing.rs`) |
 | `v11-routing.aoto` | 同じ `aoto` で `routing.sh` を実行。リターン 2 つと入れ子のグループ、センド (前から・あとから)、その履歴を持つ (Redo 2) |
+| `v12-early.aoto` / `v12-history.aoto` / `v12-mixer.aoto` / `v12-transport.aoto` / `v12-devices.aoto` / `v12-launch.aoto` / `v12-assets.aoto` / `v12-routing.aoto` | 版 12 (クリップの起動の設定が、フォローアクションを持てる) にした最初の `aoto` で、同じスクリプトを実行。版 11 の見本とは、版の番号しか違わない (`tests/follow.rs`) |
+| `v12-follow.aoto` | 同じ `aoto` で `follow.sh` を実行。フォローアクションを付ける・替える・外す・名指ししたクリップを消す変更が、Undo と Redo に入っている |
 
 版 2 までのスクリプトには、`tempo-set` のあとに `scene-launch` (early は `1`、history は `3`) の行があった。
 版 3 からは、プロジェクトファイルに対する起動は断られる (ファイルは何が鳴っているかを持たない) ので、その行は外してある。

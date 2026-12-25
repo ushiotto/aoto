@@ -54,6 +54,7 @@ test("no playback command splits a drag, stopping a track at once included", () 
     { type: "track_stop_now", track },
     { type: "scene_launch", scene: { id: 1 } },
     { type: "clip_launch", track, scene: { clip: 1 } },
+    { type: "follow_set_seed", seed: 1 },
   ];
   expect(new Set(playback.map(({ type }) => type))).toEqual(
     new Set(

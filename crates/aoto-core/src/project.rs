@@ -9,6 +9,7 @@ use crate::devices::{
     check_chain, ChainError, Device, DeviceKind, DeviceSettings, LEGACY_CHAIN,
     MAX_EFFECTS_PER_TRACK,
 };
+use crate::follow::FollowAction;
 use crate::history::Change;
 use crate::ids::{
     AssetId, AssetRef, ClipId, ClipRef, DeviceId, DeviceRef, IdAllocator, NoteId, NoteRef, Raw,
@@ -683,7 +684,13 @@ impl Project {
                 validate_clip(number, index + 1, clip)?;
             }
         }
-        Ok(())
+        check_follows(track).map_err(|(scene, problem)| InvalidProject {
+            location: Location::Slot {
+                track: number,
+                scene,
+            },
+            problem,
+        })
     }
 
     // ここから clip_position までが、selector (番号か ID) を「いまの状態での位置」にする唯一の場所。
@@ -945,6 +952,37 @@ impl Project {
         }])
     }
 
+    /// スロットの中身を `after` にする変更。いまのクリップを名指ししているフォローアクションは、先に「何もしない」にする。
+    fn reslot(&self, track: usize, scene: usize, after: Option<Clip>) -> Vec<Change> {
+        let clips = self.tracks.get(track).map(|track| &track.clips);
+        let before = clips.and_then(|clips| clips.get(scene)?.as_ref());
+        let mut changes = Vec::new();
+        for (index, clip) in clips.into_iter().flatten().enumerate() {
+            let (Some(gone), Some(clip)) = (before, clip) else {
+                continue;
+            };
+            let launch = ClipLaunchSettings {
+                follow: clip.launch.follow.map(|follow| follow.without(gone.id)),
+                ..clip.launch
+            };
+            if clip.id != gone.id && launch != clip.launch {
+                changes.push(Change::ClipLaunch {
+                    track: track + 1,
+                    scene: index + 1,
+                    before: clip.launch,
+                    after: launch,
+                });
+            }
+        }
+        changes.push(Change::Slot {
+            track: track + 1,
+            scene: scene + 1,
+            before: before.cloned().map(Box::new),
+            after: after.map(Box::new),
+        });
+        changes
+    }
+
     /// 編集コマンドを、いまの状態に対する変更の並び ([`Change`]) にする。プロジェクトは変えない。
     /// 並びを順に適用すると、コマンドを実行したことになる。逆順に逆向きで適用すると、取り消したことになる。
     ///
@@ -1138,34 +1176,12 @@ impl Project {
             }]),
             Command::ClipSet { track, scene, name } => {
                 let (track_index, scene_index) = self.slot_index(*track, ClipRef::Scene(*scene))?;
-                let before = self
-                    .tracks
-                    .get(track_index)
-                    .and_then(|t| t.clips.get(scene_index))
-                    .ok_or(CommandError::NoSuchScene(*scene))?;
-                Ok(vec![Change::Slot {
-                    track: track_index + 1,
-                    scene: scene_index + 1,
-                    before: before.clone().map(Box::new),
-                    after: Some(Box::new(Clip::empty(ids.allocate()?, name))),
-                }])
+                let clip = Clip::empty(ids.allocate()?, name);
+                Ok(self.reslot(track_index, scene_index, Some(clip)))
             }
             Command::ClipClear { track, scene } => {
                 let (track_index, scene_index) = self.slot_index(*track, *scene)?;
-                let before = self
-                    .tracks
-                    .get(track_index)
-                    .and_then(|t| t.clips.get(scene_index))
-                    .ok_or(CommandError::EmptySlot {
-                        track: *track,
-                        scene: *scene,
-                    })?;
-                Ok(vec![Change::Slot {
-                    track: track_index + 1,
-                    scene: scene_index + 1,
-                    before: before.clone().map(Box::new),
-                    after: None,
-                }])
+                Ok(self.reslot(track_index, scene_index, None))
             }
             Command::ClipSetLength {
                 track,
@@ -1377,6 +1393,31 @@ impl Project {
                 scene,
                 quantize,
             } => self.reclip(*track, *scene, |launch| launch.quantize = *quantize),
+            Command::ClipSetFollow {
+                track,
+                scene,
+                count,
+                unit,
+                a,
+                chance_a,
+                b,
+                chance_b,
+            } => {
+                let find = |clip| self.clip_position(*track, clip).map(|(_, _, clip)| clip.id);
+                let follow = FollowAction {
+                    count: *count,
+                    unit: *unit,
+                    a: a.resolve(find)?,
+                    chance_a: *chance_a,
+                    b: b.resolve(find)?,
+                    chance_b: *chance_b,
+                };
+                follow.check()?;
+                self.reclip(*track, *scene, |launch| launch.follow = Some(follow))
+            }
+            Command::ClipClearFollow { track, scene } => {
+                self.reclip(*track, *scene, |launch| launch.follow = None)
+            }
             // 編集ではないコマンド。Session が、ここへは渡さずに処理する (`Command::route`)。
             Command::TrackStop { .. }
             | Command::TrackStopNow { .. }
@@ -1386,6 +1427,7 @@ impl Project {
             | Command::TransportStop
             | Command::TransportToggle
             | Command::TransportSeek { .. }
+            | Command::FollowSetSeed { .. }
             | Command::Undo
             | Command::Redo => Ok(Vec::new()),
         }
@@ -1603,6 +1645,24 @@ pub(crate) fn check_note_count(count: usize) -> Result<(), CommandError> {
         return Err(CommandError::InvalidValue(format!(
             "a clip holds at most {MAX_NOTES_PER_CLIP} notes"
         )));
+    }
+    Ok(())
+}
+
+/// トラックのクリップのフォローアクションが、どれも範囲の中の値で、同じトラックのクリップだけを名指ししているか。
+/// 通らなければ、何番めのスロットの、何がおかしいか。
+pub(crate) fn check_follows(track: &Track) -> Result<(), (usize, String)> {
+    for (clip, scene) in track.clips.iter().zip(1..) {
+        let follow = clip.as_ref().and_then(|clip| clip.launch.follow);
+        let Some(follow) = follow else { continue };
+        follow.check().map_err(|error| (scene, error.to_string()))?;
+        let here = |id| track.clips.iter().flatten().any(|clip| clip.id == id);
+        if let Some(target) = follow.targets().find(|target| !here(*target)) {
+            return Err((
+                scene,
+                format!("its follow action starts clip {target}, which is not on this track"),
+            ));
+        }
     }
     Ok(())
 }
