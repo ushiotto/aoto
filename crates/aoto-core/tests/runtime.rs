@@ -14,7 +14,7 @@ use proptest::prelude::*;
 /// 再生の状態が指すものは、すべていまのプロジェクトにある。1 トラックにつき 1 行で、ID の小さい順。
 fn assert_runtime_fits(s: &Session) {
     let playing = s.runtime().playing();
-    for entry in playing {
+    for entry in &playing {
         let track = s
             .project()
             .tracks
@@ -125,7 +125,7 @@ proptest! {
         let json = serde_json::to_value(&s).expect("serialize");
         let keys: Vec<&String> = json.as_object().expect("object").keys().collect();
         prop_assert_eq!(keys, ["history", "next_id", "project", "revision"]);
-        prop_assert!(!json.to_string().contains("playing"));
+        prop_assert!(!json.to_string().contains("requests"));
 
         // 読んだセッション (開いたファイル) では何も鳴っておらず、Undo / Redo をどれだけしても鳴り出さない。
         let mut back: Session = serde_json::from_value(json).expect("deserialize");
@@ -322,11 +322,13 @@ fn a_view_tells_what_is_playing() {
     assert_eq!(view["runtime"]["revision"], 1);
     let kick = &s.project().tracks[0];
     assert_eq!(
-        view["runtime"]["playing"][0],
+        view["runtime"]["requests"][0],
         serde_json::json!({
             "track": kick.id.get(),
-            "clip": kick.clips[2].as_ref().expect("clip").id.get(),
             "launch": 1,
+            "action": {"type": "start", "clip": kick.clips[2].as_ref().expect("clip").id.get()},
+            "quantize": "none",
+            "seeks": 0,
         })
     );
     assert!(view["tracks"][0].get("playing").is_none());

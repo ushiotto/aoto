@@ -1,5 +1,7 @@
 #![cfg(test)]
-use aoto_core::{Command, Distortion, Filter, Generation, Instrument, ParamId, Session};
+use aoto_core::{
+    Command, Distortion, Filter, Generation, Instrument, LaunchQuantize, ParamId, Session,
+};
 use aoto_engine::{analyze, render_offline, Engine};
 
 const SR: u32 = 48_000;
@@ -594,7 +596,12 @@ fn another_document_with_the_same_ids_sounds_as_if_nothing_had_played_before() {
 // 独立レビュー (#77): ブロックの切り方の検査は、再生の状態が変わらない場合だけだった。
 #[test]
 fn switching_the_runtime_at_the_same_frame_does_not_depend_on_block_size() {
-    let scene_3 = shaped_demo();
+    let mut scene_3 = shaped_demo();
+    scene_3
+        .dispatch(&Command::LaunchSetQuantize {
+            quantize: LaunchQuantize::None,
+        })
+        .expect("quantize");
     let mut other = scene_3.clone();
     // 止まるトラック、クリップが替わるトラック、鳴り出すトラックがある切り替え。
     other
@@ -608,9 +615,12 @@ fn switching_the_runtime_at_the_same_frame_does_not_depend_on_block_size() {
         .expect("launch");
     assert_eq!(scene_3.project(), other.project());
     assert_ne!(scene_3.runtime(), other.runtime());
+    let mut back = other.clone();
+    back.dispatch(&Command::SceneLaunch { scene: 3.into() })
+        .expect("launch");
 
-    // フレーム 3001 で other に、フレーム 7500 で元に戻す。区間ごとのブロックの切り方だけを変える。
-    let segments = [(&scene_3, 3001usize), (&other, 4499), (&scene_3, 2500)];
+    // フレーム 3001 で other に、フレーム 7500 で元の行を起動し直す。区間ごとのブロックの切り方だけを変える。
+    let segments = [(&scene_3, 3001usize), (&other, 4499), (&back, 2500)];
     let render = |splits: [&[usize]; 3]| {
         let mut engine = Engine::new(SR);
         let mut out = Vec::new();

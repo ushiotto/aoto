@@ -9,7 +9,7 @@ use crate::ids::{IdAllocator, Revision, MAX_COUNTER};
 use crate::mixer::MixCatalog;
 use crate::parameters::Catalog;
 use crate::project::{InvalidProject, Location, Project};
-use crate::runtime::Runtime;
+use crate::runtime::{LaunchReport, Runtime};
 
 /// プロジェクトと Undo/Redo 履歴、それに再生の状態 ([`Runtime`])。
 ///
@@ -314,6 +314,12 @@ impl Session {
                 self.step(History::redo)
             }
         }
+    }
+
+    /// 音声エンジンの報告にしたがって、用の済んだ起動・停止の依頼を消す。何を鳴らすかも、プロジェクトも、どの revision も変えない。
+    /// `idle` は、受け取るエンジンがいまは無い (音声の流れが開いていない) とき。
+    pub fn settle_launches(&mut self, report: &LaunchReport, idle: bool) {
+        self.runtime.settle(&self.project, report, idle);
     }
 
     /// 編集コマンドの並びを、1 つのまとまり (トランザクション) として実行する。

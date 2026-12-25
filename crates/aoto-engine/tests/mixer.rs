@@ -244,7 +244,7 @@ fn every_mixer_change_ramps_and_then_equals_the_final_value() {
 /// 止まっているあいだに動かした値は、次に鳴り始めるとき、最初のサンプルから効く (前の値から滑ってこない)。
 #[test]
 fn a_track_that_was_stopped_starts_at_its_current_value() {
-    let stop = Command::TrackStop { track: 1.into() };
+    let stop = Command::TrackStopNow { track: 1.into() };
     let launch = Command::SceneLaunch { scene: 1.into() };
     for change in [
         mix(1, MixParam::VolumeDb, -30.0),
@@ -274,7 +274,7 @@ fn a_track_that_was_stopped_starts_at_its_current_value() {
 #[test]
 fn a_master_moved_in_silence_is_at_its_value_when_the_sound_starts() {
     let master = |volume_db| Command::MasterSetVolume { volume_db };
-    let stop = Command::TrackStop { track: 1.into() };
+    let stop = Command::TrackStopNow { track: 1.into() };
     let launch = Command::SceneLaunch { scene: 1.into() };
     let hear = |changes: &[&[Command]], frames: &[usize], cut: usize| {
         let mut session = band(&[40]);
@@ -514,11 +514,10 @@ fn meters_report_the_track_after_its_strip_and_the_output_after_the_master() {
 /// 0.4 秒 (19,200 フレーム) たつ手前まで残る。
 #[test]
 fn a_peak_just_before_a_read_survives_400_ms_of_silence() {
-    // 2,399 フレームの無音のあと、1 フレームだけ (ノートの途中から) 鳴らし、トラックごと消す (余韻も残らない)。
+    // 空の文書の 2,399 フレームの無音のあと、1 フレームだけ (ノートの途中から) 鳴らし、トラックごと消す (余韻も残らない)。
     let session = band(&[40]);
-    let silent = with(&session, &[Command::TrackStop { track: 1.into() }]);
     let mut engine = Engine::new(RATE);
-    play(&mut engine, &silent, 2_399);
+    play(&mut engine, &Session::default(), 2_399);
     engine.locate(aoto_core::SampleFrame::new(300));
     let heard = play(&mut engine, &session, 1);
     let peak = heard[0].abs();

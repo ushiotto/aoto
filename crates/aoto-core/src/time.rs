@@ -406,6 +406,10 @@ pub enum Grid {
     None,
     #[default]
     Bar,
+    /// 指定した数の小節 (0 は 1 と同じ)。曲の頭から数える。
+    Bars(u8),
+    /// 2 分音符 (2 拍)。
+    Half,
     /// 4 分音符 (1 拍)。
     Quarter,
     /// 8 分音符。
@@ -415,14 +419,29 @@ pub enum Grid {
 }
 
 impl Grid {
-    /// 小節の中での刻み。`None` は刻みなし (どこでも境界)。
+    /// 刻み。`None` は刻みなし (どこでも境界)。小節より長い刻みは、小節の長さの倍数。
     const fn step(self, signature: TimeSignature) -> Option<u64> {
         match self {
             Self::None => None,
-            Self::Bar => Some(signature.bar().0),
+            Self::Bar | Self::Bars(0) => Some(signature.bar().0),
+            Self::Bars(count) => Some(signature.bar().0 * count as u64),
+            Self::Half => Some(TICKS_PER_BEAT * 2),
             Self::Quarter => Some(TICKS_PER_BEAT),
             Self::Eighth => Some(TICKS_PER_BEAT / 2),
             Self::Sixteenth => Some(TICKS_PER_BEAT / 4),
+        }
+    }
+
+    /// 刻みを数え直す周期。
+    const fn cycle(self, step: u64, signature: TimeSignature) -> u64 {
+        match self {
+            Self::Bars(_) => step,
+            Self::None
+            | Self::Bar
+            | Self::Half
+            | Self::Quarter
+            | Self::Eighth
+            | Self::Sixteenth => signature.bar().0,
         }
     }
 
@@ -432,7 +451,8 @@ impl Grid {
         let Some(step) = self.step(signature) else {
             return position;
         };
-        let bar = signature.bar().0;
+        // 小節の頭で数え直す。刻みが小節より長ければ、刻みごとに。
+        let bar = self.cycle(step, signature);
         let within = position.0 % bar;
         let rounded = within.div_ceil(step).saturating_mul(step);
         let within_next = if rounded < bar { rounded } else { bar };
@@ -445,7 +465,7 @@ impl Grid {
         let Some(step) = self.step(signature) else {
             return position;
         };
-        let within = position.0 % signature.bar().0;
+        let within = position.0 % self.cycle(step, signature);
         Beats(position.0 - within % step)
     }
 }

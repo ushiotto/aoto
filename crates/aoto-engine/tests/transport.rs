@@ -9,8 +9,8 @@
 #![cfg(test)]
 
 use aoto_core::{
-    BeatPosition, BeatRange, Beats, Bpm, Command, Filter, Generation, MixParam, ParamId,
-    SampleFrame, SampleRate, Session, SongPosition, TimeSignature, TICKS_PER_BEAT,
+    BeatPosition, BeatRange, Beats, Bpm, Command, Filter, Generation, LaunchQuantize, MixParam,
+    ParamId, SampleFrame, SampleRate, Session, SongPosition, TimeSignature, TICKS_PER_BEAT,
 };
 use aoto_engine::plan::RenderPlan;
 use aoto_engine::timeline::Timeline;
@@ -348,7 +348,7 @@ proptest! {
                 }
             }
             for _ in 0..2 {
-                if !transport.due(&plan, SampleFrame::new(frame)) {
+                if transport.due(&plan, SampleFrame::new(frame)).is_none() {
                     break;
                 }
             }
@@ -387,19 +387,19 @@ fn a_loop_wraps_in_the_frame_that_holds_its_end_and_lands_exactly_on_its_start()
         Turn::Kept
     );
     // 範囲より前から始めると、範囲に入っていく。3 拍め (72000 フレーム) の手前までは、何も起きない。
-    assert!(!transport.due(&plan, SampleFrame::ZERO));
+    assert!(transport.due(&plan, SampleFrame::ZERO).is_none());
     assert_eq!(transport.run(&plan, SampleFrame::ZERO, 1 << 20), 72_000);
     let last = SampleFrame::new(71_999);
-    assert!(!transport.due(&plan, last));
+    assert!(transport.due(&plan, last).is_none());
     assert!(transport.position_at(last).expect("position").beats() < range.end());
     // 3 拍めを含むフレームの頭が、1 拍めちょうど。
     let wrap = SampleFrame::new(72_000);
-    assert!(transport.due(&plan, wrap));
+    assert!(transport.due(&plan, wrap).is_some());
     assert_eq!(
         transport.position_at(wrap),
         Some(BeatPosition::new(range.start(), 0))
     );
-    assert!(!transport.due(&plan, wrap));
+    assert!(transport.due(&plan, wrap).is_none());
     // 次は 2 拍 (48000 フレーム) 先。
     assert_eq!(transport.run(&plan, wrap, 1 << 20), 48_000);
 }
@@ -417,7 +417,7 @@ fn a_playhead_past_the_loop_end_does_not_wrap_and_a_seek_onto_the_end_lands_on_t
     };
     let mut transport = Transport::new();
     transport.adopt(&plan, rate, bpm, SampleFrame::ZERO);
-    assert!(!transport.due(&plan, SampleFrame::ZERO));
+    assert!(transport.due(&plan, SampleFrame::ZERO).is_none());
     assert_eq!(transport.run(&plan, SampleFrame::ZERO, 1 << 30), 1 << 30);
 
     // 終わりちょうどへの頭出しは、始まりに着く (終わりは範囲の外)。
@@ -425,7 +425,7 @@ fn a_playhead_past_the_loop_end_does_not_wrap_and_a_seek_onto_the_end_lands_on_t
     plan.seeks = 2;
     let frame = SampleFrame::new(1000);
     assert_eq!(transport.adopt(&plan, rate, bpm, frame), Turn::Retriggered);
-    assert!(transport.due(&plan, frame));
+    assert!(transport.due(&plan, frame).is_some());
     assert_eq!(
         transport.position_at(frame),
         Some(BeatPosition::new(range.start(), 0))
@@ -847,6 +847,9 @@ fn launching_a_clip_again_retriggers_that_track_only() {
                 name: "empty".to_owned(),
             },
             Command::SceneLaunch { scene: 1.into() },
+            Command::LaunchSetQuantize {
+                quantize: LaunchQuantize::None,
+            },
         ],
     );
     let playing = plan(&session);
@@ -1410,8 +1413,22 @@ fn order() -> impl Strategy<Value = Option<Command>> {
         4 => Just(Some(Command::TransportStart)),
         4 => Just(Some(Command::TransportStop)),
         3 => position().prop_map(|beats| Some(Command::TransportSeek { position: at(beats) })),
-        3 => Just(Some(launch())),
-        1 => Just(Some(Command::TrackStop { track: 1.into() })),
+        4 => Just(Some(launch())),
+        2 => Just(Some(Command::ClipLaunch { track: 1.into(), scene: 2.into() })),
+        1 => Just(Some(Command::SceneLaunch { scene: 1.into() })),
+        2 => Just(Some(Command::TrackStop { track: 1.into() })),
+        1 => Just(Some(Command::TrackStopNow { track: 1.into() })),
+        2 => prop::sample::select(&LaunchQuantize::ALL[..])
+            .prop_map(|quantize| Some(Command::LaunchSetQuantize { quantize })),
+        1 => (1u8..4).prop_map(|numerator| {
+            Some(Command::TimeSignatureSet { numerator, denominator: 8 })
+        }),
+        // 待っている (か、鳴っている) クリップやトラックを消す。1 つめのクリップとトラックは、すぐに Undo で戻す。
+        2 => (1usize..=2).prop_map(|scene| Some(Command::ClipClear {
+            track: 1.into(),
+            scene: scene.into(),
+        })),
+        1 => Just(Some(Command::TrackRemove { track: 1.into() })),
         2 => (0u8..3).prop_map(|bars| Some(Command::CountInSet { bars })),
         1 => any::<bool>().prop_map(|enabled| Some(Command::MetronomeSetEnabled { enabled })),
         1 => any::<bool>().prop_map(|enabled| Some(Command::LoopSetEnabled { enabled })),
@@ -1439,6 +1456,18 @@ proptest! {
                 // 1/8 音符 1 つの小節: カウントインが、ブロックいくつかぶんで終わる。
                 Command::TimeSignatureSet { numerator: 1, denominator: 8 },
                 Command::LoopSet { start: at(0.5), end: at(0.8125) },
+                // 長さの違う、もう 1 つのクリップ。
+                Command::SceneAdd { name: "B".to_owned() },
+                Command::ClipSet { track: 1.into(), scene: 2.into(), name: "b".to_owned() },
+                Command::ClipSetLength { track: 1.into(), scene: 2.into(), beats: 0.75 },
+                Command::NoteAdd {
+                    track: 1.into(),
+                    scene: 2.into(),
+                    pitch: 70,
+                    start: 0.125,
+                    length: 0.5,
+                    velocity: 90,
+                },
             ]);
             session
         };
@@ -1467,7 +1496,12 @@ proptest! {
             for order in orders {
                 if let Some(command) = order {
                     // 断られる命令 (同じ値など) は、何も変えない。
-                    let _ = session.dispatch(&command);
+                    let done = session.dispatch(&command).is_ok();
+                    let first = Command::ClipClear { track: 1.into(), scene: 1.into() };
+                    if done && (command == first || matches!(command, Command::TrackRemove { .. })) {
+                        plans.push(plan_of(generation, &session));
+                        run(&mut session, &[Command::Undo]);
+                    }
                 } else {
                     generation = generation.next();
                     session = opened();
@@ -1492,7 +1526,10 @@ proptest! {
             prop_assert_eq!(each.is_rolling(), last.is_rolling());
             prop_assert_eq!(each.counted(), last.counted());
             prop_assert_eq!(each.held().collect::<Vec<_>>(), last.held().collect::<Vec<_>>());
+            prop_assert_eq!(each.launches(), last.launches());
             prop_assert!(heard[0] == heard[1], "音が違います");
+            // アプリと同じように、用の済んだ依頼を消す。消しても、次の回から何も変わらない。
+            session.settle_launches(&last.launches().report(), false);
             let current = plans.pop();
             plans.clear();
             plans.extend(current);
@@ -1531,7 +1568,7 @@ fn ten_thousand_passes_of_a_loop_stay_on_the_exact_timeline() {
         )
     };
     while frame < LAST {
-        wraps += u64::from(transport.due(&plan, SampleFrame::new(frame)));
+        wraps += u64::from(transport.due(&plan, SampleFrame::new(frame)).is_some());
         // 折り返すフレームは、終わりをまたいでいるので、頭は始まりちょうど。その次のフレームからは、端数まで正確。
         let next = SampleFrame::new(frame + 1);
         assert_eq!(

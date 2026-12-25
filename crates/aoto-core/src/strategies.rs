@@ -8,8 +8,9 @@ use proptest::prelude::*;
 
 use crate::ids::Raw;
 use crate::{
-    ClipId, ClipRef, Command, DeviceId, DeviceKind, DeviceRef, MixParam, NoteId, NoteRef, ParamId,
-    ParamValue, Range, Ref, SceneId, SceneRef, SongPosition, TrackId, TrackRef, LEGACY_CHAIN,
+    ClipId, ClipRef, Command, DeviceId, DeviceKind, DeviceRef, EmptySlots, LaunchMode,
+    LaunchQuantize, MixParam, NoteId, NoteRef, ParamId, ParamValue, Range, Ref, SceneId, SceneRef,
+    SongPosition, TrackId, TrackRef, LEGACY_CHAIN,
 };
 
 /// enum の値すべてから選ぶ。値を足しても、ここは書き換えなくてよい。
@@ -243,6 +244,21 @@ pub fn edit() -> impl Strategy<Value = Command> {
         ]
         .prop_map(|db| Command::MetronomeSetLevel { db }),
         (0u8..7).prop_map(|bars| Command::CountInSet { bars }),
+        any_value::<LaunchQuantize>().prop_map(|quantize| Command::LaunchSetQuantize { quantize }),
+        any_value::<EmptySlots>()
+            .prop_map(|empty_slots| Command::LaunchSetEmptySlots { empty_slots }),
+        (track(), clip(), any_value::<LaunchMode>())
+            .prop_map(|(track, scene, mode)| Command::ClipSetLaunchMode { track, scene, mode }),
+        (
+            track(),
+            clip(),
+            prop::option::of(any_value::<LaunchQuantize>())
+        )
+            .prop_map(|(track, scene, quantize)| Command::ClipSetLaunchQuantize {
+                track,
+                scene,
+                quantize
+            }),
     ]
 }
 
@@ -262,6 +278,7 @@ pub fn position() -> impl Strategy<Value = SongPosition> {
 pub fn runtime() -> impl Strategy<Value = Command> {
     prop_oneof![
         (track()).prop_map(|track| Command::TrackStop { track }),
+        (track()).prop_map(|track| Command::TrackStopNow { track }),
         scene().prop_map(|scene| Command::SceneLaunch { scene }),
         (track(), clip()).prop_map(|(track, scene)| Command::ClipLaunch { track, scene }),
         Just(Command::TransportStart),

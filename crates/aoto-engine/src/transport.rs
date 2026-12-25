@@ -43,6 +43,7 @@ use aoto_core::{
     TransportState,
 };
 
+use crate::launch::Launches;
 use crate::timeline::Timeline;
 
 /// メトロノームの音の長さ (秒)。
@@ -103,6 +104,15 @@ pub enum Turn {
     Retriggered,
 }
 
+/// フレームの頭で起きたこと ([`Transport::due`])。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Jump {
+    /// カウントインが終わって、曲が動き出した。
+    Rolled,
+    /// ループを折り返して、この拍 (範囲の頭) へ戻った。
+    Wrapped(Beats),
+}
+
 /// 位置の持ち方。
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Clock {
@@ -160,6 +170,8 @@ pub struct Resume {
     /// 最後に当てた計画の文書。
     pub document: Generation,
     pub applied: Applied,
+    /// 起動の依頼をどこまで当てて、何が鳴り、何を待っているか。
+    pub launches: Launches,
 }
 
 impl Resume {
@@ -353,29 +365,29 @@ impl Transport {
     }
 
     /// フレーム `frame` を書く前に、そこで起きることを済ませる: カウントインが終わる、ループを折り返す。
-    /// 何か起きたら `true` (呼んだ側は、押さえている発音を離して、計画に合わせ直す)。起きなくなるまで、続けて呼ぶ。
-    pub fn due(&mut self, plan: &TransportPlan, frame: SampleFrame) -> bool {
+    /// 何か起きたら、それが何か (呼んだ側は、押さえている発音を離して、計画に合わせ直す)。起きなくなるまで、続けて呼ぶ。
+    pub fn due(&mut self, plan: &TransportPlan, frame: SampleFrame) -> Option<Jump> {
         if let Some(count_in) = self.counting() {
             // 数える長さを、数えている途中で短くしたら (0 にしたら)、もう過ぎている: その場で終わる。
             if plan.count_in >= count_in.beats_at(frame.saturating_add(1)) {
-                return false;
+                return None;
             }
             let (rate, bpm) = (count_in.sample_rate(), count_in.bpm());
             self.count_in = None;
             self.roll(plan, rate, bpm, frame);
-            return true;
+            return Some(Jump::Rolled);
         }
         let (Clock::Running(timeline), Some(range)) = (&mut self.clock, plan.loop_range) else {
-            return false;
+            return None;
         };
         if !holds(timeline, frame, range.end()) {
-            return false;
+            return None;
         }
         timeline.wrap(frame, range.end(), range.start());
-        true
+        Some(Jump::Wrapped(range.start()))
     }
 
-    /// `frame` から、何も起きずに書けるフレーム数 (`limit` まで)。[`due`](Self::due) が `false` を返したあとなら、1 以上。
+    /// `frame` から、何も起きずに書けるフレーム数 (`limit` まで)。[`due`](Self::due) が `None` を返したあとなら、1 以上。
     #[must_use]
     pub fn run(&self, plan: &TransportPlan, frame: SampleFrame, limit: u64) -> u64 {
         let (clock, boundary) = match (self.counting(), &self.clock, plan.loop_range) {
