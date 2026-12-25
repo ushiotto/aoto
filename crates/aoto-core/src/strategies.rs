@@ -298,6 +298,8 @@ fn sound_and_notes() -> impl Strategy<Value = Command> {
         (0.0f64..1200.0).prop_map(|bpm| Command::TempoSet { bpm }),
         asset_source().prop_map(|source| Command::AssetAdd { source }),
         asset().prop_map(|asset| Command::AssetRemove { asset }),
+        (track(), asset()).prop_map(|(track, asset)| Command::TrackSetSample { track, asset }),
+        track().prop_map(|track| Command::TrackClearSample { track }),
         (asset(), asset_source())
             .prop_map(|(asset, source)| Command::AssetReplace { asset, source }),
         (

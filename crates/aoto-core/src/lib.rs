@@ -29,7 +29,7 @@ pub use assets::{
 };
 pub use command::{Command, CommandClass, CommandError};
 pub use devices::{
-    ChainError, Device, DeviceKind, DeviceSettings, EqSettings, LEGACY_CHAIN,
+    ChainError, Device, DeviceKind, DeviceSettings, EqSettings, SamplerSettings, LEGACY_CHAIN,
     MAX_DEVICES_PER_TRACK, MAX_EFFECTS_PER_TRACK,
 };
 pub use follow::{
@@ -51,7 +51,8 @@ pub use parameters::{
 };
 pub use project::{
     BandSwitch, Clip, Distortion, Filter, Instrument, InvalidProject, Location, Note, Project,
-    SatShape, Scene, Track, MAX_BPM, MAX_CLIP_BEATS, MAX_NOTES_PER_CLIP, MAX_TRACKS, MIN_BPM,
+    SampleMode, SatShape, Scene, Track, MAX_BPM, MAX_CLIP_BEATS, MAX_NOTES_PER_CLIP, MAX_TRACKS,
+    MIN_BPM,
 };
 pub use routing::{Heard, RoutingError, TrackRole, TrackSend, MAX_GROUP_DEPTH, MAX_RETURNS};
 pub use runtime::{

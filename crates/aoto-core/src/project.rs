@@ -45,6 +45,38 @@ pub enum Instrument {
     Kick,
     /// ハイハット。ノートが長いほど開いた音になる
     Hat,
+    /// サンプラー。トラックに選んだ音声ファイル (track-set-sample) を、ノートの高さに合わせた速さで鳴らす
+    Sampler,
+}
+
+/// サンプラーの鳴らし方。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
+#[cfg_attr(
+    feature = "cli",
+    derive(clap::ValueEnum),
+    value(rename_all = "snake_case")
+)]
+#[serde(rename_all = "snake_case")]
+pub enum SampleMode {
+    /// 鍵を離すと、リリースの長さで消える
+    #[default]
+    Gated,
+    /// 鍵を離しても、区間の終わりまで鳴る
+    OneShot,
+}
+
+impl SampleMode {
+    pub const ALL: [Self; 2] = [Self::Gated, Self::OneShot];
+
+    /// JSON と CLI での名前。
+    #[must_use]
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Gated => "gated",
+            Self::OneShot => "one_shot",
+        }
+    }
 }
 
 /// 歪みの種類。強さは `drive_db`。
@@ -72,7 +104,7 @@ pub enum Filter {
     Bandpass,
 }
 
-/// EQ のバンドを使うか。
+/// 使うか (EQ のバンド、サンプラーのループと逆再生)。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
 #[cfg_attr(feature = "cli", derive(clap::ValueEnum))]
@@ -103,6 +135,11 @@ pub enum SatShape {
 impl BandSwitch {
     pub const ALL: [Self; 2] = [Self::Disabled, Self::Enabled];
 
+    #[must_use]
+    pub const fn is_on(self) -> bool {
+        matches!(self, Self::Enabled)
+    }
+
     /// JSON と CLI での名前。
     #[must_use]
     pub const fn name(self) -> &'static str {
@@ -129,7 +166,7 @@ impl SatShape {
 }
 
 impl Instrument {
-    pub const ALL: [Self; 3] = [Self::Saw, Self::Kick, Self::Hat];
+    pub const ALL: [Self; 4] = [Self::Saw, Self::Kick, Self::Hat, Self::Sampler];
 
     /// JSON と CLI での名前。
     #[must_use]
@@ -138,6 +175,7 @@ impl Instrument {
             Self::Saw => "saw",
             Self::Kick => "kick",
             Self::Hat => "hat",
+            Self::Sampler => "sampler",
         }
     }
 }
@@ -447,8 +485,21 @@ impl Track {
     #[must_use]
     pub fn instrument(&self) -> Instrument {
         match self.devices.first().map(|device| device.settings) {
-            Some(DeviceSettings::Instrument { instrument }) => instrument,
+            Some(DeviceSettings::Instrument { instrument, .. }) => instrument,
             _ => Instrument::default(),
+        }
+    }
+
+    /// サンプラーが鳴らすアセット。音源がサンプラーでなければ、選んであっても `None`。
+    #[must_use]
+    pub fn sample(&self) -> Option<AssetId> {
+        match self.devices.first().map(|device| device.settings) {
+            Some(DeviceSettings::Instrument {
+                instrument: Instrument::Sampler,
+                sample,
+                ..
+            }) => sample,
+            _ => None,
         }
     }
 }
@@ -532,8 +583,11 @@ impl Project {
                 "Hats" => Instrument::Hat,
                 _ => Instrument::Saw,
             };
-            if let Some(device) = track.devices.first_mut() {
-                device.settings = DeviceSettings::Instrument { instrument };
+            if let Some(DeviceSettings::Instrument {
+                instrument: chosen, ..
+            }) = track.devices.first_mut().map(|device| &mut device.settings)
+            {
+                *chosen = instrument;
             }
             track.clips = clips;
             tracks.push(track);
@@ -745,6 +799,16 @@ impl Project {
             track,
             role: found.role,
         })
+    }
+
+    /// `track` の音源のデバイスと、トラックの ID。
+    fn instrument_of(&self, track: TrackRef) -> Result<(TrackId, &Device), CommandError> {
+        let found = self.clip_track(track)?;
+        let device = found.devices.first().ok_or(CommandError::NoSuchDevice {
+            track,
+            device: Ref::Position(1),
+        })?;
+        Ok((found.id, device))
     }
 
     /// `track` から `to` へのセンドを、`edit` で書き換える変更。
@@ -1142,6 +1206,35 @@ impl Project {
                     param: *param,
                     before,
                     after: descriptor.canonical(*value),
+                }])
+            }
+            Command::TrackSetSample { track, asset } => {
+                let sample = Some(self.asset_position(*asset)?.1.id);
+                let (track_id, device) = self.instrument_of(*track)?;
+                let chosen = |instrument| ParamValue::Instrument(instrument);
+                Ok(vec![
+                    Change::Param {
+                        track_id,
+                        device_id: device.id,
+                        param: ParamId::Instrument,
+                        before: chosen(self.track(*track)?.instrument()),
+                        after: chosen(Instrument::Sampler),
+                    },
+                    Change::Sample {
+                        track_id,
+                        device_id: device.id,
+                        before: device.settings.sample(),
+                        after: sample,
+                    },
+                ])
+            }
+            Command::TrackClearSample { track } => {
+                let (track_id, device) = self.instrument_of(*track)?;
+                Ok(vec![Change::Sample {
+                    track_id,
+                    device_id: device.id,
+                    before: device.settings.sample(),
+                    after: None,
                 }])
             }
             Command::TrackSetMix {

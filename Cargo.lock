@@ -192,6 +192,7 @@ name = "aoto-engine"
 version = "0.1.0"
 dependencies = [
  "aoto-core",
+ "aoto-pcm",
  "assert_no_alloc",
  "proptest",
  "rtrb",
@@ -250,6 +251,14 @@ version = "0.1.0"
 dependencies = [
  "proptest",
  "thiserror 2.0.21",
+]
+
+[[package]]
+name = "aoto-pcm"
+version = "0.1.0"
+dependencies = [
+ "aoto-core",
+ "proptest",
 ]
 
 [[package]]

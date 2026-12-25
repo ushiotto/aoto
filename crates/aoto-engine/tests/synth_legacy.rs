@@ -119,6 +119,7 @@ fn stateless(project: &Project, frames: usize) -> Vec<f64> {
                     };
                     (2.0 * phase - 1.0 - blep) * (t / 0.002).min(1.0) * 0.2
                 }
+                Instrument::Sampler => unreachable!("前のエンジンに、サンプラーはない"),
                 Instrument::Kick => {
                     let cycles = hz * (t + 4.0 * 0.025 * (1.0 - (-t / 0.025).exp()));
                     (std::f64::consts::TAU * cycles).sin() * (-t / 0.18).exp() * 0.8

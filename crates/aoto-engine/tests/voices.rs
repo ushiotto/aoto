@@ -303,6 +303,7 @@ mod oracle {
                     false,
                 )
             }
+            super::Instrument::Sampler => unreachable!("サンプラーは tests/sampler.rs"),
             super::Instrument::Hat => {
                 let scale = hz(voice.pitch) / hz(60);
                 let mut metal = 0.0;
