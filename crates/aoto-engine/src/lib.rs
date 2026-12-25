@@ -70,9 +70,24 @@ struct Slots {
     /// 置き場ごとの、そのトラックの起動の状態 ([`launch`])。
     lanes: Vec<Lane>,
     /// 置き場ごとの、発音を最後に合わせた起動の世代 (鳴っていなければ 0)。違う世代が鳴っていたら、起動し直されている。
+    /// フォローアクションで移ったばかりなら [`MOVED`] (世代は同じでも、合わせ直す)。
     sounded: Vec<u64>,
     /// 最後に合わせた計画のトラック (並び順) ごとの、置き場の番号。
     route: Vec<usize>,
+}
+
+/// 起動の世代ではない数: フォローアクションで移ったばかりの置き場の印 ([`Slots::sounded`])。
+const MOVED: u64 = u64::MAX;
+
+/// どの置き場を、計画といまの位置に合わせるか ([`Slots::adopt`])。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Whose {
+    /// すべて (計画が替わった)。
+    All,
+    /// すべて。その前に、押さえている発音をすべて離す (鳴らし直し、頭出し、カウントインの終わり)。
+    Retriggered,
+    /// 鳴っている起動が変わったところだけ (計画も位置も、そのまま)。
+    Changed,
 }
 
 impl Slots {
@@ -179,7 +194,7 @@ impl Slots {
             *follows += u64::from(matches!(fired, Fired::Moved | Fired::Stayed));
             if fired == Fired::Moved {
                 // 起動の世代は同じでも、別のクリップか、頭からやり直したクリップ: 起動し直したのと同じに、押さえている発音を離す。
-                *sounded = 0;
+                *sounded = MOVED;
             }
         }
         changed
@@ -196,10 +211,13 @@ impl Slots {
     /// では、そのフレームで鳴っている途中のノートを、途中から鳴らし始める ([`voices`] の「途中から鳴らす」)。
     /// 読んだノートの数を `index_reads` に足す。
     ///
-    /// 同じ中身の計画で 2 度呼んでも、1 度と同じ。
+    /// 同じ中身の計画で 2 度呼んでも、1 度と同じ。だから、計画も位置もそのままで起動だけが起きたとき (`whose` が
+    /// [`Whose::Changed`]) は、鳴っている起動が変わったトラックだけを合わせれば足りる: 仕事は、トラックの数ではなく、
+    /// 起きた数で決まる。
     fn adopt(
         &mut self,
         plan: &RenderPlan,
+        whose: Whose,
         clock: Option<(&Timeline, SampleFrame)>,
         tuning: &Tuning,
         chains: &mut [Chain],
@@ -216,6 +234,9 @@ impl Slots {
             ) else {
                 continue;
             };
+            if whose == Whose::Changed && *sounded == lane.active.map_or(0, |own| own.launch) {
+                continue;
+            }
             if let Some((timeline, frame)) = clock {
                 lane.rewind(track, song, timeline.beats_at(frame.saturating_add(1)));
             }
@@ -644,7 +665,11 @@ impl Engine {
             self.slots
                 .launch(plan, self.launched, &now, &mut self.chains);
             self.launched = plan.launches();
-            self.enter(plan, turn == Turn::Retriggered, silent);
+            let whose = match turn {
+                Turn::Retriggered => Whose::Retriggered,
+                Turn::Kept => Whose::All,
+            };
+            self.enter(plan, whose, silent);
         }
 
         let mut rest = out;
@@ -680,12 +705,12 @@ impl Engine {
                     }
                 }
                 let silent = self.is_silent();
-                self.enter(plan, true, silent);
+                self.enter(plan, Whose::Retriggered, silent);
             }
             if self.launch_due(plan, wrapped) {
                 self.work.jumps += 1;
                 let silent = self.is_silent();
-                self.enter(plan, false, silent);
+                self.enter(plan, Whose::Changed, silent);
             }
             let left = u64::try_from(rest.len() / 2).unwrap_or(u64::MAX);
             let run = self.transport.run(plan.transport(), self.frame, left);
@@ -718,19 +743,20 @@ impl Engine {
         Some(next.frames_since(self.frame).unwrap_or(0).max(1))
     }
 
-    /// 置き場を、計画といまの位置に合わせる。`retrigger` なら、その前に、押さえている発音をすべて離す
+    /// 置き場を、計画といまの位置に合わせる。[`Whose::Retriggered`] なら、その前に、押さえている発音をすべて離す
     /// (鳴らし直し・頭出し・カウントインの終わり: 移った先で鳴っているはずのノートは、途中から鳴る)。
     ///
     /// 値の目標が同じなら、向かう途中のもの (ストリップ、マスター) は、そのまま続く: 頭出しをしても、傾斜は
     /// やり直しにも飛ばしにもならない。`silent` は、合わせる前に、鳴っているものがなかったか ([`Self::is_silent`])。
-    fn enter(&mut self, plan: &RenderPlan, retrigger: bool, silent: bool) {
-        if retrigger {
+    fn enter(&mut self, plan: &RenderPlan, whose: Whose, silent: bool) {
+        if whose == Whose::Retriggered {
             for pool in &mut self.slots.pools {
                 pool.release_all(&self.tuning);
             }
         }
         self.slots.adopt(
             plan,
+            whose,
             self.transport.timeline().map(|clock| (clock, self.frame)),
             &self.tuning,
             &mut self.chains,

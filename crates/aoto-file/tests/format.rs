@@ -1451,6 +1451,8 @@ proptest::proptest! {
                 | Command::LaunchSetEmptySlots { .. }
                 | Command::ClipSetLaunchMode { .. }
                 | Command::ClipSetLaunchQuantize { .. }
+                | Command::ClipSetFollow { .. }
+                | Command::ClipClearFollow { .. }
                 | Command::TrackSetMix { .. }
                 | Command::TrackSetMute { .. }
                 | Command::TrackSetSolo { .. }

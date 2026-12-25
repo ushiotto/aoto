@@ -304,7 +304,7 @@ fn doing_nothing_changes_nothing_that_is_heard() {
     let nothing = with(&grid(1), &[after(3, 1, FollowDeed::Nothing), launch(1, 3)]);
     let (expected, _) = play(&[(0, &plain)], 6 * BEAT, 512);
     let (heard, engine) = play(&[(0, &nothing)], 6 * BEAT, 512);
-    assert!(heard == expected);
+    assert!(heard == expected, "音が変わりました");
     let active = active(&engine, &nothing, 1).expect("active");
     assert_eq!((active.step, active.moved), (5, None));
     assert_eq!(active.done, beats(5.0));
@@ -504,7 +504,7 @@ fn an_action_is_taken_once_per_beat_it_falls_on() {
     let mut engine = Engine::new(SR);
     for _ in 0..90_000 {
         bits(&mut engine, &plan(&slow), 1);
-        if engine.position().get() % 7 == 0 {
+        if engine.position().get().is_multiple_of(7) {
             let mut next = Engine::new(SR);
             next.resume(&engine.resume_point().expect("resume"));
             engine = next;
@@ -531,11 +531,12 @@ fn a_seek_keeps_the_clip_and_waits_for_the_next_multiple() {
             launch(1, 1),
         ],
     );
-    for (position, moves) in [(8.0, 4.0), (9.5, 2.5), (0.0, 4.0)] {
+    // 半拍いくつで、次の倍数に着くか。
+    for (position, halves) in [(8.0, 8), (9.5, 5), (0.0, 8)] {
         let sought = with(&base, &[seek(position)]);
         let at = 2 * BEAT + 100;
         let script = [(0, &base), (at, &sought)];
-        let frames = at + (moves * BEAT as f64) as usize;
+        let frames = at + halves * BEAT / 2;
         let (_, engine) = play(&script, frames, 512);
         assert_eq!(scene_of(&engine, &sought, 1), 2, "{position}");
         let (_, engine) = play(&script, frames + 1, 512);
@@ -630,13 +631,19 @@ fn a_seed_names_one_performance_live_and_rendered() {
         let out = render_offline(s.project(), s.runtime(), SR, total);
         out.iter().map(|x| x.to_bits()).collect()
     };
-    assert!(offline(&s) == live);
+    assert!(offline(&s) == live, "書き出しが、鳴らした音と違います");
     // 演奏の途中で書き出しても、起動からの演奏が、頭から書き出される。
     let mut later = s.clone();
     later.settle_launches(&engine.launches().report(), false);
     assert_ne!(later.runtime().requests()[0].moved, None);
-    assert!(offline(&later) == live);
-    assert!(offline(&with(&s, &[seed(1)])) != live);
+    assert!(
+        offline(&later) == live,
+        "演奏の途中からの書き出しが、起動からの演奏と違います"
+    );
+    assert!(
+        offline(&with(&s, &[seed(1)])) != live,
+        "種を変えても、同じ演奏です"
+    );
     // 2 本のトラックは、別々に選ぶ。
     let [one, two] = [1, 2].map(|track| active(&engine, &s, track).expect("active"));
     assert_eq!(one.step, two.step);

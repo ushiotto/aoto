@@ -5,9 +5,9 @@ use std::cell::Cell;
 use std::io::{BufReader, Read};
 
 use aoto_core::{
-    BandSwitch, Command, CommandError, DeviceKind, Distortion, Filter, Instrument, InvalidProject,
-    LaunchQuantize, ParamId, ParamValue, SatShape, Session, MAX_DEVICES_PER_TRACK,
-    MAX_NOTES_PER_CLIP, MAX_TRACKS,
+    BandSwitch, Command, CommandError, DeviceKind, Distortion, Filter, FollowDeed, FollowUnit,
+    Instrument, InvalidProject, LaunchQuantize, ParamId, ParamValue, SatShape, Session,
+    MAX_DEVICES_PER_TRACK, MAX_NOTES_PER_CLIP, MAX_TRACKS,
 };
 
 /// 決まったプロジェクトを組み立てられなかった。コマンドや値の範囲が変わったときに起きる。
@@ -573,6 +573,34 @@ pub fn all_tracks_launched() -> Result<Session, BuildError> {
             Command::SceneLaunch { scene: 1.into() },
         ],
     )
+}
+
+/// フォローアクションが、いちばん混み合う状態: [`all_notes_sounding`] のすべてのトラックが、999 BPM で、下限 (1/4 拍) を少しずつ
+/// 超えた長さごとに頭からやり直す。長さがトラックごとに違うので、どのブロックでも、あちこちのフレームで起きる。
+///
+/// # Errors
+///
+/// 値の範囲が変わって、この状態がコマンドでは作れなくなったとき。
+pub fn all_tracks_following() -> Result<Session, BuildError> {
+    let mut commands = vec![Command::TempoSet { bpm: 999.0 }];
+    for (track, step) in (1..=MAX_TRACKS).zip(1u16..) {
+        commands.push(Command::ClipSetLength {
+            track: track.into(),
+            scene: 1.into(),
+            beats: 0.25 + f64::from(step) / 1024.0,
+        });
+        commands.push(Command::ClipSetFollow {
+            track: track.into(),
+            scene: 1.into(),
+            count: 1,
+            unit: FollowUnit::Loops,
+            a: FollowDeed::Again,
+            chance_a: 100,
+            b: FollowDeed::Nothing,
+            chance_b: 0,
+        });
+    }
+    session(all_notes_sounding()?, &commands)
 }
 
 /// ノートが始まるまでの拍 ([`all_notes_waiting`])。
