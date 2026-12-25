@@ -65,6 +65,43 @@ export const strictly =
       ? { ...change, revision: current.revision + 1 }
       : { kind: "stale", message: `revision is ${current.revision}` };
 
+/**
+ * 本物と同じく、前提が違う依頼を `stale` で断り、通ったテンポの変更・Undo を中身に当てる答え方 (Undo は `undone` に戻す)。
+ * 続けて押した相対的な操作が、どの値を送ったかを確かめるのに使う。{@link answering} に渡す。
+ */
+export const applying =
+  (undone = view().project): Answering =>
+  (request, current) => {
+    const fresh =
+      "expected_revision" in request &&
+      request.expected_revision === current.revision &&
+      request.expected_document === current.document;
+    if (!fresh) return { kind: "stale", message: `revision is ${current.revision}` };
+    const revision = current.revision + 1;
+    if (request.op !== "dispatch") return {};
+    const { command } = request;
+    if (command.type === "tempo_set") return { project: { ...current.project, tempo: command.bpm }, revision };
+    return command.type === "undo" ? { project: undone, revision } : { revision };
+  };
+
+/**
+ * 次の依頼 1 つの答えを、テストが決めた時まで止める。アプリ役は依頼をすぐ実行するが、その応答が画面に届くのが遅れる。
+ * 戻り値を呼ぶと、止めていた応答が届く。
+ */
+export function holdNextAnswer() {
+  const original = vi.mocked(api.execute).getMockImplementation();
+  let deliver: (() => void) | undefined;
+  vi.mocked(api.execute).mockImplementationOnce(async (request) => {
+    const outcome = await original?.(request);
+    if (!outcome) throw new Error("アプリ役がありません (serve() を先に呼ぶ)");
+    await new Promise<void>((resolve) => {
+      deliver = resolve;
+    });
+    return outcome;
+  });
+  return () => deliver?.();
+}
+
 /** CLI が外から変えた: アプリ役の状態を進める。`notify` が false なら、画面にはまだ知らせない。 */
 export function external(change: Partial<View>, request: Request, notify = true): View {
   const changed = advance(change);

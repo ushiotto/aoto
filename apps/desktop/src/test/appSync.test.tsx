@@ -7,6 +7,7 @@ import {
   answering,
   expectedRevisions,
   external,
+  holdNextAnswer,
   lastRequest,
   live,
   NEXT_DOC,
@@ -29,24 +30,6 @@ beforeEach(() => {
 const tempo = (bpm: number) => project({ tempo: bpm });
 const faster = () => screen.getByRole("button", { name: "テンポを上げる" });
 const status = () => screen.getByRole("contentinfo").textContent;
-
-/**
- * 次の依頼 1 つの答えを、テストが決めた時まで止める。アプリ役は依頼をすぐ実行するが、その応答が画面に届くのが遅れる。
- * 戻り値を呼ぶと、止めていた応答が届く。
- */
-function holdNextAnswer() {
-  const original = vi.mocked(api.execute).getMockImplementation();
-  let deliver: (() => void) | undefined;
-  vi.mocked(api.execute).mockImplementationOnce(async (request) => {
-    const outcome = await original?.(request);
-    if (!outcome) throw new Error("アプリ役がありません (serve() を先に呼ぶ)");
-    await new Promise<void>((resolve) => {
-      deliver = resolve;
-    });
-    return outcome;
-  });
-  return () => deliver?.();
-}
 
 // レビュー (#77、#84): 届いた順に表示を置き換えていたので、応答と external_change が逆の順で届くと、古い表示が残っていた。
 test("an answer that arrives after a newer change from the CLI does not put the older state back", async () => {
