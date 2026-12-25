@@ -11,7 +11,8 @@
 use std::path::PathBuf;
 
 use aoto_core::{
-    Command, Distortion, Filter, Generation, Instrument, MixParam, ParamId, Project, Session,
+    BandSwitch, Command, DeviceKind, Distortion, Filter, Generation, Instrument, MixParam, ParamId,
+    ParamValue, Project, SatShape, Session, MAX_DEVICES_PER_TRACK,
 };
 use aoto_engine::meters::{Board, Level};
 use aoto_engine::plan::RenderPlan;
@@ -298,6 +299,89 @@ fn grid_32x32() -> Vec<Command> {
     commands
 }
 
+/// `track` 番めのトラックの、`position` 番めに `kind` を挿す。
+fn insert(track: usize, position: usize, kind: DeviceKind) -> Command {
+    Command::DeviceInsert {
+        track: track.into(),
+        position,
+        kind,
+    }
+}
+
+/// `track` 番めのトラックの、`device` 番めのデバイスの値を決める。
+fn set(track: usize, device: usize, param: ParamId, value: impl Into<ParamValue>) -> Command {
+    Command::DeviceSetParam {
+        track: track.into(),
+        device: device.into(),
+        param,
+        value: value.into(),
+    }
+}
+
+/// `device` 番めの EQ の、6 つのバンドをすべて入れて、曲線に形を付ける。
+fn shaped_eq(track: usize, device: usize) -> Vec<Command> {
+    let on = BandSwitch::Enabled;
+    vec![
+        set(track, device, ParamId::EqLowCut, on),
+        set(track, device, ParamId::EqLowCutHz, 40.0),
+        set(track, device, ParamId::EqLowShelfHz, 150.0),
+        set(track, device, ParamId::EqLowShelfDb, 6.0),
+        set(track, device, ParamId::EqBell1Db, -9.5),
+        set(track, device, ParamId::EqBell1Q, 4.0),
+        set(track, device, ParamId::EqBell2Db, 8.0),
+        set(track, device, ParamId::EqHighShelfDb, -4.0),
+        set(track, device, ParamId::EqHighCut, on),
+        set(track, device, ParamId::EqHighCutHz, 16_000.0),
+    ]
+}
+
+/// 短いチェーン: 音源 → 歪み → クラッシャー → フィルター → 音量 → EQ → サチュレーター。
+/// EQ は、ベル 2 つを動かしただけ (カットは切)。
+fn chain_short() -> Vec<Command> {
+    vec![
+        insert(1, 6, DeviceKind::Eq),
+        set(1, 6, ParamId::EqBell1Db, 6.0),
+        set(1, 6, ParamId::EqBell2Db, -4.0),
+        insert(1, 7, DeviceKind::Saturator),
+        set(1, 7, ParamId::SatShape, SatShape::Diode),
+        set(1, 7, ParamId::SatDriveDb, 24.0),
+        set(1, 7, ParamId::SatOutputDb, 6.0),
+        set(1, 7, ParamId::SatMix, 0.75),
+    ]
+}
+
+/// 上限 (16 個) までデバイスを挿したチェーン。
+fn chain_full() -> Vec<Command> {
+    let kinds = [
+        DeviceKind::Eq,
+        DeviceKind::Saturator,
+        DeviceKind::Filter,
+        DeviceKind::Gain,
+    ];
+    (6..=MAX_DEVICES_PER_TRACK)
+        .zip(kinds.into_iter().cycle())
+        .map(|(position, kind)| insert(1, position, kind))
+        .collect()
+}
+
+/// 6 つのバンドを使った EQ。
+fn chain_eq() -> Vec<Command> {
+    let mut commands = vec![insert(1, 2, DeviceKind::Eq)];
+    commands.extend(shaped_eq(1, 2));
+    commands
+}
+
+/// 同じ EQ を、バイパスしたもの。
+fn chain_bypassed() -> Vec<Command> {
+    let mut commands = chain_eq();
+    commands.push(Command::DeviceSetBypass {
+        track: 1.into(),
+        device: 2.into(),
+        bypassed: true,
+    });
+    commands
+}
+
 /// 機能地図 (docs/feature-map.md) 用。名前がそのまま表の「何の名前が入るか」になる。
 fn map_names() -> Vec<Command> {
     vec![
@@ -308,6 +392,9 @@ fn map_names() -> Vec<Command> {
         note_add(1, 1, 48, 1.0, 1.0),
         Command::tune(1, ParamId::Filter, Filter::Lowpass),
         Command::tune(1, ParamId::Distortion, Distortion::Fold),
+        // どの種類のデバイスの部品も、地図に出す。
+        insert(1, 6, DeviceKind::Eq),
+        insert(1, 7, DeviceKind::Saturator),
     ]
 }
 
@@ -340,6 +427,10 @@ fn scripts() -> Vec<Script> {
                 denominator: 4,
             }])
             .steps(vec![numerator_up()]),
+        script("chain_short", Session::demo()).setup(chain_short()),
+        script("chain_full", Session::demo()).setup(chain_full()),
+        script("chain_eq", Session::demo()).setup(chain_eq()),
+        script("chain_bypassed", Session::demo()).setup(chain_bypassed()),
         script("map_stopped", Session::default()).setup(map_names()),
         script("map_playing", Session::default()).setup({
             let mut commands = map_names();
