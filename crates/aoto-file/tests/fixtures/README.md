@@ -29,6 +29,17 @@ revision だけは、版 2 までが数えていた起動 1 つぶん大きい (
 `next_id` から足す (`src/migrations/v4_to_v5.rs`)。`tests/format.rs` は、ID を現れた順に振り直して比べる (`LAST_VERSION_BEFORE_DEVICES`)。
 版 4 の見本を上げた音が、版 4 の aoto が鳴らした音と 1 ビットも違わないことは、`aoto-harness/tests/legacy_audio.rs` が確かめる。
 
+版 5 の見本は、版 5 を入れたプルリクエスト (#85) の中で 1 度作り直した: 履歴のパラメータの変更が、トラックとデバイスを位置ではなく
+ID で指すようになったため (レビューでの指摘)。版 5 の aoto は、そのプルリクエストがマージされるまで、どこにも出ていない。
+マージされたあとは、ほかの見本と同じで、書き換えない。
+
+## 版 4 の aoto の答え (`v4-verdicts.tsv`)
+
+`tests/differential.rs` は、版 0 から 4 の見本と、それを 1 か所ずつ壊したファイル (1136 個) を作り、いまの aoto が
+開ける・断るの答えが、版 4 を最後に読み書きした aoto (`10aa0b8`) の答えと同じことを確かめる。その答えの記録が `v4-verdicts.tsv`
+(`verdicts.sh` が、版 4 の aoto のバイナリに 1 つずつ開かせて書く)。**記録は書き換えない**: テストの場合を足したときは、
+`10aa0b8` をビルドして `verdicts.sh` を実行し、足した行だけが増えることを確かめる (手順は `tests/differential.rs` の先頭)。
+
 ```sh
 AOTO=target/debug/aoto OUT=/tmp/v3-history.aoto sh crates/aoto-file/tests/fixtures/history.sh
 ```
