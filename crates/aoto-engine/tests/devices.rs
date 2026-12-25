@@ -271,6 +271,64 @@ fn a_bypassed_device_passes_sound_through_and_keeps_its_state() {
     }
 }
 
+/// `session` の、チェーンの `device` 番めを、JSON で書いたデバイスに差し替えたもの (コマンドでは作れない状態を作る)。
+fn with_device(session: &Session, device: usize, value: serde_json::Value) -> Session {
+    let mut json = serde_json::to_value(session).expect("json");
+    json["project"]["tracks"][0]["devices"][device - 1] = value;
+    let mut forged: Session = serde_json::from_value(json).expect("session");
+    // 再生の状態は JSON に入らない。同じクリップを鳴らし直す。
+    let (track, scene) = (1.into(), 1.into());
+    run(&mut forged, &[Command::ClipLaunch { track, scene }]);
+    forged
+}
+
+// 独立レビュー (#85): 置き場は ID だけで持ち主を決めていた。同じ ID のデバイスが別の種類になって現れると
+// (コマンドでは起きない。壊れた履歴の Undo で起きた)、前の種類の状態を持ったまま新しい種類の計算に渡り、
+// 種類の合わない組は音を素通ししていた。置き場は種類ごとに 1 つの値 (状態と計算) を持つので、合わない組がない:
+// 種類が変わったデバイスは、はじめて現れたデバイスと同じに、まっさらから始まる。
+#[test]
+fn a_device_that_comes_back_as_another_kind_starts_fresh_and_is_never_passed_through() {
+    let filtering = playing();
+    let id =
+        serde_json::to_value(filtering.project().tracks[0].devices[FILTER - 1].id).expect("id");
+    let crush = |id: &serde_json::Value| {
+        serde_json::json!({
+            "id": id, "bypassed": false, "kind": "crush", "crush_bits": 5, "crush_rate_hz": 3000.0,
+        })
+    };
+    // フィルターと同じ ID のクラッシャー、新しい ID のクラッシャー、バイパスしたクラッシャー。
+    let same_id = with_device(&filtering, FILTER, crush(&id));
+    let new_id = with_device(&filtering, FILTER, crush(&serde_json::json!(4_000)));
+    let mut bypassed = crush(&serde_json::json!(4_000));
+    bypassed["bypassed"] = serde_json::json!(true);
+    let bypassed = with_device(&filtering, FILTER, bypassed);
+
+    let after = |next: &Session| render(&[(&filtering, 512), (next, 512)]).remove(1);
+    // (音の並びは長いので、違ったときに全部は書き出さない。)
+    assert!(
+        after(&same_id) != after(&bypassed),
+        "種類が変わったデバイスを、素通ししています"
+    );
+    assert!(
+        after(&same_id) == after(&new_id),
+        "種類が変わったデバイスは、はじめて現れたデバイスと同じ音になるはず"
+    );
+    // 逆向き (クラッシャーが、同じ ID のフィルターになる) も同じ。
+    let lowpass = filtering.project().tracks[0].devices[FILTER - 1];
+    let lowpass = |id: u64| {
+        let mut device = serde_json::to_value(lowpass).expect("device");
+        device["id"] = serde_json::json!(id);
+        device
+    };
+    let crushing = new_id;
+    let back = |next: &Session| render(&[(&crushing, 512), (next, 512)]).remove(1);
+    assert!(
+        back(&with_device(&crushing, FILTER, lowpass(4_000)))
+            == back(&with_device(&crushing, FILTER, lowpass(4_001))),
+        "クラッシャーが同じ ID のフィルターになったとき、まっさらから始まっていません"
+    );
+}
+
 #[test]
 fn a_ramped_parameter_arrives_after_the_ramp_and_then_matches_a_chain_that_always_had_the_value() {
     let ramp = usize::try_from(ramp_frames(RATE)).expect("frames");

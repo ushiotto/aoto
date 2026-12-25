@@ -8,7 +8,8 @@
 //! エンジンは、トラックごとに [`MAX_EFFECTS`] 個の置き場 ([`Chain`]) を [`crate::Engine::new`] で用意する
 //! (制御側。音声スレッドでは確保も解放もしない)。置き場は `DeviceId` に結びつき、次の 2 つを持つ:
 //!
-//! - **デバイスの状態** (フィルターの積分器、サンプルホールド)。
+//! - **デバイスの状態** (フィルターの積分器、サンプルホールド) と、いまの値から作った計算。種類ごとに 1 つの値
+//!   ([`Unit`]) なので、状態と計算の種類が食い違うことがない。
 //! - **パラメータごとの、いまの値** ([`Smoothed`])。目標値が変わると、表が `ramp` と決めているパラメータ
 //!   ([`aoto_core::Smoothing::Ramp`]: 音量、カットオフ、レゾナンス) は [`RAMP_SECONDS`] かけてまっすぐ目標へ向かう。
 //!   それ以外は、そのブロックの最初のフレームで切り替わる。
@@ -19,6 +20,7 @@
 //!
 //! - 計画にいなくなったデバイス (抜いた、トラックごと消えた) の置き場は、空く。状態は捨てる。
 //! - はじめて現れたデバイスには、空いている置き場を、まっさらな状態で割り当てる。値は、目標値から始まる (向かう途中がない)。
+//! - 同じ ID のデバイスが別の種類になって現れたら (コマンドでは起きない)、いなくなったデバイスと、はじめて現れたデバイスとして扱う。
 //! - 止まっているトラックの置き場は、すべて空ける (次に鳴らすとき、前の残響を引きずらない)。
 //!
 //! # バイパス
@@ -33,11 +35,11 @@
 
 use aoto_core::{
     Device, DeviceId, DeviceKind, DeviceSettings, Distortion, Filter, ParamId, Smoothing,
-    MAX_DEVICES_PER_TRACK,
+    MAX_EFFECTS_PER_TRACK,
 };
 
-/// 1 トラックのエフェクトの数の上限 (チェーンから、先頭の音源を除いた数)。
-pub(crate) const MAX_EFFECTS: usize = MAX_DEVICES_PER_TRACK - 1;
+/// 1 トラックのエフェクトの数の上限。制御側が断る数 ([`aoto_core::MAX_DEVICES_PER_TRACK`]) と同じ定数から決まる。
+pub(crate) const MAX_EFFECTS: usize = MAX_EFFECTS_PER_TRACK;
 
 /// デバイス 1 つが持つパラメータの数の上限。置き場は、この数だけ値を持つ。
 const MAX_PARAMS: usize = 3;
@@ -142,31 +144,140 @@ impl Smoothed {
     }
 }
 
-/// デバイスが持ち越す状態。
+/// デバイス 1 つの、持ち越す状態と、いまの値から作った計算。種類ごとに variant が 1 つで、状態も計算もその中にある。
+///
+/// 状態と計算を別々の値にしない: 別々だと「フィルターの状態に、クラッシャーの計算」という組が書けてしまい、
+/// その組をどう扱うか (前は、音を素通しした) を決めることになる。ここでは、その組が作れない。
+/// 計算は、値が動いたとき ([`Chain::settle`] と、向かっている途中の 1 フレームごと) に作り直す ([`Unit::tuned`])。
+/// ブロックごとには作り直さない (フィルターの係数は `tan`、音量は `powf` を使う)。
 #[derive(Clone, Copy)]
-enum State {
-    None,
-    /// サンプルホールド。`phase` が 1 から始まるので、最初のサンプルは必ず取り込まれる。
+enum Unit {
+    /// 何も持たず、何もしない (空いている置き場、音源)。
+    Idle,
+    /// 歪み。`None` なら歪みなし。
+    Drive(Option<(Distortion, f64)>),
+    /// サンプルホールドと、段。`phase` が 1 から始まるので、最初のサンプルは必ず取り込まれる。
     Crush {
         phase: f64,
         held: f64,
+        /// 1 サンプルで進む位相 (0 で、サンプルホールドなし)。
+        per_sample: f64,
+        /// 段の幅 (ビット数がオフなら `None`)。
+        step: Option<f64>,
     },
+    /// フィルター。`None` ならフィルターなし (積分器は、そのまま残る)。
     Filter {
         ic1: f64,
         ic2: f64,
+        svf: Option<Svf>,
     },
+    Gain(f64),
 }
 
-impl State {
-    /// `kind` のデバイスの、まっさらな状態。
-    const fn fresh(kind: DeviceKind) -> Self {
-        match kind {
-            DeviceKind::Instrument | DeviceKind::Drive | DeviceKind::Gain => Self::None,
-            DeviceKind::Crush => Self::Crush {
-                phase: 1.0,
-                held: 0.0,
-            },
-            DeviceKind::Filter => Self::Filter { ic1: 0.0, ic2: 0.0 },
+impl Unit {
+    /// このデバイスが `kind` のものか。
+    const fn is_of(&self, kind: DeviceKind) -> bool {
+        matches!(
+            (self, kind),
+            (Self::Idle, DeviceKind::Instrument)
+                | (Self::Drive(_), DeviceKind::Drive)
+                | (Self::Crush { .. }, DeviceKind::Crush)
+                | (Self::Filter { .. }, DeviceKind::Filter)
+                | (Self::Gain(_), DeviceKind::Gain)
+        )
+    }
+
+    /// `settings` のデバイスの、いまの値 (`value`) での計算。持ち越す状態は、同じ種類のデバイスだったときだけ引き継ぐ。
+    /// 別の種類だった (か、空いていた) なら、まっさらな状態から始める。できるのは、いつも `settings` の種類の variant。
+    fn tuned(self, settings: &DeviceSettings, value: impl Fn(ParamId) -> f64, rate: f64) -> Self {
+        match *settings {
+            DeviceSettings::Instrument { .. } => Self::Idle,
+            DeviceSettings::Drive { distortion, .. } => {
+                let db = value(ParamId::DriveDb);
+                Self::Drive((db > 0.0).then(|| (distortion, db_to_gain(db))))
+            }
+            DeviceSettings::Crush { crush_bits, .. } => {
+                let (phase, held) = match self {
+                    Self::Crush { phase, held, .. } => (phase, held),
+                    Self::Idle | Self::Drive(_) | Self::Filter { .. } | Self::Gain(_) => (1.0, 0.0),
+                };
+                let levels = (crush_bits > 0)
+                    .then(|| 1u32.checked_shl(u32::from(crush_bits)))
+                    .flatten();
+                Self::Crush {
+                    phase,
+                    held,
+                    per_sample: value(ParamId::CrushRateHz) / rate,
+                    step: levels.map(|levels| 2.0 / f64::from(levels)),
+                }
+            }
+            DeviceSettings::Filter { filter, .. } => {
+                let (ic1, ic2) = match self {
+                    Self::Filter { ic1, ic2, .. } => (ic1, ic2),
+                    Self::Idle | Self::Drive(_) | Self::Crush { .. } | Self::Gain(_) => (0.0, 0.0),
+                };
+                let (cutoff, resonance) = (value(ParamId::CutoffHz), value(ParamId::Resonance));
+                Self::Filter {
+                    ic1,
+                    ic2,
+                    svf: Svf::new(filter, cutoff, resonance, rate),
+                }
+            }
+            DeviceSettings::Gain { .. } => Self::Gain(db_to_gain(value(ParamId::GainDb))),
+        }
+    }
+
+    /// `buf` を、その場で加工する。
+    fn run(&mut self, buf: &mut [f64]) {
+        match self {
+            Self::Idle | Self::Drive(None) | Self::Filter { svf: None, .. } => {}
+            Self::Drive(Some((Distortion::Fold, gain))) => {
+                for x in buf {
+                    *x = fold(*x * *gain);
+                }
+            }
+            Self::Drive(Some((Distortion::Clip, gain))) => {
+                for x in buf {
+                    *x = (*x * *gain).clamp(-1.0, 1.0);
+                }
+            }
+            Self::Crush {
+                phase,
+                held,
+                per_sample,
+                step,
+            } => {
+                if *per_sample <= 0.0 && step.is_none() {
+                    return;
+                }
+                for x in buf {
+                    if *per_sample > 0.0 {
+                        if *phase >= 1.0 {
+                            *phase -= phase.floor();
+                            *held = *x;
+                        }
+                        *phase += *per_sample;
+                        *x = *held;
+                    }
+                    if let Some(step) = step {
+                        *x = (*x / *step).round() * *step;
+                    }
+                }
+            }
+            Self::Filter {
+                ic1,
+                ic2,
+                svf: Some(svf),
+            } => {
+                for x in buf {
+                    *x = svf.tick(*x, ic1, ic2);
+                }
+            }
+            Self::Gain(gain) => {
+                for x in buf {
+                    *x *= *gain;
+                }
+            }
         }
     }
 }
@@ -177,30 +288,24 @@ struct DeviceSlot {
     owner: Option<DeviceId>,
     /// パラメータの値 ([`DeviceKind::params`] の順)。数でないパラメータ (選択肢) のところは使わない。
     values: [Smoothed; MAX_PARAMS],
-    state: State,
-    /// いまの値から作った計算。値が動いたとき ([`Chain::settle`] と、向かっている途中の 1 フレームごと) に作り直す。
-    /// ブロックごとには作り直さない (フィルターの係数は `tan`、音量は `powf` を使う)。
-    stage: Stage,
+    /// 持ち主の状態と計算。種類は、この値が持つ ([`Unit::is_of`])。
+    unit: Unit,
 }
 
 impl DeviceSlot {
     const FREE: Self = Self {
         owner: None,
         values: [Smoothed::IDLE; MAX_PARAMS],
-        state: State::None,
-        stage: Stage::Idle,
+        unit: Unit::Idle,
     };
+
+    /// この置き場が、`effect` のもの (同じ ID で、同じ種類) か。
+    fn holds(&self, effect: &DevicePlan) -> bool {
+        self.owner == Some(effect.id) && self.unit.is_of(effect.settings.kind())
+    }
 
     fn ramping(&self) -> bool {
         self.values.iter().any(|value| value.left > 0)
-    }
-
-    /// `param` の、いまの値 (数のパラメータ)。
-    fn value(&self, kind: DeviceKind, param: ParamId) -> f64 {
-        let index = kind.params().iter().position(|own| *own == param);
-        index
-            .and_then(|index| self.values.get(index))
-            .map_or(0.0, |value| value.current)
     }
 
     /// `settings` の数のパラメータを、目標値にする。`frames` が `None` なら、向かう途中なしで。
@@ -216,102 +321,17 @@ impl DeviceSlot {
             }
         }
     }
-}
 
-/// いまの値から作った、1 フレームぶんの計算。
-#[derive(Clone, Copy)]
-enum Stage {
-    /// 何もしない (歪みなし、クラッシャーなし、フィルターなし、音源)。
-    Idle,
-    Fold(f64),
-    Clip(f64),
-    Crush {
-        /// 1 サンプルで進む位相 (0 で、サンプルホールドなし)。
-        per_sample: f64,
-        /// 段の幅 (ビット数がオフなら `None`)。
-        step: Option<f64>,
-    },
-    Filter(Svf),
-    Gain(f64),
-}
-
-impl Stage {
-    fn of(settings: &DeviceSettings, slot: &DeviceSlot, sample_rate: f64) -> Self {
-        let value = |param| slot.value(settings.kind(), param);
-        match *settings {
-            DeviceSettings::Instrument { .. } => Self::Idle,
-            DeviceSettings::Drive { distortion, .. } => {
-                let db = value(ParamId::DriveDb);
-                match (db > 0.0, distortion) {
-                    (false, _) => Self::Idle,
-                    (true, Distortion::Fold) => Self::Fold(db_to_gain(db)),
-                    (true, Distortion::Clip) => Self::Clip(db_to_gain(db)),
-                }
-            }
-            DeviceSettings::Crush { crush_bits, .. } => {
-                let per_sample = value(ParamId::CrushRateHz) / sample_rate;
-                let step = (crush_bits > 0)
-                    .then(|| 1u32.checked_shl(u32::from(crush_bits)))
-                    .flatten()
-                    .map(|levels| 2.0 / f64::from(levels));
-                if per_sample > 0.0 || step.is_some() {
-                    Self::Crush { per_sample, step }
-                } else {
-                    Self::Idle
-                }
-            }
-            DeviceSettings::Filter { filter, .. } => Svf::new(
-                filter,
-                value(ParamId::CutoffHz),
-                value(ParamId::Resonance),
-                sample_rate,
-            )
-            .map_or(Self::Idle, Self::Filter),
-            DeviceSettings::Gain { .. } => Self::Gain(db_to_gain(value(ParamId::GainDb))),
-        }
-    }
-
-    /// `buf` を、その場で加工する。
-    fn run(self, state: &mut State, buf: &mut [f64]) {
-        match (self, state) {
-            (Self::Fold(gain), _) => {
-                for x in buf {
-                    *x = fold(*x * gain);
-                }
-            }
-            (Self::Clip(gain), _) => {
-                for x in buf {
-                    *x = (*x * gain).clamp(-1.0, 1.0);
-                }
-            }
-            (Self::Crush { per_sample, step }, State::Crush { phase, held }) => {
-                for x in buf {
-                    if per_sample > 0.0 {
-                        if *phase >= 1.0 {
-                            *phase -= phase.floor();
-                            *held = *x;
-                        }
-                        *phase += per_sample;
-                        *x = *held;
-                    }
-                    if let Some(step) = step {
-                        *x = (*x / step).round() * step;
-                    }
-                }
-            }
-            (Self::Filter(svf), State::Filter { ic1, ic2 }) => {
-                for x in buf {
-                    *x = svf.tick(*x, ic1, ic2);
-                }
-            }
-            (Self::Gain(gain), _) => {
-                for x in buf {
-                    *x *= gain;
-                }
-            }
-            // 置き場の状態は、デバイスの種類から作る ([`State::fresh`])。種類の合わない組は、起きない。
-            (Self::Idle | Self::Crush { .. } | Self::Filter(_), _) => {}
-        }
+    /// いまの値から、計算を作り直す。
+    fn tune(&mut self, settings: &DeviceSettings, sample_rate: f64) {
+        let params = settings.kind().params();
+        let values = &self.values;
+        let value = |param: ParamId| {
+            let index = params.iter().position(|own| *own == param);
+            let value = index.and_then(|index| values.get(index));
+            value.map_or(0.0, |value| value.current)
+        };
+        self.unit = self.unit.tuned(settings, value, sample_rate);
     }
 }
 
@@ -366,16 +386,16 @@ impl Chain {
             *seen = plans.next().copied();
         }
         // 空けてから割り当てるので、上限ぶんのエフェクトには必ず置き場がある。
+        // 残るのは、同じ ID で同じ種類のデバイスがいる置き場だけ: 種類が変わったデバイス (コマンドでは起きない) は、
+        // いなくなったデバイスと、はじめて現れたデバイスとして扱う。
         for slot in &mut self.slots {
-            let remains = |owner| effects.iter().any(|effect| effect.id == owner);
-            if !slot.owner.is_some_and(remains) {
+            if !effects.iter().any(|effect| slot.holds(effect)) {
                 *slot = DeviceSlot::FREE;
             }
         }
         for (effect, place) in effects.iter().zip(&mut self.order) {
-            let owned = |slot: &DeviceSlot| slot.owner == Some(effect.id);
             let free = |slot: &DeviceSlot| slot.owner.is_none();
-            let found = self.slots.iter().position(owned);
+            let found = self.slots.iter().position(|slot| slot.holds(effect));
             let Some(index) = found.or_else(|| self.slots.iter().position(free)) else {
                 continue;
             };
@@ -383,14 +403,11 @@ impl Chain {
             let Some(slot) = self.slots.get_mut(index) else {
                 continue;
             };
-            if found.is_none() {
-                slot.owner = Some(effect.id);
-                slot.state = State::fresh(effect.settings.kind());
-            }
+            slot.owner = Some(effect.id);
             // 新しいデバイスと、バイパス中のデバイスの値は、目標値から始まる。
             let frames = (found.is_some() && !effect.bypassed).then_some(ramp_frames);
             slot.aim(&effect.settings, frames);
-            slot.stage = Stage::of(&effect.settings, slot, sample_rate);
+            slot.tune(&effect.settings, sample_rate);
         }
     }
 
@@ -400,7 +417,7 @@ impl Chain {
             let Some(slot) = self.slots.get_mut(index) else {
                 continue;
             };
-            if effect.bypassed || slot.owner != Some(effect.id) {
+            if effect.bypassed || !slot.holds(effect) {
                 continue;
             }
             // 値が向かっている途中は、1 フレームずつ。着いたら、残りをまとめて。
@@ -412,12 +429,12 @@ impl Chain {
                 for value in &mut slot.values {
                     value.advance();
                 }
-                slot.stage = Stage::of(&effect.settings, slot, sample_rate);
-                slot.stage.run(&mut slot.state, frame);
+                slot.tune(&effect.settings, sample_rate);
+                slot.unit.run(frame);
                 done += 1;
             }
             if let Some(rest) = buf.get_mut(done..) {
-                slot.stage.run(&mut slot.state, rest);
+                slot.unit.run(rest);
             }
         }
     }
