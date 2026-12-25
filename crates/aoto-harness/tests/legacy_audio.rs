@@ -9,9 +9,12 @@
 //! 対象は、音の指紋を取るプロジェクトすべてと、版 4 の aoto が保存した見本 (`aoto-file/tests/fixtures/v4-*.aoto`) の
 //! すべてのシーン。見本は、いまの版に上げてから鳴らす (上げる手順が、値をチェーンのどこに置くかも確かめることになる)。
 //!
-//! ハッシュは、OS と CPU ごとに記録する (三角関数などの最下位ビットが違うため)。記録のない環境では比べられない
-//! (テストは、そう書いて通る)。**記録は書き直せない**: 前の aoto は、もう手元にない。音を意図して変えるときは、
+//! ハッシュは、OS と CPU ごとに記録する (三角関数などの最下位ビットが違うため。幅を持たせて比べることはしない)。
+//! **記録のない環境では、テストが落ちる** (何も比べずに通ることはない)。落ちたときの文に、その環境のハッシュと、
+//! 記録に足す手順が出る。**記録は書き直せない**: 前の aoto は、もう手元にない。音を意図して変えるときは、
 //! 変えた PR でこのテストごと外し、理由を PR に書く。
+//!
+//! どの環境の記録が、何から取ったものかは、`tests/legacy/bits.txt` の先頭に書いてある。
 
 #![cfg(test)]
 
@@ -24,7 +27,7 @@ use aoto_harness::projects;
 
 const SAMPLE_RATE: u32 = 48_000;
 const FRAMES: usize = 96_000;
-/// 記録を書くときだけ立てる (デバイスチェーンにする前の aoto で 1 度だけ使った)。
+/// 記録のない環境の記録を足すときだけ立てる (記録のある環境では、何もしない)。
 const RECORD_ENV: &str = "AOTO_RECORD_LEGACY_BITS";
 
 fn here(path: &str) -> PathBuf {
@@ -91,19 +94,6 @@ fn the_device_chain_renders_the_same_bits_as_the_engine_before_it() {
         "ほとんどが無音です。比べる意味がありません"
     );
 
-    if std::env::var_os(RECORD_ENV).is_some() {
-        let mut lines: Vec<String> = text
-            .lines()
-            .filter(|line| line.split(' ').next() != Some(platform.as_str()))
-            .map(str::to_owned)
-            .collect();
-        for (name, hash, _) in &actual {
-            lines.push(format!("{platform} {name} {hash:016x}"));
-        }
-        std::fs::write(&path, lines.join("\n") + "\n").expect("write the record");
-        return;
-    }
-
     let recorded: BTreeMap<&str, &str> = text
         .lines()
         .filter(|line| !line.starts_with('#'))
@@ -113,14 +103,25 @@ fn the_device_chain_renders_the_same_bits_as_the_engine_before_it() {
             (on == platform).then_some((name, hash))
         })
         .collect();
-    if recorded.is_empty() {
-        // この OS / CPU では、前の aoto の音を記録していない。比べられるのは、記録のある環境だけ。
-        eprintln!(
-            "legacy_audio: {platform} の記録がないので、比べていません ({})",
-            path.display()
-        );
+    let lines: Vec<String> = actual
+        .iter()
+        .map(|(name, hash, _)| format!("{platform} {name} {hash:016x}"))
+        .collect();
+    if recorded.is_empty() && std::env::var_os(RECORD_ENV).is_some() {
+        // 記録のない環境にだけ、足す。記録のある環境の行は、このテストからは書き換えられない。
+        std::fs::write(&path, format!("{text}{}\n", lines.join("\n"))).expect("write the record");
         return;
     }
+    assert!(
+        !recorded.is_empty(),
+        "\nこの環境 ({platform}) には、書き出した音のビットの記録がありません。記録のない環境では、何も確かめられません。\n\n\
+         記録するには:\n\
+         1. 記録のある環境 (macos-aarch64) で、このテストが通ることを確かめる (その commit は、前の aoto と同じ音を出している)。\n\
+         2. 同じ commit をこの環境で動かして出た、下の行を crates/aoto-harness/tests/legacy/bits.txt に足す\n   \
+            (CI の環境なら、落ちたジョブのログから写す。手元なら {RECORD_ENV}=1 をつけて、このテストを実行する)。\n\
+         3. どの commit から取ったかを、bits.txt の先頭に書く。記録した行は、あとから書き換えない。\n\n{}\n",
+        lines.join("\n")
+    );
     let mut different = Vec::new();
     for (name, hash, _) in &actual {
         let now = format!("{hash:016x}");
