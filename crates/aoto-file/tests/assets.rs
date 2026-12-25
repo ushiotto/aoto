@@ -102,19 +102,26 @@ fn a_hostile_asset_table_is_refused() {
         let bad = edited(&text, &sha, |value| *value = json!(digest));
         refusal(&bad);
     }
-    // 範囲の外の値、同じ ID が 2 つ。
-    for (at, value) in [
-        ("source/channels", json!(0)),
-        ("source/channels", json!(3)),
-        ("source/sample_rate", json!(1)),
-        ("source/frames", json!(u64::MAX)),
-        ("source/content/bytes", json!(u64::MAX)),
-        ("source/name", json!("x".repeat(256))),
-        ("id", json!(8)),
+    // 範囲の外の値、同じ ID が 2 つ。履歴と合わないからではなく、その値だから断る (履歴は空にしておく)。
+    let bare = edited(&text, "/payload/history", |history| {
+        *history = json!({"base": 9, "undo": [], "redo": [], "next_position": 10});
+    });
+    let session = decode(&bare).expect("decode");
+    assert_eq!(aoto_file::validation::validate(&session), Ok(()));
+    for (at, value, problem) in [
+        ("source/channels", json!(0), "1 to 2 channels"),
+        ("source/channels", json!(3), "1 to 2 channels"),
+        ("source/sample_rate", json!(1), "sample rate"),
+        ("source/frames", json!(0), "cannot hold 0 frames"),
+        ("source/frames", json!(4823), "cannot hold 4823 frames"),
+        ("source/content/bytes", json!(u64::MAX), "bytes, not"),
+        ("source/name", json!("x".repeat(256)), "asset name"),
+        ("id", json!(8), "8"),
     ] {
-        refusal(&edited(&text, &format!("{asset}/{at}"), |field| {
+        let error = refusal(&edited(&bare, &format!("{asset}/{at}"), |field| {
             *field = value;
         }));
+        assert!(error.contains(problem), "{at}: {error}");
     }
     // もとのファイルは、そのまま読めて、同じに書ける。
     let session = decode(&text).expect("decode");
