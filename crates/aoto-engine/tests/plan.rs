@@ -667,6 +667,113 @@ fn the_planner_reuses_the_index_of_an_unchanged_clip() {
     );
 }
 
+// 独立レビュー (#85): 索引を使い回すかどうかは、ノートの並び (同じ `Arc` か) とループの長さで決める。
+// 長さの比較を消しても、どのテストも落ちなかった。クリップを延ばすだけなら、ノートの並びは同じ `Arc` のまま、
+// ループだけが長くなる: 前の索引を使い回すと、4 拍で折り返したまま鳴る。
+#[test]
+fn a_clip_that_only_grew_longer_gets_a_new_index_and_its_next_pass_sounds_like_a_fresh_plan() {
+    const RATE: u32 = 48_000;
+    // 120 BPM。1 拍が 24000 フレーム。
+    const BEAT: usize = 24_000;
+    let mut session = session_with_long_notes();
+    let mut planner = Planner::new(RATE);
+    let mut plan =
+        |session: &Session| planner.plan(Generation::FIRST, session.project(), session.runtime());
+    let short = plan(&session);
+    let notes = std::sync::Arc::clone(&clip_of(&session).notes);
+    let (track, scene) = (1.into(), 1.into());
+    session
+        .dispatch(&Command::ClipSetLength {
+            track,
+            scene,
+            beats: 8.0,
+        })
+        .expect("length");
+    assert!(
+        std::sync::Arc::ptr_eq(&notes, &clip_of(&session).notes),
+        "延ばしただけなら、ノートの並びは同じ Arc のまま (このテストの前提)"
+    );
+    let grown = plan(&session);
+    let fresh = RenderPlan::new(
+        Generation::FIRST,
+        session.project(),
+        session.runtime(),
+        RATE,
+    );
+    let index = |plan: &RenderPlan| std::ptr::from_ref(plan.clips().next().expect("clip"));
+    assert_ne!(
+        index(&short),
+        index(&grown),
+        "長さの違う索引を使い回しています"
+    );
+    assert!(
+        grown == fresh,
+        "続けて作った計画が、いちから作った計画と違います"
+    );
+
+    // 3 拍めまで鳴らしてから取り替え、次の周回 (8 拍のループの残りと、その次の頭) まで鳴らす。
+    let render = |next: &RenderPlan| {
+        let mut engine = Engine::new(RATE);
+        let mut out = vec![0.0f32; 3 * BEAT * 2];
+        engine.render(&short, &mut out);
+        let mut out = vec![0.0f32; 10 * BEAT * 2];
+        engine.render(next, &mut out);
+        bits(&out)
+    };
+    let heard = render(&grown);
+    assert!(
+        heard == render(&fresh),
+        "延ばしたあとの音が、いちから作った計画の音と違います"
+    );
+    assert!(
+        heard != render(&short),
+        "4 拍のままの計画と同じ音です。比べる意味がありません"
+    );
+    // 5 拍めから 8 拍めは、8 拍のループでは何も鳴らない (ノートは 4 拍めまで)。4 拍のループなら、頭に戻って鳴る。
+    let silent = &heard[(2 * BEAT + 12_000) * 2..5 * BEAT * 2];
+    assert!(silent.iter().all(|sample| f32::from_bits(*sample) == 0.0));
+}
+
+// 索引は、どのクリップのものか (`ClipId`) を持つ。ノートの並びを分け合う 2 つのクリップ (複製) が同じ長さでも、
+// 一方の索引をもう一方に使い回さない。
+#[test]
+fn clips_that_share_their_notes_do_not_share_an_index() {
+    const RATE: u32 = 48_000;
+    let mut session = session_with_long_notes();
+    let scene = 1.into();
+    let name = |name: &str| name.to_owned();
+    for command in [
+        Command::TrackAdd { name: name("Twin") },
+        Command::ClipSet {
+            track: 2.into(),
+            scene,
+            name: name("Copy"),
+        },
+        Command::SceneLaunch { scene },
+    ] {
+        session.dispatch(&command).expect("setup");
+    }
+    // 2 つめのクリップに、1 つめと同じノートの並び (同じ `Arc`) を持たせる。コマンドには、まだその操作がない。
+    let mut project = session.project().clone();
+    let shared = std::sync::Arc::clone(&clip_of(&session).notes);
+    let twin = project.tracks[1].clips[0].as_mut().expect("clip");
+    twin.notes = shared;
+    let both = session.runtime().clone();
+    session
+        .dispatch(&Command::TrackStop { track: 1.into() })
+        .expect("stop");
+    let only_twin = session.runtime().clone();
+
+    let mut planner = Planner::new(RATE);
+    let _ = planner.plan(Generation::FIRST, &project, &both);
+    let continued = planner.plan(Generation::FIRST, &project, &only_twin);
+    let fresh = RenderPlan::new(Generation::FIRST, &project, &only_twin, RATE);
+    assert!(
+        continued == fresh,
+        "複製のクリップに、元のクリップの索引 (別の ClipId) を使い回しています"
+    );
+}
+
 /// 違うサンプルレートのために作った計画は、鳴らさない (高さも長さも違う音になる)。位置は進める。
 #[test]
 fn a_plan_for_another_sample_rate_is_silence() {

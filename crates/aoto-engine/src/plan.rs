@@ -737,6 +737,9 @@ const KEPT_INDEXES: usize = 2;
 /// 最後に作った計画で鳴らしていたクリップ 1 つの、索引の控え。
 #[derive(Debug)]
 struct Kept {
+    /// どのクリップの索引か。索引は、クリップの ID を持つ ([`ClipPlan`]): ノートの並びを分け合う別のクリップ
+    /// (複製) には、長さが同じでも使い回さない。
+    clip: ClipId,
     /// 索引を作ったときのノートの並びそのもの。握っているあいだ、この `Arc` の中身は変わらない
     /// (書き換える側は `Arc::make_mut` で写しを作り、別の `Arc` になる)。だから、同じ `Arc` なら、同じノート。
     /// 中身を比べないので、Undo の枝をまたいでも取り違えない (同じ中身に戻っても、別の `Arc` なら作り直すだけ)。
@@ -749,7 +752,9 @@ struct Kept {
 
 impl Kept {
     fn is_of(&self, clip: &Clip) -> bool {
-        Arc::ptr_eq(&self.notes, &clip.notes) && self.length_bits == clip.length_beats.to_bits()
+        self.clip == clip.id
+            && Arc::ptr_eq(&self.notes, &clip.notes)
+            && self.length_bits == clip.length_beats.to_bits()
     }
 
     /// `frame_ticks` の時計で引ける索引。控えになければ作り、先頭に置く。
@@ -767,7 +772,7 @@ impl Kept {
 
 /// 計画を続けて作る。ノートを書き換えていないクリップは、索引を作り直さずに使い回す:
 /// 音量やフィルターを動かしても、ほかのクリップを編集しても、そのクリップのノートは 1 つも読まない。
-/// 書き換えたかどうかは、ノートの並びの `Arc` が同じかどうかで決める (中身は比べない)。
+/// 書き換えたかどうかは、同じクリップ (ID) の、ノートの並びの `Arc` とループの長さが同じかどうかで決める (中身は比べない)。
 /// テンポを動かして短い・長いの分かれ方が変わったときは、分かれ方ごとに [`KEPT_INDEXES`] 個まで控える。
 ///
 /// 制御側で使う (確保する)。使い回す索引は `Arc` で前の計画と分け合うが、音声スレッドは参照を増やしも減らしもしない
@@ -842,6 +847,7 @@ impl Planner {
         match self.kept.iter().position(|kept| kept.is_of(clip)) {
             Some(position) => self.kept.swap_remove(position),
             None => Kept {
+                clip: clip.id,
                 notes: Arc::clone(&clip.notes),
                 length_bits: clip.length_beats.to_bits(),
                 indexes: Vec::new(),
