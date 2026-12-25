@@ -707,6 +707,45 @@ fn stopping_the_transport_silences_every_track_and_keeps_the_clips_launched() {
     assert!(out[(BEAT + BEAT / 2) * 2..].iter().all(|x| *x == 0.0));
 }
 
+/// 頭出しの前にも先にも鳴っているノートは、鳴り続けるのではない: 離して、移った先の位置から鳴らし直す。
+#[test]
+fn a_seek_inside_a_note_that_keeps_sounding_cuts_it_and_chases_it() {
+    const FRAMES: usize = 2 * BEAT;
+    let mut session = song(&[(0.0, 3.5, 50)]);
+    run(&mut session, &[launch()]);
+    let playing = plan(&session);
+    run(
+        &mut session,
+        &[Command::TransportSeek { position: at(1.25) }],
+    );
+    let sought = plan(&session);
+    let at_frame = BEAT / 2 + 37;
+    let script = vec![(0, playing.clone()), (at_frame, sought.clone())];
+    let out = play(&script, FRAMES, 256);
+    let straight = play(&vec![(0, playing)], FRAMES, 256);
+    assert_eq!(out[..at_frame * 2], straight[..at_frame * 2]);
+    assert_ne!(out[at_frame * 2..], straight[at_frame * 2..]);
+    for block in [1, 100] {
+        assert_eq!(play(&script, FRAMES, block), out, "ブロック {block}");
+    }
+
+    // 余韻 (離した発音) が消えたあとは、その位置から鳴らし始めたエンジンと同じ音 (同じフレームに頭出しした、止まっていたもの)。
+    let mut stopped = song(&[(0.0, 3.5, 50)]);
+    run(
+        &mut stopped,
+        &[
+            launch(),
+            Command::TransportStop,
+            Command::TransportSeek { position: at(1.25) },
+        ],
+    );
+    let held = plan(&stopped);
+    run(&mut stopped, &[Command::TransportStart]);
+    let fresh = play(&vec![(0, held), (at_frame, plan(&stopped))], FRAMES, 256);
+    let settled = (at_frame + BEAT / 4) * 2;
+    assert_eq!(out[settled..], fresh[settled..]);
+}
+
 /// 止めているあいだ、トラックのエフェクトは回り続けない: 余韻が消えたら状態を捨てるので、止めて、頭から始め直した音は、
 /// 何も鳴らしていなかったエンジンの音と 1 ビットも違わない。
 #[test]
