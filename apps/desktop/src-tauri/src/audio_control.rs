@@ -1,0 +1,981 @@
+//! 音声の流れの持ち主。何を開くか・開けなかったらどうするか・いつ開き直すか・何を知らせるかを、ここで決める。
+//!
+//! デバイスには [`Backend`] を通してしか触らないので、ここにあるものはすべて、デバイスなしで検査できる
+//! (`audio_tests.rs` が、テスト用の層 `audio_devices::mock` と、にせの時計で動かす)。
+//!
+//! # 状態
+//!
+//! ```text
+//!             launch / audio_restart / audio_set            流れが届けた知らせ (刻みで読む)
+//!  stopped ─────────────────────────────▶ running ──────────────────────────────▶ failed(理由)
+//!     │ audio_set (設定を覚えるだけ)        ▲   ▲   デバイスがいない → device_lost         │
+//!     └────────────────────────────────────┘   │   レートが外から変わった・既定が替わった │
+//!                                              │     → invalidated                      │
+//!                                              └── 開き直し (1 度めはすぐ。だめなら 250 ms から倍々に待って、
+//!                                                  合わせて MAX_ATTEMPTS 回。使い切ったら audio_restart を待つ)
+//! ```
+//!
+//! - **流れは、いつも 1 つまで。** 新しい流れを開く前に、前の流れを止める。`running` なのは、流れを持っているときだけ。
+//! - **止まったと確かめてから、次を開く。** 取っ手を捨てただけでは、止まったことにしない (デバイスの層は、コールバックを
+//!   すぐ壊すとは限らない。`audio.rs` の「流れを止めるとき」): 止めるよう頼み、取っ手を捨て、コールバックが「止まった」と
+//!   答えるのを [`CLOSE_WAIT`] まで待つ。答えたら、コールバックが持っていたエンジン・計画の受け口・残っていた計画を
+//!   ここで引き取って解放し、再生位置を読む。答えなければ、次の流れは開かない (`failed(not_stopped)`。刻みのたびに
+//!   確かめ直し、答えたら、ふつうの開き直しの手順で開く)。前の流れと次の流れが、同時に音を出すことはない。
+//! - **流れ 1 つに、受け渡しの対を 1 つ。** 計画は、どれもここ (制御側) で解放される。開き直すたびに、新しい対・新しい
+//!   エンジンを作り、いまの文書の計画を、開いたレートで作って渡す。
+//! - **再生位置は、拍そのもので引き継ぐ。** 止まった流れの位置 (tick に満たない端数までの拍。それより前の拍のイベントは、
+//!   もう起きている) を、新しい流れのエンジンに、そのまま渡す ([`carry_over`]、`Engine::locate_beats`)。フレームの数に
+//!   直してから渡さないので、新しい流れが鳴り出す前にテンポを変えても、拍は動かず、つなぎ目のノートを 2 度発音することも
+//!   ない。鳴っていた音は、流れを止めたところで切れる (フェードはしない)。新しいエンジンは、その拍で鳴っているはずの
+//!   ノートを途中から鳴らし、フィルターなどのデバイスの状態は、まっさらから始まる。
+//! - **止まっているあいだも、編集はできる。** 流れがなければ、計画は作らない。開けたときに、そのときの文書を鳴らす。
+//! - **立て直し。** デバイスがいなくなったら `failed(device_lost)`。設定が「既定についていく」なら、いまの既定の出力を開く。
+//!   デバイスを固定してあれば、ほかへは移らず、同じデバイスが戻るのを待つ。既定についていく流れは、既定が替わったら
+//!   そちらへ移る。レートが外から変えられたら、デバイスのいまのレートで開き直す (選んであるレートへ、勝手に戻さない。
+//!   覚えているのは、そのデバイスについてだけ: ほかのデバイスへ移ったら、選んであるレートで開く)。
+//!   選んであるレート・バッファを、移った先のデバイスが受け付けなければ、デバイスの既定で開く (設定は変えない)。
+//! - **デバイスの層が知らせてこないことは、自分で見る** (`audio_devices.rs` の先頭)。刻みのたびに、動いている流れの
+//!   デバイスのいまのレートを読んで、開いたレートと比べる。開いたあとで、既定の出力を 1 度確かめる。開き直しを
+//!   使い切ったあと、設定が「既定についていく」なら、刻みのたびに既定の出力を読み、替わったら、もう 1 度だけ試す
+//!   (つなぎ直したヘッドホンは、開き直しを頼まなくても戻る。固定したデバイスは、`audio_restart` を待つ)。
+//!   どれも、デバイス 1 つを尋ねるだけで、一覧は調べない。
+//! - **開き直しの回数は、設定ごと。** 設定を変えて開けたら、数え直す。
+//! - **断った依頼は、何も変えない** (状態も、状態の番号も、開き直しの予定も)。`audio_set` は、デバイスの一覧に照らして
+//!   検査してから、流れに触る。流れが動いていないときは、開けなければ断る (止めた流れが無いので、何も変わっていない)。
+//! - **受け付けたのに開けなかったときは、断りではなく、答えで知らせる** ([`AudioOutcome::Reverted`])。動いていた流れを
+//!   1 度止めているので、「何も変わっていない」とは言えない: 設定は変えず、前の設定で開き直す (それも開けなければ
+//!   `failed` になり、開き直しを予定する)。
+//! - **設定ファイルに書くのは、`App` の錠の外** ([`Controller::take_unsaved`] / [`Controller::saved`]。`main.rs` の
+//!   `AppState::save_preferences`)。ディスクまで届くのを待つあいだ、編集を止めない。
+//!
+//! どの移り変わりも、出来事 ([`AudioEvent`]) として状態に残り、画面には `notify` で、CLI には `audio-status` で届く。
+//! 解決するまで消えない注意 (設定ファイルが読めなかった・書けなかった) は、出来事とは別に、状態の `warnings` に出し続ける。
+
+use std::collections::VecDeque;
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::{Duration, Instant};
+
+use aoto_app::{AudioAsk, Document, Sound};
+use aoto_core::{SampleFrame, SampleRate, MAX_SAMPLE_RATE_HZ, MIN_SAMPLE_RATE_HZ};
+use aoto_engine::exchange::{exchange, Capacity, Sender};
+use aoto_engine::plan::{Planner, RenderPlan};
+use aoto_engine::voices::VOICES_PER_TRACK;
+use aoto_ipc::{
+    AudioDevice, AudioEvent, AudioEventKind, AudioFailure, AudioOutcome, AudioRefusal,
+    AudioRefusalReason, AudioReport, AudioRetry, AudioSettings, AudioState, AudioStatus,
+    AudioStream, AudioWarning, BufferChoice, DeviceChoice, RateChoice,
+};
+
+use crate::audio::{Fault, Link, Located, Renderer, Returned};
+use crate::audio_devices::{Backend, OpenConfig, OpenError, Stream};
+use crate::preferences::Preferences;
+
+/// 音声スレッドの手もとに同時に置ける計画の数。コールバック 1 回のあいだに通る依頼がこれより多いと、
+/// あふれたぶんは制御側で待ち、いちばん新しいものだけが次に送られる。
+const PLAN_CAPACITY: Capacity = Capacity::of::<16>();
+
+/// まだ 1 度もデバイスを開いていないときに、計画を作る係が仮定するサンプルレート。
+const DEFAULT_SAMPLE_RATE: u32 = 48_000;
+
+/// 自分でやる開き直しの回数の上限 (1 度めは、すぐ)。使い切ったら、`audio_restart` を待つ。
+pub const MAX_ATTEMPTS: u32 = 6;
+
+/// 流れがこれだけ動き続けたら、開き直しの回数を数え直す (ミリ秒)。
+/// これより短いあいだに知らせが続く (開いてはすぐ無効になる) ときは、回数を使い切って止まる。
+pub const STABLE_MS: u64 = 5_000;
+
+/// 流れの取っ手を捨ててから、コールバックが「止まった」と答えるのを待つ時間の上限。
+/// ふつうは、取っ手を捨てた時点で答えている (待たない)。デバイスの層がコールバックを壊すのを遅らせているときは、
+/// 次のコールバック (バッファ 1 つぶんの時間) で答える。
+pub const CLOSE_WAIT: Duration = Duration::from_millis(500);
+
+/// `attempt` 度めの開き直しの前に待つ時間 (ミリ秒)。1 度めはすぐ、2 度めから 250 ms、倍々に、4 秒まで。
+/// [`MAX_ATTEMPTS`] を超えたら、もうやらない (`None`)。
+#[must_use]
+pub fn delay_before(attempt: u32) -> Option<u64> {
+    match attempt {
+        0 => None,
+        1 => Some(0),
+        attempt if attempt <= MAX_ATTEMPTS => {
+            Some(250u64.saturating_mul(1 << (attempt - 2).min(4)).min(4_000))
+        }
+        _ => None,
+    }
+}
+
+/// 設定を、デバイスにどこまで合わせてもらうか。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Fit {
+    /// 利用者が選んだもの (`audio_set`): デバイスが受け付けないレート・バッファは断る。
+    Exact,
+    /// 起動と立て直し: デバイスが受け付けないレート・バッファは、デバイスの既定にする (デバイスは替えない)。
+    BestEffort,
+}
+
+/// 開くと決めたもの。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Resolved {
+    pub config: OpenConfig,
+    /// デバイスの、人が読む名前。
+    pub name: String,
+    /// 選んであるレートかバッファを、デバイスの既定に替えたか ([`Fit::BestEffort`] のときだけ)。
+    pub fell_back: bool,
+}
+
+/// エンジンが鳴らせなかったノートが `count` 個あったことを知らせる文。なければ `None`。
+#[must_use]
+pub fn refused_notes(count: u64) -> Option<String> {
+    (count > 0).then(|| {
+        format!(
+            "audio: {count} notes were not played (more than {VOICES_PER_TRACK} sounding voices \
+             of one track were replaced within 1 ms)"
+        )
+    })
+}
+
+/// 鳴らせなかったノートがあれば、標準エラーに 1 行書く (制御側で呼ぶ)。
+fn report_refused(count: u64) {
+    if let Some(line) = refused_notes(count) {
+        crate::report(format_args!("{line}"));
+    }
+}
+
+fn refusal(reason: AudioRefusalReason, message: String) -> AudioRefusal {
+    AudioRefusal { reason, message }
+}
+
+/// `settings` を、いまのデバイスの一覧 `devices` に照らして、開く流れにする。デバイスには触らない。
+///
+/// # Errors
+///
+/// 既定の出力がない、固定したデバイスがいない、([`Fit::Exact`] のとき) レートかバッファをデバイスが受け付けない。
+pub fn resolve(
+    settings: &AudioSettings,
+    devices: &[AudioDevice],
+    fit: Fit,
+) -> Result<Resolved, AudioRefusal> {
+    let device = match &settings.device {
+        DeviceChoice::Default => {
+            devices
+                .iter()
+                .find(|device| device.is_default)
+                .ok_or_else(|| {
+                    refusal(
+                        AudioRefusalReason::NoDevice,
+                        "there is no default output device".to_owned(),
+                    )
+                })?
+        }
+        DeviceChoice::Id(id) => {
+            devices
+                .iter()
+                .find(|device| device.id == *id)
+                .ok_or_else(|| {
+                    refusal(
+                        AudioRefusalReason::UnknownDevice,
+                        format!(
+                            "there is no output device \"{id}\" (it may have been unplugged): \
+                     list the devices again with audio-devices"
+                        ),
+                    )
+                })?
+        }
+    };
+    let mut fell_back = false;
+    // デバイスのいまのレートが、エンジンの扱える範囲の外なら、「デバイスに任せる」では開かない: 開くと、エンジンは
+    // 範囲の端のレートで鳴らし、デバイスは別のレートで出す。
+    let own_rate = || {
+        if (MIN_SAMPLE_RATE_HZ..=MAX_SAMPLE_RATE_HZ).contains(&device.sample_rate) {
+            Ok(device.sample_rate)
+        } else {
+            Err(refusal(
+                AudioRefusalReason::UnsupportedSampleRate,
+                format!(
+                    "\"{}\" is running at {} Hz, outside what aoto renders ({MIN_SAMPLE_RATE_HZ} to \
+                     {MAX_SAMPLE_RATE_HZ} Hz): choose one of {:?} with --sample-rate",
+                    device.name, device.sample_rate, device.sample_rates
+                ),
+            ))
+        }
+    };
+    let sample_rate = match settings.sample_rate {
+        RateChoice::Default => own_rate()?,
+        RateChoice::Hz(hz) if device.sample_rates.contains(&hz) => hz,
+        RateChoice::Hz(hz) => match fit {
+            Fit::Exact => {
+                return Err(refusal(
+                    AudioRefusalReason::UnsupportedSampleRate,
+                    format!(
+                        "\"{}\" does not take {hz} Hz: it takes {:?}",
+                        device.name, device.sample_rates
+                    ),
+                ));
+            }
+            Fit::BestEffort => {
+                fell_back = true;
+                own_rate()?
+            }
+        },
+    };
+    let fits = |frames: u32| {
+        device
+            .buffer_frames
+            .is_some_and(|range| (range.min..=range.max).contains(&frames))
+    };
+    let buffer = match settings.buffer {
+        BufferChoice::Default => None,
+        BufferChoice::Frames(frames) if fits(frames) => Some(frames),
+        BufferChoice::Frames(frames) => match fit {
+            Fit::Exact => {
+                let takes = device.buffer_frames.map_or_else(
+                    || "it only takes its default size".to_owned(),
+                    |range| format!("it takes {} to {} frames", range.min, range.max),
+                );
+                return Err(refusal(
+                    AudioRefusalReason::UnsupportedBuffer,
+                    format!(
+                        "\"{}\" does not take a buffer of {frames} frames: {takes}",
+                        device.name
+                    ),
+                ));
+            }
+            Fit::BestEffort => {
+                fell_back = true;
+                None
+            }
+        },
+    };
+    Ok(Resolved {
+        config: OpenConfig {
+            device: device.id.clone(),
+            as_default: settings.device == DeviceChoice::Default,
+            sample_rate,
+            channels: device.channels,
+            buffer,
+        },
+        name: device.name.clone(),
+        fell_back,
+    })
+}
+
+/// 立て直しのときに、開く流れを決められなかった理由を、状態の理由にする。
+const fn failure_of(reason: AudioRefusalReason) -> AudioFailure {
+    match reason {
+        AudioRefusalReason::UnknownDevice => AudioFailure::DeviceLost,
+        AudioRefusalReason::NoDevice => AudioFailure::NoDevice,
+        AudioRefusalReason::UnsupportedSampleRate | AudioRefusalReason::UnsupportedBuffer => {
+            AudioFailure::Unsupported
+        }
+        AudioRefusalReason::NeedsApp
+        | AudioRefusalReason::EmptyChange
+        | AudioRefusalReason::DevicesUnavailable
+        | AudioRefusalReason::Precondition
+        | AudioRefusalReason::OpenFailed => AudioFailure::OpenFailed,
+    }
+}
+
+/// 止まった流れの位置 `located` (`from_rate` Hz の流れのもの) を、`to_rate` Hz の流れが鳴らし始める位置にする。
+///
+/// 拍は、そのまま渡す (tick に満たない端数まで。新しい流れのエンジンは、最初のブロックの頭を、その拍にする)。
+/// フレーム (再生を始めてからの時間) は、レートの比で直す。拍を、フレームから数え直すことはしない: テンポを変えた
+/// あとの拍は、フレームからは求まらない。
+#[must_use]
+pub fn carry_over(located: Located, from_rate: u32, to_rate: u32) -> Located {
+    let scaled =
+        u128::from(located.frame.get()) * u128::from(to_rate) / u128::from(from_rate.max(1));
+    Located {
+        frame: SampleFrame::new(u64::try_from(scaled).unwrap_or(u64::MAX)),
+        position: located.position,
+    }
+}
+
+/// 流れ 1 つの、制御側が持つもの。流れ 1 つにつき 1 組で、使い回さない。
+struct Wire {
+    /// 計画を送る口。コールバックが持っていた受け口を引き取って解放したあとで、捨てる。
+    sender: Sender<RenderPlan>,
+    link: Arc<Link>,
+    /// コールバックが止まるときに返してくるもの (エンジンと、計画の受け口) の口。
+    returned: Returned,
+    sample_rate: u32,
+}
+
+/// 動いている流れ。
+struct Live {
+    /// 捨てると、デバイスの層に、止めるよう頼んだことになる。
+    stream: Box<dyn Stream>,
+    wire: Wire,
+    resolved: Resolved,
+}
+
+/// 止まった流れの残り。デバイスの層がコールバックを壊すまで、ここで持っておく: 先に捨てると、最後の参照が
+/// デバイスの層に残り、コールバックを壊すスレッドが解放することになる。
+struct Retired {
+    link: Arc<Link>,
+    returned: Returned,
+}
+
+impl Retired {
+    /// デバイスの層が、もう何も持っていないか (ここで捨てれば、ここで解放される)。
+    fn released(&self) -> bool {
+        Arc::strong_count(&self.link) == 1 && self.returned.is_released()
+    }
+}
+
+/// 自分でやる開き直しの勘定。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+struct Recovery {
+    /// 数え直してから、やった回数。
+    made: u32,
+    /// 次にやる時刻 (ミリ秒)。予定がなければ `None`。
+    due: Option<u64>,
+    /// 流れがこの時刻まで動き続けたら、回数を数え直す。
+    stable_at: Option<u64>,
+}
+
+/// 開き直しを使い切ったあと、既定の出力が替わるのを見ているか。
+enum Watch {
+    /// 見ていない。
+    Off,
+    /// 見ている。中身は、使い切ったときの既定の出力 (無ければ `None`)。
+    Since(Option<String>),
+}
+
+/// 音声の流れの持ち主。`App` の `Mutex` の中から呼ぶ (文書を受け取るため)。
+pub struct Controller {
+    backend: Box<dyn Backend>,
+    preferences: Preferences,
+    /// いまの時刻 (ミリ秒。進むだけ)。
+    clock: Box<dyn Fn() -> u64 + Send>,
+    /// 状態が変わるたびに、変わったあとの状態を受け取る。
+    notify: Box<dyn FnMut(&AudioStatus) + Send>,
+    settings: AudioSettings,
+    state: AudioState,
+    /// 起動したか。する前は、設定を変えても流れを開かない。
+    launched: bool,
+    live: Option<Live>,
+    /// 止めるよう頼んだのに、止まったと答えていない流れ。あるあいだは、次の流れを開かない。
+    stopping: Option<Wire>,
+    /// 止まった流れのうち、デバイスの層が、まだコールバックを壊していないもの。
+    retired: Vec<Retired>,
+    /// 止まったという答えを待つ時間の上限 ([`CLOSE_WAIT`])。
+    close_wait: Duration,
+    planner: Planner,
+    /// 最後に止まった流れの位置と、そのレート。
+    resume: (Located, u32),
+    recovery: Recovery,
+    /// レートが外から変えられたデバイス: そのデバイスの立て直しでは、選んであるレートではなく、デバイスのいまのレートで
+    /// 開く。利用者が設定し直すか、開き直すまで。
+    follow_device_rate: Option<String>,
+    /// 開き直しを使い切ったときの、既定の出力 (設定が「既定についていく」のときだけ)。これが替わったら、もう 1 度だけ試す。
+    watched_default: Watch,
+    xruns: u32,
+    serial: u32,
+    events: VecDeque<AudioEvent>,
+    /// 設定ファイルが読めなかったので、既定の設定で始めた。設定ファイルに書けるまで、出し続ける。
+    preferences_reset: bool,
+    /// 設定ファイルに書けなかった。書けるまで、出し続ける。
+    preferences_not_saved: bool,
+    /// まだ設定ファイルに書いていない設定。
+    unsaved: Option<AudioSettings>,
+}
+
+impl Controller {
+    /// 設定ファイルを読んで、止まった状態から始める。読めなければ、既定の設定で始めて、出来事と注意に残す。
+    pub fn new(
+        backend: impl Backend + 'static,
+        preferences: Preferences,
+        clock: impl Fn() -> u64 + Send + 'static,
+    ) -> Self {
+        let loaded = preferences.load();
+        let mut controller = Self {
+            backend: Box::new(backend),
+            preferences,
+            clock: Box::new(clock),
+            notify: Box::new(|_| {}),
+            settings: loaded.audio,
+            state: AudioState::Stopped,
+            launched: false,
+            live: None,
+            stopping: None,
+            retired: Vec::new(),
+            close_wait: CLOSE_WAIT,
+            planner: Planner::new(DEFAULT_SAMPLE_RATE),
+            resume: (
+                Located {
+                    frame: SampleFrame::ZERO,
+                    position: None,
+                },
+                DEFAULT_SAMPLE_RATE,
+            ),
+            recovery: Recovery::default(),
+            follow_device_rate: None,
+            watched_default: Watch::Off,
+            xruns: 0,
+            serial: 0,
+            events: VecDeque::new(),
+            preferences_reset: false,
+            preferences_not_saved: false,
+            unsaved: None,
+        };
+        if let Some(warning) = loaded.warning {
+            crate::report(format_args!("preferences reset to the defaults: {warning}"));
+            controller.preferences_reset = true;
+            controller.note(AudioEventKind::PreferencesReset);
+        }
+        controller
+    }
+
+    /// 状態が変わるたびに呼ぶもの (画面に知らせる)。`App` にもここにも戻らないこと。
+    pub fn on_change(&mut self, notify: impl FnMut(&AudioStatus) + Send + 'static) {
+        self.notify = Box::new(notify);
+    }
+
+    /// 止まったという答えを待つ時間の上限を変える (テストが、待たせない・長く待たせるために使う)。
+    #[cfg(test)]
+    pub const fn wait_for_stop(&mut self, wait: Duration) {
+        self.close_wait = wait;
+    }
+
+    /// いまの状態。
+    #[must_use]
+    pub fn status(&self) -> AudioStatus {
+        let warnings = [
+            (self.preferences_reset, AudioWarning::PreferencesReset),
+            (
+                self.preferences_not_saved,
+                AudioWarning::PreferencesNotSaved,
+            ),
+        ];
+        AudioStatus {
+            serial: self.serial,
+            state: self.state,
+            settings: self.settings.clone(),
+            stream: self.live.as_ref().map(|live| AudioStream {
+                device: live.resolved.config.device.clone(),
+                name: live.resolved.name.clone(),
+                follows_default: live.resolved.config.as_default,
+                sample_rate: live.resolved.config.sample_rate,
+                channels: live.resolved.config.channels,
+                buffer_frames: live.stream.buffer_frames(),
+            }),
+            xruns: self.xruns,
+            retry: self.recovery.due.map(|_| AudioRetry {
+                attempt: self.recovery.made.saturating_add(1),
+                attempts: MAX_ATTEMPTS,
+            }),
+            events: self.events.iter().copied().collect(),
+            warnings: warnings
+                .into_iter()
+                .filter_map(|(raised, warning)| raised.then_some(warning))
+                .collect(),
+        }
+    }
+
+    /// 動いている流れが、次に鳴らす拍 (テストが、流れを止めずに見る)。
+    #[cfg(test)]
+    pub fn heard_beats(&self) -> Option<aoto_core::Beats> {
+        let position = self.live.as_ref()?.wire.link.position().position?;
+        Some(position.beats())
+    }
+
+    /// 止まった流れのうち、デバイスの層がまだ手放していないものの数 (テストが、片づいたことを見る)。
+    #[cfg(test)]
+    pub fn retired(&self) -> usize {
+        self.retired.len() + usize::from(self.stopping.is_some())
+    }
+
+    /// 起動する: いまの設定で流れを開き、`document` を鳴らす。開けなければ `failed` になり、開き直しを予定する。
+    pub fn launch(&mut self, document: &Document) {
+        self.launched = true;
+        self.restart(document, AudioEventKind::Started);
+    }
+
+    /// `document` のいまの状態を鳴らす計画を作って、音声スレッドへ送る。待たない。流れがなければ、何もしない
+    /// (開けたときに、そのときの文書の計画を作る)。古い計画は、音声スレッドが手放したあと、ここで解放する。
+    pub fn publish(&mut self, document: &Document) {
+        if let Some(live) = &mut self.live {
+            let session = document.session();
+            let plan =
+                self.planner
+                    .plan(document.generation(), session.project(), session.runtime());
+            live.wire.sender.send(plan);
+        }
+    }
+
+    /// 音声の依頼を実行する。
+    ///
+    /// # Errors
+    ///
+    /// 断るとき ([`AudioRefusal`])。何も変えない: 設定も、設定ファイルも、状態も、状態の番号も、開き直しの予定も。
+    pub fn request(
+        &mut self,
+        ask: AudioAsk<'_>,
+        document: &Document,
+    ) -> Result<AudioReport, AudioRefusal> {
+        let mut devices = None;
+        let mut outcome = None;
+        match ask {
+            AudioAsk::Status => {}
+            AudioAsk::Devices => devices = Some(self.list()?),
+            AudioAsk::Set(change) => {
+                if change.is_empty() {
+                    return Err(refusal(
+                        AudioRefusalReason::EmptyChange,
+                        "audio-set needs something to change: --device, --sample-rate or --buffer"
+                            .to_owned(),
+                    ));
+                }
+                let wanted = change.applied_to(&self.settings);
+                outcome = Some(if wanted == self.settings {
+                    AudioOutcome::Applied
+                } else {
+                    self.reconfigure(wanted, document)?
+                });
+            }
+            AudioAsk::Restart => {
+                self.launched = true;
+                self.restart(document, AudioEventKind::Restarted);
+            }
+        }
+        Ok(AudioReport {
+            outcome,
+            status: self.status(),
+            devices,
+        })
+    }
+
+    /// 片づけの刻み。待ちの計画を送り、戻ってきた計画を解放し、流れが届けた知らせと、デバイスのいまのレートを読んで、
+    /// 要れば立て直す。予定した開き直しの時刻が来ていれば、やる。デバイスの一覧は、立て直すときにしか調べない。
+    pub fn tick(&mut self, document: &Document) {
+        let now = (self.clock)();
+        self.settle();
+        let Some(live) = &mut self.live else {
+            if self.recovery.due.is_some_and(|due| now >= due) {
+                self.recovery.due = None;
+                self.recover(document);
+            } else {
+                self.watch_the_default(document);
+            }
+            return;
+        };
+        live.wire.sender.reclaim();
+        let signals = live.wire.link.faults.take();
+        let config = &live.resolved.config;
+        let follows_default = config.as_default;
+        // 既定の出力として開いた流れには、レートが外から変えられたことが届かない。自分で比べる。
+        let rate_moved = live
+            .stream
+            .device_rate()
+            .is_some_and(|hz| hz != config.sample_rate);
+        let device = config.device.clone();
+        if signals.other > 0 {
+            crate::report(format_args!("audio stream error ({} times)", signals.other));
+        }
+        report_refused(signals.refused);
+        if signals.xruns > 0 {
+            self.xruns = self.xruns.saturating_add(signals.xruns);
+            self.touch();
+        }
+        let cause = if signals.lost > 0 {
+            Some((AudioEventKind::DeviceLost, AudioFailure::DeviceLost))
+        } else if signals.permission_denied > 0 {
+            Some((
+                AudioEventKind::PermissionDenied,
+                AudioFailure::PermissionDenied,
+            ))
+        } else if signals.config_changed > 0 || rate_moved {
+            Some((AudioEventKind::RateChanged, AudioFailure::Invalidated))
+        } else if signals.default_changed > 0 && follows_default {
+            Some((AudioEventKind::DefaultChanged, AudioFailure::Invalidated))
+        } else {
+            None
+        };
+        // ここまで動き続けていたなら、回数を数え直す (この刻みで読んだ知らせにも、すぐ応じる)。
+        if self.recovery.stable_at.is_some_and(|at| now >= at) {
+            self.recovery = Recovery::default();
+        }
+        let Some((kind, reason)) = cause else {
+            return;
+        };
+        self.close();
+        self.state = AudioState::Failed { reason };
+        if kind == AudioEventKind::RateChanged {
+            self.follow_device_rate = Some(device);
+        }
+        self.recovery.stable_at = None;
+        self.note(kind);
+        if self.recovery.made == 0 {
+            self.recover(document);
+        } else {
+            self.schedule();
+        }
+    }
+
+    /// 開き直しを使い切ったあと、設定が「既定についていく」なら、既定の出力が替わったかを見る。替わっていたら、
+    /// もう 1 度だけ試す (だめなら、また、替わるのを待つ)。
+    fn watch_the_default(&mut self, document: &Document) {
+        let Watch::Since(seen) = &self.watched_default else {
+            return;
+        };
+        let default = self.backend.default_output();
+        if default == *seen {
+            return;
+        }
+        self.watched_default = Watch::Off;
+        self.recovery = Recovery {
+            made: MAX_ATTEMPTS.saturating_sub(1),
+            ..Recovery::default()
+        };
+        self.note(AudioEventKind::DefaultChanged);
+        self.recover(document);
+    }
+
+    /// いまの出力デバイスの一覧。
+    fn list(&mut self) -> Result<Vec<AudioDevice>, AudioRefusal> {
+        self.backend.devices().map_err(|detail| {
+            refusal(
+                AudioRefusalReason::DevicesUnavailable,
+                format!("cannot list the output devices: {detail}"),
+            )
+        })
+    }
+
+    /// 設定を `wanted` に替える。
+    ///
+    /// # Errors
+    ///
+    /// 検査を通らないとき、流れが動いていなくて、開けなかったとき。どちらも、何にも触っていない。
+    fn reconfigure(
+        &mut self,
+        wanted: AudioSettings,
+        document: &Document,
+    ) -> Result<AudioOutcome, AudioRefusal> {
+        let devices = self.list()?;
+        let resolved = resolve(&wanted, &devices, Fit::Exact)?;
+        if !self.launched {
+            // まだ始めていない: 設定を覚えるだけ。始めたときに、この設定で開く。
+            self.adopt(wanted);
+            self.note(AudioEventKind::Reconfigured);
+            return Ok(AudioOutcome::Applied);
+        }
+        let Some(previous) = self.live.as_ref().map(|live| live.resolved.clone()) else {
+            // 流れは動いていない (立て直しの最中か、やめたあと)。開けなければ、何も変えずに断る: 止めた流れが無いので、
+            // 状態も、開き直しの予定も、そのまま。
+            return match self.open(&resolved, document) {
+                Ok(()) => Ok(self.applied(wanted)),
+                Err(error) => Err(refusal(
+                    AudioRefusalReason::OpenFailed,
+                    format!(
+                        "the device did not open with these settings ({}): nothing was changed",
+                        error.detail
+                    ),
+                )),
+            };
+        };
+        self.close();
+        match self.open(&resolved, document) {
+            Ok(()) => Ok(self.applied(wanted)),
+            Err(error) => {
+                // 検査は通ったのに、開けなかった。流れは、もう止めてある: 前の設定で開き直す (設定は変えない)。
+                crate::report(format_args!(
+                    "the device did not open with the new settings ({}): keeping the previous ones",
+                    error.detail
+                ));
+                if self.open(&previous, document).is_ok() {
+                    self.settled();
+                    self.note(AudioEventKind::Reverted);
+                } else {
+                    self.note(AudioEventKind::Reverted);
+                    self.failed(error.failure);
+                }
+                Ok(AudioOutcome::Reverted)
+            }
+        }
+    }
+
+    /// `wanted` の流れが開いた: 設定を替え、開き直しの回数を数え直す (回数は、設定ごと)。
+    fn applied(&mut self, wanted: AudioSettings) -> AudioOutcome {
+        self.state = AudioState::Running;
+        self.follow_device_rate = None;
+        self.recovery = Recovery::default();
+        self.settled();
+        self.adopt(wanted);
+        self.note(AudioEventKind::Reconfigured);
+        AudioOutcome::Applied
+    }
+
+    /// 設定を替える。設定ファイルに書くのは、あとで、`App` の錠の外 ([`take_unsaved`](Self::take_unsaved))。
+    fn adopt(&mut self, wanted: AudioSettings) {
+        self.settings = wanted;
+        self.unsaved = Some(self.settings.clone());
+    }
+
+    /// まだ設定ファイルに書いていない設定と、書く先。無ければ `None`。受け取った側が書いて、結果を
+    /// [`saved`](Self::saved) に渡す (書くあいだ、この錠も `App` の錠も持たない)。
+    pub fn take_unsaved(&mut self) -> Option<(Preferences, AudioSettings)> {
+        let settings = self.unsaved.take()?;
+        Some((self.preferences.clone(), settings))
+    }
+
+    /// 設定ファイルに書いた結果。書けたら、設定ファイルについての注意を消す。書けなくても、設定は (アプリを終えるまで)
+    /// 効く: 注意に残して、知らせる。
+    pub fn saved(&mut self, result: &std::io::Result<()>) {
+        match result {
+            Ok(()) => {
+                if self.preferences_reset || self.preferences_not_saved {
+                    self.preferences_reset = false;
+                    self.preferences_not_saved = false;
+                    self.touch();
+                }
+            }
+            Err(error) => {
+                crate::report(format_args!("could not save the preferences: {error}"));
+                self.preferences_not_saved = true;
+                self.note(AudioEventKind::PreferencesNotSaved);
+            }
+        }
+    }
+
+    /// 流れを止めて、いまの設定で開き直す (起動と `audio_restart`)。成功したら `succeeded` を出来事に残す。
+    fn restart(&mut self, document: &Document, succeeded: AudioEventKind) {
+        self.follow_device_rate = None;
+        self.recovery = Recovery::default();
+        self.watched_default = Watch::Off;
+        self.close();
+        match self.attempt(document) {
+            Ok(fell_back) => self.running(succeeded, fell_back),
+            Err(failure) => self.failed(failure),
+        }
+    }
+
+    /// 自分でやる開き直しを 1 度。
+    fn recover(&mut self, document: &Document) {
+        self.recovery.made = self.recovery.made.saturating_add(1);
+        match self.attempt(document) {
+            Ok(fell_back) => self.running(AudioEventKind::Recovered, fell_back),
+            Err(failure) => {
+                let known = self.state == AudioState::Failed { reason: failure };
+                self.state = AudioState::Failed { reason: failure };
+                if !known {
+                    self.note(AudioEventKind::OpenFailed);
+                }
+                self.schedule();
+            }
+        }
+    }
+
+    /// 流れが開いた。
+    fn running(&mut self, kind: AudioEventKind, fell_back: bool) {
+        self.state = AudioState::Running;
+        self.settled();
+        self.note(kind);
+        if fell_back {
+            self.note(AudioEventKind::SettingUnavailable);
+        }
+    }
+
+    /// 流れが開いたので、開き直しの予定を消し、動き続けたら回数を数え直す時刻を決める。
+    fn settled(&mut self) {
+        self.recovery.due = None;
+        self.recovery.stable_at = Some((self.clock)().saturating_add(STABLE_MS));
+        self.watched_default = Watch::Off;
+    }
+
+    /// 頼まれて開こうとして、開けなかった。それを 1 度めに数えて、開き直しを予定する。
+    fn failed(&mut self, reason: AudioFailure) {
+        self.state = AudioState::Failed { reason };
+        self.recovery = Recovery {
+            made: 1,
+            ..Recovery::default()
+        };
+        self.note(AudioEventKind::OpenFailed);
+        self.schedule();
+    }
+
+    /// 次の開き直しを予定する。回数を使い切っていたら、やめて、出来事に残す。設定が「既定についていく」なら、
+    /// いまの既定の出力を覚えておく (替わったら、もう 1 度だけ試す)。
+    fn schedule(&mut self) {
+        let now = (self.clock)();
+        if let Some(delay) = delay_before(self.recovery.made.saturating_add(1)) {
+            self.recovery.due = Some(now.saturating_add(delay));
+            self.touch();
+        } else {
+            self.recovery.due = None;
+            if self.settings.device == DeviceChoice::Default {
+                self.watched_default = Watch::Since(self.backend.default_output());
+            }
+            self.note(AudioEventKind::GaveUp);
+        }
+    }
+
+    /// いまの設定 (レートが外から変えられたデバイスなら、デバイスのいまのレート) で、流れを開く。
+    /// 返すのは、選んであるレートかバッファを、デバイスの既定に替えたか。
+    fn attempt(&mut self, document: &Document) -> Result<bool, AudioFailure> {
+        let devices = self
+            .backend
+            .devices()
+            .map_err(|_| AudioFailure::OpenFailed)?;
+        let decide = |settings: &AudioSettings| {
+            resolve(settings, &devices, Fit::BestEffort)
+                .map_err(|refusal| failure_of(refusal.reason))
+        };
+        let mut resolved = decide(&self.settings)?;
+        if self.follow_device_rate.as_deref() == Some(resolved.config.device.as_str()) {
+            resolved = decide(&AudioSettings {
+                sample_rate: RateChoice::Default,
+                ..self.settings.clone()
+            })?;
+        }
+        self.open(&resolved, document)
+            .map_err(|error| error.failure)?;
+        Ok(resolved.fell_back)
+    }
+
+    /// `resolved` の流れを開く。新しい受け渡しの対とエンジンを作り、`document` の計画を、開くレートで作って渡しておく。
+    /// 呼ぶ前に、前の流れを止めておくこと ([`close`](Self::close))。前の流れが止まったと確かめられていなければ、開かない。
+    fn open(&mut self, resolved: &Resolved, document: &Document) -> Result<(), OpenError> {
+        if !self.settle() {
+            return Err(OpenError::new(
+                AudioFailure::NotStopped,
+                "the previous stream has not confirmed that it stopped",
+            ));
+        }
+        let config = &resolved.config;
+        if self.planner.sample_rate() != SampleRate::clamped(config.sample_rate) {
+            self.planner = Planner::new(config.sample_rate);
+        }
+        let session = document.session();
+        let plan = self
+            .planner
+            .plan(document.generation(), session.project(), session.runtime());
+        let (stopped, stopped_rate) = self.resume;
+        let start = carry_over(stopped, stopped_rate, config.sample_rate);
+        let link = Arc::new(Link::at(start));
+        let (mut sender, receiver) = exchange(PLAN_CAPACITY);
+        let (renderer, mut returned) = Renderer::new(
+            receiver,
+            config.sample_rate,
+            usize::from(config.channels),
+            Arc::clone(&link),
+        );
+        // 最初のコールバックから鳴るよう、開く前に渡しておく。
+        sender.send(plan);
+        let stream = match self.backend.open(config, renderer, Arc::clone(&link)) {
+            Ok(stream) => stream,
+            Err(error) => {
+                // 開けなかった。コールバックの中身は、デバイスの層が、ここ (呼んだスレッド) で捨てている:
+                // 返ってきたエンジンと受け口、渡してあった計画を、ここで解放する。
+                returned.reclaim();
+                sender.reclaim();
+                return Err(error);
+            }
+        };
+        // 開いている最中 (見張りを始める前) に既定の出力が替わっていても、デバイスの層は知らせてこない。
+        // ここで 1 度確かめて、替わっていたら、次の刻みで移る。
+        if config.as_default && self.backend.default_output().as_deref() != Some(&config.device) {
+            link.faults.record(Fault::DefaultChanged);
+        }
+        self.live = Some(Live {
+            stream,
+            wire: Wire {
+                sender,
+                link,
+                returned,
+                sample_rate: config.sample_rate,
+            },
+            resolved: resolved.clone(),
+        });
+        Ok(())
+    }
+
+    /// 流れを止める: 止めるよう頼み、取っ手を捨て、コールバックが「止まった」と答えるのを、決めた時間まで待つ。
+    /// 答えたら、コールバックが持っていたものを引き取る ([`settle`](Self::settle))。答えなければ、`stopping` に残る
+    /// (次の流れは、開けない)。
+    fn close(&mut self) {
+        let Some(Live { stream, wire, .. }) = self.live.take() else {
+            return;
+        };
+        wire.link.ask_to_stop();
+        drop(stream);
+        let asked = Instant::now();
+        while !wire.link.stopped() && asked.elapsed() < self.close_wait {
+            std::thread::sleep(Duration::from_micros(200));
+        }
+        self.stopping = Some(wire);
+        self.settle();
+    }
+
+    /// 止めるよう頼んだ流れが「止まった」と答えていたら、コールバックが持っていたもの (エンジン、計画の受け口、残っていた
+    /// 計画) を引き取って、ここで解放し、止まった位置を覚える。デバイスの層が手放した残りも、ここで捨てる。
+    /// 返すのは、止まったと確かめられていない流れが、もう無いか。
+    fn settle(&mut self) -> bool {
+        self.retired.retain(|retired| !retired.released());
+        let Some(wire) = self.stopping.take_if(|wire| wire.link.stopped()) else {
+            return self.stopping.is_none();
+        };
+        let Wire {
+            mut sender,
+            link,
+            mut returned,
+            sample_rate,
+        } = wire;
+        // エンジンと受け口を、ここで解放する。受け口は、持っていた計画を帰りの列へ入れる。それを、送る口が解放する。
+        returned.reclaim();
+        sender.reclaim();
+        drop(sender);
+        self.resume = (link.position(), sample_rate);
+        let last = link.faults.take();
+        self.xruns = self.xruns.saturating_add(last.xruns);
+        report_refused(last.refused);
+        let retired = Retired { link, returned };
+        if !retired.released() {
+            self.retired.push(retired);
+        }
+        true
+    }
+
+    /// 出来事を残して、知らせる。状態の項目を変えたあとで呼ぶ。
+    fn note(&mut self, kind: AudioEventKind) {
+        self.serial = self.serial.saturating_add(1);
+        if self.events.len() >= AudioStatus::EVENTS {
+            self.events.pop_front();
+        }
+        self.events.push_back(AudioEvent {
+            serial: self.serial,
+            kind,
+        });
+        let status = self.status();
+        (self.notify)(&status);
+    }
+
+    /// 出来事にはしない変化 (間に合わなかった回数、開き直しの予定、注意) を知らせる。
+    fn touch(&mut self) {
+        self.serial = self.serial.saturating_add(1);
+        let status = self.status();
+        (self.notify)(&status);
+    }
+}
+
+/// [`Controller`] を、`App` につなぐ口 ([`Sound`])。`App` の `Mutex` を持ったまま、`Controller` の `Mutex` を取る
+/// (順番は、いつもこの向き)。
+pub struct Port(pub Arc<Mutex<Controller>>);
+
+impl Sound for Port {
+    fn publish(&mut self, document: &Document) {
+        self.0
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .publish(document);
+    }
+
+    fn audio(
+        &mut self,
+        ask: AudioAsk<'_>,
+        document: &Document,
+    ) -> Result<AudioReport, AudioRefusal> {
+        self.0
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .request(ask, document)
+    }
+}

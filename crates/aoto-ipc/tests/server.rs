@@ -80,6 +80,7 @@ impl State {
             path: None,
             document: self.document(),
             sequence: self.runs.load(Ordering::SeqCst) as u64,
+            audio: None,
         }
     }
 
@@ -121,6 +122,10 @@ impl State {
                 Response::Ok(self.answer(&s))
             }
             Request::Save { .. } => rejected("no files in this test".to_owned()),
+            Request::AudioStatus
+            | Request::AudioDevices
+            | Request::AudioSet { .. }
+            | Request::AudioRestart { .. } => rejected("no audio in this test".to_owned()),
         };
         self.inside.fetch_sub(1, Ordering::SeqCst);
         response
@@ -144,6 +149,7 @@ fn answer(session: &Session, sequence: usize) -> Answer {
         path: None,
         document: document(),
         sequence: sequence as u64,
+        audio: None,
     }
 }
 

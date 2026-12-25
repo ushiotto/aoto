@@ -108,6 +108,15 @@ const EXAMPLES: Request[] = [
     ...SEEN,
     gesture: "param:id:12:gain_db:12",
   },
+  // 音声の設定 (プロジェクトの外。前提は付かない)。
+  { op: "audio_status" },
+  { op: "audio_devices" },
+  { op: "audio_restart" },
+  { op: "audio_set", device: "default" },
+  { op: "audio_set", device: { id: "coreaudio:Speakers (2nd), 4ch" } },
+  { op: "audio_set", sample_rate: { hz: 96000 } },
+  { op: "audio_set", sample_rate: "default", buffer: { frames: 256 } },
+  { op: "audio_set", device: { id: "coreaudio:42" }, sample_rate: { hz: 44100 }, buffer: "default" },
   // まとめて実行する (CLI だけ。画面の外から来たものを、画面の下に出す)。
   { op: "batch", commands: [] },
   {

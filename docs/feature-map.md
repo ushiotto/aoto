@@ -11,6 +11,7 @@
 | `section.column` | Workspace › TrackColumn |
 | `section.column.scenes` | Workspace › SceneColumn |
 | `section.roll` | Workspace › PianoRoll |
+| `section.prefs` | Workspace › Preferences |
 | `footer.status` | Workspace › StatusBar |
 
 ## 操作
@@ -61,6 +62,13 @@
 | Workspace › PianoRoll › ClipEditor › NoteGrid | button | `<pitch> 1 拍目のノート。クリックで削除、ドラッグで移動` | ドラッグ | `note_move` |
 | Workspace › PianoRoll › ClipEditor › NoteGrid | button | `<pitch> 1 拍目のノート。クリックで削除、ドラッグで移動` | 右端をドラッグ | `note_set_length` |
 | Workspace › PianoRoll › ClipEditor › VelocityLane | slider | `<pitch> 1 拍目のノートの強さ` | 上下にドラッグ | `note_set_velocity` |
+| Workspace › Preferences › Pick | combobox | `出力デバイス` | 選択 | `audio_set` |
+| Workspace › Preferences | button | `既定についていく` | クリック | `audio_set` |
+| Workspace › Preferences › Pick | combobox | `サンプルレート` | 選択 | `audio_set` |
+| Workspace › Preferences › Pick | combobox | `バッファ` | 選択 | `audio_set` |
+| Workspace › Preferences | button | `Restart` | クリック | `audio_restart` |
+| Workspace › Preferences | button | `音声の設定を閉じる` | クリック | — (画面の中だけ) |
+| Workspace › StatusBar | button | `音声の設定` | クリック | — (画面の中だけ) |
 | Workspace › PianoRoll › ClipEditor › NoteGrid | (マス目) | `ノートのグリッドの空いたマス` | クリック | `note_add` |
 | (ウィンドウ全体) | (キー) | `⌘S` | 押す | `save` |
 | (ウィンドウ全体) | (キー) | `⇧⌘S` | 押す | `save` |

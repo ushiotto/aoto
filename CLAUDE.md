@@ -30,11 +30,12 @@ CI も同じスクリプトを呼ぶ。決まりごとの大半はここで検�
 | 色は `src/styles.css` の `:root` の CSS 変数だけ。角丸なし。フォントは UI のフォントだけ | `check.sh frontend` (stylelint、`aoto/no-color-outside-css`)、`check.sh visual` (描かれた結果を見る `visual/designGuard.ts`) |
 | 画面の見た目を意図せず変えない。意図して変えたら `scripts/update-visual.sh` (基準の画像は CI が撮る: `--from-ci`) | `check.sh visual` (CI の frontend。画像は artifact `visual`) |
 | 画面の部品を足した・消した・名前を変えたら `scripts/update-visual.sh` で `docs/feature-map.md` を作り直す (手で書き換えない) | `check.sh visual` (`visual/featureMap.spec.ts`) |
-| スクリーンショット用の台本 (`apps/desktop/visual/scripts/`) は Rust のモデルから作る (手で書き換えない) | `aoto-harness/tests/gui_scripts.rs` |
+| スクリーンショット用の台本 (`apps/desktop/visual/scripts/`) は Rust のモデルから作る (手で書き換えない) | `aoto-harness/tests/gui_scripts.rs`、音声の台本は `apps/desktop/src-tauri/src/audio_tests.rs` |
 | `Command` と `Request` はすべて、画面から実行できるか `src/cliOnly.ts` に理由つきで載っている | `check.sh frontend` (`src/test/parity.test.ts`) |
 | 画面の下に出る CLI の行は、実行すると画面の操作と同じ依頼になる (`aoto --live ...`) | `src/logic/cli.test.ts` と `aoto-cli` の `every_line_the_gui_shows_reproduces_its_request` |
 | フロントエンドの整形 (Prettier) | `check.sh frontend`、`.githooks/pre-commit` |
 | 音声スレッドの経路 (`Engine::render`、計画の受け取り、アプリのコールバックの中身 `audio::Renderer::fill` / `Faults::record`) は、メモリの確保も解放も I/O もしない。ブロックの切り方でも、中身が同じ計画への取り替えでも出力が変わらない。仕事は、鳴っている発音 (トラックごとに上限つき) とイベントの数で決まり、発音は鳴りっぱなしにならない。計画を解放するのは制御側だけ | `aoto-engine/tests/realtime.rs`、`tests/render.rs`、`tests/plan.rs`、`tests/voices.rs`、`tests/scheduler.rs`、`tests/exchange.rs`、`aoto-harness/tests/plan_exchange.rs`、`apps/desktop/src-tauri/src/tests.rs` |
+| 音声の設定 (出力デバイス・レート・バッファ) は、プロジェクトにも Undo にも入れない (アプリの設定ファイル)。音声の流れは 1 つまでで、開く・止める・立て直すを決めるのは `audio_control::Controller` だけ。テストは本物のデバイスを開かない (`audio_devices::mock`) | `apps/desktop/src-tauri/src/audio_tests.rs`、`aoto-app/tests/execute.rs` |
 | 音作りの値は、デバイスのパラメータ (`ParamId`)。範囲・単位・既定値を書くのは `ParamId::descriptor` の表だけで、コマンドの検査・CLI のヘルプ・`show`・画面の表 (`bindings/PARAMETERS.ts`) はそこから作る。設定する経路は `device-set-param` だけ | `aoto-core/tests/devices.rs`、`aoto-file/tests/devices.rs`、`aoto-cli` の `the_help_validation_and_show_agree_on_every_parameter`、`check.sh types` |
 | 版 4 までのトラックと同じ並びのデバイスチェーンは、同じ入力に、前のエンジンの加工と 1 ビットも違わない音を出す。エンジンのデバイスの状態は `DeviceId` についていく (動かしても消えず、抜けば残らない) | `aoto-engine/src/chain.rs` のテスト、`aoto-engine/tests/devices.rs` |
 | 0 dB を超える音を勝手に止めない (リミッターは任意) | `aoto-engine/tests/render.rs` |

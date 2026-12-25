@@ -662,3 +662,116 @@ fn a_runtime_that_points_at_clips_the_project_lacks_is_silent() {
     let out = render_offline(emptied.project(), playing.runtime(), SR, 4800);
     assert!(out.iter().all(|s| *s == 0.0));
 }
+
+/// 拍 1 から鳴るノート 1 つだけのプロジェクト (120 BPM) を鳴らしている状態。
+fn one_note_at_beat_one() -> Session {
+    let mut session = Session::default();
+    for command in [
+        Command::TrackAdd {
+            name: "saw".to_owned(),
+        },
+        Command::SceneAdd {
+            name: "scene".to_owned(),
+        },
+        Command::ClipSet {
+            track: 1.into(),
+            scene: 1.into(),
+            name: "clip".to_owned(),
+        },
+        Command::ClipSetLength {
+            track: 1.into(),
+            scene: 1.into(),
+            beats: 8.0,
+        },
+        Command::NoteAdd {
+            track: 1.into(),
+            scene: 1.into(),
+            pitch: 57,
+            start: 1.0,
+            length: 2.0,
+            velocity: 100,
+        },
+        Command::TempoSet { bpm: 120.0 },
+        Command::SceneLaunch { scene: 1.into() },
+    ] {
+        session.dispatch(&command).expect("build");
+    }
+    session
+}
+
+/// 別のサンプルレートのエンジンが止まった位置から続ける ([`Engine::locate_beats`]): 止まる直前のフレームで発音した
+/// ノートは、続きでは「もう鳴っているノート」で、頭から鳴らし直さない。続きの音は、新しいレートで頭から鳴らした
+/// ものの、発音から 1 フレームたったところと同じ (発音からの時間で決まる音なので)。
+#[test]
+fn continuing_from_a_beat_position_does_not_fire_again_what_already_fired() {
+    use aoto_core::SampleFrame;
+    use aoto_engine::plan::RenderPlan;
+
+    let session = one_note_at_beat_one();
+    let plan =
+        |hz: u32| RenderPlan::new(Generation::FIRST, session.project(), session.runtime(), hz);
+    // 48 kHz で 24,001 フレーム: 拍 1 (24,000 フレーム) のノートが、最後のフレームで発音した。
+    let mut old = Engine::new(48_000);
+    assert_eq!(old.beat_position(), None);
+    let mut heard = vec![0.0f32; 24_001 * 2];
+    old.render(&plan(48_000), &mut heard);
+    assert!(heard[..24_000 * 2].iter().all(|sample| *sample == 0.0));
+    let stopped = old.beat_position().expect("a clock");
+    assert_eq!(
+        stopped.beats().ticks(),
+        aoto_core::TICKS_PER_BEAT + aoto_core::TICKS_PER_BEAT / 24_000
+    );
+
+    // 44.1 kHz で続ける。まだ鳴らしていなくても、位置は、渡したもの。
+    let mut new = Engine::new(44_100);
+    new.locate_beats(SampleFrame::new(22_051), stopped);
+    assert_eq!(new.beat_position(), Some(stopped));
+    let mut continued = vec![0.0f32; 64 * 2];
+    new.render(&plan(44_100), &mut continued);
+
+    // 頭から鳴らしたとき、拍 1 は 22,050 フレームめ。発音のフレーム (22,050) は 0 (立ち上がりの頭)。
+    let mut fresh = vec![0.0f32; (22_050 + 65) * 2];
+    Engine::new(44_100).render(&plan(44_100), &mut fresh);
+    let onset = &fresh[22_050 * 2..];
+    assert_eq!(onset[0], 0.0);
+    assert_ne!(
+        continued[0], 0.0,
+        "発音し直した (立ち上がりの頭から鳴っている)"
+    );
+    assert_eq!(
+        continued,
+        onset[2..65 * 2],
+        "発音から 1 フレームたったところから続く"
+    );
+    // 位置は、止まったところから 64 フレームぶん (44.1 kHz・120 BPM) 進んでいる。
+    // 120 BPM では、1 拍が 48 kHz で 24,000 フレーム、44.1 kHz で 22,050 フレーム。
+    let exact =
+        (24_001 * 22_050 + 64 * 24_000) * u128::from(aoto_core::TICKS_PER_BEAT) / (24_000 * 22_050);
+    let now = u128::from(new.beat_position().expect("a clock").beats().ticks());
+    assert!(
+        now <= exact && exact - now <= 1,
+        "{now} tick、正確には {exact} tick"
+    );
+
+    // テンポが、続きの最初の render の前に変わっていても、位置は動かない。
+    let mut session = session;
+    session
+        .dispatch(&Command::TempoSet { bpm: 60.0 })
+        .expect("tempo");
+    let slow = RenderPlan::new(
+        Generation::FIRST,
+        session.project(),
+        session.runtime(),
+        44_100,
+    );
+    let mut retimed = Engine::new(44_100);
+    retimed.locate_beats(SampleFrame::new(5), stopped);
+    retimed.render(&slow, &mut [0.0f32; 0]);
+    assert_eq!(
+        retimed.beat_position().map(aoto_core::BeatPosition::beats),
+        Some(stopped.beats())
+    );
+    // 拍から決める位置づけ (`locate`) に戻せば、位置は、次の render のテンポで頭から数える。
+    retimed.locate(SampleFrame::new(5));
+    assert_eq!(retimed.beat_position(), None);
+}

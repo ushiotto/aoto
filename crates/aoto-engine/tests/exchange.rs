@@ -285,3 +285,30 @@ fn nothing_leaks_whichever_side_goes_first() {
         );
     }
 }
+
+/// 音声スレッドが持っていたものを制御側へ返す口: 渡すのは 1 つ (2 つめは、捨てずに返る)。受け取った側が解放する。
+/// 音声スレッドの口が捨てられたかどうかを、制御側が知れる。
+#[test]
+fn a_value_handed_back_is_freed_by_whoever_takes_it() {
+    use aoto_engine::exchange::handback;
+
+    let ledger = Ledger::new(2);
+    let (mut giver, mut taker) = handback();
+    assert!(taker.take().is_none());
+    assert!(!taker.is_released());
+    assert!(giver.give(ledger.value(0)).is_ok());
+    // 2 つめは渡せない。捨てられずに、そのまま返ってくる。
+    let refused = giver
+        .give(ledger.value(1))
+        .expect_err("the slot is received");
+    assert_eq!(ledger.dropped(), Vec::<u64>::new());
+    drop(giver);
+    assert!(taker.is_released());
+    assert_eq!(ledger.dropped(), Vec::<u64>::new());
+    let received = taker.take().expect("the value");
+    assert!(taker.take().is_none());
+    drop(received);
+    drop(refused);
+    assert_eq!(ledger.times_dropped(0), 1);
+    assert_eq!(ledger.times_dropped(1), 1);
+}

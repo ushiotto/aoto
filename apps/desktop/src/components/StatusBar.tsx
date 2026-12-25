@@ -1,7 +1,20 @@
+import { indicatorText, isSilent, stateText, type AudioSeen } from "../logic/audio";
 import { statusLine, statusText, type SessionState } from "../logic/session";
 
-/** 下の帯: 最後の操作 (答えを待っているあいだは、その依頼) と同じ意味の CLI コマンドと、その結果。 */
-export function StatusBar({ status }: { status: Pick<SessionState, "last" | "waiting"> }) {
+interface Props {
+  status: Pick<SessionState, "last" | "waiting">;
+  /** 音声の状態 (まだ読めていなければ、読めなかった理由)。 */
+  audio: Pick<AudioSeen, "status" | "statusError">;
+  /** 音声の設定の欄を開いているか。 */
+  preferences: boolean;
+  showPreferences: (open: boolean) => void;
+}
+
+/**
+ * 下の帯: 最後の操作 (答えを待っているあいだは、その依頼) と同じ意味の CLI コマンドと、その結果。
+ * 右の端は、音声の状態 (押すと、設定の欄が開く)。
+ */
+export function StatusBar({ status, audio, preferences, showPreferences }: Props) {
   const line = statusLine(status);
   const result = statusText(status);
   return (
@@ -16,6 +29,18 @@ export function StatusBar({ status }: { status: Pick<SessionState, "last" | "wai
       >
         {result}
       </span>
+      <span className="spacer" />
+      <button
+        className={`audio-state ${isSilent(audio.status) ? "silent" : ""}`}
+        aria-label="音声の設定"
+        aria-expanded={preferences}
+        title={stateText(audio.status, audio.statusError)}
+        onClick={() => {
+          showPreferences(!preferences);
+        }}
+      >
+        {indicatorText(audio.status)}
+      </button>
     </footer>
   );
 }
