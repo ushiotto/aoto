@@ -73,7 +73,11 @@ function memberOf(context: Context, node: ESTree.MemberExpression, depth: number
   return found?.type === "Property" ? found.value : null;
 }
 
-/** `foo.bar` / `foo["bar"]` / `{ bar: ... }` の `bar`。決まらなければ undefined。 */
+/** `foo.bar` / `foo["bar"]` / `{ bar: ... }` の `bar` がとりうる名前のすべて (条件式なら両方)。決まらなければ空。 */
+export const namesOf = (context: Context, node: ESTree.Node, computed: boolean): readonly string[] =>
+  !computed && node.type === "Identifier" ? [node.name] : (textsOf(context, node) ?? []);
+
+/** {@link namesOf} が 1 つに決まるときの、その名前。決まらなければ undefined。 */
 export function nameOf(context: Context, node: ESTree.Node, computed: boolean, depth = 0): string | undefined {
   if (!computed && node.type === "Identifier") return node.name;
   const texts = textsOf(context, node, depth + 1);

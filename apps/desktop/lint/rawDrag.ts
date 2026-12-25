@@ -1,16 +1,18 @@
 // aoto/no-raw-drag: ポインターの動きを聞く場所を、src/hooks/usePointerHold.ts だけにする (lint/aoto-plugin.ts が登録する)。
 // ドラッグには離す以外の終わり方があり、書き忘れると、戻ってきたあともドラッグが続く。
 import { defineRule, type ESTree } from "@oxlint/plugins";
-import { nameOf, textsOf } from "./operations.ts";
+import { nameOf, namesOf, textsOf } from "./operations.ts";
 
 /** 押したあとのポインターの出来事 (`pointermove`、`mouseup`、`touchend`、`lostpointercapture` など)。 */
-const DRAG_EVENT = /^(?:pointer(?:move|rawupdate|up|cancel)|(?:got|lost)pointercapture|mouse(?:move|up)|touch\w+)$/u;
+const DRAG_EVENT =
+  /^(?:pointer(?:move|rawupdate|up|cancel)|(?:got|lost)pointercapture|mouse(?:move|up)|touch(?:start|move|end|cancel))$/u;
 /** それを聞く属性 (React の `onPointerMove` と `onPointerMoveCapture`、DOM の `onpointermove`)。 */
 const isDragHandler = (name: string) => {
   const event = /^on(?<event>\w+)$/u.exec(name)?.groups?.["event"]?.toLowerCase() ?? "";
   return DRAG_EVENT.test(event) || DRAG_EVENT.test(event.replace(/capture$/u, ""));
 };
 const CAPTURES = new Set(["setPointerCapture", "releasePointerCapture"]);
+const isCapture = (name: string) => CAPTURES.has(name);
 
 export const noRawDrag = defineRule({
   meta: {
@@ -21,22 +23,26 @@ export const noRawDrag = defineRule({
     },
   },
   create(context) {
-    const check = (node: ESTree.Node, name: string | undefined, matches: (name: string) => boolean) => {
-      if (name !== undefined && matches(name)) context.report({ node, messageId: "raw", data: { name } });
+    const check = (node: ESTree.Node, names: readonly string[], matches: (name: string) => boolean) => {
+      const found = names.filter((name) => matches(name));
+      if (found.length > 0) context.report({ node, messageId: "raw", data: { name: found.join(" / ") } });
     };
     return {
       JSXAttribute(node) {
-        if (node.name.type === "JSXIdentifier") check(node, node.name.name, isDragHandler);
+        if (node.name.type === "JSXIdentifier") check(node, [node.name.name], isDragHandler);
       },
       Property(node) {
-        check(node, nameOf(context, node.key, node.computed), isDragHandler);
+        const names = namesOf(context, node.key, node.computed);
+        check(node, names, isDragHandler);
+        // `const { setPointerCapture } = element`
+        if (node.parent.type === "ObjectPattern") check(node, names, isCapture);
       },
       AssignmentExpression(node) {
         if (node.left.type === "MemberExpression")
-          check(node, nameOf(context, node.left.property, node.left.computed), isDragHandler);
+          check(node, namesOf(context, node.left.property, node.left.computed), isDragHandler);
       },
       MemberExpression(node) {
-        check(node, nameOf(context, node.property, node.computed), (name) => CAPTURES.has(name));
+        check(node, namesOf(context, node.property, node.computed), isCapture);
       },
       CallExpression(node) {
         const { callee } = node;
@@ -47,7 +53,7 @@ export const noRawDrag = defineRule({
         const [event] = node.arguments;
         if (called !== "addEventListener" || event === undefined) return;
         // 名前が決まらない addEventListener は、aoto/no-key-listener が止める。
-        for (const name of textsOf(context, event) ?? []) check(node, name, (text) => DRAG_EVENT.test(text));
+        check(node, textsOf(context, event) ?? [], (text) => DRAG_EVENT.test(text));
       },
     };
   },

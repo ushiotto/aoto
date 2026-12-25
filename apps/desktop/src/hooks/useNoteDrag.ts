@@ -68,7 +68,7 @@ export function useNoteDrag(clip: Clip, target: ClipTarget, lowest: number, run:
     if (e.button !== 0 || !note) return;
     // 右端は、ノートの中にある: 押したことが外側に伝わると、ノートを動かすドラッグになる。
     e.stopPropagation();
-    take(e);
+    if (!take(e)) return;
     const start = startDrag(kind, note, { x: e.clientX, y: e.clientY });
     // 強さの欄は押した瞬間にその高さへ動く。
     setHeld(kind === "velocity" ? follow(start, e) : start);

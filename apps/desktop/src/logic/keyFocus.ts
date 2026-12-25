@@ -112,14 +112,18 @@ const idIn = (values: readonly (string | null | undefined)[]): number | null => 
 /** 部品が引き受ける操作と、その中身。`interrupted` は、ダイアログが出たとき (ドラッグは、そこでやめる)。 */
 export type LocalHandlers = Partial<Record<LocalOp | "interrupted", () => void>>;
 
+/** 宣言したのが何か: 途中のドラッグ、ダイアログ、そのほかの部品 (開いている欄、書きかけの名前)。 */
+export type TargetRole = "part" | "drag" | "dialog";
+
 /** 部品が宣言した操作の置き場。 */
 export interface KeyTargets {
-  /** 宣言する。戻り値を呼ぶと、取り下げる。`modal` は、ダイアログ自身の宣言。 */
-  declare: (id: string, handlers: () => LocalHandlers, modal?: boolean) => () => void;
+  /** 宣言する。戻り値を呼ぶと、取り下げる。 */
+  declare: (id: string, handlers: () => LocalHandlers, role?: TargetRole) => () => void;
   /**
    * `path` (フォーカスのある要素から外側への、宣言の `id`) の上で、`op` を引き受ける中身。内側が先。
-   * 「やめる」だけは、どれも引き受けなければ、いちばん新しく宣言されたものが引き受ける (ドラッグや開いている欄は、
-   * フォーカスがどこにあっても、Escape でやめられる)。
+   * 「やめる」だけは、途中のドラッグが、`path` の上のものよりも先に引き受ける (押したままの手を、欄が閉じたあとに
+   * 残さない)。`path` の上のどれも引き受けなければ、いちばん新しく宣言されたものが引き受ける (開いている欄は、
+   * フォーカスがどこにあっても、Escape で閉じられる)。
    *
    * `modal` (ダイアログが出ている) なら、ダイアログ自身の宣言だけを見る。ダイアログが何も引き受けなければ、うしろの
    * 部品へは渡さず、null。
@@ -135,19 +139,20 @@ const LOCAL_OPS: readonly LocalOp[] = ["cancel", "commit", "edit"];
 
 export function createKeyTargets(): KeyTargets {
   /** 宣言した順 (新しいものが後ろ)。 */
-  const declared: { id: string; handlers: () => LocalHandlers; modal: boolean }[] = [];
+  const declared: { id: string; handlers: () => LocalHandlers; role: TargetRole }[] = [];
   const handlerFor = (op: LocalOp, path: readonly string[], modal = false) => {
-    const within = declared.filter((entry) => entry.modal || !modal);
+    const within = declared.filter((entry) => entry.role === "dialog" || !modal);
+    const cancels = op === "cancel" ? within.filter((entry) => entry.handlers().cancel !== undefined) : [];
+    const drag = cancels.findLast((entry) => entry.role === "drag");
+    if (drag !== undefined) return drag.handlers().cancel ?? null;
     const onPath = path
       .map((id) => within.find((entry) => entry.id === id)?.handlers()[op])
       .find((handler) => handler !== undefined);
-    if (onPath !== undefined || op !== "cancel") return onPath ?? null;
-    const cancels = within.flatMap((entry) => entry.handlers().cancel ?? []);
-    return cancels.at(-1) ?? null;
+    return onPath ?? cancels.at(-1)?.handlers().cancel ?? null;
   };
   return {
-    declare(id, handlers, modal = false) {
-      const entry = { id, handlers, modal };
+    declare(id, handlers, role = "part") {
+      const entry = { id, handlers, role };
       declared.push(entry);
       return () => {
         const at = declared.indexOf(entry);

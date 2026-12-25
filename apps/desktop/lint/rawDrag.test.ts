@@ -26,6 +26,9 @@ tester.run("no-raw-drag", found, {
     "const a = <button onClick={f} onMouseEnter={g} />;",
     'window.addEventListener("blur", f);',
     'element.addEventListener("wheel", f, { passive: false });',
+    // 名前が似ているだけのもの。
+    "const state = { onTouched: true };",
+    "const a = { [flag ? 'onClick' : 'onFocus']: f };",
     "interface Handlers { onPointerMove: () => void }",
   ],
   invalid: [
@@ -36,6 +39,14 @@ tester.run("no-raw-drag", found, {
     raw("const a = <div onTouchEnd={f} />;", "onTouchEnd"),
     raw("return { handlers: { onPointerMove, onPointerCancel: end } };", "onPointerMove", "onPointerCancel"),
     raw('element["onpointermove"] = f;', "onpointermove"),
+    raw('element[flag ? "onpointermove" : "onpointerup"] = f;', "onpointermove / onpointerup"),
+    raw('const a = { [flag ? "onPointerMove" : "onClick"]: f };', "onPointerMove"),
+    raw("const a = <div onTouchMove={f} onTouchCancel={g} />;", "onTouchMove", "onTouchCancel"),
+    raw(
+      'element[flag ? "setPointerCapture" : "releasePointerCapture"](1);',
+      "setPointerCapture / releasePointerCapture",
+    ),
+    raw("const { setPointerCapture } = element;", "setPointerCapture"),
     raw("e.currentTarget.setPointerCapture(e.pointerId);", "setPointerCapture"),
     raw("const { element } = held; element.releasePointerCapture(1);", "releasePointerCapture"),
     raw('window.addEventListener("pointermove", f);', "pointermove"),

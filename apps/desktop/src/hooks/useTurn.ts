@@ -65,10 +65,9 @@ export function useTurn(device: DeviceId, { drag, turn }: Grasp): Turning {
   return {
     holding: dragging ? drag.axes.map((axis) => axis.param) : [],
     begin: (e, params, read) => {
-      if (e.button !== 0 || drag !== null) return;
+      if (e.button !== 0 || drag !== null || !take(e)) return;
       grips.current += 1;
       reading.current = read;
-      take(e);
       turn({ kind: "press", grip: grip(), device, params, pointer: read(e) });
     },
     handlers,

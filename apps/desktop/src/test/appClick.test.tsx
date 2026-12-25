@@ -1,8 +1,10 @@
 // メトロノームの設定の欄: 開け閉め、音量とカウントインの小節数が送る依頼、下の帯の CLI の行、範囲の外の断り。
-import { screen, within } from "@testing-library/react";
+import { act, fireEvent, screen, within } from "@testing-library/react";
 import { beforeEach, expect, test, vi } from "vitest";
-import { answering, gestureKey, live, renderApp, requests, sent, serve, strictly } from "./appHarness";
+import { answering, external, gestureKey, holdNextAnswer, live, renderApp, requests, sent, serve } from "./appHarness";
+import { settled } from "./chainHarness";
 import { playhead, project, runtime, transport, view } from "./fixtures";
+import { gesturesOf, stepApp } from "./stepApp";
 
 vi.mock(import("../api"));
 
@@ -57,15 +59,102 @@ test("the level is stepped by 1 dB from what the project holds, and shows its CL
   expect(sent()).toEqual({ type: "metronome_set_level", db: -7.5 });
 });
 
-test("steps of the level in quick succession are one undo step", async () => {
-  answering(strictly());
+/** 音量を変えた依頼。古い順。 */
+const levels = () =>
+  requests().filter((request) => request.op === "dispatch" && request.command.type === "metronome_set_level");
+/** 送った Command。古い順。 */
+const commands = () => requests().flatMap((request) => (request.op === "dispatch" ? [request.command] : []));
+
+test("steps of the level in quick succession add up and are one undo step", async () => {
+  answering(stepApp);
+  await openPanel();
+  const deliver = holdNextAnswer();
+  for (let step = 0; step < 3; step += 1) fireEvent.click(button("メトロノームの音量を下げる"));
+  await settled();
+  deliver();
+  await settled();
+  expect(commands()).toEqual([-13, -14, -15].map((db) => ({ type: "metronome_set_level", db })));
+  expect(new Set(gesturesOf(requests()))).toEqual(new Set(["click:0"]));
+  expect(values()).toEqual(["off", "-15"]);
+});
+
+test("a step of the level after another edit, an undo or a change from the CLI starts from the value that is there", async () => {
+  answering(stepApp);
+  const user = await openPanel();
+  const between = [
+    () => user.click(button("カウントインの小節数を上げる")),
+    () => user.keyboard("{Meta>}z{/Meta}"),
+    () => {
+      act(() => {
+        external({ project: clicking(-3, 1), revision: 40 }, { op: "show" });
+      });
+      return Promise.resolve();
+    },
+  ];
+  for (const other of between) {
+    // oxlint-disable-next-line no-await-in-loop -- 1 つずつ、答えが出そろってから次を押す
+    await user.click(button("メトロノームの音量を下げる"));
+    // oxlint-disable-next-line no-await-in-loop -- 同じ
+    await other();
+  }
+  await user.click(button("メトロノームの音量を下げる"));
+  await settled();
+  // CLI の編集のあとは同じ合言葉でも、アプリが段を分ける (crates/aoto-core/tests/history.rs)。
+  expect(levels()).toMatchObject([
+    { command: { db: -13 }, expected_revision: 0, gesture: "click:0" },
+    { command: { db: -14 }, expected_revision: 2, gesture: "click:2" },
+    { command: { db: -15 }, expected_revision: 4, gesture: "click:4" },
+    { command: { db: -4 }, expected_revision: 40, gesture: "click:4" },
+  ]);
+});
+
+test("a level refused at the bottom of the range leaves the next step starting from the bottom", async () => {
+  serve(view({ project: clicking(-60, 0) }));
+  answering(stepApp);
   const user = await openPanel();
   await user.click(button("メトロノームの音量を下げる"));
-  const first = gestureKey();
-  await user.click(button("メトロノームの音量を下げる"));
+  expect(sent()).toEqual({ type: "metronome_set_level", db: -61 });
+  expect(await screen.findByText("the metronome level must be between -60 and 6 dB")).toBeDefined();
+  await user.click(button("メトロノームの音量を上げる"));
+  expect(sent()).toEqual({ type: "metronome_set_level", db: -59 });
+  await settled();
+  expect(values()).toEqual(["off", "-59"]);
+});
+
+test("a count-in stepped up and at once down again ends at off: the step down is decided when it is sent", async () => {
+  answering(stepApp);
+  await openPanel();
+  const deliver = holdNextAnswer();
+  fireEvent.click(button("カウントインの小節数を上げる"));
+  // 画面は、まだ off。
+  expect(values()[0]).toBe("off");
+  fireEvent.click(button("カウントインの小節数を下げる"));
+  await settled();
+  deliver();
+  await settled();
+  expect(commands()).toEqual([
+    { type: "count_in_set", bars: 1 },
+    { type: "count_in_set", bars: 0 },
+  ]);
+  expect(values()[0]).toBe("off");
+  // 待っているものが無くて 0 なら、何も送らない。
+  fireEvent.click(button("カウントインの小節数を下げる"));
+  await settled();
   expect(requests()).toHaveLength(2);
-  expect(first).toBe("click:0");
-  expect(gestureKey()).toBe(first);
+});
+
+test("closing the panel from inside puts the focus back on its button; from elsewhere the focus stays", async () => {
+  const user = await openPanel();
+  button("カウントインの小節数を上げる").focus();
+  await user.keyboard("{Escape}");
+  expect(panel()).toBeNull();
+  expect(document.activeElement).toBe(toggle());
+
+  await user.click(toggle());
+  button("停止").focus();
+  await user.keyboard("{Escape}");
+  expect(panel()).toBeNull();
+  expect(document.activeElement).toBe(button("停止"));
 });
 
 test("the count-in is stepped by one bar, one undo step each, and shows its CLI line", async () => {

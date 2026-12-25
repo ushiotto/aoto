@@ -48,9 +48,7 @@ export function useChainDrag(devices: readonly Device[], run: (action: Action) =
     drag,
     begin: (e, device) => {
       const lifted = e.button === 0 ? lift(device, devices) : null;
-      if (lifted === null) return;
-      take(e);
-      setHeld(lifted);
+      if (lifted !== null && take(e)) setHeld(lifted);
     },
     handlers,
   };

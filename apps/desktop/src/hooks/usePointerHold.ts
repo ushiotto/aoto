@@ -27,8 +27,11 @@ export interface HoldHandlers {
 }
 
 export interface PointerHold {
-  /** 押された要素で、そのポインターをつかむ。`onPointerDown` から呼ぶ。 */
-  take: (e: Pointer) => void;
+  /**
+   * 押された要素で、そのポインターをつかむ。`onPointerDown` から呼ぶ。別のポインターがつかんでいるあいだは、つかまずに
+   * false を返す: 使う側は、true のときだけドラッグを始める (2 本めの指が、1 本めのドラッグを置き換えない)。
+   */
+  take: (e: Pointer) => boolean;
   handlers: HoldHandlers;
 }
 
@@ -76,7 +79,7 @@ export function usePointerHold(dragging: boolean, { move, drop, lost, cancel }: 
         finish(lost);
       },
     },
-    { active: dragging },
+    { active: dragging, role: "drag" },
   );
   useEffect(() => {
     if (!dragging) release();
@@ -85,8 +88,13 @@ export function usePointerHold(dragging: boolean, { move, drop, lost, cancel }: 
 
   return {
     take: (e) => {
+      const other = held.current;
+      // キャプチャがもう無い (つかんだ要素が消えた) もの・同じポインターの押し直しは、終わったドラッグ。
+      if (other !== null && other.pointerId !== e.pointerId && other.element.hasPointerCapture(other.pointerId))
+        return false;
       e.currentTarget.setPointerCapture(e.pointerId);
       held.current = { element: e.currentTarget, pointerId: e.pointerId };
+      return true;
     },
     handlers: {
       onPointerMove: (e) => {
