@@ -11,7 +11,7 @@ use std::sync::mpsc::{Receiver, Sender};
 use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
-use aoto_app::{App, Load, SampleLoader, Work, Worker};
+use aoto_app::{App, Load, SampleLoader, Work, Worker, SAMPLE_BUDGET_BYTES};
 use aoto_ipc::{Job, JobChange, JobEnd, JobId, Request, View};
 use tauri::{Emitter, Manager};
 
@@ -78,7 +78,7 @@ impl AppState {
             .app
             .into_inner()
             .unwrap_or_else(PoisonError::into_inner);
-        let app = Mutex::new(app.with_loader(Loads(loads)));
+        let app = Mutex::new(app.with_loader(Loads(loads), SAMPLE_BUDGET_BYTES));
         (Self { app, ..self }, received)
     }
 

@@ -4,7 +4,7 @@ use aoto_core::{
     AssetSource, Command, Generation, Identity, ParamId, ParamValue, SampleRate, Session,
 };
 use aoto_engine::plan::RenderPlan;
-use aoto_pcm::{Loader, Pcm, Shelf};
+use aoto_pcm::{Loader, Pcm, Shelf, SoundKey};
 
 pub const SR: u32 = 48_000;
 
@@ -114,8 +114,14 @@ impl Studio {
     /// 音を足して、置き場に入れる。アセットの番号を返す。
     pub fn add(&mut self, pcm: Pcm) -> usize {
         let (asset, content) = self.declare(&pcm);
-        self.shelf.insert(content, pcm).expect("room");
+        self.put(content, pcm);
         asset
+    }
+
+    /// 参照だけだった音を、置き場に入れる。
+    pub fn put(&mut self, content: Identity, pcm: Pcm) {
+        let room = self.shelf.reserve(pcm.bytes()).expect("room");
+        self.shelf.insert(room, content, pcm).expect("its room");
     }
 
     pub fn plan(&self) -> RenderPlan {
@@ -124,12 +130,12 @@ impl Studio {
 
     pub fn plan_at(&self, rate: u32) -> RenderPlan {
         let assets = &self.session.project().assets;
-        let contents = assets.iter().map(|asset| &asset.source.content);
+        let sounds = assets.iter().map(|asset| SoundKey::from(&asset.source));
         RenderPlan::with_samples(
             Generation::FIRST,
             self.session.project(),
             self.session.runtime(),
-            &self.shelf.lend(contents),
+            &self.shelf.lend(sounds),
             rate,
         )
     }

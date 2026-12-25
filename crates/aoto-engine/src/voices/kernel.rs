@@ -129,13 +129,6 @@ impl Kernel {
         (weights, rest.get(..lanes).unwrap_or_default(), between)
     }
 
-    /// 重み 1 つずつ (端をまたいで読むときの、ゆっくりした道)。タップの順。
-    pub(crate) fn weights(&self, fraction: u32) -> impl Iterator<Item = f32> + '_ {
-        let (weights, slopes, between) = self.rows_at(fraction);
-        let pairs = weights.iter().flatten().zip(slopes.iter().flatten());
-        pairs.map(move |(weight, slope)| weight + slope * between)
-    }
-
     /// `samples` (タップの数だけの列) に重みを掛けて足す。
     ///
     /// ステレオは、左右を 1 つずつ読む: 1 度に両方を足すより速い (コンパイラーが、レーンにまとめられる)。

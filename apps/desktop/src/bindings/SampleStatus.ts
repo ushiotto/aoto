@@ -3,4 +3,4 @@
 /**
  * サンプラーの音が、鳴らせるか。
  */
-export type SampleStatus = "loading" | "ready" | "missing" | "damaged" | "unreadable" | "over_budget" | "no_memory";
+export type SampleStatus = "loading" | "waiting" | "ready" | "missing" | "damaged" | "unreadable" | "over_budget" | "no_memory";

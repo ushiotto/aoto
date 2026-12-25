@@ -1414,6 +1414,8 @@ pub struct SampleState {
 pub enum SampleStatus {
     /// 読み込んでいる・順番を待っている。
     Loading,
+    /// 前に選んでいた音をまだ鳴らしているので、置く場所が空くのを待っている。空けば、読み込む。
+    Waiting,
     /// 鳴らせる。
     Ready,
     /// ファイルがない。

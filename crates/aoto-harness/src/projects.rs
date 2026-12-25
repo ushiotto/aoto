@@ -525,12 +525,13 @@ pub fn all_notes_sounding() -> Result<Session, BuildError> {
 }
 
 /// サンプラーでいちばん重い状態: 上限の数のトラックすべてで、上限の数の発音が、ステレオのサンプルをループで読み続ける。
-/// `pitch` は、すべてのノートの高さ (元の高さは 60。高いほど、1 フレームに読むサンプルが増える)。
+/// `pitch` は、すべてのノートの高さ (元の高さは 60。高いほど、1 フレームに読むサンプルが増える)。`loop_end` は、ループの終わり
+/// (ファイルの長さに対する割合。短いほど、折り返しが増える)。
 ///
 /// # Errors
 ///
 /// 値の範囲が変わって、この状態がコマンドでは作れなくなったとき。
-pub fn all_voices_sampled(pitch: u8) -> Result<Session, BuildError> {
+pub fn all_voices_sampled(pitch: u8, loop_end: f32) -> Result<Session, BuildError> {
     let stress = every_track_playing(Stress::FULL, |_| {
         let tone = Tone {
             pitch,
@@ -549,6 +550,7 @@ pub fn all_voices_sampled(pitch: u8) -> Result<Session, BuildError> {
             asset: 1.into(),
         });
         commands.push(Command::tune(track, ParamId::SmpLoop, BandSwitch::Enabled));
+        commands.push(Command::tune(track, ParamId::SmpLoopEnd, loop_end));
     }
     session(stress, &commands)
 }

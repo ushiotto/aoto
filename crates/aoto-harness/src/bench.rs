@@ -38,6 +38,8 @@ const MOVING: &str = "all_tracks_eq_moving";
 const ROUTED: &str = "all_strips_routed";
 const SAMPLED: &str = "all_voices_sampled";
 const SAMPLED_HIGH: &str = "all_voices_sampled_two_octaves_up";
+const SAMPLED_FAST: &str = "all_voices_sampled_sixteen_times_fast";
+const SAMPLED_TINY: &str = "all_voices_sampled_in_tiny_loops";
 const RINGING: &str = "all_tracks_ringing";
 const WORST: &str = "all_notes_sounding";
 const WAITING: &str = "all_notes_waiting";
@@ -130,6 +132,8 @@ pub fn case_names() -> Result<Vec<String>, BuildError> {
             ROUTED,
             SAMPLED,
             SAMPLED_HIGH,
+            SAMPLED_FAST,
+            SAMPLED_TINY,
             RINGING,
             WORST,
             WRAPPING,
@@ -157,8 +161,10 @@ pub fn session(name: &str) -> Result<Option<Session>, BuildError> {
         BUSY => Some(projects::all_tracks_busy()?),
         DEVICES | MOVING => Some(projects::all_tracks_equalized_and_saturated()?),
         ROUTED => Some(projects::all_strips_routed()?),
-        SAMPLED => Some(projects::all_voices_sampled(60)?),
-        SAMPLED_HIGH => Some(projects::all_voices_sampled(84)?),
+        SAMPLED => Some(projects::all_voices_sampled(60, 1.0)?),
+        SAMPLED_HIGH => Some(projects::all_voices_sampled(84, 1.0)?),
+        SAMPLED_FAST => Some(projects::all_voices_sampled(108, 1.0)?),
+        SAMPLED_TINY => Some(projects::all_voices_sampled(108, 0.002)?),
         RINGING => Some(projects::all_tracks_full_of_resonance()?),
         WORST | RESUMED | WRAPPING => Some(projects::all_notes_sounding()?),
         LOOPING => Some(projects::all_notes_looping()?),
@@ -188,6 +194,7 @@ pub fn plan(name: &str, mode: Mode) -> Plan {
         (LOOPING_FAST, Mode::Full) => (65_536, 10),
         // RINGING は、全トラックで 15 個のエフェクトを通すので、128 フレームのブロック 1 つに数ミリ秒かかる。
         (CROSSING | RINGING | FOLLOWING | SAMPLED | SAMPLED_HIGH, Mode::Full) => (8_192, 5),
+        (SAMPLED_FAST | SAMPLED_TINY, Mode::Full) => (4_096, 3),
         (BUSY | DEVICES | MOVING | ROUTED, Mode::Full) => (98_304, 5),
         // ノートが始まる前 (174 BPM の 3 拍 = 49,655 フレーム) だけを測る。
         (WAITING | UNHEARD, Mode::Full) => (32_768, 5),
@@ -936,7 +943,10 @@ pub fn baseline_markdown(report: &Report) -> Result<String, serde_json::Error> {
          動かし続けるもの (いつも値が向かう途中)、`all_strips_routed` は同じ数のストリップを、音の道の上限までつないだもの\n  \
          (いちばん深い入れ子のグループ、上限の数のリターン、輪にならないすべてのセンド、道ごとに違う遅れ)、\n  \
          `all_voices_sampled` は、上限の数のトラックすべてで、上限の数の発音がステレオのサンプルを元の高さで読み続けるもの、\n  \
-         `all_voices_sampled_two_octaves_up` は、それを 2 オクターブ上で読むもの (サンプラーのいちばん重い読み方)、\n  \
+         `all_voices_sampled_two_octaves_up` は、それを 2 オクターブ上で読むもの、\n  \
+         `all_voices_sampled_sixteen_times_fast` は、1 フレームに 16 フレーム読むもの (補間の窓がいちばん広い読み方。192 kHz の\n  \
+         ファイルを 48 kHz で 2 オクターブ上げて読むのと同じ)、`all_voices_sampled_in_tiny_loops` は、さらに 48 フレームのループを\n  \
+         回すもの (補間のタップが、毎フレーム何周もする)、\n  \
          `all_tracks_ringing` は、上限の数のトラックに上限の数のエフェクト\n  \
          (EQ とサチュレーターを交互に 15 個) を挿して鳴らし、止めたあとの余韻だけを測るもの、`all_notes_sounding` はコマンドが許す上限いっぱい\n  \
          (全トラックで上限の数のノートが同時に鳴る) のもの (`aoto-harness/src/projects.rs`)。\n\

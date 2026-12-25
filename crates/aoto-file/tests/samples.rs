@@ -221,13 +221,17 @@ fn a_file_rewritten_while_it_is_read_is_never_returned_as_the_sound_it_was() {
     let mut other = good.clone();
     other[44..].fill(0);
     let mut refusals = 0;
-    for at in 1..60 {
+    for at in 1..12 {
         std::fs::write(&path, &good).expect("write");
         // 時刻の刻みより近い書き換えでも、変わったと分かるように、前の時刻を昔にしておく。
         let old = SystemTime::now() - std::time::Duration::from_secs(60);
         let file = File::options().write(true).open(&path).expect("open");
         file.set_modified(old).expect("time");
-        let rewrite = || std::fs::write(&path, &other);
+        // 長さも、更新時刻も、元どおりに見える書き換え。
+        let rewrite = || {
+            std::fs::write(&path, &other)?;
+            File::options().write(true).open(&path)?.set_modified(old)
+        };
         let files = Meddling(RefCell::new((at, &rewrite)));
         match folder.load_with(&files, &source) {
             Ok(pcm) => assert!((0..60_000).all(|n| pcm.frame(n) == [0.5; 2]), "{at}"),
@@ -237,7 +241,7 @@ fn a_file_rewritten_while_it_is_read_is_never_returned_as_the_sound_it_was() {
             }
         }
     }
-    assert!(refusals > 5, "{refusals}");
+    assert!(refusals > 2, "{refusals}");
 }
 
 #[test]
@@ -245,7 +249,7 @@ fn a_failing_disk_is_not_called_damage_and_a_cancel_is_not_a_failure() {
     let folder = Folder::new("failing");
     let source = folder.put(&vec![0.5; 60_000], 1, 48_000, Format::F32);
     let fail = || Err(std::io::Error::other("the disk failed"));
-    for at in [1, 3, 6] {
+    for at in [1, 2, 4] {
         let files = Meddling(RefCell::new((at, &fail)));
         refused(folder.load_with(&files, &source), Unloaded::Unreadable);
     }
@@ -258,5 +262,5 @@ fn a_failing_disk_is_not_called_damage_and_a_cancel_is_not_a_failure() {
     of.load(&Disk, &source, &progress).expect("load");
     let (done, total) = progress.bytes();
     assert_eq!(Some(done), total);
-    assert_eq!(done, 2 * source.content.bytes());
+    assert_eq!(done, source.content.bytes());
 }

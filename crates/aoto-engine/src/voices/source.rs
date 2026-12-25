@@ -88,7 +88,7 @@ impl Source {
             Instrument::Hat => Self::Hat,
             Instrument::Sampler => {
                 let asset = track.sample().and_then(|id| project.asset(id.into()).ok());
-                let sample = asset.and_then(|asset| samples.get(&asset.source.content));
+                let sample = asset.and_then(|asset| samples.get(&asset.source));
                 let settings = track.devices.first().map(|device| &device.settings);
                 Self::Sampler(Patch::of(settings, sample, rate))
             }

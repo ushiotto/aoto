@@ -1,11 +1,12 @@
 //! サンプラーの音の読み込みを、アプリの入口から。読み込みは、テストが手で進める ([`Desk::finish`])。
 
 use std::path::PathBuf;
+use std::sync::atomic::Ordering;
 use std::sync::mpsc::{channel, Receiver, Sender};
 
 use aoto_app::{App, Document, Load, SampleLoader, SAMPLE_BUDGET_BYTES};
 use aoto_core::{AssetSource, Command, Identity, Session};
-use aoto_file::{Disk, Identify};
+use aoto_file::Identify;
 use aoto_ipc::{Request, SampleStatus, View};
 use proptest::prelude::*;
 
@@ -24,36 +25,44 @@ struct Desk {
     app: App,
     loads: Receiver<Load>,
     published: Receiver<Document>,
+    files: Dying,
     workspace: Workspace,
 }
 
 const NAMES: [&str; 3] = ["kick.wav", "hat.wav", "snare.wav"];
 
 impl Desk {
-    fn new(name: &str) -> Self {
-        Self::on(Workspace::new(name))
+    fn on(workspace: Workspace) -> Self {
+        Self::within(workspace, SAMPLE_BUDGET_BYTES)
     }
 
-    fn on(workspace: Workspace) -> Self {
+    /// 要る音の上限が `budget` バイトのアプリ。
+    fn within(workspace: Workspace, budget: u64) -> Self {
         let (loads, received) = channel();
         let (publish, published) = channel();
         let publish = move |document: &Document| {
             let _ = publish.send(document.clone());
         };
-        let app =
-            App::with_recovery_on(Session::default(), &workspace.at("recovery"), Disk, publish)
-                .with_loader(Loads(loads));
+        let files = Dying::healthy();
+        let recovery = workspace.at("recovery");
+        let app = App::with_recovery_on(Session::default(), &recovery, files.clone(), publish)
+            .with_loader(Loads(loads), budget);
         Self {
             app,
             loads: received,
             published,
+            files,
             workspace,
         }
     }
 
     /// トラックを `tracks` 本と、3 つの音声ファイルを持つ、保存したプロジェクト。
     fn with_song(name: &str, tracks: usize) -> Self {
-        let mut desk = Self::new(name);
+        Self::with_song_within(name, tracks, SAMPLE_BUDGET_BYTES)
+    }
+
+    fn with_song_within(name: &str, tracks: usize, budget: u64) -> Self {
+        let mut desk = Self::within(Workspace::new(name), budget);
         desk.run(&save(Some(desk.workspace.at("songs/one.aoto"))));
         for name in NAMES {
             desk.run(&import(desk.workspace.at(name)));
@@ -117,10 +126,16 @@ impl Desk {
 
     /// 文書が持っている音の、最初の値 (その音声ファイルのものか)。
     fn first(&self, name: &str) -> Option<f32> {
-        let samples = self.app.document().samples();
-        let sound = samples.get(&self.content(name))?;
-        Some(sound.frame(0)[0])
+        first_of(self.app.document(), self.content(name))
     }
+}
+
+/// `document` が持っている、中身が `content` の音の、最初の値。
+fn first_of(document: &Document, content: Identity) -> Option<f32> {
+    let assets = &document.session().project().assets;
+    let mut same = assets.iter().filter(|it| it.source.content == content);
+    let sound = same.find_map(|asset| document.samples().get(&asset.source))?;
+    Some(sound.frame(0)[0])
 }
 
 fn status(view: &View) -> Vec<SampleStatus> {
@@ -142,7 +157,7 @@ fn choosing_a_sample_loads_it_outside_the_app_and_then_plays_it() {
     assert_eq!(status(&chosen), [SampleStatus::Loading]);
     let heard = desk.heard();
     assert_eq!(heard.len(), 1, "読み終わるのを待たずに渡す");
-    assert!(heard[0].samples().get(&desk.content("kick.wav")).is_none());
+    assert!(first_of(&heard[0], desk.content("kick.wav")).is_none());
     let before = desk.app.document().clone();
     let loaded = desk.finish();
     assert_eq!(status(&loaded), [SampleStatus::Ready]);
@@ -366,14 +381,14 @@ fn an_app_without_a_loader_says_nothing_about_loading() {
     assert_eq!(view.samples, [] as [aoto_ipc::SampleState; 0]);
     // 書き出しは、フォルダを教われば、自分で読む。
     let folder = view.asset_folder.expect("a folder");
-    let gathered = aoto_app::gather(&view.project, Some(folder.as_ref()));
-    assert_eq!(gathered.states[0].state, SampleStatus::Ready);
-    let content = view.project.assets[0].source.content;
-    assert!(gathered.samples.get(&content).is_some());
+    let gathered = aoto_app::gather(&view.project, Some(folder.as_ref()), SAMPLE_BUDGET_BYTES);
+    assert_eq!(gathered.states()[0].state, SampleStatus::Ready);
+    let source = &view.project.assets[0].source;
+    assert!(gathered.samples().get(source).is_some());
     for nowhere in [None, Some(workspace.at("nowhere.assets"))] {
-        let gathered = aoto_app::gather(&view.project, nowhere.as_deref());
-        assert_eq!(gathered.states[0].state, SampleStatus::Missing);
-        assert!(gathered.samples.get(&content).is_none());
+        let gathered = aoto_app::gather(&view.project, nowhere.as_deref(), SAMPLE_BUDGET_BYTES);
+        assert_eq!(gathered.states()[0].state, SampleStatus::Missing);
+        assert!(gathered.samples().get(source).is_none());
     }
 }
 
@@ -414,8 +429,10 @@ proptest! {
     /// どんな順に編集しても、開いても、ファイルが消えても、読み終わっても: 文書が持つのは、いま使っている音の、その中身だけ。
     /// 読み込みが片づけば、使っている音は、どれも鳴るか、鳴らない理由がある。
     #[test]
-    fn what_plays_is_always_the_sound_the_project_names(steps in steps()) {
-        let mut desk = Desk::with_song("any", 3);
+    fn what_plays_is_always_the_sound_the_project_names(steps in steps(), room in 1..5_u64) {
+        // 要る音の上限は、音 1 つから 4 つ (いつも足りる) まで。
+        let budget = room * aoto_pcm::resident_bytes(50, 1);
+        let mut desk = Desk::with_song_within("any", 3, budget);
         let song = desk.workspace.at("songs/one.aoto");
         for step in steps {
             let command = match step {
@@ -473,13 +490,24 @@ proptest! {
             }
         }
         let there = desk.stored(NAMES[0]).exists();
+        // 鳴らす側が、前の計画を手放した。
+        desk.heard();
         desk.run(&Request::Show);
         let view = desk.settle();
         for sample in &view.samples {
             let asset = view.project.assets.iter().find(|asset| asset.id == sample.asset);
             let first = asset.expect("asset").source.content == desk.content(NAMES[0]);
             let lost = first && !there && sample.state == SampleStatus::Missing;
-            prop_assert!(sample.state == SampleStatus::Ready || lost, "{:?}", sample.state);
+            let settled = matches!(sample.state, SampleStatus::Ready | SampleStatus::OverBudget);
+            prop_assert!(settled || lost, "{:?}", sample.state);
+        }
+        let ready = view.samples.iter().filter(|it| it.state == SampleStatus::Ready);
+        prop_assert!(ready.map(|it| it.bytes).sum::<u64>() <= budget);
+        // 書き出しも、同じ答え (なくなったファイルの音を、アプリがまだ持っている場合のほかは)。
+        if there {
+            let folder = view.asset_folder.as_deref().map(std::path::Path::new);
+            let offline = aoto_app::gather(&view.project, folder, budget);
+            prop_assert_eq!(offline.states(), view.samples.as_slice());
         }
     }
 }
@@ -498,5 +526,153 @@ fn a_load_of_another_app_does_not_end_the_running_one() {
     assert!(desk.is_idle());
     let view = desk.app.execute(own.run()).expect("loaded");
     assert_eq!(status(&view), [SampleStatus::Ready]);
+    assert_eq!(desk.first("kick.wav"), Some(value(1)));
+}
+
+/// 同じ指紋で、長さ・チャンネル・レートを偽った参照は、本物が読み込んであっても鳴らない。どちらを先に選んでも、
+/// 片方だけを残しても、書き出しでも、答えは同じ。
+#[test]
+fn a_reference_that_misstates_the_sound_never_borrows_the_real_one() {
+    let mut desk = Desk::with_song("misstated", 2);
+    let real = desk.app.view().project.assets[0].source.clone();
+    let lies = [
+        (1, real.channels, real.sample_rate),
+        (real.frames / 2, 2, real.sample_rate),
+        (real.frames, real.channels, 44_100),
+    ];
+    for (frames, channels, sample_rate) in lies {
+        desk.edit(Command::AssetAdd {
+            source: Box::new(AssetSource {
+                name: "lie.wav".to_owned(),
+                frames,
+                channels,
+                sample_rate,
+                ..real.clone()
+            }),
+        });
+    }
+    for lie in 4..=6 {
+        for (first, second) in [(1, lie), (lie, 1)] {
+            desk.choose(1, first);
+            desk.choose(2, second);
+            let view = desk.settle();
+            let folder = view.asset_folder.clone().expect("a folder");
+            let offline =
+                aoto_app::gather(&view.project, Some(folder.as_ref()), SAMPLE_BUDGET_BYTES);
+            assert_eq!(offline.states(), view.samples, "{lie}");
+            assert_eq!(status(&view), [SampleStatus::Ready, SampleStatus::Damaged]);
+            // 偽りの方だけを残しても。
+            let track = if first == lie { 2 } else { 1 };
+            let left = desk.edit(Command::TrackClearSample {
+                track: track.into(),
+            });
+            assert_eq!(status(&left), [SampleStatus::Damaged], "{lie}");
+        }
+    }
+}
+
+/// 前の音を鳴らす側がまだ持っているあいだは、読まずに待つ。返ってきたら、依頼がなくても読む。待ったことは、ファイルのせいにならない。
+#[test]
+fn a_sound_waits_for_the_room_of_the_old_ones_and_then_loads() {
+    for by_request in [false, true] {
+        let one = aoto_pcm::resident_bytes(50, 1);
+        // 要る音は 1 つまで。置き場には、読み込んでいる音も入れて 2 つまで。
+        let mut desk = Desk::with_song_within("room", 1, one);
+        desk.choose(1, 1);
+        desk.settle();
+        desk.choose(1, 2);
+        desk.settle();
+        // 鳴らす側が、前の 2 つの計画を、まだ持っている。
+        let held = desk.heard();
+        assert!(held
+            .iter()
+            .any(|it| first_of(it, desk.content("kick.wav")).is_some()));
+        let view = desk.choose(1, 3);
+        assert_eq!(status(&view), [SampleStatus::Waiting]);
+        assert!(desk.is_idle(), "場所を取れないうちは、読み始めない");
+        desk.app.flush();
+        assert!(desk.is_idle());
+        assert_eq!(status(&desk.run(&Request::Show)), [SampleStatus::Waiting]);
+        drop(held);
+        desk.heard();
+        if by_request {
+            desk.run(&Request::Show);
+        } else {
+            desk.app.flush();
+        }
+        assert_eq!(status(&desk.app.view()), [SampleStatus::Loading]);
+        assert_eq!(status(&desk.finish()), [SampleStatus::Ready]);
+        assert_eq!(desk.first("snare.wav"), Some(value(3)));
+    }
+}
+
+/// 読み込んでいる最中の音も、置き場の大きさに数える: 前の音を持たれたまま、読みかけに重ねて別の音を選んでも、上限を超えて読まない。
+#[test]
+fn a_sound_that_is_being_read_counts_before_it_arrives() {
+    let one = aoto_pcm::resident_bytes(50, 1);
+    let mut desk = Desk::with_song_within("reading", 1, one);
+    desk.choose(1, 1);
+    desk.settle();
+    let held = desk.heard();
+    desk.choose(1, 2);
+    let reading = desk.loads.try_recv().expect("a load");
+    let view = desk.choose(1, 3);
+    assert_eq!(status(&view), [SampleStatus::Waiting]);
+    desk.app.execute(reading.run()).expect("cancelled");
+    // やめた読み込みの場所は、返っている。
+    assert_eq!(status(&desk.finish()), [SampleStatus::Ready]);
+    drop(held);
+}
+
+/// 読みかけの音を外して、アセットごと消して、片付けて、隔離の期限が過ぎても: 取り消せば、また読んで、その音が鳴る。
+#[test]
+fn an_undo_after_a_clear_and_a_purge_loads_the_sound_again() {
+    let mut desk = Desk::with_song("purged", 1);
+    desk.choose(1, 1);
+    let reading = desk.loads.try_recv().expect("a load");
+    desk.edit(Command::TrackClearSample { track: 1.into() });
+    desk.edit(Command::AssetRemove { asset: 1.into() });
+    let kick = desk.stored("kick.wav");
+    for days in [0, 31, 62] {
+        desk.files.days.store(days, Ordering::SeqCst);
+        let view = desk.run(&PURGE);
+        assert_eq!(report(&view).unused, [], "取り消せば使う");
+    }
+    assert!(kick.exists());
+    let view = desk.app.execute(reading.run()).expect("dropped");
+    assert_eq!(view.samples, []);
+    desk.edit(Command::Undo);
+    let view = desk.edit(Command::Undo);
+    assert_eq!(status(&view), [SampleStatus::Loading]);
+    assert_eq!(status(&desk.settle()), [SampleStatus::Ready]);
+    assert_eq!(desk.first("kick.wav"), Some(value(1)));
+}
+
+/// 読みかけのまま別の文書を開いても、前の文書の音は、新しい文書に渡らない。前の文書を開き直せば、また読む。
+#[test]
+fn a_document_swapped_in_the_middle_of_a_load_never_gets_the_other_ones_sound() {
+    let mut desk = Desk::with_song("swapped", 1);
+    desk.choose(1, 1);
+    desk.run(&save(None));
+    let song = desk.workspace.at("songs/one.aoto");
+    let reading = desk.loads.try_recv().expect("a load");
+    desk.run(&Request::New { expected: ANY });
+    desk.run(&save(Some(desk.workspace.at("songs/two.aoto"))));
+    desk.run(&import(desk.workspace.at("hat.wav")));
+    desk.edit(Command::TrackAdd {
+        name: "T".to_owned(),
+    });
+    let view = desk.choose(1, 1);
+    assert_eq!(status(&view), [SampleStatus::Loading]);
+    desk.heard();
+    desk.app.execute(reading.run()).expect("dropped");
+    assert_eq!(status(&desk.settle()), [SampleStatus::Ready]);
+    let heard = desk.heard();
+    let kick = desk.content("kick.wav");
+    assert!(heard.iter().all(|it| first_of(it, kick).is_none()));
+    assert_eq!(desk.first("hat.wav"), Some(value(2)));
+    desk.run(&save(None));
+    desk.run(&open(song));
+    assert_eq!(status(&desk.settle()), [SampleStatus::Ready]);
     assert_eq!(desk.first("kick.wav"), Some(value(1)));
 }

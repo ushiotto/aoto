@@ -9,9 +9,11 @@
 mod sampler_support;
 
 use aoto_core::{BandSwitch, Command, Instrument, ParamId, ParamValue, SampleFrame, SampleMode};
+use aoto_engine::exchange::{exchange, Capacity};
 use aoto_engine::plan::RenderPlan;
 use aoto_engine::voices::EDGE_SECONDS;
 use aoto_engine::Engine;
+use aoto_pcm::SoundKey;
 use proptest::prelude::*;
 use sampler_support::*;
 
@@ -143,26 +145,29 @@ fn the_original_key_plays_the_file_as_it_is() {
     }
 }
 
-/// 移調したサイン波の、振幅の誤差と、雑音・折り返しの大きさ (dB)。docs の表は、ここが印字したもの。
+/// レート `file_rate` のファイルの `hz` のサイン波を、`semitones` 半音移して鳴らした、振幅 (dB。出力で表せない高さなら
+/// 負の無限大) と、雑音・鏡像・折り返しの大きさ (dB)。
+fn transposed(hz: f64, semitones: i16, file_rate: u32) -> (f64, f64) {
+    let cycles = hz / f64::from(file_rate);
+    let speed = (f64::from(semitones) / 12.0).exp2() * f64::from(file_rate) / f64::from(SR);
+    let frames = 9_000.0 * speed;
+    let file = sine(cycles, 2_000 + whole(frames.ceil()));
+    let pitch = u8::try_from(60 + semitones).expect("pitch");
+    let studio = Studio::playing(sound(file_rate, &[file]), 8.0, &[(pitch, 0.0, 8.0, 127)]);
+    let out = left(&play(&studio, 8_000));
+    let heard = cycles * speed;
+    if heard < 0.5 {
+        let (level, error) = fit(&out[1_000..], heard);
+        (db(level), db(error))
+    } else {
+        let sum: f64 = out[1_000..].iter().map(|x| x * x).sum();
+        (f64::NEG_INFINITY, db((2.0 * sum / 7_000.0).sqrt()))
+    }
+}
+
+/// 移調したサイン波の、振幅の誤差と、雑音・折り返しの大きさ (dB)。
 #[test]
 fn transposing_keeps_noise_and_aliasing_down() {
-    let measure = |hz: f64, semitones: i16, file_rate: u32| {
-        let cycles = hz / f64::from(file_rate);
-        let speed = (f64::from(semitones) / 12.0).exp2() * f64::from(file_rate) / f64::from(SR);
-        let frames = 9_000.0 * speed;
-        let file = sine(cycles, 2_000 + whole(frames.ceil()));
-        let pitch = u8::try_from(60 + semitones).expect("pitch");
-        let studio = Studio::playing(sound(file_rate, &[file]), 8.0, &[(pitch, 0.0, 8.0, 127)]);
-        let out = left(&play(&studio, 8_000));
-        let heard = cycles * speed;
-        if heard < 0.5 {
-            let (level, error) = fit(&out[1_000..], heard);
-            (db(level), db(error))
-        } else {
-            let sum: f64 = out[1_000..].iter().map(|x| x * x).sum();
-            (f64::NEG_INFINITY, db((2.0 * sum / 7_000.0).sqrt()))
-        }
-    };
     let highest = [1_000.0, 5_000.0, 10_000.0, 15_000.0, 18_000.0];
     for (rate, semitones) in [
         (48_000, -24),
@@ -174,7 +179,7 @@ fn transposing_keeps_noise_and_aliasing_down() {
         (96_000, 0),
     ] {
         for hz in highest {
-            let (level, error) = measure(hz, semitones, rate);
+            let (level, error) = transposed(hz, semitones, rate);
             println!("{rate} Hz file, {semitones:+} st, {hz} Hz: level {level:.2} dB, error {error:.0} dB");
             // ファイルの上限の周波数 (レートの半分) のすぐ下だけは、鏡像が残る (44.1 kHz の 18 kHz が、21.9 kHz に -51 dB)。
             let bound = if hz / f64::from(rate) < 0.4 {
@@ -188,6 +193,48 @@ fn transposing_keeps_noise_and_aliasing_down() {
                 assert!(level.abs() < 0.2, "{rate} {semitones:+} {hz}: {level}");
             }
         }
+    }
+}
+
+/// どの高さまで使えるか: ファイルと出力の、低いほうのレートの半分 (`edge`) に対する割合で、遷移帯も含めて掃引する。
+/// docs/architecture.md の「使える帯域」の表は、ここが印字したもの。
+#[test]
+fn the_usable_band_is_what_the_documentation_says() {
+    for (rate, semitones) in [
+        (48_000, -24),
+        (48_000, 12),
+        (48_000, 24),
+        (44_100, 0),
+        (96_000, 0),
+        (192_000, 24),
+    ] {
+        let speed = (f64::from(semitones) / 12.0).exp2() * f64::from(rate) / f64::from(SR);
+        // ファイルの中の高さで: ファイルが表せる上限と、出力が表せる上限の、低いほう。
+        let edge = f64::from(rate) / 2.0 / speed.max(1.0);
+        let mut line = Vec::new();
+        for part in [
+            0.5, 0.75, 0.8, 0.85, 0.9, 0.95, 1.02, 1.05, 1.1, 1.15, 1.2, 1.25, 1.35,
+        ] {
+            let hz = edge * part;
+            if hz >= f64::from(rate) / 2.0 {
+                continue;
+            }
+            let (level, error) = transposed(hz, semitones, rate);
+            line.push(format!("{part}: {level:.1}/{error:.0}"));
+            if part <= 0.75 {
+                assert!(
+                    level.abs() < 0.2 && error < -78.0,
+                    "{semitones} {part}: {level} {error}"
+                );
+            }
+            if part >= 1.25 {
+                assert!(error < -75.0, "{semitones} {part}: {error}");
+            }
+        }
+        println!(
+            "{rate} Hz, {semitones:+} st, edge {edge:.0} Hz (level/error dB): {}",
+            line.join(" ")
+        );
     }
 }
 
@@ -552,7 +599,7 @@ fn a_missing_sound_is_silent_until_the_next_note() {
         silent(&render(&mut engine, &studio.plan(), 100)),
         "まだ読めていない"
     );
-    studio.shelf.insert(content, pcm).expect("room");
+    studio.put(content, pcm);
     let plan = studio.plan();
     assert!(
         silent(&render(&mut engine, &plan, BEAT)),
@@ -842,4 +889,159 @@ fn a_retuned_note_keeps_its_place() {
     let (level, error) = fit(&out[1_200..], 0.004);
     assert!((level - 1.0).abs() < 1e-3 && error < 1e-4);
     assert_eq!(EDGE as f64, EDGE_SECONDS * f64::from(SR));
+}
+
+/// 選んだ区間の外に大きな音があっても、1 つも混ざらない: 外を無音にしたファイルと、同じ音がする。
+/// 補間のタップも、ループのつなぎも、逆再生も。
+#[test]
+fn nothing_outside_the_chosen_region_is_ever_heard() {
+    let inside = 12_000..24_000;
+    let quiet = noise(5, 36_000);
+    let file = |outside: f64| {
+        let frames = quiet.iter().enumerate();
+        let of = |(n, x): (usize, &f64)| if inside.contains(&n) { *x } else { outside };
+        sound(SR, &[frames.map(of).collect()])
+    };
+    let third = 1.0 / 3.0;
+    let loops: [Option<(f64, f64, f32)>; 6] = [
+        None,
+        Some((0.0, 1.0, 10.0)),
+        Some((third, 2.0 * third, 10.0)),
+        Some((third + 0.001, 2.0 * third, 10.0)),
+        Some((0.4, 2.0 * third, 500.0)),
+        Some((third, third + 0.002, 0.0)),
+    ];
+    for reverse in [false, true] {
+        for pitch in [48, 60, 67, 84] {
+            for cycle in loops {
+                let [loud, silent] = [0.8, 0.0].map(|outside| {
+                    let notes = [(pitch, 0.0, 3.0, 127)];
+                    let mut studio = Studio::playing(file(outside), 4.0, &notes);
+                    studio.set(ParamId::SmpStart, stored(third));
+                    studio.set(ParamId::SmpEnd, stored(2.0 * third));
+                    if reverse {
+                        studio.set(ParamId::SmpReverse, ON);
+                    }
+                    if let Some((from, to, fade)) = cycle {
+                        studio.set(ParamId::SmpLoop, ON);
+                        studio.set(ParamId::SmpLoopStart, stored(from));
+                        studio.set(ParamId::SmpLoopEnd, stored(to));
+                        studio.set(ParamId::SmpLoopFadeMs, fade);
+                    }
+                    play(&studio, 3 * BEAT)
+                });
+                let differs = loud.iter().zip(&silent).position(|(a, b)| a != b);
+                assert_eq!(differs, None, "{reverse} {pitch} {cycle:?}");
+                assert!(silent.iter().any(|frame| frame[0].abs() > 0.2));
+            }
+        }
+    }
+}
+
+/// 端が 0 でない音の全域を回しても、折り返しの前後のどちらにも段差がない。周の長さは変わらない。
+#[test]
+fn a_loop_of_a_sound_that_does_not_end_at_zero_has_no_step() {
+    for (reverse, pitch) in [(false, 60), (true, 60), (false, 67), (true, 53)] {
+        let flat = sound(SR, &[vec![0.8; 4_800]]);
+        let mut studio = Studio::playing(flat, 4.0, &[(pitch, 0.0, 4.0, 127)]);
+        studio.set(ParamId::SmpLoop, ON);
+        if reverse {
+            studio.set(ParamId::SmpReverse, ON);
+        }
+        let out = left(&play(&studio, 40_000));
+        // 1 ms の直線で、0 と 0.8 のあいだを動く。
+        // 区間の端では、補間の波打ちも少し乗る。
+        let limit = 2.0 * 0.8 / EDGE as f64;
+        // 鳴り始めは、録音されたアタックのまま (0.8 から始まる)。見るのは、そのあと。
+        let step = steepest(&out[100..]);
+        assert!(step < limit, "{pitch}: {step}");
+        let around = whole((4_800.0 / ((f64::from(pitch) - 60.0) / 12.0).exp2()).round());
+        let low = (1..=4).map(|n| out[(around * n).saturating_sub(2)..][..4].to_vec());
+        for turn in low {
+            assert!(turn.iter().any(|x| x.abs() < 0.04), "{pitch}: {turn:?}");
+        }
+        assert!((out[around + around / 2] - 0.8).abs() < 1e-3);
+    }
+}
+
+/// 長く鳴らし続けたあとに途中から入っても、曲の位置を何分ぶんも飛ばしても、読むところはずれない。
+#[test]
+fn a_note_entered_after_minutes_reads_the_right_frame() {
+    let cycle = 48.0;
+    let tone = sound(SR, &[sine(1.0 / cycle, 4_800)]);
+    let mut studio = Studio::playing(tone, 1024.0, &[(60, 0.0, 1024.0, 127)]);
+    studio.set(ParamId::SmpLoop, ON);
+    studio.set(ParamId::SmpLoopFadeMs, 0.0);
+    // 400 拍 = 9,600,000 フレームめから。
+    studio.run(&[Command::TransportSeek {
+        position: aoto_core::SongPosition::from(400.0),
+    }]);
+    let out = left(&play(&studio, 8_000));
+    for (n, x) in out.iter().enumerate().skip(500) {
+        let expected = (std::f64::consts::TAU * (n as f64) / cycle).sin();
+        assert!((x - expected).abs() < 1e-4, "{n}: {x} {expected}");
+    }
+}
+
+/// 秒単位のリリースも、決めた長さで、指数の形のまま消える。
+#[test]
+fn a_release_of_seconds_lasts_as_long_as_it_says() {
+    let flat = sound(SR, &[vec![1.0; 480_000]]);
+    let mut studio = Studio::playing(flat, 32.0, &[(60, 0.0, 1.0, 127)]);
+    studio.set(ParamId::SmpReleaseMs, 4_000.0);
+    let out = left(&play(&studio, BEAT + 192_100));
+    let shape = |part: f64| (0.001_f64.powf(part) - 0.001) / 0.999;
+    for part in [0.01, 0.1, 0.25, 0.5, 0.9] {
+        let x = out[BEAT + whole(192_000.0 * part)];
+        assert!((x - shape(part)).abs() < 1e-3, "{part}: {x}");
+    }
+    assert!(out[BEAT + 191_999] > 0.0);
+    assert!(out[BEAT + 192_000..].iter().all(|x| *x == 0.0));
+}
+
+/// 前の音を読んでいるのが発音の余韻だけで、あいだの計画が一度も使われずに飛ばされても: 余韻のあいだは前の音を手放さず、
+/// 余韻が終われば手放せる。解放するのは、どれも制御側。
+#[test]
+fn a_tail_keeps_its_old_sound_while_plans_are_skipped() {
+    let flat = |level: f64| sound(SR, &[vec![level; 96_000]]);
+    let mut studio = Studio::playing(flat(0.5), 4.0, &[(60, 0.0, 4.0, 127)]);
+    studio.set(ParamId::SmpReleaseMs, 100.0);
+    let keys = |studio: &Studio| -> Vec<SoundKey> {
+        let assets = &studio.session.project().assets;
+        assets.iter().map(|it| SoundKey::from(&it.source)).collect()
+    };
+    let (mut sender, mut receiver) = exchange::<RenderPlan>(Capacity::of::<8>());
+    let mut engine = Engine::new(SR);
+    let mut out = vec![0.0; 2_000];
+    sender.send(studio.plan());
+    engine.render(receiver.latest().expect("a plan"), &mut out);
+    // 止めて、音を 2 度替える。1 度めの計画は、音声側が見ないまま飛ばされる。
+    studio.run(&[Command::TrackStopNow { track: 1.into() }]);
+    for level in [0.25, 0.125] {
+        let asset = studio.add(flat(level));
+        studio.run(&[Command::TrackSetSample {
+            track: 1.into(),
+            asset: asset.into(),
+        }]);
+        sender.send(studio.plan());
+    }
+    let [first, skipped, last] = keys(&studio)[..] else {
+        panic!("three sounds");
+    };
+    engine.render(receiver.latest().expect("the last plan"), &mut out);
+    assert!(out[1_998] > 0.0, "余韻が鳴っている");
+    sender.reclaim();
+    studio.shelf.trim(0);
+    let there = |studio: &Studio| [first, skipped, last].map(|it| studio.shelf.get(&it).is_some());
+    assert_eq!(there(&studio), [true, false, true]);
+    let before = out[1_998];
+    engine.render(receiver.latest().expect("the last plan"), &mut out);
+    assert!(out[0] > 0.0 && out[0] <= before, "余韻は続いている");
+    engine.render(
+        receiver.latest().expect("the last plan"),
+        &mut vec![0.0; 20_000],
+    );
+    assert_eq!(engine.census().sounding, 0);
+    studio.shelf.trim(0);
+    assert_eq!(there(&studio), [false, false, true]);
 }

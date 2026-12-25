@@ -5,7 +5,7 @@ use std::sync::LazyLock;
 
 use aoto_core::{AssetSource, Identity, SampleRate, Session};
 use aoto_engine::{render_blocks, Export};
-use aoto_pcm::{Loader, Samples, Shelf};
+use aoto_pcm::{Loader, Samples, Shelf, SoundKey};
 
 /// 作るサンプル。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -88,11 +88,12 @@ static LOADED: LazyLock<(Shelf, Samples)> = LazyLock::new(|| {
         });
         // 読めなければ、そのサンプルは無音になる (下のテストが見る)。
         if let Some(pcm) = pcm {
-            let _ = shelf.insert(source.content, pcm);
+            if let Ok(room) = shelf.reserve(pcm.bytes()) {
+                let _ = shelf.insert(room, source.content, pcm);
+            }
         }
     }
-    let contents = Sound::ALL.map(|sound| sound.source().content);
-    let samples = shelf.lend(&contents);
+    let samples = shelf.lend(Sound::ALL.map(|sound| SoundKey::from(&sound.source())));
     (shelf, samples)
 });
 
@@ -126,7 +127,7 @@ mod tests {
     fn every_sound_is_loaded_as_its_source_says_and_is_not_silent() {
         for sound in Sound::ALL {
             let source = sound.source();
-            let pcm = samples().get(&source.content).expect("loaded");
+            let pcm = samples().get(&source).expect("loaded");
             assert_eq!(pcm.frames() as u64, source.frames);
             assert_eq!(pcm.is_stereo(), source.channels == 2);
             assert_eq!(pcm.rate().hz(), source.sample_rate);

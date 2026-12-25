@@ -206,6 +206,7 @@ fn asset_answer(full: bool) -> AssetAnswer {
     ];
     let sampled = [
         SampleStatus::Loading,
+        SampleStatus::Waiting,
         SampleStatus::Ready,
         SampleStatus::Missing,
         SampleStatus::Damaged,

@@ -7,10 +7,15 @@ use std::time::Duration;
 
 use aoto_app::Work;
 use aoto_core::Command;
-use aoto_ipc::{Expected, FailureKind, Job, JobKind, JobState, Request, SampleStatus};
+use aoto_engine::plan::RenderPlan;
+use aoto_ipc::{
+    AudioChange, Expected, FailureKind, Job, JobKind, JobState, RateChoice, Request, SampleStatus,
+    View,
+};
 
+use super::audio_devices::mock::device;
 use super::jobs::{Feed, From, Told};
-use super::tests::{dispatch, handle, state};
+use super::tests::{dispatch, handle, state, state_with};
 use super::{answer, reply_to_cli, AppState};
 
 /// 仕事を手で進める状態と、取り込める音声ファイル。
@@ -306,4 +311,65 @@ fn a_chosen_sample_reaches_the_audio_thread_after_it_was_read_elsewhere() {
         output.latest().expect("a plan"),
         expected(bench.state.app().document().samples())
     );
+}
+
+/// 読みかけのまま、別の文書へ移って、出力を別のレートで開き直しても: 前の文書の音は鳴らず、開き直せば、そのレートの計画で鳴る。
+#[test]
+fn a_load_that_ends_after_a_new_document_and_a_new_rate_plays_only_its_own_document() {
+    let bench = Bench::new("swapped");
+    let Bench { dir, state, works } = &bench;
+    handle(state, &bench.import()).expect("begin");
+    state.work_through(works.try_recv().expect("a job"));
+    let choose = Command::TrackSetSample {
+        track: 1.into(),
+        asset: 1.into(),
+    };
+    handle(state, &dispatch(choose)).expect("choose");
+    handle(state, &bench.save("song.aoto")).expect("save");
+    let (state, output) = state_with(vec![device("mock:a")]);
+    let (state, loads) = state.with_loads();
+    let open = Request::Open {
+        path: dir.join("song.aoto"),
+        expected: Expected::NOTHING,
+    };
+    let sounds = |view: &View| view.samples.iter().map(|it| it.state).collect::<Vec<_>>();
+    let opened = handle(&state, &open).expect("open");
+    assert_eq!(sounds(&opened), [SampleStatus::Loading]);
+    let reading = loads.try_recv().expect("a load");
+    let blank = Request::New {
+        expected: Expected::NOTHING,
+    };
+    handle(&state, &blank).expect("new");
+    let change = AudioChange {
+        sample_rate: Some(RateChoice::Hz(96_000)),
+        ..AudioChange::default()
+    };
+    handle(
+        &state,
+        &Request::AudioSet {
+            change,
+            expected: Expected::NOTHING,
+        },
+    )
+    .expect("rate");
+    let view = state.load_through(reading).expect("dropped");
+    assert_eq!(sounds(&view), []);
+    let plan = |state: &AppState| {
+        let app = state.app();
+        let (document, latest) = (app.document(), output.latest().expect("a plan"));
+        let (project, runtime) = (document.session().project(), document.session().runtime());
+        let generation = latest.generation();
+        let samples = document.samples();
+        let expected = RenderPlan::with_samples(generation, project, runtime, samples, 96_000);
+        (latest, expected)
+    };
+    let (latest, expected) = plan(&state);
+    assert_eq!(latest, expected);
+    handle(&state, &open).expect("open again");
+    let view = state
+        .load_through(loads.try_recv().expect("a load"))
+        .expect("loaded");
+    assert_eq!(sounds(&view), [SampleStatus::Ready]);
+    let (latest, expected) = plan(&state);
+    assert_eq!(latest, expected);
 }

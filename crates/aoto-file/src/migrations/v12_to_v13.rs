@@ -105,12 +105,14 @@ fn check(session: &Value) -> Result<(), Refusal> {
     });
     each_change(&mut session, &mut |at, change| {
         let is = |key: &str, name: &str| change.get(key).is_some_and(|found| found == name);
+        // `before` と `after` は、名前の書き換えにもある。名前は、何と付けてあってもよい。
+        let instrument = is("param", "instrument");
         let param = change.get("param").and_then(Value::as_str);
         if is("type", "sample") {
             found.get_or_insert(absent(&at, "a change of the sample"));
         } else if param.is_some_and(|param| param.starts_with("smp_")) {
             found.get_or_insert(absent(&at, "a parameter of the sampler"));
-        } else if is("before", "sampler") || is("after", "sampler") {
+        } else if instrument && (is("before", "sampler") || is("after", "sampler")) {
             found.get_or_insert(absent(&at, "the sampler"));
         }
     });
@@ -214,6 +216,22 @@ mod tests {
                 let mut file = session();
                 file.pointer_mut(&at).expect("change")[key] = json!(value);
                 assert!(matches!(check(&file), Err(Refusal::Shape(why)) if why.contains(&at)));
+            }
+        }
+    }
+
+    /// 名前は自由な文字列: `sampler` という名前のトラックやクリップは、版 12 にもある。
+    #[test]
+    fn a_name_that_reads_sampler_is_not_the_instrument() {
+        for (before, after) in [("sampler", "Reese"), ("Reese", "sampler")] {
+            for kind in ["track_name", "scene_name", "clip_name"] {
+                for side in ["undo", "redo"] {
+                    let mut file = session();
+                    file["project"]["tracks"][0]["name"] = json!(after);
+                    let rename = json!({"type": kind, "before": before, "after": after});
+                    file["history"][side][1]["changes"][0] = rename;
+                    assert_eq!(check(&file), Ok(()), "{kind} {side} {before} {after}");
+                }
             }
         }
     }

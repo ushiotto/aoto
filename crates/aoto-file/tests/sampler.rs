@@ -153,3 +153,20 @@ fn a_file_that_breaks_the_rules_of_a_sampler_is_refused() {
         assert!(with(field, value.clone()).is_err(), "{field}: {value}");
     }
 }
+
+/// 前の版の、`sampler` と名付けたトラックのあるファイルは、履歴ごと開ける (音源の種類ではない)。
+#[test]
+fn an_older_file_with_a_track_named_sampler_opens_with_its_history() {
+    let file = fixture(BEFORE, "history");
+    assert!(file.contains("\"Reese\""));
+    for (from, to) in [("\"Reese\"", "\"sampler\""), ("\"Reese\"", "\"sample\"")] {
+        let renamed: Value = serde_json::from_str(&file.replace(from, to)).expect("json");
+        let mut session = open(&renamed).expect("open");
+        while session.undo_depth() > 0 {
+            session.dispatch(&Command::Undo).expect("undo");
+        }
+        while session.redo_depth() > 0 {
+            session.dispatch(&Command::Redo).expect("redo");
+        }
+    }
+}

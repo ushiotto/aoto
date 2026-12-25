@@ -577,11 +577,12 @@ impl App {
         self
     }
 
-    /// サンプラーが鳴らす音の読み込みを `loader` に任せる ([`SampleLoader`])。すぐに、いまの文書の音を読みはじめる。
+    /// サンプラーが鳴らす音の読み込みを `loader` に任せる ([`SampleLoader`])。いま要る音は、合わせて `budget` バイトまで
+    /// (アプリでは [`SAMPLE_BUDGET_BYTES`])。すぐに、いまの文書の音を読みはじめる。
     /// 任せる先のないアプリは、音を読み込まない (サンプラーのトラックは無音で、[`View::samples`] は空)。
     #[must_use]
-    pub fn with_loader(mut self, loader: impl SampleLoader + 'static) -> Self {
-        self.library.loader = Some(Box::new(loader));
+    pub fn with_loader(mut self, loader: impl SampleLoader + 'static, budget: u64) -> Self {
+        self.library.load_with(loader, budget);
         self.load_samples();
         self
     }
@@ -632,9 +633,15 @@ impl App {
     ///
     /// アプリ本体が、時間を決めて呼ぶ (編集が続かないあいだに電源が切れても、失われるのがその時間ぶんで済むように)。
     /// 書き出すものがなければ、何もしない。
+    ///
+    /// サンプラーの音が、前の音の空けるはずの場所を待っていれば ([`aoto_ipc::SampleStatus::Waiting`])、それも進める: 前の音を
+    /// 鳴らし終えるのは、依頼のないときにも起こる。
     pub fn flush(&mut self) {
         if let Ok(recovery) = &mut self.recovery {
             recovery.flush();
+        }
+        if self.library.is_waiting() {
+            self.load_samples();
         }
     }
 

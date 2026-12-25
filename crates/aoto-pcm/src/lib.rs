@@ -13,7 +13,7 @@
 
 mod shelf;
 
-pub use shelf::{Refused, Sample, Samples, Shelf};
+pub use shelf::{Refused, Room, Sample, Samples, Shelf, SoundKey};
 
 use aoto_core::SampleRate;
 

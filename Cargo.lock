@@ -127,6 +127,7 @@ dependencies = [
  "aoto-file",
  "aoto-ipc",
  "aoto-pcm",
+ "cap",
  "proptest",
  "serde_json",
  "thiserror 2.0.21",

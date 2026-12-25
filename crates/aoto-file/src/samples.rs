@@ -1,12 +1,13 @@
 //! 音声ファイルの中身を読んで、鳴らせる形 ([`Pcm`]) にする。
 //!
-//! 鳴らすのは、参照が言うとおりのものだけ: 開いたファイル 1 つについて、中身の指紋、ヘッダーの形式と長さ、
-//! 読んでいるあいだ変わらなかったことを、すべて確かめる。[`crate::Depth::Quick`] が見るのは長さだけなので、それでは足りない。
-//! どれかが違えば、音は返さない (別の音や、混ざった音を鳴らすより、鳴らさずに言う)。
+//! 鳴らすのは、参照が言うとおりのものだけ: 中身の指紋と、ヘッダーの形式と長さを、すべて確かめる。[`crate::Depth::Quick`] が見るのは
+//! 長さだけなので、それでは足りない。どれかが違えば、音は返さない (別の音や、混ざった音を鳴らすより、鳴らさずに言う)。
+//!
+//! 読むのは頭から 1 度だけで、音にするバイト列そのものの指紋を取る ([`Fingerprinting`]。アセットの検査と同じもの)。
+//! 確かめたものと鳴らすものが別になるすきまがないので、読んでいる途中で書き換えられても、時刻や長さから見抜く必要がない。
 
 use std::ffi::OsString;
-use std::fs::File;
-use std::io::BufReader;
+use std::io::{BufReader, Read};
 
 use aoto_audiofile::WavReader;
 use aoto_core::{asset_file_name, AssetSource, SampleRate};
@@ -14,7 +15,7 @@ use aoto_pcm::{Loader, Pcm};
 
 use crate::assets::AssetFolder;
 use crate::dir::{is_exhausted, Dir, Found};
-use crate::identity::{exactly, Stamp};
+use crate::identity::Fingerprinting;
 use crate::progress::{Metered, Part, Progress};
 use crate::Files;
 
@@ -39,7 +40,7 @@ pub enum Unloaded {
 }
 
 impl AssetFolder {
-    /// アセット `source` の音を読み込む。長くかかる (中身を 2 度読む: 指紋と、音)。
+    /// アセット `source` の音を読み込む。長くかかる (中身を、終わりまで読む)。
     ///
     /// # Errors
     ///
@@ -51,8 +52,8 @@ impl AssetFolder {
         progress: &Progress,
     ) -> Result<Pcm, Unloaded> {
         let bytes = source.content.bytes();
-        progress.expect(bytes.saturating_mul(2));
-        let part = progress.part(bytes.saturating_mul(2));
+        progress.expect(bytes);
+        let part = progress.part(bytes);
         let loaded = match self.open() {
             Ok(Some(dir)) => load(files, &dir, source, &part),
             Ok(None) => Err(Unloaded::Missing),
@@ -73,36 +74,16 @@ fn load(
     part: &Part<'_>,
 ) -> Result<Pcm, Unloaded> {
     let name = OsString::from(asset_file_name(&source.content));
-    let (mut file, found) = match dir.find(&name, None) {
+    let (file, found) = match dir.find(&name, None) {
         Ok(Found::File(file, found)) => (file, found),
         Ok(Found::Missing) => return Err(Unloaded::Missing),
         Ok(Found::Other(_)) => return Err(Unloaded::Damaged),
         Err(error) => return Err(unreadable(&error)),
     };
-    let before = Stamp::of(&found);
-    let content = before.bytes() == source.content.bytes()
-        && exactly(
-            Metered::new(files, duplicate(&file)?, part),
-            source.content.bytes(),
-        )
-        .map_err(|error| unreadable(&error))?
-            == Some(source.content);
-    if !content {
+    if found.len() != source.content.bytes() {
         return Err(Unloaded::Damaged);
     }
-    std::io::Seek::rewind(&mut file).map_err(|error| unreadable(&error))?;
-    let pcm = decode(files, duplicate(&file)?, source, part)?;
-    // 指紋を取ってから読み終わるまでに書き換えられていれば、読んだ音は、その指紋のものではない。
-    let after = file.metadata().map_err(|error| unreadable(&error))?;
-    if before.is_untouched_since(&Stamp::of(&after)) {
-        Ok(pcm)
-    } else {
-        Err(Unloaded::Unreadable)
-    }
-}
-
-fn duplicate(file: &File) -> Result<File, Unloaded> {
-    file.try_clone().map_err(|error| unreadable(&error))
+    decode(Metered::new(files, file, part), source)
 }
 
 /// ファイルのせいではない失敗 (開けるファイルの数が尽きた) も、いまは「読めない」。どちらも、あとで読み直せる。
@@ -114,20 +95,17 @@ fn unreadable(error: &std::io::Error) -> Unloaded {
     }
 }
 
-fn decode(
-    files: &(impl Files + ?Sized),
-    file: File,
-    source: &AssetSource,
-    part: &Part<'_>,
-) -> Result<Pcm, Unloaded> {
+/// `file` を頭から 1 度だけ読んで、音にする。渡すのは、読んだバイト列の指紋が、参照のものだったときだけ。
+fn decode(file: impl Read, source: &AssetSource) -> Result<Pcm, Unloaded> {
     let failed = |error| match error {
         aoto_audiofile::Error::Io(error) if error.kind() != std::io::ErrorKind::UnexpectedEof => {
             Unloaded::Unreadable
         }
         _ => Unloaded::Damaged,
     };
-    let input = BufReader::with_capacity(64 * 1024, Metered::new(files, file, part));
-    let mut wav = WavReader::new(input).map_err(failed)?;
+    let bytes = Fingerprinting::new(file, source.content.bytes());
+    let input = BufReader::with_capacity(64 * 1024, bytes);
+    let mut wav = WavReader::forward(input).map_err(failed)?;
     let declared = (wav.channels(), wav.sample_rate(), wav.frames());
     if declared != (source.channels, source.sample_rate, source.frames) {
         return Err(Unloaded::Damaged);
@@ -140,7 +118,12 @@ fn decode(
         let read = wav.read(&mut block).map_err(failed)?;
         match block.get(..read) {
             Some(samples) if read > 0 => loader.push(samples),
-            _ => return loader.finish().ok_or(Unloaded::Damaged),
+            _ => break,
         }
     }
+    let bytes = wav.finish().map_err(failed)?.into_inner();
+    if bytes.finish().map_err(|error| unreadable(&error))? != Some(source.content) {
+        return Err(Unloaded::Damaged);
+    }
+    loader.finish().ok_or(Unloaded::Damaged)
 }
