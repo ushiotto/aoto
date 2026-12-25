@@ -433,7 +433,7 @@ proptest! {
             let mut heard = Vec::new();
             while heard.len() < frames * 2 {
                 let size = sizes.next().expect("cycle").min(&(frames - heard.len() / 2)).to_owned();
-                let same = planner.plan(Generation::FIRST, session.project(), session.runtime());
+                let same = planner.plan(Generation::FIRST, session.project(), session.runtime()).expect("room");
                 let mut block = vec![0.0; size * 2];
                 cut.render(&same, &mut block);
                 heard.extend(block);

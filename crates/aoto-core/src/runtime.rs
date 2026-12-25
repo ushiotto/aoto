@@ -42,7 +42,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde::{Deserialize, Serialize};
 
 use crate::command::{CommandError, RuntimeCommand};
-use crate::ids::{ClipId, ClipRef, Revision, SceneRef, TrackId, TrackRef};
+use crate::ids::{ClipId, ClipRef, DeviceId, Revision, SceneRef, TrackId, TrackRef};
 use crate::launch::{ClipOrigin, EmptySlots, LaunchMode, LaunchQuantize};
 use crate::project::{Clip, Project, Track};
 use crate::time::Beats;
@@ -179,16 +179,27 @@ pub(crate) struct Before {
     tracks: Vec<TrackId>,
     /// すべてのクリップ。
     clips: BTreeSet<(TrackId, ClipId)>,
+    /// すべてのデバイス。
+    devices: BTreeSet<DeviceId>,
+    /// 次に配る ID。これより小さい ID が現れたら、前にもあったもの。
+    next_id: u64,
 }
 
 impl Before {
     /// プロジェクトを変える前に控えて、[`Runtime::reconcile`] に渡すもの。
-    pub(crate) fn of(project: &Project) -> Self {
+    pub(crate) fn of(project: &Project, next_id: u64) -> Self {
         Self {
+            next_id,
             tracks: project.tracks.iter().map(|track| track.id).collect(),
             clips: clips_of(project).collect(),
+            devices: devices_of(project).collect(),
         }
     }
+}
+
+fn devices_of(project: &Project) -> impl Iterator<Item = DeviceId> + '_ {
+    let devices = project.tracks.iter().flat_map(|track| &track.devices);
+    devices.map(|device| device.id)
 }
 
 /// 再生の状態。[`crate::Session`] がプロジェクトの隣に 1 つ持つ。
@@ -226,6 +237,14 @@ pub struct Runtime {
     /// 何度消しても、いまのクリップの数より多くならない。画面にも CLI にも見せない。
     #[serde(skip)]
     returned: BTreeMap<ClipId, u64>,
+    /// 1 度消えて、Undo や Redo で戻ったデバイスと、何番めに戻ったか。いまあるデバイスだけを持つ。
+    /// 同じ ID でも、消えて戻ったものは別のもの: エンジンは、消えたことを知らなくても、前の音を引き継がない。
+    /// 画面にも CLI にも見せない。
+    #[serde(skip)]
+    arrived: BTreeMap<DeviceId, u64>,
+    /// `arrived` に付けた番号の、いちばん大きいもの。
+    #[serde(skip)]
+    arrivals: u64,
 }
 
 impl Runtime {
@@ -266,6 +285,12 @@ impl Runtime {
     #[must_use]
     pub fn returned_at(&self, clip: ClipId) -> u64 {
         self.returned.get(&clip).copied().unwrap_or(0)
+    }
+
+    /// `device` が戻った番号 (1 度も消えていなければ 0)。消えて戻ると、必ず違う数になる。戻らないかぎり、変わらない。
+    #[must_use]
+    pub fn arrived_at(&self, device: DeviceId) -> u64 {
+        self.arrived.get(&device).copied().unwrap_or(0)
     }
 
     /// 種を `seed` にしたもの (書き出しが使う。セッションの種を変えるのは [`crate::Command::FollowSetSeed`])。
@@ -542,6 +567,15 @@ impl Runtime {
             if ended {
                 entry.moved = None;
             }
+        }
+        let devices: BTreeSet<DeviceId> = devices_of(project).collect();
+        self.arrived.retain(|device, _| devices.contains(device));
+        let new = devices.difference(&before.devices);
+        let mut back = new.filter(|id| id.get() < before.next_id).peekable();
+        if back.peek().is_some() {
+            self.arrivals = self.arrivals.saturating_add(1);
+            let now = self.arrivals;
+            self.arrived.extend(back.map(|device| (*device, now)));
         }
         // いまないクリップは、計画にもないので、覚えなくてよい。戻ってきたものだけに、その世代を付ける。
         let now: BTreeSet<(TrackId, ClipId)> = clips_of(project).collect();

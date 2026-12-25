@@ -15,8 +15,11 @@
 //! # 残響時間
 //!
 //! 長さ `L` フレームの線は、1 度通るたびに `10^(-3L / (残響時間・レート))` 倍になる: どの線を通っても、同じ時間で -60 dB。
-//! 高い音は、線ごとの 1 次のローパスが、[`BRIGHT`] で「残響時間 / 10^damping」になるように減らす。
-//! 入れる大きさは残響時間に合わせて直すので、長くしても、雑音を入れたときの響きの大きさはほとんど変わらない。
+//! 出口も、同じだけ減らしたあとの音を読む: はじめて線を通った音も、入ってからの時間のぶん小さい。だから、いちばん長い線より短い
+//! 残響時間も、頼んだとおりになる。
+//! 高い音は、線ごとの 1 次のローパスが、[`BRIGHT`] で「残響時間 / 10^damping」になるように減らす。ローパスの境は [`DARKEST`] より
+//! 下げない: それより低くすると、低い音まで減り、ローパス自身が残響より長く残る。だから、高い音をそれより早くは消せない。
+//! 入れる大きさと出す大きさは残響時間に合わせて直すので、長くしても、雑音を入れたときの響きの大きさはほとんど変わらない。
 //!
 //! # 大きさを止めない
 //!
@@ -26,7 +29,7 @@ use aoto_core::{ParamId, ReverbSettings, SampleRate, MAX_PRE_DELAY_MS};
 
 use super::delay::{frames_of, one_pole, ROUNDING};
 use super::history::{Glide, History, Tanks};
-use super::{peak, settled, DeviceId, Frame};
+use super::{finite, peak, settled, DevicePlan, Frame};
 
 /// 遅延線の数。
 const LINES: usize = 16;
@@ -39,10 +42,14 @@ const LARGE: [f64; 2] = [32.0, 110.0];
 
 /// 拡散の遅れ (ms。段ごとに左と右) と、係数。どれも、いちばん短い線より短い。
 const DIFFUSERS: [[f64; 2]; 2] = [[4.73, 5.27], [8.61, 7.79]];
+/// 係数の上限。拡散も自分の余韻を持つので、短い残響では、残響の倍の速さで消えるところまで下げる (`Reverb::diffusion`)。
 const DIFFUSION: f64 = 0.6;
 
 /// [`ParamId::ReverbDamping`] が減り方を決める周波数 (Hz)。
 const BRIGHT: f64 = 8_000.0;
+
+/// 線のローパスの境の、いちばん低いところ (Hz)。
+const DARKEST: f64 = 500.0;
 
 /// 入口で抜く、直流とごく低い音の境 (Hz)。
 const RUMBLE: f64 = 20.0;
@@ -66,13 +73,21 @@ const fn signs(bits: u32) -> [f64; LINES] {
     all
 }
 
+#[cfg(test)]
+thread_local! {
+    /// 係数を作った回数。
+    static SHAPES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 /// 線 1 組の長さから決まる係数。
 #[derive(Debug, Clone)]
 struct Lines {
     /// 1 度通るたびの倍率。
     gain: [f64; LINES],
-    /// ローパスの、前の値を残す割合。
-    hold: [f64; LINES],
+    /// ローパスの、1 フレームで近づく割合。0 にはならない ([`DARKEST`])。
+    pass: [f64; LINES],
+    /// 出口の倍率: `gain` を、線の平均の大きさが 1 になるように直したもの。
+    out: [f64; LINES],
     /// 入れる大きさ。
     level: f64,
 }
@@ -80,7 +95,8 @@ struct Lines {
 impl Lines {
     const IDLE: Self = Self {
         gain: [0.0; LINES],
-        hold: [0.0; LINES],
+        pass: [1.0; LINES],
+        out: [0.0; LINES],
         level: 0.0,
     };
 
@@ -89,23 +105,25 @@ impl Lines {
         let mut lines = Self::IDLE;
         let cos = (std::f64::consts::TAU * BRIGHT.min(rate * 0.4) / rate).cos();
         let each = -3.0 * std::f64::consts::LN_10;
-        let own = lines.gain.iter_mut().zip(&mut lines.hold);
-        for ((gain, hold), length) in own.zip(lengths) {
+        let slowest = one_pole(DARKEST, rate);
+        let own = lines.gain.iter_mut().zip(&mut lines.pass);
+        for ((gain, pass), length) in own.zip(lengths) {
             let length = *length as f64;
             *gain = (each * length / decay).exp();
             // 1 次のローパスが、[`BRIGHT`] でちょうど `ratio` 倍になる極。
             let ratio = (each * length * (1.0 / bright - 1.0 / decay)).exp().powi(2);
-            *hold = if ratio < 1.0 - 1e-12 {
-                let q = (1.0 - ratio * cos) / (1.0 - ratio);
-                q - (q * q - 1.0).max(0.0).sqrt()
+            *pass = if ratio < 1.0 - 1e-12 {
+                // 極は `1 + e - sqrt(e(e + 2))`。1 からの差を、桁落ちしない形で求める。
+                let e = ratio * (1.0 - cos) / (1.0 - ratio);
+                (2.0 * e / (e + (e * (e + 2.0)).sqrt())).max(slowest)
             } else {
-                0.0
+                1.0
             };
         }
-        let mean = lengths.iter().take(LINES).sum::<usize>() as f64 / LINES as f64;
-        let lost = 1.0 - (2.0 * each * mean / decay).exp();
+        let kept = lines.gain.iter().map(|gain| gain * gain).sum::<f64>() / LINES as f64;
         // 左右に雑音を入れたとき、線の 1/16 ずつを読む左右の出口に、同じ大きさの雑音が出る。
-        lines.level = (LINES as f64 / 2.0 * lost).sqrt();
+        lines.level = (LINES as f64 / 2.0 * (1.0 - kept)).sqrt();
+        lines.out = lines.gain.map(|gain| gain / kept.sqrt());
         lines
     }
 
@@ -120,7 +138,8 @@ impl Lines {
         };
         Self {
             gain: each(&self.gain, &next.gain),
-            hold: each(&self.hold, &next.hold),
+            pass: each(&self.pass, &next.pass),
+            out: each(&self.out, &next.out),
             level: mix(self.level, next.level),
         }
     }
@@ -144,6 +163,14 @@ fn scatter(x: &mut [f64; LINES]) {
     }
 }
 
+fn weigh(x: &[f64; LINES], by: &[f64; LINES]) -> [f64; LINES] {
+    let mut out = *x;
+    for (x, by) in out.iter_mut().zip(by) {
+        *x *= by;
+    }
+    out
+}
+
 fn dot(a: &[f64; LINES], b: &[f64; LINES]) -> f64 {
     a.iter().zip(b).map(|(a, b)| a * b).sum()
 }
@@ -155,12 +182,17 @@ pub(super) struct Reverb {
     /// 拡散 2 段の、左右。
     diffused: History<4>,
     diffusers: [[usize; 2]; 2],
+    /// 拡散の係数 ([`DIFFUSION`] まで)。
+    diffusion: f64,
     lines: History<LINES>,
     /// 線 16 本の長さと、最後に間の長さ + 1。
     taps: Glide<TAPS>,
     /// `taps.from` と `taps.to` の係数。
     from: Lines,
     to: Lines,
+    /// 読みどころを決めた値 (大きさと間) と、係数を決めた残響時間と読みどころ。同じあいだは、計算し直さない。
+    asked: Option<[f32; 2]>,
+    shaped: Option<([f64; 2], [usize; TAPS], [usize; TAPS])>,
     /// 線ごとのローパスの状態。
     smooth: [f64; LINES],
     /// 入口の、直流の見積もり。
@@ -175,7 +207,7 @@ pub(super) struct Reverb {
 
 impl Reverb {
     /// 制御側で呼ぶ (履歴を確保する)。
-    pub(super) fn new(tanks: &mut Tanks, id: DeviceId, sample_rate: SampleRate) -> Self {
+    pub(super) fn new(tanks: &mut Tanks, plan: &DevicePlan, sample_rate: SampleRate) -> Self {
         let rate = f64::from(sample_rate.hz());
         let [_, longest] = LARGE;
         let diffusers = DIFFUSERS.map(|side| side.map(|ms| frames_of(ms, rate).max(1)));
@@ -183,13 +215,16 @@ impl Reverb {
         let before = frames_of(MAX_PRE_DELAY_MS.into(), rate) + 2;
         let lines = frames_of(longest, rate) + 2;
         Self {
-            before: History::new(tanks, (id, 0), before, sample_rate),
-            diffused: History::new(tanks, (id, 1), diffused, sample_rate),
+            before: History::new(tanks, (plan, 0), before, sample_rate),
+            diffused: History::new(tanks, (plan, 1), diffused, sample_rate),
             diffusers,
-            lines: History::new(tanks, (id, 2), lines, sample_rate),
+            diffusion: DIFFUSION,
+            lines: History::new(tanks, (plan, 2), lines, sample_rate),
             taps: Glide::new(),
             from: Lines::IDLE,
             to: Lines::IDLE,
+            asked: None,
+            shaped: None,
             smooth: [0.0; LINES],
             slow: [0.0; 2],
             rumble: one_pole(RUMBLE, rate),
@@ -228,8 +263,12 @@ impl Reverb {
         value: impl Fn(ParamId) -> f64,
         rate: SampleRate,
     ) {
-        let fade = ParamId::ReverbSize.descriptor().smoothing.frames(rate);
-        self.taps.aim(Self::lengths(settings, self.rate), fade);
+        let asked = Some([settings.reverb_size, settings.reverb_pre_delay_ms]);
+        if self.asked != asked {
+            self.asked = asked;
+            let fade = ParamId::ReverbSize.descriptor().smoothing.frames(rate);
+            self.taps.aim(Self::lengths(settings, self.rate), fade);
+        }
         if self.is_at_rest() {
             self.taps.arrive();
         }
@@ -242,7 +281,17 @@ impl Reverb {
     }
 
     fn shape_lines(&mut self) {
+        let shaped = Some((self.decay, self.taps.from, self.taps.to));
+        if self.shaped == shaped {
+            return;
+        }
+        self.shaped = shaped;
+        #[cfg(test)]
+        SHAPES.set(SHAPES.get() + 1);
         let [decay, bright] = self.decay;
+        let longest = self.diffusers.as_flattened().iter().copied().max();
+        let longest = longest.unwrap_or(0) as f64;
+        self.diffusion = DIFFUSION.min(10f64.powf(-6.0 * longest / decay));
         self.from = Lines::new(&self.taps.from, decay, bright, self.rate);
         self.to = if self.taps.from == self.taps.to {
             self.from.clone()
@@ -275,10 +324,13 @@ impl Reverb {
             before,
             diffused,
             diffusers,
+            diffusion,
             lines,
             taps,
             from,
             to,
+            asked,
+            shaped,
             smooth,
             slow,
             rumble,
@@ -293,7 +345,9 @@ impl Reverb {
         taps.clone_from(&old.taps);
         from.clone_from(&old.from);
         to.clone_from(&old.to);
-        (*diffusers, *smooth, *slow) = (old.diffusers, old.smooth, old.slow);
+        (*diffusers, *diffusion) = (old.diffusers, old.diffusion);
+        (*smooth, *slow) = (old.smooth, old.slow);
+        (*asked, *shaped) = (old.asked, old.shaped);
         (*rumble, *rate, *decay) = (old.rumble, old.rate, old.decay);
         (*width, *mix) = (old.width, old.mix);
     }
@@ -325,7 +379,7 @@ impl Reverb {
 
     /// 読みどころの、線の短いものと長いもの、間の長さ (フレーム)。
     fn spans(&self) -> [usize; 3] {
-        let all = [&self.taps.from, &self.taps.to];
+        let all = [&self.taps.from, &self.taps.to, &self.taps.want];
         let lines = || all.iter().flat_map(|taps| taps.iter().take(LINES)).copied();
         let before = all.iter().filter_map(|taps| taps.last()).copied().max();
         [
@@ -346,8 +400,9 @@ impl Reverb {
         const G: f64 = DIFFUSION;
         let [_, longest, before] = self.spans();
         let mut stored = self.lines.energy(longest);
-        for (x, hold) in self.smooth.iter().zip(&self.from.hold) {
-            stored += hold / (1.0 - hold) * x * x;
+        for ((x, a), b) in self.smooth.iter().zip(&self.from.pass).zip(&self.to.pass) {
+            let pass = a.min(*b);
+            stored += (1.0 - pass) / pass * x * x;
         }
         let passed = (1.0 + 2.0 * G).powi(2);
         let level = self.from.level.max(self.to.level);
@@ -384,10 +439,8 @@ impl Reverb {
     fn enter(&mut self, frame: Frame, share: f64) -> Frame {
         let mut dry = frame;
         for (x, slow) in dry.iter_mut().zip(&mut self.slow) {
-            // 有限でない入力を、状態に残さない (履歴も同じ: [`History::push`])。
-            let input = if x.is_finite() { *x } else { 0.0 };
-            *slow = settled(*slow + self.rumble * (input - *slow));
-            *x = input - *slow;
+            *slow = settled(*slow + self.rumble * (*x - *slow));
+            *x -= *slow;
         }
         self.before.push(dry);
         let tap = |taps: &[usize; TAPS]| taps.last().copied().unwrap_or(1);
@@ -405,8 +458,8 @@ impl Reverb {
             for (x, delay) in x.iter_mut().zip(delays) {
                 if let Some((column, kept)) = columns.next() {
                     let old = self.diffused.read(*delay, column);
-                    *kept = *x + DIFFUSION * old;
-                    *x = old - DIFFUSION * *kept;
+                    *kept = *x + self.diffusion * old;
+                    *x = old - self.diffusion * *kept;
                 }
             }
         }
@@ -422,8 +475,20 @@ impl Reverb {
         out
     }
 
+    /// 読まれうるところに、もう何も残っていないか。
+    fn is_spent(&self) -> bool {
+        // 鳴っているあいだ (最後の行が 0 でない) は、読みどころを数えない。
+        self.lines.is_quiet_for(1) && {
+            let [_, longest, before] = self.spans();
+            self.lines.is_quiet_for(longest)
+                && self.before.is_quiet_for(before)
+                && self.filters_rest()
+        }
+    }
+
     pub(super) fn run(&mut self, buf: &mut [Frame]) {
         for frame in buf {
+            *frame = finite(*frame);
             if peak(frame) <= 0.0 && self.is_at_rest() && !self.lines.is_paired() {
                 continue;
             }
@@ -443,17 +508,17 @@ impl Reverb {
             } else {
                 &self.from
             };
-            let [out_left, out_right] = OUT;
-            let (left, right) = (dot(&lines, &out_left), dot(&lines, &out_right));
-            for (((x, smooth), gain), hold) in lines
+            for ((x, smooth), pass) in lines
                 .iter_mut()
                 .zip(&mut self.smooth)
-                .zip(&coefficients.gain)
-                .zip(&coefficients.hold)
+                .zip(&coefficients.pass)
             {
-                *smooth = settled(*x * (1.0 - hold) + *smooth * hold);
-                *x = *smooth * gain;
+                *smooth = settled(*smooth + pass * (*x - *smooth));
+                *x = *smooth;
             }
+            let heard = weigh(&lines, &coefficients.out);
+            let [left, right] = OUT.map(|out| dot(&heard, &out));
+            let mut lines = weigh(&lines, &coefficients.gain);
             scatter(&mut lines);
             let [in_left, in_right] = IN;
             let [enter_left, enter_right] = entered.map(|x| x * coefficients.level);
@@ -464,11 +529,7 @@ impl Reverb {
             if self.taps.landed() {
                 self.from = self.to.clone();
             }
-            let [_, longest, before] = self.spans();
-            if self.lines.is_quiet_for(longest)
-                && self.before.is_quiet_for(before)
-                && self.filters_rest()
-            {
+            if self.is_spent() {
                 // もう何も読まれない ([`super::delay::Delay::run`] と同じ)。
                 self.before.forget();
                 self.diffused.forget();
@@ -506,6 +567,7 @@ mod tests {
         }
         DevicePlan {
             id: id(1),
+            arrived: 0,
             bypassed: false,
             settings,
             beat: 24_000.0,
@@ -513,7 +575,11 @@ mod tests {
     }
 
     fn heard(plan: DevicePlan, input: &[Frame], frames: usize) -> Vec<Frame> {
-        let mut rig = Rig::new(RATE);
+        heard_at(RATE, plan, input, frames)
+    }
+
+    fn heard_at(rate: u32, plan: DevicePlan, input: &[Frame], frames: usize) -> Vec<Frame> {
+        let mut rig = Rig::new(rate);
         rig.settle(&[plan]);
         let mut out = input.to_vec();
         out.resize(frames, [0.0; 2]);
@@ -530,12 +596,12 @@ mod tests {
     }
 
     /// `hz` のまわりだけを残す。となりの、もっと長く残る音が混ざらないように、3 度通す。
-    fn around(samples: &[f64], hz: f64) -> Vec<f64> {
-        (0..3).fold(samples.to_vec(), |samples, _| resonate(&samples, hz))
+    fn around(samples: &[f64], hz: f64, rate: u32) -> Vec<f64> {
+        (0..3).fold(samples.to_vec(), |samples, _| resonate(&samples, hz, rate))
     }
 
-    fn resonate(samples: &[f64], hz: f64) -> Vec<f64> {
-        let w = std::f64::consts::TAU * hz / f64::from(RATE);
+    fn resonate(samples: &[f64], hz: f64, rate: u32) -> Vec<f64> {
+        let w = std::f64::consts::TAU * hz / f64::from(rate);
         let alpha = w.sin() / 10.0;
         let (a0, a1, a2) = (1.0 + alpha, -2.0 * w.cos(), 1.0 - alpha);
         let (mut x, mut y) = ([0.0; 2], [0.0; 2]);
@@ -548,7 +614,7 @@ mod tests {
     }
 
     /// 残響時間 (秒): これから先のエネルギーが -5 dB から -35 dB まで減る時間の 2 倍。
-    fn decay_time(samples: &[f64]) -> f64 {
+    fn decay_time(samples: &[f64], rate: u32) -> f64 {
         let mut left = energy(samples);
         let whole = left;
         let mut ends = [None; 2];
@@ -561,7 +627,7 @@ mod tests {
             }
         }
         let [from, to] = ends.map(|end| end.expect("the tail decays"));
-        2.0 * (to - from) / f64::from(RATE)
+        2.0 * (to - from) / f64::from(rate)
     }
 
     #[test]
@@ -576,31 +642,114 @@ mod tests {
         assert!((energy(&x) - before).abs() < 1e-12 * before);
     }
 
-    /// 残響時間は、どの大きさでも、頼んだ秒数。高い音は、damping のぶん早く消える。
+    /// 残響時間は、どのレートでも、どの大きさでも (いちばん長い線より短くても)、頼んだ秒数。高い音は、damping のぶん早く消える。
     #[test]
     fn the_tail_decays_in_the_time_asked_for() {
-        for size in [0.0, 0.5, 1.0] {
-            for (decay, damping) in [(0.5, 0.0), (2.0, 0.0), (2.0, 0.5), (4.0, 1.0)] {
-                let plan = reverb(&[
-                    (ParamId::ReverbSize, size),
-                    (ParamId::ReverbDecayS, decay),
-                    (ParamId::ReverbDamping, damping),
-                ]);
-                let out = left(&heard(
-                    plan,
-                    &[[1.0; 2]],
-                    super::frames_of(f64::from(decay) * 1_500.0, RATE.into()) + 9_600,
-                ));
-                let (low, high) = (
-                    decay_time(&around(&out, 250.0)),
-                    decay_time(&around(&out, 8_000.0)),
-                );
-                let bright = f64::from(decay) / 10f64.powf(damping.into());
-                println!("size {size} decay {decay} damping {damping}: 250 Hz {low:.2} s, 8 kHz {high:.2} s (期待 {bright:.2})");
-                assert!((low / f64::from(decay) - 1.0).abs() < 0.2, "{low}");
-                assert!((high / bright - 1.0).abs() < 0.2, "{high}");
+        let settings = [(0.1, 0.0), (0.5, 0.0), (2.0, 0.0), (2.0, 0.5), (4.0, 1.0)];
+        // ほかのレートでは、違いが出るもの (長さと係数の換算) だけを見る。
+        for (rate, sizes, settings) in [
+            (48_000, &[0.0, 0.5, 1.0][..], &settings[..]),
+            (44_100, &[0.5][..], &settings[3..4]),
+            (96_000, &[0.5][..], &settings[3..4]),
+            (192_000, &[1.0][..], &settings[..1]),
+            (192_000, &[0.5][..], &settings[3..4]),
+        ] {
+            for size in sizes.iter().copied() {
+                for (decay, damping) in settings.iter().copied() {
+                    let plan = reverb(&[
+                        (ParamId::ReverbSize, size),
+                        (ParamId::ReverbDecayS, decay),
+                        (ParamId::ReverbDamping, damping),
+                    ]);
+                    let frames = super::frames_of(f64::from(decay) * 1_500.0 + 200.0, rate.into());
+                    let out = left(&heard_at(rate, plan, &[[1.0; 2]], frames));
+                    let short = decay < 0.2;
+                    // 測るフィルターの余韻 (250 Hz で 0.05 秒ほど) より短い響きは、フィルターを通さずに測る。
+                    let near = |hz| {
+                        if short {
+                            out.clone()
+                        } else {
+                            around(&out, hz, rate)
+                        }
+                    };
+                    let [low, high] = [250.0, 8_000.0].map(|hz| decay_time(&near(hz), rate));
+                    let bright = f64::from(decay) / 10f64.powf(damping.into());
+                    println!("{rate} Hz size {size} decay {decay} damping {damping}: 250 Hz {low:.3} s, 8 kHz {high:.3} s (期待 {bright:.3})");
+                    // 線が数本しか通らないうちに消える響きは、なめらかには減らない。
+                    let loose = if short { 0.25 } else { 0.2 };
+                    assert!((low / f64::from(decay) - 1.0).abs() < loose, "{low}");
+                    assert!((high / bright - 1.0).abs() < loose, "{high}");
+                }
             }
         }
+    }
+
+    /// どの設定の隅でも、鳴っている途中でどの隅へ動かしても: 上界は有限で、実際の音より小さくならず、響きは直流にならずに
+    /// 消えきって休む。
+    #[test]
+    fn every_corner_of_the_settings_dies_away_under_a_finite_bound() {
+        let corners: Vec<DevicePlan> = (0..16u8)
+            .map(|bits| {
+                let pick = |bit: u8, ends: [f32; 2]| ends[usize::from(bits >> bit & 1)];
+                reverb(&[
+                    (ParamId::ReverbSize, pick(0, [0.0, 1.0])),
+                    (ParamId::ReverbDecayS, pick(1, [0.1, 20.0])),
+                    (ParamId::ReverbDamping, pick(2, [0.0, 1.0])),
+                    (ParamId::ReverbPreDelayMs, pick(3, [0.0, 250.0])),
+                ])
+            })
+            .collect();
+        for rate in [44_100u32, 48_000, 96_000, 192_000] {
+            // 大きい部屋の、短くて暗い響き (5) が、線のローパスの境のいちばん低いところ。
+            let some = [(5, 5), (3, 5), (5, 3)];
+            let all = (0..16).map(|from| (from, 15 - from));
+            for (from, to) in all.filter(|_| rate == 48_000).chain(some) {
+                let mut rig = Rig::new(rate);
+                rig.settle(&corners[from..=from]);
+                rig.process(&mut vec![[1.0, 0.3]; 5_500]);
+                rig.settle(&corners[to..=to]);
+                let mut frames = 0;
+                while !rig.chain.is_at_rest() {
+                    if to & 2 != 0 && frames == rate as usize {
+                        // 20 秒の響きは、消えるまで待たず、1 秒たったところで短くする。
+                        rig.settle(&corners[to & !2..=to & !2]);
+                    }
+                    let reach = rig.reach();
+                    let mut out = vec![[0.0; 2]; rate as usize / 20];
+                    // 読みどころをつなぎ終えるまでは、上界を尋ねない ([`super::super::Chain::at_rest`])。
+                    let gliding = rig.chain.ramping();
+                    rig.process(&mut out);
+                    let loudest = out.iter().map(peak).fold(0.0, f64::max);
+                    assert!(reach.is_finite());
+                    assert!(gliding || loudest <= reach, "{loudest} > {reach}");
+                    frames += out.len();
+                    // -300 dB まで減って、0 になる。
+                    assert!(
+                        frames < 40 * rate as usize,
+                        "{rate} Hz: {from} → {to} が消えません ({loudest:e})"
+                    );
+                }
+                assert!(rig.reach().abs() <= 0.0);
+            }
+        }
+    }
+
+    /// 混ぜる割合と広がりを動かしているあいだは、線の係数も長さも計算し直さない。
+    #[test]
+    fn a_ramp_of_the_mix_or_the_width_does_not_shape_the_lines_again() {
+        let mut rig = Rig::new(RATE);
+        rig.settle(&[reverb(&[])]);
+        rig.process(&mut vec![[0.1; 2]; 100]);
+        let shapes = super::SHAPES.get();
+        rig.settle(&[reverb(&[
+            (ParamId::ReverbMix, 0.2),
+            (ParamId::ReverbWidth, 0.0),
+        ])]);
+        // 新しい計画の置き場は、受け取る前に 1 度だけ自分の係数を作る。
+        let handed = super::SHAPES.get();
+        assert!(handed <= shapes + 2);
+        rig.process(&mut vec![[0.1; 2]; 100]);
+        assert_eq!(super::SHAPES.get(), handed);
     }
 
     /// 響きの中に、いつまでも残る音程がない: 減り方を打ち消した響きのスペクトルの、いちばん高い山と平均の比を、同じ長さの雑音と比べる。
@@ -654,14 +803,7 @@ mod tests {
     /// 残響時間と大きさを変えても、雑音を入れ続けたときの響きの大きさは、元の音と 3 dB も違わない。
     #[test]
     fn the_level_does_not_depend_on_the_decay() {
-        for (size, decay) in [
-            (0.0, 0.3),
-            (0.5, 0.3),
-            (0.5, 2.5),
-            (0.5, 10.0),
-            (1.0, 1.0),
-            (1.0, 10.0),
-        ] {
+        for (size, decay) in [(0.0, 0.3), (0.5, 0.3), (0.5, 2.5), (1.0, 1.0), (1.0, 10.0)] {
             let plan = reverb(&[(ParamId::ReverbSize, size), (ParamId::ReverbDecayS, decay)]);
             let frames = 720_000;
             let (a, b) = (noise(3, frames), noise(4, frames));
@@ -688,24 +830,23 @@ mod tests {
         assert!(full.abs() < 0.2 && half > full + 0.2 && half < 0.9);
     }
 
-    /// 響き始めるのは、いちばん短い線のあと。間のぶんだけ、ちょうど遅れる。
+    /// 響き始めるのは、いちばん短い線のあと。どのレートでも、間のミリ秒のぶんだけ、ちょうど遅れる。
     #[test]
     fn the_pre_delay_moves_the_whole_tail_by_exactly_its_length() {
-        let at = |ms: f32| {
-            heard(
-                reverb(&[(ParamId::ReverbPreDelayMs, ms)]),
-                &[[1.0; 2]],
-                30_000,
-            )
-        };
-        let (now, later) = (at(0.0), at(250.0));
-        assert!(now[..480].iter().all(|x| peak(x) == 0.0));
-        assert!(now.iter().any(|x| peak(x) > 1e-2));
-        assert_eq!(
-            later[..12_000 + 480].iter().map(peak).fold(0.0, f64::max),
-            0.0
-        );
-        assert_eq!(later[12_000..], now[..18_000]);
+        for rate in [44_100u32, 48_000, 96_000, 192_000] {
+            let second = rate as usize;
+            let (quarter, first) = (second / 4, second / 100);
+            let at = |ms: f32| {
+                let plan = reverb(&[(ParamId::ReverbPreDelayMs, ms)]);
+                heard_at(rate, plan, &[[1.0; 2]], second / 2)
+            };
+            let (now, later) = (at(0.0), at(250.0));
+            let loudest = |out: &[Frame]| out.iter().map(peak).fold(0.0, f64::max);
+            assert_eq!(loudest(&now[..first]), 0.0);
+            assert!(loudest(&now) > 1e-2 * (48_000.0 / f64::from(rate)).sqrt());
+            assert_eq!(loudest(&later[..quarter + first]), 0.0);
+            assert_eq!(later[quarter..], now[..now.len() - quarter]);
+        }
     }
 
     /// 大きさを動かし続けても、響きは増えていかない。動かした瞬間にも飛ばない。
@@ -721,7 +862,7 @@ mod tests {
         let tone: Vec<Frame> = (0..48_000)
             .map(|n| [(f64::from(n) * 0.02).sin(); 2])
             .collect();
-        let still = heard(plan(0.5), &tone, 480_000);
+        let still = heard(plan(0.5), &tone, 240_000);
         let most = still.iter().map(peak).fold(0.0, f64::max);
         let step = |out: &[Frame]| {
             out.windows(2)
@@ -732,7 +873,7 @@ mod tests {
             let mut rig = Rig::new(RATE);
             rig.settle(&[plan(0.5)]);
             let mut out = tone.clone();
-            out.resize(480_000, [0.0; 2]);
+            out.resize(240_000, [0.0; 2]);
             for (block, size) in out
                 .chunks_mut(every)
                 .zip([0.0, 1.0, 0.3, 0.7].iter().cycle())

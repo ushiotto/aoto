@@ -682,7 +682,9 @@ fn long_histories_cost_the_callback_no_allocation_and_no_free() {
         ];
         for command in cycle {
             s.dispatch(&command).expect("edit");
-            let shared = planner.plan(Generation::FIRST, s.project(), s.runtime());
+            let shared = planner
+                .plan(Generation::FIRST, s.project(), s.runtime())
+                .expect("room");
             sender.send(if round % 3 == 2 { plan(&s) } else { shared });
             assert_no_alloc(|| {
                 callback(&mut receiver, &mut engine, &mut out);

@@ -4,10 +4,10 @@
 #![cfg(test)]
 
 use aoto_core::{
-    Command, DelayMode, DelaySync, DeviceKind, Generation, LaunchQuantize, MixParam, ParamId,
-    ParamValue, Session, SongPosition, MAX_HISTORY_DEVICES,
+    Command, DelayMode, DelaySync, DeviceKind, Generation, LaunchQuantize, ParamId, ParamValue,
+    Session, SongPosition, MAX_HISTORY_DEVICES,
 };
-use aoto_engine::plan::{Planner, RenderPlan};
+use aoto_engine::plan::{Crowded, Planner, RenderPlan};
 use aoto_engine::{render_offline, Engine};
 
 const RATE: u32 = 48_000;
@@ -141,6 +141,7 @@ impl Player {
     fn plan(&mut self, session: &Session) -> RenderPlan {
         self.planner
             .plan(Generation::FIRST, session.project(), session.runtime())
+            .expect("room")
     }
 
     fn hear(&mut self, session: &Session, frames: usize) -> Vec<f32> {
@@ -347,53 +348,187 @@ fn a_bypass_throws_the_history_away() {
     }
 }
 
-/// 残響への送り元を、響きの途中で止める・ミュートする・ほかをソロにする。もう入れた音の響きは最後まで鳴り、新しい音だけが止まる。
-/// pre のセンドは、送り元のミュートでも止まる。ほかのトラックのソロでは、送り元からの道が閉じる (リターンの響きは残る)。
+/// 残響への送り元を、響きの途中で止める・ミュートする・ほかをソロにする。もう入れた音の響き (1 つめのノート) は、どれでも最後まで
+/// 鳴る。そのあとの音 (2 つめのノート) が新しく入るかは、操作と、センドの位置で決まる: pre のセンドは、送り元のミュートのあとも送る。
 #[test]
-fn a_reverb_on_a_return_rings_on_when_its_source_goes_quiet() {
+fn a_reverb_on_a_return_keeps_its_tail_and_takes_only_what_is_still_sent() {
+    let mute = |track: usize| Command::TrackSetMute {
+        track: track.into(),
+        muted: true,
+    };
+    let solo = |track: usize| Command::TrackSetSolo {
+        track: track.into(),
+        soloed: true,
+    };
+    let second = Command::NoteAdd {
+        track: 1.into(),
+        scene: 1.into(),
+        pitch: 71,
+        start: 0.25,
+        length: 0.1,
+        velocity: 127,
+    };
     for pre in [false, true] {
         let mut commands = vec![
             Command::ReturnAdd { name: name() },
             insert(3, 1, DeviceKind::Reverb),
             set(3, 1, ParamId::ReverbMix, 1.0),
-            set(3, 1, ParamId::ReverbPreDelayMs, 100.0),
-            // 元の音は聞こえない大きさにして、響きだけを聞く (post は、そのぶんも小さい)。
-            Command::TrackSetMix {
-                track: 1.into(),
-                param: MixParam::VolumeDb,
-                value: if pre { -70.0 } else { 0.0 },
-            },
             Command::TrackStopNow { track: 2.into() },
         ];
         commands.extend(send(1, pre));
-        let base = edited(&plucks(), &commands);
-        let kept = play(&[(&base, 2_640), (&base, 60_000)]);
-        let mute = |track: usize| Command::TrackSetMute {
-            track: track.into(),
-            muted: true,
+        let one = edited(&plucks(), &commands);
+        let two = edited(&one, std::slice::from_ref(&second));
+        // 1 つめのノートが鳴り終わり、2 つめ (6,000 フレーム) が鳴る前に、操作する。
+        let after = |base: &Session, command: &[Command]| {
+            let heard = play(&[(base, 3_000), (&edited(base, command), 60_000)]);
+            heard[2 * 3_300..].to_vec()
         };
-        let solo = |track: usize| Command::TrackSetSolo {
-            track: track.into(),
-            soloed: true,
+        let gap = |a: &[f32], b: &[f32]| {
+            let both = a.iter().zip(b);
+            both.fold(0.0f32, |most, (a, b)| most.max((a - b).abs()))
         };
-        for (what, command) in [
-            ("stop", Command::TrackStopNow { track: 1.into() }),
-            ("mute", mute(1)),
-            ("solo another", solo(2)),
-            ("mute another", mute(2)),
+        let tail = after(&one, &[]);
+        assert!(peak(&tail) > 0.02, "前提: 響いている");
+        for (what, command, sends) in [
+            ("stop", Command::TrackStopNow { track: 1.into() }, false),
+            ("mute", mute(1), pre),
+            ("solo another", solo(2), false),
+            ("mute another", mute(2), true),
         ] {
-            // 音 (2,400 フレームと余韻 240) が鳴り終わってから: 響きは、まだ始まってもいない。
-            let heard = play(&[(&base, 2_640), (&edited(&base, &[command]), 60_000)]);
-            let (ringing, whole) = (at(&heard, 8_000, 40_000), at(&kept, 8_000, 40_000));
-            assert!(whole > 0.02, "前提: 響いている");
+            let command = [command];
+            let kept = after(&one, &command);
             assert!(
-                (ringing - whole).abs() < whole * 1e-3,
-                "{what}, pre {pre}: {ringing} / {whole}"
+                gap(&kept, &tail) < 1e-6,
+                "{what}, pre {pre}: 響きが変わりました"
             );
+            let new = gap(&after(&two, &command), &kept);
+            if sends {
+                assert!(
+                    new > 0.02,
+                    "{what}, pre {pre}: 新しい音が入りません ({new})"
+                );
+            } else {
+                assert!(
+                    new < 1e-6,
+                    "{what}, pre {pre}: 新しい音が入りました ({new})"
+                );
+            }
         }
         // リターンそのものをミュートすれば、響きも消える。
-        let silent = play(&[(&base, 2_640), (&edited(&base, &[mute(3)]), 60_000)]);
-        assert!(at(&silent, 8_000, 40_000) < 1e-3);
+        assert_eq!(peak(&after(&one, &[mute(3)])), 0.0);
+    }
+}
+
+/// 消して、つなぎ終える (5 ms) 前に Undo しても、消したことがエンジンに届かなくても、前の音は戻らない: 消えたものは自分の履歴の
+/// まま消え、戻ったものは空から始まる。トラック・グループ・リターンのどこにあっても、デバイスだけを消しても、トラックごと消しても。
+#[test]
+fn undoing_a_deletion_never_brings_the_old_echoes_back() {
+    for kind in [DeviceKind::Delay, DeviceKind::Reverb] {
+        // トラック 1 → グループ 3、センド → リターン 4。
+        for place in [1usize, 3, 4] {
+            let position = if place == 1 { 2 } else { 1 };
+            let base = edited(
+                &plucks(),
+                &[
+                    Command::TrackStopNow { track: 2.into() },
+                    Command::GroupAdd { name: name() },
+                    Command::ReturnAdd { name: name() },
+                    Command::TrackSetOutput {
+                        track: 1.into(),
+                        group: Some(3.into()),
+                    },
+                    Command::SendSet {
+                        track: 1.into(),
+                        to: 4.into(),
+                        level_db: 0.0,
+                    },
+                    insert(place, position, kind),
+                    set(place, position, ParamId::DelayMix, 1.0),
+                    set(place, position, ParamId::ReverbMix, 1.0),
+                    set(place, position, ParamId::ReverbPreDelayMs, 200.0),
+                ]
+                .into_iter()
+                .filter(|command| match command {
+                    Command::DeviceSetParam { param, .. } => param.descriptor().device == kind,
+                    _ => true,
+                })
+                .collect::<Vec<_>>(),
+            );
+            // 音の途中 (鳴っているものが、つなぐ間の履歴に入る) でも、鳴り終わったあとでも。
+            for heard in [3_000usize, 13_000] {
+                let kept = play(&[(&base, heard), (&base, 40_000)]);
+                assert!(at(&kept, heard + 400, 39_000) > 0.02, "前提: 響いている");
+                for delete in [
+                    remove(place, position),
+                    Command::TrackRemove {
+                        track: place.into(),
+                    },
+                ] {
+                    let gone = edited(&base, &[delete]);
+                    let back = edited(&gone, &[Command::Undo]);
+                    assert_eq!(base.project(), back.project());
+                    for away in [0usize, 1, 128, 239, 240, 1_000] {
+                        // 0 は、消した計画が 1 度も届かないとき。
+                        let mut steps = vec![(&base, heard), (&back, 40_000)];
+                        if away > 0 {
+                            steps.insert(1, (&gone, away));
+                        }
+                        let after = play(&steps);
+                        let from = heard + away + 300;
+                        let left = at(&after, from, 39_000);
+                        assert!(left < 1e-6, "{kind:?} {place} {heard} {away}: {left}");
+                    }
+                }
+            }
+            // 中身が同じ計画をもう 1 度送っても、何も失わない。
+            let mut twice = play(&[(&base, 3_000), (&base, 1)]);
+            twice.truncate(6_000);
+            let mut player = Player::new();
+            let mut heard = player.hear(&base, 3_000);
+            heard.extend(player.hear(&base.clone(), 40_000));
+            assert_eq!(heard, play(&[(&base, 43_000)]));
+        }
+    }
+}
+
+/// 帰還が 100 % の手前・ちょうど・超えたところで、両側のフィルターと間隔を動かし続けたあと: 言った上限 (30 秒) まで、または
+/// 消えるまで、大きさは、+6 dB と入れた音の和を超えない。100 % を超えていれば、途切れもしない。
+#[test]
+fn moving_everything_near_full_feedback_stays_bounded_for_many_rounds() {
+    for feedback in [0.99f32, 1.0, 1.2] {
+        // 動かしているあいだ、鳴り続ける音。
+        let long = Command::NoteAdd {
+            track: 1.into(),
+            scene: 1.into(),
+            pitch: 45,
+            start: 0.2,
+            length: 2.6,
+            velocity: 100,
+        };
+        let base = edited(&echo(feedback), &[long]);
+        let mut player = Player::new();
+        player.hear(&base, 4_000);
+        for turn in 0..40u16 {
+            let share = f32::from(turn * 17 % 40) / 40.0;
+            let moved = edited(
+                &base,
+                &[
+                    set(1, 2, ParamId::DelaySync, DelaySync::Free),
+                    set(1, 2, ParamId::DelayTimeMs, 20.0 + 100.0 * share),
+                    set(1, 2, ParamId::DelayLowCutHz, 20.0 + 100.0 * share),
+                    set(1, 2, ParamId::DelayHighCutHz, 20_000.0 - 12_000.0 * share),
+                ],
+            );
+            assert!(peak(&player.hear(&moved, 1_500)) < 2.5);
+        }
+        let mut most = Vec::new();
+        for _ in 0..20 {
+            most.push(peak(&player.hear(&base, EIGHTH)));
+        }
+        assert!(most.iter().all(|peak| *peak < 2.5), "{most:?}");
+        if feedback > 1.0 {
+            assert!(most.iter().all(|peak| *peak > 1e-3), "{most:?}");
+        }
     }
 }
 
@@ -514,7 +649,9 @@ fn a_history_is_allocated_once_per_device_however_many_plans_are_alive() {
     for (rate, most) in [(48_000, 1_900_000), (192_000, 6_800_000)] {
         let mut planner = Planner::new(rate);
         let mut plan = |session: &Session| {
-            let plan = planner.plan(Generation::FIRST, session.project(), session.runtime());
+            let plan = planner
+                .plan(Generation::FIRST, session.project(), session.runtime())
+                .expect("room");
             (plan, planner.history_bytes())
         };
         let (first, bytes) = plan(&session);
@@ -533,6 +670,42 @@ fn a_history_is_allocated_once_per_device_however_many_plans_are_alive() {
     }
 }
 
+/// 生きている計画が持つ履歴には、上限がある: 続けて消して足しても、ほかの文書に替えても、2 つのプロジェクトぶんを超える計画は、
+/// 確保する前に断る。前の計画を解放すれば、作れる。いまと同じデバイスの計画は、いつでも作れる。
+#[test]
+fn the_histories_of_every_plan_still_alive_are_bounded() {
+    let full = |kind| {
+        let mut commands = vec![Command::TrackAdd { name: name() }; 10];
+        commands.extend((0..MAX_HISTORY_DEVICES).map(|n| insert(n % 10 + 1, 2, kind)));
+        edited(&Session::default(), &commands)
+    };
+    let first = full(DeviceKind::Delay);
+    let mut planner = Planner::new(8_000);
+    let mut plan = |generation, session: &Session| {
+        let plan = planner.plan(generation, session.project(), session.runtime());
+        (plan, planner.history_bytes())
+    };
+    let (one, single) = plan(Generation::FIRST, &first);
+    let mut alive = vec![one.expect("room")];
+    // 別の文書の、同じ ID のデバイスは、別の履歴を持つ。
+    let (two, double) = plan(Generation::FIRST.next(), &first);
+    alive.push(two.expect("room"));
+    assert_eq!(double, 2 * single);
+    let mut session = first.clone();
+    for round in 0..20usize {
+        session = edited(&session, &[remove(1, 2), insert(1, 2, DeviceKind::Delay)]);
+        let (refused, bytes) = plan(Generation::FIRST, &session);
+        assert_eq!(refused.err(), Some(Crowded), "{round}");
+        assert_eq!(bytes, double, "断ったのに、確保しました");
+        let (same, bytes) = plan(Generation::FIRST, &first);
+        assert_eq!((same.is_ok(), bytes), (true, double));
+    }
+    alive.remove(0);
+    let (made, bytes) = plan(Generation::FIRST, &session);
+    assert!(made.is_ok() && bytes <= double);
+    drop(alive);
+}
+
 /// 上限いっぱいの履歴の大きさ (`docs/architecture.md` の表)。
 #[test]
 fn a_full_project_of_histories_fits_the_documented_budget() {
@@ -543,7 +716,9 @@ fn a_full_project_of_histories_fits_the_documented_budget() {
         let full = edited(&Session::default(), &commands);
         assert!(full.clone().dispatch(&insert(1, 2, kind)).is_err());
         let mut planner = Planner::new(RATE);
-        let plan = planner.plan(Generation::FIRST, full.project(), full.runtime());
+        let plan = planner
+            .plan(Generation::FIRST, full.project(), full.runtime())
+            .expect("room");
         let bytes = planner.history_bytes();
         println!("{kind:?} {MAX_HISTORY_DEVICES} 個: {bytes} バイト (48 kHz)");
         assert!(bytes < 105_000_000, "{bytes}");
@@ -563,7 +738,9 @@ fn a_history_takes_the_documented_memory_at_every_rate() {
         let one = edited(&Session::default(), &commands);
         for (rate, expected) in [48_000, 192_000, 768_000].into_iter().zip(sizes) {
             let mut planner = Planner::new(rate);
-            let plan = planner.plan(Generation::FIRST, one.project(), one.runtime());
+            let plan = planner
+                .plan(Generation::FIRST, one.project(), one.runtime())
+                .expect("room");
             let megabytes = planner.history_bytes() as f64 / 1e6;
             println!("{kind:?} {rate} Hz: {megabytes:.2} MB");
             assert!((megabytes / expected - 1.0f64).abs() < 0.01, "{megabytes}");

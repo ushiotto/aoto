@@ -534,6 +534,7 @@ mod tests {
     /// チェーンの中の、サチュレーター 1 つ。
     fn plan(shape: SatShape, drive_db: f32, mix: f32, bypassed: bool) -> DevicePlan {
         DevicePlan {
+            arrived: 0,
             beat: 24_000.0,
             id: id(1),
             bypassed,

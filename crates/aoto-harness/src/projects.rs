@@ -10,6 +10,7 @@ use aoto_core::{
     SatShape, Session, MAX_DEVICES_PER_TRACK, MAX_GROUP_DEPTH, MAX_NOTES_PER_CLIP, MAX_RETURNS,
     MAX_TRACKS,
 };
+use aoto_engine::plan::Crowded;
 
 /// 決まったプロジェクトを組み立てられなかった。コマンドや値の範囲が変わったときに起きる。
 #[derive(Debug, Clone, PartialEq)]
@@ -21,6 +22,8 @@ pub enum BuildError {
     Invalid(InvalidProject),
     /// 組み立てた JSON が [`Session`] として読めなかった。プロジェクトの項目が変わったときに起きる。
     Json(String),
+    /// 長い履歴が多すぎて、計画を作れなかった。
+    Crowded(Crowded),
 }
 
 impl std::fmt::Display for BuildError {
@@ -28,6 +31,7 @@ impl std::fmt::Display for BuildError {
         match self {
             Self::Command { command, source } => write!(f, "{command:?}: {source}"),
             Self::Invalid(source) => write!(f, "{source}"),
+            Self::Crowded(source) => write!(f, "{source}"),
             Self::Json(message) => write!(f, "the stress project is not a session: {message}"),
         }
     }

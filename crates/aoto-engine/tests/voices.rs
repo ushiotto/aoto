@@ -601,7 +601,7 @@ proptest! {
         for (command, frames) in steps {
             let _ = session.dispatch(&command);
             let (project, runtime) = (session.project(), session.runtime());
-            let plan = planner.plan(Generation::FIRST, project, runtime);
+            let plan = planner.plan(Generation::FIRST, project, runtime).expect("room");
             let mut out = vec![0.0f32; frames * 2];
             engine.render(&plan, &mut out);
             prop_assert!(out.iter().all(|sample| sample.is_finite() && !sample.is_subnormal()));
@@ -638,7 +638,7 @@ proptest! {
         // メトロノームとカウントインは、トラックの外で鳴る (発音ではない)。ここで見るのは発音なので、切っておく。
         let _ = session.dispatch(&Command::MetronomeSetEnabled { enabled: false });
         let _ = session.dispatch(&Command::CountInSet { bars: 0 });
-        let plan = planner.plan(Generation::FIRST, session.project(), session.runtime());
+        let plan = planner.plan(Generation::FIRST, session.project(), session.runtime()).expect("room");
         // 余韻と、そのあとに出し切る、エフェクトの遅れ。
         let late = DeviceKind::ALL.map(|kind| chain::latency(kind).get()).into_iter().max();
         let late = late.unwrap_or(0) as usize * MAX_EFFECTS_PER_TRACK;

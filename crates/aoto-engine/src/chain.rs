@@ -91,7 +91,7 @@ use crate::route::{EdgePlan, Route, SWITCH};
 use delay::{Delay, ROUNDING};
 pub use eq::eq_response_db;
 use eq::Eq;
-pub(crate) use history::Tanks;
+pub(crate) use history::{Tanks, MAX_ALIVE};
 use reverb::Reverb;
 use saturator::Saturator;
 pub(crate) use saturator::Tables;
@@ -187,6 +187,8 @@ pub const fn latency(kind: DeviceKind) -> LatencyFrames {
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct DevicePlan {
     pub(crate) id: DeviceId,
+    /// 何番めに戻ったか ([`aoto_core::Runtime::arrived_at`])。同じ ID でも、消えて戻ったものは別のデバイス。
+    pub(crate) arrived: u64,
     pub(crate) bypassed: bool,
     pub(crate) settings: DeviceSettings,
     /// 1 拍のフレーム数 (拍に合わせるディレイの間隔)。
@@ -194,8 +196,9 @@ pub(crate) struct DevicePlan {
 }
 
 impl DevicePlan {
-    pub(crate) const fn of(device: &Device, beat: f64) -> Self {
+    pub(crate) const fn of(device: &Device, arrived: u64, beat: f64) -> Self {
         Self {
+            arrived,
             beat,
             id: device.id,
             bypassed: device.bypassed,
@@ -215,6 +218,12 @@ impl DevicePlan {
 
 /// ステレオの 1 フレーム (左、右)。チェーンの入口から出口まで、この形で通る。
 pub(crate) type Frame = [f64; 2];
+
+/// 有限でない値を 0 にしたもの。履歴のあるデバイスは、入口でこれを通す: 混ぜてからでは、残りの音まで失う。
+#[inline]
+fn finite(frame: Frame) -> Frame {
+    frame.map(|x| if x.is_finite() { x } else { 0.0 })
+}
 
 /// パラメータ 1 つの、いまの値と、向かっている目標値。
 #[derive(Debug, Clone, Copy)]
@@ -352,8 +361,8 @@ impl Unit {
             DeviceKind::Gain => Self::Gain(1.0),
             DeviceKind::Eq => Self::Eq(Box::new(Eq::new())),
             DeviceKind::Saturator => Self::Saturator(Box::new(Saturator::new())),
-            DeviceKind::Delay => Self::Delay(Box::new(Delay::new(tanks, plan.id, rate))),
-            DeviceKind::Reverb => Self::Reverb(Box::new(Reverb::new(tanks, plan.id, rate))),
+            DeviceKind::Delay => Self::Delay(Box::new(Delay::new(tanks, plan, rate))),
+            DeviceKind::Reverb => Self::Reverb(Box::new(Reverb::new(tanks, plan, rate))),
         }
     }
 
@@ -848,9 +857,10 @@ impl DeviceSlot {
         self.unit.tune(&self.plan, &self.values, rate);
     }
 
-    /// 同じデバイス (同じ ID で、同じ種類) の置き場か。
+    /// 同じデバイス (同じ ID で、あいだに消えておらず、同じ種類) の置き場か。
     fn is_of(&self, other: &Self) -> bool {
-        self.plan.id == other.plan.id && self.plan.settings.kind() == other.plan.settings.kind()
+        (self.plan.id, self.plan.arrived) == (other.plan.id, other.plan.arrived)
+            && self.plan.settings.kind() == other.plan.settings.kind()
     }
 
     /// バイパスしきっているか (目標が変わるまで、音に触らない)。
@@ -1254,7 +1264,8 @@ impl Chain {
         self.layers.iter().any(Layer::sounds)
     }
 
-    /// 抜いたデバイスを、音がつながるまで、`old` にいたところに残す。確保も解放もしない。
+    /// 抜いたデバイスを、音がつながるまで、`old` にいたところに残す。確保も解放もしない。消えて戻ったデバイスは、まっさらから始まる
+    /// 別のもの: 前のものは、そのすぐうしろで消す (前に置くと、消えかけの音が、戻ったものの履歴に入る)。
     fn keep_leaving(&mut self, old: &mut Self) {
         let mut at = 0;
         let mut index = 0;
@@ -1263,6 +1274,14 @@ impl Chain {
                 (at, index) = (found + 1, index + 1);
             } else if !left.is_gone() && !left.resting && self.slots.len() < self.slots.capacity() {
                 let mut left = old.slots.remove(index);
+                let returned = |slot: &DeviceSlot| {
+                    !slot.leaving
+                        && slot.plan.id == left.plan.id
+                        && slot.plan.settings.kind() == left.plan.settings.kind()
+                };
+                if let Some(found) = self.slots.iter().position(returned) {
+                    at = found + 1;
+                }
                 left.leave(self.rate);
                 self.slots.insert(at.min(self.slots.len()), left);
                 at += 1;
@@ -1688,7 +1707,7 @@ mod tests {
         }
 
         /// これから先、無音だけを入れたときに、出口から出うる、いちばん大きな音。
-        fn reach(&self) -> f64 {
+        pub(super) fn reach(&self) -> f64 {
             let slots = self.chain.slots.iter();
             slots.fold(0.0, |input, slot| slot.unit.reach(slot.is_shut(), input))
         }
@@ -1877,6 +1896,7 @@ mod tests {
     /// 版 4 → 5 の手順が作るチェーン (音源のあと): 歪み、クラッシャー、フィルター、音量。
     fn chain_of(track: &legacy::Track) -> [DevicePlan; 4] {
         let device = |number: u64, settings| DevicePlan {
+            arrived: 0,
             beat: 24_000.0,
             id: id::<DeviceId>(number),
             bypassed: false,
@@ -2009,6 +2029,7 @@ mod tests {
     /// 音量のデバイス 1 つ。
     fn gain(number: u64, gain_db: f32) -> DevicePlan {
         DevicePlan {
+            arrived: 0,
             beat: 24_000.0,
             id: id(number),
             bypassed: false,
@@ -2235,6 +2256,7 @@ mod tests {
                 .expect("in range");
         }
         let added = [(6, eq), (7, saturator)].map(|(number, settings)| DevicePlan {
+            arrived: 0,
             beat: 24_000.0,
             id: id(number),
             bypassed: false,
@@ -2409,6 +2431,7 @@ mod tests {
             settings.set(*param, value).expect("in range");
         }
         DevicePlan {
+            arrived: 0,
             beat: 24_000.0,
             id: id(number),
             bypassed: false,
@@ -2439,6 +2462,40 @@ mod tests {
             0,
             "無音は無音のまま"
         );
+    }
+
+    /// 有限でない値は、混ぜる前に、入った側だけが 0 になる: もう片側も、あとのやまびこと響きも、その値がなかったときと同じ。
+    /// 0 dB を大きく超えても、有限なら、そのまま通る。
+    #[test]
+    fn a_broken_sample_is_silence_and_a_loud_one_is_kept() {
+        let played = |kind, mix: f32, first: Frame| {
+            let mut plan = device(1, kind, &[0.4; 19]);
+            for param in [ParamId::DelayMix, ParamId::ReverbMix] {
+                let _ = plan.settings.set(param, mix.into());
+            }
+            let mut rig = Rig::new(48_000);
+            rig.settle(&[plan]);
+            let mut buf = vec![[0.0; 2]; 30_000];
+            buf[..3].copy_from_slice(&[first, [0.25, -0.5], first]);
+            rig.process(&mut buf);
+            buf
+        };
+        for kind in [DeviceKind::Delay, DeviceKind::Reverb] {
+            for mix in [0.0, 0.5, 1.0] {
+                for broken in [f64::INFINITY, f64::NEG_INFINITY, f64::NAN] {
+                    let clean = played(kind, mix, [0.75, 0.0]);
+                    assert_eq!(
+                        played(kind, mix, [0.75, broken]),
+                        clean,
+                        "{kind:?} {broken}"
+                    );
+                    let clean = played(kind, mix, [0.0, 0.0]);
+                    assert_eq!(played(kind, mix, [broken; 2]), clean, "{kind:?} {broken}");
+                }
+                let loud = played(kind, mix, [100.0; 2]);
+                assert!(loud.iter().map(super::peak).fold(0.0, f64::max) > 2.0);
+            }
+        }
     }
 
     proptest! {

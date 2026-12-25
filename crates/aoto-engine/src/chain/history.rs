@@ -5,7 +5,11 @@
 //! 2 秒のステレオは 48 kHz で 0.8 MB、192 kHz で 3 MB。ほかのデバイスの状態のように計画ごとに確保すると、生きている計画
 //! (最大 17 個) の数だけ増える。だから、制御側が `DeviceId` ごとに 1 度だけ確保し ([`Tanks`])、続く計画の置き場は、どれも
 //! 同じ [`Tank`] を指す ([`Arc`])。計画から計画へ渡るのは、どこまで書いたかと、どこから読んでよいか (数語) だけで、音は写さない。
-//! 最後の計画が制御側で解放されたとき、一緒に解放される。
+//! 最後の計画が制御側で解放されたとき、一緒に解放される。同じ `DeviceId` でも、消えて Undo で戻ったものは別の置き場を持つ:
+//! 前のものは、5 ms かけて消えるまで、自分の履歴を読んでいる。
+//!
+//! 生きている置き場の数には上限がある ([`MAX_ALIVE`])。超える計画は、確保する前に断る ([`crate::plan::Planner::plan`])。
+//! 前の計画が戻って解放されるのを待ってから、そのときの状態の計画を作り直せばよい。
 //!
 //! 計画の置き場は複数のスレッドを行き来するので、中身は [`AtomicU32`] (`f32` のビット) で持つ。読み書きするのは音声スレッドだけで、
 //! 順序の約束は要らない (`Relaxed`: ふつうの読み書きと同じ命令になる)。**1 つの [`crate::Planner`] の計画は、同時には
@@ -25,13 +29,13 @@
 //! 出口の音は 5 ms かけてつなぐが、履歴に覚えた飛びは、あとからやまびこや響きになって出てくる。だから、新しい並びが書く行も、
 //! 前の並びが (枝に) 書いた同じフレームの行から、同じ時間をかけてつなぐ ([`History::join`])。
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering::Relaxed};
 use std::sync::{Arc, Weak};
 
-use aoto_core::{DeviceId, Generation, SampleRate};
+use aoto_core::{DeviceId, Generation, SampleRate, MAX_HISTORY_DEVICES};
 
-use super::{saturator, MAX_EFFECTS, MAX_LAYERS};
+use super::{saturator, DevicePlan, MAX_EFFECTS, MAX_LAYERS};
 use crate::route::SWITCH;
 
 /// これより小さな音は 0 として覚える: 帰還を何度も回った音が、非正規化数のまま回り続けない。
@@ -98,37 +102,50 @@ impl Tank {
     }
 }
 
+/// 同時に生きていてよい、履歴を持つデバイスの数: いま鳴っている計画のものと、次の計画のもの。どちらも、プロジェクトの上限まで
+/// 別のデバイスでも足りる。
+pub(crate) const MAX_ALIVE: usize = 2 * MAX_HISTORY_DEVICES;
+
+/// 履歴の持ち主: どの文書の、どのデバイスで、何番めに戻ったか ([`DevicePlan::arrived`])。
+type Owner = (u64, DeviceId, u64);
+
 /// 制御側が持つ、いま生きている置き場の一覧 ([`crate::Planner`] に 1 つ)。
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Default)]
 pub(crate) struct Tanks {
-    generation: Option<Generation>,
-    alive: BTreeMap<(DeviceId, u8), Weak<Tank>>,
+    /// いま計画を作っている文書。別の文書の、同じ番号のデバイスとは、置き場を分けない。
+    generation: u64,
+    alive: BTreeMap<(Owner, u8), Weak<Tank>>,
 }
 
 impl Tanks {
-    /// `generation` のプロジェクトの計画を作り始める。別のプロジェクトの、同じ番号のデバイスとは、置き場を分けない。
+    /// `generation` の文書の計画を作り始める。
     pub(crate) fn begin(&mut self, generation: Generation) {
-        if self.generation != Some(generation) {
-            self.generation = Some(generation);
-            self.alive.clear();
-        }
+        self.generation = generation.get();
         self.alive.retain(|_, tank| tank.strong_count() > 0);
     }
 
-    /// デバイス `id` の `part` 番めの履歴の置き場。生きていればそれを、なければ確保する。
+    /// 生きているものに `devices` (履歴を持つデバイスの ID と、戻った番号) を足しても、[`MAX_ALIVE`] に収まるか。
+    pub(crate) fn has_room(&self, devices: impl Iterator<Item = (DeviceId, u64)>) -> bool {
+        let alive = self.alive.keys().map(|(owner, _)| *owner);
+        let new = devices.map(|(id, arrived)| (self.generation, id, arrived));
+        alive.chain(new).collect::<BTreeSet<Owner>>().len() <= MAX_ALIVE
+    }
+
+    /// デバイス `plan` の `part` 番めの履歴の置き場。生きていればそれを、なければ確保する。
     fn tank(
         &mut self,
-        (id, part): (DeviceId, u8),
+        (plan, part): (&DevicePlan, u8),
         rows: usize,
         width: usize,
         rate: SampleRate,
     ) -> Arc<Tank> {
-        let alive = self.alive.get(&(id, part)).and_then(Weak::upgrade);
+        let key = ((self.generation, plan.id, plan.arrived), part);
+        let alive = self.alive.get(&key).and_then(Weak::upgrade);
         if let Some(tank) = alive.filter(|tank| (tank.rows, tank.width) == (rows, width)) {
             return tank;
         }
         let tank = Arc::new(Tank::new(rows, width, rate));
-        self.alive.insert((id, part), Arc::downgrade(&tank));
+        self.alive.insert(key, Arc::downgrade(&tank));
         tank
     }
 
@@ -242,7 +259,7 @@ impl<const W: usize> History<W> {
     /// `longest` フレーム前まで読める、空の履歴。制御側で呼ぶ。
     pub(super) fn new(
         tanks: &mut Tanks,
-        key: (DeviceId, u8),
+        key: (&DevicePlan, u8),
         longest: usize,
         rate: SampleRate,
     ) -> Self {
@@ -447,7 +464,7 @@ impl<const W: usize> History<W> {
 pub(super) struct Glide<const N: usize> {
     pub(super) from: [usize; N],
     pub(super) to: [usize; N],
-    want: [usize; N],
+    pub(super) want: [usize; N],
     frames: u32,
     left: u32,
 }

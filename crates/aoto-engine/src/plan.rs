@@ -57,7 +57,7 @@ use aoto_core::{
     MAX_TRACKS,
 };
 
-use crate::chain::{Chain, DevicePlan, Racks, Tanks, MAX_EFFECTS};
+use crate::chain::{Chain, DevicePlan, Racks, Tanks, MAX_ALIVE, MAX_EFFECTS};
 use crate::route::{self, EdgePlan};
 use crate::strip::StripPlan;
 
@@ -842,7 +842,7 @@ impl RenderPlan {
         runtime: &Runtime,
         sample_rate: u32,
     ) -> Self {
-        Planner::new(sample_rate).plan(generation, project, runtime)
+        Planner::starting(sample_rate, generation, project, runtime).1
     }
 
     /// この計画の印。前のブロックと同じ印なら、同じ計画。
@@ -994,6 +994,23 @@ pub struct Planner {
     tanks: Tanks,
 }
 
+/// 長い履歴を持つデバイスが、まだ解放されていない計画のものと合わせて、多くなりすぎる: いま作れば、メモリに上限がなくなる。
+/// 音声スレッドが前の計画を手放して、それを解放したあとなら作れる。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Crowded;
+
+impl std::fmt::Display for Crowded {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "the plans still in use and the new one would hold more than {MAX_ALIVE} delays and reverbs: \
+             release the old plans, then plan again"
+        )
+    }
+}
+
+impl std::error::Error for Crowded {}
+
 impl Planner {
     /// `sample_rate` が対応する範囲の外なら、近いほうの端として扱う。
     #[must_use]
@@ -1018,14 +1035,47 @@ impl Planner {
 
     /// `project` を、`runtime` が鳴らしているもので鳴らす計画を作る。
     /// `runtime` が指すクリップが `project` になければ、そのトラックは鳴らない。
-    #[must_use]
+    ///
+    /// # Errors
+    ///
+    /// まだ解放されていない計画の長い履歴と合わせて、多くなりすぎるとき ([`Crowded`])。何も確保していない。
     pub fn plan(
         &mut self,
         generation: Generation,
         project: &Project,
         runtime: &Runtime,
-    ) -> RenderPlan {
+    ) -> Result<RenderPlan, Crowded> {
         self.tanks.begin(generation);
+        let devices = project.tracks.iter().flat_map(|track| &track.devices);
+        let keeping = devices.filter(|device| device.kind().keeps_history());
+        let keeping = keeping.map(|device| (device.id, runtime.arrived_at(device.id)));
+        if !self.tanks.has_room(keeping) {
+            return Err(Crowded);
+        }
+        Ok(self.compile(generation, project, runtime))
+    }
+
+    /// 新しいエンジンのための、制御側と、最初の計画。まだ 1 つも計画がないので、断ることはない。1 つの制御側の計画は、1 つの
+    /// エンジンでだけ鳴らす ([`crate::chain`]) ので、エンジンを作るたびにこれを呼ぶ。
+    #[must_use]
+    pub fn starting(
+        sample_rate: u32,
+        generation: Generation,
+        project: &Project,
+        runtime: &Runtime,
+    ) -> (Self, RenderPlan) {
+        let mut planner = Self::new(sample_rate);
+        planner.tanks.begin(generation);
+        let plan = planner.compile(generation, project, runtime);
+        (planner, plan)
+    }
+
+    fn compile(
+        &mut self,
+        generation: Generation,
+        project: &Project,
+        runtime: &Runtime,
+    ) -> RenderPlan {
         let bpm = Bpm::clamped(project.tempo);
         let beat = 60.0 * f64::from(self.rate.hz()) / bpm.get();
         let frame_ticks = whole_ticks_per_frame(self.rate, bpm);
@@ -1045,7 +1095,7 @@ impl Planner {
                     .iter()
                     .skip(usize::from(track.role.has_clips()))
                     .take(MAX_EFFECTS)
-                    .map(|device| DevicePlan::of(device, beat))
+                    .map(|device| DevicePlan::of(device, runtime.arrived_at(device.id), beat))
                     .collect(),
                 strip: StripPlan {
                     volume_db: track.strip.volume_db,

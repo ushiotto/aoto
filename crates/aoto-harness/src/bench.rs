@@ -303,9 +303,14 @@ pub fn measure_build(build: Build, mode: Mode) -> Result<BuildReport, BuildError
     let mut session = projects::all_notes_scattered(build.note_length())?;
     let mut planner = Planner::new(SAMPLE_RATE);
     // 編集のあとで作る例は、前の計画がある状態から測る。
-    let mut previous = build
-        .edit(0)
-        .map(|_| planner.plan(Generation::FIRST, session.project(), session.runtime()));
+    let plan = |planner: &mut Planner, session: &Session| {
+        let plan = planner.plan(Generation::FIRST, session.project(), session.runtime());
+        plan.map_err(BuildError::Crowded)
+    };
+    let mut previous = match build.edit(0) {
+        Some(_) => Some(plan(&mut planner, &session)?),
+        None => None,
+    };
     let mut times = Vec::with_capacity(runs);
     for round in 0..runs {
         match build.edit(round) {
@@ -315,7 +320,7 @@ pub fn measure_build(build: Build, mode: Mode) -> Result<BuildReport, BuildError
             None => planner = Planner::new(SAMPLE_RATE),
         }
         let start = Instant::now();
-        let plan = planner.plan(Generation::FIRST, session.project(), session.runtime());
+        let plan = plan(&mut planner, &session)?;
         times.push(micros(start.elapsed()));
         // 前の計画の解放は、測らない (アプリでは、音声スレッドが手放したあとで、制御側が別に解放する)。
         previous = Some(plan);
@@ -1247,7 +1252,9 @@ mod tests {
             projects::all_notes_scattered(Build::TempoAlternating.note_length()).expect("build");
         let mut planner = Planner::new(SAMPLE_RATE);
         let mut plan = |session: &Session| {
-            planner.plan(Generation::FIRST, session.project(), session.runtime())
+            planner
+                .plan(Generation::FIRST, session.project(), session.runtime())
+                .expect("room")
         };
         let same_index = |a: &RenderPlan, b: &RenderPlan| {
             std::ptr::eq(

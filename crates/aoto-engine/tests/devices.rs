@@ -597,7 +597,7 @@ proptest! {
         let mut pieces = Engine::new(RATE);
         for (command, frames) in steps {
             let _ = session.dispatch(&command);
-            let plan = planner.plan(Generation::FIRST, session.project(), session.runtime());
+            let plan = planner.plan(Generation::FIRST, session.project(), session.runtime()).expect("room");
             // 1 つの計画の置き場を受け取れるのは、1 つのエンジンだけ。
             let same = plan.clone();
             let mut expected = vec![0.0f32; frames * 2];
@@ -1087,7 +1087,7 @@ proptest! {
         }
         let (mut engine, mut planner) = (Engine::new(rate), Planner::new(rate));
         let mut listen = |session: &Session, frames: usize| {
-            let plan = planner.plan(Generation::FIRST, session.project(), session.runtime());
+            let plan = planner.plan(Generation::FIRST, session.project(), session.runtime()).expect("room");
             let mut out = vec![0.0f32; frames * 2];
             engine.render(&plan, &mut out);
             out

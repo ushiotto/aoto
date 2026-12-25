@@ -27,7 +27,7 @@
 use aoto_core::{DelaySettings, ParamId, SampleRate, MAX_DELAY_MS, MAX_DELAY_OFFSET_MS};
 
 use super::history::{Glide, History, Tanks};
-use super::{peak, settled, DeviceId, Frame};
+use super::{finite, peak, settled, DevicePlan, Frame};
 
 /// `ms` ミリ秒のフレーム数 (四捨五入)。
 pub(super) fn frames_of(ms: f64, rate: f64) -> usize {
@@ -88,11 +88,11 @@ pub(super) struct Delay {
 
 impl Delay {
     /// 制御側で呼ぶ (履歴を確保する)。
-    pub(super) fn new(tanks: &mut Tanks, id: DeviceId, rate: SampleRate) -> Self {
+    pub(super) fn new(tanks: &mut Tanks, plan: &DevicePlan, rate: SampleRate) -> Self {
         let longest = f64::from(MAX_DELAY_MS + MAX_DELAY_OFFSET_MS);
         let longest = frames_of(longest, rate.hz().into()) + 2;
         Self {
-            history: History::new(tanks, (id, 0), longest, rate),
+            history: History::new(tanks, (plan, 0), longest, rate),
             taps: Glide::new(),
             smooth: [0.0; 2],
             slow: [0.0; 2],
@@ -255,6 +255,7 @@ impl Delay {
 
     pub(super) fn run(&mut self, buf: &mut [Frame]) {
         for frame in buf {
+            *frame = finite(*frame);
             if peak(frame) <= 0.0 && self.is_at_rest() && !self.history.is_paired() {
                 continue;
             }
@@ -319,6 +320,7 @@ mod tests {
         }
         DevicePlan {
             id: id(1),
+            arrived: 0,
             bypassed: false,
             settings,
             beat: BEAT,
@@ -522,6 +524,46 @@ mod tests {
                     }
                     let sum: f64 = response.iter().map(|x| x.abs()).sum();
                     assert!(sum <= f64::from(n) + 1.0, "{low} {high} {n}: {sum}");
+                }
+            }
+        }
+    }
+
+    /// 帰還が 100 % の手前・ちょうど・超えたところで、間隔と両側のフィルターを動かしたあとも、何周鳴らしても、出てくる音は、
+    /// そのたびに言った上界を超えない。
+    #[test]
+    fn the_bound_holds_for_many_rounds_near_full_feedback() {
+        for feedback in [0.97f32, 0.999, 1.0, 1.001, 1.2] {
+            for rate in [8_000u32, 48_000] {
+                let plan = |ms: f32, low: f32, high: f32| {
+                    delay(&[
+                        (ParamId::DelayFeedback, feedback.into()),
+                        (ParamId::DelayTimeMs, ms.into()),
+                        (ParamId::DelayLowCutHz, low.into()),
+                        (ParamId::DelayHighCutHz, high.into()),
+                    ])
+                };
+                let mut rig = Rig::new(rate);
+                rig.settle(&[plan(100.0, 20.0, 20_000.0)]);
+                rig.process(&mut both(&noise(7, 3_000)));
+                for (ms, low, high) in [
+                    (33.0, 400.0, 3_000.0),
+                    (2_000.0, 20.0, 800.0),
+                    (50.0, 60.0, 20_000.0),
+                ] {
+                    rig.settle(&[plan(ms, low, high)]);
+                    rig.process(&mut vec![[0.0; 2]; 2_000]);
+                }
+                assert!(!rig.chain.ramping());
+                for round in 0..30 {
+                    let reach = rig.reach();
+                    let mut out = vec![[0.0; 2]; 3 * rate as usize / 20];
+                    rig.process(&mut out);
+                    let loudest = out.iter().map(peak).fold(0.0, f64::max);
+                    assert!(
+                        loudest <= reach && reach < 4.0,
+                        "{feedback} {round}: {loudest} > {reach}"
+                    );
                 }
             }
         }
