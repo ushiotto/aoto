@@ -30,6 +30,8 @@ static HEAP: Cap<System> = Cap::new(System, usize::MAX);
 
 /// これより長く待たされたら、サーバーが止まっているとみなす。
 const DEADLINE: Duration = Duration::from_secs(5);
+/// はじめに 1 つずつ送って、サーバーに持たせておく行の数。分け合う分に、まるごと入る。
+const HELD: usize = 3;
 /// 行のバッファのほかに、サーバーとこのテストが使ってよい量 (スレッド、小さな応答、チャンネルなど)。
 const SLACK: usize = 512 * 1024;
 
@@ -92,8 +94,6 @@ fn slow_clients_sending_maximal_lines_stay_within_the_stated_memory_and_others_a
     let mut clients: Vec<BufReader<UnixStream>> = (0..slow).map(|_| connect(&path)).collect();
     // 上限いっぱいの 1 行を受け取った接続が、分け合う分から借りる量。
     let borrowed_by_one = limits.max_request_bytes - limits.reserved_bytes_per_connection;
-    // 分け合う分に、まるごと入る行の数。
-    const HELD: usize = 3;
     assert!(HELD * borrowed_by_one <= limits.shared_request_bytes);
 
     let before = HEAP.allocated();
