@@ -527,8 +527,9 @@ proptest! {
             actual.extend(render(&mut engine, &plan, frames));
             let (work, census) = (engine.work(), engine.census());
             let chunks = frames.div_ceil(1024) as u64;
+            // 区間ごとに、鳴っている発音 (上限 32) と、横取りされて消えていく発音 (上限 32)。
             prop_assert!(
-                work.voice_visits <= (work.events + chunks + 1) * VOICES_PER_TRACK as u64,
+                work.voice_visits <= (work.events + chunks + 1) * 2 * VOICES_PER_TRACK as u64,
                 "{work:?}"
             );
             prop_assert!(census.sounding <= VOICES_PER_TRACK as u64);
@@ -714,8 +715,8 @@ fn a_stolen_voice_fades_out_without_a_click() {
     );
 }
 
-/// 横取りが続きすぎたとき ([`STEAL_FADE_SECONDS`] のあいだに、同じ置き場が 2 度選ばれる) は、新しいノートを鳴らさない。
-/// 消えていく途中の音を、切らない。
+/// 横取りが続きすぎたとき ([`STEAL_FADE_SECONDS`] のあいだに、鳴っている発音の横取りが [`VOICES_PER_TRACK`] 回を超える) は、
+/// 新しいノートを鳴らさない: 32 回めまでは鳴り、33 回めが断られる。消えていく途中の音を、切らない。
 #[test]
 fn a_note_that_would_cut_a_fading_voice_is_not_played() {
     let mut notes: Vec<NoteSpec> = (0..VOICES_PER_TRACK).map(|_| (36, 0.0, 2.0, 100)).collect();

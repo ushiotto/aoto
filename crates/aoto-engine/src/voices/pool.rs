@@ -22,8 +22,6 @@ struct Slot {
     voice: Option<Voice>,
     /// 鍵を押さえているか (離したあとの余韻なら `false`)。
     held: bool,
-    /// 横取りされて、消えていく途中の前の発音。
-    tail: Option<(Voice, Fade)>,
     /// まだ 1 フレームも書いていないか。発音したフレームと再生位置を比べては決めない (位置は巻き戻る)。
     fresh: bool,
     /// 押さえているノートの、計画の中の添字と ID。
@@ -38,7 +36,6 @@ impl Slot {
     const FREE: Self = Self {
         voice: None,
         held: false,
-        tail: None,
         fresh: false,
         index: 0,
         note: None,
@@ -94,16 +91,21 @@ const fn bit(index: u8) -> u64 {
     1 << index
 }
 
+/// すべての置き場の旗。
+const ALL: u64 = u64::MAX >> (64 - VOICES_PER_TRACK);
+
 /// トラック 1 つぶんの発音プール。確保するのは [`Pool::new`] だけ (制御側)。
 #[derive(Debug)]
 pub struct Pool {
     slots: Vec<Slot>,
+    /// 横取りされて、消えていく途中の発音の置き場 ([`VOICES_PER_TRACK`] 個。発音の置き場とは別)。
+    tails: Vec<Option<(Voice, Fade)>>,
     /// ノートの添字ごとの、そのノートを押さえている発音の番号 (いなければ [`NONE`])。
     holder: Vec<u8>,
     /// 押さえている発音 (発音した順) と、離した発音 (離した順)。
     held: Queue,
     released: Queue,
-    /// 発音が鳴っている置き場と、消えていく途中の発音がある置き場の旗。
+    /// 発音が鳴っている置き場 (`slots`) と、消えていく途中の発音がある置き場 (`tails`) の旗。
     voiced: u64,
     fading: u64,
     /// 押さえている発音のクリップ。
@@ -124,6 +126,7 @@ impl Pool {
     pub fn new() -> Self {
         Self {
             slots: vec![Slot::FREE; VOICES_PER_TRACK],
+            tails: vec![None; VOICES_PER_TRACK],
             holder: vec![NONE; MAX_NOTES_PER_CLIP],
             held: Queue::EMPTY,
             released: Queue::EMPTY,
@@ -181,6 +184,7 @@ impl Pool {
         }
         self.census.cut += u64::from(self.voiced.count_ones());
         self.slots.fill(Slot::FREE);
+        self.tails.fill(None);
         self.held = Queue::EMPTY;
         self.released = Queue::EMPTY;
         self.voiced = 0;
@@ -248,8 +252,7 @@ impl Pool {
 
     /// 新しい発音のための置き場を決める。空きがなければ横取りする。鳴らせなければ `None`。
     fn allocate(&mut self, tuning: &Tuning) -> Option<u8> {
-        let all = u64::MAX >> (64 - VOICES_PER_TRACK);
-        let free = !self.voiced & all;
+        let free = !self.voiced & ALL;
         if free != 0 {
             return u8::try_from(free.trailing_zeros()).ok();
         }
@@ -262,12 +265,17 @@ impl Pool {
         let voice = slot.voice?;
         // まだ 1 フレームも鳴っていない発音と、鳴り終わった発音は、消すものがない。そのまま入れ替える。
         if !slot.fresh && !voice.done() {
-            if slot.tail.is_some() {
+            // 消えていく発音の置き場が、すべてふさがっている (1 ms のあいだに、鳴っている発音の横取りが
+            // VOICES_PER_TRACK 回を超えた)。鳴っている音は切らない: 新しいノートを鳴らさない。
+            let place = u8::try_from((!self.fading & ALL).trailing_zeros()).ok();
+            let Some((place, tail)) =
+                place.and_then(|place| Some((place, self.tails.get_mut(usize::from(place))?)))
+            else {
                 self.census.rejected += 1;
                 return None;
-            }
-            slot.tail = Some((voice, Fade::over(tuning.fade_frames)));
-            self.fading |= bit(victim);
+            };
+            *tail = Some((voice, Fade::over(tuning.fade_frames)));
+            self.fading |= bit(place);
         }
         let held = slot.held;
         slot.voice = None;
@@ -363,11 +371,12 @@ impl Pool {
         self.clip = clip.map(ClipPlan::id);
     }
 
-    /// 鳴っている発音の次の `out.len()` フレームを、置き場の番号の順に `out` に足す。鳴り終わった置き場は空ける。
+    /// 鳴っている発音の次の `out.len()` フレームを、置き場の番号の順に `out` に足す (押さえている発音と余韻が先、
+    /// 横取りされて消えていく発音が後)。鳴り終わった置き場は空ける。
     /// 返すのは、音を足したフレーム数 (最後の発音が鳴り終わるまで。まだ鳴っていれば `out.len()`)。
     pub(crate) fn render(&mut self, out: &mut [f64]) -> usize {
         let mut lived = 0;
-        let mut bits = self.voiced | self.fading;
+        let mut bits = self.voiced;
         while bits != 0 {
             let Ok(index) = u8::try_from(bits.trailing_zeros()) else {
                 break;
@@ -383,15 +392,26 @@ impl Pool {
                 ended = voice.done();
                 slot.fresh &= out.is_empty();
             }
-            if let Some((voice, fade)) = slot.tail.as_mut() {
-                lived = lived.max(voice.render_fading(fade, out));
-                if fade.is_over() || voice.done() {
-                    slot.tail = None;
-                    self.fading &= !bit(index);
-                }
-            }
             if ended {
                 self.finish(index);
+            }
+        }
+        let mut bits = self.fading;
+        while bits != 0 {
+            let Ok(index) = u8::try_from(bits.trailing_zeros()) else {
+                break;
+            };
+            bits &= bits - 1;
+            self.work += 1;
+            let Some(tail) = self.tails.get_mut(usize::from(index)) else {
+                continue;
+            };
+            if let Some((voice, fade)) = tail.as_mut() {
+                lived = lived.max(voice.render_fading(fade, out));
+                if fade.is_over() || voice.done() {
+                    *tail = None;
+                    self.fading &= !bit(index);
+                }
             }
         }
         lived
