@@ -84,16 +84,17 @@ pub struct Work {
     pub(crate) plan: Plan,
 }
 
-/// 準備ですること。`held` は、行き先のフォルダを押さえておくもの。
+/// 準備ですること。
+///
+/// いまの文書のフォルダは、文書を開いているあいだ `App` が押さえている。写す先は、準備が書きはじめる前に自分でも押さえ、
+/// 確定するか手放すまで放さない ([`Ready`])。
 pub(crate) enum Plan {
     Import {
         folder: AssetFolder,
-        held: Held,
         path: PathBuf,
     },
     Locate {
         folder: AssetFolder,
-        held: Held,
         path: PathBuf,
         wanted: Identity,
         replace: bool,
@@ -101,23 +102,19 @@ pub(crate) enum Plan {
     Bring {
         from: AssetFolder,
         to: AssetFolder,
-        held: Held,
         contents: BTreeSet<Identity>,
     },
     Verify {
         folder: AssetFolder,
-        held: Held,
         contents: BTreeSet<Identity>,
     },
-    /// 片付けでは、押さえない: 確定が、独り占めする。
     Survey {
         folder: AssetFolder,
-        held: Option<Held>,
         keep: BTreeSet<Identity>,
+        purging: bool,
     },
     Restore {
         folder: AssetFolder,
-        held: Held,
         batch: Option<String>,
     },
 }
@@ -180,47 +177,49 @@ impl Work {
 impl Plan {
     fn prepare(self, task: Task<'_, Disk>) -> Result<Prepared, FileError> {
         Ok(match self {
-            Self::Import { folder, held, path } => {
-                let (source, ready) = assets::prepare_import(task, &folder, held, &path)?;
+            Self::Import { folder, path } => {
+                let (source, ready) =
+                    assets::prepare_import(task, &folder, Held::default(), &path)?;
                 Prepared::Import(source, ready)
             }
             Self::Locate {
                 folder,
-                held,
                 path,
                 wanted,
                 replace,
             } => {
-                let (located, ready) =
-                    assets::prepare_locate(task, &folder, held, &path, &wanted, replace)?;
+                let (located, ready) = assets::prepare_locate(
+                    task,
+                    &folder,
+                    Held::default(),
+                    &path,
+                    &wanted,
+                    replace,
+                )?;
                 Prepared::Locate(located, ready)
             }
-            Self::Bring {
-                from,
-                to,
-                held,
-                contents,
-            } => Prepared::Bring(assets::prepare_bring(task, &from, &to, held, &contents)?),
-            Self::Verify {
-                folder,
-                held,
-                contents,
-            } => {
+            Self::Bring { from, to, contents } => Prepared::Bring(assets::prepare_bring(
+                task,
+                &from,
+                &to,
+                Held::default(),
+                &contents,
+            )?),
+            Self::Verify { folder, contents } => {
                 let checked = folder.verify(&task.files, &contents, task.progress);
-                drop(held);
                 Prepared::Verify(checked)
             }
-            Self::Survey { folder, held, keep } => {
-                let survey = assets::prepare_survey(task, &folder, &keep, held.is_none())?;
-                drop(held);
+            Self::Survey {
+                folder,
+                keep,
+                purging,
+            } => {
+                let survey = assets::prepare_survey(task, &folder, &keep, purging)?;
                 Prepared::Survey(survey)
             }
-            Self::Restore {
-                folder,
-                held,
-                batch,
-            } => {
-                let found = assets::prepare_restore(task, &folder, held, batch.as_deref())?;
+            Self::Restore { folder, batch } => {
+                let found =
+                    assets::prepare_restore(task, &folder, Held::default(), batch.as_deref())?;
                 Prepared::Restore(found)
             }
         })

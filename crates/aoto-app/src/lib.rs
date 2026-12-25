@@ -755,20 +755,12 @@ impl App {
         self.commit(running, finished).map(Begun::Done)
     }
 
-    /// いまの文書の音声ファイルのフォルダと、仕事がそれを押さえておくもの。
-    fn folder_for_a_job(&self) -> Result<(AssetFolder, Held), Error> {
-        let folder = self.asset_folder()?;
-        let mut held = Held::default();
-        held.follow(&folder);
-        Ok((folder, held))
-    }
-
     /// 音声ファイルの取り込みを始める。参照を足せないと分かっているときは、写さない。
     fn import(&mut self, request: &Request, path: &Path) -> Result<Begun, Error> {
         self.document.session().project().check_room_for_asset()?;
-        let (folder, held) = self.folder_for_a_job()?;
+        let folder = self.asset_folder()?;
         let path = path.to_owned();
-        self.begin(request, Commit::Import, Plan::Import { folder, held, path })
+        self.begin(request, Commit::Import, Plan::Import { folder, path })
     }
 
     /// なくなった・書き換えられた音声ファイルを戻す仕事を始める (`replace` なら、違う中身に替える)。
@@ -781,10 +773,9 @@ impl App {
     ) -> Result<Begun, Error> {
         let asset = self.document.session().project().asset(asset)?;
         let (asset, wanted) = (asset.id, asset.source.content);
-        let (folder, held) = self.folder_for_a_job()?;
+        let folder = self.asset_folder()?;
         let plan = Plan::Locate {
             folder,
-            held,
             path: path.to_owned(),
             wanted,
             replace,
@@ -799,28 +790,19 @@ impl App {
             let missing = std::io::ErrorKind::NotFound.into();
             return Err(FileError::io_at(&from.path())(missing).into());
         }
-        let (to, held) = self.folder_for_a_job()?;
+        let to = self.asset_folder()?;
         let commit = Commit::Collect { from: from.path() };
         let contents = self.document.session().asset_contents();
-        let plan = Plan::Bring {
-            from,
-            to,
-            held,
-            contents,
-        };
+        let plan = Plan::Bring { from, to, contents };
         self.begin(request, commit, plan)
     }
 
     /// 使っている音声ファイルの中身を、すべて確かめる仕事を始める。
     fn verify(&mut self, request: &Request) -> Result<Begun, Error> {
         let contents = aoto_file::used_now(self.document.session());
-        match self.folder_for_a_job() {
-            Ok((folder, held)) if !contents.is_empty() => {
-                let plan = Plan::Verify {
-                    folder,
-                    held,
-                    contents,
-                };
+        match self.asset_folder() {
+            Ok(folder) if !contents.is_empty() => {
+                let plan = Plan::Verify { folder, contents };
                 self.begin(request, Commit::Verify, plan)
             }
             // 読むものがない。
@@ -847,25 +829,27 @@ impl App {
 
     /// 使われていない音声ファイルを確かめる仕事を始める。`purge` なら、確定で隔離する。
     fn unused(&mut self, request: &Request, purge: bool) -> Result<Begun, Error> {
-        let (folder, held) = self.folder_for_a_job()?;
+        let folder = self.asset_folder()?;
         let references = self.references()?;
-        let (commit, held) = if purge {
-            drop(held);
+        let commit = if purge {
             assets::may_purge(&folder, &mut self.held, &references)?;
-            (Commit::Purge, None)
+            Commit::Purge
         } else {
-            (Commit::Unused, Some(held))
+            Commit::Unused
         };
-        let keep = references.keep;
-        self.begin(request, commit, Plan::Survey { folder, held, keep })
+        let plan = Plan::Survey {
+            folder,
+            keep: references.keep,
+            purging: purge,
+        };
+        self.begin(request, commit, plan)
     }
 
     /// 隔離した音声ファイルを、もとの場所に戻す仕事を始める。
     fn restore(&mut self, request: &Request, batch: Option<&str>) -> Result<Begun, Error> {
-        let (folder, held) = self.folder_for_a_job()?;
+        let folder = self.asset_folder()?;
         let plan = Plan::Restore {
             folder,
-            held,
             batch: batch.map(str::to_owned),
         };
         self.begin(request, Commit::Restore, plan)
@@ -887,18 +871,11 @@ impl App {
                 self.may_begin(aoto_ipc::Expected::NOTHING)?;
                 self.document.check_save(target, acknowledged)?;
                 let to = AssetFolder::of_project(target)?;
-                let mut held = Held::default();
-                held.follow(&to);
                 let commit = Commit::Save {
                     path: target.to_owned(),
                     acknowledged,
                 };
-                let plan = Plan::Bring {
-                    from,
-                    to,
-                    held,
-                    contents,
-                };
+                let plan = Plan::Bring { from, to, contents };
                 return self.begin(request, commit, plan);
             }
         }
@@ -1176,13 +1153,7 @@ impl App {
                 recovered: Box::new(recovered),
                 replacing: self.document.session().revision(),
             };
-            let plan = Plan::Bring {
-                from,
-                to,
-                // このフォルダは、記録のフォルダの排他が守っている。
-                held: Held::default(),
-                contents,
-            };
+            let plan = Plan::Bring { from, to, contents };
             return self.begin(request, commit, plan);
         }
         let left_behind = self.replace_with(journal, recovered, matches, None)?;

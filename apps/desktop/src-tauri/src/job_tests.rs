@@ -187,3 +187,31 @@ fn progress_is_told_when_it_changes_and_again_from_time_to_time_until_the_end() 
     assert_eq!(feed.next(None).expect("ended").job, None);
     assert!((0..100).all(|_| feed.next(None).is_none()));
 }
+
+/// 準備は、`app` の錠を取らずに進む: ほかの依頼が錠を持ったままでも、読み終えるところまで行く。
+#[test]
+fn the_preparation_does_not_need_the_app_lock() {
+    let bench = Bench::new("lock");
+    answer(&bench.state, &bench.import()).expect("begin");
+    let work = bench.work();
+    std::thread::scope(|scope| {
+        let app = bench.state.app();
+        let told = scope.spawn(|| bench.state.work_through(work));
+        let started = std::time::Instant::now();
+        loop {
+            let job = app.job().expect("the job");
+            if Some(job.done_bytes) == job.total_bytes {
+                break;
+            }
+            if started.elapsed() > Duration::from_secs(20) {
+                // 錠を放してから落ちる (放さないと、準備のスレッドを待ち続ける)。
+                drop(app);
+                panic!("準備が、app の錠を待っています: {job:?}");
+            }
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        drop(app);
+        assert!(matches!(told.join().expect("join"), Told::Ended(_)));
+    });
+    assert_eq!(bench.assets(), 1);
+}

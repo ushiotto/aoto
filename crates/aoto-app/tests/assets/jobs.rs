@@ -47,12 +47,17 @@ struct Stop {
 )]
 type Parking = Arc<std::sync::Mutex<Option<Stop>>>;
 
+/// 確定の途中 (依頼を実行するスレッドが、次に記録へ書く直前) に、1 度だけすること。
+#[expect(clippy::disallowed_types, reason = "テストの道具。App は持たない")]
+type Between = Arc<std::sync::Mutex<Option<Box<dyn FnOnce() + Send>>>>;
+
 /// 量を数え、準備を、決めた回数めの操作の直前で止めるファイルシステム。
 #[derive(Clone, Default)]
 struct Watched {
     /// 準備がした操作の数。
     steps: Arc<AtomicUsize>,
     stop: Parking,
+    between: Between,
     /// 準備のほか (依頼を実行するスレッド) が、読み書きしたバイト数と、書き出しを待った回数。
     short_bytes: Arc<AtomicU64>,
     short_syncs: Arc<AtomicUsize>,
@@ -112,6 +117,12 @@ impl Files for Watched {
     fn write(&self, file: &mut File, bytes: &[u8]) -> std::io::Result<()> {
         self.step();
         self.moved(bytes.len());
+        if !PREPARING.get() {
+            let between = self.between.lock().expect("lock").take();
+            if let Some(act) = between {
+                act();
+            }
+        }
         Disk.write(file, bytes)
     }
     fn sync(&self, file: &File) -> std::io::Result<()> {
@@ -939,4 +950,134 @@ fn a_job_that_breaks_or_cannot_start_does_not_block_the_next_one() {
     let error = app.execute(&request).map(drop).expect_err("no worker");
     assert!(matches!(error, Error::NoWorker(_)), "{error}");
     assert_eq!(app.job(), None);
+}
+
+/// 中身の名前にもうあったファイルが、確かめたあとで (同じ長さの) 別の中身に替わったら、それを指す参照は足さない。
+#[test]
+fn a_destination_that_changed_after_it_was_checked_is_not_referenced() {
+    let mut scene = Scene::new(Kind::Import, 5_000);
+    let source = scene.workspace.at("snare.wav");
+    let bytes = std::fs::read(&source).expect("read");
+    let there = scene
+        .workspace
+        .at(FOLDER)
+        .join(asset_file_name(&Identity::of(&bytes)));
+    std::fs::write(&there, &bytes).expect("write");
+    let (_, work) = scene.begin();
+    let finished = work.run();
+    let other = long_wav(9, 5_000);
+    assert_eq!(other.len(), bytes.len());
+    std::fs::write(&there, &other).expect("write");
+    scene.app.execute(finished).expect_err("it changed");
+    assert_eq!(scene.project().assets.len(), 2);
+    assert_eq!(std::fs::read(&there).expect("read"), other);
+    assert_no_leftovers(&tree(&scene.workspace.dir), "changed");
+}
+
+/// 写しているあいだに、フォルダが別のものに替わったら (名前は同じ)、写した先は、いまの文書のフォルダではない。
+#[test]
+fn a_folder_that_was_swapped_meanwhile_gets_no_reference() {
+    let mut scene = Scene::new(Kind::Import, 5_000);
+    let folder = scene.workspace.at(FOLDER);
+    let (_, work) = scene.begin();
+    let finished = work.run();
+    std::fs::rename(&folder, scene.workspace.at("moved")).expect("rename");
+    std::fs::create_dir(&folder).expect("dir");
+    scene.app.execute(finished).expect_err("another folder");
+    assert_eq!(scene.project().assets.len(), 2);
+    assert_eq!(scene.workspace.wavs(FOLDER), 0);
+    assert_no_leftovers(&tree(&scene.workspace.dir), "swapped");
+}
+
+/// 使われているかは、移す直前に数え直す: 調べているあいだに使われはじめたファイルは、並べないし、移さない。
+#[test]
+fn a_file_that_came_into_use_during_the_survey_stays() {
+    for kind in [Kind::Unused, Kind::Purge] {
+        let mut scene = Scene::new(kind, 5_000);
+        let bytes = std::fs::read(scene.workspace.at("snare.wav")).expect("read");
+        let content = Identity::of(&bytes);
+        let (_, work) = scene.begin();
+        let finished = work.run();
+        let source = AssetSource {
+            name: "snare.wav".to_owned(),
+            content,
+            channels: 1,
+            sample_rate: 48_000,
+            frames: 2_500,
+        };
+        let used = Command::AssetAdd {
+            source: Box::new(source),
+        };
+        run(&mut scene.app, &dispatch(used));
+        let view = scene.app.execute(finished).expect("done");
+        assert_eq!(report(&view).unused, [], "{kind:?}");
+        let there = scene.workspace.at(FOLDER).join(asset_file_name(&content));
+        assert!(there.exists(), "{kind:?}");
+    }
+}
+
+/// やめると言われた準備は、残りを読まずに終わる。やめた理由は、最初のもの。
+#[test]
+fn a_cancelled_preparation_stops_reading_and_keeps_the_first_reason() {
+    for kind in [Kind::Import, Kind::Verify, Kind::SaveAs, Kind::Purge] {
+        let mut scene = Scene::new(kind, 4_000_000);
+        let (_, work) = scene.begin();
+        let Ok(parked) = scene.park(work, 4) else {
+            panic!("{kind:?}: 4 回も読まずに終わりました");
+        };
+        run(&mut scene.app, &Request::JobCancel { job: None });
+        run(&mut scene.app, &Request::New { expected: ANY });
+        let finished = parked.finish();
+        let steps = scene.files.steps.load(Ordering::SeqCst);
+        // 止めたところの続きの 1 回と、書きかけの片付け。
+        assert!(
+            steps <= 9,
+            "{kind:?}: やめたあとも、{steps} 回まで進みました"
+        );
+        assert_eq!(why(scene.app.execute(finished)), Stopped::Asked);
+    }
+}
+
+/// 別の `App` が始めた仕事の結果は、進んでいる仕事のものとして受け取らない。
+#[test]
+fn a_result_of_another_job_is_dropped_and_the_running_job_goes_on() {
+    let mut scene = Scene::new(Kind::Import, 5_000);
+    let mut elsewhere = Scene::new(Kind::Import, 5_000);
+    let (_, foreign) = elsewhere.begin();
+    let (id, work) = scene.begin();
+    let error = scene
+        .app
+        .execute(foreign.run())
+        .map(drop)
+        .expect_err("foreign");
+    assert!(matches!(error, Error::NoSuchJob), "{error}");
+    assert_eq!(scene.app.job().expect("still running").id, id);
+    assert_no_leftovers(&tree(&elsewhere.workspace.dir), "foreign");
+    let view = scene.app.execute(work.run()).expect("landed");
+    scene.landed(Kind::Import, &view);
+}
+
+/// 名前を付けてから参照を書き留めるまでのあいだに、ほかの aoto が片付けようとしても、断られる。
+/// (そのフォルダは、この取り込みが初めて作ったもの: それまで、誰も押さえていない。)
+#[test]
+fn a_purge_by_another_aoto_in_the_middle_of_a_commit_is_refused() {
+    let workspace = Workspace::new("jobs-between");
+    let files = Watched::default();
+    let (works, received) = channel();
+    let mut app = workspace.app_on(files.clone()).with_worker(Queue(works));
+    let song = workspace.at("one.aoto");
+    run(&mut app, &save(Some(song.clone())));
+    let mut other = App::with_recovery(aoto_core::Session::default(), &workspace.at("r2"), |_| {});
+    run(&mut other, &open(song));
+    run(&mut app, &import(workspace.at("kick.wav")));
+    let finished = received.try_recv().expect("work").run();
+    let (said, heard) = channel();
+    *files.between.lock().expect("lock") = Some(Box::new(move || {
+        let purged = other.execute(&PURGE).map(drop);
+        said.send(purged.map_err(|error| is_not_purged(&error)))
+            .expect("send");
+    }));
+    app.execute(finished).expect("landed");
+    assert_eq!(heard.try_recv().expect("the purge was tried"), Err(true));
+    assert_eq!(workspace.wavs("one.aoto.assets"), 1);
 }
