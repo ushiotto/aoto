@@ -66,6 +66,22 @@ fn close_edit() -> impl Strategy<Value = Command> {
     ]
 }
 
+/// 1 つのデバイス (トラック 1・2 のクラッシャー) の、ビット数とレートを一緒に書き換えるバッチ。順番は、たまに逆になる。
+fn crush_pair() -> impl Strategy<Value = Vec<Command>> {
+    (1usize..3, 1u8..5, 0u8..4, prop::bool::weighted(0.2)).prop_map(
+        |(track, bits, rate, reversed)| {
+            let mut commands = vec![
+                Command::tune(track, ParamId::CrushBits, f32::from(bits)),
+                Command::tune(track, ParamId::CrushRateHz, 100.0 + f32::from(rate)),
+            ];
+            if reversed {
+                commands.reverse();
+            }
+            commands
+        },
+    )
+}
+
 fn close_step() -> impl Strategy<Value = Step> {
     let key = || {
         prop_oneof![
@@ -77,6 +93,7 @@ fn close_step() -> impl Strategy<Value = Step> {
         8 => (close_edit(), key()).prop_map(|(command, key)| Step::One(command, key)),
         4 => (prop::collection::vec(close_edit(), 1..4), key())
             .prop_map(|(commands, key)| Step::Batch(commands, key)),
+        4 => (crush_pair(), key()).prop_map(|(commands, key)| Step::Batch(commands, key)),
         1 => Just(Step::One(Command::Undo, None)),
         1 => Just(Step::One(Command::Redo, None)),
     ]
@@ -465,6 +482,89 @@ proptest! {
         s.dispatch_with(&command(100), None, Some("drag")).expect("edit");
         prop_assert_eq!(s.undo_depth(), untouched.undo_depth() + 2);
     }
+
+    /// 1 つのデバイスの同じパラメータの組を、同じ合言葉のバッチで k 回書き換えても、Undo 1 回でジェスチャーの前に戻る
+    /// (EQ のハンドルのドラッグ)。片方の値が動かない回があっても同じ。
+    #[test]
+    fn k_batches_on_the_same_parameters_of_one_device_are_one_undo_step(
+        before in prop::collection::vec(step(), 0..12),
+        values in prop::collection::vec((1u16..200, 0i8..4), 1..12),
+    ) {
+        let mut s = Session::demo();
+        for step in &before {
+            let _ = run(&mut s, step);
+        }
+        s.dispatch(&Command::TrackAdd { name: "EQ".to_owned() }).expect("track");
+        let track = s.project().tracks.len();
+        s.dispatch(&Command::DeviceInsert { track: track.into(), position: 2, kind: DeviceKind::Eq }).expect("eq");
+        let set = |param, value: f32| Command::DeviceSetParam {
+            track: track.into(), device: 2.into(), param, value: value.into(),
+        };
+        let untouched = s.clone();
+        for (hz, db) in &values {
+            let moved = [
+                set(ParamId::EqBell1Hz, 20.0 * f32::from(*hz)),
+                set(ParamId::EqBell1Db, f32::from(*db)),
+            ];
+            s.transact(&moved, None, Some("band")).expect("edit");
+            prop_assert_eq!(s.undo_depth(), untouched.undo_depth() + 1, "k 回でも 1 段");
+        }
+        let after = bytes(&s);
+        s.dispatch(&Command::Undo).expect("undo");
+        prop_assert_eq!(differ(&bytes(&s), &bytes(&untouched)), None);
+        s.dispatch(&Command::Redo).expect("redo");
+        prop_assert_eq!(differ(&bytes(&s), &after), None);
+    }
+}
+
+/// バッチがまとまるのは、同じデバイスの同じパラメータの組だけ。
+#[test]
+fn a_batch_merges_only_onto_the_same_parameters_of_the_same_device() {
+    let mut s = Session::demo();
+    let set = |track: usize, param, value: f32| Command::tune(track, param, value);
+    let pair = |track: usize, bits: f32, rate: f32| {
+        [
+            set(track, ParamId::CrushBits, bits),
+            set(track, ParamId::CrushRateHz, rate),
+        ]
+    };
+    let k = Some("k");
+    s.transact(&pair(1, 8.0, 100.0), None, k).expect("first");
+    s.transact(&pair(1, 7.0, 200.0), None, k).expect("again");
+    assert_eq!(s.undo_depth(), 1);
+    s.transact(&pair(2, 7.0, 200.0), None, k).expect("other");
+    assert_eq!(s.undo_depth(), 2, "別のデバイス");
+    s.transact(&pair(2, 6.0, 300.0), None, Some("l"))
+        .expect("key");
+    assert_eq!(s.undo_depth(), 3, "別の合言葉");
+    s.dispatch_with(&set(2, ParamId::CrushBits, 5.0), None, Some("l"))
+        .expect("one");
+    assert_eq!(s.undo_depth(), 4, "組と 1 つ");
+    s.transact(&pair(2, 4.0, 400.0), None, Some("l"))
+        .expect("pair");
+    assert_eq!(s.undo_depth(), 5, "1 つと組");
+    // 同じパラメータが 2 度出るバッチは、値がつながっていてもまとめない。
+    let twice = [set(1, ParamId::GainDb, 1.0), set(1, ParamId::GainDb, 0.0)];
+    s.transact(&twice, None, Some("m")).expect("twice");
+    s.transact(&twice, None, Some("m")).expect("twice");
+    assert_eq!(s.undo_depth(), 7);
+}
+
+/// レビュー (#107): 違うトラックの、違うパラメータの組は、同じ合言葉で続けてもまとめない (1 つのデバイスではない)。
+#[test]
+fn a_batch_across_two_tracks_never_merges_even_when_its_parameters_differ() {
+    let mut s = Session::demo();
+    let across = |db: f32, bits: f32| {
+        [
+            Command::tune(1, ParamId::GainDb, db),
+            Command::tune(2, ParamId::CrushBits, bits),
+        ]
+    };
+    s.transact(&across(3.0, 8.0), None, Some("k"))
+        .expect("first");
+    s.transact(&across(5.0, 7.0), None, Some("k"))
+        .expect("again");
+    assert_eq!(s.undo_depth(), 2);
 }
 
 #[test]
@@ -515,7 +615,7 @@ fn a_gesture_merges_only_the_same_key_and_the_same_target() {
     s.dispatch_with(&add, None, Some("c")).expect("c");
     s.dispatch_with(&add, None, Some("c")).expect("c");
     assert_eq!(depth(&s), 8);
-    // 変更が 2 つ以上あるバッチは、同じ合言葉でもまとまらない。まとめないほうが、いつでも安全。
+    // 2 つのデバイスにまたがるバッチは、同じ合言葉でもまとまらない。まとめないほうが、いつでも安全。
     let both = |db: f32| [gain(1, db), gain(2, db)];
     s.transact(&both(1.0), None, Some("d")).expect("d");
     s.transact(&both(2.0), None, Some("d")).expect("d");

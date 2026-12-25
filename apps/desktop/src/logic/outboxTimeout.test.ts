@@ -5,12 +5,12 @@ import { outboxApp as app } from "../test/outboxHarness";
 import type { View } from "../types";
 import { ANSWER_TIMEOUT_MS, WAITING_NOTICE_MS } from "./outbox";
 import type { Outcome } from "./refusal";
-import { believedOf, dispatchRequest } from "./request";
+import { believedOf, commandsRequest } from "./request";
 
 const at = (revision: number): View => view({ revision, sequence: String(revision) });
 const ok = (revision: number): Outcome => ({ ok: true, view: at(revision) });
-const undo = (base: View) => dispatchRequest({ type: "undo" }, believedOf(base));
-const faster = (base: View) => dispatchRequest({ type: "tempo_set", bpm: base.project.tempo + 1 }, believedOf(base));
+const undo = (base: View) => commandsRequest([{ type: "undo" }], believedOf(base));
+const faster = (base: View) => commandsRequest([{ type: "tempo_set", bpm: base.project.tempo + 1 }], believedOf(base));
 
 // レビュー (#86): 答えが返らない依頼は、何も出さずに、うしろの操作を永久に止めていた。
 test("a request that never answers is announced, then given up as unknown without being sent again", async () => {

@@ -7,11 +7,13 @@
 // Space (再生・停止) は、切り替えの Command 1 つを出す。画面が「鳴っているか」を見て送り分けると、答えの前にもう 1 度
 // 押したときに同じ向きを 2 度送る。キーを決める場所は、ここだけ。
 import { createSelected, deleteClip, deleteNote, moveSelection, nudgeNote } from "./keyActions";
+import { nudgeDevice, nudgeParam, resetFocused } from "./chainKeys";
 import { KEYLESS } from "./keyless";
 import {
   ARROWS,
   cmd,
   DELETE,
+  FINE_ARROWS,
   file,
   key,
   resolveIn,
@@ -37,6 +39,8 @@ const local =
 
 const PANEL = "欄を開け閉めするだけで、アプリの状態は変えない";
 const PART = "部品が持つ編集中の状態 (確認・入力の途中・ドラッグ) を動かすだけで、アプリには何も送らない";
+/** ダイアログのボタンを移る操作の理由。 */
+const FOCUS = "フォーカスをダイアログの中に留めるだけ";
 
 /**
  * 操作の一覧。画面が受け付けるキーと、画面が送る操作のすべて (キーの無いものも)。
@@ -116,6 +120,38 @@ const TABLE = [
     produces: { kind: "actions", commands: ["note_move"], build: nudgeNote },
   },
   {
+    id: "param_step",
+    label: "フォーカスのあるつまみを 1 刻み動かす (EQ のハンドルは、←→ 周波数、↑↓ ゲイン)",
+    chords: ARROWS,
+    areas: ["chain"],
+    repeat: true,
+    produces: { kind: "actions", commands: ["device_set_param"], build: nudgeParam(false) },
+  },
+  {
+    id: "param_step_fine",
+    label: "フォーカスのあるつまみを細かく動かす",
+    chords: FINE_ARROWS,
+    areas: ["chain"],
+    repeat: true,
+    produces: { kind: "actions", commands: ["device_set_param"], build: nudgeParam(true) },
+  },
+  {
+    id: "param_reset",
+    label: "フォーカスのあるつまみを既定値に戻す",
+    chords: DELETE,
+    areas: ["chain"],
+    repeat: false,
+    produces: { kind: "actions", commands: ["device_set_param"], build: resetFocused },
+  },
+  {
+    id: "device_shift",
+    label: "フォーカスのあるデバイスを、チェーンの中で 1 つ前・1 つうしろへ動かす",
+    chords: [cmd("ArrowUp"), cmd("ArrowDown")],
+    areas: ["chain"],
+    repeat: true,
+    produces: { kind: "actions", commands: ["device_move"], build: nudgeDevice },
+  },
+  {
     id: "preferences",
     label: "音声の設定を開く・閉じる",
     chords: [cmd(",")],
@@ -141,7 +177,7 @@ const TABLE = [
   },
   {
     id: "confirm",
-    label: "名前の入力を確定する。トラック名の上では、名前を書き換える",
+    label: "名前や値の入力を確定する。トラック名・つまみの上では、書き換えを始める",
     chords: [key("Enter")],
     areas: ["global"],
     repeat: false,
@@ -149,7 +185,7 @@ const TABLE = [
   },
   {
     id: "rename",
-    label: "トラック名の上で、名前を書き換える",
+    label: "トラック名の上で名前を、つまみの上で値を書き換える",
     chords: [key("F2")],
     areas: ["global"],
     repeat: false,
@@ -161,11 +197,7 @@ const TABLE = [
     chords: [key("Tab")],
     areas: ["dialog"],
     repeat: true,
-    produces: {
-      kind: "ui",
-      reason: "フォーカスをダイアログの中に留めるだけ",
-      build: () => ({ type: "focus", step: 1 }),
-    },
+    produces: { kind: "ui", reason: FOCUS, build: () => ({ type: "focus", step: 1 }) },
   },
   {
     id: "focus_previous",
@@ -173,11 +205,7 @@ const TABLE = [
     chords: [{ key: "Tab", shift: true }],
     areas: ["dialog"],
     repeat: true,
-    produces: {
-      kind: "ui",
-      reason: "フォーカスをダイアログの中に留めるだけ",
-      build: () => ({ type: "focus", step: -1 }),
-    },
+    produces: { kind: "ui", reason: FOCUS, build: () => ({ type: "focus", step: -1 }) },
   },
   ...KEYLESS,
 ] as const satisfies readonly Operation[];

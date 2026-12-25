@@ -1,0 +1,48 @@
+// テスト用の、EQ とサチュレーター。必要なところだけ上書きして使う。
+import type { Placed } from "../logic/chain";
+
+/** 新しく挿した EQ (値は、表の既定値)。 */
+export function eqDevice(overrides: Partial<Placed<"eq">> = {}): Placed<"eq"> {
+  return {
+    id: 1006,
+    bypassed: false,
+    kind: "eq",
+    eq_low_cut: "disabled",
+    eq_low_cut_hz: 80,
+    eq_low_cut_q: 0.70710677,
+    eq_low_shelf: "enabled",
+    eq_low_shelf_hz: 120,
+    eq_low_shelf_db: 0,
+    eq_low_shelf_q: 0.70710677,
+    eq_bell1: "enabled",
+    eq_bell1_hz: 500,
+    eq_bell1_db: 0,
+    eq_bell1_q: 1,
+    eq_bell2: "enabled",
+    eq_bell2_hz: 3000,
+    eq_bell2_db: 0,
+    eq_bell2_q: 1,
+    eq_high_shelf: "enabled",
+    eq_high_shelf_hz: 8000,
+    eq_high_shelf_db: 0,
+    eq_high_shelf_q: 0.70710677,
+    eq_high_cut: "disabled",
+    eq_high_cut_hz: 12_000,
+    eq_high_cut_q: 0.70710677,
+    ...overrides,
+  };
+}
+
+/** 新しく挿したサチュレーター (値は、表の既定値)。 */
+export function saturatorDevice(overrides: Partial<Placed<"saturator">> = {}): Placed<"saturator"> {
+  return {
+    id: 1007,
+    bypassed: false,
+    kind: "saturator",
+    sat_shape: "tanh",
+    sat_drive_db: 0,
+    sat_output_db: 0,
+    sat_mix: 1,
+    ...overrides,
+  };
+}

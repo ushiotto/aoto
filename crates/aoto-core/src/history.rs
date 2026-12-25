@@ -38,7 +38,11 @@
 //!
 //! まとめた段は「まえの値は直前の変更のもの、あとの値は今回の変更のもの」の変更 1 つになる ([`Change::followed_by`])。
 //! 変更が 1 つで宛先もパラメータも同じなので、これは「直前の段のあとに今回の編集を適用したもの」とちょうど同じ働きをする。
-//! それ以外 (変更が 2 つ以上あるバッチ、足す・消す・入れ替える編集、はみ出すノートを消すクリップの長さの変更、
+//!
+//! 変更が 2 つ以上あるバッチがまとまるのは、1 つの場合だけ: 直前の段も今回のバッチも、**同じデバイスの、同じパラメータの組**を
+//! 同じ順に書き換えるだけのとき (EQ のハンドルを動かすと、周波数とゲインが一緒に変わる)。組ごとに、上の決まりでまとめる。
+//!
+//! それ以外 (ほかの変更が 2 つ以上あるバッチ、足す・消す・入れ替える編集、はみ出すノートを消すクリップの長さの変更、
 //! 別のパラメータ) は、まとめずに新しい段にする: まとめないのは、いつでも安全。
 //! 合言葉は続いたままなので、そのあとの同じパラメータの編集は、新しい段にまとまる。
 //!
@@ -1156,14 +1160,50 @@ impl Entry {
         size_of::<Self>() + self.changes.iter().map(Change::bytes).sum::<usize>()
     }
 
-    /// この段のすぐあとに `changes` を適用したのと同じ働きをする、変更 1 つ。この段も `changes` も変更が
-    /// ちょうど 1 つで、それが 1 つにできる ([`Change::followed_by`]) ときだけ `Some`。
-    fn followed_by(&self, changes: &[Change]) -> Option<Change> {
-        match (self.changes.as_slice(), changes) {
-            ([mine], [next]) => mine.followed_by(next),
-            _ => None,
+    /// この段のすぐあとに `changes` を適用したのと同じ働きをする、変更の並び。まとめられるときだけ `Some`:
+    ///
+    /// - どちらも変更がちょうど 1 つで、それが 1 つにできる ([`Change::followed_by`])。
+    /// - どちらも、1 つのデバイスの、互いに違うパラメータの書き換えだけの並びで、同じパラメータが同じ順に並び、
+    ///   1 つずつが 1 つにできる (EQ のハンドルのように、1 回の動きが周波数とゲインを一緒に変えるもの)。
+    ///   違うパラメータの書き換えは順番によらないので、組ごとにまとめても働きは変わらない。
+    fn followed_by(&self, changes: &[Change]) -> Option<Vec<Change>> {
+        let mergeable = match (self.changes.as_slice(), changes) {
+            ([_], [_]) => true,
+            (mine, next) => {
+                mine.len() == next.len()
+                    && one_device(mine).is_some_and(|device| one_device(next) == Some(device))
+            }
+        };
+        if !mergeable {
+            return None;
         }
+        self.changes
+            .iter()
+            .zip(changes)
+            .map(|(mine, next)| mine.followed_by(next))
+            .collect()
     }
+}
+
+/// `changes` が、1 つのデバイスの、互いに違うパラメータの書き換えだけなら、そのデバイス。
+fn one_device(changes: &[Change]) -> Option<DeviceId> {
+    let mut seen = Vec::with_capacity(changes.len());
+    for change in changes {
+        let Change::Param {
+            device_id, param, ..
+        } = change
+        else {
+            return None;
+        };
+        if seen
+            .iter()
+            .any(|(device, other)| device != device_id || other == param)
+        {
+            return None;
+        }
+        seen.push((*device_id, *param));
+    }
+    seen.first().map(|(device, _)| *device)
 }
 
 /// Undo / Redo の履歴。[`crate::Session`] が 1 つ持つ。
@@ -1315,10 +1355,10 @@ impl History {
             .back_mut()
             .filter(|_| continues)
             .and_then(|last| Some((last.followed_by(&changes)?, last)));
-        if let Some((change, last)) = merged {
+        if let Some((merged, last)) = merged {
             // まとめると、段の大きさが変わることがある (名前の長さなど)。数え直す。
             let before = last.bytes();
-            last.changes = vec![change];
+            last.changes = merged;
             last.position = position;
             let after = last.bytes();
             self.bytes = self.bytes - before + after;

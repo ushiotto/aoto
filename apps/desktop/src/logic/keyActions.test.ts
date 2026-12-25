@@ -1,7 +1,6 @@
 import { expect, test } from "vitest";
-import { clip, note, project, track, view } from "../test/fixtures";
+import { commandOf, clip, note, project, track, view } from "../test/fixtures";
 import type { Project } from "../types";
-import { commandOf } from "./action";
 import { createSelected, deleteClip, deleteNote, moveSelection, nudgeNote } from "./keyActions";
 import type { Context, Focus } from "./keyPress";
 import type { Slot } from "./slots";

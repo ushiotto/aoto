@@ -21,6 +21,7 @@ import {
 import type { MeterFeed } from "../hooks/useMeters";
 import type { Track } from "../types";
 import { Choice } from "./Choice";
+import { OpButton } from "./OpButton";
 import { Stepper } from "./Stepper";
 import { TrackMixer } from "./TrackMixer";
 import type { Action } from "../logic/action";
@@ -28,14 +29,17 @@ import type { Action } from "../logic/action";
 interface Props {
   track: Track;
   meters: MeterFeed;
+  /** このトラックのデバイスチェーンの欄が開いているか。 */
+  chained: boolean;
   run: (action: Action) => void;
+  toggleChain: () => void;
 }
 
 /**
  * トラックの音作り (音源、Gain、歪み、ビットクラッシャー、フィルター) と、その下にミキサー。
  * それぞれ、チェーンの中で最初のその種類のデバイスを動かす。その種類のデバイスがなければ、その項目は出ない。
  */
-export function TrackStrip({ track, meters, run }: Props) {
+export function TrackStrip({ track, meters, chained, run, toggleChain }: Props) {
   const { instrument, drive, crush, filter, gain } = chainOf(track);
   return (
     <div className="strip">
@@ -50,6 +54,16 @@ export function TrackStrip({ track, meters, run }: Props) {
               run(setInstrument(track, instrument, value));
             }}
           />
+          <OpButton
+            operation="chain_open"
+            className="switch"
+            aria-label={`${track.name} のデバイスチェーン`}
+            aria-pressed={chained}
+            title={chained ? "デバイスチェーンを閉じる" : "デバイスチェーンを開く"}
+            onClick={toggleChain}
+          >
+            FX
+          </OpButton>
         </div>
       )}
       {gain && (

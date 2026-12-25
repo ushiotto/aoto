@@ -3,7 +3,7 @@ import { tooltipOf } from "../logic/keyHelp";
 import { phaseOf, slotClasses } from "../logic/launch";
 import { clipClick, creatable, createClip, isSelected, slotsOf, type Slot } from "../logic/slots";
 import type { MeterFeed } from "../hooks/useMeters";
-import type { Scene, SceneId, SlotPhase, SlotState, Track } from "../types";
+import type { Scene, SceneId, SlotPhase, SlotState, Track, TrackId } from "../types";
 import { TrackHead } from "./TrackHead";
 import { TrackStrip } from "./TrackStrip";
 import type { Action } from "../logic/action";
@@ -20,8 +20,11 @@ interface Props {
   moving: boolean;
   selected: Slot | null;
   meters: MeterFeed;
+  /** このトラックのデバイスチェーンの欄が開いているか。 */
+  chained: boolean;
   run: (action: Action) => void;
   select: (at: Slot) => void;
+  showChain: (track: TrackId | null) => void;
 }
 
 /** 状態の印と、読み上げと説明に足す言葉。 */
@@ -36,7 +39,8 @@ const emptyTitle = (active: readonly SlotState[]) =>
   active.length > 0 ? "クリックで停止 (次の境界で。もう一度でいますぐ)" : tooltipOf("clip_create");
 
 /** 1 トラックの列: 名前、クリップのスロット、音作り、ミキサー。 */
-export function TrackColumn({ track, scenes, number, active, moving, selected, meters, run, select }: Props) {
+export function TrackColumn(props: Props) {
+  const { track, scenes, number, active, moving, selected, meters, chained, run, select, showChain } = props;
   /** 1 打めから何も鳴っていなかった、空のスロット。 */
   const idle = useRef<SceneId | null>(null);
   return (
@@ -74,7 +78,15 @@ export function TrackColumn({ track, scenes, number, active, moving, selected, m
           );
         })}
       </div>
-      <TrackStrip track={track} meters={meters} run={run} />
+      <TrackStrip
+        track={track}
+        meters={meters}
+        chained={chained}
+        run={run}
+        toggleChain={() => {
+          showChain(chained ? null : track.id);
+        }}
+      />
     </section>
   );
 }

@@ -12,9 +12,11 @@ export interface Bars {
   rms: readonly [number, number];
   /** いまの窓に、0 dB を超えたサンプルがある。 */
   over: boolean;
+  /** その、0 dB を超えたサンプルの数。 */
+  samplesOver: number;
 }
 
-export const SILENT: Bars = { peak: [0, 0], rms: [0, 0], over: false };
+export const SILENT: Bars = { peak: [0, 0], rms: [0, 0], over: false, samplesOver: 0 };
 
 /** dBFS の大きさの、棒の長さ (0 から 100)。無音 (null) は 0。 */
 export function lengthOf(db: number | null): number {
@@ -23,16 +25,19 @@ export function lengthOf(db: number | null): number {
   return Math.round(Math.min(1, Math.max(0, share)) * 100);
 }
 
-function barsOf({ peak_db: [left, right], rms_db: [rmsLeft, rmsRight] }: Meter): Bars {
+function barsOf({ peak_db: [left, right], rms_db: [rmsLeft, rmsRight], samples_over_0db: samples }: Meter): Bars {
   return {
     peak: [lengthOf(left), lengthOf(right)],
     rms: [lengthOf(rmsLeft), lengthOf(rmsRight)],
     over: (left ?? 0) > 0 || (right ?? 0) > 0,
+    samplesOver: samples,
   };
 }
 
 const same = (a: Bars, b: Bars) =>
-  a.over === b.over && [0, 1].every((side) => a.peak[side] === b.peak[side] && a.rms[side] === b.rms[side]);
+  a.over === b.over &&
+  a.samplesOver === b.samplesOver &&
+  [0, 1].every((side) => a.peak[side] === b.peak[side] && a.rms[side] === b.rms[side]);
 
 /** 画面に出ているメーター。マスターの鍵は "master"。 */
 export type Shown = ReadonlyMap<TrackId | "master", Bars>;

@@ -2,7 +2,8 @@
 //!
 //! 保存の競合と、前の起動が残した作業のダイアログは、ファイルを扱うアプリの答えで決まる。その答え (断りにある版の指紋、
 //! 並ぶ作業) を手で書かず、ここで本物のアプリを一時フォルダで動かして出す。毎回変わるもの (起動の名前、一時フォルダの場所、
-//! 時刻、場所の長さで変わる記録の大きさ) だけを、決まった値に置き換える。決まりは `gui_scripts.rs` の台本と同じ。
+//! 時刻、場所の長さで変わる記録の大きさ) と、ファイルの形式の版を上げると変わるもの (保存したファイルの指紋) だけを、
+//! 決まった値に置き換える。決まりは `gui_scripts.rs` の台本と同じ。
 
 #![cfg(test)]
 
@@ -12,7 +13,7 @@ use std::path::{Path, PathBuf};
 use aoto_app::{App, PENDING_LIMIT_BYTES};
 use aoto_core::{Command, Session};
 use aoto_file::Belief;
-use aoto_ipc::{Expected, Request, View};
+use aoto_ipc::{Expected, FileIdentity, Request, View};
 use serde_json::{json, Value};
 
 const UPDATE_ENV: &str = "AOTO_UPDATE_GUI_SCRIPTS";
@@ -33,11 +34,26 @@ const DAY_MS: u64 = 24 * 60 * 60 * 1000;
 /// 記録の大きさの代わり (場所の長さで変わるので、本物の値は使えない)。
 const JOURNAL_BYTES: u64 = 24_680;
 
+/// 台本に出す、ディスクの版の指紋 (大きさと、SHA-256)。見つかった順に使う。本物の値は、ファイルの形式の版が上がるだけで
+/// 変わり、画像まで変わってしまう。
+const VERSIONS: [(u64, &str); 2] = [
+    (
+        13_500,
+        "1a2b3c4d5e6f708192a3b4c5d6e7f8091a2b3c4d5e6f708192a3b4c5d6e7f809",
+    ),
+    (
+        13_600,
+        "9f8e7d6c5b4a39281706f5e4d3c2b1a09f8e7d6c5b4a39281706f5e4d3c2b1a0",
+    ),
+];
+
 /// 一時フォルダの中の、プロジェクトの置き場所と、記録のフォルダ。
 struct Place {
     root: PathBuf,
     /// これまでに起動したアプリの名前と、台本に出す名前。
     runs: Vec<(String, String)>,
+    /// これまでに見つかった、ディスクの版の本物の指紋 (見つかった順)。
+    versions: Vec<FileIdentity>,
 }
 
 impl Place {
@@ -49,6 +65,7 @@ impl Place {
         Self {
             root,
             runs: Vec::new(),
+            versions: Vec::new(),
         }
     }
 
@@ -69,6 +86,45 @@ impl Place {
         app
     }
 
+    /// ディスクの版を見つけた: 台本には、[`VERSIONS`] の次の 1 つとして出す。
+    fn found(&mut self, version: FileIdentity) {
+        if !self.versions.contains(&version) {
+            self.versions.push(version);
+        }
+    }
+
+    /// 版の指紋を、項目にあっても、断りの文面 (下の帯に出る) の中にあっても、決まった値に置き換える。
+    fn pin_versions(&self, mut text: String) -> String {
+        for (at, real) in self.versions.iter().enumerate() {
+            let (bytes, shown) = VERSIONS
+                .get(at)
+                .expect("台本に出す版が増えたら、VERSIONS に値を足してください");
+            let field = json!(real);
+            let (sha256, size) = (field["sha256"].as_str().expect("hex"), &field["bytes"]);
+            for (from, to) in [
+                (
+                    json!(real).to_string(),
+                    json!({"bytes": bytes, "sha256": shown}).to_string(),
+                ),
+                (format!("{sha256}:{size}"), format!("{shown}:{bytes}")),
+                (
+                    format!("{sha256} ({size} bytes)"),
+                    format!("{shown} ({bytes} bytes)"),
+                ),
+            ] {
+                text = text.replace(&from, &to);
+            }
+        }
+        // 置き換え残しは、形式の版を上げるたびに画像を変える。
+        for run in text.split(|c: char| !c.is_ascii_hexdigit()) {
+            assert!(
+                run.len() < 64 || VERSIONS.iter().any(|(_, shown)| *shown == run),
+                "台本に、保存したファイルの本物の指紋が残っています ({run})。Place::found と Place::pin_versions で、決まった値に置き換えてください"
+            );
+        }
+        text
+    }
+
     /// 毎回変わるものを、決まった値に置き換える。
     fn settle(&self, value: &impl serde::Serialize) -> Value {
         let mut text = json!(value).to_string();
@@ -81,7 +137,7 @@ impl Place {
         ] {
             text = text.replace(folder.to_str().expect("utf-8"), shown);
         }
-        let mut value: Value = serde_json::from_str(&text).expect("json");
+        let mut value: Value = serde_json::from_str(&self.pin_versions(text)).expect("json");
         if let Some(entries) = value.get_mut("recovery").and_then(Value::as_array_mut) {
             // 並びは、名前の順にそろえる (起動の名前は毎回変わるので、アプリが返す順も変わる)。
             entries.sort_by_key(|entry| entry["journal"].to_string());
@@ -154,8 +210,11 @@ fn saved_elsewhere(path: &Path, bpm: f64) {
 }
 
 /// 台本の 1 手: 画面が送る依頼と、本物のアプリの答え。
-fn step(place: &Place, app: &mut App, request: &Request) -> Value {
+fn step(place: &mut Place, app: &mut App, request: &Request) -> Value {
     let result = app.execute(request);
+    if let Some(found) = result.as_ref().err().and_then(aoto_app::Error::found) {
+        place.found(found);
+    }
     let request = place.settle(request);
     match result {
         Ok(view) => json!({ "request": request, "view": place.settle(&view) }),
@@ -181,9 +240,9 @@ fn conflict() -> Value {
     };
     saved_elsewhere(&song, 174.0);
     let found = app.execute(&save(None)).expect_err("conflict").found();
-    let refused = step(&place, &mut app, &save(None));
+    let refused = step(&mut place, &mut app, &save(None));
     saved_elsewhere(&song, 90.5);
-    let again = step(&place, &mut app, &save(found));
+    let again = step(&mut place, &mut app, &save(found));
     json!({ "start": place.settle(&start), "steps": [refused, again] })
 }
 
@@ -219,7 +278,7 @@ fn recovery() -> Value {
         force,
         expected: expecting(&start),
     };
-    let steps = [recover(false), recover(true)].map(|request| step(&place, &mut app, &request));
+    let steps = [recover(false), recover(true)].map(|request| step(&mut place, &mut app, &request));
     json!({ "start": place.settle(&start), "steps": steps })
 }
 
