@@ -446,6 +446,34 @@ fn a_soloed_but_stopped_track_still_silences_the_others() {
     assert!(once(&soloed, 3_000).iter().all(|x| *x == 0.0));
 }
 
+/// 鳴るものがない区間 (クリップが次のノートを待っていて、余韻もない) は、チェーンにもストリップにも通さない。
+/// 余韻のあるあいだと、鳴っているあいだは通す。
+#[test]
+fn a_track_waiting_for_its_next_note_is_not_mixed() {
+    let mut session = band(&[40, 47]);
+    run(
+        &mut session,
+        &[
+            Command::ClipSetLength {
+                track: 1.into(),
+                scene: 1.into(),
+                beats: 64.0,
+            },
+            Command::TrackStop { track: 2.into() },
+        ],
+    );
+    let plan = plan(&session);
+    let mut engine = Engine::new(RATE);
+    let mut block = [0.0f32; 256];
+    engine.render(&plan, &mut block);
+    assert_eq!(engine.work().mixed_frames, 128, "鳴っている");
+    for _ in 0..4_000 {
+        engine.render(&plan, &mut block);
+    }
+    assert!(block.iter().all(|x| *x == 0.0));
+    assert_eq!(engine.work().mixed_frames, 0, "次のノートを待っている");
+}
+
 /// メーターが出すのは、ストリップを出たあとのトラックと、最後の出力の大きさ。
 #[test]
 fn meters_report_the_track_after_its_strip_and_the_output_after_the_master() {
