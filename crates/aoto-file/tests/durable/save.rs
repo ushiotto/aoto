@@ -384,3 +384,144 @@ fn only_a_temporary_file_that_a_stopped_writer_noted_is_swept() {
     );
     assert!(moved.exists());
 }
+
+/// 排他のための名前 (`.song.aoto.lock`) に、この保存が作っていないものを置く。
+fn occupy_the_lock_name(shape: &str, folder: &Folder, song: &Path, other: &Path) {
+    let lock = folder.dir.join(".song.aoto.lock");
+    let _ = std::fs::remove_file(&lock);
+    match shape {
+        "曲へのリンク" => std::os::unix::fs::symlink("song.aoto", &lock).expect("symlink"),
+        "別の曲へのリンク" => std::os::unix::fs::symlink(other, &lock).expect("symlink"),
+        "フォルダ" => std::fs::create_dir(&lock).expect("dir"),
+        "パイプ" => {
+            let made = std::process::Command::new("mkfifo")
+                .arg(&lock)
+                .status()
+                .expect("mkfifo");
+            assert!(made.success());
+        }
+        "曲へのハードリンク" => std::fs::hard_link(song, &lock).expect("hard link"),
+        "中身のあるファイル" => std::fs::write(&lock, "someone's notes").expect("write"),
+        _ => panic!("{shape}"),
+    }
+}
+
+// 独立レビュー (#89) の再現: `.song.aoto.lock` が曲へのシンボリックリンクだと、lock ファイルへの書き留めが曲を切り詰め、
+// 続く書き込みが失敗すると、曲が 0 バイトで残った。
+#[test]
+fn whatever_sits_at_the_lock_name_no_song_ever_changes() {
+    for shape in [
+        "曲へのリンク",
+        "別の曲へのリンク",
+        "フォルダ",
+        "パイプ",
+        "曲へのハードリンク",
+        "中身のあるファイル",
+    ] {
+        let folder = Folder::new("lock-shape");
+        let (song, other) = (folder.song(), folder.dir.join("other.aoto"));
+        save(&Disk, &song, &session(100.0)).expect("song");
+        save(&Disk, &other, &session(90.0)).expect("other");
+        occupy_the_lock_name(shape, &folder, &song, &other);
+        let before = (bytes(&session(100.0)), bytes(&session(90.0)));
+        let now = || {
+            (
+                std::fs::read(&song).expect("song"),
+                std::fs::read(&other).expect("other"),
+            )
+        };
+
+        // 書いている途中で空きがなくなる保存。通らないなら、どの曲も 1 バイトも変わらない。
+        let full = Faulty::new(Fault::Full { at: 1 });
+        save(&full, &song, &session(110.0)).expect_err(shape);
+        assert_eq!(now(), before, "{shape}: 失敗した保存が、曲を変えました");
+
+        // ふつうの保存。通るなら新しい中身の全部、断るなら元のまま。ほかの曲は、どちらでも変わらない。
+        let saved = save(&Disk, &song, &session(120.0));
+        let expected = match &saved {
+            Ok(_) => bytes(&session(120.0)),
+            Err(_) => before.0.clone(),
+        };
+        assert_eq!(now(), (expected, before.1.clone()), "{shape}: {saved:?}");
+    }
+}
+
+/// 置き換え (rename) の直前に、`switch` を呼ぶファイルシステム。
+struct SwitchedBeforeRename<F: Fn()> {
+    switch: F,
+}
+
+impl<F: Fn()> Files for SwitchedBeforeRename<F> {
+    fn create(&self, path: &Path) -> std::io::Result<File> {
+        Disk.create(path)
+    }
+
+    fn write(&self, file: &mut File, bytes: &[u8]) -> std::io::Result<()> {
+        Disk.write(file, bytes)
+    }
+
+    fn sync(&self, file: &File) -> std::io::Result<()> {
+        Disk.sync(file)
+    }
+
+    fn rename(&self, from: &Path, to: &Path) -> std::io::Result<()> {
+        (self.switch)();
+        Disk.rename(from, to)
+    }
+
+    fn sync_dir(&self, dir: &Path) -> std::io::Result<()> {
+        Disk.sync_dir(dir)
+    }
+
+    fn remove(&self, path: &Path) -> std::io::Result<()> {
+        Disk.remove(path)
+    }
+}
+
+// 独立レビュー (#89) の再現: 保存先のフォルダがシンボリックリンクで、置き換えの直前に別のフォルダへ付け替えられると、
+// 付け替えた先の、同じ名前の別の曲が空になり、保存は「通った」と答えた。
+#[test]
+fn a_folder_link_switched_in_the_middle_of_a_save_never_touches_the_other_folder() {
+    let folder = Folder::new("switch");
+    let (a, b, link) = (
+        folder.dir.join("a"),
+        folder.dir.join("b"),
+        folder.dir.join("move"),
+    );
+    std::fs::create_dir_all(&a).expect("a");
+    std::fs::create_dir_all(&b).expect("b");
+    std::os::unix::fs::symlink("a", &link).expect("symlink");
+    // 付け替えた先には、同じ名前の別の曲と、書きかけと同じ名前の空のファイルがある。
+    let theirs = b.join("song.aoto");
+    save(&Disk, &theirs, &session(90.0)).expect("theirs");
+    std::fs::write(b.join(temporary()), "").expect("an empty file");
+    let before = Folder { dir: b.clone() }.files_and_forget();
+
+    let files = SwitchedBeforeRename {
+        switch: || {
+            std::fs::remove_file(&link).expect("unlink");
+            std::os::unix::fs::symlink("b", &link).expect("symlink");
+        },
+    };
+    let new = session(110.0);
+    let saved = aoto_file::save_with(
+        &files,
+        LOCK_WAIT,
+        &link.join("song.aoto"),
+        &new,
+        Belief::Absent,
+    );
+
+    let after = Folder { dir: b.clone() }.files_and_forget();
+    assert_eq!(
+        after, before,
+        "付け替えた先のフォルダが変わりました: {saved:?}"
+    );
+    // 通ったと答えたなら、保存を始めたときのフォルダに、新しい中身の全部がある。
+    if saved.is_ok() {
+        assert_eq!(
+            std::fs::read(a.join("song.aoto")).expect("read"),
+            bytes(&new)
+        );
+    }
+}

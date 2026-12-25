@@ -154,6 +154,13 @@ impl Folder {
             .collect()
     }
 
+    /// [`Folder::files`]。テストが用意したフォルダの下のフォルダを見るためのもの: 終わっても、そのフォルダを消さない。
+    pub fn files_and_forget(self) -> BTreeMap<String, Vec<u8>> {
+        let files = self.files();
+        std::mem::forget(self);
+        files
+    }
+
     pub fn names(&self) -> Vec<String> {
         self.files().into_keys().collect()
     }
