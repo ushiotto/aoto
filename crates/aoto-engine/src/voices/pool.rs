@@ -531,3 +531,43 @@ impl Pool {
         lived
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use aoto_core::{Instrument, SampleRate, Session};
+
+    use super::{ClipPlan, Pool, Tuning};
+
+    /// 消音は、同じ拍で発音したものだけを離す: 前の起動や、前の回の消音があとから来ても、新しい発音は鳴り続ける。
+    /// いまのエンジンの呼ぶ順では起きないが、発音の見分け方の決まりなので、ここで確かめる。
+    #[test]
+    fn an_old_note_off_never_releases_a_newer_voice_of_the_same_note() {
+        let session = Session::demo();
+        let clip = session.project().tracks[0].clips[0].as_ref().expect("clip");
+        let clip = ClipPlan::new(clip, 1);
+        let note = *clip.note(0).expect("note");
+        let tuning = Tuning::new(SampleRate::new(48_000).expect("rate"));
+        let again = clip.length + note.start;
+        let playing = || {
+            let mut pool = Pool::new();
+            pool.reconcile(Some(&clip), 0, &tuning);
+            pool.note_on(0, &note, note.start, Instrument::Saw, &tuning);
+            pool.note_on(0, &note, again, Instrument::Saw, &tuning);
+            assert_eq!(pool.held().count(), 1);
+            pool
+        };
+
+        let mut pool = playing();
+        pool.note_off(0, note.start, &tuning);
+        assert_eq!(pool.held().count(), 1, "前の回の消音");
+        pool.note_off(0, again, &tuning);
+        assert_eq!(pool.held().count(), 0);
+
+        let mut pool = playing();
+        let key = (note.end, 0);
+        assert_eq!(pool.note_offs(&clip, 0, key, key, &tuning), 0);
+        assert_eq!(pool.held().count(), 1, "前の回の、まとめた消音");
+        assert_eq!(pool.note_offs(&clip, clip.length, key, key, &tuning), 1);
+        assert_eq!(pool.held().count(), 0);
+    }
+}

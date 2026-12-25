@@ -140,6 +140,23 @@ fn the_empty_slots_of_a_scene_stop_their_tracks_or_leave_them() {
     }
 }
 
+/// シーンの起動でも、クリップごとの境界が、曲の境界より優先する。
+#[test]
+fn a_scene_starts_each_clip_on_its_own_boundary() {
+    let mut s = rolling();
+    run(
+        &mut s,
+        Command::ClipSetLaunchQuantize {
+            track: 1.into(),
+            scene: 2.into(),
+            quantize: Some(LaunchQuantize::Quarter),
+        },
+    );
+    run(&mut s, Command::SceneLaunch { scene: 2.into() });
+    assert_eq!(of(&s, 1)[0].quantize, LaunchQuantize::Quarter);
+    assert_eq!(of(&s, 2)[0].quantize, LaunchQuantize::Bar);
+}
+
 #[test]
 fn a_full_queue_is_refused_whole_and_a_stop_that_does_not_wait_always_goes_through() {
     let mut s = rolling();
