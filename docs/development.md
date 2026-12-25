@@ -201,8 +201,10 @@ PR を squash マージした commit の中身 (git の tree) は、PR の `desk
 | EQ のつまみを鳴らしながらどう動かしても、途中の出力のピークは、落ち着いているときのピークの +18 dB まで。共振しているバンドの Q を下げても跳ねない | 同 `the_output_peak_is_bounded_while_any_knob_moves` / `a_resonating_band_does_not_burst_when_its_knobs_move`、`aoto-engine/tests/devices.rs` の `lowering_the_q_of_a_sounding_band_does_not_burst` | 3 |
 | サチュレーターの折り返し雑音は、決めた上限より小さく、1 倍のレートで歪ませたときより決めた分だけ小さい。遅れは、言っている数とちょうど同じ | `aoto-engine/src/chain/saturator.rs` の `oversampling_keeps_aliases_well_below_the_naive_shaper` / `the_wet_and_the_dry_sound_are_late_by_exactly_the_reported_latency` | 3 |
 | サチュレーターを切って戻しても、鳴らしながら形を替えても、音は落ちも跳ねもしない。戻したときの音は、歪ませ続けていたのと 1 ビットも違わない | 同 `switching_a_transparent_saturator_off_and_on_never_changes_the_sound` / `changing_the_shape_while_it_sounds_never_clicks` / `a_saturator_that_wakes_up_sounds_as_if_it_had_never_slept` | 3 |
-| デバイスの種類を足すと、値の効かせ方・余韻の有無・これから先に出しうる大きさ・鳴らし直すときの時計・バイパスしたあとの状態・割合を自分で使うかを決めるまで、コンパイルが通らない | `aoto-engine/src/chain.rs` の `Unit` (`match` に「それ以外」の腕がない) | 1 |
+| デバイスの種類を足すと、値の効かせ方・余韻の有無・これから先に出しうる大きさ・小さな音を大きくする割合・鳴らし直すときの時計・バイパスしたあとの状態・割合を自分で使うかを決めるまで、コンパイルが通らない | `aoto-engine/src/chain.rs` の `Unit` (`match` に「それ以外」の腕がない) | 1 |
 | 止めたトラックの余韻は、聞こえない大きさ (1e-7) になるまで鳴り、終わったあとの仕事は 0。30 秒で終わらなければ、飛ばさずに消す。何をすると鳴り、何をすると切れるかは、表の 1 行にテストが 1 つ | `aoto-engine/tests/tails.rs` (表は `docs/architecture.md`「余韻」) | 3 |
+| 消えきったトラックがそれまでに出した音は、そのあとのどのサンプルにも影響しない (どんなチェーンでも、どこで鳴らし直しても、1 度も音を出していないエンジンと同じ)。上限は、定数ではなく引数 (`Engine::with_tail`) で縮めて確かめる | 同 `a_track_that_has_faded_out_sounds_like_one_that_never_sounded` / `nothing_comes_back_once_the_fade_has_ended` | 3 |
+| 休んでいるデバイス (無音しか入らず、何も出さない) の値は、向かう途中なしで効く。うしろに遅れのあるデバイスがあっても変わらない | 同 `a_chain_without_a_tail_restarts_at_the_values_it_was_given_in_silence` / `a_late_device_behind_a_chain_does_not_change_how_new_values_take_effect` | 3 |
 | デバイスが言う「これから先に出しうる大きさ」は、どの種類のどの並びでも、実際の音より小さくない (小さければ、余韻が聞こえるうちに切れる) | `aoto-engine/src/chain.rs` の `a_chain_left_in_silence_never_exceeds_what_it_says_it_can_still_reach` | 3 |
 | 遅れのあるデバイスを挿しても、止めて鳴らし直した音は、遅れのぶんを除いて同じ | `aoto-engine/tests/tails.rs` の `a_late_track_restarts_like_the_same_track_without_the_delay` | 3 |
 | バイパスの切り替えは、どの種類のデバイスでも音を飛ばさない | `aoto-engine/tests/devices.rs` の `toggling_bypass_crossfades_without_a_click_for_every_kind_of_device` | 3 |

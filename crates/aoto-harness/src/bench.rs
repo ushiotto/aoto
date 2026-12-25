@@ -34,6 +34,7 @@ pub const MAX_BUILD_RATIO: f64 = 1.5;
 const BUSY: &str = "all_tracks_busy";
 const DEVICES: &str = "all_tracks_eq_saturator";
 const MOVING: &str = "all_tracks_eq_moving";
+const RINGING: &str = "all_tracks_ringing";
 const WORST: &str = "all_notes_sounding";
 const WAITING: &str = "all_notes_waiting";
 const UNHEARD: &str = "all_notes_unheard";
@@ -81,6 +82,9 @@ pub struct Plan {
     /// ブロックごとに、すべてのトラックの EQ の全バンドの値を動かすか ([`projects::equalizers_moved`])。
     /// 値がいつも向かう途中になり、毎フレーム、すべてのバンドの係数を作り直す。
     pub moving: bool,
+    /// `Some` なら、測る前にこのフレーム数だけ鳴らしてから止め、余韻だけになったトラックを測る。
+    /// 余韻が測り終わるまで続かなければ [`MeasureError::Silent`]。
+    pub ringing: Option<usize>,
 }
 
 /// 計測するプロジェクトが、書き出すあいだに音を出すか。
@@ -101,7 +105,7 @@ pub enum Expect {
     SoundWithinDeadline,
 }
 
-/// 計測するプロジェクトの名前。音の指紋と同じもの、続けて上限のトラック数のもの (鳴り続ける、それに EQ とサチュレーターを足したもの、その EQ を動かし続けるもの、すべてのノートが同時に
+/// 計測するプロジェクトの名前。音の指紋と同じもの、続けて上限のトラック数のもの (鳴り続ける、それに EQ とサチュレーターを足したもの、その EQ を動かし続けるもの、上限いっぱいのチェーンの余韻だけが鳴るもの、すべてのノートが同時に
 /// 始まる、ループの折り返しですべてが消音して発音する、すべてのトラックを 1 度に起動し直す、すべてが鳴っている途中から始める)、鳴らないノートだけのもの 2 つ、
 /// 短いノートがフレームの境をまたぐもの。
 ///
@@ -118,6 +122,7 @@ pub fn case_names() -> Result<Vec<String>, BuildError> {
             BUSY,
             DEVICES,
             MOVING,
+            RINGING,
             WORST,
             WRAPPING,
             LOOPING,
@@ -142,6 +147,7 @@ pub fn session(name: &str) -> Result<Option<Session>, BuildError> {
     Ok(match name {
         BUSY => Some(projects::all_tracks_busy()?),
         DEVICES | MOVING => Some(projects::all_tracks_equalized_and_saturated()?),
+        RINGING => Some(projects::all_tracks_full_of_resonance()?),
         WORST | RESUMED | WRAPPING => Some(projects::all_notes_sounding()?),
         LOOPING => Some(projects::all_notes_looping()?),
         LOOPING_FAST => Some(projects::all_notes_looping_fast()?),
@@ -164,7 +170,9 @@ pub fn plan(name: &str, mode: Mode) -> Plan {
         (WORST | RESUMED | WRAPPING | LOOPING | LAUNCHING, Mode::Full) => (1_024, 2),
         // 折り返しのフレーム (66,206、ループは 4,137) と、起動のフレーム (16,552) を含むところまで。
         (WRAPPING | LOOPING | LAUNCHING, Mode::Smoke) => (1_024, 1),
-        (WORST | RESUMED, Mode::Smoke) => (512, 1),
+        (WORST | RESUMED | RINGING, Mode::Smoke) => (512, 1),
+        // 全トラックで 15 個のエフェクトを通すので、128 フレームのブロック 1 つに数ミリ秒かかる。
+        (RINGING, Mode::Full) => (16_384, 5),
         // 27 回折り返す長さ。回ごとの最大の最小値が「どこかの折り返しが必ず払う時間」、全体の最大との差が外乱。
         (LOOPING_FAST, Mode::Full) => (65_536, 10),
         (CROSSING, Mode::Full) => (8_192, 5),
@@ -198,6 +206,7 @@ pub fn plan(name: &str, mode: Mode) -> Plan {
             _ => Expect::Sound,
         },
         moving: name == MOVING,
+        ringing: (name == RINGING).then_some(4_096),
     }
 }
 
@@ -498,32 +507,32 @@ fn summarize(times: &mut [f64]) -> Run {
 }
 
 /// 1 つのブロックの大きさで `plan.runs` 回書き出す。返すのは要約と、出力のピーク (絶対値)。
-/// `moved` があれば、ブロックごとに、`session` の計画と `moved` の計画を交互に渡す。
+/// `moved` があれば、ブロックごとに、`session` の計画と `moved` の計画を交互に渡す。`stopped` があれば、`plan.ringing` だけ
+/// `session` を鳴らしてから `stopped` にして、そこから測る。
 fn measure_block(
     session: &Session,
     moved: Option<&Session>,
+    stopped: Option<&Session>,
     block_frames: usize,
     plan: Plan,
 ) -> (BlockReport, f32) {
     // 計画は、音声スレッドの外で 1 度だけ作る (アプリでは、変更が通るたびに制御側が作る)。測るのは render だけ。
-    let prepared = RenderPlan::new(
-        Generation::FIRST,
-        session.project(),
-        session.runtime(),
-        SAMPLE_RATE,
-    );
-    let moved = moved.map(|moved| {
+    let planned = |session: &Session| {
         RenderPlan::new(
             Generation::FIRST,
-            moved.project(),
-            moved.runtime(),
+            session.project(),
+            session.runtime(),
             SAMPLE_RATE,
         )
-    });
+    };
+    let prepared = planned(session);
+    let moved = moved.map(planned);
+    let stopped = stopped.map(planned);
     let blocks = plan.frames / block_frames;
     let mut out = vec![0.0f32; block_frames * 2];
     let mut times = vec![0.0f64; blocks];
-    let mut peak = 0.0f32;
+    let mut lead = vec![0.0f32; plan.ringing.unwrap_or(0) * 2];
+    let (mut peak, mut died) = (0.0f32, false);
     let mut engine = Engine::new(SAMPLE_RATE);
     let warm_up = Instant::now();
     while warm_up.elapsed() < plan.warm_up {
@@ -533,14 +542,20 @@ fn measure_block(
     for _ in 0..plan.runs {
         engine.reset();
         engine.locate(SampleFrame::new(plan.start));
+        // 止めた計画は 1 度しか鳴らせないので、回ごとに写しを作る。
+        let stopped = stopped.clone();
+        if stopped.is_some() {
+            engine.render(&prepared.clone(), &mut lead);
+        }
+        let prepared = stopped.as_ref().unwrap_or(&prepared);
         for (block, time) in times.iter_mut().enumerate() {
             // 計画は 1 度しか鳴らせない (置き場を渡す) ので、ブロックごとに写しを作る。作る時間と解放は測らない。
             let fresh = moved.as_ref().map(|moved| {
-                let next = if block % 2 == 0 { moved } else { &prepared };
+                let next = if block % 2 == 0 { moved } else { prepared };
                 next.clone()
             });
             let start = Instant::now();
-            engine.render(fresh.as_ref().unwrap_or(&prepared), &mut out);
+            engine.render(fresh.as_ref().unwrap_or(prepared), &mut out);
             *time = micros(start.elapsed());
             // NaN は max で消えるので、無限大に置き換えて残す。
             peak = out.iter().fold(peak, |peak, sample| {
@@ -552,6 +567,7 @@ fn measure_block(
             });
         }
         runs.push(summarize(&mut times));
+        died |= stopped.is_some() && out.iter().all(|x| *x == 0.0);
     }
     let audio_us = plan.frames as f64 / f64::from(SAMPLE_RATE) * 1e6;
     let deadline_us = block_frames as f64 / f64::from(SAMPLE_RATE) * 1e6;
@@ -569,7 +585,7 @@ fn measure_block(
         worst_block_us_any_run: rounded(worst.iter().copied().fold(0.0, f64::max)),
         worst_block_load: rounded(worst_block_us / deadline_us),
     };
-    (report, peak)
+    (report, if died { 0.0 } else { peak })
 }
 
 /// `session` のプロジェクトを、そこで鳴っているもので、[`BLOCK_SIZES`] のそれぞれで書き出して測る。`peak_rss_bytes` は呼び出し側が埋める。
@@ -590,10 +606,18 @@ pub fn measure(name: &str, session: &Session, plan: Plan) -> Result<CaseReport, 
         .moving
         .then(|| projects::equalizers_moved(session))
         .transpose()?;
+    let stopped = plan.ringing.map(|_| projects::stopped(session));
+    let stopped = stopped.transpose()?;
     let mut peak = 0.0f32;
     let mut blocks = Vec::with_capacity(BLOCK_SIZES.len());
     for block_frames in BLOCK_SIZES {
-        let (report, block_peak) = measure_block(session, moved.as_ref(), block_frames, plan);
+        let (report, block_peak) = measure_block(
+            session,
+            moved.as_ref(),
+            stopped.as_ref(),
+            block_frames,
+            plan,
+        );
         peak = peak.max(block_peak);
         blocks.push(report);
     }
@@ -896,7 +920,8 @@ pub fn baseline_markdown(report: &Report) -> Result<String, serde_json::Error> {
          - `all_` で始まらないものは、音の指紋 (`aoto-harness/tests/golden_audio.rs`) と同じプロジェクト。`all_tracks_busy` は上限の数の\n  \
          トラックがすべて 4 和音を鳴らし続けるもの、`all_tracks_eq_saturator` はその全トラックに EQ (6 バンド) と\n  \
          サチュレーターを足したもの、`all_tracks_eq_moving` はさらに、ブロックごとに EQ の全バンドの周波数・Q・ゲインを\n  \
-         動かし続けるもの (いつも値が向かう途中)、`all_notes_sounding` はコマンドが許す上限いっぱい\n  \
+         動かし続けるもの (いつも値が向かう途中)、`all_tracks_ringing` は、上限の数のトラックに上限の数のエフェクト\n  \
+         (EQ とサチュレーターを交互に 15 個) を挿して鳴らし、止めたあとの余韻だけを測るもの、`all_notes_sounding` はコマンドが許す上限いっぱい\n  \
          (全トラックで上限の数のノートが同時に鳴る) のもの (`aoto-harness/src/projects.rs`)。\n\
          - `all_notes_waiting` と `all_notes_unheard` は、1 音も鳴らないのに仕事がある状態。前者は上限の数のノートが\n  \
          全トラックで 3 拍めを待っている無音の区間、後者は 999 BPM・1/480 拍のループで上限の数のノートが\n  \
@@ -1044,6 +1069,7 @@ mod tests {
         warm_up: Duration::ZERO,
         expect: Expect::Sound,
         moving: false,
+        ringing: None,
     };
 
     fn report(cases: Vec<CaseReport>) -> Report {

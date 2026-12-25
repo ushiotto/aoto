@@ -763,6 +763,22 @@ fn a_chain_without_a_tail_restarts_at_the_values_it_was_given_in_silence() {
     }
 }
 
+/// 鳴らし直すと、サンプルホールドは最初のフレームから拾い直す: 発音の余韻のあとなら、いつ鳴らし直しても、
+/// 1 度も鳴らしていないトラックと 1 ビットも違わない。
+#[test]
+fn a_relaunch_samples_its_first_frame_wherever_the_held_value_was() {
+    let chain = [
+        insert(2, DeviceKind::Crush),
+        set(2, ParamId::CrushRateHz, 3_000.0),
+    ];
+    let before = playing(&chain);
+    let never = edited(&before, &[launch(2)]);
+    for gap in 240..330 {
+        let heard = relaunched(&before, gap, &[], 0);
+        assert!(heard == relaunched(&never, gap, &[], 0), "間 {gap}");
+    }
+}
+
 /// うしろに遅れのあるデバイスを足しても、休んだデバイスの値の効き方は変わらない: 止めているあいだに値を変えて鳴らし直した音は、
 /// 遅れのぶんを除いて同じ。
 #[test]
