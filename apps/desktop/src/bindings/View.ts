@@ -11,7 +11,9 @@ import type { Project } from "./Project";
 import type { Protection } from "./Protection";
 import type { Recoverable } from "./Recoverable";
 import type { RecoveredWork } from "./RecoveredWork";
+import type { Reduction } from "./Reduction";
 import type { RefusedAdd } from "./RefusedAdd";
+import type { RefusedKeys } from "./RefusedKeys";
 import type { RefusedRoutes } from "./RefusedRoutes";
 import type { ResultOf } from "./ResultOf";
 import type { Revision } from "./Revision";
@@ -49,6 +51,11 @@ runtime: Runtime,
  * 再生位置 (この答えを作ったときのもの)。画面は、ここから先を自分で進める。
  */
 playhead: Playhead, 
+/**
+ * コンプレッサーとリミッターが、いま下げている量 (この表示を作ったとき)。画面は、動き続ける値を [`Request::Meters`] と同じ
+ * ものから読むので、これは使わない。1 つもないか、音声の流れを持たなければ、項目ごと出ない。
+ */
+reductions?: Array<Reduction>, 
 /**
  * 開いているファイル。まだ保存していなければ null。
  */
@@ -114,6 +121,11 @@ asset_report?: AssetReport,
  * 理由と一緒に見せる。なければ、項目ごと出ない。CLI には渡さない (CLI は、つなごうとしたときに同じ理由で断られる)。
  */
 refused_routes?: Array<RefusedRoutes>, 
+/**
+ * `project` のコンプレッサーごとの、鍵にできないトラックと、その理由 ([`Project::refused_keys`])。`refused_routes` と同じく、
+ * CLI には渡さない。
+ */
+refused_keys?: Array<RefusedKeys>, 
 /**
  * `project` に、いまは足せない役割 (トラック・リターン・グループ) と、その理由 ([`Project::refused_adds`])。上限に
  * 達していなければ、項目ごと出ない。`refused_routes` と同じく、CLI には渡さない。

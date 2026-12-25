@@ -169,11 +169,21 @@
 | Workspace › Desk › TrackPanel › ChainFace › ChainList › DeviceCard › DeviceHead | button | `<track> 8 Delay をバイパスする` | クリック | `device_set_bypass` |
 | Workspace › Desk › TrackPanel › ChainFace › ChainList › DeviceCard › DeviceHead | button | `<track> 8 Delay を消す` | クリックして Yes | `device_remove` |
 | Workspace › Desk › TrackPanel › ChainFace › ChainList › DeviceCard › DeviceHead | button | `<track> 8 Delay を消す` | クリックして No | — (画面の中だけ) |
-| Workspace › Desk › TrackPanel › ChainFace › ChainList › DeviceCard › DeviceHead | button | `<track> 9 Reverb を並べ替える` | 上下にドラッグ | — (画面の中だけ) |
+| Workspace › Desk › TrackPanel › ChainFace › ChainList › DeviceCard › DeviceHead | button | `<track> 9 Reverb を並べ替える` | 上下にドラッグ | `device_move` |
 | Workspace › Desk › TrackPanel › ChainFace › ChainList › DeviceCard › DeviceHead | button | `<track> 9 Reverb` | クリック | — (画面の中だけ) |
 | Workspace › Desk › TrackPanel › ChainFace › ChainList › DeviceCard › DeviceHead | button | `<track> 9 Reverb をバイパスする` | クリック | `device_set_bypass` |
 | Workspace › Desk › TrackPanel › ChainFace › ChainList › DeviceCard › DeviceHead | button | `<track> 9 Reverb を消す` | クリックして Yes | `device_remove` |
 | Workspace › Desk › TrackPanel › ChainFace › ChainList › DeviceCard › DeviceHead | button | `<track> 9 Reverb を消す` | クリックして No | — (画面の中だけ) |
+| Workspace › Desk › TrackPanel › ChainFace › ChainList › DeviceCard › DeviceHead | button | `<track> 10 Compressor を並べ替える` | 上下にドラッグ | — (画面の中だけ) |
+| Workspace › Desk › TrackPanel › ChainFace › ChainList › DeviceCard › DeviceHead | button | `<track> 10 Compressor` | クリック | — (画面の中だけ) |
+| Workspace › Desk › TrackPanel › ChainFace › ChainList › DeviceCard › DeviceHead | button | `<track> 10 Compressor をバイパスする` | クリック | `device_set_bypass` |
+| Workspace › Desk › TrackPanel › ChainFace › ChainList › DeviceCard › DeviceHead | button | `<track> 10 Compressor を消す` | クリックして Yes | `device_remove` |
+| Workspace › Desk › TrackPanel › ChainFace › ChainList › DeviceCard › DeviceHead | button | `<track> 10 Compressor を消す` | クリックして No | — (画面の中だけ) |
+| Workspace › Desk › TrackPanel › ChainFace › ChainList › DeviceCard › DeviceHead | button | `<track> 11 Limiter を並べ替える` | 上下にドラッグ | — (画面の中だけ) |
+| Workspace › Desk › TrackPanel › ChainFace › ChainList › DeviceCard › DeviceHead | button | `<track> 11 Limiter` | クリック | — (画面の中だけ) |
+| Workspace › Desk › TrackPanel › ChainFace › ChainList › DeviceCard › DeviceHead | button | `<track> 11 Limiter をバイパスする` | クリック | `device_set_bypass` |
+| Workspace › Desk › TrackPanel › ChainFace › ChainList › DeviceCard › DeviceHead | button | `<track> 11 Limiter を消す` | クリックして Yes | `device_remove` |
+| Workspace › Desk › TrackPanel › ChainFace › ChainList › DeviceCard › DeviceHead | button | `<track> 11 Limiter を消す` | クリックして No | — (画面の中だけ) |
 | Workspace › Desk › TrackPanel › ChainFace | combobox | `デバイスを足す` | 選択 | `device_insert` |
 | (ウィンドウ全体) | (キー) | `← / → / ↑ / ↓` | つまみにフォーカスを置いて押す | `device_set_param` |
 | (ウィンドウ全体) | (キー) | `⇧← / ⇧→ / ⇧↑ / ⇧↓` | つまみにフォーカスを置いて押す | `device_set_param` |
@@ -323,6 +333,52 @@
 | Workspace › Desk › TrackPanel › ChainFace › ChainList › DeviceCard › DeviceBody › ParamRows › Row › DeviceDial › ParamDial › Knob | slider | `<track> 9 Reverb Mix` | 左右にドラッグ | `device_set_param` |
 | Workspace › Desk › TrackPanel › ChainFace › ChainList › DeviceCard › DeviceBody › ParamRows › Row › DeviceDial › ParamDial › Knob | slider | `<track> 9 Reverb Mix` | ダブルクリックか Enter で入力、Enter | `device_set_param` |
 | Workspace › Desk › TrackPanel › ChainFace › ChainList › DeviceCard › DeviceBody › ParamRows › Row › DeviceDial › ParamDial › Knob | slider | `<track> 9 Reverb Mix` | ⌥ クリック | `device_set_param` |
+| Workspace › Desk › TrackPanel › ChainFace › ChainList › DeviceCard › DeviceBody › KeyRow › RouteSelect | combobox | `<track> 10 Compressor の鍵` | 選択 | `device_set_key` |
+| Workspace › Desk › TrackPanel › ChainFace › ChainList › DeviceCard › DeviceBody › ParamRows › Row › DeviceDial › ParamDial › Knob | slider | `<track> 10 Compressor Threshold` | 左右にドラッグ | `device_set_param` |
+| Workspace › Desk › TrackPanel › ChainFace › ChainList › DeviceCard › DeviceBody › ParamRows › Row › DeviceDial › ParamDial › Knob | slider | `<track> 10 Compressor Threshold` | ダブルクリックか Enter で入力、Enter | `device_set_param` |
+| Workspace › Desk › TrackPanel › ChainFace › ChainList › DeviceCard › DeviceBody › ParamRows › Row › DeviceDial › ParamDial › Knob | slider | `<track> 10 Compressor Threshold` | ⌥ クリック | `device_set_param` |
+| Workspace › Desk › TrackPanel › ChainFace › ChainList › DeviceCard › DeviceBody › ParamRows › Row › DeviceDial › ParamDial › Knob | slider | `<track> 10 Compressor Ratio` | 左右にドラッグ | `device_set_param` |
+| Workspace › Desk › TrackPanel › ChainFace › ChainList › DeviceCard › DeviceBody › ParamRows › Row › DeviceDial › ParamDial › Knob | slider | `<track> 10 Compressor Ratio` | ダブルクリックか Enter で入力、Enter | `device_set_param` |
+| Workspace › Desk › TrackPanel › ChainFace › ChainList › DeviceCard › DeviceBody › ParamRows › Row › DeviceDial › ParamDial › Knob | slider | `<track> 10 Compressor Ratio` | ⌥ クリック | `device_set_param` |
+| Workspace › Desk › TrackPanel › ChainFace › ChainList › DeviceCard › DeviceBody › ParamRows › Row › DeviceDial › ParamDial › Knob | slider | `<track> 10 Compressor Knee` | 左右にドラッグ | `device_set_param` |
+| Workspace › Desk › TrackPanel › ChainFace › ChainList › DeviceCard › DeviceBody › ParamRows › Row › DeviceDial › ParamDial › Knob | slider | `<track> 10 Compressor Knee` | ダブルクリックか Enter で入力、Enter | `device_set_param` |
+| Workspace › Desk › TrackPanel › ChainFace › ChainList › DeviceCard › DeviceBody › ParamRows › Row › DeviceDial › ParamDial › Knob | slider | `<track> 10 Compressor Knee` | ⌥ クリック | `device_set_param` |
+| Workspace › Desk › TrackPanel › ChainFace › ChainList › DeviceCard › DeviceBody › ParamRows › Row › DeviceDial › ParamDial › Knob | slider | `<track> 10 Compressor Attack` | 左右にドラッグ | `device_set_param` |
+| Workspace › Desk › TrackPanel › ChainFace › ChainList › DeviceCard › DeviceBody › ParamRows › Row › DeviceDial › ParamDial › Knob | slider | `<track> 10 Compressor Attack` | ダブルクリックか Enter で入力、Enter | `device_set_param` |
+| Workspace › Desk › TrackPanel › ChainFace › ChainList › DeviceCard › DeviceBody › ParamRows › Row › DeviceDial › ParamDial › Knob | slider | `<track> 10 Compressor Attack` | ⌥ クリック | `device_set_param` |
+| Workspace › Desk › TrackPanel › ChainFace › ChainList › DeviceCard › DeviceBody › ParamRows › Row › DeviceDial › ParamDial › Knob | slider | `<track> 10 Compressor Release` | 左右にドラッグ | `device_set_param` |
+| Workspace › Desk › TrackPanel › ChainFace › ChainList › DeviceCard › DeviceBody › ParamRows › Row › DeviceDial › ParamDial › Knob | slider | `<track> 10 Compressor Release` | ダブルクリックか Enter で入力、Enter | `device_set_param` |
+| Workspace › Desk › TrackPanel › ChainFace › ChainList › DeviceCard › DeviceBody › ParamRows › Row › DeviceDial › ParamDial › Knob | slider | `<track> 10 Compressor Release` | ⌥ クリック | `device_set_param` |
+| Workspace › Desk › TrackPanel › ChainFace › ChainList › DeviceCard › DeviceBody › ParamRows › Row › DeviceDial › ParamDial › Knob | slider | `<track> 10 Compressor Lookahead` | 左右にドラッグ | `device_set_param` |
+| Workspace › Desk › TrackPanel › ChainFace › ChainList › DeviceCard › DeviceBody › ParamRows › Row › DeviceDial › ParamDial › Knob | slider | `<track> 10 Compressor Lookahead` | ダブルクリックか Enter で入力、Enter | `device_set_param` |
+| Workspace › Desk › TrackPanel › ChainFace › ChainList › DeviceCard › DeviceBody › ParamRows › Row › DeviceDial › ParamDial › Knob | slider | `<track> 10 Compressor Lookahead` | ⌥ クリック | `device_set_param` |
+| Workspace › Desk › TrackPanel › ChainFace › ChainList › DeviceCard › DeviceBody › ParamRows › Row › Selector › Choice | combobox | `<track> 10 Compressor Detector` | 選択 | `device_set_param` |
+| Workspace › Desk › TrackPanel › ChainFace › ChainList › DeviceCard › DeviceBody › ParamRows › Row › DeviceDial › ParamDial › Knob | slider | `<track> 10 Compressor Link` | 左右にドラッグ | — (画面の中だけ) |
+| Workspace › Desk › TrackPanel › ChainFace › ChainList › DeviceCard › DeviceBody › ParamRows › Row › DeviceDial › ParamDial › Knob | slider | `<track> 10 Compressor Link` | ダブルクリックか Enter で入力、Enter | `device_set_param` |
+| Workspace › Desk › TrackPanel › ChainFace › ChainList › DeviceCard › DeviceBody › ParamRows › Row › DeviceDial › ParamDial › Knob | slider | `<track> 10 Compressor Link` | ⌥ クリック | `device_set_param` |
+| Workspace › Desk › TrackPanel › ChainFace › ChainList › DeviceCard › DeviceBody › ParamRows › Row › Selector | button | `<track> 10 Compressor Key lo cut` | クリック | `device_set_param` |
+| Workspace › Desk › TrackPanel › ChainFace › ChainList › DeviceCard › DeviceBody › ParamRows › Row › DeviceDial › ParamDial › Knob | slider | `<track> 10 Compressor Key lo cut freq` | 左右にドラッグ | `device_set_param` |
+| Workspace › Desk › TrackPanel › ChainFace › ChainList › DeviceCard › DeviceBody › ParamRows › Row › DeviceDial › ParamDial › Knob | slider | `<track> 10 Compressor Key lo cut freq` | ダブルクリックか Enter で入力、Enter | `device_set_param` |
+| Workspace › Desk › TrackPanel › ChainFace › ChainList › DeviceCard › DeviceBody › ParamRows › Row › DeviceDial › ParamDial › Knob | slider | `<track> 10 Compressor Key lo cut freq` | ⌥ クリック | `device_set_param` |
+| Workspace › Desk › TrackPanel › ChainFace › ChainList › DeviceCard › DeviceBody › ParamRows › Row › Selector | button | `<track> 10 Compressor Key hi cut` | クリック | `device_set_param` |
+| Workspace › Desk › TrackPanel › ChainFace › ChainList › DeviceCard › DeviceBody › ParamRows › Row › DeviceDial › ParamDial › Knob | slider | `<track> 10 Compressor Key hi cut freq` | 左右にドラッグ | `device_set_param` |
+| Workspace › Desk › TrackPanel › ChainFace › ChainList › DeviceCard › DeviceBody › ParamRows › Row › DeviceDial › ParamDial › Knob | slider | `<track> 10 Compressor Key hi cut freq` | ダブルクリックか Enter で入力、Enter | `device_set_param` |
+| Workspace › Desk › TrackPanel › ChainFace › ChainList › DeviceCard › DeviceBody › ParamRows › Row › DeviceDial › ParamDial › Knob | slider | `<track> 10 Compressor Key hi cut freq` | ⌥ クリック | `device_set_param` |
+| Workspace › Desk › TrackPanel › ChainFace › ChainList › DeviceCard › DeviceBody › ParamRows › Row › DeviceDial › ParamDial › Knob | slider | `<track> 10 Compressor Makeup` | 左右にドラッグ | `device_set_param` |
+| Workspace › Desk › TrackPanel › ChainFace › ChainList › DeviceCard › DeviceBody › ParamRows › Row › DeviceDial › ParamDial › Knob | slider | `<track> 10 Compressor Makeup` | ダブルクリックか Enter で入力、Enter | `device_set_param` |
+| Workspace › Desk › TrackPanel › ChainFace › ChainList › DeviceCard › DeviceBody › ParamRows › Row › DeviceDial › ParamDial › Knob | slider | `<track> 10 Compressor Makeup` | ⌥ クリック | `device_set_param` |
+| Workspace › Desk › TrackPanel › ChainFace › ChainList › DeviceCard › DeviceBody › ParamRows › Row › DeviceDial › ParamDial › Knob | slider | `<track> 10 Compressor Mix` | 左右にドラッグ | — (画面の中だけ) |
+| Workspace › Desk › TrackPanel › ChainFace › ChainList › DeviceCard › DeviceBody › ParamRows › Row › DeviceDial › ParamDial › Knob | slider | `<track> 10 Compressor Mix` | ダブルクリックか Enter で入力、Enter | `device_set_param` |
+| Workspace › Desk › TrackPanel › ChainFace › ChainList › DeviceCard › DeviceBody › ParamRows › Row › DeviceDial › ParamDial › Knob | slider | `<track> 10 Compressor Mix` | ⌥ クリック | `device_set_param` |
+| Workspace › Desk › TrackPanel › ChainFace › ChainList › DeviceCard › DeviceBody › ParamRows › Row › DeviceDial › ParamDial › Knob | slider | `<track> 11 Limiter Input` | 左右にドラッグ | `device_set_param` |
+| Workspace › Desk › TrackPanel › ChainFace › ChainList › DeviceCard › DeviceBody › ParamRows › Row › DeviceDial › ParamDial › Knob | slider | `<track> 11 Limiter Input` | ダブルクリックか Enter で入力、Enter | `device_set_param` |
+| Workspace › Desk › TrackPanel › ChainFace › ChainList › DeviceCard › DeviceBody › ParamRows › Row › DeviceDial › ParamDial › Knob | slider | `<track> 11 Limiter Input` | ⌥ クリック | `device_set_param` |
+| Workspace › Desk › TrackPanel › ChainFace › ChainList › DeviceCard › DeviceBody › ParamRows › Row › DeviceDial › ParamDial › Knob | slider | `<track> 11 Limiter Ceiling` | 左右にドラッグ | — (画面の中だけ) |
+| Workspace › Desk › TrackPanel › ChainFace › ChainList › DeviceCard › DeviceBody › ParamRows › Row › DeviceDial › ParamDial › Knob | slider | `<track> 11 Limiter Ceiling` | ダブルクリックか Enter で入力、Enter | `device_set_param` |
+| Workspace › Desk › TrackPanel › ChainFace › ChainList › DeviceCard › DeviceBody › ParamRows › Row › DeviceDial › ParamDial › Knob | slider | `<track> 11 Limiter Ceiling` | ⌥ クリック | `device_set_param` |
+| Workspace › Desk › TrackPanel › ChainFace › ChainList › DeviceCard › DeviceBody › ParamRows › Row › DeviceDial › ParamDial › Knob | slider | `<track> 11 Limiter Release` | 左右にドラッグ | `device_set_param` |
+| Workspace › Desk › TrackPanel › ChainFace › ChainList › DeviceCard › DeviceBody › ParamRows › Row › DeviceDial › ParamDial › Knob | slider | `<track> 11 Limiter Release` | ダブルクリックか Enter で入力、Enter | `device_set_param` |
+| Workspace › Desk › TrackPanel › ChainFace › ChainList › DeviceCard › DeviceBody › ParamRows › Row › DeviceDial › ParamDial › Knob | slider | `<track> 11 Limiter Release` | ⌥ クリック | `device_set_param` |
 | Workspace › Desk › SessionGrid › TrackColumn › RouteRow | button | `<track> の行き先: 04 <group> → Master、センド 1` | クリック | — (画面の中だけ) |
 | Workspace › Desk › SessionGrid › TrackColumn › RouteRow | button | `<return> の行き先: Master、センド 0` | クリック | — (画面の中だけ) |
 | Workspace › Desk › SessionGrid › TrackColumn › RouteRow | button | `<group> の行き先: Master、センド 0` | クリック | — (画面の中だけ) |

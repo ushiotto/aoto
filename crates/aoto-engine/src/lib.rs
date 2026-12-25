@@ -28,15 +28,16 @@ pub mod transport;
 pub mod voices;
 
 use aoto_core::{
-    BeatPosition, Beats, ClipId, ClipOrigin, FrameRange, Generation, NoteId, Project, Runtime,
-    SampleFrame, SampleRate, TrackId, MAX_TRACKS,
+    BeatPosition, Beats, ClipId, ClipOrigin, DeviceId, FrameRange, Generation, NoteId, Project,
+    Runtime, SampleFrame, SampleRate, TrackId, MAX_TRACKS,
 };
 use aoto_pcm::Samples;
-use chain::{Chain, Frame, Tables, TailBound};
+use chain::{Around, Chain, Frame, Tables, TailBound};
 use launch::{Fired, Lane, Launches, Now, TrackLane};
 use meters::{Board, Window};
 use metronome::{Beat, Metronome};
 use plan::{ClipPlan, RenderPlan, Stamp};
+use route::{Cue, Port};
 use scheduler::Sink;
 use serde::Serialize;
 use strip::{Master, Strip};
@@ -346,6 +347,8 @@ pub struct Engine {
     /// 最後に受け取った計画の、トラックごとのエフェクトの状態 (計画の並び順)。その中のデバイスの状態は、デバイスの ID に
     /// 結びつく。置き場は計画が持ってくる: render 中に確保も解放もしない ([`chain`])。
     chains: Vec<Chain>,
+    /// 同じ計画が持ってきた、コンプレッサーの鍵の置き場 ([`route`])。ブロックをまたいで持ち越すものは入らない。
+    cues: Vec<Cue>,
     /// `chains` がどの計画のものか。
     housed: Option<Stamp>,
     /// サチュレーターのフィルターのタップ。
@@ -388,12 +391,13 @@ impl Engine {
             frame: SampleFrame::ZERO,
             rate,
             transport: Transport::new(),
-            metronome: Metronome::new(),
+            metronome: Metronome::new(rate),
             generation: None,
             launched: 0,
             adopted: None,
             slots: Slots::new(),
             chains: Vec::new(),
+            cues: Vec::new(),
             housed: None,
             tables: Tables::new(),
             tail: TailBound::at(rate),
@@ -461,23 +465,29 @@ impl Engine {
         if self.housed == Some(plan.stamp()) {
             return true;
         }
-        let Some(mut chains) = plan.racks().take() else {
+        let Some((mut chains, cues)) = plan.racks().take() else {
             return false;
         };
         let tracks = plan.tracks();
         for (own, chain) in chains.iter_mut().enumerate() {
             let old = self.chains.iter_mut();
             if let Some(old) = old.into_iter().find(|old| old.track() == chain.track()) {
-                chain.follow(old, |id| {
+                let place = |id: TrackId| {
                     let later = tracks.iter().enumerate().skip(own + 1);
                     let mut later = later.filter(|(_, track)| track.id == id);
                     later.next().map(|(place, _)| place)
+                };
+                chain.follow(old, place, |id: DeviceId| {
+                    let mut devices = tracks.iter().flat_map(|track| &track.effects);
+                    devices.find(|device| device.id == id)?.cue
                 });
             }
         }
         self.metronome.aim(plan.latency_frames());
-        plan.racks()
-            .give_back(std::mem::replace(&mut self.chains, chains));
+        plan.racks().give_back(
+            std::mem::replace(&mut self.chains, chains),
+            std::mem::replace(&mut self.cues, cues),
+        );
         self.housed = Some(plan.stamp());
         true
     }
@@ -833,6 +843,7 @@ impl Engine {
         for chunk in out.chunks_mut(CHUNK_FRAMES * 2) {
             let len = chunk.len() / 2;
             let block = FrameRange::block(start, len);
+            self.cues.iter_mut().for_each(Cue::clear);
             // 音の来るものが先に並んでいるので、頭から 1 度なぞれば、入ってくる音はそろっている。
             let tracks = plan.tracks().iter().zip(&mut self.chains).enumerate();
             for ((position, (track, chain)), route) in tracks.zip(route.iter()) {
@@ -913,13 +924,15 @@ impl Engine {
                     let fed = if clip.is_some() { len } else { lived };
                     (fed, clip.is_some() || !pool.is_idle(), lived > 0)
                 };
-                let resting = chain.is_at_rest() && !chain.ramping() && chain.route.is_at_rest();
+                let resting = chain.is_still(&self.cues) && !chain.ramping();
+                let resting = resting && chain.route.is_at_rest();
                 if self.rests && steady && fed == len && !heard && resting && !strip.ramping() {
                     // 発音も余韻もなく、向かう途中の値もない: 通しても、足すのは 0。時計だけを進める
                     // (メーターの区切りは、書いたフレームの数で決まるので、測らなければ無音)。
                     chain.rest(len);
                     for edge in chain.route.edges() {
-                        if let Some(next) = edge.plan.place.and_then(|at| self.inlets.get_mut(at)) {
+                        if let Some(next) = edge.plan.feeds().and_then(|at| self.inlets.get_mut(at))
+                        {
                             let (fed, steady) = edge.reach(len, len, true);
                             next.expect(fed, steady);
                         }
@@ -927,23 +940,36 @@ impl Engine {
                     continue;
                 }
                 let (sounding, silent) = wet.split_at_mut(fed);
-                chain.process(&self.tables, sounding);
+                let around = Around {
+                    tables: &self.tables,
+                    cues: &self.cues,
+                    at: 0,
+                };
+                chain.process(around, sounding);
                 let mut lived = fed;
                 if !steady {
-                    lived += chain.ring(&self.tables, self.tail, silent);
+                    let around = Around { at: fed, ..around };
+                    lived += chain.ring(around, self.tail, silent);
                 }
                 // チェーンが鳴り終わったあとも、遅らせている音が出きるまでは流す。
                 let (flow, draining) = chain.route.extent(lived, len);
                 let active = steady || chain.is_live() || draining;
                 for edge in chain.route.edges() {
-                    if let Some(next) = edge.plan.place.and_then(|at| self.inlets.get_mut(at)) {
+                    if let Some(next) = edge.plan.feeds().and_then(|at| self.inlets.get_mut(at)) {
                         let (fed, steady) = edge.reach(flow, len, active);
                         next.expect(fed, steady);
                     }
                 }
                 let wet = wet.get_mut(..flow).unwrap_or_default();
                 let (inlets, sent) = (&mut self.inlets, &mut self.work.sent_frames);
+                let cues = &mut self.cues;
                 let mut carry = |to: &route::EdgePlan, frames: &[Frame]| {
+                    if let Port::Key(_) = to.port {
+                        if let Some(cue) = to.cue.and_then(|cue| cues.get_mut(cue)) {
+                            cue.add(frames);
+                        }
+                        return;
+                    }
                     match to.place {
                         Some(at) => {
                             if let Some(next) = inlets.get_mut(at) {
@@ -1018,7 +1044,14 @@ impl Engine {
         };
         let tracks = self.slots.owners.iter().zip(&self.slots.windows);
         let tracks = tracks.filter_map(|(owner, window)| owner.map(|track| (track, window)));
-        board.write(generation, &self.meter_clock, tracks, &self.window);
+        let reductions = self.chains.iter().flat_map(Chain::reductions);
+        board.write(
+            generation,
+            &self.meter_clock,
+            tracks,
+            &self.window,
+            reductions,
+        );
     }
 
     /// `project` を `runtime` が鳴らしているもので鳴らす計画を作って、[`render`](Self::render) する。
@@ -1342,7 +1375,7 @@ pub fn render_offline(
 
 #[cfg(test)]
 mod tests {
-    use aoto_core::{Command, Filter, Instrument, MixParam, ParamId, Session};
+    use aoto_core::{Command, DeviceKind, Filter, Instrument, MixParam, ParamId, Session};
     use proptest::prelude::*;
 
     use super::{Board, Engine, Generation, RenderPlan};
@@ -1391,6 +1424,59 @@ mod tests {
         session
     }
 
+    /// 途切れ途切れに鳴るトラック 2 を足し、それを鍵にするコンプレッサーと、リミッターを、トラック 1 のうしろに挿す。
+    fn ducked(session: &mut Session) {
+        let insert = |position, kind| Command::DeviceInsert {
+            track: 1.into(),
+            position,
+            kind,
+        };
+        let track = 2.into();
+        let commands = [
+            Command::TrackAdd {
+                name: "Key".to_owned(),
+            },
+            Command::ClipSet {
+                track,
+                scene: 1.into(),
+                name: "Key".to_owned(),
+            },
+            Command::NoteAdd {
+                track,
+                scene: 1.into(),
+                pitch: 40,
+                start: 0.3,
+                length: 0.05,
+                velocity: 100,
+            },
+            insert(6, DeviceKind::Compressor),
+            insert(7, DeviceKind::Limiter),
+            Command::DeviceSetKey {
+                track: 1.into(),
+                device: 6.into(),
+                source: Some(track),
+            },
+            set(6, ParamId::CompReleaseMs, 5.0),
+            set(7, ParamId::LimReleaseMs, 5.0),
+            Command::ClipLaunch {
+                track,
+                scene: 1.into(),
+            },
+        ];
+        for command in &commands {
+            session.dispatch(command).expect("setup");
+        }
+    }
+
+    fn set(device: usize, param: ParamId, value: f32) -> Command {
+        Command::DeviceSetParam {
+            track: 1.into(),
+            device: device.into(),
+            param,
+            value: value.into(),
+        }
+    }
+
     /// 音と、トラックのチェーン・ストリップ・マスターを動かすもの。
     fn edit() -> impl Strategy<Value = Command> {
         prop_oneof![
@@ -1412,6 +1498,9 @@ mod tests {
             1 => (-20.0f32..6.0).prop_map(|volume_db| Command::MasterSetVolume { volume_db }),
             1 => Just(Command::TrackStop { track: 1.into() }),
             2 => Just(Command::ClipLaunch { track: 1.into(), scene: 1.into() }),
+            1 => (-60.0f32..0.0).prop_map(|db| set(6, ParamId::CompThresholdDb, db)),
+            1 => (0.0f32..30.0).prop_map(|db| set(7, ParamId::LimInputDb, db)),
+            1 => Just(Command::TrackStopNow { track: 2.into() }),
         ]
     }
 
@@ -1424,8 +1513,12 @@ mod tests {
         fn resting_through_silence_changes_neither_the_sound_nor_the_meters(
             steps in prop::collection::vec((edit(), 1usize..9_000), 1..16),
             instrument in prop::sample::select(&[Instrument::Saw, Instrument::Kick, Instrument::Hat][..]),
+            keyed in any::<bool>(),
         ) {
             let mut session = session(instrument, 2.0, &[(0.05, 0.02), (0.9, 0.1), (0.903, 0.1)]);
+            if keyed {
+                ducked(&mut session);
+            }
             let mut resting = Engine::new(SR);
             let mut full = Engine::new(SR);
             full.rests = false;

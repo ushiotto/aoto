@@ -1,5 +1,5 @@
 // メーターの読み (直近 0.4 秒のピークと RMS) を、棒の長さにする。DOM にも時計にも依存しない。
-import type { Meter, Meters, TrackId } from "../types";
+import type { DeviceId, Meter, Meters, TrackId } from "../types";
 
 /** 棒の左端と右端 (dBFS)。右端は 0 dB より上: 超えた分も見える。 */
 const FLOOR_DB = -60;
@@ -41,6 +41,21 @@ const same = (a: Bars, b: Bars) =>
 
 /** 画面に出ているメーター。マスターの鍵は "master"。 */
 export type Shown = ReadonlyMap<TrackId | "master", Bars>;
+
+/** 下げている量の棒の、端から端まで (dB)。 */
+const REDUCTION_DB = 24;
+
+/** コンプレッサーとリミッターごとの、下げている量 (dB。0.1 刻み)。 */
+export type Reductions = ReadonlyMap<DeviceId, number>;
+
+export const reductionsOf = ({ reductions }: Meters): Reductions =>
+  new Map(reductions.map(({ device, reduction_db: db }) => [device, Math.round(db * 10) / 10]));
+
+/** 下げている量の棒の長さ (0 から 100) と文字 (`-6.2 dB`)。 */
+export const reductionBar = (db: number) => ({
+  length: Math.round(Math.min(1, db / REDUCTION_DB) * 100),
+  text: db > 0 ? `-${db.toFixed(1)} dB` : "0.0 dB",
+});
 
 /**
  * 新しい読みを画面に出す形にする。見た目の変わらないメーターは、前と同じ値 (同じオブジェクト) を返す:

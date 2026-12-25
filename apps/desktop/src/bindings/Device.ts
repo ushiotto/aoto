@@ -2,14 +2,17 @@
 import type { AssetId } from "./AssetId";
 import type { BandSwitch } from "./BandSwitch";
 import type { DelaySettings } from "./DelaySettings";
+import type { Detector } from "./Detector";
 import type { DeviceId } from "./DeviceId";
 import type { Distortion } from "./Distortion";
 import type { EqSettings } from "./EqSettings";
 import type { Filter } from "./Filter";
 import type { Instrument } from "./Instrument";
+import type { LimiterSettings } from "./LimiterSettings";
 import type { ReverbSettings } from "./ReverbSettings";
 import type { SampleMode } from "./SampleMode";
 import type { SatShape } from "./SatShape";
+import type { TrackId } from "./TrackId";
 
 /**
  * チェーンの中のデバイス 1 つ。JSON では、`id`・`bypassed` と同じ階層に `kind` と設定値が並ぶ。
@@ -50,4 +53,9 @@ sat_output_db: number,
 /**
  * 歪ませた音の割合 (0..=1)。
  */
-sat_mix: number, } | { "kind": "delay" } & DelaySettings | { "kind": "reverb" } & ReverbSettings);
+sat_mix: number, } | { "kind": "delay" } & DelaySettings | { "kind": "reverb" } & ReverbSettings | { "kind": "compressor", 
+/**
+ * 大きさを測る音 (鍵) のトラック。なければ、自分に入ってくる音。測るのは、そのトラックのチェーンを出たところ
+ * (音量・パン・ミュート・ソロの前)。
+ */
+key: TrackId | null, comp_threshold_db: number, comp_ratio: number, comp_knee_db: number, comp_attack_ms: number, comp_release_ms: number, comp_lookahead_ms: number, comp_detector: Detector, comp_link: number, comp_key_low_cut: BandSwitch, comp_key_low_cut_hz: number, comp_key_high_cut: BandSwitch, comp_key_high_cut_hz: number, comp_makeup_db: number, comp_mix: number, } | { "kind": "limiter" } & LimiterSettings);

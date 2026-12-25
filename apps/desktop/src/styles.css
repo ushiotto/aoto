@@ -326,6 +326,33 @@ button:disabled {
   color: var(--dim);
 }
 
+.reduction {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  padding: 3px 8px;
+  font-size: 11px;
+}
+
+.reduction-plot {
+  flex: 1;
+  display: flex;
+  justify-content: flex-end;
+  height: 8px;
+  background: var(--bg);
+  border: var(--bw) solid var(--ink);
+}
+
+.reduction-bar {
+  background: var(--accent);
+}
+
+.reduction figcaption {
+  width: 8ch;
+  text-align: right;
+}
+
 .device-body {
   display: flex;
   flex-direction: column;

@@ -14,7 +14,7 @@ use aoto_core::{
 use aoto_engine::chain::TailBound;
 use aoto_engine::meters::{Board, Follower};
 use aoto_engine::plan::{Planner, RenderPlan};
-use aoto_engine::route::MAX_COMPENSATION_FRAMES;
+use aoto_engine::route::max_compensation_frames;
 use aoto_engine::{analyze, render_blocks, render_offline, Engine, Export};
 use proptest::prelude::*;
 
@@ -628,8 +628,8 @@ fn the_longest_path_reaches_the_stated_bound_and_still_lines_up() {
         }
     }
     let session = edited(&band(2), &commands);
-    let bound = MAX_COMPENSATION_FRAMES as usize;
-    assert_eq!(bound, 21 * 15 * 38);
+    let bound = 21 * 15 * 38;
+    assert!(bound <= max_compensation_frames(aoto_core::SampleRate::clamped(RATE)) as usize);
     assert_eq!(plan(&session).latency_frames() as usize, bound);
     let frames = bound + 1_500;
     let heard = once(&session, frames);

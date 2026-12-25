@@ -29,6 +29,7 @@ const WINDOW_ONLY: &[&str] = &[
     "FailureKind",
     "Project",
     "RefusedAdd",
+    "RefusedKeys",
     "RefusedRoutes",
     "RefusedTargets",
     // 画面が読む値の表と、型の一覧 (型ではない)。
@@ -42,6 +43,7 @@ const WINDOW_ONLY: &[&str] = &[
     "Expected",
     "DeviceSettings",
     "SamplerSettings",
+    "CompressorSettings",
     // (`Request` の `audio_set` の項目、`AudioStatus` の状態。)
     "AudioChange",
     "AudioState",
@@ -246,6 +248,8 @@ fn the_sequence_number_reaches_the_window_as_exact_decimal_text() {
         left_behind: None,
         asset_report: None,
         refused_routes: Vec::new(),
+        refused_keys: Vec::new(),
+        reductions: Vec::new(),
         refused_adds: Vec::new(),
         job: None,
         started: None,

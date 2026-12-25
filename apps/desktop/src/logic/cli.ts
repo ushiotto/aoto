@@ -18,6 +18,7 @@ const POSITIONALS: { readonly [T in Command["type"]]: readonly Fields<T>[] } = {
   track_remove: ["track"],
   track_rename: ["track", "name"],
   device_insert: ["track", "position", "kind"],
+  device_set_key: ["track", "device", "source"],
   device_remove: ["track", "device"],
   device_move: ["track", "device", "position"],
   device_set_bypass: ["track", "device", "bypassed"],
@@ -153,12 +154,17 @@ function optionWords(expected: Expected, gesture?: string): string[] {
 export function toCli(command: Command, expected: Expected = {}, gesture?: string): string {
   const fields: Record<string, unknown> = command;
   const order: readonly string[] = POSITIONALS[command.type];
+  // `source` は、音声ファイルの中身か、コンプレッサーの鍵のトラック。
+  const source = "source" in command ? command.source : null;
+  const asset = typeof source === "object" && source !== null && "content" in source ? source : null;
   return liveLine(
     command.type.replaceAll("_", "-"),
     [
       // null は「指定しない」: 引数ごと書かない (`clip-set-launch-quantize` の境界。省くと、曲の設定に従う)。
-      ...order.filter((field) => field !== "source" && fields[field] !== null).map((field) => argument(fields[field])),
-      ...("source" in command ? sourceWords(command.source) : []),
+      ...order
+        .filter((field) => fields[field] !== null && fields[field] !== asset)
+        .map((field) => argument(fields[field])),
+      ...(asset === null ? [] : sourceWords(asset)),
     ],
     optionWords(expected, gesture),
   );

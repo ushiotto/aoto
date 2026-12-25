@@ -80,7 +80,7 @@ use aoto_ipc::{
     AudioDevice, AudioEvent, AudioEventKind, AudioFailure, AudioOutcome, AudioRefusal,
     AudioRefusalReason, AudioReport, AudioRetry, AudioSettings, AudioState, AudioStatus,
     AudioStream, AudioWarning, BufferChoice, ChannelPair, DeviceChoice, Heard, Meter, Meters,
-    RateChoice,
+    RateChoice, Reduction,
 };
 
 use crate::audio::{Fault, Link, Renderer, Returned};
@@ -715,6 +715,7 @@ impl Controller {
                 meter(level.unwrap_or_default())
             },
             meter(reading.map_or_else(Level::default, Reading::master)),
+            |device| reading.map_or(0.0, |reading| reading.reduction_db(device)),
         ))
     }
 
@@ -1238,6 +1239,20 @@ impl Controller {
         })
     }
 
+    /// `document` のコンプレッサーとリミッターが、いま下げている量。流れが動いていないか、まだ `document` を鳴らしていないか、
+    /// 書き込みと重なって読めなければ 0。数を読むだけ (待たない)。
+    pub fn reductions(&self, document: &Document) -> Vec<Reduction> {
+        let reading = self
+            .live
+            .as_ref()
+            .and_then(|live| live.wire.link.meters.read().ok());
+        let reading = reading.filter(|reading| reading.is_of(document.generation()));
+        Reduction::all(document.session().project(), |device| {
+            let reading = reading.as_ref();
+            reading.map_or(0.0, |reading| reading.reduction_db(device))
+        })
+    }
+
     /// 出来事にはしない変化 (間に合わなかった回数、開き直しの予定、注意) を知らせる。
     fn touch(&mut self) {
         self.serial = self.serial.saturating_add(1);
@@ -1274,6 +1289,13 @@ impl Sound for Port {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .playhead(document)
+    }
+
+    fn reductions(&self, document: &Document) -> Vec<Reduction> {
+        self.0
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .reductions(document)
     }
 
     fn launches(&self, document: &Document) -> Acknowledged {

@@ -179,6 +179,7 @@ fn audio_report(full: bool) -> AudioReport {
             aoto_ipc::Meters {
                 tracks: vec![aoto_ipc::TrackMeter { id: track, meter }],
                 master: meter,
+                reductions: Vec::new(),
             }
         }),
     }
@@ -311,6 +312,7 @@ fn samples() -> Vec<String> {
     let answer = |path: Option<&str>, audio: Option<AudioReport>| {
         Response::ok(Answer {
             playhead: aoto_ipc::Playhead::AT_START,
+            reductions: Vec::new(),
             view: Session::default().view(),
             path: path.map(PathBuf::from),
             dirty: path.is_some(),
@@ -346,6 +348,7 @@ fn samples() -> Vec<String> {
     let unprotected = || {
         Response::ok(Answer {
             playhead: aoto_ipc::Playhead::AT_START,
+            reductions: Vec::new(),
             view: Session::default().view(),
             path: None,
             dirty: false,

@@ -77,6 +77,7 @@ impl State {
     fn answer(&self, session: &Session) -> Answer {
         Answer {
             playhead: aoto_ipc::Playhead::AT_START,
+            reductions: Vec::new(),
             view: session.view(),
             path: None,
             dirty: false,
@@ -169,6 +170,7 @@ fn document() -> DocumentId {
 fn answer(session: &Session, sequence: usize) -> Answer {
     Answer {
         playhead: aoto_ipc::Playhead::AT_START,
+        reductions: Vec::new(),
         view: session.view(),
         path: None,
         dirty: false,

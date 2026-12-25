@@ -30,7 +30,18 @@ const without = (id: DeviceId): Project =>
   project({ tracks: [track({ devices: bass.devices.filter((device) => device.id !== id) })] });
 
 test("every kind but the source can be added, in the order of the table", () => {
-  expect(EFFECT_KINDS).toEqual(["drive", "crush", "filter", "gain", "eq", "saturator", "delay", "reverb"]);
+  expect(EFFECT_KINDS).toEqual([
+    "drive",
+    "crush",
+    "filter",
+    "gain",
+    "eq",
+    "saturator",
+    "delay",
+    "reverb",
+    "compressor",
+    "limiter",
+  ]);
 });
 
 test("without a source, the first effect can move and others can move before it", () => {
@@ -87,6 +98,8 @@ test("a value is read only from a device that has it", () => {
 test("the delay is the engine's number, in frames and milliseconds; no delay says nothing", () => {
   expect(latencyText("saturator", 48_000)).toBe("遅れ 38 フレーム (0.79 ms)");
   expect(latencyText("saturator", 96_000)).toBe("遅れ 38 フレーム (0.40 ms)");
+  expect(latencyText("compressor", 44_100)).toBe("遅れ 67 フレーム (1.52 ms)");
+  expect(latencyText("limiter", 192_000)).toBe("遅れ 288 フレーム (1.50 ms)");
   expect(latencyText("eq", 48_000)).toBeNull();
 });
 

@@ -571,6 +571,8 @@ mod tests {
             bypassed: false,
             settings,
             beat: 24_000.0,
+            delay: 0,
+            cue: None,
         }
     }
 

@@ -46,8 +46,8 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use aoto_core::{
-    AssetId, AssetRef, Command, CommandClass, Project, ProjectView, RefusedAdd, RefusedRoutes,
-    Revision, Runtime,
+    AssetId, AssetRef, Command, CommandClass, Project, ProjectView, RefusedAdd, RefusedKeys,
+    RefusedRoutes, Revision, Runtime,
 };
 use serde::{Deserialize, Serialize};
 
@@ -61,7 +61,7 @@ pub use identity::{
     DocumentId, InstanceId, InvalidDocumentId, InvalidInstanceId, InvalidRequestId, RequestId,
 };
 pub use job::{InvalidJobId, Job, JobChange, JobEnd, JobId, JobKind, JobState};
-pub use meters::{Meter, Meters, TrackMeter};
+pub use meters::{Meter, Meters, Reduction, TrackMeter};
 pub use playhead::{Heard, Playhead, PlayheadChange};
 pub use server::{serve, serve_with, Reply, Server};
 
@@ -493,6 +493,9 @@ pub struct Answer {
     pub sequence: u64,
     /// 再生位置 ([`View::playhead`])。
     pub playhead: Playhead,
+    /// コンプレッサーとリミッターが、いま下げている量 ([`View::reductions`])。1 つもなければ、項目ごと出ない。
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub reductions: Vec<Reduction>,
     /// 前の起動が残した、保存していない作業 ([`View::recovery`])。なければ、項目ごと出ない。
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub recovery: Vec<Recoverable>,
@@ -596,6 +599,9 @@ pub struct Shown {
     /// 再生位置: 拍、小節:拍:tick、動いているか。起動中のアプリでは、音声スレッドが書いた位置と、読んだ時刻 (`at_ms`)。
     /// プロジェクトファイルでは、いつも曲の頭で、止まっている (ファイルは再生の状態を持たない)。
     pub playhead: Playhead,
+    /// (--live) コンプレッサーとリミッターが、いま下げている量 (`meters` の `reductions` と同じ)。なければ、項目ごと出ない。
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub reductions: Vec<Reduction>,
     /// (--live) 前の起動が残した、保存していない作業。`aoto --live recover <journal>` で取り戻し、
     /// `aoto --live recovery-discard <journal>` で捨てる。なければ、項目ごと出ない。
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -632,6 +638,7 @@ impl From<Answer> for Shown {
             }),
             sequence: Some(answer.sequence),
             playhead: answer.playhead,
+            reductions: answer.reductions,
             recovery: answer.recovery,
             recovery_bytes: answer.recovery_bytes,
             protection: Some(answer.protection),
@@ -1029,7 +1036,7 @@ pub enum SendError {
 /// 既定のソケットの名前にも入る ([`default_socket_name`]) ので、版の違う CLI とアプリは、ふつうは互いを見つけない。
 ///
 /// 形を変えたら 1 上げる。上げ忘れると `tests/protocol.rs` が落ちる。
-pub const PROTOCOL_VERSION: u32 = 21;
+pub const PROTOCOL_VERSION: u32 = 22;
 
 /// 版 `version` のアプリが、既定で待ち受けるソケットの名前。版が違えば名前も違う。
 /// 版 1 (この数ができる前) の名前は `aoto.sock`。
@@ -1300,6 +1307,11 @@ pub struct View {
     pub runtime: Runtime,
     /// 再生位置 (この答えを作ったときのもの)。画面は、ここから先を自分で進める。
     pub playhead: Playhead,
+    /// コンプレッサーとリミッターが、いま下げている量 (この表示を作ったとき)。画面は、動き続ける値を [`Request::Meters`] と同じ
+    /// ものから読むので、これは使わない。1 つもないか、音声の流れを持たなければ、項目ごと出ない。
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "ts", ts(as = "Option<Vec<Reduction>>", optional))]
+    pub reductions: Vec<Reduction>,
     /// 開いているファイル。まだ保存していなければ null。
     pub path: Option<String>,
     /// 保存していない変更があるか。再生 (起動・停止) では変わらない。
@@ -1359,6 +1371,11 @@ pub struct View {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[cfg_attr(feature = "ts", ts(as = "Option<Vec<RefusedRoutes>>", optional))]
     pub refused_routes: Vec<RefusedRoutes>,
+    /// `project` のコンプレッサーごとの、鍵にできないトラックと、その理由 ([`Project::refused_keys`])。`refused_routes` と同じく、
+    /// CLI には渡さない。
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "ts", ts(as = "Option<Vec<RefusedKeys>>", optional))]
+    pub refused_keys: Vec<RefusedKeys>,
     /// `project` に、いまは足せない役割 (トラック・リターン・グループ) と、その理由 ([`Project::refused_adds`])。上限に
     /// 達していなければ、項目ごと出ない。`refused_routes` と同じく、CLI には渡さない。
     #[serde(default, skip_serializing_if = "Vec::is_empty")]

@@ -233,7 +233,12 @@ fn meters(session: &Session) -> Value {
     let tracks: Vec<Value> = tracks
         .map(|track| json!({"id": track.id, "meter": meter(reading.track(track.id))}))
         .collect();
-    json!({"tracks": tracks, "master": meter(reading.master())})
+    let devices = session.project().tracks.iter().flat_map(|own| &own.devices);
+    let reductions: Vec<Value> = devices
+        .filter(|own| matches!(own.kind(), DeviceKind::Compressor | DeviceKind::Limiter))
+        .map(|own| json!({"device": own.id, "reduction_db": reading.reduction_db(own.id).round()}))
+        .collect();
+    json!({"tracks": tracks, "master": meter(reading.master()), "reductions": reductions})
 }
 
 fn track_add(name: &str) -> Command {
@@ -426,6 +431,24 @@ fn chain_reverb() -> Vec<Command> {
     ]
 }
 
+/// Kick で下がる Bass。Kick は Bass に送り返せない (鍵の輪) ので、選べない鍵と理由も見える。Kick にはリミッター。
+fn chain_compressor() -> Vec<Command> {
+    let key = |track: usize, source: usize| Command::DeviceSetKey {
+        track: track.into(),
+        device: 2.into(),
+        source: Some(source.into()),
+    };
+    vec![
+        insert(2, 2, DeviceKind::Compressor),
+        insert(1, 2, DeviceKind::Limiter),
+        insert(1, 2, DeviceKind::Compressor),
+        set(1, 3, ParamId::LimInputDb, 21.0),
+        set(1, 2, ParamId::CompThresholdDb, -30.0),
+        key(1, 2),
+        Command::SceneLaunch { scene: 3.into() },
+    ]
+}
+
 /// 同じ EQ を、バイパスしたもの。
 fn chain_bypassed() -> Vec<Command> {
     let mut commands = chain_eq();
@@ -552,6 +575,8 @@ fn map_names() -> Vec<Command> {
         insert(1, 7, DeviceKind::Saturator),
         insert(1, 8, DeviceKind::Delay),
         insert(1, 9, DeviceKind::Reverb),
+        insert(1, 10, DeviceKind::Compressor),
+        insert(1, 11, DeviceKind::Limiter),
         follow(1, 1, 16, 1),
     ]
 }
@@ -622,6 +647,7 @@ fn scripts() -> Vec<Script> {
         script("chain_eq", Session::demo()).setup(chain_eq()),
         script("chain_delay", Session::demo()).setup(chain_delay()),
         script("chain_reverb", Session::demo()).setup(chain_reverb()),
+        script("chain_compressor", Session::demo()).setup(chain_compressor()),
         script("chain_bypassed", Session::demo()).setup(chain_bypassed()),
         script("routing", Session::demo())
             .setup(routing())
@@ -663,9 +689,11 @@ fn refused_in(session: &Session) -> impl Iterator<Item = (&'static str, Value)> 
         session.project().refused_routes(),
         session.project().refused_adds(),
     );
+    let keys = session.project().refused_keys();
+    let keys = (!keys.is_empty()).then(|| ("refused_keys", json!(keys)));
     let routes = (!routes.is_empty()).then(|| ("refused_routes", json!(routes)));
     let adds = (!adds.is_empty()).then(|| ("refused_adds", json!(adds)));
-    routes.into_iter().chain(adds)
+    routes.into_iter().chain(adds).chain(keys)
 }
 
 /// 台本を TypeScript のファイルにする (型は生成された `Project` / `Command` と突き合わされる)。

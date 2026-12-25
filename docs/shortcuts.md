@@ -57,6 +57,7 @@
 | デバイスをチェーンから消す | — | Tab でボタンへ移り、Enter か Space | `aoto --live device-remove` |
 | デバイスをバイパスする・戻す | — | Tab でボタンへ移り、Enter か Space | `aoto --live device-set-bypass` |
 | デバイスをチェーンのうしろに足す | — | 「デバイスを足す」へ Tab で移り、選ぶ | `aoto --live device-insert` |
+| コンプレッサーの鍵 (大きさを測る音) を選ぶ | — | コンプレッサーを開き、「鍵」へ Tab で移り、矢印で選ぶ | `aoto --live device-set-key` |
 | 起動が待つ境界と、シーンの空きスロットの扱いを選ぶ | — | 帯の選択欄へ Tab で移り、矢印で選ぶ | `aoto --live launch-set-quantize / aoto --live launch-set-empty-slots` |
 | クリップごとの境界と、鳴っているときの起動の動きを選ぶ | — | ピアノロールの選択欄へ Tab で移り、矢印で選ぶ | `aoto --live clip-set-launch-quantize / aoto --live clip-set-launch-mode` |
 | クリップが決めた長さだけ鳴ったあとにすること (フォローアクション) を選ぶ | — | ピアノロールの「Follow…」を開き、選択欄へ Tab で移り、矢印で選ぶ | `aoto --live clip-set-follow / aoto --live clip-clear-follow` |

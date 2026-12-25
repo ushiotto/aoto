@@ -182,7 +182,7 @@ test("the delay of the saturator and the samples over 0 dB are on the screen", a
   await openChain();
   expect(panel().getByText("遅れ 38 フレーム (0.79 ms)")).toBeDefined();
   expect(panel().getByText("0 dB 超え 0")).toBeDefined();
-  await tellMeters({ tracks: [{ id: 10, meter: meter(7, 1234) }], master: meter(-9, 0) });
+  await tellMeters({ tracks: [{ id: 10, meter: meter(7, 1234) }], master: meter(-9, 0), reductions: [] });
   expect(panel().getByText("0 dB 超え 1234").className).toContain("hot");
 });
 

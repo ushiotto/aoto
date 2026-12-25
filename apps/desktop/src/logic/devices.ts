@@ -25,12 +25,18 @@ export const KIND_NAMES: Readonly<Record<DeviceKind, string>> = {
   saturator: "Saturator",
   delay: "Delay",
   reverb: "Reverb",
+  compressor: "Compressor",
+  limiter: "Limiter",
 };
 
 /** 挿せる種類: 表にあるもののうち、音源 (先頭に 1 つ、いつもある) を除いたもの。 */
 export const EFFECT_KINDS: readonly DeviceKind[] = Array.from(
   new Set(PARAMETERS.map((parameter) => parameter.device)),
 ).filter((kind) => kind !== "instrument");
+
+/** 読み上げの名前: どのトラックの、何番めの、どのデバイスか (`Bass 6 EQ`)。 */
+export const nameOf = (track: Track, device: Device): string =>
+  `${track.name} ${track.devices.indexOf(device) + 1} ${KIND_NAMES[device.kind]}`;
 
 /** 音源か。音源は、消す・動かす・バイパスすることができない。 */
 export const isSource = (device: Device): boolean => device.kind === "instrument";
@@ -91,7 +97,8 @@ export function rowsOf(device: Pick<Device, "kind"> & { instrument?: Instrument 
 
 /** デバイスの遅れの表示 (`遅れ 38 フレーム (0.79 ms)`)。遅れない種類なら null。 */
 export function latencyText(kind: DeviceKind, rate: number): string | null {
-  const frames = LATENCY_FRAMES[kind];
+  const { frames: fixed, ms } = LATENCY_FRAMES[kind];
+  const frames = fixed + Math.ceil((ms * rate) / 1000);
   return frames === 0 ? null : `遅れ ${frames} フレーム (${((frames / rate) * 1000).toFixed(2)} ms)`;
 }
 

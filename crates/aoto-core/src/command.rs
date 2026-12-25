@@ -51,7 +51,7 @@ pub enum Command {
     },
     /// センドを消す
     SendRemove { track: TrackRef, to: TrackRef },
-    /// トラックを削除する。グループなら中身ごと消す (中身を残すには、先に track-set-output で外へ出す)。リターンなら、そこへのセンドも消す。鳴っている音は、余韻も残さず、すぐ切れる
+    /// トラックを削除する。グループなら中身ごと消す (中身を残すには、先に track-set-output で外へ出す)。リターンなら、そこへのセンドも消す。鍵にしていたコンプレッサーは、自分に入ってくる音を鍵にする。鳴っている音は、余韻も残さず、すぐ切れる
     TrackRemove { track: TrackRef },
     /// トラック名を変える
     TrackRename { track: TrackRef, name: String },
@@ -83,6 +83,12 @@ pub enum Command {
         param: ParamId,
         #[cfg_attr(feature = "cli", arg(allow_negative_numbers = true))]
         value: ParamValue,
+    },
+    /// コンプレッサーの鍵 (大きさを測る音) を、トラック・リターン・グループ source にする。省くと、自分に入ってくる音。測るのは source のチェーンを出たところで、音量・ミュート・ソロは効かない。輪になる鍵は断る
+    DeviceSetKey {
+        track: TrackRef,
+        device: DeviceRef,
+        source: Option<TrackRef>,
     },
     /// トラックのチャンネルストリップの値 (音量・パン) を設定する。値の一覧と範囲は、このコマンドの --help と `aoto show` の `mix_parameters`
     TrackSetMix {
@@ -374,6 +380,7 @@ impl Command {
             | Self::DeviceMove { .. }
             | Self::DeviceSetBypass { .. }
             | Self::DeviceSetParam { .. }
+            | Self::DeviceSetKey { .. }
             | Self::TrackSetSample { .. }
             | Self::TrackClearSample { .. }
             | Self::TrackSetMix { .. }

@@ -5,7 +5,7 @@ use std::cell::Cell;
 use std::io::{BufReader, Read};
 
 use aoto_core::{
-    BandSwitch, Command, CommandError, DelayMode, DelaySync, DeviceKind, DeviceSettings,
+    BandSwitch, Command, CommandError, DelayMode, DelaySync, Detector, DeviceKind, DeviceSettings,
     Distortion, Filter, FollowDeed, FollowUnit, Instrument, InvalidProject, LaunchQuantize,
     ParamId, ParamValue, SampleMode, SatShape, Session, MAX_DEVICES_PER_TRACK, MAX_GROUP_DEPTH,
     MAX_NOTES_PER_CLIP, MAX_RETURNS, MAX_TRACKS,
@@ -137,6 +137,7 @@ pub fn golden() -> Result<Vec<(&'static str, Session)>, BuildError> {
         ),
         ("demo_eq_saturator", equalized_and_saturated()?),
         ("demo_delay_reverb", echoing()?),
+        ("demo_compressor_limiter", ducked()?),
         ("sampler_riff", sampled()?),
     ])
 }
@@ -193,6 +194,53 @@ fn equalized_and_saturated() -> Result<Session, BuildError> {
         device: 3.into(),
         bypassed: true,
     });
+    session(Session::demo(), &commands)
+}
+
+/// デモのドロップの、キックのほかのトラックを、キックを鍵にするコンプレッサーで下げ (ピークと二乗平均、先読み、鍵のフィルター、
+/// 割合を 1 つずつ)、キックは自分の入力で潰してから、リミッターの天井に当てたもの。
+fn ducked() -> Result<Session, BuildError> {
+    let set = |track: usize, param, value: ParamValue| Command::DeviceSetParam {
+        track: track.into(),
+        device: 2.into(),
+        param,
+        value,
+    };
+    let insert = |track: usize, kind| Command::DeviceInsert {
+        track: track.into(),
+        position: 2,
+        kind,
+    };
+    let mut commands = vec![
+        Command::SceneLaunch { scene: 3.into() },
+        insert(1, DeviceKind::Limiter),
+        set(1, ParamId::LimInputDb, 9.0.into()),
+        set(1, ParamId::LimCeilingDb, (-3.0).into()),
+        insert(1, DeviceKind::Compressor),
+        set(1, ParamId::CompMakeupDb, 4.0.into()),
+        set(1, ParamId::CompMix, 0.5.into()),
+    ];
+    let settings: [(Detector, f32, f32, f32); 3] = [
+        (Detector::Peak, 8.0, 0.0, 0.5),
+        (Detector::Rms, 4.0, 1.5, 5.0),
+        (Detector::Peak, 100.0, 0.7, 0.05),
+    ];
+    for (track, (detector, ratio, lookahead, attack)) in (2..).zip(settings) {
+        commands.extend([
+            insert(track, DeviceKind::Compressor),
+            Command::DeviceSetKey {
+                track: track.into(),
+                device: 2.into(),
+                source: Some(1.into()),
+            },
+            set(track, ParamId::CompThresholdDb, (-30.0).into()),
+            set(track, ParamId::CompRatio, ratio.into()),
+            set(track, ParamId::CompDetector, detector.into()),
+            set(track, ParamId::CompLookaheadMs, lookahead.into()),
+            set(track, ParamId::CompAttackMs, attack.into()),
+            set(track, ParamId::CompKeyHighCut, BandSwitch::Enabled.into()),
+        ]);
+    }
     session(Session::demo(), &commands)
 }
 
@@ -752,6 +800,43 @@ pub fn all_strips_echoing() -> Result<Session, BuildError> {
         ..Stress::FULL
     };
     session(every_track_playing(stress, busy_tones)?, &commands)
+}
+
+/// 上限の数のトラックすべてに、1 つ前のトラックを鍵にするコンプレッサーを `per_strip` 個ずつ挿したもの (先頭のトラックだけは、
+/// 自分の入力)。鍵が端まで数珠つなぎになるので、トラックごとに遅れが違い、鍵にも音にも、そろえるための遅れが入る。
+///
+/// # Errors
+///
+/// 値の範囲が変わって、この状態がコマンドでは作れなくなったとき。
+pub fn all_strips_keyed(per_strip: usize) -> Result<Session, BuildError> {
+    let mut commands = Vec::new();
+    for own in 1..=MAX_TRACKS {
+        for _ in 0..per_strip {
+            commands.push(Command::DeviceInsert {
+                track: own.into(),
+                position: 2,
+                kind: DeviceKind::Compressor,
+            });
+            commands.extend((own > 1).then(|| Command::DeviceSetKey {
+                track: own.into(),
+                device: 2.into(),
+                source: Some((own - 1).into()),
+            }));
+            let values: [(ParamId, ParamValue); 4] = [
+                (ParamId::CompThresholdDb, (-40.0).into()),
+                (ParamId::CompDetector, Detector::Rms.into()),
+                (ParamId::CompKeyLowCut, BandSwitch::Enabled.into()),
+                (ParamId::CompKeyHighCut, BandSwitch::Enabled.into()),
+            ];
+            commands.extend(values.map(|(param, value)| Command::DeviceSetParam {
+                track: own.into(),
+                device: 2.into(),
+                param,
+                value,
+            }));
+        }
+    }
+    session(all_tracks_busy()?, &commands)
 }
 
 /// [`all_tracks_busy`] の、すべてのトラックに、EQ (6 バンドすべてが効く) とサチュレーターを、上限の数まで交互に挿したもの。

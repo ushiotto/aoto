@@ -53,6 +53,7 @@ const ON_DEVICE: ScreenCommand[] = [
   { type: "device_remove", ...EQ },
   { type: "device_move", ...EQ, position: 2 },
   { type: "device_set_bypass", ...EQ, bypassed: true },
+  { type: "device_set_key", ...EQ, source: null },
   { type: "device_set_param", ...EQ, param: "gain_db", value: 0 },
 ];
 const ON_CLIP: ScreenCommand[] = [
@@ -81,6 +82,7 @@ const CASES: [string, ScreenCommand[], Project][] = [
   ["the send", ON_SEND, kickWith({ sends: [] })],
   ["the return", [{ type: "send_set", ...SEND, level_db: 0 }], without(20)],
   ["the group", [{ type: "track_set_output", ...KICK, group: { id: 30 } }], without(30)],
+  ["the key", [{ type: "device_set_key", ...EQ, source: { id: 11 } }], without(11)],
   ["the audio file", ON_SAMPLE, { ...SEEN, assets: [] }],
   ["the content of the audio file", ON_SAMPLE, { ...SEEN, assets: [asset("b")] }],
   ["the device", ON_DEVICE, kickWith({ devices: [] })],

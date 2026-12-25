@@ -60,7 +60,7 @@ use aoto_core::{
 use aoto_pcm::Samples;
 
 use crate::chain::{Chain, DevicePlan, Racks, Tanks, MAX_ALIVE, MAX_EFFECTS};
-use crate::route::{self, EdgePlan};
+use crate::route::{self, Cue, EdgePlan};
 use crate::strip::StripPlan;
 
 #[cfg(doc)]
@@ -741,10 +741,14 @@ pub struct RenderPlan {
 /// トラックごとの、まっさらな置き場。
 fn racks(tracks: &[TrackPlan], tanks: &mut Tanks, rate: SampleRate) -> Racks {
     let chains = tracks.iter();
+    let devices = tracks.iter().flat_map(|track| &track.effects);
+    let keyed = devices.filter_map(|device| device.cue).max();
+    let cues = keyed.map_or(0, |last| last + 1);
     Racks::new(
         chains
             .map(|track| Chain::new(track.id, &track.effects, &track.edges, tanks, rate))
             .collect(),
+        (0..cues).map(|_| Cue::new()).collect(),
     )
 }
 
@@ -1116,21 +1120,30 @@ impl Planner {
         let frame_ticks = whole_ticks_per_frame(self.rate, bpm);
         let mut kept = BTreeMap::new();
         let heard = project.heard();
-        let compiled = route::compile(project, &heard);
+        let compiled = route::compile(project, &heard, self.rate);
+        let (keyed, latency) = (compiled.keyed, compiled.latency);
         let order = compiled.order.iter().zip(compiled.edges);
+        let order = order.zip(compiled.delays);
         let tracks: Vec<TrackPlan> = order
-            .filter_map(|(at, edges)| Some((project.tracks.get(*at)?, heard.get(*at)?, edges)))
+            .filter_map(|((at, edges), delays)| {
+                Some((project.tracks.get(*at)?, heard.get(*at)?, edges, delays))
+            })
             .take(MAX_TRACKS)
-            .map(|(track, heard, edges)| TrackPlan {
+            .map(|(track, heard, edges, delays)| TrackPlan {
                 edges,
                 id: track.id,
                 source: Source::of(project, track, samples, self.rate),
                 effects: track
                     .devices
                     .iter()
+                    .zip(delays)
                     .skip(usize::from(track.role.has_clips()))
                     .take(MAX_EFFECTS)
-                    .map(|device| DevicePlan::of(device, runtime.arrived_at(device.id), beat))
+                    .map(|(device, delay)| {
+                        let cue = keyed.iter().position(|id| *id == device.id);
+                        let arrived = runtime.arrived_at(device.id);
+                        DevicePlan::of(device, arrived, beat, delay, cue)
+                    })
                     .collect(),
                 strip: StripPlan {
                     volume_db: track.strip.volume_db,
@@ -1197,7 +1210,7 @@ impl Planner {
             follow_seed: runtime.follow_seed(),
             racks: racks(&tracks, &mut self.tanks, self.rate),
             tracks,
-            latency: compiled.latency,
+            latency,
         }
     }
 

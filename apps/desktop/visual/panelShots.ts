@@ -34,6 +34,13 @@ export const PANEL_SHOTS: Shot[] = [
     chain: { track: "Kick", device: "2 Reverb" },
   },
   {
+    name: "chain-compressor",
+    shows:
+      "別のトラックを鍵にして下げているコンプレッサーと、天井に当たっているリミッター。どちらにも、下げている量が出る",
+    script: "chain_compressor",
+    chain: { track: "Kick", device: "2 Compressor" },
+  },
+  {
     name: "chain-bands-off",
     shows: "EQ のカットが切ってある (ハンドルが中抜き)",
     script: "chain_short",

@@ -92,6 +92,8 @@ function holds(command: ScreenCommand, between: Between): boolean {
     case "device_set_bypass":
     case "device_set_param":
       return deviceThere(command, between);
+    case "device_set_key":
+      return deviceThere(command, between) && (command.source === null || trackIn(now, command.source) !== undefined);
     case "scene_launch":
       return now.scenes.some(({ id }) => id === command.scene.id);
     case "clip_set":
