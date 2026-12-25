@@ -7,7 +7,7 @@
 
 use std::time::{Duration, Instant};
 
-use aoto_core::{Command, Generation, ParamId, Session};
+use aoto_core::{Command, Generation, ParamId, SampleFrame, Session};
 use aoto_engine::plan::{Planner, RenderPlan};
 use aoto_engine::Engine;
 use serde::{Deserialize, Serialize};
@@ -31,7 +31,15 @@ const BUSY: &str = "all_tracks_busy";
 const WORST: &str = "all_notes_sounding";
 const WAITING: &str = "all_notes_waiting";
 const UNHEARD: &str = "all_notes_unheard";
+const RESUMED: &str = "all_notes_resumed";
+const WRAPPING: &str = "all_notes_wrapping";
 const CROSSING: &str = "short_notes_crossing";
+
+/// [`RESUMED`] が書き出しを始める位置 (174 BPM・48 kHz で 1 拍と少し。4 拍のノートがすべて鳴っている)。
+const RESUMED_START: u64 = 20_000;
+/// [`WRAPPING`] が書き出しを始める位置。ループの折り返し (174 BPM の 4 拍 = 66,206.9 フレーム) の少し手前で、
+/// 書き出す 1,024 フレームのうちに、すべてのノートの消音と次の回の発音が、同じフレームに来る。
+const WRAPPING_START: u64 = 65_536;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -45,6 +53,8 @@ pub enum Mode {
 /// 1 つのプロジェクトをどれだけ書き出すか。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Plan {
+    /// 書き出しを始める位置 (フレーム)。0 でなければ、クリップの途中から始める (鳴っている途中のノートは、途中から鳴る)。
+    pub start: u64,
     /// 1 回に書き出すフレーム数。どのブロックの大きさでも割り切れる数にする。
     pub frames: usize,
     /// 繰り返す回数。割り込みなどの外乱を、回をまたいだ中央値・最小値で落とす。
@@ -73,8 +83,9 @@ pub enum Expect {
     SoundWithinDeadline,
 }
 
-/// 計測するプロジェクトの名前。音の指紋と同じもの、続けて上限のトラック数のもの 2 つ、鳴らないノートだけのもの 2 つ、
-/// 索引の重さを見るもの 2 つ (途中から始める、短いノートがフレームの境をまたぐ)。
+/// 計測するプロジェクトの名前。音の指紋と同じもの、続けて上限のトラック数のもの 4 つ (鳴り続ける、すべてのノートが同時に
+/// 始まる、ループの折り返しですべてが消音して発音する、すべてが鳴っている途中から始める)、鳴らないノートだけのもの 2 つ、
+/// 短いノートがフレームの境をまたぐもの。
 ///
 /// # Errors
 ///
@@ -84,7 +95,7 @@ pub fn case_names() -> Result<Vec<String>, BuildError> {
         .into_iter()
         .map(|(name, _)| name.to_owned())
         .collect();
-    names.extend([BUSY, WORST, WAITING, UNHEARD, CROSSING].map(str::to_owned));
+    names.extend([BUSY, WORST, WRAPPING, RESUMED, WAITING, UNHEARD, CROSSING].map(str::to_owned));
     Ok(names)
 }
 
@@ -96,7 +107,7 @@ pub fn case_names() -> Result<Vec<String>, BuildError> {
 pub fn session(name: &str) -> Result<Option<Session>, BuildError> {
     Ok(match name {
         BUSY => Some(projects::all_tracks_busy()?),
-        WORST => Some(projects::all_notes_sounding()?),
+        WORST | RESUMED | WRAPPING => Some(projects::all_notes_sounding()?),
         CROSSING => Some(projects::short_notes_crossing()?),
         WAITING => Some(projects::all_notes_waiting()?),
         UNHEARD => Some(projects::all_notes_unheard()?),
@@ -112,8 +123,10 @@ pub fn session(name: &str) -> Result<Option<Session>, BuildError> {
 #[must_use]
 pub fn plan(name: &str, mode: Mode) -> Plan {
     let (frames, runs) = match (name, mode) {
-        (WORST, Mode::Full) => (1_024, 2),
-        (WORST, Mode::Smoke) => (512, 1),
+        (WORST | RESUMED | WRAPPING, Mode::Full) => (1_024, 2),
+        // 折り返しのフレーム (66,206) を含むところまで。
+        (WRAPPING, Mode::Smoke) => (1_024, 1),
+        (WORST | RESUMED, Mode::Smoke) => (512, 1),
         (CROSSING, Mode::Full) => (8_192, 5),
         (BUSY, Mode::Full) => (98_304, 5),
         // ノートが始まる前 (174 BPM の 3 拍 = 49,655 フレーム) だけを測る。
@@ -123,6 +136,11 @@ pub fn plan(name: &str, mode: Mode) -> Plan {
         (_, Mode::Smoke) => (4_096, 1),
     };
     Plan {
+        start: match name {
+            RESUMED => RESUMED_START,
+            WRAPPING => WRAPPING_START,
+            _ => 0,
+        },
         frames,
         runs,
         warm_up: match mode {
@@ -444,6 +462,7 @@ fn measure_block(session: &Session, block_frames: usize, plan: Plan) -> (BlockRe
     let mut runs = Vec::with_capacity(plan.runs);
     for _ in 0..plan.runs {
         engine.reset();
+        engine.locate(SampleFrame::new(plan.start));
         for time in &mut times {
             let start = Instant::now();
             engine.render(&prepared, &mut out);
@@ -801,6 +820,9 @@ pub fn baseline_markdown(report: &Report) -> Result<String, serde_json::Error> {
          全トラックで 3 拍めを待っている無音の区間、後者は 999 BPM・1/480 拍のループで上限の数のノートが\n  \
          同じフレームの中で始まって終わるもの (1 トラック)。この 2 つは基準と比べるだけでなく、ブロックの時間の\n  \
          **中央値 (median)** が締め切りを超えると `scripts/bench.sh` が失敗する (`--smoke` は時間を見ない)。\n\
+         - `all_notes_wrapping` は `all_notes_sounding` を、ループの折り返しの少し手前から書き出すもの: 書き出すあいだに、\n  \
+         すべてのノートの消音と次の回の発音 (64 トラック × 4096 個ずつ) が同じフレームに来る。`all_notes_resumed` は 1 拍と少し\n  \
+         進んだところから書き出すもの (全部のノートが鳴っている途中から始める。途中から鳴らすノートを探す索引の重さを見る)。\n\
          - `short_notes_crossing` は 999 BPM・1/480 拍のループで、1 フレームに満たない長さのノートが上限の数だけ並び、\n  \
          その多くがフレームの境をまたいで 1 フレームだけ鳴るもの (1 トラック)。毎フレーム、発音と消音が何百も起きて、\n  \
          発音の置き場 (`aoto-engine/src/voices`) の横取りが続く。これも、ブロックの時間の中央値が締め切りを超えると失敗する。\n\
@@ -920,6 +942,7 @@ mod tests {
     use super::*;
 
     const TINY: Plan = Plan {
+        start: 0,
         frames: 1_024,
         runs: 2,
         warm_up: Duration::ZERO,

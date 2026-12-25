@@ -1208,11 +1208,62 @@ fn work_per_block_depends_on_active_voices_and_events_not_on_the_number_of_notes
     let notes: Vec<NoteSpec> = (0..MAX_NOTES_PER_CLIP)
         .map(|_| (45, 0.0, 4.0, 100))
         .collect();
-    let plan = plan(&session(Instrument::Saw, 174.0, 4.0, &notes));
+    let crowd = session(Instrument::Saw, 174.0, 4.0, &notes);
+    let ids = note_ids(&crowd);
+    let plan = plan(&crowd);
     let mut engine = Engine::new(SR);
     render(&mut engine, &plan, 512);
-    assert_eq!(engine.work().events, MAX_NOTES_PER_CLIP as u64);
-    assert_eq!(engine.census().sounding, VOICES_PER_TRACK as u64);
+    // 同じフレームに来た発音は、鳴る数 (上限) の 3 倍より多くは当てない: 当てても、鳴る前に横取りされる。
+    // 数えたものは、1 つずつ当てたときと同じ (4096 個が始まり、最後の 32 個が残る)。
+    let burst = 3 * VOICES_PER_TRACK as u64;
+    assert!(engine.work().events <= burst, "{:?}", engine.work());
+    assert!(
+        engine.work().index_reads <= burst + 8 * (log(MAX_NOTES_PER_CLIP) + 1),
+        "{:?}",
+        engine.work()
+    );
+    let census = engine.census();
+    assert_eq!(
+        (
+            census.started,
+            census.stolen,
+            census.rejected,
+            census.sounding
+        ),
+        (4096, 4096 - 32, 0, 32),
+        "{census:?}"
+    );
+    assert_eq!(held(&engine), ids[MAX_NOTES_PER_CLIP - VOICES_PER_TRACK..]);
+    // ループの折り返し (4 拍 = 66206.9 フレーム) のブロックも同じ: 4096 個の消音と 4096 個の発音が、同じフレームに来る。
+    // 消音は、押さえている発音 (上限 32) のぶんだけを当てる。
+    let mut wrap = Engine::new(SR);
+    render(&mut wrap, &plan, 66_048);
+    assert_eq!(wrap.work().events, 0);
+    render(&mut wrap, &plan, 512);
+    assert!(
+        wrap.work().events <= burst + VOICES_PER_TRACK as u64,
+        "{:?}",
+        wrap.work()
+    );
+    assert!(
+        wrap.work().index_reads <= burst + 16 * (log(MAX_NOTES_PER_CLIP) + 1),
+        "{:?}",
+        wrap.work()
+    );
+    let census = wrap.census();
+    assert_eq!(
+        (
+            census.started,
+            census.released,
+            census.stolen,
+            census.rejected
+        ),
+        (8192, 32, 8192 - 32, 0),
+        "{census:?}"
+    );
+    assert_eq!((census.sounding, census.fading), (32, 32), "{census:?}");
+    assert_eq!(held(&wrap), ids[MAX_NOTES_PER_CLIP - VOICES_PER_TRACK..]);
+    render(&mut wrap, &plan, 512);
     for _ in 0..20 {
         render(&mut engine, &plan, 512);
         let work = engine.work();
