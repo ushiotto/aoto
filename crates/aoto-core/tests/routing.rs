@@ -418,6 +418,14 @@ fn the_refused_routes_are_the_ones_the_commands_refuse_with_the_same_words() {
     assert_eq!(too_deep.to, [id(&deep, 1)]);
     assert_eq!(itself.to, [id(&deep, MAX_GROUP_DEPTH + 1)]);
     assert_refusals_agree(&deep);
+
+    // グループのないプロジェクトでも、リターンから自分へは送れない。
+    let mut lone = Session::default();
+    lone.dispatch(&Command::ReturnAdd { name: name() })
+        .expect("return");
+    let routes = lone.project().refused_routes();
+    assert_eq!(routes[0].outputs, []);
+    assert_eq!(routes[0].sends[0].to, [id(&lone, 1)]);
 }
 
 proptest! {

@@ -1,7 +1,8 @@
 // リターン・グループ・センドの画面: 足す、行き先を見せる、出力を選ぶ、センドの量・Pre・足す・消す。
 import { screen, waitFor, within } from "@testing-library/react";
 import { expect, test, vi } from "vitest";
-import { live, requests, sent } from "./appHarness";
+import type { Meter } from "../types";
+import { live, requests, sent, tellMeters } from "./appHarness";
 import { down, move, up } from "./chainHarness";
 import { project, track, view } from "./fixtures";
 import { face, level, openRouting, openSession, route } from "./routingHarness";
@@ -123,7 +124,7 @@ test("a send is stepped, typed and reset from the keyboard, like any other dial"
   expect(sent()).toMatchObject({ level_db: -5.1 });
   await user.keyboard("{Enter}");
   await user.keyboard("-12{Enter}");
-  expect(sent()).toMatchObject({ level_db: -12 });
+  expect(sent()).toEqual({ type: "send_set", track: { id: 10 }, to: { id: 20 }, level_db: -12 });
   expect(document.activeElement).toBe(level(TO_ROOM));
   await user.keyboard("{Delete}");
   expect(sent()).toMatchObject({ level_db: 0 });
@@ -167,4 +168,20 @@ test("a project with nowhere else to go says how to make a return", async () => 
   expect(options(face().getByRole("combobox", { name: "センドを足す" }))).toEqual([
     "足せるリターンがない (+ Return で作る)",
   ]);
+});
+
+const meter = (samples_over_0db: number): Meter => ({
+  peak_db: [2, 2],
+  rms_db: [-9, -9],
+  samples_over_0db,
+  samples_not_finite: 0,
+});
+
+test("a return has its own count over 0 dB and its own chain, from the first place", async () => {
+  const user = await openRouting("Room");
+  await tellMeters({ tracks: [{ id: 20, meter: meter(7) }], master: meter(0) });
+  expect(face().getByText("0 dB 超え 7").className).toContain("hot");
+  await user.click(button("デバイスチェーンの面"));
+  await user.selectOptions(screen.getByRole("combobox", { name: "デバイスを足す" }), "eq");
+  expect(sent()).toEqual({ type: "device_insert", track: { id: 20 }, position: 1, kind: "eq" });
 });
