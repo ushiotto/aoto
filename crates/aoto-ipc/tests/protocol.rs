@@ -237,7 +237,12 @@ fn bindings_dir() -> PathBuf {
 }
 
 /// 指紋の根。ソケットを渡る JSON のうち、TypeScript の型があるもの: 依頼と、応答に入る表示。
-const WIRE_ROOTS: [&str; 3] = ["Request", "ProjectView", "AudioReport"];
+const WIRE_ROOTS: [&str; 4] = [
+    "Request",
+    "ProjectView",
+    "AudioReport",
+    "AudioRefusalReason",
+];
 
 /// ソケットを渡る型の名前。[`WIRE_ROOTS`] と、そこから `import` をたどって届く型すべて (名前の順)。
 fn wire_bindings() -> BTreeSet<String> {

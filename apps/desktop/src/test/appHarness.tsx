@@ -5,8 +5,8 @@ import userEvent from "@testing-library/user-event";
 import { vi } from "vitest";
 import * as api from "../api";
 import { App } from "../App";
-import type { Refusal, Request, View } from "../types";
-import { view } from "./fixtures";
+import type { AudioReport, AudioStatus, Refusal, Request, View } from "../types";
+import { audioReport, view } from "./fixtures";
 
 /** テストの文書 (fixtures の `view()` の `document`) と、その次の文書 (新規・開くのあと)。 */
 export const DOC = "00000000000000a1.0";
@@ -26,7 +26,15 @@ type Answer = Partial<View> | Refusal;
 type Answering = (request: Request, current: View) => Answer;
 
 /** アプリ役の状態。 */
-const app: { current: View; answering: Answering } = { current: view(), answering: () => ({}) };
+const app: { current: View; audio: AudioReport; answering: Answering } = {
+  current: view(),
+  audio: audioReport(),
+  answering: () => ({}),
+};
+
+/** 読むだけの依頼 (何も変えない)。 */
+const isRead = (request: Request) =>
+  request.op === "show" || request.op === "audio_status" || request.op === "audio_devices";
 
 const isRefusal = (answer: Answer): answer is Refusal => "kind" in answer;
 
@@ -40,16 +48,35 @@ function advance(change: Partial<View>): View {
  * アプリ役を `initial` の状態から始める。読むだけの依頼にはいまの状態を返す。ほかの依頼は、{@link answering} で決めた
  * とおりに答える (決めていなければ、中身を変えずに通す)。通るたびに、本物と同じく通し番号が 1 進む。
  */
-export function serve(initial = view()) {
+export function serve(initial = view(), audio = audioReport()) {
   app.current = initial;
+  app.audio = audio;
   app.answering = () => ({});
   vi.mocked(api.execute).mockImplementation((request) => {
     if (request.op === "show") return Promise.resolve({ ok: true, view: app.current });
+    // 音声の状態と一覧は、いまの表示に添えて返す (通し番号は進まない)。
+    if (isRead(request)) return Promise.resolve({ ok: true, view: { ...app.current, audio: app.audio } });
     const answer = app.answering(request, app.current);
     return Promise.resolve(isRefusal(answer) ? { ok: false, refusal: answer } : { ok: true, view: advance(answer) });
   });
   vi.mocked(api.onExternalChange).mockResolvedValue(vi.fn<() => void>());
+  vi.mocked(api.onAudioChanged).mockResolvedValue(vi.fn<() => void>());
 }
+
+/** アプリ役の音声の状態と一覧を替える (デバイスが抜かれた、など)。`notify` が true なら、画面にも知らせる。 */
+export function audioBecomes(report: AudioReport, notify = true) {
+  app.audio = report;
+  if (notify) tellAudio(report.status);
+}
+
+/** アプリが、音声の状態が変わったと知らせてきた。 */
+export function tellAudio(status: AudioStatus) {
+  vi.mocked(api.onAudioChanged).mock.lastCall?.[0](status);
+}
+
+/** 画面が読んだ、デバイスの一覧の回数 (起動時の 1 回を含む)。 */
+export const audioReads = () =>
+  vi.mocked(api.execute).mock.calls.filter(([request]) => request.op === "audio_devices").length;
 
 /** これからの依頼への答えを決める。 */
 export function answering(answer: Answer | Answering) {
@@ -99,7 +126,7 @@ export function holdNextAnswer() {
   vi.mocked(api.execute).mockImplementation(async (request) => {
     const outcome = await original?.(request);
     if (!outcome) throw new Error("アプリ役がありません (serve() を先に呼ぶ)");
-    if (request.op === "show" || held) return outcome;
+    if (isRead(request) || held) return outcome;
     held = true;
     await new Promise<void>((resolve) => {
       deliver = resolve;
@@ -116,12 +143,25 @@ export function external(change: Partial<View>, request: Request, notify = true)
   return changed;
 }
 
+const isAudioRead = (request: Request) => request.op === "audio_status" || request.op === "audio_devices";
+
+/** アプリ役に届いた、表示についての依頼 (読むだけの `show` を含む。音声の状態と一覧を読む依頼は数えない)。古い順。 */
+export const asked = () =>
+  vi
+    .mocked(api.execute)
+    .mock.calls.map(([request]) => request)
+    .filter((request) => !isAudioRead(request));
+
+/** そのうち、答えが画面に届いたものの数 (音声の状態と一覧を読む依頼には、アプリ役がすぐ答える)。 */
+export const answered = () =>
+  vi.mocked(api.execute).mock.settledResults.length - (vi.mocked(api.execute).mock.calls.length - asked().length);
+
 /** 画面が送った依頼 (読むだけのものを除く)。古い順。 */
 export const requests = () =>
   vi
     .mocked(api.execute)
     .mock.calls.map(([request]) => request)
-    .filter((request) => request.op !== "show");
+    .filter((request) => !isRead(request));
 
 /** 画面が送った依頼が、前提にした revision。古い順。 */
 export const expectedRevisions = () =>

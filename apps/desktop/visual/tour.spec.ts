@@ -7,15 +7,14 @@ import { listControls } from "./controls";
 import { DESIGN_MESSAGE, designProblems } from "./designGuard";
 import { unmapped } from "./featureMap";
 import { LAYOUT_MESSAGE, layoutProblems } from "./layoutGuard";
-import { SCRIPTS } from "./scripts/index";
-import { SHOTS } from "./shots";
+import { audioStepsOf, scriptOf, SHOTS } from "./shots";
 
 const OUT = join(import.meta.dirname, "out");
 
 for (const shot of SHOTS) {
   test(`${shot.name}: ${shot.shows}`, async ({ page }, testInfo) => {
-    const script = SCRIPTS[shot.script];
-    await open(page, script, { path: shot.path ?? null });
+    const script = scriptOf(shot);
+    await open(page, script, { path: shot.path ?? null, audio: shot.preferences?.audio ?? "running" });
 
     const status = page.getByRole("contentinfo");
     for (const [index, name] of (shot.clicks ?? []).entries()) {
@@ -30,7 +29,28 @@ for (const shot of SHOTS) {
       if (sent?.op !== "dispatch") throw new Error(`「${name}」を押しても Command が送られませんでした。`);
       expect(toCli(sent.command)).toBe(toCli(step.command));
       await expect(status.getByText(`$ ${requestToCli(sent)}`, { exact: true })).toBeVisible();
-      await expect(status.locator("span").last()).toHaveText("error" in step ? step.error : "ok");
+      await expect(status.locator("span.result")).toHaveText("error" in step ? step.error : "ok");
+    }
+    if (shot.preferences) {
+      const steps = audioStepsOf(shot);
+      await page.getByRole("button", { name: "音声の設定", exact: true }).click();
+      const panel = page.getByRole("region", { name: "音声の設定" });
+      await expect(panel).toBeVisible();
+      for (const [index, act] of shot.preferences.acts.entries()) {
+        const step = steps[index];
+        if (!step) throw new Error(`音声の台本 ${shot.preferences.audio} に ${index + 1} 手めがありません。`);
+        await takeReceived(page);
+        if ("select" in act)
+          await panel.getByRole("combobox", { name: act.select }).selectOption({ label: act.option });
+        else await panel.getByRole("button", { name: act.click, exact: true }).click();
+        // 送った依頼が台本の手と同じことは、偽の API (fakeApi.ts) が確かめている。下の帯には、その依頼の行が出る。
+        const [sent] = await takeReceived(page);
+        if (sent === undefined)
+          throw new Error(`音声の設定の操作 ${JSON.stringify(act)} で、依頼が送られませんでした。`);
+        expect(requestToCli(sent)).toBe(requestToCli(step.request));
+        await expect(status.getByText(`$ ${requestToCli(sent)}`, { exact: true })).toBeVisible();
+        await expect(status.locator("span.result")).toHaveText("error" in step ? step.error : "ok");
+      }
     }
     if (shot.saveAs) {
       await page.getByRole("button", { name: "Save As", exact: true }).click();

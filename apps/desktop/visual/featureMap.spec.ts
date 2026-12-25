@@ -14,6 +14,8 @@ import type { Script } from "./stage";
 /** 機能地図用の台本。名前が `<track>` などになっていて、そのまま表に出る。 */
 const STATES = [SCRIPTS.map_stopped, SCRIPTS.map_playing];
 const CLIP = "<track> シーン1 <clip>";
+/** 下の帯の、音声の設定の欄を開くボタン。 */
+const PREFERENCES = "音声の設定";
 
 type Act = (page: Page) => Promise<unknown>;
 interface Gesture {
@@ -122,6 +124,8 @@ async function survey(page: Page, state: Script): Promise<{ regions: Region[]; r
   /** 操作の前に、ピアノロールを開いた状態へ戻す (空のスロットを押すと閉じる)。 */
   const perform = async (control: Control, { gesture, act }: Gesture) => {
     if ((await page.locator(".roll-bar").count()) === 0) await page.getByRole("button", { name: CLIP }).click();
+    // 音声の設定の欄も、開いた状態へ戻す (閉じるボタンと、下の帯のボタンで閉じる)。
+    if ((await page.locator(".prefs").count()) === 0) await page.getByRole("button", { name: PREFERENCES }).click();
     await takeReceived(page);
     await act(page);
     const sends = (await takeReceived(page)).map((request) =>
@@ -131,6 +135,7 @@ async function survey(page: Page, state: Script): Promise<{ regions: Region[]; r
   };
 
   await page.getByRole("button", { name: CLIP }).click();
+  await page.getByRole("button", { name: PREFERENCES, exact: true }).click();
   const count = await page.locator(CONTROLS).count();
   for (let index = 0; index < count; index += 1) {
     const element = page.locator(CONTROLS).nth(index);

@@ -8,6 +8,7 @@ const DOC = "00000000000000a1.0";
 const NEXT_DOC = "00000000000000a1.1";
 const shown = view({ sequence: "5" });
 const open: SessionState = {
+  ...INITIAL_SESSION,
   view: shown,
   last: { line: "aoto --live show" },
   waiting: null,

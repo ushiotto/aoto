@@ -31,6 +31,9 @@ const WINDOW_ONLY: &[&str] = &[
     // 変えると、書き込まれた先の型が変わるので、指紋も変わる。
     "Expected",
     "DeviceSettings",
+    // (`Request` の `audio_set` の項目、`AudioStatus` の状態。)
+    "AudioChange",
+    "AudioState",
     // まだ、どの JSON にも入っていない型 (テンポの地図)。JSON に入れるときは、ここから消える (届くようになる)。
     "Beats",
     "Bpm",
@@ -40,7 +43,12 @@ const WINDOW_ONLY: &[&str] = &[
 ];
 
 /// ソケットを渡る型の根 (`tests/protocol.rs` の `WIRE_ROOTS` と同じ)。
-const WIRE_ROOTS: [&str; 3] = ["Request", "ProjectView", "AudioReport"];
+const WIRE_ROOTS: [&str; 4] = [
+    "Request",
+    "ProjectView",
+    "AudioReport",
+    "AudioRefusalReason",
+];
 
 fn bindings_dir() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../apps/desktop/src/bindings")

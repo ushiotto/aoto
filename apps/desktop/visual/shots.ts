@@ -1,6 +1,8 @@
 // スクリーンショットに撮る画面の状態の一覧。足すときはここに 1 つ足す。
 // 台本 (script) は crates/aoto-harness/tests/gui_scripts.rs にあり、clicks の 1 つ 1 つが台本の 1 手を送る。
-import type { SCRIPTS } from "./scripts/index";
+import { AUDIO_SCRIPTS } from "./scripts/audio";
+import { SCRIPTS } from "./scripts/index";
+import type { AudioStep, Script } from "./stage";
 
 export interface Shot {
   /** 画像の名前 (visual/baseline/<窓の大きさ>/<名前>.png)。 */
@@ -17,7 +19,21 @@ export interface Shot {
   saveAs?: true;
   /** 撮る前に、セッションの領域を右下の端までスクロールする。 */
   scrolled?: true;
+  /**
+   * 音声の設定の欄を開き、順に操作する。`audio` は音声の台本の名前 (visual/scripts/audio.ts) で、
+   * `acts` の 1 つ 1 つが、その台本の 1 手を送る。
+   */
+  preferences?: { audio: keyof typeof AUDIO_SCRIPTS; acts: PreferenceAct[] };
 }
+
+/** その状態の台本。 */
+export const scriptOf = (shot: Shot): Script => SCRIPTS[shot.script];
+
+/** その状態の、音声の台本の手。 */
+export const audioStepsOf = (shot: Shot): AudioStep[] => AUDIO_SCRIPTS[shot.preferences?.audio ?? "running"].steps;
+
+/** 音声の設定の欄での操作: 項目を選ぶか、ボタンを押す (どちらも、アクセシブルな名前で指す)。 */
+export type PreferenceAct = { select: string; option: string } | { click: string };
 
 const SONG = "/Users/demo/Music/night drive.aoto";
 /** 下の帯に 1 行では収まらない長さ (最小の窓で 3 行ぶん)。 */
@@ -76,4 +92,22 @@ export const SHOTS: Shot[] = [
     scrolled: true,
   },
   { name: "empty", shows: "空のプロジェクト", script: "empty" },
+  {
+    name: "preferences",
+    shows: "音声の設定の欄を開いた。既定の出力で動いている",
+    script: "demo",
+    preferences: { audio: "running", acts: [] },
+  },
+  {
+    name: "preferences-changed",
+    shows: "サンプルレートを選んだ。下の帯に、同じ意味の CLI の行が出る",
+    script: "demo",
+    preferences: { audio: "running", acts: [{ select: "サンプルレート", option: "96000 Hz" }] },
+  },
+  {
+    name: "preferences-lost",
+    shows: "固定したデバイスがいなくなって、音が止まっている。開き直しても、まだ見つからない",
+    script: "demo",
+    preferences: { audio: "lost", acts: [{ click: "Restart" }] },
+  },
 ];

@@ -1,7 +1,9 @@
+import { useAudio } from "../hooks/useAudio";
 import type { Session } from "../hooks/useSession";
 import { playingClip } from "../logic/slots";
 import type { View } from "../types";
 import { PianoRoll } from "./PianoRoll";
+import { Preferences } from "./Preferences";
 import { SceneColumn } from "./SceneColumn";
 import { StatusBar } from "./StatusBar";
 import { TopBar } from "./TopBar";
@@ -14,6 +16,7 @@ interface Props {
 
 /** 1 つの文書の画面: 上の帯、トラックとシーンのマス目、ピアノロール、下の帯。 */
 export function Workspace({ view, session }: Props) {
+  const audio = useAudio(session);
   const { selected, run, runFile, select } = session;
   const { project } = view;
   return (
@@ -40,7 +43,23 @@ export function Workspace({ view, session }: Props) {
 
       <PianoRoll project={project} selected={selected} run={run} />
 
-      <StatusBar status={session} />
+      {session.preferences && (
+        <Preferences
+          audio={session.audio}
+          setAudio={audio.set}
+          restartAudio={audio.restart}
+          close={() => {
+            audio.show(false);
+          }}
+        />
+      )}
+
+      <StatusBar
+        status={session}
+        audio={session.audio.status}
+        preferences={session.preferences}
+        showPreferences={audio.show}
+      />
     </div>
   );
 }

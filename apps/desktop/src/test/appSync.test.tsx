@@ -1,11 +1,12 @@
 // 画面と CLI が同じアプリを同時に動かすとき: 表示の順序、依頼の前提、断られたあとの読み直し、途中で消えた対象。
 import { fireEvent, screen } from "@testing-library/react";
 import { beforeEach, expect, test, vi } from "vitest";
-import * as api from "../api";
 import type { Refusal } from "../types";
 import {
+  answered,
   answering,
   applying,
+  asked,
   expectedRevisions,
   external,
   holdNextAnswer,
@@ -47,7 +48,7 @@ test("an answer that arrives after a newer change from the CLI does not put the 
 
   deliver();
   await vi.waitFor(() => {
-    expect(vi.mocked(api.execute).mock.settledResults).toHaveLength(2);
+    expect(answered()).toBe(2);
   });
   // 古い応答 (121) で上書きしない。下の帯も、いちばん新しい操作のまま。
   expect(screen.getByText("140.00")).toBeDefined();
@@ -70,7 +71,7 @@ test("a late answer about the previous document is not drawn over the new one", 
 
   deliver();
   await vi.waitFor(() => {
-    expect(vi.mocked(api.execute).mock.settledResults).toHaveLength(2);
+    expect(answered()).toBe(2);
   });
   expect(screen.getByText("90.00")).toBeDefined();
   expect(screen.queryByText("121.00")).toBeNull();
@@ -118,7 +119,7 @@ test("clicks made before the first answer wait their turn and expect what the an
   fireEvent.click(faster());
   fireEvent.click(faster());
   await vi.waitFor(() => {
-    expect(vi.mocked(api.execute).mock.calls).toHaveLength(2);
+    expect(asked()).toHaveLength(2);
   });
   expect(requests()).toHaveLength(1);
 

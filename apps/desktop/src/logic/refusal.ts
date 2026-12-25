@@ -27,6 +27,7 @@ const HANDLING: Readonly<Record<FailureKind, Handling>> = {
   stale: { reload: true, notice: "画面の外で変更されていたので、実行せずに読み直しました" },
   already_done: { reload: true, notice: "もう実行してあります。もう 1 度は実行せずに読み直しました" },
   outcome_unknown: { reload: true, notice: "実行されたか分かりません。もう 1 度は実行せずに読み直しました" },
+  audio: { reload: false },
   protocol_mismatch: { reload: false, notice: "アプリと版が合いません。aoto を更新してください" },
 };
 

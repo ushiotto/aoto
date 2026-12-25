@@ -1,6 +1,7 @@
 // スクリーンショット用のビルド (visual/dist) を、台本つきでページに開く。
 import { join } from "node:path";
 import type { Page } from "@playwright/test";
+import { AUDIO_SCRIPTS } from "./scripts/audio";
 import type { Script, Stage } from "./stage";
 
 const DIST = join(import.meta.dirname, "dist");
@@ -15,10 +16,16 @@ export const DOCUMENT = "00000000000000a1.0";
 interface Options {
   path?: string | null;
   lenient?: boolean;
+  /** 音声の台本 (visual/scripts/audio.ts)。書かなければ、既定の出力で動いている状態。 */
+  audio?: keyof typeof AUDIO_SCRIPTS;
 }
 
 /** 台本の最初の状態で画面を開き、描き終わる (プロジェクトが出て、フォントが読み込まれる) まで待つ。 */
-export async function open(page: Page, script: Script, { path = null, lenient = false }: Options = {}) {
+export async function open(
+  page: Page,
+  script: Script,
+  { path = null, lenient = false, audio = "running" }: Options = {},
+) {
   const stage: Stage = {
     view: {
       document: DOCUMENT,
@@ -29,6 +36,8 @@ export async function open(page: Page, script: Script, { path = null, lenient = 
       path,
       dirty: false,
     },
+    audio: AUDIO_SCRIPTS[audio].report,
+    audioSteps: AUDIO_SCRIPTS[audio].steps,
     steps: script.steps,
     lenient,
     received: [],

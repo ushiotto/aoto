@@ -10,11 +10,12 @@ import {
   INITIAL_SESSION,
   reportOf,
   sessionReducer,
+  type AudioNotice,
   type FileAction,
   type SessionState,
   type Slot,
 } from "../logic/session";
-import type { View } from "../types";
+import type { Request, View } from "../types";
 import { useViewSync } from "./useViewSync";
 import { useWindowKeydown } from "./useWindowKeydown";
 
@@ -25,6 +26,13 @@ export interface Session extends SessionState {
   runFile: (action: FileAction) => void;
   /** ピアノロールで開くスロットを選ぶ。 */
   select: (at: Slot) => void;
+  /**
+   * プロジェクトの外の依頼 (音声の設定) を、ほかの依頼と同じ列で送り、結果を下の帯に出す。前提 (文書と revision) は
+   * 付けない。まだ何も表示していなければ、送らない。
+   */
+  send: (request: Request) => Promise<Delivery>;
+  /** 音声について起きたこと (アプリからの知らせ、読んだ報告、欄の開け閉め) を、画面の状態に伝える。 */
+  notice: (event: AudioNotice) => void;
 }
 
 const PROMPTS = { confirmDiscard, pickFileToOpen, pickFileToSave };
@@ -136,5 +144,15 @@ export function useSession(): Session {
     emit({ kind: "selected", at });
   }, []);
 
-  return { ...state, run, runFile, select };
+  const send = useCallback(
+    async (request: Request): Promise<Delivery> => {
+      if (view === null) return { sent: false };
+      const delivery = await outbox.send(view, () => request, true);
+      show(delivery);
+      return delivery;
+    },
+    [view, outbox, show],
+  );
+
+  return { ...state, run, runFile, select, send, notice: emit };
 }

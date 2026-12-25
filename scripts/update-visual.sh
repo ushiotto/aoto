@@ -33,6 +33,12 @@ fi
 
 AOTO_UPDATE_GUI_SCRIPTS=1 cargo test -q -p aoto-harness --test gui_scripts gui_scripts_match_the_model
 cargo test -q -p aoto-harness --test gui_scripts
+# 音声の台本は、アプリ本体 (macOS でだけビルドできる) の音声の持ち主が作る。
+if [ "$(uname)" = "Darwin" ]; then
+  AOTO_UPDATE_GUI_SCRIPTS=1 cargo test -q -p aoto-desktop the_audio_script_for_the_screenshots_matches_the_controller
+else
+  echo "注意: 音声の台本 (apps/desktop/visual/scripts/audio.ts) は、この OS では作り直しません (macOS で実行してください。CI の desktop が検査します)。"
+fi
 [ -d apps/desktop/node_modules ] || (cd apps/desktop && npm ci)
 # 機能地図を先に作り直す。画面を撮る検査 (tour) は機能地図を読むので、同時に走らせると古い地図と突き合わせて落ちる。
 (cd apps/desktop && npx playwright install chromium --only-shell && npm run visual:update -- --project=map && npm run visual:update)

@@ -1,0 +1,208 @@
+// 音声の設定 (出力デバイス・サンプルレート・バッファ) の、依頼の組み立てと表示。React にも Tauri にも依存しない。
+// 何を選べるかは、アプリが返すデバイスの一覧 (`audio_devices`) で決まる。ここでは値を作らない。
+import type {
+  AudioChange,
+  AudioDevice,
+  AudioEventKind,
+  AudioFailure,
+  AudioReport,
+  AudioStatus,
+  Request,
+} from "../types";
+
+/** 出力デバイスの一覧と、音声の状態を読む。CLI の `aoto --live audio-devices`。 */
+export const AUDIO_DEVICES: Request = { op: "audio_devices" };
+/** 音声の流れを開き直す。CLI の `aoto --live audio-restart`。 */
+export const AUDIO_RESTART: Request = { op: "audio_restart" };
+
+/** 音声の設定を変える。CLI の `aoto --live audio-set --device … --sample-rate … --buffer …`。 */
+export function audioSet(change: AudioChange): Request {
+  return { op: "audio_set", ...change };
+}
+
+/** 画面が覚えている音声のこと: 状態と、最後に読んだデバイスの一覧。 */
+export interface AudioSeen {
+  status: AudioStatus | null;
+  devices: readonly AudioDevice[];
+}
+
+export const NO_AUDIO: AudioSeen = { status: null, devices: [] };
+
+/**
+ * 届いた状態を採る。いま覚えているものより古ければ、採らない (番号 `serial` が大きいほうが新しい):
+ * 依頼への答えと、アプリからの知らせは、起きた順に届くとは限らない。
+ */
+export function seeStatus(seen: AudioSeen, status: AudioStatus): AudioSeen {
+  return seen.status !== null && status.serial < seen.status.serial ? seen : { ...seen, status };
+}
+
+/** 依頼への答えに入っていた音声の報告を採る。一覧が付いていれば、一覧も。 */
+export function seeReport(seen: AudioSeen, report: AudioReport | undefined): AudioSeen {
+  if (report === undefined) return seen;
+  const next = seeStatus(seen, report.status);
+  return report.devices === undefined ? next : { ...next, devices: report.devices };
+}
+
+/** 「既定」を選ぶ値。デバイスの ID・レート・バッファの数とは重ならない。 */
+export const DEFAULT = "default";
+
+export interface Option {
+  value: string;
+  label: string;
+}
+
+/** システムの既定の出力についていく設定か。 */
+export const followsDefault = (status: AudioStatus): boolean => status.settings.device === DEFAULT;
+
+/** 設定が指しているデバイスの ID。既定についていくなら、いまの既定のデバイス。どれも無ければ null。 */
+export function chosenDeviceId({ status, devices }: AudioSeen): string | null {
+  if (status === null) return null;
+  const { device } = status.settings;
+  if (device !== DEFAULT) return device.id;
+  return devices.find((listed) => listed.is_default)?.id ?? status.stream?.device ?? null;
+}
+
+/** 設定が指しているデバイス (一覧にあれば)。 */
+export function chosenDevice(seen: AudioSeen): AudioDevice | undefined {
+  const id = chosenDeviceId(seen);
+  return seen.devices.find((listed) => listed.id === id);
+}
+
+/** デバイスの選択肢。選んであるデバイスが一覧にない (抜かれた) ときも、選択肢には残す。 */
+export function deviceOptions(seen: AudioSeen): Option[] {
+  const options = seen.devices.map((device) => ({
+    value: device.id,
+    label: device.is_default ? `${device.name} (既定)` : device.name,
+  }));
+  const id = chosenDeviceId(seen);
+  return id === null || options.some((option) => option.value === id)
+    ? options
+    : [...options, { value: id, label: `${id} (見つかりません)` }];
+}
+
+/** 重なりを除いて、小さい順に並べる。 */
+function numeric(values: readonly number[]): number[] {
+  const unique = new Set(values);
+  // oxlint-disable-next-line unicorn/no-array-sort -- 並べ替えるのは、ここで作った写し。toSorted は、tsconfig の lib (ES2022) にまだ無い
+  return Array.from(unique).sort((a, b) => a - b);
+}
+
+/** サンプルレートの選択肢: 既定 (デバイスのいまのレート) と、デバイスが受け付けるレート。 */
+export function rateOptions(seen: AudioSeen): Option[] {
+  const device = chosenDevice(seen);
+  const chosen = seen.status?.settings.sample_rate;
+  const rates = numeric([
+    ...(device?.sample_rates ?? []),
+    ...(chosen === undefined || chosen === DEFAULT ? [] : [chosen.hz]),
+  ]);
+  return [
+    { value: DEFAULT, label: device === undefined ? "既定" : `既定 (${device.sample_rate} Hz)` },
+    ...rates.map((hz) => ({ value: String(hz), label: `${hz} Hz` })),
+  ];
+}
+
+/** バッファの大きさの候補 (フレーム)。デバイスが受け付ける範囲に入るものだけを出す。 */
+const BUFFER_SIZES = [32, 64, 128, 256, 512, 1024, 2048, 4096];
+
+/** バッファの選択肢: 既定 (デバイスに任せる) と、デバイスが受け付ける範囲の大きさ。 */
+export function bufferOptions(seen: AudioSeen): Option[] {
+  const range = chosenDevice(seen)?.buffer_frames ?? null;
+  const chosen = seen.status?.settings.buffer;
+  const sizes = numeric([
+    ...(range === null ? [] : BUFFER_SIZES.filter((frames) => frames >= range.min && frames <= range.max)),
+    ...(chosen === undefined || chosen === DEFAULT ? [] : [chosen.frames]),
+  ]);
+  return [
+    { value: DEFAULT, label: "既定" },
+    ...sizes.map((frames) => ({ value: String(frames), label: `${frames} フレーム` })),
+  ];
+}
+
+/** いまの設定を、選択肢の値にしたもの。 */
+export function chosenValues(seen: AudioSeen): { device: string; rate: string; buffer: string } {
+  const settings = seen.status?.settings;
+  const rate = settings?.sample_rate ?? DEFAULT;
+  const buffer = settings?.buffer ?? DEFAULT;
+  return {
+    device: chosenDeviceId(seen) ?? "",
+    rate: rate === DEFAULT ? DEFAULT : String(rate.hz),
+    buffer: buffer === DEFAULT ? DEFAULT : String(buffer.frames),
+  };
+}
+
+/** デバイスを選んだ: そのデバイスに固定する。 */
+export const deviceChange = (id: string): AudioChange => ({ device: { id } });
+
+/**
+ * 「既定についていく」を切り替えた。入れたら、既定についていく。切ったら、いま指しているデバイスに固定する
+ * (指しているデバイスが無ければ、変えるものが無い: null)。
+ */
+export function followChange(seen: AudioSeen): AudioChange | null {
+  if (seen.status === null) return null;
+  if (!followsDefault(seen.status)) return { device: DEFAULT };
+  const id = chosenDeviceId(seen);
+  return id === null ? null : deviceChange(id);
+}
+
+/** サンプルレートを選んだ。 */
+export const rateChange = (value: string): AudioChange => ({
+  sample_rate: value === DEFAULT ? DEFAULT : { hz: Number(value) },
+});
+
+/** バッファの大きさを選んだ。 */
+export const bufferChange = (value: string): AudioChange => ({
+  buffer: value === DEFAULT ? DEFAULT : { frames: Number(value) },
+});
+
+const FAILURES: Readonly<Record<AudioFailure, string>> = {
+  device_lost: "デバイスが見つかりません",
+  no_device: "出力デバイスがありません",
+  unsupported: "デバイスがこの設定を受け付けません",
+  open_failed: "デバイスを開けません",
+  invalidated: "デバイスの設定が変わりました",
+};
+
+const EVENTS: Readonly<Record<AudioEventKind, string>> = {
+  started: "開きました",
+  reconfigured: "設定を変えました",
+  restarted: "開き直しました",
+  device_lost: "デバイスがいなくなりました",
+  default_changed: "既定の出力が替わりました",
+  rate_changed: "デバイスのレートが外から変えられました",
+  recovered: "立て直しました",
+  setting_unavailable: "選んだレートかバッファを使えないので、デバイスの既定で開きました",
+  open_failed: "開けませんでした",
+  gave_up: "開き直すのをやめました (Restart で、もう 1 度試します)",
+  preferences_reset: "設定ファイルを読めないので、既定の設定で始めました",
+  preferences_not_saved: "設定ファイルに書けませんでした (設定は、アプリを終えるまで効きます)",
+};
+
+/** 下の帯の小さな表示。動いていればレート、止まっていれば ✕。 */
+export function indicatorText(status: AudioStatus | null): string {
+  if (status === null) return "audio …";
+  if (status.state === "running") return `audio ${(status.stream?.sample_rate ?? 0) / 1000}k`;
+  return status.state === "failed" ? "audio ✕" : "audio —";
+}
+
+/** 音が出ない状態か (表示を目立たせる)。 */
+export const isSilent = (status: AudioStatus | null): boolean => status !== null && status.state !== "running";
+
+/** 設定の欄に出す、いまの状態。 */
+export function stateText(status: AudioStatus | null): string {
+  if (status === null) return "読み込み中…";
+  if (status.state === "stopped") return "停止";
+  if (status.state === "failed") {
+    const retry = status.retry === null ? "" : ` · 開き直し ${status.retry.attempt}/${status.retry.attempts}`;
+    return `失敗: ${FAILURES[status.reason]}${retry}`;
+  }
+  const { stream } = status;
+  if (stream === null) return "動作中";
+  const buffer = stream.buffer_frames === null ? "" : ` · ${stream.buffer_frames} フレーム`;
+  return `動作中 · ${stream.name} · ${stream.sample_rate} Hz · ${stream.channels} ch${buffer}`;
+}
+
+/** 最後に起きたこと。まだ何も起きていなければ null。 */
+export function lastEventText(status: AudioStatus | null): string | null {
+  const last = status?.events.at(-1);
+  return last === undefined ? null : EVENTS[last.kind];
+}
