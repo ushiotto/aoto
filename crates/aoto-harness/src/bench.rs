@@ -887,7 +887,9 @@ pub fn baseline_markdown(report: &Report) -> Result<String, serde_json::Error> {
          - **peak RSS (MiB)** — プロジェクトを組み立てて書き出し終えるまでの、プロセスの最大メモリ。\n  \
          `render` の中ではメモリを確保しない (`aoto-engine/tests/realtime.rs`) ので、ほぼ `Project` と計画とエンジンの大きさ。\n\
          - `all_` で始まらないものは、音の指紋 (`aoto-harness/tests/golden_audio.rs`) と同じプロジェクト。`all_tracks_busy` は上限の数の\n  \
-         トラックがすべて 4 和音を鳴らし続けるもの、`all_notes_sounding` はコマンドが許す上限いっぱい\n  \
+         トラックがすべて 4 和音を鳴らし続けるもの、`all_tracks_eq_saturator` はその全トラックに EQ (6 バンド) と\n  \
+         サチュレーターを足したもの、`all_tracks_eq_moving` はさらに、ブロックごとに EQ の全バンドの周波数・Q・ゲインを\n  \
+         動かし続けるもの (いつも値が向かう途中)、`all_notes_sounding` はコマンドが許す上限いっぱい\n  \
          (全トラックで上限の数のノートが同時に鳴る) のもの (`aoto-harness/src/projects.rs`)。\n\
          - `all_notes_waiting` と `all_notes_unheard` は、1 音も鳴らないのに仕事がある状態。前者は上限の数のノートが\n  \
          全トラックで 3 拍めを待っている無音の区間、後者は 999 BPM・1/480 拍のループで上限の数のノートが\n  \
