@@ -1,9 +1,10 @@
 import { launchScene } from "../logic/trackCommands";
-import type { Command, Scene } from "../types";
+import type { Scene } from "../types";
+import type { Action } from "../logic/action";
 
 interface Props {
   scenes: Scene[];
-  run: (command: Command) => void;
+  run: (action: Action) => void;
 }
 
 /** 右端の列: シーンをまとめて再生するボタン。 */
@@ -14,11 +15,11 @@ export function SceneColumn({ scenes, run }: Props) {
       <div className="slots">
         {scenes.map((scene, si) => (
           <button
-            key={si}
+            key={scene.id}
             className="scene"
             title={scene.name}
             onClick={() => {
-              run(launchScene(si + 1));
+              run(launchScene(scene));
             }}
           >
             <span className="fit">{scene.name}</span>

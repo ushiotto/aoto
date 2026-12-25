@@ -1,0 +1,43 @@
+// 届いた表示 (View) のうち、どれが新しいか。応答とイベントは、アプリが実行した順に届くとは限らない。
+import type { DocumentId, View } from "../types";
+
+/**
+ * 文書の名前 (`<出どころ>.<世代>`) の出どころ。アプリの起動 1 回ごとに変わる。
+ */
+function originOf(document: DocumentId): string {
+  return document.slice(0, document.lastIndexOf("."));
+}
+
+/**
+ * `incoming` は、いま表示している `shown` より新しいか。新しくなければ、描かずに捨てる。
+ *
+ * 比べるのは、アプリの通し番号 (`View.sequence`) だけ。何かを変えうる依頼 (編集・再生・保存・新規・開く) が通るたびに
+ * 1 増え、文書が替わっても戻らないので、前の文書の表示は、いまの文書のどの表示よりも小さい。
+ * `revision` と `runtime.revision` は、保存では変わらず、新規・開くで巻き戻るので使わない。
+ * 同じ番号の表示は同じ中身なので、描き直さない。
+ *
+ * 通し番号は Rust では `u64`。JavaScript の数は 2⁵³ を超えると 1 つずつ数えられないので、10 進の文字列で届く。
+ * ここでは `BigInt` にして比べる (桁を落とさない)。
+ *
+ * 出どころが違う表示は、起動し直したアプリのもの。通し番号は 0 から数え直されているので、比べずに採る。
+ * 出どころが同じなら、文書が違っても番号で比べる (新規のあとに遅れて届いた、前の文書の最初の表示は、古い)。
+ */
+export function isNewer(incoming: View, shown: View | null): boolean {
+  const arrived = sequenceOf(incoming);
+  if (arrived === null) return false;
+  if (shown === null) return true;
+  if (originOf(incoming.document) !== originOf(shown.document)) return true;
+  const drawn = sequenceOf(shown);
+  return drawn === null || arrived > drawn;
+}
+
+/** アプリが書く通し番号の形: 10 進の数字だけで、余分な 0 を前に付けない (`aoto_ipc::View` の `sequence`)。 */
+const SEQUENCE = /^(?:0|[1-9]\d*)$/u;
+
+/**
+ * 表示の通し番号。アプリが書く形でなければ null: 空の文字列・符号つき・0 で始まる数・数字でない文字は、番号として読まない
+ * (`BigInt("")` は 0 になり、`BigInt("x")` は例外になる。どちらにも頼らない)。番号の読めない表示は、描かない。
+ */
+export function sequenceOf(view: View): bigint | null {
+  return SEQUENCE.test(view.sequence) ? BigInt(view.sequence) : null;
+}

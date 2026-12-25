@@ -11,10 +11,10 @@ use std::path::PathBuf;
 use aoto_core::{Bpm, Command, Generation, ParamId, Project, Runtime, Session};
 use aoto_engine::plan::RenderPlan;
 use aoto_engine::Engine;
-use aoto_ipc::{Expected, Request, View};
+use aoto_ipc::{Expected, FailureKind, Request, View};
 use assert_no_alloc::{assert_no_alloc, AllocDisabler};
 
-use super::{audio, handle, AppState};
+use super::{answer, audio, handle, AppState};
 
 #[global_allocator]
 static ALLOCATOR: AllocDisabler = AllocDisabler;
@@ -390,6 +390,54 @@ fn a_device_rate_learned_late_republishes_the_current_document() {
     let (_feed, output) = audio::feed();
     let (_renderer, upkeep) = output.open(audio::DEFAULT_SAMPLE_RATE, 2);
     assert!(upkeep.rate_determined(audio::DEFAULT_SAMPLE_RATE));
+}
+
+/// 画面に返す断りは、種類つき。前提 (見ていた文書と revision) が違った依頼は `stale` で、何も変えない。
+/// 画面は文面を読まずに、この種類で読み直すかどうかを決める (`apps/desktop/src/logic/refusal.ts`)。
+#[test]
+fn the_window_is_told_the_kind_of_a_refusal_and_a_stale_request_changes_nothing() {
+    let (state, mut output) = self::state();
+    let seen = answer(&state, &Request::Show).expect("show");
+    let edit = |expected: Expected| Request::Dispatch {
+        command: Command::TempoSet { bpm: 99.0 },
+        expected,
+        gesture: None,
+    };
+    // CLI が先に編集した (revision が進んだ)。画面は、まだ前の revision を見ている。
+    let after = handle(&state, &dispatch(Command::TempoSet { bpm: 140.0 })).expect("edit");
+    let plan = live(&mut output);
+
+    let stale_revision = Expected::seen(seen.document, seen.revision);
+    let stale_document = Expected::seen(seen.document.next(), after.revision);
+    for expected in [stale_revision, stale_document] {
+        let refusal = answer(&state, &edit(expected)).expect_err("stale");
+        assert_eq!(refusal.kind, FailureKind::Stale, "{refusal:?}");
+        let json = serde_json::to_value(&refusal).expect("json");
+        assert_eq!(json["kind"], "stale");
+        assert_eq!(json["message"], refusal.message);
+        // 何も変わっていない: 表示は通し番号まで同じで、鳴らすものも同じ。
+        assert_eq!(answer(&state, &Request::Show).expect("show"), after);
+        assert_eq!(live(&mut output), plan);
+    }
+
+    // 前提は合っているが通らない依頼は `rejected`。
+    let current = Expected::seen(after.document, after.revision);
+    let refusal = answer(
+        &state,
+        &Request::Dispatch {
+            command: Command::TempoSet { bpm: 1.0 },
+            expected: current,
+            gesture: None,
+        },
+    )
+    .expect_err("rejected");
+    assert_eq!(refusal.kind, FailureKind::Rejected, "{refusal:?}");
+
+    // 見ていたとおりの文書と revision を添えた依頼は通り、通し番号が 1 進む。画面に渡す通し番号は 10 進の文字列。
+    let view = answer(&state, &edit(current)).expect("edit");
+    assert_eq!(view.sequence, after.sequence + 1);
+    let json = serde_json::to_value(&view).expect("json");
+    assert_eq!(json["sequence"], view.sequence.to_string());
 }
 
 /// 画面からアプリへの入口は 1 つ。`src/api.ts` が呼ぶ名前と引数は、`main` が登録した `execute` と同じ。

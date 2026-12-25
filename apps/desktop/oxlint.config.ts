@@ -11,7 +11,7 @@ interface RestrictedImport {
 const TAURI: RestrictedImport = {
   group: ["@tauri-apps/**"],
   message:
-    "Tauri に触るのは src/api.ts だけ。プロジェクトを変えるなら src/api.ts の dispatch(Command) を通す (コンポーネントでは props の run(command))。新しい呼び出しが要るなら src/api.ts に関数を足す。",
+    "Tauri に触るのは src/api.ts だけ。アプリへの依頼は src/api.ts の execute(Request) を通す (コンポーネントでは props の run(command) / runFile(action)。依頼は src/logic/request.ts で組み立て、見ていた文書と revision を添える)。新しい呼び出しが要るなら src/api.ts に関数を足す。",
 };
 
 const BINDINGS: RestrictedImport = {
@@ -140,8 +140,6 @@ export default defineConfig({
     // --- 使わないルール ---
     // JSX は react-jsx (自動ランタイム) で変換するので、React を import しなくてよい。
     "react/react-in-jsx-scope": "off",
-    // トラック・シーン・ノートには番号 (位置) しか無く、位置がそのまま識別子になる。
-    "react/no-array-index-key": "off",
     // 生成された型 (src/bindings/) が readonly ではないので、引数だけ readonly にはできない。
     "typescript/prefer-readonly-parameter-types": "off",
     // CSS の import は副作用のためのもの。
@@ -161,7 +159,12 @@ export default defineConfig({
     {
       // effect とタイマーを書いてよい唯一の場所。
       files: ["src/hooks/**"],
-      rules: { "aoto/no-raw-effect": "off", "no-restricted-globals": "off", "no-restricted-properties": "off" },
+      rules: {
+        "aoto/no-raw-effect": "off",
+        "aoto/no-position-identity": "error",
+        "no-restricted-globals": "off",
+        "no-restricted-properties": "off",
+      },
     },
     {
       // コンポーネントは薄く: API を直接呼ばない。計算・整形・Command の組み立ては src/logic/ に置く。
@@ -171,6 +174,7 @@ export default defineConfig({
         "no-restricted-globals": ["error", ...timerGlobals, MATH_IN_COMPONENT],
         "aoto/no-command-literal-in-component": "error",
         "aoto/no-formatting-in-component": "error",
+        "aoto/no-position-identity": "error",
       },
     },
     {

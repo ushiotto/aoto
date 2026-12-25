@@ -1,18 +1,27 @@
 // つまみを続けて動かしたときに、Undo 1 回で動かす前に戻れるようにする「ジェスチャー」の合言葉。DOM にも時計にも依存しない。
 // アプリは、同じ合言葉で続けた同じものの値の書き換えを、履歴の 1 段にまとめる (crates/aoto-core/src/history.rs)。
-import type { Command } from "../types";
+import type { DocumentId } from "../types";
+import type { ScreenCommand } from "./action";
+import type { Believed } from "./request";
 
 /** これより間が空いたら、同じつまみでも別のジェスチャーにする (ミリ秒)。 */
 export const GESTURE_WINDOW_MS = 800;
 
-/** 続いているジェスチャー。 */
+/** 画面が最後に始めたジェスチャー。 */
 export interface Gesture {
   /** アプリに送る合言葉。 */
   key: string;
   /** 動かしているもの ({@link gestureTarget})。 */
   target: string;
+  /** 始めたときの文書。文書が替わったら、同じつまみでも続きにしない。 */
+  document: DocumentId;
   /** 最後に動かした時刻 (ミリ秒)。 */
   at: number;
+  /** 続けられるか。保存を頼んだ・読み直した・文書を替えたあとは、同じつまみでも続きにしない ({@link endGesture})。 */
+  open: boolean;
+  /** 始めたときの revision と、同じ対象・同じ revision から始めた何個めか (0 始まり)。合言葉を重ねないためのもの。 */
+  revision: number;
+  round: number;
 }
 
 /**
@@ -20,7 +29,7 @@ export interface Gesture {
  * 足す・消す・名前を付ける・種類を選ぶ操作は 1 回が 1 段。Undo / Redo と再生には、合言葉を付けられない (アプリが断る)。
  * Command を足したら、ここで選ぶ (選ぶまで型が通らない)。
  */
-export const STEPPED: Readonly<Record<Command["type"], boolean>> = {
+export const STEPPED: Readonly<Record<ScreenCommand["type"], boolean>> = {
   tempo_set: true,
   // 数のパラメータだけ ({@link gestureTarget})。種類を選ぶパラメータ (音源など) は 1 回が 1 段。
   device_set_param: true,
@@ -49,30 +58,56 @@ export const STEPPED: Readonly<Record<Command["type"], boolean>> = {
 };
 
 /**
- * 続けて動かすと 1 つにまとまる操作なら、その対象 (「テンポ」「トラック 2 のデバイス 5 の gain_db」)。まとまらない操作は null。
- * アプリがまとめるのも、同じトラック・同じデバイス・同じパラメータの書き換えだけ。
+ * 続けて動かすと 1 つにまとまる操作なら、その対象 (「テンポ」「ID 1005 のデバイスの gain_db」)。まとまらない操作は null。
+ * アプリがまとめるのも、同じデバイスの同じパラメータの書き換えだけ。デバイスの ID は文書の中で 1 つなので、
+ * トラックは書かない (合言葉は 64 文字まで)。
  */
-export function gestureTarget(command: Command): string | null {
+export function gestureTarget(command: ScreenCommand): string | null {
   if (!STEPPED[command.type]) return null;
   if (command.type !== "device_set_param") return "tempo";
-  const { track, device, param, value } = command;
-  const numbered = typeof track === "number" && typeof device === "number";
-  return numbered && typeof value === "number" ? `param:${track}:${device}:${param}` : null;
+  return typeof command.value === "number" ? `param:${command.device.id}:${command.param}` : null;
+}
+
+/** ジェスチャーを、ここで終わりにする。次に同じつまみを動かしても、続きにしない (別の合言葉で始まる)。 */
+export function endGesture(gesture: Gesture | null): Gesture | null {
+  return gesture === null ? null : { ...gesture, open: false };
 }
 
 /**
  * `command` を送るときのジェスチャー。まとまらない操作なら null (続いていたジェスチャーも終わる)。
+ * `seen` は、操作したときに画面に出ていた文書と revision。
  *
- * 直前と同じ対象を {@link GESTURE_WINDOW_MS} 以内に動かしたなら、同じ合言葉を続ける。そうでなければ新しい合言葉にする。
- * 合言葉は「対象:始めたときの revision」。revision は編集のたびに増えて戻らないので、前のジェスチャー
+ * 直前と同じ対象を、同じ文書で、{@link GESTURE_WINDOW_MS} 以内に動かしたなら、同じ合言葉を続ける。そうでなければ新しい合言葉にする。
+ * 合言葉は「対象:始めたときの revision」。revision は編集のたびに増えて戻らないので、同じ文書の前のジェスチャー
  * (開いたファイルに残っていたものも含む) と同じ合言葉にはならない。
  *
- * 保存・開く・新規が成功したら、呼ぶ側は `previous` を null にする (hooks/useSession.ts)。保存は revision を進めないが、
- * 切ったあとの合言葉は「いまの revision」から始まるので、保存の前のジェスチャー (それより前の revision から始まった) とは別になる。
+ * 画面の revision は、答えが届くまで進まない。直前のジェスチャーを終えたあと (保存を頼んだ、間が空いた)、同じ revision を
+ * 見たまま同じつまみを動かすと「対象:revision」が重なるので、そのときは何個めかを足す (`tempo:12.1`)。
+ * 終えたジェスチャーと同じ合言葉を、もう 1 度使うことはない。
+ *
+ * 文書が替わったら (画面からでも、CLI の `aoto --live new / open` でも)、続きにしない: 替わった先の文書の revision が
+ * たまたま同じでも、前の文書で始めたジェスチャーの合言葉は使わない。依頼そのものにも文書の名前が前提として付くので
+ * (src/logic/request.ts)、前の文書への依頼が、替わった先に当たることもない。
  */
-export function nextGesture(previous: Gesture | null, command: Command, revision: number, now: number): Gesture | null {
+export function nextGesture(
+  previous: Gesture | null,
+  command: ScreenCommand,
+  seen: Believed,
+  now: number,
+): Gesture | null {
   const target = gestureTarget(command);
   if (target === null) return null;
-  const continues = previous?.target === target && now - previous.at <= GESTURE_WINDOW_MS;
-  return { key: continues ? previous.key : `${target}:${revision}`, target, at: now };
+  const same = previous?.target === target && previous.document === seen.document;
+  if (same && previous.open && now - previous.at <= GESTURE_WINDOW_MS) return { ...previous, at: now };
+  const round = same && previous.revision === seen.revision ? previous.round + 1 : 0;
+  const start = `${target}:${seen.revision}`;
+  return {
+    key: round === 0 ? start : `${start}.${round}`,
+    target,
+    document: seen.document,
+    at: now,
+    open: true,
+    revision: seen.revision,
+    round,
+  };
 }

@@ -3,8 +3,8 @@
 import { PARAMETERS } from "../parameters";
 import type { Device, DeviceKind, ParamDescriptor, ParamId, Track } from "../types";
 
-/** 種類 `K` のデバイスと、チェーンの中の番号 (1 始まり。CLI の DEVICE と同じ)。 */
-export type Placed<K extends DeviceKind> = Extract<Device, { kind: K }> & { position: number };
+/** 種類 `K` のデバイス。画面は、デバイスを ID で指す (チェーンの中の番号は、CLI が並べ替えると別のデバイスを指す)。 */
+export type Placed<K extends DeviceKind> = Extract<Device, { kind: K }>;
 
 /** 種類ごとの、チェーンの中で最初のデバイス。その種類のデバイスがなければ、項目がない。 */
 export interface Chain {
@@ -17,28 +17,27 @@ export interface Chain {
 
 export function chainOf(track: Track): Chain {
   const chain: Chain = {};
-  track.devices.forEach((device, index) => {
-    const position = index + 1;
+  for (const device of track.devices) {
     switch (device.kind) {
       case "instrument":
-        chain.instrument ??= { ...device, position };
+        chain.instrument ??= device;
         break;
       case "drive":
-        chain.drive ??= { ...device, position };
+        chain.drive ??= device;
         break;
       case "crush":
-        chain.crush ??= { ...device, position };
+        chain.crush ??= device;
         break;
       case "filter":
-        chain.filter ??= { ...device, position };
+        chain.filter ??= device;
         break;
       case "gain":
-        chain.gain ??= { ...device, position };
+        chain.gain ??= device;
         break;
       default:
         device satisfies never;
     }
-  });
+  }
   return chain;
 }
 

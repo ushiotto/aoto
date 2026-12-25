@@ -112,3 +112,48 @@ tester.run("no-formatting-in-component", rule("no-formatting-in-component"), {
     { code: 'const a = <span>{String(n).padStart(2, "0")}</span>;', errors: [{ messageId: "format" }] },
   ],
 });
+
+tester.run("no-position-identity", rule("no-position-identity"), {
+  valid: [
+    // ID で見分け、位置は表示する番号にだけ使う。
+    "const a = tracks.map((track, ti) => <TrackColumn key={track.id} track={track} number={ti + 1} />);",
+    "const a = scenes.map((scene, si) => <button key={scene.id} onClick={() => run(launchScene(scene))}>{si + 1}</button>);",
+    'const a = notes.map((note) => <b key={note.id} className={drag?.note === note.id ? "dragging" : ""} />);',
+    "const a = scenes.map((scene, si) => <span key={scene.id} aria-label={`シーン${si + 1}`} />);",
+    // 中のコールバックが引数になっているだけで、位置そのものを渡してはいない。
+    "const a = tracks.map((track, ti) => track.clips.map((clip) => <b key={clip.id}>{ti + 1}</b>));",
+    // 並びを回す関数の位置ではない。
+    "const same = a.index === b.index; const first = list[0]; reduce((sum, i) => sum + list[i], 0);",
+  ],
+  invalid: [
+    {
+      code: "const a = notes.map((note, i) => <button key={i} />);",
+      errors: [{ messageId: "position", data: { name: "i", use: "key" } }],
+    },
+    {
+      code: 'const a = notes.map((note, i) => <b key={note.id} className={drag?.index === i ? "dragging" : ""} />);',
+      errors: [{ messageId: "position", data: { name: "i", use: "比較" } }],
+    },
+    {
+      code: "const a = shown.map((note, i) => <b key={note.id} title={clip.notes[i]?.pitch} />);",
+      errors: [{ messageId: "position", data: { name: "i", use: "添字" } }],
+    },
+    {
+      code: "const a = scenes.map((scene, si) => <button key={scene.id} onClick={() => run(launchScene(si + 1))} />);",
+      errors: [{ messageId: "position", data: { name: "si", use: "関数の引数" } }],
+    },
+    {
+      code: 'const a = notes.map((note, i) => <b key={note.id} onPointerDown={begin("move", i, note)} />);',
+      errors: [{ messageId: "position" }],
+    },
+    {
+      code: "const a = track.clips.map((clip, si) => <b key={`slot-${si}`} />);",
+      errors: [{ messageId: "position", data: { name: "si", use: "key" } }],
+    },
+    {
+      code: "const found = tracks.find((track, ti) => ti === selected.track - 1);",
+      errors: [{ messageId: "position" }],
+    },
+    { code: "notes.forEach(function (note, i) { if (i == held) drop(note); });", errors: [{ messageId: "position" }] },
+  ],
+});

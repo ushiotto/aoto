@@ -86,6 +86,14 @@ CI (`.github/workflows/ci.yml`) は同じスクリプトをジョブごとに呼
 | 未保存の印は、履歴の位置が保存したときと違うこと (revision からは決めない)。印がなければ、プロジェクトは保存したものと 1 バイトも違わない | `aoto-app/tests/execute.rs` の `a_failed_request_changes_nothing_and_a_successful_one_only_what_its_class_may` (手本 `Saved` と突き合わせる) | 3 |
 | 版 3 までのファイル (写しの履歴) を上げても、Undo / Redo でたどる状態は変わらない | `aoto-file/tests/format.rs` の `a_version_3_history_of_any_commands_walks_the_same_states_after_the_migration` ほか | 3 |
 | 画面のつまみ (− / ＋) は、Command を足すたびに「続けて動かすとまとまるか」を選ぶ | `apps/desktop/src/logic/gesture.ts` の `STEPPED` (選ぶまで型が通らない) | 2 |
+| 画面は、いま描いているものより新しい表示だけを描く (通し番号で比べる。revision でも届いた順でもない)。前の文書の遅れた答えは捨てる | `apps/desktop/src/logic/viewOrder.test.ts`、`session.test.ts`、`src/test/appSync.test.tsx` | 3 |
+| 通し番号 (`u64`) は、画面へは 10 進の文字列で渡す (JSON の数にしない) | `aoto-ipc/tests/protocol.rs` の `the_sequence_number_reaches_the_window_as_exact_decimal_text`、生成される型が `string` | 2 |
+| 画面からの依頼は、見ていた文書と revision を必ず添える。`stale` で断られたら 1 度だけ読み直し、送り直さない | 依頼を作る関数が前提を引数に取る (`src/logic/request.ts`)、`src/test/appSync.test.tsx`、`visual/fakeApi.ts` (添えていない依頼を断る) | 2 |
+| 画面は、断りの種類ごとの反応を決めている (文面を読まない) | `src/logic/refusal.ts` の `HANDLING` (種類を足すと型が通らない)、`src-tauri/src/tests.rs` の `the_window_is_told_the_kind_of_a_refusal_and_a_stale_request_changes_nothing` | 2 |
+| 画面は「どれか」を ID で持つ (選択・ドラッグ・送る Command)。つかんでいたものが消えたら・動かされたら、何も送らずにやめる | 型 `ScreenCommand` (番号で指すと `tsc` が通らない。`src/logic/action.test.ts`)、`src/test/scope.test.ts`、lint `aoto/no-position-identity` (key・比較・添字)、`src/test/appScope.test.tsx` | 1 |
+| 画面の部品が持つ編集中の状態は、文書が替わると消える | 部品はすべて `<Workspace key={view.document}>` の下 (`src/test/scope.test.ts`)、`src/test/appScope.test.tsx` | 2 |
+| 答えを待たずに続けた相対的な操作は積み重なる (＋ 3 回で 3 つ進む)。新しい表示を見て押した操作は、その表示を前提にする | `Intent` (`src/logic/action.ts`)、`src/logic/outbox.test.ts`、`src/test/appRace.test.tsx` | 3 |
+| 送らなかった操作の数を知らせる。答えが返らない依頼は、待ちを知らせ、10 秒でやめて読み直す (送り直さない) | `src/logic/outboxTimeout.test.ts`、`sessionStatus.test.ts`、`src/test/appRace.test.tsx` | 3 |
 | 番号は 1 始まり | 同 `numbers_are_one_based_so_zero_is_never_valid` / `number_one_is_the_first_and_the_count_is_the_last` | 3 |
 | ID の種類 (track / scene / clip / note) を取り違えない。ID を数から作らない | 種類ごとに別の型で、中身は非公開 (`aoto-core/src/ids.rs`。先頭の `compile_fail` が確かめる) | 1 |
 | ID は一意で、Undo / Redo を挟んでも 2 度配られない | `aoto-core/tests/ids.rs` の `ids_are_unique_and_never_handed_out_twice` | 3 |
@@ -225,7 +233,8 @@ CI (`.github/workflows/ci.yml`) は同じスクリプトをジョブごとに呼
    その書き方 (引数の順) を 1 行足し (足さないとコンパイルが通らない)、`table` に、そのコマンドが通る行を足す
    (足さないと `every_variant_runs_at_least_once_from_the_cli_with_the_same_bytes_on_disk` が落ちる)。
    これで、ファイルモードと `--live` が同じ結果になり、ディスクに同じ中身を書くことが検査される。
-8. **画面** — `apps/desktop` に操作を足す。フロントエンドは `dispatch` に `Command` を渡すだけ。
+8. **画面** — `apps/desktop` に操作を足す。フロントエンドは `run` に `Command` を渡すだけ (見ていた文書と revision は
+   `useSession` が添える)。`Command` は `src/logic/` の関数で作り、対象は ID で指す (`{ id: track.id }`)。
    画面の下に出る行は `src/logic/cli.ts` の `POSITIONALS` と `cli.test.ts` の例に足す
    (足すまで、型検査と `every_line_the_gui_shows_reproduces_its_request` が落ちる)。
    まだ画面に出さないなら、`src/cliOnly.ts` に理由つきで載せる (どちらもしないと `parity.test.ts` が落ちる)。

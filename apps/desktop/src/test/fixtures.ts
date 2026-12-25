@@ -78,9 +78,9 @@ export function track(overrides: Partial<Track & Sound> = {}): Track {
   return { id, name, devices: devices ?? chain, clips };
 }
 
-/** `track(sound)` のチェーンの 5 つのデバイス (チェーンの中の番号つき)。 */
-export function fullChain(sound: Partial<Sound> = {}): Required<Chain> {
-  const { instrument, drive, crush, filter, gain } = chainOf(track(sound));
+/** `track(overrides)` のチェーンの 5 つのデバイス。 */
+export function fullChain(overrides: Partial<Track & Sound> = {}): Required<Chain> {
+  const { instrument, drive, crush, filter, gain } = chainOf(track(overrides));
   if (!instrument || !drive || !crush || !filter || !gain) throw new Error("a new track has all five devices");
   return { instrument, drive, crush, filter, gain };
 }
@@ -93,8 +93,8 @@ export function devicesOf(sound: Partial<Sound> = {}): Record<DeviceKind, Device
 }
 
 /** 数のパラメータを書き換えるコマンドの、パラメータと値。そうでなければ失敗する。 */
-export function numberSent(command: Command): { param: ParamId; value: number } {
-  if (command.type !== "device_set_param" || typeof command.value !== "number") {
+export function numberSent(command: Command | null): { param: ParamId; value: number } {
+  if (command?.type !== "device_set_param" || typeof command.value !== "number") {
     throw new Error(`not a number parameter: ${JSON.stringify(command)}`);
   }
   return { param: command.param, value: command.value };
@@ -115,7 +115,7 @@ export function project(overrides: Partial<Project> = {}): Project {
 export function view(overrides: Partial<View> = {}): View {
   return {
     document: "00000000000000a1.0",
-    sequence: 0,
+    sequence: "0",
     project: project(),
     revision: 0,
     runtime: { revision: 0, playing: [] },

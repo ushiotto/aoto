@@ -169,15 +169,20 @@ impl Document {
 
     /// 保存する。`path` がなければ、いま開いているファイルに上書きする。
     ///
+    /// 続いているジェスチャーは、ここで終わる (ファイルにも残らない): 保存した状態は、いつも履歴の段の境目にあり、
+    /// 保存のあとの編集が、同じ合言葉でも、保存の前の段にまとまらない (Undo で、保存した状態に戻れる)。
+    ///
     /// # Errors
     ///
-    /// 保存先がまだ決まっていないとき、[`aoto_file::save`] が失敗したとき。その場合は何も変わらない。
+    /// 保存先がまだ決まっていないとき、[`aoto_file::save`] が失敗したとき。その場合は何も変わらない
+    /// (ジェスチャーも続いたまま)。
     pub(crate) fn save(&mut self, path: Option<&Path>) -> Result<(), FileError> {
         let path = path
             .or(self.path.as_deref())
             .ok_or(FileError::NoFileYet)?
             .to_owned();
-        aoto_file::save(&path, &self.session)?;
+        self.session
+            .end_gesture_with(|session| aoto_file::save(&path, session))?;
         self.path = Some(path);
         self.saved = self.session.position();
         Ok(())

@@ -3,13 +3,13 @@ import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { expect, test, vi } from "vitest";
 import { TrackHead } from "../components/TrackHead";
-import type { Command } from "../types";
+import type { Action } from "../logic/action";
 import { track } from "./fixtures";
 
-/** 2 番めのトラック "Drums" の見出しを描く。 */
+/** 2 番めのトラック "Drums" (ID 11) の見出しを描く。 */
 function renderHead() {
-  const run = vi.fn<(command: Command) => void>();
-  render(<TrackHead track={track({ name: "Drums" })} number={2} run={run} />);
+  const run = vi.fn<(action: Action) => void>();
+  render(<TrackHead track={track({ id: 11, name: "Drums" })} number={2} run={run} />);
   return { run, user: userEvent.setup() };
 }
 
@@ -34,7 +34,7 @@ test("double-click opens the name for editing with the text selected, and Enter 
   expect([input.value, input.selectionStart, input.selectionEnd]).toEqual(["Drums", 0, 5]);
 
   await user.keyboard("Kick 909{Enter}");
-  expect(run).toHaveBeenCalledExactlyOnceWith({ type: "track_rename", track: 2, name: "Kick 909" });
+  expect(run).toHaveBeenCalledExactlyOnceWith({ type: "track_rename", track: { id: 11 }, name: "Kick 909" });
   expect(screen.queryByRole("textbox")).toBeNull();
 });
 
@@ -45,7 +45,7 @@ test("Enter and F2 on the focused name open it for editing; a single click does 
 
   await user.keyboard("{Enter}");
   await user.keyboard("Snare{Enter}");
-  expect(run).toHaveBeenCalledExactlyOnceWith({ type: "track_rename", track: 2, name: "Snare" });
+  expect(run).toHaveBeenCalledExactlyOnceWith({ type: "track_rename", track: { id: 11 }, name: "Snare" });
 
   await user.click(nameButton());
   await user.keyboard("{F2}");
@@ -108,7 +108,7 @@ test("remove asks first; Yes removes the track", async () => {
   expect(document.activeElement).toBe(within(confirmation()).getByRole("button", { name: "No" }));
 
   await user.click(within(confirmation()).getByRole("button", { name: "Yes" }));
-  expect(run).toHaveBeenCalledExactlyOnceWith({ type: "track_remove", track: 2 });
+  expect(run).toHaveBeenCalledExactlyOnceWith({ type: "track_remove", track: { id: 11 } });
   expect(screen.queryByRole("alertdialog")).toBeNull();
 });
 

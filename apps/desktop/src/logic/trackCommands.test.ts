@@ -1,6 +1,7 @@
 import { expect, test } from "vitest";
 import { devicesOf, fullChain, numberSent, project, track } from "../test/fixtures";
-import type { Command, ParamId, ParamValue } from "../types";
+import type { ParamId, ParamValue, Project } from "../types";
+import type { ScreenCommand } from "./action";
 import { chainOf, clamp } from "./chain";
 import {
   type Direction,
@@ -28,73 +29,109 @@ import {
 } from "./trackCommands";
 
 test("tempo moves by 1 BPM", () => {
-  expect(stepTempo(project({ tempo: 120 }), 1)).toEqual({ type: "tempo_set", bpm: 121 });
-  expect(stepTempo(project({ tempo: 120 }), -1)).toEqual({ type: "tempo_set", bpm: 119 });
+  expect(stepTempo(1)(project({ tempo: 120 }))).toEqual({ type: "tempo_set", bpm: 121 });
+  expect(stepTempo(-1)(project({ tempo: 120 }))).toEqual({ type: "tempo_set", bpm: 119 });
+});
+
+// レビュー (#86): 押したときの画面の値から作っていたので、答えを待たずに 3 回押すと、同じ値が 3 回送られていた。
+test("a step is taken from the value the project has when it is sent, not when it was pressed", () => {
+  const up = stepTempo(1);
+  expect([120, 121, 122].map((now) => up(project({ tempo: now })))).toEqual([
+    { type: "tempo_set", bpm: 121 },
+    { type: "tempo_set", bpm: 122 },
+    { type: "tempo_set", bpm: 123 },
+  ]);
+  const louder = stepGain(BASS, fullChain({ gain_db: 0 }).gain, 1);
+  expect(louder(holding({ gain_db: 0 }))).toEqual(set(10, 5, "gain_db", 3));
+  expect(louder(holding({ gain_db: 3 }))).toEqual(set(10, 5, "gain_db", 6));
+});
+
+test("a step on a device or track that is gone sends nothing", () => {
+  const louder = stepGain(BASS, fullChain().gain, 1);
+  // デバイスが抜かれた、トラックが消えた、同じ ID が別の種類のデバイスになっている (ありえないが、型の上では)。
+  const { instrument, filter } = devicesOf();
+  expect(louder(project({ tracks: [track({ devices: [instrument, filter] })] }))).toBeNull();
+  expect(louder(project({ tracks: [] }))).toBeNull();
+  expect(louder(project({ tracks: [track({ devices: [{ ...filter, id: 1005 }] })] }))).toBeNull();
 });
 
 test("new tracks and scenes are named after their number", () => {
   expect(addTrack(project())).toEqual({ type: "track_add", name: "Track 3" });
   expect(addScene(project())).toEqual({ type: "scene_add", name: "Scene 3" });
+  // 続けて押した 2 つめは、1 つめが足されたあとの数から。
+  expect(addTrack(project({ tracks: [track(), track({ id: 11 }), track({ id: 12 })] }))).toEqual({
+    type: "track_add",
+    name: "Track 4",
+  });
 });
 
 test("scene launch and history", () => {
-  expect(launchScene(2)).toEqual({ type: "scene_launch", scene: 2 });
+  expect(launchScene({ id: 2, name: "Drop" })).toEqual({ type: "scene_launch", scene: { id: 2 } });
   expect(UNDO).toEqual({ type: "undo" });
   expect(REDO).toEqual({ type: "redo" });
 });
 
-const set = (number: number, device: number, param: ParamId, value: ParamValue): Command => ({
+/** 画面が送る形: トラックもデバイスも ID で指す (fixtures のデバイスの ID は、トラックの ID × 100 + チェーンの中の番号)。 */
+const set = (trackId: number, device: number, param: ParamId, value: ParamValue): ScreenCommand => ({
   type: "device_set_param",
-  track: number,
-  device,
+  track: { id: trackId },
+  device: { id: trackId * 100 + device },
   param,
   value,
 });
 
-test("choices set the kind directly", () => {
-  const { instrument, drive, filter } = fullChain();
-  expect(setInstrument(2, instrument, "hat")).toEqual(set(2, 1, "instrument", "hat"));
-  expect(setDistortion(2, drive, "clip")).toEqual(set(2, 2, "distortion", "clip"));
-  expect(setFilter(2, filter, "bandpass")).toEqual(set(2, 4, "filter", "bandpass"));
+test("choices set the kind directly, on the device with that id", () => {
+  const drums = track({ id: 11 });
+  const { instrument, drive, filter } = fullChain({ id: 11 });
+  expect(setInstrument(drums, instrument, "hat")).toEqual(set(11, 1, "instrument", "hat"));
+  expect(setDistortion(drums, drive, "clip")).toEqual(set(11, 2, "distortion", "clip"));
+  expect(setFilter(drums, filter, "bandpass")).toEqual(set(11, 4, "filter", "bandpass"));
 });
 
+const BASS = track();
+/** Bass のチェーンが `sound` の値になっているプロジェクト。 */
+const holding = (sound: Parameters<typeof fullChain>[0] = {}): Project => project({ tracks: [track(sound)] });
+
 test("gain moves by 3 dB and drive by 6 dB, with no upper limit", () => {
-  expect(stepGain(1, fullChain({ gain_db: 0 }).gain, 1)).toEqual(set(1, 5, "gain_db", 3));
-  expect(stepGain(1, fullChain({ gain_db: 12 }).gain, 1)).toEqual(set(1, 5, "gain_db", 15));
-  expect(stepGain(1, fullChain({ gain_db: 0 }).gain, -1)).toEqual(set(1, 5, "gain_db", -3));
-  expect(stepDrive(3, fullChain({ drive_db: 6 }).drive, 1)).toEqual(set(3, 2, "drive_db", 12));
-  expect(stepDrive(3, fullChain({ drive_db: 6 }).drive, -1)).toEqual(set(3, 2, "drive_db", 0));
+  const { gain, drive } = fullChain();
+  expect(stepGain(BASS, gain, 1)(holding({ gain_db: 0 }))).toEqual(set(10, 5, "gain_db", 3));
+  expect(stepGain(BASS, gain, 1)(holding({ gain_db: 12 }))).toEqual(set(10, 5, "gain_db", 15));
+  expect(stepGain(BASS, gain, -1)(holding({ gain_db: 0 }))).toEqual(set(10, 5, "gain_db", -3));
+  expect(stepDrive(BASS, drive, 1)(holding({ drive_db: 6 }))).toEqual(set(10, 2, "drive_db", 12));
+  expect(stepDrive(BASS, drive, -1)(holding({ drive_db: 6 }))).toEqual(set(10, 2, "drive_db", 0));
 });
 
 test("crusher, cutoff and resonance step through their scales", () => {
-  const { crush, filter } = fullChain({ crush_bits: 8, crush_rate_hz: 4000, cutoff_hz: 1000, resonance: 0.5 });
-  expect(stepCrushBits(1, crush, -1)).toEqual(set(1, 3, "crush_bits", 6));
-  expect(stepCrushRate(1, crush, 1)).toEqual(set(1, 3, "crush_rate_hz", 6000));
-  expect(stepTrackCutoff(1, filter, 1)).toEqual(set(1, 4, "cutoff_hz", 1260));
-  expect(stepTrackResonance(1, filter, 1)).toEqual(set(1, 4, "resonance", 0.6));
+  const { crush, filter } = fullChain();
+  const now = holding({ crush_bits: 8, crush_rate_hz: 4000, cutoff_hz: 1000, resonance: 0.5 });
+  expect(stepCrushBits(BASS, crush, -1)(now)).toEqual(set(10, 3, "crush_bits", 6));
+  expect(stepCrushRate(BASS, crush, 1)(now)).toEqual(set(10, 3, "crush_rate_hz", 6000));
+  expect(stepTrackCutoff(BASS, filter, 1)(now)).toEqual(set(10, 4, "cutoff_hz", 1260));
+  expect(stepTrackResonance(BASS, filter, 1)(now)).toEqual(set(10, 4, "resonance", 0.6));
 });
 
-test("a control addresses its device where it sits in the chain", () => {
+test("a control addresses its device by id, wherever it sits in the chain", () => {
   // CLI で並べ替えたチェーン: 音源、音量、フィルター。
   const { instrument, filter, gain } = devicesOf({ gain_db: 3 });
-  const moved = chainOf(track({ devices: [instrument, gain, filter] }));
-  expect(moved).toMatchObject({ gain: { position: 2 }, filter: { position: 3 } });
+  const reordered = track({ devices: [instrument, gain, filter] });
+  const moved = chainOf(reordered);
   const placed = { ...fullChain(), ...moved };
-  expect(stepGain(1, placed.gain, 1)).toEqual(set(1, 2, "gain_db", 6));
-  expect(setFilter(1, placed.filter, "lowpass")).toEqual(set(1, 3, "filter", "lowpass"));
+  expect(stepGain(BASS, placed.gain, 1)(project({ tracks: [reordered] }))).toEqual(set(10, 5, "gain_db", 6));
+  expect(setFilter(BASS, placed.filter, "lowpass")).toEqual(set(10, 4, "filter", "lowpass"));
 });
 
 /** `direction` へ `steps` 回動かしたときに送られる、数のパラメータの値すべて。 */
 function walk(direction: Direction, steps: number): { param: ParamId; value: number }[] {
   const sent: { param: ParamId; value: number }[] = [];
-  let state = fullChain();
+  const { crush, filter } = fullChain();
+  let now = holding();
   for (let step = 0; step < steps; step += 1) {
-    const bits = numberSent(stepCrushBits(1, state.crush, direction));
-    const rate = numberSent(stepCrushRate(1, state.crush, direction));
-    const cutoff = numberSent(stepTrackCutoff(1, state.filter, direction));
-    const resonance = numberSent(stepTrackResonance(1, state.filter, direction));
+    const bits = numberSent(stepCrushBits(BASS, crush, direction)(now));
+    const rate = numberSent(stepCrushRate(BASS, crush, direction)(now));
+    const cutoff = numberSent(stepTrackCutoff(BASS, filter, direction)(now));
+    const resonance = numberSent(stepTrackResonance(BASS, filter, direction)(now));
     sent.push(bits, rate, cutoff, resonance);
-    state = fullChain({
+    now = holding({
       crush_bits: bits.value,
       crush_rate_hz: rate.value,
       cutoff_hz: cutoff.value,

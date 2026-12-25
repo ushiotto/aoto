@@ -1,0 +1,59 @@
+import { expect, test } from "vitest";
+import { clip, playing, project, track } from "../test/fixtures";
+import { clipClick, isSelected, openClip, playingClip, slotsOf } from "./slots";
+
+const INTRO = { id: 1, name: "Intro" };
+const DROP = { id: 2, name: "Drop" };
+const BASS = track({ id: 10, clips: [clip({ id: 50 }), null] });
+const RIFF = { scene: INTRO, clip: clip({ id: 50 }), number: 1 };
+const EMPTY = { scene: DROP, clip: null, number: 2 };
+
+test("a track's slots follow the scenes, each with its scene, its clip and the number to show", () => {
+  expect(slotsOf(BASS, [INTRO, DROP])).toEqual([RIFF, EMPTY]);
+  expect(slotsOf(BASS, [])).toEqual([]);
+});
+
+test("clicking a slot launches a clip, stops a playing track, or creates a clip, all by id", () => {
+  expect(clipClick(BASS, RIFF, null)).toEqual({
+    command: { type: "clip_launch", track: { id: 10 }, scene: { clip: 50 } },
+    select: true,
+  });
+  expect(clipClick(BASS, EMPTY, 50)).toEqual({ command: { type: "track_stop", track: { id: 10 } }, select: false });
+  expect(clipClick(BASS, EMPTY, null)).toEqual({
+    command: { type: "clip_set", track: { id: 10 }, scene: { id: 2 }, name: "Clip 2" },
+    select: true,
+  });
+});
+
+test("a slot is selected by the ids of its track and scene", () => {
+  expect(isSelected({ track: 10, scene: 2 }, BASS, DROP)).toBe(true);
+  expect(isSelected({ track: 10, scene: 1 }, BASS, DROP)).toBe(false);
+  expect(isSelected({ track: 11, scene: 2 }, BASS, DROP)).toBe(false);
+  expect(isSelected(null, BASS, DROP)).toBe(false);
+});
+
+test("the open clip is found by id wherever its track and scene now stand", () => {
+  const selected = { track: 10, scene: 1 };
+  const before = project({ tracks: [BASS, track({ id: 11 })], scenes: [INTRO, DROP] });
+  expect(openClip(before, selected)).toEqual({ track: BASS, clip: clip({ id: 50 }) });
+  // CLI が前にトラックを足した: 番号は 1 つずれるが、開いているのは同じクリップ。
+  const shifted = project({ tracks: [track({ id: 12 }), BASS], scenes: [INTRO, DROP] });
+  expect(openClip(shifted, selected)).toEqual({ track: BASS, clip: clip({ id: 50 }) });
+  expect(openClip(before, null)).toBeNull();
+});
+
+test("nothing is open once the track, the scene or the clip is gone", () => {
+  const selected = { track: 10, scene: 1 };
+  // トラックが消えた: 同じ位置に別のトラックが来ても、それを開かない。
+  const replaced = project({ tracks: [track({ id: 11, clips: [clip({ id: 51 }), null] })], scenes: [INTRO, DROP] });
+  expect(openClip(replaced, selected)).toBeNull();
+  expect(openClip(project({ tracks: [BASS], scenes: [DROP] }), selected)).toBeNull();
+  const cleared = project({ tracks: [track({ id: 10, clips: [null, null] })], scenes: [INTRO, DROP] });
+  expect(openClip(cleared, selected)).toBeNull();
+});
+
+test("a track plays the clip the runtime names for it", () => {
+  expect(playingClip(playing(10, 50), BASS)).toBe(50);
+  expect(playingClip(playing(11, 50), BASS)).toBeNull();
+  expect(playingClip({ revision: 0, playing: [] }, BASS)).toBeNull();
+});
