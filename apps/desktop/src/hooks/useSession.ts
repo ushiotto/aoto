@@ -104,13 +104,15 @@ export function useSession(): Session {
     [view, outbox, show],
   );
 
+  // いま下の帯に出ている断りが保存の競合なら、その保存先と版 (同じ場所へのもう 1 度の保存は、その版を置き換える)。
+  const acknowledged = state.last.conflict ?? null;
   const runFile = useCallback(
     (action: FileAction) => {
       const perform = async () => {
         // 確かめる (捨ててよいか、どこに保存するか) 直前の状態を読み、その文書と revision を依頼の前提にする。
         const confirmed = await read();
         if (confirmed === null) return;
-        const request = await fileRequestFor(action, confirmed, PROMPTS);
+        const request = await fileRequestFor(action, confirmed, PROMPTS, acknowledged);
         if (request === null) return;
         // 保存・開く・新規を頼んだら、続いていたジェスチャーは終わり (答えを待たない)。終えないと、保存の直後に同じつまみを
         // 動かしたとき、保存した状態が、まとめた段の途中に埋もれる (Undo で保存した状態に戻れなくなる)。
@@ -122,7 +124,7 @@ export function useSession(): Session {
         emit({ kind: "failed", line: "aoto --live", error: String(error), dropped: 0 });
       });
     },
-    [read, outbox, show],
+    [read, outbox, show, acknowledged],
   );
 
   useWindowKeydown((event) => {

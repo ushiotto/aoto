@@ -5,6 +5,8 @@ import {
   fileRequestFor,
   fileShortcut,
   INITIAL_SESSION,
+  protectionNotice,
+  reportOf,
   sessionReducer,
   type FilePrompts,
   type SessionState,
@@ -187,5 +189,72 @@ test("save names the file it saw, save as always asks", async () => {
     op: "save",
     path: "/c.aoto",
     ...SEEN,
+  });
+});
+
+// 独立レビュー (#89): 保存ダイアログで空いている名前を選んだあとで、ほかの aoto がそこに曲を作ると、
+// 「上書きする」印つきの保存が、その曲を消していた。置き換えるのは、断りで見た版だけ。
+test("a save refused as a conflict is repeated for that place only, carrying the version that was found", async () => {
+  const found = { bytes: 12, sha256: "ab".repeat(32) };
+  const request = { op: "save", path: "/b.aoto", ...SEEN } as const;
+  const refusal = { kind: "conflict", message: "there is already a file", found } as const;
+  const report = reportOf({ sent: true, request, outcome: { ok: false, refusal }, dropped: 0 });
+  // 断りは読み直しにならず、保存先と版を覚える。帯には、もう 1 度保存すると何が起きるかが出る。
+  expect(report?.reload).toBe(false);
+  if (report?.event.kind !== "failed") throw new Error("断りになるはず");
+  expect(report.event.conflict).toEqual({ path: "/b.aoto", found });
+  expect(report.event.error).toBe(
+    "ディスクのファイルが変わっていたので、上書きしませんでした: there is already a file — " +
+      "同じ場所へもう 1 度保存すると、いまディスクにあるこの版を置き換えます",
+  );
+  const refused = sessionReducer(open, report.event);
+  const acknowledged = refused.last.conflict ?? null;
+  expect(acknowledged).toEqual({ path: "/b.aoto", found });
+
+  // 同じ場所へのもう 1 度の保存だけが、その版を置き換える依頼になる。別の場所は、ふつうの保存。
+  const saved = seen({ path: "/a.aoto" });
+  await expect(fileRequestFor("save_as", saved, prompts({ save: "/b.aoto" }), acknowledged)).resolves.toEqual({
+    op: "save",
+    path: "/b.aoto",
+    overwrite: found,
+    ...SEEN,
+  });
+  await expect(fileRequestFor("save_as", saved, prompts({ save: "/c.aoto" }), acknowledged)).resolves.toEqual({
+    op: "save",
+    path: "/c.aoto",
+    ...SEEN,
+  });
+  await expect(fileRequestFor("save", saved, prompts(), acknowledged)).resolves.toEqual({
+    op: "save",
+    path: "/a.aoto",
+    ...SEEN,
+  });
+  // 読み直しただけでは、断りは消えない。ほかの操作を挟むと、消える (確かめたのは、その前の話)。
+  expect(sessionReducer(refused, { kind: "loaded", view: later(1) }).last.conflict).toEqual(acknowledged);
+  const ran = sessionReducer(refused, { kind: "ran", line: "aoto --live tempo-set 121", view: later(1), dropped: 0 });
+  expect(ran.last.conflict).toBeUndefined();
+  const failed = sessionReducer(refused, { kind: "failed", line: "aoto --live undo", error: "nothing", dropped: 0 });
+  expect(failed.last.conflict).toBeUndefined();
+
+  // 置き換える版がない断り (開いていたファイルが消えた)、保存でない依頼の断りは、何も覚えない。
+  const gone = { kind: "conflict", message: "removed or moved" } as const;
+  for (const delivery of [
+    { sent: true, request, outcome: { ok: false, refusal: gone }, dropped: 0 },
+    { sent: true, request: { op: "recover", journal: DOC }, outcome: { ok: false, refusal }, dropped: 0 },
+  ] as const) {
+    const event = reportOf(delivery)?.event;
+    expect(event?.kind === "failed" && event.conflict === undefined).toBe(true);
+  }
+});
+
+test("the status bar says so only while unsaved edits are not journalled", () => {
+  expect(protectionNotice({ state: "protected" })).toBeNull();
+  expect(protectionNotice({ state: "degraded", reason: "no space" })).toEqual({
+    text: "未保存の編集を記録できていません",
+    reason: "no space",
+  });
+  expect(protectionNotice({ state: "off", reason: "another aoto app" })).toEqual({
+    text: "未保存の編集は記録されません",
+    reason: "another aoto app",
   });
 });

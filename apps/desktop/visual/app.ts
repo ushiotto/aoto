@@ -28,6 +28,7 @@ export async function open(page: Page, script: Script, { path = null, lenient = 
       runtime: script.runtime,
       path,
       dirty: false,
+      protection: { state: "protected" },
     },
     steps: script.steps,
     lenient,

@@ -38,7 +38,6 @@ for (const shot of SHOTS) {
       const line = requestToCli({
         op: "save",
         path: shot.path ?? null,
-        overwrite: true,
         expected_document: DOCUMENT,
         expected_revision: script.revision,
       });

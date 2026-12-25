@@ -1,5 +1,5 @@
 // アプリが依頼を断ったときに、画面がすること。種類 (`Refusal.kind`) だけで決め、文面は読まない。
-import type { FailureKind, Refusal, View } from "../types";
+import type { FailureKind, FileIdentity, Refusal, View } from "../types";
 
 /** 依頼の結果。通れば、そのあとの表示。断られたら、その種類と文。 */
 export type Outcome = { ok: true; view: View } | { ok: false; refusal: Refusal };
@@ -30,6 +30,10 @@ const HANDLING: Readonly<Record<FailureKind, Handling>> = {
   locked: { reload: false, notice: "ほかの aoto がファイルを書き換えている最中でした。もう 1 度実行してください" },
   already_done: { reload: true, notice: "もう実行してあります。もう 1 度は実行せずに読み直しました" },
   outcome_unknown: { reload: true, notice: "実行されたか分かりません。もう 1 度は実行せずに読み直しました" },
+  not_durable: {
+    reload: true,
+    notice: "実行されましたが、ディスクへの書き出しを確かめられませんでした。もう 1 度保存してください",
+  },
   protocol_mismatch: { reload: false, notice: "アプリと版が合いません。aoto を更新してください" },
 };
 
@@ -44,6 +48,13 @@ export function refusalText(refusal: Refusal): string {
 
 const isKind = (value: unknown): value is FailureKind => typeof value === "string" && Object.hasOwn(HANDLING, value);
 
+/** 保存の競合に付いてくる、そのときディスクにあった版の指紋。その形でなければ、無いものとして扱う。 */
+function asIdentity(value: unknown): FileIdentity | undefined {
+  if (typeof value !== "object" || value === null || !("bytes" in value) || !("sha256" in value)) return undefined;
+  const { bytes, sha256 } = value;
+  return typeof bytes === "number" && typeof sha256 === "string" ? { bytes, sha256 } : undefined;
+}
+
 /**
  * Tauri の呼び出しが失敗として返した値を、断りとして読む。アプリの `execute` は `{ kind, message }` を返す。
  * それ以外 (依頼がアプリに読めなかったときに Tauri が返す文字列など) は、読めない依頼 (`bad_request`) として扱う。
@@ -51,7 +62,10 @@ const isKind = (value: unknown): value is FailureKind => typeof value === "strin
 export function asRefusal(error: unknown): Refusal {
   if (typeof error === "object" && error !== null && "kind" in error && "message" in error) {
     const { kind, message } = error;
-    if (isKind(kind) && typeof message === "string") return { kind, message };
+    if (isKind(kind) && typeof message === "string") {
+      const found = "found" in error ? asIdentity(error.found) : undefined;
+      return found === undefined ? { kind, message } : { kind, message, found };
+    }
   }
   return { kind: "bad_request", message: error instanceof Error ? error.message : String(error) };
 }

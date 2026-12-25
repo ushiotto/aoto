@@ -112,7 +112,10 @@ export function requestToCli(request: Request): string {
         request.op,
         request.path === null ? [] : [request.path],
         optionWords(request),
-        request.overwrite === true ? ["--overwrite"] : [],
+        // 確かめたうえで置き換える版の指紋 (CLI では `sha256:<16 進 64 桁>:<バイト数>`)。
+        request.overwrite === undefined
+          ? []
+          : ["--overwrite", `sha256:${request.overwrite.sha256}:${request.overwrite.bytes}`],
       );
     case "recover":
       return liveLine(request.op, [request.journal], optionWords(request), request.force === true ? ["--force"] : []);

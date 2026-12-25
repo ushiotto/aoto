@@ -71,6 +71,9 @@ const COMMANDS: Command[] = [
 /** 画面が見ていた文書と revision。画面からの依頼には、必ず両方が付く (src/logic/request.ts)。 */
 const SEEN = { expected_document: "9f3c2a1b00e4d571.2", expected_revision: 12 };
 
+/** 断られた保存で、ディスクにあった版の指紋。 */
+const FOUND = { bytes: 1234, sha256: "0123456789abcdef".repeat(4) };
+
 const EXAMPLES: Request[] = [
   { op: "show" },
   { op: "new" },
@@ -84,10 +87,10 @@ const EXAMPLES: Request[] = [
   { op: "save", path: "/Users/me/song.aoto", ...SEEN },
   { op: "save", path: "/tmp/-draft/ベース.aoto", expected_document: "00000000000000a1.0", expected_revision: 0 },
   { op: "new", expected_document: "9f3c2a1b00e4d571.18446744073709551615" },
-  // 保存ダイアログで選んだ場所は、そこにファイルがあっても置き換える (ダイアログが確かめている)。
-  { op: "save", path: "/Users/me/song.aoto", overwrite: true, ...SEEN },
-  { op: "save", path: "/tmp/-draft/ベース.aoto", overwrite: true },
-  { op: "save", path: null, overwrite: true },
+  // 断られた保存を、そのときディスクにあった版を確かめたうえで、もう 1 度 (置き換える版の指紋が付く)。
+  { op: "save", path: "/Users/me/song.aoto", overwrite: FOUND, ...SEEN },
+  { op: "save", path: "/tmp/-draft/ベース.aoto", overwrite: FOUND },
+  { op: "save", path: null, overwrite: { bytes: 0, sha256: "0".repeat(64) } },
   // 前の起動が残した、保存していない作業 (CLI だけ。画面の外から来たものを、画面の下に出す)。
   { op: "recover", journal: "9f3c2a1b00e4d571.2" },
   { op: "recover", journal: "9f3c2a1b00e4d571.2", force: true },
