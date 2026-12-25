@@ -56,3 +56,27 @@ test("notifications that carry no new event do not read the device list again", 
   });
   expect(audioReads()).toBe(2);
 });
+
+// レビュー (#90): 設定ファイルを読めなかった・書けなかったことが、次の出来事 (開いた、設定を変えた) で画面から消えていた。
+test("a warning about the preferences file stays on the panel after later events, until the app drops it", async () => {
+  const { panel } = await openPreferences();
+  const reset = "設定ファイルを読めないので、既定の設定で始めました";
+  const started = [{ serial: 1, kind: "started" } as const];
+  tellAudio(audioStatus({ serial: 2, warnings: ["preferences_reset"], events: started }));
+  expect(await panel.findByText(reset)).toBeDefined();
+  // あとから、別のことが起きた (設定を変えた): 最後に起きたことは替わるが、注意は残る。
+  tellAudio(
+    audioStatus({
+      serial: 3,
+      warnings: ["preferences_reset"],
+      events: [...started, { serial: 3, kind: "reconfigured" }],
+    }),
+  );
+  expect(await panel.findByText("設定を変えました")).toBeDefined();
+  expect(panel.getByText(reset)).toBeDefined();
+  // 設定ファイルに書けた (アプリが、注意を下ろした)。
+  tellAudio(audioStatus({ serial: 4, events: [...started, { serial: 4, kind: "reconfigured" }] }));
+  await vi.waitFor(() => {
+    expect(panel.queryByText(reset)).toBeNull();
+  });
+});

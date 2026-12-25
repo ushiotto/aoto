@@ -3,4 +3,4 @@
 /**
  * 音声の依頼を断った理由の種類。
  */
-export type AudioRefusalReason = "needs_app" | "empty_change" | "unknown_device" | "no_device" | "unsupported_sample_rate" | "unsupported_buffer" | "devices_unavailable" | "open_failed";
+export type AudioRefusalReason = "needs_app" | "empty_change" | "unknown_device" | "no_device" | "unsupported_sample_rate" | "unsupported_buffer" | "devices_unavailable" | "open_failed" | "precondition";

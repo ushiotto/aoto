@@ -3,4 +3,4 @@
 /**
  * 音声の流れが動いていない理由。
  */
-export type AudioFailure = "device_lost" | "no_device" | "unsupported" | "open_failed" | "invalidated";
+export type AudioFailure = "device_lost" | "no_device" | "unsupported" | "open_failed" | "permission_denied" | "not_stopped" | "invalidated";

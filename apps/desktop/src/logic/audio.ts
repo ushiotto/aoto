@@ -8,6 +8,7 @@ import type {
   AudioReport,
   AudioSettings,
   AudioStatus,
+  AudioWarning,
   Request,
 } from "../types";
 import { refusalText, type Outcome } from "./refusal";
@@ -239,6 +240,8 @@ const FAILURES: Readonly<Record<AudioFailure, string>> = {
   unsupported: "デバイスがこの設定を受け付けません",
   open_failed: "デバイスを開けません",
   invalidated: "デバイスの設定が変わりました",
+  permission_denied: "音声デバイスを使う許可がありません (システム設定のプライバシーで許可してください)",
+  not_stopped: "前の音声の流れが、止まったと確かめられません",
 };
 
 const EVENTS: Readonly<Record<AudioEventKind, string>> = {
@@ -252,6 +255,8 @@ const EVENTS: Readonly<Record<AudioEventKind, string>> = {
   setting_unavailable: "選んだレートかバッファを使えないので、デバイスの既定で開きました",
   open_failed: "開けませんでした",
   gave_up: "開き直すのをやめました (Restart で、もう 1 度試します)",
+  reverted: "その設定ではデバイスが開かなかったので、設定は変えていません (前の設定で開き直しました)",
+  permission_denied: "音声デバイスを使う許可がありません",
   preferences_reset: "設定ファイルを読めないので、既定の設定で始めました",
   preferences_not_saved: "設定ファイルに書けませんでした (設定は、アプリを終えるまで効きます)",
 };
@@ -285,3 +290,15 @@ export function lastEventText(status: AudioStatus | null): string | null {
   const last = status?.events.at(-1);
   return last === undefined ? null : EVENTS[last.kind];
 }
+
+const WARNINGS: Readonly<Record<AudioWarning, string>> = {
+  preferences_reset: "設定ファイルを読めないので、既定の設定で始めました",
+  preferences_not_saved: "設定ファイルに書けません (設定は、アプリを終えるまで効きます)",
+};
+
+/**
+ * 設定ファイルについての注意。出来事 (最後に起きたこと 1 つ) と違って、あとから何が起きても消えない:
+ * アプリが、設定ファイルに書けるまで出し続ける (`AudioStatus.warnings`)。
+ */
+export const warningTexts = (status: AudioStatus | null): readonly string[] =>
+  (status?.warnings ?? []).map((warning) => WARNINGS[warning]);

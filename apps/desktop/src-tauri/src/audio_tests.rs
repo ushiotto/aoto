@@ -2119,14 +2119,30 @@ fn audio_scripts_text() -> String {
             named("mock:interface", "USB Audio Interface", 44_100),
         ]
     };
+    // 画面が送る依頼は、いつも 3 項目とも書いてある (apps/desktop/src/logic/audio.ts)。
+    let all = |device: DeviceChoice, sample_rate: RateChoice, buffer: BufferChoice| {
+        Request::audio_set(AudioChange {
+            device: Some(device),
+            sample_rate: Some(sample_rate),
+            buffer: Some(buffer),
+        })
+    };
     // 既定の出力で動いている。サンプルレートを選び、デバイスを固定する。
     let running = Rig::stopped(devices(), Preferences::nowhere());
     running.state.launch_audio();
     let running = audio_script(
         &running,
         &[
-            Request::audio_set(rate(96_000)),
-            Request::audio_set(device_id("mock:interface")),
+            all(
+                DeviceChoice::Default,
+                RateChoice::Hz(96_000),
+                BufferChoice::Default,
+            ),
+            all(
+                DeviceChoice::Id("mock:interface".to_owned()),
+                RateChoice::Hz(96_000),
+                BufferChoice::Default,
+            ),
         ],
     );
     // 固定したデバイスが抜かれて、止まっている。開き直しても、まだいない。既定についていくことにすれば、鳴る。
@@ -2147,10 +2163,11 @@ fn audio_scripts_text() -> String {
         &lost,
         &[
             Request::audio_restart(),
-            Request::audio_set(AudioChange {
-                device: Some(DeviceChoice::Default),
-                ..AudioChange::default()
-            }),
+            all(
+                DeviceChoice::Default,
+                RateChoice::Hz(96_000),
+                BufferChoice::Frames(256),
+            ),
         ],
     );
     format!(

@@ -166,6 +166,7 @@ export function audioStatus(overrides: Partial<Running> = {}): AudioStatus {
     xruns: 0,
     retry: null,
     events: [{ serial: 1, kind: "started" }],
+    warnings: [],
     ...overrides,
   };
 }
@@ -184,6 +185,7 @@ export function audioLost(serial = 2): AudioStatus {
       { serial: 1, kind: "started" },
       { serial, kind: "device_lost" },
     ],
+    warnings: [],
   };
 }
 

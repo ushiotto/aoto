@@ -12,6 +12,7 @@ import {
   rateChange,
   rateOptions,
   stateText,
+  warningTexts,
   type AudioSeen,
   type Option,
 } from "../logic/audio";
@@ -123,6 +124,11 @@ export function Preferences({ audio, setAudio, restartAudio, close }: Props) {
             {unlisted}
           </span>
         )}
+        {warningTexts(status).map((warning) => (
+          <span key={warning} className="error fit" title={warning}>
+            {warning}
+          </span>
+        ))}
         {last !== null && (
           <span className="dim fit" title={last}>
             {last}
