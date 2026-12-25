@@ -59,6 +59,7 @@ use aoto_app::{AudioAsk, Document, Sound};
 use aoto_core::{SampleFrame, SampleRate, MAX_SAMPLE_RATE_HZ, MIN_SAMPLE_RATE_HZ};
 use aoto_engine::exchange::{exchange, Capacity, Sender};
 use aoto_engine::plan::{Planner, RenderPlan};
+use aoto_engine::voices::VOICES_PER_TRACK;
 use aoto_ipc::{
     AudioDevice, AudioEvent, AudioEventKind, AudioFailure, AudioOutcome, AudioRefusal,
     AudioRefusalReason, AudioReport, AudioRetry, AudioSettings, AudioState, AudioStatus,
@@ -119,6 +120,24 @@ pub struct Resolved {
     pub name: String,
     /// 選んであるレートかバッファを、デバイスの既定に替えたか ([`Fit::BestEffort`] のときだけ)。
     pub fell_back: bool,
+}
+
+/// エンジンが鳴らせなかったノートが `count` 個あったことを知らせる文。なければ `None`。
+#[must_use]
+pub fn refused_notes(count: u64) -> Option<String> {
+    (count > 0).then(|| {
+        format!(
+            "audio: {count} notes were not played (more than {VOICES_PER_TRACK} sounding voices \
+             of one track were replaced within 1 ms)"
+        )
+    })
+}
+
+/// 鳴らせなかったノートがあれば、標準エラーに 1 行書く (制御側で呼ぶ)。
+fn report_refused(count: u64) {
+    if let Some(line) = refused_notes(count) {
+        crate::report(format_args!("{line}"));
+    }
 }
 
 fn refusal(reason: AudioRefusalReason, message: String) -> AudioRefusal {
@@ -552,6 +571,7 @@ impl Controller {
         if signals.other > 0 {
             crate::report(format_args!("audio stream error ({} times)", signals.other));
         }
+        report_refused(signals.refused);
         if signals.xruns > 0 {
             self.xruns = self.xruns.saturating_add(signals.xruns);
             self.touch();
@@ -904,7 +924,9 @@ impl Controller {
         sender.reclaim();
         drop(sender);
         self.resume = (link.position(), sample_rate);
-        self.xruns = self.xruns.saturating_add(link.faults.take().xruns);
+        let last = link.faults.take();
+        self.xruns = self.xruns.saturating_add(last.xruns);
+        report_refused(last.refused);
         let retired = Retired { link, returned };
         if !retired.released() {
             self.retired.push(retired);

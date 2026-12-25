@@ -26,6 +26,9 @@ use super::audio_devices::{selectable_rates, OpenConfig};
 use super::preferences::Preferences;
 use super::{handle, AppState};
 
+/// テストのアプリが、保存していない編集を書き留めない理由 (復旧用の記録は `aoto-app/tests/unsaved.rs` が確かめる)。
+const NO_RECOVERY: &str = "this is a test";
+
 /// アプリ (`main` が作るものと同じつなぎ方) と、テスト用のデバイスの層、にせの時計、画面に届いた状態。
 struct Rig {
     state: AppState,
@@ -65,7 +68,7 @@ impl Rig {
             move |status| seen.lock().expect("lock").push(status.clone())
         });
         Self {
-            state: AppState::starting_from(session, audio),
+            state: AppState::starting_from(session, audio, Err(NO_RECOVERY)),
             mock,
             clock,
             seen,
@@ -1830,6 +1833,7 @@ fn no_audio_setting_ever_enters_the_project_file_or_the_undo_history() {
     let rig = Rig::playing(two_devices());
     let save = Request::Save {
         path: Some(file.clone()),
+        overwrite: None,
         expected: Expected::NOTHING,
     };
     rig.edit(Command::TempoSet { bpm: 133.0 });
@@ -2215,7 +2219,7 @@ fn real_default_device_opens_silently_and_closes() {
         u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX)
     });
     // 空のプロジェクト: トラックも、鳴っているクリップもない。
-    let state = AppState::starting_from(Session::default(), audio);
+    let state = AppState::starting_from(Session::default(), audio, Err(NO_RECOVERY));
     let listed = handle(&state, &Request::AudioDevices).expect("devices");
     let devices = listed.audio.expect("audio").devices.expect("a list");
     // `App` の錠を持つ時間を測る: どの操作も、錠を持ったまま、流れを止めて (止まったと確かめて) 開く。

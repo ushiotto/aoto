@@ -3,6 +3,7 @@ import type { BufferChoice } from "./BufferChoice";
 import type { Command } from "./Command";
 import type { DeviceChoice } from "./DeviceChoice";
 import type { DocumentId } from "./DocumentId";
+import type { FileIdentity } from "./FileIdentity";
 import type { RateChoice } from "./RateChoice";
 import type { Revision } from "./Revision";
 
@@ -45,7 +46,23 @@ expected_document?: DocumentId,
 /**
  * プロジェクトがこの revision のときだけ。JSON では `expected_revision`。
  */
-expected_revision?: Revision, } | { "op": "save", path: string | null, 
+expected_revision?: Revision, } | { "op": "save", path: string | null, overwrite?: FileIdentity, 
+/**
+ * この文書のときだけ。JSON では `expected_document`。
+ */
+expected_document?: DocumentId, 
+/**
+ * プロジェクトがこの revision のときだけ。JSON では `expected_revision`。
+ */
+expected_revision?: Revision, } | { "op": "recover", journal: DocumentId, force?: boolean, 
+/**
+ * この文書のときだけ。JSON では `expected_document`。
+ */
+expected_document?: DocumentId, 
+/**
+ * プロジェクトがこの revision のときだけ。JSON では `expected_revision`。
+ */
+expected_revision?: Revision, } | { "op": "recovery_discard", journal: DocumentId, 
 /**
  * この文書のときだけ。JSON では `expected_document`。
  */

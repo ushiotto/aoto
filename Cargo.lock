@@ -192,7 +192,6 @@ name = "aoto-engine"
 version = "0.1.0"
 dependencies = [
  "aoto-core",
- "aoto-engine",
  "assert_no_alloc",
  "proptest",
  "rtrb",
@@ -207,8 +206,10 @@ dependencies = [
  "aoto-core",
  "aoto-engine",
  "proptest",
+ "rustix",
  "serde",
  "serde_json",
+ "sha2",
  "thiserror 2.0.21",
 ]
 

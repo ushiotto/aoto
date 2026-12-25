@@ -1,0 +1,342 @@
+//! 計画の索引 ([`ClipPlan`]) から、ブロックの中の発音と消音を、起きるフレームの順に取り出す。
+//!
+//! 並べ替えも、置き場への書き込みもしない: 前もって tick の順に並べてある列を前から読み、見つけたそばから
+//! 受け取り手 ([`Sink`]) に渡す。確保しない。
+//!
+//! # 渡すもの
+//!
+//! 頭 (拍 0) から回り続けているクリップの、**音になる**発音と消音だけ: 発音のフレームと消音のフレームが違うノート。
+//! 同じフレームで発音して消音するノート (1 フレームも鳴らない) は、発音も消音も渡さない。
+//! だから、発音 1 つには消音がちょうど 1 つあり、消音は発音より後のフレームに来る
+//! (どのフレームで起きるかは [`crate::timeline`] の契約どおり。`tests/scheduler.rs` が
+//! [`crate::timeline::EventBuffer::fill_audible`] と比べる)。
+//!
+//! # 順序
+//!
+//! フレームの小さい順。同じフレームの中は、次の順 (ブロックの切り方によらず、索引だけで決まる):
+//!
+//! 1. ループの回の早い順 (1 フレームにかかるループの回は 2 つまで)。
+//! 2. 同じ回の中は、消音が先、発音が後。
+//! 3. その中は、長いノート (tick の順、同じならノートの並び順) が先、短いノート (索引の木を引いた順) が後。
+//!
+//! 消音が先なので、前のノートやループの前の回の終わりは、次の発音より先に片づく。
+//!
+//! # まとまり (同じフレームに、たくさん来るとき)
+//!
+//! 受け取り手が、同時に鳴らせる発音の数 ([`Sink::burst`]) を持つなら、同じフレーム・同じ回の長いノートのイベントは、
+//! その数までを 1 つずつ渡したあと、残りをまとめて渡す。結果は、1 つずつ渡したときと同じ (切り方にもよらない):
+//!
+//! - **消音**: 残りの範囲 (消音の tick と添字の、最初と最後) を 1 度で渡す ([`Sink::note_offs`])。受け取り手は、
+//!   押さえている発音のうち、範囲に入るものだけを離す (押さえていないノートの消音は、もともと何もしない)。
+//! - **発音**: 残りが `burst` の 2 倍以上あれば、先頭から `burst` の倍数だけ飛ばして ([`Sink::note_ons_skipped`])、
+//!   最後の `burst` 個以上 `2 × burst` 個未満を 1 つずつ渡す。`burst` 個を渡したあとは、置き場がすべて「このフレームで
+//!   発音したばかり」になっていて、そこから先の発音は、いちばん古いものを順に入れ替えるだけ (`burst` 個で 1 周する)。
+//!   飛ばしたぶんは、1 フレームも鳴らずに入れ替わる発音。
+//!
+//! 短いノート (フレームの境をまたぐもの) は、まとめない。
+//!
+//! # 仕事の量
+//!
+//! 読むノートの数 (`visited` に足す) は、`n` をクリップのノート数として
+//!
+//! ```text
+//! 渡したイベントの数 + 範囲に入るループの回数 × 2
+//!   + 範囲に入るループの回数 × 4 × (log2(n) + 1)                       (二分探索)
+//!   + (短いノートがあれば) フレーム数 × 2 × (log2(n) + 3)               (区間の木)
+//! ```
+//!
+//! 以下 (`tests/scheduler.rs` の性質テスト)。鳴らないノートの数には比例しない。
+//! まとめて渡すときは、まとまり 1 つにつき `log2(n) + 2` を足し、飛ばした・まとめた数は「渡したイベントの数」に入らない:
+//! 同じフレームの長いノートのイベントは、回ごとに、消音が `burst` 個、発音が `3 × burst` 個まで。
+
+use aoto_core::{Beats, FrameRange, SampleFrame};
+
+use crate::plan::{between, ClipPlan, Id, Span, Table};
+use crate::timeline::Timeline;
+
+/// [`ClipPlan::schedule`] が、発音と消音を渡す相手。
+pub trait Sink {
+    /// 同時に鳴らせる発音の数。同じフレーム・同じ回の長いノートのイベントがこれを超えたら、残りをまとめて受け取る
+    /// (モジュール先頭の「まとまり」)。まとめずに 1 つずつ受け取るなら、`usize::MAX`。
+    fn burst(&self) -> usize;
+    /// 長いノートのうち、(消音の tick, 添字) が `first` 以上 `last` 以下のものが、すべて `frame` で消音する
+    /// (その順に)。tick は、ループの頭から。
+    fn note_offs(&mut self, frame: SampleFrame, first: (u64, usize), last: (u64, usize));
+    /// `frame` の発音を `count` 個 ([`burst`](Self::burst) の倍数) 飛ばした。このあとに続く発音が、それらを
+    /// 鳴る前に入れ替える。
+    fn note_ons_skipped(&mut self, frame: SampleFrame, count: usize);
+    /// 添字 `note` のノートが、`frame` で消音する。
+    fn note_off(&mut self, frame: SampleFrame, note: usize);
+    /// 添字 `note` のノートが、`frame` で発音する。`tick` は、発音の拍 (再生の頭からの tick)。
+    fn note_on(&mut self, frame: SampleFrame, note: usize, tick: u64);
+}
+
+/// tick の順に並んだノートの列を、前から 1 つずつ読む。
+struct Stream<'a> {
+    ids: std::slice::Iter<'a, Id>,
+    /// 次に渡すノート。
+    next: Option<Span>,
+}
+
+impl<'a> Stream<'a> {
+    fn new(ids: &'a [Id], table: &Table, visited: &mut u64) -> Self {
+        let mut stream = Self {
+            ids: ids.iter(),
+            next: None,
+        };
+        stream.pull(table, visited);
+        stream
+    }
+
+    fn pull(&mut self, table: &Table, visited: &mut u64) {
+        self.next = self.ids.next().and_then(|id| table.span(*id, visited));
+    }
+
+    /// 次に渡すノートから数えて、`before` が真のノートがいくつ続くか (列は `before` が真のものが先に並んでいる)。
+    /// 次のノートは、真だと分かっているものとして数える。二分探索で求める。
+    fn run(&self, table: &Table, visited: &mut u64, before: impl Fn(&Span) -> bool) -> usize {
+        let rest = self.ids.as_slice();
+        1 + rest.partition_point(|id| table.span(*id, visited).is_some_and(|span| before(&span)))
+    }
+
+    /// 次に渡すノートから `count` 個 (1 以上) を、渡さずに飛ばす。最後に飛ばしたノートを返す。
+    fn skip(&mut self, count: usize, table: &Table, visited: &mut u64) -> Option<Span> {
+        let last = match count.checked_sub(2) {
+            None => self.next,
+            Some(nth) => self.ids.nth(nth).and_then(|id| table.span(*id, visited)),
+        };
+        self.pull(table, visited);
+        last
+    }
+}
+
+/// フレームと、その頭の tick・次のフレームの頭の tick。1 つずつ先へ進む (足し算で)。
+struct Frames<I> {
+    frame: SampleFrame,
+    at: u64,
+    next: u64,
+    rest: I,
+}
+
+impl<I: Iterator<Item = Beats>> Frames<I> {
+    fn new(frame: SampleFrame, mut beats: I) -> Self {
+        let mut tick = || beats.next().map_or(u64::MAX, Beats::ticks);
+        Self {
+            frame,
+            at: tick(),
+            next: tick(),
+            rest: beats,
+        }
+    }
+
+    fn advance(&mut self) {
+        self.frame = self.frame.saturating_add(1);
+        self.at = self.next;
+        self.next = self.rest.next().map_or(u64::MAX, Beats::ticks);
+    }
+}
+
+/// ループ 1 回ぶんの、長いノートの発音と消音。
+struct Pass<'a> {
+    table: &'a Table,
+    /// この回の頭 (tick)。
+    base: u64,
+    ons: Stream<'a>,
+    offs: Stream<'a>,
+}
+
+impl Pass<'_> {
+    /// tick が `bound` より前の長いノートの消音を、`frame` のものとして渡す。渡した数を返す。
+    fn offs_before(
+        &mut self,
+        bound: u64,
+        frame: SampleFrame,
+        visited: &mut u64,
+        sink: &mut impl Sink,
+    ) -> usize {
+        let (base, burst) = (self.base, sink.burst());
+        let mut count = 0;
+        while let Some(span) = self.offs.next {
+            if base.saturating_add(span.end) >= bound {
+                break;
+            }
+            if count == burst {
+                // 残りは、範囲で渡す。
+                let before = |span: &Span| base.saturating_add(span.end) < bound;
+                let rest = self.offs.run(self.table, visited, before);
+                let Some(last) = self.offs.skip(rest, self.table, visited) else {
+                    break;
+                };
+                let key = |span: Span| (span.end, usize::from(span.note));
+                sink.note_offs(frame, key(span), key(last));
+                return count + rest;
+            }
+            sink.note_off(frame, usize::from(span.note));
+            self.offs.pull(self.table, visited);
+            count += 1;
+        }
+        count
+    }
+
+    /// tick が `bound` より前の長いノートの発音を、`frame` のものとして渡す。渡した数を返す。
+    fn ons_before(
+        &mut self,
+        bound: u64,
+        frame: SampleFrame,
+        visited: &mut u64,
+        sink: &mut impl Sink,
+    ) -> usize {
+        let (base, burst) = (self.base, sink.burst());
+        let mut count = 0;
+        while let Some(span) = self.ons.next {
+            let tick = base.saturating_add(span.start);
+            if tick >= bound {
+                break;
+            }
+            if count == burst {
+                // 残りが多ければ、先頭から burst の倍数だけ飛ばす。残すのは burst 個以上: 先に渡したぶんも、
+                // 飛ばしたぶんも、すべて入れ替わる。
+                let before = |span: &Span| base.saturating_add(span.start) < bound;
+                let rest = self.ons.run(self.table, visited, before);
+                let skipped = (rest / burst).saturating_sub(1).saturating_mul(burst);
+                if skipped > 0 {
+                    self.ons.skip(skipped, self.table, visited);
+                    sink.note_ons_skipped(frame, skipped);
+                    count += skipped;
+                    continue;
+                }
+            }
+            sink.note_on(frame, usize::from(span.note), tick);
+            self.ons.pull(self.table, visited);
+            count += 1;
+        }
+        count
+    }
+
+    /// 次のイベントの tick (この回の頭から)。もうなければ `None`。
+    fn next_tick(&self) -> Option<u64> {
+        match (self.ons.next, self.offs.next) {
+            (Some(on), Some(off)) => Some(on.start.min(off.end)),
+            (Some(on), None) => Some(on.start),
+            (None, Some(off)) => Some(off.end),
+            (None, None) => None,
+        }
+    }
+}
+
+impl ClipPlan {
+    /// `range` の中の、音になる発音と消音を、モジュール先頭の順で `sink` に渡す。読んだノートの数を `visited` に足す。
+    ///
+    /// `range` は、時計の起点 ([`Timeline::origin`]) より前から始まってもよい: 起点より前のフレームでは拍が進まないので、
+    /// イベントはすべて起点のフレーム以降に来る。
+    ///
+    /// `timeline` でこの索引を引けなければ ([`fits`](Self::fits))、何も渡さずに `false`。
+    pub fn schedule(
+        &self,
+        timeline: &Timeline,
+        range: FrameRange,
+        visited: &mut u64,
+        sink: &mut impl Sink,
+    ) -> bool {
+        if !self.fits(timeline.whole_ticks_per_frame()) {
+            return false;
+        }
+        let head = range.start().max(timeline.origin());
+        if head >= range.end() || (self.long_by_start.is_empty() && self.short.is_empty()) {
+            return true;
+        }
+        let start = timeline.beats_at(head).ticks();
+        let end = timeline.beats_at(range.end()).ticks();
+        // 短いノートがあれば、フレームを 1 つずつ進んで、境ごとに木を引く。なければ、イベントのあるフレームだけを見る。
+        let mut frames =
+            (!self.short.is_empty()).then(|| Frames::new(head, timeline.beats_from(head)));
+        let mut base = self.first_base(start);
+        while base < end {
+            let (from, to) = (start.saturating_sub(base), end - base);
+            let by_start = |span: &Span| span.start;
+            let by_end = |span: &Span| span.end;
+            let ons = between(
+                &self.long_by_start,
+                &self.table,
+                by_start,
+                from,
+                to,
+                visited,
+            );
+            let offs = between(&self.long_by_end, &self.table, by_end, from, to, visited);
+            let mut pass = Pass {
+                table: &self.table,
+                base,
+                ons: Stream::new(ons, &self.table, visited),
+                offs: Stream::new(offs, &self.table, visited),
+            };
+            let loop_end = base.saturating_add(self.length);
+            match frames.as_mut() {
+                None => sparse(timeline, &mut pass, visited, sink),
+                Some(frames) => {
+                    if !self.dense(frames, range.end(), &mut pass, loop_end, visited, sink) {
+                        return true;
+                    }
+                }
+            }
+            base = loop_end;
+        }
+        true
+    }
+
+    /// 短いノートのあるクリップの、ループ 1 回ぶん。フレームを 1 つずつ進む。
+    /// この回がフレームの途中で終わったら、そのフレームに留まって `true` (次の回が、同じフレームから続ける)。
+    /// 範囲の終わりまで進んだら `false`。
+    fn dense<I: Iterator<Item = Beats>>(
+        &self,
+        frames: &mut Frames<I>,
+        end: SampleFrame,
+        pass: &mut Pass<'_>,
+        loop_end: u64,
+        visited: &mut u64,
+        sink: &mut impl Sink,
+    ) -> bool {
+        let base = pass.base;
+        loop {
+            let (frame, at, next) = (frames.frame, frames.at, frames.next);
+            if frame >= end {
+                return false;
+            }
+            if at > loop_end {
+                return true;
+            }
+            pass.offs_before(next, frame, visited, sink);
+            // このフレームの頭の境をまたいでいる短いノートは、前のフレームで発音していて、ここで消音する。
+            if base < at {
+                self.short.stab(&self.table, at - base, visited, |span| {
+                    sink.note_off(frame, usize::from(span.note));
+                });
+            }
+            pass.ons_before(next, frame, visited, sink);
+            // 次のフレームの頭の境をまたいでいる短いノートは、ここで発音する。
+            if base < next && next <= loop_end {
+                self.short.stab(&self.table, next - base, visited, |span| {
+                    sink.note_on(frame, usize::from(span.note), base + span.start);
+                });
+            }
+            if next > loop_end {
+                return true;
+            }
+            frames.advance();
+        }
+    }
+}
+
+/// 短いノートのないクリップの、ループ 1 回ぶん。イベントのあるフレームだけを見る。
+fn sparse(timeline: &Timeline, pass: &mut Pass<'_>, visited: &mut u64, sink: &mut impl Sink) {
+    while let Some(tick) = pass.next_tick() {
+        let frame = timeline.frame_at(Beats::from_ticks(pass.base.saturating_add(tick)));
+        let bound = timeline.beats_at(frame.saturating_add(1)).ticks();
+        let passed = pass.offs_before(bound, frame, visited, sink)
+            + pass.ons_before(bound, frame, visited, sink);
+        // いちばん早いイベントは、必ずこのフレームにある。位置があふれたときだけ、ここで止める。
+        if passed == 0 {
+            return;
+        }
+    }
+}

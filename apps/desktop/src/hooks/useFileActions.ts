@@ -13,7 +13,7 @@ export interface FileActions {
   chooseClose: Closer["choose"];
 }
 import type { Delivery, Outbox } from "../logic/outbox";
-import { fileRequestFor, type FileAction } from "../logic/session";
+import { fileRequestFor, type FileAction, type SaveConflict } from "../logic/session";
 import type { Request, View } from "../types";
 
 /** 画面全体の状態 (src/hooks/useDocumentSession.ts) とのつなぎ。 */
@@ -26,6 +26,8 @@ interface Wiring {
   read: () => Promise<View | null>;
   /** 文書の依頼を、ほかの操作と同じ列で送り、結果を下の帯に出す。 */
   send: (seen: View, request: Request) => Promise<Delivery>;
+  /** いま下の帯に出ている、保存の競合 (同じ場所へのもう 1 度の保存は、その版を置き換える)。無ければ null。 */
+  acknowledged: SaveConflict | null;
   /** いまの段を、画面の状態に伝える。 */
   show: (state: CloseState) => void;
   /** 依頼を作る途中で失敗した (ファイルを選ぶダイアログが開けない、など)。 */
@@ -48,7 +50,7 @@ const SAVE_PROMPTS = {
  * 受け取って、手順を始める。アプリは、自分では閉じない: 終える依頼 (`quit`) が通ったときだけ、終わる。
  * ⌘W・⌘Q のキーも、同じ手順へ来る (`runFile("close")`)。
  */
-export function useFileActions({ outbox, after, read, send, show, failed }: Wiring): FileActions {
+export function useFileActions({ outbox, after, read, send, acknowledged, show, failed }: Wiring): FileActions {
   // 手順は 1 つだけ作る。`read` と `send` は、作り直されない関数であること (useCallback)。
   const [closer] = useState(() =>
     createCloser({
@@ -57,6 +59,8 @@ export function useFileActions({ outbox, after, read, send, show, failed }: Wiri
       after,
       read,
       send,
+      // 閉じる手順の保存は、「上書きする」とは言わない: ディスクのファイルが変わっていたら、断られて、閉じない
+      // (置き換えるのは、Save を押して確かめたときだけ)。
       saveRequest: (seen) => fileRequestFor("save", seen, SAVE_PROMPTS),
       show,
     }),
@@ -72,14 +76,14 @@ export function useFileActions({ outbox, after, read, send, show, failed }: Wiri
         // 確かめる (捨ててよいか、どこに保存するか) 直前の状態を読み、その文書と revision を依頼の前提にする。
         const confirmed = await read();
         if (confirmed === null) return;
-        const request = await fileRequestFor(action, confirmed, PROMPTS);
+        const request = await fileRequestFor(action, confirmed, PROMPTS, acknowledged);
         if (request !== null) await send(confirmed, request);
       };
       perform().catch((error: unknown) => {
         failed(String(error));
       });
     },
-    [closer, read, send, failed],
+    [closer, read, send, failed, acknowledged],
   );
 
   const onRequested = useEffectEvent(() => {

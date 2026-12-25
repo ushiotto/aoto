@@ -131,6 +131,8 @@ export function useDocumentSession(): DocumentSession {
     after,
     read,
     send: sendFile,
+    // いま下の帯に出ている断りが保存の競合なら、その保存先と版 (同じ場所へのもう 1 度の保存は、その版を置き換える)。
+    acknowledged: state.last.conflict ?? null,
     show: (closing) => {
       emit({ kind: "closing", state: closing });
     },

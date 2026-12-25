@@ -1,4 +1,5 @@
 import { expect, test } from "vitest";
+import { FILE_EXAMPLES, SEEN } from "../test/cliExamples";
 import { commandVariants } from "../test/sources";
 import type { Command, Request } from "../types";
 import { fileName, requestToCli, toCli } from "./cli";
@@ -68,27 +69,8 @@ const COMMANDS: Command[] = [
   { type: "redo" },
 ];
 
-/** 画面が見ていた文書と revision。画面からの依頼には、必ず両方が付く (src/logic/request.ts)。 */
-const SEEN = { expected_document: "9f3c2a1b00e4d571.2", expected_revision: 12 };
-
 const EXAMPLES: Request[] = [
-  { op: "show" },
-  { op: "new" },
-  { op: "open", path: "/Users/me/song.aoto" },
-  { op: "open", path: '/Users/me/my song\'s "final" mix.aoto' },
-  { op: "save", path: null },
-  { op: "save", path: "/tmp/-draft/ベース.aoto" },
-  // 画面からの新規・開く・保存: 確かめたときの文書と revision が付く。
-  { op: "new", ...SEEN },
-  { op: "open", path: "/Users/me/my song.aoto", ...SEEN },
-  { op: "save", path: "/Users/me/song.aoto", ...SEEN },
-  { op: "save", path: "/tmp/-draft/ベース.aoto", expected_document: "00000000000000a1.0", expected_revision: 0 },
-  { op: "new", expected_document: "9f3c2a1b00e4d571.18446744073709551615" },
-  // 終える: 保存していない変更を捨てるのは、`--discard` を付けたときだけ。画面からは、前提が付く。
-  { op: "quit", discard: false },
-  { op: "quit", discard: true },
-  { op: "quit", discard: false, ...SEEN },
-  { op: "quit", discard: true, ...SEEN },
+  ...FILE_EXAMPLES,
   ...COMMANDS.map((command): Request => ({ op: "dispatch", command })),
   // 画面からの操作: どれにも前提が付く。
   ...COMMANDS.map((command): Request => ({ op: "dispatch", command, ...SEEN })),

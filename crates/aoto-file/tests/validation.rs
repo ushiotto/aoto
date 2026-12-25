@@ -911,7 +911,7 @@ fn numbers_survive_a_save_and_load_exactly() {
     });
     let project = numbered(&project);
     let path = temp("exact");
-    aoto_file::save(&path, &session_of(&project)).expect("save");
+    aoto_file::save(&path, &session_of(&project), aoto_file::Belief::Unchecked).expect("save");
     let loaded = aoto_file::load(&path);
     let _ = std::fs::remove_file(&path);
     assert_eq!(loaded.expect("load").project(), &project);
@@ -1208,7 +1208,7 @@ proptest! {
     fn every_project_that_passes_validation_renders_finite_audio(project in valid_project()) {
         prop_assert_eq!(project.validate(), Ok(()));
         let path = temp("fuzz-valid");
-        aoto_file::save(&path, &session_of(&project)).expect("save");
+        aoto_file::save(&path, &session_of(&project), aoto_file::Belief::Unchecked).expect("save");
         let loaded = aoto_file::load(&path);
         let _ = std::fs::remove_file(&path);
         let loaded = loaded.expect("a valid project loads back");

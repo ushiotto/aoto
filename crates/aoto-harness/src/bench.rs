@@ -20,6 +20,10 @@ pub const BLOCK_SIZES: [usize; 2] = [128, 512];
 /// 結果の形を変えたら上げる。基準値 (`docs/perf-baseline.md`) は `scripts/bench.sh --update` で作り直す。
 pub const SCHEMA: u32 = 3;
 
+/// 測り始めたときの load average (1 分) がこれを超えていたら、ほかの処理が動いている機械で測ったとみなす
+/// (時間の数値は、遅いほうへ揺れる)。
+pub const BUSY_LOAD: f64 = 4.0;
+
 /// 基準と比べて「落ちた」とみなす境。同じ機種で繰り返し測ったときの揺れより外側に置いてある。
 pub const MIN_REALTIME_RATIO: f64 = 0.8;
 pub const MAX_WORST_BLOCK_RATIO: f64 = 1.5;
@@ -32,10 +36,14 @@ const WORST: &str = "all_notes_sounding";
 const WAITING: &str = "all_notes_waiting";
 const UNHEARD: &str = "all_notes_unheard";
 const RESUMED: &str = "all_notes_resumed";
+const WRAPPING: &str = "all_notes_wrapping";
 const CROSSING: &str = "short_notes_crossing";
 
 /// [`RESUMED`] が書き出しを始める位置 (174 BPM・48 kHz で 1 拍と少し。4 拍のノートがすべて鳴っている)。
 const RESUMED_START: u64 = 20_000;
+/// [`WRAPPING`] が書き出しを始める位置。ループの折り返し (174 BPM の 4 拍 = 66,206.9 フレーム) の少し手前で、
+/// 書き出す 1,024 フレームのうちに、すべてのノートの消音と次の回の発音が、同じフレームに来る。
+const WRAPPING_START: u64 = 65_536;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -49,7 +57,7 @@ pub enum Mode {
 /// 1 つのプロジェクトをどれだけ書き出すか。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Plan {
-    /// 書き出しを始める位置 (フレーム)。0 でなければ、クリップの途中から始める。
+    /// 書き出しを始める位置 (フレーム)。0 でなければ、クリップの途中から始める (鳴っている途中のノートは、途中から鳴る)。
     pub start: u64,
     /// 1 回に書き出すフレーム数。どのブロックの大きさでも割り切れる数にする。
     pub frames: usize,
@@ -73,10 +81,15 @@ pub enum Expect {
     /// 何も鳴らさないブロックが間に合わないのは、どんな曲でも言い訳が立たないので、基準との比較 (warning) ではなく失敗にする。
     /// 時間を見るので、基準値と同じく手元の計測 ([`Mode::Full`]) でだけ使う。
     SilenceWithinDeadline,
+    /// [`Sound`](Self::Sound) に加えて、ブロックの中央値が締め切りを超えたら [`MeasureError::Late`]。
+    /// 1 トラックの仕事は、鳴っている発音の数 (上限つき) とイベントの数で決まる。ノートの並べ方で間に合わなくなるなら、
+    /// エンジンの側の誤り。時間を見るので、手元の計測 ([`Mode::Full`]) でだけ使う。
+    SoundWithinDeadline,
 }
 
-/// 計測するプロジェクトの名前。音の指紋と同じもの、続けて上限のトラック数のもの 2 つ、鳴らないノートだけのもの 2 つ、
-/// 索引の重さを見るもの 2 つ (途中から始める、短いノートがフレームの境をまたぐ)。
+/// 計測するプロジェクトの名前。音の指紋と同じもの、続けて上限のトラック数のもの 4 つ (鳴り続ける、すべてのノートが同時に
+/// 始まる、ループの折り返しですべてが消音して発音する、すべてが鳴っている途中から始める)、鳴らないノートだけのもの 2 つ、
+/// 短いノートがフレームの境をまたぐもの。
 ///
 /// # Errors
 ///
@@ -86,7 +99,7 @@ pub fn case_names() -> Result<Vec<String>, BuildError> {
         .into_iter()
         .map(|(name, _)| name.to_owned())
         .collect();
-    names.extend([BUSY, WORST, WAITING, UNHEARD, RESUMED, CROSSING].map(str::to_owned));
+    names.extend([BUSY, WORST, WRAPPING, RESUMED, WAITING, UNHEARD, CROSSING].map(str::to_owned));
     Ok(names)
 }
 
@@ -98,7 +111,7 @@ pub fn case_names() -> Result<Vec<String>, BuildError> {
 pub fn session(name: &str) -> Result<Option<Session>, BuildError> {
     Ok(match name {
         BUSY => Some(projects::all_tracks_busy()?),
-        WORST | RESUMED => Some(projects::all_notes_sounding()?),
+        WORST | RESUMED | WRAPPING => Some(projects::all_notes_sounding()?),
         CROSSING => Some(projects::short_notes_crossing()?),
         WAITING => Some(projects::all_notes_waiting()?),
         UNHEARD => Some(projects::all_notes_unheard()?),
@@ -114,7 +127,9 @@ pub fn session(name: &str) -> Result<Option<Session>, BuildError> {
 #[must_use]
 pub fn plan(name: &str, mode: Mode) -> Plan {
     let (frames, runs) = match (name, mode) {
-        (WORST | RESUMED, Mode::Full) => (1_024, 2),
+        (WORST | RESUMED | WRAPPING, Mode::Full) => (1_024, 2),
+        // 折り返しのフレーム (66,206) を含むところまで。
+        (WRAPPING, Mode::Smoke) => (1_024, 1),
         (WORST | RESUMED, Mode::Smoke) => (512, 1),
         (CROSSING, Mode::Full) => (8_192, 5),
         (BUSY, Mode::Full) => (98_304, 5),
@@ -125,7 +140,11 @@ pub fn plan(name: &str, mode: Mode) -> Plan {
         (_, Mode::Smoke) => (4_096, 1),
     };
     Plan {
-        start: if name == RESUMED { RESUMED_START } else { 0 },
+        start: match name {
+            RESUMED => RESUMED_START,
+            WRAPPING => WRAPPING_START,
+            _ => 0,
+        },
         frames,
         runs,
         warm_up: match mode {
@@ -134,9 +153,10 @@ pub fn plan(name: &str, mode: Mode) -> Plan {
         },
         expect: match (name, mode) {
             (WAITING | UNHEARD, Mode::Full) => Expect::SilenceWithinDeadline,
-            // CROSSING: 1 フレームだけ鳴るノートは、ノコギリ波では振幅 0 のフレームしか通らない (立ち上がりの最初)。
-            // 発音と消音は本当に起きて並べ替えられるので、締め切りは見ない。
-            (WAITING | UNHEARD, Mode::Smoke) | (CROSSING, _) => Expect::Silence,
+            (WAITING | UNHEARD, Mode::Smoke) => Expect::Silence,
+            // 1 フレームだけ鳴るノートが、毎フレーム発音して、余韻を残して消える (発音は上限の数まで、横取りが続く)。
+            // 鳴っている発音の数は上限で決まるので、ノートがいくつあっても間に合うはず。
+            (CROSSING, Mode::Full) => Expect::SoundWithinDeadline,
             _ => Expect::Sound,
         },
     }
@@ -270,6 +290,10 @@ pub struct Report {
     pub commit: String,
     pub cpu: String,
     pub os: String,
+    /// 測り始めたときの、機械の load average (1 分)。測っていなければ `None`。
+    /// [`BUSY_LOAD`] を超えていたら、基準値の表に「暫定」と書く。
+    #[serde(default)]
+    pub load_average: Option<f64>,
     pub sample_rate: u32,
     pub cases: Vec<CaseReport>,
     /// 計画を作る時間 ([`Build`])。
@@ -506,12 +530,14 @@ pub fn measure(name: &str, session: &Session, plan: Plan) -> Result<CaseReport, 
         return Err(MeasureError::NotFinite);
     }
     match plan.expect {
-        Expect::Sound if peak == 0.0 => return Err(MeasureError::Silent),
+        Expect::Sound | Expect::SoundWithinDeadline if peak == 0.0 => {
+            return Err(MeasureError::Silent)
+        }
         Expect::Silence | Expect::SilenceWithinDeadline if peak != 0.0 => {
             return Err(MeasureError::NotSilent)
         }
         Expect::Sound | Expect::Silence => {}
-        Expect::SilenceWithinDeadline => {
+        Expect::SilenceWithinDeadline | Expect::SoundWithinDeadline => {
             if let Some(late) = first_late(&blocks) {
                 return Err(late);
             }
@@ -785,6 +811,7 @@ pub fn baseline_markdown(report: &Report) -> Result<String, serde_json::Error> {
          | commit | `{commit}` |\n\
          | CPU | {cpu} |\n\
          | OS | {os} |\n\
+         | load average | {load} |\n\
          \n\
          ## 読み方\n\
          \n\
@@ -802,9 +829,12 @@ pub fn baseline_markdown(report: &Report) -> Result<String, serde_json::Error> {
          全トラックで 3 拍めを待っている無音の区間、後者は 999 BPM・1/480 拍のループで上限の数のノートが\n  \
          同じフレームの中で始まって終わるもの (1 トラック)。この 2 つは基準と比べるだけでなく、ブロックの時間の\n  \
          **中央値 (median)** が締め切りを超えると `scripts/bench.sh` が失敗する (`--smoke` は時間を見ない)。\n\
-         - `all_notes_resumed` は `all_notes_sounding` を 1 拍と少し進んだところから書き出すもの (全部のノートが鳴っている途中から始める)。\n  \
-         `short_notes_crossing` は 999 BPM・1/480 拍のループで、1 フレームに満たない長さのノートが上限の数だけ並び、\n  \
-         その多くがフレームの境をまたいで 1 フレームだけ鳴るもの (1 トラック。ノコギリ波の立ち上がりの最初のフレームなので、出力は無音)。どちらも、鳴らすノートを探す索引 (`aoto-engine/src/plan.rs`) の重さを見る。\n\
+         - `all_notes_wrapping` は `all_notes_sounding` を、ループの折り返しの少し手前から書き出すもの: 書き出すあいだに、\n  \
+         すべてのノートの消音と次の回の発音 (64 トラック × 4096 個ずつ) が同じフレームに来る。`all_notes_resumed` は 1 拍と少し\n  \
+         進んだところから書き出すもの (全部のノートが鳴っている途中から始める。途中から鳴らすノートを探す索引の重さを見る)。\n\
+         - `short_notes_crossing` は 999 BPM・1/480 拍のループで、1 フレームに満たない長さのノートが上限の数だけ並び、\n  \
+         その多くがフレームの境をまたいで 1 フレームだけ鳴るもの (1 トラック)。毎フレーム、発音と消音が何百も起きて、\n  \
+         発音の置き場 (`aoto-engine/src/voices`) の横取りが続く。これも、ブロックの時間の中央値が締め切りを超えると失敗する。\n\
          - 計るのは `Engine::render` だけ。計画 (`RenderPlan`) は、計る前に 1 度作る (アプリでは、変更が通るたびに音声スレッドの外で作る)。\n\
          \n\
          ## 後退とみなす境\n\
@@ -858,6 +888,14 @@ pub fn baseline_markdown(report: &Report) -> Result<String, serde_json::Error> {
         commit = report.commit,
         cpu = report.cpu,
         os = report.os,
+        load = match report.load_average {
+            None => "-".to_owned(),
+            Some(load) if load > BUSY_LOAD => format!(
+                "{load} — **暫定**: ほかの処理が動いている機械で測った (load average が {BUSY_LOAD} を超えている)。\
+                 時間の数値は遅いほうへ揺れている。静かな機械で `scripts/bench.sh --update` し直すこと"
+            ),
+            Some(load) => load.to_string(),
+        },
         rows = rows.concat(),
         builds = builds.concat(),
         json = serde_json::to_string_pretty(report)?,
@@ -936,6 +974,7 @@ mod tests {
             commit: "abc1234".to_owned(),
             cpu: "Test CPU".to_owned(),
             os: "TestOS 1".to_owned(),
+            load_average: Some(1.5),
             sample_rate: SAMPLE_RATE,
             cases,
             builds: vec![BuildReport {

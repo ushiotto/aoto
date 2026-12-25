@@ -45,3 +45,25 @@ test("anything else is a request the app could not read", () => {
   expect(asRefusal({ kind: "stale" }).kind).toBe("bad_request");
   expect(asRefusal(null).kind).toBe("bad_request");
 });
+
+test("a request that ran but could not be flushed reloads, and is told apart from a failure", () => {
+  expect(reloadsAfter(refusal("not_durable"))).toBe(true);
+  expect(refusalText(refusal("not_durable"))).toBe(
+    "実行されましたが、ディスクへの書き出しを確かめられませんでした。もう 1 度保存してください: why",
+  );
+});
+
+test("the version found on disk comes with a save conflict, and anything of another shape is dropped", () => {
+  const found = { bytes: 12, sha256: "ab".repeat(32) };
+  expect(asRefusal({ kind: "conflict", message: "changed", found })).toEqual({
+    kind: "conflict",
+    message: "changed",
+    found,
+  });
+  for (const odd of [null, "sha256:ab:12", { bytes: "12", sha256: "ab" }, { bytes: 12 }]) {
+    expect(asRefusal({ kind: "conflict", message: "changed", found: odd })).toEqual({
+      kind: "conflict",
+      message: "changed",
+    });
+  }
+});

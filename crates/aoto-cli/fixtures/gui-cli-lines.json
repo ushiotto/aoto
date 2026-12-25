@@ -83,6 +83,63 @@
   },
   {
     "request": {
+      "op": "save",
+      "path": "/Users/me/song.aoto",
+      "overwrite": {
+        "bytes": 1234,
+        "sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+      },
+      "expected_document": "9f3c2a1b00e4d571.2",
+      "expected_revision": 12
+    },
+    "line": "aoto --live save --overwrite sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef:1234 /Users/me/song.aoto --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12"
+  },
+  {
+    "request": {
+      "op": "save",
+      "path": "/tmp/-draft/ベース.aoto",
+      "overwrite": {
+        "bytes": 1234,
+        "sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+      }
+    },
+    "line": "aoto --live save --overwrite sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef:1234 '/tmp/-draft/ベース.aoto'"
+  },
+  {
+    "request": {
+      "op": "save",
+      "path": null,
+      "overwrite": {
+        "bytes": 0,
+        "sha256": "0000000000000000000000000000000000000000000000000000000000000000"
+      }
+    },
+    "line": "aoto --live save --overwrite sha256:0000000000000000000000000000000000000000000000000000000000000000:0"
+  },
+  {
+    "request": {
+      "op": "recover",
+      "journal": "9f3c2a1b00e4d571.2"
+    },
+    "line": "aoto --live recover 9f3c2a1b00e4d571.2"
+  },
+  {
+    "request": {
+      "op": "recover",
+      "journal": "9f3c2a1b00e4d571.2",
+      "force": true
+    },
+    "line": "aoto --live recover --force 9f3c2a1b00e4d571.2"
+  },
+  {
+    "request": {
+      "op": "recovery_discard",
+      "journal": "9f3c2a1b00e4d571.2"
+    },
+    "line": "aoto --live recovery-discard 9f3c2a1b00e4d571.2"
+  },
+  {
+    "request": {
       "op": "quit",
       "discard": false
     },

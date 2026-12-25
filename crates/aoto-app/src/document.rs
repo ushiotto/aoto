@@ -3,8 +3,9 @@
 use std::path::{Path, PathBuf};
 
 use aoto_core::{Command, CommandError, Generation, Position, Revision, Session};
-use aoto_file::FileError;
-use aoto_ipc::{DocumentId, Expected};
+use aoto_file::recovery::{Origin, Recovered};
+use aoto_file::{Belief, FileError, Files, Identity, LOCK_WAIT};
+use aoto_ipc::{DocumentId, Expected, RecoveredWork};
 
 use crate::Error;
 
@@ -22,9 +23,15 @@ pub struct Document {
     generation: Generation,
     /// 開いている (最後に保存した) ファイル。まだ保存していなければ `None`。
     path: Option<PathBuf>,
+    /// `path` のファイルを読んだ・最後に保存したときの、中身の指紋。保存は、ファイルがいまもこの中身のときだけ通る
+    /// (違えば、ほかの誰かがそのあいだに保存している)。
+    base: Option<Identity>,
     /// 最後に保存・読み込みしたとき (まだなら、作ったとき) の、履歴の中での位置。
     /// いまの位置がこれと違えば、保存していない変更がある ([`Document::dirty`])。
-    saved: Position,
+    /// `None` は、ファイルと同じ状態がどこにもない (いまのファイルのものではない記録から取り戻した): 保存するまで「変更あり」。
+    saved: Option<Position>,
+    /// 前の起動の作業を取り戻した文書なら、その結果 (どの記録の、どこまでか)。
+    recovered: Option<RecoveredWork>,
 }
 
 impl Document {
@@ -41,11 +48,13 @@ impl Document {
 
     fn first(id: DocumentId, session: Session, path: Option<PathBuf>) -> Self {
         Self {
-            saved: session.position(),
+            saved: Some(session.position()),
             session,
             id,
             generation: Generation::FIRST,
             path,
+            base: None,
+            recovered: None,
         }
     }
 
@@ -117,7 +126,49 @@ impl Document {
     /// revision からは決めない (revision は Undo / Redo でも増える)。
     #[must_use]
     pub fn dirty(&self) -> bool {
-        self.session.position() != self.saved
+        Some(self.session.position()) != self.saved
+    }
+
+    /// この文書の、復旧用の記録の出どころ: どのファイルの、どの中身から続く作業か。
+    pub(crate) fn origin(&self) -> Origin {
+        Origin {
+            path: self.path.clone(),
+            base: self.base,
+            saved: self.saved,
+        }
+    }
+
+    /// 前の起動の作業を取り戻した文書なら、その結果。
+    #[must_use]
+    pub fn recovered(&self) -> Option<&RecoveredWork> {
+        self.recovered.as_ref()
+    }
+
+    /// いまの文書に替わる、次の文書の名前。
+    pub(crate) fn next_id(&self) -> DocumentId {
+        self.id.next()
+    }
+
+    /// 前の起動の記録から取り戻した状態を、いまの文書にする。再生は止まり、世代が進む。
+    /// `matches` は、記録が始まったときのファイルの中身が、いまのファイルと同じか。違うなら、どの位置も「保存済み」ではない。
+    /// `journal` は、取り戻した記録の名前。
+    pub(crate) fn recover(&mut self, journal: DocumentId, recovered: Recovered, matches: bool) {
+        let Recovered {
+            origin,
+            session,
+            entries,
+            torn,
+        } = recovered;
+        *self = Self {
+            base: origin.base,
+            saved: origin.saved.filter(|_| matches),
+            recovered: Some(RecoveredWork {
+                journal,
+                entries,
+                dropped_last_entry: torn,
+            }),
+            ..self.replaced_by(session, origin.path)
+        };
     }
 
     /// コマンドを実行する。`expected_revision` があれば、いまの revision がそれと同じときだけ実行する。
@@ -162,12 +213,20 @@ impl Document {
     ///
     /// [`aoto_file::load`] が失敗したとき。その場合は何も変わらない。
     pub(crate) fn open(&mut self, path: &Path) -> Result<(), FileError> {
-        let session = aoto_file::load(path)?;
-        *self = self.replaced_by(session, Some(path.to_owned()));
+        let (session, identity) = aoto_file::load_identified(path)?;
+        *self = Self {
+            base: Some(identity),
+            ..self.replaced_by(session, Some(path.to_owned()))
+        };
         Ok(())
     }
 
     /// 保存する。`path` がなければ、いま開いているファイルに上書きする。
+    ///
+    /// 保存は、ディスクにあると信じている中身を添えて頼む ([`Belief`]): いま開いているファイルなら、読んだ・前に保存した
+    /// ときの指紋。別の場所なら「そこにファイルはない」。違っていたら、何も書かずに断られる。
+    /// `overwrite` は、確かめたうえで置き換える版の指紋: ファイルがいまもその中身のときだけ、置き換える
+    /// (この文書のファイルでも、別の場所でも)。「何があっても置き換える」はない。
     ///
     /// 続いているジェスチャーは、ここで終わる (ファイルにも残らない): 保存した状態は、いつも履歴の段の境目にあり、
     /// 保存のあとの編集が、同じ合言葉でも、保存の前の段にまとまらない (Undo で、保存した状態に戻れる)。
@@ -176,16 +235,44 @@ impl Document {
     ///
     /// 保存先がまだ決まっていないとき、[`aoto_file::save`] が失敗したとき。その場合は何も変わらない
     /// (ジェスチャーも続いたまま)。
-    pub(crate) fn save(&mut self, path: Option<&Path>) -> Result<(), FileError> {
-        let path = path
-            .or(self.path.as_deref())
-            .ok_or(FileError::NoFileYet)?
-            .to_owned();
-        self.session
-            .end_gesture_with(|session| aoto_file::save(&path, session))?;
-        self.path = Some(path);
-        self.saved = self.session.position();
-        Ok(())
+    ///
+    /// 例外は [`FileError::NotDurable`] (置き換えは済んだが、書き出しを確かめられなかった): ファイルは、もう新しい中身。
+    /// だから、開いているファイルと、その中身の指紋は、ディスクにいまあるものに合わせる (次の保存が、自分の書き込みと
+    /// 競合しない)。「保存済み」にはしない: もう 1 度保存するまで、保存していない変更がある扱いのまま。
+    ///
+    /// `files` は、保存が頼むファイルシステム (ふだんは本物のディスク)。
+    pub(crate) fn save(
+        &mut self,
+        files: &dyn Files,
+        path: Option<&Path>,
+        overwrite: Option<Identity>,
+    ) -> Result<(), FileError> {
+        let own = self.path.as_deref();
+        let path = path.or(own).ok_or(FileError::NoFileYet)?.to_owned();
+        let belief = match (overwrite, self.base.filter(|_| own == Some(path.as_path()))) {
+            (Some(acknowledged), _) => Belief::Holds(acknowledged),
+            (None, Some(base)) => Belief::Holds(base),
+            (None, None) => Belief::Absent,
+        };
+        let saved = self.session.end_gesture_with(|session| {
+            aoto_file::save_with(files, LOCK_WAIT, &path, session, belief)
+        });
+        match saved {
+            Ok(written) => {
+                self.path = Some(path);
+                self.base = Some(written);
+                self.saved = Some(self.session.position());
+                Ok(())
+            }
+            Err(error) => {
+                if let FileError::NotDurable { written, .. } = &error {
+                    self.path = Some(path);
+                    self.base = Some(*written);
+                    self.saved = None;
+                }
+                Err(error)
+            }
+        }
     }
 }
 

@@ -14,8 +14,8 @@ use aoto_core::{
 };
 use aoto_engine::{render_blocks, Stats};
 use aoto_ipc::{
-    Answer, AudioChange, BufferChoice, DeviceChoice, DocumentId, Expected, RateChoice, Request,
-    Response, Shown,
+    Answer, AudioChange, BufferChoice, DeviceChoice, DocumentId, Expected, FileIdentity,
+    RateChoice, Request, Response, Shown,
 };
 use clap::{Parser, Subcommand};
 
@@ -37,12 +37,25 @@ mod parity;
         置き換えられたことは、名前からは分からない (--live の名前は、新規・開くのたびに替わる)。\n\n\
         終了コード:\n  \
         0  通った。結果の JSON が標準出力に出る\n  \
-        1  通らなかった。何も変わっていない。エラーの JSON が標準エラーに出る\n  \
+        1  通らなかった。何も変わっていない。エラーの JSON が標準エラーに出る (7 だけは、変わっている)\n  \
         2  コマンドラインの書き方が違う。何も実行していない\n  \
         3  (--live) 結果が分からない (\"kind\":\"outcome_unknown\")。依頼は送ったが、応答が届く前に接続が切れ、\n     \
         尋ね直しても分からなかった。実行されたかもしれない。もう 1 度は実行していない。aoto --live show で確かめる\n  \
         4  (--live) もう実行してある (\"kind\":\"already_done\")。同じ依頼は前に実行済みで、今回は何も実行していない。\n     \
-        標準エラーの \"succeeded\" が、そのとき通ったかどうか。通っていれば \"document\" \"revision\" \"sequence\" も出る"
+        標準エラーの \"succeeded\" が、そのとき通ったかどうか。通っていれば \"document\" \"revision\" \"sequence\" も出る\n  \
+        5  競合 (\"kind\":\"conflict\")。ディスクのファイルが、読んだときの中身と違う (ほかの誰かが、そのあいだに保存した。\n     \
+        保存先にもうファイルがある。取り戻そうとした作業が、いまのファイルのものではない)。何も変わっていない。\n     \
+        それでも進めるなら、保存は、エラーの JSON の \"found\" (そのときディスクにあった版の指紋) を確かめて\n     \
+        save --overwrite sha256:<found の sha256>:<found の bytes> (エラーの文に、そのまま書ける形で出る)。\n     \
+        ファイルがいまもその版のときだけ置き換える。取り戻すのは recover --force\n  \
+        6  待ちきれなかった (\"kind\":\"locked\")。ほかの aoto が同じファイルを書き換えている最中で、10 秒待っても終わらなかった。\n     \
+        何も変わっていない。もう 1 度実行する\n  \
+        7  実行されたが、ディスクへの書き出しを確かめられなかった (\"kind\":\"not_durable\")。**コマンドは実行されている**:\n     \
+        ファイルは新しい中身に置き換わっている (前の起動の作業を捨てたなら、もう消えている)。電源が切れると、元に戻るかもしれない。\n     \
+        同じコマンドをもう 1 度実行しない (編集なら、2 度当たる)。show で確かめる。--live save なら、もう 1 度保存すれば書き出しをやり直す\n\n\
+        同じプロジェクトファイルを同時に書き換える aoto は、1 つずつ順に進む (あとの aoto は、先の aoto が保存した中身を読む)。\n\
+        だから、同時に実行した編集はどれも消えない。見ていた状態にだけ当てたいときは --expected-revision を付ける。\n\
+        起動中のアプリの保存 (--live save) は、開いたあとでファイルが変わっていたら、上書きせずに終了コード 5 で断る"
 )]
 struct Cli {
     /// プロジェクトファイル (なければ空のプロジェクトとして作成)
@@ -106,10 +119,29 @@ enum Action {
         /// 開く .aoto
         path: PathBuf,
     },
-    /// (--live のみ) 起動中のアプリのプロジェクトを保存する
+    /// (--live のみ) 起動中のアプリのプロジェクトを保存する。開いたあとでファイルが変わっていたら
+    /// (ほかの aoto が保存した)、別の場所への保存ならそこにもうファイルがあったら、何も書かずに断る (終了コード 5)
     Save {
         /// 保存先の .aoto。省略すると、いま開いているファイルに上書きする
         path: Option<PathBuf>,
+        /// それでも上書きする: ディスクのファイルが、この指紋の版のときだけ置き換える (違えば、また終了コード 5)。
+        /// 指紋は、断られたときのエラーの "found" と、エラーの文にある (sha256:<16 進 64 桁>:<バイト数>)
+        #[arg(long, value_name = "IDENTITY")]
+        overwrite: Option<FileIdentity>,
+    },
+    /// (--live のみ) 前の起動が残した、保存していない作業を取り戻して、いまの文書にする
+    /// (いまの文書の保存していない変更は捨てる)。JOURNAL は、aoto --live show の "recovery" にある "journal"
+    Recover {
+        /// 取り戻す作業の名前 (show の "recovery" の "journal")
+        journal: DocumentId,
+        /// その作業のあとでファイルが変わっていても取り戻す (付けなければ、終了コード 5 で断る)
+        #[arg(long)]
+        force: bool,
+    },
+    /// (--live のみ) 前の起動が残した、保存していない作業を捨てる
+    RecoveryDiscard {
+        /// 捨てる作業の名前 (show の "recovery" の "journal")
+        journal: DocumentId,
     },
     /// (--live のみ) 起動中のアプリを終える (窓を閉じるのと同じ)。保存していない変更があれば、何も変えずに断る
     /// (先に --live save するか、--discard を付ける)
@@ -191,7 +223,8 @@ enum CliError {
     )]
     PlaybackNeedsLive { name: String },
     #[error(
-        "new / open / save / quit act on the running app: add --live (without it, every command already reads and writes --project)"
+        "new / open / save / recover / recovery-discard / quit act on the running app: add --live \
+         (without it, every command already reads and writes --project)"
     )]
     NeedsLive,
     #[error(
@@ -377,6 +410,10 @@ fn run_with(cli: &Cli, socket: &Path) -> Result<String, CliError> {
             view: answer.view,
             document: answer.document,
             sequence: Some(answer.sequence),
+            recovery: answer.recovery,
+            recovery_bytes: answer.recovery_bytes,
+            protection: Some(answer.protection),
+            recovered: answer.recovered,
         };
         (shown, answer.path)
     } else {
@@ -384,6 +421,10 @@ fn run_with(cli: &Cli, socket: &Path) -> Result<String, CliError> {
             view: run_file(&file, &request)?,
             document: file.document(),
             sequence: None,
+            recovery: Vec::new(),
+            recovery_bytes: 0,
+            protection: None,
+            recovered: None,
         };
         (shown, Some(file.path().to_owned()))
     };
@@ -459,8 +500,18 @@ fn request(cli: &Cli, input: impl std::io::Read) -> Result<Request, CliError> {
             path: path.clone(),
             expected,
         },
-        Action::Save { path } => Request::Save {
+        Action::Save { path, overwrite } => Request::Save {
             path: path.clone(),
+            overwrite: overwrite.clone(),
+            expected,
+        },
+        Action::Recover { journal, force } => Request::Recover {
+            journal: *journal,
+            force: *force,
+            expected,
+        },
+        Action::RecoveryDiscard { journal } => Request::RecoveryDiscard {
+            journal: *journal,
             expected,
         },
         Action::Quit { discard } => Request::Quit {
@@ -535,8 +586,13 @@ fn absolute_paths(request: Request) -> Result<Request, CliError> {
             path: absolute(&path)?,
             expected,
         },
-        Request::Save { path, expected } => Request::Save {
+        Request::Save {
+            path,
+            overwrite,
+            expected,
+        } => Request::Save {
             path: path.as_deref().map(absolute).transpose()?,
+            overwrite,
             expected,
         },
         Request::Show
@@ -544,6 +600,8 @@ fn absolute_paths(request: Request) -> Result<Request, CliError> {
         | Request::Batch { .. }
         | Request::New { .. }
         | Request::Quit { .. }
+        | Request::Recover { .. }
+        | Request::RecoveryDiscard { .. }
         | Request::AudioStatus
         | Request::AudioDevices
         | Request::AudioSet { .. }
@@ -607,6 +665,12 @@ const EXIT_FAILED: u8 = 1;
 const EXIT_OUTCOME_UNKNOWN: u8 = 3;
 /// もう実行してある (`already_done`)。
 const EXIT_ALREADY_DONE: u8 = 4;
+/// 競合 (`conflict`)。
+const EXIT_CONFLICT: u8 = 5;
+/// 待ちきれなかった (`locked`)。
+const EXIT_LOCKED: u8 = 6;
+/// 実行されたが、ディスクへの書き出しを確かめられなかった (`not_durable`)。ほかの失敗と違って、状態は変わっている。
+const EXIT_NOT_DURABLE: u8 = 7;
 
 /// 失敗を、標準エラーに書く 1 行 (JSON) と終了コードにする。
 ///
@@ -643,7 +707,26 @@ fn failure_report(error: &CliError) -> (String, u8) {
             | aoto_ipc::Failure::Unsaved { .. }
             | aoto_ipc::Failure::Audio { .. }
             | aoto_ipc::Failure::ProtocolMismatch { .. } => EXIT_FAILED,
+            aoto_ipc::Failure::Conflict { .. } => EXIT_CONFLICT,
+            aoto_ipc::Failure::Locked { .. } => EXIT_LOCKED,
+            aoto_ipc::Failure::NotDurable { .. } => EXIT_NOT_DURABLE,
         };
+    }
+    // プロジェクトファイルに対する依頼の断りも、起動中のアプリの断りと同じ種類・同じ終了コードにする。
+    if let CliError::OnFile(refused) = error {
+        let kind = if refused.is_conflict() {
+            Some(("conflict", EXIT_CONFLICT))
+        } else if refused.is_locked() {
+            Some(("locked", EXIT_LOCKED))
+        } else if refused.is_not_durable() {
+            Some(("not_durable", EXIT_NOT_DURABLE))
+        } else {
+            None
+        };
+        if let Some((kind, exit)) = kind {
+            report.insert("kind".to_owned(), kind.into());
+            code = exit;
+        }
     }
     (serde_json::Value::Object(report).to_string(), code)
 }
@@ -902,7 +985,34 @@ mod tests {
 
     #[test]
     fn file_actions_need_the_running_app() {
-        assert_eq!(parse(&["save"]), Action::Save { path: None });
+        assert_eq!(
+            parse(&["save"]),
+            Action::Save {
+                path: None,
+                overwrite: None
+            }
+        );
+        // 上書きは、置き換える版の指紋を書く。「何があっても」という書き方はない。
+        let identity = format!("sha256:{}:1234", "ab".repeat(32));
+        assert_eq!(
+            parse(&["save", "--overwrite", &identity, "song.aoto"]),
+            Action::Save {
+                path: Some(PathBuf::from("song.aoto")),
+                overwrite: Some(FileIdentity {
+                    bytes: 1234,
+                    sha256: "ab".repeat(32)
+                })
+            }
+        );
+        for bad in [
+            &["save", "--overwrite"][..],
+            &["save", "song.aoto", "--overwrite"],
+            &["save", "--overwrite", "yes", "song.aoto"],
+            &["save", "--overwrite", "sha256:abc:1", "song.aoto"],
+        ] {
+            let args = std::iter::once("aoto").chain(bad.iter().copied());
+            assert!(Cli::try_parse_from(args).is_err(), "{bad:?}");
+        }
         assert_eq!(
             parse(&["open", "song.aoto"]),
             Action::Open {
@@ -1092,6 +1202,10 @@ mod tests {
                 path: Some(project.clone()),
                 document: DocumentId::named(b"mock"),
                 sequence: 0,
+                recovery: Vec::new(),
+                recovery_bytes: 0,
+                protection: aoto_ipc::Protection::Protected,
+                recovered: None,
                 audio: None,
             },
         );
@@ -1224,6 +1338,10 @@ mod tests {
                 path: None,
                 document: DocumentId::named(b"mock"),
                 sequence: 0,
+                recovery: Vec::new(),
+                recovery_bytes: 0,
+                protection: aoto_ipc::Protection::Protected,
+                recovered: None,
                 audio: None,
             },
         );

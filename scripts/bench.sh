@@ -15,7 +15,9 @@ commit=$(git rev-parse --short HEAD)
 [ -z "$(git status --porcelain)" ] || commit="$commit-dirty"
 cpu=$(sysctl -n machdep.cpu.brand_string 2>/dev/null || uname -m)
 os="$(uname -s) $(uname -r) $(uname -m)"
+# 測り始めるときの load average (1 分)。高ければ、基準値の表に「暫定」と書かれる。
+load=$(uptime | sed -E 's/.*load averages?: *([0-9.]+).*/\1/')
 
 exec cargo run --quiet --release --locked -p aoto-harness --bin aoto-bench -- \
   --baseline docs/perf-baseline.md \
-  --commit "$commit" --cpu "$cpu" --os "$os" --date "$(date +%F)" "$@"
+  --commit "$commit" --cpu "$cpu" --os "$os" --date "$(date +%F)" --load "$load" "$@"

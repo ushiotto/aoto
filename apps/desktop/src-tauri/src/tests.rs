@@ -11,10 +11,10 @@
 
 use std::path::PathBuf;
 
-use aoto_core::{Bpm, Command, Generation, ParamId, Project, Runtime, Session};
+use aoto_core::{Bpm, Command, Generation, Instrument, ParamId, Project, Runtime, Session};
 use aoto_engine::plan::RenderPlan;
 use aoto_engine::Engine;
-use aoto_ipc::{Expected, FailureKind, Request, View};
+use aoto_ipc::{Expected, FailureKind, Protection, Request, View};
 use assert_no_alloc::{assert_no_alloc, AllocDisabler};
 
 use super::audio_control::Controller;
@@ -30,7 +30,7 @@ static ALLOCATOR: AllocDisabler = AllocDisabler;
 fn state_with(devices: Vec<aoto_ipc::AudioDevice>) -> (AppState, Mock) {
     let mock = Mock::with(devices);
     let audio = Controller::new(mock.clone(), Preferences::nowhere(), || 0);
-    let state = AppState::starting_from(Session::demo(), audio);
+    let state = AppState::starting_from(Session::demo(), audio, Err(NO_RECOVERY));
     state.launch_audio();
     (state, mock)
 }
@@ -38,6 +38,45 @@ fn state_with(devices: Vec<aoto_ipc::AudioDevice>) -> (AppState, Mock) {
 /// 48 kHz・2 チャンネルのデバイスで動いている状態。
 fn state() -> (AppState, Mock) {
     state_with(vec![device("mock:a")])
+}
+
+/// テストのアプリが、保存していない編集を書き留めない理由。
+const NO_RECOVERY: &str = "this is a test";
+
+// 記録のフォルダを決められなかった (`HOME` がない、など) アプリは、書き留めずに動く。そのことは、起動したときから、
+// どの答えにも理由つきで出る (黙って、記録なしで動かない)。
+#[test]
+fn an_app_that_has_no_place_for_the_recovery_folder_says_so_in_every_answer() {
+    use super::recovery_dir_from;
+    let home = recovery_dir_from(None, Some("/Users/me".into())).expect("a folder");
+    assert_eq!(
+        home,
+        PathBuf::from("/Users/me/Library/Application Support/dev.aoto.app/recovery")
+    );
+    let chosen = recovery_dir_from(Some("/tmp/r".into()), None).expect("a folder");
+    assert_eq!(chosen, PathBuf::from("/tmp/r"));
+    // 相対の場所は、起動した場所しだいで別のフォルダになるので、使わない。
+    for (chosen, home) in [(Some("recovery"), Some("/Users/me")), (None, Some("me"))] {
+        let reason = recovery_dir_from(chosen.map(Into::into), home.map(Into::into))
+            .expect_err("not absolute");
+        assert!(reason.contains("not an absolute path"), "{reason}");
+    }
+
+    let reason = recovery_dir_from(None, None).expect_err("no HOME");
+    assert!(reason.contains("HOME is not set"), "{reason}");
+    let audio = Controller::new(
+        Mock::with(vec![device("mock:a")]),
+        Preferences::nowhere(),
+        || 0,
+    );
+    let state = AppState::starting_from(Session::demo(), audio, Err(&reason));
+    let off = Protection::Off { reason };
+    assert_eq!(
+        handle(&state, &Request::Show).expect("show").protection,
+        off
+    );
+    let edited = handle(&state, &dispatch(Command::TempoSet { bpm: 99.0 })).expect("edit");
+    assert_eq!(edited.protection, off);
 }
 
 fn dispatch(command: Command) -> Request {
@@ -119,6 +158,7 @@ fn saving_keeps_playing_and_opening_starts_silent() {
         &state,
         &Request::Save {
             path: Some(path.clone()),
+            overwrite: None,
             expected: Expected::NOTHING,
         },
     )
@@ -181,6 +221,7 @@ fn a_failed_open_or_save_reports_the_file_and_changes_nothing() {
         &state,
         &Request::Save {
             path: None,
+            overwrite: None,
             expected: Expected::NOTHING,
         },
     )
@@ -237,6 +278,60 @@ fn laid_out(stereo: &[f32], channels: usize) -> Vec<u32> {
         })
         .map(f32::to_bits)
         .collect()
+}
+
+/// 同時に鳴らせる数を超えるノートが来て横取りが続くときも、コールバックの中身は確保も解放もしない
+/// (`Mock::pump` が確かめる)。鳴らせなかったノートは、コールバックでは数えるだけで、制御側の刻みが 1 度だけ読んで、
+/// 標準エラーに 1 行書く。
+#[test]
+fn the_device_callback_body_steals_voices_without_allocating_and_reports_refused_notes() {
+    let (state, mock) = state();
+    let send = |command: Command| handle(&state, &dispatch(command)).expect("edit");
+    let track = send(Command::TrackAdd {
+        name: "Crowd".to_owned(),
+    })
+    .project
+    .tracks
+    .len();
+    send(Command::ClipSet {
+        track: track.into(),
+        scene: 3.into(),
+        name: "Crowd".to_owned(),
+    });
+    send(Command::tune(track, ParamId::Instrument, Instrument::Kick));
+    // 32 個が鳴っているところへ、2 フレームあとから 1 フレームに 1 つずつ、40 個が発音する (120 BPM、48 kHz)。
+    // 1 ms (48 フレーム) のうちに横取りが 32 回を超えるので、33 個めからは鳴らせない。
+    let starts =
+        std::iter::repeat_n(0.0, 32).chain((0..40).map(|late| f64::from(late + 2) / 24_000.0));
+    for start in starts {
+        send(Command::NoteAdd {
+            track: track.into(),
+            scene: 3.into(),
+            pitch: 36,
+            start,
+            length: 1.0,
+            velocity: 100,
+        });
+    }
+    send(Command::SceneLaunch { scene: 3.into() });
+    // 依頼が、手もとに置ける計画の数より多かった。コールバックが届いているものを受け取ったあと (0 フレーム: 位置は
+    // 進まない)、制御側の刻みが、待っていた最後の計画を送る。
+    mock.pump(0).expect("a running stream");
+    state.tick_audio();
+
+    let link = mock.link().expect("a running stream");
+    let buffer = mock.pump(480).expect("a running stream");
+    assert!(buffer.iter().any(|sample| *sample != 0.0));
+    let refused = link.faults.take().refused;
+    assert_eq!(refused, 8);
+    assert_eq!(
+        crate::audio_control::refused_notes(refused).as_deref(),
+        Some("audio: 8 notes were not played (more than 32 sounding voices of one track were replaced within 1 ms)")
+    );
+    // 読んだものは、2 度読まない。そのあと鳴らせなかったノートがなければ、何も知らせない。
+    mock.pump(480).expect("a running stream");
+    assert_eq!(link.faults.take().refused, 0);
+    assert_eq!(crate::audio_control::refused_notes(0), None);
 }
 
 /// アプリがデバイスのコールバックに渡す中身そのもの (`Renderer::fill`) は、確保も解放もしない:
@@ -391,6 +486,7 @@ fn stream_errors_are_counted_on_the_audio_thread_and_read_once_by_the_control_si
             default_changed: 1,
             permission_denied: 0,
             other: 2,
+            refused: 0,
         }
     );
 }

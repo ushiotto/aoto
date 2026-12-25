@@ -37,6 +37,7 @@ export async function open(
       runtime: script.runtime,
       path,
       dirty,
+      protection: { state: "protected" },
     },
     audio: AUDIO_SCRIPTS[audio].report,
     audioSteps: AUDIO_SCRIPTS[audio].steps,

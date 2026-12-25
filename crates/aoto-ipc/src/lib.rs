@@ -111,8 +111,40 @@ pub enum Request {
     },
     /// プロジェクトファイルに保存する。`path` がなければ、いま開いているファイルに上書きする。
     /// `expected` があれば、保存することになる文書が、見ていたものと同じときだけ実行する。
+    ///
+    /// 保存先のファイルが、この文書が読んだ (前に保存した) ときの中身と違っていたら、何も書かずに断る
+    /// ([`Failure::Conflict`]): ほかの誰かが、そのあいだに保存している。別の場所への保存は、そこにファイルがあれば断る。
+    ///
+    /// それでも置き換えるなら、**置き換える版の指紋**を `overwrite` に書く (断りの `found` にある。画面も CLI も、
+    /// この同じ項目を使う)。ファイルがいまもその中身のときだけ、置き換える: 確かめたあとでまた変わっていたら、また断る。
+    /// 「何があっても置き換える」という頼み方はない。
     Save {
         path: Option<PathBuf>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(feature = "ts", ts(optional))]
+        overwrite: Option<FileIdentity>,
+        #[serde(flatten)]
+        expected: Expected,
+    },
+    /// 前の起動が残した、保存していない作業 ([`View::recovery`] の 1 つ) を取り戻す: その記録の状態を、いまの文書にする
+    /// (いまの文書の保存していない変更は捨てる。再生は止まる)。取り戻した文書は、保存していない変更がある状態で開く。
+    ///
+    /// 記録が始まったときのファイルの中身と、いまのファイルの中身が違っていたら、何も変えずに断る
+    /// ([`Failure::Conflict`])。`force` を真にすると、それでも取り戻す (そのあとの保存には `overwrite` が要る)。
+    ///
+    /// 記録の最後の行が欠けていたら (書いている途中で落ちた)、その 1 行を落として取り戻し、落としたことを
+    /// [`View::recovered`] に出す。途中の行が壊れている記録は、取り戻さずに断る。
+    Recover {
+        journal: DocumentId,
+        #[serde(default, skip_serializing_if = "is_false")]
+        #[cfg_attr(feature = "ts", ts(as = "Option<bool>", optional))]
+        force: bool,
+        #[serde(flatten)]
+        expected: Expected,
+    },
+    /// 前の起動が残した、保存していない作業 ([`View::recovery`] の 1 つ) を捨てる。いまの文書は変わらない。
+    RecoveryDiscard {
+        journal: DocumentId,
         #[serde(flatten)]
         expected: Expected,
     },
@@ -210,8 +242,8 @@ pub enum RequestClass {
     Read,
     /// プロジェクト (編集) か再生の状態を変える [`Command`]。
     Command(CommandClass),
-    /// 文書そのものの操作 (新規・開く・保存) と、アプリを終えること。プロジェクトファイルに対しては実行できず、
-    /// 起動中のアプリが要る。
+    /// 文書そのものの操作 (新規・開く・保存、前の起動の作業を取り戻す・捨てる) と、アプリを終えること。
+    /// プロジェクトファイルに対しては実行できず、起動中のアプリが要る。
     Document,
     /// アプリの設定 (音声デバイス)。プロジェクトにも Undo の履歴にも入らず、プロジェクトの revision を進めない。
     /// プロジェクトファイルに対しては実行できず、起動中のアプリが要る。
@@ -251,9 +283,12 @@ impl Request {
             Self::Dispatch { command, .. } => RequestClass::Command(command.class()),
             // バッチに入るのは編集だけ (ほかのコマンドが入っていれば、実行のときに断られる)。
             Self::Batch { .. } => RequestClass::Command(CommandClass::Edit),
-            Self::New { .. } | Self::Open { .. } | Self::Save { .. } | Self::Quit { .. } => {
-                RequestClass::Document
-            }
+            Self::New { .. }
+            | Self::Open { .. }
+            | Self::Save { .. }
+            | Self::Recover { .. }
+            | Self::RecoveryDiscard { .. }
+            | Self::Quit { .. } => RequestClass::Document,
         }
     }
 }
@@ -316,6 +351,14 @@ fn is_false(flag: &bool) -> bool {
     !*flag
 }
 
+#[expect(
+    clippy::trivially_copy_pass_by_ref,
+    reason = "serde の skip_serializing_if が渡すのは参照"
+)]
+fn is_zero(count: &u64) -> bool {
+    *count == 0
+}
+
 impl Envelope {
     /// `request` を包む。何かを変える依頼には、新しい `id` を付ける。
     #[must_use]
@@ -349,6 +392,17 @@ pub struct Answer {
     pub document: DocumentId,
     /// アプリの状態の通し番号 ([`View::sequence`])。
     pub sequence: u64,
+    /// 前の起動が残した、保存していない作業 ([`View::recovery`])。なければ、項目ごと出ない。
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub recovery: Vec<Recoverable>,
+    /// 前の起動が残した作業の、記録の大きさの合計 ([`View::recovery_bytes`])。
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub recovery_bytes: u64,
+    /// 保存していない編集が、いま守られているか ([`View::protection`])。
+    pub protection: Protection,
+    /// いまの文書が、前の起動の作業を取り戻したものなら、その結果 ([`View::recovered`])。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub recovered: Option<RecoveredWork>,
     /// 音声の依頼 (`audio_*`) への答え。ほかの依頼への答えには無い。
     /// (箱に入れてあるのは、ほかの応答を大きくしないため。JSON の形には関わらない。)
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -365,6 +419,21 @@ pub struct Shown {
     /// 起動中のアプリの、状態の通し番号 ([`View::sequence`])。プロジェクトファイルにはない。
     #[serde(skip_serializing_if = "Option::is_none")]
     pub sequence: Option<u64>,
+    /// (--live) 前の起動が残した、保存していない作業。`aoto --live recover <journal>` で取り戻し、
+    /// `aoto --live recovery-discard <journal>` で捨てる。なければ、項目ごと出ない。
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub recovery: Vec<Recoverable>,
+    /// (--live) 前の起動が残した作業の、記録の大きさの合計 (バイト)。なければ、項目ごと出ない。
+    #[serde(skip_serializing_if = "is_zero")]
+    pub recovery_bytes: u64,
+    /// (--live) 保存していない編集が、いま復旧用の記録に書き留められているか:
+    /// `{"state":"protected"}`、`{"state":"degraded","reason":…}` (書き留められていない編集がある)、
+    /// `{"state":"off","reason":…}` (このアプリは書き留めていない)。プロジェクトファイルにはない。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub protection: Option<Protection>,
+    /// (--live) いまの文書が、前の起動の作業を取り戻したものなら、その結果。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub recovered: Option<RecoveredWork>,
 }
 
 /// リクエストが通らなかった理由。`kind` で見分ける (`{"error":{"kind":"busy"}}`)。
@@ -393,6 +462,24 @@ pub enum Failure {
     /// 何も変わっていない。
     #[error("{message}")]
     Unsaved { message: String },
+    /// ディスクのファイルが、アプリの信じていた中身と違う (ほかの誰かが、そのあいだに保存した。保存先にもうファイルがある。
+    /// 取り戻そうとした記録が、いまのファイルのものではない)。状態もファイルも変わっていない。
+    /// それでも進めるなら、`save` は `overwrite` に `found` (そのときディスクにあった版の指紋) を書いて、
+    /// `recover` は `force` を付けて送り直す。`found` がないのは、ファイルがなかったときと、記録の競合。
+    #[error("{message}")]
+    Conflict {
+        message: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        found: Option<FileIdentity>,
+    },
+    /// **依頼は実行された** (ファイルは置き換わった・記録は消えた) が、そのことをディスクに書き出せなかった。
+    /// 電源が切れると、元に戻るかもしれない。もう 1 度同じ依頼を送ると 2 度実行することになるので、送り直さない
+    /// (保存なら、もう 1 度保存すれば書き出しをやり直す)。アプリの状態は、ディスクにいまあるものと合っている。
+    #[error("{message}")]
+    NotDurable { message: String },
+    /// ほかの aoto がそのファイルを書き換えている最中で、待つ時間を過ぎた。状態もファイルも変わっていない。
+    #[error("{message}")]
+    Locked { message: String },
     /// 音声の依頼を断った (知らないデバイス、受け付けないレート、など。`reason` が種類)。何も変わっていない。
     #[error("{message}")]
     Audio {
@@ -446,6 +533,9 @@ pub enum FailureKind {
     Rejected,
     Stale,
     Unsaved,
+    Conflict,
+    NotDurable,
+    Locked,
     Audio,
     ProtocolMismatch,
     AlreadyDone,
@@ -464,6 +554,9 @@ impl FailureKind {
             Self::Rejected => "rejected",
             Self::Stale => "stale",
             Self::Unsaved => "unsaved",
+            Self::Conflict => "conflict",
+            Self::NotDurable => "not_durable",
+            Self::Locked => "locked",
             Self::Audio => "audio",
             Self::ProtocolMismatch => "protocol_mismatch",
             Self::AlreadyDone => "already_done",
@@ -480,6 +573,11 @@ impl FailureKind {
 pub struct Refusal {
     pub kind: FailureKind,
     pub message: String,
+    /// 保存の競合 ([`Failure::Conflict`]) で、そのときディスクにあった版の指紋。確かめたうえで置き換えるなら、
+    /// これを [`Request::Save`] の `overwrite` に書いて送り直す。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub found: Option<FileIdentity>,
 }
 
 impl From<&Failure> for Refusal {
@@ -487,6 +585,10 @@ impl From<&Failure> for Refusal {
         Self {
             kind: failure.class(),
             message: failure.to_string(),
+            found: match failure {
+                Failure::Conflict { found, .. } => found.clone(),
+                _ => None,
+            },
         }
     }
 }
@@ -503,6 +605,9 @@ impl Failure {
             Self::Rejected { .. } => FailureKind::Rejected,
             Self::Stale { .. } => FailureKind::Stale,
             Self::Unsaved { .. } => FailureKind::Unsaved,
+            Self::Conflict { .. } => FailureKind::Conflict,
+            Self::NotDurable { .. } => FailureKind::NotDurable,
+            Self::Locked { .. } => FailureKind::Locked,
             Self::Audio { .. } => FailureKind::Audio,
             Self::ProtocolMismatch { .. } => FailureKind::ProtocolMismatch,
             Self::AlreadyDone { .. } => FailureKind::AlreadyDone,
@@ -523,6 +628,9 @@ impl Failure {
             Self::Rejected { .. }
             | Self::Stale { .. }
             | Self::Unsaved { .. }
+            | Self::Conflict { .. }
+            | Self::NotDurable { .. }
+            | Self::Locked { .. }
             | Self::Audio { .. }
             | Self::AlreadyDone { .. }
             | Self::OutcomeUnknown { .. } => true,
@@ -676,7 +784,7 @@ pub enum SendError {
 /// 既定のソケットの名前にも入る ([`default_socket_name`]) ので、版の違う CLI とアプリは、ふつうは互いを見つけない。
 ///
 /// 形を変えたら 1 上げる。上げ忘れると `tests/protocol.rs` が落ちる。
-pub const PROTOCOL_VERSION: u32 = 7;
+pub const PROTOCOL_VERSION: u32 = 9;
 
 /// 版 `version` のアプリが、既定で待ち受けるソケットの名前。版が違えば名前も違う。
 /// 版 1 (この数ができる前) の名前は `aoto.sock`。
@@ -949,11 +1057,128 @@ pub struct View {
     pub path: Option<String>,
     /// 保存していない変更があるか。再生 (起動・停止) では変わらない。
     pub dirty: bool,
+    /// 前の起動が残した、保存していない作業。アプリが落ちたあとの起動で、取り戻す ([`Request::Recover`]) か
+    /// 捨てる ([`Request::RecoveryDiscard`]) まで並ぶ。なければ、項目ごと出ない。
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "ts", ts(as = "Option<Vec<Recoverable>>", optional))]
+    pub recovery: Vec<Recoverable>,
+    /// 前の起動が残した作業の、記録の大きさの合計 (バイト)。なければ、項目ごと出ない。
+    /// 上限 (`aoto_app::PENDING_LIMIT_BYTES`) を超えているあいだ、新しい編集は書き留められない ([`Protection::Degraded`])。
+    /// 記録は、取り戻すか捨てるまで、黙って消されない。
+    #[serde(default, skip_serializing_if = "is_zero")]
+    #[cfg_attr(feature = "ts", ts(as = "Option<f64>", optional))]
+    pub recovery_bytes: u64,
+    /// 保存していない編集が、いま復旧用の記録に書き留められているか。
+    pub protection: Protection,
+    /// いまの文書が、前の起動の作業を取り戻したもの ([`Request::Recover`]) なら、その結果。
+    /// 別の文書に替わる (新規・開く) まで出る。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub recovered: Option<RecoveredWork>,
     /// 音声の依頼 (`audio_*`) への答え。ほかの依頼への答えには無い (描くものではなく、頼んだ側が受け取るもの。
     /// 通し番号が同じ表示は、これを除いて同じ中身)。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
     pub audio: Option<AudioReport>,
+}
+
+/// 保存していない編集が、アプリが落ちても取り戻せるように書き留められているか。
+///
+/// `Protected` 以外は、**いま落ちると、保存していない編集を失いうる**。1 度そうなったら、記録が働いていると確かめ直せるまで
+/// (いまの状態を、記録として新しく書き、ディスクに届かせるまで) 戻らない: 次の何かがたまたま通っただけでは、戻さない。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
+#[serde(tag = "state", rename_all = "snake_case")]
+pub enum Protection {
+    /// 通った編集は、どれも記録に書き留めてある。
+    Protected,
+    /// 記録のフォルダはあるが、書き留められていない編集がある (書けなかった: 空きがない、など。
+    /// 前の起動の記録が上限を超えていて、新しく書き始められない)。`reason` は、その理由。
+    Degraded { reason: String },
+    /// このアプリは、書き留めていない (記録のフォルダを決められない・使えない、ほかのアプリが使っている)。
+    Off { reason: String },
+}
+
+/// 取り戻した作業 ([`Request::Recover`]) が、どの記録の、どこまでか。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
+pub struct RecoveredWork {
+    /// 取り戻した記録の名前。
+    pub journal: DocumentId,
+    /// 記録から当て直した編集の数。
+    #[cfg_attr(feature = "ts", ts(type = "number"))]
+    pub entries: u64,
+    /// 記録の最後の行が欠けていたので、落としたか (書いている途中で落ちた、答える前の編集 1 つぶん)。
+    /// 真なら、落ちる直前の編集 1 つは、取り戻せていないかもしれない。
+    pub dropped_last_entry: bool,
+}
+
+/// ファイルの中身の指紋: 長さと SHA-256 (`aoto_file::Identity` の、依頼と応答での形)。
+///
+/// コマンドラインでは `sha256:<64 桁の 16 進>:<長さ>` と書く (`aoto --live save --overwrite sha256:…:1234`)。
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
+#[serde(deny_unknown_fields)]
+pub struct FileIdentity {
+    /// 長さ (バイト)。
+    #[cfg_attr(feature = "ts", ts(type = "number"))]
+    pub bytes: u64,
+    /// SHA-256 (小文字の 16 進 64 桁)。
+    pub sha256: String,
+}
+
+impl std::fmt::Display for FileIdentity {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "sha256:{}:{}", self.sha256, self.bytes)
+    }
+}
+
+/// 指紋として読めない書き方。
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error(
+    "`{0}` is not a file identity: write sha256:<64 lowercase hexadecimal digits>:<bytes> \
+     (it is printed as \"found\" when a save is refused as a conflict)"
+)]
+pub struct InvalidFileIdentity(String);
+
+impl std::str::FromStr for FileIdentity {
+    type Err = InvalidFileIdentity;
+
+    fn from_str(written: &str) -> Result<Self, Self::Err> {
+        let invalid = || InvalidFileIdentity(written.to_owned());
+        let rest = written.strip_prefix("sha256:").ok_or_else(invalid)?;
+        let (sha256, bytes) = rest.split_once(':').ok_or_else(invalid)?;
+        let hex = sha256.len() == 64
+            && sha256
+                .bytes()
+                .all(|digit| matches!(digit, b'0'..=b'9' | b'a'..=b'f'));
+        if !hex {
+            return Err(invalid());
+        }
+        Ok(Self {
+            bytes: bytes.parse().map_err(|_| invalid())?,
+            sha256: sha256.to_owned(),
+        })
+    }
+}
+
+/// 前の起動が残した、保存していない作業 1 つ (復旧用の記録 1 つ)。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
+pub struct Recoverable {
+    /// 記録の名前。取り戻す・捨てる依頼に書く。
+    pub journal: DocumentId,
+    /// その作業をしていた文書のファイル。まだどこにも保存していなかった文書なら null。
+    pub path: Option<String>,
+    /// いま開いている文書の作業か (同じファイル。どちらもまだ保存していない文書なら、それも真)。
+    pub current: bool,
+    /// 記録のファイルの大きさ (バイト)。
+    #[cfg_attr(feature = "ts", ts(type = "number"))]
+    pub bytes: u64,
+    /// 記録が読めないときの理由。読めない記録は取り戻せないが、捨てられる。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub problem: Option<String>,
 }
 
 /// `u64` を、JSON の 10 進の文字列として読み書きする ([`View::sequence`])。
