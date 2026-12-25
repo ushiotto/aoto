@@ -7,7 +7,7 @@
 use std::f64::consts::TAU;
 
 use aoto_core::{Instrument, Project, SampleRate, Track, TICKS_PER_BEAT};
-use aoto_pcm::Shelf;
+use aoto_pcm::Samples;
 
 use super::kernel::Kernels;
 use super::sampler::{Patch, Sampler};
@@ -76,7 +76,12 @@ pub(crate) enum Source {
 
 impl Source {
     /// `track` の音源を、`rate` のエンジンのために用意する。
-    pub(crate) fn of(project: &Project, track: &Track, samples: &Shelf, rate: SampleRate) -> Self {
+    pub(crate) fn of(
+        project: &Project,
+        track: &Track,
+        samples: &Samples,
+        rate: SampleRate,
+    ) -> Self {
         match track.instrument() {
             Instrument::Saw => Self::Saw,
             Instrument::Kick => Self::Kick,

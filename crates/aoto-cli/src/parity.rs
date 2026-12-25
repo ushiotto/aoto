@@ -264,6 +264,8 @@ fn command_arguments(command: &Command) -> Vec<String> {
         Command::MasterSetVolume { volume_db } => ("master-set-volume", vec![s(volume_db)]),
         Command::TrackStop { track } => ("track-stop", vec![s(track)]),
         Command::AssetAdd { source } => ("asset-add", source_arguments(source)),
+        Command::TrackSetSample { track, asset } => ("track-set-sample", vec![s(track), s(asset)]),
+        Command::TrackClearSample { track } => ("track-clear-sample", vec![s(track)]),
         Command::AssetRemove { asset } => ("asset-remove", vec![s(asset)]),
         Command::AssetReplace { asset, source } => {
             let mut values = vec![s(asset)];
@@ -1399,6 +1401,17 @@ fn table() -> Vec<(Request, bool)> {
         // 仕事は、始めたコマンドが終わりまで待つ。だから、次のコマンドのときには、進んでいるものはない。
         (Request::JobCancel { job: None }, false),
         (Request::JobStatus { job: some_job() }, false),
+        ok(Command::TrackSetSample {
+            track,
+            asset: 1.into(),
+        }),
+        no(Command::TrackSetSample {
+            track,
+            asset: 2.into(),
+        }),
+        // 使っている音声ファイルは、外すまで消せない。
+        no(Command::AssetRemove { asset: 1.into() }),
+        ok(Command::TrackClearSample { track }),
         ok(Command::AssetRemove { asset: 1.into() }),
         no(Command::AssetRemove { asset: 1.into() }),
         ok(Command::AssetAdd {

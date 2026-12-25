@@ -1,10 +1,9 @@
 //! サンプラーのテストの下ごしらえ: 作った音を置き場に入れ、アセットとして選んだプロジェクトを作る。
 
 use aoto_core::{
-    AssetSource, Command, Generation, Identity, NoteId, ParamId, ParamValue, SampleRate, Session,
+    AssetSource, Command, Generation, Identity, ParamId, ParamValue, SampleRate, Session,
 };
 use aoto_engine::plan::RenderPlan;
-use aoto_engine::Engine;
 use aoto_pcm::{Loader, Pcm, Shelf};
 
 pub const SR: u32 = 48_000;
@@ -23,13 +22,6 @@ pub fn sound(rate: u32, channels: &[Vec<f64>]) -> Pcm {
         .collect();
     loader.push(&samples);
     loader.finish().expect("sound")
-}
-
-/// 周波数 `cycles` (1 フレームに進む周期) のサイン波。
-pub fn sine(cycles: f64, frames: usize) -> Vec<f64> {
-    (0..frames)
-        .map(|n| (std::f64::consts::TAU * cycles * n as f64).sin())
-        .collect()
 }
 
 /// 音の置き場と、その音を鳴らす 1 トラックのプロジェクト。
@@ -131,18 +123,15 @@ impl Studio {
     }
 
     pub fn plan_at(&self, rate: u32) -> RenderPlan {
+        let assets = &self.session.project().assets;
+        let contents = assets.iter().map(|asset| &asset.source.content);
         RenderPlan::with_samples(
             Generation::FIRST,
             self.session.project(),
             self.session.runtime(),
-            &self.shelf,
+            &self.shelf.lend(contents),
             rate,
         )
-    }
-
-    pub fn note(&self, index: usize) -> NoteId {
-        let clip = self.session.project().tracks[0].clips[0].as_ref();
-        clip.expect("clip").notes[index].id
     }
 }
 
@@ -150,19 +139,3 @@ pub const LAUNCH: Command = Command::ClipLaunch {
     track: aoto_core::Ref::Position(1),
     scene: aoto_core::ClipRef::Scene(aoto_core::Ref::Position(1)),
 };
-
-/// 次の `frames` フレーム (左右の組)。
-pub fn render(engine: &mut Engine, plan: &RenderPlan, frames: usize) -> Vec<[f32; 2]> {
-    let mut out = vec![0.0_f32; frames * 2];
-    engine.render(&plan.clone(), &mut out);
-    out.as_chunks::<2>().0.to_vec()
-}
-
-/// はじめから `frames` フレーム。
-pub fn play(studio: &Studio, frames: usize) -> Vec<[f32; 2]> {
-    render(&mut Engine::new(SR), &studio.plan(), frames)
-}
-
-pub fn left(out: &[[f32; 2]]) -> Vec<f64> {
-    out.iter().map(|[left, _]| f64::from(*left)).collect()
-}

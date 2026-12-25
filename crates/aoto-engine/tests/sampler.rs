@@ -9,6 +9,7 @@
 mod sampler_support;
 
 use aoto_core::{BandSwitch, Command, Instrument, ParamId, ParamValue, SampleFrame, SampleMode};
+use aoto_engine::plan::RenderPlan;
 use aoto_engine::voices::EDGE_SECONDS;
 use aoto_engine::Engine;
 use proptest::prelude::*;
@@ -19,6 +20,29 @@ const ON: BandSwitch = BandSwitch::Enabled;
 const EDGE: usize = 48;
 /// 1 拍のフレーム数 (120 BPM)。
 const BEAT: usize = 24_000;
+
+/// 周波数 `cycles` (1 フレームに進む周期) のサイン波。
+fn sine(cycles: f64, frames: usize) -> Vec<f64> {
+    (0..frames)
+        .map(|n| (std::f64::consts::TAU * cycles * n as f64).sin())
+        .collect()
+}
+
+/// 次の `frames` フレーム (左右の組)。
+fn render(engine: &mut Engine, plan: &RenderPlan, frames: usize) -> Vec<[f32; 2]> {
+    let mut out = vec![0.0_f32; frames * 2];
+    engine.render(&plan.clone(), &mut out);
+    out.as_chunks::<2>().0.to_vec()
+}
+
+/// はじめから `frames` フレーム。
+fn play(studio: &Studio, frames: usize) -> Vec<[f32; 2]> {
+    render(&mut Engine::new(SR), &studio.plan(), frames)
+}
+
+fn left(out: &[[f32; 2]]) -> Vec<f64> {
+    out.iter().map(|[left, _]| f64::from(*left)).collect()
+}
 
 /// でたらめに見える、大きさ 0.5 までの音。
 fn noise(seed: u64, frames: usize) -> Vec<f64> {
@@ -707,7 +731,8 @@ fn a_retuned_note_keeps_its_place() {
     );
     let mut engine = Engine::new(SR);
     let mut out = render(&mut engine, &studio.plan(), 1_111);
-    let note = studio.note(0);
+    let clip = studio.session.project().tracks[0].clips[0].as_ref();
+    let note = clip.expect("clip").notes[0].id;
     studio.run(&[Command::NoteMove {
         track: 1.into(),
         scene: 1.into(),

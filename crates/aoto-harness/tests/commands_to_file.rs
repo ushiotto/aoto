@@ -122,6 +122,8 @@ fn needs_a_newer_version(command: &Command) -> bool {
             | Command::TrackSetSolo { .. }
             | Command::TrackSetArm { .. }
             | Command::MasterSetVolume { .. }
+            | Command::TrackSetSample { .. }
+            | Command::TrackClearSample { .. }
             | Command::AssetAdd { .. }
             | Command::AssetRemove { .. }
             | Command::AssetReplace { .. }

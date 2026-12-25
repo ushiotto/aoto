@@ -9,6 +9,7 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::Duration;
 
+use aoto_app::Gathered;
 use aoto_audiofile::{Format, WavWriter};
 use aoto_core::{
     AssetRef, Catalog, ClipRef, Command, Launch, MixParam, Project, ProjectView, Revision, Runtime,
@@ -19,6 +20,7 @@ use aoto_ipc::{
     Answer, AudioChange, BufferChoice, ChannelPair, DeviceChoice, DocumentId, Expected, Failure,
     FileIdentity, Job, JobId, JobState, RateChoice, Request, Response, Shown,
 };
+use aoto_pcm::Samples;
 use clap::{Parser, Subcommand};
 
 #[cfg(test)]
@@ -438,6 +440,7 @@ fn render(
     source: Option<&Path>,
     runtime: &Runtime,
     order: &Rendering,
+    samples: &Samples,
 ) -> Result<Stats, CliError> {
     let Rendering {
         out,
@@ -472,7 +475,7 @@ fn render(
         runtime,
         sample_rate,
         frame_count(seconds, sample_rate),
-        Export { click },
+        Export { click, samples },
         |samples| writer.write(samples),
     )?;
     writer.finish()?;
@@ -554,10 +557,26 @@ fn run_with(cli: &Cli, socket: &Path) -> Result<String, CliError> {
             sample_rate: *sample_rate,
             format: *format,
         };
-        let stats = render(&view.project, source.as_deref(), &runtime, &order)?;
-        return Ok(serde_json::to_string_pretty(&stats)?);
+        // 起動中のアプリの音も、ファイルから読み直す: 音そのものは、アプリからは受け取らない。
+        let folder = shown.files.asset_folder.as_deref().map(Path::new);
+        let Gathered { samples, states } = aoto_app::gather(&view.project, folder);
+        let stats = render(&view.project, source.as_deref(), &runtime, &order, &samples)?;
+        return Ok(serde_json::to_string_pretty(&Rendered {
+            stats,
+            samples: states,
+        })?);
     }
     Ok(serde_json::to_string_pretty(&shown)?)
+}
+
+/// 書き出しの結果。
+#[derive(serde::Serialize)]
+struct Rendered {
+    #[serde(flatten)]
+    stats: Stats,
+    /// サンプラーが使っている音の状態。`ready` でない音のトラックは、無音で書き出してある。
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    samples: Vec<aoto_ipc::SampleState>,
 }
 
 /// 操作を、`aoto-app` に渡す依頼にする。`show` と `render` は、どちらも見せてもらうだけ。

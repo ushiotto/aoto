@@ -31,6 +31,7 @@ use aoto_core::{
     BeatPosition, Beats, ClipId, ClipOrigin, FrameRange, Generation, NoteId, Project, Runtime,
     SampleFrame, SampleRate, TrackId, MAX_TRACKS,
 };
+use aoto_pcm::Samples;
 use chain::{Chain, Frame, Tables, TailBound};
 use launch::{Fired, Lane, Launches, Now, TrackLane};
 use meters::{Board, Window};
@@ -1256,10 +1257,23 @@ impl Levels {
 }
 
 /// 書き出しに入れるもの。
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub struct Export {
-    /// メトロノームを入れるか (プロジェクトの設定によらない。既定は、入れない)。
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Export<'a> {
+    /// メトロノームを入れるか (プロジェクトの設定によらない)。
     pub click: bool,
+    /// サンプラーが鳴らす音。ここにない音は、無音で書き出す。
+    pub samples: &'a Samples,
+}
+
+impl Export<'static> {
+    /// メトロノームも、読み込んだ音もなし。
+    pub const PLAIN: Self = {
+        static NONE: Samples = Samples::NONE;
+        Self {
+            click: false,
+            samples: &NONE,
+        }
+    };
 }
 
 /// `runtime` が鳴らしているクリップを、曲の頭 (拍 0) から一定長ずつ渡し、量子化前の音量を返す。
@@ -1274,12 +1288,18 @@ pub fn render_blocks<E>(
     runtime: &Runtime,
     sample_rate: u32,
     frames: usize,
-    export: Export,
+    export: Export<'_>,
     mut emit: impl FnMut(&[f32]) -> Result<(), E>,
 ) -> Result<Stats, E> {
     let mut engine = Engine::new(sample_rate);
-    let plan =
-        RenderPlan::new(Generation::FIRST, project, runtime, sample_rate).for_export(export.click);
+    let plan = RenderPlan::with_samples(
+        Generation::FIRST,
+        project,
+        runtime,
+        export.samples,
+        sample_rate,
+    )
+    .for_export(export.click);
     let mut levels = Levels::default();
     let mut block = [0.; 4096];
     let mut early = usize::try_from(plan.latency_frames()).unwrap_or(0);
@@ -1316,14 +1336,7 @@ pub fn render_offline(
         out.extend_from_slice(block);
         Ok::<_, std::convert::Infallible>(())
     };
-    let Ok(_) = render_blocks(
-        project,
-        runtime,
-        sample_rate,
-        frames,
-        Export::default(),
-        write,
-    );
+    let Ok(_) = render_blocks(project, runtime, sample_rate, frames, Export::PLAIN, write);
     out
 }
 

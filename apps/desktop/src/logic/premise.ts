@@ -45,6 +45,9 @@ const sendIn = (project: Project, track: Id, to: Id) =>
   trackIn(project, track)?.sends.find((send) => send.to === to.id);
 const sendThere: Premise<{ track: Id; to: Id }> = ({ track, to }, { now }) => sendIn(now, track, to) !== undefined;
 
+const contentOf = (project: Project, { id }: Id) =>
+  project.assets?.find((asset) => asset.id === id)?.source.content.sha256;
+
 /** 一緒に消える中身。 */
 const members = (project: Project, { id }: Id) => keyOf(insideOf(project.tracks, id).map(({ track }) => track));
 
@@ -60,7 +63,15 @@ function holds(command: ScreenCommand, between: Between): boolean {
     case "track_stop":
     case "track_stop_now":
     case "device_insert":
+    case "track_clear_sample":
       return trackThere(command, between);
+    case "track_set_sample":
+      // 選んだ音声ファイルが、まだあり、中身も見ていたもの。
+      return (
+        trackThere(command, between) &&
+        contentOf(now, command.asset) !== undefined &&
+        contentOf(now, command.asset) === contentOf(seen, command.asset)
+      );
     case "track_remove":
       // 一緒に消える中身が、確かめたものと 1 本ずつ同じ。
       return trackThere(command, between) && members(now, command.track) === members(seen, command.track);

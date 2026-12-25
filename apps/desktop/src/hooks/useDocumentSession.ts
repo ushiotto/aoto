@@ -105,6 +105,10 @@ export function useDocumentSession(): DocumentSession {
       emit({ kind: "job", job: job ?? null });
     },
     onJobEnd: jobEnded,
+    onSamples: (view) => {
+      editor.heard(view);
+      emit({ kind: "samples", view });
+    },
   });
 
   // 新規・開く・保存・窓を閉じる (赤いボタン・⌘W・⌘Q は、どれもここへ来る)。

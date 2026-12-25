@@ -769,7 +769,10 @@ fn a_stopped_transport_leaves_no_effect_state_behind() {
 fn an_export_never_counts_in() {
     let mut session = busy();
     let mut plain = Vec::new();
-    let export = Export { click: true };
+    let export = Export {
+        click: true,
+        ..Export::PLAIN
+    };
     render_blocks(
         session.project(),
         session.runtime(),
@@ -904,7 +907,10 @@ fn click_only(setup: &[Command], frames: usize) -> Vec<f32> {
         session.runtime(),
         SR,
         frames,
-        Export { click: true },
+        Export {
+            click: true,
+            ..Export::PLAIN
+        },
         |block| {
             out.extend_from_slice(block);
             Ok::<(), ()>(())
@@ -1017,7 +1023,10 @@ fn a_click_that_is_off_adds_nothing_to_the_output() {
             session.runtime(),
             SR,
             FRAMES,
-            Export { click },
+            Export {
+                click,
+                ..Export::PLAIN
+            },
             |block| {
                 out.extend_from_slice(block);
                 Ok::<(), ()>(())

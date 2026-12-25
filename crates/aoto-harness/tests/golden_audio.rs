@@ -193,7 +193,7 @@ fn streamed_export_matches_legacy_wav_and_json() {
             runtime,
             SAMPLE_RATE,
             FRAMES,
-            Export::default(),
+            Export::PLAIN,
             |block| writer.write(block),
         )
         .unwrap();

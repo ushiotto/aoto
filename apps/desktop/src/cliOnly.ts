@@ -3,8 +3,8 @@
 // 画面に操作を足したら、その行をここから消す。
 import type { Command, Request } from "./types";
 
-/** 音声ファイルの操作。置く場所 (サンプラー) が画面にできるまでは、CLI だけ。 */
-const ASSET_UI = "sample UI arrives with #45 (サンプラー。音声ファイルを使うものが、まだ画面にない)";
+/** 音声ファイルの操作と、サンプラーの音を選ぶ操作。画面の欄 (波形・取り込み・読み込みの状態) ができるまでは、CLI だけ。 */
+const ASSET_UI = "sample UI arrives with the second part of #45 (サンプラーの欄。鳴らす側だけを先に入れた)";
 /** 録音がまだないので、パンチの範囲を使う場面が画面にない。 */
 const PUNCH_UI = "punch UI arrives with recording (#51: 範囲を使うのは録音。それまでは、値を置けるだけ)";
 
@@ -18,6 +18,8 @@ export const cliOnly: Partial<Record<Command["type"], string>> = {
   asset_add: ASSET_UI,
   asset_remove: ASSET_UI,
   asset_replace: ASSET_UI,
+  track_set_sample: ASSET_UI,
+  track_clear_sample: ASSET_UI,
 };
 
 /**

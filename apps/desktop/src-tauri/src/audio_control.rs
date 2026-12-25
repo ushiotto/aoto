@@ -591,9 +591,12 @@ impl Controller {
     pub fn publish(&mut self, document: &Document) {
         if let Some(live) = &mut self.live {
             let session = document.session();
-            let plan =
-                self.planner
-                    .plan(document.generation(), session.project(), session.runtime());
+            let plan = self.planner.plan_with(
+                document.generation(),
+                session.project(),
+                session.runtime(),
+                document.samples(),
+            );
             let course = Course::of(&plan);
             if self.course.replace(course) != Some(course) {
                 self.correction = Correction::After(plan.stamp());
@@ -1062,9 +1065,12 @@ impl Controller {
             self.planner = Planner::new(config.sample_rate);
         }
         let session = document.session();
-        let plan = self
-            .planner
-            .plan(document.generation(), session.project(), session.runtime());
+        let plan = self.planner.plan_with(
+            document.generation(),
+            session.project(),
+            session.runtime(),
+            document.samples(),
+        );
         let start = self
             .resume
             .map(|(resume, rate)| carry_over(&resume, rate, config.sample_rate));

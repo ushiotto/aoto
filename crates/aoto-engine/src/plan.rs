@@ -57,7 +57,7 @@ use aoto_core::{
     Beats, Bpm, Clip, ClipId, FollowAction, Generation, LaunchAction, LaunchQuantize, Note, NoteId,
     Project, Runtime, SampleRate, TimeSignature, Track, TrackId, MAX_NOTES_PER_CLIP, MAX_TRACKS,
 };
-use aoto_pcm::Shelf;
+use aoto_pcm::Samples;
 
 use crate::chain::{Chain, DevicePlan, Racks, MAX_EFFECTS};
 use crate::route::{self, EdgePlan};
@@ -853,7 +853,7 @@ impl RenderPlan {
         generation: Generation,
         project: &Project,
         runtime: &Runtime,
-        samples: &Shelf,
+        samples: &Samples,
         sample_rate: u32,
     ) -> Self {
         Planner::new(sample_rate).plan_with(generation, project, runtime, samples)
@@ -1032,7 +1032,7 @@ impl Planner {
         project: &Project,
         runtime: &Runtime,
     ) -> RenderPlan {
-        self.plan_with(generation, project, runtime, &Shelf::new(0))
+        self.plan_with(generation, project, runtime, &Samples::NONE)
     }
 
     /// [`plan`](Self::plan) と同じだが、サンプラーは `samples` にある音を鳴らす。そこにない音 (読み込みの途中、
@@ -1043,7 +1043,7 @@ impl Planner {
         generation: Generation,
         project: &Project,
         runtime: &Runtime,
-        samples: &Shelf,
+        samples: &Samples,
     ) -> RenderPlan {
         let bpm = Bpm::clamped(project.tempo);
         let frame_ticks = whole_ticks_per_frame(self.rate, bpm);

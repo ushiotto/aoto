@@ -29,6 +29,20 @@ impl PartialEq for Sample {
     }
 }
 
+/// 置き場から借りた音の組。計画を作る側に渡す。持っているあいだ、置き場は、その音を手放さない。
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Samples(BTreeMap<Identity, Sample>);
+
+impl Samples {
+    /// 1 つも借りていない組。
+    pub const NONE: Self = Self(BTreeMap::new());
+
+    #[must_use]
+    pub fn get(&self, content: &Identity) -> Option<&Sample> {
+        self.0.get(content)
+    }
+}
+
 /// 上限に入らないので、置かなかった。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Refused {
@@ -82,6 +96,13 @@ impl Shelf {
         self.entries.get(content).map(|entry| &entry.sample)
     }
 
+    /// `contents` のうち、置いてあるものを借りる。
+    #[must_use]
+    pub fn lend<'a>(&self, contents: impl IntoIterator<Item = &'a Identity>) -> Samples {
+        let found = |content: &Identity| Some((*content, self.get(content)?.clone()));
+        Samples(contents.into_iter().filter_map(found).collect())
+    }
+
     /// 中身が `content` の音を置く。もうあれば、あるものを使う (`pcm` は捨てる)。
     ///
     /// # Errors
@@ -121,7 +142,31 @@ impl Shelf {
     ///
     /// それでも上限に入らないとき。そのときは、1 つも手放さない。
     pub fn make_room(&mut self, bytes: u64) -> Result<(), Refused> {
-        let mut total = self.bytes().saturating_add(bytes);
+        let (leaving, left) = self.leaving(self.limit.saturating_sub(bytes));
+        let needed = left.saturating_add(bytes);
+        if needed > self.limit {
+            return Err(Refused {
+                needed,
+                limit: self.limit,
+            });
+        }
+        for content in leaving {
+            self.entries.remove(&content);
+        }
+        Ok(())
+    }
+
+    /// 置いてある音の合計が `target` バイトになるまで、誰も持っていない音を、長く使っていないものから手放す。
+    /// 持たれている音だけで超えていれば、それは残る。
+    pub fn trim(&mut self, target: u64) {
+        for content in self.leaving(target).0 {
+            self.entries.remove(&content);
+        }
+    }
+
+    /// 合計を `target` バイト以下にするために手放す音と、そのあとの合計。
+    fn leaving(&self, target: u64) -> (Vec<Identity>, u64) {
+        let mut total = self.bytes();
         let mut idle: Vec<(u64, Identity, u64)> = (self.entries.iter())
             // 手がかりを写せるのは、手がかりを持っているものだけ。1 つしかなければ、それは置き場のもので、増えようがない。
             .filter(|(_, entry)| Arc::strong_count(&entry.sample.0) == 1)
@@ -130,22 +175,13 @@ impl Shelf {
         idle.sort_unstable();
         let mut leaving = Vec::new();
         for (_, content, size) in idle {
-            if total <= self.limit {
+            if total <= target {
                 break;
             }
             total -= size;
             leaving.push(content);
         }
-        if total > self.limit {
-            return Err(Refused {
-                needed: total,
-                limit: self.limit,
-            });
-        }
-        for content in leaving {
-            self.entries.remove(&content);
-        }
-        Ok(())
+        (leaving, total)
     }
 }
 
@@ -181,6 +217,27 @@ mod tests {
 
     fn name(n: u8) -> Identity {
         Identity::from_digest(100, [n; 32])
+    }
+
+    #[test]
+    fn trimming_drops_the_oldest_idle_sounds_and_keeps_the_lent_ones() {
+        let one = resident_bytes(100, 1);
+        let mut shelf = Shelf::new(4 * one);
+        for n in 0..4 {
+            shelf.insert(name(n), sound(100)).expect("room");
+        }
+        let lent = shelf.lend(&[name(0), name(9)]);
+        assert!(lent.get(&name(0)).is_some() && lent.get(&name(9)).is_none());
+        shelf.trim(4 * one);
+        assert_eq!(shelf.bytes(), 4 * one);
+        shelf.trim(3 * one - 1);
+        assert!(shelf.get(&name(0)).is_some() && shelf.get(&name(3)).is_some());
+        assert_eq!(shelf.bytes(), 2 * one);
+        shelf.trim(0);
+        assert_eq!(shelf.bytes(), one, "借りられている音は残る");
+        drop(lent);
+        shelf.trim(0);
+        assert_eq!(shelf.bytes(), 0);
     }
 
     #[test]

@@ -10,7 +10,11 @@ const kick = track({ id: 10, output: 30, sends: [{ to: 20, level_db: 0, pre: fal
 const bass = track({ id: 11, clips: [null, null] });
 const room = bus("return", { id: 20 });
 const drums = bus("group", { id: 30 });
-const SEEN = project({ tracks: [kick, bass, room, drums] });
+const asset = (sha256: string) => ({
+  id: 70,
+  source: { name: "a.wav", content: { bytes: 1, sha256 }, channels: 1, sample_rate: 48_000, frames: 1 },
+});
+const SEEN = project({ tracks: [kick, bass, room, drums], assets: [asset("a")] });
 const replaced = (one: Track, change: Partial<Track>): Track => ({ ...one, ...change });
 const without = (id: number): Project => project({ tracks: SEEN.tracks.filter((one) => one.id !== id) });
 const kickWith = (change: Partial<Track>): Project => project({ tracks: [replaced(kick, change), bass, room, drums] });
@@ -36,7 +40,10 @@ const ON_TRACK: ScreenCommand[] = [
   { type: "track_stop_now", ...KICK },
   { type: "track_set_output", ...KICK, group: null },
   { type: "device_insert", ...KICK, position: 1, kind: "eq" },
+  { type: "track_clear_sample", ...KICK },
+  { type: "track_set_sample", ...KICK, asset: { id: 70 } },
 ];
+const ON_SAMPLE: ScreenCommand[] = [{ type: "track_set_sample", ...KICK, asset: { id: 70 } }];
 const ON_SEND: ScreenCommand[] = [
   { type: "send_set", ...SEND, level_db: -3 },
   { type: "send_set_pre", ...SEND, pre: true },
@@ -74,6 +81,8 @@ const CASES: [string, ScreenCommand[], Project][] = [
   ["the send", ON_SEND, kickWith({ sends: [] })],
   ["the return", [{ type: "send_set", ...SEND, level_db: 0 }], without(20)],
   ["the group", [{ type: "track_set_output", ...KICK, group: { id: 30 } }], without(30)],
+  ["the audio file", ON_SAMPLE, { ...SEEN, assets: [] }],
+  ["the content of the audio file", ON_SAMPLE, { ...SEEN, assets: [asset("b")] }],
   ["the device", ON_DEVICE, kickWith({ devices: [] })],
   ["the clip", [...ON_CLIP, ...ON_NOTE], kickWith({ clips: [clip({ id: 51 }), null] })],
   ["the note", ON_NOTE, kickWith({ clips: [clip({ id: 50, notes: [] }), null] })],

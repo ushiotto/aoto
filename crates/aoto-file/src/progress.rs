@@ -5,7 +5,7 @@
 
 use std::cell::Cell;
 use std::fs::File;
-use std::io::Read;
+use std::io::{Read, Seek, SeekFrom};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 use crate::Files;
@@ -101,6 +101,12 @@ impl<F: Files + ?Sized> Read for Metered<'_, F> {
         let read = self.files.read(&mut self.file, buffer)?;
         self.part.advance(read as u64);
         Ok(read)
+    }
+}
+
+impl<F: ?Sized> Seek for Metered<'_, F> {
+    fn seek(&mut self, to: SeekFrom) -> std::io::Result<u64> {
+        self.file.seek(to)
     }
 }
 

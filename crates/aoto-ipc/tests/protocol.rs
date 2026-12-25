@@ -20,7 +20,7 @@ use aoto_ipc::{
     BufferChoice, BufferRange, ChannelPair, DeviceChoice, DocumentId, EditCount, Envelope,
     Expected, Failure, FileIdentity, Greeting, Hello, Job, JobId, JobKind, JobState, LeftAsset,
     LeftBehind, Protection, QuarantinedAssets, RateChoice, Recoverable, RecoveredWork, Request,
-    Response, ResultOf, PROTOCOL_VERSION,
+    Response, ResultOf, SampleState, SampleStatus, PROTOCOL_VERSION,
 };
 
 const FINGERPRINT: &str = "tests/protocol.fingerprint";
@@ -204,6 +204,15 @@ fn asset_answer(full: bool) -> AssetAnswer {
         AssetStatus::Changed,
         AssetStatus::Unreadable,
     ];
+    let sampled = [
+        SampleStatus::Loading,
+        SampleStatus::Ready,
+        SampleStatus::Missing,
+        SampleStatus::Damaged,
+        SampleStatus::Unreadable,
+        SampleStatus::OverBudget,
+        SampleStatus::NoMemory,
+    ];
     let state = |checked| {
         move |state| AssetState {
             asset,
@@ -236,6 +245,17 @@ fn asset_answer(full: bool) -> AssetAnswer {
             .into_iter()
             .filter(|_| full)
             .map(state(AssetDepth::Length))
+            .collect(),
+        asset_folder: full.then(String::new),
+        samples: sampled
+            .into_iter()
+            .filter(|_| full)
+            .map(|state| SampleState {
+                asset,
+                state,
+                bytes: 1,
+                broken_samples: 1,
+            })
             .collect(),
         asset_help: full.then(String::new),
         left_behind: full.then(|| LeftBehind {
