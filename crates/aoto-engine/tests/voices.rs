@@ -983,9 +983,10 @@ fn a_plan_switch_mid_note_keeps_releases_or_retunes_the_voice_by_note_id() {
     assert_ne!(bits(&heard[12_000..]), bits(&steady[12_000..]));
 }
 
-/// 止めると余韻に入り、余韻は止めたあとも鳴って、決まった長さで終わる。起動し直しても、途中のノートは鳴らない。
+/// 止めると余韻に入り、余韻は止めたあとも鳴って、決まった長さで終わる。起動し直すと、鳴っている途中のノートは、
+/// そのフレームから鳴る。
 #[test]
-fn stopping_releases_the_voices_and_relaunching_waits_for_the_next_note_on() {
+fn stopping_releases_the_voices_and_relaunching_resumes_the_note_under_way() {
     let playing = session(Instrument::Saw, 120.0, 1.0, &[(45, 0.0, 0.5, 127)]);
     let stopped = edited(&playing, &[Command::TrackStop { track: 1.into() }]);
     let relaunched = edited(
@@ -995,6 +996,7 @@ fn stopping_releases_the_voices_and_relaunching_waits_for_the_next_note_on() {
             scene: 1.into(),
         }],
     );
+    let steady = render(&mut Engine::new(SR), &plan(&playing), 28_000);
     let mut engine = Engine::new(SR);
     render(&mut engine, &plan(&playing), 6_000);
     let tail = render(&mut engine, &plan(&stopped), 2_000);
@@ -1006,11 +1008,130 @@ fn stopping_releases_the_voices_and_relaunching_waits_for_the_next_note_on() {
     );
     assert!(tail[release..].iter().all(|sample| sample.to_bits() == 0));
     assert_eq!(engine.census().sounding, 0);
-    // ノートの途中 (0.33 拍め) で起動し直す: 次の回の頭 (フレーム 24000) まで鳴らない。
+    // ノートの途中 (0.33 拍め、フレーム 8000) で起動し直す: そのフレームから、止めなかったときと同じ音が鳴る。
     let rest = render(&mut engine, &plan(&relaunched), 20_000);
-    assert!(rest[..16_000].iter().all(|sample| sample.to_bits() == 0));
-    assert!(rest[16_001..].iter().all(|sample| *sample != 0.0) || rest[16_010] != 0.0);
-    assert_eq!(engine.census().started, 2);
+    assert_close(&rest, &steady[8_000..], "起動し直したあと");
+    assert_eq!(engine.census().started, 3);
+}
+
+/// `actual` が、`expected` と (足し込みと式の丸めの違いを除いて) 同じ音か。無音どうしを比べていないことも確かめる。
+fn assert_close(actual: &[f32], expected: &[f32], what: &str) {
+    assert_eq!(actual.len(), expected.len(), "{what}");
+    assert!(expected.iter().any(|sample| *sample != 0.0), "{what}: 無音");
+    let worst = actual
+        .iter()
+        .zip(expected)
+        .map(|(a, b)| f64::from((a - b).abs()))
+        .fold(0.0, f64::max);
+    assert!(worst < 1e-6, "{what}: 差が {worst} あります");
+}
+
+/// 鳴っている途中のノートは、途中から鳴る (chase): クリップを起動したとき、再生位置を移したとき、
+/// 鳴らせる計画が遅れて届いたとき (デバイスのレートが分かる前に通り過ぎたノート)。発音は、そのフレームで、
+/// 発音からの経過フレームぶん進んだ状態 (位相、音量、雑音の列) から始まる: 頭から鳴らし続けたときと同じ音になる。
+/// 消音は、もとの拍で来る。
+#[test]
+fn a_note_under_way_sounds_from_the_frame_playback_enters_it() {
+    const ENTER: usize = 7_000;
+    const TOTAL: usize = 50_000;
+    for instrument in INSTRUMENTS {
+        // 2 拍 (48000 フレーム) のノートと、その途中で始まって終わる短いノート。
+        let notes = [(45, 0.0, 2.0, 127), (57, 0.5, 0.25, 90)];
+        let playing = session(instrument, 120.0, 4.0, &notes);
+        let stopped = edited(&playing, &[Command::TrackStop { track: 1.into() }]);
+        let ids = note_ids(&playing);
+        let steady = render(&mut Engine::new(SR), &plan(&playing), TOTAL);
+        let entered: [(&str, Box<dyn Fn(&mut Engine)>); 3] = [
+            (
+                "起動",
+                Box::new(|engine| {
+                    render(engine, &plan(&stopped), ENTER);
+                }),
+            ),
+            (
+                "位置の移動",
+                Box::new(|engine| engine.locate(SampleFrame::new(ENTER as u64))),
+            ),
+            (
+                "レートの合わない計画のあと",
+                Box::new(|engine| {
+                    render(engine, &plan_at(&playing, 44_100), ENTER);
+                }),
+            ),
+        ];
+        for (how, enter) in entered {
+            let what = format!("{instrument:?}、{how}");
+            let mut engine = Engine::new(SR);
+            enter(&mut engine);
+            let first = render(&mut engine, &plan(&playing), 1);
+            assert_eq!(held(&engine), vec![ids[0]], "{what}");
+            assert!(first[0] != 0.0 || instrument == Instrument::Saw, "{what}");
+            let rest = render(&mut engine, &plan(&playing), TOTAL - ENTER - 1);
+            assert_close(&rest, &steady[ENTER + 1..], &what);
+            let census = engine.census();
+            assert_eq!((census.started, census.sounding), (2, 0), "{what}");
+        }
+    }
+}
+
+/// 途中から鳴らすのは、まだ聞こえるノートだけ: 減りきった kick は鳴らさない。そのフレームで消音するノートも鳴らさない
+/// (余韻だけが鳴ることはない)。
+#[test]
+fn a_note_that_has_died_away_or_ends_on_the_frame_is_not_resumed() {
+    // 4 秒のノート。3.1 秒めには、kick は -120 dB より小さい。
+    let long = plan(&session(
+        Instrument::Kick,
+        120.0,
+        8.0,
+        &[(36, 0.0, 8.0, 127)],
+    ));
+    let mut engine = Engine::new(SR);
+    engine.locate(SampleFrame::new(150_000));
+    let out = render(&mut engine, &long, 2_000);
+    assert_eq!(engine.census().started, 0);
+    assert!(out.iter().all(|sample| sample.to_bits() == 0));
+
+    // フレーム 48000 ちょうどで消音するノート。そのフレームへ移る。
+    let ending = plan(&session(
+        Instrument::Saw,
+        120.0,
+        4.0,
+        &[(45, 0.0, 2.0, 127)],
+    ));
+    let mut engine = Engine::new(SR);
+    engine.locate(SampleFrame::new(48_000));
+    let out = render(&mut engine, &ending, 2_000);
+    assert_eq!(engine.held().count(), 0);
+    assert!(out.iter().all(|sample| sample.to_bits() == 0));
+    // 1 フレーム手前なら、1 フレームだけ鳴って、余韻に入る。
+    let mut engine = Engine::new(SR);
+    engine.locate(SampleFrame::new(47_999));
+    let out = render(&mut engine, &ending, 2_000);
+    assert!(out[0] != 0.0 && out[release_frames(SR)] != 0.0);
+    assert!(out[release_frames(SR) + 1..]
+        .iter()
+        .all(|sample| sample.to_bits() == 0));
+}
+
+/// 途中から鳴らすノートを探す仕事は、クリップのノートの数によらない: 再生位置をまたぐノートを、索引の木から
+/// [`VOICES_PER_TRACK`] 個まで取り出すだけ。
+#[test]
+fn resuming_reads_a_bounded_number_of_notes_however_many_are_under_way() {
+    let notes: Vec<NoteSpec> = (0..MAX_NOTES_PER_CLIP)
+        .map(|_| (45, 0.0, 4.0, 100))
+        .collect();
+    let plan = plan(&session(Instrument::Saw, 174.0, 4.0, &notes));
+    let mut engine = Engine::new(SR);
+    engine.locate(SampleFrame::new(20_000));
+    let out = render(&mut engine, &plan, 512);
+    let (work, census) = (engine.work(), engine.census());
+    assert!(out.iter().any(|sample| *sample != 0.0));
+    assert_eq!((census.started, census.sounding), (32, 32), "{census:?}");
+    let log = u64::from(MAX_NOTES_PER_CLIP.ilog2());
+    assert!(
+        work.index_reads <= VOICES_PER_TRACK as u64 + 6 * (log + 1) + 2,
+        "{work:?}"
+    );
 }
 
 /// ループの終わりまで鳴るノートは、次の回の頭の発音と同じフレームで消音する。回ごとに発音は 1 つずつ増え、
@@ -1030,7 +1151,7 @@ fn a_loop_wrap_releases_the_previous_pass_and_starts_the_next() {
     }
 }
 
-/// 再生位置を移すと、押さえている発音は離す (移った先で鳴っている途中のノートは、次の発音の拍まで鳴らない)。
+/// 再生位置を移すと、押さえている発音は離す (余韻は鳴る)。移った先で鳴っている途中のノートは、そこから鳴る。
 /// 頭出し (`reset`) は、余韻ごと捨てる。
 #[test]
 fn locating_releases_and_resetting_cuts() {
@@ -1038,12 +1159,14 @@ fn locating_releases_and_resetting_cuts() {
     let plan = plan(&session);
     let mut engine = Engine::new(SR);
     render(&mut engine, &plan, 1_000);
-    engine.locate(SampleFrame::new(10_000));
+    // ノートの外 (3 拍め) へ移る。
+    engine.locate(SampleFrame::new(60_000));
     assert_eq!(engine.held().count(), 0);
     let tail = render(&mut engine, &plan, 1_000);
     let release = release_frames(SR);
     assert!(tail[release - 1] != 0.0);
     assert!(tail[release..].iter().all(|sample| sample.to_bits() == 0));
+    assert_eq!(engine.census().started, 1);
 
     let mut engine = Engine::new(SR);
     render(&mut engine, &plan, 1_000);
