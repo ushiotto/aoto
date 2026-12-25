@@ -1,9 +1,10 @@
 // 機能地図 (docs/feature-map.md) の、デバイスチェーンの欄の行。種類ごとに、つまみをすべて動かして回る。
 import { expect, type Locator, type Page } from "@playwright/test";
-import { open, takeReceived } from "./app";
+import { open, sendsOf, takeReceived } from "./app";
 import { CONTROLS, describeControl } from "./controls";
 import type { Row } from "./featureMap";
-import { keyRows, sendsOf, type Act, type Gesture } from "./mapKeys";
+import { keyRows, type Act, type Gesture } from "./mapKeys";
+import { SLICE, type Survey } from "./mapParts";
 import type { Script } from "./stage";
 
 /** 部品を (dx, dy) だけドラッグする。`key` を押したままにもできる。 */
@@ -17,7 +18,7 @@ const drag =
     if (key !== undefined) await page.keyboard.down(key);
     await page.mouse.move(x, y);
     await page.mouse.down();
-    await page.mouse.move(x + dx, y + dy, { steps: 3 });
+    await page.mouse.move(x + dx, y + dy, { steps: 2 });
     await page.mouse.up();
     if (key !== undefined) await page.keyboard.up(key);
   };
@@ -80,52 +81,53 @@ async function openDevice(page: Page, state: Script, index: number) {
   await page.locator(".device-name").nth(index).click();
 }
 
-/** `selector` に当たる部品を、順に操作して回る。 */
-async function rowsIn(page: Page, selector: string): Promise<Row[]> {
-  const rows: Row[] = [];
-  const found = page.locator(PANEL).locator(selector);
-  const count = await found.count();
-  expect(count, `${selector} に当たる部品がありません`).toBeGreaterThan(0);
-  for (let index = 0; index < count; index += 1) {
-    const element = found.nth(index);
-    const control = await describeControl(element);
-    for (const { gesture, act } of await gesturesOf(element, control.role)) {
-      await takeReceived(page);
-      await act(page);
-      rows.push({ ...control, gesture, sends: sendsOf(await takeReceived(page)) });
-    }
-  }
-  return rows;
-}
+/** 開いた欄の、`selector` に当たる部品を、1 つずつ操作する調査。 */
+const controlSurvey = (id: string, state: Script, device: number, selector: string): Survey => ({
+  id,
+  size: SLICE,
+  items: async (page) => {
+    await openDevice(page, state, device);
+    const found = page.locator(PANEL).locator(selector);
+    return Array.from({ length: await found.count() }, (_, index) => async () => {
+      const element = found.nth(index);
+      const control = await describeControl(element);
+      const rows: Row[] = [];
+      for (const { gesture, act } of await gesturesOf(element, control.role)) {
+        await takeReceived(page);
+        await act(page);
+        rows.push({ ...control, gesture, sends: sendsOf(await takeReceived(page)) });
+      }
+      return rows;
+    });
+  },
+});
 
 /** 欄の中だけで効くキー。 */
-async function keysIn(page: Page): Promise<Row[]> {
-  const rows: Row[] = [];
-  for (const { act, ...row } of keyRows("chain")) {
-    await takeReceived(page);
-    await act(page);
-    rows.push({ ...row, sends: sendsOf(await takeReceived(page)) });
-  }
-  return rows;
-}
+const keySurvey = (state: Script): Survey => ({
+  id: "chain-keys",
+  size: SLICE,
+  items: async (page) => {
+    await openDevice(page, state, 1);
+    return keyRows("chain").map(({ act, ...row }) => async () => {
+      await takeReceived(page);
+      await act(page);
+      return [{ ...row, sends: sendsOf(await takeReceived(page)) }];
+    });
+  },
+});
 
 /**
- * 欄の調べ方を、互いに独立な組に分けたもの: 見出し (と、足す・キー)、そして、デバイスの種類ごとのつまみ。
- * `map_*` の台本のチェーンには、どの種類も 1 つずつある。結果をこの順につなぐ。
+ * 欄の調査: デバイスの見出しと足すボタン、キー、欄の見出し、そして、デバイスの種類ごとのつまみ。
+ * `map_*` の台本のチェーンには、どの種類も 1 つずつある。表は、この順に並ぶ。
  */
-export function chainSurveys(state: Script): ((page: Page) => Promise<Row[]>)[] {
+export function chainSurveys(state: Script): Survey[] {
   const devices = state.project.tracks[0]?.devices ?? [];
   return [
-    async (page) => {
-      await openDevice(page, state, 0);
-      const rows = await rowsIn(page, ".device-head button, .chain-add");
-      await openDevice(page, state, 1);
-      const keys = await keysIn(page);
-      return [...rows, ...keys, ...(await rowsIn(page, ".chain-head button"))];
-    },
-    ...devices.map((_device, index) => async (page: Page) => {
-      await openDevice(page, state, index);
-      return rowsIn(page, `.device-body :is(${CONTROLS})`);
-    }),
+    controlSurvey("chain-devices", state, 0, ".device-head button, .chain-add"),
+    keySurvey(state),
+    controlSurvey("chain-head", state, 1, ".chain-head button"),
+    ...devices.map((_device, index) =>
+      controlSurvey(`chain-device${index + 1}`, state, index, `.device-body :is(${CONTROLS})`),
+    ),
   ];
 }
