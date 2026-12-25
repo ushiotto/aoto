@@ -13,7 +13,7 @@ use aoto_core::{
     MAX_GROUP_DEPTH, MAX_RETURNS, MAX_TRACKS,
 };
 use aoto_engine::exchange::{exchange, Capacity};
-use aoto_engine::plan::{ClipPlan, RenderPlan};
+use aoto_engine::plan::{ClipPlan, Planner, RenderPlan};
 use aoto_engine::voices::VOICES_PER_TRACK;
 use aoto_engine::Engine;
 use assert_no_alloc::{assert_no_alloc, AllocDisabler};
@@ -612,6 +612,88 @@ fn the_new_devices_cost_the_callback_no_allocation_and_no_free() {
         heard > 300,
         "ほとんどのブロックで音が出ているはず ({heard} / 380)"
     );
+}
+
+/// 長い履歴を持つデバイスを挿す・抜く・動かす・バイパスする・間隔や大きさを変えるあいだも、確保も解放もしない。履歴の置き場が、
+/// 前の計画と同じでも (アプリはいつもこちら)、違っても (別の [`Planner`] の計画が届いても)。
+#[test]
+fn long_histories_cost_the_callback_no_allocation_and_no_free() {
+    let mut s = Session::demo();
+    s.dispatch(&Command::SceneLaunch { scene: 3.into() })
+        .expect("launch");
+    let (mut sender, mut receiver) = exchange(Capacity::of::<4>());
+    let mut engine = Engine::new(48_000);
+    let mut planner = Planner::new(48_000);
+    let mut out = vec![0.0f32; 2 * 100];
+    let track = 1.into();
+    let set = |device: usize, param, value: aoto_core::ParamValue| Command::DeviceSetParam {
+        track,
+        device: device.into(),
+        param,
+        value,
+    };
+    let insert = |kind| Command::DeviceInsert {
+        track,
+        position: 2,
+        kind,
+    };
+    let shift = |device: usize, position: usize| Command::DeviceMove {
+        track,
+        device: device.into(),
+        position,
+    };
+    let bypass = |device: usize, bypassed| Command::DeviceSetBypass {
+        track,
+        device: device.into(),
+        bypassed,
+    };
+    let remove = |device: usize| Command::DeviceRemove {
+        track,
+        device: device.into(),
+    };
+    for round in 0..20u8 {
+        let level = f32::from(round) / 20.0;
+        let cycle = [
+            insert(DeviceKind::Delay),
+            insert(DeviceKind::Reverb),
+            set(2, ParamId::ReverbSize, level.into()),
+            set(2, ParamId::ReverbDecayS, (level + 0.1).into()),
+            set(
+                3,
+                ParamId::DelaySync,
+                aoto_core::DelaySync::Sixteenth.into(),
+            ),
+            shift(2, 4),
+            shift(3, 5),
+            shift(4, 2),
+            shift(5, 2),
+            bypass(2, true),
+            bypass(2, false),
+            remove(2),
+            Command::Undo,
+            shift(2, 6),
+            remove(2),
+            remove(2),
+            remove(2),
+            Command::Undo,
+            Command::Undo,
+            Command::Undo,
+            Command::Undo,
+        ];
+        for command in cycle {
+            s.dispatch(&command).expect("edit");
+            let shared = planner.plan(Generation::FIRST, s.project(), s.runtime());
+            sender.send(if round % 3 == 2 { plan(&s) } else { shared });
+            assert_no_alloc(|| {
+                callback(&mut receiver, &mut engine, &mut out);
+                callback(&mut receiver, &mut engine, &mut out);
+            });
+        }
+        assert!(out.iter().any(|x| *x != 0.0), "{round}: 音が出ているはず");
+        while s.project().tracks[0].devices.len() > 5 {
+            s.dispatch(&Command::Undo).expect("undo");
+        }
+    }
 }
 
 /// 止めたトラックの余韻を鳴らし、終わりを決め、上限で消すあいだも、鳴らし直しても、確保も解放もしない。

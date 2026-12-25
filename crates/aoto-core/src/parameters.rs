@@ -8,7 +8,7 @@
 //!
 //! # 値
 //!
-//! 値は数か、選択肢 (音源・歪みの種類・フィルターの種類・スイッチ・サチュレーターの形) のどれか。JSON では数か文字列、CLI でも同じ書き方
+//! 値は数か、選択肢 (音源・歪みの種類・フィルターの種類・スイッチ・サチュレーターの形・ディレイの間隔と行き来) のどれか。JSON では数か文字列、CLI でも同じ書き方
 //! (`-3`、`lowpass`)。選択肢の名前は、種類をまたいで重ならない (重なると、どの種類の値か決まらない。
 //! `every_choice_has_its_own_name` が確かめる)。
 //!
@@ -21,6 +21,7 @@ use std::str::FromStr;
 use serde::{Deserialize, Serialize};
 
 use crate::devices::DeviceKind;
+use crate::echo::{DelayMode, DelaySync};
 use crate::project::{BandSwitch, Distortion, Filter, Instrument, SameBits, SatShape};
 use crate::time::SampleRate;
 
@@ -107,6 +108,34 @@ pub enum ParamId {
     SatOutputDb,
     /// サチュレーターの、歪ませた音の割合 (0 で元の音だけ、1 で歪ませた音だけ)
     SatMix,
+    /// ディレイの間隔を、拍で決めるか (free で `delay_time_ms`、1/32 から 1/1 で音符の長さ。d は付点、t は 3 連。2 秒を超える長さは、収まるまで半分にする)
+    DelaySync,
+    /// ディレイの間隔 (ms)。`delay_sync` が free のときに効く。鳴らしながら変えると、前の間隔の音と新しい間隔の音を 20 ms かけてつなぐ (音の高さは変わらない)
+    DelayTimeMs,
+    /// ディレイの左右のずれ (ms)。正なら右が、負なら左が、そのぶん遅い
+    DelayOffsetMs,
+    /// ディレイの行き来 (stereo で左右別々、ping-pong で左右交互)
+    DelayMode,
+    /// ディレイのフィードバック (1 で 100 %)。1 以上では消えずに鳴り続ける。戻す音は 0 dB を超えたところから曲がり、+6 dB より大きくならない
+    DelayFeedback,
+    /// ディレイの、繰り返すたびに通るローカット (Hz)
+    DelayLowCutHz,
+    /// ディレイの、繰り返すたびに通るハイカット (Hz)
+    DelayHighCutHz,
+    /// ディレイの、やまびこの割合 (0 で元の音だけ、1 でやまびこだけ。リターンでは 1)
+    DelayMix,
+    /// リバーブの部屋の大きさ
+    ReverbSize,
+    /// リバーブの残響時間 (-60 dB まで減る秒数)
+    ReverbDecayS,
+    /// リバーブの高い音の減りの早さ (0 で低い音と同じ、1 で 8 kHz が 10 倍早く消える)
+    ReverbDamping,
+    /// リバーブの、響き始めるまでの間 (ms)
+    ReverbPreDelayMs,
+    /// リバーブの左右の広がり (0 でモノラル)
+    ReverbWidth,
+    /// リバーブの、響きの割合 (0 で元の音だけ、1 で響きだけ。リターンでは 1)
+    ReverbMix,
 }
 
 /// パラメータの値。
@@ -114,7 +143,7 @@ pub enum ParamId {
 #[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
 #[serde(
     untagged,
-    expecting = "a number, or the name of a choice (an instrument, a distortion, a filter, a switch or a saturator shape)"
+    expecting = "a number, or the name of a choice (an instrument, a distortion, a filter, a switch, a saturator shape, a delay time or a delay mode)"
 )]
 pub enum ParamValue {
     Number(f32),
@@ -123,6 +152,20 @@ pub enum ParamValue {
     Filter(Filter),
     BandSwitch(BandSwitch),
     SatShape(SatShape),
+    DelaySync(DelaySync),
+    DelayMode(DelayMode),
+}
+
+impl From<DelaySync> for ParamValue {
+    fn from(value: DelaySync) -> Self {
+        Self::DelaySync(value)
+    }
+}
+
+impl From<DelayMode> for ParamValue {
+    fn from(value: DelayMode) -> Self {
+        Self::DelayMode(value)
+    }
 }
 
 impl From<f32> for ParamValue {
@@ -187,6 +230,8 @@ impl ParamValue {
             Self::Filter(value) => Some(value.name()),
             Self::BandSwitch(value) => Some(value.name()),
             Self::SatShape(value) => Some(value.name()),
+            Self::DelaySync(value) => Some(value.name()),
+            Self::DelayMode(value) => Some(value.name()),
         }
     }
 
@@ -200,18 +245,28 @@ impl ParamValue {
             Self::Filter(_) => Some("Filter"),
             Self::BandSwitch(_) => Some("BandSwitch"),
             Self::SatShape(_) => Some("SatShape"),
+            Self::DelaySync(_) => Some("DelaySync"),
+            Self::DelayMode(_) => Some("DelayMode"),
         }
     }
 
-    /// 値を途中の値で追いかけられるなら、その目標の値: 数はその数、スイッチは入で 1・切で 0
+    /// 値を途中の値で追いかけられるなら、その目標の値: 数はその数、スイッチは入で 1・切で 0、ディレイの行き来は交互で 1
     /// (エンジンは、あいだの値で音をつなぐ)。ほかの選択肢には、途中がない。
     #[must_use]
     pub const fn level(self) -> Option<f32> {
         match self {
             Self::Number(value) => Some(value),
-            Self::BandSwitch(BandSwitch::Disabled) => Some(0.0),
-            Self::BandSwitch(BandSwitch::Enabled) => Some(1.0),
-            Self::Instrument(_) | Self::Distortion(_) | Self::Filter(_) | Self::SatShape(_) => None,
+            Self::BandSwitch(BandSwitch::Disabled) | Self::DelayMode(DelayMode::Stereo) => {
+                Some(0.0)
+            }
+            Self::BandSwitch(BandSwitch::Enabled) | Self::DelayMode(DelayMode::PingPong) => {
+                Some(1.0)
+            }
+            Self::Instrument(_)
+            | Self::Distortion(_)
+            | Self::Filter(_)
+            | Self::SatShape(_)
+            | Self::DelaySync(_) => None,
         }
     }
 
@@ -224,7 +279,9 @@ impl ParamValue {
             | Self::Distortion(_)
             | Self::Filter(_)
             | Self::BandSwitch(_)
-            | Self::SatShape(_) => None,
+            | Self::SatShape(_)
+            | Self::DelaySync(_)
+            | Self::DelayMode(_) => None,
         }
     }
 
@@ -240,6 +297,8 @@ impl ParamValue {
             .chain(filters)
             .chain(switches)
             .chain(shapes)
+            .chain(DelaySync::ALL.iter().copied().map(Self::DelaySync))
+            .chain(DelayMode::ALL.iter().copied().map(Self::DelayMode))
     }
 }
 
@@ -279,6 +338,8 @@ pub enum Unit {
     Db,
     Hz,
     Bits,
+    Ms,
+    Seconds,
     /// 単位なし (0 から 1 の量、選択肢)。
     None,
 }
@@ -291,6 +352,8 @@ impl Unit {
             Self::Db => " dB",
             Self::Hz => " Hz",
             Self::Bits => " bits",
+            Self::Ms => " ms",
+            Self::Seconds => " s",
             Self::None => "",
         }
     }
@@ -317,16 +380,18 @@ pub enum Smoothing {
     /// `ms` ミリ秒かけて、まっすぐ目標へ向かう (つまみを動かしても、段にならない)。
     /// 選択肢 (歪みの形) では、前の選択肢の音と新しい選択肢の音を、この時間をかけてつなぐ。
     Ramp { ms: u16 },
+    /// 前の値の音と新しい値の音を、`ms` ミリ秒かけてつなぐ (あいだの値は通らない: ディレイの間隔を変えても、音の高さが動かない)。
+    Fade { ms: u16 },
     /// 次のブロックの最初のフレームで切り替わる。
     Step,
 }
 
 impl Smoothing {
-    /// `rate` で、目標に着くまでのフレーム数 (端数は切り捨て)。0 なら、すぐに切り替わる。
+    /// `rate` で、値が目標に着くまで (`Fade` では、つなぎ終えるまで) のフレーム数 (端数は切り捨て)。0 なら、すぐに切り替わる。
     #[must_use]
     pub fn frames(self, rate: SampleRate) -> u32 {
         match self {
-            Self::Ramp { ms } => {
+            Self::Ramp { ms } | Self::Fade { ms } => {
                 let frames = u64::from(rate.hz()) * u64::from(ms) / 1_000;
                 u32::try_from(frames).unwrap_or(u32::MAX)
             }
@@ -446,10 +511,26 @@ const SAT_SHAPES: &[ParamValue] = &[
     ParamValue::SatShape(SatShape::Diode),
 ];
 
+const DELAY_SYNCS: &[ParamValue] = DelaySync::VALUES;
+const DELAY_MODES: &[ParamValue] = &[
+    ParamValue::DelayMode(DelayMode::Stereo),
+    ParamValue::DelayMode(DelayMode::PingPong),
+];
+
+/// ディレイの間隔と、リバーブの大きさ・始まりを変えたときに、前の音と新しい音をつなぐ時間。50 Hz の 1 周期。
+const FADE: Smoothing = Smoothing::Fade { ms: 20 };
+
 /// 音量・カットオフ・レゾナンスと、サチュレーターの値が動く時間。
 const RAMP: Smoothing = Smoothing::Ramp { ms: 5 };
 /// EQ のバンドの値が動く時間。Q の高いベルの周波数を大きく動かしても、うなりが目立たないよう、ほかより長くする。
 const EQ_RAMP: Smoothing = Smoothing::Ramp { ms: 10 };
+
+/// ディレイの間隔の上限 (ms)。エンジンは、これと左右のずれのぶんの履歴を確保する。
+pub const MAX_DELAY_MS: f32 = 2_000.0;
+/// ディレイの左右のずれの上限 (ms)。
+pub const MAX_DELAY_OFFSET_MS: f32 = 50.0;
+/// リバーブの、響き始めるまでの間の上限 (ms)。
+pub const MAX_PRE_DELAY_MS: f32 = 250.0;
 
 /// 表の 1 行のうち、名前のほかのもの。
 type Row = (
@@ -523,6 +604,53 @@ const fn eq_q(label: &'static str, default: f32) -> Row {
     )
 }
 
+/// ディレイとリバーブの、数のパラメータ。
+const fn dial(
+    kind: DeviceKind,
+    label: &'static str,
+    unit: Unit,
+    range: Range,
+    default: f32,
+) -> Row {
+    let default = ParamValue::Number(default);
+    (kind, label, unit, range, default, Scaling::Linear, RAMP)
+}
+
+const fn logarithmic(row: Row) -> Row {
+    (
+        row.0,
+        row.1,
+        row.2,
+        row.3,
+        row.4,
+        Scaling::Logarithmic,
+        row.6,
+    )
+}
+
+const fn faded(row: Row) -> Row {
+    (row.0, row.1, row.2, row.3, row.4, row.5, FADE)
+}
+
+/// ディレイの選択肢。
+const fn delay_choice(
+    label: &'static str,
+    choices: &'static [ParamValue],
+    default: ParamValue,
+    smoothing: Smoothing,
+) -> Row {
+    let (kind, range) = (DeviceKind::Delay, Range::Choice { choices });
+    (
+        kind,
+        label,
+        Unit::None,
+        range,
+        default,
+        Scaling::Discrete,
+        smoothing,
+    )
+}
+
 /// 山も谷もない Q (バターワース)。
 const FLAT_Q: f32 = std::f32::consts::FRAC_1_SQRT_2;
 
@@ -573,6 +701,20 @@ impl ParamId {
             Self::SatDriveDb => "sat_drive_db",
             Self::SatOutputDb => "sat_output_db",
             Self::SatMix => "sat_mix",
+            Self::DelaySync => "delay_sync",
+            Self::DelayTimeMs => "delay_time_ms",
+            Self::DelayOffsetMs => "delay_offset_ms",
+            Self::DelayMode => "delay_mode",
+            Self::DelayFeedback => "delay_feedback",
+            Self::DelayLowCutHz => "delay_low_cut_hz",
+            Self::DelayHighCutHz => "delay_high_cut_hz",
+            Self::DelayMix => "delay_mix",
+            Self::ReverbSize => "reverb_size",
+            Self::ReverbDecayS => "reverb_decay_s",
+            Self::ReverbDamping => "reverb_damping",
+            Self::ReverbPreDelayMs => "reverb_pre_delay_ms",
+            Self::ReverbWidth => "reverb_width",
+            Self::ReverbMix => "reverb_mix",
         }
     }
 
@@ -585,7 +727,65 @@ impl ParamId {
     /// このパラメータの決まり。範囲・単位・既定値・目盛り・動く時間の、ただ 1 つの定義。
     #[must_use]
     pub const fn descriptor(self) -> ParamDescriptor {
+        const DELAY: DeviceKind = DeviceKind::Delay;
+        const REVERB: DeviceKind = DeviceKind::Reverb;
         let (device, label, unit, range, default, scaling, smoothing): Row = match self {
+            Self::DelaySync => delay_choice(
+                "Sync",
+                DELAY_SYNCS,
+                ParamValue::DelaySync(DelaySync::Eighth),
+                FADE,
+            ),
+            Self::DelayTimeMs => faded(logarithmic(dial(
+                DELAY,
+                "Time",
+                Unit::Ms,
+                number(1.0, MAX_DELAY_MS),
+                250.0,
+            ))),
+            Self::DelayOffsetMs => faded(dial(
+                DELAY,
+                "Offset",
+                Unit::Ms,
+                number(-MAX_DELAY_OFFSET_MS, MAX_DELAY_OFFSET_MS),
+                0.0,
+            )),
+            Self::DelayMode => delay_choice(
+                "Mode",
+                DELAY_MODES,
+                ParamValue::DelayMode(DelayMode::Stereo),
+                RAMP,
+            ),
+            Self::DelayFeedback => dial(DELAY, "Feedback", Unit::None, number(0.0, 1.2), 0.4),
+            Self::DelayLowCutHz => logarithmic(dial(
+                DELAY,
+                "Low cut",
+                Unit::Hz,
+                number(20.0, 20_000.0),
+                100.0,
+            )),
+            Self::DelayHighCutHz => logarithmic(dial(
+                DELAY,
+                "High cut",
+                Unit::Hz,
+                number(20.0, 20_000.0),
+                8_000.0,
+            )),
+            Self::DelayMix => dial(DELAY, "Mix", Unit::None, number(0.0, 1.0), 0.3),
+            Self::ReverbSize => faded(dial(REVERB, "Size", Unit::None, number(0.0, 1.0), 0.5)),
+            Self::ReverbDecayS => {
+                logarithmic(dial(REVERB, "Decay", Unit::Seconds, number(0.1, 20.0), 2.5))
+            }
+            Self::ReverbDamping => dial(REVERB, "Damping", Unit::None, number(0.0, 1.0), 0.4),
+            Self::ReverbPreDelayMs => faded(dial(
+                REVERB,
+                "Pre-delay",
+                Unit::Ms,
+                number(0.0, MAX_PRE_DELAY_MS),
+                10.0,
+            )),
+            Self::ReverbWidth => dial(REVERB, "Width", Unit::None, number(0.0, 1.0), 1.0),
+            Self::ReverbMix => dial(REVERB, "Mix", Unit::None, number(0.0, 1.0), 0.3),
             Self::Instrument => (
                 DeviceKind::Instrument,
                 "Instrument",

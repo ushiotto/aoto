@@ -53,7 +53,7 @@ use aoto_core::{
     Project, Runtime, SampleRate, TrackId, MAX_NOTES_PER_CLIP, MAX_TRACKS,
 };
 
-use crate::chain::{Chain, DevicePlan, Racks, MAX_EFFECTS};
+use crate::chain::{Chain, DevicePlan, Racks, Tanks, MAX_EFFECTS};
 use crate::route::{self, EdgePlan};
 use crate::strip::StripPlan;
 
@@ -653,11 +653,11 @@ pub struct RenderPlan {
 }
 
 /// トラックごとの、まっさらな置き場。
-fn racks(tracks: &[TrackPlan], rate: SampleRate) -> Racks {
+fn racks(tracks: &[TrackPlan], tanks: &mut Tanks, rate: SampleRate) -> Racks {
     let chains = tracks.iter();
     Racks::new(
         chains
-            .map(|track| Chain::new(track.id, &track.effects, &track.edges, rate))
+            .map(|track| Chain::new(track.id, &track.effects, &track.edges, tanks, rate))
             .collect(),
     )
 }
@@ -675,7 +675,8 @@ impl Clone for RenderPlan {
             launches: self.launches,
             tracks: self.tracks.clone(),
             latency: self.latency,
-            racks: racks(&self.tracks, self.rate),
+            // 長い履歴も、別に確保する: 2 つのエンジンが、同じ置き場に書かない。
+            racks: racks(&self.tracks, &mut Tanks::default(), self.rate),
         }
     }
 }
@@ -891,6 +892,8 @@ pub struct Planner {
     rate: SampleRate,
     /// 最後に作った計画で鳴らしていたクリップの、索引の控え。
     kept: Vec<Kept>,
+    /// 長い履歴の置き場。続く計画の、同じデバイスは、同じ置き場を使う ([`crate::chain`])。
+    tanks: Tanks,
 }
 
 impl Planner {
@@ -900,7 +903,14 @@ impl Planner {
         Self {
             rate: SampleRate::clamped(sample_rate),
             kept: Vec::new(),
+            tanks: Tanks::default(),
         }
+    }
+
+    /// 作った計画のうち、まだ解放されていないものが持つ、長い履歴 (ディレイとリバーブ) の大きさの合計 (バイト)。
+    #[must_use]
+    pub fn history_bytes(&self) -> usize {
+        self.tanks.bytes()
     }
 
     #[must_use]
@@ -917,7 +927,9 @@ impl Planner {
         project: &Project,
         runtime: &Runtime,
     ) -> RenderPlan {
+        self.tanks.begin(generation);
         let bpm = Bpm::clamped(project.tempo);
+        let beat = 60.0 * f64::from(self.rate.hz()) / bpm.get();
         let frame_ticks = whole_ticks_per_frame(self.rate, bpm);
         let mut kept = Vec::new();
         let heard = project.heard();
@@ -935,7 +947,7 @@ impl Planner {
                     .iter()
                     .skip(usize::from(track.role.has_clips()))
                     .take(MAX_EFFECTS)
-                    .map(DevicePlan::of)
+                    .map(|device| DevicePlan::of(device, beat))
                     .collect(),
                 strip: StripPlan {
                     volume_db: track.strip.volume_db,
@@ -995,7 +1007,7 @@ impl Planner {
             transport,
             master_db: project.master.volume_db,
             launches: runtime.launches(),
-            racks: racks(&tracks, self.rate),
+            racks: racks(&tracks, &mut self.tanks, self.rate),
             tracks,
             latency: compiled.latency,
         }

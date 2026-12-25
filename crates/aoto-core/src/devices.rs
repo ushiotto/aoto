@@ -22,6 +22,7 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::echo::{DelayMode, DelaySync};
 use crate::ids::DeviceId;
 use crate::parameters::{ParamError, ParamId, ParamValue};
 use crate::project::{BandSwitch, Distortion, Filter, Instrument, SameBits, SatShape};
@@ -35,6 +36,13 @@ pub const MAX_DEVICES_PER_TRACK: usize = 16;
 
 /// 1 トラックに置けるエフェクトの数の上限 (チェーンから、先頭の音源を除いた数)。
 pub const MAX_EFFECTS_PER_TRACK: usize = MAX_DEVICES_PER_TRACK - 1;
+
+/// プロジェクト全体に置ける、長い履歴を持つデバイス ([`DeviceKind::keeps_history`]) の数の上限。
+///
+/// エンジンは、この種類のデバイス 1 つにつき、2 秒あまりの音の置き場を確保する (`aoto-engine` の `chain::history`)。上限がなければ、
+/// 64 トラック × 15 個で数 GB になる。64 本すべてにディレイを 1 つずつと、12 本のリターンすべてに残響を 2 つずつ置いて、まだ余る数。
+/// 数だけで決め、サンプルレートを見ない: 同じファイルが、どの出力デバイスでも開ける。
+pub const MAX_HISTORY_DEVICES: usize = 96;
 
 /// 新しいトラックのチェーン。版 4 までのエンジンが音を加工していた順。
 pub const LEGACY_CHAIN: [DeviceKind; 5] = [
@@ -65,11 +73,15 @@ pub enum DeviceKind {
     Eq,
     /// サチュレーター (折り返し雑音を抑えた歪み。元の音と混ぜられる)。音が 38 フレーム遅れる (バイパス中も)。ほかのトラックとメトロノームも同じだけ遅らせて、そろえる
     Saturator,
+    /// ディレイ (拍かミリ秒の間隔で繰り返すやまびこ。左右の行き来、100 % を超えるフィードバック)
+    Delay,
+    /// リバーブ (部屋の響き)
+    Reverb,
 }
 
 impl DeviceKind {
     /// すべての種類。
-    pub const ALL: [Self; 7] = [
+    pub const ALL: [Self; 9] = [
         Self::Instrument,
         Self::Drive,
         Self::Crush,
@@ -77,6 +89,8 @@ impl DeviceKind {
         Self::Gain,
         Self::Eq,
         Self::Saturator,
+        Self::Delay,
+        Self::Reverb,
     ];
 
     /// JSON と CLI での名前。
@@ -90,6 +104,8 @@ impl DeviceKind {
             Self::Gain => "gain",
             Self::Eq => "eq",
             Self::Saturator => "saturator",
+            Self::Delay => "delay",
+            Self::Reverb => "reverb",
         }
     }
 
@@ -109,6 +125,23 @@ impl DeviceKind {
                 ParamId::SatOutputDb,
                 ParamId::SatMix,
             ],
+            Self::Delay => DelaySettings::PARAMS,
+            Self::Reverb => ReverbSettings::PARAMS,
+        }
+    }
+
+    /// 長い履歴を持つか (プロジェクトに [`MAX_HISTORY_DEVICES`] 個まで)。
+    #[must_use]
+    pub const fn keeps_history(self) -> bool {
+        match self {
+            Self::Delay | Self::Reverb => true,
+            Self::Instrument
+            | Self::Drive
+            | Self::Crush
+            | Self::Filter
+            | Self::Gain
+            | Self::Eq
+            | Self::Saturator => false,
         }
     }
 }
@@ -157,23 +190,25 @@ pub enum DeviceSettings {
         /// 歪ませた音の割合 (0..=1)。
         sat_mix: f32,
     },
+    Delay(DelaySettings),
+    Reverb(ReverbSettings),
 }
 
-/// EQ の設定値を、項目とパラメータの対応 1 つから作る (型、[`EqSettings::PARAMS`]、読み、書き)。
+/// 項目の多いデバイスの設定値を、項目とパラメータの対応 1 つから作る (型、`PARAMS`、読み、書き)。
 /// 項目の名前は、JSON でも画面でも、パラメータの名前と同じ。
-macro_rules! eq_settings {
-    ($($param:ident $field:ident: $type:ident $variant:ident,)*) => {
-        /// EQ の設定値。バンドは低いほうから、ローカット、ローシェルフ、ベル 1、ベル 2、ハイシェルフ、ハイカット。
+macro_rules! settings {
+    ($(#[$doc:meta])* $name:ident; $($param:ident $field:ident: $type:ident $variant:ident,)*) => {
+        $(#[$doc])*
         #[derive(Debug, Clone, Copy, Serialize, Deserialize)]
         #[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
-        pub struct EqSettings {
+        pub struct $name {
             $(pub $field: $type,)*
         }
 
-        impl EqSettings {
+        impl $name {
             const PARAMS: &'static [ParamId] = &[$(ParamId::$param,)*];
             /// 項目がそろっているだけの値。[`DeviceSettings::default_of`] が、表の既定値を書き込む。
-            const BLANK: Self = Self { $($field: eq_settings!(@blank $variant),)* };
+            const BLANK: Self = Self { $($field: settings!(@blank $variant),)* };
 
             fn get(&self, param: ParamId) -> Option<ParamValue> {
                 match param {
@@ -193,9 +228,13 @@ macro_rules! eq_settings {
     };
     (@blank Number) => { 0.0 };
     (@blank BandSwitch) => { BandSwitch::Disabled };
+    (@blank DelaySync) => { DelaySync::Free };
+    (@blank DelayMode) => { DelayMode::Stereo };
 }
 
-eq_settings! {
+settings! {
+    /// EQ の設定値。バンドは低いほうから、ローカット、ローシェルフ、ベル 1、ベル 2、ハイシェルフ、ハイカット。
+    EqSettings;
     EqLowCut eq_low_cut: BandSwitch BandSwitch,
     EqLowCutHz eq_low_cut_hz: f32 Number,
     EqLowCutQ eq_low_cut_q: f32 Number,
@@ -220,6 +259,30 @@ eq_settings! {
     EqHighCutQ eq_high_cut_q: f32 Number,
 }
 
+settings! {
+    /// ディレイの設定値。
+    DelaySettings;
+    DelaySync delay_sync: DelaySync DelaySync,
+    DelayTimeMs delay_time_ms: f32 Number,
+    DelayOffsetMs delay_offset_ms: f32 Number,
+    DelayMode delay_mode: DelayMode DelayMode,
+    DelayFeedback delay_feedback: f32 Number,
+    DelayLowCutHz delay_low_cut_hz: f32 Number,
+    DelayHighCutHz delay_high_cut_hz: f32 Number,
+    DelayMix delay_mix: f32 Number,
+}
+
+settings! {
+    /// リバーブの設定値。
+    ReverbSettings;
+    ReverbSize reverb_size: f32 Number,
+    ReverbDecayS reverb_decay_s: f32 Number,
+    ReverbDamping reverb_damping: f32 Number,
+    ReverbPreDelayMs reverb_pre_delay_ms: f32 Number,
+    ReverbWidth reverb_width: f32 Number,
+    ReverbMix reverb_mix: f32 Number,
+}
+
 /// 数を、ビット数 (0..=255 の整数) として読む。整数でなければ `None`。
 fn whole_u8(number: f32) -> Option<u8> {
     (0..=u8::MAX).find(|whole| f32::from(*whole) == number)
@@ -236,6 +299,8 @@ impl DeviceSettings {
             Self::Gain { .. } => DeviceKind::Gain,
             Self::Eq(_) => DeviceKind::Eq,
             Self::Saturator { .. } => DeviceKind::Saturator,
+            Self::Delay(_) => DeviceKind::Delay,
+            Self::Reverb(_) => DeviceKind::Reverb,
         }
     }
 
@@ -267,6 +332,8 @@ impl DeviceSettings {
                 sat_output_db: 0.0,
                 sat_mix: 0.0,
             },
+            DeviceKind::Delay => Self::Delay(DelaySettings::BLANK),
+            DeviceKind::Reverb => Self::Reverb(ReverbSettings::BLANK),
         };
         for param in kind.params() {
             settings.write(*param, param.descriptor().default);
@@ -290,6 +357,8 @@ impl DeviceSettings {
             (Self::Filter { resonance, .. }, ParamId::Resonance) => Some((*resonance).into()),
             (Self::Gain { gain_db }, ParamId::GainDb) => Some((*gain_db).into()),
             (Self::Eq(eq), param) => eq.get(param),
+            (Self::Delay(delay), param) => delay.get(param),
+            (Self::Reverb(reverb), param) => reverb.get(param),
             (Self::Saturator { sat_shape, .. }, ParamId::SatShape) => Some((*sat_shape).into()),
             (Self::Saturator { sat_drive_db, .. }, ParamId::SatDriveDb) => {
                 Some((*sat_drive_db).into())
@@ -336,6 +405,8 @@ impl DeviceSettings {
             (Self::Filter { resonance, .. }, ParamId::Resonance, Number(v)) => *resonance = v,
             (Self::Gain { gain_db }, ParamId::GainDb, Number(v)) => *gain_db = v,
             (Self::Eq(eq), param, value) => return eq.write(param, value),
+            (Self::Delay(delay), param, value) => return delay.write(param, value),
+            (Self::Reverb(reverb), param, value) => return reverb.write(param, value),
             (Self::Saturator { sat_shape, .. }, ParamId::SatShape, ParamValue::SatShape(v)) => {
                 *sat_shape = v;
             }
@@ -438,6 +509,12 @@ pub enum ChainError {
          remove a device before inserting another"
     )]
     Full,
+    /// 長い履歴を持つデバイスが、プロジェクト全体で多すぎる ([`MAX_HISTORY_DEVICES`])。
+    #[error(
+        "a project holds at most {MAX_HISTORY_DEVICES} delays and reverbs, because each keeps seconds of sound in memory: \
+         remove one before inserting another, or share one on a return (return-add, send-set)"
+    )]
+    TooManyHistories,
     /// エフェクトを置けない位置。`first` から `last` までが、いま置ける位置。
     #[error(
         "an effect goes at position {first} to {last}, found {position} (position 1 of a track is the instrument)"
@@ -453,6 +530,25 @@ pub enum ChainError {
     /// リターンかグループのチェーンに、音源がある (ファイルや履歴から来たもの)。
     #[error("only a track has an instrument, not a return or a group")]
     NoPlaceForInstrument,
+}
+
+/// `chains` (プロジェクトのすべてのチェーン) の、長い履歴を持つデバイスが、多すぎないか。
+///
+/// # Errors
+///
+/// 多すぎるとき。場所は、はじめて上限を超えたチェーンの番号 (1 始まり)。
+pub(crate) fn check_histories<'a>(
+    chains: impl IntoIterator<Item = &'a [Device]>,
+) -> Result<(), (usize, ChainError)> {
+    let mut count = 0;
+    for (number, chain) in (1..).zip(chains) {
+        let kinds = chain.iter().map(Device::kind);
+        count += kinds.filter(|kind| kind.keeps_history()).count();
+        if count > MAX_HISTORY_DEVICES {
+            return Err((number, ChainError::TooManyHistories));
+        }
+    }
+    Ok(())
 }
 
 /// チェーン全体が決まりどおりか (コマンドを通らずに来たトラックのためのもの)。

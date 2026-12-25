@@ -7,13 +7,13 @@
 
 use aoto_core::strategies::routing;
 use aoto_core::{
-    Command, DeviceKind, Filter, Generation, LaunchQuantize, MixParam, ParamId, ParamValue,
-    Project, Session, SongPosition, Track, TrackId, TrackRole, MAX_EFFECTS_PER_TRACK,
+    Command, DelaySync, DeviceKind, Filter, Generation, LaunchQuantize, MixParam, ParamId,
+    ParamValue, Project, Session, SongPosition, Track, TrackId, TrackRole, MAX_EFFECTS_PER_TRACK,
     MAX_GROUP_DEPTH, MAX_RETURNS, MAX_TRACKS,
 };
 use aoto_engine::chain::TailBound;
 use aoto_engine::meters::{Board, Follower};
-use aoto_engine::plan::RenderPlan;
+use aoto_engine::plan::{Planner, RenderPlan};
 use aoto_engine::route::MAX_COMPENSATION_FRAMES;
 use aoto_engine::{analyze, render_blocks, render_offline, Engine, Export};
 use proptest::prelude::*;
@@ -359,7 +359,7 @@ proptest! {
 
 /// 余韻を持つデバイスを、声とバスのどれかに挿す。
 fn colouring() -> impl Strategy<Value = Vec<Command>> {
-    (1..=STRIPS, 0usize..6).prop_map(|(track, kind)| {
+    (1..=STRIPS, 0usize..8).prop_map(|(track, kind)| {
         let at = if track <= VOICES { 2 } else { 1 };
         match kind {
             0 => vec![
@@ -377,6 +377,17 @@ fn colouring() -> impl Strategy<Value = Vec<Command>> {
                 device: at.into(),
                 position: at + 1,
             }],
+            // 止めたあと、また鳴る: 間隔は 10 ms。
+            4 => vec![
+                insert(track, at, DeviceKind::Delay),
+                set(track, at, ParamId::DelaySync, DelaySync::Free),
+                set(track, at, ParamId::DelayTimeMs, 10.0),
+            ],
+            5 => vec![
+                insert(track, at, DeviceKind::Reverb),
+                set(track, at, ParamId::ReverbSize, 0.2),
+                set(track, at, ParamId::ReverbMix, 1.0),
+            ],
             _ => vec![insert(track, at, DeviceKind::Saturator)],
         }
     })
@@ -410,6 +421,8 @@ proptest! {
         cuts in prop::collection::vec(1usize..700, 1..12),
     ) {
         let (mut whole, mut cut) = (Engine::new(RATE), Engine::new(RATE));
+        // 片方は、アプリと同じに、続けて作った計画: 長い履歴の置き場は、デバイスに 1 つ。
+        let mut planner = Planner::new(RATE);
         let mut session = desk();
         let mut sizes = cuts.iter().cycle();
         for (commands, frames) in &steps {
@@ -420,7 +433,10 @@ proptest! {
             let mut heard = Vec::new();
             while heard.len() < frames * 2 {
                 let size = sizes.next().expect("cycle").min(&(frames - heard.len() / 2)).to_owned();
-                heard.extend(play(&mut cut, &session, size));
+                let same = planner.plan(Generation::FIRST, session.project(), session.runtime());
+                let mut block = vec![0.0; size * 2];
+                cut.render(&same, &mut block);
+                heard.extend(block);
             }
             prop_assert!(bits(&heard) == bits(&expected), "{:?}", commands);
             prop_assert_eq!(levels(&cut), levels(&whole));
@@ -1419,22 +1435,49 @@ fn moving_a_device_while_sounding_does_not_step() {
         ]
         .concat(),
     );
-    let steady = step(&once(&base, 20_000)[4_000..]);
     let shifts: [(&str, Vec<Command>); 4] = [
         ("late before the gain", vec![shift(1, 6, 5)]),
         ("filter behind the late one", vec![shift(1, 4, 6)]),
         ("group", vec![shift(2, 1, 2)]),
         ("two at once", vec![shift(1, 6, 2), shift(1, 5, 3)]),
     ];
-    for (what, commands) in shifts {
-        let moved = edited(&base, &commands);
+    // 長い履歴を持つデバイスは、動かす前の並びと同じ置き場を使い続ける。フィルターより前に動かして戻すことはしない: そのあいだに
+    // 覚えた鋸波の角が、フィルターを通らずに繰り返される (そういう音で、飛びではない)。
+    let echoing = edited(
+        &base,
+        &[
+            insert(1, 5, DeviceKind::Delay),
+            set(1, 5, ParamId::DelaySync, DelaySync::Free),
+            set(1, 5, ParamId::DelayTimeMs, 2.0),
+            set(1, 5, ParamId::DelayFeedback, 0.3),
+            insert(1, 6, DeviceKind::Reverb),
+            set(1, 6, ParamId::ReverbDecayS, 0.1),
+        ],
+    );
+    let echoes: [(&str, Vec<Command>); 3] = [
+        ("delay over the gain", vec![shift(1, 5, 7)]),
+        ("reverb over the late one", vec![shift(1, 6, 8)]),
+        ("delay over the reverb", vec![shift(1, 5, 6)]),
+    ];
+    let shifts = shifts
+        .into_iter()
+        .map(|(what, commands)| (&base, what, commands));
+    let echoes = echoes
+        .into_iter()
+        .map(|(what, commands)| (&echoing, what, commands));
+    for (base, what, commands) in shifts.chain(echoes) {
+        // やまびこと響きは、動かす前の音が消えきるまで違う。
+        let end = if base == &echoing { 20_000 } else { 2_000 };
+        let moved = edited(base, &commands);
+        let steady = [base, &moved].map(|session| step(&once(session, 20_000)[4_000..]));
+        let steady = steady[0].max(steady[1]);
         for blocks in [
-            vec![(&moved, 2_000)],
-            vec![(&moved, 100), (&base, 60), (&moved, 2_000)],
+            vec![(&moved, end)],
+            vec![(&moved, 100), (base, 60), (&moved, end)],
         ] {
             for at in [6_000, 6_111, 6_257, 6_390, 6_500, 6_640] {
                 let mut engine = Engine::new(RATE);
-                let mut heard = play(&mut engine, &base, at);
+                let mut heard = play(&mut engine, base, at);
                 for (session, frames) in &blocks {
                     heard.extend(play(&mut engine, session, *frames));
                 }

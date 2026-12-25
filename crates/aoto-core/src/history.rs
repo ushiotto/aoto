@@ -343,9 +343,11 @@ fn insert_track(project: &mut Project, track: usize, value: &Track) -> Result<()
         check_clip(clip)?;
     }
     project.tracks.insert(index, value.clone());
-    keep_routed(project, |project| {
+    let remove = |project: &mut Project| {
         project.tracks.remove(index);
-    })
+    };
+    keep_histories(project, remove)?;
+    keep_routed(project, remove)
 }
 
 fn remove_track(project: &mut Project, track: usize, value: &Track) -> Result<(), CommandError> {
@@ -365,6 +367,18 @@ fn keep_routed(
     revert: impl FnOnce(&mut Project),
 ) -> Result<(), CommandError> {
     let checked = project.check_routing();
+    checked.map_err(|(_, error)| {
+        revert(project);
+        error.into()
+    })
+}
+
+/// 適用し終えた変更のあと、長い履歴を持つデバイスが多すぎないかを確かめる。だめなら `revert` で戻して断る。
+fn keep_histories(
+    project: &mut Project,
+    revert: impl FnOnce(&mut Project),
+) -> Result<(), CommandError> {
+    let checked = project.check_histories();
     checked.map_err(|(_, error)| {
         revert(project);
         error.into()
@@ -407,7 +421,11 @@ fn insert_device(
     }
     value.settings.check()?;
     chain.insert(index, *value);
-    Ok(())
+    keep_histories(project, |project| {
+        if let Ok(track) = track_at(project, track) {
+            track.devices.remove(index);
+        }
+    })
 }
 
 fn remove_device(

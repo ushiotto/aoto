@@ -14,11 +14,11 @@
 #![cfg(test)]
 
 use aoto_core::{
-    BandSwitch, Command, DeviceKind, Filter, Generation, ParamId, ParamValue, Range, SampleRate,
-    Session, SongPosition,
+    BandSwitch, Command, DelaySync, DeviceKind, Filter, Generation, ParamId, ParamValue, Range,
+    SampleRate, Session, SongPosition,
 };
 use aoto_engine::chain::{latency, BYPASS, INAUDIBLE};
-use aoto_engine::plan::RenderPlan;
+use aoto_engine::plan::{Planner, RenderPlan};
 use aoto_engine::Engine;
 use proptest::prelude::*;
 
@@ -468,9 +468,17 @@ fn a_full_chain_processes_every_effect_and_one_more_device_is_refused() {
     }
 }
 
-/// EQ とサチュレーターのパラメータと、その範囲の値 (端を含む)。
+/// あとから足した種類。
+const ADDED: [DeviceKind; 4] = [
+    DeviceKind::Eq,
+    DeviceKind::Saturator,
+    DeviceKind::Delay,
+    DeviceKind::Reverb,
+];
+
+/// [`ADDED`] のパラメータと、その範囲の値 (端を含む)。
 fn added_param() -> impl Strategy<Value = (ParamId, ParamValue)> {
-    let params = [DeviceKind::Eq, DeviceKind::Saturator].map(DeviceKind::params);
+    let params = ADDED.map(DeviceKind::params);
     (prop::sample::select(params.concat()), 0u8..=20).prop_map(|(param, step)| {
         let value = match param.descriptor().range {
             Range::Number { min, max, .. } => {
@@ -527,7 +535,7 @@ fn chain_edit() -> impl Strategy<Value = Command> {
             ParamId::GainDb,
             f32::from(db)
         )),
-        // EQ とサチュレーターのパラメータ (そのデバイスでなければ断られる)。
+        // 足した種類のパラメータ (そのデバイスでなければ断られる)。
         (device.clone(), added_param())
             .prop_map(|(device, (param, value))| set(device, param, value)),
         (device.clone(), prop::sample::select(kinds)).prop_map(move |(position, kind)| {
@@ -574,13 +582,22 @@ proptest! {
         steps in prop::collection::vec((chain_edit(), 1usize..900), 1..24),
         cuts in prop::collection::vec(1usize..300, 1..8),
     ) {
-        // EQ (2 番め) とサチュレーター (3 番め) も、最初から鳴っている。
-        let mut session = with_added(&playing(), &[]);
+        // EQ (2 番め) とサチュレーター (3 番め)、ディレイとリバーブも、最初から鳴っている。
+        let insert = |position, kind| Command::DeviceInsert { track: 1.into(), position, kind };
+        let mut session = with_added(&playing(), &[
+            insert(4, DeviceKind::Delay),
+            set(4, ParamId::DelaySync, DelaySync::Free),
+            set(4, ParamId::DelayTimeMs, 3.0),
+            insert(5, DeviceKind::Reverb),
+            set(5, ParamId::ReverbSize, 0.0),
+        ]);
+        // 片方は、アプリと同じに、続けて作った計画 (長い履歴の置き場は、デバイスに 1 つ)。もう片方は、毎回べつの置き場。
+        let mut planner = Planner::new(RATE);
         let mut whole = Engine::new(RATE);
         let mut pieces = Engine::new(RATE);
         for (command, frames) in steps {
             let _ = session.dispatch(&command);
-            let plan = plan(&session);
+            let plan = planner.plan(Generation::FIRST, session.project(), session.runtime());
             // 1 つの計画の置き場を受け取れるのは、1 つのエンジンだけ。
             let same = plan.clone();
             let mut expected = vec![0.0f32; frames * 2];
@@ -658,10 +675,10 @@ fn the_state_of_the_new_devices_survives_a_plan_switch_by_id() {
     }
 }
 
-/// バイパスの切り替えは、どの種類のデバイスでも、音を飛ばさない: 2 つの音 (切り替えなかった音と、ずっとそうだった音) の
+/// バイパスの切り替えも、鳴っているチェーンに挿す・抜くのも (#122)、どの種類のデバイスでも、音を飛ばさない: 2 つの音 (切り替えなかった音と、ずっとそうだった音) の
 /// あいだを、[`BYPASS`] の時間をかけて動く。1 フレームの差は、2 つの音のそれぞれの差と、開きの 1/240 までに収まる。
 #[test]
-fn toggling_bypass_crossfades_without_a_click_for_every_kind_of_device() {
+fn toggling_inserting_and_removing_every_kind_of_device_crossfades_without_a_click() {
     let fade = usize::try_from(BYPASS.frames(SampleRate::clamped(RATE))).expect("frames");
     assert_eq!(fade, 240);
     let base = playing();
@@ -695,11 +712,27 @@ fn toggling_bypass_crossfades_without_a_click_for_every_kind_of_device() {
                 set(2, ParamId::EqBell1Db, 18.0),
             ],
             DeviceKind::Saturator => vec![set(2, ParamId::SatDriveDb, 24.0)],
+            DeviceKind::Delay => vec![
+                set(2, ParamId::DelaySync, DelaySync::Free),
+                set(2, ParamId::DelayTimeMs, 20.0),
+                set(2, ParamId::DelayMix, 1.0),
+            ],
+            DeviceKind::Reverb => vec![
+                set(2, ParamId::ReverbPreDelayMs, 0.0),
+                set(2, ParamId::ReverbMix, 1.0),
+            ],
             DeviceKind::Instrument => Vec::new(),
         });
         let on = edited(&base, &commands);
         let off = edited(&on, &[bypass(2, true)]);
-        for (from, to) in [(&on, &off), (&off, &on)] {
+        let without = edited(
+            &on,
+            &[Command::DeviceRemove {
+                track: 1.into(),
+                device: 2.into(),
+            }],
+        );
+        for (from, to) in [(&on, &off), (&off, &on), (&on, &without), (&without, &on)] {
             let kept = samples(&render(&[(from, FIRST + 1_000)]));
             let always = samples(&render(&[(to, FIRST + 1_000)]));
             let heard = samples(&render(&[(from, FIRST), (to, 1_000)]));
@@ -735,9 +768,19 @@ fn toggling_bypass_crossfades_without_a_click_for_every_kind_of_device() {
                 | DeviceKind::Crush
                 | DeviceKind::Gain
                 | DeviceKind::Saturator => true,
-                DeviceKind::Instrument | DeviceKind::Filter | DeviceKind::Eq => false,
+                DeviceKind::Instrument
+                | DeviceKind::Filter
+                | DeviceKind::Eq
+                | DeviceKind::Delay
+                | DeviceKind::Reverb => false,
             };
-            if seamless || from.project() == on.project() {
+            // 挿した遅れのあるデバイスは、履歴が溜まるまで待ってからつなぐ (`tests/routing.rs`)。抜いた遅れのあるデバイスは、
+            // つなぐあいだ、元の音も遅れている。
+            let late = latency(kind).get() > 0;
+            let toggled = [from, to]
+                .iter()
+                .all(|session| session.project().tracks[0].devices.len() == 2);
+            if (toggled || !late) && (seamless || from.project() == on.project()) {
                 // どちら向きでも、ちょうど 5 ms で着く。
                 let end = (FIRST + fade) * 2;
                 assert_eq!(heard[end..], always[end..], "{kind:?}");
@@ -1034,18 +1077,17 @@ proptest! {
     #[test]
     fn extreme_motion_of_the_new_devices_stays_finite_at_every_rate(
         rate in prop::sample::select(&[8_000u32, 44_100, 48_000, 192_000, 768_000][..]),
-        kinds in prop::collection::vec(any::<bool>(), 1..=11),
+        kinds in prop::collection::vec(prop::sample::select(&ADDED[..]), 1..=11),
         moves in prop::collection::vec((2usize..13, added_param(), 1usize..200), 1..60),
     ) {
         let mut session = playing();
-        for eq in kinds {
-            let kind = if eq { DeviceKind::Eq } else { DeviceKind::Saturator };
+        for kind in kinds {
             let insert = Command::DeviceInsert { track: 1.into(), position: 2, kind };
             run(&mut session, &[insert]);
         }
-        let mut engine = Engine::new(rate);
+        let (mut engine, mut planner) = (Engine::new(rate), Planner::new(rate));
         let mut listen = |session: &Session, frames: usize| {
-            let plan = RenderPlan::new(Generation::FIRST, session.project(), session.runtime(), rate);
+            let plan = planner.plan(Generation::FIRST, session.project(), session.runtime());
             let mut out = vec![0.0f32; frames * 2];
             engine.render(&plan, &mut out);
             out
