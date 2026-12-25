@@ -10,6 +10,7 @@ mod dir;
 mod files;
 pub mod format;
 mod identity;
+mod kinds;
 pub mod migrations;
 mod moves;
 pub mod progress;

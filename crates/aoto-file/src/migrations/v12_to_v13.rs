@@ -5,7 +5,8 @@
 
 use serde_json::Value;
 
-use super::{kinds, Refusal, Step};
+use super::{Refusal, Step};
+use crate::kinds;
 
 pub const STEP: Step = Step {
     from: 12,

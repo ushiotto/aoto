@@ -2,7 +2,7 @@
 
 use serde_json::Value;
 
-use super::Refusal;
+use crate::migrations::Refusal;
 
 fn is_new<'a>(device: &'a Value, kinds: &[&str]) -> Option<&'a str> {
     let kind = device.get("kind").and_then(Value::as_str)?;
