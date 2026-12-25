@@ -583,6 +583,12 @@ impl Project {
         Ok((track_index, index, found))
     }
 
+    /// 位置 `index` (0 始まり) のトラックの ID。`track` は、その位置を指していた selector。
+    fn track_id_at(&self, index: usize, track: TrackRef) -> Result<TrackId, CommandError> {
+        let found = self.tracks.get(index).map(|track| track.id);
+        found.ok_or(CommandError::NoSuchTrack(track))
+    }
+
     /// エフェクトのデバイス (音源ではないもの) の位置。音源を指していたら断る。
     fn effect_position(
         &self,
@@ -711,10 +717,10 @@ impl Project {
                 device,
                 bypassed,
             } => {
-                let (track_index, index, found) = self.effect_position(*track, *device)?;
+                let (track_index, _, found) = self.effect_position(*track, *device)?;
                 Ok(vec![Change::DeviceBypass {
-                    track: track_index + 1,
-                    device: index + 1,
+                    track_id: self.track_id_at(track_index, *track)?,
+                    device_id: found.id,
                     before: found.bypassed,
                     after: *bypassed,
                 }])
@@ -725,7 +731,7 @@ impl Project {
                 param,
                 value,
             } => {
-                let (track_index, index, found) = self.device_position(*track, *device)?;
+                let (track_index, _, found) = self.device_position(*track, *device)?;
                 let missing = ParamError::NoSuchParam {
                     device: found.kind(),
                     param: *param,
@@ -734,8 +740,8 @@ impl Project {
                 let descriptor = param.descriptor();
                 descriptor.check(*value)?;
                 Ok(vec![Change::Param {
-                    track: track_index + 1,
-                    device: index + 1,
+                    track_id: self.track_id_at(track_index, *track)?,
+                    device_id: found.id,
                     param: *param,
                     before,
                     after: descriptor.canonical(*value),

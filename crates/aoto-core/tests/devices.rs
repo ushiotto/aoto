@@ -505,3 +505,90 @@ fn device_edits_do_what_they_say_and_undo_and_redo_restore_the_same_ids() {
     let fresh = devices(&session)[1].id;
     assert!(!start.contains(&fresh) && fresh != inserted.id);
 }
+
+/// 音量のデバイスを 3 つ並べたトラックへの、1 つの編集。
+#[derive(Debug, Clone)]
+enum GainEdit {
+    /// 位置 `device` のデバイスの音量を `db` にする。
+    Set { device: usize, db: i8 },
+    /// 位置 `from` のデバイスを、位置 `to` へ動かす。
+    Move { from: usize, to: usize },
+}
+
+fn gain_edit() -> impl proptest::strategy::Strategy<Value = GainEdit> {
+    use proptest::prelude::*;
+    // 位置 5・6・7 が音量 (新しいトラックの音量と、挿した 2 つ)。
+    prop_oneof![
+        3 => (5usize..=7, -20i8..=20).prop_map(|(device, db)| GainEdit::Set { device, db }),
+        1 => (5usize..=7, 5usize..=7).prop_map(|(from, to)| GainEdit::Move { from, to }),
+    ]
+}
+
+/// デバイスの ID ごとの、音量。
+fn gains(session: &Session) -> std::collections::BTreeMap<aoto_core::DeviceId, ParamValue> {
+    let chain = devices(session).iter();
+    chain
+        .filter_map(|device| Some((device.id, device.settings.get(ParamId::GainDb)?)))
+        .collect()
+}
+
+proptest::proptest! {
+    /// レビュー (#85): パラメータの変更は、デバイスを位置ではなく ID で指す。同じ種類のデバイスを並べ替えながら
+    /// (同じ合言葉のジェスチャーで) 値を動かしても、値はいつも指したデバイスに入り、Undo はそのデバイスの値を戻す。
+    /// 1 つの段にまとまるのは、同じデバイス (同じ ID) の同じパラメータが続いたときだけ。
+    #[test]
+    fn a_parameter_follows_its_device_through_reorders_and_undo_restores_that_device(
+        edits in proptest::collection::vec(gain_edit(), 1..24),
+    ) {
+        use proptest::prelude::*;
+        let mut session = one_track();
+        let track = 1.into();
+        for position in [6, 7] {
+            let kind = DeviceKind::Gain;
+            session.dispatch(&Command::DeviceInsert { track, position, kind }).expect("insert");
+        }
+        let mut model = gains(&session);
+        prop_assert_eq!(model.len(), 3);
+        let base = session.undo_depth();
+        // その深さの履歴の、いちばん新しい状態 (段にまとまると、同じ深さの状態が替わる)。
+        let mut states = vec![model.clone()];
+        let mut last_set = None;
+        for edit in &edits {
+            let depth = session.undo_depth();
+            match *edit {
+                GainEdit::Set { device, db } => {
+                    let id = devices(&session)[device - 1].id;
+                    let command = set(device, ParamId::GainDb, f32::from(db).into());
+                    session.dispatch_with(&command, None, Some("knob")).expect("set");
+                    model.insert(id, f32::from(db).into());
+                    let merged = last_set == Some(id);
+                    prop_assert_eq!(session.undo_depth(), depth + usize::from(!merged), "{:?}", edit);
+                    last_set = Some(id);
+                }
+                GainEdit::Move { from, to } => {
+                    let command = Command::DeviceMove { track, device: from.into(), position: to };
+                    session.dispatch_with(&command, None, Some("knob")).expect("move");
+                    prop_assert_eq!(session.undo_depth(), depth + 1);
+                    last_set = None;
+                }
+            }
+            prop_assert_eq!(&gains(&session), &model, "{:?}", edit);
+            states.truncate(session.undo_depth() - base);
+            states.push(model.clone());
+        }
+        let newest = json(&session);
+        for expected in states.iter().rev().skip(1) {
+            session.dispatch(&Command::Undo).expect("undo");
+            prop_assert_eq!(&gains(&session), expected);
+        }
+        prop_assert_eq!(session.undo_depth(), base);
+        while session.redo_depth() > 0 {
+            session.dispatch(&Command::Redo).expect("redo");
+        }
+        let project = |text: &str| -> serde_json::Value {
+            let session: serde_json::Value = serde_json::from_str(text).expect("json");
+            session["project"].clone()
+        };
+        prop_assert_eq!(project(&json(&session)), project(&newest));
+    }
+}

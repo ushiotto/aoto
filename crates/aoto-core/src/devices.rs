@@ -25,7 +25,13 @@ use crate::parameters::{ParamError, ParamId, ParamValue};
 use crate::project::{Distortion, Filter, Instrument, SameBits};
 
 /// 1 トラックに置けるデバイスの数の上限 (音源を含む)。
+///
+/// 上限を書くのは、ここだけ。コマンドとファイルの検査 ([`ChainError::Full`])、その文面、エンジンが用意する置き場の数
+/// (`aoto-engine` の `chain`) は、どれもこの定数 (と、そこから音源を除いた [`MAX_EFFECTS_PER_TRACK`]) から決まる。
 pub const MAX_DEVICES_PER_TRACK: usize = 16;
+
+/// 1 トラックに置けるエフェクトの数の上限 (チェーンから、先頭の音源を除いた数)。
+pub const MAX_EFFECTS_PER_TRACK: usize = MAX_DEVICES_PER_TRACK - 1;
 
 /// 新しいトラックのチェーン。版 4 までのエンジンが音を加工していた順。
 pub const LEGACY_CHAIN: [DeviceKind; 5] = [
@@ -308,7 +314,10 @@ pub enum ChainError {
          (choose the sound with device-set-param <track> 1 instrument <saw|kick|hat>)"
     )]
     InstrumentIsFixed,
-    #[error("a track holds at most {MAX_DEVICES_PER_TRACK} devices")]
+    #[error(
+        "a track holds at most {MAX_DEVICES_PER_TRACK} devices (the instrument and {MAX_EFFECTS_PER_TRACK} effects): \
+         remove a device before inserting another"
+    )]
     Full,
     /// エフェクトを置けない位置。`last` は、いま置ける最後の位置。
     #[error(

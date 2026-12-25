@@ -54,7 +54,7 @@ use std::sync::Arc;
 
 use crate::command::CommandError;
 use crate::devices::{ChainError, Device, DeviceKind, MAX_DEVICES_PER_TRACK};
-use crate::ids::{Raw, MAX_COUNTER};
+use crate::ids::{DeviceId, Raw, TrackId, MAX_COUNTER};
 use crate::parameters::{ParamError, ParamId, ParamValue};
 use crate::project::{
     check_clip, check_clip_length, check_devices, check_note, check_note_count, check_tempo,
@@ -100,6 +100,7 @@ impl Direction {
 ///
 /// `track` / `device` / `scene` / `note` は 1 始まりの番号で、その変更を適用する時点の並びでの位置。
 /// 足す変更では「足したあとの位置」、消す変更では「消す前の位置」。
+/// `track_id` / `device_id` は ID で、並びが変わっても同じものを指す。
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub(crate) enum Change {
@@ -138,16 +139,18 @@ pub(crate) enum Change {
         from: usize,
         to: usize,
     },
+    /// デバイスのバイパスの書き換え。宛先は、位置ではなく ID ([`Change::Param`] と同じ)。
     DeviceBypass {
-        track: usize,
-        device: usize,
+        track_id: TrackId,
+        device_id: DeviceId,
         before: bool,
         after: bool,
     },
-    /// デバイスのパラメータ 1 つの書き換え。宛先は、トラックとデバイスの位置と、パラメータの名前。
+    /// デバイスのパラメータ 1 つの書き換え。宛先は、トラックの ID とデバイスの ID と、パラメータの名前。
+    /// 位置ではない: デバイスを並べ替えても、同じデバイスを指す。その ID のデバイスが、その ID のトラックになければ、断る。
     Param {
-        track: usize,
-        device: usize,
+        track_id: TrackId,
+        device_id: DeviceId,
         param: ParamId,
         before: ParamValue,
         after: ParamValue,
@@ -336,16 +339,19 @@ fn move_device(
     Ok(())
 }
 
-fn device_at(
+/// ID が `track_id` のトラックの、ID が `device_id` のデバイスと、チェーンの中の位置 (0 始まり)。
+fn device_by_id(
     project: &mut Project,
-    track: usize,
-    device: usize,
-) -> Result<&mut Device, CommandError> {
-    let chain = &mut track_at(project, track)?.devices;
-    let index = position(device, chain.len(), &format!("device of track {track},"))?;
+    track_id: TrackId,
+    device_id: DeviceId,
+) -> Result<(usize, &mut Device), CommandError> {
+    let track = project.tracks.iter_mut().find(|track| track.id == track_id);
+    let track = track.ok_or_else(|| broken(format!("there is no track {track_id}")))?;
+    let chain = track.devices.iter_mut().enumerate();
     chain
-        .get_mut(index)
-        .ok_or_else(|| broken(format!("track {track} has no device {device}")))
+        .into_iter()
+        .find(|(_, device)| device.id == device_id)
+        .ok_or_else(|| broken(format!("track {track_id} has no device {device_id}")))
 }
 
 fn insert_scene(project: &mut Project, scene: usize, value: &Scene) -> Result<(), CommandError> {
@@ -489,20 +495,21 @@ impl Change {
             }
             (
                 Self::DeviceBypass {
-                    track,
-                    device,
+                    track_id,
+                    device_id,
                     before,
                     after,
                 },
                 _,
             ) => {
                 let (from, to) = direction.pick(before, after);
-                let chain = &track_at(project, *track)?.devices;
-                effect_at(chain, *track, *device)?;
-                let target = device_at(project, *track, *device)?;
+                let (index, target) = device_by_id(project, *track_id, *device_id)?;
+                if index == 0 {
+                    return Err(ChainError::InstrumentIsFixed.into());
+                }
                 if target.bypassed != *from {
                     return Err(broken(format!(
-                        "the bypass of device {device} of track {track} is not the one that was recorded"
+                        "the bypass of device {device_id} of track {track_id} is not the one that was recorded"
                     )));
                 }
                 target.bypassed = *to;
@@ -510,8 +517,8 @@ impl Change {
             }
             (
                 Self::Param {
-                    track,
-                    device,
+                    track_id,
+                    device_id,
                     param,
                     before,
                     after,
@@ -519,7 +526,7 @@ impl Change {
                 _,
             ) => {
                 let (from, to) = direction.pick(before, after);
-                let target = device_at(project, *track, *device)?;
+                let (_, target) = device_by_id(project, *track_id, *device_id)?;
                 let missing = ParamError::NoSuchParam {
                     device: target.kind(),
                     param: *param,
@@ -527,7 +534,7 @@ impl Change {
                 let current = target.settings.get(*param).ok_or(missing)?;
                 if !current.same_bits(from) {
                     return Err(broken(format!(
-                        "{param} of device {device} of track {track} is not {from}"
+                        "{param} of device {device_id} of track {track_id} is not {from}"
                     )));
                 }
                 target.settings.set(*param, *to)?;
@@ -732,47 +739,48 @@ impl Change {
             }),
             (
                 Self::DeviceBypass {
-                    track,
-                    device,
+                    track_id,
+                    device_id,
                     before,
                     after,
                 },
                 Self::DeviceBypass {
-                    track: same_track,
-                    device: same_device,
+                    track_id: same_track,
+                    device_id: same_device,
                     before: joint,
                     after: newer,
                 },
-            ) if (track, device) == (same_track, same_device) && after == joint => {
+            ) if (track_id, device_id) == (same_track, same_device) && after == joint => {
                 Some(Self::DeviceBypass {
-                    track: *track,
-                    device: *device,
+                    track_id: *track_id,
+                    device_id: *device_id,
                     before: *before,
                     after: *newer,
                 })
             }
-            // 同じデバイスの、同じ名前のパラメータだけ。値を変えなかった変更でも、別のパラメータとはまとめない。
+            // 同じデバイス (ID が同じ) の、同じ名前のパラメータだけ。同じ位置にいる別のデバイスとは、まとめない。
+            // 値を変えなかった変更でも、別のパラメータとはまとめない。
             (
                 Self::Param {
-                    track,
-                    device,
+                    track_id,
+                    device_id,
                     param,
                     before,
                     after,
                 },
                 Self::Param {
-                    track: same_track,
-                    device: same_device,
+                    track_id: same_track,
+                    device_id: same_device,
                     param: same_param,
                     before: joint,
                     after: newer,
                 },
-            ) if (track, device, param) == (same_track, same_device, same_param)
+            ) if (track_id, device_id, param) == (same_track, same_device, same_param)
                 && after.same_bits(joint) =>
             {
                 Some(Self::Param {
-                    track: *track,
-                    device: *device,
+                    track_id: *track_id,
+                    device_id: *device_id,
                     param: *param,
                     before: *before,
                     after: *newer,
@@ -1126,7 +1134,8 @@ impl History {
     ///
     /// 確かめること: どの変更も、その時点の状態に合っていて、適用したあとの値がコマンドの範囲に収まること。
     /// 履歴を古い順にたどったとき、ID の指すものが途中で替わらないこと (消えた ID が、あとの段でまた現れない。
-    /// 種類や入っている先が変わらない。同じ状態に同じ ID が 2 つない。まだ配っていない ID がない)。
+    /// 種類 (デバイスなら、どのデバイスか) や入っている先が変わらない。挿したデバイスの ID は、同じ段で抜いたものでもない。
+    /// 同じ状態に同じ ID が 2 つない。まだ配っていない ID がない)。
     /// 位置の番号が、どれも別々で、次に付ける番号より小さいこと。続いているジェスチャーに、その編集があること。
     /// いまの状態から端まで戻って、進んで、また戻ったとき、いまの状態とビットまで同じものに帰ってくること。
     ///
@@ -1242,20 +1251,22 @@ impl History {
 enum Kind {
     Scene,
     Track,
-    Device,
+    /// デバイスは、その種類まで。同じ ID のデバイスが別の種類になることは、ない
+    /// (エンジンは、デバイスの状態を ID に結びつけて持つ)。
+    Device(DeviceKind),
     Clip,
     Note,
 }
 
 impl std::fmt::Display for Kind {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(match self {
-            Self::Scene => "scene",
-            Self::Track => "track",
-            Self::Device => "device",
-            Self::Clip => "clip",
-            Self::Note => "note",
-        })
+        match self {
+            Self::Scene => f.write_str("scene"),
+            Self::Track => f.write_str("track"),
+            Self::Device(kind) => write!(f, "{kind} device"),
+            Self::Clip => f.write_str("clip"),
+            Self::Note => f.write_str("note"),
+        }
     }
 }
 
@@ -1279,10 +1290,14 @@ fn clip_ids(clip: &Clip, track: u64, out: &mut Vec<(u64, Named)>) {
     out.extend(notes.map(|note| (note.id.raw(), (Kind::Note, Some(clip.id.raw())))));
 }
 
+fn device_named(device: &Device, track: Option<u64>) -> Named {
+    (Kind::Device(device.kind()), track)
+}
+
 fn track_ids(track: &Track, out: &mut Vec<(u64, Named)>) {
     out.push((track.id.raw(), (Kind::Track, None)));
     let devices = track.devices.iter();
-    out.extend(devices.map(|device| (device.id.raw(), (Kind::Device, Some(track.id.raw())))));
+    out.extend(devices.map(|device| (device.id.raw(), device_named(device, Some(track.id.raw())))));
     for clip in track.clips.iter().flatten() {
         clip_ids(clip, track.id.raw(), out);
     }
@@ -1385,10 +1400,19 @@ impl Ids {
             | Change::ClipLength { .. }
             | Change::Note { .. } => {}
             Change::DeviceAdded { track, value, .. } => {
-                added.push((value.id.raw(), (Kind::Device, track_id(*track))));
+                // 挿すデバイスは、いつも新しい ID を持つ (`device-insert`)。同じ段で抜いた ID でも、挿し直せない。
+                // 戻ってよいのは、トラックごと戻るとき (`TrackAdded`) だけで、そのときも種類は同じ。
+                let id = value.id.raw();
+                if self.removed_here.contains_key(&id) {
+                    return Err(format!(
+                        "device id {id} was removed in this step and is inserted again: \
+                         an inserted device always gets an id that was never used"
+                    ));
+                }
+                added.push((id, device_named(value, track_id(*track))));
             }
             Change::DeviceRemoved { track, value, .. } => {
-                removed.push((value.id.raw(), (Kind::Device, track_id(*track))));
+                removed.push((value.id.raw(), device_named(value, track_id(*track))));
             }
             Change::TrackAdded { value, .. } => track_ids(value, &mut added),
             Change::TrackRemoved { value, .. } => track_ids(value, &mut removed),
@@ -1594,8 +1618,8 @@ mod tests {
         assert_eq!(length(1, 4.0, 8.0).followed_by(&length(2, 8.0, 2.0)), None);
         assert_eq!(length(1, 4.0, 8.0).followed_by(&tempo(8.0, 2.0)), None);
         let param = |param: ParamId, before: f32, after: f32| Change::Param {
-            track: 1,
-            device: 5,
+            track_id: TrackId::from_raw(1),
+            device_id: DeviceId::from_raw(5),
             param,
             before: before.into(),
             after: after.into(),
@@ -1608,7 +1632,7 @@ mod tests {
         assert_eq!(
             gain(0.0, 4.0).followed_by(&param(ParamId::CutoffHz, 4.0, 6.0)),
             None,
-            "同じデバイスの位置でも、別のパラメータ"
+            "同じデバイスでも、別のパラメータ"
         );
         assert_eq!(
             gain(0.0, 0.0).followed_by(&gain(-0.0, 1.0)),
@@ -1626,8 +1650,8 @@ mod tests {
             "値を変えなくても、別のパラメータの続きにはならない"
         );
         let other_device = Change::Param {
-            track: 1,
-            device: 4,
+            track_id: TrackId::from_raw(1),
+            device_id: DeviceId::from_raw(4),
             param: ParamId::GainDb,
             before: 4.0.into(),
             after: 5.0.into(),

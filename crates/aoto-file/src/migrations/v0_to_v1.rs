@@ -44,11 +44,6 @@ fn fill_tracks(project: &mut Value) {
         return;
     };
     for track in tracks.iter_mut().filter_map(Value::as_object_mut) {
-        // 版 5 からの形 (デバイスチェーンを持つトラック) は、音作りの項目をトラックに持たない。
-        // 封筒のない JSON は版 0 として読むので、いまの形の裸の `Session` もここを通る。
-        if track.contains_key("devices") {
-            continue;
-        }
         for (key, default) in track_defaults() {
             track.entry(key).or_insert(default);
         }

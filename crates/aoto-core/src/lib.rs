@@ -19,6 +19,7 @@ mod time;
 pub use command::{Command, CommandClass, CommandError};
 pub use devices::{
     ChainError, Device, DeviceKind, DeviceSettings, LEGACY_CHAIN, MAX_DEVICES_PER_TRACK,
+    MAX_EFFECTS_PER_TRACK,
 };
 pub use history::{HistoryPlace, InvalidHistory, Position, HISTORY_BYTE_BUDGET, MAX_GESTURE_BYTES};
 pub use ids::{
