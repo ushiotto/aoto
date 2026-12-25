@@ -7,13 +7,22 @@
 //! - `mock::Mock`: テスト用。どのテストもこちらを使い、本物のデバイスは開かない。
 //!
 //! 流れが動いているあいだの知らせ (デバイスがいなくなった、設定が無効になった、既定の出力が替わった、
-//! 処理が間に合わなかった) は、[`Backend::open`] に渡した [`Faults`] に数として届く。
+//! 処理が間に合わなかった) は、[`Backend::open`] に渡した [`Link`] の `faults` に数として届く。
+//!
+//! # デバイスの層が知らせてこないこと (cpal 0.18 の CoreAudio)
+//!
+//! - **既定の出力として開いた流れには、デバイスのレートが外から変えられたことが届かない** (見張っているのは、既定の
+//!   出力が替わったことと、処理が間に合わなかったこと。レートを見張るのは、固定して開いた流れだけ)。だから、制御側が、
+//!   刻みのたびに [`Stream::device_rate`] を読んで、自分で比べる (デバイス 1 つの性質を読むだけで、一覧は調べない)。
+//! - **流れを開いている最中 (見張りを始める前) に既定の出力が替わっても、届かない。** 制御側が、開いたあとで
+//!   [`Backend::default_output`] を 1 度確かめる。
+//! - **流れの取っ手を捨てても、コールバックがすぐ壊されるとは限らない** (`audio.rs` の「流れを止めるとき」)。
 
 use std::sync::Arc;
 
 use aoto_ipc::{AudioDevice, AudioFailure, BufferRange};
 
-use crate::audio::{Fault, Faults, Renderer};
+use crate::audio::{Fault, Link, Renderer};
 
 /// 開く流れ。どの項目も、[`Backend::devices`] が返した一覧から決めたもの。
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -45,10 +54,15 @@ impl OpenError {
     }
 }
 
-/// 開いた流れ。捨てると止まり、コールバックに渡した [`Renderer`] も、捨てたスレッドで捨てられる。
+/// 開いた流れ。捨てると、デバイスの層に、止めるよう頼んだことになる。コールバックが、いつ・どのスレッドで壊されるかは、
+/// デバイスの層しだい (止まったことは、[`Link::stopped`] で確かめる)。
 pub trait Stream: Send {
     /// 実際のバッファの大きさ (フレーム数)。分からなければ `None`。
     fn buffer_frames(&self) -> Option<u32>;
+
+    /// この流れのデバイスの、いまのサンプルレート (Hz)。読めなければ `None`。
+    /// 刻みのたびに呼ばれる: デバイス 1 つの性質を読むだけにする (一覧を調べない)。
+    fn device_rate(&self) -> Option<u32>;
 }
 
 /// 音声デバイスの層。
@@ -60,7 +74,10 @@ pub trait Backend: Send {
     /// 一覧を取れないとき (説明の文)。
     fn devices(&mut self) -> Result<Vec<AudioDevice>, String>;
 
-    /// `config` の流れを開いて、動かす。データのコールバックは `renderer` を、エラーのコールバックは `faults` を呼ぶ。
+    /// いまの、システムの既定の出力の `id`。無ければ `None`。一覧は調べない (既定のデバイスを 1 つ尋ねるだけ)。
+    fn default_output(&mut self) -> Option<String>;
+
+    /// `config` の流れを開いて、動かす。データのコールバックは `renderer` を、エラーのコールバックは `link.faults` を呼ぶ。
     ///
     /// # Errors
     ///
@@ -69,7 +86,7 @@ pub trait Backend: Send {
         &mut self,
         config: &OpenConfig,
         renderer: Renderer,
-        faults: Arc<Faults>,
+        link: Arc<Link>,
     ) -> Result<Box<dyn Stream>, OpenError>;
 }
 
@@ -119,6 +136,7 @@ pub fn fault_of(kind: cpal::ErrorKind) -> Fault {
         ErrorKind::DeviceNotAvailable => Fault::DeviceLost,
         ErrorKind::StreamInvalidated => Fault::ConfigChanged,
         ErrorKind::DeviceChanged => Fault::DefaultChanged,
+        ErrorKind::PermissionDenied => Fault::PermissionDenied,
         _ => Fault::Other,
     }
 }
@@ -129,6 +147,7 @@ fn open_error(error: &cpal::Error) -> OpenError {
     let failure = match error.kind() {
         ErrorKind::DeviceNotAvailable | ErrorKind::HostUnavailable => AudioFailure::DeviceLost,
         ErrorKind::UnsupportedConfig | ErrorKind::UnsupportedOperation => AudioFailure::Unsupported,
+        ErrorKind::PermissionDenied => AudioFailure::PermissionDenied,
         _ => AudioFailure::OpenFailed,
     };
     OpenError::new(failure, error.to_string())
@@ -189,11 +208,17 @@ impl Backend for Cpal {
             .collect())
     }
 
+    fn default_output(&mut self) -> Option<String> {
+        use cpal::traits::{DeviceTrait, HostTrait};
+        let device = self.host.default_output_device()?;
+        device.id().ok().map(|id| id.to_string())
+    }
+
     fn open(
         &mut self,
         config: &OpenConfig,
         mut renderer: Renderer,
-        faults: Arc<Faults>,
+        link: Arc<Link>,
     ) -> Result<Box<dyn Stream>, OpenError> {
         use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
         let gone = || OpenError::new(AudioFailure::DeviceLost, "the device is not there");
@@ -220,29 +245,38 @@ impl Backend for Cpal {
             .build_output_stream(
                 stream_config,
                 move |data: &mut [f32], _: &cpal::OutputCallbackInfo| renderer.fill(data),
-                move |error: cpal::Error| faults.record(fault_of(error.kind())),
+                move |error: cpal::Error| link.faults.record(fault_of(error.kind())),
                 None,
             )
             .map_err(|error| open_error(&error))?;
         stream.play().map_err(|error| open_error(&error))?;
-        Ok(Box::new(CpalStream(stream)))
+        Ok(Box::new(CpalStream { stream, device }))
     }
 }
 
-/// cpal の流れ。捨てると止まる。
-struct CpalStream(cpal::Stream);
+/// cpal の流れと、そのデバイス。
+struct CpalStream {
+    stream: cpal::Stream,
+    device: cpal::Device,
+}
 
 impl Stream for CpalStream {
     fn buffer_frames(&self) -> Option<u32> {
         use cpal::traits::StreamTrait;
-        self.0.buffer_size().ok()
+        self.stream.buffer_size().ok()
+    }
+
+    fn device_rate(&self) -> Option<u32> {
+        use cpal::traits::DeviceTrait;
+        let config = self.device.default_output_config().ok()?;
+        Some(config.sample_rate())
     }
 }
 
 /// テスト用のデバイスの層。決まったとおりに動き、音は出さない。
 ///
 /// 流れのコールバックは、テストが [`Mock::pump`] で呼ぶ。デバイスを抜く・既定を替える・レートを外から変える・
-/// 処理が間に合わなかったことにする、は、本物の層と同じ口 ([`Faults::record`]) で届く。
+/// 処理が間に合わなかったことにする、は、本物の層と同じ口 (`Faults::record`) で届く。
 ///
 /// 本物の層 (cpal) に合わせてあること:
 ///
@@ -259,12 +293,13 @@ pub mod mock {
     use std::thread::ThreadId;
 
     use super::{AudioDevice, AudioFailure, Backend, BufferRange, OpenConfig, OpenError, Stream};
-    use crate::audio::{Fault, Faults, Renderer};
+    use crate::audio::{Fault, Link, Renderer};
 
     /// コールバックの中身: データのコールバックが持つものと、エラーのコールバックが持つもの。
     struct Callbacks {
         renderer: Renderer,
-        faults: Arc<Faults>,
+        /// エラーのコールバックが持つ口 (持っているだけ。呼ぶのは、テスト: [`Slot::fault`])。
+        _link: Arc<Link>,
     }
 
     /// 開いた流れ 1 つ。
@@ -272,8 +307,8 @@ pub mod mock {
         /// 何番めに開いた流れか (1 から)。
         number: usize,
         config: OpenConfig,
-        /// テストが知らせを届ける口 (デバイスが、エラーのコールバックを呼ぶ)。
-        faults: Arc<Faults>,
+        /// テストが知らせを届ける口 (デバイスが、エラーのコールバックを呼ぶ)。コールバックが壊されたら、手放す。
+        link: Mutex<Option<Arc<Link>>>,
         /// コールバックの中身。壊されたら `None`。コールバックは、この錠の中で動く。
         callbacks: Mutex<Option<Callbacks>>,
     }
@@ -281,6 +316,27 @@ pub mod mock {
     impl Slot {
         fn callbacks(&self) -> MutexGuard<'_, Option<Callbacks>> {
             self.callbacks.lock().expect("lock")
+        }
+
+        /// エラーのコールバックを呼ぶ。
+        fn fault(&self, fault: Fault) {
+            if let Some(link) = &*self.link.lock().expect("lock") {
+                link.faults.record(fault);
+            }
+        }
+
+        /// コールバックを壊す (呼んだスレッドで)。動いているコールバックが終わるのを待つ。`quietly` なら、壊すときに
+        /// 確保も解放も起きないことを確かめる。
+        fn destroy(&self, quietly: bool) {
+            let callbacks = self.callbacks().take();
+            if quietly {
+                assert_no_alloc::assert_no_alloc(|| drop(callbacks));
+            } else {
+                drop(callbacks);
+            }
+            // テストの口は、デバイスの層のものではない: ここで手放す (最後の参照ではない。制御側が持っている)。
+            let link = self.link.lock().expect("lock").take();
+            drop(link);
         }
 
         /// コールバックを 1 度呼ぶ。中身は、確保も解放もしない。壊されていたら `None`。
@@ -309,12 +365,16 @@ pub mod mock {
         overlaps: usize,
         /// 次からの `open` を、この数だけ失敗させる。
         failing_opens: usize,
+        /// そのときの理由 (決めていなければ、開けなかった)。
+        failing_with: Option<AudioFailure>,
         /// `devices` を失敗させるか。
         listing_fails: bool,
         /// 開こうとした設定 (失敗したものも)。
         attempts: Vec<OpenConfig>,
         /// 一覧を調べた回数。
         listings: usize,
+        /// 動いている流れのデバイスの、いまのレートを読んだ回数。
+        rate_reads: usize,
         /// 次の `open` の最中に、システムの既定の出力を、これに替える (開いた流れには、替わったことが届かない:
         /// 見張りを始める前に替わった)。
         default_during_open: Option<String>,
@@ -391,7 +451,7 @@ pub mod mock {
             }
             if let Some(running) = &state.running {
                 if running.config.device == id {
-                    running.faults.record(Fault::DeviceLost);
+                    running.fault(Fault::DeviceLost);
                 }
             }
         }
@@ -405,7 +465,7 @@ pub mod mock {
             }
             if let Some(running) = &state.running {
                 if running.config.device != id {
-                    running.faults.record(Fault::DefaultChanged);
+                    running.fault(Fault::DefaultChanged);
                 }
             }
         }
@@ -432,7 +492,7 @@ pub mod mock {
             }
             if let Some(running) = &state.running {
                 if changed && running.config.device == id && !running.config.as_default {
-                    running.faults.record(Fault::ConfigChanged);
+                    running.fault(Fault::ConfigChanged);
                 }
             }
         }
@@ -440,7 +500,7 @@ pub mod mock {
         /// 動いている流れに、知らせを届ける (デバイスが、エラーのコールバックを呼ぶ)。
         pub fn fault(&self, fault: Fault) {
             if let Some(running) = &self.state().running {
-                running.faults.record(fault);
+                running.fault(fault);
             }
         }
 
@@ -450,14 +510,23 @@ pub mod mock {
         }
 
         /// 動いている流れの、エラーのコールバックが持っている口 (流れを止めたあとも、テストが持ち続けられる)。
-        pub fn faults(&self) -> Option<Arc<Faults>> {
+        pub fn link(&self) -> Option<Arc<Link>> {
             let state = self.state();
-            state.running.as_ref().map(|slot| Arc::clone(&slot.faults))
+            let running = state.running.as_ref()?;
+            let link = running.link.lock().expect("lock");
+            link.as_ref().map(Arc::clone)
         }
 
         /// 次からの `open` を、`count` 回失敗させる。
         pub fn fail_opens(&self, count: usize) {
-            self.state().failing_opens = count;
+            self.fail_opens_with(count, AudioFailure::OpenFailed);
+        }
+
+        /// 次からの `open` を、`count` 回、`failure` で失敗させる。
+        pub fn fail_opens_with(&self, count: usize, failure: AudioFailure) {
+            let mut state = self.state();
+            state.failing_with = Some(failure);
+            state.failing_opens = count;
         }
 
         /// デバイスの一覧を取れなくする・取れるようにする。
@@ -507,8 +576,7 @@ pub mod mock {
         pub fn release(&self) -> usize {
             let lingering = std::mem::take(&mut self.state().lingering);
             for slot in &lingering {
-                let callbacks = slot.callbacks().take();
-                assert_no_alloc::assert_no_alloc(|| drop(callbacks));
+                slot.destroy(true);
             }
             lingering.len()
         }
@@ -557,18 +625,31 @@ pub mod mock {
         pub fn listings(&self) -> usize {
             self.state().listings
         }
+
+        /// 動いている流れのデバイスの、いまのレートを読んだ回数 (刻みごとに 1 回)。
+        pub fn rate_reads(&self) -> usize {
+            self.state().rate_reads
+        }
     }
 
     /// 開いた流れの取っ手。捨てると、その流れが止まる ([`Mock::linger`] のあいだは、止まるのが遅れる)。
     struct Handle {
         state: Arc<Mutex<State>>,
         number: usize,
+        device: String,
         buffer: Option<u32>,
     }
 
     impl Stream for Handle {
         fn buffer_frames(&self) -> Option<u32> {
             self.buffer
+        }
+
+        fn device_rate(&self) -> Option<u32> {
+            let mut state = self.state.lock().expect("lock");
+            state.rate_reads += 1;
+            let device = state.devices.iter().find(|device| device.id == self.device);
+            device.map(|device| device.sample_rate)
         }
     }
 
@@ -592,8 +673,7 @@ pub mod mock {
             };
             // コールバックの中身は、動いているコールバックが終わるのを待って、流れを捨てたスレッドで壊す。
             if let Some(slot) = stopped {
-                let callbacks = slot.callbacks().take();
-                drop(callbacks);
+                slot.destroy(false);
             }
         }
     }
@@ -608,11 +688,17 @@ pub mod mock {
             Ok(state.devices.clone())
         }
 
+        fn default_output(&mut self) -> Option<String> {
+            let state = self.state();
+            let default = state.devices.iter().find(|device| device.is_default);
+            default.map(|device| device.id.clone())
+        }
+
         fn open(
             &mut self,
             config: &OpenConfig,
             renderer: Renderer,
-            faults: Arc<Faults>,
+            link: Arc<Link>,
         ) -> Result<Box<dyn Stream>, OpenError> {
             let mut state = self.state();
             state.attempts.push(config.clone());
@@ -621,7 +707,8 @@ pub mod mock {
             }
             if state.failing_opens > 0 {
                 state.failing_opens -= 1;
-                return Err(OpenError::new(AudioFailure::OpenFailed, "the mock is busy"));
+                let failure = state.failing_with.unwrap_or(AudioFailure::OpenFailed);
+                return Err(OpenError::new(failure, "the mock is busy"));
             }
             let Some(device) = state
                 .devices
@@ -654,12 +741,16 @@ pub mod mock {
             state.running = Some(Arc::new(Slot {
                 number,
                 config: config.clone(),
-                faults: Arc::clone(&faults),
-                callbacks: Mutex::new(Some(Callbacks { renderer, faults })),
+                link: Mutex::new(Some(Arc::clone(&link))),
+                callbacks: Mutex::new(Some(Callbacks {
+                    renderer,
+                    _link: link,
+                })),
             }));
             Ok(Box::new(Handle {
                 state: Arc::clone(&self.state),
                 number,
+                device: config.device.clone(),
                 buffer: config.buffer.or(Some(512)),
             }))
         }

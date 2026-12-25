@@ -310,10 +310,14 @@ impl App {
             Request::Show => {}
             Request::AudioStatus => ask(&mut *self.sound, AudioAsk::Status, &self.document)?,
             Request::AudioDevices => ask(&mut *self.sound, AudioAsk::Devices, &self.document)?,
-            Request::AudioSet { change } => {
+            Request::AudioSet { change, expected } => {
+                without_precondition(expected)?;
                 ask(&mut *self.sound, AudioAsk::Set(change), &self.document)?;
             }
-            Request::AudioRestart => ask(&mut *self.sound, AudioAsk::Restart, &self.document)?,
+            Request::AudioRestart { expected } => {
+                without_precondition(expected)?;
+                ask(&mut *self.sound, AudioAsk::Restart, &self.document)?;
+            }
             Request::Dispatch {
                 command,
                 expected,
@@ -377,7 +381,7 @@ fn reaches_the_sound(request: &Request) -> bool {
         | Request::AudioStatus
         | Request::AudioDevices
         | Request::AudioSet { .. }
-        | Request::AudioRestart => false,
+        | Request::AudioRestart { .. } => false,
         // 編集・Undo・Redo はプロジェクトを、再生のコマンドは再生の状態を変える。
         // バッチは、中のコマンドがいくつあっても 1 つの依頼なので、渡すのも 1 度。
         // 新規と開くは、別のプロジェクトに替わり、再生が止まり、世代が進む。
@@ -420,6 +424,11 @@ impl ProjectFile {
             app.execute(request)?;
             Ok(app.document.into_session())
         };
+        // 音声の依頼は、読むだけのものも、起動中のアプリが要る。プロジェクトファイルを読む前に断る
+        // (ファイルが壊れていても、答えは同じ)。
+        if matches!(request, Request::AudioStatus | Request::AudioDevices) {
+            return Err(Error::Audio(AudioRefusal::needs_app()));
+        }
         match request.class() {
             RequestClass::Read => Ok(run(aoto_file::load_or_default(path)?)?.view()),
             RequestClass::Command(CommandClass::Edit) => aoto_file::edit(path, |session| {
@@ -430,6 +439,16 @@ impl ProjectFile {
             RequestClass::Document => Err(Error::DocumentNeedsApp),
             RequestClass::Settings => Err(Error::Audio(AudioRefusal::needs_app())),
         }
+    }
+}
+
+/// 音声の依頼に、文書の前提が付いていないことを確かめる。付いていたら、断る: 音声の設定は文書の外にあるので、
+/// 前提にできない。読み飛ばすと、頼んだ側は「見ていた文書のときだけ」のつもりで、いつでも実行される。
+fn without_precondition(expected: &aoto_ipc::Expected) -> Result<(), Error> {
+    if *expected == aoto_ipc::Expected::NOTHING {
+        Ok(())
+    } else {
+        Err(Error::Audio(AudioRefusal::precondition()))
     }
 }
 

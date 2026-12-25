@@ -192,6 +192,11 @@ enum CliError {
     )]
     AudioNeedsLive,
     #[error(
+        "the device did not open with these settings, so they were NOT changed. The running stream had to be \
+         stopped for the attempt: it was reopened with the previous settings, or is being retried (see \"audio\")"
+    )]
+    AudioReverted(Box<aoto_ipc::AudioReport>),
+    #[error(
         "--expected-revision and --expected-document go with a command that changes something \
          (not with show or render, which only read, nor with the audio-* settings, which are not part of a document)"
     )]
@@ -354,8 +359,12 @@ fn run_with(cli: &Cli, socket: &Path) -> Result<String, CliError> {
     let file = aoto_app::ProjectFile::at(&cli.project);
     let (shown, source) = if cli.live {
         let answer = run_live(socket, &absolute_paths(request)?)?;
-        if let Some(audio) = &answer.audio {
-            return Ok(serde_json::to_string_pretty(audio)?);
+        if let Some(audio) = answer.audio {
+            // 受け付けられたのに開けなかった設定は、成功として返さない (設定は変わっていない)。
+            if audio.outcome == Some(aoto_ipc::AudioOutcome::Reverted) {
+                return Err(CliError::AudioReverted(audio));
+            }
+            return Ok(serde_json::to_string_pretty(&audio)?);
         }
         let shown = Shown {
             view: answer.view,
@@ -453,14 +462,12 @@ fn request(cli: &Cli, input: impl std::io::Read) -> Result<Request, CliError> {
             device,
             sample_rate,
             buffer,
-        } => Request::AudioSet {
-            change: AudioChange {
-                device: device.clone(),
-                sample_rate: *sample_rate,
-                buffer: *buffer,
-            },
-        },
-        Action::AudioRestart => Request::AudioRestart,
+        } => Request::audio_set(AudioChange {
+            device: device.clone(),
+            sample_rate: *sample_rate,
+            buffer: *buffer,
+        }),
+        Action::AudioRestart => Request::audio_restart(),
     })
 }
 
@@ -528,7 +535,7 @@ fn absolute_paths(request: Request) -> Result<Request, CliError> {
         | Request::AudioStatus
         | Request::AudioDevices
         | Request::AudioSet { .. }
-        | Request::AudioRestart => request,
+        | Request::AudioRestart { .. } => request,
     })
 }
 
@@ -597,6 +604,13 @@ fn failure_report(error: &CliError) -> (String, u8) {
     let mut report = serde_json::Map::new();
     report.insert("error".to_owned(), error.to_string().into());
     let mut code = EXIT_FAILED;
+    if let CliError::AudioReverted(audio) = error {
+        report.insert("kind".to_owned(), "audio_reverted".into());
+        report.insert(
+            "audio".to_owned(),
+            serde_json::to_value(audio).unwrap_or_default(),
+        );
+    }
     if let CliError::App(failure) = error {
         // 断りの JSON は `{"kind": …, ほかの項目}`。文 (`message`) は `error` に入っているので、写さない。
         let known = serde_json::to_value(failure).unwrap_or_default();

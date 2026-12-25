@@ -125,7 +125,7 @@ impl State {
             Request::AudioStatus
             | Request::AudioDevices
             | Request::AudioSet { .. }
-            | Request::AudioRestart => rejected("no audio in this test".to_owned()),
+            | Request::AudioRestart { .. } => rejected("no audio in this test".to_owned()),
         };
         self.inside.fetch_sub(1, Ordering::SeqCst);
         response

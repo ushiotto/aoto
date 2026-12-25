@@ -11,9 +11,9 @@ use std::sync::{Arc, Mutex};
 use aoto_core::{Bpm, Command, SampleFrame, Session, TICKS_PER_BEAT};
 use aoto_engine::plan::RenderPlan;
 use aoto_ipc::{
-    AudioChange, AudioDevice, AudioEventKind, AudioFailure, AudioRefusalReason, AudioReport,
-    AudioSettings, AudioState, AudioStatus, BufferChoice, DeviceChoice, Expected, Failure,
-    RateChoice, Request,
+    AudioChange, AudioDevice, AudioEventKind, AudioFailure, AudioOutcome, AudioRefusalReason,
+    AudioReport, AudioSettings, AudioState, AudioStatus, AudioWarning, BufferChoice, DeviceChoice,
+    Expected, Failure, RateChoice, Request,
 };
 use proptest::prelude::*;
 
@@ -120,7 +120,7 @@ impl Rig {
     }
 
     fn set(&self, change: AudioChange) -> Result<AudioReport, AudioRefusalReason> {
-        self.ask(&Request::AudioSet { change })
+        self.ask(&Request::audio_set(change))
     }
 
     /// いまの文書を、`sample_rate` Hz で鳴らす計画。
@@ -360,53 +360,31 @@ fn retries_wait_longer_each_time_and_stop() {
 }
 
 #[test]
-fn the_position_is_carried_over_by_beat() {
-    use aoto_core::{Beats, SampleRate, TempoClock};
-    let bpm = Bpm::clamped(120.0);
-    // 120 BPM の 4 拍め = 2 秒: 48 kHz で 96,000 フレーム、44.1 kHz で 88,200、96 kHz で 192,000。
-    let four = Located {
-        frame: SampleFrame::new(96_000),
-        beats: Some(Beats::whole(4)),
+fn the_position_is_carried_over_as_the_beat_itself() {
+    use aoto_core::{BeatPosition, Beats};
+    // 拍は、端数まで、そのまま。フレーム (再生を始めてからの時間) は、レートの比で直す。
+    let position = BeatPosition::new(Beats::from_ticks(9_677_203), 0x3333_3333_3333_3333);
+    let stopped = Located {
+        frame: SampleFrame::new(24_001),
+        position: Some(position),
     };
-    for (to, frame) in [(48_000, 96_000), (44_100, 88_200), (96_000, 192_000)] {
-        let carried = carry_over(four, 48_000, bpm, to);
+    for (to, frame) in [(48_000, 24_001), (44_100, 22_050), (96_000, 48_002)] {
+        let carried = carry_over(stopped, 48_000, to);
         assert_eq!(carried.frame.get(), frame);
-        assert_eq!(carried.beats, four.beats);
+        assert_eq!(carried.position, Some(position));
     }
-    // 拍が正: フレームがテンポの変更の前から数えたもの (拍と合わない) でも、拍から決める。
-    let after_a_tempo_change = Located {
-        frame: SampleFrame::new(1_000_000),
-        beats: Some(Beats::whole(4)),
-    };
-    assert_eq!(
-        carry_over(after_a_tempo_change, 48_000, bpm, 48_000)
-            .frame
-            .get(),
-        96_000
-    );
-    // どの拍・どのレートでも、新しい時計がそのフレームで数える拍は、元の拍から 1 フレームぶんも離れない。
-    for ticks in [0u64, 1, 9_676_799, 9_676_800, 123_456_789_012] {
-        for to in [44_100u32, 48_000, 88_200, 192_000] {
-            let located = Located {
-                frame: SampleFrame::ZERO,
-                beats: Some(Beats::from_ticks(ticks)),
-            };
-            let clock = TempoClock::constant(bpm, SampleRate::clamped(to));
-            let frame = carry_over(located, 48_000, bpm, to).frame;
-            assert!(clock.beats_at(frame).ticks() <= ticks);
-            assert!(clock.beats_at(frame.saturating_add(1)).ticks() > ticks);
-        }
-    }
-    // まだ 1 度も鳴らしていない (拍がない): フレームを、レートの比で直す。
+    // まだ 1 度も鳴らしていない (拍がない): 拍は、ないまま。
     let unclocked = Located {
         frame: SampleFrame::new(48_000),
-        beats: None,
+        position: None,
     };
     assert_eq!(
-        carry_over(unclocked, 48_000, bpm, 44_100).frame.get(),
-        44_100
+        carry_over(unclocked, 48_000, 44_100),
+        Located {
+            frame: SampleFrame::new(44_100),
+            position: None
+        }
     );
-    assert_eq!(carry_over(unclocked, 48_000, bpm, 44_100).beats, None);
 }
 
 #[test]
@@ -625,7 +603,7 @@ fn a_fixed_device_that_is_lost_is_retried_with_backoff_a_bounded_number_of_times
     rig.mock.plug(device("mock:b"));
     rig.after(10_000);
     assert_eq!(rig.status().state, FAILED_LOST);
-    let report = rig.ask(&Request::AudioRestart).expect("restart");
+    let report = rig.ask(&Request::audio_restart()).expect("restart");
     assert_eq!(report.status.state, AudioState::Running);
     assert_eq!(rig.mock.running().expect("a stream").device, "mock:b");
     assert_eq!(
@@ -725,7 +703,7 @@ fn a_rate_changed_from_outside_is_followed_and_the_chosen_rate_is_not_forced_bac
     assert_eq!(rig.mock.running().expect("a stream").sample_rate, 48_000);
 
     // 開き直しを頼めば、選んであるレート。
-    let report = rig.ask(&Request::AudioRestart).expect("restart");
+    let report = rig.ask(&Request::audio_restart()).expect("restart");
     assert_eq!(report.status.stream.expect("a stream").sample_rate, 96_000);
     rig.assert_consistent();
 }
@@ -804,7 +782,7 @@ fn a_stream_that_keeps_failing_right_after_it_opens_stops_being_reopened() {
     rig.assert_consistent();
 
     // 開き直して、しばらく動き続ければ、次の知らせには、またすぐ応じる。
-    rig.ask(&Request::AudioRestart).expect("restart");
+    rig.ask(&Request::audio_restart()).expect("restart");
     rig.after(STABLE_MS);
     flip(0);
     flip(1);
@@ -891,7 +869,7 @@ fn an_unsupported_setting_is_refused_with_its_kind_and_the_running_stream_is_unt
         ),
     ];
     for (change, reason) in cases {
-        let request = Request::AudioSet { change };
+        let request = Request::audio_set(change);
         assert_eq!(rig.ask(&request), Err(reason), "{request:?}");
         // CLI への応答にも、同じ種類が入る。
         let response = aoto_app::response(&handle(&rig.state, &request));
@@ -911,12 +889,7 @@ fn an_unsupported_setting_is_refused_with_its_kind_and_the_running_stream_is_unt
     }
     // 一覧を取れないときも。
     rig.mock.fail_listing(true);
-    for request in [
-        Request::AudioDevices,
-        Request::AudioSet {
-            change: rate(96_000),
-        },
-    ] {
+    for request in [Request::AudioDevices, Request::audio_set(rate(96_000))] {
         assert_eq!(
             rig.ask(&request),
             Err(AudioRefusalReason::DevicesUnavailable)
@@ -935,30 +908,43 @@ fn an_unsupported_setting_is_refused_with_its_kind_and_the_running_stream_is_unt
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// 検査を通ったのに、デバイスが開かなかった (ほかのアプリが占有している、など): 前の設定で開き直し、設定は変えずに断る。
+/// 検査を通ったのに、デバイスが開かなかった (ほかのアプリが占有している、など): 動いていた流れは、もう止めてある。
+/// 設定は変えず、前の設定で開き直す。「何も変わっていない」わけではないので、断りではなく、種類つきの答え
+/// (`outcome: reverted`) で知らせる。
 #[test]
-fn a_setting_the_device_refuses_to_open_puts_the_previous_stream_back() {
+fn a_setting_the_device_refuses_to_open_is_answered_as_reverted_and_the_previous_stream_is_put_back(
+) {
     let rig = Rig::playing(two_devices());
     let before = rig.status();
+    rig.told();
     rig.mock.fail_opens(1);
-    assert_eq!(
-        rig.set(device_id("mock:b")),
-        Err(AudioRefusalReason::OpenFailed)
-    );
+    let report = rig.set(device_id("mock:b")).expect("accepted");
+    assert_eq!(report.outcome, Some(AudioOutcome::Reverted));
     let status = rig.status();
+    assert_eq!(report.status, status);
     assert_eq!(status.state, AudioState::Running);
     assert_eq!(status.settings, before.settings);
     assert_eq!(status.stream, before.stream);
-    assert_eq!(kinds(&status), kinds(&before));
+    // 流れを開き直したことは、出来事に残り、画面に届く。
+    assert_eq!(
+        kinds(&status),
+        [AudioEventKind::Started, AudioEventKind::Reverted]
+    );
+    assert_eq!(rig.told().last(), Some(&status));
+    assert_eq!(rig.mock.opened(), 2);
     assert_eq!(rig.mock.latest().expect("a plan"), rig.plan_at(48_000));
     rig.assert_consistent();
+    // 通った設定の答えは `applied`。同じ設定をもう 1 度頼んでも (何もしない)。
+    for _ in 0..2 {
+        let report = rig.set(rate(96_000)).expect("96 kHz");
+        assert_eq!(report.outcome, Some(AudioOutcome::Applied));
+    }
+    rig.set(rate(48_000)).expect("48 kHz");
 
     // 前の設定でも開かなければ、failed になって、開き直しを予定する。設定は、変えない。
     rig.mock.fail_opens(2);
-    assert_eq!(
-        rig.set(device_id("mock:b")),
-        Err(AudioRefusalReason::OpenFailed)
-    );
+    let report = rig.set(device_id("mock:b")).expect("accepted");
+    assert_eq!(report.outcome, Some(AudioOutcome::Reverted));
     let status = rig.status();
     assert_eq!(
         status.state,
@@ -966,13 +952,21 @@ fn a_setting_the_device_refuses_to_open_puts_the_previous_stream_back() {
             reason: AudioFailure::OpenFailed
         }
     );
-    assert_eq!(status.settings, before.settings);
+    assert_eq!(status.settings.device, DeviceChoice::Default);
     assert_eq!(status.retry.map(|retry| retry.attempt), Some(2));
     rig.assert_consistent();
     rig.after(250);
     assert_eq!(rig.status().state, AudioState::Running);
     assert_eq!(rig.mock.running().expect("a stream").device, "mock:a");
     rig.assert_consistent();
+    // 読むだけの依頼と開き直しの答えには、`outcome` は無い。
+    for request in [
+        Request::AudioStatus,
+        Request::AudioDevices,
+        Request::audio_restart(),
+    ] {
+        assert_eq!(rig.ask(&request).expect("answered").outcome, None);
+    }
 }
 
 /// まだ始めていないあいだの設定は、覚えるだけ (流れを開かない)。検査は、する。始めたときに、その設定で開く。
@@ -1113,8 +1107,9 @@ fn rapid_reconfiguration_ends_on_the_last_request_with_one_stream_and_nothing_le
         .any(|sample| *sample != 0.0));
 }
 
-/// 流れを替えても、再生は同じ拍から続く: 新しい流れの最初の音は、新しいレートのエンジンを、止まった拍を含むフレームに
-/// 置いて鳴らしたものと、1 ビットも違わない。途中でテンポを変えていても (フレームからは、拍が求まらない)。
+/// 流れを替えても、再生は同じ拍から続く: 新しい流れの音は、新しいレートのエンジンを、手本のエンジンが止まった位置
+/// (拍。tick に満たない端数まで) に置いて鳴らしたものと、1 ビットも違わない。途中でテンポを変えていても
+/// (フレームからは、拍が求まらない)。手本の位置は、制御側とは別に、手本のエンジンから読む。
 #[test]
 fn reconfiguring_keeps_the_beat_even_after_a_tempo_change() {
     use aoto_engine::Engine;
@@ -1131,28 +1126,20 @@ fn reconfiguring_keeps_the_beat_even_after_a_tempo_change() {
     sound(30_000);
     rig.edit(Command::TempoSet { bpm: 97.0 });
     sound(41_234);
-    let stopped = Located {
-        frame: reference.position(),
-        beats: reference.beats(),
-    };
-    assert!(stopped.beats.is_some());
+    let stopped = reference.beat_position().expect("a clock");
+    assert_eq!(rig.heard_ticks(), stopped.beats().ticks());
 
     for to in [96_000u32, 44_100] {
         rig.set(rate(to)).expect("set");
-        let plan = rig.plan_at(to);
-        let start = carry_over(stopped, 48_000, plan.bpm(), to);
-        // フレームをレートの比で直しただけでは、テンポを変える前のぶんだけ、別の拍になる。
-        assert_ne!(
-            start.frame.get(),
-            stopped.frame.get() * u64::from(to) / 48_000
-        );
+        let frame = reference.position().get() * u64::from(to) / 48_000;
         let mut expected_engine = Engine::new(to);
-        expected_engine.locate(start.frame);
+        expected_engine.locate_beats(SampleFrame::new(frame), stopped);
         let mut expected = vec![0.0f32; 2_000 * 2];
-        expected_engine.render(&plan, &mut expected);
+        expected_engine.render(&rig.plan_at(to), &mut expected);
         // 流れを替えた直後 (1 フレームも鳴らしていない) に、もう 1 度替えても、同じ拍から。
         if to == 96_000 {
             assert_eq!(rig.mock.pump(0).expect("a stream"), [0.0f32; 0]);
+            assert_eq!(rig.heard_ticks(), stopped.beats().ticks());
         } else {
             let heard = rig.mock.pump(2_000).expect("a stream");
             assert!(heard.iter().any(|sample| *sample != 0.0));
@@ -1186,6 +1173,10 @@ fn a_stream_destroyed_late_is_silent_before_its_successor_opens_and_is_freed_by_
     let rig = Arc::new(Rig::playing(vec![device("mock:a")]));
     assert!(sounded(&rig.mock.pump_all(512), 1));
     rig.mock.linger(true);
+    // このテストは、コールバックのスレッドが答えるまで待つ (遅い機械でも、待ちきれずに諦めない)。
+    rig.state
+        .audio()
+        .wait_for_stop(std::time::Duration::from_secs(60));
 
     // コールバックのスレッド: 合図を待って、前の流れの「最後のコールバック」を呼ぶ。
     let go = Arc::new(Barrier::new(2));
@@ -1200,7 +1191,7 @@ fn a_stream_destroyed_late_is_silent_before_its_successor_opens_and_is_freed_by_
     // 制御側のスレッド: 開き直す。
     let control = std::thread::spawn({
         let rig = Arc::clone(&rig);
-        move || rig.ask(&Request::AudioRestart).map(drop)
+        move || rig.ask(&Request::audio_restart()).map(drop)
     });
     // 取っ手が捨てられた (デバイスの層は、まだコールバックを壊していない)。
     while rig.mock.lingering() == 0 {
@@ -1239,11 +1230,76 @@ fn a_stream_destroyed_late_is_silent_before_its_successor_opens_and_is_freed_by_
         let rig = Arc::clone(&rig);
         move || rig.mock.release()
     });
+    // それまでは、制御側が、前の流れの残り (分け合っていたもの) を持っている。
+    assert_eq!(rig.state.audio().retired(), 1);
     assert_eq!(releasing.join().expect("the releasing thread"), 1);
     rig.mock.linger(false);
     rig.after(50);
+    assert_eq!(rig.state.audio().retired(), 0);
     assert!(sounded(&rig.mock.pump_all(512), 2));
     rig.assert_consistent();
+}
+
+/// 取っ手を捨てても、コールバックが「止まった」と答えない (デバイスの層がコールバックを壊さず、呼びもしない) あいだは、
+/// 次の流れを開かない。理由は、種類つきで状態に出る (`not_stopped`)。答えたら、ふつうの開き直しの手順で開く。
+#[test]
+fn a_stream_that_does_not_confirm_it_stopped_keeps_the_next_one_from_opening_with_a_typed_reason() {
+    const NOT_STOPPED: AudioState = AudioState::Failed {
+        reason: AudioFailure::NotStopped,
+    };
+    let rig = Rig::playing(two_devices());
+    rig.mock.pump(512).expect("a stream");
+    rig.mock.linger(true);
+    rig.state
+        .audio()
+        .wait_for_stop(std::time::Duration::from_millis(5));
+
+    // 開き直し: 依頼は通るが、流れは開かない。
+    let report = rig.ask(&Request::audio_restart()).expect("restart");
+    assert_eq!(report.status.state, NOT_STOPPED);
+    assert_eq!(report.status.retry.map(|retry| retry.attempt), Some(2));
+    assert_eq!(rig.mock.opened(), 1);
+    assert_eq!(rig.mock.running(), None);
+    // 設定の依頼: 流れが動いていないので、開けなければ、何も変えずに断る。
+    let before = rig.status();
+    assert_eq!(
+        rig.set(device_id("mock:b")),
+        Err(AudioRefusalReason::OpenFailed)
+    );
+    assert_eq!(rig.status(), before);
+    // 開き直しの時刻が来ても、まだ答えていなければ、開かない。
+    rig.after(250);
+    assert_eq!(rig.status().state, NOT_STOPPED);
+    assert_eq!(rig.mock.opened(), 1);
+    assert_eq!(rig.mock.overlaps(), 0);
+
+    // デバイスの層が、前の流れのコールバックを呼んだ: 止まったと答える (無音を書く)。次の開き直しで、開く。
+    assert!(!sounded(&rig.mock.pump_all(512), 1));
+    rig.after(500);
+    let status = rig.status();
+    assert_eq!(status.state, AudioState::Running);
+    assert_eq!(kinds(&status).last(), Some(&AudioEventKind::Recovered));
+    assert_eq!(rig.mock.opened(), 2);
+    let pumped = rig.mock.pump_all(512);
+    assert!(!sounded(&pumped, 1) && sounded(&pumped, 2));
+    assert_eq!(rig.mock.release(), 1);
+    rig.mock.linger(false);
+    rig.after(50);
+    assert_eq!(rig.state.audio().retired(), 0);
+    rig.assert_consistent();
+
+    // 動いている流れを止めて設定を替えるときも、同じ: 止まったと確かめられなければ、設定は変えず、`reverted` と答える。
+    rig.mock.linger(true);
+    let report = rig.set(device_id("mock:b")).expect("accepted");
+    assert_eq!(report.outcome, Some(AudioOutcome::Reverted));
+    assert_eq!(report.status.state, NOT_STOPPED);
+    assert_eq!(report.status.settings.device, DeviceChoice::Default);
+    assert_eq!(rig.mock.opened(), 2);
+    rig.mock.pump_all(64);
+    rig.after(250);
+    assert_eq!(rig.status().state, AudioState::Running);
+    assert_eq!(rig.mock.running().expect("a stream").device, "mock:a");
+    assert_eq!(rig.mock.overlaps(), 0);
 }
 
 /// 流れごとに、知らせの置き場は別: もう閉じた流れのエラーのコールバックが (デバイスの層の都合で) あとから呼ばれても、
@@ -1251,11 +1307,11 @@ fn a_stream_destroyed_late_is_silent_before_its_successor_opens_and_is_freed_by_
 #[test]
 fn a_fault_from_a_stream_that_was_already_closed_does_not_touch_its_successor() {
     let rig = Rig::playing(two_devices());
-    let old = rig.mock.faults().expect("a stream");
-    rig.ask(&Request::AudioRestart).expect("restart");
+    let old = rig.mock.link().expect("a stream");
+    rig.ask(&Request::audio_restart()).expect("restart");
     let before = rig.status();
-    old.record(Fault::DeviceLost);
-    old.record(Fault::ConfigChanged);
+    old.faults.record(Fault::DeviceLost);
+    old.faults.record(Fault::ConfigChanged);
     rig.after(50);
     assert_eq!(rig.status(), before);
     assert_eq!(rig.mock.opened(), 2);
@@ -1443,16 +1499,115 @@ fn a_default_that_changes_while_the_stream_is_opening_is_followed() {
 #[test]
 fn idle_ticks_never_enumerate_the_devices() {
     let rig = Rig::playing(two_devices());
-    let listings = rig.mock.listings();
+    let (listings, rate_reads) = (rig.mock.listings(), rig.mock.rate_reads());
     for _ in 0..500 {
         rig.after(50);
     }
     assert_eq!(rig.mock.listings(), listings);
+    // 刻みごとに読むのは、動いている流れのデバイスの、いまのレート 1 つだけ。
+    assert_eq!(rig.mock.rate_reads(), rate_reads + 500);
     let stopped = Rig::stopped(two_devices(), Preferences::nowhere());
     for _ in 0..500 {
         stopped.after(50);
     }
     assert_eq!(stopped.mock.listings(), 0);
+}
+
+/// 開き直しを使い切ったあとでも、設定が「既定についていく」なら、既定の出力が替わったときに、もう 1 度だけ試す:
+/// つなぎ直したヘッドホンは、開き直しを頼まなくても戻る。だめなら、また、替わるのを待つ (試し続けない)。
+/// 待っているあいだの刻みは、デバイスの一覧を調べない。
+#[test]
+fn after_giving_up_a_new_default_output_is_tried_once_when_following_the_default() {
+    let rig = Rig::playing(vec![device("mock:a")]);
+    rig.mock.unplug("mock:a");
+    rig.after(50);
+    for attempt in 2..=MAX_ATTEMPTS {
+        rig.after(delay_before(attempt).expect("a delay"));
+    }
+    let gave_up = rig.status();
+    assert_eq!(
+        gave_up.state,
+        AudioState::Failed {
+            reason: AudioFailure::NoDevice
+        }
+    );
+    assert_eq!(kinds(&gave_up).last(), Some(&AudioEventKind::GaveUp));
+    assert_eq!(gave_up.retry, None);
+    // 何も替わらなければ、何もしない (一覧も調べない)。
+    let listings = rig.mock.listings();
+    for _ in 0..100 {
+        rig.after(1_000);
+    }
+    assert_eq!(rig.status(), gave_up);
+    assert_eq!(rig.mock.listings(), listings);
+
+    // 既定の出力が現れたが、開かない: 1 度だけ試して、また、やめる。
+    rig.mock.fail_opens(1_000);
+    rig.mock.plug(AudioDevice {
+        is_default: true,
+        ..device("mock:phones")
+    });
+    rig.after(50);
+    let attempts = rig.mock.attempts().len();
+    let status = rig.status();
+    assert_eq!(kinds(&status).last(), Some(&AudioEventKind::GaveUp));
+    assert_eq!(status.retry, None);
+    for _ in 0..100 {
+        rig.after(1_000);
+    }
+    assert_eq!(rig.mock.attempts().len(), attempts, "試し続けた");
+    assert_eq!(rig.mock.listings(), listings + 1);
+
+    // 既定の出力が、また替わった (つなぎ直した): 開く。
+    rig.mock.fail_opens(0);
+    rig.mock.unplug("mock:phones");
+    rig.after(50);
+    rig.mock.plug(AudioDevice {
+        is_default: true,
+        ..device("mock:phones")
+    });
+    rig.after(50);
+    let status = rig.status();
+    assert_eq!(status.state, AudioState::Running);
+    assert_eq!(rig.mock.running().expect("a stream").device, "mock:phones");
+    let kinds = kinds(&status);
+    assert_eq!(
+        kinds[kinds.len() - 2..],
+        [AudioEventKind::DefaultChanged, AudioEventKind::Recovered]
+    );
+    rig.assert_consistent();
+}
+
+/// OS が音声デバイスを使うことを許可していないときは、そうと分かる理由で知らせる (開けなかった、とは別)。
+/// 開くときに断られても、動いている流れが断られても。
+#[test]
+fn a_denied_permission_is_reported_as_such() {
+    const DENIED: AudioState = AudioState::Failed {
+        reason: AudioFailure::PermissionDenied,
+    };
+    let rig = Rig::stopped(two_devices(), Preferences::nowhere());
+    rig.mock.fail_opens_with(1, AudioFailure::PermissionDenied);
+    rig.state.launch_audio();
+    let status = rig.status();
+    assert_eq!(status.state, DENIED);
+    assert_eq!(rig.told().last().expect("told").state, DENIED);
+    // 許可されたら、次の開き直しで開く。
+    rig.after(250);
+    assert_eq!(rig.status().state, AudioState::Running);
+
+    // 動いている流れが断られた。
+    rig.after(STABLE_MS);
+    rig.mock.fail_opens_with(1, AudioFailure::PermissionDenied);
+    rig.mock.fault(Fault::PermissionDenied);
+    rig.after(50);
+    let status = rig.status();
+    assert_eq!(status.state, DENIED);
+    assert_eq!(
+        kinds(&status).last(),
+        Some(&AudioEventKind::PermissionDenied)
+    );
+    assert_eq!(status.retry.map(|retry| retry.attempt), Some(2));
+    rig.assert_consistent();
 }
 
 /// 「レートが外から変えられた」のは、そのデバイスの話: ほかのデバイスへ移ったら、選んであるレートで開く。
@@ -1463,6 +1618,7 @@ fn a_rate_changed_from_outside_is_remembered_only_for_the_device_it_happened_on(
     rig.mock.set_rate("mock:a", 44_100);
     rig.after(50);
     assert_eq!(rig.mock.running().expect("a stream").sample_rate, 44_100);
+    rig.after(STABLE_MS);
     // mock:a がいなくなって、既定は mock:b に: 選んである 96 kHz で開く (mock:b のいまのレート 44.1 kHz ではなく)。
     rig.mock.unplug("mock:a");
     rig.after(50);
@@ -1567,12 +1723,15 @@ fn a_corrupt_or_unwritable_preferences_file_is_reported_and_does_not_stop_the_ap
         let rig = Rig::stopped(two_devices(), Preferences::at(path.clone()));
         assert_eq!(rig.status().settings, AudioSettings::default());
         assert_eq!(kinds(&rig.status()), [AudioEventKind::PreferencesReset]);
+        assert_eq!(rig.status().warnings, [AudioWarning::PreferencesReset]);
         rig.state.launch_audio();
         assert_eq!(rig.status().state, AudioState::Running);
         assert_eq!(
             kinds(&rig.status()),
             [AudioEventKind::PreferencesReset, AudioEventKind::Started]
         );
+        // あとから起きたことで、注意は消えない。
+        assert_eq!(rig.status().warnings, [AudioWarning::PreferencesReset]);
         rig.assert_consistent();
         assert_eq!(std::fs::read_to_string(&path).expect("read"), text);
     }
@@ -1586,13 +1745,79 @@ fn a_corrupt_or_unwritable_preferences_file_is_reported_and_does_not_stop_the_ap
     let report = rig.set(rate(96_000)).expect("the setting still applies");
     assert_eq!(report.status.settings.sample_rate, RateChoice::Hz(96_000));
     assert_eq!(rig.mock.running().expect("a stream").sample_rate, 96_000);
+    // 書けなかったことは、依頼への答えにも入っている (書くのは、`App` の錠の外。答えは、書いたあとの状態)。
+    assert_eq!(report.status, rig.status());
+    assert_eq!(report.outcome, Some(AudioOutcome::Applied));
     let kinds = kinds(&report.status);
     assert_eq!(
         kinds[kinds.len() - 2..],
         [
-            AudioEventKind::PreferencesNotSaved,
-            AudioEventKind::Reconfigured
+            AudioEventKind::Reconfigured,
+            AudioEventKind::PreferencesNotSaved
         ]
+    );
+    // (この場所は、読むこともできなかった。)
+    assert_eq!(
+        report.status.warnings,
+        [
+            AudioWarning::PreferencesReset,
+            AudioWarning::PreferencesNotSaved
+        ]
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// 設定ファイルについての注意 (読めなかった・書けなかった) は、あとから何が起きても、設定ファイルに書けるまで出し続ける。
+/// 出来事 (最近起きたことの並び) は押し出されるが、注意は押し出されない。
+#[test]
+fn a_preferences_warning_stays_until_a_save_succeeds() {
+    let dir = temp("warnings");
+    let path = dir.join("preferences.json");
+    std::fs::write(&path, "garbage").expect("write");
+    let rig = Rig::stopped(two_devices(), Preferences::at(path.clone()));
+    rig.state.launch_audio();
+    // 出来事が、覚えておく数を超えるまで起こす。
+    for round in 0..AudioStatus::EVENTS {
+        rig.ask(&Request::audio_restart()).expect("restart");
+        rig.mock
+            .set_rate("mock:a", if round % 2 == 0 { 44_100 } else { 96_000 });
+        rig.after(STABLE_MS);
+    }
+    let status = rig.status();
+    assert!(!kinds(&status).contains(&AudioEventKind::PreferencesReset));
+    assert_eq!(status.warnings, [AudioWarning::PreferencesReset]);
+    assert_eq!(std::fs::read_to_string(&path).expect("read"), "garbage");
+    // 断られた設定は、書かない: 注意は、そのまま。
+    assert_eq!(
+        rig.set(rate(12_345)),
+        Err(AudioRefusalReason::UnsupportedSampleRate)
+    );
+    assert_eq!(rig.status().warnings, [AudioWarning::PreferencesReset]);
+    // 設定が通って、書けた: 読めなかったファイルは置き換わり、注意は消える。画面にも、消えた状態が届く。
+    rig.told();
+    let report = rig.set(rate(96_000)).expect("96 kHz");
+    assert_eq!(report.status.warnings, []);
+    assert_eq!(rig.told().last().expect("told").warnings, []);
+    assert_eq!(
+        Preferences::at(path.clone()).load().audio.sample_rate,
+        RateChoice::Hz(96_000)
+    );
+
+    // 書けなくなった (設定ファイルの場所が、フォルダになっている): 注意が出て、開き直しても、消えない。
+    std::fs::remove_file(&path).expect("remove");
+    std::fs::create_dir(&path).expect("dir");
+    let report = rig.set(rate(48_000)).expect("48 kHz");
+    assert_eq!(report.status.warnings, [AudioWarning::PreferencesNotSaved]);
+    rig.ask(&Request::audio_restart()).expect("restart");
+    rig.after(STABLE_MS);
+    assert_eq!(rig.status().warnings, [AudioWarning::PreferencesNotSaved]);
+    // また書けるようになって、次の設定が書けたら、消える。
+    std::fs::remove_dir(&path).expect("remove");
+    let report = rig.set(rate(44_100)).expect("44.1 kHz");
+    assert_eq!(report.status.warnings, []);
+    assert_eq!(
+        Preferences::at(path).load().audio.sample_rate,
+        RateChoice::Hz(44_100)
     );
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -1628,7 +1853,7 @@ fn no_audio_setting_ever_enters_the_project_file_or_the_undo_history() {
         buffer: Some(BufferChoice::Frames(256)),
     })
     .expect("set");
-    rig.ask(&Request::AudioRestart).expect("restart");
+    rig.ask(&Request::audio_restart()).expect("restart");
     rig.ask(&Request::AudioDevices).expect("devices");
     rig.mock.unplug("mock:b");
     rig.after(50);
@@ -1682,7 +1907,7 @@ fn the_callback_body_never_allocates_after_a_reconfiguration_or_a_recovery() {
     let reopen: [&dyn Fn(); 4] = [
         &|| drop(rig.set(rate(96_000)).expect("set")),
         &|| drop(rig.set(device_id("mock:b")).expect("set")),
-        &|| drop(rig.ask(&Request::AudioRestart).expect("restart")),
+        &|| drop(rig.ask(&Request::audio_restart()).expect("restart")),
         &|| {
             rig.mock.set_rate("mock:b", 44_100);
             rig.after(STABLE_MS);
@@ -1775,23 +2000,29 @@ proptest! {
                 }
                 Step::Set(change) => {
                     let before = rig.status();
-                    let request = Request::AudioSet { change: change.clone() };
+                    let request = Request::audio_set(change.clone());
                     match rig.ask(&request) {
                         Ok(report) => {
-                            settings = change.applied_to(&settings);
                             prop_assert_eq!(&report.status, &rig.status());
-                            // 起動していて、設定が変わったなら、その設定で動いている。
-                            if launched && report.status.settings != before.settings {
-                                prop_assert_eq!(report.status.state, AudioState::Running);
+                            if report.outcome == Some(AudioOutcome::Applied) {
+                                settings = change.applied_to(&settings);
+                                // 起動していて、設定が変わったなら、その設定で動いている。
+                                if launched && report.status.settings != before.settings {
+                                    prop_assert_eq!(report.status.state, AudioState::Running);
+                                }
+                            } else {
+                                // 受け付けたのに開けなかった: 動いていた流れを 1 度止めたときだけ。設定は変えない。
+                                prop_assert_eq!(report.outcome, Some(AudioOutcome::Reverted));
+                                prop_assert!(before.stream.is_some(), "{:?}", request);
+                                prop_assert!(report.status.serial > before.serial);
                             }
                         }
-                        // 検査は通ったが開けなかったときだけは、流れを 1 度止めている (設定は変えない)。
-                        Err(AudioRefusalReason::OpenFailed) => {}
+                        // 断った依頼は、何も変えない (状態も、番号も、開き直しの予定も)。
                         Err(_) => prop_assert_eq!(&rig.status(), &before, "{:?}", request),
                     }
                 }
                 Step::Restart => {
-                    let report = rig.ask(&Request::AudioRestart).expect("restart");
+                    let report = rig.ask(&Request::audio_restart()).expect("restart");
                     prop_assert_eq!(&report.status, &rig.status());
                     launched = true;
                 }
@@ -1840,7 +2071,7 @@ proptest! {
                 rig.mock.plug(device(id));
             }
         }
-        let report = rig.ask(&Request::AudioRestart).expect("restart");
+        let report = rig.ask(&Request::audio_restart()).expect("restart");
         prop_assert_eq!(report.status.state, AudioState::Running);
         prop_assert_eq!(&report.status.settings, &settings);
         rig.assert_consistent();
@@ -1858,9 +2089,13 @@ fn audio_script(rig: &Rig, steps: &[Request]) -> serde_json::Value {
         .map(|request| match handle(&rig.state, request) {
             Ok(view) => {
                 // 画面は、状態と一緒に一覧も受け取っておく (偽の API は、次に一覧を読まれたときにも、これを返す)。
-                let status = view.audio.expect("音声の依頼への答え").status;
+                let answered = view.audio.expect("音声の依頼への答え");
                 let devices = rig.ask(&Request::AudioDevices).expect("devices").devices;
-                serde_json::json!({ "request": request, "report": AudioReport { status, devices } })
+                let report = AudioReport {
+                    devices,
+                    ..answered
+                };
+                serde_json::json!({ "request": request, "report": report })
             }
             Err(error) => serde_json::json!({ "request": request, "error": error.to_string() }),
         })
@@ -1890,12 +2125,8 @@ fn audio_scripts_text() -> String {
     let running = audio_script(
         &running,
         &[
-            Request::AudioSet {
-                change: rate(96_000),
-            },
-            Request::AudioSet {
-                change: device_id("mock:interface"),
-            },
+            Request::audio_set(rate(96_000)),
+            Request::audio_set(device_id("mock:interface")),
         ],
     );
     // 固定したデバイスが抜かれて、止まっている。開き直しても、まだいない。既定についていくことにすれば、鳴る。
@@ -1915,13 +2146,11 @@ fn audio_scripts_text() -> String {
     let lost = audio_script(
         &lost,
         &[
-            Request::AudioRestart,
-            Request::AudioSet {
-                change: AudioChange {
-                    device: Some(DeviceChoice::Default),
-                    ..AudioChange::default()
-                },
-            },
+            Request::audio_restart(),
+            Request::audio_set(AudioChange {
+                device: Some(DeviceChoice::Default),
+                ..AudioChange::default()
+            }),
         ],
     );
     format!(

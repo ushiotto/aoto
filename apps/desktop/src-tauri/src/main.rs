@@ -33,6 +33,8 @@ struct AppState {
     /// 音声の流れの持ち主。`App` の中の口 (`audio_control::Port`) と、刻みが分け合う。
     /// 取る順番は、いつも `app` が先 (`App::execute` が、`app` を持ったままここを取るため)。
     audio: Arc<Mutex<Controller>>,
+    /// 設定ファイルに書いているあいだ持つ錠。書く順番を決めるだけのもの (`app` も `audio` も、持ったまま書かない)。
+    saving: Mutex<()>,
 }
 
 impl AppState {
@@ -45,6 +47,7 @@ impl AppState {
         Self {
             app: Mutex::new(App::with_sound(session, port)),
             audio,
+            saving: Mutex::new(()),
         }
     }
 
@@ -60,6 +63,24 @@ impl AppState {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .launch(app.document());
+    }
+
+    fn audio(&self) -> MutexGuard<'_, Controller> {
+        self.audio.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// まだ書いていない音声の設定があれば、設定ファイルに書く。返すのは、書こうとしたか。
+    ///
+    /// ディスクまで届くのを待つ (`fsync`) あいだ、`app` の錠も `audio` の錠も持たない: 編集も、音声の刻みも止めない。
+    /// `saving` を持ったまま、いちばん新しい設定を取り出して書くので、続けて変えても、最後に書かれるのは最後の設定。
+    fn save_preferences(&self) -> bool {
+        let _saving = self.saving.lock().unwrap_or_else(PoisonError::into_inner);
+        let Some((preferences, settings)) = self.audio().take_unsaved() else {
+            return false;
+        };
+        let result = preferences.save(&settings);
+        self.audio().saved(&result);
+        true
     }
 
     /// 音声の片づけの刻みを 1 度 ([`Controller::tick`])。
@@ -81,8 +102,17 @@ fn preferences_at(config_dir: Option<PathBuf>) -> Preferences {
 }
 
 /// GUI からも CLI からも、すべての操作は必ずここを通る。
+///
+/// 音声の設定が変わっていたら、`app` の錠を放したあとで設定ファイルに書き、答えの音声の状態を、書いたあとのものにする
+/// (書けなかったら、その注意が入る)。
 fn handle(state: &AppState, request: &Request) -> Result<View, aoto_app::Error> {
-    state.app().execute(request)
+    let mut view = state.app().execute(request)?;
+    if let Some(report) = &mut view.audio {
+        if state.save_preferences() {
+            report.status = state.audio().status();
+        }
+    }
+    Ok(view)
 }
 
 /// 画面への答え。通らなかった理由は、CLI への応答と同じ種類つきの断り (`{"kind":"stale","message":"…"}`) にする。

@@ -106,6 +106,11 @@ fn audio_report(full: bool) -> AudioReport {
         } else {
             Vec::new()
         },
+        warnings: if full {
+            vec![aoto_ipc::AudioWarning::PreferencesReset]
+        } else {
+            Vec::new()
+        },
     };
     let device = AudioDevice {
         id: String::new(),
@@ -117,6 +122,7 @@ fn audio_report(full: bool) -> AudioReport {
         buffer_frames: Some(BufferRange { min: 0, max: 0 }),
     };
     AudioReport {
+        outcome: full.then_some(aoto_ipc::AudioOutcome::Applied),
         status,
         devices: full.then(|| vec![device]),
     }
@@ -177,24 +183,18 @@ fn samples() -> Vec<String> {
         },
         Request::AudioStatus,
         Request::AudioDevices,
-        Request::AudioSet {
-            change: AudioChange::default(),
-        },
-        Request::AudioSet {
-            change: AudioChange {
-                device: Some(DeviceChoice::Id(String::new())),
-                sample_rate: Some(RateChoice::Hz(0)),
-                buffer: Some(BufferChoice::Frames(0)),
-            },
-        },
-        Request::AudioSet {
-            change: AudioChange {
-                device: Some(DeviceChoice::Default),
-                sample_rate: Some(RateChoice::Default),
-                buffer: Some(BufferChoice::Default),
-            },
-        },
-        Request::AudioRestart,
+        Request::audio_set(AudioChange::default()),
+        Request::audio_set(AudioChange {
+            device: Some(DeviceChoice::Id(String::new())),
+            sample_rate: Some(RateChoice::Hz(0)),
+            buffer: Some(BufferChoice::Frames(0)),
+        }),
+        Request::audio_set(AudioChange {
+            device: Some(DeviceChoice::Default),
+            sample_rate: Some(RateChoice::Default),
+            buffer: Some(BufferChoice::Default),
+        }),
+        Request::audio_restart(),
     ];
     // 接続の最初の 1 行と、依頼を包む封筒。
     let frames = [

@@ -264,6 +264,7 @@ impl FakeAudio {
             }
         }
         Ok(AudioReport {
+            outcome: matches!(ask, AudioAsk::Set(_)).then_some(aoto_ipc::AudioOutcome::Applied),
             status: AudioStatus {
                 serial: 0,
                 state: AudioState::Stopped,
@@ -272,6 +273,7 @@ impl FakeAudio {
                 xruns: 0,
                 retry: None,
                 events: Vec::new(),
+                warnings: Vec::new(),
             },
             devices: matches!(ask, AudioAsk::Devices).then(Vec::new),
         })
@@ -322,7 +324,7 @@ fn locked_by(request: &Request, before: &Document) -> Option<PathBuf> {
         | Request::AudioStatus
         | Request::AudioDevices
         | Request::AudioSet { .. }
-        | Request::AudioRestart => None,
+        | Request::AudioRestart { .. } => None,
     }
 }
 
@@ -364,7 +366,7 @@ fn expected_of(request: &Request) -> Expected {
         | Request::AudioStatus
         | Request::AudioDevices
         | Request::AudioSet { .. }
-        | Request::AudioRestart => Expected::NOTHING,
+        | Request::AudioRestart { .. } => Expected::NOTHING,
         Request::Dispatch { expected, .. }
         | Request::Batch { expected, .. }
         | Request::New { expected }
@@ -381,7 +383,7 @@ fn expecting(request: &Request, expected: Expected) -> Request {
         | Request::AudioStatus
         | Request::AudioDevices
         | Request::AudioSet { .. }
-        | Request::AudioRestart => panic!("show と音声の依頼に前提は付かない"),
+        | Request::AudioRestart { .. } => panic!("show と音声の依頼に前提は付かない"),
         Request::Dispatch { expected: slot, .. }
         | Request::Batch { expected: slot, .. }
         | Request::New { expected: slot }
@@ -1236,7 +1238,7 @@ proptest! {
                 | Request::AudioStatus
                 | Request::AudioDevices
                 | Request::AudioSet { .. }
-                | Request::AudioRestart => false,
+                | Request::AudioRestart { .. } => false,
                 Request::Dispatch { .. }
                 | Request::Batch { .. }
                 | Request::New { .. }
@@ -1252,7 +1254,7 @@ proptest! {
                 Request::AudioStatus
                     | Request::AudioDevices
                     | Request::AudioSet { .. }
-                    | Request::AudioRestart
+                    | Request::AudioRestart { .. }
             );
             prop_assert_eq!(audio.is_some(), is_audio, "{:?}", request);
             if !is_audio {
@@ -1274,7 +1276,7 @@ proptest! {
                     let listed = audio.as_ref().is_some_and(|report| report.devices.is_some());
                     prop_assert_eq!(listed, request == Request::AudioDevices);
                 }
-                Request::AudioSet { change } => {
+                Request::AudioSet { change, .. } => {
                     prop_assert_eq!(&document, &before);
                     prop_assert_eq!(saved_form(session), saved_form(was));
                     prop_assert_eq!(workspace.files(), files);
@@ -1284,7 +1286,7 @@ proptest! {
                         audio.map(|report| report.status.settings), Some(audio_now.clone())
                     );
                 }
-                Request::AudioRestart => {
+                Request::AudioRestart { .. } => {
                     prop_assert_eq!(&document, &before);
                     prop_assert_eq!(workspace.files(), files);
                     prop_assert_eq!(&audio_now, &audio_before);
@@ -1492,7 +1494,7 @@ impl Workspace {
             | Request::AudioStatus
             | Request::AudioDevices
             | Request::AudioSet { .. }
-            | Request::AudioRestart => request.clone(),
+            | Request::AudioRestart { .. } => request.clone(),
         }
     }
 }
@@ -1868,4 +1870,89 @@ fn a_project_file_is_read_written_and_named_from_one_place_resolved_once() {
     let error = relinked.execute(&edit).expect_err("stale");
     assert!(error.is_stale(), "{error}");
     assert_eq!(std::fs::read(b.join("p.aoto")).expect("b"), b_before);
+}
+
+/// 音声の依頼に文書の前提 (`expected_document` / `expected_revision`) が書いてあれば、種類つきで断る。
+/// 音声の設定は文書の外にあるので、前提にできない。読み飛ばして実行すると、頼んだ側は「見ていた文書のときだけ」の
+/// つもりで、いつでも設定が変わる。前提が、いまの文書と合っていても断る。
+#[test]
+fn an_audio_request_that_carries_a_document_precondition_is_refused_and_changes_nothing() {
+    let WithAudio {
+        mut app,
+        reopened,
+        settings,
+        ..
+    } = app_with_audio();
+    let document = serde_json::to_value(app.document().id()).expect("json");
+    let lines = [
+        serde_json::json!({ "op": "audio_set", "sample_rate": { "hz": 96_000 }, "expected_revision": 0 }),
+        serde_json::json!({ "op": "audio_set", "buffer": { "frames": 256 }, "expected_document": document }),
+        serde_json::json!({ "op": "audio_restart", "expected_revision": 0 }),
+        serde_json::json!({
+            "op": "audio_restart", "expected_document": document, "expected_revision": 0
+        }),
+    ];
+    for line in lines {
+        let request: Request = serde_json::from_value(line.clone()).expect("a request");
+        let error = app.execute(&request).expect_err("refused");
+        let Error::Audio(refusal) = &error else {
+            panic!("{line}: {error:?}");
+        };
+        assert_eq!(refusal.reason, AudioRefusalReason::Precondition, "{line}");
+        // CLI に返る断りにも、種類が付く。
+        let Response::Error(failure) = aoto_app::response(&Err(error)) else {
+            panic!("{line}");
+        };
+        assert_eq!(
+            serde_json::to_value(&failure).expect("json")["reason"],
+            "precondition",
+            "{line}"
+        );
+        // 音を鳴らす側には、届いていない。
+        assert_eq!(settings.try_iter().count(), 0, "{line}");
+        assert_eq!(reopened.try_iter().count(), 0, "{line}");
+    }
+    // 前提のない同じ依頼は、通る。
+    let request: Request = serde_json::from_value(
+        serde_json::json!({ "op": "audio_set", "sample_rate": { "hz": 96_000 } }),
+    )
+    .expect("a request");
+    assert_eq!(
+        request,
+        Request::audio_set(aoto_ipc::AudioChange {
+            sample_rate: Some(RateChoice::Hz(96_000)),
+            ..aoto_ipc::AudioChange::default()
+        })
+    );
+    app.execute(&request).expect("set");
+    app.execute(&Request::audio_restart()).expect("restart");
+}
+
+/// ファイルモードで音声のことを聞かれたら、プロジェクトのファイルを読む前に「起動中のアプリが要る」と答える:
+/// ファイルが壊れていても、無くても、答えは同じ (音声は、ファイルの中に無い)。ファイルも作らない。
+#[test]
+fn an_audio_request_in_file_mode_is_answered_without_reading_the_project_file() {
+    let workspace = Workspace::new("audio-file-mode");
+    let missing = workspace.dir.join("missing.aoto");
+    for path in [workspace.garbage(), missing.clone()] {
+        for request in [
+            Request::AudioStatus,
+            Request::AudioDevices,
+            Request::audio_restart(),
+            Request::audio_set(aoto_ipc::AudioChange::default()),
+        ] {
+            let error = ProjectFile::at(&path)
+                .execute(&request)
+                .expect_err("needs the app");
+            let Error::Audio(refusal) = &error else {
+                panic!("{request:?}: {error:?}");
+            };
+            assert_eq!(refusal.reason, AudioRefusalReason::NeedsApp, "{request:?}");
+        }
+    }
+    assert!(!missing.exists());
+    assert_eq!(
+        std::fs::read_to_string(workspace.garbage()).expect("read"),
+        "not json"
+    );
 }

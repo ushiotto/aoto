@@ -199,8 +199,13 @@ pub enum AudioFailure {
     NoDevice,
     /// デバイスが、aoto の出す形 (32-bit float、対応する範囲のサンプルレート) を受け付けない。
     Unsupported,
-    /// デバイスを開けなかった (ほかのアプリが占有している、OS が断った、など)。
+    /// デバイスを開けなかった (ほかのアプリが占有している、など)。
     OpenFailed,
+    /// OS が、音声デバイスを使うことを許可していない (システム設定のプライバシーの設定)。
+    PermissionDenied,
+    /// 前の流れが止まったと確かめられないので、次の流れを開いていない (2 つの流れが同時に鳴らないようにしている)。
+    /// 止まったと確かめられしだい、開き直す。
+    NotStopped,
     /// 流れの設定が無効になった (デバイスのレートが外から変えられた、既定の出力が替わった)。開き直している。
     Invalidated,
 }
@@ -267,6 +272,11 @@ pub enum AudioEventKind {
     SettingUnavailable,
     /// 開こうとして、開けなかった。
     OpenFailed,
+    /// `audio_set` の設定で開けなかったので、前の設定のままにした (設定は変えていない。流れは 1 度止めたので、
+    /// 前の設定で開き直した。それも開けなければ、止まっている)。
+    Reverted,
+    /// OS が、音声デバイスを使うことを許可していない。
+    PermissionDenied,
     /// 開き直しを使い切った。`audio_restart` を待つ。
     GaveUp,
     /// 設定ファイルが読めない (壊れている、知らない版) ので、既定の設定で始めた。
@@ -282,6 +292,18 @@ pub struct AudioEvent {
     /// そのあとの状態の番号 ([`AudioStatus::serial`])。
     pub serial: u32,
     pub kind: AudioEventKind,
+}
+
+/// 解決するまで出し続ける注意。出来事 ([`AudioEvent`]) と違って、あとから起きたことに押し出されない。
+/// 設定ファイルに書けたときに、どちらも消える。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
+#[serde(rename_all = "snake_case")]
+pub enum AudioWarning {
+    /// 設定ファイルが読めない (壊れている、知らない版) ので、既定の設定で始めた。ファイルは、次に設定を書くまで、そのまま。
+    PreferencesReset,
+    /// 設定ファイルに書けなかった。設定は、アプリを終えるまでしか効かない。
+    PreferencesNotSaved,
 }
 
 /// 音声の状態 (`audio_status` の答え。画面には、変わるたびに届く)。
@@ -302,6 +324,8 @@ pub struct AudioStatus {
     pub retry: Option<AudioRetry>,
     /// 最近起きたこと (古い順。[`AudioStatus::EVENTS`] 個まで)。
     pub events: Vec<AudioEvent>,
+    /// 解決していない注意 (決まった順。無ければ空)。
+    pub warnings: Vec<AudioWarning>,
 }
 
 impl AudioStatus {
@@ -309,10 +333,27 @@ impl AudioStatus {
     pub const EVENTS: usize = 16;
 }
 
+/// `audio_set` が受け付けられたあと、どうなったか。受け付けられなかった依頼は、答えではなく断り ([`AudioRefusal`])。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
+#[serde(rename_all = "snake_case")]
+pub enum AudioOutcome {
+    /// 頼んだ設定になった。
+    Applied,
+    /// 検査は通ったが、その設定ではデバイスが開かなかった。**設定は変えていない**。動いていた流れは 1 度止めたので、
+    /// 何も変わっていないわけではない: 前の設定で開き直した (音は 1 度切れた)。それも開けなければ、止まっていて、
+    /// 開き直しを予定してある (`status.state` が `failed`)。
+    Reverted,
+}
+
 /// 音声の依頼への答え。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
 pub struct AudioReport {
+    /// `audio_set` が、どうなったか。ほかの依頼への答えには無い。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub outcome: Option<AudioOutcome>,
     pub status: AudioStatus,
     /// 出力デバイスの一覧。`audio_devices` への答えにだけ入る。
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -339,8 +380,11 @@ pub enum AudioRefusalReason {
     UnsupportedBuffer,
     /// デバイスの一覧を取れなかった。
     DevicesUnavailable,
-    /// 検査は通ったが、デバイスを開けなかった。前の設定に戻してある。
+    /// 検査は通ったが、デバイスを開けなかった (止めた流れは無い: 音声が動いていないときの `audio_set`)。
     OpenFailed,
+    /// 音声の依頼に、文書の前提 (`expected_document` / `expected_revision`) が付いていた。音声の設定は文書の外に
+    /// あるので、前提にできない (黙って読み飛ばさない)。
+    Precondition,
 }
 
 /// 音声の依頼を断った。何も変わっていない (設定も、設定ファイルも。動いていた流れは、動いたまま)。
@@ -352,6 +396,17 @@ pub struct AudioRefusal {
 }
 
 impl AudioRefusal {
+    /// 文書の前提が付いていた。
+    #[must_use]
+    pub fn precondition() -> Self {
+        Self {
+            reason: AudioRefusalReason::Precondition,
+            message: "audio settings are not part of a document: send audio_set / audio_restart \
+                      without expected_document and expected_revision"
+                .to_owned(),
+        }
+    }
+
     /// 起動中のアプリが要る。
     #[must_use]
     pub fn needs_app() -> Self {

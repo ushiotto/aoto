@@ -38,7 +38,7 @@ fn arguments(request: &Request) -> Vec<String> {
         Request::Show => words(&["show"]),
         Request::AudioStatus => words(&["audio-status"]),
         Request::AudioDevices => words(&["audio-devices"]),
-        Request::AudioRestart => words(&["audio-restart"]),
+        Request::AudioRestart { .. } => words(&["audio-restart"]),
         Request::AudioSet {
             change:
                 AudioChange {
@@ -46,6 +46,7 @@ fn arguments(request: &Request) -> Vec<String> {
                     sample_rate,
                     buffer,
                 },
+            ..
         } => {
             let option = |name: &'static str, value: Option<String>| {
                 value
@@ -290,6 +291,8 @@ impl aoto_app::Sound for FakeAudio {
             buffer_frames: Some(aoto_ipc::BufferRange { min: 64, max: 2048 }),
         };
         Ok(aoto_ipc::AudioReport {
+            outcome: matches!(ask, aoto_app::AudioAsk::Set(_))
+                .then_some(aoto_ipc::AudioOutcome::Applied),
             status: aoto_ipc::AudioStatus {
                 serial: self.serial,
                 state: aoto_ipc::AudioState::Stopped,
@@ -298,6 +301,7 @@ impl aoto_app::Sound for FakeAudio {
                 xruns: 0,
                 retry: None,
                 events: Vec::new(),
+                warnings: Vec::new(),
             },
             devices: matches!(ask, aoto_app::AudioAsk::Devices)
                 .then(|| AUDIO_DEVICES[..2].iter().map(|id| device(id)).collect()),
@@ -408,7 +412,7 @@ impl Side {
             | Request::AudioStatus
             | Request::AudioDevices
             | Request::AudioSet { .. }
-            | Request::AudioRestart => request.clone(),
+            | Request::AudioRestart { .. } => request.clone(),
         }
     }
 
@@ -673,7 +677,7 @@ impl Rig {
             Request::AudioStatus
                 | Request::AudioDevices
                 | Request::AudioSet { .. }
-                | Request::AudioRestart
+                | Request::AudioRestart { .. }
         );
         if is_audio {
             // 音声の依頼は、通っても通らなくても、文書もディスクも変えない (設定は、プロジェクトにも履歴にも入らない)。
@@ -792,7 +796,7 @@ impl Rig {
             | Request::AudioStatus
             | Request::AudioDevices
             | Request::AudioSet { .. }
-            | Request::AudioRestart => {}
+            | Request::AudioRestart { .. } => {}
         }
         // どの依頼のあとも (編集の直後も、失敗した依頼のあとも)、ファイルモードのファイルは、
         // 起動中のアプリがいま保存したら書く中身と 1 バイトも違わない。
@@ -821,7 +825,7 @@ fn variant(request: &Request) -> String {
         Request::AudioStatus => "audio-status".to_owned(),
         Request::AudioDevices => "audio-devices".to_owned(),
         Request::AudioSet { .. } => "audio-set".to_owned(),
-        Request::AudioRestart => "audio-restart".to_owned(),
+        Request::AudioRestart { .. } => "audio-restart".to_owned(),
     }
 }
 
@@ -861,7 +865,7 @@ fn table() -> Vec<(Request, bool)> {
         length: 1.0,
         velocity: 100,
     };
-    let audio_set = |change| Request::AudioSet { change };
+    let audio_set = |change| Request::audio_set(change);
     vec![
         (new(), true),
         (save(None), false),
@@ -900,7 +904,7 @@ fn table() -> Vec<(Request, bool)> {
             }),
             true,
         ),
-        (Request::AudioRestart, true),
+        (Request::audio_restart(), true),
         (Request::AudioStatus, true),
         ok(bass()),
         no(Command::Redo),
@@ -1097,7 +1101,7 @@ fn expecting(mut request: Request, expected: Expected) -> Request {
         | Request::AudioStatus
         | Request::AudioDevices
         | Request::AudioSet { .. }
-        | Request::AudioRestart => panic!("show と音声の依頼に前提は付かない"),
+        | Request::AudioRestart { .. } => panic!("show と音声の依頼に前提は付かない"),
         Request::Dispatch { expected: slot, .. }
         | Request::Batch { expected: slot, .. }
         | Request::New { expected: slot }

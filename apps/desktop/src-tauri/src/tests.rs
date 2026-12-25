@@ -312,7 +312,7 @@ fn the_device_callback_body_writes_silence_without_a_plan() {
 
     let located = audio::Located {
         frame: aoto_core::SampleFrame::ZERO,
-        beats: None,
+        position: None,
     };
     let silence = |renderer: &mut audio::Renderer| {
         let mut buffer = vec![1.0f32; 9_000 * 2];
@@ -321,11 +321,12 @@ fn the_device_callback_body_writes_silence_without_a_plan() {
     };
     // まだ 1 つも届いていない。
     let (_sender, receiver) = exchange::<RenderPlan>(Capacity::MIN);
-    let position = std::sync::Arc::new(audio::Position::at(located));
-    let mut renderer = audio::Renderer::new(receiver, 44_100, 2, std::sync::Arc::clone(&position));
+    let link = std::sync::Arc::new(audio::Link::at(located));
+    let (mut renderer, _returned) =
+        audio::Renderer::new(receiver, 44_100, 2, std::sync::Arc::clone(&link));
     silence(&mut renderer);
     assert_eq!(
-        position.read(),
+        link.position(),
         located,
         "鳴らしていないあいだ、位置は進まない"
     );
@@ -336,7 +337,7 @@ fn the_device_callback_body_writes_silence_without_a_plan() {
     let playing = Runtime::launching(session.project(), &[aoto_core::Launch::Scene(3.into())])
         .expect("launch");
     sender.send(plan_of(Generation::FIRST, session.project(), &playing));
-    let mut renderer = audio::Renderer::new(receiver, 44_100, 2, position);
+    let (mut renderer, _returned) = audio::Renderer::new(receiver, 44_100, 2, link);
     silence(&mut renderer);
 }
 
@@ -388,6 +389,7 @@ fn stream_errors_are_counted_on_the_audio_thread_and_read_once_by_the_control_si
             lost: false,
             config_changed: true,
             default_changed: true,
+            permission_denied: false,
             other: 2,
         }
     );

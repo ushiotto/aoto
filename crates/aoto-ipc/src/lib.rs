@@ -46,9 +46,9 @@ use aoto_core::{Command, CommandClass, Project, ProjectView, Revision, Runtime};
 use serde::{Deserialize, Serialize};
 
 pub use audio::{
-    AudioChange, AudioDevice, AudioEvent, AudioEventKind, AudioFailure, AudioRefusal,
+    AudioChange, AudioDevice, AudioEvent, AudioEventKind, AudioFailure, AudioOutcome, AudioRefusal,
     AudioRefusalReason, AudioReport, AudioRetry, AudioSettings, AudioState, AudioStatus,
-    AudioStream, BufferChoice, BufferRange, DeviceChoice, RateChoice,
+    AudioStream, AudioWarning, BufferChoice, BufferRange, DeviceChoice, RateChoice,
 };
 pub use identity::{
     DocumentId, InstanceId, InvalidDocumentId, InvalidInstanceId, InvalidRequestId, RequestId,
@@ -123,12 +123,22 @@ pub enum Request {
     /// 音声の設定 (デバイス・サンプルレート・バッファ) を変える。書いた項目だけが変わる。
     /// 変えたあとの組み合わせをデバイスが受け付けなければ、何も変えずに断る (動いていた流れは、動いたまま)。
     /// アプリの設定で、プロジェクトにも Undo の履歴にも入らない。
+    ///
+    /// 文書の外の設定なので、文書の前提は付けられない: `expected` に何か書いてあれば、断る
+    /// ([`AudioRefusalReason::Precondition`]。読み飛ばさない)。
     AudioSet {
         #[serde(flatten)]
         change: AudioChange,
+        #[serde(flatten)]
+        #[cfg_attr(feature = "ts", ts(skip))]
+        expected: Expected,
     },
-    /// 音声の流れを、いまの設定で開き直す。
-    AudioRestart,
+    /// 音声の流れを、いまの設定で開き直す。`expected` は、`audio_set` と同じ (書いてあれば、断る)。
+    AudioRestart {
+        #[serde(flatten)]
+        #[cfg_attr(feature = "ts", ts(skip))]
+        expected: Expected,
+    },
 }
 
 /// 依頼が前提にする、文書とその revision。どちらも、見たもの (`show` や前の応答の `document` / `revision`) を
@@ -198,6 +208,23 @@ pub enum RequestClass {
 }
 
 impl Request {
+    /// 音声の設定を変える依頼 (前提なし)。
+    #[must_use]
+    pub const fn audio_set(change: AudioChange) -> Self {
+        Self::AudioSet {
+            change,
+            expected: Expected::NOTHING,
+        }
+    }
+
+    /// 音声の流れを開き直す依頼 (前提なし)。
+    #[must_use]
+    pub const fn audio_restart() -> Self {
+        Self::AudioRestart {
+            expected: Expected::NOTHING,
+        }
+    }
+
     /// この依頼の分類。
     #[must_use]
     #[deny(
@@ -209,7 +236,7 @@ impl Request {
         match self {
             // 音声の状態と一覧も、読むだけ (起動中のアプリが要る)。
             Self::Show | Self::AudioStatus | Self::AudioDevices => RequestClass::Read,
-            Self::AudioSet { .. } | Self::AudioRestart => RequestClass::Settings,
+            Self::AudioSet { .. } | Self::AudioRestart { .. } => RequestClass::Settings,
             Self::Dispatch { command, .. } => RequestClass::Command(command.class()),
             // バッチに入るのは編集だけ (ほかのコマンドが入っていれば、実行のときに断られる)。
             Self::Batch { .. } => RequestClass::Command(CommandClass::Edit),

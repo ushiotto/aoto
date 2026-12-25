@@ -29,7 +29,7 @@ fn index(request: &Request) -> usize {
         Request::AudioStatus => 6,
         Request::AudioDevices => 7,
         Request::AudioSet { .. } => 8,
-        Request::AudioRestart => 9,
+        Request::AudioRestart { .. } => 9,
     }
 }
 
@@ -40,7 +40,7 @@ fn expected_of(request: &Request) -> Expected {
         | Request::AudioStatus
         | Request::AudioDevices
         | Request::AudioSet { .. }
-        | Request::AudioRestart => Expected::NOTHING,
+        | Request::AudioRestart { .. } => Expected::NOTHING,
         Request::Dispatch { expected, .. }
         | Request::Batch { expected, .. }
         | Request::New { expected }
@@ -171,10 +171,10 @@ fn the_strategies_generate_every_request_in_every_class() {
     }
     assert!(audio
         .iter()
-        .any(|request| matches!(request, Request::AudioSet { change } if change.is_empty())));
+        .any(|request| matches!(request, Request::AudioSet { change, .. } if change.is_empty())));
     assert!(audio.iter().any(|request| matches!(
         request,
-        Request::AudioSet { change }
+        Request::AudioSet { change, .. }
             if change.device == Some(aoto_ipc::DeviceChoice::Id("mock:gone".to_owned()))
     )));
 }
