@@ -255,6 +255,25 @@ impl Unit {
         }
     }
 
+    /// 余韻のないデバイス ([`Self::is_at_rest`]) に、無音を `frames` フレーム通したのと同じだけ、時計を進める。
+    /// 1 フレームずつ足す: まとめて掛けると、丸めが変わる。
+    fn rest(&mut self, frames: usize) {
+        if let Self::Crush {
+            phase, per_sample, ..
+        } = self
+        {
+            if *per_sample <= 0.0 {
+                return;
+            }
+            for _ in 0..frames {
+                if *phase >= 1.0 {
+                    *phase -= phase.floor();
+                }
+                *phase += *per_sample;
+            }
+        }
+    }
+
     /// `buf` を、その場で加工する。左右は、同じ計算を別々の状態で通る (片方の音は、もう片方に入らない)。
     fn run(&mut self, buf: &mut [Frame]) {
         match self {
@@ -399,16 +418,34 @@ impl Chain {
             && seen.next().is_none_or(Option::is_none)
     }
 
-    /// 余韻がないか: 無音を入れれば、ちょうど無音が出る (バイパス中のデバイスの状態は、音に出ないので数えない)。
-    pub(crate) fn is_at_rest(&self) -> bool {
+    /// バイパスしていないデバイスの置き場 (バイパス中のデバイスの状態は、音に出ない)。
+    fn active(&self) -> impl Iterator<Item = &DeviceSlot> {
         let effects = self.seen.iter().flatten().zip(self.order);
         effects
             .filter(|(effect, _)| !effect.bypassed)
-            .all(|(_, index)| {
-                self.slots
-                    .get(index)
-                    .is_none_or(|slot| slot.unit.is_at_rest())
-            })
+            .filter_map(|(_, index)| self.slots.get(index))
+    }
+
+    /// 余韻がないか: 無音を入れれば、ちょうど無音が出る。
+    pub(crate) fn is_at_rest(&self) -> bool {
+        self.active().all(|slot| slot.unit.is_at_rest())
+    }
+
+    /// 向かう途中の値があるか。
+    pub(crate) fn ramping(&self) -> bool {
+        self.active().any(DeviceSlot::ramping)
+    }
+
+    /// 余韻も、向かう途中の値もないチェーンに、無音を `frames` フレーム通したのと同じ状態にする ([`Chain::process`] の代わり)。
+    pub(crate) fn rest(&mut self, frames: usize) {
+        for (effect, index) in self.seen.iter().flatten().zip(self.order) {
+            if effect.bypassed {
+                continue;
+            }
+            if let Some(slot) = self.slots.get_mut(index) {
+                slot.unit.rest(frames);
+            }
+        }
     }
 
     /// ブロックの先頭で、置き場を `effects` (計画のエフェクト。[`MAX_EFFECTS`] 個まで) に合わせる:

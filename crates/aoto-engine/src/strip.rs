@@ -91,6 +91,11 @@ impl Strip {
         self.tune();
     }
 
+    /// 向かう途中の値があるか。なければ、無音を通しても、何も変わらない。
+    pub(crate) const fn ramping(&self) -> bool {
+        self.volume_db.ramping() || self.pan.ramping() || self.gate.ramping()
+    }
+
     fn tune(&mut self) {
         let level = db_to_gain(self.volume_db.current()) * self.gate.current();
         self.gains = balance(self.pan.current()).map(|side| level * side);
@@ -98,7 +103,7 @@ impl Strip {
 
     pub(crate) fn process(&mut self, buf: &mut [Frame]) {
         let mut rest = buf.iter_mut();
-        while self.volume_db.ramping() || self.pan.ramping() || self.gate.ramping() {
+        while self.ramping() {
             let Some(frame) = rest.next() else {
                 return;
             };

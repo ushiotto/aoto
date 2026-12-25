@@ -210,6 +210,8 @@ pub struct Engine {
     /// 同じフレームのイベントを、いくつからまとめて受け取るか ([`scheduler`] の「まとまり」)。
     /// いつも [`voices::VOICES_PER_TRACK`]。テストだけが、まとめない経路 (`usize::MAX`) と比べるために変える。
     burst: usize,
+    /// 無音と決まっている区間の、加工と計測と足し算を省くか。いつも真。テストだけが、省かない経路と比べるために変える。
+    rests: bool,
     work: Work,
 }
 
@@ -236,6 +238,7 @@ impl Engine {
             window: Window::CLEAR,
             meter_clock: meters::Clock::new(rate.hz()),
             burst: voices::VOICES_PER_TRACK,
+            rests: true,
             work: Work::default(),
         }
     }
@@ -432,6 +435,19 @@ impl Engine {
                 }
                 stage.advance(block.end());
                 self.work.events += stage.events;
+                if self.rests
+                    && clip.is_some()
+                    && stage.lived == 0
+                    && chain.is_at_rest()
+                    && !chain.ramping()
+                    && !strip.ramping()
+                {
+                    // 発音も余韻もなく、向かう途中の値もない: 通しても、足すのは 0。時計だけを進める
+                    // (メーターの区切りは、書いたフレームの数で決まるので、測らなければ無音)。
+                    chain.rest(dry.len());
+                    offset += dry.len();
+                    continue;
+                }
                 // 止めたトラックは、余韻が鳴り終わったフレームまでを通す。
                 let lived = if clip.is_some() {
                     dry.len()
@@ -712,10 +728,10 @@ pub fn render_offline(
 
 #[cfg(test)]
 mod tests {
-    use aoto_core::{Command, Instrument, ParamId, Session};
+    use aoto_core::{Command, Filter, Instrument, MixParam, ParamId, Session};
     use proptest::prelude::*;
 
-    use super::{Engine, Generation, RenderPlan};
+    use super::{Board, Engine, Generation, RenderPlan};
 
     const SR: u32 = 48_000;
 
@@ -759,6 +775,66 @@ mod tests {
             session.dispatch(command).expect("setup");
         }
         session
+    }
+
+    /// 音と、トラックのチェーン・ストリップ・マスターを動かすもの。
+    fn edit() -> impl Strategy<Value = Command> {
+        prop_oneof![
+            2 => prop::sample::select(&[0.0f32, 300.0, 7_001.0, 44_100.0][..])
+                .prop_map(|hz| Command::tune(1, ParamId::CrushRateHz, hz)),
+            2 => (200.0f32..9_000.0).prop_map(|hz| Command::tune(1, ParamId::CutoffHz, hz)),
+            1 => (0.0f32..1.0).prop_map(|q| Command::tune(1, ParamId::Resonance, q)),
+            1 => prop::sample::select(&[Filter::Off, Filter::Lowpass, Filter::Highpass][..])
+                .prop_map(|filter| Command::tune(1, ParamId::Filter, filter)),
+            1 => (0.0f32..24.0).prop_map(|db| Command::tune(1, ParamId::DriveDb, db)),
+            1 => prop::sample::select(&[0u8, 4, 12][..])
+                .prop_map(|bits| Command::tune(1, ParamId::CrushBits, bits)),
+            2 => (-1.0f32..1.0).prop_map(|value| Command::TrackSetMix {
+                track: 1.into(),
+                param: MixParam::Pan,
+                value,
+            }),
+            1 => any::<bool>().prop_map(|muted| Command::TrackSetMute { track: 1.into(), muted }),
+            1 => (-20.0f32..6.0).prop_map(|volume_db| Command::MasterSetVolume { volume_db }),
+            1 => Just(Command::TrackStop { track: 1.into() }),
+            2 => Just(Command::ClipLaunch { track: 1.into(), scene: 1.into() }),
+        ]
+    }
+
+    proptest! {
+        #![proptest_config(ProptestConfig::with_cases(128))]
+
+        /// 無音の区間を省いても、省かなかったときと、音もメーターも 1 ビットも変わらない。
+        /// クラッシャーの位相、フィルターの余韻、値の動かしかけ、途中で鳴り始めるノートを通る。
+        #[test]
+        fn resting_through_silence_changes_neither_the_sound_nor_the_meters(
+            steps in prop::collection::vec((edit(), 1usize..9_000), 1..16),
+            instrument in prop::sample::select(&[Instrument::Saw, Instrument::Kick, Instrument::Hat][..]),
+        ) {
+            let mut session = session(instrument, 2.0, &[(0.05, 0.02), (0.9, 0.1), (0.903, 0.1)]);
+            let mut resting = Engine::new(SR);
+            let mut full = Engine::new(SR);
+            full.rests = false;
+            for (command, frames) in steps {
+                let _ = session.dispatch(&command);
+                let plan = RenderPlan::new(Generation::FIRST, session.project(), session.runtime(), SR);
+                let mut heard = [vec![0.0f32; frames * 2], vec![0.0f32; frames * 2]];
+                let mut read = Vec::new();
+                for (engine, out) in [&mut resting, &mut full].into_iter().zip(&mut heard) {
+                    // 省く区間は、ブロックで決まる: 細かく切って、鳴る区間のすぐ隣まで省かせる。
+                    for block in out.chunks_mut(200) {
+                        engine.render(&plan, block);
+                    }
+                    let board = Board::default();
+                    engine.publish_meters(&board);
+                    read.push(board.read().expect("a reading"));
+                }
+                prop_assert!(resting.work().mixed_frames <= full.work().mixed_frames);
+                let bits = |out: &[f32]| out.iter().map(|x| x.to_bits()).collect::<Vec<u32>>();
+                prop_assert!(bits(&heard[0]) == bits(&heard[1]), "{:?} のあと", command);
+                prop_assert_eq!(&read[0], &read[1]);
+            }
+        }
     }
 
     proptest! {
