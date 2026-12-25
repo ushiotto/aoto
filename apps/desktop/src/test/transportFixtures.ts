@@ -17,7 +17,7 @@ export function runtime(overrides: Partial<Runtime> = {}): Runtime {
   return {
     revision: 0,
     requests: [],
-    transport: { playing: false, position: 0, starts: 0, seeks: 0, stops: 0, counted_in: false },
+    transport: { playing: false, position: 0, starts: 0, seeks: 0, stops: 0, counted_in: false, align: "none" },
     launches: 0,
     ...overrides,
   };
@@ -34,7 +34,7 @@ export function playing(trackId: number, clipId: number): Pick<View, "runtime" |
     runtime: runtime({
       revision: 1,
       requests: [{ track: trackId, launch: 1, action: { type: "start", clip: clipId }, quantize: "none", seeks: 0 }],
-      transport: { playing: true, position: 0, starts: 1, seeks: 0, stops: 0, counted_in: false },
+      transport: { playing: true, position: 0, starts: 1, seeks: 0, stops: 0, counted_in: false, align: "none" },
       launches: 1,
     }),
     playhead: playhead({ slots: [slotState(trackId, clipId)] }),

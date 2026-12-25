@@ -8,7 +8,7 @@ import type { TrackId } from "./TrackId";
  */
 export type SlotState = { track: TrackId, clip: ClipId, phase: SlotPhase, 
 /**
- * クリップの頭がある拍 (曲の上)。まだ鳴っていないか、エンジンがまだ決めていなければ `null`。
+ * クリップの頭がある拍 (曲の上。ループを折り返したあとは、負にもなる)。まだ鳴っていなければ `null`。
  */
 origin: number | null, 
 /**

@@ -97,11 +97,41 @@ test("clicking an empty slot of a track that already waits to stop stops it now"
   expect(sent()).toEqual({ type: "track_stop_now", track: { id: 10 } });
 });
 
-test("clicking an empty slot of a stopped track creates a clip there", async () => {
+const CREATED = { type: "clip_set", track: { id: 11 }, scene: { id: 2 }, name: "Clip 2" };
+
+test("one press on an empty slot of an idle track only selects it; a double click creates a clip there", async () => {
+  const user = await renderApp();
+  const slot = screen.getByRole("button", { name: "Drums シーン2 空" });
+  await user.click(slot);
+  expect(requests()).toEqual([]);
+  expect(slot.className).toBe("clip empty selected");
+  expect(slot.title).toContain("ダブルクリック");
+  expect(slot.title).toContain("⇧⌘M");
+  // キーで押すのも、1 度押すのと同じ。
+  await user.keyboard("{Enter}{Enter} ");
+  expect(requests()).toEqual([]);
+  await user.dblClick(slot);
+  expect(sent()).toEqual(CREATED);
+  expect(requests()).toHaveLength(1);
+});
+
+test("the key creates a clip in the selected empty slot", async () => {
   const user = await renderApp();
   await user.click(screen.getByRole("button", { name: "Drums シーン2 空" }));
-  expect(sent()).toEqual({ type: "clip_set", track: { id: 11 }, scene: { id: 2 }, name: "Clip 2" });
+  await user.keyboard("{Meta>}{Shift>}m{/Shift}{/Meta}");
+  expect(sent()).toEqual(CREATED);
   expect(requests()).toHaveLength(1);
+});
+
+test("hitting an empty slot again and again to stop a track never creates a clip, even once it is silent", async () => {
+  const bass = track({ clips: [clip(), null] });
+  serve(view({ project: project({ tracks: [bass] }), ...playing(bass.id, 50) }));
+  const user = await renderApp();
+  // 1 打めの答えで、もう止まっている (境界を待たない設定)。
+  answering(() => ({ playhead: playhead() }));
+  await user.tripleClick(screen.getByRole("button", { name: "Bass シーン2 空" }));
+  expect(requests()[0]).toMatchObject({ command: { type: "track_stop" } });
+  expect(JSON.stringify(requests())).not.toContain("clip_set");
 });
 
 test("scene buttons launch the whole scene", async () => {

@@ -90,8 +90,8 @@ export const originOf = (view: View, track: TrackId, clip: ClipId): number | nul
   null;
 
 /**
- * 曲の拍 `beats` での、クリップの中の位置を、長さに対する割合 (0 以上 1 未満) で。
- * クリップの時計は、起動した拍 `origin` が 0。頭より前 (ループで曲が戻った) でも、同じ数え方で回る。
+ * 曲の拍 `beats` (折り返していなければ、いた拍: src/logic/playhead.ts の `Moment.unwrapped`) での、クリップの中の位置を、長さに対する割合 (0 以上 1 未満) で。
+ * クリップの時計は、起動した拍 `origin` が 0。頭は、曲の頭より前 (負) にもある (ループで折り返すたびに、範囲の長さだけ前へ動く)。
  */
 export function clipProgress(beats: number, origin: number, length: number): number {
   const within = (beats - origin) % length;

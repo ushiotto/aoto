@@ -1118,3 +1118,73 @@ fn lowering_the_q_of_a_sounding_band_does_not_burst() {
         assert!(during <= 1.05 * old.max(new), "{old} → {during} → {new}");
     }
 }
+
+fn advance(engine: &mut Engine, session: &Session, frames: usize) -> Vec<u32> {
+    let mut out = vec![0.0f32; frames * 2];
+    engine.render(&plan(session), &mut out);
+    bits(&out)
+}
+
+/// `kind` のパラメータすべてを、範囲の中の割合 `picks` の値にするコマンド。
+fn anywhere(device: usize, kind: DeviceKind, picks: &[f32]) -> Vec<Command> {
+    let picks = picks.iter().cycle();
+    let params = kind.params().iter().zip(picks);
+    params
+        .map(|(param, pick)| {
+            let value = match param.descriptor().range {
+                Range::Number {
+                    min, max, integer, ..
+                } => {
+                    let value = min + (max - min) * pick;
+                    ParamValue::Number(if integer { value.round() } else { value })
+                }
+                Range::Choice { choices } => {
+                    choices[((choices.len() - 1) as f32 * pick).round() as usize]
+                }
+            };
+            set(device, *param, value)
+        })
+        .collect()
+}
+
+proptest! {
+    /// トラックを消したら、そのトラックが持っていた音 (発音、どの種類のデバイスの余韻も) は、次のコールバックから、
+    /// ちょうど 0。消したことが届かず、Undo で戻したあとの計画だけが届いても、同じ。
+    /// 種類を足せば、[`DeviceKind::ALL`] から、ここでも試される。
+    #[test]
+    fn a_cut_track_is_silent_from_the_next_callback_whatever_devices_it_had(
+        picks in prop::collection::vec(0.0f32..=1.0, 1..24),
+        bypassed in any::<bool>(),
+        heard in 1usize..6_000,
+        stopped in prop::option::of(1usize..400),
+        seen in any::<bool>(),
+    ) {
+        for kind in DeviceKind::ALL.into_iter().filter(|kind| *kind != DeviceKind::Instrument) {
+            let mut session = playing();
+            let last = session.project().tracks[0].devices.len() + 1;
+            run(&mut session, &[Command::DeviceInsert { track: 1.into(), kind, position: last }]);
+            run(&mut session, &anywhere(last, kind, &picks));
+            let mut engine = Engine::new(RATE);
+            advance(&mut engine, &session, heard);
+            if bypassed {
+                run(&mut session, &[Command::DeviceSetBypass {
+                    track: 1.into(),
+                    device: last.into(),
+                    bypassed,
+                }]);
+            }
+            if let Some(tail) = stopped {
+                run(&mut session, &[Command::TrackStopNow { track: 1.into() }]);
+                advance(&mut engine, &session, tail);
+            }
+            run(&mut session, &[Command::TrackRemove { track: 1.into() }]);
+            if seen {
+                advance(&mut engine, &session, 0);
+            }
+            run(&mut session, &[Command::Undo]);
+            let out = advance(&mut engine, &session, 2_000);
+            let left = out.iter().filter(|x| **x != 0).count();
+            prop_assert_eq!(left, 0, "{:?} の余韻が残りました", kind);
+        }
+    }
+}

@@ -5,10 +5,71 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::time::Grid;
+use crate::time::{Beats, Grid};
 
-/// 起動と停止を、どの境界まで待つか。境界は、曲の頭 (拍 0) から数える。
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+/// 鳴っているクリップの頭が、曲のどこにあるか (tick)。クリップの中の位置は `曲の拍 - 頭` で、クリップの長さごとに回る。
+///
+/// トランスポートのループを折り返すと、頭も同じだけ前へ動くので、曲の頭 (拍 0) より前にもなる。だから、[`Beats`] と違って符号がある。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Default)]
+pub struct ClipOrigin(i64);
+
+impl ClipOrigin {
+    /// 曲の頭。
+    pub const SONG_START: Self = Self(0);
+
+    /// 拍 `beat` で起動したクリップの頭。
+    #[must_use]
+    pub fn at(beat: Beats) -> Self {
+        Self(i64::try_from(beat.ticks()).unwrap_or(i64::MAX))
+    }
+
+    #[must_use]
+    pub const fn from_ticks(ticks: i64) -> Self {
+        Self(ticks)
+    }
+
+    #[must_use]
+    pub const fn ticks(self) -> i64 {
+        self.0
+    }
+
+    /// 曲が `by` だけ戻ったとき、クリップの中の位置を変えない頭。
+    #[must_use]
+    pub const fn moved_back(self, by: Beats) -> Self {
+        Self(self.0.saturating_sub_unsigned(by.ticks()))
+    }
+
+    /// 曲の拍 `song` までに、頭から進んだ長さ (頭より前なら 0)。
+    #[must_use]
+    pub const fn elapsed(self, song: Beats) -> Beats {
+        Beats::from_ticks(match self.0 {
+            0.. => song.ticks().saturating_sub(self.0.unsigned_abs()),
+            _ => song.ticks().saturating_add(self.0.unsigned_abs()),
+        })
+    }
+
+    /// 頭から `elapsed` 進んだところの、曲の上の tick (曲の頭より前なら負)。
+    #[must_use]
+    pub const fn after(self, elapsed: Beats) -> i64 {
+        self.0.saturating_add_unsigned(elapsed.ticks())
+    }
+
+    /// 拍 (曲の頭より前なら負)。
+    #[must_use]
+    pub fn to_f64(self) -> f64 {
+        let beats = Beats::from_ticks(self.0.unsigned_abs()).to_f64();
+        if self.0 < 0 {
+            -beats
+        } else {
+            beats
+        }
+    }
+}
+
+/// 起動と停止を、どの境界まで待つか。境界は、曲の頭 (拍 0) から数える。小さいほうから、細かい順。
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default, Serialize, Deserialize,
+)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
 #[cfg_attr(
     feature = "cli",

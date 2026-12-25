@@ -8,7 +8,9 @@
 use std::collections::BTreeSet;
 
 use aoto_core::strategies::any_command;
-use aoto_core::{Command, CommandClass, CommandError, Launch, Playing, Revision, Runtime, Session};
+use aoto_core::{
+    Command, CommandClass, CommandError, Launch, LaunchMode, Playing, Revision, Runtime, Session,
+};
 use proptest::prelude::*;
 
 /// 再生の状態が指すものは、すべていまのプロジェクトにある。1 トラックにつき 1 行で、ID の小さい順。
@@ -334,6 +336,26 @@ fn a_view_tells_what_is_playing() {
     assert!(view["tracks"][0].get("playing").is_none());
     let back: aoto_core::ProjectView = serde_json::from_value(view).expect("read");
     assert_eq!(back, s.view());
+}
+
+/// 書き出しで指したクリップは、toggle でも、シーンと同じものを指しても、鳴る。
+#[test]
+fn launching_a_toggle_clip_that_its_scene_already_started_still_plays_it() {
+    let mut s = Session::demo();
+    s.dispatch(&Command::ClipSetLaunchMode {
+        track: 1.into(),
+        scene: 1.into(),
+        mode: LaunchMode::Toggle,
+    })
+    .expect("toggle");
+    let clip = Launch::Clip {
+        track: 1.into(),
+        scene: 1.into(),
+    };
+    let built = Runtime::launching(s.project(), &[Launch::Scene(1.into()), clip]).expect("launch");
+    let kick = &s.project().tracks[0];
+    let own = kick.clips[0].as_ref().expect("clip").id;
+    assert_eq!(built.clip_of(kick.id), Some(own));
 }
 
 #[test]

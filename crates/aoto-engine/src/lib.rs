@@ -26,8 +26,8 @@ pub mod transport;
 pub mod voices;
 
 use aoto_core::{
-    BeatPosition, Beats, ClipId, FrameRange, Generation, Instrument, NoteId, Project, Runtime,
-    SampleFrame, SampleRate, TrackId, MAX_TRACKS,
+    BeatPosition, Beats, ClipId, ClipOrigin, FrameRange, Generation, Instrument, NoteId, Project,
+    Runtime, SampleFrame, SampleRate, TrackId, MAX_TRACKS,
 };
 use chain::{Chain, Frame, Tables};
 use launch::{Lane, Launches, Now, TrackLane};
@@ -153,6 +153,11 @@ impl Slots {
         }
     }
 
+    /// 待っている依頼があるか。
+    fn waiting(&self) -> bool {
+        self.lanes.iter().any(|lane| lane.queued.is_some())
+    }
+
     /// 待っている依頼のうち、拍 `before` より前のものを起こす ([`Lane::due`])。1 つでも起きたら真。
     fn due(&mut self, plan: &RenderPlan, before: Beats, wrapped: Option<Beats>) -> bool {
         let mut fired = false;
@@ -184,17 +189,20 @@ impl Slots {
         chains: &mut [Chain],
         index_reads: &mut u64,
     ) {
-        let position = clock.map_or(0, |(timeline, frame)| timeline.beats_at(frame).ticks());
+        let song = clock.map_or(Beats::ZERO, |(timeline, frame)| timeline.beats_at(frame));
         let tracks = plan.tracks().iter().zip(chains);
         for ((track, chain), index) in tracks.zip(self.route.iter().copied()) {
             let (Some(lane), Some(strip), Some(pool), Some(sounded)) = (
-                self.lanes.get(index),
+                self.lanes.get_mut(index),
                 self.strips.get_mut(index),
                 self.pools.get_mut(index),
                 self.sounded.get_mut(index),
             ) else {
                 continue;
             };
+            if let Some((timeline, frame)) = clock {
+                lane.rewind(track, song, timeline.beats_at(frame.saturating_add(1)));
+            }
             let sounding = lane.sounding(track);
             let launch = lane.active.map_or(0, |active| active.launch);
             // 起動し直したトラック: 押さえている発音を離して、クリップに入り直したものとして扱う。
@@ -203,8 +211,8 @@ impl Slots {
             }
             *sounded = launch;
             // ここから先の位置は、クリップの頭から数える。
-            let shift = sounding.map_or(0, |(_, shift)| shift);
-            let position = position.saturating_add(shift);
+            let origin = sounding.map_or(ClipOrigin::SONG_START, |(_, origin)| origin);
+            let position = origin.elapsed(song).ticks();
             let clip = clock.and(sounding).map(|(clip, _)| clip);
             let entered = pool.reconcile(clip, position, tuning);
             // 止まっていて、余韻もないトラックの状態は、ここでは捨てない (1 フレームでも進んだところで render が捨てる):
@@ -217,13 +225,12 @@ impl Slots {
                 continue;
             };
             if entered && clip.fits(timeline.whole_ticks_per_frame()) {
-                let next = timeline.beats_at(frame.saturating_add(1)).ticks();
-                let next = next.saturating_add(shift);
+                let next = origin.elapsed(timeline.beats_at(frame.saturating_add(1)));
+                let next = next.ticks();
                 let limit = voices::VOICES_PER_TRACK;
                 clip.under_way(position, next, limit, index_reads, |index, note, on| {
-                    // 頭が曲の頭より前に来るクリップ (曲の頭より後ろで起動して、前へ戻った) では、曲の頭から鳴っていたとする。
-                    let song = Beats::from_ticks(on.saturating_sub(shift));
-                    let age = timeline.frames_since(song, frame);
+                    let since = origin.after(Beats::from_ticks(on));
+                    let age = timeline.frames_since_tick(since, frame);
                     pool.resume(index, note, on, track.instrument, tuning, age);
                 });
             }
@@ -602,21 +609,37 @@ impl Engine {
             // このフレームで起きること (カウントインの終わり、ループの折り返し、起動) を済ませてから、次に起きるフレームの
             // 手前までを書く。1 つのフレームで起きるのは、多くても 1 つずつ (カウントインが終わったフレームが、ループの終わりでも、
             // 境界でもある)。
-            let mut wrapped = None;
+            let (mut wrapped, mut lead) = (None, Beats::ZERO);
             for _ in 0..2 {
                 let Some(jump) = self.transport.due(plan.transport(), self.frame) else {
                     break;
                 };
-                if let Jump::Wrapped(start) = jump {
-                    wrapped = Some(start);
-                }
                 self.work.jumps += 1;
-                // 折り返しと起動が同じフレームなら、起動してから合わせる (起動し直すクリップを、鳴らし直さない)。
+                match jump {
+                    Jump::Rolled => {}
+                    Jump::Aligned { from, to } => {
+                        let signature = plan.transport().signature;
+                        for (track, route) in plan.tracks().iter().zip(&self.slots.route) {
+                            if let Some(lane) = self.slots.lanes.get_mut(*route) {
+                                lane.align(track, from, to, signature);
+                            }
+                        }
+                    }
+                    Jump::Wrapped {
+                        start,
+                        by,
+                        lead: before,
+                    } => {
+                        // クリップは自分の時計で続く: 頭だけを動かし、鳴っている発音には触らない。
+                        self.slots.lanes.iter_mut().for_each(|lane| lane.wrap(by));
+                        (wrapped, lead) = (Some(start), before);
+                        continue;
+                    }
+                }
                 let silent = self.is_silent();
-                self.launch_due(plan, wrapped);
                 self.enter(plan, true, silent);
             }
-            if self.launch_due(plan, None) {
+            if self.launch_due(plan, wrapped) {
                 self.work.jumps += 1;
                 let silent = self.is_silent();
                 self.enter(plan, false, silent);
@@ -626,13 +649,16 @@ impl Engine {
             let run = run.min(self.frames_to_launch().unwrap_or(u64::MAX));
             let run = usize::try_from(run).map_or(rest.len() / 2, |run| run.max(1));
             let (span, later) = rest.split_at_mut((run * 2).min(rest.len()));
-            self.render_span(plan, span);
+            self.render_span(plan, lead, span);
             rest = later;
         }
     }
 
     /// 曲が動いていれば、次に書くフレームで起きる起動と停止を起こす。1 つでも起きたら真。
     fn launch_due(&mut self, plan: &RenderPlan, wrapped: Option<Beats>) -> bool {
+        if !self.slots.waiting() {
+            return false;
+        }
         let Some(timeline) = self.transport.timeline() else {
             return false;
         };
@@ -649,9 +675,9 @@ impl Engine {
     }
 
     /// 置き場を、計画といまの位置に合わせる。`retrigger` なら、その前に、押さえている発音をすべて離す
-    /// (鳴らし直し・頭出し・ループの折り返し: 移った先で鳴っているはずのノートは、途中から鳴る)。
+    /// (鳴らし直し・頭出し・カウントインの終わり: 移った先で鳴っているはずのノートは、途中から鳴る)。
     ///
-    /// 値の目標が同じなら、向かう途中のもの (ストリップ、マスター) は、そのまま続く: 折り返しても頭出しをしても、傾斜は
+    /// 値の目標が同じなら、向かう途中のもの (ストリップ、マスター) は、そのまま続く: 頭出しをしても、傾斜は
     /// やり直しにも飛ばしにもならない。`silent` は、合わせる前に、鳴っているものがなかったか ([`Self::is_silent`])。
     fn enter(&mut self, plan: &RenderPlan, retrigger: bool, silent: bool) {
         if retrigger {
@@ -669,9 +695,10 @@ impl Engine {
         self.master.settle(plan.master_db(), self.rate, silent);
     }
 
-    /// トランスポートに何も起きない範囲 `out` を書く (位置は、その長さだけ進む)。
+    /// トランスポートに何も起きない範囲 `out` を書く (位置は、その長さだけ進む)。`lead` は、範囲の最初のフレームでループを
+    /// 折り返したときの、クリップの時計で足りない長さ ([`ClipPlan::schedule_from`])。
     #[inline]
-    fn render_span(&mut self, plan: &RenderPlan, out: &mut [f32]) {
+    fn render_span(&mut self, plan: &RenderPlan, lead: Beats, out: &mut [f32]) {
         let timeline = self.transport.timeline();
         let Slots {
             strips,
@@ -694,8 +721,9 @@ impl Engine {
             };
             // 曲が止まっているあいだは、どのトラックも、クリップを鳴らしていない (余韻だけが鳴る)。
             let sounding = timeline.and(lane.sounding(track));
-            let shift = sounding.map_or(0, |(_, shift)| shift);
+            let origin = sounding.map_or(ClipOrigin::SONG_START, |(_, origin)| origin);
             let clip = sounding.map(|(clip, _)| clip);
+            let mut lead = lead;
             let mut start = self.frame;
             let mut offset = 0;
             for chunk in out.chunks_mut(CHUNK_FRAMES * 2) {
@@ -727,7 +755,8 @@ impl Engine {
                     // 引けない索引 (別のテンポのために作ったもの) は、鳴らさない。エンジンは、計画のテンポで時計を作るので、
                     // ここで断られることはない。
                     let reads = &mut self.work.index_reads;
-                    clip.schedule_shifted(timeline, shift, block, reads, &mut stage);
+                    clip.schedule_from(timeline, origin, lead, block, reads, &mut stage);
+                    lead = Beats::ZERO;
                 }
                 stage.advance(block.end());
                 self.work.events += stage.events;

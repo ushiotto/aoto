@@ -187,6 +187,12 @@ impl Timeline {
         self.clock.frames_since(since, now)
     }
 
+    /// [`frames_since`](Self::frames_since) と同じ。`since` は曲の上の tick で、ループを折り返したあとのクリップでは、
+    /// 曲の頭より前 (負) にもなる。
+    pub(crate) fn frames_since_tick(&self, since: i64, now: SampleFrame) -> u64 {
+        self.clock.frames_since_tick(since, now)
+    }
+
     /// `frame` より前のイベントをすべて済ませた時点で鳴っているノート (ノートの並び順)。
     ///
     /// `frame` ちょうどで消音するノートは含む (その消音は `frame` のイベント)。`frame` ちょうどで発音するノートは含まない。

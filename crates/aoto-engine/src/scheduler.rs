@@ -49,7 +49,7 @@
 //! まとめて渡すときは、まとまり 1 つにつき `log2(n) + 2` を足し、飛ばした・まとめた数は「渡したイベントの数」に入らない:
 //! 同じフレームの長いノートのイベントは、回ごとに、消音が `burst` 個、発音が `3 × burst` 個まで。
 
-use aoto_core::{Beats, FrameRange, SampleFrame};
+use aoto_core::{Beats, ClipOrigin, FrameRange, SampleFrame};
 
 use crate::plan::{between, ClipPlan, Id, Span, Table};
 use crate::timeline::Timeline;
@@ -239,15 +239,25 @@ impl ClipPlan {
         visited: &mut u64,
         sink: &mut impl Sink,
     ) -> bool {
-        self.schedule_shifted(timeline, 0, range, visited, sink)
+        self.schedule_from(
+            timeline,
+            ClipOrigin::SONG_START,
+            Beats::ZERO,
+            range,
+            visited,
+            sink,
+        )
     }
 
-    /// [`schedule`](Self::schedule) と同じ。ただしクリップの tick は、曲の tick に `shift` を足したもの
-    /// (クリップの頭が、曲の頭にない。[`crate::launch`])。
-    pub fn schedule_shifted(
+    /// [`schedule`](Self::schedule) と同じ。ただしクリップの頭は、曲の `origin` にある ([`crate::launch`])。
+    ///
+    /// `lead` は、範囲の最初のフレームが、その頭の拍より前に受け持つ長さ: ループを折り返したフレームの頭は、ループの始まり
+    /// ちょうどになるが、クリップの時計では、折り返す前の拍から始まっている。そのあいだのイベントも、このフレームで起きる。
+    pub fn schedule_from(
         &self,
         timeline: &Timeline,
-        shift: u64,
+        origin: ClipOrigin,
+        lead: Beats,
         range: FrameRange,
         visited: &mut u64,
         sink: &mut impl Sink,
@@ -259,13 +269,15 @@ impl ClipPlan {
         if head >= range.end() || (self.long_by_start.is_empty() && self.short.is_empty()) {
             return true;
         }
-        let start = timeline.beats_at(head).ticks().saturating_add(shift);
-        let end = timeline.beats_at(range.end()).ticks().saturating_add(shift);
+        let start = origin.elapsed(timeline.beats_at(head)).ticks();
+        let start = start.saturating_sub(lead.ticks());
+        let end = origin.elapsed(timeline.beats_at(range.end())).ticks();
         // 短いノートがあれば、フレームを 1 つずつ進んで、境ごとに木を引く。なければ、イベントのあるフレームだけを見る。
         let mut frames = (!self.short.is_empty()).then(|| {
-            let shifted =
-                move |beats: Beats| Beats::from_ticks(beats.ticks().saturating_add(shift));
-            Frames::new(head, timeline.beats_from(head).map(shifted))
+            let elapsed = move |song| origin.elapsed(song);
+            let mut frames = Frames::new(head, timeline.beats_from(head).map(elapsed));
+            frames.at = start;
+            frames
         });
         let mut base = self.first_base(start);
         while base < end {
@@ -289,7 +301,7 @@ impl ClipPlan {
             };
             let loop_end = base.saturating_add(self.length);
             match frames.as_mut() {
-                None => sparse(timeline, shift, &mut pass, visited, sink),
+                None => sparse(timeline, origin, &mut pass, visited, sink),
                 Some(frames) => {
                     if !self.dense(frames, range.end(), &mut pass, loop_end, visited, sink) {
                         return true;
@@ -350,17 +362,18 @@ impl ClipPlan {
 /// 短いノートのないクリップの、ループ 1 回ぶん。イベントのあるフレームだけを見る。
 fn sparse(
     timeline: &Timeline,
-    shift: u64,
+    origin: ClipOrigin,
     pass: &mut Pass<'_>,
     visited: &mut u64,
     sink: &mut impl Sink,
 ) {
     while let Some(tick) = pass.next_tick() {
-        // イベントは、範囲の頭 (曲の tick + shift) より後ろにあるので、引いても 0 を下回らない。
-        let song = pass.base.saturating_add(tick).saturating_sub(shift);
-        let frame = timeline.frame_at(Beats::from_ticks(song));
-        let next = timeline.beats_at(frame.saturating_add(1));
-        let bound = next.ticks().saturating_add(shift);
+        // 折り返したフレームの頭より前のイベントは、時計の起点 (そのフレーム) に来る。曲の頭より前でも同じ。
+        let song = origin.after(Beats::from_ticks(pass.base.saturating_add(tick)));
+        let song = Beats::from_ticks(u64::try_from(song).unwrap_or(0));
+        let frame = timeline.frame_at(song);
+        let bound = origin.elapsed(timeline.beats_at(frame.saturating_add(1)));
+        let bound = bound.ticks();
         let passed = pass.offs_before(bound, frame, visited, sink)
             + pass.ons_before(bound, frame, visited, sink);
         // いちばん早いイベントは、必ずこのフレームにある。位置があふれたときだけ、ここで止める。

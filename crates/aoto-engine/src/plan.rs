@@ -593,6 +593,8 @@ pub(crate) struct TrackPlan {
     /// 音源のあとに並ぶエフェクト (チェーンの順。[`MAX_EFFECTS`] 個まで)。
     pub(crate) effects: Vec<DevicePlan>,
     pub(crate) strip: StripPlan,
+    /// 鳴らすことになっている起動の世代 (`aoto_core::Runtime::launch_of`)。書き出しは、これを鳴らす。
+    pub(crate) standing: Option<u64>,
     /// 起動と停止の依頼 (世代の順)。いま鳴っているものの依頼も入っている ([`crate::launch`])。
     pub(crate) launches: Vec<PlannedLaunch>,
 }
@@ -619,6 +621,8 @@ pub(crate) struct PlannedLaunch {
 pub(crate) enum Deed {
     Start(Arc<ClipPlan>),
     Stop,
+    /// この世代の起動を取り下げる。
+    Withdraw(u64),
     Cancelled,
     Cut,
 }
@@ -780,18 +784,16 @@ impl RenderPlan {
             click_gain: self.transport.click_gain,
             ..TransportPlan::PLAYING
         };
-        // 最後に起動を求められたものだけを、はじめから鳴っていたものとして鳴らす (境界を待っていても、待たない)。
+        // 鳴らすことになっているものだけを、はじめから鳴っていたものとして鳴らす (境界を待っていても、待たない)。
         for track in &mut self.tracks {
-            let last = track.launches.pop();
-            track.launches.clear();
-            track.launches.extend(
-                last.filter(|entry| matches!(entry.deed, Deed::Start(_)))
-                    .map(|entry| PlannedLaunch {
-                        quantize: LaunchQuantize::None,
-                        seeks: 0,
-                        ..entry
-                    }),
-            );
+            let standing = track.standing;
+            track
+                .launches
+                .retain(|entry| Some(entry.launch) == standing);
+            for entry in &mut track.launches {
+                entry.quantize = LaunchQuantize::None;
+                entry.seeks = 0;
+            }
         }
         self
     }
@@ -805,7 +807,7 @@ impl RenderPlan {
         let launches = self.tracks.iter().flat_map(|track| &track.launches);
         launches.filter_map(|entry| match &entry.deed {
             Deed::Start(clip) => Some(&**clip),
-            Deed::Stop | Deed::Cancelled | Deed::Cut => None,
+            Deed::Stop | Deed::Withdraw(_) | Deed::Cancelled | Deed::Cut => None,
         })
     }
 
@@ -923,6 +925,7 @@ impl Planner {
                     pan: track.strip.pan,
                     audible: track.strip.is_audible(any_solo),
                 },
+                standing: runtime.launch_of(track.id),
                 launches: runtime
                     .requests_of(track.id)
                     .iter()
@@ -959,6 +962,7 @@ impl Planner {
             seeks: state.seeks(),
             stops: state.stops(),
             counted_in: state.counted_in(),
+            align: state.align().grid(),
             loop_range: settings.loop_range.active(),
             signature: settings.time_signature,
             click: settings.metronome.enabled,

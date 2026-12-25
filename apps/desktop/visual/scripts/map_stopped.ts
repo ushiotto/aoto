@@ -4,7 +4,7 @@ import type { Script } from "../stage";
 export const script: Script = {
   project: {"launch":{"empty_slots":"stop","quantize":"bar"},"master":{"volume_db":0.0},"scenes":[{"id":7,"name":"<scene>"},{"id":8,"name":"<scene>"}],"tempo":120.0,"tracks":[{"clips":[{"id":9,"launch":{"mode":"trigger","quantize":null},"length_beats":4.0,"name":"<clip>","notes":[{"id":10,"length":1.0,"pitch":48,"start":1.0,"velocity":100}]},null],"devices":[{"bypassed":false,"id":2,"instrument":"saw","kind":"instrument"},{"bypassed":false,"distortion":"fold","drive_db":0.0,"id":3,"kind":"drive"},{"bypassed":false,"crush_bits":0,"crush_rate_hz":0.0,"id":4,"kind":"crush"},{"bypassed":false,"cutoff_hz":1000.0,"filter":"lowpass","id":5,"kind":"filter","resonance":0.0},{"bypassed":false,"gain_db":0.0,"id":6,"kind":"gain"}],"id":1,"name":"<track>","strip":{"armed":false,"muted":false,"pan":0.0,"soloed":false,"volume_db":0.0}}],"transport":{"loop":{"enabled":false,"end":4.0,"start":0.0},"metronome":{"count_in_bars":0,"enabled":false,"level_db":-12.0},"punch":{"enabled":false,"end":4.0,"start":0.0},"time_signature":{"denominator":4,"numerator":4}}},
   revision: 7,
-  runtime: {"launches":0,"requests":[],"revision":0,"transport":{"counted_in":false,"playing":false,"position":0,"seeks":0,"starts":0,"stops":0}},
+  runtime: {"launches":0,"requests":[],"revision":0,"transport":{"align":"bar","counted_in":false,"playing":false,"position":0,"seeks":0,"starts":0,"stops":0}},
   playhead: {"beats":0.0,"position":{"bar":1,"beat":1,"tick":0},"rolling":false},
   meters: {"master":{"peak_db":[null,null],"rms_db":[null,null],"samples_not_finite":0,"samples_over_0db":0},"tracks":[{"id":1,"meter":{"peak_db":[null,null],"rms_db":[null,null],"samples_not_finite":0,"samples_over_0db":0}}]},
   steps: [

@@ -6,8 +6,8 @@
 #![cfg(test)]
 
 use aoto_core::{
-    Beats, Command, Generation, LaunchMode, LaunchQuantize, SampleFrame, Session, SongPosition,
-    TrackId, MAX_PENDING_LAUNCHES, MAX_TRACKS,
+    Beats, ClipOrigin, Command, Generation, LaunchMode, LaunchQuantize, SampleFrame, Session,
+    SongPosition, TrackId, MAX_PENDING_LAUNCHES, MAX_TRACKS,
 };
 use aoto_engine::launch::{Lane, Launches, Mark, LAUNCH_WORDS};
 use aoto_engine::plan::RenderPlan;
@@ -167,6 +167,10 @@ fn lane(engine: &Engine, s: &Session, track: usize) -> Lane {
     found.map_or_else(Lane::default, |found| found.lane)
 }
 
+fn origin(value: f64) -> ClipOrigin {
+    ClipOrigin::at(beats(value))
+}
+
 fn beats(value: f64) -> Beats {
     Beats::from_f64(value).expect("beats")
 }
@@ -192,10 +196,27 @@ fn a_launch_starts_on_the_first_boundary_at_or_after_the_request_for_every_parti
             let (heard, engine) = play(&[(0, &rolling), (asked, &queued)], total, cut);
             assert!(heard == expected, "依頼 {asked}、{cut} フレームずつ");
             let active = lane(&engine, &queued, 1).active.expect("active");
-            assert_eq!(active.beat.to_f64(), (boundary / BEAT) as f64);
+            assert_eq!(active.origin.to_f64(), (boundary / BEAT) as f64);
             assert_eq!(engine.census(), reference.census());
         }
     }
+}
+
+/// 境界の拍がフレームの途中にあっても、クリップの頭はその拍 (前の周へずれない)。
+#[test]
+fn a_boundary_inside_a_frame_is_the_head_of_the_clip() {
+    let slow = with(
+        &grid(1),
+        &[Command::TempoSet { bpm: 137.0 }, Command::TransportStart],
+    );
+    let queued = with(&slow, &[launch(1, 1)]);
+    // 1 拍は 21,021.9 フレーム。
+    let (_, engine) = play(&[(0, &slow), (100, &queued)], 21_022, 512);
+    assert_eq!(
+        lane(&engine, &queued, 1).active.map(|active| active.origin),
+        Some(origin(1.0))
+    );
+    assert_eq!(engine.census().started, 1);
 }
 
 /// 同じクリップの起動し直しは、境界で頭から。古い発音は余韻で消え、新しい発音は、古い消音では止まらない。
@@ -339,7 +360,11 @@ fn a_launch_and_a_stop_between_two_blocks_resolve_to_the_later_one() {
         let last = with(&rolling, &orders);
         let (_, engine) = play(&[(0, &rolling), (100, &last)], BEAT + 1, 256);
         let active = lane(&engine, &last, 1).active;
-        assert_eq!(active.map(|mark| mark.beat.to_f64()), playing, "{orders:?}");
+        assert_eq!(
+            active.map(|active| active.origin.to_f64()),
+            playing,
+            "{orders:?}"
+        );
         assert_eq!(lane(&engine, &last, 1).queued, None);
     }
 }
@@ -364,8 +389,8 @@ fn a_tempo_change_moves_the_frame_and_a_signature_change_moves_the_beat() {
     );
     let (_, engine) = play(&script, start + 1, 512);
     assert_eq!(
-        lane(&engine, &slow, 1).active.map(|mark| mark.beat),
-        Some(beats(4.0))
+        lane(&engine, &slow, 1).active.map(|active| active.origin),
+        Some(origin(4.0))
     );
 
     let waltz = with(
@@ -381,8 +406,8 @@ fn a_tempo_change_moves_the_frame_and_a_signature_change_moves_the_beat() {
         512,
     );
     assert_eq!(
-        lane(&engine, &waltz, 1).active.map(|mark| mark.beat),
-        Some(beats(3.0))
+        lane(&engine, &waltz, 1).active.map(|active| active.origin),
+        Some(origin(3.0))
     );
 }
 
@@ -397,13 +422,16 @@ fn a_seek_moves_a_queued_launch_to_the_next_boundary_there_and_realigns_a_runnin
     render(&mut engine, &playing, 100);
     render(&mut engine, &moved, 0);
     let there = lane(&engine, &moved, 1);
-    assert_eq!(there.active.map(|mark| mark.beat), Some(Beats::ZERO));
+    assert_eq!(
+        there.active.map(|active| active.origin),
+        Some(ClipOrigin::SONG_START)
+    );
     assert_eq!(there.queued.map(|mark| mark.beat), Some(beats(7.0)));
     render(&mut engine, &moved, BEAT / 2);
     assert!(lane(&engine, &moved, 1).queued.is_some());
     render(&mut engine, &moved, 1);
     let there = lane(&engine, &moved, 1);
-    assert_eq!(there.active.map(|mark| mark.beat), Some(beats(7.0)));
+    assert_eq!(there.active.map(|active| active.origin), Some(origin(7.0)));
     assert_eq!(there.queued, None);
 }
 
@@ -417,8 +445,8 @@ fn a_queued_launch_in_a_loop_starts_on_the_boundary_or_on_the_wrap() {
     let inside = with(&rolling, &[launch(1, 1)]);
     let (_, engine) = play(&[(0, &rolling), (100, &inside)], BEAT + 1, 300);
     assert_eq!(
-        lane(&engine, &inside, 1).active.map(|mark| mark.beat),
-        Some(beats(1.0))
+        lane(&engine, &inside, 1).active.map(|active| active.origin),
+        Some(origin(1.0))
     );
     let wrap = BEAT * 9 / 4;
     let outside = with(&rolling, &[quantize(LaunchQuantize::Bar), launch(1, 1)]);
@@ -427,15 +455,17 @@ fn a_queued_launch_in_a_loop_starts_on_the_boundary_or_on_the_wrap() {
         assert!(lane(&engine, &outside, 1).queued.is_some());
         let (heard, engine) = play(&[(0, &rolling), (100, &outside)], wrap + 500, cut);
         assert_eq!(
-            lane(&engine, &outside, 1).active.map(|mark| mark.beat),
-            Some(beats(0.5))
+            lane(&engine, &outside, 1)
+                .active
+                .map(|active| active.origin),
+            Some(origin(0.5))
         );
         assert!(heard[wrap * 2..].iter().any(|x| *x != 0));
         assert_eq!(engine.census().started, 1);
     }
 }
 
-/// 止めても、待っている起動は残り、始め直すと同じ境界で始まる。止まっているあいだの起動は、待たずに曲を始める。
+/// 止めても、待っている起動は残り、始め直すと同じ境界で始まる。
 #[test]
 fn stopping_the_transport_keeps_a_queued_launch_waiting() {
     let rolling = with(&grid(1), &[Command::TransportStart]);
@@ -454,18 +484,181 @@ fn stopping_the_transport_keeps_a_queued_launch_waiting() {
     assert!(lane(&engine, &again, 1).queued.is_some());
     let (_, engine) = play(&script, 3 * BEAT + half + 1, 512);
     assert_eq!(
-        lane(&engine, &again, 1).active.map(|mark| mark.beat),
-        Some(beats(1.0))
+        lane(&engine, &again, 1).active.map(|active| active.origin),
+        Some(origin(1.0))
     );
+}
 
-    let fresh = with(&grid(1), &[seek(0.25), launch(1, 1)]);
-    let (_, engine) = play(&[(0, &fresh)], 1, 1);
-    assert!(engine.is_rolling());
-    assert_eq!(
-        lane(&engine, &fresh, 1).active.map(|mark| mark.beat),
-        Some(beats(0.25)),
-        "曲の途中から起動しても、クリップは頭から"
+/// 止まっているときの起動は、すぐに鳴り、格子にも合う: 曲は直前の境界へ戻って始まり、クリップはそこが頭になる。
+/// 境界ちょうどで止まっていれば、動かない。境界が「なし」なら、止まっていた位置から始まる。
+/// 次に起動したクリップとの位相も、そろう。
+#[test]
+fn a_launch_from_a_stopped_song_is_heard_at_once_and_lands_on_the_grid() {
+    let base = with(&grid(2), &[quantize(LaunchQuantize::Half)]);
+    for (stopped, quantum, from) in [
+        (5.36, LaunchQuantize::Half, 4.0),
+        (5.36, LaunchQuantize::Bar, 4.0),
+        (5.36, LaunchQuantize::Quarter, 5.0),
+        (5.36, LaunchQuantize::TwoBars, 0.0),
+        (4.0, LaunchQuantize::Bar, 4.0),
+        (5.36, LaunchQuantize::None, 5.36),
+    ] {
+        let fresh = with(&base, &[quantize(quantum), seek(stopped), launch(1, 1)]);
+        for cut in [1usize, 77, 512] {
+            let (heard, engine) = play(&[(0, &fresh)], 600, cut);
+            let active = lane(&engine, &fresh, 1).active.expect("active");
+            assert_eq!(active.origin, origin(from), "{stopped} {quantum:?}");
+            let position = engine.beat_position().expect("position").beats();
+            assert!((position.to_f64() - (from + 0.05)).abs() < 1e-3);
+            assert_eq!(engine.census().started, 1, "頭のノート");
+            assert!(heard[..200].iter().any(|x| *x != 0), "すぐに鳴る");
+        }
+        // 続けて起動した 2 つめのクリップは、次の境界で始まり、1 つめと境界の倍数だけ離れる。
+        if quantum == LaunchQuantize::Bar {
+            let next = with(&fresh, &[launch(2, 1)]);
+            let (_, engine) = play(&[(0, &fresh), (600, &next)], 4 * BEAT + 1, 512);
+            let second = lane(&engine, &next, 2).active.expect("active");
+            assert_eq!(second.origin, origin(8.0));
+        }
+    }
+}
+
+/// 止まっているあいだの起動は、続けて何度しても、シーンでも、1 度のブロックで届いても、分かれて届いても、同じ境界で始まる。
+/// 前から鳴っていたクリップの頭は動かない (曲が、その頭より前へ戻るときも、クリップの中の位置の数え方は同じ)。
+#[test]
+fn launches_made_while_stopped_start_together_and_leave_older_clips_alone() {
+    let playing = with(
+        &grid(3),
+        &[
+            quantize(LaunchQuantize::None),
+            seek(1.0),
+            Command::TransportStart,
+        ],
     );
+    let old = with(&playing, &[launch(3, 2)]);
+    let stopped = with(
+        &old,
+        &[quantize(LaunchQuantize::Bar), Command::TransportStop],
+    );
+    let one = with(&stopped, &[launch(1, 1)]);
+    let two = with(&one, &[launch(2, 1)]);
+    // 3 つめのトラックは 1.5 拍めで起動し、2.25 拍めで止める。
+    let script = [(0, &playing), (BEAT / 2, &old), (BEAT * 5 / 4, &stopped)];
+    for (apart, cut) in [(false, 512), (true, 512), (true, 1)] {
+        let mut engine = Engine::new(SR);
+        for (index, (from, session)) in script.iter().enumerate() {
+            let until = script.get(index + 1).map_or(2 * BEAT, |next| next.0);
+            for _ in 0..(until - from).div_ceil(cut) {
+                render(&mut engine, session, cut.min(until - from));
+            }
+        }
+        let before = lane(&engine, &stopped, 3).active.expect("the older clip");
+        if apart {
+            render(&mut engine, &one, 0);
+        }
+        render(&mut engine, &two, 100);
+        for track in [1, 2] {
+            let active = lane(&engine, &two, track).active.expect("active");
+            assert_eq!(active.origin, origin(0.0));
+        }
+        let after = lane(&engine, &two, 3).active.expect("the older clip");
+        let length = beats(0.75).ticks().cast_signed();
+        let moved = before.origin.ticks() - after.origin.ticks();
+        assert_eq!(moved % length, 0, "クリップの中の位置は変わらない");
+        assert_eq!(after.launch, before.launch);
+    }
+    // シーンの起動も同じ。
+    let scene = with(&stopped, &[Command::SceneLaunch { scene: 1.into() }]);
+    let (_, engine) = play(&[(0, &with(&scene, &[]))], 100, 100);
+    assert_eq!(engine.census().started, 3);
+}
+
+/// 待っていた起動があるまま止めて、別のクリップを起動すると、どちらも同じ境界から鳴る。
+#[test]
+fn a_launch_still_waiting_when_the_song_stopped_joins_the_next_launch() {
+    let rolling = with(&grid(2), &[seek(5.0), Command::TransportStart]);
+    let waiting = with(&rolling, &[quantize(LaunchQuantize::Bar), launch(2, 1)]);
+    let stopped = with(&waiting, &[Command::TransportStop]);
+    let again = with(&stopped, &[launch(1, 1)]);
+    let script = [
+        (0, &rolling),
+        (10, &waiting),
+        (300, &stopped),
+        (600, &again),
+    ];
+    let (_, engine) = play(&script, 700, 64);
+    for track in [1, 2] {
+        let active = lane(&engine, &again, track).active.expect("active");
+        assert_eq!(active.origin, origin(4.0));
+    }
+}
+
+/// カウントインがあっても、止まっているときの起動は数えない。戻った境界から、すぐ鳴る。
+/// カウントインつきの開始は、戻らない。
+#[test]
+fn a_launch_from_a_stopped_song_skips_the_count_in_and_a_counted_start_does_not_move() {
+    let base = with(
+        &grid(1),
+        &[
+            quantize(LaunchQuantize::Bar),
+            Command::CountInSet { bars: 1 },
+            seek(5.36),
+        ],
+    );
+    let launched = with(&base, &[launch(1, 1)]);
+    let (_, engine) = play(&[(0, &launched)], 1, 1);
+    assert!(engine.is_rolling() && !engine.is_counting_in());
+    assert_eq!(
+        lane(&engine, &launched, 1)
+            .active
+            .map(|active| active.origin),
+        Some(origin(4.0))
+    );
+    let started = with(&base, &[Command::TransportStart]);
+    let (_, engine) = play(&[(0, &started)], 100, 100);
+    assert!(engine.is_counting_in());
+    let position = engine.beat_position().expect("position").beats();
+    assert_eq!(position, beats(5.36));
+}
+
+/// ループの終わりちょうどで受け取った、待たない起動も、頭から鳴る (止めて終わりへ頭出ししたときも、再生中の折り返しの
+/// フレームでも、その前後のフレームでも)。
+#[test]
+fn an_immediate_launch_on_the_wrap_starts_at_the_head_of_the_clip() {
+    let base = with(
+        &grid(1),
+        &[
+            &looped(0.0, 4.0)[..],
+            &[
+                quantize(LaunchQuantize::None),
+                Command::ClipSetLength {
+                    track: 1.into(),
+                    scene: 1.into(),
+                    beats: 8.0,
+                },
+            ],
+        ]
+        .concat(),
+    );
+    for quantum in [LaunchQuantize::None, LaunchQuantize::Bar] {
+        let sought = with(&base, &[quantize(quantum), seek(4.0), launch(1, 1)]);
+        let (heard, engine) = play(&[(0, &sought)], 200, 64);
+        let active = lane(&engine, &sought, 1).active.expect("active");
+        assert_eq!(active.origin, origin(0.0));
+        assert_eq!(engine.census().started, 1);
+        assert!(heard.iter().any(|x| *x != 0));
+    }
+    let rolling = with(&base, &[Command::TransportStart]);
+    let now = with(&rolling, &[launch(1, 1)]);
+    let wrap = 4 * BEAT;
+    let (first, _) = play(&[(0, &rolling), (100, &now)], 100 + 500, 500);
+    for frame in [wrap - 1, wrap, wrap + 1] {
+        for cut in [1usize, 128, wrap] {
+            let (heard, engine) = play(&[(0, &rolling), (frame, &now)], frame + 500, cut);
+            assert_eq!(engine.census().started, 1);
+            assert!(heard[frame * 2..] == first[200..], "フレーム {frame}");
+        }
+    }
 }
 
 /// カウントインのあいだ、起動は待つ。曲が動き出したフレームが境界なら、そこで始まる。
@@ -482,8 +675,8 @@ fn a_launch_waits_through_the_count_in() {
     assert!(engine.is_counting_in() && lane(&engine, &queued, 1).queued.is_some());
     let (_, engine) = play(&script, bar + 1, 512);
     assert_eq!(
-        lane(&engine, &queued, 1).active.map(|mark| mark.beat),
-        Some(Beats::ZERO)
+        lane(&engine, &queued, 1).active.map(|active| active.origin),
+        Some(ClipOrigin::SONG_START)
     );
 }
 
@@ -570,9 +763,89 @@ fn a_reopened_stream_goes_on_with_the_same_clip_clock_and_queue() {
     assert_eq!(new.launches(), old.launches());
     assert_eq!(new.position(), SampleFrame::new((2 * BEAT + 800) as u64));
     assert_eq!(
-        lane(&new, &queued, 1).active.map(|mark| mark.beat),
-        Some(beats(2.0))
+        lane(&new, &queued, 1).active.map(|active| active.origin),
+        Some(origin(2.0))
     );
+}
+
+/// 待たない起動で鳴っているクリップも、流れを開き直しても頭に戻らない: 当てた依頼は、2 度当てない。
+#[test]
+fn a_reopened_stream_does_not_restart_an_immediate_launch() {
+    let playing = with(&grid(1), &[launch(1, 2)]);
+    let (_, mut old) = play(&[(0, &playing)], BEAT / 3, 512);
+    let mut new = Engine::new(SR);
+    new.resume(&old.resume_point().expect("resume"));
+    render(&mut new, &playing, 1);
+    render(&mut old, &playing, 1);
+    assert_eq!(new.launches(), old.launches());
+    assert_eq!(
+        lane(&new, &playing, 1).active.map(|active| active.origin),
+        Some(ClipOrigin::SONG_START)
+    );
+}
+
+/// 取り下げ: まだ待っていれば、待つのをやめるだけで、鳴っているものは続く。もう鳴っていれば、次の境界で止まる。
+#[test]
+fn a_withdrawn_launch_stops_only_if_it_already_sounds() {
+    let mut s = grid(1);
+    for scene in 1..=2usize {
+        let mode = LaunchMode::Toggle;
+        run(
+            &mut s,
+            &[Command::ClipSetLaunchMode {
+                track: 1.into(),
+                scene: scene.into(),
+                mode,
+            }],
+        );
+    }
+    let playing = with(&s, &[launch(1, 1)]);
+    let queued = with(&playing, &[launch(1, 2)]);
+    let withdrawn = with(&queued, &[launch(1, 2)]);
+    let (expected, _) = play(&[(0, &playing)], 3 * BEAT, 512);
+    // 依頼と取り下げが、別のブロックで届いても、1 つのブロックで届いても。
+    for script in [
+        vec![(0, &playing), (100, &queued), (200, &withdrawn)],
+        vec![(0, &playing), (200, &withdrawn)],
+    ] {
+        let (heard, engine) = play(&script, 3 * BEAT, 512);
+        assert!(heard == expected);
+        assert_eq!(lane(&engine, &withdrawn, 1).queued, None);
+    }
+    // 起きたあとに届けば、止める依頼になる。
+    let late = [(0, &playing), (100, &queued), (BEAT + 100, &withdrawn)];
+    let (heard, engine) = play(&late, 3 * BEAT, 512);
+    assert_eq!(lane(&engine, &withdrawn, 1), Lane::default());
+    assert!(heard[(2 * BEAT + BEAT / 2) * 2..].iter().all(|x| *x == 0));
+}
+
+/// 書き出しは、鳴らすことになっているものを鳴らす: 待っているクリップを消しても、待っている起動を取り下げても、
+/// 鳴っているクリップが書き出される。
+#[test]
+fn an_export_skips_cancelled_requests_and_keeps_the_sounding_clip() {
+    let playing = with(&grid(1), &[launch(1, 1)]);
+    let expected = {
+        let plan = plan(&playing).for_export(false);
+        render_plan(&mut Engine::new(SR), &plan, BEAT)
+    };
+    assert!(expected.iter().any(|x| *x != 0));
+    let toggle = Command::ClipSetLaunchMode {
+        track: 1.into(),
+        scene: 2.into(),
+        mode: LaunchMode::Toggle,
+    };
+    let clear = Command::ClipClear {
+        track: 1.into(),
+        scene: 2.into(),
+    };
+    for commands in [
+        vec![launch(1, 2), clear],
+        vec![toggle, launch(1, 2), launch(1, 2)],
+    ] {
+        let after = with(&playing, &commands);
+        let plan = plan(&after).for_export(false);
+        assert!(render_plan(&mut Engine::new(SR), &plan, BEAT) == expected);
+    }
 }
 
 /// 起動の状態は、数の並びにして戻しても変わらない (音声スレッドから制御側へ渡す形)。
@@ -588,6 +861,13 @@ fn the_launch_state_survives_the_trip_through_words() {
     );
     let launches = engine.launches();
     assert_eq!(launches.lanes.iter().flatten().count(), MAX_TRACKS - 1);
+    assert_eq!(Launches::from_words(&launches.to_words()), launches);
+    // 折り返したあとの、曲の頭より前にあるクリップの頭も。
+    let wrapping = with(&grid(1), &[&looped(0.0, 1.5)[..], &[launch(1, 2)]].concat());
+    let (_, engine) = play(&[(0, &wrapping)], 2 * BEAT, 512);
+    let launches = engine.launches();
+    let active = lane(&engine, &wrapping, 1).active.expect("active");
+    assert_eq!(active.origin.to_f64(), -1.5);
     assert_eq!(Launches::from_words(&launches.to_words()), launches);
     let empty = Launches::default();
     assert_eq!(empty.to_words(), [0; LAUNCH_WORDS]);
@@ -607,6 +887,51 @@ fn every_track_of_a_scene_starts_on_the_same_frame() {
 }
 
 proptest! {
+    #![proptest_config(ProptestConfig::with_cases(96))]
+
+    /// クリップは自分の時計で回る: トランスポートのループがどこにあっても、どう折り返しても、出る音は、ループを切って
+    /// いるときと 1 ビットも違わない。1 フレームに満たないノート、折り返しをまたぐノート、フレームに割り切れないテンポ、
+    /// クリップより短いループと長いループを含む。
+    #[test]
+    fn a_transport_loop_never_changes_what_a_clip_plays(
+        notes in prop::collection::vec(
+            (30u8..90, 0.0..1.0f64, prop_oneof![1e-7..3e-4f64, 0.01..1.0f64, Just(8.0)]),
+            1..12,
+        ),
+        length in prop_oneof![Just(3.0), Just(0.75), Just(8.0), 0.05..3.0f64],
+        range in prop_oneof![Just((0.0, 1.0)), Just((0.5, 0.75)), (0.0..1.0f64, 0.25..2.0f64).prop_map(|(a, b)| (a, a + b))],
+        start in prop_oneof![Just(0.0), 0.0..1.0f64],
+        tempo in prop::sample::select(&[240.0, 137.0, 97.3, 999.0][..]),
+        cut in prop::sample::select(&[1usize, 61, 512, 40_000][..]),
+    ) {
+        let mut s = grid(1);
+        run(&mut s, &[
+            Command::TempoSet { bpm: tempo },
+            quantize(LaunchQuantize::None),
+            Command::ClipSetLength { track: 1.into(), scene: 1.into(), beats: length },
+        ]);
+        for (pitch, at, long) in notes {
+            run(&mut s, &[Command::NoteAdd {
+                track: 1.into(),
+                scene: 1.into(),
+                pitch,
+                start: at * length,
+                length: long,
+                velocity: 100,
+            }]);
+        }
+        run(&mut s, &[seek(start.min(range.0)), launch(1, 1)]);
+        let around = with(&s, &looped(range.0, range.1));
+        let (expected, straight) = play(&[(0, &s)], 40_000, 40_000);
+        let (heard, engine) = play(&[(0, &around)], 40_000, cut);
+        let differs = heard.iter().zip(&expected).position(|(a, b)| a != b);
+        prop_assert_eq!(differs, None);
+        prop_assert_eq!(engine.census(), straight.census());
+        prop_assert!(engine.beat_position().expect("position").beats() < beats(range.1));
+    }
+}
+
+proptest! {
     #![proptest_config(ProptestConfig::with_cases(64))]
 
     /// どんな起動と停止の列でも、どう切っても、同じ音で、同じ状態になる。
@@ -619,7 +944,7 @@ proptest! {
                     1 => (1usize..=2).prop_map(|scene| Command::SceneLaunch { scene: scene.into() }),
                     2 => (1usize..=2).prop_map(stop),
                     1 => (1usize..=2).prop_map(stop_now),
-                    1 => prop::sample::select(&[0.3, 1.0, 1.9][..]).prop_map(seek),
+                    1 => prop::sample::select(&[0.3, 1.0, 1.6, 1.9][..]).prop_map(seek),
                     1 => any::<bool>().prop_map(|enabled| Command::LoopSetEnabled { enabled }),
                     2 => prop::sample::select(&LaunchQuantize::ALL[..]).prop_map(quantize),
                     1 => Just(Command::TransportToggle),

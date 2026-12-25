@@ -12,22 +12,27 @@
 //!   ([`Timeline::frame_at`] と同じ決まり)。ブロックは、そのフレームで切る。
 //!   計画が替わるたびに決め直す: 拍子を変えても、頭出しをしても、新しい曲の位置から見た次の境界になる。テンポを変えても、
 //!   拍は同じ (フレームが変わる)。
-//! - **クリップの時計は、起動した拍が 0。** クリップの中の位置は `(曲の拍 - 頭の拍) mod クリップの長さ` で、すべて整数の tick。
-//!   曲の時計から引くだけなので、何周しても、曲とも、ほかのクリップともずれない。
+//! - **クリップは、自分の時計で回る。** 起動した拍が 0。クリップの中の位置は `(曲の拍 - 頭) mod クリップの長さ` で、すべて整数の
+//!   tick。曲の時計から引くだけなので、何周しても、曲とも、ほかのクリップともずれない。
+//! - **ループの折り返し**: 鳴っているクリップの頭は、曲と一緒に、ループの長さだけ前へ動く ([`ClipOrigin::moved_back`])。だから、
+//!   クリップの中の位置は飛ばず、鳴っている発音も切れない: 折り返しても、折り返さなかったときと 1 ビットも違わない音が続く。
+//!   待っている依頼は、折り返したフレームで、ループの始まりを頭にして起きる: 境界がループの外にあっても、待ち続けない。
 //! - **頭出し**: 鳴っているクリップは、頭が曲の頭 (拍 0) にあるものとして鳴る。待っている依頼は、移った先で待つ。
-//! - **ループの折り返し**: 鳴っているクリップは、曲の位置についていく (頭の拍は変わらない)。待っている依頼は、折り返したフレームで
-//!   起きる: 境界がループの外にあっても、待ち続けない。
+//! - **止まっているときの起動**: 曲は、止まっていた位置と同じか前の、最後の境界へ戻ってから動き出す
+//!   ([`crate::transport::Jump::Aligned`])。まだ 1 tick も鳴っていないクリップ (頭が、止まっていた位置にあるもの) の頭も一緒に戻るので、
+//!   起動したクリップはすぐに鳴り、格子にも合う。前から鳴っていたクリップの頭は、動かさない。
 //! - **停止**: 鳴っているクリップも、待っている依頼も、そのまま残る。始め直すと、続きから鳴る・待つ。
 //!   カウントインを数えているあいだは、曲が動いていないので、起きない。
 
 use aoto_core::{
-    Beats, LaunchAction, LaunchQuantize, SampleFrame, TimeSignature, TrackId, MAX_TRACKS,
+    Beats, ClipOrigin, LaunchAction, LaunchQuantize, SampleFrame, TimeSignature, TrackId,
+    MAX_TRACKS,
 };
 
 use crate::plan::{ClipPlan, Deed, PlannedLaunch, TrackPlan};
 use crate::timeline::Timeline;
 
-/// 依頼 1 つの世代と、それが起きた (起きる) 拍。
+/// 待っている依頼の世代と、起きる拍。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Mark {
     /// 起動の世代 ([`aoto_core::LaunchRequest::launch`])。
@@ -35,11 +40,18 @@ pub struct Mark {
     pub beat: Beats,
 }
 
+/// 鳴っている起動の世代と、クリップの頭。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Active {
+    pub launch: u64,
+    pub origin: ClipOrigin,
+}
+
 /// トラック 1 つの、起動の状態。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct Lane {
-    /// 鳴っている起動と、クリップの頭がある拍。
-    pub active: Option<Mark>,
+    /// 鳴っている起動。
+    pub active: Option<Active>,
     /// 待っている依頼と、起きる拍。
     pub queued: Option<Mark>,
 }
@@ -50,37 +62,100 @@ impl Lane {
         queued: None,
     };
 
-    /// 鳴らしているクリップと、曲の tick をクリップの tick にするときに足す数。
-    ///
-    /// 足す数は、頭の拍を 0 に合わせるのに要る、最も小さい正の数 (クリップの長さより小さい)。頭が曲の頭にあるクリップでは 0 で、
-    /// 曲の tick がそのままクリップの tick になる。
-    pub(crate) fn sounding<'a>(&self, track: &'a TrackPlan) -> Option<(&'a ClipPlan, u64)> {
-        let mark = self.active?;
-        let Deed::Start(clip) = &track.find(mark.launch)?.deed else {
+    /// 鳴らしているクリップと、その頭。
+    pub(crate) fn sounding<'a>(&self, track: &'a TrackPlan) -> Option<(&'a ClipPlan, ClipOrigin)> {
+        let active = self.active?;
+        let Deed::Start(clip) = &track.find(active.launch)?.deed else {
             return None;
         };
-        let length = clip.loop_length().ticks();
-        let shift = (length - mark.beat.ticks() % length) % length;
-        Some((clip, shift))
+        Some((clip, active.origin))
+    }
+
+    /// 曲がクリップの頭より前に戻っていたら (頭出し、直前の境界へ戻っての開始)、クリップの中の位置を変えずに、頭を前の周へ移す。
+    /// 頭からの長さが負にならないようにする: 発音は、頭からの tick で見分ける。`position` と `next` は、次に書くフレームの頭と、
+    /// その次のフレームの頭の拍。頭がそのフレームの中にあるクリップは、いま始まるところなので、動かさない。
+    pub(crate) fn rewind(&mut self, track: &TrackPlan, position: Beats, next: Beats) {
+        let Some(length) = self.sounding(track).map(|(clip, _)| clip.loop_length()) else {
+            return;
+        };
+        if let Some(active) = self
+            .active
+            .as_mut()
+            .filter(|active| active.origin >= ClipOrigin::at(next))
+        {
+            let ahead = u64::try_from(active.origin.after(Beats::ZERO)).unwrap_or(0);
+            let ahead = ahead.saturating_sub(position.ticks());
+            let laps = ahead.div_ceil(length.ticks());
+            let by = Beats::from_ticks(laps.saturating_mul(length.ticks()));
+            active.origin = active.origin.moved_back(by);
+        }
+    }
+
+    /// 曲がループの長さ `by` だけ戻った。
+    pub(crate) fn wrap(&mut self, by: Beats) {
+        if let Some(active) = &mut self.active {
+            active.origin = active.origin.moved_back(by);
+        }
+    }
+
+    /// 曲が、止まっていた拍 `from` から、直前の境界 `to` へ戻って動き出す。
+    pub(crate) fn align(
+        &mut self,
+        track: &TrackPlan,
+        from: Beats,
+        to: Beats,
+        signature: TimeSignature,
+    ) {
+        if let Some(active) = &mut self.active {
+            if active.origin == ClipOrigin::at(from) {
+                active.origin = ClipOrigin::at(to);
+            }
+        }
+        self.aim(track, to, signature);
+    }
+
+    /// 待っている依頼の境界を、曲の拍 `position` から決める。
+    fn aim(&mut self, track: &TrackPlan, position: Beats, signature: TimeSignature) {
+        if let Some(queued) = &mut self.queued {
+            let grid = track.find(queued.launch).map(|entry| entry.quantize.grid());
+            queued.beat = grid.map_or(position, |grid| grid.at_or_after(position, signature));
+        }
     }
 
     /// 計画にもうない (取り消された) 依頼を忘れる。
     fn forget_cancelled(&mut self, track: &TrackPlan) {
-        let stands = |mark: &Mark| {
-            let found = track.find(mark.launch);
-            found.is_some_and(|entry| matches!(entry.deed, Deed::Start(_) | Deed::Stop))
+        let stands = |launch| {
+            let found = track.find(launch);
+            found.is_some_and(|entry| !matches!(entry.deed, Deed::Cancelled | Deed::Cut))
         };
-        self.active = self.active.filter(stands);
-        self.queued = self.queued.filter(stands);
+        self.active = self.active.filter(|active| stands(active.launch));
+        self.queued = self.queued.filter(|queued| stands(queued.launch));
     }
 
     /// 依頼 `entry` が、拍 `beat` で起きる。
     fn fire(&mut self, entry: &PlannedLaunch, beat: Beats) {
         self.queued = None;
-        self.active = matches!(entry.deed, Deed::Start(_)).then_some(Mark {
+        self.active = matches!(entry.deed, Deed::Start(_)).then_some(Active {
             launch: entry.launch,
-            beat,
+            origin: ClipOrigin::at(beat),
         });
+    }
+
+    /// 起動 `launch` の取り下げ `entry` を当てる。まだ待っていれば、待つのをやめるだけ。もう鳴っていれば、止まるのを待つ
+    /// (待たない依頼なら、いま止める)。どちらでもなければ、もう用はない。
+    fn withdraw(&mut self, entry: &PlannedLaunch, launch: u64, position: Beats) {
+        if self.queued.is_some_and(|queued| queued.launch == launch) {
+            self.queued = None;
+        } else if self.active.is_some_and(|active| active.launch == launch) {
+            if entry.quantize == LaunchQuantize::None {
+                self.fire(entry, position);
+            } else {
+                self.queued = Some(Mark {
+                    launch: entry.launch,
+                    beat: position,
+                });
+            }
+        }
     }
 
     /// まだ当てていない依頼 (世代が `applied` より新しいもの) を順に当て、待っている依頼の境界を決め直す。
@@ -88,13 +163,15 @@ impl Lane {
     pub(crate) fn adopt(&mut self, track: &TrackPlan, applied: u64, now: &Now) -> bool {
         if now.sought {
             if let Some(active) = &mut self.active {
-                active.beat = Beats::ZERO;
+                active.origin = ClipOrigin::SONG_START;
             }
         }
         self.forget_cancelled(track);
         let mut cut = false;
         for entry in track.launches.iter().filter(|entry| entry.launch > applied) {
-            if entry.quantize == LaunchQuantize::None {
+            if let Deed::Withdraw(launch) = entry.deed {
+                self.withdraw(entry, launch, now.position);
+            } else if entry.quantize == LaunchQuantize::None {
                 cut |= matches!(entry.deed, Deed::Cut);
                 // 依頼のあとに頭出しがあれば、頭出しをしたときに鳴っていたことになる。
                 let origin = if entry.seeks < now.seeks {
@@ -110,12 +187,7 @@ impl Lane {
                 });
             }
         }
-        if let Some(queued) = &mut self.queued {
-            let grid = track.find(queued.launch).map(|entry| entry.quantize.grid());
-            queued.beat = grid.map_or(now.position, |grid| {
-                grid.at_or_after(now.position, now.signature)
-            });
-        }
+        self.aim(track, now.position, now.signature);
         cut
     }
 
@@ -190,10 +262,14 @@ impl Launches {
     #[must_use]
     pub fn to_words(&self) -> [u64; LAUNCH_WORDS] {
         let mut words = [0; LAUNCH_WORDS];
-        let mark = |mark: Option<Mark>| mark.map_or([0; 2], |m| [m.launch, m.beat.ticks()]);
         let lanes = self.lanes.iter().map(|held| {
             held.map_or([0; LANE_WORDS], |TrackLane { track, lane }| {
-                let ([playing, origin], [waiting, target]) = (mark(lane.active), mark(lane.queued));
+                let [playing, origin] = lane.active.map_or([0; 2], |active| {
+                    [active.launch, active.origin.ticks().cast_unsigned()]
+                });
+                let [waiting, target] = lane
+                    .queued
+                    .map_or([0; 2], |queued| [queued.launch, queued.beat.ticks()]);
                 [
                     track.get().saturating_add(1),
                     playing,
@@ -214,20 +290,20 @@ impl Launches {
     #[must_use]
     pub fn from_words(words: &[u64; LAUNCH_WORDS]) -> Self {
         let [applied, rest @ ..] = words;
-        let mark = |launch, beat| {
-            (launch != 0).then_some(Mark {
-                launch,
-                beat: Beats::from_ticks(beat),
-            })
-        };
         let mut lanes = [None; MAX_TRACKS];
         for (place, words) in lanes.iter_mut().zip(rest.as_chunks::<LANE_WORDS>().0) {
             let [track, playing, origin, waiting, target] = *words;
             *place = track.checked_sub(1).map(|track| TrackLane {
                 track: TrackId::from_number(track),
                 lane: Lane {
-                    active: mark(playing, origin),
-                    queued: mark(waiting, target),
+                    active: (playing != 0).then_some(Active {
+                        launch: playing,
+                        origin: ClipOrigin::from_ticks(origin.cast_signed()),
+                    }),
+                    queued: (waiting != 0).then_some(Mark {
+                        launch: waiting,
+                        beat: Beats::from_ticks(target),
+                    }),
                 },
             });
         }
@@ -240,7 +316,6 @@ impl Launches {
     /// 制御側が使う形 ([`aoto_core::Session::settle_launches`])。確保する。
     #[must_use]
     pub fn report(&self) -> aoto_core::LaunchReport {
-        let pair = |mark: Mark| (mark.launch, mark.beat);
         aoto_core::LaunchReport {
             applied: self.applied,
             lanes: self
@@ -249,8 +324,8 @@ impl Launches {
                 .flatten()
                 .map(|TrackLane { track, lane }| aoto_core::LaneReport {
                     track: *track,
-                    active: lane.active.map(pair),
-                    queued: lane.queued.map(pair),
+                    active: lane.active.map(|active| (active.launch, active.origin)),
+                    queued: lane.queued.map(|queued| (queued.launch, queued.beat)),
                 })
                 .collect(),
         }
@@ -262,6 +337,7 @@ pub(crate) fn deed(action: LaunchAction, clip: Option<std::sync::Arc<ClipPlan>>)
     match (action, clip) {
         (LaunchAction::Start { .. }, Some(clip)) => Deed::Start(clip),
         (LaunchAction::Stop, _) => Deed::Stop,
+        (LaunchAction::Withdraw { launch }, _) => Deed::Withdraw(launch),
         (LaunchAction::Cut, _) => Deed::Cut,
         (LaunchAction::Start { .. } | LaunchAction::Cancelled, _) => Deed::Cancelled,
     }

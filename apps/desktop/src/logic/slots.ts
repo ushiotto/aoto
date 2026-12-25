@@ -1,7 +1,7 @@
 // セッションのマス目 (トラック × シーン) と、そこで選ぶ・鳴らす操作。DOM に依存しない。
 // 「どれか」は ID で決める。並びの位置は、表示する番号にだけ使う。
 import type { Clip, Project, Scene, SceneId, SlotState, Track, TrackId } from "../types";
-import type { ScreenCommand } from "./action";
+import type { Intent, ScreenCommand } from "./action";
 
 /** スロット (あるトラックの、あるシーンの行)。並びが変わっても、同じスロットを指し続ける。 */
 export interface Slot {
@@ -40,27 +40,53 @@ export function openClip(project: Project, selected: Slot | null): { track: Trac
 }
 
 /**
- * クリップのスロットをクリックしたときの操作。`active` は、そのトラックの、止まっていないスロット (src/logic/launch.ts の activeSlots)。
+ * スロットを 1 度押したときの操作。`active` は、そのトラックの、止まっていないスロット (src/logic/launch.ts の activeSlots)。
  * クリップがあれば起動して開く (境界を待つか、もう一度押すと止まるかは、アプリが設定から決める)。
- * 空なら、鳴っているか待っているトラックを次の境界で止める。もう止まるのを待っているなら、すぐに止める。
- * 何も鳴っていなければ、新しいクリップを作って開く。
+ * 空なら、止めるだけ: 鳴っているか待っているトラックを次の境界で止め、もう止まるのを待っているなら、すぐに止める。
+ * 何も鳴っていなければ、スロットを選ぶだけで、何も送らない (null)。クリップを作るのは、別の操作 ({@link createClip}):
+ * 止めるつもりの連打が、クリップを作らないように。
  * 対象は ID で指す (トラック・シーン・クリップ)。
  */
 export function clipClick(
   track: Track,
   slot: SlotView,
   active: readonly SlotState[],
-): { command: ScreenCommand; select: boolean } {
+): { command: ScreenCommand | null; select: boolean } {
   const target = { id: track.id };
   if (slot.clip) {
     return { command: { type: "clip_launch", track: target, scene: { clip: slot.clip.id } }, select: true };
   }
-  if (active.length > 0 && active.every(({ phase }) => phase === "stopping")) {
+  if (active.length === 0) return { command: null, select: true };
+  if (active.every(({ phase }) => phase === "stopping")) {
     return { command: { type: "track_stop_now", track: target }, select: false };
   }
-  if (active.length > 0) return { command: { type: "track_stop", track: target }, select: false };
-  return {
-    command: { type: "clip_set", track: target, scene: { id: slot.scene.id }, name: `Clip ${slot.number}` },
-    select: true,
+  return { command: { type: "track_stop", track: target }, select: false };
+}
+
+/**
+ * 空のスロットに、新しいクリップを作る。送る直前の中身から決める: もうクリップがあるか、トラックかシーンがなければ、
+ * 何も送らない (続けて押しても、作るのは 1 つ)。
+ */
+export const createClip =
+  (at: Slot): Intent =>
+  (project) => {
+    const track = project.tracks.find((candidate) => candidate.id === at.track);
+    const slot = track && slotsOf(track, project.scenes).find(({ scene }) => scene.id === at.scene);
+    if (track === undefined || slot === undefined || slot.clip !== null) return null;
+    return { type: "clip_set", track: { id: track.id }, scene: { id: slot.scene.id }, name: `Clip ${slot.number}` };
   };
+
+/**
+ * ダブルクリックでクリップを作ってよいスロット。押すたびに呼び、`before` には前の答えを渡す。`detail` は、続けて何度めの
+ * クリックか (`MouseEvent.detail`)。最初の 1 打から、トラックで何も鳴っても待ってもいなかったときだけ、そのスロット:
+ * 1 打めが止める操作だったら、続きの連打は (その間に止まっても) 作らない。
+ */
+export function creatable(
+  before: SceneId | null,
+  slot: SlotView,
+  active: readonly SlotState[],
+  detail: number,
+): SceneId | null {
+  const idle = slot.clip === null && active.length === 0;
+  return idle && (detail <= 1 || before === slot.scene.id) ? slot.scene.id : null;
 }

@@ -16,6 +16,6 @@ export function ClipPlayhead({ view, track, clip }: Props) {
 
 /** 動いているあいだ、ここだけが描き直される。 */
 function Line({ view, clip, origin }: { view: View; clip: Clip; origin: number }) {
-  const left = usePlayhead(view, ({ beats }) => percent(clipProgress(beats, origin, clip.length_beats)));
+  const left = usePlayhead(view, ({ unwrapped }) => percent(clipProgress(unwrapped, origin, clip.length_beats)));
   return <span className="clip-playhead" aria-hidden="true" style={{ left }} />;
 }

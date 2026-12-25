@@ -29,7 +29,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::command::{CommandError, RuntimeCommand};
 use crate::ids::{ClipId, ClipRef, Revision, SceneRef, TrackId, TrackRef};
-use crate::launch::{EmptySlots, LaunchMode, LaunchQuantize};
+use crate::launch::{ClipOrigin, EmptySlots, LaunchMode, LaunchQuantize};
 use crate::project::{Clip, Project, Track};
 use crate::time::Beats;
 use crate::transport::TransportState;
@@ -57,6 +57,12 @@ pub enum LaunchAction {
     Start { clip: ClipId },
     /// 止める。
     Stop,
+    /// 世代 `launch` の起動を取り下げる (toggle のクリップを、もう一度押した)。まだ待っていれば、待つのをやめるだけで、
+    /// 鳴っているものは続く。もう鳴っていれば、止める。どちらになるかは、当てるエンジンが決める。
+    Withdraw {
+        #[cfg_attr(feature = "ts", ts(type = "number"))]
+        launch: u64,
+    },
     /// 鳴らすはずだったクリップが、プロジェクトからなくなった。待っていれば取り消し、鳴っていれば止まる。
     /// 消さずに印にする: 消すと、この依頼が置き換えた前の依頼が、生き返る。
     Cancelled,
@@ -84,8 +90,8 @@ pub struct LaunchRequest {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct LaneReport {
     pub track: TrackId,
-    /// 鳴っている起動の世代と、クリップの頭がある拍。
-    pub active: Option<(u64, Beats)>,
+    /// 鳴っている起動の世代と、クリップの頭。
+    pub active: Option<(u64, ClipOrigin)>,
     /// 待っている依頼の世代と、起きる拍。
     pub queued: Option<(u64, Beats)>,
 }
@@ -103,9 +109,9 @@ pub struct LaunchReport {
 #[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
 #[serde(rename_all = "snake_case")]
 pub enum SlotPhase {
-    /// 境界を待っている (まだ鳴っていない)。
+    /// 境界を待っているか、音声スレッドがまだ受け取っていない (まだ鳴っていない)。
     Queued,
-    /// 鳴っている。
+    /// 鳴っている (音声スレッドが、そう報告している)。
     Playing,
     /// 鳴っていて、次の境界で止まる。
     Stopping,
@@ -118,7 +124,7 @@ pub struct SlotState {
     pub track: TrackId,
     pub clip: ClipId,
     pub phase: SlotPhase,
-    /// クリップの頭がある拍 (曲の上)。まだ鳴っていないか、エンジンがまだ決めていなければ `null`。
+    /// クリップの頭がある拍 (曲の上。ループを折り返したあとは、負にもなる)。まだ鳴っていなければ `null`。
     pub origin: Option<f64>,
     /// 始まるか止まる拍 (曲の上)。待っているものがないか、エンジンがまだ決めていなければ `null`。
     pub target: Option<f64>,
@@ -192,7 +198,7 @@ impl Runtime {
         self.launches
     }
 
-    /// 最後の依頼が起動であるトラックと、そのクリップ (トラックの ID の小さい順)。
+    /// 鳴らすことになっている起動があるトラックと、そのクリップ (トラックの ID の小さい順)。
     ///
     /// 「鳴らすことになっているもの」で、「いま鳴っているもの」ではない (境界を待っているかもしれない)。
     /// いま鳴っているものは、エンジンの報告と合わせた [`slots`](Self::slots)。
@@ -200,7 +206,7 @@ impl Runtime {
     pub fn playing(&self) -> Vec<Playing> {
         let last_of_each = self.requests.chunk_by(|a, b| a.track == b.track);
         last_of_each
-            .filter_map(|requests| playing_of(requests.last()?))
+            .filter_map(|requests| playing_of(standing(requests)?))
             .collect()
     }
 
@@ -210,16 +216,17 @@ impl Runtime {
         &self.transport
     }
 
-    /// `track` を最後に起動した世代。最後の依頼が起動でなければ `None`。
+    /// `track` が鳴らすことになっている起動の世代。なければ `None`。取り消した依頼と、取り下げた起動は飛ばす:
+    /// その前に鳴っていたものは、まだ鳴っている。
     #[must_use]
     pub fn launch_of(&self, track: TrackId) -> Option<u64> {
-        Some(playing_of(self.requests_of(track).last()?)?.launch)
+        Some(playing_of(standing(self.requests_of(track))?)?.launch)
     }
 
-    /// `track` が鳴らすことになっているクリップの ID。最後の依頼が起動でなければ `None`。
+    /// `track` が鳴らすことになっているクリップの ID。なければ `None`。
     #[must_use]
     pub fn clip_of(&self, track: TrackId) -> Option<ClipId> {
-        Some(playing_of(self.requests_of(track).last()?)?.clip)
+        Some(playing_of(standing(self.requests_of(track))?)?.clip)
     }
 
     /// `track` が鳴らすことになっているクリップ。なければ `None`。
@@ -233,6 +240,7 @@ impl Runtime {
     ///
     /// 書き出し (`aoto render --scene 3`) のように、「これを鳴らしたらどう聞こえるか」を、
     /// セッションの再生を変えずに作るためのもの。セッションの再生を変えるのは [`crate::Session::dispatch`] だけ。
+    /// クリップの起動の動き (toggle) は見ない: 指したものは、いつも鳴る。
     ///
     /// # Errors
     ///
@@ -240,11 +248,17 @@ impl Runtime {
     pub fn launching(project: &Project, launches: &[Launch]) -> Result<Self, CommandError> {
         let mut runtime = Self::default();
         for launch in launches {
-            let command = match *launch {
-                Launch::Scene(scene) => RuntimeCommand::SceneLaunch { scene },
-                Launch::Clip { track, scene } => RuntimeCommand::ClipLaunch { track, scene },
-            };
-            runtime.apply(project, command)?;
+            match *launch {
+                Launch::Scene(scene) => {
+                    runtime.apply(project, RuntimeCommand::SceneLaunch { scene })?;
+                }
+                Launch::Clip { track, scene } => {
+                    let (track, clip) = project.clip(track, scene)?;
+                    let revision = runtime.revision.next()?;
+                    runtime.start(project, track, clip)?;
+                    runtime.revision = revision;
+                }
+            }
         }
         Ok(runtime)
     }
@@ -282,25 +296,26 @@ impl Runtime {
                 });
                 let row: Vec<_> = row.collect();
                 self.request(&row)?;
-                self.transport.roll();
+                // クリップごとの境界が違えば、いちばん粗いものへ戻る。
+                let coarsest = row.iter().map(|(_, _, quantize)| *quantize).max();
+                self.transport.roll(coarsest.unwrap_or(global));
             }
             RuntimeCommand::ClipLaunch { track, scene } => {
                 let (track, clip) = project.clip(track, scene)?;
-                let start = LaunchAction::Start { clip: clip.id };
-                // 取り消された依頼は飛ばす: その前に鳴っていたものは、まだ鳴っている。
-                let last = self.requests_of(track.id).iter().rev();
-                let mut last = last.filter(|entry| entry.action != LaunchAction::Cancelled);
-                let on = last.next().is_some_and(|entry| entry.action == start);
-                if on && clip.launch.mode == LaunchMode::Toggle {
-                    self.request(&[(
-                        track.id,
-                        LaunchAction::Stop,
-                        clip.launch.quantize.unwrap_or(global),
-                    )])?;
-                } else {
-                    let quantize = clip.launch.quantize.unwrap_or(global);
-                    self.request(&[(track.id, start, quantize)])?;
-                    self.transport.roll();
+                let on = self.launch_of(track.id);
+                let on = on.filter(|_| self.clip_of(track.id) == Some(clip.id));
+                match on {
+                    // 曲が止まっていれば、鳴っているものはない: 押したクリップが始まる。
+                    Some(launch)
+                        if clip.launch.mode == LaunchMode::Toggle && self.transport.playing() =>
+                    {
+                        self.request(&[(
+                            track.id,
+                            LaunchAction::Withdraw { launch },
+                            clip.launch.quantize.unwrap_or(global),
+                        )])?;
+                    }
+                    _ => self.start(project, track, clip)?,
                 }
             }
             RuntimeCommand::TransportToggle if self.transport.playing() => self.transport.stop(),
@@ -318,6 +333,14 @@ impl Runtime {
         Ok(())
     }
 
+    /// `clip` を頭から鳴らす。曲が止まっていれば、動かす。
+    fn start(&mut self, project: &Project, track: &Track, clip: &Clip) -> Result<(), CommandError> {
+        let quantize = clip.launch.quantize.unwrap_or(project.launch.quantize);
+        self.request(&[(track.id, LaunchAction::Start { clip: clip.id }, quantize)])?;
+        self.transport.roll(quantize);
+        Ok(())
+    }
+
     /// 依頼を並びに足す。どれも同じ世代。1 つでも断るなら、何も足さない。
     /// 曲が止まっていれば、境界は来ないので、待たない依頼になる。
     fn request(
@@ -332,9 +355,13 @@ impl Runtime {
                 LaunchQuantize::None
             }
         };
-        let full = row.iter().find(|(track, _, quantize)| {
-            when(*quantize) != LaunchQuantize::None
-                && self.requests_of(*track).len() >= MAX_PENDING_LAUNCHES
+        // 待たない起動と停止は、それまでの依頼をすべて置き換える。取り下げは、ほかの依頼を残す。
+        let replaces = |action, quantize| {
+            when(quantize) == LaunchQuantize::None
+                && !matches!(action, LaunchAction::Withdraw { .. })
+        };
+        let full = row.iter().find(|(track, action, quantize)| {
+            !replaces(*action, *quantize) && self.requests_of(*track).len() >= MAX_PENDING_LAUNCHES
         });
         if let Some((track, _, _)) = full {
             return Err(CommandError::TooManyLaunches {
@@ -345,6 +372,7 @@ impl Runtime {
         let launch = self.launches.saturating_add(1);
         self.launches = launch;
         for (track, action, quantize) in row {
+            let replaces = replaces(*action, *quantize);
             let quantize = when(*quantize);
             let last = self.requests_of(*track).last();
             // 止まっているか、同じ止まり方を待っているトラックを、もう一度止めない。
@@ -356,7 +384,7 @@ impl Runtime {
             if *action == LaunchAction::Stop && idle {
                 continue;
             }
-            if quantize == LaunchQuantize::None {
+            if replaces {
                 self.requests
                     .retain(|entry| entry.track != *track || entry.action == LaunchAction::Cut);
             }
@@ -435,10 +463,11 @@ impl Runtime {
         let held = |entry: &LaunchRequest| {
             report.lanes.iter().any(|lane| {
                 lane.track == entry.track
-                    && [lane.active, lane.queued]
-                        .into_iter()
-                        .flatten()
-                        .any(|(launch, _)| launch == entry.launch)
+                    && [
+                        lane.active.map(|(launch, _)| launch),
+                        lane.queued.map(|(launch, _)| launch),
+                    ]
+                    .contains(&Some(entry.launch))
             })
         };
         self.requests.retain(|entry| {
@@ -458,28 +487,47 @@ impl Runtime {
         for track in &project.tracks {
             let requests = self.requests_of(track.id);
             let lane = report.lanes.iter().find(|lane| lane.track == track.id);
-            let find = |held: (u64, Beats)| {
-                let entry = requests.iter().find(|entry| entry.launch == held.0)?;
-                (entry.action != LaunchAction::Cancelled).then_some((entry, Some(held.1)))
+            let find = |launch: u64| {
+                let entry = requests.iter().find(|entry| entry.launch == launch)?;
+                (entry.action != LaunchAction::Cancelled).then_some(entry)
             };
-            let mut active = lane.and_then(|lane| lane.active).and_then(find);
-            let mut queued = lane.and_then(|lane| lane.queued).and_then(find);
+            let active = lane.and_then(|lane| lane.active);
+            let mut active = active.and_then(|(launch, origin)| Some((find(launch)?, origin)));
+            let queued = lane.and_then(|lane| lane.queued);
+            let mut queued =
+                queued.and_then(|(launch, target)| Some((find(launch)?, Some(target))));
             for entry in requests
                 .iter()
                 .filter(|entry| entry.launch > report.applied)
             {
-                if entry.quantize == LaunchQuantize::None {
-                    (active, queued) = (Some((entry, None)), None);
-                } else {
-                    queued = Some((entry, None));
+                match entry.action {
+                    // 待たない依頼も、エンジンが受け取るまでは鳴っていない。
+                    LaunchAction::Start { .. } | LaunchAction::Stop => queued = Some((entry, None)),
+                    LaunchAction::Withdraw { launch } => {
+                        if queued.is_some_and(|(waiting, _)| waiting.launch == launch) {
+                            queued = None;
+                        } else if active.is_some_and(|(playing, _)| playing.launch == launch) {
+                            queued = Some((entry, None));
+                        }
+                    }
+                    LaunchAction::Cancelled => queued = None,
+                    LaunchAction::Cut => (active, queued) = (None, None),
                 }
             }
             let clip_of = |entry: &LaunchRequest| match entry.action {
                 LaunchAction::Start { clip } => track.clips.iter().flatten().find(|c| c.id == clip),
-                LaunchAction::Stop | LaunchAction::Cancelled | LaunchAction::Cut => None,
+                LaunchAction::Stop
+                | LaunchAction::Withdraw { .. }
+                | LaunchAction::Cancelled
+                | LaunchAction::Cut => None,
             };
             if let Some((entry, origin)) = active {
-                let stop = queued.filter(|(entry, _)| entry.action == LaunchAction::Stop);
+                let stop = queued.filter(|(entry, _)| {
+                    matches!(
+                        entry.action,
+                        LaunchAction::Stop | LaunchAction::Withdraw { .. }
+                    )
+                });
                 slots.extend(clip_of(entry).map(|clip| SlotState {
                     track: track.id,
                     clip: clip.id,
@@ -488,11 +536,9 @@ impl Runtime {
                     } else {
                         SlotPhase::Playing
                     },
-                    origin: origin.map(Beats::to_f64),
+                    origin: Some(origin.to_f64()),
                     target: stop.and_then(|(_, target)| target).map(Beats::to_f64),
-                    position: origin.map(|origin| {
-                        (song.to_f64() - origin.to_f64()).rem_euclid(clip.length_beats)
-                    }),
+                    position: Some((song.to_f64() - origin.to_f64()).rem_euclid(clip.length_beats)),
                 }));
             }
             if let Some((entry, target)) = queued {
@@ -510,6 +556,21 @@ impl Runtime {
     }
 }
 
+/// 同じトラックの依頼 `requests` (古い順) のうち、最後に効くもの。取り消した依頼と、取り下げと、取り下げた起動は飛ばす:
+/// その前に鳴っていたものは、まだ鳴っている。(取り下げた起動がもう鳴っていたなら、エンジンが当てたあとは、その前の依頼は
+/// 残っていないので、何もないことになる。)
+fn standing(requests: &[LaunchRequest]) -> Option<&LaunchRequest> {
+    let withdrawn = |launch: u64| {
+        let mut actions = requests.iter().map(|entry| entry.action);
+        actions.any(|action| action == LaunchAction::Withdraw { launch })
+    };
+    requests.iter().rev().find(|entry| match entry.action {
+        LaunchAction::Start { .. } => !withdrawn(entry.launch),
+        LaunchAction::Stop | LaunchAction::Cut => true,
+        LaunchAction::Withdraw { .. } | LaunchAction::Cancelled => false,
+    })
+}
+
 /// 依頼が起動なら、それが鳴らすもの。
 fn playing_of(request: &LaunchRequest) -> Option<Playing> {
     match request.action {
@@ -518,6 +579,9 @@ fn playing_of(request: &LaunchRequest) -> Option<Playing> {
             clip,
             launch: request.launch,
         }),
-        LaunchAction::Stop | LaunchAction::Cancelled | LaunchAction::Cut => None,
+        LaunchAction::Stop
+        | LaunchAction::Withdraw { .. }
+        | LaunchAction::Cancelled
+        | LaunchAction::Cut => None,
     }
 }

@@ -2403,12 +2403,12 @@ fn every_answer_carries_the_playhead_the_audio_thread_last_wrote() {
     rig.state.launch_audio();
     rig.edit(Command::SceneLaunch { scene: 3.into() });
     rig.after(250);
-    // デモは 174 BPM。48 kHz で 1 秒 (48000 フレーム) 鳴らすと、2.9 拍進む。
+    // 起動は、直前の小節の頭 (4 拍め) へ戻って始まる。デモは 174 BPM。48 kHz で 1 秒 (48000 フレーム) 鳴らすと、2.9 拍進む。
     rig.mock.pump(48_000).expect("a running stream");
     let playhead = show();
     assert!(playhead.rolling && playhead.count_in_left.is_none());
     assert_eq!(playhead.at_ms, Some(250));
-    assert!((playhead.beats - 8.9).abs() < 1e-6, "{playhead:?}");
+    assert!((playhead.beats - 6.9).abs() < 1e-6, "{playhead:?}");
     // 3/4 にすると、同じ拍が別の小節になる。
     rig.edit(Command::TimeSignatureSet {
         numerator: 3,
@@ -2624,7 +2624,7 @@ fn a_queued_launch_is_told_when_it_is_taken_and_when_it_fires() {
     let show = || first_track(&handle(&rig.state, &Request::Show).expect("show").playhead);
     assert_eq!(
         show(),
-        [(SlotPhase::Playing, None, None)],
+        [(SlotPhase::Queued, None, None)],
         "まだ当たっていない"
     );
     rig.mock.pump(480).expect("a stream");
@@ -2775,5 +2775,6 @@ fn what_was_applied_for_the_last_document_says_nothing_about_the_next() {
     let view = handle(&rig.state, &Request::Show).expect("show");
     assert_eq!(view.runtime.requests().len(), 2);
     let phases: Vec<_> = view.playhead.slots.iter().map(|slot| slot.phase).collect();
-    assert_eq!(phases, [SlotPhase::Playing, SlotPhase::Queued]);
+    // どちらもまだ受け取られていない: 前の文書の報告で「鳴っている」と言わない。
+    assert_eq!(phases, [SlotPhase::Queued]);
 }

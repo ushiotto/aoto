@@ -4,9 +4,9 @@
 
 use aoto_core::strategies::any_command;
 use aoto_core::{
-    Beats, ClipId, Command, CommandError, EmptySlots, Grid, LaneReport, LaunchAction, LaunchMode,
-    LaunchQuantize, LaunchReport, LaunchRequest, Session, SlotPhase, TimeSignature, TrackId,
-    MAX_PENDING_LAUNCHES,
+    Beats, ClipId, ClipOrigin, Command, CommandError, EmptySlots, Grid, LaneReport, LaunchAction,
+    LaunchMode, LaunchQuantize, LaunchReport, LaunchRequest, Session, SlotPhase, TimeSignature,
+    TrackId, MAX_PENDING_LAUNCHES,
 };
 use proptest::prelude::*;
 
@@ -109,7 +109,8 @@ fn a_toggle_clip_stops_when_it_is_launched_again_and_a_scene_always_starts_it() 
         launch(&mut s, 1, 1);
     }
     let actions = |s: &Session| -> Vec<_> { of(s, 1).iter().map(|entry| entry.action).collect() };
-    assert_eq!(actions(&s), [start, LaunchAction::Stop, start]);
+    let withdraw = LaunchAction::Withdraw { launch: 1 };
+    assert_eq!(actions(&s), [start, withdraw, start]);
     run(&mut s, Command::SceneLaunch { scene: 1.into() });
     assert_eq!(actions(&s).last(), Some(&start));
     assert_eq!(actions(&s).len(), 4);
@@ -192,16 +193,13 @@ fn settling_drops_only_what_the_engine_has_finished_with() {
     }
     let all = of(&s, 1);
     let revision = s.runtime().revision();
-    let report = |applied, active: Option<usize>, queued: Option<usize>| {
-        let held = |index: usize| (all[index].launch, Beats::ZERO);
-        LaunchReport {
-            applied,
-            lanes: vec![LaneReport {
-                track: all[0].track,
-                active: active.map(held),
-                queued: queued.map(held),
-            }],
-        }
+    let report = |applied, active: Option<usize>, queued: Option<usize>| LaunchReport {
+        applied,
+        lanes: vec![LaneReport {
+            track: all[0].track,
+            active: active.map(|index| (all[index].launch, ClipOrigin::SONG_START)),
+            queued: queued.map(|index| (all[index].launch, Beats::ZERO)),
+        }],
     };
     // 何も当てていなければ、何も消さない。
     s.settle_launches(&LaunchReport::default(), false);
@@ -252,7 +250,8 @@ fn a_clip_or_track_that_goes_away_cancels_its_requests_without_reviving_older_on
     );
     run(&mut s, Command::Undo);
     assert_eq!(of(&s, 1)[1].action, LaunchAction::Cancelled);
-    assert_eq!(s.runtime().clip_of(track(&s, 1)), None);
+    // 消えたのは待っていたクリップだけ: その前に鳴っていたものは、鳴り続けることになっている。
+    assert_eq!(s.runtime().clip_of(track(&s, 1)), Some(clip(&s, 1, 1)));
 
     launch(&mut s, 2, 2);
     let before = s.runtime().launches();
@@ -293,13 +292,14 @@ fn slots_tell_queued_playing_and_stopping_apart() {
     let none = LaunchReport::default();
     assert_eq!(
         rows(&s, &none),
-        [(one, SlotPhase::Playing, None, None, None)]
+        [(one, SlotPhase::Queued, None, None, None)],
+        "音声スレッドが受け取るまでは、鳴っていると言わない"
     );
     let playing = LaunchReport {
         applied: 1,
         lanes: vec![LaneReport {
             track: id,
-            active: Some((1, Beats::from_f64(8.0).expect("beats"))),
+            active: Some((1, ClipOrigin::at(Beats::from_f64(8.0).expect("beats")))),
             queued: None,
         }],
     };
@@ -327,6 +327,96 @@ fn slots_tell_queued_playing_and_stopping_apart() {
         rows(&s, &stopping),
         [(one, SlotPhase::Stopping, Some(8.0), Some(12.0), Some(1.0))]
     );
+}
+
+fn toggle(track: usize, scene: usize) -> Command {
+    Command::ClipSetLaunchMode {
+        track: track.into(),
+        scene: scene.into(),
+        mode: LaunchMode::Toggle,
+    }
+}
+
+/// 待っている toggle のクリップをもう一度押すと、その起動だけが取り下げられ、鳴っているクリップは続く (画面の見え方も)。
+/// 鳴っている toggle のクリップなら、次の境界で止まる。どちらも、エンジンが受け取る前から、そう見える。
+#[test]
+fn pressing_a_queued_toggle_clip_again_withdraws_only_that_launch() {
+    let mut s = rolling();
+    run(&mut s, toggle(1, 1));
+    run(&mut s, toggle(1, 2));
+    let (id, one, two) = (track(&s, 1), clip(&s, 1, 1), clip(&s, 1, 2));
+    launch(&mut s, 1, 1);
+    let report = LaunchReport {
+        applied: 1,
+        lanes: vec![LaneReport {
+            track: id,
+            active: Some((1, ClipOrigin::SONG_START)),
+            queued: None,
+        }],
+    };
+    let phases = |s: &Session| -> Vec<_> {
+        let slots = s.runtime().slots(s.project(), &report, Beats::ZERO);
+        slots.iter().map(|slot| (slot.clip, slot.phase)).collect()
+    };
+    launch(&mut s, 1, 2);
+    assert_eq!(
+        phases(&s),
+        [(one, SlotPhase::Playing), (two, SlotPhase::Queued)]
+    );
+    launch(&mut s, 1, 2);
+    assert_eq!(phases(&s), [(one, SlotPhase::Playing)]);
+    assert_eq!(s.runtime().clip_of(id), Some(one));
+    assert_eq!(of(&s, 1).len(), 3, "鳴っている起動の依頼を消さない");
+    launch(&mut s, 1, 1);
+    assert_eq!(phases(&s), [(one, SlotPhase::Stopping)]);
+}
+
+/// 曲が止まっているあいだは、鳴っていた toggle のクリップを押しても、始まる (止める依頼にならない)。
+#[test]
+fn a_toggle_clip_pressed_while_the_song_is_stopped_starts() {
+    let mut s = rolling();
+    run(&mut s, toggle(1, 1));
+    launch(&mut s, 1, 1);
+    run(&mut s, Command::TransportStop);
+    launch(&mut s, 1, 1);
+    assert!(s.runtime().transport().playing());
+    let last = *of(&s, 1).last().expect("a request");
+    let start = LaunchAction::Start {
+        clip: clip(&s, 1, 1),
+    };
+    assert_eq!((last.action, last.quantize), (start, LaunchQuantize::None));
+}
+
+/// 止まっているときの起動は、直前の境界へ戻って始まる。シーンでは、クリップごとの境界のうち、いちばん粗いもの。
+/// 止めても、頭出しをしても、忘れる。
+#[test]
+fn a_launch_from_a_stopped_song_asks_to_start_from_its_boundary() {
+    let mut s = Session::demo();
+    let align = |s: &Session| s.runtime().transport().align();
+    launch(&mut s, 1, 1);
+    assert_eq!(align(&s), LaunchQuantize::Bar);
+    run(&mut s, Command::TransportStop);
+    assert_eq!(align(&s), LaunchQuantize::None);
+    run(
+        &mut s,
+        Command::ClipSetLaunchQuantize {
+            track: 1.into(),
+            scene: 2.into(),
+            quantize: Some(LaunchQuantize::FourBars),
+        },
+    );
+    run(&mut s, Command::SceneLaunch { scene: 2.into() });
+    assert_eq!(align(&s), LaunchQuantize::FourBars);
+    run(
+        &mut s,
+        Command::TransportSeek {
+            position: 3.0.into(),
+        },
+    );
+    assert_eq!(align(&s), LaunchQuantize::None);
+    run(&mut s, Command::TransportStop);
+    run(&mut s, Command::TransportStart);
+    assert_eq!(align(&s), LaunchQuantize::None);
 }
 
 #[test]

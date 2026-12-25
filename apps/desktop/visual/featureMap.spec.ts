@@ -55,6 +55,8 @@ async function gesturesOf(element: Locator, role: string): Promise<Gesture[]> {
   const classes = await element.evaluate((node) => Array.from(node.classList));
   if (classes.includes("track-name")) return renameGestures(element);
   if (classes.includes("track-remove")) return removeGestures(element);
+  // 空のスロット: 1 度押すと止めるだけで、ダブルクリックで作る。
+  if (classes.includes("empty")) return [click, { gesture: "ダブルクリック", act: () => element.dblclick() }];
   if (!classes.includes("note")) return [click];
   return [
     click,

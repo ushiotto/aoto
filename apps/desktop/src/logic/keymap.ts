@@ -6,7 +6,7 @@
 //
 // Space (再生・停止) は、切り替えの Command 1 つを出す。画面が「鳴っているか」を見て送り分けると、答えの前にもう 1 度
 // 押したときに同じ向きを 2 度送る。キーを決める場所は、ここだけ。
-import { deleteClip, deleteNote, moveSelection, nudgeNote } from "./keyActions";
+import { createSelected, deleteClip, deleteNote, moveSelection, nudgeNote } from "./keyActions";
 import { KEYLESS } from "./keyless";
 import {
   ARROWS,
@@ -74,6 +74,14 @@ const TABLE = [
     areas: ["global"],
     repeat: false,
     produces: { kind: "actions", commands: ["transport_toggle"], build: () => [TOGGLE] },
+  },
+  {
+    id: "clip_create",
+    label: "選んだ空のスロットにクリップを作る (何も鳴っていないトラックでは、ダブルクリックでも)",
+    chords: [shiftCmd("m")],
+    areas: ["grid"],
+    repeat: false,
+    produces: { kind: "actions", commands: ["clip_set"], build: createSelected },
   },
   {
     id: "clip_delete",

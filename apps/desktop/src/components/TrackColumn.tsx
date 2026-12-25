@@ -1,7 +1,9 @@
+import { useRef } from "react";
+import { tooltipOf } from "../logic/keyHelp";
 import { phaseOf, slotClasses } from "../logic/launch";
-import { clipClick, isSelected, slotsOf, type Slot } from "../logic/slots";
+import { clipClick, creatable, createClip, isSelected, slotsOf, type Slot } from "../logic/slots";
 import type { MeterFeed } from "../hooks/useMeters";
-import type { Scene, SlotPhase, SlotState, Track } from "../types";
+import type { Scene, SceneId, SlotPhase, SlotState, Track } from "../types";
 import { TrackHead } from "./TrackHead";
 import { TrackStrip } from "./TrackStrip";
 import type { Action } from "../logic/action";
@@ -29,8 +31,14 @@ const PHASES: Readonly<Record<SlotPhase, { mark: string; words: string }>> = {
   stopping: { mark: "■", words: "次の境界で止まる" },
 };
 
+/** 空のスロットの説明。止めるのは 1 度押すだけ、作るのはダブルクリックかキー (同じ押し方にしない)。 */
+const emptyTitle = (active: readonly SlotState[]) =>
+  active.length > 0 ? "クリックで停止 (次の境界で。もう一度でいますぐ)" : tooltipOf("clip_create");
+
 /** 1 トラックの列: 名前、クリップのスロット、音作り、ミキサー。 */
 export function TrackColumn({ track, scenes, number, active, moving, selected, meters, run, select }: Props) {
+  /** 1 打めから何も鳴っていなかった、空のスロット。 */
+  const idle = useRef<SceneId | null>(null);
   return (
     <section className="column">
       <TrackHead key={track.name} track={track} number={number} run={run} />
@@ -47,15 +55,15 @@ export function TrackColumn({ track, scenes, number, active, moving, selected, m
               key={scene.id}
               className={`clip${clip ? "" : " empty"}${state}${selectedHere ? " selected" : ""}`}
               aria-label={`${track.name} シーン${slot.number} ${clip?.name ?? "空"}`}
-              title={
-                clip
-                  ? `${clip.name} — ${words}クリックで起動して開く`
-                  : "クリックで停止 (次の境界で。もう一度でいますぐ)。停止中なら新しいクリップを作る"
-              }
-              onClick={() => {
+              title={clip ? `${clip.name} — ${words}クリックで起動して開く` : emptyTitle(active)}
+              onClick={({ detail }) => {
+                idle.current = creatable(idle.current, slot, active, detail);
                 const click = clipClick(track, slot, active);
                 if (click.select) select({ track: track.id, scene: scene.id });
-                run(click.command);
+                if (click.command !== null) run(click.command);
+              }}
+              onDoubleClick={() => {
+                if (idle.current === scene.id) run(createClip({ track: track.id, scene: scene.id }));
               }}
             >
               {clip && <span aria-hidden="true">{phase === null ? "▶" : PHASES[phase].mark}</span>}

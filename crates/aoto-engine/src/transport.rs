@@ -28,6 +28,9 @@
 //!   イベントは、起きない (鳴っても 1 フレームも鳴らないもの)。次のフレームからは、折り返さずに進んだ位置から範囲の長さを
 //!   引いた値ちょうど ([`Timeline::wrap`]): 1 周は、いつも範囲の長さちょうどで、何周しても早くならない。フレームの頭が `end` より後ろなら、折り返さない
 //!   (範囲の外から始めた・再生中に範囲を変えた)。ブロックをどう切っても、同じフレームで折り返す。
+//! - **直前の境界へ戻っての開始。** 止まっているときの起動で始まった再生 ([`TransportPlan::align`]) は、最初のフレームを書くときに、
+//!   止まっていた位置と同じか前の、最後の境界へ戻って動き出す ([`Jump::Aligned`])。1 フレームも書かないうちに頭出しか停止が
+//!   通ったら、戻らない。
 //! - **カウントイン。** 数えているあいだ、曲の位置は動かない。数えるのは、数え始めたフレームを拍 0 とする別の時計で、
 //!   小節数ぶんの拍を含むフレームで終わり、そのフレームから曲が動く。途中でテンポが変わったら、その時計を付け替える。
 //!   途中で小節数を減らして、もう過ぎていたら、計画を受け取ったフレームで終わる。
@@ -39,7 +42,7 @@
 //! 期待値は `tests/transport.rs`: 1 フレームずつ進める単純な実装 (時計だけを分け合う) と、どのフレームでも位置が同じ。
 
 use aoto_core::{
-    BeatPosition, BeatRange, Beats, Bpm, Generation, SampleFrame, SampleRate, TimeSignature,
+    BeatPosition, BeatRange, Beats, Bpm, Generation, Grid, SampleFrame, SampleRate, TimeSignature,
     TransportState,
 };
 
@@ -67,6 +70,8 @@ pub struct TransportPlan {
     pub stops: u64,
     /// いまの再生が、カウントインつきで始まったか。
     pub counted_in: bool,
+    /// いまの再生が動き出す前に戻る境界 (`Grid::None` なら、戻らない)。
+    pub align: Grid,
     /// 入っているループの範囲。切ってあれば `None`。
     pub loop_range: Option<BeatRange>,
     pub signature: TimeSignature,
@@ -87,6 +92,7 @@ impl TransportPlan {
         seeks: 0,
         stops: 0,
         counted_in: false,
+        align: Grid::None,
         loop_range: None,
         signature: TimeSignature::FOUR_FOUR,
         click: false,
@@ -109,8 +115,15 @@ pub enum Turn {
 pub enum Jump {
     /// カウントインが終わって、曲が動き出した。
     Rolled,
-    /// ループを折り返して、この拍 (範囲の頭) へ戻った。
-    Wrapped(Beats),
+    /// 止まっていた拍 `from` から、直前の境界 `to` へ戻って、曲が動き出した。
+    Aligned { from: Beats, to: Beats },
+    /// ループを折り返して、拍 `start` (範囲の頭) へ、範囲の長さ `by` だけ戻った。
+    Wrapped {
+        start: Beats,
+        by: Beats,
+        /// 折り返したフレームの頭が、範囲の終わりよりどれだけ前にあったか (1 フレームぶんより短い)。
+        lead: Beats,
+    },
 }
 
 /// 位置の持ち方。
@@ -194,6 +207,8 @@ pub struct Transport {
     /// 数えている途中のカウントインの時計 (数え始めたフレームが拍 0)。別のエンジンから続けるときは、次の計画のテンポが
     /// 決まるまで、数えた拍だけ ([`Clock::Held`])。
     count_in: Option<Clock>,
+    /// 次のフレームを書くときに、直前の境界へ戻って動き出すなら、その境界と、動かす時計のレートとテンポ。
+    align: Option<(Grid, SampleRate, Bpm)>,
 }
 
 impl Default for Transport {
@@ -215,6 +230,7 @@ impl Transport {
                 stops: 0,
             },
             count_in: None,
+            align: None,
         }
     }
 
@@ -230,6 +246,7 @@ impl Transport {
             clock: Clock::Held(resume.position),
             applied: resume.applied,
             count_in: resume.counted.map(Clock::Held),
+            align: None,
         };
     }
 
@@ -297,6 +314,7 @@ impl Transport {
         let was_rolling = self.is_rolling();
         let sought = plan.seeks != before.seeks;
         if sought {
+            self.align = None;
             let target = BeatPosition::new(plan.origin, 0);
             self.clock = match &self.clock {
                 Clock::Running(_) => Clock::Running(Timeline::anchored(rate, bpm, frame, target)),
@@ -307,6 +325,7 @@ impl Transport {
         if !same_run {
             // 前の再生は、終わっている: 数えるのをやめ、その場に止める。
             self.count_in = None;
+            self.align = None;
             if let Clock::Running(timeline) = &self.clock {
                 self.clock = Clock::Held(timeline.position_at(frame));
             }
@@ -318,6 +337,18 @@ impl Transport {
                 return Turn::Kept;
             }
             self.count_in = counts.then_some(Clock::Held(BeatPosition::START));
+            if !counts && plan.align != Grid::None {
+                if self.clock == Clock::Unset && frame == SampleFrame::ZERO {
+                    self.clock = Clock::Held(BeatPosition::new(plan.origin, 0));
+                }
+                if matches!(self.clock, Clock::Held(_)) {
+                    self.align = Some((plan.align, rate, bpm));
+                }
+            }
+        }
+        if let Some((_, held_rate, held_bpm)) = &mut self.align {
+            (*held_rate, *held_bpm) = (rate, bpm);
+            return Turn::Kept;
         }
         match &mut self.count_in {
             Some(Clock::Running(count_in)) => {
@@ -367,6 +398,13 @@ impl Transport {
     /// フレーム `frame` を書く前に、そこで起きることを済ませる: カウントインが終わる、ループを折り返す。
     /// 何か起きたら、それが何か (呼んだ側は、押さえている発音を離して、計画に合わせ直す)。起きなくなるまで、続けて呼ぶ。
     pub fn due(&mut self, plan: &TransportPlan, frame: SampleFrame) -> Option<Jump> {
+        if let Some((align, rate, bpm)) = self.align.take() {
+            let from = self.clock.position_at(frame).unwrap_or_default().beats();
+            let to = align.at_or_before(from, plan.signature);
+            self.clock = Clock::Held(BeatPosition::new(to, 0));
+            self.roll(plan, rate, bpm, frame);
+            return Some(Jump::Aligned { from, to });
+        }
         if let Some(count_in) = self.counting() {
             // 数える長さを、数えている途中で短くしたら (0 にしたら)、もう過ぎている: その場で終わる。
             if plan.count_in >= count_in.beats_at(frame.saturating_add(1)) {
@@ -383,8 +421,13 @@ impl Transport {
         if !holds(timeline, frame, range.end()) {
             return None;
         }
+        let lead = range.end().ticks() - timeline.beats_at(frame).ticks();
         timeline.wrap(frame, range.end(), range.start());
-        Some(Jump::Wrapped(range.start()))
+        Some(Jump::Wrapped {
+            start: range.start(),
+            by: Beats::from_ticks(range.end().ticks() - range.start().ticks()),
+            lead: Beats::from_ticks(lead),
+        })
     }
 
     /// `frame` から、何も起きずに書けるフレーム数 (`limit` まで)。[`due`](Self::due) が `None` を返したあとなら、1 以上。

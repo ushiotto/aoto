@@ -731,10 +731,10 @@ impl Segment {
         self.frame.saturating_add(saturate(frames))
     }
 
-    /// 拍 `tick` (この区間の頭より前) を含むフレームが、区間の頭の何フレーム前か。
+    /// この区間の頭より `ticks` 前の拍を含むフレームが、区間の頭の何フレーム前か。
     /// この区間のテンポが、頭より前にも続いていたものとして数える。
-    fn frames_before(&self, tick: u64, frames_per_span: u64) -> u64 {
-        let ticks = u128::from(self.tick.saturating_sub(tick));
+    fn frames_before(&self, ticks: u64, frames_per_span: u64) -> u64 {
+        let ticks = u128::from(ticks);
         let distance =
             ticks.saturating_sub(1) * u128::from(frames_per_span) + u128::from(self.remainder);
         // 本当の位置が頭より手前にいれば、そのぶん近い (同じフレームに来るなら 0)。
@@ -879,9 +879,27 @@ impl TempoClock {
         if since.0 >= self.head.tick {
             return now.0.saturating_sub(self.frame_at(since).0);
         }
+        self.frames_since_before_head(self.head.tick - since.0, now)
+    }
+
+    /// [`frames_since`](Self::frames_since) と同じ。ただし `since` は、曲の頭より前 (負) でもよい tick
+    /// (ループを折り返したあとの、前の周に起きたイベント)。
+    #[must_use]
+    pub fn frames_since_tick(&self, since: i64, now: SampleFrame) -> u64 {
+        match u64::try_from(since) {
+            Ok(since) => self.frames_since(Beats(since), now),
+            Err(_) => {
+                let before = self.head.tick.saturating_add(since.unsigned_abs());
+                self.frames_since_before_head(before, now)
+            }
+        }
+    }
+
+    /// 時計の頭より `ticks` 前のイベントから `now` までのフレーム数。
+    fn frames_since_before_head(&self, ticks: u64, now: SampleFrame) -> u64 {
         now.0
             .saturating_sub(self.head.frame)
-            .saturating_add(self.head.frames_before(since.0, self.frames_per_span))
+            .saturating_add(self.head.frames_before(ticks, self.frames_per_span))
     }
 
     /// `frame`、`frame + 1`、… の頭での拍を順に返す ([`beats_at`](Self::beats_at) と同じ値。時計の頭より前から始めても)。

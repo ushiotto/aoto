@@ -4,4 +4,4 @@ import type { ClipId } from "./ClipId";
 /**
  * 依頼 1 つの中身。
  */
-export type LaunchAction = { "type": "start", clip: ClipId, } | { "type": "stop" } | { "type": "cancelled" } | { "type": "cut" };
+export type LaunchAction = { "type": "start", clip: ClipId, } | { "type": "stop" } | { "type": "withdraw", launch: number, } | { "type": "cancelled" } | { "type": "cut" };

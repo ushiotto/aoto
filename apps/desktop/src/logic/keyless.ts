@@ -19,8 +19,8 @@ export const KEYLESS = [
   // ---- キーが値を決められない操作 (対象や値は、押したボタン・ポインターの位置で決まる) ----
   pointer(
     "slot_click",
-    "クリップを起動して開く / 空のスロットで止める (もう一度で、いますぐ)・クリップを作る",
-    ["clip_launch", "track_stop", "track_stop_now", "clip_set"],
+    "クリップを起動して開く / 空のスロットで止める (もう一度で、いますぐ)",
+    ["clip_launch", "track_stop", "track_stop_now"],
     TAB_THEN_ENTER,
   ),
   pointer("scene_launch", "シーンを鳴らす", ["scene_launch"], TAB_THEN_ENTER),

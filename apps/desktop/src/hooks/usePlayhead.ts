@@ -1,5 +1,5 @@
 import { useEffect, useEffectEvent, useState } from "react";
-import { moves, positionAt, type Anchor, type Moment } from "../logic/playhead";
+import { moves, positionAt, still, type Anchor, type Moment } from "../logic/playhead";
 import type { Playhead, View } from "../types";
 
 /** 描いた位置と、そのもとになった「受け取った位置」。 */
@@ -40,8 +40,5 @@ export function usePlayhead(view: View, show: (moment: Moment) => string): strin
   // 動かない位置と、まだ 1 度も描いていない位置は、受け取ったまま。
   return moving && drawn?.playhead === playhead
     ? drawn.text
-    : show({
-        beats: playhead.beats,
-        countingIn: view.runtime.transport.playing && playhead.count_in_left !== undefined,
-      });
+    : show(still(playhead, view.runtime.transport.playing && playhead.count_in_left !== undefined));
 }

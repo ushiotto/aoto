@@ -482,9 +482,9 @@ fn should_sound(
     let length = Beats::from_f64(playing.length_beats)
         .map_or(MIN_LOOP, |length| length.max(MIN_LOOP))
         .ticks();
-    // クリップの頭から数えた位置 (頭が先にあれば、何周か前の頭から)。
-    let origin = active.beat.ticks() % length;
-    let position = position + (length - origin) % length;
+    // クリップの頭から数えた位置。
+    let position = i128::from(position) - i128::from(active.origin.ticks());
+    let position = u64::try_from(position).expect("曲は、鳴っているクリップの頭より前にない");
     let notes = playing.notes.iter().take(MAX_NOTES_PER_CLIP);
     notes.filter(|candidate| candidate.id == note).any(|note| {
         let (Ok(start), Ok(note_length)) =

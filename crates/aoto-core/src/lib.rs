@@ -29,7 +29,9 @@ pub use ids::{
     ClipId, ClipRef, DeviceId, DeviceRef, Generation, InvalidSelector, NoteId, NoteRef, Ref,
     Revision, SceneId, SceneRef, TrackId, TrackRef, MAX_COUNTER,
 };
-pub use launch::{ClipLaunchSettings, EmptySlots, LaunchMode, LaunchQuantize, LaunchSettings};
+pub use launch::{
+    ClipLaunchSettings, ClipOrigin, EmptySlots, LaunchMode, LaunchQuantize, LaunchSettings,
+};
 pub use mixer::{Master, MixCatalog, MixDescriptor, MixError, MixParam, Strip};
 pub use parameters::{
     Catalog, InvalidParamValue, ParamDescriptor, ParamError, ParamId, ParamValue, Range, Scaling,
