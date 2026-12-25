@@ -106,7 +106,7 @@ fn a_crash_between_any_two_steps_leaves_a_project_that_opens_with_its_assets() {
         ];
         let done = steps
             .iter()
-            .take_while(|step| app.execute(step).is_ok())
+            .take_while(|step| app.execute(*step).is_ok())
             .count();
         let referenced = app.view().assets.len();
         assert_eq!(referenced, usize::from(done > 0), "{at}");

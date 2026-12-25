@@ -1,0 +1,162 @@
+//! 長い仕事: 音声ファイルの中身を読み書きする依頼を、アプリがほかの依頼を止めずに進めているもの。
+//!
+//! 仕事になる依頼 (`asset_import` など) への答えは、始めたところで返る ([`crate::View::started`] に、仕事の名前)。
+//! 結果は [`crate::Request::JobStatus`] で尋ねる: 終わっていれば、その依頼への答え (か断り) そのもの。
+
+use std::fmt;
+use std::str::FromStr;
+
+use serde::{Deserialize, Serialize};
+
+use crate::{DocumentId, Refusal, Request, View};
+
+/// 仕事 1 つの名前。書き方は [`DocumentId`] と同じ (`<起動 1 回ごとの乱数 16 桁の 16 進>.<番号>`)。
+/// アプリを起動し直しても、前の起動のどの仕事とも重ならない。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(try_from = "String", into = "String")]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export, type = "string"))]
+pub struct JobId(DocumentId);
+
+impl JobId {
+    /// 新しい起動の、最初の仕事。
+    #[must_use]
+    pub fn fresh() -> Self {
+        Self(DocumentId::fresh())
+    }
+
+    /// 同じ起動の、次の仕事。
+    #[must_use]
+    pub fn next(self) -> Self {
+        Self(self.0.next())
+    }
+
+    #[cfg(any(test, feature = "proptest"))]
+    pub(crate) fn unknown() -> Self {
+        Self(DocumentId::named(b"a job that nobody started"))
+    }
+}
+
+impl fmt::Display for JobId {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.0.fmt(f)
+    }
+}
+
+/// [`JobId`] として読めない文字列。
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error("`{0}` is not a job id: copy the \"id\" of the \"job\" that show prints (like 9f3c2a1b00e4d571.2)")]
+pub struct InvalidJobId(String);
+
+impl FromStr for JobId {
+    type Err = InvalidJobId;
+
+    fn from_str(text: &str) -> Result<Self, Self::Err> {
+        let id = text.parse().map(Self);
+        id.map_err(|_| InvalidJobId(text.to_owned()))
+    }
+}
+
+impl TryFrom<String> for JobId {
+    type Error = InvalidJobId;
+
+    fn try_from(text: String) -> Result<Self, Self::Error> {
+        text.parse()
+    }
+}
+
+impl From<JobId> for String {
+    fn from(id: JobId) -> Self {
+        id.to_string()
+    }
+}
+
+/// 何の仕事か。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
+#[serde(rename_all = "snake_case")]
+pub enum JobKind {
+    Import,
+    Locate,
+    Collect,
+    Verify,
+    Unused,
+    Purge,
+    Restore,
+    /// 音声ファイルを持っていく、別の場所への保存。
+    Save,
+    /// 音声ファイルを写す、前の起動の作業の取り戻し。
+    Recover,
+}
+
+/// 仕事がどこまで来たか。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
+#[serde(rename_all = "snake_case")]
+pub enum JobState {
+    Running,
+    /// やめると決まった。書きかけを片付けている。この仕事が、このあとプロジェクトを変えることはない。
+    Cancelling,
+    /// 終わって、結果が入った ([`Request::JobStatus`] の答えにだけ出る)。
+    Done,
+}
+
+/// 仕事と、その進み具合。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
+pub struct Job {
+    pub id: JobId,
+    pub kind: JobKind,
+    pub state: JobState,
+    /// 読み終えた・写し終えたバイト数。合計を超えない。
+    #[cfg_attr(feature = "ts", ts(type = "number"))]
+    pub done_bytes: u64,
+    /// 合計。まだ分からなければ、項目ごと出ない。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(type = "number", optional))]
+    pub total_bytes: Option<u64>,
+}
+
+/// 仕事が進んだ・終わったことを、画面に知らせるイベント。
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
+pub struct JobChange {
+    /// いま進んでいる仕事。なければ、項目ごと出ない。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub job: Option<Job>,
+    /// いま終わった仕事。進んだだけなら、項目ごと出ない。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub ended: Option<JobEnd>,
+}
+
+/// 終わった仕事と、その結果。`view` か `refusal` の、どちらか 1 つがある。
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
+pub struct JobEnd {
+    pub id: JobId,
+    /// 仕事を始めた依頼。
+    pub request: Request,
+    /// 通ったあとの状態。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub view: Option<Box<View>>,
+    /// 通らなかった理由 (やめたときは `cancelled`)。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub refusal: Option<Refusal>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_job_id_reads_back_from_what_it_prints_and_nothing_else_is_read() {
+        let id = JobId::fresh().next();
+        assert_eq!(id.to_string().parse(), Ok(id));
+        let json = serde_json::to_string(&id).expect("json");
+        assert_eq!(json, format!("\"{id}\""));
+        assert_eq!("x".parse::<JobId>(), Err(InvalidJobId("x".to_owned())));
+    }
+}

@@ -1,0 +1,391 @@
+//! 長い仕事: 音声ファイルの中身を読み書きする依頼を、ほかの依頼を止めずに進める。
+//!
+//! ```text
+//! 始める (短い。App::execute の中)     確かめて、フォルダを押さえ、仕事 (Work) を渡す
+//! 準備   (長い。App の外)              Work::run: 写す・指紋を取る。App もそのロックも要らない
+//! 確定   (短い。App::execute の中)     いまの文書を確かめて、名前を付け、ふつうの編集として参照を足す
+//! ```
+//!
+//! - 準備をどこで行うかは、アプリ本体が決める ([`Worker`])。このクレートはスレッドを持たない。渡す先がなければ
+//!   ([`crate::App::with_worker`] を呼んでいない: ファイルモード、テスト)、依頼の中で続けて行い、終わってから答える。
+//! - 仕事は 1 度に 1 つ。進んでいるあいだの、ほかの仕事は断る ([`Error::JobRunning`])。並べて待たせない: 待っている
+//!   あいだに文書が変わると、頼んだ人が見ていないものに対して始まるため。
+//! - 仕事のあいだも、編集・再生・保存・開くは、ふつうに通る。仕事が頼まれたときの文書と場所がもうなければ、
+//!   仕事のほうをやめる ([`Stopped`])。決めるのは `App::stop_if_overtaken` だけで、どの依頼のあとにも通る。
+//! - やめた仕事は、もう確定しない。書きかけは、準備したものを手放すときに消える ([`aoto_file::assets::Ready`])。
+//!
+//! # 別の文書への確定も、2 度めの確定も、書けない
+//!
+//! 準備の結果 [`Finished`] は、[`Work::run`] からしか手に入らず、写せず、[`crate::App::execute`] が使い切る。
+//! 何を確定するか (どの文書の、どの参照か) は `App` が持っていて、`Finished` からは変えられない。
+//!
+//! ```compile_fail,E0382
+//! fn twice(app: &mut aoto_app::App, finished: aoto_app::Finished) {
+//!     let _ = app.execute(finished);
+//!     let _ = app.execute(finished);
+//! }
+//! ```
+//!
+//! ```compile_fail,E0599
+//! fn copied(finished: &aoto_app::Finished) -> aoto_app::Finished {
+//!     finished.clone()
+//! }
+//! ```
+//!
+//! ```compile_fail,E0451
+//! fn forged(work: aoto_app::Work, id: aoto_ipc::JobId) -> aoto_app::Work {
+//!     aoto_app::Work { id, ..work }
+//! }
+//! ```
+
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::panic::{catch_unwind, AssertUnwindSafe};
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::time::Duration;
+
+use aoto_core::{AssetId, AssetSource, Revision};
+use aoto_file::assets::{self, Located, Ready, Restorable, Survey, Task};
+use aoto_file::recovery::Recovered;
+use aoto_file::{AssetCheck, AssetFolder, FileError, Files, Held, Identity, Progress, LOCK_WAIT};
+use aoto_ipc::{DocumentId, Job, JobId, JobKind, JobState, Request};
+
+use crate::{AssetWork, Error};
+
+/// ファイルシステム。`App` と、仕事を進めるスレッドが分け合う。
+pub(crate) type Disk = Arc<dyn Files + Send + Sync>;
+
+/// 確定が、ほかの aoto の書き込みを待つ時間の上限。過ぎたら、何も変えずに断る ([`Error::is_locked`])。
+/// 確定は、画面と CLI の依頼を止めて行うので、ふつうの保存 ([`LOCK_WAIT`]) ほどは待たない。
+pub const COMMIT_WAIT: Duration = Duration::from_millis(250);
+
+/// 終わった仕事の結果を、いくつまで覚えておくか。
+const REMEMBERED: usize = 16;
+
+/// 仕事の準備を進める先。アプリ本体が、スレッドを 1 つ持ってつなぐ ([`crate::App::with_worker`])。
+///
+/// 受け取った仕事を [`Work::run`] し、返ったものを、同じ `App` の [`crate::App::execute`] に渡す。
+/// [`Worker::start`] は `execute` の中から呼ばれるので、待たず、`App` に戻らない ([`crate::Sound`] と同じ)。
+pub trait Worker: Send {
+    /// 仕事を渡す。
+    ///
+    /// # Errors
+    ///
+    /// 渡せないとき (スレッドがもうない) は、その理由。仕事は始まらなかったことになる。
+    fn start(&mut self, work: Work) -> Result<(), String>;
+}
+
+/// 始まった仕事 1 つの、長い部分。`App` を借りていないので、ほかのスレッドで進められる。
+#[must_use = "run して、返ったものを App::execute に渡すまで、仕事は終わらない"]
+pub struct Work {
+    pub(crate) id: JobId,
+    pub(crate) files: Disk,
+    pub(crate) progress: Arc<Progress>,
+    pub(crate) plan: Plan,
+}
+
+/// 準備ですること。`held` は、行き先のフォルダを押さえておくもの。
+pub(crate) enum Plan {
+    Import {
+        folder: AssetFolder,
+        held: Held,
+        path: PathBuf,
+    },
+    Locate {
+        folder: AssetFolder,
+        held: Held,
+        path: PathBuf,
+        wanted: Identity,
+        replace: bool,
+    },
+    Bring {
+        from: AssetFolder,
+        to: AssetFolder,
+        held: Held,
+        contents: BTreeSet<Identity>,
+    },
+    Verify {
+        folder: AssetFolder,
+        held: Held,
+        contents: BTreeSet<Identity>,
+    },
+    /// 片付けでは、押さえない: 確定が、独り占めする。
+    Survey {
+        folder: AssetFolder,
+        held: Option<Held>,
+        keep: BTreeSet<Identity>,
+    },
+    Restore {
+        folder: AssetFolder,
+        held: Held,
+        batch: Option<String>,
+    },
+}
+
+/// 準備できたもの。手放せば、書きかけは消える。
+pub(crate) enum Prepared {
+    Import(AssetSource, Ready<Disk>),
+    Locate(Located, Ready<Disk>),
+    Bring(Ready<Disk>),
+    Verify(BTreeMap<Identity, AssetCheck>),
+    Survey(Survey<Disk>),
+    Restore(Restorable<Disk>),
+}
+
+/// 準備の終わった仕事。[`crate::App::execute`] に渡すと、確定する (か、やめた・失敗したことが記録される)。
+///
+/// 渡さずに手放すと、書きかけは消えるが、`App` は仕事が進んでいると思ったままになる。
+#[must_use = "App::execute に渡すまで、仕事は終わらない"]
+pub struct Finished {
+    pub(crate) id: JobId,
+    pub(crate) outcome: Result<Prepared, Error>,
+}
+
+impl Finished {
+    /// どの仕事か。
+    #[must_use]
+    pub fn job(&self) -> JobId {
+        self.id
+    }
+}
+
+impl Work {
+    /// どの仕事か。
+    #[must_use]
+    pub fn job(&self) -> JobId {
+        self.id
+    }
+
+    /// 準備をする。長くかかる。`App` には触らない。やめると言われたら、書きかけを消して、すぐに返る。
+    ///
+    /// 中で panic しても、失敗した仕事として返る (進んでいる仕事が、いつまでも残らない)。
+    pub fn run(self) -> Finished {
+        let Self {
+            id,
+            files,
+            progress,
+            plan,
+        } = self;
+        let task = Task {
+            files,
+            wait: LOCK_WAIT,
+            progress: &progress,
+        };
+        let outcome = catch_unwind(AssertUnwindSafe(|| plan.prepare(task)));
+        let outcome = outcome.map_or(Err(Error::JobBroke), |prepared| Ok(prepared?));
+        Finished { id, outcome }
+    }
+}
+
+impl Plan {
+    fn prepare(self, task: Task<'_, Disk>) -> Result<Prepared, FileError> {
+        Ok(match self {
+            Self::Import { folder, held, path } => {
+                let (source, ready) = assets::prepare_import(task, &folder, held, &path)?;
+                Prepared::Import(source, ready)
+            }
+            Self::Locate {
+                folder,
+                held,
+                path,
+                wanted,
+                replace,
+            } => {
+                let (located, ready) =
+                    assets::prepare_locate(task, &folder, held, &path, &wanted, replace)?;
+                Prepared::Locate(located, ready)
+            }
+            Self::Bring {
+                from,
+                to,
+                held,
+                contents,
+            } => Prepared::Bring(assets::prepare_bring(task, &from, &to, held, &contents)?),
+            Self::Verify {
+                folder,
+                held,
+                contents,
+            } => {
+                let checked = folder.verify(&task.files, &contents, task.progress);
+                drop(held);
+                Prepared::Verify(checked)
+            }
+            Self::Survey { folder, held, keep } => {
+                let survey = assets::prepare_survey(task, &folder, &keep, held.is_none())?;
+                drop(held);
+                Prepared::Survey(survey)
+            }
+            Self::Restore {
+                folder,
+                held,
+                batch,
+            } => {
+                let found = assets::prepare_restore(task, &folder, held, batch.as_deref())?;
+                Prepared::Restore(found)
+            }
+        })
+    }
+}
+
+/// 確定ですること。頼まれたときに決まり、`App` が持つ (準備するスレッドには渡らない)。
+pub(crate) enum Commit {
+    Import,
+    Locate {
+        asset: AssetId,
+        wanted: Identity,
+    },
+    Collect {
+        from: PathBuf,
+    },
+    Verify,
+    Unused,
+    Purge,
+    Restore,
+    Save {
+        path: PathBuf,
+        acknowledged: Option<Identity>,
+    },
+    Recover {
+        journal: DocumentId,
+        recovered: Box<Recovered>,
+        /// 捨てることになる作業を、頼んだ人が見たときの revision。
+        replacing: Revision,
+    },
+}
+
+impl Commit {
+    fn kind(&self) -> JobKind {
+        match self {
+            Self::Import => JobKind::Import,
+            Self::Locate { .. } => JobKind::Locate,
+            Self::Collect { .. } => JobKind::Collect,
+            Self::Verify => JobKind::Verify,
+            Self::Unused => JobKind::Unused,
+            Self::Purge => JobKind::Purge,
+            Self::Restore => JobKind::Restore,
+            Self::Save { .. } => JobKind::Save,
+            Self::Recover { .. } => JobKind::Recover,
+        }
+    }
+}
+
+/// 仕事をやめた理由。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+pub enum Stopped {
+    #[error("it was cancelled")]
+    Asked,
+    #[error("another project was opened")]
+    Replaced,
+    #[error("the project was saved elsewhere")]
+    Moved,
+    #[error("the project was edited, and recovering would have thrown that edit away")]
+    Edited,
+    #[error("the asset it was for was removed or replaced")]
+    Retargeted,
+    #[error("the app is quitting")]
+    Quitting,
+}
+
+/// 進んでいる仕事。
+pub(crate) struct Running {
+    pub(crate) id: JobId,
+    pub(crate) request: Request,
+    pub(crate) commit: Commit,
+    pub(crate) progress: Arc<Progress>,
+    /// 頼まれたときの文書と、その場所。
+    pub(crate) document: DocumentId,
+    pub(crate) path: Option<PathBuf>,
+    pub(crate) stopped: Option<Stopped>,
+}
+
+impl Running {
+    /// やめる。最初の理由だけが残る。
+    pub(crate) fn stop(&mut self, why: Stopped) {
+        self.stopped.get_or_insert(why);
+        self.progress.cancel();
+    }
+
+    /// 覚えておくための、名前と進み具合。
+    pub(crate) fn name(&self) -> (JobId, JobKind, Arc<Progress>) {
+        (self.id, self.commit.kind(), Arc::clone(&self.progress))
+    }
+
+    pub(crate) fn shown(&self) -> Job {
+        shown(
+            self.id,
+            self.commit.kind(),
+            if self.stopped.is_some() {
+                JobState::Cancelling
+            } else {
+                JobState::Running
+            },
+            &self.progress,
+        )
+    }
+}
+
+fn shown(id: JobId, kind: JobKind, state: JobState, progress: &Progress) -> Job {
+    let (done_bytes, total_bytes) = progress.bytes();
+    Job {
+        id,
+        kind,
+        state,
+        done_bytes,
+        total_bytes,
+    }
+}
+
+/// 終わった仕事。
+struct Ended {
+    job: Job,
+    result: Result<AssetWork, Arc<Error>>,
+}
+
+/// 仕事の世話: 進んでいるもの 1 つと、最近終わったもの。
+pub(crate) struct Jobs {
+    /// 次の仕事の名前。
+    next: JobId,
+    pub(crate) running: Option<Running>,
+    ended: VecDeque<Ended>,
+    /// 準備を進める先。なければ、依頼の中で続けて行う。
+    pub(crate) worker: Option<Box<dyn Worker>>,
+}
+
+impl Jobs {
+    pub(crate) fn new() -> Self {
+        Self {
+            next: JobId::fresh(),
+            running: None,
+            ended: VecDeque::new(),
+            worker: None,
+        }
+    }
+
+    pub(crate) fn take_name(&mut self) -> JobId {
+        let id = self.next;
+        self.next = id.next();
+        id
+    }
+
+    /// 仕事の結果を覚える。
+    pub(crate) fn remember(
+        &mut self,
+        (id, kind, progress): (JobId, JobKind, Arc<Progress>),
+        result: Result<AssetWork, Arc<Error>>,
+    ) {
+        if self.ended.len() >= REMEMBERED {
+            self.ended.pop_front();
+        }
+        let job = shown(id, kind, JobState::Done, &progress);
+        self.ended.push_back(Ended { job, result });
+    }
+
+    /// 終わった仕事 `id` の結果。知らなければ `None`。
+    pub(crate) fn result(&self, id: JobId) -> Option<Result<(Job, AssetWork), Error>> {
+        let ended = self.ended.iter().find(|ended| ended.job.id == id)?;
+        Some(match &ended.result {
+            Ok(work) => Ok((ended.job.clone(), work.clone())),
+            Err(error) => Err(Error::Job(Arc::clone(error))),
+        })
+    }
+}

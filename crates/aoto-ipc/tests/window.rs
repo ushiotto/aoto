@@ -21,6 +21,8 @@ const WINDOW_ONLY: &[&str] = &[
     // 画面だけが受け取る型と、その中身。
     "View",
     "ExternalChange",
+    "JobChange",
+    "JobEnd",
     "PlayheadChange",
     "ProtectionChange",
     "Refusal",
@@ -46,7 +48,7 @@ const WINDOW_ONLY: &[&str] = &[
 ];
 
 /// ソケットを渡る型の根 (`tests/protocol.rs` の `WIRE_ROOTS` と同じ)。
-const WIRE_ROOTS: [&str; 11] = [
+const WIRE_ROOTS: [&str; 12] = [
     "Request",
     "ProjectView",
     "Playhead",
@@ -58,6 +60,7 @@ const WIRE_ROOTS: [&str; 11] = [
     "AssetState",
     "LeftBehind",
     "AssetReport",
+    "Job",
 ];
 
 fn bindings_dir() -> PathBuf {
@@ -147,6 +150,9 @@ fn index(failure: &Failure) -> usize {
         Failure::Audio { .. } => 12,
         Failure::Unsaved { .. } => 13,
         Failure::Quitting { .. } => 14,
+        Failure::JobRunning { .. } => 15,
+        Failure::Cancelled { .. } => 16,
+        Failure::NoSuchJob { .. } => 17,
     }
 }
 
@@ -186,6 +192,9 @@ fn failures() -> Vec<Failure> {
         },
         Failure::Unsaved { message: message() },
         Failure::Quitting { message: message() },
+        Failure::JobRunning { message: message() },
+        Failure::Cancelled { message: message() },
+        Failure::NoSuchJob { message: message() },
     ]
 }
 

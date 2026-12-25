@@ -10,7 +10,8 @@ use aoto_core::Revision;
 use proptest::prelude::*;
 
 use crate::{
-    AudioChange, BufferChoice, ChannelPair, DeviceChoice, DocumentId, Expected, RateChoice, Request,
+    AudioChange, BufferChoice, ChannelPair, DeviceChoice, DocumentId, Expected, JobId, RateChoice,
+    Request,
 };
 
 /// 生成器が「いまの文書」の代わりに書く、仮の名前。どのアプリの、どのファイルの文書でもない (出どころが 0)。
@@ -33,6 +34,8 @@ pub fn aim(request: &Request, current: DocumentId) -> Request {
     let mut request = request.clone();
     match &mut request {
         Request::Show
+        | Request::JobStatus { .. }
+        | Request::JobCancel { .. }
         | Request::AssetVerify
         | Request::AssetUnused
         | Request::AudioStatus
@@ -234,6 +237,16 @@ pub fn assets(paths: Vec<PathBuf>) -> impl Strategy<Value = Request> {
     ]
 }
 
+/// 仕事の依頼。指す仕事は、どの実行する側も始めていないもの (進んでいる仕事のことは `aoto-app/tests/assets/jobs.rs`)。
+pub fn jobs() -> impl Strategy<Value = Request> {
+    prop_oneof![
+        Just(Request::JobStatus {
+            job: JobId::unknown()
+        }),
+        prop::option::of(Just(JobId::unknown())).prop_map(|job| Request::JobCancel { job }),
+    ]
+}
+
 /// すべての依頼。[`Request`] に variant を足したら、ここにも足す
 /// (足し忘れは `aoto-ipc/tests/strategies.rs` が失敗して教えてくれる)。
 ///
@@ -252,5 +265,6 @@ pub fn any_request(paths: Vec<PathBuf>) -> impl Strategy<Value = Request> {
         3 => document(paths.clone()).boxed(),
         1 => assets(paths).boxed(),
         2 => audio().boxed(),
+        1 => jobs().boxed(),
     ]
 }

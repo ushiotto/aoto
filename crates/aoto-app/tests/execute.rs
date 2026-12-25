@@ -416,6 +416,8 @@ fn locked_by(request: &Request, before: &Document) -> Option<PathBuf> {
         Request::AssetPurge { .. } => before.path().map(Path::to_owned),
         Request::Save { path, .. } => path.as_deref().or(before.path()).map(Path::to_owned),
         Request::Show
+        | Request::JobStatus { .. }
+        | Request::JobCancel { .. }
         | Request::AssetVerify
         | Request::AssetUnused
         | Request::AssetImport { .. }
@@ -474,6 +476,8 @@ const SAVE: Request = Request::Save {
 fn expected_of(request: &Request) -> Expected {
     match request {
         Request::Show
+        | Request::JobStatus { .. }
+        | Request::JobCancel { .. }
         | Request::AssetVerify
         | Request::AssetUnused
         | Request::AudioStatus
@@ -502,6 +506,8 @@ fn expecting(request: &Request, expected: Expected) -> Request {
     let mut request = request.clone();
     match &mut request {
         Request::Show
+        | Request::JobStatus { .. }
+        | Request::JobCancel { .. }
         | Request::AssetVerify
         | Request::AssetUnused
         | Request::AudioStatus
@@ -1399,6 +1405,7 @@ proptest! {
                         );
                         FailureKind::Unsaved
                     }
+                    Error::NoSuchJob => FailureKind::NoSuchJob,
                     _ if stale => FailureKind::Stale,
                     _ if refused => FailureKind::Conflict,
                     _ => FailureKind::Rejected,
@@ -1477,7 +1484,7 @@ proptest! {
             let view = aoto_ipc::View { audio: None, asset_report: None, left_behind: None, ..view };
             prop_assert_eq!(&view, &app.view());
             // 通し番号は、読むだけでない依頼が通るたびに 1 増える。読むだけなら、表示は何も変わらない。
-            if request.class() == RequestClass::Read {
+            if matches!(request.class(), RequestClass::Read | RequestClass::Check) {
                 prop_assert_eq!(&view, &shown);
             } else {
                 prop_assert_eq!(view.sequence, shown.sequence + 1, "{:?}", request);
@@ -1498,6 +1505,8 @@ proptest! {
             // バッチは、コマンドがいくつ入っていても 1 度。
             let reaches_the_sound = match &request {
                 Request::Show
+                | Request::JobStatus { .. }
+                | Request::JobCancel { .. }
                 | Request::AssetVerify
                 | Request::AssetUnused
                 | Request::AssetPurge { .. }
@@ -1547,6 +1556,10 @@ proptest! {
                 )
             );
             match &request {
+                // このアプリは、仕事を進める先を持たない。
+                Request::JobStatus { .. } | Request::JobCancel { .. } => {
+                    prop_assert!(false, "始めていない仕事があります: {:?}", request);
+                }
                 Request::Show | Request::AssetVerify | Request::AssetUnused => {
                     prop_assert_eq!(&document, &before);
                     prop_assert_eq!(workspace.files(), files);
@@ -1744,13 +1757,18 @@ proptest! {
             let reads = matches!(
                 request,
                 Request::Show
+                    | Request::JobStatus { .. }
+                    | Request::JobCancel { .. }
                     | Request::AssetVerify
                     | Request::AssetUnused
                     | Request::AudioStatus
                     | Request::AudioDevices
                     | Request::Meters
             );
-            prop_assert_eq!(request.class() == RequestClass::Read, reads);
+            prop_assert_eq!(
+                matches!(request.class(), RequestClass::Read | RequestClass::Check),
+                reads
+            );
         }
     }
 
@@ -1765,7 +1783,9 @@ proptest! {
             let request = workspace.resolve(&request);
             let files = workspace.files();
             let on_file = match request.class() {
-                RequestClass::Read | RequestClass::Command(CommandClass::Edit) => true,
+                RequestClass::Read
+                | RequestClass::Check
+                | RequestClass::Command(CommandClass::Edit) => true,
                 RequestClass::Command(CommandClass::Runtime)
                 | RequestClass::Document
                 | RequestClass::Settings => false,
@@ -1808,7 +1828,9 @@ proptest! {
             let expected = expected.expect("App::execute でも通る依頼");
             prop_assert_eq!(&view, &expected.view());
             match request.class() {
-                RequestClass::Read => prop_assert_eq!(workspace.files(), files),
+                RequestClass::Read | RequestClass::Check => {
+                    prop_assert_eq!(workspace.files(), files);
+                },
                 RequestClass::Command(CommandClass::Edit) => {
                     prop_assert!(lock_of(&path).is_file());
                     let mut written = files;
@@ -1898,6 +1920,8 @@ impl Workspace {
                 expected: *expected,
             },
             Request::Show
+            | Request::JobStatus { .. }
+            | Request::JobCancel { .. }
             | Request::AssetVerify
             | Request::AssetUnused
             | Request::AssetPurge { .. }
@@ -2144,7 +2168,8 @@ fn the_sequence_number_counts_every_request_that_went_through_and_nothing_else()
         if let Ok(view) = &result {
             assert_eq!(view, &after, "{name}");
         }
-        let counted = passes && request.class() != RequestClass::Read;
+        let counted =
+            passes && !matches!(request.class(), RequestClass::Read | RequestClass::Check);
         assert_eq!(
             after.sequence,
             before.sequence + u64::from(counted),

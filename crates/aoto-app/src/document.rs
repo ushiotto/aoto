@@ -3,10 +3,12 @@
 use std::path::{Path, PathBuf};
 
 use aoto_core::{Command, CommandError, Generation, Position, Revision, Session};
+use aoto_file::assets::Ready;
 use aoto_file::recovery::{Origin, Recovered};
-use aoto_file::{AssetFolder, Belief, FileError, Files, Identity, LeftFile, LOCK_WAIT};
+use aoto_file::{Belief, FileError, Files, Identity, LeftFile, LOCK_WAIT};
 use aoto_ipc::{DocumentId, Expected, RecoveredWork};
 
+use crate::jobs::{Disk, COMMIT_WAIT};
 use crate::{Acknowledged, Error};
 
 /// アプリが開いている 1 つのプロジェクト。どのファイルか、保存していない変更があるかを覚えている。
@@ -228,6 +230,25 @@ impl Document {
         Ok(())
     }
 
+    /// `path` に保存するとき、ディスクにあると信じている中身。
+    fn belief(&self, path: &Path, overwrite: Option<Identity>) -> Belief {
+        let own = self.path.as_deref() == Some(path);
+        match (overwrite, self.base.filter(|_| own)) {
+            (Some(acknowledged), _) => Belief::Holds(acknowledged),
+            (None, Some(base)) => Belief::Holds(base),
+            (None, None) => Belief::Absent,
+        }
+    }
+
+    /// `path` への保存が、いま断られるなら断る (何も変えない)。長い準備の前に確かめるもの。
+    pub(crate) fn check_save(
+        &self,
+        path: &Path,
+        overwrite: Option<Identity>,
+    ) -> Result<(), FileError> {
+        aoto_file::check_save(path, &self.session, self.belief(path, overwrite))
+    }
+
     /// 保存する。`path` がなければ、いま開いているファイルに上書きする。
     ///
     /// 保存は、ディスクにあると信じている中身を添えて頼む ([`Belief`]): いま開いているファイルなら、読んだ・前に保存した
@@ -247,7 +268,7 @@ impl Document {
     /// だから、開いているファイルと、その中身の指紋は、ディスクにいまあるものに合わせる (次の保存が、自分の書き込みと
     /// 競合しない)。「保存済み」にはしない: もう 1 度保存するまで、保存していない変更がある扱いのまま。
     ///
-    /// `assets` は、いまアセットがあるフォルダ。保存先が変わるときは、使っているものを、プロジェクトファイルより先に持っていく。
+    /// `ready` は、保存先に写し終えた音声ファイル。プロジェクトファイルより先に、名前を付ける。
     /// 持っていけなかったものは、`left` に入る。
     /// `files` は、保存が頼むファイルシステム (ふだんは本物のディスク)。
     pub(crate) fn save(
@@ -255,23 +276,16 @@ impl Document {
         files: &dyn Files,
         path: Option<&Path>,
         overwrite: Option<Identity>,
-        assets: Option<AssetFolder>,
+        ready: Option<Ready<Disk>>,
         left: &mut Vec<LeftFile>,
     ) -> Result<(), FileError> {
-        let own = self.path.as_deref();
-        let path = path.or(own).ok_or(FileError::NoFileYet)?.to_owned();
-        let belief = match (overwrite, self.base.filter(|_| own == Some(path.as_path()))) {
-            (Some(acknowledged), _) => Belief::Holds(acknowledged),
-            (None, Some(base)) => Belief::Holds(base),
-            (None, None) => Belief::Absent,
-        };
-        let saved = self.session.end_gesture_with(|session| {
-            match assets.filter(|_| own != Some(path.as_path())) {
-                Some(from) => {
-                    aoto_file::save_bringing(files, LOCK_WAIT, &path, session, belief, &from, left)
-                }
-                None => aoto_file::save_with(files, LOCK_WAIT, &path, session, belief),
+        let path = path.or(self.path.as_deref()).ok_or(FileError::NoFileYet)?;
+        let (path, belief) = (path.to_owned(), self.belief(path, overwrite));
+        let saved = self.session.end_gesture_with(|session| match ready {
+            Some(ready) => {
+                aoto_file::save_bringing(files, COMMIT_WAIT, &path, session, belief, ready, left)
             }
+            None => aoto_file::save_with(files, LOCK_WAIT, &path, session, belief),
         });
         match saved {
             Ok(written) => {

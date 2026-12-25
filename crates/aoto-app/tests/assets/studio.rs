@@ -50,7 +50,7 @@ impl Workspace {
         App::with_recovery(Session::default(), &self.at("recovery"), |_| {})
     }
 
-    pub fn app_on(&self, files: impl Files + Clone + Send + 'static) -> App {
+    pub fn app_on(&self, files: impl Files + Clone + Send + Sync + 'static) -> App {
         App::with_recovery_on(Session::default(), &self.at("recovery"), files, |_| {})
     }
 

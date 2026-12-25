@@ -3,12 +3,19 @@
 //! # 置く場所と名前
 //!
 //! `song.aoto` のアセットは、隣の `song.aoto.assets/` に置く ([`AssetFolder::of_project`])。フォルダごと動かせば、一緒に動く。
-//! まだ保存していないプロジェクトのものは、復旧用の記録の隣 ([`AssetFolder::staging`]) に置き、最初の保存が持っていく ([`bring`])。
+//! まだ保存していないプロジェクトのものは、復旧用の記録の隣 ([`AssetFolder::staging`]) に置き、最初の保存が持っていく ([`prepare_bring`])。
 //!
 //! 名前は `<SHA-256>.wav`: **中身から決まる**。同じ中身は 1 つのファイルで済み、違う中身が同じ名前になることはない。
 //! 名前と中身が合わないファイルがあったら (書き換えられた、別のものが置かれた)、それは上書きも削除もしない。
 //!
-//! # 取り込みの手順 ([`import`])
+//! # 準備と確定
+//!
+//! 中身を読み書きする仕事は、どれも 2 つに分かれている。**準備** (`prepare_*`) は長い: 写す・指紋を取る・装置に届かせる。
+//! どのロックも (排他はフォルダのものだけ) アプリの状態も要らず、ほかのスレッドで行え、[`Progress`] で進み具合を言い、途中でやめられる。
+//! **確定** (`commit`・`purge`・`list`) は短い: 名前と見た目を確かめて、名前を付け替えるだけで、中身は読まない。
+//! 準備したものを手放せば、書きかけは消える ([`Ready`])。
+//!
+//! # 取り込みの手順 ([`prepare_import`])
 //!
 //! 1. もとのファイルを開き、ヘッダーと大きさを確かめる。通らなければ、ここで断る (フォルダも作らない)。
 //! 2. フォルダを作り (なければ)、その中の `.import.lock` を排他する。止まった書き手の書きかけを片付ける
@@ -16,16 +23,16 @@
 //! 3. 書きかけ (`.import.aoto-tmp-<pid>-<番号>`) に、指紋を計算しながら写し、装置に届くまで書き出す。
 //! 4. **写したもの**のヘッダーを、もう 1 度読む。もとのファイルの大きさ・時刻と、ヘッダーが、写す前と同じでなければ断る。
 //!    だから、指紋と形式は、フォルダに置いた中身そのもののもので、写しているあいだに変わったファイルの混ぜものにはならない。
-//! 5. 中身の名前に rename し (「なければ」)、フォルダを書き出す。同じ中身がもうあれば、書きかけを捨てて、それを使う。
+//! 5. ここから確定 ([`Ready::commit`])。中身の名前に rename し (「なければ」)、フォルダを書き出す。同じ中身がもうあれば、書きかけを捨てて、それを使う。
 //!
 //! 参照をプロジェクトに足すのは、このあと。どこで止まっても、中身の名前にあるのは書き終えたファイルだけで、
-//! 残りうるのは、書きかけか、どこからも使われていない完全なファイル ([`unused`] に出る)。
+//! 残りうるのは、書きかけか、どこからも使われていない完全なファイル ([`Survey::list`] に出る)。
 //!
 //! # 消さない
 //!
 //! 要らないと確かめられない音声は、消さない。間違えても、戻せる。
 //!
-//! - 使われていないファイルは、消さずに隔離する ([`purge`]、[`crate::quarantine`])。消すのは [`crate::removal`] だけ。
+//! - 使われていないファイルは、消さずに隔離する ([`Survey::purge`]、[`crate::quarantine`])。消すのは [`crate::removal`] だけ。
 //! - 候補は、名前と中身が合うふつうのファイルだけ。ほかのものは残して、理由を言う ([`LeftFile`])。
 //! - 何が使われているかは、排他を取ってから、移す直前に数え直す。分からないことが 1 つでもあれば、何も変えずに断る
 //!   ([`AssetError::NotPurged`])。
@@ -162,12 +169,12 @@ pub struct References {
     pub needed: BTreeSet<Identity>,
 }
 
-/// [`unused`] が並べたもの、または [`purge`] がしたこと。
+/// [`Survey::list`] が並べたもの、または [`Survey::purge`] がしたこと。
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Unused {
-    /// どこからも使われていないファイル。[`purge`] なら、隔離に移したもの。
+    /// どこからも使われていないファイル。[`Survey::purge`] なら、隔離に移したもの。
     pub files: Vec<UnusedFile>,
-    /// [`purge`] が移した先の、隔離のフォルダの名前。
+    /// [`Survey::purge`] が移した先の、隔離のフォルダの名前。
     pub moved_to: Option<String>,
     /// アセットではない・確かめられないので、触らなかったもの。
     pub left: Vec<LeftFile>,
@@ -1391,17 +1398,17 @@ pub fn prepare_survey<F: Files + Clone>(
         None
     };
     let names = names_of(keep);
-    let past = if purging {
+    let overdue = if purging {
         quarantine::past_their_term(&files, &dir, keep).map_err(io())?
     } else {
         Vec::new()
     };
-    let expiring = past.iter().map(|(_, entry)| &entry.content);
+    let expiring = overdue.iter().map(|(_, entry)| &entry.content);
     let total = to_survey(&dir, &names).map_err(io())?;
     progress.expect(total.saturating_add(total_bytes(expiring)));
     let (unused, left) = survey(&files, &dir, &names, u64::MAX, progress).map_err(io())?;
     let mut expired = Vec::new();
-    for (batch, entry) in past {
+    for (batch, entry) in overdue {
         let part = progress.part(entry.content.bytes());
         let found = Expired::check(&files, &batch, &entry, &part);
         part.check().map_err(io())?;
@@ -1672,8 +1679,8 @@ pub fn retire(
     if let Some(keep) = keep {
         let mut expired = Vec::new();
         for (batch, entry) in quarantine::past_their_term(files, &dir, keep).map_err(io())? {
-            let part = progress.part(entry.content.bytes());
-            expired.extend(Expired::check(files, &batch, &entry, &part).ok().flatten());
+            let share = progress.part(entry.content.bytes());
+            expired.extend(Expired::check(files, &batch, &entry, &share).ok().flatten());
         }
         quarantine::expire(files, &dir, keep, &expired).map_err(io())?;
     }

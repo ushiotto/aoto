@@ -18,8 +18,9 @@ use aoto_ipc::{
     AssetReport, AssetState, AssetStatus, AudioChange, AudioDevice, AudioEvent, AudioEventKind,
     AudioFailure, AudioReport, AudioRetry, AudioSettings, AudioState, AudioStatus, AudioStream,
     BufferChoice, BufferRange, ChannelPair, DeviceChoice, DocumentId, EditCount, Envelope,
-    Expected, Failure, FileIdentity, Greeting, Hello, LeftAsset, LeftBehind, Protection,
-    QuarantinedAssets, RateChoice, Recoverable, RecoveredWork, Request, Response, PROTOCOL_VERSION,
+    Expected, Failure, FileIdentity, Greeting, Hello, Job, JobId, JobKind, JobState, LeftAsset,
+    LeftBehind, Protection, QuarantinedAssets, RateChoice, Recoverable, RecoveredWork, Request,
+    Response, PROTOCOL_VERSION,
 };
 
 const FINGERPRINT: &str = "tests/protocol.fingerprint";
@@ -42,6 +43,23 @@ fn index(failure: &Failure) -> usize {
         Failure::Audio { .. } => 12,
         Failure::Unsaved { .. } => 13,
         Failure::Quitting { .. } => 14,
+        Failure::JobRunning { .. } => 15,
+        Failure::Cancelled { .. } => 16,
+        Failure::NoSuchJob { .. } => 17,
+    }
+}
+
+fn job_id() -> JobId {
+    "0000000000000001.0".parse().expect("a job id")
+}
+
+fn job(full: bool) -> Job {
+    Job {
+        id: job_id(),
+        kind: JobKind::Import,
+        state: JobState::Running,
+        done_bytes: 0,
+        total_bytes: full.then_some(0),
     }
 }
 
@@ -96,6 +114,9 @@ fn failures() -> Vec<Failure> {
         },
         Failure::Unsaved { message: message() },
         Failure::Quitting { message: message() },
+        Failure::JobRunning { message: message() },
+        Failure::Cancelled { message: message() },
+        Failure::NoSuchJob { message: message() },
     ]
 }
 
@@ -238,7 +259,7 @@ fn samples() -> Vec<String> {
     // どの variant も、少なくとも 1 つ。
     let mut kinds: Vec<usize> = failures.iter().map(index).collect();
     kinds.dedup();
-    assert_eq!(kinds, (0..=14).collect::<Vec<_>>());
+    assert_eq!(kinds, (0..=17).collect::<Vec<_>>());
     // `Failure::kind` は、JSON の `kind` と同じ名前。
     for failure in &failures {
         let json = serde_json::to_value(failure).expect("json");
@@ -261,6 +282,7 @@ fn samples() -> Vec<String> {
             playhead: aoto_ipc::Playhead::AT_START,
             view: Session::default().view(),
             path: path.map(PathBuf::from),
+            dirty: path.is_some(),
             document: DocumentId::named(b""),
             sequence: 0,
             // 開いているファイルがある答えには、前の起動が残した作業も並べる。
@@ -285,6 +307,8 @@ fn samples() -> Vec<String> {
                 dropped_last_entry: false,
             }),
             audio: audio.map(Box::new),
+            job: path.map(|_| Box::new(job(path == Some("a.aoto")))),
+            started: path.map(|_| job_id()),
             files: Box::new(asset_answer(path.is_some())),
         })
     };
@@ -293,6 +317,7 @@ fn samples() -> Vec<String> {
             playhead: aoto_ipc::Playhead::AT_START,
             view: Session::default().view(),
             path: None,
+            dirty: false,
             document: DocumentId::named(b""),
             sequence: 0,
             recovery: Vec::new(),
@@ -302,6 +327,8 @@ fn samples() -> Vec<String> {
             },
             recovered: None,
             audio: None,
+            job: Some(Box::new(job(false))),
+            started: None,
             files: Box::default(),
         })
     };
@@ -387,6 +414,11 @@ fn samples() -> Vec<String> {
         Request::AssetCollect {
             folder: PathBuf::new(),
             expected,
+        },
+        Request::JobStatus { job: job_id() },
+        Request::JobCancel { job: None },
+        Request::JobCancel {
+            job: Some(job_id()),
         },
         Request::Quit {
             discard: false,

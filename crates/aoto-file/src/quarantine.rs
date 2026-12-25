@@ -1,7 +1,7 @@
 //! どこからも使われていない音声ファイルを、消さずによけておく場所。
 //!
 //! アセットのフォルダの中の `quarantine-<日付>` (同じ日の 2 つめからは `-2`、`-3` …) に、名前を変えずに移す。
-//! 中の `manifest.json` に、何を・いつ・なぜ移したかを書く。1 つの命令で戻せる ([`restore`])。
+//! 中の `manifest.json` に、何を・いつ・なぜ移したかを書く。1 つの命令で戻せる ([`put_back`])。
 //! [`crate::removal::TERM`] たったものは、あとの片付けが、もう 1 度確かめてから消す ([`expire`])。
 //!
 //! 手順は、フォルダを作る → 書き付けを書いて、装置に届くまで書き出す → 1 つずつ移す → 両方のフォルダを書き出す。
@@ -324,10 +324,13 @@ pub(crate) fn expire(
     Ok(removed)
 }
 
+/// 確かめたファイルの中身と見た目。戻せないなら、その理由。
+type Checked = Result<(Identity, Stamp), String>;
+
 /// 隔離のフォルダ 1 つと、その中の、中身を確かめたファイル。
 pub(crate) struct Returning {
     batch: Batch,
-    files: Vec<(OsString, Result<(Identity, Stamp), String>)>,
+    files: Vec<(OsString, Checked)>,
 }
 
 /// 隔離のフォルダ (`only` があれば、その名前のものだけ) にあるものを、中身まで読んで確かめる。

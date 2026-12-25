@@ -20,7 +20,7 @@ use aoto_file::recovery::{
     self, Entry, Folder, Journal, JournalError, Origin, Outline, COUNTED_BYTES_TOTAL,
     LOG_LIMIT_BYTES,
 };
-use aoto_file::{assets, AssetFolder, FileError, Files, Held, Identity, LeftFile, LOCK_WAIT};
+use aoto_file::{assets, AssetFolder, FileError, Files, Identity, LeftFile};
 use aoto_ipc::{DocumentId, EditCount, Protection, Recoverable};
 
 /// 記録のファイルの拡張子。
@@ -370,20 +370,6 @@ impl Recovery {
     /// 記録のフォルダを開けないとき。
     pub(crate) fn assets_of(&self, document: DocumentId) -> Result<AssetFolder, FileError> {
         AssetFolder::staging(self.folder.path(), &document.to_string())
-    }
-
-    /// 前の起動の、まだ保存していなかった文書 `journal` の音声ファイル (`contents`) を、取り戻した文書 `next` のものとして写す。
-    /// 返すのは、写せなかったもの。
-    pub(crate) fn hand_over(
-        &self,
-        journal: DocumentId,
-        next: DocumentId,
-        contents: &BTreeSet<Identity>,
-    ) -> Result<Vec<LeftFile>, FileError> {
-        let (from, to) = (self.assets_of(journal)?, self.assets_of(next)?);
-        // このフォルダは、記録のフォルダの排他が守っている。
-        let mut held = Held::default();
-        assets::bring(&*self.files, LOCK_WAIT, &from, &to, &mut held, contents)
     }
 
     /// 文書 `document` の音声ファイルのうち、行き先に写せなかったもの `left` を、片付けずに残すと書き付ける。
