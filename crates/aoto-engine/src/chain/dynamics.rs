@@ -965,6 +965,70 @@ mod tests {
         }
     }
 
+    /// 深く下げているところでバイパスし、しきい値より小さな音で戻すと、前の下げ方は残っていない。
+    #[test]
+    fn a_bypass_forgets_how_far_it_was_down() {
+        for on in [
+            compressor(&[
+                (ParamId::CompThresholdDb, -20.0),
+                (ParamId::CompReleaseMs, 2_500.0),
+            ]),
+            limiter(&[
+                (ParamId::LimCeilingDb, -20.0),
+                (ParamId::LimReleaseMs, 1_000.0),
+            ]),
+        ] {
+            let off = DevicePlan {
+                bypassed: true,
+                ..on
+            };
+            let mut rig = Rig::new(48_000);
+            let loud = run(&mut rig, on, vec![[1.0; 2]; 9_600]);
+            assert!(loud[9_599][0] < 0.5);
+            run(&mut rig, off, vec![[0.01; 2]; 1_000]);
+            let back = run(&mut rig, on, vec![[0.01; 2]; 1_000]);
+            assert_eq!(back, vec![[0.01; 2]; 1_000]);
+        }
+    }
+
+    /// 鳴っている音に鍵を替えても、その大きさは 5 ms かけて入る: いちばん速いアタックでも、音量は段にならない。
+    #[test]
+    fn a_new_key_fades_in() {
+        let own = compressor(&[
+            (ParamId::CompThresholdDb, -20.0),
+            (ParamId::CompRatio, 100.0),
+            (ParamId::CompAttackMs, 0.05),
+        ]);
+        let mut keyed = own;
+        let DeviceSettings::Compressor { key, .. } = &mut keyed.settings else {
+            panic!("a compressor");
+        };
+        *key = Some(aoto_core::Session::demo().project().tracks[0].id);
+        let rate = SampleRate::clamped(48_000);
+        let mut unit = Compressor::new(&own, rate);
+        let mut play = |plan: &DevicePlan| {
+            let DeviceSettings::Compressor { compressor, .. } = &plan.settings else {
+                panic!("a compressor");
+            };
+            let value = |param| match plan.settings.get(param) {
+                Some(ParamValue::Number(value)) => f64::from(value),
+                other => panic!("{param:?}: {other:?}"),
+            };
+            unit.tune(compressor, value, plan);
+            let mut sound = vec![[0.05; 2]; 1_000];
+            unit.run(&vec![[1.0; 2]; 1_000], 1.0, &mut sound);
+            sound
+        };
+        assert_eq!(play(&own)[999], [0.05; 2]);
+        let heard = play(&keyed);
+        assert!((db(heard[999][0] / 0.05) + 19.8).abs() < 0.1);
+        // 鍵 (0.05 から 1 へ、240 フレーム) がニーの下の端 (-23 dB) を超えるのは、先読みしないぶんの 72 フレームと、5 フレームのあと。
+        assert!(heard[..77].iter().all(|x| x[0] >= 0.05 * (1.0 - 1e-12)));
+        for two in heard.windows(2) {
+            assert!(db(two[0][0] / two[1][0]) < 0.5, "{two:?}");
+        }
+    }
+
     /// 二乗平均は、正弦波をピークより 3 dB 小さく測る。
     #[test]
     fn the_rms_detector_reads_a_sine_three_decibels_lower() {
