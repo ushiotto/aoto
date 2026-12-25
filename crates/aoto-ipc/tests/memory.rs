@@ -12,7 +12,7 @@
 #![cfg(test)]
 
 use std::alloc::System;
-use std::io::{BufRead, BufReader, Read, Write};
+use std::io::{BufRead, BufReader, ErrorKind, Read, Write};
 use std::os::unix::net::UnixStream;
 use std::path::Path;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -51,6 +51,70 @@ fn connect(path: &Path) -> BufReader<UnixStream> {
     reader
 }
 
+/// 接続に届いた応答。
+#[derive(Debug, Clone, PartialEq)]
+enum Reply {
+    /// まだ何も届いていない (サーバーは、この接続の行を受け取っている途中)。
+    Nothing,
+    /// 届いている途中。
+    Partial(Vec<u8>),
+    /// 届いて、サーバーが接続を閉じた。
+    Closed(Vec<u8>),
+}
+
+/// どの接続も待たずに読んで巡回し、応答が最後まで届いた (サーバーが閉じた) 接続が `enough` 本になるまで待つ。
+/// まだ届いていない (`WouldBlock`) 接続は、次の巡回でまた読む。途中まで届いた分は、接続ごとにためておく。
+fn refusals(clients: &mut [BufReader<UnixStream>], enough: usize) -> Vec<Reply> {
+    for client in clients.iter() {
+        client.get_ref().set_nonblocking(true).expect("nonblocking");
+    }
+    let mut replies = vec![Reply::Nothing; clients.len()];
+    let started = Instant::now();
+    loop {
+        for (client, reply) in clients.iter_mut().zip(&mut replies) {
+            let received = match reply {
+                Reply::Closed(_) => continue,
+                Reply::Nothing => Vec::new(),
+                Reply::Partial(received) => std::mem::take(received),
+            };
+            *reply = read_more(client, received);
+        }
+        let closed = replies
+            .iter()
+            .filter(|reply| matches!(reply, Reply::Closed(_)))
+            .count();
+        if closed >= enough {
+            return replies;
+        }
+        assert!(
+            started.elapsed() < DEADLINE,
+            "busy で断られて閉じた接続が少なすぎます ({closed} / {enough}): {replies:?}"
+        );
+        thread::yield_now();
+    }
+}
+
+/// いま届いている分だけを読み足す。
+fn read_more(client: &mut BufReader<UnixStream>, mut received: Vec<u8>) -> Reply {
+    let mut chunk = [0; 256];
+    loop {
+        match client.read(&mut chunk) {
+            // 応答のあとの切断。何も届かないうちに閉じたのなら、それは応答ではない (呼び手が、空の応答として落とす)。
+            Ok(0) => return Reply::Closed(received),
+            Ok(read) => received.extend_from_slice(&chunk[..read]),
+            Err(error) if error.kind() == ErrorKind::Interrupted => {}
+            Err(error) if error.kind() == ErrorKind::WouldBlock => {
+                return if received.is_empty() {
+                    Reply::Nothing
+                } else {
+                    Reply::Partial(received)
+                };
+            }
+            Err(error) => panic!("応答を読めません: {error}"),
+        }
+    }
+}
+
 #[test]
 fn slow_clients_sending_maximal_lines_stay_within_the_stated_memory_and_others_are_still_served() {
     let limits = Limits {
@@ -84,6 +148,9 @@ fn slow_clients_sending_maximal_lines_stay_within_the_stated_memory_and_others_a
             document: DocumentId::named(b""),
             sequence: 0,
             recovery: Vec::new(),
+            recovery_bytes: 0,
+            protection: aoto_ipc::Protection::Protected,
+            recovered: None,
         })
     })
     .expect("serve");
@@ -155,24 +222,31 @@ fn slow_clients_sending_maximal_lines_stay_within_the_stated_memory_and_others_a
         server.borrowed_request_bytes() >= held * borrowed_by_one,
         "受け取ってもらえた行が、取り合いのあいだに手放されました"
     );
-    // 断られた接続には busy が届いていて、閉じている。受け取ってもらえた接続は、まだ行の途中。
-    let mut busy = 0;
-    for (index, client) in clients.iter_mut().enumerate() {
-        let _ = client
-            .get_ref()
-            .set_read_timeout(Some(Duration::from_millis(50)));
-        let mut reply = String::new();
-        if client.read_line(&mut reply).is_ok_and(|read| read > 0) {
-            assert!(
+    // 断られた接続には busy が届いて、閉じる。受け取ってもらえた接続は、まだ行の途中で、何も届かない。
+    // 残りの 12 本のうち、受け取ってもらえるのは多くて 1 本 (分け合う分の残りは、1 行ぶん)。
+    //
+    // 書き込みが終わったことは、サーバーが断り終えたことを意味しない (断りは、あとから届く)。だから、時間を決めて
+    // 1 度ずつ読むのではなく、接続を持ったまま、待たない読み方で巡回する: 接続ごとに届いた分をためて、
+    // 完全な busy (1 行と、そのあとの切断) が要る数だけそろうまで、共通の期限のなかで待つ。
+    let competing = slow - held;
+    let refused = refusals(&mut clients, competing - 1);
+    for (index, reply) in refused.iter().enumerate() {
+        match reply {
+            Reply::Nothing => {}
+            Reply::Partial(bytes) | Reply::Closed(bytes) => assert!(
                 index >= held,
-                "受け取ってもらえた {index} 本めが断られました"
-            );
+                "受け取ってもらえた {index} 本めに、応答が届きました: {}",
+                String::from_utf8_lossy(bytes)
+            ),
+        }
+        // 最後まで届いた応答は、busy の 1 行だけ。
+        if let Reply::Closed(bytes) = reply {
+            let text = std::str::from_utf8(bytes).expect("utf-8");
+            assert!(text.ends_with('\n') && text.lines().count() == 1, "{text}");
             assert_eq!(
-                serde_json::from_str::<Response>(&reply).expect("json"),
+                serde_json::from_str::<Response>(text).expect("json"),
                 Response::Error(Failure::Busy)
             );
-            assert_eq!(client.read(&mut [0]).unwrap_or(0), 0, "busy のあとは閉じる");
-            busy += 1;
         }
     }
     let peak = HEAP.max_allocated();
@@ -191,13 +265,6 @@ fn slow_clients_sending_maximal_lines_stay_within_the_stated_memory_and_others_a
         grown >= 3 * limits.max_request_bytes,
         "{grown} バイトしか確保されていません。行が届いていないようです"
     );
-    // 残りの 12 本のうち、受け取ってもらえるのは多くて 1 本 (分け合う分の残りは、1 行ぶん)。
-    let competing = slow - held;
-    assert!(
-        busy >= competing - 1,
-        "busy で断られた接続が少なすぎます ({busy} / {competing})"
-    );
-
     // 受け取りを終えれば、メモリは返る。断られた接続の場所も空いている。
     drop(clients);
     let started = Instant::now();
