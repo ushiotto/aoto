@@ -230,6 +230,9 @@ function fitted(seen: AudioSeen, settings: AudioSettings): AudioChange {
   };
 }
 
+/** 画面で選んだこと 1 つ。送る直前に、そのときの設定から変更を作る。変えるものが無ければ null。 */
+export type AudioChoice = (seen: AudioSeen) => AudioChange | null;
+
 /** いまの設定の一部を替えた変更。まだ状態を読んでいなければ null (元にする設定が無い)。 */
 function changed(seen: AudioSeen, change: Partial<AudioSettings>): AudioChange | null {
   return seen.status === null ? null : fitted(seen, { ...seen.status.settings, ...change });

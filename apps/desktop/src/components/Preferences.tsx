@@ -14,17 +14,17 @@ import {
   pairOptions,
   rateChange,
   rateOptions,
+  type AudioChoice,
   type AudioSeen,
   type Option,
 } from "../logic/audio";
 import { isSilent, lastEventText, listErrorText, stateText, warningTexts } from "../logic/audioText";
-import type { AudioChange } from "../types";
 import { OpButton } from "./OpButton";
 
 interface Props {
   audio: AudioSeen;
   /** 音声の設定を変える。CLI の `aoto --live audio-set …` と同じ操作。変えるものが無ければ (null)、何もしない。 */
-  setAudio: (change: AudioChange | null) => void;
+  setAudio: (choice: AudioChoice) => void;
   /** 音声の流れを開き直す。CLI の `aoto --live audio-restart` と同じ操作。 */
   restartAudio: () => void;
   close: () => void;
@@ -92,7 +92,7 @@ export function Preferences({ audio, setAudio, restartAudio, close }: Props) {
           value={chosen.device}
           options={deviceOptions(audio)}
           onPick={(id) => {
-            setAudio(deviceChange(audio, id));
+            setAudio((seen) => deviceChange(seen, id));
           }}
         />
         <OpButton
@@ -101,7 +101,7 @@ export function Preferences({ audio, setAudio, restartAudio, close }: Props) {
           aria-pressed={follows}
           title="システムの既定の出力が替わったら、そちらへ移る"
           onClick={() => {
-            setAudio(followChange(audio));
+            setAudio(followChange);
           }}
         >
           既定についていく
@@ -111,7 +111,7 @@ export function Preferences({ audio, setAudio, restartAudio, close }: Props) {
           value={chosen.rate}
           options={rateOptions(audio)}
           onPick={(value) => {
-            setAudio(rateChange(audio, value));
+            setAudio((seen) => rateChange(seen, value));
           }}
         />
         <Pick
@@ -119,7 +119,7 @@ export function Preferences({ audio, setAudio, restartAudio, close }: Props) {
           value={chosen.buffer}
           options={bufferOptions(audio)}
           onPick={(value) => {
-            setAudio(bufferChange(audio, value));
+            setAudio((seen) => bufferChange(seen, value));
           }}
         />
         <Pick
@@ -128,7 +128,7 @@ export function Preferences({ audio, setAudio, restartAudio, close }: Props) {
           options={pairOptions(audio)}
           locked={pairLocked(audio)}
           onPick={(value) => {
-            setAudio(pairChange(audio, value));
+            setAudio((seen) => pairChange(seen, value));
           }}
         />
         <span className="spacer" />

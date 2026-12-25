@@ -112,6 +112,42 @@ test("an answer that arrives after newer news does not bring its pair back", asy
   expect(panel.getByRole("status").textContent).toContain("出力 7/8");
 });
 
+// 設定の依頼は、いつも 4 項目とも運ぶ。答えを待つあいだに続けて選んだとき、押したときの画面の値から作ると、
+// 前に選んだばかりの組を、古い組で上書きする。
+test("a choice made before the answer to the one before it keeps what that one chose", async () => {
+  const { user } = await openPreferences();
+  await vi.waitFor(() => {
+    expect(labels()).toEqual(["1/2", "3/4", "5/6", "7/8"]);
+  });
+  answering({ audio: on(8, "5/6", 2) });
+  const deliver = holdNextAnswer();
+  await user.selectOptions(selector(), "5/6");
+  await user.selectOptions(screen.getByRole("combobox", { name: "バッファ" }), "256 フレーム");
+  expect(requests()).toEqual([{ ...REST, pair: "5/6" }]);
+  deliver();
+  await vi.waitFor(() => {
+    expect(requests()).toHaveLength(2);
+  });
+  expect(requests().at(-1)).toEqual({ ...REST, buffer: { frames: 256 }, pair: "5/6" });
+});
+
+test("a choice waiting its turn keeps the pair the CLI chose meanwhile", async () => {
+  const { user } = await openPreferences();
+  await vi.waitFor(() => {
+    expect(selector()).toHaveProperty("disabled", false);
+  });
+  answering({ audio: on(8, "3/4", 2) });
+  const deliver = holdNextAnswer();
+  await user.selectOptions(selector(), "3/4");
+  await user.selectOptions(screen.getByRole("combobox", { name: "バッファ" }), "256 フレーム");
+  tellAudio(on(8, "7/8", 3).status);
+  deliver();
+  await vi.waitFor(() => {
+    expect(requests()).toHaveLength(2);
+  });
+  expect(requests().at(-1)).toEqual({ ...REST, buffer: { frames: 256 }, pair: "7/8" });
+});
+
 const RETURNS = [
   ["the close confirmation", "保存していない変更があります", askToClose],
   [

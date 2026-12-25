@@ -164,7 +164,7 @@ test("an action that has nothing to send any more is skipped, and the next one g
 test("the answer to a settings request never becomes what a document request expects", async () => {
   const { outbox, answer, execute } = app();
   const shown = at(1);
-  const restart = outbox.aside({ op: "audio_restart" });
+  const restart = outbox.aside(() => ({ op: "audio_restart" }));
   const edit = outbox.send(shown, (base) => dispatchRequest({ type: "tempo_set", bpm: 90 }, believedOf(base)));
   await answer(ok(2, tempo(140)));
   await answer(refused("stale"));
@@ -180,7 +180,7 @@ test("the answer to a settings request never becomes what a document request exp
 test("a settings request waits its turn, and what was queued behind a reload is not sent", async () => {
   const { outbox, execute, answer } = app();
   const edit = outbox.send(at(4), undo);
-  const set = outbox.aside({ op: "audio_set", device: "default" });
+  const set = outbox.aside(() => ({ op: "audio_set", device: "default" }));
   await answer(ok(5));
   expect(execute).toHaveBeenCalledTimes(1);
   await edit;
@@ -192,8 +192,29 @@ test("a settings request waits its turn, and what was queued behind a reload is 
   await expect(next).resolves.toMatchObject({ sent: true });
   // 読み直しになった依頼のうしろで待っていた設定の依頼は、送らない。
   const stale = outbox.send(at(4), undo);
-  const waiting = outbox.aside({ op: "audio_restart" });
+  const waiting = outbox.aside(() => ({ op: "audio_restart" }));
   await answer(refused("stale"));
   await expect(stale).resolves.toMatchObject({ dropped: 1 });
   await expect(waiting).resolves.toEqual({ sent: false });
+});
+
+// 続けて選んだ設定は、前の依頼が通ったあとの設定から作る。断られた依頼の前の答えは、そのまま残る。
+test("a settings request is built when it is sent, from the last settings request that went through", async () => {
+  const { outbox, answer } = app();
+  const built: (number | null)[] = [];
+  const restart = (answered: View | null): Request => {
+    built.push(answered?.revision ?? null);
+    return { op: "audio_restart" };
+  };
+  const all = Promise.all([
+    outbox.aside(restart),
+    outbox.aside(restart),
+    outbox.aside(restart),
+    outbox.aside(() => null),
+  ]);
+  await answer(ok(5));
+  await answer({ ok: false, refusal: { kind: "audio", message: "no such device" } });
+  await answer(ok(6));
+  await expect(all).resolves.toMatchObject([{ sent: true }, { sent: true }, { sent: true }, { sent: false }]);
+  expect(built).toEqual([null, 5, 5]);
 });

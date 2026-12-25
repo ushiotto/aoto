@@ -55,9 +55,12 @@ export interface Outbox {
   send: (seen: View, build: (base: View) => Request | null, fresh?: boolean) => Promise<Delivery>;
   /**
    * 文書の外の依頼 (アプリの設定) を 1 つ、同じ列の順番で送る。前提 (文書と revision) を持たないので、どのつながりにも
-   * 入らない: その答えが運んでくる表示は、だれも見て押していない。あとの依頼の前提にも、値の元にもしない。
+   * 入らない: その答えが運んでくる表示は、だれも見て押していない。文書の依頼の前提にも、値の元にもしない。
+   *
+   * `build` は、送る直前に依頼を作る。受け取るのは、最後に通った文書の外の依頼の答え (まだ無ければ null):
+   * 続けて選んだ設定は、前の依頼が通ったあとの設定から作る。送るものが無ければ null。
    */
-  aside: (request: Request) => Promise<Delivery>;
+  aside: (build: (answered: View | null) => Request | null) => Promise<Delivery>;
   /** いま列にある依頼の数 (窓を閉じる前に、待つものがあるかを見る)。 */
   pending: () => Pending;
   /**
@@ -109,6 +112,8 @@ export function createOutbox(courier: Courier): Outbox {
   /** 送って、答えを待っている依頼があるか。 */
   let unanswered = false;
   let chain: Chain | null = null;
+  /** 最後に通った、文書の外の依頼 ({@link Outbox.aside}) の答え。 */
+  let answered: View | null = null;
   /** 列が空になるのを待っている人たち ({@link Outbox.idle})。 */
   const watchers: { tally: Tally; resolve: (tally: Tally) => void }[] = [];
 
@@ -178,7 +183,10 @@ export function createOutbox(courier: Courier): Outbox {
       const outcome = await attempt(request);
       unanswered = false;
       // つながりの前提を進めるのは、文書の依頼の答えだけ。
-      if (outcome.ok && own !== null) own.base = outcome.view;
+      if (outcome.ok) {
+        if (own === null) answered = outcome.view;
+        else own.base = outcome.view;
+      }
       const delivery: Delivery = { sent: true, request, outcome, dropped: dropAfter(own, outcome) };
       count(delivery);
       entry.settle(delivery);
@@ -197,9 +205,9 @@ export function createOutbox(courier: Courier): Outbox {
         void pump();
       });
     },
-    aside(request) {
+    aside(build) {
       return new Promise((resolve) => {
-        queue.push({ chain: null, document: null, next: () => request, settle: resolve });
+        queue.push({ chain: null, document: null, next: () => build(answered), settle: resolve });
         void pump();
       });
     },
