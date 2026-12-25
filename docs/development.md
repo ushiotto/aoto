@@ -232,7 +232,8 @@ PR を squash マージした commit の中身 (git の tree) は、PR の `desk
 | 描かれた要素に角丸が無い・フォントは UI のフォントだけ・色は `:root` の変数だけ | `apps/desktop/visual/designGuard.ts` (computed style) | 3 |
 | どの状態・どの窓の大きさでも配置が崩れない: ページがスクロールしない、中身が箱からあふれない (あふれる文字は … で省略し全文を title に)、操作できる部品が重ならず、スクロールすれば全体が見える | `apps/desktop/visual/layoutGuard.ts` (要素の位置と computed style。画像の比較ではない) | 3 |
 | スクリーンショットを撮る窓の大きさが、アプリの窓の既定・最小の大きさ (`tauri.conf.json`) と同じ | `apps/desktop/src/test/visual.test.ts` | 3 |
-| 画面の部品と、それが送る `Command` の一覧 (`docs/feature-map.md`) が画面と一致 | `apps/desktop/visual/featureMap.spec.ts`、`tour.spec.ts` | 3 |
+| 画面の部品と、それが送る `Command` の一覧 (`docs/feature-map.md`) が画面と一致 | `apps/desktop/visual/featureMap.spec.ts` (調べるのは `mapSurvey.spec.ts`)、`tour.spec.ts` | 3 |
+| 機能地図は、この実行で調べた組が計画どおりにそろっているときだけ作る (欠け・重なり・古い結果・範囲の違い)。部品が増えても 1 つの組は大きくならない (操作の数に上限 `MAX_GESTURES`) | `visual/mapParts.ts` の `assembleMap`、`src/test/mapParts.test.ts` | 3 |
 | スクリーンショット用の台本が、モデルの結果と一致 | `aoto-harness/tests/gui_scripts.rs` | 3 |
 | スクリーンショットを撮るブラウザの版が CI と `package.json` で同じ | `apps/desktop/src/test/visual.test.ts` | 3 |
 | デザイン (Blueprint テーマ) の、機械で見られない部分 | CLAUDE.md | 4 |
@@ -423,7 +424,9 @@ Tauri との境界 (`src/api.ts`) だけを偽物 (`visual/fakeApi.ts`) に差�
   (Linux のコンテナの中なら、最初の 1 回で画像も更新される)。画像の差分は PR に現れる。
 - **状態を足す**: `gui_scripts.rs` の `scripts()` に台本を、`visual/shots.ts` に撮る状態を足し、`scripts/update-visual.sh`。
 - **部品を足した**: `scripts/update-visual.sh` が機能地図を作り直す。ボタン・選択・スライダー以外の操作 (ドラッグ、キー) は
-  `visual/featureMap.spec.ts` の `gesturesOf` / `otherRows` (デバイスチェーンの欄は `visual/mapChain.ts`) に足す (足さないと、その `Command` が地図に無いと言って落ちる)。
+  `visual/mapSession.ts` の `gesturesOf` / `otherRows` (デバイスチェーンの欄は `visual/mapChain.ts`) に足す (足さないと、その `Command` が地図に無いと言って落ちる)。
+- **機能地図の調査**は、画面で数えた部品 10 個ごとに 1 つのテスト (`map-survey`) に分かれる (`visual/mapPlan.ts` が、テストを読み込む前に数える)。
+  部品が増えるとテストの数が増える。すべて終わってから `map` が 1 つの表にして比べる。地図だけを確かめるなら `npx playwright test --project=map`。
 - 待つときは画面の状態を待つ (`expect(...).toHaveText` など)。時間で待たない。
 
 ## 性能を確かめる
