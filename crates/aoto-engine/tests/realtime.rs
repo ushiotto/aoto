@@ -526,3 +526,70 @@ fn voices_starting_stealing_and_ending_cost_the_callback_no_allocation_and_no_fr
     assert!(census.stolen > 30 && census.rejected > 0, "{census:?}");
     assert!(census.finished > 30 && census.released > 30, "{census:?}");
 }
+
+/// 同じフレームに何百ものノートが重なるとき (まとめて受け取る消音と、飛ばす発音) も、クリップに入って途中のノートを
+/// 途中から鳴らすとき (起動し直し、位置の移動) も、コールバックは確保も解放もしない。
+#[test]
+fn same_frame_bursts_and_resumed_notes_cost_the_callback_no_allocation_and_no_free() {
+    let mut s = Session::default();
+    let mut commands = vec![
+        Command::TrackAdd {
+            name: "Crowd".to_owned(),
+        },
+        Command::SceneAdd {
+            name: "A".to_owned(),
+        },
+        Command::ClipSet {
+            track: 1.into(),
+            scene: 1.into(),
+            name: "Clip".to_owned(),
+        },
+        Command::ClipSetLength {
+            track: 1.into(),
+            scene: 1.into(),
+            beats: 0.25,
+        },
+    ];
+    // 0.25 拍 (6000 フレーム) のループに、頭から終わりまで鳴るノートが 200 個: 折り返しのフレームに、200 個の消音と
+    // 200 個の発音が来る。
+    commands.extend((0..200u8).map(|index| Command::NoteAdd {
+        track: 1.into(),
+        scene: 1.into(),
+        pitch: 30 + index % 60,
+        start: 0.0,
+        length: 0.25,
+        velocity: 100,
+    }));
+    commands.push(Command::ClipLaunch {
+        track: 1.into(),
+        scene: 1.into(),
+    });
+    for command in &commands {
+        s.dispatch(command).expect("setup");
+    }
+    let mut stopped = s.clone();
+    stopped
+        .dispatch(&Command::TrackStop { track: 1.into() })
+        .expect("stop");
+
+    let (mut sender, mut receiver) = exchange(Capacity::of::<4>());
+    let mut engine = Engine::new(48_000);
+    let mut out = vec![0.0f32; 257 * 2];
+    let plans = [&s, &stopped, &s, &stopped, &s];
+    for round in 0..150 {
+        if round % 30 == 0 {
+            sender.send(plan(plans[round / 30]));
+        }
+        if round == 140 {
+            assert_no_alloc(|| engine.locate(aoto_core::SampleFrame::new(1_000)));
+        }
+        assert_no_alloc(|| callback(&mut receiver, &mut engine, &mut out));
+        assert!(engine.census().sounding <= 32);
+        sender.reclaim();
+    }
+    let census = engine.census();
+    // 折り返しを 3 回通り、そのたびに 200 個が始まる (飛ばしたぶんも数える)。途中から鳴らしたのは 32 個ずつ 3 回。
+    assert!(census.started > 600, "{census:?}");
+    assert!(census.released > 100 && census.stolen > 500, "{census:?}");
+    assert!(out.iter().any(|x| *x != 0.0));
+}
