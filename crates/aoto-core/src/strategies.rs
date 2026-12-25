@@ -8,8 +8,8 @@ use proptest::prelude::*;
 
 use crate::ids::Raw;
 use crate::{
-    ClipId, ClipRef, Command, Distortion, Filter, Instrument, NoteId, NoteRef, Ref, SceneId,
-    SceneRef, TrackId, TrackRef,
+    ClipId, ClipRef, Command, DeviceId, DeviceKind, DeviceRef, NoteId, NoteRef, ParamId,
+    ParamValue, Range, Ref, SceneId, SceneRef, TrackId, TrackRef, LEGACY_CHAIN,
 };
 
 /// enum の値すべてから選ぶ。値を足しても、ここは書き換えなくてよい。
@@ -17,8 +17,8 @@ pub fn any_value<T: ValueEnum + std::fmt::Debug + 'static>() -> impl Strategy<Va
     prop::sample::select(T::value_variants())
 }
 
-/// ID で指すときの数の範囲。デモの ID (1 から 150 ほど) と、そのあと配られる ID に当たるようにする。
-const IDS: std::ops::Range<u64> = 0..200;
+/// ID で指すときの数の範囲。デモの ID (1 から 200 ほど。終わりの 30 個がデバイス) と、そのあと配られる ID に当たるようにする。
+const IDS: std::ops::Range<u64> = 0..240;
 
 /// 番号 (0 と、ありそうにない大きさを含む) か ID。ID は、別の種類のものや、もうないものにも当たる。
 fn selector<I: Raw + std::fmt::Debug>(positions: usize) -> impl Strategy<Value = Ref<I>> {
@@ -43,6 +43,57 @@ fn clip() -> impl Strategy<Value = ClipRef> {
     ]
 }
 
+fn device() -> impl Strategy<Value = DeviceRef> {
+    selector::<DeviceId>(8)
+}
+
+/// `param` に書く値。表の範囲の少し外まで、0 と -0.0、ほかのパラメータの選択肢を含む。
+pub fn param_value(param: ParamId) -> BoxedStrategy<ParamValue> {
+    let any_choice = prop::sample::select(
+        ParamId::all()
+            .filter_map(|param| match param.descriptor().range {
+                Range::Choice { choices } => Some(choices),
+                Range::Number { .. } => None,
+            })
+            .flatten()
+            .copied()
+            .collect::<Vec<_>>(),
+    );
+    match param.descriptor().range {
+        Range::Number { min, max, .. } => {
+            let margin = (max - min) * 0.25;
+            prop_oneof![
+                8 => (min - margin..max + margin).prop_map(ParamValue::Number),
+                4 => (0u8..20).prop_map(ParamValue::from),
+                1 => Just(ParamValue::Number(-0.0)),
+                1 => Just(ParamValue::Number(min)),
+                1 => Just(ParamValue::Number(max)),
+                1 => any_choice,
+            ]
+            .boxed()
+        }
+        Range::Choice { choices } => prop_oneof![
+            6 => prop::sample::select(choices),
+            1 => any_choice,
+            1 => (-2.0f32..2.0).prop_map(ParamValue::Number),
+        ]
+        .boxed(),
+    }
+}
+
+/// パラメータと、それを持つデバイスの指し方、書く値。新しいトラックのチェーンでの位置に当たりやすくしてある
+/// (別の種類のデバイスや、ないデバイスにも当たる)。
+fn set_param() -> impl Strategy<Value = (DeviceRef, ParamId, ParamValue)> {
+    any_value::<ParamId>().prop_flat_map(|param| {
+        let home = LEGACY_CHAIN
+            .iter()
+            .position(|kind| *kind == param.device())
+            .map_or(0, |index| index + 1);
+        let device = prop_oneof![3 => Just(Ref::Position(home)), 1 => device()];
+        (device, Just(param), param_value(param))
+    })
+}
+
 fn note() -> impl Strategy<Value = NoteRef> {
     selector::<NoteId>(20)
 }
@@ -56,23 +107,36 @@ pub fn edit() -> impl Strategy<Value = Command> {
         name.prop_map(|name| Command::TrackAdd { name }),
         (track()).prop_map(|track| Command::TrackRemove { track }),
         (track(), name).prop_map(|(track, name)| Command::TrackRename { track, name }),
-        (track(), -80.0f32..30.0).prop_map(|(track, db)| Command::TrackSetGain { track, db }),
-        (track(), -6.0f32..60.0).prop_map(|(track, db)| Command::TrackSetDrive { track, db }),
-        (track(), any_value::<Instrument>())
-            .prop_map(|(track, instrument)| Command::TrackSetInstrument { track, instrument }),
-        (track(), any_value::<Distortion>())
-            .prop_map(|(track, distortion)| Command::TrackSetDistortion { track, distortion }),
-        (track(), 0u8..20).prop_map(|(track, bits)| Command::TrackSetCrushBits { track, bits }),
-        (
-            track(),
-            prop_oneof![Just(0.0f32), Just(-0.0f32), -100.0f32..60000.0]
-        )
-            .prop_map(|(track, hz)| Command::TrackSetCrushRate { track, hz }),
-        (track(), any_value::<Filter>())
-            .prop_map(|(track, filter)| Command::TrackSetFilter { track, filter }),
-        (track(), 0.0f32..25000.0).prop_map(|(track, hz)| Command::TrackSetCutoff { track, hz }),
-        (track(), -0.5f32..1.5)
-            .prop_map(|(track, amount)| Command::TrackSetResonance { track, amount }),
+        (track(), 0usize..9, any_value::<DeviceKind>()).prop_map(|(track, position, kind)| {
+            Command::DeviceInsert {
+                track,
+                position,
+                kind,
+            }
+        }),
+        (track(), device()).prop_map(|(track, device)| Command::DeviceRemove { track, device }),
+        (track(), device(), 0usize..9).prop_map(|(track, device, position)| {
+            Command::DeviceMove {
+                track,
+                device,
+                position,
+            }
+        }),
+        (track(), device(), any::<bool>()).prop_map(|(track, device, bypassed)| {
+            Command::DeviceSetBypass {
+                track,
+                device,
+                bypassed,
+            }
+        }),
+        (track(), set_param()).prop_map(|(track, (device, param, value))| {
+            Command::DeviceSetParam {
+                track,
+                device,
+                param,
+                value,
+            }
+        }),
         (track(), clip(), -1.0f64..12.0).prop_map(|(track, scene, beats)| {
             Command::ClipSetLength {
                 track,

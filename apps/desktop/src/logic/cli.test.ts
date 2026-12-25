@@ -21,22 +21,35 @@ const COMMANDS: Command[] = [
   { type: "track_add", name: "it's $HOME `x` \\ * ; #1" },
   { type: "track_remove", track: 2 },
   { type: "track_rename", track: 3, name: "-12 dB キック" },
-  { type: "track_set_gain", track: 1, db: 3 },
-  { type: "track_set_gain", track: 2, db: -6.5 },
-  { type: "track_set_drive", track: 1, db: 24.25 },
-  { type: "track_set_instrument", track: 1, instrument: "saw" },
-  { type: "track_set_instrument", track: 2, instrument: "kick" },
-  { type: "track_set_instrument", track: 3, instrument: "hat" },
-  { type: "track_set_distortion", track: 1, distortion: "fold" },
-  { type: "track_set_distortion", track: 2, distortion: "clip" },
-  { type: "track_set_crush_bits", track: 4, bits: 6 },
-  { type: "track_set_crush_rate", track: 4, hz: 8000 },
-  { type: "track_set_filter", track: 1, filter: "off" },
-  { type: "track_set_filter", track: 2, filter: "lowpass" },
-  { type: "track_set_filter", track: 3, filter: "highpass" },
-  { type: "track_set_filter", track: 4, filter: "bandpass" },
-  { type: "track_set_cutoff", track: 5, hz: 440.5 },
-  { type: "track_set_resonance", track: 5, amount: 0.75 },
+  // デバイスのパラメータ。数と、選択肢のすべて。デバイスは、チェーンの中の番号か ID で指す。
+  { type: "device_set_param", track: 1, device: 5, param: "gain_db", value: 3 },
+  { type: "device_set_param", track: 2, device: 5, param: "gain_db", value: -6.5 },
+  { type: "device_set_param", track: 1, device: 2, param: "drive_db", value: 24.25 },
+  { type: "device_set_param", track: 1, device: 1, param: "instrument", value: "saw" },
+  { type: "device_set_param", track: 2, device: 1, param: "instrument", value: "kick" },
+  { type: "device_set_param", track: 3, device: { id: 21 }, param: "instrument", value: "hat" },
+  { type: "device_set_param", track: 1, device: 2, param: "distortion", value: "fold" },
+  { type: "device_set_param", track: 2, device: 2, param: "distortion", value: "clip" },
+  { type: "device_set_param", track: 4, device: 3, param: "crush_bits", value: 6 },
+  { type: "device_set_param", track: 4, device: 3, param: "crush_rate_hz", value: 8000 },
+  { type: "device_set_param", track: 1, device: 4, param: "filter", value: "off" },
+  { type: "device_set_param", track: 2, device: 4, param: "filter", value: "lowpass" },
+  { type: "device_set_param", track: 3, device: 4, param: "filter", value: "highpass" },
+  { type: "device_set_param", track: 4, device: 4, param: "filter", value: "bandpass" },
+  { type: "device_set_param", track: 5, device: 4, param: "cutoff_hz", value: 440.5 },
+  { type: "device_set_param", track: 5, device: 4, param: "resonance", value: 0.75 },
+  // デバイスの並び (CLI だけ。画面の外から来たものを、画面の下に出す)。種類のすべて。
+  { type: "device_insert", track: 1, position: 2, kind: "drive" },
+  { type: "device_insert", track: 1, position: 3, kind: "crush" },
+  { type: "device_insert", track: { id: 7 }, position: 6, kind: "filter" },
+  { type: "device_insert", track: 2, position: 2, kind: "gain" },
+  { type: "device_insert", track: 2, position: 1, kind: "instrument" },
+  { type: "device_remove", track: 1, device: 3 },
+  { type: "device_remove", track: 1, device: { id: 21 } },
+  { type: "device_move", track: 1, device: 5, position: 2 },
+  { type: "device_move", track: 1, device: { id: 21 }, position: 6 },
+  { type: "device_set_bypass", track: 1, device: 4, bypassed: true },
+  { type: "device_set_bypass", track: 1, device: { id: 21 }, bypassed: false },
   { type: "track_stop", track: 6 },
   { type: "scene_add", name: "Drop 2" },
   { type: "scene_launch", scene: 7 },
@@ -63,10 +76,18 @@ const EXAMPLES: Request[] = [
   { op: "save", path: null },
   { op: "save", path: "/tmp/-draft/ベース.aoto" },
   ...COMMANDS.map((command): Request => ({ op: "dispatch", command })),
-  { op: "dispatch", command: { type: "track_set_gain", track: { id: 7 }, db: -6.5 }, expected_revision: 12 },
+  {
+    op: "dispatch",
+    command: { type: "device_set_param", track: { id: 7 }, device: 5, param: "gain_db", value: -6.5 },
+    expected_revision: 12,
+  },
   // つまみを続けて動かしたときの合言葉 (src/logic/gesture.ts)。
   { op: "dispatch", command: { type: "tempo_set", bpm: 175 }, gesture: "tempo:12" },
-  { op: "dispatch", command: { type: "track_set_gain", track: 2, db: -3 }, gesture: "track_set_gain:2:40" },
+  {
+    op: "dispatch",
+    command: { type: "device_set_param", track: 2, device: 5, param: "gain_db", value: -3 },
+    gesture: "param:2:5:gain_db:40",
+  },
   { op: "dispatch", command: { type: "tempo_set", bpm: 90 }, expected_revision: 3, gesture: "my gesture's key" },
   // まとめて実行する (CLI だけ。画面の外から来たものを、画面の下に出す)。
   { op: "batch", commands: [] },
@@ -74,7 +95,7 @@ const EXAMPLES: Request[] = [
     op: "batch",
     commands: [
       { type: "track_add", name: "Sub Bass" },
-      { type: "track_set_gain", track: 1, db: -6.5 },
+      { type: "device_set_param", track: 1, device: 5, param: "gain_db", value: -6.5 },
       { type: "clip_set", track: { id: 7 }, scene: 2, name: "it's" },
       { type: "note_move", track: 1, scene: { clip: 8 }, note: { id: 9 }, pitch: 60, start: 1.5 },
     ],
@@ -119,7 +140,9 @@ test("words the shell would split or expand are quoted", () => {
 });
 
 test("arguments starting with - are kept from being read as options", () => {
-  expect(toCli({ type: "track_set_gain", track: 1, db: -6.5 })).toBe("aoto --live track-set-gain -- 1 -6.5");
+  expect(toCli({ type: "device_set_param", track: 1, device: 5, param: "gain_db", value: -6.5 })).toBe(
+    "aoto --live device-set-param -- 1 5 gain_db -6.5",
+  );
   expect(toCli({ type: "track_add", name: "--live" })).toBe("aoto --live track-add -- --live");
 });
 
@@ -138,9 +161,9 @@ test("a gesture and a batch become live CLI lines", () => {
   expect(toCli({ type: "tempo_set", bpm: 175 }, undefined, "tempo:12")).toBe(
     "aoto --live --gesture tempo:12 tempo-set 175",
   );
-  expect(toCli({ type: "track_set_gain", track: 1, db: -3 }, 7, "track_set_gain:1:7")).toBe(
-    "aoto --live --expected-revision 7 --gesture track_set_gain:1:7 track-set-gain -- 1 -3",
-  );
+  expect(
+    toCli({ type: "device_set_param", track: 1, device: 5, param: "gain_db", value: -3 }, 7, "param:1:5:gain_db:7"),
+  ).toBe("aoto --live --expected-revision 7 --gesture param:1:5:gain_db:7 device-set-param -- 1 5 gain_db -3");
   expect(requestToCli({ op: "batch", commands: [{ type: "tempo_set", bpm: 120 }, { type: "undo" }] })).toBe(
     `aoto --live batch '[{"type":"tempo_set","bpm":120},{"type":"undo"}]'`,
   );

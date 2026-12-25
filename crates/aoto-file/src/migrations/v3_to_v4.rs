@@ -32,7 +32,7 @@
 
 use serde_json::{json, Map, Value};
 
-use super::Step;
+use super::{Refusal, Step};
 
 pub const STEP: Step = Step {
     from: 3,
@@ -65,20 +65,21 @@ const NOTE: &[&str] = &["id", "pitch", "start", "length", "velocity"];
 /// 写しは変更に作り直され、違いのなかった部分は版 4 のファイルに残らない。そこにだけある知らない項目は、
 /// あとの検査 (型つきで読んで、項目の過不足を見る) まで届かずに、黙って消える。だから、作り直す前に見る。
 /// 項目が足りない・型が違うものは、ここでは見ない (変更にしたあとで、型つきの読み取りが断る)。
-fn unknown_fields(session: &Value) -> Result<(), String> {
+fn unknown_fields(session: &Value) -> Result<(), Refusal> {
     let Some(session) = session.as_object() else {
         return Ok(());
     };
     if session.contains_key("history") {
         return Ok(());
     }
-    if let Some(project) = session.get("project") {
-        unknown_in_project(project, "/project")?;
-    }
-    for key in ["undo", "redo"] {
-        each(session.get(key), &format!("/{key}"), unknown_in_project)?;
-    }
-    Ok(())
+    let project = session.get("project");
+    project
+        .map_or(Ok(()), |project| unknown_in_project(project, "/project"))
+        .and_then(|()| {
+            let side = |key| each(session.get(key), &format!("/{key}"), unknown_in_project);
+            ["undo", "redo"].into_iter().try_for_each(side)
+        })
+        .map_err(Refusal::UnknownField)
 }
 
 /// `value` がオブジェクトなら、`known` にない項目を探す。

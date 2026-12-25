@@ -1,7 +1,7 @@
 interface Props<T extends string> {
   label: string;
   value: T;
-  options: T[];
+  options: readonly T[];
   onChange: (value: T) => void;
 }
 

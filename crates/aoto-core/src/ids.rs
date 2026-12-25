@@ -148,6 +148,11 @@ entity_id!(
     "track"
 );
 entity_id!(
+    /// デバイスの ID。チェーンの中で並べ替えても変わらない。
+    DeviceId,
+    "device"
+);
+entity_id!(
     /// シーンの ID。
     SceneId,
     "scene"
@@ -198,6 +203,8 @@ impl<I: fmt::Display> fmt::Display for Ref<I> {
 
 /// トラックの指し方。
 pub type TrackRef = Ref<TrackId>;
+/// デバイスの指し方 (トラックのチェーンの中で)。
+pub type DeviceRef = Ref<DeviceId>;
 /// シーンの指し方。
 pub type SceneRef = Ref<SceneId>;
 /// ノートの指し方 (クリップの中で)。

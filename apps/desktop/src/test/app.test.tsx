@@ -88,17 +88,22 @@ test("gain steps by 3 dB and the new value is shown hot above 0 dB", async () =>
   await user.click(screen.getByRole("button", { name: "Bass のGainを上げる" }));
   // つまみの操作には、ジェスチャーの合言葉が付く (対象と、始めたときの revision)。
   expect(api.dispatch).toHaveBeenCalledExactlyOnceWith(
-    { type: "track_set_gain", track: 1, db: 3 },
-    "track_set_gain:1:0",
+    { type: "device_set_param", track: 1, device: 5, param: "gain_db", value: 3 },
+    "param:1:5:gain_db:0",
   );
-  expect(await screen.findByText("$ aoto --live --gesture track_set_gain:1:0 track-set-gain 1 3")).toBeDefined();
+  expect(
+    await screen.findByText("$ aoto --live --gesture param:1:5:gain_db:0 device-set-param 1 5 gain_db 3"),
+  ).toBeDefined();
   const gain = screen.getByRole("button", { name: "Bass のGainを上げる" }).previousElementSibling;
   expect(gain?.textContent).toBe("3");
   expect(gain?.className).toBe("hot");
 
   await user.click(screen.getByRole("button", { name: "Bass のGainを下げる" }));
   // 続けて動かすと、同じ合言葉のまま (アプリは、Undo の 1 段にまとめる)。
-  expect(api.dispatch).toHaveBeenLastCalledWith({ type: "track_set_gain", track: 1, db: 0 }, "track_set_gain:1:0");
+  expect(api.dispatch).toHaveBeenLastCalledWith(
+    { type: "device_set_param", track: 1, device: 5, param: "gain_db", value: 0 },
+    "param:1:5:gain_db:0",
+  );
 
   // ほかの操作をはさむと、ジェスチャーは終わる。次に動かすときは、そのときの revision の合言葉になる。
   vi.mocked(api.dispatch).mockResolvedValue({ ...louder, revision: 5 });
@@ -106,28 +111,31 @@ test("gain steps by 3 dB and the new value is shown hot above 0 dB", async () =>
   expect(api.dispatch).toHaveBeenLastCalledWith({ type: "undo" });
   await screen.findByText("$ aoto --live undo");
   await user.click(screen.getByRole("button", { name: "Bass のGainを上げる" }));
-  expect(api.dispatch).toHaveBeenLastCalledWith({ type: "track_set_gain", track: 1, db: 6 }, "track_set_gain:1:5");
+  expect(api.dispatch).toHaveBeenLastCalledWith(
+    { type: "device_set_param", track: 1, device: 5, param: "gain_db", value: 6 },
+    "param:1:5:gain_db:5",
+  );
 });
 
 test("every control of the track strip sends its own command", async () => {
   const user = await renderApp();
 
   await user.selectOptions(screen.getByLabelText("Drums の音源"), "hat");
-  expect(sent()).toEqual({ type: "track_set_instrument", track: 2, instrument: "hat" });
+  expect(sent()).toEqual({ type: "device_set_param", track: 2, device: 1, param: "instrument", value: "hat" });
   await user.selectOptions(screen.getByLabelText("Bass の歪みの種類"), "clip");
-  expect(sent()).toEqual({ type: "track_set_distortion", track: 1, distortion: "clip" });
+  expect(sent()).toEqual({ type: "device_set_param", track: 1, device: 2, param: "distortion", value: "clip" });
   await user.click(screen.getByRole("button", { name: "Bass のDriveを上げる" }));
-  expect(sent()).toEqual({ type: "track_set_drive", track: 1, db: 6 });
+  expect(sent()).toEqual({ type: "device_set_param", track: 1, device: 2, param: "drive_db", value: 6 });
   await user.click(screen.getByRole("button", { name: "Bass のビット数を下げる" }));
-  expect(sent()).toEqual({ type: "track_set_crush_bits", track: 1, bits: 16 });
+  expect(sent()).toEqual({ type: "device_set_param", track: 1, device: 3, param: "crush_bits", value: 16 });
   await user.click(screen.getByRole("button", { name: "Bass のクラッシャーのレートを下げる" }));
-  expect(sent()).toEqual({ type: "track_set_crush_rate", track: 1, hz: 22050 });
+  expect(sent()).toEqual({ type: "device_set_param", track: 1, device: 3, param: "crush_rate_hz", value: 22050 });
   await user.selectOptions(screen.getByLabelText("Bass のフィルター"), "lowpass");
-  expect(sent()).toEqual({ type: "track_set_filter", track: 1, filter: "lowpass" });
+  expect(sent()).toEqual({ type: "device_set_param", track: 1, device: 4, param: "filter", value: "lowpass" });
   await user.click(screen.getByRole("button", { name: "Bass のカットオフを上げる" }));
-  expect(sent()).toEqual({ type: "track_set_cutoff", track: 1, hz: 1260 });
+  expect(sent()).toEqual({ type: "device_set_param", track: 1, device: 4, param: "cutoff_hz", value: 1260 });
   await user.click(screen.getByRole("button", { name: "Bass のレゾナンスを下げる" }));
-  expect(sent()).toEqual({ type: "track_set_resonance", track: 1, amount: 0.4 });
+  expect(sent()).toEqual({ type: "device_set_param", track: 1, device: 4, param: "resonance", value: 0.4 });
 });
 
 test("renaming and removing a track from its header send the commands and show the CLI lines", async () => {

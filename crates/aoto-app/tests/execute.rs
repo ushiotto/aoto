@@ -15,7 +15,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{channel, Receiver};
 
 use aoto_app::{execute_on_file, file_document, App, Document, Error, ProjectFile};
-use aoto_core::{Command, CommandClass, CommandError, Project, Runtime, Session};
+use aoto_core::{Command, CommandClass, CommandError, ParamId, Project, Runtime, Session};
 use aoto_ipc::strategies::{aim, any_request, ANOTHER_DOCUMENT};
 use aoto_ipc::{DocumentId, Expected, Failure, Request, RequestClass, Response};
 use proptest::prelude::*;
@@ -342,10 +342,7 @@ fn a_document_tracks_its_file_and_unsaved_changes() {
         .expect("launch");
     assert!(!app.document().dirty());
     let view = app
-        .execute(&dispatch(Command::TrackSetGain {
-            track: 1.into(),
-            db: -3.0,
-        }))
+        .execute(&dispatch(Command::tune(1, ParamId::GainDb, -3.0)))
         .expect("gain");
     assert!(view.dirty && app.document().dirty());
     let refused = dispatch(Command::TrackRemove { track: 99.into() });
@@ -370,10 +367,7 @@ fn a_document_tracks_its_file_and_unsaved_changes() {
     assert!(!app.execute(&redo).expect("redo").dirty);
     // 保存したときの状態から Undo して別の編集をすると、保存したときの状態にはもう戻れない (保存するまで変更あり)。
     assert!(app.execute(&undo).expect("undo").dirty);
-    let gain = dispatch(Command::TrackSetGain {
-        track: 1.into(),
-        db: -3.0,
-    });
+    let gain = dispatch(Command::tune(1, ParamId::GainDb, -3.0));
     // 中身は保存したものと同じに戻るが、別の編集でたどり着いた状態は、保存した状態とは数えない。
     assert!(app.execute(&gain).expect("the same gain again").dirty);
     assert!(app.execute(&undo).expect("undo").dirty);
@@ -685,12 +679,7 @@ fn the_unsaved_mark_agrees_with_the_bytes_on_disk_through_eviction_undo_redo_and
         same
     };
     let run = |app: &mut App, request: Request| app.execute(&request).expect("request");
-    let gain = |db: f32| {
-        dispatch(Command::TrackSetGain {
-            track: 1.into(),
-            db,
-        })
-    };
+    let gain = |db: f32| dispatch(Command::tune(1, ParamId::GainDb, db));
     let (track, scene) = (1.into(), 1.into());
     let prepare = vec![
         Command::SceneAdd {

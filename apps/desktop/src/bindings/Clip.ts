@@ -6,4 +6,10 @@ export type Clip = { id: ClipId, name: string,
 /**
  * ループの長さ (拍)
  */
-length_beats: number, notes: Array<Note>, };
+length_beats: number, 
+/**
+ * ノートの並び。`Arc` で持つ: プロジェクトを写しても中身は分け合い、書き換えるときだけ写す
+ * (`Arc::make_mut`)。だから「同じ `Arc` なら、ノートは変わっていない」と言える。
+ * 計画を作る側 (`aoto-engine` の `Planner`) は、それで索引を使い回す。
+ */
+notes: Array<Note>, };

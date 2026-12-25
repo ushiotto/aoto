@@ -54,7 +54,7 @@ fn entities(project: &Project) -> BTreeMap<u64, Entity> {
     }
     for track in &project.tracks {
         let mut own = serde_json::to_value(track).expect("track");
-        for child in ["id", "clips"] {
+        for child in ["id", "clips", "devices"] {
             own.as_object_mut().expect("object").remove(child);
         }
         add(
@@ -66,6 +66,19 @@ fn entities(project: &Project) -> BTreeMap<u64, Entity> {
                 clip: None,
             },
         );
+        for device in &track.devices {
+            let mut own = serde_json::to_value(device).expect("device");
+            own.as_object_mut().expect("object").remove("id");
+            add(
+                device.id.get(),
+                Entity {
+                    kind: "device",
+                    own,
+                    track: Some(track.id.get()),
+                    clip: None,
+                },
+            );
+        }
         for clip in track.clips.iter().flatten() {
             let own = json!({ "name": clip.name, "length_beats": clip.length_beats });
             add(
@@ -77,7 +90,7 @@ fn entities(project: &Project) -> BTreeMap<u64, Entity> {
                     clip: None,
                 },
             );
-            for note in &clip.notes {
+            for note in clip.notes.iter() {
                 let mut own = serde_json::to_value(note).expect("note");
                 own.as_object_mut().expect("object").remove("id");
                 add(
@@ -165,6 +178,13 @@ fn with_ids(original: &Command, project: &Project, clip_ids: bool) -> (Command, 
         };
         replaced += 1;
     }
+    let device = number(&json["device"])
+        .and_then(|n| n.checked_sub(1))
+        .and_then(|i| track?.devices.get(i));
+    if let Some(device) = device {
+        json["device"] = by_id(device.id.get());
+        replaced += 1;
+    }
     if let Some(track) = track {
         json["track"] = by_id(track.id.get());
         replaced += 1;
@@ -199,7 +219,9 @@ proptest! {
                 for id in &created {
                     prop_assert!(*id > newest, "{c:?}: id {id} は前に使われています (最新は {newest})");
                 }
-                prop_assert!(created.len() <= 1, "{c:?}: {created:?}");
+                // トラックは、チェーンのデバイス 5 つと一緒に現れる。ほかは 1 つずつ。
+                let most = if matches!(c, Command::TrackAdd { .. }) { 6 } else { 1 };
+                prop_assert!(created.len() <= most, "{c:?}: {created:?}");
             }
             remember(&mut ever, s.project());
         }
@@ -249,6 +271,10 @@ proptest! {
                     prop_assert_eq!(gone.len(), 1, "{:?}", c);
                     prop_assert!(gone.iter().all(|id| before[id].kind == "note"));
                 }
+                Command::DeviceRemove { .. } => {
+                    prop_assert_eq!(gone.len(), 1, "{:?}", c);
+                    prop_assert!(gone.iter().all(|id| before[id].kind == "device"));
+                }
                 Command::ClipClear { .. } | Command::ClipSet { .. } => {
                     // スロットのクリップ 1 つと、そのノート。
                     let clips: Vec<u64> = gone.iter().filter(|id| before[id].kind == "clip").copied().collect();
@@ -273,7 +299,7 @@ proptest! {
         for c in &setup {
             let _ = s.dispatch(c);
         }
-        // シーンは消せないので、消えうるもの (トラック・クリップ・ノート) から選ぶ。
+        // シーンは消せないので、消えうるもの (トラック・デバイス・クリップ・ノート) から選ぶ。
         let candidates: Vec<(u64, Entity)> = entities(s.project())
             .into_iter()
             .filter(|(_, entity)| entity.kind != "scene")
@@ -284,6 +310,24 @@ proptest! {
             let now = entities(project).remove(&target);
             command(match picked.kind {
                 "track" => json!({"type": "track_rename", "track": by_id(target), "name": "probe!"}),
+                "device" => {
+                    // 音源は選び直し、エフェクトはバイパスを反転する (どちらも、そのデバイスだけが変わる)。
+                    let own = now.map_or(Value::Null, |e| e.own);
+                    let track = by_id(picked.track.expect("track"));
+                    if picked.own["kind"] == "instrument" {
+                        let value = if own["instrument"] == "kick" { "saw" } else { "kick" };
+                        json!({
+                            "type": "device_set_param", "track": track, "device": by_id(target),
+                            "param": "instrument", "value": value,
+                        })
+                    } else {
+                        let bypassed = own["bypassed"].as_bool().unwrap_or(false);
+                        json!({
+                            "type": "device_set_bypass", "track": track, "device": by_id(target),
+                            "bypassed": !bypassed,
+                        })
+                    }
+                }
                 "clip" => {
                     let beats = now.map_or(4.0, |e| e.own["length_beats"].as_f64().expect("beats"));
                     json!({
@@ -329,6 +373,7 @@ proptest! {
                     matches!(
                         result,
                         Err(CommandError::NoSuchTrack(_)
+                            | CommandError::NoSuchDevice { .. }
                             | CommandError::NoSuchClip { .. }
                             | CommandError::NoSuchNote(_))
                     ),
@@ -413,7 +458,7 @@ fn the_id_translation_used_by_the_equivalence_test_covers_every_selector() {
             }
             assert_ne!(same, c);
             let json = serde_json::to_value(&same).expect("serialize");
-            for field in ["track", "scene", "note"] {
+            for field in ["track", "scene", "note", "device"] {
                 for key in ["id", "clip"] {
                     if json[field].get(key).is_some() {
                         kinds.insert((json["type"].as_str().expect("type").to_owned(), field, key));
@@ -422,7 +467,7 @@ fn the_id_translation_used_by_the_equivalence_test_covers_every_selector() {
             }
         }
     }
-    // 22 個のコマンドが track を、11 個が scene を、4 個が note を取る。クリップの ID で指せるのは 9 個。
+    // 18 個のコマンドが track を、11 個が scene を、4 個が note を、4 個が device を取る。クリップの ID で指せるのは 9 個。
     let count = |field: &str, key: &str| {
         kinds
             .iter()
@@ -434,9 +479,10 @@ fn the_id_translation_used_by_the_equivalence_test_covers_every_selector() {
             count("track", "id"),
             count("scene", "id"),
             count("scene", "clip"),
-            count("note", "id")
+            count("note", "id"),
+            count("device", "id")
         ),
-        (22, 11, 9, 4),
+        (18, 11, 9, 4, 4),
         "{kinds:?}"
     );
 }

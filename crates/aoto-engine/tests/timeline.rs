@@ -10,8 +10,8 @@
 #![cfg(test)]
 
 use aoto_core::{
-    Beats, Bpm, Clip, Command, Filter, FrameRange, Generation, Instrument, SampleFrame, SampleRate,
-    Session, MAX_NOTES_PER_CLIP, TICKS_PER_BEAT,
+    Beats, Bpm, Clip, Command, Filter, FrameRange, Generation, Instrument, ParamId, SampleFrame,
+    SampleRate, Session, MAX_NOTES_PER_CLIP, TICKS_PER_BEAT,
 };
 use aoto_engine::timeline::{Event, EventBuffer, EventKind, Playback, Timeline, MIN_LOOP};
 use aoto_engine::Engine;
@@ -215,10 +215,7 @@ fn session(length: f64, notes: &[(f64, f64)], tempo: f64, instrument: Instrument
             scene: 1.into(),
             beats: length,
         },
-        Command::TrackSetInstrument {
-            track: 1.into(),
-            instrument,
-        },
+        Command::tune(1, ParamId::Instrument, instrument),
         Command::TempoSet { bpm: tempo },
     ];
     for (index, (start, length)) in notes.iter().enumerate() {
@@ -1000,14 +997,8 @@ fn filtered_tracks_do_not_depend_on_block_size_either() {
         Instrument::Saw,
     );
     for command in [
-        Command::TrackSetFilter {
-            track: 1.into(),
-            filter: Filter::Lowpass,
-        },
-        Command::TrackSetCrushRate {
-            track: 1.into(),
-            hz: 9_000.0,
-        },
+        Command::tune(1, ParamId::Filter, Filter::Lowpass),
+        Command::tune(1, ParamId::CrushRateHz, 9_000.0),
     ] {
         session.dispatch(&command).expect("shape");
     }
