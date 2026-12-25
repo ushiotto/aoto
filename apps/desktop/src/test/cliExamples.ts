@@ -44,6 +44,13 @@ export const FILE_EXAMPLES: Request[] = [
   { op: "asset_restore", ...SEEN },
   { op: "asset_restore", folder: "quarantine-2026-12-25" },
   { op: "asset_collect", folder: "/tmp/old song.aoto.assets", ...SEEN },
+  // MIDI の入力 (CoreMIDI の ID は、負の数のことがある)。
+  { op: "midi_status" },
+  { op: "midi_set", inputs: "all" },
+  { op: "midi_set", inputs: { only: [] } },
+  { op: "midi_set", inputs: { only: ["-1287654", "92"] } },
+  { op: "midi_send", bytes: [0x90, 0x3c, 0x64] },
+  { op: "midi_send", bytes: [0x80, 60, 0] },
   // 終える: 保存していない変更を捨てるのは、`--discard` を付けたときだけ。画面からは、前提が付く。
   { op: "quit", discard: false },
   { op: "quit", discard: true },

@@ -1,4 +1,5 @@
 import type { AssetSource, AudioChange, Command, Expected, Request } from "../types";
+import { byteWords, inputWords } from "./midi";
 import type { FileAction } from "./session";
 
 type Fields<T extends Command["type"]> = Exclude<keyof Extract<Command, { type: T }>, "type">;
@@ -188,9 +189,14 @@ export function requestToCli(request: Request): string {
     case "audio_devices":
     case "audio_restart":
     case "meters":
+    case "midi_status":
       return liveLine(request.op.replaceAll("_", "-"), []);
     case "audio_set":
       return liveLine("audio-set", [], audioWords(request));
+    case "midi_set":
+      return liveLine("midi-set", inputWords(request.inputs));
+    case "midi_send":
+      return liveLine("midi-send", byteWords(request.bytes));
     case "new":
       return liveLine(request.op, [], optionWords(request));
     case "open":
@@ -212,7 +218,7 @@ export function requestToCli(request: Request): string {
     case "asset_locate":
       return liveLine(
         "asset-locate",
-        [typeof request.asset === "number" ? String(request.asset) : `id:${request.asset.id}`, request.path],
+        [argument(request.asset), request.path],
         optionWords(request),
         request.replace === true ? ["--replace"] : [],
       );
@@ -221,9 +227,7 @@ export function requestToCli(request: Request): string {
     case "job_cancel":
       return liveLine("job-cancel", request.job === undefined ? [] : [request.job]);
     case "sample_outline":
-      return liveLine("sample-outline", [
-        typeof request.asset === "number" ? String(request.asset) : `id:${request.asset.id}`,
-      ]);
+      return liveLine("sample-outline", [argument(request.asset)]);
     case "asset_verify":
     case "asset_unused":
       return liveLine(request.op.replaceAll("_", "-"), []);

@@ -250,6 +250,62 @@
   },
   {
     "request": {
+      "op": "midi_status"
+    },
+    "line": "aoto --live midi-status"
+  },
+  {
+    "request": {
+      "op": "midi_set",
+      "inputs": "all"
+    },
+    "line": "aoto --live midi-set all"
+  },
+  {
+    "request": {
+      "op": "midi_set",
+      "inputs": {
+        "only": []
+      }
+    },
+    "line": "aoto --live midi-set none"
+  },
+  {
+    "request": {
+      "op": "midi_set",
+      "inputs": {
+        "only": [
+          "-1287654",
+          "92"
+        ]
+      }
+    },
+    "line": "aoto --live midi-set -- -1287654 92"
+  },
+  {
+    "request": {
+      "op": "midi_send",
+      "bytes": [
+        144,
+        60,
+        100
+      ]
+    },
+    "line": "aoto --live midi-send 90 3C 64"
+  },
+  {
+    "request": {
+      "op": "midi_send",
+      "bytes": [
+        128,
+        60,
+        0
+      ]
+    },
+    "line": "aoto --live midi-send 80 3C 00"
+  },
+  {
+    "request": {
       "op": "quit",
       "discard": false
     },

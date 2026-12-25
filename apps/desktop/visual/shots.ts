@@ -43,7 +43,7 @@ export interface Shot {
    * 音声の設定の欄を開き、順に操作する。`audio` は音声の台本の名前 (visual/scripts/audio.ts) で、
    * `acts` の 1 つ 1 つが、その台本の 1 手を送る。
    */
-  preferences?: { audio: keyof typeof AUDIO_SCRIPTS; acts: PreferenceAct[] };
+  preferences?: { audio: keyof typeof AUDIO_SCRIPTS; face?: "MIDI"; acts: PreferenceAct[] };
 }
 
 /** その状態の台本と、音声の台本の手。 */
@@ -148,6 +148,12 @@ export const SHOTS: Shot[] = [
     shows: "音声の設定の欄を開いた。既定の出力で動いている",
     script: "demo",
     preferences: { audio: "running", acts: [] },
+  },
+  {
+    name: "preferences-midi",
+    shows: "音声の設定の、MIDI の入力の面: 1 台を使っていて、最後に届いたものが出る。もう 1 台は使わない",
+    script: "demo",
+    preferences: { audio: "running", face: "MIDI", acts: [] },
   },
   {
     name: "preferences-changed",

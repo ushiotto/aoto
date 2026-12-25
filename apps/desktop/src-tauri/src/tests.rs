@@ -457,14 +457,19 @@ fn the_device_callback_body_writes_silence_without_a_plan() {
 
     let silence = |renderer: &mut audio::Renderer| {
         let mut buffer = vec![1.0f32; 9_000 * 2];
-        assert_no_alloc(|| renderer.fill(&mut buffer));
+        assert_no_alloc(|| renderer.fill(&mut buffer, None));
         assert!(buffer.iter().all(|sample| sample.to_bits() == 0));
     };
     // まだ 1 つも届いていない。
     let (_sender, receiver) = exchange::<RenderPlan>(Capacity::MIN);
     let link = std::sync::Arc::new(audio::Link::from(None, aoto_ipc::ChannelPair::FIRST));
-    let (mut renderer, _returned) =
-        audio::Renderer::new(receiver, 44_100, 2, std::sync::Arc::clone(&link));
+    let (mut renderer, _returned) = audio::Renderer::new(
+        receiver,
+        super::live::Hub::default().attach(),
+        44_100,
+        2,
+        std::sync::Arc::clone(&link),
+    );
     silence(&mut renderer);
     assert_eq!(
         link.progress(),
@@ -478,7 +483,13 @@ fn the_device_callback_body_writes_silence_without_a_plan() {
     let playing = Runtime::launching(session.project(), &[aoto_core::Launch::Scene(3.into())])
         .expect("launch");
     sender.send(plan_of(Generation::FIRST, session.project(), &playing));
-    let (mut renderer, _returned) = audio::Renderer::new(receiver, 44_100, 2, link);
+    let (mut renderer, _returned) = audio::Renderer::new(
+        receiver,
+        super::live::Hub::default().attach(),
+        44_100,
+        2,
+        link,
+    );
     silence(&mut renderer);
 }
 

@@ -80,12 +80,14 @@ use aoto_ipc::{
     AudioDevice, AudioEvent, AudioEventKind, AudioFailure, AudioOutcome, AudioRefusal,
     AudioRefusalReason, AudioReport, AudioRetry, AudioSettings, AudioState, AudioStatus,
     AudioStream, AudioWarning, BufferChoice, ChannelPair, DeviceChoice, Heard, Meter, Meters,
-    RateChoice,
+    MidiInputs, RateChoice,
 };
 
 use crate::audio::{Fault, Link, Renderer, Returned};
 use crate::audio_devices::{Backend, OpenConfig, OpenError, Stream};
-use crate::preferences::Preferences;
+use crate::live::Hub;
+use crate::midi;
+use crate::preferences::{Preferences, Settings};
 
 /// 音声スレッドの手もとに同時に置ける計画の数。コールバック 1 回のあいだに通る依頼がこれより多いと、
 /// あふれたぶんは制御側で待ち、いちばん新しいものだけが次に送られる。
@@ -322,6 +324,9 @@ const fn failure_of(reason: AudioRefusalReason) -> AudioFailure {
         | AudioRefusalReason::EmptyChange
         | AudioRefusalReason::DevicesUnavailable
         | AudioRefusalReason::MetersBusy
+        | AudioRefusalReason::UnknownMidiInput
+        | AudioRefusalReason::MidiUnavailable
+        | AudioRefusalReason::BadMidi
         | AudioRefusalReason::Precondition
         | AudioRefusalReason::OpenFailed => AudioFailure::OpenFailed,
     }
@@ -431,6 +436,10 @@ enum Watch {
 
 /// 音声の流れの持ち主。`App` の `Mutex` の中から呼ぶ (文書を受け取るため)。
 pub struct Controller {
+    /// 弾いた音の、送る側。流れを開くたびに、新しい列をつなぐ。
+    hub: Arc<Hub>,
+    /// 使う MIDI の入力。ここでは、設定ファイルに書くために覚えているだけ (開くのは [`crate::midi`])。
+    midi: MidiInputs,
     backend: Box<dyn Backend>,
     preferences: Preferences,
     /// いまの時刻 (ミリ秒。進むだけ)。
@@ -472,7 +481,7 @@ pub struct Controller {
     /// 設定ファイルに書けなかった。書けるまで、出し続ける。
     preferences_not_saved: bool,
     /// まだ設定ファイルに書いていない設定。
-    unsaved: Option<AudioSettings>,
+    unsaved: Option<Settings>,
 }
 
 impl Controller {
@@ -484,11 +493,13 @@ impl Controller {
     ) -> Self {
         let loaded = preferences.load();
         let mut controller = Self {
+            hub: Arc::new(Hub::default()),
+            midi: loaded.settings.midi,
             backend: Box::new(backend),
             preferences,
             clock: Box::new(clock),
             notify: Box::new(|_| {}),
-            settings: loaded.audio,
+            settings: loaded.settings.audio,
             state: AudioState::Stopped,
             launched: false,
             live: None,
@@ -732,7 +743,8 @@ impl Controller {
         let mut meters = None;
         let mut outcome = None;
         match ask {
-            AudioAsk::Status => {}
+            // MIDI の依頼を実行するのは [`Port`]。ここでは、答えに添える音声の状態だけ。
+            AudioAsk::Status | AudioAsk::Midi(_) => {}
             AudioAsk::Devices => devices = Some(self.list()?),
             AudioAsk::Meters => meters = Some(self.meters(document)?),
             AudioAsk::Set(change) => {
@@ -761,6 +773,7 @@ impl Controller {
             status: self.status(),
             devices,
             meters,
+            midi: None,
         })
     }
 
@@ -951,12 +964,38 @@ impl Controller {
     /// 設定を替える。設定ファイルに書くのは、あとで、`App` の錠の外 ([`take_unsaved`](Self::take_unsaved))。
     fn adopt(&mut self, wanted: AudioSettings) {
         self.settings = wanted;
-        self.unsaved = Some(self.settings.clone());
+        self.unsave();
+    }
+
+    /// いまの設定を、設定ファイルに書くものにする。
+    fn unsave(&mut self) {
+        self.unsaved = Some(Settings {
+            audio: self.settings.clone(),
+            midi: self.midi.clone(),
+        });
+    }
+
+    /// 弾いた音の、送る側。
+    pub fn hub(&self) -> Arc<Hub> {
+        Arc::clone(&self.hub)
+    }
+
+    /// 使う MIDI の入力の設定。
+    pub const fn midi(&self) -> &MidiInputs {
+        &self.midi
+    }
+
+    /// 使う MIDI の入力が替わった。音声の設定と同じように、あとで設定ファイルに書く。
+    fn remember_midi(&mut self, inputs: &MidiInputs) {
+        if self.midi != *inputs {
+            self.midi = inputs.clone();
+            self.unsave();
+        }
     }
 
     /// まだ設定ファイルに書いていない設定と、書く先。無ければ `None`。受け取った側が書いて、結果を
     /// [`saved`](Self::saved) に渡す (書くあいだ、この錠も `App` の錠も持たない)。
-    pub fn take_unsaved(&mut self) -> Option<(Preferences, AudioSettings)> {
+    pub fn take_unsaved(&mut self) -> Option<(Preferences, Settings)> {
         let settings = self.unsaved.take()?;
         Some((self.preferences.clone(), settings))
     }
@@ -1106,6 +1145,7 @@ impl Controller {
         let (mut sender, receiver) = exchange(PLAN_CAPACITY);
         let (renderer, mut returned) = Renderer::new(
             receiver,
+            self.hub.attach(),
             config.sample_rate,
             usize::from(config.channels),
             Arc::clone(&link),
@@ -1118,6 +1158,7 @@ impl Controller {
             Err(error) => {
                 // 開けなかった。コールバックの中身は、デバイスの層が、ここ (呼んだスレッド) で捨てている:
                 // 返ってきたエンジンと受け口、渡してあった計画を、ここで解放する。
+                self.hub.detach();
                 returned.reclaim();
                 sender.reclaim();
                 return Err(error);
@@ -1151,6 +1192,7 @@ impl Controller {
         let Some(Live { stream, wire, .. }) = self.live.take() else {
             return;
         };
+        self.hub.detach();
         wire.link.ask_to_stop();
         drop(stream);
         let asked = Instant::now();
@@ -1248,7 +1290,9 @@ impl Controller {
 
 /// [`Controller`] を、`App` につなぐ口 ([`Sound`])。`App` の `Mutex` を持ったまま、`Controller` の `Mutex` を取る
 /// (順番は、いつもこの向き)。
-pub struct Port(pub Arc<Mutex<Controller>>);
+///
+/// MIDI の依頼は、MIDI の `Controller` に渡す。2 つの錠は、同時には持たない。
+pub struct Port(pub Arc<Mutex<Controller>>, pub Arc<Mutex<midi::Controller>>);
 
 impl Sound for Port {
     fn publish(&mut self, document: &Document) {
@@ -1263,10 +1307,25 @@ impl Sound for Port {
         ask: AudioAsk<'_>,
         document: &Document,
     ) -> Result<AudioReport, AudioRefusal> {
-        self.0
+        let AudioAsk::Midi(midi) = ask else {
+            return self
+                .0
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .request(ask, document);
+        };
+        let status = self
+            .1
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
-            .request(ask, document)
+            .request(midi)?;
+        let mut audio = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        audio.remember_midi(&status.inputs);
+        let report = audio.request(ask, document)?;
+        Ok(AudioReport {
+            midi: Some(status),
+            ..report
+        })
     }
 
     fn playhead(&self, document: &Document) -> Option<Heard> {

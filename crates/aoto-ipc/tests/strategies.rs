@@ -15,7 +15,7 @@ use proptest::strategy::ValueTree;
 use proptest::test_runner::TestRunner;
 
 /// variant の数。足すと [`index`] がコンパイルできなくなるので、そこに腕を足し、ここを増やす。
-const VARIANTS: usize = 23;
+const VARIANTS: usize = 27;
 
 /// どの variant か。「それ以外」の腕を書かない。
 fn index(request: &Request) -> usize {
@@ -43,7 +43,10 @@ fn index(request: &Request) -> usize {
         Request::AssetCollect { .. } => 20,
         Request::JobStatus { .. } => 21,
         Request::JobCancel { .. } => 22,
-        Request::SampleOutline { .. } => 23,
+        Request::MidiStatus => 23,
+        Request::MidiSet { .. } => 24,
+        Request::MidiSend { .. } => 25,
+        Request::SampleOutline { .. } => 26,
     }
 }
 
@@ -60,7 +63,10 @@ fn expected_of(request: &Request) -> Expected {
         | Request::AudioDevices
         | Request::Meters
         | Request::AudioSet { .. }
-        | Request::AudioRestart { .. } => Expected::NOTHING,
+        | Request::AudioRestart { .. }
+        | Request::MidiStatus
+        | Request::MidiSet { .. }
+        | Request::MidiSend { .. } => Expected::NOTHING,
         Request::Dispatch { expected, .. }
         | Request::Batch { expected, .. }
         | Request::New { expected }
@@ -194,7 +200,7 @@ fn the_strategies_generate_every_request_in_every_class() {
     for request in &audio {
         let reads = matches!(
             request,
-            Request::AudioStatus | Request::AudioDevices | Request::Meters
+            Request::AudioStatus | Request::AudioDevices | Request::Meters | Request::MidiStatus
         );
         let class = if reads {
             RequestClass::Read
@@ -211,6 +217,13 @@ fn the_strategies_generate_every_request_in_every_class() {
         Request::AudioSet { change, .. }
             if change.device == Some(aoto_ipc::DeviceChoice::Id("mock:gone".to_owned()))
     )));
+    // MIDI のバイト列は、読めるものと、断られるものの両方。
+    for reads in [true, false] {
+        assert!(audio.iter().any(|request| matches!(
+            request,
+            Request::MidiSend { bytes, .. } if aoto_ipc::midi_messages(bytes).is_ok() == reads
+        )));
+    }
     // 出力チャンネルの組は、4 チャンネルのデバイスにあるものと、無いものの両方。
     for fits in [true, false] {
         assert!(audio.iter().any(|request| matches!(

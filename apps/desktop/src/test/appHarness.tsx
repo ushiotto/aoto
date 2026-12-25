@@ -5,9 +5,10 @@ import userEvent from "@testing-library/user-event";
 import { expect, vi } from "vitest";
 import * as api from "../api";
 import { App } from "../App";
-import type { Outcome } from "../logic/refusal";
 import type { AudioReport, AudioStatus, Job, JobEnd, Meters, Protection, Refusal, Request, View } from "../types";
 import { audioReport, view } from "./fixtures";
+import { midiStatus } from "./midiFixtures";
+import { outlineOf } from "./samplerFixture";
 
 /** テストの文書 (fixtures の `view()` の `document`) と、その次の文書 (新規・開くのあと)。 */
 export const DOC = "00000000000000a1.0";
@@ -37,21 +38,12 @@ const app: { current: View; audio: AudioReport; answering: Answering; unlisted: 
 /** 読むだけの依頼 (何も変えない)。 */
 const isRead = (request: Request) =>
   request.op === "show" ||
+  request.op === "midi_status" ||
   request.op === "audio_status" ||
   request.op === "audio_devices" ||
   request.op === "sample_outline";
 
 const isRefusal = (answer: Answer): answer is Refusal => "kind" in answer;
-
-/** 波形の絵。本物と同じく、読み込んだ音のものだけがあり、いまの中身を名乗る。形は、どの音も同じ。 */
-function outlineOf(id: number): Outcome {
-  const found = app.current.project.assets?.find((one) => one.id === id);
-  const state = app.current.samples?.find((one) => one.asset === id)?.state;
-  if (found === undefined || state !== "ready")
-    return { ok: false, refusal: { kind: "rejected", message: "not loaded" } };
-  const { content } = found.source;
-  return { ok: true, view: { ...app.current, sample_outline: { asset: id, content, points: [[-500, 1000]] } } };
-}
 
 /** 通し番号を 1 進めて、いまの状態を置き換える (何かを変えうる依頼が通った)。 */
 function advance(change: Partial<View>): View {
@@ -73,6 +65,10 @@ export function serve(initial = view(), audio = audioReport()) {
     // 音声の状態と一覧は、いまの表示に添えて返す (通し番号は進まない)。本物と同じく、一覧は `audio_devices` にだけ付く。
     if (request.op === "audio_status")
       return Promise.resolve({ ok: true, view: { ...app.current, audio: { status: app.audio.status } } });
+    if (request.op === "midi_status") {
+      const { status } = app.audio;
+      return Promise.resolve({ ok: true, view: { ...app.current, audio: { status, midi: midiStatus() } } });
+    }
     if (request.op === "audio_devices") {
       return Promise.resolve(
         app.unlisted === null
@@ -80,8 +76,7 @@ export function serve(initial = view(), audio = audioReport()) {
           : { ok: false, refusal: app.unlisted },
       );
     }
-    if (request.op === "sample_outline")
-      return Promise.resolve(outlineOf(typeof request.asset === "number" ? -1 : request.asset.id));
+    if (request.op === "sample_outline") return Promise.resolve(outlineOf(app.current, request.asset));
     const answer = app.answering(request, app.current);
     if (isRefusal(answer)) return Promise.resolve({ ok: false, refusal: answer });
     // 調べるだけの依頼は、通し番号を進めない。
@@ -90,6 +85,7 @@ export function serve(initial = view(), audio = audioReport()) {
   });
   vi.mocked(api.onExternalChange).mockResolvedValue(vi.fn<() => void>());
   vi.mocked(api.onAudioChanged).mockResolvedValue(vi.fn<() => void>());
+  vi.mocked(api.onMidiChanged).mockResolvedValue(vi.fn<() => void>());
   vi.mocked(api.onPlayheadMoved).mockResolvedValue(vi.fn<() => void>());
   vi.mocked(api.onMeters).mockResolvedValue(vi.fn<() => void>());
   vi.mocked(api.onCloseRequested).mockResolvedValue(vi.fn<() => void>());

@@ -15,19 +15,21 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{channel, Receiver};
 
 use aoto_app::{
-    execute_on_file, file_document, App, AudioAsk, Document, Error, ProjectFile, Sound,
+    execute_on_file, file_document, App, AudioAsk, Document, Error, MidiAsk, ProjectFile, Sound,
 };
 use aoto_core::{
     AssetSource, Command, CommandClass, CommandError, ParamId, Project, Runtime, Session,
 };
 use aoto_file::recovery::{Entry, Journal, Origin};
 use aoto_file::{Disk, FileError, Identify, Identity};
-use aoto_ipc::strategies::{aim, any_request, ANOTHER_DOCUMENT, AUDIO_DEVICES, JOURNALS};
+use aoto_ipc::strategies::{
+    aim, any_request, ANOTHER_DOCUMENT, AUDIO_DEVICES, JOURNALS, MIDI_PORTS,
+};
 use aoto_ipc::{
     AssetDepth, AssetStatus, AudioRefusal, AudioRefusalReason, AudioReport, AudioSettings,
     AudioState, AudioStatus, BufferChoice, DeviceChoice, DocumentId, EditCount, Expected, Failure,
-    FailureKind, FileIdentity, Protection, RateChoice, Recoverable, Refusal, Request, RequestClass,
-    Response,
+    FailureKind, FileIdentity, MidiInputs, Protection, RateChoice, Recoverable, Refusal, Request,
+    RequestClass, Response,
 };
 use proptest::prelude::*;
 
@@ -287,6 +289,7 @@ fn app() -> (App, Receiver<Document>) {
 struct FakeAudio {
     published: std::sync::mpsc::Sender<Document>,
     settings: AudioSettings,
+    midi: MidiInputs,
     /// 音声の依頼のたびに、そのあとの設定を送る (断ったときも)。
     settings_seen: std::sync::mpsc::Sender<AudioSettings>,
     /// 流れを開き直したときに受け取った文書 (設定・開き直しが通るたびに 1 つ)。
@@ -323,7 +326,18 @@ impl FakeAudio {
         };
         let settings = &mut self.settings;
         match ask {
-            AudioAsk::Status | AudioAsk::Devices | AudioAsk::Meters => {}
+            AudioAsk::Status
+            | AudioAsk::Devices
+            | AudioAsk::Meters
+            | AudioAsk::Midi(MidiAsk::Status | MidiAsk::Send(_)) => {}
+            AudioAsk::Midi(MidiAsk::Set(inputs)) => {
+                if let MidiInputs::Only(ids) = inputs {
+                    if ids.iter().any(|id| !MIDI_PORTS[..2].contains(&id.as_str())) {
+                        return refuse(AudioRefusalReason::UnknownMidiInput);
+                    }
+                }
+                self.midi = inputs.clone();
+            }
             AudioAsk::Restart => {
                 let _ = self.reopened.send(document.clone());
             }
@@ -371,6 +385,11 @@ impl FakeAudio {
             },
             devices: matches!(ask, AudioAsk::Devices).then(Vec::new),
             meters: matches!(ask, AudioAsk::Meters).then(aoto_ipc::Meters::default),
+            midi: matches!(ask, AudioAsk::Midi(_)).then(|| aoto_ipc::MidiStatus {
+                serial: 1,
+                inputs: self.midi.clone(),
+                ..aoto_ipc::MidiStatus::default()
+            }),
         })
     }
 }
@@ -398,6 +417,7 @@ fn app_with_audio_on(recovery: Result<&Path, &str>) -> WithAudio {
         FakeAudio {
             published: sender,
             settings: AudioSettings::default(),
+            midi: MidiInputs::All,
             settings_seen,
             reopened: reopened_sender,
         },
@@ -439,7 +459,10 @@ fn locked_by(request: &Request, before: &Document) -> Option<PathBuf> {
         | Request::AudioDevices
         | Request::Meters
         | Request::AudioSet { .. }
-        | Request::AudioRestart { .. } => None,
+        | Request::AudioRestart { .. }
+        | Request::MidiStatus
+        | Request::MidiSet { .. }
+        | Request::MidiSend { .. } => None,
     }
 }
 
@@ -489,7 +512,10 @@ fn expected_of(request: &Request) -> Expected {
         | Request::AudioDevices
         | Request::Meters
         | Request::AudioSet { .. }
-        | Request::AudioRestart { .. } => Expected::NOTHING,
+        | Request::AudioRestart { .. }
+        | Request::MidiStatus
+        | Request::MidiSet { .. }
+        | Request::MidiSend { .. } => Expected::NOTHING,
         Request::Dispatch { expected, .. }
         | Request::Batch { expected, .. }
         | Request::New { expected }
@@ -520,7 +546,10 @@ fn expecting(request: &Request, expected: Expected) -> Request {
         | Request::AudioDevices
         | Request::Meters
         | Request::AudioSet { .. }
-        | Request::AudioRestart { .. } => panic!("show と音声の依頼に前提は付かない"),
+        | Request::AudioRestart { .. }
+        | Request::MidiStatus
+        | Request::MidiSet { .. }
+        | Request::MidiSend { .. } => panic!("show と音声の依頼に前提は付かない"),
         Request::Dispatch { expected: slot, .. }
         | Request::Batch { expected: slot, .. }
         | Request::New { expected: slot }
@@ -1580,7 +1609,7 @@ proptest! {
                 | Request::AudioDevices
                 | Request::Meters
                 | Request::AudioSet { .. }
-                | Request::AudioRestart { .. } => false,
+                | Request::AudioRestart { .. } | Request::MidiStatus | Request::MidiSet { .. } | Request::MidiSend { .. } => false,
                 Request::Dispatch { .. }
                 | Request::Batch { .. }
                 | Request::AssetImport { .. }
@@ -1600,7 +1629,7 @@ proptest! {
                     | Request::AudioDevices
                     | Request::Meters
                     | Request::AudioSet { .. }
-                    | Request::AudioRestart { .. }
+                    | Request::AudioRestart { .. } | Request::MidiStatus | Request::MidiSet { .. } | Request::MidiSend { .. }
             );
             prop_assert_eq!(audio.is_some(), is_audio, "{:?}", request);
             if !is_audio {
@@ -1663,6 +1692,18 @@ proptest! {
                     prop_assert_eq!(
                         audio.map(|report| report.status.settings), Some(audio_now.clone())
                     );
+                }
+                // MIDI の依頼も同じ。選んだ入力は、答えにだけ出る。弾いた音は、再生の状態にも入らない。
+                Request::MidiStatus | Request::MidiSet { .. } | Request::MidiSend { .. } => {
+                    prop_assert_eq!(&document, &before);
+                    prop_assert_eq!(workspace.files(), files);
+                    prop_assert_eq!(&audio_now, &audio_before);
+                    prop_assert_eq!(&reopened, &[]);
+                    let midi = audio.and_then(|report| report.midi);
+                    prop_assert!(midi.is_some());
+                    if let Request::MidiSet { inputs, .. } = &request {
+                        prop_assert_eq!(midi.map(|midi| midi.inputs), Some(inputs.clone()));
+                    }
                 }
                 Request::AudioRestart { .. } => {
                     prop_assert_eq!(&document, &before);
@@ -1831,6 +1872,7 @@ proptest! {
                     | Request::AudioStatus
                     | Request::AudioDevices
                     | Request::Meters
+                    | Request::MidiStatus
             );
             prop_assert_eq!(
                 matches!(request.class(), RequestClass::Read | RequestClass::Check),
@@ -2004,7 +2046,10 @@ impl Workspace {
             | Request::AudioDevices
             | Request::Meters
             | Request::AudioSet { .. }
-            | Request::AudioRestart { .. } => request.clone(),
+            | Request::AudioRestart { .. }
+            | Request::MidiStatus
+            | Request::MidiSet { .. }
+            | Request::MidiSend { .. } => request.clone(),
         }
     }
 }
@@ -2402,6 +2447,8 @@ fn an_audio_request_that_carries_a_document_precondition_is_refused_and_changes_
         serde_json::json!({
             "op": "audio_restart", "expected_document": document, "expected_revision": 0
         }),
+        serde_json::json!({ "op": "midi_set", "inputs": "all", "expected_revision": 0 }),
+        serde_json::json!({ "op": "midi_send", "bytes": [0x90, 60, 100], "expected_document": document }),
     ];
     for line in lines {
         let request: Request = serde_json::from_value(line.clone()).expect("a request");
@@ -2452,6 +2499,9 @@ fn an_audio_request_in_file_mode_is_answered_without_reading_the_project_file() 
             Request::Meters,
             Request::audio_restart(),
             Request::audio_set(aoto_ipc::AudioChange::default()),
+            Request::MidiStatus,
+            Request::midi_set(MidiInputs::All),
+            Request::midi_send(Vec::new()),
         ] {
             let error = ProjectFile::at(&path)
                 .execute(&request)

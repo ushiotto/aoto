@@ -9,10 +9,11 @@
 #![cfg(test)]
 
 use aoto_core::{
-    Command, DeviceKind, Distortion, Filter, FollowDeed, FollowUnit, Generation, ParamId, Session,
-    MAX_EFFECTS_PER_TRACK, MAX_GROUP_DEPTH, MAX_RETURNS, MAX_TRACKS,
+    Command, DeviceKind, Distortion, Filter, FollowDeed, FollowUnit, Generation, MidiMessage,
+    ParamId, Session, MAX_EFFECTS_PER_TRACK, MAX_GROUP_DEPTH, MAX_RETURNS, MAX_TRACKS,
 };
 use aoto_engine::exchange::{exchange, Capacity};
+use aoto_engine::live::{LiveDeed, LiveEvent, LiveSource};
 use aoto_engine::plan::{ClipPlan, Planner, RenderPlan};
 use aoto_engine::voices::VOICES_PER_TRACK;
 use aoto_engine::Engine;
@@ -1097,6 +1098,53 @@ fn follow_actions_cost_the_callback_no_allocation_and_no_free() {
     assert!(follows > 100, "{follows}");
 }
 
+/// 弾いた音は、鍵の表がいっぱいでも、計画が替わっても、確保も解放もしない。
+#[test]
+fn played_notes_never_allocate() {
+    let mut session = Session::demo();
+    for track in 1..=session.project().tracks.len() {
+        let track = track.into();
+        // リターンとグループは、録音の対象にできない。
+        let _ = session.dispatch(&Command::TrackSetArm { track, armed: true });
+    }
+    let plans = [plan(&session), plan(&session)];
+    let mut engine = Engine::new(48_000);
+    let mut out = vec![0.0f32; 1024];
+    let source = LiveSource(1);
+    for round in 0..40u8 {
+        let deeds = [
+            MidiMessage::NoteOn {
+                channel: 0,
+                key: 30 + round,
+                velocity: 90,
+            },
+            MidiMessage::Bend {
+                channel: 0,
+                value: i16::from(round) * 50,
+            },
+            MidiMessage::Control {
+                channel: 0,
+                controller: 64,
+                value: 127,
+            },
+            MidiMessage::NoteOff {
+                channel: 0,
+                key: 20 + round,
+            },
+        ];
+        let mut events = deeds.map(|message| LiveEvent {
+            offset: usize::from(round) * 7,
+            deed: LiveDeed::Message { source, message },
+        });
+        if round == 38 {
+            events[3].deed = LiveDeed::ReleaseAll;
+        }
+        let plan = &plans[usize::from(round >= 20)];
+        assert_no_alloc(|| engine.render_live(plan, &events, &mut out));
+        assert!(out.iter().any(|x| *x != 0.0));
+    }
+}
+
 mod sampler_support;
 
 /// サンプラーが鳴り、横取りされ、サンプルを替えられ、外され、アセットごと消され、置き場から手放されても、コールバックは
@@ -1161,4 +1209,51 @@ fn sampler_voices_cost_the_callback_no_allocation_and_no_free() {
     );
     assert_no_alloc(|| engine.render(&plan, &mut out));
     assert_eq!(engine.census().sounding, 0);
+}
+
+/// 弾いたサンプラーの音も同じ: 離したあとのワンショットを横取りしても、止めても、音を外した計画に替わっても、確保も解放もしない。
+#[test]
+fn played_sampler_notes_never_allocate_or_free() {
+    use sampler_support::{sound, Studio, SR};
+
+    let mut studio = Studio::playing(sound(SR, &[vec![0.1; 30_000]]), 4.0, &[]);
+    studio.set(ParamId::SmpMode, aoto_core::SampleMode::OneShot);
+    studio.run(&[Command::TrackSetArm {
+        track: 1.into(),
+        armed: true,
+    }]);
+    let (mut sender, mut receiver) = exchange(Capacity::of::<4>());
+    let mut engine = Engine::new(SR);
+    let mut out = vec![0.0_f32; 257 * 2];
+    let source = LiveSource(1);
+    for round in 0..120_u8 {
+        match round {
+            60 => studio.run(&[Command::TrackClearSample { track: 1.into() }]),
+            _ => studio.set(ParamId::SmpGainDb, f32::from(round) / 100.0),
+        }
+        sender.send(studio.plan());
+        let key = 40 + round % 60;
+        let message = |message| LiveDeed::Message { source, message };
+        let velocity = 90;
+        let press = MidiMessage::NoteOn {
+            channel: 0,
+            key,
+            velocity,
+        };
+        let lift = MidiMessage::NoteOff { channel: 0, key };
+        let mut events = [press, lift]
+            .map(message)
+            .map(|deed| LiveEvent { offset: 0, deed });
+        events[1].offset = 9;
+        if round == 100 {
+            events[1].deed = LiveDeed::ReleaseAll;
+        }
+        assert_no_alloc(|| {
+            let plan = receiver.latest().expect("a plan");
+            engine.render_live(plan, &events, &mut out);
+        });
+        sender.reclaim();
+    }
+    let census = engine.census();
+    assert!(census.stolen > 10 && census.sounding == 0, "{census:?}");
 }

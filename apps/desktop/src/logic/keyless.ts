@@ -81,7 +81,7 @@ export const KEYLESS = [
   pointer("track_mix", "トラックの音量とパンを変える", ["track_set_mix"], TAB_THEN_ENTER),
   pointer("track_mute", "トラックをミュートする・戻す", ["track_set_mute"], TAB_THEN_ENTER),
   pointer("track_solo", "トラックをソロにする・戻す", ["track_set_solo"], TAB_THEN_ENTER),
-  pointer("track_arm", "トラックを録音の対象にする・外す", ["track_set_arm"], TAB_THEN_ENTER),
+  pointer("track_arm", "トラックを、MIDI の入力と録音の対象にする・外す", ["track_set_arm"], TAB_THEN_ENTER),
   pointer(
     "track_output",
     "出力の先 (マスターかグループ) を選ぶ",
@@ -112,6 +112,9 @@ export const KEYLESS = [
   // ---- Command ではない依頼を送るボタン ----
   request("audio_follow", "システムの既定の出力についていく", ["audio_set"], "aoto --live audio-set --device default"),
   request("audio_restart", "音声の流れを開き直す", ["audio_restart"], "aoto --live audio-restart"),
+  request("midi_open", "MIDI の入力の設定を見せる", ["midi_status"], "aoto --live midi-status"),
+  request("midi_all", "つながっている MIDI の入力を、すべて使う", ["midi_set"], "aoto --live midi-set all"),
+  request("midi_port", "MIDI の入力を使う・使わない", ["midi_set"], "aoto --live midi-set <ID>..."),
   request("close_save", "保存してから、窓を閉じる", ["save", "quit"], "aoto --live save / aoto --live quit"),
   request("close_discard", "保存しないで、窓を閉じる", ["quit"], "aoto --live quit --discard"),
   request("close_proceed", "通らなかった操作があっても、窓を閉じる", ["quit"], "aoto --live quit"),
@@ -169,6 +172,7 @@ export const KEYLESS = [
     "前の起動の、保存していない作業の一覧を出す",
     "一覧を出すだけで、何も送らない (CLI では show の recovery)",
   ),
+  screenOnly("audio_open", "音声の出力の設定を見せる", "見せる面を選ぶだけで、設定は変えない"),
   screenOnly("click_open", "メトロノームの設定の欄を開く・閉じる", "欄を開け閉めするだけで、中身は変えない"),
   screenOnly("follow_open", "フォローアクションの欄を開く・閉じる", "欄を開け閉めするだけで、中身は変えない"),
   screenOnly("chain_open", "トラックのデバイスチェーンの欄を開く・閉じる", "欄を開け閉めするだけで、中身は変えない"),

@@ -74,7 +74,7 @@
 | Workspace › Desk › SessionGrid › TrackColumn › TrackStrip › TrackMixer › Stepper | button | `<track> のパンを上げる` | クリック | `track_set_mix` |
 | Workspace › Desk › SessionGrid › TrackColumn › TrackStrip › TrackMixer | button | `<track> のミュート` | クリック | `track_set_mute` |
 | Workspace › Desk › SessionGrid › TrackColumn › TrackStrip › TrackMixer | button | `<track> のソロ` | クリック | `track_set_solo` |
-| Workspace › Desk › SessionGrid › TrackColumn › TrackStrip › TrackMixer | button | `<track> の録音の対象` | クリック | `track_set_arm` |
+| Workspace › Desk › SessionGrid › TrackColumn › TrackStrip › TrackMixer | button | `<track> の録音と MIDI の対象` | クリック | `track_set_arm` |
 | Workspace › Desk › SessionGrid › SceneColumn | button | `<scene> 1` | クリック | `scene_launch` |
 | Workspace › Desk › SessionGrid › SceneColumn | button | `<scene> 2` | クリック | `scene_launch` |
 | Workspace › Desk › SessionGrid › SceneColumn › MasterStrip › AddButton | button | `+ Return` | クリック | `return_add` |
@@ -94,12 +94,14 @@
 | Workspace › Desk › PianoRoll › ClipEditor › NoteGrid | button | `<pitch> 1 拍目のノート。クリックで削除、ドラッグで移動` | ドラッグ | `note_move` |
 | Workspace › Desk › PianoRoll › ClipEditor › NoteGrid | button | `<pitch> 1 拍目のノート。クリックで削除、ドラッグで移動` | 右端をドラッグ | `note_set_length` |
 | Workspace › Desk › PianoRoll › ClipEditor › VelocityLane | slider | `<pitch> 1 拍目のノートの強さ` | 上下にドラッグ | `note_set_velocity` |
-| Workspace › Preferences › Pick | combobox | `出力デバイス` | 選択 | `audio_set` |
-| Workspace › Preferences | button | `既定についていく` | クリック | `audio_set` |
-| Workspace › Preferences › Pick | combobox | `サンプルレート` | 選択 | `audio_set` |
-| Workspace › Preferences › Pick | combobox | `バッファ` | 選択 | `audio_set` |
-| Workspace › Preferences › Pick | combobox | `出力チャンネル` | 選択 | `audio_set` |
-| Workspace › Preferences | button | `Restart` | クリック | `audio_restart` |
+| Workspace › Preferences | button | `Audio` | クリック | — (画面の中だけ) |
+| Workspace › Preferences | button | `MIDI` | クリック | `midi_status` |
+| Workspace › Preferences › AudioOutput › Pick | combobox | `出力デバイス` | 選択 | `audio_set` |
+| Workspace › Preferences › AudioOutput | button | `既定についていく` | クリック | `audio_set` |
+| Workspace › Preferences › AudioOutput › Pick | combobox | `サンプルレート` | 選択 | `audio_set` |
+| Workspace › Preferences › AudioOutput › Pick | combobox | `バッファ` | 選択 | `audio_set` |
+| Workspace › Preferences › AudioOutput › Pick | combobox | `出力チャンネル` | 選択 | `audio_set` |
+| Workspace › Preferences › AudioOutput | button | `Restart` | クリック | `audio_restart` |
 | Workspace › Preferences | button | `音声の設定を閉じる` | クリック | — (画面の中だけ) |
 | Workspace › StatusBar | button | `ショートカットの一覧` | クリック | — (画面の中だけ) |
 | Workspace › StatusBar | button | `音声の設定` | クリック | — (画面の中だけ) |
@@ -125,6 +127,9 @@
 | Workspace › Transport › ClickControls › ClickPanel › Stepper | button | `カウントインの小節数を上げる` | クリック | `count_in_set` |
 | Workspace › Transport › ClickControls › ClickPanel › Stepper | button | `メトロノームの音量を下げる` | クリック | `metronome_set_level` |
 | Workspace › Transport › ClickControls › ClickPanel › Stepper | button | `メトロノームの音量を上げる` | クリック | `metronome_set_level` |
+| Workspace › Preferences › MidiInputs | button | `すべて使う` | クリック | `midi_set` |
+| Workspace › Preferences › MidiInputs | button | `KEYS` | クリック | `midi_set` |
+| Workspace › Preferences › MidiInputs | button | `PADS` | クリック | `midi_set` |
 | Workspace › Desk › PianoRoll › ClipEditor › RollToolbar › FollowControls › FollowPanel › Choice | combobox | `フォローアクション A` | 選択 | `clip_set_follow` |
 | Workspace › Desk › PianoRoll › ClipEditor › RollToolbar › FollowControls › FollowPanel › Choice | combobox | `フォローアクション A` | 「なし」を選択 | `clip_clear_follow` |
 | Workspace › Desk › PianoRoll › ClipEditor › RollToolbar › FollowControls › FollowPanel › Stepper | button | `フォローアクション A の割合を下げる` | クリック | `clip_set_follow` |

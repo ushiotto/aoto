@@ -3,6 +3,7 @@ import type { AudioDevice } from "./AudioDevice";
 import type { AudioOutcome } from "./AudioOutcome";
 import type { AudioStatus } from "./AudioStatus";
 import type { Meters } from "./Meters";
+import type { MidiStatus } from "./MidiStatus";
 
 /**
  * 音声の依頼への答え。
@@ -19,4 +20,8 @@ devices?: Array<AudioDevice>,
 /**
  * いま出ている音の大きさ。`meters` への答えにだけ入る。
  */
-meters?: Meters, };
+meters?: Meters, 
+/**
+ * MIDI の入力の状態。`midi_*` への答えにだけ入る。
+ */
+midi?: MidiStatus, };
