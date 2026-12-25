@@ -664,6 +664,14 @@ fn a_seed_names_one_performance_live_and_rendered() {
     assert_ne!(scenes(1), scenes(2));
 }
 
+/// 種だけが違う計画は、同じ計画ではない (取り替えを省くと、くじが変わらない)。
+#[test]
+fn plans_with_different_seeds_are_different() {
+    let s = wandering(1);
+    assert_eq!(plan(&s), plan(&s));
+    assert_ne!(plan(&s), plan(&with(&s, &[seed(1)])));
+}
+
 /// 起動したクリップが消えたあとは、移った先から書き出す。
 #[test]
 fn an_export_starts_from_the_moved_clip_when_the_launched_one_is_gone() {
