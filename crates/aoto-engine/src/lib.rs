@@ -215,9 +215,9 @@ impl Slots {
             let position = origin.elapsed(song).ticks();
             let clip = clock.and(sounding).map(|(clip, _)| clip);
             let entered = pool.reconcile(clip, position, tuning);
-            // 止まっていて、余韻もないトラックの状態は、ここでは捨てない (1 フレームでも進んだところで render が捨てる):
+            // 止めたトラックの余韻が終わったかは、ここでは見ない (1 フレームでも進むところで render が見る):
             // 1 フレームも進まないうちに止めて始めたら、続けて鳴らしていたのと同じになる。
-            if clip.is_some() || !pool.is_idle() || chain.owes() {
+            if clip.is_some() || !pool.is_idle() || chain.is_live() {
                 chain.wake();
                 strip.settle(&track.strip, plan.sample_rate());
             }
@@ -532,7 +532,8 @@ impl Engine {
     ///   トラックごとの状態をすべて捨てる (別のプロジェクトの同じ数の `TrackId` は、別のトラック)。再生位置も引き継がない:
     ///   曲の頭で止まっているところから、受け取った計画を当てる。
     /// - テンポが前のブロックと違えば、このブロックの先頭で時計を付け替える (位置は途切れない)。
-    /// - 止めたトラックは、余韻が鳴り終わったフレームで、エフェクトの状態を捨てる。
+    /// - 止めたトラックは、発音の余韻のあと、チェーンの余韻が聞こえなくなるまで鳴り ([`chain::INAUDIBLE`]。長くても
+    ///   [`chain::TAIL_LIMIT_SECONDS`])、そこでエフェクトの状態を捨てる。そのあとの仕事は 0。
     /// - 計画のサンプルレートがエンジンのものと違えば、このブロックは無音にする (位置は進める)。
     ///   違うレートのために作った係数と索引で鳴らすと、高さも長さも違う音になるため。
     ///   鳴っていた発音とエフェクトの状態は、そこで捨てる (余韻もない)。合う計画に戻ると、そのフレームで鳴っている途中の
@@ -727,9 +728,7 @@ impl Engine {
             let mut start = self.frame;
             let mut offset = 0;
             for chunk in out.chunks_mut(CHUNK_FRAMES * 2) {
-                if clip.is_none() && pool.is_idle() && !chain.owes() {
-                    // 止めたトラックは、次に鳴らすとき前の残響を引きずらない。
-                    chain.clear();
+                if clip.is_none() && pool.is_idle() && !chain.is_live() {
                     strip.clear();
                     break;
                 }
@@ -760,8 +759,14 @@ impl Engine {
                 }
                 stage.advance(block.end());
                 self.work.events += stage.events;
-                if clip.is_some() || stage.lived > 0 {
-                    chain.owe();
+                // 発音かクリップのあるところまで。そこから先は、チェーンの余韻だけ。
+                let fed = if clip.is_some() {
+                    stage.dry.len()
+                } else {
+                    stage.lived
+                };
+                if fed > 0 {
+                    chain.feed();
                 }
                 if self.rests
                     && clip.is_some()
@@ -776,30 +781,27 @@ impl Engine {
                     offset += dry.len();
                     continue;
                 }
-                // 止めたトラックは、余韻が鳴り終わったフレームと、そのあとの、エフェクトの遅れのぶんまでを通す。
-                let lived = if clip.is_some() {
-                    dry.len()
-                } else if stage.pool.is_idle() {
-                    stage.lived + chain.pay(stage.dry.len() - stage.lived)
-                } else {
-                    stage.lived
-                };
-                let Some(wet) = self.wet.get_mut(..lived) else {
+                let Some(wet) = self.wet.get_mut(..dry.len()) else {
                     continue;
                 };
                 for (frame, x) in wet.iter_mut().zip(dry.iter()) {
                     *frame = [*x; 2];
                 }
-                chain.process(&self.tables, wet);
+                let (sounding, silent) = wet.split_at_mut(fed.min(dry.len()));
+                chain.process(&self.tables, sounding);
+                let mut lived = sounding.len();
+                if clip.is_none() && pool.is_idle() {
+                    lived += chain.ring(&self.tables, silent);
+                }
+                let wet = wet.get_mut(..lived).unwrap_or_default();
                 strip.process(wet);
                 window.add(&self.meter_clock, offset, wet);
                 offset += chunk.len() / 2;
                 mix(wet, chunk);
                 self.work.mixed_frames += lived as u64;
-                if clip.is_none() && pool.is_idle() && !chain.owes() {
-                    // 余韻の最後のフレームで捨てる (次のブロックの先頭まで持ち越さない): 止めているあいだを
-                    // どこで切っても、次に鳴らすときのエフェクトの状態は同じ。
-                    chain.clear();
+                if clip.is_none() && pool.is_idle() && !chain.is_live() {
+                    // 余韻が終わったフレームで捨てる (次のブロックの先頭まで持ち越さない): 止めているあいだを
+                    // どこで切っても、次に鳴らすときの状態は同じ。
                     strip.clear();
                     break;
                 }
@@ -809,7 +811,7 @@ impl Engine {
         self.master.process(out);
         // 曲が止まっているあいだは、どのトラックも鳴らしていない (上と同じ)。
         let playing = timeline.is_some() && lanes.iter().any(|lane| lane.active.is_some());
-        if !playing && pools.iter().all(Pool::is_idle) && !self.chains.iter().any(Chain::owes) {
+        if !playing && pools.iter().all(Pool::is_idle) && !self.chains.iter().any(Chain::is_live) {
             // すべて鳴り終わった。次に鳴らすのは新しい計画なので、その値から始める (ストリップと同じ)。
             self.master.clear();
         }

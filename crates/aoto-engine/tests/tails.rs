@@ -1,0 +1,627 @@
+//! 止めたトラックの余韻: 何をすると鳴り終わるまで鳴り、何をすると切れるか (`docs/architecture.md`「余韻」の表)。
+//!
+//! 表の 1 行に、名前のついたテストが 1 つある。余韻を持つのは、110 Hz・レゾナンス 1 のローパス (止めた瞬間に 0 dBFS を超えている)。
+
+#![cfg(test)]
+
+use aoto_core::{
+    Command, DeviceKind, Filter, Generation, LaunchQuantize, ParamId, ParamValue, Session,
+    SongPosition,
+};
+use aoto_engine::chain::{INAUDIBLE, TAIL_LIMIT_SECONDS};
+use aoto_engine::plan::RenderPlan;
+use aoto_engine::{render_offline, Engine};
+use proptest::prelude::*;
+
+const RATE: u32 = 48_000;
+/// 鳴らしてから止めるまで。
+const HEARD: usize = 24_000;
+/// 発音の余韻 (5 ms)。
+const RELEASE: usize = 240;
+
+fn edited(session: &Session, commands: &[Command]) -> Session {
+    let mut session = session.clone();
+    for command in commands {
+        session
+            .dispatch(command)
+            .unwrap_or_else(|error| panic!("{command:?}: {error}"));
+    }
+    session
+}
+
+fn set(device: usize, param: ParamId, value: impl Into<ParamValue>) -> Command {
+    Command::DeviceSetParam {
+        track: 1.into(),
+        device: device.into(),
+        param,
+        value: value.into(),
+    }
+}
+
+fn insert(position: usize, kind: DeviceKind) -> Command {
+    Command::DeviceInsert {
+        track: 1.into(),
+        position,
+        kind,
+    }
+}
+
+fn remove(device: usize) -> Command {
+    Command::DeviceRemove {
+        track: 1.into(),
+        device: device.into(),
+    }
+}
+
+fn bypass(device: usize, bypassed: bool) -> Command {
+    Command::DeviceSetBypass {
+        track: 1.into(),
+        device: device.into(),
+        bypassed,
+    }
+}
+
+fn launch(scene: usize) -> Command {
+    Command::ClipLaunch {
+        track: 1.into(),
+        scene: scene.into(),
+    }
+}
+
+const STOP: Command = Command::TransportStop;
+
+fn stop_now() -> Command {
+    Command::TrackStopNow { track: 1.into() }
+}
+
+fn seek(beats: f64) -> Command {
+    Command::TransportSeek {
+        position: SongPosition::Beats(beats),
+    }
+}
+
+/// 音源と `chain` だけのトラック 1 つ。シーン 1 は 8 拍のクリップの頭から 4 拍鳴るノート (120 BPM で 96,000 フレーム)、
+/// シーン 2 は何も鳴らないクリップ、シーン 3 は空き。起動は待たない。
+fn playing(chain: &[Command]) -> Session {
+    let mut commands = vec![Command::TrackAdd {
+        name: "Voice".to_owned(),
+    }];
+    commands.extend(["A", "B", "C"].map(|name| Command::SceneAdd {
+        name: name.to_owned(),
+    }));
+    for scene in [1usize, 2] {
+        commands.push(Command::ClipSet {
+            track: 1.into(),
+            scene: scene.into(),
+            name: "Clip".to_owned(),
+        });
+        commands.push(Command::ClipSetLength {
+            track: 1.into(),
+            scene: scene.into(),
+            beats: 8.0,
+        });
+    }
+    commands.push(Command::NoteAdd {
+        track: 1.into(),
+        scene: 1.into(),
+        pitch: 45,
+        start: 0.0,
+        length: 4.0,
+        velocity: 110,
+    });
+    commands.push(Command::LaunchSetQuantize {
+        quantize: LaunchQuantize::None,
+    });
+    commands.push(Command::TempoSet { bpm: 120.0 });
+    commands.extend([(); 4].map(|()| remove(2)));
+    commands.extend_from_slice(chain);
+    commands.push(launch(1));
+    edited(&Session::default(), &commands)
+}
+
+fn resonant() -> Vec<Command> {
+    vec![
+        insert(2, DeviceKind::Filter),
+        set(2, ParamId::Filter, Filter::Lowpass),
+        set(2, ParamId::CutoffHz, 110.0),
+        set(2, ParamId::Resonance, 1.0),
+    ]
+}
+
+fn bell(position: usize, hz: f32, db: f32, q: f32) -> Vec<Command> {
+    vec![
+        insert(position, DeviceKind::Eq),
+        set(position, ParamId::EqBell1Hz, hz),
+        set(position, ParamId::EqBell1Db, db),
+        set(position, ParamId::EqBell1Q, q),
+    ]
+}
+
+fn plan_at(session: &Session, rate: u32) -> RenderPlan {
+    RenderPlan::new(
+        Generation::FIRST,
+        session.project(),
+        session.runtime(),
+        rate,
+    )
+}
+
+/// 音を出しているエンジンと、これまでに出した音 (左)。
+struct Player {
+    engine: Engine,
+    rate: u32,
+}
+
+impl Player {
+    fn new(rate: u32) -> Self {
+        Self {
+            engine: Engine::new(rate),
+            rate,
+        }
+    }
+
+    /// `session` にして、`frames` フレーム。左だけを返す (音源はモノラル)。
+    fn hear(&mut self, session: &Session, frames: usize) -> Vec<f32> {
+        let mut out = vec![0.0f32; frames * 2];
+        self.engine.render(&plan_at(session, self.rate), &mut out);
+        assert!(out.as_chunks::<2>().0.iter().all(|[l, r]| l == r));
+        out.iter().copied().step_by(2).collect()
+    }
+}
+
+/// `before` を鳴らしてから `after` にした、そのあとの音。
+fn after(before: &Session, after: &Session, frames: usize) -> Vec<f32> {
+    let mut player = Player::new(RATE);
+    assert!(peak(&player.hear(before, HEARD)) > 0.1, "前提: 鳴っている");
+    player.hear(after, frames)
+}
+
+fn peak(samples: &[f32]) -> f64 {
+    samples
+        .iter()
+        .fold(0.0, |peak, x| peak.max(f64::from(x.abs())))
+}
+
+/// 最後の、0 でないサンプルの位置と大きさ。
+fn last(samples: &[f32]) -> (usize, f64) {
+    let at = samples.iter().rposition(|x| *x != 0.0).expect("sound");
+    (at, f64::from(samples[at].abs()))
+}
+
+/// 余韻は、発音の余韻のあとも続き、聞こえない大きさになってから、ちょうど 0 になる。
+#[track_caller]
+fn assert_rings_out(heard: &[f32]) {
+    assert!(
+        peak(&heard[RELEASE..RELEASE + 2_400]) > 0.5,
+        "余韻が切れています"
+    );
+    let (at, level) = last(heard);
+    assert!(at + 64 < heard.len(), "鳴り終わっていません ({at})");
+    assert!(
+        level < INAUDIBLE,
+        "{at} フレームめで {level:e} から 0 に飛びました"
+    );
+}
+
+const LONG: usize = 4 * RATE as usize;
+
+fn rings_out_after(commands: &[Command]) {
+    let before = playing(&resonant());
+    assert_rings_out(&after(&before, &edited(&before, commands), LONG));
+}
+
+// ---- 表: 鳴り終わるまで鳴るもの ----
+
+#[test]
+fn a_transport_stop_lets_the_tail_ring_out() {
+    rings_out_after(&[STOP]);
+}
+
+#[test]
+fn a_track_stop_lets_the_tail_ring_out_from_its_boundary() {
+    let quantized = Command::LaunchSetQuantize {
+        quantize: LaunchQuantize::Quarter,
+    };
+    let before = edited(&playing(&resonant()), &[quantized]);
+    let stopped = edited(&before, &[Command::TrackStop { track: 1.into() }]);
+    let mut player = Player::new(RATE);
+    player.hear(&before, HEARD - 1_000);
+    // 境界 (1 拍め = 24,000 フレーム) までは鳴り続け、そこから余韻だけになる。
+    let kept = player.hear(&stopped, 1_000);
+    assert!(peak(&kept) > 0.5);
+    assert_rings_out(&player.hear(&stopped, LONG));
+}
+
+#[test]
+fn a_track_stop_now_lets_the_tail_ring_out() {
+    rings_out_after(&[stop_now()]);
+}
+
+#[test]
+fn a_scene_with_an_empty_slot_lets_the_tail_ring_out() {
+    rings_out_after(&[Command::SceneLaunch { scene: 3.into() }]);
+}
+
+#[test]
+fn launching_another_clip_lets_the_tail_ring_out_under_it() {
+    let before = playing(&resonant());
+    let next = edited(&before, &[launch(2)]);
+    let heard = after(&before, &next, LONG);
+    assert!(peak(&heard[RELEASE..RELEASE + 2_400]) > 0.5);
+    // クリップが鳴っているあいだ、チェーンは切らずに通す: 止めたときの余韻と、終わりまで同じ音。
+    let stopped = after(&before, &edited(&before, &[stop_now()]), LONG);
+    let (end, _) = last(&stopped);
+    assert_eq!(heard[..=end], stopped[..=end]);
+}
+
+#[test]
+fn a_seek_lets_the_tail_ring_out() {
+    // ノートのないところ (クリップの後ろ半分) へ。
+    let before = playing(&resonant());
+    let heard = after(&before, &edited(&before, &[seek(5.0)]), LONG / 4);
+    let stopped = after(&before, &edited(&before, &[stop_now()]), LONG / 4);
+    assert_eq!(heard, stopped);
+}
+
+#[test]
+fn deleting_the_playing_clip_lets_the_tail_ring_out() {
+    rings_out_after(&[Command::ClipClear {
+        track: 1.into(),
+        scene: 1.into(),
+    }]);
+}
+
+#[test]
+fn a_count_in_after_a_stop_lets_the_tail_ring_out() {
+    let before = playing(&resonant());
+    let counting = [
+        STOP,
+        Command::CountInSet { bars: 2 },
+        Command::MetronomeSetLevel { db: -60.0 },
+        Command::TransportStart,
+    ];
+    // 2 小節 = 192,000 フレーム。数えているあいだは、余韻とカウントインの音だけ。
+    let heard = after(&before, &edited(&before, &counting), LONG);
+    assert!(peak(&heard[RELEASE..RELEASE + 2_400]) > 0.5);
+    assert!(peak(&heard[LONG - 10_000..]) < 0.01);
+}
+
+#[test]
+fn muting_closes_the_gate_and_the_tail_goes_on_behind_it() {
+    other_track_closes_the_gate(
+        &[Command::TrackSetMute {
+            track: 1.into(),
+            muted: true,
+        }],
+        &[Command::TrackSetMute {
+            track: 1.into(),
+            muted: false,
+        }],
+    );
+}
+
+#[test]
+fn soloing_another_track_closes_the_gate_and_the_tail_goes_on_behind_it() {
+    let solo = |soloed| Command::TrackSetSolo {
+        track: 2.into(),
+        soloed,
+    };
+    other_track_closes_the_gate(&[solo(true)], &[solo(false)]);
+}
+
+/// 余韻の途中で門を閉じると、門の時間 (5 ms) で無音になり、開くと、閉じなかったのと同じ余韻の続きが聞こえる。
+fn other_track_closes_the_gate(close: &[Command], open: &[Command]) {
+    let before = edited(
+        &playing(&resonant()),
+        &[Command::TrackAdd {
+            name: "Other".to_owned(),
+        }],
+    );
+    let stopped = edited(&before, &[stop_now()]);
+    let closed = edited(&stopped, close);
+    let opened = edited(&closed, open);
+    let (mut gated, mut plain) = (Player::new(RATE), Player::new(RATE));
+    for player in [&mut gated, &mut plain] {
+        player.hear(&before, HEARD);
+        player.hear(&stopped, 1_000);
+    }
+    let silent = gated.hear(&closed, 5_000);
+    assert!(peak(&silent[..100]) > 0.1, "門は、飛ばずに閉じる");
+    assert!(silent[240..].iter().all(|x| *x == 0.0));
+    plain.hear(&stopped, 5_000);
+    let (gated, plain) = (gated.hear(&opened, LONG), plain.hear(&stopped, LONG));
+    assert_eq!(
+        gated[240..],
+        plain[240..],
+        "閉じていたあいだに、余韻が進んでいません"
+    );
+    assert!(peak(&plain[240..]) > 0.1);
+}
+
+// ---- 表: 切れるもの ----
+
+#[test]
+fn deleting_the_track_leaves_nothing_even_after_undo() {
+    let before = playing(&resonant());
+    for stopped in [false, true] {
+        let ringing = if stopped {
+            edited(&before, &[stop_now()])
+        } else {
+            before.clone()
+        };
+        let removed = edited(&ringing, &[Command::TrackRemove { track: 1.into() }]);
+        let back = edited(&removed, &[Command::Undo]);
+        let mut player = Player::new(RATE);
+        player.hear(&before, HEARD);
+        assert!(peak(&player.hear(&ringing, 1_000)) > 0.1);
+        assert_eq!(peak(&player.hear(&removed, 1_000)), 0.0);
+        assert_eq!(peak(&player.hear(&back, 1_000)), 0.0);
+    }
+}
+
+#[test]
+fn opening_another_document_leaves_nothing() {
+    let before = playing(&resonant());
+    let stopped = edited(&before, &[stop_now()]);
+    let mut player = Player::new(RATE);
+    player.hear(&before, HEARD);
+    assert!(peak(&player.hear(&stopped, 1_000)) > 0.1);
+    let mut out = vec![0.0f32; 2_000];
+    let other = RenderPlan::new(
+        Generation::FIRST.next(),
+        stopped.project(),
+        stopped.runtime(),
+        RATE,
+    );
+    player.engine.render(&other, &mut out);
+    assert_eq!(peak(&out), 0.0);
+}
+
+#[test]
+fn removing_a_device_takes_its_tail_and_leaves_the_others() {
+    // フィルターと、別の高さで鳴る EQ。フィルターを抜くと、EQ の余韻だけが鳴り終わるまで続く。
+    let mut both = resonant();
+    both.extend(bell(3, 1_760.0, 24.0, 20.0));
+    let before = playing(&both);
+    let stopped = edited(&before, &[stop_now()]);
+    let mut player = Player::new(RATE);
+    player.hear(&before, HEARD);
+    assert!(peak(&player.hear(&stopped, RELEASE)) > 0.5);
+    let without = edited(&stopped, &[remove(2)]);
+    let rest = player.hear(&without, LONG);
+    assert!(
+        peak(&rest[..500]) > 1e-3,
+        "残したデバイスの余韻まで消えました"
+    );
+    assert!(last(&rest).1 < INAUDIBLE);
+    // 抜いたデバイスの状態だけが消えている: 110 Hz のうねりは残らない。
+    let slow: f64 = rest[..4_800].iter().map(|x| f64::from(*x)).sum::<f64>() / 4_800.0;
+    assert!(slow.abs() < 1e-3, "{slow}");
+
+    // 余韻を持つデバイスがなくなれば、何も残らない。
+    let mut player = Player::new(RATE);
+    player.hear(&before, HEARD);
+    player.hear(&stopped, RELEASE);
+    let none = edited(&without, &[remove(2)]);
+    assert_eq!(peak(&player.hear(&none, 1_000)), 0.0);
+    assert_eq!(player.engine.work().mixed_frames, 0);
+}
+
+#[test]
+fn bypassing_a_ringing_device_fades_its_tail_out_for_good() {
+    let before = playing(&resonant());
+    let stopped = edited(&before, &[stop_now()]);
+    let off = edited(&stopped, &[bypass(2, true)]);
+    let mut player = Player::new(RATE);
+    player.hear(&before, HEARD);
+    player.hear(&stopped, 1_000);
+    let closing = player.hear(&off, 1_000);
+    assert!(peak(&closing[..100]) > 0.1, "飛ばずに閉じる");
+    assert!(closing[240..].iter().all(|x| *x == 0.0));
+    assert_eq!(peak(&player.hear(&stopped, 1_000)), 0.0);
+}
+
+/// 書き出しは、頼んだ長さちょうどで切る: 長く書き出したものの頭と 1 ビットも違わず、余韻のために伸びもしない。
+#[test]
+fn an_export_is_cut_at_the_length_asked_for() {
+    let session = playing(&resonant());
+    let render = |frames| render_offline(session.project(), session.runtime(), RATE, frames);
+    let (short, long) = (render(HEARD), render(HEARD * 2));
+    assert_eq!(short.len(), HEARD * 2);
+    assert_eq!(short[..], long[..HEARD * 2]);
+    assert!(
+        peak(&short[short.len() - 1_000..]) > 0.5,
+        "前提: 終わりで鳴っている"
+    );
+}
+
+// ---- 終わり方 ----
+
+/// #102 の表: 止めたあと、ちょうど 0 になる直前の最後のサンプル。うしろに音を大きくするデバイスがあっても、聞こえない大きさ。
+/// 鳴り終わったあとの仕事は 0。
+#[test]
+fn the_last_sample_before_silence_is_inaudible_whatever_follows_the_resonance() {
+    let eq = |db, q| bell(2, 110.0, db, q);
+    let shelf = vec![
+        insert(2, DeviceKind::Eq),
+        set(2, ParamId::EqLowShelfDb, 6.0),
+    ];
+    let followed = |more: Vec<Command>| [resonant(), more].concat();
+    let louder = vec![insert(3, DeviceKind::Gain), set(3, ParamId::GainDb, 24.0)];
+    let bent = vec![
+        insert(3, DeviceKind::Saturator),
+        set(3, ParamId::SatDriveDb, 48.0),
+        set(3, ParamId::SatOutputDb, 24.0),
+    ];
+    let folded = vec![insert(3, DeviceKind::Drive), set(3, ParamId::DriveDb, 48.0)];
+    let held = vec![
+        insert(3, DeviceKind::Crush),
+        set(3, ParamId::CrushRateHz, 50.0),
+        insert(4, DeviceKind::Gain),
+        set(4, ParamId::GainDb, 24.0),
+    ];
+    for (name, chain) in [
+        ("なし", vec![]),
+        ("ローシェルフ +6 dB", shelf),
+        ("ベル +12 dB、Q 1", eq(12.0, 1.0)),
+        ("ベル +24 dB、Q 20", eq(24.0, 20.0)),
+        ("Filter", resonant()),
+        ("Filter → Gain +24 dB", followed(louder)),
+        ("Filter → Saturator +48/+24 dB", followed(bent)),
+        ("Filter → Drive +48 dB", followed(folded)),
+        ("Filter → Crush 50 Hz → Gain +24 dB", followed(held)),
+    ] {
+        let before = playing(&chain);
+        let stopped = edited(&before, &[stop_now()]);
+        let mut player = Player::new(RATE);
+        player.hear(&before, HEARD);
+        let heard = player.hear(&stopped, 3 * LONG);
+        let (at, level) = last(&heard);
+        println!("{name}: {level:.2e} ({at} フレーム)");
+        // 余韻のないチェーンは、発音の余韻の最後のサンプルで終わる。
+        if chain.is_empty() {
+            assert!(at < RELEASE);
+        } else {
+            assert!(level < INAUDIBLE, "{name}: {level:e}");
+        }
+        player.hear(&stopped, 512);
+        assert_eq!(player.engine.work().mixed_frames, 0, "{name}");
+    }
+}
+
+/// 20 Hz・Q 20・+24 dB のベル 12 個: 30 秒経っても 0 dBFS を超えて鳴っている。上限に着いたら、飛びを作らずに 100 ms で消える。
+/// 消えかけたところで鳴らし直しても、飛ばない。
+#[test]
+fn a_tail_that_never_dies_fades_out_at_the_limit_without_a_step() {
+    const SLOW: u32 = 8_000;
+    let mut chain = Vec::new();
+    for _ in 0..6 {
+        chain.extend(bell(2, 20.0, 24.0, 20.0));
+        chain.extend([
+            set(2, ParamId::EqBell2Hz, 20.0),
+            set(2, ParamId::EqBell2Db, 24.0),
+            set(2, ParamId::EqBell2Q, 20.0),
+        ]);
+    }
+    let before = playing(&chain);
+    let stopped = edited(&before, &[stop_now()]);
+    let mut player = Player::new(SLOW);
+    player.hear(&before, SLOW as usize / 2);
+    let release = SLOW as usize / 200;
+    let limit = (TAIL_LIMIT_SECONDS * SLOW) as usize + release;
+    player.hear(&stopped, limit - 4_000);
+    let ringing = player.hear(&stopped, 4_000);
+    let level = peak(&ringing);
+    assert!(level > 1.0, "前提: 上限でまだ鳴っている ({level})");
+    let step = |samples: &[f32]| {
+        let steps = samples.windows(2).map(|w| f64::from((w[1] - w[0]).abs()));
+        steps.fold(0.0, f64::max)
+    };
+    let fade = SLOW as usize / 10;
+    let mut again = Player::new(SLOW);
+    again.hear(&before, SLOW as usize / 2);
+    again.hear(&stopped, limit);
+
+    let fading = player.hear(&stopped, 2 * fade);
+    let (end, _) = last(&fading);
+    assert!((fade - 2..fade).contains(&end), "{end}");
+    let joined = [&ringing[3_999..], &fading].concat();
+    assert!(step(&joined) <= step(&ringing) + 2.0 * level / fade as f64);
+    player.hear(&stopped, 512);
+    assert_eq!(player.engine.work().mixed_frames, 0);
+
+    let half = again.hear(&stopped, fade / 2);
+    // 何も鳴らないクリップを起動して、残っている余韻だけを聴く。戻すのは 5 ms (40 フレーム)。
+    let back = again.hear(&edited(&stopped, &[launch(2)]), 4_000);
+    let joined = [&half[fade / 2 - 1..], &back].concat();
+    assert!(step(&joined) <= step(&ringing) + 2.0 * level / 40.0);
+    assert!(peak(&back[40..]) > level / 4.0);
+}
+
+/// 遅れのあるデバイスを末尾に挿しても、止めて鳴らし直した音は、遅れのぶんを除いて同じ (#102 の受け入れ条件)。
+/// 発音の余韻の途中、チェーンの余韻の途中、挿さないほうだけが鳴り終わったところ、どちらも鳴り終わったあとで、鳴らし直す。
+#[test]
+fn a_late_track_restarts_like_the_same_track_without_the_delay() {
+    const LATE: usize = 38;
+    // 余韻のないクラッシャーだけのチェーン (鳴り終わりは、保持した値が抜けたところ) と、そのうしろにフィルターのあるチェーン。
+    let crush = vec![
+        insert(2, DeviceKind::Crush),
+        set(2, ParamId::CrushRateHz, 3_000.0),
+    ];
+    let mut filtered = crush.clone();
+    filtered.extend([
+        insert(3, DeviceKind::Filter),
+        set(3, ParamId::Filter, Filter::Lowpass),
+        set(3, ParamId::CutoffHz, 900.0),
+        set(3, ParamId::Resonance, 0.9),
+    ]);
+    for chain in [crush, filtered] {
+        let plain = playing(&chain);
+        let end = plain.project().tracks[0].devices.len() + 1;
+        let delay = [
+            insert(end, DeviceKind::Saturator),
+            set(end, ParamId::SatMix, 0.0),
+        ];
+        let late = edited(&plain, &delay);
+        let stopped = edited(&plain, &[stop_now()]);
+        let quiet = last(&after(&plain, &stopped, LONG)).0 + 1;
+        let near = (0..200).step_by(9).map(|frames| quiet - 20 + frames);
+        for gap in [1, 100, 239, 241, 260, 300, 1_000].into_iter().chain(near) {
+            let heard = |session: &Session| {
+                let stopped = edited(session, &[stop_now()]);
+                let mut player = Player::new(RATE);
+                let mut heard = player.hear(session, HEARD);
+                heard.extend(player.hear(&stopped, gap));
+                heard.extend(player.hear(&edited(&stopped, &[launch(1)]), 3_000));
+                heard
+            };
+            let (plain, late) = (heard(&plain), heard(&late));
+            for (frame, (a, b)) in plain.iter().zip(&late[LATE..]).enumerate() {
+                assert!((a - b).abs() < 1e-6, "間 {gap}、{frame}: {a} / {b}");
+            }
+        }
+    }
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(48))]
+
+    /// 止める・鳴らす・デバイスを触るのを余韻の途中で繰り返しても、ブロックをどう切っても、音は 1 ビットも変わらない。
+    #[test]
+    fn tails_do_not_depend_on_how_the_blocks_are_cut(
+        steps in prop::collection::vec((0usize..8, 1usize..6_000), 2..10),
+        sizes in prop::collection::vec(1usize..700, 1..6),
+        kinds in prop::collection::vec(0..DeviceKind::ALL.len(), 0..3),
+    ) {
+        let mut chain = resonant();
+        chain.push(set(2, ParamId::CutoffHz, 1_500.0));
+        for kind in kinds {
+            if DeviceKind::ALL[kind] != DeviceKind::Instrument {
+                chain.push(insert(3, DeviceKind::ALL[kind]));
+            }
+        }
+        let mut session = playing(&chain);
+        let (mut whole, mut cut) = (Player::new(RATE), Player::new(RATE));
+        whole.hear(&session, 5_000);
+        cut.hear(&session, 5_000);
+        let mut sizes = sizes.iter().cycle();
+        for (step, frames) in steps {
+            let command = match step {
+                0..=2 => stop_now(),
+                3 => STOP,
+                4 => launch(1),
+                5 => bypass(2, true),
+                6 => bypass(2, false),
+                _ => set(2, ParamId::Resonance, 0.5),
+            };
+            session = edited(&session, &[command]);
+            let expected = whole.hear(&session, frames);
+            let mut heard = Vec::new();
+            while heard.len() < frames {
+                let size = (*sizes.next().expect("cycle")).min(frames - heard.len());
+                heard.extend(cut.hear(&session, size));
+            }
+            prop_assert!(heard == expected);
+        }
+    }
+}
