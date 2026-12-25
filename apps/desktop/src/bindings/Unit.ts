@@ -3,4 +3,4 @@
 /**
  * 値の単位。
  */
-export type Unit = "db" | "hz" | "bits" | "none";
+export type Unit = "db" | "hz" | "bits" | "ms" | "seconds" | "none";
