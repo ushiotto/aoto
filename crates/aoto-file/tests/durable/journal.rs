@@ -9,7 +9,7 @@ use crate::faults::{session, Fault, Faulty, Folder, Op};
 use aoto_core::strategies::{any_command, batch, gesture};
 use aoto_core::{Command, CommandClass, Session};
 use aoto_file::recovery::{self, Entry, Journal, JournalError, Origin, Outline};
-use aoto_file::{Disk, Identity};
+use aoto_file::{Disk, Identify, Identity};
 use proptest::prelude::*;
 
 /// 保存される形 (プロジェクト・履歴・revision・次に配る ID・続いているジェスチャー)。

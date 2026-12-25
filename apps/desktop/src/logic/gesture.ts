@@ -71,6 +71,9 @@ export const STEPPED: Readonly<Record<ScreenCommand["type"], "steps" | "playback
   track_rename: "once",
   track_stop: "playback",
   track_stop_now: "playback",
+  asset_add: "once",
+  asset_remove: "once",
+  asset_replace: "once",
   // 起動の設定は、選ぶもの: 1 回が 1 段。
   launch_set_quantize: "once",
   launch_set_empty_slots: "once",

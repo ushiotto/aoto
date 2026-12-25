@@ -3,6 +3,8 @@
 // 画面に操作を足したら、その行をここから消す。
 import type { Command, Request } from "./types";
 
+/** 音声ファイルの操作。置く場所 (サンプラー) が画面にできるまでは、CLI だけ。 */
+const ASSET_UI = "sample UI arrives with #45 (サンプラー。音声ファイルを使うものが、まだ画面にない)";
 /** 録音がまだないので、パンチの範囲を使う場面が画面にない。 */
 const PUNCH_UI = "punch UI arrives with recording (#51: 範囲を使うのは録音。それまでは、値を置けるだけ)";
 /** トランスポートの帯は、入・切と範囲だけ。細かい設定の置き場が、まだ画面にない。 */
@@ -15,6 +17,9 @@ export const cliOnly: Partial<Record<Command["type"], string>> = {
   count_in_set: CLICK_UI,
   transport_seek:
     "seeking from the screen arrives with the timeline ruler (#49: 位置を指す場所が、まだ画面にない。帯の位置は、読むだけ)",
+  asset_add: ASSET_UI,
+  asset_remove: ASSET_UI,
+  asset_replace: ASSET_UI,
 };
 
 /**
@@ -22,6 +27,13 @@ export const cliOnly: Partial<Record<Command["type"], string>> = {
  * 決まりは上と同じ: ここに無い op は、画面のどこかから送られていなければならない。
  */
 export const cliOnlyRequests: Partial<Record<Request["op"], string>> = {
+  asset_import: ASSET_UI,
+  asset_locate: ASSET_UI,
+  asset_verify: ASSET_UI,
+  asset_unused: ASSET_UI,
+  asset_purge: ASSET_UI,
+  asset_restore: ASSET_UI,
+  asset_collect: ASSET_UI,
   meters:
     "画面には、同じ値が、アプリからひとりでに届く (src/api.ts の onMeters)。依頼の答えは、いつもプロジェクト全体を運ぶので、くり返し読むのには使わない",
 };

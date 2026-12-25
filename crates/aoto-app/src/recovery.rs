@@ -9,7 +9,10 @@
 //! - いまの文書の記録は `<文書の名前>.journal`。文書の名前は起動ごと・文書ごとに違うので、前の起動の記録を上書きしない。
 //! - 起動したときにフォルダにあった記録は、どれも前の起動が残したもの (生きているアプリは、排他を持っている)。
 //!   取り戻すか捨てるまで、そのまま残す。
+//! - まだ保存していない文書の音声ファイルは、記録の隣の `<文書の名前>.assets/`。**ここは、それを消さない**: 保存しても、捨てても、
+//!   終えても、消すのは記録だけ。記録のないフォルダは、次の起動が中のものを隔離し、30 日たってから消す ([`assets::retire`])。
 
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 use aoto_core::Session;
@@ -17,7 +20,7 @@ use aoto_file::recovery::{
     self, Entry, Folder, Journal, JournalError, Origin, Outline, COUNTED_BYTES_TOTAL,
     LOG_LIMIT_BYTES,
 };
-use aoto_file::Files;
+use aoto_file::{assets, AssetFolder, FileError, Files, Held, Identity, LeftFile, LOCK_WAIT};
 use aoto_ipc::{DocumentId, EditCount, Protection, Recoverable};
 
 /// 記録のファイルの拡張子。
@@ -38,6 +41,9 @@ pub const SYNC_EVERY: u64 = 16;
 /// ([`Protection::Degraded`])。取り戻すか捨てて合計が下がれば、次の編集からまた書き留める。
 /// 記録 1 つは、多くてもプロジェクトファイルの上限 (256 MiB) + 編集の行 (4 MiB) なので、これは 4 つぶんほど。
 pub const PENDING_LIMIT_BYTES: u64 = 1024 * 1024 * 1024;
+
+/// 1 度の起動で、隔離する前に中身を確かめる音声ファイルの、大きさの合計の目安。残りは、次の起動で。
+const RETIRED_BYTES: u64 = 512 * 1024 * 1024;
 
 /// 前の起動が残した記録 1 つ。
 #[derive(Debug)]
@@ -104,14 +110,82 @@ impl Recovery {
         }
         // 一覧の順は OS によって違う。
         pending.sort_by_key(|pending| pending.journal.to_string());
-        Ok(Self {
+        let recovery = Self {
             files,
             folder,
             pending,
             journal: None,
             since_sync: 0,
             fault: None,
-        })
+        };
+        recovery.retire_orphans();
+        Ok(recovery)
+    }
+
+    /// 記録のない文書の音声ファイルを隔離する (保存した・捨てた文書のもの、取り込んで記録する前に落ちたもの)。
+    /// 記録の名前のファイルがあれば、読めなくても触らない。できなくても、起動は続ける (次の起動が、また試す)。
+    fn retire_orphans(&self) {
+        let Ok(names) = self.folder.names() else {
+            return;
+        };
+        let keep = self.assets_on_disk().ok();
+        for name in &names {
+            let document = name.to_str().and_then(|name| name.strip_suffix(".assets"));
+            let Some(document) = document.and_then(|name| name.parse::<DocumentId>().ok()) else {
+                continue;
+            };
+            let journal = format!("{document}.{EXTENSION}");
+            if names.iter().any(|name| name.to_str() == Some(&journal)) {
+                continue;
+            }
+            let _ = self.assets_of(document).and_then(|folder| {
+                assets::retire(&*self.files, &folder, keep.as_ref(), RETIRED_BYTES)
+            });
+        }
+    }
+
+    /// ディスクにいまある記録すべて (いまの起動のものも) が指す音声ファイル。
+    ///
+    /// # Errors
+    ///
+    /// 1 つでも、読めない・終わりが欠けている・記録の名前なのにふつうのファイルでないものがあるとき。その理由。
+    pub(crate) fn assets_on_disk(&self) -> Result<BTreeSet<Identity>, Problem> {
+        let shown = self.folder.path().display();
+        if !self.folder.is_in_place() {
+            return Err(format!(
+                "the folder for unsaved work was moved or replaced ({shown}), so what unsaved work uses is unknown"
+            ));
+        }
+        let names = self.folder.names().map_err(|error| {
+            format!("the folder for unsaved work cannot be read ({shown}: {error})")
+        })?;
+        let mut used = BTreeSet::new();
+        for name in names {
+            let file = self.folder.path().join(name);
+            if file
+                .extension()
+                .is_none_or(|extension| extension != EXTENSION)
+            {
+                continue;
+            }
+            let unknown = |problem: &str| {
+                format!(
+                    "the unsaved work in {} cannot be read to its end ({problem}), so which audio files it uses \
+                     is unknown. Recover it or discard it first (`aoto --live show` lists it under \"recovery\")",
+                    file.display()
+                )
+            };
+            let regular = std::fs::symlink_metadata(&file).is_ok_and(|found| found.is_file());
+            if !regular {
+                return Err(unknown("it is not a file"));
+            }
+            let work = recovery::read(&file).map_err(|error| unknown(&error.to_string()))?;
+            if work.torn {
+                return Err(unknown("its last entry is cut short"));
+            }
+            used.extend(work.session.asset_contents());
+        }
+        Ok(used)
     }
 
     fn file_of(&self, document: DocumentId) -> PathBuf {
@@ -282,11 +356,49 @@ impl Recovery {
         self.erase(document);
     }
 
-    /// 文書 `document` の記録のファイルを消す。消せなければ、理由を覚えておく (次の起動で、前の起動の作業として並ぶ)。
+    /// 文書 `document` の記録のファイルを消す。音声ファイルには触らない。消せなければ、理由を覚えておく (次の起動で、前の起動の作業として並ぶ)。
     pub(crate) fn erase(&mut self, document: DocumentId) {
         if let Err(error) = recovery::remove(&*self.files, &self.file_of(document)) {
             self.fault = Some(error.to_string());
         }
+    }
+
+    /// まだ保存していない文書 `document` の、音声ファイルのフォルダ (`<文書の名前>.assets`)。
+    ///
+    /// # Errors
+    ///
+    /// 記録のフォルダを開けないとき。
+    pub(crate) fn assets_of(&self, document: DocumentId) -> Result<AssetFolder, FileError> {
+        AssetFolder::staging(self.folder.path(), &document.to_string())
+    }
+
+    /// 前の起動の、まだ保存していなかった文書 `journal` の音声ファイル (`contents`) を、取り戻した文書 `next` のものとして写す。
+    /// 返すのは、写せなかったもの。
+    pub(crate) fn hand_over(
+        &self,
+        journal: DocumentId,
+        next: DocumentId,
+        contents: &BTreeSet<Identity>,
+    ) -> Result<Vec<LeftFile>, FileError> {
+        let (from, to) = (self.assets_of(journal)?, self.assets_of(next)?);
+        // このフォルダは、記録のフォルダの排他が守っている。
+        let mut held = Held::default();
+        assets::bring(&*self.files, LOCK_WAIT, &from, &to, &mut held, contents)
+    }
+
+    /// 文書 `document` の音声ファイルのうち、行き先に写せなかったもの `left` を、片付けずに残すと書き付ける。
+    ///
+    /// # Errors
+    ///
+    /// 書き付けられないとき。
+    pub(crate) fn keep_behind(
+        &self,
+        document: DocumentId,
+        left: &[LeftFile],
+    ) -> Result<(), Problem> {
+        let folder = self.assets_of(document);
+        let kept = folder.and_then(|folder| assets::keep_behind(&*self.files, &folder, left));
+        kept.map_err(|error| error.to_string())
     }
 
     /// 記録の後始末ができなかった理由を覚えておく。

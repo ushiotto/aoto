@@ -3,7 +3,7 @@ mod reader;
 mod resample;
 mod writer;
 
-pub use reader::WavReader;
+pub use reader::{Encoding, WavReader};
 pub use resample::resample;
 pub use writer::{Format, WavWriter};
 

@@ -8,9 +8,9 @@ use proptest::prelude::*;
 
 use crate::ids::Raw;
 use crate::{
-    ClipId, ClipRef, Command, DeviceId, DeviceKind, DeviceRef, EmptySlots, LaunchMode,
-    LaunchQuantize, MixParam, NoteId, NoteRef, ParamId, ParamValue, Range, Ref, SceneId, SceneRef,
-    SongPosition, TrackId, TrackRef, LEGACY_CHAIN,
+    AssetId, AssetRef, AssetSource, ClipId, ClipRef, Command, DeviceId, DeviceKind, DeviceRef,
+    EmptySlots, Identity, LaunchMode, LaunchQuantize, MixParam, NoteId, NoteRef, ParamId,
+    ParamValue, Range, Ref, SceneId, SceneRef, SongPosition, TrackId, TrackRef, LEGACY_CHAIN,
 };
 
 /// enum の値すべてから選ぶ。値を足しても、ここは書き換えなくてよい。
@@ -125,6 +125,31 @@ fn mix_value(param: MixParam) -> impl Strategy<Value = f32> {
 
 fn note() -> impl Strategy<Value = NoteRef> {
     selector::<NoteId>(20)
+}
+
+fn asset() -> impl Strategy<Value = AssetRef> {
+    selector::<AssetId>(4)
+}
+
+/// アセットの中身。少ない種類から選ぶので、同じ中身が何度も出る。範囲の外の値も混ざる。
+fn asset_source() -> impl Strategy<Value = Box<AssetSource>> {
+    (
+        "[a-z]{0,6}",
+        0u8..3,
+        prop_oneof![8 => 40u64..400, 1 => Just(0)],
+        0u16..4,
+        prop::sample::select(vec![7_999, 44_100, 48_000, 768_001]),
+        0u64..20,
+    )
+        .prop_map(|(name, content, bytes, channels, sample_rate, frames)| {
+            Box::new(AssetSource {
+                name,
+                content: Identity::from_digest(bytes, [content; 32]),
+                channels,
+                sample_rate,
+                frames,
+            })
+        })
 }
 
 /// すべての編集コマンド (Undo / Redo を除く) を、通るものも通らないものも含めて作る。
@@ -243,6 +268,10 @@ pub fn edit() -> impl Strategy<Value = Command> {
         }),
         (track(), clip()).prop_map(|(track, scene)| Command::ClipClear { track, scene }),
         (0.0f64..1200.0).prop_map(|bpm| Command::TempoSet { bpm }),
+        asset_source().prop_map(|source| Command::AssetAdd { source }),
+        asset().prop_map(|asset| Command::AssetRemove { asset }),
+        (asset(), asset_source())
+            .prop_map(|(asset, source)| Command::AssetReplace { asset, source }),
         (
             0u8..70,
             prop::sample::select(&[0u8, 1, 2, 3, 4, 8, 16, 64, 128][..])
