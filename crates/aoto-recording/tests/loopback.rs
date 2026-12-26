@@ -6,7 +6,7 @@
 #![cfg(test)]
 
 use aoto_core::{
-    Beats, Bpm, Command, GapReason, Generation, Grid, PunchWindow, SampleRate, Session,
+    Beats, Bpm, Command, GapReason, Generation, Grid, PunchWindow, RecordEdge, SampleRate, Session,
     SongPosition, TakeEnd, TakeGap, TakeSummary, TakeTurn, TempoClock,
 };
 use aoto_engine::plan::RenderPlan;
@@ -65,6 +65,16 @@ impl Default for World {
 const EPOCH: f64 = 100.0 * SECOND;
 
 impl World {
+    /// 出力のフレームが、スピーカーから出る時刻。
+    fn emitted_at(&self, frame: u64) -> f64 {
+        self.output_at(frame) + self.output_latency as f64
+    }
+
+    /// 入力のフレームが、マイクに届いた時刻。
+    fn captured_at(&self, frame: u64) -> f64 {
+        self.input_at(frame) - self.input_latency as f64
+    }
+
     /// 出力のフレームの時刻 (デバイスの遅れの前)。
     fn output_at(&self, frame: u64) -> f64 {
         EPOCH + frame as f64 * SECOND / f64::from(self.output_rate)
@@ -83,11 +93,10 @@ impl World {
         (captured - self.input_at(0)) / (self.input_at(1) - self.input_at(0))
     }
 
-    fn shape(&self, channels: u16) -> Shape {
+    fn shape(&self) -> Shape {
         Shape {
             input_rate: self.input_rate,
             output_rate: self.output_rate,
-            channels,
             offset: self.offset,
             max_frames: u64::MAX,
         }
@@ -174,14 +183,16 @@ struct Accidents {
     /// この区間の入力のブロックは、デバイスが渡してこない。
     input_skips: Option<(f64, f64)>,
     full_at: Option<u64>,
-    /// この区間は、書くスレッドが動かない。
-    writer_sleeps: Option<(f64, f64)>,
+    /// これらの区間は、書くスレッドが動かない。
+    writer_sleeps: Vec<(f64, f64)>,
     max_frames: Option<u64>,
 }
 
 struct Run {
     recorder: Recorder<Memory>,
     cues: Cues,
+    /// エンジンが出した境の全部。
+    edges: Vec<RecordEdge>,
 }
 
 impl Run {
@@ -227,7 +238,7 @@ fn run_with(world: &World, script: &[(f64, Do)], seconds: f64, accidents: &Accid
     let (mut device, writer): (_, Captured) = capture(2, pick, 7, world.ring);
     let (cue_sender, mut cues) = cues();
     let mut cue_sender = Some(cue_sender);
-    let mut shape = world.shape(1);
+    let mut shape = world.shape();
     if let Some(limit) = accidents.max_frames {
         shape.max_frames = limit;
     }
@@ -237,8 +248,8 @@ fn run_with(world: &World, script: &[(f64, Do)], seconds: f64, accidents: &Accid
         ..Memory::default()
     };
     let mut recorder = Recorder::new(writer, shape, sink);
-    recorder.set_latencies(world.input_latency, world.output_latency);
 
+    let mut edges = Vec::new();
     let mut session = Session::default();
     let mut engine = Engine::new(world.output_rate);
     let plan_of = |session: &Session| {
@@ -297,6 +308,7 @@ fn run_with(world: &World, script: &[(f64, Do)], seconds: f64, accidents: &Accid
                     Do::Record => {
                         let transport = session.runtime().transport();
                         engine.record(RecordOrder {
+                            document: Generation::FIRST,
                             starts: transport.starts(),
                             seeks: transport.seeks(),
                             stops: transport.stops(),
@@ -314,16 +326,17 @@ fn run_with(world: &World, script: &[(f64, Do)], seconds: f64, accidents: &Accid
             sender.send(Cue::Clock {
                 frame: played,
                 at: Instant {
-                    nanos: nanos(world.output_at(played) + jitter),
+                    nanos: nanos(world.emitted_at(played) + jitter),
                     timed: true,
                 },
                 position,
             });
             let mut out = vec![0.0; output_block * 2];
             engine.render(&plan, &mut out);
-            engine
-                .record_edges()
-                .for_each(|edge| sender.send(Cue::Edge(edge)));
+            for edge in engine.record_edges() {
+                sender.send(Cue::Edge(edge));
+                edges.push(edge);
+            }
             played += output_block as u64;
             output_block = *output_blocks.next().expect("a size");
         } else if now == next_input {
@@ -336,7 +349,7 @@ fn run_with(world: &World, script: &[(f64, Do)], seconds: f64, accidents: &Accid
                 .flat_map(|frame| [-1.0, (frame + 1) as f32])
                 .collect();
             let at = Instant {
-                nanos: nanos(world.input_at(captured) + jitter),
+                nanos: nanos(world.captured_at(captured) + jitter),
                 timed: true,
             };
             if !within(accidents.input_skips, now) {
@@ -346,12 +359,18 @@ fn run_with(world: &World, script: &[(f64, Do)], seconds: f64, accidents: &Accid
             input_block = *input_blocks.next().expect("a size");
         } else {
             wake += world.pause as f64;
-            if !within(accidents.writer_sleeps, now) && recorder.step(&mut cues) == State::Over {
+            let mut sleeps = accidents.writer_sleeps.iter();
+            let asleep = sleeps.any(|span| within(Some(*span), now));
+            if !asleep && recorder.step(&mut cues) == State::Over {
                 break;
             }
         }
     }
-    Run { recorder, cues }
+    Run {
+        recorder,
+        cues,
+        edges,
+    }
 }
 
 fn at(beats: f64) -> SongPosition {
@@ -480,7 +499,7 @@ struct Bench(aoto_recording::Assembler);
 
 impl Bench {
     fn new() -> Self {
-        Self(aoto_recording::Assembler::new(World::default().shape(1)))
+        Self(aoto_recording::Assembler::new(World::default().shape(), 1))
     }
 
     fn time(block: u64) -> Instant {
@@ -576,7 +595,7 @@ fn an_overrun_at_the_very_end_is_reported() {
         channels: 1,
         ..Memory::default()
     };
-    let mut recorder = Recorder::new(writer, World::default().shape(1), sink);
+    let mut recorder = Recorder::new(writer, World::default().shape(), sink);
     sender.send(Cue::Edge(aoto_core::RecordEdge {
         frame: aoto_core::SampleFrame::new(0),
         latency: 0,
@@ -652,7 +671,7 @@ fn an_overrun_becomes_silence_of_its_length_and_later_sound_stays_in_time() {
         ..World::default()
     };
     let accidents = Accidents {
-        writer_sleeps: Some((2.0, 3.0)),
+        writer_sleeps: vec![(2.0, 3.0)],
         ..Accidents::default()
     };
     let run = run_with(&world, &simple(4.0), 7.0, &accidents);
@@ -849,7 +868,7 @@ fn a_silent_input_is_reported() {
         channels: 1,
         ..Memory::default()
     };
-    let mut recorder = Recorder::new(writer, World::default().shape(1), sink);
+    let mut recorder = Recorder::new(writer, World::default().shape(), sink);
     let mut engine = Engine::new(48_000);
     let mut session = Session::default();
     session.dispatch(&Command::TransportStart).expect("start");
@@ -861,6 +880,7 @@ fn a_silent_input_is_reported() {
     );
     let transport = session.runtime().transport();
     engine.record(RecordOrder {
+        document: Generation::FIRST,
         starts: transport.starts(),
         seeks: 0,
         stops: 0,
@@ -982,5 +1002,101 @@ proptest! {
         }
         prop_assert!(taken.summary.clip.expect("a turn").complete);
         prop_assert!(!run.cues.is_broken());
+    }
+
+    /// ループ・パンチ・テンポの変更・何度もの取りこぼしがあり、いつ・どう終わっても: 書かれるのは、エンジンの境が開いた区間
+    /// だけで、どのサンプルも、その拍が聞こえたときの入力か、欠けと言ったところの無音。
+    #[test]
+    fn whatever_happens_only_the_open_intervals_are_written_and_every_loss_is_told(
+        world in world(),
+        (start, length) in (0u32..1_500, 300u32..2_500),
+        window in proptest::option::of((0u32..1_500, 250u32..2_000)),
+        (tempo_at, bpm) in (0.0f64..5.0, 90.0f64..240.0),
+        (ends_at, ending) in (0.3f64..6.0, 0u8..3),
+        sleeps in proptest::collection::vec((0.0f64..6.0, 0.05f64..1.2), 0..4),
+        ring in prop_oneof![Just(400_000usize), 3_000usize..40_000],
+    ) {
+        let beats = |milli: u32| at(f64::from(milli) / 1_000.0);
+        let mut script = vec![
+            (0.0, Do::Edit(Command::LoopSet { start: beats(start), end: beats(start + length) })),
+            (0.0, Do::Edit(Command::LoopSetEnabled { enabled: true })),
+        ];
+        if let Some((from, length)) = window {
+            script.extend(punch(
+                f64::from(from) / 1_000.0,
+                f64::from(from + length) / 1_000.0,
+            ));
+        }
+        script.extend([(0.0, Do::Edit(Command::TransportStart)), (0.0, Do::Record)]);
+        let last = match ending {
+            0 => Do::Stop,
+            1 => Do::Edit(Command::TransportStop),
+            _ => Do::Edit(Command::TransportSeek { position: at(1.25) }),
+        };
+        let mut later = [(tempo_at, Do::Edit(Command::TempoSet { bpm })), (ends_at, last)];
+        later.sort_by(|a, b| a.0.total_cmp(&b.0));
+        script.extend(later);
+        // 録り始める前に動かした位置から録り続けることもあるので、最後には必ず終える。
+        script.push((7.0, Do::Stop));
+        // 終わりを頼んだあとも、録り終えた音を書く時間は、列が足りる。
+        let accidents = Accidents {
+            writer_sleeps: sleeps.iter().map(|(from, long)| (*from, from + long)).collect(),
+            ..Accidents::default()
+        };
+        let world = World { ring, ..world };
+        let run = run_with(&world, &script, 11.0, &accidents);
+        prop_assert!(!run.cues.is_broken());
+
+        // 境から、書かれるはずの区間 (聞こえる、出力のフレーム) を、組み立てを通さずに並べる。
+        let mut intervals: Vec<(u64, u64)> = Vec::new();
+        let mut open = None;
+        for edge in &run.edges {
+            if edge.closed.is_some() {
+                let from: u64 = open.take().expect("an open interval");
+                intervals.push((from, edge.frame.get()));
+            }
+            if edge.opened.is_some() {
+                open = Some(edge.frame.get());
+            }
+        }
+        let Some((origin, _)) = intervals.first().copied() else {
+            prop_assert_eq!(run.outcome(), &Outcome::Nothing);
+            prop_assert_eq!(run.samples(), &[] as &[f32]);
+            return Ok(());
+        };
+        let ratio = f64::from(world.input_rate) / f64::from(world.output_rate);
+        let place = |frame: u64| nanos((frame - origin) as f64 * ratio);
+        let taken = run.taken();
+        let heard = world.heard_by(origin) + f64::from(world.offset);
+        prop_assume!((heard.fract() - 0.5).abs() > 0.12 && heard > 0.0);
+        let sources: Vec<u64> = intervals
+            .iter()
+            .flat_map(|(from, to)| place(*from)..place(*to))
+            .collect();
+        let samples = run.samples();
+        prop_assert_eq!(samples.len(), sources.len());
+        prop_assert_eq!(taken.frames, sources.len() as u64);
+        prop_assert_eq!(Some(taken.summary.end), run.edges.last().and_then(|edge| edge.end));
+        let lost = |index: u64| {
+            let mut gaps = taken.gaps.iter();
+            gaps.any(|gap| (gap.at..gap.at + gap.frames).contains(&index))
+        };
+        for (index, (sample, source)) in samples.iter().zip(&sources).enumerate() {
+            if *sample == 0.0 {
+                prop_assert!(lost(index as u64), "{} is silent without a reason", index);
+            } else {
+                prop_assert!(!lost(index as u64));
+                prop_assert_eq!(f64::from(*sample), heard.round() + 1.0 + *source as f64);
+            }
+        }
+        prop_assert!(taken.gaps.iter().all(|gap| gap.why == GapReason::Overrun));
+        let (_, turns, _) = run.recorder.sink().finished.as_ref().expect("finished");
+        let lengths: Vec<u64> = turns.iter().map(|turn| turn.frames).collect();
+        let expected: Vec<u64> = intervals
+            .iter()
+            .map(|(from, to)| place(*to) - place(*from))
+            .filter(|frames| *frames > 0)
+            .collect();
+        prop_assert_eq!(lengths, expected);
     }
 }

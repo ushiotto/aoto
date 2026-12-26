@@ -37,7 +37,7 @@ pub trait Sink {
     /// 届いたと書き留めたフレーム数。
     fn durable(&self) -> u64;
 
-    /// 終わりを書き留める。
+    /// 終わりを書き留める。`gaps` は、欠けたところの全部 (書けなかった終わりの部分も)。
     ///
     /// # Errors
     ///
@@ -46,7 +46,7 @@ pub trait Sink {
         &mut self,
         summary: &TakeSummary,
         turns: &[TakeTurn],
-        missing: &[TakeGap],
+        gaps: &[TakeGap],
     ) -> Result<(), Self::Error>;
 }
 
@@ -99,9 +99,10 @@ impl<S: Sink> Recorder<S> {
     /// 1 秒ごとに届かせる録音。
     #[must_use]
     pub fn new(captured: Captured, shape: Shape, sink: S) -> Self {
+        let assembler = Assembler::new(shape, captured.channels());
         Self {
             captured,
-            assembler: Assembler::new(shape),
+            assembler,
             sink,
             samples: Vec::new(),
             pending: 0,
@@ -111,25 +112,26 @@ impl<S: Sink> Recorder<S> {
         }
     }
 
-    pub fn set_latencies(&mut self, input: u64, output: u64) {
-        self.assembler.set_latencies(input, output);
-    }
-
     /// 届いているものを片づける。
     pub fn step(&mut self, cues: &mut Cues) -> State {
         if self.outcome.is_some() {
             return State::Over;
         }
-        // 境を先に読む: 終わりを知ってから、音を書く。
+        // 相手がいなくなったかは、読む前に見る: 見たあとで読めば、いなくなる直前に送られたものも、全部読める。
+        let (output_gone, input_gone) = (cues.is_released(), self.captured.is_released());
         while let Some(cue) = cues.pop() {
             self.assembler.cue(cue);
         }
-        if cues.is_broken() || cues.is_released() {
-            self.assembler.output_ended(TakeEnd::OutputLost);
+        if output_gone || cues.is_broken() {
+            self.output_ended(cues, TakeEnd::OutputLost);
         }
         while let Some(block) = self.captured.pop(&mut self.samples) {
             self.assembler.block(block, &self.samples);
         }
+        if input_gone {
+            self.input_ended();
+        }
+        self.assembler.settle(self.captured.dropped_since());
         while self.trouble.is_none() {
             let Some(piece) = self.assembler.next_piece() else {
                 break;
@@ -177,7 +179,7 @@ impl<S: Sink> Recorder<S> {
                 self.trouble = Some(error.to_string());
             }
         }
-        // 終わりの境が来ないまま終わるなら (書けない、入力が止まった)、最後に聞いたところまでが、録るはずだった長さ。
+        // 終わりの境が来ないまま終わるなら (書けない、入力が止まった)、確かめたところまでが、録るはずだった長さ。
         self.assembler.finish(if self.trouble.is_some() {
             TakeEnd::WriteFailed
         } else {
@@ -188,12 +190,7 @@ impl<S: Sink> Recorder<S> {
         let summary = self.assembler.summary(frames, failed);
         let gaps = self.assembler.gaps(frames);
         let turns = self.assembler.turns(frames);
-        let missing: Vec<TakeGap> = gaps
-            .iter()
-            .filter(|gap| gap.at >= frames)
-            .copied()
-            .collect();
-        if let Err(error) = self.sink.finish(&summary, &turns, &missing) {
+        if let Err(error) = self.sink.finish(&summary, &turns, &gaps) {
             self.trouble.get_or_insert(error.to_string());
         }
         self.outcome = Some(Outcome::Take(Taken {

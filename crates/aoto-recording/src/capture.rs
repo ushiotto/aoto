@@ -23,7 +23,7 @@ pub struct Pick {
 /// コールバック 1 回ぶんの見出し。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Block {
-    /// 頭のフレームがマイクに届いた時刻。
+    /// 頭のフレームがマイクに届いた時刻 (補正済み。[`crate`] の「時刻」)。
     pub at: Instant,
     /// どの流れのものか。
     pub generation: u32,

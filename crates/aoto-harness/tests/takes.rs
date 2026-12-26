@@ -120,7 +120,6 @@ impl Desk {
         let shape = Shape {
             input_rate: RATE,
             output_rate: RATE,
-            channels: 2,
             offset: 0,
             max_frames: u64::MAX,
         };
@@ -128,8 +127,7 @@ impl Desk {
             takes: takes.clone(),
             writing: None,
         };
-        let mut recorder = Recorder::new(captured, shape, spool);
-        recorder.set_latencies(0, 0);
+        let recorder = Recorder::new(captured, shape, spool);
         Self {
             input,
             output,

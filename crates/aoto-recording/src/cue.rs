@@ -18,7 +18,8 @@ const RESERVED: usize = 512;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Cue {
-    /// 出力のフレーム `frame` は、時刻 `at` に出る。
+    /// 出力のフレーム `frame` は、時刻 `at` に、スピーカーから出る (補正済み。[`crate`] の「時刻」)。これより前のフレームの境は、
+    /// もう全部送ってある。
     Clock {
         frame: u64,
         at: Instant,
@@ -56,7 +57,12 @@ pub fn cues() -> (CueSender, Cues) {
 
 impl CueSender {
     /// 出力のコールバックから呼ぶ。待たず、確保しない。
+    ///
+    /// 境を 1 つでも落としたら、そのあとは何も送らない: 受け手は、並びに穴があると知らずに、先を信じてしまう。
     pub fn send(&mut self, cue: Cue) {
+        if self.broken.load(Ordering::Relaxed) {
+            return;
+        }
         let fits = matches!(cue, Cue::Edge(_)) || self.ring.slots() > RESERVED;
         if fits && self.ring.push(cue).is_err() {
             self.broken.store(true, Ordering::Release);
@@ -75,10 +81,10 @@ impl Cues {
         self.broken.load(Ordering::Acquire)
     }
 
-    /// 出力のコールバックが壊されたか。
+    /// 出力のコールバックが壊されたか。真になってから捨てれば、置き場を解放するのは、捨てたスレッドになる。
     #[must_use]
     pub fn is_released(&self) -> bool {
-        self.ring.is_abandoned()
+        self.ring.is_abandoned() && Arc::strong_count(&self.broken) == 1
     }
 
     /// 前の録音の残りを捨てて、次の録音に使えるようにする。

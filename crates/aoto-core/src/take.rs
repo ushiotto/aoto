@@ -124,6 +124,31 @@ pub struct TakeTurn {
     pub complete: bool,
 }
 
+impl TakeTurn {
+    /// テイクが `frames` フレームしか残らなかったときの周: 途中で切れた周は短くして、終わりまで録れたとは言わない。
+    /// 1 フレームも残らない周は、消える。
+    pub fn cut(turns: &mut Vec<Self>, frames: u64) {
+        turns.retain_mut(|turn| {
+            let kept = turn.frames.min(frames.saturating_sub(turn.start));
+            if kept < turn.frames {
+                turn.beats *= kept as f64 / turn.frames as f64;
+                turn.frames = kept;
+                turn.complete = false;
+            }
+            kept > 0
+        });
+    }
+
+    /// クリップにする周: 終わりまで録れた最後の周。1 つもなければ、いちばん長い周。
+    #[must_use]
+    pub fn pick(turns: &[Self]) -> Option<Self> {
+        let complete = turns.iter().rfind(|turn| turn.complete);
+        complete
+            .or(turns.iter().max_by_key(|turn| turn.frames))
+            .copied()
+    }
+}
+
 /// 終わったテイクについて、分かっていること。
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -131,7 +156,7 @@ pub struct TakeSummary {
     pub end: TakeEnd,
     /// 周の数。
     pub turns: u32,
-    /// クリップにする周: 終わりまで録れた最後の周。1 つもなければ、いちばん長い周。
+    /// クリップにする周 ([`TakeTurn::pick`])。
     pub clip: Option<TakeTurn>,
     /// 頭の位置を、出力と入力の時刻から決めたか。偽なら、デバイスが時刻を言わないので、届いた順から見積もった。
     pub timed: bool,
