@@ -270,6 +270,18 @@ fn a_take_cut_by_the_limit_says_so_whenever_the_end_arrives() {
     );
     let clip = bench.summary().clip.expect("a turn");
     assert_eq!((clip.frames, clip.complete), (4_800, false));
+    // 終わりまで録るはずだった周も、切れたら、録れたとは言わない。
+    let mut bench = Bench::new(limited);
+    bench.run(
+        200,
+        &[
+            open(0),
+            close(24_000),
+            (30_000, false, false, Some(TakeEnd::Asked)),
+        ],
+    );
+    let clip = bench.summary().clip.expect("a turn");
+    assert_eq!((clip.frames, clip.complete), (4_800, false));
     // ちょうど上限の長さなら、切れていない。
     let exact = Shape {
         max_frames: 24_000,
