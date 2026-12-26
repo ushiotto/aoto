@@ -97,6 +97,13 @@ function holds(command: Exclude<SentCommand, LineCommand>, between: Between): bo
     case "clip_set_loop":
     case "clip_set_loop_enabled":
     case "clip_set_sound":
+    case "clip_set_warp":
+    case "clip_set_warp_tempo":
+    case "clip_set_warp_bars":
+    case "clip_scale_warp":
+    case "warp_marker_add":
+    case "warp_marker_move":
+    case "warp_marker_remove":
       return sameClip(command, between) && sameClipSound(command, between);
     case "note_remove":
     case "note_move":

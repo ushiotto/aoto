@@ -192,3 +192,7 @@ export type { TransportState } from "./TransportState";
 export type { Unit } from "./Unit";
 export type { UnreadableTake } from "./UnreadableTake";
 export type { View } from "./View";
+export type { Warp } from "./Warp";
+export type { WarpMarker } from "./WarpMarker";
+export type { WarpMode } from "./WarpMode";
+export type { WarpScale } from "./WarpScale";

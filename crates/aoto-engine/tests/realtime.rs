@@ -1559,6 +1559,107 @@ fn audio_clips_cost_the_callback_no_allocation_and_no_free() {
     }
 }
 
+/// 伸び縮みさせる音も同じ: テンポと写しが変わり続け、写しを持つ計画が解放され、クリップが消えても、コールバックは確保も解放もしない。
+/// 写しは、発音がまだ読んでいるあいだに、制御側の控えから外れる。
+#[test]
+fn warped_clips_cost_the_callback_no_allocation_and_no_free() {
+    use aoto_core::{ClipParam, ClipRef};
+    use sampler_support::{sound, Studio, SR};
+
+    let (track, scene) = (2.into(), ClipRef::from(1));
+    let mut studio = Studio::new(4.0, &[]);
+    // 0.1 秒ごとの打音と、そのあいだの音。
+    let wave = |n: usize| 0.4 * (-((n % 4_800) as f64) / 900.0).exp() * (n as f64 * 0.05).cos();
+    let asset = studio.add(sound(
+        SR,
+        &[(0..60_000).map(wave).collect(), vec![0.1; 60_000]],
+    ));
+    let place = Command::ClipSetAudio {
+        track,
+        scene: 1.into(),
+        asset: asset.into(),
+        name: None,
+    };
+    studio.run(&[
+        Command::AudioTrackAdd {
+            name: "Loops".to_owned(),
+        },
+        Command::LaunchSetQuantize {
+            quantize: aoto_core::LaunchQuantize::None,
+        },
+    ]);
+    let (mut sender, mut receiver) = exchange(Capacity::of::<4>());
+    let mut engine = Engine::new(SR);
+    let mut planner = Planner::new(SR);
+    let mut out = vec![0.0_f32; 257 * 2];
+    let mut heard = 0;
+    for round in 0..120_u32 {
+        let marker = |frame, beat| Command::WarpMarkerAdd {
+            track,
+            scene,
+            frame,
+            beat: Some(beat),
+        };
+        let edits = match round % 8 {
+            0 => vec![
+                place.clone(),
+                Command::ClipSetWarpTempo {
+                    track,
+                    scene,
+                    bpm: 60.0 + f64::from(round),
+                },
+                Command::ClipLaunch { track, scene },
+            ],
+            1 => vec![Command::TempoSet {
+                bpm: 40.0 + f64::from(round) * 7.0,
+            }],
+            2 => vec![marker(10_000, 0.4)],
+            3 => vec![Command::TransportSeek {
+                position: aoto_core::SongPosition::Beats(1.3),
+            }],
+            4 => vec![Command::ClipSetSound {
+                track,
+                scene,
+                param: ClipParam::Transpose,
+                value: if round % 16 == 4 { 48.0 } else { -48.0 },
+            }],
+            5 => vec![Command::ClipSetLoopEnabled {
+                track,
+                scene,
+                enabled: true,
+            }],
+            6 => vec![Command::ClipSetWarp {
+                track,
+                scene,
+                enabled: false,
+            }],
+            _ => vec![Command::ClipClear { track, scene }],
+        };
+        studio.run(&edits);
+        let project = studio.session.project();
+        let sounds = project.assets.iter();
+        let sounds = sounds.map(|asset| aoto_pcm::SoundKey::from(&asset.source));
+        let samples = studio.shelf.lend(sounds);
+        let runtime = studio.session.runtime();
+        // 半分は、いつもの制御側から。半分は、作ってすぐに捨てられる制御側から。
+        let plan = if round % 2 == 0 {
+            let plan = planner.plan_with(Generation::FIRST, project, runtime, &samples);
+            plan.expect("room")
+        } else {
+            studio.plan()
+        };
+        sender.send(plan);
+        assert_no_alloc(|| {
+            for _ in 0..12 {
+                callback(&mut receiver, &mut engine, &mut out);
+            }
+        });
+        sender.reclaim();
+        heard += usize::from(out.iter().any(|x| *x != 0.0));
+    }
+    assert!(heard >= 80, "{heard}");
+}
+
 /// 弾いたサンプラーの音も同じ: 離したあとのワンショットを横取りしても、止めても、音を外した計画に替わっても、確保も解放もしない。
 #[test]
 fn played_sampler_notes_never_allocate_or_free() {

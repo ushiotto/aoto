@@ -551,11 +551,12 @@ fn difference(a: &[f64], b: &[f64]) -> f64 {
     pairs.map(|(a, b)| (a - b).abs()).fold(0.0, f64::max)
 }
 
-/// 頭出しをした音は、打音があれば、鳴らし続けたのとまったく同じ。どこへ頭出ししても、どの伸び縮みでも (立ち上げる 1 ms のあと)。
+/// 頭出しをした音は、手前 150 ms までに打音があれば、鳴らし続けたのとまったく同じ (立ち上げる 1 ms のあと)。どこへ頭出ししても、
+/// どの伸び縮みでも。
 #[test]
 fn a_seek_into_a_beat_equals_playing_through() {
     for ratio in [0.5, 0.8, 1.3, 2.0] {
-        let mut studio = with_clip(mono(drums(6_000, 40)), 64.0);
+        let mut studio = with_clip(mono(drums(3_000, 60)), 64.0);
         studio.run(&[source_tempo(SONG * ratio)]);
         studio.run(&around(12_000, 156_000));
         studio.run(&[launch(1)]);
@@ -660,6 +661,121 @@ fn a_loop_of_one_cycle_keeps_its_pitch() {
     let plain = play(&studio, 96_000);
     studio.run(&[source_tempo(77.0)]);
     assert_eq!(play(&studio, 96_000), plain);
+}
+
+/// 伸び縮みの端 (音のテンポ 20〜999 BPM) と、高さの端 (移調と微調整を両方) を、いっぺんに: 音は有限で、もとの音より大きく跳ねず、
+/// 途中で途切れず、終わりは拍のとおり。ブロックの切り方でも変わらない。
+#[test]
+fn the_extremes_stay_bounded_and_end_on_their_beat() {
+    let samples = drums(6_000, 7);
+    let most = samples.iter().fold(0.0_f64, |most, x| most.max(x.abs()));
+    for bpm in [20.0, 999.0] {
+        for side in [-1.0, 1.0] {
+            let mut studio = with_clip(mono(samples.clone()), 1_000.0);
+            studio.run(&[
+                source_tempo(bpm),
+                sound_of(ClipParam::Transpose, 48.0 * side),
+                sound_of(ClipParam::Fine, 100.0 * side),
+                launch(1),
+            ]);
+            let end = (samples.len() as f64 * bpm / SONG).round() as usize;
+            let out = left(&play(&studio, end + 5_000));
+            let case = format!("{bpm} BPM, {side}");
+            assert!(out.iter().all(|x| x.abs() <= most * 1.5), "{case}");
+            assert!(out[end + 1..].iter().all(|x| *x == 0.0), "{case}");
+            let quarter = end / 4;
+            for part in out[..end].chunks_exact(quarter) {
+                assert!(part.iter().any(|x| x.abs() > most * 0.02), "{case}");
+            }
+            let mut engine = Engine::new(SR);
+            let mut cut = Vec::new();
+            while cut.len() < end + 5_000 {
+                let run = (cut.len() % 611 + 1).min(end + 5_000 - cut.len());
+                cut.extend(left(&render(&mut engine, &studio.plan(), run)));
+            }
+            assert!(cut == out, "{case}");
+        }
+    }
+}
+
+/// 頭がいくら詰まっていても (検出の上限の 50 ms ごと)、6 分の 1 に縮めて頭が 8 ms ごとに来ても、鳴らせる頭は拍の上に来て、
+/// 音は大きくなりすぎない。
+#[test]
+fn a_sound_full_of_onsets_stays_on_the_grid() {
+    let (gap, count) = (2_500, 400);
+    let samples = clicks(gap, count);
+    let out = stretched(&samples, 1.0 / 6.0, &[]);
+    assert!(out.iter().all(|x| x.abs() < 1.4));
+    let place = |hit: usize| (hit as f64 * gap as f64 / 6.0).round() as usize;
+    let on_time = |hit: &usize| out[place(*hit)].abs() > 0.85;
+    let heard = (1..count - 1).filter(on_time).count();
+    assert!(heard > count * 9 / 10, "{heard}");
+}
+
+/// 止めれば 5 ms で消え、途中で跳ねない。別のクリップが引き継げば、その音は、1 ms のあと、はじめから鳴らしたものと同じ。
+#[test]
+fn stopping_and_taking_over_a_warped_clip_leave_no_click() {
+    let mut studio = with_clip(mono(tone(100.0, 0.5, 192_000)), 64.0);
+    let hit = studio.add(mono(drums(6_000, 8)));
+    let (track, scene) = (TRACK.into(), at(2));
+    studio.run(&[
+        Command::LaunchSetQuantize {
+            quantize: aoto_core::LaunchQuantize::None,
+        },
+        Command::ClipSetAudio {
+            track,
+            scene: 2.into(),
+            asset: hit.into(),
+            name: None,
+        },
+        Command::ClipSetWarpTempo {
+            track,
+            scene,
+            bpm: 90.0,
+        },
+        source_tempo(SONG * 1.4),
+        launch(1),
+    ]);
+    let (mut stopped, mut taken) = (Engine::new(SR), Engine::new(SR));
+    for engine in [&mut stopped, &mut taken] {
+        let _ = render(engine, &studio.plan(), 31_000);
+    }
+
+    studio.run(&[Command::TrackStop { track }]);
+    let out = left(&render(&mut stopped, &studio.plan(), 2_000));
+    let steepest = |out: &[f64]| {
+        let steps = out.windows(2).map(|it| (it[1] - it[0]).abs());
+        steps.fold(0.0, f64::max)
+    };
+    assert!(steepest(&out) < 0.012, "{}", steepest(&out));
+    assert!(out[300..].iter().all(|x| *x == 0.0));
+
+    studio.run(&[launch(2)]);
+    let out = left(&render(&mut taken, &studio.plan(), 40_000));
+    let alone = left(&render(&mut Engine::new(SR), &studio.plan(), 40_000));
+    assert!(power(&alone) > 1e-4);
+    let off = difference(&out[100..], &alone[100..]);
+    assert!(off < 1e-6, "{off}");
+}
+
+/// クリップのエンベロープは、曲の拍で進む: 伸び縮みは、値の動きを変えない。
+#[test]
+fn clip_envelopes_move_in_beats_of_the_song() {
+    let mut studio = with_clip(mono(vec![0.5; 96_000]), 4.0);
+    studio.run(&[source_tempo(SONG * 1.5)]);
+    studio.run(&[Command::EnvelopeSet {
+        track: TRACK.into(),
+        scene: at(1),
+        target: "track_mix/volume_db".parse().expect("target"),
+        points: ["0:0:hold", "2:-12:hold"]
+            .map(|point| point.parse().expect("point"))
+            .to_vec(),
+    }]);
+    studio.run(&[launch(1)]);
+    let out = left(&play(&studio, 90_000));
+    let soft = 0.5 * 10.0_f64.powf(-12.0 / 20.0);
+    assert!((out[40_000] - 0.5).abs() < 1e-3, "{}", out[40_000]);
+    assert!((out[70_000] - soft).abs() < 1e-3, "{}", out[70_000]);
 }
 
 /// 鳴らしている途中の操作。

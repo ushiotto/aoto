@@ -52,6 +52,9 @@ const SAMPLED_TINY: &str = "all_voices_sampled_in_tiny_loops";
 const CLIPS: &str = "all_tracks_audio_clips";
 const CLIPS_HIGH: &str = "all_tracks_audio_clips_two_octaves_up";
 const CLIPS_RESTARTING: &str = "all_tracks_audio_clips_restarting";
+const WARPED: &str = "all_tracks_warped_clips";
+const WARPED_HIGH: &str = "all_tracks_warped_clips_two_octaves_up";
+const WARPED_RESUMED: &str = "all_tracks_warped_clips_resumed";
 const RINGING: &str = "all_tracks_ringing";
 const WORST: &str = "all_notes_sounding";
 const WAITING: &str = "all_notes_waiting";
@@ -66,6 +69,8 @@ const FOLLOWING: &str = "all_tracks_following";
 
 /// [`RESUMED`] が書き出しを始める位置 (174 BPM・48 kHz で 1 拍と少し。4 拍のノートがすべて鳴っている)。
 const RESUMED_START: u64 = 20_000;
+/// [`WARPED_RESUMED`] が書き出しを始める位置: 頭の打音から、たどり直すつなぎの数の上限より遠いところ。
+const WARPED_START: u64 = 20_000;
 /// [`WRAPPING`] が書き出しを始める位置。ループの折り返し (174 BPM の 4 拍 = 66,206.9 フレーム) の少し手前で、
 /// 書き出す 1,024 フレームのうちに、すべてのノートの消音と次の回の発音が、同じフレームに来る。
 const WRAPPING_START: u64 = 65_536;
@@ -158,6 +163,9 @@ pub fn case_names() -> Result<Vec<String>, BuildError> {
             CLIPS,
             CLIPS_HIGH,
             CLIPS_RESTARTING,
+            WARPED,
+            WARPED_HIGH,
+            WARPED_RESUMED,
             RINGING,
             WORST,
             WRAPPING,
@@ -200,6 +208,8 @@ pub fn session(name: &str) -> Result<Option<Session>, BuildError> {
         CLIPS => Some(projects::all_tracks_looping_audio(0.0)?),
         CLIPS_HIGH => Some(projects::all_tracks_looping_audio(24.0)?),
         CLIPS_RESTARTING => Some(projects::all_tracks_restarting_audio()?),
+        WARPED | WARPED_RESUMED => Some(projects::all_tracks_warped_audio(0.0)?),
+        WARPED_HIGH => Some(projects::all_tracks_warped_audio(24.0)?),
         RINGING => Some(projects::all_tracks_full_of_resonance()?),
         WORST | RESUMED | WRAPPING => Some(projects::all_notes_sounding()?),
         LOOPING => Some(projects::all_notes_looping()?),
@@ -231,6 +241,8 @@ pub fn plan(name: &str, mode: Mode) -> Plan {
         (CROSSING | RINGING | FOLLOWING | SAMPLED | SAMPLED_HIGH, Mode::Full) => (8_192, 5),
         (ARPEGGIATED | ARPEGGIATED_FULL | ARPEGGIATED_WIDE, Mode::Full) => (16_384, 5),
         (SAMPLED_FAST | SAMPLED_TINY, Mode::Full) => (4_096, 3),
+        (WARPED_RESUMED, _) => (1_024, 10),
+        (WARPED | WARPED_HIGH, Mode::Full) => (65_536, 10),
         (
             BUSY | DEVICES | MOVING | ENVELOPED | ROUTED | KEYED | KEYED_TWICE | KEYED_MOVING
             | MASTERED,
@@ -250,6 +262,7 @@ pub fn plan(name: &str, mode: Mode) -> Plan {
             WRAPPING => WRAPPING_START,
             LOOPING => LOOPING_START,
             LAUNCHING => LAUNCHING_START,
+            WARPED_RESUMED => WARPED_START,
             _ => 0,
         },
         frames,
@@ -1012,6 +1025,9 @@ pub fn baseline_markdown(report: &Report) -> Result<String, serde_json::Error> {
          `all_tracks_audio_clips` は、上限の数のトラックすべてで、ステレオのオーディオクリップをループで鳴らし続けるもの、\n  \
          `all_tracks_audio_clips_two_octaves_up` は、それを 2 オクターブ上げたもの (1 フレームに 4 フレーム読む)、\n  \
          `all_tracks_audio_clips_restarting` は、4 オクターブ上げて、6 フレームごとに頭へ戻し続けるもの (いつも、前の音と混ぜている途中)、\n  \
+         `all_tracks_warped_clips` は、`all_tracks_audio_clips` のクリップを、ワープで 2 倍に伸ばしたもの、\n  \
+         `all_tracks_warped_clips_two_octaves_up` は、それを 2 オクターブ上げたもの、\n  \
+         `all_tracks_warped_clips_resumed` は、伸ばしたクリップを途中から鳴らし始めるもの (はじめのブロックで、つなぎをたどり直す)、\n  \
          `all_tracks_ringing` は、上限の数のトラックに上限の数のエフェクト\n  \
          (EQ とサチュレーターを交互に 15 個) を挿して鳴らし、止めたあとの余韻だけを測るもの、`all_notes_sounding` はコマンドが許す上限いっぱい\n  \
          (全トラックで上限の数のノートが同時に鳴る) のもの (`aoto-harness/src/projects.rs`)。\n\

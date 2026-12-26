@@ -2,7 +2,7 @@
 //!
 //! # 仕事の量は、いつも同じ
 //!
-//! 比べるのは、出力で見て 8 kHz ほどに粗くした波 (120 点まで) を、400 か所まで。そのあと、いちばん似たところのまわりだけを、細かく見る。
+//! 比べるのは、出力で見て 4 kHz ほどに粗くした波 (60 点) を、200 か所まで。そのあと、いちばん似たところのまわりだけを、細かく見る。
 //! 読む速さ (高さ) がどれだけ速くても遅くても、読むフレーム数と比べる回数は、これを超えない。
 //!
 //! # 同じ音なら、どの OS でも同じ場所
@@ -18,16 +18,19 @@ use aoto_pcm::{Sample, PAD_FRAMES};
 /// 位置の 1 フレーム。
 const ONE: f64 = 4_294_967_296.0;
 /// 粗く見るときの、出力で見たレート。
-const COARSE_HZ: f64 = 8_000.0;
+const COARSE_HZ: f64 = 4_000.0;
 /// 粗く見る点の数と、見る場所の数 (片側) の上限。
-const POINTS: usize = 128;
-const REACH: usize = 208;
+const POINTS: usize = 64;
+const REACH: usize = 104;
 /// 細かく見る点の数の上限。
 const DENSE: usize = 768;
+/// 細かく見る場所の数 (片側) の上限。
+const NEAR: i64 = 16;
 /// 粗い 1 点に読むフレーム数の上限。
-const TAPS: usize = 8;
-/// これより大きい差で似ているときだけ、狙った場所から遠いほうを選ぶ。
-const CLEARLY: f32 = 1e-3;
+const TAPS: usize = 4;
+/// これより大きい差で似ているときだけ、狙った場所から遠いほうを選ぶ。粗い刻み (0.25 ms) が山の頂上を外して失うぶん (150 Hz で 0.006) より
+/// 大きくする: 同じ高さの山のうち、たまたま刻みに合った遠いものへ飛ばない。
+const CLEARLY: f32 = 0.01;
 const LANES: usize = 8;
 
 /// 選んだ場所。
@@ -68,33 +71,26 @@ fn whole(at: f64) -> i64 {
     whole
 }
 
-/// 2 本の波の積の和と、`b` の 2 乗の和。足す順は決まっている。
+/// 2 本の波の積の和。足す順は決まっている。
 #[inline]
-fn products(a: &[f32], b: &[f32]) -> (f32, f32) {
-    let (mut both, mut own) = ([0.0_f32; LANES], [0.0_f32; LANES]);
+fn product(a: &[f32], b: &[f32]) -> f32 {
+    let mut sums = [0.0_f32; LANES];
     let (a, a_rest) = a.as_chunks::<LANES>();
     let (b, b_rest) = b.as_chunks::<LANES>();
     for (a, b) in a.iter().zip(b) {
-        for (((both, own), a), b) in both.iter_mut().zip(&mut own).zip(a).zip(b) {
-            *both += a * b;
-            *own += b * b;
+        for ((sum, a), b) in sums.iter_mut().zip(a).zip(b) {
+            *sum += a * b;
         }
     }
-    let (mut sum, mut power) = (both.iter().sum::<f32>(), own.iter().sum::<f32>());
-    for (a, b) in a_rest.iter().zip(b_rest) {
-        sum += a * b;
-        power += b * b;
-    }
-    (sum, power)
+    let rest = a_rest.iter().zip(b_rest).map(|(a, b)| a * b);
+    sums.iter().sum::<f32>() + rest.sum::<f32>()
 }
 
-/// `a` と `b` がどれだけ似ているか (-1 から 1。どちらかが無音なら 0)。
-fn likeness(a: &[f32], b: &[f32]) -> f32 {
-    let (sum, power) = products(a, b);
-    let (_, own) = products(a, a);
-    let scale = (power * own).sqrt();
+/// 積の和 `both` と、それぞれの 2 乗の和から、どれだけ似ているか (-1 から 1。どちらかが無音なら 0)。
+fn likeness(both: f32, powers: (f32, f32)) -> f32 {
+    let scale = (powers.0 * powers.1).sqrt();
     if scale > f32::MIN_POSITIVE {
-        sum / scale
+        both / scale
     } else {
         0.0
     }
@@ -127,20 +123,39 @@ impl<'a> Guide<'a> {
         }
     }
 
-    /// `frame` から `step` おきに、`out` の数だけ。ファイルの外は 0。
+    /// `frame` から `step` おきに、`out` の数だけ足す。ファイルの外は 0。
     fn read(&self, frame: i64, step: i64, out: &mut [f32]) {
+        let stride = usize::try_from(step).unwrap_or(1).max(1);
+        let start = self.origin + frame;
         for (column, scale) in [(Some(self.left), 1.0), (self.right, 0.5)] {
             let Some(column) = column else { continue };
-            let mut at = self.origin + frame;
-            for out in out.iter_mut() {
-                let index = usize::try_from(at).unwrap_or(usize::MAX);
-                *out += column.get(index).copied().unwrap_or(0.0) * scale;
-                at += step;
+            let first = usize::try_from(start).ok();
+            let inside =
+                first.and_then(|first| column.get(first..first + (out.len() - 1) * stride + 1));
+            match inside {
+                Some(run) if stride == 1 => {
+                    for (out, x) in out.iter_mut().zip(run) {
+                        *out += x * scale;
+                    }
+                }
+                Some(run) => {
+                    for (out, x) in out.iter_mut().zip(run.iter().step_by(stride)) {
+                        *out += x * scale;
+                    }
+                }
+                None => {
+                    let mut at = start;
+                    for out in out.iter_mut() {
+                        let index = usize::try_from(at).unwrap_or(usize::MAX);
+                        *out += column.get(index).copied().unwrap_or(0.0) * scale;
+                        at += step;
+                    }
+                }
             }
         }
     }
 
-    /// `frame` から、`step` フレームごとの平均 (読むのは、1 つにつき [`TAPS`] まで)。
+    /// `frame` から、`step` フレームごとの和 (読むのは、1 つにつき [`TAPS`] まで)。
     fn coarse(&self, frame: i64, step: i64, out: &mut [f32]) {
         let taps = step.clamp(1, TAPS as i64);
         for tap in 0..taps {
@@ -164,7 +179,14 @@ impl<'a> Guide<'a> {
         let reach = REACH as i64;
         let mut near = [0.0; POINTS + 2 * REACH];
         self.coarse(centre - reach * step, step, &mut near);
-        let (_, power) = products(own, own);
+        let power = product(own, own);
+        // どこからの和も、2 つの引き算で求められるように。
+        let mut powers = [0.0_f64; POINTS + 2 * REACH + 1];
+        let mut sum = 0.0;
+        for (total, x) in powers.iter_mut().skip(1).zip(&near) {
+            sum += f64::from(*x) * f64::from(*x);
+            *total = sum;
+        }
         let mut best = Best {
             at: centre,
             like: 0.0,
@@ -179,11 +201,14 @@ impl<'a> Guide<'a> {
                 }
                 let index = usize::try_from(reach + side).unwrap_or(0);
                 let there = near.get(index..index + points).unwrap_or_default();
-                let (sum, there) = products(own, there);
-                let scale = (there * power).sqrt();
-                if scale > f32::MIN_POSITIVE {
-                    best.see(at, sum / scale, CLEARLY);
-                }
+                let edge = |at: usize| powers.get(at).copied().unwrap_or(0.0);
+                #[expect(clippy::cast_possible_truncation, reason = "比べるのは 32-bit float")]
+                let own_power = (edge(index + points) - edge(index)) as f32;
+                best.see(
+                    at,
+                    likeness(product(own, there), (power, own_power)),
+                    CLEARLY,
+                );
             }
         }
         if best.like <= 0.0 {
@@ -192,63 +217,171 @@ impl<'a> Guide<'a> {
                 like: 0.0,
             };
         }
-        self.refine(aim, best, (step, speed), (low, high))
+        self.refine(aim, &best, (step, speed), (low, high))
     }
 
-    /// 粗く選んだ場所 `best` のまわりを、細かく見る。
+    /// 粗く選んだ場所 `best` のまわりを、出力の 1 フレームずつ見る。
     fn refine(
         &self,
         aim: &Aim,
-        best: Best,
+        best: &Best,
         (coarse, speed): (i64, f64),
         (low, high): (i64, i64),
     ) -> Match {
-        let from = aim.from >> 32;
-        let over = aim.over >> 32;
-        let look = |centre: i64, points: usize, (step, apart): (i64, i64), reach: i64| {
-            let mut own = [0.0; DENSE];
-            let own = own.get_mut(..points).unwrap_or_default();
-            self.read(from, step, own);
-            let like = |at: i64| {
-                let mut there = [0.0; DENSE];
-                let there = there.get_mut(..points).unwrap_or_default();
-                self.read(at, step, there);
-                likeness(own, there)
-            };
-            let mut best = Best {
-                at: centre,
-                like: like(centre),
-            };
-            for distance in 1..=reach {
-                for at in [centre - distance * apart, centre + distance * apart] {
-                    if (low..=high).contains(&at) {
-                        best.see(at, like(at), 0.0);
-                    }
+        let over = (aim.over >> 32).max(1);
+        let step = whole(speed).max(over.div_euclid(DENSE as i64) + 1);
+        let points = usize::try_from(over / step).unwrap_or(0).clamp(1, DENSE);
+        let reach = (coarse / step).clamp(1, NEAR);
+        let mut own = [0.0; DENSE];
+        let own = own.get_mut(..points).unwrap_or_default();
+        self.read(aim.from >> 32, step, own);
+        let power = product(own, own);
+        // 両隣も見るので、選べるところより 1 つ外まで読む。
+        let mut near = [0.0; DENSE + 2 * NEAR as usize + 2];
+        self.read(best.at - (reach + 1) * step, step, &mut near);
+        let like = |side: i64| {
+            let index = usize::try_from(side + reach + 1).unwrap_or(0);
+            let there = near.get(index..index + points).unwrap_or_default();
+            likeness(product(own, there), (power, product(there, there)))
+        };
+        let mut top = Best {
+            at: 0,
+            like: like(0),
+        };
+        for distance in 1..=reach {
+            for side in [-distance, distance] {
+                if (low..=high).contains(&(best.at + side * step)) {
+                    top.see(side, like(side), 0.0);
                 }
             }
-            (best, [-apart, apart].map(|side| like(centre + side)))
-        };
-        // 粗い 1 つぶんの中を、1/8 ずつ。
-        let points = usize::try_from(over / coarse).unwrap_or(0).clamp(1, POINTS);
-        let apart = (coarse / 8).max(1);
-        let (middle, _) = look(best.at, points, (coarse, apart), coarse / apart);
-        // 出力の 1 フレームずつ。ここからは、重なる音を、できるだけ余さず見る。
-        let dense = over.max(1).div_euclid(DENSE as i64) + 1;
-        let points = usize::try_from(over / dense).unwrap_or(0).clamp(1, DENSE);
-        let apart = whole(speed).max(1);
-        let (fine, _) = look(middle.at, points, (dense, apart), 2);
+        }
         // 1 フレームの中は、両隣を通る放物線の頂上。
-        let (top, [before, after]) = look(fine.at, points, (dense, apart), 0);
+        let (before, after) = (like(top.at - 1), like(top.at + 1));
         let bend = before - 2.0 * top.like + after;
         let within = if bend < 0.0 {
-            f64::from((0.5 * (before - after) / bend).clamp(-0.5, 0.5)) * apart as f64
+            f64::from((0.5 * (before - after) / bend).clamp(-0.5, 0.5)) * step as f64
         } else {
             0.0
         };
+        // 1 フレームに満たないぶんは、いまの位置のものを引き継ぐ (比べたのは、どちらもフレームちょうどの値)。
         let fraction = (aim.from & 0xFFFF_FFFF) + whole(within * ONE);
         Match {
-            at: (top.at << 32) + fraction,
+            at: ((best.at + top.at * step) << 32) + fraction,
             like: f64::from(top.like.clamp(0.0, 1.0)),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use aoto_core::{AssetSource, Identity};
+    use aoto_pcm::{Loader, Shelf, SoundKey};
+
+    use super::*;
+
+    const LONG: usize = 20_000;
+
+    fn rate() -> SampleRate {
+        SampleRate::new(48_000).expect("rate")
+    }
+
+    fn sample(left: &[f64], right: Option<&[f64]>) -> Sample {
+        let channels = if right.is_some() { 2 } else { 1 };
+        let mut loader = Loader::new(left.len() as u64, channels, rate()).expect("memory");
+        let right = right.unwrap_or_default();
+        let frames = left.iter().enumerate();
+        let samples: Vec<f64> = frames
+            .flat_map(|(n, x)| [Some(*x), right.get(n).copied()])
+            .flatten()
+            .collect();
+        loader.push(&samples);
+        let pcm = loader.finish().expect("sound");
+        let source = AssetSource {
+            name: "x.wav".to_owned(),
+            content: Identity::from_digest(1 << 20, [1; 32]),
+            channels,
+            sample_rate: 48_000,
+            frames: left.len() as u64,
+        };
+        let mut shelf = Shelf::new(1 << 24);
+        let room = shelf.reserve(pcm.bytes()).expect("room");
+        shelf.insert(room, source.content, pcm).expect("its room");
+        let samples = shelf.lend([SoundKey::from(&source)]);
+        samples.get(&source).expect("lent").clone()
+    }
+
+    /// 位置 `from` の続きに似たところを、`to` のまわり `reach` フレームで探す。
+    fn find(sample: &Sample, from: i64, to: i64, reach: i64) -> (f64, f64) {
+        let aim = Aim {
+            from: from << 32,
+            to: to << 32,
+            range: ((to - reach) << 32, (to + reach) << 32),
+            over: 720 << 32,
+        };
+        let Match { at, like } = Guide::new(sample, 0).nearest(&aim, 1.0, rate());
+        (at as f64 / ONE, like)
+    }
+
+    fn tone(period: f64) -> Vec<f64> {
+        let wave = |n: usize| 0.5 * (std::f64::consts::TAU * n as f64 / period).sin();
+        (0..LONG).map(wave).collect()
+    }
+
+    /// 同じくらい似た山がいくつもあれば、狙った場所にいちばん近いもの。
+    #[test]
+    fn a_periodic_sound_joins_at_the_nearest_equal_place() {
+        for period in [96.0, 240.0, 333.3, 500.0] {
+            let sample = sample(&tone(period), None);
+            for to in [6_000, 6_011, 6_050, 6_100] {
+                let (at, like) = find(&sample, 5_000, to, 1_200);
+                let turns = (at - 5_000.0) / period;
+                assert!(
+                    (turns - turns.round()).abs() * period < 0.01,
+                    "{period} {to}"
+                );
+                // もっと高い音では、粗い刻みが頂上を外すぶんが大きく、いくつか先の山のことがある。
+                let far = (at - to as f64).abs();
+                assert!(
+                    period < 300.0 || far <= period / 2.0 + 12.0,
+                    "{period} {to}: {at}"
+                );
+                assert!(like > 0.999);
+            }
+        }
+    }
+
+    /// 無音では、狙った場所そのもの。片側だけが無音でも。
+    #[test]
+    fn silence_joins_exactly_where_it_was_aimed() {
+        let silent = sample(&vec![0.0; LONG], None);
+        assert_eq!(find(&silent, 5_000, 7_001, 1_200), (7_001.0, 0.0));
+        let mut half = tone(100.0);
+        half[4_000..].fill(0.0);
+        assert_eq!(
+            find(&sample(&half, None), 1_000, 9_000, 1_200),
+            (9_000.0, 0.0)
+        );
+    }
+
+    /// 左右で逆さまの音でも、似た場所が見つかる。
+    #[test]
+    fn a_sound_that_cancels_in_mono_still_has_a_shape() {
+        let left = tone(240.0);
+        let right: Vec<f64> = left.iter().map(|x| -x).collect();
+        let (at, like) = find(&sample(&left, Some(&right)), 5_000, 6_200, 1_200);
+        assert!((at - 6_200.0).abs() < 0.01 && like > 0.999, "{at} {like}");
+    }
+
+    /// 選んでよい範囲の外は、いくら似ていても選ばない。ファイルの外を狙っても、答えは有限。
+    #[test]
+    fn the_place_stays_inside_the_range() {
+        let sample = sample(&tone(400.0), None);
+        for (from, to, reach) in [(5_000, 6_180, 50), (5_000, 6_180, 3), (100, -900, 700)] {
+            let (at, like) = find(&sample, from, to, reach);
+            assert!((at - to as f64).abs() <= reach as f64, "{to}: {at}");
+            assert!((0.0..=1.0).contains(&like));
+        }
+        let (at, _) = find(&sample, LONG as i64 + 5_000, LONG as i64 + 9_000, 1_000);
+        assert_eq!(at, LONG as f64 + 9_000.0);
     }
 }

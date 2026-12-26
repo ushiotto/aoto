@@ -90,3 +90,56 @@ impl Drop for Lender {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use aoto_core::{WarpMarker, WarpMode};
+
+    use super::{Arc, Lender, Warp};
+
+    fn warp(markers: &[(u64, f64)]) -> Warp {
+        let markers = markers.iter();
+        let markers = markers.map(|&(frame, beat)| WarpMarker { frame, beat });
+        Warp {
+            enabled: true,
+            mode: WarpMode::Beats,
+            markers: Arc::new(markers.collect()),
+        }
+    }
+
+    /// 貸した写しは、借りた側が全部捨てるまで、貸した側に残る: 最後の 1 つを捨てるのは、いつも貸した側。
+    #[test]
+    fn a_map_is_let_go_only_where_it_was_made() {
+        let mut lender = Lender::default();
+        let map = lender.lend(&warp(&[(0, 0.0), (48_000, 2.0)]));
+        let copy = map.clone();
+        lender.sweep();
+        assert_eq!(lender.count(), 1);
+        drop(map);
+        lender.sweep();
+        assert_eq!(lender.count(), 1);
+        drop(copy);
+        assert_eq!(lender.count(), 1);
+        lender.sweep();
+        assert_eq!(lender.count(), 0);
+
+        let map = lender.lend(&warp(&[(0, 0.0), (48_000, 2.0)]));
+        drop(lender);
+        assert_eq!(Arc::strong_count(&map.0), 2, "貸した側が先に終わっても");
+    }
+
+    #[test]
+    fn a_map_runs_at_the_speed_of_the_sound_only_when_it_does_so_everywhere() {
+        let mut lender = Lender::default();
+        // 120 BPM: 1 フレームに 1/24,000 拍。
+        let pace = 1.0 / 24_000.0;
+        let even = lender.lend(&warp(&[(0, 0.0), (24_000, 1.0), (96_000, 4.0)]));
+        assert!(even.runs_at(1.0, pace));
+        assert!(!even.runs_at(1.0, pace * 1.000_001));
+        assert!(even.runs_at(2.0, pace * 2.0), "同じだけ高くした音");
+        let uneven = lender.lend(&warp(&[(0, 0.0), (24_100, 1.0), (96_000, 4.0)]));
+        assert!(!uneven.runs_at(1.0, pace));
+        assert_eq!(even.frame_at(2.0), 48_000.0);
+        assert_eq!(even.beat_at(48_000.0), 2.0);
+    }
+}
