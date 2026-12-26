@@ -104,6 +104,10 @@ export function openEmpty(project: Project, selected: Slot | null): { track: Tra
   return at?.track.role === "audio" && at.slot.clip === null ? at : null;
 }
 
+/** 下の欄に、案内でないもの (クリップの中身か、置く音の一覧) が出るか。 */
+export const opensBelow = (project: Project, selected: Slot | null): boolean =>
+  openClip(project, selected) !== null || openEmpty(project, selected) !== null;
+
 /** 空のスロットに、音声ファイル `asset` のクリップを置く。空でなければ、アプリが断る。 */
 export const putSound = (at: Slot, asset: Asset): ScreenCommand => ({
   type: "clip_set_audio",

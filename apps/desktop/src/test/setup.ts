@@ -4,6 +4,7 @@ import { afterEach, expect, vi } from "vitest";
 import { forgetLeaks, leftovers, watchLeaks } from "./leaks";
 import { hasPointerCapture, releasePointerCapture, setPointerCapture } from "./pointerCapture";
 import { scrollIntoView } from "./scrolling";
+import { lowWindow } from "./lowWindow";
 
 /** jsdom にはない。大きさが変わったことは、伝えない (並べた大きさは、どれも 0)。 */
 class NoResize implements ResizeObserver {
@@ -12,6 +13,7 @@ class NoResize implements ResizeObserver {
   disconnect() {}
 }
 vi.stubGlobal("ResizeObserver", NoResize);
+vi.stubGlobal("matchMedia", lowWindow.query);
 
 Object.assign(Element.prototype, {
   scrollIntoView,
@@ -31,6 +33,7 @@ afterEach(async () => {
   });
   const left = leftovers();
   forgetLeaks();
+  lowWindow.set(false);
   setPointerCapture.mockClear();
   releasePointerCapture.mockClear();
   expect(

@@ -561,9 +561,6 @@ impl Renderer {
                 }
             }
         }
-        if core.tap.side.as_ref().is_some_and(OutputSide::is_done) {
-            core.tap.give_back();
-        }
         if let (Some(plan), Some(adopted), Some(resume)) =
             (plan, core.engine.adopted(), core.engine.resume_point())
         {

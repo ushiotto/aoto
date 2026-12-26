@@ -44,13 +44,16 @@
   /* 見出しの下の、音の行き先の行。リターンかグループのあるプロジェクトだけに出る (.session.routed)。 */
   --route-h: 20px;
   --strip-h: 272px;
+
+  /* 音作りのつまみをたたんだときの、帯の高さ (.desk.folded)。 */
+  --strip-folded-h: 142px;
   --row-min-h: 22px;
   --track-w: 150px;
   --scene-w: 130px;
   --session-pad: 12px;
 
-  /* セッションの領域の最小の高さ: 見出しと音作りを固定したまま、クリップが 3 段見える。 */
-  --session-min-h: calc(var(--head-h) + var(--strip-h) + 3 * (var(--row-min-h) + var(--gap)) + var(--gap));
+  /* セッションの領域の、見出しとクリップ 3 段の高さ。これに帯の高さを足したものが、最小の高さ。 */
+  --session-rows-h: calc(var(--head-h) + 3 * (var(--row-min-h) + var(--gap)) + var(--gap));
   --roll-bar-h: 48px;
   --chain-w: 372px;
 
@@ -893,7 +896,7 @@ button:disabled {
  * 行の高さは中身で決まる (grid の auto)。列はその高さいっぱいに伸びるので、sticky が端まで効く。
  */
 .session {
-  flex: 1 0 var(--session-min-h);
+  flex: 1 0 calc(var(--session-rows-h) + var(--strip-h));
   min-width: 0;
   margin: var(--session-pad);
   display: grid;
@@ -921,7 +924,7 @@ button:disabled {
 }
 
 .session.routed {
-  flex-basis: calc(var(--session-min-h) + var(--route-h));
+  flex-basis: calc(var(--session-rows-h) + var(--strip-h) + var(--route-h));
 }
 
 .tracks {
@@ -1361,6 +1364,11 @@ button:disabled {
 .busses button {
   height: 24px;
   padding: 0 6px;
+}
+
+.param .fold {
+  width: 36px;
+  font-size: 10px;
 }
 
 .param .switch[aria-pressed="true"] {
@@ -2260,4 +2268,38 @@ body.mapping [data-map] {
 
 .head.group .track-name:focus-visible {
   outline-color: var(--bg);
+}
+
+/* 音作りのつまみをたたんだ帯: ミキサーと、欄を開くボタンだけ。どの列も、下にそろえる。 */
+.folded .session {
+  flex-basis: calc(var(--session-rows-h) + var(--strip-folded-h));
+}
+
+.folded .session.routed {
+  flex-basis: calc(var(--session-rows-h) + var(--strip-folded-h) + var(--route-h));
+}
+
+.folded .slots > button {
+  scroll-margin-bottom: calc(var(--strip-folded-h) + var(--gap));
+}
+
+.folded .feeds-view {
+  max-height: calc(100cqh - var(--head-h) - var(--route-h) - var(--strip-folded-h) - 2 * var(--gap) - 10px);
+}
+
+.folded .strip {
+  height: var(--strip-folded-h);
+  justify-content: flex-end;
+  padding-bottom: 4px;
+}
+
+/* たたんだときは、足すボタンを 1 行に並べる。 */
+.folded .busses {
+  flex-direction: row;
+}
+
+.folded .busses button {
+  flex: 1;
+  padding: 0;
+  font-size: 10px;
 }
