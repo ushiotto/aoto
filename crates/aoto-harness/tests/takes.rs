@@ -62,11 +62,11 @@ impl Sink for Spool {
         &mut self,
         summary: &TakeSummary,
         turns: &[TakeTurn],
-        missing: &[TakeGap],
+        gaps: &[TakeGap],
     ) -> Result<(), TakeError> {
         self.writing
             .take()
-            .map_or(Ok(()), |writing| writing.finish(summary, turns, missing))
+            .map_or(Ok(()), |writing| writing.finish(summary, turns, gaps))
     }
 }
 

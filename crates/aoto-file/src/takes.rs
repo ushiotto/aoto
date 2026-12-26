@@ -19,7 +19,8 @@
 //!
 //! # 状態
 //!
-//! 最後の印が、テイクの状態 ([`TakeState`])。書いている途中 ([`Writing`]) のものだけが、続きを書ける: [`Writing::finish`] が使い切る。
+//! 印のうち、いちばん先のものが、テイクの状態 ([`TakeState`])。状態は、前には戻らない。書いている途中 ([`Writing`]) のものだけが、
+//! 続きを書ける: [`Writing::finish`] が使い切る。
 //!
 //! ```text
 //! Writing ──finish──▶ Finished ──(取り込んで参照を足した)──▶ Published
@@ -27,9 +28,20 @@
 //! どの状態からも、頼まれたら Abandoned ──▶ 消える
 //! ```
 //!
+//! # 持ち主
+//!
+//! テイクを変える (書く・行き先を書き留める・捨てる) には、持ち主 (`Owned`) が要る。テイクのフォルダそのものに掛ける排他 (`flock`)
+//! なので、持ち主は、ほかの aoto も含めて 1 人だけで、落ちれば外れる。[`Writing`] は、書いているあいだ持ち続ける: 録っている
+//! 途中のテイクは、誰も捨てられない。読むのには要らない。
+//!
+//! 行き先は 1 つだけ。同じ行き先なら、何度書き留めても同じで、違う行き先は断る ([`TakeError::AlreadyPublished`])。
+//!
+//! # 壊れた記録
+//!
 //! - **音の長さを言うのは、記録だけ。** `audio.pcm` が記録より長くても、その先は、届いたと確かめていないので使わない。
 //! - **勝手に消さない。** 起動の片付けはここに触らず、取り込んだあとも残す。消すのは [`Takes::discard`] (頼まれたとき) だけ。
-//! - 記録の壊れた行は、読み飛ばす。どの行も、それだけで意味が決まり、`durable` は通算なので、1 行が欠けても、後ろの行で足りる。
+//! - 記録の壊れた行は、読み飛ばす。`durable` は通算なので、1 行が欠けても、後ろの行で足りる。欠け (`gap`) は、そうはいかないので、
+//!   録り終えた行が全部をもう 1 度持つ。それもないのに、行の番号に穴があれば、そう言う ([`Stored::unexplained`])。
 
 use std::ffi::OsStr;
 use std::fs::File;
@@ -40,7 +52,7 @@ use std::sync::Arc;
 use aoto_core::{GapReason, TakeGap, TakeSummary, TakeTurn};
 use serde::{Deserialize, Serialize};
 
-use crate::dir::{ours_alone, Dir, Found, Look};
+use crate::dir::{ours_alone, Dir, Found, Look, Taken};
 use crate::recovery::line;
 use crate::{removal, Files};
 
@@ -86,8 +98,47 @@ pub struct Finished {
     pub frames: u64,
     pub summary: TakeSummary,
     pub turns: Vec<TakeTurn>,
-    /// 録れなかった終わりの部分 (`frames` の先)。
-    pub missing: Vec<TakeGap>,
+    /// 欠けたところの全部。録れなかった終わりの部分 (`frames` の先) も。
+    pub gaps: Vec<TakeGap>,
+}
+
+impl Finished {
+    /// 音が `frames` フレームしかなかったときの、終わり。欠けは `gaps`。
+    fn cut(&mut self, frames: u64, gaps: &[TakeGap]) {
+        self.frames = frames;
+        TakeTurn::cut(&mut self.turns, frames);
+        self.summary.turns = u32::try_from(self.turns.len()).unwrap_or(u32::MAX);
+        self.summary.clip = TakeTurn::pick(&self.turns);
+        self.gaps = gaps.to_vec();
+    }
+}
+
+/// 音が `there` フレームしかなかったときの欠け: そこまでのものと、なくなった残り (`frames` か、いちばん後ろの欠けの終わりまで)。
+fn cut_gaps(gaps: &[TakeGap], frames: u64, there: u64) -> Vec<TakeGap> {
+    let ends = gaps.iter().map(|gap| gap.at.saturating_add(gap.frames));
+    let asked = ends.fold(frames, u64::max);
+    let mut kept: Vec<TakeGap> = gaps
+        .iter()
+        .filter(|gap| gap.at < there)
+        .map(|gap| TakeGap {
+            frames: gap.frames.min(there - gap.at),
+            ..*gap
+        })
+        .collect();
+    kept.push(TakeGap {
+        at: there,
+        frames: asked.saturating_sub(there),
+        why: GapReason::Cut,
+    });
+    kept
+}
+
+/// テイクが入ったところ: 文書と、クリップの ID。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Published {
+    pub document: String,
+    pub clip: u64,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -97,12 +148,12 @@ enum Line {
     Gap(TakeGap),
     Durable { frames: u64 },
     Finished(Finished),
-    Published { document: String, clip: u64 },
+    Published(Published),
     Abandoned {},
 }
 
-/// テイクの状態 (最後の印)。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// テイクの状態。後ろのものほど先で、前には戻らない。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum TakeState {
     /// 書いている途中。書いている人がいなければ、途中で止まったもの。
     Writing,
@@ -121,7 +172,10 @@ pub struct Stored {
     /// 使えるフレーム数 (届いたと確かめたもの)。
     pub frames: u64,
     pub gaps: Vec<TakeGap>,
+    /// 記録に穴があり、録り終えた行もない: `gaps` のほかにも、無音で埋めたところがあるかもしれない。
+    pub unexplained: bool,
     pub finished: Option<Finished>,
+    pub published: Option<Published>,
     /// ディスクの上の大きさ (音と記録)。
     pub bytes: u64,
 }
@@ -173,6 +227,14 @@ pub enum TakeError {
     NoSuchTake { name: String },
     #[error("take {name}: its log cannot be read ({problem}). Nothing was changed")]
     Damaged { name: String, problem: String },
+    #[error("take {name} is still being written or changed. Nothing was changed")]
+    Busy { name: String },
+    #[error("take {name} is already in clip {} of document {}. Nothing was changed", place.clip, place.document)]
+    AlreadyPublished { name: String, place: Published },
+    #[error("take {name} is being thrown away. Nothing was changed")]
+    Abandoned { name: String },
+    #[error("take {name} is not the one that was read: another take has its name now")]
+    Replaced { name: String },
 }
 
 impl TakeError {
@@ -185,6 +247,44 @@ impl TakeError {
 #[derive(Debug, Clone)]
 pub struct Takes {
     dir: Arc<Dir>,
+}
+
+/// テイク 1 つの持ち主。これを持っている人だけが、テイクを変えられる (モジュールの説明の「持ち主」)。
+#[derive(Debug)]
+struct Owned {
+    name: String,
+    /// 排他は、このフォルダを閉じると外れる。
+    dir: Dir,
+}
+
+impl Owned {
+    fn claim(name: &str, dir: Dir) -> Result<Self, TakeError> {
+        let shown = dir.path().to_owned();
+        match dir.claim().map_err(TakeError::io(shown))? {
+            Taken::Yes => Ok(Self {
+                name: name.to_owned(),
+                dir,
+            }),
+            Taken::Busy => Err(TakeError::Busy {
+                name: name.to_owned(),
+            }),
+        }
+    }
+
+    /// 書き終えたテイクの記録に、1 行足して、届かせる。
+    fn mark(&self, files: &(impl Files + ?Sized), line: &Line) -> Result<(), TakeError> {
+        let log = OsStr::new(LOG);
+        let io = || TakeError::io(self.dir.shown(log));
+        let encoded = encode(0, line).map_err(io())?;
+        let mut file = self.dir.open_to_append(log).map_err(io())?;
+        ours_alone(&file.metadata().map_err(io())?)
+            .map_err(|what| io()(std::io::Error::other(what)))?;
+        // 前の行が、書きかけで切れていることがある。改行を先に書いて、くっつかないようにする。
+        files
+            .write(&mut file, format!("\n{encoded}").as_bytes())
+            .map_err(io())?;
+        files.sync(&file).map_err(io())
+    }
 }
 
 /// テイクの名前として使える文字列か: アプリが付ける名前 (`<16 進>.<番号>`) の文字だけ。パスにはならない。
@@ -200,9 +300,9 @@ impl Takes {
     pub(crate) fn open(files: &(impl Files + ?Sized), parent: &Dir) -> std::io::Result<Self> {
         let name = OsStr::new(FOLDER);
         match parent.make(name) {
-            Ok(()) => files.sync_dir(parent)?,
-            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
-            Err(error) => return Err(error),
+            Err(error) if error.kind() != std::io::ErrorKind::AlreadyExists => return Err(error),
+            // もうあっても、作った人が書き出す前に止まったのかもしれない。
+            _ => files.sync_dir(parent)?,
         }
         Ok(Self {
             dir: Arc::new(parent.enter_exactly(name)?),
@@ -227,14 +327,15 @@ impl Takes {
         }
         self.dir.make(OsStr::new(name)).map_err(io())?;
         let dir = self.dir.enter_exactly(OsStr::new(name)).map_err(io())?;
+        let owned = Owned::claim(name, dir)?;
         let made = (|| {
-            let audio = files.create(&dir, OsStr::new(AUDIO), PRIVATE_FILE)?;
-            let log = files.create(&dir, OsStr::new(LOG), PRIVATE_FILE)?;
+            let audio = files.create(&owned.dir, OsStr::new(AUDIO), PRIVATE_FILE)?;
+            let log = files.create(&owned.dir, OsStr::new(LOG), PRIVATE_FILE)?;
             Ok((audio, log))
         })();
         let (audio, log) = made.map_err(io())?;
         let mut writing = Writing {
-            name: name.to_owned(),
+            owned,
             shown: shown.clone(),
             channels: about.channels.max(1),
             files,
@@ -244,10 +345,11 @@ impl Takes {
             written: 0,
             durable: 0,
             gaps: Vec::new(),
+            failed: false,
         };
         writing.note(&Line::About(about.clone()))?;
         writing.files.sync(&writing.log).map_err(io())?;
-        writing.files.sync_dir(&dir).map_err(io())?;
+        writing.files.sync_dir(&writing.owned.dir).map_err(io())?;
         writing.files.sync_dir(&self.dir).map_err(io())?;
         Ok(writing)
     }
@@ -303,7 +405,10 @@ impl Takes {
     ///
     /// ないとき、記録が読めないとき。
     pub fn read(&self, name: &str) -> Result<Stored, TakeError> {
-        let dir = self.enter(name)?;
+        Self::read_in(&self.enter(name)?, name)
+    }
+
+    fn read_in(dir: &Dir, name: &str) -> Result<Stored, TakeError> {
         let shown = || dir.shown(OsStr::new(LOG));
         let damaged = |problem: &str| TakeError::Damaged {
             name: name.to_owned(),
@@ -311,6 +416,10 @@ impl Takes {
         };
         let mut text = Vec::new();
         match dir.find(OsStr::new(LOG), None) {
+            // 途中までを読んで済ませると、行き先の印を見落とす。
+            Ok(Found::File(_, found)) if found.len() > LOG_LIMIT_BYTES => {
+                return Err(damaged("it is too long"));
+            }
             Ok(Found::File(file, _)) => {
                 let read = file.take(LOG_LIMIT_BYTES).read_to_end(&mut text);
                 read.map_err(TakeError::io(shown()))?;
@@ -323,18 +432,27 @@ impl Takes {
         let mut state = TakeState::Writing;
         let mut frames = 0;
         let mut gaps = Vec::new();
-        let mut finished = None;
-        for line in lines(&text) {
+        let mut finished: Option<Finished> = None;
+        let mut published = None;
+        // 書き手の行には、続きの番号がある。飛んでいたら、あいだの行が読めなかった。
+        let (mut next, mut hole) = (0, false);
+        for (index, line) in lines(&text) {
+            if !matches!(line, Line::Published(_) | Line::Abandoned {}) {
+                hole |= index > next;
+                next = next.max(index.saturating_add(1));
+            }
             match line {
                 Line::About(it) => about = about.or(Some(it)),
                 Line::Gap(gap) => gap.append(&mut gaps),
                 Line::Durable { frames: upto } => frames = frames.max(upto),
                 Line::Finished(it) => {
-                    frames = it.frames;
-                    state = TakeState::Finished;
+                    state = state.max(TakeState::Finished);
                     finished = Some(it);
                 }
-                Line::Published { .. } => state = TakeState::Published,
+                Line::Published(it) => {
+                    state = state.max(TakeState::Published);
+                    published = published.or(Some(it));
+                }
                 Line::Abandoned {} => state = TakeState::Abandoned,
             }
         }
@@ -348,27 +466,30 @@ impl Takes {
             Ok(Look::File(stamp)) => stamp.bytes() / bytes_per_frame,
             _ => 0,
         };
-        // 欠けの行は、それを含む `durable` より先に届くことがある。
-        gaps.retain(|gap| gap.at < frames);
-        let missing = finished.iter().flat_map(|it: &Finished| &it.missing);
-        missing.for_each(|gap| gap.append(&mut gaps));
+        if let Some(it) = &finished {
+            frames = it.frames;
+            gaps.clone_from(&it.gaps);
+        } else {
+            // 欠けの行は、それを含む `durable` より先に届くことがある。
+            gaps.retain(|gap| gap.at < frames);
+        }
         if there < frames {
             // aoto ではない誰かが縮めたか、消したか。あるところまでは使える。
-            TakeGap {
-                at: there,
-                frames: frames - there,
-                why: GapReason::Cut,
-            }
-            .append(&mut gaps);
+            gaps = cut_gaps(&gaps, frames, there);
             frames = there;
+            if let Some(it) = &mut finished {
+                it.cut(there, &gaps);
+            }
         }
         Ok(Stored {
             name: name.to_owned(),
             state,
             frames,
             gaps,
+            unexplained: hole && finished.is_none(),
             finished,
-            bytes: size(&dir),
+            published,
+            bytes: size(dir),
             about,
         })
     }
@@ -377,9 +498,14 @@ impl Takes {
     ///
     /// # Errors
     ///
-    /// 読めないとき。
+    /// 読めないとき。読んだあとで捨てられて、同じ名前の別のテイクができていたとき。
     pub fn sound(&self, take: &Stored) -> Result<Sound, TakeError> {
         let dir = self.enter(&take.name)?;
+        if Self::read_in(&dir, &take.name)?.about != take.about {
+            return Err(TakeError::Replaced {
+                name: take.name.clone(),
+            });
+        }
         let audio = OsStr::new(AUDIO);
         match dir
             .find(audio, None)
@@ -398,11 +524,15 @@ impl Takes {
         }
     }
 
-    /// プロジェクトに入ったと書き留める。音は残す。
+    fn own(&self, name: &str) -> Result<Owned, TakeError> {
+        Owned::claim(name, self.enter(name)?)
+    }
+
+    /// プロジェクトに入ったと書き留める。音は残す。もう同じところに入っていれば、何もしない。
     ///
     /// # Errors
     ///
-    /// 書けないとき。
+    /// 書けないとき、まだ書いている人がいるとき、別のところに入っているとき、捨てる途中のとき。
     pub fn published(
         &self,
         files: &(impl Files + ?Sized),
@@ -410,42 +540,36 @@ impl Takes {
         document: &str,
         clip: u64,
     ) -> Result<(), TakeError> {
-        let dir = self.enter(name)?;
-        let line = Line::Published {
+        let owned = self.own(name)?;
+        let place = Published {
             document: document.to_owned(),
             clip,
         };
-        Self::mark(files, &dir, &line)
+        let take = Self::read_in(&owned.dir, name)?;
+        let name = take.name;
+        if take.state == TakeState::Abandoned {
+            return Err(TakeError::Abandoned { name });
+        }
+        match take.published {
+            Some(before) if before == place => Ok(()),
+            Some(place) => Err(TakeError::AlreadyPublished { name, place }),
+            None => owned.mark(files, &Line::Published(place)),
+        }
     }
 
     /// 頼まれたテイクを捨てる: 捨てると書き留めてから、消す。途中で止まったら、捨てる途中 ([`TakeState::Abandoned`]) として残る。
     ///
     /// # Errors
     ///
-    /// ないとき、消せないとき。
+    /// ないとき、消せないとき、まだ書いている人がいるとき。
     pub fn discard(&self, files: &(impl Files + ?Sized), name: &str) -> Result<(), TakeError> {
-        let dir = self.enter(name)?;
-        if matches!(dir.look(OsStr::new(LOG)), Ok(Look::File(_))) {
-            Self::mark(files, &dir, &Line::Abandoned {})?;
+        let owned = self.own(name)?;
+        if matches!(owned.dir.look(OsStr::new(LOG)), Ok(Look::File(_))) {
+            owned.mark(files, &Line::Abandoned {})?;
         }
-        let io = || TakeError::io(dir.path().to_owned());
-        removal::take(files, &self.dir, OsStr::new(name), &dir).map_err(io())?;
+        let io = || TakeError::io(owned.dir.path().to_owned());
+        removal::take(files, &self.dir, OsStr::new(name), &owned.dir).map_err(io())?;
         files.sync_dir(&self.dir).map_err(io())
-    }
-
-    /// 書き終えたテイクの記録に、1 行足して、届かせる。
-    fn mark(files: &(impl Files + ?Sized), dir: &Dir, line: &Line) -> Result<(), TakeError> {
-        let log = OsStr::new(LOG);
-        let io = || TakeError::io(dir.shown(log));
-        let encoded = encode(0, line).map_err(io())?;
-        let mut file = dir.open_to_append(log).map_err(io())?;
-        ours_alone(&file.metadata().map_err(io())?)
-            .map_err(|what| io()(std::io::Error::other(what)))?;
-        // 前の行が、書きかけで切れていることがある。改行を先に書いて、くっつかないようにする。
-        files
-            .write(&mut file, format!("\n{encoded}").as_bytes())
-            .map_err(io())?;
-        files.sync(&file).map_err(io())
     }
 }
 
@@ -465,21 +589,23 @@ fn encode(index: u64, entry: &Line) -> std::io::Result<String> {
     ))
 }
 
-/// 記録の、読める行。
-fn lines(text: &[u8]) -> impl Iterator<Item = Line> + '_ {
+/// 記録の、読める行と、その番号。
+fn lines(text: &[u8]) -> impl Iterator<Item = (u64, Line)> + '_ {
     text.split(|byte| *byte == b'\n').filter_map(|raw| {
         let raw = std::str::from_utf8(raw).ok()?;
         let (index, rest) = raw.split_once(' ')?;
         let (_, json) = rest.split_once(' ')?;
-        let whole = line(index.parse().ok()?, json);
-        (whole.trim_end() == rest).then(|| serde_json::from_str(json).ok())?
+        let index = index.parse().ok()?;
+        let whole = line(index, json);
+        let entry = (whole.trim_end() == rest).then(|| serde_json::from_str(json).ok())??;
+        Some((index, entry))
     })
 }
 
 /// 書いている途中のテイク。続きを書けるのは、これを持っている人だけ。
 #[derive(Debug)]
 pub struct Writing<F> {
-    name: String,
+    owned: Owned,
     shown: PathBuf,
     channels: u16,
     files: F,
@@ -491,12 +617,14 @@ pub struct Writing<F> {
     durable: u64,
     /// まだ書き留めていない欠け。
     gaps: Vec<TakeGap>,
+    /// 書けなかったことがある。どこまで書けたか分からないので、続きは書かない。
+    failed: bool,
 }
 
 impl<F: Files> Writing<F> {
     #[must_use]
     pub fn name(&self) -> &str {
-        &self.name
+        &self.owned.name
     }
 
     fn note(&mut self, entry: &Line) -> Result<(), TakeError> {
@@ -519,7 +647,7 @@ impl<F: Files> Writing<F> {
         for sample in samples {
             bytes.extend_from_slice(&sample.to_le_bytes());
         }
-        self.write(&bytes)?;
+        self.once(|this| this.write(&bytes))?;
         self.written += samples.len() as u64 / u64::from(self.channels);
         Ok(())
     }
@@ -537,7 +665,7 @@ impl<F: Files> Writing<F> {
             .saturating_mul(BYTES_PER_SAMPLE * u64::from(self.channels));
         while left > 0 {
             let some = usize::try_from(left).map_or(SILENCE.len(), |left| left.min(SILENCE.len()));
-            self.write(SILENCE.get(..some).unwrap_or_default())?;
+            self.once(|this| this.write(SILENCE.get(..some).unwrap_or_default()))?;
             left -= some as u64;
         }
         self.written += gap.frames;
@@ -550,12 +678,30 @@ impl<F: Files> Writing<F> {
             .map_err(TakeError::io(self.shown.join(AUDIO)))
     }
 
+    /// 書く。1 度でも失敗したら、そのあとは何もせずに断る。
+    fn once(
+        &mut self,
+        write: impl FnOnce(&mut Self) -> Result<(), TakeError>,
+    ) -> Result<(), TakeError> {
+        if self.failed {
+            let why = std::io::Error::other("an earlier write failed");
+            return Err(TakeError::io(self.shown.clone())(why));
+        }
+        let done = write(self);
+        self.failed = done.is_err();
+        done
+    }
+
     /// 書いた音をディスクに届かせてから、そこまで届いたと書き留めて、それも届かせる。
     ///
     /// # Errors
     ///
     /// 届かせられないとき。届いたと言うのは、前のところまで。
     pub fn checkpoint(&mut self) -> Result<(), TakeError> {
+        self.once(Self::settle)
+    }
+
+    fn settle(&mut self) -> Result<(), TakeError> {
         if self.written == self.durable {
             return Ok(());
         }
@@ -581,7 +727,7 @@ impl<F: Files> Writing<F> {
         self.durable
     }
 
-    /// 録り終えたと書き留める。長さは、届いたと書き留めたところまで。`missing` は、録れなかった終わりの部分。
+    /// 録り終えたと書き留める。長さは、届いたと書き留めたところまで。`gaps` は、欠けたところの全部。
     ///
     /// # Errors
     ///
@@ -590,7 +736,7 @@ impl<F: Files> Writing<F> {
         mut self,
         summary: &TakeSummary,
         turns: &[TakeTurn],
-        missing: &[TakeGap],
+        gaps: &[TakeGap],
     ) -> Result<(), TakeError> {
         // 失敗したあとの行は、書きかけの行にくっつかないように。
         let io = || TakeError::io(self.shown.join(LOG));
@@ -599,7 +745,7 @@ impl<F: Files> Writing<F> {
             frames: self.durable,
             summary: *summary,
             turns: turns.to_vec(),
-            missing: missing.to_vec(),
+            gaps: gaps.to_vec(),
         }))?;
         let io = TakeError::io(self.shown.join(LOG));
         self.files.sync(&self.log).map_err(io)

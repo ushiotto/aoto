@@ -6,8 +6,8 @@
 
 use aoto_core::{Beats, GapReason, RecordEdge, SampleFrame, TakeEnd, TakeGap, TakeSummary};
 use aoto_recording::{
-    capture, cues, Assembler, Block, Cue, CueSender, Cues, Instant, Outcome, Pick, Piece, Recorder,
-    Shape, Sink, State,
+    capture, cues, Assembler, Block, Cue, Cues, Instant, Outcome, Pick, Piece, Recorder, Shape,
+    Sink, State,
 };
 
 const BLOCK: u64 = 480;
@@ -139,6 +139,13 @@ impl Bench {
     }
 }
 
+/// 書かれたものが `expected` と同じか (違うときは、長さだけを言う)。
+#[track_caller]
+fn assert_same(written: &[f32], expected: &[f32]) {
+    let same = written == expected;
+    assert!(same, "{} frames, not {}", written.len(), expected.len());
+}
+
 /// 入力のフレーム `frames` の、書かれるはずの値。
 fn heard(frames: std::ops::Range<u64>) -> Vec<f32> {
     frames.map(|frame| (frame + 1) as f32).collect()
@@ -168,7 +175,7 @@ fn only_the_open_intervals_are_written() {
     twice.run(500, &edges);
     assert!(twice.assembler.is_done());
     let expected = [heard(24_000..48_000), heard(120_000..144_001)].concat();
-    assert!(twice.written == expected, "{}", twice.written.len());
+    assert_same(&twice.written, &expected);
     let turns = twice.assembler.turns(u64::MAX);
     let found: Vec<(u64, u64, bool)> = turns
         .iter()
@@ -194,7 +201,7 @@ fn nothing_is_written_beyond_what_the_output_confirmed() {
     bench.input(250..350);
     bench.drain();
     assert!(bench.assembler.is_done());
-    assert!(bench.written == heard(0..96_000));
+    assert_same(&bench.written, &heard(0..96_000));
     assert_eq!(bench.summary().end, TakeEnd::Asked);
 }
 
@@ -238,7 +245,7 @@ fn a_turn_after_the_latency_dropped_starts_from_sound_that_was_already_used() {
     bench.input(210..400);
     bench.drain();
     let expected = [heard(960..96_960), heard(96_000..120_000)].concat();
-    assert!(bench.written == expected, "{}", bench.written.len());
+    assert_same(&bench.written, &expected);
 }
 
 /// 上限で切れたら、頼まれた終わりが先に分かっていても、切れたと言う。
@@ -256,7 +263,7 @@ fn a_take_cut_by_the_limit_says_so_whenever_the_end_arrives() {
     let mut bench = Bench::new(limited);
     bench.run(200, &[open(0), (24_000, true, false, Some(TakeEnd::Asked))]);
     assert!(bench.assembler.is_done());
-    assert!(bench.written == heard(0..4_800));
+    assert_same(&bench.written, &heard(0..4_800));
     assert_eq!(
         (bench.summary().end, bench.gaps()),
         (TakeEnd::TooLong, vec![cut])
@@ -293,7 +300,7 @@ fn a_single_time_that_is_off_is_neither_a_gap_nor_a_drift() {
             bench.input_at(at, 0);
             bench.drain();
         }
-        assert!(bench.written == heard(0..96_000), "{off}");
+        assert_same(&bench.written, &heard(0..96_000));
         let summary = bench.summary();
         assert_eq!(
             (bench.gaps(), summary.slip_frames),
@@ -328,8 +335,8 @@ fn a_step_that_stays_is_a_gap_from_exactly_five_milliseconds() {
         let expected = if frames > 0 { vec![gap] } else { vec![] };
         assert_eq!(bench.gaps(), expected);
         let after = 72_000 + usize::try_from(frames).expect("small");
-        assert!(bench.written[..72_000] == heard(0..72_000));
-        assert!(bench.written[after..] == heard(72_000..96_000 - frames));
+        assert_same(&bench.written[..72_000], &heard(0..72_000));
+        assert_same(&bench.written[after..], &heard(72_000..96_000 - frames));
     }
 }
 
@@ -441,7 +448,7 @@ fn edges_out_of_order_end_the_take_instead_of_guessing() {
         bench.output(101..300);
         bench.drain();
         assert!(bench.assembler.is_done(), "{wrong:?}");
-        assert!(bench.written == heard(0..48_000), "{wrong:?}");
+        assert_same(&bench.written, &heard(0..48_000));
         assert_eq!(bench.summary().end, TakeEnd::OutputLost, "{wrong:?}");
     }
 }
@@ -482,10 +489,6 @@ impl Sink for Kept {
 }
 
 const MONO: Pick = Pick { first: 0, count: 1 };
-
-fn send(sender: &mut CueSender, cues: &[Cue]) {
-    cues.iter().for_each(|cue| sender.send(*cue));
-}
 
 fn taken(recorder: &Recorder<Kept>) -> &aoto_recording::Taken {
     match recorder.outcome() {
@@ -565,10 +568,7 @@ fn an_edge_sent_just_before_the_sender_went_away_is_used() {
         sender.send(clock(block));
         device.fill(&[0.5; 480], time(block));
     }
-    send(
-        &mut sender,
-        &[Cue::Edge(edge(71_900, true, false, Some(TakeEnd::Asked)))],
-    );
+    sender.send(Cue::Edge(edge(71_900, true, false, Some(TakeEnd::Asked))));
     drop(sender);
     drop(device);
     assert!(cues.is_released());

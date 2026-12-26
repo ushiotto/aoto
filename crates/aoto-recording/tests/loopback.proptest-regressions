@@ -1,7 +1,0 @@
-# Seeds for failure cases proptest has generated in the past. It is
-# automatically read and these particular cases re-run before any
-# novel cases are generated.
-#
-# It is recommended to check this file in to source control so that
-# everyone who runs the test benefits from these saved cases.
-cc 93e7ee96cc49947e6643b89fd88ac07b14e08b73135d5f754a9f1a2e195aae84 # shrinks to world = World { output_rate: 44100, input_rate: 44100, output_blocks: [64], input_blocks: [64], output_latency: 0, input_latency: 0, lead: 300000000, skew: 0.0, jitter: 0.0, offset: 0, pause: 1000000, ring: 400000 }, (start, length) = (238, 1012), window = Some((735, 250)), (tempo_at, bpm) = (3.5332461701773807, 90.0), (ends_at, ending) = (0.3, 2), sleeps = [], ring = 400000

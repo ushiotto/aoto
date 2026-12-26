@@ -1,7 +1,7 @@
 //! 録音したテイク: どこで止まっても・何が失敗しても・電源が切れても、届いたと言ったところまでが、ビットまで同じに残る。
 
 use std::cell::{Cell, RefCell};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsStr;
 use std::fs::File;
 use std::os::unix::fs::MetadataExt as _;
@@ -16,9 +16,9 @@ use aoto_file::{Dir, Disk, Files, Progress, Replace, LOCK_WAIT};
 
 use crate::faults::{Fault, Faulty, Folder, Op};
 
-const NAME: &str = "0123456789abcdef.1";
+pub(crate) const NAME: &str = "0123456789abcdef.1";
 
-fn about() -> About {
+pub(crate) fn about() -> About {
     About {
         version: TAKE_VERSION,
         document: "0123456789abcdef.0".to_owned(),
@@ -33,7 +33,7 @@ fn about() -> About {
     }
 }
 
-const SUMMARY: TakeSummary = TakeSummary {
+pub(crate) const SUMMARY: TakeSummary = TakeSummary {
     end: TakeEnd::Asked,
     turns: 1,
     clip: None,
@@ -48,12 +48,12 @@ fn frame(frame: u64) -> [f32; 2] {
     [frame as f32 + 0.25, -(frame as f32) - 0.5]
 }
 
-fn sound(frames: std::ops::Range<u64>) -> Vec<f32> {
+pub(crate) fn sound(frames: std::ops::Range<u64>) -> Vec<f32> {
     frames.flat_map(frame).collect()
 }
 
 /// 欠けたところ (100 フレームめから 50 フレーム)。
-const GAP: TakeGap = TakeGap {
+pub(crate) const GAP: TakeGap = TakeGap {
     at: 100,
     frames: 50,
     why: GapReason::Overrun,
@@ -77,24 +77,24 @@ fn assets_of(folder: &Folder) -> AssetFolder {
     AssetFolder::of_project(&folder.song()).expect("folder")
 }
 
-struct Place {
+pub(crate) struct Place {
     folder: Folder,
-    recovery: recovery::Folder,
+    pub(crate) recovery: recovery::Folder,
 }
 
 impl Place {
-    fn new(name: &str) -> Self {
+    pub(crate) fn new(name: &str) -> Self {
         let folder = Folder::new(name);
         let recovery =
             recovery::Folder::open(&Disk, &folder.dir.join("recovery")).expect("recovery");
         Self { folder, recovery }
     }
 
-    fn takes(&self) -> Takes {
+    pub(crate) fn takes(&self) -> Takes {
         self.recovery.takes(&Disk).expect("takes")
     }
 
-    fn path(&self) -> PathBuf {
+    pub(crate) fn path(&self) -> PathBuf {
         self.folder.dir.join("recovery/takes").join(NAME)
     }
 
@@ -134,13 +134,13 @@ impl Place {
 
 /// 録音 1 本ぶん。どこかで失敗したら、書くスレッドと同じように、終わりだけを書こうとしてやめる。
 /// 返すのは、届いたと言われたフレーム数と、最後まで通ったか。
-fn record(files: &impl Files, takes: &Takes) -> (u64, bool) {
+pub(crate) fn record(files: &impl Files, takes: &Takes) -> (u64, bool) {
     let (durable, wrote, finished) = attempt(files, takes);
     (durable, wrote && finished)
 }
 
 /// [`record`] の、書けたかと、終わりを書き留められたかを、分けて返すもの。
-fn attempt(files: &impl Files, takes: &Takes) -> (u64, bool, bool) {
+pub(crate) fn attempt(files: &impl Files, takes: &Takes) -> (u64, bool, bool) {
     let Ok(mut writing) = takes.begin(files, NAME, &about()) else {
         return (0, false, false);
     };
@@ -161,11 +161,12 @@ fn attempt(files: &impl Files, takes: &Takes) -> (u64, bool, bool) {
         beats: 1.0,
         complete: false,
     };
-    let finished = writing.finish(&summary, &[turn], &[]);
+    let gaps: &[TakeGap] = if durable > GAP.at { &[GAP] } else { &[] };
+    let finished = writing.finish(&summary, &[turn], gaps);
     (durable, wrote.is_ok(), finished.is_ok())
 }
 
-fn write(writing: &mut Writing<&impl Files>) -> Result<(), TakeError> {
+pub(crate) fn write(writing: &mut Writing<&impl Files>) -> Result<(), TakeError> {
     writing.samples(&sound(0..60))?;
     writing.checkpoint()?;
     writing.samples(&sound(60..100))?;
@@ -289,6 +290,8 @@ fn whatever_stops_the_writer_what_was_durable_is_a_usable_take() {
 struct Volatile {
     /// i ノードごとの、最後に届かせたときの長さ。
     synced: RefCell<BTreeMap<u64, u64>>,
+    /// 中の名前を届かせたフォルダ。
+    named: RefCell<BTreeSet<PathBuf>>,
     /// あと何回の操作で止まるか。
     left: Cell<usize>,
 }
@@ -326,8 +329,10 @@ impl Files for Volatile {
         Err(std::io::ErrorKind::Unsupported.into())
     }
 
-    fn sync_dir(&self, _: &Dir) -> std::io::Result<()> {
-        self.step()
+    fn sync_dir(&self, dir: &Dir) -> std::io::Result<()> {
+        self.step()?;
+        self.named.borrow_mut().insert(dir.path().to_owned());
+        Ok(())
     }
 
     fn relocate(&self, _: &Dir, _: &OsStr, _: &Dir, _: &OsStr) -> std::io::Result<()> {
@@ -342,8 +347,13 @@ impl Files for Volatile {
 #[test]
 fn a_power_loss_never_leaves_a_log_that_promises_more_than_the_audio() {
     for steps in 0..40 {
-        // 音のほうだけ・両方とも、届かせていないぶんが失われる。
-        for lost in [&["audio.pcm"][..], &["audio.pcm", "take.log"]] {
+        // 音のほうだけ・両方とも、届かせていないぶんが、全部か半分 (行の途中まで) 失われる。
+        for (lost, kept) in [
+            (&["audio.pcm"][..], 0),
+            (&["audio.pcm", "take.log"], 0),
+            (&["take.log"], 2),
+            (&["audio.pcm", "take.log"], 2),
+        ] {
             let place = Place::new("take-power");
             let disk = Volatile::default();
             disk.left.set(steps);
@@ -354,8 +364,20 @@ fn a_power_loss_never_leaves_a_log_that_promises_more_than_the_audio() {
                     continue;
                 };
                 let ino = file.metadata().expect("metadata").ino();
+                let whole = file.metadata().expect("metadata").len();
                 let length = disk.synced.borrow().get(&ino).copied().unwrap_or(0);
-                file.set_len(length).expect("cut");
+                let more = (whole - length).checked_div(kept).unwrap_or(0);
+                file.set_len(length + more).expect("cut");
+            }
+            // 届かせていないフォルダの中の名前も、なくなる。
+            let named = disk.named.borrow();
+            if !named.contains(&place.path()) {
+                for name in ["audio.pcm", "take.log"] {
+                    let _ = std::fs::remove_file(place.path().join(name));
+                }
+            }
+            if !named.contains(place.path().parent().expect("parent")) {
+                let _ = std::fs::remove_dir_all(place.path());
             }
             let Ok(take) = place.takes().read(NAME) else {
                 assert_eq!(durable, 0);
