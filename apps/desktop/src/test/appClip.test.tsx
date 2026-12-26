@@ -128,6 +128,8 @@ test("the whole way works from the keyboard: choose the slot, find a sound, put 
   await user.keyboard("PAD{Tab}{Enter}");
   await settled();
   expect(commandsSent()).toEqual([{ type: "clip_set_audio", ...SLOT, asset: { id: 72 }, name: null }]);
+  // 選ぶ欄は、置いたクリップの欄に替わった。フォーカスは、その欄にある。
+  expect(document.activeElement).toBe(screen.getByRole("region", { name: "Loops Break の音" }));
   grip("鳴り始め").focus();
   await user.keyboard("{ArrowRight}");
   await settled();

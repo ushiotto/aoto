@@ -765,12 +765,13 @@ button:disabled {
   background: var(--warn);
 }
 
-.wave-handle.fade {
+/* 入りと出は、同じところに重なることがあるので、段を分ける。出とクロスフェードは、一緒には出ない。 */
+.wave-handle.fade,
+.wave-handle.fade-out {
   top: 39px;
 }
 
-.wave-handle.fade-in,
-.wave-handle.fade-out {
+.wave-handle.fade-in {
   top: 58px;
 }
 
@@ -1617,9 +1618,17 @@ body.mapping [data-map] {
   border-top: var(--bw) solid var(--ink);
 }
 
+.roll-place {
+  display: contents;
+}
+
+/* 案内は 1 行: 文の長さで欄の高さが変わると、上のマス目が押し上げられる。 */
 .roll-empty {
   padding-top: 10px;
+  overflow: hidden;
   text-align: center;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   line-height: 1.6;
 }
 

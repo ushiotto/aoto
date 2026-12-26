@@ -1,7 +1,7 @@
 // つまみを続けて動かしたときに、Undo 1 回で動かす前に戻れるようにする「ジェスチャー」の合言葉。DOM にも時計にも依存しない。
 // アプリは、同じ合言葉で続けた同じものの値の書き換えを、履歴の 1 段にまとめる (crates/aoto-core/src/history.rs)。
 import type { DocumentId } from "../types";
-import type { ScreenCommand } from "./action";
+import type { SentCommand } from "./action";
 import type { Believed } from "./request";
 
 /** これより間が空いたら、同じつまみでも別のジェスチャーにする (ミリ秒)。 */
@@ -40,7 +40,7 @@ export interface Gesture {
  * 足す・消す・名前を付ける・種類を選ぶ操作は 1 回が 1 段。Undo / Redo と再生には、合言葉を付けられない (アプリが断る)。
  * Command を足したら、ここで選ぶ (選ぶまで型が通らない)。
  */
-export const STEPPED: Readonly<Record<ScreenCommand["type"], "steps" | "playback" | "once">> = {
+export const STEPPED: Readonly<Record<SentCommand["type"], "steps" | "playback" | "once">> = {
   tempo_set: "steps",
   // トランスポート: 設定は 1 回が 1 段 (メトロノームの音量だけは、続けて動かす)。再生・停止・頭出しは、再生のコマンド (合言葉を付けられない)。
   time_signature_set: "once",
@@ -121,7 +121,7 @@ export const STEPPED: Readonly<Record<ScreenCommand["type"], "steps" | "playback
 };
 
 /** スロットのクリップの、合言葉での名前。画面は、いつもクリップを ID で指す。 */
-const clipName = (scene: Extract<ScreenCommand, { type: "clip_set_sound" }>["scene"]) =>
+const clipName = (scene: Extract<SentCommand, { type: "clip_set_sound" }>["scene"]) =>
   "clip" in scene ? scene.clip : `scene-${scene.id}`;
 
 /**
@@ -129,7 +129,7 @@ const clipName = (scene: Extract<ScreenCommand, { type: "clip_set_sound" }>["sce
  * アプリがまとめるのも、同じデバイスの同じパラメータの書き換えだけ。デバイスの ID は文書の中で 1 つなので、
  * トラックは書かない (合言葉は 64 文字まで)。
  */
-export function gestureTarget(command: ScreenCommand): string | null {
+export function gestureTarget(command: SentCommand): string | null {
   if (STEPPED[command.type] !== "steps") return null;
   if (command.type === "track_set_mix") return `mix:${command.track.id}:${command.param}`;
   if (command.type === "send_set") return `send:${command.track.id}:${command.to.id}`;
@@ -166,7 +166,7 @@ export function endGesture(gesture: Gesture | null): Gesture | null {
  */
 export function nextGesture(
   previous: Gesture | null,
-  command: ScreenCommand,
+  command: SentCommand,
   seen: Believed,
   now: number,
 ): Gesture | null {
@@ -179,7 +179,7 @@ export function nextGesture(
 }
 
 /** `command` に付ける合言葉。まとまらない操作には付けない。 */
-export const gestureKey = (gesture: Gesture | null, command: ScreenCommand): string | undefined =>
+export const gestureKey = (gesture: Gesture | null, command: SentCommand): string | undefined =>
   gestureTarget(command) === null ? undefined : gesture?.key;
 
 /**
@@ -190,7 +190,7 @@ export const gestureKey = (gesture: Gesture | null, command: ScreenCommand): str
  */
 export function grippedGesture(
   previous: Gesture | null,
-  commands: readonly ScreenCommand[],
+  commands: readonly SentCommand[],
   seen: Believed,
   now: number,
   grip: string | null,

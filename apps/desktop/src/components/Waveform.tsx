@@ -24,7 +24,7 @@ export function Waveform({ view, sampler, asset, turning, prefix }: Props) {
       outline={useOutline(outlineOf(view, asset))}
       played={played}
       loop={loop}
-      fades={fade === null ? [] : [fade]}
+      fades={fade === null ? [] : [{ what: "join", ...fade }]}
       handles={handlesOf(sampler, source)}
       textOf={(handle) => handleText(handle, source)}
       notes={regionNotes(sampler, source)}

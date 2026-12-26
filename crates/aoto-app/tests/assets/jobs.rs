@@ -1203,6 +1203,71 @@ fn an_import_finds_its_slot_after_other_tracks_and_clips_change() {
     assert_eq!(names, ["first", "snare.wav"]);
 }
 
+/// 前のトラックが消えて、頼んだトラックの番号が変わっても、置くのは、頼んだトラック。
+#[test]
+fn an_import_follows_its_track_when_an_earlier_one_goes_away() {
+    let mut scene = importing_to_a_slot();
+    let name = || "Second".to_owned();
+    run(
+        &mut scene.app,
+        &dispatch(Command::AudioTrackAdd { name: name() }),
+    );
+    let target = scene.project().tracks.last().expect("a track").id;
+    let position = scene.project().tracks.len();
+    scene.ask(import_to(scene.workspace.at("snare.wav"), position, 2));
+    let (_, work) = scene.begin();
+    run(
+        &mut scene.app,
+        &dispatch(Command::TrackRemove { track: 1.into() }),
+    );
+    let view = scene.app.execute(work.run()).expect("landed");
+    let with_clips: Vec<_> = view
+        .project
+        .tracks
+        .iter()
+        .filter(|track| track.clips.iter().any(Option::is_some))
+        .map(|track| track.id)
+        .collect();
+    assert_eq!(with_clips, [target]);
+}
+
+/// 配れる ID か revision が足りなければ、音声ファイルを置く前に断る。
+#[test]
+fn an_import_without_room_for_its_edit_leaves_no_file() {
+    const LAST: u64 = aoto_core::MAX_COUNTER;
+    for (field, value, slot, lands) in [
+        ("next_id", LAST, false, true),
+        ("next_id", LAST, true, false),
+        ("next_id", LAST - 1, true, true),
+        ("next_id", LAST + 1, false, false),
+        ("revision", LAST, false, false),
+    ] {
+        let mut scene = importing_to_a_slot();
+        run(&mut scene.app, &save(None));
+        let song = scene.workspace.at("songs/one.aoto");
+        let text = std::fs::read_to_string(&song).expect("read");
+        let mut file: serde_json::Value = serde_json::from_str(&text).expect("json");
+        file["payload"][field] = value.into();
+        std::fs::write(&song, file.to_string()).expect("write");
+        run(
+            &mut scene.app,
+            &Request::Open {
+                path: song,
+                expected: ANY,
+            },
+        );
+        if !slot {
+            scene.ask(import(scene.workspace.at("snare.wav")));
+        }
+        let before = scene.workspace.wavs(FOLDER);
+        let (_, work) = scene.begin();
+        let landed = scene.app.execute(work.run()).is_ok();
+        assert_eq!(landed, lands, "{field} {value} {slot}");
+        let added = scene.workspace.wavs(FOLDER) - before;
+        assert_eq!(added, usize::from(lands), "{field} {value} {slot}");
+    }
+}
+
 /// 置けないスロットへの取り込みは、ファイルを読む前に断る。
 #[test]
 fn an_import_to_a_slot_that_cannot_take_it_reads_nothing() {

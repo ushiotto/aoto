@@ -3,9 +3,9 @@
 // ここにあるのは、表の行の型と、当て方の決まり: 変換中のキーは当てない、入力欄が自分で使うキーは当てない、
 // 押しっぱなしの繰り返しは押したものと同じ。どの行があるかは、表が決める。
 import type { NoteId, Request, View } from "../types";
-import type { Action, ScreenCommand } from "./action";
+import type { Action, SentCommand } from "./action";
 import type { KnobParam } from "./chain";
-import type { Owner } from "./knobs";
+import type { Owner } from "./owner";
 import type { FileAction } from "./fileRequests";
 import type { Slot } from "./slots";
 
@@ -85,7 +85,7 @@ export interface Context {
   key: string;
 }
 
-export type CommandType = ScreenCommand["type"];
+export type CommandType = SentCommand["type"];
 
 export type Produces =
   /** `Action` を出す (0 個なら、いまはすることがない)。`commands` は、出しうる Command の種類。 */

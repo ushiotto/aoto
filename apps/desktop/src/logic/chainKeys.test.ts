@@ -42,7 +42,7 @@ test("delete puts every value of the focused dial back to its default, as one op
     { param: "eq_bell1_hz", value: 500 },
     { param: "eq_bell1_db", value: 0 },
   ]);
-  expect(resetFocused(at("Delete", { owner: 999, params: ["gain_db"] }))).toEqual([]);
+  expect(sent(resetFocused(at("Delete", { owner: 999, params: ["gain_db"] })))).toEqual([]);
 });
 
 test("command and an arrow move the focused device by one place", () => {

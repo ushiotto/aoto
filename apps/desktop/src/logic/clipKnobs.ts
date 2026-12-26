@@ -2,19 +2,13 @@
 //
 // 場所 (区間・始まり・ループの端) は、アプリではファイルのフレームの番号。つまみでは、ファイルの長さを 1 とする割合で、フレームに丸める
 // のはここだけ。範囲を持つ Command は、いつも両端を運ぶので、動かさない側は、渡された中身のものをそのまま書く。
-import type { AudioClip, FrameSpan, Project } from "../types";
-import type { ScreenCommand } from "./action";
+import type { AudioClip, FrameSpan } from "../types";
+import type { SentCommand } from "./action";
 import { CLIP_VALUES, isClipPlace, isClipValue, type ClipKnob, type ClipPlace, type KnobParam } from "./chain";
-import { soundClipIn, type SoundClip } from "./clips";
+import type { soundClipIn } from "./clips";
 
-type Commands<T extends ScreenCommand["type"]> = Extract<ScreenCommand, { type: T }>;
+type Commands<T extends SentCommand["type"]> = Extract<SentCommand, { type: T }>;
 type SoundCommand = Commands<"clip_set_region" | "clip_set_start" | "clip_set_loop" | "clip_set_sound">;
-
-const isSoundCommand = (command: ScreenCommand): command is SoundCommand =>
-  command.type === "clip_set_region" ||
-  command.type === "clip_set_start" ||
-  command.type === "clip_set_loop" ||
-  command.type === "clip_set_sound";
 
 /** 同じ範囲の、どちらの端か (`:start` / `:end`)。範囲の端でなければ空。両端は同じ Command で動くが、別々に動かすもの。 */
 export function placeEdge(param: KnobParam | undefined): string {
@@ -80,7 +74,16 @@ export function withClipValue(audio: AudioClip, frames: number, param: ClipKnob,
   }
 }
 
-/** `project` のクリップの `param` を `value` にする Command。 */
+const placed = ({ region, start, loop_span: loop }: AudioClip) =>
+  [region.start, region.end, start, loop.start, loop.end].join(" ");
+/** 場所 `param` を、いまの値のまま書いても、中身が変わるか: ファイルの外へはみ出しているものは、書くと中に収まる。 */
+export function mendsPlace(audio: AudioClip, frames: number, param: ClipKnob): boolean {
+  if (!isClipPlace(param)) return false;
+  const now = withClipValue(audio, frames, param, clipValue(audio, frames, param));
+  return placed(now) !== placed(audio);
+}
+
+/** クリップの `param` を `value` にする Command。 */
 export function setClipValue(
   { track, clip, asset }: NonNullable<ReturnType<typeof soundClipIn>>,
   param: ClipKnob,
@@ -101,53 +104,4 @@ export function setClipValue(
     default:
       return param satisfies never;
   }
-}
-
-/** 範囲の、`from` から `to` で動いた端。両方動いていれば null (つまみ 1 つの書き換えではない)。 */
-function edgeMoved(from: FrameSpan, to: FrameSpan): "start" | "end" | null {
-  if (from.end === to.end) return "start";
-  return from.start === to.start ? "end" : null;
-}
-
-const VALUE_KNOBS = Object.keys(CLIP_VALUES).filter((name) => isClipValue(name));
-
-/** `command` が動かすつまみ。 */
-function knobIn(command: SoundCommand, { audio }: SoundClip): ClipKnob | undefined {
-  switch (command.type) {
-    case "clip_set_sound":
-      return VALUE_KNOBS.find((knob) => CLIP_VALUES[knob] === command.param);
-    case "clip_set_start":
-      return "clip_start";
-    case "clip_set_region": {
-      const edge = edgeMoved(audio.region, command);
-      return edge === null ? undefined : `clip_region_${edge}`;
-    }
-    case "clip_set_loop": {
-      const edge = edgeMoved(audio.loop_span, command);
-      return edge === null ? undefined : `clip_loop_${edge}`;
-    }
-    default:
-      return command satisfies never;
-  }
-}
-
-/** `command` が、`project` のオーディオクリップの値 1 つの書き換えなら、どのクリップの、どの値を、いくつにするか。 */
-export function clipValueIn(
-  command: ScreenCommand,
-  project: Project,
-): { clip: number; param: KnobParam; value: number } | null {
-  if (!isSoundCommand(command) || !("clip" in command.scene)) return null;
-  const found = soundClipIn(project, command.scene.clip);
-  const param = found === null ? undefined : knobIn(command, found.clip);
-  if (found === null || param === undefined) return null;
-  const { audio, id } = found.clip;
-  const { frames } = found.asset.source;
-  if (command.type === "clip_set_sound") return { clip: id, param, value: command.value };
-  const moved: AudioClip = {
-    ...audio,
-    ...(command.type === "clip_set_region" ? { region: { start: command.start, end: command.end } } : {}),
-    ...(command.type === "clip_set_loop" ? { loop_span: { start: command.start, end: command.end } } : {}),
-    ...(command.type === "clip_set_start" ? { start: command.frame } : {}),
-  };
-  return { clip: id, param, value: clipValue(moved, frames, param) };
 }

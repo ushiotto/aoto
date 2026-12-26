@@ -1,49 +1,23 @@
 // つまみの値を持つもの: デバイスと、センドと、オーディオクリップ。値の状態機械 (src/logic/hand.ts) は、ここを通して読み書きし、どれかを区別しない。
-import type { Clip, ClipId, DeviceId, Project, TrackId, TrackSend } from "../types";
-import type { Intent, ScreenCommand } from "./action";
-import { gaugeOf, isClipKnob, isDeviceParam, type KnobParam } from "./chain";
-import { clipValue, clipValueIn, setClipValue, withClipValue } from "./clipKnobs";
+import type { Clip, ClipId, Project, TrackSend } from "../types";
+import type { SentCommand } from "./action";
+import { isClipKnob, isDeviceParam, type KnobParam } from "./chain";
+import { clipValue, mendsPlace, setClipValue, withClipValue } from "./clipKnobs";
 import { isNoteClip, soundClipIn } from "./clips";
 import { findDevice, setParam, valueOf } from "./devices";
-import { nudged } from "./paramValue";
+import { clipKey, clipOwner, sendKey, type Owner } from "./owner";
 import { setSend } from "./routing";
 import { assetOf } from "./sampler";
-import type { Direction } from "./trackCommands";
-
-/** センドの名前 (`send:<送り元>:<宛先>`)。宛先 1 つにつき、センドは 1 つ。 */
-export type SendKey = `send:${TrackId}:${TrackId}`;
-
-/** オーディオクリップの名前。 */
-export type ClipKey = `clip:${ClipId}`;
-
-/** つまみの持ち主。文書の中で 1 つに決まる。 */
-export type Owner = DeviceId | SendKey | ClipKey;
-
-export const clipKey = (clip: ClipId): ClipKey => `clip:${clip}`;
-/** `owner` がオーディオクリップなら、その ID。 */
-export function clipOwner(owner: Owner): ClipId | null {
-  const { id } = /^clip:(?<id>\d+)$/u.exec(String(owner))?.groups ?? {};
-  return id === undefined ? null : Number(id);
-}
-
-export const sendKey = (from: TrackId, to: TrackId): SendKey => `send:${from}:${to}`;
-
-/** 属性などに書いた持ち主の名前を読む。持ち主の名前でなければ null。 */
-export function parseOwner(text: string): Owner | null {
-  if (/^\d+$/u.test(text)) return Number(text);
-  const { clip } = /^clip:(?<clip>\d+)$/u.exec(text)?.groups ?? {};
-  if (clip !== undefined) return clipKey(Number(clip));
-  const { from, to } = /^send:(?<from>\d+):(?<to>\d+)$/u.exec(text)?.groups ?? {};
-  return from === undefined || to === undefined ? null : sendKey(Number(from), Number(to));
-}
 
 /** 持ち主 1 つの、いまの値と、値を決める Command。 */
 export interface Knobs {
   /** 数の値。その持ち主に無いパラメータなら undefined。 */
   read: (param: KnobParam) => number | undefined;
-  set: (param: KnobParam, value: number) => ScreenCommand;
+  set: (param: KnobParam, value: number) => SentCommand;
   /** 変わったと言える、いちばん小さい動き。無ければ、いくらでも細かい。 */
   least?: number;
+  /** 値を決めると、ほかの値 (同じ範囲の反対の端) まで直してしまうか。はみ出した範囲を、ファイルの中に収めるとき。 */
+  mends?: (param: KnobParam) => boolean;
 }
 
 /** オーディオクリップのつまみ。 */
@@ -59,6 +33,7 @@ function clipKnobs(project: Project, id: ClipId): Knobs | null {
       return setClipValue(found, param, value);
     },
     least: 1 / frames,
+    mends: (param) => isClipKnob(param) && mendsPlace(audio, frames, param),
   };
 }
 
@@ -100,14 +75,12 @@ export interface Values {
 
 /**
  * `commands` が、1 つの持ち主の数の値を書き換えるだけのものなら、その値。`project` にまだ無いセンドへの `send_set` は、
- * 値の書き換えではなく、センドを足す操作。
+ * 値の書き換えではなく、センドを足す操作。オーディオクリップの値は、ここへは来ない ({@link KnobAction} だけが作る)。
  */
-export function valuesIn(commands: readonly ScreenCommand[], project: Project): Values | null {
+export function valuesIn(commands: readonly SentCommand[], project: Project): Values | null {
   const found: { owner: Owner; param: KnobParam; value: number }[] = [];
   for (const command of commands) {
-    const inClip = clipValueIn(command, project);
-    if (inClip !== null) found.push({ owner: clipKey(inClip.clip), param: inClip.param, value: inClip.value });
-    else if (command.type === "send_set") {
+    if (command.type === "send_set") {
       const owner = sendKey(command.track.id, command.to.id);
       if (findKnobs(project, owner) === null) return null;
       found.push({ owner, param: "level_db", value: command.level_db });
@@ -121,7 +94,7 @@ export function valuesIn(commands: readonly ScreenCommand[], project: Project): 
 }
 
 /** `values` にする Command を、`project` の中身から作る。持ち主がもう無ければ null。 */
-export function settingValues(project: Project, { owner, values }: Values): readonly ScreenCommand[] | null {
+export function settingValues(project: Project, { owner, values }: Values): readonly SentCommand[] | null {
   const found = findKnobs(project, owner);
   return found && values.map(({ param, value }) => found.set(param, value));
 }
@@ -167,21 +140,3 @@ export function withValues(project: Project, all: readonly Values[]): Project {
     : project.master;
   return { ...project, tracks, master };
 }
-
-/** 数の値を、いまの値から 1 刻み動かす。持ち主がもう無ければ・端なら、何も送らない。 */
-export const stepKnob =
-  (owner: Owner, param: KnobParam, direction: Direction, fine: boolean): Intent =>
-  (project) => {
-    const found = findKnobs(project, owner);
-    const now = found?.read(param);
-    const next = now === undefined ? null : nudged(param, now, direction, fine, found?.least);
-    return found === null || next === null ? null : found.set(param, next);
-  };
-
-/** 数の値を、既定値に戻す。持ち主がもう無ければ、何も送らない。 */
-export const resetKnob =
-  (owner: Owner, param: KnobParam): Intent =>
-  (project) => {
-    const { default: initial } = gaugeOf(param);
-    return typeof initial === "number" ? (findKnobs(project, owner)?.set(param, initial) ?? null) : null;
-  };

@@ -8,7 +8,7 @@
 // 読み直した文書は、押したときに見ていた文書とは限らない: ID も中身も同じ、別の文書かもしれない。だから、こちらも種類ごとに
 // 何を当てにしているかを書き、確かめたもの ({@link Stated}) しか送れないようにする。
 import type { Request, SlotRef, View } from "../types";
-import type { ScreenCommand } from "./action";
+import type { SentCommand } from "./action";
 import { mappables } from "./mapTargets";
 import { targetText } from "./mapWords";
 import { believedOf, commandsRequest, type DocumentRequest } from "./request";
@@ -33,7 +33,7 @@ import { isPlace } from "./sampler";
 import { isEmptyFor } from "./slots";
 
 /** `command` が当てにしていることが、送る直前にも成り立つか。種類を足すと、ここに書くまで型が通らない。 */
-function holds(command: ScreenCommand, between: Between): boolean {
+function holds(command: SentCommand, between: Between): boolean {
   const { seen, now } = between;
   switch (command.type) {
     case "track_rename":
@@ -142,7 +142,7 @@ function holds(command: ScreenCommand, between: Between): boolean {
  * 送る直前の表示。画面の Command は、どれもここを通ってから送る (src/test/structure.test.ts)。
  */
 export const checkedRequest = (
-  commands: readonly ScreenCommand[],
+  commands: readonly SentCommand[],
   seen: View,
   base: View,
   gesture?: string,

@@ -1,5 +1,6 @@
 // 画面が送る操作の形。対象 (トラック・シーン・クリップ・ノート・デバイス) は、ID でしか指せない。
 import type { Command, Project } from "../types";
+import { settingAction, type KnobAction } from "./knobAction";
 
 /**
  * 対象の指し方のうち、番号 (並びの中の位置) を除いたもの (`{ id }` / `{ clip }`)。指し方ではない、ただの数 (`mapping_set_range` の
@@ -20,8 +21,15 @@ type AddressedEach<C> = C extends unknown ? { [K in keyof C]: K extends TargetFi
  * 画面が組み立ててよい Command。生成された `Command` と同じ形で、対象を番号で指す書き方だけがない:
  * 番号は、CLI や Undo で並びが変わると別のものを指すので、画面からは `{ track: 2 }` と書いても型が通らない。
  * CLI から来た依頼 (番号で指していてよい) を読む側は、`Command` のまま扱う (src/logic/cli.ts)。
+ *
+ * 画面から送るものすべて。部品やキーが直に作ってよいのは、そのうちの {@link ScreenCommand}。
  */
-export type ScreenCommand = Command extends infer C ? (C extends Command ? Addressed<C> : never) : never;
+export type SentCommand = Command extends infer C ? (C extends Command ? Addressed<C> : never) : never;
+
+/** オーディオクリップの値を書き換える Command。どの音の値かを言えないので、部品は作れない: {@link KnobAction} だけが作る。 */
+type ClipValues = "clip_set_region" | "clip_set_start" | "clip_set_loop" | "clip_set_sound";
+/** 部品やキーが、そのまま渡してよい Command。 */
+export type ScreenCommand = Exclude<SentCommand, { type: ClipValues }>;
 
 /**
  * いまの値から決まる操作 (「テンポを 1 上げる」「Gain を 3 dB 下げる」)。送る直前の中身を受け取って Command を作る。
@@ -46,15 +54,16 @@ export interface Confirmed {
   changed: () => void;
 }
 
-/** 画面の操作 1 つ: 値の決まった Command か、いまの値から決まる {@link Intent} か、まとめて送る {@link Together} か、{@link Confirmed}。 */
-export type Action = ScreenCommand | Intent | Together | Confirmed;
+/** 画面の操作 1 つ: 値の決まった Command か、いまの値から決まる {@link Intent} か、つまみの値を決める {@link KnobAction} か、まとめて送る {@link Together} か、{@link Confirmed}。 */
+export type Action = ScreenCommand | KnobAction | Intent | Together | Confirmed;
 
 /** `project` に対して、その操作が送る Command。無ければ空。 */
-export function commandsOf(action: Action, project: Project): readonly ScreenCommand[] {
+export function commandsOf(action: Action, project: Project): readonly SentCommand[] {
   if (typeof action === "function") {
     const command = action(project);
     return command === null ? [] : [command];
   }
+  if ("held" in action) return settingAction(action, project) ?? [];
   if ("confirmed" in action) return [action.confirmed];
   return "together" in action ? action.together : [action];
 }

@@ -17,19 +17,26 @@ export interface OutlineStore {
 }
 
 interface Entry {
-  /** いちばん新しい頼まれ方。ID は文書の中のものなので、答えが違っていたら、これで尋ね直す。 */
-  wish: OutlineWish;
-  users: number;
+  /**
+   * いま頼んでいる音声ファイルと、頼んでいる部品の数。同じ中身を、別の ID のファイルが持つことがある: 片方が消えても、残ったほうの
+   * ID で尋ねられるように、ID ごとに数える。
+   */
+  users: Map<AssetId, number>;
+  /** 尋ねて、絵をもらえなかった ID。また頼まれるまでは、尋ね直さない。 */
+  tried: Set<AssetId>;
   outline: SampleOutline | null;
-  /** 最後に尋ねたあとに、また頼まれたか。 */
-  due: boolean;
 }
+
+/** 次に尋ねる ID。もう絵があるか、どの ID でも尋ね終えていれば undefined。 */
+const untried = ({ users, tried, outline }: Entry): AssetId | undefined =>
+  outline === null ? Array.from(users.keys()).find((asset) => !tried.has(asset)) : undefined;
 
 /**
  * 絵の置き場を作る。`ask` は、音声ファイル `asset` の絵をアプリに尋ねる (断られたら null)。
  *
  * - 尋ねるのは 1 つずつ: 64 本のトラックを開いた直後でも、ほかの依頼のあいだに割り込める。
  * - 答えは、頼んだ中身のものだけを採る。待つあいだに文書が替わると、同じ ID が別の音を指していることがある。
+ * - 断られたら、同じ中身を持つ、ほかの ID で尋ねる。
  * - どの部品も使わなくなった絵は、捨てる。
  */
 export function createOutlineStore(ask: (asset: AssetId) => Promise<SampleOutline | null>): OutlineStore {
@@ -41,15 +48,16 @@ export function createOutlineStore(ask: (asset: AssetId) => Promise<SampleOutlin
     if (running) return;
     running = true;
     for (;;) {
-      const entry = Array.from(entries.values()).find(({ due }) => due);
-      if (entry === undefined) break;
-      const asked = entry.wish;
-      entry.due = false;
+      const [next] = Array.from(entries).flatMap(([sha256, entry]) => {
+        const asset = untried(entry);
+        return asset === undefined ? [] : [{ sha256, entry, asset }];
+      });
+      if (next === undefined) break;
+      next.entry.tried.add(next.asset);
       // oxlint-disable-next-line no-await-in-loop -- 1 つずつ尋ねる
-      const outline = await ask(asked.asset).catch(() => null);
-      if (outline?.content.sha256 === asked.sha256) {
-        entry.outline = outline;
-        entry.due = false;
+      const outline = await ask(next.asset).catch(() => null);
+      if (outline?.content.sha256 === next.sha256) {
+        next.entry.outline = outline;
         for (const changed of watchers) changed();
       }
     }
@@ -57,25 +65,23 @@ export function createOutlineStore(ask: (asset: AssetId) => Promise<SampleOutlin
   };
 
   return {
-    want(wish) {
-      const entry = entries.get(wish.sha256) ?? { wish, users: 0, outline: null, due: false };
-      entries.set(wish.sha256, entry);
-      entry.wish = wish;
-      entry.users += 1;
+    want({ sha256, asset }) {
+      const entry: Entry = entries.get(sha256) ?? { users: new Map(), tried: new Set(), outline: null };
+      entries.set(sha256, entry);
+      entry.users.set(asset, (entry.users.get(asset) ?? 0) + 1);
       // 尋ねている最中の頼みは、その答えが採れなかったときだけ、尋ね直す。
-      entry.due = entry.outline === null;
+      entry.tried.delete(asset);
       void pump();
       let done = false;
       return () => {
         if (done) return;
         done = true;
-        entry.users -= 1;
+        const left = (entry.users.get(asset) ?? 0) - 1;
+        if (left > 0) entry.users.set(asset, left);
+        else entry.users.delete(asset);
         // 同じ絵を使う部品が入れ替わるとき (描き直し) に、捨てて尋ね直さないように、少し待つ。
         queueMicrotask(() => {
-          if (entry.users === 0 && entries.get(wish.sha256) === entry) {
-            entry.due = false;
-            entries.delete(wish.sha256);
-          }
+          if (entry.users.size === 0 && entries.get(sha256) === entry) entries.delete(sha256);
         });
       };
     },

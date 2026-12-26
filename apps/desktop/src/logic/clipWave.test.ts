@@ -91,6 +91,10 @@ test("a clip shorter than its sound says how long it would have to be, and shows
   expect(clipDrawing(audio({ transpose: 12 }), SECOND, short).cut).toBeNull();
   expect(clipDrawing(audio(), SECOND, { length: 2, tempo: 120 }).cut).toBeNull();
   expect(clipDrawing(audio(), SECOND, { length: 2, tempo: 121 }).cut).toBeCloseTo(0.99174);
+  // 高くした音は速く進む: 1 拍 (0.5 秒) で、2 秒のファイルの 1 秒ぶん。
+  expect(
+    clipDrawing(audio({ transpose: 12, region: { start: 0, end: 96_000 } }), sound(96_000), short).cut,
+  ).toBeCloseTo(0.5);
   // くり返すクリップは、いつまでも鳴る。
   expect(clipDrawing(looped(), SECOND, short).cut).toBeNull();
 });
@@ -104,7 +108,7 @@ test("the fades are drawn over the part they change", () => {
   ]);
   // 1 ms の、ひとりでに付く端は、描かない。
   expect(clipDrawing(audio(), SECOND, time).fades).toEqual([]);
-  expect(clipDrawing(looped({ fade_in_ms: 1000 }), SECOND, time).fades[0]).toEqual({ from: 0, to: 1 });
+  expect(clipDrawing(looped({ fade_in_ms: 1000 }), SECOND, time).fades[0]).toEqual({ what: "rise", from: 0, to: 1 });
 });
 
 test("a place is spoken in time and as the frame the command line takes", () => {

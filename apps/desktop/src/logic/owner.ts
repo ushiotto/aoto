@@ -1,0 +1,29 @@
+// つまみの持ち主の名前: デバイス、センド、オーディオクリップ。文書の中で 1 つに決まる。
+import type { ClipId, DeviceId, TrackId } from "../types";
+
+/** センドの名前 (`send:<送り元>:<宛先>`)。宛先 1 つにつき、センドは 1 つ。 */
+export type SendKey = `send:${TrackId}:${TrackId}`;
+
+/** オーディオクリップの名前。 */
+export type ClipKey = `clip:${ClipId}`;
+
+/** つまみの持ち主。文書の中で 1 つに決まる。 */
+export type Owner = DeviceId | SendKey | ClipKey;
+
+export const clipKey = (clip: ClipId): ClipKey => `clip:${clip}`;
+/** `owner` がオーディオクリップなら、その ID。 */
+export function clipOwner(owner: Owner): ClipId | null {
+  const { id } = /^clip:(?<id>\d+)$/u.exec(String(owner))?.groups ?? {};
+  return id === undefined ? null : Number(id);
+}
+
+export const sendKey = (from: TrackId, to: TrackId): SendKey => `send:${from}:${to}`;
+
+/** 属性などに書いた持ち主の名前を読む。持ち主の名前でなければ null。 */
+export function parseOwner(text: string): Owner | null {
+  if (/^\d+$/u.test(text)) return Number(text);
+  const { clip } = /^clip:(?<clip>\d+)$/u.exec(text)?.groups ?? {};
+  if (clip !== undefined) return clipKey(Number(clip));
+  const { from, to } = /^send:(?<from>\d+):(?<to>\d+)$/u.exec(text)?.groups ?? {};
+  return from === undefined || to === undefined ? null : sendKey(Number(from), Number(to));
+}

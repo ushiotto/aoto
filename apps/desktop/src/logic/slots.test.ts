@@ -1,6 +1,6 @@
 import { expect, test } from "vitest";
 import { bus, clip, project, slotState, track } from "../test/fixtures";
-import { clipClick, creatable, createClip, isSelected, openClip, slotsOf } from "./slots";
+import { clipClick, creatable, createClip, isSelected, openClip, openEmpty, slotsOf } from "./slots";
 
 const INTRO = { id: 1, name: "Intro" };
 const DROP = { id: 2, name: "Drop" };
@@ -92,4 +92,12 @@ test("nothing is open once the track, the scene or the clip is gone", () => {
   expect(openClip(project({ tracks: [BASS], scenes: [DROP] }), selected)).toBeNull();
   const cleared = project({ tracks: [track({ id: 10, clips: [null, null] })], scenes: [INTRO, DROP] });
   expect(openClip(cleared, selected)).toBeNull();
+});
+
+test("a sound can be put into an empty slot of an audio track, not of a note track", () => {
+  const slot = { track: 10, scene: DROP.id };
+  const song = (role: "audio" | "track") =>
+    project({ scenes: [INTRO, DROP], tracks: [track({ id: 10, role, clips: [null, null] })] });
+  expect(openEmpty(song("audio"), slot)?.slot).toEqual(EMPTY);
+  expect(openEmpty(song("track"), slot)).toBeNull();
 });

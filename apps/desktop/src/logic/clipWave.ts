@@ -71,11 +71,16 @@ export interface ClipTime {
   tempo: number;
 }
 
+/** 音量が変わるところ: 立ち上がり・消える部分・ループの重なり。入りと出は、同じところに重なることがある。 */
+export interface Fade extends Stretch {
+  what: "rise" | "fall" | "join";
+}
+
 export interface ClipDrawing {
   played: Stretch | null;
   loop: Stretch | null;
   /** 立ち上がり・消える部分・重ねるところ。 */
-  fades: Stretch[];
+  fades: Fade[];
   /** クリップの終わりで音が切れるところ。切れなければ null。 */
   cut: number | null;
 }
@@ -96,9 +101,9 @@ export function clipDrawing(audio: AudioClip, source: AssetSource, { length, tem
     played: span(...played),
     loop: loop && span(...loop),
     fades: [
-      ...(rise > 0 ? [span(start, Math.min(last, start + rise))] : []),
-      ...(loop === null && audio.fade_out_ms > 0 ? [span(last - fall, last)] : []),
-      ...(join !== null && join.overlap > 0 ? [span(last - join.overlap, last)] : []),
+      ...(rise > 0 ? [{ what: "rise" as const, ...span(start, Math.min(last, start + rise)) }] : []),
+      ...(loop === null && audio.fade_out_ms > 0 ? [{ what: "fall" as const, ...span(last - fall, last) }] : []),
+      ...(join !== null && join.overlap > 0 ? [{ what: "join" as const, ...span(last - join.overlap, last) }] : []),
     ],
     cut,
   };

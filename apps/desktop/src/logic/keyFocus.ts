@@ -9,7 +9,7 @@ import { PARAMETERS } from "../parameters";
 import type { NoteId } from "../types";
 import { CLIP_KNOBS, type KnobParam } from "./chain";
 import type { Area, Field, Focus, LocalOp } from "./keyPress";
-import { parseOwner, type Owner } from "./knobs";
+import { parseOwner, type Owner } from "./owner";
 
 const AREA_ATTRIBUTE = "data-key-area";
 const NOTE_ATTRIBUTE = "data-key-note";

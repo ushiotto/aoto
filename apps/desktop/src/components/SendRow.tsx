@@ -1,8 +1,8 @@
 import { useTurn, type Grasp } from "../hooks/useTurn";
 import type { Action } from "../logic/action";
 import { keyOwner } from "../logic/keyFocus";
-import { resetKnob, sendKey } from "../logic/knobs";
-import { setSend, togglePre } from "../logic/routing";
+import { holdingSend } from "../logic/held";
+import { togglePre } from "../logic/routing";
 import type { Track, TrackSend } from "../types";
 import { OpButton } from "./OpButton";
 import { ParamDial } from "./ParamDial";
@@ -19,11 +19,11 @@ interface Props {
 
 /** センド 1 つ: 量のつまみ、前から送るか、消すボタン。 */
 export function SendRow({ track, send, to, run, grasp, remove }: Props) {
-  const owner = sendKey(track.id, send.to);
-  const turning = useTurn(owner, grasp);
+  const held = holdingSend(track.id, send.to);
+  const turning = useTurn(held, grasp);
   const label = `${track.name} から ${to} へのセンド`;
   return (
-    <li className="send" {...keyOwner(owner)}>
+    <li className="send" {...keyOwner(held.owner)}>
       <ParamDial
         param="level_db"
         caption={to}
@@ -31,12 +31,7 @@ export function SendRow({ track, send, to, run, grasp, remove }: Props) {
         turning={turning}
         label={label}
         map={{ type: "send_level", track: { id: track.id }, to: { id: send.to } }}
-        set={(level) => {
-          run(setSend(track.id, send.to, level));
-        }}
-        reset={() => {
-          run(resetKnob(owner, "level_db"));
-        }}
+        run={run}
       />
       <OpButton
         operation="send_pre"

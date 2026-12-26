@@ -1,7 +1,8 @@
 import { useMemo } from "react";
 import type { Turning } from "../hooks/useTurn";
+import type { Fade } from "../logic/clipWave";
 import { keyParams } from "../logic/keyFocus";
-import { spokenRange } from "../logic/paramValue";
+import { spokenNow, spokenRange } from "../logic/paramValue";
 import { handleReading, outlinePath, overText, percent, PLOT, type Stretch, type WaveHandle } from "../logic/waveform";
 import type { SampleOutline } from "../types";
 
@@ -12,7 +13,7 @@ interface Props {
   played: Stretch | null;
   loop: Stretch | null;
   /** 音量が変わる・重なるところ。 */
-  fades: readonly Stretch[];
+  fades: readonly Fade[];
   /** 音が切れるところ。 */
   cut?: number | null;
   handles: readonly WaveHandle[];
@@ -43,7 +44,7 @@ export function WavePlot({ outline, played, loop, fades, cut = null, handles, te
           <line className="wave-zero" x1={0} x2={PLOT.width} y1={PLOT.height / 2} y2={PLOT.height / 2} />
           <path className="wave-shape" d={path} />
           {fades.map((fade) => (
-            <rect key={`${fade.from}-${fade.to}`} className="wave-fade" y={0} height={PLOT.height} {...band(fade)} />
+            <rect key={fade.what} className="wave-fade" y={0} height={PLOT.height} {...band(fade)} />
           ))}
           {loop && <rect className="wave-loop" y={PLOT.height - 6} height={6} {...band(loop)} />}
           {cut !== null && <line className="wave-cut" {...rule(cut)} />}
@@ -91,7 +92,7 @@ function Grip({ handle, text, turning, label }: GripProps) {
       aria-label={label}
       aria-valuemin={min}
       aria-valuemax={max}
-      aria-valuenow={value}
+      aria-valuenow={spokenNow(param, value)}
       aria-valuetext={text}
       title={`${handle.name}: ${text} — 左右にドラッグ (⇧ で細かく)、矢印でも動く`}
       onPointerDown={(e) => {

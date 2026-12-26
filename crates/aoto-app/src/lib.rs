@@ -1088,7 +1088,10 @@ impl App {
         let mut work = AssetWork::default();
         match (running.commit, prepared) {
             (Commit::Import { slot }, Prepared::Import(source, ready)) => {
-                let project = self.document.session().project();
+                let session = self.document.session();
+                // 断るなら、ファイルを置く前に: 参照と、スロットがあればクリップの、ID が要る。
+                session.check_room_for_edit(if slot.is_some() { 2 } else { 1 })?;
+                let project = session.project();
                 project.check_room_for_asset()?;
                 let added = project.assets.len() + 1;
                 ready.commit(&self.asset_folder()?)?;
@@ -1484,8 +1487,14 @@ impl App {
                 begun = self.verify(request)?;
             }
             Request::SampleOutline { asset } => {
-                let asset = self.document.session().project().asset(*asset)?;
-                let sound = self.document.samples().get(&asset.source);
+                let project = self.document.session().project();
+                let asset = project.asset(*asset)?;
+                // 読み込んだ音は中身で引く。同じ中身の別のファイルが鳴っていても、使っていないファイルの絵は返さない。
+                let used = project
+                    .tracks
+                    .iter()
+                    .any(|track| track.sounds().any(|id| id == asset.id));
+                let sound = self.document.samples().get(&asset.source).filter(|_| used);
                 let sound = sound.ok_or(Error::NoOutline(asset.id))?;
                 let outline = SampleOutline {
                     asset: asset.id,

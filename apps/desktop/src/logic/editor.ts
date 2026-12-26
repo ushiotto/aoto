@@ -4,8 +4,8 @@ import type { View } from "../types";
 import { commandsOf, type Action } from "./action";
 import { placeEdge } from "./clipKnobs";
 import { endGesture, gestureKey, grippedGesture, nextGesture, type Gesture } from "./gesture";
-import { EMPTY_HAND, step, withHand, type Hand, type HandEvent, type Send, type TurnEvent } from "./hand";
-import { settingValues, valuesIn } from "./knobs";
+import { commandsNow, EMPTY_HAND, step, withHand, type Hand, type HandEvent, type Send, type TurnEvent } from "./hand";
+import { settingIn, settled, type KnobAction } from "./knobAction";
 import type { Built, Delivery, Outbox } from "./outbox";
 import { checkedRequest } from "./premise";
 import { believedOf } from "./request";
@@ -57,7 +57,7 @@ export function createEditor({ outbox, now, changed }: Wiring): Editor {
     const key = gesture?.key ?? "";
     const { id, touches } = edit;
     const delivery = await outbox.replace(view, { same: key, touches }, (base) => {
-      const latest = hand.edits.some((held) => held.id === id) ? settingValues(base.project, edit) : null;
+      const latest = commandsNow(hand, edit, base.project);
       return latest && checkedRequest(latest, view, base, key);
     });
     apply({ kind: "delivered", edit: id, delivery });
@@ -84,7 +84,7 @@ export function createEditor({ outbox, now, changed }: Wiring): Editor {
       const latest = commandsOf(action, base.project);
       const [first] = latest;
       // つまみの値は、答えを待つ値も重ねて決めてある (withHand)。
-      if (first === undefined || valuesIn(latest, base.project) !== null) return "nothing";
+      if (first === undefined || settingIn(latest, base.project) !== null) return "nothing";
       const next = nextGesture(before, first, believedOf(view), pressed);
       const key = next?.key === before?.key ? gestureKey(next, first) : undefined;
       return checkedRequest(latest, view, base, key);
@@ -92,14 +92,26 @@ export function createEditor({ outbox, now, changed }: Wiring): Editor {
     void operate(view, build, show);
   };
 
+  /** つまみの値を決める操作。見ていた音がもう無ければ送らず、することが無ければ (端)、何も言わない。 */
+  const decide = (view: View, action: KnobAction, show: Show) => {
+    const { otherwise, setting } = settled(action, withHand(hand, hand.seen?.project ?? view.project));
+    const send = setting && apply({ kind: "set", ...setting });
+    if (send === null) void operate(view, () => otherwise, show);
+    else void post(view, send, show);
+  };
+
   return {
     run(view, action, show) {
+      if ("held" in action) {
+        decide(view, action, show);
+        return;
+      }
       // 押したときに画面に出ていた値での Command。つまみの値なら、その絶対値を送る。
       const shown = withHand(hand, hand.seen?.project ?? view.project);
       const commands = commandsOf(action, shown);
-      const values = valuesIn(commands, shown);
-      if (values !== null) {
-        const send = apply({ kind: "set", ...values });
+      const setting = settingIn(commands, shown);
+      if (setting !== null) {
+        const send = apply({ kind: "set", ...setting });
         if (send !== null) void post(view, send, show);
         return;
       }

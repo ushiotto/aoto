@@ -1,5 +1,5 @@
 // オーディオクリップの音の状態と、設定のとおりには鳴らないこと、波形の絵の尋ね方。
-import { screen } from "@testing-library/react";
+import { screen, within } from "@testing-library/react";
 import { expect, test, vi } from "vitest";
 import * as api from "../api";
 import { down, move, settled, up } from "./chainHarness";
@@ -57,4 +57,29 @@ test("every content is asked for once, whichever slots and panels show it, and n
   changed(9, { project: { ...song(), assets: [{ ...BREAK, source: PAD.source }] } });
   await settled();
   expect(outlines()).toEqual([{ id: 70 }]);
+});
+
+test("when the panel with the focus goes away, the focus stays on the screen; elsewhere it is left alone", async () => {
+  await openClip();
+  grip("鳴り始め").focus();
+  changed(1, { project: song({}, null) });
+  expect(document.activeElement).toBe(screen.getByRole("region", { name: "Loops シーン1 に置く音" }));
+  // 替わりの欄も無ければ、マス目に。
+  changed(2, { project: { ...song(), tracks: [] } });
+  expect(document.activeElement).toBe(screen.getByRole("main"));
+  changed(3, { project: song() });
+  const add = screen.getByRole("button", { name: "+ Audio" });
+  add.focus();
+  changed(4, { project: song({}, null) });
+  expect(document.activeElement).toBe(add);
+});
+
+test("fades that cover the same part, longer than the region, are drawn once each and read within their range", async () => {
+  const error = vi.spyOn(console, "error");
+  await openClip({ project: song({ region: { start: 0, end: 60_000 }, fade_in_ms: 2000, fade_out_ms: 2000 }) });
+  expect(error).not.toHaveBeenCalled();
+  for (const handle of within(face().getByRole("figure")).getAllByRole("slider")) {
+    const number = (name: string) => Number(handle.getAttribute(name));
+    expect(number("aria-valuenow")).toBeLessThanOrEqual(number("aria-valuemax"));
+  }
 });

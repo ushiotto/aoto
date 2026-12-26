@@ -1,14 +1,12 @@
 import type { Turning } from "../hooks/useTurn";
 import type { Action } from "../logic/action";
 import { CLIP_DIALS } from "../logic/chain";
-import { clipValue, setClipValue } from "../logic/clipKnobs";
+import { clipValue } from "../logic/clipKnobs";
 import type { SoundClip } from "../logic/clips";
-import { clipKey, resetKnob } from "../logic/knobs";
-import type { Asset, Track } from "../types";
+import type { Asset } from "../types";
 import { ParamDial } from "./ParamDial";
 
 interface Props {
-  track: Track;
   clip: SoundClip;
   asset: Asset;
   turning: Turning;
@@ -18,7 +16,7 @@ interface Props {
 }
 
 /** オーディオクリップの、音量・高さ・フェードのつまみ。 */
-export function ClipDials({ track, clip, asset, turning, prefix, run }: Props) {
+export function ClipDials({ clip, asset, turning, prefix, run }: Props) {
   return (
     <div className="dial-row">
       {CLIP_DIALS.map(({ knob, caption }) => (
@@ -29,12 +27,7 @@ export function ClipDials({ track, clip, asset, turning, prefix, run }: Props) {
           value={clipValue(clip.audio, asset.source.frames, knob)}
           turning={turning}
           label={`${prefix} ${caption}`}
-          set={(value) => {
-            run(setClipValue({ track, clip, asset }, knob, value));
-          }}
-          reset={() => {
-            run(resetKnob(clipKey(clip.id), knob));
-          }}
+          run={run}
         />
       ))}
     </div>

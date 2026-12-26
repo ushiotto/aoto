@@ -3,7 +3,8 @@
 //
 // 出すのは、いつも絶対値 (「いくつ動かす」ではない) なので、送れなかった途中の値は、捨ててよい (src/logic/outbox.ts)。
 import type { KnobParam } from "./chain";
-import type { Knobs, Owner } from "./knobs";
+import type { Held } from "./held";
+import type { Knobs } from "./knobs";
 import { exact, positionOf, valueAt } from "./paramValue";
 
 /** 動かしている向きごとのパラメータ。つまみは 1 つ、EQ のハンドルは 2 つ (横が周波数、縦がゲイン)。 */
@@ -17,7 +18,8 @@ export interface Axis {
 export interface Turn {
   /** このドラッグの名前。同じ名前で送ったものは、Undo の 1 段になる (src/logic/gesture.ts)。 */
   grip: string;
-  owner: Owner;
+  /** 何を掴んでいるか。 */
+  held: Held;
   axes: readonly Axis[];
   /** 掴んだときの値。やめたら、ここへ戻す。 */
   original: readonly number[];
@@ -25,6 +27,11 @@ export interface Turn {
   anchor: readonly number[];
   pointer: readonly number[];
   fine: boolean;
+  /**
+   * 離すまで送らないか: 動かすと、ほかの端まで直してしまうもの ({@link Knobs.mends})。直したあとでは、やめても元の値を書けない
+   * (アプリが断る) ので、離すまでは画面の中だけで見せ、やめたら捨てる。
+   */
+  deferred: boolean;
 }
 
 /** 動きの割合: 細かく動かすときは 1/10。 */
@@ -39,8 +46,8 @@ const signature = (turn: Turn) =>
 /** つまみを掴む。`knobs` は画面に出ている値、`pointer` は向きごとの位置。数でないパラメータがあれば null。 */
 export function grab(
   grip: string,
-  owner: Owner,
-  knobs: Pick<Knobs, "read">,
+  held: Held,
+  knobs: Pick<Knobs, "read" | "mends">,
   params: readonly KnobParam[],
   pointer: readonly number[],
 ): Turn | null {
@@ -50,7 +57,8 @@ export function grab(
   });
   if (axes.length !== params.length) return null;
   const original = axes.map((axis) => axis.value);
-  return { grip, owner, axes, original, anchor: pointer, pointer, fine: false };
+  const deferred = params.some((param) => knobs.mends?.(param) === true);
+  return { grip, held, axes, original, anchor: pointer, pointer, fine: false, deferred };
 }
 
 /** ポインターが動いた。細かさが変わったら、そこを新しい起点にする (値は跳ばない)。 */

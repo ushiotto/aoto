@@ -1,7 +1,8 @@
 import { expect, test } from "vitest";
 import { eqDevice, saturatorDevice } from "../test/deviceFixtures";
 import { bus, fullChain, project, track } from "../test/fixtures";
-import { findKnobs, parseOwner, resetKnob, sendKey, stepKnob, valuesIn, withValues } from "./knobs";
+import { findKnobs, valuesIn, withValues } from "./knobs";
+import { sendKey } from "./owner";
 
 const { gain } = fullChain();
 const room = bus("return");
@@ -15,12 +16,6 @@ const song = project({ tracks: [track({ devices, sends }), track({ id: 11 }), ro
 const SEND = sendKey(10, 20);
 const setSend = { type: "send_set", track: { id: 10 }, to: { id: 20 }, level_db: -3 } as const;
 const setDrive = { type: "device_set_param", track: { id: 10 }, device: { id: 1007 }, param: "sat_drive_db" } as const;
-
-test("the name of a device or a send survives being written in an attribute", () => {
-  expect(parseOwner("1007")).toBe(1007);
-  expect(parseOwner(SEND)).toBe(SEND);
-  for (const other of ["", "send:10", "send:10:x", "10:20", "note 1007"]) expect(parseOwner(other)).toBeNull();
-});
 
 test("a device and a send are read and written the same way, by id", () => {
   const send = findKnobs(song, SEND);
@@ -66,23 +61,4 @@ test("values are laid over the devices and sends they belong to, the newest last
   // 触れていないトラックは、同じもの。
   expect(shown.tracks[1]).toBe(song.tracks[1]);
   expect(withValues(song, [])).toBe(song);
-});
-
-test("a step is taken from the value at the time it is sent, and stops at the ends", () => {
-  expect(stepKnob(SEND, "level_db", 1, false)(song)).toMatchObject({ level_db: -5 });
-  expect(stepKnob(SEND, "level_db", -1, true)(song)).toMatchObject({ level_db: -6.1 });
-  expect(stepKnob(sendKey(10, 21), "level_db", 1, false)(song)).toBeNull();
-  expect(stepKnob(sendKey(11, 20), "level_db", 1, false)(song)).toBeNull();
-  expect(stepKnob(gain.id, "gain_db", 1, false)(song)).toMatchObject({ value: 1 });
-  const loudest = project({ tracks: [track({ gain_db: 24 })] });
-  expect(stepKnob(gain.id, "gain_db", 1, false)(loudest)).toBeNull();
-});
-
-test("resetting gives the value a new device or send has", () => {
-  expect(resetKnob(SEND, "level_db")(song)).toMatchObject({ type: "send_set", level_db: 0 });
-  expect(resetKnob(1006, "eq_low_cut_hz")(song)).toMatchObject({ value: 80 });
-  expect(resetKnob(1006, "eq_low_cut_q")(song)).toMatchObject({ value: 0.70710677 });
-  // 数でない値と、もう無いもの。
-  expect(resetKnob(1006, "eq_low_cut")(song)).toBeNull();
-  expect(resetKnob(sendKey(11, 20), "level_db")(song)).toBeNull();
 });

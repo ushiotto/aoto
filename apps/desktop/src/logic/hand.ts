@@ -7,12 +7,12 @@
 // - 画面に出す値は、アプリの値に、未確定の値 (古い順) と、掴んでいる値を重ねたもの ({@link withHand})。次の操作は、そこから始まる。
 // - 自分の答えとほかの変更は、値ではなく、どこから来た表示かと revision で見分ける ({@link arrive})。
 import type { Project, View } from "../types";
-import type { ScreenCommand } from "./action";
+import type { SentCommand } from "./action";
 import type { KnobParam } from "./chain";
 import { sharedName } from "./clipKnobs";
-import { findKnobs, settingValues, withValues, type Owner, type Values } from "./knobs";
+import { stillOn, type Held } from "./held";
+import { findKnobs, settingValues, withValues, type Values } from "./knobs";
 import { dependents, type Delivery } from "./outbox";
-import { displaced } from "./displaced";
 import { reloadsAfter } from "./refusal";
 import { changed, grab, turned, undone, type Turn } from "./turn";
 import { isNewer } from "./viewOrder";
@@ -20,6 +20,8 @@ import { isNewer } from "./viewOrder";
 /** 送ったか、送る列に並んでいて、まだ答えの届いていない書き換え。 */
 export interface Edit extends Values {
   id: number;
+  /** 何に対して決めた値か。送る直前にも、これを確かめる (src/logic/editor.ts)。 */
+  held: Held;
   touches: readonly string[];
 }
 
@@ -38,17 +40,19 @@ export const EMPTY_HAND: Hand = { seen: null, edits: [], drag: null, next: 1 };
 
 /** ポインターの出来事。`grip` は、このドラッグの名前: 終わったドラッグの出来事は、次のドラッグに当たらない。 */
 export type TurnEvent =
-  | { kind: "press"; grip: string; owner: Owner; params: readonly KnobParam[]; pointer: readonly number[] }
+  | { kind: "press"; grip: string; held: Held; params: readonly KnobParam[]; pointer: readonly number[] }
   | { kind: "move"; grip: string; pointer: readonly number[]; fine: boolean }
   /** その場で放す: 離した、ポインターを失った、窓がうしろに回った、ダイアログが出た。 */
   | { kind: "release"; grip: string }
+  /** 掴んでいた部品が消えた。まだ送っていない値は、送らない。 */
+  | { kind: "gone"; grip: string }
   /** 掴む前の値に戻して放す (Escape)。 */
   | { kind: "cancel"; grip: string };
 
 export type HandEvent =
   | TurnEvent
   /** 決まった値にする: 矢印やホイールの刻み、打ち込み、既定値。 */
-  | ({ kind: "set" } & Values)
+  | { kind: "set"; held: Held; values: Values["values"] }
   /** 自分の依頼の行く末。値の書き換えなら、その番号 (ほかの操作なら null)。 */
   | { kind: "delivered"; edit: number | null; delivery: Delivery }
   /** 自分の依頼への答えではない表示 (CLI の変更、読み直し)。 */
@@ -59,7 +63,7 @@ export type HandEvent =
  * その答えの中身から作り直す (`settingValues`)。`grip` が同じなら、Undo の 1 段になる (null なら、間の長さで区切る: src/logic/gesture.ts)。 */
 export interface Send {
   edit: Edit;
-  commands: readonly ScreenCommand[];
+  commands: readonly SentCommand[];
   grip: string | null;
 }
 
@@ -68,11 +72,11 @@ interface Step {
   send: Send | null;
 }
 
-const touchesOf = (owner: Owner, params: readonly KnobParam[]) =>
+const touchesOf = (owner: Held["owner"], params: readonly KnobParam[]) =>
   params.map((param) => `${owner}:${sharedName(param)}`);
 const heldBy = (drag: Turn) => ({
   touches: touchesOf(
-    drag.owner,
+    drag.held.owner,
     drag.axes.map((axis) => axis.param),
   ),
 });
@@ -80,43 +84,59 @@ const quiet = (hand: Hand): Step => ({ hand, send: null });
 
 /** 画面に出すプロジェクト: `project` に、未確定の値と、掴んでいる値を重ねたもの。 */
 export const withHand = ({ edits, drag }: Hand, project: Project): Project =>
-  withValues(project, [...edits, ...(drag === null ? [] : [{ owner: drag.owner, values: drag.axes }])]);
+  withValues(project, [...edits, ...(drag === null ? [] : [{ owner: drag.held.owner, values: drag.axes }])]);
 
 /** 書き換えを 1 つ、未確定の列に足して、送る。持ち主がもう無ければ、何もしない。 */
-function edited(hand: Hand, { owner, values }: Values, grip: string | null): Step {
+function edited(hand: Hand, held: Held, values: Values["values"], grip: string | null): Step {
+  const { owner } = held;
   const commands = hand.seen && settingValues(hand.seen.project, { owner, values });
   if (commands === null) return quiet(hand);
   const touches = touchesOf(
     owner,
     values.map(({ param }) => param),
   );
-  const edit: Edit = { id: hand.next, owner, values, touches };
+  const edit: Edit = { id: hand.next, held, owner, values, touches };
   return {
     hand: { ...hand, edits: [...hand.edits, edit], next: hand.next + 1 },
     send: { edit, commands, grip },
   };
 }
 
+/** `edit` を、いまの `project` に送る Command。もう未確定でない・見ていた音のものでないなら null。 */
+export function commandsNow(hand: Hand, edit: Edit, project: Project): readonly SentCommand[] | null {
+  const params = edit.values.map(({ param }) => param);
+  const waiting = hand.edits.some(({ id }) => id === edit.id) && stillOn(edit.held, params, project);
+  return waiting ? settingValues(project, edit) : null;
+}
+
 /** 掴んでいるもの (`grip` のドラッグ) への出来事。 */
 function turning(hand: Hand, event: Exclude<TurnEvent, { kind: "press" }>): Step {
   const { drag } = hand;
   if (drag?.grip !== event.grip) return quiet(hand);
-  if (event.kind === "release") return quiet({ ...hand, drag: null });
-  const next = event.kind === "move" ? turned(drag, event.pointer, event.fine) : undone(drag);
-  const kept = { ...hand, drag: event.kind === "move" ? next : null };
-  return changed(drag, next) ? edited(kept, { owner: next.owner, values: next.axes }, next.grip) : quiet(kept);
+  const { held, deferred } = drag;
+  const dropped = { ...hand, drag: null };
+  if (event.kind === "move") {
+    const next = turned(drag, event.pointer, event.fine);
+    const kept = { ...hand, drag: next };
+    return !deferred && changed(drag, next) ? edited(kept, held, next.axes, next.grip) : quiet(kept);
+  }
+  const back = undone(drag);
+  if (event.kind === "gone" || !changed(drag, back)) return quiet(dropped);
+  // 離すまで送らないものは、離したときに 1 度だけ送り、やめたら何も送らない。ほかは、やめたときに、掴む前の値を送る。
+  if (deferred) return event.kind === "release" ? edited(dropped, held, drag.axes, drag.grip) : quiet(dropped);
+  return event.kind === "release" ? quiet(dropped) : edited(dropped, held, back.axes, back.grip);
 }
 
 /** 掴む。始まりの値は、画面に出ている値。もう何か掴んでいれば、何もしない。 */
-function pressed(hand: Hand, { grip, owner, params, pointer }: Extract<TurnEvent, { kind: "press" }>): Hand {
-  if (hand.seen === null || hand.drag !== null) return hand;
-  const found = findKnobs(withHand(hand, hand.seen.project), owner);
-  return found === null ? hand : { ...hand, drag: grab(grip, owner, found, params, pointer) };
+function pressed(hand: Hand, { grip, held, params, pointer }: Extract<TurnEvent, { kind: "press" }>): Hand {
+  if (hand.seen === null || hand.drag !== null || !stillOn(held, params, hand.seen.project)) return hand;
+  const found = findKnobs(withHand(hand, hand.seen.project), held.owner);
+  return found === null ? hand : { ...hand, drag: grab(grip, held, found, params, pointer) };
 }
 
 /** 掴んでいる値を、`before` と `after` のあいだで、だれかが変えたか。 */
 function moved(drag: Turn, before: View, after: View): boolean {
-  const [was, is] = [findKnobs(before.project, drag.owner), findKnobs(after.project, drag.owner)];
+  const [was, is] = [findKnobs(before.project, drag.held.owner), findKnobs(after.project, drag.held.owner)];
   if (was === null || is === null) return true;
   return drag.axes.some(({ param }) => was.read(param) !== is.read(param));
 }
@@ -138,19 +158,18 @@ function arrive(hand: Hand, view: View, from: "edit" | "operation" | "foreign"):
   const others = from === "foreign" && view.revision !== seen.revision;
   const taken = drag !== null && from !== "edit" && moved(drag, seen, view);
   const ended = others ? waiting || taken : taken && !waiting;
-  const alive = (owner: Owner, values: readonly { param: KnobParam }[]) =>
-    findKnobs(view.project, owner) !== null &&
-    !displaced(
-      owner,
+  const alive = (held: Held, values: readonly { param: KnobParam }[]) =>
+    findKnobs(view.project, held.owner) !== null &&
+    stillOn(
+      held,
       values.map(({ param }) => param),
-      seen,
-      view,
+      view.project,
     );
   return {
     ...hand,
     seen: view,
-    edits: others ? [] : hand.edits.filter(({ owner, values }) => alive(owner, values)),
-    drag: drag === null || ended || !alive(drag.owner, drag.axes) ? null : drag,
+    edits: others ? [] : hand.edits.filter(({ held, values }) => alive(held, values)),
+    drag: drag === null || ended || !alive(drag.held, drag.axes) ? null : drag,
   };
 }
 
@@ -179,16 +198,17 @@ export function step(hand: Hand, event: HandEvent): Step {
       return quiet(pressed(hand, event));
     case "move":
     case "release":
+    case "gone":
     case "cancel":
       return turning(hand, event);
     case "set": {
       // 掴んでいる値を、ほかの操作で決めたら、あとの操作が勝つ。
       const touches = touchesOf(
-        event.owner,
+        event.held.owner,
         event.values.map(({ param }) => param),
       );
       const over = hand.drag !== null && dependents(touches, [heldBy(hand.drag)]).length > 0;
-      return edited(over ? { ...hand, drag: null } : hand, event, null);
+      return edited(over ? { ...hand, drag: null } : hand, event.held, event.values, null);
     }
     case "delivered":
       return quiet(delivered(hand, event.edit, event.delivery));

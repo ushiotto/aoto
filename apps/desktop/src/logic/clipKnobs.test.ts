@@ -4,7 +4,7 @@ import { clip, project } from "../test/fixtures";
 import { present } from "../test/present";
 import type { AudioClip, Project } from "../types";
 import { CLIP_KNOBS } from "./chain";
-import { clipValue, clipValueIn, placeEdge, setClipValue, withClipValue } from "./clipKnobs";
+import { mendsPlace, placeEdge, setClipValue, withClipValue } from "./clipKnobs";
 import { soundClipIn } from "./clips";
 
 const FRAMES = 48_000;
@@ -42,25 +42,13 @@ test("a range left outside by a shorter file can be brought back by either edge"
   expect(withClipValue(outside, FRAMES, "clip_region_end", 1).region).toEqual({ start: FRAMES - 1, end: FRAMES });
 });
 
-test("a command that moves one value is read back as that value, exactly", () => {
-  const from = song({ region: { start: 7, end: 40_001 }, loop_span: { start: 11, end: 30_003 } });
-  for (const param of CLIP_KNOBS) {
-    const value = 0.3;
-    const command = setClipValue(found(from), param, value);
-    const read = present(clipValueIn(command, from));
-    expect(read).toMatchObject({ clip: 51, param });
-    const moved = withClipValue(found(from).clip.audio, FRAMES, param, read.value);
-    expect(moved, param).toEqual(withClipValue(found(from).clip.audio, FRAMES, param, value));
-    expect(clipValue(moved, FRAMES, param)).toBe(read.value);
-  }
-});
-
-test("what is not one value of an audio clip that is there is not read as one", () => {
-  const both = { type: "clip_set_region", ...AT, start: 1, end: 2 } as const;
-  expect(clipValueIn(both, song())).toBeNull();
-  expect(clipValueIn({ ...both, start: 0 }, project())).toBeNull();
-  expect(clipValueIn({ ...both, start: 0, scene: { clip: 52 } }, song())).toBeNull();
-  expect(clipValueIn({ type: "clip_set_loop_enabled", ...AT, enabled: true }, song())).toBeNull();
+test("only a place in a range that sticks out of the file mends more than itself", () => {
+  const mending = (change: Partial<AudioClip>) =>
+    CLIP_KNOBS.filter((param) => mendsPlace(audio(change), FRAMES, param)).toSorted();
+  expect(mending({ region: { start: 7, end: 40_001 }, loop_span: { start: 11, end: FRAMES } })).toEqual([]);
+  expect(mending({ region: { start: 7, end: FRAMES + 1 } })).toEqual(["clip_region_end", "clip_region_start"]);
+  expect(mending({ loop_span: { start: 7, end: FRAMES + 1 } })).toEqual(["clip_loop_end", "clip_loop_start"]);
+  expect(mending({ region: { start: 0, end: FRAMES }, start: FRAMES })).toEqual(["clip_start"]);
 });
 
 test("the two edges of a range are different things to move", () => {

@@ -107,3 +107,29 @@ test("an outline refused before is asked for again, even while another one is on
   await answer("x");
   expect(store.outline("x")).not.toBeNull();
 });
+
+test("when one of two files with the same content goes away, the outline is asked for under the other's id", async () => {
+  const { store, ask, answer } = open();
+  store.want(wish("other", 3));
+  store.want(wish("x", 1));
+  const drop = store.want(wish("x", 2));
+  drop();
+  await answer("other");
+  expect(ask.mock.calls).toEqual([[3], [1]]);
+  await answer("x");
+  expect(store.outline("x")).not.toBeNull();
+});
+
+test("a refusal under one id is not the end while another id has the same content", async () => {
+  const { store, ask, answer } = open();
+  store.want(wish("x", 1));
+  store.want(wish("x", 2));
+  await answer(null);
+  expect(ask.mock.calls).toEqual([[1], [2]]);
+  await answer("x");
+  expect(store.outline("x")).not.toBeNull();
+  // 最後の部品がやめるまで、絵は残る。
+  store.want(wish("x", 1))();
+  await tick();
+  expect(store.outline("x")).not.toBeNull();
+});

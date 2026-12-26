@@ -162,3 +162,8 @@ export function spokenRange(param: KnobParam): { min: number; max: number } {
   const { min, max, off } = range(param);
   return off === null ? { min, max } : { min: Math.min(min, off), max: Math.max(max, off) };
 }
+/** 読み上げる値。ファイルの外へはみ出した場所も、範囲の中で言う (本当の場所は、`aria-valuetext` にある)。 */
+export function spokenNow(param: KnobParam, value: number): number {
+  const { min, max } = spokenRange(param);
+  return Math.min(max, Math.max(min, value));
+}

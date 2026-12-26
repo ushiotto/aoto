@@ -1,7 +1,8 @@
 // 値の状態機械・送る列・合言葉をつないだ入口の性質: 出来事がどんな順に起きても、画面・最後に送った値・アプリの値がそろう。
 import { expect, test } from "vitest";
 import { tick } from "../test/closeHarness";
-import { editorWorld, SATURATOR, TARGETS, type Refuse } from "../test/editorWorld";
+import { editorWorld, type Refuse } from "../test/editorWorld";
+import { SATURATOR, TARGETS } from "../test/steps";
 import { toggleBypass } from "./devices";
 import { UNDO } from "./trackCommands";
 

@@ -1,31 +1,14 @@
 // つまみの値の性質テスト (src/logic/editor.test.ts) の土台: 本物の入口・状態機械・送る列と、アプリ役・CLI 役・時計。
 // 依頼が届く・実行される・答えが届く・CLI の知らせが届くを、それぞれ別の時に起こせる。
-import { commandsOf, type Action } from "../logic/action";
-import type { KnobParam } from "../logic/chain";
+import type { Action } from "../logic/action";
 import { createEditor } from "../logic/editor";
 import { EMPTY_HAND, withHand, type Hand, type TurnEvent } from "../logic/hand";
-import { findKnobs, parseOwner, resetKnob, sendKey, stepKnob, type Owner } from "../logic/knobs";
 import { createOutbox, type Delivery } from "../logic/outbox";
 import { reloadsAfter, type Outcome } from "../logic/refusal";
 import { isNewer } from "../logic/viewOrder";
 import type { Request, View } from "../types";
 import { editorApp, nameOf, START, valueIn, type Origin } from "./editorApp";
-
-const EQ = 1006;
-export const SATURATOR = 1007;
-interface Target {
-  owner: Owner;
-  params: readonly KnobParam[];
-}
-/** 掴めるもの: EQ のハンドル (2 つの値)、同じ値のつまみ、別の値のつまみ、別のデバイスのつまみ、センド。 */
-export const TARGETS: readonly Target[] = [
-  { owner: EQ, params: ["eq_bell1_hz", "eq_bell1_db"] },
-  { owner: EQ, params: ["eq_bell1_db"] },
-  { owner: EQ, params: ["eq_bell1_q"] },
-  { owner: SATURATOR, params: ["sat_drive_db"] },
-  { owner: SATURATOR, params: ["sat_output_db"] },
-  { owner: sendKey(10, 20), params: ["level_db"] },
-];
+import { isKnown, pressIn, resetIn, stepIn, TARGETS, type Target } from "./steps";
 
 const VALUES = TARGETS.flatMap(({ owner, params }) => params.map((param) => ({ owner, param })));
 
@@ -54,11 +37,7 @@ export function editorWorld() {
   /** いま起こしている操作のドラッグ。 */
   const current: { grip: string | null } = { grip: null };
 
-  /** 値の名前 (`<持ち主>:<パラメータ>`) の持ち主が、画面の知っているかぎり、まだあるか。 */
-  const isThere = (name: string) => {
-    const owner = parseOwner(name.slice(0, name.lastIndexOf(":")));
-    return owner !== null && findKnobs(screen.view.project, owner) !== null;
-  };
+  const isThere = (name: string) => isKnown(screen.view.project, name);
 
   /** 送られた瞬間に、送ってよいものだったかを確かめる。 */
   const check = ({ touches, began, made }: Origin) => {
@@ -141,18 +120,17 @@ export function editorWorld() {
     press,
     grab(grip: string, target: Target, pointer: readonly number[]) {
       drags.set(grip, { began: clock.events, saw: screen.view.revision, interrupted: 0 });
-      editor.turn(screen.view, { kind: "press", grip, ...target, pointer }, show);
+      editor.turn(screen.view, pressIn(screen.view.project, grip, target, pointer), show);
     },
     turn(event: Exclude<TurnEvent, { kind: "press" }>) {
       current.grip = event.grip;
       editor.turn(screen.view, event, show);
     },
     nudge({ owner, params: [param] }: Target, direction: 1 | -1) {
-      if (param !== undefined) press(stepKnob(owner, param, direction, false));
+      if (param !== undefined) press(stepIn(screen.view.project, owner, param, direction));
     },
-    reset({ owner, params }: Target) {
-      const together = params.flatMap((param) => commandsOf(resetKnob(owner, param), screen.view.project));
-      if (together.length > 0) press({ together });
+    reset(target: Target) {
+      press(resetIn(screen.view.project, target));
     },
     async save() {
       interrupt();

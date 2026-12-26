@@ -7,7 +7,7 @@ import type { Asset, AudioClip, View } from "../types";
 import { CLIP_KNOBS } from "./chain";
 import { withHand } from "./hand";
 import { soundClipIn } from "./clips";
-import { clipKey } from "./knobs";
+import { clipKey } from "./owner";
 
 const COPY: Asset = { ...BREAK, id: 71 };
 const OTHER: Asset = { ...BREAK, source: { ...BREAK.source, content: { bytes: 1, sha256: "other" } } };
@@ -88,4 +88,38 @@ test("a value of the same clip that another edit left alone stays held", () => {
   press("a", { owner: OWNER, params: ["clip_gain_db"] });
   on({ kind: "foreign", view: at(3, { transpose: 3 }) });
   expect(state.hand.drag?.grip).toBe("a");
+});
+
+const STICKING = { region: { start: 6000, end: 60_000 }, loop_span: { start: 6000, end: 60_000 }, start: 50_000 };
+const PLACES = ["clip_region_start", "clip_region_end", "clip_loop_start", "clip_loop_end", "clip_start"] as const;
+
+test.each(PLACES)("%s of a sound that got shorter is only shown until it is let go, then sent once", (param) => {
+  const { press, move, release, audio, state } = open(at(2, STICKING));
+  press("a", { owner: OWNER, params: [param] });
+  move("a", -0.3);
+  const shown = audio();
+  expect(shown).not.toMatchObject(STICKING);
+  expect(state.sent).toEqual([]);
+  release("a");
+  expect(state.sent).toHaveLength(1);
+  expect(audio()).toEqual(shown);
+});
+
+test.each(PLACES.flatMap((param) => (["cancel", "gone"] as const).map((kind) => [param, kind] as const)))(
+  "%s of a sound that got shorter is as it was after a drag that ends with %s",
+  (param, kind) => {
+    const { on, press, move, audio, state } = open(at(2, STICKING));
+    press("a", { owner: OWNER, params: [param] });
+    move("a", -0.3);
+    on({ kind, grip: "a" });
+    expect(state.sent).toEqual([]);
+    expect(audio()).toMatchObject(STICKING);
+  },
+);
+
+test("a press that was made on another sound holds nothing", () => {
+  const { on, state } = open();
+  const held = { owner: OWNER, sound: "another" };
+  on({ kind: "press", grip: "a", held, params: ["clip_start"], pointer: [0] });
+  expect(state.hand.drag).toBeNull();
 });
