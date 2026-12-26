@@ -1,6 +1,7 @@
 // コンポーネントのテストの共通の準備。Tauri (src/api.ts) は各テストが差し替える。
 import { cleanup } from "@testing-library/react";
-import { afterEach, vi } from "vitest";
+import { afterEach, expect, vi } from "vitest";
+import { forgetLeaks, leftovers, watchLeaks } from "./leaks";
 import { hasPointerCapture, releasePointerCapture, setPointerCapture } from "./pointerCapture";
 import { scrollIntoView } from "./scrolling";
 
@@ -19,8 +20,21 @@ Object.assign(Element.prototype, {
   releasePointerCapture,
 });
 
-afterEach(() => {
+watchLeaks();
+const { setImmediate: soon } = globalThis;
+
+afterEach(async () => {
   cleanup();
+  // 購読は、始めた答えが届いてからやめる。
+  await new Promise((resolve) => {
+    soon(resolve);
+  });
+  const left = leftovers();
+  forgetLeaks();
   setPointerCapture.mockClear();
   releasePointerCapture.mockClear();
+  expect(
+    left,
+    "画面を片づけたのに、残っています。effect の後始末でやめる (待つだけなら src/hooks/useAfter.ts)。",
+  ).toEqual([]);
 });

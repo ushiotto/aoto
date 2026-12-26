@@ -1,0 +1,88 @@
+import { useEffect } from "react";
+
+/** フォーカスのあった場所: 内側から、入っていた要素と、その中の何番めにいたか。 */
+interface Place {
+  /** 文字を打つ欄だったか。 */
+  typing: boolean;
+  path: readonly { parent: Element; at: number }[];
+}
+
+const REGIONS = 'section, main, header, [role="alertdialog"]';
+
+export function placeOf(element: Element): Place {
+  const path: { parent: Element; at: number }[] = [];
+  for (let at = element; at.parentElement !== null; at = at.parentElement)
+    path.push({ parent: at.parentElement, at: Array.from(at.parentElement.children).indexOf(at) });
+  return { typing: element.matches("input, textarea"), path };
+}
+
+/**
+ * `place` にあったものが消えたあと、フォーカスを継ぐ区画。残っているいちばん内側から順に、同じ場所に入れ替わった区画、それを囲む区画、
+ * その前、そのうしろを探す。
+ *
+ * 渡すのは区画だけ。ボタンやつまみには渡さない: 消えたものに向けて打った次のキー (Enter、矢印) が、選んでもいないものを動かす。
+ * 文字を打っていたのなら、キーの効く場所 (src/logic/keyFocus.ts) も避ける: 続けて打った Backspace が、マス目のクリップを消す。
+ */
+export function heirOf({ typing, path }: Place): HTMLElement | null {
+  const takes = (region: Element) =>
+    region.matches(REGIONS) &&
+    region.closest("[inert]") === null &&
+    !(typing && region.closest("[data-key-area]") !== null);
+  const regionIn = (element: Element | undefined) =>
+    element && [element, ...element.querySelectorAll(REGIONS)].find((one) => takes(one));
+  for (const { parent, at } of path) {
+    if (!parent.isConnected) continue;
+    const children = Array.from(parent.children);
+    const around = [...children.slice(0, at).toReversed(), ...children.slice(at + 1)];
+    const heir =
+      regionIn(children[at]) ??
+      (takes(parent) ? parent : undefined) ??
+      around.map((one) => regionIn(one)).find((one) => one !== undefined);
+    if (heir instanceof HTMLElement) return heir;
+  }
+  return null;
+}
+
+/** 区画にフォーカスを置く。Tab で通る場所は増やさない。 */
+export function focusRegion(region: HTMLElement | null): void {
+  if (region?.hasAttribute("tabindex") === false) region.tabIndex = -1;
+  region?.focus({ preventScroll: true });
+}
+
+/**
+ * フォーカスのあった要素が消えても (欄が閉じた、CLI が消した、Undo した、押せなくなった)、フォーカスを行き場のないままにしない。
+ * 画面全体で 1 つ。自分で閉じたものは、部品が、もとの場所へ戻す (useLanding / usePanel)。使う人が何もないところを押して外したときは、
+ * 動かさない。
+ */
+export function useFocusKeeper(): void {
+  useEffect(() => {
+    let last: { element: Element; place: Place } | null = null;
+    const remember = () => {
+      const element = document.activeElement;
+      last = element === null || element === document.body ? null : { element, place: placeOf(element) };
+    };
+    // 窓がうしろに回っただけなら、フォーカスは要素に残っている。消えた・押せなくなったための focusout なら、覚えておく。
+    const leave = ({ target, relatedTarget }: FocusEvent) => {
+      if (relatedTarget !== null) return;
+      queueMicrotask(() => {
+        if (target !== last?.element || document.activeElement !== document.body) return;
+        if (last.element.isConnected && !last.element.matches(":disabled")) last = null;
+      });
+    };
+    const mend = () => {
+      if (last === null || (last.element.isConnected && !last.element.matches(":disabled"))) return;
+      const now = document.activeElement;
+      if (now === null || now === document.body || now === last.element) focusRegion(heirOf(last.place));
+    };
+    const observer = new MutationObserver(mend);
+    observer.observe(document.body, { childList: true, subtree: true, attributeFilter: ["disabled"] });
+    document.addEventListener("focusin", remember);
+    document.addEventListener("focusout", leave);
+    remember();
+    return () => {
+      observer.disconnect();
+      document.removeEventListener("focusin", remember);
+      document.removeEventListener("focusout", leave);
+    };
+  }, []);
+}

@@ -63,18 +63,23 @@ test("when the panel with the focus goes away, the focus stays on the screen; el
   await openClip();
   grip("鳴り始め").focus();
   changed(1, { project: song({}, null) });
+  await settled();
   expect(document.activeElement).toBe(screen.getByRole("region", { name: "Loops シーン1 に置く音" }));
   // 替わりの欄も無ければ、マス目に。
   changed(2, { project: { ...song(), tracks: [] } });
+  await settled();
   expect(document.activeElement).toBe(screen.getByRole("main"));
   changed(3, { project: song() });
   const add = screen.getByRole("button", { name: "+ Audio" });
   add.focus();
   changed(4, { project: song({}, null) });
+  await settled();
   expect(document.activeElement).toBe(add);
   // どこにもフォーカスが無いときも、欄は奪わない。
   add.blur();
+  await settled();
   changed(5, { project: song() });
+  await settled();
   expect(document.activeElement).toBe(document.body);
 });
 

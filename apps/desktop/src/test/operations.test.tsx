@@ -76,14 +76,20 @@ async function pressed(name: string, index: number): Promise<string[]> {
   if (element === undefined) throw new Error(`${name}: ボタン ${index} がありません`);
   const before = requests().length;
   const may = allowed(operationOf(element));
+  // ブラウザは、押したボタンにフォーカスを置く。押して自分が消えても、フォーカスは画面に残る。
+  act(() => {
+    element.focus();
+  });
   fireEvent.click(element);
   // 選んでもらう (保存先など) のあとに続く依頼まで、出そろうのを待つ。
   await act(tick);
-  return requests()
+  const lost = document.activeElement === document.body;
+  const strangers = requests()
     .slice(before)
     .map((request) => (request.op === "dispatch" ? request.command.type : request.op))
     .filter((sent) => !may.includes(sent))
     .map((sent) => `${nameOf(element)}: ${sent}`);
+  return lost ? [...strangers, `${nameOf(element)}: 押したあと、フォーカスが無くなった`] : strangers;
 }
 
 test.each(Object.keys(SCREENS))("every button on %s names a registered operation", async (name) => {
@@ -113,7 +119,10 @@ test.for(PRESSES)(
   async ({ name, part }, { signal }) => {
     const work = pressAll(name, part, signal);
     running = work;
-    expect(await work, "ボタンの `operation` が、押したときに送るものと違います。").toEqual([]);
+    expect(
+      await work,
+      "ボタンの `operation` が、押したときに送るものと違うか、押したあとフォーカスが無くなりました。",
+    ).toEqual([]);
   },
 );
 

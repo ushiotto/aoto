@@ -1,9 +1,10 @@
-import { useState, type RefObject } from "react";
+import type { RefObject } from "react";
 import type { Action } from "../logic/action";
 import { neighbourOf, removeDevice } from "../logic/devices";
 import type { ChainHost } from "../logic/host";
 import { OWNER_ATTRIBUTE } from "../logic/keyFocus";
 import type { Device, DeviceId } from "../types";
+import { useBound } from "./useBound";
 import { useLanding } from "./useLanding";
 
 /** デバイスを消す前の確認。欄に 1 つだけ。 */
@@ -21,7 +22,7 @@ export interface Removal {
 
 /** 消す前の確認の状態。別のデバイスで確認を始めると、前の確認は閉じる。閉じたら、フォーカスを見出しに置く。 */
 export function useRemoval(host: ChainHost, run: (action: Action) => void): Removal {
-  const [asking, setAsking] = useState<DeviceId | null>(null);
+  const [asking, setAsking] = useBound<DeviceId>((id) => (host.devices.some((device) => device.id === id) ? id : null));
   // デバイスの見出しのボタン。
   const landing = useLanding<HTMLOListElement, DeviceId>((list, id) =>
     id === null ? null : list.querySelector<HTMLElement>(`li[${OWNER_ATTRIBUTE}="${id}"] .device-name`),

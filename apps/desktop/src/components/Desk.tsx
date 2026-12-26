@@ -1,8 +1,6 @@
-import { useHeir } from "../hooks/useHeir";
 import { useMeterFeed } from "../hooks/useMeters";
 import type { Session } from "../hooks/useSession";
 import { findHost } from "../logic/host";
-import { shownBelow } from "../logic/slots";
 import type { View } from "../types";
 import { TrackPanel } from "./TrackPanel";
 import { PianoRoll } from "./PianoRoll";
@@ -18,7 +16,6 @@ export function Desk({ view, session }: Props) {
   const { selected, lifted, run, grasp, select, lift, showChain } = session;
   const { project } = view;
   const meters = useMeterFeed();
-  const heir = useHeir(shownBelow(project, selected));
   // 開いていたトラックが消えたら、欄も出ない (Undo で戻れば、また出る)。
   const chained = session.chain === null ? undefined : findHost(project, session.chain);
   return (
@@ -35,7 +32,7 @@ export function Desk({ view, session }: Props) {
           lift={lift}
           showChain={showChain}
         />
-        <div className="roll-place" {...heir}>
+        <div className="roll-place">
           <PianoRoll view={view} selected={selected} assets={session.assets} grasp={grasp} run={run} />
         </div>
       </div>

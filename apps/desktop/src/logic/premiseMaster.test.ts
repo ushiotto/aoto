@@ -3,16 +3,16 @@ import { expect, test } from "vitest";
 import { limiterDevice } from "../test/deviceFixtures";
 import { project, track, view } from "../test/fixtures";
 import type { Project } from "../types";
-import type { ScreenCommand } from "./action";
+import type { SentCommand } from "./action";
 import { checkedRequest } from "./premise";
 
-const sent = (seen: Project, now: Project, command: ScreenCommand) =>
+const sent = (seen: Project, now: Project, command: SentCommand) =>
   checkedRequest([command], view({ project: seen }), view({ project: now, revision: 7 })) !== null;
 
 test("a request about a device on the master goes only while that device is there", () => {
   const limited = project({ master: { volume_db: 0, devices: [limiterDevice()] } });
   const on = { track: "master", device: { id: 1009 } } as const;
-  const about: ScreenCommand[] = [
+  const about: SentCommand[] = [
     { type: "device_remove", ...on },
     { type: "device_move", ...on, position: 1 },
     { type: "device_set_bypass", ...on, bypassed: true },

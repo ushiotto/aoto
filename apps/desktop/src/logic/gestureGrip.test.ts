@@ -1,11 +1,11 @@
 // つまみを掴んで動かしているあいだのジェスチャー: ドラッグ 1 回が、ちょうど 1 つの合言葉になる。
 import { expect, test } from "vitest";
 import type { ParamId } from "../types";
-import type { ScreenCommand } from "./action";
+import type { SentCommand } from "./action";
 import { endGesture, GESTURE_WINDOW_MS, grippedGesture, nextGesture, STEPPED } from "./gesture";
 
 const at = (revision: number) => ({ document: "00000000000000a1.0", revision });
-const set = (param: ParamId, value: number): ScreenCommand => ({
+const set = (param: ParamId, value: number): SentCommand => ({
   type: "device_set_param",
   track: { id: 10 },
   device: { id: 1006 },
@@ -45,7 +45,7 @@ test("playing and stopping do not split a drag, but saving, undo and another edi
 test("no playback command splits a drag, stopping a track at once included", () => {
   const first = grippedGesture(null, drive, at(4), 0, "g1");
   const track = { id: 1 };
-  const playback: ScreenCommand[] = [
+  const playback: SentCommand[] = [
     { type: "transport_start" },
     { type: "transport_stop" },
     { type: "transport_toggle" },

@@ -77,6 +77,7 @@ export default defineConfig({
     "aoto/no-color-outside-css": "error",
     "aoto/no-key-listener": "error",
     "aoto/no-raw-drag": "error",
+    "aoto/no-raw-input": "error",
     "aoto/button-needs-operation": "error",
     "aoto/disable-needs-description": "error",
     "unicorn/no-abusive-eslint-disable": "error",
@@ -185,13 +186,10 @@ export default defineConfig({
       files: ["src/hooks/useKeyboard.ts"],
       rules: { "aoto/no-key-listener": ["error", { max: 2 }] },
     },
-    // ポインターの動きを聞く、ただ 1 つの場所。
+    // 1 つの場所だけに書くもの: ポインターの動きを聞く、文字を打つ欄を描く、`<button>` を描く。
     { files: ["src/hooks/usePointerHold.ts"], rules: { "aoto/no-raw-drag": "off" } },
-    {
-      // `<button>` を描く、ただ 1 つの場所。
-      files: ["src/components/OpButton.tsx"],
-      rules: { "aoto/button-needs-operation": "off" },
-    },
+    { files: ["src/components/TextFields.tsx"], rules: { "aoto/no-raw-input": "off" } },
+    { files: ["src/components/OpButton.tsx"], rules: { "aoto/button-needs-operation": "off" } },
     {
       // 純粋なロジック: React・画面・ブラウザ・API のどれにも依存しない。
       files: ["src/logic/**"],
@@ -217,15 +215,13 @@ export default defineConfig({
       rules: { "no-restricted-imports": ["error", { patterns: [TAURI] }] },
     },
     {
+      // 片づけ忘れを数えて、残したテストを落とす。
+      files: ["src/test/leaks.ts", "src/test/setup.ts"],
+      rules: { "no-restricted-properties": "off", "aoto/no-key-listener": "off", "vitest/no-standalone-expect": "off" },
+    },
+    {
       // ブラウザを動かすテスト (Playwright)。操作は 1 つずつ順に行い、結果を待ってから次へ進む。
-      files: [
-        "visual/**/*.spec.ts",
-        "visual/mapKeys.ts",
-        "visual/mapChain.ts",
-        "visual/mapPanels.ts",
-        "visual/mapSession.ts",
-        "visual/mapSurveys.ts",
-      ],
+      files: ["visual/**/*.spec.ts", "visual/map{Keys,Chain,Panels,Session,Surveys}.ts"],
       rules: { "no-await-in-loop": "off", "max-lines-per-function": "off" },
     },
     {

@@ -1,5 +1,6 @@
-import { useId, useRef, useState, type ReactNode } from "react";
+import type { ReactNode } from "react";
 import { useKeyTarget } from "../hooks/useKeyTarget";
+import { usePanel } from "../hooks/usePanel";
 import type { Action } from "../logic/action";
 import { formatCountIn, formatLevel, stepClickLevel, stepCountIn, toggleClick } from "../logic/transport";
 import type { Metronome } from "../types";
@@ -15,15 +16,7 @@ interface Props {
 
 /** メトロノームの入・切と、その設定 (カウントインの小節数、音量) の欄を開くボタン。 */
 export function ClickControls({ metronome, run, children }: Props) {
-  const [open, setOpen] = useState(false);
-  const panel = useId();
-  const opener = useRef<HTMLButtonElement>(null);
-  /** 欄を閉じる。フォーカスが欄の中にあったら、開いたボタンへ戻す (欄と一緒に消えて、行き先を失わないように)。 */
-  const close = () => {
-    const inside = document.activeElement?.closest(".click-panel") ?? null;
-    if (inside !== null) opener.current?.focus();
-    setOpen(false);
-  };
+  const { open, id, opener, close, toggle } = usePanel();
   return (
     <>
       <OpButton
@@ -44,16 +37,13 @@ export function ClickControls({ metronome, run, children }: Props) {
         className="click-open"
         aria-label="メトロノームの設定"
         aria-expanded={open}
-        aria-controls={open ? panel : undefined}
+        aria-controls={open ? id : undefined}
         title={open ? "メトロノームの設定を閉じる (Esc)" : "メトロノームの音量と、カウントインの小節数"}
-        onClick={() => {
-          if (open) close();
-          else setOpen(true);
-        }}
+        onClick={toggle}
       >
         …
       </OpButton>
-      {open ? <ClickPanel id={panel} metronome={metronome} run={run} close={close} /> : children}
+      {open ? <ClickPanel id={id} metronome={metronome} run={run} close={close} /> : children}
     </>
   );
 }

@@ -1,6 +1,6 @@
 import { useCallback, useReducer, useState } from "react";
 import { execute } from "../api";
-import { createOutbox, type Delivery } from "../logic/outbox";
+import type { Delivery } from "../logic/outbox";
 import { SHOW, type AsideRequest } from "../logic/request";
 import {
   INITIAL_SESSION,
@@ -48,14 +48,6 @@ export interface DocumentSession extends SessionState, Picking, FileActions, Omi
   failed: (error: string) => void;
 }
 
-/** `ms` ミリ秒たったら `run` を呼ぶ。戻り値を呼ぶと、やめる。 */
-function after(ms: number, run: () => void): () => void {
-  const timer = setTimeout(run, ms);
-  return () => {
-    clearTimeout(timer);
-  };
-}
-
 /** 新しいものを読む (結果は、読むほうが画面に出す)。 */
 const start = (read: () => Promise<unknown>) => () => {
   void read();
@@ -77,17 +69,10 @@ const picking = (emit: (event: SessionEvent) => void): Picking => ({
 export function useDocumentSession(): DocumentSession {
   const [state, emit] = useReducer(sessionReducer, INITIAL_SESSION);
   // 依頼は 1 つずつ順に送り、どれにも「見ていた文書と revision」を添える (src/logic/outbox.ts)。
-  const [outbox] = useState(() =>
-    createOutbox({
-      execute,
-      after,
-      waiting: (request) => {
-        emit({ kind: "waiting", request });
-      },
-    }),
-  );
   // つまみの値の状態は、送るところと一緒に src/logic/editor.ts が持つ。ここにあるのは、画面に出すための写し。
-  const { editor, hand } = useEditor(outbox);
+  const { after, outbox, editor, hand } = useEditor(execute, (request) => {
+    emit({ kind: "waiting", request });
+  });
 
   /** アプリのいまの状態を読む。届いた表示は、いま出ているものより新しいときだけ描かれる。 */
   const read = useCallback(async (): Promise<View | null> => {
