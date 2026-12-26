@@ -566,7 +566,7 @@ fn every_track_playing(
     let launch = json(&aoto_core::LaunchSettings::default())?;
     let clip_launch = json(&aoto_core::ClipLaunchSettings::default())?;
     let before = format!(
-        r#"{{"revision":0,"history":{{"base":0,"undo":[],"redo":[],"next_position":1}},"project":{{"tempo":{tempo:?},"transport":{transport},"launch":{launch},"master":{{"volume_db":0.0}},"scenes":[{{"id":{SCENE_ID},"name":"A"}}],"tracks":["#
+        r#"{{"revision":0,"history":{{"base":0,"undo":[],"redo":[],"next_position":1}},"project":{{"tempo":{tempo:?},"transport":{transport},"launch":{launch},"master":{{"volume_db":0.0,"devices":[]}},"scenes":[{{"id":{SCENE_ID},"name":"A"}}],"tracks":["#
     );
     let tracks = heads.into_iter().enumerate().flat_map(|(index, head)| {
         let separator = if index == 0 { "" } else { "," };
