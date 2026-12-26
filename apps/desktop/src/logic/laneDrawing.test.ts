@@ -48,7 +48,7 @@ test("4096 points make a bounded picture that keeps its highest and lowest", () 
 });
 
 test("a peak in the middle of a column stays in the picture", () => {
-  const peak = many.map((point) => ({ ...point, value: 300 })).with(2, at(2 / 1024, 9000));
+  const peak = many.map(({ beat }) => at(beat, 300)).with(2, at(2 / 1024, 9000));
   expect(lanePath(peak, 4, scale)).toContain(` ${y(9000)}L`);
   expect(dotsPath(peak, 4, scale)).toContain(` ${y(9000)}h`);
 });
