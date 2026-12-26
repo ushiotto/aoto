@@ -87,6 +87,10 @@
 | MIDI の入力の設定を見せる | — | Tab でボタンへ移り、Enter か Space | `aoto --live midi-status` |
 | つながっている MIDI の入力を、すべて使う | — | Tab でボタンへ移り、Enter か Space | `aoto --live midi-set all` |
 | MIDI の入力を使う・使わない | — | Tab でボタンへ移り、Enter か Space | `aoto --live midi-set <ID>...` |
+| MIDI の割り当ての一覧を見せる | — | Tab でボタンへ移り、Enter か Space | `aoto --live midi-status / aoto show` |
+| MIDI の割り当てを始める・終える (部品を選び、つまみかパッドを動かす) | — | Tab でボタンへ移り、Enter か Space | `aoto --live midi-learn <TARGET> / aoto --live midi-learn off` |
+| MIDI の割り当ての、値の範囲と向きを変える | — | 音声の設定の「Map」を開き、Tab でボタンへ移り、Enter か Space | `aoto --live mapping-set-range` |
+| MIDI の割り当てを消す | — | 音声の設定の「Map」を開き、Tab でボタンへ移り、Enter か Space | `aoto --live mapping-remove` |
 | 保存してから、窓を閉じる | — | Tab でボタンへ移り、Enter か Space | `aoto --live save / aoto --live quit` |
 | 保存しないで、窓を閉じる | — | Tab でボタンへ移り、Enter か Space | `aoto --live quit --discard` |
 | 通らなかった操作があっても、窓を閉じる | — | Tab でボタンへ移り、Enter か Space | `aoto --live quit` |

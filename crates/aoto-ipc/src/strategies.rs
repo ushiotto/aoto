@@ -5,7 +5,7 @@
 
 use std::path::PathBuf;
 
-use aoto_core::strategies::{any_command, batch as commands, gesture};
+use aoto_core::strategies::{any_command, batch as commands, gesture, map_target};
 use aoto_core::Revision;
 use proptest::prelude::*;
 
@@ -59,6 +59,7 @@ pub fn aim(request: &Request, current: DocumentId) -> Request {
         | Request::AssetCollect { expected, .. }
         | Request::AssetRestore { expected, .. }
         | Request::AssetPurge { expected }
+        | Request::MidiLearn { expected, .. }
         | Request::Quit { expected, .. } => {
             if expected.document == Some(CURRENT_DOCUMENT) {
                 expected.document = Some(current);
@@ -219,6 +220,7 @@ pub fn audio() -> impl Strategy<Value = Request> {
         1 => Just(Request::MidiStatus),
         1 => midi_inputs().prop_map(Request::midi_set),
         2 => midi_bytes().prop_map(Request::midi_send),
+        1 => prop::option::of(map_target()).prop_map(Request::midi_learn),
     ]
 }
 

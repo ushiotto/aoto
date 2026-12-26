@@ -1,7 +1,7 @@
 import { useCallback, useReducer, useState } from "react";
 import { execute } from "../api";
 import { createOutbox, type Delivery } from "../logic/outbox";
-import { SHOW, type OutsideRequest } from "../logic/request";
+import { SHOW, type AsideRequest } from "../logic/request";
 import {
   INITIAL_SESSION,
   reportOf,
@@ -32,7 +32,7 @@ export interface DocumentSession extends SessionState, FileActions, Omit<Edits, 
    * プロジェクトの外の依頼 (音声の設定) を、ほかの依頼と同じ列で送り、結果を下の帯に出す。前提 (文書と revision) は
    * 付けない。まだ何も表示していなければ、送らない。
    */
-  send: (build: (answered: View | null) => OutsideRequest | null) => Promise<Delivery>;
+  send: (build: (answered: View | null) => AsideRequest | null) => Promise<Delivery>;
   /** 音声について起きたこと (アプリからの知らせ、読んだ報告、欄の開け閉め) と、一覧の開け閉めを、画面の状態に伝える。 */
   notice: (event: AudioNotice | ListNotice) => void;
   /** 依頼を送らずに終わった操作の理由を、下の帯に出す。 */
@@ -145,7 +145,7 @@ export function useDocumentSession(): DocumentSession {
   }, []);
 
   const send = useCallback(
-    async (build: (answered: View | null) => OutsideRequest | null): Promise<Delivery> => {
+    async (build: (answered: View | null) => AsideRequest | null): Promise<Delivery> => {
       if (view === null) return { sent: false };
       const delivery = await outbox.aside(build);
       // 文書の外の依頼の答えが運んでくる表示には、ほかの誰かの変更も入っている。

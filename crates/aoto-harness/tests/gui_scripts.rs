@@ -12,8 +12,9 @@ use std::path::PathBuf;
 
 use aoto_core::{
     BandSwitch, Command, DelayMode, DelaySync, DeviceKind, Distortion, Filter, FollowDeed,
-    FollowUnit, Generation, Instrument, LaunchQuantize, MixParam, ParamId, ParamValue, Project,
-    SampleRate, SatShape, Session, MAX_DEVICES_PER_TRACK, MAX_GROUP_DEPTH, MAX_RETURNS, MAX_TRACKS,
+    FollowUnit, Generation, Instrument, LaunchQuantize, MapControl, MapSource, MapTarget,
+    MapTargetRef, MixParam, ParamId, ParamValue, Project, SampleRate, SatShape, Session,
+    MAX_DEVICES_PER_TRACK, MAX_GROUP_DEPTH, MAX_RETURNS, MAX_TRACKS,
 };
 use aoto_engine::meters::{Board, Level};
 use aoto_engine::plan::RenderPlan;
@@ -587,6 +588,61 @@ fn map_names() -> Vec<Command> {
         insert(1, 10, DeviceKind::Compressor),
         insert(1, 11, DeviceKind::Limiter),
         follow(1, 1, 16, 1),
+        map(
+            MapControl::Cc(10),
+            MapTarget::TrackMix {
+                track: 1.into(),
+                param: MixParam::Pan,
+            },
+        ),
+    ]
+}
+
+/// 入力 `keys` のチャンネル 1 の `control` を、`target` に割り当てる。
+fn map(control: MapControl, target: MapTargetRef) -> Command {
+    let source = MapSource {
+        input: Some("keys".to_owned()),
+        channel: 1,
+        control,
+    };
+    Command::MappingAdd { source, target }
+}
+
+/// つまみとパッドの割り当て。CC 74 は 2 つを動かし、パンは逆向き。
+fn mapped() -> Vec<Command> {
+    let (track, scene) = (2.into(), 3.into());
+    vec![
+        map(
+            MapControl::Cc(74),
+            MapTarget::DeviceParam {
+                track,
+                device: 4.into(),
+                param: ParamId::CutoffHz,
+            },
+        ),
+        map(
+            MapControl::Cc(74),
+            MapTarget::DeviceParam {
+                track,
+                device: 2.into(),
+                param: ParamId::DriveDb,
+            },
+        ),
+        map(
+            MapControl::Cc(10),
+            MapTarget::TrackMix {
+                track,
+                param: MixParam::Pan,
+            },
+        ),
+        Command::MappingSetRange {
+            mapping: 3.into(),
+            from: 0.5,
+            to: -0.5,
+        },
+        map(MapControl::Note(36), MapTarget::ClipLaunch { track, scene }),
+        map(MapControl::Note(37), MapTarget::SceneLaunch { scene }),
+        map(MapControl::Note(38), MapTarget::PlayStop),
     ]
 }
 
@@ -618,6 +674,7 @@ fn scripts() -> Vec<Script> {
             .setup(grid_32x32())
             .heard(TAKEN),
         script("empty", Session::default()),
+        script("mapped", Session::demo()).setup(mapped()),
         script("transport", Session::demo())
             .setup(transport_setup())
             .steps(vec![toggle_loop(), toggle_click(), press_play()]),
@@ -779,6 +836,92 @@ fn to_text(script: &Script) -> String {
     )
 }
 
+/// 割り当ての先の種類のすべてと、つまみ・パッドが送るコマンド (`Mapping::press` / `Mapping::set`)。画面の部品が送るものと、
+/// `src/test/mappedCommands.test.tsx` が、同じプロジェクトで突き合わせる。
+fn mapped_commands() -> String {
+    let (track, muted, scene) = (1.into(), 2.into(), 3.into());
+    let mut session = Session::demo();
+    let bus = session.project().tracks.len() + 1;
+    for command in [
+        return_add("Space"),
+        send(1, bus, -9.0),
+        Command::TrackSetMute {
+            track: muted,
+            muted: true,
+        },
+    ] {
+        session.dispatch(&command).expect("command");
+    }
+    let mut targets = vec![
+        MapTarget::DeviceParam {
+            track,
+            device: 1.into(),
+            param: ParamId::Instrument,
+        },
+        MapTarget::TrackMix {
+            track,
+            param: MixParam::Pan,
+        },
+        MapTarget::SendLevel {
+            track,
+            to: bus.into(),
+        },
+        MapTarget::MasterVolume,
+        MapTarget::SceneLaunch { scene },
+        MapTarget::TrackStop { track },
+        MapTarget::PlayStop,
+        MapTarget::TransportStart,
+        MapTarget::TransportStop,
+        MapTarget::TrackArm { track },
+        MapTarget::TrackMute { track },
+        MapTarget::TrackMute { track: muted },
+        MapTarget::TrackSolo { track },
+    ];
+    // 埋まったスロットと、空のスロット。
+    let clips = &session.project().tracks[0].clips;
+    for full in [true, false] {
+        let index = clips.iter().position(|clip| clip.is_some() == full);
+        let scene = (index.expect("a slot") + 1).into();
+        targets.push(MapTarget::ClipLaunch { track, scene });
+    }
+    let project = json!(session.project());
+    let sounding = clips.iter().flatten().next().expect("a clip").id;
+    let playing = json!({ "track": session.project().tracks[0].id, "clip": sounding });
+    let rows: Vec<String> = targets
+        .into_iter()
+        .map(|target| {
+            let target = session.project().map_target(target).expect("target");
+            let control = match target.full_range() {
+                Some(_) => MapControl::Cc(1),
+                None => MapControl::Note(1),
+            };
+            let mut mapped = session.clone();
+            mapped
+                .dispatch(&map(control, target.by_id()))
+                .expect("a mapping");
+            let mapping = mapped.project().mappings.last().expect("a mapping");
+            let command = mapping
+                .value_at(100)
+                .and_then(|value| mapping.set(value))
+                .or_else(|| mapping.press(mapped.project()));
+            let row = json!({
+                "name": target.by_id().to_string(),
+                "target": target,
+                "command": command.expect("a command"),
+            });
+            format!("  {row},\n")
+        })
+        .collect();
+    format!(
+        "{GENERATED}\nimport type {{ Command, Mapping, Project }} from \"../../src/types\";\n\n\
+         export const MAPPED_PROJECT: Project = {project};\n\n\
+         /** 鳴っているクリップ (何か鳴っているトラックでは、空のスロットを押すと止まる)。 */\n\
+         export const MAPPED_PLAYING = {playing};\n\n\
+         export const MAPPED_COMMANDS: readonly {{ name: string; target: Mapping[\"target\"]; command: Command }}[] = [\n{}];\n",
+        rows.concat()
+    )
+}
+
 /// すべての台本を名前で引けるようにする `index.ts`。
 fn index_text(scripts: &[Script]) -> String {
     let imports: Vec<String> = scripts
@@ -805,6 +948,7 @@ fn files() -> Vec<(String, String)> {
         .map(|script| (format!("{}.ts", script.name), to_text(script)))
         .collect();
     files.push(("index.ts".to_owned(), index_text(&scripts)));
+    files.push(("mapped_commands.ts".to_owned(), mapped_commands()));
     files
 }
 

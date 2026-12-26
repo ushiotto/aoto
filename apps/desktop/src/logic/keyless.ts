@@ -16,6 +16,9 @@ const IN_SAMPLER = `デバイスチェーンでサンプラーの「音を選ぶ
 /** トラックの行き先の面にあるボタンへの行き方。 */
 const IN_ROUTING = `トラックの行き先 (I/O) を開き、${TAB_THEN_ENTER}`;
 
+/** MIDI の割り当ての一覧にある部品への行き方。 */
+const IN_MAPPINGS = `音声の設定の「Map」を開き、${TAB_THEN_ENTER}`;
+
 export const KEYLESS = [
   // ---- キーの無い操作 (ボタン)。値が決まっているので、あとからキーを付けられる ----
   button("tempo_up", "テンポを 1 上げる", ["tempo_set"], stepTempo(1)),
@@ -121,6 +124,15 @@ export const KEYLESS = [
   request("midi_open", "MIDI の入力の設定を見せる", ["midi_status"], "aoto --live midi-status"),
   request("midi_all", "つながっている MIDI の入力を、すべて使う", ["midi_set"], "aoto --live midi-set all"),
   request("midi_port", "MIDI の入力を使う・使わない", ["midi_set"], "aoto --live midi-set <ID>..."),
+  request("mapping_open", "MIDI の割り当ての一覧を見せる", ["midi_status"], "aoto --live midi-status / aoto show"),
+  request(
+    "mapping_learn",
+    "MIDI の割り当てを始める・終える (部品を選び、つまみかパッドを動かす)",
+    ["midi_learn"],
+    "aoto --live midi-learn <TARGET> / aoto --live midi-learn off",
+  ),
+  pointer("mapping_range", "MIDI の割り当ての、値の範囲と向きを変える", ["mapping_set_range"], IN_MAPPINGS),
+  pointer("mapping_remove", "MIDI の割り当てを消す", ["mapping_remove"], IN_MAPPINGS),
   request("close_save", "保存してから、窓を閉じる", ["save", "quit"], "aoto --live save / aoto --live quit"),
   request("close_discard", "保存しないで、窓を閉じる", ["quit"], "aoto --live quit --discard"),
   request("close_proceed", "通らなかった操作があっても、窓を閉じる", ["quit"], "aoto --live quit"),

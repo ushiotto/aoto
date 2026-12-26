@@ -80,8 +80,18 @@ for (const shot of SHOTS) {
       await expect(panel).toBeVisible();
       if (shot.preferences.face !== undefined) {
         await panel.getByRole("button", { name: shot.preferences.face, exact: true }).click();
-        // 台本の鍵盤が出るまで待つ (状態は、面を開いてから読む)。
-        await expect(panel.getByRole("button", { name: "KEYS", exact: true })).toBeVisible();
+        // 台本の鍵盤か、割り当ての一覧が出るまで待つ (状態は、面を開いてから読む)。
+        await expect(
+          shot.preferences.face === "MIDI"
+            ? panel.getByRole("button", { name: "KEYS", exact: true })
+            : panel.getByRole("list", { name: "割り当ての一覧" }).getByText("Keys").first(),
+        ).toBeVisible();
+      }
+      if (shot.preferences.learning) {
+        await takeReceived(page);
+        await panel.getByRole("button", { name: "割り当てる", exact: true }).click();
+        await expect(panel.getByText("割り当てる部品を押してください")).toBeVisible();
+        expect(await takeReceived(page)).toEqual([]);
       }
       for (const [index, act] of shot.preferences.acts.entries()) {
         const step = steps[index];

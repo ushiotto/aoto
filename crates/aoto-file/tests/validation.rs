@@ -1204,6 +1204,7 @@ fn valid_project() -> impl Strategy<Value = Project> {
                     ],
                     tracks,
                     assets: Vec::new(),
+                    mappings: Vec::new(),
                 })
             })
         })
@@ -1318,6 +1319,7 @@ fn a_project_at_the_track_limit_renders_finite_audio() {
         }],
         tracks: vec![track; MAX_TRACKS],
         assets: Vec::new(),
+        mappings: Vec::new(),
     };
     let project = numbered(&project);
     assert_eq!(project.validate(), Ok(()));

@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
 import type { OperationId } from "../logic/keymap";
+import { mappable, type ScreenTarget } from "../logic/mapTargets";
 import type { Direction } from "../logic/trackCommands";
 import { OpButton } from "./OpButton";
 
@@ -11,13 +12,15 @@ interface Props {
   label: string;
   value: string;
   hot?: boolean;
+  /** 割り当ての先としての名前。割り当てられない項目なら、書かない。 */
+  map?: ScreenTarget;
   onStep: (direction: Direction) => void;
 }
 
 /** − 値 ＋ で動かす項目。 */
-export function Stepper({ operation, name, label, value, hot = false, onStep }: Props) {
+export function Stepper({ operation, name, label, value, hot = false, map, onStep }: Props) {
   return (
-    <div className="param">
+    <div className="param" {...mappable(map)}>
       {typeof name === "string" ? <span className="dim">{name}</span> : name}
       <OpButton
         operation={operation}

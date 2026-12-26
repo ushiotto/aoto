@@ -374,7 +374,8 @@ fn playing_does_not_wait_for_the_app() {
 #[test]
 fn without_a_midi_system_the_reason_is_shown_and_sending_still_plays() {
     let rig = Rig::new();
-    let mut alone = super::midi::Controller::new(rig.state.audio().hub(), MidiInputs::All);
+    let mut alone =
+        super::midi::Controller::new(rig.state.audio().hub(), Arc::default(), MidiInputs::All);
     alone.connect(Err("no CoreMIDI".to_owned()));
     alone.refresh();
     assert_eq!(alone.status().unavailable.as_deref(), Some("no CoreMIDI"));

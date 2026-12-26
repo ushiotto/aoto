@@ -8,17 +8,19 @@ import { keyRows, SHORTCUTS, type Act, type Gesture } from "./mapKeys";
 import { SLICE, type Survey } from "./mapParts";
 import type { Script } from "./stage";
 
-const CLIP = "<track> シーン1 <clip>";
+export const CLIP = "<track> シーン1 <clip>";
 /** 下の帯の、音声の設定の欄を開くボタン。 */
-const PREFERENCES = "音声の設定";
+export const PREFERENCES = "音声の設定";
 /** 帯の、メトロノームの設定の欄を開くボタンと、開いた欄。 */
-const CLICK_SETTINGS = "メトロノームの設定";
-const CLICK_PANEL = ".click-panel";
+export const CLICK_SETTINGS = "メトロノームの設定";
+export const CLICK_PANEL = ".click-panel";
 /** ピアノロールの、フォローアクションの欄を開くボタンと、開いた欄。 */
-const FOLLOW = "フォローアクション";
-const FOLLOW_PANEL = ".follow-panel";
+export const FOLLOW = "フォローアクション";
+export const FOLLOW_PANEL = ".follow-panel";
 /** 音声の設定の欄の、MIDI の入力の面。 */
-const MIDI_PANEL = ".midi-inputs";
+export const MIDI_PANEL = ".midi-inputs";
+/** 音声の設定の欄の、MIDI の割り当ての面。 */
+export const MAP_PANEL = ".mappings";
 
 async function centerOf(element: Locator) {
   const box = await element.boundingBox();
@@ -36,7 +38,7 @@ const drag =
   };
 
 /** その部品にできる操作。 */
-async function gesturesOf(element: Locator, role: string): Promise<Gesture[]> {
+export async function gesturesOf(element: Locator, role: string): Promise<Gesture[]> {
   if (role === "combobox") {
     const other = await element.evaluate((node) =>
       node instanceof HTMLSelectElement ? (node.selectedIndex + 1) % node.options.length : 0,
@@ -47,9 +49,10 @@ async function gesturesOf(element: Locator, role: string): Promise<Gesture[]> {
     return clears ? [choose, { gesture: "「なし」を選択", act: () => element.selectOption("none") }] : [choose];
   }
   if (role === "textbox") {
-    // いつも出ている入力欄 (ループの範囲): 位置を書いて、Enter で確定する。
+    // いつも出ている入力欄 (ループの範囲と、割り当ての範囲): 位置か値を書いて、Enter で確定する。
+    const mapped = await element.evaluate((node) => node.closest(".mapping") !== null);
     const act: Act = async () => {
-      await element.fill("3:1");
+      await element.fill(mapped ? "0.5" : "3:1");
       await element.press("Enter");
     };
     return [{ gesture: "入力して Enter", act }];
@@ -127,13 +130,13 @@ async function openSession(page: Page, state: Script) {
 /**
  * 操作の前に、ショートカットの一覧を閉じ、ピアノロールと音声の設定の欄を開いた状態へ戻す (空のスロットを押すとピアノロールが、
  * 閉じるボタンか下の帯のボタンを押すと音声の設定の欄が閉じる)。デバイスチェーンの欄は閉じておく (visual/mapChain.ts が調べる)。
- * メトロノームの設定とフォローアクションの欄も閉じておく ({@link panelSurveys} が調べる)。部品を数えたときと同じ並びにする。
+ * メトロノームの設定とフォローアクションの欄も閉じておく (visual/mapPanels.ts が調べる)。部品を数えたときと同じ並びにする。
  * 何が出ているかは 1 往復で読む (操作のたびに通るので)。
  */
 async function restore(page: Page) {
   const hidden = await page.evaluate(
     (selectors) => selectors.filter((selector) => document.querySelector(selector) === null),
-    ["[role=alertdialog]", ".roll-bar", "section.chain", ".prefs", CLICK_PANEL, FOLLOW_PANEL, MIDI_PANEL],
+    ["[role=alertdialog]", ".roll-bar", "section.chain", ".prefs", CLICK_PANEL, FOLLOW_PANEL, MIDI_PANEL, MAP_PANEL],
   );
   if (!hidden.includes("[role=alertdialog]")) {
     await page.getByRole("alertdialog", { name: SHORTCUTS }).waitFor();
@@ -143,7 +146,8 @@ async function restore(page: Page) {
   if (!hidden.includes("section.chain")) await page.getByRole("button", { name: "トラックの欄を閉じる" }).click();
   if (!hidden.includes(CLICK_PANEL)) await page.getByRole("button", { name: CLICK_SETTINGS, exact: true }).click();
   if (!hidden.includes(FOLLOW_PANEL)) await page.getByRole("button", { name: FOLLOW, exact: true }).click();
-  if (!hidden.includes(MIDI_PANEL)) await page.getByRole("button", { name: "Audio", exact: true }).click();
+  if (!hidden.includes(MIDI_PANEL) || !hidden.includes(MAP_PANEL))
+    await page.getByRole("button", { name: "Audio", exact: true }).click();
   if (hidden.includes(".prefs")) await page.getByRole("button", { name: PREFERENCES, exact: true }).click();
 }
 
@@ -188,35 +192,6 @@ export function sessionSurveys(name: string, state: Script): Survey[] {
     },
   ];
 }
-
-/** `buttons` を順に押して出る欄 `panel` の、中の部品を 1 つずつ。 */
-const panelSurvey = (id: string, state: Script, panel: string, buttons: readonly string[]): Survey => ({
-  id,
-  size: SLICE,
-  items: async (page) => {
-    await open(page, state, { lenient: true });
-    for (const name of buttons) await page.getByRole("button", { name, exact: true }).click();
-    const controls = page.locator(panel).locator(CONTROLS);
-    return Array.from({ length: await controls.count() }, (_, index) => async () => {
-      const element = controls.nth(index);
-      const control = await describeControl(element);
-      const rows: Row[] = [];
-      for (const { gesture, act } of await gesturesOf(element, control.role)) {
-        await takeReceived(page);
-        await act(page);
-        rows.push({ ...control, gesture, sends: sendsOf(await takeReceived(page)) });
-      }
-      return rows;
-    });
-  },
-});
-
-/** 開いたときだけ出る欄: メトロノームの設定と、クリップのフォローアクション。 */
-export const panelSurveys = (state: Script): Survey[] => [
-  panelSurvey("click-panel", state, CLICK_PANEL, [CLICK_SETTINGS]),
-  panelSurvey("midi-inputs", state, MIDI_PANEL, [PREFERENCES, "MIDI"]),
-  panelSurvey("follow-panel", state, FOLLOW_PANEL, [CLIP, FOLLOW]),
-];
 
 /** 画面の領域 (デバイスチェーン、メトロノームの設定、フォローアクションの欄も開いた状態)。 */
 export async function regionsOf(page: Page, state: Script): Promise<Region[]> {

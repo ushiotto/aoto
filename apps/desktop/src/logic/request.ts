@@ -37,10 +37,19 @@ export type OutsideRequest = Extract<
 >;
 
 /**
+ * 次に動いたつまみを割り当てる依頼。文書を必ず書く (違えば、アプリが断る)。先は ID で指し、ID は使い回さないので、
+ * 送るまでに別のものを指すことはない: 送る直前に確かめ直すものがない。
+ */
+export type LearnRequest = Extract<Request, { op: "midi_learn" }> & { expected_document: DocumentId };
+
+/** 確かめ直さずに、ほかの依頼と同じ列で送ってよい依頼。 */
+export type AsideRequest = OutsideRequest | LearnRequest;
+
+/**
  * Command ではない、文書の中身かファイルを扱う依頼。どの文書の、何についてのものかを確かめてから送る
  * (src/logic/premise.ts の `stated`)。依頼の種類が増えると、文書の外のものと書くまで、ここに入る。
  */
-export type DocumentRequest = Exclude<Request, OutsideRequest | { op: "dispatch" | "batch" }>;
+export type DocumentRequest = Exclude<Request, AsideRequest | { op: "midi_learn" | "dispatch" | "batch" }>;
 
 /** いまの状態を読む。何も変えないので、前提は要らない。 */
 export const SHOW: OutsideRequest = { op: "show" };
