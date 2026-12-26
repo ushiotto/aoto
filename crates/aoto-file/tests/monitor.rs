@@ -6,6 +6,7 @@ use std::path::Path;
 
 use aoto_core::{Command, Monitor, Session};
 use aoto_file::format::{decode, encode};
+use aoto_file::validation::validate;
 use serde_json::{json, Value};
 
 fn fixture(name: &str) -> String {
@@ -97,7 +98,12 @@ fn a_file_that_monitors_an_instrument_track_is_refused() {
         project["tracks"][0]["strip"]["monitor"] = json!(to);
     };
     strips(&mut file, "off");
-    decode(&file.to_string()).expect("as it was");
+    let check = |file: &Value| validate(&decode(&file.to_string()).expect("the form is right"));
+    check(&file).expect("as it was");
     strips(&mut file, "in");
-    decode(&file.to_string()).expect_err("Keys has no input");
+    let error = check(&file).expect_err("Keys has no input");
+    assert!(
+        error.to_string().contains("cannot monitor an input"),
+        "{error}"
+    );
 }
