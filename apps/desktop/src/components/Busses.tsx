@@ -1,10 +1,12 @@
 import type { Action } from "../logic/action";
 import { addGroup, addReturn } from "../logic/routing";
+import type { StripFold } from "../logic/session";
 import type { View } from "../types";
 import { AddButton } from "./AddButton";
-import { FoldButton, type Folding } from "./FoldButton";
+import { FoldButton } from "./FoldButton";
 
-export interface BussesProps extends Folding {
+export interface BussesProps {
+  fold: StripFold;
   view: View;
   run: (action: Action) => void;
 }

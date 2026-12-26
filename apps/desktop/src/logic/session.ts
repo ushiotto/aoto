@@ -12,6 +12,12 @@ import { landedAt, NOTHING_PICKED, pick, pickedIn, type PickEvent, type Picked }
 export type { HostId, Lifted, PanelFace, Slot } from "./picked";
 import { isNewer, isOlderNotice, isSame, jobSeen, refreshed } from "./viewOrder";
 
+/** 帯の音作りのつまみを、たたんでいるか。すべてのトラックで 1 つ (ミキサーの行を、どの列でも同じ高さに並べる)。中身は hooks/useStripFold.ts。 */
+export interface StripFold {
+  folded: boolean;
+  toggle: () => void;
+}
+
 /** 画面下部に出す、最後に実行した操作。 */
 export interface LastRun {
   line: string;

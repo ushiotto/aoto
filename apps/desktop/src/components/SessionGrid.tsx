@@ -4,17 +4,18 @@ import type { Action } from "../logic/action";
 import { keyArea } from "../logic/keyFocus";
 import { activeSlots } from "../logic/launch";
 import { flowOf, isRouted } from "../logic/routing";
-import type { HostId, Lifted, PanelFace, Slot } from "../logic/session";
+import type { HostId, Lifted, PanelFace, Slot, StripFold } from "../logic/session";
 import type { View } from "../types";
-import { SceneColumn, type Folding } from "./SceneColumn";
+import { SceneColumn } from "./SceneColumn";
 import { TrackColumn } from "./TrackColumn";
 
-interface Props extends Folding {
+interface Props {
   view: View;
   selected: Slot | null;
   /** ⌘X か ⌘C で持っているクリップ。 */
   lifted: Lifted | null;
   meters: MeterFeed;
+  fold: StripFold;
   /** 右の欄を開いているトラック (かマスター) と、その面。 */
   panel: { host: HostId; face: PanelFace } | null;
   run: (action: Action) => void;

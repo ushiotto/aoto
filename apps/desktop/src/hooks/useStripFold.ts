@@ -1,4 +1,5 @@
 import { useState, useSyncExternalStore } from "react";
+import type { StripFold } from "../logic/session";
 
 /** 帯のつまみを出したままでは、下の欄に、クリップの波形とつまみの入る高さが残らない窓。 */
 const LOW_WINDOW = "(max-height: 779px)";
@@ -10,12 +11,6 @@ function watch(changed: () => void): () => void {
   return () => {
     query.removeEventListener("change", changed);
   };
-}
-
-/** 帯の音作りのつまみを、たたんでいるか。すべてのトラックで 1 つ (ミキサーの行を、どの列でも同じ高さに並べる)。 */
-export interface StripFold {
-  folded: boolean;
-  toggle: () => void;
 }
 
 /**

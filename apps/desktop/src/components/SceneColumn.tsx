@@ -2,19 +2,17 @@ import { launchScene } from "../logic/trackCommands";
 import type { MeterFeed } from "../hooks/useMeters";
 import type { View } from "../types";
 import type { Action } from "../logic/action";
-import type { HostId } from "../logic/slots";
+import type { HostId, StripFold } from "../logic/session";
 import { mapScene } from "../logic/mapTargets";
-import type { Folding } from "./FoldButton";
 import { MasterStrip } from "./MasterStrip";
 import { OpButton } from "./OpButton";
 
-export type { Folding };
-
-interface Props extends Folding {
+interface Props {
   /** トラックの見出しの下に、音の行き先の行があるか (同じ高さを空けて、行をそろえる)。 */
   routed: boolean;
   view: View;
   meters: MeterFeed;
+  fold: StripFold;
   /** マスターのデバイスチェーンの欄が開いているか。 */
   chained: boolean;
   run: (action: Action) => void;

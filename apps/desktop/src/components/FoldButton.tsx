@@ -1,12 +1,8 @@
-import type { StripFold } from "../hooks/useStripFold";
+import type { StripFold } from "../logic/session";
 import { OpButton } from "./OpButton";
 
-export interface Folding {
-  fold: StripFold;
-}
-
 /** すべてのトラックの、帯の音作りのつまみをたたむ・出すボタン。 */
-export function FoldButton({ fold }: Folding) {
+export function FoldButton({ fold }: { fold: StripFold }) {
   return (
     <div className="param">
       <span className="dim">Sound</span>
