@@ -124,6 +124,13 @@ impl Sealed {
     }
 }
 
+impl Sealed {
+    /// `now` が、この書きかけに名前を付けたもので、書き換えられていないか。
+    pub(crate) fn is_unaltered(&self, now: &Stamp) -> bool {
+        now.is_untouched_since(&self.stamp)
+    }
+}
+
 impl Own for Sealed {
     fn name(&self) -> &OsStr {
         &self.name

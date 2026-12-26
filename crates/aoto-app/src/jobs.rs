@@ -49,10 +49,12 @@ use aoto_file::assets::{self, Located, Ready, Restorable, Survey, Task};
 use aoto_file::recovery::Recovered;
 use aoto_file::takes::{Hold, Listing, Takes};
 use aoto_file::{
-    AssetCheck, AssetFolder, Belief, Files, Held, Identity, Progress, Target, LOCK_WAIT,
+    AssetCheck, AssetError, AssetFolder, Belief, FileError, Files, Held, Identity, LibraryHome,
+    Progress, Target, LOCK_WAIT,
 };
-use aoto_ipc::{DocumentId, Job, JobId, JobKind, JobState, Request};
+use aoto_ipc::{DocumentId, Job, JobId, JobKind, JobState, PresetReport, Request};
 
+use crate::presets::{fetch, Act, PresetReady, Spot};
 use crate::{recording, AssetWork, Error};
 
 /// ファイルシステム。`App` と、仕事を進めるスレッドが分け合う。
@@ -136,10 +138,44 @@ pub(crate) enum Plan {
         takes: Takes,
         take: String,
     },
+    /// 利用者のライブラリを読み書きする。プロジェクトには触らないので、書くのも、ここで済ませる。
+    Library {
+        home: LibraryHome,
+        act: Act,
+    },
+    /// プリセットを読んで、要る音を写す。
+    Preset {
+        home: LibraryHome,
+        name: String,
+        folder: AssetsOf,
+    },
     /// 置いてあるテイクの記録を、すべて読む。
     ListTakes {
         takes: Takes,
     },
+}
+
+/// 頼まれたときの文書の、音声ファイルのフォルダ。どこかを書き留めただけで、まだディスクを見ていない:
+/// 外付けのディスクなら、パスを引くだけでも待つので、見るのは準備の中。
+pub(crate) enum AssetsOf {
+    /// 保存してあるプロジェクトの隣。
+    Project(PathBuf),
+    /// 復旧用のフォルダの中。
+    Unsaved(PathBuf, DocumentId),
+    /// 復旧用のフォルダも使えない。
+    Nowhere,
+}
+
+impl AssetsOf {
+    pub(crate) fn find(self) -> Result<AssetFolder, Error> {
+        Ok(match self {
+            Self::Project(path) => AssetFolder::of_project(&path)?,
+            Self::Unsaved(folder, document) => {
+                AssetFolder::staging(&folder, &document.to_string())?
+            }
+            Self::Nowhere => return Err(FileError::from(AssetError::NoFolder).into()),
+        })
+    }
 }
 
 /// 準備できたもの。手放せば、書きかけは消える。
@@ -153,6 +189,8 @@ pub(crate) enum Prepared {
     Restore(Restorable<Disk>),
     Take(Box<TakeReady>),
     Takes(Listing),
+    Library(Box<PresetReport>),
+    Preset(Box<PresetReady>),
 }
 
 /// 取り込む準備のできたテイク。
@@ -286,6 +324,10 @@ impl Plan {
                     hold,
                 }))
             }
+            Self::Library { home, act } => Prepared::Library(Box::new(act.run(&home, task)?)),
+            Self::Preset { home, name, folder } => {
+                Prepared::Preset(Box::new(fetch(&home, &name, folder, task)?))
+            }
             Self::ListTakes { takes } => {
                 let listing = takes.list(task.progress);
                 Prepared::Takes(listing.map_err(|error| Error::NoTakes(error.to_string()))?)
@@ -311,6 +353,12 @@ pub(crate) enum Commit {
         slot: (TrackId, SceneId),
     },
     ListTakes,
+    /// 済んだことを答えるだけ。
+    Library,
+    Preset {
+        name: String,
+        spot: Spot,
+    },
     Locate {
         asset: AssetId,
         wanted: Identity,
@@ -339,6 +387,8 @@ impl Commit {
             Self::Import { .. } => JobKind::Import,
             Self::Take { .. } => JobKind::Take,
             Self::ListTakes => JobKind::Takes,
+            Self::Library => JobKind::Library,
+            Self::Preset { .. } => JobKind::Preset,
             Self::Locate { .. } => JobKind::Locate,
             Self::Collect { .. } => JobKind::Collect,
             Self::Verify => JobKind::Verify,
@@ -366,6 +416,8 @@ pub enum Stopped {
     Retargeted,
     #[error("the slot it was for is no longer an empty slot, so nothing was put into it")]
     SlotLost,
+    #[error("the device chain it was for was changed or removed, so the preset was not loaded")]
+    ChainChanged,
     #[error("the app is quitting")]
     Quitting,
 }

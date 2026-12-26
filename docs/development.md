@@ -80,6 +80,7 @@ PR を squash マージした commit の中身 (git の tree) は、PR の `desk
 | 音声のファイルを消すかどうかを決めるのは `aoto-file/src/removal.rs` だけ | `Files::unlink` は `removal::Permit` がないと呼べず、作れるのは `removal.rs` だけ (型)。`std::fs::remove_file` などで直に消すと、`layering.rs` の `only_the_removal_module_takes_names_off_the_disk` が落ちる | 1 / 3 |
 | ファイルの名前を付け替えるのは `aoto-file/src/moves.rs` だけ | 正式な名前を付けられるのは、書き出し終えた書きかけ (`temporary::Sealed`) だけ (型)。`std::fs::rename` や `Files::rename` を直に呼ぶと、`layering.rs` の `only_the_moves_module_renames_files` が落ちる | 1 / 3 |
 | 何をどの順にしても (取り込む・編集・保存・空きがない・落ちる・取り戻す・終える・片付ける。1 つか 2 つのアプリで)、使われている音声は、フォルダか隔離にある | `aoto-app/tests/assets/reachable.rs` | 3 |
+| プリセットを当てるのは編集 1 つで、断れば何も変わらず、当てたチェーンは元と 1 ビットも違わない音を出す。読めないプリセットには触らない。テストは利用者の本物のライブラリに触らない (`App::with_library` を呼ばなければ断る) | `aoto-app/tests/presets.rs`、`aoto-harness/tests/presets.rs`、`aoto-file/tests/durable/library.rs` | 3 |
 | どのクレートもワークスペースの lint を使う | `layering.rs` の `every_crate_inherits_the_workspace_lints` | 3 |
 | `Command` の variant はすべて性質テストの対象。生成器の分け方 (`edit()` / `runtime()`) は `Command::class` と同じ | `aoto-core/tests/properties.rs` の `the_strategies_generate_every_command_in_its_own_class` | 3 |
 | `Command` の variant はすべて、編集か再生かに決まっている | `Command::route` の `match` に「それ以外」の腕がない (足した variant を選ぶまでコンパイルできない。`_ =>` を書くと clippy が落ちる) | 2 |

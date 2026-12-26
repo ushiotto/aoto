@@ -36,6 +36,7 @@ mod job;
 mod meters;
 mod midi;
 mod playhead;
+mod presets;
 mod recorded;
 mod recording;
 mod server;
@@ -48,8 +49,9 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use aoto_core::{
-    AssetId, AssetRef, Command, CommandClass, DroppedEnvelope, Identity, MapTargetRef, Project,
-    ProjectView, RefusedAdd, RefusedKeys, RefusedRoutes, Revision, Runtime, SceneRef, TrackRef,
+    AssetId, AssetRef, Command, CommandClass, DeviceRef, DroppedEnvelope, HostRef, Identity,
+    MapTargetRef, Project, ProjectView, RefusedAdd, RefusedKeys, RefusedRoutes, Revision, Runtime,
+    SceneRef, TrackRef,
 };
 use serde::{Deserialize, Serialize};
 
@@ -68,6 +70,7 @@ pub use midi::{
     midi_messages, MidiInputs, MidiPort, MidiPortState, MidiStatus, MAX_MIDI_SEND_BYTES,
 };
 pub use playhead::{Heard, Playhead, PlayheadChange};
+pub use presets::{LeftSound, PresetDone, PresetEntry, PresetReport, PresetState, SoundUse};
 pub use recording::{
     RecordState, Recording, RecordingChange, StoredTake, StoredTakeState, TakeFate, TakeList,
     TakeResult, UnreadableTake,
@@ -353,6 +356,62 @@ pub enum Request {
         #[serde(flatten)]
         expected: Expected,
     },
+    /// チェーン `track` (マスターも) を、プリセット `name` として利用者のライブラリに保存する。`device` があれば、そのデバイス 1 つだけ。
+    /// プロジェクトは変わらない。サンプラーの音も、ライブラリに写す。コンプレッサーの鍵 (ほかのトラック) は入らない
+    /// ([`PresetDone::Saved`])。同じ名前があれば断る: 置き換えるなら `overwrite` を真に。読めないものは、それでも置き換えない。
+    PresetSave {
+        name: String,
+        track: HostRef,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(feature = "ts", ts(optional))]
+        device: Option<DeviceRef>,
+        #[serde(default, skip_serializing_if = "is_false")]
+        #[cfg_attr(feature = "ts", ts(as = "Option<bool>", optional))]
+        overwrite: bool,
+        #[serde(flatten)]
+        expected: Expected,
+    },
+    /// ライブラリのプリセットと、aoto に入っているプリセットを並べる ([`View::presets`])。読めないもの・新しい aoto のものも、
+    /// そういうものとして並ぶ。何も変えない。
+    PresetList,
+    /// プリセット `name` を、チェーン `track` に当てる。Undo 1 回で、ID まで元に戻る。
+    ///
+    /// - チェーンのプリセットは、チェーンを置き換える。音源のあるものは音源のあるトラックに、ないものは音源のないチェーン
+    ///   (オーディオトラック・リターン・グループ・マスター) にだけ当てられる。
+    /// - デバイスのプリセットは、`position` に挿す (省くと、そのデバイスを置ける部分の末尾)。`replaces` があれば、そのデバイスと入れ替える。
+    /// - 音源は、入れ替えずに設定だけを変える (ID も、割り当ても残る)。ほかのデバイスは新しい ID になり、抜けたデバイスへの
+    ///   MIDI の割り当ては、`device_remove` と同じく一緒に外れる。
+    PresetLoad {
+        name: String,
+        track: HostRef,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(feature = "ts", ts(optional))]
+        position: Option<usize>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(feature = "ts", ts(optional))]
+        replaces: Option<DeviceRef>,
+        #[serde(flatten)]
+        expected: Expected,
+    },
+    /// プリセット `from` の名前を `to` に変える。`to` がもうあれば断る。
+    PresetRename {
+        from: String,
+        to: String,
+        #[serde(flatten)]
+        expected: Expected,
+    },
+    /// プリセットを消す。**戻せない**。名前は、大文字と小文字まで同じでなければ断る。サンプラーの音は、消さずに残す。
+    PresetDelete {
+        name: String,
+        #[serde(flatten)]
+        expected: Expected,
+    },
+    /// ライブラリのフォルダを選ぶ (`null` なら既定に戻す)。アプリと CLI が同じ設定を読む。前のフォルダの中身は、動かさない。
+    LibrarySet {
+        folder: Option<PathBuf>,
+        #[serde(flatten)]
+        expected: Expected,
+    },
 }
 
 /// 依頼が前提にする、文書とその revision。どちらも、見たもの (`show` や前の応答の `document` / `revision`) を
@@ -423,6 +482,8 @@ pub enum RequestClass {
     /// アプリの設定 (音声デバイス、MIDI の入力) と、弾いた音 (`midi_send`)。プロジェクトにも Undo の履歴にも入らず、プロジェクトの revision を進めない。
     /// プロジェクトファイルに対しては実行できず、起動中のアプリが要る。
     Settings,
+    /// 利用者のライブラリ (プロジェクトの外) だけを変える。プロジェクトの revision を進めず、アプリがなくても実行できる。
+    Library,
 }
 
 impl Request {
@@ -499,7 +560,13 @@ impl Request {
             | Self::Meters
             | Self::TakeStatus { .. }
             | Self::MidiStatus => RequestClass::Read,
-            Self::AssetVerify | Self::AssetUnused | Self::TakeList => RequestClass::Check,
+            Self::AssetVerify | Self::AssetUnused | Self::TakeList | Self::PresetList => {
+                RequestClass::Check
+            }
+            Self::PresetSave { .. }
+            | Self::PresetRename { .. }
+            | Self::PresetDelete { .. }
+            | Self::LibrarySet { .. } => RequestClass::Library,
             Self::AudioSet { .. }
             | Self::AudioRestart { .. }
             | Self::MidiSet { .. }
@@ -507,8 +574,9 @@ impl Request {
             | Self::MidiLearn { .. } => RequestClass::Settings,
             Self::Dispatch { command, .. } => RequestClass::Command(command.class()),
             // バッチに入るのは編集だけ (ほかのコマンドが入っていれば、実行のときに断られる)。
-            // 取り込みと、戻す・替えるは、ファイルを写してから参照を変える編集。
+            // 取り込みと、戻す・替えると、プリセットを当てるのは、ファイルを写してから変える編集。
             Self::Batch { .. }
+            | Self::PresetLoad { .. }
             | Self::AssetImport { .. }
             | Self::AssetLocate { .. }
             | Self::AssetCollect { .. } => RequestClass::Command(CommandClass::Edit),
@@ -712,6 +780,9 @@ pub struct AssetAnswer {
     /// `take-list` の答え ([`View::takes`])。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub takes: Option<Box<TakeList>>,
+    /// プリセットの依頼の答え ([`View::presets`])。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub presets: Option<Box<PresetReport>>,
 }
 
 impl Answer {
@@ -747,6 +818,7 @@ impl From<&View> for AssetAnswer {
             recording: view.recording.clone(),
             take: view.take.clone(),
             takes: view.takes.clone(),
+            presets: view.presets.clone(),
         }
     }
 }
@@ -1244,7 +1316,7 @@ pub enum SendError {
 /// 既定のソケットの名前にも入る ([`default_socket_name`]) ので、版の違う CLI とアプリは、ふつうは互いを見つけない。
 ///
 /// 形を変えたら 1 上げる。上げ忘れると `tests/protocol.rs` が落ちる。
-pub const PROTOCOL_VERSION: u32 = 33;
+pub const PROTOCOL_VERSION: u32 = 34;
 
 /// 版 `version` のアプリが、既定で待ち受けるソケットの名前。版が違えば名前も違う。
 /// 版 1 (この数ができる前) の名前は `aoto.sock`。
@@ -1625,6 +1697,10 @@ pub struct View {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
     pub takes: Option<Box<TakeList>>,
+    /// プリセットの依頼 (`preset_*` と `library_set`) の答え。ほかの依頼への答えには無い。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub presets: Option<Box<PresetReport>>,
 }
 
 /// アセット 1 つの、ディスクでの状態。

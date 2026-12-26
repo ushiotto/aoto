@@ -1,0 +1,420 @@
+//! プリセット (`.aotopreset`) の中身の形: デバイス 1 つか、チェーン 1 本の設定。ここは文字列だけを扱い、ファイルには触れない
+//! (置き場は [`crate::library`])。
+//!
+//! ```json
+//! {"format":"aoto-preset","version":1,"payload":{"kind":"device","devices":[{"kind":"drive","bypassed":false,"params":{"drive_db":6.0,"distortion":"hard"}}]}}
+//! ```
+//!
+//! - 値は、パラメータの名前 (`ParamId`) と値の組。`device-set-param` と同じ表 (`ParamId::descriptor`) で検査する。
+//! - ID・トラック・パスは入らない: どのプロジェクトのどのトラックにも当てられる。
+//! - サンプラーの音は、中身の指紋で指す (`sound`)。音そのものは、ライブラリの `sounds/` にある。
+//! - コンプレッサーの鍵 (ほかのトラック) は、持ち運べないので入らない。入れなかったことは残す (`key_left_out`)。
+//!
+//! # 前とあとの版
+//!
+//! - パラメータを足すとき、版は上げない: 書いていないパラメータは、表の既定値になる。
+//! - 知らないパラメータ・種類・選択肢は、新しい aoto が書いたもの。読み飛ばすと違う音になるので、断る ([`PresetError::Newer`])。
+//! - ほかの変え方をするときは [`STEPS`] に手順を足す ([`CURRENT_VERSION`] が上がる)。
+
+use aoto_core::{
+    AssetSource, ChainPart, Device, DeviceKind, DeviceSettings, Identity, ParamError, ParamId,
+    ParamValue, Range, MAX_EFFECTS_PER_TRACK,
+};
+use serde::Deserialize;
+use serde_json::{json, Map, Value};
+
+use crate::unique::Unique;
+
+/// 封筒の `format` に書く印。
+pub const FORMAT: &str = "aoto-preset";
+
+/// 版 `n` (1 始まり) を `n + 1` にする手順の並び。出したことのある手順は書き換えない。
+const STEPS: [fn(&mut Value); 0] = [];
+
+/// いまの版。保存はいつもこの版で書く。
+pub const CURRENT_VERSION: u64 = STEPS.len() as u64 + 1;
+
+/// 読む大きさの上限。いちばん大きいチェーンでも、この数分の 1。
+pub const MAX_PRESET_BYTES: u64 = 256 * 1024;
+
+/// プリセットの中身。
+#[derive(Debug, Clone, PartialEq)]
+pub enum Preset {
+    Device(Box<PresetDevice>),
+    /// 1 本のチェーン。ノートのデバイス、音源 (音源のあるトラックのものだけ)、エフェクトの順。
+    Chain(Vec<PresetDevice>),
+}
+
+/// プリセットの中のデバイス 1 つ。
+#[derive(Debug, Clone, PartialEq)]
+pub struct PresetDevice {
+    pub bypassed: bool,
+    /// 設定値。プロジェクトの中のものへの参照 (サンプル、鍵) は、いつも空。
+    pub settings: DeviceSettings,
+    /// 音源の、サンプラーの音。
+    pub sound: Option<AssetSource>,
+    /// コンプレッサーに、ほかのトラックの鍵が付いていた (持ち運べないので、入っていない)。
+    pub key_left_out: bool,
+}
+
+/// プリセットとして読めない理由。
+#[derive(Debug, Clone, PartialEq, thiserror::Error)]
+pub enum PresetError {
+    /// 新しい aoto が書いたもの。
+    #[error("it was made by a newer aoto ({0}). Update aoto to use it")]
+    Newer(String),
+    #[error("it is not an aoto preset ({0})")]
+    Broken(String),
+    #[error("it is not a valid aoto preset: {0}")]
+    Value(#[from] ParamError),
+}
+
+fn broken(problem: impl Into<String>) -> PresetError {
+    PresetError::Broken(brief(&problem.into()))
+}
+
+fn newer(what: impl Into<String>) -> PresetError {
+    PresetError::Newer(brief(&what.into()))
+}
+
+/// 理由に書く長さの上限 (文字)。
+const MAX_REASON: usize = 200;
+
+/// 人に見せる理由。ファイルや依頼の中身が入りうるので、長ければ切る: 一覧は、理由をいくつも並べる。
+pub(crate) fn brief(text: &str) -> String {
+    match text.char_indices().nth(MAX_REASON) {
+        Some((end, _)) => format!("{}...", text.get(..end).unwrap_or_default()),
+        None => text.to_owned(),
+    }
+}
+
+/// プリセットの音に付ける名前。中身の指紋だけから作る: もとの名前には、利用者の名前やフォルダが入っていることがある。
+fn sound_name(content: &Identity) -> String {
+    let print = content.sha256();
+    format!("sound-{}.wav", print.get(..8).unwrap_or_default())
+}
+
+impl PresetDevice {
+    /// プロジェクトの `device` の設定。`sound` は、そのサンプラーの音。
+    #[must_use]
+    pub fn of(device: &Device, sound: Option<AssetSource>) -> Self {
+        let mut settings = DeviceSettings::default_of(device.kind());
+        for param in device.kind().params() {
+            if let Some(value) = device.settings.get(*param) {
+                // プロジェクトの値は、どれも同じ表の検査を通っている。
+                let _ = settings.set(*param, value);
+            }
+        }
+        Self {
+            bypassed: device.bypassed,
+            settings,
+            sound,
+            key_left_out: device.settings.key().is_some(),
+        }
+    }
+
+    fn part(&self) -> ChainPart {
+        self.settings.kind().part()
+    }
+}
+
+impl Preset {
+    #[must_use]
+    pub fn devices(&self) -> &[PresetDevice] {
+        match self {
+            Self::Device(device) => std::slice::from_ref(&**device),
+            Self::Chain(devices) => devices,
+        }
+    }
+
+    /// 要る音。音源は 1 つまでなので、多くて 1 つ。
+    #[must_use]
+    pub fn sound(&self) -> Option<&AssetSource> {
+        self.devices().iter().find_map(|own| own.sound.as_ref())
+    }
+
+    /// 音源が入っているか。
+    #[must_use]
+    pub fn plays(&self) -> bool {
+        self.devices()
+            .iter()
+            .any(|own| own.part() == ChainPart::Instrument)
+    }
+
+    /// チェーンとして並べられるか。プロジェクトのチェーンと同じ決まり。
+    fn check(&self) -> Result<(), PresetError> {
+        let devices = self.devices();
+        let instruments = devices
+            .iter()
+            .filter(|own| own.part() == ChainPart::Instrument);
+        let bypassed = instruments.clone().any(|own| own.bypassed);
+        let instruments = instruments.count();
+        if instruments > 1 || bypassed {
+            return Err(broken("a chain has at most one instrument, not bypassed"));
+        }
+        if devices.len() - instruments > MAX_EFFECTS_PER_TRACK {
+            return Err(broken("it has more devices than a chain can hold"));
+        }
+        let notes = devices.iter().any(|own| own.part() == ChainPart::Notes);
+        if matches!(self, Self::Chain(_)) && notes && instruments == 0 {
+            return Err(broken("it has note devices but no instrument"));
+        }
+        if !devices.is_sorted_by_key(PresetDevice::part) {
+            return Err(broken(
+                "a chain is note devices, then the instrument, then effects",
+            ));
+        }
+        Ok(())
+    }
+}
+
+/// ファイルに書く中身。いつも [`CURRENT_VERSION`]。
+#[must_use]
+pub fn encode(preset: &Preset) -> String {
+    let devices: Vec<Value> = preset.devices().iter().map(encode_device).collect();
+    let kind = match preset {
+        Preset::Device(_) => "device",
+        Preset::Chain(_) => "chain",
+    };
+    json!({
+        "format": FORMAT,
+        "version": CURRENT_VERSION,
+        "payload": { "kind": kind, "devices": devices },
+    })
+    .to_string()
+}
+
+fn encode_device(device: &PresetDevice) -> Value {
+    let kind = device.settings.kind();
+    let params = kind.params().iter().filter_map(|param| {
+        let value = device.settings.get(*param)?;
+        Some((param.name().to_owned(), json!(value)))
+    });
+    let mut fields = Map::new();
+    fields.insert("kind".to_owned(), kind.name().into());
+    fields.insert("bypassed".to_owned(), device.bypassed.into());
+    fields.insert("params".to_owned(), Value::Object(params.collect()));
+    if let Some(sound) = &device.sound {
+        let AssetSource {
+            name: _,
+            content,
+            channels,
+            sample_rate,
+            frames,
+        } = sound;
+        let sound = json!({ "content": content, "channels": channels, "sample_rate": sample_rate, "frames": frames });
+        fields.insert("sound".to_owned(), sound);
+    }
+    if device.key_left_out {
+        fields.insert("key_left_out".to_owned(), true.into());
+    }
+    Value::Object(fields)
+}
+
+/// ファイルの中身を読む。
+///
+/// # Errors
+///
+/// JSON でない、形が違う、知らない項目がある、値が範囲の外、新しい aoto のもの。
+pub fn decode(text: &str) -> Result<Preset, PresetError> {
+    let document: Unique = serde_json::from_str(text).map_err(|error| broken(error.to_string()))?;
+    let mut envelope = Fields::of(document.0, "the file")?;
+    if envelope.take("format")? != FORMAT {
+        return Err(broken("the format is not \"aoto-preset\""));
+    }
+    let version = envelope.take("version")?;
+    let version = version
+        .as_u64()
+        .filter(|version| *version >= 1)
+        .ok_or_else(|| broken("the version must be a whole number from 1"))?;
+    // 新しい版の封筒には、知らない項目があるかもしれない。ほかの何よりも先に版を見る。
+    if version > CURRENT_VERSION {
+        return Err(newer(format!(
+            "preset format version {version}, and this aoto reads up to {CURRENT_VERSION}"
+        )));
+    }
+    let mut payload = envelope.take("payload")?;
+    envelope.end()?;
+    let done = usize::try_from(version - 1).unwrap_or(usize::MAX);
+    for step in STEPS.iter().skip(done) {
+        step(&mut payload);
+    }
+    let mut payload = Fields::of(payload, "the payload")?;
+    let kind = payload.take("kind")?;
+    let Value::Array(devices) = payload.take("devices")? else {
+        return Err(broken("the devices are not a list"));
+    };
+    payload.end()?;
+    // 長い並びは、1 つずつ読む前に断る。
+    if devices.len() > MAX_EFFECTS_PER_TRACK + 1 {
+        return Err(broken("it has more devices than a chain can hold"));
+    }
+    let devices = devices.into_iter().map(decode_device);
+    let mut devices = devices.collect::<Result<Vec<_>, _>>()?;
+    let preset = match kind.as_str() {
+        Some("chain") => Preset::Chain(devices),
+        Some("device") => match (devices.pop(), devices.is_empty()) {
+            (Some(device), true) => Preset::Device(Box::new(device)),
+            _ => return Err(broken("a device preset holds exactly one device")),
+        },
+        Some(kind) => return Err(newer(format!("a preset of kind {kind:?}"))),
+        None => return Err(broken("the kind is not a name")),
+    };
+    preset.check()?;
+    Ok(preset)
+}
+
+fn decode_device(value: Value) -> Result<PresetDevice, PresetError> {
+    let mut fields = Fields::of(value, "a device")?;
+    let kind = fields.take("kind")?;
+    let name = kind
+        .as_str()
+        .ok_or_else(|| broken("the kind of a device is not a name"))?;
+    let kind = DeviceKind::ALL.into_iter().find(|kind| kind.name() == name);
+    let kind = kind.ok_or_else(|| newer(format!("a device of kind {name:?}")))?;
+    let bypassed = fields.take("bypassed")?;
+    let bypassed = bypassed
+        .as_bool()
+        .ok_or_else(|| broken("bypassed is not true or false"))?;
+    let Value::Object(params) = fields.take("params")? else {
+        return Err(broken("the params are not an object"));
+    };
+    let mut settings = DeviceSettings::default_of(kind);
+    for (name, value) in params {
+        let param = kind.params().iter().find(|param| param.name() == name);
+        let param =
+            *param.ok_or_else(|| newer(format!("a parameter {name:?} of the device {kind}")))?;
+        settings.set(param, decode_value(param, &value)?)?;
+    }
+    let sound = fields.maybe("sound").map(decode_sound).transpose()?;
+    if let Some(sound) = &sound {
+        if kind != DeviceKind::Instrument {
+            return Err(broken(format!("a {kind} device has no sound")));
+        }
+        sound.check().map_err(|error| broken(error.to_string()))?;
+    }
+    let key_left_out = match fields.maybe("key_left_out") {
+        None => false,
+        Some(Value::Bool(true)) if kind == DeviceKind::Compressor => true,
+        Some(_) => return Err(broken("key_left_out goes with a compressor, and is true")),
+    };
+    fields.end()?;
+    Ok(PresetDevice {
+        bypassed,
+        settings,
+        sound,
+        key_left_out,
+    })
+}
+
+/// 音。名前は書いていない ([`sound_name`])。あれば、知らない項目として断る。
+fn decode_sound(value: Value) -> Result<AssetSource, PresetError> {
+    fn part<T: for<'a> Deserialize<'a>>(fields: &mut Fields, key: &str) -> Result<T, PresetError> {
+        let value = fields.take(key)?;
+        T::deserialize(value).map_err(|error| broken(format!("the {key} of the sound: {error}")))
+    }
+    let mut fields = Fields::of(value, "the sound")?;
+    let content = part(&mut fields, "content")?;
+    let sound = AssetSource {
+        name: sound_name(&content),
+        content,
+        channels: part(&mut fields, "channels")?,
+        sample_rate: part(&mut fields, "sample_rate")?,
+        frames: part(&mut fields, "frames")?,
+    };
+    fields.end()?;
+    Ok(sound)
+}
+
+fn decode_value(param: ParamId, value: &Value) -> Result<ParamValue, PresetError> {
+    let descriptor = param.descriptor();
+    let value = match (value, descriptor.range) {
+        (Value::Number(_), _) => {
+            let number = f32::deserialize(value).map_err(|error| broken(error.to_string()))?;
+            ParamValue::Number(number)
+        }
+        (Value::String(name), Range::Choice { choices }) => {
+            let known = choices
+                .iter()
+                .find(|choice| choice.choice_name() == Some(name));
+            *known.ok_or_else(|| newer(format!("{param} set to {name:?}")))?
+        }
+        _ => {
+            return Err(broken(format!(
+                "{param} must be {}, found {value}",
+                descriptor.allowed()
+            )))
+        }
+    };
+    Ok(descriptor.canonical(value))
+}
+
+/// 項目を 1 つずつ取り出し、残りがないことまで確かめるオブジェクト。
+struct Fields {
+    fields: Map<String, Value>,
+    what: &'static str,
+}
+
+impl Fields {
+    fn of(value: Value, what: &'static str) -> Result<Self, PresetError> {
+        match value {
+            Value::Object(fields) => Ok(Self { fields, what }),
+            _ => Err(broken(format!("{what} is not a JSON object"))),
+        }
+    }
+
+    fn maybe(&mut self, key: &str) -> Option<Value> {
+        self.fields.remove(key)
+    }
+
+    fn take(&mut self, key: &str) -> Result<Value, PresetError> {
+        let what = self.what;
+        self.maybe(key)
+            .ok_or_else(|| broken(format!("{what} has no {key}")))
+    }
+
+    fn end(self) -> Result<(), PresetError> {
+        match self.fields.keys().next() {
+            Some(key) => Err(broken(format!(
+                "{} has an unknown field {key:?}",
+                self.what
+            ))),
+            None => Ok(()),
+        }
+    }
+}
+
+/// aoto に入っているプリセットの名前の始まり。`:` は利用者の付ける名前に使えないので、ぶつからない。
+pub const FACTORY: &str = "factory:";
+
+/// aoto に入っているプリセット。どれも aoto のデバイスだけで、録音した音は使わない。
+pub const FACTORY_PRESETS: [(&str, &str); 7] = [
+    (
+        "factory:Acid Saw",
+        include_str!("factory/acid-saw.aotopreset"),
+    ),
+    (
+        "factory:Deep Kick",
+        include_str!("factory/deep-kick.aotopreset"),
+    ),
+    (
+        "factory:Dub Delay",
+        include_str!("factory/dub-delay.aotopreset"),
+    ),
+    (
+        "factory:Dusty Hat",
+        include_str!("factory/dusty-hat.aotopreset"),
+    ),
+    (
+        "factory:Hard Kick",
+        include_str!("factory/hard-kick.aotopreset"),
+    ),
+    (
+        "factory:Master Ceiling",
+        include_str!("factory/master-ceiling.aotopreset"),
+    ),
+    (
+        "factory:Wide Room",
+        include_str!("factory/wide-room.aotopreset"),
+    ),
+];

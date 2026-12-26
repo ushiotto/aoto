@@ -8,6 +8,7 @@ mod assets;
 mod contested;
 mod faults;
 mod journal;
+mod library;
 mod save;
 mod takes;
 mod takes_owned;

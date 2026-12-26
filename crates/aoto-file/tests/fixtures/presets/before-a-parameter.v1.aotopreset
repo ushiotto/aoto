@@ -1,0 +1,1 @@
+{"format":"aoto-preset","version":1,"payload":{"kind":"device","devices":[{"kind":"compressor","bypassed":false,"params":{"comp_ratio":8.0,"comp_threshold_db":-30.0}}]}}

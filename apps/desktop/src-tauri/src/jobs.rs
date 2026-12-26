@@ -11,7 +11,7 @@ use std::sync::mpsc::{Receiver, Sender};
 use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
-use aoto_app::{App, Load, SampleLoader, Work, Worker, SAMPLE_BUDGET_BYTES};
+use aoto_app::{App, LibraryHome, Load, SampleLoader, Work, Worker, SAMPLE_BUDGET_BYTES};
 use aoto_ipc::{JobEnd, JobId, Request, View};
 use tauri::{Emitter, Manager};
 
@@ -82,6 +82,16 @@ impl AppState {
             .unwrap_or_else(PoisonError::into_inner);
         let app = Mutex::new(app.with_loader(Loads(loads), SAMPLE_BUDGET_BYTES));
         (Self { app, ..self }, received)
+    }
+
+    /// 利用者のライブラリ (プリセット) を使えるようにする。場所が決められなければ、その理由を、ライブラリの依頼に答える。
+    pub fn with_library(self, home: Result<LibraryHome, String>) -> Self {
+        let app: App = self
+            .app
+            .into_inner()
+            .unwrap_or_else(PoisonError::into_inner);
+        let app = Mutex::new(app.with_library(home));
+        Self { app, ..self }
     }
 
     /// 音を 1 つ読んで、アプリに渡す。`app` の錠は、読み終えてから取る。

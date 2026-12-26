@@ -9,11 +9,11 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::Duration;
 
-use aoto_app::SAMPLE_BUDGET_BYTES;
+use aoto_app::{LibraryHome, SAMPLE_BUDGET_BYTES};
 use aoto_audiofile::{Format, WavWriter};
 use aoto_core::{
-    AssetRef, Catalog, ClipParam, ClipRef, Command, Launch, MapTargetRef, MixParam, Project,
-    ProjectView, Revision, Runtime, SceneRef, TrackRef,
+    AssetRef, Catalog, ClipParam, ClipRef, Command, DeviceRef, HostRef, Launch, MapTargetRef,
+    MixParam, Project, ProjectView, Revision, Runtime, SceneRef, TrackRef,
 };
 use aoto_engine::{render_blocks, Export, Stats};
 use aoto_ipc::{
@@ -161,6 +161,62 @@ enum TakeAction {
     TakeDiscard {
         /// テイクの名前 (take-list の "take")
         take: String,
+    },
+}
+
+/// プリセット (利用者のライブラリ)。別の型なのは、[`TakeAction`] と同じ理由。
+#[derive(Debug, PartialEq, Subcommand)]
+enum PresetAction {
+    /// トラック・リターン・グループ・マスターのチェーン (--device があれば、そのデバイス 1 つ) を、プリセットとしてライブラリに保存する。
+    /// プロジェクトは変わらない。サンプラーの音も、ライブラリに写す。コンプレッサーの鍵 (ほかのトラック) は入らず、入れなかったことを
+    /// "presets" の "done" の `key_left_out` で言う。同じ名前があれば断る
+    PresetSave {
+        /// 名前。ファイルの名前になる (/ \ : と、先頭の . は使えない)
+        name: String,
+        /// トラック (番号か id:<n>) か master
+        track: HostRef,
+        /// チェーンの中のデバイス (番号か id:<n>)
+        #[arg(long, value_name = "DEVICE")]
+        device: Option<DeviceRef>,
+        /// 同じ名前の、読めるプリセットを置き換える
+        #[arg(long)]
+        overwrite: bool,
+    },
+    /// ライブラリのプリセットと、aoto に入っているプリセット (factory: で始まる) を "presets" に並べる: 名前、使えるか ("state")、
+    /// 入っているデバイス。壊れたもの・新しい aoto のものも、そういうものとして並ぶ
+    PresetList,
+    /// プリセットを当てる (Undo 1 回で戻る)。チェーンのプリセットは、チェーンを置き換える (音源のあるものは、音源のあるトラックにだけ)。
+    /// デバイスのプリセットは、置ける部分の末尾に挿す。音源のプリセットは、いまの音源の設定を変える。抜けたデバイスへの MIDI の割り当てと、
+    /// そのデバイスを動かすクリップのエンベロープは、一緒に消える (エンベロープの数は、"presets" の "done" の `envelopes_removed`)
+    PresetLoad {
+        /// 名前 (preset-list の "name")
+        name: String,
+        /// トラック (番号か id:<n>) か master
+        track: HostRef,
+        /// デバイスのプリセットを挿す位置 (1 始まり)
+        #[arg(long, value_name = "N")]
+        position: Option<usize>,
+        /// デバイスのプリセットと入れ替えるデバイス (番号か id:<n>)
+        #[arg(long, value_name = "DEVICE")]
+        replaces: Option<DeviceRef>,
+    },
+    /// プリセットの名前を変える
+    PresetRename {
+        /// いまの名前
+        from: String,
+        /// 新しい名前
+        to: String,
+    },
+    /// プリセットを消す。**戻せない**。サンプラーの音は、ライブラリの sounds に残す
+    PresetDelete {
+        /// 名前 (大文字と小文字まで、そのまま)
+        name: String,
+    },
+    /// ライブラリのフォルダを選ぶ (アプリと CLI で同じ設定)。省くと、既定のフォルダ (~/Music/aoto) に戻す。前のフォルダの中身は動かさない。
+    /// 環境変数 `AOTO_LIBRARY` があれば、いつもそのフォルダで、これは断る
+    LibrarySet {
+        /// フォルダ。まだなくてもよい (初めて保存するときに作る)
+        folder: Option<PathBuf>,
     },
 }
 
@@ -347,6 +403,8 @@ enum Action {
     },
     #[command(flatten)]
     Take(TakeAction),
+    #[command(flatten)]
+    Preset(PresetAction),
     /// (--live のみ) 音声の流れを、いまの設定で開き直す
     AudioRestart,
     /// (--live のみ) MIDI の入力の状態を JSON で表示する。"midi" に、つながっている入力 ("ports": "id"、名前、使っているか、
@@ -607,15 +665,20 @@ fn render(
 }
 
 fn run(cli: &Cli) -> Result<String, CliError> {
-    run_with(cli, &aoto_ipc::socket_path())
+    let library = LibraryHome::from_env(std::env::var_os("AOTO_LIBRARY"), std::env::var_os("HOME"));
+    run_in(cli, &aoto_ipc::socket_path(), library)
 }
 
-/// `socket` は、--live のときに起動中のアプリを探す場所。
-fn run_with(cli: &Cli, socket: &Path) -> Result<String, CliError> {
+/// `socket` は、--live のときに起動中のアプリを探す場所。`library` は、ファイルモードで使う、利用者のライブラリの場所。
+fn run_in(
+    cli: &Cli,
+    socket: &Path,
+    library: Result<LibraryHome, String>,
+) -> Result<String, CliError> {
     let request = request(cli, std::io::stdin().lock())?;
     // `source` は、プロジェクトが入っているファイル。
     // ファイルモードでは、場所を 1 度だけ決める。読むのも、書くのも、文書の名前も、そこから。
-    let file = aoto_app::ProjectFile::at(&cli.project);
+    let file = aoto_app::ProjectFile::at(&cli.project).with_library(library);
     let (shown, source) = if cli.live {
         let answer = run_live(socket, &absolute_paths(request)?, &mut show_progress)?;
         if let Some(audio) = answer.audio {
@@ -732,6 +795,52 @@ struct Rendered<'a> {
     samples: &'a [aoto_ipc::SampleState],
 }
 
+impl PresetAction {
+    fn request(&self, expected: Expected) -> Result<Request, CliError> {
+        Ok(match self {
+            Self::PresetSave {
+                name,
+                track,
+                device,
+                overwrite,
+            } => Request::PresetSave {
+                name: name.clone(),
+                track: *track,
+                device: *device,
+                overwrite: *overwrite,
+                expected,
+            },
+            Self::PresetList => Request::PresetList,
+            Self::PresetLoad {
+                name,
+                track,
+                position,
+                replaces,
+            } => Request::PresetLoad {
+                name: name.clone(),
+                track: *track,
+                position: *position,
+                replaces: *replaces,
+                expected,
+            },
+            Self::PresetRename { from, to } => Request::PresetRename {
+                from: from.clone(),
+                to: to.clone(),
+                expected,
+            },
+            Self::PresetDelete { name } => Request::PresetDelete {
+                name: name.clone(),
+                expected,
+            },
+            // 設定ファイルに残るので、アプリに送らないときも、どこから見ても同じ場所にする。
+            Self::LibrarySet { folder } => Request::LibrarySet {
+                folder: folder.as_deref().map(absolute).transpose()?,
+                expected,
+            },
+        })
+    }
+}
+
 impl TakeAction {
     fn request(&self, expected: Expected) -> Request {
         match self {
@@ -789,6 +898,7 @@ fn request(cli: &Cli, input: impl std::io::Read) -> Result<Request, CliError> {
             | Action::MidiSet { .. }
             | Action::MidiSend { .. }
             | Action::Take(TakeAction::TakeStatus { .. } | TakeAction::TakeList)
+            | Action::Preset(PresetAction::PresetList)
     );
     if expected != Expected::NOTHING && reads {
         return Err(CliError::NothingToExpect);
@@ -887,6 +997,7 @@ fn request(cli: &Cli, input: impl std::io::Read) -> Result<Request, CliError> {
             },
         }),
         Action::Take(action) => action.request(expected),
+        Action::Preset(action) => action.request(expected)?,
         Action::AudioRestart => Request::audio_restart(),
         Action::MidiStatus => Request::MidiStatus,
         Action::MidiSet { inputs } => Request::midi_set(midi_inputs(inputs)),
@@ -1031,7 +1142,13 @@ fn absolute_paths(request: Request) -> Result<Request, CliError> {
         | Request::TakeStatus { .. }
         | Request::TakeList
         | Request::TakeRecover { .. }
-        | Request::TakeDiscard { .. } => request,
+        | Request::TakeDiscard { .. }
+        | Request::PresetSave { .. }
+        | Request::PresetList
+        | Request::PresetLoad { .. }
+        | Request::PresetRename { .. }
+        | Request::PresetDelete { .. }
+        | Request::LibrarySet { .. } => request,
     })
 }
 
@@ -1386,6 +1503,12 @@ fn main() -> ExitCode {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// ライブラリは持たせない: テストが、利用者の本物のフォルダに触ることはない。
+    pub(super) fn run_with(cli: &Cli, socket: &Path) -> Result<String, CliError> {
+        run_in(cli, socket, Err("this is a test".to_owned()))
+    }
+
     use aoto_core::ParamId;
     use clap::CommandFactory;
 
