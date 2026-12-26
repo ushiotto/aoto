@@ -350,8 +350,7 @@ commands! {
             track: TrackRef,
             scene: ClipRef,
             target: EnvelopeTargetRef,
-            /// 点 (拍の順)
-            #[cfg_attr(feature = "cli", arg(required = true))]
+            /// 点 (拍の順)。1 つは要る
             points: Vec<EnvelopePoint>,
         },
         /// クリップのエンベロープを 1 つ消す。値は、つまみの値に戻る
