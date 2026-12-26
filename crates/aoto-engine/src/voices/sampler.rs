@@ -693,6 +693,10 @@ impl Sampler {
     /// 同じ音を、ファイルの同じところから、`patch` の鳴らし方で続ける発音。鳴り終わっていれば、鳴り終わったまま。
     /// 新しい区間の頭より手前にいたら、区間の頭から。ループの終わりより先にいたら、折り返したところから。
     pub(super) fn recut(&self, patch: &Patch) -> Option<Self> {
+        debug_assert!(
+            self.head.at <= self.patch.length,
+            "位置は、区間の終わりで止まる"
+        );
         let moved = (self.patch.origin - patch.origin) << 32;
         let far = u64::try_from(self.head.at.cast_signed() + moved).unwrap_or(0);
         let step = step_of(patch.speed);

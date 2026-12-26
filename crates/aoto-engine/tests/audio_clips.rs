@@ -984,6 +984,8 @@ fn a_position_far_past_the_end_never_overflows() {
 #[test]
 fn a_fade_in_goes_on_through_the_turn_of_a_loop() {
     let mut studio = with_clip(flat(24_000), 4.0);
+    // 区間 (1,000 フレーム) より長いフェード。
+    studio.run(&[region(0, 1_000)]);
     studio.run(&around(500, 1_000));
     studio.run(&[sound_of(ClipParam::FadeInMs, 100.0), launch(1)]);
     let through = play(&studio, 8_000);
@@ -1230,7 +1232,9 @@ fn the_ends_of_the_pitch_read_the_right_places() {
 fn a_tiny_loop_keeps_turning_with_any_crossfade() {
     for (from, to) in [(100u64, 101u64), (100, 102), (100, 105)] {
         for fade in [0.0f32, 10.0, 50.0] {
-            let mut studio = with_clip(flat(24_000), 4.0);
+            // ループを出たら、すぐに分かる。
+            let level = |n: u64| if n < to { 0.5 } else { -0.5 };
+            let mut studio = with_clip(mono((0..24_000).map(level).collect()), 4.0);
             studio.run(&around(from, to));
             studio.run(&[sound_of(ClipParam::LoopFadeMs, fade), launch(1)]);
             for (n, frame) in play(&studio, 20_000).iter().enumerate() {
@@ -1397,6 +1401,28 @@ fn a_stop_in_the_middle_of_a_crossfade_drops_what_was_waiting() {
     let out = render(&mut engine, &studio.plan(), 1_000);
     assert!(out.iter().all(|frame| *frame == [0.0; 2]));
     assert_eq!(engine.census().sounding, 0);
+}
+
+/// 折り返したすぐあとに編集しても、補間は、ループの頭より手前ではなく、ループの終わりにつながったまま。
+#[test]
+fn an_edit_right_after_the_turn_still_reads_across_the_seam() {
+    // 1 フレームに 1/16 フレーム: 編集の 1 ms のあとも、まだ頭から数フレームのところにいる。
+    let mut studio = with_clip(mono(noise(13, 24_000)), 64.0);
+    studio.run(&around(1_000, 2_000));
+    studio.run(&[
+        begin(1_990),
+        sound_of(ClipParam::LoopFadeMs, 0.0),
+        sound_of(ClipParam::Transpose, -48.0),
+        launch(1),
+    ]);
+    let plain = play(&studio, 1_000);
+    let mut engine = Engine::new(SR);
+    let _ = render(&mut engine, &studio.plan(), 170);
+    studio.run(&[region(0, 23_999)]);
+    let edited = render(&mut engine, &studio.plan(), 800);
+    for (n, (a, b)) in edited.iter().zip(&plain[170..]).enumerate() {
+        assert!((a[0] - b[0]).abs() < 1e-6, "frame {n}: {a:?} {b:?}");
+    }
 }
 
 /// 鳴らしている途中の操作。
