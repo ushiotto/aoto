@@ -21,8 +21,9 @@ import {
   sameClip,
   sameTarget,
   noteThere,
-  sameLine,
-  samePointAt,
+  isLine,
+  holdsLine,
+  type LineCommand,
   sameClipSound,
   sendThere,
   mappingThere,
@@ -34,15 +35,6 @@ import {
 } from "./premiseParts";
 import { isPlace } from "./sampler";
 import { isEmptyFor } from "./slots";
-
-/** エンベロープの Command。点は番号で指すので、並びが見ていたままでなければ、別の点を指す。拍で指すものは、その拍が見ていたままなら足りる。 */
-type LineCommand = Extract<SentCommand, { type: `envelope_${string}` }>;
-const isLine = (command: SentCommand): command is LineCommand => "target" in command && "scene" in command;
-const holdsLine = (command: LineCommand, between: Between) =>
-  sameClip(command, between) &&
-  (command.type === "envelope_set_point"
-    ? samePointAt(command, command.point.beat, between)
-    : sameLine(command, between));
 
 /** `command` が当てにしていることが、送る直前にも成り立つか。種類を足すと、ここに書くまで型が通らない。 */
 function holds(command: Exclude<SentCommand, LineCommand>, between: Between): boolean {

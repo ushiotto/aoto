@@ -27,8 +27,6 @@ export interface LaneHand {
   target: ReturnType<typeof useKeyTarget>;
 }
 
-/** ダブルクリックの 2 度めが来るまでの長さ (ミリ秒)。 */
-const TWICE_MS = 500;
 const boxOf = (e: Pointer) => e.currentTarget.getBoundingClientRect();
 const at = (e: Pointer) => ({ x: e.clientX, y: e.clientY });
 
@@ -40,8 +38,6 @@ export function useLane(lane: Lane, edit: (span: PointSpan | null) => void, run:
   const [drag, setDrag] = useBound<LaneDrag>((held) => liveLaneDrag(held, lane));
   const [choice, setChoice] = useBound<Choice>((held) => liveChoice(held, lane));
   const [hovered, setHovered] = useState<LaneHand["hovered"]>(null);
-  /** 足したばかりの点。ダブルクリックの 2 度めは、答えが届く前なら、まだ点のないところを押す。 */
-  const placed = useRef<{ over: Points; beat: number; when: number } | null>(null);
 
   /** いまの押しは、⇧ で選ぶ範囲を広げたものか。 */
   const extended = useRef(false);
@@ -53,13 +49,12 @@ export function useLane(lane: Lane, edit: (span: PointSpan | null) => void, run:
     move: (e) => {
       if (drag !== null) setDrag(dragLane(drag, at(e), boxOf(e), e.shiftKey, lane));
     },
-    drop: (e) => {
+    drop: () => {
       cancel();
       if (drag === null) return;
       const command = dropLane(drag, lane);
       if (drag.adds) {
         const beat = drag.to[drag.first]?.beat ?? 0;
-        placed.current = { over: lane.points, beat, when: e.timeStamp };
         setChoice(awaiting(lane, drag.first, beat));
       } else if (!drag.moved && drag.first !== drag.last && !extended.current) setChoice(choose(lane, drag.grip));
       if (command !== null) run({ alone: command });
@@ -73,10 +68,7 @@ export function useLane(lane: Lane, edit: (span: PointSpan | null) => void, run:
   const press = (e: Pointer) => {
     if (e.button !== 0) return;
     const next = pressLane(lane, choice, at(e), boxOf(e), e.shiftKey);
-    const { current: last } = placed;
-    const soon = last?.over === lane.points && e.timeStamp - last.when < TWICE_MS;
-    const again = next?.adds === true && soon && next.to[next.first]?.beat === last.beat;
-    if (next === null || again || !take(e)) return;
+    if (next === null || !take(e)) return;
     extended.current = e.shiftKey;
     setHovered(null);
     setDrag(next);
