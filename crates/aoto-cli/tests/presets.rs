@@ -124,3 +124,33 @@ fn the_folder_is_the_one_in_the_setting_unless_the_environment_says_otherwise() 
     assert_eq!(refused.status.code(), Some(1));
     assert!(same(without(&["preset-list"]), "mine"));
 }
+
+/// 見てから打つまでに、同じ名前の別のものに替わっていたら、消さない。しるしを書かなければ、どこで見るかを言う。
+#[test]
+fn a_preset_is_only_deleted_as_the_one_that_was_listed() {
+    let folder = Folder::new("preset-seen");
+    folder.run(&["track-add", "Voice"]);
+    folder.run(&["preset-save", "Warm", "1"]);
+    let seen = || {
+        let listed = folder.run(&["preset-list"]);
+        let presets = listed["presets"]["presets"].as_array().expect("a list");
+        let mut own = presets.iter().filter(|it| it["name"] == "Warm");
+        let token = own.next().and_then(|it| it["seen"].as_str());
+        token.expect("one's own").to_owned()
+    };
+    let refused = |args: &[&str]| {
+        let output = folder.aoto(args).output().expect("run");
+        assert!(!output.status.success(), "{args:?}");
+        String::from_utf8_lossy(&output.stderr).into_owned()
+    };
+    let before = seen();
+    folder.run(&["preset-save", "Warm", "1", "--overwrite", &before]);
+    let gone = refused(&["preset-delete", "Warm", "--seen", &before]);
+    assert!(gone.contains("not the one that was listed"), "{gone}");
+    let taken = refused(&["preset-save", "Warm", "1"]);
+    assert!(taken.contains("preset-list"), "{taken}");
+    let unsaid = refused(&["preset-delete", "Warm"]);
+    assert!(unsaid.contains("aoto preset-list"), "{unsaid}");
+    folder.run(&["preset-delete", "Warm", "--seen", &seen()]);
+    assert_eq!(visible(&folder.0.join("library/presets")), [""; 0]);
+}

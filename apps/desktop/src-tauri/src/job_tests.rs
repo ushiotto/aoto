@@ -385,7 +385,7 @@ fn presets_are_saved_and_loaded_by_the_worker_while_other_requests_go_through() 
         name: "Bass".to_owned(),
         track: 1.into(),
         device: None,
-        overwrite: false,
+        overwrite: None,
         expected: Expected::NOTHING,
     };
     let load = Request::PresetLoad {

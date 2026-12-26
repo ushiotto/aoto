@@ -1,14 +1,19 @@
 //! ライブラリ (プリセットと、その音) の書き込みが、どこで止まっても・何が失敗しても、前のプリセットか新しいプリセットの
 //! どちらかがまるごと残り、頼まれていないファイルを変えも消しもしないこと。
 
+use std::ffi::OsStr;
+use std::fs::File;
 use std::path::{Path, PathBuf};
 use std::sync::Barrier;
 
 use aoto_core::{AssetSource, DeviceKind, DeviceSettings, ParamId, ParamValue};
 use aoto_file::assets::{self, Task};
-use aoto_file::library::{Deleted, Library, LibraryError, LibraryHome, PresetName, SoundUse};
+use aoto_file::library::{Deleted, Library, LibraryError, LibraryHome, PresetName, Seen, SoundUse};
 use aoto_file::presets::{decode, encode, Preset, PresetDevice, PresetError};
-use aoto_file::{AssetError, AssetFolder, Disk, FileError, Files, Held, Progress, LOCK_WAIT};
+use aoto_file::removal::Permit;
+use aoto_file::{
+    AssetError, AssetFolder, Dir, Disk, FileError, Files, Held, Progress, Replace, LOCK_WAIT,
+};
 
 use crate::assets::wav;
 use crate::faults::{files_in, Fault, Faulty, Folder, Op};
@@ -67,7 +72,7 @@ impl Shelf {
         files: &impl Files,
         title: &str,
         preset: &Preset,
-        overwrite: bool,
+        overwrite: Option<&Seen>,
     ) -> Result<(), LibraryError> {
         let progress = Progress::default();
         let from = self.assets();
@@ -78,19 +83,61 @@ impl Shelf {
     }
 
     fn save(&self, title: &str, preset: &Preset) -> Result<(), LibraryError> {
-        self.save_with(&Disk, title, preset, false)
+        self.save_with(&Disk, title, preset, None)
     }
 
+    /// いま並ぶ `title` のしるし。並ばないものには、どれのものでもないしるし。
+    fn seen(&self, title: &str) -> Seen {
+        let listing = self.library.list(&Progress::default());
+        let mut own = listing.unwrap_or_default().entries.into_iter();
+        let entry = own.find(|entry| entry.name == title);
+        entry
+            .and_then(|entry| entry.seen)
+            .unwrap_or_else(|| Seen::from("0"))
+    }
+
+    /// いま並ぶものを見て、すぐに置き換える。
+    fn replace_with(
+        &self,
+        files: &impl Files,
+        title: &str,
+        preset: &Preset,
+    ) -> Result<(), LibraryError> {
+        self.save_with(files, title, preset, Some(&self.seen(title)))
+    }
+
+    /// いま並ぶものを見て、すぐに名前を変える。
     fn rename_with(&self, files: &impl Files, from: &str, to: &str) -> Result<(), LibraryError> {
+        self.rename_seen(files, from, &self.seen(from), to)
+    }
+
+    fn rename_seen(
+        &self,
+        files: &impl Files,
+        from: &str,
+        seen: &Seen,
+        to: &str,
+    ) -> Result<(), LibraryError> {
         let progress = Progress::default();
         let (from, to) = (PresetName::new(from)?, PresetName::new(to)?);
-        self.library.retitle(task(files, &progress), &from, &to)
+        self.library
+            .retitle(task(files, &progress), &from, seen, &to)
     }
 
+    /// いま並ぶものを見て、すぐに消す。
     fn delete_with(&self, files: &impl Files, title: &str) -> Result<Deleted, LibraryError> {
+        self.delete_seen(files, title, &self.seen(title))
+    }
+
+    fn delete_seen(
+        &self,
+        files: &impl Files,
+        title: &str,
+        seen: &Seen,
+    ) -> Result<Deleted, LibraryError> {
         let progress = Progress::default();
         let name = PresetName::new(title)?;
-        self.library.delete(task(files, &progress), &name)
+        self.library.delete(task(files, &progress), &name, seen)
     }
 
     fn names(&self) -> Vec<String> {
@@ -158,7 +205,8 @@ fn a_preset_is_saved_listed_read_renamed_and_deleted() {
 fn an_existing_name_is_only_replaced_when_asked_and_spelled_exactly() {
     let shelf = Shelf::new("taken");
     shelf.save("Kick", &gain(1.0)).expect("save");
-    for (title, overwrite) in [("Kick", false), ("kick", false), ("kick", true)] {
+    let seen = shelf.seen("Kick");
+    for (title, overwrite) in [("Kick", None), ("kick", None), ("kick", Some(&seen))] {
         let error = shelf.save_with(&Disk, title, &gain(2.0), overwrite);
         assert!(matches!(error, Err(LibraryError::Taken { .. })), "{title}");
     }
@@ -184,9 +232,158 @@ fn an_existing_name_is_only_replaced_when_asked_and_spelled_exactly() {
         Err(LibraryError::SameName { .. })
     ));
     shelf
-        .save_with(&Disk, "Kick", &gain(2.0), true)
+        .save_with(&Disk, "Kick", &gain(2.0), Some(&seen))
         .expect("replace");
     assert_eq!(shelf.library.read("Kick").expect("read"), gain(2.0));
+}
+
+/// 並べたあとで `shelf` の `Warm` を替えるもの。どれも、名前は同じまま。
+type Meddling = fn(&Shelf);
+
+/// 同じ名前でも、見たものでなければ、消さず・置き換えず・名前を変えない。音の要約が同じもの、中身まで同じものでも。
+#[test]
+fn a_preset_that_is_not_the_one_that_was_listed_is_left_alone() {
+    let edited: Meddling = |shelf| {
+        let path = shelf.presets().join("Warm.aotopreset");
+        std::fs::write(path, encode(&gain(2.0))).expect("write");
+    };
+    let made_again: Meddling = |shelf| {
+        let path = shelf.presets().join("Warm.aotopreset");
+        let spare = shelf.presets().join("spare");
+        std::fs::copy(&path, &spare).expect("copy");
+        std::fs::rename(spare, path).expect("rename");
+    };
+    let gone: Meddling = |shelf| {
+        std::fs::remove_file(shelf.presets().join("Warm.aotopreset")).expect("remove");
+    };
+    let elsewhere: Meddling = |shelf| {
+        let folder = shelf.library.path();
+        let (old, new) = (folder.with_extension("old"), folder.with_extension("new"));
+        std::fs::create_dir_all(&new).expect("dir");
+        std::fs::rename(folder, old).expect("move");
+        std::fs::rename(new, folder).expect("move");
+        shelf.save("Warm", &gain(1.0)).expect("save");
+    };
+    // 選び直したライブラリに、もとのファイルそのものが移してある: 違うのは、フォルダだけ。
+    let carried: Meddling = |shelf| {
+        let folder = shelf.library.path();
+        let old = folder.with_extension("old");
+        std::fs::rename(folder, &old).expect("move");
+        std::fs::create_dir_all(folder).expect("dir");
+        shelf.save("Warm", &gain(1.0)).expect("save");
+        let warm = Path::new("presets/Warm.aotopreset");
+        std::fs::rename(old.join(warm), folder.join(warm)).expect("move");
+    };
+    for meddle in [edited, made_again, gone, elsewhere, carried] {
+        let shelf = Shelf::new("meddled");
+        shelf.save("Warm", &gain(1.0)).expect("save");
+        let seen = shelf.seen("Warm");
+        meddle(&shelf);
+        let there = visible(&shelf.presets());
+        let outcomes = [
+            shelf.delete_seen(&Disk, "Warm", &seen).map(drop),
+            shelf.rename_seen(&Disk, "Warm", &seen, "Cold"),
+            shelf.save_with(&Disk, "Warm", &gain(9.0), Some(&seen)),
+        ];
+        for outcome in outcomes {
+            let refused = matches!(
+                outcome,
+                Err(LibraryError::NotAsSeen { .. } | LibraryError::NoSuchPreset { .. })
+            );
+            assert!(refused, "{outcome:?}");
+        }
+        assert_eq!(visible(&shelf.presets()), there);
+    }
+}
+
+/// まだないライブラリで置き換えると頼まれても、断るだけで、フォルダを作らない。
+#[test]
+fn replacing_in_a_library_that_is_not_there_makes_nothing() {
+    let shelf = Shelf::new("not-there");
+    let seen = Seen::from("0");
+    let refused = shelf.save_with(&Disk, "Warm", &gain(1.0), Some(&seen));
+    assert!(matches!(refused, Err(LibraryError::NotAsSeen { .. })));
+    assert!(!shelf.library.path().exists());
+}
+
+/// 見たものの続きなら通る。しるしは、読むだけでは変わらず、名前を変えても同じもの。
+#[test]
+fn a_token_outlives_a_rename_and_belongs_to_one_file() {
+    let shelf = Shelf::new("token");
+    shelf.save("Warm", &gain(1.0)).expect("save");
+    shelf.save("Twin", &gain(1.0)).expect("save");
+    let seen = shelf.seen("Warm");
+    assert_eq!(shelf.seen("Warm"), seen);
+    assert_ne!(shelf.seen("Twin"), seen, "the same content, another file");
+    let wrong = shelf.delete_seen(&Disk, "Twin", &seen);
+    assert!(matches!(wrong, Err(LibraryError::NotAsSeen { .. })));
+    shelf
+        .rename_seen(&Disk, "Warm", &seen, "Cold")
+        .expect("rename");
+    assert_eq!(shelf.seen("Cold"), seen);
+    shelf
+        .save_with(&Disk, "Cold", &gain(2.0), Some(&seen))
+        .expect("replace");
+    assert_ne!(shelf.seen("Cold"), seen);
+    let late = shelf.delete_seen(&Disk, "Cold", &seen);
+    assert!(matches!(late, Err(LibraryError::NotAsSeen { .. })));
+}
+
+/// 名前を付け替える直前に、`file` をほかのプログラムが置く。
+struct Intruding {
+    file: PathBuf,
+}
+
+impl Files for Intruding {
+    fn create(&self, dir: &Dir, name: &OsStr, mode: u32) -> std::io::Result<File> {
+        Disk.create(dir, name, mode)
+    }
+    fn write(&self, file: &mut File, bytes: &[u8]) -> std::io::Result<()> {
+        Disk.write(file, bytes)
+    }
+    fn sync(&self, file: &File) -> std::io::Result<()> {
+        Disk.sync(file)
+    }
+    fn rename(&self, dir: &Dir, from: &OsStr, to: &OsStr, replace: Replace) -> std::io::Result<()> {
+        std::fs::write(&self.file, "theirs")?;
+        Disk.rename(dir, from, to, replace)
+    }
+    fn sync_dir(&self, dir: &Dir) -> std::io::Result<()> {
+        Disk.sync_dir(dir)
+    }
+    fn relocate(&self, from: &Dir, name: &OsStr, to: &Dir, new: &OsStr) -> std::io::Result<()> {
+        Disk.relocate(from, name, to, new)
+    }
+    fn unlink(&self, dir: &Dir, name: &OsStr, permit: Permit) -> std::io::Result<()> {
+        Disk.unlink(dir, name, permit)
+    }
+}
+
+/// 置き換えると頼んでいない保存も、名前の変更も、確かめたあとで現れたファイルを置き換えない。
+#[test]
+fn a_file_that_appears_after_the_check_is_never_replaced() {
+    let shelf = Shelf::new("appears");
+    shelf.save("Mine", &gain(1.0)).expect("save");
+    let theirs = shelf.presets().join("New.aotopreset");
+    let files = Intruding {
+        file: theirs.clone(),
+    };
+    shelf
+        .save_with(&files, "New", &gain(2.0), None)
+        .expect_err("it is theirs");
+    assert_eq!(std::fs::read(&theirs).expect("read"), b"theirs");
+    std::fs::remove_file(&theirs).expect("remove");
+    // 音を写しているあいだに現れる (はじめの付け替えは、音)。
+    shelf
+        .save_with(&files, "New", &shelf.sampler(1), None)
+        .expect_err("it is theirs");
+    assert_eq!(std::fs::read(&theirs).expect("read"), b"theirs");
+    std::fs::remove_file(&theirs).expect("remove");
+    shelf
+        .rename_with(&files, "Mine", "New")
+        .expect_err("it is theirs");
+    assert_eq!(std::fs::read(&theirs).expect("read"), b"theirs");
+    assert_eq!(shelf.library.read("Mine").expect("read"), gain(1.0));
 }
 
 #[test]
@@ -260,7 +457,7 @@ fn unreadable_files_are_listed_as_such_and_never_touched() {
         let refused = [
             shelf.delete_with(&Disk, title).map(drop),
             shelf.rename_with(&Disk, title, "other"),
-            shelf.save_with(&Disk, title, &gain(1.0), true),
+            shelf.replace_with(&Disk, title, &gain(1.0)),
             shelf.library.read(title).map(drop),
         ];
         for refused in refused {
@@ -341,7 +538,7 @@ fn a_missing_or_changed_sound_is_a_refusal_and_not_a_silent_preset() {
     no_sound(lend().map(drop).expect_err("changed"));
     // 保存し直すと、書き換えられた音は消さずによけて、正しい音に戻る。
     shelf
-        .save_with(&Disk, "one", &preset, true)
+        .replace_with(&Disk, "one", &preset)
         .expect("save again");
     assert_eq!(std::fs::read(&file).expect("read"), whole);
     std::fs::remove_file(&file).expect("remove");
@@ -367,7 +564,7 @@ fn a_save_that_stops_anywhere_leaves_the_old_or_the_new_preset() {
     };
     let (shelf, _, new) = trial("count");
     let files = Faulty::new(Fault::None);
-    shelf.save_with(&files, "p", &new, true).expect("save");
+    shelf.replace_with(&files, "p", &new).expect("save");
     let steps = files.log();
     let writes = steps.iter().filter(|op| **op == Op::Rename).count();
     assert!(writes >= 2, "a sound and a preset: {steps:?}");
@@ -381,7 +578,7 @@ fn a_save_that_stops_anywhere_leaves_the_old_or_the_new_preset() {
         ];
         for fault in faults {
             let (shelf, old, new) = trial("crash");
-            let outcome = shelf.save_with(&Faulty::new(fault), "p", &new, true);
+            let outcome = shelf.replace_with(&Faulty::new(fault), "p", &new);
             let now = shelf.library.read("p").expect("whole");
             match &outcome {
                 Ok(()) => assert_eq!(now, new, "{fault:?}"),
@@ -400,7 +597,7 @@ fn a_save_that_stops_anywhere_leaves_the_old_or_the_new_preset() {
                 .lend(task(Disk, &progress), sound, &shelf.assets());
             assert!(lent.is_ok(), "{fault:?}");
             shelf
-                .save_with(&Disk, "p", &new, true)
+                .replace_with(&Disk, "p", &new)
                 .unwrap_or_else(|error| panic!("{fault:?}: {error}"));
             assert_eq!(shelf.library.read("p").expect("read"), new);
         }
@@ -476,13 +673,16 @@ fn of_two_writers_of_one_name_exactly_one_wins() {
 fn a_cancelled_task_writes_nothing() {
     let shelf = Shelf::new("cancel");
     shelf.save("p", &gain(1.0)).expect("save");
+    let seen = shelf.seen("p");
     let progress = Progress::default();
     progress.cancel();
     let library = &shelf.library;
     let cancelled = [
-        library.save(task(Disk, &progress), &name("q"), &gain(2.0), false, None),
-        library.retitle(task(Disk, &progress), &name("p"), &name("q")),
-        library.delete(task(Disk, &progress), &name("p")).map(drop),
+        library.save(task(Disk, &progress), &name("q"), &gain(2.0), None, None),
+        library.retitle(task(Disk, &progress), &name("p"), &seen, &name("q")),
+        library
+            .delete(task(Disk, &progress), &name("p"), &seen)
+            .map(drop),
         library.list(&progress).map(drop),
     ];
     for outcome in cancelled {
@@ -574,7 +774,7 @@ fn a_setting_that_cannot_be_followed_or_is_too_long_never_means_the_default_libr
     let setting = folder.dir.join("app/library.json");
     let default = Library::at(&folder.dir.join("aoto"));
     let progress = Progress::default();
-    let save = default.save(task(Disk, &progress), &name("X"), &gain(1.0), false, None);
+    let save = default.save(task(Disk, &progress), &name("X"), &gain(1.0), None, None);
     save.expect("save");
     let home = LibraryHome::chosen_in(setting.clone(), default.path().to_owned());
     let refused = |why: &str| {
@@ -627,7 +827,7 @@ fn a_library_folder_that_became_a_link_is_refused_by_every_operation() {
         .lend(task(Disk, &progress), sound, &shelf.assets());
     let refused = [
         ("save", shelf.save("Y", &gain(1.0))),
-        ("replace", shelf.save_with(&Disk, "X", &gain(1.0), true)),
+        ("replace", shelf.replace_with(&Disk, "X", &gain(1.0))),
         ("rename", shelf.rename_with(&Disk, "X", "Y")),
         ("delete", shelf.delete_with(&Disk, "X").map(drop)),
         ("read", shelf.library.read("X").map(drop)),

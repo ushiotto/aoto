@@ -6,7 +6,7 @@ import { expect, vi } from "vitest";
 import * as api from "../api";
 import { App } from "../App";
 import type { AudioReport, AudioStatus, Job, JobEnd, Meters, Protection, Refusal, Request, View } from "../types";
-import { advance, answerTo, app, isRead, isRefusal, type Answer, type Answering } from "./appRole";
+import { advance, answerTo, app, NO_PRESETS, isRead, isRefusal, type Answer, type Answering } from "./appRole";
 import { audioReport, view } from "./fixtures";
 import { subscribed } from "./leaks";
 
@@ -33,6 +33,7 @@ export function serve(initial = view(), audio = audioReport()) {
   app.answering = () => ({});
   app.unlisted = null;
   app.takes = { takes: [], unreadable: [], bytes: 0 };
+  app.library = NO_PRESETS;
   vi.mocked(api.execute).mockImplementation((request) => Promise.resolve(answerTo(request)));
   vi.mocked(api.onExternalChange).mockImplementation(subscribed("onExternalChange"));
   vi.mocked(api.onAudioChanged).mockImplementation(subscribed("onAudioChanged"));

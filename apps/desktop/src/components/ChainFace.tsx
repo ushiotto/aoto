@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, type RefObject } from "react";
 import type { AssetActions } from "../hooks/useAssets";
 import type { MeterFeed } from "../hooks/useMeters";
 import type { Grasp } from "../hooks/useTurn";
@@ -7,6 +7,7 @@ import { arrived, insertDevice, KIND_NAMES, kindsFor, openDevice } from "../logi
 import type { ChainHost } from "../logic/host";
 import type { AudioStatus, DeviceId, View } from "../types";
 import { ChainList } from "./ChainList";
+import { OpButton } from "./OpButton";
 
 interface Props {
   view: View;
@@ -16,16 +17,22 @@ interface Props {
   assets: AssetActions;
   run: (action: Action) => void;
   grasp: Grasp;
+  /** フォーカスを戻すときに、中を探す要素に付ける。 */
+  root: RefObject<HTMLDivElement | null>;
+  /** はじめに開いておくデバイス。 */
+  start: DeviceId | null;
+  /** デバイス 1 つ (null なら、チェーン全体) のプリセットの欄を開く。 */
+  browse: (device: DeviceId | null) => void;
 }
 
 /**
  * トラックかマスターのデバイスチェーン。上から順に、ノートが音源まで、音がその先を通る。つまみを見せるのは 1 つずつ (16 個あっても、見出しは
  * 一覧できる)。
  */
-export function ChainFace({ view, host, audio, meters, assets, run, grasp }: Props) {
+export function ChainFace({ view, host, audio, meters, assets, run, grasp, root, start, browse }: Props) {
   const { devices } = host;
   const groups = kindsFor(host);
-  const [chosen, setChosen] = useState<DeviceId | null>(null);
+  const [chosen, setChosen] = useState<DeviceId | null>(start);
   /** デバイスを足すと頼んだとき、もうあったもの。現れたら、それを開く。 */
   const [before, setBefore] = useState<readonly DeviceId[] | null>(null);
   const added = before === null ? undefined : arrived(before, devices);
@@ -34,7 +41,7 @@ export function ChainFace({ view, host, audio, meters, assets, run, grasp }: Pro
     setBefore(null);
   }
   return (
-    <>
+    <div ref={root} className="chain-face">
       <ChainList
         view={view}
         host={host}
@@ -45,29 +52,45 @@ export function ChainFace({ view, host, audio, meters, assets, run, grasp }: Pro
         run={run}
         grasp={grasp}
         open={setChosen}
-      />
-      <select
-        className="route-target chain-add"
-        aria-label="デバイスを足す"
-        value=""
-        onChange={(e) => {
-          const kind = groups.flatMap(({ kinds }) => kinds).find((candidate) => candidate === e.target.value);
-          if (kind === undefined) return;
-          setBefore(devices.map((device) => device.id));
-          run(insertDevice(host, kind));
+        presets={(device) => {
+          browse(device.id);
         }}
-      >
-        <option value="">＋ デバイスを足す</option>
-        {groups.map(({ label, kinds }) => (
-          <optgroup key={label} label={label}>
-            {kinds.map((kind) => (
-              <option key={kind} value={kind}>
-                {KIND_NAMES[kind]}
-              </option>
-            ))}
-          </optgroup>
-        ))}
-      </select>
-    </>
+      />
+      <div className="chain-foot">
+        <select
+          className="route-target chain-add"
+          aria-label="デバイスを足す"
+          value=""
+          onChange={(e) => {
+            const kind = groups.flatMap(({ kinds }) => kinds).find((candidate) => candidate === e.target.value);
+            if (kind === undefined) return;
+            setBefore(devices.map((device) => device.id));
+            run(insertDevice(host, kind));
+          }}
+        >
+          <option value="">＋ デバイスを足す</option>
+          {groups.map(({ label, kinds }) => (
+            <optgroup key={label} label={label}>
+              {kinds.map((kind) => (
+                <option key={kind} value={kind}>
+                  {KIND_NAMES[kind]}
+                </option>
+              ))}
+            </optgroup>
+          ))}
+        </select>
+        <OpButton
+          operation="presets_open"
+          className="chain-presets"
+          aria-label={`${host.name} のチェーンのプリセット`}
+          title="チェーン全体のプリセットを、試す・保存する"
+          onClick={() => {
+            browse(null);
+          }}
+        >
+          プリセット…
+        </OpButton>
+      </div>
+    </div>
   );
 }

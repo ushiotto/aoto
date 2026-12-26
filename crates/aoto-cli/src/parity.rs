@@ -212,7 +212,9 @@ fn arguments(request: &Request) -> Vec<String> {
             if let Some(device) = device {
                 rest.extend(["--device".to_owned(), device.to_string()]);
             }
-            rest.extend(overwrite.then(|| "--overwrite".to_owned()));
+            if let Some(seen) = overwrite {
+                rest.extend(["--overwrite".to_owned(), seen.to_string()]);
+            }
             // `-` で始まる名前もある。
             rest.extend(["--".to_owned(), name.clone(), track.to_string()]);
             with(expected, &None, rest)
@@ -234,12 +236,21 @@ fn arguments(request: &Request) -> Vec<String> {
             rest.extend(["--".to_owned(), name.clone(), track.to_string()]);
             with(expected, &None, rest)
         }
-        Request::PresetRename { from, to, expected } => {
-            let rest = words(&["preset-rename", "--", from, to]);
+        Request::PresetRename {
+            from,
+            seen,
+            to,
+            expected,
+        } => {
+            let rest = words(&["preset-rename", "--seen", &seen.0, "--", from, to]);
             with(expected, &None, rest)
         }
-        Request::PresetDelete { name, expected } => {
-            let rest = words(&["preset-delete", "--", name]);
+        Request::PresetDelete {
+            name,
+            seen,
+            expected,
+        } => {
+            let rest = words(&["preset-delete", "--seen", &seen.0, "--", name]);
             with(expected, &None, rest)
         }
         Request::LibrarySet { folder, expected } => {
@@ -1025,12 +1036,34 @@ impl Side {
             | Request::TakeList
             | Request::TakeRecover { .. }
             | Request::TakeDiscard { .. }
-            | Request::PresetSave { .. }
             | Request::PresetList
-            | Request::PresetLoad { .. }
+            | Request::PresetLoad { .. } => request.clone(),
+            Request::PresetSave { .. }
             | Request::PresetRename { .. }
-            | Request::PresetDelete { .. } => request.clone(),
+            | Request::PresetDelete { .. } => self.looking_at(request.clone()),
         }
+    }
+
+    /// 表の「いま並んでいるもの」([`listed_now`]) を、この側のライブラリに並ぶ、本物のしるしにする。
+    fn looking_at(&self, mut request: Request) -> Request {
+        let slot = match &mut request {
+            Request::PresetSave {
+                name, overwrite, ..
+            } => overwrite.as_mut().map(|seen| (&*name, seen)),
+            Request::PresetRename { from, seen, .. } => Some((&*from, seen)),
+            Request::PresetDelete { name, seen, .. } => Some((&*name, seen)),
+            _ => None,
+        };
+        let Some((name, seen)) = slot.filter(|(_, seen)| **seen == listed_now()) else {
+            return request;
+        };
+        let library = self.library().library().expect("a library");
+        let listing = library.list(&aoto_file::Progress::default()).expect("list");
+        // 並ばない名前には、どれのものでもないしるし。
+        let found = listing.entries.into_iter().find(|it| it.name == *name);
+        let token = found.and_then(|it| it.seen);
+        seen.0 = token.map_or_else(|| "0".to_owned(), |it| it.as_str().to_owned());
+        request
     }
 
     /// 表の「このファイルにいまある版」([`what_is_in`]) を、この側のそのファイルの、本物の指紋にする。
@@ -1051,9 +1084,16 @@ impl Side {
         }
     }
 
-    /// エラーの文や文書の場所を、どの側でも同じ書き方にする。
+    /// エラーの文や文書の場所と、プリセットのしるし (ファイルの実体から決まる) を、どの側でも同じ書き方にする。
     fn neutral(&self, text: &str) -> String {
-        text.replace(&*self.dir.to_string_lossy(), "<side>")
+        const SEEN: &str = "\"seen\": \"";
+        let text = text.replace(&*self.dir.to_string_lossy(), "<side>");
+        let mut parts = text.split(SEEN);
+        let head = parts.next().unwrap_or_default().to_owned();
+        parts.fold(head, |text, part| {
+            let (_, rest) = part.split_once('"').expect("a closed string");
+            text + SEEN + "<seen>\"" + rest
+        })
     }
 
     /// この側のフォルダの下にあるファイルすべて (lock ファイルも) と、その中身。
@@ -1666,6 +1706,11 @@ fn what_is_in(name: &str) -> FileIdentity {
         bytes: 0,
         sha256: format!("{WHAT_IS_IN}{name}"),
     }
+}
+
+/// 依頼の名前の、いま並んでいるプリセットのしるし (側ごとに違うので、送る直前に本物にする)。
+fn listed_now() -> PresetSeen {
+    PresetSeen("listed-now".to_owned())
 }
 
 /// どのファイルのものでもない指紋。
@@ -2572,6 +2617,7 @@ fn table() -> Vec<(Request, bool)> {
         (
             Request::PresetRename {
                 from: "Bass".to_owned(),
+                seen: listed_now(),
                 to: "Low".to_owned(),
                 expected: here,
             },
@@ -2643,7 +2689,7 @@ fn preset_save(name: &str, track: HostRef, device: Option<usize>, overwrite: boo
         name: name.to_owned(),
         track,
         device: device.map(Into::into),
-        overwrite,
+        overwrite: overwrite.then(listed_now),
         expected: Expected::NOTHING,
     }
 }
@@ -2661,6 +2707,7 @@ fn preset_load(name: &str, track: HostRef, position: Option<usize>) -> Request {
 fn preset_delete(name: &str) -> Request {
     Request::PresetDelete {
         name: name.to_owned(),
+        seen: listed_now(),
         expected: Expected::NOTHING,
     }
 }
