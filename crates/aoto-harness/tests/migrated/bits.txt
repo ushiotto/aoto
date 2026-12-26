@@ -39,7 +39,7 @@ macos-aarch64 demo_delay_reverb 7ef01e8d3eebc7f9
 macos-aarch64 demo_compressor_limiter b66b91eb3d8724d1
 macos-aarch64 demo_note_devices 44606e00f05e01ed
 macos-aarch64 demo_master_chain b8e867d836409734
-macos-aarch64 demo_envelopes 599c77cacbfd201d
+macos-aarch64 demo_envelopes 1923c7bc18d9034a
 macos-aarch64 sampler_riff 86ca4f4d7f432057
 macos-aarch64 audio_loops ada8e4ffe4e54980
 macos-aarch64 v4-early/scene-1 c8a562c086ef2d2d
