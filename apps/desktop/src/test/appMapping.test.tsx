@@ -30,11 +30,13 @@ const PAD: Mapping = {
 /** アプリ役: 覚えさせる依頼に、待っている先を付けて答える。 */
 function learns() {
   let serial = 10;
+  let started = 0;
   answering((request) => {
     if (request.op !== "midi_learn") return {};
     serial += 1;
+    if (request.target !== null) started += 1;
     const learning = request.target === null ? null : ({ type: "track_mix", track: 10, param: "pan" } as const);
-    return { audio: { status: audioStatus(), midi: midiStatus({ serial, learning }) } };
+    return { audio: { status: audioStatus(), midi: midiStatus({ serial, learning, learns: started }) } };
   });
 }
 
@@ -60,6 +62,8 @@ async function openMap() {
 }
 
 const learned = (target: unknown) => ({ op: "midi_learn", target, expected_document: DOC });
+/** `only` 番の待ちを、やめる依頼。 */
+const stopped = (only: number) => ({ op: "midi_learn", target: null, only, expected_document: DOC });
 /** 選ばれた先の種類。ほかの依頼が混じっていれば、その名前。 */
 const chosen = () => requests().map((request) => (request.op === "midi_learn" ? request.target?.type : request.op));
 /** 画面の部品が名乗る先: その種類と、その部品の操作 (ボタンのときだけ)。 */
@@ -81,7 +85,7 @@ test("choosing a control asks to learn it instead of using it, and Escape leaves
   expect(await panel.findByText(/01 Bass · パン: つまみかパッドを動かして/u)).toBeDefined();
   expect(screen.getByText(`$ aoto --live midi-learn track_mix/id:10/pan --expected-document ${DOC}`)).toBeDefined();
   await user.keyboard("{Escape}");
-  expect(requests().at(-1)).toEqual(learned(null));
+  expect(requests().at(-1)).toEqual(stopped(1));
   expect(learn.getAttribute("aria-pressed")).toBe("false");
   // 終えたら、部品はいつもどおり。欄は開いたまま。
   await user.click(screen.getByRole("button", { name: "Bass のミュート" }));
@@ -132,7 +136,7 @@ test("leaving the face while waiting stops the waiting, and nothing is sent when
   await user.click(screen.getByRole("button", { name: "再生" }));
   await user.click(screen.getByRole("button", { name: "Audio" }));
   await vi.waitFor(() => {
-    expect(requests()).toEqual([learned({ type: "transport_start" }), learned(null)]);
+    expect(requests()).toEqual([learned({ type: "transport_start" }), stopped(1)]);
   });
   expect(document.body.classList.contains("mapping")).toBe(false);
   await user.click(screen.getByRole("button", { name: "Map" }));
@@ -143,14 +147,14 @@ test("leaving the face while waiting stops the waiting, and nothing is sent when
 
 test("a wait started by the CLI is shown and can be stopped, and closing the panel leaves it alone", async () => {
   const { user, panel, learn } = await openMap();
-  tellMidi(midiStatus({ serial: 5, learning: { type: "master_volume" } }));
+  tellMidi(midiStatus({ serial: 5, learning: { type: "master_volume" }, learns: 4 }));
   expect(panel.getByText(/マスターの音量: つまみ/u)).toBeDefined();
   await user.click(screen.getByRole("button", { name: "Audio" }));
   expect(requests()).toEqual([]);
   await user.click(screen.getByRole("button", { name: "Map" }));
-  tellMidi(midiStatus({ serial: 6, learning: { type: "master_volume" } }));
+  tellMidi(midiStatus({ serial: 6, learning: { type: "master_volume" }, learns: 5 }));
   await user.click(screen.getByRole("button", { name: "割り当てる" }));
-  expect(requests()).toEqual([learned(null)]);
+  expect(requests()).toEqual([stopped(5)]);
   expect(learn.isConnected).toBe(false);
 });
 
@@ -188,6 +192,23 @@ test("a range that is not a number goes back, and is not sent", async () => {
   await user.type(to, "wide{Enter}");
   expect(to.value).toBe("1");
   expect(requests()).toEqual([]);
+});
+
+test("closing the panel never stops what another client started to learn meanwhile", async () => {
+  const { user, learn } = await openMap();
+  await user.click(learn);
+  await user.click(screen.getByRole("button", { name: "再生" }));
+  await vi.waitFor(() => {
+    expect(requests()).toEqual([learned({ type: "transport_start" })]);
+  });
+  // CLI が、別の先を待ち始めた。
+  tellMidi(midiStatus({ serial: 50, learning: { type: "master_volume" }, learns: 2 }));
+  await user.click(screen.getByRole("button", { name: "Audio" }));
+  // 依頼は 1 列で送るので、あとから送ったものが届いたときには、やめる依頼も (あれば) 届いている。
+  await user.click(screen.getByRole("button", { name: "Bass のミュート" }));
+  await vi.waitFor(() => {
+    expect(requests().map(({ op }) => op)).toEqual(["midi_learn", "dispatch"]);
+  });
 });
 
 test("every part that says it can be mapped names a target of the project and the operation it does", async () => {

@@ -57,9 +57,16 @@ fn arguments(request: &Request) -> Vec<String> {
         Request::MidiSend { bytes, .. } => std::iter::once("midi-send".to_owned())
             .chain(bytes.iter().map(|byte| format!("{byte:02X}")))
             .collect(),
-        Request::MidiLearn { target, expected } => {
+        Request::MidiLearn {
+            target,
+            only,
+            expected,
+        } => {
             let target = target.map_or_else(|| "off".to_owned(), |target| target.to_string());
-            with(expected, &None, vec!["midi-learn".to_owned(), target])
+            let only = only.map(|number| ["--only".to_owned(), number.to_string()]);
+            let words = ["midi-learn".to_owned(), target].into_iter();
+            let words = words.chain(only.into_iter().flatten());
+            with(expected, &None, words.collect())
         }
         Request::AudioSet {
             change:
@@ -465,7 +472,7 @@ impl aoto_app::Sound for FakeAudio {
             | aoto_app::AudioAsk::Midi(
                 aoto_app::MidiAsk::Status
                 | aoto_app::MidiAsk::Send(_)
-                | aoto_app::MidiAsk::Learn(_),
+                | aoto_app::MidiAsk::Learn { .. },
             ) => {}
             aoto_app::AudioAsk::Midi(aoto_app::MidiAsk::Set(inputs)) => {
                 if let MidiInputs::Only(ids) = inputs {
@@ -1470,6 +1477,14 @@ fn table() -> Vec<(Request, bool)> {
             false,
         ),
         (Request::midi_learn(None), true),
+        (
+            Request::MidiLearn {
+                target: None,
+                only: Some(7),
+                expected: Expected::NOTHING,
+            },
+            true,
+        ),
         // 割り当て。同じ組と、値へのノートは断られる。
         (map("1/cc/7", "master_volume"), true),
         (map("1/cc/7", "master_volume"), false),

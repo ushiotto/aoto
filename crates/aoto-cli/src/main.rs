@@ -296,6 +296,9 @@ enum Action {
         /// 割り当てる先 (書き方は mapping-add --help) か、`off` (待つのをやめる)
         #[arg(value_name = "TARGET")]
         target: Learn,
+        /// この番号の待ち (midi-status の "learns") が続いているときだけ。別の誰かが待ち始めていたら、何も変えない
+        #[arg(long, value_name = "NUMBER")]
+        only: Option<u32>,
     },
     #[command(flatten)]
     Command(Command),
@@ -734,8 +737,9 @@ fn request(cli: &Cli, input: impl std::io::Read) -> Result<Request, CliError> {
         Action::MidiStatus => Request::MidiStatus,
         Action::MidiSet { inputs } => Request::midi_set(midi_inputs(inputs)),
         Action::MidiSend { bytes } => Request::midi_send(bytes.clone()),
-        Action::MidiLearn { target } => Request::MidiLearn {
+        Action::MidiLearn { target, only } => Request::MidiLearn {
             target: target.0,
+            only: *only,
             expected,
         },
     })

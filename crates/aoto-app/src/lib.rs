@@ -326,8 +326,11 @@ pub enum MidiAsk<'a> {
     Set(&'a MidiInputs),
     /// 機器から届いたのと同じ道で、流す (検査は済んでいる)。
     Send(&'a [MidiMessage]),
-    /// 次に動いたつまみ・パッドを割り当てる先 (`None` なら、待つのをやめる)。
-    Learn(Option<MappedTo>),
+    /// 次に動いたつまみ・パッドを割り当てる先 (`None` なら、待つのをやめる)。`only` があれば、その番号の待ちのときだけ。
+    Learn {
+        target: Option<MappedTo>,
+        only: Option<u32>,
+    },
 }
 
 /// 音を鳴らす側。[`App`] が、変わったあとの文書と、音声の依頼を渡す先。
@@ -1467,13 +1470,20 @@ impl App {
                 let send = AudioAsk::Midi(MidiAsk::Send(&messages));
                 ask(&mut *self.sound, send, &self.document)?;
             }
-            Request::MidiLearn { target, expected } => {
+            Request::MidiLearn {
+                target,
+                only,
+                expected,
+            } => {
                 self.document.expect(*expected)?;
                 let project = self.document.session().project();
                 let target = target
                     .map(|target| project.map_target(target))
                     .transpose()?;
-                let learn = AudioAsk::Midi(MidiAsk::Learn(target));
+                let learn = AudioAsk::Midi(MidiAsk::Learn {
+                    target,
+                    only: *only,
+                });
                 ask(&mut *self.sound, learn, &self.document)?;
             }
             Request::AudioSet { change, expected } => {

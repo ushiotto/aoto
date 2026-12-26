@@ -11,11 +11,13 @@ export const midiSet = (inputs: MidiInputs): Request => ({ op: "midi_set", input
 
 /**
  * 次に動いたつまみ・パッドを `target` に割り当てる。null なら、待つのをやめる。CLI の `aoto --live midi-learn <TARGET|off>`。
+ * `only` は、その番号 ({@link MidiStatus.learns}) の待ちのときだけ: ほかの誰かが待ち始めたものは、止めない。
  * 先は ID で指すので、前提は文書だけ (待っているあいだに、ほかの編集が入ってもよい)。
  */
-export const midiLearn = (target: ScreenTarget | null, document: DocumentId): Request => ({
+export const midiLearn = (target: ScreenTarget | null, document: DocumentId, only?: number): Request => ({
   op: "midi_learn",
   target,
+  ...(only === undefined ? {} : { only }),
   expected_document: document,
 });
 

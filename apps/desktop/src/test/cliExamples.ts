@@ -72,6 +72,7 @@ export const FILE_EXAMPLES: Request[] = [
   { op: "midi_learn", target: { type: "clip_launch", track: 1, scene: 2 } },
   { op: "midi_learn", target: { type: "master_volume" }, ...SEEN },
   { op: "midi_learn", target: null },
+  { op: "midi_learn", target: null, only: 3, expected_document: SEEN.expected_document },
   // 終える: 保存していない変更を捨てるのは、`--discard` を付けたときだけ。画面からは、前提が付く。
   { op: "quit", discard: false },
   { op: "quit", discard: true },

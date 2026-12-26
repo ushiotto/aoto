@@ -66,6 +66,7 @@ use std::collections::VecDeque;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
+use aoto_app::surface::Sight;
 use aoto_app::{Acknowledged, AudioAsk, Document, Sound};
 use aoto_core::{
     Bpm, Generation, LaunchReport, SampleFrame, MAX_SAMPLE_RATE_HZ, MIN_SAMPLE_RATE_HZ,
@@ -1306,7 +1307,8 @@ impl Sound for Port {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .publish(document);
-        self.deck.with(|surface| surface.follow(document));
+        let sight = Sight::of(document);
+        self.deck.with(|surface| surface.follow(&sight));
     }
 
     fn audio(

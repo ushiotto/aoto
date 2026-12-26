@@ -46,7 +46,7 @@ export interface Mapper {
 }
 
 /** 画面での割り当て: 始めたら、部品を押して選び、つまみを動かす。続けていくつでも割り当てられる。 */
-export function useMapping(view: View, { status, learn }: Midi): Mapper {
+export function useMapping(view: View, { status, learn, stopLearning }: Midi): Mapper {
   const [started, setStarted] = useState(false);
   const active = started || (status !== null && status.learning !== null);
   const pick = (name: string) => {
@@ -54,7 +54,7 @@ export function useMapping(view: View, { status, learn }: Midi): Mapper {
     if (target !== null) learn(target, view.document);
   };
   const cancel = useEffectEvent(() => {
-    learn(null, view.document);
+    stopLearning("own", view.document);
   });
   usePick(active, pick);
   // 欄を閉じても、別の面に替えても、待ったままにしない (あとでつまみを動かしたとき、知らないうちに割り当てが増える)。
@@ -71,7 +71,7 @@ export function useMapping(view: View, { status, learn }: Midi): Mapper {
     },
     stop: () => {
       if (started) setStarted(false);
-      else learn(null, view.document);
+      else stopLearning("shown", view.document);
     },
     pick,
   };

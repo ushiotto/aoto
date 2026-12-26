@@ -155,6 +155,7 @@ fn midi_status() -> MidiStatus {
         lost: 0,
         learning: Some(aoto_core::MappedTo::MasterVolume),
         waiting: vec![mapping],
+        learns: 3,
         missed: 0,
         unavailable: Some(String::new()),
     }

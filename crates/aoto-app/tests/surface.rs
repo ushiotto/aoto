@@ -4,7 +4,9 @@
 
 use std::sync::Arc;
 
-use aoto_app::surface::{Due, Operator, Ran, Surface, MAX_PRESSES, TOGETHER_NS, TURN_ENDS_NS};
+use aoto_app::surface::{
+    Due, Input, Operator, Ran, Sight, Surface, MAX_PRESSES, TOGETHER_NS, TURN_ENDS_NS,
+};
 use aoto_app::App;
 use aoto_core::{
     ClipRef, Command, MapSource, MapTargetRef, MidiMessage, MixParam, ParamValue, Project, Session,
@@ -20,6 +22,8 @@ struct Stage {
     surface: Surface,
     operator: Operator,
     now: u64,
+    /// つなぎ直した回数。
+    connections: u32,
 }
 
 fn edit(command: Command) -> Request {
@@ -41,6 +45,7 @@ impl Stage {
             surface: Surface::default(),
             operator: Operator::default(),
             now: 0,
+            connections: 0,
         };
         stage.follow();
         stage
@@ -48,7 +53,7 @@ impl Stage {
 
     /// 文書を [`Surface`] に写す。アプリ本体では、依頼が通るたびに `Port` がする。
     fn follow(&mut self) {
-        self.surface.follow(self.app.document());
+        self.surface.follow(&Sight::of(self.app.document()));
     }
 
     fn project(&self) -> &Project {
@@ -65,8 +70,16 @@ impl Stage {
     }
 
     fn receive(&mut self, input: Option<&str>, message: MidiMessage) -> bool {
-        let input = input.map(Arc::from);
-        self.surface.receive(input.as_ref(), None, message)
+        let input = self.input(input);
+        self.surface.receive(&input, None, self.now, message)
+    }
+
+    /// いまつながっている入力。`None` は `midi-send`。
+    fn input(&self, name: Option<&str>) -> Input {
+        name.map_or(Input::INJECTED, |name| {
+            let number: u32 = name.parse().expect("a number");
+            Input::device(number * 100 + self.connections, Arc::from(name))
+        })
     }
 
     fn cc(&mut self, controller: u8, value: u8) -> bool {
@@ -90,11 +103,17 @@ impl Stage {
         self.receive(Some("101"), message)
     }
 
+    /// 入力を抜いて、つなぎ直す。
+    fn reconnect(&mut self, input: &str) {
+        self.surface.forget(&self.input(Some(input)));
+        self.connections += 1;
+    }
+
     fn run(&mut self) -> Ran {
-        let taken = self.surface.take();
-        let ran = self.operator.run(&mut self.app, taken, self.now);
+        let portion = self.surface.take(&mut self.app, usize::MAX);
+        let ran = self.operator.run(portion);
         self.follow();
-        self.surface.wait_for(self.operator.waiting());
+        self.surface.settle(&self.operator);
         ran
     }
 
@@ -214,11 +233,13 @@ fn a_pause_or_another_edit_ends_the_turn() {
     let mut stage = Stage::new(&[MASTER]);
     stage.catch(20);
     let depth = stage.depth();
+    stage.now += (idle - 2) * MS;
     stage.cc(20, 90);
-    stage.after(idle - 1);
+    stage.after(1);
     assert_eq!(stage.depth(), depth);
+    stage.now += (idle - 1) * MS;
     stage.cc(20, 80);
-    stage.after(idle);
+    stage.after(0);
     assert_eq!(stage.depth(), depth + 1);
     stage.edit(volume(1, -3.0));
     stage.cc(20, 70);
@@ -346,8 +367,9 @@ fn every_press_counts_in_order() {
         };
         requests.into_iter().map(command).collect()
     };
-    let (track, scene) = (stage.project().tracks[0].id, stage.project().scenes[0].id);
-    let (track, scene): (TrackRef, ClipRef) = (track.into(), scene.into());
+    let lead = &stage.project().tracks[0];
+    let clip = lead.clips[0].as_ref().expect("a clip").id;
+    let (track, scene): (TrackRef, ClipRef) = (lead.id.into(), clip.into());
     stage.note(40, 9);
     stage.note(42, 9);
     assert_eq!(
@@ -370,7 +392,7 @@ fn a_launch_carries_the_time_of_the_press() {
         velocity: 1,
     };
     for at in [Some(12_345), None] {
-        stage.surface.receive(None, at, on);
+        stage.surface.receive(&Input::INJECTED, at, 0, on);
         stage.after(0);
         let runtime = stage.app.document().session().runtime();
         let request = runtime.requests_of(track).last().expect("a launch");
@@ -416,7 +438,7 @@ fn a_button_held_while_its_input_goes_away_can_be_pressed_again() {
     let mut stage = Stage::new(&[("1/cc/64", "play_stop")]);
     stage.cc(64, 127);
     assert_eq!(stage.after(0).len(), 1);
-    stage.surface.forget("101");
+    stage.reconnect("101");
     stage.cc(64, 127);
     assert_eq!(stage.after(0).len(), 1);
 }
@@ -428,11 +450,11 @@ fn the_next_control_that_fits_becomes_the_mapping() {
     let learn = |stage: &mut Stage, target: &str| {
         let target: MapTargetRef = target.parse().expect("target");
         let target = stage.project().map_target(target).expect("target");
-        stage.surface.learn(Some(target));
+        stage.surface.learn(Some(target), None);
     };
     learn(&mut stage, "track_mix/1/volume_db");
-    // ノートは値を動かせないので、弾いた音のまま。
-    assert!(!stage.note(60, 100));
+    // ノートは値を動かせないので、覚えない。待つあいだは、鳴らしもしない。
+    assert!(stage.note(60, 100));
     assert!(stage.cc(74, 3));
     assert_eq!(stage.surface.due(), Due::Now);
     assert_eq!(stage.after(0).len(), 1);
@@ -442,7 +464,7 @@ fn the_next_control_that_fits_becomes_the_mapping() {
 
     // 操作は、押したときに。離したこと (ボタンの 0) では覚えない。
     learn(&mut stage, "track_mute/1");
-    assert!(!stage.cc(80, 0));
+    assert!(stage.cc(80, 0));
     assert_eq!(stage.after(0), []);
     stage.receive(
         None,
@@ -467,6 +489,45 @@ fn the_next_control_that_fits_becomes_the_mapping() {
     assert_eq!(stage.project().mappings.len(), 1);
 }
 
+/// もう同じ先を動かすつまみで覚えても、増えない (決まった入力の分を足すと、範囲を決めた割り当てを隠してしまう)。待っているあいだに
+/// やめたら、もう動かしたつまみでも覚えない。
+#[test]
+fn learning_a_control_that_already_works_adds_nothing_and_stopping_forgets_it() {
+    let mut stage = Stage::new(&[VOLUME]);
+    let target = stage.project().mappings[0].target;
+    stage.surface.learn(Some(target), None);
+    stage.cc(7, 3);
+    assert_eq!(stage.after(0), []);
+    assert_eq!(stage.surface.learning(), None);
+
+    stage.surface.learn(Some(target), None);
+    stage.cc(8, 3);
+    stage.surface.learn(None, Some(stage.surface.learns()));
+    assert_eq!(stage.surface.due(), Due::Nothing);
+    assert_eq!(stage.after(0), []);
+    assert_eq!(stage.project().mappings.len(), 1);
+}
+
+/// 断られた依頼は、何も変えない: 終える依頼が通ったあとの動きと押しは、理由だけを残す。
+#[test]
+fn a_refused_request_changes_nothing() {
+    let mut stage = Stage::new(&[VOLUME, ("1/note/36", "track_mute/1")]);
+    stage.catch(7);
+    let (before, depth) = (stage.project().clone(), stage.depth());
+    let quit = Request::Quit {
+        discard: true,
+        expected: Expected::NOTHING,
+    };
+    stage.app.execute(&quit).expect("quit");
+    for value in [100, 90] {
+        stage.cc(7, value);
+        stage.note(36, 100);
+        let ran = stage.run();
+        assert_eq!((ran.done.len(), ran.failed.len()), (0, 2));
+    }
+    assert_eq!((stage.project(), stage.depth()), (&before, depth));
+}
+
 /// 覚える先が消えたか、別の文書になったら、待つのをやめる。
 #[test]
 fn learning_ends_when_its_target_goes_away() {
@@ -479,7 +540,7 @@ fn learning_ends_when_its_target_goes_away() {
         let mut stage = Stage::new(&[]);
         let target: MapTargetRef = "track_mute/1".parse().expect("target");
         let target = stage.project().map_target(target).expect("target");
-        stage.surface.learn(Some(target));
+        stage.surface.learn(Some(target), None);
         stage.app.execute(&request).expect("request");
         stage.follow();
         assert_eq!(stage.surface.learning(), None);
@@ -492,8 +553,6 @@ fn learning_ends_when_its_target_goes_away() {
 fn what_was_meant_for_the_last_document_never_reaches_the_next() {
     let mut stage = Stage::new(&[("1/note/36", "track_mute/1")]);
     stage.note(36, 1);
-    let taken = stage.surface.take();
-    stage.note(36, 1);
     let expected = Expected::NOTHING;
     stage.app.execute(&Request::New { expected }).expect("new");
     stage.follow();
@@ -501,9 +560,322 @@ fn what_was_meant_for_the_last_document_never_reaches_the_next() {
         name: "T".to_owned(),
     });
     stage.edit(map("1/note/36", "track_mute/1"));
-    let late = stage.operator.run(&mut stage.app, taken, 0);
-    assert!(late.done.is_empty() && late.failed.is_empty());
     assert_eq!(stage.after(0), []);
+}
+
+// ---- 届いたものは、届いたときに指していたものにだけ当たる (レビュー #139) ----
+
+fn on(key: u8) -> MidiMessage {
+    MidiMessage::NoteOn {
+        channel: 0,
+        key,
+        velocity: 100,
+    }
+}
+
+fn cc_message(controller: u8, value: u8) -> MidiMessage {
+    MidiMessage::Control {
+        channel: 0,
+        controller,
+        value,
+    }
+}
+
+fn unmap(index: usize) -> Command {
+    Command::MappingRemove {
+        mapping: index.into(),
+    }
+}
+
+fn pan(value: f32) -> Command {
+    Command::TrackSetMix {
+        track: 1.into(),
+        param: MixParam::Pan,
+        value,
+    }
+}
+
+impl Stage {
+    fn muted(&self) -> Vec<bool> {
+        let tracks = self.project().tracks.iter();
+        tracks.map(|track| track.strip.muted).collect()
+    }
+
+    fn redo_depth(&self) -> usize {
+        self.app.document().session().redo_depth()
+    }
+}
+
+/// 1. 押したあとで作った割り当てには、前に押したことが届かない。消して作り直しても、Undo で戻しても、同じ。
+#[test]
+fn a_press_never_reaches_a_mapping_that_was_made_later() {
+    let mut stage = Stage::new(&[("1/note/36", "track_mute/1")]);
+    stage.note(36, 100);
+    stage.edit(unmap(1));
+    stage.edit(map("1/note/36", "track_mute/2"));
+    assert_eq!(stage.after(0), []);
+    assert!(stage.muted().iter().all(|muted| !muted));
+    // 新しい割り当ては、次に押したときから。
+    stage.note(36, 100);
+    assert_eq!(stage.after(0).len(), 1);
+    assert_eq!(stage.muted()[..2], [false, true]);
+
+    // 消えて、同じ ID で戻ったものにも。
+    let mut stage = Stage::new(&[("1/note/36", "track_mute/1"), PAN]);
+    stage.note(36, 100);
+    stage.cc(10, 64);
+    stage.edit(unmap(1));
+    stage.edit(unmap(1));
+    stage.edit(Command::Undo);
+    stage.edit(Command::Undo);
+    assert_eq!(stage.after(0), []);
+}
+
+/// 2. 当てる前に Undo や画面の編集で値が変わったら、それより前の動きも、通った範囲も、なかったことになる。Redo は残る。
+#[test]
+fn an_undo_or_an_edit_beats_the_movement_that_was_waiting() {
+    let mut stage = Stage::new(&[PAN]);
+    stage.catch(10);
+    assert!(stage.at(0, 127));
+    stage.cc(10, 0);
+    stage.edit(Command::Undo);
+    assert_eq!(stage.redo_depth(), 1);
+    assert_eq!(stage.after(16), []);
+    assert!(stage.at(0, 64));
+    stage.edit(Command::Redo);
+    assert!(stage.at(0, 127));
+
+    // 画面が動かした。
+    stage.cc(10, 0);
+    stage.edit(pan(0.0));
+    assert_eq!(stage.after(16), []);
+    assert!(stage.at(0, 64));
+    // 変えて、もとの値に戻しても。
+    let mut stage = Stage::new(&[PAN]);
+    stage.catch(10);
+    stage.cc(10, 0);
+    stage.edit(pan(0.0));
+    stage.edit(pan(1.0));
+    assert_eq!(stage.after(16), []);
+    // ほかのものの編集は、つまみを止めない。
+    stage.cc(10, 0);
+    stage.cc(10, 127);
+    stage.edit(volume(1, -3.0));
+    assert_eq!(stage.after(16).len(), 0);
+    stage.cc(10, 90);
+    stage.edit(volume(1, -4.0));
+    assert_eq!(stage.after(16).len(), 1);
+    assert!(stage.at(0, 90));
+}
+
+/// 3. 拾い上げは、入力ごと、つながりごと、割り当てごと。
+#[test]
+fn a_catch_belongs_to_one_input_one_connection_and_one_mapping() {
+    let from = |stage: &mut Stage, input: &str, value: u8| {
+        stage.receive(Some(input), cc_message(10, value));
+        stage.after(16)
+    };
+    // 別の入力。
+    let mut stage = Stage::new(&[PAN]);
+    stage.catch(10);
+    assert_eq!(from(&mut stage, "102", 1), []);
+    assert!(stage.at(0, 127));
+    assert_eq!(stage.waiting(), 1);
+    // つなぎ直した入力。
+    let mut stage = Stage::new(&[PAN]);
+    stage.catch(10);
+    stage.reconnect("101");
+    assert_eq!(from(&mut stage, "101", 1), []);
+    assert!(stage.at(0, 127));
+    // 別の文書の、同じつまみの割り当て。
+    let mut stage = Stage::new(&[PAN]);
+    stage.catch(10);
+    let expected = Expected::NOTHING;
+    stage.app.execute(&Request::New { expected }).expect("new");
+    stage.follow();
+    stage.edit(Command::TrackAdd {
+        name: "T".to_owned(),
+    });
+    stage.edit(map(PAN.0, PAN.1));
+    assert_eq!(from(&mut stage, "101", 1), []);
+    assert!(stage.at(0, 64));
+    // 範囲か、出どころを変えたら、つかみ直す。
+    let ranged = Command::MappingSetRange {
+        mapping: 1.into(),
+        from: 1.0,
+        to: -1.0,
+    };
+    let moved = Command::MappingSetSource {
+        mapping: 1.into(),
+        source: "1/cc/10/101".parse().expect("source"),
+    };
+    for change in [ranged, moved] {
+        let mut stage = Stage::new(&[PAN]);
+        stage.catch(10);
+        stage.edit(change);
+        let was = stage.project().tracks[0].strip.pan;
+        let place = stage.project().mappings[0]
+            .place(stage.project())
+            .expect("a place");
+        let far = if place > 0.5 { 1 } else { 126 };
+        assert_eq!(from(&mut stage, "101", far), []);
+        assert_eq!(stage.project().tracks[0].strip.pan.to_bits(), was.to_bits());
+    }
+}
+
+/// 4. 2 つの入力が同じ先を動かしたら、最後に届いた値が残る。どこで当てても同じ。
+#[test]
+fn the_last_value_in_time_wins_wherever_the_run_falls() {
+    let sent = [("101", 110), ("102", 127), ("102", 80), ("101", 120)];
+    for runs in 0u8..8 {
+        let mut stage = Stage::new(&[PAN]);
+        stage.catch(10);
+        for (index, (input, value)) in sent.into_iter().enumerate() {
+            stage.receive(Some(input), cc_message(10, value));
+            if runs >> index & 1 == 1 {
+                stage.after(5);
+            }
+        }
+        stage.after(5);
+        assert!(stage.at(0, 120), "{runs:03b}");
+    }
+}
+
+/// 4. 値と押しは、届いた順に当たる: Undo は、あとに押したほうから戻る。起動も、前に回したつまみを追い越さない。
+#[test]
+fn values_and_presses_are_applied_in_the_order_they_arrived() {
+    let mut stage = Stage::new(&[
+        PAN,
+        ("1/note/36", "track_mute/1"),
+        ("1/note/40", "clip_launch/1/1"),
+    ]);
+    stage.cc(10, 64);
+    stage.cc(10, 100);
+    stage.note(36, 100);
+    assert_eq!(stage.after(16).len(), 2);
+    stage.edit(Command::Undo);
+    assert!(stage.at(0, 100) && !stage.muted()[0]);
+
+    stage.cc(10, 100);
+    stage.note(40, 100);
+    stage.cc(10, 90);
+    stage.note(40, 100);
+    let kinds: Vec<bool> = stage
+        .after(16)
+        .iter()
+        .map(|request| {
+            matches!(
+                request,
+                Request::Dispatch {
+                    gesture: Some(_),
+                    ..
+                }
+            )
+        })
+        .collect();
+    // 100 は、いまの値のまま: 送らない。
+    assert_eq!(kinds, [false, true, false]);
+}
+
+/// 5. 同じ先に、決まった入力の割り当てと、どの入力でもよい割り当てがあれば、決まったほうだけが動く: 1 度押して、1 度。
+#[test]
+fn a_mapping_of_one_input_wins_over_the_one_of_any_input() {
+    let mut stage = Stage::new(&[
+        ("1/note/36", "track_mute/1"),
+        ("1/note/36/101", "track_mute/1"),
+        ("1/note/36", "track_mute/2"),
+    ]);
+    stage.note(36, 100);
+    stage.after(0);
+    assert_eq!(stage.muted()[..2], [true, true]);
+    // ほかの入力では、どの入力でもよいほうが動く。
+    stage.receive(Some("102"), on(36));
+    stage.after(0);
+    assert_eq!(stage.muted()[..2], [false, false]);
+}
+
+/// 6. 休んだかどうかは、つまみごと: ほかのつまみが回り続けていても、休んだつまみを回し直したら、別の段。
+#[test]
+fn a_knob_that_rested_starts_a_new_step_while_another_keeps_turning() {
+    let mut stage = Stage::new(&[PAN, VOLUME]);
+    stage.catch(10);
+    stage.after(5_000);
+    stage.catch(7);
+    stage.after(5_000);
+    let depth = stage.depth();
+    stage.cc(10, 100);
+    stage.cc(7, 100);
+    stage.after(16);
+    for step in 0..10 {
+        stage.cc(7, 99 - step);
+        stage.after(100);
+    }
+    assert_eq!(stage.depth(), depth + 1);
+    stage.cc(10, 90);
+    stage.after(16);
+    assert_eq!(stage.depth(), depth + 2);
+    stage.edit(Command::Undo);
+    assert!(stage.at(0, 100) && stage.at(1, 90));
+}
+
+/// 8. 覚えるのを待つあいだは、割り当てたものも、新しく弾いた音も、止める。離したことは通す。
+#[test]
+fn while_learning_nothing_acts_or_sounds_but_releases_pass() {
+    let mut stage = Stage::new(&[("1/note/36", "track_mute/1"), VOLUME]);
+    let target: MapTargetRef = "track_mix/1/pan".parse().expect("target");
+    let target = stage.project().map_target(target).expect("target");
+    stage.surface.learn(Some(target), None);
+    for held in [36, 60] {
+        assert!(stage.note(held, 100));
+        assert!(!stage.note(held, 0));
+    }
+    assert_eq!(stage.after(0), []);
+    // サステインを上げたことも。
+    assert!(!stage.cc(64, 0));
+}
+
+/// 前の曲で回したつまみの動きは、次の曲の、同じつまみの割り当てに当たらない。
+#[test]
+fn movement_that_waited_for_the_last_document_never_reaches_the_next() {
+    let mut stage = Stage::new(&[PAN]);
+    stage.cc(10, 0);
+    stage.cc(10, 127);
+    let expected = Expected::NOTHING;
+    stage.app.execute(&Request::New { expected }).expect("new");
+    stage.follow();
+    stage.edit(Command::TrackAdd {
+        name: "T".to_owned(),
+    });
+    stage.edit(map(PAN.0, PAN.1));
+    assert_eq!(stage.after(0), []);
+    assert!(stage.at(0, 64));
+}
+
+/// 押さえているあいだに割り当てが増えても減っても、離したことは、いつも弾いた音に届く。
+#[test]
+fn a_key_that_is_held_while_the_mappings_change_is_always_released() {
+    let mut stage = Stage::new(&[]);
+    assert!(!stage.note(36, 100));
+    stage.edit(map("1/note/36", "track_mute/1"));
+    assert!(!stage.note(36, 0));
+    assert_eq!(stage.after(0), []);
+    assert!(stage.note(36, 100));
+    stage.edit(unmap(1));
+    assert!(!stage.note(36, 0));
+    assert_eq!(stage.after(0), []);
+}
+
+/// 画面が切り替えたら、その前に押した切り替えは、向きが変わるので当てない。
+#[test]
+fn a_switch_that_the_screen_flipped_meanwhile_is_left_alone() {
+    let mut stage = Stage::new(&[("1/note/36", "track_mute/1")]);
+    stage.note(36, 100);
+    stage.edit(Command::TrackSetMute {
+        track: 1.into(),
+        muted: true,
+    });
+    assert_eq!(stage.after(0), []);
+    assert!(stage.muted()[0]);
 }
 
 #[derive(Debug, Clone)]
@@ -568,20 +940,23 @@ proptest! {
             ("1/cc/0", TARGETS[3]), ("1/note/4", TARGETS[4]), ("1/note/5", TARGETS[5]),
         ];
         let mut stage = Stage::new(&first);
+        let mut pressed = 0;
         for deed in deeds {
             let depth = stage.depth();
             match deed {
                 Deed::Cc(cc, value) => { stage.cc(cc, value); }
-                Deed::Note(key, on) => { stage.note(key, u8::from(on)); }
+                Deed::Note(key, on) => { pressed += usize::from(on); stage.note(key, u8::from(on)); }
                 Deed::Run(ms) => {
                     stage.now += u64::from(ms) * MS;
                     let ran = stage.run();
                     prop_assert!(ran.failed.is_empty(), "{:?}", ran.failed);
-                    // 値は、たまったぶんがいくつあっても 1 つの依頼で、履歴は 1 段まで。
-                    let turns = ran.done.iter().filter(|(_, request)| matches!(
-                        request, Request::Dispatch { gesture: Some(_), .. } | Request::Batch { .. }
+                    // 値は、押したことを挟まなければ、たまったぶんがいくつあっても 1 つの依頼。
+                    let kinds = ran.done.iter().map(|(_, request)| matches!(
+                        request,
+                        Request::Dispatch { gesture: Some(_), .. } | Request::Batch { gesture: Some(_), .. }
                     ));
-                    prop_assert!(turns.count() <= 1);
+                    prop_assert!(kinds.filter(|turned| *turned).count() <= pressed + 1);
+                    pressed = 0;
                     prop_assert!(stage.depth() <= depth + ran.done.len());
                 }
                 Deed::Screen(track, db) => { let _ = stage.app.execute(&edit(volume(track, db))); }

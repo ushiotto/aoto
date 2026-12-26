@@ -16,6 +16,7 @@
 //!   受け取った位置から決めると、境界の直前に押したものが、次の境界まで待つ。だから:
 //!   - 境界の前に押したものは、届くのが境界のあとでも、その境界に数える。
 //!   - 境界を少し過ぎて押したものも、その境界に数える ([`LATE_TOLERANCE_NS`] まで。ただし、境界の間隔の 1/4 まで)。
+//!   - どれだけ過ぎたかは、押したときに動いていた時計で数える: 届くまでにテンポが変わっても、押したときの長さのまま。
 //!   - どちらも、すぐに起きて、クリップの頭はその境界にある: 頭から鳴っていたのと同じ位置を、途中から鳴らす。
 //!   - 届いたのが境界から [`LATE_LIMIT_NS`] よりあとなら、間に合わなかったものとして、次の境界を待つ。
 //!   - 出力の時刻が分からないとき (書き出しなど) と、画面・CLI の依頼は、受け取った位置から決める。
@@ -62,17 +63,21 @@ pub const LATE_LIMIT_NS: u64 = 250_000_000;
 
 /// 押した時刻に、曲のどこが聞こえていたかを決めるもの。
 #[derive(Debug, Clone, Copy)]
-pub(crate) struct Hearing {
-    /// 次に書くフレームがスピーカーから出る時刻 (ホストの時計、ナノ秒)。
+pub(crate) struct Hearing<'a> {
+    /// 次に書くフレームと、それがスピーカーから出る時刻 (ホストの時計、ナノ秒)。
+    pub(crate) frame: SampleFrame,
     pub(crate) output: u64,
-    /// 1 秒の拍 (tick)。
-    pub(crate) ticks_per_second: f64,
+    /// いまの時計。
+    pub(crate) timeline: &'a Timeline,
     pub(crate) passage: Passage,
+    pub(crate) past: &'a Past,
 }
 
-/// 曲が途切れずに進み始めた拍。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// 曲が途切れずに進んでいる区間。
+#[derive(Debug, Clone, Copy)]
 pub(crate) struct Passage {
+    /// 進み始めたフレームと、そこでの拍。
+    pub(crate) at: SampleFrame,
     pub(crate) from: Beats,
     /// ループの折り返しで始まったか (折り返しは、待っている依頼が起きるところ)。
     pub(crate) wrapped: bool,
@@ -80,27 +85,85 @@ pub(crate) struct Passage {
 
 impl Passage {
     pub(crate) const START: Self = Self {
+        at: SampleFrame::ZERO,
         from: Beats::ZERO,
         wrapped: false,
     };
 }
 
-impl Hearing {
-    /// `nanos` のあいだに進む tick。
-    fn ticks(&self, nanos: u64) -> u64 {
-        // 7 分ほどまでの差は f64 で正確。押してから届くまでは、ずっと短い。
-        let seconds = std::time::Duration::from_nanos(nanos).as_secs_f64();
-        #[expect(
-            clippy::cast_possible_truncation,
-            clippy::cast_sign_loss,
-            reason = "負にならない。大きすぎる値は、端に寄る"
-        )]
-        let ticks = (seconds * self.ticks_per_second).round() as u64;
-        ticks
+/// 覚えておく、前のテンポの時計の数。遅れを数えるのは [`LATE_LIMIT_NS`] までなので、そのあいだに計画が届く回数で足りる。
+const PAST_TIMELINES: usize = 64;
+
+/// いまの区間 ([`Passage`]) で使った、いまより前のテンポの時計。置き場は最初に用意し、いっぱいなら古いものから上書きする。
+#[derive(Debug)]
+pub(crate) struct Past {
+    timelines: Vec<Option<Timeline>>,
+    /// この区間で終わった時計の数。
+    ended: usize,
+}
+
+impl Past {
+    pub(crate) fn new() -> Self {
+        Self {
+            timelines: vec![None; PAST_TIMELINES],
+            ended: 0,
+        }
+    }
+
+    /// 新しい区間が始まった。
+    pub(crate) const fn clear(&mut self) {
+        self.ended = 0;
+    }
+
+    /// テンポが変わって、時計 `timeline` が終わった。
+    pub(crate) fn push(&mut self, timeline: Timeline) {
+        if let Some(slot) = self.timelines.get_mut(self.ended % PAST_TIMELINES) {
+            *slot = Some(timeline);
+        }
+        self.ended += 1;
+    }
+
+    /// いまの時計 `now` と前の時計のうち、`fits` に合う、いちばん新しいもの。なければ、いちばん古いもの。
+    fn timeline<'a>(&'a self, now: &'a Timeline, fits: impl Fn(&Timeline) -> bool) -> &'a Timeline {
+        let kept = self.ended.saturating_sub(PAST_TIMELINES)..self.ended;
+        let past = kept.rev().filter_map(|index| {
+            let slot = self.timelines.get(index % PAST_TIMELINES)?;
+            slot.as_ref()
+        });
+        let mut oldest = now;
+        for timeline in std::iter::once(now).chain(past) {
+            oldest = timeline;
+            if fits(timeline) {
+                break;
+            }
+        }
+        oldest
+    }
+}
+
+impl Hearing<'_> {
+    /// `nanos` のあいだに書くフレームの数。
+    fn frames(&self, nanos: u64) -> u64 {
+        const SECOND: u128 = 1_000_000_000;
+        let rate = u128::from(self.timeline.sample_rate().hz());
+        let frames = (u128::from(nanos) * rate + SECOND / 2) / SECOND;
+        u64::try_from(frames).unwrap_or(u64::MAX)
+    }
+
+    /// フレーム `frame` の頭の拍を、そのときの時計で。
+    fn beats_at(&self, frame: SampleFrame) -> Beats {
+        let playing = |timeline: &Timeline| timeline.origin() <= frame;
+        self.past.timeline(self.timeline, playing).beats_at(frame)
+    }
+
+    /// 拍 `beats` を含むフレームを、そのときの時計で。
+    fn frame_at(&self, beats: Beats) -> SampleFrame {
+        let playing = |timeline: &Timeline| timeline.beats_at(timeline.origin()) <= beats;
+        self.past.timeline(self.timeline, playing).frame_at(beats)
     }
 
     /// `pressed` に押した、格子 `grid` の依頼が起きるはずだった拍。もう過ぎているときだけ返す: まだなら、待てばよい。
-    /// `position` は、次に書くフレームの頭の拍。
+    /// `position` は、次に書くフレームの頭の拍。どれだけ前かは、いまのテンポではなく、そのとき動いていた時計で数える。
     fn missed(
         &self,
         pressed: u64,
@@ -108,23 +171,29 @@ impl Hearing {
         position: Beats,
         signature: TimeSignature,
     ) -> Option<Beats> {
-        let Passage { from, wrapped } = self.passage;
-        let back = self.ticks(self.output.saturating_sub(pressed));
+        let Passage { at, from, wrapped } = self.passage;
+        let back = self.frames(self.output.saturating_sub(pressed));
+        let back_to = |back: u64| SampleFrame::new(self.frame.get().saturating_sub(back));
         // 折り返し・頭出しの前に押していたら、`from` より前。
-        let before = position.ticks().saturating_sub(from.ticks()) < back;
-        let heard = Beats::from_ticks(position.ticks().saturating_sub(back)).max(from);
+        let before = back_to(back) < at;
+        let heard = self.beats_at(back_to(back)).max(from);
         let next = grid.at_or_after(heard, signature);
         let after = grid.at_or_after(Beats::from_ticks(next.ticks().saturating_add(1)), signature);
-        let interval = after.ticks().saturating_sub(next.ticks());
-        let tolerance = self.ticks(LATE_TOLERANCE_NS).min(interval / 4);
-        let earliest = heard.ticks().saturating_sub(tolerance);
-        let target = if wrapped && (before || earliest <= from.ticks()) {
+        let quarter = after.ticks().saturating_sub(next.ticks()) / 4;
+        let tolerated = self.beats_at(back_to(back.saturating_add(self.frames(LATE_TOLERANCE_NS))));
+        let earliest = tolerated
+            .max(Beats::from_ticks(heard.ticks().saturating_sub(quarter)))
+            .max(from);
+        let target = if wrapped && (before || earliest <= from) {
             from
         } else {
-            grid.at_or_after(Beats::from_ticks(earliest).max(from), signature)
+            grid.at_or_after(earliest, signature)
         };
-        let late = position.ticks().checked_sub(target.ticks())?;
-        (late <= self.ticks(LATE_LIMIT_NS)).then_some(target)
+        if target > position {
+            return None;
+        }
+        let late = self.frame.get().saturating_sub(self.frame_at(target).get());
+        (late <= self.frames(LATE_LIMIT_NS)).then_some(target)
     }
 }
 
@@ -368,7 +437,7 @@ impl Lane {
 
     /// まだ当てていない依頼 (世代が `applied` より新しいもの) を順に当て、待っている依頼の境界を決め直す。
     /// トラックが 1 度なくなっていたら真: それまでの音は、余韻も捨てる。
-    pub(crate) fn adopt(&mut self, track: &TrackPlan, applied: u64, now: &Now) -> bool {
+    pub(crate) fn adopt(&mut self, track: &TrackPlan, applied: u64, now: &Now<'_>) -> bool {
         if now.sought {
             if let Some(active) = &mut self.active {
                 active.origin = ClipOrigin::SONG_START;
@@ -453,7 +522,7 @@ impl Lane {
 
 /// 計画を受け取ったフレームの、曲のようす。
 #[derive(Debug, Clone, Copy)]
-pub(crate) struct Now {
+pub(crate) struct Now<'a> {
     pub(crate) position: Beats,
     /// 待たない起動の、クリップの頭になる拍。たいていは `position`。位置がまだ決まっていないエンジンが、途中のフレームで
     /// はじめて計画を受け取ったときは、曲が始まった拍 (遅れて届いた計画は、その途中から鳴らす)。
@@ -463,10 +532,10 @@ pub(crate) struct Now {
     /// この計画で、頭出しをしたか。
     pub(crate) sought: bool,
     /// 曲が動いていて、出力の時刻が分かっていれば、いつ、どこが聞こえていたか。
-    pub(crate) hearing: Option<Hearing>,
+    pub(crate) hearing: Option<Hearing<'a>>,
 }
 
-impl Now {
+impl Now<'_> {
     /// 待つ依頼 `entry` が、もう過ぎた境界に数えるものなら、その拍 ([`Hearing::missed`])。
     fn missed(&self, entry: &PlannedLaunch) -> Option<Beats> {
         let waits = entry.quantize != LaunchQuantize::None;

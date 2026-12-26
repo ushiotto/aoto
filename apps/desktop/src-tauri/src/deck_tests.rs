@@ -228,6 +228,155 @@ fn learning_from_the_command_line_adds_a_mapping_before_it_answers() {
     assert_eq!(rig.project(|project| project.mappings.len()), 5);
 }
 
+/// 画面が待ち始めたあとに CLI が別の先を待ち始めたら、画面が (自分の番号で) やめても、CLI の待ちは続く。
+#[test]
+fn stopping_ones_own_learning_never_stops_what_another_client_started() {
+    let rig = Rig::new();
+    let learn = |target: Option<&str>, only| {
+        rig.ask(&Request::MidiLearn {
+            target: target.map(|target| target.parse().expect("target")),
+            only,
+            expected: aoto_ipc::Expected::NOTHING,
+        });
+        rig.status()
+    };
+    let screen = learn(Some("track_mix/1/pan"), None).learns;
+    let other = learn(Some("master_volume"), None);
+    assert_ne!(screen, other.learns);
+    let after = learn(None, Some(screen));
+    assert_eq!(after.learning, Some(aoto_core::MappedTo::MasterVolume));
+    // 差し替えるのも、自分のものだけ。
+    let after = learn(Some("play_stop"), Some(screen));
+    assert_eq!(after.learning, Some(aoto_core::MappedTo::MasterVolume));
+    assert_eq!(learn(None, Some(other.learns)).learning, None);
+    // もう終わった待ちの番号では、何も始まらない。
+    assert_eq!(learn(Some("play_stop"), Some(other.learns)).learning, None);
+}
+
+/// 番号 `index` (1 始まり) のトラックを足して、それぞれに `target` を割り当てる。どれも、同じパッド (ノート 50)。
+fn pad_with(rig: &Rig, targets: usize, target: impl Fn(usize) -> String) {
+    for index in 1..=targets {
+        if index > 1 {
+            rig.edit(Command::TrackAdd {
+                name: format!("T{index}"),
+            });
+        }
+        rig.edit(Command::MappingAdd {
+            source: "1/note/50".parse().expect("source"),
+            target: target(index).parse().expect("target"),
+        });
+    }
+}
+
+/// 1 度押して動く編集がいくつもあれば、依頼も、Undo も、画面への知らせも 1 つ。
+#[test]
+fn one_press_on_many_switches_is_one_request_and_one_undo_step() {
+    let rig = Rig::new();
+    pad_with(&rig, 16, |track| format!("track_mute/{track}"));
+    let before = rig.state.app().document().session().undo_depth();
+    rig.midi.play("pads", 1, &[0x90, 50, 100]);
+    rig.state.play_deck();
+    assert_eq!(rig.state.deck.take_done().len(), 1);
+    assert!(rig.project(|project| project.tracks.iter().all(|track| track.strip.muted)));
+    assert_eq!(
+        rig.state.app().document().session().undo_depth(),
+        before + 1
+    );
+    rig.edit(Command::Undo);
+    assert!(rig.project(|project| project.tracks.iter().all(|track| !track.strip.muted)));
+}
+
+/// どれだけ押しても、画面への知らせは決まった数までしかたまらず、知らせたら続きが当たる。1 つも失われない。
+#[test]
+fn waiting_notices_are_bounded_and_nothing_is_lost() {
+    let rig = Rig::new();
+    pad_with(&rig, 16, |track| format!("track_stop/{track}"));
+    for at in 0..40 {
+        rig.midi.play("pads", at, &[0x90, 50, 100]);
+    }
+    let (mut last, mut applied, mut rounds) = (Instant::now(), 0, 0);
+    while applied < 40 * 16 {
+        let done = deck::next(&rig.state, &mut last);
+        assert!(done.len() < deck::MAX_NOTICES + deck::STEPS_AT_ONCE);
+        applied += done.len();
+        rounds += 1;
+        assert!(rounds < 1_000);
+    }
+    assert_eq!(applied, 40 * 16);
+    assert_eq!(rig.status().missed, 0);
+}
+
+/// 列がいっぱいのあいだの、ほかの依頼の待ち時間: 256 回押し、1 回に 16 の先。計測の値は PR に載せる (`--release --nocapture`)。
+#[test]
+fn requests_get_in_between_the_portions_of_a_full_queue() {
+    for (name, target) in [("mute", "track_mute"), ("stop", "track_stop")] {
+        let rig = Rig::new();
+        pad_with(&rig, 16, |track| format!("{target}/{track}"));
+        let (over, mut waits) = (AtomicBool::new(false), Vec::new());
+        let started = Instant::now();
+        // 錠を持っているあいだにためてから、当て始める。
+        let app = rig.state.app();
+        for at in 0..256 {
+            rig.midi.play("pads", at, &[0x90, 50, 100]);
+        }
+        drop(app);
+        let expected = if name == "mute" { 256 } else { 256 * 16 };
+        std::thread::scope(|scope| {
+            let hands = scope.spawn(|| {
+                let (mut last, mut applied) = (Instant::now(), 0);
+                while applied < expected {
+                    applied += deck::next(&rig.state, &mut last).len();
+                }
+                over.store(true, Ordering::Relaxed);
+            });
+            while !over.load(Ordering::Relaxed) {
+                let asked = Instant::now();
+                drop(rig.state.app());
+                waits.push(asked.elapsed());
+                std::thread::sleep(Duration::from_micros(300));
+            }
+            hands.join().expect("hands");
+        });
+        waits.sort();
+        println!(
+            "{name}: {expected} requests in {:?}; {} waits for the app: median {:?}, worst {:?}",
+            started.elapsed(),
+            waits.len(),
+            waits[waits.len() / 2],
+            waits[waits.len() - 1]
+        );
+        // 1 度に持つのは、当てる数で決まる: 全部が終わるまで待たされることはない。
+        assert!(waits.len() > 20, "{}", waits.len());
+        assert_eq!(rig.status().missed, 0);
+    }
+}
+
+/// 同じバッファのあいだに 2 度たたいても、2 度とも当たる。止まっている曲でも、そろえない設定でも。
+#[test]
+fn a_double_hit_within_one_buffer_acts_twice_even_when_stopped_or_unquantized() {
+    for quantize in [LaunchQuantize::Quarter, LaunchQuantize::None] {
+        let rig = Rig::new();
+        rig.edit(Command::LaunchSetQuantize { quantize });
+        rig.edit(Command::MappingAdd {
+            source: "1/note/51".parse().expect("source"),
+            target: "track_stop/1".parse().expect("target"),
+        });
+        // 止まっている曲で、起動と停止を続けて: 最後の停止が残る。
+        rig.midi.play("pads", 1, PAD);
+        rig.midi.play("pads", 2, &[0x90, 51, 100]);
+        rig.state.play_deck();
+        assert_eq!(rig.state.deck.take_done().len(), 2);
+        assert!(!rig.sounds() && !rig.sounds());
+        // 起動を 2 度: すぐに鳴る。
+        rig.midi.play("pads", 3, PAD);
+        rig.midi.play("pads", 4, PAD);
+        rig.state.play_deck();
+        assert_eq!(rig.state.deck.take_done().len(), 2);
+        // 曲は動いている: そろえるなら、次の 4 分音符 (24,000 フレーム) まで待つ。
+        assert!((0..50).any(|_| rig.sounds()), "{quantize:?}");
+    }
+}
+
 /// 拾い上げを待っていることは、状態に出て、番号が進む。
 #[test]
 fn a_knob_that_waits_to_be_caught_is_shown() {

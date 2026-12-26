@@ -487,6 +487,15 @@
   },
   {
     "request": {
+      "op": "midi_learn",
+      "target": null,
+      "only": 3,
+      "expected_document": "9f3c2a1b00e4d571.2"
+    },
+    "line": "aoto --live midi-learn off --only 3 --expected-document 9f3c2a1b00e4d571.2"
+  },
+  {
+    "request": {
       "op": "quit",
       "discard": false
     },

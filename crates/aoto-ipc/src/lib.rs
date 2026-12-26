@@ -276,9 +276,13 @@ pub enum Request {
         expected: Expected,
     },
     /// 次に動いたつまみ・パッドを、`target` に割り当てる (`mapping_add` として実行される)。`null` なら、待つのをやめる。
-    /// 待っていることは [`MidiStatus::learning`] に出る。文書は、割り当てが足されるときに変わる。
+    /// 待っていることは [`MidiStatus::learning`] に出る。文書は、割り当てが足されるときに変わる。`only` があれば、その番号
+    /// ([`MidiStatus::learns`]) の待ちが続いているときだけで、違えば何も変えない (待ちはもう終わっている)。
     MidiLearn {
         target: Option<MapTargetRef>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(feature = "ts", ts(optional))]
+        only: Option<u32>,
         #[serde(flatten)]
         expected: Expected,
     },
@@ -395,6 +399,7 @@ impl Request {
     pub const fn midi_learn(target: Option<MapTargetRef>) -> Self {
         Self::MidiLearn {
             target,
+            only: None,
             expected: Expected::NOTHING,
         }
     }
@@ -1099,7 +1104,7 @@ pub enum SendError {
 /// 既定のソケットの名前にも入る ([`default_socket_name`]) ので、版の違う CLI とアプリは、ふつうは互いを見つけない。
 ///
 /// 形を変えたら 1 上げる。上げ忘れると `tests/protocol.rs` が落ちる。
-pub const PROTOCOL_VERSION: u32 = 23;
+pub const PROTOCOL_VERSION: u32 = 24;
 
 /// 版 `version` のアプリが、既定で待ち受けるソケットの名前。版が違えば名前も違う。
 /// 版 1 (この数ができる前) の名前は `aoto.sock`。

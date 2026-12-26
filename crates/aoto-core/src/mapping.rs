@@ -406,6 +406,24 @@ impl<T, D, S> MapTarget<T, D, S> {
         self.dial().map(|dial| dial.scale().1)
     }
 
+    /// 押したときのコマンド ([`Mapping::press`]) が、編集か。値の先と、再生の操作なら偽。
+    #[must_use]
+    pub const fn is_edit(&self) -> bool {
+        match self {
+            Self::TrackArm { .. } | Self::TrackMute { .. } | Self::TrackSolo { .. } => true,
+            Self::DeviceParam { .. }
+            | Self::TrackMix { .. }
+            | Self::SendLevel { .. }
+            | Self::MasterVolume
+            | Self::ClipLaunch { .. }
+            | Self::SceneLaunch { .. }
+            | Self::TrackStop { .. }
+            | Self::PlayStop
+            | Self::TransportStart
+            | Self::TransportStop => false,
+        }
+    }
+
     /// `control` を割り当てられるか。ノートは、操作にだけ。
     ///
     /// # Errors
@@ -585,9 +603,10 @@ impl Mapping {
                 let mut tracks = project.tracks.iter();
                 let slot = tracks.find(|own| own.id == track)?.clips.get(row)?;
                 match slot {
-                    Some(_) => Command::ClipLaunch {
+                    // 画面のスロットと同じく、いま入っているクリップを指す。
+                    Some(clip) => Command::ClipLaunch {
                         track: track.into(),
-                        scene: scene.into(),
+                        scene: clip.id.into(),
                     },
                     None => Command::TrackStop {
                         track: track.into(),

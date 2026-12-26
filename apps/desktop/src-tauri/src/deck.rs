@@ -4,16 +4,18 @@
 //!
 //! - 機器のコールバックは [`Deck::receive`] を呼ぶ。取るのは [`Deck`] の錠だけで、`App` を待たない: 編集の実行中も、
 //!   デバイスを開き直しているあいだも、すぐに返る。
-//! - 当てるスレッド ([`keep_playing`]) は、押したらすぐ、値だけなら [`VALUES_EVERY`] に 1 度起きて、`App` を持ったまま、
-//!   たまったものをすべて当てる ([`AppState::play_deck`])。
-//! - 通った依頼は、画面の外から来た依頼として、起きた順に画面に知らせる (CLI の依頼と同じ `external_change`)。
+//! - 当てるスレッド ([`keep_playing`]) は、押したらすぐ、値だけなら [`VALUES_EVERY`] に 1 度起きて、届いた順に当てる
+//!   ([`AppState::play_deck`])。1 度に `App` を持つのは、[`STEPS_AT_ONCE`] 個を当てるあいだだけ: たくさんたまっても、画面と CLI の
+//!   依頼は、あいだに入れる。
+//! - 通った依頼は、画面の外から来た依頼として、起きた順に画面に知らせる (CLI の依頼と同じ `external_change`)。知らせは曲の写しを
+//!   持つので、[`MAX_NOTICES`] 個たまったら、知らせ終わるまで続きを当てない。
 //!
 //! 錠の順番は `App` → [`Operator`] → [`Deck`]、`midi::Controller` → [`Deck`]。[`Deck`] を持ったまま、ほかの錠は取らない。
 
-use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
+use std::sync::{Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
-use aoto_app::surface::{Due, Operator, Surface};
+use aoto_app::surface::{Due, Input, Operator, Surface};
 use aoto_core::MidiMessage;
 use aoto_ipc::{Request, View};
 use tauri::Manager;
@@ -22,6 +24,12 @@ use crate::AppState;
 
 /// 値を当てる間隔。画面の 1 コマぶん: これより細かくしても、見えず、エンジンが値をならすので聞こえもしない。
 pub const VALUES_EVERY: Duration = Duration::from_millis(16);
+/// `App` を 1 度持つあいだに当てる数。1 つが、多くても依頼 1 つ。
+pub const STEPS_AT_ONCE: usize = 4;
+/// 画面に知らせるのを待てる依頼の数。
+pub const MAX_NOTICES: usize = 64;
+/// 続きを当てる前に、`App` を待っているほかのスレッドに譲る時間。錠は公平ではないので、放すだけでは、すぐに取り返してしまう。
+const REST: Duration = Duration::from_micros(200);
 
 #[derive(Default)]
 struct Inside {
@@ -31,10 +39,20 @@ struct Inside {
 }
 
 /// 届いたものの置き場 ([`Surface`]) と、当てるスレッドを起こす合図。
-#[derive(Default)]
 pub struct Deck {
     inside: Mutex<Inside>,
     wake: Condvar,
+    started: Instant,
+}
+
+impl Default for Deck {
+    fn default() -> Self {
+        Self {
+            inside: Mutex::default(),
+            wake: Condvar::new(),
+            started: Instant::now(),
+        }
+    }
 }
 
 impl Deck {
@@ -43,9 +61,10 @@ impl Deck {
     }
 
     /// 届いたメッセージを渡す ([`Surface::receive`])。真なら、弾いた音にはしない。
-    pub fn receive(&self, input: Option<&Arc<str>>, at: Option<u64>, message: MidiMessage) -> bool {
+    pub fn receive(&self, input: &Input, at: Option<u64>, message: MidiMessage) -> bool {
+        let now = u64::try_from(self.started.elapsed().as_nanos()).unwrap_or(u64::MAX);
         let mut inside = self.inside();
-        let taken = inside.surface.receive(input, at, message);
+        let taken = inside.surface.receive(input, at, now, message);
         if inside.surface.due() != Due::Nothing {
             self.wake.notify_one();
         }
@@ -88,43 +107,46 @@ impl Deck {
 }
 
 /// 当てる側。`App` を持ってから取る。
+#[derive(Default)]
 pub struct Hand {
     operator: Mutex<Operator>,
-    started: Instant,
-}
-
-impl Default for Hand {
-    fn default() -> Self {
-        Self {
-            operator: Mutex::default(),
-            started: Instant::now(),
-        }
-    }
 }
 
 impl AppState {
-    /// たまったものを、いまの文書に当てる。通った依頼は、画面に知らせるまで [`Deck`] に残る。
+    /// たまったものを、いまの文書に当てる。通った依頼は、画面に知らせるまで [`Deck`] に残る。知らせがたまりすぎたら、残りは
+    /// 当てるスレッドが続ける。
     pub fn play_deck(&self) {
+        // 当てているあいだに届いたものは、次に起きたときに。続けて届くつまみに、ずっと付き合わない。
+        let mut left = self.deck.with(|surface| surface.len());
+        while left > 0 && self.play_some(left.min(STEPS_AT_ONCE)) {
+            left = left.saturating_sub(STEPS_AT_ONCE);
+            std::thread::sleep(REST);
+        }
+    }
+
+    /// `App` を 1 度持って、`steps` 個までを当てる。まだ当ててよければ真。
+    fn play_some(&self, steps: usize) -> bool {
         let mut app = self.app();
         let mut operator = self
             .hand
             .operator
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
-        let taken = self.deck.with(Surface::take);
-        let now = u64::try_from(self.hand.started.elapsed().as_nanos()).unwrap_or(u64::MAX);
-        let ran = operator.run(&mut app, taken, now);
-        {
+        let portion = self.deck.with(|surface| surface.take(&mut app, steps));
+        let ran = operator.run(portion);
+        let room = {
             let mut inside = self.deck.inside();
-            inside.surface.wait_for(operator.waiting());
+            inside.surface.settle(&operator);
             inside.done.extend(ran.done);
-        }
+            inside.done.len() < MAX_NOTICES
+        };
         self.deck.wake.notify_one();
         drop(operator);
         drop(app);
         for error in ran.failed {
             crate::report(format_args!("a MIDI mapping did nothing: {error}"));
         }
+        room
     }
 }
 

@@ -6,7 +6,10 @@
 
 #![cfg(test)]
 
-use aoto_core::{Beats, Command, Generation, LaunchQuantize, Session, SongPosition, TrackId};
+use aoto_core::{
+    Beats, Command, FollowDeed, FollowUnit, Generation, LaunchQuantize, Session, SongPosition,
+    TrackId,
+};
 use aoto_engine::launch::{Lane, LATE_LIMIT_NS, LATE_TOLERANCE_NS};
 use aoto_engine::plan::RenderPlan;
 use aoto_engine::Engine;
@@ -211,6 +214,52 @@ fn a_press_slightly_after_a_boundary_counts_for_it() {
     }
 }
 
+/// テンポが変わるのと同じ計画で届いても、押したのが境界の何秒あとかは、押したときのテンポで数える (レビュー #139)。
+#[test]
+fn the_tolerance_is_measured_on_the_time_line_that_was_playing_when_the_pad_was_pressed() {
+    // 120 BPM で押し、20 ms 後に、別のテンポと一緒に届く。
+    for bpm in [240.0, 60.0, 119.0] {
+        for (after, late) in [
+            (0, true),
+            (40 * MS, true),
+            (50 * MS, true),
+            (60 * MS, false),
+        ] {
+            let mut stage = Stage::rolling(LaunchQuantize::Quarter, 480);
+            stage.until(BEAT + after + 20 * MS);
+            run(&mut stage.session, &[Command::TempoSet { bpm }]);
+            stage.press(&launch(), BEAT + after, BEAT + after + 20 * MS);
+            assert_eq!(stage.origin(), late.then_some(1.0), "{bpm} BPM, {after}");
+            assert_eq!(stage.queued(), (!late).then(|| beats(2.0)));
+        }
+    }
+    // 変わってから届くまでに何度変わっても、押したときの時計で数える。
+    for (after, late) in [(45 * MS, true), (55 * MS, false)] {
+        let mut stage = Stage::rolling(LaunchQuantize::Quarter, 480);
+        for step in 1..=40 {
+            stage.until(BEAT + after + step * MS);
+            let bpm = 120.0 + f64::from(u8::try_from(step).unwrap());
+            run(&mut stage.session, &[Command::TempoSet { bpm }]);
+        }
+        stage.press(&launch(), BEAT + after, BEAT + after + 41 * MS);
+        assert_eq!(stage.origin().is_some(), late, "{after}");
+    }
+}
+
+/// 遅れの上限も、実際にたった時間で数える: 届くまでにテンポが上がっても、間に合ったものを捨てない。
+#[test]
+fn the_limit_is_measured_in_the_time_that_really_passed() {
+    for (arrives, origin) in [(250 * MS, Some(4.0)), (250 * MS + 1, None)] {
+        for bpm in [240.0, 60.0] {
+            let mut stage = Stage::rolling(LaunchQuantize::Bar, 480);
+            stage.until(4 * BEAT + 100 * MS);
+            run(&mut stage.session, &[Command::TempoSet { bpm }]);
+            stage.press(&launch(), 4 * BEAT - MS, 4 * BEAT + arrives);
+            assert_eq!(stage.origin(), origin, "{bpm}");
+        }
+    }
+}
+
 /// 間隔が短ければ、許す遅れも短い (間隔の 1/4): 次の境界のために押したものを、前の境界に数えない。
 #[test]
 fn the_tolerance_never_exceeds_a_quarter_of_the_interval() {
@@ -267,6 +316,60 @@ fn a_late_stop_stops_at_once() {
     stage.press(&stop(), 4 * BEAT - MS, 4 * BEAT + 5 * MS);
     assert_eq!((stage.origin(), stage.queued()), (None, None));
     assert_eq!(stage.held(), 0);
+}
+
+/// 止まっている曲と、そろえない設定では、押した時刻があっても、受け取ったところから: 遅れを取り戻す境界がない。
+#[test]
+fn a_press_without_a_boundary_starts_where_it_arrives() {
+    // そろえない: 届いた位置が、クリップの頭。
+    let mut stage = Stage::rolling(LaunchQuantize::None, 480);
+    stage.press(&launch(), BEAT, BEAT + 10 * MS);
+    let origin = stage.origin().unwrap();
+    assert!((origin - 1.02).abs() < 1e-6, "{origin}");
+    assert_eq!(stage.held(), 1);
+    // 止まっている曲: 起動が曲を動かし、押した時刻が前の再生の中でも、止まっていた位置の前の境界から始まる。
+    let mut stage = Stage::rolling(LaunchQuantize::Quarter, 480);
+    stage.until(BEAT + BEAT / 2);
+    run(&mut stage.session, &[Command::TransportStop]);
+    stage.until(2 * BEAT);
+    stage.press(&launch(), BEAT / 2, 2 * BEAT + 5 * MS);
+    assert_eq!((stage.origin(), stage.held()), (Some(1.0), 1));
+}
+
+/// 短い周期のフォローアクションの途中で、遅れて届いた起動: 境界に数えたあとは、通り過ぎた倍数を起こさず、次の倍数から続く。
+#[test]
+fn a_late_press_restarts_a_short_follow_action_from_the_boundary() {
+    let mut stage = Stage::rolling(LaunchQuantize::Quarter, 480);
+    run(
+        &mut stage.session,
+        &[
+            Command::ClipSetLength {
+                track: 1.into(),
+                scene: 1.into(),
+                beats: 0.25,
+            },
+            Command::ClipSetFollow {
+                track: 1.into(),
+                scene: 1.into(),
+                count: 1,
+                unit: FollowUnit::Loops,
+                a: FollowDeed::Again,
+                chance_a: 1,
+                b: FollowDeed::Nothing,
+                chance_b: 0,
+            },
+            launch(),
+        ],
+    );
+    stage.until(4 * BEAT);
+    // 拍 4 の直前に押し、間隔 (125 ms) を 1 つ過ぎてから届く。
+    stage.press(&launch(), 4 * BEAT - MS, 4 * BEAT + 130 * MS);
+    let origin = stage.origin().unwrap();
+    assert!((origin - 4.0).abs() < 1e-9, "{origin}");
+    stage.until(4 * BEAT + 250 * MS);
+    assert_eq!(stage.origin(), Some(4.0), "次の倍数の手前");
+    stage.until(4 * BEAT + 250 * MS + 1);
+    assert_eq!(stage.origin(), Some(4.5));
 }
 
 /// 折り返しは、待っている依頼が起きるところ: 折り返しの前に押したものは、折り返したあとに届いても、ループの頭に数える。

@@ -137,7 +137,7 @@ export function requestToCli(request: Request): string {
       return liveLine(
         "midi-learn",
         [request.target === null ? "off" : targetText(request.target)],
-        optionWords(request),
+        [...(request.only === undefined ? [] : ["--only", String(request.only)]), ...optionWords(request)],
       );
     case "new":
       return liveLine(request.op, [], optionWords(request));

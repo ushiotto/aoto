@@ -321,15 +321,14 @@ fn a_press_sends_what_the_screen_would_send_and_toggles_from_the_state_of_now() 
         session.dispatch(&Command::Undo).expect("undo");
         command
     };
-    let (track, scene) = (
-        session.project().tracks[0].id,
-        session.project().scenes[full - 1].id,
-    );
+    let lead = &session.project().tracks[0];
+    let clip = lead.clips[full - 1].as_ref().expect("a clip").id;
+    let track = lead.id;
     assert_eq!(
         press(&mut session, &format!("clip_launch/1/{full}")),
         Command::ClipLaunch {
             track: track.into(),
-            scene: scene.into()
+            scene: clip.into()
         }
     );
     let stop = Command::TrackStop {

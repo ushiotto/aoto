@@ -8,7 +8,7 @@
 use aoto_core::strategies::{any_command, batch, edit, gesture};
 use aoto_core::{
     ClipRef, Command, CommandClass, CommandError, DeviceKind, DeviceSettings, LaunchAction,
-    NoteRef, ParamId, Project, Revision, Session, TrackRef, HISTORY_BYTE_BUDGET,
+    MixParam, NoteRef, ParamId, Project, Revision, Session, TrackRef, HISTORY_BYTE_BUDGET,
     MAX_NOTES_PER_CLIP, MAX_TRACKS,
 };
 use proptest::prelude::*;
@@ -574,6 +574,60 @@ fn a_batch_across_two_tracks_is_one_undo_step_that_restores_both() {
     assert_eq!(s.undo_depth(), 1);
     s.dispatch(&Command::Undo).expect("undo");
     assert_eq!(*s.project(), start);
+}
+
+proptest! {
+    /// 合言葉の違うバッチは、つまみが同じでも、決してまとまらない。まとまった段の Undo は、その回しの前の状態に戻る。
+    #[test]
+    fn batches_merge_only_within_one_gesture_and_undo_restores_the_state_before_it(
+        turns in prop::collection::vec(
+            (0u8..3, prop::collection::vec((0usize..4, 0u8..=20), 1..4)),
+            1..20,
+        )
+    ) {
+        let mut s = Session::demo();
+        // 段ごとの、その前の状態と、回しの名前と、つまみ。
+        let mut steps: Vec<(Project, u8, Vec<usize>)> = Vec::new();
+        for (gesture, turned) in turns {
+            let mut dials: Vec<usize> = Vec::new();
+            let mut commands = Vec::new();
+            for (dial, value) in turned {
+                if dials.contains(&dial) {
+                    continue;
+                }
+                dials.push(dial);
+                let value = f32::from(value) / 20.0;
+                commands.push(match dial {
+                    0 => Command::tune(1, ParamId::Resonance, value),
+                    1 => Command::tune(2, ParamId::GainDb, value),
+                    2 => Command::TrackSetMix { track: 1.into(), param: MixParam::Pan, value },
+                    _ => Command::MasterSetVolume { volume_db: -value },
+                });
+            }
+            let (before, depth) = (s.project().clone(), s.undo_depth());
+            let key = format!("midi:{gesture}");
+            s.transact(&commands, None, Some(&key)).expect("turn");
+            // まとまるのは、同じ回しの、前の段のつまみをすべて含むときだけ。
+            let merges = steps.last().is_some_and(|(_, own, known)| {
+                *own == gesture && known.iter().all(|dial| dials.contains(dial))
+            });
+            prop_assert_eq!(s.undo_depth(), depth + usize::from(!merges));
+            match steps.last_mut().filter(|_| merges) {
+                Some((_, _, known)) => *known = dials,
+                None => steps.push((before, gesture, dials)),
+            }
+        }
+        let end = s.project().clone();
+        let count = steps.len();
+        while let Some((before, ..)) = steps.pop() {
+            s.dispatch(&Command::Undo).expect("undo");
+            prop_assert_eq!(s.project(), &before);
+        }
+        for _ in 0..count {
+            s.dispatch(&Command::Redo).expect("redo");
+        }
+        prop_assert_eq!(s.project(), &end);
+    }
 }
 
 /// 画面の ＋ を続けて押したときと同じ: メトロノームの音量は 1 段にまとまり、カウントインの小節数とはまとまらない。

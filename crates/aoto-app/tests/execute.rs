@@ -329,7 +329,7 @@ impl FakeAudio {
             AudioAsk::Status
             | AudioAsk::Devices
             | AudioAsk::Meters
-            | AudioAsk::Midi(MidiAsk::Status | MidiAsk::Send(_) | MidiAsk::Learn(_)) => {}
+            | AudioAsk::Midi(MidiAsk::Status | MidiAsk::Send(_) | MidiAsk::Learn { .. }) => {}
             AudioAsk::Midi(MidiAsk::Set(inputs)) => {
                 if let MidiInputs::Only(ids) = inputs {
                     if ids.iter().any(|id| !MIDI_PORTS[..2].contains(&id.as_str())) {
