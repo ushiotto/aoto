@@ -342,6 +342,45 @@ proptest! {
     }
 }
 
+/// 並べ替えの途中で、最後のリミッターの天井が動き出しても、ブロックの切り方で音は変わらない。
+#[test]
+fn a_ceiling_that_starts_to_move_while_the_chain_is_reordered_does_not_depend_on_blocks() {
+    let mut s = band();
+    // 0.1 拍はフレーム 2,400。リミッターは 72 フレーム先まで読むので、天井は 2,472 フレームから動く。
+    let ceiling = "0:0:hold 0.1:-20:hold 0.5:0:hold";
+    run(
+        &mut s,
+        &[
+            Command::TempoSet { bpm: 120.0 },
+            Command::tune(1, ParamId::GainDb, 20.0),
+            set(1, 1, "device_param/7/lim_ceiling_db", ceiling),
+        ],
+    );
+    let mut moved = s.clone();
+    let reorder = Command::DeviceMove {
+        track: 1.into(),
+        device: 3.into(),
+        position: 4,
+    };
+    run(&mut moved, &[reorder]);
+    let play = |block: usize| {
+        let mut engine = Engine::new(SR);
+        let mut out = vec![0.0; 8_000];
+        let (first, then) = out.split_at_mut(2_420 * 2);
+        for (own, out) in [(&s, first), (&moved, then)] {
+            let now = plan(own);
+            for block in out.chunks_mut(block * 2) {
+                engine.render(&now, block);
+            }
+        }
+        bits(&out)
+    };
+    let whole = play(4_000);
+    for block in [1, 7, 64] {
+        assert!(play(block) == whole, "{block}");
+    }
+}
+
 /// 鳴っているあいだに足したセンドは、初めからあったセンドと同じ音を送る: 途中から読み始めたフェーダーも、届いた音の拍の値を使う。
 #[test]
 fn a_send_added_while_sounding_sends_what_an_old_one_does() {
