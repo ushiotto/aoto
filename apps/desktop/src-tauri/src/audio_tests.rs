@@ -2074,6 +2074,38 @@ fn the_callback_body_never_allocates_after_a_reconfiguration_or_a_recovery() {
     }
 }
 
+/// 入力だけの設定変更は、出力に触らない: 失われた出力を開き直しもしないし、動いている流れを止めもしない。設定は残る。
+#[test]
+fn changing_only_the_input_leaves_a_lost_or_running_output_as_it_is() {
+    let offset = |frames| AudioChange {
+        input: aoto_ipc::InputChange {
+            offset_frames: Some(frames),
+            ..aoto_ipc::InputChange::default()
+        },
+        ..AudioChange::default()
+    };
+    let rig = Rig::stopped(two_devices(), Preferences::nowhere());
+    rig.state.launch_audio();
+    for (lost, frames) in [(false, 480), (true, -480)] {
+        if lost {
+            rig.mock.set_channels("mock:a", 3);
+            rig.after(0);
+            rig.mock.unplug("mock:a");
+            rig.after(0);
+        }
+        let before = rig.status();
+        assert_eq!(before.state == AudioState::Running, !lost, "{before:?}");
+        let opened = rig.mock.opened();
+        let report = rig.set(offset(frames)).expect("set");
+        assert_eq!(report.outcome, Some(AudioOutcome::Applied));
+        assert_eq!(report.status.settings.input.offset_frames, frames);
+        assert_eq!(report.status.state, before.state);
+        assert_eq!(report.status.stream, before.stream);
+        assert_eq!(rig.mock.opened(), opened);
+        rig.assert_consistent();
+    }
+}
+
 // ---- どんな順でも ----
 
 /// 起きること 1 つ。
@@ -2138,6 +2170,7 @@ proptest! {
                 }
                 Step::Set(change) => {
                     let before = rig.status();
+                    let opened = rig.mock.opened();
                     let request = Request::audio_set(change.clone());
                     // 断った依頼は、何も変えない (状態も、番号も、開き直しの予定も)。
                     let answered = rig.ask(&request);
@@ -2157,8 +2190,17 @@ proptest! {
                         // (断られた。上で確かめてある。)
                     } else if report.outcome == Some(AudioOutcome::Applied) {
                         settings = change.applied_to(&settings);
-                        // 起動していて、設定が変わったなら、その設定で動いている。
-                        if launched && report.status.settings != before.settings {
+                        let output_changed = AudioSettings {
+                            input: before.settings.input.clone(),
+                            ..report.status.settings.clone()
+                        } != before.settings;
+                        if !output_changed {
+                            // 出力の設定が同じなら、出力に触らない: 動いていても、失われていても、そのまま。
+                            prop_assert_eq!(&report.status.state, &before.state);
+                            prop_assert_eq!(&report.status.stream, &before.stream);
+                            prop_assert_eq!(rig.mock.opened(), opened);
+                        } else if launched {
+                            // 起動していて、出力の設定が変わったなら、その設定で動いている。
                             prop_assert_eq!(report.status.state, AudioState::Running);
                         }
                     } else {
