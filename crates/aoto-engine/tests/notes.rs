@@ -257,6 +257,18 @@ fn renew(last: &mut [Option<i64>; 2], own: &Held) {
     *last = (*last).max(Some(own.on));
 }
 
+impl Event {
+    /// 状態のないデバイスを通す。
+    fn map(&mut self, device: &Device) {
+        if let Self::On(_, _, tones) = self {
+            *tones = match device.kind() {
+                DeviceKind::Scale => scale(device, tones),
+                _ => chord(device, tones),
+            };
+        }
+    }
+}
+
 /// アルペジエーター 1 つ。
 #[derive(Debug, Clone)]
 struct Stage {
@@ -655,12 +667,7 @@ impl Reference {
                 continue;
             }
             for event in &mut events {
-                if let Event::On(_, _, tones) = event {
-                    *tones = match device.kind() {
-                        DeviceKind::Scale => scale(device, tones),
-                        _ => chord(device, tones),
-                    };
-                }
+                event.map(device);
             }
         }
         self.sound(&events);
@@ -819,6 +826,11 @@ impl Reference {
                 self.free = before * SCALE;
                 self.rolling = false;
             }
+            // 止まっているところで止めると、頭に戻る。
+            Act::Edit(Command::TransportStop) => {
+                (self.song, self.anchor) = (0, 0);
+                again = true;
+            }
             Act::Launch(scene) => self.pending = vec![*scene],
             _ => {}
         }
@@ -939,9 +951,8 @@ impl Reference {
 
     /// 1 フレーム進む。`deeds` は、その頭で弾いたもの。
     fn advance(&mut self, deeds: &[LiveDeed]) {
-        let mut events = Vec::new();
         for deed in deeds {
-            self.play(*deed, &mut events);
+            self.play(*deed);
         }
         if let Some((start, end)) = self.looped.filter(|_| self.rolling) {
             if self.tick(0) <= end && end < self.tick(1) {
@@ -952,17 +963,13 @@ impl Reference {
                     .playing
                     .map(|(scene, origin)| (scene, origin - by * SCALE));
                 self.shift(-by);
-                for event in &mut events {
-                    if let Event::On(_, on, _) = event {
-                        *on -= by;
-                    }
-                }
             }
         }
         if let Some(next) = self.pending.pop_if(|_| self.rolling) {
             self.playing = next.map(|scene| (scene, self.tick(0) * SCALE));
             self.leave();
         }
+        let mut events = Vec::new();
         if let Some((clip, _, at, next)) = self.clip() {
             let all = occurrences(clip, at, next);
             let ends = |own: &Occurrence| at <= own.off && own.off < next && own.on < at;
@@ -985,7 +992,7 @@ impl Reference {
         }
     }
 
-    fn play(&mut self, deed: LiveDeed, events: &mut Vec<Event>) {
+    fn play(&mut self, deed: LiveDeed) {
         let mut lifted = Vec::new();
         match deed {
             LiveDeed::Release(source) => {
@@ -999,10 +1006,6 @@ impl Reference {
                 let struck = self.struck.clone();
                 let gone = |id: usize| struck[id].0 == source;
                 self.drop(|own| matches!(own, Origin::Key(id) if gone(id)));
-                // まだどのデバイスにも入っていない音も。
-                events.retain(|event| {
-                    !matches!(event, Event::On(Cause::Origin(Origin::Key(id)), ..) if gone(*id))
-                });
             }
             LiveDeed::ReleaseAll => panic!("使わない"),
             LiveDeed::Message { source, message } => match message {
@@ -1017,7 +1020,7 @@ impl Reference {
                         (own.source, own.channel, own.number) == (source, channel, key)
                     });
                     for id in lifted.drain(..) {
-                        self.off(id, events);
+                        self.feed(Event::Off(Cause::Origin(Origin::Key(id))));
                     }
                     if !self.rolling && !held {
                         let by = -self.tick(0);
@@ -1037,7 +1040,7 @@ impl Reference {
                     self.struck.push((source, channel));
                     self.keys.push(own);
                     if self.armed {
-                        events.push(own.strikes());
+                        self.feed(own.strikes());
                     }
                 }
                 MidiMessage::NoteOff { channel, key } => {
@@ -1060,23 +1063,23 @@ impl Reference {
             },
         }
         for id in lifted {
-            self.off(id, events);
+            self.feed(Event::Off(Cause::Origin(Origin::Key(id))));
         }
     }
 
-    /// 鍵が離れた。同じフレームで弾いたばかりなら、なかったことになる。
-    fn off(&mut self, id: usize, events: &mut Vec<Event>) {
-        let cause = Cause::Origin(Origin::Key(id));
-        let before = events.len();
-        events.retain(|own| !matches!(own, Event::On(own, ..) if *own == cause));
-        if events.len() == before {
-            // 離れたことは、すぐに伝える (時計の数え直しは、いま何を持っているかで決まる)。
-            let hold = self.chain.iter().find(|own| is_arp(own)).is_some_and(holds);
-            let event = Event::Off(cause);
-            match self.stages.first_mut() {
-                Some(stage) => stage.take(&event, hold),
-                None => self.sound(&[event]),
+    /// 弾いた鍵の出来事 `event` を、はじめのアルペジエーター (なければ音源) に渡す。弾いた順に、1 つずつ。
+    fn feed(&mut self, mut event: Event) {
+        let mut chain = self.chain.iter();
+        let first = loop {
+            match chain.next() {
+                Some(device) if is_arp(device) => break Some(*device),
+                Some(device) => event.map(device),
+                None => break None,
             }
+        };
+        match (self.stages.first_mut(), first) {
+            (Some(stage), Some(device)) => stage.take(&event, holds(&device)),
+            _ => self.sound(&[event]),
         }
     }
 
@@ -1317,6 +1320,9 @@ fn compare(session: &Session, frames: usize, acts: &[(usize, Act)]) -> Result<bo
             let skip = match act {
                 Act::Launch(_) => !reference.rolling,
                 Act::Edit(Command::TransportSeek { .. }) => moved || reference.looped.is_some(),
+                Act::Edit(Command::TransportStop) if !reference.rolling => {
+                    moved || reference.looped.is_some()
+                }
                 Act::Edit(Command::Undo) => session.undo_depth() <= depth,
                 _ => false,
             };
@@ -2669,4 +2675,25 @@ fn a_follow_action_takes_the_held_notes_of_the_old_clip_away() {
             (20_000, vec![48, 67])
         ]
     );
+}
+
+/// 途中から作り直したアルペジエーターも、同じ時刻に押した鍵を、低いほうから並べる (押したイベントの順ではない)。
+#[test]
+fn keys_struck_together_are_read_from_the_lowest_even_midway() {
+    let style = (ParamId::ArpStyle, ArpStyle::Played.into());
+    let mut session = chained(&[(ARP, &[style])]);
+    let mut engine = Engine::new(RATE);
+    let deeds = [(0, on(64, 100)), (0, on(60, 100))];
+    play(&mut engine, &planned(&session), &deeds, 0, 100);
+    assert_eq!(sounding(&engine), [(60, 100)]);
+    for bypassed in [true, false] {
+        let bypass = Command::DeviceSetBypass {
+            track: 1.into(),
+            device: 1.into(),
+            bypassed,
+        };
+        run(&mut session, &bypass);
+        play(&mut engine, &planned(&session), &[], 0, 50);
+    }
+    assert_eq!(sounding(&engine), [(60, 100)]);
 }

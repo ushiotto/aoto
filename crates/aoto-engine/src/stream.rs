@@ -245,6 +245,11 @@ impl Player {
             }
             own.fresh = false;
         }
+        self.sort();
+    }
+
+    /// 鳴り始めた順に並べる。同じ時刻なら、低いほうから。
+    fn sort(&mut self) {
         self.held
             .sort_unstable_by_key(|own| (own.on, own.note.pitch, own.order));
     }
@@ -252,11 +257,7 @@ impl Player {
     /// 音 `note` が鳴り始めた。
     fn add(&mut self, note: Note, cause: Cause, on: i64, frame: SampleFrame) {
         self.turn(frame);
-        if self.held.len() >= FINGERS {
-            let up = self.held.iter().position(|own| !own.is_down());
-            self.held.remove(up.unwrap_or(0));
-        }
-        self.held.push(Held {
+        let own = Held {
             note,
             cause,
             on,
@@ -264,9 +265,18 @@ impl Player {
             grip: Grip::Down,
             read: false,
             fresh: true,
-        });
+        };
         self.order += 1;
         self.arrived = Some(frame);
+        if self.held.len() < FINGERS {
+            self.held.push(own);
+            return;
+        }
+        // 持てる数を超えたら、離れた音から、古い順に捨てる。詰め直さずに入れ替える: 並べるのは `settle`。
+        let oldest = self.held.iter_mut().min_by_key(|own| own.rank());
+        if let Some(oldest) = oldest {
+            *oldest = own;
+        }
     }
 
     /// `cause` の音が離れた。
@@ -373,6 +383,7 @@ impl Player {
         if head == at.now {
             return false;
         }
+        self.sort();
         let mut last = self.last;
         for own in self.held.iter_mut().filter(|own| own.on <= head) {
             own.note.origin.renew(&mut last, own.on);
@@ -388,6 +399,13 @@ impl Held {
     /// 離れたのに、まだ 1 度も読んでいないか。
     const fn is_waiting(&self) -> bool {
         matches!(self.grip, Grip::Up) && !self.read
+    }
+
+    /// 捨てる順。離れたものが先、同じなら古いほうが先。
+    fn rank(&self) -> (bool, bool, i64, u8, u64) {
+        let pitch = if self.fresh { 0 } else { self.note.pitch };
+        let on = if self.fresh { 0 } else { self.on };
+        (self.is_down(), self.fresh, on, pitch, self.order)
     }
 
     const fn is_down(&self) -> bool {
