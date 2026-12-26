@@ -1045,12 +1045,8 @@ impl Reference {
         };
         if let Some(stage) = self.stages.first_mut() {
             for own in stage.held.iter_mut().filter(|own| own.down) {
+                // 並ぶ順は、鳴り始めたときのまま: 添字は文書ごとに変わり、もう消えたノートの添字とは比べられない。
                 let still = moved(&mut own.cause);
-                if let Cause::Origin(Origin::Note(id, _)) = own.cause {
-                    if let Some(new) = find(id) {
-                        own.place = (true, new.on, new.index, own.place.3);
-                    }
-                }
                 if !still {
                     gone.push(Event::Off(own.cause));
                 }
@@ -1086,7 +1082,9 @@ impl Reference {
             }
         }
         if let Some(next) = self.pending.pop_if(|_| self.rolling) {
-            self.playing = next.map(|clip| (clip, self.tick(0) * SCALE));
+            // 折り返したフレームの頭は、本当はループの始まりより少し手前。待たない起動は、そこから数える。
+            let head = self.song.div_euclid(SCALE);
+            self.playing = next.map(|clip| (clip, head * SCALE));
             self.leave();
         }
         let mut events = Vec::new();
@@ -1170,7 +1168,10 @@ impl Reference {
                     };
                     self.struck.push((source, channel));
                     self.keys.push(own);
-                    if self.armed {
+                    // ノートのデバイスのないトラックでは、弾いたときに鳴る: 同じフレームのうちに離しても、置き場は取ったあと。
+                    if self.armed && self.chain.is_empty() {
+                        self.sound(&[own.strikes()]);
+                    } else if self.armed {
                         self.pressed.push(own.id);
                     }
                 }
@@ -3559,4 +3560,213 @@ fn a_clip_moved_to_another_track_takes_its_held_notes_along() {
     assert_eq!(sounding(&engine), [(60, 100), (67, 100)]);
     frames(&mut engine, &undone, 3_000);
     assert_eq!(sounding(&engine), []);
+}
+
+/// 何かを押さえているところに来た音は、ホールドしている音に加わる。そのすぐあと、次のステップより前に、押さえていた音がなくなっても、同じ。
+/// (来たあとの様子で決めると、何も押さえていないところに来たことになり、ホールドしていた音が消える。#165)
+#[test]
+fn held_notes_stay_when_the_note_beside_them_is_taken_away_before_the_next_step() {
+    let straight = (ParamId::ArpRetrigger, BandSwitch::Disabled.into());
+    let mut session = chained(&[(ARP, &[full(), hold(), straight])]);
+    run(
+        &mut session,
+        &Command::LaunchSetQuantize {
+            quantize: LaunchQuantize::None,
+        },
+    );
+    let lift = |source, key| by(source, MidiMessage::NoteOff { channel: 0, key });
+    // 60 は 400 フレームで離れてホールドになり、70 を押さえているあいだの 1,200 フレームに、64 が来る。1,250 フレームで 70 がなくなる。
+    let after = |session: &Session, deeds: &[(usize, LiveDeed)], edit: Option<&Command>| {
+        let mut session = session.clone();
+        let mut engine = Engine::new(RATE);
+        play(&mut engine, &planned(&session), deeds, 0, 1_250);
+        assert_eq!(sounding(&engine), [(70, 100)]);
+        let late: Vec<_> = deeds.iter().filter(|own| own.0 >= 1_250).collect();
+        let late: Vec<_> = late.iter().map(|own| (own.0 - 1_250, own.1)).collect();
+        if let Some(edit) = edit {
+            run(&mut session, edit);
+        }
+        let plan = planned(&session);
+        play(&mut engine, &plan, &late, 0, 751);
+        let step = sounding(&engine);
+        play(&mut engine, &plan, &[], 0, 1_000);
+        [step, sounding(&engine)]
+    };
+    let both = [vec![(60, 100)], vec![(64, 100)]];
+
+    // 70 は鍵、ほかはクリップ。
+    let mut song = session.clone();
+    run(&mut song, &note(60, 0.0, 0.1, 100));
+    run(&mut song, &note(64, 0.3, 0.1, 100));
+    launch(&mut song);
+    let key = (300, press(1, 0, 70));
+    assert_eq!(
+        after(&song, &[key], Some(&arm(false))),
+        both,
+        "アームを外す"
+    );
+    let gone = (1_250, LiveDeed::Release(LiveSource(1)));
+    assert_eq!(after(&song, &[key, gone], None), both, "入力がなくなる");
+
+    // 70 はクリップ、ほかは鍵。
+    let mut song = session;
+    run(&mut song, &note(70, 0.05, 2.0, 100));
+    launch(&mut song);
+    let keys = [
+        (0, press(1, 0, 60)),
+        (400, lift(1, 60)),
+        (1_200, press(1, 0, 64)),
+    ];
+    let stop = Command::TrackStop { track: 1.into() };
+    assert_eq!(after(&song, &keys, Some(&stop)), both, "クリップを止める");
+}
+
+/// ホールドを切るすぐ前に弾き直した高さは、1 つだけ持つ: 前に離れて、まだ読んでいなかったほうは、弾き直したときに捨ててある。
+#[test]
+fn a_key_struck_again_just_before_hold_goes_off_is_held_once() {
+    let mut session = chained(&[(ARP, &[full(), hold()])]);
+    run(&mut session, &Command::TransportStart);
+    let mut engine = Engine::new(RATE);
+    let deeds = [
+        (100, on(60, 100)),
+        (100, on(72, 100)),
+        (150, off(60)),
+        (200, on(60, 50)),
+    ];
+    play(&mut engine, &planned(&session), &deeds, 0, 250);
+    run(
+        &mut session,
+        &set(1, ParamId::ArpHold, BandSwitch::Disabled),
+    );
+    let plan = planned(&session);
+    // 1 度めの頭で 72 と 60 (弾き直したほう) だけを読む: 頭は、低いほうの 60。
+    play(&mut engine, &plan, &[], 0, 751);
+    assert_eq!(sounding(&engine), [(60, 50)]);
+}
+
+/// 置き場がいっぱいのところで、同じフレームのうちに押して離した鍵。ノートのデバイスがあれば、なかったことになり、何も押し出さない。
+/// なければ、弾いたときに置き場を取る (ノートのデバイスができる前から同じ)。
+#[test]
+fn a_key_let_go_in_its_own_frame_takes_a_voice_only_without_note_devices() {
+    let octave = [(ParamId::Chord1, 12.0.into())];
+    let with = chained(&[(DeviceKind::Chord, &octave)]);
+    let mut without = with.clone();
+    let remove = Command::DeviceRemove {
+        track: 1.into(),
+        device: 1.into(),
+    };
+    run(&mut without, &remove);
+    // 16 個の鍵が、2 音ずつ。
+    let full: Vec<_> = (0..16u8)
+        .map(|nth| (usize::from(nth) * 20, on(30 + nth, 100)))
+        .collect();
+    let brief = [(0, on(100, 100)), (0, off(100))];
+    let after = |plan: &Session| {
+        let mut engine = Engine::new(RATE);
+        play(&mut engine, &planned(&with), &full, 0, 400);
+        assert_eq!(engine.sounding().count(), VOICES);
+        play(&mut engine, &planned(plan), &brief, 0, 10);
+        engine.sounding().count()
+    };
+    assert_eq!(after(&with), VOICES);
+    assert_eq!(after(&without), VOICES - 1);
+}
+
+/// 折り返したフレームで起きた、待たない起動は、どのフレームで起きた起動とも、ノートの長さが違わない (1 フレームに満たない端数も、余らない)。
+#[test]
+fn an_immediate_launch_on_the_wrap_plays_its_notes_as_without_a_loop() {
+    let mut session = chained(&[]);
+    run(&mut session, &Command::TempoSet { bpm: 761.0 });
+    run(
+        &mut session,
+        &Command::LaunchSetQuantize {
+            quantize: LaunchQuantize::None,
+        },
+    );
+    // クリップの頭のノートと、そのあとのノート。
+    run(&mut session, &note(64, 0.0, 1.0 / 96.0, 100));
+    run(&mut session, &note(60, 1.0 / 48.0, 1.0 / 24.0, 100));
+    let range = Command::LoopSet {
+        start: SongPosition::Beats(0.5),
+        end: SongPosition::Beats(1.4375),
+    };
+    run(&mut session, &range);
+    run(&mut session, &Command::TransportStart);
+    let heard = |enabled| {
+        let mut session = session.clone();
+        run(&mut session, &Command::LoopSetEnabled { enabled });
+        let mut engine = Engine::new(RATE);
+        // ループの終わりは、906 フレームめの途中。
+        play(&mut engine, &planned(&session), &[], 0, 906);
+        launch(&mut session);
+        let plan = planned(&session);
+        let mut each = Vec::new();
+        for _ in 0..60 {
+            play(&mut engine, &plan, &[], 0, 1);
+            each.push(sounding(&engine));
+        }
+        // 頭のノートは、起動したフレームで、1 度だけ鳴り始める。
+        assert_eq!(each[0], [(64, 100)]);
+        assert_eq!(engine.census().started, 2);
+        each
+    };
+    let looped = heard(true);
+    assert!(looped.contains(&vec![(60, 100)]));
+    assert_eq!(looped, heard(false));
+}
+
+/// 前のステップが離れるちょうどのフレームで、間のデバイスを外す。ホールドする後ろのアルペジエーターは、受け取ってすぐ離れた音を持ち続ける。
+#[test]
+fn a_step_that_ends_on_the_frame_it_is_handed_over_is_still_held() {
+    let first = [
+        rate(DelaySync::Quarter),
+        (ParamId::ArpGate, ParamValue::Number(0.25)),
+    ];
+    let last = [rate(DelaySync::Eighth), full(), hold()];
+    let mut session = chained(&[(ARP, &first), (ARP, &[]), (ARP, &last)]);
+    run(&mut session, &Command::TransportStart);
+    let mut engine = Engine::new(RATE);
+    play(
+        &mut engine,
+        &planned(&session),
+        &[(0, on(60, 100))],
+        0,
+        1_000,
+    );
+    let bypass = Command::DeviceSetBypass {
+        track: 1.into(),
+        device: 2.into(),
+        bypassed: true,
+    };
+    run(&mut session, &bypass);
+    // 次のステップの頭は、2,000 フレーム。
+    play(&mut engine, &planned(&session), &[], 0, 1_500);
+    assert_eq!(sounding(&engine), [(60, 100)]);
+}
+
+/// 同じ高さになった 2 つの音は、鳴り始めたときに先だったほうが鳴る。そのあとで先のノートやその前のノートを消しても、順は入れ替わらない。
+#[test]
+fn notes_keep_the_order_they_started_in_when_the_clip_is_edited() {
+    let major = [
+        (ParamId::ScaleTranspose, 3.0.into()),
+        (ParamId::ScaleType, ScaleType::Major.into()),
+    ];
+    let mut session = chained(&[(DeviceKind::Scale, &major), (ARP, &[])]);
+    // 38 と 39 は、どちらも 41 になる。
+    run(&mut session, &note(30, 0.0, 0.01, 1));
+    run(&mut session, &note(38, 0.1, 1.0, 100));
+    run(&mut session, &note(39, 0.1, 1.0, 50));
+    launch(&mut session);
+    let mut engine = Engine::new(RATE);
+    play(&mut engine, &planned(&session), &[], 0, 500);
+    for (nth, frames) in [(2, 1), (1, 600)] {
+        let remove = Command::NoteRemove {
+            track: 1.into(),
+            scene: 1.into(),
+            note: nth.into(),
+        };
+        run(&mut session, &remove);
+        play(&mut engine, &planned(&session), &[], 0, frames);
+    }
+    assert_eq!(sounding(&engine), [(41, 100)]);
 }
