@@ -22,6 +22,10 @@
 | 再生する・止める | Space | どこでも | `aoto --live transport-toggle` |
 | 選んだ空のスロットにクリップを作る (何も鳴っていないトラックでは、ダブルクリックでも) | ⇧⌘M | セッション | `aoto --live clip-set` |
 | 選んだスロットのクリップを消す | ⌫ / ⌦ | セッション | `aoto --live clip-clear` |
+| 選んだクリップを切り取る (貼り付けるまで、もとのスロットに残る。Esc でやめる) | ⌘X | セッション | — |
+| 選んだクリップをコピーする | ⌘C | セッション | — |
+| 切り取った・コピーしたクリップを、選んだ空のスロットに置く | ⌘V | セッション | `aoto --live clip-move / aoto --live clip-copy` |
+| 選んだクリップを、下の最初の空のスロットへ複製する | ⌘D | セッション | `aoto --live clip-duplicate` |
 | 選ぶスロットを隣へ動かす | ← / → / ↑ / ↓ | セッション | — |
 | フォーカスのあるノートを消す | ⌫ / ⌦ | ピアノロール | `aoto --live note-remove` |
 | フォーカスのあるノートを動かす (←→ 16 分音符、↑↓ 半音) | ← / → / ↑ / ↓ | ピアノロール | `aoto --live note-move` |
@@ -90,6 +94,7 @@
 | クリップの長さを半分・倍にする | — | Tab でボタンへ移り、Enter か Space | `aoto --live clip-set-length` |
 | クリップのノートをすべて消す | — | Tab でボタンへ移り、Enter か Space | `aoto --live notes-clear` |
 | クリップを消す | — | Tab でボタンへ移り、Enter か Space | `aoto --live clip-clear` |
+| クリップを空のスロットへドラッグして移す (⌥ を押したまま離すと、写す) | — | クリップを矢印で選んで ⌘X か ⌘C、行き先を矢印で選んで ⌘V | `aoto --live clip-move / aoto --live clip-copy` |
 | ノートを置く | — | ポインターで位置を決める。キーボードからは CLI | `aoto --live note-add` |
 | ノートを動かす・長さと強さを変える・クリックで消す | — | ノートへ Tab で移り、矢印で動かす・Delete で消す。長さと強さは CLI | `aoto --live note-move / aoto --live note-set-length / aoto --live note-set-velocity / aoto --live note-remove` |
 | システムの既定の出力についていく | — | Tab でボタンへ移り、Enter か Space | `aoto --live audio-set --device default` |

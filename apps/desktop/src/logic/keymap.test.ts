@@ -33,7 +33,7 @@ const PROJECT = project({
     track({ id: 11, name: "Drums" }),
   ],
 });
-const STATE: KeyState = { view: view({ project: PROJECT }), selected: { track: 10, scene: 1 } };
+const STATE: KeyState = { view: view({ project: PROJECT }), selected: { track: 10, scene: 1 }, lifted: null };
 const at = (pressed: Press, where: Focus = focus(), state = STATE) => resolve(pressed, where, state);
 const idOf = (pressed: Press, where: Focus = focus()) => at(pressed, where)?.id ?? null;
 const AREAS: Area[] = ["global", "grid", "roll"];

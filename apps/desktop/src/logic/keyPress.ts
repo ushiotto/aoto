@@ -7,7 +7,7 @@ import type { Action, SentCommand } from "./action";
 import type { KnobParam } from "./chain";
 import type { Owner } from "./owner";
 import type { FileAction } from "./fileRequests";
-import type { Slot } from "./slots";
+import type { Lifted, Picked, Slot } from "./picked";
 
 /** キーが効く場所。フォーカスのある要素が、どの欄の中にあるかで決まる (src/logic/keyFocus.ts)。 */
 export type Area = "global" | "grid" | "roll" | "clip" | "chain" | "dialog";
@@ -55,9 +55,8 @@ export interface Chord {
 }
 
 /** 操作を決めるのに使う、いまの画面の状態。 */
-export interface KeyState {
+export interface KeyState extends Pick<Picked, "selected" | "lifted"> {
   view: View | null;
-  selected: Slot | null;
 }
 
 /** 画面だけの操作。アプリには何も送らない。 */
@@ -65,6 +64,7 @@ export type UiOp =
   | { type: "preferences" }
   | { type: "shortcuts" }
   | { type: "select"; slot: Slot }
+  | { type: "lift"; lifted: Lifted }
   | { type: "local"; op: LocalOp }
   | { type: "focus"; step: 1 | -1 };
 

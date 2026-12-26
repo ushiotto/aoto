@@ -15,7 +15,7 @@ interface Props {
 
 /** 上の帯と下の帯のあいだ: トラックとシーンのマス目、その下にピアノロール、右に (開いていれば) トラックかマスターの欄 (デバイスチェーンか、音の行き先)。 */
 export function Desk({ view, session }: Props) {
-  const { selected, run, grasp, select, showChain } = session;
+  const { selected, lifted, run, grasp, select, lift, showChain } = session;
   const { project } = view;
   const meters = useMeterFeed();
   const heir = useHeir(shownBelow(project, selected));
@@ -27,10 +27,12 @@ export function Desk({ view, session }: Props) {
         <SessionGrid
           view={view}
           selected={selected}
+          lifted={lifted}
           meters={meters}
           panel={chained ? { host: chained.id, face: session.face } : null}
           run={run}
           select={select}
+          lift={lift}
           showChain={showChain}
         />
         <div className="roll-place" {...heir}>

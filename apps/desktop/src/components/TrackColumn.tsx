@@ -1,6 +1,6 @@
-import type { Slot } from "../logic/slots";
 import type { Flow } from "../logic/routing";
-import type { PanelFace } from "../logic/session";
+import type { PanelFace, Slot } from "../logic/session";
+import type { Carrying } from "../hooks/useCarrying";
 import type { MeterFeed } from "../hooks/useMeters";
 import type { Scene, SlotState, Track, TrackId, View } from "../types";
 import { RouteRow } from "./RouteRow";
@@ -20,6 +20,7 @@ interface Props {
   /** 曲が動いているか。止まっているあいだは、待っているスロットを点滅させない */
   moving: boolean;
   selected: Slot | null;
+  carrying: Carrying;
   meters: MeterFeed;
   /** 右の欄がこのトラックのものなら、その面。違えば null。 */
   face: PanelFace | null;
@@ -32,7 +33,7 @@ interface Props {
 
 /** 1 トラックの列: 名前、音の行き先、クリップのスロット (リターンとグループなら、ここへ来る音)、音作り、ミキサー。 */
 export function TrackColumn(props: Props) {
-  const { view, track, scenes, number, active, moving, selected, meters, face, flow } = props;
+  const { view, track, scenes, number, active, moving, selected, carrying, meters, face, flow } = props;
   const { run, select, showChain } = props;
   const toggle = (which: PanelFace) => {
     showChain(face === which ? null : track.id, which);
@@ -58,6 +59,7 @@ export function TrackColumn(props: Props) {
         active={active}
         moving={moving}
         selected={selected}
+        carrying={carrying}
         run={run}
         select={select}
       />

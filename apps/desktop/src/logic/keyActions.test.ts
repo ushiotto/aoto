@@ -1,7 +1,16 @@
 import { expect, test } from "vitest";
 import { bus, commandOf, clip, note, project, track, view } from "../test/fixtures";
 import type { Project } from "../types";
-import { createSelected, deleteClip, deleteNote, moveSelection, nudgeNote } from "./keyActions";
+import {
+  createSelected,
+  deleteClip,
+  deleteNote,
+  duplicateSelected,
+  liftSelected,
+  moveSelection,
+  nudgeNote,
+  pasteLifted,
+} from "./keyActions";
 import type { Context, Focus } from "./keyPress";
 import type { Slot } from "./slots";
 
@@ -21,7 +30,7 @@ const focus = (overrides: Partial<Focus> = {}): Focus => ({
   ...overrides,
 });
 const context = (overrides: Partial<Context["state"]> = {}, key = "Delete", at = focus()): Context => ({
-  state: { view: view(), selected: null, ...overrides },
+  state: { view: view(), selected: null, lifted: null, ...overrides },
   focus: at,
   key,
 });
@@ -40,6 +49,37 @@ test("Delete in the session clears the clip of the selected slot, by id", () => 
   // 空のスロット、選んでいない。
   expect(deleteClip(context({ selected: { track: 10, scene: 2 } }))).toEqual([]);
   expect(deleteClip(context())).toEqual([]);
+});
+
+const EMPTY: Slot = { track: 10, scene: 2 };
+const lifted = (way: "move" | "copy") => ({ way, clip: 50, from: RIFF });
+
+test("cut and copy pick up the clip of the selected slot, and nothing from an empty one", () => {
+  expect(liftSelected("move")(context({ selected: RIFF }))).toEqual({ type: "lift", lifted: lifted("move") });
+  expect(liftSelected("copy")(context({ selected: RIFF }))).toEqual({ type: "lift", lifted: lifted("copy") });
+  expect(liftSelected("copy")(context({ selected: EMPTY }))).toBeNull();
+  expect(liftSelected("move")(context())).toBeNull();
+});
+
+test("paste puts what was picked up into the selected slot, by id", () => {
+  const to = { to_track: { id: 10 }, to_scene: { id: 2 } };
+  const refs = { track: { id: 10 }, scene: { clip: 50 }, ...to };
+  expect(pasteLifted(context({ selected: EMPTY, lifted: lifted("move") }))).toEqual([{ type: "clip_move", ...refs }]);
+  expect(pasteLifted(context({ selected: EMPTY, lifted: lifted("copy") }))).toEqual([{ type: "clip_copy", ...refs }]);
+  // 切り取ったクリップを、もとのスロットに。持っていない。選んでいない。
+  expect(pasteLifted(context({ selected: RIFF, lifted: lifted("move") }))).toEqual([]);
+  expect(pasteLifted(context({ selected: EMPTY }))).toEqual([]);
+  expect(pasteLifted(context({ lifted: lifted("copy") }))).toEqual([]);
+});
+
+test("duplicate names the clip, also when it was moved to another track before the request goes", () => {
+  const duplicate = only(duplicateSelected(context({ selected: RIFF })));
+  const command = { type: "clip_duplicate", track: { id: 10 }, scene: { clip: 50 } };
+  expect(commandOf(duplicate, project())).toEqual(command);
+  const moved = project({ tracks: [track({ clips: [null, null] }), track({ id: 11, clips: [null, clip()] })] });
+  expect(commandOf(duplicate, moved)).toEqual({ ...command, track: { id: 11 } });
+  expect(commandOf(duplicate, project({ tracks: [track({ clips: [null, null] })] }))).toBeNull();
+  expect(duplicateSelected(context({ selected: EMPTY }))).toEqual([]);
 });
 
 test("the create key makes a clip in the selected empty slot, and nothing anywhere else", () => {

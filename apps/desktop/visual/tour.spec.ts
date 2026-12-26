@@ -153,7 +153,15 @@ for (const shot of SHOTS) {
         session.scrollTo({ left: session.scrollWidth, top: session.scrollHeight, behavior: "instant" });
       });
     }
-    await page.mouse.move(0, 0);
+    if (shot.carries) {
+      await takeReceived(page);
+      await page.getByRole("button", { name: shot.carries.from, exact: true }).hover();
+      await page.mouse.down();
+      await page.getByRole("button", { name: shot.carries.to, exact: true }).hover({ force: true });
+      await expect(page.locator(".clip.lifted")).toHaveCount(1);
+      await expect(page.locator(".clip:is(.landing, .refused)")).toHaveCount(1);
+      expect(await takeReceived(page)).toEqual([]);
+    } else await page.mouse.move(0, 0);
 
     const image = `${shot.name}.png`;
     await page.screenshot({ path: join(OUT, testInfo.project.name, image), animations: "disabled", caret: "hide" });

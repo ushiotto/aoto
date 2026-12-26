@@ -8,6 +8,7 @@
 // 押したときに同じ向きを 2 度送る。キーを決める場所は、ここだけ。
 import { createSelected, deleteClip, deleteNote, moveSelection, nudgeNote } from "./keyActions";
 import { KNOB_COMMANDS, nudgeDevice, nudgeParam, resetFocused } from "./chainKeys";
+import { CLIP_KEYS } from "./keymapClips";
 import { KEYLESS } from "./keyless";
 import {
   ARROWS,
@@ -95,6 +96,7 @@ const TABLE = [
     repeat: false,
     produces: { kind: "actions", commands: ["clip_clear"], build: deleteClip },
   },
+  ...CLIP_KEYS,
   {
     id: "slot_select",
     label: "選ぶスロットを隣へ動かす",

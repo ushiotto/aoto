@@ -4,6 +4,7 @@ import { cycle, focusOf, seenFrom, targetsOn } from "../logic/keyFocus";
 import { resolve } from "../logic/keymap";
 import type { KeyState, UiOp } from "../logic/keyPress";
 import type { FileAction } from "../logic/fileRequests";
+import type { Lifted } from "../logic/clipMoves";
 import type { Slot } from "../logic/slots";
 import { KEY_TARGETS } from "./useKeyTarget";
 
@@ -15,6 +16,7 @@ interface Wiring extends KeyState {
   run: (action: Action) => void;
   runFile: (action: FileAction) => void;
   select: (at: Slot) => void;
+  lift: (lifted: Lifted) => void;
   showPreferences: (open: boolean) => void;
   showShortcuts: (open: boolean) => void;
 }
@@ -55,6 +57,9 @@ export function useKeyboard(wiring: Wiring): void {
         return;
       case "select":
         wiring.select(op.slot);
+        return;
+      case "lift":
+        wiring.lift(op.lifted);
         return;
       case "local":
         KEY_TARGETS.handlerFor(op.op, path, wiring.modal)?.();

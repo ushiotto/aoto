@@ -28,7 +28,7 @@ const focus = (overrides: Partial<Focus> = {}): Focus => ({
   local: [],
   ...overrides,
 });
-const STATE = { view: null, selected: null };
+const STATE = { view: null, selected: null, lifted: null };
 
 const op = (id: string, overrides: Partial<Operation>): Operation => ({
   id,
