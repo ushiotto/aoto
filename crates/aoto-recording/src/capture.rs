@@ -129,6 +129,11 @@ impl Captured {
         Some(block)
     }
 
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.blocks.is_empty()
+    }
+
     /// 録っているチャンネルの数。
     #[must_use]
     pub const fn channels(&self) -> u16 {

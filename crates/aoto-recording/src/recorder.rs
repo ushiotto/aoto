@@ -91,6 +91,8 @@ pub struct Recorder<S> {
     pending: u64,
     /// これだけ書いたら届かせる。
     chunk: u64,
+    /// 入力から、音が届いたことがあるか。
+    heard: bool,
     trouble: Option<String>,
     outcome: Option<Outcome>,
 }
@@ -107,6 +109,7 @@ impl<S: Sink> Recorder<S> {
             samples: Vec::new(),
             pending: 0,
             chunk: u64::from(shape.input_rate),
+            heard: false,
             trouble: None,
             outcome: None,
         }
@@ -126,6 +129,7 @@ impl<S: Sink> Recorder<S> {
             self.output_ended(cues, TakeEnd::OutputLost);
         }
         while let Some(block) = self.captured.pop(&mut self.samples) {
+            self.heard = true;
             self.assembler.block(block, &self.samples);
         }
         if input_gone {
@@ -228,6 +232,23 @@ impl<S: Sink> Recorder<S> {
     #[must_use]
     pub fn durable(&self) -> u64 {
         self.sink.durable()
+    }
+
+    /// 入力の列に、いま何も届いていないか。
+    #[must_use]
+    pub fn is_waiting_for_input(&self) -> bool {
+        self.captured.is_empty()
+    }
+
+    /// 入力から、1 度でも音が届いたか。
+    #[must_use]
+    pub const fn has_heard_input(&self) -> bool {
+        self.heard
+    }
+
+    /// 書く先を手放して、列と結果だけにする。
+    pub(crate) fn into_parts(self) -> (Captured, Option<Outcome>) {
+        (self.captured, self.outcome)
     }
 
     pub const fn sink(&self) -> &S {
