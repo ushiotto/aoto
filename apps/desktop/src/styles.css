@@ -1344,6 +1344,17 @@ button:disabled {
   background: var(--warn);
 }
 
+/* 面を切り替えるボタン。詰めて並べる: 出力の面の項目が、1 行に入るように。 */
+.prefs-faces {
+  flex: none;
+  display: flex;
+  gap: 4px;
+}
+
+.prefs-faces button {
+  padding: 0 7px;
+}
+
 /* 音声の設定の欄。下の帯のすぐ上に開く。幅が足りなければ、項目は折り返す。 */
 .prefs {
   flex: none;
@@ -1360,7 +1371,7 @@ button:disabled {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 8px 12px;
+  gap: 8px 10px;
 }
 
 .prefs label {

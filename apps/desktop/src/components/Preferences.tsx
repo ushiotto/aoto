@@ -34,39 +34,41 @@ export function Preferences({ mappings, audio, setAudio, restartAudio, send, clo
   return (
     <section className="prefs" aria-label="音声の設定" {...target}>
       <div className="prefs-row">
-        <OpButton
-          operation="audio_open"
-          className={face === "audio" ? "on" : undefined}
-          aria-pressed={face === "audio"}
-          title="音声の出力の設定を見せる"
-          onClick={() => {
-            setFace("audio");
-          }}
-        >
-          Audio
-        </OpButton>
-        <OpButton
-          operation="midi_open"
-          className={face === "midi" ? "on" : undefined}
-          aria-pressed={face === "midi"}
-          title="MIDI の入力の設定と、届いているものを見せる"
-          onClick={() => {
-            setFace("midi");
-          }}
-        >
-          MIDI
-        </OpButton>
-        <OpButton
-          operation="mapping_open"
-          className={face === "map" ? "on" : undefined}
-          aria-pressed={face === "map"}
-          title="MIDI のつまみとパッドの割り当てを見せる"
-          onClick={() => {
-            setFace("map");
-          }}
-        >
-          Map
-        </OpButton>
+        <div className="prefs-faces">
+          <OpButton
+            operation="audio_open"
+            className={face === "audio" ? "on" : undefined}
+            aria-pressed={face === "audio"}
+            title="音声の出力の設定を見せる"
+            onClick={() => {
+              setFace("audio");
+            }}
+          >
+            Audio
+          </OpButton>
+          <OpButton
+            operation="midi_open"
+            className={face === "midi" ? "on" : undefined}
+            aria-pressed={face === "midi"}
+            title="MIDI の入力の設定と、届いているものを見せる"
+            onClick={() => {
+              setFace("midi");
+            }}
+          >
+            MIDI
+          </OpButton>
+          <OpButton
+            operation="mapping_open"
+            className={face === "map" ? "on" : undefined}
+            aria-pressed={face === "map"}
+            title="MIDI のつまみとパッドの割り当てを見せる"
+            onClick={() => {
+              setFace("map");
+            }}
+          >
+            Map
+          </OpButton>
+        </div>
         {face === "audio" && <AudioOutput audio={audio} setAudio={setAudio} restartAudio={restartAudio} />}
         {face === "midi" && <MidiInputs send={send} />}
         {face === "map" && mappings}
