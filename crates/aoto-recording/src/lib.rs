@@ -42,9 +42,13 @@ pub mod capture;
 pub mod clock;
 pub mod cue;
 pub mod recorder;
+pub mod session;
 
 pub use assemble::{Assembler, Piece, Shape};
 pub use capture::{capture, Block, Captured, Capturer, Pick};
 pub use clock::Instant;
 pub use cue::{cues, Cue, CueSender, Cues};
 pub use recorder::{Outcome, Recorder, Sink, State, Taken};
+pub use session::{
+    record, Format, Husk, InputSide, Line, Microphone, OutputSide, Reel, Speaker, Stage, Tape,
+};

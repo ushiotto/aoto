@@ -14,6 +14,8 @@
 //!  Returned::reclaim (エンジンと受け口を解放) ◀───  handback ── Link::stopped
 //!                                               エラーのコールバック
 //!  Faults::take (刻みで読む) ◀──────────────────  Faults::record (種類ごとに数えるだけ)
+//!  Desk::begin / stop / release (録音) ─────────▶ 次のコールバックの頭で受け取る
+//!  Desk::reclaim ◀──────────────────────────────  使い終わった録音の側を返す
 //!  Link::meters (読みたいときに) ◀────────────────  Engine::publish_meters (直近 0.4 秒の大きさ)
 //!                              ◀──────────────────  Faults::refuse (鳴らせなかったノートを数えるだけ。Renderer::fill から)
 //! ```
@@ -49,9 +51,12 @@ use aoto_engine::launch::{Launches, LAUNCH_WORDS};
 use aoto_engine::live::LiveEvent;
 use aoto_engine::meters::Board as MeterBoard;
 use aoto_engine::plan::{RenderPlan, Stamp};
+use aoto_engine::record::RecordOrder;
 use aoto_engine::transport::{Applied, Resume};
 use aoto_engine::Engine;
 use aoto_ipc::ChannelPair;
+use aoto_recording::{OutputSide, Speaker};
+use rtrb::{Consumer, Producer, RingBuffer};
 
 use crate::live::{Inbox, Moment, CAPACITY};
 
@@ -254,6 +259,106 @@ impl Link {
     }
 }
 
+/// 録音について、制御側がコールバックに頼むこと。
+enum Errand {
+    Begin(RecordOrder, OutputSide),
+    /// 次の境で終える。
+    Stop,
+    /// 録音は終わった: 持っていれば返す。
+    Release,
+}
+
+/// 1 度の録音で送る頼みの数 (始める・終える・返す)。返ってくるまで、次の録音は始まらないので、列はあふれない。
+const ERRANDS: usize = 3;
+
+/// 録音の、制御側の口。流れ 1 つに 1 つ。
+pub struct Desk {
+    errands: Producer<Errand>,
+    sides: Consumer<OutputSide>,
+}
+
+impl Desk {
+    /// 録音を頼む。
+    ///
+    /// # Errors
+    ///
+    /// 送れなければ、そのまま返す。
+    pub fn begin(&mut self, order: RecordOrder, side: OutputSide) -> Result<(), OutputSide> {
+        match self.errands.push(Errand::Begin(order, side)) {
+            Err(rtrb::PushError::Full(Errand::Begin(_, side))) => Err(side),
+            Err(rtrb::PushError::Full(Errand::Stop | Errand::Release)) | Ok(()) => Ok(()),
+        }
+    }
+
+    pub fn stop(&mut self) {
+        let _ = self.errands.push(Errand::Stop);
+    }
+
+    pub fn release(&mut self) {
+        let _ = self.errands.push(Errand::Release);
+    }
+
+    /// 返ってきたものを、ここで解放する。
+    pub fn reclaim(&mut self) {
+        while let Ok(side) = self.sides.pop() {
+            drop(side);
+        }
+    }
+}
+
+/// 録音の、コールバックの側。
+struct Tap {
+    errands: Consumer<Errand>,
+    side: Option<OutputSide>,
+    back: Producer<OutputSide>,
+}
+
+impl Tap {
+    /// 頼まれたことをする。計画を受け取ったあとで呼ぶ: 計画より先に送られた頼みは、必ずここで見える。
+    fn obey(&mut self, engine: &mut Engine) {
+        while let Ok(errand) = self.errands.peek() {
+            // 前のものを返せていないうちは、受け取らない (ここでは解放できない)。
+            if matches!(errand, Errand::Begin(..)) && self.side.is_some() {
+                return;
+            }
+            match self.errands.pop() {
+                Ok(Errand::Begin(order, side)) => {
+                    engine.record(order);
+                    self.side = Some(side);
+                }
+                Ok(Errand::Stop) => engine.stop_recording(),
+                Ok(Errand::Release) => {
+                    // 終わりの印が出ないまま終わった (入力が止まった、書けなかった) なら、エンジンはまだ録るつもりでいる。
+                    engine.cancel_recording();
+                    self.give_back();
+                }
+                Err(_) => return,
+            }
+        }
+    }
+
+    /// 持っていたものを返す。
+    fn give_back(&mut self) {
+        if let Some(side) = self.side.take() {
+            if let Err(rtrb::PushError::Full(side)) = self.back.push(side) {
+                self.side = Some(side);
+            }
+        }
+    }
+
+    /// 頼みと、返す枠を作る。
+    fn new() -> (Self, Desk) {
+        let (errands, received) = RingBuffer::new(ERRANDS);
+        let (back, sides) = RingBuffer::new(1);
+        let tap = Self {
+            errands: received,
+            side: None,
+            back,
+        };
+        (tap, Desk { errands, sides })
+    }
+}
+
 /// コールバックが持っているもののうち、解放に手間のかかるもの。流れを止めるとき、制御側へ返す。
 struct Core {
     receiver: Receiver<RenderPlan>,
@@ -264,19 +369,32 @@ struct Core {
     inbox: Inbox,
     /// 1 度のコールバックで鳴らす、弾いた音 (列の大きさと、すべてを離す 1 つぶん)。
     events: Vec<LiveEvent>,
+    /// 録音。
+    tap: Tap,
     sample_rate: u32,
 }
 
 /// コールバックが返してくるものの、制御側の口。
 pub struct Returned {
     taker: Taker<Core>,
+    /// 録音の口。コールバックが止まって、持っていたものを引き取ったら `None`。
+    desk: Option<Desk>,
 }
 
 impl Returned {
     /// 返ってきたもの (エンジンと、計画の受け口) を受け取って、ここ (呼んだスレッド) で解放する。受け口は、解放されるときに、
     /// 持っていた計画を帰りの列へ入れる (そのあとの `Sender::reclaim` が解放する)。まだ返ってきていなければ、何もしない。
     pub fn reclaim(&mut self) {
-        drop(self.taker.take());
+        if let Some(core) = self.taker.take() {
+            drop(core);
+            // 受け取られなかった頼みは、列と一緒に、ここで解放する。
+            self.desk = None;
+        }
+    }
+
+    /// 録音の口。
+    pub const fn desk(&mut self) -> Option<&mut Desk> {
+        self.desk.as_mut()
     }
 
     /// コールバックが、もう壊されたか。真なら、これを捨てるスレッドが、返す口の枠を解放する
@@ -316,6 +434,7 @@ impl Renderer {
             engine.resume(start);
         }
         let (back, taker) = handback();
+        let (tap, desk) = Tap::new();
         let renderer = Self {
             core: Some(Core {
                 receiver,
@@ -323,6 +442,7 @@ impl Renderer {
                 stereo: vec![0.0; MAX_BLOCK_FRAMES * 2],
                 inbox,
                 events: Vec::with_capacity(CAPACITY + 1),
+                tap,
                 sample_rate,
             }),
             back,
@@ -330,13 +450,23 @@ impl Renderer {
             link,
             refused: 0,
         };
-        (renderer, Returned { taker })
+        let returned = Returned {
+            taker,
+            desk: Some(desk),
+        };
+        (renderer, returned)
     }
 
     /// 次のコールバックで鳴らす計画 (テスト用: デバイスを開かずに、届いたものを見る)。
     #[cfg(test)]
     pub fn latest(&mut self) -> Option<&RenderPlan> {
         self.core.as_mut()?.receiver.latest()
+    }
+
+    /// エンジンが、まだ録るつもりでいるか。
+    #[cfg(test)]
+    pub fn is_recording(&self) -> bool {
+        (self.core.as_ref()).is_some_and(|core| core.engine.is_recording())
     }
 
     /// 持っているものを制御側へ返して、止まったと答える。待たず、確保せず、解放しない。2 度めからは、何もしない。
@@ -365,7 +495,10 @@ impl Renderer {
     /// 残りは無音 (0.0)。組は、呼ばれるたびに頭で 1 度だけ読む: 1 度の呼び出しの途中では替わらない。
     ///
     /// 弾いた音は、`moment` (いまのホストの時計) から、届いた間隔のまま並べる ([`crate::live`])。`None` なら、すべて頭で鳴らす。
-    pub fn fill(&mut self, data: &mut [f32], moment: Option<Moment>) {
+    ///
+    /// `speaker` は、`data` の頭がスピーカーから出る時刻。録音しているときだけ使う: 録った音が曲のどこかを、これで決める。
+    /// 録音していなければ、録音のためにすることは、頼みの列を 1 度のぞくことだけ。
+    pub fn fill(&mut self, data: &mut [f32], moment: Option<Moment>, speaker: Option<Speaker>) {
         if self.link.asked_to_stop.load(Ordering::Acquire) {
             self.retire();
         }
@@ -376,6 +509,7 @@ impl Renderer {
         let channels = self.channels;
         let left = usize::from(self.link.left.load(Ordering::Relaxed));
         let plan = core.receiver.latest();
+        core.tap.obey(&mut core.engine);
         // 弾いた音は、ここで 1 度だけ受け取る。計画がなければ鳴らせないので、列に残しておく。
         core.events.clear();
         if plan.is_some() {
@@ -399,8 +533,21 @@ impl Renderer {
                 event.offset -= start;
             }
             live = later;
+            if let (Some(side), Some(speaker)) = (&mut core.tap.side, speaker) {
+                let position = core.engine.beat_position();
+                side.clock(
+                    core.engine.position().get(),
+                    speaker.later(start, core.sample_rate),
+                    position.map_or(Beats::ZERO, BeatPosition::beats),
+                );
+            }
             start += frames;
             core.engine.render_live(plan, events, buf);
+            if let Some(side) = &mut core.tap.side {
+                for edge in core.engine.record_edges() {
+                    side.edge(edge);
+                }
+            }
             for (src, dst) in buf
                 .as_chunks::<2>()
                 .0
@@ -413,6 +560,9 @@ impl Renderer {
                     pair.copy_from_slice(src);
                 }
             }
+        }
+        if core.tap.side.as_ref().is_some_and(OutputSide::is_done) {
+            core.tap.give_back();
         }
         if let (Some(plan), Some(adopted), Some(resume)) =
             (plan, core.engine.adopted(), core.engine.resume_point())

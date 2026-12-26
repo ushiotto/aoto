@@ -1,4 +1,4 @@
-//! 版 21 (クリップのエンベロープ) と、その前の版のファイルの関係。壊れたエンベロープを、場所つきで断ること。
+//! 版 22 (クリップのエンベロープ) と、その前の版のファイルの関係。壊れたエンベロープを、場所つきで断ること。
 
 #![cfg(test)]
 
@@ -7,7 +7,7 @@ use aoto_file::format::{decode, encode};
 use aoto_file::validation::validate;
 use serde_json::{json, Value};
 
-const SAMPLE: &str = include_str!("fixtures/v21-envelopes.aoto");
+const SAMPLE: &str = include_str!("fixtures/v22-envelopes.aoto");
 
 fn json_of(text: &str) -> Value {
     serde_json::from_str(text).expect("json")
@@ -19,25 +19,25 @@ fn refusal(file: &Value) -> String {
     checked.expect_err("refused")
 }
 
-/// 版 20 の見本は、どれも、版の番号のほかは何も変わらずに版 21 になる。
+/// 版 21 の見本は、どれも、版の番号のほかは何も変わらずに版 22 になる。
 #[test]
-fn a_version_20_file_is_a_version_21_file_as_it_is() {
+fn a_version_21_file_is_a_version_22_file_as_it_is() {
     let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures");
     let mut seen = 0;
     for entry in std::fs::read_dir(dir).expect("fixtures") {
         let path = entry.expect("entry").path();
         let name = path.file_name().and_then(|name| name.to_str());
-        let Some(name) = name.and_then(|name| name.strip_prefix("v20-")) else {
+        let Some(name) = name.and_then(|name| name.strip_prefix("v21-")) else {
             continue;
         };
         let old = std::fs::read_to_string(&path).expect("old");
-        let new = std::fs::read_to_string(format!("{dir}/v21-{name}")).expect("new");
-        assert_eq!(old.replacen("\"version\":20", "\"version\":21", 1), new);
-        let (old, new) = (decode(&old).expect("20"), decode(&new).expect("21"));
+        let new = std::fs::read_to_string(format!("{dir}/v22-{name}")).expect("new");
+        assert_eq!(old.replacen("\"version\":21", "\"version\":22", 1), new);
+        let (old, new) = (decode(&old).expect("21"), decode(&new).expect("22"));
         assert_eq!(old, new, "{name}");
         seen += 1;
     }
-    assert_eq!(seen, 17);
+    assert_eq!(seen, 18);
 }
 
 #[test]
@@ -62,11 +62,11 @@ fn the_history_of_envelopes_walks_the_same_way_after_the_file() {
     assert!(steps > 40, "{steps}");
 }
 
-/// 版 20 と書いてあるのに、エンベロープがあるファイルは断る。いまのクリップにあっても、履歴の中にだけあっても。
+/// 版 21 と書いてあるのに、エンベロープがあるファイルは断る。いまのクリップにあっても、履歴の中にだけあっても。
 #[test]
-fn a_version_20_file_with_envelopes_is_refused_wherever_they_are() {
+fn a_version_21_file_with_envelopes_is_refused_wherever_they_are() {
     let mut file = json_of(SAMPLE);
-    file["version"] = json!(20);
+    file["version"] = json!(21);
     let error = refusal(&file);
     assert!(
         error.contains("/project/tracks/0/clips/0/envelopes"),
@@ -85,7 +85,7 @@ fn a_version_20_file_with_envelopes_is_refused_wherever_they_are() {
         }
         kinds.insert(change["type"].as_str().expect("type").to_owned());
         for side in ["undo", "redo"] {
-            let mut old = json_of(include_str!("fixtures/v20-history.aoto"));
+            let mut old = json_of(include_str!("fixtures/v21-history.aoto"));
             old["payload"]["history"][side][0]["changes"][0] = change.clone();
             let error = refusal(&old);
             let at = format!("/history/{side}/0/changes/0");

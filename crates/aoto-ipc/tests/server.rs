@@ -146,6 +146,12 @@ impl State {
             Request::JobStatus { .. } | Request::JobCancel { .. } => {
                 rejected("no jobs in this test".to_owned())
             }
+            Request::RecordStart { .. }
+            | Request::RecordStop { .. }
+            | Request::TakeStatus { .. }
+            | Request::TakeList
+            | Request::TakeRecover { .. }
+            | Request::TakeDiscard { .. } => rejected("no takes in this test".to_owned()),
             Request::Quit { .. } => rejected("this test never quits".to_owned()),
             Request::AudioStatus
             | Request::AudioDevices

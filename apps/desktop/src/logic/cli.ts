@@ -159,6 +159,26 @@ export function requestToCli(request: Request): string {
       return liveLine("asset-restore", request.folder === undefined ? [] : [request.folder], optionWords(request));
     case "asset_collect":
       return liveLine("asset-collect", [request.folder], optionWords(request));
+    case "record_start":
+      return liveLine(
+        "record-start",
+        [argument(request.slot.track), argument(request.slot.scene)],
+        optionWords(request),
+      );
+    case "record_stop":
+      return liveLine("record-stop", [], optionWords(request));
+    case "take_status":
+      return liveLine("take-status", [request.take]);
+    case "take_list":
+      return liveLine("take-list", []);
+    case "take_recover":
+      return liveLine(
+        "take-recover",
+        [request.take, argument(request.slot.track), argument(request.slot.scene)],
+        optionWords(request),
+      );
+    case "take_discard":
+      return liveLine("take-discard", [request.take], optionWords(request));
     case "recovery_discard":
       return liveLine("recovery-discard", [request.journal], optionWords(request));
     case "quit":

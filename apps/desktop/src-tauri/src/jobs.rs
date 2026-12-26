@@ -118,9 +118,16 @@ impl AppState {
         // (この仕事を待っている画面に、終わりが届かなくなる)。
         let (result, started) = {
             let mut app = self.app();
+            // 録り終えたテイクを入れる仕事は、アプリが自分で始める: 待っている画面はないので、CLI の仕事と同じに知らせる。
+            let own = app.job_request().filter(|(job, _)| *job == id);
+            let own = own.map(|(job, request)| Started {
+                job,
+                request: request.clone(),
+                from: From::Cli,
+            });
             let result = app.execute(finished);
             let mut started = self.started.lock().unwrap_or_else(PoisonError::into_inner);
-            (result, started.take_if(|started| started.job == id))
+            (result, started.take_if(|started| started.job == id).or(own))
         };
         let Some(Started { request, from, .. }) = started else {
             return Told::Nothing;
@@ -143,13 +150,13 @@ impl AppState {
         }
     }
 
-    /// 進んでいる仕事が片づく (書きかけを消し終える) のを待つ。待つのは `limit` まで。片づいたら `true`。
+    /// 進んでいる仕事と録音が片づく (書きかけを消し終える、テイクを閉じる) のを待つ。待つのは `limit` まで。片づいたら `true`。
     pub fn jobs_settle(&self, limit: Duration) -> bool {
         let started = Instant::now();
         while started.elapsed() < limit {
             if self
                 .app_within(limit.saturating_sub(started.elapsed()))
-                .is_some_and(|app| app.job().is_none())
+                .is_some_and(|app| app.job().is_none() && !app.is_recording())
             {
                 return true;
             }

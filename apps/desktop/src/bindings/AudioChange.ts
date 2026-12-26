@@ -2,6 +2,7 @@
 import type { BufferChoice } from "./BufferChoice";
 import type { ChannelPair } from "./ChannelPair";
 import type { DeviceChoice } from "./DeviceChoice";
+import type { InputChange } from "./InputChange";
 import type { RateChoice } from "./RateChoice";
 
 /**
@@ -9,4 +10,4 @@ import type { RateChoice } from "./RateChoice";
  *
  * 変えたあとの組み合わせをデバイスが受け付けなければ、何も変えずに断る ([`AudioRefusal`])。
  */
-export type AudioChange = { device?: DeviceChoice, sample_rate?: RateChoice, buffer?: BufferChoice, pair?: ChannelPair, };
+export type AudioChange = { device?: DeviceChoice, sample_rate?: RateChoice, buffer?: BufferChoice, pair?: ChannelPair, input?: InputChange, };

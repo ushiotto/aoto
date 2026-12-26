@@ -3,4 +3,4 @@
 /**
  * 何の仕事か。
  */
-export type JobKind = "import" | "locate" | "collect" | "verify" | "unused" | "purge" | "restore" | "save" | "recover";
+export type JobKind = "import" | "locate" | "collect" | "verify" | "unused" | "purge" | "restore" | "save" | "recover" | "take" | "takes";
