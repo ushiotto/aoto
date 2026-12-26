@@ -242,6 +242,9 @@ impl Player {
     }
 
     /// 前のフレームまでに来た音を、押さえている音に加える。何も押さえていないところに来たのなら、離れて持ち続けていた音は、ここまで。
+    ///
+    /// 来た音は、次に何かが起きるまで、ためておく。何を押さえていたところに来たのかは、来たフレームで決まるので、持っている音を変えるものは、
+    /// どれも先にここを通る。
     fn turn(&mut self, frame: SampleFrame) {
         if self.arrived.is_some_and(|arrived| arrived < frame) {
             self.settle();
@@ -260,10 +263,12 @@ impl Player {
             self.held.retain(|own| own.fresh || !own.read);
         }
         // 弾き直した高さは、離れて持ち続けていたほうを捨てる: ループで何度弾いても、持つ音は増えない。
+        // 弾き直したほうは、もう離れていても残す (渡されたフレームで終わるステップ)。
         let fresh = self.held.iter().filter(|own| own.fresh);
         let again = fresh.fold(0u128, |all, own| all | 1 << (own.note.pitch & 127));
-        self.held
-            .retain(|own| !own.is_latched() || again >> (own.note.pitch & 127) & 1 == 0);
+        self.held.retain(|own| {
+            own.fresh || !own.is_latched() || again >> (own.note.pitch & 127) & 1 == 0
+        });
         for own in &mut self.held {
             if own.fresh {
                 own.note.origin.renew(&mut self.last, own.on);
@@ -317,12 +322,20 @@ impl Player {
     }
 
     /// `whose` に当てはまる入力から来た音を、鳴らしているものも、持ち続けているものも、その場で捨てる。
-    fn drop(&mut self, whose: impl Fn(&Origin) -> bool) {
+    fn drop(&mut self, whose: impl Fn(&Origin) -> bool, frame: SampleFrame) {
+        self.turn(frame);
         self.held.retain(|own| !whose(&own.note.origin));
         self.out.retain(|own| !whose(&own.origin));
         if self.out.is_empty() {
             self.off = None;
         }
+    }
+
+    /// ホールドを切った。離れた音は捨てる。まだ読んでいなければ、読むまで待つだけになる。
+    fn let_go(&mut self, frame: SampleFrame) {
+        self.turn(frame);
+        self.held.retain(|own| !own.is_latched() || !own.read);
+        self.held.iter_mut().for_each(Held::unlatch);
     }
 
     /// 次に何かが起きる時刻。
@@ -683,6 +696,8 @@ impl Flow {
 
     /// 書くフレームの番号が飛んだ: 上限の区切りは、新しい番号で数え始める。
     pub(crate) fn renumber(&mut self) {
+        // 来たフレームの番号も、もう比べられない。
+        self.players.iter_mut().for_each(Player::settle);
         (self.intake, self.budget) = (Budget::default(), Budget::default());
     }
 
@@ -889,15 +904,15 @@ impl Flow {
     }
 
     /// 弾いた鍵のうち、`whose` のものから来た音を、すべて捨てる。
-    pub(crate) fn drop_keys(&mut self, whose: Group) {
+    pub(crate) fn drop_keys(&mut self, whose: Group, frame: SampleFrame) {
         let players = self.players.iter_mut();
-        players.for_each(|player| player.drop(|origin| origin.is_of(whose)));
+        players.for_each(|player| player.drop(|origin| origin.is_of(whose), frame));
     }
 
     /// クリップから来た音を、すべて捨てる。
-    pub(crate) fn drop_clip(&mut self) {
+    pub(crate) fn drop_clip(&mut self, frame: SampleFrame) {
         for player in &mut self.players {
-            player.drop(Origin::is_clip);
+            player.drop(Origin::is_clip, frame);
             // 前のクリップの音の時刻は、入り直す先では意味を持たない。
             player.last[0] = i64::MIN;
         }
@@ -925,8 +940,7 @@ impl Flow {
     ) {
         for (player, part) in self.players.iter_mut().zip(&chain.arps) {
             if !part.arp.hold {
-                player.held.retain(|own| !own.is_latched() || !own.read);
-                player.held.iter_mut().for_each(Held::unlatch);
+                player.let_go(frame);
             }
         }
         let Some((clip, position)) = clip else {
