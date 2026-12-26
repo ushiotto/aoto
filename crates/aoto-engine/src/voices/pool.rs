@@ -591,7 +591,6 @@ impl Pool {
         let next = match tail {
             // 鳴っていないものは、消すものがない。
             _ if slot.fresh => reel.swap(patch),
-            _ if reel.is_spent() => reel.recut(patch, false, tuning),
             Some((place, tail)) => {
                 *tail = slot
                     .voice

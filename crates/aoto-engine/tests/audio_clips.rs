@@ -570,10 +570,15 @@ fn a_tempo_change_moves_the_grid_and_not_the_sound() {
 #[test]
 fn an_ended_sound_stays_ended_until_the_next_lap() {
     let mut studio = with_clip(mono(noise(6, 12_000)), 2.0);
-    studio.run(&[launch(1)]);
+    studio.run(&[region(0, 6_000), launch(1)]);
     let mut engine = Engine::new(SR);
     let _ = render(&mut engine, &studio.plan(), 13_000);
+    let [span, looped] = around(100, 11_500);
     let edits = [
+        // まだ続きのある区間に延ばしても、ループを入れても。
+        region(0, 12_000),
+        span,
+        looped,
         Command::TempoSet { bpm: 240.0 },
         region(10, 11_000),
         region(0, 12_000),
@@ -601,7 +606,8 @@ fn an_edit_is_heard_at_once_without_a_step() {
             1.0,
             2.0,
         ),
-        ("region", vec![region(3_000, 95_000)], 1.0, 1.0),
+        // 波の周期 (500 フレーム) の倍数でないだけ動かす: 位置がずれれば、音もずれる。
+        ("region", vec![region(3_110, 95_000)], 1.0, 1.0),
         ("start", vec![begin(50_000)], 1.0, 1.0),
         ("loop ahead", around(2_000, 90_000).to_vec(), 1.0, 1.0),
     ];
@@ -749,15 +755,11 @@ fn the_first_device_of_the_chain_shapes_the_sound() {
     let mut studio = with_clip(mono(noise(18, 20_000)), 2.0);
     studio.run(&[launch(1)]);
     let dry = play(&studio, 10_000);
-    let devices = studio.session.project().tracks[TRACK - 1].devices.clone();
-    let gain = devices
-        .iter()
-        .position(|device| device.kind() == aoto_core::DeviceKind::Gain);
     studio.run(&[
-        Command::DeviceMove {
+        Command::DeviceInsert {
             track: TRACK.into(),
-            device: (gain.expect("a gain") + 1).into(),
             position: 1,
+            kind: aoto_core::DeviceKind::Gain,
         },
         Command::DeviceSetParam {
             track: TRACK.into(),

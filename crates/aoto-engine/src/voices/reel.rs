@@ -91,11 +91,6 @@ impl Reel {
         self.sampler.is_released() && self.sampler.done()
     }
 
-    /// 音が鳴り終わっているか (周の終わりを待っているだけ)。
-    pub(super) fn is_spent(&self) -> bool {
-        self.sampler.done()
-    }
-
     /// 次の `out.len()` フレームを足す。返すのは、音を足したフレーム数。
     pub(super) fn render(&mut self, mut fade: Option<&mut Fade>, out: &mut [Frame]) -> usize {
         let rising = usize::try_from(self.entry.left()).unwrap_or(usize::MAX);
