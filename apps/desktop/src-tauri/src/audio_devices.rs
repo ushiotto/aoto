@@ -634,7 +634,7 @@ pub mod mock {
         inputs: Vec<InputDevice>,
         input: Option<Arc<InputSlot>>,
         permission: Permission,
-        /// 許可を待っているあいだに、取っ手を捨てられた入力。
+        /// 取っ手を捨てられたのに、まだ壊されていない入力 (許可を待っているあいだか、[`Mock::linger`])。
         abandoned: Vec<Arc<InputSlot>>,
         /// これまでに開こうとした入力の数と、前のものがあるのに開こうとした数 (0 のはず)。
         inputs_opened: usize,
@@ -975,9 +975,19 @@ pub mod mock {
         /// 取っ手を捨てられた流れのコールバックを、ここ (呼んだスレッド) で壊す。壊すときに、確保も解放も起きない
         /// こと (コールバックが持っていたものは、制御側が引き取っている) を確かめる。返すのは、壊した数。
         pub fn release(&self) -> usize {
-            let lingering = std::mem::take(&mut self.state().lingering);
+            let (lingering, inputs) = {
+                let mut state = self.state();
+                (
+                    std::mem::take(&mut state.lingering),
+                    std::mem::take(&mut state.abandoned),
+                )
+            };
             for slot in &lingering {
                 slot.destroy(true);
+            }
+            for slot in inputs {
+                let listener = slot.listener.lock().expect("lock").take();
+                assert_no_alloc::assert_no_alloc(|| drop(listener));
             }
             lingering.len()
         }
@@ -1103,7 +1113,7 @@ pub mod mock {
             let closed = {
                 let mut state = self.0.lock().expect("lock");
                 let input = state.input.take();
-                if state.permission == Permission::Asking {
+                if state.permission == Permission::Asking || state.linger {
                     state.abandoned.extend(input);
                     return;
                 }
