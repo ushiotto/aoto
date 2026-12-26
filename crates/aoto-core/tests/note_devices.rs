@@ -122,14 +122,22 @@ fn note_devices_live_before_the_instrument_and_effects_after_it() {
     ] {
         assert_eq!(refused(&mut session, &command), error, "{command:?}");
     }
-    // リターンとグループは、ノートを鳴らさない。
+    // オーディオトラック・リターン・グループは、ノートを鳴らさない。
     let name = "x".to_owned();
     run(&mut session, &Command::ReturnAdd { name });
     let name = "x".to_owned();
     run(&mut session, &Command::GroupAdd { name });
-    for track in [2, 3] {
-        let error = refused(&mut session, &insert(track, 1, DeviceKind::Chord));
-        assert_eq!(error, CommandError::Chain(ChainError::NoPlaceForNotes));
+    let name = "x".to_owned();
+    run(&mut session, &Command::AudioTrackAdd { name });
+    for track in [2, 3, 4] {
+        for kind in [
+            DeviceKind::Scale,
+            DeviceKind::Chord,
+            DeviceKind::Arpeggiator,
+        ] {
+            let error = refused(&mut session, &insert(track, 1, kind));
+            assert_eq!(error, CommandError::Chain(ChainError::NoPlaceForNotes));
+        }
     }
 }
 

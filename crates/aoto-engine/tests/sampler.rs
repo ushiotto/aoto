@@ -892,7 +892,7 @@ fn a_retuned_note_keeps_its_place() {
     let mut engine = Engine::new(SR);
     let mut out = render(&mut engine, &studio.plan(), 1_111);
     let clip = studio.session.project().tracks[0].clips[0].as_ref();
-    let note = clip.expect("clip").notes[0].id;
+    let note = clip.expect("clip").notes()[0].id;
     studio.run(&[Command::NoteMove {
         track: 1.into(),
         scene: 1.into(),
@@ -1008,6 +1008,33 @@ fn a_note_entered_after_minutes_reads_the_right_frame() {
     for (n, x) in out.iter().enumerate().skip(500) {
         let expected = (std::f64::consts::TAU * (n as f64) / cycle).sin();
         assert!((x - expected).abs() < 1e-4, "{n}: {x} {expected}");
+    }
+}
+
+/// いちばん速い読み方と、いちばん遅いテンポのいちばん長いノートの奥からでも、位置の計算はあふれない。鳴りきった音は鳴らない。
+#[test]
+fn a_position_at_the_limits_never_overflows() {
+    for (rate, key, looped) in [(8_000, 127, false), (8_000, 127, true), (192_000, 0, true)] {
+        let mut studio = Studio::playing(
+            sound(192_000, &[vec![0.5; 4_000]]),
+            1_024.0,
+            &[(key, 0.0, 1_024.0, 127)],
+        );
+        studio.set(ParamId::SmpRoot, if key == 0 { 127.0 } else { 0.0 });
+        if looped {
+            studio.set(ParamId::SmpLoop, ON);
+        }
+        studio.run(&[Command::TempoSet { bpm: 20.0 }]);
+        let mut engine = Engine::new(rate);
+        let mut out = render(&mut engine, &studio.plan_at(rate), 1_000);
+        studio.run(&[Command::TransportSeek {
+            position: aoto_core::SongPosition::from(1_023.0),
+        }]);
+        out.extend(render(&mut engine, &studio.plan_at(rate), 1_000));
+        let peak = out.iter().map(|frame| frame[0].abs()).fold(0.0, f32::max);
+        // 頭出しで、前の音の消え際 (0.5) と新しい音 (0.5) が重なる。
+        assert!(peak < 1.1, "{rate} {key} {looped}: {peak}");
+        assert_eq!(engine.census().sounding > 0, looped, "{rate} {key}");
     }
 }
 

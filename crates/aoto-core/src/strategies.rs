@@ -8,8 +8,8 @@ use proptest::prelude::*;
 
 use crate::ids::Raw;
 use crate::{
-    AssetId, AssetRef, AssetSource, ChainPart, ClipId, ClipRef, Command, DeviceId, DeviceKind,
-    DeviceRef, EmptySlots, FollowDeed, FollowUnit, Identity, Instrument, LaunchMode,
+    AssetId, AssetRef, AssetSource, ChainPart, ClipId, ClipParam, ClipRef, Command, DeviceId,
+    DeviceKind, DeviceRef, EmptySlots, FollowDeed, FollowUnit, Identity, Instrument, LaunchMode,
     LaunchQuantize, MapControl, MapSource, MapTarget, MapTargetRef, MappingId, MappingRef,
     MixParam, NoteId, NoteRef, ParamId, ParamValue, Range, Ref, SceneId, SceneRef, SongPosition,
     TrackId, TrackRef, LEGACY_CHAIN,
@@ -191,6 +191,62 @@ fn asset_source() -> impl Strategy<Value = Box<AssetSource>> {
         })
 }
 
+/// アセットのフレーム。[`asset_source`] の長さの、少し外まで。
+fn frame() -> impl Strategy<Value = u64> {
+    prop_oneof![20 => 0u64..22, 1 => Just(u64::MAX)]
+}
+
+/// オーディオクリップの値に書く数。表の範囲の少し外まで、端と、0 と -0.0 を含む。
+fn clip_value(param: ClipParam) -> impl Strategy<Value = f32> {
+    let descriptor = param.descriptor();
+    let (min, max) = (descriptor.min, descriptor.max);
+    let margin = (max - min) * 0.25;
+    prop_oneof![
+        8 => min - margin..max + margin,
+        2 => prop::sample::select(vec![min, max, 0.0, -0.0]),
+    ]
+}
+
+/// オーディオトラックを足し、クリップを置き、鳴らし方を変える編集。宛先は、足したもの (デモのうしろ) に当たりやすくしてある。
+pub fn audio_clips() -> impl Strategy<Value = Command> {
+    let on = || prop_oneof![6 => (7usize..9).prop_map(Ref::Position), 1 => track()];
+    let at = || prop_oneof![6 => (1usize..3).prop_map(|scene| ClipRef::Scene(Ref::Position(scene))), 1 => clip()];
+    let row = || prop_oneof![6 => (1usize..3).prop_map(Ref::Position), 1 => scene()];
+    let sound = any_value::<ClipParam>().prop_flat_map(|param| (Just(param), clip_value(param)));
+    prop_oneof![
+        3 => "[a-z]{1,6}".prop_map(|name| Command::AudioTrackAdd { name }),
+        3 => asset_source().prop_map(|source| Command::AssetAdd { source }),
+        6 => (on(), row(), 1usize..3, prop::option::of("[a-z]{1,6}")).prop_map(
+            |(track, scene, asset, name)| Command::ClipSetAudio {
+                track,
+                scene,
+                asset: Ref::Position(asset),
+                name,
+            }
+        ),
+        3 => (on(), at(), frame(), frame()).prop_map(|(track, scene, start, end)| {
+            Command::ClipSetRegion { track, scene, start, end }
+        }),
+        2 => (on(), at(), frame())
+            .prop_map(|(track, scene, frame)| Command::ClipSetStart { track, scene, frame }),
+        3 => (on(), at(), frame(), frame()).prop_map(|(track, scene, start, end)| {
+            Command::ClipSetLoop { track, scene, start, end }
+        }),
+        2 => (on(), at(), any::<bool>()).prop_map(|(track, scene, enabled)| {
+            Command::ClipSetLoopEnabled { track, scene, enabled }
+        }),
+        5 => (on(), at(), sound).prop_map(|(track, scene, (param, value))| {
+            Command::ClipSetSound { track, scene, param, value }
+        }),
+        1 => (on(), at()).prop_map(|(track, scene)| Command::ClipClear { track, scene }),
+        1 => (on(), at(), 0.1f64..9.0)
+            .prop_map(|(track, scene, beats)| Command::ClipSetLength { track, scene, beats }),
+        1 => (on(), at(), note(), 0u8..140).prop_map(|(track, scene, note, velocity)| {
+            Command::NoteSetVelocity { track, scene, note, velocity }
+        }),
+    ]
+}
+
 /// すべての編集コマンド (Undo / Redo を除く) を、通るものも通らないものも含めて作る。
 /// Command に編集の variant を足したら、ここにも足す。再生の variant なら [`runtime`] に足す
 /// (足し忘れは `the_strategies_generate_every_command_in_its_own_class` が失敗して教えてくれる)。
@@ -201,6 +257,7 @@ pub fn edit() -> impl Strategy<Value = Command> {
         10 => sound_and_notes().boxed(),
         2 => routing().boxed(),
         1 => mapping().boxed(),
+        2 => audio_clips().boxed(),
     ]
 }
 
@@ -266,7 +323,7 @@ pub fn mapping() -> impl Strategy<Value = Command> {
     ]
 }
 
-/// [`routing`] のほかの編集すべて。
+/// [`routing`] と [`audio_clips`] のほかの編集すべて。
 fn sound_and_notes() -> impl Strategy<Value = Command> {
     let name = "[a-z]{1,6}";
     prop_oneof![
@@ -528,6 +585,21 @@ pub fn gesture() -> impl Strategy<Value = Option<String>> {
         1 => Just(Some(String::new())),
         1 => Just(Some("x".repeat(crate::MAX_GESTURE_BYTES + 1))),
     ]
+}
+
+/// オーディオクリップ (ファイルの版 17 から) のコマンドか。古い版の形にするテストが、除くために使う。
+#[must_use]
+pub const fn needs_audio_clips(command: &Command) -> bool {
+    matches!(
+        command,
+        Command::AudioTrackAdd { .. }
+            | Command::ClipSetAudio { .. }
+            | Command::ClipSetRegion { .. }
+            | Command::ClipSetStart { .. }
+            | Command::ClipSetLoop { .. }
+            | Command::ClipSetLoopEnabled { .. }
+            | Command::ClipSetSound { .. }
+    )
 }
 
 /// サンプラー (ファイルの版 13 から) の設定を書くコマンドか。古い版の形にするテストが、除くために使う。

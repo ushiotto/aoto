@@ -128,7 +128,7 @@ test("src/parameters.ts only re-exports the generated parameter table", () => {
   ).toEqual([
     'export { CHAIN_PARTS } from "./bindings/CHAIN_PARTS";',
     'export { LATENCY_FRAMES } from "./bindings/LATENCY_FRAMES";',
-    'export { CHOICES, MIX_PARAMETERS, PARAMETERS } from "./bindings/PARAMETERS";',
+    'export { CHOICES, CLIP_PARAMETERS, MIX_PARAMETERS, PARAMETERS } from "./bindings/PARAMETERS";',
     'export { SAMPLE_JOIN } from "./bindings/SAMPLE_JOIN";',
     'export { SCALES } from "./bindings/SCALES";',
   ]);

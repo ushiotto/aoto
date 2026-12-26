@@ -48,9 +48,6 @@ const WINDOW_ONLY: &[&str] = &[
     "DeviceSettings",
     "SamplerSettings",
     "CompressorSettings",
-    "ChordSettings",
-    "ArpeggiatorSettings",
-    "ScaleSettings",
     // (`Request` の `audio_set` の項目、`AudioStatus` の状態。)
     "AudioChange",
     "AudioState",

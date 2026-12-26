@@ -671,10 +671,12 @@ impl Project {
     pub fn map_target(&self, target: MapTargetRef) -> Result<MappedTo, CommandError> {
         let needs_clips = matches!(
             target,
-            MapTarget::ClipLaunch { .. } | MapTarget::TrackStop { .. } | MapTarget::TrackArm { .. }
+            MapTarget::ClipLaunch { .. } | MapTarget::TrackStop { .. }
         );
         let track = |track: TrackRef| {
-            let found = if needs_clips {
+            let found = if matches!(target, MapTarget::TrackArm { .. }) {
+                self.instrument_track(track)?
+            } else if needs_clips {
                 self.clip_track(track)?
             } else {
                 self.track(track)?

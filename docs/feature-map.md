@@ -13,7 +13,7 @@
 | `section.column` | Workspace › Desk › SessionGrid › TrackColumn |
 | `section.column.scenes` | Workspace › Desk › SessionGrid › SceneColumn |
 | `section.roll` | Workspace › Desk › PianoRoll › ClipEditor |
-| `section.follow-panel.launch` | Workspace › Desk › PianoRoll › ClipEditor › RollToolbar › FollowControls › FollowPanel |
+| `section.follow-panel.launch` | Workspace › Desk › PianoRoll › ClipEditor › RollToolbar › ClipBar › FollowControls › FollowPanel |
 | `section.chain` | Workspace › Desk › TrackPanel |
 | `section.prefs` | Workspace › Preferences |
 | `footer.status` | Workspace › StatusBar |
@@ -81,15 +81,15 @@
 | Workspace › Desk › SessionGrid › SceneColumn › MasterStrip › AddButton | button | `+ Group` | クリック | `group_add` |
 | Workspace › Desk › SessionGrid › SceneColumn › MasterStrip › Stepper | button | `マスターの音量を下げる` | クリック | `master_set_volume` |
 | Workspace › Desk › SessionGrid › SceneColumn › MasterStrip › Stepper | button | `マスターの音量を上げる` | クリック | `master_set_volume` |
-| Workspace › Desk › PianoRoll › ClipEditor › RollToolbar › FollowControls | button | `フォローアクション` | クリック | — (画面の中だけ) |
-| Workspace › Desk › PianoRoll › ClipEditor › RollToolbar › FollowControls › Choice | combobox | `このクリップの起動が待つ境界` | 選択 | `clip_set_launch_quantize` |
-| Workspace › Desk › PianoRoll › ClipEditor › RollToolbar › FollowControls › Choice | combobox | `鳴っているときの起動` | 選択 | `clip_set_launch_mode` |
-| Workspace › Desk › PianoRoll › ClipEditor › RollToolbar › FollowControls | button | `表示を 1 オクターブ下げる` | クリック | — (画面の中だけ) |
-| Workspace › Desk › PianoRoll › ClipEditor › RollToolbar › FollowControls | button | `表示を 1 オクターブ上げる` | クリック | — (画面の中だけ) |
-| Workspace › Desk › PianoRoll › ClipEditor › RollToolbar › FollowControls | button | `長さ ÷2` | クリック | `clip_set_length` |
-| Workspace › Desk › PianoRoll › ClipEditor › RollToolbar › FollowControls | button | `長さ ×2` | クリック | `clip_set_length` |
-| Workspace › Desk › PianoRoll › ClipEditor › RollToolbar › FollowControls | button | `全消去` | クリック | `notes_clear` |
-| Workspace › Desk › PianoRoll › ClipEditor › RollToolbar › FollowControls | button | `クリップ削除` | クリック | `clip_clear` |
+| Workspace › Desk › PianoRoll › ClipEditor › RollToolbar › ClipBar › FollowControls | button | `フォローアクション` | クリック | — (画面の中だけ) |
+| Workspace › Desk › PianoRoll › ClipEditor › RollToolbar › ClipBar › FollowControls › Choice | combobox | `このクリップの起動が待つ境界` | 選択 | `clip_set_launch_quantize` |
+| Workspace › Desk › PianoRoll › ClipEditor › RollToolbar › ClipBar › FollowControls › Choice | combobox | `鳴っているときの起動` | 選択 | `clip_set_launch_mode` |
+| Workspace › Desk › PianoRoll › ClipEditor › RollToolbar › ClipBar › FollowControls | button | `表示を 1 オクターブ下げる` | クリック | — (画面の中だけ) |
+| Workspace › Desk › PianoRoll › ClipEditor › RollToolbar › ClipBar › FollowControls | button | `表示を 1 オクターブ上げる` | クリック | — (画面の中だけ) |
+| Workspace › Desk › PianoRoll › ClipEditor › RollToolbar › ClipBar › FollowControls | button | `長さ ÷2` | クリック | `clip_set_length` |
+| Workspace › Desk › PianoRoll › ClipEditor › RollToolbar › ClipBar › FollowControls | button | `長さ ×2` | クリック | `clip_set_length` |
+| Workspace › Desk › PianoRoll › ClipEditor › RollToolbar › ClipBar › FollowControls | button | `全消去` | クリック | `notes_clear` |
+| Workspace › Desk › PianoRoll › ClipEditor › RollToolbar › ClipBar › FollowControls | button | `クリップ削除` | クリック | `clip_clear` |
 | Workspace › Desk › PianoRoll › ClipEditor › NoteGrid | button | `<pitch> 1 拍目のノート。クリックで削除、ドラッグで移動` | クリック | `note_remove` |
 | Workspace › Desk › PianoRoll › ClipEditor › NoteGrid | button | `<pitch> 1 拍目のノート。クリックで削除、ドラッグで移動` | ドラッグ | `note_move` |
 | Workspace › Desk › PianoRoll › ClipEditor › NoteGrid | button | `<pitch> 1 拍目のノート。クリックで削除、ドラッグで移動` | 右端をドラッグ | `note_set_length` |
@@ -137,14 +137,14 @@
 | Workspace › Preferences › Mappings › Row › MappingRange | button | `<mapping> の向きを逆にする` | クリック | `mapping_set_range` |
 | Workspace › Preferences › Mappings › Row | button | `<mapping> の割り当てを消す` | クリック | `mapping_remove` |
 | Workspace › Preferences › Mappings | combobox | `画面に部品のない操作を選ぶ` | 選択 | `midi_learn` |
-| Workspace › Desk › PianoRoll › ClipEditor › RollToolbar › FollowControls › FollowPanel › Choice | combobox | `フォローアクション A` | 選択 | `clip_set_follow` |
-| Workspace › Desk › PianoRoll › ClipEditor › RollToolbar › FollowControls › FollowPanel › Choice | combobox | `フォローアクション A` | 「なし」を選択 | `clip_clear_follow` |
-| Workspace › Desk › PianoRoll › ClipEditor › RollToolbar › FollowControls › FollowPanel › Stepper | button | `フォローアクション A の割合を下げる` | クリック | `clip_set_follow` |
-| Workspace › Desk › PianoRoll › ClipEditor › RollToolbar › FollowControls › FollowPanel › Stepper | button | `フォローアクション A の割合を上げる` | クリック | `clip_set_follow` |
-| Workspace › Desk › PianoRoll › ClipEditor › RollToolbar › FollowControls › FollowPanel › Choice | combobox | `フォローアクション B` | 選択 | `clip_set_follow` |
-| Workspace › Desk › PianoRoll › ClipEditor › RollToolbar › FollowControls › FollowPanel › Stepper | button | `フォローアクションの間隔を下げる` | クリック | `clip_set_follow` |
-| Workspace › Desk › PianoRoll › ClipEditor › RollToolbar › FollowControls › FollowPanel › Stepper | button | `フォローアクションの間隔を上げる` | クリック | `clip_set_follow` |
-| Workspace › Desk › PianoRoll › ClipEditor › RollToolbar › FollowControls › FollowPanel › Choice | combobox | `フォローアクションの間隔の単位` | 選択 | `clip_set_follow` |
+| Workspace › Desk › PianoRoll › ClipEditor › RollToolbar › ClipBar › FollowControls › FollowPanel › Choice | combobox | `フォローアクション A` | 選択 | `clip_set_follow` |
+| Workspace › Desk › PianoRoll › ClipEditor › RollToolbar › ClipBar › FollowControls › FollowPanel › Choice | combobox | `フォローアクション A` | 「なし」を選択 | `clip_clear_follow` |
+| Workspace › Desk › PianoRoll › ClipEditor › RollToolbar › ClipBar › FollowControls › FollowPanel › Stepper | button | `フォローアクション A の割合を下げる` | クリック | `clip_set_follow` |
+| Workspace › Desk › PianoRoll › ClipEditor › RollToolbar › ClipBar › FollowControls › FollowPanel › Stepper | button | `フォローアクション A の割合を上げる` | クリック | `clip_set_follow` |
+| Workspace › Desk › PianoRoll › ClipEditor › RollToolbar › ClipBar › FollowControls › FollowPanel › Choice | combobox | `フォローアクション B` | 選択 | `clip_set_follow` |
+| Workspace › Desk › PianoRoll › ClipEditor › RollToolbar › ClipBar › FollowControls › FollowPanel › Stepper | button | `フォローアクションの間隔を下げる` | クリック | `clip_set_follow` |
+| Workspace › Desk › PianoRoll › ClipEditor › RollToolbar › ClipBar › FollowControls › FollowPanel › Stepper | button | `フォローアクションの間隔を上げる` | クリック | `clip_set_follow` |
+| Workspace › Desk › PianoRoll › ClipEditor › RollToolbar › ClipBar › FollowControls › FollowPanel › Choice | combobox | `フォローアクションの間隔の単位` | 選択 | `clip_set_follow` |
 | Workspace › Desk › TrackPanel › ChainFace › ChainList › DeviceCard › DeviceHead | button | `<track> 1 Scale を並べ替える` | 上下にドラッグ | — (画面の中だけ) |
 | Workspace › Desk › TrackPanel › ChainFace › ChainList › DeviceCard › DeviceHead | button | `<track> 1 Scale` | クリック | — (画面の中だけ) |
 | Workspace › Desk › TrackPanel › ChainFace › ChainList › DeviceCard › DeviceHead | button | `<track> 1 Scale をバイパスする` | クリック | `device_set_bypass` |

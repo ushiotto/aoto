@@ -1403,6 +1403,107 @@ fn sampler_voices_cost_the_callback_no_allocation_and_no_free() {
     assert_eq!(engine.census().sounding, 0);
 }
 
+/// オーディオクリップも同じ: 値を変えられ (そのたびに、鳴っている発音を取り替える)、起動し直され、別の音に差し替えられ、消され、
+/// 音を置き場から手放されても、コールバックは確保も解放もしない。
+#[test]
+fn audio_clips_cost_the_callback_no_allocation_and_no_free() {
+    use aoto_core::{ClipParam, ClipRef};
+    use sampler_support::{sound, Studio, SR};
+
+    let (track, scene) = (2.into(), ClipRef::from(1));
+    let mut studio = Studio::new(4.0, &[]);
+    studio.run(&[
+        Command::AudioTrackAdd {
+            name: "Loops".to_owned(),
+        },
+        Command::LaunchSetQuantize {
+            quantize: aoto_core::LaunchQuantize::None,
+        },
+    ]);
+    let (mut sender, mut receiver) = exchange(Capacity::of::<4>());
+    let mut engine = Engine::new(SR);
+    let mut out = vec![0.0_f32; 257 * 2];
+    let (mut heard, mut evicted) = (0, 0);
+    for round in 0..60_u16 {
+        let edits = match round % 6 {
+            0 => {
+                let frames = 20_000 + usize::from(round) * 7;
+                let asset = studio.add(sound(
+                    SR,
+                    &vec![vec![0.1; frames]; 1 + usize::from(round / 6 % 2)],
+                ));
+                vec![
+                    Command::ClipSetAudio {
+                        track,
+                        scene: 1.into(),
+                        asset: asset.into(),
+                        name: None,
+                    },
+                    Command::ClipLaunch { track, scene },
+                ]
+            }
+            1 => vec![Command::ClipSetLoopEnabled {
+                track,
+                scene,
+                enabled: true,
+            }],
+            2 => vec![Command::ClipSetSound {
+                track,
+                scene,
+                param: ClipParam::Transpose,
+                value: 24.0,
+            }],
+            3 => vec![Command::ClipSetLength {
+                track,
+                scene,
+                beats: 0.05,
+            }],
+            4 => vec![Command::ClipSetRegion {
+                track,
+                scene,
+                start: 50,
+                end: 5_000,
+            }],
+            _ => vec![Command::ClipClear { track, scene }],
+        };
+        studio.run(&edits);
+        sender.send(studio.plan());
+        assert_no_alloc(|| {
+            for _ in 0..10 {
+                callback(&mut receiver, &mut engine, &mut out);
+            }
+        });
+        heard += usize::from(out.iter().any(|x| *x != 0.0));
+        sender.reclaim();
+        let (before, limit) = (studio.shelf.bytes(), studio.shelf.limit());
+        let kept = (0..200).find(|kept| studio.shelf.make_room(limit - kept * 50_000).is_ok());
+        assert!(kept.is_some());
+        evicted += usize::from(studio.shelf.bytes() < before);
+    }
+    assert!(heard >= 40, "{heard}");
+    assert!(evicted >= 5, "{evicted}");
+
+    // 鳴っている途中でトラックごと消しても、戻しても。しまってあった発音は、また使える。
+    let asset = studio.add(sound(SR, &[vec![0.1; 40_000]]));
+    studio.run(&[Command::ClipSetAudio {
+        track,
+        scene: 1.into(),
+        asset: asset.into(),
+        name: None,
+    }]);
+    for _ in 0..3 {
+        studio.run(&[Command::ClipLaunch { track, scene }]);
+        sender.send(studio.plan());
+        assert_no_alloc(|| callback(&mut receiver, &mut engine, &mut out));
+        assert!(out.iter().any(|x| *x != 0.0));
+        studio.run(&[Command::TrackRemove { track }]);
+        sender.send(studio.plan());
+        assert_no_alloc(|| callback(&mut receiver, &mut engine, &mut out));
+        studio.run(&[Command::Undo]);
+        sender.reclaim();
+    }
+}
+
 /// 弾いたサンプラーの音も同じ: 離したあとのワンショットを横取りしても、止めても、音を外した計画に替わっても、確保も解放もしない。
 #[test]
 fn played_sampler_notes_never_allocate_or_free() {

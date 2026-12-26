@@ -208,7 +208,7 @@ fn occurrences(clip: &Clip, until: u64) -> Vec<Occurrence> {
     let mut all = Vec::new();
     for pass in 0..=until / length {
         let base = pass * length;
-        for (index, note) in clip.notes.iter().enumerate() {
+        for (index, note) in clip.notes().iter().enumerate() {
             let start = round(note.start);
             let end = (start + round(note.length).max(1)).min(length);
             if start < length && base + start < until {
@@ -581,7 +581,7 @@ fn compare(
             block,
             reference.tick(0),
             reference.chain,
-            reference.clip.notes
+            reference.clip.notes()
         );
     }
     Ok(())

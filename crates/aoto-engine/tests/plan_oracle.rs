@@ -182,7 +182,7 @@ fn every_partition_of_the_adversarial_clip_matches_an_oracle_that_shares_no_engi
     let ids: Vec<NoteId> = session.project().tracks[0].clips[0]
         .as_ref()
         .expect("clip")
-        .notes
+        .notes()
         .iter()
         .map(|note| note.id)
         .collect();

@@ -448,12 +448,12 @@ fn notes_are_found_by_id() {
     let clip = clip_of(&session);
     let plan = ClipPlan::new(clip, 403);
     assert_eq!(plan.id(), clip.id);
-    for (index, note) in clip.notes.iter().enumerate() {
+    for (index, note) in clip.notes().iter().enumerate() {
         assert_eq!(plan.find(note.id), Some(index));
         let planned = plan.note(index).expect("note");
         assert_eq!((planned.id, planned.pitch), (note.id, note.pitch));
     }
     let other = self::session(1.0, &[(0.0, 1.0); 9], 120.0);
-    let stranger = clip_of(&other).notes[8].id;
+    let stranger = clip_of(&other).notes()[8].id;
     assert_eq!(plan.find(stranger), None);
 }

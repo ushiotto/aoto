@@ -116,7 +116,11 @@ fn clip_of(session: &Session) -> &Clip {
 }
 
 fn note_ids(session: &Session) -> Vec<NoteId> {
-    clip_of(session).notes.iter().map(|note| note.id).collect()
+    clip_of(session)
+        .notes()
+        .iter()
+        .map(|note| note.id)
+        .collect()
 }
 
 fn held(engine: &Engine) -> Vec<NoteId> {
@@ -490,7 +494,7 @@ fn should_sound(
     // クリップの頭から数えた位置。
     let position = i128::from(position) - i128::from(active.origin.ticks());
     let position = u64::try_from(position).expect("曲は、鳴っているクリップの頭より前にない");
-    let notes = playing.notes.iter().take(MAX_NOTES_PER_CLIP);
+    let notes = playing.notes().iter().take(MAX_NOTES_PER_CLIP);
     // アルペジエーターのあるトラックは、ノートそのものではなく、ステップの音を鳴らす (どの音かは `tests/notes.rs`)。
     let arpeggiated = track
         .devices
@@ -739,7 +743,7 @@ fn after_a_follow_action_only_the_notes_of_the_clip_it_moved_to_are_held() {
     };
     let without = edited(&session, &[gone]);
     let clips = session.project().tracks[0].clips.iter().flatten();
-    let clips: Vec<_> = clips.map(|clip| (clip.id, clip.notes[0].id)).collect();
+    let clips: Vec<_> = clips.map(|clip| (clip.id, clip.notes()[0].id)).collect();
     let mut engine = Engine::new(SR);
     // 1 拍は 24,000 フレーム。
     for (now, frames, sounding) in [
@@ -1302,7 +1306,7 @@ proptest! {
             .ticks();
         let base = position.div_ceil(loop_ticks).saturating_sub(1) * loop_ticks;
         let mut expected: Vec<(u64, usize, NoteId)> = clip
-            .notes
+            .notes()
             .iter()
             .enumerate()
             .filter_map(|(index, note)| {

@@ -3,6 +3,7 @@
 import type { DeviceId, Project, RefusedTargets, Track, TrackId, TrackRole, View } from "../types";
 import { MIX_PARAMETERS } from "../parameters";
 import type { Intent, ScreenCommand } from "./action";
+import { hasClips } from "./clips";
 import { exact } from "./paramValue";
 import { formatTrackNumber } from "./trackCommands";
 
@@ -142,9 +143,12 @@ export interface Route {
 
 const MASTER = "Master";
 
+/** リターンかグループがあるか。なければ、音の行き先はマスターだけ。 */
+export const isRouted = (tracks: readonly Track[]): boolean => tracks.some((track) => !hasClips(track));
+
 /** `track` の行き先。リターンもグループもないプロジェクトでは、行き先は 1 つしかないので、null (何も出さない)。 */
 export function routeOf(tracks: readonly Track[], track: Track): Route | null {
-  if (tracks.every(({ role }) => role === "track")) return null;
+  if (!isRouted(tracks)) return null;
   const labels = labelsOf(tracks);
   const names = [...groupsAround(tracks, track).map(({ id, name }) => labels.get(id) ?? name), MASTER];
   return { depth: names.length - 1, output: names[0] ?? MASTER, path: names.join(" → "), sends: track.sends.length };

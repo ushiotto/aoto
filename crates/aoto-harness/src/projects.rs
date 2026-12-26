@@ -5,10 +5,11 @@ use std::cell::Cell;
 use std::io::{BufReader, Read};
 
 use aoto_core::{
-    ArpStyle, BandSwitch, Command, CommandError, DelayMode, DelaySync, Detector, DeviceKind,
-    DeviceSettings, Distortion, Filter, FollowDeed, FollowUnit, Instrument, InvalidProject,
-    LaunchQuantize, ParamId, ParamValue, SampleMode, SatShape, ScaleRoot, ScaleType, Session,
-    MAX_DEVICES_PER_TRACK, MAX_GROUP_DEPTH, MAX_NOTES_PER_CLIP, MAX_RETURNS, MAX_TRACKS,
+    ArpStyle, BandSwitch, ClipParam, ClipRef, Command, CommandError, DelayMode, DelaySync,
+    Detector, DeviceKind, DeviceSettings, Distortion, Filter, FollowDeed, FollowUnit, Instrument,
+    InvalidProject, LaunchQuantize, ParamId, ParamValue, SampleMode, SatShape, ScaleRoot,
+    ScaleType, Session, MAX_DEVICES_PER_TRACK, MAX_GROUP_DEPTH, MAX_NOTES_PER_CLIP, MAX_RETURNS,
+    MAX_TRACKS,
 };
 use aoto_engine::plan::Crowded;
 
@@ -140,6 +141,7 @@ pub fn golden() -> Result<Vec<(&'static str, Session)>, BuildError> {
         ("demo_compressor_limiter", ducked()?),
         ("demo_note_devices", arpeggiated()?),
         ("sampler_riff", sampled()?),
+        ("audio_loops", looped()?),
     ])
 }
 
@@ -440,6 +442,148 @@ fn sampled() -> Result<Session, BuildError> {
         commands.extend(settings.map(|(param, value)| Command::tune(track, param, value)));
     }
     commands.push(Command::SceneLaunch { scene: 1.into() });
+    session(Session::default(), &commands)
+}
+
+/// オーディオクリップ 3 本: 途中から始めてループで回し続けるもの、2 オクターブ下げてフェードで出入りするもの、短い長さで何度も
+/// 頭に戻るもの (音の途中で切る)。サンプルは [`Sound`]。
+fn looped() -> Result<Session, BuildError> {
+    let mut commands = Sound::ALL
+        .map(|sound| Command::AssetAdd {
+            source: Box::new(sound.source()),
+        })
+        .to_vec();
+    commands.push(Command::SceneAdd {
+        name: "A".to_owned(),
+    });
+    let place = |track: usize, asset: usize, beats: f64| {
+        [
+            Command::AudioTrackAdd {
+                name: format!("Loop {track}"),
+            },
+            Command::ClipSetAudio {
+                track: track.into(),
+                scene: 1.into(),
+                asset: asset.into(),
+                name: None,
+            },
+            Command::ClipSetLength {
+                track: track.into(),
+                scene: 1.into(),
+                beats,
+            },
+        ]
+    };
+    let sound = |track: usize, param, value| Command::ClipSetSound {
+        track: track.into(),
+        scene: 1.into(),
+        param,
+        value,
+    };
+    let (track, scene) = (|n: usize| n.into(), || ClipRef::from(1));
+    commands.extend(place(1, 1, 3.0));
+    commands.extend([
+        Command::ClipSetStart {
+            track: track(1),
+            scene: scene(),
+            frame: 5_000,
+        },
+        Command::ClipSetLoop {
+            track: track(1),
+            scene: scene(),
+            start: 9_000,
+            end: 17_000,
+        },
+        Command::ClipSetLoopEnabled {
+            track: track(1),
+            scene: scene(),
+            enabled: true,
+        },
+        sound(1, ClipParam::Transpose, 5.0),
+        sound(1, ClipParam::Fine, 20.0),
+        sound(1, ClipParam::LoopFadeMs, 40.0),
+    ]);
+    commands.extend(place(2, 2, 4.0));
+    commands.extend([
+        Command::ClipSetRegion {
+            track: track(2),
+            scene: scene(),
+            start: 200,
+            end: 20_000,
+        },
+        sound(2, ClipParam::Transpose, -24.0),
+        sound(2, ClipParam::FadeInMs, 60.0),
+        sound(2, ClipParam::FadeOutMs, 300.0),
+        sound(2, ClipParam::GainDb, 4.0),
+    ]);
+    commands.extend(place(3, 2, 0.4));
+    commands.push(Command::SceneLaunch { scene: 1.into() });
+    session(Session::default(), &commands)
+}
+
+/// オーディオクリップでいちばん重い状態: 上限の数のトラックすべてで、ステレオのクリップが `semitones` だけ上げて、ループで鳴り続ける。
+///
+/// # Errors
+///
+/// 値の範囲が変わって、この状態がコマンドでは作れなくなったとき。
+pub fn all_tracks_looping_audio(semitones: f32) -> Result<Session, BuildError> {
+    session(
+        all_tracks_with_audio(semitones, true)?,
+        &[Command::SceneLaunch { scene: 1.into() }],
+    )
+}
+
+/// オーディオクリップの交代がいちばん多い状態: 上限の数のトラックすべてで、ステレオのクリップが 4 オクターブ上で、いちばん短い長さ
+/// (999 BPM・1/480 拍 = 48 kHz で 6 フレーム) ごとに頭へ戻り続ける。いつも 2 つの音を混ぜている。
+///
+/// # Errors
+///
+/// 値の範囲が変わって、この状態がコマンドでは作れなくなったとき。
+pub fn all_tracks_restarting_audio() -> Result<Session, BuildError> {
+    let mut commands = vec![Command::TempoSet { bpm: 999.0 }];
+    commands.extend((1..=MAX_TRACKS).map(|track| Command::ClipSetLength {
+        track: track.into(),
+        scene: ClipRef::from(1),
+        beats: 1.0 / 480.0,
+    }));
+    commands.push(Command::SceneLaunch { scene: 1.into() });
+    session(all_tracks_with_audio(48.0, false)?, &commands)
+}
+
+fn all_tracks_with_audio(semitones: f32, looping: bool) -> Result<Session, BuildError> {
+    let mut commands = vec![
+        Command::AssetAdd {
+            source: Box::new(Sound::Hit.source()),
+        },
+        Command::SceneAdd {
+            name: "A".to_owned(),
+        },
+    ];
+    for track in 1..=MAX_TRACKS {
+        let (track, scene) = (track.into(), ClipRef::from(1));
+        commands.extend([
+            Command::AudioTrackAdd {
+                name: "Loop".to_owned(),
+            },
+            Command::ClipSetAudio {
+                track,
+                scene: 1.into(),
+                asset: 1.into(),
+                name: None,
+            },
+            Command::ClipSetLoopEnabled {
+                track,
+                scene,
+                enabled: looping,
+            },
+            Command::ClipSetSound {
+                track,
+                scene,
+                param: ClipParam::Transpose,
+                value: semitones,
+            },
+        ]);
+    }
     session(Session::default(), &commands)
 }
 
@@ -1237,7 +1381,7 @@ mod tests {
             session.runtime().playing_clip(track) == track.clips[0].as_ref()
                 && track.clips[0]
                     .as_ref()
-                    .is_some_and(|clip| clip.notes.len() == MAX_NOTES_PER_CLIP)
+                    .is_some_and(|clip| clip.notes().len() == MAX_NOTES_PER_CLIP)
         }));
 
         // 上限ちょうどなので、コマンドではこれ以上足せない。
@@ -1275,7 +1419,7 @@ mod tests {
             for step in 0..16 {
                 let at = f64::from(step) * 0.25 + 0.1;
                 let sounding = clip
-                    .notes
+                    .notes()
                     .iter()
                     .filter(|note| note.start <= at && at < note.start + note.length)
                     .count();

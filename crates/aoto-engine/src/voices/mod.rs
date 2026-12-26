@@ -73,6 +73,8 @@
 //! - **sampler**: 読み込んだ音を、ノートの高さに合わせた速さで読む (`sampler.rs` の先頭)。ほかの 3 つと違って、ステレオで鳴り、
 //!   鳴り始めたときの設定を最後まで使い、消音からの消え方と、消音で消えるかどうかも、設定で決まる。
 //!
+//! - **reel** (オーディオクリップ): サンプラーと同じ読み方で、1 周に 1 つ。クリップの鳴らし方を変えると、すぐ効く (`reel.rs` の先頭)。
+//!
 //! kick と hat は、音量が [`SILENCE`] (-120 dB) を下回ったフレームで鳴り終わる。
 //! だから、すべての発音が終わったあと、エフェクトに入る前の音は、ちょうど 0 が続く。
 //! 大きさは止めない (0 dBFS を超えてもそのまま)。
@@ -95,10 +97,12 @@
 
 mod kernel;
 mod pool;
+mod reel;
 mod sampler;
 mod source;
 
 pub use pool::Pool;
+pub(crate) use sampler::Patch;
 pub use sampler::{Join, Regions, Repeated, EDGE_SECONDS, LONG_LOOP_SECONDS};
 pub(crate) use source::{Bus, Source};
 pub use source::{

@@ -3,7 +3,8 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 use std::sync::Arc;
 
-use crate::assets::{asset_uses, check_asset_count, check_unused, dangling, Asset};
+use crate::assets::{asset_uses, check_asset_count, check_unused, dangling, Asset, AssetSource};
+use crate::audio_clip::{check_start_frame, natural_beats, AudioClip, FrameSpan};
 use crate::command::{Command, CommandError};
 use crate::devices::{
     check_chain, check_histories, check_place, check_room, places, ChainError, ChainPart, Device,
@@ -271,10 +272,22 @@ pub struct Clip {
     pub length_beats: f64,
     /// 起動の設定 (モードと、クオンタイズの上書き)。
     pub launch: ClipLaunchSettings,
+    /// 何を鳴らすか。JSON では、クリップの項目として `notes` か `audio` の、どちらか 1 つが並ぶ。
+    #[serde(flatten)]
+    pub content: ClipContent,
+}
+
+/// クリップの中身。ノートか音の、どちらか 1 つ。
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[serde(rename_all = "snake_case")]
+pub enum ClipContent {
     /// ノートの並び。`Arc` で持つ: プロジェクトを写しても中身は分け合い、書き換えるときだけ写す
     /// (`Arc::make_mut`)。だから「同じ `Arc` なら、ノートは変わっていない」と言える。
     /// 計画を作る側 (`aoto-engine` の `Planner`) は、それで索引を使い回す。
-    pub notes: Arc<Vec<Note>>,
+    Notes(Arc<Vec<Note>>),
+    /// アセットの音 ([`crate::audio_clip`])。
+    Audio(AudioClip),
 }
 
 impl PartialEq for Clip {
@@ -284,13 +297,13 @@ impl PartialEq for Clip {
             name,
             length_beats,
             launch,
-            notes,
+            content,
         } = self;
         *id == other.id
             && *name == other.name
             && length_beats.same_bits(&other.length_beats)
             && *launch == other.launch
-            && *notes == other.notes
+            && *content == other.content
     }
 }
 
@@ -302,7 +315,33 @@ impl Clip {
             name: name.to_owned(),
             length_beats: DEFAULT_CLIP_BEATS,
             launch: ClipLaunchSettings::default(),
-            notes: Arc::default(),
+            content: ClipContent::Notes(Arc::default()),
+        }
+    }
+
+    /// ノートの並び。オーディオのクリップなら、空。
+    #[must_use]
+    pub fn notes(&self) -> &[Note] {
+        match &self.content {
+            ClipContent::Notes(notes) => notes,
+            ClipContent::Audio(_) => &[],
+        }
+    }
+
+    /// 鳴らす音。ノートのクリップなら `None`。
+    #[must_use]
+    pub const fn audio(&self) -> Option<&AudioClip> {
+        match &self.content {
+            ClipContent::Notes(_) => None,
+            ClipContent::Audio(audio) => Some(audio),
+        }
+    }
+
+    /// 書き換えるノートの並び (分け合っていれば、ここで写す)。オーディオのクリップなら `None`。
+    pub fn notes_mut(&mut self) -> Option<&mut Vec<Note>> {
+        match &mut self.content {
+            ClipContent::Notes(notes) => Some(Arc::make_mut(notes)),
+            ClipContent::Audio(_) => None,
         }
     }
 }
@@ -319,7 +358,7 @@ pub struct Track {
     pub output: Option<TrackId>,
     /// リターンへのセンド (宛先の ID の小さい順)。
     pub sends: Vec<TrackSend>,
-    /// デバイスチェーン。ノートを加工するもの、音源、音を加工するものの順に並び (リターンとグループには、最後の部分だけ)、並んでいる順に通る ([`crate::devices`])。
+    /// デバイスチェーン。ノートを加工するもの、音源、音を加工するものの順に並び (音源のない役割には、最後の部分だけ)、並んでいる順に通る ([`crate::devices`])。
     pub devices: Vec<Device>,
     /// チャンネルストリップ (音量・パン・ミュート・ソロ・アーム)。チェーンを出た音が通る ([`crate::mixer`])。
     pub strip: Strip,
@@ -426,10 +465,10 @@ impl Track {
         }
     }
 
-    /// 何も挿していない、マスターへ出るリターンかグループ。
+    /// 何も挿していない、マスターへ出る、音源のないトラック (オーディオトラック・リターン・グループ)。
     #[must_use]
-    pub(crate) fn bus(id: TrackId, name: &str, role: TrackRole) -> Self {
-        Self {
+    pub(crate) fn bus(id: TrackId, name: &str, role: TrackRole, scenes: usize) -> Self {
+        let mut bus = Self {
             id,
             name: name.to_owned(),
             role,
@@ -438,7 +477,9 @@ impl Track {
             devices: Vec::new(),
             strip: Strip::default(),
             clips: Vec::new(),
-        }
+        };
+        bus.clips = vec![None; bus.slots(scenes)];
+        bus
     }
 
     /// シーンが `scenes` 個のときの、スロットの数。
@@ -506,6 +547,14 @@ impl Track {
             Some(DeviceSettings::Instrument { instrument, .. }) => instrument,
             _ => Instrument::default(),
         }
+    }
+
+    /// 鳴らすのに要るアセット: サンプラーの音 ([`Track::sample`])、続いてオーディオクリップの音 (シーンの順)。
+    /// 同じものが、何度も出ることがある。
+    pub fn sounds(&self) -> impl Iterator<Item = AssetId> + '_ {
+        let clips = self.clips.iter().flatten();
+        let clips = clips.filter_map(|clip| Some(clip.audio()?.asset));
+        self.sample().into_iter().chain(clips)
     }
 
     /// サンプラーが鳴らすアセット。音源がサンプラーでなければ、選んであっても `None`。
@@ -665,7 +714,7 @@ impl Project {
                     scene: scene_index + 1,
                 };
                 visit(clip.id.raw(), slot)?;
-                for (note_index, note) in clip.notes.iter().enumerate() {
+                for (note_index, note) in clip.notes().iter().enumerate() {
                     let here = Location::Note {
                         track: track_number,
                         scene: scene_index + 1,
@@ -863,9 +912,18 @@ impl Project {
         })
     }
 
+    /// 音源のあるトラック。オーディオトラックは断る。
+    pub(crate) fn instrument_track(&self, track: TrackRef) -> Result<&Track, CommandError> {
+        let found = self.clip_track(track)?;
+        if found.role.has_instrument() {
+            return Ok(found);
+        }
+        Err(CommandError::NoInstrument { track })
+    }
+
     /// `track` の音源のデバイスと、トラックの ID。
     fn instrument_of(&self, track: TrackRef) -> Result<(TrackId, &Device), CommandError> {
-        let found = self.clip_track(track)?;
+        let found = self.instrument_track(track)?;
         let device = found.source().ok_or(CommandError::NoSuchDevice {
             track,
             device: Ref::Position(1),
@@ -891,7 +949,7 @@ impl Project {
         }])
     }
 
-    /// 新しいリターンかグループを、末尾に足す変更。
+    /// 音源のないトラック (オーディオトラック・リターン・グループ) を、末尾に足す変更。
     fn add_bus(
         &self,
         name: &str,
@@ -901,7 +959,7 @@ impl Project {
         self.check_room(role)?;
         Ok(vec![Change::TrackAdded {
             track: self.tracks.len() + 1,
-            value: Box::new(Track::bus(ids.allocate()?, name, role)),
+            value: Box::new(Track::bus(ids.allocate()?, name, role, self.scenes.len())),
         }])
     }
 
@@ -1006,6 +1064,40 @@ impl Project {
             .ok_or(CommandError::EmptySlot { track, scene })
     }
 
+    /// ノートのクリップと、その位置と、ノートの並び。オーディオのクリップは断る。
+    fn notes_position(
+        &self,
+        track: TrackRef,
+        scene: ClipRef,
+    ) -> Result<(usize, usize, &Clip, &[Note]), CommandError> {
+        let (track_index, scene_index, clip) = self.clip_position(track, scene)?;
+        match &clip.content {
+            ClipContent::Notes(notes) => Ok((track_index, scene_index, clip, notes)),
+            ClipContent::Audio(_) => Err(CommandError::NotANoteClip { track, scene }),
+        }
+    }
+
+    /// オーディオのクリップの中身を `edit` で書き換える変更。`edit` には、使っているアセットも渡す。ノートのクリップは断る。
+    fn resound(
+        &self,
+        track: TrackRef,
+        scene: ClipRef,
+        edit: impl FnOnce(&mut AudioClip, &AssetSource) -> Result<(), CommandError>,
+    ) -> Result<Vec<Change>, CommandError> {
+        let (track_index, scene_index, clip) = self.clip_position(track, scene)?;
+        let before = clip
+            .audio()
+            .ok_or(CommandError::NotAnAudioClip { track, scene })?;
+        let mut after = *before;
+        edit(&mut after, &self.asset(before.asset.into())?.source)?;
+        Ok(vec![Change::ClipAudio {
+            track: track_index + 1,
+            scene: scene_index + 1,
+            before: Box::new(*before),
+            after: Box::new(after),
+        }])
+    }
+
     /// トラックと、その中のデバイスの位置 (どちらも 0 始まり)、そのデバイス。
     pub(crate) fn device_position(
         &self,
@@ -1062,12 +1154,9 @@ impl Project {
         check: impl FnOnce(&Clip) -> Result<(), CommandError>,
         set: impl FnOnce(&mut Note),
     ) -> Result<Vec<Change>, CommandError> {
-        let (track_index, scene_index, clip) = self.clip_position(track, scene)?;
-        let index = note_index(clip, note)?;
-        let before = clip
-            .notes
-            .get(index)
-            .ok_or(CommandError::NoSuchNote(note))?;
+        let (track_index, scene_index, clip, notes) = self.notes_position(track, scene)?;
+        let index = note_index(notes, note)?;
+        let before = notes.get(index).ok_or(CommandError::NoSuchNote(note))?;
         check(clip)?;
         let mut after = before.clone();
         set(&mut after);
@@ -1168,6 +1257,7 @@ impl Project {
                     value: Box::new(Track::new(id, name, self.scenes.len(), devices)),
                 }])
             }
+            Command::AudioTrackAdd { name } => self.add_bus(name, TrackRole::Audio, ids),
             Command::ReturnAdd { name } => self.add_bus(name, TrackRole::Return, ids),
             Command::GroupAdd { name } => self.add_bus(name, TrackRole::Group, ids),
             Command::TrackSetOutput { track, group } => {
@@ -1367,7 +1457,7 @@ impl Project {
             Command::TrackSetMute { track, muted } => self.switch(*track, Switch::Muted, *muted),
             Command::TrackSetSolo { track, soloed } => self.switch(*track, Switch::Soloed, *soloed),
             Command::TrackSetArm { track, armed } => {
-                self.clip_track(*track)?;
+                self.instrument_track(*track)?;
                 self.switch(*track, Switch::Armed, *armed)
             }
             Command::MasterSetVolume { volume_db } => Ok(vec![Change::MasterVolume {
@@ -1383,9 +1473,88 @@ impl Project {
             }]),
             Command::ClipSet { track, scene, name } => {
                 let (track_index, scene_index) = self.slot_index(*track, ClipRef::Scene(*scene))?;
+                if self.track(*track)?.role == TrackRole::Audio {
+                    return Err(CommandError::NeedsInstrumentTrack { track: *track });
+                }
                 let clip = Clip::empty(ids.allocate()?, name);
                 Ok(self.reslot(track_index, scene_index, Some(clip)))
             }
+            Command::ClipSetAudio {
+                track,
+                scene,
+                asset,
+                name,
+            } => {
+                let (track_index, scene_index) = self.slot_index(*track, ClipRef::Scene(*scene))?;
+                let target = self.track(*track)?;
+                if target.role != TrackRole::Audio {
+                    return Err(CommandError::NeedsAudioTrack { track: *track });
+                }
+                if target.clips.get(scene_index).is_some_and(Option::is_some) {
+                    return Err(CommandError::SlotTaken {
+                        track: *track,
+                        scene: *scene,
+                    });
+                }
+                let (_, Asset { id, source }) = self.asset_position(*asset)?;
+                let clip = Clip {
+                    id: ids.allocate()?,
+                    name: name.as_ref().unwrap_or(&source.name).clone(),
+                    length_beats: natural_beats(source, self.tempo),
+                    launch: ClipLaunchSettings::default(),
+                    content: ClipContent::Audio(AudioClip::whole(*id, source)),
+                };
+                Ok(self.reslot(track_index, scene_index, Some(clip)))
+            }
+            Command::ClipSetRegion {
+                track,
+                scene,
+                start,
+                end,
+            } => self.resound(*track, *scene, |audio, source| {
+                audio.region = FrameSpan {
+                    start: *start,
+                    end: *end,
+                };
+                audio.region.check(source.frames)
+            }),
+            Command::ClipSetStart {
+                track,
+                scene,
+                frame,
+            } => self.resound(*track, *scene, |audio, source| {
+                audio.start = *frame;
+                check_start_frame(*frame, source.frames)
+            }),
+            Command::ClipSetLoop {
+                track,
+                scene,
+                start,
+                end,
+            } => self.resound(*track, *scene, |audio, source| {
+                audio.loop_span = FrameSpan {
+                    start: *start,
+                    end: *end,
+                };
+                audio.loop_span.check(source.frames)
+            }),
+            Command::ClipSetLoopEnabled {
+                track,
+                scene,
+                enabled,
+            } => self.resound(*track, *scene, |audio, _| {
+                audio.looping = *enabled;
+                Ok(())
+            }),
+            Command::ClipSetSound {
+                track,
+                scene,
+                param,
+                value,
+            } => self.resound(*track, *scene, |audio, _| {
+                *audio.value_mut(*param) = param.accept(*value)?;
+                Ok(())
+            }),
             Command::ClipClear { track, scene } => {
                 let (track_index, scene_index) = self.slot_index(*track, *scene)?;
                 Ok(self.reslot(track_index, scene_index, None))
@@ -1399,7 +1568,7 @@ impl Project {
                 let (track_index, scene_index, clip) = self.clip_position(*track, *scene)?;
                 let (track, scene) = (track_index + 1, scene_index + 1);
                 // はみ出すノートを、後ろから順に消してから、長さを変える。
-                let dropped = clip.notes.iter().enumerate().rev();
+                let dropped = clip.notes().iter().enumerate().rev();
                 let mut changes: Vec<Change> = dropped
                     .filter(|(_, note)| note.start >= *beats)
                     .map(|(index, note)| Change::NoteRemoved {
@@ -1425,16 +1594,17 @@ impl Project {
                 length,
                 velocity,
             } => {
-                let (track_index, scene_index, clip) = self.clip_position(*track, *scene)?;
+                let (track_index, scene_index, clip, notes) =
+                    self.notes_position(*track, *scene)?;
                 check_pitch(*pitch)?;
                 check_velocity(*velocity)?;
                 check_start(*start, clip.length_beats)?;
                 check_length(*length)?;
-                check_note_count(clip.notes.len() + 1)?;
+                check_note_count(notes.len() + 1)?;
                 Ok(vec![Change::NoteAdded {
                     track: track_index + 1,
                     scene: scene_index + 1,
-                    note: clip.notes.len() + 1,
+                    note: notes.len() + 1,
                     value: Note {
                         id: ids.allocate()?,
                         pitch: *pitch,
@@ -1445,12 +1615,9 @@ impl Project {
                 }])
             }
             Command::NoteRemove { track, scene, note } => {
-                let (track_index, scene_index, clip) = self.clip_position(*track, *scene)?;
-                let index = note_index(clip, *note)?;
-                let value = clip
-                    .notes
-                    .get(index)
-                    .ok_or(CommandError::NoSuchNote(*note))?;
+                let (track_index, scene_index, _, notes) = self.notes_position(*track, *scene)?;
+                let index = note_index(notes, *note)?;
+                let value = notes.get(index).ok_or(CommandError::NoSuchNote(*note))?;
                 Ok(vec![Change::NoteRemoved {
                     track: track_index + 1,
                     scene: scene_index + 1,
@@ -1496,14 +1663,14 @@ impl Project {
                 |target| target.velocity = *velocity,
             ),
             Command::NotesClear { track, scene } => {
-                let (track_index, scene_index, clip) = self.clip_position(*track, *scene)?;
+                let (track_index, scene_index, clip, _) = self.notes_position(*track, *scene)?;
                 // ノートの並びを写してから空にすると、写した容量が残る (履歴の大きさに数えられないメモリになる)。
                 let cleared = Clip {
                     id: clip.id,
                     name: clip.name.clone(),
                     length_beats: clip.length_beats,
                     launch: clip.launch,
-                    notes: Arc::default(),
+                    content: ClipContent::Notes(Arc::default()),
                 };
                 Ok(vec![Change::Slot {
                     track: track_index + 1,
@@ -1750,9 +1917,15 @@ fn validate_clip(track: usize, scene: usize, clip: &Clip) -> Result<(), InvalidP
         &clip.length_beats,
         check_clip_length(clip.length_beats),
     )?;
-    let count = clip.notes.len();
+    if let Some(audio) = clip.audio() {
+        audio.check().map_err(|error| InvalidProject {
+            location: here,
+            problem: error.to_string(),
+        })?;
+    }
+    let count = clip.notes().len();
     located(here, &count, check_note_count(count))?;
-    for (index, n) in clip.notes.iter().enumerate() {
+    for (index, n) in clip.notes().iter().enumerate() {
         let here = Location::Note {
             track,
             scene,
@@ -1822,8 +1995,8 @@ fn position_of<T: Entity>(items: &[T], selector: Ref<T::Id>) -> Option<usize> {
     }
 }
 
-fn note_index(clip: &Clip, note: NoteRef) -> Result<usize, CommandError> {
-    position_of(&clip.notes, note).ok_or(CommandError::NoSuchNote(note))
+fn note_index(notes: &[Note], note: NoteRef) -> Result<usize, CommandError> {
+    position_of(notes, note).ok_or(CommandError::NoSuchNote(note))
 }
 
 // ここから下の check_* が値の範囲の唯一の定義。コマンド ([`Project::plan`]) と
@@ -1953,13 +2126,17 @@ pub(crate) fn check_note(note: &Note, clip_beats: f64) -> Result<(), CommandErro
     check_length(note.length)
 }
 
-/// クリップ 1 つ (長さ、ノートの数、ノートの値) が、コマンドの範囲に収まっているか。
+/// クリップ 1 つ (長さ、ノートの数、ノートの値、音の区間と値) が、コマンドの範囲に収まっているか。
 pub(crate) fn check_clip(clip: &Clip) -> Result<(), CommandError> {
     check_clip_length(clip.length_beats)?;
-    check_note_count(clip.notes.len())?;
-    clip.notes
-        .iter()
-        .try_for_each(|note| check_note(note, clip.length_beats))
+    match &clip.content {
+        ClipContent::Notes(notes) => {
+            check_note_count(notes.len())?;
+            let mut notes = notes.iter();
+            notes.try_for_each(|note| check_note(note, clip.length_beats))
+        }
+        ClipContent::Audio(audio) => audio.check(),
+    }
 }
 
 /// デモの ID。シーン、トラック、クリップ、ノートの順に 1 から振る。
@@ -1991,6 +2168,6 @@ fn demo_clip(track: &str, name: &str, last_id: &mut u64) -> Clip {
         length,
         velocity: 100,
     });
-    clip.notes = Arc::new(notes.collect());
+    clip.content = ClipContent::Notes(Arc::new(notes.collect()));
     clip
 }

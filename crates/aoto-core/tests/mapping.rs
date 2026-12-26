@@ -46,6 +46,23 @@ fn with_return() -> Session {
     session
 }
 
+/// オーディオトラックは、クリップの起動と停止を割り当てられる。アームは、コマンドと同じく断る。
+#[test]
+fn an_audio_track_maps_its_clips_but_not_the_arm() {
+    let mut session = Session::demo();
+    let name = "Loops".to_owned();
+    session
+        .dispatch(&Command::AudioTrackAdd { name })
+        .expect("audio track");
+    let last = session.project().tracks.len();
+    map(&mut session, "1/note/36", &format!("clip_launch/{last}/1")).expect("launch");
+    map(&mut session, "1/note/37", &format!("track_stop/{last}")).expect("stop");
+    let before = session.project().clone();
+    let refused = map(&mut session, "1/note/38", &format!("track_arm/{last}"));
+    assert!(refused.is_err(), "{refused:?}");
+    assert_eq!(session.project(), &before);
+}
+
 #[test]
 fn seven_bits_reach_both_ends_and_the_exact_middle() {
     let mut session = Session::demo();

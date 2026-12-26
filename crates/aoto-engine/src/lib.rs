@@ -391,11 +391,13 @@ impl Slots {
                 let limit = voices::VOICES_PER_TRACK;
                 let mut left = limit;
                 clip.under_way(position, next, limit, index_reads, |index, note, on| {
+                    let since = origin.after(Beats::from_ticks(on));
+                    let age = timeline.frames_since_tick(since, frame);
                     if track.notes.is_empty() {
-                        pool.resume(index, note, on, &track.source, tuning, age(on));
+                        pool.resume(index, note, on, clip.source(&track.source), tuning, age);
                     } else if left > 0 {
                         let tones = track.notes.spread(Tone::from(note));
-                        left -= pool.make((index, on), note, &tones, left, sound, age(on));
+                        left -= pool.make((index, on), note, &tones, left, sound, age);
                     } else {
                         pool.refuse(1);
                     }
@@ -1224,7 +1226,7 @@ impl Engine {
                         clip,
                         notes: &track.notes,
                         made: (block.start(), 0),
-                        source: &track.source,
+                        source: clip.map_or(&track.source, |clip| clip.source(&track.source)),
                         tuning: &self.tuning,
                         burst: self.burst,
                         events: 0,

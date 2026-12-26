@@ -802,8 +802,8 @@ pub enum ChainError {
         first: usize,
         last: usize,
     },
-    /// リターンかグループに、ノートのデバイス。
-    #[error("only a track plays notes: a return or a group has no place for a note device")]
+    /// 音源のないトラック (オーディオトラック・リターン・グループ) に、ノートのデバイス。
+    #[error("only a track with an instrument plays notes: an audio track, a return or a group has no place for a note device")]
     NoPlaceForNotes,
     /// トラックのチェーンに、音源がない (ファイルや履歴から来たトラック)。
     #[error("the device chain of a track has exactly one instrument, not bypassed")]
@@ -836,7 +836,7 @@ pub(crate) fn check_histories<'a>(
 }
 
 /// `devices` のうち、`part` のデバイスが入れる位置 (0 始まり。`first` から `last` まで)。`devices` は、入れるデバイスを除いた並び。
-/// 音源は動かせず、リターンとグループにはノートのデバイスの場所がない。
+/// 音源は動かせず、音源のないトラックにはノートのデバイスの場所がない。
 ///
 /// # Errors
 ///
@@ -849,7 +849,7 @@ pub(crate) fn places(
     let before = |part: ChainPart| devices.partition_point(|own| own.kind().part() < part);
     match part {
         ChainPart::Instrument => Err(ChainError::InstrumentIsFixed),
-        ChainPart::Notes if !role.has_clips() => Err(ChainError::NoPlaceForNotes),
+        ChainPart::Notes if !role.has_instrument() => Err(ChainError::NoPlaceForNotes),
         ChainPart::Notes => Ok((0, before(ChainPart::Instrument))),
         ChainPart::Audio => Ok((before(ChainPart::Audio), devices.len())),
     }
@@ -912,12 +912,14 @@ pub(crate) fn check_order(role: TrackRole, devices: &[Device]) -> Result<(), (us
     for (number, device) in (1..).zip(devices) {
         let part = device.kind().part();
         let error = match part {
-            ChainPart::Instrument if !role.has_clips() => Some(ChainError::NoPlaceForInstrument),
-            ChainPart::Notes if !role.has_clips() => Some(ChainError::NoPlaceForNotes),
+            ChainPart::Instrument if !role.has_instrument() => {
+                Some(ChainError::NoPlaceForInstrument)
+            }
+            ChainPart::Notes if !role.has_instrument() => Some(ChainError::NoPlaceForNotes),
             ChainPart::Instrument if device.bypassed => Some(ChainError::NoInstrument),
             ChainPart::Instrument if instruments > 0 => Some(ChainError::InstrumentIsFixed),
             _ if part < reached => Some(ChainError::OutOfOrder),
-            ChainPart::Audio if role.has_clips() && instruments == 0 => {
+            ChainPart::Audio if role.has_instrument() && instruments == 0 => {
                 let later = devices
                     .iter()
                     .any(|own| own.kind() == DeviceKind::Instrument);
@@ -935,7 +937,7 @@ pub(crate) fn check_order(role: TrackRole, devices: &[Device]) -> Result<(), (us
         instruments += usize::from(part == ChainPart::Instrument);
         reached = part;
     }
-    if role.has_clips() && instruments == 0 {
+    if role.has_instrument() && instruments == 0 {
         return Err((devices.len().max(1), ChainError::NoInstrument));
     }
     let most = MAX_EFFECTS_PER_TRACK + instruments;
