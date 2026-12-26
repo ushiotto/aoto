@@ -7,7 +7,7 @@ use std::collections::BTreeMap;
 
 use aoto_core::{
     Automated, Command, DeviceKind, Envelope, EnvelopePoint, EnvelopeTargetRef, Generation,
-    LaunchQuantize, PointShape, Project, Session, SongPosition, TICKS_PER_BEAT,
+    LaunchQuantize, PointShape, Project, ResumeScope, Session, SongPosition, TICKS_PER_BEAT,
 };
 use proptest::prelude::*;
 
@@ -559,8 +559,13 @@ fn commands(deed: &Deed) -> Vec<Command> {
         }],
         Deed::Undo => vec![Command::Undo],
         Deed::Resume(to) => vec![Command::EnvelopeResume {
-            track: Some(1.into()),
-            target: to.map(|to| target(TARGETS[to].to)),
+            scope: match to {
+                None => ResumeScope::Track { track: 1.into() },
+                Some(to) => ResumeScope::Value {
+                    track: 1.into(),
+                    target: target(TARGETS[*to].to),
+                },
+            },
         }],
         Deed::Knob(to, share) => vec![match target(TARGETS[*to].to) {
             EnvelopeTargetRef::DeviceParam { device, param } => Command::DeviceSetParam {
@@ -803,6 +808,16 @@ fn the_corners_that_random_deeds_rarely_reach() {
                 (1_040, Deed::Envelope(1, makeup, rising.clone())),
                 (1_040, Deed::Envelope(1, pan, rising.clone())),
                 (1_040, Deed::Envelope(1, send, rising.clone())),
+            ],
+        ),
+        (
+            "the next launch while the plan still says the last one is by hand",
+            vec![(1, pan, rising.clone()), (2, pan, rising.clone())],
+            vec![
+                (2_000, Deed::Knob(pan, 0.9)),
+                (4_000, Deed::Launch(2)),
+                (6_000, Deed::Knob(pan, 0.1)),
+                (8_000, Deed::Launch(2)),
             ],
         ),
         (
@@ -1122,4 +1137,26 @@ fn points_on_one_tick_are_the_later_one() {
     let lane = &lanes.clips[0].lanes[0];
     assert_eq!((lane.segments.len(), lane.breaks()), (2, 0));
     assert_eq!(lane.segments[0].value.number(), Some(1.0));
+}
+
+/// 上書きは、同じ先でも、トラックごと。
+#[test]
+fn a_hand_belongs_to_its_own_track() {
+    let session = stage();
+    let target = Automated::TrackMix {
+        param: aoto_core::MixParam::Pan,
+    };
+    let tracks = &session.project().tracks;
+    let hand = |track: usize, launch| aoto_core::Override {
+        track: tracks[track].id,
+        target,
+        launch,
+    };
+    let by_hand = [hand(0, 7), hand(1, 8)];
+    let of = |track: usize, by_hand: &[aoto_core::Override]| {
+        let lanes = |_: &aoto_core::Clip| unreachable!("no envelopes");
+        TrackLanes::of(&tracks[track], by_hand, lanes).hand_on(target)
+    };
+    assert_eq!((of(0, &by_hand), of(1, &by_hand)), (Some(7), Some(8)));
+    assert_eq!(of(1, &by_hand[..1]), None);
 }

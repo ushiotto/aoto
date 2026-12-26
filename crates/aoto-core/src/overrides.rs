@@ -16,8 +16,8 @@
 use serde::{Deserialize, Serialize};
 
 use crate::command::Command;
-use crate::envelope::{Automated, EnvelopeTarget};
-use crate::ids::{ClipId, Host, TrackId};
+use crate::envelope::{Automated, EnvelopeTarget, EnvelopeTargetRef};
+use crate::ids::{ClipId, Host, TrackId, TrackRef};
 use crate::parameters::ParamValue;
 use crate::project::Project;
 use crate::runtime::LaunchReport;
@@ -31,6 +31,64 @@ pub struct Override {
     /// どの起動のあいだか ([`crate::LaunchRequest::launch`])。
     #[cfg_attr(feature = "ts", ts(type = "number"))]
     pub launch: u64,
+}
+
+/// エンベロープに戻すもの。先は、トラックがなければ決まらない。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
+#[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
+pub enum ResumeScope {
+    /// すべてのトラックの、すべての値。
+    All,
+    /// トラック 1 つの、すべての値。
+    Track { track: TrackRef },
+    /// 値 1 つ。
+    Value {
+        track: TrackRef,
+        target: EnvelopeTargetRef,
+    },
+}
+
+/// CLI での書き方: 続く引数を、書いたところまで (`envelope-resume [TRACK [TARGET]]`)。
+#[cfg(feature = "cli")]
+mod cli {
+    use clap::{ArgMatches, Args, Command, Error, FromArgMatches};
+
+    use super::{EnvelopeTargetRef, ResumeScope, TrackRef};
+
+    #[derive(Args)]
+    struct Words {
+        /// 戻すトラック
+        track: Option<TrackRef>,
+        /// 値 1 つだけを戻すなら、その先 (envelope-set と同じ書き方)
+        target: Option<EnvelopeTargetRef>,
+    }
+
+    impl FromArgMatches for ResumeScope {
+        fn from_arg_matches(matches: &ArgMatches) -> Result<Self, Error> {
+            // 位置で決まる引数なので、先だけを書くことはできない。
+            Words::from_arg_matches(matches).map(|Words { track, target }| match (track, target) {
+                (None, _) => Self::All,
+                (Some(track), None) => Self::Track { track },
+                (Some(track), Some(target)) => Self::Value { track, target },
+            })
+        }
+
+        fn update_from_arg_matches(&mut self, matches: &ArgMatches) -> Result<(), Error> {
+            *self = Self::from_arg_matches(matches)?;
+            Ok(())
+        }
+    }
+
+    impl Args for ResumeScope {
+        fn augment_args(command: Command) -> Command {
+            Words::augment_args(command)
+        }
+
+        fn augment_args_for_update(command: Command) -> Command {
+            Words::augment_args_for_update(command)
+        }
+    }
 }
 
 /// トラックでいま鳴っているもの (エンジンの報告から)。

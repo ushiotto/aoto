@@ -33,12 +33,15 @@ test("one value goes back from its lane, all of them from the bar", async () => 
     {
       command: {
         type: "envelope_resume",
-        track: { id: 10 },
-        target: { type: "device_param", device: { id: 1004 }, param: "cutoff_hz" },
+        scope: {
+          type: "value",
+          track: { id: 10 },
+          target: { type: "device_param", device: { id: 1004 }, param: "cutoff_hz" },
+        },
       },
       gesture: undefined,
     },
-    { command: { type: "envelope_resume", track: null, target: null }, gesture: undefined },
+    { command: { type: "envelope_resume", scope: { type: "all" } }, gesture: undefined },
   ]);
   expect(screen.getByText(/aoto --live envelope-resume --expected/u)).toBeDefined();
 });

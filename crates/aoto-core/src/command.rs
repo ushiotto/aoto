@@ -12,6 +12,7 @@ use crate::ids::{
 use crate::launch::{EmptySlots, LaunchMode, LaunchQuantize};
 use crate::mapping::{MapSource, MapTargetRef};
 use crate::mixer::{MixError, MixParam, Monitor};
+use crate::overrides::ResumeScope;
 use crate::parameters::{ParamError, ParamId, ParamValue};
 use crate::project::Location;
 use crate::routing::{RoutingError, TrackRole};
@@ -389,9 +390,8 @@ commands! {
         },
         /// 手で上書きした値を、エンベロープに戻す。TRACK だけならそのトラックのすべて、何も書かなければ、どれも戻す。上書きは show の playhead.overrides
         EnvelopeResume {
-            track: Option<TrackRef>,
-            /// 値 1 つだけを戻すなら、その先 (envelope-set と同じ書き方)
-            target: Option<EnvelopeTargetRef>,
+            #[cfg_attr(feature = "cli", command(flatten))]
+            scope: ResumeScope,
         },
     }
     Notes {
@@ -605,32 +605,16 @@ pub enum CommandClass {
 /// 再生のコマンド ([`CommandClass::Runtime`]) の中身。[`crate::Runtime`] が適用する。
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) enum RuntimeCommand {
-    TrackStop {
-        track: TrackRef,
-    },
-    TrackStopNow {
-        track: TrackRef,
-    },
-    SceneLaunch {
-        scene: SceneRef,
-    },
-    ClipLaunch {
-        track: TrackRef,
-        scene: ClipRef,
-    },
+    TrackStop { track: TrackRef },
+    TrackStopNow { track: TrackRef },
+    SceneLaunch { scene: SceneRef },
+    ClipLaunch { track: TrackRef, scene: ClipRef },
     TransportStart,
     TransportStop,
     TransportToggle,
-    TransportSeek {
-        position: SongPosition,
-    },
-    FollowSetSeed {
-        seed: u32,
-    },
-    EnvelopeResume {
-        track: Option<TrackRef>,
-        target: Option<EnvelopeTargetRef>,
-    },
+    TransportSeek { position: SongPosition },
+    FollowSetSeed { seed: u32 },
+    EnvelopeResume { scope: ResumeScope },
 }
 
 /// コマンドの行き先。[`crate::Session::dispatch`] は、これで処理を分ける。
@@ -740,11 +724,8 @@ impl Command {
             Self::FollowSetSeed { seed } => {
                 Route::Runtime(RuntimeCommand::FollowSetSeed { seed: *seed })
             }
-            Self::EnvelopeResume { track, target } => {
-                Route::Runtime(RuntimeCommand::EnvelopeResume {
-                    track: *track,
-                    target: *target,
-                })
+            Self::EnvelopeResume { scope } => {
+                Route::Runtime(RuntimeCommand::EnvelopeResume { scope: *scope })
             }
             Self::TransportStart => Route::Runtime(RuntimeCommand::TransportStart),
             Self::TransportStop => Route::Runtime(RuntimeCommand::TransportStop),

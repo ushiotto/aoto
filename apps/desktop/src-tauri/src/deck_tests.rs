@@ -3,7 +3,10 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
-use aoto_core::{Command, Instrument, LaunchQuantize, MapTargetRef, ParamId, Project, Session};
+use aoto_core::{
+    Command, Instrument, LaunchQuantize, MapTargetRef, MixParam, ParamId, Project, ResumeScope,
+    Session,
+};
 use aoto_ipc::{MidiStatus, Request};
 
 use super::audio_control::Controller;
@@ -477,8 +480,7 @@ fn a_mapped_knob_overrides_the_envelope_that_drives_it() {
 
     let revision = overridden.revision;
     let resumed = rig.ask(&Request::dispatch(Command::EnvelopeResume {
-        track: None,
-        target: None,
+        scope: ResumeScope::All,
     }));
     assert_eq!(resumed.playhead.overrides, []);
     assert_eq!(resumed.revision, revision);
@@ -491,4 +493,41 @@ fn a_mapped_knob_overrides_the_envelope_that_drives_it() {
     let expected = aoto_ipc::Expected::NOTHING;
     let fresh = rig.ask(&Request::New { expected });
     assert_eq!(fresh.playhead.overrides, []);
+}
+
+/// もう書いてある値をそのまま書いても、手: 値は変わらないが、計画は届いて、つまみの値で鳴る。戻すだけの依頼も、すぐに届く。
+/// どちらの答えの `playhead` にも、そのときの上書きが出る (画面にも CLI にも、同じ表示が届く)。
+#[test]
+fn a_hand_that_writes_the_stored_value_is_heard_and_so_is_the_way_back() {
+    let rig = Rig::new();
+    let peak = || {
+        let heard = (0..8).flat_map(|_| rig.devices.pump(512).expect("a stream"));
+        let last = heard.skip(4 * 512);
+        last.fold(0.0f32, |peak, x| peak.max(x.abs()))
+    };
+    rig.edit(Command::EnvelopeSet {
+        track: 1.into(),
+        scene: 1.into(),
+        target: "track_mix/volume_db".parse().expect("target"),
+        points: vec!["0:-70".parse().expect("point")],
+    });
+    rig.edit(Command::ClipLaunch {
+        track: 1.into(),
+        scene: 1.into(),
+    });
+    assert!(peak() < 1e-3);
+    let before = rig.ask(&Request::Show);
+    let same = rig.ask(&Request::dispatch(Command::TrackSetMix {
+        track: 1.into(),
+        param: MixParam::VolumeDb,
+        value: before.project.tracks[0].strip.volume_db,
+    }));
+    assert_eq!(same.project, before.project);
+    assert_eq!(same.playhead.overrides.len(), 1);
+    assert!(peak() > 0.01);
+    let back = rig.ask(&Request::dispatch(Command::EnvelopeResume {
+        scope: ResumeScope::All,
+    }));
+    assert_eq!(back.playhead.overrides, []);
+    assert!(peak() < 1e-3);
 }

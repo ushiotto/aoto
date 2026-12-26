@@ -1,4 +1,4 @@
-import type { AssetSource, Command, Expected, Request, SlotRef } from "../types";
+import type { AssetSource, Command, Expected, Request, ResumeScope, SlotRef } from "../types";
 import { argument, audioWords, quote } from "./cliWords";
 import { envelopeText, pointText, sourceText, targetText } from "./mapWords";
 import { byteWords, inputWords } from "./midi";
@@ -45,10 +45,15 @@ const sourceWords = ({ name, content, channels, sample_rate: rate, frames }: Ass
   ...[channels, rate, frames].map(String),
 ];
 
+/** エンベロープに戻すもの (`envelope_resume` の `scope`): すべてなら、何も書かない。 */
+const scopeWords = (scope: ResumeScope): string[] => [
+  ...(scope.type === "all" ? [] : [argument(scope.track)]),
+  ...(scope.type === "value" ? [envelopeText(scope.target)] : []),
+];
+
 /** 項目 1 つだけでは書き方が決まらない引数 (音声ファイルの中身、エンベロープの先と点、MIDI の割り当ての出どころ・先)。 */
 function compound(command: Command): Readonly<Record<string, readonly string[]>> {
-  if (command.type === "envelope_resume")
-    return command.target === null ? {} : { target: [envelopeText(command.target)] };
+  if (command.type === "envelope_resume") return { scope: scopeWords(command.scope) };
   if ("target" in command && "scene" in command) {
     const target = [envelopeText(command.target)];
     if (command.type === "envelope_set") return { target, points: command.points.map((point) => pointText(point)) };

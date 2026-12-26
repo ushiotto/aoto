@@ -62,7 +62,7 @@ function apply(song: Project, command: Command): Project {
     return sends;
   };
   const tracks = song.tracks.map((one) => {
-    if (command.track === null || one.id !== idOf(command.track)) return one;
+    if (one.id !== idOf(command.track)) return one;
     if (command.type === "track_set_output")
       return { ...one, output: command.group === null ? null : idOf(command.group) };
     return { ...one, sends: change(one.sends) };

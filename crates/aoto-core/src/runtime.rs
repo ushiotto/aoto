@@ -45,7 +45,7 @@ use serde::{Deserialize, Serialize};
 use crate::command::{CommandError, RuntimeCommand};
 use crate::ids::{ClipId, ClipRef, DeviceId, Revision, SceneRef, TrackId, TrackRef};
 use crate::launch::{ClipOrigin, EmptySlots, LaunchMode, LaunchQuantize};
-use crate::overrides::{self, Hand, Override, Sounding};
+use crate::overrides::{self, Hand, Override, ResumeScope, Sounding};
 use crate::project::{Clip, Project, Track};
 use crate::time::Beats;
 use crate::transport::TransportState;
@@ -486,22 +486,20 @@ impl Runtime {
                 self.transport.seek(position);
             }
             RuntimeCommand::FollowSetSeed { seed } => self.follow_seed = seed,
-            RuntimeCommand::EnvelopeResume { track, target } => {
-                let of = track.map(|track| project.track(track)).transpose()?;
-                let one = match (track, target) {
-                    (Some(track), Some(target)) => Some(project.envelope_target(track, target)?),
-                    (None, Some(_)) => {
-                        return Err(CommandError::InvalidValue(
-                            "a target needs its track: write both, or neither".to_owned(),
-                        ))
-                    }
-                    (_, None) => None,
-                };
-                self.overrides.retain(|own| {
-                    of.is_some_and(|track| track.id != own.track)
-                        || one.is_some_and(|target| target != own.target)
-                });
-            }
+            RuntimeCommand::EnvelopeResume { scope } => match scope {
+                ResumeScope::All => self.overrides.clear(),
+                ResumeScope::Track { track } => {
+                    let of = project.track(track)?.id;
+                    self.overrides.retain(|own| own.track != of);
+                }
+                ResumeScope::Value { track, target } => {
+                    let one = (
+                        project.track(track)?.id,
+                        project.envelope_target(track, target)?,
+                    );
+                    self.overrides.retain(|own| (own.track, own.target) != one);
+                }
+            },
         }
         self.mark_followers(project);
         self.revision = revision;

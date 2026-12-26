@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 
 use aoto_core::{
     driven_values, ActiveReport, Automated, ClipOrigin, Command, DeviceKind, EnvelopeTargetRef,
-    Host, LaneReport, LaunchReport, MixParam, ParamId, ParamValue, Session,
+    Host, LaneReport, LaunchReport, MixParam, ParamId, ParamValue, ResumeScope, Session,
 };
 use proptest::prelude::*;
 
@@ -94,11 +94,19 @@ fn launch(track: usize, scene: usize) -> Command {
     }
 }
 
-fn resume(track: Option<usize>, to: Option<&str>) -> Command {
-    Command::EnvelopeResume {
-        track: track.map(Into::into),
-        target: to.map(target),
-    }
+/// 1 つなら `(トラック, 先)`、トラックなら `(トラック, None)`。
+fn resume(of: Option<(usize, Option<&str>)>) -> Command {
+    let scope = match of {
+        None => ResumeScope::All,
+        Some((track, None)) => ResumeScope::Track {
+            track: track.into(),
+        },
+        Some((track, Some(to))) => ResumeScope::Value {
+            track: track.into(),
+            target: target(to),
+        },
+    };
+    Command::EnvelopeResume { scope }
 }
 
 /// エンジンが、いまある依頼をすべて当てた報告。
@@ -285,19 +293,19 @@ fn values_go_back_to_their_envelopes_one_track_or_all_of_them() {
     let mut s = playing();
     all(&mut s);
     let (project, revision) = (s.project().clone(), s.revision());
-    run(&mut s, &resume(Some(1), Some(PAN)));
+    run(&mut s, &resume(Some((1, Some(PAN)))));
     assert_eq!(shown(&s), [(1, id(&s, 1, VOLUME)), (2, id(&s, 2, PAN))]);
-    run(&mut s, &resume(Some(1), None));
+    run(&mut s, &resume(Some((1, None))));
     assert_eq!(shown(&s), [(2, id(&s, 2, PAN))]);
-    run(&mut s, &resume(None, None));
+    run(&mut s, &resume(None));
     assert_eq!(shown(&s), []);
     // もう上書きがなくても、通る。プロジェクトは変わらない。
-    run(&mut s, &resume(None, None));
+    run(&mut s, &resume(None));
     assert_eq!((s.project(), s.revision()), (&project, revision));
-    let refused = s.dispatch(&resume(None, Some(PAN))).unwrap_err();
-    assert!(refused.to_string().contains("needs its track"), "{refused}");
-    assert!(s.dispatch(&resume(Some(9), None)).is_err());
-    assert!(s.dispatch(&resume(Some(1), Some("send_level/2"))).is_err());
+    assert!(s.dispatch(&resume(Some((9, None)))).is_err());
+    assert!(s
+        .dispatch(&resume(Some((1, Some("send_level/2")))))
+        .is_err());
 }
 
 #[test]
@@ -382,6 +390,19 @@ fn a_track_that_is_added_or_a_device_that_moves_changes_nothing() {
     assert_eq!(shown(&s), [(1, own)]);
 }
 
+/// 開き直したばかりのエンジンは、まだ何も当てていない。起動を当て直すまで、上書きは待つ。
+#[test]
+fn an_override_waits_for_an_engine_that_has_not_caught_up() {
+    let mut s = playing();
+    run(&mut s, &turn(1, PAN, 0.5));
+    let both = shown(&s);
+    assert_eq!(both, [(1, id(&s, 1, PAN))]);
+    s.settle_launches(&LaunchReport::default(), false);
+    assert_eq!(shown(&s), both);
+    settle(&mut s);
+    assert_eq!(shown(&s), both);
+}
+
 #[derive(Debug, Clone)]
 enum Deed {
     Draw(usize, usize, usize),
@@ -389,7 +410,7 @@ enum Deed {
     Turn(usize, usize, f32),
     Launch(usize, usize),
     Stop(usize),
-    Resume(Option<usize>, Option<usize>),
+    Resume(Option<(usize, Option<usize>)>),
     Settle,
     Transport(bool),
     Undo,
@@ -404,7 +425,7 @@ fn deed() -> impl Strategy<Value = Deed> {
         6 => (track(), to(), -1.0f32..1.0).prop_map(|(a, b, c)| Deed::Turn(a, b, c)),
         3 => (track(), scene()).prop_map(|(a, b)| Deed::Launch(a, b)),
         1 => track().prop_map(Deed::Stop),
-        1 => (prop::option::of(track()), prop::option::of(to())).prop_map(|(a, b)| Deed::Resume(a, b)),
+        1 => prop::option::of((track(), prop::option::of(to()))).prop_map(Deed::Resume),
         4 => Just(Deed::Settle),
         1 => any::<bool>().prop_map(Deed::Transport),
         1 => Just(Deed::Undo),
@@ -425,7 +446,7 @@ fn command(deed: &Deed) -> Option<Command> {
         Deed::Stop(track) => Command::TrackStop {
             track: track.into(),
         },
-        Deed::Resume(track, to) => resume(track, to.map(|to| TARGETS[to])),
+        Deed::Resume(of) => resume(of.map(|(track, to)| (track, to.map(|to| TARGETS[to])))),
         Deed::Settle => return None,
         Deed::Transport(true) => Command::TransportStart,
         Deed::Transport(false) => Command::TransportStop,
@@ -493,8 +514,9 @@ proptest! {
                         sounding.get(track).is_some_and(|(own, _)| own == launch)
                     });
                 }
-                Deed::Resume(track, to) => by_hand.retain(|(own, at), _| {
-                    track.is_some_and(|track| track != *own) || to.is_some_and(|to| to != *at)
+                Deed::Resume(None) => by_hand.clear(),
+                Deed::Resume(Some((track, to))) => by_hand.retain(|(own, at), _| {
+                    track != *own || to.is_some_and(|to| to != *at)
                 }),
                 _ => {}
             }

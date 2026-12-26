@@ -461,9 +461,10 @@ impl TrackLanes {
         own.is_some_and(|own| !own.lanes.is_empty())
     }
 
-    /// 起動 `launch` のあいだ、`target` は手のものか。
-    fn is_by_hand(&self, target: Automated, launch: u64) -> bool {
-        self.by_hand.contains(&(target, launch))
+    /// `target` が手のものなら、どの起動のあいだか。先 1 つに、上書きは 1 つまで。
+    fn hand_on(&self, target: Automated) -> Option<u64> {
+        let mut by_hand = self.by_hand.iter();
+        by_hand.find(|own| own.0 == target).map(|own| own.1)
     }
 
     /// `clip` の、`target` を動かす線の場所。
@@ -674,6 +675,8 @@ pub(crate) struct Cursor {
     seen: Option<(Tick, ParamValue)>,
     /// いまの計画で、この線のないことが分かっているクリップ (同じクリップを、毎フレーム探さない)。
     lacks: Option<ClipId>,
+    /// いまの計画で、手のものになっている起動 (計画が替わったときに 1 度だけ引く: 上書きの数は、フレームの仕事に入らない)。
+    by_hand: Option<u64>,
     /// `seen` のクリップの線の場所と、区間と、そこまでに飛んだ数。
     lane: (usize, usize),
     segment: usize,
@@ -687,6 +690,7 @@ impl Cursor {
             stamp: 0,
             seen: None,
             lacks: None,
+            by_hand: None,
             lane: (0, 0),
             segment: 0,
             breaks: 0,
@@ -706,28 +710,15 @@ impl Cursor {
     /// いま書いている音の `at` フレームめの値を、`late` フレーム前の時計で読む。1 フレームに 1 度、順に呼ぶ。
     pub(crate) fn read(&mut self, drive: Option<Drive<'_>>, at: usize, late: u32) -> Motion {
         let tick = drive.and_then(|drive| Some((drive.score.at(at, late)?, drive)));
-        let mut jumps = false;
-        if drive.is_some_and(|drive| drive.stamp != self.stamp) {
-            self.lacks = None;
-        }
-        if let (Some(drive), Some((seen, value))) = (drive, self.seen) {
-            if self.stamp != drive.stamp {
-                // 計画が替わった: 前のフレームの値を、新しい線で引き直して、違っていれば、つなぐ。
-                let same = drive
-                    .lanes
-                    .find(seen.clip, self.target)
-                    .is_some_and(|lane| {
-                        self.lane = lane;
-                        self.value(drive.lanes, seen) == Some(value)
-                    });
-                jumps = !same;
-            }
-        }
+        let mut jumps = drive.is_some_and(|drive| {
+            let replaced = drive.stamp != self.stamp;
+            replaced && self.take_plan(drive)
+        });
         let read = tick.and_then(|(tick, drive)| {
-            if drive.lanes.is_by_hand(self.target, tick.launch) {
+            if self.by_hand == Some(tick.launch) {
                 return None;
             }
-            let kept = self.stamp == drive.stamp || !jumps;
+            let kept = !jumps;
             let same = self.seen.is_some_and(|(seen, _)| seen.clip == tick.clip);
             if !(same && kept) {
                 if self.lacks == Some(tick.clip) {
@@ -745,15 +736,28 @@ impl Cursor {
                 });
             Some((tick, value))
         });
-        if let Some(drive) = drive {
-            self.stamp = drive.stamp;
-        }
         let was = std::mem::replace(&mut self.seen, read);
         match (read, was) {
             (Some((_, value)), _) => Motion::At { value, jumps },
             (None, Some(_)) => Motion::Free,
             (None, None) => Motion::Still,
         }
+    }
+
+    /// 計画が替わった: 計画から 1 度だけ引くものを引き直す。返すのは、前のフレームの値が、新しい線では違うか (違えば、つなぐ)。
+    #[cold]
+    fn take_plan(&mut self, drive: Drive<'_>) -> bool {
+        self.stamp = drive.stamp;
+        self.lacks = None;
+        self.by_hand = drive.lanes.hand_on(self.target);
+        let Some((seen, value)) = self.seen else {
+            return false;
+        };
+        let lane = drive.lanes.find(seen.clip, self.target);
+        !lane.is_some_and(|lane| {
+            self.lane = lane;
+            self.value(drive.lanes, seen) == Some(value)
+        })
     }
 
     /// `self.lane` の、フレーム `tick` での値。線の上では、フレームの頭での値。フレームの受け持つ拍のどこかで値が飛ぶなら、

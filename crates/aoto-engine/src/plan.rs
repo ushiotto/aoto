@@ -908,7 +908,8 @@ impl Clone for RenderPlan {
 pub struct Stamp(u64);
 
 /// 次の印。数えるだけで、待たない (ロックではない)。計画を作るのは制御側。
-static NEXT_STAMP: AtomicU64 = AtomicU64::new(0);
+/// 0 は、どの計画のものでもない: まだ計画を読んでいないところの印 ([`crate::envelope::Cursor`])。
+static NEXT_STAMP: AtomicU64 = AtomicU64::new(1);
 
 impl Stamp {
     fn next() -> Self {

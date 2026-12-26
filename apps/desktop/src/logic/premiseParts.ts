@@ -68,7 +68,7 @@ export type LineCommand = Extract<SentCommand, { type: `envelope_${string}` }>;
 export const isLine = (command: SentCommand): command is LineCommand => command.type.startsWith("envelope_");
 export const holdsLine = (command: LineCommand, between: Between) =>
   command.type === "envelope_resume"
-    ? command.track === null || trackIn(between.now, command.track) !== undefined
+    ? command.scope.type === "all" || trackIn(between.now, command.scope.track) !== undefined
     : holdsPoints(command, between);
 const holdsPoints = (command: Exclude<LineCommand, { type: "envelope_resume" }>, between: Between) =>
   sameClip(command, between) &&

@@ -2695,8 +2695,9 @@
       "op": "dispatch",
       "command": {
         "type": "envelope_resume",
-        "track": null,
-        "target": null
+        "scope": {
+          "type": "all"
+        }
       }
     },
     "line": "aoto --live envelope-resume"
@@ -2706,10 +2707,12 @@
       "op": "dispatch",
       "command": {
         "type": "envelope_resume",
-        "track": {
-          "id": 7
-        },
-        "target": null
+        "scope": {
+          "type": "track",
+          "track": {
+            "id": 7
+          }
+        }
       }
     },
     "line": "aoto --live envelope-resume id:7"
@@ -2719,15 +2722,18 @@
       "op": "dispatch",
       "command": {
         "type": "envelope_resume",
-        "track": {
-          "id": 7
-        },
-        "target": {
-          "type": "device_param",
-          "device": {
-            "id": 12
+        "scope": {
+          "type": "value",
+          "track": {
+            "id": 7
           },
-          "param": "cutoff_hz"
+          "target": {
+            "type": "device_param",
+            "device": {
+              "id": 12
+            },
+            "param": "cutoff_hz"
+          }
         }
       }
     },
@@ -4932,8 +4938,9 @@
       "op": "dispatch",
       "command": {
         "type": "envelope_resume",
-        "track": null,
-        "target": null
+        "scope": {
+          "type": "all"
+        }
       },
       "expected_document": "9f3c2a1b00e4d571.2",
       "expected_revision": 12
@@ -4945,10 +4952,12 @@
       "op": "dispatch",
       "command": {
         "type": "envelope_resume",
-        "track": {
-          "id": 7
-        },
-        "target": null
+        "scope": {
+          "type": "track",
+          "track": {
+            "id": 7
+          }
+        }
       },
       "expected_document": "9f3c2a1b00e4d571.2",
       "expected_revision": 12
@@ -4960,15 +4969,18 @@
       "op": "dispatch",
       "command": {
         "type": "envelope_resume",
-        "track": {
-          "id": 7
-        },
-        "target": {
-          "type": "device_param",
-          "device": {
-            "id": 12
+        "scope": {
+          "type": "value",
+          "track": {
+            "id": 7
           },
-          "param": "cutoff_hz"
+          "target": {
+            "type": "device_param",
+            "device": {
+              "id": 12
+            },
+            "param": "cutoff_hz"
+          }
         }
       },
       "expected_document": "9f3c2a1b00e4d571.2",

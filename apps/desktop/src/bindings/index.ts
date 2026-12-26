@@ -147,6 +147,7 @@ export type { RefusedRoutes } from "./RefusedRoutes";
 export type { RefusedTargets } from "./RefusedTargets";
 export type { Request } from "./Request";
 export type { ResultOf } from "./ResultOf";
+export type { ResumeScope } from "./ResumeScope";
 export type { ReverbSettings } from "./ReverbSettings";
 export type { Revision } from "./Revision";
 export type { Runtime } from "./Runtime";

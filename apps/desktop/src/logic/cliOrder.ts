@@ -42,7 +42,7 @@ export const POSITIONALS: { readonly [T in Command["type"]]: readonly Fields<T>[
   envelope_set_point: ["track", "scene", "target", "point"],
   envelope_move_point: ["track", "scene", "target", "point", "beat", "value"],
   envelope_remove_point: ["track", "scene", "target", "point"],
-  envelope_resume: ["track", "target"],
+  envelope_resume: ["scope"],
   audio_track_add: ["name"],
   clip_set_audio: ["track", "scene", "asset", "name"],
   clip_set_region: ["track", "scene", "start", "end"],
