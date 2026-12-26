@@ -28,7 +28,7 @@ for (const shot of SHOTS) {
     const script = scriptOf(shot);
     await open(page, script, {
       path: shot.path ?? null,
-      audio: shot.preferences?.audio ?? "running",
+      audio: shot.hears ?? shot.preferences?.audio ?? "running",
       ...(shot.dialogs ? { dialogs: shot.dialogs.script } : {}),
     });
 

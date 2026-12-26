@@ -1,5 +1,15 @@
 // テスト用の、トランスポートの設定・再生の状態・再生位置。必要なところだけ上書きして使う (src/test/fixtures.ts から使う)。
-import type { FollowAction, Playhead, Runtime, SlotPhase, SlotState, TransportSettings, View } from "../types";
+import type {
+  FollowAction,
+  Monitoring,
+  MonitorState,
+  Playhead,
+  Runtime,
+  SlotPhase,
+  SlotState,
+  TransportSettings,
+  View,
+} from "../types";
 
 /** トランスポートの設定 (新しいプロジェクトのもの: 4/4、ループもメトロノームも切)。 */
 export function transport(overrides: Partial<TransportSettings> = {}): TransportSettings {
@@ -74,3 +84,16 @@ export const FOLLOW: FollowAction = {
   b: { type: "stop" },
   chance_b: 30,
 };
+
+/** 聞いていないときの、遅れと回数。 */
+const NOTHING_LOST = { latency_ms: null, underruns: 0, overruns: 0 } satisfies Omit<Monitoring, "state">;
+
+/** 入力の音を聞いているかの状態。`numbers` は、違うところだけ。 */
+export const monitoring = (state: MonitorState, numbers: Partial<Omit<Monitoring, "state">> = {}): Monitoring => ({
+  ...NOTHING_LOST,
+  ...numbers,
+  ...state,
+});
+
+/** 音声の状態のうち、いつもは何も言わないところ: 注意は無く、入力の音は聞くよう頼まれていない。 */
+export const CALM = { warnings: [], monitoring: monitoring({ state: "off" }) };

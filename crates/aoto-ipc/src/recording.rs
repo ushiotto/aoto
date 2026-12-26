@@ -68,6 +68,27 @@ const fn is_zero(count: &u32) -> bool {
     *count == 0
 }
 
+/// テイクをクリップにできなかった理由の種類。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
+#[serde(rename_all = "snake_case")]
+pub enum KeptReason {
+    /// スロットに、ほかのクリップがある。
+    SlotTaken,
+    /// トラックが消えた。
+    TrackGone,
+    /// シーンが消えた。
+    SceneGone,
+    /// 別の文書を開いた。
+    OtherDocument,
+    /// アプリを終えるところだった。
+    Quitting,
+    /// 入れている途中で、やめるよう頼まれた。
+    Cancelled,
+    /// そのほか (ディスクに書けない、アセットがいっぱい、など)。中身は `why`。
+    Failed,
+}
+
 /// 録り終えたテイクの行き先。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
@@ -78,7 +99,16 @@ pub enum TakeFate {
     /// スロットにクリップとして入った。
     Placed { clip: ClipId },
     /// クリップにはならなかった。テイクは置き場にあり、`take_recover` で、空いているスロットに入れられる。
-    Kept { why: String },
+    Kept {
+        reason: KeptReason,
+        /// 入れるはずだったトラックとシーンの名前。
+        track: String,
+        scene: String,
+        /// 理由の文。
+        why: String,
+        /// CLI で、次にすること。
+        next: String,
+    },
 }
 
 /// 終わった録音の結果。行き先が決まってから、テイクの名前で覚える。そのあと変わるのは、残したテイクを、あとからクリップにしたときだけ。

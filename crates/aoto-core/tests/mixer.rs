@@ -3,7 +3,7 @@
 
 #![cfg(test)]
 
-use aoto_core::{Command, CommandError, MixParam, Session, Strip};
+use aoto_core::{Command, CommandError, MixParam, Monitor, Session, Strip};
 
 fn mix(track: usize, param: MixParam, value: f32) -> Command {
     Command::TrackSetMix {
@@ -93,7 +93,8 @@ fn mixer_edits_undo_and_redo_one_by_one() {
             pan: 0.5,
             muted: true,
             soloed: true,
-            armed: true
+            armed: true,
+            monitor: Monitor::Off,
         }
     );
     assert_eq!(last.master.volume_db, -3.0);
@@ -139,4 +140,42 @@ fn a_gesture_merges_steps_of_one_fader_only() {
         depths.push(s.undo_depth());
     }
     assert_eq!(depths, [1, 1, 2, 2, 3, 4, 4, 5, 5, 6]);
+}
+
+/// 入力を聞くかは、オーディオトラックにだけある。1 回が Undo の 1 段で、録音の対象とは別。
+#[test]
+fn only_an_audio_track_can_be_monitored() {
+    let mut s = Session::demo();
+    let monitor = |track: usize, monitor| Command::TrackSetMonitor {
+        track: track.into(),
+        monitor,
+    };
+    let before = s.project().clone();
+    let refused = s.dispatch(&monitor(1, Monitor::Auto));
+    assert!(matches!(
+        refused,
+        Err(CommandError::NothingToMonitor { .. })
+    ));
+    assert_eq!(*s.project(), before);
+    s.dispatch(&Command::AudioTrackAdd {
+        name: "Voice".to_owned(),
+    })
+    .expect("add");
+    let voice = s.project().tracks.len();
+    let strip = |s: &Session| s.project().tracks[voice - 1].strip;
+    assert_eq!(strip(&s).monitor, Monitor::Off);
+    for (to, unarmed, armed) in [
+        (Monitor::Auto, false, true),
+        (Monitor::In, true, true),
+        (Monitor::Off, false, false),
+    ] {
+        s.dispatch(&monitor(voice, to)).expect("set");
+        assert_eq!((strip(&s).monitor, strip(&s).armed), (to, false));
+        assert_eq!((to.listens(false), to.listens(true)), (unarmed, armed));
+    }
+    s.dispatch(&Command::Undo).expect("undo");
+    assert_eq!(strip(&s).monitor, Monitor::In);
+    s.dispatch(&Command::Undo).expect("undo");
+    s.dispatch(&Command::Redo).expect("redo");
+    assert_eq!(strip(&s).monitor, Monitor::In);
 }

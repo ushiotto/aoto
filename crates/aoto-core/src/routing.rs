@@ -37,7 +37,7 @@ use crate::command::CommandError;
 use crate::devices::{Device, DeviceKind};
 use crate::dynamics::MAX_KEYED_DEVICES;
 use crate::ids::{DeviceId, Host, TrackId};
-use crate::mixer::{MixError, MixParam};
+use crate::mixer::{MixError, MixParam, Monitor};
 use crate::project::{check_track_count, ClipContent, Project, SameBits, Track};
 
 /// グループの入れ子の深さの上限 (いちばん外のグループが 1 段め)。
@@ -229,6 +229,9 @@ impl Track {
     pub(crate) fn check_role(&self, scenes: usize) -> Result<(), String> {
         if self.strip.armed && !self.role.has_clips() {
             return Err(format!("a {} cannot be armed", self.role));
+        }
+        if self.strip.monitor != Monitor::Off && self.role != TrackRole::Audio {
+            return Err(format!("a {} cannot monitor an input", self.role));
         }
         if self.clips.len() != self.slots(scenes) {
             return Err(format!(

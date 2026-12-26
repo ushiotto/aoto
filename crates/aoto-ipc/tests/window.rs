@@ -50,9 +50,10 @@ const WINDOW_ONLY: &[&str] = &[
     "DeviceSettings",
     "SamplerSettings",
     "CompressorSettings",
-    // (`Request` の `audio_set` の項目、`AudioStatus` の状態。)
+    // (`Request` の `audio_set` の項目、`AudioStatus` の状態、`Monitoring` の状態。)
     "AudioChange",
     "AudioState",
+    "MonitorState",
     // まだ、どの JSON にも入っていない型 (テンポの地図)。JSON に入れるときは、ここから消える (届くようになる)。
     "Bpm",
     "TempoChange",

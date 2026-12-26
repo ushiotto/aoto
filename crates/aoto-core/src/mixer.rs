@@ -173,6 +173,46 @@ pub(crate) enum Switch {
     Armed,
 }
 
+/// オーディオトラックで、入力の音を聞くか (モニター)。
+///
+/// ここに保存するのは「聞くなら、どのトラックで・いつ」だけ。マイクを開いてスピーカーに出し始めるのは、アプリを起動している
+/// 人が、その文書について頼んだときだけで (`monitor_listen`)、そのことはファイルに残らない。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
+#[cfg_attr(feature = "cli", derive(clap::ValueEnum))]
+#[serde(rename_all = "snake_case")]
+pub enum Monitor {
+    /// 聞かない。
+    #[default]
+    Off,
+    /// 録音の対象にしてあって、このトラックのクリップが鳴っていないあいだ。
+    Auto,
+    /// いつでも (クリップが鳴っていれば、それに足して)。
+    In,
+}
+
+impl Monitor {
+    /// 聞くことがありうるか。
+    #[must_use]
+    pub const fn listens(self, armed: bool) -> bool {
+        match self {
+            Self::Off => false,
+            Self::Auto => armed,
+            Self::In => true,
+        }
+    }
+}
+
+impl std::fmt::Display for Monitor {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::Off => "off",
+            Self::Auto => "auto",
+            Self::In => "in",
+        })
+    }
+}
+
 /// トラック 1 本のチャンネルストリップ。
 #[derive(Debug, Clone, Copy, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
@@ -185,6 +225,8 @@ pub struct Strip {
     pub soloed: bool,
     /// 録音の対象か。入れてあるあいだ、MIDI の入力から弾いた音が、このトラックで鳴る (録音は #44 / #51)。
     pub armed: bool,
+    /// 入力の音を聞くか。オーディオトラックだけが、`off` でなくなれる。
+    pub monitor: Monitor,
 }
 
 impl Default for Strip {
@@ -195,6 +237,7 @@ impl Default for Strip {
             muted: false,
             soloed: false,
             armed: false,
+            monitor: Monitor::Off,
         }
     }
 }
@@ -209,10 +252,12 @@ impl PartialEq for Strip {
             muted,
             soloed,
             armed,
+            monitor,
         } = self;
         volume_db.same_bits(&other.volume_db)
             && pan.same_bits(&other.pan)
             && (*muted, *soloed, *armed) == (other.muted, other.soloed, other.armed)
+            && *monitor == other.monitor
     }
 }
 

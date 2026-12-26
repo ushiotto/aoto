@@ -60,6 +60,7 @@ fn index(request: &Request) -> usize {
         Request::PresetRename { .. } => 37,
         Request::PresetDelete { .. } => 38,
         Request::LibrarySet { .. } => 39,
+        Request::MonitorListen { .. } => 40,
     }
 }
 
@@ -102,6 +103,7 @@ fn expected_of(request: &Request) -> Expected {
         | Request::PresetDelete { expected, .. }
         | Request::LibrarySet { expected, .. }
         | Request::MidiLearn { expected, .. }
+        | Request::MonitorListen { expected, .. }
         | Request::AssetRestore { expected, .. }
         | Request::AssetCollect { expected, .. }
         | Request::RecoveryDiscard { expected, .. }

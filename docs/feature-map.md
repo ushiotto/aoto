@@ -56,8 +56,8 @@
 | Workspace › Desk › SessionGrid › TrackColumn › Slots › SlotButton | button | `<track> シーン1 <clip>` | ⌥ を押して、空のスロットへドラッグ | `clip_copy` |
 | Workspace › Desk › SessionGrid › TrackColumn › Slots › SlotButton | button | `<track> シーン2 空` | クリック | `track_stop` `track_stop_now` |
 | Workspace › Desk › SessionGrid › TrackColumn › Slots › SlotButton | button | `<track> シーン2 空` | ダブルクリック | `clip_set` `track_stop` `track_stop_now` |
-| Workspace › Desk › SessionGrid › TrackColumn › TrackStrip › Choice | combobox | `<track> の音源` | 選択 | `device_set_param` |
-| Workspace › Desk › SessionGrid › TrackColumn › TrackStrip | button | `<track> のデバイスチェーン` | クリック | — (画面の中だけ) |
+| Workspace › Desk › SessionGrid › TrackColumn › TrackStrip › StripTop › Choice | combobox | `<track> の音源` | 選択 | `device_set_param` |
+| Workspace › Desk › SessionGrid › TrackColumn › TrackStrip › StripTop | button | `<track> のデバイスチェーン` | クリック | — (画面の中だけ) |
 | Workspace › Desk › SessionGrid › TrackColumn › TrackStrip › DeviceSteppers › Stepper | button | `<track> のGainを下げる` | クリック | `device_set_param` |
 | Workspace › Desk › SessionGrid › TrackColumn › TrackStrip › DeviceSteppers › Stepper | button | `<track> のGainを上げる` | クリック | `device_set_param` |
 | Workspace › Desk › SessionGrid › TrackColumn › TrackStrip › DeviceSteppers › Stepper › Choice | combobox | `<track> の歪みの種類` | 選択 | `device_set_param` |
@@ -570,6 +570,9 @@
 | Workspace › Desk › PianoRoll › AudioClipFace › ClipSound › SoundState | button | `足りないファイル…` | クリック | — (画面の中だけ) |
 | Workspace › Desk › PianoRoll › AudioClipFace › ClipSound › SoundState | button | `確かめ直す` | クリック | `asset_verify` |
 | Workspace › Desk › PianoRoll › EmptySlot › RecordHere | button | `録音` | クリック | `record_start` |
+| Workspace › Desk › SessionGrid › TrackColumn › TrackStrip › StripTop › Choice | combobox | `<track> で入力の音を聞く` | 選択 | `track_set_monitor` |
+| Workspace › Footer › MonitorBar | button | `入力を聞く` | クリック | `monitor_listen` |
+| Workspace › Footer › MonitorBar | button | `聞くのをやめる` | クリック | `monitor_listen` |
 | Workspace › Desk › SessionGrid › TrackColumn › Slots › SlotButton | button | `<track> シーン7 録音中` | クリック | — (画面の中だけ) |
 | Workspace › Desk › SessionGrid › TrackColumn › TrackStrip › TrackMixer | button | `<track> の録音の対象` | クリック | `track_set_arm` |
 | Workspace › Footer › RecordingBar › Live | button | `録音を終える` | クリック | `record_stop` |

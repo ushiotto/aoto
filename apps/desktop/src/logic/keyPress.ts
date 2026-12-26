@@ -124,6 +124,7 @@ export const ARROWS: readonly Chord[] = [key("ArrowLeft"), key("ArrowRight"), ke
 export const FINE_ARROWS: readonly Chord[] = ARROWS.map((arrow) => shift(arrow.key));
 export const DELETE: readonly Chord[] = [key("Backspace"), key("Delete")];
 
+export const TAB_THEN_CHOOSE = "Tab で欄へ移り、上下の矢印";
 export const TAB_THEN_ENTER = "Tab でボタンへ移り、Enter か Space";
 
 /** 表の行。`Id` は、名前そのものの型: 部品が名乗れる操作 (`OperationId`) を、表から作るため。 */

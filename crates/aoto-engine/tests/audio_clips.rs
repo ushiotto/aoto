@@ -9,8 +9,8 @@
 mod sampler_support;
 
 use aoto_core::{
-    ClipParam, ClipRef, Command, FollowDeed, FollowUnit, Generation, LaunchQuantize, ParamId,
-    SongPosition,
+    ClipParam, ClipRef, Command, FollowDeed, FollowUnit, Generation, LaunchQuantize, Monitor,
+    ParamId, SongPosition,
 };
 use aoto_engine::plan::{Planner, RenderPlan};
 use aoto_engine::Engine;
@@ -1492,5 +1492,54 @@ proptest! {
         let _ = render(&mut whole, &studio.plan(), 1_000);
         let rest = render(&mut whole, &studio.plan(), 1_000);
         prop_assert!(rest.iter().all(|frame| *frame == [0.0; 2]));
+    }
+}
+
+/// 値がいつも 0.5 の入力を聞きながら 0.1 秒鳴らした、終わりの大きさ。
+fn level_heard(engine: &mut Engine, plan: &RenderPlan) -> f32 {
+    let mut out = vec![0.0; 9_600];
+    engine.render_heard(plan, &[], &vec![[0.5; 2]; 4_800], &mut out);
+    out[9_598]
+}
+
+/// `auto` は、このトラックのクリップが鳴り出したら、クリップだけにする。止めたら、また聞く。`in` は、足し続ける。
+#[test]
+fn auto_gives_way_to_a_clip_of_the_track_and_in_adds_to_it() {
+    for monitor in [Monitor::Auto, Monitor::In] {
+        let mut studio = Studio::new(4.0, &[]);
+        studio.run(&[Command::AudioTrackAdd {
+            name: "Mic".to_owned(),
+        }]);
+        let track = studio.session.project().tracks.len();
+        let asset = studio.add(sound(SR, &[vec![0.25; SR as usize * 4]]));
+        studio.run(&[
+            Command::TrackSetArm {
+                track: track.into(),
+                armed: true,
+            },
+            Command::TrackSetMonitor {
+                track: track.into(),
+                monitor,
+            },
+        ]);
+        let scene = studio.session.project().scenes.len();
+        studio.run(&[Command::ClipSetAudio {
+            track: track.into(),
+            scene: scene.into(),
+            asset: asset.into(),
+            name: None,
+        }]);
+        let mut engine = Engine::new(SR);
+        assert_eq!(level_heard(&mut engine, &studio.plan()), 0.5);
+        studio.run(&[Command::ClipLaunch {
+            track: track.into(),
+            scene: scene.into(),
+        }]);
+        let playing = level_heard(&mut engine, &studio.plan());
+        let wanted = if monitor == Monitor::Auto { 0.25 } else { 0.75 };
+        assert!((playing - wanted).abs() < 1e-6, "{monitor}: {playing}");
+        studio.run(&[Command::TransportStop]);
+        let stopped = level_heard(&mut engine, &studio.plan());
+        assert!((stopped - 0.5).abs() < 1e-6, "{monitor}: {stopped}");
     }
 }

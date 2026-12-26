@@ -60,6 +60,14 @@ fn arguments(request: &Request) -> Vec<String> {
         Request::MidiSend { bytes, .. } => std::iter::once("midi-send".to_owned())
             .chain(bytes.iter().map(|byte| format!("{byte:02X}")))
             .collect(),
+        Request::MonitorListen {
+            listening,
+            expected,
+        } => with(
+            expected,
+            &None,
+            vec!["monitor-listen".to_owned(), listening.to_string()],
+        ),
         Request::MidiLearn {
             target,
             only,
@@ -376,6 +384,9 @@ fn command_arguments(command: &Command) -> Vec<String> {
         Command::TrackSetMute { track, muted } => ("track-set-mute", vec![s(track), s(muted)]),
         Command::TrackSetSolo { track, soloed } => ("track-set-solo", vec![s(track), s(soloed)]),
         Command::TrackSetArm { track, armed } => ("track-set-arm", vec![s(track), s(armed)]),
+        Command::TrackSetMonitor { track, monitor } => {
+            ("track-set-monitor", vec![s(track), s(monitor)])
+        }
         Command::MasterSetVolume { volume_db } => ("master-set-volume", vec![s(volume_db)]),
         Command::TrackStop { track } => ("track-stop", vec![s(track)]),
         Command::AssetAdd { source } => ("asset-add", source_arguments(source)),
@@ -670,6 +681,7 @@ struct FakeAudio {
     midi: MidiInputs,
     /// 設定を変えた・開き直した回数。
     serial: u32,
+    listening: bool,
 }
 
 impl aoto_app::Sound for FakeAudio {
@@ -705,6 +717,7 @@ impl aoto_app::Sound for FakeAudio {
                 self.midi = inputs.clone();
             }
             aoto_app::AudioAsk::Restart => self.serial += 1,
+            aoto_app::AudioAsk::Listen(listening) => self.listening = listening,
             aoto_app::AudioAsk::Set(change) => {
                 let wanted = change.applied_to(&self.settings);
                 if change.is_empty() {
@@ -756,6 +769,14 @@ impl aoto_app::Sound for FakeAudio {
                 retry: None,
                 events: Vec::new(),
                 warnings: Vec::new(),
+                monitoring: aoto_ipc::Monitoring {
+                    state: if self.listening {
+                        aoto_ipc::MonitorState::Idle
+                    } else {
+                        aoto_ipc::MonitorState::Off
+                    },
+                    ..aoto_ipc::Monitoring::default()
+                },
             },
             devices: matches!(ask, aoto_app::AudioAsk::Devices)
                 .then(|| AUDIO_DEVICES[..2].iter().map(|id| device(id)).collect()),
@@ -995,6 +1016,7 @@ impl Side {
             | Request::MidiSet { .. }
             | Request::MidiSend { .. }
             | Request::MidiLearn { .. }
+            | Request::MonitorListen { .. }
             | Request::RecordStart { .. }
             | Request::RecordStop { .. }
             | Request::TakeStatus { .. }
@@ -1365,6 +1387,7 @@ impl Rig {
                 | Request::MidiSet { .. }
                 | Request::MidiSend { .. }
                 | Request::MidiLearn { .. }
+                | Request::MonitorListen { .. }
         );
         if is_audio {
             // 音声の依頼は、通っても通らなくても、文書もディスクも変えない (設定は、プロジェクトにも履歴にも入らない)。
@@ -1554,6 +1577,7 @@ impl Rig {
             | Request::MidiSet { .. }
             | Request::MidiSend { .. }
             | Request::MidiLearn { .. }
+            | Request::MonitorListen { .. }
             | Request::RecordStart { .. }
             | Request::RecordStop { .. }
             | Request::TakeStatus { .. }
@@ -1627,6 +1651,7 @@ fn variant(request: &Request) -> String {
         Request::MidiSet { .. } => "midi-set".to_owned(),
         Request::MidiSend { .. } => "midi-send".to_owned(),
         Request::MidiLearn { .. } => "midi-learn".to_owned(),
+        Request::MonitorListen { .. } => "monitor-listen".to_owned(),
     }
 }
 
@@ -1775,6 +1800,13 @@ fn table() -> Vec<(Request, bool)> {
             false,
         ),
         (Request::midi_learn(None), true),
+        (
+            Request::MonitorListen {
+                listening: true,
+                expected: Expected::NOTHING,
+            },
+            true,
+        ),
         (
             Request::MidiLearn {
                 target: None,
@@ -2019,6 +2051,10 @@ fn table() -> Vec<(Request, bool)> {
             soloed: true,
         }),
         ok(Command::TrackSetArm { track, armed: true }),
+        no(Command::TrackSetMonitor {
+            track,
+            monitor: aoto_core::Monitor::In,
+        }),
         ok(Command::ReturnAdd {
             name: "Room".to_owned(),
         }),
@@ -2169,6 +2205,10 @@ fn table() -> Vec<(Request, bool)> {
         }),
         ok(Command::AudioTrackAdd {
             name: "Loops".to_owned(),
+        }),
+        ok(Command::TrackSetMonitor {
+            track: loops,
+            monitor: aoto_core::Monitor::Auto,
         }),
         ok(Command::ClipSetAudio {
             track: loops,
@@ -2754,6 +2794,7 @@ fn expecting(mut request: Request, expected: Expected) -> Request {
         Request::Dispatch { expected: slot, .. }
         | Request::Batch { expected: slot, .. }
         | Request::MidiLearn { expected: slot, .. }
+        | Request::MonitorListen { expected: slot, .. }
         | Request::New { expected: slot }
         | Request::Open { expected: slot, .. }
         | Request::Save { expected: slot, .. }

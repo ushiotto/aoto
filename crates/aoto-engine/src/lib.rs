@@ -20,6 +20,7 @@ pub mod launch;
 pub mod live;
 pub mod meters;
 mod metronome;
+pub mod monitor;
 mod notes;
 pub mod plan;
 pub mod record;
@@ -34,7 +35,8 @@ pub mod voices;
 
 use aoto_core::{
     BeatPosition, BeatRange, Beats, ClipId, ClipOrigin, DeviceId, FrameRange, Generation, Host,
-    NoteId, Project, RecordEdge, Runtime, SampleFrame, SampleRate, TakeEnd, TrackId, MAX_TRACKS,
+    Monitor, NoteId, Project, RecordEdge, Runtime, SampleFrame, SampleRate, TakeEnd, TrackId,
+    MAX_TRACKS,
 };
 use aoto_pcm::Samples;
 use chain::{Around, Chain, Frame, Tables, TailBound};
@@ -43,6 +45,7 @@ use launch::{Fired, Hearing, Lane, Launches, Now, Passage, Past, TrackLane};
 use live::{Group, Keys, LiveDeed, LiveEvent, Player, Strike};
 use meters::{Board, Window};
 use metronome::{Beat, Metronome};
+use monitor::Gate;
 use notes::NoteChain;
 use plan::{ClipPlan, RenderPlan, Stamp};
 use record::{At, RecordOrder, Recorder};
@@ -86,6 +89,8 @@ struct Slots {
     played: Vec<Pool>,
     /// 置き場ごとの、そのトラックで押さえている鍵 ([`stream`])。
     hands: Vec<Hand>,
+    /// 置き場ごとの、そのトラックの入力の音の門 ([`monitor`])。
+    gates: Vec<Gate>,
     /// どれかのトラックで押さえている鍵の、弾いた音 (置き場によらない)。
     fingers: Fingers,
     /// 置き場ごとの、そのトラックの起動の状態 ([`launch`])。
@@ -96,6 +101,9 @@ struct Slots {
     /// 最後に合わせた計画のトラック (並び順) ごとの、置き場の番号。
     route: Vec<usize>,
 }
+
+/// 入力の音の門を開け閉めする長さ (1 秒の、これ分の 1)。
+const GATE_PER_SECOND: u32 = 200;
 
 /// 起動の世代ではない数: フォローアクションで移ったばかりの置き場の印 ([`Slots::sounded`])。
 const MOVED: u64 = u64::MAX;
@@ -130,6 +138,7 @@ impl Slots {
             pools: (0..MAX_TRACKS).map(|_| Pool::new()).collect(),
             played: (0..MAX_TRACKS).map(|_| Pool::played()).collect(),
             hands: vec![Hand::default(); MAX_TRACKS],
+            gates: vec![Gate::SHUT; MAX_TRACKS],
             fingers: Fingers::NONE,
             lanes: vec![Lane::EMPTY; MAX_TRACKS],
             sounded: vec![0; MAX_TRACKS],
@@ -152,14 +161,15 @@ impl Slots {
     fn silence(&mut self, whose: impl Fn(TrackId) -> bool) {
         let levels = self.strips.iter_mut().zip(&mut self.windows);
         let pools = self.pools.iter_mut().zip(&mut self.played);
-        let pools = pools.zip(&mut self.hands);
+        let pools = pools.zip(self.hands.iter_mut().zip(&mut self.gates));
         let states = levels.zip(pools).zip(&mut self.sounded);
-        for (owner, (((strip, window), ((pool, played), hand)), sounded)) in
+        for (owner, (((strip, window), ((pool, played), (hand, gate))), sounded)) in
             self.owners.iter().zip(states)
         {
             if owner.is_some_and(&whose) {
                 played.clear();
                 hand.clear();
+                *gate = Gate::SHUT;
                 strip.clear();
                 *window = Window::CLEAR;
                 pool.clear();
@@ -168,9 +178,10 @@ impl Slots {
         }
     }
 
-    /// 鳴っている発音がないか (クリップの音も、弾いた音も)。
+    /// 鳴っている発音がないか (クリップの音も、弾いた音も、聞いている入力の音も)。
     fn is_idle(&self) -> bool {
-        self.pools.iter().chain(&self.played).all(Pool::is_idle)
+        self.gates.iter().all(|gate| gate.is_shut())
+            && self.pools.iter().chain(&self.played).all(Pool::is_idle)
     }
 
     /// `track` の置き場。まだなければ、空いているところ。どちらもなければ `None`。
@@ -869,6 +880,20 @@ impl Engine {
     /// `events` は、起きるフレームの順。同じフレームのものは、並びの順に効く。
     /// 鳴らせないブロック (計画のレートが違う) でも、鍵とペダルの状態は進む: 離した鍵が、押さえたままにならない。
     pub fn render_live(&mut self, plan: &RenderPlan, events: &[LiveEvent], out: &mut [f32]) {
+        self.render_heard(plan, events, &[], out);
+    }
+
+    /// [`render_live`](Self::render_live) と同じだが、入力の音 `heard` ([`monitor::Ear`] が読んだもの。`out` と同じ長さ) を、
+    /// 聞くことにしてあるトラックのチェーンの頭に足す。入力を開いていなければ、空の列を渡す: どのトラックにも、何も足さない。
+    ///
+    /// 足すところは、クリップの音と同じ。だから、デバイス・音量・パン・ミュート・ソロ・行き先・遅れの補正が、録ったものを鳴らすときと同じに効く。
+    pub fn render_heard(
+        &mut self,
+        plan: &RenderPlan,
+        events: &[LiveEvent],
+        heard: &[[f64; 2]],
+        out: &mut [f32],
+    ) {
         out.fill(0.0);
         self.work = Work::default();
         self.recorder.forget_edges();
@@ -1031,7 +1056,8 @@ impl Engine {
                 .peek()
                 .map_or(run, |event| run.min(event.offset - written));
             let (span, later) = rest.split_at_mut((run * 2).min(rest.len()));
-            self.render_span(plan, lead, span);
+            let heard = heard.get(written..written + span.len() / 2);
+            self.render_span(plan, lead, heard.unwrap_or_default(), span);
             if let Some(clock) = self.live_clock() {
                 self.beat = signed(clock.beats_at(self.frame).ticks());
             }
@@ -1263,7 +1289,8 @@ impl Engine {
     /// トランスポートに何も起きない範囲 `out` を書く (位置は、その長さだけ進む)。`lead` は、範囲の最初のフレームでループを
     /// 折り返したときの、クリップの時計で足りない長さ ([`ClipPlan::schedule_from`])。
     #[inline]
-    fn render_span(&mut self, plan: &RenderPlan, lead: Beats, out: &mut [f32]) {
+    fn render_span(&mut self, plan: &RenderPlan, lead: Beats, heard: &[Frame], out: &mut [f32]) {
+        let ramp = self.rate.hz() / GATE_PER_SECOND;
         let timeline = self.transport.timeline();
         let live = timeline.or(self.free.as_ref());
         let Slots {
@@ -1274,6 +1301,7 @@ impl Engine {
             route,
             lanes,
             hands,
+            gates,
             fingers,
             owners: _,
             sounded: _,
@@ -1290,14 +1318,24 @@ impl Engine {
             let states = states.zip(&mut self.scores);
             let tracks = plan.tracks().iter().zip(states).enumerate();
             for ((position, (track, ((chain, flow), score))), route) in tracks.zip(route.iter()) {
-                let (Some(lane), Some(strip), Some(window), Some(pool), Some(played), Some(hand)) = (
+                let (
+                    Some(lane),
+                    Some(strip),
+                    Some(window),
+                    Some(pool),
+                    Some(played),
+                    Some(hand),
+                    Some(gate),
+                ) = (
                     lanes.get(*route),
                     strips.get_mut(*route),
                     windows.get_mut(*route),
                     pools.get_mut(*route),
                     played.get_mut(*route),
                     hands.get_mut(*route),
-                ) else {
+                    gates.get_mut(*route),
+                )
+                else {
                     continue;
                 };
                 // 曲が止まっているあいだは、どのトラックも、クリップを鳴らしていない (余韻だけが鳴る)。
@@ -1308,6 +1346,18 @@ impl Engine {
                 let inlet = inlet.filter(|inlet| inlet.fed > 0);
                 let idle = clip.is_none() && pool.is_idle() && played.is_idle();
                 let idle = idle && flow.is_idle() && !hand.is_entering();
+                // 入力の音。届いていなければ (聞くのをやめたあとは、もう下がりきっている)、門はすぐ閉じる。
+                let heard = heard.get(offset..offset + len);
+                if heard.is_none() {
+                    *gate = Gate::SHUT;
+                }
+                let open = match track.monitor {
+                    Monitor::Off => false,
+                    Monitor::Auto => clip.is_none(),
+                    Monitor::In => true,
+                };
+                let listening = heard.filter(|_| open || !gate.is_shut());
+                let idle = idle && listening.is_none();
                 if idle && inlet.is_none() && !chain.is_active() {
                     strip.clear();
                     continue;
@@ -1396,11 +1446,20 @@ impl Engine {
                     }
                     // 発音かクリップのあるところまで。そこから先は、チェーンの余韻だけ。
                     let fed = if clip.is_some() { len } else { lived };
-                    (
+                    let (mut fed, mut steady) = (
                         fed,
                         clip.is_some() || !pool.is_idle() || !played.is_idle() || !flow.is_idle(),
-                        lived > 0,
-                    )
+                    );
+                    if let Some(heard) = listening {
+                        if !chain.is_active() {
+                            strip.settle(&track.strip, self.rate);
+                        }
+                        chain.wake();
+                        let passed = gate.pass(open, ramp, heard, wet);
+                        (fed, steady) = (fed.max(passed), steady || !gate.is_shut());
+                        lived = lived.max(passed);
+                    }
+                    (fed, steady, lived > 0)
                 };
                 let resting = chain.is_still(&self.cues) && !chain.ramping();
                 let resting = resting && chain.route.is_at_rest() && drive.is_none();
@@ -1507,7 +1566,12 @@ impl Engine {
         // 曲が止まっているあいだは、どのトラックも鳴らしていない (上と同じ)。
         let playing = timeline.is_some() && lanes.iter().any(|lane| lane.active.is_some());
         let mut sounding = pools.iter().chain(played.iter());
-        if !playing && sounding.all(Pool::is_idle) && !self.chains.iter().any(Chain::is_active) {
+        let listening = gates.iter().any(|gate| !gate.is_shut());
+        if !playing
+            && !listening
+            && sounding.all(Pool::is_idle)
+            && !self.chains.iter().any(Chain::is_active)
+        {
             // すべて鳴り終わった。次に鳴らすのは新しい計画なので、その値から始める (ストリップと同じ)。
             self.master.clear();
         }

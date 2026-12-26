@@ -1,25 +1,30 @@
-//! 録音の入力: 開いて、届いたものを録音に渡して、閉じる。デバイスの側だけ。
+//! 入力: 開いて、届いたものを録音とモニターに渡して、閉じる。デバイスの側だけ。
 //!
 //! ```text
-//!  Inputs::start ── 入力を開き始める (待たない)         入力のコールバック  Listener::fill ─▶ InputSide
-//!  Inputs::tend  ── 入力が届いた ─▶ Desk::begin ───────▶ 出力のコールバック  Renderer::fill ─▶ OutputSide
+//!  Inputs::start ── 開いていなければ、開き始める (待たない)   入力のコールバック  Listener::fill ─┬▶ InputSide (録音)
+//!  Inputs::tend  ── 入力が届いた ─▶ Desk::begin ──────────▶ 出力のコールバック  OutputSide      └▶ Feed (モニター)
+//!                ├─ 聞きたい ─▶ 開く ─▶ Desk::listen ─────▶ 出力のコールバック  Ear ◀────────────── 列
 //!                └─ 入力の知らせ ─▶ Line::input_closed   (`audio.rs`)
-//!  Inputs::end   ── 入力を閉じ、Desk::release。両方のコールバックが手放すまで、残りを持っておく
+//!  Inputs::end   ── 録音の側を返してもらうか、聞いていなければ入力ごと閉じる。コールバックが手放すまで、残りを持っておく
 //! ```
 //!
 //! - **録音がどこまで進んだかは、ここでは決めない** (決めるのは `aoto_app` の録音。持ち主は 1 つ)。ここが知っているのは、
 //!   入力を開いたか、エンジンに頼んだか、だけ。何が起きても、することは、録音の口 ([`Line`]) に「入力が止まった」
 //!   「出力が止まった」と言うことだけ。
-//! - **入力の流れは 1 つまで。** 前の録音の残りを両方のコールバックが手放すまで、次は開かない。
+//! - **入力の流れは 1 つまで。録音とモニターで分け合う。** 前の入力の残りを両方のコールバックが手放すまで、次は開かない。
+//!   聞きながら録り始めても、録り終えても、入力は開き直さない: 聞こえている音は途切れない。
+//! - **録る音は、聞いていても変わらない。** 録音には、デバイスが渡したビットをそのまま渡す。モニターは、その写しを別の列で運ぶ。
 //! - **入力が届いてから、エンジンに頼む。** OS がマイクを使ってよいかを尋ねているあいだに、曲の頭が過ぎてしまわないように。
-//! - **開くのは、録音を頼まれたときだけ。** 一覧を調べても、設定を選んでも、入力は開かない (許可も求めない)。
+//! - **開くのは、録音を頼まれたときと、聞くよう頼まれたときだけ。** 一覧を調べても、設定を選んでも、聞くことにしてある曲を
+//!   開いても、入力は開かない (許可も求めない)。聞くよう頼まれたかを覚えているのは `audio_control::Controller`。
 
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, OnceLock};
 
 use aoto_app::{Document, InputEnd};
 use aoto_core::{Generation, Grid, PunchWindow, TakeEnd};
 use aoto_engine::meters::{Board, Follower, Gauge, Level, Missing, Reading};
+use aoto_engine::monitor::{monitor, Dial, Ear, Feed, Shape};
 use aoto_engine::record::RecordOrder;
 use aoto_ipc::{
     AudioFailure, AudioRefusal, AudioRefusalReason, DeviceChoice, InputDevice, InputSettings,
@@ -27,6 +32,7 @@ use aoto_ipc::{
 use aoto_recording::{
     record, Format, Husk, InputSide, Line, Microphone, OutputSide, Pick, Reel, Stage,
 };
+use rtrb::{Consumer, Producer, RingBuffer};
 
 use crate::audio::{Desk, Faults};
 use crate::audio_devices::{Backend, OpenError};
@@ -54,6 +60,10 @@ pub struct InputLink {
     pub faults: Faults,
     /// 1 度でも届いたか。
     heard: AtomicBool,
+    /// 音が届き始めた録音の数。
+    begun: AtomicU32,
+    /// 録音の側を返すよう、制御側が頼んだ。
+    release: AtomicBool,
     /// 開いた結果。決めるのは、開くスレッドだけで、1 度だけ ([`Opening`])。
     opened: OnceLock<Result<(), OpenError>>,
     /// 録るチャンネルに届いている音の大きさ。書くのは、入力のコールバックだけ。
@@ -86,7 +96,11 @@ impl Drop for Opening {
 
 /// 入力のコールバックの中身。待たず、確保せず、解放しない。壊されるときも同じ (置き場は、[`Inputs`] が持っている)。
 pub struct Listener {
-    side: InputSide,
+    side: Option<InputSide>,
+    /// 途中から始まる録音の側が届く列と、終わった録音の側を返す列。
+    sides: Consumer<InputSide>,
+    back: Producer<InputSide>,
+    feed: Feed,
     link: Arc<InputLink>,
     scale: Scale,
 }
@@ -126,7 +140,28 @@ impl Scale {
 impl Listener {
     /// デバイスが渡してきた `data` (デバイスのチャンネル数で interleaved)。`at` は、その頭がマイクに届いた時刻。
     pub fn fill(&mut self, data: &[f32], at: Microphone) {
-        self.side.fill(data, at);
+        // 返すより先に受け取る: 1 度も回らないうちに終わった録音の側も、返す。
+        if self.side.is_none() {
+            if let Ok(side) = self.sides.pop() {
+                self.side = Some(side);
+                self.link.begun.fetch_add(1, Ordering::Release);
+            }
+        }
+        if self.link.release.load(Ordering::Acquire) {
+            if let Some(side) = self.side.take() {
+                // 枠は 1 つで、前のものを受け取るまで、次の録音は始まらないので、必ず入る。入らなければ、次に返す。
+                if let Err(rtrb::PushError::Full(side)) = self.back.push(side) {
+                    self.side = Some(side);
+                }
+            }
+            if self.side.is_none() {
+                self.link.release.store(false, Ordering::Release);
+            }
+        }
+        if let Some(side) = &mut self.side {
+            side.fill(data, at);
+        }
+        self.feed.fill(data, at.nanos());
         self.scale.measure(data, &self.link.level);
         self.link.heard.store(true, Ordering::Release);
     }
@@ -247,11 +282,8 @@ fn order(document: &Document, rolling: bool) -> RecordOrder {
     }
 }
 
-/// 進んでいる録音の、デバイスの側。
-struct Intake {
-    /// 捨てると、閉じるよう頼んだことになる。閉じたら `None`。
-    stream: Option<Box<dyn InputStream>>,
-    link: Arc<InputLink>,
+/// 開いている入力を使っている録音。
+struct Take {
     line: Line,
     /// 録音を頼まれた文書。
     document: Generation,
@@ -261,70 +293,224 @@ struct Intake {
     stopping: bool,
     /// 入力を使えなかった理由。最初のもの。
     trouble: Option<AudioRefusal>,
-    /// 流れが知らせた、取りこぼしの回数。
+    /// 録っているあいだに流れが知らせた、取りこぼしの回数。
     xruns: u32,
     /// 何も届かないうちに、間違いを知らせた。
     ailing: bool,
+    /// この録音の音が届いたとき、[`InputLink::begun`] がなっている数。
+    number: u32,
+}
+
+/// 聞くのに使うものが、いまどこにあるか。
+enum Hearing {
+    /// 手もと。
+    Here(Box<Ear>),
+    /// 出力のコールバック。
+    There,
+    /// 出力のコールバック。下げて返すよう頼んだ。
+    Leaving,
+}
+
+impl Hearing {
+    /// 入力のコールバックが、もう壊れて、手もとにあるか。
+    fn is_released(&self, dial: &Dial) -> bool {
+        matches!(self, Self::Here(ear) if ear.is_released(dial))
+    }
+}
+
+/// 開いたときの、設定と、それで決まったもの。
+#[derive(Debug, Clone)]
+struct Tuned {
+    settings: InputSettings,
+    config: InputConfig,
+    output_rate: u32,
+    document: Generation,
+}
+
+impl Tuned {
+    const fn pick(&self) -> Pick {
+        Pick {
+            first: self.settings.channels.offset(),
+            count: self.settings.channels.count(),
+        }
+    }
+
+    /// 開いたままで、`wish` に使えるか。設定だけを比べる: デバイスの一覧は調べない (既定の入力が替わっても、いま聞こえて
+    /// いるデバイスのまま)。ずらしは、録音ごとに見る。
+    fn suits(&self, wish: Wish<'_>) -> bool {
+        self.settings.device == wish.settings.device
+            && self.settings.channels == wish.settings.channels
+            && self.output_rate == wish.output_rate
+            && self.document == wish.document
+    }
+}
+
+/// 開いた (か、開いている途中の) 入力。
+struct Intake {
+    /// 捨てると、閉じるよう頼んだことになる。閉じたら `None`。
+    stream: Option<Box<dyn InputStream>>,
+    link: Arc<InputLink>,
+    tuned: Tuned,
+    take: Option<Take>,
+    /// これまでに録音に渡した数。
+    takes: u32,
+    sides: Producer<InputSide>,
+    back: Consumer<InputSide>,
+    /// 終わった録音の残り。入力のコールバックが手放すまで。
+    husk: Option<Husk>,
+    hearing: Hearing,
+    dial: Dial,
+    /// 出力の流れが替わった: 聞くのには、もう使えない。
+    stale: bool,
     /// [`InputLink::level`] を読み続ける人。
     meter: Follower,
 }
 
 impl Intake {
-    /// 入力から届いた知らせを読む。使えなくなっていたら、閉じて、録音に言う。
-    fn check(&mut self) {
+    /// 入力から届いた知らせを読む。使えなくなっていたら、閉じて、録音に言い、理由を返す。
+    fn check(&mut self) -> Option<AudioRefusal> {
+        self.stream.as_ref()?;
         let signals = self.link.faults.take();
+        let heard = self.link.heard.load(Ordering::Acquire);
         if signals.other > 0 {
             crate::report(format_args!("audio input error ({} times)", signals.other));
-            if !self.link.heard.load(Ordering::Acquire) {
-                self.ailing = true;
-                self.line.input_ailing();
+        }
+        if let Some(take) = &mut self.take {
+            take.xruns = take.xruns.saturating_add(signals.xruns);
+            if signals.other > 0 && !heard {
+                take.ailing = true;
+                take.line.input_ailing();
             }
         }
-        self.xruns = self.xruns.saturating_add(signals.xruns);
         let trouble = if let Some(Err(error)) = self.link.opened.get() {
-            Some(refused(error))
+            refused(error)
         } else if signals.permission_denied > 0 {
-            Some(refused(&OpenError::new(
+            refused(&OpenError::new(
                 AudioFailure::PermissionDenied,
                 "the stream was stopped",
-            )))
-        } else if signals.lost > 0 {
-            Some(refusal(
-                AudioRefusalReason::InputLost,
-                "the input device went away during the recording".to_owned(),
             ))
-        } else if signals.config_changed > 0 {
-            Some(refusal(
+        } else if signals.lost > 0 {
+            refusal(
                 AudioRefusalReason::InputLost,
-                "the input device changed its sample rate or its channels during the recording"
+                "the input device went away while it was in use".to_owned(),
+            )
+        } else if signals.config_changed > 0 {
+            refusal(
+                AudioRefusalReason::InputLost,
+                "the input device changed its sample rate or its channels while it was in use"
                     .to_owned(),
+            )
+        } else if signals.other > 0 && !heard && self.take.is_none() {
+            // 録音なら、しばらく待つ ([`Line::input_ailing`])。聞くだけなら、もう 1 度頼めばよい。
+            refused(&OpenError::new(
+                AudioFailure::OpenFailed,
+                "the stream reported an error before any sound came",
             ))
         } else {
-            None
+            return None;
         };
-        if trouble.is_some() && self.trouble.is_none() {
-            self.trouble = trouble;
-            self.stream = None;
-            self.side = None;
-            self.line.input_closed();
+        self.stream = None;
+        if let Some(take) = &mut self.take {
+            take.trouble.get_or_insert_with(|| trouble.clone());
+            take.side = None;
+            take.line.input_closed();
         }
+        Some(trouble)
+    }
+
+    /// 返ってきた録音の側を解放し、手放された残りを捨てる。
+    fn settle(&mut self) {
+        while let Ok(side) = self.back.pop() {
+            drop(side);
+        }
+        drop(self.husk.take_if(|husk| husk.is_released()));
+    }
+
+    /// 出力のコールバックへ、下げて返すよう頼む。止まった出力に渡したものなら、頼む相手がいない。
+    fn quieten(&mut self, desk: Option<&mut Desk>) {
+        if self.stale {
+            return;
+        }
+        if let (Hearing::There, Some(desk)) = (&self.hearing, desk) {
+            desk.leave();
+            self.hearing = Hearing::Leaving;
+        }
+    }
+
+    /// 聞くのに使っていたものが返ってきた。
+    fn regain(&mut self, ear: Ear) {
+        let mut ear = Box::new(ear);
+        ear.stay();
+        self.hearing = Hearing::Here(ear);
+    }
+
+    /// 入力を閉じる。残るのは、コールバックが手放すまで持っておくもの。
+    fn close(self) -> Spent {
+        let Self {
+            stream,
+            link,
+            sides,
+            back,
+            husk,
+            hearing,
+            dial,
+            ..
+        } = self;
+        // 残りを持ってから閉じる: コールバックを壊すスレッドに、置き場を解放させない。
+        let spent = Spent {
+            link,
+            sides,
+            back,
+            husk,
+            hearing,
+            dial,
+        };
+        drop(stream);
+        spent
     }
 }
 
-/// 終わった録音の残り。どのコールバックも手放すまで、ここで持っておく: 先に捨てると、置き場を解放するのが
+/// 閉じた入力の残り。どのコールバックも手放すまで、ここで持っておく: 先に捨てると、置き場を解放するのが
 /// デバイスのスレッドになる。
 struct Spent {
-    husk: Husk,
     link: Arc<InputLink>,
+    sides: Producer<InputSide>,
+    back: Consumer<InputSide>,
+    husk: Option<Husk>,
+    hearing: Hearing,
+    dial: Dial,
 }
 
 impl Spent {
     fn is_released(&self) -> bool {
-        self.husk.is_released() && Arc::strong_count(&self.link) == 1
+        Arc::strong_count(&self.link) == 1
+            && self.sides.is_abandoned()
+            && self.back.is_abandoned()
+            && self.husk.as_ref().is_none_or(Husk::is_released)
+            && self.hearing.is_released(&self.dial)
     }
 }
 
-/// 録音の入力の持ち主。
+/// 聞くよう頼まれていて、聞くトラックもある: どの設定で、どの文書のあいだ。
+#[derive(Debug, Clone, Copy)]
+pub struct Wish<'a> {
+    pub settings: &'a InputSettings,
+    pub output_rate: u32,
+    pub document: Generation,
+}
+
+/// 聞いているかの、いま。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Listening {
+    /// 聞いていない。
+    Closed,
+    /// 開いている途中。
+    Opening,
+    /// 出力のコールバックに渡してある。
+    Open,
+}
+
+/// 入力の持ち主。
 #[derive(Default)]
 pub struct Inputs {
     intake: Option<Intake>,
@@ -332,62 +518,120 @@ pub struct Inputs {
 }
 
 impl Inputs {
-    /// 入力を開き始める。
-    ///
-    /// # Errors
-    ///
-    /// 前の入力が閉じきっていない、入力デバイスを決められない。何も開いていない。
-    pub fn start(
-        &mut self,
-        backend: &mut dyn Backend,
-        settings: &InputSettings,
-        output_rate: u32,
-        document: &Document,
-    ) -> Result<Reel, AudioRefusal> {
-        self.settle(None);
-        if self.intake.is_some() || self.spent.is_some() {
-            return Err(refusal(
-                AudioRefusalReason::InputBusy,
-                "the input of the previous recording has not closed yet (macOS may still be asking \
-                 whether aoto may use the microphone): try again in a moment"
-                    .to_owned(),
-            ));
-        }
-        let config = resolve(settings, &list(backend)?)?;
+    /// `tuned` の入力を開く。`side` は、いっしょに始める録音。
+    fn open(backend: &mut dyn Backend, tuned: Tuned, side: Option<InputSide>) -> Intake {
         let link = Arc::new(InputLink::default());
-        let pick = Pick {
-            first: settings.channels.offset(),
-            count: settings.channels.count(),
-        };
-        let (input, side, reel) = record(Format {
+        let (config, pick) = (&tuned.config, tuned.pick());
+        let (feed, ear, dial) = monitor(Shape {
             channels: config.channels,
-            pick,
+            first: pick.first,
+            count: pick.count,
             input_rate: config.sample_rate,
-            output_rate,
-            offset: settings.offset_frames,
+            output_rate: tuned.output_rate,
         });
+        let (sides, arriving) = RingBuffer::new(1);
+        let (leaving, back) = RingBuffer::new(1);
         let listener = Listener {
-            side: input,
+            side,
+            sides: arriving,
+            back: leaving,
+            feed,
             link: Arc::clone(&link),
             scale: Scale {
                 gauge: Gauge::new(config.sample_rate),
                 channels: usize::from(config.channels),
                 pick,
-                document: document.generation(),
+                document: tuned.document,
             },
         };
-        let stream = backend.open_input(&config, listener, Arc::clone(&link));
-        self.intake = Some(Intake {
+        let stream = backend.open_input(config, listener, Arc::clone(&link));
+        Intake {
             stream: Some(stream),
             link,
+            tuned,
+            take: None,
+            takes: 0,
+            sides,
+            back,
+            husk: None,
+            hearing: Hearing::Here(Box::new(ear)),
+            dial,
+            stale: false,
+            meter: Follower::default(),
+        }
+    }
+
+    fn tune(backend: &mut dyn Backend, wish: Wish<'_>) -> Result<Tuned, AudioRefusal> {
+        Ok(Tuned {
+            config: resolve(wish.settings, &list(backend)?)?,
+            settings: wish.settings.clone(),
+            output_rate: wish.output_rate,
+            document: wish.document,
+        })
+    }
+
+    /// 録音を始める。聞くために開いている入力が使えれば、それを使う。開いていなければ、開き始める。
+    ///
+    /// # Errors
+    ///
+    /// 前の入力が閉じきっていない、入力デバイスを決められない。何も変えていない。
+    pub fn start(
+        &mut self,
+        backend: &mut dyn Backend,
+        wish: Wish<'_>,
+    ) -> Result<Reel, AudioRefusal> {
+        self.settle(None);
+        let busy = || {
+            refusal(
+                AudioRefusalReason::InputBusy,
+                "the input of the previous recording has not closed yet (macOS may still be asking \
+                 whether aoto may use the microphone): try again in a moment"
+                    .to_owned(),
+            )
+        };
+        if self.spent.is_some() {
+            return Err(busy());
+        }
+        if let Some(intake) = &mut self.intake {
+            // 前の知らせは、これからの録音のものではない。使えなくなっていれば、次の刻みが片づける。
+            let broken = intake.check().is_some() || intake.stream.is_none() || intake.stale;
+            // 設定が替わったばかりなら、開き直されるのを待つ。
+            let used = intake.take.is_some() || intake.husk.is_some();
+            if broken || used || !intake.tuned.suits(wish) {
+                return Err(busy());
+            }
+        }
+        // 聞くために開いてあれば、聞こえているものを録る。
+        let tuned = match &self.intake {
+            Some(intake) => intake.tuned.clone(),
+            None => Self::tune(backend, wish)?,
+        };
+        let (input, side, reel) = record(Format {
+            channels: tuned.config.channels,
+            pick: tuned.pick(),
+            input_rate: tuned.config.sample_rate,
+            output_rate: tuned.output_rate,
+            offset: wish.settings.offset_frames,
+        });
+        let intake = if let Some(intake) = &mut self.intake {
+            // 前の録音は返ってきているので、必ず入る。
+            if intake.sides.push(input).is_err() {
+                return Err(busy());
+            }
+            intake.takes = intake.takes.wrapping_add(1);
+            intake
+        } else {
+            self.intake.insert(Self::open(backend, tuned, Some(input)))
+        };
+        intake.take = Some(Take {
             line: reel.line(),
-            document: document.generation(),
+            document: wish.document,
             side: Some(side),
             stopping: false,
             trouble: None,
             xruns: 0,
             ailing: false,
-            meter: Follower::default(),
+            number: intake.takes,
         });
         Ok(reel)
     }
@@ -405,39 +649,153 @@ impl Inputs {
         else {
             return Ok(None);
         };
-        let reading = intake.meter.read(&intake.link.level, intake.document)?;
+        let reading = intake
+            .meter
+            .read(&intake.link.level, intake.tuned.document)?;
         Ok(reading.map(Reading::master))
     }
 
     /// 刻みと、計画を送る前に: 入力が届いていたら、エンジンに頼む。使えなくなっていたら、録音に言う。
     ///
     /// 計画より先に頼みを送るので、「録音を始めてから再生」の再生が、頼みを追い越すことはない。
-    pub fn tend(&mut self, desk: Option<&mut Desk>, document: &Document, rolling: bool) {
-        let Some(intake) = &mut self.intake else {
-            self.settle(desk);
-            return;
-        };
-        intake.check();
-        let wanted = !intake.stopping
-            && intake.document == document.generation()
-            && intake.line.stage() < Stage::Over
-            && intake.link.heard.load(Ordering::Acquire);
-        if let Some(desk) = desk.filter(|_| wanted) {
-            if let Some(side) = intake.side.take() {
-                intake.side = desk.begin(order(document, rolling), side).err();
+    ///
+    /// `wish` があれば、聞く: 要れば入力を開き、届いていたら出力のコールバックに渡す。なければ、聞くのをやめ、録音も使って
+    /// いなければ、入力を閉じる。
+    ///
+    /// # Errors
+    ///
+    /// 聞くための入力を使えない。もう閉じてある。頼んだ人に知らせて、頼み直されるまで、次からは `wish` を渡さないこと。
+    pub fn tend(
+        &mut self,
+        backend: &mut dyn Backend,
+        mut desk: Option<&mut Desk>,
+        (document, rolling): (&Document, bool),
+        wish: Option<Wish<'_>>,
+    ) -> Result<(), AudioRefusal> {
+        self.settle(desk.as_deref_mut());
+        let mut trouble = None;
+        if let Some(intake) = &mut self.intake {
+            trouble = intake.check();
+            let heard = intake.link.heard.load(Ordering::Acquire);
+            let begun = intake.link.begun.load(Ordering::Acquire);
+            if let Some(take) = &mut intake.take {
+                let wanted = !take.stopping
+                    && take.document == document.generation()
+                    && take.line.stage() < Stage::Over
+                    && heard
+                    && begun >= take.number;
+                if let Some(desk) = desk.as_deref_mut().filter(|_| wanted) {
+                    if let Some(side) = take.side.take() {
+                        take.side = desk.begin(order(document, rolling), side).err();
+                    }
+                }
             }
         }
+        // 使えなくなったものを、すぐ開き直さない: 頼み直されるまで、待つ。
+        let wish = wish.filter(|_| trouble.is_none());
+        let done = self.hear(backend, desk, wish);
+        match trouble {
+            Some(trouble) => Err(trouble),
+            None => done,
+        }
+    }
+
+    /// 聞くところを、`wish` に合わせる。
+    fn hear(
+        &mut self,
+        backend: &mut dyn Backend,
+        desk: Option<&mut Desk>,
+        wish: Option<Wish<'_>>,
+    ) -> Result<(), AudioRefusal> {
+        let Some(intake) = &mut self.intake else {
+            if let (Some(wish), Some(_), None) = (wish, desk, &self.spent) {
+                let tuned = Self::tune(backend, wish)?;
+                self.intake = Some(Self::open(backend, tuned, None));
+            }
+            return Ok(());
+        };
+        let recording = intake.take.is_some();
+        let fits = match wish {
+            None => false,
+            Some(_) if intake.stale || intake.stream.is_none() => false,
+            // 録っている入力は、設定が替わっても、録り終えるまでそのまま: 聞くのも、録っている音。
+            Some(wish) if recording => wish.document == intake.tuned.document,
+            Some(wish) => intake.tuned.suits(wish),
+        };
+        if !fits {
+            if recording {
+                intake.quieten(desk);
+            } else {
+                self.shut(desk);
+            }
+            return Ok(());
+        }
+        if !intake.link.heard.load(Ordering::Acquire) {
+            return Ok(());
+        }
+        let document = intake.tuned.document;
+        if let (Hearing::Here(_), Some(desk)) = (&intake.hearing, desk) {
+            if let Hearing::Here(ear) = std::mem::replace(&mut intake.hearing, Hearing::There) {
+                if let Err(ear) = desk.listen(document, *ear) {
+                    intake.hearing = Hearing::Here(ear);
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// 聞くのをやめて、入力を閉じる。出力のコールバックには、下げてから返してもらう: それまで、入力も開けておく。
+    fn shut(&mut self, desk: Option<&mut Desk>) {
+        let Some(intake) = &mut self.intake else {
+            return;
+        };
+        // 下げてから返してくれる相手がいなければ、待たない (止まった出力からは、[`regain`](Self::regain) で返ってくる)。
+        let alone = intake.stream.is_none() || intake.stale;
+        intake.quieten(desk);
+        if alone || matches!(intake.hearing, Hearing::Here(_)) {
+            self.close();
+        }
+    }
+
+    fn close(&mut self) {
+        if let Some(intake) = self.intake.take() {
+            self.spent = Some(intake.close());
+            self.settle(None);
+        }
+    }
+
+    /// いま聞いているか。渡した先の出力が止まっていれば、聞こえていない。
+    pub fn listening(&self) -> Listening {
+        match &self.intake {
+            Some(Intake {
+                hearing: Hearing::There,
+                stale: false,
+                ..
+            }) => Listening::Open,
+            Some(Intake {
+                stream: Some(_),
+                hearing: Hearing::Here(_),
+                ..
+            }) => Listening::Opening,
+            _ => Listening::Closed,
+        }
+    }
+
+    /// 聞いているものの、遅れと、途切れた・捨てた回数。
+    pub fn dial(&self) -> Option<&Dial> {
+        self.intake.as_ref().map(|intake| &intake.dial)
     }
 
     /// 次の境で終えるよう頼む。まだエンジンに頼んでいなければ、もう頼まない (録音は、始まらずに終わる)。
     pub fn stop(&mut self, desk: Option<&mut Desk>) {
-        let Some(intake) = &mut self.intake else {
+        let take = self.intake.as_mut().and_then(|it| it.take.as_mut());
+        let Some(take) = take else {
             return;
         };
-        if std::mem::replace(&mut intake.stopping, true) {
+        if std::mem::replace(&mut take.stopping, true) {
             return;
         }
-        if intake.side.take().is_none() {
+        if take.side.take().is_none() {
             if let Some(desk) = desk {
                 desk.stop();
             }
@@ -446,15 +804,19 @@ impl Inputs {
 
     /// 出力の流れが止まる (開き直すときも)。曲の位置を決める時計がなくなるので、録音はそこで終わる。
     pub fn output_closed(&mut self) {
-        if let Some(intake) = &mut self.intake {
+        let Some(intake) = &mut self.intake else {
+            return;
+        };
+        intake.stale = true;
+        if let Some(take) = &mut intake.take {
             // 切り離すと、すぐ終わることがある: どこまで進んでいたかは、その前に見る。
-            let begun = intake.line.stage() >= Stage::Recording;
-            intake.line.cut(TakeEnd::OutputLost);
-            drop(intake.side.take());
+            let begun = take.line.stage() >= Stage::Recording;
+            take.line.cut(TakeEnd::OutputLost);
+            drop(take.side.take());
             // エンジンに頼んであっても、始まる境が来ていなければ同じ。書く側が始まりをまだ見ていないだけなら、音が残っているので、
             // この理由は使われない (`aoto_app` の録音)。
-            if !begun && !intake.stopping {
-                intake.trouble.get_or_insert_with(|| {
+            if !begun && !take.stopping {
+                take.trouble.get_or_insert_with(|| {
                     refusal(
                         AudioRefusalReason::NotPlaying,
                         "the audio output stopped or was reopened before the recording began: \
@@ -466,49 +828,67 @@ impl Inputs {
         }
     }
 
-    /// 録音は終わった。入力を閉じて、残りを持っておく。
+    /// 止まった出力の流れが、聞くのに使っていたものを返した。
+    pub fn regain(&mut self, ear: Ear) {
+        if let Some(intake) = &mut self.intake {
+            intake.regain(ear);
+        } else if let Some(spent) = &mut self.spent {
+            spent.hearing = Hearing::Here(Box::new(ear));
+        }
+    }
+
+    /// 録音は終わった。聞くのにも使っていれば、入力は開けたまま、録音の側だけを返してもらう。そうでなければ、閉じる。
     pub fn end(&mut self, desk: Option<&mut Desk>, husk: Husk) -> InputEnd {
-        let Some(mut intake) = self.intake.take() else {
+        let Some(intake) = &mut self.intake else {
             return InputEnd::default();
         };
-        intake.check();
-        if intake.ailing && !intake.stopping && !intake.link.heard.load(Ordering::Acquire) {
-            intake.trouble.get_or_insert_with(|| {
+        let _ = intake.check();
+        let Some(mut take) = intake.take.take() else {
+            return InputEnd::default();
+        };
+        if take.ailing && !take.stopping && !intake.link.heard.load(Ordering::Acquire) {
+            take.trouble.get_or_insert_with(|| {
                 refused(&OpenError::new(
                     AudioFailure::OpenFailed,
                     "the stream reported an error, and no sound came after it",
                 ))
             });
         }
-        let Intake {
-            stream,
-            link,
-            trouble: refusal,
-            xruns,
-            side,
-            ..
-        } = intake;
-        self.spent = Some(Spent { husk, link });
-        // 残りを持ってから閉じる: コールバックを壊すスレッドに、置き場を解放させない。
-        drop((stream, side));
-        if let Some(desk) = desk {
-            desk.release();
-            self.settle(Some(desk));
-        } else {
-            self.settle(None);
+        intake.husk = Some(husk);
+        drop(take.side);
+        let shared = intake.stream.is_some() && matches!(intake.hearing, Hearing::There);
+        if shared {
+            intake.link.release.store(true, Ordering::Release);
         }
-        InputEnd { refusal, xruns }
+        let mut desk = desk;
+        if let Some(desk) = desk.as_deref_mut() {
+            desk.release();
+        }
+        if !shared {
+            self.shut(desk.as_deref_mut());
+        }
+        self.settle(desk);
+        InputEnd {
+            refusal: take.trouble,
+            xruns: take.xruns,
+        }
     }
 
-    /// 返ってきたものを解放し、どのコールバックも手放した残りを捨てる。
+    /// 返ってきたものを受け取り、どのコールバックも手放した残りを捨てる。
     fn settle(&mut self, desk: Option<&mut Desk>) {
         if let Some(desk) = desk {
             desk.reclaim();
+            if let Some(ear) = desk.returned() {
+                self.regain(ear);
+            }
+        }
+        if let Some(intake) = &mut self.intake {
+            intake.settle();
         }
         drop(self.spent.take_if(|spent| spent.is_released()));
     }
 
-    /// 入力を持っているか、まだ片づいていないか (テストが見る)。
+    /// 入力を持っていないか、もう片づいたか (テストが見る)。
     #[cfg(test)]
     pub const fn is_idle(&self) -> bool {
         self.intake.is_none() && self.spent.is_none()

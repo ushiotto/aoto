@@ -1,6 +1,6 @@
 import { expect, test } from "vitest";
 import { view } from "../test/fixtures";
-import { recording, TAKE, takeResult } from "../test/recordingScene";
+import { kept, recording, TAKE, takeResult } from "../test/recordingScene";
 import { requestToCli } from "./cli";
 import { hearRecording, stopRequest, withRecording, type Heard } from "./recording";
 import { INITIAL_SESSION, sessionReducer } from "./session";
@@ -34,9 +34,9 @@ test("within one number only the progress of the same take moves, and never back
 
 test("a take that could not become a clip ends on screen, whichever of its notices comes first", () => {
   const publishing = at("7", { recording: recording({ state: "publishing" }) });
-  const kept = at("8", { take: takeResult({ fate: { state: "kept", why: "the slot is taken" } }) });
-  expect(hearRecording(publishing, kept)).toEqual(kept);
-  expect(hearRecording(kept, publishing)).toBe(kept);
+  const left = at("8", { take: takeResult({ fate: kept() }) });
+  expect(hearRecording(publishing, left)).toEqual(left);
+  expect(hearRecording(left, publishing)).toBe(left);
 });
 
 test("a number that cannot be read is not taken, another run of the app is", () => {

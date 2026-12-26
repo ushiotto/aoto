@@ -32,6 +32,8 @@ export interface Shot {
   routing?: string;
   /** そのあと、順に押すキー (`Meta+w`)。依頼を送らないものだけ。`dialog` は、そのあとに出ているはずのダイアログの名前。 */
   keys?: { press: string[]; dialog: string };
+  /** 音声の台本の名前 (visual/scripts/audio.ts): 欄を開かずに、いまの状態だけを使う。 */
+  hears?: keyof typeof AUDIO_SCRIPTS;
   /** 最後に「Save As」を押し、いまのファイルに保存する (下の帯に、ファイルの場所が入った CLI の行が出る)。 */
   saveAs?: true;
   /** 最後に、このスロットのクリップを掴み、このスロットの上まで運んだところを撮る (離さない)。何も送らない。 */

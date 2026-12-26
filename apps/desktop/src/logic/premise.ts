@@ -42,12 +42,12 @@ function holds(command: Exclude<SentCommand, Lane>, between: Between): boolean {
   const { seen, now } = between;
   // 移す・写すは、運ぶクリップが同じで、行き先も見ていたまま (空だったスロットは、まだ空)。
   if ("to_scene" in command) return sameClip(command, between) && sameTarget(command, between);
+  if ("armed" in command || "monitor" in command) return trackThere(command, between);
   switch (command.type) {
     case "track_rename":
     case "track_set_mix":
     case "track_set_mute":
     case "track_set_solo":
-    case "track_set_arm":
     case "track_stop":
     case "track_stop_now":
       return trackThere(command, between);

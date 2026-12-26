@@ -54,6 +54,7 @@ type FromNow =
   | "track_set_mute"
   | "track_set_solo"
   | "track_set_arm"
+  | "track_set_monitor"
   | "send_set_pre"
   | "device_set_bypass"
   | "device_move"

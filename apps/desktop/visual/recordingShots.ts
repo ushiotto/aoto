@@ -37,6 +37,23 @@ export const RECORDING_SHOTS: Shot[] = [
   { name: "record-refused", shows: "マイクを使えなかった。どこで許可するかを言う", ...at("record_refused") },
   { name: "record-kept", shows: "テイクのまま残った: 理由、欠け、無音、取りこぼし", ...at("takes") },
   {
+    name: "monitor-off",
+    shows: "入力を聞くことにしてある曲を開いたところ: まだ聞いていない。ハウリングのことを言う",
+    ...at("monitor"),
+  },
+  {
+    name: "monitor-on",
+    shows: "入力を聞いている: 遅れが出る",
+    ...at("monitor"),
+    hears: "monitoring",
+  },
+  {
+    name: "monitor-failed",
+    shows: "聞いている途中で、入力デバイスがいなくなった。することを言う",
+    ...at("monitor"),
+    hears: "deaf",
+  },
+  {
     name: "takes",
     shows: "テイクの一覧: 選んである空のスロットに入れるか、捨てる。読めないテイクもある",
     script: "demo",

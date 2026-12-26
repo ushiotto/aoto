@@ -221,6 +221,21 @@ fn audio_report(full: bool) -> AudioReport {
         } else {
             Vec::new()
         },
+        monitoring: aoto_ipc::Monitoring {
+            state: if full {
+                aoto_ipc::MonitorState::Failed {
+                    refusal: aoto_ipc::AudioRefusal {
+                        reason: aoto_ipc::AudioRefusalReason::InputLost,
+                        message: String::new(),
+                    },
+                }
+            } else {
+                aoto_ipc::MonitorState::On
+            },
+            latency_ms: full.then_some(0),
+            underruns: 0,
+            overruns: 0,
+        },
     };
     let device = AudioDevice {
         id: String::new(),
@@ -755,6 +770,10 @@ fn samples() -> Vec<String> {
         Request::midi_set(MidiInputs::All),
         Request::midi_set(MidiInputs::Only(vec![String::new()])),
         Request::midi_send(vec![0]),
+        Request::MonitorListen {
+            listening: true,
+            expected: Expected::NOTHING,
+        },
         Request::midi_learn(None),
         Request::midi_learn(Some(aoto_core::MapTargetRef::MasterVolume)),
     ];

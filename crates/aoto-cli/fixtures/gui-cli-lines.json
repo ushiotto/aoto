@@ -293,6 +293,22 @@
   },
   {
     "request": {
+      "op": "monitor_listen",
+      "listening": true
+    },
+    "line": "aoto --live monitor-listen true"
+  },
+  {
+    "request": {
+      "op": "monitor_listen",
+      "listening": false,
+      "expected_document": "9f3c2a1b00e4d571.0",
+      "expected_revision": 12
+    },
+    "line": "aoto --live monitor-listen false --expected-document 9f3c2a1b00e4d571.0 --expected-revision 12"
+  },
+  {
+    "request": {
       "op": "record_stop"
     },
     "line": "aoto --live record-stop"
@@ -1496,6 +1512,30 @@
       }
     },
     "line": "aoto --live track-set-arm 2 true"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "track_set_monitor",
+        "track": 2,
+        "monitor": "auto"
+      }
+    },
+    "line": "aoto --live track-set-monitor 2 auto"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "track_set_monitor",
+        "track": {
+          "id": 7
+        },
+        "monitor": "in"
+      }
+    },
+    "line": "aoto --live track-set-monitor id:7 in"
   },
   {
     "request": {
@@ -3496,6 +3536,34 @@
       "expected_revision": 12
     },
     "line": "aoto --live track-set-arm 2 true --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "track_set_monitor",
+        "track": 2,
+        "monitor": "auto"
+      },
+      "expected_document": "9f3c2a1b00e4d571.2",
+      "expected_revision": 12
+    },
+    "line": "aoto --live track-set-monitor 2 auto --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "track_set_monitor",
+        "track": {
+          "id": 7
+        },
+        "monitor": "in"
+      },
+      "expected_document": "9f3c2a1b00e4d571.2",
+      "expected_revision": 12
+    },
+    "line": "aoto --live track-set-monitor id:7 in --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12"
   },
   {
     "request": {

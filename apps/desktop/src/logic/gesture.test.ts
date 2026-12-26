@@ -43,6 +43,7 @@ test("stepped values have a target, everything else has none", () => {
   expect(gestureTarget({ type: "track_set_mute", track: { id: 2 }, muted: true })).toBeNull();
   expect(gestureTarget({ type: "track_set_solo", track: { id: 2 }, soloed: true })).toBeNull();
   expect(gestureTarget({ type: "track_set_arm", track: { id: 2 }, armed: true })).toBeNull();
+  expect(gestureTarget({ type: "track_set_monitor", track: { id: 2 }, monitor: "in" })).toBeNull();
   expect(gestureTarget({ type: "track_add", name: "Bass" })).toBeNull();
   // 種類を選ぶパラメータは、1 回が 1 段。
   expect(gestureTarget(param(1, 4, "filter", "lowpass"))).toBeNull();

@@ -126,7 +126,6 @@ export function requestToCli(request: Request): string {
       // まとめて実行するコマンドは、依頼と同じ形の JSON で渡す (`aoto batch '[{"type":"tempo_set","bpm":120}]'`)。
       return liveLine(request.op, [JSON.stringify(request.commands)], optionWords(request, request.gesture));
     case "show":
-      return liveLine(request.op, []);
     case "audio_status":
     case "audio_devices":
     case "audio_restart":
@@ -178,6 +177,7 @@ export function requestToCli(request: Request): string {
       return liveLine("sample-outline", [argument(request.asset)]);
     case "asset_verify":
     case "asset_unused":
+    case "take_list":
       return liveLine(request.op.replaceAll("_", "-"), []);
     case "asset_purge":
       return liveLine("asset-purge", [], optionWords(request));
@@ -191,12 +191,12 @@ export function requestToCli(request: Request): string {
         [argument(request.slot.track), argument(request.slot.scene)],
         optionWords(request),
       );
+    case "monitor_listen":
+      return liveLine("monitor-listen", [String(request.listening)], optionWords(request));
     case "record_stop":
       return liveLine("record-stop", request.take === undefined ? [] : [request.take], optionWords(request));
     case "take_status":
       return liveLine("take-status", [request.take]);
-    case "take_list":
-      return liveLine("take-list", []);
     case "take_recover":
       return liveLine(
         "take-recover",
