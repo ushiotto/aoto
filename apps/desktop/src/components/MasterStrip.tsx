@@ -5,11 +5,12 @@ import { addGroup, addReturn } from "../logic/routing";
 import { formatDb } from "../logic/trackCommands";
 import type { View } from "../types";
 import { AddButton } from "./AddButton";
+import { FoldButton, type Folding } from "./FoldButton";
 import { LevelMeter } from "./LevelMeter";
 import { OpButton } from "./OpButton";
 import { Stepper } from "./Stepper";
 
-interface Props {
+interface Props extends Folding {
   view: View;
   meters: MeterFeed;
   /** マスターのデバイスチェーンの欄が開いているか。 */
@@ -19,20 +20,22 @@ interface Props {
 }
 
 /**
- * 音の集まるところ: リターンとグループを足すボタンと、マスター。
+ * 音の集まるところ: リターンとグループを足すボタンと、マスター。いちばん上に、すべてのトラックの音作りのつまみをたたむボタン。
  *
  * マスターは、すべてのトラックの和の音量、そのあとのデバイスチェーン、最後の出力のメーター。はじめは何も挿していない (0 dB を超えても止めない)。
  */
-export function MasterStrip({ view, meters, chained, run, toggleChain }: Props) {
+export function MasterStrip({ view, meters, fold, chained, run, toggleChain }: Props) {
   const { master } = view.project;
   return (
     <div className="strip master">
+      <FoldButton fold={fold} />
       <div className="busses">
         <AddButton view={view} operation="return_add" kind="return" label="+ Return" add={addReturn} run={run} />
         <AddButton view={view} operation="group_add" kind="group" label="+ Group" add={addGroup} run={run} />
       </div>
       <div className="mixer">
-        <strong>Master</strong>
+        {/* たたんだときは、名前とチェーンを 1 行に並べる。 */}
+        {!fold.folded && <strong>Master</strong>}
         <Stepper
           operation="master_volume"
           map={{ type: "master_volume" }}
@@ -45,7 +48,7 @@ export function MasterStrip({ view, meters, chained, run, toggleChain }: Props) 
           }}
         />
         <div className="param">
-          <span className="dim">Chain</span>
+          <span className="dim">{fold.folded ? "Master" : "Chain"}</span>
           <OpButton
             operation="chain_open"
             className="switch"

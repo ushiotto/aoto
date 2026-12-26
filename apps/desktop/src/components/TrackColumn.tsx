@@ -22,6 +22,8 @@ interface Props {
   selected: Slot | null;
   carrying: Carrying;
   meters: MeterFeed;
+  /** 音作りのつまみを、たたんでいるか。 */
+  folded: boolean;
   /** 右の欄がこのトラックのものなら、その面。違えば null。 */
   face: PanelFace | null;
   /** 音の行き先と、ここへ来る音。 */
@@ -33,7 +35,7 @@ interface Props {
 
 /** 1 トラックの列: 名前、音の行き先、クリップのスロット (リターンとグループなら、ここへ来る音)、音作り、ミキサー。 */
 export function TrackColumn(props: Props) {
-  const { view, track, scenes, number, active, moving, selected, carrying, meters, face, flow } = props;
+  const { view, track, scenes, number, active, moving, selected, carrying, meters, folded, face, flow } = props;
   const { run, select, showChain } = props;
   const toggle = (which: PanelFace) => {
     showChain(face === which ? null : track.id, which);
@@ -66,6 +68,7 @@ export function TrackColumn(props: Props) {
       <TrackStrip
         track={track}
         meters={meters}
+        folded={folded}
         chained={face === "devices"}
         run={run}
         toggleChain={() => {

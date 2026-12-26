@@ -25,6 +25,7 @@ export const SAMPLER_SHOTS: Shot[] = [
     shows: "オーディオクリップ: スロットに鳴らす区間の波形、下の欄に区間・始まり・ループ・フェードのハンドルとつまみ",
     script: "demo",
     dialogs: { script: "clips", presses: [], slot: { right: 6, down: 0 }, shows: null },
+    seen: { ".wave-plot": 1, ".clip-sound .dial": 6 },
   },
   {
     name: "clip-missing",
@@ -37,6 +38,7 @@ export const SAMPLER_SHOTS: Shot[] = [
     shows: "オーディオトラックの空のスロット: 置く音声ファイルを選ぶか、取り込む",
     script: "demo",
     dialogs: { script: "clips", presses: [], slot: { right: 6, down: 5 }, shows: null },
+    seen: { ".sample-search": 1, "[data-operation=asset_import]": 1 },
   },
   {
     name: "assets-missing",

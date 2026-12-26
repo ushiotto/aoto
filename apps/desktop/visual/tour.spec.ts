@@ -4,7 +4,7 @@ import { expect, test, type Page } from "@playwright/test";
 import { requestToCli, toCli } from "../src/logic/cli";
 import { DOCUMENT, open, takeReceived } from "./app";
 import { listControls } from "./controls";
-import { DESIGN_MESSAGE, designProblems } from "./designGuard";
+import { DESIGN_MESSAGE, designProblems, hiddenParts, ROOM_MESSAGE } from "./designGuard";
 import { unmapped } from "./featureMap";
 import { LAYOUT_MESSAGE, layoutProblems } from "./layoutGuard";
 import { DIALOG_SCRIPTS } from "./scripts/dialogs";
@@ -168,6 +168,7 @@ for (const shot of SHOTS) {
 
     expect.soft(await designProblems(page), DESIGN_MESSAGE).toEqual([]);
     expect.soft(await layoutProblems(page), LAYOUT_MESSAGE).toEqual([]);
+    expect.soft(await hiddenParts(page, shot.seen ?? {}), ROOM_MESSAGE).toEqual([]);
     expect
       .soft(
         unmapped(await listControls(page)),

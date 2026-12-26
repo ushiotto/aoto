@@ -4,10 +4,13 @@ import type { View } from "../types";
 import type { Action } from "../logic/action";
 import type { HostId } from "../logic/slots";
 import { mapScene } from "../logic/mapTargets";
+import type { Folding } from "./FoldButton";
 import { MasterStrip } from "./MasterStrip";
 import { OpButton } from "./OpButton";
 
-interface Props {
+export type { Folding };
+
+interface Props extends Folding {
   /** トラックの見出しの下に、音の行き先の行があるか (同じ高さを空けて、行をそろえる)。 */
   routed: boolean;
   view: View;
@@ -19,7 +22,7 @@ interface Props {
 }
 
 /** 右端の列: シーンをまとめて再生するボタンと、マスター。 */
-export function SceneColumn({ routed, view, meters, chained, run, showChain }: Props) {
+export function SceneColumn({ routed, view, meters, fold, chained, run, showChain }: Props) {
   return (
     <section className="column scenes">
       <div className="head plain">Scenes</div>
@@ -44,6 +47,7 @@ export function SceneColumn({ routed, view, meters, chained, run, showChain }: P
       <MasterStrip
         view={view}
         meters={meters}
+        fold={fold}
         chained={chained}
         run={run}
         toggleChain={() => {

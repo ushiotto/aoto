@@ -35,6 +35,8 @@ export interface Shot {
   saveAs?: true;
   /** 最後に、このスロットのクリップを掴み、このスロットの上まで運んだところを撮る (離さない)。何も送らない。 */
   carries?: { from: string; to: string };
+  /** 最小の窓でも、スクロールしないで全体が見えているはずのもの (セレクターと、いくつあるか)。 */
+  seen?: Readonly<Record<string, number>>;
   /** 撮る前に、セッションの領域を右下の端までスクロールする。 */
   scrolled?: true;
   /**

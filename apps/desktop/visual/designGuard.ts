@@ -61,3 +61,34 @@ export function designProblems(page: Page): Promise<string[]> {
     return Array.from(problems);
   });
 }
+
+// 最小の窓でも、主な部品がスクロールなしで見えていること (見えるはずのものは、状態ごとに visual/shots.ts の `seen` に書く)。
+// layoutGuard.ts が見るのは「スクロールすれば見える」まで。あることに気づけるかどうかは、ここで見る。
+export const ROOM_MESSAGE = [
+  "スクロールしないと見えない部品があります (下の一覧)。下の欄に残る高さが足りません。",
+  "  apps/desktop/src/styles.css の帯の高さ (.desk / .desk.folded の --strip-h) と、帯をたたむ窓の高さ (src/hooks/useStripFold.ts) を確かめてください。",
+].join("\n");
+
+/** `seen` のうち、数が違うものと、全体が見えていないもの。 */
+export function hiddenParts(page: Page, seen: Readonly<Record<string, number>>): Promise<string[]> {
+  return page.evaluate((parts) => {
+    const problems: string[] = [];
+    for (const [selector, count] of Object.entries(parts)) {
+      const found = Array.from(document.querySelectorAll(selector));
+      if (found.length < count) problems.push(`${selector}: ${count} 個のはずが、${found.length} 個`);
+      for (const element of found) {
+        const box = element.getBoundingClientRect();
+        let [top, bottom] = [0, innerHeight];
+        for (let around = element.parentElement; around !== null; around = around.parentElement) {
+          if (getComputedStyle(around).overflowY === "visible") continue;
+          const edge = around.getBoundingClientRect();
+          [top, bottom] = [Math.max(top, edge.top), Math.min(bottom, edge.bottom)];
+        }
+        const cut = Math.max(top - box.top, box.bottom - bottom);
+        const label = element.getAttribute("aria-label") ?? selector;
+        if (cut > 0) problems.push(`${label}: ${Math.ceil(cut)}px 隠れている`);
+      }
+    }
+    return problems;
+  }, seen);
+}
