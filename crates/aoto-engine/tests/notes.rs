@@ -1339,7 +1339,7 @@ fn a_step_reads_the_newest_notes_across_the_end_of_the_loop() {
     let plan = planned(&session);
     let mut engine = Engine::new(RATE);
     // 2 周めの頭の 10 フレームあと。
-    engine.render(&plan, &mut [0.0; 2 * 16_010]);
+    engine.render(&plan, &mut vec![0.0; 2 * 16_010]);
     let now: Vec<u8> = sounding(&engine).iter().map(|own| own.0).collect();
     assert_eq!(now.len(), VOICES);
     assert_eq!(now.iter().filter(|pitch| **pitch < 40).count(), 2);
@@ -1360,7 +1360,7 @@ fn a_burst_of_note_offs_ends_every_made_note() {
     launch(&mut session);
     let plan = planned(&session);
     let mut engine = Engine::new(RATE);
-    engine.render(&plan, &mut [0.0; 2 * 3_900]);
+    engine.render(&plan, &mut vec![0.0; 2 * 3_900]);
     let late = sounding(&engine).iter().filter(|own| own.0 >= 60).count();
     assert_eq!(late, 10);
     engine.render(&plan, &mut [0.0; 2 * 200]);
