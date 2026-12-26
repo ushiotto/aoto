@@ -11,8 +11,8 @@ use std::sync::mpsc::{channel, Receiver, Sender};
 
 use aoto_app::{App, Error, LibraryHome, Misfit, ProjectFile, Stopped, Work, Worker};
 use aoto_core::{
-    ChainError, Command, CommandError, Device, DeviceKind, HostRef, MapTargetRef, ParamId, Project,
-    Session,
+    AssetSource, ChainError, Command, CommandError, Device, DeviceKind, DeviceSettings, HostRef,
+    MapTargetRef, ParamId, ParamValue, Project, Range, Session, MAX_ASSETS,
 };
 use aoto_file::library::LibraryError;
 use aoto_file::removal::Permit;
@@ -210,7 +210,7 @@ fn the_library_requests_leave_the_project_alone() {
         done(&gone),
         PresetDone::Deleted {
             name,
-            unused_sound: None
+            left_sound: None
         }
     );
     assert_eq!(app.document(), &before);
@@ -711,4 +711,263 @@ fn a_change_that_could_not_be_flushed_is_reported_as_done() {
     );
     assert!(!work.dir.join("library/presets/One.aotopreset").exists());
     assert_eq!(run(&mut app, &Request::Show).sequence, sequence + 1);
+}
+
+/// 音のファイルに名前を付けたすぐあとの、フォルダの書き出しだけが失敗するファイルシステム。
+#[derive(Clone, Default)]
+struct FailsAfterPlacing {
+    placed: std::sync::Arc<AtomicUsize>,
+    /// 失敗する前に、置いたファイルを、別のプログラムが別のものに替える。
+    swapped: bool,
+}
+
+impl Files for FailsAfterPlacing {
+    fn create(&self, dir: &Dir, name: &OsStr, mode: u32) -> std::io::Result<File> {
+        Disk.create(dir, name, mode)
+    }
+    fn write(&self, file: &mut File, bytes: &[u8]) -> std::io::Result<()> {
+        Disk.write(file, bytes)
+    }
+    fn sync(&self, file: &File) -> std::io::Result<()> {
+        Disk.sync(file)
+    }
+    fn rename(&self, dir: &Dir, from: &OsStr, to: &OsStr, replace: Replace) -> std::io::Result<()> {
+        Disk.rename(dir, from, to, replace)?;
+        if std::path::Path::new(to).extension() == Some(OsStr::new("wav")) {
+            self.placed.fetch_add(1, Ordering::Relaxed);
+        }
+        Ok(())
+    }
+    fn sync_dir(&self, dir: &Dir) -> std::io::Result<()> {
+        // 1 度めに置いたあとだけ。
+        let (first, order) = (&self.placed, Ordering::Relaxed);
+        if first.compare_exchange(1, 2, order, order).is_ok() {
+            if self.swapped {
+                let names = dir.names()?;
+                let wav = names
+                    .iter()
+                    .find(|name| name.as_encoded_bytes().ends_with(b".wav"));
+                let wav = dir.path().join(wav.expect("placed"));
+                std::fs::remove_file(&wav)?;
+                std::fs::write(&wav, b"mine")?;
+            }
+            return Err(std::io::Error::other("no flush"));
+        }
+        Disk.sync_dir(dir)
+    }
+    fn relocate(&self, from: &Dir, name: &OsStr, to: &Dir, new: &OsStr) -> std::io::Result<()> {
+        Disk.relocate(from, name, to, new)
+    }
+    fn unlink(&self, dir: &Dir, name: &OsStr, permit: Permit) -> std::io::Result<()> {
+        Disk.unlink(dir, name, permit)
+    }
+}
+
+/// 読み込みが通らなければ、置いた音も残らない。頼み直せば、参照もファイルも 1 つずつ。
+#[test]
+fn a_load_that_fails_after_placing_its_sound_takes_the_sound_back() {
+    let work = Workspace::new("placed");
+    sampled(&work, &mut work.app());
+    let recovery = work.dir.join("fresh");
+    let files = FailsAfterPlacing::default();
+    let mut app = App::with_recovery_on(Session::demo(), &recovery, files, |_| {})
+        .with_library(Ok(work.home()));
+    let before = app.document().clone();
+    app.execute(&load("sampled", 1)).expect_err("not flushed");
+    assert_eq!(app.document(), &before);
+    assert_eq!(work.wavs("fresh"), 0, "no sound that nothing uses");
+    run(&mut app, &load("sampled", 1));
+    assert_eq!((project(&app).assets.len(), work.wavs("fresh")), (1, 1));
+}
+
+/// 音の準備が済んでから、保存先が変わる・終える・やめる・断られる。どれでも、参照もファイルも増えない。
+#[test]
+fn a_load_that_is_overtaken_after_its_sound_is_ready_leaves_nothing() {
+    let work = Workspace::new("late");
+    sampled(&work, &mut work.app());
+    let save_as = Request::Save {
+        path: Some(work.dir.join("elsewhere.aoto")),
+        overwrite: None,
+        expected: ANY,
+    };
+    let quit = Request::Quit {
+        discard: true,
+        expected: ANY,
+    };
+    let overtaking = [
+        (save_as, Stopped::Moved),
+        (quit, Stopped::Quitting),
+        (Request::JobCancel { job: None }, Stopped::Asked),
+        (Request::New { expected: ANY }, Stopped::Replaced),
+    ];
+    for (index, (request, wanted)) in overtaking.into_iter().enumerate() {
+        let recovery = format!("late-{index}");
+        let (sender, works) = channel();
+        let mut app = App::with_recovery(Session::demo(), &work.dir.join(&recovery), |_| {})
+            .with_library(Ok(work.home()))
+            .with_worker(Queue(sender));
+        run(&mut app, &load("sampled", 1));
+        let finished = works.recv().expect("work").run();
+        run(&mut app, &request);
+        let before = project(&app);
+        let error = app.execute(finished).expect_err("stopped");
+        let Error::Job(cause) = &error else {
+            panic!("{error}");
+        };
+        assert!(
+            matches!(&**cause, Error::Cancelled { why } if *why == wanted),
+            "{request:?}: {error}"
+        );
+        assert_eq!(project(&app), before);
+        assert_eq!(work.wavs(&recovery), 0, "{request:?}");
+        assert_eq!(work.wavs("elsewhere.aoto.assets"), 0, "{request:?}");
+    }
+}
+
+/// 仕事のあいだに、置き換わるはずの設定を変えたら、当てない: その編集を、黙って捨てることになる。
+#[test]
+fn a_load_does_not_overwrite_a_setting_that_changed_while_it_was_read() {
+    let work = Workspace::new("settings");
+    run(&mut work.app(), &save("sound", 2, Some(1)));
+    let set = |device: usize, param, value: f32| {
+        Request::dispatch(Command::DeviceSetParam {
+            track: 1.into(),
+            device: device.into(),
+            param,
+            value: ParamValue::Number(value),
+        })
+    };
+    let instrument = set(1, ParamId::SmpGainDb, -3.0);
+    let gain = set(5, ParamId::GainDb, -3.0);
+    let bypass = Request::dispatch(Command::DeviceSetBypass {
+        track: 1.into(),
+        device: 5.into(),
+        bypassed: true,
+    });
+    for (load, change, lands) in [
+        (load("factory:Hard Kick", 1), &instrument, false),
+        (load("factory:Hard Kick", 1), &gain, false),
+        (load("factory:Hard Kick", 1), &bypass, false),
+        (load("sound", 1), &instrument, false),
+        (load_at("factory:Wide Room", 1, None, Some(5)), &gain, false),
+        // 置き換えないものの変更は、じゃまをしない。
+        (load("sound", 1), &gain, true),
+        (load("factory:Wide Room", 1), &gain, true),
+    ] {
+        let (mut app, works) = work.working();
+        run(&mut app, &load);
+        let finished = works.recv().expect("work").run();
+        run(&mut app, change);
+        let before = project(&app);
+        let outcome = app.execute(finished);
+        assert_eq!(outcome.is_ok(), lands, "{load:?} {change:?}");
+        if !lands {
+            assert_eq!(project(&app), before);
+        }
+    }
+}
+
+/// 取り下げるのは、自分が置いたものだけ。そのあいだに替わっていたら、触らない。
+#[test]
+fn taking_a_sound_back_never_touches_a_file_that_someone_else_put_there() {
+    let work = Workspace::new("foreign");
+    sampled(&work, &mut work.app());
+    let files = FailsAfterPlacing {
+        swapped: true,
+        ..FailsAfterPlacing::default()
+    };
+    let mut app = App::with_recovery_on(Session::demo(), &work.dir.join("fresh"), files, |_| {})
+        .with_library(Ok(work.home()));
+    app.execute(&load("sampled", 1)).expect_err("not flushed");
+    assert_eq!(project(&app).assets.len(), 0);
+    assert_eq!(work.wavs("fresh"), 1, "the foreign file stays");
+}
+
+/// 音源の値がどれも既定と違うトラックに、値を 1 つしか書いていない古いプリセットを当てる。書いていない値は、いまの値ではなく既定になる。
+#[test]
+fn an_old_preset_sets_every_parameter_that_it_does_not_mention_to_its_default() {
+    let work = Workspace::new("old");
+    let mut app = work.app();
+    let kind = DeviceKind::Instrument;
+    for param in kind.params() {
+        let own = param.descriptor();
+        let value = match own.range {
+            Range::Number { min, max, .. } if own.default == ParamValue::Number(max) => {
+                ParamValue::Number(min)
+            }
+            Range::Number { max, .. } => ParamValue::Number(max),
+            Range::Choice { choices } => {
+                let mut others = choices.iter().filter(|choice| **choice != own.default);
+                *others.next().expect("another choice")
+            }
+        };
+        let (track, device, param) = (1.into(), 1.into(), *param);
+        edit(
+            &mut app,
+            Command::DeviceSetParam {
+                track,
+                device,
+                param,
+                value,
+            },
+        );
+    }
+    let target = MapTargetRef::DeviceParam {
+        track: 1.into(),
+        device: 1.into(),
+        param: ParamId::SmpGainDb,
+    };
+    let source = "1/cc/1".parse().expect("source");
+    edit(&mut app, Command::MappingAdd { source, target });
+    let before = project(&app);
+    let was = before.tracks[0].devices[0];
+    let fresh = DeviceSettings::default_of(kind);
+    let mut params = kind.params().iter();
+    assert!(params.all(|param| was.settings.get(*param) != fresh.get(*param)));
+
+    let presets = work.dir.join("library/presets");
+    std::fs::create_dir_all(&presets).expect("dir");
+    let old = r#"{"format":"aoto-preset","version":1,"payload":{"kind":"device","devices":
+        [{"kind":"instrument","bypassed":false,"params":{"smp_gain_db":-6.0}}]}}"#;
+    std::fs::write(presets.join("old.aotopreset"), old).expect("write");
+    run(&mut app, &load("old", 1));
+    let after = project(&app);
+    let now = after.tracks[0].devices[0];
+    for param in kind.params() {
+        let wanted = match param {
+            ParamId::SmpGainDb => Some(ParamValue::Number(-6.0)),
+            _ => fresh.get(*param),
+        };
+        assert_eq!(now.settings.get(*param), wanted, "{param}");
+    }
+    assert_eq!((now.id, &after.mappings), (was.id, &before.mappings));
+    edit(&mut app, Command::Undo);
+    assert_eq!(project(&app), before);
+    edit(&mut app, Command::Redo);
+    assert_eq!(project(&app), after);
+}
+
+/// 音声ファイルの参照が上限まであれば断り、置いた音も残さない。
+#[test]
+fn a_project_full_of_assets_refuses_a_new_sound_and_keeps_no_file() {
+    let work = Workspace::new("full");
+    sampled(&work, &mut work.app());
+    let mut app = App::with_recovery(Session::demo(), &work.dir.join("fresh"), |_| {})
+        .with_library(Ok(work.home()));
+    for index in 0..MAX_ASSETS {
+        let source = AssetSource {
+            name: "a.wav".to_owned(),
+            content: format!("sha256:{index:064x}:1000")
+                .parse()
+                .expect("content"),
+            channels: 1,
+            sample_rate: 48_000,
+            frames: 100,
+        };
+        let source = Box::new(source);
+        edit(&mut app, Command::AssetAdd { source });
+    }
+    let why = misfit(&mut app, &load("sampled", 1));
+    assert!(matches!(why, Misfit::Refused(_)), "{why}");
+    assert_eq!(work.wavs("fresh"), 0);
 }

@@ -16,13 +16,12 @@ use aoto_core::{
     AssetId, AssetSource, ChainPart, Command, CommandError, Device, DeviceId, DeviceRef,
     DeviceSettings, Host, HostRef, Instrument, ParamId, ParamValue, Project, TrackId, TrackRef,
 };
-use aoto_file::assets::{Ready, Task};
-use aoto_file::library::{Entry, Library, LibraryError, LibraryHome, PresetName};
+use aoto_file::assets::{Placed, Task};
+use aoto_file::library::{Entry, Library, LibraryError, LibraryHome, PresetName, SoundUse as Use};
 use aoto_file::presets::{Preset, PresetDevice, PresetError};
-use aoto_file::{AssetError, AssetFolder, FileError};
-use aoto_ipc::{AssetFile, PresetDone, PresetEntry, PresetReport, PresetState};
+use aoto_ipc::{LeftSound, PresetDone, PresetEntry, PresetReport, PresetState, SoundUse};
 
-use crate::jobs::{Disk, Stopped};
+use crate::jobs::{AssetsOf, Disk, Stopped};
 use crate::Error;
 
 /// プリセットを当てられない理由。何も変えていない。
@@ -51,8 +50,8 @@ pub(crate) enum Act {
         name: PresetName,
         preset: Box<Preset>,
         overwrite: bool,
-        /// 音のもと。
-        from: Option<AssetFolder>,
+        /// 音のもと。音のないプリセットなら `None` (プロジェクトのフォルダには触らない)。
+        from: Option<AssetsOf>,
     },
     Rename {
         from: PresetName,
@@ -92,6 +91,7 @@ impl Act {
                 overwrite,
                 from,
             } => {
+                let from = from.map(AssetsOf::find).transpose()?;
                 library.save(task, &name, &preset, overwrite, from.as_ref())?;
                 PresetDone::Saved {
                     name: name.as_str().to_owned(),
@@ -107,10 +107,16 @@ impl Act {
             }
             Self::Delete { name } => {
                 let deleted = library.delete(task, &name)?;
-                let unused = deleted.unused_sound;
                 PresetDone::Deleted {
                     name: name.as_str().to_owned(),
-                    unused_sound: unused.map(|(file, bytes)| AssetFile { file, bytes }),
+                    left_sound: deleted.left_sound.map(|left| LeftSound {
+                        file: left.file,
+                        bytes: left.bytes,
+                        state: match left.state {
+                            Use::Unused => SoundUse::Unused,
+                            Use::Unknown => SoundUse::Unknown,
+                        },
+                    }),
                 }
             }
         };
@@ -121,24 +127,25 @@ impl Act {
 /// ライブラリから読んだ、当てるばかりのプリセット。
 pub(crate) struct PresetReady {
     pub(crate) preset: Preset,
-    /// 要る音。プロジェクトのフォルダに写してあって、名前を付けるだけ。
-    pub(crate) sound: Option<(AssetSource, Ready<Disk>)>,
+    /// 要る音。プロジェクトのフォルダに、もう置いてある。参照を足さずに手放せば、取り下げられる。
+    pub(crate) sound: Option<(AssetSource, Placed<Disk>)>,
     pub(crate) report: PresetReport,
 }
 
-/// プリセット `name` を読み、要る音を `folder` (プロジェクトのアセットのフォルダ) に写す準備をする。
+/// プリセット `name` を読み、要る音を `folder` (プロジェクトのアセットのフォルダ) に置く。
 pub(crate) fn fetch(
     home: &LibraryHome,
     name: &str,
-    folder: Option<&AssetFolder>,
+    folder: AssetsOf,
     task: Task<'_, Disk>,
 ) -> Result<PresetReady, Error> {
     let library = home.library()?;
     let preset = library.read(name)?;
     let sound = match preset.sound() {
         Some(sound) => {
-            let folder = folder.ok_or(FileError::Asset(AssetError::NoFolder))?;
-            Some(library.lend(task, sound, folder)?)
+            let folder = folder.find()?;
+            let (source, ready) = library.lend(task, sound, &folder)?;
+            Some((source, ready.place(&folder)?))
         }
         None => None,
     };
@@ -248,8 +255,9 @@ pub(crate) fn snapshot(
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Spot {
     pub(crate) host: Host<TrackId>,
-    /// 頼まれたときのチェーン。変わっていたら、当てない ([`Spot::is_as_it_was`])。
-    chain: Vec<DeviceId>,
+    /// 頼まれたときのチェーン。並びが変わったら ([`Spot::overtaken`])、置き換えるものの設定が変わったら
+    /// ([`Spot::overwrites_an_edit`])、当てない。
+    chain: Vec<Device>,
     position: Option<usize>,
     replaces: Option<DeviceId>,
 }
@@ -265,7 +273,7 @@ impl Spot {
         let replaces = replaces.map(|device| device_in(host, devices, device));
         Ok(Self {
             host: track,
-            chain: devices.iter().map(|own| own.id).collect(),
+            chain: devices.to_vec(),
             position,
             replaces: replaces.transpose()?.map(|own| own.id),
         })
@@ -274,8 +282,23 @@ impl Spot {
     /// 頼まれたときと同じデバイスが、同じ順に並んでいるか。
     pub(crate) fn overtaken(&self, project: &Project) -> Option<Stopped> {
         let now = chain(project, self.host.into());
-        let same = now.is_ok_and(|(_, now)| now.iter().map(|own| own.id).eq(self.chain.clone()));
+        let ids = |devices: &[Device]| devices.iter().map(|own| own.id).collect::<Vec<_>>();
+        let same = now.is_ok_and(|(_, now)| ids(now) == ids(&self.chain));
         (!same).then_some(Stopped::ChainChanged)
+    }
+
+    /// `preset` を当てると、頼まれたあとの編集を消すことになるか。置き換えないデバイスの変更は、数えない。
+    pub(crate) fn overwrites_an_edit(&self, project: &Project, preset: &Preset) -> bool {
+        let replaced = |own: &Device| match preset {
+            Preset::Chain(_) => true,
+            Preset::Device(_) if preset.plays() => own.kind().part() == ChainPart::Instrument,
+            Preset::Device(_) => Some(own.id) == self.replaces,
+        };
+        let Ok((_, now)) = chain(project, self.host.into()) else {
+            return true;
+        };
+        let mut before = self.chain.iter().filter(|own| replaced(own));
+        before.any(|own| !now.contains(own))
     }
 }
 

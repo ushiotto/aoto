@@ -1157,7 +1157,7 @@ pub struct Ready<F: Files> {
     pieces: Vec<Piece>,
     left: Vec<LeftFile>,
     asked: BTreeSet<Identity>,
-    _held: Held,
+    held: Held,
 }
 
 impl<F: Files> Ready<F> {
@@ -1177,22 +1177,93 @@ impl<F: Files> Ready<F> {
     ///
     /// 写した先が `folder` でないとき ([`AssetError::FolderChanged`])、行き先にあったものが準備のときから変わったとき
     /// ([`AssetError::DestinationChanged`])。どちらも、何も名前を付けていない。名前を付けられない・書き出せないとき
-    /// (付けたものは、どこからも使われていない完全なファイルとして残りうる)。
-    pub fn commit(mut self, folder: &AssetFolder) -> Result<Vec<LeftFile>, FileError> {
-        let Some(writing) = &mut self.writing else {
-            return Ok(self.left);
+    /// (付けた名前は取り下げる。それもできなければ、どこからも使われていない完全なファイルとして残りうる)。
+    pub fn commit(self, folder: &AssetFolder) -> Result<Vec<LeftFile>, FileError> {
+        self.place(folder).map(Placed::keep)
+    }
+
+    /// [`Ready::commit`] と同じく名前を付けるが、参照を足すまでは、仮のもの: [`Placed::keep`] せずに手放すと、取り下げる。
+    ///
+    /// # Errors
+    ///
+    /// [`Ready::commit`] と同じ。
+    pub fn place(self, folder: &AssetFolder) -> Result<Placed<F>, FileError> {
+        let Self {
+            writing,
+            pieces,
+            left,
+            asked: _,
+            held,
+        } = self;
+        let mut placed = Placed {
+            put: Vec::new(),
+            writing,
+            left,
+            _held: held,
+        };
+        let Some(writing) = &mut placed.writing else {
+            return Ok(placed);
         };
         belongs(folder, writing.dir())?;
-        let acts = self.pieces.iter().map(|piece| writing.recheck(piece));
+        let acts = pieces.iter().map(|piece| writing.recheck(piece));
         let acts = acts.collect::<Result<Vec<Act>, FileError>>()?;
-        for (piece, act) in self.pieces.iter().zip(acts) {
+        for (piece, act) in pieces.iter().zip(acts) {
+            // 失敗したら、ここまでに付けた名前は、`placed` を手放すときに取り下げる。
             writing.place(piece, act)?;
+            if let Some(sealed) = piece.sealed.clone().filter(|_| act != Act::Use) {
+                placed.put.push((piece.content, sealed));
+            }
         }
-        if self.pieces.iter().any(|piece| piece.sealed.is_some()) {
+        if pieces.iter().any(|piece| piece.sealed.is_some()) {
             let synced = writing.files.sync_dir(writing.place.dir());
             synced.map_err(FileError::io(writing.place.dir().path()))?;
         }
-        Ok(self.left)
+        Ok(placed)
+    }
+}
+
+/// 中身の名前を付けたが、まだどこからも使われていないファイル。フォルダの排他も、押さえも、持ったまま。
+///
+/// [`Placed::keep`] すれば残る。手放せば、**この手が付けた名前だけ**を取り下げる: もとからあったファイル (ほかの文書と
+/// 分け合っているもの) は、そのまま使うので、ここには入らない。
+#[must_use]
+pub struct Placed<F: Files> {
+    /// 名前を付けたもの。
+    put: Vec<(Identity, Sealed)>,
+    // 手放す順: 名前 (`Drop`)、書きかけと排他、押さえ。
+    writing: Option<Writing<F>>,
+    left: Vec<LeftFile>,
+    _held: Held,
+}
+
+impl<F: Files> Placed<F> {
+    /// 名前を付けた先が、いまの `folder` か。
+    ///
+    /// # Errors
+    ///
+    /// 違うとき ([`AssetError::FolderChanged`])。
+    pub fn is_in(&self, folder: &AssetFolder) -> Result<(), FileError> {
+        match &self.writing {
+            Some(writing) => belongs(folder, writing.dir()),
+            None => Ok(()),
+        }
+    }
+
+    /// 残す。参照を足したあとに呼ぶ。返すのは、写せなかったもの。
+    pub fn keep(mut self) -> Vec<LeftFile> {
+        self.put.clear();
+        std::mem::take(&mut self.left)
+    }
+}
+
+impl<F: Files> Drop for Placed<F> {
+    fn drop(&mut self) {
+        let Some(writing) = &self.writing else { return };
+        for (content, sealed) in &self.put {
+            let name = OsString::from(asset_file_name(content));
+            // 消せなければ、どこからも使われていない、完全なファイルとして残る (`asset-unused` に出る)。
+            let _ = removal::taken_back(&writing.files, writing.dir(), &name, sealed);
+        }
     }
 }
 
@@ -1310,7 +1381,7 @@ fn copied<F: Files>(
         pieces: vec![piece],
         left: Vec::new(),
         asked: BTreeSet::from([content]),
-        _held: held,
+        held,
     };
     Ok((content, ready))
 }
@@ -1437,7 +1508,7 @@ pub fn prepare_bring<F: Files>(
         pieces: Vec::new(),
         left,
         asked: contents.clone(),
-        _held: held,
+        held,
     };
     if contents.is_empty() {
         return Ok(nothing(Vec::new(), held));
@@ -1527,7 +1598,7 @@ pub fn prepare_bring<F: Files>(
         pieces,
         left,
         asked: contents.clone(),
-        _held: held,
+        held,
     })
 }
 

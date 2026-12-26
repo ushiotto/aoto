@@ -115,5 +115,12 @@ fn the_folder_is_the_one_in_the_setting_unless_the_environment_says_otherwise() 
     let forced = folder.run(&["preset-list"]);
     assert!(same(forced["presets"]["folder"].clone(), "library"));
     let refused = folder.aoto(&["library-set", "mine"]).output().expect("run");
-    assert!(!refused.status.success());
+    assert_eq!(refused.status.code(), Some(1));
+    // リンクのフォルダは、選べない。
+    std::os::unix::fs::symlink(folder.0.join("mine"), folder.0.join("link")).expect("link");
+    let mut command = folder.aoto(&["library-set", "link"]);
+    let command = command.env_remove("AOTO_LIBRARY").current_dir(&folder.0);
+    let refused = command.output().expect("run");
+    assert_eq!(refused.status.code(), Some(1));
+    assert!(same(without(&["preset-list"]), "mine"));
 }

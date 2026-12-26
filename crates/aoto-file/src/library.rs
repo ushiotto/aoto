@@ -12,10 +12,12 @@
 //!   ファイルになりうるので、同じ名前と数える。
 //! - **読めないものには触らない。** 新しい aoto のもの・壊れたものは、そういうものとして並べ、置き換えも、消しも、名前の変更もしない。
 //! - **音のないプリセットを作らない。** 音を先に置き、届いてからプリセットを書く。途中で止まって残るのは、完全な音のファイルだけ。
-//! - プリセットを消しても、音は残す。使うプリセットがなくなったことは、答えで言う ([`Deleted::unused_sound`])。
+//! - プリセットを消しても、音は残す。使うプリセットがなくなったことは、答えで言う ([`Deleted::left_sound`])。
+//! - **フォルダは、操作ごとに 1 度だけ開く** ([`Library`])。設定が読めない・リンクに替わっているときは、既定に戻さず断る。
 //! - 書くのは、プロジェクトの保存と同じ手順 ([`crate::save`])。フォルダは、初めて書くときに作る。
 
 use std::ffi::{OsStr, OsString};
+use std::fs::File;
 use std::io::{ErrorKind, Read as _};
 use std::path::{Path, PathBuf};
 
@@ -24,7 +26,9 @@ use aoto_core::{asset_file_name, AssetSource};
 use crate::assets::{prepare_copy, Ready, Task};
 use crate::dir::{is_exhausted, Dir, Found, Look};
 use crate::identity::{Identify as _, Stamp};
-use crate::presets::{self, Preset, PresetError, FACTORY, FACTORY_PRESETS, MAX_PRESET_BYTES};
+use crate::presets::{
+    self, brief, Preset, PresetError, FACTORY, FACTORY_PRESETS, MAX_PRESET_BYTES,
+};
 use crate::save::{lock, replace, resolve, Belief, Place, Target, WriteLock};
 use crate::unique::Unique;
 use crate::{
@@ -67,7 +71,7 @@ pub enum LibraryError {
     },
     #[error("the library folder is chosen by AOTO_LIBRARY, so it cannot be set here. Nothing was changed")]
     Forced,
-    #[error("{}: a library folder must be an absolute path to a folder", path.display())]
+    #[error("{}: a library folder must be an absolute path to a folder, not to a link to one", path.display())]
     NotAFolder { path: PathBuf },
     #[error("{}: the setting of the library folder cannot be read ({problem}). Nothing was changed. Fix or remove that file, or set AOTO_LIBRARY", path.display())]
     Setting { path: PathBuf, problem: String },
@@ -99,14 +103,12 @@ impl PresetName {
     /// ファイルの名前に使えないとき ([`LibraryError::BadName`])、aoto に入っているものの名前のとき ([`LibraryError::Factory`])。
     pub fn new(name: &str) -> Result<Self, LibraryError> {
         if is_factory(name) {
-            return Err(LibraryError::Factory {
-                name: name.to_owned(),
-            });
+            return Err(LibraryError::Factory { name: brief(name) });
         }
         match why_not_a_name(name) {
             None => Ok(Self(name.to_owned())),
             Some(problem) => Err(LibraryError::BadName {
-                name: name.to_owned(),
+                name: brief(name),
                 problem,
             }),
         }
@@ -182,14 +184,56 @@ pub struct Listing {
 /// 消したプリセットのあとに残ったもの。
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Deleted {
-    /// 使うプリセットが、読めるものの中にはもうない音 (`sounds/` の中の名前と大きさ)。残してある。
-    pub unused_sound: Option<(String, u64)>,
+    /// 使っていた音のファイル。ほかに使うプリセットがあると分かっていれば `None`。
+    pub left_sound: Option<LeftSound>,
+}
+
+/// 残してある音。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LeftSound {
+    /// `sounds/` の中の名前。
+    pub file: String,
+    pub bytes: u64,
+    pub state: SoundUse,
+}
+
+/// 残した音が、まだ使われているか。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SoundUse {
+    /// どのプリセットも読めて、使うものがなかった。
+    Unused,
+    /// 読めないプリセットがあるので、分からない。
+    Unknown,
 }
 
 /// ライブラリ 1 つ。まだフォルダがないこともある。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Library {
     root: PathBuf,
+}
+
+/// 開いてあるライブラリのフォルダ。
+struct Shelves {
+    root: Dir,
+}
+
+impl Shelves {
+    /// 同じフォルダを、もう 1 つ開く (パスはたどり直さない)。
+    fn again(&self) -> Result<Dir, FileError> {
+        let root = &self.root;
+        root.enter(Path::new("."))
+            .map_err(FileError::io(root.path()))
+    }
+
+    /// プリセットの置き場。フォルダがなければ `None`。
+    fn presets(&self) -> Result<Option<Dir>, FileError> {
+        AssetFolder::within(self.again()?, PRESETS).open()
+    }
+
+    /// 音の置き場。まだフォルダがないこともある。
+    fn sounds(&self) -> Result<AssetFolder, FileError> {
+        Ok(AssetFolder::within(self.again()?, SOUNDS))
+    }
 }
 
 /// 使えるプリセットのファイル。中身と、読んだときの見た目と、指紋。
@@ -212,37 +256,20 @@ impl Library {
         &self.root
     }
 
-    /// 開く。なければ `None`。
-    fn root(&self) -> Result<Option<Dir>, FileError> {
-        match Dir::open(&self.root) {
-            Ok(dir) => Ok(Some(dir)),
-            Err(error) if error.kind() == ErrorKind::NotFound => Ok(None),
-            Err(error) => Err(FileError::io(&self.root)(error)),
-        }
+    /// 開く。まだなければ `None`。
+    ///
+    /// どの操作も、フォルダをここで 1 度だけ開き、そのあとは開いたもの ([`Shelves`]) だけを使う: パスをたどり直さないので、
+    /// 途中で差し替わっても、別のフォルダに届かない。フォルダそのものがリンクなら、断る (リンクの先は、選んだ場所ではない)。
+    /// 入れ物のフォルダがないのは、まだ作っていないのとは違う (外付けのディスクが外れた、など) ので、断る。
+    fn open(&self) -> Result<Option<Shelves>, FileError> {
+        let root = AssetFolder::at(&self.root)?.open()?;
+        Ok(root.map(|root| Shelves { root }))
     }
 
     /// 開く。なければ作る (作るのは、いちばん下のフォルダだけ)。
-    fn root_or_make(&self, files: &(impl Files + ?Sized)) -> Result<Dir, FileError> {
-        if let Some(dir) = self.root()? {
-            return Ok(dir);
-        }
-        AssetFolder::at(&self.root)?.open_or_make(files)
-    }
-
-    fn presets(&self) -> Result<Option<Dir>, FileError> {
-        match self.root()? {
-            Some(root) => AssetFolder::within(root, PRESETS).open(),
-            None => Ok(None),
-        }
-    }
-
-    /// 音の置き場。フォルダがなければ `None`。
-    ///
-    /// # Errors
-    ///
-    /// ライブラリのフォルダを開けないとき。
-    pub fn sounds(&self) -> Result<Option<AssetFolder>, FileError> {
-        Ok(self.root()?.map(|root| AssetFolder::within(root, SOUNDS)))
+    fn open_or_make(&self, files: &(impl Files + ?Sized)) -> Result<Shelves, FileError> {
+        let root = AssetFolder::at(&self.root)?.open_or_make(files)?;
+        Ok(Shelves { root })
     }
 
     /// 並べる。何も変えない。
@@ -259,13 +286,17 @@ impl Library {
                 sound_missing: false,
             })
             .collect();
-        let Some(dir) = self.presets()? else {
-            return Ok(Listing {
-                entries,
-                omitted: 0,
-            });
+        let none = |entries| Listing {
+            entries,
+            omitted: 0,
         };
-        let sounds = self.sounds()?;
+        let Some(shelves) = self.open()? else {
+            return Ok(none(entries));
+        };
+        let Some(dir) = shelves.presets()? else {
+            return Ok(none(entries));
+        };
+        let sounds = shelves.sounds()?;
         let mut names = stems(&dir)?;
         names.sort_by_cached_key(|name| (folded(&name.to_string_lossy()), name.clone()));
         let omitted = names.len().saturating_sub(MAX_LISTED);
@@ -290,7 +321,7 @@ impl Library {
                 read.map(|stored| stored.preset)
             };
             let sound = preset.as_ref().ok().and_then(Preset::sound);
-            let sound_missing = sound.is_some_and(|sound| !has(sounds.as_ref(), sound));
+            let sound_missing = sound.is_some_and(|sound| !has(&sounds, sound));
             entries.push(Entry {
                 name,
                 preset,
@@ -308,16 +339,15 @@ impl Library {
     pub fn read(&self, name: &str) -> Result<Preset, LibraryError> {
         if is_factory(name) {
             let found = FACTORY_PRESETS.iter().find(|(own, _)| *own == name);
-            let (_, text) = found.ok_or_else(|| LibraryError::NoSuchPreset {
-                name: name.to_owned(),
-            })?;
+            let (_, text) =
+                found.ok_or_else(|| LibraryError::NoSuchPreset { name: brief(name) })?;
             return presets::decode(text).map_err(|source| LibraryError::Unusable {
                 name: name.to_owned(),
                 source,
             });
         }
         let name = PresetName::new(name)?;
-        let dir = self.presets()?.ok_or_else(|| name.missing())?;
+        let (_, dir) = self.holding(&name)?;
         Ok(usable(&dir, &name)?.preset)
     }
 
@@ -335,22 +365,18 @@ impl Library {
         overwrite: bool,
         from: Option<&AssetFolder>,
     ) -> Result<(), LibraryError> {
-        // 断ると分かっているなら、フォルダも作らず、音も写さない。
-        if let Some(dir) = self.presets()? {
-            may_write(&dir, name, overwrite)?;
-        }
-        let writing = Writing::begin(self, &task)?;
+        let writing = Writing::begin(self.open_or_make(&task.files)?, &task)?;
         let there = may_write(&writing.presets, name, overwrite)?;
         if let Some(sound) = preset.sound() {
             let from = from.ok_or(FileError::Asset(crate::AssetError::NoFolder))?;
-            let sounds = AssetFolder::within(again(writing.place.dir())?, SOUNDS);
+            let sounds = &writing.sounds;
             let copying = Task {
                 files: &task.files,
                 wait: task.wait,
                 progress: task.progress,
             };
-            let (_, ready) = prepare_copy(copying, from, &sounds, Held::default(), sound)?;
-            ready.commit(&sounds)?;
+            let (_, ready) = prepare_copy(copying, from, sounds, Held::default(), sound)?;
+            ready.commit(sounds)?;
         }
         if task.progress.is_cancelled() {
             return Err(LibraryError::Cancelled);
@@ -374,8 +400,8 @@ impl Library {
         from: &PresetName,
         to: &PresetName,
     ) -> Result<(), LibraryError> {
-        self.presets()?.ok_or_else(|| from.missing())?;
-        let writing = Writing::begin(self, &task)?;
+        let (shelves, _) = self.holding(from)?;
+        let writing = Writing::begin(shelves, &task)?;
         let dir = &writing.presets;
         let Stored { stamp, .. } = usable(dir, from)?;
         if from == to {
@@ -409,8 +435,8 @@ impl Library {
         task: Task<'_, F>,
         name: &PresetName,
     ) -> Result<Deleted, LibraryError> {
-        self.presets()?.ok_or_else(|| name.missing())?;
-        let writing = Writing::begin(self, &task)?;
+        let (shelves, _) = self.holding(name)?;
+        let writing = Writing::begin(shelves, &task)?;
         let dir = &writing.presets;
         let Stored { preset, stamp, .. } = usable(dir, name)?;
         let file = name.file();
@@ -425,20 +451,23 @@ impl Library {
         let Some(sound) = preset.sound() else {
             return Ok(Deleted::default());
         };
-        // もう消えているので、ここからの失敗は、音のことを言えないだけ。
-        let used = stems(dir).is_ok_and(|names| {
-            names.iter().any(|stem| {
-                let other = read_stem(dir, stem).ok().flatten().and_then(Result::ok);
-                other.is_some_and(|other| {
-                    other.preset.sound().map(|other| other.content) == Some(sound.content)
-                })
-            })
-        });
-        let left = has(self.sounds().ok().flatten().as_ref(), sound);
-        let file = (asset_file_name(&sound.content), sound.content.bytes());
+        if !has(&writing.sounds, sound) {
+            return Ok(Deleted::default());
+        }
         Ok(Deleted {
-            unused_sound: (left && !used).then_some(file),
+            left_sound: remaining_use(dir, &sound.content).map(|state| LeftSound {
+                file: asset_file_name(&sound.content),
+                bytes: sound.content.bytes(),
+                state,
+            }),
         })
+    }
+
+    /// 開いてあるライブラリと、その `presets/`。どちらかがなければ、`name` もない。
+    fn holding(&self, name: &PresetName) -> Result<(Shelves, Dir), LibraryError> {
+        let shelves = self.open()?.ok_or_else(|| name.missing())?;
+        let presets = shelves.presets()?.ok_or_else(|| name.missing())?;
+        Ok((shelves, presets))
     }
 
     /// プリセットの音 `sound` を、プロジェクトのアセットのフォルダ `to` に写す準備をする。
@@ -452,43 +481,60 @@ impl Library {
         sound: &AssetSource,
         to: &AssetFolder,
     ) -> Result<(AssetSource, Ready<F>), LibraryError> {
-        let from = match self.sounds()? {
-            Some(sounds) => sounds,
+        let from = match self.open()? {
+            Some(shelves) => shelves.sounds()?,
+            // プリセットを読んだあとで、ライブラリごとなくなった。
             None => AssetFolder::at(&self.root)?,
         };
         Ok(prepare_copy(task, &from, to, Held::default(), sound)?)
     }
 }
 
-/// 書く権利: 排他と、開いてある `presets/`。
+/// 書く権利: ライブラリのフォルダの排他と、開いてある置き場。
 struct Writing {
-    /// 排他を掛ける場所。フォルダは、ライブラリそのもの。
-    place: Place,
     presets: Dir,
+    sounds: AssetFolder,
     lock: WriteLock,
 }
 
 impl Writing {
-    fn begin<F: Files>(library: &Library, task: &Task<'_, F>) -> Result<Self, LibraryError> {
-        let root = library.root_or_make(&task.files)?;
-        let place = Place::inside(root, OsStr::new(PRESETS));
+    fn begin<F: Files>(shelves: Shelves, task: &Task<'_, F>) -> Result<Self, LibraryError> {
+        let presets = AssetFolder::within(shelves.again()?, PRESETS);
+        let sounds = shelves.sounds()?;
+        let place = Place::inside(shelves.root, OsStr::new(PRESETS));
         let lock = task.patiently(|wait| lock(&place, wait))?;
         if task.progress.is_cancelled() {
             return Err(LibraryError::Cancelled);
         }
-        let presets = AssetFolder::within(again(place.dir())?, PRESETS);
-        let presets = presets.open_or_make(&task.files)?;
         Ok(Self {
-            place,
-            presets,
+            presets: presets.open_or_make(&task.files)?,
+            sounds,
             lock,
         })
     }
 }
 
-/// 同じフォルダを、もう 1 つ開く (パスはたどり直さない)。
-fn again(dir: &Dir) -> Result<Dir, FileError> {
-    dir.enter(Path::new(".")).map_err(FileError::io(dir.path()))
+/// `sound` の音を使うプリセットが、`dir` にまだあるか。あれば `None`。
+///
+/// 読めないもの (新しい aoto のもの、壊れたもの) は、使っているかもしれない: 使われていないとは言わない。
+fn remaining_use(dir: &Dir, sound: &Identity) -> Option<SoundUse> {
+    let Ok(names) = stems(dir) else {
+        return Some(SoundUse::Unknown);
+    };
+    let mut state = SoundUse::Unused;
+    for stem in &names {
+        match read_stem(dir, stem) {
+            // 調べているあいだに消えた。
+            Ok(None) => {}
+            Ok(Some(Ok(other))) => {
+                if other.preset.sound().map(|other| other.content) == Some(*sound) {
+                    return None;
+                }
+            }
+            Ok(Some(Err(_))) | Err(_) => state = SoundUse::Unknown,
+        }
+    }
+    Some(state)
 }
 
 /// フォルダの変更を届かせる。できなければ、`what` は済んでいるが、確かめられなかった。
@@ -505,9 +551,8 @@ fn flushed(
         })
 }
 
-fn has(sounds: Option<&AssetFolder>, sound: &AssetSource) -> bool {
-    let checked = sounds.map(|sounds| sounds.check([&sound.content], Depth::Quick));
-    checked.is_some_and(|checked| checked == [AssetCheck::Ok])
+fn has(sounds: &AssetFolder, sound: &AssetSource) -> bool {
+    sounds.check([&sound.content], Depth::Quick) == [AssetCheck::Ok]
 }
 
 /// `dir` にあるプリセットの、拡張子を除いた名前。隠しファイル (排他、書きかけ) は除く。
@@ -524,6 +569,17 @@ fn stems(dir: &Dir) -> Result<Vec<OsString>, FileError> {
     Ok(stems.collect())
 }
 
+/// 小さい文字のファイルを読む。[`MAX_PRESET_BYTES`] より長ければ、頭だけを読んだことにせず、失敗する。
+fn read_short(file: File) -> std::io::Result<String> {
+    let mut bytes = Vec::new();
+    file.take(MAX_PRESET_BYTES + 1).read_to_end(&mut bytes)?;
+    if bytes.len() as u64 > MAX_PRESET_BYTES {
+        let problem = format!("it is larger than {MAX_PRESET_BYTES} bytes");
+        return Err(std::io::Error::other(problem));
+    }
+    String::from_utf8(bytes).map_err(std::io::Error::other)
+}
+
 /// `stem` のファイルを読む。なければ `None`。中身が使えないことは、失敗ではない (内側の `Err`)。
 fn read_stem(dir: &Dir, stem: &OsStr) -> Result<Option<Result<Stored, PresetError>>, FileError> {
     let mut name = stem.to_owned();
@@ -537,22 +593,14 @@ fn read_stem(dir: &Dir, stem: &OsStr) -> Result<Option<Result<Stored, PresetErro
         Ok(Found::Other(what)) => return broken(format!("it is {what}")),
         Ok(Found::File(file, found)) => (file, found),
     };
-    if found.len() > MAX_PRESET_BYTES {
-        return broken(format!("it is larger than {MAX_PRESET_BYTES} bytes"));
-    }
-    let mut bytes = Vec::new();
-    // 確かめたあとで伸びても、上限で止まる (切れた JSON として断る)。
-    if let Err(error) = file.take(MAX_PRESET_BYTES).read_to_end(&mut bytes) {
-        return broken(error.to_string());
-    }
-    let text = match std::str::from_utf8(&bytes) {
+    let text = match read_short(file) {
         Ok(text) => text,
         Err(error) => return broken(error.to_string()),
     };
-    Ok(Some(presets::decode(text).map(|preset| Stored {
+    Ok(Some(presets::decode(&text).map(|preset| Stored {
         preset,
         stamp: Stamp::of(&found),
-        content: Identity::of(&bytes),
+        content: Identity::of(text.as_bytes()),
     })))
 }
 
@@ -698,23 +746,28 @@ impl LibraryHome {
         folder: Option<&Path>,
     ) -> Result<Library, LibraryError> {
         let setting = self.setting.as_ref().ok_or(LibraryError::Forced)?;
-        if let Some(folder) = folder {
-            let fits = match std::fs::metadata(folder) {
+        // うしろの `/` を除く: 付いていると、リンクの先を見てしまう。
+        let folder: Option<PathBuf> = folder.map(|folder| folder.components().collect());
+        if let Some(folder) = &folder {
+            let fits = match std::fs::symlink_metadata(folder) {
                 Ok(found) => found.is_dir(),
                 // まだなければ、書くときに作れる場所か。
-                Err(_) => folder.parent().is_some_and(Path::is_dir) && folder.file_name().is_some(),
+                Err(_) => folder.parent().is_some_and(Path::is_dir),
             };
-            if !folder.is_absolute() || folder.to_str().is_none() || !fits {
+            let named = folder.file_name().is_some();
+            if !folder.is_absolute() || folder.to_str().is_none() || !named || !fits {
                 return Err(LibraryError::NotAFolder {
-                    path: folder.to_owned(),
+                    path: folder.clone(),
                 });
             }
         }
+        // 読めない設定は、置き換えない。
+        read_setting(setting)?;
         AssetFolder::at(crate::save::folder(setting))?.open_or_make(&task.files)?;
         let place = resolve(setting)?;
         let lock = task.patiently(|wait| lock(&place, wait))?;
         read_setting(setting)?;
-        let text = match folder {
+        let text = match &folder {
             Some(folder) => {
                 serde_json::json!({ "format": SETTING_FORMAT, "version": 1, "folder": folder.to_string_lossy() })
             }
@@ -735,6 +788,19 @@ impl LibraryHome {
     }
 }
 
+/// `path` が、本当にないか。途中か `path` そのものがリンク切れなら、あるはずのものに届かないだけで、ないのではない。
+fn is_absent(path: &Path) -> bool {
+    for part in path.ancestors() {
+        match std::fs::symlink_metadata(part) {
+            // いちばん近い、あるもの。そこまではたどれて、その中に何もない。
+            Ok(_) => return part != path && part.is_dir(),
+            Err(error) if error.kind() == ErrorKind::NotFound => {}
+            Err(_) => return false,
+        }
+    }
+    false
+}
+
 /// 設定ファイルに書いてあるフォルダ。ファイルがない・既定のままなら `None`。
 fn read_setting(path: &Path) -> Result<Option<PathBuf>, LibraryError> {
     let wrong = |problem: &str| LibraryError::Setting {
@@ -742,13 +808,10 @@ fn read_setting(path: &Path) -> Result<Option<PathBuf>, LibraryError> {
         problem: problem.to_owned(),
     };
     let file = match crate::dir::open_to_read(path) {
-        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(None),
+        Err(error) if error.kind() == ErrorKind::NotFound && is_absent(path) => return Ok(None),
         file => file.map_err(|error| wrong(&error.to_string()))?,
     };
-    let mut text = String::new();
-    file.take(MAX_PRESET_BYTES)
-        .read_to_string(&mut text)
-        .map_err(|error| wrong(&error.to_string()))?;
+    let text = read_short(file).map_err(|error| wrong(&error.to_string()))?;
     let Unique(value) = serde_json::from_str(&text).map_err(|error| wrong(&error.to_string()))?;
     if value.get("format").and_then(|it| it.as_str()) != Some(SETTING_FORMAT) {
         return Err(wrong("it is not a setting of aoto"));

@@ -17,10 +17,10 @@
 //! - ほかの変え方をするときは [`STEPS`] に手順を足す ([`CURRENT_VERSION`] が上がる)。
 
 use aoto_core::{
-    AssetSource, ChainPart, Device, DeviceKind, DeviceSettings, ParamError, ParamId, ParamValue,
-    Range, MAX_EFFECTS_PER_TRACK,
+    AssetSource, ChainPart, Device, DeviceKind, DeviceSettings, Identity, ParamError, ParamId,
+    ParamValue, Range, MAX_EFFECTS_PER_TRACK,
 };
-use serde::Deserialize as _;
+use serde::Deserialize;
 use serde_json::{json, Map, Value};
 
 use crate::unique::Unique;
@@ -70,13 +70,38 @@ pub enum PresetError {
 }
 
 fn broken(problem: impl Into<String>) -> PresetError {
-    PresetError::Broken(problem.into())
+    PresetError::Broken(brief(&problem.into()))
+}
+
+fn newer(what: impl Into<String>) -> PresetError {
+    PresetError::Newer(brief(&what.into()))
+}
+
+/// 理由に書く長さの上限 (文字)。
+const MAX_REASON: usize = 200;
+
+/// 人に見せる理由。ファイルや依頼の中身が入りうるので、長ければ切る: 一覧は、理由をいくつも並べる。
+pub(crate) fn brief(text: &str) -> String {
+    match text.char_indices().nth(MAX_REASON) {
+        Some((end, _)) => format!("{}...", text.get(..end).unwrap_or_default()),
+        None => text.to_owned(),
+    }
+}
+
+/// プリセットの音に付ける名前。中身の指紋だけから作る: もとの名前には、利用者の名前やフォルダが入っていることがある。
+fn sound_name(content: &Identity) -> String {
+    let print = content.sha256();
+    format!("sound-{}.wav", print.get(..8).unwrap_or_default())
 }
 
 impl PresetDevice {
     /// プロジェクトの `device` の設定。`sound` は、そのサンプラーの音。
     #[must_use]
     pub fn of(device: &Device, sound: Option<AssetSource>) -> Self {
+        let sound = sound.map(|sound| AssetSource {
+            name: sound_name(&sound.content),
+            ..sound
+        });
         let mut settings = DeviceSettings::default_of(device.kind());
         for param in device.kind().params() {
             if let Some(value) = device.settings.get(*param) {
@@ -174,7 +199,15 @@ fn encode_device(device: &PresetDevice) -> Value {
     fields.insert("bypassed".to_owned(), device.bypassed.into());
     fields.insert("params".to_owned(), Value::Object(params.collect()));
     if let Some(sound) = &device.sound {
-        fields.insert("sound".to_owned(), json!(sound));
+        let AssetSource {
+            name: _,
+            content,
+            channels,
+            sample_rate,
+            frames,
+        } = sound;
+        let sound = json!({ "content": content, "channels": channels, "sample_rate": sample_rate, "frames": frames });
+        fields.insert("sound".to_owned(), sound);
     }
     if device.key_left_out {
         fields.insert("key_left_out".to_owned(), true.into());
@@ -200,7 +233,7 @@ pub fn decode(text: &str) -> Result<Preset, PresetError> {
         .ok_or_else(|| broken("the version must be a whole number from 1"))?;
     // 新しい版の封筒には、知らない項目があるかもしれない。ほかの何よりも先に版を見る。
     if version > CURRENT_VERSION {
-        return Err(PresetError::Newer(format!(
+        return Err(newer(format!(
             "preset format version {version}, and this aoto reads up to {CURRENT_VERSION}"
         )));
     }
@@ -228,7 +261,7 @@ pub fn decode(text: &str) -> Result<Preset, PresetError> {
             (Some(device), true) => Preset::Device(Box::new(device)),
             _ => return Err(broken("a device preset holds exactly one device")),
         },
-        Some(kind) => return Err(PresetError::Newer(format!("a preset of kind {kind:?}"))),
+        Some(kind) => return Err(newer(format!("a preset of kind {kind:?}"))),
         None => return Err(broken("the kind is not a name")),
     };
     preset.check()?;
@@ -242,7 +275,7 @@ fn decode_device(value: Value) -> Result<PresetDevice, PresetError> {
         .as_str()
         .ok_or_else(|| broken("the kind of a device is not a name"))?;
     let kind = DeviceKind::ALL.into_iter().find(|kind| kind.name() == name);
-    let kind = kind.ok_or_else(|| PresetError::Newer(format!("a device of kind {name:?}")))?;
+    let kind = kind.ok_or_else(|| newer(format!("a device of kind {name:?}")))?;
     let bypassed = fields.take("bypassed")?;
     let bypassed = bypassed
         .as_bool()
@@ -253,15 +286,11 @@ fn decode_device(value: Value) -> Result<PresetDevice, PresetError> {
     let mut settings = DeviceSettings::default_of(kind);
     for (name, value) in params {
         let param = kind.params().iter().find(|param| param.name() == name);
-        let param = *param.ok_or_else(|| {
-            PresetError::Newer(format!("a parameter {name:?} of the device {kind}"))
-        })?;
+        let param =
+            *param.ok_or_else(|| newer(format!("a parameter {name:?} of the device {kind}")))?;
         settings.set(param, decode_value(param, &value)?)?;
     }
-    let sound = fields.maybe("sound").map(AssetSource::deserialize);
-    let sound = sound
-        .transpose()
-        .map_err(|error| broken(format!("the sound: {error}")))?;
+    let sound = fields.maybe("sound").map(decode_sound).transpose()?;
     if let Some(sound) = &sound {
         if kind != DeviceKind::Instrument {
             return Err(broken(format!("a {kind} device has no sound")));
@@ -282,6 +311,25 @@ fn decode_device(value: Value) -> Result<PresetDevice, PresetError> {
     })
 }
 
+/// 音。名前は書いていない ([`sound_name`])。あれば、知らない項目として断る。
+fn decode_sound(value: Value) -> Result<AssetSource, PresetError> {
+    fn part<T: for<'a> Deserialize<'a>>(fields: &mut Fields, key: &str) -> Result<T, PresetError> {
+        let value = fields.take(key)?;
+        T::deserialize(value).map_err(|error| broken(format!("the {key} of the sound: {error}")))
+    }
+    let mut fields = Fields::of(value, "the sound")?;
+    let content = part(&mut fields, "content")?;
+    let sound = AssetSource {
+        name: sound_name(&content),
+        content,
+        channels: part(&mut fields, "channels")?,
+        sample_rate: part(&mut fields, "sample_rate")?,
+        frames: part(&mut fields, "frames")?,
+    };
+    fields.end()?;
+    Ok(sound)
+}
+
 fn decode_value(param: ParamId, value: &Value) -> Result<ParamValue, PresetError> {
     let descriptor = param.descriptor();
     let value = match (value, descriptor.range) {
@@ -293,7 +341,7 @@ fn decode_value(param: ParamId, value: &Value) -> Result<ParamValue, PresetError
             let known = choices
                 .iter()
                 .find(|choice| choice.choice_name() == Some(name));
-            *known.ok_or_else(|| PresetError::Newer(format!("{param} set to {name:?}")))?
+            *known.ok_or_else(|| newer(format!("{param} set to {name:?}")))?
         }
         _ => {
             return Err(broken(format!(

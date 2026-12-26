@@ -5,8 +5,6 @@
 use aoto_core::DeviceKind;
 use serde::{Deserialize, Serialize};
 
-use crate::AssetFile;
-
 /// プリセットの依頼 (`preset_*` と `library_set`) への答え。
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
@@ -90,10 +88,31 @@ pub enum PresetDone {
     },
     Deleted {
         name: String,
-        /// 使うプリセットがもうない音 (ライブラリの `sounds/` の中)。消さずに残してある。
+        /// 使っていた音 (ライブラリの `sounds/` の中)。消さずに残してある。ほかに使うプリセットがあれば、項目ごと出ない。
         #[serde(default, skip_serializing_if = "Option::is_none")]
         #[cfg_attr(feature = "ts", ts(optional))]
-        unused_sound: Option<AssetFile>,
+        left_sound: Option<LeftSound>,
     },
     FolderSet,
+}
+
+/// プリセットを消したあとに残した音。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
+pub struct LeftSound {
+    pub file: String,
+    #[cfg_attr(feature = "ts", ts(type = "number"))]
+    pub bytes: u64,
+    pub state: SoundUse,
+}
+
+/// 残した音が、まだ使われているか。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
+#[serde(rename_all = "snake_case")]
+pub enum SoundUse {
+    /// どのプリセットも読めて、使うものがなかった。
+    Unused,
+    /// 読めないプリセットがあるので、使われているかは分からない。
+    Unknown,
 }

@@ -193,11 +193,22 @@ fn a_shape_that_is_not_a_chain_is_refused() {
     unknown["note"] = json!("hi");
     let mut key = own("gain");
     key["key_left_out"] = json!(true);
-    let mut sound = own("gain");
-    sound["sound"] = json!({});
-    let mut hostile = own("instrument");
-    hostile["sound"] = json!({"name": "../../etc/passwd", "sha256": "../../../x", "bytes": 1,
-        "channels": 1, "sample_rate": 48000, "frames": 1});
+    // どれも、`sampler` の音のどこか 1 か所だけが違う。
+    let wave = |sha256: &str| {
+        json!({"content": {"sha256": sha256, "bytes": 1_000},
+            "channels": 1, "sample_rate": 48_000, "frames": 400})
+    };
+    let with = |kind: &str, sound: Value| {
+        let mut own = own(kind);
+        own["sound"] = sound;
+        own
+    };
+    let sampler = with("instrument", wave(&"a".repeat(64)));
+    let sound = with("gain", wave(&"a".repeat(64)));
+    let hostile = with("instrument", wave("../../../x"));
+    let mut named = wave(&"a".repeat(64));
+    named["name"] = json!("/Users/alice/tone.wav");
+    let named = with("instrument", named);
     let refused = [
         file("device", &json!([])),
         file("device", &json!([own("gain"), own("gain")])),
@@ -212,6 +223,7 @@ fn a_shape_that_is_not_a_chain_is_refused() {
         file("chain", &json!([key])),
         file("chain", &json!([sound])),
         file("chain", &json!([hostile])),
+        file("chain", &json!([named])),
         file("chain", &json!({"0": own("gain")})),
         String::new(),
         "[]".to_owned(),
@@ -229,6 +241,8 @@ fn a_shape_that_is_not_a_chain_is_refused() {
         let start: String = text.chars().take(200).collect();
         assert!(matches!(error, PresetError::Broken(_)), "{start}: {error}");
     }
+    let sampler = decode(&file("chain", &json!([sampler]))).expect("a sampler");
+    assert!(sampler.sound().is_some());
     let full = vec![own("gain"); 15];
     assert!(decode(&file("chain", &json!(full))).is_ok());
     assert!(decode(&file("chain", &json!([]))).is_ok());
@@ -255,5 +269,30 @@ fn the_presets_that_come_with_aoto_are_readable_and_need_no_sound() {
             .iter()
             .map(|own| own.settings.kind().part());
         assert!(rest.is_sorted_by_key(|part: ChainPart| part), "{name}");
+    }
+}
+
+/// 理由に、ファイルの中身を丸ごと写さない: 一覧は、読めない理由を何千も並べる。
+#[test]
+fn a_reason_stays_short_whatever_the_file_says() {
+    let long = "x".repeat(200_000);
+    let mut choice = device("filter", &json!({}));
+    choice["params"]["filter"] = json!(long);
+    let mut shape = device("gain", &json!({}));
+    shape["params"]["gain_db"] = json!([long]);
+    let mut field = device("gain", &json!({}));
+    field[&long] = json!(1);
+    let mut param = device("gain", &json!({}));
+    param["params"][&long] = json!(1);
+    for text in [
+        file(&long, &json!([])),
+        file("chain", &json!([device(&long, &json!({}))])),
+        file("chain", &json!([choice])),
+        file("chain", &json!([shape])),
+        file("chain", &json!([field])),
+        file("chain", &json!([param])),
+    ] {
+        let reason = refusal(&text).to_string();
+        assert!(reason.chars().count() < 400, "{} letters", reason.len());
     }
 }

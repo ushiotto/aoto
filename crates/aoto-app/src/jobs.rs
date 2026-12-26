@@ -49,8 +49,8 @@ use aoto_file::assets::{self, Located, Ready, Restorable, Survey, Task};
 use aoto_file::recovery::Recovered;
 use aoto_file::takes::{Hold, Listing, Takes};
 use aoto_file::{
-    AssetCheck, AssetFolder, Belief, Files, Held, Identity, LibraryHome, Progress, Target,
-    LOCK_WAIT,
+    AssetCheck, AssetError, AssetFolder, Belief, FileError, Files, Held, Identity, LibraryHome,
+    Progress, Target, LOCK_WAIT,
 };
 use aoto_ipc::{DocumentId, Job, JobId, JobKind, JobState, PresetReport, Request};
 
@@ -147,12 +147,35 @@ pub(crate) enum Plan {
     Preset {
         home: LibraryHome,
         name: String,
-        folder: Option<AssetFolder>,
+        folder: AssetsOf,
     },
     /// 置いてあるテイクの記録を、すべて読む。
     ListTakes {
         takes: Takes,
     },
+}
+
+/// 頼まれたときの文書の、音声ファイルのフォルダ。どこかを書き留めただけで、まだディスクを見ていない:
+/// 外付けのディスクなら、パスを引くだけでも待つので、見るのは準備の中。
+pub(crate) enum AssetsOf {
+    /// 保存してあるプロジェクトの隣。
+    Project(PathBuf),
+    /// 復旧用のフォルダの中。
+    Unsaved(PathBuf, DocumentId),
+    /// 復旧用のフォルダも使えない。
+    Nowhere,
+}
+
+impl AssetsOf {
+    pub(crate) fn find(self) -> Result<AssetFolder, Error> {
+        Ok(match self {
+            Self::Project(path) => AssetFolder::of_project(&path)?,
+            Self::Unsaved(folder, document) => {
+                AssetFolder::staging(&folder, &document.to_string())?
+            }
+            Self::Nowhere => return Err(FileError::from(AssetError::NoFolder).into()),
+        })
+    }
 }
 
 /// 準備できたもの。手放せば、書きかけは消える。
@@ -303,7 +326,7 @@ impl Plan {
             }
             Self::Library { home, act } => Prepared::Library(Box::new(act.run(&home, task)?)),
             Self::Preset { home, name, folder } => {
-                Prepared::Preset(Box::new(fetch(&home, &name, folder.as_ref(), task)?))
+                Prepared::Preset(Box::new(fetch(&home, &name, folder, task)?))
             }
             Self::ListTakes { takes } => {
                 let listing = takes.list(task.progress);

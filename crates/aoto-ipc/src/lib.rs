@@ -69,7 +69,7 @@ pub use midi::{
     midi_messages, MidiInputs, MidiPort, MidiPortState, MidiStatus, MAX_MIDI_SEND_BYTES,
 };
 pub use playhead::{Heard, Playhead, PlayheadChange};
-pub use presets::{PresetDone, PresetEntry, PresetReport, PresetState};
+pub use presets::{LeftSound, PresetDone, PresetEntry, PresetReport, PresetState, SoundUse};
 pub use recording::{
     RecordState, Recording, StoredTake, StoredTakeState, TakeFate, TakeList, TakeResult,
     UnreadableTake,

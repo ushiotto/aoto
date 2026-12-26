@@ -153,7 +153,7 @@ use aoto_ipc::{
 use aoto_recording::{Husk, Reel};
 
 pub use document::{file_document, Document, ProjectFile};
-use jobs::{Commit, Jobs, Plan, Prepared, Running};
+use jobs::{AssetsOf, Commit, Jobs, Plan, Prepared, Running};
 pub use jobs::{Finished, Stopped, Work, Worker, COMMIT_WAIT};
 pub use presets::Misfit;
 use presets::{Act, Spot};
@@ -1138,11 +1138,16 @@ impl App {
             name: name.clone(),
             spot,
         };
-        let folder = self.asset_folder().ok();
+        let folder = self.assets_of();
         self.begin(request, commit, Plan::Preset { home, name, folder })
     }
 
-    /// 読んだプリセットを、編集として当てる。
+    /// いまの文書の音声ファイルのフォルダがどこか ([`App::asset_folder`] と同じところ)。ディスクは見ない。
+    fn assets_of(&self) -> AssetsOf {
+        assets_of(&self.document, &self.recovery)
+    }
+
+    /// 読んだプリセットを、編集として当てる。音は、もう置いてある: 当てられなければ、手放して取り下げる。
     fn apply_preset(
         &mut self,
         name: String,
@@ -1154,29 +1159,29 @@ impl App {
             sound,
             report,
         } = ready;
-        let (source, copied) = sound.unzip();
-        let session = self.document.session();
-        let edits = presets::edits(session.project(), spot, &preset, source.as_ref());
+        let (source, placed) = sound.unzip();
+        if let Some(placed) = &placed {
+            placed.is_in(&self.asset_folder()?)?;
+        }
+        let project = self.document.session().project();
+        if spot.overwrites_an_edit(project, &preset) {
+            let why = Stopped::ChainChanged;
+            return Err(Error::Cancelled { why });
+        }
         let refused = |why| Error::PresetMisfit {
             name: name.clone(),
             why,
         };
-        let edits = edits.map_err(refused)?;
-        let misfit = |error| match error {
-            Error::Command(error) => refused(Misfit::Refused(presets::plainly(error))),
-            other => other,
-        };
-        if let Some(copied) = copied {
-            // 断られるなら、音のファイルを置く前に。
-            if !edits.is_empty() {
-                let trial = session.clone().transact(&edits, None, None);
-                trial.map_err(Error::from).map_err(misfit)?;
-            }
-            copied.commit(&self.asset_folder()?)?;
-        }
+        let edits = presets::edits(project, spot, &preset, source.as_ref()).map_err(refused)?;
         // もう同じ設定なら、Undo の段を増やさない。
         if !edits.is_empty() {
-            self.edit_together(edits).map_err(misfit)?;
+            self.edit_together(edits).map_err(|error| match error {
+                Error::Command(error) => refused(Misfit::Refused(presets::plainly(error))),
+                other => other,
+            })?;
+        }
+        if let Some(placed) = placed {
+            placed.keep();
         }
         Ok(report)
     }
@@ -2230,11 +2235,12 @@ impl App {
                 self.may_begin(*expected)?;
                 let act = |app: &Self| {
                     let project = app.document.session().project();
+                    let preset = presets::snapshot(project, *track, *device)?;
                     Ok(Act::Save {
                         name: PresetName::new(name)?,
-                        preset: Box::new(presets::snapshot(project, *track, *device)?),
                         overwrite: *overwrite,
-                        from: app.asset_folder().ok(),
+                        from: preset.sound().is_some().then(|| app.assets_of()),
+                        preset: Box::new(preset),
                     })
                 };
                 begun = self.shelve(request, act)?;
@@ -2353,11 +2359,16 @@ fn asset_folder(
     document: &Document,
     recovery: &Result<Recovery, String>,
 ) -> Result<AssetFolder, Error> {
-    Ok(match (document.path(), recovery) {
-        (Some(path), _) => AssetFolder::of_project(path)?,
-        (None, Ok(recovery)) => recovery.assets_of(document.id())?,
-        (None, Err(_)) => return Err(FileError::from(AssetError::NoFolder).into()),
-    })
+    assets_of(document, recovery).find()
+}
+
+/// [`App::assets_of`]。
+fn assets_of(document: &Document, recovery: &Result<Recovery, String>) -> AssetsOf {
+    match (document.path(), recovery) {
+        (Some(path), _) => AssetsOf::Project(path.to_owned()),
+        (None, Ok(recovery)) => AssetsOf::Unsaved(recovery.path().to_owned(), document.id()),
+        (None, Err(_)) => AssetsOf::Nowhere,
+    }
 }
 
 /// いま使われている音声ファイルすべてと、プロジェクトが使っているもの。プロジェクトファイルの中身は、`aoto-file` が足す。

@@ -59,7 +59,7 @@ const WINDOW_ONLY: &[&str] = &[
 ];
 
 /// ソケットを渡る型の根 (`tests/protocol.rs` の `WIRE_ROOTS` と同じ)。
-const WIRE_ROOTS: [&str; 18] = [
+const WIRE_ROOTS: [&str; 19] = [
     "Request",
     "ProjectView",
     "Playhead",
@@ -78,6 +78,7 @@ const WIRE_ROOTS: [&str; 18] = [
     "Recording",
     "TakeResult",
     "TakeList",
+    "PresetReport",
 ];
 
 fn bindings_dir() -> PathBuf {

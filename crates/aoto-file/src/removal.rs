@@ -4,9 +4,10 @@
 //! 許し ([`Permit`]) がないと呼べず、許しを作れるのはこのモジュールだけ。ここにある関数は、消してよいものを
 //! 自分で確かめてから消す。確かめられなければ、消さずに断る。
 //!
-//! 音声のファイルを消すのは、3 つの場合だけ:
+//! 音声のファイルを消すのは、4 つの場合だけ:
 //!
 //! - この書き手が作って、まだ中身の名前を付けていない書きかけ ([`own_temporary`])。名前ではなく、作った実体で見分ける。
+//! - この書き手が、いま中身の名前を付けたばかりで、参照を足せなかったもの ([`taken_back`])。もとからあったものは入らない。
 //! - 隔離してから [`TERM`] たち、中身が隔離したときのままで、どこからも指されていないもの ([`expired`])。
 //! - 録音したテイクのうち、捨てると頼まれたもの ([`take`])。頼まれずに消すことはない。
 //!
@@ -31,7 +32,7 @@ use crate::identity::{exactly, Stamp};
 use crate::progress::{Metered, Part};
 use crate::quarantine::{Batch, Entry, MANIFEST};
 use crate::save::temporary_parts;
-use crate::temporary::Own;
+use crate::temporary::{Own, Sealed};
 use crate::{takes, Files};
 
 /// 隔離したファイルを、消してよくなるまでの時間 (30 日)。
@@ -83,6 +84,20 @@ fn unchanged(
         return Err(refused("it changed after it was checked"));
     }
     files.unlink(dir, name, PERMIT)
+}
+
+/// 中身の名前 `name` を付けたばかりのファイルを、参照を足せなかったので取り下げる。この書き手が置いた `mine` で、
+/// 置いてから書き換えられていないときだけ。呼び手が、置く前からフォルダの排他を持っている。
+pub(crate) fn taken_back(
+    files: &(impl Files + ?Sized),
+    dir: &Dir,
+    name: &OsStr,
+    mine: &Sealed,
+) -> std::io::Result<()> {
+    match dir.look(name)? {
+        Look::File(now) if mine.is_unaltered(&now) => files.unlink(dir, name, PERMIT),
+        _ => Err(refused("not the file that this writer placed")),
+    }
 }
 
 /// 止まった書き手が残した、プロジェクトファイルか記録の書きかけを消す。誰のものかは、呼び手が確かめてある (`seen` のとき)。

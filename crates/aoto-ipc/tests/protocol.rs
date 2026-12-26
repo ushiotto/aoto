@@ -21,10 +21,11 @@ use aoto_ipc::{
     AudioFailure, AudioReport, AudioRetry, AudioSettings, AudioState, AudioStatus, AudioStream,
     BufferChoice, BufferRange, ChannelPair, DeviceChoice, DocumentId, EditCount, Envelope,
     Expected, Failure, FileIdentity, Greeting, Hello, Job, JobId, JobKind, JobState, LeftAsset,
-    LeftBehind, MidiInputs, MidiPort, MidiPortState, MidiStatus, PresetDone, PresetEntry,
-    PresetReport, PresetState, Protection, QuarantinedAssets, RateChoice, RecordState, Recording,
-    Recoverable, RecoveredWork, Request, Response, ResultOf, SampleState, SampleStatus, SlotRef,
-    StoredTake, StoredTakeState, TakeFate, TakeList, TakeResult, UnreadableTake, PROTOCOL_VERSION,
+    LeftBehind, LeftSound, MidiInputs, MidiPort, MidiPortState, MidiStatus, PresetDone,
+    PresetEntry, PresetReport, PresetState, Protection, QuarantinedAssets, RateChoice, RecordState,
+    Recording, Recoverable, RecoveredWork, Request, Response, ResultOf, SampleState, SampleStatus,
+    SlotRef, SoundUse, StoredTake, StoredTakeState, TakeFate, TakeList, TakeResult, UnreadableTake,
+    PROTOCOL_VERSION,
 };
 
 const FINGERPRINT: &str = "tests/protocol.fingerprint";
@@ -383,9 +384,10 @@ fn presets() -> PresetReport {
         omitted: 1,
         done: Some(PresetDone::Deleted {
             name: String::new(),
-            unused_sound: Some(AssetFile {
+            left_sound: Some(LeftSound {
                 file: String::new(),
                 bytes: 0,
+                state: SoundUse::Unknown,
             }),
         }),
     }
