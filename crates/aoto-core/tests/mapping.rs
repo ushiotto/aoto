@@ -4,8 +4,8 @@
 
 use aoto_core::strategies::{any_command, any_value, mapping, param_value, routing};
 use aoto_core::{
-    control_of, share_of, Command, CommandError, MapControl, MapSource, MapTargetRef, Mapping,
-    MidiMessage, MixParam, ParamId, ParamValue, Project, Range, Session, MAX_MAPPINGS,
+    control_of, share_of, ChainPart, Command, CommandError, MapControl, MapSource, MapTargetRef,
+    Mapping, MidiMessage, MixParam, ParamId, ParamValue, Project, Range, Session, MAX_MAPPINGS,
 };
 use proptest::prelude::*;
 
@@ -109,10 +109,11 @@ proptest! {
         let mut session = Session::demo();
         let chain = &session.project().tracks[0].devices;
         let found = chain.iter().position(|device| device.kind() == param.device());
-        let home = found.map_or(2, |index| index + 1);
+        let kind = param.device();
+        let place = if kind.part() == ChainPart::Notes { 1 } else { 2 };
+        let home = found.map_or(place, |index| index + 1);
         if found.is_none() {
-            let kind = param.device();
-            session.dispatch(&Command::DeviceInsert { track: 1.into(), position: 2, kind }).expect("insert");
+            session.dispatch(&Command::DeviceInsert { track: 1.into(), position: place, kind }).expect("insert");
         }
         map(&mut session, "1/cc/7", &format!("device_param/1/{home}/{param}")).expect("map");
         if let (true, (ParamValue::Number(from), ParamValue::Number(to))) = (narrow, ends) {
@@ -163,7 +164,11 @@ fn every_parameter_in_the_table_can_be_mapped_and_nothing_else_of_a_device() {
     for param in ParamId::all() {
         let mut session = Session::demo();
         let kind = param.device();
-        let position = 2;
+        let position = if kind.part() == ChainPart::Notes {
+            1
+        } else {
+            2
+        };
         let insert = Command::DeviceInsert {
             track: 1.into(),
             position,

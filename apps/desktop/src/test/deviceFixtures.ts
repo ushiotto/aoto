@@ -1,4 +1,4 @@
-// テスト用の、EQ とサチュレーターとコンプレッサー。必要なところだけ上書きして使う。
+// テスト用の、EQ とサチュレーターとコンプレッサーと、ノートを加工するデバイス。必要なところだけ上書きして使う。
 import type { Placed } from "../logic/chain";
 
 /** 新しく挿した EQ (値は、表の既定値)。 */
@@ -81,6 +81,42 @@ export function compressorDevice(overrides: Partial<Placed<"compressor">> = {}):
     comp_key_high_cut_hz: 8000,
     comp_makeup_db: 0,
     comp_mix: 1,
+    ...overrides,
+  };
+}
+
+/** 新しく挿したスケール (値は、表の既定値)。 */
+export function scaleDevice(overrides: Partial<Placed<"scale">> = {}): Placed<"scale"> {
+  return {
+    id: 1009,
+    bypassed: false,
+    kind: "scale",
+    scale_transpose: 0,
+    scale_root: "c",
+    scale_type: "chromatic",
+    scale_outside: "nearest",
+    ...overrides,
+  };
+}
+
+/** 新しく挿したコード (値は、表の既定値)。 */
+export function chordDevice(overrides: Partial<Placed<"chord">> = {}): Placed<"chord"> {
+  return {
+    id: 1010,
+    bypassed: false,
+    kind: "chord",
+    chord1: 0,
+    chord1_vel: 1,
+    chord2: 0,
+    chord2_vel: 1,
+    chord3: 0,
+    chord3_vel: 1,
+    chord4: 0,
+    chord4_vel: 1,
+    chord5: 0,
+    chord5_vel: 1,
+    chord6: 0,
+    chord6_vel: 1,
     ...overrides,
   };
 }

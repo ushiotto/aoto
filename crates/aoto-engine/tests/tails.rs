@@ -5,8 +5,8 @@
 #![cfg(test)]
 
 use aoto_core::{
-    Command, DeviceKind, Filter, Generation, LaunchQuantize, MixParam, ParamId, ParamValue,
-    Session, SongPosition,
+    ChainPart, Command, DeviceKind, Filter, Generation, LaunchQuantize, MixParam, ParamId,
+    ParamValue, Session, SongPosition,
 };
 use aoto_engine::chain::{TailBound, INAUDIBLE};
 use aoto_engine::plan::RenderPlan;
@@ -621,7 +621,7 @@ proptest! {
         let mut chain = resonant();
         chain.push(set(2, ParamId::CutoffHz, 1_500.0));
         for kind in kinds {
-            if DeviceKind::ALL[kind] != DeviceKind::Instrument {
+            if DeviceKind::ALL[kind].part() == ChainPart::Audio {
                 chain.push(insert(3, DeviceKind::ALL[kind]));
             }
         }
@@ -951,7 +951,7 @@ proptest! {
         let mut chain = vec![];
         for kind in kinds {
             let kind = DeviceKind::ALL[kind];
-            if kind != DeviceKind::Instrument {
+            if kind.part() == ChainPart::Audio {
                 chain.push(insert(2, kind));
             }
         }

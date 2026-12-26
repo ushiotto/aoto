@@ -6,10 +6,10 @@
 use std::path::{Path, PathBuf};
 
 use aoto_core::{
-    Clip, ClipContent, ClipLaunchSettings, Command, Device, DeviceKind, DeviceSettings, Distortion,
-    Filter, Generation, Instrument, LaunchMode, LaunchQuantize, Master, Note, ParamId, ParamValue,
-    Project, Range, Scene, Session, Strip, Track, MAX_BPM, MAX_CLIP_BEATS, MAX_NOTES_PER_CLIP,
-    MAX_TRACKS, MIN_BPM,
+    ChainPart, Clip, ClipContent, ClipLaunchSettings, Command, Device, DeviceKind, DeviceSettings,
+    Distortion, Filter, Generation, Instrument, LaunchMode, LaunchQuantize, Master, Note, ParamId,
+    ParamValue, Project, Range, Scene, Session, Strip, Track, MAX_BPM, MAX_CLIP_BEATS,
+    MAX_NOTES_PER_CLIP, MAX_TRACKS, MIN_BPM,
 };
 use aoto_engine::Engine;
 use aoto_file::MAX_FILE_BYTES;
@@ -1169,9 +1169,12 @@ fn valid_track(scenes: usize) -> impl Strategy<Value = Track> {
             let mut track = Track::new(id(), "track", 0, [id(); 5]);
             let kinds = DeviceKind::ALL.into_iter();
             let added = kinds.filter(|kind| !aoto_core::LEGACY_CHAIN.contains(kind));
-            track
-                .devices
-                .extend(added.map(|kind| Device::new(id(), kind)));
+            let (notes, effects): (Vec<_>, Vec<_>) =
+                added.partition(|kind| kind.part() == ChainPart::Notes);
+            let made =
+                |kinds: Vec<DeviceKind>| kinds.into_iter().map(|kind| Device::new(id(), kind));
+            track.devices.splice(0..0, made(notes));
+            track.devices.extend(made(effects));
             for (param, value) in values {
                 track.tune(param, value).expect("a value in range");
             }

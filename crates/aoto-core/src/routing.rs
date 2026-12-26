@@ -69,7 +69,7 @@ impl TrackRole {
         matches!(self, Self::Track | Self::Audio)
     }
 
-    /// チェーンが音源から始まるか。弾いた音が鳴る (アームできる) のも、音源のあるトラックだけ。
+    /// チェーンに音源があるか。ノートのデバイスを置ける・弾いた音が鳴る (アームできる) のも、音源のあるトラックだけ。
     #[must_use]
     pub const fn has_instrument(self) -> bool {
         matches!(self, Self::Track)

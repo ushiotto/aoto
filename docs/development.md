@@ -265,6 +265,8 @@ PR を squash マージした commit の中身 (git の tree) は、PR の `desk
 | 依存のライセンス・脆弱性 | `scripts/check.sh deny` | 3 |
 | `main` へ直接 push しない | `.githooks/pre-push`、`.claude/settings.json` の deny | 3 |
 | MIDI のバイト列は、どこで切れても、割り込まれても、壊れていても、読めるものだけを読み、書いたものは同じに読める | `aoto-core/tests/midi.rs` | 3 |
+| チェーンは、いつもノートのデバイス・音源・エフェクトの順。編集でも、取り消しでも、ファイルでも崩せない | `aoto-core/tests/note_devices.rs`、`aoto-file/tests/new_kinds.rs` | 3 |
+| スケール・コード・アルペジエーターが作る音は、定義をそのまま書いた遅い参照と、どの編集・ループ・テンポ・頭出し・ブロックの切り方でも同じ。どの音も、自分のノートかステップと一緒に離れる。弾いた鍵も同じ。確保しない | `aoto-engine/tests/notes.rs`、`tests/realtime.rs` の `note_devices_cost_the_callback_no_allocation_and_no_free` | 3 |
 | 弾いた音は、どの順のイベント・計画の取り替え・ブロックの切り方でも、押した鍵 1 つに発音と消音が 1 つずつ。指定したフレームから鳴る。確保しない | `aoto-engine/tests/live.rs`、`tests/realtime.rs` の `played_notes_never_allocate` | 3 |
 | 弾いた間隔はコールバックの揺れによらず保たれ、バッファの長さが決まっていれば遅れはバッファ 1 つぶん。受け取るのは 1 回のコールバックで 1 度だけ。パケットの切れ目がどこにあっても消音は落ちない。列があふれても、アームを外して入れ直しても、入力が抜けても、流れを開き直しても、鳴りっぱなしにならない。編集の実行を待たない | `apps/desktop/src-tauri/src/live.rs`・`midi_devices.rs` のテスト、`midi_tests.rs` | 3 |
 | MIDI の割り当ての指す先が消えれば割り当ても消え、Undo で一緒に戻る。割り当てのないプロジェクトの書き方は変わらない | `aoto-core/tests/mapping.rs`、`tests/ids.rs`・`properties.rs`、`aoto-file/tests/mapping.rs` | 3 |
