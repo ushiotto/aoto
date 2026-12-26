@@ -86,6 +86,7 @@ fn edges(steps: &[(usize, Step)], frames: usize, sizes: &[usize]) -> Vec<RecordE
                 Step::Record { start, stop } => {
                     let transport = session.runtime().transport();
                     engine.record(RecordOrder {
+                        document: generation,
                         starts: transport.starts(),
                         seeks: transport.seeks(),
                         stops: transport.stops(),
@@ -510,6 +511,7 @@ fn an_order_waits_for_the_plan_it_was_made_with() {
     let transport = session.runtime().transport();
     let mut engine = Engine::new(SR);
     engine.record(RecordOrder {
+        document: Generation::FIRST,
         starts: transport.starts(),
         seeks: transport.seeks(),
         stops: transport.stops(),
@@ -652,6 +654,7 @@ fn recording_does_not_change_the_sound() {
         out
     };
     let order = RecordOrder {
+        document: Generation::FIRST,
         starts: transport.starts(),
         seeks: transport.seeks(),
         stops: transport.stops(),
@@ -664,4 +667,177 @@ fn recording_does_not_change_the_sound() {
     let recorded = sound(Some(order));
     let differs = plain.iter().zip(&recorded).position(|(a, b)| a != b);
     assert_eq!(differs, None);
+}
+
+/// もう窓に入れない録音は、待ち続けずに終わる。
+#[test]
+fn a_punch_that_can_never_come_again_ends_the_take() {
+    let nothing = |frame| vec![(frame, None, None, Some(TakeEnd::PunchedOut))];
+    // 窓のあとの、窓に届かないループ。
+    let [set, enable] = looped(2.0, 4.0);
+    let [punch, on] = punched(0.0, 1.0);
+    let steps = [
+        set,
+        enable,
+        punch,
+        on,
+        (0, START),
+        (0, record(Grid::None, Grid::Bar)),
+    ];
+    assert_eq!(
+        play(&steps, 7 * BEAT, &[512]),
+        [
+            (0, None, Some(0.0), None),
+            (BEAT, Some(1.0), None, Some(TakeEnd::PunchedOut)),
+        ]
+    );
+    // 窓を過ぎてから頼んだ。
+    let [punch, on] = punched(0.0, 1.0);
+    let late = [
+        punch,
+        on,
+        (0, START),
+        (2 * BEAT, record(Grid::None, Grid::Bar)),
+    ];
+    assert_eq!(play(&late, 4 * BEAT, &[512]), nothing(2 * BEAT));
+    // ループの終わりちょうどから始まる窓には、入れない。頭に掛かる窓には、入れる。
+    let [set, enable] = looped(1.0, 3.0);
+    let [punch, on] = punched(3.0, 4.0);
+    let beyond = [
+        set,
+        enable,
+        punch,
+        on,
+        (0, START),
+        (0, record(Grid::None, Grid::Bar)),
+    ];
+    assert_eq!(play(&beyond, 2 * BEAT, &[512]), nothing(0));
+    let [set, enable] = looped(1.0, 3.0);
+    let [punch, on] = punched(0.5, 1.5);
+    let mut across = vec![set, enable, punch, on, (0, START)];
+    across.push((0, record(Grid::None, Grid::Bar)));
+    assert_eq!(
+        play(&across, 3 * BEAT + 100, &[512])[2..],
+        [(3 * BEAT, None, Some(1.0), None)]
+    );
+}
+
+/// 位置を動かしてから頼んだら、動かす前の計画が鳴っているあいだは始めない。
+#[test]
+fn an_order_made_after_a_seek_never_starts_from_the_old_place() {
+    let mut session = Session::default();
+    session.dispatch(&Command::TransportStart).expect("start");
+    let old = RenderPlan::new(Generation::FIRST, session.project(), session.runtime(), SR);
+    let mut engine = Engine::new(SR);
+    let mut out = vec![0.0; 200];
+    engine.render(&old, &mut out);
+    let seek = Command::TransportSeek { position: at(9.0) };
+    session.dispatch(&seek).expect("seek");
+    let new = RenderPlan::new(Generation::FIRST, session.project(), session.runtime(), SR);
+    let transport = session.runtime().transport();
+    engine.record(RecordOrder {
+        document: Generation::FIRST,
+        starts: transport.starts(),
+        seeks: transport.seeks(),
+        stops: transport.stops(),
+        start: Grid::None,
+        stop: Grid::None,
+        punch: None,
+    });
+    engine.render(&old, &mut out);
+    assert_eq!(engine.record_edges().count(), 0);
+    engine.render(&new, &mut out);
+    let found: Vec<Seen> = engine.record_edges().map(|edge| seen(&edge)).collect();
+    assert_eq!(found, [(200, None, Some(9.0), None)]);
+}
+
+/// 印の置き場が足りないほど長いブロックでも、黙って落とさない: 入りきるところで、そう言って終わる。
+#[test]
+fn too_many_edges_in_one_block_end_the_take_and_say_so() {
+    let [set, enable] = looped(0.0, 0.25);
+    let steps = [set, enable, (0, START), (0, record(Grid::None, Grid::Bar))];
+    let whole = edges(&steps, 780_000, &[512]);
+    assert_eq!(whole.len(), 130);
+    let crowded = edges(&steps, 780_000, &[780_000]);
+    assert_eq!(crowded.len(), 128);
+    assert_eq!(crowded[..127], whole[..127]);
+    let last = crowded[127];
+    assert_eq!(
+        (last.frame, last.closed),
+        (whole[127].frame, whole[127].closed)
+    );
+    assert_eq!((last.opened, last.end), (None, Some(TakeEnd::Crowded)));
+}
+
+/// 位置を動かすのと同時に曲の遅れが変わっても、終わりの印は、録っていたときの遅れを言う。
+#[test]
+fn a_take_is_closed_with_the_latency_it_was_opened_with() {
+    let track = Command::TrackAdd {
+        name: "A".to_owned(),
+    };
+    let limiter = Command::DeviceInsert {
+        track: 1.into(),
+        position: 2,
+        kind: aoto_core::DeviceKind::Limiter,
+    };
+    let mut session = Session::default();
+    let plan = |session: &Session| {
+        RenderPlan::new(Generation::FIRST, session.project(), session.runtime(), SR)
+    };
+    for command in [track, limiter, Command::TransportStart] {
+        session.dispatch(&command).expect("command");
+    }
+    let old = plan(&session);
+    let transport = session.runtime().transport();
+    let mut engine = Engine::new(SR);
+    engine.record(RecordOrder {
+        document: Generation::FIRST,
+        starts: transport.starts(),
+        seeks: transport.seeks(),
+        stops: transport.stops(),
+        start: Grid::None,
+        stop: Grid::None,
+        punch: None,
+    });
+    engine.render(&old, &mut [0.0; 128]);
+    session.dispatch(&Command::Undo).expect("undo");
+    let seek = Command::TransportSeek { position: at(9.0) };
+    session.dispatch(&seek).expect("seek");
+    let new = plan(&session);
+    assert!(old.latency_frames() > 0 && new.latency_frames() == 0);
+    engine.render(&new, &mut [0.0; 128]);
+    let found: Vec<RecordEdge> = engine.record_edges().collect();
+    assert_eq!(found.len(), 1);
+    assert_eq!(
+        (found[0].frame.get(), found[0].end),
+        (64, Some(TakeEnd::Moved))
+    );
+    assert_eq!(found[0].latency, old.latency_frames());
+}
+
+/// 別の文書を開いてすぐ頼んだら、前の文書が鳴っているあいだは始めない。
+#[test]
+fn an_order_for_a_new_document_never_records_the_old_one() {
+    let mut session = Session::default();
+    session.dispatch(&Command::TransportStart).expect("start");
+    let old = RenderPlan::new(Generation::FIRST, session.project(), session.runtime(), SR);
+    let next = Generation::FIRST.next();
+    let new = RenderPlan::new(next, session.project(), session.runtime(), SR);
+    let transport = session.runtime().transport();
+    let mut engine = Engine::new(SR);
+    engine.render(&old, &mut [0.0; 200]);
+    engine.record(RecordOrder {
+        document: next,
+        starts: transport.starts(),
+        seeks: transport.seeks(),
+        stops: transport.stops(),
+        start: Grid::None,
+        stop: Grid::None,
+        punch: None,
+    });
+    engine.render(&old, &mut [0.0; 200]);
+    assert_eq!(engine.record_edges().count(), 0);
+    engine.render(&new, &mut [0.0; 200]);
+    let found: Vec<Seen> = engine.record_edges().map(|edge| seen(&edge)).collect();
+    assert_eq!(found, [(200, None, Some(0.0), None)]);
 }

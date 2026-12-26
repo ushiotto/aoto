@@ -722,7 +722,7 @@ impl Engine {
             .generation
             .is_some_and(|before| before != plan.generation());
         if changed && self.recorder.is_active() {
-            self.record_adopting(plan, opened);
+            self.record_adopting(plan);
         }
         if changed && opened && plan.sample_rate() == self.rate {
             // 別の文書: 前の文書の音 (発音も、メトロノームの鳴りかけも)、位置、当てたもの、カウントインを持ち越さない
@@ -950,20 +950,16 @@ impl Engine {
     }
 
     /// 計画を当てる前に: それが、録っている曲を止める・動かす・別の文書にするものなら、録音はここで終わる。
-    fn record_adopting(&mut self, plan: &RenderPlan, opened: bool) {
+    fn record_adopting(&mut self, plan: &RenderPlan) {
         let position = self.transport.position_at(self.frame);
         let position = position.map_or(Beats::ZERO, BeatPosition::beats);
         let latency = plan.latency_frames();
-        if opened || plan.sample_rate() != self.rate {
-            let why = if opened {
-                TakeEnd::DocumentReplaced
-            } else {
-                TakeEnd::OutputLost
-            };
-            self.recorder.end(why, self.frame, position, latency);
-        } else {
-            let next = Applied::of(plan.transport());
+        if plan.sample_rate() == self.rate {
+            let next = (plan.generation(), Applied::of(plan.transport()));
             self.recorder.adopt(next, self.frame, position, latency);
+        } else {
+            self.recorder
+                .end(TakeEnd::OutputLost, self.frame, position, latency);
         }
     }
 
@@ -990,7 +986,8 @@ impl Engine {
             signature: plan.transport().signature,
             latency,
         };
-        self.recorder.due(&at, self.transport.applied());
+        self.recorder
+            .due(&at, plan.generation(), self.transport.applied());
     }
 
     /// 次に起動・停止・フォローアクション・録音の境が起きるまでのフレーム数。曲が止まっているか、待っているものがなければ `None`。

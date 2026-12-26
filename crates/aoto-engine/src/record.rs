@@ -13,19 +13,24 @@
 //!
 //! 確保しない。頼まれていなければ、エンジンは分岐 1 つのほかに何もしない。
 
-use aoto_core::{BeatRange, Beats, Grid, RecordEdge, SampleFrame, TakeEnd, TimeSignature};
+use aoto_core::{
+    BeatRange, Beats, Generation, Grid, RecordEdge, SampleFrame, TakeEnd, TimeSignature,
+};
 
 use crate::timeline::Timeline;
 use crate::transport::Applied;
 
 /// 1 度の `render` で出せる印の数。いちばん短いループ (0.25 拍) を、いちばん速いテンポと低いレートで回しても、
-/// 4096 フレームのブロックで足りる。
+/// 4096 フレームのブロックで足りる。もっと長いブロックで足りなくなったら、最後の 1 つは終わりの印 ([`TakeEnd::Crowded`]) になる:
+/// 黙って落とすことはない。
 pub const MAX_EDGES: usize = 128;
 
 /// 録音の頼み。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct RecordOrder {
-    /// 頼んだときの、開始・頭出し・停止の世代。これより古い計画を見て、「止まった」と取り違えないため。
+    /// 頼んだときの文書と、開始・頭出し・停止の世代。このどれかが古い計画が鳴っているあいだは、始めない
+    /// (頼んだ人が見ていない位置から録ることになる)。
+    pub document: Generation,
     pub starts: u64,
     pub seeks: u64,
     pub stops: u64,
@@ -52,12 +57,52 @@ pub(crate) struct At {
     pub(crate) latency: u32,
 }
 
+/// 鳴っている計画と、頼みの前後。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Standing {
+    /// 計画が、頼みより古い。待つ。
+    Early,
+    Now,
+    /// 頼んだあとで、曲が止まった・動いた・替わった。
+    Past(TakeEnd),
+}
+
+impl RecordOrder {
+    const fn standing(&self, document: Generation, applied: Applied) -> Standing {
+        if document.get() < self.document.get() {
+            Standing::Early
+        } else if document.get() > self.document.get() {
+            Standing::Past(TakeEnd::DocumentReplaced)
+        } else if applied.stops > self.stops {
+            Standing::Past(TakeEnd::TransportStopped)
+        } else if applied.seeks > self.seeks {
+            Standing::Past(TakeEnd::Moved)
+        } else if applied.starts < self.starts
+            || applied.seeks < self.seeks
+            || applied.stops < self.stops
+        {
+            Standing::Early
+        } else {
+            Standing::Now
+        }
+    }
+}
+
+/// パンチの窓に、`at` の次のフレームから先で入ることがあるか。
+fn comes_back(window: BeatRange, at: &At) -> bool {
+    let ahead = window.start() >= at.next;
+    match at.looped.filter(|range| at.position < range.end()) {
+        Some(range) => window.start() < range.end() && (ahead || window.end() > range.start()),
+        None => ahead,
+    }
+}
+
 /// 録音の状態。エンジンに 1 つ。
 #[derive(Debug)]
 pub(crate) struct Recorder {
     order: Option<RecordOrder>,
-    /// 録っている周が始まったフレーム。録っていなければ `None`。
-    opened: Option<SampleFrame>,
+    /// 録っている周が始まったときの、曲の遅れ。録っていなければ `None`。
+    opened: Option<u32>,
     /// 1 度でも録り始めたか。
     started: bool,
     /// 録っている周が、ループかパンチの頭から始まったか。
@@ -103,16 +148,22 @@ impl Recorder {
         self.edges.iter().copied()
     }
 
-    fn push(&mut self, edge: RecordEdge) {
-        // 決めた数を超えて足すと、確保してしまう。
-        if self.edges.len() < MAX_EDGES {
-            self.edges.push(edge);
+    fn push(&mut self, mut edge: RecordEdge) {
+        // 決めた数を超えて足すと、確保してしまう。最後の 1 つは、終わりのために空けてある。
+        if self.edges.len() + 1 >= MAX_EDGES && edge.end.is_none() {
+            edge.opened = None;
+            edge.end = Some(TakeEnd::Crowded);
         }
+        if edge.opened.is_none() {
+            // 閉じるだけの印は、始まったときの遅れで。閉じる理由が、遅れを変えた計画のことがある。
+            edge.latency = self.opened.unwrap_or(edge.latency);
+        }
+        self.edges.push(edge);
         if edge.end.is_some() {
             self.order = None;
             self.opened = None;
         } else if edge.opened.is_some() {
-            self.opened = Some(edge.frame);
+            self.opened = Some(edge.latency);
             self.started = true;
         } else {
             self.opened = None;
@@ -133,10 +184,10 @@ impl Recorder {
         }
     }
 
-    /// 計画を受け取った。それが、頼まれたあとで曲を止めた・動かしたものなら、そこで終わる。
+    /// 計画を受け取った。それが、頼まれたあとで曲を止めた・動かした・替えたものなら、そこで終わる。
     pub(crate) fn adopt(
         &mut self,
-        applied: Applied,
+        (document, applied): (Generation, Applied),
         frame: SampleFrame,
         position: Beats,
         latency: u32,
@@ -144,13 +195,11 @@ impl Recorder {
         let Some(order) = &mut self.order else {
             return;
         };
-        if applied.stops > order.stops {
-            self.end(TakeEnd::TransportStopped, frame, position, latency);
-        } else if applied.seeks > order.seeks {
-            order.seeks = applied.seeks;
-            if self.started {
-                self.end(TakeEnd::Moved, frame, position, latency);
-            }
+        match order.standing(document, applied) {
+            // まだ始めていなければ、動かした先から録る。
+            Standing::Past(TakeEnd::Moved) if !self.started => order.seeks = applied.seeks,
+            Standing::Past(why) => self.end(why, frame, position, latency),
+            Standing::Early | Standing::Now => {}
         }
     }
 
@@ -160,11 +209,11 @@ impl Recorder {
     }
 
     /// 曲が動いているフレームの頭で、そこにある境を起こす。
-    pub(crate) fn due(&mut self, at: &At, applied: Applied) {
+    pub(crate) fn due(&mut self, at: &At, document: Generation, applied: Applied) {
         let Some(order) = self.order else {
             return;
         };
-        if applied.starts < order.starts {
+        if order.standing(document, applied) != Standing::Now {
             return;
         }
         // 折り返したフレームの頭は、ちょうど範囲の頭 (`Timeline::wrap`)。
@@ -190,13 +239,7 @@ impl Recorder {
                 return;
             }
             edge.complete = turned.is_some() && self.whole;
-            let comes_back =
-                at.wrapped.is_some() || at.looped.is_some_and(|range| at.position < range.end());
-            edge.end = if self.stopping {
-                Some(TakeEnd::Asked)
-            } else {
-                (!comes_back).then_some(TakeEnd::PunchedOut)
-            };
+            edge.end = self.stopping.then_some(TakeEnd::Asked);
         }
         if edge.end.is_none() {
             edge.opened = match order.punch {
@@ -209,12 +252,19 @@ impl Recorder {
                 }
             };
         }
+        // もう窓に入れないなら、終わり (1 度も入らなかったのなら、何も録らずに)。
+        if edge.opened.is_none()
+            && edge.end.is_none()
+            && order.punch.is_some_and(|window| !comes_back(window, at))
+        {
+            edge.end = Some(TakeEnd::PunchedOut);
+        }
         if let Some(beat) = edge.opened {
             self.whole = at.wrapped.is_some()
                 || order.punch.is_some_and(|window| window.start() == beat)
                 || at.looped.is_some_and(|range| range.start() == beat);
         }
-        if edge.closed.is_some() || edge.opened.is_some() {
+        if edge.closed.is_some() || edge.opened.is_some() || edge.end.is_some() {
             self.push(edge);
         }
     }

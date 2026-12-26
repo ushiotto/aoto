@@ -12,7 +12,8 @@ use crate::{Beats, SampleFrame};
 pub struct RecordEdge {
     /// 出力の流れのフレーム ([`crate::SampleFrame`]。エンジンが書いた数)。
     pub frame: SampleFrame,
-    /// そのときの、音がマスターを出るまでの遅れ (フレーム)。`frame` の拍は、これだけ遅れて聞こえる。
+    /// 音がマスターを出るまでの遅れ (フレーム)。`frame` の拍は、これだけ遅れて聞こえる。区間が始まる印では、その区間のもの。
+    /// 閉じるだけの印では、閉じた区間が始まったときのもの (途中で遅れが変わっても、区間の長さは、鳴らしたフレームの数)。
     pub latency: u32,
     /// ここで閉じた区間の、終わりの拍。
     pub closed: Option<Beats>,
@@ -46,6 +47,8 @@ pub enum TakeEnd {
     WriteFailed,
     /// 1 本の長さの上限 (取り込める音声ファイルの大きさ) に来た。
     TooLong,
+    /// 1 度に鳴らしたところに、境が多すぎた (エンジンの印の置き場より多い)。
+    Crowded,
     /// アプリを終えた。
     Quit,
 }
@@ -64,6 +67,7 @@ impl TakeEnd {
             Self::InputLost => "input_lost",
             Self::WriteFailed => "write_failed",
             Self::TooLong => "too_long",
+            Self::Crowded => "crowded",
             Self::Quit => "quit",
         }
     }
