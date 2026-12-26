@@ -8,11 +8,12 @@ use proptest::prelude::*;
 
 use crate::ids::Raw;
 use crate::{
-    AssetId, AssetRef, AssetSource, ChainPart, ClipId, ClipParam, ClipRef, Command, DeviceId,
-    DeviceKind, DeviceRef, EmptySlots, FollowDeed, FollowUnit, Host, HostRef, Identity, Instrument,
-    LaunchMode, LaunchQuantize, MapControl, MapSource, MapTarget, MapTargetRef, MappingId,
-    MappingRef, MixParam, NoteId, NoteRef, ParamId, ParamValue, Range, Ref, SceneId, SceneRef,
-    SongPosition, TrackId, TrackRef, LEGACY_CHAIN,
+    AssetId, AssetRef, AssetSource, Automation, ChainPart, ClipId, ClipParam, ClipRef, Command,
+    DeviceId, DeviceKind, DeviceRef, EmptySlots, EnvelopePoint, EnvelopeTarget, EnvelopeTargetRef,
+    FollowDeed, FollowUnit, Host, HostRef, Identity, Instrument, LaunchMode, LaunchQuantize,
+    MapControl, MapSource, MapTarget, MapTargetRef, MappingId, MappingRef, MixParam, NoteId,
+    NoteRef, ParamId, ParamValue, PointShape, Range, Ref, SceneId, SceneRef, SongPosition, TrackId,
+    TrackRef, LEGACY_CHAIN,
 };
 
 /// enum の値すべてから選ぶ。値を足しても、ここは書き換えなくてよい。
@@ -265,6 +266,111 @@ pub fn edit() -> impl Strategy<Value = Command> {
         1 => mapping().boxed(),
         2 => audio_clips().boxed(),
         2 => relocation().boxed(),
+        2 => envelopes().boxed(),
+    ]
+}
+
+/// エンベロープの先と、そこに書く値。デバイスは、新しいトラックのチェーンでの位置に当たりやすくしてある。
+fn envelope_target() -> impl Strategy<Value = (EnvelopeTargetRef, BoxedStrategy<ParamValue>)> {
+    let moving: Vec<ParamId> = ParamId::all()
+        .filter(|param| param.descriptor().automation != Automation::Never)
+        .collect();
+    let param = prop_oneof![
+        8 => prop::sample::select(moving),
+        1 => any_value::<ParamId>(),
+    ];
+    let of_device = param.prop_flat_map(|param| {
+        let home = LEGACY_CHAIN.iter().position(|kind| *kind == param.device());
+        let home = home.map_or_else(|| added_at(param.device()), |index| index + 1);
+        let device = prop_oneof![6 => Just(Ref::Position(home)), 1 => device()];
+        (device, Just(param))
+    });
+    prop_oneof![
+        6 => of_device.prop_map(|(device, param)| {
+            (EnvelopeTarget::DeviceParam { device, param }, param_value(param))
+        }),
+        3 => any_value::<MixParam>().prop_map(|param| {
+            let value = mix_value(param).prop_map(ParamValue::Number).boxed();
+            (EnvelopeTarget::TrackMix { param }, value)
+        }),
+        2 => (6usize..12).prop_map(|to| {
+            let value = mix_value(MixParam::VolumeDb).prop_map(ParamValue::Number).boxed();
+            (EnvelopeTarget::SendLevel { to: Ref::Position(to) }, value)
+        }),
+    ]
+}
+
+/// 点 1 つ。拍は、同じものが続けて出るように、少ない種類から選ぶ (クリップの終わりより後ろと、通らないものを含む)。
+fn envelope_point(value: BoxedStrategy<ParamValue>) -> impl Strategy<Value = EnvelopePoint> {
+    let beat = prop_oneof![
+        8 => (0u8..24).prop_map(|step| f64::from(step) / 4.0),
+        4 => 0.0f64..5.0,
+        1 => prop::sample::select(vec![-0.0, -1.0, 1024.0, 1024.5]),
+    ];
+    let shape = prop_oneof![Just(PointShape::Hold), Just(PointShape::Linear)];
+    (beat, value, shape).prop_map(|(beat, value, shape)| EnvelopePoint { beat, value, shape })
+}
+
+/// クリップのエンベロープを置く・消す・点を変える編集。
+pub fn envelopes() -> impl Strategy<Value = Command> {
+    let on = || prop_oneof![6 => (1usize..5).prop_map(Ref::Position), 1 => track()];
+    let row = || (1usize..4).prop_map(|scene| ClipRef::Scene(Ref::Position(scene)));
+    let at = move || prop_oneof![6 => row(), 1 => clip()];
+    let set = envelope_target().prop_flat_map(move |(target, value)| {
+        // 値の取り合わせが、線の引けない先でも通るように、半分は、すべての点を hold にして順に並べる。
+        let points = prop::collection::vec(envelope_point(value), 0..6);
+        (on(), at(), Just(target), points, any::<[bool; 2]>()).prop_map(
+            |(track, scene, target, mut points, [sort, hold])| {
+                if sort {
+                    points.sort_by(|a, b| a.beat.total_cmp(&b.beat));
+                    points.dedup_by(|a, b| a.beat == b.beat);
+                }
+                if hold {
+                    for point in &mut points {
+                        point.shape = PointShape::Hold;
+                    }
+                }
+                Command::EnvelopeSet {
+                    track,
+                    scene,
+                    target,
+                    points,
+                }
+            },
+        )
+    });
+    let set_point = envelope_target().prop_flat_map(move |(target, value)| {
+        (on(), at(), Just(target), envelope_point(value)).prop_map(
+            |(track, scene, target, point)| Command::EnvelopeSetPoint {
+                track,
+                scene,
+                target,
+                point,
+            },
+        )
+    });
+    let move_point = envelope_target().prop_flat_map(move |(target, value)| {
+        (on(), at(), Just(target), 0usize..5, envelope_point(value)).prop_map(
+            |(track, scene, target, point, to)| Command::EnvelopeMovePoint {
+                track,
+                scene,
+                target,
+                point,
+                beat: to.beat,
+                value: to.value,
+            },
+        )
+    });
+    prop_oneof![
+        6 => set.boxed(),
+        4 => set_point.boxed(),
+        3 => move_point.boxed(),
+        2 => (on(), at(), envelope_target(), 0usize..5).prop_map(|(track, scene, (target, _), point)| {
+            Command::EnvelopeRemovePoint { track, scene, target, point }
+        }).boxed(),
+        1 => (on(), at(), envelope_target()).prop_map(|(track, scene, (target, _))| {
+            Command::EnvelopeClear { track, scene, target }
+        }).boxed(),
     ]
 }
 
@@ -641,6 +747,19 @@ pub const fn needs_audio_clips(command: &Command) -> bool {
             | Command::ClipSetLoop { .. }
             | Command::ClipSetLoopEnabled { .. }
             | Command::ClipSetSound { .. }
+    )
+}
+
+/// エンベロープ (ファイルの版 21 から) のコマンドか。古い版の形にするテストが、除くために使う。
+#[must_use]
+pub const fn needs_envelopes(command: &Command) -> bool {
+    matches!(
+        command,
+        Command::EnvelopeSet { .. }
+            | Command::EnvelopeClear { .. }
+            | Command::EnvelopeSetPoint { .. }
+            | Command::EnvelopeMovePoint { .. }
+            | Command::EnvelopeRemovePoint { .. }
     )
 }
 

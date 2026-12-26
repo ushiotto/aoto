@@ -469,6 +469,7 @@ fn samples() -> Vec<String> {
         Response::ok(Answer {
             playhead: aoto_ipc::Playhead::AT_START,
             reductions: Vec::new(),
+            dropped_envelopes: Vec::new(),
             view: Session::default().view(),
             path: path.map(PathBuf::from),
             dirty: path.is_some(),
@@ -505,6 +506,10 @@ fn samples() -> Vec<String> {
         Response::ok(Answer {
             playhead: aoto_ipc::Playhead::AT_START,
             reductions: Vec::new(),
+            dropped_envelopes: vec![serde_json::from_value(serde_json::json!({
+                "clip": 1, "track": 2, "target": { "type": "track_mix", "param": "pan" },
+            }))
+            .expect("a dropped envelope")],
             view: Session::default().view(),
             path: None,
             dirty: false,
@@ -730,7 +735,7 @@ fn bindings_dir() -> PathBuf {
 /// 応答に添える再生位置 (`Answer::playhead`)、
 /// 応答に並ぶ、前の起動が残した作業 (`Answer::recovery`)、守りの状態 (`Answer::protection`)、取り戻した結果 (`Answer::recovered`)、
 /// 音声の依頼への答えと、その断りの種類。
-const WIRE_ROOTS: [&str; 18] = [
+const WIRE_ROOTS: [&str; 19] = [
     "Request",
     "ProjectView",
     "Playhead",
@@ -749,6 +754,7 @@ const WIRE_ROOTS: [&str; 18] = [
     "Recording",
     "TakeResult",
     "TakeList",
+    "DroppedEnvelope",
 ];
 
 /// ソケットを渡る型の名前。[`WIRE_ROOTS`] と、そこから `import` をたどって届く型すべて (名前の順)。

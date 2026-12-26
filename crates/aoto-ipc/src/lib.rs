@@ -48,8 +48,8 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use aoto_core::{
-    AssetId, AssetRef, Command, CommandClass, Identity, MapTargetRef, Project, ProjectView,
-    RefusedAdd, RefusedKeys, RefusedRoutes, Revision, Runtime, SceneRef, TrackRef,
+    AssetId, AssetRef, Command, CommandClass, DroppedEnvelope, Identity, MapTargetRef, Project,
+    ProjectView, RefusedAdd, RefusedKeys, RefusedRoutes, Revision, Runtime, SceneRef, TrackRef,
 };
 use serde::{Deserialize, Serialize};
 
@@ -644,6 +644,10 @@ pub struct Answer {
     /// コンプレッサーとリミッターが、いま下げている量 ([`View::reductions`])。1 つもなければ、項目ごと出ない。
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub reductions: Vec<Reduction>,
+    /// クリップを別のトラックへ移した・写した編集が、置いてきたエンベロープ (先が、そのトラックにない)。文書のいちばん新しい
+    /// 編集のぶんだけで、次の編集で消える。なければ、項目ごと出ない。
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub dropped_envelopes: Vec<DroppedEnvelope>,
     /// 前の起動が残した、保存していない作業 ([`View::recovery`])。なければ、項目ごと出ない。
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub recovery: Vec<Recoverable>,
@@ -766,6 +770,10 @@ pub struct Shown {
     /// (--live) コンプレッサーとリミッターが、いま下げている量 (`meters` の `reductions` と同じ)。なければ、項目ごと出ない。
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub reductions: Vec<Reduction>,
+    /// クリップを別のトラックへ移した・写した編集が、置いてきたエンベロープ (先が、そのトラックにない)。文書のいちばん新しい
+    /// 編集のぶんだけで、次の編集で消える。なければ、項目ごと出ない。
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub dropped_envelopes: Vec<DroppedEnvelope>,
     /// (--live) 前の起動が残した、保存していない作業。`aoto --live recover <journal>` で取り戻し、
     /// `aoto --live recovery-discard <journal>` で捨てる。なければ、項目ごと出ない。
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -803,6 +811,7 @@ impl From<Answer> for Shown {
             sequence: Some(answer.sequence),
             playhead: answer.playhead,
             reductions: answer.reductions,
+            dropped_envelopes: answer.dropped_envelopes,
             recovery: answer.recovery,
             recovery_bytes: answer.recovery_bytes,
             protection: Some(answer.protection),
@@ -1235,7 +1244,7 @@ pub enum SendError {
 /// 既定のソケットの名前にも入る ([`default_socket_name`]) ので、版の違う CLI とアプリは、ふつうは互いを見つけない。
 ///
 /// 形を変えたら 1 上げる。上げ忘れると `tests/protocol.rs` が落ちる。
-pub const PROTOCOL_VERSION: u32 = 32;
+pub const PROTOCOL_VERSION: u32 = 33;
 
 /// 版 `version` のアプリが、既定で待ち受けるソケットの名前。版が違えば名前も違う。
 /// 版 1 (この数ができる前) の名前は `aoto.sock`。
@@ -1511,6 +1520,11 @@ pub struct View {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[cfg_attr(feature = "ts", ts(as = "Option<Vec<Reduction>>", optional))]
     pub reductions: Vec<Reduction>,
+    /// クリップを別のトラックへ移した・写した編集が、置いてきたエンベロープ (先が、そのトラックにない)。文書のいちばん新しい
+    /// 編集のぶんだけで、次の編集で消える。なければ、項目ごと出ない。
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "ts", ts(as = "Option<Vec<DroppedEnvelope>>", optional))]
+    pub dropped_envelopes: Vec<DroppedEnvelope>,
     /// 開いているファイル。まだ保存していなければ null。
     pub path: Option<String>,
     /// 保存していない変更があるか。再生 (起動・停止) では変わらない。

@@ -2,6 +2,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::audio_clip::ClipCatalog;
 use crate::command::{Command, CommandError, Route};
+use crate::envelope::DroppedEnvelope;
 use crate::history::{
     apply_all, Change, Direction, History, InvalidHistory, Position, HISTORY_BYTE_BUDGET,
     MAX_GESTURE_BYTES,
@@ -49,6 +50,9 @@ pub struct Session {
     /// 再生の状態。保存しない (読んだセッションは、何も鳴っていない状態から始まる)。
     #[serde(skip)]
     runtime: Runtime,
+    /// 最後の編集が置いてきたエンベロープ ([`Session::dropped`])。保存しない。
+    #[serde(skip)]
+    dropped: Vec<DroppedEnvelope>,
 }
 
 impl Default for Session {
@@ -98,7 +102,15 @@ impl Session {
             revision: Revision::default(),
             next_id,
             runtime: Runtime::default(),
+            dropped: Vec::new(),
         }
+    }
+
+    /// 最後の編集で、クリップを別のトラックへ移した・写したときに、先がなくて置いてきたエンベロープ。
+    /// 次の編集 (Undo を含む) で空になる。移したぶんは、Undo でもとのクリップと一緒に戻る。
+    #[must_use]
+    pub fn dropped(&self) -> &[DroppedEnvelope] {
+        &self.dropped
     }
 
     /// 新しいものを `new` 個足す編集を、あと 1 つ受けられるか。revision・履歴の位置・ID のどれかが尽きるなら、エラー。
@@ -445,7 +457,23 @@ impl Session {
         let before = Before::of(&self.project, self.next_id.next());
         let mut next_id = self.next_id;
         let mut changes: Vec<Change> = Vec::new();
+        let mut dropped = Vec::new();
         for (index, command) in commands.iter().enumerate() {
+            if let Command::ClipMove {
+                track,
+                scene,
+                to_track,
+                ..
+            }
+            | Command::ClipCopy {
+                track,
+                scene,
+                to_track,
+                ..
+            } = command
+            {
+                dropped.extend(self.project.left_behind((*track, *scene), *to_track));
+            }
             let applied = match command.route() {
                 Route::Edit(edit) => self.project.plan(edit, &mut next_id).and_then(|planned| {
                     apply_all(&planned, &mut self.project, Direction::Forward).map(|()| planned)
@@ -470,6 +498,7 @@ impl Session {
         self.history
             .record(position, changes, gesture, HISTORY_BYTE_BUDGET);
         self.project_changed(revision, &before);
+        self.dropped = dropped;
         Ok(())
     }
 
@@ -489,6 +518,7 @@ impl Session {
     /// 消えたトラックを記録する。`before` は、変える前にあったもの ([`Before::of`])。
     fn project_changed(&mut self, revision: Revision, before: &Before) {
         self.revision = revision;
+        self.dropped = Vec::new();
         self.runtime.reconcile(before, &self.project);
     }
 }

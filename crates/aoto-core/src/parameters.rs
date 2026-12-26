@@ -590,6 +590,33 @@ impl Smoothing {
     }
 }
 
+/// クリップの中のオートメーション ([`crate::Envelope`]) で、値を動かせるか。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
+#[serde(rename_all = "snake_case")]
+pub enum Automation {
+    /// 動かせない: 次のノートからしか効かない値 (音源、サンプラー、ノートのデバイス) と、音源の種類。
+    Never,
+    /// 点ごとに切り替わるだけ。あいだの値がない (選択肢、整数) か、前後の音をつなぐので、動かし続けると、つなぎ終わらない
+    /// ([`Smoothing::Fade`])。
+    Hold,
+    /// 点のあいだに線も引ける。
+    Linear,
+}
+
+impl Automation {
+    /// 表のほかの列から決まる。どの値を動かせるかを書くのは、ここだけ。
+    const fn of(device: DeviceKind, range: &Range, smoothing: Smoothing) -> Self {
+        match (range, smoothing) {
+            _ if matches!(device, DeviceKind::Instrument) => Self::Never,
+            (_, Smoothing::NextNote) => Self::Never,
+            (Range::Choice { .. } | Range::Number { integer: true, .. }, _)
+            | (_, Smoothing::Fade { .. }) => Self::Hold,
+            (Range::Number { .. }, Smoothing::Ramp { .. } | Smoothing::Step) => Self::Linear,
+        }
+    }
+}
+
 /// 取れる値の範囲。
 #[derive(Debug, Clone, Copy, PartialEq, Serialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
@@ -621,6 +648,8 @@ pub struct ParamDescriptor {
     pub default: ParamValue,
     pub scaling: Scaling,
     pub smoothing: Smoothing,
+    /// 時間で動かせるか ([`Automation::of`])。
+    pub automation: Automation,
 }
 
 /// 値が通らなかった理由。
@@ -1520,6 +1549,16 @@ impl ParamId {
             default,
             scaling,
             smoothing,
+            automation: Automation::of(device, &range, smoothing),
+        }
+    }
+
+    /// `value` が、範囲の外にある「オフ」([`Range::Number`] の `off`) か。
+    #[must_use]
+    pub fn is_off(self, value: ParamValue) -> bool {
+        match self.descriptor().range {
+            Range::Number { off, .. } => off.is_some() && off == value.number(),
+            Range::Choice { .. } => false,
         }
     }
 

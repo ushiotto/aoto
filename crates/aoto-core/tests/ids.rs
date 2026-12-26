@@ -247,6 +247,18 @@ fn with_ids(original: &Command, project: &Project, clip_ids: bool) -> (Command, 
         json["device"] = by_id(device.id.get());
         replaced += 1;
     }
+    // エンベロープの先 (入れ子で持つ) のデバイスと、センドの宛先。
+    if !matches!(original, Command::MappingAdd { .. }) {
+        let index = |field: &str| number(&json["target"][field])?.checked_sub(1);
+        let device = index("device").and_then(|i| Some(chain?.get(i)?.id.get()));
+        let to = index("to").and_then(|i| Some(project.tracks.get(i)?.id.get()));
+        for (field, id) in [("device", device), ("to", to)] {
+            if let Some(id) = id {
+                json["target"][field] = by_id(id);
+                replaced += 1;
+            }
+        }
+    }
     if let Some(track) = track {
         json["track"] = by_id(track.id.get());
         replaced += 1;
@@ -600,9 +612,21 @@ fn the_id_translation_used_by_the_equivalence_test_covers_every_selector() {
                     }
                 }
             }
+            if !matches!(same, Command::MappingAdd { .. }) {
+                for (field, nested) in [("target.device", "device"), ("target.to", "to")] {
+                    if json["target"][nested].get("id").is_some() {
+                        kinds.insert((
+                            json["type"].as_str().expect("type").to_owned(),
+                            field,
+                            "id",
+                        ));
+                    }
+                }
+            }
         }
     }
-    // 43 個のコマンドが track を、24 個が scene を、2 個が to_track と to_scene を、4 個が note を、5 個が device を、3 個が to を、1 個が group を、1 個が source を、3 個が mapping を取る。クリップの ID で指せるのは 21 個。
+    // 48 個のコマンドが track を、29 個が scene を、2 個が to_track と to_scene を、4 個が note を、5 個が device を、3 個が to を、1 個が group を、1 個が source を、3 個が mapping を取る。クリップの ID で指せるのは 26 個。
+    // エンベロープの 5 個は、先の中でも、デバイスとセンドの宛先を取る。
     let count = |field: &str, key: &str| {
         kinds
             .iter()
@@ -621,9 +645,10 @@ fn the_id_translation_used_by_the_equivalence_test_covers_every_selector() {
             count("source", "id"),
             count("mapping", "id"),
             count("to_track", "id"),
-            count("to_scene", "id")
+            count("to_scene", "id"),
+            count("target.device", "id") + count("target.to", "id")
         ),
-        (43, 24, 21, 4, 5, 3, 1, 1, 3, 2, 2),
+        (48, 29, 26, 4, 5, 3, 1, 1, 3, 2, 2, 10),
         "{kinds:?}"
     );
 }

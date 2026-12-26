@@ -35,6 +35,7 @@ pub const MAX_BUILD_RATIO: f64 = 1.5;
 const BUSY: &str = "all_tracks_busy";
 const DEVICES: &str = "all_tracks_eq_saturator";
 const MOVING: &str = "all_tracks_eq_moving";
+const ENVELOPED: &str = "all_tracks_eq_enveloped";
 const ROUTED: &str = "all_strips_routed";
 const ECHOING: &str = "all_strips_echoing";
 const KEYED: &str = "all_strips_keyed";
@@ -140,6 +141,7 @@ pub fn case_names() -> Result<Vec<String>, BuildError> {
             BUSY,
             DEVICES,
             MOVING,
+            ENVELOPED,
             ROUTED,
             ECHOING,
             KEYED,
@@ -182,6 +184,7 @@ pub fn session(name: &str) -> Result<Option<Session>, BuildError> {
     Ok(match name {
         BUSY => Some(projects::all_tracks_busy()?),
         DEVICES | MOVING => Some(projects::all_tracks_equalized_and_saturated()?),
+        ENVELOPED => Some(projects::all_tracks_enveloped(64)?),
         ROUTED => Some(projects::all_strips_routed()?),
         ECHOING => Some(projects::all_strips_echoing()?),
         KEYED => Some(projects::all_strips_keyed(1)?),
@@ -229,7 +232,8 @@ pub fn plan(name: &str, mode: Mode) -> Plan {
         (ARPEGGIATED | ARPEGGIATED_FULL | ARPEGGIATED_WIDE, Mode::Full) => (16_384, 5),
         (SAMPLED_FAST | SAMPLED_TINY, Mode::Full) => (4_096, 3),
         (
-            BUSY | DEVICES | MOVING | ROUTED | KEYED | KEYED_TWICE | KEYED_MOVING | MASTERED,
+            BUSY | DEVICES | MOVING | ENVELOPED | ROUTED | KEYED | KEYED_TWICE | KEYED_MOVING
+            | MASTERED,
             Mode::Full,
         ) => (98_304, 5),
         // 鍵の数珠つなぎの遅れ (64 本 × 2 つ × 72 = 9,216 フレーム) のあいだは無音なので、そのあとまで。
@@ -989,7 +993,8 @@ pub fn baseline_markdown(report: &Report) -> Result<String, serde_json::Error> {
          - `all_` で始まらないものは、音の指紋 (`aoto-harness/tests/golden_audio.rs`) と同じプロジェクト。`all_tracks_busy` は上限の数の\n  \
          トラックがすべて 4 和音を鳴らし続けるもの、`all_tracks_eq_saturator` はその全トラックに EQ (6 バンド) と\n  \
          サチュレーターを足したもの、`all_tracks_eq_moving` はさらに、ブロックごとに EQ の全バンドの周波数・Q・ゲインを\n  \
-         動かし続けるもの (いつも値が向かう途中)、`all_strips_routed` は同じ数のストリップを、音の道の上限までつないだもの\n  \
+         動かし続けるもの (いつも値が向かう途中)、`all_tracks_eq_enveloped` は、同じ値を、計画を取り替えずに、クリップの\n  \
+         エンベロープ (1 本に 64 点) で動かすもの、`all_strips_routed` は同じ数のストリップを、音の道の上限までつないだもの\n  \
          (いちばん深い入れ子のグループ、上限の数のリターン、輪にならないすべてのセンド、道ごとに違う遅れ)、\n  \
          `all_strips_echoing` は、同じ数のストリップすべてにディレイを、上限の数のリターンすべてにリバーブも挿したもの、\n  \
          `all_tracks_arpeggiated` は、`all_tracks_busy` のすべてのトラックに、6 つの音を足すコードと、いちばん速い\n  \

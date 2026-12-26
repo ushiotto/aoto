@@ -1,6 +1,6 @@
 import type { AssetSource, Command, Expected, Request, SlotRef } from "../types";
 import { argument, audioWords, quote } from "./cliWords";
-import { sourceText, targetText } from "./mapWords";
+import { envelopeText, pointText, sourceText, targetText } from "./mapWords";
 import { byteWords, inputWords } from "./midi";
 import { POSITIONALS } from "./cliOrder";
 import type { FileAction } from "./fileRequests";
@@ -45,8 +45,13 @@ const sourceWords = ({ name, content, channels, sample_rate: rate, frames }: Ass
   ...[channels, rate, frames].map(String),
 ];
 
-/** 項目 1 つだけでは書き方が決まらない引数 (音声ファイルの中身と、MIDI の割り当ての出どころ・先)。 */
+/** 項目 1 つだけでは書き方が決まらない引数 (音声ファイルの中身、エンベロープの先と点、MIDI の割り当ての出どころ・先)。 */
 function compound(command: Command): Readonly<Record<string, readonly string[]>> {
+  if ("target" in command && "scene" in command) {
+    const target = [envelopeText(command.target)];
+    if (command.type === "envelope_set") return { target, points: command.points.map((point) => pointText(point)) };
+    return command.type === "envelope_set_point" ? { target, point: [pointText(command.point)] } : { target };
+  }
   if (command.type === "asset_add" || command.type === "asset_replace") return { source: sourceWords(command.source) };
   if (command.type === "mapping_add")
     return { source: [sourceText(command.source)], target: [targetText(command.target)] };

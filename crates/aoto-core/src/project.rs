@@ -10,6 +10,10 @@ use crate::devices::{
     check_chain, check_histories, check_place, check_room, places, ChainError, ChainPart, Device,
     DeviceKind, DeviceSettings, LEGACY_CHAIN, MAX_HISTORY_DEVICES,
 };
+use crate::envelope::{
+    check_envelopes, check_targets, with_point, without_point, Automated, Envelope, EnvelopeError,
+    EnvelopePoint, EnvelopeTargetRef, MAX_ENVELOPES_PER_CLIP,
+};
 use crate::follow::FollowAction;
 use crate::history::Change;
 use crate::ids::{
@@ -275,6 +279,10 @@ pub struct Clip {
     /// 何を鳴らすか。JSON では、クリップの項目として `notes` か `audio` の、どちらか 1 つが並ぶ。
     #[serde(flatten)]
     pub content: ClipContent,
+    /// オートメーション ([`crate::Envelope`])。先ごとに 1 つで、先の順に並ぶ。なければ、JSON には現れない。
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "ts", ts(as = "Option<Vec<Envelope>>", optional))]
+    pub envelopes: Vec<Envelope>,
 }
 
 /// クリップの中身。ノートか音の、どちらか 1 つ。
@@ -309,12 +317,14 @@ impl PartialEq for Clip {
             length_beats,
             launch,
             content,
+            envelopes,
         } = self;
         *id == other.id
             && *name == other.name
             && length_beats.same_bits(&other.length_beats)
             && *launch == other.launch
             && *content == other.content
+            && *envelopes == other.envelopes
     }
 }
 
@@ -327,6 +337,7 @@ impl Clip {
             length_beats: DEFAULT_CLIP_BEATS,
             launch: ClipLaunchSettings::default(),
             content: ClipContent::Notes(Arc::default()),
+            envelopes: Vec::new(),
         }
     }
 
@@ -859,6 +870,13 @@ impl Project {
                 scene,
             },
             problem,
+        })?;
+        check_targets(track).map_err(|(scene, error)| InvalidProject {
+            location: Location::Slot {
+                track: number,
+                scene,
+            },
+            problem: error.to_string(),
         })
     }
 
@@ -1013,6 +1031,8 @@ impl Project {
             | MapTarget::TransportStop => false,
         });
         for from in &self.tracks {
+            let sent = Automated::SendLevel { to: target.id };
+            changes.extend(self.unautomated(from.id, |own| own == sent));
             changes.extend(from.send_to(target.id).map(|send| Change::Send {
                 track_id: from.id,
                 to: target.id,
@@ -1353,6 +1373,7 @@ impl Project {
         }
         let moved = Clip {
             launch: clip.launch.renamed(clip.id, clip.id, same_track),
+            envelopes: self.fitting(clip, new_track),
             ..clip.clone()
         };
         changes.extend(self.reslot(new_track, new_scene, Some(moved)));
@@ -1360,6 +1381,61 @@ impl Project {
             changes.extend(names);
         }
         Ok(changes)
+    }
+
+    /// `clip` のエンベロープのうち、トラック `to` (0 始まり) に先のあるもの。
+    fn fitting(&self, clip: &Clip, to: usize) -> Vec<Envelope> {
+        let to = self.tracks.get(to);
+        let own = clip.envelopes.iter();
+        // 履歴の大きさは中身で数えるので、中身より大きな容量を取らない。
+        let mut kept: Vec<Envelope> = own
+            .filter(|own| to.is_some_and(|to| to.stored(own.target).is_some()))
+            .cloned()
+            .collect();
+        kept.shrink_to_fit();
+        kept
+    }
+
+    /// トラック `track_id` のクリップの、`gone` を動かすエンベロープを消す変更。先を消す変更より前に並べる。
+    fn unautomated(&self, track_id: TrackId, gone: impl Fn(Automated) -> bool) -> Vec<Change> {
+        let track = self.tracks.iter().find(|track| track.id == track_id);
+        let clips = track
+            .into_iter()
+            .flat_map(|track| track.clips.iter().flatten());
+        clips
+            .flat_map(|clip| {
+                let own = clip.envelopes.iter().filter(|own| gone(own.target));
+                own.map(|own| Change::Envelope {
+                    clip_id: clip.id,
+                    target: own.target,
+                    before: Some(own.clone()),
+                    after: None,
+                })
+            })
+            .collect()
+    }
+
+    /// クリップのエンベロープ 1 つを、`edit` で書き換える変更。`edit` は、いまの点の並びを受け取る (なければ `None`)。
+    fn reshape(
+        &self,
+        (track, scene): (TrackRef, ClipRef),
+        target: EnvelopeTargetRef,
+        edit: impl FnOnce(Option<&[EnvelopePoint]>) -> Result<Vec<EnvelopePoint>, CommandError>,
+    ) -> Result<Vec<Change>, CommandError> {
+        let (_, _, clip) = self.clip_position(track, scene)?;
+        let target = self.envelope_target(track, target)?;
+        let before = clip.envelope(target);
+        let points = edit(before.map(|own| own.points.as_slice()))?;
+        if before.is_none() && clip.envelopes.len() >= MAX_ENVELOPES_PER_CLIP {
+            let found = clip.envelopes.len() + 1;
+            return Err(EnvelopeError::TooManyEnvelopes { found }.into());
+        }
+        Ok(vec![Change::Envelope {
+            clip_id: clip.id,
+            target,
+            before: before.cloned(),
+            after: Some(Envelope::new(target, &points)?),
+        }])
     }
 
     /// `clip` の写しを、空いているスロット (0 始まりの `to_track` と `to_scene`) に置く変更。
@@ -1391,6 +1467,7 @@ impl Project {
             length_beats: clip.length_beats,
             launch: clip.launch.renamed(clip.id, id, same_track),
             content,
+            envelopes: self.fitting(clip, to_track),
         };
         Ok(self.reslot(to_track, to_scene, Some(copy)))
     }
@@ -1466,6 +1543,8 @@ impl Project {
                 let to = self.track(*to)?.id;
                 let mut changes =
                     self.unmapped(|mapped| *mapped == MapTarget::SendLevel { track: from, to });
+                let sent = Automated::SendLevel { to };
+                changes.extend(self.unautomated(from, |target| target == sent));
                 changes.extend(removed);
                 Ok(changes)
             }
@@ -1503,6 +1582,11 @@ impl Project {
                 let mut changes = self.unmapped(|mapped| {
                     matches!(mapped, MapTarget::DeviceParam { device, .. } if *device == value.id)
                 });
+                if let Host::Track(track_id) = chain.id {
+                    changes.extend(self.unautomated(track_id, |target| {
+                        matches!(target, Automated::DeviceParam { device, .. } if device == value.id)
+                    }));
+                }
                 changes.push(Change::DeviceRemoved {
                     track: chain.place,
                     device: index + 1,
@@ -1659,6 +1743,7 @@ impl Project {
                     length_beats: natural_beats(source, self.tempo),
                     launch: ClipLaunchSettings::default(),
                     content: ClipContent::Audio(AudioClip::whole(*id, source)),
+                    envelopes: Vec::new(),
                 };
                 Ok(self.reslot(track_index, scene_index, Some(clip)))
             }
@@ -1854,6 +1939,7 @@ impl Project {
                     length_beats: clip.length_beats,
                     launch: clip.launch,
                     content: ClipContent::Notes(Arc::default()),
+                    envelopes: clip.envelopes.clone(),
                 };
                 Ok(vec![Change::Slot {
                     track: track_index + 1,
@@ -1861,6 +1947,74 @@ impl Project {
                     before: Some(Box::new(clip.clone())),
                     after: Some(Box::new(cleared)),
                 }])
+            }
+            Command::EnvelopeSet {
+                track,
+                scene,
+                target,
+                points,
+            } => self.reshape((*track, *scene), *target, |_| Ok(points.clone())),
+            Command::EnvelopeClear {
+                track,
+                scene,
+                target,
+            } => {
+                let (_, _, clip) = self.clip_position(*track, *scene)?;
+                let target = self.envelope_target(*track, *target)?;
+                let before = clip.envelope(target);
+                let before = before.ok_or(EnvelopeError::NoEnvelope { target })?;
+                Ok(vec![Change::Envelope {
+                    clip_id: clip.id,
+                    target,
+                    before: Some(before.clone()),
+                    after: None,
+                }])
+            }
+            Command::EnvelopeSetPoint {
+                track,
+                scene,
+                target,
+                point,
+            } => self.reshape((*track, *scene), *target, |before| {
+                Ok(with_point(before.unwrap_or_default(), *point))
+            }),
+            Command::EnvelopeMovePoint {
+                track,
+                scene,
+                target,
+                point,
+                beat,
+                value,
+            } => {
+                let named = self.envelope_target(*track, *target)?;
+                self.reshape((*track, *scene), *target, |before| {
+                    let (rest, own) = without_point(named, before, *point)?;
+                    if let Some(taken) = rest.iter().find(|own| own.beat == *beat) {
+                        let found = taken.beat;
+                        return Err(EnvelopeError::OutOfOrder {
+                            found,
+                            after: found,
+                        }
+                        .into());
+                    }
+                    let moved = EnvelopePoint {
+                        beat: *beat,
+                        value: *value,
+                        ..own
+                    };
+                    Ok(with_point(&rest, moved))
+                })
+            }
+            Command::EnvelopeRemovePoint {
+                track,
+                scene,
+                target,
+                point,
+            } => {
+                let named = self.envelope_target(*track, *target)?;
+                self.reshape((*track, *scene), *target, |before| {
+                    Ok(without_point(named, before, *point)?.0)
+                })
             }
             Command::TempoSet { bpm } => {
                 check_tempo(*bpm)?;
@@ -2150,7 +2304,10 @@ fn validate_clip(track: usize, scene: usize, clip: &Clip) -> Result<(), InvalidP
         located(here, &n.start, check_start(n.start, clip.length_beats))?;
         located(here, &n.length, check_length(n.length))?;
     }
-    Ok(())
+    check_envelopes(clip).map_err(|error| InvalidProject {
+        location: here,
+        problem: error.to_string(),
+    })
 }
 
 /// ID を持つもの。[`position_of`] が、種類によらず同じやり方で探すためのもの。
@@ -2343,6 +2500,7 @@ pub(crate) fn check_note(note: &Note, clip_beats: f64) -> Result<(), CommandErro
 /// クリップ 1 つ (長さ、ノートの数、ノートの値、音の区間と値) が、コマンドの範囲に収まっているか。
 pub(crate) fn check_clip(clip: &Clip) -> Result<(), CommandError> {
     check_clip_length(clip.length_beats)?;
+    check_envelopes(clip)?;
     match &clip.content {
         ClipContent::Notes(notes) => {
             check_note_count(notes.len())?;

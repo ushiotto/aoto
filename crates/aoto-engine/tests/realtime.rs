@@ -1605,3 +1605,149 @@ fn played_sampler_notes_never_allocate_or_free() {
     let census = engine.census();
     assert!(census.stolen > 10 && census.sounding == 0, "{census:?}");
 }
+
+/// クリップのエンベロープが値を動かしているあいだも、頭出しも、起動も、点の書き換えも、先のデバイスを消しても、確保も解放もしない。
+#[test]
+fn moving_values_with_envelopes_never_allocates_or_frees() {
+    let mut s = Session::demo();
+    let echo = s.project().tracks.len() + 1;
+    let set = |to: &str, points: &str| Command::EnvelopeSet {
+        track: 2.into(),
+        scene: 3.into(),
+        target: to.parse().unwrap(),
+        points: (points.split_whitespace())
+            .map(|own| own.parse().unwrap())
+            .collect(),
+    };
+    let insert = |position, kind| Command::DeviceInsert {
+        track: 2.into(),
+        position,
+        kind,
+    };
+    let mut steps = vec![
+        Command::ReturnAdd { name: "r".into() },
+        insert(2, DeviceKind::Saturator),
+        insert(3, DeviceKind::Limiter),
+        insert(4, DeviceKind::Eq),
+        Command::SendSet {
+            track: 2.into(),
+            to: echo.into(),
+            level_db: -6.0,
+        },
+        set("device_param/2/sat_drive_db", "0:0 1:20"),
+        set("device_param/3/lim_ceiling_db", "0:0 0.1:-9:hold 0.2:-3"),
+        set("device_param/4/eq_bell1_db", "0:-18 1:18"),
+        set("track_mix/volume_db", "0:0:hold 0.05:-9"),
+        set(&format!("send_level/{echo}"), "0:-60 0.5:0"),
+        Command::SceneLaunch { scene: 3.into() },
+    ];
+    let (mut sender, mut receiver) = exchange(Capacity::of::<4>());
+    let mut engine = Engine::new(48_000);
+    let mut out = vec![0.0_f32; 1_024];
+    for round in 0..60 {
+        for step in &steps {
+            s.dispatch(step).unwrap();
+        }
+        steps = vec![match round {
+            10 => insert(2, DeviceKind::Saturator),
+            20 => Command::DeviceMove {
+                track: 2.into(),
+                device: 3.into(),
+                position: 5,
+            },
+            30 => Command::DeviceRemove {
+                track: 2.into(),
+                device: 2.into(),
+            },
+            40 => Command::TrackStop { track: 2.into() },
+            45 | 50 => Command::SceneLaunch { scene: 3.into() },
+            _ if round % 3 == 0 => Command::TransportSeek {
+                position: "1.5".parse().unwrap(),
+            },
+            _ => set(
+                "track_mix/pan",
+                &format!("0:0 {}:1", 0.1 + f64::from(round)),
+            ),
+        }];
+        sender.send(plan(&s));
+        assert_no_alloc(|| {
+            let plan = receiver.latest().expect("a plan");
+            engine.render(plan, &mut out);
+        });
+        sender.reclaim();
+    }
+    assert!(out.iter().any(|x| *x != 0.0));
+}
+
+/// 1 つのクリップの上限いっぱい (32 本、どれも 4,096 点) を、1 ブロックに集めても、離れたところへの頭出しと、線を引き直した計画への
+/// 取り替えを混ぜても、確保も解放もしない。
+#[test]
+fn the_most_envelopes_and_points_cost_the_callback_no_allocation_and_no_free() {
+    const POINTS: usize = aoto_core::MAX_ENVELOPE_POINTS;
+    let mut s = Session::demo();
+    let kinds = [DeviceKind::Eq, DeviceKind::Compressor, DeviceKind::Limiter];
+    for kind in kinds {
+        let at = Command::DeviceInsert {
+            track: 2.into(),
+            position: 2,
+            kind,
+        };
+        s.dispatch(&at).unwrap();
+    }
+    // `width` 拍に、すべての点を集めた線。
+    let lanes = |s: &Session, width: f64| {
+        let devices = s.project().tracks[1].devices.iter();
+        let params =
+            devices.flat_map(|own| own.kind().params().iter().map(|param| (own.id, *param)));
+        let numbers = params.filter_map(|(id, param)| {
+            let own = param.descriptor();
+            let aoto_core::Range::Number { min, max, .. } = own.range else {
+                return None;
+            };
+            (own.automation == aoto_core::Automation::Linear).then_some((id, param, [max, min]))
+        });
+        let lanes = numbers.map(|(id, param, ends)| Command::EnvelopeSet {
+            track: 2.into(),
+            scene: 3.into(),
+            target: aoto_core::EnvelopeTarget::DeviceParam {
+                device: aoto_core::Ref::Id { id },
+                param,
+            },
+            points: (0..POINTS)
+                .map(|at| aoto_core::EnvelopePoint {
+                    beat: 0.1 + width * at as f64 / POINTS as f64,
+                    value: ends[at % 2].into(),
+                    shape: aoto_core::PointShape::Linear,
+                })
+                .collect(),
+        });
+        lanes
+            .take(aoto_core::MAX_ENVELOPES_PER_CLIP)
+            .collect::<Vec<_>>()
+    };
+    let (mut sender, mut receiver) = exchange(Capacity::of::<4>());
+    let mut engine = Engine::new(48_000);
+    let mut out = vec![0.0_f32; 1_024];
+    s.dispatch(&Command::SceneLaunch { scene: 3.into() })
+        .unwrap();
+    for round in 0..12 {
+        if round % 4 == 0 {
+            let lanes = lanes(&s, if round == 4 { 3.0 } else { 0.01 });
+            assert_eq!(lanes.len(), aoto_core::MAX_ENVELOPES_PER_CLIP);
+            for lane in &lanes {
+                s.dispatch(lane).unwrap();
+            }
+        } else if round % 4 == 2 {
+            let position = if round == 6 { "3" } else { "0.09" };
+            let position = position.parse().unwrap();
+            s.dispatch(&Command::TransportSeek { position }).unwrap();
+        }
+        sender.send(plan(&s));
+        assert_no_alloc(|| {
+            let plan = receiver.latest().expect("a plan");
+            engine.render(plan, &mut out);
+        });
+        sender.reclaim();
+        assert!(out.iter().all(|x| x.is_finite()));
+    }
+}

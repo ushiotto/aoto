@@ -60,7 +60,7 @@ const WINDOW_ONLY: &[&str] = &[
 ];
 
 /// ソケットを渡る型の根 (`tests/protocol.rs` の `WIRE_ROOTS` と同じ)。
-const WIRE_ROOTS: [&str; 18] = [
+const WIRE_ROOTS: [&str; 19] = [
     "Request",
     "ProjectView",
     "Playhead",
@@ -79,6 +79,7 @@ const WIRE_ROOTS: [&str; 18] = [
     "Recording",
     "TakeResult",
     "TakeList",
+    "DroppedEnvelope",
 ];
 
 fn bindings_dir() -> PathBuf {
@@ -274,6 +275,7 @@ fn the_sequence_number_reaches_the_window_as_exact_decimal_text() {
         refused_routes: Vec::new(),
         refused_keys: Vec::new(),
         reductions: Vec::new(),
+        dropped_envelopes: Vec::new(),
         refused_adds: Vec::new(),
         job: None,
         started: None,

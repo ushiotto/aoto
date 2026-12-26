@@ -6,10 +6,10 @@ use std::io::{BufReader, Read};
 
 use aoto_core::{
     ArpStyle, BandSwitch, ClipParam, ClipRef, Command, CommandError, DelayMode, DelaySync,
-    Detector, DeviceKind, DeviceSettings, Distortion, Filter, FollowDeed, FollowUnit, Host,
-    Instrument, InvalidProject, LaunchQuantize, ParamId, ParamValue, SampleMode, SatShape,
-    ScaleRoot, ScaleType, Session, MAX_DEVICES_PER_TRACK, MAX_GROUP_DEPTH, MAX_NOTES_PER_CLIP,
-    MAX_RETURNS, MAX_TRACKS,
+    Detector, DeviceKind, DeviceSettings, Distortion, EnvelopePoint, EnvelopeTarget, Filter,
+    FollowDeed, FollowUnit, Host, Instrument, InvalidProject, LaunchQuantize, ParamId, ParamValue,
+    PointShape, Ref, SampleMode, SatShape, ScaleRoot, ScaleType, Session, MAX_DEVICES_PER_TRACK,
+    MAX_GROUP_DEPTH, MAX_NOTES_PER_CLIP, MAX_RETURNS, MAX_TRACKS,
 };
 use aoto_engine::plan::Crowded;
 
@@ -141,9 +141,73 @@ pub fn golden() -> Result<Vec<(&'static str, Session)>, BuildError> {
         ("demo_compressor_limiter", ducked()?),
         ("demo_note_devices", arpeggiated()?),
         ("demo_master_chain", mastered()?),
+        ("demo_envelopes", enveloped()?),
         ("sampler_riff", sampled()?),
         ("audio_loops", looped()?),
     ])
+}
+
+/// `to` を `points` で動かすエンベロープ。
+fn envelope(track: usize, scene: usize, to: &str, points: &str) -> Result<Command, BuildError> {
+    let bad = |error: &dyn std::fmt::Display| BuildError::Json(format!("{to} {points}: {error}"));
+    let points = points.split_whitespace().map(str::parse);
+    Ok(Command::EnvelopeSet {
+        track: track.into(),
+        scene: scene.into(),
+        target: to.parse().map_err(|error| bad(&error))?,
+        points: points
+            .collect::<Result<_, _>>()
+            .map_err(|error| bad(&error))?,
+    })
+}
+
+/// デモのドロップの、クリップの中で値を動かしたもの: 遅れのあるサチュレーターのうしろのフィルターとフェーダー、リターンへのセンド、
+/// 段で変わるビット数とフィルターの種類、EQ のゲイン、パン。
+fn enveloped() -> Result<Session, BuildError> {
+    let insert = |track, position, kind| Command::DeviceInsert {
+        track,
+        position,
+        kind,
+    };
+    let demo = Session::demo();
+    let space = demo.project().tracks.len() + 1;
+    let send = format!("send_level/{space}");
+    let mut commands = vec![
+        Command::SceneLaunch { scene: 3.into() },
+        Command::ReturnAdd {
+            name: "Space".to_owned(),
+        },
+        insert(space.into(), 1, DeviceKind::Reverb),
+        insert(2.into(), 2, DeviceKind::Saturator),
+        insert(3.into(), 6, DeviceKind::Eq),
+        Command::SendSet {
+            track: 2.into(),
+            to: space.into(),
+            level_db: -60.0,
+        },
+    ];
+    for (track, to, points) in [
+        (1, "device_param/2/drive_db", "0:0 2:18 4:0"),
+        (2, "device_param/5/filter", "0:lowpass:hold 3:bandpass:hold"),
+        (
+            2,
+            "device_param/5/cutoff_hz",
+            "0:200 1:6000 1.5:300:hold 2:1200 4:200",
+        ),
+        (2, "track_mix/volume_db", "0:0 1.75:-6:hold 2:0"),
+        (2, send.as_str(), "0:-60 2:-6:hold 3.5:-60:hold"),
+        (
+            3,
+            "device_param/3/crush_bits",
+            "0:16:hold 1:5:hold 1.5:16:hold",
+        ),
+        (3, "device_param/6/eq_bell1_db", "0:-12 2:12"),
+        (3, "track_mix/pan", "0:-1 1:1 2:-1"),
+        (5, "track_mix/volume_db", "0:-12 4:0"),
+    ] {
+        commands.push(envelope(track, 3, to, points)?);
+    }
+    session(demo, &commands)
 }
 
 /// デモのドロップに、EQ とサチュレーターを挿したもの。EQ のバンドも、サチュレーターの形も、どれも 1 度は通る。
@@ -1174,6 +1238,44 @@ pub fn equalizers_moved(session: &Session) -> Result<Session, BuildError> {
         }
     }
     self::session(session.clone(), &commands)
+}
+
+/// [`all_tracks_equalized_and_saturated`] の、すべてのトラックの EQ の全バンドの周波数・Q・ゲインを、クリップのエンベロープ
+/// (`points` 個の点。線で、上下に往復する) で動かしたもの。どのバンドの値も、毎フレーム変わる。
+///
+/// # Errors
+///
+/// 値の範囲が変わって、この状態がコマンドでは作れなくなったとき。
+pub fn all_tracks_enveloped(points: usize) -> Result<Session, BuildError> {
+    let busy = all_tracks_equalized_and_saturated()?;
+    let mut commands = Vec::new();
+    for (index, track) in busy.project().tracks.iter().enumerate() {
+        let (Some(clip), Some(eq)) = (track.clips.iter().flatten().next(), track.devices.get(1))
+        else {
+            continue;
+        };
+        for param in DeviceKind::Eq.params() {
+            let ParamValue::Number(default) = param.descriptor().default else {
+                continue;
+            };
+            let up = if default == 0.0 { 6.0 } else { default * 1.5 };
+            let points = (0..points).map(|at| EnvelopePoint {
+                beat: clip.length_beats * at as f64 / points as f64,
+                value: if at % 2 == 0 { default } else { up }.into(),
+                shape: PointShape::Linear,
+            });
+            commands.push(Command::EnvelopeSet {
+                track: (index + 1).into(),
+                scene: 1.into(),
+                target: EnvelopeTarget::DeviceParam {
+                    device: Ref::Id { id: eq.id },
+                    param: *param,
+                },
+                points: points.collect(),
+            });
+        }
+    }
+    session(busy, &commands)
 }
 
 /// `busy` の、すべてのトラックに、6 つの音を足すコードと、いちばん速い (32 分 3 連) アルペジエーターを挿したもの。

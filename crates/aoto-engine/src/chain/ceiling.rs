@@ -109,6 +109,12 @@ pub(super) fn renew(slots: &[DeviceSlot], layers: &mut [Layer], rate: SampleRate
         kept = false;
         if let Some(twin) = layer.slots.iter_mut().find(|twin| last.is_of(twin)) {
             twin.plan = last.plan;
+            twin.stored = last.stored;
+            twin.late = last.late;
+            twin.keep_driving(last);
+            if last.is_driven() {
+                twin.values.copy_from_slice(&last.values);
+            }
             twin.head_for_plan(rate);
             kept = twin.grip.kept;
         }
