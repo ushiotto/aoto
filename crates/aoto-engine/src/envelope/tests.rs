@@ -594,6 +594,107 @@ fn place(engine: &Engine, plan: &RenderPlan, frame: u64) -> Option<Place> {
     })
 }
 
+/// 線の書き方: シーン、[`TARGETS`] の番号、点 (1/40000 拍、つまみのどこか、段か)。
+type Drawn = (usize, usize, Vec<(u32, f64, bool)>);
+
+/// `lanes` を書いたクリップを鳴らし、`deeds` を、書いたフレームでする。すべてのフレームの、すべての値を、単純な実装と比べる。
+fn compare(lanes: &[Drawn], mut deeds: Vec<(usize, Deed)>) -> Result<(), TestCaseError> {
+    let mut session = stage();
+    for (scene, to, lane) in lanes {
+        run(
+            &mut session,
+            &commands(&Deed::Envelope(*scene, *to, lane.clone())),
+        );
+    }
+    run(
+        &mut session,
+        &[Command::ClipLaunch {
+            track: 1.into(),
+            scene: 1.into(),
+        }],
+    );
+    let project = session.project();
+    let make = |project: &Project, late: usize| -> Vec<Model> {
+        TARGETS
+            .iter()
+            .map(|aim| {
+                let id = project
+                    .envelope_target(1.into(), target(aim.to))
+                    .expect("id");
+                Model::new(aim, id, aim.late + late, stored(project, id))
+            })
+            .collect()
+    };
+    let mut models = Vec::new();
+    let mut now = plan(&session);
+    deeds.sort_by_key(|(at, _)| *at);
+    let mut deeds = deeds.iter().peekable();
+    let mut engine = Engine::new(SR);
+    let mut history = Vec::new();
+    let mut known = project.clone();
+    // 余韻のあいだに休んだデバイスは、まっさらから始まる。どれが休んだかは真似しないので、トラックが鳴り終わるまで比べない。
+    let mut lost = false;
+    for frame in 0..10_000u64 {
+        let mut fresh = None;
+        while let Some((_, deed)) = deeds.next_if(|(at, _)| *at as u64 <= frame) {
+            for command in commands(deed) {
+                // 無いエンベロープは消せない。隠れるノートのある短さにも、できない。
+                drop(session.dispatch(&command));
+            }
+            fresh = Some(session.project().clone());
+        }
+        if fresh.is_some() {
+            now = plan(&session);
+        }
+        engine.render(&now, &mut [0.0; 2]);
+        let project = fresh.as_ref().unwrap_or(&known);
+        // 鍵の音は、リミッター 1 つぶん遅れて届く: コンプレッサーから先が、どれもそれを待つ。
+        let keyed = project.tracks[0].devices[1].settings.key().is_some();
+        let keyed = if keyed { LOOKAHEAD } else { 0 };
+        if engine.chains[first(&now)].is_live() {
+            lost |= engine.chains[first(&now)].is_quiet();
+        } else {
+            lost = false;
+            history.clear();
+            models = make(project, keyed);
+        }
+        if models.is_empty() {
+            models = make(project, keyed);
+        }
+        if engine.chains[first(&now)].is_live() && !lost {
+            // 線の 1 つもないトラックは、時計を残さない: 初めての線は、足したときに鳴り始める拍から効く。
+            let mut clips = project.tracks[0].clips.iter().flatten();
+            if clips.all(|clip| clip.envelopes.is_empty()) {
+                history.fill(None);
+                history.push(None);
+            } else {
+                history.push(place(&engine, &now, frame));
+            }
+            let ticks = now.bpm().get() / 60.0 * TICKS_PER_BEAT as f64 / f64::from(SR);
+            for model in &mut models {
+                let stored = stored(project, model.target);
+                let late = model.aim.late + keyed;
+                model.step((project, &known), &history, (ticks, late), stored);
+                let heard = heard(&engine, &now, model.target);
+                let there = model.aim.value(model.current);
+                let slack = (model.aim.max - model.aim.min) * 2e-5;
+                prop_assert!(
+                    (heard - there).abs() <= slack,
+                    "frame {frame} {}: {heard} is not {there} (left {}, late {:?}, place {:?})",
+                    model.aim.to,
+                    model.left,
+                    model.late,
+                    history.last()
+                );
+            }
+        }
+        if let Some(fresh) = fresh {
+            known = fresh;
+        }
+    }
+    Ok(())
+}
+
 proptest! {
     #![proptest_config(ProptestConfig { max_shrink_iters: 400, ..ProptestConfig::with_cases(CASES) })]
 
@@ -603,83 +704,101 @@ proptest! {
         lanes in prop::collection::vec((1usize..4, 0..TARGETS.len(), lane()), 1..9),
         deeds in prop::collection::vec((0usize..9_000, deed()), 0..12),
     ) {
-        let mut session = stage();
-        for (scene, to, lane) in lanes {
-            run(&mut session, &commands(&Deed::Envelope(scene, to, lane)));
-        }
-        run(&mut session, &[Command::ClipLaunch { track: 1.into(), scene: 1.into() }]);
-        let project = session.project();
-        let make = |project: &Project, late: usize| -> Vec<Model> {
-            TARGETS.iter().map(|aim| {
-                let id = project.envelope_target(1.into(), target(aim.to)).expect("id");
-                Model::new(aim, id, aim.late + late, stored(project, id))
-            }).collect()
-        };
-        let mut models = Vec::new();
-        let mut now = plan(&session);
-        let mut deeds = deeds;
-        deeds.sort_by_key(|(at, _)| *at);
-        let mut deeds = deeds.iter().peekable();
-        let mut engine = Engine::new(SR);
-        let mut history = Vec::new();
-        let mut known = project.clone();
-        // 余韻のあいだに休んだデバイスは、まっさらから始まる。どれが休んだかは真似しないので、トラックが鳴り終わるまで比べない。
-        let mut lost = false;
-        for frame in 0..10_000u64 {
-            let mut fresh = None;
-            while let Some((_, deed)) = deeds.next_if(|(at, _)| *at as u64 <= frame) {
-                for command in commands(deed) {
-                    // 無いエンベロープは消せない。隠れるノートのある短さにも、できない。
-                    drop(session.dispatch(&command));
-                }
-                fresh = Some(session.project().clone());
-            }
-            if fresh.is_some() {
-                now = plan(&session);
-            }
-            engine.render(&now, &mut [0.0; 2]);
-            let project = fresh.as_ref().unwrap_or(&known);
-            // 鍵の音は、リミッター 1 つぶん遅れて届く: コンプレッサーから先が、どれもそれを待つ。
-            let keyed = project.tracks[0].devices[1].settings.key().is_some();
-            let keyed = if keyed { LOOKAHEAD } else { 0 };
-            if engine.chains[first(&now)].is_live() {
-                lost |= engine.chains[first(&now)].is_quiet();
-            } else {
-                lost = false;
-                history.clear();
-                models = make(project, keyed);
-            }
-            if models.is_empty() {
-                models = make(project, keyed);
-            }
-            if engine.chains[first(&now)].is_live() && !lost {
-                // 線の 1 つもないトラックは、時計を残さない: 初めての線は、足したときに鳴り始める拍から効く。
-                let mut clips = project.tracks[0].clips.iter().flatten();
-                if clips.all(|clip| clip.envelopes.is_empty()) {
-                    history.fill(None);
-                    history.push(None);
-                } else {
-                    history.push(place(&engine, &now, frame));
-                }
-                let ticks = now.bpm().get() / 60.0 * TICKS_PER_BEAT as f64 / f64::from(SR);
-                for model in &mut models {
-                    let stored = stored(project, model.target);
-                    let late = model.aim.late + keyed;
-                    model.step((project, &known), &history, (ticks, late), stored);
-                    let heard = heard(&engine, &now, model.target);
-                    let there = model.aim.value(model.current);
-                    let slack = (model.aim.max - model.aim.min) * 2e-5;
-                    prop_assert!(
-                        (heard - there).abs() <= slack,
-                        "frame {frame} {}: {heard} is not {there} (left {}, late {:?}, place {:?})",
-                        model.aim.to, model.left, model.late, history.last()
-                    );
-                }
-            }
-            if let Some(fresh) = fresh {
-                known = fresh;
-            }
-        }
+        compare(&lanes, deeds)?;
+    }
+}
+
+/// 名前と、[`compare`] に渡すもの。
+type Corner = (&'static str, Vec<Drawn>, Vec<(usize, Deed)>);
+
+/// 無作為の並びでは、めったに来ないところ。
+#[test]
+fn the_corners_that_random_deeds_rarely_reach() {
+    let named = |to: &str| TARGETS.iter().position(|own| own.to == to).expect("target");
+    let makeup = named("device_param/2/comp_makeup_db");
+    let cutoff = named("device_param/5/cutoff_hz");
+    let (pan, send) = (named("track_mix/pan"), named("send_level/3"));
+    let rising = vec![(0, 0.0, false), (40_000, 1.0, false)];
+    let there_and_back = vec![(0, 0.0, false), (5_000, 1.0, false), (10_000, 0.0, false)];
+    let cases: Vec<Corner> = vec![
+        (
+            // 0.22 拍は 4738.97 フレーム: 最後の点 (4738.4) は、折り返すフレームの中にある。
+            "a line that falls back within the frame that wraps",
+            vec![(
+                1,
+                makeup,
+                vec![(0, 0.0, false), (8_798, 1.0, true), (8_799, 0.0, true)],
+            )],
+            vec![(0, Deed::Tempo(133.7)), (0, Deed::Length(1, 0.22))],
+        ),
+        (
+            "a frequency that is caught up with while it runs away",
+            vec![(
+                1,
+                cutoff,
+                vec![(0, 0.9, true), (400, 0.0, false), (840, 0.9, true)],
+            )],
+            vec![],
+        ),
+        (
+            "a second change of the key while the sound still moves",
+            vec![
+                (1, makeup, rising.clone()),
+                (1, pan, rising.clone()),
+                (1, send, rising.clone()),
+            ],
+            vec![(1_000, Deed::Key(true)), (1_172, Deed::Key(false))],
+        ),
+        (
+            "a first line while the sound waits for a new key",
+            vec![],
+            vec![
+                (1_000, Deed::Key(true)),
+                (1_040, Deed::Envelope(1, makeup, rising.clone())),
+                (1_040, Deed::Envelope(1, pan, rising.clone())),
+                (1_040, Deed::Envelope(1, send, rising.clone())),
+            ],
+        ),
+        (
+            "a line that starts over within a frame",
+            vec![(1, pan, vec![(0, 0.0, false), (8_799, 1.0, false)])],
+            vec![(0, Deed::Tempo(133.7)), (0, Deed::Length(1, 0.22))],
+        ),
+        (
+            "a step within the first frame of a loop that ends where it starts",
+            vec![(
+                1,
+                pan,
+                vec![(0, 0.0, true), (1, 1.0, true), (30_000, 0.0, true)],
+            )],
+            vec![(0, Deed::Length(1, 0.8))],
+        ),
+        (
+            "a steep line cut by the end of the clip",
+            vec![(
+                1,
+                pan,
+                vec![(0, 0.5, true), (19_960, 0.5, false), (20_040, 1.0, true)],
+            )],
+            vec![(0, Deed::Length(1, 0.5))],
+        ),
+        (
+            "another length after the first loop",
+            vec![(1, pan, rising)],
+            vec![(0, Deed::Length(1, 0.3)), (8_000, Deed::Length(1, 0.25))],
+        ),
+        (
+            "a song that loops while the clip goes on",
+            vec![(1, pan, there_and_back)],
+            vec![
+                (0, Deed::Length(1, 0.25)),
+                (0, Deed::Tempo(133.7)),
+                (0, Deed::Loop(Some((0.0, 0.5)))),
+            ],
+        ),
+    ];
+    for (name, lanes, deeds) in cases {
+        compare(&lanes, deeds).unwrap_or_else(|error| panic!("{name}: {error}"));
     }
 }
 
@@ -787,6 +906,57 @@ fn a_value_moves_with_its_sound_when_the_key_changes() {
         assert!((heard - expected).abs() < 1e-3, "{frame}");
     }
     assert_eq!(heard[899], 36.0);
+}
+
+/// 遅れが大きく増えて、時計の履歴を長いものに移しても、これまで通りに読める。
+#[test]
+fn a_longer_history_keeps_what_was_written() {
+    let mut own = Played::new("track_mix/pan", "0:-1 1:1");
+    own.hear(1_000);
+    for _ in 0..9 {
+        run(
+            &mut own.session,
+            &[Command::DeviceInsert {
+                track: 2.into(),
+                position: 2,
+                kind: DeviceKind::Limiter,
+            }],
+        );
+    }
+    own.plan = plan(&own.session);
+    let late = SATURATED + LOOKAHEAD;
+    for (frame, heard) in own.hear(100).into_iter().enumerate() {
+        let expected = (1_000 + frame - late) as f64 / 12_000.0 - 1.0;
+        assert!(
+            (heard - expected).abs() < 1e-3,
+            "{frame}: {heard} {expected}"
+        );
+    }
+}
+
+/// 鳴っているあいだに挿したデバイスには、もう音が届いている: 線は、遅れて届いた音の拍から始まる。
+#[test]
+fn a_device_put_in_while_sounding_reads_the_beat_of_the_sound_that_is_there() {
+    let mut own = Played::new("track_mix/pan", "0:-1 1:1");
+    own.hear(1_000);
+    let insert = Command::DeviceInsert {
+        track: 1.into(),
+        position: 10,
+        kind: DeviceKind::Gain,
+    };
+    let to = "device_param/10/gain_db";
+    run(&mut own.session, &[insert, set(1, to, "0:-24 1:0")]);
+    own.plan = plan(&own.session);
+    let gain = own.session.project().envelope_target(1.into(), target(to));
+    own.target = gain.expect("target");
+    let late = SATURATED + LOOKAHEAD;
+    for (frame, heard) in own.hear(100).into_iter().enumerate() {
+        let expected = (1_000 + frame - late) as f64 / 1_000.0 - 24.0;
+        assert!(
+            (heard - expected).abs() < 1e-3,
+            "{frame}: {heard} {expected}"
+        );
+    }
 }
 
 /// 段のすぐあとに線が続いても、つまみより速くは動かない。つまみより遅い線だけなら、遅れずに線の上にいる。

@@ -2183,6 +2183,20 @@ mod tests {
             1 => (-60.0f32..0.0).prop_map(|db| set(6, ParamId::CompThresholdDb, db)),
             1 => (0.0f32..30.0).prop_map(|db| set(7, ParamId::LimInputDb, db)),
             1 => Just(Command::TrackStopNow { track: 2.into() }),
+            // 音のないあいだも、エンベロープは値を動かし続ける。
+            2 => prop::sample::select(&[
+                ("device_param/4/cutoff_hz", "0:200 1:9000"),
+                ("track_mix/pan", "0:-1 1:1 1.2:-1:hold"),
+            ][..])
+            .prop_map(|(target, points)| Command::EnvelopeSet {
+                track: 1.into(),
+                scene: 1.into(),
+                target: target.parse().expect("target"),
+                points: points
+                    .split(' ')
+                    .map(|own| own.parse().expect("point"))
+                    .collect(),
+            }),
         ]
     }
 

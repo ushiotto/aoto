@@ -12,7 +12,7 @@ use aoto_core::{
     Automation, Command, DeviceKind, EnvelopePoint, Generation, HostRef, LaunchQuantize, MixParam,
     ParamId, ParamValue, PointShape, Range, Session, SongPosition,
 };
-use aoto_engine::plan::RenderPlan;
+use aoto_engine::plan::{Planner, RenderPlan};
 use aoto_engine::{render_offline, Engine};
 use proptest::prelude::*;
 
@@ -80,6 +80,7 @@ fn band() -> Session {
         },
         insert(1, 6, DeviceKind::Eq),
         Command::GroupAdd { name: "g".into() },
+        insert(1, 7, DeviceKind::Limiter),
     ];
     for (track, scene, beats) in [
         (1usize, 1usize, 1.0),
@@ -128,6 +129,12 @@ fn band() -> Session {
             1,
             "device_param/6/eq_bell1",
             "0:enabled:hold 0.7:disabled:hold",
+        ),
+        set(
+            1,
+            1,
+            "device_param/7/lim_ceiling_db",
+            "0:-3:hold 0.2:-20 0.6:-9",
         ),
         set(1, 1, "track_mix/volume_db", "0:0:hold 0.25:-9 0.75:-3"),
         set(1, 1, "track_mix/pan", "0:-1 1:1"),
@@ -325,8 +332,8 @@ proptest! {
                 ],
             );
         }
-        let shift = plan(&delayed).latency_frames() as usize;
-        prop_assert!(shift > 0);
+        let shift = (plan(&delayed).latency_frames() - plan(&plain).latency_frames()) as usize;
+        // トラック 1 のリミッターより短い遅れをトラック 2 に足しても、全体の遅れは変わらない (0 もある)。
         let (plain, delayed) = (play(&plain, FRAMES), play(&delayed, FRAMES));
         prop_assert!(delayed[..shift * 2].iter().all(|x| *x == 0.0));
         for (at, (a, b)) in plain.iter().zip(&delayed[shift * 2..]).enumerate() {
@@ -335,11 +342,53 @@ proptest! {
     }
 }
 
+/// 変わっていないクリップの線は使い回すが、点が同じでも、テンポか長さが変われば引き直す: まっさらから作った計画と同じ音がする。
+#[test]
+fn a_planner_draws_the_lines_again_when_the_tempo_or_the_length_changes() {
+    let length = Command::ClipSetLength {
+        track: 1.into(),
+        scene: 1.into(),
+        beats: 0.5,
+    };
+    for (lane, edit) in [
+        // 120 BPM では、つまみのつなぎ (5 ms) より遅い線。4 倍の速さでは、急すぎて段になる。
+        ("0:-1 0.012:1", Command::TempoSet { bpm: 480.0 }),
+        // 短くすると、鳴る範囲に点がなくなる。
+        ("0.7:1", length),
+    ] {
+        let mut s = band();
+        let tempo = Command::TempoSet { bpm: 120.0 };
+        run(&mut s, &[tempo, set(1, 1, "track_mix/pan", lane)]);
+        let mut edited = s.clone();
+        run(&mut edited, &[edit]);
+        let mut planner = Planner::new(SR);
+        let mut heard = Vec::new();
+        for kept in [true, false] {
+            let mut engine = Engine::new(SR);
+            let mut out = vec![0.0; 24_000];
+            for (own, out) in [&s, &edited].into_iter().zip(out.chunks_mut(12_000)) {
+                let now = if kept {
+                    let (project, runtime) = (own.project(), own.runtime());
+                    planner.plan(Generation::FIRST, project, runtime).unwrap()
+                } else {
+                    plan(own)
+                };
+                engine.render(&now, out);
+            }
+            heard.push(bits(&out));
+        }
+        assert!(heard[0] == heard[1], "{lane}");
+    }
+}
+
 #[test]
 fn an_export_is_what_is_heard() {
     let session = band();
     let export = render_offline(session.project(), session.runtime(), SR, 30_000);
-    assert_eq!(bits(&export), bits(&play(&session, 30_000)));
+    // 書き出しは、全体の遅れ (リミッター) のぶんの無音を、頭から取る。
+    let late = plan(&session).latency_frames() as usize;
+    let heard = play(&session, 30_000 + late);
+    assert_eq!(bits(&export), bits(&heard[late * 2..]));
 }
 
 /// 同じ拍なら、値が先でノートがあと: ノートの最初のフレームから、新しい値で鳴る。
