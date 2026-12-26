@@ -1,7 +1,7 @@
 //! 録音の語彙: テイク 1 本が、どこからどこまでで、何が欠けているか。
 //!
-//! ここにあるのは値だけ。決めるのはエンジン ([`RecordEdge`] を出す) と `aoto-recording` (入力のフレームに直す)、書き留めるのは
-//! `aoto-file` の `takes`、見せるのは `aoto-ipc`。4 つが同じ言葉で話すので、いちばん下の層に置く。
+//! ここにあるのは値だけ。決めるのは、エンジン ([`RecordEdge`] を出す) と `aoto-recording` (入力のフレームに直す)。書き留めるのは
+//! `aoto-file` の `takes`。この 3 つが同じ言葉で話すので、いちばん下の層に置く。
 
 use serde::{Deserialize, Serialize};
 
@@ -26,10 +26,9 @@ pub struct RecordEdge {
 
 /// 録音が終わった理由。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
 #[serde(rename_all = "snake_case")]
 pub enum TakeEnd {
-    /// `record-stop`。
+    /// 終えるよう頼まれた。
     Asked,
     /// パンチの終わりに来た。
     PunchedOut,
@@ -72,7 +71,6 @@ impl TakeEnd {
 
 /// 欠けた理由。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
 #[serde(rename_all = "snake_case")]
 pub enum GapReason {
     /// 書くのが追いつかず、受け取れなかった。
@@ -87,13 +85,10 @@ pub enum GapReason {
 
 /// テイクの中の、音が欠けているところ。[`GapReason::Cut`] のほかは、同じ長さの無音で埋めてある (後ろの音はずれない)。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
 #[serde(deny_unknown_fields)]
 pub struct TakeGap {
     /// テイクの頭からのフレーム。
-    #[cfg_attr(feature = "ts", ts(type = "number"))]
     pub at: u64,
-    #[cfg_attr(feature = "ts", ts(type = "number"))]
     pub frames: u64,
     pub why: GapReason,
 }
@@ -112,15 +107,12 @@ impl TakeGap {
 
 /// 録音の 1 周: ループの 1 周か、パンチの 1 回。どちらもなければ、テイクの全部。
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
-#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
 #[serde(deny_unknown_fields)]
 pub struct TakeTurn {
     /// 何周めか (1 から)。
     pub number: u32,
     /// テイクの頭からのフレーム。周の長さが拍で同じでも、フレームでは 1 つ違うことがあるので、かけ算では求まらない。
-    #[cfg_attr(feature = "ts", ts(type = "number"))]
     pub start: u64,
-    #[cfg_attr(feature = "ts", ts(type = "number"))]
     pub frames: u64,
     /// 長さ (拍)。
     pub beats: f64,
@@ -130,18 +122,16 @@ pub struct TakeTurn {
 
 /// 終わったテイクについて、分かっていること。
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
-#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
 #[serde(deny_unknown_fields)]
 pub struct TakeSummary {
     pub end: TakeEnd,
     /// 周の数。
     pub turns: u32,
-    /// クリップにする周: 終わりまで録れた最後の周。1 つもなければ、最後の周。
+    /// クリップにする周: 終わりまで録れた最後の周。1 つもなければ、いちばん長い周。
     pub clip: Option<TakeTurn>,
     /// 頭の位置を、出力と入力の時刻から決めたか。偽なら、デバイスが時刻を言わないので、届いた順から見積もった。
     pub timed: bool,
     /// 入力の時計が、出力の時計よりどれだけ進んだか (テイクの終わりで、入力のフレーム)。測れなければ null。
-    #[cfg_attr(feature = "ts", ts(type = "number | null"))]
     pub slip_frames: Option<i64>,
     /// `slip_frames` が、知らせる境 (1 ミリ秒) を超えたか。aoto は、直さずに知らせる。
     pub drifted: bool,

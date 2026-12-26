@@ -169,7 +169,7 @@ pub enum TakeError {
         path: PathBuf,
         source: std::io::Error,
     },
-    #[error("there is no take named {name} (`aoto --live take-list` lists the ones that exist)")]
+    #[error("there is no take named {name}")]
     NoSuchTake { name: String },
     #[error("take {name}: its log cannot be read ({problem}). Nothing was changed")]
     Damaged { name: String, problem: String },

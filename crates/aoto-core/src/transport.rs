@@ -401,7 +401,7 @@ impl TransportSettings {
 
 /// パンチの窓: 録音が、どこからどこまでを録るか。`[start, end)`: 入りの拍は中、出の拍は外。
 ///
-/// いまは判定だけ (録音は、まだない)。
+/// 窓の境をどのフレームで越えるかは、エンジンが決める (`aoto_engine::record`)。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PunchWindow(BeatRange);
 

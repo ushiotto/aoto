@@ -114,9 +114,8 @@ pub enum Command {
         #[cfg_attr(feature = "cli", arg(action = clap::ArgAction::Set))]
         soloed: bool,
     },
-    /// トラックを録音の対象にする (true) / 戻す (false)。音源のあるトラックでは、入れてあるあいだ、MIDI の入力から弾いた音が鳴る。
-    /// 何本でも入れられる (どれも鳴る)。外すと、弾いて鳴っている音は離れる。オーディオトラックでは、入力の録音 (`record-start`) の行き先になり、
-    /// 弾いた音は届かない。リターンとグループにはない
+    /// トラックを、MIDI の入力と録音の対象にする (true) / 戻す (false)。入れてあるあいだ、MIDI の入力から弾いた音が、このトラックで鳴る。
+    /// 何本でも入れられる (どれも鳴る)。外すと、弾いて鳴っている音は離れる。リターンとグループにはない
     TrackSetArm {
         track: TrackRef,
         #[cfg_attr(feature = "cli", arg(action = clap::ArgAction::Set))]
@@ -578,7 +577,7 @@ pub enum CommandError {
     #[error("track {track} is a {role}: it has no clips, no instrument and nothing to record")]
     NoClips { track: TrackRef, role: TrackRole },
     /// 音源のあるトラックにしかできない操作を、オーディオトラックにした。何も変えていない。
-    #[error("track {track} is an audio track: it has no instrument")]
+    #[error("track {track} is an audio track: it has no instrument and cannot be armed")]
     NoInstrument { track: TrackRef },
     /// ノートのクリップを、オーディオトラックに置こうとした。何も変えていない。
     #[error("track {track} is an audio track: a clip of notes goes on a track with an instrument (track-add)")]

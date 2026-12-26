@@ -95,8 +95,6 @@ const ALLOWED: &[(&str, &[&str])] = &[
             "aoto-engine",
             "aoto-ipc",
             "aoto-pcm",
-            // 入力の録音の、コールバックと書くスレッドの中身。
-            "aoto-recording",
             // MIDI の入力。届いたバイト列をそのまま渡し、抜けた知らせも届く。
             "coremidi",
             "cpal",

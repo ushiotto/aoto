@@ -13,7 +13,6 @@ aoto-app.workspace = true
 aoto-core.workspace = true
 aoto-engine.workspace = true
 aoto-ipc.workspace = true
-aoto-recording.workspace = true
 cpal = "0.18"
 coremidi = "0.9"
 rtrb = "0.4"
