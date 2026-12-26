@@ -1313,3 +1313,135 @@ fn the_notes_of_one_frame_are_bounded_and_every_one_of_them_ends() {
     assert_eq!(engine.sounding().count(), 0);
     assert_eq!(engine.census().released, 32);
 }
+
+/// ホールドで残すのは、いちばん新しいひと続き。前のノートが離れたちょうどその時に始まるノートは、新しいひと続き。
+#[test]
+fn a_note_that_starts_as_the_last_one_ends_begins_a_new_phrase() {
+    let mut session = arpeggio(&[
+        (ParamId::ArpHold, BandSwitch::Enabled.into()),
+        (ParamId::ArpGate, 1.0.into()),
+    ]);
+    run(&mut session, &note(60, 0.0, 0.5, 100));
+    run(&mut session, &note(64, 0.5, 0.25, 100));
+    launch(&mut session);
+    assert_eq!(heard(&session, 8_000), [(0, vec![60]), (2_000, vec![64])]);
+}
+
+/// 1 ステップで読むのは、新しいほうの 32 個。ループの折り返しでは、前の回の終わりに弾いたものから捨てる。
+#[test]
+fn a_step_reads_the_newest_notes_across_the_end_of_the_loop() {
+    let mut session = arpeggio(&[(ParamId::ArpStyle, ArpStyle::Chord.into())]);
+    for up in 0..30 {
+        run(&mut session, &note(up, 3.9, 0.05, 100));
+        run(&mut session, &note(40 + up, 0.0, 0.1, 100));
+    }
+    launch(&mut session);
+    let plan = planned(&session);
+    let mut engine = Engine::new(RATE);
+    // 2 周めの頭の 10 フレームあと。
+    engine.render(&plan, &mut [0.0; 2 * 16_010]);
+    let now: Vec<u8> = sounding(&engine).iter().map(|own| own.0).collect();
+    assert_eq!(now.len(), VOICES);
+    assert_eq!(now.iter().filter(|pitch| **pitch < 40).count(), 2);
+}
+
+/// 上限より多くのノートが同じフレームで終わっても、あとから弾いたノートが作った音まで、すべて離れる。
+#[test]
+fn a_burst_of_note_offs_ends_every_made_note() {
+    let mut session = song(120, 4.0);
+    run(&mut session, &insert(1, DeviceKind::Chord));
+    run(&mut session, &set(1, ParamId::Chord1, 7.0));
+    for pitch in 0..50 {
+        run(&mut session, &note(pitch, 0.0, 1.0, 100));
+    }
+    for pitch in 60..65 {
+        run(&mut session, &note(pitch, 0.25, 0.75, 100));
+    }
+    launch(&mut session);
+    let plan = planned(&session);
+    let mut engine = Engine::new(RATE);
+    engine.render(&plan, &mut [0.0; 2 * 3_900]);
+    let late = sounding(&engine).iter().filter(|own| own.0 >= 60).count();
+    assert_eq!(late, 10);
+    engine.render(&plan, &mut [0.0; 2 * 200]);
+    assert_eq!(sounding(&engine), []);
+}
+
+/// 曲を動かしながら弾いているときに頭出しをしても、押さえている鍵は次のステップから続き、鳴っている音の残りの長さは変わらない。
+#[test]
+fn a_seek_moves_the_held_keys_and_the_sounding_step_with_the_song() {
+    let mut session = arpeggio(&[(ParamId::ArpGate, 0.25.into())]);
+    run(&mut session, &arm(true));
+    run(&mut session, &Command::TransportStart);
+    let mut engine = Engine::new(RATE);
+    let keys = [(8_005, on(60, 100))];
+    // 9,000 フレームのステップが 250 フレーム鳴る。その途中の 9,100 フレームで、曲の頭の近く (80 フレーム) へ。
+    play(&mut engine, &planned(&session), &keys, 0, 9_100);
+    assert_eq!(sounding(&engine), [(60, 100)]);
+    let seek = Command::TransportSeek {
+        position: SongPosition::Beats(0.02),
+    };
+    run(&mut session, &seek);
+    let plan = planned(&session);
+    let mut turns = Vec::new();
+    let mut before = true;
+    for at in 0..2_000 {
+        play(&mut engine, &plan, &[], at, 1);
+        let now = !sounding(&engine).is_empty();
+        if now != before {
+            turns.push(at);
+            before = now;
+        }
+    }
+    assert_eq!(turns, [150, 920, 1_170, 1_920]);
+}
+
+/// 止まっている曲で押さえているあいだにテンポを変えると、次のステップから新しい速さになる。
+#[test]
+fn a_new_tempo_paces_the_held_keys_while_the_song_is_stopped() {
+    let mut session = arpeggio(&[(ParamId::ArpGate, 0.5.into())]);
+    run(&mut session, &arm(true));
+    let mut engine = Engine::new(RATE);
+    // 120 BPM の 1 ステップは 1,000 フレーム、240 BPM なら 500 フレーム。
+    play(
+        &mut engine,
+        &planned(&session),
+        &[(0, on(60, 100))],
+        0,
+        1_000,
+    );
+    run(&mut session, &Command::TempoSet { bpm: 240.0 });
+    let plan = planned(&session);
+    let mut starts = Vec::new();
+    let mut before = false;
+    for at in 0..1_600 {
+        play(&mut engine, &plan, &[], at, 1);
+        let now = !sounding(&engine).is_empty();
+        if now && !before {
+            starts.push(at);
+        }
+        before = now;
+    }
+    assert_eq!(starts, [0, 500, 1_000, 1_500]);
+}
+
+/// オクターブを上げてノート番号の外 (128 以上) に出る音は、並びに入らない。無音のステップにもならない。
+#[test]
+fn an_octave_past_the_highest_key_takes_no_step() {
+    let mut session = arpeggio(&[
+        (ParamId::ArpOctaves, 2.0.into()),
+        (ParamId::ArpGate, 1.0.into()),
+    ]);
+    run(&mut session, &note(115, 0.0, 4.0, 100));
+    run(&mut session, &note(116, 0.0, 4.0, 100));
+    launch(&mut session);
+    assert_eq!(
+        heard(&session, 4_000),
+        [
+            (0, vec![115]),
+            (1_000, vec![116]),
+            (2_000, vec![127]),
+            (3_000, vec![115])
+        ]
+    );
+}
