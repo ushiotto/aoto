@@ -1595,6 +1595,16 @@ body.mapping [data-map] {
   text-overflow: ellipsis;
 }
 
+.lane-tools > select {
+  flex: none;
+  height: 22px;
+  font: inherit;
+  color: inherit;
+  background: var(--bg);
+  border: var(--bw) solid var(--ink);
+  border-radius: 0;
+}
+
 .param select {
   flex: 1;
   min-width: 0;
@@ -1733,11 +1743,15 @@ body.mapping [data-map] {
   display: flex;
   align-items: center;
   gap: 8px;
+
+  /* 狭い窓で右の欄 (チェーン) も開くと、ボタンが並びきらない。 */
+  overflow-x: auto;
   background: var(--panel);
 }
 
 .roll-bar strong {
   flex: 0 1 auto;
+  min-width: 6ch;
   font-size: 13px;
   text-transform: uppercase;
 }
@@ -1905,8 +1919,11 @@ body.mapping [data-map] {
 
 /* エンベロープの欄。絵は、ピアノロールのグリッドと同じ左右の位置に並ぶ。先を選ぶ欄は、狭い窓では、名前の頭だけになる。 */
 .roll-bar .lane-pick {
-  flex: 0 1 150px;
-  width: 0;
+  width: 74px;
+}
+
+.roll-bar .lane-pick.open {
+  flex: 0 3 150px;
   min-width: 74px;
 }
 
@@ -2020,11 +2037,13 @@ body.mapping [data-map] {
 }
 
 .lane-tools .lane-value {
+  text-transform: none;
   width: 88px;
   text-align: right;
 }
 
-.lane-note {
+.lane-tools .lane-note {
+  margin-left: 6px;
   color: var(--dim);
 }
 
@@ -2205,6 +2224,7 @@ body.mapping [data-map] {
 
 .transport .launch select,
 .roll-bar .launch select,
+.roll-bar .lane-pick,
 .transport .signature select {
   flex: none;
   height: 26px;

@@ -11,7 +11,7 @@ interface Props extends LanePick {
 export function EnvelopePick({ view, track, clip, shown, show }: Props) {
   return (
     <select
-      className="lane-pick"
+      className={shown === null ? "lane-pick" : "lane-pick open"}
       aria-label="エンベロープ"
       title="クリップの時間で動かす値を選ぶ (● は、もう線がある)"
       value={shown ?? ""}

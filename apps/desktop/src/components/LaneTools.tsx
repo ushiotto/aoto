@@ -71,7 +71,8 @@ export function LaneTools({ lane, hand, typing, run }: Props) {
       {own && scale.lines && (
         <OpButton
           operation="envelope_shape"
-          aria-label={`次の点まで: ${SHAPE_NAMES[own.shape]}。押すと${SHAPE_NAMES[SHAPES[own.shape]]}`}
+          aria-label="次の点まで段にする"
+          aria-pressed={own.shape === "hold"}
           title="次の点までの動き方: 線は、つまみの目盛りの上でまっすぐ。段は、次の点まで動かない (off につながるところは、段だけ)"
           onClick={() => {
             once(shapePoints(lane, span, SHAPES[own.shape]));

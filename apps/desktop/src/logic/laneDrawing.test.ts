@@ -52,9 +52,9 @@ test("the marks stand around the point in hand, with its number, place and value
   expect(all.at(-1)).toMatchObject({ number: 4096, chosen: true, active: true });
   expect(all.filter(({ chosen }) => chosen)).toHaveLength(2);
   expect(marksOf(POINTS, lane, null, null).map(({ number, left, label }) => [number, left, label])).toEqual([
-    [1, "25%", `1 拍目、${scale.show(200).full}、線`],
-    [2, "50%", `2 拍目、${scale.show(800).full}、段`],
-    [3, "75%", `3 拍目、${scale.show(400).full}、線`],
+    [1, "clamp(5px, 25%, calc(100% - 5px))", `1 拍目、${scale.show(200).full}、線`],
+    [2, "clamp(5px, 50%, calc(100% - 5px))", `2 拍目、${scale.show(800).full}、段`],
+    [3, "clamp(5px, 75%, calc(100% - 5px))", `3 拍目、${scale.show(400).full}、線`],
   ]);
   expect(marksOf(POINTS, { ...lane, length: 2 }, null, null)).toHaveLength(2);
 });

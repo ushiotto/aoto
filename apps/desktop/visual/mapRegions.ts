@@ -10,8 +10,9 @@ export async function regionsOf(page: Page, state: Script): Promise<Region[]> {
   await openSession(page, state);
   await page.getByRole("button", { name: "<track> のデバイスチェーン", exact: true }).click();
   await page.getByRole("button", { name: CLICK_SETTINGS, exact: true }).click();
-  await page.getByRole("button", { name: FOLLOW, exact: true }).click();
+  // フォローアクションの欄は、帯のほかの部品に替わって出るので、エンベロープの先は、先に選ぶ。
   await page.getByRole("combobox", { name: ENVELOPE }).selectOption("track_mix/pan");
+  await page.getByRole("button", { name: FOLLOW, exact: true }).click();
   const found = await page.locator(REGIONS).all();
   return Promise.all(
     found.map(async (element) => ({

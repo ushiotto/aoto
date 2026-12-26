@@ -137,7 +137,7 @@ test("the buttons add, reshape and remove, each with one request", async () => {
   await user.click(button("＋ 点"));
   await settled();
   expect(reading()).toMatch(/^点 4 \/ 4 · 3 拍目/u);
-  await user.click(button(/^次の点まで: 段/u));
+  await user.click(button("次の点まで段にする"));
   await settled();
   await user.click(button("× 点"));
   await settled();

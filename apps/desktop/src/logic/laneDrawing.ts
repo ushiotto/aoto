@@ -104,7 +104,8 @@ export function marksOf(points: Points, { length, scale }: Lane, span: PointSpan
       number: index + 1,
       chosen: span !== null && index >= span.first && index <= span.last,
       active: index === head,
-      left: `${(beat / length) * 100}%`,
+      // 端の点の印も、欄からはみ出さない。
+      left: `clamp(5px, ${(beat / length) * 100}%, calc(100% - 5px))`,
       top: yOf(scale.heightOf(value)),
       label: `${beatText(beat)}、${scale.show(value).full}、${SHAPE_NAMES[shape]}`,
     };
