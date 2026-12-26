@@ -544,13 +544,26 @@ fn motion() -> impl Strategy<Value = Command> {
     ]
 }
 
+/// 編集と、そのあと鳴らすフレーム数。ときどき、挿したコンプレッサーが遅れた音を待っている (先読みの 72 フレーム) うちに、鍵をつなぐ:
+/// 遅いトラックを鍵にすると、つなぎ始める前に、待つ長さが変わる。
+fn moves() -> impl Strategy<Value = Vec<(Command, usize)>> {
+    let joining = (1usize..=4, 2usize..4, 1usize..=4, 1usize..72, 1usize..1_500);
+    prop_oneof![
+        4 => (motion(), 1usize..1_500).prop_map(|step| vec![step]),
+        1 => joining.prop_map(|(track, at, source, waited, frames)| vec![
+            (insert(track, at, DeviceKind::Compressor), waited),
+            (key(track, at, source), frames),
+        ]),
+    ]
+}
+
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(96))]
 
     /// 鍵をどうつなぎ替えながら鳴らしても、ブロックをどう切っても、中身が同じ計画がいつもう 1 度届いても、音は 1 ビットも違わない。
     #[test]
     fn keyed_chains_sound_the_same_however_the_blocks_are_cut(
-        steps in prop::collection::vec((motion(), 1usize..1_500), 1..24),
+        steps in prop::collection::vec(moves(), 1..24),
         cuts in prop::collection::vec(1usize..700, 1..6),
     ) {
         let mut session = edited(&trio(), &[
@@ -559,7 +572,7 @@ proptest! {
         ]);
         let (mut whole, mut cut) = (Player::new(), Player::new());
         let mut sizes = cuts.iter().copied().cycle();
-        for (command, frames) in &steps {
+        for (command, frames) in steps.iter().flatten() {
             let _ = session.dispatch(command);
             let expected = whole.play(&session, *frames);
             let mut heard = Vec::new();

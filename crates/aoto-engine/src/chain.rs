@@ -953,6 +953,9 @@ struct DeviceSlot {
     within: Smoothed,
     /// 挿したデバイスから、遅れた音が出てくるまでの、残りのフレーム数。そのあいだは、入力をそのまま通す。
     wait: u32,
+    /// 鳴っているチェーンに挿してから通した音のフレーム数。はじめからいたデバイスでは、どこまでも ([`Self::waits_enough`])。
+    #[cfg(debug_assertions)]
+    passed: u32,
     /// 計画にはもうない (抜いた) デバイス。`presence` が 0 になったら、何もしない。
     leaving: bool,
     /// 休んでいるか: チェーンの余韻のあいだに、入る音も、出しうる音もなくなって、まっさらに戻した ([`Chain::settle`])。
@@ -972,6 +975,8 @@ impl DeviceSlot {
             presence: Smoothed::at(1.0),
             within: Smoothed::at(1.0),
             wait: 0,
+            #[cfg(debug_assertions)]
+            passed: u32::MAX,
             leaving: false,
             resting: false,
         };
@@ -985,6 +990,10 @@ impl DeviceSlot {
         self.presence.snap(if self.leaving { 0.0 } else { 1.0 });
         self.within = self.presence;
         self.wait = 0;
+        #[cfg(debug_assertions)]
+        {
+            self.passed = u32::MAX;
+        }
         self.gate.snap(self.plan.gate());
         self.arrive();
         self.tune(rate);
@@ -1044,6 +1053,10 @@ impl DeviceSlot {
     /// 同じ時間でつなぐ。
     fn enter(&mut self, rate: SampleRate) {
         self.wait = self.plan.delay;
+        #[cfg(debug_assertions)]
+        {
+            self.passed = 0;
+        }
         self.presence.snap(0.0);
         self.presence.aim(1.0, SWITCH.frames(rate));
         self.within = self.presence;
@@ -1077,6 +1090,10 @@ impl DeviceSlot {
     /// `old` の中身を受け取った。いまの値から、この計画の目標値へ向かう。
     fn go_on_from(&mut self, old: &Self, rate: SampleRate) {
         (self.presence, self.within, self.wait) = (old.presence, old.within, old.wait);
+        #[cfg(debug_assertions)]
+        {
+            self.passed = old.passed;
+        }
         self.presence.aim(1.0, SWITCH.frames(rate));
         self.within.aim(1.0, SWITCH.frames(rate));
         if self.is_shut() {
@@ -1140,12 +1157,32 @@ impl DeviceSlot {
         self.tune(rate);
     }
 
+    /// つなぎ始めてから読むところが、どれも、挿したあとに通した音か。抜いたデバイスの、聞こえない音は見ない。
+    #[cfg(debug_assertions)]
+    fn waits_enough(&self) -> bool {
+        let heard = self.passed.saturating_add(self.wait);
+        let silent = self.leaving && self.presence.current() <= 0.0;
+        silent
+            || match &self.unit {
+                Unit::Compressor(compressor) => compressor.reads_within(heard),
+                _ => self.plan.delay <= heard,
+            }
+    }
+
     fn process(&mut self, around: Around<'_>, rate: SampleRate, buf: &mut [Frame]) {
         let mut done = 0;
         while self.joining() {
             let Some(frame) = buf.get_mut(done..=done) else {
                 return;
             };
+            #[cfg(debug_assertions)]
+            {
+                assert!(
+                    self.waits_enough(),
+                    "挿す前の、通っていない音を読むデバイスがあります。つなぎ始める前に遅れが変わったら、DeviceSlot::go_on_from で wait を新しい遅れまで延ばし、Unit::settle_delay で読む位置をそろえてください"
+                );
+                self.passed = self.passed.saturating_add(1);
+            }
             let mut wet = [[0.0; 2]; 1];
             wet.copy_from_slice(frame);
             self.run(around.later(done), rate, &mut wet);

@@ -257,6 +257,12 @@ impl Compressor {
         }
     }
 
+    /// 出す音を、最後の `heard` フレームの中からだけ読むか。
+    #[cfg(debug_assertions)]
+    pub(super) fn reads_within(&self, heard: u32) -> bool {
+        self.tap.reads_within(heard)
+    }
+
     /// 音の時間を、つなぐ途中なしで、目標にする。
     pub(super) const fn settle_delay(&mut self) {
         self.tap.settle();

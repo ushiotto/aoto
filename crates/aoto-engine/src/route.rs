@@ -607,6 +607,12 @@ impl Tap {
         }
     }
 
+    /// これから読むところが、どれも、最後の `heard` フレームの中か (線が溜まり続けるとして)。
+    #[cfg(debug_assertions)]
+    pub(crate) fn reads_within(&self, heard: u32) -> bool {
+        self.now.max(self.next) <= heard && self.target <= heard.saturating_add(self.ahead())
+    }
+
     /// つなぎ替えを終えたことにする。
     pub(crate) const fn settle(&mut self) {
         *self = Self::at(self.target);
