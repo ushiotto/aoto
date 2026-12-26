@@ -1,7 +1,7 @@
 import { expect, test } from "vitest";
 import { devicesOf, fullChain, numberSent, project, track } from "../test/fixtures";
 import type { ParamId, ParamValue, Project } from "../types";
-import type { ScreenCommand } from "./action";
+import type { SentCommand } from "./action";
 import { chainOf, clamp } from "./chain";
 import {
   type Direction,
@@ -72,7 +72,7 @@ test("scene launch and history", () => {
 });
 
 /** 画面が送る形: トラックもデバイスも ID で指す (fixtures のデバイスの ID は、トラックの ID × 100 + チェーンの中の番号)。 */
-const set = (trackId: number, device: number, param: ParamId, value: ParamValue): ScreenCommand => ({
+const set = (trackId: number, device: number, param: ParamId, value: ParamValue): SentCommand => ({
   type: "device_set_param",
   track: { id: trackId },
   device: { id: trackId * 100 + device },

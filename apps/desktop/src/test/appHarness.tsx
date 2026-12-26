@@ -7,6 +7,7 @@ import * as api from "../api";
 import { App } from "../App";
 import type { AudioReport, AudioStatus, Job, JobEnd, Meters, Protection, Refusal, Request, View } from "../types";
 import { audioReport, view } from "./fixtures";
+import { subscribed } from "./leaks";
 import { midiStatus } from "./midiFixtures";
 import { outlineOf } from "./samplerFixture";
 
@@ -83,16 +84,16 @@ export function serve(initial = view(), audio = audioReport()) {
     if (request.op === "asset_verify") return Promise.resolve({ ok: true, view: { ...app.current, ...answer } });
     return Promise.resolve({ ok: true, view: advance(answer) });
   });
-  vi.mocked(api.onExternalChange).mockResolvedValue(vi.fn<() => void>());
-  vi.mocked(api.onAudioChanged).mockResolvedValue(vi.fn<() => void>());
-  vi.mocked(api.onMidiChanged).mockResolvedValue(vi.fn<() => void>());
-  vi.mocked(api.onPlayheadMoved).mockResolvedValue(vi.fn<() => void>());
-  vi.mocked(api.onMeters).mockResolvedValue(vi.fn<() => void>());
-  vi.mocked(api.onCloseRequested).mockResolvedValue(vi.fn<() => void>());
-  vi.mocked(api.onProtectionChanged).mockResolvedValue(vi.fn<() => void>());
-  vi.mocked(api.onJobChanged).mockResolvedValue(vi.fn<() => void>());
-  vi.mocked(api.onJobEnded).mockResolvedValue(vi.fn<() => void>());
-  vi.mocked(api.onSamplesChanged).mockResolvedValue(vi.fn<() => void>());
+  vi.mocked(api.onExternalChange).mockImplementation(subscribed("onExternalChange"));
+  vi.mocked(api.onAudioChanged).mockImplementation(subscribed("onAudioChanged"));
+  vi.mocked(api.onMidiChanged).mockImplementation(subscribed("onMidiChanged"));
+  vi.mocked(api.onPlayheadMoved).mockImplementation(subscribed("onPlayheadMoved"));
+  vi.mocked(api.onMeters).mockImplementation(subscribed("onMeters"));
+  vi.mocked(api.onCloseRequested).mockImplementation(subscribed("onCloseRequested"));
+  vi.mocked(api.onProtectionChanged).mockImplementation(subscribed("onProtectionChanged"));
+  vi.mocked(api.onJobChanged).mockImplementation(subscribed("onJobChanged"));
+  vi.mocked(api.onJobEnded).mockImplementation(subscribed("onJobEnded"));
+  vi.mocked(api.onSamplesChanged).mockImplementation(subscribed("onSamplesChanged"));
 }
 
 /** 音の読み込みが進んだ、とアプリが知らせてきた。 */

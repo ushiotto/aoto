@@ -11,7 +11,7 @@ import { CLIP_KNOBS, type KnobParam } from "./chain";
 import type { Area, Field, Focus, LocalOp } from "./keyPress";
 import { parseOwner, type Owner } from "./owner";
 
-const AREA_ATTRIBUTE = "data-key-area";
+export const AREA_ATTRIBUTE = "data-key-area";
 const NOTE_ATTRIBUTE = "data-key-note";
 export const OWNER_ATTRIBUTE = "data-key-owner";
 const PARAMS_ATTRIBUTE = "data-key-params";

@@ -2,6 +2,7 @@
 // キーボードから実行する操作も、ここの Action をそのまま使う (キーの割り当ては src/logic/keymap.ts が持つ)。
 import type { SongPosition, TimeSignature } from "../types";
 import type { Intent, ScreenCommand } from "./action";
+import type { Texts } from "./draft";
 import type { Direction } from "./trackCommands";
 
 /** 再生を始める。再生中なら、いまの位置から鳴らし直す。 */
@@ -110,25 +111,16 @@ export function formatPosition(beats: number, signature: TimeSignature): string 
   return `${Math.floor(ticks / bar) + 1}:${Math.floor(inBar / unit) + 1}:${String(tick).padStart(3, "0")}`;
 }
 
-/** 範囲の入力欄の、片側。 */
-export interface RangeEnd {
-  /** 入力欄に書いてある文字。 */
-  typed: string;
-  /** いまの範囲の、この側の拍。 */
-  beats: number;
-}
-
 /**
- * ループの範囲を、入力欄に書いた 2 つの位置にする。どちらかが読めなければ null (何も送らない)。
- * 書き換えていない側は、もとの拍を、そのまま送る (欄の表示は tick に切り捨ててあるので、読み直すと、ずれる)。
+ * ループの範囲の、書き換えた側だけを、書いた位置にする。どちらかが読めなければ null (何も送らない)。書き換えていない側は、送る直前の
+ * 範囲のまま (欄の表示は tick に切り捨ててあるので、読み直すと、ずれる)。
  * 小節:拍 で書いた位置は、アプリが、そのときの拍子で拍に直す。
  */
-export function setLoopRange(start: RangeEnd, end: RangeEnd, signature: TimeSignature): ScreenCommand | null {
-  const read = ({ typed, beats }: RangeEnd) =>
-    typed === formatPosition(beats, signature) ? beats : parsePosition(typed);
-  const from = read(start);
-  const to = read(end);
-  return from === null || to === null ? null : { type: "loop_set", start: from, end: to };
+export function setLoopRange({ from, to }: Texts<"from" | "to">): Intent | null {
+  const start = from === undefined ? undefined : parsePosition(from);
+  const end = to === undefined ? undefined : parsePosition(to);
+  if (start === null || end === null) return null;
+  return ({ transport: { loop } }) => ({ type: "loop_set", start: start ?? loop.start, end: end ?? loop.end });
 }
 
 /** 拍子の書き方 (`7/8`)。 */

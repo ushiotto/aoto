@@ -4,7 +4,7 @@ import { samplerDevice } from "../test/samplerFixture";
 import type { Source } from "./sampler";
 import { bus, clip, FOLLOW, note, project, track, view } from "../test/fixtures";
 import type { Project, Track } from "../types";
-import type { ScreenCommand } from "./action";
+import type { SentCommand } from "./action";
 import { checkedRequest, objection, stated, type Aim } from "./premise";
 
 const RIFF = clip({ id: 50, notes: [note({ id: 60 })] });
@@ -21,7 +21,7 @@ const replaced = (one: Track, change: Partial<Track>): Track => ({ ...one, ...ch
 const without = (id: number): Project => project({ tracks: SEEN.tracks.filter((one) => one.id !== id) });
 const kickWith = (change: Partial<Track>): Project => project({ tracks: [replaced(kick, change), bass, room, drums] });
 
-const sent = (now: Project, ...commands: ScreenCommand[]) =>
+const sent = (now: Project, ...commands: SentCommand[]) =>
   checkedRequest(commands, view({ project: SEEN }), view({ project: now, revision: 7 }), "g") !== null;
 
 const KICK = { track: { id: 10 } };
@@ -33,7 +33,7 @@ const SEND = { ...KICK, to: { id: 20 } };
 
 const TO = { to_track: { id: 11 }, to_scene: { id: 2 } };
 
-const ON_TRACK: ScreenCommand[] = [
+const ON_TRACK: SentCommand[] = [
   { type: "track_remove", ...KICK },
   { type: "track_rename", ...KICK, name: "x" },
   { type: "track_set_mix", ...KICK, param: "pan", value: 0 },
@@ -45,19 +45,19 @@ const ON_TRACK: ScreenCommand[] = [
   { type: "track_set_output", ...KICK, group: null },
   { type: "device_insert", ...KICK, position: 1, kind: "eq" },
 ];
-const ON_SEND: ScreenCommand[] = [
+const ON_SEND: SentCommand[] = [
   { type: "send_set", ...SEND, level_db: -3 },
   { type: "send_set_pre", ...SEND, pre: true },
   { type: "send_remove", ...SEND },
 ];
-const ON_DEVICE: ScreenCommand[] = [
+const ON_DEVICE: SentCommand[] = [
   { type: "device_remove", ...EQ },
   { type: "device_move", ...EQ, position: 2 },
   { type: "device_set_bypass", ...EQ, bypassed: true },
   { type: "device_set_key", ...EQ, source: null },
   { type: "device_set_param", ...EQ, param: "gain_db", value: 0 },
 ];
-const ON_CLIP: ScreenCommand[] = [
+const ON_CLIP: SentCommand[] = [
   { type: "clip_set", ...SLOT, name: "x" },
   { type: "clip_clear", ...CLIP },
   { type: "clip_set_length", ...CLIP, beats: 4 },
@@ -73,7 +73,7 @@ const ON_CLIP: ScreenCommand[] = [
   { type: "clip_copy", ...CLIP, ...TO },
   { type: "clip_duplicate", ...CLIP },
 ];
-const ON_NOTE: ScreenCommand[] = [
+const ON_NOTE: SentCommand[] = [
   { type: "note_remove", ...NOTE },
   { type: "note_move", ...NOTE, pitch: 60, start: 0 },
   { type: "note_set_length", ...NOTE, length: 1 },
@@ -81,7 +81,7 @@ const ON_NOTE: ScreenCommand[] = [
 ];
 
 /** 対象のある操作と、その対象だけが変わった中身。 */
-const CASES: [string, ScreenCommand[], Project][] = [
+const CASES: [string, SentCommand[], Project][] = [
   ["the track", [...ON_TRACK, ...ON_SEND, ...ON_DEVICE, ...ON_CLIP, ...ON_NOTE], without(10)],
   ["the send", ON_SEND, kickWith({ sends: [] })],
   ["the return", [{ type: "send_set", ...SEND, level_db: 0 }], without(20)],
@@ -101,7 +101,7 @@ test.each(CASES)("a request about %s is not sent once that is gone or another", 
 });
 
 test("a group is removed only with the members that were seen, one by one", () => {
-  const remove: ScreenCommand = { type: "track_remove", track: { id: 30 } };
+  const remove: SentCommand = { type: "track_remove", track: { id: 30 } };
   expect(sent(SEEN, remove)).toBe(true);
   expect(sent(project({ tracks: [kick, replaced(bass, { output: 30 }), room, drums] }), remove)).toBe(false);
   const swapped = [replaced(kick, { output: null }), replaced(bass, { output: 30 }), room, drums];
@@ -110,7 +110,7 @@ test("a group is removed only with the members that were seen, one by one", () =
 });
 
 test("a send seen as missing is set only while it is missing", () => {
-  const add: ScreenCommand = { type: "send_set", track: { id: 11 }, to: { id: 20 }, level_db: 0 };
+  const add: SentCommand = { type: "send_set", track: { id: 11 }, to: { id: 20 }, level_db: 0 };
   expect(sent(SEEN, add)).toBe(true);
   const added = [kick, replaced(bass, { sends: [{ to: 20, level_db: -40, pre: true }] }), room, drums];
   expect(sent(project({ tracks: added }), add)).toBe(false);
@@ -118,7 +118,7 @@ test("a send seen as missing is set only while it is missing", () => {
 
 test("requests sent together go only if all of them hold, and carry the revision they were checked against", () => {
   const gone = kickWith({ sends: [] });
-  const undo: ScreenCommand = { type: "undo" };
+  const undo: SentCommand = { type: "undo" };
   expect(sent(gone, undo)).toBe(true);
   expect(sent(gone, undo, { type: "send_remove", ...SEND })).toBe(false);
   const request = checkedRequest([undo], view(), view({ revision: 7 }), "g");
@@ -131,12 +131,12 @@ const playing = (sample: number | null, content = "a", device: Partial<Source> =
   // 71 は、70 と同じ中身。
   assets: [asset(content), { ...asset("a"), id: 71 }],
 });
-const goes = (now: Project, command: ScreenCommand) =>
+const goes = (now: Project, command: SentCommand) =>
   checkedRequest([command], view({ project: playing(70) }), view({ project: now, revision: 7 })) !== null;
 
 test("a place in a sound, and taking the sound off, need the sound that was seen", () => {
   const set = { type: "device_set_param", track: { id: 10 }, device: { id: 1001 }, value: 0.5 } as const;
-  const places: ScreenCommand[] = [
+  const places: SentCommand[] = [
     { ...set, param: "smp_start" },
     { ...set, param: "smp_end" },
     { ...set, param: "smp_loop_start" },
@@ -155,7 +155,7 @@ test("a place in a sound, and taking the sound off, need the sound that was seen
 });
 
 test("a sound is chosen only for the sampler that was seen, while it is one, and only the file that was seen", () => {
-  const choose: ScreenCommand = { type: "track_set_sample", track: { id: 10 }, asset: { id: 70 } };
+  const choose: SentCommand = { type: "track_set_sample", track: { id: 10 }, asset: { id: 70 } };
   expect(goes(playing(71), choose)).toBe(true);
   expect(goes(playing(70, "a", { instrument: "saw" }), choose)).toBe(false);
   expect(goes(playing(70, "a", { id: 1009 }), choose)).toBe(false);

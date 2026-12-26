@@ -1,6 +1,5 @@
 import { useState, type ReactNode } from "react";
 import type { AssetActions } from "../hooks/useAssets";
-import { useFocusOnMount } from "../hooks/useFocusOnMount";
 import { useKeyTarget } from "../hooks/useKeyTarget";
 import { useMore } from "../hooks/useMore";
 import type { OperationId } from "../logic/keymap";
@@ -8,6 +7,7 @@ import { formatText, searchAssets } from "../logic/sampler";
 import type { SlotIds } from "../logic/slots";
 import type { Asset, View } from "../types";
 import { OpButton } from "./OpButton";
+import { SearchInput } from "./TextFields";
 
 interface Props {
   id?: string;
@@ -31,7 +31,6 @@ export function SoundPicker({ id, view, chosen, assets, operation, choose, into,
   const [typed, setTyped] = useState("");
   const all = view.project.assets ?? [];
   const found = searchAssets(all, typed);
-  const search = useFocusOnMount<HTMLInputElement>(close !== undefined);
   const more = useMore<HTMLUListElement>(found.length);
   /** 取り込めたら、探す文字を消す: 取り込んだものが、その名前に合わずに隠れない。 */
   const importFile = async () => {
@@ -40,17 +39,7 @@ export function SoundPicker({ id, view, chosen, assets, operation, choose, into,
   const target = useKeyTarget(close === undefined ? {} : { cancel: close }, { active: close !== undefined });
   return (
     <div id={id} className="sample-picker" {...target}>
-      <input
-        ref={search}
-        type="text"
-        className="sample-search"
-        aria-label="音声ファイルを名前で探す"
-        placeholder="名前で探す"
-        value={typed}
-        onChange={(e) => {
-          setTyped(e.target.value);
-        }}
-      />
+      <SearchInput focused={close !== undefined} label="音声ファイルを名前で探す" value={typed} onChange={setTyped} />
       {found.length > 0 ? (
         <ul {...more} className="sample-list" aria-label="プロジェクトの音声ファイル">
           {found.map((asset) => (

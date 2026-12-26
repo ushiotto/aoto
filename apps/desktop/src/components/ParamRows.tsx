@@ -4,6 +4,7 @@ import { choicesOf, rowsOf, setParam, valueOf, type ChainHost, type Dial, type P
 import { isSwitch } from "../logic/eqCurve";
 import { mappable, paramTarget, type ScreenTarget } from "../logic/mapTargets";
 import type { Device, ParamDescriptor } from "../types";
+import { isPlace } from "../logic/sampler";
 import { Choice } from "./Choice";
 import { OpButton } from "./OpButton";
 import { ParamDial } from "./ParamDial";
@@ -86,9 +87,11 @@ interface SelectorProps {
 function Selector({ parameter, device, map, label, onChange }: SelectorProps) {
   const options = choicesOf(parameter.id);
   const value = options.find((option) => option === valueOf(device, parameter.id));
-  if (value === undefined) return null;
+  // 音の中の場所は、選ぶものではない (つまみだけが動かす)。
+  const { id } = parameter;
+  if (value === undefined || isPlace(id)) return null;
   const choose = (next: typeof value) => {
-    onChange((host) => setParam(host, device, parameter.id, next));
+    onChange((host) => setParam(host, device, id, next));
   };
   if (!isSwitch(parameter.id)) {
     return (
