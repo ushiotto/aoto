@@ -723,6 +723,50 @@ fn a_catch_belongs_to_one_input_one_connection_and_one_mapping() {
     }
 }
 
+/// 忘れた入力の位置と、押したままのボタンは残らない (同じ番号のつながりから届いても、初めてのものとして扱う)。
+#[test]
+fn a_forgotten_input_leaves_nothing_behind() {
+    let mut stage = Stage::new(&[PAN, ("1/cc/20", "clip_launch/1/1")]);
+    stage.catch(10);
+    stage.cc(20, 127);
+    assert_eq!(stage.after(0).len(), 1);
+    let input = stage.input(Some("101"));
+    stage.surface.forget(&input);
+    assert_eq!(stage.after(0), []);
+    stage.cc(10, 1);
+    stage.cc(20, 127);
+    assert_eq!(stage.after(0).len(), 1);
+    assert!(stage.at(0, 127));
+}
+
+/// 3. 同じファイルを開き直しても、別の文書: 割り当ての ID も中身も値も同じでも、つかみ直し、待っていたものは当たらない。
+#[test]
+fn reopening_the_same_file_starts_over() {
+    let folder = std::env::temp_dir().join(format!("aoto-surface-{}", std::process::id()));
+    std::fs::create_dir_all(&folder).expect("a folder");
+    let path = folder.join("song.aoto");
+    let mut stage = Stage::new(&[PAN]);
+    stage.catch(10);
+    let expected = Expected::NOTHING;
+    let save = Request::Save {
+        path: Some(path.clone()),
+        overwrite: None,
+        expected,
+    };
+    stage.app.execute(&save).expect("save");
+    stage.cc(10, 100);
+    stage
+        .app
+        .execute(&Request::Open { path, expected })
+        .expect("open");
+    std::fs::remove_dir_all(&folder).expect("clean up");
+    stage.follow();
+    assert_eq!(stage.after(0), []);
+    stage.cc(10, 1);
+    assert_eq!(stage.after(0), []);
+    assert!(stage.at(0, 127));
+}
+
 /// 4. 2 つの入力が同じ先を動かしたら、最後に届いた値が残る。どこで当てても同じ。
 #[test]
 fn the_last_value_in_time_wins_wherever_the_run_falls() {
@@ -756,7 +800,7 @@ fn values_and_presses_are_applied_in_the_order_they_arrived() {
     stage.edit(Command::Undo);
     assert!(stage.at(0, 100) && !stage.muted()[0]);
 
-    stage.cc(10, 100);
+    stage.cc(10, 95);
     stage.note(40, 100);
     stage.cc(10, 90);
     stage.note(40, 100);
@@ -773,8 +817,7 @@ fn values_and_presses_are_applied_in_the_order_they_arrived() {
             )
         })
         .collect();
-    // 100 は、いまの値のまま: 送らない。
-    assert_eq!(kinds, [false, true, false]);
+    assert_eq!(kinds, [true, false, true, false]);
 }
 
 /// 5. 同じ先に、決まった入力の割り当てと、どの入力でもよい割り当てがあれば、決まったほうだけが動く: 1 度押して、1 度。
@@ -788,6 +831,13 @@ fn a_mapping_of_one_input_wins_over_the_one_of_any_input() {
     stage.note(36, 100);
     stage.after(0);
     assert_eq!(stage.muted()[..2], [true, true]);
+    // 起動も 1 度。
+    let mut twice = Stage::new(&[
+        ("1/note/40", "clip_launch/1/1"),
+        ("1/note/40/101", "clip_launch/1/1"),
+    ]);
+    twice.note(40, 100);
+    assert_eq!(twice.after(0).len(), 1);
     // ほかの入力では、どの入力でもよいほうが動く。
     stage.receive(Some("102"), on(36));
     stage.after(0);

@@ -278,8 +278,8 @@ impl Surface {
         for aim in values {
             let made = aim.made();
             let place = Place { made, value };
+            // 前の中身の割り当てで動いた位置は、`follow` が捨てている。
             let before = self.places.insert((key.clone(), aim.mapping().id), place);
-            let before = before.filter(|before| before.made == made);
             turns.push((aim, before.map_or(value, |before| before.value)));
         }
         if let Some(learning) = &mut self.learning {

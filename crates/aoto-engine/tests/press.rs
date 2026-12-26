@@ -412,6 +412,21 @@ fn a_seek_does_not_turn_an_early_press_into_a_late_one() {
     assert_eq!((stage.origin(), stage.queued()), (None, Some(beats(9.0))));
 }
 
+/// 戻る頭出しでも同じ。頭出しの前にテンポが変わっていても、頭出しの前に押した時刻は、着いたところとして数える。
+#[test]
+fn a_press_before_a_seek_back_counts_from_where_the_seek_landed() {
+    let mut stage = Stage::rolling(LaunchQuantize::Quarter, 480);
+    stage.until(4 * BEAT);
+    run(&mut stage.session, &[Command::TempoSet { bpm: 121.0 }]);
+    stage.until(4 * BEAT + BEAT / 2);
+    let position = SongPosition::Beats(2.0);
+    run(&mut stage.session, &[Command::TransportSeek { position }]);
+    stage.until(4 * BEAT + BEAT / 2 + 5 * MS);
+    let pressed = 4 * BEAT + BEAT / 2 - 20 * MS;
+    stage.press(&launch(), pressed, 4 * BEAT + BEAT / 2 + 6 * MS);
+    assert_eq!((stage.origin(), stage.queued()), (Some(2.0), None));
+}
+
 /// 止まっていた曲を始めたところも同じ: 始める前の位置にあった境界には数えない。
 #[test]
 fn a_press_right_after_the_song_starts_does_not_reach_behind_the_start() {

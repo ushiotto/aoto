@@ -94,11 +94,11 @@ impl Passage {
 /// 覚えておく、前のテンポの時計の数。遅れを数えるのは [`LATE_LIMIT_NS`] までなので、そのあいだに計画が届く回数で足りる。
 const PAST_TIMELINES: usize = 64;
 
-/// いまの区間 ([`Passage`]) で使った、いまより前のテンポの時計。置き場は最初に用意し、いっぱいなら古いものから上書きする。
+/// いまより前のテンポの時計。置き場は最初に用意し、いっぱいなら古いものから上書きする。
 #[derive(Debug)]
 pub(crate) struct Past {
     timelines: Vec<Option<Timeline>>,
-    /// この区間で終わった時計の数。
+    /// 終わった時計の数。
     ended: usize,
 }
 
@@ -108,11 +108,6 @@ impl Past {
             timelines: vec![None; PAST_TIMELINES],
             ended: 0,
         }
-    }
-
-    /// 新しい区間が始まった。
-    pub(crate) const fn clear(&mut self) {
-        self.ended = 0;
     }
 
     /// テンポが変わって、時計 `timeline` が終わった。
@@ -150,8 +145,9 @@ impl Hearing<'_> {
         u64::try_from(frames).unwrap_or(u64::MAX)
     }
 
-    /// フレーム `frame` の頭の拍を、そのときの時計で。
+    /// フレーム `frame` の頭の拍を、そのときの時計で。いまの区間より前は、区間の頭。
     fn beats_at(&self, frame: SampleFrame) -> Beats {
+        let frame = frame.max(self.passage.at);
         let playing = |timeline: &Timeline| timeline.origin() <= frame;
         self.past.timeline(self.timeline, playing).beats_at(frame)
     }
@@ -176,14 +172,12 @@ impl Hearing<'_> {
         let back_to = |back: u64| SampleFrame::new(self.frame.get().saturating_sub(back));
         // 折り返し・頭出しの前に押していたら、`from` より前。
         let before = back_to(back) < at;
-        let heard = self.beats_at(back_to(back)).max(from);
+        let heard = self.beats_at(back_to(back));
         let next = grid.at_or_after(heard, signature);
         let after = grid.at_or_after(Beats::from_ticks(next.ticks().saturating_add(1)), signature);
         let quarter = after.ticks().saturating_sub(next.ticks()) / 4;
         let tolerated = self.beats_at(back_to(back.saturating_add(self.frames(LATE_TOLERANCE_NS))));
-        let earliest = tolerated
-            .max(Beats::from_ticks(heard.ticks().saturating_sub(quarter)))
-            .max(from);
+        let earliest = tolerated.max(Beats::from_ticks(heard.ticks().saturating_sub(quarter)));
         let target = if wrapped && (before || earliest <= from) {
             from
         } else {

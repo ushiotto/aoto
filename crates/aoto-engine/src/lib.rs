@@ -363,7 +363,7 @@ pub struct Engine {
     launched: u64,
     /// 曲が、途切れずに進み始めたところ。
     passage: Passage,
-    /// `passage` で使った、前のテンポの時計。
+    /// 前のテンポの時計。
     past: Past,
     /// 次に書くフレームがスピーカーから出る時刻 ([`Engine::hear_at`])。
     output: Option<u64>,
@@ -885,7 +885,6 @@ impl Engine {
             from,
             wrapped,
         };
-        self.past.clear();
     }
 
     /// 曲が、いまの位置から進み始めた。
