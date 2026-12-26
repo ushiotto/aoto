@@ -1,6 +1,7 @@
 // 画面が送る操作の形。対象 (トラック・シーン・クリップ・ノート・デバイス) は、ID でしか指せない。
 import type { Command, Project } from "../types";
 import { settingAction, type KnobAction } from "./knobAction";
+import type { FreeParam } from "./sampler";
 
 /**
  * 対象の指し方のうち、番号 (並びの中の位置) を除いたもの (`{ id }` / `{ clip }`)。指し方ではない、ただの数 (`mapping_set_range` の
@@ -29,8 +30,40 @@ export type SentCommand = Command extends infer C ? (C extends Command ? Address
 
 /** オーディオクリップの値を書き換える Command。どの音の値かを言えないので、部品は作れない: {@link KnobAction} だけが作る。 */
 type ClipValues = "clip_set_region" | "clip_set_start" | "clip_set_loop" | "clip_set_sound";
+/** サンプラーの音の中の場所も、同じ: どの音の場所かを言えないので、{@link KnobAction} だけが作る。 */
+type Placeless<C> = C extends { type: "device_set_param" } ? Omit<C, "param"> & { param: FreeParam } : C;
+/** {@link Intent} が作ってよい Command。 */
+export type IntentCommand = Placeless<Exclude<SentCommand, { type: ClipValues }>>;
+
+/**
+ * いまの値から決まる Command: 1 刻み動かす・裏返す、または、触っていない値も一緒に運ぶ (範囲の両端、拍子の分子と分母)。描いたときの値で
+ * 作ると、答えを待つあいだの Undo や CLI の変更を打ち消すので、部品は作れない: 送る直前の中身を受け取る {@link Intent} だけが作る。
+ */
+type FromNow =
+  | "tempo_set"
+  | "time_signature_set"
+  | "loop_set"
+  | "loop_set_enabled"
+  | "punch_set"
+  | "punch_set_enabled"
+  | "metronome_set_enabled"
+  | "metronome_set_level"
+  | "count_in_set"
+  | "master_set_volume"
+  | "track_set_mix"
+  | "track_set_mute"
+  | "track_set_solo"
+  | "track_set_arm"
+  | "send_set_pre"
+  | "device_set_bypass"
+  | "device_move"
+  | "device_insert"
+  | "clip_set_length"
+  | "clip_set_loop_enabled"
+  | "clip_set_follow"
+  | "mapping_set_range";
 /** 部品やキーが、そのまま渡してよい Command。 */
-export type ScreenCommand = Exclude<SentCommand, { type: ClipValues }>;
+export type ScreenCommand = Exclude<IntentCommand, { type: FromNow }>;
 
 /**
  * いまの値から決まる操作 (「テンポを 1 上げる」「Gain を 3 dB 下げる」)。送る直前の中身を受け取って Command を作る。
@@ -39,7 +72,7 @@ export type ScreenCommand = Exclude<SentCommand, { type: ClipValues }>;
  * 続けて押したとき、2 つめは「1 つめが通ったあとの値」から作る (src/logic/outbox.ts)。押した瞬間の画面の値で
  * 作ってしまうと、答えを待つあいだの連打が、同じ値を何度も送るだけになる (120 で ＋ を 3 回 → 121, 121, 121)。
  */
-export type Intent = (project: Project) => ScreenCommand | null;
+export type Intent = (project: Project) => IntentCommand | null;
 
 /** 1 回の操作で一緒に送る Command。1 つの依頼 (`batch`) になる: どれかだけが通ることも、Undo が何回にも分かれることもない。 */
 export interface Together {

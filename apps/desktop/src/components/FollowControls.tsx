@@ -1,5 +1,6 @@
-import { useId, useRef, useState, type ReactNode } from "react";
+import type { ReactNode } from "react";
 import { useKeyTarget } from "../hooks/useKeyTarget";
+import { usePanel } from "../hooks/usePanel";
 import type { Action } from "../logic/action";
 import {
   actionChoice,
@@ -33,15 +34,7 @@ interface Props {
 
 /** クリップのフォローアクションの欄を開くボタンと、その欄。 */
 export function FollowControls({ track, clip, target, run, children }: Props) {
-  const [open, setOpen] = useState(false);
-  const panel = useId();
-  const opener = useRef<HTMLButtonElement>(null);
-  /** 欄を閉じる。フォーカスが欄の中にあったら、開いたボタンへ戻す。 */
-  const close = () => {
-    const inside = document.activeElement?.closest(".follow-panel") ?? null;
-    if (inside !== null) opener.current?.focus();
-    setOpen(false);
-  };
+  const { open, id, opener, close, toggle } = usePanel();
   return (
     <>
       <OpButton
@@ -50,16 +43,13 @@ export function FollowControls({ track, clip, target, run, children }: Props) {
         className={clip.launch.follow ? "on" : undefined}
         aria-label="フォローアクション"
         aria-expanded={open}
-        aria-controls={open ? panel : undefined}
+        aria-controls={open ? id : undefined}
         title={followWords(track, clip) || "決めた長さだけ鳴ったあとにすること"}
-        onClick={() => {
-          if (open) close();
-          else setOpen(true);
-        }}
+        onClick={toggle}
       >
         Follow…
       </OpButton>
-      {open ? <FollowPanel id={panel} track={track} clip={clip} target={target} run={run} close={close} /> : children}
+      {open ? <FollowPanel id={id} track={track} clip={clip} target={target} run={run} close={close} /> : children}
     </>
   );
 }

@@ -70,14 +70,7 @@ export function Transport({ view, run }: Props) {
       >
         Loop
       </OpButton>
-      {/* 範囲か拍子が変わったら、書きかけを捨てて作り直す。 */}
-      <LoopRange
-        key={`${loop.start}:${loop.end}:${signature.numerator}/${signature.denominator}`}
-        start={loop.start}
-        end={loop.end}
-        signature={signature}
-        run={run}
-      />
+      <LoopRange start={loop.start} end={loop.end} signature={signature} run={run} />
       <ClickControls metronome={metronome} run={run}>
         <LaunchChoices launch={launch} run={run} />
       </ClickControls>

@@ -33,6 +33,7 @@ CI も同じスクリプトを呼ぶ。決まりごとの大半はここで検�
 | スクリーンショット用の台本 (`apps/desktop/visual/scripts/`) は Rust のモデルから作る (手で書き換えない) | `aoto-harness/tests/gui_scripts.rs`、音声の台本は `apps/desktop/src-tauri/src/audio_tests.rs` |
 | `Command` と `Request` はすべて、画面から実行できるか `src/cliOnly.ts` に理由つきで載っている | `check.sh frontend` (`src/test/parity.test.ts`) |
 | 画面の下に出る CLI の行は、実行すると画面の操作と同じ依頼になる (`aoto --live ...`) | `src/logic/cli.test.ts` と `aoto-cli` の `every_line_the_gui_shows_reproduces_its_request` |
+| 途中のもの (ドラッグ・打ちかけ・確認) は `src/hooks/useBound.ts` で持ち、文字を打つ欄は `src/components/TextFields.tsx` のものを使う。いまの値から決まる Command は `Intent` で作る。フォーカスを行き場のないままにしない。タイマー・リスナー・購読を片づけ忘れない | `check.sh frontend` (`aoto/no-raw-input`、`tsc`、`src/test/unfinished.test.tsx`、`focus.test.tsx`、`leaks.ts`) |
 | フロントエンドの整形 (Prettier) | `check.sh frontend`、`.githooks/pre-commit` |
 | 音声スレッドの経路 (`Engine::render`、計画の受け取り、アプリのコールバックの中身 `audio::Renderer::fill` / `Faults::record`) は、メモリの確保も解放も I/O もしない。ブロックの切り方でも、中身が同じ計画への取り替えでも出力が変わらない。仕事は、鳴っている発音 (トラックごとに上限つき) とイベントの数で決まり、発音は鳴りっぱなしにならない。計画を解放するのは制御側だけ | `aoto-engine/tests/realtime.rs`、`tests/render.rs`、`tests/plan.rs`、`tests/voices.rs`、`tests/scheduler.rs`、`tests/exchange.rs`、`aoto-harness/tests/plan_exchange.rs`、`apps/desktop/src-tauri/src/tests.rs` |
 | 音声の設定 (出力デバイス・レート・バッファ) は、プロジェクトにも Undo にも入れない (アプリの設定ファイル)。音声の流れは 1 つまでで、開く・止める・立て直すを決めるのは `audio_control::Controller` だけ。テストは本物のデバイスを開かない (`audio_devices::mock`) | `apps/desktop/src-tauri/src/audio_tests.rs`、`aoto-app/tests/execute.rs` |

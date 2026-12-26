@@ -1,4 +1,5 @@
 import { useLayoutEffect } from "react";
+import { focusRegion, heirOf, placeOf, useFocusKeeper } from "./useFocusKeeper";
 import { KEY_TARGETS } from "./useKeyTarget";
 
 /**
@@ -9,12 +10,16 @@ import { KEY_TARGETS } from "./useKeyTarget";
  * effect (src/hooks/useFocusOnMount.ts) なので、その前の layout effect で読む。
  */
 export function useModal(modal: boolean): void {
+  useFocusKeeper();
   useLayoutEffect(() => {
     const origin = modal ? document.activeElement : null;
+    const place = origin && placeOf(origin);
     if (modal) KEY_TARGETS.interrupt();
     return () => {
-      // 出ているあいだに消えた要素には、戻らない。
-      if (origin instanceof HTMLElement && origin.isConnected) origin.focus();
+      if (!(origin instanceof HTMLElement) || origin === document.body) return;
+      // 出ているあいだに消えていたら、そこを継ぐものへ。
+      if (origin.isConnected) origin.focus();
+      else if (place) focusRegion(heirOf(place));
     };
   }, [modal]);
 }

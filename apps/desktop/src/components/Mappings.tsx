@@ -83,7 +83,7 @@ function Row({ row, run }: { row: MappingRow; run: Props["run"] }) {
       <span className="fit" title={label}>
         {label}
       </span>
-      {range && <MappingRange key={`${range.from}/${range.to}`} id={id} range={range} label={label} run={run} />}
+      {range && <MappingRange id={id} range={range} label={label} run={run} />}
       {shared.length > 0 && (
         <span className="mapping-mark" title={`同じつまみが、ほかも動かす: ${shared.join("、")}`}>
           共有 {shared.length}

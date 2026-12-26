@@ -1,7 +1,7 @@
 // デバイスチェーンの欄で使う、デバイスの一覧・部品の並び・Command。DOM に依存しない。
 import { CHAIN_PARTS, CHOICES, LATENCY_FRAMES, PARAMETERS } from "../parameters";
 import type { Device, DeviceId, DeviceKind, Instrument, ParamDescriptor, ParamId, ParamValue, Project } from "../types";
-import type { Intent, ScreenCommand } from "./action";
+import type { Intent, IntentCommand, ScreenCommand } from "./action";
 import { findHost, hostsOf, pointAt, type ChainHost } from "./host";
 import type { Direction } from "./trackCommands";
 
@@ -142,9 +142,9 @@ export function neighbourOf(devices: readonly Device[], id: DeviceId): DeviceId 
   return at === -1 ? null : ((devices[at + 1] ?? devices[at - 1])?.id ?? null);
 }
 
-/** デバイスのパラメータ 1 つを、決まった値にする。 */
-export const setParam = (host: ChainHost, device: Device, param: ParamId, value: ParamValue): ScreenCommand => ({
-  type: "device_set_param",
+/** デバイスのパラメータ 1 つを、決まった値にする。どの音でも同じ意味のものなら、部品がそのまま渡せる。 */
+export const setParam = <P extends ParamId>(host: ChainHost, device: Device, param: P, value: ParamValue) => ({
+  type: "device_set_param" as const,
   track: pointAt(host.id),
   device: { id: device.id },
   param,
@@ -190,7 +190,7 @@ export const toggleBypass =
   };
 
 /** デバイスを、チェーンの `position` 番め (1 始まり) へ動かす。動かないなら・音源を越えるなら・端の外なら、null。 */
-function moveTo(host: ChainHost, device: Device, position: number): ScreenCommand | null {
+function moveTo(host: ChainHost, device: Device, position: number): IntentCommand | null {
   const now = host.devices.indexOf(device) + 1;
   const { first, last } = placesFor(host.devices, device.kind);
   if (isSource(device) || position === now || position < first || position > last) return null;

@@ -36,11 +36,11 @@ export function PianoRoll({ view, selected, assets, grasp, run }: Props) {
 
   if (!open) {
     return (
-      <section className="roll">
+      <div className="roll">
         <div className="roll-empty dim" title={HINT}>
           {HINT}
         </div>
-      </section>
+      </div>
     );
   }
 
