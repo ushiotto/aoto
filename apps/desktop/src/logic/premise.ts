@@ -21,6 +21,8 @@ import {
   sameClip,
   sameTarget,
   noteThere,
+  sameLine,
+  samePointAt,
   sameClipSound,
   sendThere,
   mappingThere,
@@ -33,12 +35,17 @@ import {
 import { isPlace } from "./sampler";
 import { isEmptyFor } from "./slots";
 
-/** エンベロープの Command。どれも、見ていたのと同じクリップのもの (まだ画面からは送らない: src/cliOnly.ts)。 */
-type Lane = Extract<SentCommand, { type: `envelope_${string}` }>;
-const isLane = (command: SentCommand): command is Lane => "target" in command && "scene" in command;
+/** エンベロープの Command。点は番号で指すので、並びが見ていたままでなければ、別の点を指す。拍で指すものは、その拍が見ていたままなら足りる。 */
+type LineCommand = Extract<SentCommand, { type: `envelope_${string}` }>;
+const isLine = (command: SentCommand): command is LineCommand => "target" in command && "scene" in command;
+const holdsLine = (command: LineCommand, between: Between) =>
+  sameClip(command, between) &&
+  (command.type === "envelope_set_point"
+    ? samePointAt(command, command.point.beat, between)
+    : sameLine(command, between));
 
 /** `command` が当てにしていることが、送る直前にも成り立つか。種類を足すと、ここに書くまで型が通らない。 */
-function holds(command: Exclude<SentCommand, Lane>, between: Between): boolean {
+function holds(command: Exclude<SentCommand, LineCommand>, between: Between): boolean {
   const { seen, now } = between;
   // 移す・写すは、運ぶクリップが同じで、行き先も見ていたまま (空だったスロットは、まだ空)。
   if ("to_scene" in command) return sameClip(command, between) && sameTarget(command, between);
@@ -157,7 +164,7 @@ export const checkedRequest = (
 ): Request | null =>
   commands.every((command) => {
     const between = { seen: seen.project, now: base.project };
-    return isLane(command) ? sameClip(command, between) : holds(command, between);
+    return isLine(command) ? holdsLine(command, between) : holds(command, between);
   })
     ? commandsRequest(commands, believedOf(base), gesture)
     : null;

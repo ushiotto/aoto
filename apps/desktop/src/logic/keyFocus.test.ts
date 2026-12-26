@@ -83,7 +83,7 @@ test("contenteditable is decided by the nearest element that says so, and covers
 test("the area is the nearest declared one; outside any, it is global", () => {
   const roll = element("section", keyArea("roll"), element("div", keyArea("grid")));
   const noteButton = element("button", keyNote(100), roll);
-  const none = { owner: null, params: [], local: [] };
+  const none = { owner: null, params: [], points: null, local: [] };
   expect(focusOf(seenFrom(noteButton), false, NONE)).toEqual({ area: "roll", field: "button", note: 100, ...none });
   expect(focusOf(seenFrom(element("body")), false, NONE)).toEqual({
     area: "global",

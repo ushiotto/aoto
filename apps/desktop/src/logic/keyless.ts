@@ -2,6 +2,7 @@
 // ショートカットの一覧に、キーボードでの行き方と、同じことをする CLI が出る。
 import { button, pointer, POINTER_ONLY, request, screenOnly, TAB_THEN_ENTER, type Operation } from "./keyPress";
 import { addGroup, addReturn } from "./routing";
+import { LANES } from "./keylessLane";
 import { RECORDING } from "./keylessRecording";
 import { SOUNDS } from "./keylessSounds";
 import { addAudioTrack, addScene, addTrack, stepTempo } from "./trackCommands";
@@ -21,6 +22,7 @@ const IN_MAPPINGS = `音声の設定の「Map」を開き、${TAB_THEN_ENTER}`;
 export const KEYLESS = [
   ...SOUNDS,
   ...RECORDING,
+  ...LANES,
   // ---- キーの無い操作 (ボタン)。値が決まっているので、あとからキーを付けられる ----
   button("tempo_up", "テンポを 1 上げる", ["tempo_set"], stepTempo(1)),
   button("tempo_down", "テンポを 1 下げる", ["tempo_set"], stepTempo(-1)),

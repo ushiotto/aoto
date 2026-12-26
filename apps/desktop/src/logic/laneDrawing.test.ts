@@ -1,0 +1,81 @@
+import { expect, test } from "vitest";
+import { at, CUTOFF, FILTER, laneFor, PAN, RATE } from "../test/laneFixtures";
+import {
+  dotsPath,
+  hoverText,
+  laneEdges,
+  laneNotes,
+  lanePath,
+  MARKS,
+  marksOf,
+  PLOT,
+  readingOf,
+  restLine,
+  yOf,
+} from "./laneDrawing";
+
+const POINTS = [at(1, 200), at(2, 800, "hold"), at(3, 400)];
+const lane = laneFor(CUTOFF, POINTS);
+const { scale } = lane;
+const y = (hz: number) => Number(yOf(scale.heightOf(hz)).toFixed(2));
+const many = Array.from({ length: 4096 }, (_, index) => at(index / 1024, index % 2 === 0 ? 100 : 10_000));
+
+test("the line holds before the first point, steps after a hold, and runs to the end", () => {
+  expect(lanePath(POINTS, 4, scale)).toBe(
+    `M0 ${y(200)}L250 ${y(200)}L500 ${y(800)}L750 ${y(800)}L750 ${y(400)}L1000 ${y(400)}`,
+  );
+  expect(lanePath([], 4, scale)).toBe("");
+});
+
+test("a point beyond the end is not drawn, but the line on its way there is", () => {
+  const path = lanePath([at(0, 200), at(8, 800)], 4, scale);
+  expect(path.startsWith(`M0 ${y(200)}L0 ${y(200)}L1000 `)).toBe(true);
+  expect(Number(path.split(" ").at(-1))).toBeCloseTo(y(400), 0);
+  expect(dotsPath([at(0, 200), at(8, 800)], 4, scale).match(/M/gu)).toHaveLength(1);
+  // 鳴る範囲に点がなければ、線もない。
+  expect(lanePath([at(8, 800)], 4, scale)).toBe("");
+});
+
+test("4096 points make a bounded picture that keeps its highest and lowest", () => {
+  const path = lanePath(many, 4, scale);
+  expect(path.match(/[ML]/gu)?.length).toBeLessThanOrEqual(4 * (PLOT.width + 1));
+  expect(path).toContain(` ${y(100)}L`);
+  expect(path).toContain(` ${y(10_000)}L`);
+  expect(
+    dotsPath(many.concat(many.map((point) => ({ ...point, beat: point.beat / 4 }))), 4, scale).match(/M/gu)?.length,
+  ).toBeLessThanOrEqual(4 * PLOT.width);
+  expect(marksOf(many, { ...lane, points: many }, null, 2000)).toHaveLength(MARKS);
+});
+
+test("the marks stand around the point in hand, with its number, place and value", () => {
+  const all = marksOf(many, { ...lane, points: many }, { first: 4094, last: 4095 }, 4095);
+  expect(all.at(-1)).toMatchObject({ number: 4096, chosen: true, active: true });
+  expect(all.filter(({ chosen }) => chosen)).toHaveLength(2);
+  expect(marksOf(POINTS, lane, null, null).map(({ number, left, label }) => [number, left, label])).toEqual([
+    [1, "25%", `1 拍目、${scale.show(200).full}、線`],
+    [2, "50%", `2 拍目、${scale.show(800).full}、段`],
+    [3, "75%", `3 拍目、${scale.show(400).full}、線`],
+  ]);
+  expect(marksOf(POINTS, { ...lane, length: 2 }, null, null)).toHaveLength(2);
+});
+
+test("the reading names the chosen point, and the pointer the value in the unit of the knob", () => {
+  expect(readingOf(laneFor(CUTOFF), [], null)).toBe("点なし (押すと足す)");
+  expect(readingOf(lane, POINTS, null)).toBe("3 点");
+  expect(readingOf(lane, POINTS, { first: 1, last: 1 })).toBe(`点 2 / 3 · 2 拍目 · ${scale.show(800).text}`);
+  expect(readingOf(lane, POINTS, { first: 0, last: 1 })).toBe("点 1–2 / 3 · 1 拍目");
+  expect(hoverText(laneFor(PAN), { beat: 0.25, value: -0.5 })).toBe("0.25 拍目 · L50");
+});
+
+test("hidden points and an envelope that moves nothing are said", () => {
+  expect(laneNotes(lane)).toBeNull();
+  expect(laneNotes(laneFor(CUTOFF))).toBeNull();
+  expect(laneNotes({ ...lane, length: 2 })).toBe("1 点は、クリップの終わりより後ろ");
+  expect(laneNotes({ ...lane, length: 1 })).toMatch(/^2 点は.*何も動かしません$/u);
+});
+
+test("the edges and the resting line come from the scale", () => {
+  expect(laneEdges(laneFor(RATE)).top.text).toBe("off");
+  expect(laneEdges(laneFor(FILTER)).top.full).toBe(laneFor(FILTER).scale.choices.at(-1));
+  expect(restLine(lane)).toBe(`M0 ${y(1000)}H${PLOT.width}`);
+});

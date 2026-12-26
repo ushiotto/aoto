@@ -88,8 +88,16 @@ export interface Confirmed {
   changed: () => void;
 }
 
-/** 画面の操作 1 つ: 値の決まった Command か、いまの値から決まる {@link Intent} か、つまみの値を決める {@link KnobAction} か、まとめて送る {@link Together} か、{@link Confirmed}。 */
-export type Action = ScreenCommand | KnobAction | Intent | Together | Confirmed;
+/**
+ * これだけで Undo の 1 段になる操作: 離したときに 1 つだけ送るドラッグ、点を消す。直前に同じものを動かしていても (矢印、もう 1 度のドラッグ)、
+ * まとめない。
+ */
+export interface Alone {
+  alone: ScreenCommand | Intent;
+}
+
+/** 画面の操作 1 つ: 値の決まった Command か、いまの値から決まる {@link Intent} か、つまみの値を決める {@link KnobAction} か、まとめて送る {@link Together} か、{@link Alone} か、{@link Confirmed}。 */
+export type Action = ScreenCommand | KnobAction | Intent | Together | Alone | Confirmed;
 
 /** `project` に対して、その操作が送る Command。無ければ空。 */
 export function commandsOf(action: Action, project: Project): readonly SentCommand[] {
@@ -99,5 +107,6 @@ export function commandsOf(action: Action, project: Project): readonly SentComma
   }
   if ("held" in action) return settingAction(action, project) ?? [];
   if ("confirmed" in action) return [action.confirmed];
+  if ("alone" in action) return commandsOf(action.alone, project);
   return "together" in action ? action.together : [action];
 }

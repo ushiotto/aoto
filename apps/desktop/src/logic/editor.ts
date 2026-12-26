@@ -120,15 +120,17 @@ export function createEditor({ outbox, now, changed }: Wiring): Editor {
         reconsider(view, action, show);
         return;
       }
-      gesture = nextGesture(gesture, first, believedOf(view), now());
-      const key = gestureKey(gesture, first);
+      const alone = "alone" in action;
+      gesture = alone ? endGesture(gesture) : nextGesture(gesture, first, believedOf(view), now());
+      const key = alone ? undefined : gestureKey(gesture, first);
       // 送る Command は、送る直前の表示から作り直す (続けて押した ＋ は、前の ＋ が通ったあとの値から 1 つ進める)。
       let broken = false;
       const build = (base: View) => {
         const latest = commandsOf(action, base.project);
         if (latest.length === 0) return null;
         // {@link Intent} は、いまの中身を見て決めたもの。ほかは、押したときに見ていたものを当てにしている。
-        const request = checkedRequest(latest, typeof action === "function" ? base : view, base, key);
+        const fromNow = typeof (alone ? action.alone : action) === "function";
+        const request = checkedRequest(latest, fromNow ? base : view, base, key);
         broken = request === null;
         return request;
       };

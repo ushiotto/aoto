@@ -1,0 +1,144 @@
+// レーンの絵: 線と点。横はクリップの長さを 1000 とし、縦は px。点は 4096 個まであるので、線は 1 本の path にまとめ、読み上げと印のための
+// 要素は、選んだ点のまわりだけに作る。
+import type { EnvelopePoint, PointShape } from "../types";
+import type { Lane } from "./lane";
+import { lineAt, shownCount, type Points, type PointSpan } from "./lanePoints";
+import type { Scale } from "./laneScale";
+
+/** 絵の大きさ。上下の端の点が切れないように、`pad` だけ空ける。 */
+export const PLOT = { width: 1000, height: 80, pad: 6 } as const;
+/** 要素を作る点の数の上限。 */
+export const MARKS = 64;
+/** これより多い角と点は、横の 1 目盛りごとにまとめる。 */
+const CORNERS = 2 * PLOT.width;
+
+/** 高さ (0 が下) の、絵の中での縦の位置。 */
+export const yOf = (height: number): number => PLOT.pad + (1 - height) * (PLOT.height - 2 * PLOT.pad);
+const short = (value: number) => Number(value.toFixed(2));
+
+type Corner = readonly [x: number, y: number];
+
+/** 横の 1 目盛りに入る角を、はじめ・いちばん上・いちばん下・終わりだけにする (どんなに細かい線も、高さは失わない)。 */
+function thinned(corners: readonly Corner[]): readonly Corner[] {
+  if (corners.length <= CORNERS) return corners;
+  const columns = new Map<number, Corner[]>();
+  for (const corner of corners) {
+    const column = Math.floor(corner[0]);
+    const own = columns.get(column);
+    if (own === undefined) columns.set(column, [corner]);
+    else own.push(corner);
+  }
+  return Array.from(columns.values()).flatMap((own) => {
+    const heights = own.map(([, y]) => y);
+    const [top, bottom] = [Math.min(...heights), Math.max(...heights)];
+    const kept = new Set([0, heights.indexOf(top), heights.indexOf(bottom), own.length - 1]);
+    return own.filter((_, index) => kept.has(index));
+  });
+}
+
+/** 線。最初の点の前と、最後の点のうしろは、まっすぐ。クリップの終わりより後ろの点へ向かう線は、終わりまで描く。 */
+export function lanePath(points: Points, length: number, scale: Scale): string {
+  const shown = points.slice(0, shownCount(points, length));
+  const x = (beat: number) => (beat / length) * PLOT.width;
+  const y = (value: Points[number]["value"]) => yOf(scale.heightOf(value));
+  const corners: Corner[] = [];
+  let held: number | null = null;
+  for (const { beat, value, shape } of shown) {
+    const own = y(value);
+    if (corners.length === 0) corners.push([0, own]);
+    if (held !== null) corners.push([x(beat), held]);
+    corners.push([x(beat), own]);
+    held = shape === "hold" ? own : null;
+  }
+  const end = lineAt(points, length, scale);
+  // 見えている点がなければ、何も動かさない (Rust の `Envelope::sounds_in`)。
+  if (corners.length === 0 || end === null) return "";
+  corners.push([PLOT.width, y(end.value)]);
+  return thinned(corners)
+    .map(([across, down], index) => `${index === 0 ? "M" : "L"}${short(across)} ${short(down)}`)
+    .join("");
+}
+
+/** エンベロープがない (何も動かさない) あいだの線: つまみの値。 */
+export const restLine = ({ stored, scale }: Pick<Lane, "stored" | "scale">): string =>
+  `M0 ${short(yOf(scale.heightOf(stored)))}H${PLOT.width}`;
+
+/** 欄の左に出す、上と下の端の値。狭いので、単位はツールチップにだけ書く。 */
+export function laneEdges({ scale }: Pick<Lane, "scale">) {
+  const edge = (height: number) => {
+    const value = scale.valueAt(height, false);
+    return { text: scale.edit(value), full: scale.show(value).full };
+  };
+  return { top: edge(1), bottom: edge(0) };
+}
+
+/** 点の印 (長さのない線の並び。太さが、そのまま四角になる)。多ければ、線の角と同じく、横の 1 目盛りごとにまとめる。 */
+export function dotsPath(points: Points, length: number, scale: Scale): string {
+  const places = points
+    .slice(0, shownCount(points, length))
+    .map(({ beat, value }): Corner => [(beat / length) * PLOT.width, yOf(scale.heightOf(value))]);
+  return thinned(places)
+    .map(([across, down]) => `M${short(across)} ${short(down)}h0.01`)
+    .join("");
+}
+
+/** 要素にする点 1 つ。 */
+export interface Mark {
+  /** 何番めの点か (1 始まり。CLI の番号と同じ)。 */
+  number: number;
+  chosen: boolean;
+  /** いま動かしている点か。 */
+  active: boolean;
+  left: string;
+  top: number;
+  label: string;
+}
+
+/** 要素にする点: `head` のまわりの {@link MARKS} 個まで。 */
+export function marksOf(points: Points, { length, scale }: Lane, span: PointSpan | null, head: number | null): Mark[] {
+  const count = shownCount(points, length);
+  const start = Math.max(0, Math.min(count - MARKS, (head ?? 0) - MARKS / 2));
+  return points.slice(start, Math.min(count, start + MARKS)).map(({ beat, value, shape }, at) => {
+    const index = start + at;
+    return {
+      number: index + 1,
+      chosen: span !== null && index >= span.first && index <= span.last,
+      active: index === head,
+      left: `${(beat / length) * 100}%`,
+      top: yOf(scale.heightOf(value)),
+      label: `${beatText(beat)}、${scale.show(value).full}、${SHAPE_NAMES[shape]}`,
+    };
+  });
+}
+
+/** 点の形の、画面での名前と、押したときに替わる先。 */
+export const SHAPE_NAMES: Readonly<Record<PointShape, string>> = { linear: "線", hold: "段" };
+export const SHAPES: Readonly<Record<PointShape, PointShape>> = { linear: "hold", hold: "linear" };
+
+/** 拍の書き方 (`2.25 拍目`)。ノートと同じく、クリップの頭が 0。 */
+export const beatText = (beat: number): string => `${short(beat)} 拍目`;
+
+/** ポインターの下の読み。 */
+export const hoverText = ({ scale }: Pick<Lane, "scale">, { beat, value }: Pick<EnvelopePoint, "beat" | "value">) =>
+  `${beatText(beat)} · ${scale.show(value).text}`;
+
+/** 動かしている・選んでいる点の読み。 */
+export function readingOf(lane: Lane, points: Points, span: PointSpan | null): string {
+  const shown = shownCount(points, lane.length);
+  const own = span && points[span.first];
+  if (!own) return shown === 0 ? "点なし (押すと足す)" : `${shown} 点`;
+  const which = span.first === span.last ? `${span.first + 1}` : `${span.first + 1}–${span.last + 1}`;
+  const value = span.first === span.last ? ` · ${lane.scale.show(own.value).text}` : "";
+  return `点 ${which} / ${shown} · ${beatText(own.beat)}${value}`;
+}
+
+/** そのとおりには鳴らないところ: 隠れた点、何も動かさないエンベロープ。 */
+export function laneNotes({ points, length }: Lane): string | null {
+  const hidden = points.length - shownCount(points, length);
+  const [first] = points;
+  if (first === undefined) return null;
+  const silent = first.beat >= length ? ["鳴る範囲に点がないので、何も動かしません"] : [];
+  const beyond = hidden === 0 ? [] : [`${hidden} 点は、クリップの終わりより後ろ`];
+  const notes = [...beyond, ...silent];
+  return notes.length === 0 ? null : notes.join("。");
+}

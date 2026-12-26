@@ -1,0 +1,43 @@
+// クリップの欄の、開いたときだけ出るもの (フォローアクションとエンベロープ) を撮る状態。一覧 (visual/shots.ts) に並ぶ。
+import type { Shot } from "./shots";
+
+const FOLLOW_SHOT: Shot = {
+  name: "follow",
+  shows:
+    "フォローアクション: 起動した Bass の 2 つめから 3 つめへ移って鳴っている。欄を開いてあり、スロットに印が出ている",
+  script: "follow",
+  clicks: ["Bass シーン2 Reese A"],
+  last: "フォローアクション",
+};
+
+/** 最小の窓でも、線の絵と道具の帯が、スクロールしないで全体が見える。 */
+const LANE = { ".lane-plot": 1, ".lane-tools": 1, ".lane-pick": 1 };
+
+export const CLIP_SHOTS: Shot[] = [
+  FOLLOW_SHOT,
+  {
+    name: "envelope",
+    shows: "クリップのエンベロープ: Cutoff の線と段。4 つめの点を選んであり、2 点はクリップの終わりより後ろにある",
+    script: "envelope",
+    clicks: ["Bass シーン2 Reese A"],
+    lane: { target: "4 Filter Cutoff", point: 4 },
+    seen: { ...LANE, ".roll-bar button": 7, ".lane-tools button": 5 },
+  },
+  {
+    name: "envelope-driven",
+    shows: "鳴っているクリップのエンベロープが動かしているつまみに、印が出ている (つまみの値は、しまってある値)",
+    script: "envelope",
+    clicks: ["Bass シーン2 Reese A"],
+    chain: { track: "Bass", device: "4 Filter" },
+    lane: { target: "Bass パン" },
+    seen: { ".dial .driven": 1, ".lane-plot": 1 },
+  },
+  {
+    name: "envelope-audio",
+    shows: "オーディオクリップの、まだ線のない音量: つまみの値が点線で出ている。横は、波形ではなくクリップの拍",
+    script: "demo",
+    dialogs: { script: "clips", presses: [], slot: { right: 6, down: 0 }, shows: null },
+    lane: { target: "音量" },
+    seen: { ...LANE, ".lane-rest": 1 },
+  },
+];

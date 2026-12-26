@@ -1903,6 +1903,137 @@ body.mapping [data-map] {
   background: var(--warn);
 }
 
+/* エンベロープの欄。絵は、ピアノロールのグリッドと同じ左右の位置に並ぶ。先を選ぶ欄は、狭い窓では、名前の頭だけになる。 */
+.roll-bar .lane-pick {
+  flex: 0 1 150px;
+  width: 0;
+  min-width: 74px;
+}
+
+.lane {
+  margin-bottom: 8px;
+}
+
+.lane-edges > * {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.lane-plot {
+  flex: 1;
+  min-width: 0;
+  position: relative;
+  box-sizing: content-box;
+  scroll-margin-top: var(--roll-bar-h);
+  cursor: crosshair;
+  touch-action: none;
+  border: var(--bw) solid var(--ink);
+  background-color: var(--bg);
+  background-image:
+    linear-gradient(to right, var(--ink) 0, var(--ink) 1px, transparent 1px),
+    linear-gradient(to right, var(--grid-step) 0, var(--grid-step) 1px, transparent 1px);
+  background-size:
+    var(--beat) 100%,
+    var(--step) 100%;
+}
+
+.lane-plot svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.lane-plot path {
+  fill: none;
+  vector-effect: non-scaling-stroke;
+}
+
+.lane-line {
+  stroke: var(--accent);
+  stroke-width: 2px;
+}
+
+.lane-plot.dragging .lane-line {
+  stroke: var(--warn);
+}
+
+/* 線がないあいだに鳴る、つまみの値。 */
+.lane-rest {
+  stroke: var(--dim);
+  stroke-dasharray: 4 4;
+}
+
+.lane-dots {
+  stroke: var(--ink);
+  stroke-width: 7px;
+  stroke-linecap: square;
+}
+
+/* 選んだ点の印。掴むのは絵のほうなので、ポインターは通す。 */
+.lane-point {
+  position: absolute;
+  width: 9px;
+  height: 9px;
+  margin: -4.5px 0 0 -4.5px;
+  pointer-events: none;
+}
+
+.lane-point.chosen {
+  background: var(--warn);
+  border: 1px solid var(--ink);
+}
+
+.lane-point.active {
+  outline: 1px solid var(--ink);
+  outline-offset: 1px;
+}
+
+.lane-plot:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.lane-tools {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 26px;
+  margin: 4px 0 0 42px;
+  font-size: 11px;
+}
+
+.lane-tools > * {
+  flex: none;
+  height: 22px;
+  padding: 0 8px;
+}
+
+.lane-tools .fit {
+  flex: 0 1 auto;
+  padding: 0;
+  line-height: 22px;
+}
+
+.lane-tools .spacer {
+  flex: 1;
+}
+
+.lane-tools .lane-value {
+  width: 88px;
+  text-align: right;
+}
+
+.lane-note {
+  color: var(--dim);
+}
+
+/* いま、エンベロープが動かしている値。しまってある値が、鳴っている値ではないことの印。 */
+.driven {
+  outline: 2px dashed var(--accent);
+  outline-offset: 1px;
+}
+
 /* トランスポートの帯: 再生・停止、再生位置、拍子、ループ、メトロノーム。上の帯のすぐ下に、同じ線で並ぶ。 */
 .transport {
   height: var(--transport-h);

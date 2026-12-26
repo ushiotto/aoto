@@ -1,0 +1,28 @@
+// エンベロープの欄の、キーの無い操作 (src/logic/keyless.ts の表の一部)。
+import { pointer, screenOnly, TAB_THEN_ENTER, type Operation } from "./keyPress";
+
+/** エンベロープの欄にあるボタンへの行き方。 */
+const IN_LANE = `クリップの「エンベロープ」で先を選び、${TAB_THEN_ENTER}`;
+
+export const LANES = [
+  screenOnly(
+    "envelope_open",
+    "エンベロープの欄を開く・閉じる・先を選ぶ",
+    "どの線を見せるかを選ぶだけで、中身は変えない",
+  ),
+  pointer(
+    "envelope_draw",
+    "エンベロープの点を足す・動かす (⇧ で細かく)",
+    ["envelope_set_point", "envelope_move_point", "envelope_set"],
+    "エンベロープの欄へ Tab で移り、⌘← / ⌘→ で点を選んで、矢印で動かす",
+  ),
+  pointer("envelope_add", "エンベロープの点を、選んだ点のうしろに足す", ["envelope_set_point"], IN_LANE),
+  pointer(
+    "envelope_value",
+    "選んだ点の値を打ち込む",
+    ["envelope_move_point"],
+    "エンベロープの欄で点を選び、Enter か F2",
+  ),
+  pointer("envelope_shape", "選んだ点から次の点までを、線か段にする", ["envelope_set_point", "envelope_set"], IN_LANE),
+  pointer("envelope_clear", "エンベロープを消す (つまみの値に戻る)", ["envelope_clear"], IN_LANE),
+] as const satisfies readonly Operation[];

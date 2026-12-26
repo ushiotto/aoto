@@ -2,7 +2,7 @@
 import type { Locator, Page } from "@playwright/test";
 
 /** 操作できる部品。 */
-export const CONTROLS = "button, select, input, [role=slider]";
+export const CONTROLS = "button, select, input, [role=slider], [role=listbox]";
 /** 画面の領域。 */
 export const REGIONS = "header, main, section, footer";
 

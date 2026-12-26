@@ -21,6 +21,9 @@ export const PUNCH_PANEL = ".punch-panel";
 /** ピアノロールの、フォローアクションの欄を開くボタンと、開いた欄。 */
 export const FOLLOW = "フォローアクション";
 export const FOLLOW_PANEL = ".follow-panel";
+/** ピアノロールの、エンベロープの先を選ぶ欄と、開いた欄 (visual/mapLane.ts が調べる)。 */
+export const ENVELOPE = "エンベロープ";
+const LANE = "section.lane";
 /** ピアノロールのノート (機能地図用の台本のクリップは、はじめの表示で見えるところに 1 つ持つ)。 */
 const NOTE = ".roll-grid .note";
 /** 音声の設定の欄の、MIDI の入力の面。 */
@@ -159,6 +162,7 @@ async function restore(page: Page) {
       ".roll-bar",
       "section.chain",
       ".prefs",
+      LANE,
       NOTE,
       CLICK_PANEL,
       PUNCH_PANEL,
@@ -176,6 +180,7 @@ async function restore(page: Page) {
   if (hidden.includes(".roll-bar")) await page.getByRole("button", { name: CLIP }).click();
   // 表示を 1 オクターブ上げたままだと、ノートが見えず、数えたときと並びが違う。
   else if (hidden.includes(NOTE)) await page.getByRole("button", { name: "表示を 1 オクターブ下げる" }).click();
+  if (!hidden.includes(LANE)) await page.getByRole("combobox", { name: ENVELOPE }).selectOption("");
   if (!hidden.includes("section.chain"))
     await page.getByRole("button", { name: /^(トラック|マスター)の欄を閉じる$/u }).click();
   if (!hidden.includes(PUNCH_PANEL)) await page.getByRole("button", { name: PUNCH, exact: true }).click();
