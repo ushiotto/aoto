@@ -17,7 +17,7 @@ import {
 import { settled } from "./chainHarness";
 import { view } from "./fixtures";
 import { recordingBecomes, tellRecording } from "./recordingHarness";
-import { filled, openEmptySlot, recording, studio, takeResult } from "./recordingScene";
+import { filled, openEmptySlot, recording, studio, TAKE, takeResult } from "./recordingScene";
 
 vi.mock(import("../api"));
 
@@ -33,7 +33,7 @@ beforeEach(() => {
   serve(view({ project: studio() }));
 });
 
-test("stop goes out by the document alone, even when an edit is still waiting for its answer", async () => {
+test("stop goes out by its take and document, even when an edit is still waiting for its answer", async () => {
   await renderApp();
   answering(strictly());
   recordingBecomes({ recording: recording() });
@@ -45,9 +45,26 @@ test("stop goes out by the document alone, even when an edit is still waiting fo
   answering({});
   act(deliver);
   await settled();
-  expect(lastRequest()).toEqual({ op: "record_stop", expected_document: DOC });
+  expect(lastRequest()).toEqual({ op: "record_stop", take: TAKE, expected_document: DOC });
   // 終わったと言うのは、アプリ。
   expect(bar()).not.toBeNull();
+});
+
+test("a stop that waited while its recording ended and another began still names the one that was on screen", async () => {
+  await renderApp();
+  answering(strictly());
+  recordingBecomes({ recording: recording() });
+  const deliver = holdNextAnswer();
+  fireEvent.click(button("テンポを上げる"));
+  fireEvent.click(button("録音を終える"));
+  await settled();
+  recordingBecomes({ take: takeResult() });
+  recordingBecomes({ recording: recording({ take: "00000000000000d1.1" }) });
+  answering({});
+  act(deliver);
+  await settled();
+  expect(lastRequest()).toMatchObject({ op: "record_stop", take: TAKE });
+  expect(bar()?.textContent).toContain("録音中");
 });
 
 test("a stop that crosses the end of the recording is refused in words, and the result stays", async () => {

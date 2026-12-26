@@ -14,9 +14,14 @@ export interface Bars {
   over: boolean;
   /** その、0 dB を超えたサンプルの数。 */
   samplesOver: number;
+  /** 大きいほうのピークの、読む値 (`-6 dB`、`無音`)。 */
+  level: string;
 }
 
-export const SILENT: Bars = { peak: [0, 0], rms: [0, 0], over: false, samplesOver: 0 };
+/** 大きいほうのピークの、棒の長さ。 */
+export const loudestOf = ({ peak }: Bars): number => Math.max(...peak);
+
+export const SILENT: Bars = { peak: [0, 0], rms: [0, 0], over: false, samplesOver: 0, level: "無音" };
 
 /** dBFS の大きさの、棒の長さ (0 から 100)。無音 (null) は 0。 */
 export function lengthOf(db: number | null): number {
@@ -25,18 +30,27 @@ export function lengthOf(db: number | null): number {
   return Math.round(Math.min(1, Math.max(0, share)) * 100);
 }
 
-function barsOf({ peak_db: [left, right], rms_db: [rmsLeft, rmsRight], samples_over_0db: samples }: Meter): Bars {
+const levelText = (peaks: Meter["peak_db"]): string => {
+  const loudest = Math.max(...peaks.map((db) => db ?? -Infinity));
+  // 整数に丸める。棒より粗いので、これだけのために描き直すことは、ほとんどない。
+  return Number.isFinite(loudest) ? `${Math.round(loudest)} dB` : "無音";
+};
+
+function barsOf({ peak_db: peaks, rms_db: [rmsLeft, rmsRight], samples_over_0db: samples }: Meter): Bars {
+  const [left, right] = peaks;
   return {
     peak: [lengthOf(left), lengthOf(right)],
     rms: [lengthOf(rmsLeft), lengthOf(rmsRight)],
     over: (left ?? 0) > 0 || (right ?? 0) > 0,
     samplesOver: samples,
+    level: levelText(peaks),
   };
 }
 
 const same = (a: Bars, b: Bars) =>
   a.over === b.over &&
   a.samplesOver === b.samplesOver &&
+  a.level === b.level &&
   [0, 1].every((side) => a.peak[side] === b.peak[side] && a.rms[side] === b.rms[side]);
 
 /** どこの音か: トラック、マスター、録音の入力。 */

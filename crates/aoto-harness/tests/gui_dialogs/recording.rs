@@ -14,7 +14,7 @@ use aoto_recording::{
 };
 
 use super::{expecting, json, run, step, App, Command, Place, Request, Session, Value, View};
-use super::{LAST_NIGHT_MS, NOW};
+use super::{Holding, JOBS, LAST_NIGHT_MS, NOW};
 
 const RATE: u32 = 48_000;
 const BLOCK: u16 = 480;
@@ -285,6 +285,17 @@ pub(super) fn scripts() -> Vec<(&'static str, Value)> {
     let mut finishing = new("rec-finishing");
     finishing.begin(420, TONE);
     finishing.end();
+    // 入れる仕事が、まだ終わらない。
+    let mut publishing = new("rec-publishing");
+    publishing.app = publishing.app.with_worker(Holding(Vec::new()));
+    publishing.begin(420, TONE);
+    publishing.end();
+    publishing.deliver();
+    let view = publishing.app.view();
+    let now = view.recording.expect("a recording");
+    assert!(now.state == RecordState::Publishing && now.frames > 0);
+    let job = view.job.expect("a running job").id;
+    publishing.place.name_run(&job.to_string(), JOBS);
     let mut placed = new("rec-placed");
     placed.begin(420, TONE);
     placed.end();
@@ -302,6 +313,7 @@ pub(super) fn scripts() -> Vec<(&'static str, Value)> {
         ("record_waiting", waiting.script(&[])),
         ("record_live", live.script(&[])),
         ("record_finishing", finishing.script(&[])),
+        ("record_publishing", publishing.script(&[])),
         ("record_placed", placed.script(&[])),
         ("record_refused", refused(new("rec-refused"))),
         ("takes", takes(new("rec-takes"))),
@@ -324,7 +336,13 @@ fn refused(mut studio: Studio) -> Value {
     }
     studio.roll(1, None, None);
     let expected = expecting(&studio.app.view());
-    run(&mut studio.app, &Request::RecordStop { expected });
+    run(
+        &mut studio.app,
+        &Request::RecordStop {
+            take: None,
+            expected,
+        },
+    );
     studio.roll(1, None, None);
     let view = studio.deliver();
     assert_eq!(view.take.expect("take").fate, TakeFate::Nothing);

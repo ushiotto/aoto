@@ -23,6 +23,11 @@ export const RECORDING_SHOTS: Shot[] = [
     ...at("record_finishing"),
   },
   {
+    name: "record-publishing",
+    shows: "クリップにしている。長さは録り終えたときのまま、仕事の進みが出る",
+    ...at("record_publishing"),
+  },
+  {
     name: "record-placed",
     shows: "録った音がクリップになった",
     script: "demo",
@@ -43,10 +48,7 @@ export const RECORDING_SHOTS: Shot[] = [
     script: "demo",
     dialogs: {
       script: "takes",
-      presses: [
-        `${LIST}の一覧`,
-        "Voice › Verse (2026-12-24 22:30 · 6.3 秒 · モノラル · クリップにしていない) を捨てる",
-      ],
+      presses: [`${LIST}の一覧`, "2026-12-24 22:30:00 · Voice › Verse を捨てる"],
       slot: SLOT,
       shows: "このテイクを捨てますか?",
     },

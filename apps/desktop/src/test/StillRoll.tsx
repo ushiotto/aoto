@@ -18,6 +18,7 @@ const assets: AssetActions = {
 };
 const takes: TakeActions = {
   record: nothing,
+  unstarted: () => null,
   stop: nothing,
   perform: nothing,
   show: nothing,

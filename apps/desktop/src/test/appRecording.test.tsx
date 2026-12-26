@@ -7,7 +7,7 @@ import { answering, lastRequest, live, renderApp, requests, seen, sent, serve, t
 import { settled } from "./chainHarness";
 import { view } from "./fixtures";
 import { recordingBecomes } from "./recordingHarness";
-import { openEmptySlot, recording, studio } from "./recordingScene";
+import { openEmptySlot, recording, studio, TAKE } from "./recordingScene";
 
 vi.mock(import("../api"));
 
@@ -69,6 +69,8 @@ test.each<[RecordState, string, boolean]>([
     await renderApp();
     recordingBecomes({ recording: recording({ state }) });
     expect(bar()?.textContent).toContain(title);
+    // 書けた長さは、段階が進んでも戻らない。
+    expect(bar()?.textContent).toContain("2.0 秒");
     expect(button("録音を終える")).toHaveProperty("disabled", !can);
     expect(button("Voice シーン2 録音中").className).toContain("recording");
     expect(button("Voice シーン1 空").className).not.toContain("recording");
@@ -81,7 +83,7 @@ test("the time and the level come from the app, and a silent start is not taken 
   expect(bar()?.textContent).toContain("1.0 秒");
   recordingBecomes({ recording: recording({ frames: 96_000 }) });
   expect(bar()?.textContent).toContain("2.0 秒");
-  const meter = screen.getByRole("figure", { name: "録音の入力の大きさ" });
+  const meter = screen.getByRole("meter", { name: "録音の入力の大きさ" });
   // モノラルの入力は、棒 1 本。
   expect(meter.children).toHaveLength(1);
   expect(meter.querySelector(".meter-peak")).toHaveProperty("style.width", "0%");
@@ -89,11 +91,12 @@ test("the time and the level come from the app, and a silent start is not taken 
   const silent: Meter = { ...loud, peak_db: [null, null], rms_db: [null, null] };
   await tellMeters({ tracks: [], master: silent, reductions: [], input: loud });
   expect(meter.querySelector(".meter-peak")).toHaveProperty("style.width", "91%");
+  expect(meter.getAttribute("aria-valuetext")).toBe("ピーク 0 dB");
   // 入力が閉じたら、値は届かない。最後の値を出し続けない。
   await tellMeters({ tracks: [], master: silent, reductions: [] });
   expect(meter.querySelector(".meter-peak")).toHaveProperty("style.width", "0%");
   recordingBecomes({ recording: recording({ take: "00000000000000d1.1", channels: 2 }) });
-  expect(screen.getByRole("figure", { name: "録音の入力の大きさ" }).children).toHaveLength(2);
+  expect(screen.getByRole("meter", { name: "録音の入力の大きさ" }).children).toHaveLength(2);
 });
 
 test("a refusal to start is said at the slot, and goes away with the next try", async () => {
@@ -104,6 +107,22 @@ test("a refusal to start is said at the slot, and goes away with the next try", 
   expect(screen.getByRole("alert").textContent).toContain("allow aoto in System Settings");
   answering({});
   await press("録音");
+  expect(screen.queryByRole("alert")).toBeNull();
+});
+
+test("a refused start says what to do, and only at the slot it was for", async () => {
+  await renderApp();
+  await openEmptySlot();
+  answering({ kind: "not_armed", message: "track 2 is not armed" });
+  await press("録音");
+  expect(screen.getByRole("alert").textContent).toContain("「録音の対象にする」(R) を押してから");
+  answering({ kind: "audio", message: "there is no input" });
+  await press("録音");
+  expect(screen.getByRole("alert").textContent).toContain("音声の設定の Input");
+  fireEvent.click(button("Voice シーン1 空"), { detail: 1 });
+  fireEvent.doubleClick(button("Voice シーン1 空"), { detail: 2 });
+  await settled();
+  expect(screen.getByText("Voice › シーン 1")).toBeDefined();
   expect(screen.queryByRole("alert")).toBeNull();
 });
 
@@ -122,7 +141,7 @@ test("a recording started from the CLI is shown and can be stopped here, also wh
   await renderApp();
   expect(bar()?.textContent).toContain("録音中");
   await press("録音を終える");
-  expect(lastRequest()).toMatchObject({ op: "record_stop" });
+  expect(lastRequest()).toMatchObject({ op: "record_stop", take: TAKE });
 });
 
 test("a screen that could not subscribe still learns of the recording from the answers", async () => {

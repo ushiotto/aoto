@@ -49,11 +49,12 @@ export function withRecording(view: View | null, heard: Heard | null): View | nu
 }
 
 /**
- * 進んでいる録音を終える依頼。前提は、録音を頼まれた文書だけ: 続けて編集していても、だれかが編集していても、終えられる。
- * 別の文書に替わっていたら、録音はもう終わっている (アプリが断る)。
+ * 進んでいる録音を終える依頼。前提は、見ていたテイクと文書だけ: 続けて編集していても、だれかが編集していても、終えられる。
+ * 届くまでにそのテイクが終わって、別の録音が始まっていたら、アプリが断る (見ていない録音は切らない)。
  */
-export const stopRequest = ({ document }: Recording): StopRequest => ({
+export const stopRequest = ({ take, document }: Recording): StopRequest => ({
   op: "record_stop",
+  take,
   expected_document: document,
 });
 

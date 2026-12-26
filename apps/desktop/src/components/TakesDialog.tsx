@@ -154,7 +154,7 @@ function Take({ row: { take, name, detail, notes, free }, recover, discard }: Ta
       </div>
       <OpButton
         operation="take_recover"
-        aria-label={`${name} (${detail}) をスロットに入れる`}
+        aria-label={`${name} をスロットに入れる`}
         title={recover === null ? "入れる先の、空のスロットが選ばれていません" : "選んである空のスロットに入れる"}
         disabled={recover === null || !free}
         onClick={() => recover?.()}
@@ -162,7 +162,7 @@ function Take({ row: { take, name, detail, notes, free }, recover, discard }: Ta
         入れる
       </OpButton>
       <Discard
-        name={`${name} (${detail})`}
+        name={name}
         free={free}
         ask={() => {
           discard(take);

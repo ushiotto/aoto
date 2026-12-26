@@ -186,7 +186,10 @@ fn arguments(request: &Request) -> Vec<String> {
             let (track, scene) = (slot.track.to_string(), slot.scene.to_string());
             with(expected, &None, words(&["record-start", &track, &scene]))
         }
-        Request::RecordStop { expected } => with(expected, &None, words(&["record-stop"])),
+        Request::RecordStop { take, expected } => {
+            let line = std::iter::once("record-stop").chain(take.as_deref());
+            with(expected, &None, line.map(str::to_owned).collect())
+        }
         Request::TakeStatus { take } => words(&["take-status", take]),
         Request::TakeList => words(&["take-list"]),
         Request::TakeRecover {
@@ -2326,7 +2329,8 @@ fn table() -> Vec<(Request, bool)> {
         (quit(false), false),
         // 録音とテイク。このアプリに入力はないので、録音は断られ、テイクもない (通る録音は、デスクトップのテスト)。
         (record_start(1, 1), false),
-        (record_stop(), false),
+        (record_stop(None), false),
+        (record_stop(Some("0123456789abcdef.1")), false),
         (Request::TakeList, true),
         (take_status("0123456789abcdef.1"), false),
         (take_recover("0123456789abcdef.1", 1, 1), false),
@@ -2382,8 +2386,9 @@ fn record_start(track: usize, scene: usize) -> Request {
     }
 }
 
-fn record_stop() -> Request {
+fn record_stop(take: Option<&str>) -> Request {
     Request::RecordStop {
+        take: take.map(str::to_owned),
         expected: Expected::NOTHING,
     }
 }
@@ -2504,7 +2509,7 @@ fn expecting(mut request: Request, expected: Expected) -> Request {
         | Request::AssetLocate { expected: slot, .. }
         | Request::AssetPurge { expected: slot }
         | Request::RecordStart { expected: slot, .. }
-        | Request::RecordStop { expected: slot }
+        | Request::RecordStop { expected: slot, .. }
         | Request::TakeRecover { expected: slot, .. }
         | Request::TakeDiscard { expected: slot, .. }
         | Request::AssetRestore { expected: slot, .. }
@@ -3514,6 +3519,9 @@ fn a_take_is_recorded_put_back_and_discarded_from_the_command_line() {
     ok(&["record-start", "1", "2"]);
     let known = ok(&["take-status", &take]);
     assert_eq!(known["take"], stopped["take"]);
+    // 前の録音の名前では、いまの録音は止まらない。
+    let refused = run(&["record-stop", &take]).expect_err("another take");
+    assert!(refused.contains("no longer being recorded"), "{refused}");
     ok(&["record-stop"]);
     ok(&["undo"]);
     let second = ok(&["take-list"])["takes"]["takes"][1]["take"].clone();

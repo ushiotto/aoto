@@ -27,7 +27,7 @@ const button = (name: string) => screen.getByRole("button", { name });
 
 const bars = (name: string, kind: "peak" | "rms") =>
   Array.from(
-    screen.getByRole("figure", { name }).querySelectorAll<HTMLElement>(`.meter-${kind}`),
+    screen.getByRole("meter", { name }).querySelectorAll<HTMLElement>(`.meter-${kind}`),
     (bar) => bar.style.width,
   );
 
@@ -70,7 +70,7 @@ test("a return and a group are shown as strips: name, role, level, mute, solo, m
     expect(screen.getByText(role)).toBeDefined();
     expect(screen.queryAllByRole("button", { name: new RegExp(`^${name} シーン`, "u") })).toEqual([]);
     expect(screen.queryByRole("button", { name: `${name} の録音と MIDI の対象` })).toBeNull();
-    expect(screen.getByRole("figure", { name: `${name} のメーター` })).toBeDefined();
+    expect(screen.getByRole("meter", { name: `${name} のメーター` })).toBeDefined();
     expect(button(`${name} のデバイスチェーン`)).toBeDefined();
   }
   await user.click(button("Room の音量を下げる"));
@@ -136,8 +136,8 @@ test("meters move without a request, and only the sounding side of the sounding 
   expect(bars("Bass のメーター", "peak")).toEqual(["50%", "0%"]);
   expect(bars("Bass のメーター", "rms")).toEqual(["25%", "0%"]);
   expect(bars("Drums のメーター", "peak")).toEqual(["0%", "0%"]);
-  expect(screen.getByRole("figure", { name: "マスターのメーター" }).className).toBe("meter over");
-  expect(screen.getByRole("figure", { name: "Bass のメーター" }).className).toBe("meter");
+  expect(screen.getByRole("meter", { name: "マスターのメーター" }).className).toBe("meter over");
+  expect(screen.getByRole("meter", { name: "Bass のメーター" }).className).toBe("meter");
   expect(requests()).toEqual([]);
 });
 

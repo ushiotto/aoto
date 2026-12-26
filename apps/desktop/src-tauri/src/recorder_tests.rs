@@ -136,7 +136,10 @@ impl Studio {
     }
 
     fn stop(&self) {
-        self.run(&Request::RecordStop { expected: ANY });
+        self.run(&Request::RecordStop {
+            take: None,
+            expected: ANY,
+        });
     }
 
     fn state(&self) -> Option<RecordState> {

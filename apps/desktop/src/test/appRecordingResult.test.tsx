@@ -1,10 +1,11 @@
 // 録音の結果: 何が起きたかと、することを言い、片づけるまで出しておく。
-import { act, fireEvent, screen } from "@testing-library/react";
+import { act, fireEvent, screen, within } from "@testing-library/react";
 import { beforeEach, expect, test, vi } from "vitest";
 import type { TakeResult } from "../types";
 import { external, renderApp, requests, serve } from "./appHarness";
 import { settled } from "./chainHarness";
 import { view } from "./fixtures";
+import { present } from "./present";
 import { recordingBecomes, tellRecording } from "./recordingHarness";
 import { recording, studio, summary, takeResult } from "./recordingScene";
 
@@ -41,6 +42,17 @@ const RESULTS: [string, Partial<TakeResult>, string[]][] = [
   ["with gaps and xruns", { gaps: [{ at: 0, frames: 480, why: "device" }], xruns: 2 }, ["欠け 1 か所", "知らせ 2 回"]],
   ["silent", { summary: summary({ silent: true }) }, ["すべて無音"]],
 ];
+test("what went wrong is one message that is read out once, in the place that told of the recording", async () => {
+  await renderApp();
+  recordingBecomes({ recording: recording() });
+  const said = within(present(bar())).getByRole("status");
+  recordingBecomes({ take: takeResult({ fate: { state: "kept", why: "another project was opened" } }) });
+  const now = within(present(result())).getByRole("status");
+  expect(now).toBe(said);
+  expect(now.textContent).toContain("テイクとして残しました");
+  expect(now.textContent).toContain("another project was opened");
+});
+
 test.each(RESULTS)(
   "a result that is %s says so until it is put away, and does not come back",
   async (_, change, words) => {

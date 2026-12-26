@@ -323,8 +323,12 @@ pub enum Request {
         expected: Expected,
     },
     /// 録音を終える。次の起動の境界 (まだ始まっていなければ、すぐ) で終わり、クリップになる。答えたときには、まだ終わっていない。
-    /// 録音していなければ、断る。
+    /// 録音していなければ、断る。`take` を書けば、終えるのは、そのテイクの録音だけ: それがもう終わっていて、別の録音が進んで
+    /// いるなら、断る (遅れて届いた依頼が、頼んだ人の見ていない録音を切らない)。
     RecordStop {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(feature = "ts", ts(optional))]
+        take: Option<String>,
         #[serde(flatten)]
         expected: Expected,
     },

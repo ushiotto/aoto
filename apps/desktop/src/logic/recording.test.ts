@@ -1,6 +1,6 @@
 import { expect, test } from "vitest";
 import { view } from "../test/fixtures";
-import { recording, takeResult } from "../test/recordingScene";
+import { recording, TAKE, takeResult } from "../test/recordingScene";
 import { requestToCli } from "./cli";
 import { hearRecording, stopRequest, withRecording, type Heard } from "./recording";
 import { INITIAL_SESSION, sessionReducer } from "./session";
@@ -30,6 +30,13 @@ test("within one number only the progress of the same take moves, and never back
   const other = recording({ take: "00000000000000d1.9", frames: 99_000 });
   expect(hearRecording(now, at("5", { recording: other }))).toBe(now);
   expect(hearRecording(now, at("5"))).toBe(now);
+});
+
+test("a take that could not become a clip ends on screen, whichever of its notices comes first", () => {
+  const publishing = at("7", { recording: recording({ state: "publishing" }) });
+  const kept = at("8", { take: takeResult({ fate: { state: "kept", why: "the slot is taken" } }) });
+  expect(hearRecording(publishing, kept)).toEqual(kept);
+  expect(hearRecording(kept, publishing)).toBe(kept);
 });
 
 test("a number that cannot be read is not taken, another run of the app is", () => {
@@ -68,7 +75,7 @@ test("every event that carries a view or a notice moves the recording on screen"
   expect({ ...told, view: null, heard: null }).toEqual({ ...first, view: null, heard: null });
 });
 
-test("the recording is asked to end by its document alone, so edits in between do not stop the stop", () => {
-  expect(stopRequest(recording())).toEqual({ op: "record_stop", expected_document: DOC });
-  expect(requestToCli(stopRequest(recording()))).toBe(`aoto --live record-stop --expected-document ${DOC}`);
+test("the recording is asked to end by its take and document, so edits in between do not stop the stop", () => {
+  expect(stopRequest(recording())).toEqual({ op: "record_stop", take: TAKE, expected_document: DOC });
+  expect(requestToCli(stopRequest(recording()))).toBe(`aoto --live record-stop ${TAKE} --expected-document ${DOC}`);
 });

@@ -74,6 +74,20 @@ export function whyNot(delivery: Delivery): string {
   return delivery.outcome.ok ? "" : refusalText(delivery.outcome.refusal);
 }
 
+/** 録音を始められなかったときに、することの言葉。始まったあとに入力が使えなかったときは、結果が言う (src/logic/recordingText.ts)。 */
+const TO_START: Readonly<Partial<Record<FailureKind, string>>> = {
+  not_armed: "「録音の対象にする」(R) を押してから、もう 1 度録音してください",
+  audio: "音声の出力が動いているかと、音声の設定の Input で選んだ入力を確かめて、もう 1 度録音してください",
+};
+
+/** 録音を始める依頼が通らなかった理由と、すること。 */
+export function whyNotStarted(delivery: Delivery): string {
+  const why = whyNot(delivery);
+  if (!delivery.sent || delivery.outcome.ok) return why;
+  const next = TO_START[delivery.outcome.refusal.kind];
+  return next === undefined ? why : `${why}。${next}`;
+}
+
 const isKind = (value: unknown): value is FailureKind => typeof value === "string" && Object.hasOwn(HANDLING, value);
 
 /** 保存の競合に付いてくる、そのときディスクにあった版の指紋。その形でなければ、無いものとして扱う。 */

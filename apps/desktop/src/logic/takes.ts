@@ -38,9 +38,9 @@ const STATES: Readonly<Record<StoredTakeState, string>> = {
 /** 一覧の 1 行。 */
 export interface TakeRow {
   take: string;
-  /** 録ったトラックとシーン。 */
+  /** 一覧の中で、ただ 1 つの名前: 録り始めた時刻 (秒まで) と、トラックとシーン。行・ボタン・尋ねる文で、同じもの。 */
   name: string;
-  /** いつ・どれだけ・いまの状態。 */
+  /** どれだけ・いまの状態。 */
   detail: string;
   notes: string[];
   /** 触ってよいか (録っている途中のものは、入れることも捨てることもできない)。 */
@@ -63,12 +63,25 @@ export interface TakeRows {
 
 const channelsText = (channels: number): string => (channels === 1 ? "モノラル" : "ステレオ");
 
-function rowOf(stored: StoredTake): TakeRow {
+const began = ({ started_ms: ms }: StoredTake): string =>
+  `${formatWhen(ms)}:${String(new Date(ms).getSeconds()).padStart(2, "0")}`;
+
+/**
+ * テイクの名前。見分けるところ (時刻) を先に書く: 長い名前が … で切れても残る。同じ秒に始まったものがほかにあれば
+ * (時計が戻った・別の起動)、ID も書く。
+ */
+function nameOf(stored: StoredTake, all: readonly StoredTake[]): string {
+  const when = began(stored);
+  const alone = all.every((other) => other.take === stored.take || began(other) !== when);
+  return `${when}${alone ? "" : ` (${stored.take})`} · ${stored.track_name} › ${stored.scene_name}`;
+}
+
+function rowOf(stored: StoredTake, all: readonly StoredTake[]): TakeRow {
   const { take, state, frames, sample_rate: rate, channels, gaps, summary, unexplained } = stored;
-  const facts = [formatWhen(stored.started_ms), lengthText(frames, rate), channelsText(channels), STATES[state]];
+  const facts = [lengthText(frames, rate), channelsText(channels), STATES[state]];
   return {
     take,
-    name: `${stored.track_name} › ${stored.scene_name}`,
+    name: nameOf(stored, all),
     detail: facts.join(" · "),
     notes: [
       ...soundNotes(gaps, summary, rate),
@@ -79,7 +92,7 @@ function rowOf(stored: StoredTake): TakeRow {
 }
 
 // oxlint-disable-next-line unicorn/no-array-reverse -- 逆にするのは、ここで作った写し。toReversed は、tsconfig の lib (ES2022) にまだ無い
-const newestFirst = (takes: readonly StoredTake[]): TakeRow[] => takes.map((stored) => rowOf(stored)).reverse();
+const newestFirst = (takes: readonly StoredTake[]): TakeRow[] => takes.map((stored) => rowOf(stored, takes)).reverse();
 
 export const takeRows = ({ takes, unreadable, bytes }: TakeList): TakeRows => ({
   takes: newestFirst(takes),
@@ -101,7 +114,7 @@ export function landing({ project }: View, selected: Slot | null): { at: Slot; n
 /** 捨ててよいかを尋ねているテイク。 */
 export interface Discarding {
   take: string;
-  /** どのテイクか (名前、いつ、どれだけ)。 */
+  /** どのテイクか (名前、どれだけ)。 */
   what: string;
 }
 

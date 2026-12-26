@@ -44,8 +44,11 @@ export type OutsideRequest = Extract<
  */
 export type LearnRequest = Extract<Request, { op: "midi_learn" }> & { expected_document: DocumentId };
 
-/** 進んでいる録音を終える依頼。文書を必ず書く。録音は 1 度に 1 つだけなので、ほかに確かめるものがない。 */
-export type StopRequest = Extract<Request, { op: "record_stop" }> & { expected_document: DocumentId };
+/**
+ * 進んでいる録音を終える依頼。文書と、見ていたテイクを必ず書く: 送るまでに別の録音が始まっていたら、アプリが断る。
+ * テイクの名前は使い回さないので、送る直前に確かめ直すものがない。
+ */
+export type StopRequest = Extract<Request, { op: "record_stop" }> & { take: string; expected_document: DocumentId };
 
 /** 確かめ直さずに、ほかの依頼と同じ列で送ってよい依頼。 */
 export type AsideRequest = OutsideRequest | LearnRequest | StopRequest;

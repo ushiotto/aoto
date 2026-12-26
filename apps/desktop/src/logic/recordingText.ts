@@ -118,6 +118,12 @@ export const soundNotes = (gaps: readonly TakeGap[], summary: TakeSummary | null
   ...summaryNotes(summary, sampleRate),
 ];
 
+/**
+ * 無音だったときの、アプリの決まった文 (crates/aoto-app/src/recording.rs の `SILENT`) の始まり。同じことを画面の言葉で書くので、
+ * これだけは出さない。ほかの理由 (書けなくなった) は、無音でも出す。
+ */
+const SILENCE = "every sample from the input was exactly zero";
+
 /** 終わった録音の、見出しと、知っておくこと。 */
 export interface ResultText {
   title: string;
@@ -150,9 +156,29 @@ export function resultText(result: TakeResult): ResultText {
     fate.state === "kept" ? `理由: ${reasonOf(fate.why)}` : null,
     ...soundNotes(gaps, summary, rate),
     xruns > 0 ? `入力の取りこぼしの知らせ ${xruns} 回` : null,
-    // 無音のことは、もう書いた (アプリの文と同じこと)。
-    trouble !== undefined && summary?.silent !== true ? trouble : null,
+    trouble === undefined || trouble.startsWith(SILENCE) ? null : trouble,
     fate.state === "kept" ? "「テイク…」から、空いているスロットに入れられます" : null,
   ].filter((note) => note !== null);
   return { title: titleOf(result), notes, troubled: fate.state !== "placed" || notes.length > 0 };
+}
+
+/** 録音の帯に出す文: 進んでいる録音か、まだ片づけていない結果。 */
+export interface BarText {
+  label: string;
+  title: string;
+  detail: string;
+  /** 見た目の種類 (CSS のクラス)。 */
+  look: "live" | "troubled" | "done";
+}
+
+/** 録音の帯の文。録音も、`putAway` (片づけた結果) のほかの結果も無ければ null。 */
+export function barText(view: View, putAway: string | null): BarText | null {
+  const { recording, take } = view;
+  if (recording !== undefined) {
+    const { title, detail } = liveText(recording, view);
+    return { label: "録音", title, detail, look: "live" };
+  }
+  if (take === undefined || take.take === putAway) return null;
+  const { title, notes, troubled } = resultText(take);
+  return { label: "録音の結果", title, detail: notes.join(" · "), look: troubled ? "troubled" : "done" };
 }

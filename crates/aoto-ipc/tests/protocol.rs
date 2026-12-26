@@ -621,7 +621,10 @@ fn samples() -> Vec<String> {
             },
             expected: Expected::NOTHING,
         },
-        Request::RecordStop { expected },
+        Request::RecordStop {
+            take: Some("0123456789abcdef.1".to_owned()),
+            expected,
+        },
         Request::TakeStatus {
             take: String::new(),
         },

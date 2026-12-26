@@ -2,7 +2,7 @@ import { useCallback, useEffect, useEffectEvent, useRef, useState } from "react"
 import type { Delivery } from "../logic/outbox";
 import { objection, stated, type Stated } from "../logic/premise";
 import { stopRequest } from "../logic/recording";
-import { whyNot } from "../logic/refusal";
+import { whyNot, whyNotStarted } from "../logic/refusal";
 import type { AsideRequest, DocumentRequest } from "../logic/request";
 import type { Slot } from "../logic/slots";
 import { recordRequest, TAKE_LIST, takeRequest, type TakeAim } from "../logic/takes";
@@ -20,8 +20,10 @@ export interface TakeActions {
   show: (open: boolean) => void;
   /** 読んだ一覧。まだ読めていなければ null。 */
   list: TakeList | null;
-  /** 直前の操作が通らなかったか、一覧を読めなかった理由。 */
+  /** 一覧での直前の操作が通らなかったか、一覧を読めなかった理由。 */
   problem: string | null;
+  /** スロット `at` で、録音を始められなかった理由。ほかのスロットには出さない。 */
+  unstarted: (seen: View, at: Slot) => string | null;
   /** 録音の結果を片づける。 */
   putAway: (take: string) => void;
 }
@@ -44,6 +46,7 @@ interface Wiring {
 export function useTakes({ read, sendFile, send, notice, open, latest }: Wiring): TakeActions {
   const [list, setList] = useState<TakeList | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
+  const [refused, setRefused] = useState<{ document: string; at: Slot; why: string } | null>(null);
   const tickets = useRef(0);
 
   /** 一覧を読む。答えは頼んだ順に届くとは限らないので、最後に始めた読みの答えだけを採る。返すのは、読めなかった理由。 */
@@ -60,14 +63,14 @@ export function useTakes({ read, sendFile, send, notice, open, latest }: Wiring)
 
   /** 送る直前の状態を読み、押したときのものをまだ指しているかを確かめてから送る。返すのは、通らなかった理由。 */
   const attempt = useCallback(
-    async (seen: View, build: (now: View) => DocumentRequest): Promise<string | null> => {
+    async (seen: View, build: (now: View) => DocumentRequest, explain = whyNot): Promise<string | null> => {
       const now = await read();
       if (now === null) return "アプリの状態を読めませんでした。もう 1 度実行してください";
       const request = build(now);
       const why = objection(request, seen, now);
       if (why !== null) return why;
       const delivery = await sendFile(now, stated(request, seen, now));
-      return delivery.sent && delivery.outcome.ok ? null : whyNot(delivery);
+      return delivery.sent && delivery.outcome.ok ? null : explain(delivery);
     },
     [read, sendFile],
   );
@@ -75,12 +78,19 @@ export function useTakes({ read, sendFile, send, notice, open, latest }: Wiring)
   const record = useCallback(
     (seen: View, at: Slot) => {
       const begin = async () => {
-        setProblem(null);
-        setProblem(await attempt(seen, (now) => recordRequest(now, at)));
+        setRefused(null);
+        const why = await attempt(seen, (now) => recordRequest(now, at), whyNotStarted);
+        if (why !== null) setRefused({ document: seen.document, at, why });
       };
       void begin();
     },
     [attempt],
+  );
+
+  const unstarted = useCallback(
+    ({ document }: View, { track, scene }: Slot) =>
+      refused?.document === document && refused.at.track === track && refused.at.scene === scene ? refused.why : null,
+    [refused],
   );
 
   const stop = useCallback(
@@ -134,5 +144,5 @@ export function useTakes({ read, sendFile, send, notice, open, latest }: Wiring)
     },
     [notice],
   );
-  return { record, stop, perform, show, list, problem, putAway };
+  return { record, unstarted, stop, perform, show, list, problem, putAway };
 }

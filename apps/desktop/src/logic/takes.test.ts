@@ -25,9 +25,26 @@ test("each request names the slot by its IDs and carries what was seen", () => {
 test("the newest take comes first, with its name, date, length and state", () => {
   const older = storedTake({ take: "a.0", scene_name: "Intro" });
   const { takes, total } = takeRows(takeList(older, storedTake({ channels: 2 })));
-  expect(takes.map(({ name }) => name)).toEqual(["Voice › Verse", "Voice › Intro"]);
-  expect(takes[0]?.detail).toBe("2026-12-24 21:30 · 2.0 秒 · ステレオ · クリップにしていない");
+  expect(takes.map(({ name }) => name)).toEqual([
+    `2026-12-24 21:30:00 (${TAKE}) · Voice › Verse`,
+    "2026-12-24 21:30:00 (a.0) · Voice › Intro",
+  ]);
+  expect(takes[0]?.detail).toBe("2.0 秒 · ステレオ · クリップにしていない");
   expect(total).toBe("2 件、合計 750.0 KiB。捨てるまで、消えません。");
+});
+
+test("two takes of the same place and length are told apart by the second, and by their own names within one", () => {
+  const began = storedTake().started_ms;
+  const later = storedTake({ take: "b.1", started_ms: began + 10_000 });
+  const list = takeList(storedTake(), later);
+  expect(discarding(list, TAKE)?.what).not.toBe(discarding(list, "b.1")?.what);
+  expect(takeRows(list).takes[0]?.name).toBe("2026-12-24 21:30:10 · Voice › Verse");
+  // 同じ秒に始まったもの (時計が戻った・別の起動)。
+  const twins = takeRows(takeList(storedTake(), storedTake({ take: "b.1" }))).takes;
+  expect(twins.map(({ name }) => name)).toEqual([
+    "2026-12-24 21:30:00 (b.1) · Voice › Verse",
+    `2026-12-24 21:30:00 (${TAKE}) · Voice › Verse`,
+  ]);
 });
 
 const rowIn = (state: StoredTakeState) => takeRows(takeList(storedTake({ state }))).takes[0];
@@ -54,12 +71,12 @@ test("the question names the take, its date and its length, and ends when that t
   const list = takeList(storedTake());
   const asked = present(discarding(list, TAKE));
   const dialog = discardDialog(asked);
-  expect(dialog.lines[0]).toBe("Voice › Verse (2026-12-24 21:30 · 2.0 秒 · モノラル · クリップにしていない)");
+  expect(dialog.lines[0]).toBe("2026-12-24 21:30:00 · Voice › Verse (2.0 秒 · モノラル · クリップにしていない)");
   // Enter も Escape も、何も失わない。
   expect(dialog.escape).toBe("back");
   expect(dialog.buttons.find(({ primary }) => primary)?.choice).toBe("back");
 
-  expect(stillAsked(asked, takeList(storedTake(), storedTake({ take: "b.1" })))).toBe(asked);
+  expect(stillAsked(asked, takeList(storedTake(), storedTake({ take: "b.1", started_ms: 0 })))).toBe(asked);
   expect(stillAsked(asked, takeList())).toBeNull();
   expect(stillAsked(asked, null)).toBeNull();
   expect(stillAsked(asked, takeList(storedTake({ state: "published" })))).toBeNull();

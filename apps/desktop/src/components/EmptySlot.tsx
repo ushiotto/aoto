@@ -24,6 +24,7 @@ interface Props {
 export function EmptySlot({ view, track, slot, assets, takes, run }: Props) {
   const at = { track: track.id, scene: slot.scene.id };
   const here = isRecordedInto(view, at);
+  const unstarted = takes.unstarted(view, at);
   return (
     <section
       className="roll"
@@ -40,9 +41,9 @@ export function EmptySlot({ view, track, slot, assets, takes, run }: Props) {
         </span>
         <RecordHere view={view} track={track} at={at} takes={takes} run={run} />
       </div>
-      {takes.problem !== null && (
+      {unstarted !== null && (
         <p className="error" role="alert">
-          {takes.problem}
+          {unstarted}
         </p>
       )}
       <SoundProblem view={view} assets={assets} />

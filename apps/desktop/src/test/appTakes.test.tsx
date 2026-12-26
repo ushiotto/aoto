@@ -29,7 +29,10 @@ test("the list is read when it opens, and says where a take would go", async () 
   await renderApp();
   await openTakes(takeList(storedTake(), storedTake({ take: "b.1", scene_name: "Chorus" })));
   expect(reads()).toBe(1);
-  expect(rows().map((row) => row.querySelector("strong")?.textContent)).toEqual(["Voice › Chorus", "Voice › Verse"]);
+  expect(rows().map((row) => row.querySelector("strong")?.textContent)).toEqual([
+    "2026-12-24 21:30:00 (b.1) · Voice › Chorus",
+    `2026-12-24 21:30:00 (${TAKE}) · Voice › Verse`,
+  ]);
   expect(dialog().getByText("入れる先: Voice › シーン 2")).toBeDefined();
   await press("閉じる (Esc)");
   expect(screen.queryByRole("alertdialog")).toBeNull();
@@ -92,6 +95,33 @@ test("discarding asks first, naming the take, its date and its length, and Escap
   await press("捨てる");
   expect(requests()).toEqual([{ op: "take_discard", take: TAKE, ...seen(0) }]);
   expect(dialog().getByText("テイクはありません")).toBeDefined();
+});
+
+test("two punches of the same place, minute and length have different buttons and different questions", async () => {
+  await renderApp();
+  const later = storedTake({ take: "b.1", started_ms: storedTake().started_ms + 10_000 });
+  await openTakes(takeList(storedTake(), later));
+  const names = dialog()
+    .getAllByRole("button", { name: /(?:を捨てる|をスロットに入れる)$/u })
+    .map((element) => element.getAttribute("aria-label"));
+  expect(new Set(names).size).toBe(4);
+  await press(/21:30:10.*を捨てる$/u);
+  expect(screen.getByRole("alertdialog").textContent).toContain("21:30:10");
+  await press("捨てる");
+  expect(requests()).toEqual([{ op: "take_discard", take: "b.1", ...seen(0) }]);
+});
+
+test("a held Enter on the row does not agree to the question", async () => {
+  await renderApp();
+  await openTakes();
+  const row = dialog().getByRole("button", { name: /を捨てる$/u });
+  row.focus();
+  fireEvent.keyDown(row, { key: "Enter" });
+  await press(/を捨てる$/u);
+  const focused = present(document.activeElement);
+  expect(focused.textContent).toBe("戻る");
+  expect(fireEvent.keyDown(focused, { key: "Enter", repeat: true })).toBe(false);
+  expect(requests()).toEqual([]);
 });
 
 test("the second click of a double click on the row does not agree to the question", async () => {
@@ -158,6 +188,21 @@ test("a list that cannot be read says why instead of saying there are no takes",
   expect(dialog().getByRole("alert").textContent).toContain("an import is running");
   expect(dialog().queryByText("テイクはありません")).toBeNull();
   expect(dialog().queryByText("読んでいます…")).toBeNull();
+});
+
+test("a list that takes time to read is a job: it is waited for, and does not look empty meanwhile", async () => {
+  serve(view({ project: studio(), take: takeResult() }));
+  await renderApp();
+  const job = { id: "00000000000000b1.4", kind: "take", state: "running", done_bytes: 0 } as const;
+  vi.mocked(api.execute).mockResolvedValueOnce({ ok: true, view: { ...view(), started: job.id, job } });
+  fireEvent.click(screen.getByRole("button", { name: "録ったテイクの一覧" }));
+  await settled();
+  expect(dialog().getByText("読んでいます…")).toBeDefined();
+  expect(dialog().queryByRole("alert")).toBeNull();
+  endJob(job.id, { op: "take_list" }, { takes: takeList(storedTake()) });
+  await settled();
+  expect(rows()).toHaveLength(1);
+  expect(reads()).toBe(1);
 });
 
 test("a take that cannot be read is listed with its problem and can be discarded", async () => {

@@ -78,6 +78,14 @@ test("a kept take says why and where to go on", () => {
   expect(troubled).toBe(true);
 });
 
+const SILENCE =
+  "every sample from the input was exactly zero. If the input is not muted, macOS may be keeping the microphone from aoto: look in System Settings > Privacy & Security > Microphone";
+
+test("a silent take that also could not be written says both", () => {
+  const { notes } = resultText(takeResult({ trouble: "no space left", summary: summary({ silent: true }) }));
+  expect(notes).toEqual([expect.stringContaining("すべて無音"), "no space left"]);
+});
+
 test("gaps, dropouts, a drifting clock, silence and missing times are all told", () => {
   const { notes } = resultText(
     takeResult({
@@ -87,7 +95,7 @@ test("gaps, dropouts, a drifting clock, silence and missing times are all told",
         { at: 9_000, frames: 48_000, why: "cut" },
       ],
       xruns: 3,
-      trouble: "the app's own words about silence",
+      trouble: SILENCE,
       summary: summary({ silent: true, drifted: true, slip_frames: -96, timed: false }),
     }),
   );

@@ -1,6 +1,6 @@
 import type { TakeActions } from "../hooks/useTakes";
 import type { MeterFeed } from "../hooks/useMeters";
-import { lengthText, liveText, resultText } from "../logic/recordingText";
+import { barText, lengthText, liveText } from "../logic/recordingText";
 import { tooltipOf } from "../logic/keyHelp";
 import type { Recording, TakeResult, View } from "../types";
 import { LevelMeter } from "./LevelMeter";
@@ -20,17 +20,25 @@ interface Props {
  */
 export function RecordingBar({ view, putAway, takes, meters }: Props) {
   const { recording, take } = view;
-  if (recording !== undefined) return <Live recording={recording} view={view} takes={takes} meters={meters} />;
-  if (take === undefined || take.take === putAway) return null;
-  return <Result result={take} takes={takes} />;
+  const text = barText(view, putAway);
+  if (text === null) return null;
+  return (
+    <section className={`recording-bar ${text.look}`} aria-label={text.label}>
+      {/* 進みと結果は、同じ <output> に出す: 読み上げは、替わった文を 1 度だけ読む (数えている長さは、外に置く)。 */}
+      <output className="recording-said">
+        <span className="recording-title">{text.title}</span>
+        <span className="recording-notes">{text.detail}</span>
+      </output>
+      {recording !== undefined && <Live recording={recording} view={view} takes={takes} meters={meters} />}
+      {recording === undefined && take !== undefined && <Result result={take} takes={takes} />}
+    </section>
+  );
 }
 
 function Live({ recording, view, takes, meters }: Pick<Props, "view" | "takes" | "meters"> & { recording: Recording }) {
-  const { title, detail, stoppable } = liveText(recording, view);
+  const { stoppable } = liveText(recording, view);
   return (
-    <section className="recording-bar live" aria-label="録音">
-      <output className="recording-title">{title}</output>
-      <span className="recording-notes">{detail}</span>
+    <>
       <LevelMeter label="録音の入力の大きさ" feed={meters} source="input" mono={recording.channels === 1} />
       <span className="recording-time" title="ディスクに書けたところまでの長さ">
         {lengthText(recording.frames, recording.sample_rate)}
@@ -45,16 +53,13 @@ function Live({ recording, view, takes, meters }: Pick<Props, "view" | "takes" |
       >
         録音を終える
       </OpButton>
-    </section>
+    </>
   );
 }
 
 function Result({ result, takes }: { result: TakeResult; takes: TakeActions }) {
-  const { title, notes, troubled } = resultText(result);
   return (
-    <section className={`recording-bar${troubled ? " troubled" : ""}`} aria-label="録音の結果">
-      <output className="recording-title">{title}</output>
-      <span className="recording-notes">{notes.join(" · ")}</span>
+    <>
       <OpButton
         operation="takes_open"
         aria-label="録ったテイクの一覧"
@@ -75,6 +80,6 @@ function Result({ result, takes }: { result: TakeResult; takes: TakeActions }) {
       >
         ×
       </OpButton>
-    </section>
+    </>
   );
 }

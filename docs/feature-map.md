@@ -626,10 +626,10 @@
 | Workspace › Overlays › AssetsDialog › Dialog › AssetEntry | button | `<asset>.wav を差し替える` | 音声ファイルの一覧でクリック | `asset_locate` |
 | Workspace › Overlays › AssetsDialog › Dialog | button | `中身を確かめる` | 音声ファイルの一覧でクリック | `asset_verify` |
 | Workspace › Overlays › AssetsDialog › Dialog | button | `閉じる (Esc)` | 音声ファイルの一覧でクリック | — (画面の中だけ) |
-| Workspace › Overlays › TakesDialog › Dialog › Rows › Take | button | `<track> › <scene> (2026-12-24 22:30 · 6.3 秒 · モノラル · クリップにしていない) をスロットに入れる` | 録ったテイクの一覧でクリック | `take_recover` `take_list` |
-| Workspace › Overlays › TakesDialog › Dialog › Rows › Take › Discard | button | `<track> › <scene> (2026-12-24 22:30 · 6.3 秒 · モノラル · クリップにしていない) を捨てる` | 録ったテイクの一覧でクリック | — (画面の中だけ) |
-| Workspace › Overlays › TakesDialog › Dialog › Rows › Take | button | `<track> › <scene> (2026-12-24 21:30 · 4.2 秒 · モノラル · クリップにした) をスロットに入れる` | 録ったテイクの一覧でクリック | `take_recover` `take_list` |
-| Workspace › Overlays › TakesDialog › Dialog › Rows › Take › Discard | button | `<track> › <scene> (2026-12-24 21:30 · 4.2 秒 · モノラル · クリップにした) を捨てる` | 録ったテイクの一覧でクリック | — (画面の中だけ) |
+| Workspace › Overlays › TakesDialog › Dialog › Rows › Take | button | `2026-12-24 22:30:00 · <track> › <scene> をスロットに入れる` | 録ったテイクの一覧でクリック | `take_recover` `take_list` |
+| Workspace › Overlays › TakesDialog › Dialog › Rows › Take › Discard | button | `2026-12-24 22:30:00 · <track> › <scene> を捨てる` | 録ったテイクの一覧でクリック | — (画面の中だけ) |
+| Workspace › Overlays › TakesDialog › Dialog › Rows › Take | button | `2026-12-24 21:30:00 · <track> › <scene> をスロットに入れる` | 録ったテイクの一覧でクリック | `take_recover` `take_list` |
+| Workspace › Overlays › TakesDialog › Dialog › Rows › Take › Discard | button | `2026-12-24 21:30:00 · <track> › <scene> を捨てる` | 録ったテイクの一覧でクリック | — (画面の中だけ) |
 | Workspace › Overlays › TakesDialog › Dialog › Rows › Discard | button | `00000000000000d0.4 を捨てる` | 録ったテイクの一覧でクリック | — (画面の中だけ) |
 | Workspace › Overlays › TakesDialog › Dialog | button | `閉じる (Esc)` | 録ったテイクの一覧でクリック | — (画面の中だけ) |
 | Workspace › Overlays › TakesDialog › Ask › Dialog | button | `戻る` | テイクを捨てるときクリック | — (画面の中だけ) |
