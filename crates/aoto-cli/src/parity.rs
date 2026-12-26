@@ -416,6 +416,25 @@ fn command_arguments(command: &Command) -> Vec<String> {
             ("clip-set", vec![s(track), s(scene), name.clone()])
         }
         Command::ClipClear { track, scene } => ("clip-clear", vec![s(track), s(scene)]),
+        Command::ClipMove {
+            track,
+            scene,
+            to_track,
+            to_scene,
+        } => (
+            "clip-move",
+            vec![s(track), s(scene), s(to_track), s(to_scene)],
+        ),
+        Command::ClipCopy {
+            track,
+            scene,
+            to_track,
+            to_scene,
+        } => (
+            "clip-copy",
+            vec![s(track), s(scene), s(to_track), s(to_scene)],
+        ),
+        Command::ClipDuplicate { track, scene } => ("clip-duplicate", vec![s(track), s(scene)]),
         Command::ClipSetLength {
             track,
             scene,
@@ -911,7 +930,7 @@ fn cli(target: &[&str], arguments: &[String]) -> Cli {
     let words = std::iter::once("aoto")
         .chain(target.iter().copied())
         .chain(arguments.iter().map(String::as_str));
-    Cli::try_parse_from(words).unwrap_or_else(|error| {
+    cli_from(words).unwrap_or_else(|error| {
         panic!(
             "CLI が読めない書き方です: {arguments:?}\n{error}\n\
              crates/aoto-cli/src/parity.rs の arguments / command_arguments を、CLI の書き方に合わせてください。"
@@ -2012,6 +2031,50 @@ fn table() -> Vec<(Request, bool)> {
             chance_b: 0,
         }),
         ok(Command::ClipClearFollow { track, scene: clip }),
+        // 下のスロットへ写し、移し、もとへ戻す。下にシーンが無ければ、複製できない。
+        no(Command::ClipDuplicate { track, scene: clip }),
+        ok(Command::SceneAdd {
+            name: "Below".to_owned(),
+        }),
+        ok(Command::ClipDuplicate { track, scene: clip }),
+        no(Command::ClipCopy {
+            track,
+            scene: clip,
+            to_track: track,
+            to_scene: 2.into(),
+        }),
+        ok(Command::ClipClear {
+            track,
+            scene: 2.into(),
+        }),
+        ok(Command::ClipCopy {
+            track,
+            scene: clip,
+            to_track: track,
+            to_scene: 2.into(),
+        }),
+        no(Command::ClipMove {
+            track,
+            scene: clip,
+            to_track: track,
+            to_scene: 2.into(),
+        }),
+        ok(Command::ClipClear {
+            track,
+            scene: 2.into(),
+        }),
+        ok(Command::ClipMove {
+            track,
+            scene: clip,
+            to_track: track,
+            to_scene: 2.into(),
+        }),
+        ok(Command::ClipMove {
+            track,
+            scene: 2.into(),
+            to_track: track,
+            to_scene: 1.into(),
+        }),
         ok(Command::FollowSetSeed { seed: 7 }),
         no(Command::SceneLaunch { scene: 99.into() }),
         ok(Command::TransportStop),
@@ -2323,7 +2386,7 @@ fn every_variant_runs_at_least_once_from_the_cli_with_the_same_bytes_on_disk() {
         }
     }
     // render は依頼ではない (`show` で見せてもらって、CLI が書き出す)。
-    let every: BTreeSet<String> = Cli::command()
+    let every: BTreeSet<String> = roomy(Cli::command)
         .get_subcommands()
         .map(|sub| sub.get_name().to_owned())
         .filter(|name| name != "render")
@@ -2752,7 +2815,7 @@ fn a_result_that_is_no_longer_kept_is_reported_with_its_kind_and_what_is_known()
 #[test]
 fn the_help_states_the_exit_codes_and_what_a_file_document_id_identifies() {
     use clap::CommandFactory;
-    let help = Cli::command().render_long_help().to_string();
+    let help = roomy(Cli::command).render_long_help().to_string();
     for said in [
         "終了コード",
         "3  (--live) 結果が分からない (\"kind\":\"outcome_unknown\")",
@@ -2929,7 +2992,7 @@ fn what_show_prints_can_be_expected_by_the_next_command_on_the_app_and_on_a_file
                 .expect_err("nothing to expect");
             assert!(error.contains("--expected-document"), "{error}");
         }
-        let unreadable = Cli::try_parse_from(["aoto", "--expected-document", "mine", "undo"])
+        let unreadable = cli_from(["aoto", "--expected-document", "mine", "undo"])
             .expect_err("not a document id")
             .to_string();
         assert!(

@@ -97,7 +97,8 @@ fn before_devices(value: &mut Value) {
     }
 }
 
-/// 版 4 までのファイルには書けない編集: チェーンの並びやバイパス、ミキサー、トランスポートと起動の設定、MIDI の割り当てを変える。
+/// 版 4 までのファイルには書けない編集: チェーンの並びやバイパス、ミキサー、トランスポートと起動の設定、MIDI の割り当てを変える、
+/// クリップを別のトラックへ移す (その版の履歴の検査は、クリップの入っているトラックが変わることを許さない)。
 fn needs_a_newer_version(command: &Command) -> bool {
     aoto_core::strategies::needs_the_sampler(command)
         || aoto_core::strategies::needs_audio_clips(command)
@@ -123,6 +124,7 @@ fn needs_a_newer_version(command: &Command) -> bool {
                 | Command::ClipSetLaunchQuantize { .. }
                 | Command::ClipSetFollow { .. }
                 | Command::ClipClearFollow { .. }
+                | Command::ClipMove { .. }
                 | Command::DeviceInsert { .. }
                 | Command::DeviceRemove { .. }
                 | Command::DeviceMove { .. }

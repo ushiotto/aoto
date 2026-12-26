@@ -1165,6 +1165,28 @@ fn main() -> ExitCode {
     }
 }
 
+/// `main` のスレッドと同じ大きさ (8 MB) のスタックで動かす。最適化しないビルドの clap は、サブコマンドの数だけスタックを使い、
+/// テストのスレッド (2 MB) には収まらない。
+#[cfg(test)]
+fn roomy<T: Send>(work: impl FnOnce() -> T + Send) -> T {
+    std::thread::scope(|scope| {
+        let thread = std::thread::Builder::new().stack_size(8 << 20);
+        let thread = thread.spawn_scoped(scope, work).expect("a thread");
+        thread
+            .join()
+            .unwrap_or_else(|panic| std::panic::resume_unwind(panic))
+    })
+}
+
+/// 書かれた語を、CLI として読む。
+#[cfg(test)]
+fn cli_from<W: Into<std::ffi::OsString>>(
+    words: impl IntoIterator<Item = W>,
+) -> Result<Cli, clap::Error> {
+    let words: Vec<std::ffi::OsString> = words.into_iter().map(Into::into).collect();
+    roomy(|| Cli::try_parse_from(words))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1172,7 +1194,7 @@ mod tests {
     use clap::CommandFactory;
 
     fn parse(args: &[&str]) -> Action {
-        Cli::try_parse_from(std::iter::once("aoto").chain(args.iter().copied()))
+        cli_from(std::iter::once("aoto").chain(args.iter().copied()))
             .expect("parse")
             .action
     }
@@ -1204,8 +1226,8 @@ mod tests {
 
     #[test]
     fn cli_definition_is_valid() {
-        Cli::command().debug_assert();
-        command().debug_assert();
+        roomy(Cli::command).debug_assert();
+        roomy(command).debug_assert();
     }
 
     /// パラメータの範囲・単位・既定値は、`aoto_core` の表 1 つから来る。ヘルプ・コマンドの検査・`show` の一覧が
@@ -1507,7 +1529,7 @@ mod tests {
             Some("aoto"),
             "`aoto` で始まっていません: {line}"
         );
-        let cli = Cli::try_parse_from(&words).unwrap_or_else(|error| {
+        let cli = cli_from(&words).unwrap_or_else(|error| {
             panic!(
                 "画面に出る行を CLI が読めません: {line}\n{error}\n\
                  apps/desktop/src/logic/cli.ts の POSITIONALS (引数の並び) を \
@@ -1550,7 +1572,7 @@ mod tests {
             seen.insert(name);
         }
         // render は画面に無い (書き出すだけで、アプリの状態を変えない)。
-        let missing: Vec<String> = Cli::command()
+        let missing: Vec<String> = roomy(Cli::command)
             .get_subcommands()
             .map(|sub| sub.get_name().to_owned())
             .filter(|name| name != "render" && !seen.contains(name))
@@ -1589,7 +1611,7 @@ mod tests {
             &["save", "--overwrite", "sha256:abc:1", "song.aoto"],
         ] {
             let args = std::iter::once("aoto").chain(bad.iter().copied());
-            assert!(Cli::try_parse_from(args).is_err(), "{bad:?}");
+            assert!(cli_from(args).is_err(), "{bad:?}");
         }
         assert_eq!(
             parse(&["open", "song.aoto"]),
@@ -1813,7 +1835,7 @@ mod tests {
         assert!(undone["tracks"][0]["clips"][0].is_null(), "{undone}");
         for half in ["--track", "--scene"] {
             let line = ["aoto", "asset-import", &*tone, half, "1"];
-            assert!(Cli::try_parse_from(line).is_err(), "{half}");
+            assert!(cli_from(line).is_err(), "{half}");
         }
     }
 
@@ -2195,7 +2217,7 @@ mod tests {
                         .replace("<SCENE>", "1")
                         .replace("<TRACK>", "1")
                         .replace("<out.wav>", "out.wav");
-                    let cli = Cli::try_parse_from(words.split_whitespace())
+                    let cli = cli_from(words.split_whitespace())
                         .unwrap_or_else(|error| panic!("{at} を CLI が読めません: {error}\n{FIX}"));
                     let Action::Render { scene, clip, .. } = &cli.action else {
                         panic!("{at} は render ではありません");
@@ -2271,7 +2293,7 @@ mod tests {
 
     /// `aoto` に続く語から、依頼を作る (`input` は標準入力)。
     fn request_of(args: &[&str], input: &str) -> Result<Request, String> {
-        let cli = Cli::try_parse_from(std::iter::once("aoto").chain(args.iter().copied()))
+        let cli = cli_from(std::iter::once("aoto").chain(args.iter().copied()))
             .map_err(|error| error.to_string())?;
         request(&cli, input.as_bytes()).map_err(|error| error.to_string())
     }
@@ -2380,8 +2402,8 @@ mod tests {
         let path = std::env::temp_dir().join(format!("aoto-batch-{}.aoto", std::process::id()));
         let _ = std::fs::remove_file(&path);
         let run_on_file = |args: &[&str]| {
-            let mut cli = Cli::try_parse_from(std::iter::once("aoto").chain(args.iter().copied()))
-                .expect("parse");
+            let mut cli =
+                cli_from(std::iter::once("aoto").chain(args.iter().copied())).expect("parse");
             cli.project.clone_from(&path);
             run(&cli)
         };
@@ -2453,7 +2475,7 @@ mod tests {
             &["scene-launch", "clip:1"],
             &["clip-launch", "1", "id:"],
         ] {
-            let error = Cli::try_parse_from(std::iter::once("aoto").chain(bad.iter().copied()))
+            let error = cli_from(std::iter::once("aoto").chain(bad.iter().copied()))
                 .expect_err("accepted")
                 .to_string();
             assert!(error.contains("id:<n>"), "{error}");
@@ -2493,7 +2515,7 @@ mod tests {
         assert!(error.to_string().contains("master"), "{error}");
         std::fs::remove_file(&path).expect("clean up");
         let help = |name: &str| {
-            let mut cli = Cli::command();
+            let mut cli = roomy(Cli::command);
             let found = cli.find_subcommand_mut(name).expect("command");
             found.render_long_help().to_string()
         };
@@ -2584,7 +2606,7 @@ mod tests {
         let project = directory.join("song.aoto");
         let aoto = |args: &[&str]| {
             let named = ["aoto", "--project", project.to_str().expect("path")];
-            let cli = Cli::try_parse_from(named.into_iter().chain(args.iter().copied()));
+            let cli = cli_from(named.into_iter().chain(args.iter().copied()));
             let answer = run(&cli.expect("parse")).expect("ok");
             serde_json::from_str::<serde_json::Value>(&answer).expect("json")["cut_clips"].clone()
         };
