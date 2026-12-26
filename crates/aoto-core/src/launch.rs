@@ -6,6 +6,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::follow::FollowAction;
+use crate::ids::ClipId;
 use crate::time::{Beats, Grid};
 
 /// 鳴っているクリップの頭が、曲のどこにあるか (tick)。クリップの中の位置は `曲の拍 - 頭` で、クリップの長さごとに回る。
@@ -194,6 +195,22 @@ pub struct ClipLaunchSettings {
 }
 
 impl ClipLaunchSettings {
+    /// クリップ `from` のこの設定を、クリップ `to` に付けるときの設定。自分を名指ししていたところは `to` を指す。
+    /// ほかのクリップの名指しは、同じトラックの中 (`same_track`) でだけ残る。
+    pub(crate) fn renamed(self, from: ClipId, to: ClipId, same_track: bool) -> Self {
+        let find = |clip| {
+            if clip == from {
+                Some(to)
+            } else {
+                same_track.then_some(clip)
+            }
+        };
+        Self {
+            follow: self.follow.map(|follow| follow.renamed(find)),
+            ..self
+        }
+    }
+
     /// 書き換えられた項目の集まり (1 ビットが 1 つの項目)。
     pub(crate) fn differing(self, other: Self) -> u16 {
         let Self {

@@ -30,6 +30,8 @@ async function grabNote(prepare: () => void = () => {}) {
   const user = await renderApp();
   await user.click(screen.getByRole("button", { name: "Bass シーン1 Clip 1" }));
   await screen.findByRole("button", { name: /拍目のノート。/u });
+  // スロットを押したときのもの (クリップも運べるので、つかむ) は、数えない。
+  setPointerCapture.mockClear();
   prepare();
   vi.spyOn(Element.prototype, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, 320, 192));
   down(theNote(), 25, 100);

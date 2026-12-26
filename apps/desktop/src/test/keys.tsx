@@ -9,11 +9,13 @@ export function Keys({ children }: { children: ReactNode }) {
   useKeyboard({
     view: null,
     selected: null,
+    lifted: null,
     modal: false,
     preferences: false,
     run: nothing,
     runFile: nothing,
     select: nothing,
+    lift: nothing,
     showPreferences: nothing,
     showShortcuts: nothing,
   });

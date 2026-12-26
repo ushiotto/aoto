@@ -1,6 +1,18 @@
 // セッションのマス目 (トラック × シーン) と、そこで選ぶ・鳴らす操作。DOM に依存しない。
 // 「どれか」は ID で決める。並びの位置は、表示する番号にだけ使う。
-import type { Asset, Clip, Host, Project, Scene, SceneId, SlotState, Track, TrackId, TrackRole } from "../types";
+import type {
+  Asset,
+  Clip,
+  ClipId,
+  Host,
+  Project,
+  Scene,
+  SceneId,
+  SlotState,
+  Track,
+  TrackId,
+  TrackRole,
+} from "../types";
 import type { Intent, ScreenCommand } from "./action";
 import { hasClips, takesNotes } from "./clips";
 
@@ -48,24 +60,48 @@ export function isSelected(selected: Slot | null, track: Track, scene: Scene): b
   return selected?.track === track.id && selected.scene === scene.id;
 }
 
+/** スロット `at` のトラックと中身。トラックかシーンが、もう無ければ null。 */
+export function slotAt(project: Project, at: Slot): { track: Track; slot: SlotView } | null {
+  const track = project.tracks.find((candidate) => candidate.id === at.track);
+  const slot = track && slotsOf(track, project.scenes).find(({ scene }) => scene.id === at.scene);
+  return track && slot ? { track, slot } : null;
+}
+
+/** クリップ `clip` のあるスロット。もう無ければ null。 */
+export function slotOf(project: Project, clip: ClipId): Slot | null {
+  for (const track of project.tracks) {
+    const scene = project.scenes[track.clips.findIndex((one) => one?.id === clip)];
+    if (scene) return { track: track.id, scene: scene.id };
+  }
+  return null;
+}
+
+/** スロットの名前を、要素に書く属性 (ドラッグが、ポインターの下のスロットを読む)。 */
+export const SLOT_ATTRIBUTE = "data-slot";
+export const slotAttribute = ({ track, scene }: Slot): { [SLOT_ATTRIBUTE]: string } => ({
+  [SLOT_ATTRIBUTE]: `${track}/${scene}`,
+});
+/** 属性に書いたスロットの名前を読む。スロットの名前でなければ null。 */
+export function parseSlot(name: string | null | undefined): Slot | null {
+  const [, track, scene] = /^(\d+)\/(\d+)$/u.exec(name ?? "") ?? [];
+  return track === undefined || scene === undefined ? null : { track: Number(track), scene: Number(scene) };
+}
+
 /**
  * 選ばれているスロットのトラックとクリップ。トラックかシーンがなくなっていたら、またはスロットが空なら null
  * (CLI が消したあと、消えたものを編集しない)。
  */
 export function openClip(project: Project, selected: Slot | null): { track: Track; clip: Clip } | null {
-  if (selected === null) return null;
-  const track = project.tracks.find((candidate) => candidate.id === selected.track);
-  const slot = track && slotsOf(track, project.scenes).find(({ scene }) => scene.id === selected.scene);
-  return track && slot?.clip ? { track, clip: slot.clip } : null;
+  const at = selected && slotAt(project, selected);
+  return at?.slot.clip ? { track: at.track, clip: at.slot.clip } : null;
 }
 
 /**
  * 選ばれている、オーディオトラックの空のスロット: 音声ファイルを置けるところ。クリップがある・ほかのトラック・もう無いなら null。
  */
 export function openEmpty(project: Project, selected: Slot | null): { track: Track; slot: SlotView } | null {
-  const track = project.tracks.find((candidate) => candidate.id === selected?.track);
-  const slot = track && slotsOf(track, project.scenes).find(({ scene }) => scene.id === selected?.scene);
-  return track?.role === "audio" && slot?.clip === null ? { track, slot } : null;
+  const at = selected && slotAt(project, selected);
+  return at?.track.role === "audio" && at.slot.clip === null ? at : null;
 }
 
 /** 下の欄が見せているもの: 選ばれているクリップか、音声ファイルを置ける空のスロット。どちらも無ければ空。 */
@@ -121,9 +157,9 @@ export function clipClick(
 export const createClip =
   (at: Slot): Intent =>
   (project) => {
-    const track = project.tracks.find((candidate) => candidate.id === at.track);
-    const slot = track && slotsOf(track, project.scenes).find(({ scene }) => scene.id === at.scene);
-    if (track === undefined || slot === undefined || slot.clip !== null || !takesNotes(track)) return null;
+    const found = slotAt(project, at);
+    if (found?.slot.clip !== null || !takesNotes(found.track)) return null;
+    const { track, slot } = found;
     return { type: "clip_set", track: { id: track.id }, scene: { id: slot.scene.id }, name: `Clip ${slot.number}` };
   };
 

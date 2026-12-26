@@ -28,7 +28,7 @@ const focus = (overrides: Partial<Focus> = {}): Focus => ({
   local: [],
   ...overrides,
 });
-const STATE = { view: null, selected: null };
+const STATE = { view: null, selected: null, lifted: null };
 
 const op = (id: string, overrides: Partial<Operation>): Operation => ({
   id,
@@ -40,7 +40,8 @@ const op = (id: string, overrides: Partial<Operation>): Operation => ({
   ...overrides,
 });
 const TABLE = [
-  op("everywhere", { chords: [cmd("k")] }),
+  op("everywhere", { chords: [cmd("k")], typing: true }),
+  op("not_while_typing", { chords: [cmd("d")] }),
   op("grid_only", { chords: [key("x")], areas: ["grid"] }),
   op("roll_only", { chords: [key("x")], areas: ["roll"] }),
   op("dialog_only", { chords: [key("Tab")], areas: ["dialog"] }),
@@ -128,6 +129,11 @@ test("a key the focused field keeps resolves to nothing, in every area", () => {
     expect(idOf(press("x"), focus({ area, field: "text" })), area).toBeNull();
     expect(idOf(press("r"), focus({ area, field: "text" })), area).toBeNull();
     expect(idOf(press("k", { metaKey: true }), focus({ area, field: "text" })), area).toBe("everywhere");
+    // 欄が使わないキーでも、欄の中で効くと書いていなければ、効かない。
+    for (const field of ["text", "select"] as const) {
+      expect(idOf(press("d", { metaKey: true }), focus({ area, field })), area).toBeNull();
+    }
+    expect(idOf(press("d", { metaKey: true }), focus({ area, field: "button" })), area).toBe("not_while_typing");
   }
 });
 

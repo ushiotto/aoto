@@ -119,6 +119,8 @@ PR を squash マージした commit の中身 (git の tree) は、PR の `desk
 | 画面は、断りの種類ごとの反応を決めている (文面を読まない) | `src/logic/refusal.ts` の `HANDLING` (種類を足すと型が通らない)、`src-tauri/src/tests.rs` の `the_window_is_told_the_kind_of_a_refusal_and_a_stale_request_changes_nothing` | 2 |
 | 画面は「どれか」を ID で持つ (選択・ドラッグ・送る Command)。つかんでいたものが消えたら・動かされたら、何も送らずにやめる | 型 `ScreenCommand` (番号で指すと `tsc` が通らない。`src/logic/action.test.ts`)、`src/test/scope.test.ts`、lint `aoto/no-position-identity` (key・比較・添字)、`src/test/appScope.test.tsx` | 1 |
 | 画面のドラッグは、どれも、離したときだけ確定する。窓がうしろに回った・ポインターを失った・Escape・ダイアログの終わり方は、掴むフック 1 つが受け持つ | lint `aoto/no-raw-drag` (`src/hooks/usePointerHold.ts` のほかで、ポインターの動きを聞くと落ちる)、フックの引数 (`HoldEvents` の `lost` と `cancel` を書かないと型が通らない)、`src/test/noteHold.test.tsx`、`appHeld.test.tsx`、`appChain.test.tsx` | 2 |
+| クリップのドラッグが送るのは、離す直前に印と読み上げで見せていたことだけ。5 px 動く前の押しもやめられ、やめた押しは起動しない | `src/test/appClipStill.test.tsx`、`src/logic/clipMoves.test.ts` | 3 |
+| 入力欄・選択欄にフォーカスがあるあいだは、`typing: true` と書いた操作のキーしか効かない | `src/logic/keymapTyping.test.ts` (表のすべての行) | 3 |
 | 画面の部品が持つ編集中の状態は、文書が替わると消える | 部品はすべて `<Workspace key={view.document}>` の下 (`src/test/scope.test.ts`)、`src/test/appScope.test.tsx` | 2 |
 | 答えを待たずに続けた相対的な操作は積み重なる (＋ 3 回で 3 つ進む)。新しい表示を見て押した操作は、その表示を前提にする | `Intent` (`src/logic/action.ts`)、`src/logic/outbox.test.ts`、`src/test/appRace.test.tsx` | 3 |
 | つまみのドラッグは、まだ送っていない値を最新の 1 つにまとめる。保存・停止・Undo・ほかの操作はまたがない | `src/logic/outboxReplace.test.ts`、`src/test/appTurn.test.tsx` | 3 |
@@ -158,6 +160,7 @@ PR を squash マージした commit の中身 (git の tree) は、PR の `desk
 | 別のプロジェクトに切り替えたとき、前のプロジェクトのトラックの音の状態を引き継がない | 計画が文書の世代を持つ (渡さないと作れない)。`aoto-engine/tests/render.rs` の `another_document_with_the_same_track_id_does_not_inherit_the_filter_state` | 1 / 3 |
 | ファイルの ID は重ならず、配った範囲に収まる | `aoto-file/tests/validation.rs` の `ids_that_commands_could_not_have_produced_are_refused` | 3 |
 | トラックの音の状態 (フィルターなど) は、トラックを消しても別のトラックに渡らない | `aoto-engine/tests/render.rs` の `removing_a_track_does_not_hand_its_filter_state_to_the_next_track` ほか | 3 |
+| CLI の定義とヘルプは、1 MB のスタックで組み立てられる (最適化しないビルドの clap は、enum 1 つのサブコマンドを 1 つの関数で組み立てる。`Command` を組に分けてある) | `aoto-cli` の `the_whole_cli_is_built_and_read_in_a_small_stack` | 3 |
 | ファイルの形を変えたら版を上げる (手順と見本を足す)。古いファイルは開け続ける | `aoto-file/tests/format.rs` (見本が読めなくなる / `every_version_has_a_fixture`) | 3 |
 | 手順は版 0 から抜けなく並ぶ | `aoto-file/src/migrations/mod.rs` の `the_chain_has_no_gap` | 3 |
 | 新しい版のファイルを開かない。知らない項目を読み飛ばさない | `aoto-file/tests/format.rs` | 3 |
@@ -240,6 +243,9 @@ PR を squash マージした commit の中身 (git の tree) は、PR の `desk
 | レート変換の通過域・阻止域と往復誤差 | `aoto-audiofile/tests/resample.rs` | 3 |
 | オーディオクリップのどのフレームも、定義から書いた式の位置を読む: 44.1 から 192 kHz、別のレートのファイル、±24 半音、区間の終わり、ループ、周の終わり。元の高さなら 1 ビットも変わらない | `aoto-engine/tests/audio_clips.rs` の `every_frame_reads_the_place_the_definition_says` / `an_unchanged_clip_plays_the_file_bit_for_bit_from_the_exact_frame` | 3 |
 | オーディオクリップの起動・頭出し・取り替え・停止・鳴らしながらの変更に段差がなく、テンポを変えても音は変わらず、ブロックの切り方と中身の同じ計画で変わらない | `aoto-engine/tests/audio_clips.rs` | 3 |
+| クリップは空のスロットにだけ移り・写り・複製でき、どれも Undo 1 回で戻る。移しても同じ ID、写しは新しい ID。名指しのフォローアクションは、いないクリップを指さない | `aoto-core/tests/clip_moves.rs`、性質テスト (`strategies::relocation`)、`aoto-file/tests/clip_moves.rs` | 3 |
+| 同じトラックの中で移したクリップは 1 ビットも変わらず鳴り続け、別のトラックへ移したクリップは消したのと同じに止まる。写しはもとと同じ音 | `aoto-engine/tests/clip_moves.rs` | 3 |
+| 運んでいるあいだに、クリップか行き先が消えた・埋まった・番号がずれた・文書が替わったら、違うスロットには落ちない | `apps/desktop/src/test/appClipMoves.test.tsx`、`appClipPaste.test.tsx`、`src/logic/clipMoves.test.ts`、`clipPremise.test.ts` | 3 |
 | クリップの中身とトラックの役割が合わないコマンド・ファイル・履歴は、何も変えずに断る | `aoto-core/tests/audio_clips.rs`、`aoto-file/tests/audio_clips.rs` | 3 (両方を持つクリップは 1) |
 | サンプラーが、元の高さではファイルどおりに鳴り、移調の雑音・つなぎめ・途中から鳴らす・計画の取り替えが、決めたとおり | `aoto-engine/tests/sampler.rs` | 3 |
 | 鳴っている音のメモリを、音声スレッドで解放しない・借りているあいだ手放さない | `aoto-pcm` (`Shelf` の性質テスト)、`aoto-engine/tests/realtime.rs` | 1・3 |

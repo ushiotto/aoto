@@ -1553,6 +1553,7 @@ proptest::proptest! {
     ) {
         // 版 3 のトラックは、決まった 5 つのデバイスぶんの項目しか持てない。チェーンの並びとミキサーを変えるコマンドと、
         // 音声ファイルのコマンド (版 9 から) は使わない。
+        // クリップを別のトラックへ移す編集も、その版にはなかった。
         let reshapes = |command: &Command| aoto_core::strategies::needs_the_sampler(command) || aoto_core::strategies::needs_audio_clips(command) || matches!(
             command,
             Command::ReturnAdd { .. }
@@ -1580,6 +1581,7 @@ proptest::proptest! {
                 | Command::ClipSetLaunchQuantize { .. }
                 | Command::ClipSetFollow { .. }
                 | Command::ClipClearFollow { .. }
+                | Command::ClipMove { .. }
                 | Command::TrackSetMix { .. }
                 | Command::TrackSetMute { .. }
                 | Command::TrackSetSolo { .. }

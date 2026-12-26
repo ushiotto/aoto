@@ -58,3 +58,30 @@ test("a note clip has no sound to edit", () => {
     expect(checkedRequest([edit], view({ project: notes }), view({ project: notes })), edit.type).toBeNull();
   }
 });
+
+/** Bass (10) の Clip (50) を、Drums (11) の 2 つめのスロットへ。 */
+const TO = { track: { id: 10 }, scene: { clip: 50 }, to_track: { id: 11 }, to_scene: { id: 2 } };
+const bass = track({ clips: [clip({ id: 50 }), null] });
+const drums = (clips: Project["tracks"][number]["clips"] = [null, null]) =>
+  project({ tracks: [bass, track({ id: 11, name: "Drums", clips })] });
+const goes = (now: Project, command: SentCommand) =>
+  checkedRequest([command], view({ project: drums() }), view({ project: now, revision: 7 })) !== null;
+
+test.each(["clip_move", "clip_copy"] as const)("%s goes only into a slot that is still as it was seen", (type) => {
+  expect(goes(drums(), { type, ...TO })).toBe(true);
+  // 別のスロットが埋まっても、行き先は同じ。
+  expect(goes(drums([clip({ id: 90 }), null]), { type, ...TO })).toBe(true);
+  const gone: [string, Project][] = [
+    ["filled", drums([null, clip({ id: 90 })])],
+    ["no track", project({ tracks: [bass] })],
+    ["no scene", { ...drums(), scenes: drums().scenes.slice(0, 1) }],
+    ["no clip", project({ tracks: [track({ clips: [null, null] }), track({ id: 11, clips: [null, null] })] })],
+  ];
+  for (const [name, now] of gone) expect(goes(now, { type, ...TO }), name).toBe(false);
+});
+
+test("a duplicate goes wherever there is room: the app picks the slot", () => {
+  const { track: at10, scene } = TO;
+  const full = project({ tracks: [track({ clips: [clip({ id: 50 }), clip({ id: 90 })] })] });
+  expect(goes(full, { type: "clip_duplicate", track: at10, scene })).toBe(true);
+});

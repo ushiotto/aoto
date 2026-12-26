@@ -14,7 +14,7 @@ export interface Session
     SessionState,
     Pick<
       DocumentSession,
-      "run" | "grasp" | "showChain" | "runFile" | "chooseClose" | "chooseConflict" | "recoveries" | "select"
+      "run" | "grasp" | "showChain" | "runFile" | "chooseClose" | "chooseConflict" | "recoveries" | "select" | "lift"
     > {
   /**
    * 音声の設定の操作。音声は文書の外にあるので、知らせを受け取りはじめるのも、状態を読むのも、ここで 1 度だけ
@@ -54,11 +54,13 @@ export function useSession(): Session {
   useKeyboard({
     view: session.view,
     selected: session.selected,
+    lifted: session.lifted,
     modal,
     preferences: session.preferences,
     run: session.run,
     runFile: session.runFile,
     select: session.select,
+    lift: session.lift,
     showPreferences: sound.show,
     showShortcuts,
   });
