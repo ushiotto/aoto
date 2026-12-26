@@ -10,6 +10,8 @@ import { deleteNote, moveSelection, nudgeNote } from "./keyActions";
 import { KNOB_COMMANDS, nudgeDevice, nudgeParam, resetFocused } from "./chainKeys";
 import { CLIP_KEYS } from "./keymapClips";
 import { KEYLESS } from "./keyless";
+import { LANE_KEYS } from "./keymapLane";
+import { local } from "./localOps";
 import {
   ARROWS,
   cmd,
@@ -19,24 +21,14 @@ import {
   key,
   resolveIn,
   shiftCmd,
-  type Context,
   type Focus,
   type KeyState,
-  type LocalOp,
   type Operation,
   type Press,
   type Resolved,
-  type UiOp,
 } from "./keyPress";
 import { REDO, UNDO } from "./trackCommands";
 import { TOGGLE } from "./transport";
-
-const local =
-  (...ops: readonly LocalOp[]) =>
-  ({ focus }: Context): UiOp | null => {
-    const op = ops.find((candidate) => focus.local.includes(candidate));
-    return op === undefined ? null : { type: "local", op };
-  };
 
 const PANEL = "欄を開け閉めするだけで、アプリの状態は変えない";
 const PART = "部品が持つ編集中の状態 (確認・入力の途中・ドラッグ) を動かすだけで、アプリには何も送らない";
@@ -106,6 +98,7 @@ const TABLE = [
     repeat: true,
     produces: { kind: "actions", commands: ["note_move"], build: nudgeNote },
   },
+  ...LANE_KEYS,
   {
     id: "param_step",
     label: "フォーカスのあるつまみを 1 刻み動かす (EQ のハンドルは、←→ 周波数、↑↓ ゲイン)",

@@ -27,6 +27,8 @@ export interface Gesture {
    * すぐに同じつまみを掴み直しても別のジェスチャー。ボタンやキーで動かしたものは null (間の長さで区切る)。
    */
   grip: string | null;
+  /** 選んだものを動かしているなら、その選択 (src/logic/action.ts の `Steps`)。替わったら、続きにしない。 */
+  within?: object;
 }
 
 /**
@@ -99,11 +101,12 @@ export const STEPPED: Readonly<Record<SentCommand["type"], "steps" | "playback" 
   clip_set_loop_enabled: "once",
   clip_set_sound: "steps",
   follow_set_seed: "playback",
-  // エンベロープは、まだ画面からは送らない (src/cliOnly.ts)。線の点を続けて動かすときのまとめ方は、画面を作るとき (#50 の C) に選ぶ。
-  envelope_set: "once",
+  // エンベロープの点: 矢印で続けて動かすと、同じ点のあいだはまとまる ({@link gestureTarget})。ドラッグ 1 回は、離したときの 1 つだけ
+  // (src/logic/action.ts の `Alone`)。
+  envelope_set: "steps",
   envelope_clear: "once",
   envelope_set_point: "once",
-  envelope_move_point: "once",
+  envelope_move_point: "steps",
   envelope_remove_point: "once",
   scene_add: "once",
   scene_launch: "playback",
@@ -134,6 +137,18 @@ const clipName = (scene: Extract<SentCommand, { type: "clip_set_sound" }>["scene
   "clip" in scene ? scene.clip : `scene-${scene.id}`;
 
 /**
+ * エンベロープの、合言葉での名前。1 点を動かすなら、その点の番号も。デバイスの値なら、クリップは書かない (合言葉は 64 文字まで): アプリが
+ * まとめるのは、同じクリップの同じ先が続いたときだけ。
+ */
+function lineName(command: Extract<SentCommand, { type: "envelope_set" | "envelope_move_point" }>): string {
+  const { target } = command;
+  const point = command.type === "envelope_move_point" ? command.point : "";
+  if (target.type === "device_param") return `line:${target.device.id}:${target.param}:${point}`;
+  const name = target.type === "send_level" ? `s${target.to.id}` : target.param;
+  return `line:${clipName(command.scene)}:${name}:${point}`;
+}
+
+/**
  * 続けて動かすと 1 つにまとまる操作なら、その対象 (「テンポ」「ID 1005 のデバイスの gain_db」)。まとまらない操作は null。
  * アプリがまとめるのも、同じデバイスの同じパラメータの書き換えだけ。デバイスの ID は文書の中で 1 つなので、
  * トラックは書かない (合言葉は 64 文字まで)。
@@ -147,6 +162,7 @@ export function gestureTarget(command: SentCommand): string | null {
   if (command.type === "clip_set_region" || command.type === "clip_set_start" || command.type === "clip_set_loop")
     return `${command.type}:${clipName(command.scene)}`;
   if (command.type === "clip_set_sound") return `clip:${clipName(command.scene)}:${command.param}`;
+  if (command.type === "envelope_set" || command.type === "envelope_move_point") return lineName(command);
   if (command.type !== "device_set_param") return "tempo";
   return typeof command.value === "number" ? `param:${command.device.id}:${command.param}` : null;
 }
@@ -178,13 +194,15 @@ export function nextGesture(
   command: SentCommand,
   seen: Believed,
   now: number,
+  within?: object,
 ): Gesture | null {
   const target = gestureTarget(command);
   if (target === null)
     return STEPPED[command.type] === "playback" && previous !== null && previous.grip !== null
       ? previous
       : endGesture(previous);
-  return continued(previous, target, seen, now, null);
+  const next = continued(previous?.within === within ? previous : endGesture(previous), target, seen, now, null);
+  return within === undefined ? next : { ...next, within };
 }
 
 /** `command` に付ける合言葉。まとまらない操作には付けない。 */

@@ -18,6 +18,8 @@ export interface HoldEvents {
   removed?: () => void;
   /** やめる (Escape)。 */
   cancel: () => void;
+  /** 何も掴んでいないポインターが、上を動いた (null なら、離れた)。下のものを読むだけで、何も始めない。 */
+  hover?: (e: Pointer | null) => void;
 }
 
 /** 掴める要素すべてに広げて渡す。 */
@@ -26,6 +28,7 @@ export interface HoldHandlers {
   onPointerUp: (e: Pointer) => void;
   onPointerCancel: (e: Pointer) => void;
   onLostPointerCapture: (e: Pointer) => void;
+  onPointerLeave: (e: Pointer) => void;
 }
 
 export interface PointerHold {
@@ -45,7 +48,7 @@ export interface PointerHold {
  */
 export function usePointerHold(
   dragging: boolean,
-  { move, drop, lost, removed = lost, cancel }: HoldEvents,
+  { move, drop, lost, removed = lost, cancel, hover }: HoldEvents,
 ): PointerHold {
   const held = useRef<{ element: Element; pointerId: number } | null>(null);
   const release = useCallback(() => {
@@ -110,6 +113,7 @@ export function usePointerHold(
     handlers: {
       onPointerMove: (e) => {
         if (ours(e)) move(e);
+        else if (held.current === null) hover?.(e);
       },
       onPointerUp: (e) => {
         if (!ours(e)) return;
@@ -119,6 +123,9 @@ export function usePointerHold(
       },
       onPointerCancel: taken,
       onLostPointerCapture: taken,
+      onPointerLeave: () => {
+        if (held.current === null) hover?.(null);
+      },
     },
   };
 }

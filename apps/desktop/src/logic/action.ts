@@ -88,8 +88,33 @@ export interface Confirmed {
   changed: () => void;
 }
 
-/** 画面の操作 1 つ: 値の決まった Command か、いまの値から決まる {@link Intent} か、つまみの値を決める {@link KnobAction} か、まとめて送る {@link Together} か、{@link Confirmed}。 */
-export type Action = ScreenCommand | KnobAction | Intent | Together | Confirmed;
+/**
+ * これだけで Undo の 1 段になる操作: 離したときに 1 つだけ送るドラッグ、点を消す。直前に同じものを動かしていても (矢印、もう 1 度のドラッグ)、
+ * まとめない。
+ */
+export interface Alone {
+  alone: ScreenCommand | Intent;
+  /** 通らなかった (断られた・送らなかった・行く末が分からない)。 */
+  refused?: () => void;
+}
+
+/**
+ * 続けて動かすと Undo の 1 段にまとまる操作のうち、選んだものを動かすもの。選択 `within` が替わったら、同じものを動かしていても、段を分ける。
+ */
+export interface Steps {
+  steps: Intent;
+  within: object;
+}
+
+/** 画面の操作 1 つ: 値の決まった Command か、いまの値から決まる {@link Intent} か、つまみの値を決める {@link KnobAction} か、まとめて送る {@link Together} か、{@link Alone} か、{@link Steps} か、{@link Confirmed}。 */
+export type Action = ScreenCommand | KnobAction | Intent | Together | Alone | Steps | Confirmed;
+
+/** いまの中身から作る操作か ({@link Intent})。ほかは、押したときに見ていたものを当てにしている。 */
+export const isFromNow = (action: Action): boolean =>
+  typeof action === "function" || "steps" in action || ("alone" in action && typeof action.alone === "function");
+
+/** 動かしている選択 ({@link Steps})。 */
+export const withinOf = (action: Action): object | undefined => ("steps" in action ? action.within : undefined);
 
 /** `project` に対して、その操作が送る Command。無ければ空。 */
 export function commandsOf(action: Action, project: Project): readonly SentCommand[] {
@@ -99,5 +124,7 @@ export function commandsOf(action: Action, project: Project): readonly SentComma
   }
   if ("held" in action) return settingAction(action, project) ?? [];
   if ("confirmed" in action) return [action.confirmed];
+  if ("alone" in action) return commandsOf(action.alone, project);
+  if ("steps" in action) return commandsOf(action.steps, project);
   return "together" in action ? action.together : [action];
 }

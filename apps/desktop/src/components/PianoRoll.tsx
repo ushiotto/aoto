@@ -19,6 +19,9 @@ const HINT = "クリップをクリックすると開きます。空のスロッ
 export function PianoRoll({ view, selected, assets, takes, grasp, run }: Props) {
   // 表示範囲はクリップを開いたときに一度だけ決める。ノートを足すたびに動くと狙いがずれる。
   const [range, setRange] = useState({ key: "", lowest: 36 });
+  // 見せているエンベロープの先。クリップを替えても、同じ先がそのトラックにあれば、続けて見せる。
+  const [shown, show] = useState<string | null>(null);
+  const lanes = { shown, show };
   // 選んだスロットは ID で持つ。トラック・シーン・クリップがなくなっていたら (CLI が消した)、開いていない扱いにする。
   const open = openClip(view.project, selected);
   const key = open ? `${open.track.id}:${open.clip.id}` : "";
@@ -56,7 +59,9 @@ export function PianoRoll({ view, selected, assets, takes, grasp, run }: Props) 
   if (!isNoteClip(clip)) {
     const sound = soundClipIn(view.project, clip.id);
     // クリップの指すアセットは、いつもある (アプリが守る)。
-    return sound && <AudioClipFace key={key} view={view} {...sound} assets={assets} grasp={grasp} run={run} />;
+    return (
+      sound && <AudioClipFace key={key} view={view} {...sound} assets={assets} grasp={grasp} lanes={lanes} run={run} />
+    );
   }
   return (
     <ClipEditor
@@ -64,6 +69,7 @@ export function PianoRoll({ view, selected, assets, takes, grasp, run }: Props) 
       view={view}
       track={track}
       clip={clip}
+      lanes={lanes}
       lowest={range.lowest}
       onShiftOctave={(octaves) => {
         setRange((v) => ({ ...v, lowest: shiftOctave(v.lowest, octaves) }));

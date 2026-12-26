@@ -1,5 +1,6 @@
 import { expect, test } from "vitest";
 import { commandVariants } from "../test/sources";
+import { PARAMETERS } from "../parameters";
 import type { ParamId, ParamValue } from "../types";
 import type { SentCommand } from "./action";
 import { endGesture, GESTURE_WINDOW_MS, gestureTarget, nextGesture, STEPPED, gestureKey } from "./gesture";
@@ -60,7 +61,8 @@ test("only edits of a value are gestures: the app refuses a key on anything else
     .filter(([, kind]) => kind === "steps")
     .map(([variant]) => variant);
   expect(stepped.length).toBeGreaterThan(0);
-  for (const variant of stepped) expect(variant).toMatch(/_set(_|$)/u);
+  // エンベロープの点を動かすのも、値の書き換え。
+  for (const variant of stepped) expect(variant).toMatch(/_set(_|$)|^envelope_move_point$/u);
   expect(new Set(Object.keys(STEPPED))).toEqual(new Set(commandVariants()));
 });
 
@@ -95,6 +97,55 @@ test("a key fits what the app accepts", () => {
   const key = nextGesture(null, widest, at(Number.MAX_SAFE_INTEGER), 0)?.key;
   expect(key).toBe("param:9007199254740991:crush_rate_hz:9007199254740991");
   expect(key?.length).toBeLessThanOrEqual(64);
+});
+
+const line = (change: Partial<Extract<SentCommand, { type: "envelope_move_point" }>> = {}): SentCommand => ({
+  type: "envelope_move_point",
+  track: { id: 1 },
+  scene: { clip: 50 },
+  target: { type: "track_mix", param: "pan" },
+  point: 1,
+  beat: 0,
+  value: 0,
+  ...change,
+});
+
+test("steps on the same point of an envelope are one gesture, another point or another line is not", () => {
+  const send = { type: "send_level", to: { id: 20 } } as const;
+  const cutoff = { type: "device_param", device: { id: 104 }, param: "cutoff_hz" } as const;
+  const names = [
+    line(),
+    line({ point: 2 }),
+    line({ scene: { clip: 51 } }),
+    line({ target: send }),
+    line({ target: cutoff }),
+  ];
+  expect(new Set(names.map((command) => gestureTarget(command))).size).toBe(names.length);
+  expect(gestureTarget(line({ beat: 3, value: 1 }))).toBe(gestureTarget(line()));
+});
+
+test("the same line moved for another selection is another gesture, there and back", () => {
+  const [one, two] = [{}, {}];
+  const first = nextGesture(null, line(), at(12), 1000, one);
+  const same = nextGesture(first, line(), at(13), 1100, one);
+  expect(same?.key).toBe(first?.key);
+  const other = nextGesture(same, line(), at(13), 1200, two);
+  const back = nextGesture(other, line(), at(13), 1300, one);
+  expect(new Set([first, other, back].map((gesture) => gesture?.key)).size).toBe(3);
+  expect(nextGesture(back, line(), at(13), 1400)?.key).not.toBe(back?.key);
+});
+
+test("the key of a point fits what the app accepts, for every parameter and the largest numbers", () => {
+  const id = Number.MAX_SAFE_INTEGER;
+  const targets = [
+    ...PARAMETERS.map(({ id: name }) => ({ type: "device_param", device: { id }, param: name }) as const),
+    { type: "send_level", to: { id } } as const,
+    { type: "track_mix", param: "volume_db" } as const,
+  ];
+  for (const target of targets) {
+    const key = nextGesture(null, line({ scene: { clip: id }, target, point: 4096 }), at(id), 0)?.key;
+    expect(key?.length, key).toBeLessThanOrEqual(64);
+  }
 });
 
 test("a gesture that starts over after a save gets another key, although saving does not advance the revision", () => {

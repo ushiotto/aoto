@@ -1,6 +1,6 @@
 // パラメータの値と、つまみの位置 (0 から 1)・画面の文字との変換。範囲・単位・目盛りは、どれも生成された表 (src/parameters.ts) から読む。
 import type { Unit } from "../types";
-import { clamp, descriptor, gaugeOf, isClipPlace, isDeviceParam, numberRange, type KnobParam } from "./chain";
+import { clamp, descriptor, gaugeOf, isClipPlace, isDeviceParam, numberRange, type Gauged } from "./chain";
 import type { Direction } from "./trackCommands";
 
 /**
@@ -8,7 +8,7 @@ import type { Direction } from "./trackCommands";
  * (右端)、時間は、いちばん短い値の隣 (左端)。
  */
 const OFF_SHARE = 0.06;
-const offAtTop = (param: KnobParam) => gaugeOf(param).unit !== "ms";
+const offAtTop = (param: Gauged) => gaugeOf(param).unit !== "ms";
 
 const UNITS: Readonly<Record<Unit, string>> = {
   db: "dB",
@@ -37,14 +37,14 @@ export function exact(value: number): number {
 }
 
 /** 数のパラメータの範囲。選ぶパラメータに呼んだら、組み立ての間違い。 */
-function range(param: KnobParam) {
+function range(param: Gauged) {
   const found = numberRange(param);
   if (found === null) throw new Error(`${param} は、数のパラメータではありません`);
   return found;
 }
 
-const isLogarithmic = (param: KnobParam) => gaugeOf(param).scaling === "logarithmic";
-const isInteger = (param: KnobParam) => {
+const isLogarithmic = (param: Gauged) => gaugeOf(param).scaling === "logarithmic";
+const isInteger = (param: Gauged) => {
   if (!isDeviceParam(param)) return false;
   const { range: limits } = descriptor(param);
   return "integer" in limits && limits.integer;
@@ -60,17 +60,17 @@ const SHARE = { digits: [2, 3], step: [0.05, 0.01] } as const;
 const CLIP_PLACE = { digits: [4, 6], step: [0.01, 0.001] } as const;
 /** 半音。 */
 const SEMITONES = { digits: [0, 1], step: [1, 0.1] } as const;
-const PLACES: ReadonlySet<KnobParam> = new Set(["smp_start", "smp_end", "smp_loop_start", "smp_loop_end"]);
-function shareOf(param: KnobParam) {
+const PLACES: ReadonlySet<Gauged> = new Set(["smp_start", "smp_end", "smp_loop_start", "smp_loop_end"]);
+function shareOf(param: Gauged) {
   if (isClipPlace(param)) return CLIP_PLACE;
   if (param === "clip_transpose") return SEMITONES;
   return PLACES.has(param) ? PLACE : SHARE;
 }
 /** 1 dB・1 ms・1 セントの刻みで動かすパラメータ (ほかの、対数でない数は 0 から 1 の割合)。 */
-const isInUnits = (param: KnobParam) => ["db", "ms", "cents"].includes(gaugeOf(param).unit);
+const isInUnits = (param: Gauged) => ["db", "ms", "cents"].includes(gaugeOf(param).unit);
 
 /** ドラッグで選べる値にそろえる。`fine` なら、1 桁細かく。周波数と Q は有効数字、ほかは小数の桁でそろえる。 */
-export function rounded(param: KnobParam, value: number, fine: boolean): number {
+export function rounded(param: Gauged, value: number, fine: boolean): number {
   const extra = fine ? 1 : 0;
   if (isInteger(param)) return clamp(param, Math.round(value));
   if (isLogarithmic(param)) return clamp(param, Number(value.toPrecision(3 + extra)));
@@ -80,7 +80,7 @@ export function rounded(param: KnobParam, value: number, fine: boolean): number 
 }
 
 /** 値の、つまみの上での位置 (0 から 1)。周波数と Q は対数の目盛り。 */
-export function positionOf(param: KnobParam, value: number): number {
+export function positionOf(param: Gauged, value: number): number {
   const { min, max, off } = range(param);
   if (value === off) return offAtTop(param) ? 1 : 0;
   const inside = Math.min(max, Math.max(min, value));
@@ -90,7 +90,7 @@ export function positionOf(param: KnobParam, value: number): number {
 }
 
 /** つまみの位置 (0 から 1。外は端に寄せる) にある値。 */
-export function valueAt(param: KnobParam, position: number, fine: boolean): number {
+export function valueAt(param: Gauged, position: number, fine: boolean): number {
   const { min, max, off } = range(param);
   const at = Math.min(1, Math.max(0, position));
   // オフの端から測った位置。
@@ -105,7 +105,7 @@ export function valueAt(param: KnobParam, position: number, fine: boolean): numb
 /**
  * キー 1 回ぶん動かした値 (`fine` なら細かく)。端で動かないときは null。オフは、端の値の 1 つ外。割合で動くものは、`least` より小さくは動かない。
  */
-export function nudged(param: KnobParam, now: number, direction: Direction, fine: boolean, least = 0): number | null {
+export function nudged(param: Gauged, now: number, direction: Direction, fine: boolean, least = 0): number | null {
   const { min, max, off } = range(param);
   const [edge, outward] = offAtTop(param) ? [max, 1] : [min, -1];
   if (now === off) return direction === outward ? null : edge;
@@ -129,7 +129,7 @@ export interface Shown {
   full: string;
 }
 
-export function showParam(param: KnobParam, value: number): Shown {
+export function showParam(param: Gauged, value: number): Shown {
   if (value === range(param).off) return { text: "off", full: "off" };
   const unit = UNITS[gaugeOf(param).unit];
   const withUnit = (number: number) => (unit === "" ? String(number) : `${number} ${unit}`);
@@ -142,7 +142,7 @@ export function showParam(param: KnobParam, value: number): Shown {
  * 打ち込まれた値。単位は書いても書かなくてもよい (`1200`、`1.2k`、`-6 dB`、`off`)。数として読めなければ null。
  * 範囲の外の数は、直さずに返す: CLI と同じく、アプリが理由を言って断る。
  */
-export function parseParam(param: KnobParam, typed: string): number | null {
+export function parseParam(param: Gauged, typed: string): number | null {
   const text = typed.trim().toLowerCase();
   const { off } = range(param);
   if (text === "off") return off;
@@ -155,16 +155,15 @@ export function parseParam(param: KnobParam, typed: string): number | null {
 }
 
 /** つまみの塗りの長さ (CSS の百分率)。 */
-export const fillOf = (param: KnobParam, value: number): string =>
-  `${Math.round(positionOf(param, value) * 1000) / 10}%`;
+export const fillOf = (param: Gauged, value: number): string => `${Math.round(positionOf(param, value) * 1000) / 10}%`;
 
 /** 読み上げに使う、つまみの範囲。オフのあるパラメータは、オフの値も範囲に入れる。 */
-export function spokenRange(param: KnobParam): { min: number; max: number } {
+export function spokenRange(param: Gauged): { min: number; max: number } {
   const { min, max, off } = range(param);
   return off === null ? { min, max } : { min: Math.min(min, off), max: Math.max(max, off) };
 }
 /** 読み上げる値。ファイルの外へはみ出した場所も、範囲の中で言う (本当の場所は、`aria-valuetext` にある)。 */
-export function spokenNow(param: KnobParam, value: number): number {
+export function spokenNow(param: Gauged, value: number): number {
   const { min, max } = spokenRange(param);
   return Math.min(max, Math.max(min, value));
 }

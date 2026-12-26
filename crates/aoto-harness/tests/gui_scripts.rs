@@ -11,10 +11,11 @@
 use std::path::PathBuf;
 
 use aoto_core::{
-    ArpStyle, BandSwitch, Command, DelayMode, DelaySync, DeviceKind, Distortion, Filter,
-    FollowDeed, FollowUnit, Generation, Host, Instrument, LaunchQuantize, MapControl, MapSource,
-    MapTarget, MapTargetRef, MixParam, ParamId, ParamValue, Project, SampleRate, SatShape,
-    ScaleRoot, ScaleType, Session, MAX_DEVICES_PER_TRACK, MAX_GROUP_DEPTH, MAX_RETURNS, MAX_TRACKS,
+    driven_values, ArpStyle, BandSwitch, Command, DelayMode, DelaySync, DeviceKind, Distortion,
+    Filter, FollowDeed, FollowUnit, Generation, Host, Instrument, LaunchQuantize, MapControl,
+    MapSource, MapTarget, MapTargetRef, MixParam, ParamId, ParamValue, Project, SampleRate,
+    SatShape, ScaleRoot, ScaleType, Session, SlotPhase, SlotState, MAX_DEVICES_PER_TRACK,
+    MAX_GROUP_DEPTH, MAX_RETURNS, MAX_TRACKS,
 };
 use aoto_engine::meters::{Board, Level};
 use aoto_engine::plan::RenderPlan;
@@ -695,6 +696,28 @@ fn mapped() -> Vec<Command> {
     ]
 }
 
+/// クリップ (`track` 番めのトラックの、`scene` 番めのシーン) に、`target` の線を `points` で描く。書き方は CLI と同じ。
+fn envelope(track: usize, scene: usize, target: &str, points: &str) -> Command {
+    Command::EnvelopeSet {
+        track: track.into(),
+        scene: scene.into(),
+        target: target.parse().expect("a target"),
+        points: points
+            .split_whitespace()
+            .map(|point| point.parse().expect("a point"))
+            .collect(),
+    }
+}
+
+/// Bass の 2 つめのクリップ (4 拍) の Cutoff に線と段、パンに揺れ。Cutoff の 2 点は、クリップの終わりより後ろ。
+fn enveloped() -> Vec<Command> {
+    let cutoff = "0:180 1:2400 1.5:600:hold 2:5200:hold 2.5:900 3.5:7800 5:300 6:300";
+    vec![
+        envelope(2, 2, "device_param/4/cutoff_hz", cutoff),
+        envelope(2, 2, "track_mix/pan", "0:-0.4 2:0.4 4:-0.4"),
+    ]
+}
+
 /// 台本の一覧。画面の状態を足すときは、ここに足して `scripts/update-visual.sh` を実行する。
 fn scripts() -> Vec<Script> {
     vec![
@@ -731,6 +754,10 @@ fn scripts() -> Vec<Script> {
         script("click_settings", Session::demo())
             .setup(vec![Command::MetronomeSetLevel { db: -21.5 }])
             .steps(vec![count_in_up(), click_level_up()]),
+        script("envelope", Session::demo())
+            .setup(enveloped())
+            .steps(vec![click_clip(2, 2)])
+            .heard(TAKEN),
         // 起動したクリップから、1 拍で次のクリップへ移ったところ。
         script("follow", Session::demo())
             .setup(vec![follow(2, 2, 1, 3), follow(2, 3, 16, 2)])
@@ -773,6 +800,13 @@ fn scripts() -> Vec<Script> {
         script("routing_full", Session::demo()).setup(routing_full()),
         script("map_routing", Session::default()).setup(map_routing()),
         script("map_stopped", Session::default()).setup(map_names()),
+        // エンベロープの欄の部品: 線の引ける値と、選ぶ値。
+        script("map_envelope", Session::default()).setup({
+            let mut commands = map_names();
+            commands.push(envelope(1, 1, "track_mix/pan", "0:0 1:0.5 3:-0.5"));
+            commands.push(envelope(1, 1, "device_param/7/filter", "0:lowpass:hold"));
+            commands
+        }),
         script("map_playing", Session::default())
             .setup({
                 let mut commands = map_names();
@@ -973,6 +1007,63 @@ fn mapped_commands() -> String {
     )
 }
 
+/// 再生の状態ごとに、エンベロープがいま動かしている先 (`driven_values`)。画面の計算と、`src/logic/driven.test.ts` が突き合わせる。
+fn driven_cases() -> String {
+    let mut session = Session::demo();
+    let mut setup = enveloped();
+    // 終わりちょうどの点だけの線は、何も動かさない。
+    setup.push(envelope(2, 2, "track_mix/volume_db", "4:-6"));
+    setup.push(envelope(3, 3, "track_mix/pan", "3.9:1"));
+    // 時刻の細かさ (tick) より終わりに近い点は、終わりちょうどと同じ。1 tick でも手前なら、動かす。
+    setup.push(envelope(3, 3, "track_mix/volume_db", "3.99999999:-6"));
+    setup.push(envelope(
+        2,
+        2,
+        "device_param/3/crush_bits",
+        "3.99999994:8:hold",
+    ));
+    for command in &setup {
+        session.dispatch(command).expect("command");
+    }
+    let project = session.project();
+    let slot = |track: usize, scene: usize, phase| {
+        let track = &project.tracks[track - 1];
+        let clip = track.clips[scene - 1].as_ref().expect("a clip").id;
+        SlotState {
+            track: track.id,
+            clip,
+            phase,
+            origin: Some(0.0),
+            target: None,
+            position: Some(0.0),
+        }
+    };
+    let phases = [SlotPhase::Playing, SlotPhase::Queued, SlotPhase::Stopping];
+    let rows: Vec<String> = [true, false]
+        .into_iter()
+        .flat_map(|rolling| phases.map(|phase| (rolling, phase)))
+        .map(|(rolling, phase)| {
+            let playhead = Playhead {
+                rolling,
+                slots: vec![slot(2, 2, phase), slot(3, 3, SlotPhase::Playing)],
+                ..Playhead::of(project, session.runtime(), None)
+            };
+            let driven: Vec<Value> = driven_values(project, playhead.sounding())
+                .iter()
+                .map(|own| json!({ "track": own.track, "target": own.target }))
+                .collect();
+            format!("  {},\n", json!({ "playhead": playhead, "driven": driven }))
+        })
+        .collect();
+    format!(
+        "{GENERATED}\nimport type {{ Envelope, Playhead, Project, TrackId }} from \"../../src/types\";\n\n\
+         export const DRIVEN_PROJECT: Project = {};\n\n\
+         export const DRIVEN_CASES: readonly {{\n  playhead: Playhead;\n  driven: readonly {{ track: TrackId; target: Envelope[\"target\"] }}[];\n}}[] = [\n{}];\n",
+        json!(project),
+        rows.concat()
+    )
+}
+
 /// すべての台本を名前で引けるようにする `index.ts`。
 fn index_text(scripts: &[Script]) -> String {
     let imports: Vec<String> = scripts
@@ -1000,6 +1091,7 @@ fn files() -> Vec<(String, String)> {
         .collect();
     files.push(("index.ts".to_owned(), index_text(&scripts)));
     files.push(("mapped_commands.ts".to_owned(), mapped_commands()));
+    files.push(("driven.ts".to_owned(), driven_cases()));
     files
 }
 

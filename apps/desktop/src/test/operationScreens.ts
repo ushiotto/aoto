@@ -4,6 +4,7 @@ import { answering, askToClose, external } from "./appHarness";
 import { RECORDING_SCREENS } from "./recordingScreens";
 import type { Mapping, Refusal } from "../types";
 import { arpeggiatorDevice, chordDevice, eqDevice, scaleDevice } from "./deviceFixtures";
+import { LANE_SCREENS } from "./laneScreens";
 import { loaded, song } from "./samplerHarness";
 import { button, dialog, nameOf, press, shown } from "./screenSteps";
 import { bus, clip, FOLLOW, note, project, recoverable, track, view } from "./fixtures";
@@ -80,6 +81,7 @@ export const SCREENS: Record<string, () => Promise<unknown>> = {
     await press("フォローアクション");
     await button("フォローアクションの間隔を上げる");
   },
+  ...LANE_SCREENS,
   "the device chain with an EQ open": async () => {
     await press("Bass のデバイスチェーン");
     await shown("section", "デバイスチェーン", (element) => nameOf(element) === "デバイスチェーン");

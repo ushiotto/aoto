@@ -127,5 +127,8 @@ export function assembleMap(plan: Plan, regions: Region[], parts: readonly Part[
 /** 押す前に要る準備: 操作の id → 先に、順に押すキー。`gesture` は、表に出す言葉。 */
 export const FIRST: Readonly<Record<string, { keys: readonly string[]; gesture: string }>> = {
   clip_create: { keys: ["ArrowDown"], gesture: "空のスロットを選んで押す" },
+  envelope_step: { keys: ["Meta+ArrowRight", "Meta+ArrowRight"], gesture: "点を選んで押す" },
+  envelope_step_fine: { keys: ["Meta+ArrowRight", "Meta+ArrowRight"], gesture: "点を選んで押す" },
+  envelope_remove: { keys: ["Meta+ArrowRight"], gesture: "点を選んで押す" },
   clip_paste: { keys: ["Meta+c", "ArrowDown"], gesture: "⌘C のあと、空のスロットを選んで押す" },
 };

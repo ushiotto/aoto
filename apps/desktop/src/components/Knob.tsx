@@ -1,4 +1,5 @@
 import type { RefObject } from "react";
+import { useDriven } from "../hooks/useDriven";
 import { useKeyTarget } from "../hooks/useKeyTarget";
 import type { Turning } from "../hooks/useTurn";
 import type { KnobParam } from "../logic/chain";
@@ -31,6 +32,7 @@ const TRAVEL = 200;
 export function Knob({ ref, param, caption, value, label, map, turning, edit, reset }: Props) {
   const target = useKeyTarget({ edit });
   const shown = showParam(param, value);
+  const driven = useDriven(map);
   const { min, max } = spokenRange(param);
   return (
     <div
@@ -43,8 +45,8 @@ export function Knob({ ref, param, caption, value, label, map, turning, edit, re
       aria-valuemin={min}
       aria-valuemax={max}
       aria-valuenow={exact(value)}
-      aria-valuetext={shown.full}
-      title={`${label}: ${shown.full} — ドラッグ (⇧ で細かく)、ダブルクリックで入力、⌥ クリックで既定値`}
+      aria-valuetext={driven.say(shown.full)}
+      title={driven.say(`${label}: ${shown.full} — ドラッグ (⇧ で細かく)、ダブルクリックで入力、⌥ クリックで既定値`)}
       onPointerDown={(e) => {
         if (e.altKey) reset();
         else turning.begin(e, [param], (at) => [at.clientX / TRAVEL]);
@@ -59,7 +61,7 @@ export function Knob({ ref, param, caption, value, label, map, turning, edit, re
     >
       <span className="dial-fill" style={{ width: fillOf(param, value) }} />
       <span className="dial-name">{caption}</span>
-      <span className="dial-value">{shown.text}</span>
+      <span className={driven.classOf("dial-value")}>{shown.text}</span>
     </div>
   );
 }

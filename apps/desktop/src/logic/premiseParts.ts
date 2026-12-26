@@ -1,8 +1,11 @@
 // 依頼が当てにしていることの、1 つずつ。どの依頼が何を当てにするかは、src/logic/premise.ts が決める。
 import type { Project, Track } from "../types";
-import type { ScreenCommand } from "./action";
+import type { ScreenCommand, SentCommand } from "./action";
 import { clipSoundOf, notesOf } from "./clips";
 import { findHost, hostIdOf } from "./host";
+import { pointsAt } from "./lane";
+import { samePoints } from "./lanePoints";
+import { envelopeText } from "./mapWords";
 import { insideOf, keyOf } from "./routing";
 import { samplerOf, soundOf } from "./sampler";
 
@@ -49,6 +52,28 @@ export const sameTarget: Premise<{ to_track: Id; to_scene: Id }> = ({ to_track: 
   sameClip({ track, scene }, between);
 export const noteThere: Premise<InSlot & { note: Id }> = (at, { now }) =>
   notesIn(now, at).some(({ id }) => id === at.note.id);
+
+type OnLine = InSlot & Pick<Extract<ScreenCommand, { type: "envelope_clear" }>, "target">;
+const lineIn = (project: Project, at: OnLine) => pointsAt(clipIn(project, at), envelopeText(at.target));
+/** エンベロープの点の並びが、見ていたまま (どちらにも無いなら、無いまま)。 */
+const sameLine: Premise<OnLine> = (at, { seen, now }) => samePoints(lineIn(now, at), lineIn(seen, at));
+/** 拍 `beat` にある点が、見ていたまま (どちらにも無いなら、無いまま)。 */
+const samePointAt = (at: OnLine, beat: number, { seen, now }: Between): boolean => {
+  const own = (project: Project) => lineIn(project, at).filter((point) => point.beat === beat);
+  return samePoints(own(now), own(seen));
+};
+
+/** エンベロープの Command。点は番号で指すので、並びが見ていたままでなければ、別の点を指す。拍で指すものは、その拍が見ていたままなら足りる。 */
+export type LineCommand = Extract<SentCommand, { type: `envelope_${string}` }>;
+export const isLine = (command: SentCommand): command is LineCommand => "target" in command && "scene" in command;
+export const holdsLine = (command: LineCommand, between: Between) =>
+  sameClip(command, between) &&
+  // 短くなったクリップでは、見えない点に触ってしまう。消すのは、線ごとなので、長さによらない。
+  (command.type === "envelope_clear" ||
+    clipIn(between.now, command)?.length_beats === clipIn(between.seen, command)?.length_beats) &&
+  (command.type === "envelope_set_point"
+    ? samePointAt(command, command.point.beat, between)
+    : sameLine(command, between));
 
 /** 見ていたオーディオクリップが、まだ同じ音声ファイルの同じ中身を鳴らす。フレームの番号は、その中でだけ意味がある。 */
 export const sameClipSound: Premise<InSlot> = (at, { seen, now }) => {

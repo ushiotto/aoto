@@ -2,6 +2,7 @@
 import { open, sendsOf, takeReceived } from "./app";
 import { CONTROLS, describeControl } from "./controls";
 import type { Row } from "./featureMap";
+import { laneSurveys } from "./mapLane";
 import { SLICE, type Survey } from "./mapParts";
 import {
   CLICK_PANEL,
@@ -17,6 +18,7 @@ import {
   PUNCH,
   PUNCH_PANEL,
 } from "./mapSession";
+import { SCRIPTS } from "./scripts/index";
 import type { Script } from "./stage";
 
 const LEARN = "割り当てる";
@@ -55,7 +57,7 @@ const panelSurvey = (
   },
 });
 
-/** 開いたときだけ出る欄: メトロノームの設定と、クリップのフォローアクション。 */
+/** 開いたときだけ出る欄: メトロノームの設定と、クリップのフォローアクションとエンベロープ。 */
 export const panelSurveys = (state: Script): Survey[] => [
   panelSurvey("click-panel", state, CLICK_PANEL, [CLICK_SETTINGS]),
   panelSurvey("midi-inputs", state, MIDI_PANEL, [PREFERENCES, "MIDI"]),
@@ -64,4 +66,5 @@ export const panelSurveys = (state: Script): Survey[] => [
   panelSurvey("punch-panel", state, PUNCH_PANEL, [PUNCH]),
   panelSurvey("input-panel", state, INPUT_PANEL, [PREFERENCES, "Input"], { audio: "input" }),
   panelSurvey("follow-panel", state, FOLLOW_PANEL, [CLIP, FOLLOW]),
+  ...laneSurveys(SCRIPTS.map_envelope),
 ];

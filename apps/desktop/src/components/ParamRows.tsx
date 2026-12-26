@@ -1,13 +1,10 @@
 import type { Turning } from "../hooks/useTurn";
 import type { Action } from "../logic/action";
-import { choicesOf, rowsOf, setParam, valueOf, type ChainHost, type Dial, type ParamRow } from "../logic/devices";
-import { isSwitch } from "../logic/eqCurve";
-import { mappable, paramTarget, type ScreenTarget } from "../logic/mapTargets";
-import type { Device, ParamDescriptor } from "../types";
-import { isPlace } from "../logic/sampler";
-import { Choice } from "./Choice";
-import { OpButton } from "./OpButton";
+import { rowsOf, valueOf, type ChainHost, type Dial, type ParamRow } from "../logic/devices";
+import { paramTarget } from "../logic/mapTargets";
+import type { Device } from "../types";
 import { ParamDial } from "./ParamDial";
+import { Selector } from "./Selector";
 
 interface Props {
   host: ChainHost;
@@ -72,49 +69,5 @@ function DeviceDial({ dial, host, device, turning, prefix, run }: Props & { dial
       map={paramTarget(host, device, dial.param)}
       run={run}
     />
-  );
-}
-
-interface SelectorProps {
-  parameter: ParamDescriptor;
-  device: Device;
-  map: ScreenTarget;
-  label: string;
-  onChange: (command: (host: ChainHost) => Action) => void;
-}
-
-/** 選ぶパラメータ。切・入だけなら押しボタン、ほかは選択欄。 */
-function Selector({ parameter, device, map, label, onChange }: SelectorProps) {
-  const options = choicesOf(parameter.id);
-  const value = options.find((option) => option === valueOf(device, parameter.id));
-  // 音の中の場所は、選ぶものではない (つまみだけが動かす)。
-  const { id } = parameter;
-  if (value === undefined || isPlace(id)) return null;
-  const choose = (next: typeof value) => {
-    onChange((host) => setParam(host, device, id, next));
-  };
-  if (!isSwitch(parameter.id)) {
-    return (
-      <label className="dial-choice">
-        <span className="dim">{parameter.label}</span>
-        <Choice label={label} value={value} options={options} map={map} onChange={choose} />
-      </label>
-    );
-  }
-  const on = value === "enabled";
-  return (
-    <OpButton
-      operation="device_param"
-      {...mappable(map)}
-      className="band-switch"
-      aria-label={label}
-      aria-pressed={on}
-      title={on ? `${parameter.label} を切る` : `${parameter.label} を入れる`}
-      onClick={() => {
-        choose(on ? "disabled" : "enabled");
-      }}
-    >
-      {parameter.label}
-    </OpButton>
   );
 }

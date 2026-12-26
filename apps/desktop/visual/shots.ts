@@ -4,7 +4,7 @@ import { CARRY_SHOTS } from "./carryShots";
 import { DIALOG_SHOTS } from "./dialogShots";
 import { PANEL_SHOTS } from "./panelShots";
 import { RECORDING_SHOTS } from "./recordingShots";
-import { FOLLOW_SHOT } from "./followShot";
+import { CLIP_SHOTS } from "./clipShots";
 import { SAMPLER_SHOTS } from "./samplerShots";
 import { AUDIO_SCRIPTS } from "./scripts/audio";
 import type { DIALOG_SCRIPTS } from "./scripts/dialogs";
@@ -28,6 +28,8 @@ export interface Shot {
   last?: string;
   /** そのあと、このトラックのデバイスチェーンの欄を開き、このデバイス (`<番号> <種類>`) のつまみを出す。何も送らない。 */
   chain?: { track: string; device: string };
+  /** そのあと、開いているクリップのエンベロープの欄を開く。`target` は先の名前、`point` は選ぶ点 (1 始まり)。何も送らない。 */
+  lane?: { target: string; point?: number };
   /** そのあと、このトラックの行き先の欄を開く。何も送らない。 */
   routing?: string;
   /** そのあと、順に押すキー (`Meta+w`)。依頼を送らないものだけ。`dialog` は、そのあとに出ているはずのダイアログの名前。 */
@@ -81,7 +83,7 @@ export const SHOTS: Shot[] = [
     shows: "クリップを選び、ピアノロールにノートが出ている",
     script: "demo_clip_launch",
     clicks: ["Bass シーン2 Reese A"],
-    seen: { ".roll-bar button": 7, ".roll-bar select": 2, ".roll-grid .note": 8 },
+    seen: { ".roll-bar button": 7, ".roll-bar select": 3, ".roll-grid .note": 8 },
   },
   {
     name: "tracks-playing",
@@ -96,7 +98,7 @@ export const SHOTS: Shot[] = [
     script: "launching",
     clicks: ["Lead シーン1 空", "Bass シーン4 Sub Only", "Kick シーン3 Kick Dist"],
   },
-  FOLLOW_SHOT,
+  ...CLIP_SHOTS,
   ...CARRY_SHOTS,
   {
     name: "mixer",

@@ -1,6 +1,6 @@
 // スクリーンショット用のビルド (visual/dist) を、台本つきでページに開く。
 import { join } from "node:path";
-import type { Page } from "@playwright/test";
+import { expect, type Page } from "@playwright/test";
 import type { Request } from "../src/types";
 import { AUDIO_SCRIPTS } from "./scripts/audio";
 import { DIALOG_SCRIPTS } from "./scripts/dialogs";
@@ -90,3 +90,17 @@ export function takeReceived(page: Page) {
 /** 届いた依頼を、機能地図の「送るもの」の書き方にする (Command の type か、`Request` の op)。 */
 export const sendsOf = (received: Request[]) =>
   received.map((request) => (request.op === "dispatch" ? request.command.type : request.op));
+
+/** 開いているクリップで、先 `target` の欄を開き、`point` 番めの点を選ぶ。何も送らない。 */
+export async function showLane(page: Page, { target, point = 0 }: { target: string; point?: number }) {
+  await takeReceived(page);
+  const option = page.locator(".lane-pick option").filter({ hasText: target });
+  await page.getByRole("combobox", { name: "エンベロープ" }).selectOption((await option.getAttribute("value")) ?? "");
+  const plot = page.getByRole("listbox", { name: "エンベロープの点" });
+  await expect(plot).toBeVisible();
+  if (point > 0) await plot.focus();
+  // oxlint-disable-next-line no-await-in-loop -- キーは 1 つずつ順に押す
+  for (let at = 0; at < point; at += 1) await page.keyboard.press("Meta+ArrowRight");
+  await expect(page.locator(".lane-point.active")).toHaveCount(point > 0 ? 1 : 0);
+  expect(await takeReceived(page)).toEqual([]);
+}
