@@ -65,6 +65,25 @@ fn entities(project: &Project) -> BTreeMap<u64, Entity> {
             },
         );
     }
+    // マスターのデバイスには、親のトラックがない。
+    let masters = project.master.devices.iter().map(|device| (None, device));
+    let on_tracks = project.tracks.iter().flat_map(|track| {
+        let own = Some(track.id.get());
+        track.devices.iter().map(move |device| (own, device))
+    });
+    for (track, device) in masters.chain(on_tracks) {
+        let mut own = serde_json::to_value(device).expect("device");
+        own.as_object_mut().expect("object").remove("id");
+        add(
+            device.id.get(),
+            Entity {
+                kind: "device",
+                own,
+                track,
+                clip: None,
+            },
+        );
+    }
     for track in &project.tracks {
         let mut own = serde_json::to_value(track).expect("track");
         for child in ["id", "clips", "devices"] {
@@ -79,19 +98,6 @@ fn entities(project: &Project) -> BTreeMap<u64, Entity> {
                 clip: None,
             },
         );
-        for device in &track.devices {
-            let mut own = serde_json::to_value(device).expect("device");
-            own.as_object_mut().expect("object").remove("id");
-            add(
-                device.id.get(),
-                Entity {
-                    kind: "device",
-                    own,
-                    track: Some(track.id.get()),
-                    clip: None,
-                },
-            );
-        }
         for clip in track.clips.iter().flatten() {
             let own = json!({ "name": clip.name, "length_beats": clip.length_beats });
             add(
@@ -220,9 +226,14 @@ fn with_ids(original: &Command, project: &Project, clip_ids: bool) -> (Command, 
         };
         replaced += 1;
     }
+    let chain = if json["track"] == "master" {
+        Some(&project.master.devices)
+    } else {
+        track.map(|track| &track.devices)
+    };
     let device = number(&json["device"])
         .and_then(|n| n.checked_sub(1))
-        .and_then(|i| track?.devices.get(i));
+        .and_then(|i| chain?.get(i));
     if let Some(device) = device {
         json["device"] = by_id(device.id.get());
         replaced += 1;
@@ -384,7 +395,7 @@ proptest! {
                 "device" => {
                     // 音源は選び直し、エフェクトはバイパスを反転する (どちらも、そのデバイスだけが変わる)。
                     let own = now.map_or(Value::Null, |e| e.own);
-                    let track = by_id(picked.track.expect("track"));
+                    let track = picked.track.map_or(json!("master"), by_id);
                     if picked.own["kind"] == "instrument" {
                         let value = if own["instrument"] == "kick" { "saw" } else { "kick" };
                         json!({
