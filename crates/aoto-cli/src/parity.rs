@@ -187,6 +187,7 @@ fn arguments(request: &Request) -> Vec<String> {
             with(expected, &None, words(&["record-start", &track, &scene]))
         }
         Request::RecordStop { expected } => with(expected, &None, words(&["record-stop"])),
+        Request::TakeStatus { take } => words(&["take-status", take]),
         Request::TakeList => words(&["take-list"]),
         Request::TakeRecover {
             take,
@@ -879,6 +880,7 @@ impl Side {
             | Request::MidiLearn { .. }
             | Request::RecordStart { .. }
             | Request::RecordStop { .. }
+            | Request::TakeStatus { .. }
             | Request::TakeList
             | Request::TakeRecover { .. }
             | Request::TakeDiscard { .. } => request.clone(),
@@ -1324,6 +1326,7 @@ impl Rig {
                     Request::AssetUnused
                         | Request::SampleOutline { .. }
                         | Request::JobStatus { .. }
+                        | Request::TakeStatus { .. }
                         | Request::TakeList
                 ) =>
             {
@@ -1424,6 +1427,7 @@ impl Rig {
             | Request::MidiLearn { .. }
             | Request::RecordStart { .. }
             | Request::RecordStop { .. }
+            | Request::TakeStatus { .. }
             | Request::TakeList
             | Request::TakeRecover { .. }
             | Request::TakeDiscard { .. } => {}
@@ -1460,6 +1464,7 @@ fn variant(request: &Request) -> String {
         Request::JobCancel { .. } => "job-cancel".to_owned(),
         Request::RecordStart { .. } => "record-start".to_owned(),
         Request::RecordStop { .. } => "record-stop".to_owned(),
+        Request::TakeStatus { .. } => "take-status".to_owned(),
         Request::TakeList => "take-list".to_owned(),
         Request::TakeRecover { .. } => "take-recover".to_owned(),
         Request::TakeDiscard { .. } => "take-discard".to_owned(),
@@ -2266,6 +2271,7 @@ fn table() -> Vec<(Request, bool)> {
         (record_start(1, 1), false),
         (record_stop(), false),
         (Request::TakeList, true),
+        (take_status("0123456789abcdef.1"), false),
         (take_recover("0123456789abcdef.1", 1, 1), false),
         (take_discard("0123456789abcdef.1"), false),
         (take_discard("../elsewhere"), false),
@@ -2322,6 +2328,12 @@ fn record_start(track: usize, scene: usize) -> Request {
 fn record_stop() -> Request {
     Request::RecordStop {
         expected: Expected::NOTHING,
+    }
+}
+
+fn take_status(take: &str) -> Request {
+    Request::TakeStatus {
+        take: take.to_owned(),
     }
 }
 
@@ -2421,6 +2433,7 @@ fn expecting(mut request: Request, expected: Expected) -> Request {
         | Request::AudioRestart { .. }
         | Request::MidiStatus
         | Request::MidiSet { .. }
+        | Request::TakeStatus { .. }
         | Request::TakeList
         | Request::MidiSend { .. } => panic!("show と音声の依頼に前提は付かない"),
         Request::Dispatch { expected: slot, .. }
@@ -2498,6 +2511,7 @@ fn every_variant_runs_at_least_once_from_the_cli_with_the_same_bytes_on_disk() {
             ![
                 "record-start",
                 "record-stop",
+                "take-status",
                 "take-recover",
                 "take-discard",
             ]
@@ -3362,10 +3376,10 @@ impl aoto_app::Sound for Studio {
         self.stopping.store(true, Ordering::SeqCst);
     }
 
-    fn end_recording(&mut self, husk: aoto_recording::Husk) -> Option<aoto_ipc::AudioRefusal> {
+    fn end_recording(&mut self, husk: aoto_recording::Husk) -> aoto_app::InputEnd {
         self.closed.store(true, Ordering::SeqCst);
         drop(husk);
-        None
+        aoto_app::InputEnd::default()
     }
 }
 
@@ -3438,6 +3452,17 @@ fn a_take_is_recorded_put_back_and_discarded_from_the_command_line() {
     assert!(!stopped["tracks"][0]["clips"][0].is_null());
     assert_eq!(opened.load(Ordering::SeqCst), 1);
 
+    // 次の録音が始まっても、名前で尋ねれば、前の録音の結果。
+    ok(&["scene-add", "B"]);
+    ok(&["record-start", "1", "2"]);
+    let known = ok(&["take-status", &take]);
+    assert_eq!(known["take"], stopped["take"]);
+    ok(&["record-stop"]);
+    ok(&["undo"]);
+    let second = ok(&["take-list"])["takes"]["takes"][1]["take"].clone();
+    ok(&["take-discard", second.as_str().expect("a take")]);
+
+    ok(&["undo"]);
     ok(&["undo"]);
     let listed = ok(&["take-list"]);
     assert_eq!(listed["takes"]["takes"][0]["take"], take.as_str());

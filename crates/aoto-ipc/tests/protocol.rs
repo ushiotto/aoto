@@ -50,6 +50,11 @@ fn index(failure: &Failure) -> usize {
         Failure::JobRunning { .. } => 15,
         Failure::Cancelled { .. } => 16,
         Failure::NoSuchJob { .. } => 17,
+        Failure::NotArmed { .. } => 18,
+        Failure::AlreadyRecording { .. } => 19,
+        Failure::NotRecording { .. } => 20,
+        Failure::TakeInUse { .. } => 21,
+        Failure::NoSuchTake { .. } => 22,
     }
 }
 
@@ -121,6 +126,11 @@ fn failures() -> Vec<Failure> {
         Failure::JobRunning { message: message() },
         Failure::Cancelled { message: message() },
         Failure::NoSuchJob { message: message() },
+        Failure::NotArmed { message: message() },
+        Failure::AlreadyRecording { message: message() },
+        Failure::NotRecording { message: message() },
+        Failure::TakeInUse { message: message() },
+        Failure::NoSuchTake { message: message() },
     ]
 }
 
@@ -398,6 +408,7 @@ fn recordings() -> (Recording, TakeResult, TakeList) {
         sample_rate: 0,
         summary: Some(summary),
         gaps: vec![gap],
+        xruns: 1,
         trouble: Some(String::new()),
         refusal: Some(aoto_ipc::AudioRefusal::precondition()),
     };
@@ -434,7 +445,7 @@ fn samples() -> Vec<String> {
     // どの variant も、少なくとも 1 つ。
     let mut kinds: Vec<usize> = failures.iter().map(index).collect();
     kinds.dedup();
-    assert_eq!(kinds, (0..=17).collect::<Vec<_>>());
+    assert_eq!(kinds, (0..=22).collect::<Vec<_>>());
     // `Failure::kind` は、JSON の `kind` と同じ名前。
     for failure in &failures {
         let json = serde_json::to_value(failure).expect("json");
@@ -610,6 +621,9 @@ fn samples() -> Vec<String> {
             expected: Expected::NOTHING,
         },
         Request::RecordStop { expected },
+        Request::TakeStatus {
+            take: String::new(),
+        },
         Request::TakeList,
         Request::TakeRecover {
             take: String::new(),

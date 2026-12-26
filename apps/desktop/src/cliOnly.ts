@@ -38,6 +38,7 @@ export const cliOnlyRequests: Partial<Record<Request["op"], string>> = {
   asset_collect: HOUSEKEEPING,
   record_start: RECORD_UI,
   record_stop: RECORD_UI,
+  take_status: RECORD_UI,
   take_list: RECORD_UI,
   take_recover: RECORD_UI,
   take_discard: RECORD_UI,

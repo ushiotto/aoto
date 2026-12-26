@@ -19,7 +19,7 @@ use aoto_engine::{render_blocks, Export, Stats};
 use aoto_ipc::{
     Answer, AudioChange, BufferChoice, ChannelPair, DeviceChoice, DocumentId, Expected, Failure,
     FileIdentity, InputChange, InputChannels, Job, JobId, JobState, MidiInputs, RateChoice,
-    RecordState, Request, Response, Shown, SlotRef,
+    RecordState, Request, Response, Shown, SlotRef, TakeFate,
 };
 use aoto_pcm::Samples;
 use clap::{Parser, Subcommand};
@@ -58,9 +58,10 @@ mod parity;
         何も変わっていない。もう 1 度実行する\n  \
         7  実行されたが、ディスクへの書き出しを確かめられなかった (\"kind\":\"not_durable\")。**コマンドは実行されている**:\n     \
         ファイルは新しい中身に置き換わっている (前の起動の作業を捨てたなら、もう消えている)。電源が切れると、元に戻るかもしれない。\n     \
-        同じコマンドをもう 1 度実行しない (編集なら、2 度当たる)。show で確かめる。--live save なら、もう 1 度保存すれば書き出しをやり直す\n  \
+        同じコマンドをもう 1 度実行しない (編集なら、2 度当たる)。show で確かめる。--live save なら、もう 1 度保存すれば書き出しをやり直す。\n     \
+        take-discard なら、テイクはもう使えない。もう 1 度実行すると、片づけが続く\n  \
         8  (--live) 仕事をやめた (\"kind\":\"cancelled\")。頼まれてやめたほか、別のプロジェクトに替わった・別の場所に保存した・\n     \
-        アプリを終えたとき。何も変わっておらず、書きかけも残っていない\n  \
+        アプリを終えたとき・始まる前に終えられた録音。何も変わっておらず、書きかけも残っていない\n  \
         9  (--live) 別の仕事が進んでいるので、始めなかった (\"kind\":\"job_running\")。何も変わっていない。待つか、job-cancel でやめる\n\n\
         音声ファイルの中身を読み書きするコマンド (asset-*、音声ファイルを持っていく save と recover) は、起動中のアプリでは\n\
         仕事になる: アプリは、そのあいだもほかのコマンドに答える。コマンドは、仕事が終わるまで待ってから、結果と終了コードを返す。\n\
@@ -120,7 +121,7 @@ enum TakeAction {
     /// (--live のみ) 入力の録音を始める。**マイクを開く** (初めてのとき、macOS が、使ってよいかを尋ねる。答えるまで待つ)。
     /// 録る先は、録音の対象にした (track-set-arm) オーディオトラックの、空のスロット。使う入力は audio-set --input。
     /// 曲は動かさない: 止まっていれば、動き出したところから録る (`aoto --live transport-start` など)。動いていれば、
-    /// 次の起動の境界から。パンチを入れていれば、その窓だけ。入力が届き始めたら終わる (show の "recording" に、いまの状態)
+    /// 次の起動の境界から。パンチを入れていれば、その窓だけ。入力が届き始めたら終わる (show の "recording" に、いまの状態)。届かずに終わったら、理由を言って失敗する
     RecordStart {
         /// 録音するオーディオトラック (番号か id:<n>)
         track: TrackRef,
@@ -131,6 +132,12 @@ enum TakeAction {
     /// まで待って、結果を書き出す: "take" の "fate" が placed (クリップになった)・kept (テイクだけが残った。"why" に理由)・
     /// nothing (何も録らなかった)
     RecordStop,
+    /// (--live のみ) 録音 1 つの、いまを表示する (状態は変えない): 進んでいれば "recording"、終わっていれば "take" に結果。
+    /// 覚えているのは、最近の 16 個だけ
+    TakeStatus {
+        /// テイクの名前 (record-start が返す "recording" の "take")
+        take: String,
+    },
     /// (--live のみ) 録音したテイクを `takes` に並べる: 名前、状態 (recording / interrupted / finished / published / abandoned)、
     /// 長さ、欠けたところ。テイクは、take-discard するまで消えない
     TakeList,
@@ -718,6 +725,7 @@ impl TakeAction {
                 expected,
             },
             TakeAction::RecordStop => Request::RecordStop { expected },
+            TakeAction::TakeStatus { take } => Request::TakeStatus { take: take.clone() },
             TakeAction::TakeList => Request::TakeList,
             TakeAction::TakeRecover { take, track, scene } => Request::TakeRecover {
                 take: take.clone(),
@@ -759,7 +767,7 @@ fn request(cli: &Cli, input: impl std::io::Read) -> Result<Request, CliError> {
             | Action::MidiStatus
             | Action::MidiSet { .. }
             | Action::MidiSend { .. }
-            | Action::Take(TakeAction::TakeList)
+            | Action::Take(TakeAction::TakeStatus { .. } | TakeAction::TakeList)
     );
     if expected != Expected::NOTHING && reads {
         return Err(CliError::NothingToExpect);
@@ -999,6 +1007,7 @@ fn absolute_paths(request: Request) -> Result<Request, CliError> {
         | Request::MidiLearn { .. }
         | Request::RecordStart { .. }
         | Request::RecordStop { .. }
+        | Request::TakeStatus { .. }
         | Request::TakeList
         | Request::TakeRecover { .. }
         | Request::TakeDiscard { .. } => request,
@@ -1027,12 +1036,8 @@ fn run_live(
     let answer = ask(request)?;
     // 録音は、頼んだだけでは始まりも終わりもしない。結果が出るまで待つ。
     match request {
-        Request::RecordStart { .. } => {
-            return follow_take(&ask, answer, progress, |state| {
-                state != RecordState::Opening
-            })
-        }
-        Request::RecordStop { .. } => return follow_take(&ask, answer, progress, |_| false),
+        Request::RecordStart { .. } => return follow_take(&ask, answer, progress, Until::Begun),
+        Request::RecordStop { .. } => return follow_take(&ask, answer, progress, Until::Settled),
         _ => {}
     }
     let Some(job) = answer.started else {
@@ -1075,22 +1080,54 @@ fn run_live(
     }
 }
 
-/// 録音 `answer.recording` が、`enough` な状態になるか、終わるまで尋ね続ける。入力を使えずに終わったら、その断りにする。
+/// 録音の、どこまで待つか。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Until {
+    /// 入力が届き始めるまで (`record-start`)。届かずに終わったら、失敗。
+    Begun,
+    /// 行き先が決まるまで (`record-stop`)。
+    Settled,
+}
+
+/// 録音 `answer.recording` が、`until` まで進むのを待つ。入力を使えずに終わったら、その断りにする。
 /// 途中で止められても (Ctrl-C)、録音は進む。
+///
+/// 結果は、いつもテイクの名前で尋ねる。ほかの人が次の録音を始めていても、別の録音の結果を返さない。アプリがその名前を忘れていたら、
+/// 結果は分からない。
 fn follow_take(
     ask: &dyn Fn(&Request) -> Result<Answer, CliError>,
     mut answer: Answer,
     progress: &mut dyn FnMut(Option<&str>),
-    enough: impl Fn(RecordState) -> bool,
+    until: Until,
 ) -> Result<Answer, CliError> {
     let Some(take) = (answer.files.recording.as_ref()).map(|recording| recording.take.clone())
     else {
         return Ok(answer);
     };
     loop {
+        if let Some(result) = answer.files.take.as_ref().filter(|it| it.take == take) {
+            progress(None);
+            return match (&result.fate, &result.refusal) {
+                (_, Some(refusal)) if result.frames == 0 => Err(CliError::App(Failure::Audio {
+                    reason: refusal.reason,
+                    message: refusal.message.clone(),
+                })),
+                (TakeFate::Nothing, _) if until == Until::Begun => {
+                    Err(CliError::App(Failure::Cancelled {
+                        message: format!("recording {take} was stopped before it began"),
+                    }))
+                }
+                _ => Ok(answer),
+            };
+        }
         let now = answer.files.recording.as_ref();
-        match now.filter(|now| now.take == take).map(|now| now.state) {
-            Some(state) if !enough(state) => progress(Some(match state {
+        if let Some(now) = now.filter(|now| now.take == take) {
+            let begun = matches!(now.state, RecordState::Waiting | RecordState::Recording);
+            if begun && until == Until::Begun {
+                progress(None);
+                return Ok(answer);
+            }
+            progress(Some(match now.state {
                 RecordState::Opening => {
                     "record: opening the input (macOS may be asking for permission)"
                 }
@@ -1098,36 +1135,31 @@ fn follow_take(
                 RecordState::Recording => "record: recording until the next boundary",
                 RecordState::Finishing => "record: writing the rest",
                 RecordState::Publishing => "record: putting it into the project",
-            })),
-            state => {
-                progress(None);
-                let last = answer.files.take.as_ref().filter(|last| last.take == take);
-                return match (state, last.and_then(|last| last.refusal.clone())) {
-                    (None, Some(refusal)) if last.is_some_and(|last| last.frames == 0) => {
-                        Err(CliError::App(Failure::Audio {
-                            reason: refusal.reason,
-                            message: refusal.message,
-                        }))
-                    }
-                    _ => Ok(answer),
-                };
-            }
+            }));
         }
         std::thread::sleep(POLL);
+        let status = Request::TakeStatus { take: take.clone() };
         answer = loop {
-            match ask(&Request::Show) {
-                Err(CliError::App(Failure::Busy | Failure::Timeout)) => std::thread::sleep(POLL),
+            let why = match ask(&status) {
+                Err(CliError::App(Failure::Busy | Failure::Timeout)) => {
+                    std::thread::sleep(POLL);
+                    continue;
+                }
                 Err(CliError::AppUnreachable { .. }) => {
-                    progress(None);
-                    return Err(CliError::App(Failure::OutcomeUnknown {
-                        message: format!(
-                            "the app stopped answering while take {take} was under way (the app may have quit). \
-                             What was recorded is kept: `aoto --live take-list`"
-                        ),
-                    }));
+                    "the app stopped answering (it may have quit)"
+                }
+                Err(CliError::App(Failure::NoSuchTake { .. })) => {
+                    "the app does not know it any more"
                 }
                 answer => break answer?,
-            }
+            };
+            progress(None);
+            return Err(CliError::App(Failure::OutcomeUnknown {
+                message: format!(
+                    "how recording {take} ended is unknown: {why}. If anything was recorded and not \
+                     thrown away, it is kept: `aoto --live take-list`"
+                ),
+            }));
         };
     }
 }
@@ -1282,6 +1314,11 @@ fn failure_report(error: &CliError) -> (String, u8) {
             | aoto_ipc::Failure::Unsaved { .. }
             | aoto_ipc::Failure::Quitting { .. }
             | aoto_ipc::Failure::NoSuchJob { .. }
+            | aoto_ipc::Failure::NotArmed { .. }
+            | aoto_ipc::Failure::AlreadyRecording { .. }
+            | aoto_ipc::Failure::NotRecording { .. }
+            | aoto_ipc::Failure::TakeInUse { .. }
+            | aoto_ipc::Failure::NoSuchTake { .. }
             | aoto_ipc::Failure::Audio { .. }
             | aoto_ipc::Failure::ProtocolMismatch { .. } => EXIT_FAILED,
             aoto_ipc::Failure::Conflict { .. } => EXIT_CONFLICT,
@@ -1957,7 +1994,11 @@ mod tests {
     }
 
     /// 録音の答えを、録音の進みの順に返すアプリ。
-    fn follow(states: &[Option<RecordState>], last: Option<serde_json::Value>) -> Followed {
+    fn follow(
+        states: &[Option<RecordState>],
+        until: Until,
+        last: Option<&serde_json::Value>,
+    ) -> Followed {
         let project = temp("follow-take");
         let mut answers: std::collections::VecDeque<Answer> = states
             .iter()
@@ -1971,7 +2012,7 @@ mod tests {
                     .expect("a recording")
                 });
                 if state.is_none() {
-                    let last = last.clone().map(serde_json::from_value);
+                    let last = last.cloned().map(serde_json::from_value);
                     answer.files.take = last.map(|last| Box::new(last.expect("a result")));
                 }
                 answer
@@ -1979,7 +2020,11 @@ mod tests {
             .collect();
         let first = answers.pop_front().expect("an answer");
         let answers = std::cell::RefCell::new(answers);
-        let ask = |_: &Request| {
+        let ask = |request: &Request| {
+            assert!(
+                matches!(request, Request::TakeStatus { take } if take == "00000000000000a1.0"),
+                "結果は、名前で尋ねる: {request:?}"
+            );
             answers.borrow_mut().pop_front().ok_or_else(|| {
                 let source = std::io::Error::from(std::io::ErrorKind::ConnectionRefused);
                 CliError::AppUnreachable {
@@ -1990,13 +2035,7 @@ mod tests {
         };
         let mut lines = Vec::new();
         let mut progress = |line: Option<&str>| lines.push(line.map(str::to_owned));
-        let starting = |state| state != RecordState::Opening;
-        let enough: &dyn Fn(RecordState) -> bool = if last.is_none() {
-            &starting
-        } else {
-            &|_| false
-        };
-        let answer = follow_take(&ask, first, &mut progress, enough);
+        let answer = follow_take(&ask, first, &mut progress, until);
         let left = answers.borrow().len();
         Followed {
             answer,
@@ -2016,12 +2055,6 @@ mod tests {
     #[test]
     fn a_recording_is_followed_until_it_can_start_or_has_ended() {
         use RecordState::{Finishing, Opening, Publishing, Waiting};
-        let started = follow(&[Some(Opening), Some(Opening), Some(Waiting), None], None);
-        let recording = started.answer.expect("started").files.recording;
-        assert_eq!(recording.expect("recording").state, Waiting);
-        assert_eq!((started.lines.len(), started.left), (3, 1));
-        assert_eq!(started.lines[2], None, "進み具合の行を消す");
-
         let result = |frames: u64, refusal: bool| {
             let mut result = serde_json::json!({
                 "take": "00000000000000a1.0", "fate": { "state": "nothing" }, "frames": frames,
@@ -2031,25 +2064,79 @@ mod tests {
                 result["refusal"] =
                     serde_json::json!({ "reason": "input_lost", "message": "gone" });
             }
-            Some(result)
+            result
         };
+        let begins = [Some(Opening), Some(Opening), Some(Waiting), None];
+        let started = follow(&begins, Until::Begun, None);
+        let recording = started.answer.expect("started").files.recording;
+        assert_eq!(recording.expect("recording").state, Waiting);
+        assert_eq!((started.lines.len(), started.left), (3, 1));
+        assert_eq!(started.lines[2], None, "進み具合の行を消す");
+
+        // 終わりかけは、始まったことにならない: 結果まで待って、断りを伝える。
+        let refused = [Some(Opening), Some(Finishing), None];
+        let refused = follow(&refused, Until::Begun, Some(&result(0, true)));
+        assert!(matches!(
+            refused.answer,
+            Err(CliError::App(Failure::Audio { .. }))
+        ));
+        assert_eq!(refused.left, 0);
+        // 始まる前に、ほかの人が終えた。
+        let stopped = follow(
+            &[Some(Opening), None],
+            Until::Begun,
+            Some(&result(0, false)),
+        );
+        assert!(matches!(
+            stopped.answer,
+            Err(CliError::App(Failure::Cancelled { .. }))
+        ));
+
         let states = [Some(Finishing), Some(Publishing), None];
-        let ended = follow(&states, result(480, true));
-        let answer = ended.answer.expect("音があれば、断りがあっても結果");
+        let settled = |last: &serde_json::Value| follow(&states, Until::Settled, Some(last)).answer;
+        let answer = settled(&result(480, true)).expect("音があれば、断りがあっても結果");
         assert_eq!(answer.files.take.expect("a result").frames, 480);
         // 何も録れずに断られたら、失敗。
         assert!(matches!(
-            follow(&states, result(0, true)).answer,
+            settled(&result(0, true)),
             Err(CliError::App(Failure::Audio { .. }))
         ));
-        assert!(follow(&states, result(0, false)).answer.is_ok());
-        // アプリがいなくなったら、テイクの探し方を言う。
-        match follow(&states[..2], result(0, false)).answer {
-            Err(CliError::App(Failure::OutcomeUnknown { message })) => {
-                assert!(message.contains("take-list"), "{message}");
-            }
-            _ => panic!("アプリがいないのに、終わったことになった"),
-        }
+        assert!(settled(&result(0, false)).is_ok());
+    }
+
+    /// 結果を聞けなかったら、「分からない」(終了コード 3) と、どの録音かを言う。別の録音の結果で済ませない。
+    #[test]
+    fn a_recording_whose_end_was_not_heard_is_unknown_and_named() {
+        let unknown = |answer: Result<Answer, CliError>| {
+            let error = answer.expect_err("分からないはず");
+            let (line, code) = failure_report(&error);
+            assert_eq!(code, EXIT_OUTCOME_UNKNOWN, "{line}");
+            assert!(line.contains("00000000000000a1.0"), "{line}");
+            assert!(line.contains("take-list"), "{line}");
+        };
+        let states = [Some(RecordState::Finishing), Some(RecordState::Publishing)];
+        unknown(follow(&states, Until::Settled, None).answer);
+
+        // アプリは動いているが、もう忘れている。最初の答えにあるのは、別の録音の結果。
+        let mut first = opened(&temp("forgotten-take"));
+        first.files.recording = Some(
+            serde_json::from_value(serde_json::json!({
+                "take": "00000000000000a1.0", "state": "finishing", "document": "00000000000000a1.0",
+                "track": 1, "scene": 1, "sample_rate": 48_000, "channels": 1, "frames": 0,
+            }))
+            .expect("a recording"),
+        );
+        let other = serde_json::json!({
+            "take": "00000000000000b2.0", "fate": { "state": "nothing" }, "frames": 0,
+            "sample_rate": 48_000, "summary": null, "gaps": [],
+        });
+        first.files.take = Some(serde_json::from_value(other).expect("a result"));
+        let ask = |_: &Request| {
+            Err(CliError::App(Failure::NoSuchTake {
+                message: String::new(),
+            }))
+        };
+        unknown(follow_take(&ask, first, &mut |_| (), Until::Settled));
     }
 
     /// `asset-import --track --scene` は、参照とクリップを 1 つの編集で足す。空でないスロットなら、参照も足さない。

@@ -17,7 +17,7 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, OnceLock};
 
-use aoto_app::Document;
+use aoto_app::{Document, InputEnd};
 use aoto_core::{Generation, Grid, PunchWindow, TakeEnd};
 use aoto_engine::record::RecordOrder;
 use aoto_ipc::{
@@ -53,14 +53,31 @@ pub struct InputLink {
     pub faults: Faults,
     /// 1 度でも届いたか。
     heard: AtomicBool,
-    /// 開けなかった理由。書くのは、開くスレッドだけ。
-    failed: OnceLock<OpenError>,
+    /// 開いた結果。決めるのは、開くスレッドだけで、1 度だけ ([`Opening`])。
+    opened: OnceLock<Result<(), OpenError>>,
 }
 
-impl InputLink {
-    /// 開けなかった (開くスレッドで呼ぶ)。
-    pub fn fail(&self, error: OpenError) {
-        let _ = self.failed.set(error);
+/// 入力を開いている人の持ち物。結果を言わずに捨てても (スレッドを作れない・中で壊れた)、開けなかったと決まる: 録音は、
+/// 結果が決まるまで終わらないので、決めずにいなくなることができない。
+pub struct Opening(Arc<InputLink>);
+
+impl Opening {
+    pub const fn new(link: Arc<InputLink>) -> Self {
+        Self(link)
+    }
+
+    pub fn settle(self, opened: Result<(), OpenError>) {
+        let _ = self.0.opened.set(opened);
+    }
+}
+
+impl Drop for Opening {
+    fn drop(&mut self) {
+        // もう決まっていれば、何もしない。
+        let _ = self.0.opened.set(Err(OpenError::new(
+            AudioFailure::OpenFailed,
+            "it stopped before it said why",
+        )));
     }
 }
 
@@ -207,6 +224,10 @@ struct Intake {
     stopping: bool,
     /// 入力を使えなかった理由。最初のもの。
     trouble: Option<AudioRefusal>,
+    /// 流れが知らせた、取りこぼしの回数。
+    xruns: u32,
+    /// 何も届かないうちに、間違いを知らせた。
+    ailing: bool,
 }
 
 impl Intake {
@@ -215,8 +236,13 @@ impl Intake {
         let signals = self.link.faults.take();
         if signals.other > 0 {
             crate::report(format_args!("audio input error ({} times)", signals.other));
+            if !self.link.heard.load(Ordering::Acquire) {
+                self.ailing = true;
+                self.line.input_ailing();
+            }
         }
-        let trouble = if let Some(error) = self.link.failed.get() {
+        self.xruns = self.xruns.saturating_add(signals.xruns);
+        let trouble = if let Some(Err(error)) = self.link.opened.get() {
             Some(refused(error))
         } else if signals.permission_denied > 0 {
             Some(refused(&OpenError::new(
@@ -313,6 +339,8 @@ impl Inputs {
             side: Some(side),
             stopping: false,
             trouble: None,
+            xruns: 0,
+            ailing: false,
         });
         Ok(reel)
     }
@@ -355,8 +383,13 @@ impl Inputs {
     /// 出力の流れが止まる (開き直すときも)。曲の位置を決める時計がなくなるので、録音はそこで終わる。
     pub fn output_closed(&mut self) {
         if let Some(intake) = &mut self.intake {
+            // 切り離すと、すぐ終わることがある: どこまで進んでいたかは、その前に見る。
+            let begun = intake.line.stage() >= Stage::Recording;
             intake.line.cut(TakeEnd::OutputLost);
-            if intake.side.take().is_some() && !intake.stopping {
+            drop(intake.side.take());
+            // エンジンに頼んであっても、始まる境が来ていなければ同じ。書く側が始まりをまだ見ていないだけなら、音が残っているので、
+            // この理由は使われない (`aoto_app` の録音)。
+            if !begun && !intake.stopping {
                 intake.trouble.get_or_insert_with(|| {
                     refusal(
                         AudioRefusalReason::NotPlaying,
@@ -369,14 +402,25 @@ impl Inputs {
         }
     }
 
-    /// 録音は終わった。入力を閉じて、残りを持っておく。返すのは、入力を使えなかったなら、その理由。
-    pub fn end(&mut self, desk: Option<&mut Desk>, husk: Husk) -> Option<AudioRefusal> {
-        let mut intake = self.intake.take()?;
+    /// 録音は終わった。入力を閉じて、残りを持っておく。
+    pub fn end(&mut self, desk: Option<&mut Desk>, husk: Husk) -> InputEnd {
+        let Some(mut intake) = self.intake.take() else {
+            return InputEnd::default();
+        };
         intake.check();
+        if intake.ailing && !intake.stopping && !intake.link.heard.load(Ordering::Acquire) {
+            intake.trouble.get_or_insert_with(|| {
+                refused(&OpenError::new(
+                    AudioFailure::OpenFailed,
+                    "the stream reported an error, and no sound came after it",
+                ))
+            });
+        }
         let Intake {
             stream,
             link,
-            trouble,
+            trouble: refusal,
+            xruns,
             side,
             ..
         } = intake;
@@ -389,7 +433,7 @@ impl Inputs {
         } else {
             self.settle(None);
         }
-        trouble
+        InputEnd { refusal, xruns }
     }
 
     /// 返ってきたものを解放し、どのコールバックも手放した残りを捨てる。

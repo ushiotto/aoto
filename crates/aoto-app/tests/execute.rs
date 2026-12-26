@@ -469,6 +469,7 @@ fn locked_by(request: &Request, before: &Document) -> Option<PathBuf> {
         | Request::MidiLearn { .. }
         | Request::RecordStart { .. }
         | Request::RecordStop { .. }
+        | Request::TakeStatus { .. }
         | Request::TakeList
         | Request::TakeRecover { .. }
         | Request::TakeDiscard { .. } => None,
@@ -524,6 +525,7 @@ fn expected_of(request: &Request) -> Expected {
         | Request::AudioRestart { .. }
         | Request::MidiStatus
         | Request::MidiSet { .. }
+        | Request::TakeStatus { .. }
         | Request::TakeList
         | Request::MidiSend { .. } => Expected::NOTHING,
         Request::Dispatch { expected, .. }
@@ -564,6 +566,7 @@ fn expecting(request: &Request, expected: Expected) -> Request {
         | Request::AudioRestart { .. }
         | Request::MidiStatus
         | Request::MidiSet { .. }
+        | Request::TakeStatus { .. }
         | Request::TakeList
         | Request::MidiSend { .. } => panic!("show と音声の依頼に前提は付かない"),
         Request::Dispatch { expected: slot, .. }
@@ -1507,6 +1510,12 @@ proptest! {
                         FailureKind::Unsaved
                     }
                     Error::NoSuchJob => FailureKind::NoSuchJob,
+                    Error::NotArmed { .. } => FailureKind::NotArmed,
+                    Error::NotRecording => FailureKind::NotRecording,
+                    Error::UnknownTake { .. }
+                    | Error::Take(aoto_file::takes::TakeError::NoSuchTake { .. }) => {
+                        FailureKind::NoSuchTake
+                    }
                     _ if stale => FailureKind::Stale,
                     _ if refused => FailureKind::Conflict,
                     _ => FailureKind::Rejected,
@@ -1631,7 +1640,7 @@ proptest! {
                 | Request::Meters
                 | Request::AudioSet { .. }
                 | Request::AudioRestart { .. } | Request::MidiStatus | Request::MidiSet { .. } | Request::MidiSend { .. } | Request::MidiLearn { .. }
-                | Request::RecordStart { .. } | Request::RecordStop { .. } | Request::TakeList | Request::TakeDiscard { .. } => false,
+                | Request::RecordStart { .. } | Request::RecordStop { .. } | Request::TakeStatus { .. } | Request::TakeList | Request::TakeDiscard { .. } => false,
                 Request::Dispatch { .. }
                 | Request::Batch { .. }
                 | Request::AssetImport { .. }
@@ -1681,6 +1690,7 @@ proptest! {
                 // このアプリは入力を持たないので、テイクもない (録音は `tests/recording.rs`)。
                 Request::RecordStart { .. }
                 | Request::RecordStop { .. }
+                | Request::TakeStatus { .. }
                 | Request::TakeRecover { .. }
                 | Request::TakeDiscard { .. } => {
                     prop_assert!(false, "録音できないアプリで通りました: {:?}", request);
@@ -1903,6 +1913,7 @@ proptest! {
                     | Request::AudioDevices
                     | Request::Meters
                     | Request::MidiStatus
+                    | Request::TakeStatus { .. }
                     | Request::TakeList
             );
             prop_assert_eq!(
@@ -2089,6 +2100,7 @@ impl Workspace {
             | Request::MidiLearn { .. }
             | Request::RecordStart { .. }
             | Request::RecordStop { .. }
+            | Request::TakeStatus { .. }
             | Request::TakeList
             | Request::TakeRecover { .. }
             | Request::TakeDiscard { .. } => request.clone(),

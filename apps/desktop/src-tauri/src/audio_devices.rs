@@ -27,7 +27,7 @@ use aoto_ipc::{AudioDevice, AudioFailure, BufferRange, InputDevice};
 use aoto_recording::{Microphone, Speaker};
 
 use crate::audio::{Fault, Link, Renderer};
-use crate::audio_input::{InputConfig, InputLink, InputStream, Listener};
+use crate::audio_input::{InputConfig, InputLink, InputStream, Listener, Opening};
 use crate::live::Moment;
 
 /// 開く流れ。どの項目も、[`Backend::devices`] が返した一覧から決めたもの。
@@ -345,13 +345,13 @@ impl Backend for Cpal {
     ) -> Box<dyn InputStream> {
         let (handle, closed) = std::sync::mpsc::channel::<()>();
         let config = config.clone();
-        let shared = Arc::clone(&link);
+        let opening = Opening::new(Arc::clone(&link));
         // 開くのも閉じるのも、このスレッド: OS が許可を尋ねているあいだ、ここだけが待つ。
         let thread = std::thread::Builder::new()
             .name("aoto-input".to_owned())
-            .spawn(move || keep_input_open(&config, listener, &shared, &closed));
+            .spawn(move || keep_input_open(&config, listener, (&link, opening), &closed));
         if let Err(error) = thread {
-            link.fail(OpenError::new(AudioFailure::OpenFailed, error.to_string()));
+            crate::report(format_args!("could not start the input thread: {error}"));
         }
         Box::new(CpalInput { _handle: handle })
     }
@@ -375,13 +375,16 @@ const INPUT_CHECK: Duration = Duration::from_millis(100);
 fn keep_input_open(
     config: &InputConfig,
     listener: Listener,
-    link: &Arc<InputLink>,
+    (link, opening): (&Arc<InputLink>, Opening),
     closed: &std::sync::mpsc::Receiver<()>,
 ) {
     use std::sync::mpsc::RecvTimeoutError;
     let (_stream, device) = match open_input(config, listener, link) {
-        Ok(opened) => opened,
-        Err(error) => return link.fail(error),
+        Ok(opened) => {
+            opening.settle(Ok(()));
+            opened
+        }
+        Err(error) => return opening.settle(Err(error)),
     };
     let opened = Shape {
         sample_rate: config.sample_rate,
@@ -547,7 +550,7 @@ pub mod mock {
         OpenError, Shape, Speaker, Stream,
     };
     use crate::audio::{Fault, Link, Renderer};
-    use crate::audio_input::{InputConfig, InputLink, InputStream, Listener};
+    use crate::audio_input::{InputConfig, InputLink, InputStream, Listener, Opening};
     use crate::live::Moment;
 
     /// コールバックの中身: データのコールバックが持つものと、エラーのコールバックが持つもの。
@@ -893,6 +896,12 @@ pub mod mock {
             }
         }
 
+        /// 使っている入力のコールバックだけを壊す。開けたかどうかは、まだ言わない (開くスレッドが、このあとで言う)。
+        pub fn drop_the_listener(&self) {
+            let input = self.state().input.as_ref().map(Arc::clone);
+            input.expect("input").listener.lock().expect("lock").take();
+        }
+
         /// 次から、OS が、マイクを使ってよいかを尋ねる: [`answer`](Self::answer) まで、何も届かない。
         pub fn ask_for_permission(&self) {
             self.state().permission = Permission::Asking;
@@ -905,7 +914,8 @@ pub mod mock {
                 state.permission = Permission::Granted;
                 if let Some(input) = state.input.as_ref().filter(|_| !allowed) {
                     let denied = AudioFailure::PermissionDenied;
-                    input.link.fail(OpenError::new(denied, "the mock said no"));
+                    let link = Arc::clone(&input.link);
+                    Opening::new(link).settle(Err(OpenError::new(denied, "the mock said no")));
                 }
                 std::mem::take(&mut state.abandoned)
             };
@@ -977,6 +987,17 @@ pub mod mock {
             let running = self.state().running.as_ref().map(Arc::clone)?;
             let mut callbacks = running.callbacks();
             callbacks.as_mut()?.renderer.latest().cloned()
+        }
+
+        /// 動いている流れのエンジンが、まだ録るつもりでいるか。
+        pub fn is_recording(&self) -> bool {
+            let running = self.state().running.as_ref().map(Arc::clone);
+            running.is_some_and(|running| {
+                let callbacks = running.callbacks();
+                callbacks
+                    .as_ref()
+                    .is_some_and(|it| it.renderer.is_recording())
+            })
         }
 
         /// 動いている流れの設定。

@@ -5,7 +5,7 @@ import type { TakeGap } from "./TakeGap";
 import type { TakeSummary } from "./TakeSummary";
 
 /**
- * 最後に終わった録音の結果。
+ * 終わった録音の結果。行き先が決まってから、テイクの名前で覚える。そのあと変わるのは、残したテイクを、あとからクリップにしたときだけ。
  */
 export type TakeResult = { take: string, fate: TakeFate, frames: number, sample_rate: number, 
 /**
@@ -16,6 +16,10 @@ summary: TakeSummary | null,
  * 欠けたところ。
  */
 gaps: Array<TakeGap>, 
+/**
+ * 入力の流れが「取りこぼした」と知らせた回数。長さは言わないので、`gaps` に出ない短い欠けがあるかもしれない。
+ */
+xruns?: number, 
 /**
  * 書けなかった理由か、音が来ていなかった (すべて 0 だった) ときに見るところ。
  */

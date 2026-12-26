@@ -327,7 +327,11 @@ impl Tap {
                     self.side = Some(side);
                 }
                 Ok(Errand::Stop) => engine.stop_recording(),
-                Ok(Errand::Release) => self.give_back(),
+                Ok(Errand::Release) => {
+                    // 終わりの印が出ないまま終わった (入力が止まった、書けなかった) なら、エンジンはまだ録るつもりでいる。
+                    engine.cancel_recording();
+                    self.give_back();
+                }
                 Err(_) => return,
             }
         }
@@ -457,6 +461,12 @@ impl Renderer {
     #[cfg(test)]
     pub fn latest(&mut self) -> Option<&RenderPlan> {
         self.core.as_mut()?.receiver.latest()
+    }
+
+    /// エンジンが、まだ録るつもりでいるか。
+    #[cfg(test)]
+    pub fn is_recording(&self) -> bool {
+        (self.core.as_ref()).is_some_and(|core| core.engine.is_recording())
     }
 
     /// 持っているものを制御側へ返して、止まったと答える。待たず、確保せず、解放しない。2 度めからは、何もしない。

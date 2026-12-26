@@ -301,6 +301,13 @@
   },
   {
     "request": {
+      "op": "take_status",
+      "take": "9f3c2a1b00e4d571.2"
+    },
+    "line": "aoto --live take-status 9f3c2a1b00e4d571.2"
+  },
+  {
+    "request": {
       "op": "take_list"
     },
     "line": "aoto --live take-list"

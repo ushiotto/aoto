@@ -228,6 +228,14 @@ impl Studio {
         samples.map(|it| f32::from_le_bytes(*it)).collect()
     }
 
+    fn takes(&self) -> Vec<aoto_ipc::StoredTake> {
+        let job = self.run(&Request::TakeList).started.expect("a job");
+        self.state
+            .work_through(self.works.try_recv().expect("the list"));
+        let view = self.run(&Request::JobStatus { job });
+        view.takes.expect("takes").takes
+    }
+
     fn clip_length(&self) -> Option<f64> {
         let view = self.run(&Request::Show);
         let clip = view.project.tracks[0].clips[0].as_ref()?;
@@ -500,6 +508,105 @@ fn a_denied_microphone_is_a_typed_answer_that_says_what_to_do() {
     assert_eq!(studio.state(), Some(RecordState::Waiting));
 }
 
+/// 開くのに失敗すると、コールバックが先に壊れ、理由はあとから決まる。どんなに間があいても、理由のない終わりにはならない。
+#[test]
+fn a_recording_never_ends_before_the_reason_is_known() {
+    let mut studio = Studio::new("denied-late");
+    studio.mock.ask_for_permission();
+    studio.start();
+    studio.roll(3);
+    studio.mock.drop_the_listener();
+    studio.roll(500);
+    assert_eq!(studio.state(), Some(RecordState::Opening));
+    studio.mock.answer(false);
+    let result = studio.finish();
+    assert_eq!(result.fate, TakeFate::Nothing);
+    assert_eq!(reason(&result), Some(AudioRefusalReason::PermissionDenied));
+    studio.assert_put_away();
+}
+
+/// 何も届かないまま間違いだけが届いたら、許可を待っているのではない: いつまでも待たない。届き始めれば、そのまま録れる。
+#[test]
+fn an_input_that_only_reports_an_error_is_given_up_after_a_while() {
+    let mut studio = Studio::new("ailing");
+    studio.mock.ask_for_permission();
+    studio.start();
+    studio.roll(5);
+    studio.mock.input_fault(Fault::Other);
+    studio.roll(200);
+    assert_eq!(
+        studio.state(),
+        Some(RecordState::Opening),
+        "すぐにはやめない"
+    );
+    studio.roll(150);
+    assert!(studio.pen.is_none());
+    let result = studio.finish();
+    assert_eq!(result.fate, TakeFate::Nothing);
+    assert_eq!(reason(&result), Some(AudioRefusalReason::OpenFailed));
+
+    let mut studio = Studio::new("ailing-then-well");
+    studio.mock.ask_for_permission();
+    studio.start();
+    studio.mock.input_fault(Fault::Other);
+    studio.roll(100);
+    studio.mock.answer(true);
+    studio.roll(400);
+    assert_eq!(studio.state(), Some(RecordState::Waiting));
+    studio.edit(Command::TransportStart);
+    studio.roll(20);
+    studio.stop();
+    let result = studio.finish();
+    assert_eq!((result.frames, reason(&result)), (2 * RATE, None));
+}
+
+/// 取りこぼしは、長さが分からない。回数だけを、結果に載せる。
+#[test]
+fn the_input_s_own_reports_of_dropouts_are_counted() {
+    let mut studio = Studio::recording("xruns");
+    studio.mock.input_fault(Fault::Xrun);
+    studio.roll(10);
+    studio.mock.input_fault(Fault::Xrun);
+    studio.mock.input_fault(Fault::Xrun);
+    studio.stop();
+    let result = studio.finish();
+    assert_eq!((result.xruns, reason(&result)), (3, None));
+    assert!(matches!(result.fate, TakeFate::Placed { .. }));
+}
+
+/// 入力が止まって終わった録音の頼みを、エンジンが持ち続けない。
+#[test]
+fn the_engine_forgets_a_recording_that_ended_without_it() {
+    let mut studio = Studio::recording("forgotten");
+    assert!(studio.mock.is_recording());
+    studio.mock.unplug_input("mock:mic");
+    studio.finish();
+    studio.roll(1);
+    assert!(!studio.mock.is_recording());
+}
+
+/// 尋ねずに終わる道では、ほかの仕事を待っていたテイクを、入れはじめない。
+#[test]
+fn leaving_without_asking_starts_nothing_new() {
+    let mut studio = Studio::recording("leaving-waiting");
+    studio.run(&Request::AssetVerify);
+    studio.stop();
+    for _ in 0..1_000 {
+        if studio.pen.is_some() {
+            studio.roll(1);
+        }
+    }
+    assert_eq!(studio.state(), Some(RecordState::Publishing));
+    closing::leave(&studio.state);
+    let work = studio.works.try_recv().expect("the check");
+    studio.state.work_through(work);
+    assert!(studio.works.try_recv().is_err(), "何も始まらない");
+    let view = studio.run(&Request::Show);
+    assert!(view.recording.is_none());
+    let result = view.take.expect("a result");
+    assert!(matches!(result.fate, TakeFate::Kept { .. }), "{result:?}");
+}
+
 /// 許可がなくても、macOS は無音を渡すことがある。録れたように見せない。
 #[test]
 fn a_take_of_nothing_but_zeros_says_so() {
@@ -584,6 +691,11 @@ fn reopening_the_output_ends_the_take_and_the_next_one_works() {
     studio.start();
     studio.roll(10);
     assert_eq!(studio.state(), Some(RecordState::Waiting));
+    // エンジンに頼んだあと、曲が動き出す前でも、同じように理由を言う。
+    studio.run(&Request::AudioRestart { expected: ANY });
+    let result = studio.finish();
+    assert_eq!(result.fate, TakeFate::Nothing);
+    assert_eq!(reason(&result), Some(AudioRefusalReason::NotPlaying));
 }
 
 /// 止めた出力を、デバイスの層がまだ壊していなくても、録音は片づき、次も録れる。
@@ -611,7 +723,7 @@ fn opening_another_document_ends_the_take_and_keeps_it() {
     let result = studio.finish();
     assert_eq!(end_of(&result), TakeEnd::DocumentReplaced);
     assert!(matches!(result.fate, TakeFate::Kept { .. }));
-    let takes = studio.run(&Request::TakeList).takes.expect("takes").takes;
+    let takes = studio.takes();
     assert_eq!(takes.len(), 1);
     assert_eq!(takes[0].state, StoredTakeState::Finished);
     studio.assert_put_away();
@@ -671,10 +783,10 @@ fn leaving_without_asking_closes_the_take_first() {
     let scribing = studio.pen.take().expect("scribing");
     let works = std::mem::replace(&mut studio.works, std::sync::mpsc::channel().1);
     let done = std::sync::atomic::AtomicBool::new(false);
-    std::thread::scope(|scope| {
+    let works = std::thread::scope(|scope| {
         let (state, done) = (&studio.state, &done);
         scope.spawn(|| state.record_through(scribing));
-        scope.spawn(move || {
+        let worker = scope.spawn(move || {
             // 仕事のスレッドの代わり。
             while !done.load(std::sync::atomic::Ordering::Relaxed) {
                 if let Ok(work) = works.try_recv() {
@@ -682,6 +794,7 @@ fn leaving_without_asking_closes_the_take_first() {
                 }
                 std::thread::sleep(Duration::from_millis(1));
             }
+            works
         });
         let (mock, mut now) = (&studio.mock, studio.now);
         scope.spawn(move || {
@@ -695,8 +808,11 @@ fn leaving_without_asking_closes_the_take_first() {
         closing::leave(state);
         assert!(!state.app().is_recording());
         done.store(true, std::sync::atomic::Ordering::Relaxed);
+        worker.join().expect("worker")
     });
-    let takes = studio.run(&Request::TakeList).takes.expect("takes").takes;
+    studio.works = works;
+    studio.state.app().resume();
+    let takes = studio.takes();
     assert_eq!(takes.len(), 1);
     let end = takes[0].summary.as_ref().expect("summary").end;
     assert_eq!(end, TakeEnd::Quit);
@@ -713,4 +829,67 @@ fn the_bundle_says_what_the_microphone_is_for() {
     let (_, text) = rest.split_once("<string>").expect("a string");
     let (text, _) = text.split_once("</string>").expect("a string");
     assert!(text.contains("録音"), "{text}");
+}
+
+/// 小節の途中で止めた曲を、そこから動かす: 録るのは、次の小節からではなく、動き出したところから。
+#[test]
+fn a_song_that_starts_in_the_middle_of_a_bar_is_recorded_from_there() {
+    let mut studio = Studio::new("mid-bar");
+    studio.edit(Command::TransportSeek {
+        position: aoto_core::SongPosition::Beats(1.0),
+    });
+    studio.start();
+    studio.roll(10);
+    studio.edit(Command::TransportStart);
+    let head = studio.now + OUT;
+    studio.roll(20);
+    assert_eq!(studio.state(), Some(RecordState::Recording));
+    studio.stop();
+    let result = studio.finish();
+    assert_eq!(result.frames, RATE * 3 / 2, "1 小節の、残りの 3 拍");
+    let (first, wanted) = (studio.sound()[0], sound_at(head));
+    assert!((first - wanted).abs() < 3.0 / 131_072.0, "{first} {wanted}");
+}
+
+/// パンチを入れていれば、その窓だけを録る。
+#[test]
+fn only_the_punch_window_is_recorded() {
+    let mut studio = Studio::new("punch");
+    studio.edit(Command::PunchSet {
+        start: aoto_core::SongPosition::Beats(1.0),
+        end: aoto_core::SongPosition::Beats(3.0),
+    });
+    studio.edit(Command::PunchSetEnabled { enabled: true });
+    studio.start();
+    studio.roll(10);
+    studio.edit(Command::TransportStart);
+    studio.roll(40);
+    assert_eq!(studio.state(), Some(RecordState::Waiting));
+    let result = studio.finish();
+    assert_eq!(end_of(&result), TakeEnd::PunchedOut);
+    assert_eq!(result.frames, RATE);
+}
+
+/// 流れが止まったことは、コールバックが壊れるのを待たずに伝わる: 壊れるのが遅れても、録音はすぐ終わる。
+#[test]
+fn a_stream_that_stopped_ends_the_take_without_waiting_for_its_callback_to_go() {
+    let mut studio = Studio::recording("told-at-once");
+    studio.mock.linger(true);
+    studio.state.audio().wait_for_stop(Duration::ZERO);
+    studio.run(&Request::AudioRestart { expected: ANY });
+    let before = studio.now;
+    let result = studio.finish();
+    assert_eq!(end_of(&result), TakeEnd::OutputLost);
+    assert!(studio.now - before < 1_000 * MS, "{}", studio.now - before);
+    studio.mock.release();
+
+    let mut studio = Studio::new("input-told-at-once");
+    studio.mock.ask_for_permission();
+    studio.start();
+    studio.roll(5);
+    studio.mock.input_fault(Fault::DeviceLost);
+    let before = studio.now;
+    let result = studio.finish();
+    assert_eq!(reason(&result), Some(AudioRefusalReason::InputLost));
+    assert!(studio.now - before < 1_000 * MS, "{}", studio.now - before);
 }

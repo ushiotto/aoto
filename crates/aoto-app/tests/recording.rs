@@ -14,7 +14,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use aoto_app::{App, AudioAsk, Document, Error, Scribe, Scribing, Sound, Work, Worker};
+use aoto_app::{App, AudioAsk, Document, Error, InputEnd, Scribe, Scribing, Sound, Work, Worker};
 use aoto_core::{Beats, Command, RecordEdge, SampleFrame, Session, TakeEnd, TakeTurn};
 use aoto_ipc::{
     AudioRefusal, AudioRefusalReason, AudioReport, Expected, RecordState, Request, SlotRef,
@@ -41,6 +41,7 @@ struct Device {
     closed: usize,
     refuse: Option<AudioRefusalReason>,
     failure: Option<AudioRefusal>,
+    xruns: u32,
     published: usize,
 }
 
@@ -78,13 +79,16 @@ impl Sound for Fake {
         self.0.lock().expect("lock").stops += 1;
     }
 
-    fn end_recording(&mut self, husk: Husk) -> Option<AudioRefusal> {
+    fn end_recording(&mut self, husk: Husk) -> InputEnd {
         let mut device = self.0.lock().expect("lock");
         device.input = None;
         device.output = None;
         device.husk = Some(husk);
         device.closed += 1;
-        device.failure.take()
+        InputEnd {
+            refusal: device.failure.take(),
+            xruns: std::mem::take(&mut device.xruns),
+        }
     }
 }
 
@@ -340,7 +344,11 @@ impl Desk {
     }
 
     fn takes(&mut self) -> Vec<(String, StoredTakeState, u64)> {
-        let view = self.run(&Request::TakeList);
+        let mut view = self.run(&Request::TakeList);
+        if view.started.is_some() {
+            assert_eq!(self.waiting(), 1);
+            view = self.work().expect("list");
+        }
         let takes = view.takes.expect("takes").takes.into_iter();
         takes
             .map(|take| (take.take, take.state, take.frames))
@@ -352,6 +360,21 @@ impl Desk {
         let takes = self.takes();
         assert_eq!(takes.len(), 1, "{takes:?}");
         (takes[0].0.clone(), takes[0].1)
+    }
+
+    /// ただ 1 つのテイクの名前。仕事が進んでいるあいだは、一覧を頼めないので、フォルダを見る。
+    fn name(&self) -> String {
+        let takes = std::fs::read_dir(self.folder.0.join("recovery/takes")).expect("takes");
+        let mut names = takes.map(|take| take.expect("take").file_name().into_string());
+        let name = names.next().expect("a take").expect("name");
+        assert!(names.next().is_none());
+        name
+    }
+
+    fn status(&mut self, take: &str) -> Result<View, Error> {
+        self.try_run(&Request::TakeStatus {
+            take: take.to_owned(),
+        })
     }
 
     fn recover(&self, take: &str, scene: usize) -> Request {
@@ -652,7 +675,7 @@ fn a_crash_right_after_publishing_loses_neither_the_clip_nor_the_take() {
     desk.begin();
     desk.end(TakeEnd::Asked);
     desk.deliver();
-    let (take, _) = desk.take();
+    let take = desk.name();
     let log = folder.0.join("recovery/takes").join(&take).join("take.log");
     let before = std::fs::read(&log).expect("log");
     desk.work().expect("publish");
@@ -746,7 +769,7 @@ fn while_the_take_is_put_in_every_way_to_lose_the_slot_keeps_the_take() {
         desk.begin();
         desk.end(TakeEnd::Asked);
         desk.deliver();
-        let (take, _) = desk.take();
+        let take = desk.name();
         assert!(matches!(
             desk.try_run(&discard(&take)),
             Err(Error::TakeInUse { .. })
@@ -757,6 +780,7 @@ fn while_the_take_is_put_in_every_way_to_lose_the_slot_keeps_the_take() {
         assert!(why(&view).contains(&take), "{name}");
         assert!(view.recording.is_none(), "{name}");
         assert!(view.project.assets.is_empty(), "{name}");
+        desk.app.resume();
         assert_eq!(desk.take().1, StoredTakeState::Finished, "{name}");
     }
 }
@@ -797,7 +821,7 @@ fn a_clip_moved_around_a_recording_is_never_replaced_and_never_costs_the_take() 
             }
             desk.end(TakeEnd::Asked);
             desk.deliver();
-            let (take, _) = desk.take();
+            let take = desk.name();
             if while_publishing {
                 desk.edit(mover);
             }
@@ -1001,4 +1025,366 @@ fn an_armed_instrument_track_and_a_drum_track_are_not_places_to_record() {
             aoto_core::CommandError::NeedsAudioTrack { .. }
         ))
     ));
+}
+
+/// 結果は、録音ごとに 1 つ。次の録音が始まっても終わっても、名前で尋ねれば、その録音の結果が返る。
+#[test]
+fn each_take_keeps_its_own_result_whatever_is_recorded_after_it() {
+    let mut desk = Desk::new(Jobs::AtOnce);
+    let first = desk.start().recording.expect("recording").take;
+    let view = desk.status(&first).expect("it is under way");
+    assert!(view.take.is_none());
+    assert_eq!(view.recording.expect("recording").take, first);
+    desk.roll(5, None);
+    let edge = desk.edge(None);
+    desk.roll(100, Some(edge));
+    desk.end(TakeEnd::Asked);
+    desk.deliver();
+    let placed = desk.show().take.expect("a result");
+    assert!(matches!(placed.fate, TakeFate::Placed { .. }));
+
+    let mut slot = desk.slot();
+    slot.scene = 2.into();
+    let second = desk.run(&Request::RecordStart {
+        slot,
+        expected: ANY,
+    });
+    let second = second.recording.expect("recording").take;
+    assert_eq!(
+        desk.status(&first).expect("known").take,
+        Some(placed.clone())
+    );
+    assert!(desk.status(&second).expect("known").take.is_none());
+    desk.stop();
+    desk.roll(1, None);
+    let view = desk.deliver();
+    assert_eq!(view.take.as_ref().expect("newest").take, second);
+    assert_eq!(desk.status(&first).expect("known").take, Some(placed));
+    assert_eq!(
+        fate(&desk.status(&second).expect("known")),
+        &TakeFate::Nothing
+    );
+
+    // 覚えているのは、最近の 16 個。忘れたら、知らないと答える (別の録音の結果は、答えない)。
+    for _ in 0..15 {
+        desk.run(&Request::RecordStart {
+            slot,
+            expected: ANY,
+        });
+        desk.stop();
+        desk.roll(1, None);
+        desk.deliver();
+    }
+    assert_eq!(
+        fate(&desk.status(&second).expect("known")),
+        &TakeFate::Nothing
+    );
+    assert!(matches!(
+        desk.status(&first),
+        Err(Error::UnknownTake { .. })
+    ));
+}
+
+#[test]
+fn a_take_goes_into_the_scene_that_was_asked_for() {
+    let mut desk = Desk::new(Jobs::AtOnce);
+    let mut slot = desk.slot();
+    slot.scene = 2.into();
+    desk.run(&Request::RecordStart {
+        slot,
+        expected: ANY,
+    });
+    desk.roll(5, None);
+    let edge = desk.edge(None);
+    desk.roll(100, Some(edge));
+    desk.end(TakeEnd::Asked);
+    let view = desk.deliver();
+    let clips = &view.project.tracks[desk.track - 1].clips;
+    assert!(clips[0].is_none() && clips[1].is_some());
+    let clip = clips[1].as_ref().expect("clip").id;
+    assert_eq!(fate(&view), &TakeFate::Placed { clip });
+}
+
+/// 終える道は、`Quit` の依頼だけではない (Dock の「終了」・ログアウト・「それでも終了」)。どれも [`App::leave`] を通り、
+/// ほかの仕事が終わるのを待っていたテイクを、そのあとで入れはじめない。編集の記録は残る。
+#[test]
+fn nothing_is_started_once_the_app_is_leaving() {
+    let folder = Arc::new(Folder::new());
+    let mut desk = Desk::in_folder(Arc::clone(&folder), Jobs::ByHand, false);
+    desk.begin();
+    let wav = desk.folder.0.join("kick.wav");
+    std::fs::write(&wav, kick()).expect("wav");
+    desk.run(&Request::AssetImport {
+        path: wav,
+        slot: None,
+        expected: ANY,
+    });
+    desk.end(TakeEnd::Asked);
+    desk.deliver();
+    let take = desk.name();
+    desk.app.leave();
+    desk.app.leave();
+    assert!(!desk.app.is_recording());
+    assert!(why(&desk.show()).contains("quitting"));
+    assert!(matches!(desk.work(), Err(Error::Job(_))));
+    assert_eq!(desk.waiting(), 0, "入れる仕事は、始まらない");
+    assert!(desk.show().project.assets.is_empty() && !desk.filled());
+    let slot = desk.slot();
+    assert!(matches!(
+        desk.try_run(&Request::RecordStart {
+            slot,
+            expected: ANY
+        }),
+        Err(Error::Quitting)
+    ));
+    // 終えられなかったら、また受ける。
+    desk.app.resume();
+    let request = desk.recover(&take, SCENE);
+    desk.run(&request);
+    desk.app.leave();
+    assert!(desk.work().is_err());
+    drop(desk);
+
+    let mut desk = Desk::in_folder(folder, Jobs::AtOnce, false);
+    assert_eq!(desk.take(), (take, StoredTakeState::Finished));
+    assert_eq!(desk.show().recovery.len(), 1, "編集の記録は、消さない");
+}
+
+#[test]
+fn leaving_while_recording_keeps_what_was_recorded() {
+    let mut desk = Desk::new(Jobs::AtOnce);
+    desk.begin();
+    desk.app.leave();
+    desk.roll(3, None);
+    let view = desk.deliver();
+    assert!(why(&view).contains("quitting"));
+    let end = view.take.expect("take").summary.expect("summary").end;
+    assert_eq!(end, TakeEnd::Quit);
+    assert!(!desk.filled());
+}
+
+/// 捨てる前に見る。捨てると決めたあとの失敗は、断りではない: テイクはもうなく、もう 1 度頼むと片づけ終わる。
+#[test]
+fn a_discard_either_changes_nothing_or_is_done() {
+    use std::os::unix::fs::PermissionsExt;
+    let mut desk = Desk::new(Jobs::AtOnce);
+    desk.begin();
+    desk.end(TakeEnd::Asked);
+    desk.deliver();
+    let (take, _) = desk.take();
+    let folder = desk.folder.0.join("recovery/takes").join(&take);
+    let before = (desk.show(), desk.takes());
+    std::fs::write(folder.join(".DS_Store"), "Finder").expect("write");
+    let refused = desk.try_run(&discard(&take));
+    assert!(refused.is_err_and(|error| !error.is_not_durable()));
+    assert_eq!(desk.show(), before.0);
+    std::fs::remove_file(folder.join(".DS_Store")).expect("remove");
+    assert_eq!(desk.takes(), before.1);
+
+    let mode = |mode| {
+        let mode = std::fs::Permissions::from_mode(mode);
+        std::fs::set_permissions(&folder, mode).expect("mode");
+    };
+    mode(0o500);
+    let done = desk.try_run(&discard(&take));
+    mode(0o700);
+    let error = done.expect_err("clearing up fails");
+    assert!(error.is_not_durable(), "{error}");
+    assert!(matches!(desk.status(&take), Err(Error::UnknownTake { .. })));
+    assert!(desk.show().sequence > before.0.sequence);
+    assert_eq!(desk.take().1, StoredTakeState::Abandoned);
+    let request = desk.recover(&take, 2);
+    assert!(desk.try_run(&request).is_err(), "もう使えない");
+    desk.run(&discard(&take));
+    assert!(desk.takes().is_empty() && desk.filled());
+}
+
+#[test]
+fn a_take_being_put_in_by_hand_cannot_be_thrown_away() {
+    let mut desk = Desk::new(Jobs::ByHand);
+    desk.begin();
+    desk.end(TakeEnd::Asked);
+    desk.deliver();
+    desk.run(&Request::JobCancel { job: None });
+    desk.work().expect_err("cancelled");
+    let (take, _) = desk.take();
+    let request = desk.recover(&take, 2);
+    desk.run(&request);
+    let refused = desk.try_run(&discard(&take));
+    assert!(matches!(refused, Err(Error::TakeInUse { .. })));
+    desk.work().expect("take");
+    // 残した録音が、あとからクリップになった。その録音の結果も、そう変わる。
+    let known = desk.status(&take).expect("known");
+    assert!(matches!(fate(&known), TakeFate::Placed { .. }));
+    desk.run(&discard(&take));
+}
+
+#[test]
+fn a_stop_that_expected_another_state_is_refused_and_the_recording_goes_on() {
+    let mut desk = Desk::new(Jobs::AtOnce);
+    desk.begin();
+    let view = desk.show();
+    desk.edit(Command::SceneAdd {
+        name: "C".to_owned(),
+    });
+    let refused = desk.try_run(&Request::RecordStop {
+        expected: Expected {
+            document: Some(view.document),
+            revision: Some(view.revision),
+        },
+    });
+    assert!(refused.expect_err("stale").is_stale());
+    assert_eq!(desk.device.lock().expect("lock").stops, 0);
+    assert_eq!(desk.state(), Some(RecordState::Recording));
+}
+
+/// 「始まらないまま、出力が止まった」と言うのは、何も録れなかったときだけ。取りこぼしの回数は、どちらでも伝える。
+#[test]
+fn a_reason_for_not_starting_is_told_only_when_nothing_was_recorded() {
+    for begins in [false, true] {
+        let mut desk = Desk::new(Jobs::AtOnce);
+        desk.start();
+        desk.roll(5, None);
+        if begins {
+            let edge = desk.edge(None);
+            desk.roll(100, Some(edge));
+            desk.end(TakeEnd::Asked);
+        } else {
+            desk.device.lock().expect("lock").output = None;
+            desk.roll(300, None);
+        }
+        {
+            let mut device = desk.device.lock().expect("lock");
+            device.failure = Some(refusal(AudioRefusalReason::NotPlaying));
+            device.xruns = 3;
+        }
+        let result = desk.deliver().take.expect("take");
+        assert_eq!((result.frames > 0, result.xruns), (begins, 3));
+        assert_eq!(result.refusal.is_none(), begins, "{result:?}");
+    }
+}
+
+/// 音声ファイルを置いたあと、参照を足す前に落ちた。テイクはそのまま残り、入れ直すと、クリップは 1 つだけになる。
+#[test]
+fn a_crash_between_the_file_and_the_edit_leaves_a_take_that_can_be_put_in_once() {
+    let folder = Arc::new(Folder::new());
+    let mut desk = Desk::in_folder(Arc::clone(&folder), Jobs::ByHand, false);
+    desk.begin();
+    desk.end(TakeEnd::Asked);
+    desk.deliver();
+    let take = desk.name();
+    desk.app.flush();
+    // 仕事の前の姿に、仕事が置いた音声ファイルだけを足す: 落ちた瞬間のディスク。
+    let crashed = Arc::new(Folder::new());
+    copy(
+        &folder.0.join("recovery"),
+        &crashed.0.join("recovery"),
+        &|_| true,
+    );
+    desk.work().expect("take");
+    let sound = desk.show().project.assets[0].source.content;
+    let placed =
+        |path: &std::path::Path| path.is_dir() || path.extension().is_some_and(|it| it == "wav");
+    copy(
+        &folder.0.join("recovery"),
+        &crashed.0.join("recovery"),
+        &placed,
+    );
+    drop(desk);
+
+    let mut desk = Desk::in_folder(crashed, Jobs::AtOnce, false);
+    let journal = desk.show().recovery[0].journal;
+    let view = desk.run(&Request::Recover {
+        journal,
+        force: false,
+        expected: ANY,
+    });
+    assert!(view.project.assets.is_empty() && !desk.filled());
+    assert_eq!(desk.take(), (take.clone(), StoredTakeState::Finished));
+    let request = desk.recover(&take, SCENE);
+    let view = desk.run(&request);
+    assert_eq!(view.project.assets.len(), 1);
+    assert_eq!(view.project.assets[0].source.content, sound, "同じ音");
+    assert_eq!(view.assets[0].state, aoto_ipc::AssetStatus::Ok);
+    let clips = view.project.tracks.iter().flat_map(|track| &track.clips);
+    assert_eq!(clips.flatten().count(), 1);
+}
+
+/// `from` の中身を `to` に写す。`wanted` でないものと、もうあるものは写さない。
+fn copy(from: &std::path::Path, to: &std::path::Path, wanted: &dyn Fn(&std::path::Path) -> bool) {
+    use std::os::unix::fs::DirBuilderExt;
+    if !to.exists() {
+        std::fs::DirBuilder::new()
+            .mode(0o700)
+            .create(to)
+            .expect("dir");
+    }
+    for entry in std::fs::read_dir(from).expect("dir") {
+        let path = entry.expect("entry").path();
+        let target = to.join(path.file_name().expect("name"));
+        if path.is_dir() {
+            copy(&path, &target, wanted);
+        } else if wanted(&path) && !target.exists() {
+            std::fs::copy(&path, &target).expect("copy");
+        }
+    }
+}
+
+#[test]
+fn a_project_without_room_for_the_sound_is_refused_before_the_input_opens() {
+    let mut desk = Desk::new(Jobs::AtOnce);
+    let source = |n: usize| aoto_core::AssetSource {
+        name: format!("{n}.wav"),
+        content: format!("sha256:{n:064x}:100").parse().expect("identity"),
+        channels: 1,
+        sample_rate: RATE,
+        frames: 10,
+    };
+    let all: Vec<Command> = (0..aoto_core::MAX_ASSETS)
+        .map(|n| Command::AssetAdd {
+            source: Box::new(source(n)),
+        })
+        .collect();
+    for commands in all.chunks(256) {
+        desk.run(&Request::Batch {
+            commands: commands.to_vec(),
+            expected: ANY,
+            gesture: None,
+        });
+    }
+    let slot = desk.slot();
+    let refused = desk.try_run(&Request::RecordStart {
+        slot,
+        expected: ANY,
+    });
+    assert!(matches!(refused, Err(Error::Command(_))));
+    assert!(desk.device.lock().expect("lock").input.is_none());
+    assert_eq!(desk.state(), None);
+}
+
+#[test]
+fn a_take_that_was_cut_before_any_sound_reached_the_disk_is_not_put_in() {
+    let folder = Arc::new(Folder::new());
+    let mut desk = Desk::in_folder(Arc::clone(&folder), Jobs::AtOnce, false);
+    desk.begin();
+    desk.roll(150, None);
+    drop(desk);
+    let mut desk = Desk::in_folder(folder, Jobs::AtOnce, false);
+    let (take, _) = desk.take();
+    let audio = desk
+        .folder
+        .0
+        .join("recovery/takes")
+        .join(&take)
+        .join("audio.pcm");
+    std::fs::write(&audio, []).expect("cut");
+    assert_eq!(desk.takes()[0].2, 0);
+    let request = desk.recover(&take, SCENE);
+    let refused = desk.try_run(&request);
+    assert!(
+        matches!(refused, Err(Error::EmptyTake { .. })),
+        "{refused:?}"
+    );
+    assert!(!desk.filled());
+    desk.run(&discard(&take));
 }

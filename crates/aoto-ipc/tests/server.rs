@@ -147,6 +147,7 @@ impl State {
             }
             Request::RecordStart { .. }
             | Request::RecordStop { .. }
+            | Request::TakeStatus { .. }
             | Request::TakeList
             | Request::TakeRecover { .. }
             | Request::TakeDiscard { .. } => rejected("no takes in this test".to_owned()),

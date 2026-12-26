@@ -193,6 +193,10 @@ fn offer(handle: &tauri::AppHandle) {
 pub fn end_the_process(handle: &tauri::AppHandle) {
     let app = handle.clone();
     let started = spawn("aoto-exit", move || {
+        // 終える依頼を通らずに来ることもある (「それでも終了」)。このあとは、録音も仕事も始まらない。
+        if let Some(mut app) = app.state::<AppState>().app_within(LOCK_LIMIT) {
+            app.leave();
+        }
         if let Some(Some(server)) = app
             .try_state::<Option<aoto_ipc::Server>>()
             .as_deref()
@@ -227,10 +231,7 @@ pub fn exit_or_resume(state: &AppState, exit: impl FnOnce(), limit: Duration) {
 /// 終える依頼が通っていれば、記録はもうない。文書の錠を取れなければ、あきらめる (足した行は、もう OS に渡っている)。
 pub fn leave(state: &AppState) {
     if let Some(mut app) = state.app_within(LOCK_LIMIT) {
-        app.flush();
-        // 尋ねずに終わる道では、仕事はまだ進んでいるかもしれない。進んでいなければ断られるだけ。
-        let _ = app.execute(&aoto_ipc::Request::JobCancel { job: None });
-        app.cut_recording();
+        app.leave();
     }
     state.jobs_settle(JOB_LIMIT);
 }

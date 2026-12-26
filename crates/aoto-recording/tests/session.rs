@@ -225,3 +225,92 @@ fn a_time_inside_a_buffer_is_counted_from_its_head_at_the_rate_of_the_device() {
         Speaker::guessed_at(7)
     );
 }
+
+/// 入力がまだ開いていないうちに切り離されたら (やめた、出力が止まった)、OS が尋ねている間も待たずに、その場で終わる。
+#[test]
+fn a_cut_before_the_input_opens_ends_at_once() {
+    let mut desk = Desk::new();
+    let input = desk.input.take();
+    assert_eq!(desk.run(10, None), Stage::Opening);
+    desk.line.cut(TakeEnd::Asked);
+    assert_eq!(desk.run(1, None), Stage::Over);
+    assert!(matches!(desk.tape.finish().0, Some(Outcome::Nothing)));
+    drop(input);
+}
+
+/// 何も届かないうちに入力の側が壊れても、開いている側が言うまで終わらない。開けなかった理由が、そのあとで決まることがある。
+#[test]
+fn an_input_that_was_never_heard_ends_the_tape_only_when_that_is_said() {
+    let mut desk = Desk::new();
+    desk.input = None;
+    let output = desk.output.take();
+    assert_eq!(desk.run(1_000, None), Stage::Opening);
+    desk.line.input_closed();
+    assert_eq!(desk.run(1, None), Stage::Over);
+    drop(output);
+    // 届いたあとなら、壊れたことだけで終わる。
+    let mut desk = Desk::new();
+    desk.run(10, None);
+    desk.begin();
+    desk.input = None;
+    assert_eq!(desk.run(300, None), Stage::Over);
+    assert_eq!(desk.taken().summary.end, TakeEnd::InputLost);
+}
+
+/// 間違いを知らせたきり何も届けない入力は、しばらくで見限る。届けば、続ける。
+#[test]
+fn an_ailing_input_is_given_up_only_if_nothing_comes() {
+    let quiet = u64::try_from(QUIET.as_millis()).expect("ms") / 10;
+    let mut desk = Desk::new();
+    let input = (desk.input.take(), desk.output.take());
+    desk.run(1_000, None);
+    desk.line.input_ailing();
+    assert_eq!(desk.run(quiet, None), Stage::Opening);
+    assert_eq!(desk.run(1, None), Stage::Over);
+    drop(input);
+
+    let mut desk = Desk::new();
+    let (input, output) = (desk.input.take(), desk.output.take());
+    desk.line.input_ailing();
+    desk.run(quiet / 2, None);
+    (desk.input, desk.output) = (input, output);
+    assert_eq!(desk.run(quiet * 2, None), Stage::Waiting);
+}
+
+/// 終わりの印のあとも送り続ける長さは、印の音が**聞こえた**ところ (デバイスの遅れのあと) から数える。
+#[test]
+fn the_tail_is_counted_from_where_the_end_was_heard() {
+    let mut desk = Desk::new();
+    desk.run(10, None);
+    desk.begin();
+    let late = RecordEdge {
+        // 100 ブロック。
+        latency: 48_000,
+        ..desk.edge(Some(TakeEnd::Asked))
+    };
+    desk.run(249, Some(late));
+    assert!(!desk.output.as_ref().expect("output").is_done());
+    desk.run(2, None);
+    assert!(desk.output.as_ref().expect("output").is_done());
+}
+
+/// 列の置き場は、どちらの側が先に壊れても、両方が壊れるまで捨てない。
+#[test]
+fn either_callback_that_is_left_keeps_the_rings() {
+    for input_first in [true, false] {
+        let mut desk = Desk::new();
+        desk.run(10, None);
+        let (input, output) = (desk.input.take(), desk.output.take());
+        let husk = desk.tape.finish().1;
+        if input_first {
+            drop(input);
+            assert!(!husk.is_released());
+            drop(output);
+        } else {
+            drop(output);
+            assert!(!husk.is_released());
+            drop(input);
+        }
+        assert!(husk.is_released());
+    }
+}

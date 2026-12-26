@@ -13,6 +13,10 @@
 //! - `Publishing` は、テイクを取り戻す依頼 ([`aoto_ipc::Request::TakeRecover`]) と、まったく同じ仕事。ほかの仕事が進んでいれば、
 //!   終わるのを待つ (録音は、頼まれたときに断れない)。待っているあいだも、どの依頼のあとにも試す。
 //! - 入れられなかったテイクは、置き場に残す。何が起きても、ここからは消さない。
+//! - 録音がどう終わったか ([`TakeResult`]) は、行き先まで決まったときに 1 度だけ、テイクの名前で覚える ([`Recordings::result`])。
+//!   待っている人は「いまの状態」から推し量らず、名前で尋ねる ([`aoto_ipc::Request::TakeStatus`])。だから、すぐ次の録音が始まっても、
+//!   別の録音の結果を自分のものと取り違えない。
+//! - 終える道は、どれも [`crate::App::leave`] を通る。通ったあとは、録音も、テイクを入れる仕事も始まらない。
 //!
 //! [`Recorded`] は、仕事の [`crate::Finished`] と同じく、写せず、`execute` が使い切る。
 //!
@@ -23,18 +27,23 @@
 //! }
 //! ```
 
+use std::collections::VecDeque;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use aoto_core::{ClipId, SceneId, TakeEnd, TakeGap, TakeSummary, TakeTurn, TrackId};
 use aoto_file::takes::{About, Listing, Stored, TakeError, TakeState, Takes, Writing};
 use aoto_ipc::{
-    AudioRefusal, DocumentId, JobId, RecordState, Recording, StoredTake, StoredTakeState, TakeFate,
-    TakeList, TakeResult, UnreadableTake,
+    AudioRefusalReason, DocumentId, JobId, RecordState, Recording, StoredTake, StoredTakeState,
+    TakeFate, TakeList, TakeResult, UnreadableTake,
 };
 use aoto_recording::{Husk, Line, Outcome, Reel, Sink, Stage, Tape};
 
 use crate::jobs::Disk;
+use crate::InputEnd;
+
+/// 終わった録音の結果を、いくつまで覚えておくか。
+const REMEMBERED: usize = 16;
 
 /// ちょうど 0 だけが届いたとき。本物のマイクは、ちょうど 0 を出し続けない。
 const SILENT: &str = "every sample from the input was exactly zero. If the input is not muted, macOS may be keeping \
@@ -172,6 +181,8 @@ pub(crate) struct Publishing {
     pub(crate) taping: Taping,
     /// 進めている仕事。まだ始められていなければ `None`。
     pub(crate) job: Option<JobId>,
+    /// どう終わったか。行き先が決まったら、書き込んで覚える。
+    result: TakeResult,
 }
 
 /// 録音の、いまの段階 (モジュールの説明の図)。
@@ -179,14 +190,14 @@ pub(crate) struct Publishing {
 pub(crate) enum Life {
     Idle,
     Taping(Taping),
-    Publishing(Publishing),
+    Publishing(Box<Publishing>),
 }
 
 /// 録音の世話。
 pub(crate) struct Recordings {
     pub(crate) life: Life,
-    /// 最後に終わった録音の結果。
-    pub(crate) last: Option<Box<TakeResult>>,
+    /// 終わった録音の結果。新しいものが後ろ。
+    results: VecDeque<TakeResult>,
     /// 書く先。なければ、録音できない。
     pub(crate) scribe: Option<Box<dyn Scribe>>,
     /// テイクの置き場。最初に要るときに開く。
@@ -199,7 +210,7 @@ impl Recordings {
     pub(crate) fn new() -> Self {
         Self {
             life: Life::Idle,
-            last: None,
+            results: VecDeque::new(),
             scribe: None,
             takes: None,
             next: DocumentId::fresh(),
@@ -245,7 +256,8 @@ impl Recordings {
     pub(crate) fn live(&self) -> Option<&Taping> {
         match &self.life {
             Life::Idle => None,
-            Life::Taping(taping) | Life::Publishing(Publishing { taping, .. }) => Some(taping),
+            Life::Taping(taping) => Some(taping),
+            Life::Publishing(publishing) => Some(&publishing.taping),
         }
     }
 
@@ -275,40 +287,68 @@ impl Recordings {
         })
     }
 
-    /// 終わった録音の結果を覚える。返すのは、クリップにするものがあるか。行き先は、まだ決まっていない。
-    pub(crate) fn ended(
-        &mut self,
-        taping: &Taping,
-        outcome: Option<Outcome>,
-        refusal: Option<AudioRefusal>,
-    ) -> bool {
-        let mut last = TakeResult {
+    /// 録音 `take` の結果。まだ終わっていないか、もう覚えていなければ `None`。
+    pub(crate) fn result(&self, take: &str) -> Option<&TakeResult> {
+        self.results.iter().find(|result| result.take == take)
+    }
+
+    /// 最後に終わった録音の結果。
+    pub(crate) fn newest(&self) -> Option<&TakeResult> {
+        self.results.back()
+    }
+
+    fn remember(&mut self, result: TakeResult) {
+        if self.results.len() >= REMEMBERED {
+            self.results.pop_front();
+        }
+        self.results.push_back(result);
+    }
+
+    /// `take` は捨てられた。
+    pub(crate) fn forget(&mut self, take: &str) {
+        self.results.retain(|result| result.take != take);
+    }
+
+    /// 録音 `taping` が終わった。録れたものがあれば、入れるところへ進む (行き先が決まるまで、結果は覚えない)。
+    /// なければ、これが結果。
+    pub(crate) fn ended(&mut self, taping: Taping, outcome: Option<Outcome>, input: InputEnd) {
+        let mut result = TakeResult {
             take: taping.take.clone(),
             fate: TakeFate::Nothing,
             frames: 0,
             sample_rate: taping.sample_rate,
             summary: None,
             gaps: Vec::new(),
+            xruns: input.xruns,
             trouble: None,
-            refusal,
+            refusal: input.refusal,
         };
         match outcome {
             Some(Outcome::Nothing) => {}
             Some(Outcome::Take(taken)) => {
-                last.frames = taken.frames;
-                last.trouble = taken.summary.silent.then(|| SILENT.to_owned());
-                last.summary = Some(taken.summary);
-                last.gaps = taken.gaps;
-                last.trouble = taken.trouble.or(last.trouble);
+                result.frames = taken.frames;
+                result.trouble = taken.summary.silent.then(|| SILENT.to_owned());
+                result.summary = Some(taken.summary);
+                result.gaps = taken.gaps;
+                result.trouble = taken.trouble.or(result.trouble);
             }
             None => {
-                last.frames = taping.line.frames();
-                last.trouble = Some("the recording stopped because of a bug in aoto".to_owned());
+                result.frames = taping.line.frames();
+                result.trouble = Some("the recording stopped because of a bug in aoto".to_owned());
             }
         }
-        let some = last.frames > 0;
-        self.last = Some(Box::new(last));
-        some
+        if result.frames == 0 {
+            self.life = Life::Idle;
+            self.remember(result);
+            return;
+        }
+        // 「始まらないまま、出力が止まった」は、録れたものがあれば、当てはまらない。
+        (result.refusal).take_if(|refusal| refusal.reason == AudioRefusalReason::NotPlaying);
+        self.life = Life::Publishing(Box::new(Publishing {
+            taping,
+            job: None,
+            result,
+        }));
     }
 
     /// `take` がクリップになった。録音のすぐあとでも、あとから取り戻したのでも。
@@ -325,12 +365,22 @@ impl Recordings {
         self.settle(take, TakeFate::Kept { why });
     }
 
+    /// 行き先が決まった。覚えた結果が変わるのは、残したテイクが、あとからクリップになったときだけ。
     fn settle(&mut self, take: &str, fate: TakeFate) {
-        if self.is_live(take) {
-            self.life = Life::Idle;
+        if let Life::Publishing(publishing) = &mut self.life {
+            if publishing.taping.take == take {
+                let result = TakeResult {
+                    fate,
+                    ..publishing.result.clone()
+                };
+                self.life = Life::Idle;
+                self.remember(result);
+                return;
+            }
         }
-        if let Some(last) = self.last.as_mut().filter(|last| last.take == take) {
-            last.fate = fate;
+        let known = self.results.iter_mut().find(|result| result.take == take);
+        if let Some(result) = known.filter(|it| matches!(it.fate, TakeFate::Kept { .. })) {
+            result.fate = fate;
         }
     }
 

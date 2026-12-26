@@ -88,6 +88,8 @@ pub enum JobKind {
     Recover,
     /// 録音したテイクを、プロジェクトに入れる。
     Take,
+    /// 置いてあるテイクの記録を読む。
+    Takes,
 }
 
 impl JobKind {
@@ -105,6 +107,7 @@ impl JobKind {
             Self::Save => "save",
             Self::Recover => "recover",
             Self::Take => "take",
+            Self::Takes => "takes",
         }
     }
 }

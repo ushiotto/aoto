@@ -47,7 +47,10 @@ type AudioRequest = Extract<
   { op: `audio_${string}` | "meters" | "midi_status" | "midi_set" | "midi_send" | "midi_learn" }
 >;
 /** 音声のほかで、前提の付かない依頼。送られるのは、文書の台本にあるものだけ。 */
-type JobRequest = Extract<Request, { op: "asset_verify" | "asset_unused" | "take_list" | "job_status" | "job_cancel" }>;
+type JobRequest = Extract<
+  Request,
+  { op: "asset_verify" | "asset_unused" | "take_status" | "take_list" | "job_status" | "job_cancel" }
+>;
 /** 画面が、操作されなくても自分で読むもの。 */
 type OwnRead = Extract<Request, { op: "show" | "sample_outline" }>;
 type DocumentRequest = Exclude<Request, AudioRequest | JobRequest | OwnRead>;
@@ -66,6 +69,7 @@ const AUDIO_OPS: ReadonlySet<string> = new Set<AudioRequest["op"]>([
 const JOB_OPS: ReadonlySet<string> = new Set<JobRequest["op"]>([
   "asset_verify",
   "asset_unused",
+  "take_status",
   "take_list",
   "job_status",
   "job_cancel",

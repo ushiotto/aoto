@@ -49,7 +49,7 @@ test("anything else is a request the app could not read", () => {
 test("a request that ran but could not be flushed reloads, and is told apart from a failure", () => {
   expect(reloadsAfter(refusal("not_durable"))).toBe(true);
   expect(refusalText(refusal("not_durable"))).toBe(
-    "実行されましたが、ディスクへの書き出しを確かめられませんでした。もう 1 度保存してください: why",
+    "実行されましたが、ディスクへの書き出しか片づけが、最後まで済んだと確かめられませんでした。保存なら、もう 1 度保存してください: why",
   );
 });
 

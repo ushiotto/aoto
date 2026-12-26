@@ -6,6 +6,9 @@
 //!                  └─ Reel        書くスレッドへ。録るチャンネルの数とレートは、列そのものから読む ─▶ Tape
 //! ```
 //!
+//! まだ何も届いていない入力は、開いている途中か、開けなかったか。どちらかは、開いている側しか知らない: 列が壊れても、
+//! [`Line::input_closed`] と言われるまでは終えない (理由の決まらないうちに、終わったと知らせない)。
+//!
 //! どちらかの流れが止まったことは、3 つの道で伝わる: 流れの側が壊れれば列が知らせ、分かっている側は [`Line`] で言い、誰も何も
 //! 言わなくても、[`QUIET`] のあいだ何も届かなければ [`Tape`] が自分で終える。だから、録音が終わらずに残ることはない。
 
@@ -137,6 +140,7 @@ struct Shared {
     /// 曲から切り離された理由 ([`ENDS`] の番号 + 1)。0 なら、まだ。
     cut: AtomicU8,
     input_closed: AtomicBool,
+    input_ailing: AtomicBool,
     frames: AtomicU64,
 }
 
@@ -172,6 +176,12 @@ impl Line {
     /// 入力の流れが止まった (か、開けなかった)。届いているものまでで終わる。
     pub fn input_closed(&self) {
         self.0.input_closed.store(true, Ordering::Release);
+    }
+
+    /// 入力の流れが、まだ何も届けないうちに、間違いを知らせた。このあとも届かなければ、[`QUIET`] で終わる
+    /// (知らせがなければ、OS が許可を尋ねているのかもしれないので、いつまでも待つ)。
+    pub fn input_ailing(&self) {
+        self.0.input_ailing.store(true, Ordering::Release);
     }
 
     fn was_cut(&self) -> Option<TakeEnd> {
@@ -275,6 +285,7 @@ impl Reel {
             cues: self.cues,
             line: self.line,
             heard_at: None,
+            ailing_at: None,
         }
     }
 }
@@ -287,6 +298,8 @@ pub struct Tape<S> {
     line: Line,
     /// 最後に、どちらかの流れから何かが届いた時刻。
     heard_at: Option<Duration>,
+    /// 何も届かないうちに、入力が間違いを知らせた時刻。
+    ailing_at: Option<Duration>,
 }
 
 impl<S: Sink> Tape<S> {
@@ -304,6 +317,13 @@ impl<S: Sink> Tape<S> {
             .is_some_and(|heard| now.saturating_sub(heard) >= QUIET);
         // まだ始まっていなければ、いくら静かでも待つ: OS が、マイクを使ってよいかを尋ねているのかもしれない。
         let gave_up = quiet && self.line.stage() > Stage::Opening;
+        if self.line.0.input_ailing.load(Ordering::Acquire) {
+            self.ailing_at.get_or_insert(now);
+        }
+        let never_came = self.line.stage() == Stage::Opening
+            && self
+                .ailing_at
+                .is_some_and(|since| now.saturating_sub(since) >= QUIET);
         if let Some(why) = cut {
             self.recorder.output_ended(&mut self.cues, why);
         }
@@ -312,7 +332,8 @@ impl<S: Sink> Tape<S> {
                 .output_ended(&mut self.cues, TakeEnd::OutputLost);
         }
         // 何も届いていないうちに切り離されたら、待つ音はない。
-        if input_closed || gave_up || (cut.is_some() && self.line.stage() == Stage::Opening) {
+        let unopened = cut.is_some() && self.line.stage() == Stage::Opening;
+        if input_closed || gave_up || never_came || unopened {
             self.recorder.input_ended();
         }
         let state = self.recorder.step(&mut self.cues);

@@ -132,7 +132,9 @@ impl<S: Sink> Recorder<S> {
             self.heard = true;
             self.assembler.block(block, &self.samples);
         }
-        if input_gone {
+        // まだ何も届いていないうちに壊れたのは、開けなかったから。理由が決まるのは壊れたあとかもしれないので、決まってから
+        // 言われるのを待つ (`Line::input_closed`)。
+        if input_gone && self.heard {
             self.input_ended();
         }
         self.assembler.settle(self.captured.dropped_since());

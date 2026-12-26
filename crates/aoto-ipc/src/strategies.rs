@@ -47,6 +47,7 @@ pub fn aim(request: &Request, current: DocumentId) -> Request {
         | Request::MidiStatus
         | Request::MidiSet { .. }
         | Request::MidiSend { .. }
+        | Request::TakeStatus { .. }
         | Request::TakeList => {}
         Request::Dispatch { expected, .. }
         | Request::Batch { expected, .. }
@@ -329,6 +330,7 @@ pub fn recording() -> impl Strategy<Value = Request> {
     });
     prop_oneof![
         1 => Just(Request::TakeList),
+        1 => take.clone().prop_map(|take| Request::TakeStatus { take }),
         1 => (some_slot.clone(), expected())
             .prop_map(|(slot, expected)| Request::RecordStart { slot, expected }),
         1 => expected().prop_map(|expected| Request::RecordStop { expected }),

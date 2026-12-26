@@ -47,13 +47,13 @@ use std::time::Duration;
 use aoto_core::{AssetId, AssetSource, Revision, SceneId, TakeTurn, TrackId};
 use aoto_file::assets::{self, Located, Ready, Restorable, Survey, Task};
 use aoto_file::recovery::Recovered;
-use aoto_file::takes::Sound;
+use aoto_file::takes::{Hold, Listing, Takes};
 use aoto_file::{
-    AssetCheck, AssetFolder, Belief, FileError, Files, Held, Identity, Progress, Target, LOCK_WAIT,
+    AssetCheck, AssetFolder, Belief, Files, Held, Identity, Progress, Target, LOCK_WAIT,
 };
 use aoto_ipc::{DocumentId, Job, JobId, JobKind, JobState, Request};
 
-use crate::{AssetWork, Error};
+use crate::{recording, AssetWork, Error};
 
 /// ファイルシステム。`App` と、仕事を進めるスレッドが分け合う。
 pub(crate) type Disk = Arc<dyn Files + Send + Sync>;
@@ -130,11 +130,15 @@ pub(crate) enum Plan {
         folder: AssetFolder,
         batch: Option<String>,
     },
-    /// テイクの音を取り込む。`name` は、参照に書く名前。
+    /// テイクの音を取り込む。記録を読むのも、ここ (長い録音では、時間がかかる)。
     Take {
         folder: AssetFolder,
-        sound: Sound,
-        name: String,
+        takes: Takes,
+        take: String,
+    },
+    /// 置いてあるテイクの記録を、すべて読む。
+    ListTakes {
+        takes: Takes,
     },
 }
 
@@ -147,6 +151,18 @@ pub(crate) enum Prepared {
     Verify(BTreeMap<Identity, AssetCheck>),
     Survey(Survey<Disk>),
     Restore(Restorable<Disk>),
+    Take(Box<TakeReady>),
+    Takes(Listing),
+}
+
+/// 取り込む準備のできたテイク。
+pub(crate) struct TakeReady {
+    pub(crate) source: AssetSource,
+    pub(crate) ready: Ready<Disk>,
+    /// クリップにする周。テイクの全部なら `None`。
+    pub(crate) turn: Option<TakeTurn>,
+    /// 読んでから確定するまで、テイクを押さえておくもの。
+    pub(crate) hold: Hold,
 }
 
 /// 準備の終わった仕事。[`crate::App::execute`] に渡すと、確定する (か、やめた・失敗したことが記録される)。
@@ -189,13 +205,13 @@ impl Work {
             progress: &progress,
         };
         let outcome = catch_unwind(AssertUnwindSafe(|| plan.prepare(task)));
-        let outcome = outcome.map_or(Err(Error::JobBroke), |prepared| Ok(prepared?));
+        let outcome = outcome.unwrap_or(Err(Error::JobBroke));
         Finished { id, outcome }
     }
 }
 
 impl Plan {
-    fn prepare(self, task: Task<'_, Disk>) -> Result<Prepared, FileError> {
+    fn prepare(self, task: Task<'_, Disk>) -> Result<Prepared, Error> {
         Ok(match self {
             Self::Import { folder, path } => {
                 let (source, ready) =
@@ -251,12 +267,28 @@ impl Plan {
             }
             Self::Take {
                 folder,
-                sound,
-                name,
+                takes,
+                take,
             } => {
+                let hold = takes.hold(&take)?;
+                let stored = hold.take();
+                if stored.frames == 0 {
+                    return Err(Error::EmptyTake { take });
+                }
+                let name = recording::sound_name(&stored.about.track_name);
+                let turn = recording::picked(stored);
                 let (source, ready) =
-                    assets::prepare_take(task, &folder, Held::default(), sound, &name)?;
-                Prepared::Import(source, ready)
+                    assets::prepare_take(task, &folder, Held::default(), hold.sound()?, &name)?;
+                Prepared::Take(Box::new(TakeReady {
+                    source,
+                    ready,
+                    turn,
+                    hold,
+                }))
+            }
+            Self::ListTakes { takes } => {
+                let listing = takes.list(task.progress);
+                Prepared::Takes(listing.map_err(|error| Error::NoTakes(error.to_string()))?)
             }
             Self::Restore { folder, batch } => {
                 let found =
@@ -277,9 +309,8 @@ pub(crate) enum Commit {
         take: String,
         /// クリップを置くスロット。
         slot: (TrackId, SceneId),
-        /// クリップにする周。テイクの全部なら `None`。
-        turn: Option<TakeTurn>,
     },
+    ListTakes,
     Locate {
         asset: AssetId,
         wanted: Identity,
@@ -307,6 +338,7 @@ impl Commit {
         match self {
             Self::Import { .. } => JobKind::Import,
             Self::Take { .. } => JobKind::Take,
+            Self::ListTakes => JobKind::Takes,
             Self::Locate { .. } => JobKind::Locate,
             Self::Collect { .. } => JobKind::Collect,
             Self::Verify => JobKind::Verify,

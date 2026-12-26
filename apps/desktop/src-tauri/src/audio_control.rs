@@ -70,7 +70,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use aoto_app::surface::Sight;
-use aoto_app::{Acknowledged, AudioAsk, Document, Sound};
+use aoto_app::{Acknowledged, AudioAsk, Document, InputEnd, Sound};
 use aoto_core::{
     Bpm, DeviceId, Generation, LaunchReport, SampleFrame, SampleRate, MAX_SAMPLE_RATE_HZ,
     MIN_SAMPLE_RATE_HZ,
@@ -858,7 +858,7 @@ impl Controller {
     }
 
     /// 録音は終わった ([`Sound::end_recording`])。
-    pub fn end_recording(&mut self, husk: Husk) -> Option<AudioRefusal> {
+    pub fn end_recording(&mut self, husk: Husk) -> InputEnd {
         let desk = self
             .live
             .as_mut()
@@ -1497,7 +1497,7 @@ impl Sound for Port {
             .stop_recording();
     }
 
-    fn end_recording(&mut self, husk: Husk) -> Option<AudioRefusal> {
+    fn end_recording(&mut self, husk: Husk) -> InputEnd {
         self.audio
             .lock()
             .unwrap_or_else(PoisonError::into_inner)

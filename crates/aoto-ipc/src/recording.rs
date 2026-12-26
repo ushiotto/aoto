@@ -41,6 +41,14 @@ pub struct Recording {
     pub frames: u64,
 }
 
+#[expect(
+    clippy::trivially_copy_pass_by_ref,
+    reason = "serde が、参照を渡す関数を求める"
+)]
+const fn is_zero(count: &u32) -> bool {
+    *count == 0
+}
+
 /// 録り終えたテイクの行き先。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
@@ -54,7 +62,7 @@ pub enum TakeFate {
     Kept { why: String },
 }
 
-/// 最後に終わった録音の結果。
+/// 終わった録音の結果。行き先が決まってから、テイクの名前で覚える。そのあと変わるのは、残したテイクを、あとからクリップにしたときだけ。
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
 pub struct TakeResult {
@@ -67,6 +75,10 @@ pub struct TakeResult {
     pub summary: Option<TakeSummary>,
     /// 欠けたところ。
     pub gaps: Vec<TakeGap>,
+    /// 入力の流れが「取りこぼした」と知らせた回数。長さは言わないので、`gaps` に出ない短い欠けがあるかもしれない。
+    #[serde(default, skip_serializing_if = "is_zero")]
+    #[cfg_attr(feature = "ts", ts(as = "Option<u32>", optional))]
+    pub xruns: u32,
     /// 書けなかった理由か、音が来ていなかった (すべて 0 だった) ときに見るところ。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]

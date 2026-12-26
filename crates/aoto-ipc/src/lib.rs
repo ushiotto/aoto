@@ -328,7 +328,12 @@ pub enum Request {
         #[serde(flatten)]
         expected: Expected,
     },
-    /// 置き場にあるテイクを並べる ([`View::takes`])。何も変えない。
+    /// 録音 `take` のいまを返す。何も変えない。進んでいるあいだは [`View::recording`] に、終わっていれば [`View::take`] に、
+    /// **その録音の**結果が載る (あとで別の録音が始まっても、終わっても)。覚えているのは最近のものだけで、知らない名前には
+    /// [`Failure::NoSuchTake`] と答える。
+    TakeStatus { take: String },
+    /// 置き場にあるテイクを並べる ([`View::takes`])。記録をすべて読むので、仕事になる ([`Request::AssetVerify`] と同じ)。
+    /// 何も変えない。
     TakeList,
     /// テイクを、空いているオーディオトラックのスロットにクリップとして入れる。仕事になる。録音が終わったときと同じ道で、
     /// 途中で落ちたテイク・スロットが埋まっていたテイク・取り消したテイクも入れられる。
@@ -488,9 +493,9 @@ impl Request {
             | Self::AudioStatus
             | Self::AudioDevices
             | Self::Meters
-            | Self::TakeList
+            | Self::TakeStatus { .. }
             | Self::MidiStatus => RequestClass::Read,
-            Self::AssetVerify | Self::AssetUnused => RequestClass::Check,
+            Self::AssetVerify | Self::AssetUnused | Self::TakeList => RequestClass::Check,
             Self::AudioSet { .. }
             | Self::AudioRestart { .. }
             | Self::MidiSet { .. }
@@ -853,9 +858,9 @@ pub enum Failure {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         found: Option<FileIdentity>,
     },
-    /// **依頼は実行された** (ファイルは置き換わった・記録は消えた) が、そのことをディスクに書き出せなかった。
-    /// 電源が切れると、元に戻るかもしれない。もう 1 度同じ依頼を送ると 2 度実行することになるので、送り直さない
-    /// (保存なら、もう 1 度保存すれば書き出しをやり直す)。アプリの状態は、ディスクにいまあるものと合っている。
+    /// **依頼は実行された** (ファイルは置き換わった・記録は消えた・テイクは捨てた) が、そのことをディスクに書き出せなかったか、
+    /// 片づけが途中で終わった。電源が切れると、元に戻るかもしれない。もう 1 度同じ依頼を送ると 2 度実行することになるので、
+    /// 送り直さない (保存なら、もう 1 度保存すれば書き出しをやり直す。テイクを捨てるのは、もう 1 度頼めば片づけが続く)。アプリの状態は、ディスクにいまあるものと合っている。
     #[error("{message}")]
     NotDurable { message: String },
     /// ほかの aoto がそのファイルを書き換えている最中で、待つ時間を過ぎた。状態もファイルも変わっていない。
@@ -871,6 +876,21 @@ pub enum Failure {
     /// その名前の仕事を知らない (終わってから時間がたった、アプリが起動し直した)。やめる仕事がないときも。
     #[error("{message}")]
     NoSuchJob { message: String },
+    /// 録音を頼まれたトラックが、録音の対象ではない。何も変わっていない。
+    #[error("{message}")]
+    NotArmed { message: String },
+    /// もう録音している。先に終える (`record_stop`)。何も変わっていない。
+    #[error("{message}")]
+    AlreadyRecording { message: String },
+    /// 終える録音がない。何も変わっていない。
+    #[error("{message}")]
+    NotRecording { message: String },
+    /// そのテイクは、いま録っている・プロジェクトに入れている途中。何も変わっていない。
+    #[error("{message}")]
+    TakeInUse { message: String },
+    /// その名前のテイクを知らない (捨てた、ほかのもので埋まって忘れた、アプリが起動し直した)。何も変わっていない。
+    #[error("{message}")]
+    NoSuchTake { message: String },
     /// 音声の依頼を断った (知らないデバイス、受け付けないレート、など。`reason` が種類)。何も変わっていない。
     #[error("{message}")]
     Audio {
@@ -931,6 +951,11 @@ pub enum FailureKind {
     JobRunning,
     Cancelled,
     NoSuchJob,
+    NotArmed,
+    AlreadyRecording,
+    NotRecording,
+    TakeInUse,
+    NoSuchTake,
     Audio,
     ProtocolMismatch,
     AlreadyDone,
@@ -956,6 +981,11 @@ impl FailureKind {
             Self::JobRunning => "job_running",
             Self::Cancelled => "cancelled",
             Self::NoSuchJob => "no_such_job",
+            Self::NotArmed => "not_armed",
+            Self::AlreadyRecording => "already_recording",
+            Self::NotRecording => "not_recording",
+            Self::TakeInUse => "take_in_use",
+            Self::NoSuchTake => "no_such_take",
             Self::Audio => "audio",
             Self::ProtocolMismatch => "protocol_mismatch",
             Self::AlreadyDone => "already_done",
@@ -1011,6 +1041,11 @@ impl Failure {
             Self::JobRunning { .. } => FailureKind::JobRunning,
             Self::Cancelled { .. } => FailureKind::Cancelled,
             Self::NoSuchJob { .. } => FailureKind::NoSuchJob,
+            Self::NotArmed { .. } => FailureKind::NotArmed,
+            Self::AlreadyRecording { .. } => FailureKind::AlreadyRecording,
+            Self::NotRecording { .. } => FailureKind::NotRecording,
+            Self::TakeInUse { .. } => FailureKind::TakeInUse,
+            Self::NoSuchTake { .. } => FailureKind::NoSuchTake,
             Self::Audio { .. } => FailureKind::Audio,
             Self::ProtocolMismatch { .. } => FailureKind::ProtocolMismatch,
             Self::AlreadyDone { .. } => FailureKind::AlreadyDone,
@@ -1038,6 +1073,11 @@ impl Failure {
             | Self::JobRunning { .. }
             | Self::Cancelled { .. }
             | Self::NoSuchJob { .. }
+            | Self::NotArmed { .. }
+            | Self::AlreadyRecording { .. }
+            | Self::NotRecording { .. }
+            | Self::TakeInUse { .. }
+            | Self::NoSuchTake { .. }
             | Self::Audio { .. }
             | Self::AlreadyDone { .. }
             | Self::OutcomeUnknown { .. } => true,
@@ -1559,7 +1599,7 @@ pub struct View {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
     pub recording: Option<Recording>,
-    /// このアプリで最後に終わった録音の結果。次の録音を始めるまで、どの答えにも出る。
+    /// このアプリで最後に終わった録音の結果。どの答えにも出る。`take_status` の答えでは、尋ねられた録音の結果。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
     pub take: Option<Box<TakeResult>>,
