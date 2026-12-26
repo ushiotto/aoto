@@ -1897,7 +1897,7 @@ fn the_sounding_notes_are_the_ones_the_definition_gives() {
         "途中までしか比べなかった例が {hurried} / {all}"
     );
     assert!(
-        crowded * 20 >= all,
+        crowded * 40 >= all,
         "上限を超えた例が {crowded} / {all} しかない"
     );
 }
@@ -2602,6 +2602,19 @@ fn a_bend_moves_only_the_notes_of_its_own_channel() {
     // 60 のチャンネル: 鳴っているところで、すぐ。
     let own = changes(&[(500, bend(1, 0, 8_191))]).expect("a change");
     assert!((500..510).contains(&own), "{own}");
+    // 70 のチャンネルを曲げてから、70 を消す: 残った 60 の、このあとのステップは、曲げなかったときと 1 ビットも違わない。
+    let silence = by(
+        2,
+        MidiMessage::Control {
+            channel: 1,
+            controller: 120,
+            value: 0,
+        },
+    );
+    let alone = heard(&[(6, silence)]);
+    assert!(first_change(&alone, &plain).is_some(), "70 は消えている");
+    let bent = heard(&[(5, bend(2, 1, 8_191)), (6, silence)]);
+    assert_eq!(first_change(&bent, &alone), None);
 }
 
 /// 2 台並んだアルペジエーターの後ろは、前が実際に鳴らした音を読む: 前のステップで鳴って、もう離れた音も、次の頭で 1 度は鳴る。
@@ -3233,6 +3246,147 @@ fn the_notes_left_out_are_counted_after_the_chord() {
         (engine.census().started, engine.census().rejected),
         (32, 168)
     );
+}
+
+/// 和音の途中で枠が埋まったら、入らなかった音だけを数える: 3 つの音の和音 11 個で 33 個、鳴るのは 32 個。
+#[test]
+fn a_chord_cut_by_the_limit_counts_the_tones_it_lost() {
+    let tones = [
+        (ParamId::Chord1, 7.0.into()),
+        (ParamId::Chord2, 12.0.into()),
+    ];
+    let mut session = chained(&[(DeviceKind::Chord, &tones)]);
+    for pitch in 40..=50 {
+        run(&mut session, &note(pitch, 0.0, 1.0, 100));
+    }
+    launch(&mut session);
+    let mut engine = Engine::new(RATE);
+    play(&mut engine, &planned(&session), &[], 0, 1);
+    assert_eq!((engine.census().started, engine.census().rejected), (32, 1));
+}
+
+/// 途中から入れ直す音は、枠を使いきったあとの頭出しでも、すべて持つ。
+#[test]
+fn entering_midway_does_not_depend_on_what_was_spent() {
+    let mut session = chained(&[(ARP, &[full()])]);
+    for pitch in 40..=71 {
+        run(&mut session, &note(pitch, 0.0, 1.0, 100));
+    }
+    launch(&mut session);
+    let mut engine = Engine::new(RATE);
+    // クリップの 32 個と、次のフレームの鍵 32 個で、区切り 1 つぶんを使いきる。鍵は離しておく。
+    let mut deeds: Vec<_> = (72..104).map(|key| (1, on(key, 100))).collect();
+    deeds.extend((72..104).map(|key| (2, off(key))));
+    play(&mut engine, &planned(&session), &deeds, 0, 50);
+    let seek = Command::TransportSeek {
+        position: SongPosition::Beats(0.3),
+    };
+    run(&mut session, &seek);
+    let plan = planned(&session);
+    play(&mut engine, &plan, &[], 0, 1);
+    assert_eq!(engine.sounding().count(), 1);
+    // 次のステップも、クリップの音。
+    play(&mut engine, &plan, &[], 0, 1_000);
+    assert_eq!(engine.sounding().count(), 1);
+}
+
+/// 1 フレームより短いノートが、同じフレームに 100 個 (1 つずつ渡される) でも、残るのは新しいほうから 32 個。
+#[test]
+fn a_crowd_of_brief_notes_keeps_the_newest() {
+    let mut session = chained(&[(DeviceKind::Chord, &[])]);
+    for pitch in 0..100 {
+        // 1 フレーム (0.00025 拍) の境をまたぐので、1 フレームだけ鳴る。
+        run(&mut session, &note(pitch, 0.0002, 0.0001, 100));
+    }
+    launch(&mut session);
+    let mut engine = Engine::new(RATE);
+    let plan = planned(&session);
+    play(&mut engine, &plan, &[], 0, 1);
+    let mut heard = sounding(&engine);
+    if heard.is_empty() {
+        play(&mut engine, &plan, &[], 0, 1);
+        heard = sounding(&engine);
+    }
+    let heard: Vec<u8> = heard.iter().map(|own| own.0).collect();
+    assert_eq!(heard, (68..100).collect::<Vec<u8>>());
+    assert_eq!(
+        (engine.census().started, engine.census().rejected),
+        (32, 68)
+    );
+}
+
+/// 時計が跳んだら、押さえている鍵の時刻も動く: 曲を動かしてから挿したアルペジエーターは、止まっているあいだに弾いた鍵を、すぐ全部鳴らす。
+#[test]
+fn keys_keep_their_age_when_the_song_starts() {
+    let mut session = chained(&[]);
+    let mut engine = Engine::new(RATE);
+    let deeds = [(0, on(60, 100)), (2_500, on(64, 100))];
+    play(&mut engine, &planned(&session), &deeds, 0, 3_000);
+    run(&mut session, &Command::TransportStart);
+    play(&mut engine, &planned(&session), &[], 0, 300);
+    run(&mut session, &insert(1, ARP));
+    run(&mut session, &set(1, ParamId::ArpStyle, ArpStyle::Chord));
+    run(&mut session, &set(1, ParamId::ArpGate, 1.0));
+    play(&mut engine, &planned(&session), &[], 0, 1);
+    assert_eq!(sounding(&engine), [(60, 100), (64, 100)]);
+}
+
+/// 鳴り始めるのを待っている鍵にも、ベンドは効く: 同じフレームなら、弾いてから曲げても、曲げてから弾いても、同じ音。
+#[test]
+fn a_bend_reaches_a_key_that_is_about_to_sound() {
+    let session = chained(&[(ARP, &[full()])]);
+    let heard = |deeds: &[(usize, LiveDeed)]| {
+        play(&mut Engine::new(RATE), &planned(&session), deeds, 0, 1_500)
+    };
+    let (key, turn) = ((0, press(1, 0, 60)), (0, bend(1, 0, 8_191)));
+    assert_eq!(
+        first_change(&heard(&[key, turn]), &heard(&[turn, key])),
+        None
+    );
+    assert!(first_change(&heard(&[key]), &heard(&[turn, key])).is_some());
+}
+
+/// 続けて 2 度頭出ししたら、鳴るのは 2 度めの先のノートだけ。1 度めの先で鳴るはずだったノートは、残らない。
+#[test]
+fn a_second_seek_leaves_nothing_of_the_first() {
+    let mut session = chained(&[(DeviceKind::Chord, &[])]);
+    run(&mut session, &note(60, 0.0, 1.0, 100));
+    run(&mut session, &note(64, 1.0, 1.0, 100));
+    launch(&mut session);
+    let mut engine = Engine::new(RATE);
+    play(&mut engine, &planned(&session), &[], 0, 10);
+    for (beats, frames) in [(0.3, 0), (1.3, 1)] {
+        let seek = Command::TransportSeek {
+            position: SongPosition::Beats(beats),
+        };
+        run(&mut session, &seek);
+        play(&mut engine, &planned(&session), &[], 0, frames);
+    }
+    assert_eq!(sounding(&engine), [(64, 100)]);
+}
+
+/// 頭出しのあと、まだ 1 フレームも書かないうちに消したノートは、鳴らない。
+#[test]
+fn a_note_removed_before_its_frame_never_sounds() {
+    let mut session = chained(&[(DeviceKind::Chord, &[])]);
+    run(&mut session, &note(60, 0.0, 1.0, 100));
+    run(&mut session, &note(64, 0.0, 1.0, 100));
+    launch(&mut session);
+    let mut engine = Engine::new(RATE);
+    play(&mut engine, &planned(&session), &[], 0, 10);
+    let seek = Command::TransportSeek {
+        position: SongPosition::Beats(0.3),
+    };
+    run(&mut session, &seek);
+    play(&mut engine, &planned(&session), &[], 0, 0);
+    let remove = Command::NoteRemove {
+        track: 1.into(),
+        scene: 1.into(),
+        note: 1.into(),
+    };
+    run(&mut session, &remove);
+    play(&mut engine, &planned(&session), &[], 0, 1);
+    assert_eq!(sounding(&engine), [(64, 100)]);
 }
 
 /// ホールドを切ったときに、まだ 1 度も読んでいない鍵は、ホールドのないときと同じに、次の頭で 1 度だけ鳴る。

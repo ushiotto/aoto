@@ -334,7 +334,8 @@ impl Slots {
                 pool.release_all(tuning);
                 played.release_all(tuning);
             }
-            let entered = pool.reconcile(clip, position, tuning);
+            let again = flow.forget_waiting();
+            let entered = pool.reconcile(clip, position, tuning) || again;
             if flow.is_stepped() {
                 if let Some((_, frame)) = live {
                     let clip = clip.filter(|_| same).map(|clip| (clip, position));

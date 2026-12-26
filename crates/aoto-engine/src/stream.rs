@@ -554,20 +554,6 @@ impl Entrant {
         }
     }
 
-    /// 計画が替わった。`clip` にまだあるノートなら、新しい計画のものにして、真。
-    fn follow(&mut self, clip: &ClipPlan) -> bool {
-        let Origin::Clip { id, on, .. } = self.origin else {
-            return false;
-        };
-        let found = clip.find(id);
-        let Some((index, note)) = found.and_then(|index| Some((index, clip.note(index)?))) else {
-            return false;
-        };
-        self.origin = Origin::Clip { id, index, on };
-        self.planned = *note;
-        true
-    }
-
     const fn rank(&self) -> (i64, Place) {
         (self.on, self.origin.place())
     }
@@ -713,6 +699,13 @@ impl Flow {
     /// 次に書くフレームで鳴り始める、クリップのノートがあるか。
     pub(crate) const fn is_waiting(&self) -> bool {
         !self.waiting.is_empty()
+    }
+
+    /// 待っているノートを捨てる。あれば真: 途中から入れたあと、1 フレームも書かないうちに、計画か位置が変わった。いまの計画と位置から、入れ直す。
+    pub(crate) fn forget_waiting(&mut self) -> bool {
+        let any = self.is_waiting();
+        self.waiting.clear();
+        any
     }
 
     /// どれかのアルペジエーターが、音を持っているか。
@@ -903,7 +896,6 @@ impl Flow {
 
     /// クリップから来た音を、すべて捨てる。
     pub(crate) fn drop_clip(&mut self) {
-        self.waiting.clear();
         for player in &mut self.players {
             player.drop(Origin::is_clip);
             // 前のクリップの音の時刻は、入り直す先では意味を持たない。
@@ -941,7 +933,6 @@ impl Flow {
             return;
         };
         let base = clip.first_base(position);
-        self.waiting.retain_mut(|own| own.follow(clip));
         let mut gone = [None; FINGERS];
         let held = self.players.first_mut().map(|first| &mut first.held);
         let held = held.into_iter().flatten().filter(|own| own.is_down());
