@@ -53,7 +53,10 @@ fn every_parameter_survives_set_undo_redo_save_and_open_byte_for_byte() {
             session
                 .dispatch(&Command::DeviceInsert {
                     track: 2.into(),
-                    position: 3,
+                    position: match param.device().part() {
+                        aoto_core::ChainPart::Notes => 1,
+                        _ => 3,
+                    },
                     kind: param.device(),
                 })
                 .expect("insert");

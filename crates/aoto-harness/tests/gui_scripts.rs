@@ -11,10 +11,10 @@
 use std::path::PathBuf;
 
 use aoto_core::{
-    BandSwitch, Command, DelayMode, DelaySync, DeviceKind, Distortion, Filter, FollowDeed,
-    FollowUnit, Generation, Host, Instrument, LaunchQuantize, MapControl, MapSource, MapTarget,
-    MapTargetRef, MixParam, ParamId, ParamValue, Project, SampleRate, SatShape, Session,
-    MAX_DEVICES_PER_TRACK, MAX_GROUP_DEPTH, MAX_RETURNS, MAX_TRACKS,
+    ArpStyle, BandSwitch, Command, DelayMode, DelaySync, DeviceKind, Distortion, Filter,
+    FollowDeed, FollowUnit, Generation, Host, Instrument, LaunchQuantize, MapControl, MapSource,
+    MapTarget, MapTargetRef, MixParam, ParamId, ParamValue, Project, SampleRate, SatShape,
+    ScaleRoot, ScaleType, Session, MAX_DEVICES_PER_TRACK, MAX_GROUP_DEPTH, MAX_RETURNS, MAX_TRACKS,
 };
 use aoto_engine::meters::{Board, Level};
 use aoto_engine::plan::RenderPlan;
@@ -459,6 +459,23 @@ fn chain_compressor() -> Vec<Command> {
     ]
 }
 
+/// 音源の前に、スケール・コード・アルペジエーター。
+fn chain_notes() -> Vec<Command> {
+    vec![
+        insert(2, 1, DeviceKind::Scale),
+        set(2, 1, ParamId::ScaleRoot, ScaleRoot::FSharp),
+        set(2, 1, ParamId::ScaleType, ScaleType::Minor),
+        insert(2, 2, DeviceKind::Chord),
+        set(2, 2, ParamId::Chord1, 3.0),
+        set(2, 2, ParamId::Chord2, 7.0),
+        set(2, 2, ParamId::Chord2Vel, 0.6),
+        set(2, 2, ParamId::Chord3, 10.0),
+        insert(2, 3, DeviceKind::Arpeggiator),
+        set(2, 3, ParamId::ArpStyle, ArpStyle::Random),
+        set(2, 3, ParamId::ArpHold, BandSwitch::Enabled),
+    ]
+}
+
 /// マスターに、Kick で下がるコンプレッサーと、天井を守るリミッター。
 fn chain_master() -> Vec<Command> {
     let track = Host::Master;
@@ -616,6 +633,9 @@ fn map_names() -> Vec<Command> {
         insert(1, 9, DeviceKind::Reverb),
         insert(1, 10, DeviceKind::Compressor),
         insert(1, 11, DeviceKind::Limiter),
+        insert(1, 1, DeviceKind::Scale),
+        insert(1, 2, DeviceKind::Chord),
+        insert(1, 3, DeviceKind::Arpeggiator),
         follow(1, 1, 16, 1),
         map(
             MapControl::Cc(10),
@@ -743,6 +763,7 @@ fn scripts() -> Vec<Script> {
         script("chain_delay", Session::demo()).setup(chain_delay()),
         script("chain_reverb", Session::demo()).setup(chain_reverb()),
         script("chain_compressor", Session::demo()).setup(chain_compressor()),
+        script("chain_notes", Session::demo()).setup(chain_notes()),
         script("chain_master", Session::demo()).setup(chain_master()),
         script("chain_bypassed", Session::demo()).setup(chain_bypassed()),
         script("routing", Session::demo())

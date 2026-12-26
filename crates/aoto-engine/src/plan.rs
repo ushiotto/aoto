@@ -54,14 +54,16 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 
 use aoto_core::{
-    Beats, Bpm, Clip, ClipContent, ClipId, Device, DeviceId, FollowAction, Generation, Host,
-    LaunchAction, LaunchQuantize, Note, NoteId, Project, Runtime, SampleRate, TimeSignature, Track,
-    TrackId, MAX_NOTES_PER_CLIP, MAX_TRACKS,
+    Beats, Bpm, ChainPart, Clip, ClipContent, ClipId, Device, DeviceId, FollowAction, Generation,
+    Host, LaunchAction, LaunchQuantize, Note, NoteId, Project, Runtime, SampleRate, TimeSignature,
+    Track, TrackId, MAX_NOTES_PER_CLIP, MAX_TRACKS,
 };
 use aoto_pcm::{Sample, Samples};
 
 use crate::chain::{Chain, DevicePlan, Racks, Tanks, MAX_ALIVE, MAX_EFFECTS};
+use crate::notes::NoteChain;
 use crate::route::{self, Cue, EdgePlan};
+use crate::stream::Flow;
 use crate::strip::StripPlan;
 
 #[cfg(doc)]
@@ -308,6 +310,15 @@ impl StabTree {
     }
 }
 
+/// 鳴っている途中のノートを、どちらから数えるか。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Order {
+    /// 発音の早いほうから。
+    Oldest,
+    /// 発音の遅いほうから。
+    Newest,
+}
+
 /// 長いノートを「発音が早い順に並べた列の、先頭からいくつかのうち、消音がある tick 以降のもの」で引く木。
 /// 途中から鳴らすノートを探すのに使う ([`ClipPlan::under_way`])。
 ///
@@ -351,18 +362,19 @@ impl Latest {
         Self { leaves, nodes }
     }
 
-    /// 列の先頭から `prefix` 個のうち、消音が `bound` 以降のノートを、列の順 (発音の早い順) に `found` に渡す。
+    /// 列の先頭から `prefix` 個のうち、消音が `bound` 以降のノートを、`order` の順に `found` に渡す。
     /// `found` が `Break` を返したら、そこでやめる。読むノートの数 (`visited` に足す) は、
     /// 渡したノート 1 つにつき `2 × (log2(n) + 1)` 以下と、はじめの `2 × (log2(n) + 1)`。
     fn each(
         &self,
         table: &Table,
-        prefix: usize,
-        bound: u64,
+        (prefix, bound): (usize, u64),
+        order: Order,
         visited: &mut u64,
         found: &mut impl FnMut(Span) -> ControlFlow<()>,
     ) {
-        let _ = self.walk(table, (1, 0, self.leaves), (prefix, bound), visited, found);
+        let all = (1, 0, self.leaves);
+        let _ = self.walk(table, all, (prefix, bound, order), visited, found);
     }
 
     /// 節 `node` (葉 `first` から `last` の手前までを持つ) の下を見る。
@@ -370,7 +382,7 @@ impl Latest {
         &self,
         table: &Table,
         (node, first, last): (usize, usize, usize),
-        (prefix, bound): (usize, u64),
+        (prefix, bound, order): (usize, u64, Order),
         visited: &mut u64,
         found: &mut impl FnMut(Span) -> ControlFlow<()>,
     ) -> ControlFlow<()> {
@@ -388,20 +400,13 @@ impl Latest {
             return found(span);
         }
         let middle = first + (last - first) / 2;
-        self.walk(
-            table,
-            (node * 2, first, middle),
-            (prefix, bound),
-            visited,
-            found,
-        )?;
-        self.walk(
-            table,
-            (node * 2 + 1, middle, last),
-            (prefix, bound),
-            visited,
-            found,
-        )
+        let (left, right) = ((node * 2, first, middle), (node * 2 + 1, middle, last));
+        let (one, other) = match order {
+            Order::Oldest => (left, right),
+            Order::Newest => (right, left),
+        };
+        self.walk(table, one, (prefix, bound, order), visited, found)?;
+        self.walk(table, other, (prefix, bound, order), visited, found)
     }
 }
 
@@ -440,9 +445,12 @@ pub struct ClipPlan {
     pub(crate) table: Table,
     /// 実際に回すループの長さ (tick)。
     pub(crate) length: u64,
-    /// 長いノートを、発音の tick の順 (同じならノートの並び順) に。
+    /// 音になる高さの旗 ([`NoteChain::heard`]。ノートの加工のないトラックでは、すべて)。
+    heard: u128,
+    /// 長いノートのうち音になるもの (`heard`) を、発音の tick の順 (同じならノートの並び順) に。
     pub(crate) long_by_start: Vec<Id>,
-    /// 長いノートを、消音の tick の順 (同じならノートの並び順) に。
+    /// 長いノートすべてを、消音の tick の順 (同じならノートの並び順) に。もう音にならない高さのノートも入れる: 値を変える前に
+    /// 鳴り始めた音も、自分の終わりで離れる。
     pub(crate) long_by_end: Vec<Id>,
     pub(crate) short: StabTree,
     /// 長いノートを、「発音がある tick より前で、消音がある tick 以降のもの」で引く木 (`long_by_start` の上)。
@@ -463,14 +471,14 @@ impl ClipPlan {
     /// (音を渡していない)。
     #[must_use]
     pub fn new(clip: &Clip, frame_ticks: u64) -> Self {
-        Self::with_sound(clip, frame_ticks, None)
+        Self::indexed(clip, frame_ticks, None, u128::MAX)
     }
 
-    /// [`new`](Self::new) と同じだが、オーディオクリップは `patch` の音を鳴らす。
+    /// [`new`](Self::new) と同じだが、オーディオクリップは `patch` の音を鳴らし、発音するのは `heard` に旗のある高さだけ。
     ///
     /// オーディオクリップは、クリップの頭から終わりまで鳴るノート 1 つとして引く: 起動・折り返し・頭出し・停止がどのフレームで
     /// 起きるかは、ノートと同じところ ([`crate::scheduler`]) が決める。
-    fn with_sound(clip: &Clip, frame_ticks: u64, patch: Option<Patch>) -> Self {
+    fn indexed(clip: &Clip, frame_ticks: u64, patch: Option<Patch>, heard: u128) -> Self {
         let playback = Playback::looping(clip);
         let entries: Vec<Entry> = match &clip.content {
             ClipContent::Notes(_) => {
@@ -497,7 +505,11 @@ impl ClipPlan {
         let length_of = |span: &Span| span.end - span.start;
         let mut by_id: Vec<Id> = (0..NONE).take(entries.len()).collect();
         by_id.sort_unstable_by_key(|id| entries.get(usize::from(*id)).map(|entry| (entry.id, *id)));
-        let long_by_start = sorted_by(|span| span.start);
+        let mut long_by_start = sorted_by(|span| span.start);
+        long_by_start.retain(|id| {
+            let entry = entries.get(usize::from(*id));
+            entry.is_some_and(|entry| heard >> (entry.pitch & 127) & 1 == 1)
+        });
         Self {
             id: clip.id,
             length: playback.loop_length().ticks(),
@@ -510,6 +522,7 @@ impl ClipPlan {
             shortest_long: long.iter().map(length_of).min().unwrap_or(u64::MAX),
             short: StabTree::new(short),
             by_id,
+            heard,
             table: Table::new(entries),
             own: clip.audio().map(|_| Source::Reel(patch)),
         }
@@ -582,8 +595,8 @@ impl ClipPlan {
         note.sounds() && note.end - note.start >= self.shortest_long
     }
 
-    /// 拍 `position` (tick) で鳴っている途中で、次のフレームでも鳴っている**長い**ノートを、発音の早い順
-    /// (同じなら並び順) に `limit` 個まで `found` に渡す (添字、ノート、発音の tick)。`next` は、次のフレームの頭の拍:
+    /// 拍 `position` (tick) で鳴っている途中で、次のフレームでも鳴っている**長い**ノートを、発音の順
+    /// (同じなら並び順。[`Order::Newest`] なら、その逆) に `limit` 個まで `found` に渡す (添字、ノート、発音の tick)。`next` は、次のフレームの頭の拍:
     /// 消音がそれより前のノート (このフレームで消音する) は、渡さない。短いノートも、鳴っていても次のフレームまでに
     /// 消音するので、渡さない。
     ///
@@ -592,7 +605,7 @@ impl ClipPlan {
         &self,
         position: u64,
         next: u64,
-        limit: usize,
+        (order, limit): (Order, usize),
         visited: &mut u64,
         mut found: impl FnMut(usize, &PlannedNote, u64),
     ) {
@@ -621,7 +634,7 @@ impl ClipPlan {
             }
         };
         self.long_latest
-            .each(table, started, bound, visited, &mut each);
+            .each(table, (started, bound), order, visited, &mut each);
     }
 
     /// 拍 `position` (tick) の手前までのイベントをすべて済ませた時点で、添字 `note` のノートが鳴っているか
@@ -632,16 +645,19 @@ impl ClipPlan {
     }
 }
 
-/// トラック 1 つの音源と、エフェクトの並び、起動の依頼。
+/// トラック 1 つのチェーンの 3 つの部分 (ノートの加工、音源、音の加工) と、起動の依頼。
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct TrackPlan {
     pub(crate) id: TrackId,
+    /// 音源の前: ノートの加工 ([`crate::notes`])。
+    pub(crate) notes: NoteChain,
+    /// 音源。
     pub(crate) source: Source,
     /// 録音の対象か。弾いた音 ([`crate::live`]) が鳴る。
     pub(crate) armed: bool,
     /// 最後に録音の対象から外れたときの世代 (`aoto_core::Runtime::disarmed_at`)。当てた世代がこれより小さければ、弾いた音を離す。
     pub(crate) disarmed: u64,
-    /// 音源のあとに並ぶエフェクト (チェーンの順。[`MAX_EFFECTS`] 個まで)。
+    /// 音源の後ろ: 音の加工 (チェーンの順。[`MAX_EFFECTS`] 個まで)。
     pub(crate) effects: Vec<DevicePlan>,
     pub(crate) strip: StripPlan,
     /// 音の行き先 (センド、最後に出力)。先は、いつもこのトラックより後ろ ([`crate::route`])。
@@ -845,6 +861,7 @@ fn racks(
             .map(|(host, effects, edges)| Chain::new(host, effects, edges, tanks, rate))
             .collect(),
         (0..cues).map(|_| Cue::new()).collect(),
+        tracks.iter().map(|track| Flow::new(&track.notes)).collect(),
     )
 }
 
@@ -1083,7 +1100,7 @@ struct Kept {
     sample: Option<Sample>,
     /// ループの長さ (拍) のビット。
     length_bits: u64,
-    /// 索引 (最後に使ったものが先頭。[`KEPT_INDEXES`] 個まで)。分かれ方が違うものを、1 つずつ。
+    /// 索引 (最後に使ったものが先頭。[`KEPT_INDEXES`] 個まで)。分かれ方か、音になる高さが違うものを、1 つずつ。
     indexes: Vec<Arc<ClipPlan>>,
 }
 
@@ -1101,14 +1118,20 @@ impl Kept {
     }
 
     /// `frame_ticks` の時計で引ける索引。控えになければ作り、先頭に置く。
-    fn index(&mut self, clip: &Clip, frame_ticks: u64, rate: SampleRate) -> Arc<ClipPlan> {
-        let found = self.indexes.iter().position(|plan| plan.fits(frame_ticks));
+    fn index(
+        &mut self,
+        clip: &Clip,
+        (frame_ticks, heard): (u64, u128),
+        rate: SampleRate,
+    ) -> Arc<ClipPlan> {
+        let usable = |plan: &Arc<ClipPlan>| plan.fits(frame_ticks) && plan.heard == heard;
+        let found = self.indexes.iter().position(usable);
         let plan = if let Some(position) = found {
             self.indexes.remove(position)
         } else {
             let sound = clip.audio().zip(self.sample.as_ref());
             let patch = sound.and_then(|(audio, sample)| Patch::of_clip(audio, sample, rate));
-            Arc::new(ClipPlan::with_sound(clip, frame_ticks, patch))
+            Arc::new(ClipPlan::indexed(clip, frame_ticks, patch, heard))
         };
         self.indexes.insert(0, Arc::clone(&plan));
         self.indexes.truncate(KEPT_INDEXES);
@@ -1260,57 +1283,63 @@ impl Planner {
                 Some((project.tracks.get(*at)?, heard.get(*at)?, edges, delays))
             })
             .take(MAX_TRACKS)
-            .map(|(track, heard, edges, delays)| TrackPlan {
-                edges,
-                id: track.id,
-                source: Source::of(project, track, samples, self.rate),
-                armed: track.plays_notes(),
-                disarmed: runtime.disarmed_at(track.id),
-                effects: track
-                    .devices
-                    .iter()
-                    .zip(delays)
-                    .skip(usize::from(track.role.has_instrument()))
-                    .take(MAX_EFFECTS)
-                    .map(effect)
-                    .collect(),
-                strip: StripPlan {
-                    volume_db: track.strip.volume_db,
-                    pan: track.strip.pan,
-                    audible: heard.output,
-                },
-                standing: runtime.launch_of(track.id),
-                launches: runtime
-                    .requests_of(track.id)
-                    .iter()
-                    .map(|request| {
-                        let clip = match request.action {
-                            LaunchAction::Start { clip } => {
-                                track.clips.iter().flatten().find(|own| own.id == clip)
+            .map(|own| (NoteChain::of(own.0.part(ChainPart::Notes)), own))
+            .map(|(notes, own)| (notes.heard(), notes, own))
+            .map(
+                |(pitches, notes, (track, heard, edges, delays))| TrackPlan {
+                    edges,
+                    id: track.id,
+                    notes,
+                    source: Source::of(project, track, samples, self.rate),
+                    armed: track.plays_notes(),
+                    disarmed: runtime.disarmed_at(track.id),
+                    effects: track
+                        .devices
+                        .iter()
+                        .zip(delays)
+                        .filter(|(device, _)| device.kind().part() == ChainPart::Audio)
+                        .take(MAX_EFFECTS)
+                        .map(effect)
+                        .collect(),
+                    strip: StripPlan {
+                        volume_db: track.strip.volume_db,
+                        pan: track.strip.pan,
+                        audible: heard.output,
+                    },
+                    standing: runtime.launch_of(track.id),
+                    launches: runtime
+                        .requests_of(track.id)
+                        .iter()
+                        .map(|request| {
+                            let clip = match request.action {
+                                LaunchAction::Start { clip } => {
+                                    track.clips.iter().flatten().find(|own| own.id == clip)
+                                }
+                                _ => None,
+                            };
+                            let index = clip.map(|clip| {
+                                self.index(clip, sample_of(clip), (frame_ticks, pitches), &mut kept)
+                            });
+                            PlannedLaunch {
+                                launch: request.launch,
+                                deed: crate::launch::deed(request.action, index),
+                                quantize: request.quantize,
+                                seeks: request.seeks,
+                                pressed: request.pressed,
+                                moved: request.moved,
                             }
-                            _ => None,
-                        };
-                        let index = clip
-                            .map(|clip| self.index(clip, sample_of(clip), frame_ticks, &mut kept));
-                        PlannedLaunch {
-                            launch: request.launch,
-                            deed: crate::launch::deed(request.action, index),
-                            quantize: request.quantize,
-                            seeks: request.seeks,
-                            pressed: request.pressed,
-                            moved: request.moved,
-                        }
-                    })
-                    .collect(),
-                cells: if runtime.requests_of(track.id).iter().any(|own| own.follows) {
-                    let signature = project.transport.time_signature;
-                    Cells::of(track, runtime, signature, |clip| {
-                        self.index(clip, sample_of(clip), frame_ticks, &mut kept)
-                    })
-                } else {
-                    Cells::default()
+                        })
+                        .collect(),
+                    cells: if runtime.requests_of(track.id).iter().any(|own| own.follows) {
+                        let signature = project.transport.time_signature;
+                        Cells::of(track, runtime, signature, |clip| {
+                            self.index(clip, sample_of(clip), (frame_ticks, pitches), &mut kept)
+                        })
+                    } else {
+                        Cells::default()
+                    },
                 },
-            })
+            )
             .collect();
         let settings = &project.transport;
         let state = runtime.transport();
@@ -1353,7 +1382,7 @@ impl Planner {
         &mut self,
         clip: &Clip,
         sample: Option<&Sample>,
-        frame_ticks: u64,
+        (frame_ticks, heard): (u64, u128),
         used: &mut BTreeMap<ClipId, Kept>,
     ) -> Arc<ClipPlan> {
         let found = used
@@ -1366,7 +1395,7 @@ impl Planner {
             length_bits: clip.length_beats.to_bits(),
             indexes: Vec::new(),
         });
-        let index = kept.index(clip, frame_ticks, self.rate);
+        let index = kept.index(clip, (frame_ticks, heard), self.rate);
         used.insert(clip.id, kept);
         index
     }

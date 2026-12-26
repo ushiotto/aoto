@@ -20,7 +20,7 @@ fn relabelled(text: &str, version: u32) -> String {
 }
 
 #[test]
-fn a_version_19_file_only_changes_its_number() {
+fn a_version_20_file_only_changes_its_number() {
     for name in [
         "early",
         "history",
@@ -38,17 +38,18 @@ fn a_version_19_file_only_changes_its_number() {
         "clips",
         "master",
         "moves",
+        "notes",
     ] {
-        let old = fixture(&format!("v19-{name}.aoto"));
-        let new = fixture(&format!("v20-{name}.aoto"));
+        let old = fixture(&format!("v20-{name}.aoto"));
+        let new = fixture(&format!("v21-{name}.aoto"));
         assert_eq!(
-            serde_json::from_str::<Value>(&relabelled(&old, 20)).expect("json"),
+            serde_json::from_str::<Value>(&relabelled(&old, 21)).expect("json"),
             serde_json::from_str::<Value>(&new).expect("json"),
             "{name}"
         );
         assert_eq!(
-            decode(&old).expect("19"),
-            decode(&new).expect("20"),
+            decode(&old).expect("20"),
+            decode(&new).expect("21"),
             "{name}"
         );
     }
@@ -57,7 +58,7 @@ fn a_version_19_file_only_changes_its_number() {
 /// アームは、保存しても、履歴の端まで行って戻っても同じ。前の版と書いてあるファイルは断る。
 #[test]
 fn an_armed_audio_track_and_its_history_survive_the_file_and_an_older_number_is_refused() {
-    let text = fixture("v20-arm.aoto");
+    let text = fixture("v21-arm.aoto");
     let mut session: Session = decode(&text).expect("decode");
     let again = decode(&encode(&session).expect("encode")).expect("decode again");
     assert_eq!(session, again);
@@ -81,6 +82,6 @@ fn an_armed_audio_track_and_its_history_survive_the_file_and_an_older_number_is_
         session.dispatch(&Command::Redo).expect("redo");
     }
     assert_eq!(session.project(), &project);
-    let error = decode(&relabelled(&text, 19)).expect_err("版 19 にはない形");
+    let error = decode(&relabelled(&text, 20)).expect_err("版 20 にはない形");
     assert!(error.to_string().contains("arms an audio track"), "{error}");
 }

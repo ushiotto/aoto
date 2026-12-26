@@ -172,15 +172,15 @@ commands! {
         TrackRename { track: TrackRef, name: String },
     }
     Devices {
-        /// トラックかマスター (track に master と書く) のチェーンにデバイスを挿す。position は挿したあとの位置 (1 始まり。末尾の次まで。トラックでは 1 が音源なので 2 から、リターン・グループ・マスターでは 1 から)。マスターのチェーンは、マスターの音量のあと: 最後に置いたリミッターは、出力を天井に収める (メトロノームのクリックは、そのあとで足す)
+        /// トラックかマスター (track に master と書く) のチェーンにデバイスを挿す。position は挿したあとの位置 (1 始まり。末尾の次まで)。scale・chord・arpeggiator は音源の前だけ、ほかは音源のうしろだけに置ける。リターン・グループ・マスターには音源がなく、scale・chord・arpeggiator は置けない。マスターのチェーンは、マスターの音量のあと: 最後に置いたリミッターは、出力を天井に収める (メトロノームのクリックは、そのあとで足す)
         DeviceInsert {
             track: HostRef,
             position: usize,
             kind: DeviceKind,
         },
-        /// チェーンからデバイスを抜く。device はチェーンの中の番号 (1 始まり) か id:<n>。音源 (1) は抜けない
+        /// チェーンからデバイスを抜く。device はチェーンの中の番号 (1 始まり) か id:<n>。音源は抜けない
         DeviceRemove { track: HostRef, device: DeviceRef },
-        /// チェーンの中でデバイスを動かす。position は動かしたあとの位置 (末尾まで。トラックでは 2 から)。エンジンの状態はデバイスについていく
+        /// チェーンの中でデバイスを動かす。position は動かしたあとの位置 (末尾まで。音源は越えられない)。エンジンの状態はデバイスについていく
         DeviceMove {
             track: HostRef,
             device: DeviceRef,

@@ -8,7 +8,7 @@
 //!
 //! # 値
 //!
-//! 値は数か、選択肢 (音源・サンプラーの鳴らし方・歪みの種類・フィルターの種類・スイッチ・サチュレーターの形・ディレイの間隔と行き来・大きさの測り方) のどれか。JSON では数か文字列、CLI でも同じ書き方
+//! 値は数か、選択肢 (音源・サンプラーの鳴らし方・歪みの種類・フィルターの種類・スイッチ・サチュレーターの形・ディレイの間隔と行き来・大きさの測り方・スケールの主音と種類・アルペジエーターの順) のどれか。JSON では数か文字列、CLI でも同じ書き方
 //! (`-3`、`lowpass`)。選択肢の名前は、種類をまたいで重ならない (重なると、どの種類の値か決まらない。
 //! `every_choice_has_its_own_name` が確かめる)。
 //!
@@ -23,6 +23,7 @@ use serde::{Deserialize, Serialize};
 use crate::devices::DeviceKind;
 use crate::dynamics::{Detector, MAX_LOOKAHEAD_MS};
 use crate::echo::{DelayMode, DelaySync};
+use crate::note_devices::{ArpStyle, ScaleOutside, ScaleRoot, ScaleType};
 use crate::project::{BandSwitch, Distortion, Filter, Instrument, SameBits, SampleMode, SatShape};
 use crate::time::SampleRate;
 
@@ -201,6 +202,52 @@ pub enum ParamId {
     LimCeilingDb,
     /// リミッターのリリース (ms)。下げた量が、37 % まで戻る時間
     LimReleaseMs,
+    /// スケールの、押さえた音を先に動かす半音の数。動かしてから、スケールに合わせる (出る音は、いつもスケールの中)
+    ScaleTranspose,
+    /// スケールの主音 (c、c#、d、d#、e、f、f#、g、g#、a、a#、b)
+    ScaleRoot,
+    /// スケールの種類 (chromatic は 12 音すべて: 移調だけに使う)
+    ScaleType,
+    /// スケールの外の音をどうするか (nearest でいちばん近いスケールの音へ、同じ近さなら低いほう。drop で鳴らさない)
+    ScaleOutside,
+    /// コードの、足す音 1 (押さえた音からの半音の数)。0 なら足さない
+    Chord1,
+    /// コードの、足す音 1 の強さ (押さえた音の強さに掛ける割合)。0 なら鳴らさない
+    Chord1Vel,
+    /// コードの、足す音 2 (押さえた音からの半音の数)。0 なら足さない
+    Chord2,
+    /// コードの、足す音 2 の強さ (押さえた音の強さに掛ける割合)。0 なら鳴らさない
+    Chord2Vel,
+    /// コードの、足す音 3 (押さえた音からの半音の数)。0 なら足さない
+    Chord3,
+    /// コードの、足す音 3 の強さ (押さえた音の強さに掛ける割合)。0 なら鳴らさない
+    Chord3Vel,
+    /// コードの、足す音 4 (押さえた音からの半音の数)。0 なら足さない
+    Chord4,
+    /// コードの、足す音 4 の強さ (押さえた音の強さに掛ける割合)。0 なら鳴らさない
+    Chord4Vel,
+    /// コードの、足す音 5 (押さえた音からの半音の数)。0 なら足さない
+    Chord5,
+    /// コードの、足す音 5 の強さ (押さえた音の強さに掛ける割合)。0 なら鳴らさない
+    Chord5Vel,
+    /// コードの、足す音 6 (押さえた音からの半音の数)。0 なら足さない
+    Chord6,
+    /// コードの、足す音 6 の強さ (押さえた音の強さに掛ける割合)。0 なら鳴らさない
+    Chord6Vel,
+    /// アルペジエーターの 1 ステップの長さ (1/32 から 1/1 の音符。d は付点、t は 3 連)
+    ArpRate,
+    /// アルペジエーターがたどる順 (up、down、`up_down`、played で弾いた順、chord ですべて同時、random で `arp_seed` のくじ)
+    ArpStyle,
+    /// アルペジエーターの、1 ステップのうち鳴っている割合
+    ArpGate,
+    /// アルペジエーターが上へ広げるオクターブの数 (1 なら、押さえた音だけ)
+    ArpOctaves,
+    /// アルペジエーターの、指を離しても、次に弾き始めるまで続けるか (disabled、enabled)
+    ArpHold,
+    /// アルペジエーターの、新しく弾くたびに並びを頭から始めるか (disabled、enabled)。disabled なら、並びは曲の位置で決まる
+    ArpRetrigger,
+    /// アルペジエーターの random のくじの種。同じ種なら、いつも同じ並び
+    ArpSeed,
 }
 
 /// パラメータの値。
@@ -208,7 +255,7 @@ pub enum ParamId {
 #[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
 #[serde(
     untagged,
-    expecting = "a number, or the name of a choice (an instrument, a sample mode, a distortion, a filter, a switch, a saturator shape, a delay time, a delay mode or a detector)"
+    expecting = "a number, or the name of a choice (an instrument, a sample mode, a distortion, a filter, a switch, a saturator shape, a delay time, a delay mode, a detector, a scale root, a scale, a rule for notes outside it or an arpeggio style)"
 )]
 pub enum ParamValue {
     Number(f32),
@@ -221,6 +268,34 @@ pub enum ParamValue {
     DelayMode(DelayMode),
     SampleMode(SampleMode),
     Detector(Detector),
+    ScaleRoot(ScaleRoot),
+    ScaleType(ScaleType),
+    ScaleOutside(ScaleOutside),
+    ArpStyle(ArpStyle),
+}
+
+impl From<ScaleRoot> for ParamValue {
+    fn from(value: ScaleRoot) -> Self {
+        Self::ScaleRoot(value)
+    }
+}
+
+impl From<ScaleType> for ParamValue {
+    fn from(value: ScaleType) -> Self {
+        Self::ScaleType(value)
+    }
+}
+
+impl From<ScaleOutside> for ParamValue {
+    fn from(value: ScaleOutside) -> Self {
+        Self::ScaleOutside(value)
+    }
+}
+
+impl From<ArpStyle> for ParamValue {
+    fn from(value: ArpStyle) -> Self {
+        Self::ArpStyle(value)
+    }
 }
 
 impl From<Detector> for ParamValue {
@@ -313,6 +388,10 @@ impl ParamValue {
             Self::DelayMode(value) => Some(value.name()),
             Self::SampleMode(value) => Some(value.name()),
             Self::Detector(value) => Some(value.name()),
+            Self::ScaleRoot(value) => Some(value.name()),
+            Self::ScaleType(value) => Some(value.name()),
+            Self::ScaleOutside(value) => Some(value.name()),
+            Self::ArpStyle(value) => Some(value.name()),
         }
     }
 
@@ -330,6 +409,10 @@ impl ParamValue {
             Self::DelayMode(_) => Some("DelayMode"),
             Self::SampleMode(_) => Some("SampleMode"),
             Self::Detector(_) => Some("Detector"),
+            Self::ScaleRoot(_) => Some("ScaleRoot"),
+            Self::ScaleType(_) => Some("ScaleType"),
+            Self::ScaleOutside(_) => Some("ScaleOutside"),
+            Self::ArpStyle(_) => Some("ArpStyle"),
         }
     }
 
@@ -351,6 +434,10 @@ impl ParamValue {
             | Self::SatShape(_)
             | Self::DelaySync(_)
             | Self::Detector(_)
+            | Self::ScaleRoot(_)
+            | Self::ScaleType(_)
+            | Self::ScaleOutside(_)
+            | Self::ArpStyle(_)
             | Self::SampleMode(_) => None,
         }
     }
@@ -368,6 +455,10 @@ impl ParamValue {
             | Self::DelaySync(_)
             | Self::DelayMode(_)
             | Self::Detector(_)
+            | Self::ScaleRoot(_)
+            | Self::ScaleType(_)
+            | Self::ScaleOutside(_)
+            | Self::ArpStyle(_)
             | Self::SampleMode(_) => None,
         }
     }
@@ -388,6 +479,10 @@ impl ParamValue {
             .chain(DelayMode::ALL.iter().copied().map(Self::DelayMode))
             .chain(SampleMode::ALL.iter().copied().map(Self::SampleMode))
             .chain(Detector::ALL.iter().copied().map(Self::Detector))
+            .chain(ScaleRoot::VALUES.iter().copied())
+            .chain(ScaleType::VALUES.iter().copied())
+            .chain(ScaleOutside::VALUES.iter().copied())
+            .chain(ArpStyle::VALUES.iter().copied())
     }
 }
 
@@ -430,6 +525,7 @@ pub enum Unit {
     Ms,
     Seconds,
     Cents,
+    Semitones,
     /// 単位なし (0 から 1 の量、選択肢)。
     None,
 }
@@ -445,6 +541,7 @@ impl Unit {
             Self::Ms => " ms",
             Self::Seconds => " s",
             Self::Cents => " cents",
+            Self::Semitones => " st",
             Self::None => "",
         }
     }
@@ -710,6 +807,77 @@ const fn sampler_choice(
     )
 }
 
+/// アルペジエーターの速さ: ディレイの間隔と同じ音符の長さ (拍に合わせない `free` のほか)。いちばん速いのは 1/32 の 3 連。
+const ARP_RATES: &[ParamValue] = DelaySync::VALUES.split_at(1).1;
+
+/// アルペジエーターの、1 ステップのうち鳴っている割合の下限。
+pub const MIN_ARP_GATE: f32 = 0.05;
+
+/// ノートを加工するデバイスの、整数のパラメータ。どれも、次に鳴るノートから効く。
+const fn note_dial(
+    kind: DeviceKind,
+    label: &'static str,
+    unit: Unit,
+    min: f32,
+    max: f32,
+    default: f32,
+) -> Row {
+    let range = Range::Number {
+        min,
+        max,
+        off: None,
+        integer: true,
+    };
+    (
+        kind,
+        label,
+        unit,
+        range,
+        ParamValue::Number(default),
+        Scaling::Discrete,
+        Smoothing::NextNote,
+    )
+}
+
+/// ノートを加工するデバイスの、割合のパラメータ。
+const fn fraction(kind: DeviceKind, label: &'static str, min: f32, max: f32, default: f32) -> Row {
+    (
+        kind,
+        label,
+        Unit::None,
+        number(min, max),
+        ParamValue::Number(default),
+        Scaling::Linear,
+        Smoothing::NextNote,
+    )
+}
+
+/// ノートを加工するデバイスの選択肢。
+const fn note_choice(
+    kind: DeviceKind,
+    label: &'static str,
+    choices: &'static [ParamValue],
+    default: ParamValue,
+) -> Row {
+    (
+        kind,
+        label,
+        Unit::None,
+        Range::Choice { choices },
+        default,
+        Scaling::Discrete,
+        Smoothing::NextNote,
+    )
+}
+
+const fn chord_note(label: &'static str) -> Row {
+    note_dial(DeviceKind::Chord, label, Unit::Semitones, -36.0, 36.0, 0.0)
+}
+
+const fn chord_velocity(label: &'static str) -> Row {
+    fraction(DeviceKind::Chord, label, 0.0, 2.0, 1.0)
+}
+
 /// EQ のバンドの入・切。
 const fn eq_switch(label: &'static str, default: BandSwitch) -> Row {
     let range = Range::Choice { choices: SWITCHES };
@@ -937,6 +1105,29 @@ impl ParamId {
             Self::LimInputDb => "lim_input_db",
             Self::LimCeilingDb => "lim_ceiling_db",
             Self::LimReleaseMs => "lim_release_ms",
+            Self::ScaleTranspose => "scale_transpose",
+            Self::ScaleRoot => "scale_root",
+            Self::ScaleType => "scale_type",
+            Self::ScaleOutside => "scale_outside",
+            Self::Chord1 => "chord1",
+            Self::Chord1Vel => "chord1_vel",
+            Self::Chord2 => "chord2",
+            Self::Chord2Vel => "chord2_vel",
+            Self::Chord3 => "chord3",
+            Self::Chord3Vel => "chord3_vel",
+            Self::Chord4 => "chord4",
+            Self::Chord4Vel => "chord4_vel",
+            Self::Chord5 => "chord5",
+            Self::Chord5Vel => "chord5_vel",
+            Self::Chord6 => "chord6",
+            Self::Chord6Vel => "chord6_vel",
+            Self::ArpRate => "arp_rate",
+            Self::ArpStyle => "arp_style",
+            Self::ArpGate => "arp_gate",
+            Self::ArpOctaves => "arp_octaves",
+            Self::ArpHold => "arp_hold",
+            Self::ArpRetrigger => "arp_retrigger",
+            Self::ArpSeed => "arp_seed",
         }
     }
 
@@ -953,6 +1144,8 @@ impl ParamId {
         const REVERB: DeviceKind = DeviceKind::Reverb;
         const COMP: DeviceKind = DeviceKind::Compressor;
         const LIMIT: DeviceKind = DeviceKind::Limiter;
+        const SCALE: DeviceKind = DeviceKind::Scale;
+        const ARP: DeviceKind = DeviceKind::Arpeggiator;
         let (device, label, unit, range, default, scaling, smoothing): Row = match self {
             Self::DelaySync => delay_choice(
                 "Sync",
@@ -1257,6 +1450,66 @@ impl ParamId {
                 Scaling::Linear,
                 RAMP,
             ),
+            Self::ScaleTranspose => {
+                note_dial(SCALE, "Transpose", Unit::Semitones, -48.0, 48.0, 0.0)
+            }
+            Self::ScaleRoot => note_choice(
+                SCALE,
+                "Root",
+                ScaleRoot::VALUES,
+                ParamValue::ScaleRoot(ScaleRoot::C),
+            ),
+            Self::ScaleType => note_choice(
+                SCALE,
+                "Scale",
+                ScaleType::VALUES,
+                ParamValue::ScaleType(ScaleType::Chromatic),
+            ),
+            Self::ScaleOutside => note_choice(
+                SCALE,
+                "Outside",
+                ScaleOutside::VALUES,
+                ParamValue::ScaleOutside(ScaleOutside::Nearest),
+            ),
+            Self::Chord1 => chord_note("Note 1"),
+            Self::Chord1Vel => chord_velocity("Note 1 velocity"),
+            Self::Chord2 => chord_note("Note 2"),
+            Self::Chord2Vel => chord_velocity("Note 2 velocity"),
+            Self::Chord3 => chord_note("Note 3"),
+            Self::Chord3Vel => chord_velocity("Note 3 velocity"),
+            Self::Chord4 => chord_note("Note 4"),
+            Self::Chord4Vel => chord_velocity("Note 4 velocity"),
+            Self::Chord5 => chord_note("Note 5"),
+            Self::Chord5Vel => chord_velocity("Note 5 velocity"),
+            Self::Chord6 => chord_note("Note 6"),
+            Self::Chord6Vel => chord_velocity("Note 6 velocity"),
+            Self::ArpRate => note_choice(
+                ARP,
+                "Rate",
+                ARP_RATES,
+                ParamValue::DelaySync(DelaySync::Sixteenth),
+            ),
+            Self::ArpStyle => note_choice(
+                ARP,
+                "Style",
+                ArpStyle::VALUES,
+                ParamValue::ArpStyle(ArpStyle::Up),
+            ),
+            Self::ArpGate => fraction(ARP, "Gate", MIN_ARP_GATE, 1.0, 0.5),
+            Self::ArpOctaves => note_dial(ARP, "Octaves", Unit::None, 1.0, 4.0, 1.0),
+            Self::ArpHold => note_choice(
+                ARP,
+                "Hold",
+                SWITCHES,
+                ParamValue::BandSwitch(BandSwitch::Disabled),
+            ),
+            Self::ArpRetrigger => note_choice(
+                ARP,
+                "Retrigger",
+                SWITCHES,
+                ParamValue::BandSwitch(BandSwitch::Enabled),
+            ),
+            Self::ArpSeed => note_dial(ARP, "Seed", Unit::None, 0.0, 9_999.0, 0.0),
         };
         ParamDescriptor {
             id: self,

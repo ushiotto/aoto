@@ -1,5 +1,5 @@
 // デバイスチェーンの欄で使う、デバイスの一覧・部品の並び・Command。DOM に依存しない。
-import { CHOICES, LATENCY_FRAMES, PARAMETERS } from "../parameters";
+import { CHAIN_PARTS, CHOICES, LATENCY_FRAMES, PARAMETERS } from "../parameters";
 import type { Device, DeviceId, DeviceKind, Instrument, ParamDescriptor, ParamId, ParamValue, Project } from "../types";
 import type { Intent, ScreenCommand } from "./action";
 import { findHost, hostsOf, pointAt, type ChainHost } from "./host";
@@ -20,12 +20,25 @@ export const KIND_NAMES: Readonly<Record<DeviceKind, string>> = {
   reverb: "Reverb",
   compressor: "Compressor",
   limiter: "Limiter",
+  scale: "Scale",
+  chord: "Chord",
+  arpeggiator: "Arpeggiator",
 };
 
-/** 挿せる種類: 表にあるもののうち、音源 (先頭に 1 つ、いつもある) を除いたもの。 */
-export const EFFECT_KINDS: readonly DeviceKind[] = Array.from(
-  new Set(PARAMETERS.map((parameter) => parameter.device)),
-).filter((kind) => kind !== "instrument");
+/** 表にある種類のうち、チェーンの `part` に入るもの。 */
+const kindsIn = (part: "notes" | "audio"): readonly DeviceKind[] =>
+  Array.from(new Set(PARAMETERS.map((parameter) => parameter.device))).filter((kind) => CHAIN_PARTS[kind] === part);
+
+/** 音源のうしろに挿せる種類 (音を加工する)。 */
+export const EFFECT_KINDS = kindsIn("audio");
+/** 音源の前に挿せる種類 (ノートを加工する)。音源のないチェーン (リターン・グループ・マスター) には挿せない。 */
+export const NOTE_KINDS = kindsIn("notes");
+
+/** `host` に足せる種類を、欄に並べる順にまとめたもの。 */
+export const kindsFor = (host: ChainHost): readonly { label: string; kinds: readonly DeviceKind[] }[] => [
+  ...(host.role === "track" ? [{ label: "ノート (音源の前)", kinds: NOTE_KINDS }] : []),
+  { label: host.role === "track" ? "音 (音源のうしろ)" : "音", kinds: EFFECT_KINDS },
+];
 
 /** 読み上げの名前: どのトラック (かマスター) の、何番めの、どのデバイスか (`Bass 6 EQ`)。 */
 export const nameOf = (host: ChainHost, device: Device): string =>
@@ -69,9 +82,12 @@ export interface Dial {
 const applies = (device: Pick<Device, "kind"> & { instrument?: Instrument }, param: ParamId): boolean =>
   !param.startsWith("smp_") || device.instrument === "sampler";
 
+/** 行の頭にあるパラメータの名前。 */
+const headOf = (row: ParamRow): string => row.choice?.label ?? row.numbers[0]?.label ?? "";
+
 /**
- * そのデバイスの部品を、表の順のまま行にまとめる。名前が「選ぶパラメータの名前 + 何か」のもの (EQ のバンドの
- * 周波数・ゲイン・Q) は、そのパラメータの行に入り、ほかは 1 つで 1 行になる。
+ * そのデバイスの部品を、表の順のまま行にまとめる。名前が「前にあるパラメータの名前 + 何か」のもの (EQ のバンドの
+ * 周波数・ゲイン・Q、コードの足す音の強さ) は、そのパラメータの行に入り、ほかは 1 つで 1 行になる。
  */
 export function rowsOf(device: Pick<Device, "kind"> & { instrument?: Instrument }): ParamRow[] {
   const rows: (ParamRow & { numbers: Dial[] })[] = [];
@@ -83,8 +99,8 @@ export function rowsOf(device: Pick<Device, "kind"> & { instrument?: Instrument 
       rows.push({ key: id, choice: parameter, numbers: [] });
       continue;
     }
-    const owner = rows.findLast(({ choice }) => choice !== null && label.startsWith(`${choice.label} `));
-    const caption = owner?.choice ? label.slice(owner.choice.label.length + 1) : label;
+    const owner = rows.findLast((row) => label.startsWith(`${headOf(row)} `));
+    const caption = owner ? label.slice(headOf(owner).length + 1) : label;
     if (owner) owner.numbers.push({ param: id, label, caption });
     else rows.push({ key: id, choice: null, numbers: [{ param: id, label, caption }] });
   }
@@ -135,14 +151,21 @@ export const setParam = (host: ChainHost, device: Device, param: ParamId, value:
   value,
 });
 
-/** デバイスを、チェーンのいちばんうしろに挿す。 */
+/** `kind` の入る部分が、チェーンのどこからどこまでか (1 始まり)。ノートのデバイスは音源の前、エフェクトは音源のうしろ。 */
+function placesFor(devices: readonly Device[], kind: DeviceKind): { first: number; last: number } {
+  const own = devices.filter((device) => CHAIN_PARTS[device.kind] === CHAIN_PARTS[kind]).length;
+  const first = CHAIN_PARTS[kind] === "audio" ? devices.length - own + 1 : 1;
+  return { first, last: first + own - 1 };
+}
+
+/** デバイスを、その種類が入る部分 (音源の前か、うしろ) のいちばんうしろに挿す。 */
 export const insertDevice =
   (host: ChainHost, kind: DeviceKind): Intent =>
   (project) => {
     const now = findHost(project, host.id);
     return now === undefined
       ? null
-      : { type: "device_insert", track: pointAt(now.id), position: now.devices.length + 1, kind };
+      : { type: "device_insert", track: pointAt(now.id), position: placesFor(now.devices, kind).last + 1, kind };
   };
 
 export const removeDevice = (host: ChainHost, device: Device): ScreenCommand => ({
@@ -166,11 +189,11 @@ export const toggleBypass =
     };
   };
 
-/** デバイスを、チェーンの `position` 番め (1 始まり) へ動かす。動かないなら・音源の前や端の外なら、null。 */
+/** デバイスを、チェーンの `position` 番め (1 始まり) へ動かす。動かないなら・音源を越えるなら・端の外なら、null。 */
 function moveTo(host: ChainHost, device: Device, position: number): ScreenCommand | null {
   const now = host.devices.indexOf(device) + 1;
-  const first = host.role === "track" ? 2 : 1;
-  if (isSource(device) || position === now || position < first || position > host.devices.length) return null;
+  const { first, last } = placesFor(host.devices, device.kind);
+  if (isSource(device) || position === now || position < first || position > last) return null;
   return { type: "device_move", track: pointAt(host.id), device: { id: device.id }, position };
 }
 

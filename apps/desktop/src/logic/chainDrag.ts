@@ -1,4 +1,5 @@
 // デバイスの並べ替えのドラッグ。DOM に依存しない。
+import { CHAIN_PARTS } from "../parameters";
 import type { Device, DeviceId } from "../types";
 import type { Intent } from "./action";
 import { isSource, moveDevice } from "./devices";
@@ -9,6 +10,10 @@ export interface ChainDrag {
   device: DeviceId;
   /** 掴んだときの並び。 */
   order: readonly DeviceId[];
+  /** 入れる場所: 掴んだデバイスと同じ部分 (音源の前か、うしろ) に並ぶもの。 */
+  room: readonly DeviceId[];
+  /** その部分のすぐうしろにあるデバイス (ノートのデバイスなら、音源)。なければ null。 */
+  end: DeviceId | null;
   /** 離したら、このデバイスの前に入る (null なら、いちばんうしろ)。まだ動かしていなければ undefined。 */
   before: DeviceId | null | undefined;
 }
@@ -24,14 +29,22 @@ const idsOf = (devices: readonly Device[]) => devices.map((device) => device.id)
 
 /** デバイスを掴む。音源は動かせないので null。 */
 export function lift(device: Device, devices: readonly Device[]): ChainDrag | null {
-  return isSource(device) ? null : { device: device.id, order: idsOf(devices), before: undefined };
+  if (isSource(device)) return null;
+  const room = idsOf(devices.filter((other) => CHAIN_PARTS[other.kind] === CHAIN_PARTS[device.kind]));
+  const order = idsOf(devices);
+  return {
+    device: device.id,
+    order,
+    room,
+    end: order[order.indexOf(room.at(-1) ?? device.id) + 1] ?? null,
+    before: undefined,
+  };
 }
 
-/** ポインターの高さから、入る場所を決める: 中央がポインターより下にある、最初のデバイスの前。音源の前には入らない。 */
+/** ポインターの高さから、入る場所を決める: 中央がポインターより下にある、最初のデバイスの前。音源は越えない。 */
 export function hover(drag: ChainDrag, y: number, boxes: readonly Box[]): ChainDrag {
-  const [, ...effects] = boxes;
-  const below = effects.find((box) => y < (box.top + box.bottom) / 2);
-  return { ...drag, before: below?.device ?? null };
+  const below = boxes.find((box) => drag.room.includes(box.device) && y < (box.top + box.bottom) / 2);
+  return { ...drag, before: below?.device ?? drag.end };
 }
 
 /**

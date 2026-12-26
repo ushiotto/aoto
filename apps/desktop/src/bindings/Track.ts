@@ -20,7 +20,7 @@ output: TrackId | null,
  */
 sends: Array<TrackSend>, 
 /**
- * デバイスチェーン。先頭が音源で (`track` だけ。ほかの役割にはない)、音は並び順に通る ([`crate::devices`])。
+ * デバイスチェーン。ノートを加工するもの、音源、音を加工するものの順に並び (音源のない役割には、最後の部分だけ)、並んでいる順に通る ([`crate::devices`])。
  */
 devices: Array<Device>, 
 /**

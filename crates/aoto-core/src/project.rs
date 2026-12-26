@@ -7,8 +7,8 @@ use crate::assets::{asset_uses, check_asset_count, check_unused, dangling, Asset
 use crate::audio_clip::{check_start_frame, natural_beats, AudioClip, FrameSpan};
 use crate::command::{Command, CommandError};
 use crate::devices::{
-    check_chain, check_histories, ChainError, Device, DeviceKind, DeviceSettings, LEGACY_CHAIN,
-    MAX_EFFECTS_PER_TRACK, MAX_HISTORY_DEVICES,
+    check_chain, check_histories, check_place, check_room, places, ChainError, ChainPart, Device,
+    DeviceKind, DeviceSettings, LEGACY_CHAIN, MAX_HISTORY_DEVICES,
 };
 use crate::follow::FollowAction;
 use crate::history::Change;
@@ -369,7 +369,7 @@ pub struct Track {
     pub output: Option<TrackId>,
     /// リターンへのセンド (宛先の ID の小さい順)。
     pub sends: Vec<TrackSend>,
-    /// デバイスチェーン。先頭が音源で (`track` だけ。ほかの役割にはない)、音は並び順に通る ([`crate::devices`])。
+    /// デバイスチェーン。ノートを加工するもの、音源、音を加工するものの順に並び (音源のない役割には、最後の部分だけ)、並んでいる順に通る ([`crate::devices`])。
     pub devices: Vec<Device>,
     /// チャンネルストリップ (音量・パン・ミュート・ソロ・アーム)。チェーンを出た音が通る ([`crate::mixer`])。
     pub strip: Strip,
@@ -502,9 +502,20 @@ impl Track {
         }
     }
 
-    /// チェーンの、最初のエフェクトの位置 (0 始まり)。
-    pub(crate) const fn first_effect(&self) -> usize {
-        self.role.has_instrument() as usize
+    /// チェーンの、`part` の部分 (並び順。なければ空)。
+    #[must_use]
+    pub fn part(&self, part: ChainPart) -> &[Device] {
+        let end = |bound: &dyn Fn(ChainPart) -> bool| {
+            self.devices.partition_point(|own| bound(own.kind().part()))
+        };
+        let range = end(&|own| own < part)..end(&|own| own <= part);
+        self.devices.get(range).unwrap_or_default()
+    }
+
+    /// 音源のデバイス。リターンとグループにはない。
+    #[must_use]
+    pub fn source(&self) -> Option<&Device> {
+        self.part(ChainPart::Instrument).first()
     }
 
     /// `param` を持つ最初のデバイスの、その値。なければ `None`。
@@ -540,10 +551,10 @@ impl Track {
         }
     }
 
-    /// 音源の種類。チェーンが音源から始まっていなければ (コマンドでは作れない)、既定の音源。
+    /// 音源の種類。音源がなければ、既定の音源。
     #[must_use]
     pub fn instrument(&self) -> Instrument {
-        match self.devices.first().map(|device| device.settings) {
+        match self.source().map(|device| device.settings) {
             Some(DeviceSettings::Instrument { instrument, .. }) => instrument,
             _ => Instrument::default(),
         }
@@ -560,7 +571,7 @@ impl Track {
     /// サンプラーが鳴らすアセット。音源がサンプラーでなければ、選んであっても `None`。
     #[must_use]
     pub fn sample(&self) -> Option<AssetId> {
-        match self.devices.first().map(|device| device.settings) {
+        match self.source().map(|device| device.settings) {
             Some(DeviceSettings::Instrument {
                 instrument: Instrument::Sampler,
                 sample,
@@ -941,7 +952,7 @@ impl Project {
     /// `track` の音源のデバイスと、トラックの ID。
     fn instrument_of(&self, track: TrackRef) -> Result<(TrackId, &Device), CommandError> {
         let found = self.instrument_track(track)?;
-        let device = found.devices.first().ok_or(CommandError::NoSuchDevice {
+        let device = found.source().ok_or(CommandError::NoSuchDevice {
             track: track.into(),
             device: Ref::Position(1),
         })?;
@@ -1169,7 +1180,7 @@ impl Project {
             Host::Master => Chain {
                 place: Host::Master,
                 id: Host::Master,
-                first: 0,
+                plays: false,
                 devices: &self.master.devices,
             },
             Host::Track(track) => {
@@ -1177,7 +1188,7 @@ impl Project {
                 Chain {
                     place: Host::Track(self.track_index(track)? + 1),
                     id: Host::Track(found.id),
-                    first: found.first_effect(),
+                    plays: found.role.has_instrument(),
                     devices: &found.devices,
                 }
             }
@@ -1473,19 +1484,14 @@ impl Project {
                 kind,
             } => {
                 let chain = self.chain(*track)?;
-                let (first, count) = (chain.first, chain.devices.len());
-                if *kind == DeviceKind::Instrument {
-                    return Err(ChainError::InstrumentIsFixed.into());
-                }
-                if count >= first + MAX_EFFECTS_PER_TRACK {
-                    return Err(ChainError::Full.into());
-                }
+                places(chain.plays, chain.devices, kind.part())?;
+                check_room(chain.devices)?;
                 let devices = self.chains().flat_map(|(_, chain)| chain);
                 let histories = devices.filter(|device| device.kind().keeps_history());
                 if kind.keeps_history() && histories.count() >= MAX_HISTORY_DEVICES {
                     return Err(ChainError::TooManyHistories.into());
                 }
-                check_effect_position(*position, first + 1, count + 1)?;
+                check_place(chain.plays, chain.devices, *kind, *position)?;
                 Ok(vec![Change::DeviceAdded {
                     track: chain.place,
                     device: *position,
@@ -1509,8 +1515,10 @@ impl Project {
                 device,
                 position,
             } => {
-                let (chain, index, _) = self.effect_position(*track, *device)?;
-                check_effect_position(*position, chain.first + 1, chain.devices.len())?;
+                let (chain, index, moved) = self.effect_position(*track, *device)?;
+                let mut others = chain.devices.to_vec();
+                others.retain(|own| own.id != moved.id);
+                check_place(chain.plays, &others, moved.kind(), *position)?;
                 Ok(vec![Change::DeviceMoved {
                     track: chain.place,
                     from: index + 1,
@@ -2024,8 +2032,8 @@ pub(crate) struct Chain<'a> {
     pub(crate) place: Host<usize>,
     /// 持ち主の ID。
     pub(crate) id: Host<TrackId>,
-    /// 最初のエフェクトの位置 (0 始まり)。
-    first: usize,
+    /// 音源のあるチェーンか (トラックだけ)。
+    plays: bool,
     devices: &'a [Device],
 }
 
@@ -2243,19 +2251,6 @@ pub(crate) fn check_tempo(bpm: f64) -> Result<(), CommandError> {
         return Err(CommandError::InvalidValue(format!(
             "tempo must be between {MIN_BPM} and {MAX_BPM} BPM"
         )));
-    }
-    Ok(())
-}
-
-/// エフェクトを置ける位置 (`first` 以上 `last` 以下) か。
-fn check_effect_position(position: usize, first: usize, last: usize) -> Result<(), CommandError> {
-    if !(first..=last).contains(&position) {
-        return Err(ChainError::NoSuchPosition {
-            position,
-            first,
-            last,
-        }
-        .into());
     }
     Ok(())
 }

@@ -56,7 +56,10 @@ impl Reduction {
             | DeviceKind::Eq
             | DeviceKind::Saturator
             | DeviceKind::Delay
-            | DeviceKind::Reverb => false,
+            | DeviceKind::Reverb
+            | DeviceKind::Scale
+            | DeviceKind::Chord
+            | DeviceKind::Arpeggiator => false,
         });
         reducing
             .map(|device| {

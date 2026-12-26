@@ -40,6 +40,8 @@ const WINDOW_ONLY: &[&str] = &[
     "SAMPLE_REGIONS",
     "CLIP_REGIONS",
     "SAMPLE_JOIN",
+    "CHAIN_PARTS",
+    "SCALES",
     "index",
     // 形が、ソケットを渡る型の中にそのまま書き込まれている型 (`Request` の前提、`Device` の設定値)。
     // 変えると、書き込まれた先の型が変わるので、指紋も変わる。
