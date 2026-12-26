@@ -195,6 +195,25 @@ pub enum Command {
     },
     /// スロットを空にする
     ClipClear { track: TrackRef, scene: ClipRef },
+    /// クリップを、空いているスロット (to_track と to_scene) へ移す。クリップの ID は変わらない。同じ種類のトラックにだけ移せる。
+    /// 同じトラックの中なら、鳴っていても鳴り続け、クリップを名指しするフォローアクションもついていく。
+    /// 別のトラックへ移すと、鳴っていれば止まり、トラックをまたぐ名指しは「何もしない」になる。MIDI の割り当ては、もとのスロットに残る
+    ClipMove {
+        track: TrackRef,
+        scene: ClipRef,
+        to_track: TrackRef,
+        to_scene: SceneRef,
+    },
+    /// クリップを、空いているスロット (to_track と to_scene) へ写す。クリップとノートの ID は新しくなり、起動・フォローアクション・音の設定は同じになる。
+    /// 自分を名指しするフォローアクションは、写しでは写しを指す。オーディオクリップの写しは、同じアセットを使う (ファイルは増えない)
+    ClipCopy {
+        track: TrackRef,
+        scene: ClipRef,
+        to_track: TrackRef,
+        to_scene: SceneRef,
+    },
+    /// クリップを、同じトラックの、すぐ下からかぞえて最初の空いているスロットへ写す。なければ断る (シーンは足さない)
+    ClipDuplicate { track: TrackRef, scene: ClipRef },
     /// クリップの長さを拍数で設定する (はみ出すノートは削除)
     ClipSetLength {
         track: TrackRef,
@@ -477,6 +496,9 @@ impl Command {
             | Self::ClipSetLoopEnabled { .. }
             | Self::ClipSetSound { .. }
             | Self::ClipClear { .. }
+            | Self::ClipMove { .. }
+            | Self::ClipCopy { .. }
+            | Self::ClipDuplicate { .. }
             | Self::ClipSetLength { .. }
             | Self::NoteAdd { .. }
             | Self::NoteRemove { .. }
@@ -588,6 +610,9 @@ pub enum CommandError {
     /// 空いているスロットにしか置けないものを、クリップのあるスロットに置こうとした。何も変えていない。
     #[error("slot track {track} / scene {scene} already has a clip: clear it first (clip-clear)")]
     SlotTaken { track: TrackRef, scene: SceneRef },
+    /// クリップを下へ複製しようとしたが、その下に空いているスロットがない。何も変えていない。
+    #[error("track {track} has no empty slot below scene {scene}: add a scene first (scene-add)")]
+    NoEmptySlotBelow { track: TrackRef, scene: ClipRef },
     /// ノートを、オーディオのクリップで編集しようとした。何も変えていない。
     #[error("the clip at track {track} / scene {scene} plays a sound: it has no notes")]
     NotANoteClip { track: TrackRef, scene: ClipRef },

@@ -290,6 +290,17 @@ pub enum ClipContent {
     Audio(AudioClip),
 }
 
+impl ClipContent {
+    /// この中身のクリップを置けるトラックの役割。
+    #[must_use]
+    pub const fn role(&self) -> TrackRole {
+        match self {
+            Self::Notes(_) => TrackRole::Track,
+            Self::Audio(_) => TrackRole::Audio,
+        }
+    }
+}
+
 impl PartialEq for Clip {
     fn eq(&self, other: &Self) -> bool {
         let Self {
@@ -1070,20 +1081,37 @@ impl Project {
         track: TrackRef,
         scene: SceneRef,
     ) -> Result<(TrackId, SceneId), CommandError> {
-        let (_, scene_index) = self.slot_index(track, ClipRef::Scene(scene))?;
+        let (_, scene_index) = self.vacant(TrackRole::Audio, track, scene)?;
         let target = self.track(track)?;
-        if target.role != TrackRole::Audio {
-            return Err(CommandError::NeedsAudioTrack { track });
-        }
-        if target.clips.get(scene_index).is_some_and(Option::is_some) {
-            return Err(CommandError::SlotTaken { track, scene });
-        }
         let row = self.scenes.get(scene_index);
         let row = row.ok_or(CommandError::EmptySlot {
             track,
             scene: scene.into(),
         })?;
         Ok((target.id, row.id))
+    }
+
+    /// 役割 `role` のトラックの、空いているスロットの位置 (0 始まりのトラック位置・シーン位置)。
+    fn vacant(
+        &self,
+        role: TrackRole,
+        track: TrackRef,
+        scene: SceneRef,
+    ) -> Result<(usize, usize), CommandError> {
+        let (track_index, scene_index) = self.slot_index(track, ClipRef::Scene(scene))?;
+        let target = self.track(track)?;
+        if target.role != role {
+            return Err(match role {
+                TrackRole::Audio => CommandError::NeedsAudioTrack { track },
+                TrackRole::Track | TrackRole::Return | TrackRole::Group => {
+                    CommandError::NeedsInstrumentTrack { track }
+                }
+            });
+        }
+        if target.clips.get(scene_index).is_some_and(Option::is_some) {
+            return Err(CommandError::SlotTaken { track, scene });
+        }
+        Ok((track_index, scene_index))
     }
 
     /// スロットのクリップと、その位置 (0 始まりのトラック位置・シーン位置)。
@@ -1280,6 +1308,80 @@ impl Project {
             after: after.map(Box::new),
         });
         changes
+    }
+
+    /// クリップを、空いているスロットへ移す変更。
+    ///
+    /// 同じトラックの中なら、クリップを名指しするフォローアクションはそのまま残す。途中の状態でも「いないクリップを
+    /// 名指ししない」ように、消すときと同じく先に外し、移したあとに戻す。
+    fn relocate(
+        &self,
+        (track, scene): (TrackRef, ClipRef),
+        (to_track, to_scene): (TrackRef, SceneRef),
+    ) -> Result<Vec<Change>, CommandError> {
+        let (track_index, scene_index, clip) = self.clip_position(track, scene)?;
+        let (new_track, new_scene) = self.vacant(clip.content.role(), to_track, to_scene)?;
+        let same_track = track_index == new_track;
+        let mut changes = self.reslot(track_index, scene_index, None);
+        let mut names = Vec::new();
+        for change in &changes {
+            if let Change::ClipLaunch {
+                track,
+                scene,
+                before,
+                after,
+            } = change
+            {
+                names.push(Change::ClipLaunch {
+                    track: *track,
+                    scene: *scene,
+                    before: *after,
+                    after: *before,
+                });
+            }
+        }
+        let moved = Clip {
+            launch: clip.launch.renamed(clip.id, clip.id, same_track),
+            ..clip.clone()
+        };
+        changes.extend(self.reslot(new_track, new_scene, Some(moved)));
+        if same_track {
+            changes.extend(names);
+        }
+        Ok(changes)
+    }
+
+    /// `clip` の写しを、空いているスロット (0 始まりの `to_track` と `to_scene`) に置く変更。
+    fn replicate(
+        &self,
+        clip: &Clip,
+        same_track: bool,
+        (to_track, to_scene): (usize, usize),
+        ids: &mut IdAllocator,
+    ) -> Result<Vec<Change>, CommandError> {
+        let id = ids.allocate()?;
+        let content = match &clip.content {
+            ClipContent::Notes(notes) => {
+                // 履歴の大きさは中身で数えるので、中身より大きな容量を取らない。
+                let mut own = Vec::with_capacity(notes.len());
+                for note in notes.iter() {
+                    own.push(Note {
+                        id: ids.allocate()?,
+                        ..note.clone()
+                    });
+                }
+                ClipContent::Notes(Arc::new(own))
+            }
+            ClipContent::Audio(audio) => ClipContent::Audio(*audio),
+        };
+        let copy = Clip {
+            id,
+            name: clip.name.clone(),
+            length_beats: clip.length_beats,
+            launch: clip.launch.renamed(clip.id, id, same_track),
+            content,
+        };
+        Ok(self.reslot(to_track, to_scene, Some(copy)))
     }
 
     /// 編集コマンドを、いまの状態に対する変更の並び ([`Change`]) にする。プロジェクトは変えない。
@@ -1604,6 +1706,33 @@ impl Project {
             Command::ClipClear { track, scene } => {
                 let (track_index, scene_index) = self.slot_index(*track, *scene)?;
                 Ok(self.reslot(track_index, scene_index, None))
+            }
+            Command::ClipMove {
+                track,
+                scene,
+                to_track,
+                to_scene,
+            } => self.relocate((*track, *scene), (*to_track, *to_scene)),
+            Command::ClipCopy {
+                track,
+                scene,
+                to_track,
+                to_scene,
+            } => {
+                let (track_index, _, clip) = self.clip_position(*track, *scene)?;
+                let to = self.vacant(clip.content.role(), *to_track, *to_scene)?;
+                self.replicate(clip, track_index == to.0, to, ids)
+            }
+            Command::ClipDuplicate { track, scene } => {
+                let (track_index, scene_index, clip) = self.clip_position(*track, *scene)?;
+                let slots = self.track(*track)?.clips.iter().enumerate();
+                let mut below = slots.skip(scene_index + 1);
+                let empty = below.find(|(_, slot)| slot.is_none());
+                let (free, _) = empty.ok_or(CommandError::NoEmptySlotBelow {
+                    track: *track,
+                    scene: *scene,
+                })?;
+                self.replicate(clip, true, (track_index, free), ids)
             }
             Command::ClipSetLength {
                 track,
