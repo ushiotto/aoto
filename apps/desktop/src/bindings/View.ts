@@ -8,6 +8,7 @@ import type { Job } from "./Job";
 import type { JobId } from "./JobId";
 import type { LeftBehind } from "./LeftBehind";
 import type { Playhead } from "./Playhead";
+import type { PresetReport } from "./PresetReport";
 import type { Project } from "./Project";
 import type { Protection } from "./Protection";
 import type { Recording } from "./Recording";
@@ -171,4 +172,8 @@ take?: TakeResult,
 /**
  * `take_list` の答え。ほかの依頼への答えには無い。
  */
-takes?: TakeList, };
+takes?: TakeList, 
+/**
+ * プリセットの依頼 (`preset_*` と `library_set`) の答え。ほかの依頼への答えには無い。
+ */
+presets?: PresetReport, };

@@ -17,11 +17,12 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex, MutexGuard};
 
+use super::tests::run_with;
 use aoto_app::{App, Document};
 use aoto_core::{
     ArpStyle, BandSwitch, ClipParam, ClipRef, CommandClass, DeviceKind, Distortion, EmptySlots,
-    Filter, FollowDeed, FollowUnit, Generation, Host, Instrument, LaunchMode, LaunchQuantize,
-    MixParam, ParamId, SatShape, ScaleRoot, ScaleType, Session,
+    Filter, FollowDeed, FollowUnit, Generation, Host, HostRef, Instrument, LaunchMode,
+    LaunchQuantize, MixParam, ParamId, SatShape, ScaleRoot, ScaleType, Session,
 };
 use aoto_ipc::strategies::{
     aim, any_request, ANOTHER_DOCUMENT, AUDIO_DEVICES, CURRENT_DOCUMENT, JOURNALS, MIDI_PORTS,
@@ -189,6 +190,53 @@ fn arguments(request: &Request) -> Vec<String> {
         Request::RecordStop { take, expected } => {
             let line = std::iter::once("record-stop").chain(take.as_deref());
             with(expected, &None, line.map(str::to_owned).collect())
+        }
+        Request::PresetList => words(&["preset-list"]),
+        Request::PresetSave {
+            name,
+            track,
+            device,
+            overwrite,
+            expected,
+        } => {
+            let mut rest = vec!["preset-save".to_owned()];
+            if let Some(device) = device {
+                rest.extend(["--device".to_owned(), device.to_string()]);
+            }
+            rest.extend(overwrite.then(|| "--overwrite".to_owned()));
+            // `-` で始まる名前もある。
+            rest.extend(["--".to_owned(), name.clone(), track.to_string()]);
+            with(expected, &None, rest)
+        }
+        Request::PresetLoad {
+            name,
+            track,
+            position,
+            replaces,
+            expected,
+        } => {
+            let mut rest = vec!["preset-load".to_owned()];
+            if let Some(position) = position {
+                rest.extend(["--position".to_owned(), position.to_string()]);
+            }
+            if let Some(device) = replaces {
+                rest.extend(["--replaces".to_owned(), device.to_string()]);
+            }
+            rest.extend(["--".to_owned(), name.clone(), track.to_string()]);
+            with(expected, &None, rest)
+        }
+        Request::PresetRename { from, to, expected } => {
+            let rest = words(&["preset-rename", "--", from, to]);
+            with(expected, &None, rest)
+        }
+        Request::PresetDelete { name, expected } => {
+            let rest = words(&["preset-delete", "--", name]);
+            with(expected, &None, rest)
+        }
+        Request::LibrarySet { folder, expected } => {
+            let folder = folder.iter().map(|it| it.to_string_lossy().into_owned());
+            let rest = std::iter::once("library-set".to_owned()).chain(folder);
+            with(expected, &None, rest.collect())
         }
         Request::TakeStatus { take } => words(&["take-status", take]),
         Request::TakeList => words(&["take-list"]),
@@ -752,12 +800,6 @@ impl LiveApp {
         Self::serving(socket, app)
     }
 
-    /// 復旧用の記録を `recovery` に置くアプリで始める (そこにある記録は、前の起動が残したものとして並ぶ)。
-    fn recovering(socket: PathBuf, recovery: &Path) -> Self {
-        let app = recovering_app(recovery);
-        Self::serving(socket, app)
-    }
-
     fn serving(socket: PathBuf, app: App) -> Self {
         // 仕事を進めるスレッド (アプリ本体と同じ形)。比べる相手 (`direct`) は、依頼の中で続けて行う:
         // 書き出すものもディスクも同じなら、仕事にしたことは、CLI からは見えない。
@@ -840,6 +882,9 @@ fn wav(frames: usize) -> Vec<u8> {
     writer.finish().expect("finish").into_inner()
 }
 
+/// ライブラリに選ぶフォルダを置くところ。
+const SHELVES: &str = "shelves";
+
 /// どの側も最初に開く、デモのプロジェクト。
 const SEED: &str = "seed.aoto";
 
@@ -857,6 +902,7 @@ impl Side {
         std::fs::create_dir_all(&dir).expect("dir");
         std::fs::write(dir.join("garbage.aoto"), "not json").expect("garbage");
         std::fs::create_dir(dir.join(FOUND)).expect("found");
+        std::fs::create_dir(dir.join(SHELVES)).expect("shelves");
         for (name, frames) in [(KICK, 10), (HAT, 20)] {
             std::fs::write(dir.join(name), wav(frames)).expect("wav");
         }
@@ -867,6 +913,12 @@ impl Side {
         )
         .expect("seed");
         Self { dir }
+    }
+
+    /// この側のライブラリ。設定ファイルは、側の場所が書いてあって中身が同じにならないので、外に置く。
+    fn library(&self) -> LibraryHome {
+        let setting = self.dir.with_extension("settings").join("library.json");
+        LibraryHome::chosen_in(setting, self.dir.join("library"))
     }
 
     fn path(&self, name: &str) -> PathBuf {
@@ -896,6 +948,13 @@ impl Side {
             } => Request::AssetImport {
                 path: self.dir.join(path),
                 slot: *slot,
+                expected: *expected,
+            },
+            // どの側にも、まだ何もない場所。
+            Request::LibrarySet { folder, expected } => Request::LibrarySet {
+                folder: folder
+                    .as_ref()
+                    .map(|folder| self.dir.join(SHELVES).join(folder)),
                 expected: *expected,
             },
             Request::AssetCollect { folder, expected } => Request::AssetCollect {
@@ -941,7 +1000,12 @@ impl Side {
             | Request::TakeStatus { .. }
             | Request::TakeList
             | Request::TakeRecover { .. }
-            | Request::TakeDiscard { .. } => request.clone(),
+            | Request::TakeDiscard { .. }
+            | Request::PresetSave { .. }
+            | Request::PresetList
+            | Request::PresetLoad { .. }
+            | Request::PresetRename { .. }
+            | Request::PresetDelete { .. } => request.clone(),
         }
     }
 
@@ -1165,8 +1229,10 @@ impl Rig {
             }
             dir
         };
-        let live = LiveApp::recovering(workspace.dir.join("app.sock"), &recovery("live-recovery"));
-        let mut direct = recovering_app(&recovery("direct-recovery"));
+        let app = recovering_app(&recovery("live-recovery")).with_library(Ok(live_side.library()));
+        let live = LiveApp::serving(workspace.dir.join("app.sock"), app);
+        let direct = recovering_app(&recovery("direct-recovery"));
+        let mut direct = direct.with_library(Ok(direct_side.library()));
 
         let open = Request::Open {
             path: SEED.into(),
@@ -1355,7 +1421,8 @@ impl Rig {
             &self::arguments(&aim(&sources.resolve(request), file_document)),
         );
         let disk = self.file_side.files();
-        let from_file = run_with(&on_file, &self.live.socket).map_err(|error| {
+        let library = Ok(self.file_side.library());
+        let from_file = run_in(&on_file, &self.live.socket, library).map_err(|error| {
             let error = neutral(&self.file_side, &error.to_string(), file_document);
             let error = neutral(sources, &error, file_document);
             without_document(&error, file_document)
@@ -1397,11 +1464,13 @@ impl Rig {
             }
             RequestClass::Read
             | RequestClass::Check
+            | RequestClass::Library
             | RequestClass::Command(CommandClass::Edit) => {
                 prop_assert_eq!(
                     from_file
                         .as_deref()
-                        .map(|output| saved_part(&self.live_side.neutral(output))),
+                        .map(|output| self.file_side.neutral(&self.live_side.neutral(output)))
+                        .map(|output| saved_part(&output)),
                     from_cli.as_deref().map(saved_part),
                     "aoto {:?}: ファイルに対する結果が、起動中のアプリに対する結果と違います\n{}",
                     arguments,
@@ -1490,7 +1559,13 @@ impl Rig {
             | Request::TakeStatus { .. }
             | Request::TakeList
             | Request::TakeRecover { .. }
-            | Request::TakeDiscard { .. } => {}
+            | Request::TakeDiscard { .. }
+            | Request::PresetSave { .. }
+            | Request::PresetList
+            | Request::PresetLoad { .. }
+            | Request::PresetRename { .. }
+            | Request::PresetDelete { .. }
+            | Request::LibrarySet { .. } => {}
         }
         // どの依頼のあとも (編集の直後も、失敗した依頼のあとも)、ファイルモードのファイルは、
         // 起動中のアプリがいま保存したら書く中身と 1 バイトも違わない。
@@ -1528,6 +1603,12 @@ fn variant(request: &Request) -> String {
         Request::TakeList => "take-list".to_owned(),
         Request::TakeRecover { .. } => "take-recover".to_owned(),
         Request::TakeDiscard { .. } => "take-discard".to_owned(),
+        Request::PresetSave { .. } => "preset-save".to_owned(),
+        Request::PresetList => "preset-list".to_owned(),
+        Request::PresetLoad { .. } => "preset-load".to_owned(),
+        Request::PresetRename { .. } => "preset-rename".to_owned(),
+        Request::PresetDelete { .. } => "preset-delete".to_owned(),
+        Request::LibrarySet { .. } => "library-set".to_owned(),
         Request::AssetVerify => "asset-verify".to_owned(),
         Request::AssetUnused => "asset-unused".to_owned(),
         Request::SampleOutline { .. } => "sample-outline".to_owned(),
@@ -2410,6 +2491,47 @@ fn table() -> Vec<(Request, bool)> {
         (open("a.aoto"), true),
         // 開き直しても、履歴は続いている。
         ok(Command::Undo),
+        // プリセット。ライブラリはどの側にもあり、はじめは空。
+        (Request::PresetList, true),
+        ok(Command::DeviceInsert {
+            track: 2.into(),
+            position: 1,
+            kind: DeviceKind::Gain,
+        }),
+        (preset_save("Bass", 2.into(), None, false), true),
+        (preset_save("Bass", 1.into(), None, false), false),
+        (preset_save("bass", 1.into(), None, true), false),
+        (preset_save("Bass", 2.into(), Some(1), true), true),
+        (preset_save("../out", 2.into(), None, false), false),
+        (preset_save("-dash", HostRef::Master, None, false), true),
+        (preset_load("Bass", 1.into(), None), true),
+        (
+            preset_load("factory:Deep Kick", HostRef::Master, None),
+            false,
+        ),
+        (
+            preset_load("factory:Wide Room", HostRef::Master, Some(1)),
+            true,
+        ),
+        (preset_load("factory:Wide Room", 1.into(), Some(1)), false),
+        (preset_load("nothing", 1.into(), None), false),
+        ok(Command::Undo),
+        ok(Command::Undo),
+        (
+            Request::PresetRename {
+                from: "Bass".to_owned(),
+                to: "Low".to_owned(),
+                expected: here,
+            },
+            true,
+        ),
+        (preset_delete("low"), false),
+        (preset_delete("Low"), true),
+        (preset_delete("factory:Wide Room"), false),
+        (Request::PresetList, true),
+        (library_set(Some("a")), true),
+        (library_set(Some("no/where")), false),
+        (library_set(None), true),
         // 終える: 保存していない変更があれば、捨てると書いたときだけ。見ていない文書の変更は、書いてあっても捨てない。
         (quit(false), false),
         // 録音とテイク。このアプリに入力はないので、録音は断られ、テイクもない (通る録音は、デスクトップのテスト)。
@@ -2461,6 +2583,40 @@ fn slot(track: usize, scene: usize) -> SlotRef {
     SlotRef {
         track: track.into(),
         scene: scene.into(),
+    }
+}
+
+fn preset_save(name: &str, track: HostRef, device: Option<usize>, overwrite: bool) -> Request {
+    Request::PresetSave {
+        name: name.to_owned(),
+        track,
+        device: device.map(Into::into),
+        overwrite,
+        expected: Expected::NOTHING,
+    }
+}
+
+fn preset_load(name: &str, track: HostRef, position: Option<usize>) -> Request {
+    Request::PresetLoad {
+        name: name.to_owned(),
+        track,
+        position,
+        replaces: None,
+        expected: Expected::NOTHING,
+    }
+}
+
+fn preset_delete(name: &str) -> Request {
+    Request::PresetDelete {
+        name: name.to_owned(),
+        expected: Expected::NOTHING,
+    }
+}
+
+fn library_set(folder: Option<&str>) -> Request {
+    Request::LibrarySet {
+        folder: folder.map(Into::into),
+        expected: Expected::NOTHING,
     }
 }
 
@@ -2593,6 +2749,7 @@ fn expecting(mut request: Request, expected: Expected) -> Request {
         | Request::MidiSet { .. }
         | Request::TakeStatus { .. }
         | Request::TakeList
+        | Request::PresetList
         | Request::MidiSend { .. } => panic!("show と音声の依頼に前提は付かない"),
         Request::Dispatch { expected: slot, .. }
         | Request::Batch { expected: slot, .. }
@@ -2608,6 +2765,11 @@ fn expecting(mut request: Request, expected: Expected) -> Request {
         | Request::RecordStop { expected: slot, .. }
         | Request::TakeRecover { expected: slot, .. }
         | Request::TakeDiscard { expected: slot, .. }
+        | Request::PresetSave { expected: slot, .. }
+        | Request::PresetLoad { expected: slot, .. }
+        | Request::PresetRename { expected: slot, .. }
+        | Request::PresetDelete { expected: slot, .. }
+        | Request::LibrarySet { expected: slot, .. }
         | Request::AssetRestore { expected: slot, .. }
         | Request::AssetCollect { expected: slot, .. }
         | Request::RecoveryDiscard { expected: slot, .. }

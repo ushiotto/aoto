@@ -368,6 +368,11 @@ impl Recovery {
         }
     }
 
+    /// 記録と、まだ保存していない文書の音声ファイルを置くフォルダ。
+    pub(crate) fn path(&self) -> &Path {
+        self.folder.path()
+    }
+
     /// まだ保存していない文書 `document` の、音声ファイルのフォルダ (`<文書の名前>.assets`)。
     ///
     /// # Errors

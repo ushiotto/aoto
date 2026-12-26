@@ -20,7 +20,7 @@ use proptest::prelude::*;
 use crate::faults::{files_in, Fault, Faulty, Folder, Op};
 
 /// 16 bit モノラルの WAV。`seed` が違えば中身も違う。
-fn wav(frames: u16, seed: u8) -> Vec<u8> {
+pub fn wav(frames: u16, seed: u8) -> Vec<u8> {
     let size = u32::from(frames) * 2;
     let mut out = Vec::new();
     out.extend(b"RIFF");

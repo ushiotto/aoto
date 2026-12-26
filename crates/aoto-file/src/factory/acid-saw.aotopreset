@@ -1,0 +1,5 @@
+{"format":"aoto-preset","version":1,"payload":{"kind":"chain","devices":[
+{"kind":"instrument","bypassed":false,"params":{"instrument":"saw"}},
+{"kind":"drive","bypassed":false,"params":{"drive_db":14.0,"distortion":"clip"}},
+{"kind":"filter","bypassed":false,"params":{"filter":"lowpass","cutoff_hz":700.0,"resonance":0.8}},
+{"kind":"saturator","bypassed":false,"params":{"sat_drive_db":9.0,"sat_output_db":-6.0}}]}}

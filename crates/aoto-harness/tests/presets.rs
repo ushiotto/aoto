@@ -1,0 +1,263 @@
+//! プリセットの音。保存したチェーンを当て直すと、前と 1 ビットも違わない音が出ることと、
+//! aoto に入っているプリセットが、鳴り、壊れた値を出さないこと。
+
+#![cfg(test)]
+
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+use aoto_app::{gather, App, LibraryHome, SAMPLE_BUDGET_BYTES};
+use aoto_core::strategies::param_value;
+use aoto_core::{ChainPart, Command, DeviceKind, HostRef, ParamValue, Session};
+use aoto_engine::{render_blocks, Export};
+use aoto_ipc::{Expected, PresetState, Request, View};
+use proptest::prelude::*;
+
+const SAMPLE_RATE: u32 = 48_000;
+/// どのトラックにもクリップがあるシーン。
+const SCENE: usize = 3;
+/// 音程のあるクリップが並ぶトラック。
+const TRACK: usize = 2;
+
+struct Folder(PathBuf);
+
+impl Folder {
+    fn new() -> Self {
+        static NEXT: AtomicUsize = AtomicUsize::new(0);
+        let n = NEXT.fetch_add(1, Ordering::Relaxed);
+        let dir = std::env::temp_dir().join(format!("aoto-preset-{}-{n}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("dir");
+        Self(dir)
+    }
+
+    /// デモのプロジェクトを開いたアプリ。ライブラリは、このフォルダの中。
+    fn app(&self, recovery: &str) -> App {
+        App::with_recovery(Session::demo(), &self.0.join(recovery), |_| {})
+            .with_library(Ok(LibraryHome::at(self.0.join("library"))))
+    }
+}
+
+impl Drop for Folder {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+fn run(app: &mut App, request: &Request) -> View {
+    app.execute(request)
+        .unwrap_or_else(|error| panic!("{request:?}: {error}"))
+}
+
+fn dispatch(app: &mut App, command: Command) -> View {
+    run(app, &Request::dispatch(command))
+}
+
+fn save(name: &str, track: HostRef) -> Request {
+    Request::PresetSave {
+        name: name.to_owned(),
+        track,
+        device: None,
+        overwrite: false,
+        expected: Expected::NOTHING,
+    }
+}
+
+fn load(name: &str, track: HostRef) -> Request {
+    Request::PresetLoad {
+        name: name.to_owned(),
+        track,
+        position: None,
+        replaces: None,
+        expected: Expected::NOTHING,
+    }
+}
+
+/// いまのプロジェクトの `SCENE` を、頭から `frames` フレーム書き出す。
+fn heard(app: &mut App, frames: usize) -> Vec<f32> {
+    let view = run(app, &Request::Show);
+    let mut session = app.document().session().clone();
+    let scene = SCENE.into();
+    session
+        .dispatch(&Command::SceneLaunch { scene })
+        .expect("launch");
+    let sounds = gather(
+        &view.project,
+        view.asset_folder.as_deref().map(Path::new),
+        SAMPLE_BUDGET_BYTES,
+    );
+    let export = Export {
+        samples: sounds.samples(),
+        ..Export::PLAIN
+    };
+    let mut out = Vec::new();
+    let runtime = session.runtime();
+    let Ok(_) = render_blocks(
+        &view.project,
+        runtime,
+        SAMPLE_RATE,
+        frames,
+        export,
+        |block| {
+            out.extend_from_slice(block);
+            Ok::<_, std::convert::Infallible>(())
+        },
+    );
+    out
+}
+
+fn bits(samples: &[f32]) -> Vec<u32> {
+    samples.iter().map(|x| x.to_bits()).collect()
+}
+
+fn peak(samples: &[f32]) -> f32 {
+    samples.iter().fold(0.0, |peak: f32, x| peak.max(x.abs()))
+}
+
+/// `TRACK` に、エフェクトを挿していない音源だけを残す。
+fn bare(app: &mut App) {
+    let devices = app.document().session().project().tracks[TRACK - 1]
+        .devices
+        .clone();
+    for device in devices {
+        if device.kind() != DeviceKind::Instrument {
+            let device = device.id.into();
+            let track = TRACK.into();
+            dispatch(app, Command::DeviceRemove { track, device });
+        }
+    }
+}
+
+/// 種類と、その設定値。
+fn device() -> impl Strategy<Value = (DeviceKind, Vec<ParamValue>)> {
+    prop::sample::select(DeviceKind::ALL.to_vec()).prop_flat_map(|kind| {
+        let values: Vec<_> = kind
+            .params()
+            .iter()
+            .map(|param| param_value(*param))
+            .collect();
+        (Just(kind), values)
+    })
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(24))]
+
+    #[test]
+    fn a_loaded_chain_renders_bit_for_bit_like_the_one_it_was_saved_from(
+        chain in prop::collection::vec(device(), 1..6),
+    ) {
+        let folder = Folder::new();
+        let mut app = folder.app("recovery");
+        bare(&mut app);
+        for (kind, values) in chain {
+            let track = HostRef::from(TRACK);
+            let position = {
+                let devices = &app.document().session().project().tracks[TRACK - 1].devices;
+                let at = |part| devices.iter().position(|own| own.kind().part() == part);
+                match kind.part() {
+                    ChainPart::Notes => 1,
+                    ChainPart::Instrument => at(ChainPart::Instrument).expect("instrument") + 1,
+                    ChainPart::Audio => devices.len() + 1,
+                }
+            };
+            if kind != DeviceKind::Instrument {
+                dispatch(&mut app, Command::DeviceInsert { track, position, kind });
+            }
+            for (param, value) in kind.params().iter().zip(values) {
+                // 範囲の外の値は断られる。
+                let _ = app.execute(&Request::dispatch(Command::DeviceSetParam {
+                    track,
+                    device: position.into(),
+                    param: *param,
+                    value,
+                }));
+            }
+        }
+        let before = heard(&mut app, 24_000);
+        run(&mut app, &save("chain", TRACK.into()));
+        // 別のチェーンにしてから、戻す。
+        run(&mut app, &load("factory:Acid Saw", TRACK.into()));
+        run(&mut app, &load("chain", TRACK.into()));
+        let after = heard(&mut app, 24_000);
+        prop_assert!(bits(&before) == bits(&after));
+    }
+}
+
+/// 16 bit モノラル 48 kHz、0.25 秒ののこぎり波。
+fn wav() -> Vec<u8> {
+    let frames = 12_000_u16;
+    let size = u32::from(frames) * 2;
+    let mut out = Vec::new();
+    out.extend(b"RIFF");
+    out.extend((36 + size).to_le_bytes());
+    out.extend(b"WAVEfmt ");
+    out.extend(16_u32.to_le_bytes());
+    out.extend([1, 0, 1, 0]);
+    out.extend(SAMPLE_RATE.to_le_bytes());
+    out.extend((SAMPLE_RATE * 2).to_le_bytes());
+    out.extend([2, 0, 16, 0]);
+    out.extend(b"data");
+    out.extend(size.to_le_bytes());
+    out.extend((0..frames).flat_map(|i| (i % 200 * 100).to_le_bytes()));
+    out
+}
+
+/// サンプラーの音は、もとの音声ファイルがなくなっても、別のプロジェクトで同じに鳴る。
+#[test]
+fn a_sampler_preset_sounds_the_same_in_another_project() {
+    let folder = Folder::new();
+    let mut first = folder.app("first");
+    let silent = heard(&mut first, 24_000);
+    let path = folder.0.join("tone.wav");
+    std::fs::write(&path, wav()).expect("wav");
+    run(
+        &mut first,
+        &Request::AssetImport {
+            path: path.clone(),
+            slot: None,
+            expected: Expected::NOTHING,
+        },
+    );
+    let (track, asset) = (TRACK.into(), 1.into());
+    dispatch(&mut first, Command::TrackSetSample { track, asset });
+    let before = heard(&mut first, 24_000);
+    assert_ne!(bits(&silent), bits(&before), "the sample is heard");
+    run(&mut first, &save("sampled", TRACK.into()));
+    std::fs::remove_file(&path).expect("remove");
+    drop(first);
+    std::fs::remove_dir_all(folder.0.join("first")).expect("remove");
+
+    let mut second = folder.app("second");
+    run(&mut second, &load("sampled", TRACK.into()));
+    assert_eq!(bits(&heard(&mut second, 24_000)), bits(&before));
+}
+
+/// aoto に入っているプリセットは、どれも鳴り、値が壊れず、度を越して大きくない。
+#[test]
+fn every_factory_preset_sounds_and_stays_in_bounds() {
+    let folder = Folder::new();
+    let list = run(&mut folder.app("list"), &Request::PresetList);
+    let presets = list.presets.expect("a report").presets.expect("a list");
+    assert!((1..=12).contains(&presets.len()));
+    for preset in presets {
+        assert_eq!(preset.state, PresetState::Ready, "{}", preset.name);
+        let mut app = folder.app(&preset.name);
+        for track in 1..=6 {
+            let muted = track != TRACK;
+            let track = track.into();
+            dispatch(&mut app, Command::TrackSetMute { track, muted });
+        }
+        bare(&mut app);
+        let dry = heard(&mut app, 96_000);
+        run(&mut app, &load(&preset.name, TRACK.into()));
+        let wet = heard(&mut app, 96_000);
+        assert!(wet.iter().all(|x| x.is_finite()), "{}", preset.name);
+        let peak = peak(&wet);
+        assert!((0.01..=2.0).contains(&peak), "{}: {peak}", preset.name);
+        assert_ne!(bits(&dry), bits(&wet), "{} changes nothing", preset.name);
+    }
+    assert!(
+        !folder.0.join("library").exists(),
+        "loading them makes no folder"
+    );
+}

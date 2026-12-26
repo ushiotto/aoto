@@ -103,6 +103,8 @@ const NAMES: Readonly<Record<JobKind, string>> = {
   recover: "作業の取り戻し",
   take: "録音したテイクの取り込み",
   takes: "録音したテイクの一覧",
+  library: "ライブラリの読み書き",
+  preset: "プリセットの読み込み",
 };
 
 const MIB = 1024 * 1024;

@@ -4,11 +4,14 @@
 //! 許し ([`Permit`]) がないと呼べず、許しを作れるのはこのモジュールだけ。ここにある関数は、消してよいものを
 //! 自分で確かめてから消す。確かめられなければ、消さずに断る。
 //!
-//! 音声のファイルを消すのは、3 つの場合だけ:
+//! 音声のファイルを消すのは、4 つの場合だけ:
 //!
 //! - この書き手が作って、まだ中身の名前を付けていない書きかけ ([`own_temporary`])。名前ではなく、作った実体で見分ける。
+//! - この書き手が、いま中身の名前を付けたばかりで、参照を足せなかったもの ([`taken_back`])。もとからあったものは入らない。
 //! - 隔離してから [`TERM`] たち、中身が隔離したときのままで、どこからも指されていないもの ([`expired`])。
 //! - 録音したテイクのうち、捨てると頼まれたもの ([`take`])。頼まれずに消すことはない。
+//!
+//! 利用者のライブラリでは、名前を挙げて消すと頼まれた、読めるプリセットだけを消す ([`preset`])。その音は消さない。
 //!
 //! どれも、消す直前に、その名前にあるのが確かめたファイルのままかを見る。見てから消すまでのわずかなあいだに、同じ名前を
 //! 別のファイルに替えられたことだけは、分からない (「開いてあるこのファイルの名前を外す」操作が、OS にない)。
@@ -29,7 +32,7 @@ use crate::identity::{exactly, Stamp};
 use crate::progress::{Metered, Part};
 use crate::quarantine::{Batch, Entry, MANIFEST};
 use crate::save::temporary_parts;
-use crate::temporary::Own;
+use crate::temporary::{Own, Sealed};
 use crate::{takes, Files};
 
 /// 隔離したファイルを、消してよくなるまでの時間 (30 日)。
@@ -83,6 +86,20 @@ fn unchanged(
     files.unlink(dir, name, PERMIT)
 }
 
+/// 中身の名前 `name` を付けたばかりのファイルを、参照を足せなかったので取り下げる。この書き手が置いた `mine` で、
+/// 置いてから書き換えられていないときだけ。呼び手が、置く前からフォルダの排他を持っている。
+pub(crate) fn taken_back(
+    files: &(impl Files + ?Sized),
+    dir: &Dir,
+    name: &OsStr,
+    mine: &Sealed,
+) -> std::io::Result<()> {
+    match dir.look(name)? {
+        Look::File(now) if mine.is_unaltered(&now) => files.unlink(dir, name, PERMIT),
+        _ => Err(refused("not the file that this writer placed")),
+    }
+}
+
 /// 止まった書き手が残した、プロジェクトファイルか記録の書きかけを消す。誰のものかは、呼び手が確かめてある (`seen` のとき)。
 /// 音声の書きかけは消さない (隔離する。[`crate::quarantine`])。
 pub(crate) fn stale_temporary(
@@ -128,6 +145,21 @@ pub(crate) fn journal(
         files.unlink(dir, name, PERMIT)
     } else {
         Err(refused("not a recovery journal"))
+    }
+}
+
+/// 消すと頼まれたプリセットを消す。プリセットとして読めたファイルだと、呼び手が確かめてある (`seen` のとき)。
+/// 使っていた音は消さない (ライブラリの `sounds/` に残る)。
+pub(crate) fn preset(
+    files: &(impl Files + ?Sized),
+    dir: &Dir,
+    name: &OsStr,
+    seen: &Stamp,
+) -> std::io::Result<()> {
+    if Path::new(name).extension() == Some(OsStr::new(crate::library::EXTENSION)) {
+        unchanged(files, dir, name, seen)
+    } else {
+        Err(refused("not a preset"))
     }
 }
 
