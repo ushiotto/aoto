@@ -1678,3 +1678,76 @@ fn moving_values_with_envelopes_never_allocates_or_frees() {
     }
     assert!(out.iter().any(|x| *x != 0.0));
 }
+
+/// 1 つのクリップの上限いっぱい (32 本、どれも 4,096 点) を、1 ブロックに集めても、離れたところへの頭出しと、線を引き直した計画への
+/// 取り替えを混ぜても、確保も解放もしない。
+#[test]
+fn the_most_envelopes_and_points_cost_the_callback_no_allocation_and_no_free() {
+    const POINTS: usize = aoto_core::MAX_ENVELOPE_POINTS;
+    let mut s = Session::demo();
+    let kinds = [DeviceKind::Eq, DeviceKind::Compressor, DeviceKind::Limiter];
+    for kind in kinds {
+        let at = Command::DeviceInsert {
+            track: 2.into(),
+            position: 2,
+            kind,
+        };
+        s.dispatch(&at).unwrap();
+    }
+    // `width` 拍に、すべての点を集めた線。
+    let lanes = |s: &Session, width: f64| {
+        let devices = s.project().tracks[1].devices.iter();
+        let params =
+            devices.flat_map(|own| own.kind().params().iter().map(|param| (own.id, *param)));
+        let numbers = params.filter_map(|(id, param)| {
+            let own = param.descriptor();
+            let aoto_core::Range::Number { min, max, .. } = own.range else {
+                return None;
+            };
+            (own.automation == aoto_core::Automation::Linear).then_some((id, param, [max, min]))
+        });
+        let lanes = numbers.map(|(id, param, ends)| Command::EnvelopeSet {
+            track: 2.into(),
+            scene: 3.into(),
+            target: aoto_core::EnvelopeTarget::DeviceParam {
+                device: aoto_core::Ref::Id { id },
+                param,
+            },
+            points: (0..POINTS)
+                .map(|at| aoto_core::EnvelopePoint {
+                    beat: 0.1 + width * at as f64 / POINTS as f64,
+                    value: ends[at % 2].into(),
+                    shape: aoto_core::PointShape::Linear,
+                })
+                .collect(),
+        });
+        lanes
+            .take(aoto_core::MAX_ENVELOPES_PER_CLIP)
+            .collect::<Vec<_>>()
+    };
+    let (mut sender, mut receiver) = exchange(Capacity::of::<4>());
+    let mut engine = Engine::new(48_000);
+    let mut out = vec![0.0_f32; 1_024];
+    s.dispatch(&Command::SceneLaunch { scene: 3.into() })
+        .unwrap();
+    for round in 0..12 {
+        if round % 4 == 0 {
+            let lanes = lanes(&s, if round == 4 { 3.0 } else { 0.01 });
+            assert_eq!(lanes.len(), aoto_core::MAX_ENVELOPES_PER_CLIP);
+            for lane in &lanes {
+                s.dispatch(lane).unwrap();
+            }
+        } else if round % 4 == 2 {
+            let position = if round == 6 { "3" } else { "0.09" };
+            let position = position.parse().unwrap();
+            s.dispatch(&Command::TransportSeek { position }).unwrap();
+        }
+        sender.send(plan(&s));
+        assert_no_alloc(|| {
+            let plan = receiver.latest().expect("a plan");
+            engine.render(plan, &mut out);
+        });
+        sender.reclaim();
+        assert!(out.iter().all(|x| x.is_finite()));
+    }
+}
