@@ -122,7 +122,7 @@ enum Grip {
 struct Held {
     note: Note,
     cause: Cause,
-    /// 鳴り始めた時刻 (そのフレームの頭の tick) と、持った順。
+    /// 鳴り始めた時刻 (そのフレームの頭の tick) と、古い順の番号 ([`Player::sort`])。
     on: i64,
     order: u64,
     grip: Grip,
@@ -248,10 +248,14 @@ impl Player {
         self.sort();
     }
 
-    /// 鳴り始めた順に並べる。同じ時刻なら、低いほうから。
+    /// 鳴り始めた順に並べ、その順に番号を振り直す。同じ時刻なら、低いほうから。
     fn sort(&mut self) {
         self.held
             .sort_unstable_by_key(|own| (own.on, own.note.pitch, own.order));
+        for own in &mut self.held {
+            own.order = self.order;
+            self.order += 1;
+        }
     }
 
     /// 音 `note` が鳴り始めた。
@@ -273,7 +277,7 @@ impl Player {
             return;
         }
         // 持てる数を超えたら、離れた音から、古い順に捨てる。詰め直さずに入れ替える: 並べるのは `settle`。
-        let oldest = self.held.iter_mut().min_by_key(|own| own.rank());
+        let oldest = self.held.iter_mut().min_by_key(|own| Held::rank(own));
         if let Some(oldest) = oldest {
             *oldest = own;
         }
@@ -402,10 +406,8 @@ impl Held {
     }
 
     /// 捨てる順。離れたものが先、同じなら古いほうが先。
-    fn rank(&self) -> (bool, bool, i64, u8, u64) {
-        let pitch = if self.fresh { 0 } else { self.note.pitch };
-        let on = if self.fresh { 0 } else { self.on };
-        (self.is_down(), self.fresh, on, pitch, self.order)
+    const fn rank(&self) -> u64 {
+        self.order | (self.is_down() as u64) << 63
     }
 
     const fn is_down(&self) -> bool {
