@@ -429,7 +429,7 @@ enum Action {
     /// (--live のみ) 入力の音を、起動中のアプリのスピーカーで聞き始める (true)・やめる (false)。**マイクを開き、音を出す**。聞こえるのは、
     /// track-set-monitor で選んであるトラックだけ。アプリを終えるか、別のプロジェクトを開くと終わり、ファイルには残らない。
     /// マイクとスピーカーが近いと、音が回って大きく鳴る (ハウリング): ヘッドホンで聞く。
-    /// どうなったかは audio-status の "monitoring" ("state"、"latency_ms"、途切れた回数 "underruns"、捨てた回数 "overruns")
+    /// どうなったかは audio-status の "monitoring" ("state"、`"latency_ms"`、途切れた回数 "underruns"、捨てた回数 "overruns")
     MonitorListen {
         #[arg(action = clap::ArgAction::Set)]
         listening: bool,

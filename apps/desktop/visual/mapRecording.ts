@@ -16,6 +16,12 @@ export const recordingSurveys = (state: Script): Survey[] => [
     1,
   ),
   controlSurvey(
+    "monitor-live",
+    (page: Page) => open(page, state, { lenient: true, dialogs: "map_monitor", audio: "monitoring" }),
+    BAR,
+    1,
+  ),
+  controlSurvey(
     "record-live",
     (page: Page) => open(page, state, { lenient: true, dialogs: "map_record_live" }),
     `${BAR}, .clip.recording, [data-operation=track_arm][aria-pressed=true]`,

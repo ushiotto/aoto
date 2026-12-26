@@ -7,19 +7,20 @@ use super::*;
 
 const SILENCE: [f32; 2] = [0.0; 2];
 
+/// 聞き始める・やめる依頼。
+fn ask(listening: bool) -> Request {
+    Request::MonitorListen {
+        listening,
+        expected: ANY,
+    }
+}
+
 impl Studio {
     /// 聞いている途中で終わるテストの片づけ。アプリは、終わるまで持ち主を壊さないが、テストでは、コールバックより先に壊れる。
     pub(super) fn leave_the_input(&mut self) {
         if self.mock.input().is_some() && self.monitoring() != Monitoring::default() {
-            self.run(&self.listen(false));
+            self.run(&ask(false));
             self.heard(20);
-        }
-    }
-
-    fn listen(&self, listening: bool) -> Request {
-        Request::MonitorListen {
-            listening,
-            expected: ANY,
         }
     }
 
@@ -54,7 +55,7 @@ impl Studio {
     fn listening(name: &str, monitor: Monitor) -> Self {
         let mut studio = Self::new(name);
         studio.monitor(monitor);
-        studio.run(&studio.listen(true));
+        studio.run(&ask(true));
         studio.heard(50);
         assert_eq!(studio.monitoring().state, MonitorState::On);
         studio
@@ -133,7 +134,7 @@ fn asked_for_it_is_heard_bit_for_bit_and_closes_when_no_longer_wanted() {
     let mut studio = Studio::new("asked");
     studio.monitor(Monitor::In);
     assert_eq!(studio.monitoring().state, MonitorState::Off);
-    studio.run(&studio.listen(true));
+    studio.run(&ask(true));
     assert_eq!(studio.monitoring().state, MonitorState::Opening);
     studio.heard(50);
     let monitoring = studio.monitoring();
@@ -143,16 +144,21 @@ fn asked_for_it_is_heard_bit_for_bit_and_closes_when_no_longer_wanted() {
     let heard = studio.heard(50);
     assert!(is_the_microphone(&heard));
     // 出てきた最初のフレームは、いつマイクに届いたものか。
-    let frames = (heard[0][0] * 131_072.0) as u64 - 1;
+    let is_first = |frame: &u16| (f32::from(*frame) + 1.0) / 131_072.0 == heard[0][0];
+    let frames = u64::from(
+        (0..=u16::MAX)
+            .find(is_first)
+            .expect("a frame of the microphone"),
+    );
     let now = (speaker + 10_000) * RATE / 1_000_000_000 % 65_536;
     let late = (now + 65_536 - frames) % 65_536;
     let told = u64::from(monitoring.latency_ms.expect("latency"));
     assert!(told * 48 >= late && told * 48 <= late + 96, "{told} {late}");
     // もう 1 度頼んでも、何も起きない。
-    studio.run(&studio.listen(true));
+    studio.run(&ask(true));
     assert!(is_the_microphone(&studio.heard(10)));
     assert_eq!(studio.opened(), 1);
-    studio.run(&studio.listen(false));
+    studio.run(&ask(false));
     let fading = studio.heard(10);
     let steps = fading
         .windows(2)
@@ -189,7 +195,7 @@ fn another_document_never_hears_the_microphone() {
             expected: ANY,
         });
         assert!(is_silent(&studio.heard(30)));
-        studio.run(&studio.listen(true));
+        studio.run(&ask(true));
         studio.heard(50);
         assert!(is_the_microphone(&studio.heard(5)));
     }
@@ -252,7 +258,7 @@ fn what_is_recorded_is_the_same_whether_it_is_heard_or_not() {
     let take = |name: &str, monitor, listening| {
         let mut studio = Studio::new(name);
         studio.monitor(monitor);
-        studio.run(&studio.listen(listening));
+        studio.run(&ask(listening));
         studio.heard(50);
         studio.start();
         studio.roll(10);
@@ -299,15 +305,15 @@ fn a_take_begins_and_ends_inside_what_is_heard() {
     studio.roll(10);
     studio.edit(Command::TransportStart);
     studio.roll(50);
-    studio.run(&studio.listen(false));
+    studio.run(&ask(false));
     studio.roll(50);
     assert_eq!(studio.state(), Some(RecordState::Recording));
     assert!(is_silent(&studio.heard(5)));
     // また聞き始めても、同じ入力。
-    studio.run(&studio.listen(true));
+    studio.run(&ask(true));
     studio.roll(20);
     assert_eq!(studio.monitoring().state, MonitorState::On);
-    studio.run(&studio.listen(false));
+    studio.run(&ask(false));
     studio.stop();
     let result = studio.finish();
     assert_eq!(result.gaps, []);
@@ -321,7 +327,7 @@ fn listening_that_began_during_a_take_goes_on_after_it() {
     let mut studio = Studio::recording("during");
     studio.monitor(Monitor::In);
     assert!(is_silent(&studio.heard(20)));
-    studio.run(&studio.listen(true));
+    studio.run(&ask(true));
     studio.heard(50);
     assert!(is_the_microphone(&studio.heard(10)));
     studio.stop();
@@ -348,7 +354,7 @@ fn a_lost_input_stays_quiet_until_it_is_asked_for_again() {
         );
         assert!(is_silent(&studio.heard(100)));
         assert_eq!((studio.opened(), studio.mock.input()), (1, None));
-        studio.run(&studio.listen(true));
+        studio.run(&ask(true));
         studio.heard(50);
         assert!(is_the_microphone(&studio.heard(5)));
         assert_eq!(studio.opened(), 2);
@@ -375,7 +381,7 @@ fn a_denied_microphone_is_not_asked_for_again_by_itself() {
     let mut studio = Studio::new("denied-listening");
     studio.monitor(Monitor::In);
     studio.mock.ask_for_permission();
-    studio.run(&studio.listen(true));
+    studio.run(&ask(true));
     assert!(is_silent(&studio.heard(100)));
     assert_eq!(studio.monitoring().state, MonitorState::Opening);
     studio.mock.answer(false);
@@ -398,9 +404,9 @@ fn giving_up_while_macos_asks_leaves_nothing_open() {
     let mut studio = Studio::new("gave-up-listening");
     studio.monitor(Monitor::In);
     studio.mock.ask_for_permission();
-    studio.run(&studio.listen(true));
+    studio.run(&ask(true));
     studio.heard(10);
-    studio.run(&studio.listen(false));
+    studio.run(&ask(false));
     studio.heard(10);
     studio.mock.answer(true);
     assert!(is_silent(&studio.heard(50)));
@@ -447,7 +453,7 @@ fn an_output_that_lingers_does_not_hold_what_is_heard() {
     studio.heard(60);
     assert_eq!(studio.monitoring().state, MonitorState::On);
     assert!(is_the_microphone(&studio.heard(5)));
-    studio.run(&studio.listen(false));
+    studio.run(&ask(false));
     studio.assert_put_away();
 }
 
@@ -480,18 +486,12 @@ fn listening_needs_an_output_and_an_input() {
     let mut studio = Studio::new("nothing-to-hear");
     studio.monitor(Monitor::In);
     studio.mock.unplug_input("mock:mic");
-    assert_eq!(
-        studio.refused(&studio.listen(true)),
-        AudioRefusalReason::NoDevice
-    );
+    assert_eq!(studio.refused(&ask(true)), AudioRefusalReason::NoDevice);
     studio.mock.plug_input("mock:mic", 2, 48_000);
     studio.mock.fail_opens(100);
     studio.mock.fault(Fault::DeviceLost);
     studio.heard(5);
-    assert_eq!(
-        studio.refused(&studio.listen(true)),
-        AudioRefusalReason::NotPlaying
-    );
+    assert_eq!(studio.refused(&ask(true)), AudioRefusalReason::NotPlaying);
     assert_eq!(studio.monitoring(), Monitoring::default());
     assert_eq!(studio.opened(), 0);
 }
