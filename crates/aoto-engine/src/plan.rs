@@ -55,8 +55,8 @@ use std::sync::Arc;
 
 use aoto_core::{
     Beats, Bpm, ChainPart, Clip, ClipContent, ClipId, Device, DeviceId, Envelope, FollowAction,
-    Generation, Host, LaunchAction, LaunchQuantize, Note, NoteId, Project, Runtime, SampleRate,
-    TimeSignature, Track, TrackId, MAX_NOTES_PER_CLIP, MAX_TRACKS, TICKS_PER_BEAT,
+    Generation, Host, LaunchAction, LaunchQuantize, Monitor, Note, NoteId, Project, Runtime,
+    SampleRate, TimeSignature, Track, TrackId, MAX_NOTES_PER_CLIP, MAX_TRACKS, TICKS_PER_BEAT,
 };
 use aoto_pcm::{Sample, Samples};
 
@@ -656,6 +656,8 @@ pub(crate) struct TrackPlan {
     pub(crate) source: Source,
     /// 録音の対象か。弾いた音 ([`crate::live`]) が鳴る。
     pub(crate) armed: bool,
+    /// 入力の音を、いつ聞くか。アームも見てある: `Auto` なら、クリップが鳴っていないあいだ。
+    pub(crate) monitor: Monitor,
     /// 最後に録音の対象から外れたときの世代 (`aoto_core::Runtime::disarmed_at`)。当てた世代がこれより小さければ、弾いた音を離す。
     pub(crate) disarmed: u64,
     /// 音源の後ろ: 音の加工 (チェーンの順。[`MAX_EFFECTS`] 個まで)。
@@ -1350,6 +1352,11 @@ impl Planner {
                     notes,
                     source: Source::of(project, track, samples, self.rate),
                     armed: track.plays_notes(),
+                    monitor: if track.strip.monitor.listens(track.strip.armed) {
+                        track.strip.monitor
+                    } else {
+                        Monitor::Off
+                    },
                     disarmed: runtime.disarmed_at(track.id),
                     effects: track
                         .devices

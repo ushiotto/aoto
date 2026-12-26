@@ -426,6 +426,18 @@ enum Action {
         #[arg(value_name = "HEX", value_parser = hex_byte)]
         bytes: Vec<u8>,
     },
+    /// (--live のみ) 入力の音を、起動中のアプリのスピーカーで聞き始める (true)・やめる (false)。**マイクを開き、音を出す**。聞こえるのは、
+    /// track-set-monitor で選んであるトラックだけ。アプリを終えるか、別のプロジェクトを開くと終わり、ファイルには残らない。
+    /// マイクとスピーカーが近いと、音が回って大きく鳴る (ハウリング): ヘッドホンで聞く。
+    /// どうなったかは audio-status の "monitoring" ("state"、`"latency_ms"`、途切れた回数 "underruns"、捨てた回数 "overruns")
+    MonitorListen {
+        #[arg(action = clap::ArgAction::Set)]
+        listening: bool,
+        /// 聞き始めるときに要る: audio-status の "monitoring" の "turn"。--expected-document (show の "document") も要る。
+        /// どちらかがいまと違えば、断る (遅れて届いた依頼で、マイクの音を出さない)。やめるときは要らない
+        #[arg(long, value_name = "N")]
+        turn: Option<u32>,
+    },
     /// (--live のみ) 次に動かしたつまみ・パッドを、TARGET に割り当てる (mapping-add として足される。Undo できる)。
     /// 待っているあいだは midi-status の "learning" に TARGET が出る。機器がなくても、midi-send で覚えさせられる:
     /// `aoto --live midi-learn master_volume` のあと `aoto --live midi-send B0 07 40` で、どの入力の 1/cc/7 でも動く割り当てになる
@@ -1002,6 +1014,11 @@ fn request(cli: &Cli, input: impl std::io::Read) -> Result<Request, CliError> {
         Action::MidiStatus => Request::MidiStatus,
         Action::MidiSet { inputs } => Request::midi_set(midi_inputs(inputs)),
         Action::MidiSend { bytes } => Request::midi_send(bytes.clone()),
+        Action::MonitorListen { listening, turn } => Request::MonitorListen {
+            listening: *listening,
+            turn: *turn,
+            expected,
+        },
         Action::MidiLearn { target, only } => Request::MidiLearn {
             target: target.0,
             only: *only,
@@ -1137,6 +1154,7 @@ fn absolute_paths(request: Request) -> Result<Request, CliError> {
         | Request::MidiSet { .. }
         | Request::MidiSend { .. }
         | Request::MidiLearn { .. }
+        | Request::MonitorListen { .. }
         | Request::RecordStart { .. }
         | Request::RecordStop { .. }
         | Request::TakeStatus { .. }
@@ -1527,7 +1545,8 @@ mod tests {
                 "serial": 2, "state": "running",
                 "settings": { "device": "default", "sample_rate": "default", "buffer": "default" },
                 "stream": null, "xruns": 0, "retry": null,
-                "events": [{ "serial": 2, "kind": "reverted" }], "warnings": []
+                "events": [{ "serial": 2, "kind": "reverted" }], "warnings": [],
+                "monitoring": { "state": "off", "latency_ms": null, "underruns": 0, "overruns": 0, "turn": 0 }
             }
         }))
         .expect("a report");

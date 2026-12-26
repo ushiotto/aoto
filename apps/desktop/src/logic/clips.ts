@@ -19,6 +19,9 @@ export const hasClips = ({ role }: Pick<Track, "role">): boolean => role === "tr
 /** ノートのクリップを置けるトラックか。音源のあるトラックだけ。 */
 export const takesNotes = ({ role }: Pick<Track, "role">): boolean => role === "track";
 
+/** 入力の音を聞けるトラックか (音声を録るトラック)。 */
+export const hearsInput = ({ role }: Pick<Track, "role">): boolean => role === "audio";
+
 /** オーディオクリップ `id` と、そのトラックと音声ファイル。もう無い・ノートのクリップなら null。 */
 export function soundClipIn(project: Project, id: ClipId): { track: Track; clip: SoundClip; asset: Asset } | null {
   for (const track of project.tracks) {

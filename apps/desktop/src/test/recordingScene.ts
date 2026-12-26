@@ -4,7 +4,18 @@ import { external } from "./appHarness";
 import { clip, project, track } from "./fixtures";
 import { takesBecome } from "./recordingHarness";
 import { button, dialog, press, shown } from "./screenSteps";
-import type { Project, Recording, StoredTake, TakeList, TakeResult, TakeSummary, Track } from "../types";
+import type {
+  KeptReason,
+  Monitor,
+  Project,
+  Recording,
+  StoredTake,
+  TakeFate,
+  TakeList,
+  TakeResult,
+  TakeSummary,
+  Track,
+} from "../types";
 
 export const TAKE = "00000000000000d1.0";
 /** オーディオトラック 2 の、空のシーン 2。 */
@@ -42,6 +53,16 @@ export const takeResult = (change: Partial<TakeResult> = {}): TakeResult => ({
   ...change,
 });
 
+/** テイクのまま残った行き先。アプリの文は、画面に出ないはずのもの。 */
+export const kept = (reason: KeptReason = "slot_taken"): TakeFate => ({
+  state: "kept",
+  reason,
+  track: "Voice",
+  scene: "Verse",
+  why: "slot track id:12 / scene id:2 already has a clip: clear it first (clip-clear)",
+  next: "aoto --live take-recover 1.1 <TRACK> <SCENE>",
+});
+
 export const storedTake = (change: Partial<StoredTake> = {}): StoredTake => ({
   take: TAKE,
   state: "finished",
@@ -71,6 +92,13 @@ export const studio = (armed = true, clips: Track["clips"] = [null, null]): Proj
   project({
     tracks: [track(), track({ role: "audio", devices: [], id: 12, name: "Voice", clips, strip: { ...strip, armed } })],
   });
+
+/** Voice で、入力の音を聞くことにしてある曲。 */
+export const monitored = (monitor: Monitor): Project => {
+  const song = studio();
+  const tracks = song.tracks.map((one) => (one.role === "audio" ? { ...one, strip: { ...one.strip, monitor } } : one));
+  return { ...song, tracks };
+};
 
 /** Voice のシーン 2 が、もう埋まっている曲。 */
 export const filled = () => studio(true, [null, clip()]);

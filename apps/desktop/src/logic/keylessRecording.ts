@@ -4,6 +4,8 @@ import { togglePunch } from "./transport";
 
 const IN_PUNCH_PANEL = `「パンチの範囲」を開き、${TAB_THEN_ENTER}`;
 
+const TAB_THEN_CHOOSE = "Tab で欄へ移り、上下の矢印";
+
 export const RECORDING = [
   request(
     "record_start",
@@ -12,6 +14,13 @@ export const RECORDING = [
     "aoto --live record-start <TRACK> <SCENE>",
   ),
   request("record_stop", "録音を、次の境界で終える", ["record_stop"], "aoto --live record-stop"),
+  pointer("track_monitor", "録る前の入力の音を、トラックで聞くかを選ぶ", ["track_set_monitor"], TAB_THEN_CHOOSE),
+  request(
+    "monitor_listen",
+    "入力の音を、スピーカーで聞き始める・やめる",
+    ["monitor_listen"],
+    "aoto --live monitor-listen <true|false> [--turn N]",
+  ),
   request("takes_open", "録ったテイクの一覧を読む", ["take_list"], "aoto --live take-list"),
   request(
     "take_recover",

@@ -1,6 +1,6 @@
 // ミキサー (トラックのストリップとマスター) を画面から動かすときの Command と、値の表示。DOM に依存しない。
 import { MIX_PARAMETERS } from "../parameters";
-import type { MixParam, Project, Strip, Track } from "../types";
+import type { MixParam, Monitor, Project, Strip, Track } from "../types";
 import type { Intent } from "./action";
 import type { Direction } from "./trackCommands";
 
@@ -49,6 +49,15 @@ export const toggleArm =
   (project) => {
     const strip = stripOf(project, track);
     return strip === undefined ? null : { type: "track_set_arm", track: { id: track.id }, armed: !strip.armed };
+  };
+
+export const setMonitor =
+  (track: Track, monitor: Monitor): Intent =>
+  (project) => {
+    const now = stripOf(project, track)?.monitor;
+    return now === undefined || now === monitor
+      ? null
+      : { type: "track_set_monitor", track: { id: track.id }, monitor };
   };
 
 export const stepMaster =
