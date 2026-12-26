@@ -4,8 +4,8 @@ use crate::assets::AssetSource;
 use crate::devices::{ChainError, DeviceKind, LEGACY_CHAIN};
 use crate::follow::{FollowDeed, FollowUnit};
 use crate::ids::{
-    AssetId, AssetRef, ClipRef, DeviceRef, MappingRef, NoteRef, Ref, Revision, SceneRef, TrackId,
-    TrackRef,
+    AssetId, AssetRef, ClipRef, DeviceRef, HostRef, MappingRef, NoteRef, Ref, Revision, SceneRef,
+    TrackId, TrackRef,
 };
 use crate::launch::{EmptySlots, LaunchMode, LaunchQuantize};
 use crate::mapping::{MapSource, MapTargetRef};
@@ -57,38 +57,38 @@ pub enum Command {
     TrackRemove { track: TrackRef },
     /// トラック名を変える
     TrackRename { track: TrackRef, name: String },
-    /// トラックのチェーンにデバイスを挿す。position は挿したあとの位置 (1 始まり。末尾の次まで。トラックでは 1 が音源なので 2 から、リターンとグループでは 1 から)
+    /// トラックかマスター (track に master と書く) のチェーンにデバイスを挿す。position は挿したあとの位置 (1 始まり。末尾の次まで。トラックでは 1 が音源なので 2 から、リターン・グループ・マスターでは 1 から)。マスターのチェーンは、マスターの音量のあと: 最後に置いたリミッターは、出力を天井に収める (メトロノームのクリックは、そのあとで足す)
     DeviceInsert {
-        track: TrackRef,
+        track: HostRef,
         position: usize,
         kind: DeviceKind,
     },
     /// チェーンからデバイスを抜く。device はチェーンの中の番号 (1 始まり) か id:<n>。音源 (1) は抜けない
-    DeviceRemove { track: TrackRef, device: DeviceRef },
+    DeviceRemove { track: HostRef, device: DeviceRef },
     /// チェーンの中でデバイスを動かす。position は動かしたあとの位置 (末尾まで。トラックでは 2 から)。エンジンの状態はデバイスについていく
     DeviceMove {
-        track: TrackRef,
+        track: HostRef,
         device: DeviceRef,
         position: usize,
     },
     /// デバイスをバイパスする (true) / 戻す (false)。音は、5 ms かけてつなぐ (デバイスの遅れは、バイパスしても変わらない)
     DeviceSetBypass {
-        track: TrackRef,
+        track: HostRef,
         device: DeviceRef,
         #[cfg_attr(feature = "cli", arg(action = clap::ArgAction::Set))]
         bypassed: bool,
     },
     /// デバイスのパラメータを設定する。パラメータの一覧と範囲は、このコマンドの --help と `aoto show` の parameters
     DeviceSetParam {
-        track: TrackRef,
+        track: HostRef,
         device: DeviceRef,
         param: ParamId,
         #[cfg_attr(feature = "cli", arg(allow_negative_numbers = true))]
         value: ParamValue,
     },
-    /// コンプレッサーの鍵 (大きさを測る音) を、トラック・リターン・グループ source にする。省くと、自分に入ってくる音。測るのは source のチェーンを出たところで、音量・ミュート・ソロは効かない。輪になる鍵は断る
+    /// コンプレッサーの鍵 (大きさを測る音) を、トラック・リターン・グループ source にする。省くと、自分に入ってくる音。測るのは source のチェーンを出たところで、音量・ミュート・ソロは効かない。輪になる鍵は断る。マスターのコンプレッサーも鍵を取れるが、マスターは鍵にできない
     DeviceSetKey {
-        track: TrackRef,
+        track: HostRef,
         device: DeviceRef,
         source: Option<TrackRef>,
     },
@@ -118,7 +118,7 @@ pub enum Command {
         #[cfg_attr(feature = "cli", arg(action = clap::ArgAction::Set))]
         armed: bool,
     },
-    /// マスターの音量を dB で設定する (範囲は track-set-mix の `volume_db` と同じ)
+    /// マスターの音量を dB で設定する (範囲は track-set-mix の `volume_db` と同じ)。マスターのデバイス (device-insert master ...) の前で効く
     MasterSetVolume {
         #[cfg_attr(feature = "cli", arg(allow_negative_numbers = true))]
         volume_db: f32,
@@ -279,7 +279,8 @@ pub enum Command {
         #[cfg_attr(feature = "cli", arg(action = clap::ArgAction::Set))]
         enabled: bool,
     },
-    /// メトロノームを入れる (true) / 切る (false)。切ってあるあいだは、音に何も足さない
+    /// メトロノームを入れる (true) / 切る (false)。切ってあるあいだは、音に何も足さない。拍の音は、マスターのデバイスとメーターのあとで
+    /// 足す: マスターのリミッターの天井も、拍の音には効かない
     MetronomeSetEnabled {
         #[cfg_attr(feature = "cli", arg(action = clap::ArgAction::Set))]
         enabled: bool,
@@ -370,7 +371,7 @@ impl Command {
     /// `param` を、新しいトラックのチェーン ([`LEGACY_CHAIN`]) でそれを持つデバイスに書くコマンド
     /// (音量なら 5 番めのデバイス)。チェーンを並べ替えていないトラックの音作りを、手短に書くためのもの。
     #[must_use]
-    pub fn tune(track: impl Into<TrackRef>, param: ParamId, value: impl Into<ParamValue>) -> Self {
+    pub fn tune(track: impl Into<HostRef>, param: ParamId, value: impl Into<ParamValue>) -> Self {
         let chain = LEGACY_CHAIN.iter();
         let home = chain.zip(1..).find(|(kind, _)| **kind == param.device());
         Self::DeviceSetParam {
@@ -494,8 +495,8 @@ pub enum CommandError {
     NoSuchNote(NoteRef),
     #[error("slot track {track} / scene {scene} is empty")]
     EmptySlot { track: TrackRef, scene: ClipRef },
-    #[error("track {track} has no device {device}")]
-    NoSuchDevice { track: TrackRef, device: DeviceRef },
+    #[error("{} has no device {device}", .track.named())]
+    NoSuchDevice { track: HostRef, device: DeviceRef },
     #[error("asset {0} does not exist")]
     NoSuchAsset(AssetRef),
     #[error("MIDI mapping {0} does not exist")]

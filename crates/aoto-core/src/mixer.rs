@@ -4,8 +4,15 @@
 //!
 //! ```text
 //! 音源 → エフェクト (デバイスチェーン) → ストリップ: ミュート / ソロ → 音量 → パン ─┐
-//! ほかのトラック ────────────────────────────────────────────────────────────────┴▶ 和 → マスター: 音量 → 出力
+//! ほかのトラック ────────────────────────────────────────────────────────────────┴▶ 和 → マスター: 音量 → エフェクト → 出力
 //! ```
+//!
+//! # マスターのチェーンは、音量のあと
+//!
+//! トラックでは、チェーンの出口に音量がある。マスターだけは逆で、音量のあとにチェーン ([`Master::devices`]) がある。チェーンの最後の
+//! リミッターが **出力そのもの** を天井に収めるため: 音量があとにあると、音量を上げたぶんだけ天井を超え、動かしているあいだの値も
+//! 天井に入らない。その代わりに、マスターの音量は、チェーンの歪みや圧縮の深さを変える。音量を変えずに深さだけを変えるには、
+//! チェーンの中の音量 (`gain`) を使う。
 //!
 //! # 音量は 2 つある
 //!
@@ -29,6 +36,7 @@ use std::fmt;
 
 use serde::{Deserialize, Serialize};
 
+use crate::devices::Device;
 use crate::parameters::{Scaling, Smoothing, Unit};
 use crate::project::SameBits;
 
@@ -252,17 +260,20 @@ impl Strip {
 }
 
 /// マスター。すべてのトラックの和が、出力の前に 1 度だけ通る。
-#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
 pub struct Master {
     /// 音量 (dB)。
     pub volume_db: f32,
+    /// 音量のあとの、デバイスチェーン (音源はない)。何も挿していなければ、音量を通った音が、そのまま出る。
+    pub devices: Vec<Device>,
 }
 
 impl Default for Master {
     fn default() -> Self {
         Self {
             volume_db: MixParam::VolumeDb.descriptor().default,
+            devices: Vec::new(),
         }
     }
 }
@@ -270,8 +281,8 @@ impl Default for Master {
 impl PartialEq for Master {
     /// 小数をビットまで見る (`SameBits`)。
     fn eq(&self, other: &Self) -> bool {
-        let Self { volume_db } = self;
-        volume_db.same_bits(&other.volume_db)
+        let Self { volume_db, devices } = self;
+        volume_db.same_bits(&other.volume_db) && *devices == other.devices
     }
 }
 

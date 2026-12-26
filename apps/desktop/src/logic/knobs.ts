@@ -51,7 +51,7 @@ export function findKnobs(project: Project, owner: Owner): Knobs | null {
       },
       set: (param, value) => {
         if (param === "level_db") throw new Error("level_db は、センドの値です");
-        return setParam(found.track, found.device, param, value);
+        return setParam(found.host, found.device, param, value);
       },
     }
   );
@@ -104,7 +104,11 @@ export function withValues(project: Project, all: readonly Values[]): Project {
       sends: sends ? track.sends.map((send) => over(ownerOf(send), send)) : track.sends,
     };
   });
-  return { ...project, tracks };
+  const { devices } = project.master;
+  const master = devices.some(({ id }) => touched(id))
+    ? { ...project.master, devices: devices.map((device) => over(device.id, device)) }
+    : project.master;
+  return { ...project, tracks, master };
 }
 
 /** 数の値を、いまの値から 1 刻み動かす。持ち主がもう無ければ・端なら、何も送らない。 */

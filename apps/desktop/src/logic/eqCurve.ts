@@ -2,7 +2,7 @@
 //
 // 式は、エンジンの `chain::eq_response_db` (crates/aoto-engine/src/chain/eq.rs) の写し。ずれたら eqCurve.test.ts が、エンジンが
 // 作った答えの表 (src/bindings/EQ_RESPONSE.ts) と突き合わせて落ちる。直すのは、こちら側。
-import type { AudioStatus, Device, EqSettings, ParamId } from "../types";
+import type { AudioStatus, EqSettings, ParamId } from "../types";
 import { choicesOf } from "./devices";
 
 /** 音声の流れがないときに、曲線の計算に使うサンプルレート (Hz)。画面に、仮の値だと書く。 */
@@ -145,9 +145,6 @@ export const GRID = {
   hz: [100, 1000, 10_000].map((hz) => ({ hz, x: across(hz) * PLOT.width })),
   db: [24, 12, 0, -12, -24].map((db) => ({ db, y: heightOf(db) * PLOT.height })),
 };
-
-/** EQ のデバイスか。 */
-export const isEq = (device: Device): device is Extract<Device, { kind: "eq" }> => device.kind === "eq";
 
 /** 選択肢が「切・入」の 2 つだけか (バンドのスイッチ)。ボタン 1 つで切り替える。 */
 export const isSwitch = (param: ParamId): boolean => choicesOf(param).join(" ") === "disabled enabled";

@@ -1,10 +1,10 @@
 // MIDI の割り当ての先と出どころの、CLI の書き方 (crates/aoto-core/src/mapping.rs)。画面では、部品が名乗る名前にも使う。
-import type { DeviceId, MapSource, MapTarget, Ref, SceneId, TrackId } from "../types";
+import type { DeviceId, Host, MapSource, MapTarget, Ref, SceneId, TrackId } from "../types";
 
 /** 割り当ての先。番号でも ID でも指せる (CLI から来たもの)。 */
 export type AnyTarget = MapTarget<Ref<TrackId>, Ref<DeviceId>, Ref<SceneId>>;
 
-const refText = (ref: Ref<number>): string => (typeof ref === "number" ? String(ref) : `id:${ref.id}`);
+const refText = (ref: Host<Ref<number>>): string => (typeof ref === "object" ? `id:${ref.id}` : String(ref));
 
 /** `device_param/id:7/id:12/cutoff_hz` のような、割り当ての先の書き方。 */
 export function targetText(target: AnyTarget): string {

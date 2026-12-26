@@ -126,9 +126,8 @@ pub(crate) fn check_asset_count(count: usize) -> Result<(), CommandError> {
 /// ないアセットを指していないか ([`Project::validate`]) も、これだけを見る。いまは、サンプラーのサンプルだけ
 /// (ほかの音源を選んでいて、覚えているだけのものも、使っていると数える: 音源を戻したら、また鳴る)。
 pub(crate) fn asset_uses(project: &Project) -> Vec<(AssetId, Location)> {
-    let tracks = (1..).zip(&project.tracks);
-    let devices = tracks.flat_map(|(track, found)| {
-        let devices = (1..).zip(&found.devices);
+    let devices = project.chains().flat_map(|(track, chain)| {
+        let devices = (1..).zip(chain);
         devices.map(move |(device, found)| (found, Location::Device { track, device }))
     });
     devices

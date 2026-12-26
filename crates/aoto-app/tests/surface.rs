@@ -9,8 +9,8 @@ use aoto_app::surface::{
 };
 use aoto_app::App;
 use aoto_core::{
-    ClipRef, Command, MapSource, MapTargetRef, MidiMessage, MixParam, ParamValue, Project, Session,
-    TrackRef,
+    ClipRef, Command, DeviceKind, Host, MapSource, MapTargetRef, MidiMessage, MixParam, ParamValue,
+    Project, Session, TrackRef,
 };
 use aoto_ipc::{Expected, Request};
 use proptest::prelude::*;
@@ -224,6 +224,30 @@ fn a_knob_next_to_the_value_catches_it() {
         stage.cc(10, start);
         assert_eq!(stage.after(16).len(), usize::from(catches), "{start}");
     }
+}
+
+/// マスターのデバイスのつまみも、同じように拾い上げて動き、1 度の回しは Undo 1 回で戻る。
+#[test]
+fn a_knob_turns_a_device_on_the_master() {
+    let mut stage = Stage::new(&[]);
+    stage.edit(Command::DeviceInsert {
+        track: Host::Master,
+        position: 1,
+        kind: DeviceKind::Limiter,
+    });
+    stage.edit(map("1/cc/21", "device_param/master/1/lim_ceiling_db"));
+    let depth = stage.depth();
+    stage.catch(21);
+    stage.cc(21, 40);
+    stage.after(1);
+    assert!(stage.at(0, 40));
+    assert_eq!(stage.depth(), depth + 1);
+    // デバイスを抜けば、割り当ても一緒に消える。
+    stage.edit(Command::DeviceRemove {
+        track: Host::Master,
+        device: 1.into(),
+    });
+    assert_eq!(stage.project().mappings, []);
 }
 
 /// 止まってから時間がたつか、ほかの編集が挟まると、別の回し。Undo は 1 度の回しずつ戻る。

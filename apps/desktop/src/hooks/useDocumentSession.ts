@@ -10,9 +10,10 @@ import {
   type ListNotice,
   type PanelFace,
   type SessionState,
+  type HostId,
   type Slot,
 } from "../logic/session";
-import type { TrackId, View } from "../types";
+import type { View } from "../types";
 import { useEditor, useEdits, type Edits } from "./useEdits";
 import { useFileActions, type FileActions } from "./useFileActions";
 import { useSendFile, type SendFile } from "./useSendFile";
@@ -20,8 +21,8 @@ import { useViewSync } from "./useViewSync";
 
 /** 文書についての操作と、文書の外の依頼を送る口。 */
 export interface DocumentSession extends SessionState, FileActions, Omit<Edits, "shown"> {
-  /** トラックの欄の、その面を開く (null なら閉じる)。 */
-  showChain: (track: TrackId | null, face?: PanelFace) => void;
+  /** トラックかマスターの欄の、その面を開く (null なら閉じる)。 */
+  showChain: (host: HostId | null, face?: PanelFace) => void;
   /** ピアノロールで開くスロットを選ぶ。 */
   select: (at: Slot) => void;
   /** アプリのいまの状態を読む。 */
@@ -140,8 +141,8 @@ export function useDocumentSession(): DocumentSession {
     emit({ kind: "selected", at });
   }, []);
 
-  const showChain = useCallback((track: TrackId | null, face: PanelFace = "devices") => {
-    emit({ kind: "chain", track, face });
+  const showChain = useCallback((host: HostId | null, face: PanelFace = "devices") => {
+    emit({ kind: "chain", host, face });
   }, []);
 
   const send = useCallback(

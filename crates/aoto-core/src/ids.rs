@@ -53,6 +53,7 @@
 //! | 番号 (1 始まり) | `3` | `3` |
 //! | ID | `id:17` | `{"id":17}` |
 //! | クリップの ID (シーンの代わりに) | `clip:17` | `{"clip":17}` |
+//! | マスター (デバイスのチェーンの持ち主として、トラックの代わりに) | `master` | `"master"` |
 //!
 //! どちらも [`crate::Session::dispatch`] の中で 1 度だけ、そのときの状態に対して解決される。
 //! 番号は並びが変われば別のものを指すが、ID は同じものを指し続け、消えたあとはエラーになる。
@@ -317,6 +318,142 @@ impl FromStr for ClipRef {
             }),
             _ => Ok(Self::Scene(Ref::Position(parse_number(text, text, forms)?))),
         }
+    }
+}
+
+/// デバイスのチェーンの持ち主: トラック (リターン・グループも) か、マスター。`T` は、トラックの指し方。
+///
+/// デバイスのコマンドの `track` は、これで指す: マスターのための、もう 1 組のコマンドは要らない。JSON では `"master"` か、
+/// トラックの指し方そのまま (`3`、`{"id": 17}`)。CLI では `master`、`3`、`id:17`。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[cfg_attr(
+    feature = "ts",
+    derive(ts_rs::TS),
+    ts(export, type = "\"master\" | T", bound = "T: ts_rs::TS")
+)]
+pub enum Host<T> {
+    Master,
+    Track(T),
+}
+
+/// [`Host`] の、JSON での形。
+#[derive(Deserialize)]
+#[serde(
+    untagged,
+    expecting = "a 1-based number, {\"id\": <n>} to select by id, or \"master\""
+)]
+enum HostForm<T> {
+    Master(MasterWord),
+    Track(T),
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum MasterWord {
+    Master,
+}
+
+impl<'de, T: Deserialize<'de>> Deserialize<'de> for Host<T> {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        Ok(match HostForm::deserialize(deserializer)? {
+            HostForm::Master(MasterWord::Master) => Self::Master,
+            HostForm::Track(track) => Self::Track(track),
+        })
+    }
+}
+
+impl<T: Serialize> Serialize for Host<T> {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        match self {
+            Self::Master => serializer.serialize_str("master"),
+            Self::Track(track) => track.serialize(serializer),
+        }
+    }
+}
+
+/// デバイスのチェーンの持ち主の指し方。
+pub type HostRef = Host<TrackRef>;
+
+impl<T> Host<T> {
+    /// トラックの指し方を読み替える。マスターは、マスターのまま。
+    ///
+    /// # Errors
+    ///
+    /// `read` が断ったとき。
+    pub(crate) fn resolve<U, E>(self, read: impl FnOnce(T) -> Result<U, E>) -> Result<Host<U>, E> {
+        Ok(match self {
+            Self::Master => Host::Master,
+            Self::Track(track) => Host::Track(read(track)?),
+        })
+    }
+
+    /// トラックなら、その指し方。
+    pub fn track(self) -> Option<T> {
+        match self {
+            Self::Master => None,
+            Self::Track(track) => Some(track),
+        }
+    }
+}
+
+impl<T: fmt::Display> Host<T> {
+    /// 文の中での呼び方 (`track 3`、`the master`)。
+    pub(crate) fn named(&self) -> String {
+        match self {
+            Self::Master => "the master".to_owned(),
+            Self::Track(track) => format!("track {track}"),
+        }
+    }
+}
+
+impl<T: fmt::Display> fmt::Display for Host<T> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Master => f.write_str("master"),
+            Self::Track(track) => write!(f, "{track}"),
+        }
+    }
+}
+
+impl From<usize> for HostRef {
+    fn from(position: usize) -> Self {
+        Self::Track(Ref::Position(position))
+    }
+}
+
+impl From<TrackId> for HostRef {
+    fn from(id: TrackId) -> Self {
+        Self::Track(id.into())
+    }
+}
+
+impl From<TrackRef> for HostRef {
+    fn from(track: TrackRef) -> Self {
+        Self::Track(track)
+    }
+}
+
+impl From<Host<TrackId>> for HostRef {
+    fn from(host: Host<TrackId>) -> Self {
+        match host {
+            Host::Master => Self::Master,
+            Host::Track(id) => id.into(),
+        }
+    }
+}
+
+impl FromStr for HostRef {
+    type Err = InvalidSelector;
+
+    fn from_str(text: &str) -> Result<Self, Self::Err> {
+        if text == "master" {
+            return Ok(Self::Master);
+        }
+        let forms = "a track as a 1-based number or id:<n>, or master";
+        let track = text.parse::<TrackRef>();
+        track
+            .map(Self::Track)
+            .map_err(|_| InvalidSelector::expected(forms, text))
     }
 }
 

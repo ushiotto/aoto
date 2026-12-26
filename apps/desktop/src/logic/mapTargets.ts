@@ -3,6 +3,8 @@
 import { PARAMETERS } from "../parameters";
 import type { Device, DeviceId, Mapping, MapTarget, ParamId, Project, SceneId, TrackId } from "../types";
 import { KIND_NAMES } from "./devices";
+import { hostsOf, pointAt } from "./host";
+import type { HostId } from "./slots";
 import type { OperationId } from "./keymap";
 import { targetText } from "./mapWords";
 import { labelsOf } from "./routing";
@@ -47,7 +49,7 @@ export const mappable = (target: ScreenTarget | undefined): { [MAP_ATTRIBUTE]?: 
 export function pointing(target: MappedTarget): ScreenTarget {
   switch (target.type) {
     case "device_param":
-      return { ...target, track: { id: target.track }, device: { id: target.device } };
+      return { ...target, track: pointAt(target.track), device: { id: target.device } };
     case "send_level":
       return { ...target, track: { id: target.track }, to: { id: target.to } };
     case "clip_launch":
@@ -103,12 +105,6 @@ export function mappables(project: Project): ReadonlyMap<string, Mappable> {
     );
     for (const send of track.sends)
       found.push({ target: { type: "send_level", track: id, to: send.to }, label: `${name} → ${nameOf(send.to)}` });
-    for (const [index, device] of track.devices.entries())
-      for (const { id: param, label } of paramsOf(device))
-        found.push({
-          target: { type: "device_param", track: id, device: device.id, param },
-          label: `${name} · ${index + 1} ${KIND_NAMES[device.kind]} · ${label}`,
-        });
     // クリップを持つのも、弾いて鳴らせるのも、トラックだけ。
     if (track.role !== "track") continue;
     found.push(
@@ -118,6 +114,13 @@ export function mappables(project: Project): ReadonlyMap<string, Mappable> {
     for (const scene of project.scenes)
       found.push({ target: { type: "clip_launch", track: id, scene: scene.id }, label: `${name} · ${scene.name}` });
   }
+  for (const { id: track, name, devices } of hostsOf(project))
+    for (const [index, device] of devices.entries())
+      for (const { id: param, label } of paramsOf(device))
+        found.push({
+          target: { type: "device_param", track, device: device.id, param },
+          label: `${track === "master" ? name : nameOf(track)} · ${index + 1} ${KIND_NAMES[device.kind]} · ${label}`,
+        });
   for (const scene of project.scenes)
     found.push({ target: { type: "scene_launch", scene: scene.id }, label: `シーン ${scene.name}` });
   return new Map(found.map((one) => [targetText(pointing(one.target)), one]));
@@ -142,9 +145,9 @@ export const mapScene = (scene: SceneId) => mappable({ type: "scene_launch", sce
 export const MAP_START = mappable({ type: "transport_start" });
 export const MAP_STOP = mappable({ type: "transport_stop" });
 /** デバイスのパラメータの、先としての名前。 */
-export const paramTarget = (track: Id<TrackId>, device: Id<DeviceId>, param: ParamId): ScreenTarget => ({
+export const paramTarget = (host: Id<HostId>, device: Id<DeviceId>, param: ParamId): ScreenTarget => ({
   type: "device_param",
-  track: { id: track.id },
+  track: pointAt(host.id),
   device: { id: device.id },
   param,
 });

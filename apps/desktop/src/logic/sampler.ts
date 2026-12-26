@@ -1,7 +1,8 @@
 // サンプラーが鳴らす音声ファイル: どれを選んでいるか、選ぶ・外す Command、一覧の探し方と書き方。DOM に依存しない。
-import type { Asset, AssetId, AssetSource, Device, Project, Track, TrackId } from "../types";
+import type { Asset, AssetId, AssetSource, Device, Project, Track } from "../types";
 import type { ScreenCommand } from "./action";
 import type { KnobParam } from "./chain";
+import type { HostId } from "./slots";
 
 /** 音源のデバイス。サンプラーの設定も、ここに入っている (ほかの音源を選んでいても、残っている)。 */
 export type Source = Extract<Device, { kind: "instrument" }>;
@@ -17,8 +18,8 @@ export const samplerIn = (device: Device): Source | null =>
 export const assetOf = (project: Project, id: AssetId | null): Asset | null =>
   project.assets?.find((asset) => asset.id === id) ?? null;
 
-/** トラック `id` の、サンプラーとして鳴る音源のデバイス。もう無い・ほかの音源なら null。 */
-export function samplerOf(project: Project, id: TrackId): Source | null {
+/** トラック `id` の、サンプラーとして鳴る音源のデバイス。もう無い・ほかの音源・マスターなら null。 */
+export function samplerOf(project: Project, id: HostId): Source | null {
   const source = sourceIn(project.tracks.find((track) => track.id === id));
   return source === undefined ? null : samplerIn(source);
 }
@@ -27,7 +28,7 @@ export function samplerOf(project: Project, id: TrackId): Source | null {
  * トラック `id` で鳴る音の名前: どのデバイスの、どの音声ファイルの、どの中身か。選んでいない・サンプラーではないなら null。
  * 中身が同じでも、別の音声ファイルなら別の音: 片方を外す・差し替える操作は、もう片方には効かない。
  */
-export function soundOf(project: Project, id: TrackId): string | null {
+export function soundOf(project: Project, id: HostId): string | null {
   const sampler = samplerOf(project, id);
   const asset = sampler && assetOf(project, sampler.sample);
   return sampler && asset && `${sampler.id} ${asset.id} ${asset.source.content.sha256}`;

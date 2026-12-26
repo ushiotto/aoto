@@ -9,6 +9,7 @@
 // 何を当てにしているかを書き、確かめたもの ({@link Stated}) しか送れないようにする。
 import type { Project, Request, Track, View } from "../types";
 import type { ScreenCommand } from "./action";
+import { findHost, hostIdOf } from "./host";
 import { mappables } from "./mapTargets";
 import { targetText } from "./mapWords";
 import { believedOf, commandsRequest, type DocumentRequest } from "./request";
@@ -30,8 +31,11 @@ interface Id {
 
 const trackIn = (project: Project, { id }: Id): Track | undefined => project.tracks.find((track) => track.id === id);
 const trackThere: Premise<{ track: Id }> = ({ track }, { now }) => trackIn(now, track) !== undefined;
-const deviceThere: Premise<{ track: Id; device: Id }> = ({ track, device }, { now }) =>
-  trackIn(now, track)?.devices.some(({ id }) => id === device.id) === true;
+/** チェーンの持ち主: トラックか、マスター (いつもある)。 */
+type At = "master" | Id;
+const hostIn = (project: Project, at: At) => findHost(project, hostIdOf(at));
+const deviceThere: Premise<{ track: At; device: Id }> = ({ track, device }, { now }) =>
+  hostIn(now, track)?.devices.some(({ id }) => id === device.id) === true;
 
 type InSlot = Pick<Extract<ScreenCommand, { type: "clip_launch" }>, "track" | "scene">;
 /** そのスロットのクリップ。空なら null、スロットが無ければ undefined。 */
@@ -59,8 +63,8 @@ const contentOf = (project: Project, { id }: Id) =>
   project.assets?.find((asset) => asset.id === id)?.source.content.sha256;
 
 /** サンプラーの音が、見ていたもの (同じデバイスの、同じ音声ファイルの、同じ中身)。 */
-const sameSound: Premise<{ track: Id }> = ({ track }, { seen, now }) =>
-  soundOf(now, track.id) === soundOf(seen, track.id);
+const sameSound: Premise<{ track: At }> = ({ track }, { seen, now }) =>
+  soundOf(now, hostIdOf(track)) === soundOf(seen, hostIdOf(track));
 
 /** 見ていたサンプラーが、まだサンプラーとして鳴る (音を選ぶと、ほかの音源はサンプラーに替わってしまう)。 */
 const sameSampler: Premise<{ track: Id }> = ({ track }, { seen, now }) => {
@@ -87,8 +91,9 @@ function holds(command: ScreenCommand, between: Between): boolean {
     case "track_set_arm":
     case "track_stop":
     case "track_stop_now":
-    case "device_insert":
       return trackThere(command, between);
+    case "device_insert":
+      return hostIn(now, command.track) !== undefined;
     case "track_clear_sample":
       return trackThere(command, between) && sameSound(command, between);
     case "track_set_sample":

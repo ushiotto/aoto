@@ -31,6 +31,7 @@ export function ClickControls({ metronome, run, children }: Props) {
         className={metronome.enabled ? "on" : undefined}
         aria-label="メトロノーム"
         aria-pressed={metronome.enabled}
+        title="拍の音を鳴らす。マスターのデバイスとメーターのあとで足す (リミッターの天井は、拍の音には効かない)"
         onClick={() => {
           run(toggleClick);
         }}

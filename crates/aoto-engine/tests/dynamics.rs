@@ -5,8 +5,8 @@
 #![cfg(test)]
 
 use aoto_core::{
-    Command, DeviceKind, Generation, LaunchQuantize, MidiMessage, MixParam, ParamId, ParamValue,
-    SampleRate, Session, SongPosition, MAX_EFFECTS_PER_TRACK,
+    Command, DeviceKind, Generation, Host, HostRef, LaunchQuantize, MidiMessage, MixParam, ParamId,
+    ParamValue, SampleRate, Session, SongPosition, MAX_EFFECTS_PER_TRACK,
 };
 use aoto_engine::live::{LiveDeed, LiveEvent, LiveSource};
 use aoto_engine::meters::Board;
@@ -33,7 +33,12 @@ fn name() -> String {
     "x".to_owned()
 }
 
-fn set(track: usize, device: usize, param: ParamId, value: impl Into<ParamValue>) -> Command {
+fn set(
+    track: impl Into<HostRef>,
+    device: usize,
+    param: ParamId,
+    value: impl Into<ParamValue>,
+) -> Command {
     Command::DeviceSetParam {
         track: track.into(),
         device: device.into(),
@@ -42,7 +47,7 @@ fn set(track: usize, device: usize, param: ParamId, value: impl Into<ParamValue>
     }
 }
 
-fn insert(track: usize, position: usize, kind: DeviceKind) -> Command {
+fn insert(track: impl Into<HostRef>, position: usize, kind: DeviceKind) -> Command {
     Command::DeviceInsert {
         track: track.into(),
         position,
@@ -50,14 +55,14 @@ fn insert(track: usize, position: usize, kind: DeviceKind) -> Command {
     }
 }
 
-fn remove(track: usize, device: usize) -> Command {
+fn remove(track: impl Into<HostRef>, device: usize) -> Command {
     Command::DeviceRemove {
         track: track.into(),
         device: device.into(),
     }
 }
 
-fn key(track: usize, device: usize, source: impl Into<Option<usize>>) -> Command {
+fn key(track: impl Into<HostRef>, device: usize, source: impl Into<Option<usize>>) -> Command {
     Command::DeviceSetKey {
         track: track.into(),
         device: device.into(),
@@ -492,6 +497,8 @@ fn a_long_line_of_keyed_strips_is_still_aligned() {
 
 fn motion() -> impl Strategy<Value = Command> {
     let track = || 1usize..=4;
+    // トラック 4 本か、マスター。
+    let host = || prop_oneof![4 => track().prop_map(HostRef::from), 1 => Just(Host::Master)];
     let device = || 1usize..4;
     let source = prop::option::weighted(0.85, track());
     let kinds = prop::sample::select(
@@ -512,22 +519,22 @@ fn motion() -> impl Strategy<Value = Command> {
         (ParamId::LimReleaseMs, 1.0, 100.0),
     ];
     let tuned = (
-        track(),
+        host(),
         device(),
         prop::sample::select(params.to_vec()),
         0.0f32..1.0,
     );
     prop_oneof![
-        5 => (track(), device(), source).prop_map(|(track, device, source)| key(track, device, source)),
-        3 => (track(), 1usize..4, kinds).prop_map(|(track, at, kind)| insert(track, at, kind)),
-        2 => (track(), 2usize..4).prop_map(|(track, device)| remove(track, device)),
-        2 => (track(), device(), 1usize..4).prop_map(|(track, device, position)| Command::DeviceMove {
-            track: track.into(),
+        5 => (host(), device(), source).prop_map(|(track, device, source)| key(track, device, source)),
+        3 => (host(), 1usize..4, kinds).prop_map(|(track, at, kind)| insert(track, at, kind)),
+        2 => (host(), 2usize..4).prop_map(|(track, device)| remove(track, device)),
+        2 => (host(), device(), 1usize..4).prop_map(|(track, device, position)| Command::DeviceMove {
+            track,
             device: device.into(),
             position,
         }),
-        2 => (track(), device(), any::<bool>()).prop_map(|(track, device, bypassed)| {
-            Command::DeviceSetBypass { track: track.into(), device: device.into(), bypassed }
+        2 => (host(), device(), any::<bool>()).prop_map(|(track, device, bypassed)| {
+            Command::DeviceSetBypass { track, device: device.into(), bypassed }
         }),
         4 => tuned.prop_map(|(track, device, (param, low, high), share)| {
             set(track, device, param, low + share * (high - low))
@@ -547,10 +554,14 @@ fn motion() -> impl Strategy<Value = Command> {
 /// 編集と、そのあと鳴らすフレーム数。ときどき、挿したコンプレッサーが遅れた音を待っている (先読みの 72 フレーム) うちに、鍵をつなぐ:
 /// 遅いトラックを鍵にすると、つなぎ始める前に、待つ長さが変わる。
 fn moves() -> impl Strategy<Value = Vec<(Command, usize)>> {
-    let joining = (1usize..=4, 2usize..4, 1usize..=4, 1usize..72, 1usize..1_500);
+    let host = prop_oneof![
+        4 => (1usize..=4, 2usize..4).prop_map(|(track, at)| (HostRef::from(track), at)),
+        1 => Just((Host::Master, 1usize)),
+    ];
+    let joining = (host, 1usize..=4, 1usize..72, 1usize..1_500);
     prop_oneof![
         4 => (motion(), 1usize..1_500).prop_map(|step| vec![step]),
-        1 => joining.prop_map(|(track, at, source, waited, frames)| vec![
+        1 => joining.prop_map(|((track, at), source, waited, frames)| vec![
             (insert(track, at, DeviceKind::Compressor), waited),
             (key(track, at, source), frames),
         ]),

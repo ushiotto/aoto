@@ -83,7 +83,7 @@ mod saturator;
 use std::cell::Cell;
 
 use aoto_core::{
-    Device, DeviceId, DeviceKind, DeviceSettings, Distortion, Filter, ParamId, ParamValue,
+    Device, DeviceId, DeviceKind, DeviceSettings, Distortion, Filter, Host, ParamId, ParamValue,
     SampleRate, Smoothing, TrackId, MAX_EFFECTS_PER_TRACK,
 };
 
@@ -1300,10 +1300,10 @@ fn pass(slots: &mut [DeviceSlot], around: Around<'_>, rate: SampleRate, buf: &mu
     }
 }
 
-/// トラック 1 つぶんの、エフェクトの置き場 (計画の並び順)。
+/// トラック 1 つか、マスターの、エフェクトの置き場 (計画の並び順)。
 #[derive(Debug)]
 pub(crate) struct Chain {
-    track: TrackId,
+    host: Host<TrackId>,
     rate: SampleRate,
     slots: Vec<DeviceSlot>,
     /// 並べ替える前の並び (古い順に [`MAX_LAYERS`] 個まで)。
@@ -1321,7 +1321,7 @@ pub(crate) struct Chain {
 impl Chain {
     /// `effects` ([`MAX_EFFECTS`] 個まで) の、まっさらな置き場。確保する (制御側で呼ぶ)。
     pub(crate) fn new(
-        track: TrackId,
+        host: Host<TrackId>,
         effects: &[DevicePlan],
         edges: &[EdgePlan],
         tanks: &mut Tanks,
@@ -1332,7 +1332,7 @@ impl Chain {
         let mut slots = Vec::with_capacity(MAX_SLOTS);
         slots.extend(effects.map(|plan| DeviceSlot::new(*plan, tanks, rate)));
         Self {
-            track,
+            host,
             rate,
             slots,
             layers: Vec::with_capacity(MAX_LAYERS),
@@ -1343,8 +1343,58 @@ impl Chain {
         }
     }
 
-    pub(crate) const fn track(&self) -> TrackId {
-        self.track
+    pub(crate) const fn host(&self) -> Host<TrackId> {
+        self.host
+    }
+
+    /// 通しても、何も変わらないか: デバイスがない (抜ききったものだけが残っている)。
+    fn is_bare(&self) -> bool {
+        self.slots.iter().all(DeviceSlot::is_gone)
+            && !self.crossing()
+            && !self.fade.ramping()
+            && self.fade.current() >= 1.0
+    }
+
+    /// マスターのチェーン: すべてのトラックの和 `mixed` を通す。`fed` フレームめまで、どれかのトラックが鳴っていて、`steady` なら
+    /// そのあとも続く。余韻の決まりは、ほかのチェーンと同じ ([`Self::ring`])。`wet` は、作業するところ (`mixed` と同じ長さ)。
+    ///
+    /// デバイスがなければ、和に触らない: 1 ビットも変わらない。
+    pub(crate) fn master(
+        &mut self,
+        around: Around<'_>,
+        tail: TailBound,
+        (fed, steady): (usize, bool),
+        mixed: &mut [[f32; 2]],
+        wet: &mut [Frame],
+    ) {
+        if fed > 0 {
+            self.wake();
+        }
+        if !self.live {
+            return;
+        }
+        let bare = self.is_bare();
+        if !bare {
+            for (wet, mixed) in wet.iter_mut().zip(mixed.iter()) {
+                *wet = mixed.map(f64::from);
+            }
+        }
+        let (sounding, silent) = wet.split_at_mut(fed.min(wet.len()));
+        if !bare {
+            self.process(around, sounding);
+        }
+        let mut lived = fed;
+        if !steady {
+            lived += self.ring(around.later(fed), tail, silent);
+        }
+        if !bare {
+            for (mixed, wet) in mixed.iter_mut().zip(wet).take(lived) {
+                *mixed = wet.map(crate::to_sample);
+            }
+        }
+        if !steady && !self.live {
+            self.clear();
+        }
     }
 
     /// まっさらに戻す (止まっているトラック)。確保も解放もしない。
@@ -1715,7 +1765,7 @@ impl Chain {
     }
 }
 
-/// 計画 1 つぶんの、エフェクトの置き場 (トラックの並び順)。制御側が計画と一緒に作り、エンジンが 1 度だけ受け取る。
+/// 計画 1 つぶんの、エフェクトの置き場 (トラックの並び順。最後がマスター)。制御側が計画と一緒に作り、エンジンが 1 度だけ受け取る。
 ///
 /// 計画は借りて読むだけなので ([`crate::Engine::render`])、受け渡しは [`Cell`] でする (音声スレッドが計画を借りているあいだ、
 /// 制御側は同じ計画に触らない。`Cell` は、2 つのスレッドから同時に見ることを、型で禁じる)。
@@ -1912,8 +1962,8 @@ impl Svf {
 #[cfg(test)]
 mod tests {
     use aoto_core::{
-        DeviceId, DeviceKind, DeviceSettings, Distortion, Filter, ParamId, ParamValue, SampleRate,
-        TrackId,
+        DeviceId, DeviceKind, DeviceSettings, Distortion, Filter, Host, ParamId, ParamValue,
+        SampleRate, TrackId,
     };
     use proptest::prelude::*;
 
@@ -1949,7 +1999,13 @@ mod tests {
         pub(super) fn new(rate: u32) -> Self {
             let rate = SampleRate::clamped(rate);
             Self {
-                chain: Chain::new(id::<TrackId>(1), &[], &[], &mut Tanks::default(), rate),
+                chain: Chain::new(
+                    Host::Track(id::<TrackId>(1)),
+                    &[],
+                    &[],
+                    &mut Tanks::default(),
+                    rate,
+                ),
                 effects: Vec::new(),
                 tables: Tables::new(),
                 tanks: Tanks::default(),
@@ -1973,8 +2029,8 @@ mod tests {
                     ..*plan
                 })
                 .collect();
-            let track = self.chain.track();
-            let mut next = Chain::new(track, &effects, &[], &mut self.tanks, self.rate);
+            let host = self.chain.host();
+            let mut next = Chain::new(host, &effects, &[], &mut self.tanks, self.rate);
             next.follow(&mut self.chain, |_| None, |_| None);
             next.wake();
             self.chain = next;

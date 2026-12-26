@@ -3,6 +3,8 @@
 import type { DeviceId, Project, RefusedTargets, Track, TrackId, TrackRole, View } from "../types";
 import { MIX_PARAMETERS } from "../parameters";
 import type { Intent, ScreenCommand } from "./action";
+import { pointAt, type ChainHost } from "./host";
+import type { HostId } from "./slots";
 import { exact } from "./paramValue";
 import { formatTrackNumber } from "./trackCommands";
 
@@ -101,17 +103,17 @@ export const sendTargets = (view: View, track: Track): Target[] =>
   );
 
 /** コンプレッサーの鍵を `source` にする (null なら、自分の入力)。 */
-export const setKey = (track: TrackId, device: DeviceId, source: TrackId | null): ScreenCommand => ({
+export const setKey = (host: HostId, device: DeviceId, source: TrackId | null): ScreenCommand => ({
   type: "device_set_key",
-  track: { id: track },
+  track: pointAt(host),
   device: { id: device },
   source: source === null ? null : { id: source },
 });
 
-/** コンプレッサー `device` の鍵に選べるトラック・リターン・グループ (選べないものも、理由と一緒に)。いる場所は、先頭の「自分の入力」。 */
-export const keyTargets = (view: View, track: Track, device: DeviceId): Target[] =>
+/** コンプレッサー `device` の鍵に選べるトラック・リターン・グループ (選べないものも、理由と一緒に)。いる場所は、先頭の「自分の入力」。マスターは、鍵にできない。 */
+export const keyTargets = (view: View, host: ChainHost, device: DeviceId): Target[] =>
   targetsOf(view, null, view.refused_keys?.find((keys) => keys.device === device)?.sources ?? []).filter(
-    ({ id }) => id !== track.id,
+    ({ id }) => id !== host.id,
   );
 
 /** `track` が入っているグループ。いちばん内側が先。 */

@@ -24,10 +24,9 @@ use serde::{Deserialize, Serialize};
 
 use crate::dynamics::Detector;
 use crate::echo::{DelayMode, DelaySync};
-use crate::ids::{AssetId, DeviceId, TrackId};
+use crate::ids::{AssetId, DeviceId, Host, TrackId};
 use crate::parameters::{ParamError, ParamId, ParamValue};
 use crate::project::{BandSwitch, Distortion, Filter, Instrument, SameBits, SampleMode, SatShape};
-use crate::routing::TrackRole;
 
 /// 1 トラックに置けるデバイスの数の上限 (音源を含む)。
 ///
@@ -663,8 +662,8 @@ pub enum ChainError {
     /// チェーンが、音源から始まっていない (ファイルや履歴から来たトラック)。
     #[error("a device chain starts with exactly one instrument")]
     NoInstrument,
-    /// リターンかグループのチェーンに、音源がある (ファイルや履歴から来たもの)。
-    #[error("only a track has an instrument, not a return or a group")]
+    /// リターンかグループかマスターのチェーンに、音源がある (ファイルや履歴から来たもの)。
+    #[error("only a track has an instrument, not a return, a group or the master")]
     NoPlaceForInstrument,
 }
 
@@ -672,16 +671,16 @@ pub enum ChainError {
 ///
 /// # Errors
 ///
-/// 多すぎるとき。場所は、はじめて上限を超えたチェーンの番号 (1 始まり)。
+/// 多すぎるとき。場所は、はじめて上限を超えたチェーンの持ち主。
 pub(crate) fn check_histories<'a>(
-    chains: impl IntoIterator<Item = &'a [Device]>,
-) -> Result<(), (usize, ChainError)> {
+    chains: impl IntoIterator<Item = (Host<usize>, &'a [Device])>,
+) -> Result<(), (Host<usize>, ChainError)> {
     let mut count = 0;
-    for (number, chain) in (1..).zip(chains) {
+    for (host, chain) in chains {
         let kinds = chain.iter().map(Device::kind);
         count += kinds.filter(|kind| kind.keeps_history()).count();
         if count > MAX_HISTORY_DEVICES {
-            return Err((number, ChainError::TooManyHistories));
+            return Err((host, ChainError::TooManyHistories));
         }
     }
     Ok(())
@@ -692,8 +691,9 @@ pub(crate) fn check_histories<'a>(
 /// # Errors
 ///
 /// 音源から始まっていない、音源が 2 つある、多すぎる、値が範囲の外、のどれか。場所は、デバイスの番号 (1 始まり)。
-pub(crate) fn check_chain(role: TrackRole, devices: &[Device]) -> Result<(), (usize, String)> {
-    let effects = if role.has_clips() {
+/// `plays` は、音源から始まるチェーンか (トラックだけ)。
+pub(crate) fn check_chain(plays: bool, devices: &[Device]) -> Result<(), (usize, String)> {
+    let effects = if plays {
         let first = devices.first();
         if first.is_none_or(|first| first.kind() != DeviceKind::Instrument || first.bypassed) {
             return Err((1, ChainError::NoInstrument.to_string()));
@@ -714,7 +714,7 @@ pub(crate) fn check_chain(role: TrackRole, devices: &[Device]) -> Result<(), (us
     }
     let mut kinds = effects.iter().map(Device::kind);
     match kinds.position(|kind| kind == DeviceKind::Instrument) {
-        Some(index) if role.has_clips() => Err((
+        Some(index) if plays => Err((
             skipped + index + 1,
             ChainError::InstrumentIsFixed.to_string(),
         )),

@@ -122,7 +122,7 @@ function moved(drag: Turn, before: View, after: View): boolean {
 function displaced(owner: Owner, params: readonly KnobParam[], before: View, after: View): boolean {
   if (typeof owner === "string" || !params.some((param) => isPlace(param))) return false;
   const found = findDevice(before.project, owner);
-  return found !== null && soundOf(before.project, found.track.id) !== soundOf(after.project, found.track.id);
+  return found !== null && soundOf(before.project, found.host.id) !== soundOf(after.project, found.host.id);
 }
 
 /**

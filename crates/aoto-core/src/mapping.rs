@@ -26,7 +26,7 @@ use serde::{Deserialize, Serialize};
 use crate::command::{Command, CommandError};
 use crate::history::Change;
 use crate::ids::{
-    DeviceId, DeviceRef, InvalidSelector, MappingId, SceneId, SceneRef, TrackId, TrackRef,
+    DeviceId, DeviceRef, Host, InvalidSelector, MappingId, SceneId, SceneRef, TrackId, TrackRef,
 };
 use crate::midi::MidiMessage;
 use crate::mixer::MixParam;
@@ -89,16 +89,16 @@ impl PartialEq for MapRange {
 
 /// 割り当ての先。`T` / `D` / `S` は、トラック・デバイス・シーンの指し方: プロジェクトの中では ID、コマンドでは番号か ID。
 ///
-/// `/` で区切って書く (CLI): `device_param/1/3/cutoff_hz`、`track_mix/1/pan`、`send_level/1/7`、`master_volume`、
+/// `/` で区切って書く (CLI): `device_param/1/3/cutoff_hz`、`device_param/master/1/lim_ceiling_db`、`track_mix/1/pan`、`send_level/1/7`、`master_volume`、
 /// `clip_launch/1/2` (トラック / シーン)、`scene_launch/2`、`track_stop/1`、`play_stop`、`transport_start`、`transport_stop`、
 /// `track_arm/1`、`track_mute/1`、`track_solo/1`。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
 #[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
 pub enum MapTarget<T, D, S> {
-    /// デバイスのパラメータ。
+    /// デバイスのパラメータ。マスターのデバイスなら、`track` は `master`。
     DeviceParam {
-        track: T,
+        track: Host<T>,
         device: D,
         param: ParamId,
     },
@@ -451,7 +451,7 @@ impl<T, D, S> MapTarget<T, D, S> {
                 device: of,
                 param,
             } => MapTarget::DeviceParam {
-                track: track(on)?,
+                track: on.resolve(track)?,
                 device: device(of)?,
                 param,
             },
@@ -543,7 +543,11 @@ impl Mapping {
                 device,
                 param,
             } => {
-                let found = track(on)?.devices.iter().find(|own| own.id == device)?;
+                let chain = match on {
+                    Host::Master => &project.master.devices,
+                    Host::Track(on) => &track(on)?.devices,
+                };
+                let found = chain.iter().find(|own| own.id == device)?;
                 found.settings.get(param)
             }
             MapTarget::TrackMix { track: on, param } => {
@@ -765,7 +769,7 @@ const PARAM_FORMS: &str =
     "a parameter listed under \"parameters\" in `aoto show`; what a device takes from elsewhere, \
      like the key of a compressor or the sample of a sampler, is not a value a control can turn";
 
-const TARGET_FORMS: &str = "a target like device_param/<track>/<device>/<param>, track_mix/<track>/<volume_db|pan>, \
+const TARGET_FORMS: &str = "a target like device_param/<track|master>/<device>/<param>, track_mix/<track>/<volume_db|pan>, \
      send_level/<track>/<to>, master_volume, clip_launch/<track>/<scene>, scene_launch/<scene>, track_stop/<track>, \
      play_stop, transport_start, transport_stop, track_arm/<track>, track_mute/<track> or track_solo/<track>";
 

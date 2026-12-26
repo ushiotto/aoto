@@ -34,6 +34,7 @@ macos-aarch64 solo_saw_fold_bandpass c59f2c4060860581
 macos-aarch64 demo_eq_saturator c40bc013fcffc31d
 macos-aarch64 demo_delay_reverb 7ef01e8d3eebc7f9
 macos-aarch64 demo_compressor_limiter b66b91eb3d8724d1
+macos-aarch64 demo_master_chain b8e867d836409734
 macos-aarch64 sampler_riff 86ca4f4d7f432057
 macos-aarch64 v4-early/scene-1 c8a562c086ef2d2d
 macos-aarch64 v4-early/scene-2 64212afe8f7f0671
