@@ -1045,12 +1045,8 @@ impl Reference {
         };
         if let Some(stage) = self.stages.first_mut() {
             for own in stage.held.iter_mut().filter(|own| own.down) {
+                // 並ぶ順は、鳴り始めたときのまま: 添字は文書ごとに変わり、もう消えたノートの添字とは比べられない。
                 let still = moved(&mut own.cause);
-                if let Cause::Origin(Origin::Note(id, _)) = own.cause {
-                    if let Some(new) = find(id) {
-                        own.place = (true, new.on, new.index, own.place.3);
-                    }
-                }
                 if !still {
                     gone.push(Event::Off(own.cause));
                 }
@@ -3746,4 +3742,31 @@ fn a_step_that_ends_on_the_frame_it_is_handed_over_is_still_held() {
     // 次のステップの頭は、2,000 フレーム。
     play(&mut engine, &planned(&session), &[], 0, 1_500);
     assert_eq!(sounding(&engine), [(60, 100)]);
+}
+
+/// 同じ高さになった 2 つの音は、鳴り始めたときに先だったほうが鳴る。そのあとで先のノートやその前のノートを消しても、順は入れ替わらない。
+#[test]
+fn notes_keep_the_order_they_started_in_when_the_clip_is_edited() {
+    let major = [
+        (ParamId::ScaleTranspose, 3.0.into()),
+        (ParamId::ScaleType, ScaleType::Major.into()),
+    ];
+    let mut session = chained(&[(DeviceKind::Scale, &major), (ARP, &[])]);
+    // 38 と 39 は、どちらも 41 になる。
+    run(&mut session, &note(30, 0.0, 0.01, 1));
+    run(&mut session, &note(38, 0.1, 1.0, 100));
+    run(&mut session, &note(39, 0.1, 1.0, 50));
+    launch(&mut session);
+    let mut engine = Engine::new(RATE);
+    play(&mut engine, &planned(&session), &[], 0, 500);
+    for (nth, frames) in [(2, 1), (1, 600)] {
+        let remove = Command::NoteRemove {
+            track: 1.into(),
+            scene: 1.into(),
+            note: nth.into(),
+        };
+        run(&mut session, &remove);
+        play(&mut engine, &planned(&session), &[], 0, frames);
+    }
+    assert_eq!(sounding(&engine), [(41, 100)]);
 }
