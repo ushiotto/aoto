@@ -1512,7 +1512,7 @@ impl Project {
             Command::TrackSetMute { track, muted } => self.switch(*track, Switch::Muted, *muted),
             Command::TrackSetSolo { track, soloed } => self.switch(*track, Switch::Soloed, *soloed),
             Command::TrackSetArm { track, armed } => {
-                self.instrument_track(*track)?;
+                self.clip_track(*track)?;
                 self.switch(*track, Switch::Armed, *armed)
             }
             Command::MasterSetVolume { volume_db } => Ok(vec![Change::MasterVolume {
