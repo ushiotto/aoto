@@ -1,5 +1,4 @@
 import { useCallback } from "react";
-import { isModal } from "../logic/dialogs";
 import { cancelJobRequest } from "../logic/jobs";
 import type { SessionState } from "../logic/session";
 import type { JobId } from "../types";
@@ -8,6 +7,7 @@ import { useAudio, type Audio } from "./useAudio";
 import { useDocumentSession, type DocumentSession } from "./useDocumentSession";
 import { useKeyboard } from "./useKeyboard";
 import { useModal } from "./useModal";
+import { useTakes, type TakeActions } from "./useTakes";
 
 export interface Session
   extends
@@ -23,6 +23,8 @@ export interface Session
   sound: Audio;
   /** 音声ファイルの操作と、その一覧。 */
   assets: AssetActions;
+  /** 録音と、録ったテイクの操作。 */
+  takes: TakeActions;
   /** ショートカットの一覧を開く・閉じる。 */
   showShortcuts: (open: boolean) => void;
   /** 進んでいる仕事をやめる。書きかけは、アプリが片づける。 */
@@ -48,8 +50,10 @@ export function useSession(): Session {
     [notice],
   );
   const assets = useAssets({ read, send: sendFile, open: showAssets, failed });
-  const modal = isModal(session);
-  useModal(modal);
+  const last = session.view?.take;
+  const latest = last === undefined ? null : `${last.take} ${last.fate.state}`;
+  const takes = useTakes({ read, sendFile, send, notice, open: session.takeList, latest });
+  const modal = useModal(session);
   // キーの操作は、ボタンと同じ口 (run / runFile) を通る (src/hooks/useKeyboard.ts)。
   useKeyboard({
     view: session.view,
@@ -70,5 +74,5 @@ export function useSession(): Session {
     },
     [send],
   );
-  return { ...session, sound, assets, showShortcuts, modal, cancelJob };
+  return { ...session, sound, assets, takes, showShortcuts, modal, cancelJob };
 }

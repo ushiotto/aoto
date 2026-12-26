@@ -10,7 +10,7 @@ export const noRawInput = defineRule({
     type: "problem",
     schema: [],
     messages: {
-      raw: "<{{tag}}> をここで直に描かない。src/components/TextFields.tsx の欄を使う: 値や名前の場所に書き換えるあいだだけ出すなら EditInput (何を書き換えているかは src/hooks/useBound.ts で持ち、替わったら欄を消す)、いつも出ている範囲の両端なら RangeInputs、一覧を絞るだけなら SearchInput。打ちかけを捨てるとき・送るときは、その欄が受け持つ。",
+      raw: "<{{tag}}> をここで直に描かない。src/components/TextFields.tsx の欄を使う: 値や名前の場所に書き換えるあいだだけ出すなら EditInput (何を書き換えているかは src/hooks/useBound.ts で持ち、替わったら欄を消す)、いつも出ている範囲の両端なら RangeInputs、値 1 つなら ValueInput、一覧を絞るだけなら SearchInput。打ちかけを捨てるとき・送るときは、その欄が受け持つ。",
       editable:
         "contentEditable で文字を打たせない。src/components/TextFields.tsx の欄 (EditInput / RangeInputs / SearchInput) を使う。",
     },

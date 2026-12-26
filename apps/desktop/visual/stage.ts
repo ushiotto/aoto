@@ -2,6 +2,7 @@
 import type {
   AudioReport,
   Command,
+  Meter,
   Meters,
   Playhead,
   Project,
@@ -73,6 +74,8 @@ export interface DocumentScript {
   steps: DocumentStep[];
   /** 読み込んである音の、波形の絵。書かなければ、1 つも無い。 */
   outlines?: SampleOutline[];
+  /** 録音の入力に届いている音のメーター。書かなければ、入力は開いていない。 */
+  input?: Meter;
 }
 
 export interface Stage {
@@ -80,6 +83,8 @@ export interface Stage {
   view: View;
   /** 何かが鳴っているあいだの、メーターの読み。 */
   meters: Meters;
+  /** 録音の入力のメーター。無ければ、入力は開いていない。 */
+  input?: Meter;
   /** 音声の、いまの状態とデバイスの一覧。 */
   audio: AudioReport;
   /** 音声の台本の、まだ起きていない手 (先頭が次)。 */

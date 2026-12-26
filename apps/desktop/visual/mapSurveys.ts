@@ -3,8 +3,10 @@ import type { Page } from "@playwright/test";
 import type { Row } from "./featureMap";
 import { chainSurveys, clipSurveys, routingSurveys, samplerSurveys } from "./mapChain";
 import { overlaySurveys } from "./mapKeys";
+import { markSurveys } from "./mapMarks";
 import type { Part, Plan, Slice, Survey } from "./mapParts";
 import { panelSurveys } from "./mapPanels";
+import { recordingSurveys } from "./mapRecording";
 import { sessionSurveys } from "./mapSession";
 import { SCRIPTS } from "./scripts/index";
 
@@ -17,8 +19,10 @@ export const SURVEYS: readonly Survey[] = [
   ...chainSurveys(SCRIPTS.map_stopped),
   ...samplerSurveys(SCRIPTS.map_stopped),
   ...clipSurveys(SCRIPTS.map_stopped),
+  ...recordingSurveys(SCRIPTS.map_stopped),
   ...routingSurveys(SCRIPTS.map_routing),
   ...overlaySurveys(SCRIPTS.map_stopped),
+  ...markSurveys(SCRIPTS.map_stopped),
 ];
 
 /** 1 組を調べる。 */

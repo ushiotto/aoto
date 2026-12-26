@@ -1,0 +1,45 @@
+// 送った依頼の結果を、画面の状態に伝える出来事と、下の帯の文にする。React にも Tauri にも依存しない。
+import { requestToCli } from "./cli";
+import type { Delivery } from "./outbox";
+import { refusalText, reloadsAfter } from "./refusal";
+import type { SessionEvent, SessionState } from "./session";
+
+export type { Delivery, SessionState };
+
+/**
+ * 送った依頼の結果を、画面に起こすことにする: 状態に伝える出来事と、アプリのいまの状態を読み直すかどうか。
+ * 送らなかった依頼 (前の依頼が読み直しになった、文書が替わった) は、何も起こさない: 送らなかったことは、
+ * そうさせた依頼の結果 (`dropped`) が知らせる。
+ *
+ * 断られたら、その依頼の行と一緒に理由を出す。前提が違っていた (`stale`) などで読み直すときも、依頼は送り直さない
+ * (src/logic/refusal.ts)。
+ */
+export function reportOf(delivery: Delivery): { event: SessionEvent; reload: boolean } | null {
+  if (!delivery.sent) return null;
+  const { request, outcome, dropped } = delivery;
+  const line = requestToCli(request);
+  if (!outcome.ok) {
+    return {
+      event: { kind: "failed", line, error: refusalText(outcome.refusal), dropped },
+      reload: reloadsAfter(outcome.refusal),
+    };
+  }
+  // 読んだだけの表示は、最後の操作の行を変えない。
+  const event: SessionEvent =
+    request.op === "show"
+      ? { kind: "loaded", view: outcome.view }
+      : { kind: "ran", line, request, view: outcome.view, dropped };
+  return { event, reload: false };
+}
+
+/** 下の帯に出す行: 答えを待っている依頼があればその行、なければ最後の操作の行。 */
+export function statusLine(state: Pick<SessionState, "last" | "waiting">): string {
+  return state.waiting ?? state.last.line;
+}
+
+/** 画面下部の右端に出す結果。 */
+export function statusText({ last, waiting }: Pick<SessionState, "last" | "waiting">): string {
+  if (waiting !== null) return "応答待ち…";
+  const result = last.error ?? (last.external === true ? "ok · CLI から" : "ok");
+  return last.dropped === undefined ? result : `${result} · 待っていた操作 ${last.dropped} 件は送っていません`;
+}

@@ -11,8 +11,9 @@ use std::sync::mpsc::{channel, Receiver, Sender};
 
 use aoto_app::{App, Error, LibraryHome, Misfit, ProjectFile, Stopped, Work, Worker};
 use aoto_core::{
-    AssetSource, ChainError, Command, CommandError, Device, DeviceKind, DeviceSettings, HostRef,
-    MapTargetRef, ParamId, ParamValue, Project, Range, Session, MAX_ASSETS,
+    AssetSource, Automation, ChainError, Command, CommandError, Device, DeviceKind, DeviceRef,
+    DeviceSettings, EnvelopePoint, EnvelopeTargetRef, HostRef, MapTargetRef, MixParam, ParamId,
+    ParamValue, PointShape, Project, Range, Session, MAX_ASSETS,
 };
 use aoto_file::library::LibraryError;
 use aoto_file::removal::Permit;
@@ -282,6 +283,81 @@ fn loading_a_chain_is_one_edit_that_undo_and_redo_restore_to_the_ids() {
     assert_eq!(project(&app), before);
     edit(&mut app, Command::Redo);
     assert_eq!(project(&app), after);
+}
+
+#[test]
+fn a_load_says_how_many_envelopes_went_with_the_devices_and_undo_restores_them() {
+    let work = Workspace::new("envelopes");
+    let mut app = work.app();
+    run(&mut app, &save("chain", 1, None));
+    run(&mut app, &save("effect", 1, Some(2)));
+    let removed = |view: &View| match done(view) {
+        PresetDone::Loaded {
+            envelopes_removed, ..
+        } => envelopes_removed,
+        other => panic!("{other:?}"),
+    };
+    for scene in [1_usize, 2] {
+        if project(&app).tracks[0].clips[scene - 1].is_none() {
+            edit(
+                &mut app,
+                Command::ClipSet {
+                    track: 1.into(),
+                    scene: scene.into(),
+                    name: "clip".into(),
+                },
+            );
+        }
+        // パンのもの (残る) と、エフェクト 2 つのもの (抜ければ消える)。
+        let pan = (
+            EnvelopeTargetRef::TrackMix {
+                param: MixParam::Pan,
+            },
+            ParamValue::Number(0.0),
+        );
+        let devices = project(&app).tracks[0].devices.clone();
+        let effects = (1..).zip(&devices).skip(1).take(2).map(|(device, own)| {
+            let moves = |param: &&ParamId| param.descriptor().automation != Automation::Never;
+            let param = *own.kind().params().iter().find(moves).expect("a parameter");
+            let device = DeviceRef::Position(device);
+            let value = own.settings.get(param).expect("value");
+            (EnvelopeTargetRef::DeviceParam { device, param }, value)
+        });
+        for (target, value) in std::iter::once(pan).chain(effects) {
+            let (beat, shape) = (0.0, PointShape::Hold);
+            edit(
+                &mut app,
+                Command::EnvelopeSet {
+                    track: 1.into(),
+                    scene: scene.into(),
+                    target,
+                    points: vec![EnvelopePoint { beat, value, shape }],
+                },
+            );
+        }
+    }
+    let before = project(&app);
+    let count = |app: &App| -> Vec<usize> {
+        let clips = &project(app).tracks[0].clips[..2];
+        let clips = clips.iter().flatten();
+        clips.map(|clip| clip.envelopes.len()).collect()
+    };
+    assert_eq!(count(&app), [3, 3]);
+    for (request, gone, left) in [
+        (load("chain", 1), 4, [1, 1]),
+        (load_at("effect", 1, None, Some(2)), 2, [2, 2]),
+        (load("effect", 1), 0, [3, 3]),
+    ] {
+        let view = run(&mut app, &request);
+        assert_eq!(removed(&view), gone, "{request:?}");
+        assert_eq!(count(&app), left, "{request:?}");
+        let after = project(&app);
+        edit(&mut app, Command::Undo);
+        assert_eq!(project(&app), before, "the devices and their envelopes");
+        edit(&mut app, Command::Redo);
+        assert_eq!(project(&app), after);
+        edit(&mut app, Command::Undo);
+    }
 }
 
 #[test]

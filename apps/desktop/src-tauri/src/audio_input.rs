@@ -19,6 +19,7 @@ use std::sync::{Arc, OnceLock};
 
 use aoto_app::{Document, InputEnd};
 use aoto_core::{Generation, Grid, PunchWindow, TakeEnd};
+use aoto_engine::meters::{Board, Follower, Gauge, Level, Missing, Reading};
 use aoto_engine::record::RecordOrder;
 use aoto_ipc::{
     AudioFailure, AudioRefusal, AudioRefusalReason, DeviceChoice, InputDevice, InputSettings,
@@ -55,6 +56,8 @@ pub struct InputLink {
     heard: AtomicBool,
     /// 開いた結果。決めるのは、開くスレッドだけで、1 度だけ ([`Opening`])。
     opened: OnceLock<Result<(), OpenError>>,
+    /// 録るチャンネルに届いている音の大きさ。書くのは、入力のコールバックだけ。
+    level: Board,
 }
 
 /// 入力を開いている人の持ち物。結果を言わずに捨てても (スレッドを作れない・中で壊れた)、開けなかったと決まる: 録音は、
@@ -85,12 +88,46 @@ impl Drop for Opening {
 pub struct Listener {
     side: InputSide,
     link: Arc<InputLink>,
+    scale: Scale,
+}
+
+/// 届いたもののうち、録るチャンネルだけを測る。
+struct Scale {
+    gauge: Gauge,
+    channels: usize,
+    pick: Pick,
+    document: Generation,
+}
+
+/// 1 度に並べ直して測るフレーム数。置き場はスタックにあり、確保しない。
+const MEASURED_AT_ONCE: usize = 256;
+
+impl Scale {
+    fn measure(&mut self, data: &[f32], board: &Board) {
+        let first = usize::from(self.pick.first);
+        let stereo = self.pick.count > 1;
+        let mut frames = [[0.0f32; 2]; MEASURED_AT_ONCE];
+        for part in data.chunks(self.channels.max(1) * MEASURED_AT_ONCE) {
+            let mut count = 0;
+            for (frame, sound) in frames
+                .iter_mut()
+                .zip(part.chunks_exact(self.channels.max(1)))
+            {
+                let side = |place: usize| sound.get(place).copied().unwrap_or(0.0);
+                *frame = [side(first), if stereo { side(first + 1) } else { 0.0 }];
+                count += 1;
+            }
+            self.gauge.measure(frames.get(..count).unwrap_or_default());
+        }
+        self.gauge.publish(board, self.document);
+    }
 }
 
 impl Listener {
     /// デバイスが渡してきた `data` (デバイスのチャンネル数で interleaved)。`at` は、その頭がマイクに届いた時刻。
     pub fn fill(&mut self, data: &[f32], at: Microphone) {
         self.side.fill(data, at);
+        self.scale.measure(data, &self.link.level);
         self.link.heard.store(true, Ordering::Release);
     }
 }
@@ -228,6 +265,8 @@ struct Intake {
     xruns: u32,
     /// 何も届かないうちに、間違いを知らせた。
     ailing: bool,
+    /// [`InputLink::level`] を読み続ける人。
+    meter: Follower,
 }
 
 impl Intake {
@@ -315,20 +354,27 @@ impl Inputs {
             ));
         }
         let config = resolve(settings, &list(backend)?)?;
+        let link = Arc::new(InputLink::default());
+        let pick = Pick {
+            first: settings.channels.offset(),
+            count: settings.channels.count(),
+        };
         let (input, side, reel) = record(Format {
             channels: config.channels,
-            pick: Pick {
-                first: settings.channels.offset(),
-                count: settings.channels.count(),
-            },
+            pick,
             input_rate: config.sample_rate,
             output_rate,
             offset: settings.offset_frames,
         });
-        let link = Arc::new(InputLink::default());
         let listener = Listener {
             side: input,
             link: Arc::clone(&link),
+            scale: Scale {
+                gauge: Gauge::new(config.sample_rate),
+                channels: usize::from(config.channels),
+                pick,
+                document: document.generation(),
+            },
         };
         let stream = backend.open_input(&config, listener, Arc::clone(&link));
         self.intake = Some(Intake {
@@ -341,8 +387,26 @@ impl Inputs {
             trouble: None,
             xruns: 0,
             ailing: false,
+            meter: Follower::default(),
         });
         Ok(reel)
+    }
+
+    /// 開いている入力に、いま届いている音の大きさ。開いていないか、まだ何も届いていなければ `None`。
+    ///
+    /// # Errors
+    ///
+    /// 書き手と重なって読めず、前に読めた値もないとき。
+    pub fn level(&mut self) -> Result<Option<Level>, Missing> {
+        let Some(intake) = self
+            .intake
+            .as_mut()
+            .filter(|intake| intake.stream.is_some())
+        else {
+            return Ok(None);
+        };
+        let reading = intake.meter.read(&intake.link.level, intake.document)?;
+        Ok(reading.map(Reading::master))
     }
 
     /// 刻みと、計画を送る前に: 入力が届いていたら、エンジンに頼む。使えなくなっていたら、録音に言う。

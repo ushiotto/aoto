@@ -99,6 +99,12 @@ export const STEPPED: Readonly<Record<SentCommand["type"], "steps" | "playback" 
   clip_set_loop_enabled: "once",
   clip_set_sound: "steps",
   follow_set_seed: "playback",
+  // エンベロープは、まだ画面からは送らない (src/cliOnly.ts)。線の点を続けて動かすときのまとめ方は、画面を作るとき (#50 の C) に選ぶ。
+  envelope_set: "once",
+  envelope_clear: "once",
+  envelope_set_point: "once",
+  envelope_move_point: "once",
+  envelope_remove_point: "once",
   scene_add: "once",
   scene_launch: "playback",
   clip_set: "once",

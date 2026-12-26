@@ -2,7 +2,8 @@
 import { expect, test } from "vitest";
 import { view } from "../test/fixtures";
 import type { Request, View } from "../types";
-import { INITIAL_SESSION, sessionReducer, statusLine, statusText, type SessionState } from "./session";
+import { INITIAL_SESSION, sessionReducer, type SessionState } from "./session";
+import { statusLine, statusText } from "./report";
 
 const DOC = "00000000000000a1.0";
 const NEXT_DOC = "00000000000000a1.1";

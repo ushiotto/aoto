@@ -2,6 +2,7 @@
 // Command の例と合わせて crates/aoto-cli/fixtures/gui-cli-lines.json に書き出す。
 import { PRESETS } from "./cliPresets";
 import { RECORDING } from "./cliRecording";
+import { ENVELOPE_EXAMPLES } from "./envelopeExamples";
 import { CLIP_EXAMPLES } from "./clipExamples";
 import type { ScreenTarget } from "../logic/mapTargets";
 import type { AssetSource, Command, Request } from "../types";
@@ -201,4 +202,5 @@ export const GROUPED_EXAMPLES: Command[] = [
   ...LAUNCH_EXAMPLES,
   ...CLIP_EXAMPLES,
   ...TRANSPORT_EXAMPLES,
+  ...ENVELOPE_EXAMPLES,
 ];

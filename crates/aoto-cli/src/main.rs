@@ -38,6 +38,9 @@ mod parity;
         DEVICE は、トラックのチェーンの中の番号 (ノートのデバイス、音源、エフェクトの順) か id:<n>。\n\
         デバイスのパラメータの一覧と範囲は `aoto device-set-param --help` と、show の \"parameters\"。\n\n\
         show とコマンドの結果の \"cut_clips\" は、音が鳴りきる前に頭へ戻るオーディオクリップ (なければ、出ない)。\n\
+        クリップを別のトラックへ移した・写した結果の \"dropped_envelopes\" は、先がそこになくて置いてきたエンベロープ。\n\
+        --live の結果の \"driven\" は、鳴っているクリップのエンベロープが動かしている値。そのあいだは、つまみの値 (\"stored\")\n\
+        を変えても聞こえず、クリップが止まるか替わると、つまみの値に戻る。\n\
         show とコマンドの結果の \"document\" は、文書の名前 (--expected-document に書ける)。\n\
         プロジェクトファイル (--project) の名前が表すのは、ファイルの場所だけ: その場所のファイルが別のプロジェクトに\n\
         置き換えられたことは、名前からは分からない (--live の名前は、新規・開くのたびに替わる)。\n\n\
@@ -130,8 +133,11 @@ enum TakeAction {
     },
     /// (--live のみ) 録音を終える。動いている曲では、次の起動の境界まで録る。クリップになる (か、ならずにテイクとして残る)
     /// まで待って、結果を書き出す: "take" の "fate" が placed (クリップになった)・kept (テイクだけが残った。"why" に理由)・
-    /// nothing (何も録らなかった)
-    RecordStop,
+    /// nothing (何も録らなかった)。テイクの名前を書けば、終えるのはその録音だけ (もう終わって、別の録音が進んでいたら断る)
+    RecordStop {
+        /// 終える録音のテイクの名前 (record-start が返す "recording" の "take")。書かなければ、いま進んでいる録音
+        take: Option<String>,
+    },
     /// (--live のみ) 録音 1 つの、いまを表示する (状態は変えない): 進んでいれば "recording"、終わっていれば "take" に結果。
     /// 覚えているのは、最近の 16 個だけ
     TakeStatus {
@@ -180,8 +186,8 @@ enum PresetAction {
     /// 入っているデバイス。壊れたもの・新しい aoto のものも、そういうものとして並ぶ
     PresetList,
     /// プリセットを当てる (Undo 1 回で戻る)。チェーンのプリセットは、チェーンを置き換える (音源のあるものは、音源のあるトラックにだけ)。
-    /// デバイスのプリセットは、置ける部分の末尾に挿す。音源のプリセットは、いまの音源の設定を変える。抜けたデバイスへの MIDI の割り当ては、
-    /// 一緒に外れる
+    /// デバイスのプリセットは、置ける部分の末尾に挿す。音源のプリセットは、いまの音源の設定を変える。抜けたデバイスへの MIDI の割り当てと、
+    /// そのデバイスを動かすクリップのエンベロープは、一緒に消える (エンベロープの数は、"presets" の "done" の `envelopes_removed`)
     PresetLoad {
         /// 名前 (preset-list の "name")
         name: String,
@@ -690,6 +696,7 @@ fn run_in(
         let shown = Shown {
             playhead: aoto_ipc::Playhead::of(&answer.project, &answer.runtime, None),
             reductions: Vec::new(),
+            dropped_envelopes: answer.dropped_envelopes,
             view: ProjectView {
                 revision: answer.revision,
                 project: answer.project,
@@ -750,11 +757,7 @@ fn run_in(
             samples: sounds.states(),
         })?);
     }
-    let cut_clips = aoto_core::cut_clips(&shown.view.project);
-    Ok(serde_json::to_string_pretty(&Answered {
-        shown,
-        cut_clips,
-    })?)
+    Ok(serde_json::to_string_pretty(&Answered::of(shown))?)
 }
 
 /// コマンドと `show` の結果。
@@ -765,6 +768,21 @@ struct Answered {
     /// 音が鳴りきる前に、頭へ戻るオーディオクリップ。
     #[serde(skip_serializing_if = "Vec::is_empty")]
     cut_clips: Vec<aoto_core::CutClip>,
+    /// 鳴らすことになっているクリップのエンベロープが動かす値と、そのあいだ聞こえない、つまみの値。
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    driven: Vec<aoto_core::DrivenValue>,
+}
+
+impl Answered {
+    fn of(shown: Shown) -> Self {
+        let cut_clips = aoto_core::cut_clips(&shown.view.project);
+        let driven = aoto_core::driven_values(&shown.view.project, shown.playhead.sounding());
+        Self {
+            shown,
+            cut_clips,
+            driven,
+        }
+    }
 }
 
 /// 書き出しの結果。
@@ -833,7 +851,10 @@ impl TakeAction {
                 },
                 expected,
             },
-            TakeAction::RecordStop => Request::RecordStop { expected },
+            TakeAction::RecordStop { take } => Request::RecordStop {
+                take: take.clone(),
+                expected,
+            },
             TakeAction::TakeStatus { take } => Request::TakeStatus { take: take.clone() },
             TakeAction::TakeList => Request::TakeList,
             TakeAction::TakeRecover { take, track, scene } => Request::TakeRecover {
@@ -2103,6 +2124,7 @@ mod tests {
         Answer {
             playhead: aoto_ipc::Playhead::AT_START,
             reductions: Vec::new(),
+            dropped_envelopes: Vec::new(),
             view: aoto_app::execute_on_file(project, &Request::Show).expect("load"),
             path: Some(project.to_owned()),
             dirty: false,
@@ -2573,6 +2595,7 @@ mod tests {
             Answer {
                 playhead: aoto_ipc::Playhead::AT_START,
                 reductions: Vec::new(),
+                dropped_envelopes: Vec::new(),
                 view: session.view(),
                 path: None,
                 dirty: false,

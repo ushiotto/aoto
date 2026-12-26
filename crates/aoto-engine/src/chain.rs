@@ -84,10 +84,11 @@ mod saturator;
 use std::cell::Cell;
 
 use aoto_core::{
-    Device, DeviceId, DeviceKind, DeviceSettings, Distortion, Filter, Host, ParamId, ParamValue,
-    SampleRate, Smoothing, TrackId, MAX_EFFECTS_PER_TRACK,
+    Automated, Automation, Device, DeviceId, DeviceKind, DeviceSettings, Distortion, Filter, Host,
+    ParamId, ParamValue, SampleRate, Smoothing, TrackId, MAX_EFFECTS_PER_TRACK,
 };
 
+use crate::envelope::{Cursor, Drive, Motion, Pace, Reading, Score};
 use crate::route::{slowest_device, Cue, EdgePlan, Route, SWITCH};
 use crate::stream::Flow;
 
@@ -247,6 +248,8 @@ pub(crate) struct Around<'a> {
     pub(crate) cues: &'a [Cue],
     /// 通す音の先頭が、鍵の置き場の何フレームめか。
     pub(crate) at: usize,
+    /// トラックのエンベロープ。マスターにはない。
+    pub(crate) drive: Option<Drive<'a>>,
 }
 
 impl Around<'_> {
@@ -334,6 +337,36 @@ impl Smoothed {
         self.step = (f64::from(target) - self.current) / f64::from(frames);
         self.target = target;
         self.left = frames;
+    }
+
+    /// これからの `frames` フレームで、動いている目標 ([`Self::chase`]) に追いつく。
+    pub(crate) const fn hurry(&mut self, frames: u32) {
+        self.left = frames;
+    }
+
+    /// 動いている目標 `target` を、1 フレームぶん追う (エンベロープの値)。追いついているあいだは、いつも `target` ちょうど。
+    /// 途中なら、残りのフレームで割ったぶんだけ、目盛りの上で寄る。どのフレームでも、`pace` より速くは動かない: 目標が逃げれば、
+    /// 着くのが遅れる。
+    pub(crate) fn chase(&mut self, target: f32, pace: &Pace) {
+        let next = (pace.ramp > 0).then(|| pace.toward(self.current, target.into(), self.left));
+        let Some(next) = next.flatten() else {
+            self.snap(target);
+            return;
+        };
+        self.current = next;
+        self.left = self.left.saturating_sub(1).max(1);
+        self.target = target;
+        self.step = 0.0;
+    }
+
+    /// 追うのをやめて、`target` へ `frames` フレームかけて向かう。
+    pub(crate) fn release(&mut self, target: f32, frames: u32) {
+        let from = self.current;
+        self.snap(target);
+        if from.to_bits() != self.current.to_bits() && frames > 0 {
+            self.step = (self.current - from) / f64::from(frames);
+            (self.current, self.left) = (from, frames);
+        }
     }
 
     /// いますぐ、向かっている目標値にする。
@@ -945,11 +978,92 @@ impl Unit {
     }
 }
 
+/// デバイスのどこで、値が効くか: そこまでの、デバイスの中での遅れ。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Acts {
+    /// 入口か、下げる量を決めるところ。鍵を待つデバイスでは、待ったあと。
+    Inside,
+    /// サチュレーターの歪ませるところ: 前後の補間フィルターの真ん中。
+    Between,
+    /// 出口。
+    Outside,
+}
+
+impl Acts {
+    const ALL: [Self; 3] = [Self::Inside, Self::Between, Self::Outside];
+
+    pub(crate) const fn of(param: ParamId) -> Self {
+        match param {
+            ParamId::SatDriveDb | ParamId::SatShape => Self::Between,
+            ParamId::SatOutputDb
+            | ParamId::SatMix
+            | ParamId::CompMakeupDb
+            | ParamId::CompMix
+            | ParamId::LimInputDb
+            | ParamId::LimCeilingDb
+            | ParamId::LimReleaseMs => Self::Outside,
+            _ => Self::Inside,
+        }
+    }
+
+    /// 遅れが `delay` の、`kind` のデバイスでの遅れ。
+    pub(crate) fn late(self, kind: DeviceKind, delay: u32, rate: SampleRate) -> u32 {
+        let own = latency(kind, rate).get();
+        let waits = delay.saturating_sub(own);
+        match self {
+            Self::Inside => waits,
+            Self::Between => waits + own / 2,
+            Self::Outside => waits + own,
+        }
+    }
+}
+
+/// エンベロープが動かすパラメータ 1 つ。
+#[derive(Debug, Clone, Copy)]
+struct Wire {
+    param: ParamId,
+    /// [`DeviceKind::params`] の中の番号。
+    index: usize,
+    acts: Acts,
+    /// 追う速さ。
+    pace: Pace,
+    /// デバイスが、いまの値を設定 ([`DevicePlan::settings`]) から読むか: 途中の値がないもの。
+    settled: bool,
+    cursor: Cursor,
+}
+
+impl Wire {
+    fn new(id: DeviceId, index: usize, param: ParamId, rate: SampleRate) -> Self {
+        let target = Automated::DeviceParam { device: id, param };
+        let pace = Pace::of(target, rate);
+        Self {
+            param,
+            index,
+            acts: Acts::of(param),
+            pace,
+            settled: pace.ramp == 0 || param.descriptor().automation != Automation::Linear,
+            cursor: Cursor::new(target),
+        }
+    }
+}
+
 /// デバイス 1 つぶんの置き場。
 #[derive(Debug)]
 struct DeviceSlot {
-    /// この置き場のデバイスと、その目標値。
+    /// この置き場のデバイスと、いまの設定: エンベロープが動かしている値のほかは、つまみの値 ([`Self::stored`])。
     plan: DevicePlan,
+    /// つまみの値。
+    stored: DeviceSettings,
+    /// ここまでのデバイスの遅れの和。
+    late: u32,
+    /// エンベロープが動かすパラメータ。
+    wires: Box<[Wire]>,
+    /// 値の効くところ ([`Acts::ALL`] の順) ごとの、時計を読むところ。音の遅れと一緒に動くので、エンベロープがなくても進める。
+    readings: [Reading; 3],
+    /// まっさらに戻してから通したフレーム数: まだ音の届いていないあいだは、時計をそれより前まで読まない。
+    heard: u32,
+    /// まだ何も通していないか。最初の値は、つながずに効く。
+    fresh: bool,
     /// パラメータの値 ([`DeviceKind::params`] の順)。途中の値がないパラメータ (選択肢) のところは使わない。
     values: Box<[Smoothed]>,
     /// 効いている割合。1 で効ききっている、0 でバイパスしきっている。
@@ -976,11 +1090,36 @@ struct DeviceSlot {
 }
 
 impl DeviceSlot {
-    /// `plan` のデバイスの、まっさらな置き場。値は、どれも目標値。確保する (制御側で呼ぶ)。
-    fn new(plan: DevicePlan, tanks: &mut Tanks, rate: SampleRate) -> Self {
+    /// `plan` のデバイスの、まっさらな置き場。値は、どれも目標値。`late` は、ここまでのデバイスの遅れの和、`driven` は、
+    /// エンベロープが動かす先。確保する (制御側で呼ぶ)。
+    fn new(
+        plan: DevicePlan,
+        late: u32,
+        driven: &[Automated],
+        tanks: &mut Tanks,
+        rate: SampleRate,
+    ) -> Self {
         let kind = plan.settings.kind();
+        // 並べ替えの前と後の同じリミッターは、値も線もそろえる ([`ceiling::renew`])。前の並びはいまの計画の線を知らないので、
+        // いつも全部を持つ。
+        let all = kind == DeviceKind::Limiter;
+        let params = kind.params().iter().enumerate();
+        let wires = params.filter(|(_, param)| {
+            let own = Automated::DeviceParam {
+                device: plan.id,
+                param: **param,
+            };
+            all || driven.contains(&own)
+        });
+        let wires = wires.map(|(index, param)| Wire::new(plan.id, index, *param, rate));
         let mut slot = Self {
             plan,
+            stored: plan.settings,
+            late,
+            wires: wires.collect(),
+            readings: [Reading::at(0); 3],
+            heard: 0,
+            fresh: true,
             values: vec![Smoothed::IDLE; kind.params().len()].into_boxed_slice(),
             gate: Smoothed::IDLE,
             unit: Unit::new(&plan, tanks, rate),
@@ -1008,16 +1147,32 @@ impl DeviceSlot {
             self.passed = u32::MAX;
         }
         self.gate.snap(self.plan.gate());
+        for wire in &mut self.wires {
+            wire.cursor.reset();
+        }
+        self.plan.settings = self.stored;
+        (self.heard, self.fresh) = (0, true);
         self.arrive();
         self.tune(rate);
     }
 
-    /// 途中の値を持つパラメータの、目標値と動く時間 (と、その値の置き場)。
+    /// エンベロープが、いま動かしている値があるか。
+    fn is_driven(&self) -> bool {
+        self.wires.iter().any(|wire| wire.cursor.is_driven())
+    }
+
+    /// 途中の値を持つパラメータの、目標値と動く時間 (と、その値の置き場)。エンベロープが動かしている値は、除く。
     fn targets(&mut self) -> impl Iterator<Item = (&mut Smoothed, f32, Smoothing)> {
-        let settings = self.plan.settings;
+        let settings = self.stored;
         let params = settings.kind().params().iter();
+        let wires = &self.wires;
+        let driven = move |param: ParamId| {
+            let mut wires = wires.iter();
+            wires.any(|wire| wire.param == param && wire.cursor.is_driven())
+        };
         params
             .zip(&mut self.values)
+            .filter(move |(param, _)| !driven(**param))
             .filter_map(move |(param, value)| {
                 let target = settings.get(*param).and_then(ParamValue::level)?;
                 Some((value, target, param.descriptor().smoothing))
@@ -1078,6 +1233,8 @@ impl DeviceSlot {
         self.presence.snap(0.0);
         self.presence.aim(1.0, SWITCH.frames(rate));
         self.within = self.presence;
+        // 前のデバイスを通ってきた音が、もう鳴っている。
+        self.heard = u32::MAX;
     }
 
     /// 鳴っているチェーンから抜いた。
@@ -1108,6 +1265,7 @@ impl DeviceSlot {
     /// `old` の中身を受け取った。いまの値から、この計画の目標値へ向かう。
     fn go_on_from(&mut self, old: &Self, rate: SampleRate) {
         (self.presence, self.within, self.wait) = (old.presence, old.within, old.wait);
+        self.keep_driving(old);
         #[cfg(debug_assertions)]
         {
             self.passed = old.passed;
@@ -1122,6 +1280,115 @@ impl DeviceSlot {
             self.wait = self.plan.delay.saturating_sub(waited);
             self.unit.settle_delay();
         }
+    }
+
+    /// `old` のエンベロープの続きを読む。動かしている値は、そのまま。
+    fn keep_driving(&mut self, old: &Self) {
+        (self.heard, self.fresh, self.readings) = (old.heard, old.fresh, old.readings);
+        for wire in &mut self.wires {
+            let mut same = old.wires.iter();
+            let Some(before) = same.find(|before| before.param == wire.param) else {
+                continue;
+            };
+            wire.cursor = before.cursor;
+            if let Some(value) = old.plan.settings.get(wire.param) {
+                if wire.settled && wire.cursor.is_driven() {
+                    // 範囲の中の値しか、入っていない。
+                    drop(self.plan.settings.set(wire.param, value));
+                }
+            }
+        }
+    }
+
+    /// 時計を読むところを、いまの計画の遅れへ向かわせる。
+    fn aim_readings(&mut self, rate: SampleRate) {
+        let (delay, kind) = (self.plan.delay, self.plan.settings.kind());
+        for (reading, acts) in self.readings.iter_mut().zip(Acts::ALL) {
+            let late = self.late + acts.late(kind, delay, rate);
+            if self.fresh {
+                *reading = Reading::at(late);
+            } else {
+                reading.aim(late);
+            }
+        }
+    }
+
+    /// エンベロープを読まずに `frames` フレーム通した。時計を読むところは、読んだのと同じだけ進む。
+    fn skip(&mut self, frames: usize, rate: SampleRate) {
+        if self.leaving || frames == 0 {
+            return;
+        }
+        self.aim_readings(rate);
+        for reading in &mut self.readings {
+            reading.skip(frames, SWITCH.frames(rate));
+        }
+        let frames = u32::try_from(frames).unwrap_or(u32::MAX);
+        self.heard = self.heard.saturating_add(frames);
+        self.fresh = false;
+    }
+
+    /// 1 フレームぶん、エンベロープの値を読み、向かう途中の値を進める。`at` は、いま書いている音の何フレームめか。
+    /// 計算を作り直すことになれば真。`shut` なら (バイパスしきっている)、つながない。
+    fn drive(&mut self, around: &Around<'_>, at: usize, rate: SampleRate, shut: bool) -> bool {
+        let mut changed = false;
+        let mut driven = 0u64;
+        self.aim_readings(rate);
+        let frames = SWITCH.frames(rate);
+        let places = self.readings.each_mut().map(|reading| {
+            let moved = reading.step(frames);
+            (reading.now(), moved)
+        });
+        let settings = &mut self.plan.settings;
+        for wire in &mut self.wires {
+            let [inside, between, outside] = places;
+            let (late, moved) = match wire.acts {
+                Acts::Inside => inside,
+                Acts::Between => between,
+                Acts::Outside => outside,
+            };
+            let motion = wire.cursor.read(around.drive, at, late.min(self.heard));
+            let value = self.values.get_mut(wire.index);
+            let (now, jumps) = match motion {
+                Motion::Still => continue,
+                Motion::Free => (self.stored.get(wire.param), false),
+                Motion::At { value, jumps } => (Some(value), jumps || moved),
+            };
+            let Some(now) = now else { continue };
+            if wire.settled && settings.get(wire.param) != Some(now) {
+                drop(settings.set(wire.param, now));
+                changed = true;
+            }
+            let Some((value, level)) = value.zip(now.level()) else {
+                continue;
+            };
+            if motion == Motion::Free {
+                value.release(level, if shut { 0 } else { wire.pace.ramp });
+                changed = true;
+                continue;
+            }
+            driven |= 1 << wire.index;
+            let before = value.current();
+            if shut || self.fresh {
+                value.snap(level);
+            } else {
+                if jumps {
+                    value.hurry(wire.pace.ramp);
+                }
+                value.chase(level, &wire.pace);
+            }
+            changed |= value.current().to_bits() != before.to_bits();
+        }
+        for (index, value) in self.values.iter_mut().enumerate() {
+            if driven >> index & 1 == 0 && value.ramping() {
+                value.advance();
+                changed = true;
+            }
+        }
+        self.heard = self.heard.saturating_add(1);
+        if std::mem::take(&mut self.fresh) && changed {
+            self.unit.clear();
+        }
+        changed
     }
 
     /// いまの値から、計画の目標値へ向かう。
@@ -1144,7 +1411,8 @@ impl DeviceSlot {
 
     /// 音の変わる途中か。抜いているデバイスでは、つなぎ終わるまで。
     fn moving(&self) -> bool {
-        self.joining() || (!self.leaving && (self.ramping() || self.unit.gliding()))
+        self.joining()
+            || (!self.leaving && (self.ramping() || self.unit.gliding() || self.is_driven()))
     }
 
     /// [`Unit::reach`]。抜ききったデバイスは、素通し。
@@ -1247,6 +1515,14 @@ impl DeviceSlot {
     }
 
     fn run(&mut self, around: Around<'_>, rate: SampleRate, buf: &mut [Frame]) {
+        // 抜いているデバイスの値は、抜いたときのまま。
+        if !self.leaving {
+            if !self.wires.is_empty() && (around.drive.is_some() || self.is_driven()) {
+                self.run_driven(around, rate, buf);
+                return;
+            }
+            self.skip(buf.len(), rate);
+        }
         // 値が向かっている途中は、1 フレームずつ。着いたら、残りをまとめて。
         let mut done = 0;
         while self.ramping() {
@@ -1261,6 +1537,43 @@ impl DeviceSlot {
         if let Some(rest) = buf.get_mut(done..) {
             let gate = self.gate.current();
             self.unit.run(around.later(done), &self.plan, gate, rest);
+        }
+    }
+}
+
+impl DeviceSlot {
+    /// [`run`](Self::run) の、エンベロープが動かすデバイスのとき。値の変わらないフレームは、まとめて通す。
+    fn run_driven(&mut self, around: Around<'_>, rate: SampleRate, buf: &mut [Frame]) {
+        let mut done = 0;
+        for at in 0..buf.len() {
+            let turning = self.gate.ramping();
+            if turning {
+                self.shape(around, buf, done..at);
+                done = at;
+                self.gate.advance();
+            }
+            let shut = self.is_shut();
+            if turning && shut {
+                self.arrive();
+                self.unit.shut();
+            }
+            // 計算は、ここではまだ前の値のもの。
+            if self.drive(&around, around.at + at, rate, shut) || turning {
+                self.shape(around, buf, done..at);
+                done = at;
+                self.tune(rate);
+            }
+        }
+        let end = buf.len();
+        self.shape(around, buf, done..end);
+    }
+
+    /// `buf` の `range` を、いまの計算で通す。
+    fn shape(&mut self, around: Around<'_>, buf: &mut [Frame], range: std::ops::Range<usize>) {
+        let gate = self.gate.current();
+        let around = around.later(range.start);
+        if let Some(buf) = buf.get_mut(range).filter(|buf| !buf.is_empty()) {
+            self.unit.run(around, &self.plan, gate, buf);
         }
     }
 }
@@ -1350,19 +1663,46 @@ pub(crate) struct Chain {
     pub(crate) route: Route,
 }
 
+#[cfg(test)]
+impl Chain {
+    /// 余韻が終わったか、休んでいるデバイスがあるか。
+    pub(crate) fn is_quiet(&self) -> bool {
+        !self.live || self.slots.iter().any(|slot| slot.resting)
+    }
+
+    /// デバイス `id` の `param` の、いまの値。
+    pub(crate) fn value(&self, id: DeviceId, param: ParamId) -> Option<f64> {
+        let slot = self.slots.iter().find(|slot| slot.plan.id == id)?;
+        let kind = slot.plan.settings.kind();
+        let index = kind.params().iter().position(|own| *own == param)?;
+        let settled = slot.plan.settings.get(param)?.number();
+        let mut wires = slot.wires.iter();
+        if wires.any(|wire| wire.param == param && wire.settled) {
+            return settled.map(f64::from);
+        }
+        slot.values.get(index).map(Smoothed::current)
+    }
+}
+
 impl Chain {
     /// `effects` ([`MAX_EFFECTS`] 個まで) の、まっさらな置き場。確保する (制御側で呼ぶ)。
     pub(crate) fn new(
         host: Host<TrackId>,
         effects: &[DevicePlan],
         edges: &[EdgePlan],
+        driven: &[Automated],
         tanks: &mut Tanks,
         rate: SampleRate,
     ) -> Self {
         let effects = effects.iter().take(MAX_EFFECTS);
         // 抜いている途中のデバイスのぶんも、先に確保しておく。
         let mut slots = Vec::with_capacity(MAX_SLOTS);
-        slots.extend(effects.map(|plan| DeviceSlot::new(*plan, tanks, rate)));
+        let mut late = 0;
+        slots.extend(effects.map(|plan| {
+            let slot = DeviceSlot::new(*plan, late, driven, tanks, rate);
+            late += plan.delay;
+            slot
+        }));
         Self {
             host,
             rate,
@@ -1652,10 +1992,12 @@ impl Chain {
             if !slot.is_gone() {
                 let shut = slot.is_shut();
                 slot.unit.rest(frames, shut);
+                slot.skip(frames, self.rate);
                 #[cfg(debug_assertions)]
                 slot.count(frames);
             }
         }
+        self.route.rest(frames);
     }
 
     /// `buf` を、エフェクトに順に通す。
@@ -1677,7 +2019,9 @@ impl Chain {
     fn cross(&mut self, around: Around<'_>, buf: &mut [Frame]) -> usize {
         let mut done = 0;
         loop {
-            let piece = if self.ceiling_moves() { 1 } else { PIECE };
+            // 天井をエンベロープが動かすかもしれないなら、どのフレームで動き出すかは、通してみるまで分からない。
+            let moves = around.drive.is_some() || self.ceiling_moves();
+            let piece = if moves { 1 } else { PIECE };
             let sounding = self.layers.iter().filter(|layer| layer.sounds());
             let left = sounding.map(Layer::left).min();
             let left = left.and_then(|left| usize::try_from(left).ok());
@@ -1828,18 +2172,21 @@ struct Rack {
     cues: Vec<Cue>,
     /// ノートを加工するデバイスの状態 (トラックの並び順)。
     flows: Vec<Flow>,
+    /// エンベロープの時計 (トラックの並び順)。
+    scores: Vec<Score>,
 }
 
-/// 受け渡しする置き場: エフェクト、鍵、ノートの加工。
-pub(crate) type Housing = (Vec<Chain>, Vec<Cue>, Vec<Flow>);
+/// 受け渡しする置き場: エフェクト、鍵、ノートの加工、エンベロープの時計。
+pub(crate) type Housing = (Vec<Chain>, Vec<Cue>, Vec<Flow>, Vec<Score>);
 
 impl Racks {
-    pub(crate) const fn new(chains: Vec<Chain>, cues: Vec<Cue>, flows: Vec<Flow>) -> Self {
+    pub(crate) fn new((chains, cues, flows, scores): Housing) -> Self {
         Self(Cell::new(Rack {
             fresh: true,
             chains,
             cues,
             flows,
+            scores,
         }))
     }
 
@@ -1851,9 +2198,10 @@ impl Racks {
             chains: Vec::new(),
             cues: Vec::new(),
             flows: Vec::new(),
+            scores: Vec::new(),
         });
         if rack.fresh {
-            Some((rack.chains, rack.cues, rack.flows))
+            Some((rack.chains, rack.cues, rack.flows, rack.scores))
         } else {
             self.0.set(rack);
             None
@@ -1861,12 +2209,13 @@ impl Racks {
     }
 
     /// 使い終わった置き場を、計画に預ける ([`Racks::take`] のあとに 1 度だけ)。解放は、計画を解放する側がする。
-    pub(crate) fn give_back(&self, (chains, cues, flows): Housing) {
+    pub(crate) fn give_back(&self, (chains, cues, flows, scores): Housing) {
         self.0.set(Rack {
             fresh: false,
             chains,
             cues,
             flows,
+            scores,
         });
     }
 }
@@ -2048,6 +2397,7 @@ mod tests {
             tables,
             cues: &[],
             at: 0,
+            drive: None,
         }
     }
 
@@ -2057,6 +2407,7 @@ mod tests {
             Self {
                 chain: Chain::new(
                     Host::Track(id::<TrackId>(1)),
+                    &[],
                     &[],
                     &[],
                     &mut Tanks::default(),
@@ -2086,7 +2437,7 @@ mod tests {
                 })
                 .collect();
             let host = self.chain.host();
-            let mut next = Chain::new(host, &effects, &[], &mut self.tanks, self.rate);
+            let mut next = Chain::new(host, &effects, &[], &[], &mut self.tanks, self.rate);
             next.follow(&mut self.chain, |_| None, |_| None);
             next.wake();
             self.chain = next;

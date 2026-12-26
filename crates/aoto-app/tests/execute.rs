@@ -545,7 +545,7 @@ fn expected_of(request: &Request) -> Expected {
         | Request::AssetLocate { expected, .. }
         | Request::AssetPurge { expected }
         | Request::RecordStart { expected, .. }
-        | Request::RecordStop { expected }
+        | Request::RecordStop { expected, .. }
         | Request::TakeRecover { expected, .. }
         | Request::TakeDiscard { expected, .. }
         | Request::PresetSave { expected, .. }
@@ -593,7 +593,7 @@ fn expecting(request: &Request, expected: Expected) -> Request {
         | Request::AssetLocate { expected: slot, .. }
         | Request::AssetPurge { expected: slot }
         | Request::RecordStart { expected: slot, .. }
-        | Request::RecordStop { expected: slot }
+        | Request::RecordStop { expected: slot, .. }
         | Request::TakeRecover { expected: slot, .. }
         | Request::TakeDiscard { expected: slot, .. }
         | Request::PresetSave { expected: slot, .. }
@@ -1529,7 +1529,7 @@ proptest! {
                     }
                     Error::NoSuchJob => FailureKind::NoSuchJob,
                     Error::NotArmed { .. } => FailureKind::NotArmed,
-                    Error::NotRecording => FailureKind::NotRecording,
+                    Error::NotRecording | Error::OtherRecording { .. } => FailureKind::NotRecording,
                     Error::UnknownTake { .. }
                     | Error::Take(aoto_file::takes::TakeError::NoSuchTake { .. }) => {
                         FailureKind::NoSuchTake

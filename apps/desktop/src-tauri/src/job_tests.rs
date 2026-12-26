@@ -188,8 +188,9 @@ fn progress_is_told_when_it_changes_and_again_from_time_to_time_until_the_end() 
     let mut feed = Feed::default();
     let mut next = |now: Option<Job>, reaches: bool| {
         let mut told = None;
-        let sent = feed.tell(now, |change| {
-            told = Some(change.job);
+        let running = now.is_some();
+        let sent = feed.tell(now, running, |job| {
+            told = Some(job);
             if reaches {
                 Ok(())
             } else {

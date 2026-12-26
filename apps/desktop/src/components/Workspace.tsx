@@ -1,10 +1,11 @@
 import type { Session } from "../hooks/useSession";
+import { useMeterFeed } from "../hooks/useMeters";
 import type { View } from "../types";
 import { Desk } from "./Desk";
+import { Footer } from "./Footer";
 import { Mappings } from "./Mappings";
 import { Overlays } from "./Overlays";
 import { Preferences } from "./Preferences";
-import { StatusBar } from "./StatusBar";
 import { TopBar } from "./TopBar";
 import { Transport } from "./Transport";
 
@@ -14,18 +15,19 @@ interface Props {
 }
 
 /**
- * 1 つの文書の画面: 上の帯、トランスポートの帯、トラックとシーンのマス目、ピアノロール (その右に、開いていればデバイスチェーン)、下の帯。その上に重ねて、ダイアログ
- * (窓を閉じる確認、保存の競合、前の起動が残した作業、ショートカットの一覧、音声ファイルの一覧)。ダイアログが出ているあいだ、うしろの画面は操作できない (`inert`)。
+ * 1 つの文書の画面: 上の帯、トランスポートの帯、トラックとシーンのマス目、ピアノロール (その右に、開いていればデバイスチェーン)、録音の帯 (録っているか、結果があるとき)、下の帯。その上に重ねて、ダイアログ
+ * (窓を閉じる確認、保存の競合、前の起動が残した作業、ショートカットの一覧、音声ファイルの一覧、テイクの一覧)。ダイアログが出ているあいだ、うしろの画面は操作できない (`inert`)。
  */
 export function Workspace({ view, session }: Props) {
-  const { run, runFile, sound: audio } = session;
+  const { run, runFile, sound: audio, takes } = session;
+  const meters = useMeterFeed();
   return (
     <>
       <div className="app" inert={session.modal}>
         <TopBar view={view} run={run} runFile={runFile} />
         <Transport view={view} run={run} />
 
-        <Desk view={view} session={session} />
+        <Desk view={view} session={session} meters={meters} />
 
         {session.preferences && (
           <Preferences
@@ -33,6 +35,9 @@ export function Workspace({ view, session }: Props) {
             audio={session.audio}
             setAudio={audio.set}
             restartAudio={audio.restart}
+            showTakes={() => {
+              takes.show(true);
+            }}
             send={audio.send}
             close={() => {
               audio.show(false);
@@ -40,16 +45,7 @@ export function Workspace({ view, session }: Props) {
           />
         )}
 
-        <StatusBar
-          status={session}
-          audio={session.audio}
-          preferences={session.preferences}
-          showPreferences={audio.show}
-          showShortcuts={session.showShortcuts}
-          showRecovery={session.recoveries.open}
-          showAssets={session.assets.show}
-          cancelJob={session.cancelJob}
-        />
+        <Footer view={view} session={session} meters={meters} />
       </div>
       <Overlays session={session} />
     </>

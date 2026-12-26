@@ -48,6 +48,8 @@
 | `v20-notes.aoto` | 同じ `aoto` で `notes.sh` を実行。ノートを加工するデバイスが、いまのチェーンにも、履歴 (足す・消す・値・動かす・バイパス・トラックごと消す。Undo・Redo の両方) にも入っている。版 20 より前には、この見本はない |
 | `v21-early.aoto` / `v21-history.aoto` / `v21-mixer.aoto` / `v21-transport.aoto` / `v21-devices.aoto` / `v21-launch.aoto` / `v21-assets.aoto` / `v21-routing.aoto` / `v21-follow.aoto` / `v21-sampler.aoto` / `v21-echoes.aoto` / `v21-dynamics.aoto` / `v21-mapping.aoto` / `v21-clips.aoto` / `v21-master.aoto` / `v21-moves.aoto` / `v21-notes.aoto` | 版 21 (オーディオトラックを、録音待ちにできる) にした最初の `aoto` で、同じスクリプトを実行。版 20 の見本とは、版の番号しか違わない (`tests/arm.rs`) |
 | `v21-arm.aoto` | 同じ `aoto` で `arm.sh` を実行。アームしたオーディオトラックが、いまの状態にも、Undo と Redo (アームする・外す・トラックごと消す) にも入っている。版 21 より前には、この見本はない |
+| `v22-early.aoto` / `v22-history.aoto` / `v22-mixer.aoto` / `v22-transport.aoto` / `v22-devices.aoto` / `v22-launch.aoto` / `v22-assets.aoto` / `v22-routing.aoto` / `v22-follow.aoto` / `v22-sampler.aoto` / `v22-echoes.aoto` / `v22-dynamics.aoto` / `v22-mapping.aoto` / `v22-clips.aoto` / `v22-master.aoto` / `v22-moves.aoto` / `v22-notes.aoto` / `v22-arm.aoto` | 版 22 (クリップがエンベロープを持てる) にした最初の `aoto` で、同じスクリプトを実行。版 21 の見本とは、版の番号しか違わない (`tests/envelopes.rs`) |
+| `v22-envelopes.aoto` | 同じ `aoto` で `envelopes.sh` を実行。エンベロープが、いまのクリップにも、履歴 (置く・点を足す・動かす・消す・丸ごと消す、先のデバイス・センド・トラックごと消す。Undo・Redo の両方) にも入っている。版 22 より前には、この見本はない |
 
 版 2 までのスクリプトには、`tempo-set` のあとに `scene-launch` (early は `1`、history は `3`) の行があった。
 版 3 からは、プロジェクトファイルに対する起動は断られる (ファイルは何が鳴っているかを持たない) ので、その行は外してある。

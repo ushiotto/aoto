@@ -93,7 +93,7 @@ fn expected_of(request: &Request) -> Expected {
         | Request::AssetLocate { expected, .. }
         | Request::AssetPurge { expected }
         | Request::RecordStart { expected, .. }
-        | Request::RecordStop { expected }
+        | Request::RecordStop { expected, .. }
         | Request::TakeRecover { expected, .. }
         | Request::TakeDiscard { expected, .. }
         | Request::PresetSave { expected, .. }

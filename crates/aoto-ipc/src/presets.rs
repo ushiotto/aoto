@@ -81,6 +81,10 @@ pub enum PresetDone {
         name: String,
         /// 保存したときに、入れなかった鍵がある。要るなら `device-set-key` で付ける。
         key_left_out: bool,
+        /// 抜いたデバイスと一緒に、クリップから消えたエンベロープの数。Undo で戻る。0 なら、項目ごと出ない。
+        #[serde(default, skip_serializing_if = "is_zero")]
+        #[cfg_attr(feature = "ts", ts(as = "Option<u32>", optional))]
+        envelopes_removed: u32,
     },
     Renamed {
         from: String,

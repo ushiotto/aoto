@@ -1115,6 +1115,7 @@ fn valid_clip() -> impl Strategy<Value = Clip> {
                     length_beats,
                     launch,
                     content: ClipContent::Notes(notes.into()),
+                    envelopes: Vec::new(),
                 })
         },
     )

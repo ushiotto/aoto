@@ -82,6 +82,10 @@ pub struct Meters {
     pub master: Meter,
     /// すべてのコンプレッサーとリミッターが、いま下げている量。
     pub reductions: Vec<Reduction>,
+    /// 録音の入力に届いている音 (録るチャンネルだけ。モノラルなら左だけ)。入力が届いているあいだだけあり、なければ項目ごと出ない。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub input: Option<Meter>,
 }
 
 impl Meter {
@@ -111,6 +115,7 @@ impl Meters {
         meter: impl Fn(TrackId) -> Meter,
         master: Meter,
         reduction: impl Fn(DeviceId) -> (f32, u32),
+        input: Option<Meter>,
     ) -> Self {
         let tracks = project.tracks.iter().map(|track| TrackMeter {
             id: track.id,
@@ -120,6 +125,7 @@ impl Meters {
             tracks: tracks.collect(),
             master,
             reductions: Reduction::all(project, reduction),
+            input,
         }
     }
 }

@@ -4,7 +4,7 @@ import { indicatorText, isSilent, stateText } from "../logic/audioText";
 import { tooltipOf } from "../logic/keyHelp";
 import { currentNotice } from "../logic/protection";
 import { recoveryMark } from "../logic/recoveryDialog";
-import { statusLine, statusText, type SessionState } from "../logic/session";
+import { statusLine, statusText, type SessionState } from "../logic/report";
 import type { JobId } from "../types";
 import { JobProgress } from "./JobProgress";
 import { OpButton } from "./OpButton";

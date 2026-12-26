@@ -230,10 +230,13 @@ impl<S: Sink> Recorder<S> {
         self.outcome.as_ref()
     }
 
-    /// 書いたフレーム数 (届いたと確かめたもの)。
+    /// 書いたフレーム数 (届いたと確かめたもの)。終わったあとも、その録音のもの。
     #[must_use]
     pub fn durable(&self) -> u64 {
-        self.sink.durable()
+        match &self.outcome {
+            Some(Outcome::Take(taken)) => taken.frames,
+            _ => self.sink.durable(),
+        }
     }
 
     /// 入力の列に、いま何も届いていないか。

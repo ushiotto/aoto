@@ -4,9 +4,9 @@ import { cycle, focusOf, seenFrom, targetsOn } from "../logic/keyFocus";
 import { resolve } from "../logic/keymap";
 import type { KeyState, UiOp } from "../logic/keyPress";
 import type { FileAction } from "../logic/fileRequests";
-import type { Lifted } from "../logic/clipMoves";
 import type { Slot } from "../logic/slots";
 import { showKeptFocus } from "./useFocusKeeper";
+import { useHeldKey } from "./useHeldKey";
 import { KEY_TARGETS } from "./useKeyTarget";
 
 /** キーの操作が動かすもの。どれも、画面のボタンが使うのと同じ口。 */
@@ -17,7 +17,7 @@ interface Wiring extends KeyState {
   run: (action: Action) => void;
   runFile: (action: FileAction) => void;
   select: (at: Slot) => void;
-  lift: (lifted: Lifted) => void;
+  lift: (lifted: Extract<UiOp, { type: "lift" }>["lifted"]) => void;
   showPreferences: (open: boolean) => void;
   showShortcuts: (open: boolean) => void;
 }
@@ -73,7 +73,13 @@ export function useKeyboard(wiring: Wiring): void {
     }
   };
 
+  const { down, up } = useHeldKey();
+
   const onKey = useEffectEvent((event: KeyboardEvent) => {
+    if (!down(event)) {
+      event.preventDefault();
+      return;
+    }
     if (event.key === "Alt") KEY_TARGETS.option(true);
     showKeptFocus();
     const path = seenFrom(event.target instanceof Element ? event.target : null);
@@ -91,6 +97,7 @@ export function useKeyboard(wiring: Wiring): void {
     // Option は操作のキーではない (`chordOf`)。押しているあいだだけ、途中のドラッグが、移すを写すに替える。
     const onKeyUp = (event: KeyboardEvent) => {
       if (event.key === "Alt") KEY_TARGETS.option(false);
+      if (!up(event)) event.preventDefault();
     };
     window.addEventListener("keydown", onKey);
     window.addEventListener("keyup", onKeyUp);
@@ -98,5 +105,5 @@ export function useKeyboard(wiring: Wiring): void {
       window.removeEventListener("keydown", onKey);
       window.removeEventListener("keyup", onKeyUp);
     };
-  }, []);
+  }, [up]);
 }

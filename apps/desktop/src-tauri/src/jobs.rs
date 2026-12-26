@@ -12,13 +12,15 @@ use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use aoto_app::{App, LibraryHome, Load, SampleLoader, Work, Worker, SAMPLE_BUDGET_BYTES};
-use aoto_ipc::{Job, JobChange, JobEnd, JobId, Request, View};
+use aoto_ipc::{JobEnd, JobId, Request, View};
 use tauri::{Emitter, Manager};
 
 use super::{notify_window, report, AppState};
 
-/// 進んでいる仕事が変わったことを、画面に知らせるイベントの名前 ([`JobChange`])。
+/// 進んでいる仕事が変わったことを、画面に知らせるイベントの名前 ([`aoto_ipc::JobChange`])。
 pub const JOB_CHANGED: &str = "job_changed";
+/// 録音が変わったことを画面に知らせるイベントの名前 ([`aoto_ipc::RecordingChange`])。
+pub const RECORDING_CHANGED: &str = "recording_changed";
 /// 画面が始めた仕事が終わったことを、画面に知らせるイベントの名前 ([`JobEnd`])。
 pub const JOB_ENDED: &str = "job_ended";
 
@@ -213,25 +215,26 @@ pub fn keep_loading(handle: tauri::AppHandle, loads: Receiver<Load>) {
     });
 }
 
-/// 画面に最後に知らせた仕事。変わったときと、進んでいるあいだは [`REPEAT`] ごとに知らせる。
+/// 画面に最後に知らせたこと (仕事か、録音)。変わったときと、進んでいるあいだは [`REPEAT`] ごとに知らせる。
 /// 知らせられなかったものは、知らせたことにしない: 終わったことも、届くまで [`REPEAT`] ごとに知らせ直す。
 #[derive(Default)]
-pub struct Feed {
-    sent: Option<Job>,
+pub struct Feed<T> {
+    sent: T,
     /// 前の知らせが、出せなかった。
     owed: bool,
     since: u32,
 }
 
-impl Feed {
-    /// 知らせることがあれば、`send` で知らせる。返すのは、知らせられなかった理由。
+impl<T: PartialEq + Clone> Feed<T> {
+    /// `now` に知らせることがあれば、`send` で知らせる。`running` は、進んでいるものがあるか。返すのは、知らせられなかった理由。
     pub fn tell<E>(
         &mut self,
-        now: Option<Job>,
-        send: impl FnOnce(JobChange) -> Result<(), E>,
+        now: T,
+        running: bool,
+        send: impl FnOnce(T) -> Result<(), E>,
     ) -> Result<(), E> {
         self.since = self.since.saturating_add(1);
-        let repeating = self.owed || (now.is_some() && now == self.sent);
+        let repeating = self.owed || (running && now == self.sent);
         let due = if repeating {
             self.since >= REPEAT
         } else {
@@ -241,7 +244,7 @@ impl Feed {
             return Ok(());
         }
         self.since = 0;
-        let told = send(JobChange { job: now.clone() });
+        let told = send(now.clone());
         self.owed = told.is_err();
         if told.is_ok() {
             self.sent = now;

@@ -129,7 +129,8 @@ pub(crate) struct PresetReady {
     pub(crate) preset: Preset,
     /// 要る音。プロジェクトのフォルダに、もう置いてある。参照を足さずに手放せば、取り下げられる。
     pub(crate) sound: Option<(AssetSource, Placed<Disk>)>,
-    pub(crate) report: PresetReport,
+    /// ライブラリのフォルダ。
+    pub(crate) folder: String,
 }
 
 /// プリセット `name` を読み、要る音を `folder` (プロジェクトのアセットのフォルダ) に置く。
@@ -149,14 +150,10 @@ pub(crate) fn fetch(
         }
         None => None,
     };
-    let loaded = PresetDone::Loaded {
-        name: name.to_owned(),
-        key_left_out: key_left_out(&preset),
-    };
     Ok(PresetReady {
         preset,
         sound,
-        report: done(&library, loaded),
+        folder: shown(&library),
     })
 }
 
@@ -172,7 +169,7 @@ fn done(library: &Library, done: PresetDone) -> PresetReport {
     }
 }
 
-fn key_left_out(preset: &Preset) -> bool {
+pub(crate) fn key_left_out(preset: &Preset) -> bool {
     preset.devices().iter().any(|own| own.key_left_out)
 }
 
@@ -196,6 +193,12 @@ fn entry(entry: Entry) -> PresetEntry {
         sound: (preset.as_ref().and_then(Preset::sound)).map(|sound| sound.name.clone()),
         problem,
     }
+}
+
+/// クリップのエンベロープの数。
+pub(crate) fn envelopes(project: &Project) -> usize {
+    let clips = project.tracks.iter().flat_map(|track| &track.clips);
+    clips.flatten().map(|clip| clip.envelopes.len()).sum()
 }
 
 /// チェーンの持ち主と、いまのデバイス。

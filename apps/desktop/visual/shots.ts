@@ -3,6 +3,7 @@
 import { CARRY_SHOTS } from "./carryShots";
 import { DIALOG_SHOTS } from "./dialogShots";
 import { PANEL_SHOTS } from "./panelShots";
+import { RECORDING_SHOTS } from "./recordingShots";
 import { FOLLOW_SHOT } from "./followShot";
 import { SAMPLER_SHOTS } from "./samplerShots";
 import { AUDIO_SCRIPTS } from "./scripts/audio";
@@ -41,7 +42,7 @@ export interface Shot {
   scrolled?: true;
   /**
    * 文書の台本 (visual/scripts/dialogs.ts) から始め、順にボタンを押す。`script` は使わない。`shows` は、押したあとに
-   * 出ているはずのダイアログの名前 (出ていないはずなら null)。`slot` は、左上から矢印で選ぶスロット (起動しないで開く)。
+   * 出ているはずのダイアログの名前 (出ていないはずなら null)。`slot` は、先に、左上から矢印で選ぶスロット (起動しないで開く)。
    */
   dialogs?: {
     script: keyof typeof DIALOG_SCRIPTS;
@@ -53,7 +54,12 @@ export interface Shot {
    * 音声の設定の欄を開き、順に操作する。`audio` は音声の台本の名前 (visual/scripts/audio.ts) で、
    * `learning` なら、割り当ての面で「割り当てる」を押しておく (何も送らない)。`acts` の 1 つ 1 つが、その台本の 1 手を送る。
    */
-  preferences?: { audio: keyof typeof AUDIO_SCRIPTS; face?: "MIDI" | "Map"; learning?: true; acts: PreferenceAct[] };
+  preferences?: {
+    audio: keyof typeof AUDIO_SCRIPTS;
+    face?: "MIDI" | "Map" | "Input";
+    learning?: true;
+    acts: PreferenceAct[];
+  };
 }
 
 /** その状態の台本と、音声の台本の手。 */
@@ -215,4 +221,5 @@ export const SHOTS: Shot[] = [
   ...PANEL_SHOTS,
   ...DIALOG_SHOTS,
   ...SAMPLER_SHOTS,
+  ...RECORDING_SHOTS,
 ];

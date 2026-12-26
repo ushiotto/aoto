@@ -32,9 +32,11 @@
 //!
 //! 鳴っていなかったトラックの値は、向かう途中なしで効く (鳴り始めが、前の値から滑ってこない)。
 
-use aoto_core::{MixParam, SampleRate, Smoothing};
+use aoto_core::{Automated, MixParam, SampleRate, Smoothing};
 
 use crate::chain::{db_to_gain, Frame, Smoothed};
+use crate::envelope::{Cursor, Drive, Motion, Pace, Reading};
+use crate::route::SWITCH;
 
 /// 門 (ミュートとソロ) が開く・閉じるのにかかる時間。
 const GATE: Smoothing = Smoothing::Ramp { ms: 5 };
@@ -59,7 +61,7 @@ fn balance(pan: f64) -> Frame {
 }
 
 /// トラック 1 つの、ストリップの値。
-#[derive(Clone, Copy)]
+#[derive(Debug, Clone, Copy)]
 pub(crate) struct Strip {
     volume_db: Smoothed,
     pan: Smoothed,
@@ -69,6 +71,90 @@ pub(crate) struct Strip {
     gains: Frame,
     /// 値が入っているか。鳴っていないトラックでは偽。
     live: bool,
+    /// エンベロープを読むところ (音量、パン)。
+    faders: [Cursor; 2],
+    /// 鳴り始めてから通したフレーム数と、まだ何も通していないか ([`crate::chain`] のデバイスの置き場と同じ)。
+    heard: u32,
+    fresh: bool,
+    /// 時計を読むところ。
+    reading: Reading,
+}
+
+/// ストリップとセンドが、エンベロープを読むときに見るもの。
+#[derive(Clone, Copy)]
+pub(crate) struct Mix<'a> {
+    pub(crate) drive: Option<Drive<'a>>,
+    /// つまみの値。
+    pub(crate) plan: &'a StripPlan,
+    pub(crate) rate: SampleRate,
+    pub(crate) paces: &'a Paces,
+}
+
+/// ストリップとセンドの値を追う速さ (サンプルレートで決まる)。
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Paces {
+    volume_db: Pace,
+    pan: Pace,
+}
+
+impl Paces {
+    pub(crate) fn new(rate: SampleRate) -> Self {
+        let of = |param| Pace::of(Automated::TrackMix { param }, rate);
+        Self {
+            volume_db: of(MixParam::VolumeDb),
+            pan: of(MixParam::Pan),
+        }
+    }
+
+    /// センドの量を追う速さ。
+    pub(crate) const fn level_db(&self) -> &Pace {
+        &self.volume_db
+    }
+}
+
+#[cfg(test)]
+impl Strip {
+    pub(crate) const fn value(&self, param: MixParam) -> f64 {
+        match param {
+            MixParam::VolumeDb => self.volume_db.current(),
+            MixParam::Pan => self.pan.current(),
+        }
+    }
+}
+
+impl Mix<'_> {
+    /// ストリップの音量かパンを動かすエンベロープがあるか。
+    fn moves_strip(&self) -> bool {
+        self.drive.is_some_and(|drive| drive.lanes.moves_strip())
+    }
+}
+
+/// 数の値 `value` 1 つを、エンベロープ `cursor` の 1 フレームぶん動かす。`stored` は、つまみの値。
+pub(crate) fn step(
+    value: &mut Smoothed,
+    cursor: &mut Cursor,
+    (drive, at, late): (Option<Drive<'_>>, usize, u32),
+    (stored, moved, fresh): (f32, bool, bool),
+    pace: &Pace,
+) {
+    match cursor.read(drive, at, late) {
+        Motion::Still => value.advance(),
+        Motion::Free => {
+            value.release(stored, pace.ramp);
+            value.advance();
+        }
+        Motion::At { value: now, jumps } => {
+            let now = now.number().unwrap_or(stored);
+            if fresh {
+                value.snap(now);
+                return;
+            }
+            if jumps || moved {
+                value.hurry(pace.ramp);
+            }
+            value.chase(now, pace);
+        }
+    }
 }
 
 impl Strip {
@@ -78,6 +164,17 @@ impl Strip {
         gate: Smoothed::IDLE,
         gains: [0.0; 2],
         live: false,
+        faders: [
+            Cursor::new(Automated::TrackMix {
+                param: MixParam::VolumeDb,
+            }),
+            Cursor::new(Automated::TrackMix {
+                param: MixParam::Pan,
+            }),
+        ],
+        heard: 0,
+        fresh: true,
+        reading: Reading::at(0),
     };
 
     /// 鳴り終わった。次に鳴るときは、そのときの値から始まる。
@@ -89,22 +186,109 @@ impl Strip {
     pub(crate) fn settle(&mut self, plan: &StripPlan, rate: SampleRate) {
         let gate = if plan.audible { 1.0 } else { 0.0 };
         if self.live {
-            self.volume_db
-                .aim(plan.volume_db, frames(MixParam::VolumeDb, rate));
-            self.pan.aim(plan.pan, frames(MixParam::Pan, rate));
+            // エンベロープが動かしている値は、つまみでは動かない。
+            let [volume, side] = &self.faders;
+            if !volume.is_driven() {
+                self.volume_db
+                    .aim(plan.volume_db, frames(MixParam::VolumeDb, rate));
+            }
+            if !side.is_driven() {
+                self.pan.aim(plan.pan, frames(MixParam::Pan, rate));
+            }
             self.gate.aim(gate, GATE.frames(rate));
         } else {
             self.volume_db.snap(plan.volume_db);
             self.pan.snap(plan.pan);
             self.gate.snap(gate);
             self.live = true;
+            self.faders.iter_mut().for_each(Cursor::reset);
+            (self.heard, self.fresh) = (0, true);
         }
         self.tune();
     }
 
     /// 向かう途中の値があるか。なければ、無音を通しても、何も変わらない。
     pub(crate) const fn ramping(&self) -> bool {
-        self.volume_db.ramping() || self.pan.ramping() || self.gate.ramping()
+        let [volume, pan] = &self.faders;
+        self.volume_db.ramping()
+            || self.pan.ramping()
+            || self.gate.ramping()
+            || volume.is_driven()
+            || pan.is_driven()
+    }
+
+    /// 主な出力のほかの道が持つ、自分のフェーダー: 音の遅れが出力と違うので、同じ線を別の時刻に読む。センド (`send`) の門は、
+    /// いつも開いている。
+    pub(crate) fn own_fader(mut self, send: bool, reading: Reading, heard: u32) -> Self {
+        (self.reading, self.heard) = (reading, heard);
+        if send {
+            self.gate.snap(1.0);
+        }
+        self.tune();
+        self
+    }
+
+    /// いまの左右の音量。
+    pub(crate) const fn gains(&self) -> Frame {
+        self.gains
+    }
+
+    /// 時計を読むところを、`late` フレーム前へ向かわせる。
+    const fn aim(&mut self, late: u32) {
+        if self.fresh {
+            self.reading = Reading::at(late);
+        } else {
+            self.reading.aim(late);
+        }
+    }
+
+    /// エンベロープを読まずに `frames` フレーム通した。時計を読むところは、読んだのと同じだけ進む。
+    pub(crate) fn skip(&mut self, frames: usize, late: u32, rate: SampleRate) {
+        if frames == 0 {
+            return;
+        }
+        self.aim(late);
+        self.reading.skip(frames, SWITCH.frames(rate));
+        self.heard = (self.heard).saturating_add(u32::try_from(frames).unwrap_or(u32::MAX));
+        self.fresh = false;
+    }
+
+    /// 1 フレーム進める。エンベロープの値は、`late` フレーム前の時計で読む。
+    pub(crate) fn drive(&mut self, mix: &Mix<'_>, at: usize, late: u32) {
+        self.aim(late);
+        let moved = self.reading.step(SWITCH.frames(mix.rate));
+        let from = (mix.drive, at, self.reading.now().min(self.heard));
+        let before = [self.volume_db, self.pan, self.gate].map(|own| own.current().to_bits());
+        let [volume, pan] = &mut self.faders;
+        let own = (mix.plan.volume_db, moved, self.fresh);
+        step(&mut self.volume_db, volume, from, own, &mix.paces.volume_db);
+        let own = (mix.plan.pan, moved, self.fresh);
+        step(&mut self.pan, pan, from, own, &mix.paces.pan);
+        self.gate.advance();
+        self.heard = self.heard.saturating_add(1);
+        self.fresh = false;
+        let after = [self.volume_db, self.pan, self.gate].map(|own| own.current().to_bits());
+        if before != after {
+            self.tune();
+        }
+    }
+
+    /// エンベロープを読むか (読んだ値が、まだ残っているか)。
+    pub(crate) fn follows(&self, mix: &Mix<'_>) -> bool {
+        mix.moves_strip() || self.faders.iter().any(Cursor::is_driven)
+    }
+
+    /// [`process`](Self::process) と同じだが、エンベロープがあれば、`late` フレーム前の時計で読んでかける。
+    pub(crate) fn process_with(&mut self, mix: &Mix<'_>, late: u32, buf: &mut [Frame]) {
+        if !self.follows(mix) {
+            self.skip(buf.len(), late, mix.rate);
+            self.process(buf);
+            return;
+        }
+        for (at, frame) in buf.iter_mut().enumerate() {
+            self.drive(mix, at, late);
+            scale(frame, self.gains);
+        }
     }
 
     fn tune(&mut self) {

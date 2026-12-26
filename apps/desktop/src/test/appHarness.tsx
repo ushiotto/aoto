@@ -6,10 +6,9 @@ import { expect, vi } from "vitest";
 import * as api from "../api";
 import { App } from "../App";
 import type { AudioReport, AudioStatus, Job, JobEnd, Meters, Protection, Refusal, Request, View } from "../types";
+import { advance, answerTo, app, isRead, isRefusal, type Answer, type Answering } from "./appRole";
 import { audioReport, view } from "./fixtures";
 import { subscribed } from "./leaks";
-import { midiStatus } from "./midiFixtures";
-import { outlineOf } from "./samplerFixture";
 
 /** テストの文書 (fixtures の `view()` の `document`) と、その次の文書 (新規・開くのあと)。 */
 export const DOC = "00000000000000a1.0";
@@ -24,34 +23,6 @@ export const live = (command: string, revision = 0, gesture?: string, document =
 /** 依頼に付く前提。 */
 export const seen = (revision = 0, document = DOC) => ({ expected_document: document, expected_revision: revision });
 
-/** 依頼への答え: 変わるところだけを書いた表示か、断り。 */
-type Answer = Partial<View> | Refusal;
-type Answering = (request: Request, current: View) => Answer;
-
-/** アプリ役の状態。 */
-const app: { current: View; audio: AudioReport; answering: Answering; unlisted: Refusal | null } = {
-  current: view(),
-  audio: audioReport(),
-  answering: () => ({}),
-  unlisted: null,
-};
-
-/** 読むだけの依頼 (何も変えない)。 */
-const isRead = (request: Request) =>
-  request.op === "show" ||
-  request.op === "midi_status" ||
-  request.op === "audio_status" ||
-  request.op === "audio_devices" ||
-  request.op === "sample_outline";
-
-const isRefusal = (answer: Answer): answer is Refusal => "kind" in answer;
-
-/** 通し番号を 1 進めて、いまの状態を置き換える (何かを変えうる依頼が通った)。 */
-function advance(change: Partial<View>): View {
-  app.current = { ...app.current, ...change, sequence: String(BigInt(app.current.sequence) + 1n) };
-  return app.current;
-}
-
 /**
  * アプリ役を `initial` の状態から始める。読むだけの依頼にはいまの状態を返す。ほかの依頼は、{@link answering} で決めた
  * とおりに答える (決めていなければ、中身を変えずに通す)。通るたびに、本物と同じく通し番号が 1 進む。
@@ -61,29 +32,8 @@ export function serve(initial = view(), audio = audioReport()) {
   app.audio = audio;
   app.answering = () => ({});
   app.unlisted = null;
-  vi.mocked(api.execute).mockImplementation((request) => {
-    if (request.op === "show") return Promise.resolve({ ok: true, view: app.current });
-    // 音声の状態と一覧は、いまの表示に添えて返す (通し番号は進まない)。本物と同じく、一覧は `audio_devices` にだけ付く。
-    if (request.op === "audio_status")
-      return Promise.resolve({ ok: true, view: { ...app.current, audio: { status: app.audio.status } } });
-    if (request.op === "midi_status") {
-      const { status } = app.audio;
-      return Promise.resolve({ ok: true, view: { ...app.current, audio: { status, midi: midiStatus() } } });
-    }
-    if (request.op === "audio_devices") {
-      return Promise.resolve(
-        app.unlisted === null
-          ? { ok: true, view: { ...app.current, audio: app.audio } }
-          : { ok: false, refusal: app.unlisted },
-      );
-    }
-    if (request.op === "sample_outline") return Promise.resolve(outlineOf(app.current, request.asset));
-    const answer = app.answering(request, app.current);
-    if (isRefusal(answer)) return Promise.resolve({ ok: false, refusal: answer });
-    // 調べるだけの依頼は、通し番号を進めない。
-    if (request.op === "asset_verify") return Promise.resolve({ ok: true, view: { ...app.current, ...answer } });
-    return Promise.resolve({ ok: true, view: advance(answer) });
-  });
+  app.takes = { takes: [], unreadable: [], bytes: 0 };
+  vi.mocked(api.execute).mockImplementation((request) => Promise.resolve(answerTo(request)));
   vi.mocked(api.onExternalChange).mockImplementation(subscribed("onExternalChange"));
   vi.mocked(api.onAudioChanged).mockImplementation(subscribed("onAudioChanged"));
   vi.mocked(api.onMidiChanged).mockImplementation(subscribed("onMidiChanged"));
@@ -92,6 +42,7 @@ export function serve(initial = view(), audio = audioReport()) {
   vi.mocked(api.onCloseRequested).mockImplementation(subscribed("onCloseRequested"));
   vi.mocked(api.onProtectionChanged).mockImplementation(subscribed("onProtectionChanged"));
   vi.mocked(api.onJobChanged).mockImplementation(subscribed("onJobChanged"));
+  vi.mocked(api.onRecordingChanged).mockImplementation(subscribed("onRecordingChanged"));
   vi.mocked(api.onJobEnded).mockImplementation(subscribed("onJobEnded"));
   vi.mocked(api.onSamplesChanged).mockImplementation(subscribed("onSamplesChanged"));
 }

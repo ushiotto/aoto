@@ -33,8 +33,12 @@ import {
 import { isPlace } from "./sampler";
 import { isEmptyFor } from "./slots";
 
+/** エンベロープの Command。どれも、見ていたのと同じクリップのもの (まだ画面からは送らない: src/cliOnly.ts)。 */
+type Lane = Extract<SentCommand, { type: `envelope_${string}` }>;
+const isLane = (command: SentCommand): command is Lane => "target" in command && "scene" in command;
+
 /** `command` が当てにしていることが、送る直前にも成り立つか。種類を足すと、ここに書くまで型が通らない。 */
-function holds(command: SentCommand, between: Between): boolean {
+function holds(command: Exclude<SentCommand, Lane>, between: Between): boolean {
   const { seen, now } = between;
   // 移す・写すは、運ぶクリップが同じで、行き先も見ていたまま (空だったスロットは、まだ空)。
   if ("to_scene" in command) return sameClip(command, between) && sameTarget(command, between);
@@ -151,7 +155,10 @@ export const checkedRequest = (
   base: View,
   gesture?: string,
 ): Request | null =>
-  commands.every((command) => holds(command, { seen: seen.project, now: base.project }))
+  commands.every((command) => {
+    const between = { seen: seen.project, now: base.project };
+    return isLane(command) ? sameClip(command, between) : holds(command, between);
+  })
     ? commandsRequest(commands, believedOf(base), gesture)
     : null;
 
@@ -161,7 +168,7 @@ export type Aim = Aimed<DocumentRequest>;
 
 const ANOTHER_DOCUMENT = "別の文書に替わりました。何も送っていません";
 const ANOTHER_CONTENT = "見ていた音声ファイルが、もう無いか、別の中身に替わっています。一覧から選び直してください";
-const SLOT_TAKEN = "そのスロットは、もう空ではないか、無くなっています。何も取り込んでいません";
+const SLOT_TAKEN = "そのスロットは、もう空ではないか、無くなっています。何もしていません";
 const NO_JOURNAL = "その作業は、もう残っていません";
 
 /** 依頼が指すスロットが、まだ空のスロットか。画面は、いつも ID で指す。 */
@@ -194,8 +201,8 @@ export function objection(aim: Aim, seen: View, now: View): string | null {
     case "recover":
     case "recovery_discard":
       return journalThere(aim.journal, seen, now) ? null : NO_JOURNAL;
-    // 文書そのものと、その音声ファイルすべてについてのもの。録音とテイクは、どれのことかをアプリが確かめる
-    // (進んでいる録音は 1 つだけで、テイクの名前は使い回さない)。プリセットも、当てる先とライブラリの中身は、アプリが確かめる。
+    // 文書そのものと、その音声ファイルすべてについてのもの。テイクの名前は使い回さないので、どれのことかはアプリが確かめる。
+    // プリセットも、当てる先とライブラリの中身は、アプリが確かめる。
     case "new":
     case "open":
     case "save":
@@ -205,7 +212,6 @@ export function objection(aim: Aim, seen: View, now: View): string | null {
     case "asset_purge":
     case "asset_restore":
     case "asset_collect":
-    case "record_stop":
     case "take_discard":
     case "preset_save":
     case "preset_load":

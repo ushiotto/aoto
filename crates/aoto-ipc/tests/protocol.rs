@@ -251,6 +251,7 @@ fn audio_report(full: bool) -> AudioReport {
                 tracks: vec![aoto_ipc::TrackMeter { id: track, meter }],
                 master: meter,
                 reductions: Vec::new(),
+                input: Some(meter),
             }
         }),
         midi: full.then(midi_status),
@@ -436,6 +437,7 @@ fn recordings() -> (Recording, TakeResult, TakeList) {
         gaps: vec![gap],
         xruns: 1,
         trouble: Some(String::new()),
+        silence: Some(String::new()),
         refusal: Some(aoto_ipc::AudioRefusal::precondition()),
     };
     let stored = StoredTake {
@@ -493,6 +495,7 @@ fn samples() -> Vec<String> {
         Response::ok(Answer {
             playhead: aoto_ipc::Playhead::AT_START,
             reductions: Vec::new(),
+            dropped_envelopes: Vec::new(),
             view: Session::default().view(),
             path: path.map(PathBuf::from),
             dirty: path.is_some(),
@@ -529,6 +532,10 @@ fn samples() -> Vec<String> {
         Response::ok(Answer {
             playhead: aoto_ipc::Playhead::AT_START,
             reductions: Vec::new(),
+            dropped_envelopes: vec![serde_json::from_value(serde_json::json!({
+                "clip": 1, "track": 2, "target": { "type": "track_mix", "param": "pan" },
+            }))
+            .expect("a dropped envelope")],
             view: Session::default().view(),
             path: None,
             dirty: false,
@@ -646,7 +653,10 @@ fn samples() -> Vec<String> {
             },
             expected: Expected::NOTHING,
         },
-        Request::RecordStop { expected },
+        Request::RecordStop {
+            take: Some("0123456789abcdef.1".to_owned()),
+            expected,
+        },
         Request::TakeStatus {
             take: String::new(),
         },
@@ -793,7 +803,7 @@ fn bindings_dir() -> PathBuf {
 /// 応答に添える再生位置 (`Answer::playhead`)、
 /// 応答に並ぶ、前の起動が残した作業 (`Answer::recovery`)、守りの状態 (`Answer::protection`)、取り戻した結果 (`Answer::recovered`)、
 /// 音声の依頼への答えと、その断りの種類。
-const WIRE_ROOTS: [&str; 19] = [
+const WIRE_ROOTS: [&str; 20] = [
     "Request",
     "ProjectView",
     "Playhead",
@@ -813,6 +823,7 @@ const WIRE_ROOTS: [&str; 19] = [
     "TakeResult",
     "TakeList",
     "PresetReport",
+    "DroppedEnvelope",
 ];
 
 /// ソケットを渡る型の名前。[`WIRE_ROOTS`] と、そこから `import` をたどって届く型すべて (名前の順)。

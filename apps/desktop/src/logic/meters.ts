@@ -14,9 +14,14 @@ export interface Bars {
   over: boolean;
   /** その、0 dB を超えたサンプルの数。 */
   samplesOver: number;
+  /** 大きいほうのピークの、読む値 (`-6 dB`、`無音`)。 */
+  level: string;
 }
 
-export const SILENT: Bars = { peak: [0, 0], rms: [0, 0], over: false, samplesOver: 0 };
+/** 大きいほうのピークの、棒の長さ。 */
+export const loudestOf = ({ peak }: Bars): number => Math.max(...peak);
+
+export const SILENT: Bars = { peak: [0, 0], rms: [0, 0], over: false, samplesOver: 0, level: "無音" };
 
 /** dBFS の大きさの、棒の長さ (0 から 100)。無音 (null) は 0。 */
 export function lengthOf(db: number | null): number {
@@ -25,22 +30,34 @@ export function lengthOf(db: number | null): number {
   return Math.round(Math.min(1, Math.max(0, share)) * 100);
 }
 
-function barsOf({ peak_db: [left, right], rms_db: [rmsLeft, rmsRight], samples_over_0db: samples }: Meter): Bars {
+const levelText = (peaks: Meter["peak_db"]): string => {
+  const loudest = Math.max(...peaks.map((db) => db ?? -Infinity));
+  // 整数に丸める。棒より粗いので、これだけのために描き直すことは、ほとんどない。
+  return Number.isFinite(loudest) ? `${Math.round(loudest)} dB` : "無音";
+};
+
+function barsOf({ peak_db: peaks, rms_db: [rmsLeft, rmsRight], samples_over_0db: samples }: Meter): Bars {
+  const [left, right] = peaks;
   return {
     peak: [lengthOf(left), lengthOf(right)],
     rms: [lengthOf(rmsLeft), lengthOf(rmsRight)],
     over: (left ?? 0) > 0 || (right ?? 0) > 0,
     samplesOver: samples,
+    level: levelText(peaks),
   };
 }
 
 const same = (a: Bars, b: Bars) =>
   a.over === b.over &&
   a.samplesOver === b.samplesOver &&
+  a.level === b.level &&
   [0, 1].every((side) => a.peak[side] === b.peak[side] && a.rms[side] === b.rms[side]);
 
-/** 画面に出ているメーター。マスターの鍵は "master"。 */
-export type Shown = ReadonlyMap<TrackId | "master", Bars>;
+/** どこの音か: トラック、マスター、録音の入力。 */
+export type MeterSource = TrackId | "master" | "input";
+
+/** 画面に出ているメーター。 */
+export type Shown = ReadonlyMap<MeterSource, Bars>;
 
 /** 下げている量の棒の、端から端まで (dB)。 */
 const REDUCTION_DB = 24;
@@ -67,13 +84,15 @@ export const reductionBar = (db: number) => ({
  * 動いていないメーターは、描き直されない。
  */
 export function show(before: Shown, meters: Meters): Shown {
-  const next = new Map<TrackId | "master", Bars>();
-  const put = (key: TrackId | "master", meter: Meter) => {
+  const next = new Map<MeterSource, Bars>();
+  const put = (key: MeterSource, meter: Meter) => {
     const bars = barsOf(meter);
     const old = before.get(key) ?? SILENT;
     next.set(key, same(old, bars) ? old : bars);
   };
   for (const { id, meter } of meters.tracks) put(id, meter);
   put("master", meters.master);
+  // 入力を開いているあいだだけ届く。閉じたら、無音に戻る。
+  if (meters.input !== undefined) put("input", meters.input);
   return next;
 }
