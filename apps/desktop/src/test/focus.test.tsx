@@ -1,10 +1,10 @@
-// フォーカスのあった部品が消えても (欄が閉じた、CLI が消した)、フォーカスは画面のどこかの区画に残り、次のキーは何も動かさない。
+// フォーカスのあった部品が消えても (欄が閉じた、CLI が消した)、フォーカスは画面のどこかの区画に残り、次の Enter や Delete は、選んでいないものに当たらない。
 import { act, cleanup, fireEvent, screen } from "@testing-library/react";
 import { beforeEach, expect, test, vi } from "vitest";
 import * as api from "../api";
 import { external, renderApp, requests, serve } from "./appHarness";
 import { CHAIN, openChain, panel, settled } from "./chainHarness";
-import { clip, project, track, view } from "./fixtures";
+import { clip, note, project, track, view } from "./fixtures";
 import { nameOf, SCREENS, STATE } from "./operationScreens";
 
 vi.mock(import("../api"));
@@ -153,4 +153,55 @@ test("a name whose track goes away does not leave the next Backspace to the grid
   await user.keyboard("{Backspace}");
   await settled();
   expect(requests()).toHaveLength(before);
+});
+
+const BEAT = "Drums シーン1 Beat";
+const beatSong = (notes = [note({ id: 200, pitch: 48, start: 1 })]) =>
+  project({ tracks: [track(), { ...DRUMS, clips: [clip({ id: 60, name: "Beat", notes }), null] }] });
+/** フォーカスを置く場所と、それが欄ごと無くなる中身。どれも、終わりには Beat がマス目で選ばれている。 */
+const PANELS = [
+  {
+    what: "a device whose track goes away",
+    reach: async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Bass のデバイスチェーン" }));
+      await settled();
+      return panel().getByRole("button", { name: "Bass 5 Gain" });
+    },
+    gone: project({ tracks: beatSong().tracks.slice(1) }),
+  },
+  {
+    what: "a note whose clip goes away and comes back",
+    reach: () => Promise.resolve(screen.getByRole("button", { name: /拍目のノート/u })),
+    gone: project({ tracks: [track(), { ...DRUMS, clips: [null, null] }] }),
+  },
+];
+test.each(PANELS)("$what does not leave the next Delete to the clip selected in the grid", async ({ reach, gone }) => {
+  serve(view({ project: beatSong() }));
+  const user = await renderApp();
+  fireEvent.click(screen.getByRole("button", { name: BEAT }));
+  await settled();
+  const element = await reach();
+  act(() => {
+    element.focus();
+  });
+  const before = requests().length;
+  for (const [index, now] of [gone, beatSong([])].entries()) {
+    act(() => {
+      external({ project: now, revision: index + 1 }, { op: "show" });
+    });
+    // oxlint-disable-next-line no-await-in-loop -- 1 つずつ、画面に出るのを待つ
+    await settled();
+    expect(document.activeElement).not.toBe(document.body);
+    // oxlint-disable-next-line no-await-in-loop -- 同じ
+    await user.keyboard("{Delete}{Backspace}");
+  }
+  await settled();
+  expect(requests().slice(before)).toEqual([]);
+  // マス目にフォーカスがあれば、同じキーが Beat を消す (選ばれている)。
+  act(() => {
+    screen.getByRole("main").focus();
+  });
+  await user.keyboard("{Delete}");
+  await settled();
+  expect(requests().slice(before)).toMatchObject([{ command: { type: "clip_clear", scene: { clip: 60 } } }]);
 });

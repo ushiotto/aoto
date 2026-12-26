@@ -2,9 +2,8 @@
 // そちらを、ときどき落とす (#153)。だから、残したテストを、その場で落とす (src/test/setup.ts)。
 //
 // 数えるのは、画面のコード (src/ の、テストでないもの) がじかに始めたものだけ。偽の時計 (vi.useFakeTimers) のあいだのタイマーは、
-import { vi } from "vitest";
-
 // 時計を戻すと消えて、次のテストに当たらないので、数えない。
+import { vi } from "vitest";
 
 /** 残っているもの。中身は、何が残ったかと、始めた場所。 */
 const left = new Map<unknown, string>();

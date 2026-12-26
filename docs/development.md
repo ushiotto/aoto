@@ -123,7 +123,7 @@ PR を squash マージした commit の中身 (git の tree) は、PR の `desk
 | いまの値から決まる Command (刻み、裏返し、範囲の両端) は、送る直前の中身から作る。描いたときの値で作って、Undo や CLI の変更を打ち消さない | 型 `ScreenCommand` (入っていないので、`Intent` からしか返せない。`src/logic/action.test.ts`) | 1 |
 | 途中のもの (ドラッグ、打ちかけ、確認) は、付いていたものが消えたら終わり、同じ ID で戻っても続きにならない | `src/hooks/useBound.ts`、`src/test/unfinished.test.tsx` (持つものを足すと、表に足すまで落ちる) | 3 |
 | 文字を打つ欄は `src/components/TextFields.tsx` だけが描く。範囲の欄が送るのは、打った側だけ | lint `aoto/no-raw-input`、`src/logic/draft.test.ts`、`src/test/appDrafts.test.tsx` | 2 |
-| フォーカスのあった部品が消えても、フォーカスは画面に残り、次のキーが選んでいないものを動かさない | `src/test/focus.test.tsx`、`src/test/operations.test.tsx` (どちらも `operationScreens.ts` のすべての画面) | 3 |
+| フォーカスのあった部品が消えても、フォーカスは画面に残り、消えたものに向けた次の Delete や矢印が、ほかのボタン・つまみ・マス目のクリップに当たらない | `src/test/focus.test.tsx`、`src/test/operations.test.tsx` (どちらも `operationScreens.ts` のすべての画面) | 3 |
 | 画面が消えたあとに、タイマー・リスナー・購読を残さない。残したテストが、自分で落ちる | `src/test/leaks.ts` (`setup.ts` がすべてのテストのあとに見る)。待つだけなら `src/hooks/useAfter.ts` | 3 |
 | 入力欄・選択欄にフォーカスがあるあいだは、`typing: true` と書いた操作のキーしか効かない | `src/logic/keymapTyping.test.ts` (表のすべての行) | 3 |
 | 画面の部品が持つ編集中の状態は、文書が替わると消える | 部品はすべて `<Workspace key={view.document}>` の下 (`src/test/scope.test.ts`)、`src/test/appScope.test.tsx` | 2 |

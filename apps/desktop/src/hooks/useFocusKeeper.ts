@@ -1,19 +1,21 @@
 import { useEffect } from "react";
+import { AREA_ATTRIBUTE } from "../logic/keyFocus";
 
 /** フォーカスのあった場所: 内側から、入っていた要素と、その中の何番めにいたか。 */
 interface Place {
-  /** 文字を打つ欄だったか。 */
-  typing: boolean;
+  /** どのキーの効く場所 (src/logic/keyFocus.ts の `keyArea`) だったか。文字を打つ欄では、その場所のキーは効かないので null。 */
+  area: string | null;
   path: readonly { parent: Element; at: number }[];
 }
 
+const areaOf = (element: Element) => element.closest(`[${AREA_ATTRIBUTE}]`)?.getAttribute(AREA_ATTRIBUTE) ?? null;
 const REGIONS = 'section, main, header, [role="alertdialog"]';
 
 export function placeOf(element: Element): Place {
   const path: { parent: Element; at: number }[] = [];
   for (let at = element; at.parentElement !== null; at = at.parentElement)
     path.push({ parent: at.parentElement, at: Array.from(at.parentElement.children).indexOf(at) });
-  return { typing: element.matches("input, textarea"), path };
+  return { area: element.matches("input, textarea") ? null : areaOf(element), path };
 }
 
 /**
@@ -21,13 +23,12 @@ export function placeOf(element: Element): Place {
  * その前、そのうしろを探す。
  *
  * 渡すのは区画だけ。ボタンやつまみには渡さない: 消えたものに向けて打った次のキー (Enter、矢印) が、選んでもいないものを動かす。
- * 文字を打っていたのなら、キーの効く場所 (src/logic/keyFocus.ts) も避ける: 続けて打った Backspace が、マス目のクリップを消す。
+ * 別のキーの効く場所にも渡さない: ノートやデバイスに向けて打った次の Delete が、マス目で選んでいるクリップを消す。どこにいても効くキー
+ * (Space、選んだクリップを起動する Enter など) は、フォーカスがどこにも無いときと同じに効く。
  */
-export function heirOf({ typing, path }: Place): HTMLElement | null {
+export function heirOf({ area, path }: Place): HTMLElement | null {
   const takes = (region: Element) =>
-    region.matches(REGIONS) &&
-    region.closest("[inert]") === null &&
-    !(typing && region.closest("[data-key-area]") !== null);
+    region.matches(REGIONS) && region.closest("[inert]") === null && [null, area].includes(areaOf(region));
   const regionIn = (element: Element | undefined) =>
     element && [element, ...element.querySelectorAll(REGIONS)].find((one) => takes(one));
   for (const { parent, at } of path) {

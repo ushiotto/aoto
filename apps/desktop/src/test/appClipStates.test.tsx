@@ -65,10 +65,11 @@ test("when the panel with the focus goes away, the focus stays on the screen; el
   changed(1, { project: song({}, null) });
   await settled();
   expect(document.activeElement).toBe(screen.getByRole("region", { name: "Loops シーン1 に置く音" }));
-  // 替わりの欄も無ければ、マス目に。
+  // 替わりの欄も無ければ、キーの効かない区画に (マス目に移すと、次の Delete が、選んでいるクリップを消す)。
   changed(2, { project: { ...song(), tracks: [] } });
   await settled();
-  expect(document.activeElement).toBe(screen.getByRole("main"));
+  expect(document.activeElement).not.toBe(document.body);
+  expect(document.activeElement?.closest("[data-key-area]")).toBeNull();
   changed(3, { project: song() });
   const add = screen.getByRole("button", { name: "+ Audio" });
   add.focus();
