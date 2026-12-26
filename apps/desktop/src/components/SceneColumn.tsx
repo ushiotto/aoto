@@ -2,7 +2,7 @@ import { launchScene } from "../logic/trackCommands";
 import type { MeterFeed } from "../hooks/useMeters";
 import type { View } from "../types";
 import type { Action } from "../logic/action";
-import type { HostId } from "../logic/slots";
+import type { HostId, StripFold } from "../logic/session";
 import { mapScene } from "../logic/mapTargets";
 import { MasterStrip } from "./MasterStrip";
 import { OpButton } from "./OpButton";
@@ -12,6 +12,7 @@ interface Props {
   routed: boolean;
   view: View;
   meters: MeterFeed;
+  fold: StripFold;
   /** マスターのデバイスチェーンの欄が開いているか。 */
   chained: boolean;
   run: (action: Action) => void;
@@ -19,7 +20,7 @@ interface Props {
 }
 
 /** 右端の列: シーンをまとめて再生するボタンと、マスター。 */
-export function SceneColumn({ routed, view, meters, chained, run, showChain }: Props) {
+export function SceneColumn({ routed, view, meters, fold, chained, run, showChain }: Props) {
   return (
     <section className="column scenes">
       <div className="head plain">Scenes</div>
@@ -44,6 +45,7 @@ export function SceneColumn({ routed, view, meters, chained, run, showChain }: P
       <MasterStrip
         view={view}
         meters={meters}
+        fold={fold}
         chained={chained}
         run={run}
         toggleChain={() => {

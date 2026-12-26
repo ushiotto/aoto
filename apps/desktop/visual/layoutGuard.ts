@@ -15,7 +15,7 @@ export const LAYOUT_MESSAGE = [
   "  あふれている: 長さの決まらない文字 (名前、CLI の行、エラー) には `min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap` を書き、全文を title に入れる。",
   "    縮んではいけない部品 (ボタン、番号) には `flex: none` を書く。",
   "  見えない・切れている: 部品を `overflow: hidden` の箱からはみ出させない。固定 (position: sticky) した部品の下をくぐる部品には、",
-  "    固定した部品の大きさの `scroll-margin` を付ける (:root の --head-h、--strip-h、--scene-w)。",
+  "    固定した部品の大きさの `scroll-margin` を付ける (:root の --head-h、--strip-h、--strip-folded-h、--scene-w)。",
   "  スクロールが動く: スクロールする領域に `scroll-padding` を書かない (固定した部品にフォーカスが移っただけで領域が動く)。くぐる側に `scroll-margin` を付ける。",
   "  案内が 1 行に収まらない: 下の欄の案内 (.roll-empty) の文を短くする。",
   "  重なっている: 同じ行の部品に、縮む順 (flex) と最小の幅を決める。窓の最小の大きさ (visual/windows.ts) で収まること。",

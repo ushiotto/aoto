@@ -22,6 +22,9 @@ export const FOLLOW_PANEL = ".follow-panel";
 const NOTE = ".roll-grid .note";
 /** 音声の設定の欄の、MIDI の入力の面。 */
 export const MIDI_PANEL = ".midi-inputs";
+/** 帯の音作りのつまみを、たたんでいる画面と、たたむボタン。 */
+const FOLDED = ".desk.folded";
+const FOLD = "トラックの音作りのつまみ";
 /** 音声の設定の欄の、MIDI の割り当ての面。 */
 export const MAP_PANEL = ".mappings";
 
@@ -135,6 +138,7 @@ async function openSession(page: Page, state: Script) {
  * 操作の前に、ショートカットの一覧を閉じ、ピアノロールと音声の設定の欄を開いた状態へ戻す (空のスロットを押すとピアノロールが、
  * 閉じるボタンか下の帯のボタンを押すと音声の設定の欄が閉じる)。デバイスチェーンの欄は閉じておく (visual/mapChain.ts が調べる)。
  * メトロノームの設定とフォローアクションの欄も閉じておく (visual/mapPanels.ts が調べる)。部品を数えたときと同じ並びにする。
+ * 音作りのつまみをたたんでいたら、出す (たたんだままだと、数えたときより部品が少ない)。
  * 何が出ているかは 1 往復で読む (操作のたびに通るので)。
  */
 async function restore(page: Page) {
@@ -150,6 +154,7 @@ async function restore(page: Page) {
       FOLLOW_PANEL,
       MIDI_PANEL,
       MAP_PANEL,
+      FOLDED,
     ],
   );
   if (!hidden.includes("[role=alertdialog]")) {
@@ -165,6 +170,7 @@ async function restore(page: Page) {
   if (!hidden.includes(FOLLOW_PANEL)) await page.getByRole("button", { name: FOLLOW, exact: true }).click();
   if (!hidden.includes(MIDI_PANEL) || !hidden.includes(MAP_PANEL))
     await page.getByRole("button", { name: "Audio", exact: true }).click();
+  if (!hidden.includes(FOLDED)) await page.getByRole("button", { name: FOLD, exact: true }).click();
   if (hidden.includes(".prefs")) await page.getByRole("button", { name: PREFERENCES, exact: true }).click();
 }
 

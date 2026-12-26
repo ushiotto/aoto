@@ -31,7 +31,7 @@ export default defineConfig({
   projects: [
     // アプリの窓の既定の大きさと最小の大きさ (visual/windows.ts)。
     { name: "laptop", ...tour, use: { viewport: DEFAULT_WINDOW } },
-    { name: "small", ...tour, use: { viewport: MIN_WINDOW } },
+    { name: "small", testMatch: ["tour.spec.ts", "fold.spec.ts"], use: { viewport: MIN_WINDOW } },
     // 機能地図: 部品の調査 (組ごとに独立) がすべて終わってから、結果を 1 つの表にして比べる。
     { name: "map-survey", testMatch: "mapSurvey.spec.ts", use: { viewport: DEFAULT_WINDOW } },
     {
