@@ -28,8 +28,7 @@ const handle = (from: Source, kind: string) => {
 };
 
 const kinds = (from: Source) => handlesOf(from, SOUND).map(({ kind }) => kind);
-const reading = (from: Source, kind: string, x = 75, width = 300) =>
-  handleReading(handle(from, kind), from, SOUND, x, width);
+const reading = (from: Source, kind: string, x = 75, width = 300) => handleReading(handle(from, kind), x, width);
 
 test("the outline follows the maxima to the right and the minima back, on a full-scale picture", () => {
   expect(

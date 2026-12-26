@@ -180,18 +180,26 @@ test("a value set while the same dial is held wins, and ends the drag; another d
   const { on, press, move, shown, state } = stage();
   press("a", DRIVE);
   move("a", 0.25);
-  on({ kind: "set", owner: 1007, values: [{ param: "sat_output_db", value: 1 }] });
+  on({ kind: "set", held: { owner: 1007, sound: null }, values: [{ param: "sat_output_db", value: 1 }] });
   expect(state.hand.drag?.grip).toBe("a");
-  on({ kind: "set", owner: 1007, values: [{ param: "sat_drive_db", value: 0 }] });
+  on({ kind: "set", held: { owner: 1007, sound: null }, values: [{ param: "sat_drive_db", value: 0 }] });
   expect(state.hand.drag).toBeNull();
   expect(shown(1007, "sat_drive_db")).toBe(0);
   expect(state.sent.at(-1)?.grip).toBeNull();
 });
 
 test("without a view, or for a device that is not there, nothing happens", () => {
-  expect(step(EMPTY_HAND, { kind: "press", grip: "a", ...DRIVE, pointer: [0] }).hand).toBe(EMPTY_HAND);
+  expect(
+    step(EMPTY_HAND, {
+      kind: "press",
+      grip: "a",
+      held: { owner: DRIVE.owner, sound: null },
+      params: DRIVE.params,
+      pointer: [0],
+    }).hand,
+  ).toBe(EMPTY_HAND);
   const { on, state } = stage();
-  on({ kind: "set", owner: 999, values: [{ param: "gain_db", value: 1 }] });
+  on({ kind: "set", held: { owner: 999, sound: null }, values: [{ param: "gain_db", value: 1 }] });
   expect(state).toMatchObject({ sent: [], hand: { edits: [], drag: null } });
 });
 

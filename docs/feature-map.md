@@ -31,6 +31,7 @@
 | Workspace › TopBar › BarButton | button | `Undo` | クリック | `undo` |
 | Workspace › TopBar › BarButton | button | `Redo` | クリック | `redo` |
 | Workspace › TopBar › AddButton | button | `+ Track` | クリック | `track_add` |
+| Workspace › TopBar › AddButton | button | `+ Audio` | クリック | `audio_track_add` |
 | Workspace › TopBar › BarButton | button | `+ Scene` | クリック | `scene_add` |
 | Workspace › Transport › PlayButtons | button | `再生` | クリック | `transport_start` |
 | Workspace › Transport › PlayButtons | button | `停止` | クリック | `transport_stop` |
@@ -49,9 +50,9 @@
 | Workspace › Desk › SessionGrid › TrackColumn › TrackHead | button | `<track> の名前を変える` | ダブルクリックして入力、Escape | — (画面の中だけ) |
 | Workspace › Desk › SessionGrid › TrackColumn › TrackHead | button | `<track> を消す` | クリックして Yes | `track_remove` |
 | Workspace › Desk › SessionGrid › TrackColumn › TrackHead | button | `<track> を消す` | クリックして No | — (画面の中だけ) |
-| Workspace › Desk › SessionGrid › TrackColumn › Slots | button | `<track> シーン1 <clip>` | クリック | `clip_launch` |
-| Workspace › Desk › SessionGrid › TrackColumn › Slots | button | `<track> シーン2 空` | クリック | `track_stop` `track_stop_now` |
-| Workspace › Desk › SessionGrid › TrackColumn › Slots | button | `<track> シーン2 空` | ダブルクリック | `clip_set` `track_stop` `track_stop_now` |
+| Workspace › Desk › SessionGrid › TrackColumn › Slots › SlotButton | button | `<track> シーン1 <clip>` | クリック | `clip_launch` |
+| Workspace › Desk › SessionGrid › TrackColumn › Slots › SlotButton | button | `<track> シーン2 空` | クリック | `track_stop` `track_stop_now` |
+| Workspace › Desk › SessionGrid › TrackColumn › Slots › SlotButton | button | `<track> シーン2 空` | ダブルクリック | `clip_set` `track_stop` `track_stop_now` |
 | Workspace › Desk › SessionGrid › TrackColumn › TrackStrip › Choice | combobox | `<track> の音源` | 選択 | `device_set_param` |
 | Workspace › Desk › SessionGrid › TrackColumn › TrackStrip | button | `<track> のデバイスチェーン` | クリック | — (画面の中だけ) |
 | Workspace › Desk › SessionGrid › TrackColumn › TrackStrip › DeviceSteppers › Stepper | button | `<track> のGainを下げる` | クリック | `device_set_param` |
@@ -464,11 +465,11 @@
 | Workspace › Desk › TrackPanel › ChainFace › ChainList › DeviceCard › DeviceBody › ParamRows › Row$1 › DeviceDial › ParamDial › Knob | slider | `<track> 14 Limiter Release` | ダブルクリックか Enter で入力、Enter | `device_set_param` |
 | Workspace › Desk › TrackPanel › ChainFace › ChainList › DeviceCard › DeviceBody › ParamRows › Row$1 › DeviceDial › ParamDial › Knob | slider | `<track> 14 Limiter Release` | ⌥ クリック | `device_set_param` |
 | Workspace › Desk › TrackPanel › ChainFace › ChainList › DeviceCard › DeviceBody › SamplerFace | button | `音を選ぶ…` | クリック | — (画面の中だけ) |
-| Workspace › Desk › TrackPanel › ChainFace › ChainList › DeviceCard › DeviceBody › SamplerFace › Waveform › Grip | slider | `<track> 1 Source 始点` | 左右にドラッグ | `device_set_param` |
-| Workspace › Desk › TrackPanel › ChainFace › ChainList › DeviceCard › DeviceBody › SamplerFace › Waveform › Grip | slider | `<track> 1 Source 終点` | 左右にドラッグ | `device_set_param` |
-| Workspace › Desk › TrackPanel › ChainFace › ChainList › DeviceCard › DeviceBody › SamplerFace › Waveform › Grip | slider | `<track> 1 Source ループの始点` | 左右にドラッグ | `device_set_param` |
-| Workspace › Desk › TrackPanel › ChainFace › ChainList › DeviceCard › DeviceBody › SamplerFace › Waveform › Grip | slider | `<track> 1 Source ループの終点` | 左右にドラッグ | `device_set_param` |
-| Workspace › Desk › TrackPanel › ChainFace › ChainList › DeviceCard › DeviceBody › SamplerFace › Waveform › Grip | slider | `<track> 1 Source ループのクロスフェード` | 左右にドラッグ | `device_set_param` |
+| Workspace › Desk › TrackPanel › ChainFace › ChainList › DeviceCard › DeviceBody › SamplerFace › Waveform › WavePlot › Grip | slider | `<track> 1 Source 始点` | 左右にドラッグ | `device_set_param` |
+| Workspace › Desk › TrackPanel › ChainFace › ChainList › DeviceCard › DeviceBody › SamplerFace › Waveform › WavePlot › Grip | slider | `<track> 1 Source 終点` | 左右にドラッグ | `device_set_param` |
+| Workspace › Desk › TrackPanel › ChainFace › ChainList › DeviceCard › DeviceBody › SamplerFace › Waveform › WavePlot › Grip | slider | `<track> 1 Source ループの始点` | 左右にドラッグ | `device_set_param` |
+| Workspace › Desk › TrackPanel › ChainFace › ChainList › DeviceCard › DeviceBody › SamplerFace › Waveform › WavePlot › Grip | slider | `<track> 1 Source ループの終点` | 左右にドラッグ | `device_set_param` |
+| Workspace › Desk › TrackPanel › ChainFace › ChainList › DeviceCard › DeviceBody › SamplerFace › Waveform › WavePlot › Grip | slider | `<track> 1 Source ループのクロスフェード` | 左右にドラッグ | `device_set_param` |
 | Workspace › Desk › TrackPanel › ChainFace › ChainList › DeviceCard › DeviceBody › ParamRows › Row$1 › Selector › Choice | combobox | `<track> 1 Source Instrument` | 選択 | `device_set_param` |
 | Workspace › Desk › TrackPanel › ChainFace › ChainList › DeviceCard › DeviceBody › ParamRows › Row$1 › DeviceDial › ParamDial › Knob | slider | `<track> 1 Source Start` | 左右にドラッグ | `device_set_param` |
 | Workspace › Desk › TrackPanel › ChainFace › ChainList › DeviceCard › DeviceBody › ParamRows › Row$1 › DeviceDial › ParamDial › Knob | slider | `<track> 1 Source Start` | ダブルクリックか Enter で入力、Enter | `device_set_param` |
@@ -509,15 +510,48 @@
 | Workspace › Desk › TrackPanel › ChainFace › ChainList › DeviceCard › DeviceBody › ParamRows › Row$1 › DeviceDial › ParamDial › Knob | slider | `<track> 1 Source Gain` | 左右にドラッグ | `device_set_param` |
 | Workspace › Desk › TrackPanel › ChainFace › ChainList › DeviceCard › DeviceBody › ParamRows › Row$1 › DeviceDial › ParamDial › Knob | slider | `<track> 1 Source Gain` | ダブルクリックか Enter で入力、Enter | `device_set_param` |
 | Workspace › Desk › TrackPanel › ChainFace › ChainList › DeviceCard › DeviceBody › ParamRows › Row$1 › DeviceDial › ParamDial › Knob | slider | `<track> 1 Source Gain` | ⌥ クリック | `device_set_param` |
-| Workspace › Desk › TrackPanel › ChainFace › ChainList › DeviceCard › DeviceBody › SamplerFace › SamplePicker | textbox | `音声ファイルを名前で探す` | クリック | — (画面の中だけ) |
-| Workspace › Desk › TrackPanel › ChainFace › ChainList › DeviceCard › DeviceBody › SamplerFace › SamplePicker | button | `<asset>.wav 2 s · 48 kHz · ステレオ` | クリック | `track_set_sample` |
-| Workspace › Desk › TrackPanel › ChainFace › ChainList › DeviceCard › DeviceBody › SamplerFace › SamplePicker | button | `取り込む…` | クリック | `asset_import` |
-| Workspace › Desk › TrackPanel › ChainFace › ChainList › DeviceCard › DeviceBody › SamplerFace › SamplePicker | button | `一覧…` | クリック | — (画面の中だけ) |
-| Workspace › Desk › TrackPanel › ChainFace › ChainList › DeviceCard › DeviceBody › SamplerFace › SamplePicker | button | `外す` | クリック | `track_clear_sample` |
-| Workspace › Desk › TrackPanel › ChainFace › ChainList › DeviceCard › DeviceBody › SamplerFace › State | button | `探す…` | クリック | `asset_locate` |
-| Workspace › Desk › TrackPanel › ChainFace › ChainList › DeviceCard › DeviceBody › SamplerFace › State | button | `足りないファイル…` | クリック | — (画面の中だけ) |
-| Workspace › Desk › TrackPanel › ChainFace › ChainList › DeviceCard › DeviceBody › SamplerFace › State | button | `確かめ直す` | クリック | `asset_verify` |
-| Workspace › Desk › TrackPanel › ChainFace › ChainList › DeviceCard › DeviceBody › SamplerFace › State | button | `別の音を選ぶ…` | クリック | — (画面の中だけ) |
+| Workspace › Desk › TrackPanel › ChainFace › ChainList › DeviceCard › DeviceBody › SamplerFace › SamplePicker › SoundPicker | textbox | `音声ファイルを名前で探す` | クリック | — (画面の中だけ) |
+| Workspace › Desk › TrackPanel › ChainFace › ChainList › DeviceCard › DeviceBody › SamplerFace › SamplePicker › SoundPicker | button | `<asset>.wav 2 s · 48 kHz · ステレオ` | クリック | `track_set_sample` |
+| Workspace › Desk › TrackPanel › ChainFace › ChainList › DeviceCard › DeviceBody › SamplerFace › SamplePicker › SoundPicker | button | `取り込む…` | クリック | `asset_import` |
+| Workspace › Desk › TrackPanel › ChainFace › ChainList › DeviceCard › DeviceBody › SamplerFace › SamplePicker › SoundPicker | button | `一覧…` | クリック | — (画面の中だけ) |
+| Workspace › Desk › TrackPanel › ChainFace › ChainList › DeviceCard › DeviceBody › SamplerFace › SamplePicker › SoundPicker | button | `外す` | クリック | `track_clear_sample` |
+| Workspace › Desk › TrackPanel › ChainFace › ChainList › DeviceCard › DeviceBody › SamplerFace › SoundState | button | `探す…` | クリック | `asset_locate` |
+| Workspace › Desk › TrackPanel › ChainFace › ChainList › DeviceCard › DeviceBody › SamplerFace › SoundState | button | `足りないファイル…` | クリック | — (画面の中だけ) |
+| Workspace › Desk › TrackPanel › ChainFace › ChainList › DeviceCard › DeviceBody › SamplerFace › SoundState | button | `確かめ直す` | クリック | `asset_verify` |
+| Workspace › Desk › TrackPanel › ChainFace › ChainList › DeviceCard › DeviceBody › SamplerFace › SoundState | button | `別の音を選ぶ…` | クリック | — (画面の中だけ) |
+| Workspace › Desk › PianoRoll › AudioClipFace › ClipSound › ClipWave › WavePlot › Grip | slider | `<track> <clip> 区間の始点` | 左右にドラッグ | `clip_set_region` |
+| Workspace › Desk › PianoRoll › AudioClipFace › ClipSound › ClipWave › WavePlot › Grip | slider | `<track> <clip> 区間の終点` | 左右にドラッグ | `clip_set_region` |
+| Workspace › Desk › PianoRoll › AudioClipFace › ClipSound › ClipWave › WavePlot › Grip | slider | `<track> <clip> 鳴り始め` | 左右にドラッグ | `clip_set_start` |
+| Workspace › Desk › PianoRoll › AudioClipFace › ClipSound › ClipWave › WavePlot › Grip | slider | `<track> <clip> ループの始点` | 左右にドラッグ | `clip_set_loop` |
+| Workspace › Desk › PianoRoll › AudioClipFace › ClipSound › ClipWave › WavePlot › Grip | slider | `<track> <clip> ループの終点` | 左右にドラッグ | `clip_set_loop` |
+| Workspace › Desk › PianoRoll › AudioClipFace › ClipSound › ClipWave › WavePlot › Grip | slider | `<track> <clip> フェードイン` | 左右にドラッグ | `clip_set_sound` |
+| Workspace › Desk › PianoRoll › AudioClipFace › ClipSound › ClipWave › WavePlot › Grip | slider | `<track> <clip> ループのクロスフェード` | 左右にドラッグ | `clip_set_sound` |
+| Workspace › Desk › PianoRoll › AudioClipFace › ClipSound › ClipDials › ParamDial › Knob | slider | `<track> <clip> Gain` | 左右にドラッグ | `clip_set_sound` |
+| Workspace › Desk › PianoRoll › AudioClipFace › ClipSound › ClipDials › ParamDial › Knob | slider | `<track> <clip> Gain` | ダブルクリックか Enter で入力、Enter | `clip_set_sound` |
+| Workspace › Desk › PianoRoll › AudioClipFace › ClipSound › ClipDials › ParamDial › Knob | slider | `<track> <clip> Gain` | ⌥ クリック | `clip_set_sound` |
+| Workspace › Desk › PianoRoll › AudioClipFace › ClipSound › ClipDials › ParamDial › Knob | slider | `<track> <clip> Transp` | 左右にドラッグ | `clip_set_sound` |
+| Workspace › Desk › PianoRoll › AudioClipFace › ClipSound › ClipDials › ParamDial › Knob | slider | `<track> <clip> Transp` | ダブルクリックか Enter で入力、Enter | `clip_set_sound` |
+| Workspace › Desk › PianoRoll › AudioClipFace › ClipSound › ClipDials › ParamDial › Knob | slider | `<track> <clip> Transp` | ⌥ クリック | `clip_set_sound` |
+| Workspace › Desk › PianoRoll › AudioClipFace › ClipSound › ClipDials › ParamDial › Knob | slider | `<track> <clip> Fine` | 左右にドラッグ | `clip_set_sound` |
+| Workspace › Desk › PianoRoll › AudioClipFace › ClipSound › ClipDials › ParamDial › Knob | slider | `<track> <clip> Fine` | ダブルクリックか Enter で入力、Enter | `clip_set_sound` |
+| Workspace › Desk › PianoRoll › AudioClipFace › ClipSound › ClipDials › ParamDial › Knob | slider | `<track> <clip> Fine` | ⌥ クリック | `clip_set_sound` |
+| Workspace › Desk › PianoRoll › AudioClipFace › ClipSound › ClipDials › ParamDial › Knob | slider | `<track> <clip> Fade In` | 左右にドラッグ | `clip_set_sound` |
+| Workspace › Desk › PianoRoll › AudioClipFace › ClipSound › ClipDials › ParamDial › Knob | slider | `<track> <clip> Fade In` | ダブルクリックか Enter で入力、Enter | `clip_set_sound` |
+| Workspace › Desk › PianoRoll › AudioClipFace › ClipSound › ClipDials › ParamDial › Knob | slider | `<track> <clip> Fade In` | ⌥ クリック | `clip_set_sound` |
+| Workspace › Desk › PianoRoll › AudioClipFace › ClipSound › ClipDials › ParamDial › Knob | slider | `<track> <clip> Fade Out` | 左右にドラッグ | `clip_set_sound` |
+| Workspace › Desk › PianoRoll › AudioClipFace › ClipSound › ClipDials › ParamDial › Knob | slider | `<track> <clip> Fade Out` | ダブルクリックか Enter で入力、Enter | `clip_set_sound` |
+| Workspace › Desk › PianoRoll › AudioClipFace › ClipSound › ClipDials › ParamDial › Knob | slider | `<track> <clip> Fade Out` | ⌥ クリック | `clip_set_sound` |
+| Workspace › Desk › PianoRoll › AudioClipFace › ClipSound › ClipDials › ParamDial › Knob | slider | `<track> <clip> Loop Fade` | 左右にドラッグ | `clip_set_sound` |
+| Workspace › Desk › PianoRoll › AudioClipFace › ClipSound › ClipDials › ParamDial › Knob | slider | `<track> <clip> Loop Fade` | ダブルクリックか Enter で入力、Enter | `clip_set_sound` |
+| Workspace › Desk › PianoRoll › AudioClipFace › ClipSound › ClipDials › ParamDial › Knob | slider | `<track> <clip> Loop Fade` | ⌥ クリック | `clip_set_sound` |
+| Workspace › Desk › PianoRoll › AudioClipFace › ClipBar › FollowControls | button | `ループ` | クリック | `clip_set_loop_enabled` |
+| Workspace › Desk › PianoRoll › EmptySlot › SoundPicker | textbox | `音声ファイルを名前で探す` | クリック | — (画面の中だけ) |
+| Workspace › Desk › PianoRoll › EmptySlot › SoundPicker | button | `<asset>.wav 2 s · 48 kHz · ステレオ` | クリック | `clip_set_audio` |
+| Workspace › Desk › PianoRoll › EmptySlot › SoundPicker | button | `取り込む…` | クリック | `asset_import` |
+| Workspace › Desk › PianoRoll › EmptySlot › SoundPicker | button | `一覧…` | クリック | — (画面の中だけ) |
+| Workspace › Desk › PianoRoll › AudioClipFace › ClipSound › SoundState | button | `探す…` | クリック | `asset_locate` |
+| Workspace › Desk › PianoRoll › AudioClipFace › ClipSound › SoundState | button | `足りないファイル…` | クリック | — (画面の中だけ) |
+| Workspace › Desk › PianoRoll › AudioClipFace › ClipSound › SoundState | button | `確かめ直す` | クリック | `asset_verify` |
 | Workspace › Desk › SessionGrid › TrackColumn › RouteRow | button | `<track> の行き先: 04 <group> → Master、センド 1` | クリック | — (画面の中だけ) |
 | Workspace › Desk › SessionGrid › TrackColumn › RouteRow | button | `<return> の行き先: Master、センド 0` | クリック | — (画面の中だけ) |
 | Workspace › Desk › SessionGrid › TrackColumn › RouteRow | button | `<group> の行き先: Master、センド 0` | クリック | — (画面の中だけ) |

@@ -1,7 +1,7 @@
 import { expect, expectTypeOf, test } from "vitest";
 import { project } from "../test/fixtures";
 import type { Command } from "../types";
-import { commandsOf, type Intent, type ScreenCommand } from "./action";
+import { commandsOf, type Intent, type ScreenCommand, type SentCommand } from "./action";
 
 const faster: Intent = (now) => ({ type: "tempo_set", bpm: now.tempo + 1 });
 const gone: Intent = () => null;
@@ -16,9 +16,14 @@ test("a fixed command is itself, an intent is resolved against the project it is
 });
 
 test("the screen can only address things by id: a number does not type-check", () => {
-  // どの ScreenCommand も、そのまま Command として送れる。
-  expectTypeOf<ScreenCommand>().toExtend<Command>();
-  expectTypeOf<ScreenCommand["type"]>().toEqualTypeOf<Command["type"]>();
+  // どの SentCommand も、そのまま Command として送れる。部品が作れる ScreenCommand は、その一部。
+  expectTypeOf<SentCommand>().toExtend<Command>();
+  expectTypeOf<SentCommand["type"]>().toEqualTypeOf<Command["type"]>();
+  expectTypeOf<ScreenCommand>().toExtend<SentCommand>();
+  // オーディオクリップの値は、どの音の値かを言わないと作れない (src/logic/held.ts)。
+  expectTypeOf<Exclude<SentCommand["type"], ScreenCommand["type"]>>().toEqualTypeOf<
+    "clip_set_region" | "clip_set_start" | "clip_set_loop" | "clip_set_sound"
+  >();
   // ID で指す形は通る。
   expectTypeOf<{ type: "track_remove"; track: { id: number } }>().toExtend<ScreenCommand>();
   expectTypeOf<{ type: "clip_launch"; track: { id: number }; scene: { clip: number } }>().toExtend<ScreenCommand>();

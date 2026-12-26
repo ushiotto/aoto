@@ -50,6 +50,7 @@ impl Bench {
     fn import(&self) -> Request {
         Request::AssetImport {
             path: self.dir.join("kick.wav"),
+            slot: None,
             expected: Expected::NOTHING,
         }
     }

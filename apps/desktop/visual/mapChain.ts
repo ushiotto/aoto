@@ -152,6 +152,27 @@ export function samplerSurveys(state: Script): Survey[] {
   ];
 }
 
+/** `dialogs` の台本のオーディオトラックの、いちばん上のクリップか、いちばん下の空のスロットを開く。 */
+const openClip = (state: Script, dialogs: ClipScript, empty: boolean) => async (page: Page) => {
+  await open(page, state, { lenient: true, dialogs });
+  const slots = page.locator(".column:has(.clip)").last().locator(".clip");
+  if (empty) await slots.last().dblclick();
+  else await slots.first().click();
+  await page.locator(".wave-shape[d^=M], .sample-state button, .sample-picker").first().waitFor({ state: "attached" });
+};
+type ClipScript = Extract<keyof typeof DIALOG_SCRIPTS, `map_clips${string}`>;
+
+/** オーディオクリップの調査: 起動の設定、波形のハンドルとつまみ、空のスロットに置く音、鳴らせないときにできること。 */
+export function clipSurveys(state: Script): Survey[] {
+  const STUCK = ["map_clips_missing", "map_clips_damaged"] as const;
+  return [
+    controlSurvey("clip-sound", openClip(state, "map_clips", false), `.clip-sound :is(${CONTROLS})`),
+    controlSurvey("clip-loop", openClip(state, "map_clips", false), "[data-operation=clip_loop]", 1),
+    controlSurvey("clip-empty", openClip(state, "map_clips", true), `.sample-picker :is(${CONTROLS})`, 1),
+    ...STUCK.map((script) => controlSurvey(script, openClip(state, script, false), ".sample-state button", 1)),
+  ];
+}
+
 /** 欄の中だけで効くキー。 */
 const keySurvey = (state: Script): Survey => ({
   id: "chain-keys",

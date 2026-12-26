@@ -1,12 +1,6 @@
 import { expect, test } from "vitest";
-import {
-  ASSET_COMMANDS,
-  DEVICE_CHAIN_EXAMPLES,
-  FILE_EXAMPLES,
-  GROUPED_EXAMPLES,
-  MAPPING_EXAMPLES,
-  SEEN,
-} from "../test/cliExamples";
+import { ASSET_COMMANDS, FILE_EXAMPLES, GROUPED_EXAMPLES, MAPPING_EXAMPLES, SEEN } from "../test/cliExamples";
+import { DEVICE_CHAIN_EXAMPLES } from "../test/deviceExamples";
 import { commandVariants } from "../test/sources";
 import type { Command, Request } from "../types";
 import { fileName, requestToCli, toCli } from "./cli";

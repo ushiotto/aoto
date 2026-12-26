@@ -17,7 +17,9 @@
 //!
 //! 鳴るのは、選んだ区間の中だけ。つなぎに使う音も、端の近くの補間が読むタップも、区間の外は無音として読む ([`Sampler::line_up`])。
 
-use aoto_core::{DeviceSettings, SampleMode, SampleRate, SamplerSettings, MAX_ASSET_FRAMES};
+use aoto_core::{
+    AudioClip, DeviceSettings, FrameSpan, SampleMode, SampleRate, SamplerSettings, MAX_ASSET_FRAMES,
+};
 use aoto_pcm::{Sample, PAD_FRAMES};
 
 use super::kernel::{Kernel, Kernels};
@@ -205,6 +207,30 @@ impl Regions {
             repeated: repeated.flatten(),
         })
     }
+
+    /// `frames` フレーム、レート `rate` の音を、オーディオクリップ `audio` として鳴らすときの、鳴り始めるフレームと区間。
+    /// 区間がファイルの外なら `None`。
+    #[must_use]
+    pub fn of_clip(audio: &AudioClip, frames: u64, rate: SampleRate) -> Option<(u64, Self)> {
+        let spans = audio.spans(frames)?;
+        let FrameSpan { start, end } = spans.region;
+        let repeated = spans.repeated.map(|span| Repeated {
+            from: span.start,
+            to: span.end,
+            join: Join::of(
+                audio.loop_fade_ms,
+                span.end - span.start,
+                span.start - start,
+                rate,
+            ),
+        });
+        let regions = Self {
+            start,
+            end,
+            repeated,
+        };
+        Some((spans.start, regions))
+    }
 }
 
 impl Patch {
@@ -317,9 +343,8 @@ impl Patch {
     }
 
     /// ファイルの `from..to` フレーム (区間の中) をくり返す。
-    pub(super) fn repeat(&mut self, (from, to): (u64, u64), fade_ms: f32) {
+    pub(super) fn repeat(&mut self, Repeated { from, to, join }: Repeated) {
         let start = self.origin.unsigned_abs();
-        let join = Join::of(fade_ms, to - from, from - start, self.sample.rate());
         self.cycle = Some(Cycle {
             start: (from - start) * ONE,
             end: (to - start) * ONE,
@@ -673,6 +698,11 @@ impl Sampler {
         Self::on(&patch, kernels, |kernel| {
             Head::at(&patch, kernel, step, far)
         })
+    }
+
+    /// 立ち上がりと、終わりの消える部分の長さ (ファイルのフレーム)。
+    pub(super) fn slopes(&self) -> [f64; 2] {
+        [self.head.rise, self.head.fall].map(|slope| slope as f64 / ONE as f64)
     }
 
     /// あと何フレーム鳴るか (ループしていれば、いちばん大きい数)。

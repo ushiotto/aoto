@@ -1,5 +1,6 @@
 // クリップの中身 (ノートか、オーディオか) と、それを置けるトラック。DOM に依存しない。
-import type { Clip, Note, Project, Track } from "../types";
+import type { Asset, Clip, ClipId, Note, Project, Track } from "../types";
+import type { Intent } from "./action";
 import { assetOf, formatText } from "./sampler";
 
 /** ノートのクリップ。 */
@@ -18,11 +19,49 @@ export const hasClips = ({ role }: Pick<Track, "role">): boolean => role === "tr
 /** ノートのクリップを置けるトラックか。音源のあるトラックだけ。 */
 export const takesNotes = ({ role }: Pick<Track, "role">): boolean => role === "track";
 
+/** オーディオクリップ `id` と、そのトラックと音声ファイル。もう無い・ノートのクリップなら null。 */
+export function soundClipIn(project: Project, id: ClipId): { track: Track; clip: SoundClip; asset: Asset } | null {
+  for (const track of project.tracks) {
+    const clip = track.clips.find((one) => one?.id === id);
+    if (clip) {
+      const asset = isNoteClip(clip) ? null : assetOf(project, clip.audio.asset);
+      return isNoteClip(clip) || asset === null ? null : { track, clip, asset };
+    }
+  }
+  return null;
+}
+
 /** オーディオクリップが鳴らす音の名前: どの音声ファイルの、どの中身か。ノートのクリップなら null。 */
 export function clipSoundOf(project: Project, clip: Clip | null | undefined): string | null {
   if (!clip || isNoteClip(clip)) return null;
   const asset = assetOf(project, clip.audio.asset);
   return asset && `${asset.id} ${asset.source.content.sha256}`;
+}
+
+/**
+ * くり返しを入れる・切る。続けて押せば、そのたびに替わる。`seen` は、押したときに見ていた音 ({@link clipSoundOf}): 送る直前に別の音に
+ * なっていたら、送らない。
+ */
+export const toggleClipLoop =
+  (id: ClipId, seen: string | null): Intent =>
+  (project) => {
+    const found = soundClipIn(project, id);
+    if (found === null || clipSoundOf(project, found.clip) !== seen) return null;
+    const { track, clip } = found;
+    const enabled = !clip.audio.looping;
+    return { type: "clip_set_loop_enabled", track: { id: track.id }, scene: { clip: clip.id }, enabled };
+  };
+
+/**
+ * オーディオクリップの音と、鳴らす区間 (ファイルの長さを 1 とする)。ノートのクリップ・空・区間がファイルの外 (鳴らない) なら null。
+ */
+export function soundPart(project: Project, clip: Clip | null): { asset: Asset; from: number; to: number } | null {
+  if (clip === null || isNoteClip(clip)) return null;
+  const asset = assetOf(project, clip.audio.asset);
+  const { start, end } = clip.audio.region;
+  if (asset === null || start >= asset.source.frames) return null;
+  const { frames } = asset.source;
+  return { asset, from: start / frames, to: Math.min(1, end / frames) };
 }
 
 /** オーディオクリップの説明 (`8 拍 · break.wav · 1.5 s · 48 kHz · ステレオ`)。 */

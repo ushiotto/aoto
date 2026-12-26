@@ -1,7 +1,7 @@
 // つまみを続けて動かしたときに、Undo 1 回で動かす前に戻れるようにする「ジェスチャー」の合言葉。DOM にも時計にも依存しない。
 // アプリは、同じ合言葉で続けた同じものの値の書き換えを、履歴の 1 段にまとめる (crates/aoto-core/src/history.rs)。
 import type { DocumentId } from "../types";
-import type { ScreenCommand } from "./action";
+import type { SentCommand } from "./action";
 import type { Believed } from "./request";
 
 /** これより間が空いたら、同じつまみでも別のジェスチャーにする (ミリ秒)。 */
@@ -40,7 +40,7 @@ export interface Gesture {
  * 足す・消す・名前を付ける・種類を選ぶ操作は 1 回が 1 段。Undo / Redo と再生には、合言葉を付けられない (アプリが断る)。
  * Command を足したら、ここで選ぶ (選ぶまで型が通らない)。
  */
-export const STEPPED: Readonly<Record<ScreenCommand["type"], "steps" | "playback" | "once">> = {
+export const STEPPED: Readonly<Record<SentCommand["type"], "steps" | "playback" | "once">> = {
   tempo_set: "steps",
   // トランスポート: 設定は 1 回が 1 段 (メトロノームの音量だけは、続けて動かす)。再生・停止・頭出しは、再生のコマンド (合言葉を付けられない)。
   time_signature_set: "once",
@@ -91,14 +91,13 @@ export const STEPPED: Readonly<Record<ScreenCommand["type"], "steps" | "playback
   // フォローアクション: 間隔も割合も、1 回が 1 段。種は、再生の状態。
   clip_set_follow: "once",
   clip_clear_follow: "once",
-  // オーディオクリップ。値を続けて動かす操作 (とそのまとめ方) は、画面と一緒に入る。
   audio_track_add: "once",
   clip_set_audio: "once",
-  clip_set_region: "once",
-  clip_set_start: "once",
-  clip_set_loop: "once",
+  clip_set_region: "steps",
+  clip_set_start: "steps",
+  clip_set_loop: "steps",
   clip_set_loop_enabled: "once",
-  clip_set_sound: "once",
+  clip_set_sound: "steps",
   follow_set_seed: "playback",
   scene_add: "once",
   scene_launch: "playback",
@@ -121,17 +120,24 @@ export const STEPPED: Readonly<Record<ScreenCommand["type"], "steps" | "playback
   redo: "once",
 };
 
+/** スロットのクリップの、合言葉での名前。画面は、いつもクリップを ID で指す。 */
+const clipName = (scene: Extract<SentCommand, { type: "clip_set_sound" }>["scene"]) =>
+  "clip" in scene ? scene.clip : `scene-${scene.id}`;
+
 /**
  * 続けて動かすと 1 つにまとまる操作なら、その対象 (「テンポ」「ID 1005 のデバイスの gain_db」)。まとまらない操作は null。
  * アプリがまとめるのも、同じデバイスの同じパラメータの書き換えだけ。デバイスの ID は文書の中で 1 つなので、
  * トラックは書かない (合言葉は 64 文字まで)。
  */
-export function gestureTarget(command: ScreenCommand): string | null {
+export function gestureTarget(command: SentCommand): string | null {
   if (STEPPED[command.type] !== "steps") return null;
   if (command.type === "track_set_mix") return `mix:${command.track.id}:${command.param}`;
   if (command.type === "send_set") return `send:${command.track.id}:${command.to.id}`;
   if (command.type === "master_set_volume") return "master";
   if (command.type === "metronome_set_level") return "click";
+  if (command.type === "clip_set_region" || command.type === "clip_set_start" || command.type === "clip_set_loop")
+    return `${command.type}:${clipName(command.scene)}`;
+  if (command.type === "clip_set_sound") return `clip:${clipName(command.scene)}:${command.param}`;
   if (command.type !== "device_set_param") return "tempo";
   return typeof command.value === "number" ? `param:${command.device.id}:${command.param}` : null;
 }
@@ -160,7 +166,7 @@ export function endGesture(gesture: Gesture | null): Gesture | null {
  */
 export function nextGesture(
   previous: Gesture | null,
-  command: ScreenCommand,
+  command: SentCommand,
   seen: Believed,
   now: number,
 ): Gesture | null {
@@ -173,24 +179,27 @@ export function nextGesture(
 }
 
 /** `command` に付ける合言葉。まとまらない操作には付けない。 */
-export const gestureKey = (gesture: Gesture | null, command: ScreenCommand): string | undefined =>
+export const gestureKey = (gesture: Gesture | null, command: SentCommand): string | undefined =>
   gestureTarget(command) === null ? undefined : gesture?.key;
 
 /**
  * つまみの値の書き換え `commands` (1 つか、同じデバイスの 2 つ) を送るときのジェスチャー。
  * `grip` はドラッグの名前 (null なら、ボタンやキーで動かしたもの: 間の長さで区切る)。同じドラッグのあいだは、どれだけ間が空いても同じ合言葉を続ける。
  * 保存・読み直し・Undo・ほかの編集のあとは、同じドラッグでも、別の合言葉で始まる。
+ * `edge` は、両端を運ぶ Command (オーディオクリップの区間・ループ) の、動かしている端 (src/logic/clipKnobs.ts の `placeEdge`)。
  */
 export function grippedGesture(
   previous: Gesture | null,
-  commands: readonly ScreenCommand[],
+  commands: readonly SentCommand[],
   seen: Believed,
   now: number,
   grip: string | null,
+  edge = "",
 ): Gesture | null {
   const [first] = commands.map((command) => gestureTarget(command));
   if (first === undefined || first === null) return null;
-  return continued(previous, commands.length > 1 ? `${first}+${commands.length - 1}` : first, seen, now, grip);
+  const others = commands.length > 1 ? `+${commands.length - 1}` : "";
+  return continued(previous, `${first}${edge}${others}`, seen, now, grip);
 }
 
 /** `target` を動かす操作の合言葉: `previous` の続きならそのまま、そうでなければ新しいもの。 */

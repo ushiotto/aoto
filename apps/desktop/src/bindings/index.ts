@@ -139,6 +139,7 @@ export type { Scaling } from "./Scaling";
 export type { Scene } from "./Scene";
 export type { SceneId } from "./SceneId";
 export type { SlotPhase } from "./SlotPhase";
+export type { SlotRef } from "./SlotRef";
 export type { SlotState } from "./SlotState";
 export type { Smoothing } from "./Smoothing";
 export type { SongPosition } from "./SongPosition";

@@ -11,9 +11,11 @@ export interface HoldEvents {
   drop: (e: Pointer) => void;
   /**
    * 離すまで見届けられなくなった: ポインターを取り上げられた (`pointercancel`、`lostpointercapture`)、窓がうしろに回った
-   * (`blur`)、ダイアログが出た、つかんだ要素が消えた (CLI がループを切って、ハンドルが無くなった)。離されたことを、もう知ることができないので、ドラッグはここで終わる。
+   * (`blur`)、ダイアログが出た。離されたことを、もう知ることができないので、ドラッグはここで終わる。
    */
   lost: () => void;
+  /** つかんだ要素が消えた (CLI がループを切って、ハンドルが無くなった)。書かなければ、`lost` と同じ。 */
+  removed?: () => void;
   /** やめる (Escape)。 */
   cancel: () => void;
 }
@@ -41,7 +43,10 @@ export interface PointerHold {
  *
  * 終わったら (どの終わり方でも、`dragging` が false になっても、部品が消えても) ポインターを放す。知らせは 1 度だけ。
  */
-export function usePointerHold(dragging: boolean, { move, drop, lost, cancel }: HoldEvents): PointerHold {
+export function usePointerHold(
+  dragging: boolean,
+  { move, drop, lost, removed = lost, cancel }: HoldEvents,
+): PointerHold {
   const held = useRef<{ element: Element; pointerId: number } | null>(null);
   const release = useCallback(() => {
     const taken = held.current;
@@ -71,11 +76,11 @@ export function usePointerHold(dragging: boolean, { move, drop, lost, cancel }: 
     };
   }, []);
   // つかんだ要素が消えると、`pointerup` も `lostpointercapture` も、その要素には届かない。描き直すたびに見て、描く前に終える。
-  const removed = useEffectEvent(() => {
-    if (held.current?.element.isConnected === false) finish(lost);
+  const vanished = useEffectEvent(() => {
+    if (held.current?.element.isConnected === false) finish(removed);
   });
   useLayoutEffect(() => {
-    removed();
+    vanished();
   });
   useKeyTarget(
     {

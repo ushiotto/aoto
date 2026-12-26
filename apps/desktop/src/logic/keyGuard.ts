@@ -5,7 +5,7 @@ import { AREA_NAMES, formatChord } from "./keyHelp";
 import { OPERATIONS } from "./keymap";
 import { appliesIn, type Area, type Chord, type Operation } from "./keyPress";
 
-const CONCRETE_AREAS: readonly Area[] = ["global", "grid", "roll", "chain", "dialog"];
+const CONCRETE_AREAS: readonly Area[] = ["global", "grid", "roll", "clip", "chain", "dialog"];
 
 /** 検査のために見る、操作の形 (表の行と同じ。Command の名前は、ただの文字列として見る)。 */
 interface Declared {

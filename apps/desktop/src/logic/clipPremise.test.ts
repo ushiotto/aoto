@@ -3,22 +3,22 @@ import { expect, test } from "vitest";
 import { audioClip, BREAK, loops } from "../test/clipFixtures";
 import { clip, note, project, track, view } from "../test/fixtures";
 import type { Asset, Project } from "../types";
-import type { ScreenCommand } from "./action";
+import type { SentCommand } from "./action";
 import { checkedRequest } from "./premise";
 
 const SEEN = project({ tracks: [loops([audioClip({ id: 51 }), null])], assets: [BREAK] });
-const sent = (now: Project, command: ScreenCommand) =>
+const sent = (now: Project, command: SentCommand) =>
   checkedRequest([command], view({ project: SEEN }), view({ project: now, revision: 7 })) !== null;
 
 const at = { track: { id: 90 }, scene: { clip: 51 } };
-const EDITS: ScreenCommand[] = [
+const EDITS: SentCommand[] = [
   { type: "clip_set_region", ...at, start: 1, end: 2 },
   { type: "clip_set_start", ...at, frame: 1 },
   { type: "clip_set_loop", ...at, start: 1, end: 2 },
   { type: "clip_set_loop_enabled", ...at, enabled: true },
   { type: "clip_set_sound", ...at, param: "gain_db", value: 0 },
 ];
-const PLACE: ScreenCommand = {
+const PLACE: SentCommand = {
   type: "clip_set_audio",
   track: { id: 90 },
   scene: { id: 2 },

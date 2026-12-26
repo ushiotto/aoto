@@ -11,7 +11,7 @@ use proptest::prelude::*;
 
 use crate::{
     AudioChange, BufferChoice, ChannelPair, DeviceChoice, DocumentId, Expected, JobId, MidiInputs,
-    RateChoice, Request,
+    RateChoice, Request, SlotRef,
 };
 
 /// 生成器が「いまの文書」の代わりに書く、仮の名前。どのアプリの、どのファイルの文書でもない (出どころが 0)。
@@ -246,6 +246,14 @@ fn midi_bytes() -> impl Strategy<Value = Vec<u8>> {
     ]
 }
 
+fn slot() -> impl Strategy<Value = Option<SlotRef>> {
+    let at = (0_usize..4, 0_usize..4);
+    prop::option::of(at.prop_map(|(track, scene)| SlotRef {
+        track: track.into(),
+        scene: scene.into(),
+    }))
+}
+
 /// 音声ファイルの依頼。`paths` は、文書の操作と同じ場所 (音声ではないファイル。取り込みは断られる)。
 /// 通る取り込みは、本物の音声ファイルを用意するテスト (`aoto-app/tests/assets/` など) が見る。
 ///
@@ -255,7 +263,8 @@ fn midi_bytes() -> impl Strategy<Value = Vec<u8>> {
 pub fn assets(paths: Vec<PathBuf>) -> impl Strategy<Value = Request> {
     let path = prop::sample::select(paths);
     prop_oneof![
-        2 => (path.clone(), expected()).prop_map(|(path, expected)| Request::AssetImport { path, expected }),
+        2 => (path.clone(), slot(), expected())
+            .prop_map(|(path, slot, expected)| Request::AssetImport { path, slot, expected }),
         2 => (0_usize..3, path.clone(), any::<bool>(), expected()).prop_map(|(asset, path, replace, expected)| {
             Request::AssetLocate { asset: asset.into(), path, replace, expected }
         }),

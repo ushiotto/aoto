@@ -1,9 +1,20 @@
 // デバイスチェーンの欄のキーが出す操作。フォーカスのあるつまみ・デバイス・センドを、ID で指す。
-import { commandsOf, type Action } from "./action";
+import type { Action } from "./action";
 import { shiftDevice } from "./devices";
 import type { Context } from "./keyPress";
-import { resetKnob, stepKnob } from "./knobs";
+import { holding } from "./held";
+import { resetKnobs, stepKnob } from "./knobAction";
 import type { Direction } from "./trackCommands";
+
+/** つまみのキーが送る Command: デバイスの値、センドの量、オーディオクリップの値。 */
+export const KNOB_COMMANDS = [
+  "device_set_param",
+  "send_set",
+  "clip_set_region",
+  "clip_set_start",
+  "clip_set_loop",
+  "clip_set_sound",
+] as const;
 
 /** 矢印の向き: 右と上が増える。 */
 const directionOf = (key: string): Direction => (key === "ArrowRight" || key === "ArrowUp" ? 1 : -1);
@@ -14,20 +25,18 @@ const directionOf = (key: string): Direction => (key === "ArrowRight" || key ===
  */
 export const nudgeParam =
   (fine: boolean) =>
-  ({ focus, key }: Context): readonly Action[] => {
+  ({ state, focus, key }: Context): readonly Action[] => {
     const [across, up = across] = focus.params ?? [];
     const param = key === "ArrowUp" || key === "ArrowDown" ? up : across;
-    if (param === undefined || focus.owner === null || focus.owner === undefined) return [];
-    return [stepKnob(focus.owner, param, directionOf(key), fine)];
+    if (param === undefined || state.view === null || focus.owner === null || focus.owner === undefined) return [];
+    return [stepKnob(holding(state.view.project, focus.owner), param, directionOf(key), fine)];
   };
 
 /** Delete: フォーカスのあるつまみを既定値に戻す。値が 2 つ (EQ のハンドル) でも、1 回の操作。 */
 export function resetFocused({ state, focus }: Context): readonly Action[] {
   const { owner, params = [] } = focus;
   if (state.view === null || owner === null || owner === undefined) return [];
-  const { project } = state.view;
-  const together = params.flatMap((param) => commandsOf(resetKnob(owner, param), project));
-  return together.length === 0 ? [] : [{ together }];
+  return params.length === 0 ? [] : [resetKnobs(holding(state.view.project, owner), params)];
 }
 
 /** ⌘↑ / ⌘↓: フォーカスのあるデバイスを、1 つ前・1 つうしろへ動かす。 */

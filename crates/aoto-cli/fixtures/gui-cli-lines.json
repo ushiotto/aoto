@@ -149,6 +149,23 @@
   },
   {
     "request": {
+      "op": "asset_import",
+      "path": "/tmp/-loop.wav",
+      "slot": {
+        "track": {
+          "id": 90
+        },
+        "scene": {
+          "id": 2
+        }
+      },
+      "expected_document": "9f3c2a1b00e4d571.2",
+      "expected_revision": 12
+    },
+    "line": "aoto --live asset-import /tmp/-loop.wav --track id:90 --scene id:2 --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12"
+  },
+  {
+    "request": {
       "op": "asset_locate",
       "asset": 1,
       "path": "/tmp/-kick.wav"

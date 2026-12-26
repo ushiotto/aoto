@@ -29,6 +29,12 @@ export const stepTempo =
 
 export const addTrack: Intent = (project) => ({ type: "track_add", name: `Track ${project.tracks.length + 1}` });
 
+/** 音声ファイルをクリップとして置くトラック。 */
+export const addAudioTrack: Intent = (project) => ({
+  type: "audio_track_add",
+  name: `Audio ${project.tracks.filter(({ role }) => role === "audio").length + 1}`,
+});
+
 export const addScene: Intent = (project) => ({ type: "scene_add", name: `Scene ${project.scenes.length + 1}` });
 
 export const launchScene = (scene: Scene): ScreenCommand => ({ type: "scene_launch", scene: { id: scene.id } });

@@ -21,7 +21,7 @@ use aoto_ipc::{
     Expected, Failure, FileIdentity, Greeting, Hello, Job, JobId, JobKind, JobState, LeftAsset,
     LeftBehind, MidiInputs, MidiPort, MidiPortState, MidiStatus, Protection, QuarantinedAssets,
     RateChoice, Recoverable, RecoveredWork, Request, Response, ResultOf, SampleState, SampleStatus,
-    PROTOCOL_VERSION,
+    SlotRef, PROTOCOL_VERSION,
 };
 
 const FINGERPRINT: &str = "tests/protocol.fingerprint";
@@ -469,7 +469,16 @@ fn samples() -> Vec<String> {
         },
         Request::AssetImport {
             path: PathBuf::new(),
+            slot: None,
             expected,
+        },
+        Request::AssetImport {
+            path: PathBuf::new(),
+            slot: Some(SlotRef {
+                track: 0.into(),
+                scene: 0.into(),
+            }),
+            expected: Expected::NOTHING,
         },
         Request::AssetLocate {
             asset: 0.into(),

@@ -2,7 +2,7 @@ import { fileName } from "../logic/cli";
 import { tooltipOf } from "../logic/keyHelp";
 import type { OperationId } from "../logic/keymap";
 import type { FileAction } from "../logic/fileRequests";
-import { addScene, addTrack, formatTempo, REDO, stepTempo, UNDO } from "../logic/trackCommands";
+import { addAudioTrack, addScene, addTrack, formatTempo, REDO, stepTempo, UNDO } from "../logic/trackCommands";
 import type { View } from "../types";
 import type { Action } from "../logic/action";
 import { AddButton } from "./AddButton";
@@ -99,6 +99,7 @@ export function TopBar({ view, run, runFile }: Props) {
         }}
       />
       <AddButton view={view} operation="track_add" kind="track" label="+ Track" add={addTrack} run={run} />
+      <AddButton view={view} operation="audio_track_add" kind="audio" label="+ Audio" add={addAudioTrack} run={run} />
       <BarButton
         id="scene_add"
         label="+ Scene"

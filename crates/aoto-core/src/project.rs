@@ -1071,6 +1071,32 @@ impl Project {
         Ok((track_index, scene_index))
     }
 
+    /// オーディオクリップを置けるスロットの、トラックとシーン (並びが変わっても、同じスロットを指す)。
+    ///
+    /// # Errors
+    ///
+    /// トラックかシーンがない・オーディオトラックではない・もうクリップがあるとき。
+    pub fn empty_audio_slot(
+        &self,
+        track: TrackRef,
+        scene: SceneRef,
+    ) -> Result<(TrackId, SceneId), CommandError> {
+        let (_, scene_index) = self.slot_index(track, ClipRef::Scene(scene))?;
+        let target = self.track(track)?;
+        if target.role != TrackRole::Audio {
+            return Err(CommandError::NeedsAudioTrack { track });
+        }
+        if target.clips.get(scene_index).is_some_and(Option::is_some) {
+            return Err(CommandError::SlotTaken { track, scene });
+        }
+        let row = self.scenes.get(scene_index);
+        let row = row.ok_or(CommandError::EmptySlot {
+            track,
+            scene: scene.into(),
+        })?;
+        Ok((target.id, row.id))
+    }
+
     /// スロットのクリップと、その位置 (0 始まりのトラック位置・シーン位置)。
     fn clip_position(
         &self,
@@ -1522,17 +1548,8 @@ impl Project {
                 asset,
                 name,
             } => {
+                self.empty_audio_slot(*track, *scene)?;
                 let (track_index, scene_index) = self.slot_index(*track, ClipRef::Scene(*scene))?;
-                let target = self.track(*track)?;
-                if target.role != TrackRole::Audio {
-                    return Err(CommandError::NeedsAudioTrack { track: *track });
-                }
-                if target.clips.get(scene_index).is_some_and(Option::is_some) {
-                    return Err(CommandError::SlotTaken {
-                        track: *track,
-                        scene: *scene,
-                    });
-                }
                 let (_, Asset { id, source }) = self.asset_position(*asset)?;
                 let clip = Clip {
                     id: ids.allocate()?,

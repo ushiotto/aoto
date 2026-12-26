@@ -7,9 +7,9 @@
 // - やめる・確定する・書き換えを始める: src/hooks/useKeyTarget.ts が返す属性を付ける。
 import { PARAMETERS } from "../parameters";
 import type { NoteId } from "../types";
-import type { KnobParam } from "./chain";
+import { CLIP_KNOBS, type KnobParam } from "./chain";
 import type { Area, Field, Focus, LocalOp } from "./keyPress";
-import { parseOwner, type Owner } from "./knobs";
+import { parseOwner, type Owner } from "./owner";
 
 const AREA_ATTRIBUTE = "data-key-area";
 const NOTE_ATTRIBUTE = "data-key-note";
@@ -103,10 +103,10 @@ export function fieldOf(path: readonly Seen[]): Field {
 }
 
 const isArea = (name: string | null): name is Declarable =>
-  name === "grid" || name === "roll" || name === "chain" || name === "dialog";
+  name === "grid" || name === "roll" || name === "clip" || name === "chain" || name === "dialog";
 
 /** つまみになりうる値のすべて。 */
-const KNOB_PARAMS: readonly KnobParam[] = [...PARAMETERS.map((parameter) => parameter.id), "level_db"];
+const KNOB_PARAMS: readonly KnobParam[] = [...PARAMETERS.map((parameter) => parameter.id), "level_db", ...CLIP_KNOBS];
 
 /** 属性に書かれた ID。書かれていない・数でなければ null。 */
 const idIn = (values: readonly (string | null | undefined)[]): number | null => {

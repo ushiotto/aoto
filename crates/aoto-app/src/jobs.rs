@@ -44,7 +44,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
-use aoto_core::{AssetId, AssetSource, Revision};
+use aoto_core::{AssetId, AssetSource, Revision, SceneId, TrackId};
 use aoto_file::assets::{self, Located, Ready, Restorable, Survey, Task};
 use aoto_file::recovery::Recovered;
 use aoto_file::{
@@ -253,7 +253,10 @@ impl Plan {
 
 /// 確定ですること。頼まれたときに決まり、`App` が持つ (準備するスレッドには渡らない)。
 pub(crate) enum Commit {
-    Import,
+    Import {
+        /// クリップを置くスロット。
+        slot: Option<(TrackId, SceneId)>,
+    },
     Locate {
         asset: AssetId,
         wanted: Identity,
@@ -279,7 +282,7 @@ pub(crate) enum Commit {
 impl Commit {
     fn kind(&self) -> JobKind {
         match self {
-            Self::Import => JobKind::Import,
+            Self::Import { .. } => JobKind::Import,
             Self::Locate { .. } => JobKind::Locate,
             Self::Collect { .. } => JobKind::Collect,
             Self::Verify => JobKind::Verify,
@@ -305,6 +308,8 @@ pub enum Stopped {
     Edited,
     #[error("the asset it was for was removed or replaced")]
     Retargeted,
+    #[error("the slot it was for is no longer an empty slot, so nothing was imported")]
+    SlotLost,
     #[error("the app is quitting")]
     Quitting,
 }

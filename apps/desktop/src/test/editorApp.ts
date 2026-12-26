@@ -1,8 +1,9 @@
 // つまみの値の性質テスト (src/test/editorWorld.ts) の、アプリ役と CLI 役: 前提を確かめて実行し、履歴を合言葉でまとめる。
-import type { ScreenCommand } from "../logic/action";
+import type { SentCommand } from "../logic/action";
 import type { KnobParam } from "../logic/chain";
 import { findDevice } from "../logic/devices";
-import { findKnobs, sendKey, withValues, type Owner } from "../logic/knobs";
+import { findKnobs, withValues } from "../logic/knobs";
+import { sendKey, type Owner } from "../logic/owner";
 import type { Outcome } from "../logic/refusal";
 import type { DeviceId, Project, Request, View } from "../types";
 import { eqDevice, saturatorDevice } from "./deviceFixtures";
@@ -44,7 +45,7 @@ export const START = view({
 });
 
 /** 画面が送る形の Command だけを取り出す (アプリ役は、画面からの依頼しか受けない)。 */
-function screenCommand(command: Extract<Request, { op: "dispatch" }>["command"]): ScreenCommand[] {
+function screenCommand(command: Extract<Request, { op: "dispatch" }>["command"]): SentCommand[] {
   if (command.type === "send_set") {
     const { track: from, to } = command;
     return typeof from === "number" || typeof to === "number" ? [] : [{ ...command, track: from, to }];
@@ -54,7 +55,7 @@ function screenCommand(command: Extract<Request, { op: "dispatch" }>["command"])
   return typeof on === "number" || typeof device === "number" ? [] : [{ ...command, track: on, device }];
 }
 
-function change(song: Project, command: ScreenCommand): Project {
+function change(song: Project, command: SentCommand): Project {
   if (command.type === "send_set") {
     const values = [{ param: "level_db", value: Math.fround(command.level_db) }] as const;
     return withValues(song, [{ owner: sendKey(command.track.id, command.to.id), values }]);
@@ -100,7 +101,7 @@ export function editorApp(problems: string[], tell: (changed: View) => void) {
     return { ok: true, view: now.view };
   };
 
-  const record = (commands: readonly ScreenCommand[], gesture: string | null, origin: Origin | undefined) => {
+  const record = (commands: readonly SentCommand[], gesture: string | null, origin: Origin | undefined) => {
     const before = now.view.project;
     const grip = origin?.grip ?? "keys";
     const merges = gesture === null ? null : `${gesture} ${origin?.touches.join(" ")}`;

@@ -1,7 +1,7 @@
 // トラックのデバイスチェーンから、画面のトラックの帯 (TrackStrip) が動かすデバイスを取り出す。DOM に依存しない。
 // 帯には、種類ごとに最初の 1 つだけが出る (チェーンの全部は、デバイスチェーンの欄: src/logic/devices.ts)。
-import { MIX_PARAMETERS, PARAMETERS } from "../parameters";
-import type { Device, DeviceKind, ParamDescriptor, ParamId, Track } from "../types";
+import { CLIP_PARAMETERS, MIX_PARAMETERS, PARAMETERS } from "../parameters";
+import type { ClipParam, Device, DeviceKind, ParamDescriptor, ParamId, Track } from "../types";
 
 /** 種類 `K` のデバイス。画面は、デバイスを ID で指す (チェーンの中の番号は、CLI が並べ替えると別のデバイスを指す)。 */
 export type Placed<K extends DeviceKind> = Extract<Device, { kind: K }>;
@@ -59,17 +59,61 @@ export function descriptor(param: ParamId): ParamDescriptor {
   return found;
 }
 
-/** つまみで動かせる値: デバイスのパラメータと、センドの量。 */
-export type KnobParam = ParamId | "level_db";
+/** オーディオクリップの数の値の、つまみでの名前。デバイスのパラメータと同じ名前 (`gain_db`) があるので、頭に付けて分ける。 */
+export const CLIP_VALUES = {
+  clip_gain_db: "gain_db",
+  clip_transpose: "transpose",
+  clip_fine: "fine",
+  clip_fade_in_ms: "fade_in_ms",
+  clip_fade_out_ms: "fade_out_ms",
+  clip_loop_fade_ms: "loop_fade_ms",
+} as const satisfies Readonly<Record<`clip_${ClipParam}`, ClipParam>>;
+
+/** オーディオクリップの、ファイルの中の場所 (ファイルの長さを 1 とする割合) と、既定の場所。 */
+const CLIP_PLACES = {
+  clip_region_start: 0,
+  clip_region_end: 1,
+  clip_start: 0,
+  clip_loop_start: 0,
+  clip_loop_end: 1,
+} as const;
+
+export type ClipPlace = keyof typeof CLIP_PLACES;
+export type ClipKnob = keyof typeof CLIP_VALUES | ClipPlace;
+/** つまみで動かせる値: デバイスのパラメータと、センドの量と、オーディオクリップの値。 */
+export type KnobParam = ParamId | "level_db" | ClipKnob;
+
+export const isClipValue = (name: string): name is keyof typeof CLIP_VALUES => Object.hasOwn(CLIP_VALUES, name);
+export const isClipPlace = (name: string): name is ClipPlace => Object.hasOwn(CLIP_PLACES, name);
+export const isClipKnob = (name: string): name is ClipKnob => isClipValue(name) || isClipPlace(name);
+/** デバイスのパラメータか。 */
+export const isDeviceParam = (param: KnobParam): param is ParamId => param !== "level_db" && !isClipKnob(param);
+/** オーディオクリップの欄に並べるつまみと、その短い名前。 */
+export const CLIP_DIALS = Object.keys(CLIP_VALUES)
+  .filter((name) => isClipValue(name))
+  .map((knob) => ({ knob, caption: CLIP_PARAMETERS[CLIP_VALUES[knob]].label }));
+/** オーディオクリップのつまみすべて。 */
+export const CLIP_KNOBS: readonly ClipKnob[] = [
+  ...CLIP_DIALS.map(({ knob }) => knob),
+  ...Object.keys(CLIP_PLACES).filter((name) => isClipPlace(name)),
+];
 
 /** つまみの単位・目盛り・既定値。センドの量は、ストリップの音量と同じ (Rust の `Command::SendSet`)。 */
-export const gaugeOf = (param: KnobParam): Pick<ParamDescriptor, "unit" | "scaling" | "default"> =>
-  param === "level_db" ? MIX_PARAMETERS.volume_db : descriptor(param);
+export function gaugeOf(param: KnobParam): Pick<ParamDescriptor, "unit" | "scaling" | "default"> {
+  if (param === "level_db") return MIX_PARAMETERS.volume_db;
+  if (isClipPlace(param)) return { unit: "none", scaling: "linear", default: CLIP_PLACES[param] };
+  return isClipValue(param) ? CLIP_PARAMETERS[CLIP_VALUES[param]] : descriptor(param);
+}
 
 /** 数のパラメータの範囲 (選択肢のパラメータなら null)。 */
 export function numberRange(param: KnobParam): { min: number; max: number; off: number | null } | null {
   if (param === "level_db") {
     const { min, max } = MIX_PARAMETERS.volume_db;
+    return { min, max, off: null };
+  }
+  if (isClipPlace(param)) return { min: 0, max: 1, off: null };
+  if (isClipValue(param)) {
+    const { min, max } = CLIP_PARAMETERS[CLIP_VALUES[param]];
     return { min, max, off: null };
   }
   const { range } = descriptor(param);

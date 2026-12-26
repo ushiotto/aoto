@@ -7,6 +7,8 @@
 //! - `LATENCY_FRAMES.ts` — デバイスの種類ごとの遅れ (`aoto_engine::chain::latency`)。
 //! - `SAMPLE_REGIONS.ts` — サンプラーの鳴らす区間とループのつなぎ方 (`aoto_engine::voices::Regions`) の、設定・長さ・レート
 //!   ごとの答え。画面の波形の区間 (`apps/desktop/src/logic/waveform.ts`) を、`waveform.test.ts` が突き合わせる。
+//! - `CLIP_REGIONS.ts` — オーディオクリップの、鳴り始め・区間・ループ・つなぎ方 (`Regions::of_clip`)、フェードの長さ (発音そのものから。
+//!   `clip_slopes`)、鳴らしきるのに要る拍 (`AudioClip::beats`)。画面の式は `apps/desktop/src/logic/clipWave.ts`。
 //! - `SAMPLE_JOIN.ts` — そのつなぎ方を分ける長さ (画面の式が読む)。
 //!
 //! `aoto-ipc` は `aoto-engine` に依存できない (層) ので、表はここで作る。`scripts/gen-types.sh` が実行し、
@@ -17,11 +19,12 @@
 use std::path::PathBuf;
 
 use aoto_core::{
-    BandSwitch, ChainPart, DeviceKind, DeviceSettings, EqSettings, ParamId, ParamValue, SampleMode,
-    SampleRate, SamplerSettings, ScaleType,
+    AssetSource, AudioClip, BandSwitch, ChainPart, DeviceKind, DeviceSettings, EqSettings,
+    FrameSpan, Identity, ParamId, ParamValue, SampleMode, SampleRate, SamplerSettings, ScaleType,
 };
 use aoto_engine::chain::{eq_response_db, latency};
-use aoto_engine::voices::{Join, Regions, EDGE_SECONDS, LONG_LOOP_SECONDS};
+use aoto_engine::voices::{clip_slopes, Join, Regions, EDGE_SECONDS, LONG_LOOP_SECONDS};
+use aoto_pcm::{Loader, Shelf};
 use serde_json::json;
 
 const RATES: [u32; 6] = [8_000, 32_000, 44_100, 48_000, 96_000, 192_000];
@@ -313,11 +316,7 @@ fn sample_regions() -> String {
             let played = regions.map(|regions| [regions.start, regions.end]);
             let repeated = regions.and_then(|regions| regions.repeated);
             let looped = repeated.map(|repeated| [repeated.from, repeated.to]);
-            let join = repeated.map(|repeated| match repeated.join {
-                Join::Cross(fade) => json!(fade),
-                Join::Exact => json!("exact"),
-                Join::Dip => json!("dip"),
-            });
+            let join = repeated.map(|repeated| join_of(repeated.join));
             // 画面に届く書き方 (32-bit float のいちばん短い 10 進) のまま書く。`json!` は 64-bit float に広げてしまい、
             // 画面の式が 32-bit float で丸めているかを確かめられない。
             let cut = format!(
@@ -351,6 +350,136 @@ fn sample_regions() -> String {
          | \"smp_loop_start\"\n    | \"smp_loop_end\"\n    | \"smp_loop_fade_ms\"\n  >;\n  \
          readonly played: readonly [number, number] | null;\n  readonly loop: readonly [number, number] | null;\n  \
          readonly join: number | \"exact\" | \"dip\" | null;\n}}> = [\n{}];\n",
+        header(),
+        rows.concat()
+    )
+}
+
+fn source(frames: u64, sample_rate: u32) -> AssetSource {
+    AssetSource {
+        name: "a.wav".to_owned(),
+        content: Identity::from_digest(1, [1; 32]),
+        channels: 1,
+        sample_rate,
+        frames,
+    }
+}
+
+/// オーディオクリップの調べる件: ファイルの長さと、クリップ。
+fn clips() -> Vec<(u64, u32, AudioClip)> {
+    let clip = |frames: u64, rate: u32, edit: &dyn Fn(&mut AudioClip)| {
+        let asset = serde_json::from_value(json!(1)).expect("an id");
+        let mut audio = AudioClip::whole(asset, &source(frames, rate));
+        edit(&mut audio);
+        (frames, rate, audio)
+    };
+    let span = |start, end| FrameSpan { start, end };
+    let mut clips = vec![
+        clip(48_000, 48_000, &|_| {}),
+        // 短いファイルに差し替えたあと: はみ出す区間と、まったく外の区間。
+        clip(1_000, 48_000, &|it| it.region = span(500, 2_000)),
+        clip(1_000, 48_000, &|it| it.region = span(1_000, 2_000)),
+        // 始まりが、区間の外・ループの終わりちょうど・その 1 つ前。
+        clip(9_600, 48_000, &|it| {
+            it.region = span(2_000, 8_000);
+            it.start = 8_000;
+        }),
+        clip(9_600, 48_000, &|it| {
+            (it.looping, it.start, it.loop_span) = (true, 5_000, span(1_000, 5_000));
+        }),
+        clip(9_600, 48_000, &|it| {
+            (it.looping, it.start, it.loop_span) = (true, 4_999, span(1_000, 5_000));
+        }),
+        // ループが、区間の外。
+        clip(9_600, 48_000, &|it| {
+            (it.looping, it.region) = (true, span(0, 4_000));
+            it.loop_span = span(4_000, 5_000);
+        }),
+        // フェードが、区間より長い。
+        clip(9_600, 48_000, &|it| {
+            (it.fade_in_ms, it.fade_out_ms, it.start) = (1_000.0, 1_000.0, 4_800);
+        }),
+        clip(9_600, 48_000, &|it| {
+            (it.fade_in_ms, it.looping) = (1_000.0, true);
+        }),
+    ];
+    let mut state = 777_u32;
+    let mut next = |bound: u32| {
+        state = state.wrapping_mul(1_103_515_245).wrapping_add(12_345);
+        (state >> 8) % bound
+    };
+    for index in 0..150 {
+        let frames = [3, 97, 1_000, 44_100, 200_000][next(5) as usize];
+        let rate = [8_000, 44_100, 48_000, 96_000][next(4) as usize];
+        let written = [frames, frames, frames * 2][next(3) as usize];
+        let mut cut = || {
+            let written = u32::try_from(written).expect("small");
+            let start = next(written);
+            span(start.into(), u64::from(start + 1 + next(written - start)))
+        };
+        let (region, loop_span) = (cut(), cut());
+        let start = u64::from(next(u32::try_from(written).expect("small")));
+        let ms = [0.0, 0.3, 1.0, 10.0, 333.3, 1_000.0];
+        let [fade_in, fade_out, fade] = [(); 3].map(|()| ms[next(6) as usize]);
+        let transpose = [0.0, 12.0, -7.5, 48.0, -48.0][next(5) as usize];
+        let fine = [0.0, 33.3, -100.0][next(3) as usize];
+        clips.push(clip(frames, rate, &|it| {
+            (it.region, it.loop_span, it.start) = (region, loop_span, start);
+            it.looping = index % 3 != 0;
+            (it.fade_in_ms, it.fade_out_ms, it.loop_fade_ms) = (fade_in, fade_out, fade);
+            (it.transpose, it.fine) = (transpose, fine);
+        }));
+    }
+    clips
+}
+
+fn join_of(join: Join) -> serde_json::Value {
+    match join {
+        Join::Cross(fade) => json!(fade),
+        Join::Exact => json!("exact"),
+        Join::Dip => json!("dip"),
+    }
+}
+
+fn clip_regions() -> String {
+    let rows: Vec<String> = clips()
+        .iter()
+        .map(|(frames, rate, audio)| {
+            let hz = SampleRate::new(*rate).expect("a rate in range");
+            let found = Regions::of_clip(audio, *frames, hz);
+            let played = found.map(|(_, regions)| [regions.start, regions.end]);
+            let repeated = found.and_then(|(_, regions)| regions.repeated);
+            let looped = repeated.map(|repeated| [repeated.from, repeated.to]);
+            let mut loader = Loader::new(*frames, 1, hz).expect("a small sound");
+            loader.push(&vec![0.0; usize::try_from(*frames).expect("small")]);
+            let pcm = loader.finish().expect("complete");
+            let mut shelf = Shelf::new(1 << 24);
+            let room = shelf.reserve(pcm.bytes()).expect("room");
+            let source = source(*frames, *rate);
+            let sample = shelf.insert(room, source.content, pcm).expect("room");
+            format!(
+                "  {{ frames: {frames}, rate: {rate}, audio: {}, start: {}, played: {}, loop: {}, join: {}, slopes: {}, beats: {} }},\n",
+                // 32-bit float のいちばん短い 10 進のまま。
+                serde_json::to_string(audio).expect("json"),
+                json!(found.map(|(start, _)| start)),
+                json!(played),
+                json!(looped),
+                json!(repeated.map(|repeated| join_of(repeated.join))),
+                json!(clip_slopes(audio, &sample, hz)),
+                json!(audio.beats(&source, 120.0)),
+            )
+        })
+        .collect();
+    format!(
+        "{}import type {{ AudioClip }} from \"./AudioClip\";\n\n\
+         /**\n * オーディオクリップの鳴り始め `start`、鳴らす区間 `played`、くり返す区間 `loop`、つなぎ方 `join` (SAMPLE_REGIONS と同じ書き方)、\n \
+         * 立ち上がりと終わりの消える部分の長さ `slopes` (ファイルのフレーム)、120 BPM で鳴らしきるのに要る拍 `beats`。\n \
+         * 画面の式 (src/logic/clipWave.ts) を突き合わせるためのもので、アプリには入らない。\n */\n\
+         export const CLIP_REGIONS: ReadonlyArray<{{\n  readonly frames: number;\n  readonly rate: number;\n  \
+         readonly audio: AudioClip;\n  readonly start: number | null;\n  \
+         readonly played: readonly [number, number] | null;\n  readonly loop: readonly [number, number] | null;\n  \
+         readonly join: number | \"exact\" | \"dip\" | null;\n  \
+         readonly slopes: readonly [number, number] | null;\n  readonly beats: number | null;\n}}> = [\n{}];\n",
         header(),
         rows.concat()
     )
@@ -419,6 +548,7 @@ fn export_bindings_engine_tables() {
         ("EQ_RESPONSE.ts", eq_response()),
         ("LATENCY_FRAMES.ts", latency_frames()),
         ("SAMPLE_REGIONS.ts", sample_regions()),
+        ("CLIP_REGIONS.ts", clip_regions()),
         ("SAMPLE_JOIN.ts", sample_join()),
         ("CHAIN_PARTS.ts", chain_parts()),
         ("SCALES.ts", scales()),

@@ -38,6 +38,7 @@ const WINDOW_ONLY: &[&str] = &[
     "EQ_RESPONSE",
     "LATENCY_FRAMES",
     "SAMPLE_REGIONS",
+    "CLIP_REGIONS",
     "SAMPLE_JOIN",
     "CHAIN_PARTS",
     "SCALES",

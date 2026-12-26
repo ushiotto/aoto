@@ -3,7 +3,7 @@ import { useMore } from "../hooks/useMore";
 import type { Grasp } from "../hooks/useTurn";
 import type { Action } from "../logic/action";
 import { OWNER_ATTRIBUTE } from "../logic/keyFocus";
-import { sendKey } from "../logic/knobs";
+import { sendKey } from "../logic/owner";
 import {
   addRefusal,
   addSend,

@@ -13,9 +13,9 @@ use std::sync::mpsc::{channel, Receiver, Sender};
 
 use aoto_app::{App, Load, SampleLoader, Work, Worker, PENDING_LIMIT_BYTES, SAMPLE_BUDGET_BYTES};
 use aoto_audiofile::{Format, WavWriter};
-use aoto_core::{BandSwitch, Command, Identity, ParamId, Session};
+use aoto_core::{AssetId, BandSwitch, ClipParam, Command, Identity, ParamId, Session};
 use aoto_file::{Belief, Identify};
-use aoto_ipc::{Expected, FileIdentity, Request, View};
+use aoto_ipc::{Expected, FileIdentity, Request, SampleStatus, View};
 use serde_json::{json, Value};
 
 const UPDATE_ENV: &str = "AOTO_UPDATE_GUI_SCRIPTS";
@@ -339,7 +339,14 @@ fn job() -> Value {
     open(&mut app, &song);
     let expected = expecting(&app.view());
     let path = place.root.join("music").join("field recording.wav");
-    run(&mut app, &Request::AssetImport { path, expected });
+    run(
+        &mut app,
+        &Request::AssetImport {
+            path,
+            slot: None,
+            expected,
+        },
+    );
     let start = app.view();
     let id = start.job.as_ref().expect("a running job").id;
     let name = id.to_string();
@@ -391,10 +398,24 @@ enum Fate {
     Damaged,
 }
 
-/// サンプラーの曲を保存して、開き直したところ。トラック 1 (`track`) が、最後に取り込んだ音 (`files` の先頭) を鳴らす。
-/// `fate` は、その音声ファイルに起きたこと。`budget` は、読み込む音の上限。
-fn sampler(track: &str, files: &[&str], tuned: &[Command], fate: Fate, budget: u64) -> Value {
-    let mut place = Place::new("sampler");
+/// サンプラーの曲。トラック 1 (`track`) が、最後に取り込んだ音 (`files` の先頭) を鳴らす。
+fn sampler(track: &str, files: &[&str], fate: Fate, budget: u64) -> Value {
+    let rename = Command::TrackRename {
+        track: 1.into(),
+        name: track.to_owned(),
+    };
+    let choose = Command::TrackSetSample {
+        track: 1.into(),
+        asset: files.len().into(),
+    };
+    let commands: Vec<Command> = [rename, choose].into_iter().chain(looping()).collect();
+    sounding(files, &commands, fate, budget)
+}
+
+/// 音声ファイル `files` を (うしろから) 取り込み、`commands` を加えた曲を保存して、開き直したところ。
+/// `fate` は、最後に取り込んだ音 (`files` の先頭) のファイルに起きたこと。`budget` は、読み込む音の上限。
+fn sounding(files: &[&str], commands: &[Command], fate: Fate, budget: u64) -> Value {
+    let mut place = Place::new("sounding");
     let song = place.song();
     let mut app = place.start(CRASHED[0]);
     let edit = |app: &mut App, command: &Command| {
@@ -426,17 +447,16 @@ fn sampler(track: &str, files: &[&str], tuned: &[Command], fate: Fate, budget: u
         place.sounds.push(Identity::of(&bytes));
         std::fs::write(&path, bytes).expect("write");
         let expected = expecting(&app.view());
-        run(&mut app, &Request::AssetImport { path, expected });
+        run(
+            &mut app,
+            &Request::AssetImport {
+                path,
+                slot: None,
+                expected,
+            },
+        );
     }
-    let rename = Command::TrackRename {
-        track: 1.into(),
-        name: track.to_owned(),
-    };
-    let choose = Command::TrackSetSample {
-        track: 1.into(),
-        asset: files.len().into(),
-    };
-    for command in [rename, choose].iter().chain(tuned) {
+    for command in commands {
         edit(&mut app, command);
     }
     save(&mut app, None);
@@ -458,22 +478,23 @@ fn sampler(track: &str, files: &[&str], tuned: &[Command], fate: Fate, budget: u
         app.execute(load.run()).expect("loaded");
     }
     let start = app.view();
-    // 波形の絵は、読めた音のものだけがある。
-    let asset = start.project.assets.last().expect("an asset").id;
-    let outline = Request::SampleOutline {
-        asset: asset.into(),
-    };
-    let outlines: Vec<Value> = app
-        .execute(&outline)
-        .ok()
-        .and_then(|view| view.sample_outline)
-        .iter()
+    // 波形の絵は、使っていて、読めた音のものだけがある。
+    let assets: Vec<AssetId> = start.project.assets.iter().map(|asset| asset.id).collect();
+    let outlines: Vec<Value> = assets
+        .into_iter()
+        .filter_map(|asset| {
+            let outline = Request::SampleOutline {
+                asset: asset.into(),
+            };
+            app.execute(&outline).ok()?.sample_outline
+        })
         .map(|outline| json!(outline))
         .collect();
-    assert_eq!(
-        outlines.len(),
-        usize::from(fate == Fate::Kept && budget == SAMPLE_BUDGET_BYTES)
-    );
+    let ready = start
+        .samples
+        .iter()
+        .filter(|sample| sample.state == SampleStatus::Ready);
+    assert_eq!(outlines.len(), ready.count());
     json!({ "start": place.settle(&start), "steps": [], "outlines": outlines })
 }
 
@@ -495,8 +516,56 @@ fn looping() -> Vec<Command> {
     ]
 }
 
-/// サンプラーの欄の台本 (名前と中身)。`map_` で始まるものは、機能地図用。
-fn samplers() -> [(&'static str, Value); 6] {
+/// オーディオトラックを足して、`files` の音を、先頭のものから順に、上のスロットへ置く。先頭のものは、途中をくり返す。最後のシーンは空のまま。
+fn clips(track: &str, clip: &str, files: &[&str], fate: Fate, budget: u64) -> Value {
+    let at = Session::demo().project().tracks.len() + 1;
+    let sound = |param: ClipParam, value: f32| Command::ClipSetSound {
+        track: at.into(),
+        scene: 1.into(),
+        param,
+        value,
+    };
+    let mut commands = vec![Command::AudioTrackAdd {
+        name: track.to_owned(),
+    }];
+    commands.extend((1..=files.len()).map(|row| Command::ClipSetAudio {
+        track: at.into(),
+        scene: row.into(),
+        asset: (files.len() + 1 - row).into(),
+        name: (row == 1).then(|| clip.to_owned()),
+    }));
+    commands.extend([
+        Command::ClipSetRegion {
+            track: at.into(),
+            scene: 1.into(),
+            start: 6_000,
+            end: 90_000,
+        },
+        Command::ClipSetStart {
+            track: at.into(),
+            scene: 1.into(),
+            frame: 12_000,
+        },
+        Command::ClipSetLoop {
+            track: at.into(),
+            scene: 1.into(),
+            start: 36_000,
+            end: 72_000,
+        },
+        Command::ClipSetLoopEnabled {
+            track: at.into(),
+            scene: 1.into(),
+            enabled: true,
+        },
+        sound(ClipParam::LoopFadeMs, 120.0),
+        sound(ClipParam::FadeInMs, 200.0),
+        sound(ClipParam::GainDb, -3.0),
+    ]);
+    sounding(files, &commands, fate, budget)
+}
+
+/// サンプラーと、オーディオクリップの欄の台本 (名前と中身)。`map_` で始まるものは、機能地図用。
+fn samplers() -> [(&'static str, Value); 12] {
     const FILES: [&str; 3] = [
         "Break 174 bpm (resampled, long take).wav",
         "kick 909.wav",
@@ -505,17 +574,27 @@ fn samplers() -> [(&'static str, Value); 6] {
     // 2 つめは、まだ選んでいない音 (選ぶと、依頼が出る)。
     const MAP: [&str; 2] = ["<asset>.wav", "<asset>.wav"];
     let (kept, all) = (Fate::Kept, SAMPLE_BUDGET_BYTES);
-    let map = |fate, budget| sampler("<track>", &MAP, &looping(), fate, budget);
+    let clip = |fate, budget| clips("<track>", "<clip>", &MAP, fate, budget);
+    let map = |fate, budget| sampler("<track>", &MAP, fate, budget);
     [
-        ("sampler", sampler("Break", &FILES, &looping(), kept, all)),
+        ("sampler", sampler("Break", &FILES, kept, all)),
         (
             "sampler_missing",
-            sampler("Break", &FILES, &looping(), Fate::Missing, all),
+            sampler("Break", &FILES, Fate::Missing, all),
         ),
         ("map_sampler", map(kept, all)),
         ("map_sampler_missing", map(Fate::Missing, all)),
         ("map_sampler_damaged", map(Fate::Damaged, all)),
         ("map_sampler_over", map(kept, 1)),
+        ("clips", clips("Loops", "Break", &FILES, kept, all)),
+        (
+            "clips_missing",
+            clips("Loops", "Break", &FILES, Fate::Missing, all),
+        ),
+        ("map_clips", clip(kept, all)),
+        ("map_clips_missing", clip(Fate::Missing, all)),
+        ("map_clips_damaged", clip(Fate::Damaged, all)),
+        ("map_clips_over", clip(kept, 1)),
     ]
 }
 

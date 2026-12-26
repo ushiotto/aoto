@@ -151,7 +151,8 @@ impl AudioClip {
     }
 
     /// 頭から 1 度鳴らしきるのにかかる長さ (拍)。くり返すか、何も鳴らなければ `None`。
-    fn beats(&self, source: &AssetSource, bpm: f64) -> Option<f64> {
+    #[must_use]
+    pub fn beats(&self, source: &AssetSource, bpm: f64) -> Option<f64> {
         let spans = self.spans(source.frames)?;
         if spans.repeated.is_some() {
             return None;
