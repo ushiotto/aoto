@@ -435,6 +435,138 @@ mod tests {
         }
     }
 
+    /// 続けて届く計画: 前の計画からの出来事と、鳴らすフレーム数。
+    type Script = Vec<(Vec<Deed>, usize)>;
+
+    /// ゲイン 2 つとリミッターから始めて `plans` を通し、どのフレームも、末尾のリミッターの天井 ([`Promise`]) と比べる。
+    fn keeps_the_ceiling(plans: Script, seed: f64) -> Result<(), TestCaseError> {
+        // 音を大きくするものを置かないので、天井のほかの限りは、入れた音の大きさ (1 まで)。だから、効き始めの途中も見える。
+        let calm = |plan: &mut DevicePlan| {
+            if let Some(ParamValue::Number(db)) = plan.settings.get(ParamId::GainDb) {
+                plan.settings
+                    .set(ParamId::GainDb, ParamValue::Number(db.min(0.0)))
+                    .expect("in range");
+            }
+        };
+        let mut now = vec![gain(1, 0.0), gain(2, -1.0), limiter(3, -3.0)];
+        let mut next = 4;
+        let mut rig = Rig::new(RATE);
+        let mut promises: Vec<Promise> = Vec::new();
+        let mut count = 0u32;
+        let first = (Vec::new(), 1_000);
+        for (step, (deeds, frames)) in std::iter::once(first).chain(plans).enumerate() {
+            let before = now.clone();
+            for deed in &deeds {
+                apply(&mut now, *deed, &mut next);
+            }
+            now.iter_mut().for_each(calm);
+            let shared = |one: &[DevicePlan], other: &[DevicePlan]| -> Vec<_> {
+                let is_shared = |id: &_| other.iter().any(|plan| plan.id == *id);
+                one.iter().map(|plan| plan.id).filter(is_shared).collect()
+            };
+            let moved = shared(&before, &now) != shared(&now, &before);
+            let last = last_of(&now);
+            promises.retain(|own| now.iter().any(|plan| plan.id == own.plan.id));
+            for plan in now.iter().filter(|plan| kind(plan) == DeviceKind::Limiter) {
+                let is_last = last == Some(plan.id.get());
+                match promises.iter_mut().find(|own| own.plan.id == plan.id) {
+                    Some(own) => own.follow(*plan, is_last, moved),
+                    None => promises.push(Promise::new(*plan, step == 0, is_last)),
+                }
+            }
+            rig.settle(&now);
+            let sound = (0..frames).map(|_| {
+                count += 1;
+                let size = (f64::from(count / 50) * 1.7 + seed).sin().abs();
+                [size, size * (f64::from(count) * 0.913 + seed).sin()]
+            });
+            let mut heard: Vec<Frame> = sound.collect();
+            rig.process(&mut heard);
+            let loudest = 1.0 + 1e-9;
+            for (at, frame) in heard.iter().enumerate() {
+                for own in &mut promises {
+                    let (share, limit) = own.next();
+                    let bound = if share >= 1.0 {
+                        limit
+                    } else {
+                        (1.0 - share) * loudest + share * limit
+                    };
+                    if last == Some(own.plan.id.get()) {
+                        prop_assert!(
+                            peak(*frame) <= bound,
+                            "{step} {at}: {frame:?} > {bound} ({share}) {deeds:?}"
+                        );
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// 一定の音を通しながら `plans` を通し、隣どうしのフレームの差を見る。
+    fn goes_without_a_step(plans: Script) -> Result<(), TestCaseError> {
+        let quiet = |plan: &mut DevicePlan| {
+            if let Some(ParamValue::Number(db)) = plan.settings.get(ParamId::GainDb) {
+                plan.settings
+                    .set(ParamId::GainDb, ParamValue::Number(db.clamp(-6.0, 6.0)))
+                    .expect("in range");
+            }
+        };
+        let mut now = vec![gain(1, 0.0), gain(2, -3.0), limiter(3, -3.0)];
+        let mut next = 4;
+        let mut rig = Rig::new(RATE);
+        rig.settle(&now);
+        let mut heard = vec![[1.0; 2]; 1_000];
+        rig.process(&mut heard);
+        let mut before = heard[999][0];
+        for (deeds, frames) in plans {
+            for deed in &deeds {
+                apply(&mut now, *deed, &mut next);
+            }
+            now.iter_mut().for_each(quiet);
+            rig.settle(&now);
+            let mut heard = vec![[1.0; 2]; frames];
+            rig.process(&mut heard);
+            for (at, frame) in heard.iter().enumerate() {
+                prop_assert!(
+                    (frame[0] - before).abs() < 0.1,
+                    "{at}: {before} → {} {deeds:?}",
+                    frame[0]
+                );
+                before = frame[0];
+            }
+        }
+        Ok(())
+    }
+
+    /// ランダムな列では、めったに揃わない間合い。
+    #[test]
+    fn rare_timings_keep_the_ceiling_without_a_step() {
+        let scripts = [
+            // バイパスしたデバイスが、末尾のリミッターのうしろへ行って、消えきらないうちに戻る。
+            vec![
+                (vec![Deed::Bypass(0), Deed::Move(0, 2), Deed::Remove(0)], 72),
+                (vec![Deed::Move(1, 0), Deed::LevelLast(-16.5)], 400),
+            ],
+            // うしろのデバイスを抜いて、消えきってから、並べ替える。
+            vec![
+                (vec![Deed::Append(DeviceKind::Gain, -30.0)], 400),
+                (vec![Deed::RemoveLast], 400),
+                (vec![Deed::Move(0, 1), Deed::LevelLast(-20.0)], 400),
+            ],
+            // うしろの大きくするデバイスをバイパスして、消えきらないうちに、並べ替える。
+            vec![
+                (vec![Deed::Append(DeviceKind::Gain, 0.0)], 400),
+                (vec![Deed::BypassLast], 60),
+                (vec![Deed::Move(0, 1)], 400),
+            ],
+        ];
+        for script in scripts {
+            keeps_the_ceiling(script.clone(), 0.0).expect("under the ceiling");
+            goes_without_a_step(script).expect("no step");
+        }
+    }
+
     proptest! {
         #![proptest_config(ProptestConfig::with_cases(256))]
 
@@ -447,57 +579,7 @@ mod tests {
             ]), 1..5), 1usize..700), 1..10),
             seed in 0.0f64..1.0,
         ) {
-            // 音を大きくするものを置かないので、天井のほかの限りは、入れた音の大きさ (1 まで)。だから、効き始めの途中も見える。
-            let calm = |plan: &mut DevicePlan| {
-                if let Some(ParamValue::Number(db)) = plan.settings.get(ParamId::GainDb) {
-                    plan.settings.set(ParamId::GainDb, ParamValue::Number(db.min(0.0))).expect("in range");
-                }
-            };
-            let mut now = vec![gain(1, 0.0), gain(2, -1.0), limiter(3, -3.0)];
-            let mut next = 4;
-            let mut rig = Rig::new(RATE);
-            let mut promises: Vec<Promise> = Vec::new();
-            let mut count = 0u32;
-            let first = (Vec::new(), 1_000);
-            for (step, (deeds, frames)) in std::iter::once(first).chain(plans).enumerate() {
-                let before = now.clone();
-                for deed in &deeds {
-                    apply(&mut now, *deed, &mut next);
-                }
-                now.iter_mut().for_each(calm);
-                let shared = |one: &[DevicePlan], other: &[DevicePlan]| -> Vec<_> {
-                    let is_shared = |id: &_| other.iter().any(|plan| plan.id == *id);
-                    one.iter().map(|plan| plan.id).filter(is_shared).collect()
-                };
-                let moved = shared(&before, &now) != shared(&now, &before);
-                let last = last_of(&now);
-                promises.retain(|own| now.iter().any(|plan| plan.id == own.plan.id));
-                for plan in now.iter().filter(|plan| kind(plan) == DeviceKind::Limiter) {
-                    let is_last = last == Some(plan.id.get());
-                    match promises.iter_mut().find(|own| own.plan.id == plan.id) {
-                        Some(own) => own.follow(*plan, is_last, moved),
-                        None => promises.push(Promise::new(*plan, step == 0, is_last)),
-                    }
-                }
-                rig.settle(&now);
-                let sound = (0..frames).map(|_| {
-                    count += 1;
-                    let size = (f64::from(count / 50) * 1.7 + seed).sin().abs();
-                    [size, size * (f64::from(count) * 0.913 + seed).sin()]
-                });
-                let mut heard: Vec<Frame> = sound.collect();
-                rig.process(&mut heard);
-                let loudest = 1.0 + 1e-9;
-                for (at, frame) in heard.iter().enumerate() {
-                    for own in &mut promises {
-                        let (share, limit) = own.next();
-                        let bound = if share >= 1.0 { limit } else { (1.0 - share) * loudest + share * limit };
-                        if last == Some(own.plan.id.get()) {
-                            prop_assert!(peak(*frame) <= bound, "{step} {at}: {frame:?} > {bound} ({share}) {deeds:?}");
-                        }
-                    }
-                }
-            }
+            keeps_the_ceiling(plans, seed)?;
         }
 
         /// 天井を守るために、音を飛ばさない: 一定の音に、ゲインとリミッターだけを、どう並べ替え・挿し・抜いても、1 フレームの
@@ -506,31 +588,7 @@ mod tests {
         fn no_change_of_the_chain_steps(
             plans in prop::collection::vec((prop::collection::vec(deed(&[DeviceKind::Gain, DeviceKind::Limiter]), 1..4), 1usize..900), 1..5),
         ) {
-            let quiet = |plan: &mut DevicePlan| {
-                if let Some(ParamValue::Number(db)) = plan.settings.get(ParamId::GainDb) {
-                    plan.settings.set(ParamId::GainDb, ParamValue::Number(db.clamp(-6.0, 6.0))).expect("in range");
-                }
-            };
-            let mut now = vec![gain(1, 0.0), gain(2, -3.0), limiter(3, -3.0)];
-            let mut next = 4;
-            let mut rig = Rig::new(RATE);
-            rig.settle(&now);
-            let mut heard = vec![[1.0; 2]; 1_000];
-            rig.process(&mut heard);
-            let mut before = heard[999][0];
-            for (deeds, frames) in plans {
-                for deed in &deeds {
-                    apply(&mut now, *deed, &mut next);
-                }
-                now.iter_mut().for_each(quiet);
-                rig.settle(&now);
-                let mut heard = vec![[1.0; 2]; frames];
-                rig.process(&mut heard);
-                for (at, frame) in heard.iter().enumerate() {
-                    prop_assert!((frame[0] - before).abs() < 0.1, "{at}: {before} → {} {deeds:?}", frame[0]);
-                    before = frame[0];
-                }
-            }
+            goes_without_a_step(plans)?;
         }
     }
 }
