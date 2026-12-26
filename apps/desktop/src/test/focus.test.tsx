@@ -4,7 +4,7 @@ import { beforeEach, expect, test, vi } from "vitest";
 import * as api from "../api";
 import { external, renderApp, requests, serve } from "./appHarness";
 import { settled } from "./chainHarness";
-import { project } from "./fixtures";
+import { clip, project, track, view } from "./fixtures";
 import { nameOf, SCREENS, STATE } from "./operationScreens";
 
 vi.mock(import("../api"));
@@ -111,4 +111,43 @@ test("a click on an empty place takes the focus away, and nothing takes it back"
   });
   await settled();
   expect(document.activeElement).toBe(document.body);
+});
+
+/** 2 本のトラックの 1 本め (Bass) を、CLI が消す。 */
+const DRUMS = track({ id: 11, name: "Drums", clips: [clip({ id: 60, name: "Beat" }), null] });
+async function openTwo() {
+  serve(view({ project: project({ tracks: [track({ clips: [clip({ name: "Riff" }), null] }), DRUMS] }) }));
+  await renderApp();
+}
+async function bassIsRemoved() {
+  act(() => {
+    external({ project: project({ tracks: [DRUMS] }), revision: 1 }, { op: "show" });
+  });
+  await settled();
+}
+
+test("when a neighbour takes the place of what had the focus, the next key does not press the neighbour", async () => {
+  await openTwo();
+  act(() => {
+    screen.getByRole("button", { name: "Bass を消す" }).focus();
+  });
+  await bassIsRemoved();
+  expect(document.activeElement).not.toBe(document.body);
+  expect(document.activeElement?.matches("button, input, select, [role=slider]")).toBe(false);
+});
+
+test("a name whose track goes away does not leave the next Backspace to the grid", async () => {
+  await openTwo();
+  fireEvent.click(screen.getByRole("button", { name: "Drums シーン1 Beat" }));
+  await settled();
+  fireEvent.doubleClick(nameButton());
+  expect(document.activeElement).toBe(screen.getByRole("textbox", { name: "Bass の新しい名前" }));
+  const before = requests().length;
+  await bassIsRemoved();
+  const now = document.activeElement ?? document.body;
+  expect(now).not.toBe(document.body);
+  expect(now.closest("[data-key-area]")).toBeNull();
+  fireEvent.keyDown(now, { key: "Backspace" });
+  await settled();
+  expect(requests()).toHaveLength(before);
 });
