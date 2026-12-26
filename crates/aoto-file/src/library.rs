@@ -424,7 +424,13 @@ impl Library {
         overwrite: Option<&Seen>,
         from: Option<&AssetFolder>,
     ) -> Result<(), LibraryError> {
-        let writing = Writing::begin(self.open_or_make(&task.files)?, &task)?;
+        // 置き換えるはずのものがないなら、断るだけ: フォルダも作らない。
+        let shelves = match (overwrite, self.holding(name)) {
+            (None, _) => self.open_or_make(&task.files)?,
+            (Some(_), Err(LibraryError::NoSuchPreset { .. })) => return Err(name.not_as_seen()),
+            (Some(_), held) => held?.0,
+        };
+        let writing = Writing::begin(shelves, &task)?;
         let there = may_write(&writing, name, overwrite)?;
         if let Some(sound) = preset.sound() {
             let from = from.ok_or(FileError::Asset(crate::AssetError::NoFolder))?;

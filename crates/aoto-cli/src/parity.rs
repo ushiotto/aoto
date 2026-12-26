@@ -1084,9 +1084,16 @@ impl Side {
         }
     }
 
-    /// エラーの文や文書の場所を、どの側でも同じ書き方にする。
+    /// エラーの文や文書の場所と、プリセットのしるし (ファイルの実体から決まる) を、どの側でも同じ書き方にする。
     fn neutral(&self, text: &str) -> String {
-        text.replace(&*self.dir.to_string_lossy(), "<side>")
+        const SEEN: &str = "\"seen\": \"";
+        let text = text.replace(&*self.dir.to_string_lossy(), "<side>");
+        let mut parts = text.split(SEEN);
+        let head = parts.next().unwrap_or_default().to_owned();
+        parts.fold(head, |text, part| {
+            let (_, rest) = part.split_once('"').expect("a closed string");
+            text + SEEN + "<seen>\"" + rest
+        })
     }
 
     /// この側のフォルダの下にあるファイルすべて (lock ファイルも) と、その中身。

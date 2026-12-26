@@ -46,6 +46,16 @@ export const PRESET_SHOTS: Shot[] = [
     ),
   },
   {
+    name: "presets-monitored",
+    shows: "下にモニターの帯が出ているときの、プリセットを消す前の確認",
+    ...at(
+      "presets_monitored",
+      [...CHAIN, "Reese for the second drop with a very long name that does not fit in one row (v12, darker) を消す"],
+      "このプリセットを消しますか?",
+    ),
+    hears: "deaf",
+  },
+  {
     name: "presets-unread",
     shows: "ライブラリを読めない: 理由と、することを言い、空には見せない",
     ...at("presets_unread", CHAIN),

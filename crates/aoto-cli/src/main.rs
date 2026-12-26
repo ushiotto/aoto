@@ -22,6 +22,7 @@ use aoto_ipc::{
     RateChoice, RecordState, Request, Response, Shown, SlotRef, TakeFate,
 };
 use aoto_pcm::Samples;
+use clap::error::{ContextKind, ContextValue, ErrorKind};
 use clap::{Parser, Subcommand};
 
 #[cfg(test)]
@@ -1513,8 +1514,27 @@ fn failure_report(error: &CliError) -> (String, u8) {
     (serde_json::Value::Object(report).to_string(), code)
 }
 
+/// `--seen` を書き忘れたら、どこで見るかを添える。
+fn explained(mut error: clap::Error) -> clap::Error {
+    let unseen = matches!(
+        error.get(ContextKind::InvalidArg),
+        Some(ContextValue::Strings(args)) if args.iter().any(|arg| arg.starts_with("--seen"))
+    );
+    if error.kind() == ErrorKind::MissingRequiredArgument && unseen {
+        let tip = "先に aoto preset-list で見て、そのプリセットの \"seen\" を --seen に書く \
+                   (そのあとで別のものに替わっていれば、断る)";
+        error.insert(
+            ContextKind::Suggested,
+            ContextValue::StyledStrs(vec![tip.into()]),
+        );
+    }
+    error
+}
+
 fn main() -> ExitCode {
-    let matches = command().get_matches();
+    let matches = command()
+        .try_get_matches()
+        .unwrap_or_else(|error| explained(error).exit());
     let cli = match <Cli as clap::FromArgMatches>::from_arg_matches(&matches) {
         Ok(cli) => cli,
         Err(error) => error.exit(),

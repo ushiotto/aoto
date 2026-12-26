@@ -296,6 +296,16 @@ fn a_preset_that_is_not_the_one_that_was_listed_is_left_alone() {
     }
 }
 
+/// まだないライブラリで置き換えると頼まれても、断るだけで、フォルダを作らない。
+#[test]
+fn replacing_in_a_library_that_is_not_there_makes_nothing() {
+    let shelf = Shelf::new("not-there");
+    let seen = Seen::from("0");
+    let refused = shelf.save_with(&Disk, "Warm", &gain(1.0), Some(&seen));
+    assert!(matches!(refused, Err(LibraryError::NotAsSeen { .. })));
+    assert!(!shelf.library.path().exists());
+}
+
 /// 見たものの続きなら通る。しるしは、読むだけでは変わらず、名前を変えても同じもの。
 #[test]
 fn a_token_outlives_a_rename_and_belongs_to_one_file() {

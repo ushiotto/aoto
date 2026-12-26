@@ -150,7 +150,7 @@ fn a_preset_is_only_deleted_as_the_one_that_was_listed() {
     let taken = refused(&["preset-save", "Warm", "1"]);
     assert!(taken.contains("preset-list"), "{taken}");
     let unsaid = refused(&["preset-delete", "Warm"]);
-    assert!(unsaid.contains("--seen"), "{unsaid}");
+    assert!(unsaid.contains("aoto preset-list"), "{unsaid}");
     folder.run(&["preset-delete", "Warm", "--seen", &seen()]);
     assert_eq!(visible(&folder.0.join("library/presets")), [""; 0]);
 }
