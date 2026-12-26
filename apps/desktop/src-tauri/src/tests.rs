@@ -469,6 +469,7 @@ fn the_device_callback_body_writes_silence_without_a_plan() {
         44_100,
         2,
         std::sync::Arc::clone(&link),
+        crate::consent::Watch::default(),
     );
     silence(&mut renderer);
     assert_eq!(
@@ -489,6 +490,7 @@ fn the_device_callback_body_writes_silence_without_a_plan() {
         44_100,
         2,
         link,
+        crate::consent::Watch::default(),
     );
     silence(&mut renderer);
 }

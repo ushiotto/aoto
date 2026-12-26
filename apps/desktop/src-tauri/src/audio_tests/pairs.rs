@@ -344,6 +344,7 @@ fn a_pair_changed_while_the_callback_writes_never_splits_one_callback() {
         48_000,
         CHANNELS,
         Arc::clone(&link),
+        crate::consent::Watch::default(),
     );
     let done = AtomicBool::new(false);
     let mut used = [false; CHANNELS / 2];

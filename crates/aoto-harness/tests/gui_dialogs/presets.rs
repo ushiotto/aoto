@@ -1,7 +1,7 @@
 //! プリセットの欄とライブラリのフォルダの台本: 本物の `App` に、一時フォルダの中のライブラリを渡して、画面が送る依頼に答えさせる。
 
 use aoto_app::LibraryHome;
-use aoto_core::{DeviceKind, HostRef};
+use aoto_core::{DeviceKind, HostRef, Monitor};
 use aoto_ipc::{PresetDone, PresetState};
 
 use super::{expecting, json, run, step, App, Command, Place, Request, Value, NOW};
@@ -80,6 +80,19 @@ impl Shelf {
             source: Some(1.into()),
         });
         self.save(name, Some(position));
+        self
+    }
+
+    /// 入力の音を聞くことにしたオーディオトラックを足す: 画面の下に、モニターの帯が出る。
+    fn monitored(mut self) -> Self {
+        let track = self.app.view().project.tracks.len() + 1;
+        self.edit(Command::AudioTrackAdd {
+            name: "Voice".to_owned(),
+        });
+        self.edit(Command::TrackSetMonitor {
+            track: track.into(),
+            monitor: Monitor::In,
+        });
         self
     }
 
@@ -180,6 +193,13 @@ pub(super) fn scripts() -> Vec<(&'static str, Value)> {
         ("presets", chain()),
         ("presets_device", device()),
         ("presets_unread", unread()),
+        (
+            "presets_monitored",
+            Shelf::new("presets-monitored", "Bass", &["Reese", LONG])
+                .strangers()
+                .monitored()
+                .script(&[]),
+        ),
         (
             "map_presets",
             Shelf::new("presets-map", "<track>", &["Mine"]).script(&[]),

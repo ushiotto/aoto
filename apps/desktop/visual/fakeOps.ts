@@ -1,0 +1,39 @@
+// 画面の依頼を、偽のアプリ (fakeApi.ts) の答え方で分ける。
+import type { Request } from "../src/types";
+
+export type AudioRequest = Extract<
+  Request,
+  { op: `audio_${string}` | "meters" | "midi_status" | "midi_set" | "midi_send" | "midi_learn" | "monitor_listen" }
+>;
+/** 音声のほかで、前提の付かない依頼。送られるのは、文書の台本にあるものだけ。 */
+export type JobRequest = Extract<
+  Request,
+  { op: "asset_verify" | "asset_unused" | "take_status" | "take_list" | "preset_list" | "job_status" | "job_cancel" }
+>;
+/** 画面が、操作されなくても自分で読むもの。 */
+type OwnRead = Extract<Request, { op: "show" | "sample_outline" }>;
+export type DocumentRequest = Exclude<Request, AudioRequest | JobRequest | OwnRead>;
+
+const AUDIO_OPS: ReadonlySet<string> = new Set<AudioRequest["op"]>([
+  "audio_status",
+  "audio_devices",
+  "audio_set",
+  "audio_restart",
+  "meters",
+  "midi_status",
+  "midi_set",
+  "midi_send",
+  "midi_learn",
+  "monitor_listen",
+]);
+const JOB_OPS: ReadonlySet<string> = new Set<JobRequest["op"]>([
+  "asset_verify",
+  "asset_unused",
+  "take_status",
+  "take_list",
+  "preset_list",
+  "job_status",
+  "job_cancel",
+]);
+export const isJob = (request: Exclude<Request, OwnRead>): request is JobRequest => JOB_OPS.has(request.op);
+export const isAudio = (request: DocumentRequest | AudioRequest): request is AudioRequest => AUDIO_OPS.has(request.op);

@@ -20,10 +20,10 @@ import type {
   View,
 } from "../types";
 import { SAMPLER } from "./samplerFixture";
-import { playhead, runtime, transport } from "./transportFixtures";
+import { CALM, playhead, runtime, transport } from "./transportFixtures";
 
 export { commandOf } from "./onlyCommand";
-export { FOLLOW, playhead, playing, runtime, slotState, transport } from "./transportFixtures";
+export { FOLLOW, monitoring, playhead, playing, runtime, slotState, transport } from "./transportFixtures";
 
 export function note(overrides: Partial<Note> = {}): Note {
   return { id: 100, pitch: 48, start: 1, length: 0.25, velocity: 100, ...overrides };
@@ -54,7 +54,7 @@ export interface Sound {
 }
 
 /** 新しいトラックのストリップ。 */
-const STRIP: Strip = { volume_db: 0, pan: 0, muted: false, soloed: false, armed: false };
+const STRIP: Strip = { volume_db: 0, pan: 0, muted: false, soloed: false, armed: false, monitor: "off" };
 
 /**
  * トラック。チェーンは、新しいトラックと同じ並び (音源、歪み、クラッシャー、フィルター、音量) で、
@@ -197,7 +197,7 @@ export function audioStatus(overrides: Partial<Running> = {}): AudioStatus {
     xruns: 0,
     retry: null,
     events: [{ serial: 1, kind: "started" }],
-    warnings: [],
+    ...CALM,
     ...overrides,
   };
 }
@@ -216,7 +216,7 @@ export function audioLost(serial = 2): AudioStatus {
       { serial: 1, kind: "started" },
       { serial, kind: "device_lost" },
     ],
-    warnings: [],
+    ...CALM,
   };
 }
 

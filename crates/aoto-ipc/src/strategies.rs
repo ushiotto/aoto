@@ -63,6 +63,7 @@ pub fn aim(request: &Request, current: DocumentId) -> Request {
         | Request::AssetRestore { expected, .. }
         | Request::AssetPurge { expected }
         | Request::MidiLearn { expected, .. }
+        | Request::MonitorListen { expected, .. }
         | Request::RecordStart { expected, .. }
         | Request::RecordStop { expected, .. }
         | Request::TakeRecover { expected, .. }
@@ -259,6 +260,8 @@ pub fn audio() -> impl Strategy<Value = Request> {
         1 => midi_inputs().prop_map(Request::midi_set),
         2 => midi_bytes().prop_map(Request::midi_send),
         1 => prop::option::of(map_target()).prop_map(Request::midi_learn),
+        1 => (any::<bool>(), prop::option::of(0u32..3), expected())
+            .prop_map(|(listening, turn, expected)| Request::MonitorListen { listening, turn, expected }),
     ]
 }
 

@@ -11,7 +11,7 @@ use crate::ids::{
 };
 use crate::launch::{EmptySlots, LaunchMode, LaunchQuantize};
 use crate::mapping::{MapSource, MapTargetRef};
-use crate::mixer::{MixError, MixParam};
+use crate::mixer::{MixError, MixParam, Monitor};
 use crate::parameters::{ParamError, ParamId, ParamValue};
 use crate::project::Location;
 use crate::routing::{RoutingError, TrackRole};
@@ -237,6 +237,10 @@ commands! {
             #[cfg_attr(feature = "cli", arg(action = clap::ArgAction::Set))]
             armed: bool,
         },
+        /// オーディオトラックで、入力の音を聞くかを選ぶ (モニター)。`off` は聞かない。`auto` は、録音の対象にしてあって
+        /// (track-set-arm)、このトラックのクリップが鳴っていないあいだだけ。`in` はいつでも。選ぶだけでは、マイクは開かない:
+        /// 聞き始めるのは `monitor-listen true` で、アプリを起動するたび・ファイルを開くたびに頼む。録る音は変わらない
+        TrackSetMonitor { track: TrackRef, monitor: Monitor },
         /// マスターの音量を dB で設定する (範囲は track-set-mix の `volume_db` と同じ)。マスターのデバイス (device-insert master ...) の前で効く
         MasterSetVolume {
             #[cfg_attr(feature = "cli", arg(allow_negative_numbers = true))]
@@ -662,6 +666,7 @@ impl Command {
             | Self::TrackSetMute { .. }
             | Self::TrackSetSolo { .. }
             | Self::TrackSetArm { .. }
+            | Self::TrackSetMonitor { .. }
             | Self::MasterSetVolume { .. }
             | Self::SceneAdd { .. }
             | Self::ClipSet { .. }
@@ -788,6 +793,11 @@ pub enum CommandError {
     /// オーディオのクリップを、音源のあるトラックに置こうとした。何も変えていない。
     #[error("track {track} plays notes: an audio clip goes on an audio track (audio-track-add)")]
     NeedsAudioTrack { track: TrackRef },
+    /// 入力の音を聞くのは、オーディオトラックだけ。何も変えていない。
+    #[error(
+        "track {track} plays notes: only an audio track can monitor an input (audio-track-add)"
+    )]
+    NothingToMonitor { track: TrackRef },
     /// 空いているスロットにしか置けないものを、クリップのあるスロットに置こうとした。何も変えていない。
     #[error("slot track {track} / scene {scene} already has a clip: clear it first (clip-clear)")]
     SlotTaken { track: TrackRef, scene: SceneRef },

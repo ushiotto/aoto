@@ -1,6 +1,7 @@
 // スクリーンショット用のビルドで、src/api.ts の代わりに読み込まれる (visual/vite.config.ts)。
 // モデルは持たない: 送られた Command が台本 (window.aotoStage.steps) の次の手なら、台本に書いてある結果を返す。
 // 結果は Rust のモデルが作ったもの (crates/aoto-harness/tests/gui_scripts.rs)。
+import { isAudio, isJob, type AudioRequest, type DocumentRequest, type JobRequest } from "./fakeOps";
 import type * as Api from "../src/api";
 import { requestToCli, toCli } from "../src/logic/cli";
 import type { Outcome } from "../src/logic/refusal";
@@ -43,42 +44,6 @@ function accept(current: Stage, change: Partial<View>): Promise<Outcome> {
   hearMeters(metersNow(current));
   return Promise.resolve({ ok: true, view: current.view });
 }
-
-type AudioRequest = Extract<
-  Request,
-  { op: `audio_${string}` | "meters" | "midi_status" | "midi_set" | "midi_send" | "midi_learn" }
->;
-/** 音声のほかで、前提の付かない依頼。送られるのは、文書の台本にあるものだけ。 */
-type JobRequest = Extract<
-  Request,
-  { op: "asset_verify" | "asset_unused" | "take_status" | "take_list" | "preset_list" | "job_status" | "job_cancel" }
->;
-/** 画面が、操作されなくても自分で読むもの。 */
-type OwnRead = Extract<Request, { op: "show" | "sample_outline" }>;
-type DocumentRequest = Exclude<Request, AudioRequest | JobRequest | OwnRead>;
-
-const AUDIO_OPS: ReadonlySet<string> = new Set<AudioRequest["op"]>([
-  "audio_status",
-  "audio_devices",
-  "audio_set",
-  "audio_restart",
-  "meters",
-  "midi_status",
-  "midi_set",
-  "midi_send",
-  "midi_learn",
-]);
-const JOB_OPS: ReadonlySet<string> = new Set<JobRequest["op"]>([
-  "asset_verify",
-  "asset_unused",
-  "take_status",
-  "take_list",
-  "preset_list",
-  "job_status",
-  "job_cancel",
-]);
-const isJob = (request: Exclude<Request, OwnRead>): request is JobRequest => JOB_OPS.has(request.op);
-const isAudio = (request: DocumentRequest | AudioRequest): request is AudioRequest => AUDIO_OPS.has(request.op);
 
 /** 依頼の前提 (見ていた文書と revision) が、いまと同じか。画面からの依頼には、必ず両方が付いている。 */
 function expectsCurrent(request: DocumentRequest, view: View): boolean {

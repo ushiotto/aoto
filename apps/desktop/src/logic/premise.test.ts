@@ -40,6 +40,7 @@ const ON_TRACK: SentCommand[] = [
   { type: "track_set_mute", ...KICK, muted: true },
   { type: "track_set_solo", ...KICK, soloed: true },
   { type: "track_set_arm", ...KICK, armed: true },
+  { type: "track_set_monitor", ...KICK, monitor: "auto" },
   { type: "track_stop", ...KICK },
   { type: "track_stop_now", ...KICK },
   { type: "track_set_output", ...KICK, group: null },

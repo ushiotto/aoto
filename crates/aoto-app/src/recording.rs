@@ -34,8 +34,8 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use aoto_core::{ClipId, SceneId, TakeEnd, TakeGap, TakeSummary, TakeTurn, TrackId};
 use aoto_file::takes::{About, Listing, Stored, TakeError, TakeState, Takes, Writing};
 use aoto_ipc::{
-    AudioRefusalReason, DocumentId, JobId, RecordState, Recording, StoredTake, StoredTakeState,
-    TakeFate, TakeList, TakeResult, UnreadableTake,
+    AudioRefusalReason, DocumentId, JobId, KeptReason, RecordState, Recording, StoredTake,
+    StoredTakeState, TakeFate, TakeList, TakeResult, UnreadableTake,
 };
 use aoto_recording::{Husk, Line, Outcome, Reel, Sink, Stage, Tape};
 
@@ -171,6 +171,8 @@ pub(crate) struct Aim {
 pub(crate) struct Taping {
     pub(crate) take: String,
     pub(crate) aim: Aim,
+    /// 頼まれたときの、トラックとシーンの名前。
+    pub(crate) names: [String; 2],
     pub(crate) line: Line,
     sample_rate: u32,
     channels: u16,
@@ -230,9 +232,11 @@ impl Recordings {
         let now = SystemTime::now().duration_since(UNIX_EPOCH);
         let now = now.map_or(0, |now| u64::try_from(now.as_millis()).unwrap_or(u64::MAX));
         let (sample_rate, channels) = (reel.sample_rate(), reel.channels());
+        let about = about(sample_rate, channels, now);
         let taping = Taping {
             take: take.clone(),
             aim,
+            names: [about.track_name.clone(), about.scene_name.clone()],
             line: reel.line(),
             sample_rate,
             channels,
@@ -241,7 +245,7 @@ impl Recordings {
             takes,
             files,
             name: take.clone(),
-            about: about(sample_rate, channels, now),
+            about,
             writing: None,
         };
         let scribing = Scribing {
@@ -358,12 +362,25 @@ impl Recordings {
     }
 
     /// `take` はクリップにならず、置き場に残る。
-    pub(crate) fn kept(&mut self, take: &str, why: &str) {
-        let why = format!(
-            "{why}. The recording is kept: `aoto --live take-recover {take} <TRACK> <SCENE>` puts it \
+    pub(crate) fn kept(
+        &mut self,
+        take: &str,
+        reason: KeptReason,
+        [track, scene]: [String; 2],
+        why: String,
+    ) {
+        let next = format!(
+            "The recording is kept: `aoto --live take-recover {take} <TRACK> <SCENE>` puts it \
              into an empty slot, `aoto --live take-discard {take}` throws it away"
         );
-        self.settle(take, TakeFate::Kept { why });
+        let fate = TakeFate::Kept {
+            reason,
+            track,
+            scene,
+            why,
+            next,
+        };
+        self.settle(take, fate);
     }
 
     /// 行き先が決まった。覚えた結果が変わるのは、残したテイクが、あとからクリップになったときだけ。
