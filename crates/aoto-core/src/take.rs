@@ -16,6 +16,8 @@ pub struct RecordEdge {
     pub latency: u32,
     /// ここで閉じた区間の、終わりの拍。
     pub closed: Option<Beats>,
+    /// 閉じた区間が、ループかパンチの、頭から終わりまでか。
+    pub complete: bool,
     /// ここから始まる区間の、頭の拍。
     pub opened: Option<Beats>,
     /// 録音が終わったなら、その理由。これより後の印はない。
@@ -96,6 +98,18 @@ pub struct TakeGap {
     pub why: GapReason,
 }
 
+impl TakeGap {
+    /// `gaps` のうしろに足す。すぐ前と同じ理由で続いているなら、1 つにまとめる (欠けは、届くたびに少しずつ分かるので)。
+    pub fn append(self, gaps: &mut Vec<Self>) {
+        match gaps.last_mut() {
+            Some(last) if last.why == self.why && last.at + last.frames == self.at => {
+                last.frames += self.frames;
+            }
+            _ => gaps.push(self),
+        }
+    }
+}
+
 /// 録音の 1 周: ループの 1 周か、パンチの 1 回。どちらもなければ、テイクの全部。
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
@@ -115,7 +129,7 @@ pub struct TakeTurn {
 }
 
 /// 終わったテイクについて、分かっていること。
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
 #[serde(deny_unknown_fields)]
 pub struct TakeSummary {

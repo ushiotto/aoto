@@ -31,6 +31,9 @@ const ALLOWED: &[(&str, &[&str])] = &[
     // 両方が使うので、どちらでもないところに置く。
     ("aoto-pcm", &["aoto-core"]),
     ("aoto-engine", &["aoto-core", "aoto-pcm", "rtrb", "serde"]),
+    // 録音の列と、位置・欠け・周の計算。デバイスもファイルも持たないので、macOS でなくても通しで確かめられる。
+    // 待たない列 (`rtrb`) は、aoto-engine と同じ理由。
+    ("aoto-recording", &["aoto-core", "rtrb"]),
     (
         "aoto-file",
         // sha2: ファイルの中身の同一性 (長さと SHA-256)。計算だけで、I/O を持たない。
@@ -92,6 +95,8 @@ const ALLOWED: &[(&str, &[&str])] = &[
             "aoto-engine",
             "aoto-ipc",
             "aoto-pcm",
+            // 入力の録音の、コールバックと書くスレッドの中身。
+            "aoto-recording",
             // MIDI の入力。届いたバイト列をそのまま渡し、抜けた知らせも届く。
             "coremidi",
             "cpal",

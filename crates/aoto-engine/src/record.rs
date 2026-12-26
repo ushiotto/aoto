@@ -60,20 +60,22 @@ pub(crate) struct Recorder {
     opened: Option<SampleFrame>,
     /// 1 度でも録り始めたか。
     started: bool,
+    /// 録っている周が、ループかパンチの頭から始まったか。
+    whole: bool,
     stopping: bool,
-    edges: [Option<RecordEdge>; MAX_EDGES],
-    count: usize,
+    /// 最後の `render` の印。置き場は、最初に [`MAX_EDGES`] 個を確保する。
+    edges: Vec<RecordEdge>,
 }
 
 impl Recorder {
-    pub(crate) const fn new() -> Self {
+    pub(crate) fn new() -> Self {
         Self {
             order: None,
             opened: None,
             started: false,
+            whole: false,
             stopping: false,
-            edges: [None; MAX_EDGES],
-            count: 0,
+            edges: Vec::with_capacity(MAX_EDGES),
         }
     }
 
@@ -93,18 +95,18 @@ impl Recorder {
         self.order.is_some()
     }
 
-    pub(crate) const fn forget_edges(&mut self) {
-        self.count = 0;
+    pub(crate) fn forget_edges(&mut self) {
+        self.edges.clear();
     }
 
     pub(crate) fn edges(&self) -> impl Iterator<Item = RecordEdge> + '_ {
-        self.edges.iter().take(self.count).flatten().copied()
+        self.edges.iter().copied()
     }
 
     fn push(&mut self, edge: RecordEdge) {
-        if let Some(place) = self.edges.get_mut(self.count) {
-            *place = Some(edge);
-            self.count += 1;
+        // 決めた数を超えて足すと、確保してしまう。
+        if self.edges.len() < MAX_EDGES {
+            self.edges.push(edge);
         }
         if edge.end.is_some() {
             self.order = None;
@@ -124,6 +126,7 @@ impl Recorder {
                 frame,
                 latency,
                 closed: self.opened.map(|_| position),
+                complete: false,
                 opened: None,
                 end: Some(why),
             });
@@ -170,21 +173,23 @@ impl Recorder {
             frame: at.frame,
             latency: at.latency,
             closed: None,
+            complete: false,
             opened: None,
             end: None,
         };
         if let Some(opened) = self.opened {
             let boundary = order.stop.at_or_after(position, at.signature);
-            edge.closed = if let Some(range) = at.wrapped {
-                Some(range.end())
-            } else if let Some(window) = order.punch.filter(|window| window.end() < at.next) {
-                Some(window.end())
-            } else {
-                (self.stopping && opened != at.frame && boundary < at.next).then_some(boundary)
+            let turned = match (at.wrapped, order.punch) {
+                (Some(range), _) => Some(range.end()),
+                (None, Some(window)) if window.end() < at.next => Some(window.end()),
+                (None, _) => None,
             };
+            let asked = self.stopping && opened != at.frame && boundary < at.next;
+            edge.closed = turned.or(asked.then_some(boundary));
             if edge.closed.is_none() {
                 return;
             }
+            edge.complete = turned.is_some() && self.whole;
             let comes_back =
                 at.wrapped.is_some() || at.looped.is_some_and(|range| at.position < range.end());
             edge.end = if self.stopping {
@@ -203,6 +208,11 @@ impl Recorder {
                     (boundary < at.next).then_some(boundary)
                 }
             };
+        }
+        if let Some(beat) = edge.opened {
+            self.whole = at.wrapped.is_some()
+                || order.punch.is_some_and(|window| window.start() == beat)
+                || at.looped.is_some_and(|range| range.start() == beat);
         }
         if edge.closed.is_some() || edge.opened.is_some() {
             self.push(edge);

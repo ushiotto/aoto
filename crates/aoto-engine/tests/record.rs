@@ -541,5 +541,7 @@ fn recording_does_not_change_the_sound() {
     };
     let plain = sound(None);
     assert!(plain.iter().any(|sample| *sample != 0.0));
-    assert!(plain == sound(Some(order)));
+    let recorded = sound(Some(order));
+    let differs = plain.iter().zip(&recorded).position(|(a, b)| a != b);
+    assert_eq!(differs, None);
 }
