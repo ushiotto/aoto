@@ -21,9 +21,13 @@ gaps: Array<TakeGap>,
  */
 xruns?: number, 
 /**
- * 書けなかった理由か、音が来ていなかった (すべて 0 だった) ときに見るところ。
+ * 書けなかった理由。
  */
 trouble?: string, 
+/**
+ * 音が来ていなかった (`summary` の `silent`) ときに、見るところ。画面は、同じことを自分の言葉で書く。
+ */
+silence?: string, 
 /**
  * 入力を使えなかったなら、その理由 (`permission_denied` など)。
  */

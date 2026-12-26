@@ -7,11 +7,15 @@ import { ConflictDialog } from "./ConflictDialog";
 import { JobProgress } from "./JobProgress";
 import { RecoveryDialog } from "./RecoveryDialog";
 import { Shortcuts } from "./Shortcuts";
+import { TakesDialog } from "./TakesDialog";
 
 type Choosing =
   | "shortcuts"
   | "assetList"
   | "assets"
+  | "takeList"
+  | "takes"
+  | "selected"
   | "chooseClose"
   | "chooseConflict"
   | "recoveries"
@@ -20,7 +24,7 @@ type Choosing =
 
 /**
  * 画面の上に重ねるもの。1 度に 1 つだけ: 保存の競合 (閉じる途中の保存でも、こちらが先)、窓を閉じる手順、
- * 前の起動が残した作業、ショートカットの一覧、音声ファイルの一覧の順。
+ * 前の起動が残した作業、ショートカットの一覧、音声ファイルの一覧、テイクの一覧の順。
  */
 export function Overlays({
   session,
@@ -46,8 +50,12 @@ export function Overlays({
     );
   }
   if (!session.shortcuts) {
-    if (!session.assetList || session.view === null) return null;
-    return <AssetsDialog view={session.view} checked={session.checked} assets={session.assets} progress={progress} />;
+    const { view } = session;
+    if (view === null) return null;
+    if (session.takeList && !session.assetList)
+      return <TakesDialog view={view} selected={session.selected} takes={session.takes} progress={progress} />;
+    if (!session.assetList) return null;
+    return <AssetsDialog view={view} checked={session.checked} assets={session.assets} progress={progress} />;
   }
   return (
     <Shortcuts

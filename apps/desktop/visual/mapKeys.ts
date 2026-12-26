@@ -115,6 +115,17 @@ const recovery = (dialog: string, how: string, ...then: string[]): Overlay => ({
   how,
 });
 
+/** 録ったテイクの一覧を、入れる先の空のスロット (右下の端) を選んでから開く。 */
+const takes = (dialog: string, how: string, ...then: string[]): Overlay => ({
+  open: async (page) => {
+    await page.locator(".column:has(.clip)").last().locator(".clip").last().dblclick();
+    await clicking("録ったテイクの一覧", ...then)(page);
+  },
+  stage: { dialogs: "map_takes" },
+  dialog,
+  how,
+});
+
 const OVERLAYS: Overlay[] = [
   { open: pressing("Meta+/"), key: "⌘/", stage: { dirty: false, path: null }, dialog: SHORTCUTS, how: "⌘/ で開いて" },
   ...closeChords.flatMap((chord): Overlay[] => [
@@ -157,45 +168,13 @@ const OVERLAYS: Overlay[] = [
     dialog: "音声ファイル",
     how: "音声ファイルの一覧で",
   },
+  takes("録ったテイク", "録ったテイクの一覧で"),
+  takes("このテイクを捨てますか?", "テイクを捨てるとき", "2026-12-24 22:30:00 · <track> › <scene> を捨てる"),
   recovery("作業を取り戻しました", "残った作業を取り戻したあと", `${SONG} の作業を取り戻す`, "それでも取り戻す"),
 ];
 
-/** 残っている作業のしるし (「あとで」を選んだあとの、下の帯)。 */
-async function markRow(page: Page, state: Script): Promise<Row> {
-  await open(page, state, { lenient: true, dialogs: "recovery" });
-  await clicking("あとで")(page);
-  const mark = page.locator(".recovery-mark");
-  const control = await describeControl(mark);
-  await takeReceived(page);
-  await mark.click();
-  await expect(page.getByRole("alertdialog")).toBeVisible();
-  return { ...control, gesture: "前の起動の作業が残っているときクリック", sends: sendsOf(await takeReceived(page)) };
-}
-
-/** 使えない音声ファイルのしるし (下の帯)。 */
-async function brokenRow(page: Page, state: Script): Promise<Row> {
-  await open(page, state, { lenient: true, dialogs: "map_sampler_missing" });
-  const mark = page.locator(".recovery-mark");
-  const control = await describeControl(mark);
-  await takeReceived(page);
-  await mark.click();
-  await expect(page.getByRole("alertdialog")).toBeVisible();
-  return { ...control, gesture: "使えない音声ファイルがあるときクリック", sends: sendsOf(await takeReceived(page)) };
-}
-
-/** 進んでいる仕事をやめるボタン (仕事が進んでいるあいだの、下の帯)。 */
-async function jobRow(page: Page, state: Script): Promise<Row> {
-  await open(page, state, { lenient: true, dialogs: "job" });
-  const cancel = page.locator(".status .job button");
-  const control = await describeControl(cancel);
-  await takeReceived(page);
-  await cancel.click();
-  await expect(cancel).toBeDisabled();
-  return { ...control, gesture: "仕事が進んでいるときクリック", sends: sendsOf(await takeReceived(page)) };
-}
-
 /**
- * ダイアログのボタンと、窓を閉じるキーと、残っている作業のしるしと、仕事をやめるボタン。ダイアログは、ボタン 1 つごとに画面を開き直すので、
+ * ダイアログのボタンと、窓を閉じるキー。ダイアログは、ボタン 1 つごとに画面を開き直すので、
  * 1 つを 1 組にする。表は、{@link OVERLAYS} の順に並ぶ。
  */
 export function overlaySurveys(state: Script): Survey[] {
@@ -205,9 +184,6 @@ export function overlaySurveys(state: Script): Survey[] {
       size: 1,
       items: (page) => Promise.resolve(OVERLAYS.map((overlay) => () => overlayRows(page, state, overlay))),
     },
-    { id: "recovery-mark", size: 1, items: (page) => Promise.resolve([async () => [await markRow(page, state)]]) },
-    { id: "broken-mark", size: 1, items: (page) => Promise.resolve([async () => [await brokenRow(page, state)]]) },
-    { id: "job", size: 1, items: (page) => Promise.resolve([async () => [await jobRow(page, state)]]) },
   ];
 }
 

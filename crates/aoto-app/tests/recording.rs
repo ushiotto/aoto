@@ -250,7 +250,10 @@ impl Desk {
     }
 
     fn stop(&mut self) -> View {
-        self.run(&Request::RecordStop { expected: ANY })
+        self.run(&Request::RecordStop {
+            take: None,
+            expected: ANY,
+        })
     }
 
     fn show(&mut self) -> View {
@@ -592,7 +595,10 @@ fn stopping_before_the_input_opens_or_before_the_boundary_leaves_nothing() {
     for blocks in [0, 5] {
         let mut desk = Desk::new(Jobs::AtOnce);
         assert!(matches!(
-            desk.try_run(&Request::RecordStop { expected: ANY }),
+            desk.try_run(&Request::RecordStop {
+                take: None,
+                expected: ANY
+            }),
             Err(Error::NotRecording)
         ));
         desk.start();
@@ -605,7 +611,10 @@ fn stopping_before_the_input_opens_or_before_the_boundary_leaves_nothing() {
         assert_eq!(fate(&view), &TakeFate::Nothing);
         assert!(view.recording.is_none() && desk.takes().is_empty());
         assert!(matches!(
-            desk.try_run(&Request::RecordStop { expected: ANY }),
+            desk.try_run(&Request::RecordStop {
+                take: None,
+                expected: ANY
+            }),
             Err(Error::NotRecording)
         ));
     }
@@ -775,8 +784,11 @@ fn while_the_take_is_put_in_every_way_to_lose_the_slot_keeps_the_take() {
             Err(Error::TakeInUse { .. })
         ));
         act(&mut desk);
+        let before = desk.show().sequence;
         assert!(desk.work().is_err(), "{name}");
         let view = desk.show();
+        // 行き先が決まったことは、番号で分かる: 同じ番号のものは、画面では、録音が進んだだけに見える。
+        assert!(view.sequence > before, "{name}");
         assert!(why(&view).contains(&take), "{name}");
         assert!(view.recording.is_none(), "{name}");
         assert!(view.project.assets.is_empty(), "{name}");
@@ -1228,6 +1240,7 @@ fn a_stop_that_expected_another_state_is_refused_and_the_recording_goes_on() {
         name: "C".to_owned(),
     });
     let refused = desk.try_run(&Request::RecordStop {
+        take: None,
         expected: Expected {
             document: Some(view.document),
             revision: Some(view.revision),
@@ -1236,6 +1249,42 @@ fn a_stop_that_expected_another_state_is_refused_and_the_recording_goes_on() {
     assert!(refused.expect_err("stale").is_stale());
     assert_eq!(desk.device.lock().expect("lock").stops, 0);
     assert_eq!(desk.state(), Some(RecordState::Recording));
+}
+
+/// 前の録音を終えるつもりの依頼が、遅れて届いた。そのあいだに始まった別の録音は、切らない。
+#[test]
+fn a_late_stop_for_the_take_before_does_not_cut_the_one_that_runs_now() {
+    let mut desk = Desk::new(Jobs::AtOnce);
+    let stop = |view: &View| Request::RecordStop {
+        take: Some(view.recording.as_ref().expect("a recording").take.clone()),
+        expected: Expected {
+            document: Some(view.document),
+            revision: None,
+        },
+    };
+    desk.begin();
+    let first = stop(&desk.show());
+    desk.end(TakeEnd::PunchedOut);
+    desk.deliver();
+    desk.edit(Command::Undo);
+    desk.begin();
+    let stops = desk.device.lock().expect("lock").stops;
+    assert!(matches!(
+        desk.try_run(&first),
+        Err(Error::OtherRecording { .. })
+    ));
+    assert_eq!(desk.device.lock().expect("lock").stops, stops);
+    assert_eq!(desk.state(), Some(RecordState::Recording));
+    // まだ始まっていない録音も、切らない。
+    let second = stop(&desk.show());
+    desk.run(&second);
+    desk.end(TakeEnd::Asked);
+    desk.deliver();
+    desk.edit(Command::Undo);
+    desk.start();
+    assert!(desk.try_run(&second).is_err());
+    desk.roll(5, None);
+    assert_eq!(desk.state(), Some(RecordState::Waiting));
 }
 
 /// 「始まらないまま、出力が止まった」と言うのは、何も録れなかったときだけ。取りこぼしの回数は、どちらでも伝える。

@@ -1,0 +1,97 @@
+// 録音のテストの見本と、画面を作る手順。
+import { act, fireEvent, waitFor } from "@testing-library/react";
+import { external } from "./appHarness";
+import { clip, project, track } from "./fixtures";
+import { takesBecome } from "./recordingHarness";
+import { button, dialog, press, shown } from "./screenSteps";
+import type { Project, Recording, StoredTake, TakeList, TakeResult, TakeSummary, Track } from "../types";
+
+export const TAKE = "00000000000000d1.0";
+/** オーディオトラック 2 の、空のシーン 2。 */
+export const SLOT = { track: 12, scene: 2 } as const;
+
+export const summary = (change: Partial<TakeSummary> = {}): TakeSummary => ({
+  end: "asked",
+  turns: 1,
+  clip: null,
+  timed: true,
+  slip_frames: 0,
+  drifted: false,
+  silent: false,
+  ...change,
+});
+
+export const recording = (change: Partial<Recording> = {}): Recording => ({
+  take: TAKE,
+  state: "recording",
+  document: "00000000000000a1.0",
+  ...SLOT,
+  sample_rate: 48_000,
+  channels: 1,
+  frames: 96_000,
+  ...change,
+});
+
+export const takeResult = (change: Partial<TakeResult> = {}): TakeResult => ({
+  take: TAKE,
+  fate: { state: "placed", clip: 500 },
+  frames: 96_000,
+  sample_rate: 48_000,
+  summary: summary(),
+  gaps: [],
+  ...change,
+});
+
+export const storedTake = (change: Partial<StoredTake> = {}): StoredTake => ({
+  take: TAKE,
+  state: "finished",
+  path: null,
+  track_name: "Voice",
+  scene_name: "Verse",
+  started_ms: new Date(2026, 11, 24, 21, 30).getTime(),
+  sample_rate: 48_000,
+  channels: 1,
+  frames: 96_000,
+  gaps: [],
+  unexplained: false,
+  summary: summary(),
+  bytes: 384_000,
+  ...change,
+});
+
+export const takeList = (...takes: StoredTake[]): TakeList => ({
+  takes,
+  unreadable: [],
+  bytes: takes.reduce((sum, { bytes }) => sum + bytes, 0),
+});
+
+const strip = track().strip;
+/** オーディオトラック Voice のある曲。スロットは、書かなければ、どちらも空。 */
+export const studio = (armed = true, clips: Track["clips"] = [null, null]): Project =>
+  project({
+    tracks: [track(), track({ role: "audio", devices: [], id: 12, name: "Voice", clips, strip: { ...strip, armed } })],
+  });
+
+/** Voice のシーン 2 が、もう埋まっている曲。 */
+export const filled = () => studio(true, [null, clip()]);
+
+/** Voice のシーン 2 の、空のスロットを開く。 */
+export async function openEmptySlot(armed = true) {
+  act(() => {
+    external({ project: studio(armed) }, { op: "show" });
+  });
+  const empty = await button("Voice シーン2 空");
+  fireEvent.click(empty, { detail: 1 });
+  fireEvent.doubleClick(empty, { detail: 2 });
+  await waitFor(() => shown("section", "空のスロット", (element) => element.matches(".roll")));
+}
+
+/** 空のスロットを選んで、テイクの一覧を開く。 */
+export async function openTakes(list = takeList(storedTake())) {
+  takesBecome(list);
+  await openEmptySlot();
+  await press("テイク…");
+  await dialog("録ったテイク");
+  if (list.takes.length + list.unreadable.length > 0)
+    await shown("li", "テイク", (element) => element.closest('ul[aria-label="テイク"]') !== null);
+}

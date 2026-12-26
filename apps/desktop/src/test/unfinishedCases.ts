@@ -5,6 +5,7 @@ import type { Mapping, Project } from "../types";
 import { CHAIN, down, move, settled, up } from "./chainHarness";
 import { chordDevice } from "./deviceFixtures";
 import { clip, note, project, track, transport } from "./fixtures";
+import { RECORDING_CASES } from "./recordingUnfinished";
 
 const PAN: Mapping = {
   id: 90,
@@ -54,6 +55,8 @@ export interface Unfinished {
   gone: Project;
   /** はじめと、戻ったあとの中身 (書かなければ SONG)。 */
   from?: Project;
+  /** 付いているものが文書の外にあるとき、それを無くす・戻す。 */
+  outside?: (there: boolean) => void;
 }
 const openChain = () => press("Bass のデバイスチェーン");
 const gain = () => screen.getByRole("slider", { name: /^Bass 5 Gain/u });
@@ -182,4 +185,5 @@ export const CASES: Unfinished[] = [
     trace: 'input[value="-0.25"]',
     gone: song(bass(), { mappings: [] }),
   },
+  ...RECORDING_CASES,
 ];

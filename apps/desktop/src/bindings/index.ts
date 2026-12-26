@@ -125,6 +125,7 @@ export type { Range } from "./Range";
 export type { RateChoice } from "./RateChoice";
 export type { RecordState } from "./RecordState";
 export type { Recording } from "./Recording";
+export type { RecordingChange } from "./RecordingChange";
 export type { Recoverable } from "./Recoverable";
 export type { RecoveredWork } from "./RecoveredWork";
 export type { Reduction } from "./Reduction";

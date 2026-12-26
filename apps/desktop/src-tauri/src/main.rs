@@ -41,8 +41,8 @@ use std::time::{Duration, Instant};
 use aoto_app::{App, ProtectionWatch};
 use aoto_core::Session;
 use aoto_ipc::{
-    AudioStatus, ExternalChange, Meters, PlayheadChange, Protection, Refusal, Request,
-    RequestClass, View,
+    AudioStatus, ExternalChange, JobChange, Meters, PlayheadChange, Protection, Recording,
+    RecordingChange, Refusal, Request, RequestClass, TakeResult, View,
 };
 use audio_control::Controller;
 use preferences::Preferences;
@@ -398,14 +398,46 @@ fn notify_audio(handle: &tauri::AppHandle, status: &AudioStatus) {
     }
 }
 
+/// 録音が変わっていれば、知らせる。ほかの編集で通し番号だけが進んでも、知らせない。
+fn tell_recording<E>(
+    feed: &mut jobs::Feed<(Option<Recording>, Option<Box<TakeResult>>)>,
+    now: RecordingChange,
+    send: impl FnOnce(RecordingChange) -> Result<(), E>,
+) -> Result<(), E> {
+    let RecordingChange {
+        document,
+        sequence,
+        recording,
+        take,
+    } = now;
+    let running = recording.is_some();
+    feed.tell((recording, take), running, |(recording, take)| {
+        send(RecordingChange {
+            document,
+            sequence,
+            recording,
+            take,
+        })
+    })
+}
+
 /// 刻みのスレッドを起こす。アプリが終わるまで、[`TICK_INTERVAL`] ごとに [`AppState::tick_audio`] を呼ぶ。
 fn keep_ticking(handle: tauri::AppHandle) {
     std::thread::spawn(move || {
         let mut feed = jobs::Feed::default();
+        let mut recordings = jobs::Feed::default();
         loop {
             std::thread::sleep(TICK_INTERVAL);
             let job = handle.state::<AppState>().app().job();
-            if let Err(e) = feed.tell(job, |change| handle.emit(jobs::JOB_CHANGED, change)) {
+            if let Err(e) = feed.tell(job.clone(), job.is_some(), |job| {
+                handle.emit(jobs::JOB_CHANGED, JobChange { job })
+            }) {
+                report(format_args!("could not notify the window: {e}"));
+            }
+            let now = handle.state::<AppState>().app().recording();
+            if let Err(e) = tell_recording(&mut recordings, now, |change| {
+                handle.emit(jobs::RECORDING_CHANGED, change)
+            }) {
                 report(format_args!("could not notify the window: {e}"));
             }
             if let Some(change) = handle.state::<AppState>().tick_audio() {

@@ -224,6 +224,10 @@ export function audioLost(serial = 2): AudioStatus {
 export function audioReport(status: AudioStatus = audioStatus(), devices?: AudioDevice[]): AudioReport {
   return {
     status,
+    inputs: [
+      { id: "mock:mic", name: "Mic", is_default: true, channels: 1, sample_rate: 48_000 },
+      { id: "mock:line", name: "Interface", is_default: false, channels: 4, sample_rate: 44_100 },
+    ],
     devices: devices ?? [
       audioDevice({ is_default: true }),
       audioDevice({ id: "mock:b", name: "Interface", sample_rate: 44_100 }),

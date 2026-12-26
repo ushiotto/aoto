@@ -41,6 +41,25 @@ pub struct Recording {
     pub frames: u64,
 }
 
+/// 進んでいる録音が変わったことを、画面に知らせるイベント。依頼の答え ([`crate::View`]) と前後して届くので、どちらが新しいかを
+/// 決められるよう、通し番号も持つ。番号が同じなら、違うのは、録音の進み (`state` と `frames`) だけ。
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
+pub struct RecordingChange {
+    pub document: DocumentId,
+    #[serde(with = "crate::decimal")]
+    #[cfg_attr(feature = "ts", ts(type = "string"))]
+    pub sequence: u64,
+    /// いま進んでいる録音。なければ、項目ごと出ない。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub recording: Option<Recording>,
+    /// 最後に終わった録音の結果 ([`crate::View::take`])。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub take: Option<Box<TakeResult>>,
+}
+
 #[expect(
     clippy::trivially_copy_pass_by_ref,
     reason = "serde が、参照を渡す関数を求める"
@@ -79,10 +98,14 @@ pub struct TakeResult {
     #[serde(default, skip_serializing_if = "is_zero")]
     #[cfg_attr(feature = "ts", ts(as = "Option<u32>", optional))]
     pub xruns: u32,
-    /// 書けなかった理由か、音が来ていなかった (すべて 0 だった) ときに見るところ。
+    /// 書けなかった理由。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
     pub trouble: Option<String>,
+    /// 音が来ていなかった (`summary` の `silent`) ときに、見るところ。画面は、同じことを自分の言葉で書く。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub silence: Option<String>,
     /// 入力を使えなかったなら、その理由 (`permission_denied` など)。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]

@@ -168,7 +168,7 @@ export type Aim = Aimed<DocumentRequest>;
 
 const ANOTHER_DOCUMENT = "別の文書に替わりました。何も送っていません";
 const ANOTHER_CONTENT = "見ていた音声ファイルが、もう無いか、別の中身に替わっています。一覧から選び直してください";
-const SLOT_TAKEN = "そのスロットは、もう空ではないか、無くなっています。何も取り込んでいません";
+const SLOT_TAKEN = "そのスロットは、もう空ではないか、無くなっています。何もしていません";
 const NO_JOURNAL = "その作業は、もう残っていません";
 
 /** 依頼が指すスロットが、まだ空のスロットか。画面は、いつも ID で指す。 */
@@ -201,8 +201,7 @@ export function objection(aim: Aim, seen: View, now: View): string | null {
     case "recover":
     case "recovery_discard":
       return journalThere(aim.journal, seen, now) ? null : NO_JOURNAL;
-    // 文書そのものと、その音声ファイルすべてについてのもの。録音とテイクは、どれのことかをアプリが確かめる
-    // (進んでいる録音は 1 つだけで、テイクの名前は使い回さない)。
+    // 文書そのものと、その音声ファイルすべてについてのもの。テイクの名前は使い回さないので、どれのことかはアプリが確かめる。
     case "new":
     case "open":
     case "save":
@@ -212,7 +211,6 @@ export function objection(aim: Aim, seen: View, now: View): string | null {
     case "asset_purge":
     case "asset_restore":
     case "asset_collect":
-    case "record_stop":
     case "take_discard":
       return null;
     default:

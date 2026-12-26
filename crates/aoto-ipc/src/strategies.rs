@@ -63,7 +63,7 @@ pub fn aim(request: &Request, current: DocumentId) -> Request {
         | Request::AssetPurge { expected }
         | Request::MidiLearn { expected, .. }
         | Request::RecordStart { expected, .. }
-        | Request::RecordStop { expected }
+        | Request::RecordStop { expected, .. }
         | Request::TakeRecover { expected, .. }
         | Request::TakeDiscard { expected, .. }
         | Request::Quit { expected, .. } => {
@@ -333,7 +333,8 @@ pub fn recording() -> impl Strategy<Value = Request> {
         1 => take.clone().prop_map(|take| Request::TakeStatus { take }),
         1 => (some_slot.clone(), expected())
             .prop_map(|(slot, expected)| Request::RecordStart { slot, expected }),
-        1 => expected().prop_map(|expected| Request::RecordStop { expected }),
+        1 => (proptest::option::of(take.clone()), expected())
+            .prop_map(|(take, expected)| Request::RecordStop { take, expected }),
         1 => (take.clone(), some_slot, expected())
             .prop_map(|(take, slot, expected)| Request::TakeRecover { take, slot, expected }),
         1 => (take, expected()).prop_map(|(take, expected)| Request::TakeDiscard { take, expected }),

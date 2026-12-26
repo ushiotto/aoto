@@ -12,7 +12,7 @@ vi.mock(import("../api"));
 
 test.each(CASES)(
   "$what ends with what it belongs to, and is not taken up again",
-  async ({ begin, trace, gone, from = SONG }) => {
+  async ({ begin, trace, gone, from = SONG, outside }) => {
     serve(view({ project: from }));
     answering(chainApp);
     await renderApp();
@@ -22,11 +22,13 @@ test.each(CASES)(
     act(() => {
       external({ project: gone, revision: 1 }, { op: "show" });
     });
+    outside?.(false);
     await settled();
     expect(document.querySelector(trace)).toBeNull();
     act(() => {
       external({ project: from, revision: 2 }, { op: "show" });
     });
+    outside?.(true);
     await settled();
     expect(document.querySelector(trace)).toBeNull();
     finish();

@@ -7,16 +7,11 @@ import type { Command, Request } from "./types";
 const HOUSEKEEPING = "音声ファイルの片づけ (外す・隔離・復元・収集) の画面は、GitHub の issue 129";
 /** 指紋を書いて参照だけを足す・替える。画面では、同じことを、ファイルを選んで頼む。 */
 const BY_FILE = "画面からは、ファイルを選んで asset_import / asset_locate で足す・替える (指紋を書く場面がない)";
-/** 録音の画面 (始める・終える、パンチの範囲、テイクの一覧、入力の選択) は、録音の操作の次の PR でまとめて足す。 */
-const RECORD_UI =
-  "recording gets its screen in the next PR of #44 (いまは CLI から: 始める・終える・テイク・パンチの範囲)";
 
 /** エンベロープを描く・録る画面は、GitHub の issue 50 の 3 つめ (R35-C)。 */
 const LANE_EDITOR = "クリップのオートメーションを描く画面 (レーン) は、GitHub の issue 50 の R35-C";
 
 export const cliOnly: Partial<Record<Command["type"], string>> = {
-  punch_set: RECORD_UI,
-  punch_set_enabled: RECORD_UI,
   transport_seek:
     "seeking from the screen arrives with the timeline ruler (#49: 位置を指す場所が、まだ画面にない。帯の位置は、読むだけ)",
   follow_set_seed:
@@ -44,12 +39,8 @@ export const cliOnlyRequests: Partial<Record<Request["op"], string>> = {
   asset_purge: HOUSEKEEPING,
   asset_restore: HOUSEKEEPING,
   asset_collect: HOUSEKEEPING,
-  record_start: RECORD_UI,
-  record_stop: RECORD_UI,
-  take_status: RECORD_UI,
-  take_list: RECORD_UI,
-  take_recover: RECORD_UI,
-  take_discard: RECORD_UI,
+  take_status:
+    "録音の終わりを名前で待つためのもの。画面には、進みと結果が、アプリからひとりでに届く (src/api.ts の onRecordingChanged)",
   midi_send:
     "鍵盤の代わりに、同じ道へ流すもの。画面からの送り手は、つないだ機器そのもの (届いたものは、音声の設定の欄に出る)",
   meters:

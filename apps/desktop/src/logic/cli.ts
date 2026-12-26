@@ -166,7 +166,7 @@ export function requestToCli(request: Request): string {
         optionWords(request),
       );
     case "record_stop":
-      return liveLine("record-stop", [], optionWords(request));
+      return liveLine("record-stop", request.take === undefined ? [] : [request.take], optionWords(request));
     case "take_status":
       return liveLine("take-status", [request.take]);
     case "take_list":

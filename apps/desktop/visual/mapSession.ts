@@ -2,8 +2,8 @@
 import type { Locator, Page } from "@playwright/test";
 import { noteName } from "../src/logic/rollMath";
 import { open, sendsOf, takeReceived } from "./app";
-import { componentOf, CONTROLS, describeControl, REGIONS, type Control } from "./controls";
-import type { Region, Row } from "./featureMap";
+import { componentOf, CONTROLS, describeControl, type Control } from "./controls";
+import type { Row } from "./featureMap";
 import { keyRows, SHORTCUTS, type Act, type Gesture } from "./mapKeys";
 import { carryGestures } from "./mapCarry";
 import { SLICE, type Survey } from "./mapParts";
@@ -15,6 +15,9 @@ export const PREFERENCES = "音声の設定";
 /** 帯の、メトロノームの設定の欄を開くボタンと、開いた欄。 */
 export const CLICK_SETTINGS = "メトロノームの設定";
 export const CLICK_PANEL = ".click-panel";
+/** 帯の、パンチの範囲の欄を開くボタンと、開いた欄。 */
+export const PUNCH = "パンチの範囲";
+export const PUNCH_PANEL = ".punch-panel";
 /** ピアノロールの、フォローアクションの欄を開くボタンと、開いた欄。 */
 export const FOLLOW = "フォローアクション";
 export const FOLLOW_PANEL = ".follow-panel";
@@ -25,6 +28,10 @@ export const MIDI_PANEL = ".midi-inputs";
 /** 帯の音作りのつまみを、たたんでいる画面と、たたむボタン。 */
 const FOLDED = ".desk.folded";
 const FOLD = "トラックの音作りのつまみ";
+/** 音声の設定の欄の、録音の入力の面 (面を切り替えるボタンのうしろ)。 */
+export const INPUT_PANEL = ".prefs-faces ~ :is(label, .prefs-value)";
+/** 音声の設定の欄の、録音のずらしの欄。 */
+const OFFSET = ".prefs-value";
 /** 音声の設定の欄の、MIDI の割り当ての面。 */
 export const MAP_PANEL = ".mappings";
 
@@ -55,10 +62,13 @@ export async function gesturesOf(element: Locator, role: string): Promise<Gestur
     return clears ? [choose, { gesture: "「なし」を選択", act: () => element.selectOption("none") }] : [choose];
   }
   if (role === "textbox") {
-    // いつも出ている入力欄 (ループの範囲と、割り当ての範囲): 位置か値を書いて、Enter で確定する。
-    const mapped = await element.evaluate((node) => node.closest(".mapping") !== null);
+    // いつも出ている入力欄 (ループの範囲、割り当ての範囲、録音のずらし): 位置か値を書いて、Enter で確定する。
+    const text = await element.evaluate((node) => {
+      if (node.closest(".mapping") !== null) return "0.5";
+      return node.closest(".prefs-value") === null ? "3:1" : "64";
+    });
     const act: Act = async () => {
-      await element.fill(mapped ? "0.5" : "3:1");
+      await element.fill(text);
       await element.press("Enter");
     };
     return [{ gesture: "入力して Enter", act }];
@@ -128,7 +138,7 @@ async function otherRows(page: Page): Promise<(Control & Gesture)[]> {
 }
 
 /** 画面を開き、ピアノロールと音声の設定の欄を出す。 */
-async function openSession(page: Page, state: Script) {
+export async function openSession(page: Page, state: Script) {
   // 出力チャンネルの組も選べるよう、8 チャンネルのデバイスで調べる (2 チャンネルでは、選ぶ欄が無効)。
   await open(page, state, { lenient: true, audio: "pairs" });
   await restore(page);
@@ -151,9 +161,11 @@ async function restore(page: Page) {
       ".prefs",
       NOTE,
       CLICK_PANEL,
+      PUNCH_PANEL,
       FOLLOW_PANEL,
       MIDI_PANEL,
       MAP_PANEL,
+      OFFSET,
       FOLDED,
     ],
   );
@@ -166,9 +178,10 @@ async function restore(page: Page) {
   else if (hidden.includes(NOTE)) await page.getByRole("button", { name: "表示を 1 オクターブ下げる" }).click();
   if (!hidden.includes("section.chain"))
     await page.getByRole("button", { name: /^(トラック|マスター)の欄を閉じる$/u }).click();
-  if (!hidden.includes(CLICK_PANEL)) await page.getByRole("button", { name: CLICK_SETTINGS, exact: true }).click();
+  if (!hidden.includes(PUNCH_PANEL)) await page.getByRole("button", { name: PUNCH, exact: true }).click();
+  else if (!hidden.includes(CLICK_PANEL)) await page.getByRole("button", { name: CLICK_SETTINGS, exact: true }).click();
   if (!hidden.includes(FOLLOW_PANEL)) await page.getByRole("button", { name: FOLLOW, exact: true }).click();
-  if (!hidden.includes(MIDI_PANEL) || !hidden.includes(MAP_PANEL))
+  if (!hidden.includes(MIDI_PANEL) || !hidden.includes(MAP_PANEL) || !hidden.includes(OFFSET))
     await page.getByRole("button", { name: "Audio", exact: true }).click();
   if (!hidden.includes(FOLDED)) await page.getByRole("button", { name: FOLD, exact: true }).click();
   if (hidden.includes(".prefs")) await page.getByRole("button", { name: PREFERENCES, exact: true }).click();
@@ -220,20 +233,4 @@ export function sessionSurveys(name: string, state: Script): Survey[] {
       },
     },
   ];
-}
-
-/** 画面の領域 (デバイスチェーン、メトロノームの設定、フォローアクションの欄も開いた状態)。 */
-export async function regionsOf(page: Page, state: Script): Promise<Region[]> {
-  await openSession(page, state);
-  await page.getByRole("button", { name: "<track> のデバイスチェーン", exact: true }).click();
-  await page.getByRole("button", { name: CLICK_SETTINGS, exact: true }).click();
-  await page.getByRole("button", { name: FOLLOW, exact: true }).click();
-  const regions: Region[] = [];
-  for (const element of await page.locator(REGIONS).all()) {
-    regions.push({
-      element: await element.evaluate((node) => [node.tagName.toLowerCase(), ...node.classList].join(".")),
-      component: await componentOf(element),
-    });
-  }
-  return regions;
 }

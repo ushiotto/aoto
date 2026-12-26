@@ -19,11 +19,13 @@ const refuse = (kind: FailureKind, message: string): Promise<Outcome> =>
 
 const SILENCE: Meter = { peak_db: [null, null], rms_db: [null, null], samples_over_0db: 0, samples_not_finite: 0 };
 
-/** 何かが鳴っていれば、台本のメーター (エンジンが測ったもの)。止まっていれば無音。 */
+/** 何かが鳴っていれば、台本のメーター (エンジンが測ったもの)。止まっていれば無音。録音の入力は、別に測る。 */
 function metersNow(current: Stage): Meters {
-  return (current.view.playhead.slots ?? []).length > 0
-    ? current.meters
-    : { tracks: [], master: SILENCE, reductions: [] };
+  const sounding = (current.view.playhead.slots ?? []).length > 0;
+  return {
+    ...(sounding ? current.meters : { tracks: [], master: SILENCE, reductions: [] }),
+    ...(current.input && { input: current.input }),
+  };
 }
 
 /** 画面のメーターへの知らせ先。状態が変わるたびに、そのときの値を 1 度届ける (撮る画像が、時刻によって変わらない)。 */
@@ -124,7 +126,8 @@ function answerOutline({ view, outlines }: Stage, { asset }: Extract<Request, { 
 function answerScripted(current: Stage, request: DocumentRequest | JobRequest): Promise<Outcome> | null {
   const [scripted] = current.documentSteps;
   if (!scripted || requestToCli(scripted.request) !== requestToCli(request)) return null;
-  current.documentSteps.shift();
+  // 機能地図では、同じ一覧を何度も開く。
+  if (!(current.lenient && request.op === "take_list")) current.documentSteps.shift();
   if ("refusal" in scripted) return Promise.resolve({ ok: false, refusal: scripted.refusal });
   current.view = scripted.view;
   tellJob(current);
@@ -186,6 +189,7 @@ const fake: typeof Api = {
     tellJob(stage());
     return Promise.resolve(() => {});
   },
+  onRecordingChanged: () => Promise.resolve(() => {}),
   onJobEnded: () => Promise.resolve(() => {}),
   onSamplesChanged: () => Promise.resolve(() => {}),
   onMeters(handler) {
@@ -227,6 +231,7 @@ export const {
   onProtectionChanged,
   onJobChanged,
   onJobEnded,
+  onRecordingChanged,
   onSamplesChanged,
   onMeters,
   onCloseRequested,

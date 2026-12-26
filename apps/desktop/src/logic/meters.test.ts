@@ -22,7 +22,9 @@ test("each side and each track has its own bars, and only a peak above 0 dB ligh
     master: meter(0.1),
     reductions: [],
   });
-  expect(shown.get(10)).toEqual({ peak: [50, 0], rms: [0, 0], over: false, samplesOver: 0 });
+  expect(shown.get(10)).toEqual({ peak: [50, 0], rms: [0, 0], over: false, samplesOver: 0, level: "-27 dB" });
+  expect(shown.get("master")?.level).toBe("0 dB");
+  expect(SILENT.level).toBe("無音");
   expect(shown.get(11)?.over).toBe(false);
   expect(shown.get("master")?.over).toBe(true);
 });
