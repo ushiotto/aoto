@@ -18,7 +18,8 @@ use aoto_core::{
 use aoto_engine::{render_blocks, Export, Stats};
 use aoto_ipc::{
     Answer, AudioChange, BufferChoice, ChannelPair, DeviceChoice, DocumentId, Expected, Failure,
-    FileIdentity, Job, JobId, JobState, MidiInputs, RateChoice, Request, Response, Shown, SlotRef,
+    FileIdentity, InputChange, InputChannels, Job, JobId, JobState, MidiInputs, RateChoice,
+    RecordState, Request, Response, Shown, SlotRef,
 };
 use aoto_pcm::Samples;
 use clap::{Parser, Subcommand};
@@ -111,6 +112,43 @@ impl std::str::FromStr for Learn {
         }
         text.parse().map(|target| Self(Some(target)))
     }
+}
+
+/// 録音とテイク。[`Action`] と別の型なのは、clap が作る関数を分けて、最適化していないビルドで使うスタックを抑えるため。
+#[derive(Debug, PartialEq, Subcommand)]
+enum TakeAction {
+    /// (--live のみ) 入力の録音を始める。**マイクを開く** (初めてのとき、macOS が、使ってよいかを尋ねる。答えるまで待つ)。
+    /// 録る先は、録音の対象にした (track-set-arm) オーディオトラックの、空のスロット。使う入力は audio-set --input。
+    /// 曲は動かさない: 止まっていれば、動き出したところから録る (`aoto --live transport-start` など)。動いていれば、
+    /// 次の起動の境界から。パンチを入れていれば、その窓だけ。入力が届き始めたら終わる (show の "recording" に、いまの状態)
+    RecordStart {
+        /// 録音するオーディオトラック (番号か id:<n>)
+        track: TrackRef,
+        /// クリップを置くシーン (番号か id:<n>)
+        scene: SceneRef,
+    },
+    /// (--live のみ) 録音を終える。動いている曲では、次の起動の境界まで録る。クリップになる (か、ならずにテイクとして残る)
+    /// まで待って、結果を書き出す: "take" の "fate" が placed (クリップになった)・kept (テイクだけが残った。"why" に理由)・
+    /// nothing (何も録らなかった)
+    RecordStop,
+    /// (--live のみ) 録音したテイクを `takes` に並べる: 名前、状態 (recording / interrupted / finished / published / abandoned)、
+    /// 長さ、欠けたところ。テイクは、take-discard するまで消えない
+    TakeList,
+    /// (--live のみ) テイクを、空いているオーディオトラックのスロットにクリップとして入れる。途中で落ちた録音も、
+    /// スロットが埋まっていて入らなかった録音も、取り消したものも入れられる。Undo 1 回で戻る
+    TakeRecover {
+        /// テイクの名前 (take-list の "take")
+        take: String,
+        /// オーディオトラック (番号か id:<n>)
+        track: TrackRef,
+        /// シーン (番号か id:<n>)
+        scene: SceneRef,
+    },
+    /// (--live のみ) テイクを捨てる。**音がディスクから消え、戻せない** (もうクリップになった音は、別に写してあるので残る)
+    TakeDiscard {
+        /// テイクの名前 (take-list の "take")
+        take: String,
+    },
 }
 
 #[derive(Debug, PartialEq, Subcommand)]
@@ -283,7 +321,19 @@ enum Action {
         /// ほかのチャンネルは無音になる。いま使っている組は、audio-status の "stream" の "pair" (モノラルなら null)
         #[arg(long, value_name = "PAIR")]
         channels: Option<ChannelPair>,
+        /// 録音に使う入力デバイス。`default` (録音を始めるときの、システムの既定の入力) か、audio-devices の "inputs" の "id"。
+        /// 入力の 3 つは、出している音を止めずに変わり、次の録音から効く
+        #[arg(long, value_name = "DEVICE")]
+        input: Option<DeviceChoice>,
+        /// 録音する入力チャンネル。1 つ (`1`、`2` …: モノラル) か、隣り合う 2 つ (`1/2`、`3/4` …: ステレオ)
+        #[arg(long, value_name = "INPUTS")]
+        input_channels: Option<InputChannels>,
+        /// 録った音の位置の、手での直し (入力のフレーム数。±48000 まで)。正なら、録った音をそのぶん前に出す
+        #[arg(long, value_name = "FRAMES", allow_hyphen_values = true)]
+        record_offset: Option<i32>,
     },
+    #[command(flatten)]
+    Take(TakeAction),
     /// (--live のみ) 音声の流れを、いまの設定で開き直す
     AudioRestart,
     /// (--live のみ) MIDI の入力の状態を JSON で表示する。"midi" に、つながっている入力 ("ports": "id"、名前、使っているか、
@@ -361,7 +411,7 @@ enum CliError {
     )]
     PlaybackNeedsLive { name: String },
     #[error(
-        "new / open / save / recover / recovery-discard / asset-unused / asset-purge / asset-restore / sample-outline / quit act on the running app: add --live \
+        "new / open / save / recover / recovery-discard / record-start / record-stop / take-list / take-recover / take-discard / asset-unused / asset-purge / asset-restore / sample-outline / quit act on the running app: add --live \
          (without it, every command already reads and writes --project)"
     )]
     NeedsLive,
@@ -657,6 +707,34 @@ struct Rendered<'a> {
     samples: &'a [aoto_ipc::SampleState],
 }
 
+impl TakeAction {
+    fn request(&self, expected: Expected) -> Request {
+        match self {
+            TakeAction::RecordStart { track, scene } => Request::RecordStart {
+                slot: SlotRef {
+                    track: *track,
+                    scene: *scene,
+                },
+                expected,
+            },
+            TakeAction::RecordStop => Request::RecordStop { expected },
+            TakeAction::TakeList => Request::TakeList,
+            TakeAction::TakeRecover { take, track, scene } => Request::TakeRecover {
+                take: take.clone(),
+                slot: SlotRef {
+                    track: *track,
+                    scene: *scene,
+                },
+                expected,
+            },
+            TakeAction::TakeDiscard { take } => Request::TakeDiscard {
+                take: take.clone(),
+                expected,
+            },
+        }
+    }
+}
+
 /// 操作を、`aoto-app` に渡す依頼にする。`show` と `render` は、どちらも見せてもらうだけ。
 /// `input` は、`batch` がコマンドを読む標準入力。
 fn request(cli: &Cli, input: impl std::io::Read) -> Result<Request, CliError> {
@@ -681,6 +759,7 @@ fn request(cli: &Cli, input: impl std::io::Read) -> Result<Request, CliError> {
             | Action::MidiStatus
             | Action::MidiSet { .. }
             | Action::MidiSend { .. }
+            | Action::Take(TakeAction::TakeList)
     );
     if expected != Expected::NOTHING && reads {
         return Err(CliError::NothingToExpect);
@@ -764,12 +843,21 @@ fn request(cli: &Cli, input: impl std::io::Read) -> Result<Request, CliError> {
             sample_rate,
             buffer,
             channels,
+            input,
+            input_channels,
+            record_offset,
         } => Request::audio_set(AudioChange {
             device: device.clone(),
             sample_rate: *sample_rate,
             buffer: *buffer,
             pair: *channels,
+            input: InputChange {
+                device: input.clone(),
+                channels: *input_channels,
+                offset_frames: *record_offset,
+            },
         }),
+        Action::Take(action) => action.request(expected),
         Action::AudioRestart => Request::audio_restart(),
         Action::MidiStatus => Request::MidiStatus,
         Action::MidiSet { inputs } => Request::midi_set(midi_inputs(inputs)),
@@ -908,7 +996,12 @@ fn absolute_paths(request: Request) -> Result<Request, CliError> {
         | Request::MidiStatus
         | Request::MidiSet { .. }
         | Request::MidiSend { .. }
-        | Request::MidiLearn { .. } => request,
+        | Request::MidiLearn { .. }
+        | Request::RecordStart { .. }
+        | Request::RecordStop { .. }
+        | Request::TakeList
+        | Request::TakeRecover { .. }
+        | Request::TakeDiscard { .. } => request,
     })
 }
 
@@ -921,7 +1014,7 @@ fn absolute_paths(request: Request) -> Result<Request, CliError> {
 fn run_live(
     socket: &Path,
     request: &Request,
-    progress: &mut dyn FnMut(Option<&Job>),
+    progress: &mut dyn FnMut(Option<&str>),
 ) -> Result<Answer, CliError> {
     let ask = |request: &Request| match aoto_ipc::call(socket, request) {
         Ok(Response::Ok(answer)) => Ok(*answer),
@@ -932,6 +1025,16 @@ fn run_live(
         }),
     };
     let answer = ask(request)?;
+    // 録音は、頼んだだけでは始まりも終わりもしない。結果が出るまで待つ。
+    match request {
+        Request::RecordStart { .. } => {
+            return follow_take(&ask, answer, progress, |state| {
+                state != RecordState::Opening
+            })
+        }
+        Request::RecordStop { .. } => return follow_take(&ask, answer, progress, |_| false),
+        _ => {}
+    }
     let Some(job) = answer.started else {
         return Ok(answer);
     };
@@ -956,7 +1059,7 @@ fn run_live(
         match answer {
             Ok(answer) => match answer.job {
                 Some(ref now) if now.id == job && now.state != JobState::Done => {
-                    progress(Some(now));
+                    progress(Some(&progress_line(now)));
                 }
                 _ => {
                     progress(None);
@@ -972,16 +1075,73 @@ fn run_live(
     }
 }
 
+/// 録音 `answer.recording` が、`enough` な状態になるか、終わるまで尋ね続ける。入力を使えずに終わったら、その断りにする。
+/// 途中で止められても (Ctrl-C)、録音は進む。
+fn follow_take(
+    ask: &dyn Fn(&Request) -> Result<Answer, CliError>,
+    mut answer: Answer,
+    progress: &mut dyn FnMut(Option<&str>),
+    enough: impl Fn(RecordState) -> bool,
+) -> Result<Answer, CliError> {
+    let Some(take) = (answer.files.recording.as_ref()).map(|recording| recording.take.clone())
+    else {
+        return Ok(answer);
+    };
+    loop {
+        let now = answer.files.recording.as_ref();
+        match now.filter(|now| now.take == take).map(|now| now.state) {
+            Some(state) if !enough(state) => progress(Some(match state {
+                RecordState::Opening => {
+                    "record: opening the input (macOS may be asking for permission)"
+                }
+                RecordState::Waiting => "record: waiting to start",
+                RecordState::Recording => "record: recording until the next boundary",
+                RecordState::Finishing => "record: writing the rest",
+                RecordState::Publishing => "record: putting it into the project",
+            })),
+            state => {
+                progress(None);
+                let last = answer.files.take.as_ref().filter(|last| last.take == take);
+                return match (state, last.and_then(|last| last.refusal.clone())) {
+                    (None, Some(refusal)) if last.is_some_and(|last| last.frames == 0) => {
+                        Err(CliError::App(Failure::Audio {
+                            reason: refusal.reason,
+                            message: refusal.message,
+                        }))
+                    }
+                    _ => Ok(answer),
+                };
+            }
+        }
+        std::thread::sleep(POLL);
+        answer = loop {
+            match ask(&Request::Show) {
+                Err(CliError::App(Failure::Busy | Failure::Timeout)) => std::thread::sleep(POLL),
+                Err(CliError::AppUnreachable { .. }) => {
+                    progress(None);
+                    return Err(CliError::App(Failure::OutcomeUnknown {
+                        message: format!(
+                            "the app stopped answering while take {take} was under way (the app may have quit). \
+                             What was recorded is kept: `aoto --live take-list`"
+                        ),
+                    }));
+                }
+                answer => break answer?,
+            }
+        };
+    }
+}
+
 /// 仕事の結果を尋ねる間隔。すぐに終わるものを待たせないよう、短いところから延ばす。
 const FIRST_POLL: Duration = Duration::from_millis(10);
 const POLL: Duration = Duration::from_millis(200);
 
 /// 進み具合を、標準エラーに書く (端末のときだけ: ファイルやパイプに書くのは、これまでどおりエラーの JSON だけ)。
-fn show_progress(job: Option<&Job>) {
+fn show_progress(line: Option<&str>) {
     use std::io::IsTerminal as _;
     let mut to = std::io::stderr();
     if to.is_terminal() {
-        let line = job.map_or_else(String::new, progress_line);
+        let line = line.unwrap_or_default();
         // 書けなくても、仕事には関わらない。
         let _ = write!(to, "\r\x1b[K{line}").and_then(|()| to.flush());
     }
@@ -1772,6 +1932,102 @@ mod tests {
             job: None,
             started: None,
             files: Box::default(),
+        }
+    }
+
+    /// 録音の答えを、録音の進みの順に返すアプリ。
+    fn follow(states: &[Option<RecordState>], last: Option<serde_json::Value>) -> Followed {
+        let project = temp("follow-take");
+        let mut answers: std::collections::VecDeque<Answer> = states
+            .iter()
+            .map(|state| {
+                let mut answer = opened(&project);
+                answer.files.recording = state.map(|state| {
+                    serde_json::from_value(serde_json::json!({
+                        "take": "00000000000000a1.0", "state": state, "document": "00000000000000a1.0",
+                        "track": 1, "scene": 1, "sample_rate": 48_000, "channels": 1, "frames": 0,
+                    }))
+                    .expect("a recording")
+                });
+                if state.is_none() {
+                    let last = last.clone().map(serde_json::from_value);
+                    answer.files.take = last.map(|last| Box::new(last.expect("a result")));
+                }
+                answer
+            })
+            .collect();
+        let first = answers.pop_front().expect("an answer");
+        let answers = std::cell::RefCell::new(answers);
+        let ask = |_: &Request| {
+            answers.borrow_mut().pop_front().ok_or_else(|| {
+                let source = std::io::Error::from(std::io::ErrorKind::ConnectionRefused);
+                CliError::AppUnreachable {
+                    path: PathBuf::from("/gone"),
+                    source: source.into(),
+                }
+            })
+        };
+        let mut lines = Vec::new();
+        let mut progress = |line: Option<&str>| lines.push(line.map(str::to_owned));
+        let starting = |state| state != RecordState::Opening;
+        let enough: &dyn Fn(RecordState) -> bool = if last.is_none() {
+            &starting
+        } else {
+            &|_| false
+        };
+        let answer = follow_take(&ask, first, &mut progress, enough);
+        let left = answers.borrow().len();
+        Followed {
+            answer,
+            lines,
+            left,
+        }
+    }
+
+    struct Followed {
+        answer: Result<Answer, CliError>,
+        lines: Vec<Option<String>>,
+        /// 尋ねずに残った答えの数。
+        left: usize,
+    }
+
+    /// `record-start` は、入力が届き始めるまで。`record-stop` は、行き先が決まるまで。
+    #[test]
+    fn a_recording_is_followed_until_it_can_start_or_has_ended() {
+        use RecordState::{Finishing, Opening, Publishing, Waiting};
+        let started = follow(&[Some(Opening), Some(Opening), Some(Waiting), None], None);
+        let recording = started.answer.expect("started").files.recording;
+        assert_eq!(recording.expect("recording").state, Waiting);
+        assert_eq!((started.lines.len(), started.left), (3, 1));
+        assert_eq!(started.lines[2], None, "進み具合の行を消す");
+
+        let result = |frames: u64, refusal: bool| {
+            let mut result = serde_json::json!({
+                "take": "00000000000000a1.0", "fate": { "state": "nothing" }, "frames": frames,
+                "sample_rate": 48_000, "summary": null, "gaps": [],
+            });
+            if refusal {
+                result["refusal"] =
+                    serde_json::json!({ "reason": "input_lost", "message": "gone" });
+            }
+            Some(result)
+        };
+        let states = [Some(Finishing), Some(Publishing), None];
+        let ended = follow(&states, result(480, true));
+        let answer = ended.answer.expect("音があれば、断りがあっても結果");
+        assert_eq!(answer.files.take.expect("a result").frames, 480);
+        // 何も録れずに断られたら、失敗。
+        assert!(matches!(
+            follow(&states, result(0, true)).answer,
+            Err(CliError::App(Failure::Audio { .. }))
+        ));
+        assert!(follow(&states, result(0, false)).answer.is_ok());
+        // アプリがいなくなったら、テイクの探し方を言う。
+        match follow(&states[..2], result(0, false)).answer {
+            Err(CliError::App(Failure::OutcomeUnknown { message })) => {
+                assert!(message.contains("take-list"), "{message}");
+            }
+            _ => panic!("アプリがいないのに、終わったことになった"),
         }
     }
 

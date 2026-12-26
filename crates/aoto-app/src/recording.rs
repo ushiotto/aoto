@@ -36,6 +36,10 @@ use aoto_recording::{Husk, Line, Outcome, Reel, Sink, Stage, Tape};
 
 use crate::jobs::Disk;
 
+/// ちょうど 0 だけが届いたとき。本物のマイクは、ちょうど 0 を出し続けない。
+const SILENT: &str = "every sample from the input was exactly zero. If the input is not muted, macOS may be keeping \
+                      the microphone from aoto: look in System Settings > Privacy & Security > Microphone";
+
 /// 録音を書く先。アプリ本体が、スレッドを 1 つ持ってつなぐ ([`crate::App::with_scribe`])。
 ///
 /// 受け取ったものを、短い間隔 (10 ミリ秒ほど) で [`Scribing::step`] し、終わったら、[`Scribing::finish`] が返すものを、同じ
@@ -292,9 +296,10 @@ impl Recordings {
             Some(Outcome::Nothing) => {}
             Some(Outcome::Take(taken)) => {
                 last.frames = taken.frames;
+                last.trouble = taken.summary.silent.then(|| SILENT.to_owned());
                 last.summary = Some(taken.summary);
                 last.gaps = taken.gaps;
-                last.trouble = taken.trouble;
+                last.trouble = taken.trouble.or(last.trouble);
             }
             None => {
                 last.frames = taping.line.frames();

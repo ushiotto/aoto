@@ -480,7 +480,7 @@ fn a_slot_that_was_filled_meanwhile_is_left_alone_and_the_take_is_kept() {
     assert_eq!(view.project.assets.len(), 2);
     let ok = |it: &aoto_ipc::AssetState| it.state == aoto_ipc::AssetStatus::Ok;
     assert!(view.assets.iter().all(ok));
-    assert!(desk.takes().is_empty());
+    assert_eq!(desk.takes().len(), 0);
 }
 
 /// 16 bit モノラル 48 kHz の、短い WAV。
@@ -502,7 +502,7 @@ fn a_track_that_was_deleted_while_recording_leaves_the_take_and_the_recording_st
     desk.end(TakeEnd::Asked);
     let view = desk.deliver();
     assert!(view.recording.is_none() && view.project.assets.is_empty());
-    assert!(!why(&view).is_empty());
+    assert_ne!(why(&view), "");
     assert_eq!(desk.take().1, StoredTakeState::Finished);
     // 同じ場所に別のトラックがあっても、そこには入らない。
     desk.edit(Command::Undo);
@@ -539,7 +539,7 @@ fn a_document_replaced_before_the_take_begins_leaves_nothing() {
     let view = desk.deliver();
     assert_eq!(fate(&view), &TakeFate::Nothing);
     assert!(view.recording.is_none());
-    assert!(desk.takes().is_empty());
+    assert_eq!(desk.takes().len(), 0);
 }
 
 #[test]
@@ -613,7 +613,7 @@ fn quitting_ends_the_take_where_it_was_and_the_next_run_finds_it() {
     let view = desk.deliver();
     assert!(!desk.app.is_recording());
     assert!(why(&view).contains("quitting"));
-    assert!(view.project.assets.is_empty());
+    assert_eq!(view.project.assets.len(), 0);
     let end = view.take.expect("take").summary.expect("summary").end;
     assert_eq!(end, TakeEnd::Quit);
     drop(desk);
@@ -642,6 +642,39 @@ fn a_take_that_a_crash_interrupted_is_listed_and_can_be_put_into_the_project() {
     let request = desk.recover(&takes[0].0, SCENE);
     let view = desk.run(&request);
     assert_eq!(view.project.assets[0].source.frames, takes[0].2);
+}
+
+/// クリップになったあと、「入れた」と書き留める前に落ちた。曲もクリップも取り戻せて、テイクも残っている。
+#[test]
+fn a_crash_right_after_publishing_loses_neither_the_clip_nor_the_take() {
+    let folder = Arc::new(Folder::new());
+    let mut desk = Desk::in_folder(Arc::clone(&folder), Jobs::ByHand, false);
+    desk.begin();
+    desk.end(TakeEnd::Asked);
+    desk.deliver();
+    let (take, _) = desk.take();
+    let log = folder.0.join("recovery/takes").join(&take).join("take.log");
+    let before = std::fs::read(&log).expect("log");
+    desk.work().expect("publish");
+    assert!(desk.filled());
+    desk.app.flush();
+    drop(desk);
+    std::fs::write(&log, before).expect("log");
+
+    let mut desk = Desk::in_folder(folder, Jobs::AtOnce, false);
+    assert_eq!(desk.take(), (take.clone(), StoredTakeState::Finished));
+    let journal = desk.show().recovery[0].journal;
+    let view = desk.run(&Request::Recover {
+        journal,
+        force: false,
+        expected: ANY,
+    });
+    assert!(desk.filled());
+    assert_eq!(view.assets[0].state, aoto_ipc::AssetStatus::Ok);
+    // もう 1 度入れても、壊れるものはない。
+    let request = desk.recover(&take, 2);
+    desk.run(&request);
+    assert_eq!(desk.take().1, StoredTakeState::Published);
 }
 
 #[test]
@@ -874,13 +907,13 @@ fn only_the_chosen_turn_of_a_loop_sounds_and_the_whole_take_is_kept_in_the_file(
     let clip = track.clips[SCENE - 1].as_ref().expect("clip");
     let audio = match &clip.content {
         aoto_core::ClipContent::Audio(audio) => audio,
-        other => panic!("{other:?}"),
+        aoto_core::ClipContent::Notes(_) => panic!("ノートのクリップです"),
     };
     assert_eq!((audio.region.start, audio.region.end), (0, 48_000));
     assert!((clip.length_beats - 1.0).abs() < 1e-9);
     // 区間も長さも、同じ 1 つの編集。
     let undone = desk.edit(Command::Undo);
-    assert!(undone.project.assets.is_empty());
+    assert_eq!(undone.project.assets.len(), 0);
 }
 
 #[test]

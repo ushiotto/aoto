@@ -12,7 +12,9 @@
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
-use aoto_core::{Command, MappingId, MidiMessage, Session};
+use aoto_core::{
+    Command, GapReason, MappingId, MidiMessage, Session, TakeEnd, TakeGap, TakeSummary, TakeTurn,
+};
 use aoto_ipc::{
     default_socket_name, default_socket_path, Answer, AssetAnswer, AssetDepth, AssetFile,
     AssetReport, AssetState, AssetStatus, AudioChange, AudioDevice, AudioEvent, AudioEventKind,
@@ -20,8 +22,9 @@ use aoto_ipc::{
     BufferChoice, BufferRange, ChannelPair, DeviceChoice, DocumentId, EditCount, Envelope,
     Expected, Failure, FileIdentity, Greeting, Hello, Job, JobId, JobKind, JobState, LeftAsset,
     LeftBehind, MidiInputs, MidiPort, MidiPortState, MidiStatus, Protection, QuarantinedAssets,
-    RateChoice, Recoverable, RecoveredWork, Request, Response, ResultOf, SampleState, SampleStatus,
-    SlotRef, PROTOCOL_VERSION,
+    RateChoice, RecordState, Recording, Recoverable, RecoveredWork, Request, Response, ResultOf,
+    SampleState, SampleStatus, SlotRef, StoredTake, StoredTakeState, TakeFate, TakeList,
+    TakeResult, UnreadableTake, PROTOCOL_VERSION,
 };
 
 const FINGERPRINT: &str = "tests/protocol.fingerprint";
@@ -172,7 +175,14 @@ fn audio_report(full: bool) -> AudioReport {
                 reason: AudioFailure::DeviceLost,
             }
         },
-        settings: AudioSettings::default(),
+        // 入力の設定は、既定と違うときだけ出る。
+        settings: AudioSettings {
+            input: aoto_ipc::InputSettings {
+                offset_frames: i32::from(full),
+                ..aoto_ipc::InputSettings::default()
+            },
+            ..AudioSettings::default()
+        },
         stream: full.then(|| AudioStream {
             device: String::new(),
             name: String::new(),
@@ -214,6 +224,15 @@ fn audio_report(full: bool) -> AudioReport {
         outcome: full.then_some(aoto_ipc::AudioOutcome::Applied),
         status,
         devices: full.then(|| vec![device]),
+        inputs: full.then(|| {
+            vec![aoto_ipc::InputDevice {
+                id: String::new(),
+                name: String::new(),
+                is_default: false,
+                channels: 0,
+                sample_rate: 0,
+            }]
+        }),
         meters: full.then(|| {
             let meter = aoto_ipc::Meter::from_amplitude([1.0, 0.0], [1.0, 0.0], 0, 0);
             let track = aoto_core::Session::demo().project().tracks[0].id;
@@ -284,7 +303,11 @@ fn asset_answer(full: bool) -> AssetAnswer {
         files: files(),
         problem: Some(String::new()),
     };
+    let (recording, take, takes) = recordings();
     AssetAnswer {
+        recording: full.then_some(recording),
+        take: full.then(|| Box::new(take)),
+        takes: full.then(|| Box::new(takes)),
         assets: states
             .into_iter()
             .filter(|_| full)
@@ -332,6 +355,77 @@ fn asset_answer(full: bool) -> AssetAnswer {
             })
         }),
     }
+}
+
+/// 録音のことの見本: 進んでいるもの、終わったもの、置いてあるもの。
+fn recordings() -> (Recording, TakeResult, TakeList) {
+    let summary = TakeSummary {
+        end: TakeEnd::Asked,
+        turns: 1,
+        clip: Some(TakeTurn {
+            number: 1,
+            start: 0,
+            frames: 1,
+            beats: 1.0,
+            complete: true,
+        }),
+        timed: true,
+        slip_frames: Some(0),
+        drifted: false,
+        silent: false,
+    };
+    let gap = TakeGap {
+        at: 0,
+        frames: 1,
+        why: GapReason::Overrun,
+    };
+    let recording = Recording {
+        take: String::new(),
+        state: RecordState::Opening,
+        document: DocumentId::named(b""),
+        track: serde_json::from_str("1").expect("id"),
+        scene: serde_json::from_str("1").expect("id"),
+        sample_rate: 0,
+        channels: 1,
+        frames: 0,
+    };
+    let result = TakeResult {
+        take: String::new(),
+        fate: TakeFate::Placed {
+            clip: serde_json::from_str("1").expect("id"),
+        },
+        frames: 0,
+        sample_rate: 0,
+        summary: Some(summary),
+        gaps: vec![gap],
+        trouble: Some(String::new()),
+        refusal: Some(aoto_ipc::AudioRefusal::precondition()),
+    };
+    let stored = StoredTake {
+        take: String::new(),
+        state: StoredTakeState::Recording,
+        path: Some(String::new()),
+        track_name: String::new(),
+        scene_name: String::new(),
+        started_ms: 0,
+        sample_rate: 0,
+        channels: 1,
+        frames: 0,
+        gaps: vec![gap],
+        unexplained: false,
+        summary: Some(summary),
+        bytes: 0,
+    };
+    let takes = TakeList {
+        takes: vec![stored],
+        unreadable: vec![UnreadableTake {
+            take: String::new(),
+            problem: String::new(),
+            bytes: 0,
+        }],
+        bytes: 0,
+    };
+    (recording, result, takes)
 }
 
 /// 応答と依頼の見本。中身は空のプロジェクト (デモの中身を変えても、形は変わらない)。
@@ -508,6 +602,27 @@ fn samples() -> Vec<String> {
             folder: PathBuf::new(),
             expected,
         },
+        Request::RecordStart {
+            slot: SlotRef {
+                track: 0.into(),
+                scene: 0.into(),
+            },
+            expected: Expected::NOTHING,
+        },
+        Request::RecordStop { expected },
+        Request::TakeList,
+        Request::TakeRecover {
+            take: String::new(),
+            slot: SlotRef {
+                track: 0.into(),
+                scene: 0.into(),
+            },
+            expected,
+        },
+        Request::TakeDiscard {
+            take: String::new(),
+            expected: Expected::NOTHING,
+        },
         Request::JobStatus { job: job_id() },
         Request::JobCancel { job: None },
         Request::JobCancel {
@@ -530,12 +645,18 @@ fn samples() -> Vec<String> {
             sample_rate: Some(RateChoice::Hz(0)),
             buffer: Some(BufferChoice::Frames(0)),
             pair: Some(ChannelPair::FIRST),
+            input: aoto_ipc::InputChange {
+                device: Some(DeviceChoice::Default),
+                channels: Some(aoto_ipc::InputChannels::FIRST),
+                offset_frames: Some(0),
+            },
         }),
         Request::audio_set(AudioChange {
             device: Some(DeviceChoice::Default),
             sample_rate: Some(RateChoice::Default),
             buffer: Some(BufferChoice::Default),
             pair: None,
+            input: aoto_ipc::InputChange::default(),
         }),
         Request::audio_restart(),
         Request::MidiStatus,
@@ -590,7 +711,7 @@ fn bindings_dir() -> PathBuf {
 /// 応答に添える再生位置 (`Answer::playhead`)、
 /// 応答に並ぶ、前の起動が残した作業 (`Answer::recovery`)、守りの状態 (`Answer::protection`)、取り戻した結果 (`Answer::recovered`)、
 /// 音声の依頼への答えと、その断りの種類。
-const WIRE_ROOTS: [&str; 15] = [
+const WIRE_ROOTS: [&str; 18] = [
     "Request",
     "ProjectView",
     "Playhead",
@@ -606,6 +727,9 @@ const WIRE_ROOTS: [&str; 15] = [
     "AssetReport",
     "ResultOf",
     "Job",
+    "Recording",
+    "TakeResult",
+    "TakeList",
 ];
 
 /// ソケットを渡る型の名前。[`WIRE_ROOTS`] と、そこから `import` をたどって届く型すべて (名前の順)。

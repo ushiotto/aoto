@@ -240,7 +240,7 @@ pub enum Error {
     #[error("the job stopped because of a bug in aoto. Nothing was changed")]
     JobBroke,
     /// 録音を頼まれたトラックが、録音待ちではない。
-    #[error("track {track} is not armed: arm it first (`track-arm {track} true`), so that a recording never lands on a track by accident")]
+    #[error("track {track} is not armed: arm it first (`track-set-arm {track} true`), so that a recording never lands on a track by accident")]
     NotArmed { track: TrackRef },
     #[error("a recording is already under way (take {take}): stop it first (`aoto --live record-stop`). Nothing was changed")]
     AlreadyRecording { take: String },
@@ -1330,7 +1330,7 @@ impl App {
         let target = target.filter(|it| it.strip.armed);
         let track_name = target.ok_or(Error::NotArmed { track })?.name.clone();
         let row = project.scenes.iter().find(|row| row.id == slot.1);
-        let scene_name = row.map(|row| row.name.clone()).unwrap_or_default();
+        let scene_name = row.map_or_default(|row| row.name.clone());
         // 録り終えてから「入れられない」とならないように、先に確かめる。
         project.check_room_for_asset()?;
         let takes = self.takes()?;
@@ -1450,13 +1450,12 @@ impl App {
             }
         };
         self.sequence = self.sequence.saturating_add(1);
-        match why {
-            Some(why) => self.recordings.kept(&take, &why),
-            None => {
-                self.hold_assets();
-                self.lend_samples();
-                self.sound.publish(&self.document);
-            }
+        if let Some(why) = why {
+            self.recordings.kept(&take, &why);
+        } else {
+            self.hold_assets();
+            self.lend_samples();
+            self.sound.publish(&self.document);
         }
         true
     }

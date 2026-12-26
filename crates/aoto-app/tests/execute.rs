@@ -384,6 +384,7 @@ impl FakeAudio {
                 warnings: Vec::new(),
             },
             devices: matches!(ask, AudioAsk::Devices).then(Vec::new),
+            inputs: None,
             meters: matches!(ask, AudioAsk::Meters).then(aoto_ipc::Meters::default),
             midi: matches!(ask, AudioAsk::Midi(_)).then(|| aoto_ipc::MidiStatus {
                 serial: 1,
@@ -463,7 +464,12 @@ fn locked_by(request: &Request, before: &Document) -> Option<PathBuf> {
         | Request::MidiStatus
         | Request::MidiSet { .. }
         | Request::MidiSend { .. }
-        | Request::MidiLearn { .. } => None,
+        | Request::MidiLearn { .. }
+        | Request::RecordStart { .. }
+        | Request::RecordStop { .. }
+        | Request::TakeList
+        | Request::TakeRecover { .. }
+        | Request::TakeDiscard { .. } => None,
     }
 }
 
@@ -516,6 +522,7 @@ fn expected_of(request: &Request) -> Expected {
         | Request::AudioRestart { .. }
         | Request::MidiStatus
         | Request::MidiSet { .. }
+        | Request::TakeList
         | Request::MidiSend { .. } => Expected::NOTHING,
         Request::Dispatch { expected, .. }
         | Request::Batch { expected, .. }
@@ -526,6 +533,10 @@ fn expected_of(request: &Request) -> Expected {
         | Request::AssetImport { expected, .. }
         | Request::AssetLocate { expected, .. }
         | Request::AssetPurge { expected }
+        | Request::RecordStart { expected, .. }
+        | Request::RecordStop { expected }
+        | Request::TakeRecover { expected, .. }
+        | Request::TakeDiscard { expected, .. }
         | Request::AssetRestore { expected, .. }
         | Request::AssetCollect { expected, .. }
         | Request::RecoveryDiscard { expected, .. }
@@ -551,6 +562,7 @@ fn expecting(request: &Request, expected: Expected) -> Request {
         | Request::AudioRestart { .. }
         | Request::MidiStatus
         | Request::MidiSet { .. }
+        | Request::TakeList
         | Request::MidiSend { .. } => panic!("show と音声の依頼に前提は付かない"),
         Request::Dispatch { expected: slot, .. }
         | Request::Batch { expected: slot, .. }
@@ -562,6 +574,10 @@ fn expecting(request: &Request, expected: Expected) -> Request {
         | Request::AssetImport { expected: slot, .. }
         | Request::AssetLocate { expected: slot, .. }
         | Request::AssetPurge { expected: slot }
+        | Request::RecordStart { expected: slot, .. }
+        | Request::RecordStop { expected: slot }
+        | Request::TakeRecover { expected: slot, .. }
+        | Request::TakeDiscard { expected: slot, .. }
         | Request::AssetRestore { expected: slot, .. }
         | Request::AssetCollect { expected: slot, .. }
         | Request::RecoveryDiscard { expected: slot, .. }
@@ -1564,7 +1580,7 @@ proptest! {
             // 音声の依頼への答えは、その依頼の答えにだけ付く (表示には入らない)。
             let audio = view.audio.clone();
             let report = view.asset_report.clone();
-            let view = aoto_ipc::View { audio: None, asset_report: None, left_behind: None, ..view };
+            let view = aoto_ipc::View { audio: None, asset_report: None, left_behind: None, takes: None, ..view };
             let next = app.view();
             // 中身まで見たと言うのは、検証の答えだけ。次の表示は、もう 1 度、あるかと長さだけを見る
             // (生成器のアセットは、どれもファイルがないので、状態は同じ)。
@@ -1612,11 +1628,13 @@ proptest! {
                 | Request::AudioDevices
                 | Request::Meters
                 | Request::AudioSet { .. }
-                | Request::AudioRestart { .. } | Request::MidiStatus | Request::MidiSet { .. } | Request::MidiSend { .. } | Request::MidiLearn { .. } => false,
+                | Request::AudioRestart { .. } | Request::MidiStatus | Request::MidiSet { .. } | Request::MidiSend { .. } | Request::MidiLearn { .. }
+                | Request::RecordStart { .. } | Request::RecordStop { .. } | Request::TakeList | Request::TakeDiscard { .. } => false,
                 Request::Dispatch { .. }
                 | Request::Batch { .. }
                 | Request::AssetImport { .. }
                 | Request::AssetLocate { .. }
+                | Request::TakeRecover { .. }
                 | Request::New { .. }
                 | Request::Open { .. }
                 | Request::Recover { .. } => true,
@@ -1657,6 +1675,14 @@ proptest! {
                 // このアプリは、仕事を進める先を持たない。
                 Request::JobStatus { .. } | Request::JobCancel { .. } => {
                     prop_assert!(false, "始めていない仕事があります: {:?}", request);
+                }
+                // このアプリは、入力も、テイクの置き場も持たない (録音は `tests/recording.rs`)。
+                Request::RecordStart { .. }
+                | Request::RecordStop { .. }
+                | Request::TakeList
+                | Request::TakeRecover { .. }
+                | Request::TakeDiscard { .. } => {
+                    prop_assert!(false, "録音できないアプリで通りました: {:?}", request);
                 }
                 Request::Show | Request::AssetVerify | Request::AssetUnused => {
                     prop_assert_eq!(&document, &before);
@@ -2058,7 +2084,12 @@ impl Workspace {
             | Request::MidiStatus
             | Request::MidiSet { .. }
             | Request::MidiSend { .. }
-            | Request::MidiLearn { .. } => request.clone(),
+            | Request::MidiLearn { .. }
+            | Request::RecordStart { .. }
+            | Request::RecordStop { .. }
+            | Request::TakeList
+            | Request::TakeRecover { .. }
+            | Request::TakeDiscard { .. } => request.clone(),
         }
     }
 }

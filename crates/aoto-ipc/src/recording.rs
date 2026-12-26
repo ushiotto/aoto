@@ -67,7 +67,7 @@ pub struct TakeResult {
     pub summary: Option<TakeSummary>,
     /// 欠けたところ。
     pub gaps: Vec<TakeGap>,
-    /// 書けなかった理由。
+    /// 書けなかった理由か、音が来ていなかった (すべて 0 だった) ときに見るところ。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
     pub trouble: Option<String>,

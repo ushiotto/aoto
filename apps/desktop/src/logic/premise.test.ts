@@ -182,6 +182,8 @@ const ON_DOCUMENT: Aim[] = [
   { op: "asset_purge" },
   { op: "asset_restore" },
   { op: "asset_collect", folder: "/tmp" },
+  { op: "record_stop" },
+  { op: "take_discard", take: JOURNAL },
 ];
 
 test.each(ON_DOCUMENT)("$op is about the document that was seen, not about a copy with the same names", (aim) => {

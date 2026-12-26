@@ -2,6 +2,7 @@
 import type { BufferChoice } from "./BufferChoice";
 import type { ChannelPair } from "./ChannelPair";
 import type { DeviceChoice } from "./DeviceChoice";
+import type { InputSettings } from "./InputSettings";
 import type { RateChoice } from "./RateChoice";
 
 /**
@@ -11,4 +12,8 @@ export type AudioSettings = { device: DeviceChoice, sample_rate: RateChoice, buf
 /**
  * 左右を出す、出力チャンネルの組。これが無い (組を選べる前の) 設定ファイルは、`1/2`。
  */
-pair: ChannelPair, };
+pair: ChannelPair, 
+/**
+ * 録音に使う入力。既定のままなら書かない: 選ばないうちは、前の aoto も設定ファイルを読める。
+ */
+input?: InputSettings, };

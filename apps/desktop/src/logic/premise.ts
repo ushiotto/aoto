@@ -184,10 +184,14 @@ export function objection(aim: Aim, seen: View, now: View): string | null {
       const { slot } = aim;
       return slot === undefined || emptyThere(slot, now) ? null : SLOT_TAKEN;
     }
+    case "record_start":
+    case "take_recover":
+      return emptyThere(aim.slot, now) ? null : SLOT_TAKEN;
     case "recover":
     case "recovery_discard":
       return journalThere(aim.journal, seen, now) ? null : NO_JOURNAL;
-    // 文書そのものと、その音声ファイルすべてについてのもの。
+    // 文書そのものと、その音声ファイルすべてについてのもの。録音とテイクは、どれのことかをアプリが確かめる
+    // (進んでいる録音は 1 つだけで、テイクの名前は使い回さない)。
     case "new":
     case "open":
     case "save":
@@ -197,6 +201,8 @@ export function objection(aim: Aim, seen: View, now: View): string | null {
     case "asset_purge":
     case "asset_restore":
     case "asset_collect":
+    case "record_stop":
+    case "take_discard":
       return null;
     default:
       return aim satisfies never;
