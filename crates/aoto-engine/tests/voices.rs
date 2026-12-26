@@ -711,7 +711,7 @@ fn after_a_follow_action_only_the_notes_of_the_clip_it_moved_to_are_held() {
     };
     let without = edited(&session, &[gone]);
     let clips = session.project().tracks[0].clips.iter().flatten();
-    let clips: Vec<_> = clips.map(|clip| (clip.id, clip.notes[0].id)).collect();
+    let clips: Vec<_> = clips.map(|clip| (clip.id, clip.notes()[0].id)).collect();
     let mut engine = Engine::new(SR);
     // 1 拍は 24,000 フレーム。
     for (now, frames, sounding) in [
