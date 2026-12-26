@@ -13,7 +13,7 @@ use crate::{
     FollowDeed, FollowUnit, Host, HostRef, Identity, Instrument, LaunchMode, LaunchQuantize,
     MapControl, MapSource, MapTarget, MapTargetRef, MappingId, MappingRef, MixParam, Monitor,
     NoteId, NoteRef, ParamId, ParamValue, PointShape, Range, Ref, SceneId, SceneRef, SongPosition,
-    TrackId, TrackRef, LEGACY_CHAIN,
+    TrackId, TrackRef, WarpScale, LEGACY_CHAIN,
 };
 
 /// enum の値すべてから選ぶ。値を足しても、ここは書き換えなくてよい。
@@ -269,6 +269,40 @@ pub fn edit() -> impl Strategy<Value = Command> {
         2 => audio_clips().boxed(),
         2 => relocation().boxed(),
         2 => envelopes().boxed(),
+        2 => warping().boxed(),
+    ]
+}
+
+/// ワープを決め、マーカーを足す・動かす・消す編集。[`asset_source`] の音は数十フレームしかないので、拍も小節も小さい。
+pub fn warping() -> impl Strategy<Value = Command> {
+    let on = || prop_oneof![6 => (7usize..9).prop_map(Ref::Position), 1 => track()];
+    let at = || prop_oneof![6 => (1usize..3).prop_map(|scene| ClipRef::Scene(Ref::Position(scene))), 1 => clip()];
+    let beat = || prop_oneof![8 => -0.0005f64..0.002, 1 => prop::sample::select(vec![-0.0, 2e6])];
+    let bpm = 15.0f64..1_100.0;
+    let bars = prop_oneof![8 => 0.00001f64..0.001, 1 => prop::sample::select(vec![0.0, -1.0, 4.0])];
+    prop_oneof![
+        2 => (on(), at(), any::<bool>())
+            .prop_map(|(track, scene, enabled)| Command::ClipSetWarp { track, scene, enabled }),
+        4 => (on(), at(), bpm)
+            .prop_map(|(track, scene, bpm)| Command::ClipSetWarpTempo { track, scene, bpm }),
+        2 => (on(), at(), bars)
+            .prop_map(|(track, scene, bars)| Command::ClipSetWarpBars { track, scene, bars }),
+        1 => (on(), at(), any_value::<WarpScale>())
+            .prop_map(|(track, scene, by)| Command::ClipScaleWarp { track, scene, by }),
+        3 => (on(), at(), frame(), prop::option::of(beat())).prop_map(
+            |(track, scene, frame, beat)| Command::WarpMarkerAdd { track, scene, frame, beat }
+        ),
+        3 => (on(), at(), 0usize..5, frame(), beat()).prop_map(
+            |(track, scene, marker, frame, beat)| Command::WarpMarkerMove {
+                track,
+                scene,
+                marker,
+                frame,
+                beat,
+            }
+        ),
+        1 => (on(), at(), 0usize..5)
+            .prop_map(|(track, scene, marker)| Command::WarpMarkerRemove { track, scene, marker }),
     ]
 }
 
@@ -768,6 +802,21 @@ pub const fn needs_envelopes(command: &Command) -> bool {
             | Command::EnvelopeSetPoint { .. }
             | Command::EnvelopeMovePoint { .. }
             | Command::EnvelopeRemovePoint { .. }
+    )
+}
+
+/// ワープ (ファイルの版 24 から) のコマンドか。古い版の形にするテストが、除くために使う。
+#[must_use]
+pub const fn needs_warp(command: &Command) -> bool {
+    matches!(
+        command,
+        Command::ClipSetWarp { .. }
+            | Command::ClipSetWarpTempo { .. }
+            | Command::ClipSetWarpBars { .. }
+            | Command::ClipScaleWarp { .. }
+            | Command::WarpMarkerAdd { .. }
+            | Command::WarpMarkerMove { .. }
+            | Command::WarpMarkerRemove { .. }
     )
 }
 

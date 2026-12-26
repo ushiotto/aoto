@@ -1251,7 +1251,7 @@ impl Change {
                     )));
                 }
                 to.check()?;
-                clip.content = ClipContent::Audio(**to);
+                clip.content = ClipContent::Audio(to.as_ref().clone());
                 Ok(())
             }
             (
@@ -1757,7 +1757,9 @@ impl Change {
             Self::TrackAdded { value, .. } | Self::TrackRemoved { value, .. } => track_bytes(value),
             Self::TrackName { before, after, .. } => before.len() + after.len(),
             Self::SceneAdded { value, .. } | Self::SceneRemoved { value, .. } => value.name.len(),
-            Self::ClipAudio { .. } => 2 * size_of::<AudioClip>(),
+            Self::ClipAudio { before, after, .. } => {
+                2 * size_of::<AudioClip>() + before.heap_bytes() + after.heap_bytes()
+            }
             Self::Envelope { before, after, .. } => [before, after]
                 .into_iter()
                 .flatten()
@@ -1830,6 +1832,7 @@ impl Change {
 fn clip_heap_bytes(clip: &Clip) -> usize {
     let envelopes = clip.envelopes.iter().map(Envelope::heap_bytes);
     clip.name.len()
+        + clip.audio().map_or(0, AudioClip::heap_bytes)
         + size_of_val(clip.notes())
         + size_of_val(clip.envelopes.as_slice())
         + envelopes.sum::<usize>()

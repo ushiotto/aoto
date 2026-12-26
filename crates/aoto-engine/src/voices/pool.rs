@@ -1,6 +1,6 @@
 //! トラック 1 つぶんの発音プール。決まりは [`super`] に書いてある。
 
-use aoto_core::{ClipId, NoteId, MAX_NOTES_PER_CLIP, TICKS_PER_BEAT};
+use aoto_core::{Beats, ClipId, NoteId, MAX_NOTES_PER_CLIP, TICKS_PER_BEAT};
 
 use super::reel::Reel;
 use super::source::{Bus, Fade, Source, Tuning, Voice};
@@ -845,7 +845,9 @@ impl Pool {
                     if let (Some(Voice::Reel(reel)), Some(patch)) =
                         (slot.voice.as_mut(), same.and_then(ClipPlan::patch))
                     {
-                        reel.recut(patch);
+                        // クリップの頭からの拍 (`slot.on` は、この周の頭)。
+                        let since = Beats::from_ticks(position.saturating_sub(slot.on));
+                        reel.recut(patch, since.to_f64(), tuning);
                     }
                 }
                 _ => self.release(this, tuning),

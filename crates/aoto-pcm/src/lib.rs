@@ -11,6 +11,7 @@
 //!
 //! 置き場そのものを捨てるとき (アプリの終わり) に、まだ借りられている音は、解放せずに置いていく ([`Shelf`] の `Drop`)。
 
+mod onsets;
 mod shelf;
 
 pub use shelf::{Refused, Room, Sample, Samples, Shelf, SoundKey};
@@ -36,6 +37,8 @@ pub struct Pcm {
     broken: u64,
     /// 波形の絵。多くても 4 KiB なので、[`Pcm::bytes`] には数えない。
     outline: Vec<[i16; 2]>,
+    /// 打音の頭。
+    onsets: Vec<u32>,
 }
 
 /// 長さだけを書く (中身は長い)。
@@ -150,6 +153,7 @@ impl Loader {
             right.resize(right.len() + PAD_FRAMES, 0.0);
         }
         Some(Pcm {
+            onsets: onsets::find(&left, right.as_deref(), frames, rate),
             outline: outline(&left, right.as_deref(), frames),
             left,
             right,
@@ -205,6 +209,15 @@ impl Pcm {
         };
         let left = at(&self.left);
         [left, self.right.as_deref().map_or(left, at)]
+    }
+
+    /// 打音の頭のフレーム (増える順)。どこを頭とみなすかは [`onsets`]。
+    ///
+    /// 仕上げるとき ([`Loader::finish`]) に 1 度だけ探す。音と一緒に届くので、「音はあるが、頭はまだ」ということがない。隣とは
+    /// 50 ms 以上離れるので、どんな音でも、大きさは音の 1/100 に届かない ([`Pcm::bytes`] には数えない)。
+    #[must_use]
+    pub fn onsets(&self) -> &[u32] {
+        &self.onsets
     }
 
     /// 波形の絵: 長さを等分した区間 (多くても [`OUTLINE_POINTS`] 個) ごとの、最小と最大 (左右を合わせて)。

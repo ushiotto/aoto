@@ -48,6 +48,7 @@ const HALF_TURN: u64 = 1 << 63;
 /// 発音を作るのに使う、サンプルレートとテンポで決まる値。[`crate::Engine::new`] が作る (表を確保する)。
 #[derive(Debug, Clone)]
 pub struct Tuning {
+    rate: SampleRate,
     sample_rate: f64,
     /// ノート番号ごとの、1 フレームで進む位相 (周波数 / サンプルレート)。
     increments: Vec<f64>,
@@ -61,6 +62,8 @@ pub struct Tuning {
     kick_amp_decay: f64,
     /// いまのテンポでの、1 tick の秒数。
     seconds_per_tick: f64,
+    /// いまのテンポでの、1 フレームに進む拍。
+    pace: f64,
     /// サンプルを読む補間の表 (制御側で作ったものへの参照)。
     kernels: &'static Kernels,
 }
@@ -118,6 +121,7 @@ impl Tuning {
         let sample_rate = f64::from(rate.hz());
         let frame = 1.0 / sample_rate;
         Self {
+            rate,
             sample_rate,
             increments: (0..=u8::MAX)
                 .map(|pitch| pitch_to_hz(f64::from(pitch)) / sample_rate)
@@ -133,6 +137,7 @@ impl Tuning {
             kick_sweep_decay: (-frame / KICK_SWEEP_SECONDS).exp(),
             kick_amp_decay: (-frame / KICK_DECAY_SECONDS).exp(),
             seconds_per_tick: 0.0,
+            pace: 0.0,
             kernels: Kernels::shared(),
         }
     }
@@ -145,6 +150,7 @@ impl Tuning {
         )]
         let ticks_per_minute = bpm * TICKS_PER_BEAT as f64;
         self.seconds_per_tick = 60.0 / ticks_per_minute;
+        self.pace = bpm / 60.0 / self.sample_rate;
     }
 
     /// 横取りした発音と、鳴らし方を変えた発音が、消えるまでのフレーム数。
@@ -154,6 +160,14 @@ impl Tuning {
 
     pub(super) const fn kernels(&self) -> &'static Kernels {
         self.kernels
+    }
+
+    pub(super) const fn pace(&self) -> f64 {
+        self.pace
+    }
+
+    pub(super) const fn rate(&self) -> SampleRate {
+        self.rate
     }
 
     fn increment(&self, pitch: u8) -> f64 {

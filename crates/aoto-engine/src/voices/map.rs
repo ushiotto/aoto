@@ -1,0 +1,92 @@
+//! ワープの写し ([`aoto_core::Warp`]) の、発音への貸し方。
+//!
+//! 発音は、計画が替わったあとも、少しのあいだ前の写しを読む (消えていく音、次のブロックまで待つ交代)。写しはメモリを持つので、
+//! 最後に手放すのが音声スレッドになってはいけない。だから、音 ([`aoto_pcm::Shelf`]) と同じ決まりにする: 写し ([`Map`]) を作れるのは
+//! [`Lender`] だけで、[`Lender`] は、貸した写しをいつも 1 つ持っている。手放すのは、ほかに誰も持っていないときだけで、いつも制御側。
+
+use std::sync::Arc;
+
+use aoto_core::Warp;
+
+/// 傾きが、読む速さと同じだとみなす違い (割合)。いちばん長いクリップ (1,024 拍) を鳴らしきっても、1 フレームずれない。
+const SAME: f64 = 2e-8;
+
+/// 発音が読む写し。
+#[derive(Debug, Clone)]
+pub(crate) struct Map(Arc<Lent>);
+
+#[derive(Debug, PartialEq)]
+struct Lent {
+    warp: Warp,
+    /// どの区間も同じ傾き (1 拍のフレーム数) なら、その傾き。
+    slope: Option<f64>,
+}
+
+impl PartialEq for Map {
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &other.0) || self.0 == other.0
+    }
+}
+
+impl Map {
+    pub(super) fn frame_at(&self, beat: f64) -> f64 {
+        self.0.warp.frame_at(beat)
+    }
+
+    pub(super) fn beat_at(&self, frame: f64) -> f64 {
+        self.0.warp.beat_at(frame)
+    }
+
+    /// 1 フレームに `pace` 拍進む曲で、音がどこでも `speed` の速さで進むか (伸び縮みさせなくてよい)。
+    pub(super) fn runs_at(&self, speed: f64, pace: f64) -> bool {
+        let slope = self.0.slope;
+        slope.is_some_and(|slope| (slope * pace / speed - 1.0).abs() < SAME)
+    }
+}
+
+/// 貸した写しすべて。計画を作る側 ([`crate::plan::Planner`]) が持つ。
+#[derive(Debug, Default)]
+pub(crate) struct Lender(Vec<Arc<Lent>>);
+
+impl Lender {
+    pub(crate) fn lend(&mut self, warp: &Warp) -> Map {
+        let slopes = || {
+            let next = warp.markers.iter().skip(1);
+            next.zip(warp.markers.iter())
+                .map(|(b, a)| (b.frame - a.frame) as f64 / (b.beat - a.beat))
+        };
+        let first = slopes().next();
+        let even = |first: &f64| slopes().all(|slope| (slope / first - 1.0).abs() < SAME);
+        let lent = Arc::new(Lent {
+            warp: warp.clone(),
+            slope: first.filter(even),
+        });
+        self.0.push(Arc::clone(&lent));
+        Map(lent)
+    }
+
+    /// 誰も借りていない写しを手放す。借りている側が写しを増やせるのは、自分が 1 つ持っているあいだだけなので、数えたあとで増えない。
+    pub(crate) fn sweep(&mut self) {
+        self.0.retain(|lent| Arc::strong_count(lent) > 1);
+    }
+
+    #[cfg(test)]
+    pub(super) const fn count(&self) -> usize {
+        self.0.len()
+    }
+}
+
+impl Drop for Lender {
+    /// まだ借りられている写しは、解放せずに置いていく (理由は [`aoto_pcm::Shelf`] と同じ)。
+    fn drop(&mut self) {
+        for lent in std::mem::take(&mut self.0) {
+            if Arc::strong_count(&lent) > 1 {
+                #[expect(
+                    clippy::mem_forget,
+                    reason = "制御側より長く鳴る写しを、音声スレッドに解放させない。起きるのは、エンジンを替えるときだけ"
+                )]
+                std::mem::forget(lent);
+            }
+        }
+    }
+}

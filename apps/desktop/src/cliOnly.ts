@@ -11,11 +11,21 @@ const BY_FILE = "画面からは、ファイルを選んで asset_import / asset
 const LIBRARY_UI =
   "the browser on the screen arrives with R27-B of #42 (いまは CLI から: プリセットの保存・一覧・読み込み)";
 
+/** ワープを決め、マーカーを動かす画面は、GitHub の issue 46 の 2 つめ (R31-B)。 */
+const WARP_EDITOR = "ワープ (もとのテンポとマーカー) を決める画面は、GitHub の issue 46 の R31-B";
+
 export const cliOnly: Partial<Record<Command["type"], string>> = {
   transport_seek:
     "seeking from the screen arrives with the timeline ruler (#49: 位置を指す場所が、まだ画面にない。帯の位置は、読むだけ)",
   follow_set_seed:
     "決まった演奏をもう一度聞くための、確かめと書き出しの道具。画面からの演奏では、値を選ぶ場面がない (書き出しの種は aoto render --seed)",
+  clip_set_warp: WARP_EDITOR,
+  clip_set_warp_tempo: WARP_EDITOR,
+  clip_set_warp_bars: WARP_EDITOR,
+  clip_scale_warp: WARP_EDITOR,
+  warp_marker_add: WARP_EDITOR,
+  warp_marker_move: WARP_EDITOR,
+  warp_marker_remove: WARP_EDITOR,
   mapping_add:
     "画面では、部品を選んでつまみを動かす (midi_learn)。出どころの番号を手で書くのは、つまみが手元にないとき (台本や、AI からの操作)",
   mapping_set_source:

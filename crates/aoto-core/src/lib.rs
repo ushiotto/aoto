@@ -30,6 +30,7 @@ pub mod strategies;
 mod take;
 mod time;
 mod transport;
+mod warp;
 
 pub use assets::{
     asset_file_name, Asset, AssetSource, MAX_ASSETS, MAX_ASSET_BYTES, MAX_ASSET_CHANNELS,
@@ -102,4 +103,7 @@ pub use transport::{
     BarBeatTick, InvalidPosition, Metronome, PunchWindow, SongPosition, Span, TransportSettings,
     TransportState, DEFAULT_METRONOME_DB, MAX_COUNT_IN_BARS, MAX_METRONOME_DB, MAX_SONG_BEATS,
     MIN_LOOP_BEATS, MIN_METRONOME_DB, POSITION_TICKS_PER_BEAT,
+};
+pub use warp::{
+    Warp, WarpError, WarpMarker, WarpMode, WarpScale, MAX_WARP_BEATS, MAX_WARP_MARKERS,
 };

@@ -15,7 +15,7 @@
 //! - **終わり**: いつも、[`EDGE_SECONDS`] かけて消す。
 //! - **ループ**: [`Seam`]。
 //!
-//! 鳴るのは、選んだ区間の中だけ。つなぎに使う音も、端の近くの補間が読むタップも、区間の外は無音として読む ([`Sampler::line_up`])。
+//! 鳴るのは、選んだ区間の中だけ。つなぎに使う音も、端の近くの補間が読むタップも、区間の外は無音として読む ([`Patch::line_up`])。
 
 use aoto_core::{
     AudioClip, DeviceSettings, FrameSpan, SampleMode, SampleRate, SamplerSettings, MAX_ASSET_FRAMES,
@@ -23,6 +23,7 @@ use aoto_core::{
 use aoto_pcm::{Sample, PAD_FRAMES};
 
 use super::kernel::{Kernel, Kernels};
+use super::map::Map;
 use super::source::{Fade, RELEASE_SECONDS};
 use crate::chain::Frame;
 
@@ -35,7 +36,7 @@ pub const LONG_LOOP_SECONDS: f64 = 0.05;
 /// 減り方の曲がり具合。指数で -60 dB まで落ちる形を、終わりでちょうど目標に着くように伸ばす。
 const CURVE_END: f64 = 0.001;
 /// 位置の 1 フレーム。
-const ONE: u64 = 1 << 32;
+pub(super) const ONE: u64 = 1 << 32;
 
 const _: () = assert!(
     MAX_ASSET_FRAMES <= (i64::MAX as u64) / ONE / 2,
@@ -44,7 +45,7 @@ const _: () = assert!(
 
 /// ループの折り返しのつなぎ方。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Seam {
+pub(super) enum Seam {
     /// 折り返す手前のこの長さ (位置の単位) で、ループの頭の手前の音へ、直線で移る。折り返したところで、ちょうど続く。
     Cross(u64),
     /// ループの終わりの次が、頭のフレーム: 補間も、折り返して読む (波形 1 周のループが、途切れずに回る)。
@@ -56,10 +57,10 @@ enum Seam {
 
 /// ループの区間 (鳴らす区間の頭からの位置)。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct Cycle {
-    start: u64,
-    end: u64,
-    seam: Seam,
+pub(super) struct Cycle {
+    pub(super) start: u64,
+    pub(super) end: u64,
+    pub(super) seam: Seam,
 }
 
 /// サンプラーの音作り 1 組: 音と、このレートのエンジンのために求めた値。計画が持ち、発音は、鳴り始めたときの写しを使う
@@ -69,27 +70,29 @@ pub(crate) struct Patch {
     sample: Sample,
     /// 鳴らす区間の頭 (逆再生なら、最後) のファイルのフレームと、長さ (位置の単位)。
     origin: i64,
-    length: u64,
+    pub(super) length: u64,
     /// 鳴り始める位置。サンプラーでは、いつも 0 (区間の頭)。
-    skip: u64,
+    pub(super) skip: u64,
     reverse: bool,
     one_shot: bool,
     /// 始まりの立ち上がりが、ループを折り返しても続くか。オーディオクリップだけ (サンプラーは、折り返したところで開ききる)。
     long_rise: bool,
-    cycle: Option<Cycle>,
+    pub(super) cycle: Option<Cycle>,
     /// ノート番号 0 の、1 フレームに進むフレーム数。
-    speed: f64,
+    pub(super) speed: f64,
     /// 立ち上げる始まりと、消す終わり (エンジンのフレーム)。立ち上げないなら 0。
-    head: f64,
-    tail: f64,
+    pub(super) head: f64,
+    pub(super) tail: f64,
     /// 選んだフェード (エンジンのフレーム)。サンプラーでは、いつも 0。
-    fade_in: f64,
-    fade_out: f64,
+    pub(super) fade_in: f64,
+    pub(super) fade_out: f64,
     attack: u32,
     decay: u32,
-    release: u32,
+    pub(super) release: u32,
     sustain: f64,
-    gain: f64,
+    pub(super) gain: f64,
+    /// 音を伸び縮みさせるなら、その写し。オーディオクリップだけ。
+    pub(super) map: Option<Map>,
 }
 
 fn count(value: f64) -> u64 {
@@ -295,6 +298,7 @@ impl Patch {
             release: frames(settings.smp_release_ms, rate).max(1),
             sustain: f64::from(settings.smp_sustain),
             gain: gain_of(settings.smp_gain_db),
+            map: None,
         })
     }
 
@@ -326,6 +330,7 @@ impl Patch {
                 .max(1),
             sustain: 1.0,
             gain: 1.0,
+            map: None,
         })
     }
 
@@ -395,6 +400,127 @@ impl Patch {
             Some(run) => out.copy_from_slice(run),
         }
     }
+
+    /// 位置 `at` の、ファイルのフレーム (逆再生のないクリップだけ)。
+    pub(super) fn frame_of(&self, at: i64) -> f64 {
+        self.origin as f64 + at as f64 / ONE as f64
+    }
+
+    /// ファイルのフレーム `frame` の位置 (区間の頭より手前なら負)。
+    pub(super) fn place(&self, frame: u32) -> i64 {
+        (i64::from(frame) - self.origin) << 32
+    }
+
+    /// もとの速さで読んでいて、位置 `at` に来るまでのフレーム数。
+    pub(super) fn age_at(&self, at: i64) -> u64 {
+        let far = at.saturating_sub_unsigned(self.skip).max(0);
+        far.unsigned_abs() / step_of(self.speed)
+    }
+
+    /// 1 フレームに読むフレーム数。
+    pub(super) const fn pace(&self) -> f64 {
+        self.speed
+    }
+
+    pub(super) const fn origin(&self) -> i64 {
+        self.origin
+    }
+
+    /// `from` から `until` まで、補間のタップが、鳴らす区間からはみ出さないか。
+    pub(super) fn is_calm(&self, kernel: &Kernel, from: i64, until: i64) -> bool {
+        let reach = signed(kernel.half()) << 32;
+        from >= reach && until <= self.length.cast_signed() - reach
+    }
+
+    /// 位置 `at` を補間して読む。
+    #[inline]
+    pub(super) fn read(&self, kernel: &Kernel, at: i64) -> Frame {
+        let at = self.in_file(at);
+        #[expect(
+            clippy::cast_possible_truncation,
+            clippy::cast_sign_loss,
+            reason = "下の 32 bit (1 フレームの中の位置) だけを取る"
+        )]
+        let fraction = at as u32;
+        let half = kernel.half();
+        let Ok(first) = usize::try_from((at >> 32) + 1 + signed(PAD_FRAMES) - signed(half)) else {
+            return [0.0; 2];
+        };
+        let taps = |samples: &[f32]| {
+            let taps = samples.get(first..first + 2 * half);
+            taps.map_or(0.0, |taps| kernel.read(fraction, taps))
+        };
+        let (left, right) = self.sample.padded();
+        let left = taps(left);
+        [left, right.map_or(left, taps)]
+    }
+
+    /// 位置 `at` を、鳴らす区間の外は無音だとして、補間して読む。
+    pub(super) fn read_inside(&self, kernel: &Kernel, at: i64) -> Frame {
+        self.read_through(kernel, at, None)
+    }
+
+    /// タップを、いちど並べ直してから読む ([`Patch::read`] と同じ値になる。違うのは、端の先に何があるか)。
+    /// `cycle` は、折り返すループの頭と終わりのフレームと、もう折り返したか。
+    fn read_through(&self, kernel: &Kernel, at: i64, cycle: Option<(i64, i64, bool)>) -> Frame {
+        // 位置の下の 32 bit は、1 フレームの中の位置。逆再生では、ファイルの中の向きに直さず、タップのほうを逆に並べる。
+        #[expect(
+            clippy::cast_possible_truncation,
+            clippy::cast_sign_loss,
+            reason = "下の 32 bit (1 フレームの中の位置) だけを取る"
+        )]
+        let fraction = at as u32;
+        let half = kernel.half();
+        let first = (at >> 32) + 1 - signed(half);
+        let read = |samples: &[f32]| {
+            let mut taps = [0.0; 2 * PAD_FRAMES];
+            let taps = taps.get_mut(..2 * half).unwrap_or_default();
+            self.line_up(samples, first, cycle, taps);
+            kernel.read(fraction, taps)
+        };
+        let (left, right) = self.sample.padded();
+        let left = read(left);
+        [left, right.map_or(left, read)]
+    }
+
+    /// 鳴らす区間の `tap` 番めのフレームから先を、`out` に並べる。区間の外は 0 (ファイルに音があっても、選んでいない)。
+    /// 続いているところは、まとめて写す: 短いループを速く読むとタップが何周もするので、1 つずつ折り返すと重い。
+    fn line_up(
+        &self,
+        samples: &[f32],
+        mut tap: i64,
+        cycle: Option<(i64, i64, bool)>,
+        mut out: &mut [f32],
+    ) {
+        let length = (self.length >> 32).cast_signed();
+        let end = cycle.map_or(length, |(_, end, _)| end);
+        if let Some((start, end, wrapped)) = cycle {
+            if tap >= end || (wrapped && tap < start) {
+                tap = start + (tap - start).rem_euclid(end - start);
+            }
+        }
+        while !out.is_empty() {
+            let (run, inside) = match tap {
+                ..0 => (-tap, false),
+                _ if tap < end => (end - tap, true),
+                _ => (i64::MAX, false),
+            };
+            let run = usize::try_from(run).unwrap_or(usize::MAX).min(out.len());
+            let (now, later) = std::mem::take(&mut out)
+                .split_at_mut_checked(run)
+                .unwrap_or_default();
+            if inside {
+                self.copy(samples, tap, now);
+            } else {
+                now.fill(0.0);
+            }
+            out = later;
+            tap += signed(run);
+            if let Some((start, ..)) = cycle.filter(|_| tap == end) {
+                tap = start;
+            }
+        }
+    }
 }
 
 /// 音量の包絡のどの区間か。
@@ -409,7 +535,7 @@ enum Stage {
 
 /// 音量の包絡。アタックは直線、ディケイとリリースは指数の形。1 フレームごとに `level × ratio + offset` で進む。
 #[derive(Debug, Clone, Copy)]
-struct Envelope {
+pub(super) struct Envelope {
     stage: Stage,
     level: f64,
     ratio: f64,
@@ -420,7 +546,7 @@ struct Envelope {
 
 impl Envelope {
     /// 発音から `age` フレームめ。
-    fn at(patch: &Patch, age: u64) -> Self {
+    pub(super) fn at(patch: &Patch, age: u64) -> Self {
         let mut envelope = Self {
             stage: Stage::Attack,
             level: 0.0,
@@ -488,7 +614,7 @@ impl Envelope {
     }
 
     /// いまの値から、`frames` フレームかけて 0 へ。もう離してあれば、何も変えない。
-    fn release(&mut self, frames: u32) {
+    pub(super) fn release(&mut self, frames: u32) {
         match self.stage {
             Stage::Release | Stage::Done => {}
             Stage::Attack | Stage::Decay | Stage::Sustain if self.level <= 0.0 => self.hold(0.0),
@@ -498,9 +624,23 @@ impl Envelope {
         }
     }
 
+    pub(super) fn is_done(&self) -> bool {
+        self.stage == Stage::Done
+    }
+
+    /// 1 にとどまっていないか。
+    pub(super) fn is_moving(&self) -> bool {
+        self.stage != Stage::Sustain
+    }
+
+    /// 離してあれば、消えきるまでのフレーム数。
+    pub(super) fn frames_left(&self) -> Option<u32> {
+        (self.stage == Stage::Release).then_some(self.left)
+    }
+
     /// いまの値を返してから 1 フレーム進む。
     #[inline]
-    fn tick(&mut self, patch: &Patch) -> f64 {
+    pub(super) fn tick(&mut self, patch: &Patch) -> f64 {
         let out = self.level;
         if self.left > 0 {
             self.left -= 1;
@@ -652,7 +792,7 @@ pub(super) struct Sampler {
 }
 
 /// 1 フレームに `speed` フレーム進む量を、位置の単位で。
-fn step_of(speed: f64) -> u64 {
+pub(super) fn step_of(speed: f64) -> u64 {
     count(speed * ONE as f64).max(1)
 }
 
@@ -698,6 +838,16 @@ impl Sampler {
         Self::on(&patch, kernels, |kernel| {
             Head::at(&patch, kernel, step, far)
         })
+    }
+
+    /// ワープの写しを持つか (テンポが音とぴったり同じで、伸び縮みさせずに鳴らしている)。
+    pub(super) const fn is_mapped(&self) -> bool {
+        self.patch.map.is_some()
+    }
+
+    /// 鳴り始めてからのフレーム数 (速さは、変わっていないとして)。
+    pub(super) const fn age(&self) -> u64 {
+        self.head.gone / self.head.step
     }
 
     /// 立ち上がりと、終わりの消える部分の長さ (ファイルのフレーム)。
@@ -820,35 +970,12 @@ impl Sampler {
         let at = self.head.at;
         let (from, until) = self.head.calm;
         let [left, right] = if (from..until).contains(&at) {
-            self.read(at.cast_signed())
+            self.patch.read(self.kernel, at.cast_signed())
         } else {
             self.near_an_edge(at)
         };
         self.head.advance(&self.patch, self.kernel);
         [left * level, right * level]
-    }
-
-    /// 位置 `at` を補間して読む。
-    #[inline]
-    fn read(&self, at: i64) -> Frame {
-        let at = self.patch.in_file(at);
-        #[expect(
-            clippy::cast_possible_truncation,
-            clippy::cast_sign_loss,
-            reason = "下の 32 bit (1 フレームの中の位置) だけを取る"
-        )]
-        let fraction = at as u32;
-        let half = self.kernel.half();
-        let Ok(first) = usize::try_from((at >> 32) + 1 + signed(PAD_FRAMES) - signed(half)) else {
-            return [0.0; 2];
-        };
-        let taps = |samples: &[f32]| {
-            let taps = samples.get(first..first + 2 * half);
-            taps.map_or(0.0, |taps| self.kernel.read(fraction, taps))
-        };
-        let (left, right) = self.patch.sample.padded();
-        let left = taps(left);
-        [left, right.map_or(left, taps)]
     }
 
     /// 始まり・終わり・ループの折り返しの近くを読む。
@@ -878,7 +1005,7 @@ impl Sampler {
         let [left, right] = match self.patch.cycle {
             None => {
                 gain *= ramp(self.patch.length.saturating_sub(at), fall);
-                self.read_inside(signed)
+                self.patch.read_inside(self.kernel, signed)
             }
             Some(Cycle {
                 start,
@@ -890,17 +1017,19 @@ impl Sampler {
                 if wrapped {
                     gain *= ramp(at.saturating_sub(start), dip);
                 }
-                self.read_inside(signed)
+                self.patch.read_inside(self.kernel, signed)
             }
             Some(Cycle {
                 start,
                 end,
                 seam: Seam::Cross(fade),
             }) => {
-                let here = self.read_inside(signed);
+                let here = self.patch.read_inside(self.kernel, signed);
                 let left = end.saturating_sub(at);
                 if left < fade {
-                    let there = self.read_inside(signed - (end - start).cast_signed());
+                    let there = self
+                        .patch
+                        .read_inside(self.kernel, signed - (end - start).cast_signed());
                     let keep = left as f64 / fade as f64;
                     let mix = |a: f64, b: f64| b + (a - b) * keep;
                     let ([a, b], [c, d]) = (here, there);
@@ -918,79 +1047,11 @@ impl Sampler {
         [left * gain, right * gain]
     }
 
-    /// 位置 `at` を、鳴らす区間の外は無音だとして、補間して読む。
-    fn read_inside(&self, at: i64) -> Frame {
-        self.read_through(at, None)
-    }
-
     /// 位置 `at` を、ループの終わりの次が頭のフレームだとして、補間して読む。
     fn read_around(&self, at: u64, cycle: Cycle) -> Frame {
         let frame = |at: u64| (at >> 32).cast_signed();
-        self.read_through(
-            at.cast_signed(),
-            Some((frame(cycle.start), frame(cycle.end))),
-        )
-    }
-
-    /// タップを、いちど並べ直してから読む ([`Sampler::read`] と同じ値になる。違うのは、端の先に何があるか)。
-    /// `cycle` は、折り返すループの頭と終わりのフレーム。
-    fn read_through(&self, at: i64, cycle: Option<(i64, i64)>) -> Frame {
-        // 位置の下の 32 bit は、1 フレームの中の位置。逆再生では、ファイルの中の向きに直さず、タップのほうを逆に並べる。
-        #[expect(
-            clippy::cast_possible_truncation,
-            clippy::cast_sign_loss,
-            reason = "下の 32 bit (1 フレームの中の位置) だけを取る"
-        )]
-        let fraction = at as u32;
-        let half = self.kernel.half();
-        let first = (at >> 32) + 1 - signed(half);
-        let read = |samples: &[f32]| {
-            let mut taps = [0.0; 2 * PAD_FRAMES];
-            let taps = taps.get_mut(..2 * half).unwrap_or_default();
-            self.line_up(samples, first, cycle, taps);
-            self.kernel.read(fraction, taps)
-        };
-        let (left, right) = self.patch.sample.padded();
-        let left = read(left);
-        [left, right.map_or(left, read)]
-    }
-
-    /// 鳴らす区間の `tap` 番めのフレームから先を、`out` に並べる。区間の外は 0 (ファイルに音があっても、選んでいない)。
-    /// 続いているところは、まとめて写す: 短いループを速く読むとタップが何周もするので、1 つずつ折り返すと重い。
-    fn line_up(
-        &self,
-        samples: &[f32],
-        mut tap: i64,
-        cycle: Option<(i64, i64)>,
-        mut out: &mut [f32],
-    ) {
-        let length = (self.patch.length >> 32).cast_signed();
-        let end = cycle.map_or(length, |(_, end)| end);
-        if let Some((start, end)) = cycle {
-            if tap >= end || (self.head.wrapped && tap < start) {
-                tap = start + (tap - start).rem_euclid(end - start);
-            }
-        }
-        while !out.is_empty() {
-            let (run, inside) = match tap {
-                ..0 => (-tap, false),
-                _ if tap < end => (end - tap, true),
-                _ => (i64::MAX, false),
-            };
-            let run = usize::try_from(run).unwrap_or(usize::MAX).min(out.len());
-            let (now, later) = std::mem::take(&mut out)
-                .split_at_mut_checked(run)
-                .unwrap_or_default();
-            if inside {
-                self.patch.copy(samples, tap, now);
-            } else {
-                now.fill(0.0);
-            }
-            out = later;
-            tap += signed(run);
-            if let Some((start, _)) = cycle.filter(|_| tap == end) {
-                tap = start;
-            }
-        }
+        let around = (frame(cycle.start), frame(cycle.end), self.head.wrapped);
+        self.patch
+            .read_through(self.kernel, at.cast_signed(), Some(around))
     }
 }
