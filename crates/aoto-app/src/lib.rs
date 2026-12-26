@@ -227,7 +227,7 @@ pub enum Error {
     #[error("there is no such job (`aoto --live show` prints the running one as \"job\"; only the last few finished ones are remembered)")]
     NoSuchJob,
     /// 波形の絵を頼まれたが、その音を読み込んでいない。
-    #[error("the sound of asset id:{0} is not loaded, so there is no outline of it: only a sound that a sampler uses is loaded (`aoto --live show` prints its state under \"samples\")")]
+    #[error("the sound of asset id:{0} is not loaded, so there is no outline of it: only a sound that a sampler or an audio clip uses is loaded (`aoto --live show` prints its state under \"samples\")")]
     NoOutline(aoto_core::AssetId),
     /// 仕事を始められなかった・仕事が途中で壊れた (aoto の誤り)。何も変えていない。
     #[error("the job could not be started ({0}). Nothing was changed. Restart the app")]
