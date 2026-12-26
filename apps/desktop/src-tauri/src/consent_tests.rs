@@ -200,6 +200,34 @@ fn a_late_ask_never_starts_listening_again() {
     assert_eq!(studio.monitoring_state(), MonitorState::On);
 }
 
+/// 録りながら聞くのをやめ、前に渡したものが返ってくる前に、また頼む。渡してあるのは取り消された同意のものなので、まだ聞こえて
+/// いない: 「聞いている」と言うのは、新しい同意で渡し直してから。
+#[test]
+fn asked_again_before_the_old_ear_is_back_it_is_opening_and_not_on() {
+    let mut studio = Studio::new("asked-again");
+    studio.hears(Monitor::In);
+    studio.run(&studio.ask(true));
+    studio.roll(40);
+    studio.start();
+    studio.roll(10);
+    assert_eq!(studio.monitoring_state(), MonitorState::On);
+    studio.quit_listening();
+    studio.run(&studio.ask(true));
+    // 出力はまだ 1 度も回っていない。
+    for _ in 0..3 {
+        studio.only_the_input();
+        studio.state.tick_audio();
+        assert_eq!(studio.monitoring_state(), MonitorState::Opening);
+    }
+    studio.roll(40);
+    assert_eq!(studio.monitoring_state(), MonitorState::On);
+    assert!(studio.sounds(10));
+    studio.stop();
+    studio.finish();
+    studio.quit_listening();
+    studio.assert_put_away();
+}
+
 /// でたらめな並びの、1 手。
 #[derive(Debug, Clone, Copy)]
 enum Move {

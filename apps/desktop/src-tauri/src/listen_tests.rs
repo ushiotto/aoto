@@ -459,6 +459,28 @@ fn a_lost_input_stays_quiet_until_it_is_asked_for_again() {
     studio.assert_put_away();
 }
 
+/// 聞くところができて開こうとしたら、入力がもうなかった。理由を言って、頼まれていないところへ戻り、つないでも勝手には開かない。
+#[test]
+fn an_input_that_is_gone_when_it_is_needed_is_not_opened_later_by_itself() {
+    let mut studio = Studio::listening("gone-before-use", Monitor::In);
+    studio.monitor(Monitor::Off);
+    studio.assert_put_away();
+    assert_eq!(studio.opened(), 1);
+    studio.mock.unplug_input("mock:mic");
+    studio.monitor(Monitor::In);
+    studio.heard(5);
+    assert_eq!(
+        failure(&studio.monitoring()),
+        Some(AudioRefusalReason::NoDevice)
+    );
+    studio.mock.plug_input("mock:mic", 2, 48_000);
+    assert!(is_silent(&studio.heard(50)));
+    assert_eq!((studio.opened(), studio.mock.input()), (1, None));
+    studio.run(&studio.ask(true));
+    studio.heard(50);
+    assert!(is_the_microphone(&studio.heard(5)));
+}
+
 /// 使ってよいかを尋ねられているあいだは「開いている途中」で、断られたら、どうすればよいかを言う。
 #[test]
 fn a_denied_microphone_is_not_asked_for_again_by_itself() {

@@ -150,8 +150,9 @@ struct Hour {
     bent: f64,
 }
 
-/// 音は計算せず、列の数え方と速さだけを 1 時間ぶん回す。`jitter` は、入力が 1 回ごとに遅れうる、いちばん長いフレーム数。
-fn an_hour(drift: f64, blocks: [usize; 2], jitter: u64) -> Hour {
+/// 音は計算せず、列の数え方と速さだけを 1 時間ぶん回す。`jitter` は、入力が 1 回ごとに遅れうる、いちばん長いフレーム数。遅れるのは、
+/// `rarely` 回に 1 度。
+fn an_hour(drift: f64, blocks: [usize; 2], (jitter, rarely): (u64, u64)) -> Hour {
     let mut pace = Pace::new(RATE, RATE);
     let (rate, mut stored, mut fraction) = (48_000.0 * (1.0 + drift), 0usize, 0u64);
     let (mut heard, mut played) = (0u64, 0u64);
@@ -164,7 +165,12 @@ fn an_hour(drift: f64, blocks: [usize; 2], jitter: u64) -> Hour {
             stored += blocks[0];
             heard += blocks[0] as u64;
             random = random.wrapping_mul(6_364_136_223_846_793_005) + 1;
-            late = (random >> 32) % (jitter + 1);
+            let hit = (random >> 48).is_multiple_of(rarely);
+            late = if hit {
+                (random >> 32) % (jitter + 1)
+            } else {
+                0
+            };
             continue;
         }
         pace.taken = pace.taken.max(blocks[1]);
@@ -205,7 +211,7 @@ fn an_hour_of_drift_neither_drains_nor_fills_the_ring() {
         (1_000e-6, [480, 512]),
         (-1_000e-6, [480, 512]),
     ] {
-        let hour = an_hour(drift, blocks, 0);
+        let hour = an_hour(drift, blocks, (0, 1));
         let margin = Pace::new(RATE, RATE).margin;
         let bound = margin + blocks[0] + 2 * blocks[0].max(blocks[1]);
         assert!(hour.most <= bound, "{drift} {blocks:?}: {}", hour.most);
@@ -219,12 +225,21 @@ fn an_hour_of_drift_neither_drains_nor_fills_the_ring() {
     }
 }
 
-/// 1 時間、時計がずれ、入力が 1 回ごとに 0〜20 フレーム遅れて届いても、1 度も途切れない。
+/// 1 時間、時計がずれ、入力が 1 回ごとに 0〜20 フレームか、0〜1 ms 遅れて届いても、1 度も途切れない。
 #[test]
 fn an_hour_of_jitter_and_drift_never_drops_out() {
+    let all = [-1_000, -300, -50, 0, 50, 300, 1_000];
     for blocks in [[512, 128], [128, 128], [128, 512], [480, 512], [441, 512]] {
-        for ppm in [-1_000, -300, -50, 0, 50, 300, 1_000] {
-            an_hour(f64::from(ppm) * 1e-6, blocks, 20);
+        for ppm in all {
+            for jitter in [(20, 1), (48, 1)] {
+                an_hour(f64::from(ppm) * 1e-6, blocks, jitter);
+            }
+        }
+    }
+    // ブロックが遅れより短いと、1 度に何ブロックも減る。まれな遅れは、直前に見張っていたあいだの最小にも現れない。
+    for blocks in [[16, 16], [32, 32]] {
+        for ppm in [-1_000, -50, 1_000] {
+            an_hour(f64::from(ppm) * 1e-6, blocks, (48, 997));
         }
     }
 }
