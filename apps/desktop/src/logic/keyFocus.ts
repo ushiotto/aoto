@@ -9,7 +9,7 @@ import { PARAMETERS } from "../parameters";
 import type { NoteId } from "../types";
 import { CLIP_KNOBS, type KnobParam } from "./chain";
 import type { Area, Field, Focus, LocalOp } from "./keyPress";
-import type { PickedPoints } from "./laneChoice";
+import type { PickedPoints } from "./lanePicked";
 import { LOCAL_OPS } from "./localOps";
 import { parseOwner, type Owner } from "./owner";
 
@@ -17,7 +17,6 @@ export const AREA_ATTRIBUTE = "data-key-area";
 const NOTE_ATTRIBUTE = "data-key-note";
 export const OWNER_ATTRIBUTE = "data-key-owner";
 const PARAMS_ATTRIBUTE = "data-key-params";
-const POINTS_ATTRIBUTE = "data-key-points";
 const TARGET_ATTRIBUTE = "data-key-target";
 
 type Declarable = Exclude<Area, "global">;
@@ -36,22 +35,6 @@ export const keyParams = (...params: readonly KnobParam[]): { [PARAMS_ATTRIBUTE]
   [PARAMS_ATTRIBUTE]: params.join(" "),
 });
 
-/** その要素が、エンベロープの欄で、`picked` の点を選んでいることを宣言する属性。 */
-export const keyPoints = (picked: PickedPoints | null): { [POINTS_ATTRIBUTE]?: string } =>
-  picked === null ? {} : { [POINTS_ATTRIBUTE]: [picked.first, picked.last, picked.count, picked.lane].join(" ") };
-
-function parsePoints(text: string | null | undefined): PickedPoints | null {
-  const found = /^(?<first>\d+) (?<last>\d+) (?<count>\d+) (?<lane>.+)$/u.exec(text ?? "")?.groups;
-  return found === undefined
-    ? null
-    : {
-        lane: found["lane"] ?? "",
-        first: Number(found["first"]),
-        last: Number(found["last"]),
-        count: Number(found["count"]),
-      };
-}
-
 /** その要素 (と中身) が、宣言 `id` の操作を引き受けることを示す属性 (src/hooks/useKeyTarget.ts が付ける)。 */
 export const keyTarget = (id: string): { [TARGET_ATTRIBUTE]: string } => ({ [TARGET_ATTRIBUTE]: id });
 
@@ -67,7 +50,6 @@ export interface Seen {
   note: string | null;
   owner?: string | null;
   params?: string | null;
-  points?: string | null;
   target: string | null;
 }
 
@@ -99,7 +81,6 @@ export function seenFrom(element: Readable | null): Seen[] {
       note: at.getAttribute(NOTE_ATTRIBUTE),
       owner: at.getAttribute(OWNER_ATTRIBUTE),
       params: at.getAttribute(PARAMS_ATTRIBUTE),
-      points: at.getAttribute(POINTS_ATTRIBUTE),
       target: at.getAttribute(TARGET_ATTRIBUTE),
     });
   }
@@ -139,6 +120,8 @@ const idIn = (values: readonly (string | null | undefined)[]): number | null => 
 export interface LocalHandlers extends Partial<Record<LocalOp | "interrupted", () => void>> {
   /** Option を押した・放した (途中のドラッグが、移すと写すを替える)。操作ではないので、表には載らない。 */
   option?: (held: boolean) => void;
+  /** 選んでいるエンベロープの点。点を動かすキーは、これを動かす。 */
+  picked?: () => PickedPoints | null;
 }
 
 /** 宣言したのが何か: 途中のドラッグ、ダイアログ、そのほかの部品 (開いている欄、書きかけの名前)。 */
@@ -160,6 +143,8 @@ export interface KeyTargets {
   handlerFor: (op: LocalOp, path: readonly string[], modal?: boolean) => (() => void) | null;
   /** `path` の上で、いま引き受けられる操作。 */
   offered: (path: readonly string[], modal?: boolean) => LocalOp[];
+  /** 宣言 `id` の部品が選んでいる点。 */
+  pickedIn: (id: string | null) => PickedPoints | null;
   /** ダイアログが出た。途中のもの (ドラッグ) に、やめさせる。 */
   interrupt: () => void;
   /** Option を押した・放した。聞いている部品すべてに知らせる。 */
@@ -190,6 +175,11 @@ export function createKeyTargets(): KeyTargets {
     },
     handlerFor,
     offered: (path, modal) => LOCAL_OPS.filter((op) => handlerFor(op, path, modal) !== null),
+    pickedIn: (id) =>
+      declared
+        .find((entry) => entry.id === id)
+        ?.handlers()
+        .picked?.() ?? null,
     interrupt() {
       for (const { handlers } of declared.slice()) handlers().interrupted?.();
     },
@@ -208,7 +198,11 @@ export const targetsOn = (path: readonly Seen[]): string[] =>
  * `modal` は、ダイアログが出ているか: 出ているあいだは、フォーカスがどこにあっても、場所は「ダイアログ」
  * (うしろの画面のキーは、どれも効かない)。
  */
-export function focusOf(path: readonly Seen[], modal: boolean, targets: Pick<KeyTargets, "offered">): Focus {
+export function focusOf(
+  path: readonly Seen[],
+  modal: boolean,
+  targets: Pick<KeyTargets, "offered" | "pickedIn">,
+): Focus {
   const area = path.map((seen) => seen.area).find((name) => isArea(name));
   const params = (path[0]?.params ?? "").split(" ");
   return {
@@ -217,7 +211,7 @@ export function focusOf(path: readonly Seen[], modal: boolean, targets: Pick<Key
     note: idIn(path.map((seen) => seen.note)),
     owner: parseOwner(path.map((seen) => seen.owner).find((owner) => typeof owner === "string") ?? ""),
     params: KNOB_PARAMS.filter((id) => params.includes(id)).toSorted((a, b) => params.indexOf(a) - params.indexOf(b)),
-    points: parsePoints(path[0]?.points),
+    picked: targets.pickedIn(path[0]?.target ?? null),
     local: targets.offered(targetsOn(path), modal),
   };
 }

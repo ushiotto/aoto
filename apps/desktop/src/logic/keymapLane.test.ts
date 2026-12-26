@@ -1,10 +1,12 @@
 // エンベロープの欄のキーは、その欄で選んだ点だけを動かし、欄の外では、もとの意味のまま。
 import { expect, test } from "vitest";
 import { view } from "../test/fixtures";
-import { at, CUTOFF, CUTOFF_KEY, drawn } from "../test/laneFixtures";
-import type { IntentCommand } from "./action";
-import { focusOf, keyPoints, type Seen } from "./keyFocus";
+import { at, CUTOFF, drawn, laneFor } from "../test/laneFixtures";
+import { commandsOf, type SentCommand } from "./action";
+import { focusOf, type Seen } from "./keyFocus";
 import { resolve } from "./keymap";
+import { choose, pickedBy } from "./laneChoice";
+import type { PickedPoints } from "./lanePicked";
 import { scaleOf } from "./laneScale";
 
 const project = drawn([{ target: CUTOFF, points: [at(0, 200), at(1, 800), at(2, 400)] }]);
@@ -19,21 +21,18 @@ const press = (key: string, more: { shiftKey?: boolean; metaKey?: boolean; repea
   repeat: false,
   ...more,
 });
-const points = { lane: CUTOFF_KEY, first: 1, last: 1, count: 3 };
-const pressed = (key: string, more = {}, picked: typeof points | null = points) =>
-  resolve(
-    press(key, more),
-    { area: "lane", field: null, note: null, points: picked, local: ["next", "select_all"] },
-    state,
-  );
+const lane = laneFor(CUTOFF, [at(0, 200), at(1, 800), at(2, 400)]);
+const pick = (first: number, last: number) => pickedBy(choose(lane, last, { anchor: first, from: null }), lane);
+const second = pick(1, 1);
+const pressed = (key: string, more = {}, picked: PickedPoints | null = second) =>
+  resolve(press(key, more), { area: "lane", field: null, note: null, picked, local: ["next", "select_all"] }, state);
 
-function sent(...args: Parameters<typeof pressed>): (IntentCommand | null)[] {
+function sent(...args: Parameters<typeof pressed>): (SentCommand | null)[] {
   const effect = pressed(...args)?.effect;
   if (effect?.kind !== "actions") return [];
   return effect.actions.map((action) => {
-    const intent = typeof action === "object" && "alone" in action ? action.alone : action;
-    const command = typeof intent === "function" ? intent(project) : null;
-    return command !== null && "type" in command ? command : null;
+    const [command] = commandsOf(action, project);
+    return command ?? null;
   });
 }
 
@@ -50,7 +49,7 @@ test("arrows move the chosen point: along the grid, or finely", () => {
 
 test("delete takes the point as one step of its own, and never by holding the key", () => {
   expect(sent("Backspace")).toMatchObject([{ type: "envelope_remove_point", point: 2 }]);
-  expect(sent("Delete", {}, { ...points, first: 0, last: 2 })).toMatchObject([{ type: "envelope_clear" }]);
+  expect(sent("Delete", {}, pick(0, 2))).toMatchObject([{ type: "envelope_clear" }]);
   expect(pressed("Backspace", { repeat: true })).toEqual({ id: "envelope_remove", effect: null });
 });
 
@@ -64,7 +63,6 @@ test("with nothing chosen the keys send nothing, but the lane still keeps them",
   expect(pressed("a", { metaKey: true })?.id).toBe("envelope_all");
 });
 
-const NONE = { offered: () => [] };
 const seen = (own: Partial<Seen>): Seen => ({
   tag: "div",
   type: null,
@@ -75,11 +73,12 @@ const seen = (own: Partial<Seen>): Seen => ({
   ...own,
 });
 
-test("the lane says which points it has chosen, only on the element with the focus", () => {
-  const { "data-key-points": text = "" } = keyPoints(points);
-  const lane = seen({ area: "lane" });
-  expect(focusOf([seen({ points: text }), lane], false, NONE)).toMatchObject({ area: "lane", points });
-  expect(focusOf([seen({}), seen({ points: text }), lane], false, NONE).points).toBeNull();
-  expect(focusOf([seen({ points: "1 2 lane" })], false, NONE).points).toBeNull();
-  expect(keyPoints(null)).toEqual({});
+const PICKS = new Map<string | null, PickedPoints | null>([["plot", second]]);
+const targets = { offered: () => [], pickedIn: (id: string | null) => PICKS.get(id) ?? null };
+
+test("the points of a lane belong to the keys only while the lane itself has the focus", () => {
+  const own = seen({ target: "plot" });
+  const area = seen({ area: "lane" });
+  expect(focusOf([own, area], false, targets)).toMatchObject({ area: "lane", picked: second });
+  expect(focusOf([seen({}), own, area], false, targets).picked).toBeNull();
 });

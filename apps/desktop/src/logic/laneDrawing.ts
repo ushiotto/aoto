@@ -2,7 +2,7 @@
 // 要素は、選んだ点のまわりだけに作る。
 import type { EnvelopePoint, PointShape } from "../types";
 import type { Lane } from "./lane";
-import { lineAt, shownCount, type Points, type PointSpan } from "./lanePoints";
+import { lineAt, shownCount, soundsIn, type Points, type PointSpan } from "./lanePoints";
 import type { Scale } from "./laneScale";
 
 /** 絵の大きさ。上下の端の点が切れないように、`pad` だけ空ける。 */
@@ -50,9 +50,9 @@ export function lanePath(points: Points, length: number, scale: Scale): string {
     corners.push([x(beat), own]);
     held = shape === "hold" ? own : null;
   }
-  const end = lineAt(points, length, scale);
-  // 見えている点がなければ、何も動かさない (Rust の `Envelope::sounds_in`)。
-  if (corners.length === 0 || end === null) return "";
+  // 何も動かさないなら、線もない: 鳴るのは、つまみの値 ({@link restLine})。
+  const end = lineAt(points, length, scale, length);
+  if (end === null) return "";
   corners.push([PLOT.width, y(end.value)]);
   return thinned(corners)
     .map(([across, down], index) => `${index === 0 ? "M" : "L"}${short(across)} ${short(down)}`)
@@ -137,7 +137,7 @@ export function readingOf(lane: Lane, points: Points, span: PointSpan | null): s
 export function laneNotes({ points, length, onWave }: Lane): string | null {
   const hidden = points.length - shownCount(points, length);
   const [first] = points;
-  const silent = first !== undefined && first.beat >= length ? ["鳴る範囲に点がないので、何も動かしません"] : [];
+  const silent = first !== undefined && !soundsIn(points, length) ? ["鳴る範囲に点がないので、何も動かしません"] : [];
   const beyond = hidden === 0 ? [] : [`${hidden} 点は、クリップの終わりより後ろ`];
   const axis = onWave ? ["横はクリップの拍 (下の波形とは別)"] : [];
   const notes = [...beyond, ...silent, ...axis];

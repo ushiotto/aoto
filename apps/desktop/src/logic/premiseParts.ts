@@ -68,6 +68,9 @@ export type LineCommand = Extract<SentCommand, { type: `envelope_${string}` }>;
 export const isLine = (command: SentCommand): command is LineCommand => "target" in command && "scene" in command;
 export const holdsLine = (command: LineCommand, between: Between) =>
   sameClip(command, between) &&
+  // 短くなったクリップでは、見えない点に触ってしまう。消すのは、線ごとなので、長さによらない。
+  (command.type === "envelope_clear" ||
+    clipIn(between.now, command)?.length_beats === clipIn(between.seen, command)?.length_beats) &&
   (command.type === "envelope_set_point"
     ? samePointAt(command, command.point.beat, between)
     : sameLine(command, between));

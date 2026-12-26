@@ -37,11 +37,23 @@ export function shownCount(points: Points, length: number): number {
   return hidden === -1 ? points.length : hidden;
 }
 
-/** 鳴る範囲に点があるか (Rust の `Envelope::sounds_in`)。なければ、このエンベロープは何も動かさない。 */
-export const soundsIn = (points: Points, length: number): boolean => (points[0]?.beat ?? Infinity) < length;
+/** アプリの時刻の細かさ (Rust の `TICKS_PER_BEAT`) と、鳴らす長さの下限 (`MIN_CLIP_LOOP`)。driven.test.ts が突き合わせる。 */
+const TICKS_PER_BEAT = 9_676_800;
+const LEAST_TICKS = TICKS_PER_BEAT / 480;
+const ticksOf = (beats: number) => Math.round(beats * TICKS_PER_BEAT);
 
-/** `beat` での線の値と、そこの形。点がなければ null。 */
-export function lineAt(points: Points, beat: number, scale: Scale): { value: ParamValue; shape: PointShape } | null {
+/** 鳴る範囲に点があるか (Rust の `Envelope::sounds_in`)。なければ、このエンベロープは何も動かさない。 */
+export const soundsIn = ([first]: Points, length: number): boolean =>
+  first !== undefined && ticksOf(first.beat) < Math.max(LEAST_TICKS, ticksOf(length));
+
+/** 長さ `length` のクリップの、`beat` での線の値と、そこの形。何も動かさない (鳴る範囲に点がない) なら null。 */
+export function lineAt(
+  points: Points,
+  beat: number,
+  scale: Scale,
+  length: number,
+): { value: ParamValue; shape: PointShape } | null {
+  if (!soundsIn(points, length)) return null;
   const after = points.findIndex((point) => point.beat > beat);
   const from = points[(after === -1 ? points.length : after) - 1];
   const [first] = points;
@@ -153,18 +165,26 @@ export const shaped = (points: Points, span: PointSpan, shape: PointShape, scale
     scale,
   );
 
-/** `beat` に、値 `value` の点を足したものと、その点の番号。その先の形は、そこにあった形のまま。同じ拍に点があれば null。 */
-export function added(
-  points: Points,
-  beat: number,
-  value: ParamValue,
-  scale: Scale,
-): { points: Points; index: number } | null {
+/** 点を足した並びと、その点の番号。 */
+export interface Added {
+  points: Points;
+  index: number;
+}
+
+/**
+ * `beat` に、値 `value` の点を足したもの。その先の形は、そこにあった形のまま。同じ拍に点があれば null。「オフ」からの線になってしまうなら、
+ * 前の点は段にする (最後の点は、「オフ」でも線の形を持てる)。
+ */
+export function added(points: Points, beat: number, value: ParamValue, scale: Scale): Added | null {
   if (points.some((point) => point.beat === beat)) return null;
   const after = points.findIndex((point) => point.beat > beat);
   const index = after === -1 ? points.length : after;
   const next = points[index];
   const before = points[index - 1];
+  if (before?.shape === "linear" && scale.isOff(before.value)) {
+    const held = points.with(index - 1, { ...before, shape: "hold" });
+    return { points: held.toSpliced(index, 0, { beat, value, shape: "hold" }), index };
+  }
   // 線の途中に足すなら、線のまま: 値は「オフ」になれない。
   if (before?.shape === "linear") {
     const inside = scale.isOff(value) ? (scale.besideOff ?? value) : value;

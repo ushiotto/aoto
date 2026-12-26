@@ -1014,6 +1014,14 @@ fn driven_cases() -> String {
     // 終わりちょうどの点だけの線は、何も動かさない。
     setup.push(envelope(2, 2, "track_mix/volume_db", "4:-6"));
     setup.push(envelope(3, 3, "track_mix/pan", "3.9:1"));
+    // 時刻の細かさ (tick) より終わりに近い点は、終わりちょうどと同じ。1 tick でも手前なら、動かす。
+    setup.push(envelope(3, 3, "track_mix/volume_db", "3.99999999:-6"));
+    setup.push(envelope(
+        2,
+        2,
+        "device_param/3/crush_bits",
+        "3.99999994:8:hold",
+    ));
     for command in &setup {
         session.dispatch(command).expect("command");
     }

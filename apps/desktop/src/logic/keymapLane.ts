@@ -1,39 +1,26 @@
 // エンベロープの欄のキー (src/logic/keymap.ts の表の一部)。欄はフォーカスを 1 つだけ持ち、どの点を選んでいるかは、その欄が言う。
 import type { Action } from "./action";
-import { deletePoints, raisePoints, stepPoints, type LaneSpot } from "./laneCommands";
+import { deletePoints, raisePoints, stepPoints } from "./laneCommands";
 import { ARROWS, cmd, DELETE, FINE_ARROWS, shiftCmd, type Context, type Operation } from "./keyPress";
 import { local } from "./localOps";
-import { openClip } from "./slots";
-
-/** 選んでいる点。開いているクリップの、フォーカスのある欄のもの。 */
-function spotOf({ state, focus }: Context): LaneSpot | null {
-  const open = state.view && openClip(state.view.project, state.selected);
-  if (!open || !focus.points) return null;
-  const { lane, first, last, count } = focus.points;
-  return { at: { track: open.track.id, clip: open.clip.id }, key: lane, first, last, count };
-}
 
 const nudgePoints =
   (fine: boolean) =>
-  (context: Context): readonly Action[] => {
-    const spot = spotOf(context);
-    if (spot === null) return [];
-    switch (context.key) {
-      case "ArrowLeft":
-        return [stepPoints(spot, -1, fine)];
-      case "ArrowRight":
-        return [stepPoints(spot, 1, fine)];
-      case "ArrowUp":
-        return [raisePoints(spot, 1, fine)];
-      default:
-        return [raisePoints(spot, -1, fine)];
-    }
+  ({ key, focus: { picked } }: Context): readonly Action[] => {
+    if (!picked) return [];
+    const steps = {
+      ArrowLeft: stepPoints(picked, -1, fine),
+      ArrowRight: stepPoints(picked, 1, fine),
+      ArrowUp: raisePoints(picked, 1, fine),
+      ArrowDown: raisePoints(picked, -1, fine),
+    };
+    return Object.entries(steps).flatMap(([name, step]) =>
+      name === key ? [{ steps: step, within: picked.within }] : [],
+    );
   };
 
-function removePicked(context: Context): readonly Action[] {
-  const spot = spotOf(context);
-  return spot === null ? [] : [{ alone: deletePoints(spot) }];
-}
+const removePicked = ({ focus: { picked } }: Context): readonly Action[] =>
+  picked ? [{ alone: deletePoints(picked) }] : [];
 
 const PICK = "選んでいる点は、画面だけの状態 (CLI は、点を番号で直に指す)";
 

@@ -27,6 +27,8 @@ export interface Gesture {
    * すぐに同じつまみを掴み直しても別のジェスチャー。ボタンやキーで動かしたものは null (間の長さで区切る)。
    */
   grip: string | null;
+  /** 選んだものを動かしているなら、その選択 (src/logic/action.ts の `Steps`)。替わったら、続きにしない。 */
+  within?: object;
 }
 
 /**
@@ -192,13 +194,15 @@ export function nextGesture(
   command: SentCommand,
   seen: Believed,
   now: number,
+  within?: object,
 ): Gesture | null {
   const target = gestureTarget(command);
   if (target === null)
     return STEPPED[command.type] === "playback" && previous !== null && previous.grip !== null
       ? previous
       : endGesture(previous);
-  return continued(previous, target, seen, now, null);
+  const next = continued(previous?.within === within ? previous : endGesture(previous), target, seen, now, null);
+  return within === undefined ? next : { ...next, within };
 }
 
 /** `command` に付ける合言葉。まとまらない操作には付けない。 */

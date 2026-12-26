@@ -124,6 +124,17 @@ test("steps on the same point of an envelope are one gesture, another point or a
   expect(gestureTarget(line({ beat: 3, value: 1 }))).toBe(gestureTarget(line()));
 });
 
+test("the same line moved for another selection is another gesture, there and back", () => {
+  const [one, two] = [{}, {}];
+  const first = nextGesture(null, line(), at(12), 1000, one);
+  const same = nextGesture(first, line(), at(13), 1100, one);
+  expect(same?.key).toBe(first?.key);
+  const other = nextGesture(same, line(), at(13), 1200, two);
+  const back = nextGesture(other, line(), at(13), 1300, one);
+  expect(new Set([first, other, back].map((gesture) => gesture?.key)).size).toBe(3);
+  expect(nextGesture(back, line(), at(13), 1400)?.key).not.toBe(back?.key);
+});
+
 test("the key of a point fits what the app accepts, for every parameter and the largest numbers", () => {
   const id = Number.MAX_SAFE_INTEGER;
   const targets = [

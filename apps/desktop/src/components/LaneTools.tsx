@@ -1,8 +1,9 @@
 import type { LaneHand } from "../hooks/useLane";
 import type { LaneTyping } from "../hooks/useLaneTyping";
-import type { Action } from "../logic/action";
+import type { Action, Intent } from "../logic/action";
 import type { Lane } from "../logic/lane";
-import { addPoint, clearLane, removePoints, shapePoints, typeValue } from "../logic/laneCommands";
+import { addPoint, clearLane, deletePoints, shapePoints, typeValue } from "../logic/laneCommands";
+import type { PickedPoints } from "../logic/lanePicked";
 import { hoverText, laneNotes, readingOf, SHAPE_NAMES, SHAPES } from "../logic/laneDrawing";
 import { Choice } from "./Choice";
 import { OpButton } from "./OpButton";
@@ -17,14 +18,14 @@ interface Props {
 
 /** 絵の下の帯: ポインターの下か選んだ点の読み、その値と形、点を足す・消すボタン。 */
 export function LaneTools({ lane, hand, typing, run }: Props) {
-  const { points, span, hovered } = hand;
+  const { points, span, picked, hovered } = hand;
   const { scale } = lane;
   const own = span && points[span.first];
   const alone = span !== null && span.first === span.last;
   const notes = laneNotes(lane);
-  /** ボタン 1 回は、いつも Undo の 1 段。 */
-  const once = (command: ReturnType<typeof removePoints>) => {
-    if (command !== null) run({ alone: command });
+  /** ボタン 1 回は、いつも Undo の 1 段。ドラッグのあいだは、選んだ点には触らない。 */
+  const once = (build: (now: PickedPoints) => Intent) => {
+    if (picked !== null) run({ alone: build(picked) });
   };
   return (
     <div className="lane-tools">
@@ -41,7 +42,7 @@ export function LaneTools({ lane, hand, typing, run }: Props) {
           value={String(own.value)}
           options={scale.choices}
           onChange={(value) => {
-            once(typeValue(lane, span.first, value));
+            once((now) => typeValue(now, value));
           }}
         />
       )}
@@ -62,7 +63,7 @@ export function LaneTools({ lane, hand, typing, run }: Props) {
           aria-label="選んだ点の値を打ち込む"
           title={`${scale.show(own.value).full} — 押すと打ち込める`}
           onClick={() => {
-            typing.begin(span);
+            typing.begin(picked);
           }}
         >
           {scale.show(own.value).text}
@@ -75,7 +76,7 @@ export function LaneTools({ lane, hand, typing, run }: Props) {
           aria-pressed={own.shape === "hold"}
           title="次の点までの動き方: 線は、つまみの目盛りの上でまっすぐ。段は、次の点まで動かない (off につながるところは、段だけ)"
           onClick={() => {
-            once(shapePoints(lane, span, SHAPES[own.shape]));
+            once((now) => shapePoints(now, SHAPES[own.shape]));
           }}
         >
           {SHAPE_NAMES[own.shape]}
@@ -85,10 +86,7 @@ export function LaneTools({ lane, hand, typing, run }: Props) {
         operation="envelope_add"
         title="選んだ点 (なければ、最後の点) のうしろに、点を足す"
         onClick={() => {
-          const next = addPoint(lane, span);
-          if (next === null) return;
-          hand.expect(next.index, next.beat);
-          once(next.command);
+          hand.add(addPoint(lane, picked));
         }}
       >
         ＋ 点
@@ -98,7 +96,7 @@ export function LaneTools({ lane, hand, typing, run }: Props) {
           operation="envelope_remove"
           title="選んだ点を消す"
           onClick={() => {
-            once(removePoints(lane, span));
+            once(deletePoints);
           }}
         >
           × 点
@@ -109,7 +107,7 @@ export function LaneTools({ lane, hand, typing, run }: Props) {
         disabled={lane.points.length === 0}
         title="エンベロープを消す。値は、つまみのものに戻る"
         onClick={() => {
-          once(clearLane(lane));
+          run({ alone: clearLane(lane) });
         }}
       >
         線を消す

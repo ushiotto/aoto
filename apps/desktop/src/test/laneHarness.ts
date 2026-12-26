@@ -41,9 +41,11 @@ function applied(current: Project, command: Command, target: LaneTarget): Projec
   return { ...current, tracks };
 }
 
-/** 開いている先 `target` の点の依頼を、中身に当てるアプリ役。 */
-const laneApp = (target: LaneTarget) => (request: Request, current: View) => {
+/** 開いている先 `target` の点の依頼を、中身に当てるアプリ役。Undo は、`undone` に戻す。 */
+const laneApp = (target: LaneTarget, undone: Project) => (request: Request, current: View) => {
   const answer = chainApp(request, current);
+  if (!("kind" in answer) && request.op === "dispatch" && request.command.type === "undo")
+    return { ...answer, project: undone };
   if ("kind" in answer || request.op !== "dispatch" || !request.command.type.startsWith("envelope_")) return answer;
   const next = applied(current.project, request.command, target);
   return next === null
@@ -60,7 +62,7 @@ export const reading = () => lane().getByRole("status").textContent;
 /** 先 `target` の線を開いた画面。絵は 400 × 80 px (1 拍 = 100 px)。 */
 export async function openLane(project: Project = SONG, target: LaneTarget = CUTOFF, change: Partial<View> = {}) {
   serve(view({ project, ...change }));
-  answering(laneApp(target));
+  answering(laneApp(target, project));
   const user = await renderApp();
   await user.click(screen.getByRole("button", { name: /^Bass シーン1 /u }));
   await user.selectOptions(picker(), laneKey(target));
@@ -76,6 +78,11 @@ export async function drag(from: readonly [number, number], to: readonly [number
   move(plot(), ...to, more);
   up(plot(), ...to);
   await settled();
+}
+
+/** これからの Undo が、中身を `undone` に戻すようにする。 */
+export function undoingTo(undone: Project, target: LaneTarget = CUTOFF) {
+  answering(laneApp(target, undone));
 }
 
 /** 画面の外で、中身が替わった (CLI の変更)。 */

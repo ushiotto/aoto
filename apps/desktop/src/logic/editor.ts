@@ -1,7 +1,7 @@
 // 文書の中身を変える操作の、ただ 1 つの入口。値の状態機械 (src/logic/hand.ts)、送る列 (src/logic/outbox.ts)、
 // ジェスチャーの合言葉 (src/logic/gesture.ts) をつなぐ。React にも時計にも依存しない。
 import type { View } from "../types";
-import { commandsOf, type Action } from "./action";
+import { commandsOf, isFromNow, withinOf, type Action } from "./action";
 import { placeEdge } from "./clipKnobs";
 import { endGesture, gestureKey, grippedGesture, nextGesture, type Gesture } from "./gesture";
 import { commandsNow, EMPTY_HAND, step, withHand, type Hand, type HandEvent, type Send, type TurnEvent } from "./hand";
@@ -85,7 +85,7 @@ export function createEditor({ outbox, now, changed }: Wiring): Editor {
       const [first] = latest;
       // つまみの値は、答えを待つ値も重ねて決めてある (withHand)。
       if (first === undefined || settingIn(latest, base.project) !== null) return "nothing";
-      const next = nextGesture(before, first, believedOf(view), pressed);
+      const next = nextGesture(before, first, believedOf(view), pressed, withinOf(action));
       const key = next?.key === before?.key ? gestureKey(next, first) : undefined;
       return checkedRequest(latest, view, base, key);
     };
@@ -121,22 +121,21 @@ export function createEditor({ outbox, now, changed }: Wiring): Editor {
         return;
       }
       const alone = "alone" in action;
-      gesture = alone ? endGesture(gesture) : nextGesture(gesture, first, believedOf(view), now());
+      gesture = alone ? endGesture(gesture) : nextGesture(gesture, first, believedOf(view), now(), withinOf(action));
       const key = alone ? undefined : gestureKey(gesture, first);
       // 送る Command は、送る直前の表示から作り直す (続けて押した ＋ は、前の ＋ が通ったあとの値から 1 つ進める)。
       let broken = false;
       const build = (base: View) => {
         const latest = commandsOf(action, base.project);
         if (latest.length === 0) return null;
-        // {@link Intent} は、いまの中身を見て決めたもの。ほかは、押したときに見ていたものを当てにしている。
-        const fromNow = typeof (alone ? action.alone : action) === "function";
-        const request = checkedRequest(latest, fromNow ? base : view, base, key);
+        const request = checkedRequest(latest, isFromNow(action) ? base : view, base, key);
         broken = request === null;
         return request;
       };
       void operate(view, build, (delivery) => {
         show(delivery);
         if (broken && "changed" in action) action.changed();
+        if (alone && !(delivery.sent && delivery.outcome.ok)) action.refused?.();
       });
     },
     turn(view, event, show) {

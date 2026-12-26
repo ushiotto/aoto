@@ -3,7 +3,7 @@
 import type { Envelope, ParamValue } from "../types";
 import { descriptor, numberRange, type Gauged } from "./chain";
 import { choicesOf } from "./devices";
-import { formatPan } from "./mixer";
+import { formatPan, stepped } from "./mixer";
 import { exact, nudged, parseParam, positionOf, showParam, valueAt, type Shown } from "./paramValue";
 import type { Direction } from "./trackCommands";
 
@@ -76,6 +76,13 @@ function readPan(typed: string): number | null {
   return ((found["side"] === "L" ? -1 : 1) * Number(found["amount"])) / 100;
 }
 
+/** パンの、丸めていない書き方 (`R12.3`)。読み戻すと、同じ値になる。 */
+function exactPan(pan: number): string {
+  const amount = Number((exact(Math.abs(pan)) * 100).toPrecision(9));
+  const text = amount === 0 ? "C" : `${pan < 0 ? "L" : "R"}${amount}`;
+  return Math.fround(readPan(text) ?? NaN) === Math.fround(pan) ? text : String(exact(pan));
+}
+
 function numberScale(param: Gauged, lines: boolean): Scale {
   const range = numberRange(param);
   if (range === null) throw new Error(`${param} は、数のパラメータではありません`);
@@ -84,15 +91,18 @@ function numberScale(param: Gauged, lines: boolean): Scale {
   return {
     heightOf: (value) => positionOf(param, numberOf(value)),
     valueAt: (height, fine) => valueAt(param, height, fine),
-    nudged: (value, direction, fine) => nudged(param, numberOf(value), direction, fine),
+    // パンのふつうの 1 刻みは、ミキサーの − / ＋ と同じ。
+    nudged: (value, direction, fine) =>
+      param === "pan" && !fine
+        ? stepped(param, numberOf(value), direction)
+        : nudged(param, numberOf(value), direction, fine),
     show(value) {
       if (param !== "pan") return showParam(param, numberOf(value));
-      const text = formatPan(numberOf(value));
-      return { text, full: text };
+      return { text: formatPan(numberOf(value)), full: exactPan(numberOf(value)) };
     },
     edit(value) {
       if (off !== null && value === off) return "off";
-      return param === "pan" ? formatPan(numberOf(value)) : String(exact(numberOf(value)));
+      return param === "pan" ? exactPan(numberOf(value)) : String(exact(numberOf(value)));
     },
     read: (typed) => (param === "pan" ? readPan(typed) : parseParam(param, typed)),
     isOff: (value) => off !== null && value === off,

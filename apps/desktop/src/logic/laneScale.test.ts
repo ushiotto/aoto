@@ -2,7 +2,7 @@
 import { expect, test } from "vitest";
 import { PARAMETERS } from "../parameters";
 import { CUTOFF, FILTER, PAN, RATE, SEND, VOLUME } from "../test/laneFixtures";
-import type { ParamId } from "../types";
+import type { ParamId, ParamValue } from "../types";
 import { descriptor } from "./chain";
 import { plain, scaleOf } from "./laneScale";
 
@@ -73,7 +73,26 @@ test("a pan reads what the screen shows, and what the CLI takes", () => {
   const scale = scaleOf(PAN);
   expect([0, -0.5, 1].map((pan) => scale.show(pan).text)).toEqual(["C", "L50", "R100"]);
   expect(["c", "L50", " r 25 ", "-0.5", "left"].map((typed) => scale.read(typed))).toEqual([0, -0.5, 0.25, -0.5, null]);
-  for (const pan of [-1, -0.3, 0, 0.27, 1]) expect(scale.read(scale.edit(pan))).toBeCloseTo(pan, 6);
+  expect([scale.edit(0.123), scale.show(0.123).full, scale.show(0.123).text]).toEqual(["R12.3", "R12.3", "R12"]);
+  // ふつうの 1 刻みは、ミキサーの − / ＋ と同じ。
+  expect([scale.nudged(0, 1, false), scale.nudged(0, 1, true), scale.nudged(1, 1, false)]).toEqual([0.1, 0.01, null]);
+});
+
+/** アプリの持つ 32-bit の数にする。 */
+const narrow = (value: ParamValue | null) => (typeof value === "number" ? Math.fround(value) : value);
+/** 開いた文字を読み戻すと、同じ値になる。 */
+const same = (scale: ReturnType<typeof of>, value: ParamValue) => {
+  expect(narrow(scale.read(scale.edit(value))), scale.edit(value)).toBe(narrow(value));
+};
+
+test("the text a value opens with reads back as the same value, for every target", () => {
+  expect(scaleOf(PAN).edit(1 / 3)).toMatch(/^R33\.33/u);
+  for (const id of DRAWN)
+    for (let height = 0; height <= 1; height += 1 / 37) same(of(id), of(id).valueAt(height, true));
+  for (let step = -500; step <= 500; step += 1) {
+    same(scaleOf(PAN), Math.fround(step / 500 / 1.0007));
+    same(scaleOf(VOLUME), Math.fround(step / 10 / 7));
+  }
 });
 
 test("a number goes to the app as short as it can be written", () => {

@@ -50,16 +50,20 @@ test("a point at the very end is shown, one beyond is hidden, and neither alone 
   expect(soundsIn([at(2, 1)], 2)).toBe(false);
   expect(soundsIn([at(1.9, 1)], 2)).toBe(true);
   expect(soundsIn([], 2)).toBe(false);
+  // アプリの時刻の細かさより近ければ、終わりちょうど。鳴らす長さには下限がある。
+  expect([soundsIn([at(3.999_999_99, 1)], 4), soundsIn([at(3.999_999_94, 1)], 4)]).toEqual([false, true]);
+  expect([soundsIn([at(0.002, 1)], 0.001), soundsIn([at(0.0021, 1)], 0.001)]).toEqual([true, false]);
 });
 
 test("the line runs straight on the scale of the knob", () => {
-  expect(lineAt([], 1, HZ)).toBeNull();
-  expect(lineAt([at(1, 200)], 0, HZ)).toEqual({ value: 200, shape: "linear" });
+  expect(lineAt([], 1, HZ, 4)).toBeNull();
+  expect(lineAt([at(4, 200)], 1, HZ, 4)).toBeNull();
+  expect(lineAt([at(1, 200)], 0, HZ, 4)).toEqual({ value: 200, shape: "linear" });
   // 200 Hz と 800 Hz のまん中は、対数では 400 Hz。
-  expect(lineAt([at(0, 200), at(2, 800)], 1, HZ)?.value).toBeCloseTo(400, -1);
-  expect(lineAt(LINE, 1.1, HZ)).toEqual({ value: 800, shape: "linear" });
-  expect(lineAt(LINE, 2.9, HZ)).toEqual({ value: 400, shape: "hold" });
-  expect(lineAt(LINE, 99, HZ)).toEqual({ value: 2000, shape: "linear" });
+  expect(lineAt([at(0, 200), at(2, 800)], 1, HZ, 4)?.value).toBeCloseTo(400, -1);
+  expect(lineAt(LINE, 1.1, HZ, 4)).toEqual({ value: 800, shape: "linear" });
+  expect(lineAt(LINE, 2.9, HZ, 4)).toEqual({ value: 400, shape: "hold" });
+  expect(lineAt(LINE, 99, HZ, 4)).toEqual({ value: 2000, shape: "linear" });
 });
 
 test("points move together by the grid, keep their place off it, and never pass a neighbour", () => {
@@ -134,6 +138,8 @@ test("a new point goes on in the shape that was there, and takes no beat twice",
   // 線の途中では、オフの隣まで。段の途中と、頭なら、オフになれる (先は段)。
   expect(added([at(0, 5000), at(2, 900)], 1, OFF, RATES)?.points[1]).toEqual(at(1, 48_000));
   expect(added([], 1, OFF, RATES)?.points).toEqual([at(1, OFF, "hold")]);
+  // 「オフ」の点が線の形を持てるのは、最後のあいだだけ。
+  expect(added([at(0, OFF)], 1, 700, RATES)?.points).toEqual([at(0, OFF, "hold"), at(1, 700, "hold")]);
   expect(added([at(2, OFF, "hold")], 1, 700, RATES)?.points[0]).toEqual(at(1, 700, "hold"));
 });
 

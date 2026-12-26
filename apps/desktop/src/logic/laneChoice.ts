@@ -1,72 +1,77 @@
-// レーンで選んでいる点: 続いた点の、始めの 1 つと、いま動かしている端。画面だけの状態。点に ID はないので、番号と、そのときの点の数で
-// 持つ: 数が変わったら (だれかが足した・消した、Undo した)、番号は別の点を指すので、選んでいないことにする。
+// レーンで選んでいる点: 続いた点の、始めの 1 つと、いま動かしている端。画面だけの状態。自分の操作で動いた点は選んだままで、ほかの
+// だれかが並びを変えたら、点の数が同じでも、選んでいないことにする (src/logic/lanePicked.ts)。
 import type { Lane } from "./lane";
-import { shownCount, type PointSpan } from "./lanePoints";
+import { putPoint } from "./laneCommands";
+import { samePoints, shownCount, type Added, type Points } from "./lanePoints";
+import { PickedPoints, trailFrom, type Trail } from "./lanePicked";
 import type { Direction } from "./trackCommands";
 
 export interface Choice {
   key: string;
-  count: number;
+  clip: number;
   anchor: number;
   head: number;
-  /** 足したばかりで、まだ届いていない点の拍。届くまでは、何も選んでいない。 */
-  awaited?: number;
+  trail: Trail;
+  /** 足したばかりで、まだ届いていないなら、足す前の並び。届くまでは、何も選んでいない。 */
+  awaited?: Points;
 }
 
-/** エンベロープの欄で選んでいる点: どの先の、何番めから何番めか (0 始まり)。`count` は、そのときの点の数。 */
-export interface PickedPoints {
-  lane: string;
-  first: number;
-  last: number;
-  count: number;
-}
+type Here = Pick<Lane, "key" | "at" | "points" | "length">;
 
-type Here = Pick<Lane, "key" | "points" | "length">;
-
-export const choose = ({ key, points }: Here, head: number, anchor = head): Choice => ({
+/** `head` までを選ぶ。前の選択 `from` のあいだに送った操作は、これからも自分のもの (答えは、まだ届いていないかもしれない)。 */
+export const choose = (
+  { key, at, points }: Here,
+  head: number,
+  { anchor = head, from }: { anchor?: number; from: Choice | null },
+): Choice => ({
   key,
-  count: points.length,
+  clip: at.clip,
   anchor,
   head,
-});
-/** 足した点が届いたら、それを選ぶ。 */
-export const awaiting = ({ key, points }: Here, index: number, beat: number): Choice => ({
-  key,
-  count: points.length + 1,
-  anchor: index,
-  head: index,
-  awaited: beat,
+  trail: from?.trail.knows(points) === true ? from.trail : trailFrom(points),
 });
 
-/** 選んだものが、まだそこにあるか。別のレーンを開いた・点の数が変わった・隠れたなら null。 */
-export function liveChoice(choice: Choice, { key, points, length }: Here): Choice | null {
-  const { awaited, count, anchor, head } = choice;
-  if (choice.key !== key) return null;
-  if (awaited !== undefined) {
-    if (points.length === count - 1) return choice;
-    if (points.length !== count || points[head]?.beat !== awaited) return null;
-    return { key, count, anchor, head };
+/** 点を足す Command と、届いたらその点を選ぶための、待っている選択。足せなければ null。 */
+export function adding(choice: Choice | null, lane: Lane, next: Added | null) {
+  // ダブルクリックの 2 度めは、同じ点を足す: 1 度めが、もう向かっている。
+  if (next === null || (choice?.awaited !== undefined && choice.trail.knows(next.points))) return null;
+  const command = putPoint(lane, next);
+  if (command === null) return null;
+  const { index, points } = next;
+  const { key, at, points: awaited } = lane;
+  const waiting: Choice = { key, clip: at.clip, anchor: index, head: index, trail: trailFrom(points), awaited };
+  return { command, waiting };
+}
+
+/** 選んだものが、まだそこにあるか。足した点が届いたら、ふつうに選んだものになる。別のレーン・知らない並び・隠れたなら null。 */
+export function liveChoice(choice: Choice, { key, at, points, length }: Here): Choice | null {
+  const { awaited, anchor, head, trail } = choice;
+  if (choice.key !== key || choice.clip !== at.clip) return null;
+  if (trail.knows(points)) {
+    if (Math.max(anchor, head) >= shownCount(points, length)) return null;
+    return awaited === undefined ? choice : { key, clip: at.clip, anchor, head, trail };
   }
-  return points.length === count && Math.max(anchor, head) < shownCount(points, length) ? choice : null;
+  return awaited !== undefined && samePoints(awaited, points) ? choice : null;
 }
 
 /** 選んでいる点。なければ null。 */
-export const spanOf = (choice: Choice | null): PointSpan | null =>
-  choice === null || choice.awaited !== undefined
-    ? null
-    : { first: Math.min(choice.anchor, choice.head), last: Math.max(choice.anchor, choice.head) };
+export function pickedBy(choice: Choice | null, lane: Lane): PickedPoints | null {
+  if (choice === null || choice.awaited !== undefined) return null;
+  const { anchor, head, trail } = choice;
+  return PickedPoints.in(lane, { first: Math.min(anchor, head), last: Math.max(anchor, head) }, trail, choice);
+}
 
 /** 隣の点へ移る (`extend` なら、始めの点から、そこまでを選ぶ)。何も選んでいなければ、端の点から。 */
 export function neighbour(choice: Choice | null, lane: Here, direction: Direction, extend: boolean): Choice | null {
   const last = shownCount(lane.points, lane.length) - 1;
   if (last < 0) return null;
-  if (spanOf(choice) === null || choice === null) return choose(lane, direction === 1 ? 0 : last);
+  if (choice === null || choice.awaited !== undefined) return choose(lane, direction === 1 ? 0 : last, { from: null });
   const head = Math.min(last, Math.max(0, choice.head + direction));
-  return choose(lane, head, extend ? choice.anchor : head);
+  return choose(lane, head, { anchor: extend ? choice.anchor : head, from: choice });
 }
 
 /** クリップの中の点を、すべて選ぶ。 */
-export function everything(lane: Here): Choice | null {
+export function everything(choice: Choice | null, lane: Here): Choice | null {
   const shown = shownCount(lane.points, lane.length);
-  return shown === 0 ? null : choose(lane, shown - 1, 0);
+  return shown === 0 ? null : choose(lane, shown - 1, { anchor: 0, from: choice });
 }

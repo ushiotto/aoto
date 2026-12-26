@@ -5,7 +5,7 @@
 import type { NoteId, Request, View } from "../types";
 import type { Action, SentCommand } from "./action";
 import type { KnobParam } from "./chain";
-import type { PickedPoints } from "./laneChoice";
+import type { PickedPoints } from "./lanePicked";
 import type { Owner } from "./owner";
 import type { FileAction } from "./fileRequests";
 import type { Lifted, Picked, Slot } from "./picked";
@@ -34,7 +34,7 @@ export interface Focus {
   /** フォーカスのあるつまみのパラメータ (EQ のハンドルは 2 つ: 左右の矢印で動くものと、上下で動くもの)。なければ空。 */
   params?: readonly KnobParam[];
   /** エンベロープの欄で選んでいる点。なければ null。 */
-  points?: PickedPoints | null;
+  picked?: PickedPoints | null;
   /** フォーカスのある要素とその外側の部品が、いま引き受ける操作。 */
   local: readonly LocalOp[];
 }

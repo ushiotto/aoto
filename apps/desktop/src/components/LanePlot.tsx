@@ -1,6 +1,5 @@
 import { useId, useMemo, type ReactNode } from "react";
 import type { LaneHand } from "../hooks/useLane";
-import { keyPoints } from "../logic/keyFocus";
 import { shortcutOf } from "../logic/keyHelp";
 import type { Lane } from "../logic/lane";
 import { dotsPath, laneEdges, lanePath, marksOf, PLOT, restLine } from "../logic/laneDrawing";
@@ -46,7 +45,6 @@ export function LanePlot({ lane, hand, children }: Props) {
         onPointerDown={hand.press}
         {...hand.handlers}
         {...hand.target}
-        {...keyPoints(span && { lane: lane.key, ...span, count: lane.points.length })}
       >
         <svg viewBox={`0 0 ${PLOT.width} ${PLOT.height}`} preserveAspectRatio="none" aria-hidden="true">
           {path === "" && <path className="lane-rest" d={restLine(lane)} />}

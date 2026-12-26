@@ -119,8 +119,8 @@ export const down = (target: Element, x: number, y = 0, more: object = {}) =>
   fireEvent.pointerDown(target, { ...POINTER, clientX: x, clientY: y, ...more });
 export const move = (target: Element, x: number, y = 0, more: object = {}) =>
   fireEvent.pointerMove(target, { ...POINTER, clientX: x, clientY: y, ...more });
-export const up = (target: Element, x: number, y = 0) =>
-  fireEvent.pointerUp(target, { ...POINTER, clientX: x, clientY: y });
+export const up = (target: Element, x: number, y = 0, more: object = {}) =>
+  fireEvent.pointerUp(target, { ...POINTER, clientX: x, clientY: y, ...more });
 
 /** 送った値の書き換え: `パラメータ=値` と、そのジェスチャーの合言葉。 */
 export const turnsSent = () =>
