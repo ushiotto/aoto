@@ -1,6 +1,7 @@
 // キーの操作が出す値を、いまの画面の状態から作る。どれも、画面のボタンが出すのと同じ値 (`Action`、選択の移動)。
 import type { NoteId, Project } from "../types";
 import type { Action, Intent } from "./action";
+import { hasClips, notesOf } from "./clips";
 import type { Context, UiOp } from "./keyPress";
 import { clearClip } from "./rollDrag";
 import { STEP_BEATS } from "./rollMath";
@@ -20,8 +21,8 @@ export const createSelected = ({ state }: Context): readonly Action[] =>
 /** フォーカスのあるノートと、それが入っているクリップ (開いているクリップ)。 */
 function focusedNote(project: Project, selected: Slot | null, note: NoteId | null) {
   const open = openClip(project, selected);
-  const found = open?.clip.notes.find((candidate) => candidate.id === note);
-  return open !== null && found !== undefined ? { ...open, note: found } : null;
+  const found = open && notesOf(open.clip).find((candidate) => candidate.id === note);
+  return open !== null && found ? { ...open, note: found } : null;
 }
 
 /** Delete (ピアノロール): フォーカスのあるノートを消す。 */
@@ -86,7 +87,7 @@ export function moveSelection({ state, key: pressed }: Context): UiOp | null {
   if (step === undefined || state.view === null) return null;
   const { scenes } = state.view.project;
   // リターンとグループにはスロットがないので、飛ばす。
-  const tracks = state.view.project.tracks.filter((track) => track.role === "track");
+  const tracks = state.view.project.tracks.filter(hasClips);
   const trackAt = tracks.findIndex((track) => track.id === state.selected?.track);
   const sceneAt = scenes.findIndex((scene) => scene.id === state.selected?.scene);
   const chosen = trackAt !== -1 && sceneAt !== -1;

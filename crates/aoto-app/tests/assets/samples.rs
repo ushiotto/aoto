@@ -180,6 +180,70 @@ fn choosing_a_sample_loads_it_outside_the_app_and_then_plays_it() {
     assert!(desk.is_idle());
 }
 
+/// オーディオトラック 1 つと、シーン 2 つ。
+fn loops() -> [Command; 3] {
+    let name = || "L".to_owned();
+    [
+        Command::AudioTrackAdd { name: name() },
+        Command::SceneAdd { name: name() },
+        Command::SceneAdd { name: name() },
+    ]
+}
+
+fn place(track: usize, scene: usize, asset: usize) -> Command {
+    Command::ClipSetAudio {
+        track: track.into(),
+        scene: scene.into(),
+        asset: asset.into(),
+        name: None,
+    }
+}
+
+/// オーディオクリップの音も、置いたときに読む (起動するまで待たない)。1 つの音は、いくつのクリップが使っても 1 度だけ読み、
+/// 最後のクリップが消えたら、使っている音ではなくなる。上限は、トラックの順、その中はシーンの順に使う。
+#[test]
+fn a_clip_loads_its_sound_as_a_sampler_does() {
+    let budget = 2 * aoto_pcm::resident_bytes(50, 1);
+    let mut desk = Desk::with_song_within("clips", 0, budget);
+    for command in loops() {
+        desk.edit(command);
+    }
+    assert_eq!(status(&desk.edit(place(1, 2, 1))), [SampleStatus::Loading]);
+    assert_eq!(status(&desk.finish()), [SampleStatus::Ready]);
+    assert_eq!(desk.first("kick.wav"), Some(value(1)));
+    desk.edit(place(1, 1, 1));
+    assert!(desk.is_idle(), "もう読んである");
+    let cleared = desk.edit(Command::ClipClear {
+        track: 1.into(),
+        scene: 2.into(),
+    });
+    assert_eq!(status(&cleared), [SampleStatus::Ready], "もう 1 つが使う");
+
+    // 上限は 2 つ。3 つめは、はっきり断る。
+    desk.edit(place(1, 2, 2));
+    desk.edit(Command::TrackAdd {
+        name: "T".to_owned(),
+    });
+    desk.choose(2, 3);
+    let states = status(&desk.settle());
+    let (ready, over) = (SampleStatus::Ready, SampleStatus::OverBudget);
+    assert_eq!(states, [ready, ready, over]);
+    // 書き出しも同じ答え。
+    let view = desk.app.view();
+    let folder = view.asset_folder.as_deref().map(std::path::Path::new);
+    let offline = aoto_app::gather(&view.project, folder, budget);
+    assert_eq!(offline.states(), view.samples.as_slice());
+
+    desk.edit(Command::ClipClear {
+        track: 1.into(),
+        scene: 1.into(),
+    });
+    desk.heard();
+    let settled = desk.settle();
+    assert_eq!(settled.samples.len(), 2);
+    assert_eq!(status(&settled), [ready, ready], "空いたので入る");
+}
+
 /// 波形の絵は、読み込んだ音のものだけ。中身が替われば、前の絵を返さない。何も変えず、音も渡し直さない。
 #[test]
 fn an_outline_is_of_the_sound_that_is_loaded_now() {
@@ -438,6 +502,9 @@ fn an_app_without_a_loader_says_nothing_about_loading() {
 enum Step {
     Choose(usize, usize),
     Clear(usize),
+    /// オーディオクリップを、シーンに置く・消す。
+    Place(usize, usize),
+    Lift(usize),
     Undo,
     Redo,
     Remove(usize),
@@ -453,6 +520,8 @@ fn steps() -> impl Strategy<Value = Vec<Step>> {
     let step = prop_oneof![
         5 => (1..4_usize, 1..4_usize).prop_map(|(track, asset)| Step::Choose(track, asset)),
         1 => (1..4_usize).prop_map(Step::Clear),
+        3 => (1..3_usize, 1..4_usize).prop_map(|(scene, asset)| Step::Place(scene, asset)),
+        1 => (1..3_usize).prop_map(Step::Lift),
         2 => Just(Step::Undo),
         1 => Just(Step::Redo),
         1 => (1..4_usize).prop_map(Step::Remove),
@@ -475,6 +544,10 @@ proptest! {
         // 要る音の上限は、音 1 つから 4 つ (いつも足りる) まで。
         let budget = room * aoto_pcm::resident_bytes(50, 1);
         let mut desk = Desk::with_song_within("any", 3, budget);
+        for command in loops() {
+            desk.edit(command);
+        }
+        desk.run(&save(None));
         let song = desk.workspace.at("songs/one.aoto");
         for step in steps {
             let command = match step {
@@ -483,6 +556,11 @@ proptest! {
                     asset: asset.into(),
                 },
                 Step::Clear(track) => Command::TrackClearSample { track: track.into() },
+                Step::Place(scene, asset) => place(4, scene, asset),
+                Step::Lift(scene) => Command::ClipClear {
+                    track: 4.into(),
+                    scene: scene.into(),
+                },
                 Step::Undo => Command::Undo,
                 Step::Redo => Command::Redo,
                 Step::Remove(track) => Command::TrackRemove { track: track.into() },
@@ -516,7 +594,7 @@ proptest! {
             let used: Vec<Identity> = project
                 .tracks
                 .iter()
-                .filter_map(aoto_core::Track::sample)
+                .flat_map(aoto_core::Track::sounds)
                 .filter_map(|id| project.assets.iter().find(|asset| asset.id == id))
                 .map(|asset| asset.source.content)
                 .collect();
@@ -688,6 +766,77 @@ fn an_undo_after_a_clear_and_a_purge_loads_the_sound_again() {
     assert_eq!(status(&view), [SampleStatus::Loading]);
     assert_eq!(status(&desk.settle()), [SampleStatus::Ready]);
     assert_eq!(desk.first("kick.wav"), Some(value(1)));
+}
+
+/// 上限を超えて鳴らないままの、起動していないクリップの音も: ファイルをなくし、直し、消して、隔離の期限が過ぎても、取り消せば読める。
+#[test]
+fn an_idle_clip_over_the_budget_recovers_and_survives_a_removal() {
+    let budget = aoto_pcm::resident_bytes(50, 1);
+    let mut desk = Desk::with_song_within("idle", 0, budget);
+    for command in loops() {
+        desk.edit(command);
+    }
+    let (ready, over) = (SampleStatus::Ready, SampleStatus::OverBudget);
+    desk.edit(place(1, 1, 1));
+    desk.edit(place(1, 2, 2));
+    assert_eq!(status(&desk.settle()), [ready, over]);
+
+    // 入らない音のファイルがなくなっても、上限のことだけを言う。場所が空いたら、ないと言う。
+    let hat = desk.stored("hat.wav");
+    let bytes = std::fs::read(&hat).expect("read");
+    std::fs::remove_file(&hat).expect("remove");
+    assert_eq!(status(&desk.settle()), [ready, over]);
+    let clear = |scene: usize| Command::ClipClear {
+        track: 1.into(),
+        scene: scene.into(),
+    };
+    desk.edit(clear(1));
+    desk.heard();
+    assert_eq!(status(&desk.settle()), [SampleStatus::Missing]);
+    std::fs::write(&hat, bytes).expect("write");
+    desk.run(&Request::AssetVerify);
+    assert_eq!(status(&desk.settle()), [ready]);
+    assert_eq!(desk.first("hat.wav"), Some(value(2)));
+
+    desk.edit(clear(2));
+    desk.edit(Command::AssetRemove { asset: 2.into() });
+    for days in [0, 31, 62] {
+        desk.files.days.store(days, Ordering::SeqCst);
+        assert_eq!(report(&desk.run(&PURGE)).unused, [], "取り消せば使う");
+    }
+    desk.edit(Command::Undo);
+    desk.edit(Command::Undo);
+    desk.heard();
+    assert_eq!(status(&desk.settle()), [ready]);
+    assert_eq!(desk.first("hat.wav"), Some(value(2)));
+}
+
+/// 読みはじめてから、読む前にファイルが消えて、また戻ったら: ないと言ったあと、次の依頼で読み直す (確かめ直しを頼まなくても)。
+/// サンプラーの音でも、クリップと上限を分け合っていても。
+#[test]
+fn a_file_that_vanishes_while_it_is_read_and_returns_is_read_again() {
+    let mut desk = Desk::with_song_within("vanishing", 3, 2 * aoto_pcm::resident_bytes(50, 1));
+    for command in loops() {
+        desk.edit(command);
+    }
+    desk.choose(3, 3);
+    desk.choose(3, 1);
+    desk.edit(Command::Undo);
+    desk.edit(place(4, 1, 1));
+    desk.finish();
+    desk.choose(1, 1);
+    // 音を使うトラックの順は、1 (kick)、3 (snare)、4 (kick)。
+    let snare = desk.stored("snare.wav");
+    std::fs::remove_file(&snare).expect("remove");
+    let failed = desk.finish();
+    let (ready, loading) = (SampleStatus::Ready, SampleStatus::Loading);
+    assert_eq!(status(&failed), [loading, SampleStatus::Missing]);
+
+    // 次の音 (kick) を読んでいるあいだに戻る。ないところは、アプリは見ていない。
+    std::fs::copy(desk.workspace.at("snare.wav"), &snare).expect("copy");
+    desk.run(&Request::Show);
+    assert_eq!(status(&desk.settle()), [ready, ready]);
+    assert_eq!(desk.first("snare.wav"), Some(value(3)));
 }
 
 /// 読みかけのまま別の文書を開いても、前の文書の音は、新しい文書に渡らない。前の文書を開き直せば、また読む。

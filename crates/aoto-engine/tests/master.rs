@@ -4,13 +4,14 @@
 #![cfg(test)]
 
 use aoto_core::{
-    Command, DeviceId, DeviceKind, Generation, Host, HostRef, LaunchQuantize, MixParam, ParamId,
-    ParamValue, SampleRate, Session, SongPosition,
+    AssetSource, ClipParam, ClipRef, Command, DeviceId, DeviceKind, Generation, Host, HostRef,
+    Identity, LaunchQuantize, MixParam, ParamId, ParamValue, SampleRate, Session, SongPosition,
 };
 use aoto_engine::meters::{Board, Reading};
 use aoto_engine::plan::{Planner, RenderPlan};
 use aoto_engine::route::{key_waits, max_compensation_frames};
 use aoto_engine::{render_offline, Engine};
+use aoto_pcm::{Loader, Samples, Shelf, SoundKey};
 use proptest::prelude::*;
 
 const RATE: u32 = 48_000;
@@ -110,10 +111,62 @@ fn band() -> Session {
     edited(&Session::default(), &commands)
 }
 
+/// オーディオトラックの番号 ([`with_loop`])。
+const AUDIO: usize = TRACKS + 1;
+
+/// [`band`] に、オーディオトラックを足したものと、その音。大きさがいっぱいまで振れる、左右の違うループが、シーン 1 と 2 で鳴る。
+fn with_loop() -> (Session, Samples) {
+    let swing = |at: f64| at.sin() * (at * 0.01).cos();
+    let wave: Vec<f64> = (0..9_000u32)
+        .flat_map(|n| [0.21, 0.034].map(|turn| swing(f64::from(n) * turn)))
+        .collect();
+    let mut loader = Loader::new(9_000, 2, SampleRate::clamped(RATE)).expect("memory");
+    loader.push(&wave);
+    let pcm = loader.finish().expect("sound");
+    let source = AssetSource {
+        name: "loop.wav".to_owned(),
+        content: Identity::from_digest(1 << 24, [1; 32]),
+        channels: 2,
+        sample_rate: RATE,
+        frames: 9_000,
+    };
+    let key = SoundKey::from(&source);
+    let mut shelf = Shelf::new(1 << 30);
+    let room = shelf.reserve(pcm.bytes()).expect("room");
+    shelf.insert(room, source.content, pcm).expect("its room");
+    let mut commands = vec![
+        Command::AssetAdd {
+            source: Box::new(source),
+        },
+        Command::AudioTrackAdd {
+            name: "loop".to_owned(),
+        },
+    ];
+    for scene in 1..=2usize {
+        commands.extend([
+            Command::ClipSetAudio {
+                track: AUDIO.into(),
+                scene: scene.into(),
+                asset: 1.into(),
+                name: None,
+            },
+            Command::ClipSetLoopEnabled {
+                track: AUDIO.into(),
+                scene: scene.into(),
+                enabled: true,
+            },
+        ]);
+    }
+    commands.push(Command::SceneLaunch { scene: 1.into() });
+    (edited(&band(), &commands), shelf.lend([key]))
+}
+
 /// アプリと同じに、1 つの [`Planner`] で続けて作った計画を鳴らすもの。
 struct Player {
     engine: Engine,
     planner: Planner,
+    /// オーディオクリップの音。
+    samples: Samples,
 }
 
 impl Player {
@@ -121,12 +174,25 @@ impl Player {
         Self {
             engine: Engine::new(RATE),
             planner: Planner::new(RATE),
+            samples: Samples::NONE,
+        }
+    }
+
+    fn with(samples: &Samples) -> Self {
+        Self {
+            samples: samples.clone(),
+            ..Self::new()
         }
     }
 
     fn plan(&mut self, session: &Session) -> RenderPlan {
         self.planner
-            .plan(Generation::FIRST, session.project(), session.runtime())
+            .plan_with(
+                Generation::FIRST,
+                session.project(),
+                session.runtime(),
+                &self.samples,
+            )
             .expect("room")
     }
 
@@ -180,7 +246,7 @@ fn ceiling_of(db: f32) -> f32 {
 
 /// 音の編集 (マスターのデバイスは、天井を守るもののほかは触る)。
 fn motion() -> impl Strategy<Value = Command> {
-    let track = || 1usize..=TRACKS;
+    let track = || 1usize..=AUDIO;
     let mix = |track: usize, param, value| Command::TrackSetMix {
         track: track.into(),
         param,
@@ -204,7 +270,12 @@ fn motion() -> impl Strategy<Value = Command> {
         1 => any::<bool>().prop_map(|bypassed| Command::DeviceSetBypass {
             track: MASTER, device: 1.into(), bypassed,
         }),
-        1 => (1usize..=TRACKS).prop_map(|source| key(2, source)),
+        1 => track().prop_map(|source| key(2, source)),
+        1 => (1usize..=2, -12.0f32..12.0).prop_map(|(scene, value)| Command::ClipSetSound {
+            track: AUDIO.into(), scene: ClipRef::from(scene), param: ClipParam::GainDb, value,
+        }),
+        1 => prop::sample::select(&[DeviceKind::Gain, DeviceKind::Drive, DeviceKind::Delay][..])
+            .prop_map(|kind| insert(AUDIO, 1, kind)),
         1 => (-60.0f32..0.0).prop_map(|db| set(2, ParamId::CompThresholdDb, db)),
         1 => (0.0f32..36.0).prop_map(|db| set(3, ParamId::LimInputDb, db)),
         1 => (1.0f32..500.0).prop_map(|ms| set(3, ParamId::LimReleaseMs, ms)),
@@ -267,15 +338,16 @@ proptest! {
         ceiling in -12.0f32..0.0,
         steps in prop::collection::vec((prop::collection::vec(motion(), 1..5), 1usize..2_000), 1..24),
     ) {
-        let mut session = edited(&band(), &[
+        let (band, samples) = with_loop();
+        let mut session = edited(&band, &[
             insert(MASTER, 1, DeviceKind::Gain),
             insert(MASTER, 2, DeviceKind::Compressor),
         ]);
         session = edited(&session, &limiter(3, ceiling));
         let silenced = |session: &Session| {
-            let commands: Vec<Command> = (1..=TRACKS)
+            let commands: Vec<Command> = (1..=AUDIO)
                 .map(|t| mute(t, true))
-                .chain((1..=TRACKS).map(|t| Command::TrackSetSolo { track: t.into(), soloed: false }))
+                .chain((1..=AUDIO).map(|t| Command::TrackSetSolo { track: t.into(), soloed: false }))
                 .chain([click(true)])
                 .collect();
             edited(session, &commands)
@@ -284,7 +356,7 @@ proptest! {
         let mut most = ceiling_of(ceiling);
         // メーターは直近 0.4 秒のピークなので、天井を下げる前の音も、まだ映る。
         let mut highest = most;
-        let (mut plain, mut clicked, mut clicks) = (Player::new(), Player::new(), Player::new());
+        let (mut plain, mut clicked, mut clicks) = (Player::with(&samples), Player::with(&samples), Player::with(&samples));
         for (command, frames) in &steps {
             for command in command {
                 if let Some(command) = fitted(&session, command) {
@@ -316,6 +388,39 @@ proptest! {
             }
         }
     }
+}
+
+/// オーディオクリップの音も、マスターのチェーンに届き、天井で止まる。オーディオトラックは、ほかのトラックと同じに、マスターの鍵になる。
+#[test]
+fn an_audio_clip_reaches_the_master_and_can_key_it() {
+    let (band, samples) = with_loop();
+    let alone: Vec<Command> = (1..=TRACKS).map(|track| mute(track, true)).collect();
+    let alone = edited(&band, &alone);
+    let play = |session: &Session| {
+        let mut player = Player::with(&samples);
+        let heard = player.play(session, 20_000);
+        (heard, player.reading())
+    };
+    let loud = peak(&play(&alone).0);
+    assert!(loud > 0.5, "{loud}");
+    let held = edited(&alone, &limiter(1, -12.0));
+    let heard = peak(&play(&held).0);
+    let most = ceiling_of(-12.0);
+    assert!(heard <= most && heard > most * 0.99, "{heard}");
+
+    // ループだけを鍵にすると、ループが鳴っているあいだだけ下がる。
+    let keyed = [
+        insert(MASTER, 1, DeviceKind::Compressor),
+        set(1, ParamId::CompThresholdDb, -30.0),
+        key(1, AUDIO),
+    ];
+    let keyed = edited(&band, &keyed);
+    let silent = Command::TrackStop {
+        track: AUDIO.into(),
+    };
+    let reduced = |session: &Session| play(session).1.reduction_db(device(session, 0));
+    assert!(reduced(&keyed) > 6.0);
+    assert_eq!(reduced(&edited(&keyed, &[silent])), 0.0);
 }
 
 /// リミッターがなければ、0 dB を超える音はそのまま出る。挿せば、マスターの音量で押し込んだ音も、天井で止まる。

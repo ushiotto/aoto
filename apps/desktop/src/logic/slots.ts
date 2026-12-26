@@ -2,6 +2,7 @@
 // 「どれか」は ID で決める。並びの位置は、表示する番号にだけ使う。
 import type { Clip, Host, Project, Scene, SceneId, SlotState, Track, TrackId, TrackRole } from "../types";
 import type { Intent, ScreenCommand } from "./action";
+import { hasClips, takesNotes } from "./clips";
 
 /** デバイスのチェーンの持ち主の名前: トラック (リターン・グループも) の ID か、マスター。 */
 export type HostId = Host<TrackId>;
@@ -22,11 +23,16 @@ export interface SlotView {
 }
 
 /** スロットのないトラックの列に出す、役割の名前。 */
-export const ROLE_NAMES: Readonly<Record<TrackRole, string>> = { track: "Track", return: "Return", group: "Group" };
+export const ROLE_NAMES: Readonly<Record<TrackRole, string>> = {
+  track: "Track",
+  audio: "Audio",
+  return: "Return",
+  group: "Group",
+};
 
 /** トラックのスロットを、シーンの順に。`track.clips` はシーンと同じ並び。リターンとグループには、スロットがない。 */
 export function slotsOf(track: Track, scenes: readonly Scene[]): SlotView[] {
-  if (track.role !== "track") return [];
+  if (!hasClips(track)) return [];
   return scenes.map((scene, index) => ({ scene, clip: track.clips[index] ?? null, number: index + 1 }));
 }
 
@@ -73,14 +79,14 @@ export function clipClick(
 
 /**
  * 空のスロットに、新しいクリップを作る。送る直前の中身から決める: もうクリップがあるか、トラックかシーンがなければ、
- * 何も送らない (続けて押しても、作るのは 1 つ)。
+ * 何も送らない (続けて押しても、作るのは 1 つ)。オーディオトラックにも送らない (ノートのクリップは置けない)。
  */
 export const createClip =
   (at: Slot): Intent =>
   (project) => {
     const track = project.tracks.find((candidate) => candidate.id === at.track);
     const slot = track && slotsOf(track, project.scenes).find(({ scene }) => scene.id === at.scene);
-    if (track === undefined || slot === undefined || slot.clip !== null) return null;
+    if (track === undefined || slot === undefined || slot.clip !== null || !takesNotes(track)) return null;
     return { type: "clip_set", track: { id: track.id }, scene: { id: slot.scene.id }, name: `Clip ${slot.number}` };
   };
 

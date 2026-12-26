@@ -1,144 +1,73 @@
-//! 版 16 → 版 17: マスターが、デバイスのチェーン (`devices`) を持てるようになった。
+//! 版 16 → 版 17: クリップの中身に、オーディオ (`audio`) が増えた。それを置くトラックの役割 (`audio`) も。
 //!
-//! # 手順
+//! 版 16 のファイルは、そのまま版 17 のファイルでもある (ノートのクリップの書き方は変わらない) ので、何も書き換えない。版を上げるのは、
+//! オーディオクリップのあるファイルを、それを知らない版の aoto が「壊れたファイル」と言わずに、「新しすぎる」と断れるように。
 //!
-//! 0. 書き換える前に ([`check`]): 版 16 にない形 (マスターの `devices`、マスターを指すデバイスの変更と割り当て) がないことを
-//!    確かめる。版 17 の中身に版 16 と書いたファイルを、黙って通さない。
-//! 1. マスターに、空のチェーンを書き込む。
-//!
-//! 空のチェーンは音に触らないので、音は 1 ビットも変わらない。`revision` と `next_id` も変えない。入力だけで結果が決まり、もう一度
-//! 通しても変わらない。
+//! 版 16 と書いてあるのに、オーディオのトラック・クリップ・その変更 (`clip_audio`) があるファイルは断る: その版の aoto が書いた
+//! ものではないので、黙って通すと、書いた側の間違いが見えなくなる。
 
-use serde_json::{json, Value};
+use serde_json::Value;
 
 use super::{Refusal, Step};
 
 pub const STEP: Step = Step {
     from: 16,
     check: Some(check),
-    run: migrate,
+    run: |_| {},
 };
 
-/// チェーンの持ち主としての、マスターの書き方。
-const MASTER: &str = "master";
+const NEW: &str = "which that version does not have";
 
-/// `value` の `pointer` が、マスターを指しているか。
-fn is_master(value: &Value, pointer: &str) -> bool {
-    value.pointer(pointer).and_then(Value::as_str) == Some(MASTER)
+fn check_clip(clip: &Value, at: &str) -> Result<(), Refusal> {
+    match clip.get("audio") {
+        Some(_) => Err(Refusal::Shape(format!("{at} is an audio clip, {NEW}"))),
+        None => Ok(()),
+    }
 }
 
-fn check(session: &Value) -> Result<(), Refusal> {
-    if session.pointer("/project/master/devices").is_some() {
-        return Err(Refusal::UnknownField("/project/master/devices".to_owned()));
+fn check_track(track: &Value, at: &str) -> Result<(), Refusal> {
+    if track.get("role").is_some_and(|role| role == "audio") {
+        return Err(Refusal::Shape(format!("{at} is an audio track, {NEW}")));
     }
-    let newer = |at: String| {
-        Err(Refusal::Shape(format!(
-            "{at} is about a device on the master, which that version does not have"
-        )))
-    };
-    let mappings = session.pointer("/project/mappings");
-    let mappings = mappings.and_then(Value::as_array).into_iter().flatten();
-    for (index, mapping) in mappings.enumerate() {
-        if is_master(mapping, "/target/track") {
-            return newer(format!("/project/mappings/{index}"));
-        }
+    let clips = track.get("clips").and_then(Value::as_array);
+    for (index, clip) in clips.into_iter().flatten().enumerate() {
+        check_clip(clip, &format!("{at}/clips/{index}"))?;
     }
-    // デバイスの変更の持ち主 (位置か ID) と、割り当ての変更の先。
-    let places = [
-        "/track",
-        "/track_id",
-        "/value/target/track",
-        "/before/target/track",
-        "/after/target/track",
-    ];
-    for side in ["undo", "redo"] {
-        let entries = session.pointer(&format!("/history/{side}"));
-        let entries = entries.and_then(Value::as_array).into_iter().flatten();
-        for (entry_index, entry) in entries.enumerate() {
-            let changes = entry.get("changes").and_then(Value::as_array);
-            for (index, change) in changes.into_iter().flatten().enumerate() {
-                if places.iter().any(|place| is_master(change, place)) {
-                    return newer(format!("/history/{side}/{entry_index}/changes/{index}"));
-                }
-            }
+    Ok(())
+}
+
+/// 変更が持つもの: 足した・消したトラックは `value`、スロットの前後は `before` と `after`。
+fn check_change(change: &Value, at: &str) -> Result<(), Refusal> {
+    if change.get("type").is_some_and(|kind| kind == "clip_audio") {
+        return Err(Refusal::Shape(format!(
+            "{at} is a clip_audio change, {NEW}"
+        )));
+    }
+    for side in ["value", "before", "after"] {
+        if let Some(held) = change.get(side) {
+            let at = format!("{at}/{side}");
+            check_track(held, &at)?;
+            check_clip(held, &at)?;
         }
     }
     Ok(())
 }
 
-fn migrate(session: &mut Value) {
-    let master = session.pointer_mut("/project/master");
-    if let Some(master) = master.and_then(Value::as_object_mut) {
-        master.entry("devices").or_insert(json!([]));
+fn check(session: &Value) -> Result<(), Refusal> {
+    let tracks = session.pointer("/project/tracks").and_then(Value::as_array);
+    for (index, track) in tracks.into_iter().flatten().enumerate() {
+        check_track(track, &format!("/project/tracks/{index}"))?;
     }
-}
-
-#[cfg(test)]
-mod tests {
-    use serde_json::{json, Value};
-
-    use super::{check, migrate};
-
-    fn session() -> Value {
-        json!({
-            "project": {
-                "master": {"volume_db": -3.0},
-                "mappings": [{"id": 9, "target": {"type": "device_param", "track": 1, "device": 2}}],
-            },
-            "history": {
-                "undo": [{"position": 1, "changes": [
-                    {"type": "device_bypass", "track_id": 1, "device_id": 2},
-                    {"type": "track_name", "track": 1, "before": "master", "after": "a"},
-                ]}],
-                "redo": [{"position": 2, "changes": [{"type": "device_removed", "track": 1}]}],
-            },
-        })
-    }
-
-    #[test]
-    fn the_master_gets_an_empty_chain_and_nothing_else_changes() {
-        let mut upgraded = session();
-        assert_eq!(check(&upgraded), Ok(()));
-        migrate(&mut upgraded);
-        let mut expected = session();
-        expected["project"]["master"]["devices"] = json!([]);
-        assert_eq!(upgraded, expected);
-        migrate(&mut upgraded);
-        assert_eq!(upgraded, expected, "もう一度通しても変わらない");
-    }
-
-    #[test]
-    fn a_version_16_file_that_already_has_a_device_on_the_master_is_refused() {
-        let mut held = session();
-        held["project"]["master"]["devices"] = json!([]);
-        assert!(check(&held).is_err());
-        let target = json!({"target": {"type": "device_param", "track": "master"}});
-        for (at, value) in [
-            ("/project/mappings/0", target.clone()),
-            (
-                "/history/undo/0/changes/0",
-                json!({"type": "device_bypass", "track_id": "master"}),
-            ),
-            (
-                "/history/redo/0/changes/0",
-                json!({"type": "device_added", "track": "master"}),
-            ),
-            (
-                "/history/undo/0/changes/1",
-                json!({"type": "mapping_removed", "value": target}),
-            ),
-            (
-                "/history/undo/0/changes/1",
-                json!({"type": "mapping_changed", "before": target}),
-            ),
-            (
-                "/history/redo/0/changes/0",
-                json!({"type": "mapping_changed", "after": target}),
-            ),
-        ] {
-            let mut newer = session();
-            *newer.pointer_mut(at).expect(at) = value;
-            assert!(check(&newer).is_err(), "{at}: {newer}");
+    for side in ["undo", "redo"] {
+        let entries = session.pointer(&format!("/history/{side}"));
+        let entries = entries.and_then(Value::as_array).into_iter().flatten();
+        for (entry, held) in entries.enumerate() {
+            let changes = held.get("changes").and_then(Value::as_array);
+            for (index, change) in changes.into_iter().flatten().enumerate() {
+                let at = format!("/history/{side}/{entry}/changes/{index}");
+                check_change(change, &at)?;
+            }
         }
     }
+    Ok(())
 }

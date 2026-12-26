@@ -18,8 +18,9 @@ use std::sync::{Arc, Mutex, MutexGuard};
 
 use aoto_app::{App, Document};
 use aoto_core::{
-    BandSwitch, CommandClass, DeviceKind, Distortion, EmptySlots, Filter, FollowDeed, FollowUnit,
-    Generation, Host, Instrument, LaunchMode, LaunchQuantize, MixParam, ParamId, SatShape, Session,
+    BandSwitch, ClipParam, ClipRef, CommandClass, DeviceKind, Distortion, EmptySlots, Filter,
+    FollowDeed, FollowUnit, Generation, Host, Instrument, LaunchMode, LaunchQuantize, MixParam,
+    ParamId, SatShape, Session,
 };
 use aoto_ipc::strategies::{
     aim, any_request, ANOTHER_DOCUMENT, AUDIO_DEVICES, CURRENT_DOCUMENT, JOURNALS, MIDI_PORTS,
@@ -354,6 +355,53 @@ fn command_arguments(command: &Command) -> Vec<String> {
         Command::ClipClearFollow { track, scene } => {
             ("clip-clear-follow", vec![s(track), s(scene)])
         }
+        Command::AudioTrackAdd { name } => ("audio-track-add", vec![s(name)]),
+        Command::ClipSetAudio {
+            track,
+            scene,
+            asset,
+            name,
+        } => (
+            "clip-set-audio",
+            [s(track), s(scene), s(asset)]
+                .into_iter()
+                .chain(name.iter().map(s))
+                .collect(),
+        ),
+        Command::ClipSetRegion {
+            track,
+            scene,
+            start,
+            end,
+        } => (
+            "clip-set-region",
+            vec![s(track), s(scene), s(start), s(end)],
+        ),
+        Command::ClipSetStart {
+            track,
+            scene,
+            frame,
+        } => ("clip-set-start", vec![s(track), s(scene), s(frame)]),
+        Command::ClipSetLoop {
+            track,
+            scene,
+            start,
+            end,
+        } => ("clip-set-loop", vec![s(track), s(scene), s(start), s(end)]),
+        Command::ClipSetLoopEnabled {
+            track,
+            scene,
+            enabled,
+        } => (
+            "clip-set-loop-enabled",
+            vec![s(track), s(scene), s(enabled)],
+        ),
+        Command::ClipSetSound {
+            track,
+            scene,
+            param,
+            value: to,
+        } => ("clip-set-sound", vec![s(track), s(scene), s(param), s(to)]),
         Command::FollowSetSeed { seed } => ("follow-set-seed", vec![s(seed)]),
         Command::SceneAdd { name } => ("scene-add", vec![name.clone()]),
         Command::SceneLaunch { scene } => ("scene-launch", vec![s(scene)]),
@@ -1395,6 +1443,7 @@ fn table() -> Vec<(Request, bool)> {
     let ok = |command| (dispatch(command), true);
     let no = |command| (dispatch(command), false);
     let (track, scene, clip, note) = (1.into(), 1.into(), 1.into(), 1.into());
+    let (loops, at) = (4.into(), ClipRef::from(1));
     let save_with = |name: Option<&str>, overwrite| Request::Save {
         path: name.map(PathBuf::from),
         overwrite,
@@ -1828,6 +1877,83 @@ fn table() -> Vec<(Request, bool)> {
         }),
         ok(note_add()),
         ok(Command::NotesClear { track, scene: clip }),
+        // オーディオクリップ。足したトラックごと消して、はじめに戻す。
+        ok(Command::AssetAdd {
+            source: Box::new(nowhere()),
+        }),
+        ok(Command::AudioTrackAdd {
+            name: "Loops".to_owned(),
+        }),
+        ok(Command::ClipSetAudio {
+            track: loops,
+            scene: 1.into(),
+            asset: 1.into(),
+            name: Some("Break".to_owned()),
+        }),
+        no(Command::ClipSetAudio {
+            track: loops,
+            scene: 1.into(),
+            asset: 1.into(),
+            name: None,
+        }),
+        ok(Command::ClipSetRegion {
+            track: loops,
+            scene: at,
+            start: 1,
+            end: 3,
+        }),
+        no(Command::ClipSetRegion {
+            track: loops,
+            scene: at,
+            start: 1,
+            end: 1_000_000,
+        }),
+        ok(Command::ClipSetStart {
+            track: loops,
+            scene: at,
+            frame: 2,
+        }),
+        no(Command::ClipSetStart {
+            track: loops,
+            scene: at,
+            frame: 1_000_000,
+        }),
+        ok(Command::ClipSetLoop {
+            track: loops,
+            scene: at,
+            start: 0,
+            end: 2,
+        }),
+        no(Command::ClipSetLoop {
+            track: loops,
+            scene: at,
+            start: 2,
+            end: 2,
+        }),
+        ok(Command::ClipSetLoopEnabled {
+            track: loops,
+            scene: at,
+            enabled: true,
+        }),
+        ok(Command::ClipSetSound {
+            track: loops,
+            scene: at,
+            param: ClipParam::Transpose,
+            value: -12.0,
+        }),
+        no(Command::ClipSetSound {
+            track: loops,
+            scene: at,
+            param: ClipParam::Transpose,
+            value: 49.0,
+        }),
+        no(Command::NotesClear {
+            track: loops,
+            scene: at,
+        }),
+        no(Command::AssetRemove { asset: 1.into() }),
+        ok(Command::TrackRemove { track: loops }),
+        ok(Command::AssetRemove { asset: 1.into() }),
         ok(Command::ClipLaunch { track, scene: clip }),
         ok(Command::SceneLaunch { scene }),
         ok(Command::TrackStop { track }),

@@ -113,7 +113,7 @@ fn loop_ticks(clip: &Clip) -> u64 {
 /// ループの中でのノートの (発音, 消音) の tick。鳴らないノートは `None`。
 fn spans(clip: &Clip) -> Vec<Option<(u64, u64)>> {
     let length = loop_ticks(clip);
-    clip.notes
+    clip.notes()
         .iter()
         .map(|note| {
             let on = ticks(note.start);

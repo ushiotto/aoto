@@ -12,8 +12,8 @@ use std::time::Duration;
 use aoto_app::SAMPLE_BUDGET_BYTES;
 use aoto_audiofile::{Format, WavWriter};
 use aoto_core::{
-    AssetRef, Catalog, ClipRef, Command, Launch, MapTargetRef, MixParam, Project, ProjectView,
-    Revision, Runtime, SceneRef, TrackRef,
+    AssetRef, Catalog, ClipParam, ClipRef, Command, Launch, MapTargetRef, MixParam, Project,
+    ProjectView, Revision, Runtime, SceneRef, TrackRef,
 };
 use aoto_engine::{render_blocks, Export, Stats};
 use aoto_ipc::{
@@ -36,6 +36,7 @@ mod parity;
         クリップを指す SCENE には clip:<n> (クリップの id) も書ける。\n\
         DEVICE は、トラックのチェーンの中の番号 (1 が音源、2 からがエフェクト) か id:<n>。\n\
         デバイスのパラメータの一覧と範囲は `aoto device-set-param --help` と、show の \"parameters\"。\n\n\
+        show とコマンドの結果の \"cut_clips\" は、音が鳴りきる前に頭へ戻るオーディオクリップ (なければ、出ない)。\n\
         show とコマンドの結果の \"document\" は、文書の名前 (--expected-document に書ける)。\n\
         プロジェクトファイル (--project) の名前が表すのは、ファイルの場所だけ: その場所のファイルが別のプロジェクトに\n\
         置き換えられたことは、名前からは分からない (--live の名前は、新規・開くのたびに替わる)。\n\n\
@@ -568,6 +569,7 @@ fn run_with(cli: &Cli, socket: &Path) -> Result<String, CliError> {
                 runtime: answer.runtime,
                 parameters: Catalog,
                 mix_parameters: aoto_core::MixCatalog,
+                clip_parameters: aoto_core::ClipCatalog,
             },
             document: file.document(),
             open: None,
@@ -621,7 +623,21 @@ fn run_with(cli: &Cli, socket: &Path) -> Result<String, CliError> {
             samples: sounds.states(),
         })?);
     }
-    Ok(serde_json::to_string_pretty(&shown)?)
+    let cut_clips = aoto_core::cut_clips(&shown.view.project);
+    Ok(serde_json::to_string_pretty(&Answered {
+        shown,
+        cut_clips,
+    })?)
+}
+
+/// コマンドと `show` の結果。
+#[derive(serde::Serialize)]
+struct Answered {
+    #[serde(flatten)]
+    shown: Shown,
+    /// 音が鳴りきる前に、頭へ戻るオーディオクリップ。
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    cut_clips: Vec<aoto_core::CutClip>,
 }
 
 /// 書き出しの結果。
@@ -1015,11 +1031,28 @@ fn mix_parameters_help() -> String {
     format!("PARAM:\n{}", rows.join("\n"))
 }
 
-/// `aoto` のコマンドの定義。`device-set-param` と `track-set-mix` のヘルプに、値の表を足したもの。
+/// オーディオクリップの値の表を、ヘルプに載せる文にする ([`aoto_core::ClipParam::descriptor`] から作る)。
+fn clip_parameters_help() -> String {
+    let rows = ClipParam::ALL.map(|param| {
+        let row = param.descriptor();
+        format!(
+            "  {:<14} {}. default {}",
+            param.name(),
+            row.allowed(),
+            row.default
+        )
+    });
+    format!("PARAM:\n{}", rows.join("\n"))
+}
+
+/// `aoto` のコマンドの定義。値を設定するコマンドのヘルプに、値の表を足したもの。
 fn command() -> clap::Command {
     <Cli as clap::CommandFactory>::command()
         .mut_subcommand("device-set-param", |sub| sub.after_help(parameters_help()))
         .mut_subcommand("track-set-mix", |sub| sub.after_help(mix_parameters_help()))
+        .mut_subcommand("clip-set-sound", |sub| {
+            sub.after_help(clip_parameters_help())
+        })
 }
 
 /// 終了コード。`aoto --help` の「終了コード」と同じ。
@@ -1329,6 +1362,69 @@ mod tests {
             }
         }
         assert_eq!(shown["mix_parameters"].as_array().map(Vec::len), Some(2));
+    }
+
+    #[test]
+    fn the_help_validation_and_show_agree_on_every_clip_parameter() {
+        let mut sub = command();
+        let help = sub.find_subcommand_mut("clip-set-sound").expect("command");
+        let help = help.render_long_help().to_string();
+        let mut session = aoto_core::Session::default();
+        for command in [
+            Command::AudioTrackAdd {
+                name: "T".to_owned(),
+            },
+            Command::SceneAdd {
+                name: "A".to_owned(),
+            },
+            Command::AssetAdd {
+                source: Box::new(aoto_core::AssetSource {
+                    name: "a.wav".to_owned(),
+                    content: aoto_core::Identity::from_digest(1_000, [1; 32]),
+                    channels: 1,
+                    sample_rate: 48_000,
+                    frames: 100,
+                }),
+            },
+            Command::ClipSetAudio {
+                track: 1.into(),
+                scene: 1.into(),
+                asset: 1.into(),
+                name: None,
+            },
+        ] {
+            session.dispatch(&command).expect("build");
+        }
+        let shown = serde_json::to_value(session.view()).expect("view");
+        for (index, param) in ClipParam::ALL.into_iter().enumerate() {
+            let row = param.descriptor();
+            assert_eq!(
+                shown["clip_parameters"][index],
+                serde_json::to_value(row).expect("json")
+            );
+            let line = help
+                .lines()
+                .find(|line| line.split_whitespace().next() == Some(param.name()));
+            let line = line.unwrap_or_else(|| panic!("{param} がヘルプにありません:\n{help}"));
+            let (min, max, unit) = (row.min, row.max, row.unit.suffix());
+            let end = format!("between {min} and {max}{unit}. default {}", row.default);
+            assert!(line.ends_with(&end), "{line}");
+            let mut set = |value: f32| {
+                let set = Command::ClipSetSound {
+                    track: 1.into(),
+                    scene: 1.into(),
+                    param,
+                    value,
+                };
+                session.dispatch(&set).is_ok()
+            };
+            assert!(set(min) && set(max) && set(row.default), "{param}");
+            for outside in [min - 0.01, max + 0.01, f32::NAN, f32::INFINITY] {
+                assert!(!set(outside), "{param}: {outside} が通ります");
+            }
+        }
+        let count = shown["clip_parameters"].as_array().map(Vec::len);
+        assert_eq!(count, Some(ClipParam::ALL.len()));
     }
 
     #[test]
@@ -2420,5 +2516,35 @@ mod tests {
             shown.contains("\"Bass\"") && shown.contains("120.0"),
             "{shown}"
         );
+    }
+
+    /// 音の終わりが切れるクリップは、コマンドの結果と `show` に出る。鳴りきるようにすれば、出ない。
+    #[test]
+    fn the_answer_names_the_clips_whose_sound_is_cut() {
+        let directory = std::env::temp_dir().join(format!("aoto-cli-cut-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&directory);
+        std::fs::create_dir_all(&directory).expect("directory");
+        let project = directory.join("song.aoto");
+        let aoto = |args: &[&str]| {
+            let named = ["aoto", "--project", project.to_str().expect("path")];
+            let cli = Cli::try_parse_from(named.into_iter().chain(args.iter().copied()));
+            let answer = run(&cli.expect("parse")).expect("ok");
+            serde_json::from_str::<serde_json::Value>(&answer).expect("json")["cut_clips"].clone()
+        };
+        let content = aoto_core::Identity::from_digest(1 << 20, [1; 32]).token();
+        aoto(&["asset-add", "a.wav", &content, "1", "48000", "24240"]);
+        aoto(&["audio-track-add", "L"]);
+        aoto(&["scene-add", "A"]);
+        // 1.01 拍: 1 拍に切り捨てる。
+        let cut = aoto(&["clip-set-audio", "1", "1", "1"]);
+        assert_eq!(cut[0]["length_beats"], 1.0);
+        assert_eq!(cut[0]["sound_beats"], 1.01);
+        assert_eq!(aoto(&["show"]), cut);
+        assert!(aoto(&["clip-set-length", "1", "1", "2"]).is_null());
+        assert!(
+            aoto(&["tempo-set", "240"]).is_array(),
+            "速くすれば、また切れる"
+        );
+        let _ = std::fs::remove_dir_all(&directory);
     }
 }

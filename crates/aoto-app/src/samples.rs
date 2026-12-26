@@ -1,7 +1,7 @@
-//! サンプラーが鳴らす音の読み込み。依頼ではない: いまの文書が要るものを見て、`App` が自分で始める。
+//! サンプラーとオーディオクリップが鳴らす音の読み込み。依頼ではない: いまの文書が要るものを見て、`App` が自分で始める。
 //!
 //! ```text
-//! 依頼が通る ─▶ 要るもの (サンプラーのトラックの順) のうち、まだないものを 1 つ選ぶ ─▶ Load (長い。App の外)
+//! 依頼が通る ─▶ 要るもの (トラックの順。中はシーンの順) のうち、まだないものを 1 つ選ぶ ─▶ Load (長い。App の外)
 //!     ▲                                                                              │
 //!     └──────────── App::execute(Loaded): 置き場に入れ、鳴らす側へ渡す (短い) ◀───────┘
 //! ```
@@ -16,7 +16,7 @@
 //!
 //! # 大きさの上限
 //!
-//! いま要る音は、合わせて上限 (アプリでは [`SAMPLE_BUDGET_BYTES`]) まで。トラックの順に入るだけ入れ、入らないものは読まずに
+//! いま要る音 (起動していないクリップの音も: 起動したら、その場で鳴るように) は、合わせて上限 (アプリでは [`SAMPLE_BUDGET_BYTES`]) まで。トラックの順に入るだけ入れ、入らないものは読まずに
 //! `over_budget` と言う。大きさは台帳の値から決めるので、読めた順にも、読めなかった音があるかにもよらず、書き出しと同じ答えになる
 //! (台帳の値が実物と違う参照の音は、読み込まれない)。
 //!
@@ -136,7 +136,7 @@ pub(crate) struct Library {
 /// サンプラーが使っている音。トラックの順で、同じ音は 1 度だけ。
 fn needed(project: &Project) -> Vec<&AssetSource> {
     let mut seen = BTreeSet::new();
-    let used = project.tracks.iter().filter_map(aoto_core::Track::sample);
+    let used = project.tracks.iter().flat_map(aoto_core::Track::sounds);
     let assets = used.filter_map(|id| project.assets.iter().find(|asset| asset.id == id));
     assets
         .map(|asset| &asset.source)
@@ -180,7 +180,7 @@ fn states(
     let used: BTreeSet<_> = project
         .tracks
         .iter()
-        .filter_map(aoto_core::Track::sample)
+        .flat_map(aoto_core::Track::sounds)
         .collect();
     let assets = project.assets.iter();
     assets
@@ -347,7 +347,11 @@ impl Library {
         failed.is_none_or(|failed| failed.may_pass(&self.shelf, place))
     }
 
-    fn fail(&mut self, key: SoundKey, why: Unloaded, place: Place) {
+    /// `place` は、読みはじめたときの見え方。そのあとで消えたのなら、覚えるのは「ない」: 戻ってきたときに、変わったと分かる。
+    fn fail(&mut self, key: SoundKey, why: Unloaded, mut place: Place) {
+        if why == Unloaded::Missing {
+            place.seen = AssetCheck::Missing;
+        }
         let held = (why == Unloaded::NoMemory).then(|| self.shelf.bytes());
         self.failed.insert(key, Failed { why, place, held });
     }
@@ -403,7 +407,7 @@ impl Gathered {
     }
 }
 
-/// `project` のサンプラーが鳴らす音を、音声ファイルのフォルダ `folder` ([`aoto_ipc::View::asset_folder`]) からすべて読む。
+/// `project` のサンプラーとオーディオクリップが鳴らす音を、音声ファイルのフォルダ `folder` ([`aoto_ipc::View::asset_folder`]) からすべて読む。
 /// 上限 `budget` と、読めないときの扱いは、アプリと同じ。読み終わるまで返らない。
 #[must_use]
 pub fn gather(project: &Project, folder: Option<&Path>, budget: u64) -> Gathered {

@@ -109,7 +109,8 @@ fn assert_routed(project: &Project) {
             assert!(role(key).is_some(), "鍵のトラックがありません");
         }
         if track.role != TrackRole::Track {
-            assert!(track.clips.is_empty() && !track.strip.armed);
+            assert!(!track.strip.armed);
+            assert!(track.role.has_clips() || track.clips.is_empty());
             assert!(track.devices.len() <= MAX_EFFECTS_PER_TRACK);
         }
     }
@@ -339,6 +340,7 @@ fn the_limits_are_refused_at_exactly_one_more() {
 fn assert_refused_adds_agree(s: &Session) -> Vec<TrackRole> {
     let adds = [
         (TrackRole::Track, Command::TrackAdd { name: name() }),
+        (TrackRole::Audio, Command::AudioTrackAdd { name: name() }),
         (TrackRole::Return, Command::ReturnAdd { name: name() }),
         (TrackRole::Group, Command::GroupAdd { name: name() }),
     ];
@@ -368,7 +370,12 @@ fn the_refused_adds_are_the_ones_the_commands_refuse_with_the_same_words() {
     }
     assert_eq!(
         assert_refused_adds_agree(&s),
-        [TrackRole::Track, TrackRole::Return, TrackRole::Group]
+        [
+            TrackRole::Track,
+            TrackRole::Audio,
+            TrackRole::Return,
+            TrackRole::Group
+        ]
     );
 }
 

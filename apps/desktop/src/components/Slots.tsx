@@ -1,7 +1,7 @@
 import { useRef } from "react";
 import type { Action } from "../logic/action";
-import { tooltipOf } from "../logic/keyHelp";
-import { clipTitle, phaseOf, slotClasses } from "../logic/launch";
+import { hasClips } from "../logic/clips";
+import { clipTitle, emptyTitle, phaseOf, slotClasses } from "../logic/launch";
 import { mapSlot } from "../logic/mapTargets";
 import type { Feed } from "../logic/routing";
 import { clipClick, creatable, createClip, isSelected, slotsOf, type Slot } from "../logic/slots";
@@ -30,17 +30,13 @@ const PHASES: Readonly<Record<SlotPhase, { mark: string; words: string }>> = {
   stopping: { mark: "■", words: "次の境界で止まる" },
 };
 
-/** 空のスロットの説明。止めるのは 1 度押すだけ、作るのはダブルクリックかキー (同じ押し方にしない)。 */
-const emptyTitle = (active: readonly SlotState[]) =>
-  active.length > 0 ? "クリックで停止 (次の境界で。もう一度でいますぐ)" : tooltipOf("clip_create");
-
 /** 1 トラックのクリップのスロット。リターンとグループなら、スロットの代わりに、ここへ来る音。 */
 export function Slots({ track, scenes, feeds, active, moving, selected, run, select }: Props) {
   /** 1 打めから何も鳴っていなかった、空のスロット。 */
   const idle = useRef<SceneId | null>(null);
   return (
     <div className="slots">
-      {track.role !== "track" && <Feeds bus={track} feeds={feeds} />}
+      {!hasClips(track) && <Feeds bus={track} feeds={feeds} />}
       {slotsOf(track, scenes).map((slot) => {
         const { scene, clip } = slot;
         const phase = phaseOf(active, clip);
@@ -54,7 +50,7 @@ export function Slots({ track, scenes, feeds, active, moving, selected, run, sel
             key={scene.id}
             className={`clip${clip ? "" : " empty"}${state}${selectedHere ? " selected" : ""}`}
             aria-label={`${track.name} シーン${slot.number} ${clip?.name ?? "空"}`}
-            title={clip ? clipTitle(track, clip, words) : emptyTitle(active)}
+            title={clip ? clipTitle(track, clip, words) : emptyTitle(track, active)}
             onClick={({ detail }) => {
               idle.current = creatable(idle.current, slot, active, detail);
               const click = clipClick(track, slot, active);

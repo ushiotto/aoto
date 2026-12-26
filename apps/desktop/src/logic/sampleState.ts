@@ -32,7 +32,7 @@ const NOTES: Readonly<Record<SampleStatus, (state: SampleState) => SampleNote | 
     stuck("ファイルを読めないので、鳴りません。アクセス権などを直したあとで、確かめ直してください", "verify", "locate"),
   over_budget: ({ bytes }) =>
     stuck(
-      `使っている音の合計が上限を超えるので、鳴りません (この音は ${formatBytes(bytes)})。ほかのサンプラーの音を外すか、短い音を選んでください`,
+      `使っている音の合計が上限を超えるので、鳴りません (この音は ${formatBytes(bytes)})。ほかのサンプラーやクリップの音を外すか、短い音を選んでください`,
       "choose",
     ),
   no_memory: ({ bytes }) =>

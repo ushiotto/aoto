@@ -46,6 +46,14 @@ test("returns have no clips and cannot be armed", () => {
   expect(names).toContain("track_mute/id:20");
 });
 
+test("audio tracks launch and stop their clips, but have nothing to arm", () => {
+  const audio = { ...track({ clips: [null, null] }), role: "audio" as const };
+  const names = Array.from(mappables(project({ tracks: [audio] })).keys());
+  expect(names).toContain("clip_launch/id:10/id:2");
+  expect(names).toContain("track_stop/id:10");
+  expect(names).not.toContain("track_arm/id:10");
+});
+
 test("only what has no part on the screen is offered by name", () => {
   expect(unseenTargets(SONG).map(([name]) => name)).toEqual(["play_stop", "track_stop/id:10"]);
 });

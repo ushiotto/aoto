@@ -1873,6 +1873,136 @@
     "request": {
       "op": "dispatch",
       "command": {
+        "type": "audio_track_add",
+        "name": "Loops"
+      }
+    },
+    "line": "aoto --live audio-track-add Loops"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "clip_set_audio",
+        "track": {
+          "id": 7
+        },
+        "scene": {
+          "id": 9
+        },
+        "asset": {
+          "id": 40
+        },
+        "name": null
+      }
+    },
+    "line": "aoto --live clip-set-audio id:7 id:9 id:40"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "clip_set_audio",
+        "track": 1,
+        "scene": 2,
+        "asset": 3,
+        "name": "-Break 1"
+      }
+    },
+    "line": "aoto --live clip-set-audio 1 2 3 -- '-Break 1'"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "clip_set_region",
+        "track": {
+          "id": 7
+        },
+        "scene": {
+          "clip": 9
+        },
+        "start": 0,
+        "end": 48000
+      }
+    },
+    "line": "aoto --live clip-set-region id:7 clip:9 0 48000"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "clip_set_start",
+        "track": 1,
+        "scene": {
+          "clip": 9
+        },
+        "frame": 1200
+      }
+    },
+    "line": "aoto --live clip-set-start 1 clip:9 1200"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "clip_set_loop",
+        "track": 1,
+        "scene": 2,
+        "start": 100,
+        "end": 24000
+      }
+    },
+    "line": "aoto --live clip-set-loop 1 2 100 24000"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "clip_set_loop_enabled",
+        "track": 1,
+        "scene": {
+          "clip": 9
+        },
+        "enabled": true
+      }
+    },
+    "line": "aoto --live clip-set-loop-enabled 1 clip:9 true"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "clip_set_sound",
+        "track": {
+          "id": 7
+        },
+        "scene": {
+          "clip": 9
+        },
+        "param": "transpose",
+        "value": -12.5
+      }
+    },
+    "line": "aoto --live clip-set-sound id:7 clip:9 transpose -- -12.5"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "clip_set_sound",
+        "track": 1,
+        "scene": 2,
+        "param": "fade_in_ms",
+        "value": 3.5
+      }
+    },
+    "line": "aoto --live clip-set-sound 1 2 fade_in_ms 3.5"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
         "type": "time_signature_set",
         "numerator": 7,
         "denominator": 8
@@ -3559,6 +3689,154 @@
       "expected_revision": 12
     },
     "line": "aoto --live follow-set-seed 7 --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "audio_track_add",
+        "name": "Loops"
+      },
+      "expected_document": "9f3c2a1b00e4d571.2",
+      "expected_revision": 12
+    },
+    "line": "aoto --live audio-track-add Loops --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "clip_set_audio",
+        "track": {
+          "id": 7
+        },
+        "scene": {
+          "id": 9
+        },
+        "asset": {
+          "id": 40
+        },
+        "name": null
+      },
+      "expected_document": "9f3c2a1b00e4d571.2",
+      "expected_revision": 12
+    },
+    "line": "aoto --live clip-set-audio id:7 id:9 id:40 --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "clip_set_audio",
+        "track": 1,
+        "scene": 2,
+        "asset": 3,
+        "name": "-Break 1"
+      },
+      "expected_document": "9f3c2a1b00e4d571.2",
+      "expected_revision": 12
+    },
+    "line": "aoto --live clip-set-audio 1 2 3 --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12 -- '-Break 1'"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "clip_set_region",
+        "track": {
+          "id": 7
+        },
+        "scene": {
+          "clip": 9
+        },
+        "start": 0,
+        "end": 48000
+      },
+      "expected_document": "9f3c2a1b00e4d571.2",
+      "expected_revision": 12
+    },
+    "line": "aoto --live clip-set-region id:7 clip:9 0 48000 --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "clip_set_start",
+        "track": 1,
+        "scene": {
+          "clip": 9
+        },
+        "frame": 1200
+      },
+      "expected_document": "9f3c2a1b00e4d571.2",
+      "expected_revision": 12
+    },
+    "line": "aoto --live clip-set-start 1 clip:9 1200 --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "clip_set_loop",
+        "track": 1,
+        "scene": 2,
+        "start": 100,
+        "end": 24000
+      },
+      "expected_document": "9f3c2a1b00e4d571.2",
+      "expected_revision": 12
+    },
+    "line": "aoto --live clip-set-loop 1 2 100 24000 --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "clip_set_loop_enabled",
+        "track": 1,
+        "scene": {
+          "clip": 9
+        },
+        "enabled": true
+      },
+      "expected_document": "9f3c2a1b00e4d571.2",
+      "expected_revision": 12
+    },
+    "line": "aoto --live clip-set-loop-enabled 1 clip:9 true --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "clip_set_sound",
+        "track": {
+          "id": 7
+        },
+        "scene": {
+          "clip": 9
+        },
+        "param": "transpose",
+        "value": -12.5
+      },
+      "expected_document": "9f3c2a1b00e4d571.2",
+      "expected_revision": 12
+    },
+    "line": "aoto --live clip-set-sound id:7 clip:9 transpose --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12 -- -12.5"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "clip_set_sound",
+        "track": 1,
+        "scene": 2,
+        "param": "fade_in_ms",
+        "value": 3.5
+      },
+      "expected_document": "9f3c2a1b00e4d571.2",
+      "expected_revision": 12
+    },
+    "line": "aoto --live clip-set-sound 1 2 fade_in_ms 3.5 --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12"
   },
   {
     "request": {

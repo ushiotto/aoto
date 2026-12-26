@@ -12,3 +12,20 @@ export function audioWords({ device, sample_rate: rate, buffer, pair }: AudioCha
     ...(pair === undefined ? [] : ["--channels", pair]),
   ];
 }
+
+/**
+ * 引数 1 つを CLI の書き方にする。対象を ID で指す `{ id }` / `{ clip }` は `id:17` / `clip:17`、
+ * 小節・拍・tick で書いた位置 `{ bar, beat, tick }` は `3:2:120`、フォローアクションですること `{ type }` はその名前
+ * (クリップの名指しは、そのクリップの指し方)、ほかはそのまま。
+ */
+export function argument(value: unknown): string {
+  if (typeof value === "object" && value !== null) {
+    if ("type" in value) return "clip" in value ? argument(value.clip) : String(value.type);
+    if ("id" in value) return `id:${String(value.id)}`;
+    if ("clip" in value) return `clip:${String(value.clip)}`;
+    if ("bar" in value && "beat" in value && "tick" in value) {
+      return `${String(value.bar)}:${String(value.beat)}:${String(value.tick)}`;
+    }
+  }
+  return String(value);
+}

@@ -30,9 +30,9 @@ fn refusal(text: &str) -> String {
 
 const MASTER: &str = "/payload/project/master";
 
-/// 版 16 の見本は、版の番号と、マスターの空のチェーンのほかは何も変わらずに版 17 になる。
+/// 版 17 の見本は、版の番号と、マスターの空のチェーンのほかは何も変わらずに版 18 になる。
 #[test]
-fn a_version_16_file_only_gains_an_empty_chain_on_the_master() {
+fn a_version_17_file_only_gains_an_empty_chain_on_the_master() {
     for name in [
         "early",
         "history",
@@ -47,25 +47,26 @@ fn a_version_16_file_only_gains_an_empty_chain_on_the_master() {
         "echoes",
         "dynamics",
         "mapping",
+        "clips",
     ] {
-        let old = fixture(&format!("v16-{name}.aoto"));
-        let new = fixture(&format!("v17-{name}.aoto"));
+        let old = fixture(&format!("v17-{name}.aoto"));
+        let new = fixture(&format!("v18-{name}.aoto"));
         let mut expected: Value = serde_json::from_str(&old).expect("json");
-        expected["version"] = json!(17);
+        expected["version"] = json!(18);
         expected["payload"]["project"]["master"]["devices"] = json!([]);
         assert_eq!(expected, serde_json::from_str::<Value>(&new).expect("json"));
         assert_eq!(
-            decode(&old).expect("16"),
-            decode(&new).expect("17"),
+            decode(&old).expect("17"),
+            decode(&new).expect("18"),
             "{name}"
         );
     }
 }
 
 #[test]
-fn a_version_16_file_that_already_holds_a_device_on_the_master_is_refused() {
-    let current = fixture("v17-master.aoto");
-    let relabelled = |text: &str| edited(text, "/version", |version| *version = json!(16));
+fn a_version_17_file_that_already_holds_a_device_on_the_master_is_refused() {
+    let current = fixture("v18-master.aoto");
+    let relabelled = |text: &str| edited(text, "/version", |version| *version = json!(17));
     assert!(refusal(&relabelled(&current)).contains("/project/master/devices"));
     // いまのチェーンがなくても、割り当てか履歴がマスターのデバイスを指していれば同じ。
     let gone = edited(&current, MASTER, |master| {
@@ -86,7 +87,7 @@ fn a_version_16_file_that_already_holds_a_device_on_the_master_is_refused() {
 /// 見本は、開いて保存すると同じになり、履歴の端まで行って戻っても同じ状態になる。
 #[test]
 fn the_devices_on_the_master_and_their_history_survive_the_file() {
-    let mut session: Session = decode(&fixture("v17-master.aoto")).expect("decode");
+    let mut session: Session = decode(&fixture("v18-master.aoto")).expect("decode");
     let again = decode(&encode(&session).expect("encode")).expect("decode again");
     assert_eq!(session, again);
     let project = session.project().clone();
@@ -124,7 +125,7 @@ fn the_devices_on_the_master_and_their_history_survive_the_file() {
 /// 手で書き換えたファイルの、コマンドでは作れないマスターは断る。
 #[test]
 fn a_file_with_an_impossible_master_is_refused() {
-    let text = fixture("v17-master.aoto");
+    let text = fixture("v18-master.aoto");
     let at = |place: &str| format!("{MASTER}/devices{place}");
     // 範囲の外の値、使われている ID、まだ配っていない ID、鍵の相手。
     let file: Value = serde_json::from_str(&text).expect("json");
@@ -171,7 +172,7 @@ fn a_file_with_an_impossible_master_is_refused() {
     assert_ne!(refusal(&gone), "");
 }
 
-/// 版 16 と書いたファイルの Redo に、`"master"` を別の綴りで隠しても、開かない。
+/// 版 17 と書いたファイルの Redo に、`"master"` を別の綴りで隠しても、開かない。
 #[test]
 fn a_change_of_the_master_cannot_hide_behind_another_spelling() {
     let mut session = Session::default();
@@ -183,7 +184,7 @@ fn a_change_of_the_master_cannot_hide_behind_another_spelling() {
     session.dispatch(&limiter).expect("insert");
     session.dispatch(&Command::Undo).expect("undo");
     let text = encode(&session).expect("encode");
-    let old = edited(&text, "/version", |version| *version = json!(16));
+    let old = edited(&text, "/version", |version| *version = json!(17));
     let old = edited(&old, MASTER, |master| {
         master.as_object_mut().expect("object").remove("devices");
     });

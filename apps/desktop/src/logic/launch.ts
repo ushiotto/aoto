@@ -13,7 +13,9 @@ import type {
   View,
 } from "../types";
 import type { ScreenCommand } from "./action";
+import { takesNotes } from "./clips";
 import { followWords } from "./follow";
+import { tooltipOf } from "./keyHelp";
 import type { ClipTarget } from "./rollDrag";
 
 /** 起動が待つ境界の、画面での名前。 */
@@ -105,3 +107,11 @@ export function clipProgress(beats: number, origin: number, length: number): num
 
 /** 割合を、CSS の % にする (小数 1 桁に切り捨てる。0.1 % 動くまでは、描き直さない)。 */
 export const percent = (progress: number): string => `${(Math.floor(progress * 1000) / 10).toFixed(1)}%`;
+
+/** 空のスロットの説明。止めるのは 1 度押すだけ、作るのはダブルクリックかキー (同じ押し方にしない)。 */
+export function emptyTitle(track: Track, active: readonly SlotState[]): string {
+  if (active.length > 0) return "クリックで停止 (次の境界で。もう一度でいますぐ)";
+  return takesNotes(track)
+    ? tooltipOf("clip_create")
+    : "空のスロット (音声ファイルは、CLI の clip-set-audio で置けます)";
+}

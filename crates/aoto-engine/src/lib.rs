@@ -321,7 +321,7 @@ impl Slots {
                 clip.under_way(position, next, limit, index_reads, |index, note, on| {
                     let since = origin.after(Beats::from_ticks(on));
                     let age = timeline.frames_since_tick(since, frame);
-                    pool.resume(index, note, on, &track.source, tuning, age);
+                    pool.resume(index, note, on, clip.source(&track.source), tuning, age);
                 });
             }
         }
@@ -1025,7 +1025,7 @@ impl Engine {
                         done: 0,
                         lived: 0,
                         clip,
-                        source: &track.source,
+                        source: clip.map_or(&track.source, |clip| clip.source(&track.source)),
                         tuning: &self.tuning,
                         burst: self.burst,
                         events: 0,
