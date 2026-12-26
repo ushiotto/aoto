@@ -158,8 +158,8 @@ test("a move that waited while the target was filled is not sent, and says so", 
   // CLI が埋めたことを、画面はまだ知らない: 依頼は古い前提で断られる。
   external({ revision: 1, project: song([RIFF, null], [other, null]) }, { op: "show" }, false);
   release(grabbed);
-  await settled();
-  expect(slot("Drums シーン1").textContent).toContain("Other");
+  // 断られて、読み直して、描く: 往復が 2 つあるので、出るまで待つ。
+  expect(await screen.findByRole("button", { name: /^Drums シーン1 Other/u })).toBeDefined();
   expect(slot("Bass シーン1").textContent).toContain("Riff");
   expect(slot("Drums シーン1").classList.contains("selected")).toBe(false);
 });
