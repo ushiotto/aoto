@@ -769,7 +769,7 @@ fn the_corners_that_random_deeds_rarely_reach() {
             vec![(
                 1,
                 pan,
-                vec![(0, 0.0, true), (1, 1.0, true), (9_000, 0.0, true)],
+                vec![(0, 0.0, true), (1, 0.25, true), (9_000, 0.0, true)],
             )],
             vec![(0, Deed::Length(1, 0.3))],
         ),
@@ -938,24 +938,57 @@ fn a_longer_history_keeps_what_was_written() {
 /// 線がまだ 1 つもないあいだに音の遅れが変わっても、読むところは、音と一緒に移っている途中にいる。
 #[test]
 fn a_reading_moves_with_the_sound_before_there_is_a_line() {
-    let mut own = Played::new("track_mix/pan", "0:1");
-    let clear = Command::EnvelopeClear {
-        track: 1.into(),
-        scene: 1.into(),
-        target: target("track_mix/pan"),
+    let limiter = |track: usize, position| Command::DeviceInsert {
+        track: track.into(),
+        position,
+        kind: DeviceKind::Limiter,
     };
-    own.edit(&clear);
-    own.hear(1_000);
-    delay_the_rest(&mut own);
-    own.hear(100);
-    own.edit(&set(1, "track_mix/pan", "0:1"));
-    let heard = own.hear(1_400);
-    // 線は、前の遅れ (182) で届くとすぐに効き始める。1,008 フレーム待って音が移ると、線を足すより前の音に戻る。
+    // リターンが遅れると、ほかのトラックの出力がそれを待つ。トラック 2 が遅れると、同じリターンへ送るセンドがそれを待つ
+    // (トラック 2 には、もうリミッターが 1 つある)。
     let late = SATURATED + LOOKAHEAD;
-    let first = heard.iter().position(|value| *value > 0.0);
-    assert_eq!(first, Some(late));
-    let leaves = heard.windows(2).position(|pair| pair[1] < pair[0]);
-    assert_eq!(leaves, Some(14 * LOOKAHEAD - 100 - 1));
+    for (to, line, others, waits) in [
+        (
+            "track_mix/pan",
+            "0:1",
+            vec![limiter(3, 1); 14],
+            14 * LOOKAHEAD,
+        ),
+        (
+            "send_level/3",
+            "0:6",
+            vec![limiter(2, 2); 9],
+            10 * LOOKAHEAD - late,
+        ),
+    ] {
+        let mut own = Played::new(to, line);
+        run(
+            &mut own.session,
+            &[
+                Command::EnvelopeClear {
+                    track: 1.into(),
+                    scene: 1.into(),
+                    target: target(to),
+                },
+                Command::SendSet {
+                    track: 2.into(),
+                    to: 3.into(),
+                    level_db: -6.0,
+                },
+            ],
+        );
+        own.plan = plan(&own.session);
+        let stored = own.hear(1_000)[999];
+        run(&mut own.session, &others);
+        own.plan = plan(&own.session);
+        own.hear(100);
+        own.edit(&set(1, to, line));
+        let heard = own.hear(1_400);
+        // 線は、前の遅れで届くとすぐに効き始める。音が移ると、線を足すより前の音に戻る。
+        let first = heard.iter().position(|value| *value > stored);
+        assert_eq!(first, Some(late), "{to}");
+        let leaves = heard.windows(2).position(|pair| pair[1] < pair[0]);
+        assert_eq!(leaves, Some(waits - 100 - 1), "{to}");
+    }
 }
 
 /// 鳴っているあいだに挿したデバイスには、もう音が届いている: 線は、遅れて届いた音の拍から始まる。
