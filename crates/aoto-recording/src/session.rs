@@ -247,7 +247,7 @@ impl OutputSide {
         self.sender.send(Cue::Edge(edge));
     }
 
-    /// 送るものを、全部送り終えたか。真なら、コールバックは手放してよい。
+    /// 送るものを、全部送り終えたか。このあとの点は送らない。
     #[must_use]
     pub const fn is_done(&self) -> bool {
         self.done
@@ -331,9 +331,7 @@ impl<S: Sink> Tape<S> {
             self.recorder
                 .output_ended(&mut self.cues, TakeEnd::OutputLost);
         }
-        // 何も届いていないうちに切り離されたら、待つ音はない。
-        let unopened = cut.is_some() && self.line.stage() == Stage::Opening;
-        if input_closed || gave_up || never_came || unopened {
+        if input_closed || gave_up || never_came {
             self.recorder.input_ended();
         }
         let state = self.recorder.step(&mut self.cues);
