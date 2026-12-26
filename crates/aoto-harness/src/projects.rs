@@ -5,10 +5,10 @@ use std::cell::Cell;
 use std::io::{BufReader, Read};
 
 use aoto_core::{
-    BandSwitch, Command, CommandError, DelayMode, DelaySync, Detector, DeviceKind, DeviceSettings,
-    Distortion, Filter, FollowDeed, FollowUnit, Instrument, InvalidProject, LaunchQuantize,
-    ParamId, ParamValue, SampleMode, SatShape, Session, MAX_DEVICES_PER_TRACK, MAX_GROUP_DEPTH,
-    MAX_NOTES_PER_CLIP, MAX_RETURNS, MAX_TRACKS,
+    ArpStyle, BandSwitch, Command, CommandError, DelayMode, DelaySync, Detector, DeviceKind,
+    DeviceSettings, Distortion, Filter, FollowDeed, FollowUnit, Instrument, InvalidProject,
+    LaunchQuantize, ParamId, ParamValue, SampleMode, SatShape, ScaleRoot, ScaleType, Session,
+    MAX_DEVICES_PER_TRACK, MAX_GROUP_DEPTH, MAX_NOTES_PER_CLIP, MAX_RETURNS, MAX_TRACKS,
 };
 use aoto_engine::plan::Crowded;
 
@@ -138,6 +138,7 @@ pub fn golden() -> Result<Vec<(&'static str, Session)>, BuildError> {
         ("demo_eq_saturator", equalized_and_saturated()?),
         ("demo_delay_reverb", echoing()?),
         ("demo_compressor_limiter", ducked()?),
+        ("demo_note_devices", arpeggiated()?),
         ("sampler_riff", sampled()?),
     ])
 }
@@ -194,6 +195,44 @@ fn equalized_and_saturated() -> Result<Session, BuildError> {
         device: 3.into(),
         bypassed: true,
     });
+    session(Session::demo(), &commands)
+}
+
+/// デモのドロップの、キックのほかのトラックに、ノートを加工するデバイスを挿したもの: くじのアルペジオを A マイナーへそろえる・
+/// 和音を足す・足した和音を 2 オクターブ上って下りる。
+fn arpeggiated() -> Result<Session, BuildError> {
+    let insert = |track: usize, position, kind| Command::DeviceInsert {
+        track: track.into(),
+        position,
+        kind,
+    };
+    let set = |track: usize, device: usize, param, value: ParamValue| Command::DeviceSetParam {
+        track: track.into(),
+        device: device.into(),
+        param,
+        value,
+    };
+    let commands = [
+        Command::SceneLaunch { scene: 3.into() },
+        insert(2, 1, DeviceKind::Arpeggiator),
+        set(2, 1, ParamId::ArpStyle, ArpStyle::Random.into()),
+        set(2, 1, ParamId::ArpOctaves, 3.0.into()),
+        set(2, 1, ParamId::ArpSeed, 24.0.into()),
+        insert(2, 2, DeviceKind::Scale),
+        set(2, 2, ParamId::ScaleRoot, ScaleRoot::A.into()),
+        set(2, 2, ParamId::ScaleType, ScaleType::Minor.into()),
+        insert(3, 1, DeviceKind::Chord),
+        set(3, 1, ParamId::Chord1, 7.0.into()),
+        set(3, 1, ParamId::Chord1Vel, 0.5.into()),
+        insert(4, 1, DeviceKind::Chord),
+        set(4, 1, ParamId::Chord1, 3.0.into()),
+        set(4, 1, ParamId::Chord2, 7.0.into()),
+        insert(4, 2, DeviceKind::Arpeggiator),
+        set(4, 2, ParamId::ArpRate, DelaySync::SixteenthTriplet.into()),
+        set(4, 2, ParamId::ArpStyle, ArpStyle::UpDown.into()),
+        set(4, 2, ParamId::ArpOctaves, 2.0.into()),
+        set(4, 2, ParamId::ArpHold, BandSwitch::Enabled.into()),
+    ];
     session(Session::demo(), &commands)
 }
 
@@ -923,6 +962,60 @@ pub fn equalizers_moved(session: &Session) -> Result<Session, BuildError> {
         }
     }
     self::session(session.clone(), &commands)
+}
+
+/// `busy` の、すべてのトラックに、6 つの音を足すコードと、いちばん速い (32 分 3 連) アルペジエーターを挿したもの。
+/// どのステップでも、押さえている音のすべてを鳴らし直す。
+fn arpeggiated_everywhere(busy: Session) -> Result<Session, BuildError> {
+    let mut commands = Vec::new();
+    for track in 1..=busy.project().tracks.len() {
+        let insert = |position, kind| Command::DeviceInsert {
+            track: track.into(),
+            position,
+            kind,
+        };
+        let set = |device: usize, param, value: ParamValue| Command::DeviceSetParam {
+            track: track.into(),
+            device: device.into(),
+            param,
+            value,
+        };
+        commands.extend([
+            insert(1, DeviceKind::Chord),
+            set(1, ParamId::Chord1, 3.0.into()),
+            set(1, ParamId::Chord2, 7.0.into()),
+            set(1, ParamId::Chord3, 12.0.into()),
+            set(1, ParamId::Chord4, 15.0.into()),
+            set(1, ParamId::Chord5, 19.0.into()),
+            set(1, ParamId::Chord6, 24.0.into()),
+            insert(2, DeviceKind::Arpeggiator),
+            set(2, ParamId::ArpRate, DelaySync::ThirtySecondTriplet.into()),
+            set(2, ParamId::ArpStyle, ArpStyle::Chord.into()),
+            set(2, ParamId::ArpOctaves, 4.0.into()),
+        ]);
+    }
+    session(busy, &commands)
+}
+
+/// 曲として作りうる重い状態 ([`all_tracks_busy`]) に、コードといちばん速いアルペジエーター。
+///
+/// # Errors
+///
+/// 値の範囲が変わって、この状態がコマンドでは作れなくなったとき。
+pub fn all_tracks_arpeggiated() -> Result<Session, BuildError> {
+    arpeggiated_everywhere(all_tracks_busy()?)
+}
+
+/// コマンドが許すいちばん重い状態 ([`all_notes_sounding`]) に、コードといちばん速いアルペジエーターを挿し、テンポも上限にしたもの。
+///
+/// # Errors
+///
+/// 値の範囲が変わって、この状態がコマンドでは作れなくなったとき。
+pub fn all_notes_arpeggiated() -> Result<Session, BuildError> {
+    let fast = Command::TempoSet {
+        bpm: aoto_core::MAX_BPM,
+    };
+    session(arpeggiated_everywhere(all_notes_sounding()?)?, &[fast])
 }
 
 /// `session` ([`all_strips_keyed`]) の、すべてのトラックの先頭のコンプレッサーのしきい値を動かしたもの。2 つの計画を交互に

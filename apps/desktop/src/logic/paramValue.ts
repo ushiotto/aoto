@@ -17,6 +17,7 @@ const UNITS: Readonly<Record<Unit, string>> = {
   ms: "ms",
   cents: "cent",
   seconds: "s",
+  semitones: "st",
   none: "",
 };
 

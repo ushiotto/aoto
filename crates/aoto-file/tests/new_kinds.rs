@@ -1,4 +1,5 @@
-//! デバイスの種類が増えた版 (8: EQ とサチュレーター、14: ディレイとリバーブ、15: コンプレッサーとリミッター) と、その前の版のファイルの関係。
+//! デバイスの種類が増えた版 (8: EQ とサチュレーター、14: ディレイとリバーブ、15: コンプレッサーとリミッター、
+//! 17: スケールとコードとアルペジエーター) と、その前の版のファイルの関係。
 
 #![cfg(test)]
 
@@ -10,6 +11,7 @@ const V8: &str = include_str!("fixtures/v8-devices.aoto");
 const V13: &str = include_str!("fixtures/v13-history.aoto");
 const V14: &str = include_str!("fixtures/v14-echoes.aoto");
 const V15: &str = include_str!("fixtures/v15-dynamics.aoto");
+const V17: &str = include_str!("fixtures/v17-notes.aoto");
 
 fn json_of(text: &str) -> Value {
     serde_json::from_str(text).expect("json")
@@ -90,6 +92,79 @@ fn a_version_14_file_is_a_version_15_file_as_it_is() {
     }
 }
 
+/// 版 16 の見本も (割り当てを使うものも)、版の番号のほかは何も変わらずに版 17 になる。
+#[test]
+fn a_version_16_file_is_a_version_17_file_as_it_is() {
+    for (old, new) in [
+        (
+            include_str!("fixtures/v16-history.aoto"),
+            include_str!("fixtures/v17-history.aoto"),
+        ),
+        (
+            include_str!("fixtures/v16-dynamics.aoto"),
+            include_str!("fixtures/v17-dynamics.aoto"),
+        ),
+        (
+            include_str!("fixtures/v16-mapping.aoto"),
+            include_str!("fixtures/v17-mapping.aoto"),
+        ),
+        (
+            include_str!("fixtures/v16-routing.aoto"),
+            include_str!("fixtures/v17-routing.aoto"),
+        ),
+    ] {
+        assert_eq!(old.replacen("\"version\":16", "\"version\":17", 1), new);
+        assert_eq!(
+            decode(old).expect("version 16"),
+            decode(new).expect("version 17")
+        );
+    }
+}
+
+/// ノートのデバイスが音源のあとにある・音源より前にエフェクトがある・リターンにあるファイルは、断る。
+#[test]
+fn a_file_whose_chain_is_out_of_order_is_refused() {
+    // ファイルを開くときと同じ 2 段: 読んで、検査する。
+    let open = |file: &Value| {
+        let session = decode(&file.to_string()).expect("the shape is right");
+        aoto_file::validation::validate(&session).map_err(|error| error.to_string())
+    };
+    let refused = |edit: &dyn Fn(&mut Value)| {
+        let mut file = json_of(V17);
+        edit(&mut file["payload"]["project"]["tracks"][0]["devices"]);
+        open(&file).expect_err("chain")
+    };
+    let move_to = |from: usize, to: usize| {
+        move |devices: &mut Value| {
+            let devices = devices.as_array_mut().expect("devices");
+            let device = devices.remove(from);
+            devices.insert(to, device);
+        }
+    };
+    open(&json_of(V17)).expect("the sample itself");
+    // 音源は 4 番め (スケール・コード・アルペジエーターのあと)。
+    for (from, to) in [(0, 3), (2, 7), (4, 3), (7, 0)] {
+        let error = refused(&move_to(from, to));
+        assert!(
+            error.contains("note devices, then the instrument"),
+            "{error}"
+        );
+    }
+
+    // 音源のないリターンには、ノートのデバイスの場所もない。
+    let mut file = json_of(include_str!("fixtures/v17-routing.aoto"));
+    let mut chord = json_of(V17)["payload"]["project"]["tracks"][0]["devices"][0].clone();
+    chord["id"] = file["payload"]["next_id"].clone();
+    file["payload"]["next_id"] = json!(chord["id"].as_u64().expect("next_id") + 1);
+    let tracks = file["payload"]["project"]["tracks"].as_array_mut();
+    let returns = tracks.expect("tracks").iter_mut();
+    let mut returns = returns.filter(|track| track["role"] == "return");
+    let own = &mut returns.next().expect("a return")["devices"];
+    own.as_array_mut().expect("devices").insert(0, chord);
+    let error = open(&file).expect_err("return");
+    assert!(error.contains("no place for a note device"), "{error}");
+}
+
 /// 鍵は、いまのチェーンにも、履歴の書き換え (付ける・替える・外す・トラックを消して外れる) にもあり、読み書きで残る。
 #[test]
 fn the_keys_of_the_compressors_survive_the_file() {
@@ -111,10 +186,17 @@ fn a_file_labelled_with_an_older_version_that_holds_a_new_kind_is_refused_wherev
     refused_wherever_it_is(V14, V13, 13, ["delay", "reverb"]);
     let before = include_str!("fixtures/v14-history.aoto");
     refused_wherever_it_is(V15, before, 14, ["compressor", "limiter"]);
+    let before = include_str!("fixtures/v16-history.aoto");
+    refused_wherever_it_is(V17, before, 16, ["scale", "chord", "arpeggiator"]);
 }
 
 /// `sample` は `kinds` を持つ見本、`before` は版 `version` の見本。
-fn refused_wherever_it_is(sample: &str, before: &str, version: u32, kinds: [&str; 2]) {
+fn refused_wherever_it_is<const N: usize>(
+    sample: &str,
+    before: &str,
+    version: u32,
+    kinds: [&str; N],
+) {
     decode(sample).expect("the sample itself");
     let mut file = json_of(sample);
     file["version"] = json!(version);

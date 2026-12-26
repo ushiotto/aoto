@@ -4,7 +4,7 @@ import { vi } from "vitest";
 import type { Command, Device, Project, Request, View } from "../types";
 import { answering, holdNextAnswer, renderApp, requests, serve } from "./appHarness";
 import { tick } from "./closeHarness";
-import { eqDevice, saturatorDevice } from "./deviceFixtures";
+import { chordDevice, eqDevice, saturatorDevice } from "./deviceFixtures";
 import { project, track, view } from "./fixtures";
 
 /** 音源、歪み、クラッシャー、フィルター、音量、EQ (1006)、サチュレーター (1007)。 */
@@ -49,7 +49,11 @@ function apply(current: Project, command: Command): Project {
             : device,
         );
       case "device_insert":
-        return devices.toSpliced(command.position - 1, 0, saturatorDevice({ id: 2000 }));
+        return devices.toSpliced(
+          command.position - 1,
+          0,
+          command.kind === "chord" ? chordDevice({ id: 2001 }) : saturatorDevice({ id: 2000 }),
+        );
       default:
         return devices;
     }

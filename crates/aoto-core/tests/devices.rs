@@ -12,8 +12,9 @@
 use std::collections::BTreeSet;
 
 use aoto_core::{
-    Catalog, ChainError, Command, CommandError, Device, DeviceKind, DeviceSettings, ParamError,
-    ParamId, ParamValue, Range, Session, LEGACY_CHAIN, MAX_DEVICES_PER_TRACK, MAX_HISTORY_DEVICES,
+    Catalog, ChainError, ChainPart, Command, CommandError, Device, DeviceKind, DeviceSettings,
+    ParamError, ParamId, ParamValue, Range, Session, LEGACY_CHAIN, MAX_DEVICES_PER_TRACK,
+    MAX_HISTORY_DEVICES,
 };
 
 /// 1 トラックだけのセッション。チェーンは、新しいトラックの並び (`LEGACY_CHAIN`)。
@@ -27,14 +28,17 @@ fn one_track() -> Session {
     session
 }
 
-/// 1 トラックだけのセッションと、その中の `kind` のデバイスの番号。新しいトラックにない種類なら、末尾に挿す。
+/// 1 トラックだけのセッションと、その中の `kind` のデバイスの番号。新しいトラックにない種類なら、挿せる位置の端に挿す。
 fn one_track_with(kind: DeviceKind) -> (Session, usize) {
     let mut session = one_track();
     if !LEGACY_CHAIN.contains(&kind) {
         session
             .dispatch(&Command::DeviceInsert {
                 track: 1.into(),
-                position: LEGACY_CHAIN.len() + 1,
+                position: match kind.part() {
+                    ChainPart::Notes => 1,
+                    _ => LEGACY_CHAIN.len() + 1,
+                },
                 kind,
             })
             .expect("insert");

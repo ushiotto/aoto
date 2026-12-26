@@ -174,7 +174,10 @@ impl LatencyFrames {
 #[must_use]
 pub const fn latency(kind: DeviceKind, rate: SampleRate) -> LatencyFrames {
     match kind {
-        DeviceKind::Instrument
+        DeviceKind::Scale
+        | DeviceKind::Chord
+        | DeviceKind::Arpeggiator
+        | DeviceKind::Instrument
         | DeviceKind::Drive
         | DeviceKind::Crush
         | DeviceKind::Filter
@@ -390,7 +393,11 @@ impl Unit {
     /// `kind` のデバイスの、まっさらな状態。計算は、[`Unit::tune`] が作る。確保する (制御側で呼ぶ)。
     fn new(plan: &DevicePlan, tanks: &mut Tanks, rate: SampleRate) -> Self {
         match plan.settings.kind() {
-            DeviceKind::Instrument => Self::Idle,
+            // エフェクトの置き場には来ない ([`aoto_core::ChainPart`])。
+            DeviceKind::Scale
+            | DeviceKind::Chord
+            | DeviceKind::Arpeggiator
+            | DeviceKind::Instrument => Self::Idle,
             DeviceKind::Drive => Self::Drive(None),
             DeviceKind::Crush => Self::Crush {
                 phase: 1.0,
@@ -2733,6 +2740,13 @@ mod tests {
         }
     }
 
+    /// 音を加工するデバイスの種類。
+    fn kind_of_effect() -> impl Strategy<Value = DeviceKind> {
+        let mut kinds = DeviceKind::ALL.to_vec();
+        kinds.retain(|kind| kind.part() == aoto_core::ChainPart::Audio);
+        prop::sample::select(kinds)
+    }
+
     proptest! {
         #![proptest_config(ProptestConfig::with_cases(200))]
 
@@ -2741,7 +2755,7 @@ mod tests {
         #[test]
         fn a_chain_left_in_silence_never_exceeds_what_it_says_it_can_still_reach(
             effects in prop::collection::vec(
-                (0..DeviceKind::ALL.len(), prop::collection::vec(0.0f32..1.0, 19), prop::bool::weighted(0.1)),
+                (kind_of_effect(), prop::collection::vec(0.0f32..1.0, 19), prop::bool::weighted(0.1)),
                 1..5,
             ),
             seed in any::<u64>(),
@@ -2759,7 +2773,7 @@ mod tests {
                     delay: 0,
                     cue: None,
                     bypassed: *bypassed,
-                    ..device(number, DeviceKind::ALL[*kind], picks)
+                    ..device(number, *kind, picks)
                 })
                 .collect();
             let mut rig = Rig::new(rate);
@@ -2785,7 +2799,7 @@ mod tests {
         #[test]
         fn putting_quiet_devices_to_rest_is_inaudible_behind_the_whole_chain(
             effects in prop::collection::vec(
-                (0..DeviceKind::ALL.len(), prop::collection::vec(0.0f32..1.0, 19)),
+                (kind_of_effect(), prop::collection::vec(0.0f32..1.0, 19)),
                 2..6,
             ),
             seed in any::<u64>(),
@@ -2797,7 +2811,7 @@ mod tests {
                 .iter()
                 .zip(1..)
                 .map(|((kind, picks), number)| {
-                    let mut plan = device(number, DeviceKind::ALL[*kind], picks);
+                    let mut plan = device(number, *kind, picks);
                     let _ = plan.settings.set(ParamId::CrushBits, ParamValue::Number(0.0));
                     plan
                 })

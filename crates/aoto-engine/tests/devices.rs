@@ -14,8 +14,8 @@
 #![cfg(test)]
 
 use aoto_core::{
-    BandSwitch, Command, DelaySync, DeviceKind, Filter, Generation, ParamId, ParamValue, Range,
-    SampleRate, Session, SongPosition,
+    BandSwitch, ChainPart, Command, DelaySync, DeviceKind, Filter, Generation, ParamId, ParamValue,
+    Range, SampleRate, Session, SongPosition,
 };
 use aoto_engine::chain::{latency, BYPASS, INAUDIBLE};
 use aoto_engine::plan::{Planner, RenderPlan};
@@ -686,7 +686,7 @@ fn toggling_inserting_and_removing_every_kind_of_device_crossfades_without_a_cli
     let base = playing();
     for kind in DeviceKind::ALL
         .into_iter()
-        .filter(|kind| *kind != DeviceKind::Instrument)
+        .filter(|kind| kind.part() == ChainPart::Audio)
     {
         // 音源と、このデバイスだけのチェーン。
         let mut commands = vec![
@@ -726,7 +726,10 @@ fn toggling_inserting_and_removing_every_kind_of_device_crossfades_without_a_cli
                 set(2, ParamId::ReverbPreDelayMs, 0.0),
                 set(2, ParamId::ReverbMix, 1.0),
             ],
-            DeviceKind::Instrument => Vec::new(),
+            DeviceKind::Instrument
+            | DeviceKind::Scale
+            | DeviceKind::Chord
+            | DeviceKind::Arpeggiator => Vec::new(),
         });
         let on = edited(&base, &commands);
         let off = edited(&on, &[bypass(2, true)]);
@@ -773,7 +776,10 @@ fn toggling_inserting_and_removing_every_kind_of_device_crossfades_without_a_cli
                 | DeviceKind::Crush
                 | DeviceKind::Gain
                 | DeviceKind::Saturator => true,
-                DeviceKind::Instrument
+                DeviceKind::Scale
+                | DeviceKind::Chord
+                | DeviceKind::Arpeggiator
+                | DeviceKind::Instrument
                 | DeviceKind::Filter
                 | DeviceKind::Eq
                 | DeviceKind::Delay
@@ -1207,7 +1213,7 @@ proptest! {
         stopped in prop::option::of(1usize..400),
         seen in any::<bool>(),
     ) {
-        for kind in DeviceKind::ALL.into_iter().filter(|kind| *kind != DeviceKind::Instrument) {
+        for kind in DeviceKind::ALL.into_iter().filter(|kind| kind.part() == ChainPart::Audio) {
             let mut session = playing();
             let last = session.project().tracks[0].devices.len() + 1;
             run(&mut session, &[Command::DeviceInsert { track: 1.into(), kind, position: last }]);

@@ -57,15 +57,15 @@ pub enum Command {
     TrackRemove { track: TrackRef },
     /// トラック名を変える
     TrackRename { track: TrackRef, name: String },
-    /// トラックのチェーンにデバイスを挿す。position は挿したあとの位置 (1 始まり。末尾の次まで。トラックでは 1 が音源なので 2 から、リターンとグループでは 1 から)
+    /// トラックのチェーンにデバイスを挿す。position は挿したあとの位置 (1 始まり。末尾の次まで)。scale・chord・arpeggiator は音源の前だけ、ほかは音源のうしろだけに置ける。リターンとグループには音源がなく、scale・chord・arpeggiator は置けない
     DeviceInsert {
         track: TrackRef,
         position: usize,
         kind: DeviceKind,
     },
-    /// チェーンからデバイスを抜く。device はチェーンの中の番号 (1 始まり) か id:<n>。音源 (1) は抜けない
+    /// チェーンからデバイスを抜く。device はチェーンの中の番号 (1 始まり) か id:<n>。音源は抜けない
     DeviceRemove { track: TrackRef, device: DeviceRef },
-    /// チェーンの中でデバイスを動かす。position は動かしたあとの位置 (末尾まで。トラックでは 2 から)。エンジンの状態はデバイスについていく
+    /// チェーンの中でデバイスを動かす。position は動かしたあとの位置 (末尾まで。音源は越えられない)。エンジンの状態はデバイスについていく
     DeviceMove {
         track: TrackRef,
         device: DeviceRef,

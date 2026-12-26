@@ -28,6 +28,7 @@ use serde::{Deserialize, Serialize};
 use crate::dynamics::Detector;
 use crate::echo::{DelayMode, DelaySync};
 use crate::ids::{AssetId, DeviceId, TrackId};
+use crate::note_devices::{ArpStyle, ScaleOutside, ScaleRoot, ScaleType};
 use crate::parameters::{ParamError, ParamId, ParamValue};
 use crate::project::{BandSwitch, Distortion, Filter, Instrument, SameBits, SampleMode, SatShape};
 use crate::routing::TrackRole;
@@ -47,6 +48,9 @@ pub const MAX_EFFECTS_PER_TRACK: usize = MAX_DEVICES_PER_TRACK - 1;
 /// 64 トラック × 15 個で数 GB になる。64 本すべてにディレイを 1 つずつと、12 本のリターンすべてに残響を 2 つずつ置いて、まだ余る数。
 /// 数だけで決め、サンプルレートを見ない: 同じファイルが、どの出力デバイスでも開ける。
 pub const MAX_HISTORY_DEVICES: usize = 96;
+
+/// コードのデバイスが足せる音の数。
+pub const MAX_CHORD_NOTES: usize = 6;
 
 /// 新しいトラックのチェーン。版 4 までのエンジンが音を加工していた順。
 pub const LEGACY_CHAIN: [DeviceKind; 5] = [
@@ -74,7 +78,7 @@ pub enum ChainPart {
 #[cfg_attr(feature = "cli", derive(clap::ValueEnum))]
 #[serde(rename_all = "snake_case")]
 pub enum DeviceKind {
-    /// 音源 (チェーンの先頭に 1 つ。挿せない)
+    /// 音源 (トラックに 1 つ。挿せない)
     Instrument,
     /// 歪み (ウェーブフォルダー / ハードクリップ)
     Drive,
@@ -96,11 +100,17 @@ pub enum DeviceKind {
     Compressor,
     /// リミッター (どのサンプルも天井を超えない)。音が 1.5 ms 遅れる (バイパス中も)。はじめから挿してあることはない
     Limiter,
+    /// スケール (ノートを移調して、スケールの音に合わせる)。音源の前に挿す
+    Scale,
+    /// コード (押さえた音に、6 つまで音を足す)。音源の前に挿す
+    Chord,
+    /// アルペジエーター (押さえている音を、拍に合わせて 1 つずつ鳴らす)。音源の前に挿す
+    Arpeggiator,
 }
 
 impl DeviceKind {
     /// すべての種類。
-    pub const ALL: [Self; 11] = [
+    pub const ALL: [Self; 14] = [
         Self::Instrument,
         Self::Drive,
         Self::Crush,
@@ -112,6 +122,9 @@ impl DeviceKind {
         Self::Reverb,
         Self::Compressor,
         Self::Limiter,
+        Self::Scale,
+        Self::Chord,
+        Self::Arpeggiator,
     ];
 
     /// JSON と CLI での名前。
@@ -129,6 +142,9 @@ impl DeviceKind {
             Self::Reverb => "reverb",
             Self::Compressor => "compressor",
             Self::Limiter => "limiter",
+            Self::Scale => "scale",
+            Self::Chord => "chord",
+            Self::Arpeggiator => "arpeggiator",
         }
     }
 
@@ -152,6 +168,9 @@ impl DeviceKind {
             Self::Reverb => ReverbSettings::PARAMS,
             Self::Compressor => CompressorSettings::PARAMS,
             Self::Limiter => LimiterSettings::PARAMS,
+            Self::Scale => ScaleSettings::PARAMS,
+            Self::Chord => ChordSettings::PARAMS,
+            Self::Arpeggiator => ArpeggiatorSettings::PARAMS,
         }
     }
 
@@ -159,6 +178,7 @@ impl DeviceKind {
     #[must_use]
     pub const fn part(self) -> ChainPart {
         match self {
+            Self::Scale | Self::Chord | Self::Arpeggiator => ChainPart::Notes,
             Self::Instrument => ChainPart::Instrument,
             Self::Drive
             | Self::Crush
@@ -186,7 +206,10 @@ impl DeviceKind {
             | Self::Eq
             | Self::Saturator
             | Self::Compressor
-            | Self::Limiter => false,
+            | Self::Limiter
+            | Self::Scale
+            | Self::Chord
+            | Self::Arpeggiator => false,
         }
     }
 }
@@ -249,6 +272,9 @@ pub enum DeviceSettings {
         compressor: CompressorSettings,
     },
     Limiter(LimiterSettings),
+    Scale(ScaleSettings),
+    Chord(ChordSettings),
+    Arpeggiator(ArpeggiatorSettings),
 }
 
 /// 項目の多いデバイスの設定値を、項目とパラメータの対応 1 つから作る (型、`PARAMS`、読み、書き)。
@@ -293,6 +319,10 @@ macro_rules! settings {
     (@blank DelayMode) => { DelayMode::Stereo };
     (@blank Detector) => { Detector::Peak };
     (@blank SampleMode) => { SampleMode::Gated };
+    (@blank ScaleRoot) => { ScaleRoot::C };
+    (@blank ScaleType) => { ScaleType::Chromatic };
+    (@blank ScaleOutside) => { ScaleOutside::Nearest };
+    (@blank ArpStyle) => { ArpStyle::Up };
 }
 
 settings! {
@@ -393,6 +423,59 @@ settings! {
     LimReleaseMs lim_release_ms: f32 Number,
 }
 
+settings! {
+    /// スケールの設定値。
+    ScaleSettings;
+    ScaleTranspose scale_transpose: f32 Number,
+    ScaleRoot scale_root: ScaleRoot ScaleRoot,
+    ScaleType scale_type: ScaleType ScaleType,
+    ScaleOutside scale_outside: ScaleOutside ScaleOutside,
+}
+
+settings! {
+    /// コードの設定値。足す音 6 つの、半音の数と強さ。
+    ChordSettings;
+    Chord1 chord1: f32 Number,
+    Chord1Vel chord1_vel: f32 Number,
+    Chord2 chord2: f32 Number,
+    Chord2Vel chord2_vel: f32 Number,
+    Chord3 chord3: f32 Number,
+    Chord3Vel chord3_vel: f32 Number,
+    Chord4 chord4: f32 Number,
+    Chord4Vel chord4_vel: f32 Number,
+    Chord5 chord5: f32 Number,
+    Chord5Vel chord5_vel: f32 Number,
+    Chord6 chord6: f32 Number,
+    Chord6Vel chord6_vel: f32 Number,
+}
+
+impl ChordSettings {
+    /// 足す音: 半音の数と、強さに掛ける割合。画面の順。足さないもの (0) も含む。
+    #[must_use]
+    pub const fn added(&self) -> [(f32, f32); MAX_CHORD_NOTES] {
+        [
+            (self.chord1, self.chord1_vel),
+            (self.chord2, self.chord2_vel),
+            (self.chord3, self.chord3_vel),
+            (self.chord4, self.chord4_vel),
+            (self.chord5, self.chord5_vel),
+            (self.chord6, self.chord6_vel),
+        ]
+    }
+}
+
+settings! {
+    /// アルペジエーターの設定値。
+    ArpeggiatorSettings;
+    ArpRate arp_rate: DelaySync DelaySync,
+    ArpStyle arp_style: ArpStyle ArpStyle,
+    ArpGate arp_gate: f32 Number,
+    ArpOctaves arp_octaves: f32 Number,
+    ArpHold arp_hold: BandSwitch BandSwitch,
+    ArpRetrigger arp_retrigger: BandSwitch BandSwitch,
+    ArpSeed arp_seed: f32 Number,
+}
+
 /// 数を、ビット数 (0..=255 の整数) として読む。整数でなければ `None`。
 fn whole_u8(number: f32) -> Option<u8> {
     (0..=u8::MAX).find(|whole| f32::from(*whole) == number)
@@ -413,6 +496,9 @@ impl DeviceSettings {
             Self::Reverb(_) => DeviceKind::Reverb,
             Self::Compressor { .. } => DeviceKind::Compressor,
             Self::Limiter(_) => DeviceKind::Limiter,
+            Self::Scale(_) => DeviceKind::Scale,
+            Self::Chord(_) => DeviceKind::Chord,
+            Self::Arpeggiator(_) => DeviceKind::Arpeggiator,
         }
     }
 
@@ -453,6 +539,9 @@ impl DeviceSettings {
                 compressor: CompressorSettings::BLANK,
             },
             DeviceKind::Limiter => Self::Limiter(LimiterSettings::BLANK),
+            DeviceKind::Scale => Self::Scale(ScaleSettings::BLANK),
+            DeviceKind::Chord => Self::Chord(ChordSettings::BLANK),
+            DeviceKind::Arpeggiator => Self::Arpeggiator(ArpeggiatorSettings::BLANK),
         };
         for param in kind.params() {
             settings.write(*param, param.descriptor().default);
@@ -474,6 +563,9 @@ impl DeviceSettings {
             | Self::Reverb(_)
             | Self::Compressor { .. }
             | Self::Limiter(_)
+            | Self::Scale(_)
+            | Self::Chord(_)
+            | Self::Arpeggiator(_)
             | Self::Saturator { .. } => None,
         }
     }
@@ -492,6 +584,9 @@ impl DeviceSettings {
             | Self::Delay(_)
             | Self::Reverb(_)
             | Self::Limiter(_)
+            | Self::Scale(_)
+            | Self::Chord(_)
+            | Self::Arpeggiator(_)
             | Self::Saturator { .. } => None,
         }
     }
@@ -519,6 +614,9 @@ impl DeviceSettings {
             (Self::Reverb(reverb), param) => reverb.get(param),
             (Self::Compressor { compressor, .. }, param) => compressor.get(param),
             (Self::Limiter(limiter), param) => limiter.get(param),
+            (Self::Scale(scale), param) => scale.get(param),
+            (Self::Chord(chord), param) => chord.get(param),
+            (Self::Arpeggiator(arp), param) => arp.get(param),
             (Self::Saturator { sat_shape, .. }, ParamId::SatShape) => Some((*sat_shape).into()),
             (Self::Saturator { sat_drive_db, .. }, ParamId::SatDriveDb) => {
                 Some((*sat_drive_db).into())
@@ -573,6 +671,9 @@ impl DeviceSettings {
                 return compressor.write(param, value);
             }
             (Self::Limiter(limiter), param, value) => return limiter.write(param, value),
+            (Self::Scale(scale), param, value) => return scale.write(param, value),
+            (Self::Chord(chord), param, value) => return chord.write(param, value),
+            (Self::Arpeggiator(arp), param, value) => return arp.write(param, value),
             (Self::Saturator { sat_shape, .. }, ParamId::SatShape, ParamValue::SatShape(v)) => {
                 *sat_shape = v;
             }
@@ -817,7 +918,14 @@ pub(crate) fn check_order(role: TrackRole, devices: &[Device]) -> Result<(), (us
             ChainPart::Instrument if instruments > 0 => Some(ChainError::InstrumentIsFixed),
             _ if part < reached => Some(ChainError::OutOfOrder),
             ChainPart::Audio if role.has_clips() && instruments == 0 => {
-                Some(ChainError::NoInstrument)
+                let later = devices
+                    .iter()
+                    .any(|own| own.kind() == DeviceKind::Instrument);
+                Some(if later {
+                    ChainError::OutOfOrder
+                } else {
+                    ChainError::NoInstrument
+                })
             }
             _ => None,
         };

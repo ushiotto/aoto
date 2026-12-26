@@ -5,8 +5,8 @@
 #![cfg(test)]
 
 use aoto_core::{
-    Command, DeviceKind, Generation, LaunchQuantize, MidiMessage, MixParam, ParamId, ParamValue,
-    SampleRate, Session, SongPosition, MAX_EFFECTS_PER_TRACK,
+    ChainPart, Command, DeviceKind, Generation, LaunchQuantize, MidiMessage, MixParam, ParamId,
+    ParamValue, SampleRate, Session, SongPosition, MAX_EFFECTS_PER_TRACK,
 };
 use aoto_engine::live::{LiveDeed, LiveEvent, LiveSource};
 use aoto_engine::meters::Board;
@@ -631,7 +631,7 @@ fn after_a_reset_every_device_sounds_as_if_nothing_had_been_played() {
     };
     let mut commands: Vec<Command> = (1..=3).flat_map(silent_start).collect();
     let effects = DeviceKind::ALL.into_iter();
-    for kind in effects.filter(|kind| *kind != DeviceKind::Instrument) {
+    for kind in effects.filter(|kind| kind.part() == ChainPart::Audio) {
         let session = edited(&trio(), &commands);
         let session = edited(&session, &[insert(1, 2, kind)]);
         sounds_new_after_a_reset(&session, &format!("{kind:?}"));

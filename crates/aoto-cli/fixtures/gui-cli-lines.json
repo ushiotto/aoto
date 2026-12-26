@@ -1020,6 +1020,87 @@
     "request": {
       "op": "dispatch",
       "command": {
+        "type": "device_insert",
+        "track": 1,
+        "position": 1,
+        "kind": "scale"
+      }
+    },
+    "line": "aoto --live device-insert 1 1 scale"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "device_insert",
+        "track": {
+          "id": 7
+        },
+        "position": 1,
+        "kind": "chord"
+      }
+    },
+    "line": "aoto --live device-insert id:7 1 chord"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "device_insert",
+        "track": 2,
+        "position": 2,
+        "kind": "arpeggiator"
+      }
+    },
+    "line": "aoto --live device-insert 2 2 arpeggiator"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "device_set_param",
+        "track": 1,
+        "device": 1,
+        "param": "scale_root",
+        "value": "f#"
+      }
+    },
+    "line": "aoto --live device-set-param 1 1 scale_root 'f#'"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "device_set_param",
+        "track": 1,
+        "device": 1,
+        "param": "scale_transpose",
+        "value": -12
+      }
+    },
+    "line": "aoto --live device-set-param 1 1 scale_transpose -- -12"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "device_set_param",
+        "track": {
+          "id": 7
+        },
+        "device": {
+          "id": 21
+        },
+        "param": "arp_rate",
+        "value": "1/16t"
+      }
+    },
+    "line": "aoto --live device-set-param id:7 id:21 arp_rate 1/16t"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
         "type": "device_set_key",
         "track": {
           "id": 7
@@ -2555,6 +2636,99 @@
       "expected_revision": 12
     },
     "line": "aoto --live device-insert 2 2 limiter --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "device_insert",
+        "track": 1,
+        "position": 1,
+        "kind": "scale"
+      },
+      "expected_document": "9f3c2a1b00e4d571.2",
+      "expected_revision": 12
+    },
+    "line": "aoto --live device-insert 1 1 scale --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "device_insert",
+        "track": {
+          "id": 7
+        },
+        "position": 1,
+        "kind": "chord"
+      },
+      "expected_document": "9f3c2a1b00e4d571.2",
+      "expected_revision": 12
+    },
+    "line": "aoto --live device-insert id:7 1 chord --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "device_insert",
+        "track": 2,
+        "position": 2,
+        "kind": "arpeggiator"
+      },
+      "expected_document": "9f3c2a1b00e4d571.2",
+      "expected_revision": 12
+    },
+    "line": "aoto --live device-insert 2 2 arpeggiator --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "device_set_param",
+        "track": 1,
+        "device": 1,
+        "param": "scale_root",
+        "value": "f#"
+      },
+      "expected_document": "9f3c2a1b00e4d571.2",
+      "expected_revision": 12
+    },
+    "line": "aoto --live device-set-param 1 1 scale_root 'f#' --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "device_set_param",
+        "track": 1,
+        "device": 1,
+        "param": "scale_transpose",
+        "value": -12
+      },
+      "expected_document": "9f3c2a1b00e4d571.2",
+      "expected_revision": 12
+    },
+    "line": "aoto --live device-set-param 1 1 scale_transpose --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12 -- -12"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "device_set_param",
+        "track": {
+          "id": 7
+        },
+        "device": {
+          "id": 21
+        },
+        "param": "arp_rate",
+        "value": "1/16t"
+      },
+      "expected_document": "9f3c2a1b00e4d571.2",
+      "expected_revision": 12
+    },
+    "line": "aoto --live device-set-param id:7 id:21 arp_rate 1/16t --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12"
   },
   {
     "request": {

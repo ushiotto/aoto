@@ -488,6 +488,14 @@ fn should_sound(
     let position = i128::from(position) - i128::from(active.origin.ticks());
     let position = u64::try_from(position).expect("曲は、鳴っているクリップの頭より前にない");
     let notes = playing.notes.iter().take(MAX_NOTES_PER_CLIP);
+    // アルペジエーターのあるトラックは、ノートそのものではなく、ステップの音を鳴らす (どの音かは `tests/notes.rs`)。
+    let arpeggiated = track
+        .devices
+        .iter()
+        .any(|device| device.kind() == DeviceKind::Arpeggiator && !device.bypassed);
+    if arpeggiated || note == NoteId::PLAYED {
+        return arpeggiated && note == NoteId::PLAYED && notes.len() > 0;
+    }
     notes.filter(|candidate| candidate.id == note).any(|note| {
         let (Ok(start), Ok(note_length)) =
             (Beats::from_f64(note.start), Beats::from_f64(note.length))
@@ -503,6 +511,12 @@ fn should_sound(
         base + start < position && position <= base + end
     })
 }
+
+const NOTE_KINDS: [DeviceKind; 3] = [
+    DeviceKind::Scale,
+    DeviceKind::Chord,
+    DeviceKind::Arpeggiator,
+];
 
 /// 起動と停止だけ。
 fn launch_command() -> impl Strategy<Value = Command> {
@@ -584,8 +598,26 @@ proptest! {
         // 速い曲では、起動を待つ境界が、いくつも来る。
         fast in any::<bool>(),
         launches in prop::collection::vec((0usize..40, launch_command()), 0..12),
+        // ノートを加工するデバイス。どのトラックにも同じものを挿し、でたらめなコマンドが、さらに足す・消す・動かす。
+        kinds in prop::collection::vec(prop::sample::select(&NOTE_KINDS), 0..3),
     ) {
         let mut session = Session::demo();
+        for track in 1..=session.project().tracks.len() {
+            for kind in &kinds {
+                let insert = Command::DeviceInsert { track: track.into(), position: 1, kind: *kind };
+                session.dispatch(&insert).expect("insert");
+                if *kind == DeviceKind::Chord {
+                    let set = |param, value: f32| Command::DeviceSetParam {
+                        track: track.into(),
+                        device: 1.into(),
+                        param,
+                        value: value.into(),
+                    };
+                    session.dispatch(&set(ParamId::Chord1, 7.0)).expect("chord");
+                    session.dispatch(&set(ParamId::Chord2, 12.0)).expect("chord");
+                }
+            }
+        }
         let _ = session.dispatch(&Command::LaunchSetQuantize { quantize });
         if fast {
             let _ = session.dispatch(&Command::TempoSet { bpm: 999.0 });

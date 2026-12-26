@@ -1,5 +1,7 @@
-// Rust から生成されたパラメータの表 (src/bindings/PARAMETERS.ts) の唯一の入口。範囲・単位・既定値・選べる値・デバイスの遅れ・ループのつなぎ方を分ける長さは、ここからだけ読む。
+// Rust から生成されたパラメータの表 (src/bindings/PARAMETERS.ts) の唯一の入口。範囲・単位・既定値・選べる値・デバイスの遅れとチェーンの中の部分・スケールの音・ループのつなぎ方を分ける長さは、ここからだけ読む。
 // 再生成: scripts/gen-types.sh
+export { CHAIN_PARTS } from "./bindings/CHAIN_PARTS";
 export { LATENCY_FRAMES } from "./bindings/LATENCY_FRAMES";
 export { CHOICES, MIX_PARAMETERS, PARAMETERS } from "./bindings/PARAMETERS";
 export { SAMPLE_JOIN } from "./bindings/SAMPLE_JOIN";
+export { SCALES } from "./bindings/SCALES";

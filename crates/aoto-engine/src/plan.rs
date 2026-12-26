@@ -70,6 +70,9 @@ use crate::timeline::Timeline;
 use crate::timeline::{whole_ticks_per_frame, Playback};
 use crate::transport::TransportPlan;
 use crate::voices::Source;
+use steps::StepIndex;
+
+pub(crate) mod steps;
 
 // ノートの添字を 16 bit で持つ (索引の大きさを、ノート 1 つにつき数十バイトに抑える)。
 const _: () = assert!(
@@ -444,12 +447,19 @@ pub struct ClipPlan {
     longest_short: u64,
     /// 長いノートのうち、いちばん短いものの長さ (なければ `u64::MAX`)。
     shortest_long: u64,
+    /// アルペジエーターのあるトラックで鳴らすなら、そのための索引 ([`steps`])。
+    steps: Option<StepIndex>,
 }
 
 impl ClipPlan {
     /// `clip` の索引を、1 フレームに必ず入る tick 数が `frame_ticks` の時計のために作る。
     #[must_use]
     pub fn new(clip: &Clip, frame_ticks: u64) -> Self {
+        Self::indexed(clip, frame_ticks, false)
+    }
+
+    /// [`new`](Self::new) と同じ。`stepped` なら、アルペジエーターのための索引もつける。
+    fn indexed(clip: &Clip, frame_ticks: u64, stepped: bool) -> Self {
         let playback = Playback::looping(clip);
         let entries: Vec<Entry> = playback
             .notes()
@@ -464,8 +474,14 @@ impl ClipPlan {
                 end: entry.end,
                 note: id,
             });
-        let (short, long): (Vec<Span>, Vec<Span>) =
-            spans.partition(|span| span.end - span.start <= frame_ticks);
+        let spans: Vec<Span> = spans.collect();
+        let steps = stepped.then(|| {
+            let pitch = |id| entries.get(usize::from(id)).map_or(0, |own| own.pitch);
+            StepIndex::new(&spans, pitch)
+        });
+        let (short, long): (Vec<Span>, Vec<Span>) = spans
+            .into_iter()
+            .partition(|span| span.end - span.start <= frame_ticks);
         let sorted_by = |key: fn(&Span) -> u64| -> Vec<Id> {
             let mut spans = long.clone();
             spans.sort_unstable_by_key(|span| (key(span), span.note));
@@ -487,6 +503,7 @@ impl ClipPlan {
             shortest_long: long.iter().map(length_of).min().unwrap_or(u64::MAX),
             short: StabTree::new(short),
             by_id,
+            steps,
             table: Table::new(entries),
         }
     }
@@ -1040,11 +1057,12 @@ impl Kept {
     }
 
     /// `frame_ticks` の時計で引ける索引。控えになければ作り、先頭に置く。
-    fn index(&mut self, clip: &Clip, frame_ticks: u64) -> Arc<ClipPlan> {
-        let found = self.indexes.iter().position(|plan| plan.fits(frame_ticks));
+    fn index(&mut self, clip: &Clip, frame_ticks: u64, stepped: bool) -> Arc<ClipPlan> {
+        let usable = |plan: &Arc<ClipPlan>| plan.fits(frame_ticks) && plan.is_stepped() == stepped;
+        let found = self.indexes.iter().position(usable);
         let plan = match found {
             Some(position) => self.indexes.remove(position),
-            None => Arc::new(ClipPlan::new(clip, frame_ticks)),
+            None => Arc::new(ClipPlan::indexed(clip, frame_ticks, stepped)),
         };
         self.indexes.insert(0, Arc::clone(&plan));
         self.indexes.truncate(KEPT_INDEXES);
@@ -1185,61 +1203,66 @@ impl Planner {
                 Some((project.tracks.get(*at)?, heard.get(*at)?, edges, delays))
             })
             .take(MAX_TRACKS)
-            .map(|(track, heard, edges, delays)| TrackPlan {
-                edges,
-                id: track.id,
-                notes: NoteChain::of(track.part(ChainPart::Notes)),
-                source: Source::of(project, track, samples, self.rate),
-                armed: track.strip.armed,
-                disarmed: runtime.disarmed_at(track.id),
-                effects: track
-                    .devices
-                    .iter()
-                    .zip(delays)
-                    .filter(|(device, _)| device.kind().part() == ChainPart::Audio)
-                    .take(MAX_EFFECTS)
-                    .map(|(device, delay)| {
-                        let cue = keyed.iter().position(|id| *id == device.id);
-                        let arrived = runtime.arrived_at(device.id);
-                        DevicePlan::of(device, arrived, beat, delay, cue)
-                    })
-                    .collect(),
-                strip: StripPlan {
-                    volume_db: track.strip.volume_db,
-                    pan: track.strip.pan,
-                    audible: heard.output,
-                },
-                standing: runtime.launch_of(track.id),
-                launches: runtime
-                    .requests_of(track.id)
-                    .iter()
-                    .map(|request| {
-                        let clip = match request.action {
-                            LaunchAction::Start { clip } => {
-                                track.clips.iter().flatten().find(|own| own.id == clip)
+            .map(|own| (NoteChain::of(own.0.part(ChainPart::Notes)), own))
+            .map(|(notes, own)| (notes.pace().is_some(), notes, own))
+            .map(
+                |(stepped, notes, (track, heard, edges, delays))| TrackPlan {
+                    edges,
+                    id: track.id,
+                    notes,
+                    source: Source::of(project, track, samples, self.rate),
+                    armed: track.strip.armed,
+                    disarmed: runtime.disarmed_at(track.id),
+                    effects: track
+                        .devices
+                        .iter()
+                        .zip(delays)
+                        .filter(|(device, _)| device.kind().part() == ChainPart::Audio)
+                        .take(MAX_EFFECTS)
+                        .map(|(device, delay)| {
+                            let cue = keyed.iter().position(|id| *id == device.id);
+                            let arrived = runtime.arrived_at(device.id);
+                            DevicePlan::of(device, arrived, beat, delay, cue)
+                        })
+                        .collect(),
+                    strip: StripPlan {
+                        volume_db: track.strip.volume_db,
+                        pan: track.strip.pan,
+                        audible: heard.output,
+                    },
+                    standing: runtime.launch_of(track.id),
+                    launches: runtime
+                        .requests_of(track.id)
+                        .iter()
+                        .map(|request| {
+                            let clip = match request.action {
+                                LaunchAction::Start { clip } => {
+                                    track.clips.iter().flatten().find(|own| own.id == clip)
+                                }
+                                _ => None,
+                            };
+                            let index = clip
+                                .map(|clip| self.index(clip, (frame_ticks, stepped), &mut kept));
+                            PlannedLaunch {
+                                launch: request.launch,
+                                deed: crate::launch::deed(request.action, index),
+                                quantize: request.quantize,
+                                seeks: request.seeks,
+                                pressed: request.pressed,
+                                moved: request.moved,
                             }
-                            _ => None,
-                        };
-                        let index = clip.map(|clip| self.index(clip, frame_ticks, &mut kept));
-                        PlannedLaunch {
-                            launch: request.launch,
-                            deed: crate::launch::deed(request.action, index),
-                            quantize: request.quantize,
-                            seeks: request.seeks,
-                            pressed: request.pressed,
-                            moved: request.moved,
-                        }
-                    })
-                    .collect(),
-                cells: if runtime.requests_of(track.id).iter().any(|own| own.follows) {
-                    let signature = project.transport.time_signature;
-                    Cells::of(track, runtime, signature, |clip| {
-                        self.index(clip, frame_ticks, &mut kept)
-                    })
-                } else {
-                    Cells::default()
+                        })
+                        .collect(),
+                    cells: if runtime.requests_of(track.id).iter().any(|own| own.follows) {
+                        let signature = project.transport.time_signature;
+                        Cells::of(track, runtime, signature, |clip| {
+                            self.index(clip, (frame_ticks, stepped), &mut kept)
+                        })
+                    } else {
+                        Cells::default()
+                    },
                 },
-            })
+            )
             .collect();
         let settings = &project.transport;
         let state = runtime.transport();
@@ -1280,7 +1303,7 @@ impl Planner {
     fn index(
         &mut self,
         clip: &Clip,
-        frame_ticks: u64,
+        (frame_ticks, stepped): (u64, bool),
         used: &mut BTreeMap<ClipId, Kept>,
     ) -> Arc<ClipPlan> {
         let found = used
@@ -1292,7 +1315,7 @@ impl Planner {
             length_bits: clip.length_beats.to_bits(),
             indexes: Vec::new(),
         });
-        let index = kept.index(clip, frame_ticks);
+        let index = kept.index(clip, frame_ticks, stepped);
         used.insert(clip.id, kept);
         index
     }

@@ -41,6 +41,18 @@ export const PANEL_SHOTS: Shot[] = [
     chain: { track: "Kick", device: "2 Compressor" },
   },
   {
+    name: "chain-notes",
+    shows: "音源の前のスケール・コード・アルペジエーター。スケールの中の鍵と、コードが足す音がいつも読める",
+    script: "chain_notes",
+    chain: { track: "Bass", device: "2 Chord" },
+  },
+  {
+    name: "chain-arpeggiator",
+    shows: "アルペジエーターのつまみ",
+    script: "chain_notes",
+    chain: { track: "Bass", device: "3 Arpeggiator" },
+  },
+  {
     name: "chain-bands-off",
     shows: "EQ のカットが切ってある (ハンドルが中抜き)",
     script: "chain_short",

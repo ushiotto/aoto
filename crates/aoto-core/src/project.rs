@@ -319,7 +319,7 @@ pub struct Track {
     pub output: Option<TrackId>,
     /// リターンへのセンド (宛先の ID の小さい順)。
     pub sends: Vec<TrackSend>,
-    /// デバイスチェーン。先頭が音源で (リターンとグループにはない)、音は並び順に通る ([`crate::devices`])。
+    /// デバイスチェーン。ノートを加工するもの、音源、音を加工するものの順に並び (リターンとグループには、最後の部分だけ)、並んでいる順に通る ([`crate::devices`])。
     pub devices: Vec<Device>,
     /// チャンネルストリップ (音量・パン・ミュート・ソロ・アーム)。チェーンを出た音が通る ([`crate::mixer`])。
     pub strip: Strip,

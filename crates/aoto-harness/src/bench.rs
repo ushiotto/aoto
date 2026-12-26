@@ -40,6 +40,8 @@ const ECHOING: &str = "all_strips_echoing";
 const KEYED: &str = "all_strips_keyed";
 const KEYED_TWICE: &str = "all_strips_keyed_twice";
 const KEYED_MOVING: &str = "all_strips_keyed_moving";
+const ARPEGGIATED: &str = "all_tracks_arpeggiated";
+const ARPEGGIATED_FULL: &str = "all_notes_arpeggiated";
 const SAMPLED: &str = "all_voices_sampled";
 const SAMPLED_HIGH: &str = "all_voices_sampled_two_octaves_up";
 const SAMPLED_FAST: &str = "all_voices_sampled_sixteen_times_fast";
@@ -138,6 +140,8 @@ pub fn case_names() -> Result<Vec<String>, BuildError> {
             KEYED,
             KEYED_TWICE,
             KEYED_MOVING,
+            ARPEGGIATED,
+            ARPEGGIATED_FULL,
             SAMPLED,
             SAMPLED_HIGH,
             SAMPLED_FAST,
@@ -172,6 +176,8 @@ pub fn session(name: &str) -> Result<Option<Session>, BuildError> {
         ECHOING => Some(projects::all_strips_echoing()?),
         KEYED => Some(projects::all_strips_keyed(1)?),
         KEYED_TWICE | KEYED_MOVING => Some(projects::all_strips_keyed(2)?),
+        ARPEGGIATED => Some(projects::all_tracks_arpeggiated()?),
+        ARPEGGIATED_FULL => Some(projects::all_notes_arpeggiated()?),
         SAMPLED => Some(projects::all_voices_sampled(60, 1.0)?),
         SAMPLED_HIGH => Some(projects::all_voices_sampled(84, 1.0)?),
         SAMPLED_FAST => Some(projects::all_voices_sampled(108, 1.0)?),
@@ -205,6 +211,7 @@ pub fn plan(name: &str, mode: Mode) -> Plan {
         (LOOPING_FAST, Mode::Full) => (65_536, 10),
         // RINGING は、全トラックで 15 個のエフェクトを通すので、128 フレームのブロック 1 つに数ミリ秒かかる。
         (CROSSING | RINGING | FOLLOWING | SAMPLED | SAMPLED_HIGH, Mode::Full) => (8_192, 5),
+        (ARPEGGIATED | ARPEGGIATED_FULL, Mode::Full) => (16_384, 5),
         (SAMPLED_FAST | SAMPLED_TINY, Mode::Full) => (4_096, 3),
         (BUSY | DEVICES | MOVING | ROUTED | KEYED | KEYED_TWICE | KEYED_MOVING, Mode::Full) => {
             (98_304, 5)
@@ -969,6 +976,8 @@ pub fn baseline_markdown(report: &Report) -> Result<String, serde_json::Error> {
          動かし続けるもの (いつも値が向かう途中)、`all_strips_routed` は同じ数のストリップを、音の道の上限までつないだもの\n  \
          (いちばん深い入れ子のグループ、上限の数のリターン、輪にならないすべてのセンド、道ごとに違う遅れ)、\n  \
          `all_strips_echoing` は、同じ数のストリップすべてにディレイを、上限の数のリターンすべてにリバーブも挿したもの、\n  \
+         `all_tracks_arpeggiated` は、`all_tracks_busy` のすべてのトラックに、6 つの音を足すコードと、いちばん速い\n  \
+         (32 分 3 連) アルペジエーターを挿したもの、`all_notes_arpeggiated` は、上限の数のノートを押さえ、テンポも上限のもの、\n  \
          `all_strips_keyed` は、上限の数のトラックすべてに、1 つ前のトラックを鍵にするコンプレッサー (二乗平均、鍵のフィルター 2 つ) を挿したもの、\n  \
          `all_strips_keyed_twice` は、それを 2 つずつ (鍵の上限いっぱい)、`all_strips_keyed_moving` は、さらに、\n  \
          ブロックごとに計画を取り替え、しきい値を動かし続けるもの、\n  \

@@ -39,6 +39,8 @@ const WINDOW_ONLY: &[&str] = &[
     "LATENCY_FRAMES",
     "SAMPLE_REGIONS",
     "SAMPLE_JOIN",
+    "CHAIN_PARTS",
+    "SCALES",
     "index",
     // 形が、ソケットを渡る型の中にそのまま書き込まれている型 (`Request` の前提、`Device` の設定値)。
     // 変えると、書き込まれた先の型が変わるので、指紋も変わる。
@@ -46,6 +48,9 @@ const WINDOW_ONLY: &[&str] = &[
     "DeviceSettings",
     "SamplerSettings",
     "CompressorSettings",
+    "ChordSettings",
+    "ArpeggiatorSettings",
+    "ScaleSettings",
     // (`Request` の `audio_set` の項目、`AudioStatus` の状態。)
     "AudioChange",
     "AudioState",

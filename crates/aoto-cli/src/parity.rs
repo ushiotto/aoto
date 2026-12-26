@@ -18,8 +18,9 @@ use std::sync::{Arc, Mutex, MutexGuard};
 
 use aoto_app::{App, Document};
 use aoto_core::{
-    BandSwitch, CommandClass, DeviceKind, Distortion, EmptySlots, Filter, FollowDeed, FollowUnit,
-    Generation, Instrument, LaunchMode, LaunchQuantize, MixParam, ParamId, SatShape, Session,
+    ArpStyle, BandSwitch, CommandClass, DeviceKind, Distortion, EmptySlots, Filter, FollowDeed,
+    FollowUnit, Generation, Instrument, LaunchMode, LaunchQuantize, MixParam, ParamId, SatShape,
+    ScaleRoot, ScaleType, Session,
 };
 use aoto_ipc::strategies::{
     aim, any_request, ANOTHER_DOCUMENT, AUDIO_DEVICES, CURRENT_DOCUMENT, JOURNALS, MIDI_PORTS,
@@ -1660,6 +1661,58 @@ fn table() -> Vec<(Request, bool)> {
             device: 2.into(),
         }),
         no(Command::DeviceRemove {
+            track,
+            device: 1.into(),
+        }),
+        // 音源の前だけに入る、ノートのデバイス。
+        no(Command::DeviceInsert {
+            track,
+            position: 2,
+            kind: DeviceKind::Chord,
+        }),
+        ok(Command::DeviceInsert {
+            track,
+            position: 1,
+            kind: DeviceKind::Arpeggiator,
+        }),
+        ok(Command::DeviceSetParam {
+            track,
+            device: 1.into(),
+            param: ParamId::ArpStyle,
+            value: ArpStyle::Random.into(),
+        }),
+        ok(Command::DeviceInsert {
+            track,
+            position: 1,
+            kind: DeviceKind::Scale,
+        }),
+        ok(Command::DeviceSetParam {
+            track,
+            device: 1.into(),
+            param: ParamId::ScaleRoot,
+            value: ScaleRoot::FSharp.into(),
+        }),
+        ok(Command::DeviceSetParam {
+            track,
+            device: 1.into(),
+            param: ParamId::ScaleType,
+            value: ScaleType::WholeTone.into(),
+        }),
+        ok(Command::DeviceMove {
+            track,
+            device: 1.into(),
+            position: 2,
+        }),
+        no(Command::DeviceMove {
+            track,
+            device: 1.into(),
+            position: 3,
+        }),
+        ok(Command::DeviceRemove {
+            track,
+            device: 1.into(),
+        }),
+        ok(Command::DeviceRemove {
             track,
             device: 1.into(),
         }),
