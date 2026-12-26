@@ -529,6 +529,27 @@ fn driven_values_name_the_stored_value_that_is_not_heard() {
     assert_eq!(driven_values(s.project(), []), []);
 }
 
+/// 短くして、どの点も隠れたエンベロープは、何も動かしていない。終わりちょうどの点も、鳴る範囲の外。長さを戻せば、また動かす。
+#[test]
+fn an_envelope_whose_points_are_all_hidden_drives_nothing() {
+    let mut s = session();
+    s.dispatch(&set("track_mix/pan", "0.75:1")).unwrap();
+    for (beats, driven) in [(0.5, 0), (0.75, 0), (0.76, 1), (1.0, 1)] {
+        let (track, scene) = (1.into(), 1.into());
+        let length = Command::ClipSetLength {
+            track,
+            scene,
+            beats,
+        };
+        s.dispatch(&length).unwrap();
+        let track = &s.project().tracks[0];
+        let playing = (track.id, track.clips[0].as_ref().unwrap().id);
+        let found = driven_values(s.project(), [playing]);
+        assert_eq!(found.len(), driven, "{beats}");
+        assert_eq!(envelopes(&s).len(), 1);
+    }
+}
+
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(400))]
 

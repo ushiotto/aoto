@@ -79,6 +79,7 @@ fn band() -> Session {
             level_db: -9.0,
         },
         insert(1, 6, DeviceKind::Eq),
+        Command::GroupAdd { name: "g".into() },
     ];
     for (track, scene, beats) in [
         (1usize, 1usize, 1.0),
@@ -223,6 +224,31 @@ fn deed() -> impl Strategy<Value = Command> {
             target: "send_level/3".parse().unwrap(),
         }),
         1 => Just(Command::Undo),
+        // 鍵の出どころが替わると、コンプレッサーの待つ長さが変わる。
+        2 => (2usize..7, any::<bool>()).prop_map(|(device, on)| Command::DeviceSetKey {
+            track: 1.into(),
+            device: device.into(),
+            source: on.then(|| 2.into()),
+        }),
+        1 => any::<bool>().prop_map(|on| Command::TrackSetOutput {
+            track: 1.into(),
+            group: on.then(|| 4.into()),
+        }),
+        1 => (1usize..3, 0.3f64..1.0).prop_map(|(scene, beats)| Command::ClipSetLength {
+            track: 1.into(),
+            scene: scene.into(),
+            beats,
+        }),
+        1 => (1usize..3).prop_map(|scene| Command::ClipSetFollow {
+            track: 1.into(),
+            scene: scene.into(),
+            count: 1,
+            unit: aoto_core::FollowUnit::Loops,
+            a: aoto_core::FollowDeed::Next,
+            chance_a: 100,
+            b: aoto_core::FollowDeed::Nothing,
+            chance_b: 0,
+        }),
     ]
 }
 
@@ -319,12 +345,26 @@ fn an_export_is_what_is_heard() {
 /// 同じ拍なら、値が先でノートがあと: ノートの最初のフレームから、新しい値で鳴る。
 #[test]
 fn a_note_on_the_beat_of_a_step_starts_with_the_new_value() {
+    // 1 フレームの長さが半端なテンポで、拍がフレームの頭にも、途中にも、終わり近くにも来る。
+    for (bpm, beat) in [
+        (120.0, 1.0),
+        (120.0, 1.000_02),
+        (120.0, 1.000_04),
+        (133.7, 0.7),
+        (133.7, 1.1),
+        (251.3, 0.333),
+    ] {
+        steps_with_its_note(bpm, beat);
+    }
+}
+
+fn steps_with_its_note(bpm: f64, beat: f64) {
     let mut s = Session::default();
     let track = 1.into();
     run(
         &mut s,
         &[
-            Command::TempoSet { bpm: 120.0 },
+            Command::TempoSet { bpm },
             Command::SceneAdd { name: "a".into() },
             Command::TrackAdd { name: "1".into() },
             Command::ClipSet {
@@ -341,7 +381,7 @@ fn a_note_on_the_beat_of_a_step_starts_with_the_new_value() {
                 track,
                 scene: 1.into(),
                 pitch: 40,
-                start: 1.0,
+                start: beat,
                 length: 0.5,
                 velocity: 127,
             },
@@ -349,15 +389,15 @@ fn a_note_on_the_beat_of_a_step_starts_with_the_new_value() {
         ],
     );
     let mut stepped = s.clone();
-    let steps = "0:16:hold 1:3:hold";
+    let steps = format!("0:16:hold {beat}:3:hold");
     run(
         &mut stepped,
-        &[set(1, 1, "device_param/3/crush_bits", steps)],
+        &[set(1, 1, "device_param/3/crush_bits", &steps)],
     );
     run(&mut s, &[Command::tune(1, ParamId::CrushBits, 3)]);
     let (knob, envelope) = (play(&s, 36_000), play(&stepped, 36_000));
     assert!(knob.iter().any(|x| *x != 0.0));
-    assert_eq!(bits(&knob), bits(&envelope));
+    assert!(bits(&knob) == bits(&envelope), "{bpm} {beat}");
 }
 
 /// 動かせるパラメータすべてを、端から端まで、1 フレームごとに振る。

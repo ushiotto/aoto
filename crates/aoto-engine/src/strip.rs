@@ -35,7 +35,8 @@
 use aoto_core::{Automated, MixParam, SampleRate, Smoothing};
 
 use crate::chain::{db_to_gain, Frame, Smoothed};
-use crate::envelope::{Cursor, Drive, Motion};
+use crate::envelope::{Cursor, Drive, Motion, Pace, Reading};
+use crate::route::SWITCH;
 
 /// 門 (ミュートとソロ) が開く・閉じるのにかかる時間。
 const GATE: Smoothing = Smoothing::Ramp { ms: 5 };
@@ -75,8 +76,8 @@ pub(crate) struct Strip {
     /// 鳴り始めてから通したフレーム数と、まだ何も通していないか ([`crate::chain`] のデバイスの置き場と同じ)。
     heard: u32,
     fresh: bool,
-    /// 最後に、何フレーム前の時計を読んだか。
-    late: u32,
+    /// 時計を読むところ。
+    reading: Reading,
 }
 
 /// ストリップとセンドが、エンベロープを読むときに見るもの。
@@ -86,6 +87,29 @@ pub(crate) struct Mix<'a> {
     /// つまみの値。
     pub(crate) plan: &'a StripPlan,
     pub(crate) rate: SampleRate,
+    pub(crate) paces: &'a Paces,
+}
+
+/// ストリップとセンドの値を追う速さ (サンプルレートで決まる)。
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Paces {
+    volume_db: Pace,
+    pan: Pace,
+}
+
+impl Paces {
+    pub(crate) fn new(rate: SampleRate) -> Self {
+        let of = |param| Pace::of(Automated::TrackMix { param }, rate);
+        Self {
+            volume_db: of(MixParam::VolumeDb),
+            pan: of(MixParam::Pan),
+        }
+    }
+
+    /// センドの量を追う速さ。
+    pub(crate) const fn level_db(&self) -> &Pace {
+        &self.volume_db
+    }
 }
 
 #[cfg(test)]
@@ -110,12 +134,13 @@ pub(crate) fn step(
     value: &mut Smoothed,
     cursor: &mut Cursor,
     (drive, at, late): (Option<Drive<'_>>, usize, u32),
-    (stored, ramp, fresh): (f32, u32, bool),
+    (stored, moved, fresh): (f32, bool, bool),
+    pace: &Pace,
 ) {
     match cursor.read(drive, at, late) {
         Motion::Still => value.advance(),
         Motion::Free => {
-            value.aim(stored, ramp);
+            value.release(stored, pace.ramp);
             value.advance();
         }
         Motion::At { value: now, jumps } => {
@@ -124,10 +149,10 @@ pub(crate) fn step(
                 value.snap(now);
                 return;
             }
-            if jumps {
-                value.hurry(ramp);
+            if jumps || moved {
+                value.hurry(pace.ramp);
             }
-            value.chase(now);
+            value.chase(now, pace);
         }
     }
 }
@@ -149,7 +174,7 @@ impl Strip {
         ],
         heard: 0,
         fresh: true,
-        late: 0,
+        reading: Reading::at(0),
     };
 
     /// 鳴り終わった。次に鳴るときは、そのときの値から始まる。
@@ -192,9 +217,13 @@ impl Strip {
             || pan.is_driven()
     }
 
-    /// センドの、あとから送る道が持つ、自分のフェーダー: 音の遅れが出力と違うので、同じ線を別の時刻に読む。門は、いつも開いている。
-    pub(crate) fn own_fader(mut self) -> Self {
-        self.gate.snap(1.0);
+    /// 主な出力のほかの道が持つ、自分のフェーダー: 音の遅れが出力と違うので、同じ線を別の時刻に読む。センド (`send`) の門は、
+    /// いつも開いている。
+    pub(crate) fn own_fader(mut self, send: bool, reading: Reading, heard: u32) -> Self {
+        (self.reading, self.heard) = (reading, heard);
+        if send {
+            self.gate.snap(1.0);
+        }
         self.tune();
         self
     }
@@ -204,35 +233,39 @@ impl Strip {
         self.gains
     }
 
-    /// 音の来ない道のフェーダーも、通した長さは数える。
-    pub(crate) const fn count(&mut self, frames: u32) {
-        self.heard = self.heard.saturating_add(frames);
+    /// 時計を読むところを、`late` フレーム前へ向かわせる。
+    const fn aim(&mut self, late: u32) {
+        if self.fresh {
+            self.reading = Reading::at(late);
+        } else {
+            self.reading.aim(late);
+        }
+    }
+
+    /// エンベロープを読まずに `frames` フレーム通した。時計を読むところは、読んだのと同じだけ進む。
+    pub(crate) fn skip(&mut self, frames: usize, late: u32, rate: SampleRate) {
+        if frames == 0 {
+            return;
+        }
+        self.aim(late);
+        self.reading.skip(frames, SWITCH.frames(rate));
+        self.heard = (self.heard).saturating_add(u32::try_from(frames).unwrap_or(u32::MAX));
+        self.fresh = false;
     }
 
     /// 1 フレーム進める。エンベロープの値は、`late` フレーム前の時計で読む。
     pub(crate) fn drive(&mut self, mix: &Mix<'_>, at: usize, late: u32) {
-        let from = (mix.drive, at, late.min(self.heard));
+        self.aim(late);
+        let moved = self.reading.step(SWITCH.frames(mix.rate));
+        let from = (mix.drive, at, self.reading.now().min(self.heard));
         let before = [self.volume_db, self.pan, self.gate].map(|own| own.current().to_bits());
         let [volume, pan] = &mut self.faders;
-        if late != self.late {
-            // 時計を読むところがずれたので、値も飛ぶ。
-            self.late = late;
-            for (value, cursor, param) in [
-                (&mut self.volume_db, &*volume, MixParam::VolumeDb),
-                (&mut self.pan, &*pan, MixParam::Pan),
-            ] {
-                if cursor.is_driven() {
-                    value.hurry(frames(param, mix.rate));
-                }
-            }
-        }
-        let ramp = frames(MixParam::VolumeDb, mix.rate);
-        let stored = (mix.plan.volume_db, ramp, self.fresh);
-        step(&mut self.volume_db, volume, from, stored);
-        let ramp = frames(MixParam::Pan, mix.rate);
-        step(&mut self.pan, pan, from, (mix.plan.pan, ramp, self.fresh));
+        let own = (mix.plan.volume_db, moved, self.fresh);
+        step(&mut self.volume_db, volume, from, own, &mix.paces.volume_db);
+        let own = (mix.plan.pan, moved, self.fresh);
+        step(&mut self.pan, pan, from, own, &mix.paces.pan);
         self.gate.advance();
-        self.count(1);
+        self.heard = self.heard.saturating_add(1);
         self.fresh = false;
         let after = [self.volume_db, self.pan, self.gate].map(|own| own.current().to_bits());
         if before != after {
@@ -248,8 +281,7 @@ impl Strip {
     /// [`process`](Self::process) と同じだが、エンベロープがあれば、`late` フレーム前の時計で読んでかける。
     pub(crate) fn process_with(&mut self, mix: &Mix<'_>, late: u32, buf: &mut [Frame]) {
         if !self.follows(mix) {
-            self.count(u32::try_from(buf.len()).unwrap_or(u32::MAX));
-            self.fresh &= buf.is_empty();
+            self.skip(buf.len(), late, mix.rate);
             self.process(buf);
             return;
         }

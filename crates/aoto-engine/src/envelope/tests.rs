@@ -1,4 +1,7 @@
 //! フレーム n での値を、線の索引も時計の履歴も使わない、遅くて単純な実装 ([`Model`]) と比べる。
+//!
+//! 目盛り・デバイスの遅れ・つなぐ速さは、本体のもの (`Scale`・`Acts`・`Pace`・`Reading`) を借りず、ここに数で書く。本体から借りるのは、
+//! ノートと同じ時計だけ: どのクリップがどこから鳴っているかと、フレームの受け持つ拍 ([`crate::timeline`] のテストが守る)。
 
 use std::collections::BTreeMap;
 
@@ -8,12 +11,18 @@ use aoto_core::{
 };
 use proptest::prelude::*;
 
-use super::Scale;
-use crate::chain::Acts;
+use super::{ClipLanes, TrackLanes};
 use crate::plan::RenderPlan;
 use crate::Engine;
 
 const SR: u32 = 48_000;
+/// つまみが端から端まで動く長さ (EQ のほか) と、音をつなぐ長さ。どちらも 5 ms。
+const RAMP: u32 = 240;
+/// 無作為の並びの数。
+const CASES: u32 = 48;
+/// サチュレーターと、先読みするデバイス (コンプレッサー・リミッター) の遅れ。
+const SATURATOR: usize = 38;
+const LOOKAHEAD: usize = 72;
 /// 続けて鳴っているあいだに、1 フレームで進む tick の上限 (この試しでいちばん速い 300 BPM の 2 フレームぶん)。
 const FASTEST: u64 = 2 * TICKS_PER_BEAT * 5 / SR as u64 + 2;
 
@@ -42,35 +51,32 @@ fn set(scene: usize, to: &str, at: &str) -> Command {
     }
 }
 
-/// トラック 1 に、長さの違う 3 つのクリップと、遅れのあるデバイスのあるチェーン。リターンが 1 つ。
+/// トラック 1 に、長さの違う 3 つのクリップと、遅れのあるデバイスのあるチェーン。トラック 2 は、リミッターだけの、鍵の出どころ。
+/// トラック 3 はリターン。
 fn stage() -> Session {
     let mut s = Session::default();
+    let insert = |track: usize, position, kind| Command::DeviceInsert {
+        track: track.into(),
+        position,
+        kind,
+    };
     let mut steps = vec![
         Command::TrackAdd { name: "a".into() },
+        Command::TrackAdd { name: "k".into() },
         Command::ReturnAdd { name: "r".into() },
         Command::SendSet {
             track: 1.into(),
-            to: 2.into(),
+            to: 3.into(),
             level_db: -6.0,
         },
         Command::LaunchSetQuantize {
             quantize: LaunchQuantize::None,
         },
-        Command::DeviceInsert {
-            track: 1.into(),
-            position: 6,
-            kind: DeviceKind::Saturator,
-        },
-        Command::DeviceInsert {
-            track: 1.into(),
-            position: 7,
-            kind: DeviceKind::Eq,
-        },
-        Command::DeviceInsert {
-            track: 1.into(),
-            position: 8,
-            kind: DeviceKind::Limiter,
-        },
+        insert(1, 2, DeviceKind::Compressor),
+        insert(1, 7, DeviceKind::Saturator),
+        insert(1, 8, DeviceKind::Eq),
+        insert(1, 9, DeviceKind::Limiter),
+        insert(2, 6, DeviceKind::Limiter),
     ];
     for (scene, beats) in [(1usize, 1.0), (2, 0.25), (3, 0.37)] {
         let track = 1.into();
@@ -100,18 +106,85 @@ fn stage() -> Session {
     s
 }
 
-/// 動かす先と、値の範囲。線を引けないもの (整数) は `false`。
-const TARGETS: [(&str, f64, f64, bool); 9] = [
-    ("device_param/4/cutoff_hz", 20.0, 20_000.0, true),
-    ("device_param/3/crush_bits", 1.0, 16.0, false),
-    ("device_param/5/gain_db", -60.0, 24.0, true),
-    ("device_param/6/sat_drive_db", 0.0, 36.0, true),
-    ("device_param/7/eq_bell2_db", -18.0, 18.0, true),
-    ("device_param/8/lim_ceiling_db", -24.0, 0.0, true),
-    ("track_mix/volume_db", -60.0, 6.0, true),
-    ("track_mix/pan", -1.0, 1.0, true),
-    ("send_level/2", -60.0, 6.0, true),
+/// 動かす先と、値の範囲と、書ける形と、クリップの音がそこに着くまでの遅れ (鍵を待っていないとき)。
+struct Aim {
+    to: &'static str,
+    min: f64,
+    max: f64,
+    /// 線を引けるか (整数は引けない)。
+    line: bool,
+    /// 目盛りが対数か。
+    log: bool,
+    /// つまみが端から端まで動く長さ。
+    ramp: u32,
+    late: usize,
+}
+
+const fn aim(to: &'static str, (min, max): (f64, f64), late: usize) -> Aim {
+    Aim {
+        to,
+        min,
+        max,
+        line: true,
+        log: false,
+        ramp: RAMP,
+        late,
+    }
+}
+
+const SATURATED: usize = LOOKAHEAD + SATURATOR;
+const TARGETS: [Aim; 12] = [
+    aim("device_param/2/comp_threshold_db", (-60.0, 0.0), 0),
+    aim("device_param/2/comp_makeup_db", (0.0, 36.0), LOOKAHEAD),
+    Aim {
+        line: false,
+        ..aim("device_param/4/crush_bits", (1.0, 16.0), LOOKAHEAD)
+    },
+    Aim {
+        log: true,
+        ..aim("device_param/5/cutoff_hz", (20.0, 20_000.0), LOOKAHEAD)
+    },
+    aim("device_param/6/gain_db", (-70.0, 24.0), LOOKAHEAD),
+    // 歪ませるところは、前後の補間フィルターの真ん中。
+    aim(
+        "device_param/7/sat_drive_db",
+        (0.0, 48.0),
+        LOOKAHEAD + SATURATOR / 2,
+    ),
+    aim("device_param/7/sat_output_db", (-48.0, 24.0), SATURATED),
+    // EQ のつまみだけは、10 ms かける。
+    Aim {
+        ramp: 480,
+        ..aim("device_param/8/eq_bell2_db", (-24.0, 24.0), SATURATED)
+    },
+    aim(
+        "device_param/9/lim_ceiling_db",
+        (-36.0, 0.0),
+        SATURATED + LOOKAHEAD,
+    ),
+    aim("track_mix/volume_db", (-70.0, 6.0), SATURATED + LOOKAHEAD),
+    aim("track_mix/pan", (-1.0, 1.0), SATURATED + LOOKAHEAD),
+    aim("send_level/3", (-70.0, 6.0), SATURATED + LOOKAHEAD),
 ];
+
+impl Aim {
+    /// 目盛りの上の場所 (0 から 1)。
+    fn place(&self, value: f64) -> f64 {
+        if self.log {
+            (value / self.min).ln() / (self.max / self.min).ln()
+        } else {
+            (value - self.min) / (self.max - self.min)
+        }
+    }
+
+    fn value(&self, place: f64) -> f64 {
+        if self.log {
+            self.min * (self.max / self.min).powf(place)
+        } else {
+            self.min + (self.max - self.min) * place
+        }
+    }
+}
 
 /// クリップの中の位置 (tick) と、続けて鳴っているかを見るためのもの。
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -119,19 +192,25 @@ struct Place {
     clip: aoto_core::ClipId,
     origin: i64,
     length: u64,
+    /// フレームの頭と、受け持つ最後の tick。
     elapsed: u64,
+    end: u64,
 }
 
-/// 値 1 つの、単純な実装。
+/// 値 1 つの、単純な実装。値は、目盛りの上の場所 (0 から 1) で持つ。
 struct Model {
+    aim: &'static Aim,
     target: Automated,
-    scale: Scale,
-    late: usize,
+    /// 時計を読むところ、移る先、移るまでに待つフレーム数、移り終えるまでのフレーム数。
+    late: (usize, usize, usize, u32),
     current: f64,
     left: u32,
-    aim: f64,
+    /// つまみへ戻る途中なら、その値と、1 フレームの歩幅 (つまみの単位)。
+    home: Option<(f64, f64)>,
+    stored: f64,
     /// 前のフレームに読んだところと値。
     before: Option<(Place, f64)>,
+    fresh: bool,
 }
 
 fn envelope(project: &Project, clip: aoto_core::ClipId, target: Automated) -> Option<&Envelope> {
@@ -140,67 +219,121 @@ fn envelope(project: &Project, clip: aoto_core::ClipId, target: Automated) -> Op
     clip.envelopes.iter().find(|own| own.target == target)
 }
 
+/// いまのクリップの長さ (tick)。
+fn looped(project: &Project, clip: aoto_core::ClipId) -> Option<f64> {
+    let mut clips = project.tracks[0].clips.iter().flatten();
+    let clip = clips.find(|own| own.id == clip)?;
+    Some((clip.length_beats * TICKS_PER_BEAT as f64).round())
+}
+
 fn tick(point: &EnvelopePoint) -> f64 {
     (point.beat * TICKS_PER_BEAT as f64).round()
 }
 
-/// 線の定義そのもの: `at` tick での値と、`(from, at]` に飛ぶところがあるか (急すぎる線は、頭での飛び)。
-fn line(envelope: &Envelope, scale: &Scale, frame: f64, at: f64) -> f64 {
-    let number = |point: &EnvelopePoint| f64::from(point.value.number().expect("number"));
+/// 線の定義そのもの: 長さ `length` のクリップの、`at` tick での場所。1 フレームは `frame` tick。急すぎる線は、頭での飛び。
+/// 鳴る範囲に点がなければ `None`。
+fn line(envelope: &Envelope, aim: &Aim, (frame, length): (f64, f64), at: f64) -> Option<f64> {
+    let place = |point: &EnvelopePoint| aim.place(f64::from(point.value.number().expect("number")));
     let points = &envelope.points;
-    let Some(last) = points.iter().rposition(|point| tick(point) <= at) else {
-        return number(&points[0]);
+    if tick(&points[0]) >= length {
+        return None;
+    }
+    // 長さを変えたすぐあとは、もう鳴らないところを読むことがある。そこには線がないので、最後の点まで。
+    let heard = |point: &EnvelopePoint| tick(point) <= at && tick(point) < length;
+    let Some(last) = points.iter().rposition(heard) else {
+        return Some(place(&points[0]));
     };
     let own = &points[last];
     let Some(next) = points
         .get(last + 1)
         .filter(|_| own.shape == PointShape::Linear)
     else {
-        return number(own);
+        return Some(place(own));
     };
-    let (a, b) = (number(own), number(next));
+    let (a, b) = (place(own), place(next));
     let ticks = tick(next) - tick(own);
-    let share = if scale.log {
-        ((b / a).ln() / (scale.max / scale.min).ln()).abs()
-    } else {
-        ((b - a) / (scale.max - scale.min)).abs()
-    };
-    if share * f64::from(scale.ramp) > ticks / frame {
-        return b;
+    if (b - a).abs() * f64::from(aim.ramp) > ticks / frame {
+        // 終わりより後ろへ向かう線は、終わりまで。
+        return Some(a + (b - a) * ((length - tick(own)) / ticks).min(1.0));
     }
-    let part = (at - tick(own)) / ticks;
-    if scale.log {
-        a * (b / a).powf(part)
-    } else {
-        a + (b - a) * part
-    }
+    Some(a + (b - a) * ((at - tick(own)) / ticks).min(1.0))
 }
 
-/// `(from, to]` のどこかの点で、値が飛ぶか。
-fn breaks(envelope: &Envelope, scale: &Scale, frame: f64, from: f64, to: f64) -> bool {
-    let mut points = envelope.points.iter().map(tick);
-    points.any(|at| {
-        let (left, right) = (
-            line(envelope, scale, frame, at - 1.0),
-            line(envelope, scale, frame, at),
-        );
-        let slack = (scale.max - scale.min) * 1e-4;
-        from < at && at <= to && (left - right).abs() > slack
-    })
+/// 飛ぶところの直前 (tick)。線の上なら、ここから動く量は、飛びと見分けられるほど小さい。
+const JUST: f64 = 1e-3;
+/// 線 1 つを読むのに要るもの: 1 フレームの tick と、いまのクリップの長さ (線はこの長さで終わる)。
+type Clock = (f64, f64);
+
+/// `(from, to]` (クリップを起動してからの tick) のどこかで、値が飛ぶか。`length` は、そのときに鳴っていた 1 周の長さ: 長さを
+/// 変えたすぐあとは、いまのクリップの長さと違う。
+fn breaks(
+    envelope: &Envelope,
+    aim: &Aim,
+    clock: Clock,
+    length: f64,
+    (from, to): (f64, f64),
+) -> bool {
+    let line = |at: f64| line(envelope, aim, clock, at).expect("points");
+    let laps = [(from / length).floor(), (to / length).floor()];
+    let mut edges: Vec<(f64, f64)> = Vec::new();
+    for lap in laps {
+        let points = envelope.points.iter().map(tick);
+        let points = points.filter(|at| (1.0..clock.1).contains(at));
+        // 1 周に入らなかった点は、折り返すところで越える。
+        let points = points.map(|at| (lap * length + at.min(length), line(at) - line(at - JUST)));
+        edges.extend(points);
+        edges.push((lap * length, line(0.0) - line(clock.1 - JUST)));
+    }
+    let mut edges = edges.into_iter();
+    edges.any(|(at, step)| from < at && at <= to && step.abs() > 1e-6)
+}
+
+/// フレーム `place` での値の場所。受け持つ拍のどこかで飛ぶなら、最後に越えた点 (か頭) での値。そうでなければ、頭での値。
+fn seen(envelope: &Envelope, aim: &Aim, clock: Clock, place: Place) -> Option<f64> {
+    let length = place.length as f64;
+    let (from, to) = (place.elapsed as f64, place.end as f64);
+    let line = |at: f64| line(envelope, aim, clock, at);
+    line(0.0)?;
+    if !breaks(envelope, aim, clock, length, (from, to)) {
+        return line(from % length);
+    }
+    let points = envelope.points.iter().map(tick);
+    let last = points.filter(|at| *at <= to % length && *at < clock.1);
+    line(last.fold(0.0, f64::max))
 }
 
 impl Model {
-    fn new(target: Automated, late: usize, stored: f64) -> Self {
-        let rate = aoto_core::SampleRate::new(SR).expect("rate");
+    fn new(aim: &'static Aim, target: Automated, late: usize, stored: f64) -> Self {
         Self {
+            aim,
             target,
-            scale: Scale::of(target, rate).expect("number"),
-            late,
-            current: stored,
+            late: (late, late, 0, 0),
+            current: aim.place(stored),
             left: 0,
-            aim: stored,
+            home: None,
+            stored,
             before: None,
+            fresh: true,
         }
+    }
+
+    /// 音の遅れが `late` になった。長くなったぶんだけ待ってから移り、移り終えるまでは、次へ移らない。このフレームで移ったら真。
+    fn shift(&mut self, late: usize) -> bool {
+        let (now, target, waited, busy) = &mut self.late;
+        *target = late;
+        *busy = busy.saturating_sub(1);
+        if late == *now {
+            *waited = 0;
+        }
+        if *busy > 0 || late == *now {
+            return false;
+        }
+        if *waited < late.saturating_sub(*now) {
+            *waited += 1;
+            return false;
+        }
+        (*now, *waited, *busy) = (late, 0, RAMP);
+        true
     }
 
     /// 1 フレーム。`history` は、いままでの時計 (最後が、いまのフレーム)。
@@ -208,109 +341,98 @@ impl Model {
         &mut self,
         (project, earlier): (&Project, &Project),
         history: &[Option<Place>],
-        frame: f64,
+        (frame, late): (f64, usize),
         stored: f64,
     ) {
-        let fresh = history.len() == 1;
-        let at = history.len() - 1 - self.late.min(history.len() - 1);
+        let moved = self.shift(late);
+        let at = history.len() - 1 - self.late.0.min(history.len() - 1);
         let place = history[at];
         let own = |project: &Project, place: Place| {
+            let clock = (frame, looped(project, place.clip)?);
             let envelope = envelope(project, place.clip, self.target)?;
-            let at = (place.elapsed % place.length) as f64;
-            Some(line(envelope, &self.scale, frame, at))
+            seen(envelope, self.aim, clock, place)
         };
         let read = place.and_then(|place| Some((place, own(project, place)?)));
+        let fresh = std::mem::take(&mut self.fresh);
         let Some((place, value)) = read else {
-            if self.before.take().is_some() || self.aim != stored {
-                self.left = self.scale.ramp;
-            }
-            self.aim = stored;
-            self.go(stored);
+            self.rest(stored);
             return;
         };
         let jumps = self.before.is_none_or(|(old, before)| {
-            let slack = (self.scale.max - self.scale.min) * 1e-6;
             let runs_on = old.clip == place.clip
-                && old.length == place.length
+                // 長さが変わっても、どちらの長さでもまだ 1 周めなら、同じところを鳴らしている。
+                && (old.length == place.length || place.elapsed < old.length.min(place.length))
                 && place.elapsed >= old.elapsed
                 && place.elapsed - old.elapsed <= FASTEST;
             // 計画が替わって、前のフレームの値が違うものになった。
-            let edited = own(project, old).is_none_or(|now| (now - before).abs() > slack);
+            let edited = own(project, old).is_none_or(|now| (now - before).abs() > 1e-6);
             let edited = edited && !std::ptr::eq(project, earlier);
-            if !runs_on || edited {
-                return true;
-            }
             let envelope = envelope(project, place.clip, self.target).expect("envelope");
-            let length = place.length;
-            let (from, to) = (old.elapsed % length, place.elapsed % length);
-            if old.elapsed / length == place.elapsed / length {
-                return breaks(envelope, &self.scale, frame, from as f64, to as f64);
-            }
-            let last = length as f64 - 1.0;
-            let ends =
-                line(envelope, &self.scale, frame, last) - line(envelope, &self.scale, frame, 0.0);
-            breaks(envelope, &self.scale, frame, from as f64, last)
-                || breaks(envelope, &self.scale, frame, 0.0, to as f64)
-                || ends.abs() > (self.scale.max - self.scale.min) * 1e-4
+            let clock = (frame, looped(project, place.clip).expect("clip"));
+            let range = (old.end as f64, place.end as f64);
+            let length = place.length as f64;
+            !runs_on || edited || breaks(envelope, self.aim, clock, length, range)
         });
-        if jumps {
-            self.left = self.scale.ramp;
+        if jumps || moved {
+            self.left = self.aim.ramp;
         }
-        if fresh {
-            self.left = 0;
+        (self.before, self.home, self.stored) = (Some((place, value)), None, stored);
+        let most = 1.0 / f64::from(self.aim.ramp);
+        let step = (value - self.current) / f64::from(self.left.max(1));
+        // 整数は、つながない。
+        if fresh || !self.aim.line || (self.left <= 1 && step.abs() <= most) {
+            (self.current, self.left) = (value, 0);
+        } else {
+            self.current += step.clamp(-most, most);
+            self.left = self.left.max(2) - 1;
         }
-        self.before = Some((place, value));
-        self.aim = value;
-        self.go(value);
     }
 
-    fn go(&mut self, to: f64) {
-        if self.left <= 1 {
-            (self.current, self.left) = (to, 0);
-        } else {
-            self.current += (to - self.current) / f64::from(self.left);
-            self.left -= 1;
+    /// エンベロープのないフレーム: つまみの値へ、つまみの単位の上をまっすぐ。
+    fn rest(&mut self, stored: f64) {
+        if self.before.take().is_some() || self.stored != stored {
+            let from = self.aim.value(self.current);
+            self.home = Some((from, (stored - from) / f64::from(self.aim.ramp)));
+            self.left = self.aim.ramp;
+        }
+        self.stored = stored;
+        if !self.aim.line {
+            (self.current, self.home, self.left) = (self.aim.place(stored), None, 0);
+        }
+        let Some((from, step)) = &mut self.home else {
+            return;
+        };
+        *from += *step;
+        self.left -= 1;
+        self.current = self.aim.place(*from);
+        if self.left == 0 {
+            (self.current, self.home) = (self.aim.place(stored), None);
         }
     }
 }
 
 /// エンジンの、いまの値。
-fn heard(engine: &Engine, target: Automated) -> f64 {
-    let chain = &engine.chains[0];
+fn heard(engine: &Engine, plan: &RenderPlan, target: Automated) -> f64 {
+    let at = first(plan);
+    let chain = &engine.chains[at];
     match target {
         Automated::DeviceParam { device, param } => chain.value(device, param).expect("value"),
-        Automated::TrackMix { param } => engine.slots.strips[engine.slots.route[0]].value(param),
+        Automated::TrackMix { param } => engine.slots.strips[engine.slots.route[at]].value(param),
         Automated::SendLevel { to } => chain.route.send_level(to).expect("send"),
     }
+}
+
+/// トラック 1 の、計画の中の場所 (鍵の出どころが先に並ぶので、いつも頭とはかぎらない)。
+fn first(plan: &RenderPlan) -> usize {
+    let first = plan.tracks().iter().min_by_key(|track| track.id);
+    let first = first.expect("track").id;
+    let mut tracks = plan.tracks().iter();
+    tracks.position(|own| own.id == first).expect("track")
 }
 
 fn stored(project: &Project, target: Automated) -> f64 {
     let value = project.tracks[0].stored(target).expect("target");
     f64::from(value.number().expect("number"))
-}
-
-/// 決まった先の、値を使うところまでの遅れ。
-fn late(plan: &RenderPlan, target: Automated) -> usize {
-    let track = &plan.tracks()[0];
-    let rate = plan.sample_rate();
-    let late = match target {
-        Automated::DeviceParam { device, param } => {
-            let before = track.effects.iter().take_while(|own| own.id != device);
-            let own = track.effects.iter().find(|own| own.id == device);
-            let own = own.expect("device");
-            before.map(|own| own.delay).sum::<u32>()
-                + Acts::of(param).late(own.settings.kind(), own.delay, rate)
-        }
-        Automated::TrackMix { .. } => track.edges.last().expect("out").late,
-        Automated::SendLevel { to } => {
-            let mut edges = track.edges.iter();
-            let edge = edges.find(|edge| {
-                edge.target == Some(to) && matches!(edge.port, crate::route::Port::Send)
-            });
-            edge.expect("send").late
-        }
-    };
-    late as usize
 }
 
 #[derive(Debug, Clone)]
@@ -323,10 +445,23 @@ enum Deed {
     Envelope(usize, usize, Vec<(u32, f64, bool)>),
     Clear(usize, usize),
     Knob(usize, f64),
+    Key(bool),
+    Follow(usize),
+    Length(usize, f64),
+    Undo,
 }
 
 fn lane() -> impl Strategy<Value = Vec<(u32, f64, bool)>> {
-    prop::collection::vec((0u32..480, 0.0..1.0f64, any::<bool>()), 1..9)
+    // 点の間隔は、広いものと、つなぎの時間より短いものと、1 フレームより短いものがある。単位は 1/40000 拍。
+    let gap = prop_oneof![4 => 0u32..20_000, 2 => 1u32..400, 1 => 1u32..3];
+    prop::collection::vec((gap, 0.0..1.0f64, any::<bool>()), 1..9).prop_map(|mut own| {
+        let mut at = 0;
+        for point in &mut own {
+            at += point.0;
+            point.0 = at;
+        }
+        own
+    })
 }
 
 fn deed() -> impl Strategy<Value = Deed> {
@@ -340,6 +475,10 @@ fn deed() -> impl Strategy<Value = Deed> {
         3 => (1usize..4, 0..TARGETS.len(), lane()).prop_map(|(a, b, c)| Deed::Envelope(a, b, c)),
         1 => (1usize..4, 0..TARGETS.len()).prop_map(|(a, b)| Deed::Clear(a, b)),
         2 => (0..TARGETS.len(), 0.0..1.0f64).prop_map(|(a, b)| Deed::Knob(a, b)),
+        2 => any::<bool>().prop_map(Deed::Key),
+        1 => (1usize..4).prop_map(Deed::Follow),
+        2 => (1usize..4, 0.2..1.1f64).prop_map(|(a, b)| Deed::Length(a, b)),
+        1 => Just(Deed::Undo),
     ]
 }
 
@@ -349,10 +488,10 @@ fn at(beat: f64) -> SongPosition {
 
 fn commands(deed: &Deed) -> Vec<Command> {
     let value = |target: usize, share: f64| {
-        let (_, min, max, line) = TARGETS[target];
-        let value = min + (max - min) * share;
+        let aim = &TARGETS[target];
+        let value = aim.min + (aim.max - aim.min) * share;
         #[expect(clippy::cast_possible_truncation, reason = "テストの値")]
-        let value = if line { value } else { value.round() } as f32;
+        let value = if aim.line { value } else { value.round() } as f32;
         value
     };
     match deed {
@@ -379,19 +518,40 @@ fn commands(deed: &Deed) -> Vec<Command> {
                 .map(|(at, v, hold)| (*at, (*v, *hold)))
                 .collect();
             let words = own.iter().map(|(at, (v, hold))| {
-                let hold = *hold || !TARGETS[*to].3;
+                let hold = *hold || !TARGETS[*to].line;
                 let shape = if hold { ":hold" } else { "" };
-                format!("{}:{}{shape}", f64::from(*at) / 400.0, value(*to, *v))
+                format!("{}:{}{shape}", f64::from(*at) / 40_000.0, value(*to, *v))
             });
             let words: Vec<_> = words.collect();
-            vec![set(*scene, TARGETS[*to].0, &words.join(" "))]
+            vec![set(*scene, TARGETS[*to].to, &words.join(" "))]
         }
         Deed::Clear(scene, to) => vec![Command::EnvelopeClear {
             track: 1.into(),
             scene: (*scene).into(),
-            target: target(TARGETS[*to].0),
+            target: target(TARGETS[*to].to),
         }],
-        Deed::Knob(to, share) => vec![match target(TARGETS[*to].0) {
+        Deed::Key(on) => vec![Command::DeviceSetKey {
+            track: 1.into(),
+            device: 2.into(),
+            source: on.then(|| 2.into()),
+        }],
+        Deed::Follow(scene) => vec![Command::ClipSetFollow {
+            track: 1.into(),
+            scene: (*scene).into(),
+            count: 1,
+            unit: aoto_core::FollowUnit::Loops,
+            a: aoto_core::FollowDeed::Next,
+            chance_a: 100,
+            b: aoto_core::FollowDeed::Nothing,
+            chance_b: 0,
+        }],
+        Deed::Length(scene, beats) => vec![Command::ClipSetLength {
+            track: 1.into(),
+            scene: (*scene).into(),
+            beats: *beats,
+        }],
+        Deed::Undo => vec![Command::Undo],
+        Deed::Knob(to, share) => vec![match target(TARGETS[*to].to) {
             EnvelopeTargetRef::DeviceParam { device, param } => Command::DeviceSetParam {
                 track: 1.into(),
                 device,
@@ -421,18 +581,21 @@ fn plan(session: &Session) -> RenderPlan {
 fn place(engine: &Engine, plan: &RenderPlan, frame: u64) -> Option<Place> {
     let timeline = engine.transport.timeline()?;
     let song = timeline.beats_at(aoto_core::SampleFrame::new(frame));
-    let lane = engine.slots.lanes.get(engine.slots.route[0])?;
-    let (clip, origin) = lane.sounding(&plan.tracks()[0])?;
+    let next = timeline.beats_at(aoto_core::SampleFrame::new(frame + 1));
+    let lane = engine.slots.lanes.get(engine.slots.route[first(plan)])?;
+    let (clip, origin) = lane.sounding(&plan.tracks()[first(plan)])?;
+    let since = |at: u64| u64::try_from(at.cast_signed() - origin.ticks()).unwrap_or(0);
     Some(Place {
         clip: clip.id(),
         origin: origin.ticks(),
         length: clip.loop_length().ticks(),
-        elapsed: u64::try_from(song.ticks().cast_signed() - origin.ticks()).unwrap_or(0),
+        elapsed: since(song.ticks()),
+        end: since(next.ticks() - 1),
     })
 }
 
 proptest! {
-    #![proptest_config(ProptestConfig { cases: 48, max_shrink_iters: 400, ..ProptestConfig::default() })]
+    #![proptest_config(ProptestConfig { max_shrink_iters: 400, ..ProptestConfig::with_cases(CASES) })]
 
     /// 起動・停止・頭出し・テンポ・ループ・線とつまみの編集のどれをどの順にしても、どのフレームの、どの値も、単純な実装と同じ。
     #[test]
@@ -446,26 +609,27 @@ proptest! {
         }
         run(&mut session, &[Command::ClipLaunch { track: 1.into(), scene: 1.into() }]);
         let project = session.project();
-        let ids: Vec<Automated> = TARGETS
-            .iter()
-            .map(|own| project.envelope_target(1.into(), target(own.0)).expect("id"))
-            .collect();
+        let make = |project: &Project, late: usize| -> Vec<Model> {
+            TARGETS.iter().map(|aim| {
+                let id = project.envelope_target(1.into(), target(aim.to)).expect("id");
+                Model::new(aim, id, aim.late + late, stored(project, id))
+            }).collect()
+        };
+        let mut models = Vec::new();
         let mut now = plan(&session);
-        let mut models: Vec<Model> = ids
-            .iter()
-            .map(|id| Model::new(*id, late(&now, *id), stored(project, *id)))
-            .collect();
         let mut deeds = deeds;
         deeds.sort_by_key(|(at, _)| *at);
         let mut deeds = deeds.iter().peekable();
         let mut engine = Engine::new(SR);
         let mut history = Vec::new();
         let mut known = project.clone();
+        // 余韻のあいだに休んだデバイスは、まっさらから始まる。どれが休んだかは真似しないので、トラックが鳴り終わるまで比べない。
+        let mut lost = false;
         for frame in 0..10_000u64 {
             let mut fresh = None;
             while let Some((_, deed)) = deeds.next_if(|(at, _)| *at as u64 <= frame) {
                 for command in commands(deed) {
-                    // 無いエンベロープは消せない。
+                    // 無いエンベロープは消せない。隠れるノートのある短さにも、できない。
                     drop(session.dispatch(&command));
                 }
                 fresh = Some(session.project().clone());
@@ -474,27 +638,215 @@ proptest! {
                 now = plan(&session);
             }
             engine.render(&now, &mut [0.0; 2]);
-            if engine.chains[0].is_quiet() {
-                // 余韻が終わったか休んでいるデバイスは、まっさらから始まる。そこから先は、外から聴くテストで見る。
-                break;
-            }
-            history.push(place(&engine, &now, frame));
             let project = fresh.as_ref().unwrap_or(&known);
-            let ticks = now.bpm().get() / 60.0 * TICKS_PER_BEAT as f64 / f64::from(SR);
-            for model in &mut models {
-                let stored = stored(project, model.target);
-                model.step((project, &known), &history, ticks, stored);
-                let heard = heard(&engine, model.target);
-                let slack = (model.scale.max - model.scale.min) * 2e-5;
-                prop_assert!(
-                    (heard - model.current).abs() <= slack,
-                    "frame {frame} {:?}: {heard} is not {} (left {}, place {:?})",
-                    model.target, model.current, model.left, history.last()
-                );
+            // 鍵の音は、リミッター 1 つぶん遅れて届く: コンプレッサーから先が、どれもそれを待つ。
+            let keyed = project.tracks[0].devices[1].settings.key().is_some();
+            let keyed = if keyed { LOOKAHEAD } else { 0 };
+            if engine.chains[first(&now)].is_live() {
+                lost |= engine.chains[first(&now)].is_quiet();
+            } else {
+                lost = false;
+                history.clear();
+                models = make(project, keyed);
+            }
+            if models.is_empty() {
+                models = make(project, keyed);
+            }
+            if engine.chains[first(&now)].is_live() && !lost {
+                // 線の 1 つもないトラックは、時計を残さない: 初めての線は、足したときに鳴り始める拍から効く。
+                let mut clips = project.tracks[0].clips.iter().flatten();
+                if clips.all(|clip| clip.envelopes.is_empty()) {
+                    history.fill(None);
+                    history.push(None);
+                } else {
+                    history.push(place(&engine, &now, frame));
+                }
+                let ticks = now.bpm().get() / 60.0 * TICKS_PER_BEAT as f64 / f64::from(SR);
+                for model in &mut models {
+                    let stored = stored(project, model.target);
+                    let late = model.aim.late + keyed;
+                    model.step((project, &known), &history, (ticks, late), stored);
+                    let heard = heard(&engine, &now, model.target);
+                    let there = model.aim.value(model.current);
+                    let slack = (model.aim.max - model.aim.min) * 2e-5;
+                    prop_assert!(
+                        (heard - there).abs() <= slack,
+                        "frame {frame} {}: {heard} is not {there} (left {}, late {:?}, place {:?})",
+                        model.aim.to, model.left, model.late, history.last()
+                    );
+                }
             }
             if let Some(fresh) = fresh {
                 known = fresh;
             }
         }
     }
+}
+
+/// 線 1 つのクリップを、フレーム 0 から鳴らす。
+struct Played {
+    session: Session,
+    engine: Engine,
+    plan: RenderPlan,
+    target: Automated,
+}
+
+impl Played {
+    fn new(to: &str, at: &str) -> Self {
+        let mut session = stage();
+        let launch = Command::ClipLaunch {
+            track: 1.into(),
+            scene: 1.into(),
+        };
+        run(&mut session, &[set(1, to, at), launch]);
+        let target = session.project().envelope_target(1.into(), target(to));
+        Self {
+            plan: plan(&session),
+            engine: Engine::new(SR),
+            target: target.expect("target"),
+            session,
+        }
+    }
+
+    fn edit(&mut self, command: &Command) {
+        run(&mut self.session, std::slice::from_ref(command));
+        self.plan = plan(&self.session);
+    }
+
+    /// 次の `frames` フレームの値。
+    fn hear(&mut self, frames: usize) -> Vec<f64> {
+        let values = (0..frames).map(|_| {
+            self.engine.render(&self.plan, &mut [0.0; 2]);
+            heard(&self.engine, &self.plan, self.target)
+        });
+        values.collect()
+    }
+}
+
+/// 段は、その拍のノートが鳴り始めるフレームから効く: 1 フレームの途中にある拍でも、同じフレームの 2 点でも、周回の境でも。
+#[test]
+fn a_step_acts_on_the_frame_that_holds_its_beat() {
+    // 120 BPM では、フレーム 1 の頭は tick 403 (1 拍は 9,676,800 tick)。0.00002 拍は、フレーム 0 の中。
+    let mut own = Played::new("device_param/4/crush_bits", "0:16:hold 0.00002:3:hold");
+    // コンプレッサーのぶんだけ、音が遅れて届く。鳴り始めの前は、届いていない。
+    assert_eq!(own.hear(LOOKAHEAD + 1), [3.0; LOOKAHEAD + 1]);
+    let two = "0:16:hold 0.25:9:hold 0.25002:4:hold";
+    let mut own = Played::new("device_param/4/crush_bits", two);
+    let heard = own.hear(24_000 + 6_000 + 80);
+    // 0.25 拍はフレーム 6,000 (頭の拍ちょうど)。1 周は 24,000 フレーム。
+    assert_eq!(heard[LOOKAHEAD + 5_999..][..2], [16.0, 4.0]);
+    assert_eq!(heard[LOOKAHEAD + 23_999..][..2], [4.0, 16.0]);
+}
+
+/// 鳴る範囲に点のない線は、何も動かさない。終わりちょうどの点は線の終わりにはなるが、それだけでは動かさない。終わりより後ろへ
+/// 向かう線は、短くする前と同じ値を通る。
+#[test]
+fn hidden_points_drive_nothing_but_end_the_line_as_drawn() {
+    let length = |beats| Command::ClipSetLength {
+        track: 1.into(),
+        scene: 1.into(),
+        beats,
+    };
+    for (points, last) in [
+        ("0.75:1", 0.0),
+        ("0.5:1", 0.0),
+        ("0:0 0.5:1", (11_999.0 - 182.0) / 12_000.0),
+        ("0:0 1:1", (11_999.0 - 182.0) / 24_000.0),
+    ] {
+        let mut own = Played::new("track_mix/pan", points);
+        own.edit(&length(0.5));
+        let heard = own.hear(12_000);
+        // 値は、書いた拍の音に効く: 音は、フェーダーまでに 182 フレーム遅れている。
+        let found: f64 = heard[11_999];
+        assert!((found - last).abs() < 1e-3, "{points}: {found}");
+        let clip = own.session.project().tracks[0].clips[0].as_ref().unwrap();
+        let shown = clip.envelopes[0].sounds_in(clip.length_beats);
+        assert_eq!(shown, found > 0.1, "{points}");
+    }
+}
+
+/// 鍵の出どころを替えて、コンプレッサーの待つ長さが変わっても、値は飛ばず、音と同じだけ待ってから、同じ長さで移る。
+#[test]
+fn a_value_moves_with_its_sound_when_the_key_changes() {
+    let makeup = "device_param/2/comp_makeup_db";
+    let line = |frame: f64| 36.0 * (frame / 288.0).clamp(0.0, 1.0);
+    let mut own = Played::new(makeup, "0:0 0.012:36");
+    let mut heard = own.hear(300);
+    own.edit(&Command::DeviceSetKey {
+        track: 1.into(),
+        device: 2.into(),
+        source: Some(2.into()),
+    });
+    heard.extend(own.hear(600));
+    let steps = heard.windows(2).map(|pair| (pair[1] - pair[0]).abs());
+    let most = steps.fold(0.0, f64::max);
+    assert!(most <= 36.0 / 240.0 * 1.001, "{most}");
+    // 新しい位置の音が溜まるまでの 72 フレームは、前の位置の音がそのまま鳴っている。
+    for frame in 300..300 + LOOKAHEAD {
+        let expected = line(frame as f64 - LOOKAHEAD as f64);
+        assert!((heard[frame] - expected).abs() < 1e-3, "{frame}");
+    }
+    assert_eq!(heard[899], 36.0);
+}
+
+/// 段のすぐあとに線が続いても、つまみより速くは動かない。つまみより遅い線だけなら、遅れずに線の上にいる。
+#[test]
+fn a_value_never_moves_faster_than_its_knob_and_a_slow_line_never_lags() {
+    let mut own = Played::new("track_mix/pan", "0:1:hold 0.01:-1 0.021:1");
+    let heard = own.hear(3_000);
+    let steps = heard.windows(2).map(|pair| (pair[1] - pair[0]).abs());
+    let most = steps.fold(0.0, f64::max);
+    assert!(most <= 2.0 / 240.0 * 1.001, "{most}");
+    assert_eq!(heard[2_999], 1.0);
+    // 0.0105 拍は 252 フレーム: 端から端まで 240 フレームのつまみより、わずかに遅い。
+    let late = SATURATED + LOOKAHEAD;
+    let mut own = Played::new("track_mix/pan", "0:-1 0.0105:1 0.021:-1");
+    let heard = own.hear(late + 504);
+    for (frame, found) in heard.iter().enumerate().skip(late) {
+        let at = (frame - late) as f64;
+        let expected = 1.0 - (at - 252.0).abs() / 126.0;
+        assert!(
+            (found - expected).abs() < 1e-3,
+            "{frame}: {found} {expected}"
+        );
+    }
+}
+
+/// 書いた数だけを見る: 周波数の線の真ん中は積の平方根、dB とパンの線の真ん中は平均。
+#[test]
+fn a_line_is_straight_on_the_scale_of_its_knob() {
+    for (to, text, late, middle) in [
+        (
+            "device_param/5/cutoff_hz",
+            "0:100 0.5:10000",
+            LOOKAHEAD,
+            1_000.0,
+        ),
+        ("device_param/6/gain_db", "0:-20 0.5:10", LOOKAHEAD, -5.0),
+        ("track_mix/pan", "0:-1 0.5:1", SATURATED + LOOKAHEAD, 0.0),
+    ] {
+        let heard = Played::new(to, text).hear(late + 6_001);
+        let found = heard[late + 6_000];
+        assert!((found - middle).abs() < 1e-2, "{to}: {found}");
+    }
+}
+
+/// 同じ tick に落ちる 2 点は、あとの 1 点になる: 書かれていない飛びを数えない。
+#[test]
+fn points_on_one_tick_are_the_later_one() {
+    let mut session = stage();
+    run(
+        &mut session,
+        &[set(
+            1,
+            "track_mix/pan",
+            "0.5:-1:hold 0.5000000000001:1:hold",
+        )],
+    );
+    let rate = aoto_core::SampleRate::new(SR).expect("rate");
+    let track = &session.project().tracks[0];
+    let lanes = TrackLanes::of(track, |clip| ClipLanes::new(clip, 403.2, rate).into());
+    let lane = &lanes.clips[0].lanes[0];
+    assert_eq!((lane.segments.len(), lane.breaks()), (2, 0));
+    assert_eq!(lane.segments[0].value.number(), Some(1.0));
 }

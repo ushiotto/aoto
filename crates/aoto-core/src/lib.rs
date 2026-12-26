@@ -96,7 +96,7 @@ pub use time::{
     BeatPosition, BeatRange, Beats, BeatsFrom, BlockEvent, BlockEvents, BlockSegment, BlockSplit,
     Bpm, FrameRange, Grid, LoopRegion, SampleFrame, SampleRate, Seek, TempoChange, TempoClock,
     TempoMap, TimeError, TimeSignature, MAX_SAMPLE_RATE_HZ, MAX_TIME_SIGNATURE_DENOMINATOR,
-    MAX_TIME_SIGNATURE_NUMERATOR, MIN_SAMPLE_RATE_HZ, TICKS_PER_BEAT,
+    MAX_TIME_SIGNATURE_NUMERATOR, MIN_CLIP_LOOP, MIN_SAMPLE_RATE_HZ, TICKS_PER_BEAT,
 };
 pub use transport::{
     BarBeatTick, InvalidPosition, Metronome, PunchWindow, SongPosition, Span, TransportSettings,

@@ -710,13 +710,7 @@ struct Answered {
 impl Answered {
     fn of(shown: Shown) -> Self {
         let cut_clips = aoto_core::cut_clips(&shown.view.project);
-        let driven = if shown.view.runtime.transport().playing() {
-            let playing = shown.view.runtime.playing().into_iter();
-            let playing = playing.map(|own| (own.track, own.clip));
-            aoto_core::driven_values(&shown.view.project, playing)
-        } else {
-            Vec::new()
-        };
+        let driven = aoto_core::driven_values(&shown.view.project, shown.playhead.sounding());
         Self {
             shown,
             cut_clips,

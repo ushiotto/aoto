@@ -29,6 +29,7 @@ use crate::ids::{
 use crate::mixer::MixParam;
 use crate::parameters::{Automation, ParamError, ParamId, ParamValue};
 use crate::project::{Clip, Project, SameBits, Track, MAX_CLIP_BEATS};
+use crate::time::{Beats, MIN_CLIP_LOOP};
 
 /// エンベロープ 1 つの点の数の上限。
 pub const MAX_ENVELOPE_POINTS: usize = 4_096;
@@ -167,7 +168,9 @@ pub fn driven_values(
         let track = project.tracks.iter().find(|track| track.id == track_id);
         let Some(track) = track else { continue };
         let clip = track.clips.iter().flatten().find(|clip| clip.id == clip_id);
-        for envelope in clip.into_iter().flat_map(|clip| &clip.envelopes) {
+        let Some(clip) = clip else { continue };
+        let sounding = clip.envelopes.iter();
+        for envelope in sounding.filter(|own| own.sounds_in(clip.length_beats)) {
             if let Some(stored) = track.stored(envelope.target) {
                 driven.push(DrivenValue {
                     track: track_id,
@@ -346,6 +349,16 @@ impl Envelope {
             }
         }
         Ok(())
+    }
+
+    /// 長さ `length_beats` のクリップで鳴らして、値を動かすか: 鳴る範囲に、点が 1 つでもあるか。クリップを短くして、どの点も
+    /// 隠れたエンベロープは、何も動かさない (点は残っていて、長さを戻せばまた鳴る)。
+    #[must_use]
+    pub fn sounds_in(&self, length_beats: f64) -> bool {
+        let length =
+            Beats::from_f64(length_beats).map_or(MIN_CLIP_LOOP, |own| own.max(MIN_CLIP_LOOP));
+        let first = self.points.first();
+        first.is_some_and(|point| Beats::from_f64(point.beat).is_ok_and(|beat| beat < length))
     }
 
     /// ヒープに持つ大きさ (バイト)。

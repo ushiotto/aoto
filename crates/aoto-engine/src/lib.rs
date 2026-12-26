@@ -50,7 +50,7 @@ use route::{Cue, Port};
 use scheduler::Sink;
 use serde::Serialize;
 use stream::{signed, Entrant, Fingers, Flow, Hand, Moment, Origin, Outlet};
-use strip::{Master, Mix, Strip};
+use strip::{Master, Mix, Paces, Strip};
 use timeline::Timeline;
 use transport::{Applied, Jump, Resume, Transport, Turn};
 use voices::{Bus, Census, Pool, Tuning};
@@ -495,6 +495,8 @@ pub struct Engine {
     housed: Option<Stamp>,
     /// サチュレーターのフィルターのタップ。
     tables: Tables,
+    /// ストリップとセンドの、エンベロープの値を追う速さ。
+    paces: Paces,
     /// 止めたトラックの余韻を、どこまで待つか。
     tail: TailBound,
     /// 発音を作るのに使う、サンプルレートとテンポで決まる値。
@@ -554,6 +556,7 @@ impl Engine {
             scores: Vec::new(),
             housed: None,
             tables: Tables::new(),
+            paces: Paces::new(rate),
             tail: TailBound::at(rate),
             tuning: Tuning::new(rate),
             keys: Keys::NEW,
@@ -1321,6 +1324,8 @@ impl Engine {
                         stamp: plan.stamp().to_raw(),
                     }
                 });
+                // 読める長さのどこにも線がなければ、エンベロープのないトラックと同じ道を通す。
+                let drive = drive.filter(|drive| !drive.score.is_still(drive.lanes));
                 let Some(wet) = self.wet.get_mut(..len) else {
                     continue;
                 };
@@ -1403,6 +1408,8 @@ impl Engine {
                     // 発音も余韻もなく、向かう途中の値もない: 通しても、足すのは 0。時計だけを進める
                     // (メーターの区切りは、書いたフレームの数で決まるので、測らなければ無音)。
                     chain.rest(len);
+                    let behind = chain.route.main().map_or(0, |main| main.plan.late);
+                    strip.skip(len, behind, self.rate);
                     for edge in chain.route.edges() {
                         let reach = edge.reach(len, len, true);
                         expect(&mut self.inlets, &mut mixed, &edge.plan, reach);
@@ -1453,6 +1460,7 @@ impl Engine {
                     drive,
                     plan: &track.strip,
                     rate: self.rate,
+                    paces: &self.paces,
                 };
                 chain
                     .route
