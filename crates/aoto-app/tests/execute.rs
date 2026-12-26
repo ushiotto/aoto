@@ -205,6 +205,8 @@ impl Workspace {
         };
         entries
             .flatten()
+            // テイクの置き場 (フォルダ) は、記録ではない。
+            .filter(|entry| entry.path().is_file())
             .map(|entry| {
                 (
                     entry.file_name().to_string_lossy().into_owned(),
@@ -1676,15 +1678,14 @@ proptest! {
                 Request::JobStatus { .. } | Request::JobCancel { .. } => {
                     prop_assert!(false, "始めていない仕事があります: {:?}", request);
                 }
-                // このアプリは、入力も、テイクの置き場も持たない (録音は `tests/recording.rs`)。
+                // このアプリは入力を持たないので、テイクもない (録音は `tests/recording.rs`)。
                 Request::RecordStart { .. }
                 | Request::RecordStop { .. }
-                | Request::TakeList
                 | Request::TakeRecover { .. }
                 | Request::TakeDiscard { .. } => {
                     prop_assert!(false, "録音できないアプリで通りました: {:?}", request);
                 }
-                Request::Show | Request::AssetVerify | Request::AssetUnused => {
+                Request::Show | Request::AssetVerify | Request::AssetUnused | Request::TakeList => {
                     prop_assert_eq!(&document, &before);
                     prop_assert_eq!(workspace.files(), files);
                 }
@@ -1902,6 +1903,7 @@ proptest! {
                     | Request::AudioDevices
                     | Request::Meters
                     | Request::MidiStatus
+                    | Request::TakeList
             );
             prop_assert_eq!(
                 matches!(request.class(), RequestClass::Read | RequestClass::Check),
