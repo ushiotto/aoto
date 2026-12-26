@@ -118,7 +118,7 @@ test("a device that was added is found by its new id, wherever it is", () => {
 });
 
 test("a device is found with the track it is in now", () => {
-  expect(findDevice(song, 1102)?.track.id).toBe(11);
+  expect(findDevice(song, 1102)?.host.id).toBe(11);
   expect(findDevice(song, 5)).toBeNull();
 });
 

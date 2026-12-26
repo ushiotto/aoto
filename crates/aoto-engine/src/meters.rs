@@ -287,7 +287,7 @@ impl Default for Board {
             tracks: (0..MAX_TRACKS).map(|_| Cell::default()).collect(),
             master: Cell::default(),
             reducing: AtomicU64::new(0),
-            reductions: (0..MAX_TRACKS * MAX_EFFECTS)
+            reductions: (0..(MAX_TRACKS + 1) * MAX_EFFECTS)
                 .map(|_| Default::default())
                 .collect(),
         }

@@ -20,9 +20,9 @@ interface Props extends Omit<ComponentProps<typeof DeviceBody>, "prefix"> {
 
 /** チェーンのデバイス 1 つ: 見出し (並べ替え・開く・バイパス・消す) と、開いていればつまみ。 */
 export function DeviceCard(props: Props) {
-  const { track, device, number, open, readings, dragging, run, removal, onOpen } = props;
+  const { host, device, number, open, readings, dragging, run, removal, onOpen } = props;
   const { drag } = dragging;
-  const prefix = nameOf(track, device);
+  const prefix = nameOf(host, device);
   const states = [
     "device",
     open ? "open" : "",

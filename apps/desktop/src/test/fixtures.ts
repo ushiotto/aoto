@@ -130,7 +130,7 @@ export function project(overrides: Partial<Project> = {}): Project {
     tempo: 120,
     transport: transport(),
     launch: { quantize: "bar", empty_slots: "stop" },
-    master: { volume_db: 0 },
+    master: { volume_db: 0, devices: [] },
     tracks: [track({ clips: [clip({ name: "Riff" }), null] }), track({ id: 11, name: "Drums", instrument: "kick" })],
     scenes: [
       { id: 1, name: "Intro" },

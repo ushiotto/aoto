@@ -325,6 +325,21 @@
     "request": {
       "op": "midi_learn",
       "target": {
+        "type": "device_param",
+        "track": "master",
+        "device": {
+          "id": 12
+        },
+        "param": "lim_ceiling_db"
+      },
+      "expected_document": "9f3c2a1b00e4d571.2"
+    },
+    "line": "aoto --live midi-learn device_param/master/id:12/lim_ceiling_db --expected-document 9f3c2a1b00e4d571.2"
+  },
+  {
+    "request": {
+      "op": "midi_learn",
+      "target": {
         "type": "track_mix",
         "track": {
           "id": 7
@@ -1015,6 +1030,31 @@
       }
     },
     "line": "aoto --live device-insert 2 2 limiter"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "device_insert",
+        "track": "master",
+        "position": 1,
+        "kind": "limiter"
+      }
+    },
+    "line": "aoto --live device-insert master 1 limiter"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "device_set_param",
+        "track": "master",
+        "device": 1,
+        "param": "lim_ceiling_db",
+        "value": -1
+      }
+    },
+    "line": "aoto --live device-set-param master 1 lim_ceiling_db -- -1"
   },
   {
     "request": {
@@ -2685,6 +2725,35 @@
       "expected_revision": 12
     },
     "line": "aoto --live device-insert 2 2 limiter --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "device_insert",
+        "track": "master",
+        "position": 1,
+        "kind": "limiter"
+      },
+      "expected_document": "9f3c2a1b00e4d571.2",
+      "expected_revision": 12
+    },
+    "line": "aoto --live device-insert master 1 limiter --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "device_set_param",
+        "track": "master",
+        "device": 1,
+        "param": "lim_ceiling_db",
+        "value": -1
+      },
+      "expected_document": "9f3c2a1b00e4d571.2",
+      "expected_revision": 12
+    },
+    "line": "aoto --live device-set-param master 1 lim_ceiling_db --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12 -- -1"
   },
   {
     "request": {

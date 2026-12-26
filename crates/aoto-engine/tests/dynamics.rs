@@ -5,8 +5,8 @@
 #![cfg(test)]
 
 use aoto_core::{
-    Command, DeviceKind, Generation, LaunchQuantize, MidiMessage, MixParam, ParamId, ParamValue,
-    SampleRate, Session, SongPosition, MAX_EFFECTS_PER_TRACK,
+    Command, DeviceKind, Generation, Host, HostRef, LaunchQuantize, MidiMessage, MixParam, ParamId,
+    ParamValue, SampleRate, Session, SongPosition, MAX_EFFECTS_PER_TRACK,
 };
 use aoto_engine::live::{LiveDeed, LiveEvent, LiveSource};
 use aoto_engine::meters::Board;
@@ -33,7 +33,12 @@ fn name() -> String {
     "x".to_owned()
 }
 
-fn set(track: usize, device: usize, param: ParamId, value: impl Into<ParamValue>) -> Command {
+fn set(
+    track: impl Into<HostRef>,
+    device: usize,
+    param: ParamId,
+    value: impl Into<ParamValue>,
+) -> Command {
     Command::DeviceSetParam {
         track: track.into(),
         device: device.into(),
@@ -42,7 +47,7 @@ fn set(track: usize, device: usize, param: ParamId, value: impl Into<ParamValue>
     }
 }
 
-fn insert(track: usize, position: usize, kind: DeviceKind) -> Command {
+fn insert(track: impl Into<HostRef>, position: usize, kind: DeviceKind) -> Command {
     Command::DeviceInsert {
         track: track.into(),
         position,
@@ -50,14 +55,14 @@ fn insert(track: usize, position: usize, kind: DeviceKind) -> Command {
     }
 }
 
-fn remove(track: usize, device: usize) -> Command {
+fn remove(track: impl Into<HostRef>, device: usize) -> Command {
     Command::DeviceRemove {
         track: track.into(),
         device: device.into(),
     }
 }
 
-fn key(track: usize, device: usize, source: impl Into<Option<usize>>) -> Command {
+fn key(track: impl Into<HostRef>, device: usize, source: impl Into<Option<usize>>) -> Command {
     Command::DeviceSetKey {
         track: track.into(),
         device: device.into(),
@@ -492,6 +497,8 @@ fn a_long_line_of_keyed_strips_is_still_aligned() {
 
 fn motion() -> impl Strategy<Value = Command> {
     let track = || 1usize..=4;
+    // トラック 4 本か、マスター。
+    let host = || prop_oneof![4 => track().prop_map(HostRef::from), 1 => Just(Host::Master)];
     let device = || 1usize..4;
     let source = prop::option::weighted(0.85, track());
     let kinds = prop::sample::select(
@@ -512,22 +519,22 @@ fn motion() -> impl Strategy<Value = Command> {
         (ParamId::LimReleaseMs, 1.0, 100.0),
     ];
     let tuned = (
-        track(),
+        host(),
         device(),
         prop::sample::select(params.to_vec()),
         0.0f32..1.0,
     );
     prop_oneof![
-        5 => (track(), device(), source).prop_map(|(track, device, source)| key(track, device, source)),
-        3 => (track(), 1usize..4, kinds).prop_map(|(track, at, kind)| insert(track, at, kind)),
-        2 => (track(), 2usize..4).prop_map(|(track, device)| remove(track, device)),
-        2 => (track(), device(), 1usize..4).prop_map(|(track, device, position)| Command::DeviceMove {
-            track: track.into(),
+        5 => (host(), device(), source).prop_map(|(track, device, source)| key(track, device, source)),
+        3 => (host(), 1usize..4, kinds).prop_map(|(track, at, kind)| insert(track, at, kind)),
+        2 => (host(), 2usize..4).prop_map(|(track, device)| remove(track, device)),
+        2 => (host(), device(), 1usize..4).prop_map(|(track, device, position)| Command::DeviceMove {
+            track,
             device: device.into(),
             position,
         }),
-        2 => (track(), device(), any::<bool>()).prop_map(|(track, device, bypassed)| {
-            Command::DeviceSetBypass { track: track.into(), device: device.into(), bypassed }
+        2 => (host(), device(), any::<bool>()).prop_map(|(track, device, bypassed)| {
+            Command::DeviceSetBypass { track, device: device.into(), bypassed }
         }),
         4 => tuned.prop_map(|(track, device, (param, low, high), share)| {
             set(track, device, param, low + share * (high - low))
@@ -544,13 +551,30 @@ fn motion() -> impl Strategy<Value = Command> {
     ]
 }
 
+/// 編集と、そのあと鳴らすフレーム数。ときどき、挿したコンプレッサーが遅れた音を待っている (先読みの 72 フレーム) うちに、鍵をつなぐ:
+/// 遅いトラックを鍵にすると、つなぎ始める前に、待つ長さが変わる。
+fn moves() -> impl Strategy<Value = Vec<(Command, usize)>> {
+    let host = prop_oneof![
+        4 => (1usize..=4, 2usize..4).prop_map(|(track, at)| (HostRef::from(track), at)),
+        1 => Just((Host::Master, 1usize)),
+    ];
+    let joining = (host, 1usize..=4, 1usize..72, 1usize..1_500);
+    prop_oneof![
+        4 => (motion(), 1usize..1_500).prop_map(|step| vec![step]),
+        1 => joining.prop_map(|((track, at), source, waited, frames)| vec![
+            (insert(track, at, DeviceKind::Compressor), waited),
+            (key(track, at, source), frames),
+        ]),
+    ]
+}
+
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(96))]
 
     /// 鍵をどうつなぎ替えながら鳴らしても、ブロックをどう切っても、中身が同じ計画がいつもう 1 度届いても、音は 1 ビットも違わない。
     #[test]
     fn keyed_chains_sound_the_same_however_the_blocks_are_cut(
-        steps in prop::collection::vec((motion(), 1usize..1_500), 1..24),
+        steps in prop::collection::vec(moves(), 1..24),
         cuts in prop::collection::vec(1usize..700, 1..6),
     ) {
         let mut session = edited(&trio(), &[
@@ -559,7 +583,7 @@ proptest! {
         ]);
         let (mut whole, mut cut) = (Player::new(), Player::new());
         let mut sizes = cuts.iter().copied().cycle();
-        for (command, frames) in &steps {
+        for (command, frames) in steps.iter().flatten() {
             let _ = session.dispatch(command);
             let expected = whole.play(&session, *frames);
             let mut heard = Vec::new();
@@ -745,4 +769,26 @@ fn every_device_keeps_its_own_key_across_a_plan_swap() {
         bits(&heard) == bits(&once(&session, 30_000)),
         "聞く相手が入れ替わりました"
     );
+}
+
+/// 鍵を待って遅れの延びたデバイスを抜くと、溜めた線のうしろのほうを読みながら消える。それは、鳴っているあいだに通した音で、挿す前の音
+/// ではない: 待機の検査 (`DeviceSlot::waits_enough`) は、ふだん通した音も数える。
+#[test]
+fn removing_a_device_that_waited_for_a_late_key_is_no_fault() {
+    let mut commands: Vec<Command> = Vec::new();
+    commands.extend((0..6).map(|_| insert(2, 2, DeviceKind::Limiter)));
+    let late = edited(&trio(), &commands);
+    let held = edited(&late, &[insert(1, 2, DeviceKind::Compressor)]);
+    let keyed = edited(&held, &[key(1, 2, 2)]);
+    let gone = edited(
+        &keyed,
+        &[Command::DeviceRemove {
+            track: 1.into(),
+            device: 2.into(),
+        }],
+    );
+    let mut player = Player::new();
+    for session in [&late, &held, &keyed, &gone] {
+        player.play(session, 2_000);
+    }
 }

@@ -212,7 +212,7 @@ fn armed_of(project: &Project) -> impl Iterator<Item = TrackId> + '_ {
 }
 
 fn devices_of(project: &Project) -> impl Iterator<Item = DeviceId> + '_ {
-    let devices = project.tracks.iter().flat_map(|track| &track.devices);
+    let devices = project.chains().flat_map(|(_, chain)| chain);
     devices.map(|device| device.id)
 }
 

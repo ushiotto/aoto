@@ -14,7 +14,7 @@ function apply(song: Project, command: Command): Project | string {
     return command.db < -60 || command.db > 6
       ? "the metronome level must be between -60 and 6 dB"
       : metronome(song, { level_db: command.db });
-  if (command.type === "master_set_volume") return { ...song, master: { volume_db: command.volume_db } };
+  if (command.type === "master_set_volume") return { ...song, master: { volume_db: command.volume_db, devices: [] } };
   return song;
 }
 

@@ -1,0 +1,65 @@
+// マスターのデバイスチェーンの欄: トラックの欄と同じ部品で、マスターを指す Command を送る。
+import { screen } from "@testing-library/react";
+import { expect, test, vi } from "vitest";
+import type { Device, Meter, Track } from "../types";
+import { answering, renderApp, sent, serve, tellMeters } from "./appHarness";
+import { chainApp, order, panel } from "./chainHarness";
+import { compressorDevice, limiterDevice } from "./deviceFixtures";
+import { clip, project, track, view } from "./fixtures";
+
+vi.mock(import("../api"));
+
+const OPEN = "Master のデバイスチェーン";
+const silent: Meter = { peak_db: [null, null], rms_db: [null, null], samples_over_0db: 0, samples_not_finite: 0 };
+
+async function openMaster(devices: Device[] = [], clips: Track["clips"] = [null, null]) {
+  const tracks = [track({ clips }), track({ id: 11, name: "Kick" })];
+  serve(view({ project: project({ tracks, master: { volume_db: 0, devices } }) }));
+  answering(chainApp);
+  const user = await renderApp();
+  await user.click(screen.getByRole("button", { name: OPEN }));
+  return user;
+}
+
+test("the master opens the same panel without a routing face, and closes it", async () => {
+  const user = await openMaster();
+  expect(panel().getByText("Master")).toBeTruthy();
+  expect(panel().queryByRole("button", { name: "行き先の面" })).toBeNull();
+  expect(screen.getByRole("button", { name: OPEN }).getAttribute("aria-pressed")).toBe("true");
+  await user.click(panel().getByRole("button", { name: "マスターの欄を閉じる" }));
+  expect(screen.queryByRole("region", { name: "デバイスチェーン" })).toBeNull();
+});
+
+test("a device is added to the master, bypassed and removed there", async () => {
+  const user = await openMaster([limiterDevice()]);
+  await user.selectOptions(panel().getByRole("combobox", { name: "デバイスを足す" }), "saturator");
+  expect(sent()).toEqual({ type: "device_insert", track: "master", position: 2, kind: "saturator" });
+  expect(order()).toEqual(["1 Limiter", "2 Saturator"]);
+  await user.click(panel().getByRole("button", { name: "Master 1 Limiter をバイパスする" }));
+  expect(sent()).toEqual({ type: "device_set_bypass", track: "master", device: { id: 1009 }, bypassed: true });
+  await user.click(panel().getByRole("button", { name: "Master 1 Limiter を消す" }));
+  await user.click(panel().getByRole("button", { name: "Yes" }));
+  expect(sent()).toEqual({ type: "device_remove", track: "master", device: { id: 1009 } });
+  expect(order()).toEqual(["1 Saturator"]);
+});
+
+test("the limiter on the master shows its reduction, and a compressor there takes any track as its key", async () => {
+  const user = await openMaster([compressorDevice(), limiterDevice()]);
+  const reduction = panel().getByRole("figure", { name: "Master 2 Limiter が下げている量" });
+  await tellMeters({
+    tracks: [],
+    master: silent,
+    reductions: [{ device: 1009, reduction_db: 6, key_wait_frames: 0 }],
+  });
+  expect(reduction.textContent).toBe("-6.0 dB");
+  await user.selectOptions(panel().getByRole("combobox", { name: "Master 1 Compressor の鍵" }), "11");
+  expect(sent()).toEqual({ type: "device_set_key", track: "master", device: { id: 1008 }, source: { id: 11 } });
+});
+
+test("choosing a clip leaves the panel of the master open", async () => {
+  const user = await openMaster([limiterDevice()], [clip({ name: "Riff" }), null]);
+  await user.click(screen.getByRole("button", { name: "Bass シーン1 Riff" }));
+  expect(screen.getByRole("button", { name: "長さ ×2" })).toBeTruthy();
+  expect(panel().getByText("Master")).toBeTruthy();
+  expect(order()).toEqual(["1 Limiter"]);
+});

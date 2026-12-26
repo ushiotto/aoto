@@ -17,6 +17,8 @@ export const CLICK_PANEL = ".click-panel";
 /** ピアノロールの、フォローアクションの欄を開くボタンと、開いた欄。 */
 export const FOLLOW = "フォローアクション";
 export const FOLLOW_PANEL = ".follow-panel";
+/** ピアノロールのノート (機能地図用の台本のクリップは、はじめの表示で見えるところに 1 つ持つ)。 */
+const NOTE = ".roll-grid .note";
 /** 音声の設定の欄の、MIDI の入力の面。 */
 export const MIDI_PANEL = ".midi-inputs";
 /** 音声の設定の欄の、MIDI の割り当ての面。 */
@@ -136,14 +138,27 @@ async function openSession(page: Page, state: Script) {
 async function restore(page: Page) {
   const hidden = await page.evaluate(
     (selectors) => selectors.filter((selector) => document.querySelector(selector) === null),
-    ["[role=alertdialog]", ".roll-bar", "section.chain", ".prefs", CLICK_PANEL, FOLLOW_PANEL, MIDI_PANEL, MAP_PANEL],
+    [
+      "[role=alertdialog]",
+      ".roll-bar",
+      "section.chain",
+      ".prefs",
+      NOTE,
+      CLICK_PANEL,
+      FOLLOW_PANEL,
+      MIDI_PANEL,
+      MAP_PANEL,
+    ],
   );
   if (!hidden.includes("[role=alertdialog]")) {
     await page.getByRole("alertdialog", { name: SHORTCUTS }).waitFor();
     await page.keyboard.press("Escape");
   }
   if (hidden.includes(".roll-bar")) await page.getByRole("button", { name: CLIP }).click();
-  if (!hidden.includes("section.chain")) await page.getByRole("button", { name: "トラックの欄を閉じる" }).click();
+  // 表示を 1 オクターブ上げたままだと、ノートが見えず、数えたときと並びが違う。
+  else if (hidden.includes(NOTE)) await page.getByRole("button", { name: "表示を 1 オクターブ下げる" }).click();
+  if (!hidden.includes("section.chain"))
+    await page.getByRole("button", { name: /^(トラック|マスター)の欄を閉じる$/u }).click();
   if (!hidden.includes(CLICK_PANEL)) await page.getByRole("button", { name: CLICK_SETTINGS, exact: true }).click();
   if (!hidden.includes(FOLLOW_PANEL)) await page.getByRole("button", { name: FOLLOW, exact: true }).click();
   if (!hidden.includes(MIDI_PANEL) || !hidden.includes(MAP_PANEL))

@@ -135,7 +135,8 @@ enum Action {
         /// 終わりで鳴っている音や、フィルターなどの余韻のために、長くはならない
         #[arg(long, default_value_t = 4.0)]
         bars: f64,
-        /// メトロノームを入れる (入れなければ、プロジェクトで入れてあっても書き出さない。カウントインは書き出さない)
+        /// メトロノームを入れる (入れなければ、プロジェクトで入れてあっても書き出さない。カウントインは書き出さない)。
+        /// クリックは、マスターのデバイスのあとで足す: 最後にリミッターを挿していても、そのぶんだけ天井を超えうる
         #[arg(long)]
         click: bool,
         /// フォローアクションの選び方の種。同じ種なら、いつも同じ演奏になる。省くと 0 (起動中のアプリでいま鳴っているものを
@@ -2400,6 +2401,48 @@ mod tests {
                 .to_string();
             assert!(error.contains("id:<n>"), "{error}");
         }
+    }
+
+    #[test]
+    fn show_lists_the_devices_of_the_master_and_the_help_says_where_they_are() {
+        let path = std::env::temp_dir().join(format!("aoto-master-{}.aoto", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        let run_with = |args: &[&str]| {
+            run(&Cli {
+                project: path.clone(),
+                live: false,
+                expected_revision: None,
+                expected_document: None,
+                gesture: None,
+                action: parse(args),
+            })
+        };
+        run_with(&["device-insert", "master", "1", "limiter"]).expect("insert");
+        run_with(&[
+            "device-set-param",
+            "master",
+            "1",
+            "lim_ceiling_db",
+            "--",
+            "-1",
+        ])
+        .expect("set");
+        let shown = run_with(&["show"]).expect("show");
+        let shown: serde_json::Value = serde_json::from_str(&shown).expect("json");
+        let limiter = &shown["master"]["devices"][0];
+        assert_eq!(limiter["kind"], "limiter");
+        assert_eq!(limiter["lim_ceiling_db"], -1.0);
+        let error = run_with(&["device-remove", "master", "2"]).expect_err("only one");
+        assert!(error.to_string().contains("master"), "{error}");
+        std::fs::remove_file(&path).expect("clean up");
+        let help = |name: &str| {
+            let mut cli = Cli::command();
+            let found = cli.find_subcommand_mut(name).expect("command");
+            found.render_long_help().to_string()
+        };
+        assert!(help("device-insert").contains("master"));
+        assert!(help("master-set-volume").contains("device-insert master"));
+        assert!(help("metronome-set-enabled").contains("リミッター"));
     }
 
     #[test]

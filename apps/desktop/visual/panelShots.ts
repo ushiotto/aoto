@@ -41,6 +41,12 @@ export const PANEL_SHOTS: Shot[] = [
     chain: { track: "Kick", device: "2 Compressor" },
   },
   {
+    name: "chain-master",
+    shows: "マスターのデバイスチェーン: Kick を鍵にしたコンプレッサーと、最後のリミッター。行き先の面はない",
+    script: "chain_master",
+    chain: { track: "Master", device: "2 Limiter" },
+  },
+  {
     name: "chain-bands-off",
     shows: "EQ のカットが切ってある (ハンドルが中抜き)",
     script: "chain_short",
