@@ -208,19 +208,64 @@ fn motion() -> impl Strategy<Value = Command> {
         1 => (-60.0f32..0.0).prop_map(|db| set(2, ParamId::CompThresholdDb, db)),
         1 => (0.0f32..36.0).prop_map(|db| set(3, ParamId::LimInputDb, db)),
         1 => (1.0f32..500.0).prop_map(|ms| set(3, ParamId::LimReleaseMs, ms)),
+        4 => (1usize..=4, 1usize..=4).prop_map(|(from, to)| Command::DeviceMove {
+            track: MASTER, device: from.into(), position: to,
+        }),
+        2 => (1usize..=3, prop::sample::select(&[DeviceKind::Gain, DeviceKind::Saturator, DeviceKind::Limiter][..]))
+            .prop_map(|(at, kind)| insert(MASTER, at, kind)),
+        1 => (1usize..=4).prop_map(remove),
+        1 => (-20.0f32..0.0).prop_map(|db| Command::DeviceSetParam {
+            // 最後のリミッターの天井 (場所は、実行するときに決める)。
+            track: MASTER, device: usize::MAX.into(), param: ParamId::LimCeilingDb, value: db.into(),
+        }),
     ]
+}
+
+/// `command` を、いまの `session` に合わせる: 最後のリミッターは、動かさず、抜かず、バイパスせず、うしろに何も置かない。
+fn fitted(session: &Session, command: &Command) -> Option<Command> {
+    let count = session.project().master.devices.len();
+    let last = count.into();
+    let harmless = match command {
+        Command::DeviceMove {
+            track: Host::Master,
+            device,
+            position,
+        } => *device != last && *position < count,
+        Command::DeviceInsert {
+            track: Host::Master,
+            position,
+            ..
+        } => *position <= count,
+        Command::DeviceRemove {
+            track: Host::Master,
+            device,
+        }
+        | Command::DeviceSetBypass {
+            track: Host::Master,
+            device,
+            ..
+        } => *device != last,
+        _ => true,
+    };
+    let mut command = command.clone();
+    if let Command::DeviceSetParam { device, .. } = &mut command {
+        if *device == usize::MAX.into() {
+            *device = last;
+        }
+    }
+    harmless.then_some(command)
 }
 
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(96))]
 
-    /// マスターの最後のリミッターは、音量を動かしても、ミュートしても、シーンを替えても、手前のデバイスを触っても、出力のどの
-    /// サンプルでも天井を守る。メトロノームは、そのあとで足す: 出力は、守られた音とクリックの和にちょうどなり、クリックは
+    /// マスターの最後のリミッターは、音量を動かしても、ミュートしても、シーンを替えても、手前のデバイスを触っても、並べ替えても、
+    /// それをいくつ 1 つの計画にまとめても、出力のどのサンプルでも天井を守る (フレームごとの天井は `chain/ceiling.rs` が見る)。メトロノームは、そのあとで足す: 出力は、守られた音とクリックの和にちょうどなり、クリックは
     /// リミッターにもメーターにも届かない。
     #[test]
     fn a_limiter_on_the_master_holds_its_ceiling_on_every_sample_of_the_song(
         ceiling in -12.0f32..0.0,
-        steps in prop::collection::vec((motion(), 1usize..2_000), 1..24),
+        steps in prop::collection::vec((prop::collection::vec(motion(), 1..5), 1usize..2_000), 1..24),
     ) {
         let mut session = edited(&band(), &[
             insert(MASTER, 1, DeviceKind::Gain),
@@ -235,10 +280,25 @@ proptest! {
                 .collect();
             edited(session, &commands)
         };
-        let most = ceiling_of(ceiling);
+        // 天井を動かすと、`LimCeilingDb` の時間 (20 ms まで) かけて着く。着くまでは、通ってきたいちばん高い天井で見る。
+        let mut most = ceiling_of(ceiling);
+        // メーターは直近 0.4 秒のピークなので、天井を下げる前の音も、まだ映る。
+        let mut highest = most;
         let (mut plain, mut clicked, mut clicks) = (Player::new(), Player::new(), Player::new());
         for (command, frames) in &steps {
-            let _ = session.dispatch(command);
+            for command in command {
+                if let Some(command) = fitted(&session, command) {
+                    let _ = session.dispatch(&command);
+                }
+            }
+            let last = session.project().master.devices.len() - 1;
+            let Some(ParamValue::Number(top)) =
+                session.project().master.devices[last].settings.get(ParamId::LimCeilingDb)
+            else {
+                panic!("the last device is the limiter");
+            };
+            most = most.max(ceiling_of(top));
+            highest = highest.max(most);
             let song = plain.play(&session, *frames);
             prop_assert!(peak(&song) <= most, "{:?}: {} > {most}", command, peak(&song));
             let both = clicked.play(&edited(&session, &[click(true)]), *frames);
@@ -248,9 +308,12 @@ proptest! {
             }
             let (one, other) = (plain.reading(), clicked.reading());
             prop_assert_eq!(one.master(), other.master());
-            prop_assert!(peak(&one.master().peak) <= most);
-            let limiter = device(&session, 2);
+            prop_assert!(peak(&one.master().peak) <= highest);
+            let limiter = device(&session, last);
             prop_assert_eq!(one.reduction_db(limiter), other.reduction_db(limiter));
+            if *frames >= 960 {
+                most = ceiling_of(top);
+            }
         }
     }
 }
@@ -579,4 +642,102 @@ fn the_longest_latency_through_the_master_fits_the_reserved_lines() {
     let session = edited(&Session::default(), &commands);
     let bound = max_compensation_frames(SampleRate::clamped(RATE));
     assert_eq!(latency(&session), bound as usize);
+}
+
+/// 並べ替えと同時に、末尾のリミッターの天井を下げても、挿しても、バイパスから戻しても、前の並びの音は天井を超えて戻らない。
+#[test]
+fn a_reorder_together_with_other_changes_stays_under_the_ceiling() {
+    let level = |at: usize, db: f32| set(at, ParamId::LimCeilingDb, db);
+    let shift = Command::DeviceMove {
+        track: MASTER,
+        device: 1.into(),
+        position: 2,
+    };
+    let bypass = |bypassed| Command::DeviceSetBypass {
+        track: MASTER,
+        device: 3.into(),
+        bypassed,
+    };
+    let start = [
+        volume(6.0),
+        insert(MASTER, 1, DeviceKind::Gain),
+        insert(MASTER, 2, DeviceKind::Gain),
+    ];
+    let open = [insert(MASTER, 3, DeviceKind::Limiter), level(3, 0.0)];
+    let low = [insert(MASTER, 3, DeviceKind::Limiter), level(3, -30.0)];
+    let shut = [low.to_vec(), vec![bypass(true)]].concat();
+    for (before, after) in [
+        (open.to_vec(), vec![shift.clone(), level(3, -30.0)]),
+        (vec![], [vec![shift.clone()], low.to_vec()].concat()),
+        (shut, vec![shift.clone(), bypass(false)]),
+    ] {
+        let before = edited(&edited(&band(), &start), &before);
+        let after = edited(&before, &after);
+        let mut player = Player::new();
+        assert!(peak(&player.play(&before, 2_000)) > 0.1);
+        let heard = player.play(&after, 4_000);
+        // 天井の値は 20 ms まで、効き始めは 5 ms かけて動く。どのフレームも、というのは `chain/ceiling.rs` が見る。
+        let most = peak(&heard[960 * 2..]);
+        assert!(
+            most <= ceiling_of(-30.0),
+            "{most}: {after:?}",
+            after = after.project().master
+        );
+        let early = peak(&heard[240 * 2..960 * 2]);
+        assert!(early <= peak(&once(&before, 6_000)), "{early}");
+    }
+}
+
+/// 左右は、混ざらず、入れ替わらない。
+#[test]
+fn the_sides_of_the_master_stay_apart() {
+    let pan = |track: usize, value: f32| Command::TrackSetMix {
+        track: track.into(),
+        param: MixParam::Pan,
+        value,
+    };
+    let wide = edited(&band(), &[pan(1, -1.0), pan(2, 1.0), pan(3, 0.4)]);
+    let bare = once(&wide, 12_000);
+    let sides = |samples: &[f32]| -> [f32; 2] {
+        let side = |at: usize| samples.iter().skip(at).step_by(2);
+        [0, 1].map(|at| side(at).fold(0.0f32, |most, x| most.max(x.abs())))
+    };
+    assert_ne!(sides(&bare)[0], sides(&bare)[1]);
+    let halved = [
+        insert(MASTER, 1, DeviceKind::Gain),
+        set(1, ParamId::GainDb, -6.0),
+    ];
+    let heard = once(&edited(&wide, &halved), 12_000);
+    let gain = 10f32.powf(-6.0 / 20.0);
+    for (at, (bare, heard)) in bare.iter().zip(&heard).enumerate() {
+        assert!((bare * gain - heard).abs() < 1e-6, "{at}: {bare} → {heard}");
+    }
+}
+
+/// 遅れのあるデバイスを並べ替えた直後に全部を抜いても、つなぎ終えれば、何も挿していないときの音に、ビットまで戻る。
+#[test]
+fn a_reorder_followed_by_removing_everything_ends_at_the_bare_sound() {
+    let held = [
+        insert(MASTER, 1, DeviceKind::Gain),
+        insert(MASTER, 2, DeviceKind::Saturator),
+        limiter(3, -20.0)[0].clone(),
+        limiter(3, -20.0)[1].clone(),
+    ];
+    let full = edited(&band(), &held);
+    let shift = Command::DeviceMove {
+        track: MASTER,
+        device: 3.into(),
+        position: 1,
+    };
+    let moved = edited(&full, &[shift]);
+    let bare = edited(&moved, &[remove(1), remove(1), remove(1)]);
+    for gap in [1, 50, 150, 400] {
+        let mut player = Player::new();
+        let mut heard = player.play(&full, 3_000);
+        heard.extend(player.play(&moved, gap));
+        heard.extend(player.play(&bare, 6_000));
+        let still = once(&bare, 9_000 + gap);
+        let settled = (3_000 + gap + 1_000) * 2;
+        assert!(bits(&heard[settled..]) == bits(&still[settled..]), "{gap}");
+    }
 }

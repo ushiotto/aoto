@@ -770,3 +770,25 @@ fn every_device_keeps_its_own_key_across_a_plan_swap() {
         "聞く相手が入れ替わりました"
     );
 }
+
+/// 鍵を待って遅れの延びたデバイスを抜くと、溜めた線のうしろのほうを読みながら消える。それは、鳴っているあいだに通した音で、挿す前の音
+/// ではない: 待機の検査 (`DeviceSlot::waits_enough`) は、ふだん通した音も数える。
+#[test]
+fn removing_a_device_that_waited_for_a_late_key_is_no_fault() {
+    let mut commands: Vec<Command> = Vec::new();
+    commands.extend((0..6).map(|_| insert(2, 2, DeviceKind::Limiter)));
+    let late = edited(&trio(), &commands);
+    let held = edited(&late, &[insert(1, 2, DeviceKind::Compressor)]);
+    let keyed = edited(&held, &[key(1, 2, 2)]);
+    let gone = edited(
+        &keyed,
+        &[Command::DeviceRemove {
+            track: 1.into(),
+            device: 2.into(),
+        }],
+    );
+    let mut player = Player::new();
+    for session in [&late, &held, &keyed, &gone] {
+        player.play(session, 2_000);
+    }
+}
