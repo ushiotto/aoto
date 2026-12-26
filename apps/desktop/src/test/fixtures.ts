@@ -1,11 +1,11 @@
 // テスト用のプロジェクト。必要なところだけ上書きして使う。
+import type { NoteClip } from "../logic/clips";
 import { type Chain, chainOf } from "../logic/chain";
 import type {
   AudioDevice,
   AudioReport,
   AudioStatus,
   AudioStream,
-  Clip,
   Command,
   Device,
   Distortion,
@@ -29,7 +29,7 @@ export function note(overrides: Partial<Note> = {}): Note {
   return { id: 100, pitch: 48, start: 1, length: 0.25, velocity: 100, ...overrides };
 }
 
-export function clip(overrides: Partial<Clip> = {}): Clip {
+export function clip(overrides: Partial<NoteClip> = {}): NoteClip {
   return {
     id: 50,
     name: "Clip 1",

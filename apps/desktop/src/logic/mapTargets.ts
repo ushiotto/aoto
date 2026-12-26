@@ -1,5 +1,6 @@
 // MIDI の割り当ての先: 画面の部品が名乗る名前と、割り当てられるもののすべて。React にも Tauri にも依存しない。
 // ここの `{ type: "clip_launch", … }` は、先の名前で、アプリに送る操作ではない (src/test/parity.test.ts は、ここを数えない)。
+import { hasClips, takesNotes } from "./clips";
 import { PARAMETERS } from "../parameters";
 import type { Device, DeviceId, Mapping, MapTarget, ParamId, Project, SceneId, TrackId } from "../types";
 import { KIND_NAMES } from "./devices";
@@ -109,12 +110,10 @@ export function mappables(project: Project): ReadonlyMap<string, Mappable> {
           target: { type: "device_param", track: id, device: device.id, param },
           label: `${name} · ${index + 1} ${KIND_NAMES[device.kind]} · ${label}`,
         });
-    // クリップを持つのも、弾いて鳴らせるのも、トラックだけ。
-    if (track.role !== "track") continue;
-    found.push(
-      { target: { type: "track_arm", track: id }, label: `${name} · R` },
-      { target: { type: "track_stop", track: id }, label: `${name} · クリップを止める` },
-    );
+    // 弾いて鳴らせるのは、音源のあるトラックだけ。
+    if (takesNotes(track)) found.push({ target: { type: "track_arm", track: id }, label: `${name} · R` });
+    if (!hasClips(track)) continue;
+    found.push({ target: { type: "track_stop", track: id }, label: `${name} · クリップを止める` });
     for (const scene of project.scenes)
       found.push({ target: { type: "clip_launch", track: id, scene: scene.id }, label: `${name} · ${scene.name}` });
   }

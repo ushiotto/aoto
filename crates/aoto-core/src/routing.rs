@@ -6,11 +6,16 @@
 //!
 //! | 役割 | クリップと音源 | 音の入口 | 出力 |
 //! | --- | --- | --- | --- |
-//! | `track` | ある | 音源 | マスターかグループ |
+//! | `track` | ある (ノートのクリップだけ) | 音源 | マスターかグループ |
+//! | `audio` | クリップだけ (オーディオのクリップだけ) | クリップの音 | マスターかグループ |
 //! | `group` | ない | メンバーの出力の和 | マスターか、別のグループ |
 //! | `return` | ない | センドの和 | いつもマスター |
 //!
-//! 役割は作るときに決まり、変わらない。番号 (1 始まり) と上限 ([`crate::MAX_TRACKS`]) は、3 つの役割を通して 1 つ。
+//! 役割は作るときに決まり、変わらない。番号 (1 始まり) と上限 ([`crate::MAX_TRACKS`]) は、4 つの役割を通して 1 つ。
+//!
+//! ノートのクリップとオーディオのクリップは、1 本のトラックに混ぜない: `track` に置ければ、オーディオのクリップが鳴っているあいだ、
+//! チェーンの先頭の音源は、画面に見えているのに何もしていないことになる。ノートは音源のあるトラックに、音は音源のないトラックに置く
+//! ([`TrackRole::holds`])。
 //!
 //! # 輪はできない
 //!
@@ -33,7 +38,7 @@ use crate::devices::{Device, DeviceKind};
 use crate::dynamics::MAX_KEYED_DEVICES;
 use crate::ids::{DeviceId, TrackId};
 use crate::mixer::{MixError, MixParam};
-use crate::project::{check_track_count, Project, SameBits, Track};
+use crate::project::{check_track_count, ClipContent, Project, SameBits, Track};
 
 /// グループの入れ子の深さの上限 (いちばん外のグループが 1 段め)。
 pub const MAX_GROUP_DEPTH: usize = 8;
@@ -46,9 +51,11 @@ pub const MAX_RETURNS: usize = 12;
 #[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
 #[serde(rename_all = "snake_case")]
 pub enum TrackRole {
-    /// クリップを鳴らすトラック。
+    /// ノートのクリップを、音源で鳴らすトラック。
     #[default]
     Track,
+    /// オーディオのクリップを鳴らすトラック。音源はない。
+    Audio,
     /// センドを受け取る。
     Return,
     /// メンバーの出力を集める。
@@ -56,10 +63,25 @@ pub enum TrackRole {
 }
 
 impl TrackRole {
-    /// クリップと音源を持つか。
+    /// クリップを持つか。
     #[must_use]
     pub const fn has_clips(self) -> bool {
+        matches!(self, Self::Track | Self::Audio)
+    }
+
+    /// チェーンが音源から始まるか。弾いた音が鳴る (アームできる) のも、音源のあるトラックだけ。
+    #[must_use]
+    pub const fn has_instrument(self) -> bool {
         matches!(self, Self::Track)
+    }
+
+    /// `content` のクリップを置けるか。
+    #[must_use]
+    pub const fn holds(self, content: &ClipContent) -> bool {
+        match content {
+            ClipContent::Notes(_) => matches!(self, Self::Track),
+            ClipContent::Audio(_) => matches!(self, Self::Audio),
+        }
     }
 }
 
@@ -67,6 +89,7 @@ impl std::fmt::Display for TrackRole {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(match self {
             Self::Track => "track",
+            Self::Audio => "audio track",
             Self::Return => "return",
             Self::Group => "group",
         })
@@ -195,13 +218,24 @@ impl Track {
     /// 役割にないものを持っていないか: スロットの数と録音待ち (チェーンは [`crate::devices::check_chain`])。
     /// トラックを戻す変更も、切り替えの変更も、ファイルの検査も、ここを通る。
     pub(crate) fn check_role(&self, scenes: usize) -> Result<(), String> {
-        if self.strip.armed && !self.role.has_clips() {
+        if self.strip.armed && !self.role.has_instrument() {
             return Err(format!("a {} cannot be armed", self.role));
         }
         if self.clips.len() != self.slots(scenes) {
             return Err(format!(
                 "a track needs one clip slot per scene (a return or a group: none), but it has {} slots for {scenes} scenes",
                 self.clips.len()
+            ));
+        }
+        let mut slots = (1..).zip(&self.clips);
+        let misplaced = slots.find(|(_, clip)| {
+            clip.as_ref()
+                .is_some_and(|clip| !self.role.holds(&clip.content))
+        });
+        if let Some((scene, _)) = misplaced {
+            return Err(format!(
+                "scene {scene}: this kind of clip cannot be on a {}",
+                self.role
             ));
         }
         Ok(())
@@ -487,10 +521,15 @@ impl Project {
         check_track_count(self.tracks.len() + 1)
     }
 
-    /// いまは足せない役割と、その理由。答えるのは、`track-add`・`return-add`・`group-add` が通る検査そのもの。
+    /// いまは足せない役割と、その理由。答えるのは、`track-add`・`audio-track-add`・`return-add`・`group-add` が通る検査そのもの。
     #[must_use]
     pub fn refused_adds(&self) -> Vec<RefusedAdd> {
-        let roles = [TrackRole::Track, TrackRole::Return, TrackRole::Group];
+        let roles = [
+            TrackRole::Track,
+            TrackRole::Audio,
+            TrackRole::Return,
+            TrackRole::Group,
+        ];
         let refused = roles.into_iter().filter_map(|role| {
             let reason = self.check_room(role).err()?.to_string();
             Some(RefusedAdd { role, reason })

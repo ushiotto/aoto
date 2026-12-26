@@ -233,7 +233,10 @@ impl<'a> Playback<'a> {
     #[must_use]
     pub fn looping(clip: &'a Clip) -> Self {
         Self {
-            notes: clip.notes.get(..MAX_NOTES_PER_CLIP).unwrap_or(&clip.notes),
+            notes: clip
+                .notes()
+                .get(..MAX_NOTES_PER_CLIP)
+                .unwrap_or(clip.notes()),
             length: Beats::from_f64(clip.length_beats)
                 .map_or(MIN_LOOP, |length| length.max(MIN_LOOP))
                 .ticks(),

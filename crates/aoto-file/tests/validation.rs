@@ -6,10 +6,10 @@
 use std::path::{Path, PathBuf};
 
 use aoto_core::{
-    Clip, ClipLaunchSettings, Command, Device, DeviceKind, DeviceSettings, Distortion, Filter,
-    Generation, Instrument, LaunchMode, LaunchQuantize, Master, Note, ParamId, ParamValue, Project,
-    Range, Scene, Session, Strip, Track, MAX_BPM, MAX_CLIP_BEATS, MAX_NOTES_PER_CLIP, MAX_TRACKS,
-    MIN_BPM,
+    Clip, ClipContent, ClipLaunchSettings, Command, Device, DeviceKind, DeviceSettings, Distortion,
+    Filter, Generation, Instrument, LaunchMode, LaunchQuantize, Master, Note, ParamId, ParamValue,
+    Project, Range, Scene, Session, Strip, Track, MAX_BPM, MAX_CLIP_BEATS, MAX_NOTES_PER_CLIP,
+    MAX_TRACKS, MIN_BPM,
 };
 use aoto_engine::Engine;
 use aoto_file::MAX_FILE_BYTES;
@@ -894,7 +894,7 @@ fn a_file_over_the_size_limit_is_refused_before_it_is_read() {
 fn numbers_survive_a_save_and_load_exactly() {
     let mut clip = Clip::empty(id(), "tiny");
     clip.length_beats = f64::MIN_POSITIVE;
-    std::sync::Arc::make_mut(&mut clip.notes).push(Note {
+    clip.notes_mut().expect("notes").push(Note {
         id: id(),
         pitch: 0,
         start: 1.053_257_813_750_945e-308,
@@ -1114,7 +1114,7 @@ fn valid_clip() -> impl Strategy<Value = Clip> {
                     name: "clip".to_owned(),
                     length_beats,
                     launch,
-                    notes: notes.into(),
+                    content: ClipContent::Notes(notes.into()),
                 })
         },
     )
@@ -1276,17 +1276,19 @@ proptest! {
 #[test]
 fn a_project_at_the_track_limit_renders_finite_audio() {
     let clip = Clip {
-        notes: vec![
-            Note {
-                id: id(),
-                pitch: 127,
-                start: 0.0,
-                length: MAX_CLIP_BEATS,
-                velocity: 127,
-            };
-            32
-        ]
-        .into(),
+        content: ClipContent::Notes(
+            vec![
+                Note {
+                    id: id(),
+                    pitch: 127,
+                    start: 0.0,
+                    length: MAX_CLIP_BEATS,
+                    velocity: 127,
+                };
+                32
+            ]
+            .into(),
+        ),
         ..Clip::empty(id(), "loud")
     };
     let mut track = Track::new(id(), "T", 0, [id(); 5]);

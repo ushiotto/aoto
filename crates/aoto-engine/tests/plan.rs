@@ -350,7 +350,7 @@ fn a_clip_that_only_grew_longer_gets_a_new_index_and_its_next_pass_sounds_like_a
             .expect("room")
     };
     let short = plan(&session);
-    let notes = std::sync::Arc::clone(&clip_of(&session).notes);
+    let notes = clip_of(&session).clone();
     let (track, scene) = (1.into(), 1.into());
     session
         .dispatch(&Command::ClipSetLength {
@@ -360,7 +360,7 @@ fn a_clip_that_only_grew_longer_gets_a_new_index_and_its_next_pass_sounds_like_a
         })
         .expect("length");
     assert!(
-        std::sync::Arc::ptr_eq(&notes, &clip_of(&session).notes),
+        std::ptr::eq(notes.notes(), clip_of(&session).notes()),
         "延ばしただけなら、ノートの並びは同じ Arc のまま (このテストの前提)"
     );
     let grown = plan(&session);
@@ -425,9 +425,9 @@ fn clips_that_share_their_notes_do_not_share_an_index() {
     }
     // 2 つめのクリップに、1 つめと同じノートの並び (同じ `Arc`) を持たせる。コマンドには、まだその操作がない。
     let mut project = session.project().clone();
-    let shared = std::sync::Arc::clone(&clip_of(&session).notes);
+    let shared = clip_of(&session).content.clone();
     let twin = project.tracks[1].clips[0].as_mut().expect("clip");
-    twin.notes = shared;
+    twin.content = shared;
     let both = session.runtime().clone();
     session
         .dispatch(&Command::TrackStop { track: 1.into() })

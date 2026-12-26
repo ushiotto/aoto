@@ -38,6 +38,8 @@
 | `v15-dynamics.aoto` | 同じ `aoto` で `dynamics.sh` を実行。コンプレッサーとリミッターと、ほかのトラックの鍵が、いまのチェーンにも、履歴 (足す・消す・鍵を替える・鍵のトラックごと消す。Undo・Redo の両方) にも入っている。版 15 より前には、この見本はない |
 | `v16-early.aoto` / `v16-history.aoto` / `v16-mixer.aoto` / `v16-transport.aoto` / `v16-devices.aoto` / `v16-launch.aoto` / `v16-assets.aoto` / `v16-routing.aoto` / `v16-follow.aoto` / `v16-sampler.aoto` / `v16-echoes.aoto` / `v16-dynamics.aoto` | 版 16 (プロジェクトが、MIDI の割り当ての表 `mappings` を持てる) にした最初の `aoto` で、同じスクリプトを実行。版 15 の見本とは、版の番号しか違わない (`tests/mapping.rs`) |
 | `v16-mapping.aoto` | 同じ `aoto` で `mapping.sh` を実行。値と操作の割り当てと、足す・範囲を変える・出どころを替える・消す・指す先ごと消える変更が、Undo と Redo に入っている。版 16 より前には、この見本はない |
+| `v17-early.aoto` / `v17-history.aoto` / `v17-mixer.aoto` / `v17-transport.aoto` / `v17-devices.aoto` / `v17-launch.aoto` / `v17-assets.aoto` / `v17-routing.aoto` / `v17-follow.aoto` / `v17-sampler.aoto` / `v17-echoes.aoto` / `v17-dynamics.aoto` / `v17-mapping.aoto` | 版 17 (クリップの中身に、オーディオを足した) にした最初の `aoto` で、同じスクリプトを実行。版 16 の見本とは、版の番号しか違わない (`tests/audio_clips.rs`) |
+| `v17-clips.aoto` | 同じ `aoto` で `clips.sh` を実行。オーディオのトラックとクリップが、いまの状態にも、履歴 (置く・区間・始まり・ループ・値・消す・トラックごと消す。Undo・Redo の両方) にも入っている。参照だけなので、開くとどの音声ファイルもない。版 17 より前には、この見本はない |
 
 版 2 までのスクリプトには、`tempo-set` のあとに `scene-launch` (early は `1`、history は `3`) の行があった。
 版 3 からは、プロジェクトファイルに対する起動は断られる (ファイルは何が鳴っているかを持たない) ので、その行は外してある。

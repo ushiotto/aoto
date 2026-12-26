@@ -1,6 +1,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::assets::AssetSource;
+use crate::audio_clip::{ClipParam, ClipParamError};
 use crate::devices::{ChainError, DeviceKind, LEGACY_CHAIN};
 use crate::follow::{FollowDeed, FollowUnit};
 use crate::ids::{
@@ -28,6 +29,8 @@ use crate::transport::SongPosition;
 pub enum Command {
     /// トラックを末尾に追加する
     TrackAdd { name: String },
+    /// オーディオのクリップを鳴らすトラックを末尾に追加する。音源はなく、ノートのクリップは置けない (ノートは track-add のトラックに)
+    AudioTrackAdd { name: String },
     /// リターンを末尾に追加する (センドを受け取るトラック。クリップはなく、出力はいつもマスター。12 本まで)
     ReturnAdd { name: String },
     /// グループを末尾に追加する (中に入れたトラックの出力を集めるトラック。クリップはない)
@@ -140,6 +143,55 @@ pub enum Command {
         track: TrackRef,
         scene: SceneRef,
         name: String,
+    },
+    /// 空いているスロットに、アセットの音を鳴らすクリップを置く (audio-track-add のトラックだけ)。はじめは、音の全体を、もとの速さで 1 度鳴らす。
+    /// クリップの長さは、いまのテンポで音が収まる整数の拍 (はみ出しが 0.02 拍に満たなければ切り捨てる。上限は 1024 拍で、それより長い音は途中で頭へ戻る。
+    /// 音の終わりが切れるクリップは、結果の `cut_clips` に出る。直すのは clip-set-length)。名前を省くと、アセットの名前
+    ClipSetAudio {
+        track: TrackRef,
+        scene: SceneRef,
+        asset: AssetRef,
+        name: Option<String>,
+    },
+    /// オーディオクリップの、鳴らす区間を設定する (ファイルのフレーム。start は範囲の中、end は範囲の外)
+    ClipSetRegion {
+        track: TrackRef,
+        scene: ClipRef,
+        #[cfg_attr(feature = "ts", ts(type = "number"))]
+        start: u64,
+        #[cfg_attr(feature = "ts", ts(type = "number"))]
+        end: u64,
+    },
+    /// オーディオクリップが、クリップの頭で鳴り始めるフレームを設定する (区間の外なら、区間の頭から鳴る)
+    ClipSetStart {
+        track: TrackRef,
+        scene: ClipRef,
+        #[cfg_attr(feature = "ts", ts(type = "number"))]
+        frame: u64,
+    },
+    /// オーディオクリップの、くり返す範囲を設定する (ファイルのフレーム。区間からはみ出したところは、くり返さない)
+    ClipSetLoop {
+        track: TrackRef,
+        scene: ClipRef,
+        #[cfg_attr(feature = "ts", ts(type = "number"))]
+        start: u64,
+        #[cfg_attr(feature = "ts", ts(type = "number"))]
+        end: u64,
+    },
+    /// オーディオクリップの音をくり返す (true) / 1 度だけ鳴らす (false)。どちらでも、クリップの頭に戻るたびに鳴り直す
+    ClipSetLoopEnabled {
+        track: TrackRef,
+        scene: ClipRef,
+        #[cfg_attr(feature = "cli", arg(action = clap::ArgAction::Set))]
+        enabled: bool,
+    },
+    /// オーディオクリップの値 (音量・高さ・フェード) を設定する。値の一覧と範囲は、このコマンドの --help と `aoto show` の `clip_parameters`
+    ClipSetSound {
+        track: TrackRef,
+        scene: ClipRef,
+        param: ClipParam,
+        #[cfg_attr(feature = "cli", arg(allow_negative_numbers = true))]
+        value: f32,
     },
     /// スロットを空にする
     ClipClear { track: TrackRef, scene: ClipRef },
@@ -392,6 +444,7 @@ impl Command {
     pub(crate) fn route(&self) -> Route<'_> {
         match self {
             Self::TrackAdd { .. }
+            | Self::AudioTrackAdd { .. }
             | Self::ReturnAdd { .. }
             | Self::GroupAdd { .. }
             | Self::TrackSetOutput { .. }
@@ -415,6 +468,12 @@ impl Command {
             | Self::MasterSetVolume { .. }
             | Self::SceneAdd { .. }
             | Self::ClipSet { .. }
+            | Self::ClipSetAudio { .. }
+            | Self::ClipSetRegion { .. }
+            | Self::ClipSetStart { .. }
+            | Self::ClipSetLoop { .. }
+            | Self::ClipSetLoopEnabled { .. }
+            | Self::ClipSetSound { .. }
             | Self::ClipClear { .. }
             | Self::ClipSetLength { .. }
             | Self::NoteAdd { .. }
@@ -515,6 +574,27 @@ pub enum CommandError {
     /// クリップを持つトラックにしかできない操作を、リターンかグループにした。何も変えていない。
     #[error("track {track} is a {role}: it has no clips, no instrument and nothing to record")]
     NoClips { track: TrackRef, role: TrackRole },
+    /// 音源のあるトラックにしかできない操作を、オーディオトラックにした。何も変えていない。
+    #[error("track {track} is an audio track: it has no instrument and cannot be armed")]
+    NoInstrument { track: TrackRef },
+    /// ノートのクリップを、オーディオトラックに置こうとした。何も変えていない。
+    #[error("track {track} is an audio track: a clip of notes goes on a track with an instrument (track-add)")]
+    NeedsInstrumentTrack { track: TrackRef },
+    /// オーディオのクリップを、音源のあるトラックに置こうとした。何も変えていない。
+    #[error("track {track} plays notes: an audio clip goes on an audio track (audio-track-add)")]
+    NeedsAudioTrack { track: TrackRef },
+    /// 空いているスロットにしか置けないものを、クリップのあるスロットに置こうとした。何も変えていない。
+    #[error("slot track {track} / scene {scene} already has a clip: clear it first (clip-clear)")]
+    SlotTaken { track: TrackRef, scene: SceneRef },
+    /// ノートを、オーディオのクリップで編集しようとした。何も変えていない。
+    #[error("the clip at track {track} / scene {scene} plays a sound: it has no notes")]
+    NotANoteClip { track: TrackRef, scene: ClipRef },
+    /// 音の鳴らし方を、ノートのクリップで設定しようとした。何も変えていない。
+    #[error("the clip at track {track} / scene {scene} plays notes: it has no sound to change")]
+    NotAnAudioClip { track: TrackRef, scene: ClipRef },
+    /// オーディオクリップの値が通らない (範囲の外、数でない)。何も変えていない。
+    #[error("invalid parameter: {0}")]
+    InvalidClipParam(#[from] ClipParamError),
     /// チェーンの決まりに反する (音源は動かせない、多すぎる、置けない位置)。何も変えていない。
     #[error("{0}")]
     Chain(#[from] ChainError),

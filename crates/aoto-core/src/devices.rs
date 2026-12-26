@@ -693,7 +693,7 @@ pub(crate) fn check_histories<'a>(
 ///
 /// 音源から始まっていない、音源が 2 つある、多すぎる、値が範囲の外、のどれか。場所は、デバイスの番号 (1 始まり)。
 pub(crate) fn check_chain(role: TrackRole, devices: &[Device]) -> Result<(), (usize, String)> {
-    let effects = if role.has_clips() {
+    let effects = if role.has_instrument() {
         let first = devices.first();
         if first.is_none_or(|first| first.kind() != DeviceKind::Instrument || first.bypassed) {
             return Err((1, ChainError::NoInstrument.to_string()));
@@ -714,7 +714,7 @@ pub(crate) fn check_chain(role: TrackRole, devices: &[Device]) -> Result<(), (us
     }
     let mut kinds = effects.iter().map(Device::kind);
     match kinds.position(|kind| kind == DeviceKind::Instrument) {
-        Some(index) if role.has_clips() => Err((
+        Some(index) if role.has_instrument() => Err((
             skipped + index + 1,
             ChainError::InstrumentIsFixed.to_string(),
         )),
