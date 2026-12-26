@@ -551,10 +551,14 @@ mod tests {
             rig.process(&mut heard);
             for (at, frame) in heard.iter().enumerate() {
                 for ages in [&mut fades, &mut left] {
-                    ages.iter_mut().for_each(|age| *age += 1);
+                    for age in ages.iter_mut() {
+                        *age += 1;
+                    }
                     ages.retain(|age| *age < LEAVES);
                 }
-                gates.iter_mut().for_each(|(_, gate)| gate.advance());
+                for (_, gate) in &mut gates {
+                    gate.advance();
+                }
                 for own in &mut promises {
                     let bound = own.next(&fades);
                     if last == Some(own.plan.id.get()) {
