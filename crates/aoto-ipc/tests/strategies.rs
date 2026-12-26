@@ -54,6 +54,7 @@ fn index(request: &Request) -> usize {
         Request::TakeRecover { .. } => 31,
         Request::TakeDiscard { .. } => 32,
         Request::TakeStatus { .. } => 33,
+        Request::MonitorListen { .. } => 34,
     }
 }
 
@@ -90,6 +91,7 @@ fn expected_of(request: &Request) -> Expected {
         | Request::TakeRecover { expected, .. }
         | Request::TakeDiscard { expected, .. }
         | Request::MidiLearn { expected, .. }
+        | Request::MonitorListen { expected, .. }
         | Request::AssetRestore { expected, .. }
         | Request::AssetCollect { expected, .. }
         | Request::RecoveryDiscard { expected, .. }

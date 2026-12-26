@@ -57,7 +57,8 @@ pub use audio::{
     AudioChange, AudioDevice, AudioEvent, AudioEventKind, AudioFailure, AudioOutcome, AudioRefusal,
     AudioRefusalReason, AudioReport, AudioRetry, AudioSettings, AudioState, AudioStatus,
     AudioStream, AudioWarning, BufferChoice, BufferRange, ChannelPair, DeviceChoice, InputChange,
-    InputChannels, InputDevice, InputSettings, NotAPair, NotAnInput, RateChoice,
+    InputChannels, InputDevice, InputSettings, MonitorState, Monitoring, NotAPair, NotAnInput,
+    RateChoice,
 };
 pub use identity::{
     DocumentId, InstanceId, InvalidDocumentId, InvalidInstanceId, InvalidRequestId, RequestId,
@@ -69,8 +70,8 @@ pub use midi::{
 };
 pub use playhead::{Heard, Playhead, PlayheadChange};
 pub use recording::{
-    RecordState, Recording, RecordingChange, StoredTake, StoredTakeState, TakeFate, TakeList,
-    TakeResult, UnreadableTake,
+    KeptReason, RecordState, Recording, RecordingChange, StoredTake, StoredTakeState, TakeFate,
+    TakeList, TakeResult, UnreadableTake,
 };
 pub use server::{serve, serve_with, Reply, Server};
 
@@ -311,7 +312,16 @@ pub enum Request {
         #[serde(flatten)]
         expected: Expected,
     },
-    /// 入力の録音を始める ([`View::recording`])。**マイクを開くのは、この依頼だけ** (macOS は、初めてのとき、使ってよいかを尋ねる)。
+    /// 入力の音を、いまの文書で聞き始める (true)・やめる (false)。答えの `audio.status.monitoring` に、どうなったかが出る。
+    ///
+    /// 聞くのは、`track_set_monitor` で選んであるトラックだけ。**選んであるだけでは、マイクは開かない**: 聞き始めるのは、この依頼だけで、
+    /// アプリを終えるか、別の文書を開くと終わる。ファイルにも設定にも残らない (人からもらった曲を開いて、マイクの音が出ることはない)。
+    MonitorListen {
+        listening: bool,
+        #[serde(flatten)]
+        expected: Expected,
+    },
+    /// 入力の録音を始める ([`View::recording`])。**マイクを開くのは、この依頼と、`monitor_listen` だけ** (macOS は、初めてのとき、使ってよいかを尋ねる)。
     /// 録った音は `slot` にクリップとして入る: 録音待ちにしたオーディオトラックの、空のスロット。
     ///
     /// 曲は動かさない。止まっていれば、動き出したフレームから録る。動いていれば、起動と同じ境界から。パンチが入っていれば、その窓だけ。
@@ -504,7 +514,8 @@ impl Request {
             | Self::AudioRestart { .. }
             | Self::MidiSet { .. }
             | Self::MidiSend { .. }
-            | Self::MidiLearn { .. } => RequestClass::Settings,
+            | Self::MidiLearn { .. }
+            | Self::MonitorListen { .. } => RequestClass::Settings,
             Self::Dispatch { command, .. } => RequestClass::Command(command.class()),
             // バッチに入るのは編集だけ (ほかのコマンドが入っていれば、実行のときに断られる)。
             // 取り込みと、戻す・替えるは、ファイルを写してから参照を変える編集。

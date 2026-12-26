@@ -16,6 +16,7 @@
 //!  Faults::take (刻みで読む) ◀──────────────────  Faults::record (種類ごとに数えるだけ)
 //!  Desk::begin / stop / release (録音) ─────────▶ 次のコールバックの頭で受け取る
 //!  Desk::reclaim ◀──────────────────────────────  使い終わった録音の側を返す
+//!  Desk::listen / leave (入力を聞く) ───────────▶ 次のコールバックの頭で受け取る。やめるときは、下げきってから返す (Desk::returned)
 //!  Link::meters (読みたいときに) ◀────────────────  Engine::publish_meters (直近 0.4 秒の大きさ)
 //!                              ◀──────────────────  Faults::refuse (鳴らせなかったノートを数えるだけ。Renderer::fill から)
 //! ```
@@ -50,6 +51,7 @@ use aoto_engine::exchange::{handback, Giver, Receiver, Taker};
 use aoto_engine::launch::{Launches, LAUNCH_WORDS};
 use aoto_engine::live::LiveEvent;
 use aoto_engine::meters::Board as MeterBoard;
+use aoto_engine::monitor::Ear;
 use aoto_engine::plan::{RenderPlan, Stamp};
 use aoto_engine::record::RecordOrder;
 use aoto_engine::transport::{Applied, Resume};
@@ -266,15 +268,21 @@ enum Errand {
     Stop,
     /// 録音は終わった: 持っていれば返す。
     Release,
+    /// この文書のあいだ、入力の音を聞く。
+    Listen(Generation, Ear),
+    /// 下げきってから、聞くのをやめて返す。
+    Leave,
 }
 
-/// 1 度の録音で送る頼みの数 (始める・終える・返す)。返ってくるまで、次の録音は始まらないので、列はあふれない。
-const ERRANDS: usize = 3;
+/// 1 度の録音で送る頼みの数 (始める・終える・返す) と、1 度聞くあいだに送る数 (聞く・やめる)。返ってくるまで、次の録音も、次に
+/// 聞くのも始まらないので、列はあふれない。
+const ERRANDS: usize = 5;
 
-/// 録音の、制御側の口。流れ 1 つに 1 つ。
+/// 録音とモニターの、制御側の口。流れ 1 つに 1 つ。
 pub struct Desk {
     errands: Producer<Errand>,
     sides: Consumer<OutputSide>,
+    ears: Consumer<Ear>,
 }
 
 impl Desk {
@@ -286,7 +294,7 @@ impl Desk {
     pub fn begin(&mut self, order: RecordOrder, side: OutputSide) -> Result<(), OutputSide> {
         match self.errands.push(Errand::Begin(order, side)) {
             Err(rtrb::PushError::Full(Errand::Begin(_, side))) => Err(side),
-            Err(rtrb::PushError::Full(Errand::Stop | Errand::Release)) | Ok(()) => Ok(()),
+            Err(rtrb::PushError::Full(_)) | Ok(()) => Ok(()),
         }
     }
 
@@ -298,6 +306,28 @@ impl Desk {
         let _ = self.errands.push(Errand::Release);
     }
 
+    /// 文書 `document` のあいだ、入力の音を聞くよう頼む。
+    ///
+    /// # Errors
+    ///
+    /// 送れなければ、そのまま返す。
+    pub fn listen(&mut self, document: Generation, ear: Ear) -> Result<(), Box<Ear>> {
+        match self.errands.push(Errand::Listen(document, ear)) {
+            Err(rtrb::PushError::Full(Errand::Listen(_, ear))) => Err(Box::new(ear)),
+            Err(rtrb::PushError::Full(_)) | Ok(()) => Ok(()),
+        }
+    }
+
+    /// 聞くのをやめるよう頼む。返ってくるのは、下げきったあと ([`returned`](Self::returned))。
+    pub fn leave(&mut self) {
+        let _ = self.errands.push(Errand::Leave);
+    }
+
+    /// 聞くのに使っていたものが返ってきていれば、受け取る。
+    pub fn returned(&mut self) -> Option<Ear> {
+        self.ears.pop().ok()
+    }
+
     /// 返ってきたものを、ここで解放する。
     pub fn reclaim(&mut self) {
         while let Ok(side) = self.sides.pop() {
@@ -306,11 +336,14 @@ impl Desk {
     }
 }
 
-/// 録音の、コールバックの側。
+/// 録音とモニターの、コールバックの側。
 struct Tap {
     errands: Consumer<Errand>,
     side: Option<OutputSide>,
     back: Producer<OutputSide>,
+    /// 聞いているもの。
+    ear: Option<(Generation, Ear)>,
+    ears: Producer<Ear>,
 }
 
 impl Tap {
@@ -318,7 +351,12 @@ impl Tap {
     fn obey(&mut self, engine: &mut Engine) {
         while let Ok(errand) = self.errands.peek() {
             // 前のものを返せていないうちは、受け取らない (ここでは解放できない)。
-            if matches!(errand, Errand::Begin(..)) && self.side.is_some() {
+            let held = match errand {
+                Errand::Begin(..) => self.side.is_some(),
+                Errand::Listen(..) => self.ear.is_some(),
+                Errand::Stop | Errand::Release | Errand::Leave => false,
+            };
+            if held {
                 return;
             }
             match self.errands.pop() {
@@ -332,9 +370,35 @@ impl Tap {
                     engine.cancel_recording();
                     self.give_back();
                 }
+                Ok(Errand::Listen(document, ear)) => self.ear = Some((document, ear)),
+                Ok(Errand::Leave) => {
+                    if let Some((_, ear)) = &mut self.ear {
+                        ear.leave();
+                    }
+                }
                 Err(_) => return,
             }
         }
+    }
+
+    /// 聞き終えて、下がりきっていたら返す。
+    fn let_go(&mut self) {
+        if let Some((document, ear)) = self.ear.take_if(|(_, ear)| ear.has_left()) {
+            if let Err(rtrb::PushError::Full(ear)) = self.ears.push(ear) {
+                self.ear = Some((document, ear));
+            }
+        }
+    }
+
+    /// コールバックが止まったあと: 聞いていたか、まだ受け取っていなかったもの。
+    fn into_ear(mut self) -> Option<Ear> {
+        let mut held = self.ear.take().map(|(_, ear)| ear);
+        while let Ok(errand) = self.errands.pop() {
+            if let Errand::Listen(_, ear) = errand {
+                held = Some(ear);
+            }
+        }
+        held
     }
 
     /// 持っていたものを返す。
@@ -350,12 +414,20 @@ impl Tap {
     fn new() -> (Self, Desk) {
         let (errands, received) = RingBuffer::new(ERRANDS);
         let (back, sides) = RingBuffer::new(1);
+        let (ears, left) = RingBuffer::new(1);
         let tap = Self {
             errands: received,
             side: None,
             back,
+            ear: None,
+            ears,
         };
-        (tap, Desk { errands, sides })
+        let desk = Desk {
+            errands,
+            sides,
+            ears: left,
+        };
+        (tap, desk)
     }
 }
 
@@ -369,8 +441,10 @@ struct Core {
     inbox: Inbox,
     /// 1 度のコールバックで鳴らす、弾いた音 (列の大きさと、すべてを離す 1 つぶん)。
     events: Vec<LiveEvent>,
-    /// 録音。
+    /// 録音とモニター。
     tap: Tap,
+    /// 聞いている入力の音の、作業用バッファ ([`MAX_BLOCK_FRAMES`] ぶん)。
+    heard: Vec<[f64; 2]>,
     sample_rate: u32,
 }
 
@@ -384,12 +458,16 @@ pub struct Returned {
 impl Returned {
     /// 返ってきたもの (エンジンと、計画の受け口) を受け取って、ここ (呼んだスレッド) で解放する。受け口は、解放されるときに、
     /// 持っていた計画を帰りの列へ入れる (そのあとの `Sender::reclaim` が解放する)。まだ返ってきていなければ、何もしない。
-    pub fn reclaim(&mut self) {
-        if let Some(core) = self.taker.take() {
-            drop(core);
-            // 受け取られなかった頼みは、列と一緒に、ここで解放する。
-            self.desk = None;
-        }
+    ///
+    /// 入力を聞くのに使っていたものは、解放せずに返す: 入力のコールバックが壊れるまで、持っていてもらう。
+    #[must_use]
+    pub fn reclaim(&mut self) -> Option<Ear> {
+        let core = self.taker.take()?;
+        let left = self.desk.as_mut().and_then(Desk::returned);
+        let held = core.tap.into_ear();
+        // 受け取られなかった頼みは、列と一緒に、ここで解放する。
+        self.desk = None;
+        held.or(left)
     }
 
     /// 録音の口。
@@ -443,6 +521,7 @@ impl Renderer {
                 inbox,
                 events: Vec::with_capacity(CAPACITY + 1),
                 tap,
+                heard: vec![[0.0; 2]; MAX_BLOCK_FRAMES],
                 sample_rate,
             }),
             back,
@@ -518,6 +597,9 @@ impl Renderer {
                 .collect(moment, core.sample_rate, frames, &mut core.events);
         }
         core.engine.hear_at(moment.map(|moment| moment.output));
+        if let (Some(_), Some((_, ear))) = (plan, &mut core.tap.ear) {
+            ear.begin(data.len() / channels, speaker.map(Speaker::nanos));
+        }
         let mut live = &mut core.events[..];
         let mut start = 0;
         for block in data.chunks_mut(MAX_BLOCK_FRAMES * channels) {
@@ -542,7 +624,15 @@ impl Renderer {
                 );
             }
             start += frames;
-            core.engine.render_live(plan, events, buf);
+            // 聞くのは、頼まれた文書を鳴らしているあいだだけ: 別の文書に替わったコールバックから、1 フレームも出さない。
+            let heard = match (&mut core.tap.ear, core.heard.get_mut(..frames)) {
+                (Some((document, ear)), Some(heard)) => {
+                    ear.read(heard);
+                    (*document == plan.generation()).then_some(&*heard)
+                }
+                _ => None,
+            };
+            (core.engine).render_heard(plan, events, heard.unwrap_or_default(), buf);
             if let Some(side) = &mut core.tap.side {
                 for edge in core.engine.record_edges() {
                     side.edge(edge);
@@ -561,6 +651,7 @@ impl Renderer {
                 }
             }
         }
+        core.tap.let_go();
         if let (Some(plan), Some(adopted), Some(resume)) =
             (plan, core.engine.adopted(), core.engine.resume_point())
         {

@@ -280,6 +280,8 @@ pub struct Ear {
     gain: u32,
     fade: u32,
     leaving: bool,
+    /// 前に読んでから、誰も読んでいないあいだがあった: 列にあるのは古い音で、途中が抜けているかもしれない。
+    stale: bool,
     input_rate: u32,
     counts: Arc<Counts>,
 }
@@ -328,6 +330,7 @@ pub fn monitor(shape: Shape) -> (Feed, Ear, Dial) {
         gain: 0,
         fade: (output_rate / FADE).max(1),
         leaving: false,
+        stale: true,
         input_rate,
         counts: Arc::clone(&counts),
     };
@@ -352,6 +355,9 @@ impl Ear {
     /// 出力のコールバックの頭で 1 度: このあと [`read`](Self::read) で、合わせて `frames` フレーム読む。`leaves` は、その頭が
     /// スピーカーから出る時刻 (ナノ秒。分からなければ `None`)。
     pub fn begin(&mut self, frames: usize, leaves: Option<u64>) {
+        if std::mem::replace(&mut self.stale, false) {
+            self.skip(self.frames.slots());
+        }
         let block = self.counts.block.load(Ordering::Relaxed);
         let available = self.frames.slots();
         self.pace.taken = self.pace.taken.max(self.need(frames));
@@ -484,9 +490,19 @@ impl Ear {
         self.leaving && self.voice == Voice::Waiting
     }
 
-    /// また聞く。
+    /// また聞く。止めているあいだにたまった音は、鳴らさない。
     pub const fn stay(&mut self) {
-        self.leaving = false;
+        (self.leaving, self.stale) = (false, true);
+    }
+
+    /// 入力の側が、もう壊れたか。`dial` は、この組のもの。真になってから両方を捨てれば、置き場を解放するのは、捨てたスレッドになる。
+    #[must_use]
+    pub fn is_released(&self, dial: &Dial) -> bool {
+        // 数の置き場を持っているのは、自分と `dial` だけ。
+        self.frames.is_abandoned()
+            && self.marks.is_abandoned()
+            && Arc::ptr_eq(&self.counts, &dial.0)
+            && Arc::strong_count(&self.counts) == 2
     }
 }
 

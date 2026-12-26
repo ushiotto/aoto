@@ -331,6 +331,7 @@ impl FakeAudio {
             AudioAsk::Status
             | AudioAsk::Devices
             | AudioAsk::Meters
+            | AudioAsk::Listen(_)
             | AudioAsk::Midi(MidiAsk::Status | MidiAsk::Send(_) | MidiAsk::Learn { .. }) => {}
             AudioAsk::Midi(MidiAsk::Set(inputs)) => {
                 if let MidiInputs::Only(ids) = inputs {
@@ -384,6 +385,7 @@ impl FakeAudio {
                 retry: None,
                 events: Vec::new(),
                 warnings: Vec::new(),
+                monitoring: aoto_ipc::Monitoring::default(),
             },
             devices: matches!(ask, AudioAsk::Devices).then(Vec::new),
             inputs: None,
@@ -467,6 +469,7 @@ fn locked_by(request: &Request, before: &Document) -> Option<PathBuf> {
         | Request::MidiSet { .. }
         | Request::MidiSend { .. }
         | Request::MidiLearn { .. }
+        | Request::MonitorListen { .. }
         | Request::RecordStart { .. }
         | Request::RecordStop { .. }
         | Request::TakeStatus { .. }
@@ -545,6 +548,7 @@ fn expected_of(request: &Request) -> Expected {
         | Request::AssetCollect { expected, .. }
         | Request::RecoveryDiscard { expected, .. }
         | Request::MidiLearn { expected, .. }
+        | Request::MonitorListen { expected, .. }
         | Request::Quit { expected, .. } => *expected,
     }
 }
@@ -572,6 +576,7 @@ fn expecting(request: &Request, expected: Expected) -> Request {
         Request::Dispatch { expected: slot, .. }
         | Request::Batch { expected: slot, .. }
         | Request::MidiLearn { expected: slot, .. }
+        | Request::MonitorListen { expected: slot, .. }
         | Request::New { expected: slot }
         | Request::Open { expected: slot, .. }
         | Request::Save { expected: slot, .. }
@@ -1639,7 +1644,7 @@ proptest! {
                 | Request::AudioDevices
                 | Request::Meters
                 | Request::AudioSet { .. }
-                | Request::AudioRestart { .. } | Request::MidiStatus | Request::MidiSet { .. } | Request::MidiSend { .. } | Request::MidiLearn { .. }
+                | Request::AudioRestart { .. } | Request::MidiStatus | Request::MidiSet { .. } | Request::MidiSend { .. } | Request::MidiLearn { .. } | Request::MonitorListen { .. }
                 | Request::RecordStart { .. } | Request::RecordStop { .. } | Request::TakeStatus { .. } | Request::TakeList | Request::TakeDiscard { .. } => false,
                 Request::Dispatch { .. }
                 | Request::Batch { .. }
@@ -1661,7 +1666,7 @@ proptest! {
                     | Request::AudioDevices
                     | Request::Meters
                     | Request::AudioSet { .. }
-                    | Request::AudioRestart { .. } | Request::MidiStatus | Request::MidiSet { .. } | Request::MidiSend { .. } | Request::MidiLearn { .. }
+                    | Request::AudioRestart { .. } | Request::MidiStatus | Request::MidiSet { .. } | Request::MidiSend { .. } | Request::MidiLearn { .. } | Request::MonitorListen { .. }
             );
             prop_assert_eq!(audio.is_some(), is_audio, "{:?}", request);
             if !is_audio {
@@ -1744,6 +1749,13 @@ proptest! {
                     if let Request::MidiSet { inputs, .. } = &request {
                         prop_assert_eq!(midi.map(|midi| midi.inputs), Some(inputs.clone()));
                     }
+                }
+                // 聞くと頼んでも、文書にも、設定にも、ファイルにも残らない。
+                Request::MonitorListen { .. } => {
+                    prop_assert_eq!(&document, &before);
+                    prop_assert_eq!(workspace.files(), files);
+                    prop_assert_eq!(&audio_now, &audio_before);
+                    prop_assert_eq!(&reopened, &[]);
                 }
                 Request::AudioRestart { .. } => {
                     prop_assert_eq!(&document, &before);
@@ -2098,6 +2110,7 @@ impl Workspace {
             | Request::MidiSet { .. }
             | Request::MidiSend { .. }
             | Request::MidiLearn { .. }
+            | Request::MonitorListen { .. }
             | Request::RecordStart { .. }
             | Request::RecordStop { .. }
             | Request::TakeStatus { .. }

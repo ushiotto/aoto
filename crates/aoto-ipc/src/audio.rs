@@ -595,6 +595,40 @@ pub struct AudioStatus {
     pub events: Vec<AudioEvent>,
     /// 解決していない注意 (決まった順。無ければ空)。
     pub warnings: Vec<AudioWarning>,
+    /// 入力の音を聞いているか。
+    pub monitoring: Monitoring,
+}
+
+/// 入力の音を聞いているか (`monitor_listen`)。
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
+pub struct Monitoring {
+    #[serde(flatten)]
+    pub state: MonitorState,
+    /// マイクからスピーカーまでの遅れ (ミリ秒。デバイスと、曲のデバイスの先読みも入れて)。聞いていないか、分からなければ null。
+    pub latency_ms: Option<u32>,
+    /// 聞き始めてから、入力が間に合わずに、音が途切れた回数。
+    pub underruns: u32,
+    /// 聞き始めてから、音がたまりすぎて、捨てた回数。
+    pub overruns: u32,
+}
+
+/// [`Monitoring`] の、いま。
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
+#[serde(tag = "state", rename_all = "snake_case")]
+pub enum MonitorState {
+    /// 頼まれていない。
+    #[default]
+    Off,
+    /// 頼まれているが、聞くトラックがない。入力は、このために開いてはいない。
+    Idle,
+    /// 入力を開いている (macOS が、マイクを使ってよいかを尋ねていることもある)。
+    Opening,
+    /// 入力の音が、聞くトラックに届いている。
+    On,
+    /// 入力を使えなくなって、やめた。もう 1 度頼まれるまで、開かない。
+    Failed { refusal: AudioRefusal },
 }
 
 impl AudioStatus {

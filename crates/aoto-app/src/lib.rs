@@ -142,8 +142,8 @@ use aoto_file::{
 };
 use aoto_ipc::{
     Answer, AssetAnswer, AssetDepth, AssetFile, AssetReport, AssetState, AssetStatus, AudioChange,
-    AudioRefusal, AudioReport, DocumentId, Failure, FileIdentity, Heard, Job, JobId, LeftAsset,
-    LeftBehind, MidiInputs, Playhead, PlayheadChange, Protection, ProtectionChange,
+    AudioRefusal, AudioReport, DocumentId, Failure, FileIdentity, Heard, Job, JobId, KeptReason,
+    LeftAsset, LeftBehind, MidiInputs, Playhead, PlayheadChange, Protection, ProtectionChange,
     QuarantinedAssets, RecordingChange, Reduction, Refusal, Request, RequestClass, Response,
     ResultOf, SampleOutline, SlotRef, TakeList, View,
 };
@@ -152,7 +152,7 @@ use aoto_recording::{Husk, Reel};
 pub use document::{file_document, Document, ProjectFile};
 use jobs::{Commit, Jobs, Plan, Prepared, Running};
 pub use jobs::{Finished, Stopped, Work, Worker, COMMIT_WAIT};
-use recording::{Aim, Life, Recordings};
+use recording::{Aim, Life, Recordings, Taping};
 pub use recording::{Recorded, Scribe, Scribing};
 use recovery::Recovery;
 pub use recovery::{PENDING_LIMIT_BYTES, SYNC_EVERY};
@@ -346,6 +346,8 @@ pub enum AudioAsk<'a> {
     Set(&'a AudioChange),
     /// いまの設定で開き直す。
     Restart,
+    /// 入力の音を、いまの文書で聞き始める・やめる。
+    Listen(bool),
     /// MIDI の入力のこと。答えの `midi` に、状態を入れる。
     Midi(MidiAsk<'a>),
 }
@@ -1460,7 +1462,7 @@ impl App {
             }
             Life::Publishing(publishing) => (publishing.taping.clone(), publishing.job),
         };
-        let (take, aim) = (taping.take, taping.aim);
+        let (take, aim) = (taping.take.clone(), taping.aim);
         if let Some(job) = job {
             // 仕事がなくなっていれば、終わっている ([`App::finish`] が、行き先を決めた)。
             if (self.jobs.running.as_ref()).is_some_and(|running| running.id == job) {
@@ -1493,7 +1495,7 @@ impl App {
         };
         self.sequence = self.sequence.saturating_add(1);
         if let Some(why) = why {
-            self.recordings.kept(&take, &why);
+            self.keep_take(&taping, false, why);
         } else {
             self.hold_assets();
             self.lend_samples();
@@ -1591,9 +1593,46 @@ impl App {
             publishing.job = None;
             return;
         }
-        let take = publishing.taping.take.clone();
-        self.recordings.kept(&take, &error.to_string());
+        let taping = publishing.taping.clone();
+        let asked = matches!(
+            error,
+            Error::Cancelled {
+                why: Stopped::Asked
+            }
+        );
+        self.keep_take(&taping, asked, error.to_string());
         self.sequence = self.sequence.saturating_add(1);
+    }
+
+    /// 録り終えた `taping` を、クリップにせず、置き場に残す。種類は、いまの文書とスロットを見て決める: どの道で分かっても、
+    /// 同じことは同じ種類になる。`cancelled` は、やめるよう頼まれたか。
+    fn keep_take(&mut self, taping: &Taping, cancelled: bool, why: String) {
+        let Aim {
+            document,
+            track,
+            scene,
+        } = taping.aim;
+        let project = self.document.session().project();
+        let same = document == self.document.id();
+        let slot = project.empty_audio_slot(track.into(), scene.into());
+        let reason = match slot.err() {
+            _ if self.quitting => KeptReason::Quitting,
+            _ if !same => KeptReason::OtherDocument,
+            Some(CommandError::SlotTaken { .. }) => KeptReason::SlotTaken,
+            Some(CommandError::NoSuchTrack(_)) => KeptReason::TrackGone,
+            Some(CommandError::NoSuchScene(_)) => KeptReason::SceneGone,
+            _ if cancelled => KeptReason::Cancelled,
+            _ => KeptReason::Failed,
+        };
+        let [mut track_name, mut scene_name] = taping.names.clone();
+        if same {
+            // 録っているあいだに名前を変えたなら、いまの名前で言う。
+            let found = project.tracks.iter().find(|it| it.id == track);
+            track_name = found.map_or(track_name, |it| it.name.clone());
+            let found = project.scenes.iter().find(|it| it.id == scene);
+            scene_name = found.map_or(scene_name, |it| it.name.clone());
+        }
+        (self.recordings).kept(&taping.take, reason, [track_name, scene_name], why);
     }
 
     /// 進んでいる仕事が、頼まれたときの文書と場所のものでなくなっていたら、やめる。どの依頼のあとにも呼ぶ。
@@ -2018,6 +2057,14 @@ impl App {
                 without_precondition(expected)?;
                 ask(&mut *self.sound, AudioAsk::Restart, &self.document)?;
             }
+            Request::MonitorListen {
+                listening,
+                expected,
+            } => {
+                self.document.expect(*expected)?;
+                let listen = AudioAsk::Listen(*listening);
+                ask(&mut *self.sound, listen, &self.document)?;
+            }
             Request::Dispatch {
                 command,
                 expected,
@@ -2355,6 +2402,7 @@ fn reaches_the_sound(request: &Request) -> bool {
         | Request::MidiSet { .. }
         | Request::MidiSend { .. }
         | Request::MidiLearn { .. }
+        | Request::MonitorListen { .. }
         | Request::RecordStart { .. }
         | Request::RecordStop { .. }
         | Request::TakeStatus { .. }
