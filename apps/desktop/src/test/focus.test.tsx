@@ -115,7 +115,7 @@ test("a click on an empty place takes the focus away, and nothing takes it back"
 
 /** 2 本のトラックの 1 本め (Bass) を、CLI が消す。 */
 const DRUMS = track({ id: 11, name: "Drums", clips: [clip({ id: 60, name: "Beat" }), null] });
-async function openTwo() {
+function openTwo() {
   serve(view({ project: project({ tracks: [track({ clips: [clip({ name: "Riff" }), null] }), DRUMS] }) }));
   return renderApp();
 }
