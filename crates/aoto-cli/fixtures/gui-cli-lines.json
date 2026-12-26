@@ -286,18 +286,18 @@
           "id": 2
         }
       },
-      "expected_document": "9f3c2a1b00e4d571.2",
+      "expected_document": "9f3c2a1b00e4d571.0",
       "expected_revision": 12
     },
-    "line": "aoto --live record-start id:90 id:2 --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12"
+    "line": "aoto --live record-start id:90 id:2 --expected-document 9f3c2a1b00e4d571.0 --expected-revision 12"
   },
   {
     "request": {
       "op": "record_stop",
-      "expected_document": "9f3c2a1b00e4d571.2",
+      "expected_document": "9f3c2a1b00e4d571.0",
       "expected_revision": 12
     },
-    "line": "aoto --live record-stop --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12"
+    "line": "aoto --live record-stop --expected-document 9f3c2a1b00e4d571.0 --expected-revision 12"
   },
   {
     "request": {
@@ -317,19 +317,44 @@
           "id": 2
         }
       },
-      "expected_document": "9f3c2a1b00e4d571.2",
+      "expected_document": "9f3c2a1b00e4d571.0",
       "expected_revision": 12
     },
-    "line": "aoto --live take-recover 9f3c2a1b00e4d571.2 id:90 id:2 --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12"
+    "line": "aoto --live take-recover 9f3c2a1b00e4d571.2 id:90 id:2 --expected-document 9f3c2a1b00e4d571.0 --expected-revision 12"
   },
   {
     "request": {
       "op": "take_discard",
       "take": "9f3c2a1b00e4d571.2",
-      "expected_document": "9f3c2a1b00e4d571.2",
+      "expected_document": "9f3c2a1b00e4d571.0",
       "expected_revision": 12
     },
-    "line": "aoto --live take-discard 9f3c2a1b00e4d571.2 --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12"
+    "line": "aoto --live take-discard 9f3c2a1b00e4d571.2 --expected-document 9f3c2a1b00e4d571.0 --expected-revision 12"
+  },
+  {
+    "request": {
+      "op": "audio_set",
+      "input": {
+        "device": {
+          "id": "coreaudio:Mic, 2"
+        },
+        "channels": "1/2",
+        "offset_frames": -128
+      }
+    },
+    "line": "aoto --live audio-set --input 'coreaudio:Mic, 2' --input-channels 1/2 --record-offset -128"
+  },
+  {
+    "request": {
+      "op": "audio_set",
+      "buffer": {
+        "frames": 64
+      },
+      "input": {
+        "device": "default"
+      }
+    },
+    "line": "aoto --live audio-set --buffer 64 --input default"
   },
   {
     "request": {
@@ -4319,31 +4344,6 @@
       "pair": "3/4"
     },
     "line": "aoto --live audio-set --channels 3/4"
-  },
-  {
-    "request": {
-      "op": "audio_set",
-      "input": {
-        "device": {
-          "id": "coreaudio:Mic, 2"
-        },
-        "channels": "1/2",
-        "offset_frames": -128
-      }
-    },
-    "line": "aoto --live audio-set --input 'coreaudio:Mic, 2' --input-channels 1/2 --record-offset -128"
-  },
-  {
-    "request": {
-      "op": "audio_set",
-      "buffer": {
-        "frames": 64
-      },
-      "input": {
-        "device": "default"
-      }
-    },
-    "line": "aoto --live audio-set --buffer 64 --input default"
   },
   {
     "request": {
