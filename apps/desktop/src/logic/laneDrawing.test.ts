@@ -78,6 +78,9 @@ test("hidden points and an envelope that moves nothing are said", () => {
   expect(laneNotes(laneFor(CUTOFF))).toBeNull();
   expect(laneNotes({ ...lane, length: 2 })).toBe("1 点は、クリップの終わりより後ろ");
   expect(laneNotes({ ...lane, length: 1 })).toMatch(/^2 点は.*何も動かしません$/u);
+  // 波形の上では、横が波形と違うことを、点がなくても言う。
+  expect(laneNotes({ ...laneFor(CUTOFF), onWave: true })).toBe("横はクリップの拍 (下の波形とは別)");
+  expect(laneNotes({ ...lane, length: 2, onWave: true })).toMatch(/^1 点は.*。横はクリップの拍/u);
 });
 
 test("the edges and the resting line come from the scale", () => {

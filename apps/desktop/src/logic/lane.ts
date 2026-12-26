@@ -1,6 +1,7 @@
 // クリップのエンベロープを描く欄 (レーン): 何を動かせるか、いま開いているのは何か。DOM に依存しない。
 import { PARAMETERS } from "../parameters";
 import type { Clip, ParamValue, Project, Track } from "../types";
+import { isNoteClip } from "./clips";
 import { KIND_NAMES, valueOf } from "./devices";
 import { scaleOf, type LaneTarget, type Scale } from "./laneScale";
 import type { Points } from "./lanePoints";
@@ -88,6 +89,8 @@ export interface Lane {
   stored: ParamValue;
   /** クリップの長さ (拍)。 */
   length: number;
+  /** 波形の上に出ているか (波形の横は音のファイルの中の位置で、線とは並ばない)。 */
+  onWave: boolean;
 }
 
 function storedIn(track: Track, target: LaneTarget): ParamValue | undefined {
@@ -112,6 +115,7 @@ export function laneOf(project: Project, track: Track, clip: Clip, key: string |
         points: pointsAt(clip, found.key),
         stored,
         length: clip.length_beats,
+        onWave: !isNoteClip(clip),
       };
   }
   return null;

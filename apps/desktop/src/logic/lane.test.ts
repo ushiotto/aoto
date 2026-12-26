@@ -1,5 +1,6 @@
 import { expect, test } from "vitest";
 import { PARAMETERS } from "../parameters";
+import { audioClip } from "../test/clipFixtures";
 import { clip } from "../test/fixtures";
 import { at, CUTOFF, CUTOFF_KEY, drawn, laneFor, PAN, SEND, VOLUME } from "../test/laneFixtures";
 import { laneGroups, laneKey, laneNow, laneOf, laneTitle, pointingAt, pointsAt } from "./lane";
@@ -32,11 +33,17 @@ test("a lane knows its points, the value of the knob, and the length of the clip
     target: CUTOFF,
     stored: 1000,
     length: 4,
+    onWave: false,
     points: [{ beat: 0 }, { beat: 6 }],
   });
   expect(laneFor(CUTOFF).name).toMatch(/^4 Filter /u);
   expect([VOLUME, PAN, SEND].map((target) => laneFor(target).stored)).toEqual([0, 0, -12]);
   expect(laneFor(VOLUME)).toMatchObject({ name: "音量", points: [] });
+});
+
+test("a lane of an audio clip knows that it stands over a waveform", () => {
+  const sound = audioClip({ id: 51 });
+  expect(laneOf(song, own, sound, laneKey(VOLUME))?.onWave).toBe(true);
 });
 
 test("a lane ends with its clip, its device and its send", () => {

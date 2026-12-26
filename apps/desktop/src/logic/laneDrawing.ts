@@ -133,13 +133,13 @@ export function readingOf(lane: Lane, points: Points, span: PointSpan | null): s
   return `点 ${which} / ${shown} · ${beatText(own.beat)}${value}`;
 }
 
-/** そのとおりには鳴らないところ: 隠れた点、何も動かさないエンベロープ。 */
-export function laneNotes({ points, length }: Lane): string | null {
+/** 見たとおりではないところ: 隠れた点、何も動かさないエンベロープ、下の波形と並ばない横軸。 */
+export function laneNotes({ points, length, onWave }: Lane): string | null {
   const hidden = points.length - shownCount(points, length);
   const [first] = points;
-  if (first === undefined) return null;
-  const silent = first.beat >= length ? ["鳴る範囲に点がないので、何も動かしません"] : [];
+  const silent = first !== undefined && first.beat >= length ? ["鳴る範囲に点がないので、何も動かしません"] : [];
   const beyond = hidden === 0 ? [] : [`${hidden} 点は、クリップの終わりより後ろ`];
-  const notes = [...beyond, ...silent];
+  const axis = onWave ? ["横はクリップの拍 (下の波形とは別)"] : [];
+  const notes = [...beyond, ...silent, ...axis];
   return notes.length === 0 ? null : notes.join("。");
 }
