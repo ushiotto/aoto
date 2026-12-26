@@ -605,7 +605,7 @@ pub mod mock {
             let callbacks = callbacks.as_mut()?;
             let mut data = vec![1.0f32; frames * usize::from(self.config.channels)];
             assert_no_alloc::assert_no_alloc(|| {
-                callbacks.renderer.fill(&mut data, moment, speaker)
+                callbacks.renderer.fill(&mut data, moment, speaker);
             });
             Some(data)
         }
