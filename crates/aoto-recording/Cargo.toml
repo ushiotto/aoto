@@ -1,0 +1,19 @@
+[package]
+name = "aoto-recording"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+aoto-core.workspace = true
+rtrb = "0.4"
+
+[dev-dependencies]
+# 境を出すのは本物のエンジン: 頼みから、テイクの最初のサンプルまでを、通しで確かめる。
+aoto-engine.workspace = true
+assert_no_alloc = "1"
+proptest = "1"
+
+[lints]
+workspace = true

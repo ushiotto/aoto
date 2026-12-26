@@ -416,3 +416,17 @@ proptest! {
         prop_assert_eq!(back.validate_history(), Ok(()));
     }
 }
+
+/// 録音待ちになっていても、弾いた音の行き先になるのは、音源のあるトラックだけ。
+#[test]
+fn only_an_armed_track_with_an_instrument_plays_notes() {
+    let session = with_clip();
+    let armed = |index: usize| {
+        let mut track = session.project().tracks[index].clone();
+        track.strip.armed = true;
+        track
+    };
+    assert!(armed(0).plays_notes());
+    assert!(!armed(TRACK - 1).plays_notes());
+    assert!(!session.project().tracks[0].plays_notes());
+}

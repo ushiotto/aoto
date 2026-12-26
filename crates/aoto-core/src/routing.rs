@@ -215,6 +215,15 @@ pub struct Heard {
 }
 
 impl Track {
+    /// 弾いた音 (MIDI の入力、画面の鍵盤) が、このトラックで鳴るか。
+    ///
+    /// 録音待ち (`strip.armed`) だけでは決めない: 弾いた音を鳴らせるのは、音源のあるトラックだけ。オーディオトラックを
+    /// 録音待ちにすることは、まだ断る ([`check_role`](Self::check_role))。入力の録音 (#44) で通すようになっても、弾いた音は届かない。
+    #[must_use]
+    pub const fn plays_notes(&self) -> bool {
+        self.strip.armed && self.role.has_instrument()
+    }
+
     /// 役割にないものを持っていないか: スロットの数と録音待ち (チェーンは [`crate::devices::check_chain`])。
     /// トラックを戻す変更も、切り替えの変更も、ファイルの検査も、ここを通る。
     pub(crate) fn check_role(&self, scenes: usize) -> Result<(), String> {

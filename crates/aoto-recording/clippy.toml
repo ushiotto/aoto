@@ -1,0 +1,55 @@
+# テストでは、失敗をその場で panic にしてよい (ルートの clippy.toml と同じ。
+# clippy は一番近い clippy.toml だけを読むので、ここにも書く)。
+allow-unwrap-in-tests = true
+allow-expect-in-tests = true
+allow-panic-in-tests = true
+allow-indexing-slicing-in-tests = true
+allow-print-in-tests = true
+allow-dbg-in-tests = true
+
+# aoto-recording は入力のコールバックで動く。I/O・スレッド・ロック・時計・環境変数に触れない
+# (メモリ確保は tests/realtime.rs が検査する)。
+disallowed-methods = [
+    { path = "std::fs::read", reason = "aoto-recording は入力のコールバックで動くので I/O・ロック・時計・環境に触れない。時刻は引数で、書く先は Sink で受け取る" },
+    { path = "std::fs::read_to_string", reason = "aoto-recording は入力のコールバックで動くので I/O・ロック・時計・環境に触れない。時刻は引数で、書く先は Sink で受け取る" },
+    { path = "std::fs::read_dir", reason = "aoto-recording は入力のコールバックで動くので I/O・ロック・時計・環境に触れない。時刻は引数で、書く先は Sink で受け取る" },
+    { path = "std::fs::write", reason = "aoto-recording は入力のコールバックで動くので I/O・ロック・時計・環境に触れない。時刻は引数で、書く先は Sink で受け取る" },
+    { path = "std::fs::copy", reason = "aoto-recording は入力のコールバックで動くので I/O・ロック・時計・環境に触れない。時刻は引数で、書く先は Sink で受け取る" },
+    { path = "std::fs::rename", reason = "aoto-recording は入力のコールバックで動くので I/O・ロック・時計・環境に触れない。時刻は引数で、書く先は Sink で受け取る" },
+    { path = "std::fs::remove_file", reason = "aoto-recording は入力のコールバックで動くので I/O・ロック・時計・環境に触れない。時刻は引数で、書く先は Sink で受け取る" },
+    { path = "std::fs::remove_dir_all", reason = "aoto-recording は入力のコールバックで動くので I/O・ロック・時計・環境に触れない。時刻は引数で、書く先は Sink で受け取る" },
+    { path = "std::fs::create_dir", reason = "aoto-recording は入力のコールバックで動くので I/O・ロック・時計・環境に触れない。時刻は引数で、書く先は Sink で受け取る" },
+    { path = "std::fs::create_dir_all", reason = "aoto-recording は入力のコールバックで動くので I/O・ロック・時計・環境に触れない。時刻は引数で、書く先は Sink で受け取る" },
+    { path = "std::fs::metadata", reason = "aoto-recording は入力のコールバックで動くので I/O・ロック・時計・環境に触れない。時刻は引数で、書く先は Sink で受け取る" },
+    { path = "std::thread::spawn", reason = "aoto-recording は入力のコールバックで動くので I/O・ロック・時計・環境に触れない。時刻は引数で、書く先は Sink で受け取る" },
+    { path = "std::thread::sleep", reason = "aoto-recording は入力のコールバックで動くので I/O・ロック・時計・環境に触れない。時刻は引数で、書く先は Sink で受け取る" },
+    { path = "std::thread::scope", reason = "aoto-recording は入力のコールバックで動くので I/O・ロック・時計・環境に触れない。時刻は引数で、書く先は Sink で受け取る" },
+    { path = "std::thread::park", reason = "aoto-recording は入力のコールバックで動くので I/O・ロック・時計・環境に触れない。時刻は引数で、書く先は Sink で受け取る" },
+    { path = "std::env::var", reason = "aoto-recording は入力のコールバックで動くので I/O・ロック・時計・環境に触れない。時刻は引数で、書く先は Sink で受け取る" },
+    { path = "std::env::var_os", reason = "aoto-recording は入力のコールバックで動くので I/O・ロック・時計・環境に触れない。時刻は引数で、書く先は Sink で受け取る" },
+    { path = "std::env::vars", reason = "aoto-recording は入力のコールバックで動くので I/O・ロック・時計・環境に触れない。時刻は引数で、書く先は Sink で受け取る" },
+    { path = "std::env::args", reason = "aoto-recording は入力のコールバックで動くので I/O・ロック・時計・環境に触れない。時刻は引数で、書く先は Sink で受け取る" },
+    { path = "std::env::current_dir", reason = "aoto-recording は入力のコールバックで動くので I/O・ロック・時計・環境に触れない。時刻は引数で、書く先は Sink で受け取る" },
+    { path = "std::env::temp_dir", reason = "aoto-recording は入力のコールバックで動くので I/O・ロック・時計・環境に触れない。時刻は引数で、書く先は Sink で受け取る" },
+    { path = "std::io::stdin", reason = "aoto-recording は入力のコールバックで動くので I/O・ロック・時計・環境に触れない。時刻は引数で、書く先は Sink で受け取る" },
+    { path = "std::io::stdout", reason = "aoto-recording は入力のコールバックで動くので I/O・ロック・時計・環境に触れない。時刻は引数で、書く先は Sink で受け取る" },
+    { path = "std::io::stderr", reason = "aoto-recording は入力のコールバックで動くので I/O・ロック・時計・環境に触れない。時刻は引数で、書く先は Sink で受け取る" },
+    { path = "std::time::Instant::now", reason = "aoto-recording は入力のコールバックで動くので I/O・ロック・時計・環境に触れない。時刻は引数で、書く先は Sink で受け取る" },
+    { path = "std::time::SystemTime::now", reason = "aoto-recording は入力のコールバックで動くので I/O・ロック・時計・環境に触れない。時刻は引数で、書く先は Sink で受け取る" },
+    { path = "std::sync::mpsc::channel", reason = "aoto-recording は入力のコールバックで動くので I/O・ロック・時計・環境に触れない。時刻は引数で、書く先は Sink で受け取る" },
+]
+disallowed-types = [
+    { path = "std::fs::File", reason = "aoto-recording は入力のコールバックで動くので I/O・ロック・時計・環境に触れない。時刻は引数で、書く先は Sink で受け取る" },
+    { path = "std::fs::OpenOptions", reason = "aoto-recording は入力のコールバックで動くので I/O・ロック・時計・環境に触れない。時刻は引数で、書く先は Sink で受け取る" },
+    { path = "std::net::TcpStream", reason = "aoto-recording は入力のコールバックで動くので I/O・ロック・時計・環境に触れない。時刻は引数で、書く先は Sink で受け取る" },
+    { path = "std::net::TcpListener", reason = "aoto-recording は入力のコールバックで動くので I/O・ロック・時計・環境に触れない。時刻は引数で、書く先は Sink で受け取る" },
+    { path = "std::net::UdpSocket", reason = "aoto-recording は入力のコールバックで動くので I/O・ロック・時計・環境に触れない。時刻は引数で、書く先は Sink で受け取る" },
+    { path = "std::os::unix::net::UnixStream", reason = "aoto-recording は入力のコールバックで動くので I/O・ロック・時計・環境に触れない。時刻は引数で、書く先は Sink で受け取る" },
+    { path = "std::os::unix::net::UnixListener", reason = "aoto-recording は入力のコールバックで動くので I/O・ロック・時計・環境に触れない。時刻は引数で、書く先は Sink で受け取る" },
+    { path = "std::os::unix::net::UnixDatagram", reason = "aoto-recording は入力のコールバックで動くので I/O・ロック・時計・環境に触れない。時刻は引数で、書く先は Sink で受け取る" },
+    { path = "std::process::Command", reason = "aoto-recording は入力のコールバックで動くので I/O・ロック・時計・環境に触れない。時刻は引数で、書く先は Sink で受け取る" },
+    { path = "std::thread::Builder", reason = "aoto-recording は入力のコールバックで動くので I/O・ロック・時計・環境に触れない。時刻は引数で、書く先は Sink で受け取る" },
+    { path = "std::sync::Mutex", reason = "aoto-recording は入力のコールバックで動くので I/O・ロック・時計・環境に触れない。時刻は引数で、書く先は Sink で受け取る" },
+    { path = "std::sync::RwLock", reason = "aoto-recording は入力のコールバックで動くので I/O・ロック・時計・環境に触れない。時刻は引数で、書く先は Sink で受け取る" },
+    { path = "std::sync::Condvar", reason = "aoto-recording は入力のコールバックで動くので I/O・ロック・時計・環境に触れない。時刻は引数で、書く先は Sink で受け取る" },
+]

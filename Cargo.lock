@@ -234,6 +234,7 @@ dependencies = [
  "aoto-file",
  "aoto-ipc",
  "aoto-pcm",
+ "aoto-recording",
  "assert_no_alloc",
  "proptest",
  "serde",
@@ -268,6 +269,17 @@ version = "0.1.0"
 dependencies = [
  "aoto-core",
  "proptest",
+]
+
+[[package]]
+name = "aoto-recording"
+version = "0.1.0"
+dependencies = [
+ "aoto-core",
+ "aoto-engine",
+ "assert_no_alloc",
+ "proptest",
+ "rtrb",
 ]
 
 [[package]]

@@ -19,6 +19,7 @@ aoto-audiofile.workspace = true
 aoto-core = { workspace = true, features = ["proptest"] }
 aoto-file.workspace = true
 aoto-ipc.workspace = true
+aoto-recording.workspace = true
 assert_no_alloc = "1"
 proptest = "1"
 
