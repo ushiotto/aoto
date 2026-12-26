@@ -1,15 +1,23 @@
 // 画面全体の状態と、その移り変わり。React にも Tauri にも依存しない。
-import type { AudioReport, AudioStatus, Job, PlayheadChange, ProtectionChange, Request, View } from "../types";
+import type {
+  AudioReport,
+  AudioStatus,
+  Job,
+  PlayheadChange,
+  ProtectionChange,
+  RecordingChange,
+  Request,
+  View,
+} from "../types";
 import { checkedAfter, resultIn, stillChecked, type Checked } from "./assetCheck";
 import { NO_AUDIO, seeListing, seeReport, seeStatus, seeStatusFailure, type AudioSeen, type Listing } from "./audio";
 import { requestToCli } from "./cli";
 import { NO_DIALOGS, type Dialogs } from "./dialogs";
-import type { Delivery } from "./outbox";
 import { corrected } from "./playhead";
-import { refusalText, reloadsAfter } from "./refusal";
 import { landedAt, NOTHING_PICKED, pick, pickedIn, type PickEvent, type Picked } from "./picked";
 
 export type { HostId, Lifted, PanelFace, Slot } from "./picked";
+import { recordingAfter, type Heard } from "./recording";
 import { isNewer, isOlderNotice, isSame, jobSeen, refreshed } from "./viewOrder";
 
 /** 帯の音作りのつまみを、たたんでいるか。すべてのトラックで 1 つ (ミキサーの行を、どの列でも同じ高さに並べる)。中身は hooks/useStripFold.ts。 */
@@ -43,6 +51,12 @@ export interface SessionState extends Dialogs, Picked {
   shortcuts: boolean;
   /** 音声ファイルの一覧を開いているか。画面だけの状態。別の文書に替わったら、閉じる。 */
   assetList: boolean;
+  /** 録ったテイクの一覧を開いているか。画面だけの状態。文書が替わっても、開いたまま (テイクは、文書の外にある)。 */
+  takeList: boolean;
+  /** `view` より新しい、録音の知らせ (無ければ null)。`view` の録音のところは、もうこれにしてある。 */
+  heard: Heard | null;
+  /** 片づけた録音の結果 (テイクの名前)。 */
+  putAway: string | null;
   /** 依頼なしで守りの状態が変わったという、いちばん新しい知らせ (いまの表示より古ければ使わない: src/logic/protection.ts)。 */
   told: ProtectionChange | null;
   /** 音声ファイルを中身まで確かめた、いちばん新しい結果 (いまの表示に当てはまるものだけ: src/logic/assetCheck.ts)。 */
@@ -61,6 +75,9 @@ export const INITIAL_SESSION: SessionState = {
   preferences: false,
   shortcuts: false,
   assetList: false,
+  takeList: false,
+  heard: null,
+  putAway: null,
   ...NO_DIALOGS,
   told: null,
   checked: null,
@@ -75,9 +92,12 @@ export type AudioNotice =
   | { kind: "listed"; listing: Listing }
   | { kind: "preferences"; open: boolean };
 
-/** 一覧の開け閉め: ショートカットと、音声ファイル。 */
+/** 録音が進んだ・終わったという知らせと、読んだ結果の片づけ。 */
+export type RecordingNotice = { kind: "recording"; change: RecordingChange } | { kind: "put_away"; take: string };
+
+/** 一覧の開け閉め: ショートカット、音声ファイル、テイク。 */
 export interface ListNotice {
-  kind: "shortcuts" | "assets";
+  kind: "shortcuts" | "assets" | "takes";
   open: boolean;
 }
 
@@ -94,6 +114,7 @@ export type SessionEvent =
   | { kind: "dialog"; change: Partial<Dialogs> }
   | { kind: "protection"; change: ProtectionChange }
   | { kind: "job"; job: Job | null }
+  | RecordingNotice
   | AudioNotice;
 
 /**
@@ -155,7 +176,20 @@ function hearing(state: SessionState, report: AudioReport | undefined): SessionS
   return audio === state.audio ? state : { ...state, audio };
 }
 
+/** 出来事が運んできた、録音の状態のあるもの。 */
+function toldBy(event: SessionEvent): Heard | null {
+  if (event.kind === "recording") return event.change;
+  return "view" in event ? event.view : null;
+}
+
+/** 出来事 1 つを採る。録音の進みは、どの表示からも採り、いつも、いちばん新しいものを出す。 */
 export function sessionReducer(state: SessionState, event: SessionEvent): SessionState {
+  const next = reduce(state, event);
+  const { view, heard } = recordingAfter(state, next.view, toldBy(event));
+  return heard === next.heard && view === next.view ? next : { ...next, heard, view };
+}
+
+function reduce(state: SessionState, event: SessionEvent): SessionState {
   switch (event.kind) {
     case "loaded":
       return show(working(state, event.view), event.view, state.last);
@@ -179,12 +213,10 @@ export function sessionReducer(state: SessionState, event: SessionEvent): Sessio
       };
     case "waiting":
       return { ...state, waiting: requestToCli(event.request) };
-    case "external":
-      return checking(
-        show(working(state, event.view), event.view, { line: requestToCli(event.request), external: true }),
-        event.request,
-        event.view,
-      );
+    case "external": {
+      const last = { line: requestToCli(event.request), external: true };
+      return checking(show(working(state, event.view), event.view, last), event.request, event.view);
+    }
     case "samples":
       // 誰かの操作ではないので、下の帯の行は変えない。
       return show(state, event.view, state.last);
@@ -202,6 +234,12 @@ export function sessionReducer(state: SessionState, event: SessionEvent): Sessio
       return { ...state, shortcuts: event.open };
     case "assets":
       return { ...state, assetList: event.open };
+    case "takes":
+      return { ...state, takeList: event.open };
+    case "recording":
+      return state;
+    case "put_away":
+      return { ...state, putAway: event.take };
     case "dialog":
       return { ...state, ...event.change };
     case "protection":
@@ -226,42 +264,4 @@ export function sessionReducer(state: SessionState, event: SessionEvent): Sessio
     default:
       return event satisfies never;
   }
-}
-
-/**
- * 送った依頼の結果を、画面に起こすことにする: 状態に伝える出来事と、アプリのいまの状態を読み直すかどうか。
- * 送らなかった依頼 (前の依頼が読み直しになった、文書が替わった) は、何も起こさない: 送らなかったことは、
- * そうさせた依頼の結果 (`dropped`) が知らせる。
- *
- * 断られたら、その依頼の行と一緒に理由を出す。前提が違っていた (`stale`) などで読み直すときも、依頼は送り直さない
- * (src/logic/refusal.ts)。
- */
-export function reportOf(delivery: Delivery): { event: SessionEvent; reload: boolean } | null {
-  if (!delivery.sent) return null;
-  const { request, outcome, dropped } = delivery;
-  const line = requestToCli(request);
-  if (!outcome.ok) {
-    return {
-      event: { kind: "failed", line, error: refusalText(outcome.refusal), dropped },
-      reload: reloadsAfter(outcome.refusal),
-    };
-  }
-  // 読んだだけの表示は、最後の操作の行を変えない。
-  const event: SessionEvent =
-    request.op === "show"
-      ? { kind: "loaded", view: outcome.view }
-      : { kind: "ran", line, request, view: outcome.view, dropped };
-  return { event, reload: false };
-}
-
-/** 下の帯に出す行: 答えを待っている依頼があればその行、なければ最後の操作の行。 */
-export function statusLine(state: Pick<SessionState, "last" | "waiting">): string {
-  return state.waiting ?? state.last.line;
-}
-
-/** 画面下部の右端に出す結果。 */
-export function statusText({ last, waiting }: Pick<SessionState, "last" | "waiting">): string {
-  if (waiting !== null) return "応答待ち…";
-  const result = last.error ?? (last.external === true ? "ok · CLI から" : "ok");
-  return last.dropped === undefined ? result : `${result} · 待っていた操作 ${last.dropped} 件は送っていません`;
 }

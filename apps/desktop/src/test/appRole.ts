@@ -1,0 +1,69 @@
+// 画面全体のテストの、アプリ役の状態と、依頼への答え方 (使うのは src/test/appHarness.tsx)。
+import type { AudioReport, Refusal, Request, TakeList, View } from "../types";
+import type { Outcome } from "../logic/refusal";
+import { audioReport, view } from "./fixtures";
+import { midiStatus } from "./midiFixtures";
+import { outlineOf } from "./samplerFixture";
+
+/** 依頼への答え: 変わるところだけを書いた表示か、断り。 */
+export type Answer = Partial<View> | Refusal;
+export type Answering = (request: Request, current: View) => Answer;
+
+/** アプリ役の状態。 */
+export const app: {
+  current: View;
+  audio: AudioReport;
+  answering: Answering;
+  unlisted: Refusal | null;
+  takes: TakeList | Refusal;
+} = {
+  current: view(),
+  audio: audioReport(),
+  answering: () => ({}),
+  unlisted: null,
+  takes: { takes: [], unreadable: [], bytes: 0 },
+};
+
+/** 読むだけの依頼 (何も変えない)。 */
+export const isRead = (request: Request) =>
+  request.op === "show" ||
+  request.op === "midi_status" ||
+  request.op === "audio_status" ||
+  request.op === "audio_devices" ||
+  request.op === "take_list" ||
+  request.op === "sample_outline";
+
+export const isRefusal = (answer: Answer): answer is Refusal => "kind" in answer;
+
+/** 通し番号を 1 進めて、いまの状態を置き換える (何かを変えうる依頼が通った)。 */
+export function advance({ started, ...change }: Partial<View>): View {
+  app.current = { ...app.current, ...change, sequence: String(BigInt(app.current.sequence) + 1n) };
+  // 始めた仕事の名前は、その依頼への答えにだけ付く。
+  return started === undefined ? app.current : { ...app.current, started };
+}
+
+/** 依頼 1 つへの答え。読むだけの依頼にはいまの状態を返し、ほかは `app.answering` が決めたとおりに答える。 */
+export function answerTo(request: Request): Outcome {
+  if (request.op === "show") return { ok: true, view: app.current };
+  // 音声の状態と一覧は、いまの表示に添えて返す (通し番号は進まない)。本物と同じく、一覧は `audio_devices` にだけ付く。
+  if (request.op === "audio_status") return { ok: true, view: { ...app.current, audio: { status: app.audio.status } } };
+  if (request.op === "midi_status") {
+    const { status } = app.audio;
+    return { ok: true, view: { ...app.current, audio: { status, midi: midiStatus() } } };
+  }
+  if (request.op === "audio_devices") {
+    return app.unlisted === null
+      ? { ok: true, view: { ...app.current, audio: app.audio } }
+      : { ok: false, refusal: app.unlisted };
+  }
+  if (request.op === "sample_outline") return outlineOf(app.current, request.asset);
+  if (request.op === "take_list")
+    return "kind" in app.takes
+      ? { ok: false, refusal: app.takes }
+      : { ok: true, view: { ...app.current, takes: app.takes } };
+  const answer = app.answering(request, app.current);
+  if (isRefusal(answer)) return { ok: false, refusal: answer };
+  // 調べるだけの依頼は、通し番号を進めない。
+  if (request.op === "asset_verify") return { ok: true, view: { ...app.current, ...answer } };
+  return { ok: true, view: advance(answer) };
+}

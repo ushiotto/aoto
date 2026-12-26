@@ -25,6 +25,7 @@ const WINDOW_ONLY: &[&str] = &[
     "JobEnd",
     "PlayheadChange",
     "ProtectionChange",
+    "RecordingChange",
     "Refusal",
     "FailureKind",
     "Project",

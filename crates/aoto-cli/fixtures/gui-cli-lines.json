@@ -293,11 +293,18 @@
   },
   {
     "request": {
+      "op": "record_stop"
+    },
+    "line": "aoto --live record-stop"
+  },
+  {
+    "request": {
       "op": "record_stop",
+      "take": "9f3c2a1b00e4d571.2",
       "expected_document": "9f3c2a1b00e4d571.0",
       "expected_revision": 12
     },
-    "line": "aoto --live record-stop --expected-document 9f3c2a1b00e4d571.0 --expected-revision 12"
+    "line": "aoto --live record-stop 9f3c2a1b00e4d571.2 --expected-document 9f3c2a1b00e4d571.0 --expected-revision 12"
   },
   {
     "request": {

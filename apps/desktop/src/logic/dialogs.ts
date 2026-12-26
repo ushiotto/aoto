@@ -21,6 +21,6 @@ export function topDialog({ closing, conflict, recovery }: Dialogs): keyof Dialo
   return recovery.phase === "idle" ? null : "recovery";
 }
 
-/** 画面の上に、うしろを操作できなくするもの (ダイアログ、ショートカットの一覧、音声ファイルの一覧) が出ているか。 */
-export const isModal = (state: Dialogs & { shortcuts: boolean; assetList: boolean }): boolean =>
-  state.shortcuts || state.assetList || topDialog(state) !== null;
+/** 画面の上に、うしろを操作できなくするもの (ダイアログ、ショートカットの一覧、音声ファイルの一覧、テイクの一覧) が出ているか。 */
+export const isModal = (state: Dialogs & { shortcuts: boolean; assetList: boolean; takeList: boolean }): boolean =>
+  state.shortcuts || state.assetList || state.takeList || topDialog(state) !== null;

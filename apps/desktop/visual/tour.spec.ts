@@ -80,12 +80,13 @@ for (const shot of SHOTS) {
       await expect(panel).toBeVisible();
       if (shot.preferences.face !== undefined) {
         await panel.getByRole("button", { name: shot.preferences.face, exact: true }).click();
-        // 台本の鍵盤か、割り当ての一覧が出るまで待つ (状態は、面を開いてから読む)。
-        await expect(
-          shot.preferences.face === "MIDI"
-            ? panel.getByRole("button", { name: "KEYS", exact: true })
-            : panel.getByRole("list", { name: "割り当ての一覧" }).getByText("Keys").first(),
-        ).toBeVisible();
+        // 台本の鍵盤か、入力デバイスか、割り当ての一覧が出るまで待つ (状態は、面を開いてから読む)。
+        const ready = {
+          MIDI: panel.getByRole("button", { name: "KEYS", exact: true }),
+          Input: panel.getByRole("combobox", { name: "入力デバイス" }),
+          Map: panel.getByRole("list", { name: "割り当ての一覧" }).getByText("Keys").first(),
+        };
+        await expect(ready[shot.preferences.face]).toBeVisible();
       }
       if (shot.preferences.learning) {
         await takeReceived(page);
@@ -118,7 +119,6 @@ for (const shot of SHOTS) {
     }
     if (shot.dialogs) {
       const { presses, slot } = shot.dialogs;
-      for (const name of presses) await page.getByRole("button", { name, exact: true }).click();
       if (slot !== undefined) {
         await page.locator("main.session").focus();
         // はじめの 1 度は、左上のスロットを選ぶ。
@@ -128,6 +128,7 @@ for (const shot of SHOTS) {
         for (const arrow of arrows) await page.keyboard.press(arrow);
         await expect(page.locator(".clip.selected")).toBeVisible();
       }
+      for (const name of presses) await page.getByRole("button", { name, exact: true }).click();
       const dialog = page.getByRole("alertdialog");
       if (shot.dialogs.shows === null) await expect(dialog).toHaveCount(0);
       else await expect(page.getByRole("alertdialog", { name: shot.dialogs.shows, exact: true })).toBeVisible();

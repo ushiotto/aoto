@@ -10,4 +10,8 @@ export type Meters = { tracks: Array<TrackMeter>, master: Meter,
 /**
  * すべてのコンプレッサーとリミッターが、いま下げている量。
  */
-reductions: Array<Reduction>, };
+reductions: Array<Reduction>, 
+/**
+ * 録音の入力に届いている音 (録るチャンネルだけ。モノラルなら左だけ)。入力が届いているあいだだけあり、なければ項目ごと出ない。
+ */
+input?: Meter, };

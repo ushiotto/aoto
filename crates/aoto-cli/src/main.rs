@@ -130,8 +130,11 @@ enum TakeAction {
     },
     /// (--live のみ) 録音を終える。動いている曲では、次の起動の境界まで録る。クリップになる (か、ならずにテイクとして残る)
     /// まで待って、結果を書き出す: "take" の "fate" が placed (クリップになった)・kept (テイクだけが残った。"why" に理由)・
-    /// nothing (何も録らなかった)
-    RecordStop,
+    /// nothing (何も録らなかった)。テイクの名前を書けば、終えるのはその録音だけ (もう終わって、別の録音が進んでいたら断る)
+    RecordStop {
+        /// 終える録音のテイクの名前 (record-start が返す "recording" の "take")。書かなければ、いま進んでいる録音
+        take: Option<String>,
+    },
     /// (--live のみ) 録音 1 つの、いまを表示する (状態は変えない): 進んでいれば "recording"、終わっていれば "take" に結果。
     /// 覚えているのは、最近の 16 個だけ
     TakeStatus {
@@ -724,7 +727,10 @@ impl TakeAction {
                 },
                 expected,
             },
-            TakeAction::RecordStop => Request::RecordStop { expected },
+            TakeAction::RecordStop { take } => Request::RecordStop {
+                take: take.clone(),
+                expected,
+            },
             TakeAction::TakeStatus { take } => Request::TakeStatus { take: take.clone() },
             TakeAction::TakeList => Request::TakeList,
             TakeAction::TakeRecover { take, track, scene } => Request::TakeRecover {

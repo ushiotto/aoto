@@ -144,8 +144,8 @@ use aoto_ipc::{
     Answer, AssetAnswer, AssetDepth, AssetFile, AssetReport, AssetState, AssetStatus, AudioChange,
     AudioRefusal, AudioReport, DocumentId, Failure, FileIdentity, Heard, Job, JobId, LeftAsset,
     LeftBehind, MidiInputs, Playhead, PlayheadChange, Protection, ProtectionChange,
-    QuarantinedAssets, Reduction, Refusal, Request, RequestClass, Response, ResultOf,
-    SampleOutline, SlotRef, TakeList, View,
+    QuarantinedAssets, RecordingChange, Reduction, Refusal, Request, RequestClass, Response,
+    ResultOf, SampleOutline, SlotRef, TakeList, View,
 };
 use aoto_recording::{Husk, Reel};
 
@@ -246,6 +246,9 @@ pub enum Error {
     AlreadyRecording { take: String },
     #[error("nothing is being recorded")]
     NotRecording,
+    /// 終えるよう頼まれた録音は、もう終わっていて、別の録音が進んでいる。
+    #[error("take {take} is no longer being recorded. Another recording is under way (take {now}), and it goes on")]
+    OtherRecording { take: String, now: String },
     /// 書く先がないので、録音できない・テイクを扱えない。
     #[error("takes are kept in the folder for unsaved work, and it cannot be used ({0})")]
     NoTakes(String),
@@ -736,6 +739,17 @@ impl App {
     #[must_use]
     pub fn job(&self) -> Option<Job> {
         self.jobs.running.as_ref().map(Running::shown)
+    }
+
+    /// いまの録音と、最後に終わった録音の結果。[`App::view`] に入っているものと同じ。
+    #[must_use]
+    pub fn recording(&self) -> RecordingChange {
+        RecordingChange {
+            document: self.document.id(),
+            sequence: self.sequence,
+            recording: self.recordings.shown(),
+            take: self.recordings.newest().cloned().map(Box::new),
+        }
     }
 
     /// 録音しているか、録り終えたものを入れている途中か。アプリ本体が、終える前に待つのに使う。
@@ -1401,10 +1415,16 @@ impl App {
         Ok(())
     }
 
-    /// 録音を終えるよう頼む。もう頼んであっても、同じ。
-    fn stop_recording(&mut self) -> Result<(), Error> {
-        if !matches!(self.recordings.life, Life::Taping(_)) {
+    /// 録音を終えるよう頼む。もう頼んであっても、同じ。`wanted` があれば、そのテイクの録音のときだけ。
+    fn stop_recording(&mut self, wanted: Option<&str>) -> Result<(), Error> {
+        let Life::Taping(taping) = &self.recordings.life else {
             return Err(Error::NotRecording);
+        };
+        if let Some(wanted) = wanted.filter(|wanted| *wanted != taping.take) {
+            return Err(Error::OtherRecording {
+                take: wanted.to_owned(),
+                now: taping.take.clone(),
+            });
         }
         self.recordings.cut_before_it_begins(TakeEnd::Asked);
         self.sound.stop_recording();
@@ -1554,7 +1574,8 @@ impl App {
         }
     }
 
-    /// 仕事 `job` が通らなかった。録り終えたテイクを入れる仕事だったなら、テイクは置き場に残る。
+    /// 仕事 `job` が通らなかった。録り終えたテイクを入れる仕事だったなら、テイクは置き場に残る。行き先が決まったので、通し番号を
+    /// 進める (同じ番号のままだと、見ている側には、録音がまだ進んでいるところと区別が付かない)。
     fn unplaced(&mut self, job: JobId, error: &Error) {
         let Life::Publishing(publishing) = &mut self.recordings.life else {
             return;
@@ -1572,6 +1593,7 @@ impl App {
         }
         let take = publishing.taping.take.clone();
         self.recordings.kept(&take, &error.to_string());
+        self.sequence = self.sequence.saturating_add(1);
     }
 
     /// 進んでいる仕事が、頼まれたときの文書と場所のものでなくなっていたら、やめる。どの依頼のあとにも呼ぶ。
@@ -2082,9 +2104,9 @@ impl App {
                 self.document.expect(*expected)?;
                 self.record(*slot)?;
             }
-            Request::RecordStop { expected } => {
+            Request::RecordStop { take, expected } => {
                 self.document.expect(*expected)?;
-                self.stop_recording()?;
+                self.stop_recording(take.as_deref())?;
             }
             Request::TakeStatus { take } => {
                 if !self.recordings.is_live(take) && self.recordings.result(take).is_none() {
@@ -2530,7 +2552,7 @@ fn failure(error: &Error) -> Failure {
         Failure::NotArmed { message }
     } else if matches!(error, Error::AlreadyRecording { .. }) {
         Failure::AlreadyRecording { message }
-    } else if matches!(error, Error::NotRecording) {
+    } else if matches!(error, Error::NotRecording | Error::OtherRecording { .. }) {
         Failure::NotRecording { message }
     } else if matches!(
         error,

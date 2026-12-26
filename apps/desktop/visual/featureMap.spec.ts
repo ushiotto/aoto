@@ -4,7 +4,7 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { expect, test } from "@playwright/test";
 import { FEATURE_MAP } from "./featureMap";
 import { assembleMap } from "./mapParts";
-import { regionsOf } from "./mapSession";
+import { regionsOf } from "./mapRegions";
 import { loadParts, loadPlan } from "./mapStore";
 import { SCRIPTS } from "./scripts/index";
 

@@ -50,7 +50,7 @@ const HANDLING: Readonly<Record<FailureKind, Handling>> = {
   job_running: { reload: false, notice: "別の仕事が進んでいるので、実行していません" },
   cancelled: { reload: false, notice: "やめました。何も変わっていません" },
   no_such_job: { reload: false, notice: "その仕事は、もう終わっています" },
-  // 録音 (いまは CLI だけが頼む)。どれも、何も変わっていない。
+  // 録音。どれも、何も変わっていない。
   not_armed: { reload: false, notice: "録音の対象にしていないトラックには録れません" },
   already_recording: { reload: false, notice: "もう録音しています。先に終えてください" },
   not_recording: { reload: false, notice: "録音していません" },
@@ -72,6 +72,20 @@ export function refusalText(refusal: Refusal): string {
 export function whyNot(delivery: Delivery): string {
   if (!delivery.sent) return "前の操作が通らなかったので、送っていません";
   return delivery.outcome.ok ? "" : refusalText(delivery.outcome.refusal);
+}
+
+/** 録音を始められなかったときに、することの言葉。始まったあとに入力が使えなかったときは、結果が言う (src/logic/recordingText.ts)。 */
+const TO_START: Readonly<Partial<Record<FailureKind, string>>> = {
+  not_armed: "「録音の対象にする」(R) を押してから、もう 1 度録音してください",
+  audio: "音声の出力が動いているかと、音声の設定の Input で選んだ入力を確かめて、もう 1 度録音してください",
+};
+
+/** 録音を始める依頼が通らなかった理由と、すること。 */
+export function whyNotStarted(delivery: Delivery): string {
+  const why = whyNot(delivery);
+  if (!delivery.sent || delivery.outcome.ok) return why;
+  const next = TO_START[delivery.outcome.refusal.kind];
+  return next === undefined ? why : `${why}。${next}`;
 }
 
 const isKind = (value: unknown): value is FailureKind => typeof value === "string" && Object.hasOwn(HANDLING, value);

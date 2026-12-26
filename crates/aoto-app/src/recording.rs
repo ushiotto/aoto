@@ -321,16 +321,17 @@ impl Recordings {
             gaps: Vec::new(),
             xruns: input.xruns,
             trouble: None,
+            silence: None,
             refusal: input.refusal,
         };
         match outcome {
             Some(Outcome::Nothing) => {}
             Some(Outcome::Take(taken)) => {
                 result.frames = taken.frames;
-                result.trouble = taken.summary.silent.then(|| SILENT.to_owned());
+                result.silence = taken.summary.silent.then(|| SILENT.to_owned());
                 result.summary = Some(taken.summary);
                 result.gaps = taken.gaps;
-                result.trouble = taken.trouble.or(result.trouble);
+                result.trouble = taken.trouble;
             }
             None => {
                 result.frames = taping.line.frames();

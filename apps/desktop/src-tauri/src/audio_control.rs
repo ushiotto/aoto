@@ -725,19 +725,21 @@ impl Controller {
         let meter = |level: Level| {
             Meter::from_amplitude(level.peak, level.rms, level.over, level.non_finite)
         };
+        let busy = |Missing| {
+            refusal(
+                AudioRefusalReason::MetersBusy,
+                "the meters could not be read while the audio thread was writing them: \
+                 try again"
+                    .to_owned(),
+            )
+        };
         let rate = self.rate();
+        let input = self.inputs.level().map_err(busy)?;
         let reading = match &mut self.live {
             Some(live) => live
                 .meters
                 .read(&live.wire.link.meters, document.generation())
-                .map_err(|Missing| {
-                    refusal(
-                        AudioRefusalReason::MetersBusy,
-                        "the meters could not be read while the audio thread was writing them: \
-                         try again"
-                            .to_owned(),
-                    )
-                })?,
+                .map_err(busy)?,
             None => None,
         };
         Ok(Meters::of(
@@ -748,6 +750,7 @@ impl Controller {
             },
             meter(reading.map_or_else(Level::default, Reading::master)),
             Self::reduction_of(document, rate, reading),
+            input.map(meter),
         ))
     }
 

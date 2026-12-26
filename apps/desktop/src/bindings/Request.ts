@@ -149,7 +149,7 @@ expected_document?: DocumentId,
 /**
  * プロジェクトがこの revision のときだけ。JSON では `expected_revision`。
  */
-expected_revision?: Revision, } | { "op": "record_stop", 
+expected_revision?: Revision, } | { "op": "record_stop", take?: string, 
 /**
  * この文書のときだけ。JSON では `expected_document`。
  */

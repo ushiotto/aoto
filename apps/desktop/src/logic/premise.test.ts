@@ -187,7 +187,6 @@ const ON_DOCUMENT: Aim[] = [
   { op: "asset_purge" },
   { op: "asset_restore" },
   { op: "asset_collect", folder: "/tmp" },
-  { op: "record_stop" },
   { op: "take_discard", take: JOURNAL },
 ];
 

@@ -1,4 +1,4 @@
-import { useMeterFeed } from "../hooks/useMeters";
+import type { MeterFeed } from "../hooks/useMeters";
 import type { Session } from "../hooks/useSession";
 import { useStripFold } from "../hooks/useStripFold";
 import { findHost } from "../logic/host";
@@ -11,13 +11,13 @@ import { SessionGrid } from "./SessionGrid";
 interface Props {
   view: View;
   session: Session;
+  meters: MeterFeed;
 }
 
 /** 上の帯と下の帯のあいだ: トラックとシーンのマス目、その下にピアノロール、右に (開いていれば) トラックかマスターの欄 (デバイスチェーンか、音の行き先)。 */
-export function Desk({ view, session }: Props) {
+export function Desk({ view, session, meters }: Props) {
   const { selected, lifted, run, grasp, select, lift, showChain } = session;
   const { project } = view;
-  const meters = useMeterFeed();
   const fold = useStripFold(opensBelow(project, selected));
   // 開いていたトラックが消えたら、欄も出ない (Undo で戻れば、また出る)。
   const chained = session.chain === null ? undefined : findHost(project, session.chain);
@@ -37,7 +37,14 @@ export function Desk({ view, session }: Props) {
           showChain={showChain}
         />
         <div className="roll-place">
-          <PianoRoll view={view} selected={selected} assets={session.assets} grasp={grasp} run={run} />
+          <PianoRoll
+            view={view}
+            selected={selected}
+            assets={session.assets}
+            takes={session.takes}
+            grasp={grasp}
+            run={run}
+          />
         </div>
       </div>
       {chained && (

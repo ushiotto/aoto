@@ -250,6 +250,7 @@ fn audio_report(full: bool) -> AudioReport {
                 tracks: vec![aoto_ipc::TrackMeter { id: track, meter }],
                 master: meter,
                 reductions: Vec::new(),
+                input: Some(meter),
             }
         }),
         midi: full.then(midi_status),
@@ -410,6 +411,7 @@ fn recordings() -> (Recording, TakeResult, TakeList) {
         gaps: vec![gap],
         xruns: 1,
         trouble: Some(String::new()),
+        silence: Some(String::new()),
         refusal: Some(aoto_ipc::AudioRefusal::precondition()),
     };
     let stored = StoredTake {
@@ -620,7 +622,10 @@ fn samples() -> Vec<String> {
             },
             expected: Expected::NOTHING,
         },
-        Request::RecordStop { expected },
+        Request::RecordStop {
+            take: Some("0123456789abcdef.1".to_owned()),
+            expected,
+        },
         Request::TakeStatus {
             take: String::new(),
         },

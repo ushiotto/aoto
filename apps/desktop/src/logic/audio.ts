@@ -1,6 +1,14 @@
 // 音声の設定 (出力デバイス・サンプルレート・バッファ・出力チャンネルの組) の、依頼の組み立てと表示。React にも Tauri にも依存しない。
 // 何を選べるかは、アプリが返すデバイスの一覧 (`audio_devices`) で決まる。ここでは値を作らない。
-import type { AudioChange, AudioDevice, AudioReport, AudioSettings, AudioStatus, ChannelPair } from "../types";
+import type {
+  AudioChange,
+  AudioDevice,
+  AudioReport,
+  AudioSettings,
+  AudioStatus,
+  ChannelPair,
+  InputDevice,
+} from "../types";
 import type { OutsideRequest } from "./request";
 import { refusalText, type Outcome } from "./refusal";
 
@@ -20,6 +28,8 @@ export function audioSet(change: AudioChange): OutsideRequest {
 export interface AudioSeen {
   status: AudioStatus | null;
   devices: readonly AudioDevice[];
+  /** 録音に使える入力デバイス。出力の一覧と、一緒に読む。 */
+  inputs: readonly InputDevice[];
   /** 採った一覧 (か、その失敗) の、読みの番号 ({@link Listing})。まだ 1 つも採っていなければ 0。 */
   listed: number;
   /** 最後に採った一覧の読みが失敗していたら、その理由。 */
@@ -28,7 +38,14 @@ export interface AudioSeen {
   statusError: string | null;
 }
 
-export const NO_AUDIO: AudioSeen = { status: null, devices: [], listed: 0, listError: null, statusError: null };
+export const NO_AUDIO: AudioSeen = {
+  status: null,
+  devices: [],
+  inputs: [],
+  listed: 0,
+  listError: null,
+  statusError: null,
+};
 
 /**
  * 届いた状態を採る。いま覚えているものより古ければ、採らない (番号 `serial` が大きいほうが新しい):
@@ -55,7 +72,9 @@ export function seeReport(seen: AudioSeen, report: AudioReport | undefined): Aud
 /**
  * 一覧の読み 1 回の結果。`ticket` は、画面が読みを始めるたびに 1 つ進める番号 (あとに始めた読みほど大きい)。
  */
-export type Listing = { ticket: number; devices: readonly AudioDevice[] } | { ticket: number; error: string };
+export type Listing =
+  | { ticket: number; devices: readonly AudioDevice[]; inputs: readonly InputDevice[] }
+  | { ticket: number; error: string };
 
 /**
  * 一覧の読みの結果を採る。もっとあとに始めた読みの結果を、もう採っていれば、採らない: 答えは、頼んだ順に届くとは限らず、
@@ -65,14 +84,14 @@ export function seeListing(seen: AudioSeen, listing: Listing): AudioSeen {
   if (listing.ticket <= seen.listed) return seen;
   return "error" in listing
     ? { ...seen, listed: listing.ticket, listError: listing.error }
-    : { ...seen, listed: listing.ticket, listError: null, devices: listing.devices };
+    : { ...seen, listed: listing.ticket, listError: null, devices: listing.devices, inputs: listing.inputs };
 }
 
 /** `ticket` 番めの読み (`audio_devices`) への答えを、その結果にする。一覧の付いていない答えは、読めなかったものとする。 */
 export function listingOf(ticket: number, outcome: Outcome): Listing {
   if (!outcome.ok) return { ticket, error: refusalText(outcome.refusal) };
-  const devices = outcome.view.audio?.devices;
-  return devices === undefined ? { ticket, error: "the answer has no device list" } : { ticket, devices };
+  const { devices, inputs = [] } = outcome.view.audio ?? {};
+  return devices === undefined ? { ticket, error: "the answer has no device list" } : { ticket, devices, inputs };
 }
 
 /** 状態が運んでいる、いちばん新しい出来事の番号。出来事が無ければ 0。 */

@@ -51,6 +51,16 @@
 | 音声ファイルを、中身まで読んで確かめる | — | Tab でボタンへ移り、Enter か Space | `aoto --live asset-verify` |
 | プロジェクトの音声ファイルの一覧を出す | — | Tab でボタンへ移り、Enter か Space | — |
 | サンプラーの音を選ぶ欄を開く・閉じる | — | Tab でボタンへ移り、Enter か Space | — |
+| 選んだ空のスロットに録音を始める (録音の対象にしたオーディオトラックだけ) | — | Tab でボタンへ移り、Enter か Space | `aoto --live record-start <TRACK> <SCENE>` |
+| 録音を、次の境界で終える | — | Tab でボタンへ移り、Enter か Space | `aoto --live record-stop` |
+| 録ったテイクの一覧を読む | — | Tab でボタンへ移り、Enter か Space | `aoto --live take-list` |
+| テイクを、選んだ空のスロットに入れる | — | Tab でボタンへ移り、Enter か Space | `aoto --live take-recover <TAKE> <TRACK> <SCENE>` |
+| テイクを捨てる (尋ねてから) | — | Tab でボタンへ移り、Enter か Space | `aoto --live take-discard <TAKE>` |
+| 録音の結果を片づける | — | Tab でボタンへ移り、Enter か Space | — |
+| 録音に使う入力の設定を見せる | — | Tab でボタンへ移り、Enter か Space | — |
+| パンチの範囲の欄を開く・閉じる | — | Tab でボタンへ移り、Enter か Space | — |
+| パンチ (範囲の中だけを録る) を入れる・切る | — | Tab でボタンへ移り、Enter か Space | `aoto --live punch-set-enabled` |
+| パンチの範囲を変える | — | 「パンチの範囲」を開き、Tab でボタンへ移り、Enter か Space | `aoto --live punch-set` |
 | テンポを 1 上げる | — | Tab でボタンへ移り、Enter か Space | `aoto --live tempo-set` |
 | テンポを 1 下げる | — | Tab でボタンへ移り、Enter か Space | `aoto --live tempo-set` |
 | 再生する (再生中は、いまの位置から鳴らし直す) | — | Tab でボタンへ移り、Enter か Space | `aoto --live transport-start` |

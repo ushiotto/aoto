@@ -104,6 +104,40 @@ export function RangeInputs({ sides, title, read, run, children }: RangeProps) {
   );
 }
 
+interface ValueProps {
+  label: string;
+  /** いまの値。 */
+  value: string;
+  /** 打った文字を読んで、送る。読めなければ false (元に戻す)。 */
+  read: (typed: string) => boolean;
+}
+
+/** いつも出ている、値 1 つの欄。確定と打ちかけの扱いは、{@link RangeInputs} と同じ。 */
+export function ValueInput({ label, value, read }: ValueProps) {
+  const [held, setDrafts] = useState<Drafts<"value">>(new Map());
+  const field = { value: { text: value, on: value } };
+  const drafts = liveDrafts(held, field);
+  if (drafts !== held) setDrafts(drafts);
+  const commit = () => {
+    const typed = unsent(drafts, field)?.value;
+    if (typed !== undefined) setDrafts(read(typed) ? settle(drafts) : giveUp(drafts));
+  };
+  const target = useKeyTarget({ commit });
+  return (
+    <input
+      className="range"
+      aria-label={label}
+      value={textOf(drafts, field, "value")}
+      spellCheck={false}
+      onChange={(e) => {
+        setDrafts(typeIn(drafts, field, "value", e.target.value));
+      }}
+      onBlur={commit}
+      {...target}
+    />
+  );
+}
+
 interface SearchProps {
   /** 出てきたときに、フォーカスを取るか。 */
   focused: boolean;

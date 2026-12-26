@@ -94,8 +94,8 @@ test("a late answer brings back neither an older pair nor the pairs of an older 
   const now = seeStatus(wide(8), audioStatus({ serial: 5, settings: settings("5/6") }));
   const late = seeStatus(now, audioStatus({ serial: 4, settings: settings("3/4") }));
   expect(chosenValues(late).pair).toBe("5/6");
-  const listed = seeListing(late, { ticket: 3, devices: [audioDevice({ is_default: true, channels: 6 })] });
-  const older = seeListing(listed, { ticket: 2, devices: [audioDevice({ is_default: true })] });
+  const listed = seeListing(late, { ticket: 3, devices: [audioDevice({ is_default: true, channels: 6 })], inputs: [] });
+  const older = seeListing(listed, { ticket: 2, devices: [audioDevice({ is_default: true })], inputs: [] });
   expect(pairOptions(older).map((option) => option.value)).toEqual(["1/2", "3/4", "5/6"]);
   expect(pairLocked(older)).toBeNull();
 });

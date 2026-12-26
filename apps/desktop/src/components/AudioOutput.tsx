@@ -1,4 +1,3 @@
-import { useId } from "react";
 import {
   bufferChange,
   bufferOptions,
@@ -14,9 +13,9 @@ import {
   rateOptions,
   type AudioChoice,
   type AudioSeen,
-  type Option,
 } from "../logic/audio";
 import { OpButton } from "./OpButton";
+import { Pick } from "./Pick";
 
 interface Props {
   audio: AudioSeen;
@@ -24,45 +23,6 @@ interface Props {
   setAudio: (choice: AudioChoice) => void;
   /** 音声の流れを開き直す。CLI の `aoto --live audio-restart` と同じ操作。 */
   restartAudio: () => void;
-}
-
-interface PickProps {
-  label: string;
-  value: string;
-  options: readonly Option[];
-  onPick: (value: string) => void;
-  /** 選べない理由。あれば、欄を無効にして、横に出す。 */
-  locked?: string | null;
-}
-
-/** 設定を 1 つ選ぶ項目。 */
-function Pick({ label, value, options, onPick, locked = null }: PickProps) {
-  const reason = useId();
-  return (
-    <label>
-      <span className="dim">{label}</span>
-      <select
-        aria-label={label}
-        value={value}
-        disabled={locked !== null}
-        aria-describedby={locked === null ? undefined : reason}
-        onChange={(e) => {
-          onPick(e.target.value);
-        }}
-      >
-        {options.map((option) => (
-          <option key={option.value} value={option.value}>
-            {option.label}
-          </option>
-        ))}
-      </select>
-      {locked !== null && (
-        <span id={reason} className="dim">
-          {locked}
-        </span>
-      )}
-    </label>
-  );
 }
 
 /**

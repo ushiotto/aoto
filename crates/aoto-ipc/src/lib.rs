@@ -69,8 +69,8 @@ pub use midi::{
 };
 pub use playhead::{Heard, Playhead, PlayheadChange};
 pub use recording::{
-    RecordState, Recording, StoredTake, StoredTakeState, TakeFate, TakeList, TakeResult,
-    UnreadableTake,
+    RecordState, Recording, RecordingChange, StoredTake, StoredTakeState, TakeFate, TakeList,
+    TakeResult, UnreadableTake,
 };
 pub use server::{serve, serve_with, Reply, Server};
 
@@ -323,8 +323,12 @@ pub enum Request {
         expected: Expected,
     },
     /// 録音を終える。次の起動の境界 (まだ始まっていなければ、すぐ) で終わり、クリップになる。答えたときには、まだ終わっていない。
-    /// 録音していなければ、断る。
+    /// 録音していなければ、断る。`take` を書けば、終えるのは、そのテイクの録音だけ: それがもう終わっていて、別の録音が進んで
+    /// いるなら、断る (遅れて届いた依頼が、頼んだ人の見ていない録音を切らない)。
     RecordStop {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(feature = "ts", ts(optional))]
+        take: Option<String>,
         #[serde(flatten)]
         expected: Expected,
     },
@@ -1231,7 +1235,7 @@ pub enum SendError {
 /// 既定のソケットの名前にも入る ([`default_socket_name`]) ので、版の違う CLI とアプリは、ふつうは互いを見つけない。
 ///
 /// 形を変えたら 1 上げる。上げ忘れると `tests/protocol.rs` が落ちる。
-pub const PROTOCOL_VERSION: u32 = 31;
+pub const PROTOCOL_VERSION: u32 = 32;
 
 /// 版 `version` のアプリが、既定で待ち受けるソケットの名前。版が違えば名前も違う。
 /// 版 1 (この数ができる前) の名前は `aoto.sock`。

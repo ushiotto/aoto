@@ -8,7 +8,7 @@ import { AudioClipFace } from "./AudioClipFace";
 import { ClipEditor } from "./ClipEditor";
 import { EmptySlot } from "./EmptySlot";
 
-interface Props extends Pick<Session, "run" | "assets" | "grasp"> {
+interface Props extends Pick<Session, "run" | "assets" | "takes" | "grasp"> {
   view: View;
   selected: Slot | null;
 }
@@ -16,7 +16,7 @@ interface Props extends Pick<Session, "run" | "assets" | "grasp"> {
 const HINT = "クリップをクリックすると開きます。空のスロットは、止まっているときにダブルクリックで作れます。";
 
 /** 選択中のクリップの中身の欄 (ノートなら編集し、オーディオなら音声ファイルを見せる)。クリップを開いていなければ案内を出す。 */
-export function PianoRoll({ view, selected, assets, grasp, run }: Props) {
+export function PianoRoll({ view, selected, assets, takes, grasp, run }: Props) {
   // 表示範囲はクリップを開いたときに一度だけ決める。ノートを足すたびに動くと狙いがずれる。
   const [range, setRange] = useState({ key: "", lowest: 36 });
   // 選んだスロットは ID で持つ。トラック・シーン・クリップがなくなっていたら (CLI が消した)、開いていない扱いにする。
@@ -30,7 +30,15 @@ export function PianoRoll({ view, selected, assets, grasp, run }: Props) {
   if (empty) {
     const { track, slot } = empty;
     return (
-      <EmptySlot key={`${track.id}:${slot.scene.id}`} view={view} track={track} slot={slot} assets={assets} run={run} />
+      <EmptySlot
+        key={`${track.id}:${slot.scene.id}`}
+        view={view}
+        track={track}
+        slot={slot}
+        assets={assets}
+        takes={takes}
+        run={run}
+      />
     );
   }
 
