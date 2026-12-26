@@ -841,3 +841,60 @@ fn an_order_for_a_new_document_never_records_the_old_one() {
     let found: Vec<Seen> = engine.record_edges().map(|edge| seen(&edge)).collect();
     assert_eq!(found, [(200, None, Some(0.0), None)]);
 }
+
+/// 止めてから頼んだら、止める前の計画が鳴っているあいだは始めない。
+#[test]
+fn an_order_made_after_a_stop_waits_for_the_next_start() {
+    let mut session = Session::default();
+    session.dispatch(&Command::TransportStart).expect("start");
+    let old = RenderPlan::new(Generation::FIRST, session.project(), session.runtime(), SR);
+    session.dispatch(&Command::TransportStop).expect("stop");
+    let transport = session.runtime().transport();
+    let mut engine = Engine::new(SR);
+    engine.record(RecordOrder {
+        document: Generation::FIRST,
+        starts: transport.starts(),
+        seeks: transport.seeks(),
+        stops: transport.stops(),
+        start: Grid::None,
+        stop: Grid::None,
+        punch: None,
+    });
+    engine.render(&old, &mut [0.0; 200]);
+    assert_eq!(engine.record_edges().count(), 0);
+    session.dispatch(&Command::TransportStart).expect("start");
+    let new = RenderPlan::new(Generation::FIRST, session.project(), session.runtime(), SR);
+    engine.render(&new, &mut [0.0; 200]);
+    let found: Vec<Seen> = engine.record_edges().map(|edge| seen(&edge)).collect();
+    assert_eq!(found, [(100, None, Some(100.0 / 24_000.0), None)]);
+}
+
+/// 始まるのを待っているあいだに位置を動かしたら、動かした先で始まる。
+#[test]
+fn a_seek_while_waiting_moves_the_start() {
+    let seek = Step::Do(Command::TransportSeek { position: at(7.0) });
+    let steps = [(0, START), (10, record(Grid::Bar, Grid::Bar)), (BEAT, seek)];
+    assert_eq!(
+        play(&steps, 4 * BEAT, &[512]),
+        [(2 * BEAT, None, Some(8.0), None)]
+    );
+}
+
+/// ループの頭でちょうど終わる窓には、戻っても入れない。
+#[test]
+fn a_punch_that_ends_where_the_loop_starts_is_recorded_once() {
+    let [set, enable] = looped(1.0, 3.0);
+    let [punch, on] = punched(0.0, 1.0);
+    let steps = [
+        set,
+        enable,
+        punch,
+        on,
+        (0, START),
+        (0, record(Grid::None, Grid::Bar)),
+    ];
+    assert_eq!(
+        play(&steps, 4 * BEAT, &[512])[1..],
+        [(BEAT, Some(1.0), None, Some(TakeEnd::PunchedOut))]
+    );
+}

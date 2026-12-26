@@ -393,8 +393,8 @@ fn every_overrun_is_silence_where_it_happened() {
     bench.edge((96_000, true, false, Some(TakeEnd::Asked)));
     bench.output(0..350);
     let mut block = 0;
-    // 最初の見出しの前、離れた 2 か所、続けて 2 回。
-    for (upto, dropped) in [(0, 1), (40, 3), (90, 1), (91, 2), (200, 0)] {
+    // 最初の見出しの前、離れた 2 か所、続けて 3 回。
+    for (upto, dropped) in [(0, 1), (40, 3), (90, 1), (91, 2), (91, 1), (200, 0)] {
         while block < upto {
             bench.input_at(time(block), 0);
             block += 1;
@@ -419,11 +419,12 @@ fn every_overrun_is_silence_where_it_happened() {
             overrun(0, 1),
             overrun(40, 3),
             overrun(90, 1),
-            overrun(92, 2)
+            overrun(92, 2),
+            overrun(95, 1)
         ]
     );
     for (index, sample) in bench.written.iter().enumerate() {
-        let lost = [0..1, 40..43, 90..91, 92..94]
+        let lost = [0..1, 40..43, 90..91, 92..94, 95..96]
             .iter()
             .any(|blocks| blocks.contains(&(index / 480)));
         let expected = if lost { 0.0 } else { (index + 1) as f32 };
@@ -595,4 +596,82 @@ fn nothing_after_a_lost_edge_is_believed() {
         last = Some(cue);
     }
     assert!(matches!(last, Some(Cue::Edge(_))), "{last:?}");
+}
+
+/// 終わりを聞いたあとで、そこまでの音が届かないまま入力が止まったら、頼みどおりに終わったとは言わない。
+#[test]
+fn an_input_that_dies_before_the_asked_end_is_reported_as_lost() {
+    let mut bench = Bench::new(shape());
+    bench.edge(open(0));
+    bench.output(0..200);
+    bench.edge((96_000, true, false, Some(TakeEnd::Asked)));
+    bench.input(0..150);
+    bench.assembler.input_ended(0);
+    bench.drain();
+    assert!(bench.assembler.is_done());
+    assert_same(&bench.written, &heard(0..72_000));
+    let cut = TakeGap {
+        at: 72_000,
+        frames: 24_000,
+        why: GapReason::Cut,
+    };
+    assert_eq!(
+        (bench.summary().end, bench.gaps()),
+        (TakeEnd::InputLost, vec![cut])
+    );
+}
+
+/// 入力が止まっても、もう届いている音は、出力が確かめるのを待ってから書く。
+#[test]
+fn sound_that_arrived_before_the_input_died_is_not_thrown_away() {
+    let mut bench = Bench::new(shape());
+    bench.edge(open(0));
+    bench.output(0..121);
+    bench.input(0..150);
+    bench.assembler.input_ended(0);
+    bench.drain();
+    assert!(!bench.assembler.is_done());
+    assert_eq!(bench.written.len(), 57_600);
+    bench.output(121..152);
+    bench.drain();
+    assert!(bench.assembler.is_done());
+    assert_same(&bench.written, &heard(0..72_000));
+}
+
+/// 相手がいなくなったこと・境を落としたことは、黙った長さを待たずに、次の 1 回で分かる。
+#[test]
+fn a_stream_that_went_away_is_noticed_at_once() {
+    // (出力が壊された, 境を落とした, 入力が壊された)
+    for (gone, broken, unplugged) in [
+        (true, false, false),
+        (false, true, false),
+        (false, false, true),
+    ] {
+        let (mut device, captured) = capture(1, MONO, 1, 480_000);
+        let (mut sender, mut cues): (_, Cues) = cues();
+        let mut recorder = Recorder::new(captured, shape(), Kept::default());
+        sender.send(Cue::Edge(edge(0, false, true, None)));
+        for block in 0..150 {
+            sender.send(clock(block));
+            device.fill(&[0.5; 480], time(block));
+        }
+        assert_eq!(recorder.step(&mut cues), State::Rolling);
+        if broken {
+            for _ in 0..5_000 {
+                sender.send(Cue::Edge(edge(71_520, true, true, None)));
+            }
+        }
+        if unplugged {
+            sender.send(clock(151));
+        }
+        let kept = ((!gone).then_some(sender), (!unplugged).then_some(device));
+        assert_eq!(recorder.step(&mut cues), State::Over, "{gone} {broken}");
+        let end = if unplugged {
+            TakeEnd::InputLost
+        } else {
+            TakeEnd::OutputLost
+        };
+        assert_eq!(taken(&recorder).summary.end, end);
+        drop(kept);
+    }
 }
