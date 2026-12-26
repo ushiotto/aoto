@@ -127,6 +127,7 @@ dependencies = [
  "aoto-file",
  "aoto-ipc",
  "aoto-pcm",
+ "aoto-recording",
  "cap",
  "proptest",
  "serde_json",

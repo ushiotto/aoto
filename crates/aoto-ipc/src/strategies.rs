@@ -10,8 +10,8 @@ use aoto_core::Revision;
 use proptest::prelude::*;
 
 use crate::{
-    AudioChange, BufferChoice, ChannelPair, DeviceChoice, DocumentId, Expected, JobId, MidiInputs,
-    RateChoice, Request, SlotRef,
+    AudioChange, BufferChoice, ChannelPair, DeviceChoice, DocumentId, Expected, InputChange, JobId,
+    MidiInputs, RateChoice, Request, SlotRef,
 };
 
 /// 生成器が「いまの文書」の代わりに書く、仮の名前。どのアプリの、どのファイルの文書でもない (出どころが 0)。
@@ -46,7 +46,8 @@ pub fn aim(request: &Request, current: DocumentId) -> Request {
         | Request::AudioRestart { .. }
         | Request::MidiStatus
         | Request::MidiSet { .. }
-        | Request::MidiSend { .. } => {}
+        | Request::MidiSend { .. }
+        | Request::TakeList => {}
         Request::Dispatch { expected, .. }
         | Request::Batch { expected, .. }
         | Request::New { expected }
@@ -60,6 +61,10 @@ pub fn aim(request: &Request, current: DocumentId) -> Request {
         | Request::AssetRestore { expected, .. }
         | Request::AssetPurge { expected }
         | Request::MidiLearn { expected, .. }
+        | Request::RecordStart { expected, .. }
+        | Request::RecordStop { expected }
+        | Request::TakeRecover { expected, .. }
+        | Request::TakeDiscard { expected, .. }
         | Request::Quit { expected, .. } => {
             if expected.document == Some(CURRENT_DOCUMENT) {
                 expected.document = Some(current);
@@ -174,6 +179,9 @@ pub fn document(paths: Vec<PathBuf>) -> impl Strategy<Value = Request> {
 /// 生成器が書くデバイスの `id`。実行する側が知っているもの ([`AUDIO_DEVICES`] の前の 2 つ) と、知らないもの。
 pub const AUDIO_DEVICES: [&str; 3] = ["mock:a", "mock:b", "mock:gone"];
 
+/// 入力デバイスの `id`。知っているものと、知らないもの。
+pub const INPUT_DEVICES: [&str; 2] = ["mock:mic", "mock:gone"];
+
 /// 音声の設定の変更。通るものも、知らないデバイス・受け付けないレートやバッファのものも、空のものも含む。
 pub fn audio_change() -> impl Strategy<Value = AudioChange> {
     let device = prop_oneof![
@@ -199,14 +207,37 @@ pub fn audio_change() -> impl Strategy<Value = AudioChange> {
         // 4 チャンネルのデバイスにある組と、無い組。
         3 => prop::sample::select(ChannelPair::all(6).collect::<Vec<_>>()).prop_map(Some),
     ];
-    (device, sample_rate, buffer, pair).prop_map(|(device, sample_rate, buffer, pair)| {
-        AudioChange {
+    (device, sample_rate, buffer, pair, input_change()).prop_map(
+        |(device, sample_rate, buffer, pair, input)| AudioChange {
             device,
             sample_rate,
             buffer,
             pair,
-        }
-    })
+            input,
+        },
+    )
+}
+
+/// 入力の設定の変更。
+fn input_change() -> impl Strategy<Value = InputChange> {
+    let device = prop_oneof![
+        3 => Just(None),
+        1 => prop::sample::select(INPUT_DEVICES.to_vec())
+            .prop_map(|id| Some(DeviceChoice::Id(id.to_owned()))),
+    ];
+    let channels = prop::sample::select(vec!["1", "2", "1/2", "9"]);
+    let channels = prop::option::weighted(
+        0.2,
+        channels.prop_map(|text| text.parse().unwrap_or_default()),
+    );
+    let offset = prop::sample::select(vec![-480, 0, 32, 1 << 20]);
+    (device, channels, prop::option::weighted(0.2, offset)).prop_map(
+        |(device, channels, offset_frames)| InputChange {
+            device,
+            channels,
+            offset_frames,
+        },
+    )
 }
 
 /// 音声の依頼 (状態・一覧・設定・開き直し) と、MIDI の依頼。
@@ -288,6 +319,25 @@ pub fn jobs() -> impl Strategy<Value = Request> {
     ]
 }
 
+/// 録音の依頼。音を鳴らす側を持たない実行先では、どれも断られるか、何も見つからない
+/// (通る録音は `aoto-app/tests/recording.rs`)。
+pub fn recording() -> impl Strategy<Value = Request> {
+    let take = Just("0123456789abcdef.1".to_owned());
+    let some_slot = (0_usize..4, 0_usize..4).prop_map(|(track, scene)| SlotRef {
+        track: track.into(),
+        scene: scene.into(),
+    });
+    prop_oneof![
+        1 => Just(Request::TakeList),
+        1 => (some_slot.clone(), expected())
+            .prop_map(|(slot, expected)| Request::RecordStart { slot, expected }),
+        1 => expected().prop_map(|expected| Request::RecordStop { expected }),
+        1 => (take.clone(), some_slot, expected())
+            .prop_map(|(take, slot, expected)| Request::TakeRecover { take, slot, expected }),
+        1 => (take, expected()).prop_map(|(take, expected)| Request::TakeDiscard { take, expected }),
+    ]
+}
+
 /// すべての依頼。[`Request`] に variant を足したら、ここにも足す
 /// (足し忘れは `aoto-ipc/tests/strategies.rs` が失敗して教えてくれる)。
 ///
@@ -307,5 +357,6 @@ pub fn any_request(paths: Vec<PathBuf>) -> impl Strategy<Value = Request> {
         1 => assets(paths).boxed(),
         2 => audio().boxed(),
         1 => jobs().boxed(),
+        1 => recording().boxed(),
     ]
 }

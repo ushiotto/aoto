@@ -12,6 +12,8 @@ aoto-file.workspace = true
 aoto-ipc.workspace = true
 # 読み込んだ音と、その置き場。
 aoto-pcm.workspace = true
+# 録音を書く側の組み立て (デバイスもファイルも持たない)。
+aoto-recording.workspace = true
 thiserror.workspace = true
 
 [dev-dependencies]

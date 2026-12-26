@@ -120,6 +120,7 @@
 
 mod document;
 mod jobs;
+mod recording;
 mod recovery;
 mod samples;
 pub mod surface;
@@ -129,11 +130,12 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use aoto_core::{
-    AssetRef, Command, CommandClass, CommandError, LaunchReport, MappedTo, MidiMessage,
-    ProjectView, Session,
+    whole_beats, AssetRef, ClipId, Command, CommandClass, CommandError, LaunchReport, MappedTo,
+    MidiMessage, ProjectView, SceneId, SceneRef, Session, TakeEnd, TrackId, TrackRef,
 };
 use aoto_file::assets::{self, Located, Ready};
 use aoto_file::recovery::{Entry, Recovered};
+use aoto_file::takes::{About, TakeError, TakeState, Takes, TAKE_VERSION};
 use aoto_file::{
     AssetCheck, AssetError, AssetFolder, Depth, Disk, FileError, Files, Held, Identity, LeftFile,
     Progress, Quarantined, References, Target, Unused, UnusedFile,
@@ -143,12 +145,15 @@ use aoto_ipc::{
     AudioRefusal, AudioReport, DocumentId, Failure, FileIdentity, Heard, Job, JobId, LeftAsset,
     LeftBehind, MidiInputs, Playhead, PlayheadChange, Protection, ProtectionChange,
     QuarantinedAssets, Reduction, Refusal, Request, RequestClass, Response, ResultOf,
-    SampleOutline, SlotRef, View,
+    SampleOutline, SlotRef, TakeList, View,
 };
+use aoto_recording::{Husk, Reel};
 
 pub use document::{file_document, Document, ProjectFile};
 use jobs::{Commit, Jobs, Plan, Prepared, Running};
 pub use jobs::{Finished, Stopped, Work, Worker, COMMIT_WAIT};
+use recording::{Aim, Life, Publishing, Recordings};
+pub use recording::{Recorded, Scribe, Scribing};
 use recovery::Recovery;
 pub use recovery::{PENDING_LIMIT_BYTES, SYNC_EVERY};
 use samples::Library;
@@ -165,7 +170,7 @@ pub enum Error {
     #[error("a project file does not store what is playing: playback needs the running app")]
     PlaybackNeedsApp,
     /// 新規・開く・保存、取り戻す・捨てる、終了を、プロジェクトファイルに対して実行しようとした ([`execute_on_file`])。
-    #[error("new / open / save / recover / recovery-discard / asset-unused / asset-purge / asset-restore / sample-outline / job-status / job-cancel / quit act on the running app, not on a project file")]
+    #[error("new / open / save / recover / recovery-discard / record-start / record-stop / take-list / take-recover / take-discard / asset-unused / asset-purge / asset-restore / sample-outline / job-status / job-cancel / quit act on the running app, not on a project file")]
     DocumentNeedsApp,
     /// その名前の、前の起動が残した作業はない。
     #[error(
@@ -234,6 +239,23 @@ pub enum Error {
     NoWorker(String),
     #[error("the job stopped because of a bug in aoto. Nothing was changed")]
     JobBroke,
+    /// 録音を頼まれたトラックが、録音待ちではない。
+    #[error("track {track} is not armed: arm it first (`track-arm {track} true`), so that a recording never lands on a track by accident")]
+    NotArmed { track: TrackRef },
+    #[error("a recording is already under way (take {take}): stop it first (`aoto --live record-stop`). Nothing was changed")]
+    AlreadyRecording { take: String },
+    #[error("nothing is being recorded")]
+    NotRecording,
+    /// 書く先がないので、録音できない・テイクを扱えない。
+    #[error("takes are kept in the folder for unsaved work, and it cannot be used ({0})")]
+    NoTakes(String),
+    #[error(transparent)]
+    Take(#[from] TakeError),
+    /// そのテイクは、いま書いている・入れている途中。
+    #[error("take {take} is still being recorded or put into the project. Nothing was changed")]
+    TakeInUse { take: String },
+    #[error("take {take} has no sound in it: it was stopped before anything reached the disk")]
+    EmptyTake { take: String },
     /// 終わった仕事が通らなかった理由 (尋ねるたびに、同じものを返す)。
     #[error(transparent)]
     Job(Arc<Error>),
@@ -375,6 +397,26 @@ pub trait Sound: Send {
         Vec::new()
     }
 
+    /// 入力を開いて、録音を始める。`document` は、頼まれた文書。入力が届き始めたら、エンジンに、いつ始めるかを頼む。
+    /// 返すのは、書く側。開けたかどうかは、まだ分からない ([`aoto_recording::Stage::Opening`])。**待たない**。
+    ///
+    /// # Errors
+    ///
+    /// 断るとき (出力の流れがない、入力デバイスがない、など)。何も開いていない。
+    fn start_recording(&mut self, document: &Document) -> Result<Reel, AudioRefusal> {
+        let _ = document;
+        Err(AudioRefusal::needs_app())
+    }
+
+    /// 録音を、次の境で終えるよう頼む。録音していなければ、何もしない。待たない。
+    fn stop_recording(&mut self) {}
+
+    /// 録音は終わった。入力を閉じ、`husk` を、コールバックの側が壊れるまで持っておく。返すのは、入力を使えなかったならその理由。
+    fn end_recording(&mut self, husk: Husk) -> Option<AudioRefusal> {
+        drop(husk);
+        None
+    }
+
     /// 音声スレッドが、`document` の起動の依頼をどこまで当てたか。コマンドを実行する前に読み、当て終わった依頼を消す
     /// ([`aoto_core::Session::with_settled_launches`])。数を読むだけ (待たない)。
     fn launches(&self, document: &Document) -> Acknowledged {
@@ -434,6 +476,8 @@ pub struct App {
     recovery_area: Option<PathBuf>,
     /// サンプラーが鳴らす音の、置き場と読み込み。
     library: Library,
+    /// 進んでいる録音と、最後に終わった録音。
+    recordings: Recordings,
 }
 
 /// 依頼が、音声ファイルについてしたこと ([`View`] に載せる)。
@@ -443,9 +487,11 @@ struct AssetWork {
     report: Option<Box<AssetReport>>,
     /// 終わったときの文書・場所・revision。あとから尋ねられた結果 ([`Request::JobStatus`]) は、いまの文書のことではない。
     of: Option<Box<ResultOf>>,
+    /// `take-list` の答え。
+    takes: Option<Box<TakeList>>,
 }
 
-/// [`App::execute`] に渡すもの: 依頼、準備の終わった仕事 ([`Finished`])、読み込んだ音 ([`Loaded`])。どれも、そのまま渡せる。
+/// [`App::execute`] に渡すもの: 依頼、準備の終わった仕事 ([`Finished`])、読み込んだ音 ([`Loaded`])、終わった録音 ([`Recorded`])。どれも、そのまま渡せる。
 pub struct Order<'r>(Asked<'r>);
 
 enum Asked<'r> {
@@ -454,6 +500,7 @@ enum Asked<'r> {
     Pressed(&'r Request, u64),
     Finished(Box<Finished>),
     Loaded(Loaded),
+    Recorded(Box<Recorded>),
 }
 
 impl<'r> Order<'r> {
@@ -480,6 +527,12 @@ impl From<Finished> for Order<'_> {
 impl From<Loaded> for Order<'_> {
     fn from(loaded: Loaded) -> Self {
         Self(Asked::Loaded(loaded))
+    }
+}
+
+impl From<Recorded> for Order<'_> {
+    fn from(recorded: Recorded) -> Self {
+        Self(Asked::Recorded(Box::new(recorded)))
     }
 }
 
@@ -605,6 +658,7 @@ impl App {
             held: Held::default(),
             recovery_area: None,
             library: Library::new(),
+            recordings: Recordings::new(),
         };
         app.hold_assets();
         app.sound.publish(&app.document);
@@ -615,6 +669,13 @@ impl App {
     #[must_use]
     pub fn with_worker(mut self, worker: impl Worker + 'static) -> Self {
         self.jobs.worker = Some(Box::new(worker));
+        self
+    }
+
+    /// 録音を書くことを `scribe` に任せる ([`Scribe`])。任せる先のないアプリは、録音の依頼を断る。
+    #[must_use]
+    pub fn with_scribe(mut self, scribe: impl Scribe + 'static) -> Self {
+        self.recordings.scribe = Some(Box::new(scribe));
         self
     }
 
@@ -662,6 +723,25 @@ impl App {
     #[must_use]
     pub fn job(&self) -> Option<Job> {
         self.jobs.running.as_ref().map(Running::shown)
+    }
+
+    /// 録音しているか、録り終えたものを入れている途中か。アプリ本体が、終える前に待つのに使う。
+    #[must_use]
+    pub fn is_recording(&self) -> bool {
+        self.recordings.live().is_some()
+    }
+
+    /// 終える前に: 録っていたら、そこまでで終わらせる。テイクは置き場に残る。待たない (終わりは、いつもどおり [`Recorded`] で届く)。
+    pub fn cut_recording(&mut self) {
+        self.recordings.cut(TakeEnd::Quit);
+        self.sound.stop_recording();
+    }
+
+    /// 進んでいる仕事が、どの依頼のものか。録音の終わりのように、アプリが自分で始めた仕事にもある。
+    #[must_use]
+    pub fn job_request(&self) -> Option<(JobId, &Request)> {
+        let running = self.jobs.running.as_ref()?;
+        Some((running.id, &running.request))
     }
 
     /// いまの文書 (読むだけ)。
@@ -772,6 +852,9 @@ impl App {
             job: self.job(),
             started: None,
             result_of: None,
+            recording: self.recordings.shown(),
+            take: self.recordings.last.clone(),
+            takes: None,
         }
     }
 
@@ -1087,6 +1170,41 @@ impl App {
         self.hold_assets();
         let mut work = AssetWork::default();
         match (running.commit, prepared) {
+            (Commit::Take { take, slot, turn }, Prepared::Import(source, ready)) => {
+                let session = self.document.session();
+                session.check_room_for_edit(2)?;
+                let project = session.project();
+                project.check_room_for_asset()?;
+                let added = project.assets.len() + 1;
+                ready.commit(&self.asset_folder()?)?;
+                let (track, scene) = (TrackRef::from(slot.0), SceneRef::from(slot.1));
+                let mut edits = vec![
+                    Command::AssetAdd {
+                        source: Box::new(source),
+                    },
+                    Command::ClipSetAudio {
+                        track,
+                        scene,
+                        asset: added.into(),
+                        name: None,
+                    },
+                ];
+                if let Some(turn) = turn {
+                    edits.push(Command::ClipSetRegion {
+                        track,
+                        scene: scene.into(),
+                        start: turn.start,
+                        end: turn.start.saturating_add(turn.frames),
+                    });
+                    edits.push(Command::ClipSetLength {
+                        track,
+                        scene: scene.into(),
+                        beats: whole_beats(turn.beats),
+                    });
+                }
+                self.edit_together(edits)?;
+                self.took(&take, slot);
+            }
             (Commit::Import { slot }, Prepared::Import(source, ready)) => {
                 let session = self.document.session();
                 // 断るなら、ファイルを置く前に: 参照と、スロットがあればクリップの、ID が要る。
@@ -1174,6 +1292,227 @@ impl App {
         Ok(work)
     }
 
+    /// テイク `take` は、スロット `slot` のクリップになった。
+    fn took(&mut self, take: &str, slot: (TrackId, SceneId)) {
+        let Some(clip) = clip_at(self.document.session().project(), slot) else {
+            return;
+        };
+        self.recordings.placed(take, clip);
+        // 書き留められなくても、クリップは入っている。テイクは「録り終えた」のままなので、一覧に残り、また入れられる。
+        // もう別のところに入ったテイクは、最初の行き先のまま。
+        if let Ok(takes) = self.takes() {
+            let document = self.document.id().to_string();
+            let _ = takes.published(&self.files, take, &document, clip.get());
+        }
+    }
+
+    /// テイクの置き場。
+    fn takes(&mut self) -> Result<Takes, Error> {
+        if let Some(takes) = &self.recordings.takes {
+            return Ok(takes.clone());
+        }
+        let recovery = self.recovery.as_ref();
+        let recovery = recovery.map_err(|reason| Error::NoTakes(reason.clone()))?;
+        let takes = recovery.takes();
+        let takes = takes.map_err(|error| Error::NoTakes(error.to_string()))?;
+        Ok(self.recordings.takes.insert(takes).clone())
+    }
+
+    /// 録音を始める。
+    fn record(&mut self, SlotRef { track, scene }: SlotRef) -> Result<(), Error> {
+        if let Some(live) = self.recordings.live() {
+            let take = live.take.clone();
+            return Err(Error::AlreadyRecording { take });
+        }
+        let project = self.document.session().project();
+        let slot = project.empty_audio_slot(track, scene)?;
+        let target = project.tracks.iter().find(|it| it.id == slot.0);
+        let target = target.filter(|it| it.strip.armed);
+        let track_name = target.ok_or(Error::NotArmed { track })?.name.clone();
+        let row = project.scenes.iter().find(|row| row.id == slot.1);
+        let scene_name = row.map(|row| row.name.clone()).unwrap_or_default();
+        // 録り終えてから「入れられない」とならないように、先に確かめる。
+        project.check_room_for_asset()?;
+        let takes = self.takes()?;
+        if self.recordings.scribe.is_none() {
+            return Err(AudioRefusal::needs_app().into());
+        }
+        let aim = Aim {
+            document: self.document.id(),
+            track: slot.0,
+            scene: slot.1,
+        };
+        let path = self.document.path().map(Path::to_owned);
+        // ここから先で断っても、入力は閉じる。
+        let reel = self.sound.start_recording(&self.document)?;
+        let about = |sample_rate, channels, started_ms| About {
+            version: TAKE_VERSION,
+            document: aim.document.to_string(),
+            path,
+            track: aim.track.get(),
+            track_name,
+            scene: aim.scene.get(),
+            scene_name,
+            sample_rate,
+            channels,
+            started_ms,
+        };
+        let disk = Arc::clone(&self.files);
+        let (taping, scribing) = self.recordings.thread(reel, (takes, disk), aim, about);
+        let refused = match &mut self.recordings.scribe {
+            Some(scribe) => scribe.start(scribing).err(),
+            None => Some(Box::new(scribing)),
+        };
+        if let Some(scribing) = refused {
+            taping.line.cut(TakeEnd::WriteFailed);
+            let _ = self.sound.end_recording(scribing.finish().husk);
+            return Err(Error::NoWorker("the recorder is gone".to_owned()));
+        }
+        self.recordings.last = None;
+        self.recordings.life = Life::Taping(taping);
+        Ok(())
+    }
+
+    /// 録音を終えるよう頼む。もう頼んであっても、同じ。
+    fn stop_recording(&mut self) -> Result<(), Error> {
+        if !matches!(self.recordings.life, Life::Taping(_)) {
+            return Err(Error::NotRecording);
+        }
+        self.recordings.cut_before_it_begins(TakeEnd::Asked);
+        self.sound.stop_recording();
+        Ok(())
+    }
+
+    /// 録音が終わった。録れたものがあれば、クリップにするところへ進む (始めるのは [`App::follow_recording`])。
+    fn recorded(&mut self, recorded: Recorded) -> View {
+        let refusal = self.sound.end_recording(recorded.husk);
+        if let Life::Taping(taping) = &self.recordings.life {
+            if taping.take == recorded.take {
+                let taping = taping.clone();
+                let some = (self.recordings).ended(&taping, recorded.outcome, refusal);
+                self.recordings.life = if some {
+                    Life::Publishing(Publishing { taping, job: None })
+                } else {
+                    Life::Idle
+                };
+                self.sequence = self.sequence.saturating_add(1);
+            }
+        }
+        self.view()
+    }
+
+    /// 進んでいる録音を、いまの文書に合わせる。どの依頼のあとにも呼ぶ。返すのは、録り終えたものの行き先が決まったか。
+    fn follow_recording(&mut self) -> bool {
+        let now = self.document.id();
+        let publishing = match &self.recordings.life {
+            Life::Idle => return false,
+            Life::Taping(taping) => {
+                if self.quitting {
+                    self.cut_recording();
+                } else if taping.aim.document != now {
+                    // 録っていたら、エンジンが、文書の替わったフレームで終える。
+                    (self.recordings).cut_before_it_begins(TakeEnd::DocumentReplaced);
+                }
+                return false;
+            }
+            Life::Publishing(publishing) => publishing.clone(),
+        };
+        let Publishing { taping, job } = publishing;
+        let (take, aim) = (taping.take, taping.aim);
+        if let Some(job) = job {
+            // 仕事がなくなっていれば、終わっている ([`App::finish`] が、行き先を決めた)。
+            if (self.jobs.running.as_ref()).is_some_and(|running| running.id == job) {
+                return false;
+            }
+        }
+        let why = if self.quitting {
+            Some("the app is quitting".to_owned())
+        } else if aim.document != now {
+            Some("another project was opened".to_owned())
+        } else if self.jobs.running.is_some() {
+            // ほかの仕事が終わったら、また来る。
+            return false;
+        } else {
+            let slot = SlotRef {
+                track: aim.track.into(),
+                scene: aim.scene.into(),
+            };
+            match self.put(&take, slot) {
+                Ok(Begun::Started(id)) => {
+                    if let Life::Publishing(publishing) = &mut self.recordings.life {
+                        publishing.job = Some(id);
+                    }
+                    return false;
+                }
+                // [`App::took`] が、行き先を決めた。
+                Ok(Begun::Done(_)) => None,
+                Err(error) => Some(error.to_string()),
+            }
+        };
+        self.sequence = self.sequence.saturating_add(1);
+        match why {
+            Some(why) => self.recordings.kept(&take, &why),
+            None => {
+                self.hold_assets();
+                self.lend_samples();
+                self.sound.publish(&self.document);
+            }
+        }
+        true
+    }
+
+    /// テイク `take` を、`slot` のクリップにする仕事を始める。録り終えたものも、あとから取り戻すものも、ここを通る。
+    fn put(&mut self, take: &str, slot: SlotRef) -> Result<Begun, Error> {
+        let project = self.document.session().project();
+        let aim = project.empty_audio_slot(slot.track, slot.scene)?;
+        project.check_room_for_asset()?;
+        let folder = self.asset_folder()?;
+        let takes = self.takes()?;
+        let stored = takes.read(take)?;
+        let take = take.to_owned();
+        if stored.state == TakeState::Abandoned {
+            return Err(TakeError::Abandoned { name: take }.into());
+        }
+        if stored.frames == 0 {
+            return Err(Error::EmptyTake { take });
+        }
+        let sound = takes.sound(&stored)?;
+        let name = recording::sound_name(&stored.about.track_name);
+        let turn = recording::picked(&stored);
+        let request = Request::TakeRecover {
+            take: take.clone(),
+            slot,
+            expected: aoto_ipc::Expected::NOTHING,
+        };
+        let commit = Commit::Take {
+            take,
+            slot: aim,
+            turn,
+        };
+        let plan = Plan::Take {
+            folder,
+            sound,
+            name,
+        };
+        self.begin(&request, commit, plan)
+    }
+
+    /// テイクを捨てる。
+    fn discard_take(&mut self, take: &str) -> Result<(), Error> {
+        let running = self.jobs.running.as_ref();
+        let moving = running.is_some_and(
+            |running| matches!(&running.commit, Commit::Take { take: it, .. } if it == take),
+        );
+        if moving || self.recordings.is_live(take) {
+            return Err(Error::TakeInUse {
+                take: take.to_owned(),
+            });
+        }
+        self.takes()?.discard(&self.files, take)?;
+        (self.recordings.last).take_if(|last| last.take == take);
+        Ok(())
+    }
+
     /// 仕事の準備が終わった。確定して、結果を覚える。
     fn finish(&mut self, finished: Finished) -> Result<View, Error> {
         let running = self
@@ -1193,11 +1532,32 @@ impl App {
                 Ok(self.passed(&request, None, &work))
             }
             Err(error) => {
+                self.unplaced(name.0, &error);
                 let error = Arc::new(self.applied_but_not_durable(error));
                 self.jobs.remember(name, Err(Arc::clone(&error)));
                 Err(Error::Job(error))
             }
         }
+    }
+
+    /// 仕事 `job` が通らなかった。録り終えたテイクを入れる仕事だったなら、テイクは置き場に残る。
+    fn unplaced(&mut self, job: JobId, error: &Error) {
+        let Life::Publishing(publishing) = &mut self.recordings.life else {
+            return;
+        };
+        if publishing.job != Some(job) {
+            return;
+        }
+        if let Error::Cancelled {
+            why: Stopped::Moved,
+        } = error
+        {
+            // 別の場所に保存しただけ。文書も、スロットも、そのまま: 新しい場所に向けて、やり直す。
+            publishing.job = None;
+            return;
+        }
+        let take = publishing.taping.take.clone();
+        self.recordings.kept(&take, &error.to_string());
     }
 
     /// 進んでいる仕事が、頼まれたときの文書と場所のものでなくなっていたら、やめる。どの依頼のあとにも呼ぶ。
@@ -1213,6 +1573,10 @@ impl App {
             }
             Commit::Import {
                 slot: Some((track, scene)),
+            }
+            | Commit::Take {
+                slot: (track, scene),
+                ..
             } => {
                 let empty = project.empty_audio_slot((*track).into(), (*scene).into());
                 empty.is_err().then_some(Stopped::SlotLost)
@@ -1437,16 +1801,39 @@ impl App {
             Asked::Pressed(request, at) => self.request(request, Some(at)),
             Asked::Finished(finished) => self.finish(*finished),
             Asked::Loaded(loaded) => Ok(self.loaded(loaded)),
+            Asked::Recorded(recorded) => Ok(self.recorded(*recorded)),
         };
         self.stop_if_overtaken();
+        let settled = self.follow_recording();
         self.load_samples();
         done.map(|view| View {
+            // 録り終えたものの行き先が決まったら、この答えにも出す。
+            recording: self.recordings.shown(),
+            take: self.recordings.last.clone(),
+            ..if settled { self.after(view) } else { view }
+        })
+        .map(|view| View {
             // やめたことは、やめさせた依頼の答えにも出る。
             job: view
                 .job
                 .map(|job| self.job().filter(|now| now.id == job.id).unwrap_or(job)),
             ..view
         })
+    }
+
+    /// 答え `view` を、そのあとで変わった文書に合わせる。依頼そのものの結果は、そのまま。
+    fn after(&self, view: View) -> View {
+        View {
+            audio: view.audio,
+            left_behind: view.left_behind,
+            asset_report: view.asset_report,
+            result_of: view.result_of,
+            started: view.started,
+            job: view.job,
+            sample_outline: view.sample_outline,
+            takes: view.takes,
+            ..self.view()
+        }
     }
 
     fn request(&mut self, request: &Request, pressed: Option<u64>) -> Result<View, Error> {
@@ -1663,6 +2050,38 @@ impl App {
                     return Err(self.applied_but_not_durable(error));
                 }
             }
+            Request::RecordStart { slot, expected } => {
+                self.document.expect(*expected)?;
+                self.record(*slot)?;
+            }
+            Request::RecordStop { expected } => {
+                self.document.expect(*expected)?;
+                self.stop_recording()?;
+            }
+            Request::TakeList => {
+                let takes = self.takes()?;
+                let listed = takes.list();
+                let listed = listed.map_err(|error| Error::NoTakes(error.to_string()))?;
+                begun = Begun::Done(AssetWork {
+                    takes: Some(Box::new(self.recordings.listed(listed))),
+                    ..AssetWork::default()
+                });
+            }
+            Request::TakeRecover {
+                take,
+                slot,
+                expected,
+            } => {
+                self.may_begin(*expected)?;
+                if self.recordings.is_live(take) {
+                    return Err(Error::TakeInUse { take: take.clone() });
+                }
+                begun = self.put(take, *slot)?;
+            }
+            Request::TakeDiscard { take, expected } => {
+                self.document.expect(*expected)?;
+                self.discard_take(take)?;
+            }
             // 終えてよいかを決めるだけ。プロセスを終えるのは、通ったのを見たアプリ本体 (窓を持つ側)。
             Request::Quit { discard, expected } => {
                 self.document.expect(*expected)?;
@@ -1704,6 +2123,7 @@ impl App {
             left_behind: work.left_behind.clone(),
             asset_report: work.report.clone(),
             result_of: work.of.clone(),
+            takes: work.takes.clone(),
             ..self.view()
         }
     }
@@ -1729,6 +2149,13 @@ fn without_folder(error: &Error) -> AssetCheck {
         Error::File(FileError::Asset(AssetError::NoFolder)) => AssetCheck::Missing,
         _ => AssetCheck::Unreadable,
     }
+}
+
+/// スロットにあるクリップ。
+fn clip_at(project: &aoto_core::Project, (track, scene): (TrackId, SceneId)) -> Option<ClipId> {
+    let row = project.scenes.iter().position(|row| row.id == scene)?;
+    let track = project.tracks.iter().find(|it| it.id == track)?;
+    Some(track.clips.get(row)?.as_ref()?.id)
 }
 
 /// [`App::asset_folder`]。
@@ -1874,7 +2301,11 @@ fn reaches_the_sound(request: &Request) -> bool {
         | Request::MidiStatus
         | Request::MidiSet { .. }
         | Request::MidiSend { .. }
-        | Request::MidiLearn { .. } => false,
+        | Request::MidiLearn { .. }
+        | Request::RecordStart { .. }
+        | Request::RecordStop { .. }
+        | Request::TakeList
+        | Request::TakeDiscard { .. } => false,
         // 編集・Undo・Redo はプロジェクトを、再生のコマンドは再生の状態を変える。
         // バッチは、中のコマンドがいくつあっても 1 つの依頼なので、渡すのも 1 度。
         // 新規と開く、取り戻すは、別のプロジェクトに替わり、再生が止まり、世代が進む。
@@ -1882,6 +2313,7 @@ fn reaches_the_sound(request: &Request) -> bool {
         | Request::Batch { .. }
         | Request::AssetImport { .. }
         | Request::AssetLocate { .. }
+        | Request::TakeRecover { .. }
         | Request::New { .. }
         | Request::Open { .. }
         | Request::Recover { .. } => true,
@@ -1961,7 +2393,10 @@ impl ProjectFile {
         // 読み込んだ音を持つのも、起動中のアプリだけ。
         if matches!(
             request,
-            Request::AssetUnused | Request::SampleOutline { .. } | Request::JobStatus { .. }
+            Request::AssetUnused
+                | Request::SampleOutline { .. }
+                | Request::JobStatus { .. }
+                | Request::TakeList
         ) {
             return Err(Error::DocumentNeedsApp);
         }

@@ -37,6 +37,7 @@ mod meters;
 mod midi;
 mod playhead;
 mod recorded;
+mod recording;
 mod server;
 #[cfg(feature = "proptest")]
 pub mod strategies;
@@ -55,8 +56,8 @@ use serde::{Deserialize, Serialize};
 pub use audio::{
     AudioChange, AudioDevice, AudioEvent, AudioEventKind, AudioFailure, AudioOutcome, AudioRefusal,
     AudioRefusalReason, AudioReport, AudioRetry, AudioSettings, AudioState, AudioStatus,
-    AudioStream, AudioWarning, BufferChoice, BufferRange, ChannelPair, DeviceChoice, NotAPair,
-    RateChoice,
+    AudioStream, AudioWarning, BufferChoice, BufferRange, ChannelPair, DeviceChoice, InputChange,
+    InputChannels, InputDevice, InputSettings, NotAPair, NotAnInput, RateChoice,
 };
 pub use identity::{
     DocumentId, InstanceId, InvalidDocumentId, InvalidInstanceId, InvalidRequestId, RequestId,
@@ -67,6 +68,10 @@ pub use midi::{
     midi_messages, MidiInputs, MidiPort, MidiPortState, MidiStatus, MAX_MIDI_SEND_BYTES,
 };
 pub use playhead::{Heard, Playhead, PlayheadChange};
+pub use recording::{
+    RecordState, Recording, StoredTake, StoredTakeState, TakeFate, TakeList, TakeResult,
+    UnreadableTake,
+};
 pub use server::{serve, serve_with, Reply, Server};
 
 /// クライアントが、1 度の読み書きを待つ時間。版を交わす 1 行は、全体でこの時間まで。
@@ -306,6 +311,39 @@ pub enum Request {
         #[serde(flatten)]
         expected: Expected,
     },
+    /// 入力の録音を始める ([`View::recording`])。**マイクを開くのは、この依頼だけ** (macOS は、初めてのとき、使ってよいかを尋ねる)。
+    /// 録った音は `slot` にクリップとして入る: 録音待ちにしたオーディオトラックの、空のスロット。
+    ///
+    /// 曲は動かさない。止まっていれば、動き出したフレームから録る。動いていれば、起動と同じ境界から。パンチが入っていれば、その窓だけ。
+    /// 録り終えると、取り込みと同じ仕事になる: アセットとクリップが 1 つの編集で入り、Undo 1 回で両方が戻る (音は置き場に残る)。
+    /// そのときスロットが空でなければ・トラックがなければ・別の文書になっていれば、**何も入れず、テイクを置き場に残す** ([`TakeFate::Kept`])。
+    RecordStart {
+        slot: SlotRef,
+        #[serde(flatten)]
+        expected: Expected,
+    },
+    /// 録音を終える。次の起動の境界 (まだ始まっていなければ、すぐ) で終わり、クリップになる。答えたときには、まだ終わっていない。
+    /// 録音していなければ、断る。
+    RecordStop {
+        #[serde(flatten)]
+        expected: Expected,
+    },
+    /// 置き場にあるテイクを並べる ([`View::takes`])。何も変えない。
+    TakeList,
+    /// テイクを、空いているオーディオトラックのスロットにクリップとして入れる。仕事になる。録音が終わったときと同じ道で、
+    /// 途中で落ちたテイク・スロットが埋まっていたテイク・取り消したテイクも入れられる。
+    TakeRecover {
+        take: String,
+        slot: SlotRef,
+        #[serde(flatten)]
+        expected: Expected,
+    },
+    /// テイクを捨てる。**音がディスクから消え、戻せない** (プロジェクトに入ったクリップの音は、別に写してあるので残る)。
+    TakeDiscard {
+        take: String,
+        #[serde(flatten)]
+        expected: Expected,
+    },
 }
 
 /// 依頼が前提にする、文書とその revision。どちらも、見たもの (`show` や前の応答の `document` / `revision`) を
@@ -450,6 +488,7 @@ impl Request {
             | Self::AudioStatus
             | Self::AudioDevices
             | Self::Meters
+            | Self::TakeList
             | Self::MidiStatus => RequestClass::Read,
             Self::AssetVerify | Self::AssetUnused => RequestClass::Check,
             Self::AudioSet { .. }
@@ -472,6 +511,10 @@ impl Request {
             | Self::AssetPurge { .. }
             | Self::AssetRestore { .. }
             | Self::JobCancel { .. }
+            | Self::RecordStart { .. }
+            | Self::RecordStop { .. }
+            | Self::TakeRecover { .. }
+            | Self::TakeDiscard { .. }
             | Self::Quit { .. } => RequestClass::Document,
         }
     }
@@ -619,7 +662,7 @@ pub struct Answer {
 }
 
 /// 応答と CLI の出力のうち、音声ファイルのこと。
-#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 pub struct AssetAnswer {
     /// 使っている音声ファイルの状態。`project` の `assets` と同じ順: `state` が `ok` / `missing` / `changed` / `unreadable`。
     /// いつも、いま見たもの: あるかと長さだけ (`checked` が `length`)。中身まで読んだ結果 (`asset-verify`) は
@@ -647,6 +690,15 @@ pub struct AssetAnswer {
     /// 終わった仕事の結果なら、それがどの文書の、どの状態のものか ([`View::result_of`])。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub result_of: Option<Box<ResultOf>>,
+    /// 進んでいる録音 ([`View::recording`])。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub recording: Option<Recording>,
+    /// 最後に終わった録音の結果 ([`View::take`])。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub take: Option<Box<TakeResult>>,
+    /// `take-list` の答え ([`View::takes`])。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub takes: Option<Box<TakeList>>,
 }
 
 impl Answer {
@@ -679,6 +731,9 @@ impl From<&View> for AssetAnswer {
             left_behind: view.left_behind.clone(),
             asset_report: view.asset_report.clone(),
             result_of: view.result_of.clone(),
+            recording: view.recording.clone(),
+            take: view.take.clone(),
+            takes: view.takes.clone(),
         }
     }
 }
@@ -1500,6 +1555,18 @@ pub struct View {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
     pub started: Option<JobId>,
+    /// 進んでいる録音。どの答えにも出る。なければ、項目ごと出ない。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub recording: Option<Recording>,
+    /// このアプリで最後に終わった録音の結果。次の録音を始めるまで、どの答えにも出る。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub take: Option<Box<TakeResult>>,
+    /// `take_list` の答え。ほかの依頼への答えには無い。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub takes: Option<Box<TakeList>>,
 }
 
 /// アセット 1 つの、ディスクでの状態。

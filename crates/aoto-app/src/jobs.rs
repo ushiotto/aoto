@@ -44,9 +44,10 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
-use aoto_core::{AssetId, AssetSource, Revision, SceneId, TrackId};
+use aoto_core::{AssetId, AssetSource, Revision, SceneId, TakeTurn, TrackId};
 use aoto_file::assets::{self, Located, Ready, Restorable, Survey, Task};
 use aoto_file::recovery::Recovered;
+use aoto_file::takes::Sound;
 use aoto_file::{
     AssetCheck, AssetFolder, Belief, FileError, Files, Held, Identity, Progress, Target, LOCK_WAIT,
 };
@@ -128,6 +129,12 @@ pub(crate) enum Plan {
     Restore {
         folder: AssetFolder,
         batch: Option<String>,
+    },
+    /// テイクの音を取り込む。`name` は、参照に書く名前。
+    Take {
+        folder: AssetFolder,
+        sound: Sound,
+        name: String,
     },
 }
 
@@ -242,6 +249,15 @@ impl Plan {
                 let survey = assets::prepare_survey(task, &folder, &keep, purging)?;
                 Prepared::Survey(survey)
             }
+            Self::Take {
+                folder,
+                sound,
+                name,
+            } => {
+                let (source, ready) =
+                    assets::prepare_take(task, &folder, Held::default(), sound, &name)?;
+                Prepared::Import(source, ready)
+            }
             Self::Restore { folder, batch } => {
                 let found =
                     assets::prepare_restore(task, &folder, Held::default(), batch.as_deref())?;
@@ -256,6 +272,13 @@ pub(crate) enum Commit {
     Import {
         /// クリップを置くスロット。
         slot: Option<(TrackId, SceneId)>,
+    },
+    Take {
+        take: String,
+        /// クリップを置くスロット。
+        slot: (TrackId, SceneId),
+        /// クリップにする周。テイクの全部なら `None`。
+        turn: Option<TakeTurn>,
     },
     Locate {
         asset: AssetId,
@@ -283,6 +306,7 @@ impl Commit {
     fn kind(&self) -> JobKind {
         match self {
             Self::Import { .. } => JobKind::Import,
+            Self::Take { .. } => JobKind::Take,
             Self::Locate { .. } => JobKind::Locate,
             Self::Collect { .. } => JobKind::Collect,
             Self::Verify => JobKind::Verify,
@@ -308,7 +332,7 @@ pub enum Stopped {
     Edited,
     #[error("the asset it was for was removed or replaced")]
     Retargeted,
-    #[error("the slot it was for is no longer an empty slot, so nothing was imported")]
+    #[error("the slot it was for is no longer an empty slot, so nothing was put into it")]
     SlotLost,
     #[error("the app is quitting")]
     Quitting,
