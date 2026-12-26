@@ -170,3 +170,25 @@ fn a_file_with_an_impossible_master_is_refused() {
     let gone = edited(&text, &at(""), |all| *all = json!([]));
     assert_ne!(refusal(&gone), "");
 }
+
+/// 版 16 と書いたファイルの Redo に、`"master"` を別の綴りで隠しても、開かない。
+#[test]
+fn a_change_of_the_master_cannot_hide_behind_another_spelling() {
+    let mut session = Session::default();
+    let limiter = Command::DeviceInsert {
+        track: Host::Master,
+        position: 1,
+        kind: DeviceKind::Limiter,
+    };
+    session.dispatch(&limiter).expect("insert");
+    session.dispatch(&Command::Undo).expect("undo");
+    let text = encode(&session).expect("encode");
+    let old = edited(&text, "/version", |version| *version = json!(16));
+    let old = edited(&old, MASTER, |master| {
+        master.as_object_mut().expect("object").remove("devices");
+    });
+    assert!(refusal(&old).contains("on the master"));
+    let at = "/payload/history/redo/0/changes/0/track";
+    let hidden = edited(&old, at, |track| *track = json!({"master": null}));
+    assert!(decode(&hidden).is_err());
+}

@@ -343,20 +343,31 @@ pub enum Host<T> {
     expecting = "a 1-based number, {\"id\": <n>} to select by id, or \"master\""
 )]
 enum HostForm<T> {
+    /// `"master"`。ほかの綴り (`{"master": null}`) は受け取らない。
     Master(MasterWord),
     Track(T),
 }
 
 #[derive(Deserialize)]
-#[serde(rename_all = "snake_case")]
-enum MasterWord {
-    Master,
+#[serde(try_from = "String")]
+struct MasterWord;
+
+impl TryFrom<String> for MasterWord {
+    type Error = &'static str;
+
+    fn try_from(word: String) -> Result<Self, Self::Error> {
+        if word == "master" {
+            Ok(Self)
+        } else {
+            Err("expected \"master\"")
+        }
+    }
 }
 
 impl<'de, T: Deserialize<'de>> Deserialize<'de> for Host<T> {
     fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         Ok(match HostForm::deserialize(deserializer)? {
-            HostForm::Master(MasterWord::Master) => Self::Master,
+            HostForm::Master(MasterWord) => Self::Master,
             HostForm::Track(track) => Self::Track(track),
         })
     }

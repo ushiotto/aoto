@@ -232,6 +232,10 @@ fn the_master_is_written_as_a_word_and_tracks_as_before() {
         let json = format!(r#"{{"type":"device_remove","track":"{wrong}","device":1}}"#);
         assert!(serde_json::from_str::<Command>(&json).is_err(), "{wrong}");
     }
+    // 綴りは 1 つだけ。
+    for other in [r#"{"master":null}"#, r#"["master"]"#, r#""Master""#, "null"] {
+        assert!(serde_json::from_str::<HostRef>(other).is_err(), "{other}");
+    }
     // マスターを指せるのは、デバイスのコマンドだけ。
     let mute = r#"{"type":"track_set_mute","track":"master","muted":true}"#;
     assert!(serde_json::from_str::<Command>(mute).is_err());
