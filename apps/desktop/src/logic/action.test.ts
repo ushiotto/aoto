@@ -20,6 +20,8 @@ test("a fixed command is itself, an intent is resolved against the project it is
   expect(commandsOf(faster, project({ tempo: 121 }))).toEqual([{ type: "tempo_set", bpm: 122 }]);
   expect(commandsOf(gone, project())).toEqual([]);
   expect(commandsOf({ together: [undo, undo] }, project())).toEqual([undo, undo]);
+  expect(commandsOf({ alone: undo }, project())).toEqual([undo]);
+  expect(commandsOf({ alone: faster }, project({ tempo: 120 }))).toEqual([{ type: "tempo_set", bpm: 121 }]);
 });
 
 test("the screen can only address things by id: a number does not type-check", () => {

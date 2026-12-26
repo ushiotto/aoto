@@ -1,8 +1,10 @@
 // キーの無い操作のうち、録音 (src/logic/keyless.ts の続き)。
-import { button, pointer, request, screenOnly, TAB_THEN_CHOOSE, TAB_THEN_ENTER } from "./keyPress";
+import { button, pointer, request, screenOnly, TAB_THEN_ENTER } from "./keyPress";
 import { togglePunch } from "./transport";
 
 const IN_PUNCH_PANEL = `「パンチの範囲」を開き、${TAB_THEN_ENTER}`;
+
+const TAB_THEN_CHOOSE = "Tab で欄へ移り、上下の矢印";
 
 export const RECORDING = [
   request(

@@ -2,7 +2,7 @@
 import { join } from "node:path";
 import { expect, test, type Page } from "@playwright/test";
 import { requestToCli, toCli } from "../src/logic/cli";
-import { DOCUMENT, open, takeReceived } from "./app";
+import { DOCUMENT, open, showLane, takeReceived } from "./app";
 import { listControls } from "./controls";
 import { DESIGN_MESSAGE, designProblems, hiddenParts, ROOM_MESSAGE } from "./designGuard";
 import { unmapped } from "./featureMap";
@@ -138,6 +138,7 @@ for (const shot of SHOTS) {
       const asked = (await takeReceived(page)).filter(({ op }) => op !== "audio_status");
       expect(asked).toHaveLength(DIALOG_SCRIPTS[shot.dialogs.script].steps.length - (left ?? 0));
     }
+    if (shot.lane) await showLane(page, shot.lane);
     if (shot.saveAs) {
       await page.getByRole("button", { name: "Save As", exact: true }).click();
       // 保存先は場所を書いて送り、見ていた文書と revision を添える (この状態では、まだ何も編集していない)。

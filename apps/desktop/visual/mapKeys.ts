@@ -35,19 +35,21 @@ const FOCUS: Readonly<Record<Area, { selector: string; gesture: string }>> = {
   roll: { selector: ".roll-grid .note", gesture: "ノートにフォーカスを置いて押す" },
   chain: { selector: ".device.open [role=slider]", gesture: "つまみにフォーカスを置いて押す" },
   clip: { selector: ".clip-sound [role=slider]", gesture: "ハンドルにフォーカスを置いて押す" },
+  lane: { selector: ".lane-plot", gesture: "エンベロープの点を選んで押す" },
   dialog: { selector: "[role=alertdialog]", gesture: "ダイアログの中で押す" },
 };
 
 /**
  * キーの操作。キーの登録簿 (src/logic/keymap.ts) から作る: ここに、キーを 1 つも書かない。
- * デバイスチェーンの欄の中だけのキー (`chain`) は、欄を開いて調べる (visual/mapChain.ts)。
+ * デバイスチェーンの欄の中だけのキー (`chain`) と、エンベロープの欄の中だけのキー (`lane`) は、欄を開いて調べる
+ * (visual/mapChain.ts、visual/mapLane.ts)。
  * ダイアログの中だけのキーと、窓を閉じるキー (終える依頼が通ると、画面はそこで終わる) は、{@link overlaySurveys} が見る。
  */
-export function keyRows(where: "chain" | "elsewhere"): (Control & Gesture)[] {
+export function keyRows(where: "chain" | "lane" | "elsewhere"): (Control & Gesture)[] {
   return OPERATIONS.filter((operation) => operation.chords.length > 0 && operation.id !== "close").flatMap(
     (operation) => {
       const area = operation.areas.find((candidate) => candidate !== "dialog");
-      if (area === undefined || (area === "chain") !== (where === "chain")) return [];
+      if (area === undefined || (area === "chain" || area === "lane" ? area : "elsewhere") !== where) return [];
       const { selector, gesture } = FOCUS[area];
       const first = FIRST[operation.id];
       return [

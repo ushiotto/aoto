@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import { useDriven } from "../hooks/useDriven";
 import type { OperationId } from "../logic/keymap";
 import { mappable, type ScreenTarget } from "../logic/mapTargets";
 import type { Direction } from "../logic/trackCommands";
@@ -19,6 +20,7 @@ interface Props {
 
 /** − 値 ＋ で動かす項目。 */
 export function Stepper({ operation, name, label, value, hot = false, map, onStep }: Props) {
+  const driven = useDriven(map);
   return (
     <div className="param" {...mappable(map)}>
       {typeof name === "string" ? <span className="dim">{name}</span> : name}
@@ -31,7 +33,9 @@ export function Stepper({ operation, name, label, value, hot = false, map, onSte
       >
         −
       </OpButton>
-      <strong className={hot ? "hot" : undefined}>{value}</strong>
+      <strong className={driven.classOf(hot ? "hot" : "")} title={driven.note} aria-description={driven.note}>
+        {value}
+      </strong>
       <OpButton
         operation={operation}
         aria-label={`${label}を上げる`}

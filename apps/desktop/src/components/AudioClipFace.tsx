@@ -1,13 +1,17 @@
 import { clipSoundOf, clipSoundText, toggleClipLoop } from "../logic/clips";
 import { keyArea } from "../logic/keyFocus";
+import { laneOf, type LanePick } from "../logic/lane";
 import { ClipBar } from "./ClipBar";
 import { ClipSound, type ClipSoundProps } from "./ClipSound";
+import { EnvelopeLane } from "./EnvelopeLane";
+import { EnvelopePick } from "./EnvelopePick";
 import { OpButton } from "./OpButton";
 
 /** 開いているオーディオクリップ: 起動の設定とループの入り切りの帯、その下に音の状態・波形・つまみ。 */
-export function AudioClipFace(props: ClipSoundProps) {
+export function AudioClipFace({ lanes, ...props }: ClipSoundProps & { lanes: LanePick }) {
   const { view, track, clip, run } = props;
   const { looping } = clip.audio;
+  const lane = laneOf(view.project, track, clip, lanes.shown);
   return (
     <section className="roll" tabIndex={-1} aria-label={`${track.name} ${clip.name} の音`} {...keyArea("clip")}>
       <ClipBar
@@ -17,6 +21,7 @@ export function AudioClipFace(props: ClipSoundProps) {
         info={clipSoundText(view.project, clip)}
         run={run}
       >
+        <EnvelopePick view={view} track={track} clip={clip} shown={lane?.key ?? null} show={lanes.show} />
         <OpButton
           operation="clip_loop"
           className={looping ? "on" : undefined}
@@ -29,6 +34,7 @@ export function AudioClipFace(props: ClipSoundProps) {
           ループ
         </OpButton>
       </ClipBar>
+      {lane && <EnvelopeLane key={lane.key} view={view} track={track} clip={clip} lane={lane} run={run} />}
       <ClipSound {...props} />
     </section>
   );

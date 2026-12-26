@@ -1,0 +1,80 @@
+// エンベロープの点の指し方。点に ID はないので番号で指すしかないが、番号だけでは何のことか決まらない: 並びが替われば、別の点を指す。
+// だから、番号は、見ていた並びと一緒にしか持てない ({@link PickedPoints})。点を動かす・消す Command は、これからしか作れない。
+import type { Project } from "../types";
+import { laneNow, type Lane } from "./lane";
+import { samePoints, shownCount, type Points, type PointSpan } from "./lanePoints";
+
+/**
+ * 選んでいるあいだに、自分の操作が並びを変えてきた跡。どの姿でも、同じ番号は同じ点を指す (点は隣を越えず、増えも減りもしない)。
+ * ここにない並びは、ほかのだれかが作ったもの: 点の数が同じでも、番号は別の点を指す。
+ */
+export interface Trail {
+  /** 見ていた並びか、そこから自分の操作だけで行ける並びか。 */
+  knows: (points: Points) => boolean;
+  /** 自分の操作が、これから並びを `points` にする。 */
+  add: (points: Points) => void;
+}
+/** 覚えておく姿の数。古いものは忘れる (そこまで Undo で戻ると、選んでいないことになる)。 */
+const REMEMBERED = 128;
+
+export function trailFrom(points: Points): Trail {
+  const seen: Points[] = [points];
+  // 同じ表示を何度も描くので、1 度くらべた並びは覚える。
+  const known = new WeakSet<Points>([points]);
+  return {
+    knows(now) {
+      if (known.has(now)) return true;
+      if (!seen.some((one) => samePoints(one, now))) return false;
+      known.add(now);
+      return true;
+    },
+    add(next) {
+      if (seen.some((one) => samePoints(one, next))) return;
+      seen.push(next);
+      if (seen.length > REMEMBERED) seen.shift();
+    },
+  };
+}
+
+/** 点のある並びと、その中の続いた点。{@link PickedPoints.in} でしか作れない: 番号だけからも、ほかのものの番号を書き換えても、型が通らない。 */
+export class PickedPoints implements PointSpan {
+  /** 番号が指すレーン。その `points` の中の番号。 */
+  readonly lane: Lane;
+  readonly first: number;
+  readonly last: number;
+  /** どの選択か。替わったら、Undo の段も分かれる (src/logic/action.ts の `Steps`)。 */
+  readonly within: object;
+  readonly #trail: Trail;
+
+  private constructor(lane: Lane, { first, last }: PointSpan, trail: Trail, within: object) {
+    this.lane = lane;
+    this.first = first;
+    this.last = last;
+    this.within = within;
+    this.#trail = trail;
+  }
+
+  /** `lane` の点 `span`。並びが、見ていたものでも自分が変えたものでもなければ・点がクリップの中になければ、null。 */
+  static in(lane: Lane, span: PointSpan, trail: Trail, within: object): PickedPoints | null {
+    const { first, last } = span;
+    const there = first >= 0 && first <= last && last < shownCount(lane.points, lane.length);
+    return there && trail.knows(lane.points) ? new PickedPoints(lane, span, trail, within) : null;
+  }
+
+  /** いまのレーンでの、同じ点。クリップ・先・長さが違う、並びがほかのだれかに変えられたなら null。 */
+  now(lane: Lane | null): PickedPoints | null {
+    const { key, at, length } = this.lane;
+    if (lane === null || lane.key !== key || lane.at.clip !== at.clip || lane.length !== length) return null;
+    return PickedPoints.in(lane, this, this.#trail, this.within);
+  }
+
+  /** いまの中身での、同じ点。 */
+  of(project: Project): PickedPoints | null {
+    return this.now(laneNow(project, this.lane));
+  }
+
+  /** 自分の操作が、これから並びを `points` にする (点は、同じ順のまま)。 */
+  becomes(points: Points): void {
+    this.#trail.add(points);
+  }
+}

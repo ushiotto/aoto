@@ -82,12 +82,15 @@ export type ClipPlace = keyof typeof CLIP_PLACES;
 export type ClipKnob = keyof typeof CLIP_VALUES | ClipPlace;
 /** つまみで動かせる値: デバイスのパラメータと、センドの量と、オーディオクリップの値。 */
 export type KnobParam = ParamId | "level_db" | ClipKnob;
+/** 目盛りのある値: つまみの値と、ストリップのパン (帯の −/＋ とエンベロープで動く。つまみは、まだ無い)。 */
+export type Gauged = KnobParam | "pan";
 
 export const isClipValue = (name: string): name is keyof typeof CLIP_VALUES => Object.hasOwn(CLIP_VALUES, name);
 export const isClipPlace = (name: string): name is ClipPlace => Object.hasOwn(CLIP_PLACES, name);
 export const isClipKnob = (name: string): name is ClipKnob => isClipValue(name) || isClipPlace(name);
 /** デバイスのパラメータか。 */
-export const isDeviceParam = (param: KnobParam): param is ParamId => param !== "level_db" && !isClipKnob(param);
+export const isDeviceParam = (param: Gauged): param is ParamId =>
+  param !== "level_db" && param !== "pan" && !isClipKnob(param);
 /** オーディオクリップの欄に並べるつまみと、その短い名前。 */
 export const CLIP_DIALS = Object.keys(CLIP_VALUES)
   .filter((name) => isClipValue(name))
@@ -99,16 +102,17 @@ export const CLIP_KNOBS: readonly ClipKnob[] = [
 ];
 
 /** つまみの単位・目盛り・既定値。センドの量は、ストリップの音量と同じ (Rust の `Command::SendSet`)。 */
-export function gaugeOf(param: KnobParam): Pick<ParamDescriptor, "unit" | "scaling" | "default"> {
+export function gaugeOf(param: Gauged): Pick<ParamDescriptor, "unit" | "scaling" | "default"> {
+  if (param === "pan") return MIX_PARAMETERS.pan;
   if (param === "level_db") return MIX_PARAMETERS.volume_db;
   if (isClipPlace(param)) return { unit: "none", scaling: "linear", default: CLIP_PLACES[param] };
   return isClipValue(param) ? CLIP_PARAMETERS[CLIP_VALUES[param]] : descriptor(param);
 }
 
 /** 数のパラメータの範囲 (選択肢のパラメータなら null)。 */
-export function numberRange(param: KnobParam): { min: number; max: number; off: number | null } | null {
-  if (param === "level_db") {
-    const { min, max } = MIX_PARAMETERS.volume_db;
+export function numberRange(param: Gauged): { min: number; max: number; off: number | null } | null {
+  if (param === "level_db" || param === "pan") {
+    const { min, max } = MIX_PARAMETERS[param === "pan" ? param : "volume_db"];
     return { min, max, off: null };
   }
   if (isClipPlace(param)) return { min: 0, max: 1, off: null };
@@ -121,7 +125,7 @@ export function numberRange(param: KnobParam): { min: number; max: number; off: 
 }
 
 /** `value` を、パラメータの範囲に収める。オフの値 (範囲の外にある 0 など) は、そのまま。 */
-export function clamp(param: KnobParam, value: number): number {
+export function clamp(param: Gauged, value: number): number {
   const range = numberRange(param);
   if (range === null || value === range.off) return value;
   return Math.max(range.min, Math.min(range.max, value));
