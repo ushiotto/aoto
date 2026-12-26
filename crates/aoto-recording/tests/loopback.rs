@@ -436,12 +436,15 @@ fn a_large_negative_offset_finds_the_sound_that_already_passed() {
         offset: -38_400,
         ..World::default()
     };
-    let mut script = punch(3.0, 5.0).to_vec();
+    let mut script = punch(3.0, 9.0).to_vec();
     script.extend(simple(100.0));
-    let run = run(&world, &script, 6.0);
+    let run = run(&world, &script, 8.0);
     // 頭は、3 拍 (72,000 フレーム) の 0.8 秒前。
     assert_runs_from(run.samples(), 24_000 + 72_000 - 38_400);
-    assert_eq!((run.taken().frames, run.samples().len()), (48_000, 48_000));
+    assert_eq!(
+        (run.taken().frames, run.samples().len()),
+        (144_000, 144_000)
+    );
     assert_eq!(run.taken().gaps, []);
 }
 

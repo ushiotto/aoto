@@ -167,8 +167,8 @@ impl Recorder {
         if applied.starts < order.starts {
             return;
         }
-        // 折り返したフレームの頭の拍は範囲の頭より前にありうるので、範囲の頭として扱う。
-        let position = at.wrapped.map_or(at.position, BeatRange::start);
+        // 折り返したフレームの頭は、ちょうど範囲の頭 (`Timeline::wrap`)。
+        let position = at.position;
         let mut edge = RecordEdge {
             frame: at.frame,
             latency: at.latency,
