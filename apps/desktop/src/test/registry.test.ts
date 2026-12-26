@@ -7,7 +7,7 @@ import { expect, test } from "vitest";
 import { cliOnly } from "../cliOnly";
 import { registeredCommands, registeredFileActions, registryProblems } from "../logic/keyGuard";
 import { OPERATIONS } from "../logic/keymap";
-import { FILE_ACTIONS } from "../logic/session";
+import { FILE_ACTIONS } from "../logic/fileRequests";
 import { commandBuilders, commandVariants, guiSources, isCalled } from "./sources";
 
 const sources = guiSources().filter(({ path }) => path !== "cliOnly.ts");
@@ -52,6 +52,6 @@ test("every Command in the registry is one the screen really sends", () => {
 test("every file action the screen offers is in the registry, and nothing else", () => {
   expect(
     new Set(registeredFileActions()),
-    "src/logic/session.ts の FILE_ACTIONS と、src/logic/keymap.ts の `file(...)` の行を、同じにしてください。",
+    "src/logic/fileRequests.ts の FILE_ACTIONS と、src/logic/keymap.ts の `file(...)` の行を、同じにしてください。",
   ).toEqual(new Set(FILE_ACTIONS));
 });

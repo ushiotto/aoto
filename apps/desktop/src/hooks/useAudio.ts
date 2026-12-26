@@ -14,7 +14,8 @@ import {
 } from "../logic/audio";
 import { refusalText } from "../logic/refusal";
 import type { AudioNotice } from "../logic/session";
-import type { AudioStatus, Request, View } from "../types";
+import type { OutsideRequest } from "../logic/request";
+import type { AudioStatus, View } from "../types";
 import { useAudioSync } from "./useAudioSync";
 import type { SendAside } from "./useMidi";
 
@@ -100,7 +101,7 @@ export function useAudio({ send, notice, preferences, audio }: Wiring): Audio {
   });
 
   const request = useCallback(
-    (build: (answered: View | null) => Request | null) => {
+    (build: (answered: View | null) => OutsideRequest | null) => {
       const perform = async () => {
         const delivery = await send(build);
         if (!delivery.sent) return;

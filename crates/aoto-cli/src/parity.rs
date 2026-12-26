@@ -157,6 +157,7 @@ fn arguments(request: &Request) -> Vec<String> {
         }
         Request::AssetVerify => words(&["asset-verify"]),
         Request::AssetUnused => words(&["asset-unused"]),
+        Request::SampleOutline { asset } => words(&["sample-outline", &asset.to_string()]),
         Request::AssetPurge { expected } => with(expected, &None, words(&["asset-purge"])),
         Request::AssetRestore { folder, expected } => {
             let words = ["asset-restore"].into_iter().chain(folder.as_deref());
@@ -715,6 +716,7 @@ impl Side {
             | Request::JobCancel { .. }
             | Request::AssetVerify
             | Request::AssetUnused
+            | Request::SampleOutline { .. }
             | Request::AssetPurge { .. }
             | Request::AssetRestore { .. }
             | Request::Dispatch { .. }
@@ -1167,7 +1169,12 @@ impl Rig {
             RequestClass::Read | RequestClass::Settings if is_audio => {}
             // どれが使われていないかは、起動中のアプリの、保存していない作業を見ないと決まらない。
             RequestClass::Read | RequestClass::Check
-                if matches!(request, Request::AssetUnused | Request::JobStatus { .. }) =>
+                if matches!(
+                    request,
+                    Request::AssetUnused
+                        | Request::SampleOutline { .. }
+                        | Request::JobStatus { .. }
+                ) =>
             {
                 let error = from_file
                     .as_ref()
@@ -1244,6 +1251,7 @@ impl Rig {
             | Request::JobCancel { .. }
             | Request::AssetVerify
             | Request::AssetUnused
+            | Request::SampleOutline { .. }
             | Request::AssetPurge { .. }
             | Request::AssetRestore { .. }
             | Request::Dispatch { .. }
@@ -1295,6 +1303,7 @@ fn variant(request: &Request) -> String {
         Request::JobCancel { .. } => "job-cancel".to_owned(),
         Request::AssetVerify => "asset-verify".to_owned(),
         Request::AssetUnused => "asset-unused".to_owned(),
+        Request::SampleOutline { .. } => "sample-outline".to_owned(),
         Request::AssetPurge { .. } => "asset-purge".to_owned(),
         Request::AssetRestore { .. } => "asset-restore".to_owned(),
         Request::AssetCollect { .. } => "asset-collect".to_owned(),
@@ -1454,6 +1463,8 @@ fn table() -> Vec<(Request, bool)> {
         (locate(2, HAT, true), false),
         (Request::AssetVerify, true),
         (Request::AssetUnused, true),
+        // この側は、音を読み込まない (読み込んだ音の絵は `the_outline_of_a_loaded_sound_is_printed`)。
+        (Request::SampleOutline { asset: 1.into() }, false),
         // 仕事は、始めたコマンドが終わりまで待つ。だから、次のコマンドのときには、進んでいるものはない。
         (Request::JobCancel { job: None }, false),
         (Request::JobStatus { job: some_job() }, false),
@@ -1957,6 +1968,7 @@ fn expecting(mut request: Request, expected: Expected) -> Request {
         | Request::JobCancel { .. }
         | Request::AssetVerify
         | Request::AssetUnused
+        | Request::SampleOutline { .. }
         | Request::AudioStatus
         | Request::AudioDevices
         | Request::Meters
@@ -2028,6 +2040,8 @@ fn every_variant_runs_at_least_once_from_the_cli_with_the_same_bytes_on_disk() {
         .filter(|name| name != "render")
         // 通るのは仕事が進んでいるあいだだけ: `a_job_can_be_seen_and_cancelled_from_another_command`。
         .filter(|name| !name.starts_with("job-"))
+        // 音を読み込んだアプリにだけある: `the_outline_of_a_loaded_sound_is_printed`。
+        .filter(|name| name != "sample-outline")
         .chain(["save <path>", "quit --discard", "asset-locate --replace"].map(str::to_owned))
         .collect();
     let missing: Vec<&String> = every.difference(&passed).collect();
@@ -2777,4 +2791,44 @@ fn a_job_can_be_seen_and_cancelled_from_another_command() {
     let shown = run(&["job-status", &job]).expect("status");
     assert_eq!(shown["assets"], imported["assets"]);
     assert_eq!(shown["revision"], imported["revision"]);
+}
+
+/// 読み込みを、進める側に渡す。
+struct Loads(std::sync::mpsc::Sender<aoto_app::Load>);
+
+impl aoto_app::SampleLoader for Loads {
+    fn load(&mut self, load: aoto_app::Load) -> Result<(), String> {
+        self.0.send(load).map_err(|error| error.to_string())
+    }
+}
+
+#[test]
+fn the_outline_of_a_loaded_sound_is_printed() {
+    let workspace = Workspace::new();
+    let sound = workspace.dir.join(KICK);
+    std::fs::write(&sound, wav(3)).expect("wav");
+    let (asked, loads) = std::sync::mpsc::channel();
+    let app = App::with_recovery(Session::default(), &workspace.dir.join("recovery"), |_| {});
+    let app = app.with_loader(Loads(asked), aoto_app::SAMPLE_BUDGET_BYTES);
+    let live = LiveApp::with_works(workspace.dir.join("app.sock"), app);
+    let run = |arguments: &[&str]| {
+        run_with(&cli(&["--live"], &words(arguments)), &live.socket)
+            .map(|output| serde_json::from_str::<serde_json::Value>(&output).expect("json"))
+            .map_err(|error| super::failure_report(&error).1)
+    };
+    run(&["asset-import", &sound.to_string_lossy()]).expect("import");
+    run(&["track-add", "T"]).expect("track");
+    assert_eq!(run(&["sample-outline", "1"]), Err(super::EXIT_FAILED));
+    run(&["track-set-sample", "1", "1"]).expect("choose");
+    let load = loads.try_recv().expect("a load");
+    live.app().execute(load.run()).expect("loaded");
+    let shown = run(&["sample-outline", "1"]).expect("outline");
+    let outline = &shown["sample_outline"];
+    assert_eq!(
+        outline["points"],
+        serde_json::json!([[0, 0], [0, 0], [0, 0]])
+    );
+    assert_eq!(outline["asset"], shown["assets"][0]["id"]);
+    let without = run(&["show"]).expect("show");
+    assert!(without["sample_outline"].is_null(), "{without}");
 }

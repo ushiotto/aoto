@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useEffectEvent, useState } from "react";
 import { confirmDiscard, onCloseRequested, pickFileToOpen, pickFileToSave } from "../api";
-import { createCloser, type Closer } from "../logic/close";
+import { createCloser, type CloseDeps, type Closer } from "../logic/close";
 import { createConflicts, type Conflicts } from "../logic/conflict";
 
 /** ファイルの操作。 */
@@ -19,9 +19,9 @@ export interface FileActions {
 }
 import type { Dialogs } from "../logic/dialogs";
 import type { Recoveries } from "../logic/recovery";
-import type { Delivery, Outbox } from "../logic/outbox";
-import { fileRequestFor, type FileAction } from "../logic/session";
-import type { Request, View } from "../types";
+import type { Outbox } from "../logic/outbox";
+import { fileOrder, fileRequestFor, type FileAction } from "../logic/fileRequests";
+import type { View } from "../types";
 import { useRecovery } from "./useRecovery";
 
 /** 画面全体の状態 (src/hooks/useDocumentSession.ts) とのつなぎ。 */
@@ -35,7 +35,7 @@ interface Wiring {
   /** アプリのいまの状態を読む。 */
   read: () => Promise<View | null>;
   /** 文書の依頼を、ほかの操作と同じ列で送り、結果を下の帯に出す。 */
-  send: (seen: View, request: Request) => Promise<Delivery>;
+  send: CloseDeps["send"];
   /** いまの段を、画面の状態に伝える。 */
   show: (change: Partial<Dialogs>) => void;
   /** 依頼を作る途中で失敗した (ファイルを選ぶダイアログが開けない、など)。 */
@@ -115,14 +115,16 @@ export function useFileActions(wiring: Wiring): FileActions {
         // 確かめる (捨ててよいか、どこに保存するか) 直前の状態を読み、その文書と revision を依頼の前提にする。
         const confirmed = await read();
         if (confirmed === null) return;
-        const request = await fileRequestFor(action, confirmed, PROMPTS);
-        if (request !== null) await conflicts.resolve(confirmed, await send(confirmed, request));
+        // 読み直した文書が、押したときに見ていたものとは限らない。尋ねる前に確かめる。
+        const order = await fileOrder(action, view ?? confirmed, confirmed, PROMPTS);
+        if ("why" in order) failed(order.why);
+        else if (order.request !== null) await conflicts.resolve(confirmed, await send(confirmed, order.request));
       };
       perform().catch((error: unknown) => {
         failed(String(error));
       });
     },
-    [closer, conflicts, read, send, failed],
+    [view, closer, conflicts, read, send, failed],
   );
 
   const onRequested = useEffectEvent(() => {

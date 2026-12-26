@@ -28,12 +28,14 @@ export const FILE_EXAMPLES: Request[] = [
   { op: "recover", journal: "9f3c2a1b00e4d571.2" },
   { op: "recover", journal: "9f3c2a1b00e4d571.2", force: true },
   { op: "recovery_discard", journal: "9f3c2a1b00e4d571.2" },
-  // 音声ファイル (CLI だけ)。
+  // 音声ファイル。
   { op: "asset_import", path: "/tmp/my kick.wav", ...SEEN },
   { op: "asset_locate", asset: 1, path: "/tmp/-kick.wav" },
   { op: "asset_locate", asset: { id: 40 }, path: "/tmp/kick.wav", replace: true, ...SEEN },
   { op: "asset_verify" },
   { op: "asset_unused" },
+  { op: "sample_outline", asset: 2 },
+  { op: "sample_outline", asset: { id: 40 } },
   // 仕事 (音声ファイルの取り込みなど) の様子と、やめること。
   { op: "job_status", job: "9f3c2a1b00e4d571.2" },
   { op: "job_cancel" },

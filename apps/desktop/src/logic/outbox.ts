@@ -1,6 +1,7 @@
 // 画面からの依頼を、1 つずつ順に送る列。React にも Tauri にも時計にも依存しない (送り方と待ち方は引数で受け取る)。
 import type { Request, View } from "../types";
 import { reloadsAfter, type Outcome } from "./refusal";
+import type { OutsideRequest } from "./request";
 import { isNewer } from "./viewOrder";
 
 /** 答えを待ちはじめてから、下の帯に「応答待ち」と出すまで (ミリ秒)。 */
@@ -76,7 +77,7 @@ export interface Outbox {
    * `build` は、送る直前に依頼を作る。受け取るのは、最後に通った文書の外の依頼の答え (まだ無ければ null):
    * 続けて選んだ設定は、前の依頼が通ったあとの設定から作る。送るものが無ければ null。
    */
-  aside: (build: (answered: View | null) => Request | null) => Promise<Delivery>;
+  aside: (build: (answered: View | null) => OutsideRequest | null) => Promise<Delivery>;
   /** いま列にある依頼の数 (窓を閉じる前に、待つものがあるかを見る)。 */
   pending: () => Pending;
   /**

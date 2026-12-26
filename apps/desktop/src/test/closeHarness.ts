@@ -3,6 +3,7 @@ import { vi } from "vitest";
 import { createCloser, type CloseState } from "../logic/close";
 import type { Delivery, Pending, Tally } from "../logic/outbox";
 import type { Outcome } from "../logic/refusal";
+import type { DocumentRequest } from "../logic/request";
 import type { FailureKind, Request, View } from "../types";
 
 export const refused = (kind: FailureKind, message: string): Outcome => ({
@@ -45,7 +46,7 @@ export function closeScene(current: View) {
   const gate: { open: Promise<void> } = { open: Promise.resolve() };
   /** 依頼への答え。決めていなければ、通る (保存は、未保存のしるしを消す)。 */
   const answers: Outcome[] = [];
-  const saveRequest = vi.fn<(seen: View) => Promise<Request | null>>((seen) =>
+  const saveRequest = vi.fn<(seen: View) => Promise<DocumentRequest | null>>((seen) =>
     Promise.resolve({ op: "save", path: null, expected_document: seen.document, expected_revision: seen.revision }),
   );
   /** 保存の競合を選んでもらった結果 (保存できたら、そのあとの表示)。決めていなければ、保存しなかった。 */
@@ -73,6 +74,7 @@ export function closeScene(current: View) {
       return app.answering ? Promise.resolve(app.view) : new Promise(() => {});
     },
     send: (seen, request): Promise<Delivery> => {
+      if (request === null) return Promise.resolve({ sent: false });
       sent.push(request);
       const outcome = answers.shift() ?? passed(seen, request);
       app.view = outcome.ok ? outcome.view : app.view;

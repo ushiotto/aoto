@@ -43,7 +43,9 @@ function accept(current: Stage, change: Partial<View>): Promise<Outcome> {
 type AudioRequest = Extract<Request, { op: `audio_${string}` | "meters" | "midi_status" | "midi_set" | "midi_send" }>;
 /** 音声のほかで、前提の付かない依頼。送られるのは、文書の台本にあるものだけ。 */
 type JobRequest = Extract<Request, { op: "asset_verify" | "asset_unused" | "job_status" | "job_cancel" }>;
-type DocumentRequest = Exclude<Request, AudioRequest | JobRequest | { op: "show" }>;
+/** 画面が、操作されなくても自分で読むもの。 */
+type OwnRead = Extract<Request, { op: "show" | "sample_outline" }>;
+type DocumentRequest = Exclude<Request, AudioRequest | JobRequest | OwnRead>;
 
 const AUDIO_OPS: ReadonlySet<string> = new Set<AudioRequest["op"]>([
   "audio_status",
@@ -61,7 +63,7 @@ const JOB_OPS: ReadonlySet<string> = new Set<JobRequest["op"]>([
   "job_status",
   "job_cancel",
 ]);
-const isJob = (request: Exclude<Request, { op: "show" }>): request is JobRequest => JOB_OPS.has(request.op);
+const isJob = (request: Exclude<Request, OwnRead>): request is JobRequest => JOB_OPS.has(request.op);
 const isAudio = (request: DocumentRequest | AudioRequest): request is AudioRequest => AUDIO_OPS.has(request.op);
 
 /** 依頼の前提 (見ていた文書と revision) が、いまと同じか。画面からの依頼には、必ず両方が付いている。 */
@@ -98,6 +100,13 @@ function answerAudio(current: Stage, request: AudioRequest): Promise<Outcome> {
   }
   // 設定と開き直しは、通し番号を 1 つ使う。
   return accept(current, {}).then(heard);
+}
+
+/** 波形の絵: 台本にある、読み込んである音のものだけを答える。 */
+function answerOutline({ view, outlines }: Stage, { asset }: Extract<Request, { op: "sample_outline" }>) {
+  const found = outlines.find((outline) => typeof asset !== "number" && outline.asset === asset.id);
+  if (found === undefined) return refuse("rejected", "the sample is not loaded");
+  return Promise.resolve<Outcome>({ ok: true, view: { ...view, sample_outline: found } });
 }
 
 /** 文書の台本に、次の手としてある依頼には、本物のアプリの答えをそのまま返す (同じ依頼は、同じ CLI の行になる)。 */
@@ -178,6 +187,7 @@ const fake: typeof Api = {
   execute(request) {
     const current = stage();
     if (request.op === "show") return Promise.resolve({ ok: true, view: current.view });
+    if (request.op === "sample_outline") return answerOutline(current, request);
     current.received.push(request);
     if (isJob(request)) {
       return (
@@ -193,6 +203,7 @@ const fake: typeof Api = {
 
   pickFileToOpen: () => Promise.resolve("/Users/demo/Music/other.aoto"),
   pickFileToSave: (current) => Promise.resolve(current ?? "/Users/demo/Music/untitled.aoto"),
+  pickAudioFile: () => Promise.resolve("/Users/demo/Music/samples/kick.wav"),
   confirmDiscard: () => Promise.resolve(true),
 };
 
@@ -210,5 +221,6 @@ export const {
   execute,
   pickFileToOpen,
   pickFileToSave,
+  pickAudioFile,
   confirmDiscard,
 } = fake;

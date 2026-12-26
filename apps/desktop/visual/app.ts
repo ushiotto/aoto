@@ -55,6 +55,7 @@ export async function open(
     audioSteps: AUDIO_SCRIPTS[audio].steps,
     steps: script.steps,
     documentSteps: scripted?.steps ?? [],
+    outlines: scripted?.outlines ?? [],
     lenient,
     received: [],
   };

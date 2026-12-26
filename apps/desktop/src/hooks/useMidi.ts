@@ -3,10 +3,11 @@ import { execute, onMidiChanged } from "../api";
 import { MIDI_STATUS, midiSet, newerMidi, type MidiChoice } from "../logic/midi";
 import type { Delivery } from "../logic/outbox";
 import { refusalText } from "../logic/refusal";
-import type { MidiStatus, Request, View } from "../types";
+import type { OutsideRequest } from "../logic/request";
+import type { MidiStatus, View } from "../types";
 
 /** 設定の依頼を、ほかの依頼と同じ列で送る。 */
-export type SendAside = (build: (answered: View | null) => Request | null) => Promise<Delivery>;
+export type SendAside = (build: (answered: View | null) => OutsideRequest | null) => Promise<Delivery>;
 
 export interface Midi {
   /** まだ読めていなければ null。 */

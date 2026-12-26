@@ -3,7 +3,7 @@ import { view } from "../test/fixtures";
 import { outboxApp as app } from "../test/outboxHarness";
 import type { Request, View } from "../types";
 import type { Outcome } from "./refusal";
-import { believedOf, commandsRequest } from "./request";
+import { believedOf, commandsRequest, type OutsideRequest } from "./request";
 
 const DOC = "00000000000000a1.0";
 const NEXT_DOC = "00000000000000a1.1";
@@ -202,7 +202,7 @@ test("a settings request waits its turn, and what was queued behind a reload is 
 test("a settings request is built when it is sent, from the last settings request that went through", async () => {
   const { outbox, answer } = app();
   const built: (View | null)[] = [];
-  const restart = (answered: View | null): Request => {
+  const restart = (answered: View | null): OutsideRequest => {
     built.push(answered);
     return { op: "audio_restart" };
   };

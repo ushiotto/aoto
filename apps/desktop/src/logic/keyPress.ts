@@ -6,7 +6,7 @@ import type { NoteId, Request, View } from "../types";
 import type { Action, ScreenCommand } from "./action";
 import type { KnobParam } from "./chain";
 import type { Owner } from "./knobs";
-import type { FileAction } from "./session";
+import type { FileAction } from "./fileRequests";
 import type { Slot } from "./slots";
 
 /** キーが効く場所。フォーカスのある要素が、どの欄の中にあるかで決まる (src/logic/keyFocus.ts)。 */

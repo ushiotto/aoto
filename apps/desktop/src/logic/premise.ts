@@ -3,10 +3,15 @@
 // 続けて押した操作は、前の自分の依頼が通ったあとの中身へ送られる (src/logic/outbox.ts)。revision は合っているので、アプリは
 // 断らない。だが、前の依頼が対象そのものを変えていたら (消した、中身を入れ替えた)、見て押したものとは違う操作になる。
 // だから Command の種類ごとに、何を当てにしているかをここに書く。種類を足したら、書くまで型が通らない。
+//
+// ファイルを扱う依頼 (音声ファイル、開く・保存・終える・取り戻す) は、送る直前にアプリの状態を読み直して、その状態を前提に送る。
+// 読み直した文書は、押したときに見ていた文書とは限らない: ID も中身も同じ、別の文書かもしれない。だから、こちらも種類ごとに
+// 何を当てにしているかを書き、確かめたもの ({@link Stated}) しか送れないようにする。
 import type { Project, Request, Track, View } from "../types";
 import type { ScreenCommand } from "./action";
-import { believedOf, commandsRequest } from "./request";
+import { believedOf, commandsRequest, type DocumentRequest } from "./request";
 import { insideOf, keyOf } from "./routing";
+import { isPlace, samplerOf, soundOf } from "./sampler";
 
 /** 押したときに見ていた中身 (`seen`) と、送る直前の中身 (`now`)。 */
 interface Between {
@@ -48,6 +53,21 @@ const sendThere: Premise<{ track: Id; to: Id }> = ({ track, to }, { now }) => se
 const contentOf = (project: Project, { id }: Id) =>
   project.assets?.find((asset) => asset.id === id)?.source.content.sha256;
 
+/** サンプラーの音が、見ていたもの (同じデバイスの、同じ音声ファイルの、同じ中身)。 */
+const sameSound: Premise<{ track: Id }> = ({ track }, { seen, now }) =>
+  soundOf(now, track.id) === soundOf(seen, track.id);
+
+/** 見ていたサンプラーが、まだサンプラーとして鳴る (音を選ぶと、ほかの音源はサンプラーに替わってしまう)。 */
+const sameSampler: Premise<{ track: Id }> = ({ track }, { seen, now }) => {
+  const sampler = samplerOf(now, track.id);
+  return sampler !== null && sampler.id === samplerOf(seen, track.id)?.id;
+};
+/** 音声ファイルが、まだあり、中身も見ていたもの。 */
+const sameAsset: Premise<{ asset: Id }> = ({ asset }, { seen, now }) => {
+  const content = contentOf(now, asset);
+  return content !== undefined && content === contentOf(seen, asset);
+};
+
 /** 一緒に消える中身。 */
 const members = (project: Project, { id }: Id) => keyOf(insideOf(project.tracks, id).map(({ track }) => track));
 
@@ -63,15 +83,11 @@ function holds(command: ScreenCommand, between: Between): boolean {
     case "track_stop":
     case "track_stop_now":
     case "device_insert":
-    case "track_clear_sample":
       return trackThere(command, between);
+    case "track_clear_sample":
+      return trackThere(command, between) && sameSound(command, between);
     case "track_set_sample":
-      // 選んだ音声ファイルが、まだあり、中身も見ていたもの。
-      return (
-        trackThere(command, between) &&
-        contentOf(now, command.asset) !== undefined &&
-        contentOf(now, command.asset) === contentOf(seen, command.asset)
-      );
+      return sameSampler(command, between) && sameAsset(command, between);
     case "track_remove":
       // 一緒に消える中身が、確かめたものと 1 本ずつ同じ。
       return trackThere(command, between) && members(now, command.track) === members(seen, command.track);
@@ -90,8 +106,10 @@ function holds(command: ScreenCommand, between: Between): boolean {
     case "device_remove":
     case "device_move":
     case "device_set_bypass":
-    case "device_set_param":
       return deviceThere(command, between);
+    case "device_set_param":
+      // 音の中の場所は、見ていた音の中でだけ意味がある。
+      return deviceThere(command, between) && (!isPlace(command.param) || sameSound(command, between));
     case "scene_launch":
       return now.scenes.some(({ id }) => id === command.scene.id);
     case "clip_set":
@@ -111,7 +129,7 @@ function holds(command: ScreenCommand, between: Between): boolean {
     case "note_set_length":
     case "note_set_velocity":
       return noteThere(command, between);
-    // 何も指さない操作。asset_* は、画面からは送らない (src/cliOnly.ts)。
+    // 何も指さない操作。asset_* の Command は、画面からは送らない (src/cliOnly.ts)。
     case "track_add":
     case "return_add":
     case "group_add":
@@ -158,3 +176,61 @@ export const checkedRequest = (
   commands.every((command) => holds(command, { seen: seen.project, now: base.project }))
     ? commandsRequest(commands, believedOf(base), gesture)
     : null;
+
+/** ファイルを扱う依頼のうち、押したときに決まっているところ (選ぶファイルと、添える前提を除いたもの)。 */
+type Aimed<R> = R extends R ? Omit<R, "path" | "expected_document" | "expected_revision"> : never;
+export type Aim = Aimed<DocumentRequest>;
+
+const ANOTHER_DOCUMENT = "別の文書に替わりました。何も送っていません";
+const ANOTHER_CONTENT = "見ていた音声ファイルが、もう無いか、別の中身に替わっています。一覧から選び直してください";
+const NO_JOURNAL = "その作業は、もう残っていません";
+
+/** 残っている作業 `journal` が、見ていた一覧と、いまの一覧の、どちらにもあるか。 */
+const journalThere = (journal: string, ...views: readonly View[]) =>
+  views.every((view) => view.recovery?.some((entry) => entry.journal === journal) === true);
+
+/**
+ * `aim` の依頼を送れない理由。`seen` は、押した (確かめた) ときに見ていた表示、`now` は、送る直前に読んだ表示。送ってよければ
+ * null。ファイルを選んでもらう前に、これで確かめる。種類を足すと、ここに書くまで型が通らない。
+ */
+export function objection(aim: Aim, seen: View, now: View): string | null {
+  if (seen.document !== now.document) return ANOTHER_DOCUMENT;
+  switch (aim.op) {
+    case "asset_locate": {
+      const { asset } = aim;
+      const same = typeof asset !== "number" && sameAsset({ asset }, { seen: seen.project, now: now.project });
+      return same ? null : ANOTHER_CONTENT;
+    }
+    case "recover":
+    case "recovery_discard":
+      return journalThere(aim.journal, seen, now) ? null : NO_JOURNAL;
+    // 文書そのものと、その音声ファイルすべてについてのもの。
+    case "new":
+    case "open":
+    case "save":
+    case "quit":
+    case "asset_import":
+    case "asset_verify":
+    case "asset_unused":
+    case "asset_purge":
+    case "asset_restore":
+    case "asset_collect":
+      return null;
+    default:
+      return aim satisfies never;
+  }
+}
+
+declare const STATED: unique symbol;
+/** 何を当てにしているかを確かめた、ファイルを扱う依頼。{@link stated} でしか作れない (そのままの `Request` では、型が通らない)。 */
+export type Stated = DocumentRequest & { readonly [STATED]: true };
+
+const checked = new WeakSet<Request>();
+const isStated = (request: DocumentRequest): request is Stated => checked.has(request);
+
+/** `request` を、確かめたものにする。当てにしていることが崩れていたら null (送らない)。 */
+export function stated(request: DocumentRequest, seen: View, now: View): Stated | null {
+  if (objection(request, seen, now) !== null) return null;
+  checked.add(request);
+  return isStated(request) ? request : null;
+}

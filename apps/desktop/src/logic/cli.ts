@@ -1,6 +1,6 @@
 import type { AssetSource, AudioChange, Command, Expected, Request } from "../types";
 import { byteWords, inputWords } from "./midi";
-import type { FileAction } from "./session";
+import type { FileAction } from "./fileRequests";
 
 type Fields<T extends Command["type"]> = Exclude<keyof Extract<Command, { type: T }>, "type">;
 
@@ -218,7 +218,7 @@ export function requestToCli(request: Request): string {
     case "asset_locate":
       return liveLine(
         "asset-locate",
-        [typeof request.asset === "number" ? String(request.asset) : `id:${request.asset.id}`, request.path],
+        [argument(request.asset), request.path],
         optionWords(request),
         request.replace === true ? ["--replace"] : [],
       );
@@ -226,6 +226,8 @@ export function requestToCli(request: Request): string {
       return liveLine("job-status", [request.job]);
     case "job_cancel":
       return liveLine("job-cancel", request.job === undefined ? [] : [request.job]);
+    case "sample_outline":
+      return liveLine("sample-outline", [argument(request.asset)]);
     case "asset_verify":
     case "asset_unused":
       return liveLine(request.op.replaceAll("_", "-"), []);
