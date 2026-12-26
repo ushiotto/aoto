@@ -5,7 +5,7 @@ use std::sync::atomic::Ordering;
 use std::sync::mpsc::{channel, Receiver, Sender};
 
 use aoto_app::{App, Document, Load, SampleLoader, SAMPLE_BUDGET_BYTES};
-use aoto_core::{AssetSource, Command, Identity, Session};
+use aoto_core::{AssetId, AssetSource, Command, Identity, Session};
 use aoto_file::Identify;
 use aoto_ipc::{Request, SampleStatus, View};
 use proptest::prelude::*;
@@ -178,6 +178,48 @@ fn choosing_a_sample_loads_it_outside_the_app_and_then_plays_it() {
     });
     assert_eq!(status(&desk.choose(2, 1)), [SampleStatus::Ready]);
     assert!(desk.is_idle());
+}
+
+/// 波形の絵は、読み込んだ音のものだけ。中身が替われば、前の絵を返さない。何も変えず、音も渡し直さない。
+#[test]
+fn an_outline_is_of_the_sound_that_is_loaded_now() {
+    let mut desk = Desk::with_song("outline", 1);
+    let outline = |asset: AssetId| Request::SampleOutline {
+        asset: asset.into(),
+    };
+    let asset = desk.app.view().project.assets[0].id;
+    let refused = |desk: &mut Desk, why: &str| {
+        let error = desk.app.execute(&outline(asset)).expect_err(why);
+        assert!(error.to_string().contains("not loaded"), "{why}: {error}");
+    };
+    refused(&mut desk, "どのサンプラーも使っていない");
+    desk.choose(1, 1);
+    refused(&mut desk, "まだ読んでいる");
+    let loaded = desk.finish();
+    assert!(loaded.sample_outline.is_none(), "頼んだ答えにだけ付く");
+    desk.heard();
+    let before = desk.app.document().clone();
+    let view = desk.run(&outline(asset));
+    let of = |seed: u8| {
+        let unit = value(seed) * 1_000.0;
+        #[expect(clippy::cast_possible_truncation, reason = "小さい値")]
+        let point = [unit.floor() as i16, unit.ceil() as i16];
+        vec![point; 50]
+    };
+    let answered = view.sample_outline.expect("outline");
+    assert_eq!(answered.asset, asset);
+    assert_eq!(answered.content, desk.content("kick.wav"));
+    assert_eq!(answered.points, of(1));
+    assert_eq!(view.sequence, loaded.sequence);
+    assert_eq!(*desk.app.document(), before);
+    assert_eq!(desk.heard(), [] as [aoto_app::Document; 0]);
+
+    desk.run(&locate(desk.workspace.at("snare.wav"), true));
+    refused(&mut desk, "替えた中身は、まだ読んでいない");
+    desk.settle();
+    let answered = desk.run(&outline(asset)).sample_outline.expect("outline");
+    assert_eq!(answered.content, desk.content("snare.wav"));
+    assert_eq!(answered.points, of(3));
 }
 
 #[test]

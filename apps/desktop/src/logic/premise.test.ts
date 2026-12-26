@@ -1,9 +1,11 @@
 // 依頼の種類ごとに、当てにしているものが送る直前にあれば送り、なければ (違うものになっていれば) 送らない。
 import { expect, test } from "vitest";
+import { samplerDevice } from "../test/samplerFixture";
+import type { Source } from "./sampler";
 import { bus, clip, FOLLOW, note, project, track, view } from "../test/fixtures";
 import type { Project, Track } from "../types";
 import type { ScreenCommand } from "./action";
-import { checkedRequest } from "./premise";
+import { checkedRequest, objection, stated, type Aim } from "./premise";
 
 const RIFF = clip({ id: 50, notes: [note({ id: 60 })] });
 const kick = track({ id: 10, output: 30, sends: [{ to: 20, level_db: 0, pre: false }], clips: [RIFF, null] });
@@ -40,10 +42,7 @@ const ON_TRACK: ScreenCommand[] = [
   { type: "track_stop_now", ...KICK },
   { type: "track_set_output", ...KICK, group: null },
   { type: "device_insert", ...KICK, position: 1, kind: "eq" },
-  { type: "track_clear_sample", ...KICK },
-  { type: "track_set_sample", ...KICK, asset: { id: 70 } },
 ];
-const ON_SAMPLE: ScreenCommand[] = [{ type: "track_set_sample", ...KICK, asset: { id: 70 } }];
 const ON_SEND: ScreenCommand[] = [
   { type: "send_set", ...SEND, level_db: -3 },
   { type: "send_set_pre", ...SEND, pre: true },
@@ -83,8 +82,6 @@ const CASES: [string, ScreenCommand[], Project][] = [
   ["the return", [{ type: "send_set", ...SEND, level_db: 0 }], without(20)],
   ["the group", [{ type: "track_set_output", ...KICK, group: { id: 30 } }], without(30)],
   ["the key", [{ type: "device_set_key", ...EQ, source: { id: 11 } }], without(11)],
-  ["the audio file", ON_SAMPLE, { ...SEEN, assets: [] }],
-  ["the content of the audio file", ON_SAMPLE, { ...SEEN, assets: [asset("b")] }],
   ["the device", ON_DEVICE, kickWith({ devices: [] })],
   ["the clip", [...ON_CLIP, ...ON_NOTE], kickWith({ clips: [clip({ id: 51 }), null] })],
   ["the note", ON_NOTE, kickWith({ clips: [clip({ id: 50, notes: [] }), null] })],
@@ -121,4 +118,92 @@ test("requests sent together go only if all of them hold, and carry the revision
   expect(sent(gone, undo, { type: "send_remove", ...SEND })).toBe(false);
   const request = checkedRequest([undo], view(), view({ revision: 7 }), "g");
   expect(request).toMatchObject({ op: "dispatch", expected_revision: 7, gesture: "g" });
+});
+
+/** 音 `sample` (アセット 70 の中身は `content`) を鳴らすサンプラー。 */
+const playing = (sample: number | null, content = "a", device: Partial<Source> = {}): Project => ({
+  ...project({ tracks: [track({ id: 10, devices: [samplerDevice(sample, device)] })] }),
+  // 71 は、70 と同じ中身。
+  assets: [asset(content), { ...asset("a"), id: 71 }],
+});
+const goes = (now: Project, command: ScreenCommand) =>
+  checkedRequest([command], view({ project: playing(70) }), view({ project: now, revision: 7 })) !== null;
+
+test("a place in a sound, and taking the sound off, need the sound that was seen", () => {
+  const set = { type: "device_set_param", track: { id: 10 }, device: { id: 1001 }, value: 0.5 } as const;
+  const places: ScreenCommand[] = [
+    { ...set, param: "smp_start" },
+    { ...set, param: "smp_end" },
+    { ...set, param: "smp_loop_start" },
+    { ...set, param: "smp_loop_end" },
+    { ...set, param: "smp_loop_fade_ms" },
+    { type: "track_clear_sample", track: { id: 10 } },
+  ];
+  for (const command of places) {
+    expect(goes(playing(70), command)).toBe(true);
+    // 別の音 (中身は同じ) を選んだ、同じアセットの中身が替わった、外した、ほかの音源になった。
+    const others = [playing(71), playing(70, "b"), playing(null), playing(70, "a", { instrument: "saw" })];
+    for (const now of others) expect(goes(now, command)).toBe(false);
+  }
+  // 音によらない値は、音が替わっても送る。
+  expect(goes(playing(71), { ...set, param: "smp_gain_db" })).toBe(true);
+});
+
+test("a sound is chosen only for the sampler that was seen, while it is one, and only the file that was seen", () => {
+  const choose: ScreenCommand = { type: "track_set_sample", track: { id: 10 }, asset: { id: 70 } };
+  expect(goes(playing(71), choose)).toBe(true);
+  expect(goes(playing(70, "a", { instrument: "saw" }), choose)).toBe(false);
+  expect(goes(playing(70, "a", { id: 1009 }), choose)).toBe(false);
+  expect(goes(playing(70, "b"), choose)).toBe(false);
+  expect(goes({ ...playing(70), assets: [] }, choose)).toBe(false);
+  expect(goes({ ...playing(70), tracks: [] }, choose)).toBe(false);
+});
+
+const JOURNAL = "00000000000000c1.0";
+const LEFT = {
+  journal: JOURNAL,
+  path: null,
+  bytes: 1,
+  modified_ms: 0,
+  current: false,
+} as const;
+const FILES = view({ project: playing(70), recovery: [LEFT] });
+const ON_DOCUMENT: Aim[] = [
+  { op: "new" },
+  { op: "open" },
+  { op: "save" },
+  { op: "quit", discard: false },
+  { op: "recover", journal: JOURNAL },
+  { op: "recovery_discard", journal: JOURNAL },
+  { op: "asset_import" },
+  { op: "asset_locate", asset: { id: 70 } },
+  { op: "asset_verify" },
+  { op: "asset_unused" },
+  { op: "asset_purge" },
+  { op: "asset_restore" },
+  { op: "asset_collect", folder: "/tmp" },
+];
+
+test.each(ON_DOCUMENT)("$op is about the document that was seen, not about a copy with the same names", (aim) => {
+  expect(objection(aim, FILES, { ...FILES, revision: 9 })).toBeNull();
+  expect(objection(aim, FILES, { ...FILES, document: "00000000000000a1.7" })).toContain("別の文書");
+});
+
+test("a file request also needs its target: the same content under the same number, the work still left", () => {
+  const locate: Aim = { op: "asset_locate", asset: { id: 70 } };
+  expect(objection(locate, FILES, { ...FILES, project: playing(70, "b") })).toContain("別の中身");
+  expect(objection(locate, FILES, { ...FILES, project: { ...playing(70), assets: [] } })).toContain("別の中身");
+  // 番号では、何を見ていたかが分からない。
+  expect(objection({ op: "asset_locate", asset: 1 }, FILES, FILES)).not.toBeNull();
+  const { recovery: _, ...none } = FILES;
+  for (const op of ["recover", "recovery_discard"] as const) {
+    expect(objection({ op, journal: JOURNAL }, FILES, none)).toContain("残っていません");
+    expect(objection({ op, journal: JOURNAL }, none, FILES)).toContain("残っていません");
+  }
+});
+
+test("only a request whose premises hold can be sent as stated", () => {
+  const request = { op: "asset_import", path: "/tmp/a.wav" } as const;
+  expect(stated(request, FILES, FILES)).toBe(request);
+  expect(stated(request, FILES, { ...FILES, document: "00000000000000a1.7" })).toBeNull();
 });

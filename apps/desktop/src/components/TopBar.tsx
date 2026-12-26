@@ -1,7 +1,7 @@
 import { fileName } from "../logic/cli";
 import { tooltipOf } from "../logic/keyHelp";
 import type { OperationId } from "../logic/keymap";
-import type { FileAction } from "../logic/session";
+import type { FileAction } from "../logic/fileRequests";
 import { addScene, addTrack, formatTempo, REDO, stepTempo, UNDO } from "../logic/trackCommands";
 import type { View } from "../types";
 import type { Action } from "../logic/action";

@@ -1,3 +1,4 @@
+import type { AssetActions } from "../hooks/useAssets";
 import { useChainDrag } from "../hooks/useChainDrag";
 import type { MeterFeed } from "../hooks/useMeters";
 import { useRemoval } from "../hooks/useRemoval";
@@ -15,13 +16,14 @@ interface Props {
   opened: Device | undefined;
   audio: AudioStatus | null;
   meters: MeterFeed;
+  assets: AssetActions;
   run: (action: Action) => void;
   grasp: Grasp;
   open: (device: DeviceId) => void;
 }
 
 /** チェーンに並ぶデバイス。並べ替えのドラッグと、消す前の確認は、この一覧に 1 つずつ。 */
-export function ChainList({ view, track, opened, audio, meters, run, grasp, open }: Props) {
+export function ChainList({ view, track, opened, audio, meters, assets, run, grasp, open }: Props) {
   const { devices } = track;
   const dragging = useChainDrag(devices, run);
   const removal = useRemoval(track, run);
@@ -37,6 +39,7 @@ export function ChainList({ view, track, opened, audio, meters, run, grasp, open
           open={device === opened}
           audio={audio}
           readings={<DeviceReadings device={device} prefix={nameOf(track, device)} audio={audio} meters={meters} />}
+          assets={assets}
           dragging={dragging}
           run={run}
           grasp={grasp}

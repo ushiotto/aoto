@@ -18,6 +18,7 @@ import type { RefusedRoutes } from "./RefusedRoutes";
 import type { ResultOf } from "./ResultOf";
 import type { Revision } from "./Revision";
 import type { Runtime } from "./Runtime";
+import type { SampleOutline } from "./SampleOutline";
 import type { SampleState } from "./SampleState";
 
 /**
@@ -104,6 +105,10 @@ asset_folder?: string,
  * 鳴りつづける。使っている音がないか、音を読み込まないアプリなら、項目ごと出ない。
  */
 samples?: Array<SampleState>, 
+/**
+ * `sample_outline` の答え: 波形の絵。ほかの依頼への答えには無い (どの答えにも添えるには、大きい)。
+ */
+sample_outline?: SampleOutline, 
 /**
  * 足りない音声ファイルがあるとき: 探したフォルダと、戻し方。
  */

@@ -566,6 +566,211 @@ button:disabled {
   flex: 1;
 }
 
+/* サンプラーの音: 名前と選ぶボタン、読み込みの状態、選ぶ欄、波形。 */
+.sampler {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.sample-head,
+.sample-state,
+.sample-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.sample-head strong,
+.sample-state output {
+  flex: 1;
+  min-width: 0;
+}
+
+.sample-state {
+  flex-wrap: wrap;
+  font-size: 11px;
+}
+
+.sample-state output {
+  flex-basis: 100%;
+  margin: 0;
+  line-height: 1.5;
+}
+
+.sample-head button,
+.sample-state button,
+.sample-actions button {
+  flex: none;
+  height: 24px;
+  padding: 0 8px;
+  font-size: 11px;
+}
+
+.sample-picker {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 6px;
+  background: var(--panel);
+  border: var(--bw) solid var(--ink);
+}
+
+.sample-search {
+  height: 24px;
+  padding: 0 6px;
+  font: inherit;
+  color: inherit;
+  background: var(--bg);
+  border: var(--bw) solid var(--ink);
+  border-radius: 0;
+  outline: none;
+}
+
+.sample-search:focus {
+  border-color: var(--accent);
+}
+
+/* 音声ファイルの一覧。多ければ、ここだけが縦にスクロールする (取り込むボタンは残る)。 */
+.sample-list {
+  max-height: 150px;
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  list-style: none;
+}
+
+.sample-list button {
+  width: 100%;
+  height: 24px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 0 6px;
+  font-size: 11px;
+  text-transform: none;
+  background: none;
+  border: 0;
+}
+
+.sample-form {
+  flex: none;
+  font-size: 10px;
+}
+
+.sample-list button[aria-pressed="true"] {
+  color: var(--on-accent);
+  background: var(--accent);
+}
+
+/* 波形。ハンドルは区間の外側へ出すので、枠のまわりを空ける。 */
+.wave {
+  margin: 0;
+}
+
+.wave-plot {
+  position: relative;
+  height: 96px;
+  margin: 0 14px;
+  background: var(--panel);
+}
+
+.wave-plot svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.wave-played {
+  fill: var(--clip);
+}
+
+.wave-zero {
+  stroke: var(--grid-step);
+  vector-effect: non-scaling-stroke;
+}
+
+.wave-shape {
+  fill: var(--ink);
+  stroke: var(--ink);
+  stroke-width: 1px;
+  vector-effect: non-scaling-stroke;
+}
+
+.wave-fade {
+  fill: var(--warn);
+  fill-opacity: 0.4;
+}
+
+.wave-loop {
+  fill: var(--accent);
+}
+
+.wave-edge {
+  stroke: var(--accent);
+  vector-effect: non-scaling-stroke;
+}
+
+/* つまむところは、区間の端の線の外側に付ける (両端が同じ場所でも、重ならない)。 */
+.wave-handle {
+  position: absolute;
+  width: 14px;
+  height: 18px;
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 16px;
+  text-align: center;
+  color: var(--on-accent);
+  background: var(--accent);
+  border: 1px solid var(--ink);
+  cursor: ew-resize;
+  touch-action: none;
+}
+
+.wave-handle.start,
+.wave-handle.loop-start {
+  margin-left: -14px;
+}
+
+.wave-handle.start,
+.wave-handle.end {
+  top: 0;
+}
+
+.wave-handle.loop-start,
+.wave-handle.loop-end {
+  bottom: 0;
+}
+
+.wave-handle.fade {
+  top: 39px;
+  margin-left: -7px;
+  color: var(--on-warn);
+  background: var(--warn);
+}
+
+.wave-handle:focus-visible,
+.wave-handle.dragging {
+  outline: 2px solid var(--ink);
+  outline-offset: 1px;
+}
+
+.wave-note {
+  margin: 0;
+  font-size: 11px;
+  line-height: 1.5;
+  color: var(--dim);
+}
+
+.wave .wave-note {
+  margin: 4px 14px 0;
+}
+
+.asset-help {
+  font-size: 11px;
+}
+
 /* 幅が足りないときに縮むのはファイルの名前だけ。ボタンは縮まない。 */
 .bar {
   height: var(--bar-h);

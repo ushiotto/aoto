@@ -1,17 +1,18 @@
 // 音声の設定 (出力デバイス・サンプルレート・バッファ・出力チャンネルの組) の、依頼の組み立てと表示。React にも Tauri にも依存しない。
 // 何を選べるかは、アプリが返すデバイスの一覧 (`audio_devices`) で決まる。ここでは値を作らない。
-import type { AudioChange, AudioDevice, AudioReport, AudioSettings, AudioStatus, ChannelPair, Request } from "../types";
+import type { AudioChange, AudioDevice, AudioReport, AudioSettings, AudioStatus, ChannelPair } from "../types";
+import type { OutsideRequest } from "./request";
 import { refusalText, type Outcome } from "./refusal";
 
 /** 出力デバイスの一覧を読む。CLI の `aoto --live audio-devices`。 */
-export const AUDIO_DEVICES: Request = { op: "audio_devices" };
+export const AUDIO_DEVICES: OutsideRequest = { op: "audio_devices" };
 /** 音声の状態を読む (デバイスは調べない)。CLI の `aoto --live audio-status`。 */
-export const AUDIO_STATUS: Request = { op: "audio_status" };
+export const AUDIO_STATUS: OutsideRequest = { op: "audio_status" };
 /** 音声の流れを開き直す。CLI の `aoto --live audio-restart`。 */
-export const AUDIO_RESTART: Request = { op: "audio_restart" };
+export const AUDIO_RESTART: OutsideRequest = { op: "audio_restart" };
 
 /** 音声の設定を変える。CLI の `aoto --live audio-set --device … --sample-rate … --buffer … --channels …`。 */
-export function audioSet(change: AudioChange): Request {
+export function audioSet(change: AudioChange): OutsideRequest {
   return { op: "audio_set", ...change };
 }
 

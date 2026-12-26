@@ -126,6 +126,7 @@ PR を squash マージした commit の中身 (git の tree) は、PR の `desk
 | 画面が「選べない」と見せる行き先と理由は、コマンドが断るものと、どのプロジェクトでも同じ | `aoto-core/tests/routing.rs` の `the_refused_routes_agree_with_the_commands_in_any_project` | 3 |
 | 画面が「足せない」と見せる役割と理由は、コマンドが断るものと同じ | 同じファイルの `the_refused_adds_are_the_ones_the_commands_refuse_with_the_same_words` | 3 |
 | 画面から送る `Command` の種類はすべて、対象について当てにしていることを ID で書き、送る直前に確かめる (崩れていたら送らない) | コンパイル (`src/logic/premise.ts` の `switch`)、`src/logic/premise.test.ts`、`src/test/structure.test.ts` (依頼を作る口が 1 つ) | 1 |
+| 画面から送る、ファイルを扱う依頼 (音声ファイル、新規・開く・保存・終える・取り戻す) はすべて、押したときに見ていた文書と相手を確かめてから送る | コンパイル (`src/logic/premise.ts` の `objection` の `switch`。送る口は、確かめた依頼 `Stated` しか受け取らない)、`src/logic/premise.test.ts`、`src/test/structure.test.ts` (直接送るところが増えない) | 1 |
 | 遅れて届いた答えで、つまみが戻らない。対象が消えたら、何も送らずに終わる | `src/logic/hand.test.ts`、`src/test/appTurn.test.tsx` | 3 |
 | 出来事がどんな順に起きても、すべて答えたあとは、画面・最後に送った値・アプリの値がそろう。断り・ほかの誰かの変更のあとに、前の値を送らない。1 つのジェスチャーは Undo の 1 段 | `src/logic/editor.test.ts` (性質テスト。土台は `src/test/editorWorld.ts`)、`src/test/appHeld.test.tsx` | 3 |
 | 画面の EQ の曲線は、エンジンの答えと同じ (どのサンプルレートでも。描いた線の頂点の高さも) | 生成された `src/bindings/EQ_RESPONSE.ts` と `src/logic/eqCurve.test.ts` | 3 |

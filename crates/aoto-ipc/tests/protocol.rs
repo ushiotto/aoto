@@ -295,6 +295,13 @@ fn asset_answer(full: bool) -> AssetAnswer {
                 broken_samples: 1,
             })
             .collect(),
+        sample_outline: full.then(|| {
+            Box::new(aoto_ipc::SampleOutline {
+                asset,
+                content: aoto_core::Identity::from_digest(2, [0; 32]),
+                points: vec![[-1, 1]],
+            })
+        }),
         asset_help: full.then(String::new),
         left_behind: full.then(|| LeftBehind {
             from: String::new(),
@@ -472,6 +479,7 @@ fn samples() -> Vec<String> {
         },
         Request::AssetVerify,
         Request::AssetUnused,
+        Request::SampleOutline { asset: 1.into() },
         Request::AssetPurge { expected },
         Request::AssetRestore {
             folder: None,
@@ -565,7 +573,7 @@ fn bindings_dir() -> PathBuf {
 /// 応答に添える再生位置 (`Answer::playhead`)、
 /// 応答に並ぶ、前の起動が残した作業 (`Answer::recovery`)、守りの状態 (`Answer::protection`)、取り戻した結果 (`Answer::recovered`)、
 /// 音声の依頼への答えと、その断りの種類。
-const WIRE_ROOTS: [&str; 14] = [
+const WIRE_ROOTS: [&str; 15] = [
     "Request",
     "ProjectView",
     "Playhead",
@@ -576,6 +584,7 @@ const WIRE_ROOTS: [&str; 14] = [
     "AudioRefusalReason",
     "AssetState",
     "SampleState",
+    "SampleOutline",
     "LeftBehind",
     "AssetReport",
     "ResultOf",

@@ -5,6 +5,7 @@ import { CONTROLS, describeControl } from "./controls";
 import type { Row } from "./featureMap";
 import { keyRows, type Act, type Gesture } from "./mapKeys";
 import { SLICE, type Survey } from "./mapParts";
+import type { DIALOG_SCRIPTS } from "./scripts/dialogs";
 import type { Script } from "./stage";
 
 /** 部品を (dx, dy) だけドラッグする。`key` を押したままにもできる。 */
@@ -66,6 +67,7 @@ async function gesturesOf(element: Locator, role: string): Promise<Gesture[]> {
   const classes = await element.evaluate((node) => Array.from(node.classList));
   if (classes.includes("dial")) return dialGestures(element);
   if (classes.includes("eq-handle")) return handleGestures(element);
+  if (classes.includes("wave-handle")) return [{ gesture: "左右にドラッグ", act: drag(element, 12, 0) }];
   if (classes.includes("device-remove")) return removeGestures(element);
   if (classes.includes("device-grip")) return [{ gesture: "上下にドラッグ", act: drag(element, 0, 60) }];
   if (role === "combobox") {
@@ -86,10 +88,13 @@ async function openDevice(page: Page, state: Script, index: number) {
   await page.locator(".device-name").nth(index).click();
 }
 
-/** `opened` で開いた画面の、`selector` に当たる部品を、1 つずつ操作する調査。 */
-const controlSurvey = (id: string, opened: (page: Page) => Promise<void>, selector: string): Survey => ({
+/**
+ * `opened` で開いた画面の、`selector` に当たる部品を、1 つずつ操作する調査。押すと画面が変わって、ほかの部品を操作できなくなる
+ * ものは、`size` を 1 にする (1 つごとに開き直す)。
+ */
+const controlSurvey = (id: string, opened: (page: Page) => Promise<void>, selector: string, size = SLICE): Survey => ({
   id,
-  size: SLICE,
+  size,
   items: async (page) => {
     await opened(page);
     const found = page.locator(selector);
@@ -118,6 +123,32 @@ export function routingSurveys(state: Script): Survey[] {
   return [
     controlSurvey("routing-rows", (page) => open(page, state, { lenient: true }), ".route-open"),
     controlSurvey("routing-panel", (page) => openRouting(page, state), `.routing :is(${CONTROLS})`),
+  ];
+}
+
+/** `dialogs` の台本 (visual/scripts/dialogs.ts) のサンプラーを開く。 */
+const openSampler = (state: Script, dialogs: SamplerScript, picking: boolean) => async (page: Page) => {
+  await open(page, state, { lenient: true, dialogs });
+  await page.getByRole("button", { name: "<track> のデバイスチェーン", exact: true }).click();
+  await page.getByRole("button", { name: "<track> 1 Source", exact: true }).click();
+  // 鳴らせる音なら波形の絵が、鳴らせない音なら理由が出るまで待つ (部品は、そのときの画面で数える)。
+  await page.locator(".wave-shape[d^=M], .sample-state button").first().waitFor({ state: "attached" });
+  if (picking) await page.getByRole("button", { name: "音を選ぶ…", exact: true }).click();
+  await expect(page.locator(".sample-picker")).toHaveCount(picking ? 1 : 0);
+};
+type SamplerScript = Extract<keyof typeof DIALOG_SCRIPTS, `map_sampler${string}`>;
+
+/** サンプラーの調査: つまみと波形のハンドル、音を選ぶ欄、鳴らせないときにできること。 */
+export function samplerSurveys(state: Script): Survey[] {
+  const STUCK = ["map_sampler_missing", "map_sampler_damaged", "map_sampler_over"] as const;
+  return [
+    controlSurvey(
+      "sampler",
+      openSampler(state, "map_sampler", false),
+      `${PANEL} .device-body :is(${CONTROLS}):not(.sample-picker *)`,
+    ),
+    controlSurvey("sampler-picker", openSampler(state, "map_sampler", true), `.sample-picker :is(${CONTROLS})`, 1),
+    ...STUCK.map((script) => controlSurvey(script, openSampler(state, script, false), ".sample-state button", 1)),
   ];
 }
 

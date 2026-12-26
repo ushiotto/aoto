@@ -4,6 +4,7 @@ import type { Job, JobEnd, JobId, JobKind, Request } from "../types";
 import type { After } from "./closeWait";
 import type { Delivery } from "./outbox";
 import type { Outcome } from "./refusal";
+import type { OutsideRequest } from "./request";
 
 /** 終わった知らせが届かないときに、アプリへ尋ねる間隔 (ミリ秒)。ふつうは、尋ねる前に知らせが届く。 */
 export const ASK_MS = 2000;
@@ -15,9 +16,9 @@ export const ASK_MS = 2000;
 export const JOB_SILENCE_MS = 3000;
 
 /** 仕事をやめる依頼。見ているのと別の仕事は、やめない。 */
-export const cancelJobRequest = (job: JobId): Request => ({ op: "job_cancel", job });
+export const cancelJobRequest = (job: JobId): OutsideRequest => ({ op: "job_cancel", job });
 
-const statusRequest = (job: JobId): Request => ({ op: "job_status", job });
+const statusRequest = (job: JobId): OutsideRequest => ({ op: "job_status", job });
 
 export interface JobDeps {
   execute: (request: Request) => Promise<Outcome>;

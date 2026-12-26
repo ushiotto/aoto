@@ -2,7 +2,8 @@ import { useCallback, useState } from "react";
 import type { Editor } from "../logic/editor";
 import { createJobs, type JobDeps, type Jobs } from "../logic/jobs";
 import type { Delivery, Outbox } from "../logic/outbox";
-import type { Request, View } from "../types";
+import type { Stated } from "../logic/premise";
+import type { View } from "../types";
 
 interface Wiring extends JobDeps {
   outbox: Pick<Outbox, "send">;
@@ -11,26 +12,27 @@ interface Wiring extends JobDeps {
   show: (delivery: Delivery) => void;
 }
 
-interface SendFile {
-  sendFile: (confirmed: View, request: Request) => Promise<Delivery>;
+export interface SendFile {
+  sendFile: (confirmed: View, request: Stated | null) => Promise<Delivery>;
   /** 画面が始めた仕事が終わった、という知らせを渡すところ。 */
   jobEnded: Jobs["ended"];
 }
 
 /**
  * 文書の依頼 (新規・開く・保存・終える、前の起動の作業を取り戻す・捨てる) を、ほかの操作と同じ列で送り、結果を下の帯に出す。前提は、確かめたときに
- * 見ていた表示だけ。
+ * 見ていた表示だけ。受け取るのは、何を当てにしているかを確かめた依頼だけ (src/logic/premise.ts)。確かめて崩れていたら (null)、何も送らない。
  *
  * 音声ファイルを写す保存・取り戻しは、アプリの仕事になる。そのときは、列の外で終わりを待つ (列はもう空いていて、ほかの操作は進む)。
  */
 export function useSendFile({ execute, after, outbox, editor, show }: Wiring): SendFile {
   const [jobs] = useState(() => createJobs({ execute, after }));
   const sendFile = useCallback(
-    async (confirmed: View, request: Request): Promise<Delivery> => {
+    async (confirmed: View, request: Stated | null): Promise<Delivery> => {
       // 保存・開く・新規を頼んだら、続いていたジェスチャーは終わり (答えを待たない)。終えないと、保存の直後に同じつまみを
       // 動かしたとき、保存した状態が、まとめた段の途中に埋もれる (Undo で保存した状態に戻れなくなる)。
       // アプリも、保存が通ったらジェスチャーを切る (CLI の保存でも同じ)。
       editor.endGesture();
+      if (request === null) return { sent: false };
       const answered = await outbox.send(confirmed, () => request, true);
       editor.answered(answered);
       const delivery = await jobs.settled(answered);
