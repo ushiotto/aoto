@@ -1,19 +1,19 @@
 // マスターのデバイスチェーンの欄: トラックの欄と同じ部品で、マスターを指す Command を送る。
 import { screen } from "@testing-library/react";
 import { expect, test, vi } from "vitest";
-import type { Device, Meter } from "../types";
+import type { Device, Meter, Track } from "../types";
 import { answering, renderApp, sent, serve, tellMeters } from "./appHarness";
 import { chainApp, order, panel } from "./chainHarness";
 import { compressorDevice, limiterDevice } from "./deviceFixtures";
-import { project, track, view } from "./fixtures";
+import { clip, project, track, view } from "./fixtures";
 
 vi.mock(import("../api"));
 
 const OPEN = "Master のデバイスチェーン";
 const silent: Meter = { peak_db: [null, null], rms_db: [null, null], samples_over_0db: 0, samples_not_finite: 0 };
 
-async function openMaster(devices: Device[] = []) {
-  const tracks = [track(), track({ id: 11, name: "Kick" })];
+async function openMaster(devices: Device[] = [], clips: Track["clips"] = [null, null]) {
+  const tracks = [track({ clips }), track({ id: 11, name: "Kick" })];
   serve(view({ project: project({ tracks, master: { volume_db: 0, devices } }) }));
   answering(chainApp);
   const user = await renderApp();
@@ -57,8 +57,9 @@ test("the limiter on the master shows its reduction, and a compressor there take
 });
 
 test("choosing a clip leaves the panel of the master open", async () => {
-  const user = await openMaster([limiterDevice()]);
-  await user.click(screen.getByRole("button", { name: "Kick シーン1 空" }));
+  const user = await openMaster([limiterDevice()], [clip({ name: "Riff" }), null]);
+  await user.click(screen.getByRole("button", { name: "Bass シーン1 Riff" }));
+  expect(screen.getByRole("button", { name: "長さ ×2" })).toBeTruthy();
   expect(panel().getByText("Master")).toBeTruthy();
   expect(order()).toEqual(["1 Limiter"]);
 });

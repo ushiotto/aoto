@@ -150,7 +150,7 @@ fn a_file_with_an_impossible_master_is_refused() {
     // 音源は、マスターに入れない。
     let source = file["payload"]["project"]["tracks"][0]["devices"][0].clone();
     let sourced = edited(&text, &at(""), |all| *all = json!([source]));
-    assert_ne!(refusal(&sourced), "");
+    assert!(refusal(&sourced).contains("only a track has an instrument"));
     // 2 度書かれたデバイスと、多すぎるチェーン。
     let twice = edited(&text, &at(""), |all| {
         let copy = all[0].clone();

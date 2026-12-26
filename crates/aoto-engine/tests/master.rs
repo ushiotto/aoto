@@ -538,9 +538,9 @@ fn a_silence_inside_a_song_sounds_the_same_however_the_blocks_are_cut() {
         &band(),
         &[
             insert(MASTER, 1, DeviceKind::Eq),
-            set(1, ParamId::EqBell1Hz, 400.0),
+            set(1, ParamId::EqBell1Hz, 1000.0),
             set(1, ParamId::EqBell1Db, 24.0),
-            set(1, ParamId::EqBell1Q, 20.0),
+            set(1, ParamId::EqBell1Q, 2.0),
         ],
     );
     let frames = RATE as usize * 4;
