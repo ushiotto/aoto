@@ -1513,7 +1513,7 @@ impl Chain {
     /// いまの並びが、鳴っている音を決めているか。まだ待たれていて聞こえていないなら、並べ替えたときに飛ばしてよい。
     fn is_heard(&self) -> bool {
         let last = self.layers.iter().rfind(|layer| layer.sounds());
-        last.is_none_or(|last| last.wait == 0) || ceiling::is_holding(&self.slots)
+        last.is_none_or(|last| last.wait == 0)
     }
 
     /// 続けているデバイスの順が、`old` と違うか。
@@ -2077,6 +2077,16 @@ mod tests {
 
         pub(super) fn process(&mut self, buf: &mut [Frame]) {
             self.chain.process(silent(&self.tables), buf);
+        }
+
+        /// マスターのチェーンとして、短いブロックで通す ([`Chain::master`])。
+        pub(super) fn master(&mut self, sound: &mut [[f32; 2]]) {
+            let bound = super::TailBound::at(self.rate);
+            for block in sound.chunks_mut(16) {
+                let (fed, mut wet) = ((block.len(), true), vec![[0.0; 2]; block.len()]);
+                self.chain
+                    .master(silent(&self.tables), bound, fed, block, &mut wet);
+            }
         }
 
         /// これから先、無音だけを入れたときに、出口から出うる、いちばん大きな音。

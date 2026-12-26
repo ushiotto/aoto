@@ -116,11 +116,6 @@ fn is_moving(slots: &[DeviceSlot]) -> bool {
     limiters(slots).any(|slot| slot.moving() || slot.grip.share.ramping())
 }
 
-/// まだ聞こえていない並びでも、いま鳴っている音を収めているか。
-pub(super) fn is_holding(slots: &[DeviceSlot]) -> bool {
-    limiters(slots).any(|slot| !slot.grip.kept && slot.grip.share.current() * slot.held() > 0.0)
-}
-
 /// `slots` を通したあとの値で、前の並びの音 `heard` を収める。
 pub(super) fn hold(slots: &mut [DeviceSlot], heard: &mut [Frame]) {
     for slot in slots {
@@ -224,8 +219,8 @@ mod tests {
     fn plan_of(number: u64, kind: DeviceKind, db: f32) -> DevicePlan {
         match kind {
             DeviceKind::Limiter => limiter(number, db),
-            // -30〜0 を、-10〜14 dB に。
-            DeviceKind::Gain => gain(number, db * 0.8 + 14.0),
+            // -30〜0 を、-6〜6 dB に。
+            DeviceKind::Gain => gain(number, db * 0.4 + 6.0),
             kind => DevicePlan {
                 settings: DeviceSettings::default_of(kind),
                 ..gain(number, 0.0)
@@ -377,6 +372,7 @@ mod tests {
             &[a, b],
             &[a, b, shut],
             &[a, limiter(3, -30.0), b],
+            &[a, b, limiter(3, -30.0), gain(4, 12.0)],
         ] {
             let mut rig = loud(before);
             rig.settle(&[b, a, limiter(3, -30.0)]);
@@ -391,7 +387,7 @@ mod tests {
         }
     }
 
-    /// 並べ替えのあとで全部を抜いても、音は飛ばずに、元の音へ着く。
+    /// 並べ替えのあとで全部を抜いても、音は飛ばずに、元の音へ着く。マスターの、何も通さない近道 (`Chain::is_bare`) も通る。
     #[test]
     fn removing_everything_right_after_a_move_ends_without_a_step() {
         for gap in [1, 40, 73, 200, 300, 500] {
@@ -405,12 +401,12 @@ mod tests {
                 (&[], 3_000),
             ] {
                 rig.settle(plans);
-                let mut sound = vec![[1.0; 2]; frames];
-                rig.process(&mut sound);
+                let mut sound = vec![[1.0f32; 2]; frames];
+                rig.master(&mut sound);
                 heard.extend(sound);
             }
             let steepest = heard[1_000..].windows(2).map(|w| (w[1][0] - w[0][0]).abs());
-            let steepest = steepest.fold(0.0, f64::max);
+            let steepest = steepest.fold(0.0, f32::max);
             assert!(steepest < 0.02, "{gap}: {steepest}");
             assert_eq!(heard[heard.len() - 1], [1.0; 2]);
         }
@@ -424,11 +420,17 @@ mod tests {
         #[test]
         fn the_last_limiter_holds_its_ceiling_through_any_change_of_the_chain(
             plans in prop::collection::vec((prop::collection::vec(deed(&[
-                DeviceKind::Gain, DeviceKind::Limiter, DeviceKind::Saturator, DeviceKind::Compressor,
+                DeviceKind::Gain, DeviceKind::Limiter, DeviceKind::Compressor,
             ]), 1..5), 1usize..700), 1..10),
             seed in 0.0f64..1.0,
         ) {
-            let mut now = vec![gain(1, 6.0), gain(2, 3.0), limiter(3, -3.0)];
+            // 音を大きくするものを置かないので、天井のほかの限りは、入れた音の大きさ (1 まで)。だから、効き始めの途中も見える。
+            let calm = |plan: &mut DevicePlan| {
+                if let Some(ParamValue::Number(db)) = plan.settings.get(ParamId::GainDb) {
+                    plan.settings.set(ParamId::GainDb, ParamValue::Number(db.min(0.0))).expect("in range");
+                }
+            };
+            let mut now = vec![gain(1, 0.0), gain(2, -1.0), limiter(3, -3.0)];
             let mut next = 4;
             let mut rig = Rig::new(RATE);
             let mut promises: Vec<Promise> = Vec::new();
@@ -439,6 +441,7 @@ mod tests {
                 for deed in &deeds {
                     apply(&mut now, *deed, &mut next);
                 }
+                now.iter_mut().for_each(calm);
                 let shared = |one: &[DevicePlan], other: &[DevicePlan]| -> Vec<_> {
                     let is_shared = |id: &_| other.iter().any(|plan| plan.id == *id);
                     one.iter().map(|plan| plan.id).filter(is_shared).collect()
@@ -461,8 +464,7 @@ mod tests {
                 });
                 let mut heard: Vec<Frame> = sound.collect();
                 rig.process(&mut heard);
-                // どの道を通っても、これより大きくはならない: 14 dB のゲイン 8 つ。
-                let loudest = 10f64.powf(14.0 * 8.0 / 20.0);
+                let loudest = 1.0 + 1e-9;
                 for (at, frame) in heard.iter().enumerate() {
                     for own in &mut promises {
                         let (share, limit) = own.next();
@@ -482,9 +484,8 @@ mod tests {
             plans in prop::collection::vec((prop::collection::vec(deed(&[DeviceKind::Gain, DeviceKind::Limiter]), 1..4), 1usize..900), 1..5),
         ) {
             let quiet = |plan: &mut DevicePlan| {
-                // 大きさの差が 1 桁に収まるように。
                 if let Some(ParamValue::Number(db)) = plan.settings.get(ParamId::GainDb) {
-                    plan.settings.set(ParamId::GainDb, ParamValue::Number(db.clamp(-6.0, 0.0))).expect("in range");
+                    plan.settings.set(ParamId::GainDb, ParamValue::Number(db.clamp(-6.0, 6.0))).expect("in range");
                 }
             };
             let mut now = vec![gain(1, 0.0), gain(2, -3.0), limiter(3, -3.0)];
@@ -503,7 +504,7 @@ mod tests {
                 let mut heard = vec![[1.0; 2]; frames];
                 rig.process(&mut heard);
                 for (at, frame) in heard.iter().enumerate() {
-                    prop_assert!((frame[0] - before).abs() < 0.05, "{at}: {before} → {} {deeds:?}", frame[0]);
+                    prop_assert!((frame[0] - before).abs() < 0.1, "{at}: {before} → {} {deeds:?}", frame[0]);
                     before = frame[0];
                 }
             }

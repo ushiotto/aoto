@@ -676,15 +676,13 @@ fn a_reorder_together_with_other_changes_stays_under_the_ceiling() {
         let mut player = Player::new();
         assert!(peak(&player.play(&before, 2_000)) > 0.1);
         let heard = player.play(&after, 4_000);
-        // 天井の値は 20 ms まで、効き始めは 5 ms かけて動く。どのフレームも、というのは `chain/ceiling.rs` が見る。
-        let most = peak(&heard[960 * 2..]);
+        // 天井の値も、効き始めも、5 ms (240 フレーム) かけて動く。どのフレームも、というのは `chain/ceiling.rs` が見る。
+        let most = peak(&heard[240 * 2..]);
         assert!(
             most <= ceiling_of(-30.0),
             "{most}: {after:?}",
             after = after.project().master
         );
-        let early = peak(&heard[240 * 2..960 * 2]);
-        assert!(early <= peak(&once(&before, 6_000)), "{early}");
     }
 }
 
