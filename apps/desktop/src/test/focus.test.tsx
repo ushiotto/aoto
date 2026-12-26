@@ -5,7 +5,8 @@ import * as api from "../api";
 import { external, renderApp, requests, serve } from "./appHarness";
 import { CHAIN, openChain, panel, settled } from "./chainHarness";
 import { clip, note, project, track, view } from "./fixtures";
-import { nameOf, SCREENS, STATE } from "./operationScreens";
+import { SCREENS, STATE } from "./operationScreens";
+import { nameOf } from "./screenSteps";
 
 vi.mock(import("../api"));
 

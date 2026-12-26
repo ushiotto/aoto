@@ -60,7 +60,7 @@ use serde::{Deserialize, Serialize};
 use crate::assets::{asset_uses, check_asset_count, check_unused, Asset, AssetSource};
 use crate::audio_clip::AudioClip;
 use crate::command::CommandError;
-use crate::devices::{ChainError, Device, DeviceKind, DeviceSettings, MAX_EFFECTS_PER_TRACK};
+use crate::devices::{check_place, check_room, ChainError, Device, DeviceKind, DeviceSettings};
 use crate::ids::{AssetId, DeviceId, Host, Raw, TrackId, MAX_COUNTER};
 use crate::launch::{ClipLaunchSettings, LaunchSettings};
 use crate::mapping::{check_mapping_count, Mapping};
@@ -510,12 +510,12 @@ fn put_send(sends: &mut Vec<TrackSend>, to: TrackId, send: Option<TrackSend>) {
 fn chain_at(
     project: &mut Project,
     host: Host<usize>,
-) -> Result<(usize, &mut Vec<Device>), CommandError> {
+) -> Result<(bool, &mut Vec<Device>), CommandError> {
     let Host::Track(track) = host else {
-        return Ok((0, &mut project.master.devices));
+        return Ok((false, &mut project.master.devices));
     };
     let track = track_at(project, track)?;
-    Ok((track.first_effect(), &mut track.devices))
+    Ok((track.role.has_instrument(), &mut track.devices))
 }
 
 /// エフェクト (音源ではないデバイス) の、チェーンの中の位置 (0 始まり)。音源の位置 (1) は断る。
@@ -533,14 +533,10 @@ fn insert_device(
     device: usize,
     value: &Device,
 ) -> Result<(), CommandError> {
-    let (first, chain) = chain_at(project, host)?;
+    let (plays, chain) = chain_at(project, host)?;
     let index = insertion(device, chain.len(), "device")?;
-    if index < first || value.kind() == DeviceKind::Instrument {
-        return Err(ChainError::InstrumentIsFixed.into());
-    }
-    if chain.len() >= first + MAX_EFFECTS_PER_TRACK {
-        return Err(ChainError::Full.into());
-    }
+    check_place(plays, chain, value.kind(), device)?;
+    check_room(chain)?;
     value.settings.check()?;
     chain.insert(index, *value);
     let remove = |project: &mut Project| {
@@ -584,10 +580,15 @@ fn move_device(
     from: usize,
     to: usize,
 ) -> Result<(), CommandError> {
-    let (_, chain) = chain_at(project, host)?;
-    let (from, to) = (effect_at(chain, host, from)?, effect_at(chain, host, to)?);
+    let (plays, chain) = chain_at(project, host)?;
+    let from = effect_at(chain, host, from)?;
+    let index = position(to, chain.len(), &format!("device of {},", host.named()))?;
     let moved = chain.remove(from);
-    chain.insert(to, moved);
+    if let Err(error) = check_place(plays, chain, moved.kind(), to) {
+        chain.insert(from, moved);
+        return Err(error.into());
+    }
+    chain.insert(index, moved);
     Ok(())
 }
 

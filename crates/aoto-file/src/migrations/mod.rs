@@ -31,6 +31,7 @@ mod v15_to_v16;
 mod v16_to_v17;
 mod v17_to_v18;
 mod v18_to_v19;
+mod v19_to_v20;
 mod v1_to_v2;
 mod v2_to_v3;
 mod v3_to_v4;
@@ -93,6 +94,7 @@ pub const STEPS: &[Step] = &[
     v16_to_v17::STEP,
     v17_to_v18::STEP,
     v18_to_v19::STEP,
+    v19_to_v20::STEP,
 ];
 
 /// 版 `version` のペイロードを、いまの版まで上げる。

@@ -9,8 +9,8 @@
 #![cfg(test)]
 
 use aoto_core::{
-    Command, DeviceKind, Distortion, Filter, FollowDeed, FollowUnit, Generation, Host, MidiMessage,
-    ParamId, Session, MAX_EFFECTS_PER_TRACK, MAX_GROUP_DEPTH, MAX_RETURNS, MAX_TRACKS,
+    ChainPart, Command, DeviceKind, Distortion, Filter, FollowDeed, FollowUnit, Generation, Host,
+    MidiMessage, ParamId, Session, MAX_EFFECTS_PER_TRACK, MAX_GROUP_DEPTH, MAX_RETURNS, MAX_TRACKS,
 };
 use aoto_engine::exchange::{exchange, Capacity};
 use aoto_engine::live::{LiveDeed, LiveEvent, LiveSource};
@@ -518,8 +518,11 @@ fn editing_the_device_chain_mid_note_costs_the_callback_no_allocation_and_no_fre
 
     // 上限いっぱいのチェーンでも同じ。
     while s.project().tracks[0].devices.len() < aoto_core::MAX_DEVICES_PER_TRACK {
-        let kind =
-            DeviceKind::ALL[1 + s.project().tracks[0].devices.len() % (DeviceKind::ALL.len() - 1)];
+        let effects: Vec<DeviceKind> = DeviceKind::ALL
+            .into_iter()
+            .filter(|kind| kind.part() == ChainPart::Audio)
+            .collect();
+        let kind = effects[s.project().tracks[0].devices.len() % effects.len()];
         s.dispatch(&Command::DeviceInsert {
             track,
             position: 2,
@@ -699,6 +702,150 @@ fn long_histories_cost_the_callback_no_allocation_and_no_free() {
     }
 }
 
+/// ノートを加工するデバイスを挿す・抜く・並べ替える・バイパスする・値を変えるあいだも、クリップと弾いた鍵の両方が鳴っていて、
+/// 頭出しと停止をはさんでも、確保も解放もしない。
+#[test]
+fn note_devices_cost_the_callback_no_allocation_and_no_free() {
+    let mut s = Session::demo();
+    let (mut sender, mut receiver) = exchange(Capacity::of::<4>());
+    let mut engine = Engine::new(48_000);
+    let mut planner = Planner::new(48_000);
+    let mut out = vec![0.0f32; 2 * 300];
+    let insert = |position, kind| Command::DeviceInsert {
+        track: 2.into(),
+        position,
+        kind,
+    };
+    let set = |device: usize, param, value: f32| Command::DeviceSetParam {
+        track: 2.into(),
+        device: device.into(),
+        param,
+        value: value.into(),
+    };
+    for command in [
+        Command::SceneLaunch { scene: 3.into() },
+        Command::TempoSet { bpm: 999.0 },
+        Command::TrackSetArm {
+            track: 2.into(),
+            armed: true,
+        },
+    ] {
+        s.dispatch(&command).expect("setup");
+    }
+    let choose = |device: usize, param, value: aoto_core::ParamValue| Command::DeviceSetParam {
+        track: 2.into(),
+        device: device.into(),
+        param,
+        value,
+    };
+    let cycle = [
+        insert(1, DeviceKind::Chord),
+        set(1, ParamId::Chord1, 7.0),
+        set(1, ParamId::Chord2, 12.0),
+        insert(2, DeviceKind::Arpeggiator),
+        choose(
+            2,
+            ParamId::ArpRate,
+            aoto_core::DelaySync::ThirtySecondTriplet.into(),
+        ),
+        choose(2, ParamId::ArpHold, aoto_core::BandSwitch::Enabled.into()),
+        choose(2, ParamId::ArpStyle, aoto_core::ArpStyle::Chord.into()),
+        // 後ろの 1 台は、前の 1 台が鳴らしている音から作り直す。
+        insert(3, DeviceKind::Arpeggiator),
+        insert(1, DeviceKind::Scale),
+        set(1, ParamId::ScaleTranspose, 3.0),
+        Command::DeviceMove {
+            track: 2.into(),
+            device: 3.into(),
+            position: 1,
+        },
+        Command::TransportSeek {
+            position: aoto_core::SongPosition::Beats(1.05),
+        },
+        Command::DeviceSetBypass {
+            track: 2.into(),
+            device: 1.into(),
+            bypassed: true,
+        },
+        Command::TransportStop,
+        Command::DeviceSetBypass {
+            track: 2.into(),
+            device: 1.into(),
+            bypassed: false,
+        },
+        Command::TransportStart,
+        Command::DeviceRemove {
+            track: 2.into(),
+            device: 1.into(),
+        },
+        Command::DeviceRemove {
+            track: 2.into(),
+            device: 1.into(),
+        },
+        Command::DeviceRemove {
+            track: 2.into(),
+            device: 1.into(),
+        },
+        Command::DeviceRemove {
+            track: 2.into(),
+            device: 1.into(),
+        },
+    ];
+    let key = |offset, on: bool, key| LiveEvent {
+        offset,
+        deed: LiveDeed::Message {
+            source: LiveSource(2),
+            message: if on {
+                MidiMessage::NoteOn {
+                    channel: 0,
+                    key,
+                    velocity: 90,
+                }
+            } else {
+                MidiMessage::NoteOff { channel: 0, key }
+            },
+        },
+    };
+    let mut most = 0;
+    for (turn, command) in cycle.iter().cycle().take(cycle.len() * 2).enumerate() {
+        s.dispatch(command).expect("edit");
+        let plan = planner.plan(Generation::FIRST, s.project(), s.runtime());
+        sender.send(plan.expect("room"));
+        // 40 個まで重ねて押さえ、あとから離していく。
+        let pitch = 30 + u8::try_from(turn % 40).expect("a key");
+        let bend = LiveEvent {
+            offset: 100,
+            deed: LiveDeed::Message {
+                source: LiveSource(2),
+                message: MidiMessage::Bend {
+                    channel: 0,
+                    value: 4_000,
+                },
+            },
+        };
+        let gone = LiveEvent {
+            offset: 200,
+            deed: LiveDeed::Release(LiveSource(1 + u32::from(turn % 16 == 15))),
+        };
+        let events = [
+            key(0, true, pitch),
+            bend,
+            key(150, false, pitch.wrapping_sub(5)),
+            gone,
+        ];
+        assert_no_alloc(|| {
+            for block in 0..6 {
+                if let Some(plan) = receiver.latest() {
+                    let events = if block == 0 { &events[..] } else { &[] };
+                    engine.render_live(plan, events, &mut out);
+                }
+            }
+        });
+        most = most.max(engine.sounding().count());
+    }
+    assert!(most > 5, "{most}");
+}
+
 /// 鍵を付ける・替える・外す、鍵のトラックに遅れを足す、コンプレッサーとリミッターを挿す・抜く・動かす・バイパスするあいだも、
 /// 確保も解放もしない。
 #[test]
@@ -805,7 +952,7 @@ fn keyed_compressors_cost_the_callback_no_allocation_and_no_free() {
 fn a_tail_ringing_out_costs_the_callback_no_allocation_and_no_free() {
     let mut s = Session::demo();
     let kinds = DeviceKind::ALL.into_iter();
-    for kind in kinds.filter(|kind| *kind != DeviceKind::Instrument) {
+    for kind in kinds.filter(|kind| kind.part() == ChainPart::Audio) {
         s.dispatch(&Command::DeviceInsert {
             track: 1.into(),
             position: 2,

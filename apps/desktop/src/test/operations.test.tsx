@@ -7,7 +7,8 @@ import { OPERATIONS } from "../logic/keymap";
 import type { Operation } from "../logic/keyPress";
 import { renderApp, requests, serve } from "./appHarness";
 import { tick } from "./closeHarness";
-import { nameOf, SCREENS, STATE } from "./operationScreens";
+import { SCREENS, STATE } from "./operationScreens";
+import { nameOf } from "./screenSteps";
 
 vi.mock(import("../api"));
 

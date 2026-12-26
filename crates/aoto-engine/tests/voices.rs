@@ -9,9 +9,9 @@
 
 use aoto_core::strategies::any_command;
 use aoto_core::{
-    Beats, Bpm, Clip, Command, DeviceKind, Filter, FollowDeed, FollowUnit, Generation, Instrument,
-    LaunchAction, LaunchQuantize, NoteId, ParamId, Project, Runtime, SampleFrame, SampleRate,
-    Session, MAX_EFFECTS_PER_TRACK, MAX_NOTES_PER_CLIP, TICKS_PER_BEAT,
+    Beats, Bpm, Clip, Command, DeviceKind, DeviceSettings, Filter, FollowDeed, FollowUnit,
+    Generation, Instrument, LaunchAction, LaunchQuantize, NoteId, ParamId, Project, Runtime,
+    SampleFrame, SampleRate, Session, MAX_EFFECTS_PER_TRACK, MAX_NOTES_PER_CLIP, TICKS_PER_BEAT,
 };
 use aoto_engine::chain::{self, TailBound};
 use aoto_engine::launch::Lane;
@@ -465,6 +465,7 @@ fn should_sound(
     clip: aoto_core::ClipId,
     note: NoteId,
     position: u64,
+    steps: &[(u64, u64)],
 ) -> bool {
     let Some(track) = project
         .tracks
@@ -491,10 +492,27 @@ fn should_sound(
     let length = Beats::from_f64(playing.length_beats)
         .map_or(MIN_LOOP, |length| length.max(MIN_LOOP))
         .ticks();
+    let song = position;
     // クリップの頭から数えた位置。
     let position = i128::from(position) - i128::from(active.origin.ticks());
     let position = u64::try_from(position).expect("曲は、鳴っているクリップの頭より前にない");
     let notes = playing.notes().iter().take(MAX_NOTES_PER_CLIP);
+    // アルペジエーターのあるトラックは、ノートそのものではなく、ステップの音を、ゲートの長さだけ鳴らす (どの音かは `tests/notes.rs`)。
+    let arpeggiated = track
+        .devices
+        .iter()
+        .any(|device| device.kind() == DeviceKind::Arpeggiator && !device.bypassed);
+    if arpeggiated {
+        // ループで戻った曲では、鳴っていたステップの頭が、曲の位置の格子に乗らない。
+        let looped = project.transport.loop_range.active().is_some();
+        let open = |(step, gate): &(u64, u64)| {
+            let head = song.saturating_sub(1) / step * step;
+            head < song && song <= head + gate
+        };
+        let sounds = looped || steps.iter().any(open);
+        // もとのノートと、ループの中でのゲートは、`tests/notes.rs` が 1 フレームずつ比べる。
+        return note != NoteId::PLAYED && sounds;
+    }
     notes.filter(|candidate| candidate.id == note).any(|note| {
         let (Ok(start), Ok(note_length)) =
             (Beats::from_f64(note.start), Beats::from_f64(note.length))
@@ -509,6 +527,28 @@ fn should_sound(
         let base = position.div_ceil(length).saturating_sub(1) * length;
         base + start < position && position <= base + end
     })
+}
+
+const NOTE_KINDS: [DeviceKind; 3] = [
+    DeviceKind::Scale,
+    DeviceKind::Chord,
+    DeviceKind::Arpeggiator,
+];
+
+/// アルペジエーターのステップの長さとゲート (tick)。
+fn steps_of(project: &Project) -> Vec<(u64, u64)> {
+    let devices = project.tracks.iter().flat_map(|track| &track.devices);
+    let steps = devices.filter_map(|device| match &device.settings {
+        DeviceSettings::Arpeggiator(own) => {
+            let beats = own.arp_rate.beats().expect("a length");
+            let step = Beats::from_f64(beats).expect("beats").ticks();
+            let gate = Beats::from_f64(beats * f64::from(own.arp_gate));
+            // 丸めのぶん、1 tick だけ長く見る。
+            Some((step, gate.expect("beats").ticks() + 1))
+        }
+        _ => None,
+    });
+    steps.collect()
 }
 
 /// 起動と停止だけ。
@@ -591,8 +631,26 @@ proptest! {
         // 速い曲では、起動を待つ境界が、いくつも来る。
         fast in any::<bool>(),
         launches in prop::collection::vec((0usize..40, launch_command()), 0..12),
+        // ノートを加工するデバイス。どのトラックにも同じものを挿し、でたらめなコマンドが、さらに足す・消す・動かす。
+        kinds in prop::collection::vec(prop::sample::select(&NOTE_KINDS), 0..3),
     ) {
         let mut session = Session::demo();
+        for track in 1..=session.project().tracks.len() {
+            for kind in &kinds {
+                let insert = Command::DeviceInsert { track: track.into(), position: 1, kind: *kind };
+                session.dispatch(&insert).expect("insert");
+                if *kind == DeviceKind::Chord {
+                    let set = |param, value: f32| Command::DeviceSetParam {
+                        track: track.into(),
+                        device: 1.into(),
+                        param,
+                        value: value.into(),
+                    };
+                    session.dispatch(&set(ParamId::Chord1, 7.0)).expect("chord");
+                    session.dispatch(&set(ParamId::Chord2, 12.0)).expect("chord");
+                }
+            }
+        }
         let _ = session.dispatch(&Command::LaunchSetQuantize { quantize });
         if fast {
             let _ = session.dispatch(&Command::TempoSet { bpm: 999.0 });
@@ -607,9 +665,16 @@ proptest! {
         // デバイスの余韻 (やまびこ、残響) を待つ長さは、短くしておく。
         let bound = TailBound { limit: 1_000, fade: 100 };
         let mut engine = Engine::new(rate).with_tail(bound);
+        // これまでに使われたことのある、ステップの長さとゲート (設定を変えても、鳴っているステップは、始まったときのゲートまで鳴る)。
+        let mut seen = steps_of(session.project());
         for (command, frames) in steps {
             let _ = session.dispatch(&command);
             let (project, runtime) = (session.project(), session.runtime());
+            for own in steps_of(project) {
+                if !seen.contains(&own) {
+                    seen.push(own);
+                }
+            }
             let plan = planner.plan(Generation::FIRST, project, runtime).expect("room");
             let mut out = vec![0.0f32; frames * 2];
             engine.render(&plan, &mut out);
@@ -627,7 +692,7 @@ proptest! {
             };
             for (track, clip, note) in engine.held() {
                 prop_assert!(
-                    rolling && should_sound(project, runtime, (track, lane_of(track)), clip, note, position),
+                    rolling && should_sound(project, runtime, (track, lane_of(track)), clip, note, position, &seen),
                     "{:?} のあと、{} フレームめで、鳴っていないはずのノート {} ({} の {}) を押さえています",
                     command, engine.position().get(), note, track, clip
                 );
@@ -726,7 +791,15 @@ fn after_a_follow_action_only_the_notes_of_the_clip_it_moved_to_are_held() {
         let position = engine.beat_position().expect("rolling").beats().ticks();
         for (at, (clip, note)) in clips.iter().enumerate() {
             let here = (lane.track, lane.lane);
-            let answer = should_sound(now.project(), now.runtime(), here, *clip, *note, position);
+            let answer = should_sound(
+                now.project(),
+                now.runtime(),
+                here,
+                *clip,
+                *note,
+                position,
+                &[],
+            );
             assert_eq!(answer, at == sounding, "{at}");
         }
     }

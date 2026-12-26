@@ -34,7 +34,7 @@ mod parity;
     after_help = "TRACK / SCENE / NOTE は、1 始まりの番号 (show の並び順) か id:<n> (show の \"id\") で指す。\n\
         番号は並びが変わると別のものを指す。id は同じものを指し続け、消えたあとはエラーになる。\n\
         クリップを指す SCENE には clip:<n> (クリップの id) も書ける。\n\
-        DEVICE は、トラックのチェーンの中の番号 (1 が音源、2 からがエフェクト) か id:<n>。\n\
+        DEVICE は、トラックのチェーンの中の番号 (ノートのデバイス、音源、エフェクトの順) か id:<n>。\n\
         デバイスのパラメータの一覧と範囲は `aoto device-set-param --help` と、show の \"parameters\"。\n\n\
         show とコマンドの結果の \"cut_clips\" は、音が鳴りきる前に頭へ戻るオーディオクリップ (なければ、出ない)。\n\
         show とコマンドの結果の \"document\" は、文書の名前 (--expected-document に書ける)。\n\
@@ -1247,13 +1247,16 @@ mod tests {
         let shown = serde_json::to_value(session.view()).expect("view");
         let shown = shown["parameters"].as_array().expect("parameters").clone();
         assert_eq!(shown.len(), ParamId::all().count());
-        // 新しいトラックのチェーンにない種類のデバイスは、音源のすぐあとに挿す。
+        // 新しいトラックのチェーンにない種類のデバイスは、その種類の入る部分に挿す。
         for kind in aoto_core::DeviceKind::ALL {
             let track = &session.project().tracks[0];
             if !track.devices.iter().any(|device| device.kind() == kind) {
                 let insert = Command::DeviceInsert {
                     track: 1.into(),
-                    position: 2,
+                    position: match kind.part() {
+                        aoto_core::ChainPart::Notes => 1,
+                        _ => 3,
+                    },
                     kind,
                 };
                 session.dispatch(&insert).expect("insert");

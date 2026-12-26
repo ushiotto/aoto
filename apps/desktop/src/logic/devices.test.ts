@@ -1,6 +1,6 @@
 import { expect, test } from "vitest";
 import { CHOICES, PARAMETERS } from "../parameters";
-import { eqDevice, saturatorDevice } from "../test/deviceFixtures";
+import { chordDevice, eqDevice, saturatorDevice, scaleDevice } from "../test/deviceFixtures";
 import { bus, devicesOf, fullChain, project, track } from "../test/fixtures";
 import type { DeviceId, Project } from "../types";
 import {
@@ -9,9 +9,11 @@ import {
   EFFECT_KINDS,
   findDevice,
   insertDevice,
+  kindsFor,
   latencyText,
   neighbourOf,
   moveDevice,
+  NOTE_KINDS,
   openDevice,
   removeDevice,
   rowsOf,
@@ -20,6 +22,7 @@ import {
   toggleBypass,
   valueOf,
 } from "./devices";
+import { masterOf } from "./host";
 
 const { gain, drive, crush } = fullChain();
 const { instrument } = devicesOf();
@@ -29,7 +32,11 @@ const song = project({ tracks: [bass, track({ id: 11 })] });
 const without = (id: DeviceId): Project =>
   project({ tracks: [track({ devices: bass.devices.filter((device) => device.id !== id) })] });
 
-test("every kind but the source can be added, in the order of the table", () => {
+test("every kind but the source can be added, the notes' before it and the effects after it", () => {
+  expect(NOTE_KINDS).toEqual(["scale", "chord", "arpeggiator"]);
+  expect(kindsFor(bass).map(({ kinds }) => kinds)).toEqual([NOTE_KINDS, EFFECT_KINDS]);
+  expect(kindsFor(bus("return")).map(({ kinds }) => kinds)).toEqual([EFFECT_KINDS]);
+  expect(kindsFor(masterOf(song)).map(({ kinds }) => kinds)).toEqual([EFFECT_KINDS]);
   expect(EFFECT_KINDS).toEqual([
     "drive",
     "crush",
@@ -137,6 +144,27 @@ test("a device goes to the end of the chain as it is when sent", () => {
   });
   expect(insertDevice(bass, "eq")(without(gain.id))).toMatchObject({ position: 5 });
   expect(insertDevice(bass, "eq")(project({ tracks: [] }))).toBeNull();
+});
+
+test("a note device goes last before the source, and stays before it however it is moved", () => {
+  const [scale, chord] = [scaleDevice(), chordDevice()];
+  expect(insertDevice(bass, "chord")(song)).toMatchObject({ position: 1, kind: "chord" });
+  const noted = project({ tracks: [track({ devices: [scale, chord, ...bass.devices] })] });
+  expect(insertDevice(bass, "arpeggiator")(noted)).toMatchObject({ position: 3 });
+  expect(insertDevice(bass, "eq")(noted)).toMatchObject({ position: 8 });
+  expect(shiftDevice(scale.id, 1)(noted)).toMatchObject({ position: 2 });
+  expect(shiftDevice(chord.id, 1)(noted)).toBeNull();
+  expect(shiftDevice(drive.id, -1)(noted)).toBeNull();
+  expect(shiftDevice(crush.id, -1)(noted)).toMatchObject({ position: 4 });
+  expect(moveDevice(scale.id, instrument.id)(noted)).toMatchObject({ position: 2 });
+  expect(moveDevice(scale.id, null)(noted)).toBeNull();
+  expect(moveDevice(gain.id, chord.id)(noted)).toBeNull();
+});
+
+test("each added note of a chord is on one row with its velocity", () => {
+  const rows = rowsOf({ kind: "chord" });
+  expect(rows).toHaveLength(6);
+  expect(rows[1]?.numbers.map((dial) => dial.caption)).toEqual(["Note 2", "velocity"]);
 });
 
 test("bypass flips what the device is when sent", () => {

@@ -8,11 +8,11 @@ use proptest::prelude::*;
 
 use crate::ids::Raw;
 use crate::{
-    AssetId, AssetRef, AssetSource, ClipId, ClipParam, ClipRef, Command, DeviceId, DeviceKind,
-    DeviceRef, EmptySlots, FollowDeed, FollowUnit, Host, HostRef, Identity, Instrument, LaunchMode,
-    LaunchQuantize, MapControl, MapSource, MapTarget, MapTargetRef, MappingId, MappingRef,
-    MixParam, NoteId, NoteRef, ParamId, ParamValue, Range, Ref, SceneId, SceneRef, SongPosition,
-    TrackId, TrackRef, LEGACY_CHAIN,
+    AssetId, AssetRef, AssetSource, ChainPart, ClipId, ClipParam, ClipRef, Command, DeviceId,
+    DeviceKind, DeviceRef, EmptySlots, FollowDeed, FollowUnit, Host, HostRef, Identity, Instrument,
+    LaunchMode, LaunchQuantize, MapControl, MapSource, MapTarget, MapTargetRef, MappingId,
+    MappingRef, MixParam, NoteId, NoteRef, ParamId, ParamValue, Range, Ref, SceneId, SceneRef,
+    SongPosition, TrackId, TrackRef, LEGACY_CHAIN,
 };
 
 /// enum の値すべてから選ぶ。値を足しても、ここは書き換えなくてよい。
@@ -89,10 +89,15 @@ pub fn param_value(param: ParamId) -> BoxedStrategy<ParamValue> {
     }
 }
 
-/// 新しいトラックにない種類のデバイスを、よく挿す位置。
-const ADDED_AT: usize = 2;
+/// 新しいトラックにない種類のデバイスを、よく挿す位置: ノートのデバイスは音源の前、エフェクトは音源の後ろ。
+const fn added_at(kind: DeviceKind) -> usize {
+    match kind.part() {
+        ChainPart::Notes => 1,
+        ChainPart::Instrument | ChainPart::Audio => 2,
+    }
+}
 
-/// 新しいトラックにない種類のデバイスを [`ADDED_AT`] に挿す。
+/// 新しいトラックにない種類のデバイスを [`added_at`] に挿す。
 fn insert_added() -> impl Strategy<Value = Command> {
     let added: Vec<DeviceKind> = DeviceKind::ALL
         .into_iter()
@@ -100,7 +105,7 @@ fn insert_added() -> impl Strategy<Value = Command> {
         .collect();
     (host(), prop::sample::select(added)).prop_map(|(track, kind)| Command::DeviceInsert {
         track,
-        position: ADDED_AT,
+        position: added_at(kind),
         kind,
     })
 }
@@ -113,7 +118,7 @@ fn set_param() -> impl Strategy<Value = (DeviceRef, ParamId, ParamValue)> {
         let home = LEGACY_CHAIN
             .iter()
             .position(|kind| *kind == param.device())
-            .map_or(ADDED_AT, |index| index + 1);
+            .map_or_else(|| added_at(param.device()), |index| index + 1);
         let device = prop_oneof![3 => Just(Ref::Position(home)), 1 => device()];
         (device, Just(param), param_value(param))
     })

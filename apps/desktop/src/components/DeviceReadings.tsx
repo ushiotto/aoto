@@ -2,6 +2,7 @@ import { type MeterFeed, useKeyWait } from "../hooks/useMeters";
 import { latencyText } from "../logic/devices";
 import { curveRate } from "../logic/eqCurve";
 import type { AudioStatus, Device } from "../types";
+import { NoteReading } from "./NoteReading";
 import { ReductionMeter } from "./ReductionMeter";
 
 interface Props {
@@ -12,11 +13,12 @@ interface Props {
   meters: MeterFeed;
 }
 
-/** デバイスの、動かせない数値: 遅れと、いま下げている量。つまみを開いていなくても見える。 */
+/** デバイスの、動かせない表示: スケールとコードの音、遅れ、いま下げている量。つまみを開いていなくても見える。 */
 export function DeviceReadings({ device, prefix, audio, meters }: Props) {
   const latency = latencyText(device.kind, curveRate(audio).rate, useKeyWait(meters, device.id));
   return (
     <>
+      <NoteReading device={device} prefix={prefix} />
       {latency !== null && (
         <p
           className="device-note"

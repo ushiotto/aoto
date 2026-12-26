@@ -18,6 +18,7 @@ mod launch;
 mod mapping;
 mod midi;
 mod mixer;
+mod note_devices;
 mod parameters;
 mod project;
 mod routing;
@@ -39,8 +40,9 @@ pub use audio_clip::{
 };
 pub use command::{Command, CommandClass, CommandError};
 pub use devices::{
-    ChainError, CompressorSettings, DelaySettings, Device, DeviceKind, DeviceSettings, EqSettings,
-    LimiterSettings, ReverbSettings, SamplerSettings, LEGACY_CHAIN, MAX_DEVICES_PER_TRACK,
+    ArpeggiatorSettings, ChainError, ChainPart, ChordSettings, CompressorSettings, DelaySettings,
+    Device, DeviceKind, DeviceSettings, EqSettings, LimiterSettings, ReverbSettings,
+    SamplerSettings, ScaleSettings, LEGACY_CHAIN, MAX_CHORD_NOTES, MAX_DEVICES_PER_TRACK,
     MAX_EFFECTS_PER_TRACK, MAX_HISTORY_DEVICES,
 };
 pub use dynamics::{Detector, MAX_KEYED_DEVICES, MAX_LOOKAHEAD_MS};
@@ -64,9 +66,10 @@ pub use mapping::{
 };
 pub use midi::{MidiMessage, MidiParser};
 pub use mixer::{Master, MixCatalog, MixDescriptor, MixError, MixParam, Strip};
+pub use note_devices::{ArpStyle, ScaleOutside, ScaleRoot, ScaleType};
 pub use parameters::{
     Catalog, InvalidParamValue, ParamDescriptor, ParamError, ParamId, ParamValue, Range, Scaling,
-    Smoothing, Unit, MAX_DELAY_MS, MAX_DELAY_OFFSET_MS, MAX_PRE_DELAY_MS,
+    Smoothing, Unit, MAX_DELAY_MS, MAX_DELAY_OFFSET_MS, MAX_PRE_DELAY_MS, MIN_ARP_GATE,
 };
 pub use project::{
     BandSwitch, Clip, ClipContent, Distortion, Filter, Instrument, InvalidProject, Location, Note,
