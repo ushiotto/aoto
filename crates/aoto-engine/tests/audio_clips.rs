@@ -1337,6 +1337,68 @@ proptest! {
     }
 }
 
+/// 混ぜている途中で始まった周は、混ぜ終わってから鳴っても、待たずに始まったのと同じフレームを読む。待っているあいだに編集しても。
+#[test]
+fn a_lap_that_waits_for_a_crossfade_keeps_its_place() {
+    for edits in 1..=3 {
+        let mut studio = with_clip(numbered(96_000), 1.0);
+        studio.run(&[launch(1)]);
+        let mut engine = Engine::new(SR);
+        // 周の終わりの 10 フレーム手前と、周の頭から 10・20 フレームめに編集する。
+        let _ = render(&mut engine, &studio.plan(), 23_990);
+        for edit in 0..edits {
+            studio.run(&[region(0, 95_000 + edit)]);
+            let _ = render(&mut engine, &studio.plan(), 20);
+        }
+        let out = render(&mut engine, &studio.plan(), 1_000);
+        let first = usize::try_from(edits).expect("small") * 20 - 10;
+        counts_from("after the wait", &out, 100, first);
+    }
+}
+
+/// 前の音があと少しで鳴り終わるなら、混ぜるのはそこまで。
+#[test]
+fn a_crossfade_is_no_longer_than_what_is_left_of_the_old_sound() {
+    let file = noise(9, 24_020);
+    let mut studio = with_clip(mono(file.clone()), 1.0);
+    studio.run(&[launch(1)]);
+    let out = play(&studio, 26_000);
+    for n in 20..1_000 {
+        assert_eq!(out[24_000 + n], [stored(file[n]); 2], "frame {n}");
+    }
+    assert_ne!(
+        out[24_000],
+        [stored(file[0]); 2],
+        "はじめは、前の音と混ざる"
+    );
+}
+
+/// 混ぜている途中で止めたら、待っていた音は鳴らない。
+#[test]
+fn a_stop_in_the_middle_of_a_crossfade_drops_what_was_waiting() {
+    let mut studio = with_clip(mono(vec![0.0; 96_000]), 4.0);
+    place(&mut studio, flat(96_000), 2);
+    studio.run(&[launch(1)]);
+    let mut engine = Engine::new(SR);
+    let _ = render(&mut engine, &studio.plan(), 1_000);
+    // 無音どうしで混ぜているあいだに、大きな音の起動を待たせてから、止める。
+    studio.run(&[region(0, 95_000)]);
+    let _ = render(&mut engine, &studio.plan(), 10);
+    studio.run(&[
+        Command::LaunchSetQuantize {
+            quantize: LaunchQuantize::None,
+        },
+        launch(2),
+    ]);
+    let _ = render(&mut engine, &studio.plan(), 10);
+    studio.run(&[Command::TrackStopNow {
+        track: TRACK.into(),
+    }]);
+    let out = render(&mut engine, &studio.plan(), 1_000);
+    assert!(out.iter().all(|frame| *frame == [0.0; 2]));
+    assert_eq!(engine.census().sounding, 0);
+}
+
 /// 鳴らしている途中の操作。
 fn deed() -> impl Strategy<Value = Command> {
     let frame = || 0u64..20_000;
