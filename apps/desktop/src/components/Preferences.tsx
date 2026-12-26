@@ -4,6 +4,7 @@ import type { SendAside } from "../hooks/useMidi";
 import type { AudioChoice, AudioSeen } from "../logic/audio";
 import { isSilent, lastEventText, listErrorText, stateText, warningTexts } from "../logic/audioText";
 import { shortcutOf } from "../logic/keyHelp";
+import { AudioInput } from "./AudioInput";
 import { AudioOutput } from "./AudioOutput";
 import { MidiInputs } from "./MidiInputs";
 import { OpButton } from "./OpButton";
@@ -14,17 +15,19 @@ interface Props {
   audio: AudioSeen;
   setAudio: (choice: AudioChoice) => void;
   restartAudio: () => void;
+  /** 録ったテイクの一覧を開く。 */
+  showTakes: () => void;
   /** MIDI の入力の設定を、ほかの依頼と同じ列で送る。 */
   send: SendAside;
   close: () => void;
 }
 
 /**
- * 音声の設定: 出力 ({@link AudioOutput}) と MIDI の入力 ({@link MidiInputs}) と MIDI の割り当て (src/components/Mappings.tsx) を、切り替えて見せる (並べると、最小の窓で
+ * 音声の設定: 出力 ({@link AudioOutput}) と、録音の入力 ({@link AudioInput}) と、MIDI の入力 ({@link MidiInputs}) と MIDI の割り当て (src/components/Mappings.tsx) を、切り替えて見せる (並べると、最小の窓で
  * トラックの列が入りきらない)。その下に、音声のいまの状態。割り当てだけは、プロジェクトに入る。
  */
-export function Preferences({ mappings, audio, setAudio, restartAudio, send, close }: Props) {
-  const [face, setFace] = useState<"audio" | "midi" | "map">("audio");
+export function Preferences({ mappings, audio, setAudio, restartAudio, showTakes, send, close }: Props) {
+  const [face, setFace] = useState<"audio" | "input" | "midi" | "map">("audio");
   // 「やめる」(Escape) で、欄を閉じる。
   const target = useKeyTarget({ cancel: close });
   const { status } = audio;
@@ -45,6 +48,17 @@ export function Preferences({ mappings, audio, setAudio, restartAudio, send, clo
             }}
           >
             Audio
+          </OpButton>
+          <OpButton
+            operation="input_open"
+            className={face === "input" ? "on" : undefined}
+            aria-pressed={face === "input"}
+            title="録音に使う入力の設定を見せる (選んでも、入力は開かない)"
+            onClick={() => {
+              setFace("input");
+            }}
+          >
+            Input
           </OpButton>
           <OpButton
             operation="midi_open"
@@ -70,6 +84,7 @@ export function Preferences({ mappings, audio, setAudio, restartAudio, send, clo
           </OpButton>
         </div>
         {face === "audio" && <AudioOutput audio={audio} setAudio={setAudio} restartAudio={restartAudio} />}
+        {face === "input" && <AudioInput audio={audio} setAudio={setAudio} showTakes={showTakes} />}
         {face === "midi" && <MidiInputs send={send} />}
         {face === "map" && mappings}
         <OpButton

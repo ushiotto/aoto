@@ -44,14 +44,20 @@ export type OutsideRequest = Extract<
  */
 export type LearnRequest = Extract<Request, { op: "midi_learn" }> & { expected_document: DocumentId };
 
+/** 進んでいる録音を終える依頼。文書を必ず書く。録音は 1 度に 1 つだけなので、ほかに確かめるものがない。 */
+export type StopRequest = Extract<Request, { op: "record_stop" }> & { expected_document: DocumentId };
+
 /** 確かめ直さずに、ほかの依頼と同じ列で送ってよい依頼。 */
-export type AsideRequest = OutsideRequest | LearnRequest;
+export type AsideRequest = OutsideRequest | LearnRequest | StopRequest;
 
 /**
  * Command ではない、文書の中身かファイルを扱う依頼。どの文書の、何についてのものかを確かめてから送る
  * (src/logic/premise.ts の `stated`)。依頼の種類が増えると、文書の外のものと書くまで、ここに入る。
  */
-export type DocumentRequest = Exclude<Request, AsideRequest | { op: "midi_learn" | "dispatch" | "batch" }>;
+export type DocumentRequest = Exclude<
+  Request,
+  AsideRequest | { op: "midi_learn" | "record_stop" | "dispatch" | "batch" }
+>;
 
 /** いまの状態を読む。何も変えないので、前提は要らない。 */
 export const SHOW: OutsideRequest = { op: "show" };

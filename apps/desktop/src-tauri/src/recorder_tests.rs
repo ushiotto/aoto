@@ -16,10 +16,10 @@ use aoto_recording::{Microphone, Speaker};
 use super::audio::Fault;
 use super::audio_control::Controller;
 use super::audio_devices::mock::{device, Mock};
-use super::jobs::Told;
+use super::jobs::{Feed, Told};
 use super::preferences::Preferences;
 use super::tests::handle;
-use super::{closing, AppState};
+use super::{closing, tell_recording, AppState};
 
 const ANY: Expected = Expected::NOTHING;
 const RATE: u64 = 48_000;
@@ -892,4 +892,121 @@ fn a_stream_that_stopped_ends_the_take_without_waiting_for_its_callback_to_go() 
     let result = studio.finish();
     assert_eq!(reason(&result), Some(AudioRefusalReason::InputLost));
     assert!(studio.now - before < 1_000 * MS, "{}", studio.now - before);
+}
+
+/// 入力のメーターは、入力が届いているあいだだけあり、録るチャンネルだけを測る。読んでも、文書も通し番号も変わらない。
+#[test]
+fn the_input_meter_measures_the_chosen_channel_and_only_while_the_input_is_open() {
+    let mut studio = Studio::new("meter");
+    let input = |studio: &Studio| studio.state.meters().expect("meters").input;
+    assert_eq!(input(&studio), None, "録音を頼むまで、入力は開かない");
+    studio.set_input(InputChange {
+        channels: Some("2".parse().expect("channels")),
+        ..InputChange::default()
+    });
+    studio.start();
+    assert_eq!(input(&studio), None, "まだ何も届いていない");
+    studio.roll(1);
+    let before = studio.run(&Request::Show);
+    let meter = input(&studio).expect("a level");
+    let half = 20.0 * 0.5f32.log10();
+    let near = |db: Option<f32>| (db.expect("a level") - half).abs() < 0.001;
+    assert!(near(meter.peak_db[0]) && near(meter.rms_db[0]), "{meter:?}");
+    assert_eq!(
+        (meter.peak_db[1], meter.rms_db[1]),
+        (None, None),
+        "モノラル"
+    );
+    let report = studio.run(&Request::Meters).audio.expect("audio");
+    assert_eq!(
+        report.meters.expect("meters").input,
+        Some(meter),
+        "CLI にも"
+    );
+    assert_eq!(studio.run(&Request::Show), before);
+
+    // 開き直した入力は、前の入力の値を引き継がない。
+    studio.stop();
+    studio.finish();
+    assert_eq!(input(&studio), None, "閉じた");
+    studio.assert_put_away();
+    studio.set_input(InputChange {
+        channels: Some("1/2".parse().expect("channels")),
+        ..InputChange::default()
+    });
+    studio.start();
+    assert_eq!(input(&studio), None);
+    studio.roll(1);
+    let meter = input(&studio).expect("a level");
+    assert!(near(meter.peak_db[1]), "ステレオ: {meter:?}");
+    assert!(meter.peak_db[0].expect("a level") != half);
+    studio.mock.input_fault(Fault::DeviceLost);
+    studio.state.tick_audio();
+    assert_eq!(input(&studio), None, "いなくなった");
+}
+
+/// 録音の進みと結果は、起きたら 1 度ずつ画面に届く。ほかの編集では届かない。
+#[test]
+fn the_window_is_told_of_every_step_of_a_recording_and_of_nothing_else() {
+    let mut studio = Studio::new("each-step");
+    let mut feed = Feed::default();
+    let mut told = Vec::new();
+    let mut look = |studio: &Studio| {
+        let now = studio.state.app().recording();
+        tell_recording(&mut feed, now, |change| {
+            told.push(change);
+            Ok::<_, ()>(())
+        })
+    };
+    let mut step = |studio: &mut Studio| {
+        studio.roll(1);
+        look(studio).expect("told");
+    };
+    step(&mut studio);
+    studio.edit(Command::TempoSet { bpm: 121.0 });
+    studio.edit(Command::TempoSet { bpm: 120.0 });
+    step(&mut studio);
+    studio.start();
+    for _ in 0..5 {
+        step(&mut studio);
+    }
+    studio.edit(Command::TransportStart);
+    for _ in 0..30 {
+        step(&mut studio);
+    }
+    studio.stop();
+    while studio.pen.is_some() {
+        step(&mut studio);
+    }
+    studio.finish();
+    step(&mut studio);
+    studio.edit(Command::TempoSet { bpm: 121.0 });
+    step(&mut studio);
+
+    let mut states: Vec<_> = told
+        .iter()
+        .map(|change| change.recording.as_ref().map(|now| now.state))
+        .collect();
+    states.dedup();
+    let wanted = [
+        Some(RecordState::Waiting),
+        Some(RecordState::Recording),
+        Some(RecordState::Finishing),
+        Some(RecordState::Publishing),
+        None,
+    ];
+    assert_eq!(states, wanted, "{told:?}");
+    let last = told.last().expect("told");
+    assert!(matches!(
+        last.take.as_ref().expect("a result").fate,
+        TakeFate::Placed { .. }
+    ));
+    assert_eq!(
+        told.iter()
+            .filter(|change| change.recording.is_none())
+            .count(),
+        1
+    );
+    // 通し番号は、答えと同じもの: 画面は、どちらが新しいかを決められる。
+    assert!(told.is_sorted_by_key(|change| change.sequence));
 }

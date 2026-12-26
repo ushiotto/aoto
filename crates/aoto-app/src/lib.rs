@@ -144,8 +144,8 @@ use aoto_ipc::{
     Answer, AssetAnswer, AssetDepth, AssetFile, AssetReport, AssetState, AssetStatus, AudioChange,
     AudioRefusal, AudioReport, DocumentId, Failure, FileIdentity, Heard, Job, JobId, LeftAsset,
     LeftBehind, MidiInputs, Playhead, PlayheadChange, Protection, ProtectionChange,
-    QuarantinedAssets, Reduction, Refusal, Request, RequestClass, Response, ResultOf,
-    SampleOutline, SlotRef, TakeList, View,
+    QuarantinedAssets, RecordingChange, Reduction, Refusal, Request, RequestClass, Response,
+    ResultOf, SampleOutline, SlotRef, TakeList, View,
 };
 use aoto_recording::{Husk, Reel};
 
@@ -736,6 +736,17 @@ impl App {
     #[must_use]
     pub fn job(&self) -> Option<Job> {
         self.jobs.running.as_ref().map(Running::shown)
+    }
+
+    /// いまの録音と、最後に終わった録音の結果。[`App::view`] に入っているものと同じ。
+    #[must_use]
+    pub fn recording(&self) -> RecordingChange {
+        RecordingChange {
+            document: self.document.id(),
+            sequence: self.sequence,
+            recording: self.recordings.shown(),
+            take: self.recordings.newest().cloned().map(Box::new),
+        }
     }
 
     /// 録音しているか、録り終えたものを入れている途中か。アプリ本体が、終える前に待つのに使う。

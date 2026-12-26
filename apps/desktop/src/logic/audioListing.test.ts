@@ -22,14 +22,14 @@ test("a device list is taken in the order the reads were started, whatever the s
   const a = audioDevice({ id: "mock:a", is_default: true });
   const b = audioDevice({ id: "mock:b", is_default: true });
   const onB = audioStatus({ serial: 2, stream: null });
-  const first = seeListing(seeStatus(NO_AUDIO, onB), { ticket: 2, devices: [b] });
+  const first = seeListing(seeStatus(NO_AUDIO, onB), { ticket: 2, devices: [b], inputs: [] });
   expect(chosenDevice(first)?.id).toBe("mock:b");
   // 先に始めた読み (1) の答えが、あとから届いた。採らない。
-  const late = seeListing(first, { ticket: 1, devices: [a] });
+  const late = seeListing(first, { ticket: 1, devices: [a], inputs: [] });
   expect(late).toBe(first);
   expect(followChange(late)).toMatchObject({ device: { id: "mock:b" } });
   // 状態の番号が同じでも、古くても、あとに始めた読みの一覧は採る。
-  const next = seeListing(first, { ticket: 3, devices: [a] });
+  const next = seeListing(first, { ticket: 3, devices: [a], inputs: [] });
   expect(chosenDevice(next)?.id).toBe("mock:a");
   expect(next.status).toBe(onB);
 });
@@ -39,9 +39,9 @@ test("a list that could not be read is said so, and the last list stays", () => 
   expect(failed.devices).toBe(seen.devices);
   expect(listErrorText(failed)).toBe("デバイスの一覧を読めません: cannot list the output devices: busy");
   // 先に始めた読みの失敗は、あとの読みの一覧を消さない。
-  expect(seeListing(failed, { ticket: 1, devices: [] })).toBe(failed);
+  expect(seeListing(failed, { ticket: 1, devices: [], inputs: [] })).toBe(failed);
   // 次に読めたら、消える。
-  const again = seeListing(failed, { ticket: 3, devices: [] });
+  const again = seeListing(failed, { ticket: 3, devices: [], inputs: [] });
   expect(listErrorText(again)).toBeNull();
   expect(again.devices).toEqual([]);
   expect(listErrorText(NO_AUDIO)).toBeNull();
@@ -51,6 +51,7 @@ test("an answer to a list read becomes a listing with its ticket", () => {
   expect(listingOf(4, { ok: true, view: { ...view(), audio: report } })).toEqual({
     ticket: 4,
     devices: report.devices,
+    inputs: report.inputs,
   });
   expect(listingOf(5, { ok: false, refusal: { kind: "audio", message: "no" } })).toEqual({ ticket: 5, error: "no" });
   // 一覧の付いていない答えは、読めなかったのと同じ。

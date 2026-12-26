@@ -16,9 +16,10 @@ test("one dialog at a time: a conflict met while closing comes before the close 
   expect(topDialog({ ...NO_DIALOGS, recovery })).toBe("recovery");
 });
 
-test("the screen behind is blocked while any of them, the shortcut list or the audio files, is up", () => {
-  expect(isModal({ ...NO_DIALOGS, shortcuts: false, assetList: false })).toBe(false);
-  expect(isModal({ ...NO_DIALOGS, shortcuts: true, assetList: false })).toBe(true);
-  expect(isModal({ ...NO_DIALOGS, recovery, shortcuts: false, assetList: false })).toBe(true);
-  expect(isModal({ ...NO_DIALOGS, shortcuts: false, assetList: true })).toBe(true);
+test("the screen behind is blocked while any of them, the shortcut list, the audio files or the takes, is up", () => {
+  expect(isModal({ ...NO_DIALOGS, shortcuts: false, assetList: false, takeList: false })).toBe(false);
+  expect(isModal({ ...NO_DIALOGS, shortcuts: true, assetList: false, takeList: false })).toBe(true);
+  expect(isModal({ ...NO_DIALOGS, recovery, shortcuts: false, assetList: false, takeList: false })).toBe(true);
+  expect(isModal({ ...NO_DIALOGS, shortcuts: false, assetList: true, takeList: false })).toBe(true);
+  expect(isModal({ ...NO_DIALOGS, shortcuts: false, assetList: false, takeList: true })).toBe(true);
 });

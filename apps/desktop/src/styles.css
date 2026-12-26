@@ -1459,7 +1459,8 @@ button:disabled {
   gap: 8px 10px;
 }
 
-.prefs label {
+.prefs label,
+.prefs-value {
   min-width: 0;
   display: flex;
   align-items: center;
@@ -1951,6 +1952,59 @@ body.mapping [data-map] {
 }
 
 /* メトロノームの設定を開くボタンと、その欄。欄は、起動の設定と入れ替わって、同じ場所に出る。 */
+
+/* 録音の帯: 下の帯のすぐ上。結果に、することが書いてあるので、省略せずに折り返す。 */
+.recording-bar {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: var(--status-h);
+  padding: 3px 16px;
+  font-size: 11px;
+  background: var(--panel);
+  border-top: var(--bw) solid var(--ink);
+}
+
+.recording-title {
+  flex: none;
+  font-weight: 700;
+}
+
+.recording-bar.live .recording-title {
+  padding: 2px 6px;
+  color: var(--on-warn);
+  background: var(--warn);
+}
+
+.recording-bar.troubled .recording-title {
+  color: var(--error);
+}
+
+.recording-notes {
+  flex: 1;
+  min-width: 0;
+}
+
+.recording-time {
+  flex: none;
+  min-width: 11ch;
+  text-align: right;
+}
+
+.recording-bar .meter {
+  flex: none;
+  width: 160px;
+  height: 18px;
+}
+
+.recording-bar button {
+  flex: none;
+  height: 22px;
+  padding: 0 8px;
+  font-size: 11px;
+}
+
 .transport .click-open {
   padding: 0 6px;
 }
@@ -2037,6 +2091,16 @@ body.mapping [data-map] {
 /* 下の帯の、ショートカットの一覧を開くボタンと、前の起動が残した作業のしるし。 */
 .status .keys-button,
 .status .recovery-mark,
+.clip.recording {
+  color: var(--on-warn);
+  background: var(--warn);
+}
+
+.transport .click-open.on {
+  color: var(--on-accent);
+  background: var(--accent);
+}
+
 .job button {
   flex: none;
   height: 22px;

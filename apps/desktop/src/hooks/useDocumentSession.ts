@@ -1,13 +1,13 @@
 import { useCallback, useReducer, useState } from "react";
 import { execute } from "../api";
-import type { Delivery } from "../logic/outbox";
+import { reportOf, type Delivery } from "../logic/report";
 import { SHOW, type AsideRequest } from "../logic/request";
 import {
   INITIAL_SESSION,
-  reportOf,
   sessionReducer,
   type AudioNotice,
   type ListNotice,
+  type RecordingNotice,
   type PanelFace,
   type SessionState,
   type HostId,
@@ -39,11 +39,11 @@ export interface DocumentSession extends SessionState, Picking, FileActions, Omi
   sendFile: SendFile["sendFile"];
   /**
    * プロジェクトの外の依頼 (音声の設定) を、ほかの依頼と同じ列で送り、結果を下の帯に出す。前提 (文書と revision) は
-   * 付けない。まだ何も表示していなければ、送らない。
+   * 付けない。仕事になったら (テイクの一覧)、終わりまで待つ。まだ何も表示していなければ、送らない。
    */
   send: (build: (answered: View | null) => AsideRequest | null) => Promise<Delivery>;
   /** 音声について起きたこと (アプリからの知らせ、読んだ報告、欄の開け閉め) と、一覧の開け閉めを、画面の状態に伝える。 */
-  notice: (event: AudioNotice | ListNotice) => void;
+  notice: (event: AudioNotice | ListNotice | RecordingNotice) => void;
   /** 依頼を送らずに終わった操作の理由を、下の帯に出す。 */
   failed: (error: string) => void;
 }
@@ -101,7 +101,7 @@ export function useDocumentSession(): DocumentSession {
 
   const { run, grasp, shown } = useEdits({ view, hand, editor, show });
 
-  const { sendFile, jobEnded } = useSendFile({ execute, after, outbox, editor, show });
+  const { sendFile, settled, jobEnded } = useSendFile({ execute, after, outbox, editor, show });
 
   useViewSync(state.job, {
     load: start(read),
@@ -117,6 +117,9 @@ export function useDocumentSession(): DocumentSession {
     },
     onJob: ({ job }) => {
       emit({ kind: "job", job: job ?? null });
+    },
+    onRecording: (change) => {
+      emit({ kind: "recording", change });
     },
     onJobEnd: jobEnded,
     onSamples: (changed) => {
@@ -147,13 +150,13 @@ export function useDocumentSession(): DocumentSession {
   const send = useCallback(
     async (build: (answered: View | null) => AsideRequest | null): Promise<Delivery> => {
       if (view === null) return { sent: false };
-      const delivery = await outbox.aside(build);
+      const delivery = await settled(await outbox.aside(build));
       // 文書の外の依頼の答えが運んでくる表示には、ほかの誰かの変更も入っている。
       if (delivery.sent && delivery.outcome.ok) editor.heard(delivery.outcome.view);
       show(delivery);
       return delivery;
     },
-    [view, outbox, editor, show],
+    [view, outbox, editor, settled, show],
   );
 
   return {

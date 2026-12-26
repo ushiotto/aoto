@@ -23,6 +23,12 @@ export const toggleLoop: Intent = (project) => ({
   enabled: !project.transport.loop.enabled,
 });
 
+/** パンチの入・切を、いまの逆にする。 */
+export const togglePunch: Intent = (project) => ({
+  type: "punch_set_enabled",
+  enabled: !project.transport.punch.enabled,
+});
+
 /** メトロノームの入・切を、いまの逆にする。 */
 export const toggleClick: Intent = (project) => ({
   type: "metronome_set_enabled",
@@ -116,11 +122,33 @@ export function formatPosition(beats: number, signature: TimeSignature): string 
  * 範囲のまま (欄の表示は tick に切り捨ててあるので、読み直すと、ずれる)。
  * 小節:拍 で書いた位置は、アプリが、そのときの拍子で拍に直す。
  */
-export function setLoopRange({ from, to }: Texts<"from" | "to">): Intent | null {
+export function setLoopRange(texts: Texts<"from" | "to">): Intent | null {
+  const typed = parseRange(texts);
+  return (
+    typed &&
+    (({ transport: { loop } }) => ({ type: "loop_set", start: typed.from ?? loop.start, end: typed.to ?? loop.end }))
+  );
+}
+
+/** パンチの範囲の、書き換えた側だけを変える。読み方は {@link setLoopRange} と同じ。 */
+export function setPunchRange(texts: Texts<"from" | "to">): Intent | null {
+  const typed = parseRange(texts);
+  return (
+    typed &&
+    (({ transport: { punch } }) => ({
+      type: "punch_set",
+      start: typed.from ?? punch.start,
+      end: typed.to ?? punch.end,
+    }))
+  );
+}
+
+/** 書き換えた側の位置。どちらかが読めなければ null。 */
+function parseRange({ from, to }: Texts<"from" | "to">): { from?: SongPosition; to?: SongPosition } | null {
   const start = from === undefined ? undefined : parsePosition(from);
   const end = to === undefined ? undefined : parsePosition(to);
   if (start === null || end === null) return null;
-  return ({ transport: { loop } }) => ({ type: "loop_set", start: start ?? loop.start, end: end ?? loop.end });
+  return { ...(start !== undefined && { from: start }), ...(end !== undefined && { to: end }) };
 }
 
 /** 拍子の書き方 (`7/8`)。 */

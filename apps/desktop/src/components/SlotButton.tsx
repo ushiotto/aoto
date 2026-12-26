@@ -4,7 +4,7 @@ import type { Action } from "../logic/action";
 import { landingName, pointerOf, type SlotMark } from "../logic/clipMoves";
 import { clipTitle, emptyTitle, phaseOf, slotClasses } from "../logic/launch";
 import { mapSlot } from "../logic/mapTargets";
-import { clipClick, createClip, slotAttribute, type Slot, type SlotView } from "../logic/slots";
+import { clipClick, createClip, isRecordedInto, slotAttribute, type Slot, type SlotView } from "../logic/slots";
 import type { SlotPhase, SlotState, Track, View } from "../types";
 import { OpButton } from "./OpButton";
 import { SlotWave } from "./SlotWave";
@@ -56,6 +56,7 @@ export function SlotButton({
   const phase = phaseOf(active, clip);
   const state = `${slotClasses(active, clip)}${phase !== null && moving ? " moving" : ""}`;
   const words = phase === null ? "" : PHASES[phase].words;
+  const recording = isRecordedInto(view, at);
   const { carry } = carrying;
   const pointer = mark === "lifted" && carry?.dragging === true ? ` ${pointerOf(carry)}` : "";
   return (
@@ -64,8 +65,8 @@ export function SlotButton({
       operation="slot_click"
       {...mapSlot(track.id, scene.id)}
       {...slotAttribute(at)}
-      className={`clip${clip ? "" : " empty"}${state}${selected ? " selected" : ""}${mark === null ? "" : ` ${mark}`}${pointer}`}
-      aria-label={`${track.name} シーン${slot.number} ${clip?.name ?? "空"}`}
+      className={`clip${clip ? "" : " empty"}${state}${recording ? " recording" : ""}${selected ? " selected" : ""}${mark === null ? "" : ` ${mark}`}${pointer}`}
+      aria-label={`${track.name} シーン${slot.number} ${clip?.name ?? (recording ? "録音中" : "空")}`}
       title={clip ? clipTitle(track, clip, words) : emptyTitle(track, active)}
       {...carrying.handlers}
       onPointerDown={(e) => {
@@ -86,6 +87,7 @@ export function SlotButton({
       }}
     >
       <SlotWave view={view} clip={clip} />
+      {recording && <span aria-hidden="true">●</span>}
       {clip && <span aria-hidden="true">{phase === null ? "▶" : PHASES[phase].mark}</span>}
       {clip && <span className="fit">{clip.name}</span>}
       {mark === "landing" && carry && <span className="fit">{landingName(carry)}</span>}

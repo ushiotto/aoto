@@ -12,6 +12,7 @@ import type {
   Track,
   TrackId,
   TrackRole,
+  View,
 } from "../types";
 import type { Intent, ScreenCommand } from "./action";
 import { hasClips, takesNotes } from "./clips";
@@ -169,3 +170,7 @@ export function creatable(
   const idle = slot.clip === null && active.length === 0;
   return idle && (detail <= 1 || before === slot.scene.id) ? slot.scene.id : null;
 }
+
+/** 進んでいる録音が入るスロットか。録音を頼まれた文書が、いまの文書でなければ、どこにも入らない。 */
+export const isRecordedInto = ({ recording, document }: View, at: Slot): boolean =>
+  recording?.document === document && recording.track === at.track && recording.scene === at.scene;

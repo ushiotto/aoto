@@ -1,6 +1,7 @@
 // 押して回るテスト (src/test/operations.test.tsx) が確かめる画面と、その作り方。始まりは、クリップと保存先のある、未保存の文書。
 import { act, fireEvent, screen } from "@testing-library/react";
 import { answering, askToClose, external } from "./appHarness";
+import { RECORDING_SCREENS } from "./recordingScreens";
 import type { Mapping, Refusal } from "../types";
 import { arpeggiatorDevice, chordDevice, eqDevice, scaleDevice } from "./deviceFixtures";
 import { loaded, song } from "./samplerHarness";
@@ -69,6 +70,7 @@ export const SCREENS: Record<string, () => Promise<unknown>> = {
     await press("Map");
     await shown("li", "割り当て", (element) => element.textContent.includes("CC10"));
   },
+  ...RECORDING_SCREENS,
   "the metronome settings": async () => {
     await press("メトロノームの設定");
     await button("カウントインの小節数を上げる");

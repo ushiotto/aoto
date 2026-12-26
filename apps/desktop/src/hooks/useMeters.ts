@@ -1,12 +1,12 @@
 import { useEffect, useState, useSyncExternalStore } from "react";
 import { onMeters } from "../api";
-import { type Bars, type Reductions, reductionsOf, show, type Shown, SILENT } from "../logic/meters";
-import type { DeviceId, Meters, TrackId } from "../types";
+import { type Bars, type MeterSource, type Reductions, reductionsOf, show, type Shown, SILENT } from "../logic/meters";
+import type { DeviceId, Meters } from "../types";
 
 /** メーターの読みの置き場。読むたびに画面全体を描き直さないよう、React の状態には入れない。 */
 export interface MeterFeed {
   subscribe: (changed: () => void) => () => void;
-  of: (key: TrackId | "master") => Bars;
+  of: (key: MeterSource) => Bars;
   /** デバイスが下げている量 (dB)。 */
   reductionOf: (device: DeviceId) => number;
   /** デバイスが、鍵の音を待っているフレーム数。 */
@@ -59,7 +59,7 @@ export function useMeterFeed(): MeterFeed {
 }
 
 /** メーター 1 つの見た目。変わったときだけ、使っている部品が描き直される。 */
-export function useMeter(feed: MeterFeed, key: TrackId | "master"): Bars {
+export function useMeter(feed: MeterFeed, key: MeterSource): Bars {
   return useSyncExternalStore(feed.subscribe, () => feed.of(key));
 }
 

@@ -3,6 +3,7 @@ import { PianoRoll } from "../components/PianoRoll";
 import { Slots } from "../components/Slots";
 import { useCarrying } from "../hooks/useCarrying";
 import type { AssetActions } from "../hooks/useAssets";
+import type { TakeActions } from "../hooks/useTakes";
 import type { Grasp } from "../hooks/useTurn";
 
 const nothing = () => {
@@ -15,11 +16,20 @@ const assets: AssetActions = {
   show: nothing,
   problem: null,
 };
+const takes: TakeActions = {
+  record: nothing,
+  stop: nothing,
+  perform: nothing,
+  show: nothing,
+  putAway: nothing,
+  list: null,
+  problem: null,
+};
 const grasp: Grasp = { drag: null, turn: nothing };
 
-/** 選んだスロットの欄だけを描く。音声ファイルの操作と、つまみのドラッグは、何もしない (画面全体のテストで見る)。 */
-export const StillRoll = (props: Omit<ComponentProps<typeof PianoRoll>, "assets" | "grasp">) => (
-  <PianoRoll {...props} assets={assets} grasp={grasp} />
+/** 選んだスロットの欄だけを描く。音声ファイルと録音の操作と、つまみのドラッグは、何もしない (画面全体のテストで見る)。 */
+export const StillRoll = (props: Omit<ComponentProps<typeof PianoRoll>, "assets" | "takes" | "grasp">) => (
+  <PianoRoll {...props} assets={assets} takes={takes} grasp={grasp} />
 );
 
 /** 1 本のトラックのスロットだけを描く。クリップを運ぶのは、画面全体のテストで見る。 */

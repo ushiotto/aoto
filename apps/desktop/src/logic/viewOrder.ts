@@ -22,13 +22,21 @@ function originOf(document: DocumentId): string {
  * 出どころが違う表示は、起動し直したアプリのもの。通し番号は 0 から数え直されているので、比べずに採る。
  * 出どころが同じなら、文書が違っても番号で比べる (新規のあとに遅れて届いた、前の文書の最初の表示は、古い)。
  */
-export function isNewer(incoming: View, shown: View | null): boolean {
+export function isNewer(incoming: Stamped, shown: Stamped | null): boolean {
+  if (shown === null) return sequenceOf(incoming) !== null;
+  return (compareSeen(incoming, shown) ?? 0) > 0;
+}
+
+/** どの状態のものかが分かるもの: 表示か、アプリからの知らせ。 */
+type Stamped = Pick<View, "document" | "sequence">;
+
+/** `incoming` は、`shown` より新しい (正)・同じ (0)・古い (負)。`incoming` の番号が読めなければ null。決まりは {@link isNewer}。 */
+export function compareSeen(incoming: Stamped, shown: Stamped): number | null {
   const arrived = sequenceOf(incoming);
-  if (arrived === null) return false;
-  if (shown === null) return true;
-  if (originOf(incoming.document) !== originOf(shown.document)) return true;
+  if (arrived === null) return null;
   const drawn = sequenceOf(shown);
-  return drawn === null || arrived > drawn;
+  if (drawn === null || originOf(incoming.document) !== originOf(shown.document) || arrived > drawn) return 1;
+  return arrived === drawn ? 0 : -1;
 }
 
 /** 同じアプリの、同じ番号の表示か。プロジェクトは同じ中身で、ディスクの上のファイルの状態だけが違いうる。 */

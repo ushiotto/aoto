@@ -41,6 +41,25 @@ pub struct Recording {
     pub frames: u64,
 }
 
+/// 進んでいる録音が変わったことを、画面に知らせるイベント。依頼の答え ([`crate::View`]) と前後して届くので、どちらが新しいかを
+/// 決められるよう、通し番号も持つ。番号が同じなら、違うのは、録音の進み (`state` と `frames`) だけ。
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
+pub struct RecordingChange {
+    pub document: DocumentId,
+    #[serde(with = "crate::decimal")]
+    #[cfg_attr(feature = "ts", ts(type = "string"))]
+    pub sequence: u64,
+    /// いま進んでいる録音。なければ、項目ごと出ない。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub recording: Option<Recording>,
+    /// 最後に終わった録音の結果 ([`crate::View::take`])。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub take: Option<Box<TakeResult>>,
+}
+
 #[expect(
     clippy::trivially_copy_pass_by_ref,
     reason = "serde が、参照を渡す関数を求める"

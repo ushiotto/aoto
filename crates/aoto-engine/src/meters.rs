@@ -171,6 +171,39 @@ impl Window {
     }
 }
 
+/// エンジンを通らない音 (録音の入力) を、同じ窓で測る。測るのも書くのも、その音のコールバック: 待たず、確保しない。
+#[derive(Debug, Clone)]
+pub struct Gauge {
+    clock: Clock,
+    window: Window,
+}
+
+impl Gauge {
+    #[must_use]
+    pub fn new(sample_rate: u32) -> Self {
+        Self {
+            clock: Clock::new(sample_rate),
+            window: Window::CLEAR,
+        }
+    }
+
+    pub fn measure(&mut self, frames: &[[f32; 2]]) {
+        self.window.add(&self.clock, 0, frames);
+        self.clock.advance(frames.len() as u64);
+    }
+
+    /// `board` に、マスターの値として書く。読むのは [`Follower`] に、`generation` を渡して。
+    pub fn publish(&self, board: &Board, generation: Generation) {
+        board.write(
+            generation,
+            &self.clock,
+            std::iter::empty(),
+            &self.window,
+            std::iter::empty(),
+        );
+    }
+}
+
 /// [`Level`] 1 つの置き場。
 #[derive(Debug, Default)]
 struct Cell {

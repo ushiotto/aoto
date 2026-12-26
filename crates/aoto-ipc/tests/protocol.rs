@@ -250,6 +250,7 @@ fn audio_report(full: bool) -> AudioReport {
                 tracks: vec![aoto_ipc::TrackMeter { id: track, meter }],
                 master: meter,
                 reductions: Vec::new(),
+                input: Some(meter),
             }
         }),
         midi: full.then(midi_status),

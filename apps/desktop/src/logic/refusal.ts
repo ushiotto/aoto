@@ -50,7 +50,7 @@ const HANDLING: Readonly<Record<FailureKind, Handling>> = {
   job_running: { reload: false, notice: "別の仕事が進んでいるので、実行していません" },
   cancelled: { reload: false, notice: "やめました。何も変わっていません" },
   no_such_job: { reload: false, notice: "その仕事は、もう終わっています" },
-  // 録音 (いまは CLI だけが頼む)。どれも、何も変わっていない。
+  // 録音。どれも、何も変わっていない。
   not_armed: { reload: false, notice: "録音の対象にしていないトラックには録れません" },
   already_recording: { reload: false, notice: "もう録音しています。先に終えてください" },
   not_recording: { reload: false, notice: "録音していません" },

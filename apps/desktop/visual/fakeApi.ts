@@ -186,6 +186,7 @@ const fake: typeof Api = {
     tellJob(stage());
     return Promise.resolve(() => {});
   },
+  onRecordingChanged: () => Promise.resolve(() => {}),
   onJobEnded: () => Promise.resolve(() => {}),
   onSamplesChanged: () => Promise.resolve(() => {}),
   onMeters(handler) {
@@ -227,6 +228,7 @@ export const {
   onProtectionChanged,
   onJobChanged,
   onJobEnded,
+  onRecordingChanged,
   onSamplesChanged,
   onMeters,
   onCloseRequested,

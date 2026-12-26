@@ -5,9 +5,19 @@ import {
   onJobEnded,
   onPlayheadMoved,
   onProtectionChanged,
+  onRecordingChanged,
   onSamplesChanged,
 } from "../api";
-import type { ExternalChange, Job, JobChange, JobEnd, PlayheadChange, ProtectionChange, View } from "../types";
+import type {
+  ExternalChange,
+  Job,
+  JobChange,
+  JobEnd,
+  PlayheadChange,
+  ProtectionChange,
+  RecordingChange,
+  View,
+} from "../types";
 import { useJobWatch } from "./useJobWatch";
 
 interface Handlers {
@@ -21,6 +31,8 @@ interface Handlers {
   onProtection: (change: ProtectionChange) => void;
   /** 進んでいる仕事が変わった。 */
   onJob: (change: JobChange) => void;
+  /** 録音が進んだ・終わった。 */
+  onRecording: (change: RecordingChange) => void;
   /** 画面が始めた仕事が終わった。 */
   onJobEnd: (end: JobEnd) => void;
   /** サンプラーの音の、読み込みの状態が変わった。 */
@@ -47,6 +59,7 @@ export function useViewSync(job: Job | null, handlers: Handlers): void {
   const onMoved = useEffectEvent(handlers.onMoved);
   const onProtection = useEffectEvent(handlers.onProtection);
   const onJob = useEffectEvent(handlers.onJob);
+  const onRecording = useEffectEvent(handlers.onRecording);
   const onJobEnd = useEffectEvent(handlers.onJobEnd);
   const onSamples = useEffectEvent(handlers.onSamples);
   useEffect(() => {
@@ -74,6 +87,7 @@ export function useViewSync(job: Job | null, handlers: Handlers): void {
       () => onPlayheadMoved(onMoved),
       () => onProtectionChanged(onProtection),
       () => onJobChanged(onJob),
+      () => onRecordingChanged(onRecording),
       () => onJobEnded(onJobEnd),
       () => onSamplesChanged(onSamples),
     ]);

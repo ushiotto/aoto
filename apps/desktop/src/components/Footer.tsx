@@ -1,0 +1,32 @@
+import type { MeterFeed } from "../hooks/useMeters";
+import type { Session } from "../hooks/useSession";
+import type { View } from "../types";
+import { RecordingBar } from "./RecordingBar";
+import { StatusBar } from "./StatusBar";
+
+interface Props {
+  view: View;
+  session: Session;
+  meters: MeterFeed;
+}
+
+/** 画面の下の端: 録音の帯 (録っているか、結果があるとき) と、下の帯。 */
+export function Footer({ view, session, meters }: Props) {
+  const { sound: audio, takes } = session;
+  return (
+    <>
+      <RecordingBar view={view} putAway={session.putAway} takes={takes} meters={meters} />
+
+      <StatusBar
+        status={session}
+        audio={session.audio}
+        preferences={session.preferences}
+        showPreferences={audio.show}
+        showShortcuts={session.showShortcuts}
+        showRecovery={session.recoveries.open}
+        showAssets={session.assets.show}
+        cancelJob={session.cancelJob}
+      />
+    </>
+  );
+}

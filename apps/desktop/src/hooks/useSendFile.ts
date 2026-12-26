@@ -14,6 +14,8 @@ interface Wiring extends JobDeps {
 
 export interface SendFile {
   sendFile: (confirmed: View, request: Stated | null) => Promise<Delivery>;
+  /** 依頼が仕事を始めていたら、終わりまで待って、その結果を依頼の結果にする。 */
+  settled: Jobs["settled"];
   /** 画面が始めた仕事が終わった、という知らせを渡すところ。 */
   jobEnded: Jobs["ended"];
 }
@@ -42,5 +44,5 @@ export function useSendFile({ execute, after, outbox, editor, show }: Wiring): S
     },
     [outbox, jobs, editor, show],
   );
-  return { sendFile, jobEnded: jobs.ended };
+  return { sendFile, settled: jobs.settled, jobEnded: jobs.ended };
 }

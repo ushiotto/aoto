@@ -39,8 +39,11 @@ const same = (a: Bars, b: Bars) =>
   a.samplesOver === b.samplesOver &&
   [0, 1].every((side) => a.peak[side] === b.peak[side] && a.rms[side] === b.rms[side]);
 
-/** 画面に出ているメーター。マスターの鍵は "master"。 */
-export type Shown = ReadonlyMap<TrackId | "master", Bars>;
+/** どこの音か: トラック、マスター、録音の入力。 */
+export type MeterSource = TrackId | "master" | "input";
+
+/** 画面に出ているメーター。 */
+export type Shown = ReadonlyMap<MeterSource, Bars>;
 
 /** 下げている量の棒の、端から端まで (dB)。 */
 const REDUCTION_DB = 24;
@@ -67,13 +70,15 @@ export const reductionBar = (db: number) => ({
  * 動いていないメーターは、描き直されない。
  */
 export function show(before: Shown, meters: Meters): Shown {
-  const next = new Map<TrackId | "master", Bars>();
-  const put = (key: TrackId | "master", meter: Meter) => {
+  const next = new Map<MeterSource, Bars>();
+  const put = (key: MeterSource, meter: Meter) => {
     const bars = barsOf(meter);
     const old = before.get(key) ?? SILENT;
     next.set(key, same(old, bars) ? old : bars);
   };
   for (const { id, meter } of meters.tracks) put(id, meter);
   put("master", meters.master);
+  // 入力を開いているあいだだけ届く。閉じたら、無音に戻る。
+  if (meters.input !== undefined) put("input", meters.input);
   return next;
 }

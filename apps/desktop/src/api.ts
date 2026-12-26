@@ -11,6 +11,7 @@ import type {
   MidiStatus,
   PlayheadChange,
   ProtectionChange,
+  RecordingChange,
   Request,
   View,
 } from "./types";
@@ -66,6 +67,14 @@ export const onMidiChanged = (handler: (status: MidiStatus) => void): Promise<()
  */
 export const onJobChanged = (handler: (change: JobChange) => void): Promise<() => void> =>
   listen<JobChange>("job_changed", (e) => {
+    handler(e.payload);
+  });
+
+/**
+ * 録音が進んだ・終わった。誰が始めたものでも届く。購読が成り立ってから、購読解除の関数を返す。
+ */
+export const onRecordingChanged = (handler: (change: RecordingChange) => void): Promise<() => void> =>
+  listen<RecordingChange>("recording_changed", (e) => {
     handler(e.payload);
   });
 
