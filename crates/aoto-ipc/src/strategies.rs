@@ -117,7 +117,7 @@ pub fn expected() -> impl Strategy<Value = Expected> {
 /// [`aoto_core::Command`] を実行する依頼。通るものも通らないものも、古い revision や別の文書を前提にしたものも、
 /// ジェスチャーの合言葉つきのものも含む。
 pub fn dispatch() -> impl Strategy<Value = Request> {
-    (any_command(), expected(), gesture()).prop_map(|(command, expected, gesture)| {
+    (any_command().boxed(), expected(), gesture()).prop_map(|(command, expected, gesture)| {
         Request::Dispatch {
             command,
             expected,
@@ -356,24 +356,40 @@ pub fn presets(paths: Vec<PathBuf>) -> impl Strategy<Value = Request> {
     let track = || (0_usize..9).prop_map(aoto_core::HostRef::from);
     let device = || prop::option::of((0_usize..6).prop_map(aoto_core::DeviceRef::from));
     let folder = prop::option::of(prop::sample::select(paths));
+    // 前提も、どの腕もヒープに置く ([`any_request`] と同じわけ)。
+    let expected = expected().boxed();
+    let save = (name(), track(), device(), any::<bool>(), expected.clone()).prop_map(
+        |(name, track, device, overwrite, expected)| Request::PresetSave {
+            name,
+            track,
+            device,
+            overwrite,
+            expected,
+        },
+    );
+    let position = prop::option::of(0_usize..6);
+    let load = (name(), track(), position, device(), expected.clone()).prop_map(
+        |(name, track, position, replaces, expected)| Request::PresetLoad {
+            name,
+            track,
+            position,
+            replaces,
+            expected,
+        },
+    );
+    let rename = (name(), name(), expected.clone())
+        .prop_map(|(from, to, expected)| Request::PresetRename { from, to, expected });
+    let delete = (name(), expected.clone())
+        .prop_map(|(name, expected)| Request::PresetDelete { name, expected });
+    let choose =
+        (folder, expected).prop_map(|(folder, expected)| Request::LibrarySet { folder, expected });
     prop_oneof![
         1 => Just(Request::PresetList),
-        2 => (name(), track(), device(), any::<bool>(), expected()).prop_map(
-            |(name, track, device, overwrite, expected)| {
-                Request::PresetSave { name, track, device, overwrite, expected }
-            }
-        ),
-        2 => (name(), track(), prop::option::of(0_usize..6), device(), expected()).prop_map(
-            |(name, track, position, replaces, expected)| {
-                Request::PresetLoad { name, track, position, replaces, expected }
-            }
-        ),
-        1 => (name(), name(), expected())
-            .prop_map(|(from, to, expected)| Request::PresetRename { from, to, expected }),
-        1 => (name(), expected())
-            .prop_map(|(name, expected)| Request::PresetDelete { name, expected }),
-        1 => (folder, expected())
-            .prop_map(|(folder, expected)| Request::LibrarySet { folder, expected }),
+        2 => save.boxed(),
+        2 => load.boxed(),
+        1 => rename.boxed(),
+        1 => delete.boxed(),
+        1 => choose.boxed(),
     ]
 }
 
